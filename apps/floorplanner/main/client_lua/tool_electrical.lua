@@ -124,6 +124,22 @@ local function circuit_text(c)
 			el.SECTIONS[c.ints.section] .. ")"
 end
 
+-- What of a run is there already, as its name says it: " (existing)",
+-- " (existing, +PE)" its new conductors, " (existing conduit)"
+local function exist_text(r)
+	if not r then
+		return ""
+	elseif r.exist then
+		return " (existing)"
+	end
+	local t = {}
+	for _, it in ipairs(r.partial and r.items or {}) do
+		t[#t + 1] = not it.exist and "+" .. it.key or nil
+	end
+	return #t > 0 and " (existing, " .. table.concat(t, " ") .. ")" or
+			r.conduit_exist and " (existing conduit)" or ""
+end
+
 -- A box's name as the tooltip and the panel say it: the standard name of
 -- its symbol, what it holds, its own name
 function E.elec_name(id)
@@ -136,7 +152,7 @@ function E.elec_name(id)
 		local c = d.ents[e.ints.circuit]
 		return "run " .. id .. " of circuit " .. (c and c.ints.number or "?") ..
 				", " .. el.box_name(d.ents, e.ints.a) .. " - " ..
-				el.box_name(d.ents, e.ints.b)
+				el.box_name(d.ents, e.ints.b) .. exist_text(E.elec_derived().runs[id])
 	elseif e.type ~= "ebox" then
 		return e.type .. " " .. id
 	end
@@ -164,7 +180,8 @@ function E.elec_name(id)
 		t = "junction box"
 	end
 	return t .. (e.strs.name ~= "" and " '" .. e.strs.name .. "'" or "") ..
-			(i.surface == 1 and ", surface" or ", flush")
+			(i.surface == 1 and ", surface" or ", flush") ..
+			(i.exist == 1 and ", existing" or "")
 end
 
 -- A symbol's unit in mm: the View panel's, in plan mm; or the same on
@@ -185,13 +202,15 @@ local STACK_LEAD, STACK_PITCH = 1, 3.5
 -- The current layout's boxes, where the plan shows them: their symbol's
 -- origin (x, z) and frame, u along the wall and v into the room (a
 -- ceiling box: the plan's); (wx, wz) the box's point on the wall's face;
--- a stacked box's stack (lowest first) and its slot in it
+-- a stacked box's stack (lowest first) and its slot in it. An existing
+-- box not, while the View panel hides those.
 local function boxes_here()
 	local d, out = doc(), {}
 	local walls = {}
+	local hide = settings().el_exist == 2
 	for _, b in ipairs(d.of_type("ebox")) do
 		local i = b.ints
-		if i.layout == S.layout then
+		if i.layout == S.layout and not (hide and i.exist == 1) then
 			local x, z = el.box_xz(d.ents, b, geom)
 			local ux, uz, vx, vz = 1, 0, 0, 1
 			local f = i.wall ~= 0 and el.wall_line(d.ents, i.wall, geom)
@@ -343,7 +362,8 @@ end
 -- such run of a stack a lane further out. The second table: those runs'
 -- direction away from the column. The third: the lines drawn, the others
 -- bowed. Only the circuits the filter shows (circuit_shown), so that the
--- others are neither drawn nor picked.
+-- others are neither drawn nor picked; nor a run all there already while
+-- the View panel hides those.
 -- simplified: the lanes' labels may meet when a stack has several runs
 local function plan_paths()
 	local d, der, s = doc(), E.elec_derived(), sym_unit()
@@ -352,8 +372,9 @@ local function plan_paths()
 		here[b.id] = b
 	end
 	local ids = {}
-	for id in pairs(der.runs) do
-		if circuit_shown(d.ents[d.ents[id].ints.circuit]) then
+	local hide = settings().el_exist == 2
+	for id, r in pairs(der.runs) do
+		if circuit_shown(d.ents[d.ents[id].ints.circuit]) and not (hide and r.exist) then
 			ids[#ids + 1] = id
 		end
 	end
@@ -1165,6 +1186,10 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				function()
 			set(sel.id, {ints = {surface = 1 - i.surface}})
 		end)
+		-- (a renovation's: drawn grey, not bought)
+		panel.check(props, "Exists (not bought)", i.exist == 1, function()
+			set(sel.id, {ints = {exist = 1 - i.exist}})
+		end)
 		if i.wall ~= 0 then
 			int_field(sel.id, "Along mm", "along", i.along)
 			int_field(sel.id, "Height mm", "height", i.height)
@@ -1270,7 +1295,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		local r = E.elec_derived().runs[sel.id]
 		heading("Run " .. sel.id)
 		panel.label(props, el.box_name(d.ents, i.a) .. " - " ..
-				el.box_name(d.ents, i.b))
+				el.box_name(d.ents, i.b) .. exist_text(r))
 		panel.label(props, "Drag a point, or a + to add one;")
 		panel.label(props, "a point dropped on the next goes")
 		local cs = {}
@@ -1298,6 +1323,11 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			int_field(sel.id, "Conduit mm (0: " .. settings().el_conduit_d .. ")",
 					"conduit_d", i.conduit_d)
 		end
+		-- (the building's own, in a floor that cannot be opened)
+		panel.check(props, "Conduit exists (may cross a closed cavity)",
+				i.exist_conduit == 1, function()
+			set(sel.id, {ints = {exist_conduit = 1 - i.exist_conduit}})
+		end)
 		local cables = {}
 		for k = 0, 4 do
 			cables[#cables + 1] = {el.CABLES[k], k}
@@ -1315,11 +1345,47 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 					math.floor(r.vert + 0.5)))
 			panel.label(props, r.count .. " conductors:", magic.Color(0.6, 0.9, 1.0))
 			wrapped(props, r.text)
+			-- **Which of them exist** (a renovation's), by their names, four
+			-- a row; a save writes the names the run has, so one it no longer
+			-- has goes
+			if #r.items > 0 then
+				local function save(f)
+					local t = {}
+					for _, it in ipairs(r.items) do
+						t[#t + 1] = f(it) and it.key or nil
+					end
+					set(sel.id, {strs = {exist = table.concat(t, ",")}})
+				end
+				panel.label(props, "Existing:")
+				local row
+				for k, it in ipairs(r.items) do
+					row = (k - 1) % 4 == 0 and panel.row(props) or row
+					panel.check(row, it.key, it.exist == true, function()
+						save(function(x) return (x.exist == true) ~= (x == it) end)
+					end)
+				end
+				row = panel.row(props)
+				panel.button(row, "All exist", function() save(function() return true end) end)
+				panel.button(row, "None", function() save(function() return false end) end)
+			end
 			panel.label(props, "Cable: " .. r.cable .. ", " .. r.section)
 			panel.label(props, r.conduit and "In a " .. r.conduit_d ..
-					" mm conduit" or "No conduit")
+					" mm conduit" .. (r.conduit_exist and ", existing" or "") or "No conduit")
+			local t = {}
+			for k, it in ipairs(r.kind == 1 and r.buy or {}) do
+				t[k] = it.key
+			end
+			panel.label(props, "To buy: " .. (r.buy_cable == "none" and "no wires" or
+					r.buy_cable) .. (#r.buy < #r.items and #t > 0 and " (" ..
+					table.concat(t, " ") .. ")" or "") .. (r.conduit and not r.conduit_exist and
+					", the conduit" or ""))
 			if r.warn then
 				panel.label(props, r.warn, magic.Color(1, 0.6, 0.4))
+			end
+			for _, wn in ipairs(E.elec_derived().warnings) do
+				if wn.id == sel.id and wn.kind:find("^exist_") then
+					panel.label(props, (wn.text:gsub("^Run [^:]*: ", "")), magic.Color(1, 0.6, 0.4))
+				end
 			end
 		end
 		del()
@@ -1677,6 +1743,8 @@ function E.elec_view_panel(w)
 	steps("Objects", {{"normal", 0}, {"dim", 1}, {"faint", 2}, {"hidden", 3}},
 			"el_objects", "")
 	steps("Walls", {{"normal", 0}, {"dim", 1}, {"faint", 2}}, "el_walls", "")
+	-- (a renovation's parts there already: hidden, a printout of the new)
+	steps("Existing", {{"show", 0}, {"grey", 1}, {"hide", 2}}, "el_exist", "")
 	panel.check(w, "Outlines (grey)", st.el_outline == 1, function()
 		set("el_outline", 1 - st.el_outline)
 	end)
@@ -1693,6 +1761,9 @@ function E.elec_view_panel(w)
 	if el.bit(st.el_labels, 1) then
 		panel.label(w, "nT(A): n travellers of group A")
 		panel.label(w, "S(A): group A's switched live")
+		if E.elec_derived().any_partial then
+			panel.label(w, "+PE: new on a run partly there already")
+		end
 		for _, t in ipairs(notation_more(E.elec_derived())) do
 			panel.label(w, t)
 		end
@@ -1746,6 +1817,9 @@ local label_counts, label_at = {}, {}
 local DARK = magic.Color(0.1, 0.25, 0.75)
 -- A box on no circuit the filter shows
 local FAINT = magic.Color(0.75, 0.75, 0.77)
+-- A box or a whole run there already (a renovation's), while the View
+-- panel greys those
+local EXIST = magic.Color(0.45, 0.45, 0.45)
 local SURFACE = magic.Color(0.65, 0.15, 0.65)
 local WARN = magic.Color(1.0, 0.5, 0.0)
 local CIRCUIT_COLORS = {magic.Color(0.85, 0.2, 0.1), magic.Color(0.1, 0.55, 0.15),
@@ -1943,6 +2017,7 @@ local function build_lines(y)
 	local st = settings()
 	local s = sym_unit()
 	local tm, lb = st.el_text, st.el_labels
+	local grey = st.el_exist == 1
 	local function on(bit)
 		return el.bit(lb, bit)
 	end
@@ -2029,7 +2104,8 @@ local function build_lines(y)
 	for _, b in ipairs(here_boxes) do
 		local i = b.e.ints
 		local ux, uz, vx, vz = b.ux, b.uz, b.vx, b.vz
-		local col = not shown[b.id] and FAINT or i.surface == 1 and SURFACE or DARK
+		local col = not shown[b.id] and FAINT or grey and i.exist == 1 and EXIST or
+				i.surface == 1 and SURFACE or DARK
 		local x0, z0, x1, z1 = math.huge, math.huge, -math.huge, -math.huge
 		symbol(function(ax, az, bx, bz)
 			x0, x1 = math.min(x0, ax, bx), math.max(x1, ax, bx)
@@ -2045,6 +2121,10 @@ local function build_lines(y)
 		-- A stack's leader, from the wall's point to its column
 		if b.slot == 1 then
 			add(b.wx, b.wz, b.x, b.z, col)
+		end
+		count("box")
+		if col == EXIST then
+			count("exist_box")
 		end
 		if not shown[b.id] then
 			count("faint")
@@ -2137,8 +2217,11 @@ local function build_lines(y)
 		local pts = drawn[id]
 		local aw = away[id]
 		local c = d.ents[e.ints.circuit]
-		local col = circuit_color(c)
+		local col = grey and r.exist and EXIST or circuit_color(c)
 		count("run")
+		if col == EXIST then
+			count("exist_run")
+		end
 		if e.ints.route >= 3 then
 			dashes(pts, col)
 		else
@@ -2362,6 +2445,9 @@ local function build_lines(y)
 			end
 			line("blue: a flush box", DARK)
 			line("purple: a surface box", SURFACE)
+			if der.any_exist and st.el_exist == 1 then
+				line("grey: there already (a box, a whole run)", EXIST)
+			end
 			line("a run in a cavity", nil, function(x, zz)
 				add(x - 2 * lu, zz, x + 2 * lu, zz, TEXT)
 			end)
@@ -2372,6 +2458,9 @@ local function build_lines(y)
 			if on(1) then
 				line("nT(A): n travellers of group A")
 				line("S(A): group A's switched live")
+				if der.any_partial then
+					line("+PE: new on a run partly there already")
+				end
 				for _, t in ipairs(notation_more(der)) do
 					line(t)
 				end
@@ -2650,7 +2739,7 @@ function E.elec_overlay(line, dashed)
 	local key = gen .. ":" .. (st.el_sym > 0 and "" or mm_per_px()) .. ":" ..
 			tostring(S.layout) .. ":" .. cut .. ":" .. st.el_sym .. ":" ..
 			st.el_text .. ":" .. st.el_labels .. ":" .. st.el_warn .. ":" ..
-			st.el_circuit .. ":" .. tostring(avoid)
+			st.el_circuit .. ":" .. st.el_exist .. ":" .. tostring(avoid)
 	if key ~= lines_key then
 		lines_key = key
 		build_lines(y)
@@ -2892,6 +2981,30 @@ local CTL_STAGES = {
 	c = {{"T1", {mode = {3}}}, {"K", {mode = {3, 0}}}},
 }
 
+-- The renovation's case (electrical_exist_check): circuit 1 in conduit,
+-- its board run's conduit and N, L1 there already, O1-O2 in an existing
+-- conduit through the floor (no cavity), SW1 to be linked to O2 later;
+-- circuit 2 an MMJ with N and L1 there (a new cable); circuit 3 a lamp
+-- and its switch, both runs all there. {.., fields, exist}
+local EXIST_BOXES = {
+	{"Main board", R.board, 1000, 0, 1000, 1000, 1500, {surface = 1, fuse = 25}},
+	{"J1", R.junction, 1000, 2000},
+	{"O1", R.outlet, 0, 2000, 1000, 2000, 300},
+	{"O2", R.outlet, 1000, 4000, 1000, 3000, 300},
+	{"SW1", R.switch, 2000, 0, 2000, 1000, 1050},
+	{"O3", R.outlet, 6000, 2000, 5000, 2000, 300},
+	{"SW3", R.switch, 5000, 0, 5000, 1000, 1050},
+	{"Lamp", R.ceiling, 5000, 2500},
+}
+local EXIST_CIRCUITS = {{1, "Conduit", {conduit = 1}}, {2, "Cable", {}},
+	{3, "Light", {}}}
+local EXIST_RUNS = {
+	{1, "Main board", "J1", 2, {exist_conduit = 1}, "N,L1"}, {1, "J1", "O1", 2},
+	{1, "O1", "O2", 1, {exist_conduit = 1}}, {1, "J1", "SW1", 2},
+	{2, "Main board", "O3", 2, {}, "N,L1"},
+	{3, "Main board", "SW3", 2, {}, "PE,N,L1"}, {3, "SW3", "Lamp", 2, {}, "PE,N,S(A)"},
+}
+
 local function build_case(boxes, controls, cs, runs, sets, tag)
 	local ops, ph = {}, {}
 	local function box(n)
@@ -2943,7 +3056,7 @@ local function build_case(boxes, controls, cs, runs, sets, tag)
 			ints[k] = v
 		end
 		ops[#ops + 1] = {op = "create", ent = {id = doc().placeholder(),
-				type = "erun", ints = ints, lists = {pts = {}}}}
+				type = "erun", ints = ints, strs = {exist = r[6]}, lists = {pts = {}}}}
 	end
 	for _, st in ipairs(sets or {}) do
 		local id = not st[3] and box(st[1])
@@ -3028,6 +3141,9 @@ local function try(what)
 		-- In the walls' cavities from SW K east, then 2500 mm along the
 		-- kitchen's outer wall, 50 mm off its line, to a ceiling box
 		run(2, "SW K", "Kitchen 1", 0, {8950, 3500, 8950, 1000})
+	elseif what == "exist_floor" then
+		-- The renovation's O1-O2 through the floor, its conduit not there
+		run(1, "O1", "O2", 1)
 	elseif what == "lone_run" then
 		-- The warnings' lone box put on circuit 1
 		run(1, "J1", "Lone", 2)
@@ -3093,6 +3209,51 @@ local function ctl_command(cmd, arg)
 		-- A box selected by name, as a click with Select does
 		select("ebox", by_name(arg).id)
 		log:info("fp elec pick " .. arg)
+	elseif cmd == "existcase" then
+		build_case(EXIST_BOXES, {{"SW3", 1, {"Lamp"}}}, EXIST_CIRCUITS, EXIST_RUNS, {},
+				"existcase")
+	elseif cmd == "existlink" then
+		-- The control change: SW1 linked to O2, which takes letter A
+		send({{op = "set", ent = {id = by_name("SW1").id,
+				lists = {controls1 = {by_name("O2").id}}}}}, done("existlink"))
+	elseif cmd == "pickrun" then
+		-- A run selected by its boxes' names, "pickrun SW3 Lamp"
+		local a, b = arg:match("^(%S+) (%S+)$")
+		for _, r in ipairs(doc().of_type("erun")) do
+			if r.ints.a == by_name(a).id and r.ints.b == by_name(b).id then
+				select("erun", r.id)
+			end
+		end
+		log:info("fp elec pickrun " .. arg)
+	elseif cmd == "exists" then
+		-- What is marked there already, every run's label, the warnings; the
+		-- View panel's existing parts drawn: boxes and runs, grey ones, the
+		-- labels with a "+"
+		E.elec_overlay(function() end, function() end)
+		local d, der, lines = doc(), E.elec_derived(), {}
+		for _, e in ipairs(d.of_type("erun")) do
+			lines[#lines + 1] = string.format("run %s-%s: exist '%s' conduit %d | %s%s",
+					el.box_name(d.ents, e.ints.a), el.box_name(d.ents, e.ints.b), e.strs.exist,
+					e.ints.exist_conduit, el.items_short(der.runs[e.id].items, der),
+					der.runs[e.id].exist and " | existing" or "")
+		end
+		for _, b in ipairs(d.of_type("ebox")) do
+			lines[#lines + 1] = b.ints.exist == 1 and "box " .. b.strs.name .. ": existing" or nil
+		end
+		for _, wn in ipairs(der.warnings) do
+			lines[#lines + 1] = "warning " .. wn.kind .. ": " .. wn.text
+		end
+		table.sort(lines)
+		local plus = 0
+		for c = 0, labels_node:GetNumChildren() - 1 do
+			plus = plus + (labels_node:GetChild(c):GetComponent("Text3D").text:find(" %+") and 1 or 0)
+		end
+		local n = label_counts
+		lines[#lines + 1] = string.format("drawn %d: boxes %d grey %d, runs %d grey %d, labels with + %d",
+				settings().el_exist, n.box or 0, n.exist_box or 0, n.run or 0, n.exist_run or 0, plus)
+		for _, l in ipairs(lines) do
+			log:info("fp elec exists " .. arg .. ": " .. l)
+		end
 	else
 		return false
 	end
