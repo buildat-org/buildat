@@ -8,8 +8,8 @@
 -- symbols, each named when pointed at; the tools place the board, place
 -- boxes, draw runs and link what a switch controls; the properties panel
 -- edits a box or a run and shows what electrical.lua derives for it; the
--- Circuits window lists and edits the circuits.
--- simplified: the plan view only; 3D shows none of it
+-- Circuits window lists and edits the circuits. In 3D the view shows the
+-- boxes' symbols at their places, and no runs.
 return function(E)
 local S, M, geom, magic, panel = E.S, E.M, E.geom, E.magic, E.panel
 local send, refresh_panels, pick_surface, cursor_floor = E.send, E.refresh_panels,
@@ -129,10 +129,28 @@ function E.elec_name(id)
 			(i.surface == 1 and ", surface" or ", flush")
 end
 
+-- A symbol's unit in mm: the View panel's, in plan mm; or the same on
+-- every zoom in pixels, 16 (8 px was too small to read: the user)
+local function sym_unit()
+	local mm = settings().el_sym
+	return mm > 0 and mm or 16 * mm_per_px()
+end
+
+-- **A stack in the plan**: a column out from the wall into the room, the
+-- lowest box nearest the wall as the wall folded down onto the floor
+-- would have it, a leader from the wall's point to the column; its
+-- symbols' origins this many units out
+-- simplified: one pitch for every symbol, the tallest's (a two-way
+-- switch's levers)
+local STACK_LEAD, STACK_PITCH = 1, 3.5
+
 -- The current layout's boxes, where the plan shows them: their symbol's
--- frame, u along the wall and v into the room (a ceiling box: the plan's)
+-- origin (x, z) and frame, u along the wall and v into the room (a
+-- ceiling box: the plan's); (wx, wz) the box's point on the wall's face;
+-- a stacked box's stack (lowest first) and its slot in it
 local function boxes_here()
 	local d, out = doc(), {}
+	local walls = {}
 	for _, b in ipairs(d.of_type("ebox")) do
 		local i = b.ints
 		if i.layout == S.layout then
@@ -145,21 +163,62 @@ local function boxes_here()
 					vx, vz = -vx, -vz
 				end
 			end
-			out[#out + 1] = {id = b.id, e = b, x = x, z = z, ux = ux, uz = uz,
-					vx = vx, vz = vz, wall = f and true}
+			local h = {id = b.id, e = b, x = x, z = z, wx = x, wz = z, ux = ux,
+					uz = uz, vx = vx, vz = vz, wall = f and true}
+			out[#out + 1] = h
+			if f then
+				local k = i.wall .. ":" .. i.side
+				walls[k] = walls[k] or {}
+				table.insert(walls[k], h)
+			end
+		end
+	end
+	local s = sym_unit()
+	for _, l in pairs(walls) do
+		table.sort(l, function(p, q)
+			local a, b = p.e.ints.along, q.e.ints.along
+			return a < b or a == b and p.id < q.id
+		end)
+		local i = 1
+		while l[i] do
+			local j = i
+			while l[j + 1] and l[j + 1].e.ints.along - l[i].e.ints.along <= el.STACK_MM do
+				j = j + 1
+			end
+			if j > i then
+				local st = {}
+				for k = i, j do
+					st[#st + 1] = l[k]
+				end
+				table.sort(st, function(p, q)
+					local a, b = p.e.ints.height, q.e.ints.height
+					return a < b or a == b and p.id < q.id
+				end)
+				local f = st[1]
+				for k, h in ipairs(st) do
+					local o = (STACK_LEAD + (k - 1) * STACK_PITCH) * s
+					h.wx, h.wz = f.wx, f.wz
+					h.x, h.z = f.wx + f.vx * o, f.wz + f.vz * o
+					h.stack, h.slot = st, k
+				end
+			end
+			i = j + 1
 		end
 	end
 	return out
 end
 
--- A symbol's unit in mm: the View panel's, in plan mm; or the same on
--- every zoom in pixels, 16 (8 px was too small to read: the user)
-local function sym_unit()
-	local mm = settings().el_sym
-	return mm > 0 and mm or 16 * mm_per_px()
+-- The direction along a wall a box's labels go: right, or up, on the
+-- screen
+local function label_u(ux, uz)
+	if ux < -1e-6 or (math.abs(ux) <= 1e-6 and uz < 0) then
+		return -ux, -uz
+	end
+	return ux, uz
 end
 
-local function box_at(x, z)
+-- The box whose symbol is at x, z, but skip's
+local function box_at(x, z, skip)
 	if not x then
 		return nil
 	end
@@ -171,11 +230,49 @@ local function box_at(x, z)
 	for _, b in ipairs(boxes_here()) do
 		local o = b.wall and s or 0
 		local dd = geom.len(b.x + b.vx * o - x, b.z + b.vz * o - z)
-		if dd <= math.max(snap, (b.wall and 2 or 1.3) * s) and dd < bd then
+		if b.id ~= skip and dd <= math.max(snap, (b.wall and 2 or 1.3) * s) and
+				dd < bd then
 			best, bd = b, dd
 		end
 	end
 	return best
+end
+
+-- **Each run's path as this floor's plan draws it**: r.on's, but a run
+-- within a stack, which has no length in the plan, beside the column from
+-- one symbol to the other, on the side its boxes' labels are not; each
+-- such run of a stack a lane further out. The second table: those runs'
+-- direction away from the column.
+-- simplified: the lanes' labels may meet when a stack has several runs
+local function plan_paths()
+	local d, der, s = doc(), E.elec_derived(), sym_unit()
+	local here = {}
+	for _, b in ipairs(boxes_here()) do
+		here[b.id] = b
+	end
+	local ids = {}
+	for id in pairs(der.runs) do
+		ids[#ids + 1] = id
+	end
+	table.sort(ids)
+	local out, away, lanes = {}, {}, {}
+	for _, id in ipairs(ids) do
+		local r, e = der.runs[id], d.ents[id]
+		local a, b = here[e.ints.a], here[e.ints.b]
+		if r.stack and a and b and a.stack and a.stack == b.stack then
+			local n = (lanes[a.stack] or 0) + 1
+			lanes[a.stack] = n
+			local ux, uz = label_u(a.ux, a.uz)
+			local o = (2.8 + 1.2 * (n - 1)) * s
+			local function at(m)
+				return {m.x + m.vx * s - ux * o, m.z + m.vz * s - uz * o}
+			end
+			out[id], away[id] = {at(a), at(b)}, {-ux, -uz}
+		else
+			out[id] = r.on[S.layout]
+		end
+	end
+	return out, away
 end
 
 local function run_at(x, z)
@@ -183,15 +280,12 @@ local function run_at(x, z)
 		return nil
 	end
 	local best, bd = nil, snap_radius()
-	for id, r in pairs(E.elec_derived().runs) do
-		local pts = r.on[S.layout]
-		if pts then
-			for i = 2, #pts do
-				local p, q = pts[i - 1], pts[i]
-				local _, _, _, dd = geom.nearest_on_segment(x, z, p[1], p[2], q[1], q[2])
-				if dd <= bd then
-					best, bd = id, dd
-				end
+	for id, pts in pairs(plan_paths()) do
+		for i = 2, #pts do
+			local p, q = pts[i - 1], pts[i]
+			local _, _, _, dd = geom.nearest_on_segment(x, z, p[1], p[2], q[1], q[2])
+			if dd <= bd then
+				best, bd = id, dd
 			end
 		end
 	end
@@ -217,7 +311,7 @@ end
 local function handle_at(x, z)
 	local id = S.primary
 	local r = S.sel[id] == "erun" and E.elec_derived().runs[id]
-	if not (x and r and r.on[S.layout] == r.pts) then
+	if not (x and r and plan_paths()[id] == r.pts) then
 		return nil
 	end
 	local best, bd = nil, snap_radius()
@@ -276,6 +370,29 @@ local function height_for(role, layout, x, z)
 	return h or el.ceiling_at(doc().ents, layout, x, z, geom) - st.el_h_junction
 end
 
+-- The boxes stacked at a wall's point, but skip
+local function stack_at(layout, wall, side, along, skip)
+	local out = {}
+	for _, b in ipairs(doc().of_type("ebox")) do
+		if b.id ~= skip and el.stacked(b, {ints = {layout = layout, wall = wall,
+				side = side, along = along}}) then
+			out[#out + 1] = b
+		end
+	end
+	return out
+end
+
+-- A height in a stack: h, but 300 mm over its top if a box is at h
+-- simplified: at h is within 100 mm of it, about a box's size
+local function free_height(st, h)
+	local top, taken = -math.huge, false
+	for _, b in ipairs(st) do
+		top = math.max(top, b.ints.height)
+		taken = taken or math.abs(b.ints.height - h) < 100
+	end
+	return taken and top + 300 or h
+end
+
 -- Where on a wall the pointer is: the wall, along it, and its face
 local function wall_point()
 	local s = pick_surface(false, function(k) return k == "wall" end)
@@ -310,7 +427,16 @@ function E.elec_drag(t)
 		for k, v in pairs(e.ints) do
 			ints[k] = v
 		end
-		return {kind = "elec", box = t.id, ints = ints}
+		-- Its height off the stacks it may join (h), and how far into the
+		-- room a stack draws its symbol (off)
+		local off = 0
+		for _, b in ipairs(boxes_here()) do
+			if b.id == t.id then
+				off = geom.len(b.x - b.wx, b.z - b.wz)
+			end
+		end
+		return {kind = "elec", box = t.id, ints = ints, off = off,
+				h = e.ints.wall ~= 0 and e.ints.height or nil}
 	elseif t.kind == "erun" and e and (t.pt or t.ins) then
 		return {kind = "elec", run = t.id, pt = t.pt, ins = t.ins}
 	end
@@ -347,39 +473,49 @@ function E.elec_drag_update(dg)
 		return
 	end
 	local i = dg.ints
-	-- A box on the ceiling dragged onto a wall goes on it, at its role's
-	-- height (a lamp's ceiling box not); one dragged off its wall, but a
-	-- switch's, an outlet's or the board's, goes on the ceiling. Crossing a
-	-- wall, a box is on it until the pointer is past it.
+	local x, z = cursor_floor()
+	-- Onto another wall box's symbol: into its stack (a lamp's ceiling box
+	-- not). A box on the ceiling dragged onto a wall goes on it, at its
+	-- role's height (a lamp's ceiling box not); one dragged off its wall,
+	-- but a switch's, an outlet's or the board's, goes on the ceiling.
+	-- Crossing a wall, a box is on it until the pointer is past it.
+	local onto = i.role ~= R.ceiling and box_at(x, z, dg.box)
 	local wp0 = i.wall == 0 and i.role ~= R.ceiling and wall_point()
-	if wp0 then
+	if onto and onto.wall then
+		local o = onto.e.ints
+		i.wall, i.along, i.side = o.wall, o.along, o.side
+	elseif wp0 then
 		i.wall, i.along, i.side = wp0.wall, wp0.along, wp0.side
-		i.height = height_for(i.role, i.layout, wp0.x, wp0.z)
-		return
-	end
-	if i.wall == 0 then
-		local x, z = snapped_cursor()
-		if x then
-			i.x, i.z = x, z
+		dg.h = height_for(i.role, i.layout, wp0.x, wp0.z)
+	elseif i.wall == 0 then
+		local sx, sz = snapped_cursor()
+		if sx then
+			i.x, i.z = sx, sz
 		end
 		return
+	else
+		local wp = wall_point()
+		local f = el.wall_line(doc().ents, i.wall, geom)
+		if wp and wp.wall ~= i.wall then
+			i.wall, i.along, i.side = wp.wall, wp.along, wp.side
+		elseif f and x and not wp and math.abs((x - f.ax) * f.uz - (z - f.az) * f.ux) >
+				3 * sym_unit() + dg.off and i.role ~= R.switch and
+				i.role ~= R.outlet and i.role ~= R.board then
+			i.wall, i.side, i.x, i.z = 0, 0, snapped_cursor()
+			return
+		elseif f and x then
+			local along = geom.snap((x - f.ax) * f.ux + (z - f.az) * f.uz, grid_step())
+			i.along = math.floor(math.max(0, math.min(f.len, along)) + 0.5)
+		end
 	end
-	local wp = wall_point()
-	if wp and wp.wall ~= i.wall then
-		i.wall, i.along, i.side = wp.wall, wp.along, wp.side
-		return
-	end
-	local f = el.wall_line(doc().ents, i.wall, geom)
-	local x, z = cursor_floor()
-	if f and x and not wp and math.abs((x - f.ax) * f.uz - (z - f.az) * f.ux) >
-			3 * sym_unit() and i.role ~= R.switch and i.role ~= R.outlet and
-			i.role ~= R.board then
-		i.wall, i.side, i.x, i.z = 0, 0, snapped_cursor()
-		return
-	end
-	if f and x then
-		local along = geom.snap((x - f.ax) * f.ux + (z - f.az) * f.uz, grid_step())
-		i.along = math.floor(math.max(0, math.min(f.len, along)) + 0.5)
+	-- **In a stack where it is**: at the stack's point, at a height none
+	-- of it has; out of one, at its own height again. Dragged along the
+	-- wall a stacked box leaves its stack, alone.
+	local st = stack_at(i.layout, i.wall, i.side, i.along, dg.box)
+	dg.h = dg.h or height_for(i.role, i.layout, el.box_xz(doc().ents, {ints = i}, geom))
+	i.height = free_height(st, dg.h)
+	if st[1] then
+		i.along = st[1].ints.along
 	end
 end
 
@@ -388,7 +524,8 @@ function E.elec_drag_end(dg)
 	if dg.box then
 		local e, i = d.ents[dg.box], dg.ints
 		if e and (i.wall ~= e.ints.wall or i.along ~= e.ints.along or
-				i.side ~= e.ints.side or i.x ~= e.ints.x or i.z ~= e.ints.z) then
+				i.side ~= e.ints.side or i.x ~= e.ints.x or i.z ~= e.ints.z or
+				i.wall ~= 0 and i.height ~= e.ints.height) then
 			send({{op = "set", ent = {id = dg.box, ints = i.wall ~= 0 and
 					{wall = i.wall, along = i.along, side = i.side,
 						height = i.height} or
@@ -419,16 +556,21 @@ function E.elec_drag_end(dg)
 	send({{op = "set", ent = {id = dg.run, lists = {pts = l}}}}, done("run points"))
 end
 
--- A new box: on the wall under the pointer, else on the ceiling there
-local function add_box(fields, at_wall_only)
-	local wp = wall_point()
+-- A new box: on the wall under the pointer, else on the ceiling there;
+-- onto, a wall box's place in the plan, into its stack. One at a stack's
+-- point joins it, at its role's height or over the stack's top.
+local function add_box(fields, at_wall_only, onto)
+	local wp = onto and {wall = onto.e.ints.wall, along = onto.e.ints.along,
+			side = onto.e.ints.side, x = onto.wx, z = onto.wz} or wall_point()
 	local ints = {}
 	for k, v in pairs(fields) do
 		ints[k] = v
 	end
 	if wp then
-		ints.wall, ints.along, ints.side = wp.wall, wp.along, wp.side
-		ints.height = height_for(ints.role, S.layout, wp.x, wp.z)
+		local st = stack_at(S.layout, wp.wall, wp.side, wp.along)
+		ints.wall, ints.along, ints.side = wp.wall, st[1] and st[1].ints.along or
+				wp.along, wp.side
+		ints.height = free_height(st, height_for(ints.role, S.layout, wp.x, wp.z))
 	elseif at_wall_only then
 		doc().notice("A board goes on a wall: click one")
 		return
@@ -481,14 +623,16 @@ E.tools.eboard = {
 
 E.tools.ebox = {
 	label = "Box",
+	-- A click on a wall box's symbol adds to its stack (a ceiling box's
+	-- selects it)
 	press = function()
 		local b = box_at(cursor_floor())
-		if b then
+		if b and not b.wall then
 			return select("ebox", b.id)
 		end
 		local e = S.elec
 		local ints = add_box({role = e.role, surface = e.surface,
-				outlet = e.outlet, count = e.count, gangs = e.gangs})
+				outlet = e.outlet, count = e.count, gangs = e.gangs}, false, b)
 		if ints then
 			send({{op = "create", ent = {id = doc().placeholder(), type = "ebox",
 					ints = ints}}}, done("box placed"))
@@ -496,14 +640,16 @@ E.tools.ebox = {
 	end,
 	guide = function(g, hl)
 		local b = box_at(cursor_floor())
-		if b then
+		if b and not b.wall then
 			g.left = "select " .. E.elec_name(b.id)
 			return
 		end
-		local wp = wall_point()
+		local wp = b and {wall = b.e.ints.wall, along = b.e.ints.along,
+				side = b.e.ints.side} or wall_point()
 		local what = el.ROLE_NAMES[S.elec.role]:lower() ..
 				(S.elec.surface == 1 and ", surface" or ", flush")
-		g.left = wp and "put a " .. what .. " on wall " .. wp.wall or
+		g.left = wp and "put a " .. what .. (stack_at(S.layout, wp.wall, wp.side,
+				wp.along)[1] and " in the stack" or "") .. " on wall " .. wp.wall or
 				"put a " .. what .. " on the ceiling here"
 	end,
 }
@@ -542,9 +688,15 @@ E.tools.erun = {
 				pts[#pts + 1] = p[1]
 				pts[#pts + 1] = p[2]
 			end
+			-- Within a stack: up the wall, in its cavity if it has one
+			local route, a = S.elec.route, doc().ents[dr.a]
+			if #pts == 0 and a and el.stacked(a, b.e) then
+				local w = doc().ents[b.e.ints.wall]
+				route = w and w.ints.cavity == 1 and 0 or 3
+			end
 			send({{op = "create", ent = {id = doc().placeholder(), type = "erun",
 					ints = {circuit = current_circuit().id, a = dr.a, b = b.id,
-					route = S.elec.route}, lists = {pts = pts}}}}, done("run drawn"))
+					route = route}, lists = {pts = pts}}}}, done("run drawn"))
 			S.elec.draw = nil
 		elseif not b and x then
 			if S.layout ~= dr.layout then
@@ -1333,9 +1485,13 @@ local function build_lines(y)
 	-- from below
 	-- simplified: at the longest segment's middle, which a short one's
 	-- boxes may be under
+	-- A run within a stack beside its column (plan_paths), both its
+	-- labels on the side away from it, a tick to each symbol
+	local paths, away = plan_paths()
 	for id, r in pairs(der.runs) do
 		local e = d.ents[id]
-		local pts = r.on[S.layout]
+		local pts = paths[id]
+		local aw = away[id]
 		if pts then
 			local c = d.ents[e.ints.circuit]
 			local col = circuit_color(c)
@@ -1353,6 +1509,11 @@ local function build_lines(y)
 				end
 			end
 			local p, q = pts[li - 1], pts[li]
+			if aw then
+				for _, m in ipairs({p, q}) do
+					add(m[1], m[2], m[1] - aw[1] * 0.8 * s, m[2] - aw[2] * 0.8 * s, col)
+				end
+			end
 			local ux, uz = 1, 0
 			if long > 0 then
 				ux, uz = (q[1] - p[1]) / long, (q[2] - p[2]) / long
@@ -1365,9 +1526,7 @@ local function build_lines(y)
 							col)
 				end
 			end
-			if ux < -1e-6 or (math.abs(ux) <= 1e-6 and uz < 0) then
-				ux, uz = -ux, -uz
-			end
+			ux, uz = label_u(ux, uz)
 			-- Up on the text: the run's left as it reads
 			local vx, vz = -uz, ux
 			local yaw = math.deg(math.atan2(-uz, ux))
@@ -1401,15 +1560,35 @@ local function build_lines(y)
 			if #num > 0 then
 				over[#over + 1] = table.concat(num, "  ")
 			end
-			if #over > 0 then
-				text3d(mx + vx * gap, y, mz + vz * gap, table.concat(over, "\n"),
-						fit(over), col, yaw, magic.HA_CENTER, magic.VA_BOTTOM)
-			end
 			if on(1) then
-				local t = el.items_short(r.items, der)
-				text3d(mx - vx * gap, y, mz - vz * gap, t, fit({t}), col, yaw,
-						magic.HA_CENTER, magic.VA_TOP)
 				count("conductors")
+			end
+			if aw then
+				-- A stack's run: its labels in one block, level, away from the
+				-- column at the run's middle, at the text's size
+				local t = on(1) and {el.items_short(r.items, der)} or {}
+				for _, l in ipairs(over) do
+					t[#t + 1] = l
+				end
+				local ha, va = magic.HA_CENTER, aw[2] < 0 and magic.VA_TOP or
+						magic.VA_BOTTOM
+				if math.abs(aw[1]) > math.abs(aw[2]) then
+					ha, va = aw[1] < 0 and magic.HA_RIGHT or magic.HA_LEFT, magic.VA_CENTER
+				end
+				if #t > 0 then
+					text3d(mx + aw[1] * 0.8 * s, y, mz + aw[2] * 0.8 * s,
+							table.concat(t, "\n"), tm, col, 0, ha, va)
+				end
+			else
+				if #over > 0 then
+					text3d(mx + vx * gap, y, mz + vz * gap, table.concat(over, "\n"),
+							fit(over), col, yaw, magic.HA_CENTER, magic.VA_BOTTOM)
+				end
+				if on(1) then
+					local t = el.items_short(r.items, der)
+					text3d(mx - vx * gap, y, mz - vz * gap, t, fit({t}), col, yaw,
+							magic.HA_CENTER, magic.VA_TOP)
+				end
 			end
 		end
 	end
@@ -1422,6 +1601,10 @@ local function build_lines(y)
 			add(b.x + (ux * ax + vx * az) * s, b.z + (uz * ax + vz * az) * s,
 					b.x + (ux * bx + vx * bz) * s, b.z + (uz * bx + vz * bz) * s, col)
 		end, b.e, der.gangs)
+		-- A stack's leader, from the wall's point to its column
+		if b.slot == 1 then
+			add(b.wx, b.wz, b.x, b.z, col)
+		end
 		local lines = {}
 		-- (a board's and an equipment box's name always, as before)
 		if b.e.strs.name ~= "" and (on(32) or i.role == R.board or
@@ -1436,7 +1619,9 @@ local function build_lines(y)
 			lines[#lines + 1] = inserts_short(der, b.e)
 			count("inserts")
 		end
-		if on(16) and i.wall ~= 0 then
+		-- (a stacked box's always: its place in the column says only its
+		-- order)
+		if (on(16) or b.stack) and i.wall ~= 0 then
 			lines[#lines + 1] = "h " .. i.height
 			count("height")
 		end
@@ -1449,9 +1634,7 @@ local function build_lines(y)
 				text3d(b.x + 0.9 * s, y, b.z + 0.9 * s, text, tm, TEXT, 0,
 						magic.HA_LEFT, magic.VA_BOTTOM)
 			else
-				if ux < -1e-6 or (math.abs(ux) <= 1e-6 and uz < 0) then
-					ux, uz = -ux, -uz
-				end
+				ux, uz = label_u(ux, uz)
 				local ha, va = magic.HA_LEFT, vz > 0 and magic.VA_BOTTOM or
 						magic.VA_TOP
 				if math.abs(vx) > math.abs(vz) then
@@ -1559,10 +1742,127 @@ local function build_lines(y)
 	end
 end
 
+-- A tooltip's text: the name, a wall box's height, a run's length up a
+-- stack
+local function tip(id)
+	local e, r = doc().ents[id], E.elec_derived().runs[id]
+	return E.elec_name(id) .. (e.type == "ebox" and e.ints.wall ~= 0 and
+			", at " .. e.ints.height .. " mm" or r and r.stack and
+			string.format(", up the wall %d mm", math.floor(r.len + 0.5)) or "")
+end
+
+-- **The boxes in 3D** (the user: "to check their placement, as
+-- symbols", every box in a stack too): a wall box's symbol on the wall's
+-- face, in its plane, the symbol's v (into the room in the plan) up and
+-- its middle at the box's height, u along the wall to the right as seen
+-- from the room; a ceiling box's under the ceiling, in the plan's frame.
+-- Lines, depth tested and 5 mm off the face, so that a wall hides those
+-- behind it and not its own. No runs, no controls. Hidden with their
+-- layouts as the building's are. Built again on a change, drawn each
+-- frame by the debug renderer: it draws after the 3D view's tone map and
+-- eye (FpFrame), which made line geometry in the scene (as the plan's)
+-- white on a sunlit wall.
+-- simplified: 40 mm a symbol unit while the View panel's is the
+-- screen's; a tooltip is the nearest symbol's within 20 px, a wall in
+-- front of it or not
+local boxes3d_key, boxes3d_segs, boxes3d_at, boxes3d_counts = nil, {}, {}, {}
+local OFF3D, UNIT3D = 5, 40
+local function build3d()
+	boxes3d_segs, boxes3d_at, boxes3d_counts = {}, {}, {}
+	local d, der, st = doc(), E.elec_derived(), settings()
+	local s = st.el_sym > 0 and st.el_sym or UNIT3D
+	local cur = E.place.current()
+	for _, l in ipairs(d.of_type("layout")) do
+		local rel = E.place.rel(l.ints, cur)
+		local function V(p)
+			local x, y, z = E.place.point(rel, p[1], p[2], p[3])
+			return magic.Vector3(W(x), W(y), W(z))
+		end
+		local function add(p, q, c)
+			boxes3d_segs[#boxes3d_segs + 1] = {l.id, V(p), V(q), c}
+		end
+		for _, b in ipairs(d.of_type("ebox")) do
+			local i = b.ints
+			if i.layout == l.id then
+				local f = i.wall ~= 0 and el.wall_line(d.ents, i.wall, geom)
+				local x, z = el.box_xz(d.ents, b, geom)
+				local h = el.box_height(d.ents, b, geom)
+				local map
+				if f then
+					local nx, nz = -f.uz, f.ux
+					if i.side == 1 then
+						nx, nz = -nx, -nz
+					end
+					x, z = x + nx * OFF3D, z + nz * OFF3D
+					map = function(a, c)
+						return {x - nz * a * s, h + (c - 1) * s, z + nx * a * s}
+					end
+				else
+					h = h - OFF3D
+					map = function(a, c)
+						return {x + a * s, h, z + c * s}
+					end
+				end
+				symbol(function(ax, az, bx, bz)
+					add(map(ax, az), map(bx, bz), i.surface == 1 and SURFACE or DARK)
+				end, b, der.gangs)
+				local kind = el.ROLE_NAMES[i.role]
+				boxes3d_counts[kind] = (boxes3d_counts[kind] or 0) + 1
+				local wx, wy, wz = E.place.point(rel, x, h, z)
+				boxes3d_at[#boxes3d_at + 1] = {id = b.id, x = wx, y = wy, z = wz,
+						layout = l.id}
+			end
+		end
+	end
+end
+
+-- Each frame: the 3D symbols built again on a change, drawn with their
+-- layouts, and the tooltip
+local function boxes3d()
+	if not (S.electrical and S.view ~= "2d") then
+		return
+	end
+	local key = gen .. ":" .. M.build_gen .. ":" .. settings().el_sym .. ":" ..
+			tostring(S.layout)
+	if key ~= boxes3d_key then
+		boxes3d_key = key
+		build3d()
+	end
+	local shown = E.place.shown
+	for _, sg in ipairs(boxes3d_segs) do
+		if shown[sg[1]] ~= false then
+			E.debug:AddLine(sg[2], sg[3], sg[4], true)
+		end
+	end
+	if E.over_ui() or S.captured then
+		return
+	end
+	local w, h = magic.graphics.width, magic.graphics.height
+	local yaw, pitch = math.rad(S.yaw), math.rad(S.pitch)
+	local fx, fy, fz = math.sin(yaw) * math.cos(pitch), -math.sin(pitch),
+			math.cos(yaw) * math.cos(pitch)
+	local best, bd = nil, 20
+	for _, a in ipairs(boxes3d_at) do
+		local px, py, pz = W(a.x), W(a.y), W(a.z)
+		if shown[a.layout] ~= false and
+				(px - S.pos.x) * fx + (py - S.pos.y) * fy + (pz - S.pos.z) * fz > 0 then
+			local p = E.cam3d:WorldToScreenPoint(magic.Vector3(px, py, pz))
+			local dd = geom.len(p.x * w - S.mx, p.y * h - S.my)
+			if dd < bd then
+				best, bd = a, dd
+			end
+		end
+	end
+	if best then
+		world_label(best.x, best.y, best.z, tip(best.id))
+	end
+end
+
 -- Each frame in the plan view, from draw_overlay: the dimming, the
 -- layer, the labels, what is pointed at, the run being drawn and a
--- switch's links
+-- switch's links; in 3D, the boxes
 function E.elec_overlay(line, dashed)
+	boxes3d()
 	local on = S.electrical and S.view == "2d"
 	local aw, ao = dim_alphas()
 	dim_node.enabled = on and aw > 0
@@ -1637,16 +1937,21 @@ function E.elec_overlay(line, dashed)
 	-- The selection, where a drag has it: a run's points and the middles
 	-- of its segments (a point added there) on the floor it was drawn on
 	local dg = S.drag and S.drag.kind == "elec" and S.drag
+	local paths = plan_paths()
+	local here = {}
+	for _, b in ipairs(boxes_here()) do
+		here[b.id] = b
+	end
 	for id, kind in pairs(S.sel) do
 		local r = kind == "erun" and der.runs[id]
 		local pts = r and (dg and dg.run == id and dg.x and drag_pts(dg) or
-				r.on[S.layout])
+				paths[id])
 		if pts then
 			local h = 6 * mm_per_px()
 			for j = 2, #pts do
 				line(pts[j - 1][1], pts[j - 1][2], pts[j][1], pts[j][2], accent)
 			end
-			for _, hd in ipairs(r.on[S.layout] == r.pts and not dg and
+			for _, hd in ipairs(paths[id] == r.pts and not dg and
 					handles(r) or {}) do
 				if hd.pt then
 					for _, s in ipairs({{-h, -h, h, -h}, {h, -h, h, h}, {h, h, -h, h},
@@ -1659,9 +1964,12 @@ function E.elec_overlay(line, dashed)
 				end
 			end
 		elseif kind == "ebox" and d.ents[id] then
+			-- (a stacked box's at its symbol; a dragged one's where it goes)
 			local x, z = el.box_xz(d.ents, d.ents[id], geom)
 			if dg and dg.box == id then
 				x, z = el.box_xz(d.ents, {ints = dg.ints}, geom)
+			elseif here[id] then
+				x, z = here[id].x, here[id].z
 			end
 			local s = 1.75 * sym_unit()
 			for t = 0, 15 do
@@ -1714,7 +2022,7 @@ function E.elec_overlay(line, dashed)
 		local b = box_at(x, z)
 		local r = not b and run_at(x, z)
 		if b or r then
-			world_label(x, 0, z - 24 * mm_per_px(), E.elec_name(b and b.id or r))
+			world_label(x, 0, z - 24 * mm_per_px(), tip(b and b.id or r))
 		end
 	end
 end
@@ -2000,7 +2308,70 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		-- What is selected: its name and height
 		local e = S.primary and doc().ents[S.primary]
 		log:info("fp elec sel " .. arg .. ": " .. (e and e.type == "ebox" and
-				el.box_name(doc().ents, e.id) .. " height " .. e.ints.height or "none"))
+				el.box_name(doc().ents, e.id) .. " height " .. e.ints.height or
+				e and e.type == "erun" and "run " .. el.box_name(doc().ents, e.ints.a) ..
+				"-" .. el.box_name(doc().ents, e.ints.b) or "none"))
+	elseif cmd == "runset" then
+		-- A field of the selected run, as its properties set it
+		local k, v = arg:match("^(%S+) (%-?%d+)$")
+		local e = S.primary and doc().ents[S.primary]
+		if e and e.type == "erun" then
+			send({{op = "set", ent = {id = e.id, ints = {[k] = tonumber(v)}}}},
+					done("runset " .. arg))
+		end
+	elseif cmd == "stack" then
+		-- Each stack in the plan, its column from the wall out: the boxes,
+		-- their heights and their symbols' distances from the wall's point
+		local seen, n = {}, 0
+		for _, b in ipairs(boxes_here()) do
+			if b.stack and not seen[b.stack] then
+				seen[b.stack], n = true, n + 1
+				local t = {}
+				for k, m in ipairs(b.stack) do
+					t[k] = string.format("%s h %d out %d", el.box_name(doc().ents, m.id),
+							m.e.ints.height, math.floor(geom.len(m.x - m.wx, m.z - m.wz) + 0.5))
+				end
+				log:info("fp elec stack " .. arg .. ": " .. table.concat(t, ", "))
+			end
+		end
+		log:info("fp elec stack " .. arg .. ": " .. n .. " stacks")
+	elseif cmd == "cam3d" then
+		-- The 3D view from x y z mm, turned yaw and pitch degrees
+		local v = {}
+		for w in arg:gmatch("%S+") do
+			v[#v + 1] = tonumber(w)
+		end
+		M.pick_view("3d")
+		S.pos = {x = W(v[1]), y = W(v[2]), z = W(v[3])}
+		S.yaw, S.pitch = v[4], v[5]
+		S.dirty = true
+		refresh_panels()
+		log:info("fp elec cam3d: " .. arg)
+	elseif cmd == "probe3d" then
+		-- The 3D symbols by kind; each wall box's middle, its floor's and
+		-- its ceiling's on the screen, in pixels
+		local w, h = magic.graphics.width, magic.graphics.height
+		local function px(x, y, z)
+			local p = E.cam3d:WorldToScreenPoint(magic.Vector3(W(x), W(y), W(z)))
+			return string.format("%d %d", math.floor(p.x * w + 0.5), math.floor(p.y * h + 0.5))
+		end
+		local kinds = {}
+		for k, c in pairs(boxes3d_counts) do
+			kinds[#kinds + 1] = k .. " " .. c
+		end
+		table.sort(kinds)
+		log:info("fp elec probe3d " .. arg .. ": " .. tostring(S.electrical and
+				S.view ~= "2d") .. ", symbols " .. table.concat(kinds, ", "))
+		local d = doc()
+		for _, a in ipairs(boxes3d_at) do
+			local b = d.ents[a.id]
+			if b.ints.wall ~= 0 and b.ints.layout == S.layout then
+				log:info(string.format("fp elec probe3d %s: %s h %d at %s, floor %s, ceiling %s",
+						arg, el.box_name(d.ents, a.id), b.ints.height, px(a.x, a.y, a.z),
+						px(a.x, 0, a.z), px(a.x, el.ceiling_at(d.ents, S.layout, a.x, a.z,
+						geom), a.z)))
+			end
+		end
 	elseif cmd == "riser" then
 		-- A floor above, a ceiling box on it 1 m east of J1 and a run of
 		-- circuit 1 up to it; then that floor's plan, logging whether it
