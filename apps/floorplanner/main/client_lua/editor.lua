@@ -760,6 +760,7 @@ end
 
 local palette_rows = {}
 local palette_key = nil
+M.PLASTIC_RGB = 0xf2f2f0
 -- Grows with every new palette texture, whose rows the meshes point at
 E.palette_gen = 0
 
@@ -795,10 +796,10 @@ local function palette_texture()
 	end
 	palette_key = key
 	palette_rows = {}
-	-- The two rows of nothing, a preview's for each type, the entries, then
-	-- the ground's ([FP_DAYLIGHT])
-	local n = #entries + 2 + #MATERIAL_KINDS + 1 + 1
-	M.ground_row = n - 1
+	-- The two rows of nothing, a preview's for each type, the entries, the
+	-- electrical boxes' white plastic, then the ground's ([FP_DAYLIGHT])
+	local n = #entries + 2 + #MATERIAL_KINDS + 1 + 2
+	M.ground_row, M.plastic_row = n - 1, n - 2
 	local image = magic.Image:new()
 	assert(image:SetSize(8, n, 4), "Image:SetSize")
 	local function put(x, y, rgb, a)
@@ -852,6 +853,12 @@ local function palette_texture()
 		palette_rows[e.id] = i + 2 + #MATERIAL_KINDS
 		put_row(i + 2 + #MATERIAL_KINDS, e.ints)
 	end
+	-- [FP_ELECTRICAL] A box with no material: drywall's look, smoother
+	-- simplified: a pick (the user's: white plastic, or the closest); its
+	-- own row, the plan's palette may have nothing like it
+	local plastic = kind_preview(0)
+	plastic.base, plastic.roughness, plastic.specular = M.PLASTIC_RGB, 300, 400
+	put_row(M.plastic_row, plastic)
 	-- The ground: the shader's own type 11, grass or snow in its own
 	-- colour; the knob is green 0, dry 0.5, snow 1
 	put(0, M.ground_row, ground, 11 * 20 / 255)
@@ -1210,6 +1217,7 @@ E.ground_node, E.images_node, E.is_lamp_entry, E.kelvin_rgb = ground_node, image
 E.lamp_on, E.lamps_node, E.lit_material, E.log = lamp_on, lamps_node, lit_material, log
 E.magic, E.node_pos, E.of_type, E.overhead_node = magic, node_pos, of_type, overhead_node
 E.palette_texture, E.pieces_node, E.place, E.rgb_color = palette_texture, pieces_node, place, rgb_color
+E.palette_rgb = palette_rgb
 E.room_at, E.room_ceiling, E.row, E.scene = room_at, room_ceiling, row, scene
 E.settings, E.sun, E.sun_node, E.tri = settings, sun, sun_node, tri
 E.voxel_bounds, E.wall_between, E.wall_frame, E.wall_span = voxel_bounds, wall_between, wall_frame, wall_span

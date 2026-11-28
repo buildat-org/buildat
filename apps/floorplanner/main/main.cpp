@@ -432,6 +432,13 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"count", 1, 8, 1},
 		{"gangs", 1, 2, 1},
 		{"fuse", 1, 1000, 25},     // a board's main fuse, A
+		// Its cuboid in 3D: wide along its wall (a ceiling box's along x),
+		// high up it (along z), deep out of its face; 0 its role's
+		// (electrical.lua's box_size). Its material, 0 white plastic.
+		{"size_w", 0, 5000, 0},
+		{"size_h", 0, 5000, 0},
+		{"size_d", 0, 5000, 0},
+		{"mat", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 	}, {
 		{"name", ""},              // a board's, an equipment box's label
 	}, {

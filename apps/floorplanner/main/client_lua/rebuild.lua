@@ -1813,8 +1813,27 @@ local function build_layout(seen_voxels, wells)
 			end
 		end
 	end
-	M.tri_occ, M.tri_occ_fn, M.tri_sides = 0, occ_fn, nil
-	M.geo_owner = nil
+	M.geo_owner, M.tri_sides = nil, nil
+	-- [FP_ELECTRICAL] **The electrical boxes**, plain cuboids of their size
+	-- and material (electrical.lua's box_solid), Electrical on or off; in
+	-- 3D only, as the doors' parts (the plan view draws their symbols)
+	local el = E.electrical
+	for _, b in ipairs(el and of_type("ebox") or {}) do
+		if b.ints.layout == S.view_layout then
+			local s = el.box_solid(E.doc.ents, b, geom)
+			local g, node = geometry(P.pieces)
+			node.position = magic.Vector3(W(s.x), W(s.y), W(s.z))
+			node.rotation = magic.Quaternion(0, s.yaw, 0)
+			node.enabled = S.view ~= "2d"
+			E.ebox_nodes[#E.ebox_nodes + 1] = {node = node, layout = S.view_layout,
+					role = b.ints.role}
+			M.tri_occ = M.inst_occlusion({x = s.fx + s.nx * 100, z = s.fz + s.nz * 100})
+			box_geometry(g, W(s.hx), W(s.hy), W(s.hz), b.ints.mat ~= 0 and
+					row(b.ints.mat) or M.plastic_row)
+			commit(g, lit_material)
+		end
+	end
+	M.tri_occ, M.tri_occ_fn = 0, occ_fn
 	-- A floor is something to stand on, when walking up to another layout
 	for _, r in pairs(E.room_data) do
 		for _, pts in ipairs(r.floor or {}) do
@@ -1851,7 +1870,7 @@ rebuild = function()
 	for _, n in ipairs(E.built) do
 		n:Remove()
 	end
-	E.built = {}
+	E.built, E.ebox_nodes = {}, {}
 	local cur = place.current()
 	local order = {}
 	for _, l in ipairs(E.doc.of_type("layout")) do
