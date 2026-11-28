@@ -136,6 +136,53 @@ function M.box_height(ents, b, geom)
 	return M.ceiling_at(ents, b.ints.layout, x, z, geom)
 end
 
+-- **A box's cuboid in 3D** (a tester: "boxes with no details on them,
+-- with a selectable material and dimensions"): w along its wall (a
+-- ceiling box's along x), h up it (along z), d out of its face, mm; a
+-- field's 0 its role's
+-- simplified: picks (the user accepted): flush 80 x 80 and 10 proud of
+-- the face, surface 45 deep, the board 400 x 500 x 100; a ceiling box as
+-- a wall box of its kind
+function M.box_size(b)
+	local i = b.ints
+	local w, h, d = 80, 80, i.surface == 1 and 45 or 10
+	if i.role == M.ROLE.board then
+		w, h, d = 400, 500, 100
+	end
+	local function f(v, def)
+		return (v or 0) > 0 and v or def
+	end
+	return f(i.size_w, w), f(i.size_h, h), f(i.size_d, d)
+end
+
+-- Where its cuboid is in its layout: the middle (x, y, z), turned yaw
+-- degrees about the vertical, half sizes (hx, hy, hz) in that frame; the
+-- front face's middle (fx, fy, fz), its normal (nx, ny, nz) and size (fw
+-- by fh). A wall box's back on the wall's face, its middle at its height;
+-- a ceiling box's top on the ceiling.
+function M.box_solid(ents, b, geom)
+	local w, h, d = M.box_size(b)
+	local x, z = M.box_xz(ents, b, geom)
+	local y = M.box_height(ents, b, geom)
+	local f = b.ints.wall ~= 0 and M.wall_line(ents, b.ints.wall, geom)
+	local s = {fw = w, fh = h}
+	if f then
+		local nx, nz = -f.uz, f.ux
+		if b.ints.side == 1 then
+			nx, nz = -nx, -nz
+		end
+		s.nx, s.ny, s.nz = nx, 0, nz
+		s.yaw = math.deg(math.atan2(-f.uz, f.ux))
+		s.hx, s.hy, s.hz = w / 2, h / 2, d / 2
+	else
+		s.nx, s.ny, s.nz = 0, -1, 0
+		s.yaw, s.hx, s.hy, s.hz = 0, w / 2, d / 2, h / 2
+	end
+	s.x, s.y, s.z = x + s.nx * d / 2, y + s.ny * d / 2, z + s.nz * d / 2
+	s.fx, s.fy, s.fz = x + s.nx * d, y + s.ny * d, z + s.nz * d
+	return s
+end
+
 local function placement(ents, layout)
 	local l = ents[layout]
 	return l and l.ints or {x = 0, y = 0, z = 0, yaw = 0}
