@@ -295,7 +295,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		// 3 hidden, walls 0-2 the same, outlines 1 grey 0 off, and the
 		// labels drawn: bits 1 conductors, 2 cable, 4 circuit, 8 length,
 		// 16 box height, 32 box name, 64 switch inserts, 128 the legend;
-		// the warnings' markers 1 on, 0 off (for a printout)
+		// the warnings' markers 1 on, 0 off (for a printout); the circuits
+		// shown: 0 all, -1 power, -2 data, n the circuit numbered n (a
+		// printout a circuit)
 		// simplified: picks: the symbols and the dimming as before, text
 		// 100 mm, the circuit numbers only
 		{"el_sym", 0, 1000, 0},
@@ -305,6 +307,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"el_outline", 0, 1, 1},
 		{"el_labels", 0, 255, 4},
 		{"el_warn", 0, 1, 1},
+		{"el_circuit", -2, 999, 0},
 	}, {}, {}, true},
 	// A floor or a building placed in the world ([FP_LAYOUTS]): its own
 	// coordinates turned by yaw (millidegrees) and moved to x, y, z. The
