@@ -117,6 +117,17 @@ function M.ceiling_at(ents, layout, x, z, geom)
 			settings(ents).ceiling or 2600
 end
 
+-- **A stack**: boxes on one face of a wall at one point, at different
+-- heights (the user: "an outlet near the floor, and a switch box at hand
+-- level, right on top of each other")
+-- simplified: within 50 mm along, two at a time
+M.STACK_MM = 50
+function M.stacked(a, b)
+	local i, j = a.ints, b.ints
+	return i.wall ~= 0 and i.wall == j.wall and i.side == j.side and
+			i.layout == j.layout and math.abs(i.along - j.along) <= M.STACK_MM
+end
+
 function M.box_height(ents, b, geom)
 	if b.ints.wall ~= 0 then
 		return b.ints.height
@@ -144,7 +155,10 @@ end
 -- A run's path in its a box's layout: {{x, z}, ...} from a's face through
 -- its points to b's, b's height there, and the height of the route's
 -- horizontal part. Its length is the path's plus the drops from each box
--- to that height: a riser's is the floors' difference.
+-- to that height: a riser's is the floors' difference. A run within a
+-- stack, with no points, goes up the wall from one box to the other,
+-- whatever its route (the floor's or the ceiling's took it down or up and
+-- back), and the fifth value says so.
 function M.run_path(ents, r, geom)
 	local a, b = ents[r.ints.a], ents[r.ints.b]
 	local la = a.ints.layout
@@ -159,6 +173,9 @@ function M.run_path(ents, r, geom)
 	bx, hb, bz = between(ents, b.ints.layout, la, bx, hb, bz, geom)
 	pts[#pts + 1] = {bx, bz}
 	local ha = M.box_height(ents, a, geom)
+	if #p == 0 and M.stacked(a, b) then
+		return pts, 0, math.abs(ha - hb), math.max(ha, hb), true
+	end
 	local route = r.ints.route
 	local e
 	if route == 1 then
@@ -542,7 +559,8 @@ function M.items_short(items, der)
 end
 
 -- Everything derived: runs[id] = {pts, on, len, horiz, vert, elev, items,
--- count, text, cable, section, conduit, conduit_d, warn}; gangs["box:gang"]
+-- count, text, cable, section, conduit, conduit_d, warn, stack (within
+-- one)}; gangs["box:gang"]
 -- = the insert's kind; boxes[id] = {inserts}; groups = {{name, circuit,
 -- chain, loads, feed, last, letter}}; circuits[id] = {warn = {...}}
 function M.derive(ents, geom)
@@ -568,7 +586,7 @@ function M.derive(ents, geom)
 	table.sort(rids)
 	for _, id in ipairs(rids) do
 		local r = ents[id]
-		local pts, horiz, vert, elev = M.run_path(ents, r, geom)
+		local pts, horiz, vert, elev, stack = M.run_path(ents, r, geom)
 		-- Where each floor's plan draws it: a riser on both its floors
 		local la, lb = ents[r.ints.a].ints.layout, ents[r.ints.b].ints.layout
 		local on = {[la] = pts}
@@ -580,7 +598,7 @@ function M.derive(ents, geom)
 			end
 		end
 		out.runs[id] = {pts = pts, on = on, horiz = horiz, vert = vert,
-				elev = elev, len = horiz + vert, items = {}}
+				elev = elev, len = horiz + vert, items = {}, stack = stack}
 		table.insert(by_circuit[r.ints.circuit], r)
 	end
 	local groups = control_groups(ents)
