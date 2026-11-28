@@ -1,6 +1,6 @@
 #!/bin/bash
 # tier: full
-# cost: ~1 min (2026-11-28)
+# cost: ~1 min (2026-11-29)
 # covers: apps/floorplanner/main/client_lua/electrical.lua apps/floorplanner/main/client_lua/tool_electrical.lua
 # [FP_ELECTRICAL] (12) Runs drawn bowed, on electrical_check.sh's case
 # and a kitchen lamp more, its run drawn from it to KJ by the Run tool (so
@@ -10,7 +10,8 @@
 # on its arc's apex, not on its chord's middle; a point added from the
 # arc's middle by Select's drag, the curve through it rounded (no corner
 # over 20 degrees between its drawn lines); each run's labels half way
-# along its drawn line, along it there. Shots of the living room and the
+# along its drawn line, or a fifth or more off where they would meet
+# another label, along it there. Shots of the living room and the
 # kitchen with labels on, and of the run with its point (KEEP_TMP=1 keeps
 # them).
 #   apps/floorplanner/electrical_bow_check.sh
@@ -152,20 +153,31 @@ for name, (_, p) in cv.items():
 			worst = max(worst, ang)
 print("the point's curve %.0f mm from it at the nearest; the sharpest turn of any run %.1f degrees" % (near, worst))
 assert near < 400 and worst < 20, (near, worst)
-# The labels half way along each drawn line, along its direction there
+# The labels half way along each drawn line, along its direction there;
+# or, where they would meet another label or a symbol, at two fifths,
+# three fifths and so on (tool_electrical.lua's placement)
+moved = []
 for name, (lab, p) in curves("labelled").items():
 	seg = [dist(a, b) for a, b in zip(p, p[1:])]
-	h = sum(seg) / 2
-	for (a, b), l in zip(zip(p, p[1:]), seg):
-		if l > 0 and h <= l:
-			at = (a[0] + (b[0] - a[0]) * h / l, a[1] + (b[1] - a[1]) * h / l)
-			d = ((b[0] - a[0]) / l, (b[1] - a[1]) / l)
+	found = None
+	for f in (0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8):
+		h = sum(seg) * f
+		for (a, b), l in zip(zip(p, p[1:]), seg):
+			if l > 0 and h <= l:
+				at = (a[0] + (b[0] - a[0]) * h / l, a[1] + (b[1] - a[1]) * h / l)
+				d = ((b[0] - a[0]) / l, (b[1] - a[1]) / l)
+				break
+			h -= l
+		# (the direction within a drawn line's turn: the logged points are
+		# rounded, and the place may be at a joint)
+		if dist(at, lab[:2]) < 1 and abs(d[0] - lab[2]) < 0.1 and abs(d[1] - lab[3]) < 0.1:
+			found = f
 			break
-		h -= l
-	# (the direction within a drawn line's turn: the logged points are
-	# rounded, and half way may be at a joint)
-	assert dist(at, lab[:2]) < 1 and abs(d[0] - lab[2]) < 0.1 and abs(d[1] - lab[3]) < 0.1, (name, at, d, lab)
-print("each run's labels half way along its curve")
+	assert found is not None, (name, lab)
+	if found != 0.5:
+		moved.append("%s %.1f" % (name, found))
+print("each run's labels along its curve, half way but %s" % (", ".join(sorted(moved)) or "none"))
+assert len(moved) <= 4, moved
 PY
-echo "PASS: runs bowed by their side from the board, picked on the curve, rounded at a point, labelled half way along"
+echo "PASS: runs bowed by their side from the board, picked on the curve, rounded at a point, labelled along it (half way, else off other labels)"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/point.png $t/living.png $t/kitchen.png"; fi
