@@ -25,6 +25,9 @@ if not ok or type(el) ~= "table" then
 end
 E.electrical = el
 local R = el.ROLE
+-- The roles that go on a wall, never the ceiling
+local WALL_ONLY = {[R.switch] = true, [R.outlet] = true, [R.board] = true,
+	[R.thermostat] = true, [R.cabinet] = true}
 
 S.electrical = false
 -- What the Box tool puts in, the route the Run tool draws, the circuit it
@@ -145,6 +148,10 @@ function E.elec_name(id)
 	elseif i.role == R.switch then
 		local b = E.elec_derived().boxes[id]
 		t = "switch box, " .. (b and b.inserts or "")
+	elseif i.role == R.thermostat then
+		t = "thermostat"
+	elseif i.role == R.cabinet then
+		t = "automation cabinet, " .. i.gangs .. " contactor" .. (i.gangs > 1 and "s" or "")
 	elseif i.role == R.ceiling then
 		t = "lamp at a ceiling box"
 	elseif i.role == R.board then
@@ -489,7 +496,10 @@ local function height_for(role, layout, x, z)
 	local st = settings()
 	local h = ({[R.switch] = st.el_h_switch, [R.outlet] = st.el_h_outlet,
 		[R.device] = st.el_h_device, [R.equipment] = st.el_h_equipment,
-		[R.board] = st.el_h_board})[role]
+		[R.board] = st.el_h_board,
+		-- simplified: a thermostat at a switch's height, a cabinet at the
+		-- board's
+		[R.thermostat] = st.el_h_switch, [R.cabinet] = st.el_h_board})[role]
 	return h or el.ceiling_at(doc().ents, layout, x, z, geom) - st.el_h_junction
 end
 
@@ -633,8 +643,7 @@ function E.elec_drag_update(dg)
 		if wp and wp.wall ~= i.wall then
 			i.wall, i.along, i.side = wp.wall, wp.along, wp.side
 		elseif f and x and not wp and math.abs((x - f.ax) * f.uz - (z - f.az) * f.ux) >
-				3 * sym_unit() + dg.off and i.role ~= R.switch and
-				i.role ~= R.outlet and i.role ~= R.board then
+				3 * sym_unit() + dg.off and not WALL_ONLY[i.role] then
 			i.wall, i.side, i.x, i.z = 0, 0, snapped_cursor()
 			return
 		elseif f and x then
@@ -738,10 +747,10 @@ local function add_box(fields, at_wall_only, onto)
 	elseif at_wall_only then
 		doc().notice("A board goes on a wall: click one")
 		return
-	elseif fields.role == R.switch or fields.role == R.outlet then
+	elseif WALL_ONLY[fields.role] then
 		-- (a click beside the wall put one on the ceiling: the user)
-		doc().notice("A " .. (fields.role == R.switch and "switch" or "outlet") ..
-				" box goes on a wall: click one")
+		doc().notice((fields.role == R.cabinet and "An " or "A ") ..
+				el.ROLE_NAMES[fields.role]:lower() .. " goes on a wall: click one")
 		return
 	else
 		local x, z = cursor_floor()
@@ -797,7 +806,8 @@ E.tools.ebox = {
 		end
 		local e = S.elec
 		local ints = add_box({role = e.role, surface = e.surface,
-				outlet = e.outlet, count = e.count, gangs = e.gangs, size_w = e.size_w,
+				outlet = e.outlet, count = e.count, gangs = math.min(e.gangs,
+				el.CONTROLLERS[e.role] and el.CONTROLLERS[e.role].max or e.gangs), size_w = e.size_w,
 				size_h = e.size_h, size_d = e.size_d, mat = e.mat}, false, b)
 		if ints then
 			local ph = doc().placeholder()
@@ -911,17 +921,17 @@ E.tools.elink = {
 			return
 		end
 		local sw = S.elec.link and doc().ents[S.elec.link]
-		if b.e.ints.role == R.switch and (not sw or b.id ~= sw.id) then
+		if el.CONTROLLERS[b.e.ints.role] and (not sw or b.id ~= sw.id) then
 			S.elec.link = b.id
-			S.elec.gang = math.min(S.elec.gang, b.e.ints.gangs)
+			S.elec.gang = math.min(S.elec.gang, el.outputs(b.e))
 			return select("ebox", b.id)
 		end
 		if not sw then
-			doc().notice("Click a switch box first")
+			doc().notice("Click a switch box, a thermostat or a cabinet first")
 			return
 		end
 		if not el.is_load(b.e) then
-			doc().notice("A switch controls loads: outlets, devices, " ..
+			doc().notice("An output controls loads: outlets, devices, " ..
 					"ceiling and equipment boxes")
 			return
 		end
@@ -943,13 +953,15 @@ E.tools.elink = {
 	guide = function(g, hl)
 		local b = box_at(cursor_floor())
 		local sw = S.elec.link
-		if not sw then
-			g.left = "click a switch box to link what its gangs control"
+		local k = sw and doc().ents[sw] and el.CONTROLLERS[doc().ents[sw].ints.role]
+		local out = k and k.output .. " " .. S.elec.gang
+		if not k then
+			g.left = "click a switch box, a thermostat or a cabinet to link what it controls"
 		elseif b and el.is_load(b.e) then
-			g.left = "link or unlink " .. E.elec_name(b.id) .. " to gang " ..
-					S.elec.gang .. " of " .. E.elec_name(sw)
+			g.left = "link or unlink " .. E.elec_name(b.id) .. " to " .. out ..
+					" of " .. E.elec_name(sw)
 		else
-			g.left = "click the loads gang " .. S.elec.gang .. " controls"
+			g.left = "click the loads " .. out .. " controls"
 		end
 		g.note = "Esc: done linking"
 	end,
@@ -1019,8 +1031,10 @@ local function materials()
 end
 
 local ROLE_CHOICES = {}
-for i = 0, R.equipment do
-	ROLE_CHOICES[#ROLE_CHOICES + 1] = {el.ROLE_NAMES[i], i}
+for i = 0, #el.ROLE_NAMES do
+	if i ~= R.board then
+		ROLE_CHOICES[#ROLE_CHOICES + 1] = {el.ROLE_NAMES[i], i}
+	end
 end
 local OUTLET_CHOICES = {{"Schuko", 0}, {"RJ45", 1}}
 
@@ -1038,6 +1052,83 @@ local function wrapped(props, text, width)
 	if line ~= "" then
 		panel.label(props, line)
 	end
+end
+
+-- **An output's control group** in the panel, while the Controls tool
+-- links it: the loads it shares with other outputs, how they combine
+-- (each output's mode set to it), a series' order (each output's place,
+-- an "Up" a swap); none for an output alone, but in the tool's own
+local function group_panel(props, sw, gang, alone)
+	local d, gr = doc(), nil
+	for _, x in ipairs(sw and E.elec_derived().control or {}) do
+		for _, s in ipairs(x.gangs) do
+			gr = s.box == sw.id and s.gang == gang and x or gr
+		end
+	end
+	if not gr or #gr.gangs < 2 and not alone then
+		return
+	end
+	local function write(mode, order)
+		local by, ops = {}, {}
+		for p, s in ipairs(order or gr.gangs) do
+			local l = by[s.box]
+			if not l then
+				local b = d.ents[s.box]
+				l = {mode = {}, order = {}}
+				for j, v in ipairs(b.lists.mode or {}) do l.mode[j] = v end
+				for j, v in ipairs(b.lists.order or {}) do l.order[j] = v end
+				by[s.box] = l
+				ops[#ops + 1] = {op = "set", ent = {id = s.box, lists = l}}
+			end
+			for j = 1, s.gang do
+				l.mode[j], l.order[j] = l.mode[j] or 0, l.order[j] or 0
+			end
+			l.mode[s.gang] = mode
+			l.order[s.gang] = order and p or l.order[s.gang]
+		end
+		send(ops, done("combine " .. el.MODES[mode]))
+	end
+	panel.label(props, "Group '" .. gr.name .. "', " .. #gr.gangs ..
+			(#gr.gangs > 1 and " outputs" or " output"))
+	local modes, switches = {}, true
+	for _, s in ipairs(gr.gangs) do
+		switches = switches and d.ents[s.box].ints.role == R.switch
+	end
+	for m, name in ipairs(el.MODES) do
+		if m ~= 1 or switches then
+			modes[#modes + 1] = {name, m}
+		end
+	end
+	dropdown(props, "Combine", modes, gr.mode, function(v) write(v) end)
+	panel.label(props, ({"travellers between the switches",
+		"any output closes the loads", "all must close, in this order"})[gr.mode])
+	for p, s in ipairs(gr.mode == 3 and gr.gangs or {}) do
+		local row = panel.row(props)
+		panel.label(row, p .. ". " .. el.box_name(d.ents, s.box) ..
+				(s.kind.outputs and "" or " " .. s.kind.output .. " " .. s.gang))
+		if p > 1 then
+			panel.button(row, "Up", function()
+				local o = {}
+				for j, x in ipairs(gr.gangs) do o[j] = x end
+				o[p - 1], o[p] = o[p], o[p - 1]
+				write(3, o)
+			end)
+		end
+	end
+end
+
+-- The notation's lines past nT(A) and S(A), for the conductors the plan
+-- has: a parallel group's outputs before they join, a series' links
+local function notation_more(der)
+	local par, ser = false, false
+	for _, g in ipairs(der.groups) do
+		par = par or g.mode == 2 and #g.chain > 1
+		ser = ser or g.mode == 3 and #g.chain > 1
+	end
+	local t = {}
+	t[#t + 1] = par and "S(A1): group A's output 1's, before the join" or nil
+	t[#t + 1] = ser and "X(A1): group A's link, output 1 to 2" or nil
+	return t
 end
 
 -- The properties panel's part: a box, a run, or a tool's settings; true
@@ -1058,7 +1149,14 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		end, 120, true)
 		if i.role ~= R.board then
 			dropdown(props, "Role", ROLE_CHOICES, i.role, function(v)
-				set(sel.id, {ints = {role = v}})
+				-- Its outputs past the new role's go, with their links
+				local k = el.CONTROLLERS[v]
+				local ints = {role = v, gangs = math.min(i.gangs, k and k.max or 1)}
+				local lists = {}
+				for g = el.outputs({ints = ints}) + 1, el.outputs(sel) do
+					lists["controls" .. g] = {}
+				end
+				send({{op = "set", ent = {id = sel.id, ints = ints, lists = lists}}})
 			end)
 		else
 			int_field(sel.id, "Main fuse A", "fuse", i.fuse)
@@ -1094,32 +1192,53 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				set(sel.id, {ints = {outlet = v}})
 			end)
 			int_field(sel.id, "Count", "count", i.count)
-		elseif i.role == R.switch then
-			dropdown(props, "Gangs", {{"one switch", 1}, {"two (two-gang)", 2}},
-					i.gangs, function(v)
-				-- One gang: the second's links go with it
-				send({{op = "set", ent = {id = sel.id, ints = {gangs = v},
-						lists = v == 1 and {controls2 = {}} or nil}}})
-			end)
-			for g = 1, i.gangs do
-				local l = sel.lists["controls" .. g]
-				local names = {}
-				for k, id in ipairs(l) do
-					names[k] = el.box_name(d.ents, id)
+		elseif el.CONTROLLERS[i.role] then
+			-- A controller's outputs: a switch's gangs, a cabinet's
+			-- contactors, a thermostat's one; fewer, the links of those gone
+			-- go with them
+			local k, n = el.CONTROLLERS[i.role], el.outputs(sel)
+			local function outputs(v)
+				local lists = {}
+				for g = v + 1, n do
+					lists["controls" .. g] = {}
 				end
-				local kind = E.elec_derived().gangs[sel.id .. ":" .. g]
-				panel.label(props, "Gang " .. g .. (kind and ", " .. kind or "") ..
+				send({{op = "set", ent = {id = sel.id, ints = {gangs = v}, lists = lists}}})
+			end
+			if i.role == R.switch then
+				dropdown(props, "Gangs", {{"one switch", 1}, {"two (two-gang)", 2}},
+						i.gangs, outputs)
+			elseif not k.outputs then
+				panel.field(props, "Contactors (1-" .. k.max .. ")", i.gangs, function(t)
+					local v = tonumber(t)
+					if v and v >= 1 and v <= k.max then outputs(math.floor(v)) end
+				end)
+			end
+			for g = 1, n do
+				local l = sel.lists["controls" .. g] or {}
+				local names = {}
+				for j, id in ipairs(l) do
+					names[j] = el.box_name(d.ents, id)
+				end
+				-- (a switch's kind by its chain; the rest's is their role)
+				local kind = i.role == R.switch and E.elec_derived().gangs[sel.id .. ":" .. g]
+				local what = k.output:gsub("^%l", string.upper) .. (k.outputs and "" or " " .. g)
+				panel.label(props, what .. (kind and ", " .. kind or "") ..
 						": " .. (#names > 0 and "" or "controls nothing"))
 				if #names > 0 then
 					wrapped(props, table.concat(names, ", "))
 				end
-				panel.button(props, "Link gang " .. g .. ": click its loads",
+				panel.button(props, "Link " .. what:lower() .. ": click its loads",
 						function()
 					E.set_tool("elink")
 					S.elec.link, S.elec.gang = sel.id, g
 					select("ebox", sel.id)
 				end, S.tool == "elink" and S.elec.link == sel.id and
 						S.elec.gang == g)
+				-- (the one being linked's: a panel of every gang's ran off the
+				-- screen)
+				if S.tool == "elink" and S.elec.link == sel.id and S.elec.gang == g then
+					group_panel(props, sel, g)
+				end
 			end
 		end
 		-- What controls it
@@ -1127,7 +1246,8 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			for _, gr in ipairs(E.elec_derived().groups) do
 				for _, l in ipairs(gr.loads) do
 					if l == sel.id then
-						panel.label(props, "Switched: group '" .. gr.name .. "'")
+						panel.label(props, "Switched: group '" .. gr.name .. "', " ..
+								el.MODES[gr.mode])
 					end
 				end
 			end
@@ -1238,6 +1358,11 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 					e.gangs = v
 					refresh_panels()
 				end)
+			elseif e.role == R.cabinet then
+				panel.field(props, "Contactors", e.gangs, function(t)
+					local v = tonumber(t)
+					if v and v >= 1 and v <= el.OUTPUTS then e.gangs = math.floor(v) end
+				end)
 			end
 		end)
 		if e.size_w + e.size_h + e.size_d + e.mat > 0 then
@@ -1276,16 +1401,23 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		end)
 	elseif S.tool == "elink" then
 		local sw = S.elec.link and d.ents[S.elec.link]
-		panel.label(props, sw and "Linking " .. E.elec_name(sw.id) or
-				"Click a switch box")
-		if sw and sw.ints.gangs == 2 then
+		local k = sw and el.CONTROLLERS[sw.ints.role]
+		panel.label(props, k and "Linking " .. E.elec_name(sw.id) or
+				"Click a switch box, a thermostat or a cabinet")
+		if k and el.outputs(sw) > 1 then
 			panel.keep(function()
-				dropdown(props, "Gang", {{"1", 1}, {"2", 2}}, S.elec.gang, function(v)
+				local ch = {}
+				for g = 1, el.outputs(sw) do
+					ch[g] = {tostring(g), g}
+				end
+				dropdown(props, (k.output:gsub("^%l", string.upper)), ch, S.elec.gang,
+						function(v)
 					S.elec.gang = v
 					refresh_panels()
 				end)
 			end)
 		end
+		group_panel(props, k and sw, S.elec.gang, true)
 	end
 	return true
 end
@@ -1395,7 +1527,7 @@ function E.elec_window()
 		-- CSV's: what the item says already, a switch's kinds in English
 		local cols = panel.row(w)
 		local c1, c2 = panel.column(cols), panel.column(cols)
-		local short = {Board = "", Box = "", Cable = "", ["ML wire"] = ""}
+		local short = {Board = "", Box = "", Control = "", Cable = "", ["ML wire"] = ""}
 		for _, r in ipairs(el.listing(d.ents, geom, E.elec_derived())) do
 			local text = (short[r.kind] or r.kind .. " ") ..
 					r.item:gsub(" %(%a+%)", "") .. (r.kind == "Fuse" and ", " ..
@@ -1561,8 +1693,13 @@ function E.elec_view_panel(w)
 	if el.bit(st.el_labels, 1) then
 		panel.label(w, "nT(A): n travellers of group A")
 		panel.label(w, "S(A): group A's switched live")
+		for _, t in ipairs(notation_more(E.elec_derived())) do
+			panel.label(w, t)
+		end
+		local said = {}
 		for _, g in ipairs(E.elec_derived().groups) do
-			if circuit_shown(doc().ents[g.circuit]) then
+			if circuit_shown(doc().ents[g.circuit]) and not said[g.letter] then
+				said[g.letter] = true
 				panel.label(w, g.letter .. ": " .. g.name)
 			end
 		end
@@ -1699,6 +1836,17 @@ local function symbol(seg, b, kinds)
 		seg(-0.6, 1.2, 0.6, 1.2)
 	elseif role == R.device then
 		rect(-0.8, 0.2, 0.8, 1.8)
+	elseif role == R.thermostat then
+		-- A thermostat: a square with a T (a tester's)
+		rect(-1, 0.2, 1, 2.2)
+		seg(-0.6, 1.8, 0.6, 1.8)
+		seg(0, 1.8, 0, 0.6)
+	elseif role == R.cabinet then
+		-- An automation cabinet: a box with a K, a contactor's letter
+		rect(-1.8, 0.2, 1.8, 2.2)
+		seg(-0.4, 0.6, -0.4, 1.8)
+		seg(-0.4, 1.2, 0.4, 1.8)
+		seg(-0.4, 1.2, 0.4, 0.6)
 	else
 		-- A junction box: a small empty circle (the user: "instead of a
 		-- circle with something inside")
@@ -1726,7 +1874,13 @@ end
 
 -- A switch box's inserts, short: "2×vaihto", "1-way + risti"
 local INSERT_SHORT = {["2-way (vaihto)"] = "vaihto", ["intermediate (risti)"] = "risti"}
+-- a thermostat's "termostaatti", a cabinet's "4×kontaktori"
 local function inserts_short(der, b)
+	local c = el.CONTROLLERS[b.ints.role]
+	if c.short then
+		local n = el.outputs(b)
+		return (n > 1 and n .. "×" or "") .. c.short
+	end
 	local k = {}
 	for g = 1, b.ints.gangs do
 		local kind = der.gangs[b.id .. ":" .. g] or "1-way"
@@ -1907,7 +2061,7 @@ local function build_lines(y)
 			lines[#lines + 1] = b.e.strs.name
 			count("name")
 		end
-		if shown[b.id] and on(64) and i.role == R.switch then
+		if shown[b.id] and on(64) and el.CONTROLLERS[i.role] then
 			lines[#lines + 1] = inserts_short(der, b.e)
 			count("inserts")
 		end
@@ -2189,7 +2343,8 @@ local function build_lines(y)
 			table.sort(rows, function(a, b) return a.key < b.key end)
 			local NAMES = {[R.junction] = "junction box", [R.device] = "device box",
 				[R.ceiling] = "lamp, at a ceiling box",
-				[R.equipment] = "equipment connection", [R.board] = "board"}
+				[R.equipment] = "equipment connection", [R.board] = "board",
+				[R.thermostat] = "thermostat", [R.cabinet] = "automation cabinet"}
 			for _, rw in ipairs(rows) do
 				local name = NAMES[rw.role] or rw.role == R.outlet and (rw.outlet == 1 and
 						"data outlet (RJ45)" or "earthed outlet (Schuko)") or
@@ -2217,13 +2372,20 @@ local function build_lines(y)
 			if on(1) then
 				line("nT(A): n travellers of group A")
 				line("S(A): group A's switched live")
+				for _, t in ipairs(notation_more(der)) do
+					line(t)
+				end
+				local said = {}
 				for _, g in ipairs(der.groups) do
 					local sw = {}
 					for j, ch in ipairs(g.chain) do
 						sw[j] = el.box_name(d.ents, tonumber(ch:match("^(%d+)")))
 					end
-					if circuit_shown(d.ents[g.circuit]) then
-						line(g.letter .. ": " .. g.name .. " (" .. table.concat(sw, ", ") .. ")")
+					-- (a group over two circuits once)
+					if circuit_shown(d.ents[g.circuit]) and not said[g.letter] then
+						said[g.letter] = true
+						line(g.letter .. ": " .. g.name .. " (" .. table.concat(sw, ", ") ..
+								(g.mode == 1 and "" or "; " .. el.MODES[g.mode]) .. ")")
 					end
 				end
 			end
@@ -2540,14 +2702,14 @@ function E.elec_overlay(line, dashed)
 			end
 		end
 	end
-	-- What a switch controls, dashed to each load, while it is selected or
+	-- What a controller controls, dashed to each load, while it is selected or
 	-- being linked
 	local sw = S.elec.link and d.ents[S.elec.link] or
 			S.primary and d.ents[S.primary]
-	if sw and sw.type == "ebox" and sw.ints.role == R.switch then
+	if sw and sw.type == "ebox" and el.CONTROLLERS[sw.ints.role] then
 		local sx, sz = el.box_xz(d.ents, sw, geom)
-		for g = 1, sw.ints.gangs do
-			for _, l in ipairs(sw.lists["controls" .. g]) do
+		for g = 1, el.outputs(sw) do
+			for _, l in ipairs(sw.lists["controls" .. g] or {}) do
 				local le = d.ents[l]
 				if le and le.ints.layout == S.layout then
 					local lx, lz = el.box_xz(d.ents, le, geom)
@@ -2703,6 +2865,33 @@ local CLOSE_CIRCUITS = {{7, "Close", {fuse = 16, section = 2}}}
 local CLOSE_RUNS = {{7, "Main board", "Close 1", 2}, {7, "Close 1", "Close 2", 2},
 	{7, "Close 2", "Close 3", 2}, {7, "Close 3", "", 2}}
 
+-- The controls' case (electrical_ctl_check, a tester's building): two wall
+-- heaters (device boxes) on two circuits, a thermostat by each, a
+-- cabinet of two contactors on both circuits; in a room of its own
+local CTL_BOXES = {
+	{"Main board", R.board, 1000, 0, 1000, 1000, 1500, {surface = 1, fuse = 25}},
+	{"J1", R.junction, 1000, 2000},
+	{"J2", R.junction, 5000, 2000},
+	{"H1", R.device, 0, 2000, 1000, 2000, 300},
+	{"H2", R.device, 6000, 2000, 5000, 2000, 300},
+	{"T1", R.thermostat, 1000, 4000, 1000, 3000, 1050},
+	{"T2", R.thermostat, 5000, 4000, 5000, 3000, 1050},
+	{"K", R.cabinet, 3000, 0, 3000, 1000, 1500, {surface = 1, gangs = 2}},
+}
+local CTL_CIRCUITS = {{1, "Heaters A", {}}, {2, "Heaters B", {}}}
+local CTL_RUNS = {{1, "Main board", "J1", 2}, {1, "J1", "H1", 2}, {1, "J1", "T1", 2},
+	{1, "J1", "K", 2}, {2, "Main board", "J2", 2}, {2, "J2", "H2", 2},
+	{2, "J2", "T2", 2}, {2, "J2", "K", 2}}
+-- Each stage's lists, by box (the loads by name): T1 over both heaters,
+-- contactor 1 in parallel (a); a heater a thermostat, a contactor in
+-- parallel with each (b); T1 and contactor 1 in series (c)
+local CTL_STAGES = {
+	a = {{"T1", {controls1 = {"H1", "H2"}}}, {"K", {controls1 = {"H1", "H2"}}}},
+	b = {{"T1", {controls1 = {"H1"}}}, {"T2", {controls1 = {"H2"}}},
+		{"K", {controls1 = {"H1"}, controls2 = {"H2"}}}},
+	c = {{"T1", {mode = {3}}}, {"K", {mode = {3, 0}}}},
+}
+
 local function build_case(boxes, controls, cs, runs, sets, tag)
 	local ops, ph = {}, {}
 	local function box(n)
@@ -2855,6 +3044,61 @@ local function try(what)
 	end
 end
 
+-- The controls' check's commands, out of the handler (Lua's 60
+-- upvalues a function); false for another
+local function ctl_command(cmd, arg)
+	if cmd == "ctlcase" then
+		build_case(CTL_BOXES, {}, CTL_CIRCUITS, CTL_RUNS, {}, "ctlcase")
+	elseif cmd == "ctl" then
+		-- A stage's controls, as the Controls tool and panel set them
+		local ops = {}
+		for _, st in ipairs(CTL_STAGES[arg]) do
+			local lists = {}
+			for k, l in pairs(st[2]) do
+				lists[k] = {}
+				for j, v in ipairs(l) do
+					lists[k][j] = type(v) == "string" and by_name(v).id or v
+				end
+			end
+			ops[#ops + 1] = {op = "set", ent = {id = by_name(st[1]).id, lists = lists}}
+		end
+		send(ops, done("ctl " .. arg))
+	elseif cmd == "ctldump" then
+		-- Every run's circuit, conductors, label, cable and length; every
+		-- controller's inserts; the warnings
+		local d, der, lines = doc(), E.elec_derived(), {}
+		for id, r in pairs(der.runs) do
+			local e = d.ents[id]
+			lines[#lines + 1] = string.format("run %d %s-%s: %s | %s | %s | %d mm",
+					d.ents[e.ints.circuit].ints.number, el.box_name(d.ents, e.ints.a),
+					el.box_name(d.ents, e.ints.b), r.text, el.items_short(r.items, der),
+					r.cable, math.floor(r.len + 0.5))
+		end
+		for id, b in pairs(der.boxes) do
+			lines[#lines + 1] = "box " .. el.box_name(d.ents, id) .. ": " .. b.inserts ..
+					" | " .. inserts_short(der, d.ents[id])
+		end
+		for _, g in ipairs(der.groups) do
+			lines[#lines + 1] = "group " .. g.letter .. " " .. d.ents[g.circuit].ints.number ..
+					": " .. g.name .. ", " .. el.MODES[g.mode]
+		end
+		for _, wn in ipairs(der.warnings) do
+			lines[#lines + 1] = "warning " .. wn.kind .. ": " .. wn.text
+		end
+		table.sort(lines)
+		for _, l in ipairs(lines) do
+			log:info("fp elec ctl " .. arg .. ": " .. l)
+		end
+	elseif cmd == "pick" then
+		-- A box selected by name, as a click with Select does
+		select("ebox", by_name(arg).id)
+		log:info("fp elec pick " .. arg)
+	else
+		return false
+	end
+	return true
+end
+
 magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 	local cmd, arg = ev:GetString("Param"):match("^(%S+) ?(.*)$")
 	if cmd == "case" then
@@ -2863,6 +3107,7 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		build_case(WARN_BOXES, WARN_CONTROLS, WARN_CIRCUITS, WARN_RUNS, WARN_SETS)
 	elseif cmd == "closecase" then
 		build_case(CLOSE_BOXES, {}, CLOSE_CIRCUITS, CLOSE_RUNS, {}, "closecase")
+	elseif ctl_command(cmd, arg) then
 	elseif cmd == "avoid" then
 		-- The labels' collision avoidance on (1) or off (0, as before it)
 		avoid, lines_key = arg == "1", nil
