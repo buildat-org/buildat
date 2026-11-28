@@ -104,15 +104,15 @@ mapfile -t cmds < <(
 	echo "delay 1000" # the question's window drawn after the line
 	# The admin's ntfy question first, in the Aitta's window: Later, back
 	# to the Aitta's page ([NTFY_ASK_OVER_GAME])
-	echo "mouse_pos 437 134"; echo "mouse_click left"
+	echo 'click Button "Later"'
 	echo "wait_log 10000 aitta: home, no author"; echo "delay 500"
 	echo "shot bind.png"; echo "event scan"
 	# The Aitta's page: Bind, then Back to the launcher, under the bound
 	# name and the form for another ([AITTA_AUTHORS])
-	echo "mouse_pos 422 193"; echo "mouse_click left"
+	echo 'click Button "Bind"'
 	echo "wait_log 10000 aitta: home, author tester"; echo "delay 500"
 	echo "shot bound.png"
-	echo "mouse_pos 422 272"; echo "mouse_click left"
+	echo 'click Button "Back to the launcher"'
 	open publish "wait_log 30000 launch_menu: back to Home"
 	page "the package page" 10000
 	tabs 16; echo "keypress Return"; page "the key page, The key is bound" 20000
@@ -142,7 +142,7 @@ mapfile -t cmds < <(
 	echo "shot extension.png"
 )
 client u publish "${cmds[@]}"
-said publish "A name is 1 to 40 of a-z, 0-9 and _" ||
+said publish "A name must be 1 to 40 characters: a-z, 0-9 and _" ||
 	fail "New app... did not refuse Bad-Name with its reason (publish.log)"
 [ -f "$t/u/dev_apps/hello/main/client_lua/init.lua" ] ||
 	fail "New app... made no hello in dev_apps"
@@ -195,8 +195,8 @@ mapfile -t cmds < <(open aitta "$START"
 	echo "wait_log 20000 aitta status: Installed tester/hello_ext 0.1.0"
 	echo "delay 500"; echo "shot installed.png")
 client u2 install "${cmds[@]}"
-[ -d "$t/u2/installed/tester/hello/0.1.1" ] ||
+ls -d "$t"/u2/installed/*/hello/0.1.1 > /dev/null 2>&1 ||
 	fail "0.1.1 was not installed from Apps from Aitta (aitta.png)"
-[ -f "$t/u2/installed/tester/hello_ext/0.1.0/init.lua" ] ||
+ls "$t"/u2/installed/*/hello_ext/0.1.0/init.lua > /dev/null 2>&1 ||
 	fail "the extension was not installed from Apps from Aitta (installed.png)"
 echo "PASS: made, played, checked, keyed, bound, published, refused, raised, an extension; both installed elsewhere"

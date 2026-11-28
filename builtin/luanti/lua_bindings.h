@@ -367,6 +367,19 @@
 		return 0;
 	}
 
+	// __luanti_take_in_meta(x, y, z): the section of a position whose
+	// metadata is reached taken in first ([LUANTI_META_FAR_WRITE])
+	static int l_take_in_meta(lua_State *L)
+	{
+		Module *self = module_of(L);
+		// No world yet (the self-checks before it): nothing to take in
+		if(self->m_section_size.getX() > 0)
+			self->m_meta.load_section_meta(self->m_meta.section_of(
+					pv::Vector3DInt32(luaL_checkinteger(L, 1),
+					luaL_checkinteger(L, 2), luaL_checkinteger(L, 3))));
+		return 0;
+	}
+
 	// flush_node_writes(): what a light query calls before it reads,
 	// since the flood a buffered lamp makes is only in the world once the
 	// buffer has landed; see read_node()
@@ -1282,6 +1295,7 @@
 	//   "unban", name or address -> the same
 	//   "ban_list"           -> "name|address, ..."
 	//   "ip", name           -> the address, or ""
+	//   "lan_open"           -> "1" once the owner opened it to the LAN
 	static int l_accounts(lua_State *L)
 	{
 		Module *self = module_of(L);
@@ -1298,7 +1312,7 @@
 				if(!peer)
 					out = a+" is not here";
 				else if(i->is_admin(a))
-					out = "An admin is not kicked";
+					out = "An admin cannot be kicked";
 				else
 					i->kick(peer, b.empty() ? "Kicked" : b);
 			} else if(cmd == "ban"){
@@ -1310,6 +1324,8 @@
 					out += (out.empty() ? "" : ", ")+ban;
 			} else if(cmd == "ip"){
 				out = peer ? i->address_of(peer) : "";
+			} else if(cmd == "lan_open"){
+				out = i->lan_open() ? "1" : "";
 			}
 		});
 		lua_pushstring(L, out.c_str());
@@ -1423,6 +1439,7 @@
 		set_global_cfunction("__luanti_step_peak", l_step_peak);
 		set_global_cfunction("__luanti_flush_node_writes",
 				l_flush_node_writes);
+		set_global_cfunction("__luanti_take_in_meta", l_take_in_meta);
 		set_global_cfunction("__luanti_loaded_at", l_loaded_at);
 		set_global_cfunction("__luanti_section_state", l_section_state);
 	}

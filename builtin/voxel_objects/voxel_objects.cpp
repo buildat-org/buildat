@@ -21,6 +21,10 @@
 #include <Scene.h>
 #include <Node.h>
 #include <RigidBody.h>
+#include <PhysicsWorld.h>
+#include <BulletDynamics/Dynamics/btDiscreteDynamicsWorld.h>
+#include <BulletDynamics/Dynamics/btRigidBody.h>
+#include <Ray.h>
 #include <CollisionShape.h>
 #include <algorithm>
 #include <array>
@@ -62,6 +66,8 @@ struct ModelImpl: public Model
 	int m_sx, m_sy, m_sz;
 	int m_cx, m_cy, m_cz; // chunks each way
 	sv_<VoxelTypeId> m_voxels;
+	// Each voxel's param << 8 | tint; empty until a voxel has either
+	sv_<uint16_t> m_state;
 	bool m_loaded = false;
 	int m_rev = 0;
 	// Chunk index -> written since the last commit (saved, sent, boxes
@@ -109,7 +115,13 @@ struct ModelImpl: public Model
 		return m_voxels[index(x, y, z)];
 	}
 
-	void set_voxel(int x, int y, int z, VoxelTypeId id);
+	void set_voxel(int x, int y, int z, VoxelTypeId id)
+	{
+		set_voxel_state(x, y, z, id, 0, 0);
+	}
+
+	void set_voxel_state(int x, int y, int z, VoxelTypeId id, uint8_t param,
+			uint8_t tint);
 
 	uint32_t content_hash()
 	{
@@ -161,9 +173,17 @@ struct ModelImpl: public Model
 			const int mx = ox + x, my = oy + y, mz = oz + z;
 			VoxelSample v;
 			if(mx >= 0 && my >= 0 && mz >= 0 && mx < m_sx && my < m_sy &&
-					mz < m_sz)
-				fmt.id.set(v, m_voxels[(size_t)mx + (size_t)m_sx *
-						((size_t)my + (size_t)m_sy * mz)]);
+					mz < m_sz){
+				const size_t i = (size_t)mx + (size_t)m_sx *
+						((size_t)my + (size_t)m_sy * mz);
+				fmt.id.set(v, m_voxels[i]);
+				if(!m_state.empty()){
+					if(fmt.param.bound())
+						fmt.param.set(v, m_state[i] >> 8);
+					if(fmt.tint.bound())
+						fmt.tint.set(v, m_state[i] & 0xff);
+				}
+			}
 			// Lit as if out in the open: an object is lit by the scene's
 			// lights, and the mesher's corners still darken what is
 			// enclosed (as volume_from_8bit's models)
@@ -473,6 +493,31 @@ struct World: public Instance
 		return it == m_models.end() ? nullptr : it->second.get();
 	}
 
+	void remove_model(const ss_ &name)
+	{
+		auto it = m_models.find(name);
+		if(it == m_models.end())
+			return;
+		sv_<uint> ids;
+		for(auto &pair : m_objects)
+			if(pair.second == it->second.get())
+				ids.push_back(pair.first);
+		for(uint id : ids)
+			remove_object(id);
+		const bool announced = it->second->m_announced;
+		m_models.erase(it);
+		if(!announced)
+			return;
+		sv_<replicate::PeerId> peers;
+		replicate::access(m_server, [&](replicate::Interface *irep){
+			peers = irep->find_peers_on_scene(m_scene);
+		});
+		network::access(m_server, [&](network::Interface *inet){
+			for(replicate::PeerId peer : peers)
+				inet->send(peer, "voxel_objects:remove_model", name);
+		});
+	}
+
 	void set_boxes(Node *n, ModelImpl *m)
 	{
 		sv_<interface::mesh::TemporaryBox> all;
@@ -517,6 +562,41 @@ struct World: public Instance
 
 	size_t num_objects(){ return m_objects.size(); }
 
+	void set_body_pose(uint node_id, const Vector3 &position,
+			const Quaternion &rotation)
+	{
+		main_context::access(m_server, [&](main_context::Interface *imc){
+			Scene *scene = imc->find_scene(m_scene);
+			Node *n = scene ? scene->GetNode(node_id) : nullptr;
+			RigidBody *rb = n ? n->GetComponent<RigidBody>() : nullptr;
+			if(!rb || !rb->GetBody())
+				return;
+			rb->SetTransform(position, rotation);
+			// (a static body's bounds are the world's to update, in a step)
+			PhysicsWorld *pw = scene->GetComponent<PhysicsWorld>();
+			if(pw && pw->GetWorld())
+				pw->GetWorld()->updateSingleAabb(rb->GetBody());
+		});
+	}
+
+	bool ray_down(const Vector3 &from, float len, float *y)
+	{
+		bool hit = false;
+		main_context::access(m_server, [&](main_context::Interface *imc){
+			Scene *scene = imc->find_scene(m_scene);
+			PhysicsWorld *pw = scene ? scene->GetComponent<PhysicsWorld>() : nullptr;
+			if(!pw)
+				return;
+			PhysicsRaycastResult r;
+			pw->RaycastSingle(r, Ray(from, Vector3(0, -1, 0)), len);
+			if(r.body_){
+				hit = true;
+				*y = r.position_.y_;
+			}
+		});
+		return hit;
+	}
+
 	void commit();
 	void save_dirty(ModelImpl *m, const std::set<int> &dirty,
 			VoxelRegistry *reg, size_t *saved = nullptr);
@@ -549,14 +629,24 @@ struct World: public Instance
 	}
 };
 
-void ModelImpl::set_voxel(int x, int y, int z, VoxelTypeId id)
+void ModelImpl::set_voxel_state(int x, int y, int z, VoxelTypeId id,
+		uint8_t param, uint8_t tint)
 {
 	const size_t i = index(x, y, z);
 	if(id > m_world->m_reg->num_voxels())
 		throw Exception("voxel_objects: voxel id "+itos(id)+" is not in"
 				" the registry");
-	if(m_voxels[i] == id)
+	const uint16_t state = (uint16_t)(param << 8 | tint);
+	if(m_voxels[i] == id && (m_state.empty() ? 0 : m_state[i]) == state)
 		return;
+	if(state && m_state.empty()){
+		if(m_world->m_store)
+			throw Exception("voxel_objects: model \""+m_name+"\" has a save,"
+					" whose format has no param or tint");
+		m_state.assign(m_voxels.size(), 0);
+	}
+	if(!m_state.empty())
+		m_state[i] = state;
 	m_voxels[i] = id;
 	const int cx = x / CHUNK, cy = y / CHUNK, cz = z / CHUNK;
 	m_dirty.insert(chunk_index(cx, cy, cz));

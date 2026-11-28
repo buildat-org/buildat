@@ -248,6 +248,15 @@ static bool parse_body(const ss_ &text, sv_<Command> *out, ss_ *error)
 			if(!parse_f64(rest, &r) || r < 0 || r > 1000)
 				return fail("game_rate <rate, 0 to 1000>");
 			c.s = rest;
+		} else if(cmd == "max_fps"){
+			c.type = Type::MaxFps;
+			if(!parse_i64(rest, &c.n) || c.n < 1 || c.n > 1000)
+				return fail("max_fps <frames a second, 1 to 1000>");
+		} else if(cmd == "focus"){
+			c.type = Type::Focus;
+			if(rest != "on" && rest != "off")
+				return fail("focus on|off");
+			c.n = rest == "on";
 		} else if(cmd == "expect_error"){
 			c.type = Type::ExpectError;
 			c.s = rest;
@@ -287,7 +296,7 @@ static bool parse_body(const ss_ &text, sv_<Command> *out, ss_ *error)
 			c.s = rest;
 			if(c.s.empty())
 				return fail("keypress <key>");
-		} else if(cmd == "mouse_pos"){
+		} else if(cmd == "mouse_pos" && rest.find('"') == ss_::npos){
 			c.type = Type::MousePos;
 			if(!parse_xy(rest, &c.x, &c.y, error))
 				return fail(*error);
@@ -307,14 +316,18 @@ static bool parse_body(const ss_ &text, sv_<Command> *out, ss_ *error)
 			c.type = Type::MouseClick;
 			if(!parse_button(rest, &c.x, error))
 				return fail(*error);
-		} else if(cmd == "click"){
-			// simplified: the label has no escapes; a " cannot be in it
-			c.type = Type::Click;
+		} else if(cmd == "click" || ((cmd == "tap" || cmd == "mouse_pos") &&
+				rest.find('"') != ss_::npos)){
+			// simplified: the label has no escapes; a " cannot be in it.
+			// A tap by label is a finger where the click would go, a
+			// mouse_pos by label the mouse there with no click
+			c.type = cmd == "tap" ? Type::Tap : cmd == "mouse_pos" ?
+					Type::MousePos : Type::Click;
 			size_t q0 = rest.find('"');
 			size_t q1 = q0 == ss_::npos ? q0 : rest.find('"', q0 + 1);
 			c.s = trim_copy(rest.substr(0, q0));
 			if(q1 == ss_::npos || c.s.empty() || c.s.find(' ') != ss_::npos)
-				return fail("click <type> \"<label>\" [x y]");
+				return fail(cmd+" <type> \"<label>\" [x y]");
 			c.param = rest.substr(q0 + 1, q1 - q0 - 1);
 			ss_ hint = trim_copy(rest.substr(q1 + 1));
 			if(!hint.empty()){
@@ -335,9 +348,22 @@ static bool parse_body(const ss_ &text, sv_<Command> *out, ss_ *error)
 			const ss_ id = rest.substr(0, sp);
 			if(!parse_i64(id, &c.n) || c.n < 1 || c.n > 9)
 				return fail(cmd+" <id 1-9>"+(c.param == "up" ? "" : " <x> <y>"));
-			if(c.param != "up" && (sp == ss_::npos ||
+			// finger_down <id> <type> "<label>" [x y]: down where the
+			// click by label would go; c.s is that click's line after
+			// "click ", found again when it runs
+			if(c.param == "down" && sp != ss_::npos &&
+					rest.find('"') != ss_::npos){
+				c.s = trim_copy(rest.substr(sp + 1));
+				sv_<Command> k;
+				if(!parse_body("click "+c.s, &k, error))
+					return fail(*error);
+			} else if(c.param != "up" && (sp == ss_::npos ||
 					!parse_xy(rest.substr(sp + 1), &c.x, &c.y, error)))
 				return fail(cmd+" <id 1-9> <x> <y>");
+		} else if(cmd == "window"){
+			c.type = Type::Window;
+			if(!parse_xy(rest, &c.x, &c.y, error) || c.x < 64 || c.y < 64)
+				return fail("window <w> <h> (pixels, 64 or more)");
 		} else if(cmd == "mouse_wheel"){
 			c.type = Type::MouseWheel;
 			if(!parse_i64(rest, &c.n))
@@ -492,6 +518,20 @@ static void self_check()
 			cs[16].type != Type::Idle || cs[16].n != 5000 ||
 			cs[17].type != Type::Sync || cs[17].n != 4000)
 		throw Exception("command_seq self_check frames/idle/sync");
+	if(!parse_body("tap Button \"Menu\"\ntap 5 6\n", &cs, &err) ||
+			cs.size() != 2 || cs[0].type != Type::Tap || cs[0].s != "Button" ||
+			cs[0].param != "Menu" || cs[0].n != 0 || cs[1].type != Type::Tap ||
+			!cs[1].s.empty() || cs[1].y != 6)
+		throw Exception("command_seq self_check tap");
+	if(!parse_body("mouse_pos Button \"Row\"\n", &cs, &err) ||
+			cs.size() != 1 || cs[0].type != Type::MousePos ||
+			cs[0].s != "Button" || cs[0].param != "Row" || cs[0].n != 0)
+		throw Exception("command_seq self_check mouse_pos by label");
+	if(!parse_body("finger_down 2 Button \"kit/button\"\n", &cs, &err) ||
+			cs.size() != 1 || cs[0].type != Type::Finger || cs[0].n != 2 ||
+			cs[0].param != "down" || cs[0].s != "Button \"kit/button\"" ||
+			parse_body("finger_down 2 Button \"x\n", &cs, &err))
+		throw Exception("command_seq self_check finger_down by label");
 	if(!parse_body("nope 1\n", &cs, &err) && err.find("unknown command") != ss_::npos)
 		return;
 	throw Exception("command_seq self_check unknown command");
@@ -541,6 +581,10 @@ ss_ dump_command(const Command &c)
 		return "game_clock "+c.s;
 	case Type::GameRate:
 		return "game_rate "+c.s;
+	case Type::MaxFps:
+		return "max_fps "+itos(c.n);
+	case Type::Focus:
+		return ss_("focus ")+(c.n ? "on" : "off");
 	case Type::Screenshot:
 		return "screenshot "+c.s;
 	case Type::Event:
@@ -555,6 +599,9 @@ ss_ dump_command(const Command &c)
 		return "click "+c.s+" \""+c.param+"\""+
 				(c.n ? " "+itos(c.x)+" "+itos(c.y) : "");
 	case Type::MousePos:
+		if(!c.s.empty())
+			return "mouse_pos "+c.s+" \""+c.param+"\""+
+					(c.n ? " "+itos(c.x)+" "+itos(c.y) : "");
 		return "mouse_pos "+itos(c.x)+" "+itos(c.y);
 	case Type::MouseMove:
 		return "mouse_move "+itos(c.x)+" "+itos(c.y);
@@ -567,14 +614,21 @@ ss_ dump_command(const Command &c)
 	case Type::MouseWheel:
 		return "mouse_wheel "+itos(c.n);
 	case Type::Tap:
+		if(!c.s.empty())
+			return "tap "+c.s+" \""+c.param+"\""+
+					(c.n ? " "+itos(c.x)+" "+itos(c.y) : "");
 		return "tap "+itos(c.x)+" "+itos(c.y);
 	case Type::Finger:
+		if(!c.s.empty())
+			return "finger_down "+itos(c.n)+" "+c.s;
 		return "finger_"+c.param+" "+itos(c.n)+(c.param == "up" ? ss_() :
 				" "+itos(c.x)+" "+itos(c.y));
 	case Type::Text:
 		return "text "+c.s;
 	case Type::Quit:
 		return "quit";
+	case Type::Window:
+		return "window "+itos(c.x)+" "+itos(c.y);
 	case Type::Look:
 		{
 			char buf[64];

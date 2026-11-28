@@ -29,7 +29,9 @@ namespace command_seq
 		Tap,
 		// finger_down <id> <x> <y>, finger_move <id> <x> <y>, finger_up
 		// <id>: one finger of several, for drags, holds and two-finger
-		// gestures (param "down", "move" or "up"; n the id)
+		// gestures (param "down", "move" or "up"; n the id).
+		// finger_down <id> <type> "<label>" [x y]: s the click line after
+		// "click ", the finger down where that click would go
 		Finger,
 		Text,
 		Quit,
@@ -60,7 +62,8 @@ namespace command_seq
 		WaitLogAny,
 		// click <type> "<label>" [x y]: a left click at the centre of the
 		// visible, uncovered UI element of that type whose label matches
-		// (a trailing * is a prefix), the nearest the hint ([SEQ_CLICK]).
+		// (a trailing * is a prefix), the nearest the hint ([SEQ_CLICK]);
+		// or whose name does, for one of several alike ([KIT_LIST_TABS]).
 		// s is the type, param the label, n 1 with a hint in x, y.
 		Click,
 		// frames <n>: n rendered frames ([DRIVE_WAITS])
@@ -83,6 +86,17 @@ namespace command_seq
 		// sim_clock file (the offset kept): 1 around inputs timed on the
 		// wall clock, faster while the drive only waits
 		GameRate,
+		// max_fps <n>: the engine's frame limit from now on (the server's
+		// camera idle, [KIT_AGENT_FEEDBACK_1117])
+		MaxFps,
+		// focus on|off: the forced input focus kept or dropped
+		// ([KIT_PLAYTEST_REC_2]: an unfocused window's idle rate)
+		Focus,
+		// window <w> <h>: the window made that size, windowed, by
+		// Graphics::SetMode as F11 does it: the window and the GL context
+		// made again, every GPU object lost and restored
+		// ([KIT_RESIZE_CRASH]). In x, y
+		Window,
 	};
 
 	struct Command

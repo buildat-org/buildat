@@ -8,9 +8,60 @@ local magic = require("buildat/extension/urho3d")
 local ui_utils = require("buildat/extension/ui_utils")
 local M = {}
 
--- A window at a corner of the screen: halign/valign as SetAlignment takes
-function M.window(halign, valign, x, y, horizontal)
-	local w = magic.ui.root:CreateChild("Window")
+-- **The editor's text size** ([KIT_EDITOR_FONT]): the client's preference
+-- floorplanner_font, a percent (default 80), set in the game settings;
+-- every window and text the editor puts on the screen is drawn at it,
+-- by M.scale() each frame (only what is new or changed is scaled)
+local font = buildat.declare_preference and
+		buildat.declare_preference("floorplanner_font", function(v)
+			font = v
+			-- Made again at it: a panel rescaled would keep what its code
+			-- set on it since at the old one
+			if M.font_changed then
+				M.font_changed()
+			end
+		end) or 80
+local scaled = {}
+function M.track(e)
+	scaled[#scaled + 1] = e
+	return e
+end
+function M.share()
+	return font / 100
+end
+function M.scale()
+	if not magic.ui_text_scale then
+		return
+	end
+	local kept = {}
+	for _, e in ipairs(scaled) do
+		-- Gone (removed) reads as an error
+		if pcall(magic.ui_text_scale, e, font / 100) then
+			kept[#kept + 1] = e
+		end
+	end
+	scaled = kept
+end
+
+-- A window at a corner of the screen: halign/valign as SetAlignment takes.
+-- pane (a pane's window: the editor's own): in the touch mode a body in a
+-- view that scrolls is given instead (shell.lua's M.pane_wrap), and M.top
+-- of it is the window
+M.outer = {}
+function M.top(w)
+	return M.outer[w] or w
+end
+function M.window(halign, valign, x, y, horizontal, pane)
+	local w = M.window_of(halign, valign, x, y, horizontal)
+	local body = pane and M.pane_wrap and M.pane_wrap(w)
+	if body then
+		M.outer[body] = w
+		return body
+	end
+	return w
+end
+function M.window_of(halign, valign, x, y, horizontal)
+	local w = M.track(magic.ui.root:CreateChild("Window"))
 	w:SetStyleAuto()
 	w:SetLayout(horizontal and magic.LM_HORIZONTAL or magic.LM_VERTICAL, 4,
 			magic.IntRect(6, 6, 6, 6))
@@ -35,7 +86,8 @@ function M.narrow()
 end
 
 function M.folded(key)
-	if not M.narrow() then
+	-- (the touch mode's panes never are: shell.lua)
+	if not M.narrow() or M.no_folds then
 		return false
 	end
 	if M.folds[key] == nil then
@@ -59,6 +111,8 @@ end
 function M.row(parent)
 	local r = parent:CreateChild("UIElement")
 	r:SetLayout(magic.LM_HORIZONTAL, 4, magic.IntRect(0, 0, 0, 0))
+	-- (spread across a touch mode's pane, shell.lua's touch_size)
+	r:SetVar("FpRow", "1")
 	return r
 end
 
@@ -292,6 +346,11 @@ function M.field(parent, label, value, on_finish, width, keep, step)
 		numeric[name] = {on_finish = on_finish, step = step or
 				label:find("mm") and 10 or label:find("Kelvin") and 100 or 1}
 	end
+	-- (the touch mode's field entry mode's, field_entry.lua)
+	if M.on_field then
+		M.on_field(e, parent, label, value, on_finish,
+				numeric[e:GetName()] and numeric[e:GetName()].step)
+	end
 	local done = e:GetText()
 	if keep or type(value) == "number" then
 		magic.SubscribeToEvent(e, "Defocused", function()
@@ -506,6 +565,11 @@ end)
 -- removed at once, it stayed there, a second panel on top of the palette
 local discarded = {}
 function M.discard(w)
+	local o = M.outer[w]
+	if o then
+		M.outer[w] = nil
+		w = o
+	end
 	w.visible = false
 	discarded[#discarded + 1] = w
 end
@@ -588,7 +652,7 @@ end
 -- is drawn again from the value that comes back.
 local NAMED_SHOWN = 72
 function M.color_picker(o)
-	local w = M.window(magic.HA_CENTER, magic.VA_CENTER, 0, 0)
+	local w = M.window(magic.HA_CENTER, magic.VA_CENTER, 0, 0, false, true)
 	w.minWidth = 340
 	M.label(w, o.title)
 	sheet = nil
@@ -719,7 +783,8 @@ end
 -- through to the view behind.
 function M.over(elements, ux, uy)
 	for _, el in pairs(elements) do
-		if el and el.visible then
+		-- (a pane's body by its window, which is what is hidden)
+		if el and el.visible and M.top(el).visible then
 			local p = el.screenPosition
 			local s = el.size
 			if ux >= p.x and uy >= p.y and ux < p.x + s.x and uy < p.y + s.y then

@@ -454,7 +454,12 @@ set(BUILDAT_CORE_SRCS
 	src/impl/game_clock.cpp
 	src/impl/thread.cpp
 	src/impl/magic_event_handler.cpp
+	src/impl/jam.cpp
 )
+# [MUSIC_SYNTH] jam renders the same samples on every platform: no fused
+# multiply-add where the source has a multiply and an add
+set_source_files_properties(src/impl/jam.cpp PROPERTIES
+		COMPILE_OPTIONS "-ffp-contract=off")
 if(WIN32)
 	set(BUILDAT_CORE_SRCS ${BUILDAT_CORE_SRCS} src/impl/windows/file_watch.cpp)
 	set(BUILDAT_CORE_SRCS ${BUILDAT_CORE_SRCS} src/impl/windows/process.cpp)
@@ -597,6 +602,7 @@ if(BUILD_CLIENT)
 		src/lua_bindings/compress.cpp
 		src/lua_bindings/replicate.cpp
 		src/lua_bindings/synth.cpp
+		src/lua_bindings/jam.cpp
 		src/lua_bindings/wasm.cpp
 		src/wasm/engine.cpp
 		# [WASM_MAIN_WEB_PATHS] a serverless app's .wasm (app::serverless_wasms)
@@ -725,8 +731,9 @@ if(BUILD_CLIENT)
 			list(APPEND WEB_LINK_FLAGS
 				-pthread
 				# The workers the pool's threads run on, made before main():
-				# as many as the page found cores for (index.html)
-				-sPTHREAD_POOL_SIZE=Module.buildatThreads
+				# as many as the page found cores for (index.html), and
+				# one for jam's music ([MUSIC_WEB_RING])
+				-sPTHREAD_POOL_SIZE=Module.buildatThreads+1
 				# A mesh task's stack is a native thread's in miniature
 				-sDEFAULT_PTHREAD_STACK_SIZE=2097152
 				# The page makes the shared memory itself, the largest
@@ -823,6 +830,23 @@ if(BUILD_SERVER)
 	endif()
 	if(BUILDAT_WEB_SERVER_APP)
 		include(util/web_server.cmake)
+	endif()
+	# [BUILTIN_PREBUILD] The builtin modules built by the new server into the
+	# shared rccpp_build (the paths its own detection finds, as the client's
+	# servers do), which a boxed server reads as rccpp_prebuilt_path and
+	# never writes; unboxed, as only this step and unboxed runs write there.
+	# About 1 s when current. A builtin that does not build is the server's
+	# warning, not a failed make. simplified: a builtin edit counts at the
+	# next make; until then each app builds its own
+	if(NOT EMSCRIPTEN AND NOT CMAKE_CROSSCOMPILING)
+		add_custom_target(builtin_prebuild ALL
+			COMMAND $<TARGET_FILE:${SERVER_EXE_NAME}> --unconfined
+				--compile-only -m "${CMAKE_SOURCE_DIR}/builtin"
+				-D "${CMAKE_BINARY_DIR}/builtin_prebuild_user"
+				-L "${CMAKE_BINARY_DIR}/builtin_prebuild.log" -l 2
+				|| ${CMAKE_COMMAND} -E echo "builtin_prebuild: a builtin did not build, see ${CMAKE_BINARY_DIR}/builtin_prebuild.log"
+			COMMENT "Building the builtin modules into the shared cache")
+		add_dependencies(builtin_prebuild ${SERVER_EXE_NAME})
 	endif()
 endif(BUILD_SERVER)
 

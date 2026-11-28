@@ -645,6 +645,14 @@ function Safe.UnsubscribeFromEvent(sub_event_type, cb_name)
 	return unsubscribe(sub_event_type, cb_name, getfenv(2), true)
 end
 
+-- [KIT_EDITOR_FONT] ui_text_scale(element, share): its text and the sizes
+-- laid out for it drawn at share (0.25 to 4), the rest of the UI as it is;
+-- called again (each frame) it scales only what is new or changed share.
+-- See l_ui_text_scale() in src/lua_bindings/misc_urho3d.cpp.
+Safe.ui_text_scale = wrap_function({"UIElement", "number"}, function(e, f)
+	__buildat_ui_text_scale(e, f)
+end)
+
 -- A scene drawn into a texture instead of into the window, for a thumbnail:
 -- see l_render_scene_to_texture() in src/lua_bindings/misc_urho3d.cpp for what
 -- the texture does and does not do.
@@ -689,6 +697,25 @@ end)
 Safe.image_load_data = wrap_function({"Image", "string", {"number", "__nil"}},
 		function(image, data, max_side)
 	return __buildat_image_load_data(image, data, max_side)
+end)
+
+-- **A render target's pixels as a PNG** ([KIT_AGENT_VISUALS]): the bytes
+-- (RGB), or nil and why not. A texture made a render target by the caller
+-- (SetSize with TEXTURE_RENDERTARGET), RGBA or RGB, 2048 a side at most:
+-- what it drew there itself, never the window. See l_texture_png() in
+-- src/lua_bindings/misc_urho3d.cpp.
+Safe.texture_png = wrap_function({"Texture2D"}, function(texture)
+	return __buildat_texture_png(texture)
+end)
+
+-- **The UI over a picture** ([KIT_PLAY_PICTURE_UI]): in the server's
+-- camera only (Kit's play pictures), the UI laid out now as a screen of
+-- the render target's size, and drawn over the texture's next render, the
+-- client's own UI left out: true, or nil and why not. See
+-- is_server_camera() in src/client/app.cpp.
+Safe.picture_ui = wrap_function({"__safe", "__safe"}, {"Texture2D"},
+		function(texture)
+	return __buildat_picture_ui(texture)
 end)
 
 -- The viewports the user's graphics preferences are applied to, as against

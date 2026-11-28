@@ -41,7 +41,9 @@ namespace accounts
 	// admin changed; their game says so to their client. A peer leaves as
 	// network:client_disconnected says. accounts:deleted: the account
 	// `name` is gone (peer 0), and an app drops what was the account's
-	// ([FP_ABUSE] 4).
+	// ([FP_ABUSE] 4). [KIT_AGENTS] accounts:agent_revoked: the agent token
+	// whose id (AgentToken::id) is `name` stands no more; "": none does
+	// (agent access turned off).
 	struct Login: public interface::Event::Private
 	{
 		PeerId peer = 0;
@@ -75,6 +77,11 @@ namespace accounts
 		// default, as for a Luanti player, who is one object per name. A
 		// kick, a ban, a reset password and a deleted account then reach
 		// every connection of the name.
+		// [ACC_ALREADY_HERE] Off, a login proved for a name that is here
+		// already asks its client: kick out the other clients (they leave,
+		// with network:client_disconnected, before the new accounts:login),
+		// log in as a guest (whom a kick or a ban of the account reaches
+		// too), or leave.
 		virtual void set_multiple_logins(bool on) = 0;
 		// [HC_GUEST_PLAY] Whether a peer may join as a guest: no account,
 		// "guest<n>" (the next free number this run), trust level LV_NEW,
@@ -95,6 +102,9 @@ namespace accounts
 		virtual bool is_local(PeerId peer) = 0;
 		// Whether the launcher started this server
 		virtual bool launched() = 0;
+		// [LUANTI_IS_SINGLEPLAYER] Whether its owner has opened it to the
+		// LAN; it stays open for the rest of the server's life
+		virtual bool lan_open() = 0;
 		// [ACCOUNTS_LAN] the name the server is announced under once its
 		// owner opens it to the LAN (the app id unless set), and whether
 		// joining it needs an account; announced again if open already
@@ -176,7 +186,65 @@ namespace accounts
 		// message text in it: a topic is readable by whoever knows it.
 		virtual void notify(int min_level, const ss_ &text,
 				const ss_ &link = "") = 0;
+		// [KIT_SERVER_PUBLISH] The Starport IDs linked to an account,
+		// "<starport>/<sub>" each (a release published as the server says
+		// who by them)
+		virtual sv_<ss_> starport_ids(const ss_ &name) = 0;
+		// [KIT] An account's privilege other than admin, kept with the
+		// account: "builder" (Kit's edit rights), and "publisher"
+		// ([KIT_SERVER_PUBLISH]: may publish as the server, Kit's Publishing
+		// page). The admin grants and takes them (the Accounts page, Kit's
+		// editor and Publishing page).
+		// set_priv: "" when done, else why not; with `by`, only an admin
+		// sets it.
+		virtual bool has_priv(const ss_ &name, const ss_ &priv) = 0;
+		virtual ss_ set_priv(const ss_ &name, const ss_ &priv, bool on,
+				const ss_ &by = "") = 0;
+
+		// [KIT_AGENTS] **An agent token**: one a user made on My account
+		// ("Connect an agent...") for their own agentic tool, which reaches
+		// Kit's MCP endpoint (POST /api/v1/mcp) with it as a bearer token.
+		// 256 random bits, stored as agent/<its sha256> and never itself,
+		// shown once. Its scope is "builder", or "admin" when an admin asked
+		// for it; the account's rights at each use cap it. Its label is the
+		// tool's name, the user's choice. Listed with its making and last
+		// use, revocable; it stands no more once revoked, once its account is
+		// gone, while its account is banned, or while agent access is off
+		// (the admin's switch on the Accounts page, on by default).
+		// [KIT_AGENTS_OAUTH] Or one a tool
+		// got by signing in (OAuth, accounts.cpp): its access token
+		// ("bao_"), an hour's, of a grant stored as agent/<grant id>,
+		// labelled by the tool's name and listed and revoked the same way.
+		struct AgentToken
+		{
+			// its sha256 in hex, or a grant's id: what names it, not it
+			ss_ id;
+			ss_ name;  // the account
+			ss_ scope; // "builder" or "admin"
+			ss_ label;
+		};
+		// "" with `out` filled when the token stands (its last use noted),
+		// else why not: "off" while agent access is off, "expired" for a
+		// sign-in's access token past its hour (the tool refreshes it).
+		// out.id is set for a token of this server's that is refused
+		// (expired, or its account banned): a tool's own, not a guess
+		virtual ss_ check_agent(const ss_ &token, AgentToken &out) = 0;
+		virtual bool agents_on() = 0;
+
+		// [KIT_AGENT_NEXT_1] **The server's camera** (Kit's: a headless
+		// client of the server's own): it joins by a one-time secret Kit
+		// made and armed here ("cam_..." as its agent token), only from
+		// loopback and only once (a second use, or another address, is a
+		// failed login), as CAMERA_NAME, which no account can be: no
+		// account's rights, refused what a guest is, never "local", not in
+		// the counts (max_players, the statistics). "" disarms
+		virtual void expect_camera(const ss_ &secret) = 0;
+		virtual bool is_camera(PeerId peer) = 0;
+		// The Host's switch on the Accounts page (setting server_camera),
+		// on by default
+		virtual bool camera_on() = 0;
 	};
+	static const char CAMERA_NAME[] = "(camera)";
 
 	inline bool access(interface::Server *server,
 			std::function<void(accounts::Interface*)> cb)

@@ -1,0 +1,19 @@
+{
+	"web": true,
+	"wasm_box": "box",
+	"client_extensions": ["physical_sky", "sky_render", "voxel_light",
+		"cartoon_sky"],
+	"dependencies": [
+		{"module": "client_lua"},
+		{"module": "client_data"},
+		{"module": "client_file"},
+		{"module": "main_context"},
+		{"module": "network"},
+		{"module": "replicate"},
+		{"module": "storage"},
+		{"module": "voxelworld"},
+		{"module": "worldgen"},
+		{"module": "heightmap"},
+		{"module": "voxel_objects"}
+	]
+}

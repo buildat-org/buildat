@@ -90,6 +90,7 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -329,6 +330,15 @@ static bool check_module(const ss_ &bytes, wabt::Module &m,
 //   instruction run is charged at least once (an overcount, never an
 //   undercount), whatever the path, a call_indirect and a recursion
 //   included. Tail calls are not read (validation).
+// - [KIT_METER_SEGMENTS] Except a segment of SEGMENT_CHARGE instructions
+//   or more that runs only on some paths: the code after a block, an if
+//   or a loop ends (where a br out of it lands), or an if's branch. That
+//   one is charged where it starts, when it is reached, and not at the
+//   region's top: a switch's cases (a br_table into nested blocks, the
+//   Lua VM's loop) were all charged for each one run, some 20 times the
+//   instructions run. Still never an undercount: a segment is entered at
+//   its start only (no branch lands inside one), and one hoisted to a
+//   start that is passed each time before it runs, inside the same loop.
 // - memory.fill, memory.copy, memory.init, table.copy and table.init are
 //   charged by their sizes too (bytes / 16), before they run.
 // - The imports charge their own work (run_import()).
@@ -364,20 +374,12 @@ static const int64_t INTERP_BUDGET = BUDGET / 16;
 // The bytes of memory.fill and its kind that count as one instruction
 static const int BULK_SHIFT = 4;
 
-// The instructions of a region: these, and those of their blocks and
-// ifs, but not those of a loop (its own region; the loop itself counts)
-static uint64_t region_cost(const wabt::ExprList &l)
-{
-	uint64_t n = 0;
-	for(const wabt::Expr &e : l){
-		n++;
-		if(const wabt::BlockExpr *b = wabt::dyn_cast<wabt::BlockExpr>(&e))
-			n += region_cost(b->block.exprs);
-		else if(const wabt::IfExpr *i = wabt::dyn_cast<wabt::IfExpr>(&e))
-			n += region_cost(i->true_.exprs) + region_cost(i->false_);
-	}
-	return n;
-}
+// A segment of this many instructions or more that runs on some paths
+// only is charged where it starts (above); a shorter one at its region's
+// top, as a charge there is 9 instructions of its own. Measured on the
+// Kit box (Lua): 8 charges as little as 1 does, a seventh of before (the
+// region-wide charge), and its compiled time some 5% longer; 32 half
+static const uint64_t SEGMENT_CHARGE = 8;
 
 // [WASM_WEB_CALL_DEPTH] On the web the browser's own stack holds the
 // module's frames, and nothing counted them: a recursion ran until the
@@ -431,25 +433,71 @@ struct Meter {
 		return l;
 	}
 
+	// The instructions charge() adds, its trap's unreachable included
+	static uint64_t charge_size()
+	{
+		return 9;
+	}
+
+	// Charged here: cost and charge()'s own, before `at` in l
+	void charge_at(wabt::ExprList &l, wabt::ExprList::iterator at,
+			uint64_t cost)
+	{
+		wabt::ExprList c = charge(cost + charge_size());
+		l.splice(at, c);
+	}
+
 	// A list's loops charged at their tops, its bulk operations by their
-	// sizes; scratch is the function's i32 for those, made on first use
-	void walk(wabt::Func *f, wabt::ExprList &l, wabt::Index &scratch)
+	// sizes, its segments on some paths of SEGMENT_CHARGE or more where
+	// they start; scratch is the function's i32 for those, made on first
+	// use. Returns the instructions to charge where the list starts: its
+	// first segment's and the shorter ones', its nested blocks' and short
+	// branches' as theirs.
+	uint64_t walk(wabt::Func *f, wabt::ExprList &l, wabt::Index &scratch)
 	{
 		using namespace wabt;
+		uint64_t start = 0; // charged at the list's start
+		uint64_t acc = 0; // the segment's so far
+		bool first = true, opens = false;
+		ExprList::iterator seg = l.begin();
+		auto close = [&](){
+			if(first || acc < SEGMENT_CHARGE)
+				start += acc;
+			else
+				charge_at(l, seg, acc);
+			first = false;
+			acc = 0;
+		};
 		for(auto it = l.begin(); it != l.end(); ++it){
+			if(opens){
+				seg = it;
+				opens = false;
+			}
+			acc++;
 			switch(it->type()){
 			case ExprType::Block:
-				walk(f, cast<BlockExpr>(&*it)->block.exprs, scratch);
+				acc += walk(f, cast<BlockExpr>(&*it)->block.exprs, scratch);
+				close();
+				opens = true;
 				break;
-			case ExprType::If:
-				walk(f, cast<IfExpr>(&*it)->true_.exprs, scratch);
-				walk(f, cast<IfExpr>(&*it)->false_, scratch);
+			case ExprType::If: {
+				IfExpr *e = cast<IfExpr>(&*it);
+				for(ExprList *b : {&e->true_.exprs, &e->false_}){
+					const uint64_t c = walk(f, *b, scratch);
+					if(c < SEGMENT_CHARGE)
+						acc += c;
+					else
+						charge_at(*b, b->begin(), c);
+				}
+				close();
+				opens = true;
 				break;
+			}
 			case ExprType::Loop: {
 				ExprList &body = cast<LoopExpr>(&*it)->block.exprs;
-				walk(f, body, scratch);
-				ExprList c = charge(region_cost(body) + 1);
-				body.splice(body.begin(), c);
+				charge_at(body, body.begin(), walk(f, body, scratch) + 1);
+				close();
+				opens = true;
 				break;
 			}
 			case ExprType::Call:
@@ -469,6 +517,8 @@ struct Meter {
 				auto trap = std::make_unique<IfExpr>();
 				trap->true_.exprs.push_back(std::make_unique<UnreachableExpr>());
 				c.push_back(std::move(trap));
+				// those before it, here; those after it are read next
+				acc += c.size() + 1;
 				l.splice(it, c);
 				ExprList after;
 				after.push_back(std::make_unique<GlobalGetExpr>(g));
@@ -497,6 +547,7 @@ struct Meter {
 						Var(scratch, Location())));
 				ExprList rest = charge(0, scratch);
 				c.splice(c.end(), rest);
+				acc += c.size() + 1;
 				l.splice(it, c);
 				break;
 			}
@@ -504,6 +555,9 @@ struct Meter {
 				break;
 			}
 		}
+		if(!opens)
+			close();
+		return start;
 	}
 };
 
@@ -544,9 +598,8 @@ static bool meter_module(wabt::Module &m, bool &has_start, ss_ &why)
 		Func *f = m.funcs[i];
 		Index scratch = ~0u;
 		meter.frame = WEB_FRAME_BASE + 8 * (int64_t)f->GetNumParamsAndLocals();
-		meter.walk(f, f->exprs, scratch);
-		ExprList c = meter.charge(region_cost(f->exprs) + 1);
-		f->exprs.splice(f->exprs.begin(), c);
+		meter.charge_at(f->exprs, f->exprs.begin(),
+				meter.walk(f, f->exprs, scratch) + 1);
 	}
 	has_start = !m.starts.empty();
 	if(has_start){
@@ -788,7 +841,7 @@ static const DWORD COMPILE_PROCESSES = 16;
 #endif
 // Bumped when the C this writes changes (the glue, or what meter_module()
 // adds), so that the cache is not reused
-static const char *GLUE_VERSION = "buildat-wasm2c-glue 8";
+static const char *GLUE_VERSION = "buildat-wasm2c-glue 9"; // 9: [KIT_METER_SEGMENTS]
 
 // wasm2c's runtime files the C is built with, as name, contents, name,
 // contents, ..., null (3rdparty/wabt/CMakeLists.txt): its headers, and on
@@ -1572,6 +1625,14 @@ struct Compile {
 		for(ss_ &a : args)
 			argv.push_back(&a[0]);
 		argv.push_back(nullptr);
+		// PR_SET_PDEATHSIG fires when the forking thread exits, not the
+		// process: a compile started on a short-lived thread (Kit's early
+		// box on a std::async) was killed as that thread returned.
+		// simplified: the death signal only from the main thread; forked
+		// from another, a crash leaves the compile to its RLIMIT_CPU
+		// (COMPILE_CPU_S). Upgrade: a forker thread living as long as the
+		// process
+		const bool main_thread = getpid() == (pid_t)syscall(SYS_gettid);
 		const pid_t p = fork();
 		if(p < 0){
 			why = "fork failed";
@@ -1580,7 +1641,8 @@ struct Compile {
 		if(p == 0){
 			// The child: async-signal-safe calls only, then the compiler
 			setpgid(0, 0);
-			prctl(PR_SET_PDEATHSIG, SIGKILL);
+			if(main_thread)
+				prctl(PR_SET_PDEATHSIG, SIGKILL);
 			struct rlimit as = {(rlim_t)COMPILE_MEM_BYTES,
 					(rlim_t)COMPILE_MEM_BYTES};
 			struct rlimit cpu = {(rlim_t)COMPILE_CPU_S, (rlim_t)COMPILE_CPU_S};
@@ -1899,7 +1961,8 @@ struct Engine::Impl
 	int trapping(int what, uint32_t f, const uint64_t *a, uint64_t *r)
 	{
 		if(what != 0)
-			*c_meter = BUDGET;
+			*c_meter = e.call_budget > 0 && e.call_budget < BUDGET ?
+					e.call_budget : BUDGET;
 		g_in_wasm = 1;
 		const int code = try_fn(mem, what, f, a, r);
 		g_in_wasm = 0;
@@ -2024,7 +2087,11 @@ struct Engine::Impl
 	// ~0 for the start function; the meter at the budget before.
 	ss_ interp_call(uint32_t f, const uint64_t *a, uint64_t *r)
 	{
-		*i_meter = INTERP_BUDGET;
+		// [KIT_INTERP_BUDGETS] A budget asked for may be over the
+		// interpreter's own, up to the compiled engine's (the same units):
+		// Kit's builds and body batches, whose cost is units, not time
+		*i_meter = e.call_budget > 0 ? std::min<int64_t>(e.call_budget, BUDGET) :
+				INTERP_BUDGET;
 		wasm_val_t args[MAX_PARAMS], res[1];
 		memset(args, 0, sizeof args);
 		memset(res, 0, sizeof res);
@@ -2284,6 +2351,16 @@ struct Engine::Impl
 				hash+"\n"+WABT_VERSION_STRING+"\n"+GLUE_VERSION+"\n"+
 				imports_hash()+"\n"+
 				cc.path+"\n"+cc.version+"\n"+cc.flags+"\n"+WASM2C_DEFINES));
+		// [BUILTIN_PREBUILD] The shared build's, read only: written by an
+		// unboxed run (`make`'s prebuild), which no box is
+		const ss_ prebuilt = e.prebuilt_root.empty() ? ss_() :
+				e.prebuilt_root+"/"+key.substr(0, 32)+"/"+MODULE_FILE;
+		if(!prebuilt.empty() && is_file(prebuilt)){
+			log_i(MODULE, "wasm %s: compiled module from the shared build (%s)",
+					cs(e.name), cs(key.substr(0, 12)));
+			ready_from(prebuilt);
+			return;
+		}
 		// The cache, the user's alone; else no compiled module at all
 		const ss_ root = e.cache_root;
 		interface::fs::create_directories(interface::fs::strip_file_name(root));
@@ -2304,6 +2381,7 @@ struct Engine::Impl
 		if(is_file(dir+"/"+MODULE_FILE)){
 			log_i(MODULE, "wasm %s: compiled module from the cache (%s)",
 					cs(e.name), cs(key.substr(0, 12)));
+			interface::fs::touch(dir+"/"+MODULE_FILE); // [CACHE_GC] used
 			ready_from(dir+"/"+MODULE_FILE);
 			return;
 		}
@@ -2670,7 +2748,8 @@ ss_ Engine::call(size_t index, const uint64_t *args, uint64_t *result)
 		case 'F': memcpy(&plain[k], &args[k], 8); break;
 		}
 	}
-	impl->meter_set(BUDGET);
+	impl->meter_set(call_budget > 0 && call_budget < BUDGET ? call_budget :
+			BUDGET);
 	bw_global(impl->web_id, STACK, 1, 0);
 	double r = 0;
 	if(bw_call(impl->web_id, sig.name.c_str(), plain, sig.params.c_str(),
@@ -2696,6 +2775,11 @@ ss_ Engine::call(size_t index, const uint64_t *args, uint64_t *result)
 bool Engine::past_budget()
 {
 	return impl->meter_get() < 0;
+}
+
+int64_t Engine::meter_left()
+{
+	return impl->meter_get();
 }
 
 int64_t Engine::budget()

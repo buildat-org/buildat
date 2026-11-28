@@ -137,6 +137,21 @@ namespace network
 		// from on every cross-origin request; "" from anything else
 		ss_ origin;
 		ss_ host;  // the Host header: what the request was sent to
+		// [KIT_AGENTS] Every header, by its name in lower case
+		// (Authorization, MCP-Protocol-Version); set on an /api/ request
+		sm_<ss_, ss_> headers;
+		// [KIT_AGENTS_OAUTH] What the client reached: "https" through a
+		// trusted proxy (web_trusted_proxies) unless its X-Forwarded-Proto
+		// says "http", else "http"; public_origin() below
+		ss_ scheme = "http";
+		// From an address web_trusted_proxies names (loopback by default):
+		// the proxy's, or anything on this machine, a browser's page
+		// included -- whose X-Forwarded-For and Host are then its own
+		bool proxied = false;
+		ss_ header(const ss_ &lower_name) const {
+			auto it = headers.find(lower_name);
+			return it == headers.end() ? ss_() : it->second;
+		}
 		HttpRequest(PeerInfo::Id peer, const ss_ &method, const ss_ &path,
 				const ss_ &query, const ss_ &body, const ss_ &address,
 				const ss_ &origin = "", const ss_ &host = ""):
@@ -240,6 +255,53 @@ namespace network
 		return query_value(query, key);
 	}
 
+	// [KIT_AGENTS_OAUTH] **The origin a client reached the server by**, as
+	// "https://wb.example.org" or "http://127.0.0.1:29500": the request's
+	// scheme and its Host header, lower case, the scheme's own port left
+	// out; "" for a Host that is not a host name or an address with an
+	// optional port. What OAuth's issuer and the MCP endpoint's resource
+	// URL are built from, the URL the client used: nothing trusted depends
+	// on it (the metadata is the asker's own answer, a code is bound to
+	// the resource its browser's request named).
+	inline ss_ public_origin(const HttpRequest &r)
+	{
+		ss_ h;
+		for(char c : r.host)
+			h += (char)tolower((unsigned char)c);
+		const bool v6 = !h.empty() && h[0] == '[';
+		const size_t end = v6 ? h.find(']') : h.find(':');
+		const ss_ name = h.substr(0, end == ss_::npos ? h.size() :
+				end + (v6 ? 1 : 0));
+		ss_ port = name.size() < h.size() ? h.substr(name.size()) : "";
+		if(name.empty() || name.size() > 255 || port.size() > 6 ||
+				name.find_first_not_of(v6 ? "[]0123456789abcdef:." :
+				"0123456789abcdefghijklmnopqrstuvwxyz.-") != ss_::npos ||
+				(!port.empty() && (port[0] != ':' || port.size() < 2 ||
+				port.find_first_not_of("0123456789", 1) != ss_::npos)))
+			return "";
+		if(port == (r.scheme == "https" ? ":443" : ":80"))
+			port.clear();
+		return r.scheme+"://"+name+port;
+	}
+	inline void public_origin_self_check()
+	{
+		HttpRequest r(0, "GET", "/", "", "", "");
+		auto o = [&](const char *scheme, const char *host){
+			r.scheme = scheme;
+			r.host = host;
+			return public_origin(r);
+		};
+		if(o("https", "WB.example.org") != "https://wb.example.org" ||
+				o("https", "wb.example.org:443") != "https://wb.example.org" ||
+				o("https", "wb.example.org:8443") != "https://wb.example.org:8443" ||
+				o("http", "127.0.0.1:29500") != "http://127.0.0.1:29500" ||
+				o("http", "[::1]:80") != "http://[::1]" ||
+				o("http", "") != "" || o("http", "a b") != "" ||
+				o("http", "x:") != "" || o("http", "x:1a") != "" ||
+				o("http", "evil\"/x") != "" || o("http", "[::1]x") != "")
+			throw Exception("public_origin self-check");
+	}
+
 	// What a server does about a peer that will not read what it is sent.
 	// A peer's socket does not block any more, so what cannot go right away
 	// waits in a queue of its own -- and this says what happens when that
@@ -300,7 +362,8 @@ namespace network
 		virtual void declare(const ss_ &packet_name, Channel channel) = 0;
 		// The peer is disconnected once what is queued for it has gone, or
 		// in two seconds if it does not read: a packet sent just before,
-		// such as why, still arrives. Nothing more is sent to it.
+		// such as why, still arrives (the connection kept half a second
+		// after, for the client to read it). Nothing more is sent to it.
 		virtual void disconnect(PeerInfo::Id peer) = 0;
 		// The answer to a network:http_request; the connection closes
 		// after it. A peer that has gone, or was answered, is ignored.
@@ -358,6 +421,10 @@ namespace network
 		// [HEALTH_ADMIN] whether any account has the admin priv, as
 		// /health's "admin"; left out until accounts says
 		virtual void set_has_admin(bool admin) = 0;
+		// [KIT_AGENT_NEXT_1] A peer left out of the player counts
+		// (health_json()'s players, the LAN's): the server's camera
+		// (accounts). Still in list_peers()
+		virtual void set_uncounted(PeerInfo::Id peer) = 0;
 
 		// [FILE_TRANSFER_LATENCY] **The bulk lane**: a payload that goes
 		// behind everything else the peer is sent, made into fragments
@@ -375,6 +442,16 @@ namespace network
 		virtual void send_bulk(PeerInfo::Id recipient, const ss_ &name,
 				const sp_<const ss_> &data) = 0;
 		virtual size_t bulk_bytes(PeerInfo::Id peer) = 0;
+
+		// [KIT_AGENTS] **A peer with no socket**: a fresh id, never a
+		// socket's, whose packets (send(), send_bulk()) go to `sink` on the
+		// sender's thread instead. Not in list_peers(), no
+		// network:client_connected or _disconnected; disconnect() and
+		// remove_local_peer() end it. A module running a peer of its own (Kit's
+		// agents) reads what it is sent so.
+		typedef std::function<void(const ss_ &name, const ss_ &data)> Sink;
+		virtual PeerInfo::Id add_local_peer(Sink sink) = 0;
+		virtual void remove_local_peer(PeerInfo::Id peer) = 0;
 	};
 
 	inline bool access(interface::Server *server,

@@ -93,6 +93,7 @@
 					path+"/launcher/init.lua"));
 			lua_setfield(L, -2, "launcher");
 			set_package_icon(L, path);
+			set_package_identity(L, id);
 			lua_rawseti(L, -2, i++);
 		}
 		// And a reviewer's playtests ([AITTA_REVIEW]), as installed ones
@@ -115,9 +116,10 @@
 		// And an author's own ([AITTA_PUBLISH_UI]): an app with its
 		// launcher, run as dev:<name>; an extension as an installed one
 		for(const DevEntry &e : dev_entries()){
-			// A world ([WORLD_PACKAGES]) is published, not run
+			// A world ([WORLD_PACKAGES]) and a Kit package ([KIT] stage 5)
+			// are published, not run
 			if((e.kind == "extension" && e.client_name.empty()) ||
-					e.kind == "world")
+					e.kind == "world" || e.kind == "kit")
 				continue;
 			// [APP_REMIX] A remix plays as its own app
 			const bool app = e.kind == "app" || e.kind == "remix";
@@ -158,6 +160,7 @@
 			lua_setfield(L, -2, "version");
 			lua_pushboolean(L, false);
 			lua_setfield(L, -2, "launcher");
+			set_package_identity(L, id);
 			lua_rawseti(L, -2, i++);
 		}
 		return 1;
@@ -264,6 +267,34 @@
 				return "";
 		}
 		return h+".png";
+	}
+	// [AITTA_KEY_IDENTITY] An installed package's identity on its row: the
+	// key's fingerprint ("fp"), its manifest's author ("author", a name to
+	// show) and the Aitta that vouched for that author ("aitta", "" for
+	// unverified), for "alice (aitta.buildat.org)" where two share a name
+	static void set_package_identity(lua_State *L, const ss_ &id)
+	{
+		const size_t dot = id.find('.'), colon = id.find(':');
+		const ss_ fp = id.substr(colon == ss_::npos ? 0 : colon + 1,
+				dot - (colon == ss_::npos ? 0 : colon + 1));
+		if(dot == ss_::npos || !interface::aitta::fingerprint_ok(fp))
+			return;
+		json::json_error_t err;
+		const json::Value m = json::load_file((app_dir(id)+"/meta.json").c_str(),
+				&err);
+		const ss_ user = g_client_config.get<ss_>("user_path");
+		lua_pushstring(L, fp.c_str());
+		lua_setfield(L, -2, "fp");
+		lua_pushstring(L, m.get("author").is_string() ?
+				m.get("author").as_cstring() : "");
+		lua_setfield(L, -2, "author");
+		lua_pushstring(L, interface::aitta::installed_vouch(user, fp).c_str());
+		lua_setfield(L, -2, "aitta");
+		std::ifstream f(app_dir(id)+"/.aitta_from", std::ios::binary);
+		ss_ from;
+		std::getline(f, from);
+		lua_pushstring(L, from.c_str());
+		lua_setfield(L, -2, "from");
 	}
 	static void set_package_icon(lua_State *L, const ss_ &dir)
 	{
@@ -545,7 +576,11 @@
 		}
 		json::Value m = json::object();
 		m.set("kind", "remix");
-		m.set("base", installed ? id.substr(0, at) : id);
+		// [AITTA_KEY_IDENTITY] A manifest names an installed app by its
+		// author, <author>.<name>: the id's <fp> is this install's
+		const ss_ named = installed ? (bm.get("author").is_string() ?
+				bm.get("author").as_string() : "")+id.substr(dot, at - dot) : id;
+		m.set("base", named);
 		if(installed)
 			m.set("base_version", id.substr(at + 1));
 		if(!only_author().empty())
@@ -553,8 +588,7 @@
 		m.set("name", name);
 		m.set("version", "1.0.0");
 		m.set("engine_api", (int64_t)interface::aitta::ENGINE_API);
-		m.set("description", "My own version of "+(installed ?
-				id.substr(0, at) : id));
+		m.set("description", "My own version of "+named);
 		// simplified: the base's licences as a start; what the author adds
 		// may need another
 		for(const char *k : {"license_code", "license_media"})
@@ -722,13 +756,33 @@
 				name += isalnum((unsigned char)c) ?
 						(char)tolower((unsigned char)c) : '_';
 		const ss_ dir = dev_apps_path()+"/"+name;
+		// [AITTA_KEY_IDENTITY] A manifest names the app "<author>.<name>",
+		// resolved on the world's Aitta at its install: an installed app's
+		// "<fp>.<name>" is its manifest's author's
+		ss_ named = app;
+		if(dot != ss_::npos &&
+				interface::aitta::fingerprint_ok(app.substr(0, dot))){
+			const ss_ versions = user+"/installed/"+app.substr(0, dot)+"/"+
+					app.substr(dot + 1);
+			ss_ author;
+			for(const auto &v : interface::fs::list_directory(versions)){
+				json::json_error_t e;
+				const json::Value vm = json::load_file((versions+"/"+v.name+
+						"/meta.json").c_str(), &e);
+				if(v.is_directory && vm.get("author").is_string())
+					author = vm.get("author").as_string();
+			}
+			if(!plain_aitta_name(author))
+				throw Exception("no installed app "+app);
+			named = author+"."+app.substr(dot + 1);
+		}
 		json::json_error_t err;
 		json::Value m = json::load_file((dir+"/meta.json").c_str(), &err);
 		if(interface::fs::path_exists(dir)){
 			if(interface::aitta::kind_of(m) != "world")
 				throw Exception(dir+" is another package: rename the save "
 						"or that folder");
-			if(m.get("app").is_string() && m.get("app").as_string() != app)
+			if(m.get("app").is_string() && m.get("app").as_string() != named)
 				throw Exception(dir+" is a world of "+m.get("app").as_string()+
 						": rename the save or that folder");
 		} else {
@@ -740,7 +794,7 @@
 				m.set("author", only_author());
 		}
 		m.set("kind", "world");
-		m.set("app", app);
+		m.set("app", named);
 		m.set("engine_api", (int64_t)interface::aitta::ENGINE_API);
 		m.set("buildat_version", BUILDAT_VERSION);
 		// The release of the app that made it, as storage pins it: "<version>
@@ -809,7 +863,7 @@
 				if(!plain_aitta_name(arg) || (kind == "extension" &&
 						(arg.front() == '_' || arg.back() == '_' ||
 						arg.find("__") != ss_::npos)))
-					throw Exception("A name is 1 to 40 of a-z, 0-9 and _"+
+					throw Exception("A name must be 1 to 40 characters: a-z, 0-9 and _"+
 							ss_(kind == "extension" ? ", with no \"__\" and "
 							"not starting or ending with _" : ""));
 				const ss_ dir = dev_apps_path()+"/"+arg;
@@ -903,7 +957,8 @@
 			}
 			if(op == "keygen" || op == "public"){
 				if(!plain_aitta_name(arg))
-					throw Exception("An author name is 1 to 40 of a-z, 0-9 and _");
+					throw Exception("An author name must be 1 to 40 characters: a-z, "
+							"0-9 and _");
 				const ss_ path = keys+"/"+arg+".key";
 				if(op == "public"){
 					if(!interface::fs::path_exists(path))
@@ -1028,10 +1083,14 @@
 				return 1;
 			}
 			// [ALPHA_BUILDS] Why this build does not publish to the address
-			// arg, "" when it does
+			// arg, "" when it does; [ALPHA_KIT_PACKAGES_PUBLIC] the third
+			// argument the release zip, whose kind decides
 			if(op == "publish_refusal"){
+				const ss_ zip = lua_isstring(L, 3) ?
+						lua_bindings::lua_tocppstring(L, 3) : "";
 				lua_pushstring(L, interface::aitta::publish_refusal(
-						BUILDAT_VERSION, arg).c_str());
+						BUILDAT_VERSION, arg, zip.empty() ? "" :
+						interface::aitta::release_kind(zip)).c_str());
 				return 1;
 			}
 			if(op == "open"){
@@ -1149,7 +1208,9 @@
 		return 1;
 	}
 
-	// aitta_install(zip, sig[, aitta[, review]]) -> the directory, or nil
+	// aitta_install(zip, sig[, aitta[, review[, world[, info]]]]) -> the
+	// directory, or nil. info: the Aitta's info answer for the .sig's
+	// key, its vouch (record_vouch()). The rest:
 	// and why: a release fetched from an Aitta, checked and installed under
 	// <user>/installed ([AITTA_MVP]); with review, a reviewer's playtest
 	// under <user>/review ([AITTA_REVIEW]). The Aitta, where given, in its
@@ -1208,11 +1269,12 @@
 			}
 			const ss_ dir = interface::aitta::install(tmp+".zip", tmp+".sig",
 					g_client_config.get<ss_>("user_path"), review,
-					g_client_config.get<ss_>("share_path"));
-			if(!from.empty()){
-				std::ofstream o(dir+"/.aitta_from", std::ios::binary);
-				o<<from<<"\n";
-			}
+					g_client_config.get<ss_>("share_path"), from);
+			// [AITTA_KEY_IDENTITY] The Aitta's own info for the key, which
+			// this client fetched from the address it installed from
+			if(!from.empty() && !review && lua_isstring(L, 6))
+				record_vouch(json::load_string(sig.c_str()).get("key"), from,
+						lua_bindings::lua_tocppstring(L, 6), dir);
 			interface::fs::remove_all(tmp+".zip");
 			interface::fs::remove_all(tmp+".sig");
 			lua_pushstring(L, dir.c_str());
@@ -1224,6 +1286,77 @@
 			lua_pushstring(L, e.what());
 			return 2;
 		}
+	}
+
+	// [AITTA_KEY_IDENTITY] An Aitta's info answer for a key (its GET
+	// /api/v1/aitta/info?key=, this client's own to that address), kept as
+	// the installed key's vouch where it binds the key to the author of
+	// dir's manifest. Whether it does.
+	static bool record_vouch(const json::Value &key, const ss_ &aitta,
+			const ss_ &body, const ss_ &dir)
+	{
+		json::json_error_t err;
+		const json::Value m = json::load_file((dir+"/meta.json").c_str(), &err);
+		const ss_ fp = key.is_string() ?
+				interface::aitta::fingerprint(key.as_string()) : "";
+		const ss_ author = m.get("author").is_string() ?
+				m.get("author").as_string() : "";
+		const ss_ why = interface::aitta::vouch_answer(body, author);
+		if(fp.empty() || !why.empty()){
+			log_i(MODULE, "aitta: %s unverified by %s: %s", cs(fp), cs(aitta),
+					cs(fp.empty() ? ss_("no key") : why));
+			return false;
+		}
+		interface::aitta::record_vouch(g_client_config.get<ss_>("user_path"),
+				fp, aitta, author);
+		log_i(MODULE, "aitta: %s is %s's on %s", cs(fp), cs(author), cs(aitta));
+		return true;
+	}
+
+	// aitta_vouch(fp, aitta, body) -> true or false: an installed key
+	// unverified checked again ([AITTA_KEY_IDENTITY]), the body the
+	// Aitta's info answer for it. Trusted only: client/core/aitta.
+	static int l_aitta_vouch(lua_State *L)
+	{
+		const ss_ fp = lua_bindings::lua_tocppstring(L, 1);
+		const ss_ user = g_client_config.get<ss_>("user_path");
+		if(!interface::aitta::fingerprint_ok(fp)){
+			lua_pushboolean(L, false);
+			return 1;
+		}
+		ss_ key;
+		{
+			std::ifstream f(user+"/installed/"+fp+"/.key", std::ios::binary);
+			std::getline(f, key);
+		}
+		ss_ dir;
+		for(const auto &n : interface::fs::list_directory(user+"/installed/"+fp))
+			for(const auto &v : interface::fs::list_directory(
+					user+"/installed/"+fp+"/"+n.name))
+				if(n.is_directory && v.is_directory && dir.empty())
+					dir = user+"/installed/"+fp+"/"+n.name+"/"+v.name;
+		// The Aitta it came from only: its vouch is that Aitta's
+		ss_ from;
+		{
+			std::ifstream f(dir+"/.aitta_from", std::ios::binary);
+			std::getline(f, from);
+		}
+		lua_pushboolean(L, !dir.empty() && !from.empty() &&
+				from == lua_bindings::lua_tocppstring(L, 2) &&
+				record_vouch(json::Value(key),
+				lua_bindings::lua_tocppstring(L, 2),
+				lua_bindings::lua_tocppstring(L, 3), dir));
+		return 1;
+	}
+
+	// aitta_fingerprint(key) -> the key's fingerprint, "" for no key
+	// ([AITTA_KEY_IDENTITY]: a package is <fp>/<name>)
+	static int l_aitta_fingerprint(lua_State *L)
+	{
+		const ss_ fp = interface::aitta::fingerprint(
+				lua_bindings::lua_tocppstring(L, 1));
+		lua_pushlstring(L, fp.c_str(), fp.size());
+		return 1;
 	}
 
 	// remove_review(id) -> true, or nil and why: a playtest's tile gone
@@ -1277,6 +1410,7 @@
 			lua_setfield(L, -2, "size");
 			lua_pushstring(L, app_kind(game_path).c_str());
 			lua_setfield(L, -2, "kind");
+			set_package_identity(L, name);
 			lua_rawseti(L, -2, i++);
 		}
 		return 1;
@@ -1332,7 +1466,7 @@
 		}
 		if(interface::process::is_running(g_local_server)){
 			lua_pushboolean(L, false);
-			lua_pushstring(L, "Previous local server is still running");
+			lua_pushstring(L, "The previous local server is still running");
 			return 2;
 		}
 		// The old one is gone; a stop still pending across frames would
@@ -1364,7 +1498,7 @@
 		game_path = interface::fs::get_absolute_path(game_path);
 		g_local_server_app = server_app_id(game);
 		g_local_server_game = game;
-		g_local_server_port = pick_free_local_port();
+		g_local_server_port = pick_local_port(g_local_server_app);
 		log_i(MODULE, "Starting local server on port %s", cs(g_local_server_port));
 		{
 			const ss_ raw = interface::bignum::random_bytes(16);
@@ -1471,7 +1605,7 @@
 #endif
 		if(!g_local_server.valid()){
 			lua_pushboolean(L, false);
-			lua_pushstring(L, "Failed to start server");
+			lua_pushstring(L, "Could not start the server");
 			return 2;
 		}
 		write_pidfile();
@@ -1534,6 +1668,35 @@
 			lua_pushinteger(L, g ? g->GetHeight() : 0);
 		}
 		return 2;
+	}
+
+	// picture_ui(texture) -> true, or nil and why not ([KIT_PLAY_PICTURE_UI],
+	// is_server_camera() in app.cpp): the UI laid out now at the size of a
+	// render target texture, and drawn over its next render
+	static int l_picture_ui(lua_State *L)
+	{
+		lua_getfield(L, LUA_REGISTRYINDEX, "__buildat_app");
+		CApp *self = (CApp*)lua_touserdata(L, -1);
+		lua_pop(L, 1);
+		tolua_Error tolua_err;
+		if(!tolua_isusertype(L, 1, "Texture2D", 0, &tolua_err)){
+			tolua_error(L, __PRETTY_FUNCTION__, &tolua_err);
+			return 0;
+		}
+		magic::Texture2D *t = (magic::Texture2D*)tolua_tousertype(L, 1, 0);
+		const char *why = !self->is_server_camera() ? "only the server's camera "
+				"draws its UI into a picture" : !t || t->GetUsage() !=
+				magic::TEXTURE_RENDERTARGET || !t->GetRenderSurface() ||
+				t->GetWidth() < 16 || t->GetHeight() < 16 || t->GetWidth() > 2048 ||
+				t->GetHeight() > 2048 ? "a render target 16 to 2048 a side" : nullptr;
+		if(why){
+			lua_pushnil(L);
+			lua_pushstring(L, why);
+			return 2;
+		}
+		self->picture_ui_start(t);
+		lua_pushboolean(L, 1);
+		return 1;
 	}
 
 	// get_ui_scale() -> number
@@ -1662,14 +1825,14 @@
 		const char *iso = getenv("BUILDAT_ISOLATED");
 		isolated = iso && ss_(iso) == "1";
 		// iPadOS says it is a Mac, with touch
-		const int os = EM_ASM_INT({
+		const int web_os = EM_ASM_INT({
 			var ua = navigator.userAgent || '';
 			if(/iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) &&
 					navigator.maxTouchPoints > 1))
 				return 1;
 			return /Android/.test(ua) ? 2 : 0;
 		});
-		platform = os == 1 ? "web_ios" : os == 2 ? "web_android" : "web";
+		platform = web_os == 1 ? "web_ios" : web_os == 2 ? "web_android" : "web";
 #else
 		memory_mb = (double)(magic::GetTotalMemory() / (1024 * 1024));
 		const ss_ p = magic::GetPlatform().CString();
@@ -1677,8 +1840,95 @@
 				p == "Mac OS X" ? "macos" : p == "Android" ? "android" :
 				p == "iOS" ? "ios" : "other";
 #endif
+		// [KIT_PLAYTEST_REC_2] What a frame's cost depends on: the GPU's
+		// name, the OS's version and (web) the browser's name and major
+		// version, from the user agent. (No comma outside parentheses nor
+		// a backslash in the JS: EM_ASM_PTR would split at the one and the
+		// stringized code eat the other.)
+		// simplified: macOS's version as the agent says it, which Safari
+		// froze at 10.15.7, and an iPad says it is a Mac
+		ss_ os, browser;
+#ifdef __EMSCRIPTEN__
+		char *got = (char*)EM_ASM_PTR({
+			var r = '';
+			try {
+				var gl = (typeof GLctx !== 'undefined' && GLctx) || Module['ctx'];
+				if(gl){
+					r = gl.getParameter(gl.RENDERER) || '';
+					// Firefox names the GPU there (its debug extension
+					// deprecated); Chrome and Safari by the extension
+					if(/^(webkit webgl|mozilla)$/i.test(r)){
+						var e = gl.getExtension('WEBGL_debug_renderer_info');
+						if(e)
+							r = gl.getParameter(e.UNMASKED_RENDERER_WEBGL) || r;
+					}
+				}
+			} catch(x){}
+			var ua = navigator.userAgent || '';
+			var m = null;
+			var os = '';
+			var br = '';
+			if((m = /Windows NT ([0-9.]+)/.exec(ua)))
+				os = 'Windows NT ' + m[1];
+			else if((m = /(?:iPhone|CPU) OS ([0-9_]+)/.exec(ua)))
+				os = 'iOS ' + m[1].split('_').join('.');
+			else if((m = /Mac OS X ([0-9_.]+)/.exec(ua)))
+				os = 'macOS ' + m[1].split('_').join('.');
+			else if((m = /Android ([0-9.]+)/.exec(ua)))
+				os = 'Android ' + m[1];
+			else if(/CrOS/.test(ua))
+				os = 'ChromeOS';
+			else if((m = /Linux ([A-Za-z0-9_]+)/.exec(ua)))
+				os = 'Linux ' + m[1];
+			else if(/Linux/.test(ua))
+				os = 'Linux';
+			var names = ([['Edge', /Edg[A-Za-z]*[/]([0-9]+)/],
+				['Opera', /OPR[/]([0-9]+)/],
+				['Samsung Internet', /SamsungBrowser[/]([0-9]+)/],
+				['Firefox', /(?:Firefox|FxiOS)[/]([0-9]+)/],
+				['Chrome', /(?:Chrome|CriOS)[/]([0-9]+)/],
+				['Safari', /Version[/]([0-9]+)[0-9.]* .*Safari/]]);
+			for(var i = 0; i < names.length; i++){
+				if((m = names[i][1].exec(ua))){
+					br = names[i][0] + ' ' + m[1];
+					break;
+				}
+			}
+			var nl = String.fromCharCode(10);
+			return stringToNewUTF8(r + nl + os + nl + br);
+		});
+		if(got){
+			const ss_ s = got;
+			free(got);
+			const size_t a = s.find('\n'), b = s.find('\n', a + 1);
+			if(self->m_gl_renderer.empty())
+				self->m_gl_renderer = s.substr(0, a);
+			os = s.substr(a + 1, b - a - 1);
+			browser = s.substr(b + 1);
+		}
+#else
+		os = magic::GetOSVersion().CString();
+#endif
+		magic::Graphics *g = self->GetSubsystem<magic::Graphics>();
+		const app::Options &o = self->m_options;
 		const char *t = getenv("BUILDAT_TOUCH");
 		lua_newtable(L);
+		lua_pushstring(L, self->m_gl_renderer.c_str());
+		lua_setfield(L, -2, "renderer");
+		lua_pushstring(L, g ? g->GetApiName().CString() : "");
+		lua_setfield(L, -2, "api");
+		lua_pushstring(L, os.c_str());
+		lua_setfield(L, -2, "os");
+		if(!browser.empty()){
+			lua_pushstring(L, browser.c_str());
+			lua_setfield(L, -2, "browser");
+		}
+		lua_pushinteger(L, o.graphics.multisampling);
+		lua_setfield(L, -2, "msaa");
+		lua_pushboolean(L, o.graphics.vsync);
+		lua_setfield(L, -2, "vsync");
+		lua_pushinteger(L, o.graphics.max_fps);
+		lua_setfield(L, -2, "max_fps");
 		lua_pushnumber(L, memory_mb);
 		lua_setfield(L, -2, "memory_mb");
 		lua_pushinteger(L, self->m_mesh_threads);
@@ -1689,6 +1939,28 @@
 		lua_setfield(L, -2, "touch");
 		lua_pushstring(L, platform.c_str());
 		lua_setfield(L, -2, "platform");
+		return 1;
+	}
+
+	// [KIT_PLAYTEST_REC_2] idle_rate() -> bool: the frames held at the rate
+	// for a user away (doc/client_api.txt). simplified: on the web only with
+	// web_idle_fps under 60 (the drives' pages, unfocused, ask for 60: their
+	// frames count); a hidden page's at 60 the browser slows anyway
+	static int l_idle_rate(lua_State *L)
+	{
+		lua_getfield(L, LUA_REGISTRYINDEX, "__buildat_app");
+		CApp *self = (CApp*)lua_touserdata(L, -1);
+		lua_pop(L, 1);
+#ifdef __EMSCRIPTEN__
+		lua_pushboolean(L, self->m_web_idle &&
+				self->m_options.graphics.web_idle_fps < 60);
+#else
+		magic::Input *in = self->GetSubsystem<magic::Input>();
+		magic::Engine *e = self->GetSubsystem<magic::Engine>();
+		const int max = e ? e->GetMaxFps() : 0;
+		lua_pushboolean(L, in && e && (!in->HasFocus() || in->IsMinimized()) &&
+				(max <= 0 || e->GetMaxInactiveFps() < max));
+#endif
 		return 1;
 	}
 
@@ -1733,12 +2005,16 @@
 	static const char** preference_names()
 	{
 		static const char *names[] = {"render_scale", "vsync", "max_fps",
-				"multisampling", "sound_volume_db", "sound_mute", "ui_size", "lan_discovery",
+				"multisampling", "sound_volume_db", "sound_mute", "music_volume_db",
+				"ui_size", "lan_discovery",
 				"launch_ui",
-				"default_username", "page_size",
+				"default_username", "page_size", "lighting", "cache_keep",
+				"cache_per_server", "kit_editor_font", "floorplanner_font",
+				"kit_ui_mode", "kit_ui_split", "fp_ui_mode", "fp_ui_split",
+				"kit_pause_unfocused",
 #ifdef __EMSCRIPTEN__
 				// Only where it does something
-				"web_idle_fps",
+				"web_idle_fps", "kit_fullscreen",
 				"web_address_bar",
 				"screen_orientation",
 #endif
@@ -1832,6 +2108,8 @@
 			lua_pushboolean(L, o.lan_discovery);
 		else if(name == "sound_mute")
 			lua_pushboolean(L, o.sound_mute);
+		else if(name == "music_volume_db")
+			lua_pushnumber(L, o.music_volume_db);
 		else if(name == "ui_size" && o.ui_size_auto)
 			lua_pushstring(L, "auto");
 		else if(name == "ui_size")
@@ -1842,6 +2120,34 @@
 			lua_pushstring(L, o.default_username.c_str());
 		else if(name == "page_size")
 			lua_pushinteger(L, o.page_size);
+		else if(name == "kit_editor_font")
+			lua_pushinteger(L, o.kit_editor_font);
+		else if(name == "floorplanner_font")
+			lua_pushinteger(L, o.floorplanner_font);
+		else if(name == "kit_ui_mode")
+			lua_pushinteger(L, o.kit_ui_mode);
+		else if(name == "kit_ui_split")
+			lua_pushstring(L, o.kit_ui_split.c_str());
+		else if(name == "fp_ui_mode")
+			lua_pushinteger(L, o.fp_ui_mode);
+		else if(name == "fp_ui_split")
+			lua_pushstring(L, o.fp_ui_split.c_str());
+		else if(name == "kit_fullscreen")
+			lua_pushboolean(L, o.kit_fullscreen);
+		else if(name == "kit_pause_unfocused")
+			lua_pushboolean(L, o.kit_pause_unfocused);
+		else if(name == "cache_keep")
+			lua_pushinteger(L, o.cache_keep);
+		else if(name == "cache_per_server")
+			lua_pushboolean(L, o.cache_per_server);
+		// Unset is the device's: cartoon on software GL
+		else if(name == "lighting")
+			lua_pushstring(L, !o.lighting.empty() ? o.lighting.c_str() :
+					soft_gl() ? "cartoon" : "game");
+		// Not a preference: whether "lighting" is unset (the settings'
+		// "Automatic", [LIGHTING_PREF_LABELS])
+		else if(name == "lighting_auto")
+			lua_pushboolean(L, o.lighting.empty());
 		else if(name == "log_level")
 			lua_pushinteger(L, o.log_level);
 		else if(name == "server_log_level")
@@ -2336,6 +2642,20 @@
 		if(address.empty())
 			return 0;
 		lua_pushlstring(L, address.c_str(), address.size());
+		return 1;
+	}
+
+	// server_version() -> the server's Buildat version as its hello said
+	// it, or nil before one ([SERVER_VERSION_SHOWN])
+	static int l_server_version(lua_State *L)
+	{
+		lua_getfield(L, LUA_REGISTRYINDEX, "__buildat_app");
+		CApp *self = (CApp*)lua_touserdata(L, -1);
+		lua_pop(L, 1);
+		const ss_ v = self->m_state ? self->m_state->get_server_version() : "";
+		if(v.empty())
+			return 0;
+		lua_pushlstring(L, v.c_str(), v.size());
 		return 1;
 	}
 
@@ -3039,6 +3359,8 @@
 	// set_web_fullscreen(bool): on a touchscreen's web page, whether the
 	// page is fullscreen, which is what puts a phone browser's address bar
 	// away. Entering waits for the next tap; nothing natively.
+	// "always": fullscreen whatever the address bar preference says, on a
+	// desktop too (Kit's editor's Fullscreen, [KIT_PHONE_EDITING])
 	static int l_set_web_fullscreen(lua_State *L)
 	{
 #ifdef __EMSCRIPTEN__
@@ -3046,10 +3368,12 @@
 		CApp *self = (CApp*)lua_touserdata(L, -1);
 		lua_pop(L, 1);
 		self->push_web_address_bar();
+		const bool always = lua_type(L, 1) == LUA_TSTRING &&
+				ss_(lua_tostring(L, 1)) == "always";
 		EM_ASM({
-			Module['buildatFullscreen'] = !!$0;
+			Module['buildatFullscreen'] = $0 == 2 ? 'always' : !!$0;
 			Module['buildatSyncFullscreen']();
-		}, lua_toboolean(L, 1) ? 1 : 0);
+		}, always ? 2 : lua_toboolean(L, 1) ? 1 : 0);
 #endif
 		(void)L;
 		return 0;
@@ -3234,6 +3558,14 @@
 	{
 		ss_ path = lua_bindings::lua_tocppstring(L, 1);
 		lua_pushboolean(L, interface::fs::create_directories(path));
+		return 1;
+	}
+
+	// [CACHE_GC] touch_file(path): an extension's cache file marked used
+	static int l_touch_file(lua_State *L)
+	{
+		ss_ path = lua_bindings::lua_tocppstring(L, 1);
+		lua_pushboolean(L, interface::fs::touch(path));
 		return 1;
 	}
 

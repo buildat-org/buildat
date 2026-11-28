@@ -2,6 +2,7 @@
 # tier: full
 # cost: ~3 min (2026-10-11)
 # covers: extensions/launch_menu/preferences.lua extensions/launch_menu/init.lua extensions/ui_utils/init.lua client/api.lua apps/vanilla/main/client_lua/pause.lua apps/vanilla/main/client_lua/menu.lua
+# drives: extensions/launch_menu/preferences.lua
 # [SETTINGS_KEYS_PAGE]: the keys on a page of their own, one code for the
 # launcher's Keys screen and a game's settings window.
 #   1. The launcher's Keys screen: a row picked by the keys, then the
@@ -92,7 +93,7 @@ C
 client -C "$t/sc" -D "$t/su" -a app/vanilla/settings -l 4 -c @"$t/s.cmds" > "$t/s.log" 2>&1 ||
 	fail "the Luanti settings drive ($t/s.log): $(drive_err "$t/s.log")"
 grep -a "Game keys shown\|Game keys: " "$t/s.log" | cut -c 30-
-grep -aq "Game keys shown: [0-9]* rows under Luanti *(app/vanilla), This client's$" "$t/s.log" ||
+grep -aq "Game keys shown: [0-9]* rows under Luanti *(app/vanilla), This client's keys$" "$t/s.log" ||
 	fail "Luanti settings' page is not the game's alone ($t/s.log)"
 grep -aq "Game keys: Fly mode on and off = L;" "$t/s.log" ||
 	fail "no key rebound in Luanti settings ($t/s.log)"
@@ -170,7 +171,7 @@ assert [x.split(";")[0] for x in l] == want, l
 assert len(set(x.split(";")[1] for x in l)) == 1, "the page moved: %s" % l
 print("rebound, reset and rebound in place")
 PY
-grep -aq "Game keys shown: [0-9]* rows under Luanti *(server/[^,]*), This client's$" "$t/vc.log" ||
+grep -aq "Game keys shown: [0-9]* rows under Luanti *(server/[^,]*), This client's keys$" "$t/vc.log" ||
 	fail "the page has more than the game's keys ($t/vc.log)"
 # The new key in the game: F5's line, after the window closed
 sed -n '/Game keys closed/,$p' "$t/vc.log" | grep -aq "vanilla : b/.*| step:" ||

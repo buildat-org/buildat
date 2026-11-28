@@ -103,6 +103,34 @@ local PREFERENCES = {
 		label = "Mute",
 		values = {false, true},
 	},
+	-- [MUSIC_SYNTH] the music's (jam's songs) under the sound volume
+	{
+		name = "music_volume_db",
+		label = "Music volume",
+		values = {-33, -30, -27, -24, -21, -18, -15, -12, -9, -6, -3, 0},
+		show = function(v)
+			return ui_utils.db_text(v)
+		end,
+	},
+	-- [KIT_FORCE_CARTOON] Kit's physical lighting drawn as cartoon on this
+	-- client, a weak device's; unset ("auto") it is cartoon on software GL.
+	-- [SOFT_GL_CARTOON] skeldat and hillclimb draw no shadows and a shorter
+	-- view by it. get_preference("lighting") is what it comes to; whether
+	-- it is unset is "lighting_auto" ([LIGHTING_PREF_LABELS])
+	{
+		name = "lighting",
+		label = "Lighting",
+		values = {"auto", "game", "cartoon"},
+		get = function()
+			return api.get_preference("lighting_auto") and "auto" or
+					api.get_preference("lighting")
+		end,
+		show = function(v)
+			return v == "auto" and "Automatic" or
+					v == "game" and "Don't override" or
+					"Cartoon (lightweight)"
+		end,
+	},
 	-- The UI scale; "auto" follows the window
 	{
 		name = "ui_size",
@@ -119,12 +147,71 @@ local PREFERENCES = {
 		end,
 	},
 	-- The most items a Page Up or Down moves ([LIST_PAGE_SIZE]); never
-	-- more than are in sight either
+	-- more than are in sight either. ([WIN_TEXT_CLIPS] the "at most" in the
+	-- value: in the label it ran under the dropdown at 800x600)
 	{
 		name = "page_size",
-		label = "Page Up/Down moves at most",
+		label = "Page Up/Down moves",
 		values = {3, 5, 10, 15, 20, 30, 50, 100},
-		show = function(v) return v .. " items" end,
+		show = function(v) return "at most " .. v .. " items" end,
+	},
+	-- The editors' text ([KIT_EDITOR_FONT]): a row in the game settings of
+	-- the app that declares it (buildat.declare_preference), not here
+	{
+		name = "kit_editor_font",
+		label = "Editor text size",
+		declared = true,
+		values = {60, 70, 80, 90, 100, 110, 125},
+		show = function(v) return v .. " %" end,
+	},
+	{
+		name = "floorplanner_font",
+		label = "Editor text size",
+		declared = true,
+		values = {60, 70, 80, 90, 100, 110, 125},
+		show = function(v) return v .. " %" end,
+	},
+	-- [KIT_PHONE_EDITING] Kit's editor layout: the desktop's floating
+	-- windows, or the touch mode's split screen (the UI half on the right
+	-- or the left in landscape); 0 is touch on a touchscreen
+	{
+		name = "kit_ui_mode",
+		label = "Editor UI mode",
+		declared = true,
+		values = {0, 1, 2, 3},
+		show = function(v)
+			return ({[0] = "Automatic", "Desktop", "Touch, right-handed",
+					"Touch, left-handed"})[v]
+		end,
+	},
+	-- And floorplanner's (4z11 stage 5)
+	{
+		name = "fp_ui_mode",
+		label = "Editor UI mode",
+		declared = true,
+		values = {0, 1, 2, 3},
+		show = function(v)
+			return ({[0] = "Automatic", "Desktop", "Touch, right-handed",
+					"Touch, left-handed"})[v]
+		end,
+	},
+	-- [KIT_PHONE_EDITING] Kit's editor fullscreen, the web page's (the
+	-- Screen orientation row is held while it is); no row natively, where
+	-- the client's own key (F11) is fullscreen
+	{
+		name = "kit_fullscreen",
+		label = "Fullscreen",
+		declared = true,
+		web = true,
+		values = {false, true},
+	},
+	-- [KIT_PAUSE_ALONE] Kit's pause menu as the window (the web page) loses
+	-- the focus
+	{
+		name = "kit_pause_unfocused",
+		label = "Open the pause menu when the window loses focus",
+		declared = true,
+		values = {false, true},
 	},
 	-- The web page's address bar while playing ([WEB_ADDRESS_BAR]); the
 	-- web client's only, and no row natively
@@ -154,10 +241,11 @@ local PREFERENCES = {
 			if api.get_preference("screen_orientation_error") then
 				return "Not supported by this browser"
 			elseif api.get_preference("screen_orientation") ~= "auto" and
+					not api.get_preference("kit_fullscreen") and
 					(api.get_preference("web_address_bar") == "show" or
 					api.get_preference("web_address_bar") == "landscape" and
 					api.get_preference("screen_orientation") == "portrait") then
-				return "Held only with the address bar hidden"
+				return "Works only with the address bar hidden"
 			end
 		end,
 	},
@@ -183,6 +271,25 @@ local PREFERENCES = {
 		label = "Server log (cache/buildat_server.log), next start",
 		values = {1, 2, 3, 4, 5},
 		show = function(v) return LOG_LEVEL_NAMES[v] end,
+	},
+	-- [CACHE_GC] Days a cache file may go unused before the start's sweep
+	-- removes it; 0 never
+	{
+		name = "cache_keep",
+		label = "Keep unused cache files",
+		values = {7, 14, 30, 90, 0},
+		show = function(v)
+			return ({[7] = "1 week", [14] = "2 weeks", [30] = "1 month",
+					[90] = "3 months", [0] = "forever"})[v]
+		end,
+	},
+	-- [CACHE_PER_SERVER] A server's file counts as cached only once that
+	-- server has sent it, so no server learns which others this client
+	-- visited; the store stays one, the bandwidth across servers is not saved
+	{
+		name = "cache_per_server",
+		label = "Use a separate file cache for each server",
+		values = {false, true},
 	},
 }
 
@@ -322,9 +429,9 @@ function M.show()
 	title:SetFontSize(20)
 
 	for _, pref in ipairs(PREFERENCES) do
-		local value = api.get_preference(pref.name)
-		if value == nil and pref.web then
-			-- Natively: not a preference here
+		local value = pref.get and pref.get() or api.get_preference(pref.name)
+		if value == nil and pref.web or pref.declared then
+			-- Natively: not a preference here; or an app's
 		elseif value == nil then
 			-- A build whose preferences this one does not have: leave the
 			-- row out rather than showing a control that does nothing
@@ -344,7 +451,7 @@ function M.show()
 					ui_utils.show_message_dialog(
 							pref.label..": "..tostring(err))
 				end
-			end, {label = pref.label, label_width = 300, width = 240})
+			end, {label = pref.label, label_width = 360, width = 240})
 			-- The press is the dropdown's own; this only puts it in the
 			-- arrows' order
 			menu:add(drop, function() end)
@@ -463,7 +570,7 @@ local function key_rows(store, app_key)
 			set = set, reset = reset, unbind = unbind}
 	end
 	local function client()
-		out[#out + 1] = {header = "This client's"}
+		out[#out + 1] = {header = "This client's keys"}
 		for _, c in ipairs(store.client) do
 			if not app_key or CLIENT_KEYS_SHOWN[c.which] then
 				row(CLIENT_KEY_LABEL[c.which] or c.which,
@@ -492,7 +599,7 @@ local function key_rows(store, app_key)
 			end
 			return x < y
 		end)
-		out[#out + 1] = {header = "Shared, for every app that has not its own"}
+		out[#out + 1] = {header = "Shared, for every app without its own"}
 		for _, n in ipairs(names) do
 			row(n, store.shared[n], store.shared[n] == nil and
 					"each app's own, used by " .. (users[n] or 0) or
@@ -514,8 +621,8 @@ local function key_rows(store, app_key)
 						end, nil, KEY_GLYPH[e.shared])
 			end
 			if app_key then
-				out[#out + 1] = {label = "Defaults", badge = "every key of " ..
-						a.label .. " as it came", run = function()
+				out[#out + 1] = {label = "Defaults",
+						badge = "resets every key of " .. a.label, run = function()
 					local all = {}
 					for _, e in ipairs(a.actions) do all[e.id] = false end
 					return api.set_app_keys(a.id, all)
@@ -597,7 +704,7 @@ local function key_page(parent, width, height, app_key, options)
 					magic.input:GetKeyDown(magic.KEY_KP_ENTER) and
 					magic.KEY_KP_ENTER or nil
 			line.text = "Press a key for \"" .. r.label ..
-					"\" (Escape leaves it)"
+					"\" (Escape cancels)"
 			log:info(page.log .. ": " .. r.label .. " waits for a key")
 		end}
 	end
@@ -652,7 +759,7 @@ function M.show_keys()
 	window:SetFixedWidth(width)
 	local heading = window:CreateChild("Text")
 	heading:SetStyleAuto()
-	heading.text = "Keys   (Enter and a key binds; Backspace resets)"
+	heading.text = "Keys   (Enter, then a key, binds; Backspace resets)"
 	heading:SetFontSize(20)
 	heading.color = magic.Color(ui_utils.rgb("dim"))
 	ui_utils.close_glyph(root, window)
@@ -682,9 +789,11 @@ end
 -- added (accounts' Server), and Logs and errors.
 --
 local GAME_ROWS = {
-	{"Sound", {"sound_volume_db", "sound_mute"}},
+	{"Sound", {"sound_volume_db", "sound_mute", "music_volume_db"}},
 	{"Video", {"render_scale", "max_fps", "vsync", "multisampling",
-		"ui_size", "page_size", "web_address_bar", "screen_orientation", "web_idle_fps"}},
+		"lighting", "ui_size", "page_size", "web_address_bar", "screen_orientation", "web_idle_fps",
+		"kit_editor_font", "floorplanner_font", "kit_ui_mode", "fp_ui_mode",
+		"kit_fullscreen", "kit_pause_unfocused"}},
 }
 local game = nil
 
@@ -695,9 +804,10 @@ local function game_close(silent)
 	local g = game
 	game = nil
 	magic.UnsubscribeFromEvent("KeyDown", g.key_sub)
-	-- A leave with the window open took them already: forget_game_ui()
+	magic.UnsubscribeFromEvent("MouseButtonDown", g.press_sub)
+	magic.UnsubscribeFromEvent("MouseButtonUp", g.release_sub)
+	-- A leave with the window open took it already: forget_game_ui()
 	-- runs before the sandbox reset that closes it ([VIEW_SETTINGS_LOCAL])
-	pcall(function() g.backdrop:Remove() end)
 	pcall(function() g.win:Remove() end)
 	if not silent and g.o.on_close then
 		g.o.on_close()
@@ -711,23 +821,24 @@ function M.show_game(o, app_key, extra)
 	local root = magic.ui.root
 	local g = {o = o}
 	game = g
-	-- **Black behind it, over the game's windows**, as builtin/accounts'
-	-- Server window a game opens
-	g.backdrop = root:CreateChild("BorderImage")
-	g.backdrop.color = magic.Color(0, 0, 0, 1)
-	g.backdrop.priority = 101
-	g.backdrop:SetFixedSize(root.width, root.height)
 	local win = root:CreateChild("Window")
 	g.win = win
 	-- Its own style, for a game whose root has none
 	win.defaultStyle = magic.cache:GetResource("XMLFile",
 			"own:ui_utils/res/style.xml")
 	win:SetStyleAuto()
+	-- Over the game's windows (100), the game shaded under it
+	-- ([UI_MODAL_DIM]; a solid black backdrop before), as builtin/accounts'
+	-- Server window a game opens
 	win.priority = 102
+	ui_utils.dim_behind(win, "game settings")
 	win:SetLayout(LM_VERTICAL, 8, magic.IntRect(12, 12, 12, 12))
 	win:SetAlignment(HA_CENTER, magic.VA_CENTER)
 	local width = math.min(620, root.width - 16)
-	win:SetFixedSize(width, math.min(720, root.height - 16))
+	-- [UI_SERVER_NARROW] 90 % of a tall screen (was at most 720, which
+	-- scrolled Video and Keys on a 1080 one)
+	win:SetFixedSize(width, math.min(math.max(720,
+			math.floor(root.height * 0.9)), root.height - 16))
 	local top = win:CreateChild("UIElement")
 	top:SetLayout(LM_HORIZONTAL, 8, magic.IntRect(0, 0, 0, 0))
 	top:SetFixedHeight(28)
@@ -762,7 +873,9 @@ function M.show_game(o, app_key, extra)
 		magic.SubscribeToEvent(b, "Released", function() on_click() end)
 		return b
 	end
-	local function dropdown(parent, label, choices, current, on_choose)
+	-- (name: a preference's row's, "dropdown_<preference>", for a drive's
+	-- click by name, as a row added above moves it)
+	local function dropdown(parent, label, choices, current, on_choose, name)
 		local list, at = {}, 1
 		for i, c in ipairs(choices) do
 			list[i] = {c[1], i}
@@ -771,7 +884,8 @@ function M.show_game(o, app_key, extra)
 		return ui_utils.dropdown(parent, list, at, function(_, i)
 			on_choose(choices[i][2])
 		end, {label = label, label_width = math.floor(inner * 0.45),
-			width = math.floor(inner * 0.5)})
+			width = math.floor(inner * 0.5),
+			name = name and "dropdown_" .. name})
 	end
 	-- Not on the stack, so its own on_close ([CLOSE_GLYPH])
 	ui_utils.close_glyph(root, win, function() game_close() end)
@@ -802,7 +916,7 @@ function M.show_game(o, app_key, extra)
 			local ok, err = pcall(draw, w, ui)
 			if not ok then
 				log:warning("A settings section failed: " .. tostring(err))
-				text(w, "This section failed: " .. tostring(err), "error")
+				text(w, "This section failed to load: " .. tostring(err), "error")
 			end
 		end
 		-- This window closed for another, which comes back to it with
@@ -821,7 +935,8 @@ function M.show_game(o, app_key, extra)
 		local rows = {}
 		for _, name in ipairs(group[2]) do
 			for _, pref in ipairs(PREFERENCES) do
-				if pref.name == name and api.get_preference(name) ~= nil then
+				if pref.name == name and api.get_preference(name) ~= nil and
+						(not pref.declared or (o.declared or {})[name]) then
 					rows[#rows + 1] = pref
 				end
 			end
@@ -833,13 +948,22 @@ function M.show_game(o, app_key, extra)
 					choices[i] = {show_value(pref, v), i}
 				end
 				dropdown(w, pref.label, choices,
-						nearest_index(pref, api.get_preference(pref.name)),
+						nearest_index(pref, pref.get and pref.get() or
+								api.get_preference(pref.name)),
 						function(i)
 					local ok, err = api.set_preference(pref.name, pref.values[i])
 					if not ok then
 						log:warning(pref.name .. ": " .. tostring(err))
 					end
-				end)
+					local f = ok and (o.declared or {})[pref.name]
+					if type(f) == "function" then
+						local ok2, err2 = pcall(f, pref.values[i])
+						if not ok2 then
+							log:warning("declare_preference's on_change: " ..
+									tostring(err2))
+						end
+					end
+				end, pref.name)
 				local note = pref.note and pref.note()
 				if note then
 					text(w, note, "dim")
@@ -874,7 +998,7 @@ function M.show_game(o, app_key, extra)
 									tostring(err2))
 						end
 					end
-				end)
+				end, "fov")
 			end
 		end)
 		for _, pref in ipairs(rows) do
@@ -918,7 +1042,7 @@ function M.show_game(o, app_key, extra)
 	section("Logs and errors", function(w)
 		local path = api.log_path() or ""
 		text(w, path ~= "" and "The log: " .. path or
-				"No log file here: the browser's console (F12) has it.")
+				"No log file here: see the browser's console (F12).")
 		local status = text(w, "", "dim")
 		if path ~= "" then
 			button(w, "Copy the path", function()
@@ -944,7 +1068,7 @@ function M.show_game(o, app_key, extra)
 		title.text = "Keys"
 		local box = win:CreateChild("UIElement")
 		box:SetLayout(LM_VERTICAL, 6, magic.IntRect(0, 0, 0, 0))
-		local hint = text(box, "Enter and a key binds; Backspace resets", "dim")
+		local hint = text(box, "Enter, then a key, binds; Backspace resets", "dim")
 		hint:SetFixedHeight(20)
 		local page = key_page(box, inner, win.height - 150, app_key,
 				{follow_focus = true, log = "Game keys"})
@@ -990,6 +1114,28 @@ function M.show_game(o, app_key, extra)
 		if key == KEY_ESCAPE and not ui_utils.dropdown_open() then
 			game_close()
 		end
+	end)
+	-- [UI_MODAL_DIM] **A click off it is Close**, as Escape (it was eaten):
+	-- pressed and let go off it, not off a dropdown's popup (which closes
+	-- alone) nor while the keys' page is up (a key being bound)
+	local function off()
+		local sc = magic.ui.scale or 1
+		local m = magic.input:GetMousePosition()
+		local p, sz = win.screenPosition, win.size
+		local x, y = m.x / sc, m.y / sc
+		return not g.keys and (x < p.x or y < p.y or x >= p.x + sz.x or
+				y >= p.y + sz.y)
+	end
+	local pressed_off = false
+	g.press_sub = magic.SubscribeToEvent("MouseButtonDown", function()
+		pressed_off = not ui_utils.dropdown_open() and off()
+	end)
+	g.release_sub = magic.SubscribeToEvent("MouseButtonUp", function()
+		if pressed_off and off() and game == g then
+			log:info("Game settings: a click off it")
+			game_close()
+		end
+		pressed_off = false
 	end)
 	if o.keys_only then
 		g.open_keys()

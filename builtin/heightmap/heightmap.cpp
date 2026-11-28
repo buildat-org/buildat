@@ -84,13 +84,16 @@ struct Map: public Instance
 			const Size &size):
 		m_module(module), m_server(server), m_scene(scene), m_size(size)
 	{
-		if(size.chunks_x < 1 || size.chunks_z < 1 || size.chunk_size < 2 ||
-				size.chunk_size % 64 != 0 || size.cell_size <= 0 ||
+		const int cs = size.chunk_size;
+		if(size.chunks_x < 1 || size.chunks_z < 1 || cs < 4 ||
+				(cs % 64 != 0 && (cs > 64 || (cs & (cs - 1)) != 0)) ||
+				size.cell_size <= 0 ||
 				size.chunks_x * size.chunk_size > 8192 ||
 				size.chunks_z * size.chunk_size > 8192 ||
 				size.materials < 1 || size.materials > MAX_MATERIALS)
 			throw Exception("heightmap: a size of whole chunks, chunk_size a"
-					" multiple of 64, 8192 samples a side at most, a cell"
+					" multiple of 64 or a power of two 4...32, 8192 samples a"
+					" side at most, a cell"
 					" over 0, 1 to "+itos(MAX_MATERIALS)+" materials");
 		m_sx = size.chunks_x * size.chunk_size;
 		m_sz = size.chunks_z * size.chunk_size;
@@ -196,7 +199,8 @@ struct Map: public Instance
 
 	float height_at(float wx, float wz)
 	{
-		float fx = wx / m_size.cell_size, fz = wz / m_size.cell_size;
+		float fx = (wx - m_size.origin_x) / m_size.cell_size,
+				fz = (wz - m_size.origin_z) / m_size.cell_size;
 		fx = fx < 0 ? 0 : fx > m_sx - 1 ? m_sx - 1 : fx;
 		fz = fz < 0 ? 0 : fz > m_sz - 1 ? m_sz - 1 : fz;
 		const int x = (int)fx, z = (int)fz;
@@ -223,9 +227,11 @@ struct Map: public Instance
 		for(int z = 0; z < m_sz; z++)
 			for(int x = 0; x < m_sx; x++)
 				h[(size_t)z * m_sx + x] = p.height_fn ?
-						p.height_fn(x * cell, z * cell) :
+						p.height_fn(m_size.origin_x + x * cell,
+								m_size.origin_z + z * cell) :
 						interface::noise::noise2(p.height, p.seed,
-								x * cell, z * cell);
+								m_size.origin_x + x * cell,
+								m_size.origin_z + z * cell);
 		const int n = m_size.materials;
 		auto ramp = [](float v){ return v < 0 ? 0.0f : v > 1 ? 1.0f : v; };
 		for(int z = 0; z < m_sz; z++)
@@ -341,9 +347,13 @@ struct Map: public Instance
 
 	ss_ meta()
 	{
-		return storage::pack((int32_t)DATA_FORMAT, (int32_t)m_size.chunks_x,
-				(int32_t)m_size.chunks_z, (int32_t)m_size.chunk_size,
-				m_size.cell_size, m_size.base_y, (int32_t)m_size.materials);
+		const ss_ m = storage::pack((int32_t)DATA_FORMAT,
+				(int32_t)m_size.chunks_x, (int32_t)m_size.chunks_z,
+				(int32_t)m_size.chunk_size, m_size.cell_size, m_size.base_y,
+				(int32_t)m_size.materials);
+		// [KIT_HM_ORIGIN] a map off the scene's origin says where
+		return m_size.origin_x == 0 && m_size.origin_z == 0 ? m :
+				m+storage::pack(m_size.origin_x, m_size.origin_z);
 	}
 
 	ss_ chunk_key(int cx, int cz)
@@ -362,8 +372,7 @@ struct Map: public Instance
 			return false;
 		if(saved != meta()){
 			log_w(MODULE, "heightmap: the save's map \"%s\" is of another"
-					" size or format; not read", cs(name));
-			m_store = nullptr;
+					" size or format; not read, this one replaces it", cs(name));
 			return false;
 		}
 		const int64_t t0 = interface::os::time_us();
@@ -432,8 +441,8 @@ struct Map: public Instance
 	void create_body(Scene *scene)
 	{
 		Node *n = scene->CreateChild("heightmap", LOCAL);
-		n->SetPosition(Vector3(m_sx * m_size.cell_size / 2, m_size.base_y,
-				m_sz * m_size.cell_size / 2));
+		n->SetPosition(Vector3(m_size.origin_x + m_sx * m_size.cell_size / 2,
+				m_size.base_y, m_size.origin_z + m_sz * m_size.cell_size / 2));
 		m_node_id = n->GetID();
 		RigidBody *body = n->CreateComponent<RigidBody>(LOCAL);
 		// Bullet centres a heightfield between its least and greatest
@@ -463,7 +472,10 @@ struct Map: public Instance
 		return ss_(INIT_VERSION)+" "+itos(m_size.chunks_x)+" "+
 				itos(m_size.chunks_z)+" "+itos(m_size.chunk_size)+" "+
 				ftos(m_size.cell_size)+" "+ftos(m_size.base_y)+" "+
-				ftos(HEIGHT_STEP)+" "+itos(m_size.materials);
+				ftos(HEIGHT_STEP)+" "+itos(m_size.materials)+
+				// [KIT_HM_ORIGIN] the origin, where it is not the scene's
+				(m_size.origin_x == 0 && m_size.origin_z == 0 ? ss_() :
+				" "+ftos(m_size.origin_x)+" "+ftos(m_size.origin_z));
 	}
 
 	ss_ region_packet(const Rect &r, const ss_ &data)
@@ -520,6 +532,7 @@ struct Module: public interface::Module, public Interface
 		m_server->sub_event(this, Event::t("core:tick"));
 		m_server->sub_event(this, Event::t("core:unload"));
 		m_server->sub_event(this, Event::t("replicate:peer_joined_scene"));
+		m_server->sub_event(this, Event::t("replicate:peer_left_scene"));
 		m_server->sub_event(this, Event::t("main_context:scene_deleted"));
 	}
 
@@ -529,6 +542,8 @@ struct Module: public interface::Module, public Interface
 		EVENT_VOIDN("core:unload", on_unload)
 		EVENT_TYPEN("replicate:peer_joined_scene", on_peer_joined_scene,
 				replicate::PeerJoinedScene)
+		EVENT_TYPEN("replicate:peer_left_scene", on_peer_left_scene,
+				replicate::PeerLeftScene)
 		EVENT_TYPEN("main_context:scene_deleted", on_scene_deleted,
 				main_context::SceneDeleted)
 	}
@@ -563,6 +578,29 @@ struct Module: public interface::Module, public Interface
 		it->second->send_all(event.peer);
 	}
 
+	// [KIT_SCENE_HEIGHTMAP_SHOWN] A peer gone to another scene drops the
+	// map of the one it left: the client has one Terrain, and the next
+	// scene's map (if it has one) comes in on_peer_joined_scene(). A
+	// peer that disconnected, or is on that scene again by the time the
+	// event is handled, is sent nothing
+	void on_peer_left_scene(const replicate::PeerLeftScene &event)
+	{
+		if(!m_maps.count(event.scene))
+			return;
+		sv_<replicate::PeerId> on;
+		replicate::access(m_server, [&](replicate::Interface *irep){
+			on = irep->find_peers_on_scene(event.scene);
+		});
+		if(std::find(on.begin(), on.end(), event.peer) != on.end())
+			return;
+		network::access(m_server, [&](network::Interface *inet){
+			const sv_<network::PeerInfo::Id> peers = inet->list_peers();
+			if(std::find(peers.begin(), peers.end(), event.peer) !=
+					peers.end())
+				inet->send(event.peer, "heightmap:remove", "");
+		});
+	}
+
 	void on_scene_deleted(const main_context::SceneDeleted &event)
 	{
 		m_maps.erase(event.scene);
@@ -581,7 +619,19 @@ struct Module: public interface::Module, public Interface
 
 	void delete_instance(SceneReference scene)
 	{
-		m_maps.erase(scene);
+		auto it = m_maps.find(scene);
+		if(it == m_maps.end())
+			return;
+		// The peers on the scene drop their Terrain
+		sv_<replicate::PeerId> peers;
+		replicate::access(m_server, [&](replicate::Interface *irep){
+			peers = irep->find_peers_on_scene(scene);
+		});
+		network::access(m_server, [&](network::Interface *inet){
+			for(replicate::PeerId peer : peers)
+				inet->send(peer, "heightmap:remove", "");
+		});
+		m_maps.erase(it);
 	}
 
 	Instance* get_instance(SceneReference scene)
@@ -610,10 +660,11 @@ void Map::commit()
 	if(m_written.empty() && m_field_pending.empty() && m_node_id)
 		return;
 	const int64_t t0 = interface::os::time_us();
+	const bool first = !m_node_id;
 	std::map<int, Rect> written;
 	written.swap(m_written);
 	main_context::access(m_server, [&](main_context::Interface *imc){
-		if(!m_node_id)
+		if(first)
 			create_body(imc->check_scene(m_scene));
 		for(const Rect &r : m_field_pending)
 			update_field(r);
@@ -621,15 +672,20 @@ void Map::commit()
 			update_field(w.second);
 	});
 	m_field_pending.clear();
-	if(written.empty())
-		return;
-	save_written(written);
 	sv_<replicate::PeerId> peers;
 	replicate::access(m_server, [&](replicate::Interface *irep){
 		peers = irep->find_peers_on_scene(m_scene);
 	});
+	// A map made while peers are on its scene: the whole of it to them
+	// (a later join gets it from on_peer_joined_scene)
+	if(first)
+		for(replicate::PeerId peer : peers)
+			send_all(peer);
+	if(written.empty())
+		return;
+	save_written(written);
 	size_t bytes = 0;
-	if(!peers.empty()){
+	if(!peers.empty() && !first){
 		sv_<ss_> packets;
 		for(auto &w : written){
 			packets.push_back(region_packet(w.second, rect_data(w.second)));

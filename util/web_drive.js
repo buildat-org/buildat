@@ -11,7 +11,10 @@
 //
 // A steps file is a JSON list of steps, each a list:
 //   ["nav", url]            open the page, and wait for it to load; the
-//                           address gets pref=web_idle_fps=60 (full_rate)
+//                           address gets pref=web_idle_fps=60,
+//                           pref=kit_ui_mode=1, pref=fp_ui_mode=1 and
+//                           pref=kit_fullscreen=0
+//                           (full_rate)
 //   ["wait", ms]
 //   ["waitlog", regex, s]   until a line of the page's console matches, one
 //                           after the last waitlog's, at most s seconds
@@ -24,6 +27,9 @@
 //   ["key", name]           Tab, Enter, Escape, Space, Backspace, F1..F12,
 //                           Up, Down, Left, Right, PageUp, PageDown, Home,
 //                           End, or one character
+//   ["vkey", name]          as a phone's on-screen keyboard sends it: a
+//                           "key" name with no code, else text as Gboard
+//                           types it (key code 229) (Chrome only)
 //   ["holdkey", name, ms]   a key held down for ms: a car driven; name a
 //                           list (["w", "Space"]) for keys held together
 //   ["selall"]              Ctrl+A
@@ -33,8 +39,10 @@
 //   ["click", type, label]  left button at the centre of a UI element, as
 //                           the native click <type> "<label>" finds it
 //                           (doc/client_commands.txt): exact, or a prefix
-//                           with a trailing *; visible and not covered;
-//                           none fails the run with the client's list
+//                           with a trailing *; visible and not covered
+//                           (an exact one covered is asked for again,
+//                           up to 10 s); none fails the run with the
+//                           client's list
 //   ["click", type, label, x, y]
 //                           of several, the one nearest x, y (CSS pixels)
 //   ["mouse", x, y]         the pointer there, no button
@@ -48,10 +56,31 @@
 //   ["tap", type, label]    a tap where the click by label would go
 //   ["tap", type, label, x, y]
 //   ["hold", x, y, ms]      a finger held still there for ms
+//   ["hold", type, label, ms] the same where the click by label would go
 //   ["drag", x0, y0, x1, y1, "touch"]
 //                           the left button (or a finger) down at x0, y0,
 //                           moved to x1, y1 over half a second, and up
 //                           (Chrome: a finger only)
+//   ["rdrag", x0, y0, x1, y1] the right button down at x0, y0, moved to x1, y1
+//                           over half a second, and up
+//   ["ldrag", x0, y0, x1, y1] the left button, the same (Chrome only)
+//   ["mdrag", x0, y0, x1, y1] the middle button, the same
+//   ["drag", type, label, x1, y1, "touch"]
+//                           the same from where the click by label would go
+//   ["at_log", regex, "tap"]  a tap where the last console line matching
+//                           regex says: its two groups x, y (pixels)
+//   ["at_log", regex, "drag", dx, dy, ox, oy]
+//                           a finger's drag from there (plus ox, oy if
+//                           given: x, y a rect's corner) by dx, dy (Chrome)
+//   ["at_log", regex, "click" | "rclick"]
+//                           the mouse's left (right) button there, the
+//                           line's pixels the canvas's (a high-DPI page's
+//                           device pixels): to CSS pixels as find() does
+//   ["at_log", regex, "box", dx, dy, ox, oy]
+//                           the mouse's left drag from there (plus ox, oy)
+//                           by dx, dy (the canvas's pixels too)
+//   ["event", "name param"] the native sequence's event line
+//                           (doc/client_commands.txt): sent in the next frame
 //   ["shot", path]          a PNG of the page
 //   ["eval", js]            print what the expression gives
 //   ["frames", n]           n frames the client rendered
@@ -70,6 +99,10 @@
 //   ["file", path]          the file the browser's picker gives the next
 //                           time the page opens it ([HEARTH_USABILITY]),
 //                           Chrome only
+//   ["downloaded", name, s] until the page's download of that name is done,
+//                           at most s seconds (default 20): Chrome saves
+//                           downloads into ${OUT}, as ${OUT}/<name>
+//                           ([KIT_EXPORT_WEB_CHECK]), Chrome only
 //   ["fingers", ax0, ay0, bx0, by0, ax1, ay1, bx1, by1]
 //                           two fingers down at a and b, moved together to
 //                           their second places over half a second, and up:
@@ -79,6 +112,13 @@
 //                           one tapped at b while it is there, the first
 //                           moved on to a2 and up: Luanti's right click
 //                           while a stack is carried (Chrome only)
+//   ["touch", kind, points] one touch event, kind touchStart, touchMove or
+//                           touchEnd, points [[x, y, id] | [type, label, id]...]
+//                           (a label's: where the click by it would go, found
+//                           once and kept: the page answers no find while a
+//                           finger is down; kind "find" only finds): Chrome's
+//                           every point down for a start or a move, those that
+//                           lift for an end; nothing awaited (Chrome only)
 //   ["viewport", w, h]      the page that size from here on, as a phone's
 //                           on-screen keyboard makes it (Chrome only)
 //   ["turn", o]             the phone turned: o "landscape" or "portrait",
@@ -86,6 +126,9 @@
 //                           (Chrome only)
 //   ["cpu", rate]           the page's CPU that many times slower, as a
 //                           phone's (Chrome only)
+//   ["init", js]            js run in each page loaded after it, before the
+//                           page's own scripts (a capture's hooks; Chrome
+//                           only)
 //   ["watch", regex, s, ms] until a console line from here on matches, the
 //                           page as drawn taken every 500 ms: says each
 //                           #status text (the loading stripe's while up) and each stretch over ms where
@@ -100,10 +143,26 @@ const fs = require("fs");
 // browser's page counts as unfocused and ran at web_idle_fps (5 frames a
 // second), and a streaming world's packets reached it minutes late. A
 // nav's address asks for 60 unless it names web_idle_fps itself.
+// [KIT_PHONE_EDITING] Kit's editor in its desktop layout, where the drives
+// measured their taps, unless the address names kit_ui_mode (the touch
+// mode's checks), as util/check_lib.sh's BUILDAT_TEST_KIT_UI_MODE natively;
+// floorplanner's fp_ui_mode the same
+// And Kit's editor's Fullscreen off whatever the address says: a run never
+// takes the screen
 function full_rate(u) {
 	const url = new URL(u);
-	if (!url.searchParams.getAll("pref").some(p => p.startsWith("web_idle_fps=")))
+	const prefs = url.searchParams.getAll("pref").filter(
+		p => !p.startsWith("kit_fullscreen="));
+	url.searchParams.delete("pref");
+	for (const p of prefs)
+		url.searchParams.append("pref", p);
+	if (!prefs.some(p => p.startsWith("web_idle_fps=")))
 		url.searchParams.append("pref", "web_idle_fps=60");
+	if (!prefs.some(p => p.startsWith("kit_ui_mode=")))
+		url.searchParams.append("pref", "kit_ui_mode=1");
+	if (!prefs.some(p => p.startsWith("fp_ui_mode=")))
+		url.searchParams.append("pref", "fp_ui_mode=1");
+	url.searchParams.append("pref", "kit_fullscreen=0");
 	return url.toString();
 }
 
@@ -271,6 +330,16 @@ async function firefox() {
 					duration: 50, x: Math.round(x0 + (x1 - x0) * i / 10),
 					y: Math.round(y0 + (y1 - y0) * i / 10)})),
 				{type: "pointerUp", button: 0}]}]}),
+		rdrag: (...a) => ops.button_drag(2, ...a),
+		mdrag: (...a) => ops.button_drag(1, ...a),
+		button_drag: (button, x0, y0, x1, y1) => c.send("input.performActions", {
+				context: ctx, actions: [{type: "pointer", id: "m", actions: [
+				{type: "pointerMove", x: x0, y: y0},
+				{type: "pointerDown", button},
+				...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(i => ({type: "pointerMove",
+					duration: 50, x: Math.round(x0 + (x1 - x0) * i / 10),
+					y: Math.round(y0 + (y1 - y0) * i / 10)})),
+				{type: "pointerUp", button}]}]}),
 		shot: async p => {
 			const r = await c.send("browsingContext.captureScreenshot", {context: ctx});
 			fs.writeFileSync(p, Buffer.from(r.data, "base64"));
@@ -365,6 +434,18 @@ async function chrome() {
 					backendNodeId: d.params.backendNodeId});
 		file = null;
 	});
+	// Downloads into ${OUT}, not the user's own directory; the paths of
+	// those done, for "downloaded"
+	const downloads = [];
+	if (args.vars.OUT) {
+		await c.send("Browser.setDownloadBehavior", {behavior: "allow",
+				downloadPath: args.vars.OUT, eventsEnabled: true});
+		c.on(d => {
+			if (d.method === "Browser.downloadProgress" &&
+					d.params.state === "completed")
+				downloads.push(d.params.filePath);
+		});
+	}
 	if (touch)
 		await c.send("Emulation.setTouchEmulationEnabled", {enabled: true,
 				maxTouchPoints: 5});
@@ -424,6 +505,18 @@ async function chrome() {
 				await key(ch);
 		},
 		key: k => key(k),
+		// A phone's on-screen keyboard's: a named key with no code, as
+		// Android's sends Backspace and the arrows; a character as Gboard
+		// types it, key code 229 around the text put into the focused field
+		vkey: async k => {
+			const base = KEYS[k] ? {key: k === "Space" ? " " : KEYS[k][1], code: "",
+					windowsVirtualKeyCode: KEYS[k][2]} :
+					{key: "Unidentified", code: "", windowsVirtualKeyCode: 229};
+			await c.send("Input.dispatchKeyEvent", Object.assign({type: "rawKeyDown"}, base));
+			if (!KEYS[k])
+				await c.send("Input.insertText", {text: k});
+			await c.send("Input.dispatchKeyEvent", Object.assign({type: "keyUp"}, base));
+		},
 		holdkey: (k, ms) => Promise.all([].concat(k).map(x => key(x, [], ms))),
 		selall: () => key("a", ["Ctrl"]),
 		chord: ch => {
@@ -452,6 +545,15 @@ async function chrome() {
 			if (!fs.existsSync(p))
 				throw new Error("no file " + p);
 			file = p;
+		},
+		downloaded: async (name, s = 20) => {
+			const until = Date.now() + s * 1000;
+			while (!downloads.some(p => p.endsWith("/" + name))) {
+				if (Date.now() > until)
+					throw new Error("no download " + name + " done (" +
+							(downloads.join(", ") || "none") + ")");
+				await new Promise(r => setTimeout(r, 200));
+			}
 		},
 		hold: async (x, y, ms) => {
 			await c.send("Input.dispatchTouchEvent", {type: "touchStart",
@@ -486,6 +588,23 @@ async function chrome() {
 			await c.send("Input.dispatchTouchEvent", {type: "touchEnd",
 					touchPoints: []});
 		},
+		touch: (type, touchPoints) => c.send("Input.dispatchTouchEvent", {type,
+				touchPoints}),
+		rdrag: (...a) => ops.mouse_drag("right", 2, ...a),
+		ldrag: (...a) => ops.mouse_drag("left", 1, ...a),
+		mdrag: (...a) => ops.mouse_drag("middle", 4, ...a),
+		mouse_drag: async (button, buttons, x0, y0, x1, y1) => {
+			const mouse = (type, x, y) => c.send("Input.dispatchMouseEvent", {type,
+					x, y, button, buttons, clickCount: 1});
+			await c.send("Input.dispatchMouseEvent", {type: "mouseMoved", x: x0, y: y0});
+			await mouse("mousePressed", x0, y0);
+			for (let i = 1; i <= 10; i++) {
+				await new Promise(r => setTimeout(r, 50));
+				await mouse("mouseMoved", Math.round(x0 + (x1 - x0) * i / 10),
+						Math.round(y0 + (y1 - y0) * i / 10));
+			}
+			await mouse("mouseReleased", x1, y1);
+		},
 		// One finger; a mouse drag is not here yet
 		drag: (x0, y0, x1, y1) => ops.fingers(x0, y0, null, null, x1, y1),
 		fingers: async (ax0, ay0, bx0, by0, ax1, ay1, bx1, by1) => {
@@ -512,6 +631,7 @@ async function chrome() {
 					"portraitPrimary", angle: land ? 90 : 0});
 		},
 		cpu: rate => c.send("Emulation.setCPUThrottlingRate", {rate}),
+		init: js => c.send("Page.addScriptToEvaluateOnNewDocument", {source: js}),
 		// The screen and #status, or the loading stripe's line while it is
 		// up ([JOIN_STRIPES]), for watch
 		look: async () => {
@@ -676,10 +796,21 @@ async function find(b, type, label, hx, hy) {
 			JSON.stringify(line));
 	const until = Date.now() + 10000;
 	let r = null;
-	while ((r = await json("Module.buildatFound").catch(() => null)) === null) {
-		if (Date.now() > until)
-			throw new Error("no answer from the page to " + line);
-		await new Promise(r => setTimeout(r, 50));
+	for (;;) {
+		while ((r = await json("Module.buildatFound").catch(() => null)) === null) {
+			if (Date.now() > until)
+				throw new Error("no answer from the page to " + line);
+			await new Promise(r => setTimeout(r, 50));
+		}
+		// Covered for now (a notification over it goes by itself,
+		// [KIT_NARROW_RESCALE]): asked again until the deadline
+		const mine = typeof r === "string" &&
+				r.split("\n").find(s => s.includes(`"${label}" at`));
+		if (!mine || !mine.includes("covered by") || Date.now() > until)
+			break;
+		await new Promise(r => setTimeout(r, 200));
+		await b.ops.value(`Module.buildatFound = null, Module.buildatFind = ` +
+				JSON.stringify(line));
 	}
 	if (typeof r === "string")
 		throw new Error(r);
@@ -695,6 +826,7 @@ async function find(b, type, label, hx, hy) {
 		process.exit(2);
 	}
 	let failed = null;
+	const touch_at = {};
 	const out = args.vars.OUT;
 	for (const [op, ...args] of steps) {
 		const [a, c] = args;
@@ -755,6 +887,9 @@ async function find(b, type, label, hx, hy) {
 					throw new Error(`${over} stretches over ${still} ms with nothing changed`);
 			} else if (op === "frames" || op === "idle" || op === "sync") {
 				await drive_wait(b, op, a);
+			} else if (op === "event") {
+				await b.ops.value("(Module.buildatEvents = Module.buildatEvents || [])" +
+						".push(" + JSON.stringify("event " + a) + ")");
 			} else if (op === "until") {
 				const until = Date.now() + (c || 20) * 1000;
 				while (!await b.ops.value(a).catch(() => false)) {
@@ -773,6 +908,61 @@ async function find(b, type, label, hx, hy) {
 				const [x, y] = await find(b, a, c, args[2], args[3]);
 				console.log(op + ": " + a + " \"" + c + "\" at " + x + ", " + y);
 				await b.ops[op](x, y);
+			} else if (op === "hold" && typeof a === "string") {
+				const [x, y] = await find(b, a, c);
+				console.log(op + ": " + a + " \"" + c + "\" at " + x + ", " + y);
+				await b.ops.hold(x, y, args[2]);
+			} else if (op === "drag" && typeof a === "string") {
+				const [x, y] = await find(b, a, c);
+				console.log(op + ": " + a + " \"" + c + "\" from " + x + ", " + y);
+				await b.ops.drag(x, y, ...args.slice(2));
+			} else if (op === "touch") {
+				// One touch event as it is: its points [x, y, id] or
+				// [type, label, id] (where the click by label would go)
+				// (a label's place kept from its first: the page does not
+				// answer a find while a finger is down)
+				const pts = [];
+				for (const p of c) {
+					const k = p[0] + "\n" + p[1];
+					if (typeof p[0] === "string" && !touch_at[k])
+						touch_at[k] = await find(b, p[0], p[1]);
+					const [x, y] = typeof p[0] === "string" ? touch_at[k] : p;
+					pts.push({x, y, id: p[2]});
+				}
+				console.log("touch: " + a + " " + JSON.stringify(pts));
+				if (a !== "find")
+					await b.ops.touch(a, pts);
+			} else if (op === "at_log") {
+				// The last console line matching a: its two numbers (pixels)
+				const re = new RegExp(a);
+				const l = [...lines].reverse().find(l => re.test(l));
+				const m = l && l.match(re);
+				if (!m || m.length < 3)
+					throw new Error("no console line with a place: /" + a + "/");
+				if (c === "click" || c === "rclick" || c === "box") {
+					const [l, t, k] = JSON.parse(await b.ops.value("JSON.stringify(" +
+							"(function(){ var c = document.getElementById('canvas')," +
+							" r = c.getBoundingClientRect();" +
+							" return [r.left, r.top, c.width / r.width]; })())"));
+					const x = l + (Number(m[1]) + (args[4] || 0)) / k,
+							y = t + (Number(m[2]) + (args[5] || 0)) / k;
+					console.log(c + " at " + x.toFixed(1) + ", " + y.toFixed(1) +
+							" CSS (the page's line, canvas/CSS " + k.toFixed(2) + ")");
+					if (c === "box")
+						await b.ops.drag(Math.round(x), Math.round(y),
+								Math.round(x + args[2] / k), Math.round(y + args[3] / k));
+					else
+						await b.ops.click(Math.round(x), Math.round(y), 50,
+								c === "click" ? 0 : 2);
+					continue;
+				}
+				const x = Number(m[1]) + (args[4] || 0),
+						y = Number(m[2]) + (args[5] || 0);
+				console.log(c + " at " + x + ", " + y + " (the page's line)");
+				if (c === "tap")
+					await b.ops.tap(x, y);
+				else
+					await b.ops.drag(x, y, x + args[2], y + args[3]);
 			} else if (op === "nav") {
 				await b.ops.nav(full_rate(args[0]));
 			} else if (b.ops[op]) {

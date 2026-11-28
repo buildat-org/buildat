@@ -1372,6 +1372,16 @@ impl Drawable {
 		let mut r = call(imports::buildat_c_Drawable_set_castShadows, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
 		drop(r)
 	}
+	/// Drawable.drawDistance:number
+	pub fn drawDistance(&self) -> f64 {
+		let mut r = call(imports::buildat_c_Drawable_get_drawDistance, &[&H(self.handle()) as &dyn Put]);
+		r.value().number()
+	}
+	/// Drawable.drawDistance=number
+	pub fn set_drawDistance(&self, a1: impl Put) {
+		let mut r = call(imports::buildat_c_Drawable_set_drawDistance, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
+		drop(r)
+	}
 	/// Drawable.worldBoundingBox:BoundingBox
 	pub fn worldBoundingBox(&self) -> BoundingBox {
 		let mut r = call(imports::buildat_c_Drawable_get_worldBoundingBox, &[&H(self.handle()) as &dyn Put]);
@@ -2115,6 +2125,16 @@ impl Material {
 	/// Material.fillMode=number
 	pub fn set_fillMode(&self, a1: impl Put) {
 		let mut r = call(imports::buildat_c_Material_set_fillMode, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
+		drop(r)
+	}
+	/// Material.renderOrder:number
+	pub fn renderOrder(&self) -> f64 {
+		let mut r = call(imports::buildat_c_Material_get_renderOrder, &[&H(self.handle()) as &dyn Put]);
+		r.value().number()
+	}
+	/// Material.renderOrder=number
+	pub fn set_renderOrder(&self, a1: impl Put) {
+		let mut r = call(imports::buildat_c_Material_set_renderOrder, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
 		drop(r)
 	}
 	/// Material.shadowCullMode:number
@@ -3497,6 +3517,11 @@ impl UIElement {
 		let mut r = call(imports::buildat_c_UIElement_GetTypeName, &[&H(self.handle()) as &dyn Put]);
 		r.value().string()
 	}
+	/// UIElement:GetVar(string):any
+	pub fn GetVar(&self, a1: impl Put) -> Value {
+		let mut r = call(imports::buildat_c_UIElement_GetVar, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
+		r.value()
+	}
 	/// UIElement:HasFocus():boolean
 	pub fn HasFocus(&self) -> bool {
 		let mut r = call(imports::buildat_c_UIElement_HasFocus, &[&H(self.handle()) as &dyn Put]);
@@ -4017,6 +4042,16 @@ impl Deref for Window { type Target = BorderImage; fn deref(&self) -> &BorderIma
 impl Window {
 	/// The same object as another class of the list's
 	pub fn as_<T: FromValue>(self) -> T { T::from_value(Value::Object(self.0)) }
+	/// Window.modalShadeColor:Color
+	pub fn modalShadeColor(&self) -> Color {
+		let mut r = call(imports::buildat_c_Window_get_modalShadeColor, &[&H(self.handle()) as &dyn Put]);
+		r.value().as_::<Color>()
+	}
+	/// Window.modalShadeColor=Color
+	pub fn set_modalShadeColor(&self, a1: impl Put) {
+		let mut r = call(imports::buildat_c_Window_set_modalShadeColor, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
+		drop(r)
+	}
 }
 #[repr(transparent)]
 #[derive(Debug)]
@@ -4112,6 +4147,16 @@ impl Deref for LineEdit { type Target = BorderImage; fn deref(&self) -> &BorderI
 impl LineEdit {
 	/// The same object as another class of the list's
 	pub fn as_<T: FromValue>(self) -> T { T::from_value(Value::Object(self.0)) }
+	/// LineEdit.childOffset:IntVector2
+	pub fn childOffset(&self) -> IntVector2 {
+		let mut r = call(imports::buildat_c_LineEdit_get_childOffset, &[&H(self.handle()) as &dyn Put]);
+		r.value().as_::<IntVector2>()
+	}
+	/// LineEdit.childOffset=IntVector2
+	pub fn set_childOffset(&self, a1: impl Put) {
+		let mut r = call(imports::buildat_c_LineEdit_set_childOffset, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
+		drop(r)
+	}
 	/// LineEdit.clipBorder:IntRect
 	pub fn clipBorder(&self) -> IntRect {
 		let mut r = call(imports::buildat_c_LineEdit_get_clipBorder, &[&H(self.handle()) as &dyn Put]);
@@ -4997,6 +5042,11 @@ impl Text3D {
 		let mut r = call(imports::buildat_c_Text3D_SetFont, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put, &a2 as &dyn Put]);
 		r.value().boolean()
 	}
+	/// Text3D:SetTextAlignment(number)
+	pub fn SetTextAlignment(&self, a1: impl Put) {
+		let mut r = call(imports::buildat_c_Text3D_SetTextAlignment, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
+		drop(r)
+	}
 	/// Text3D.effectColor:Color
 	pub fn effectColor(&self) -> Color {
 		let mut r = call(imports::buildat_c_Text3D_get_effectColor, &[&H(self.handle()) as &dyn Put]);
@@ -5046,6 +5096,11 @@ impl Text3D {
 	pub fn set_fontSize(&self, a1: impl Put) {
 		let mut r = call(imports::buildat_c_Text3D_set_fontSize, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
 		drop(r)
+	}
+	/// Text3D.height:number
+	pub fn height(&self) -> f64 {
+		let mut r = call(imports::buildat_c_Text3D_get_height, &[&H(self.handle()) as &dyn Put]);
+		r.value().number()
 	}
 	/// Text3D.material:Material
 	pub fn material(&self) -> Material {
@@ -5212,6 +5267,16 @@ impl Deref for Input { type Target = Object; fn deref(&self) -> &Object { unsafe
 impl Input {
 	/// The same object as another class of the list's
 	pub fn as_<T: FromValue>(self) -> T { T::from_value(Value::Object(self.0)) }
+	/// Input:GetControllerAxis(number):any
+	pub fn GetControllerAxis(&self, a1: impl Put) -> Value {
+		let mut r = call(imports::buildat_c_Input_GetControllerAxis, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
+		r.value()
+	}
+	/// Input:GetControllerButtonDown(number):any
+	pub fn GetControllerButtonDown(&self, a1: impl Put) -> Value {
+		let mut r = call(imports::buildat_c_Input_GetControllerButtonDown, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
+		r.value()
+	}
 	/// Input:GetKeyDown(number):any
 	pub fn GetKeyDown(&self, a1: impl Put) -> Value {
 		let mut r = call(imports::buildat_c_Input_GetKeyDown, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
@@ -6909,6 +6974,7 @@ pub mod fields {
 	pub mod PhysicsPostStep { pub const TimeStep: usize = 0; }
 	pub mod PhysicsPreStep { pub const TimeStep: usize = 0; }
 	pub mod PostRenderUpdate { pub const TimeStep: usize = 0; }
+	pub mod SceneUpdate { pub const TimeStep: usize = 0; }
 	pub mod ScreenMode { pub const Borderless: usize = 0; pub const Fullscreen: usize = 1; pub const Height: usize = 2; pub const Resizable: usize = 3; pub const Width: usize = 4; }
 	pub mod ScrollBarChanged { pub const Element: usize = 0; pub const Value: usize = 1; }
 	pub mod SelectionChanged { pub const Element: usize = 0; }
@@ -7300,6 +7366,10 @@ mod imports {
 		pub fn buildat_c_Drawable_get_castShadows(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Drawable.castShadows=boolean"]
 		pub fn buildat_c_Drawable_set_castShadows(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Drawable.drawDistance:number"]
+		pub fn buildat_c_Drawable_get_drawDistance(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Drawable.drawDistance=number"]
+		pub fn buildat_c_Drawable_set_drawDistance(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Drawable.worldBoundingBox:BoundingBox"]
 		pub fn buildat_c_Drawable_get_worldBoundingBox(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Drawable.worldBoundingBox=BoundingBox"]
@@ -7558,6 +7628,10 @@ mod imports {
 		pub fn buildat_c_Material_get_fillMode(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Material.fillMode=number"]
 		pub fn buildat_c_Material_set_fillMode(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Material.renderOrder:number"]
+		pub fn buildat_c_Material_get_renderOrder(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Material.renderOrder=number"]
+		pub fn buildat_c_Material_set_renderOrder(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Material.shadowCullMode:number"]
 		pub fn buildat_c_Material_get_shadowCullMode(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Material.shadowCullMode=number"]
@@ -8002,6 +8076,8 @@ mod imports {
 		pub fn buildat_c_UIElement_GetText(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "UIElement:GetTypeName():string"]
 		pub fn buildat_c_UIElement_GetTypeName(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "UIElement:GetVar(string):any"]
+		pub fn buildat_c_UIElement_GetVar(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "UIElement:HasFocus():boolean"]
 		pub fn buildat_c_UIElement_HasFocus(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "UIElement:HasRecursiveFocus():any"]
@@ -8198,6 +8274,10 @@ mod imports {
 		pub fn buildat_c_BorderImage_get_tiled(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "BorderImage.tiled=boolean"]
 		pub fn buildat_c_BorderImage_set_tiled(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Window.modalShadeColor:Color"]
+		pub fn buildat_c_Window_get_modalShadeColor(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Window.modalShadeColor=Color"]
+		pub fn buildat_c_Window_set_modalShadeColor(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "View3D:GetViewport():any"]
 		pub fn buildat_c_View3D_GetViewport(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "View3D:QueueUpdate()"]
@@ -8220,6 +8300,10 @@ mod imports {
 		pub fn buildat_c_CheckBox_get_checked(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "CheckBox.checked=boolean"]
 		pub fn buildat_c_CheckBox_set_checked(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "LineEdit.childOffset:IntVector2"]
+		pub fn buildat_c_LineEdit_get_childOffset(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "LineEdit.childOffset=IntVector2"]
+		pub fn buildat_c_LineEdit_set_childOffset(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "LineEdit.clipBorder:IntRect"]
 		pub fn buildat_c_LineEdit_get_clipBorder(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "LineEdit.clipBorder=IntRect"]
@@ -8534,6 +8618,8 @@ mod imports {
 		pub fn buildat_c_Text3D_SetColor(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Text3D:SetFont(Font,number?):boolean"]
 		pub fn buildat_c_Text3D_SetFont(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Text3D:SetTextAlignment(number)"]
+		pub fn buildat_c_Text3D_SetTextAlignment(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Text3D.effectColor:Color"]
 		pub fn buildat_c_Text3D_get_effectColor(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Text3D.effectColor=Color"]
@@ -8554,6 +8640,8 @@ mod imports {
 		pub fn buildat_c_Text3D_get_fontSize(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Text3D.fontSize=number"]
 		pub fn buildat_c_Text3D_set_fontSize(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Text3D.height:number"]
+		pub fn buildat_c_Text3D_get_height(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Text3D.material:Material"]
 		pub fn buildat_c_Text3D_get_material(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Text3D.material=Material"]
@@ -8608,6 +8696,10 @@ mod imports {
 		pub fn buildat_c_UI_get_scale(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "UI.scale=any"]
 		pub fn buildat_c_UI_set_scale(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Input:GetControllerAxis(number):any"]
+		pub fn buildat_c_Input_GetControllerAxis(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Input:GetControllerButtonDown(number):any"]
+		pub fn buildat_c_Input_GetControllerButtonDown(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Input:GetKeyDown(number):any"]
 		pub fn buildat_c_Input_GetKeyDown(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Input:GetKeyFromName(string):number"]

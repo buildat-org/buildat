@@ -11,6 +11,7 @@
 #include "rccpp_util.h"
 #include "wasm_build.h"
 #include "wasm_module.h"
+#include "interface/wasm_box.h"
 #include "static_modules.h"
 #include "config.h"
 #include "interface/module.h"
@@ -1216,6 +1217,9 @@ struct CState: public State, public interface::Server
 				if(build_current(previous_hash, hash_hex, compiler)){
 					log_v(MODULE, "No need to recompile %s", cs(info.name));
 					skip_compile = true;
+					// [CACHE_GC] Used; the shared build's, read only, is not
+					interface::fs::touch(build_dst);
+					interface::fs::touch(hashfile_path);
 				} else {
 					log_v(MODULE, "%s: the cached hash differs (%s against %s); "
 							"compiling", cs(info.name), cs(previous_hash.substr(0, 12)),
@@ -1823,6 +1827,32 @@ struct CState: public State, public interface::Server
 		interface::MutexScope ms(m_modules_mutex);
 		auto it = m_module_wasm.find(module_name);
 		return it == m_module_wasm.end() ? ss_() : it->second;
+	}
+
+	interface::WasmBox* create_wasm_box(const ss_ &module_name,
+			const ss_ &source, ss_ &why)
+	{
+		const ss_ wasm = build_module_wasm(g_server_config, module_name,
+				get_module_path(module_name), source, true);
+		if(wasm.empty()){
+			why = "its "+source+"/ did not build to a .wasm";
+			return nullptr;
+		}
+		std::ifstream f(wasm, std::ios::binary);
+		std::ostringstream os(std::ios::binary);
+		os<<f.rdbuf();
+		const ss_ prebuilt = g_server_config.get<ss_>("rccpp_prebuilt_path");
+		interface::WasmBox *b = server::create_wasm_box(module_name, os.str(),
+				g_server_config.get<ss_>("rccpp_build_path")+"/wasm2c",
+				prebuilt.empty() ? "" : prebuilt+"/wasm2c", why);
+		// [COMPILE_ONLY_WASM] Its wasm2c compile waited on into the cache,
+		// not killed with the box as the server leaves
+		while(b && g_server_config.get<bool>("compile_only") &&
+				b->engine_name() == "interpreter, compiling"){
+			std::this_thread::sleep_for(std::chrono::milliseconds(50));
+			b->poll();
+		}
+		return b;
 	}
 
 	ss_ get_module_path(const ss_ &module_name)

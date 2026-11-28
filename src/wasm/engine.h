@@ -99,6 +99,10 @@ namespace wasm_engine
 		// - natively, where its compiled module is cached (a directory
 		//   only this user can write is made there)
 		ss_ cache_root;
+		// - natively, a cache of compiled modules read, never written, before
+		//   cache_root ([BUILTIN_PREBUILD]: the shared build a boxed server
+		//   reads); "" for none
+		ss_ prebuilt_root;
 
 		Engine();
 		virtual ~Engine();
@@ -122,6 +126,12 @@ namespace wasm_engine
 		ss_ call(size_t index, const uint64_t *args, uint64_t *result);
 		// The last call (or the start function) ran out of its budget
 		bool past_budget();
+		// [KIT] A call's budget in the engine's units (budget()'s); 0 for
+		// the engine's. The interpreter takes one over its own up to
+		// BUDGET; the compiled engine caps it at BUDGET. What the last call
+		// left of it
+		int64_t call_budget = 0;
+		int64_t meter_left();
 		// A call's budget on the engine running the module
 		int64_t budget();
 		// "compiled", "interpreter, compiling", "interpreter" or "browser"

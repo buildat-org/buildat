@@ -106,6 +106,35 @@ do
 	magic.renderer.HDRRendering = true
 	viewport.renderPath = sky_light.render_path(magic, viewport.renderPath)
 end
+-- [SOFT_GL_CARTOON] **The light profile**, for software GL, where a frame
+-- took 158-202 ms (llvmpipe, 800x500): no sun shadows and the view to 0.4
+-- of FAR_CLIP, the HDR look kept; the hill is still sent to FAR_CLIP. On
+-- where the client's lighting preference is cartoon, which it is unset on
+-- software GL.
+-- simplified: looked at once a second, as Kit's environment.lua; the log
+-- cannot tell the preference set from software GL's default (soft_gl() is
+-- not given to Lua; the client's "GL renderer:" line tells)
+local profile = {t = 0}
+local function light_profile(dt)
+	profile.t = profile.t - dt
+	if profile.t > 0 then
+		return
+	end
+	profile.t = 1
+	local on = buildat.get_preference("lighting") == "cartoon"
+	if on == (profile.on or false) then
+		return
+	end
+	profile.on = on
+	sun.castShadows = not on
+	local far = on and FAR_CLIP * 0.4 or FAR_CLIP
+	camera.farClip = far
+	zone.fogStart, zone.fogEnd = far * 0.6, far * 0.95
+	log:info(on and "hillclimb: the light profile on: no shadows, the view " ..
+			math.floor(far / U) .. " m (lighting cartoon: the preference," ..
+			" or software GL's)" or "hillclimb: the light profile off")
+end
+light_profile(0)
 voxelworld.set_camera(camera_node)
 voxel_shading.set_camera(camera_node)
 
@@ -678,7 +707,7 @@ local KEYS = {
 	{id = "gear3", label = "Third gear", default = "3"},
 	{id = "gear4", label = "Fourth gear", default = "4"},
 	{id = "reverse", label = "Reverse", default = "R"},
-	{id = "reset", label = "The car back to the start", default = "Backspace"},
+	{id = "reset", label = "Reset the car", default = "Backspace"},
 	{id = "chat", label = "Chat", default = "T", shared = "chat"},
 }
 local key = {}
@@ -1030,6 +1059,7 @@ local function open_hill_menu()
 		min_height = row_h, spacing = values.circuit == 1 and 2 or 4,
 		padding = magic.IntRect(10, 6, 10, 6)})
 	m.window:SetAlignment(magic.HA_CENTER, magic.VA_CENTER)
+	ui_utils.dim_behind(m.window, "hill menu")
 	local title = m.window:CreateChild("Text")
 	title:SetStyleAuto()
 	local ground = values.page == "ground"
@@ -1092,7 +1122,7 @@ local function open_hill_menu()
 			end, {label_width = 130, height = row_h})
 		end
 	end
-	m:add("Make it", function()
+	m:add("Make the hill", function()
 		seed_read()
 		local v = values
 		local params = string.format(
@@ -1172,7 +1202,7 @@ local function draw_hud(watched)
 		ask[1] = go .. (circuit and " starts your laps" or " starts the clock")
 	elseif race == 2 then
 		ask[1] = circuit and string.format("%d laps in the round", laps) or
-				string.format("Finished in %.2f s. %s: another run", t,
+				string.format("Finished in %.2f s. %s for another run", t,
 				touch and "Start" or key_name.reset)
 	elseif race == 3 then
 		ask[1] = "The hill is being made"
@@ -1349,6 +1379,7 @@ magic.SubscribeToEvent("Update", function(_, d)
 	if hill == nil then
 		return
 	end
+	light_profile(dt)
 	update_sky()
 	light_outside(dt)
 	voxel_shading.update(dt)

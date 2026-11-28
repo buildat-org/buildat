@@ -59,7 +59,7 @@ struct GameStart
 		log_i(MODULE, "%s switches the world to %s", cs(m_names[by]), cs(name));
 		if(m_scene){
 			luanti::access(m_server, [&](luanti::Interface *i){
-				i->chat_send("", "The server switches to the world "+name+
+				i->chat_send("", "The server is switching to the world "+name+
 						": join again in a moment");
 			});
 		}
@@ -386,10 +386,10 @@ struct GameStart
 	void announce_world(const ss_ &world_name, const ss_ &game_path,
 			network::PeerInfo::Id peer)
 	{
-		// Announced under the world's name once open to the LAN; who comes
-		// in from there plays without an account (player_name_of())
+		// Announced under the world's name once open to the LAN; a
+		// joiner logs in ([VANILLA_OWNER_ACCOUNT])
 		accounts::access(m_server, [&](accounts::Interface *i){
-			i->set_lan_name(world_name, false);
+			i->set_lan_name(world_name, true);
 		});
 		// [HEARTH_VISITOR_FLOW] The game where it came from, for the
 		// listing: what the ContentDB install wrote beside it
@@ -530,6 +530,11 @@ struct GameStart
 			if(!import_from.empty()){
 				i->import_world_settings(import_from, save);
 				i->import_world(import_from);
+				// [LUANTI_IMPORT_OWNER] Its singleplayer the importer's
+				auto it = m_names.find(peer);
+				if(it != m_names.end())
+					i->load_lua("core.__import_owner = [==["+it->second+
+							"]==]", "vanilla_import_owner");
 			}
 			// No singleplayer: its privileges are everyone's
 			// ([VANILLA_PUBLIC] 3)

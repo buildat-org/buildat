@@ -211,6 +211,7 @@ local material_update_cbs = {} -- function(node)
 local node_volume_cache = {} -- {node_id: {volume:, last_access_us:}}
 -- Set up by sub_events(), which is what runs once the world is there
 local node_update_queue = nil
+local near_boost_set = false
 -- Where the queue measures from (the camera), for undrawn_around()
 local queue_p = nil
 -- node id -> {before =, after =}: the voxel data a predicted write
@@ -271,6 +272,9 @@ local static_node_cache = {} -- {z: {y: {x: {node:, fetched:}}}} (chunk_p)
 -- cache, and a chunk with none there has no node -- no octree query, which
 -- was 30 ms for undrawn_around's 125 chunks in a browser ([WEB_MAIN_THREAD])
 local static_seen, static_untracked = false, false
+-- [KIT_STUNTS_PERF] A count of the changes get_static_voxel() can see: a
+-- chunk's data, a chunk come or gone, a write here, the init, the registry
+local static_count = 0
 -- Chunk node id -> its geometry has been built at least once; see
 -- M.is_chunk_drawn()
 local geometry_done = {}
@@ -308,6 +312,14 @@ buildat.sub_packet("voxelworld:init", function(data)
 	-- Clear caches
 	node_volume_cache = {}
 	static_node_cache = {}
+	static_count = static_count + 1
+	-- [KIT_PLAYTEST_WARNINGS] and the old scene's queued updates and drawn
+	-- chunks: by node id, which the new scene's nodes reuse (a non-chunk
+	-- node "meshed": "A voxel volume not meshed: Failed to read 1 bytes")
+	if node_update_queue then
+		node_update_queue = buildat.SpatialUpdateQueue()
+	end
+	geometry_done = {}
 	static_untracked = static_seen
 
 	-- What this client wants sent to it; see M.send_distance -- and
@@ -317,6 +329,25 @@ buildat.sub_packet("voxelworld:init", function(data)
 			M.streaming_allowed and tostring(math.floor(M.send_distance)) or "0")
 end)
 
+-- [KIT_TEXTURE_DESIGNER] A texture named "generated/weave/weave1/..." is
+-- its recipe: made here from the name in a registry's bytes (an Image for
+-- the atlas, a Texture2D for a look), before anything is meshed with it
+local WEAVE_NAME = "generated/weave/weave1/" .. ("[0-9a-v]"):rep(53)
+function M.make_named_textures(data)
+	if not data:find("generated/weave/", 1, true) then
+		return
+	end
+	local weave = require("buildat/extension/weave")
+	for name in data:gmatch(WEAVE_NAME) do
+		local r = weave.from_name(name)
+		if r then
+			weave.texture(r)
+		else
+			log:warning("not a weave1 texture: " .. name)
+		end
+	end
+end
+
 -- [REGISTRY_FILE] The registry from the file the server serves, by the
 -- server's run_script: at join, ahead of voxelworld:ready, and again when
 -- it changes. The script runs once the file is in.
@@ -324,6 +355,7 @@ function M.registry_from_file()
 	local t0 = buildat.get_time_us()
 	local data = buildat.get_file_content("voxelworld/voxel_registry.bin")
 	local t1 = buildat.get_time_us()
+	M.make_named_textures(data)
 	voxel_reg:deserialize(data)
 	occl_tables = {}
 	log:info(string.format("the voxel registry from the served file, %d bytes"..
@@ -333,6 +365,13 @@ function M.registry_from_file()
 end
 
 buildat.sub_packet("voxelworld:ready", function(data)
+	-- [KIT_SCENES_READY_AGAIN] Again after a move to another scene (its
+	-- init came first): the events are subscribed and the callbacks run
+	-- already; doing it again drew each chunk twice
+	if is_ready then
+		log:info("voxelworld: ready again (another scene)")
+		return
+	end
 	sub_events()
 	on_ready()
 end)
@@ -593,6 +632,7 @@ end
 
 function sub_events()
 	node_update_queue = buildat.SpatialUpdateQueue()
+	near_boost_set = false
 
 	local function note_horizon(node, moved)
 		if not M.horizon or not M.chunk_size_voxels or
@@ -648,6 +688,7 @@ function sub_events()
 		})
 		log:debug("voxelworld:node_volume_updated: "..values.node_id)
 		node_volume_cache[values.node_id] = nil -- Clear cache
+		static_count = static_count + 1
 		local node = replicate.main_scene:GetNode(values.node_id)
 		-- The server's answer to a predicted write ([PREDICTION]): a
 		-- chunk it changed comes replicated with its new data, and one it
@@ -957,6 +998,17 @@ function sub_events()
 
 		node_update_queue:set_p(camera_p)
 		queue_p = camera_p
+		-- [SK_RESPAWN_DRAW_SLOW] The near weight queue_initial_node_update()
+		-- gives within 5 chunks, read at the pick: given at insertion, the
+		-- chunks round a respawn 250 away, queued while far, sorted behind
+		-- the old place's and the near ones waited 30 s on a slow box.
+		-- A client built before the queue had it keeps the insertion's
+		if not near_boost_set and M.chunk_size_voxels and
+				node_update_queue.set_near_boost then
+			near_boost_set = true
+			node_update_queue:set_near_boost("geometry",
+					5 * M.chunk_size_voxels.x, MODIFIED_GEOMETRY_NEAR_WEIGHT)
+		end
 		-- Which way they look is part of the order now: what is in front
 		-- of them is what they are waiting to see
 		node_update_queue:set_dir(camera_dir)
@@ -1012,7 +1064,13 @@ function sub_events()
 						end
 					end end end
 				end
-				log:warning(string.format("mesh queue: %d undrawn within 2 " ..
+				-- [KIT_TEMPLATE_ROUGH_EDGES_2] None of the undrawn has a node:
+				-- no data came for them, nothing the queue holds; a finite
+				-- world's cells past its map never come (Kit's after Play).
+				-- Said, not warned. simplified: the world's extent on the
+				-- client would leave those out of the count
+				local say = near_id == "none" and log.info or log.warning
+				say(log, string.format("mesh queue: %d undrawn within 2 " ..
 						"for %d s: %d queued, front f=%s fw=%s %s " ..
 						"node %s; %d pops in the window, %d distinct, last %s " ..
 						"node %s f=%s at %.0f; nearest undrawn node %s at %.0f%s; " ..
@@ -1065,7 +1123,8 @@ function sub_events()
 					stuck_pops.distinct = stuck_pops.distinct + 1
 				end
 				local node = replicate.main_scene:GetNode(node_update.node_id)
-				if node then
+				-- (a chunk's: an id another scene's node has now is not)
+				if node and not node:GetVar("buildat_voxel_data"):IsEmpty() then
 					log:debug("Node update #"..
 							node_update_queue:get_length()..
 							" (f="..(math.floor(f*100)/100)..""..
@@ -1172,6 +1231,7 @@ function sub_events()
 		end
 		if node:GetVar("buildat_static"):GetBool() == true then
 			static_seen = true
+			static_count = static_count + 1
 			static_untracked = static_untracked or not M.chunk_size_voxels
 		end
 		if node:GetVar("buildat_static"):GetBool() == true and
@@ -1187,6 +1247,7 @@ function sub_events()
 
 	replicate.sub_sync_node_removed(function(node, node_id)
 		node_volume_cache[node_id] = nil
+		static_count = static_count + 1
 		horizon_meshed_us[node_id] = nil
 		modified_drawn_us[node_id] = nil
 		modified_held[node_id] = nil
@@ -1208,6 +1269,11 @@ end
 
 function M.set_camera(new_camera_node)
 	camera_node = new_camera_node
+end
+
+-- [KIT_AGENT_NEXT_1] (Kit's server camera puts it back after a view)
+function M.get_camera()
+	return camera_node
 end
 
 function M.get_voxel_registry()
@@ -1301,6 +1367,15 @@ end
 -- not.
 function M.set_voxel_registry(reg)
 	voxel_reg = reg
+	static_count = static_count + 1
+end
+
+-- [KIT_STUNTS_PERF] static_gen() -> a number that changes whenever what
+-- get_static_voxel() returns can, for a caller keeping what it read; nil
+-- while chunk nodes are looked for in the octree (static_untracked: their
+-- finding counts nothing)
+function M.static_gen()
+	return not static_untracked and static_count or nil
 end
 
 function M.get_voxel_registry_used()
@@ -1597,6 +1672,7 @@ function M.set_static_voxel(x, y, z, v)
 		return false
 	end
 	volume:set_voxel_at(in_chunk_p.x, in_chunk_p.y, in_chunk_p.z, v)
+	static_count = static_count + 1
 	local id = node:GetID()
 	local pred = predicted[id] or
 			{before = buildat.get_voxel_data(node), writes = {}}

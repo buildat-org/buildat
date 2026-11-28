@@ -181,9 +181,23 @@ function game.changed()
 	end
 end
 
+-- [SK_BOW_DRAW_SLOW_HOST] What the hand holds, said as it changes: a
+-- check's place waits for it (an item dug comes into the hand with the
+-- inventory, which a busy client handles behind the world's packets)
+local hand_said = nil
+local function say_hand()
+	local st = game.parse_stack and game.inv.main and
+			game.parse_stack(game.inv.main[game.wield])
+	local name = st and st.name or ""
+	if name ~= hand_said then
+		hand_said = name
+		log:info("skeldat: in hand " .. (name ~= "" and name or "nothing"))
+	end
+end
 buildat.sub_packet("skeldat:inv", function(data)
 	parse_lists(data, game.inv)
 	game.changed()
+	say_hand()
 end)
 
 buildat.sub_packet("skeldat:node_inv", function(data)
@@ -276,26 +290,28 @@ local KEYS = {
 	{id = "back", label = "Walk back", default = "S", shared = "move.back"},
 	{id = "left", label = "Walk left", default = "A", shared = "move.left"},
 	{id = "right", label = "Walk right", default = "D", shared = "move.right"},
-	{id = "jump", label = "Jump, and up in water", default = "Space",
+	{id = "jump", label = "Jump, swim up", default = "Space",
 		shared = "jump"},
 	{id = "sneak", label = "Sneak", default = "Left Shift", shared = "sneak"},
 	{id = "inventory", label = "Inventory", default = "E",
 		shared = "inventory"},
-	{id = "drop", label = "Drop one of the held item (Ctrl: all)",
+	{id = "drop", label = "Drop one held item (Ctrl: all)",
 		default = "Q", shared = "drop"},
-	{id = "hud", label = "The HUD on and off", default = "F1", shared = "hud"},
+	{id = "hud", label = "HUD on and off", default = "F1", shared = "hud"},
 	{id = "chat", label = "Chat", default = "T", shared = "chat"},
 	{id = "fly", label = "Fly on and off (admins)", default = "K",
 		shared = "fly"},
 	{id = "fast", label = "Fast on and off (admins)", default = "J"},
 	{id = "noclip", label = "Noclip on and off, while flying (admins)",
 		default = "H", shared = "noclip"},
-	{id = "board", label = "The skateboard on and off", default = "F"},
+	{id = "board", label = "Skateboard on and off", default = "F"},
 }
 local key = {}
 game.key = key
 local function declare_keys()
-	local names = buildat.declare_keys(nil, "skeldat", KEYS)
+	-- [KIT_INPUT_ACTIONS] through Kit's, whose own keys (its editor's)
+	-- are declared with these: the store keeps an app's last list only
+	local names = require("buildat/module/kit").internal.declare_keys("skeldat", KEYS)
 	for _, k in ipairs(KEYS) do
 		local name = type(names) == "table" and names[k.id] or k.default
 		key[k.id] = magic.input:GetKeyFromName(name)
@@ -306,7 +322,7 @@ declare_keys()
 -- stick and buttons hold the same actions as the keys
 local touch = nil
 local function down(id)
-	return held == nil and (touch ~= nil and touch.held[id] or
+	return held == nil and game.kit_walks() and (touch ~= nil and touch.held[id] or
 			key[id] ~= 0 and magic.input:GetKeyDown(key[id]))
 end
 
@@ -330,10 +346,8 @@ local function body_light(name)
 	local node = scene:CreateChild(name)
 	local light = node:CreateComponent("Light")
 	light.lightType = magic.LIGHT_DIRECTIONAL
-	light.castShadows = true
 	light.specularIntensity = 1.0
-	light.shadowBias = magic.BiasParameters(0.00005, 0.8, 0.002)
-	light.shadowCascade = magic.CascadeParameters(24, 96, 0, 0, 0.8)
+	sky_light.cast_shadows(magic, light)
 	return node, light
 end
 local sun_node, sun = body_light("Sun")
@@ -415,9 +429,40 @@ do
 	magic.renderer.HDRRendering = true
 	local rp = sky_light.render_path(magic, viewport.renderPath)
 	viewport.renderPath = rp
+	game.viewport = viewport
 end
+-- [SOFT_GL_CARTOON] **The light profile**, for software GL, where a frame
+-- took 290-340 ms (llvmpipe, 800x500; about 75 so): no sun or moon
+-- shadows and the view to 0.4 of FAR_CLIP (64 of 160), the HDR look kept;
+-- the world is still sent to FAR_CLIP. On where the client's lighting
+-- preference is cartoon, which it is unset on software GL.
+-- simplified: looked at once a second, as Kit's environment.lua; the log
+-- cannot tell the preference set from software GL's default (soft_gl() is
+-- not given to Lua; the client's "GL renderer:" line tells)
+local view = {far = FAR_CLIP, t = 0}
+local function light_profile(dt)
+	view.t = view.t - dt
+	if view.t > 0 then
+		return
+	end
+	view.t = 1
+	local on = buildat.get_preference("lighting") == "cartoon"
+	if on == (view.on or false) then
+		return
+	end
+	view.on = on
+	sun.castShadows, moon.castShadows = not on, not on
+	view.far = on and FAR_CLIP * 0.4 or FAR_CLIP
+	camera.farClip = view.far
+	log:info(on and "skeldat: the light profile on: no shadows, the view " ..
+			math.floor(view.far) .. " (lighting cartoon: the preference," ..
+			" or software GL's)" or "skeldat: the light profile off")
+end
+light_profile(0)
 voxelworld.set_camera(camera_node)
 voxel_shading.set_camera(camera_node)
+-- [KIT] stage 6a: Kit's editor (kit.lua)
+game.kit = load("main/kit.lua")(game, scene, camera_node)
 
 -- The wielded item before the eye ([SKELDAT_BOW]): hand.lua, the bow's
 -- draw the left button's while it holds a bow and an arrow is there; the
@@ -585,14 +630,17 @@ local function watch_near(dt)
 				(c0.z + dz) * sz.z
 		-- and within the mesh queue's reach (voxelworld.undrawn_around()'s
 		-- rule): at a view range of 96 a corner of the 5^3 is past it, never
-		-- meshed, and the placing never said it was drawn
+		-- meshed, and the placing never said it was drawn. [SOFT_GL_CARTOON]
+		-- 1.1 of the far plane, not the queue's 1.2: at the light profile's
+		-- 64 a chunk 76.6 from the eye sat at the queue's f 1.01, never
+		-- meshed (the queue's place a step behind); past the fog both
 		local ex, ey, ez = x0 + sz.x / 2 - eye.x, y0 + sz.y / 2 - eye.y,
 				z0 + sz.z / 2 - eye.z
 		if y0 >= box.y0 and y0 + sz.y - 1 <= box.y1 and
 				x0 >= -box.half and x0 + sz.x <= box.half and
 				z0 >= -box.half and z0 + sz.z <= box.half and
 				math.sqrt(ex * ex + ey * ey + ez * ez) <=
-						voxelworld.camera_far_clip * 1.2 then
+						voxelworld.camera_far_clip * 1.1 then
 			total = total + 1
 			if not voxelworld.is_chunk_drawn(buildat.Vector3(c0.x + dx,
 					c0.y + dy, c0.z + dz)) then
@@ -793,6 +841,8 @@ local function danger_here()
 	return n > 0 and sum / (n * 15) or 0
 end
 local function update_fog(dt)
+	-- (here: the frame's handler is at Lua's 60 upvalues)
+	light_profile(dt)
 	fog.t = fog.t - dt
 	if fog.t <= 0 then
 		fog.t = 0.25
@@ -810,7 +860,7 @@ local function update_fog(dt)
 		fog.logged = tenth
 		log:info("skeldat: fog for danger " .. tenth / 10)
 	end
-	local far = FAR_CLIP * 0.95
+	local far = view.far * 0.95
 	local fog_end = far - (far - 8) * fog.d
 	game.zone.fogEnd = fog_end
 	game.zone.fogStart = fog_end * (0.6 - 0.6 * fog.d)
@@ -1014,16 +1064,36 @@ end
 --
 local sounds = load("main/sounds.lua")
 do
-	local t0 = buildat.get_time_us()
 	local blip = require("buildat/extension/blip")
-	local made = sounds.make(blip, magic, buildat.synth)
-	log:info(string.format("skeldat: %d sounds made in %.0f ms", made,
-			(buildat.get_time_us() - t0) / 1000))
-	local ok, line = pcall(sounds.self_check, blip, buildat.synth)
-	if ok then
-		log:info("skeldat: " .. line)
-	else
-		log:error("skeldat: " .. tostring(line))
+	-- [SK_WEB_JOIN_HANDLERS] Each take's first variant at the start, the
+	-- rest over the first frames, 4 ms of each; the self-check for a
+	-- check alone (BUILDAT_SKELDAT_SELF_TEST=1, check.sh 23 and 40)
+	local t0 = buildat.get_time_us()
+	sounds.start(blip, magic, buildat.synth, function(line) log:info(line) end)
+	log:info(string.format("skeldat: the sounds' first variants made in "
+			.. "%.0f ms", (buildat.get_time_us() - t0) / 1000))
+	local frames, sub = 0, nil
+	sub = magic.SubscribeToEvent("Update", function()
+		if not sub then
+			return
+		end
+		frames = frames + 1
+		if sounds.slice(4) then
+			local n, ms, slowest, slowest_ms = sounds.made_stats()
+			log:info(string.format("skeldat: %d sounds made in %.0f ms over "
+					.. "%d frames, the slowest %s %.1f ms", n, ms, frames,
+					slowest, slowest_ms))
+			magic.UnsubscribeFromEvent("Update", sub)
+			sub = nil
+		end
+	end)
+	if buildat.get_env("BUILDAT_SKELDAT_SELF_TEST") == "1" then
+		local ok, line = pcall(sounds.self_check, blip, buildat.synth)
+		if ok then
+			log:info("skeldat: " .. line)
+		else
+			log:error("skeldat: " .. tostring(line))
+		end
 	end
 end
 -- The player's own hurt, the stats' hp falling
@@ -1048,22 +1118,24 @@ local mobs = load("main/mobs.lua")(game, sounds)
 -- four compass ways at two tilts), a material each, lit as an object with
 -- no sun plus the sun by the group's normal (no shadows)
 local backdrop = {node = nil, groups = {}, light_t = 0}
+-- [SK_WEB_JOIN_HANDLERS] Its helpers made once, not two closures a call
+local function backdrop_hash(ix, iz)
+	local h = (ix * 374761393 + iz * 668265263) % 2147483647
+	h = (h * h * 3 + h * 1274126177) % 2147483647
+	return (h % 10007) / 10007
+end
+local function backdrop_layer(x, z, period)
+	local hash = backdrop_hash
+	local fx, fz = x / period, z / period
+	local ix, iz = math.floor(fx), math.floor(fz)
+	local tx, tz = fx - ix, fz - iz
+	tx, tz = tx * tx * (3 - 2 * tx), tz * tz * (3 - 2 * tz)
+	local a = hash(ix, iz) + (hash(ix + 1, iz) - hash(ix, iz)) * tx
+	local b = hash(ix, iz + 1) + (hash(ix + 1, iz + 1) - hash(ix, iz + 1)) * tx
+	return a + (b - a) * tz
+end
 local function backdrop_noise(x, z)
-	local function hash(ix, iz)
-		local h = (ix * 374761393 + iz * 668265263) % 2147483647
-		h = (h * h * 3 + h * 1274126177) % 2147483647
-		return (h % 10007) / 10007
-	end
-	local function layer(period)
-		local fx, fz = x / period, z / period
-		local ix, iz = math.floor(fx), math.floor(fz)
-		local tx, tz = fx - ix, fz - iz
-		tx, tz = tx * tx * (3 - 2 * tx), tz * tz * (3 - 2 * tz)
-		local a = hash(ix, iz) + (hash(ix + 1, iz) - hash(ix, iz)) * tx
-		local b = hash(ix, iz + 1) + (hash(ix + 1, iz + 1) - hash(ix, iz + 1)) * tx
-		return a + (b - a) * tz
-	end
-	return layer(48) * 0.7 + layer(16) * 0.3
+	return backdrop_layer(x, z, 48) * 0.7 + backdrop_layer(x, z, 16) * 0.3
 end
 buildat.sub_packet("skeldat:world", function(data)
 	local h, y0, y1, crest, low, water, form =
@@ -1083,13 +1155,23 @@ buildat.sub_packet("skeldat:world", function(data)
 	game.world = {half = h, y0 = tonumber(y0), y1 = tonumber(y1)}
 	local t0 = buildat.get_time_us()
 	local C, R = 8, FAR_CLIP
+	-- [SK_WEB_JOIN_HANDLERS] Each grid point's once: a quad's corners are
+	-- its neighbours' (277 ms of a web join's skeldat:world for 2880 quads)
+	local heights = {}
 	local function height(x, z)
+		local key = x * 65536 + z
+		local y = heights[key]
+		if y then
+			return y
+		end
 		local e = math.max(math.abs(x + 0.5) - h, math.abs(z + 0.5) - h, 0)
 		local rolling = crest + (backdrop_noise(x, z) - 0.4) * 30 *
 				math.min(1, e / 32)
 		local s = math.min(1, e / 16)
 		s = s * s * (3 - 2 * s)
-		return low - 4 + (rolling - low + 4) * s
+		y = low - 4 + (rolling - low + 4) * s
+		heights[key] = y
+		return y
 	end
 	-- The group of a quad's upward normal: 0 flat, else 1 + its compass
 	-- way (+x, +z, -x, -z) + 4 when steep
@@ -1145,6 +1227,7 @@ buildat.sub_packet("skeldat:world", function(data)
 			end
 		end
 	end
+	local t_quads = buildat.get_time_us()
 	backdrop.node = scene:CreateChild("Backdrop")
 	local t = magic.cache:GetResource("Texture2D", "main/bone_block_top.png")
 	if t then
@@ -1154,7 +1237,9 @@ buildat.sub_packet("skeldat:world", function(data)
 	if tw then
 		tw.filterMode = magic.FILTER_NEAREST
 	end
+	local t_tex = buildat.get_time_us()
 	local tiles = buildat.set_quad_geometry(backdrop.node, quads)
+	local t_geom = buildat.get_time_us()
 	local cg = backdrop.node:GetComponent("CustomGeometry")
 	for i = 1, #tiles do
 		local m = magic.Material.new()
@@ -1171,9 +1256,12 @@ buildat.sub_packet("skeldat:world", function(data)
 	end
 	log:info(string.format("skeldat: the backdrop beyond the edge at %d, " ..
 			"%d quads in %d groups, %.1f ms; its rim at %.1f, the lowest " ..
-			"edge column %d; %s, the water at %s, drawn at %s", h, #quads,
-			#tiles, (buildat.get_time_us() - t0) / 1000, height(-h, 0), low,
-			form ~= "" and form or "-", tostring(water), tostring(water_y)))
+			"edge column %d; %s, the water at %s, drawn at %s; the quads %.0f ms, "
+			.. "the textures %.0f, the geometry %.0f, the materials %.0f", h,
+			#quads, #tiles, (buildat.get_time_us() - t0) / 1000, height(-h, 0),
+			low, form ~= "" and form or "-", tostring(water), tostring(water_y),
+			(t_quads - t0) / 1000, (t_tex - t_quads) / 1000,
+			(t_geom - t_tex) / 1000, (buildat.get_time_us() - t_geom) / 1000))
 end)
 -- Lit as an object under the open sky, twice a second: the light with no
 -- sun, and the sun's by each group's slope to it. object_light gives the
@@ -1247,7 +1335,8 @@ local function left_held()
 	if touch then
 		return touch.dig
 	end
-	return magic.input:GetMouseButtonDown(magic.MOUSEB_LEFT)
+	return magic.input:GetMouseButtonDown(magic.MOUSEB_LEFT) and
+			not game.kit_editing() and not game.kit_press
 end
 
 local function step_dig(dt)
@@ -1325,6 +1414,7 @@ local function on_place()
 		game.send_luanti("place", {under = voxel(pointed), above = voxel(above),
 				sneak = 0}, {"object", {"under", VOXEL}, {"above", VOXEL},
 				{"sneak", "byte"}})
+		log:info("skeldat: place sent at " .. pkey(above))
 		node_sound("place", wielded(), above, 1.0)
 	end
 end
@@ -1627,7 +1717,8 @@ magic.SubscribeToEvent("Update", function()
 end)
 local hud_on = true
 function game.hud_visible()
-	return hud_on
+	-- Kit's tools have the screen's edges ([KIT] stage 6a)
+	return hud_on and not game.kit_editing()
 end
 
 -- [SKELDAT_BOARD_TOGGLE] Whether the board comes up by itself, the
@@ -1651,7 +1742,11 @@ end
 -- A key's action, which the touch controls' buttons press as well
 local function on_key(k)
 	if k == magic.KEY_ESCAPE then
-		open_pause()
+		if not game.kit.escape() then
+			open_pause()
+		end
+	elseif game.kit_editing() then
+		return
 	elseif k == key.inventory then
 		ui.open("inventory")
 	elseif k == key.drop then
@@ -1730,6 +1825,13 @@ end
 
 -- The left button's press: the bow drawn, or a pointed mob hit
 local function left_down()
+	local eye, dir = camera_node.worldPosition, camera_node.worldDirection
+	local kid, kt = game.kit.pick_entity(eye, dir, POINT_RANGE)
+	if kid and (not pointed or kt < (buildat.Vector3(eye) - pointed):Length()) then
+		game.kit_press = true
+		game.kit.use(kid)
+		return
+	end
 	if wielded() == "skeldat:bow" then
 		-- The bow digs and punches nothing; a press with no arrow is
 		-- nothing
@@ -1750,6 +1852,7 @@ local function left_down()
 end
 -- And its release: a drawn bow shoots
 local function left_up()
+	game.kit_press = nil
 	if not bow.t then
 		return
 	end
@@ -1777,7 +1880,8 @@ end
 -- say what it does there
 magic.SubscribeToEvent("MouseButtonDown", function(_, d)
 	local b = d:GetInt("Button")
-	if held or touch then
+	-- Kit's tools take the clicks
+	if held or touch or game.kit_editing() then
 		return
 	end
 	if not mouse_in_world then
@@ -1798,7 +1902,7 @@ magic.SubscribeToEvent("MouseButtonUp", function(_, d)
 end)
 
 magic.SubscribeToEvent("MouseWheel", function(_, d)
-	if held then
+	if held or game.kit_editing() then
 		return
 	end
 	local w = d:GetInt("Wheel")
@@ -2175,12 +2279,20 @@ end
 local board_sound = load("main/board_sound.lua")
 local roll = {own = nil, others = {}, lo = nil, hi = nil}
 do
-	local ok, line = pcall(board_sound.self_test, buildat.synth)
-	if ok then
-		log:info("skeldat: " .. line)
-	else
-		log:error("skeldat: " .. tostring(line))
+	-- [SK_BOARD_SOUND_SELFTEST] Its self test for a check alone
+	-- (BUILDAT_SKELDAT_SELF_TEST=1, check.sh's board section): 2 s of the
+	-- roll and the splashes rendered, 3.6 s of a web join's one thread
+	if buildat.get_env("BUILDAT_SKELDAT_SELF_TEST") == "1" then
+		local t0 = buildat.get_time_us()
+		local ok, line = pcall(board_sound.self_test, buildat.synth)
+		if ok then
+			log:info("skeldat: " .. line .. string.format(" (%.0f ms)",
+					(buildat.get_time_us() - t0) / 1000))
+		else
+			log:error("skeldat: " .. tostring(line))
+		end
 	end
+	local t0 = buildat.get_time_us()
 	-- [SKELDAT_BOARD_SOUND_FAULT] The device's buffer as obtained, which
 	-- the engine's own line does not bring to this log
 	local device, fragment = board_sound.device(magic)
@@ -2201,6 +2313,8 @@ do
 		roll.others[i].source.farDistance = 32
 		roll.others[i].node = n
 	end
+	log:info(string.format("skeldat: board sound: the grains and 4 players "
+			.. "made in %.0f ms", (buildat.get_time_us() - t0) / 1000))
 end
 -- [SKELDAT_BOARD_WATER] The splash on entering water, one-shots: the
 -- player's own, and another's at its body within 32 (its source's range);
@@ -2365,9 +2479,9 @@ function game.lock_move(m, dt)
 end
 magic.SubscribeToEvent("Update", function(_, d)
 	local dt = d:GetFloat("TimeStep")
-	if (held ~= nil) ~= was_held then
-		was_held = held ~= nil
-		set_mouse_in_world(not was_held)
+	if (held ~= nil) ~= was_held or game.kit_pointer() ~= game.kit_free then
+		was_held, game.kit_free = held ~= nil, game.kit_pointer()
+		set_mouse_in_world(not was_held and not game.kit_free)
 		dig = nil
 	end
 	if held or not mouse_in_world or not placed then
@@ -2451,6 +2565,14 @@ magic.SubscribeToEvent("Update", function(_, d)
 			log:info("skeldat: the board hidden: " .. tostring(board_node.enabled) ..
 					" " .. tostring(board_model.enabled))
 		end
+	end
+	-- [SKELDAT_BOARD_PRONE] For a check to wait on (a field: the handler
+	-- is at its upvalues' limit)
+	if player.prone ~= (game.prone_shown or false) then
+		game.prone_shown = player.prone
+		log:info("skeldat: " .. (player.prone and "lying flat" or "up again")
+				.. string.format(" at (%.1f, %.1f, %.1f)", player.x, player.y,
+				player.z))
 	end
 	update_rolls(b)
 	if b and down("back") and not board_braking then
@@ -2544,7 +2666,15 @@ magic.SubscribeToEvent("Update", function(_, d)
 		bow.t = nil
 	end
 	if bow.t then
+		-- [SK_BOW_DRAW_SLOW_HOST] Past 0.4 of the draw said once, for a
+		-- check's part draw: let go at the line, not after a wall-clock
+		-- delay, which a client at 2 frames a second stretched to full
+		local was = bow.t
 		bow.t = bow.t + dt
+		if was < 0.4 * BOW_DRAW and bow.t >= 0.4 * BOW_DRAW then
+			log:info(string.format("skeldat: the bow past 0.4 of its draw (%.2f)",
+					bow.t / BOW_DRAW))
+		end
 	end
 	bow.sound_step(dt)
 	local draw = bow.t and math.min(1, bow.t / BOW_DRAW) or -1

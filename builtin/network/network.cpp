@@ -262,6 +262,8 @@ struct Peer
 	}
 	// A game peer the game has heard of
 	bool playing() const { return game() && hello_seen; }
+	// [KIT_AGENT_NEXT_1] set_uncounted()
+	bool uncounted = false;
 
 	// What has been handed to this peer and has not gone down the socket
 	// yet, because the socket does not block any more: a peer that is not
@@ -628,14 +630,16 @@ static ss_ frame(int opcode, const ss_ &payload)
 	return r + payload;
 }
 
-// extra: more header lines, each ending in \r\n
+// extra: more header lines, each ending in \r\n; a Cache-Control there is
+// the one
 static ss_ response(const ss_ &status, const ss_ &content_type,
 		size_t content_length, const ss_ &extra = "")
 {
 	return "HTTP/1.1 "+status+"\r\n"
 			"Content-Type: "+content_type+"\r\n"
-			"Content-Length: "+itos((int64_t)content_length)+"\r\n"
-			"Cache-Control: no-cache\r\n"+extra+
+			"Content-Length: "+itos((int64_t)content_length)+"\r\n"+
+			(extra.find("Cache-Control:") == ss_::npos ?
+			"Cache-Control: no-cache\r\n" : "")+extra+
 			"Connection: close\r\n\r\n";
 }
 
@@ -650,6 +654,8 @@ struct Module: public interface::Module, public network::Interface
 	sm_<Peer::Id, Peer> m_peers;
 	sm_<int, Peer*> m_peers_by_socket;
 	size_t m_next_peer_id = 1;
+	// [KIT_AGENTS] add_local_peer()'s, by their ids from the same count
+	sm_<Peer::Id, Sink> m_local_peers;
 	// When the listening socket is waited on again (on_listen_event)
 	int64_t m_accept_paused_until_us = 0;
 	int64_t m_peers_full_logged_us = 0;
@@ -892,7 +898,7 @@ struct Module: public interface::Module, public network::Interface
 		v.set("version", ss_(BUILDAT_VERSION));
 		v.set("port", (int64_t)atoi(m_server->get_config().get<ss_>(
 				"network_port").c_str()));
-		v.set("players", (int64_t)list_peers().size());
+		v.set("players", player_count());
 		v.set("account", json::Value(m_lan_account));
 		if(!interface::lan_send(m_lan_fd, v.stringify()))
 			log_d(MODULE, "LAN announce not sent");
@@ -955,7 +961,7 @@ struct Module: public interface::Module, public network::Interface
 			n = m_tick_gaps_us.size();
 		}
 		h.uptime_s = (interface::os::time_us() - m_start_us) / 1000000;
-		h.players = (int64_t)list_peers().size();
+		h.players = player_count();
 		h.memory_bytes = interface::os::memory_bytes();
 		// The tick is 1/30 s; a gap well over it is a server falling behind
 		h.tick_gap_ms_avg = n ? (double)sum / n / 1000.0 : 0.0;
@@ -1380,8 +1386,8 @@ struct Module: public interface::Module, public network::Interface
 			def += (char)(name.size()>>(8 * i) & 0xff);
 		def += name;
 		const ss_ out = packet(0, def) + packet(100, ss_("0")+
-				"The server runs Buildat "+BUILDAT_VERSION+", newer than this "
-				"client plays with: update Buildat to join it");
+				"The server runs Buildat "+BUILDAT_VERSION+", which is newer "
+				"than this client: update Buildat to join it");
 		log_i(MODULE, "Peer %zu: a client from before 0.7; refused",
 				peer.id);
 		peer.enqueue("network:goodbye", peer.kind == Peer::Kind::WebSocket ?
@@ -1508,10 +1514,19 @@ struct Module: public interface::Module, public network::Interface
 				(claimed(target) && !ws_upgrade)){
 			peer.api_waiting = true;
 			const ss_ address = forwarded_for(peer, headers["x-forwarded-for"]);
-			m_server->emit_event("network:http_request", new HttpRequest(
+			HttpRequest *r = new HttpRequest(
 					peer.id, method, target, query, rest.substr(0, body_len),
 					address.empty() ? peer.socket->get_remote_address() :
-					address, headers["origin"], headers["host"]));
+					address, headers["origin"], headers["host"]);
+			r->headers = headers;
+			// [KIT_AGENTS_OAUTH] Through the proxy (production's TLS one) as
+			// https unless it says otherwise; directly, http
+			r->proxied = trusted_proxy(peer.socket->get_remote_address());
+			const ss_ proto = r->proxied ?
+					web::lower(headers["x-forwarded-proto"]) : ss_();
+			r->scheme = proto == "http" || proto == "https" ? proto :
+					!address.empty() ? "https" : "http";
+			m_server->emit_event("network:http_request", r);
 			return true;
 		}
 		if(method != "GET"){
@@ -2288,6 +2303,11 @@ struct Module: public interface::Module, public network::Interface
 		// Grab Peer (which contains socket)
 		auto it = m_peers.find(recipient);
 		if(it == m_peers.end() || !it->second.playing()){
+			auto li = m_local_peers.find(recipient);
+			if(li != m_local_peers.end()){
+				li->second(name, data);
+				return;
+			}
 			log_w(MODULE, "network::send(): Peer %i doesn't exist",
 					recipient);
 			return;
@@ -2295,6 +2315,18 @@ struct Module: public interface::Module, public network::Interface
 		Peer &peer = it->second;
 
 		send_u(peer, name, data);
+	}
+
+	PeerInfo::Id add_local_peer(Sink sink)
+	{
+		const PeerInfo::Id id = m_next_peer_id++;
+		m_local_peers[id] = sink;
+		return id;
+	}
+
+	void remove_local_peer(PeerInfo::Id peer)
+	{
+		m_local_peers.erase(peer);
 	}
 
 	// Interface for NetworkThread
@@ -2453,6 +2485,11 @@ struct Module: public interface::Module, public network::Interface
 			const sp_<const ss_> &data)
 	{
 		auto it = m_peers.find(recipient);
+		auto li = m_local_peers.find(recipient);
+		if(li != m_local_peers.end() && data){
+			li->second(name, *data);
+			return;
+		}
 		if(it == m_peers.end() || !it->second.playing() || !data){
 			log_w(MODULE, "network::send_bulk(): Peer %zu doesn't exist",
 					recipient);
@@ -2497,11 +2534,18 @@ struct Module: public interface::Module, public network::Interface
 
 	void disconnect(PeerInfo::Id id)
 	{
+		m_local_peers.erase(id);
 		auto it = m_peers.find(id);
 		if(it == m_peers.end())
 			return;
 		it->second.closing = true;
-		it->second.close_by_us = interface::os::time_us() + 2000000;
+		const int64_t now = interface::os::time_us();
+		it->second.close_by_us = now + 2000000;
+		// [WORKBENCH_SWITCH_PROJECT] And kept open a moment after its last
+		// byte went: closed at once, what a client sends meanwhile (a
+		// player's inputs) is answered with a reset, which can drop the
+		// goodbye it had not read yet
+		it->second.linger_until_us = now + 500000;
 	}
 
 	// One more listening socket, on another address and the same port --
@@ -2575,6 +2619,21 @@ struct Module: public interface::Module, public network::Interface
 	void set_has_admin(bool admin)
 	{
 		m_has_admin = admin ? 1 : 0;
+	}
+
+	void set_uncounted(PeerInfo::Id peer)
+	{
+		auto it = m_peers.find(peer);
+		if(it != m_peers.end())
+			it->second.uncounted = true;
+	}
+
+	int64_t player_count()
+	{
+		int64_t n = 0;
+		for(auto &pair : m_peers)
+			n += pair.second.playing() && !pair.second.uncounted;
+		return n;
 	}
 
 	bool ws_claimed(const ss_ &target)
@@ -2664,8 +2723,11 @@ struct Module: public interface::Module, public network::Interface
 		Peer &peer = it->second;
 		peer.api_waiting = false;
 		peer.closing = true;
-		const char *text = status == 200 ? "OK" : status == 400 ?
-				"Bad Request" : status == 403 ? "Forbidden" : status == 404 ?
+		const char *text = status == 200 ? "OK" : status == 201 ? "Created" :
+				status == 202 ? "Accepted" : status == 303 ? "See Other" :
+				status == 400 ? "Bad Request" : status == 401 ? "Unauthorized" :
+				status == 405 ? "Method Not Allowed" : status == 413 ?
+				"Payload Too Large" : status == 403 ? "Forbidden" : status == 404 ?
 				"Not Found" : status == 429 ? "Too Many Requests" : status == 503 ?
 				"Service Unavailable" : "Error";
 		peer.queue_raw(web::response(itos(status)+" "+text, content_type,

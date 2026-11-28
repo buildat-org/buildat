@@ -12,9 +12,16 @@
 --                                    it into one stream
 --   blip.wav(sound) -> the bytes of a 16-bit WAV file
 -- A sound is any of blip1's forms (blip_gen.lua's params()); opts is
--- {gain, panning, type, node}, type the SoundSource's sound type
--- ("Effect"), so the client's volume settings apply, node one of the
--- caller's to play on (blip's own otherwise). blip.gen and blip.mix are
+-- {gain, panning, type, node, at, near, far}, type the SoundSource's
+-- sound type ("Effect"), so the client's volume settings apply, node one
+-- of the caller's to play on (blip's own otherwise); at ({x, y, z} or a
+-- Vector3) plays it positional there, a SoundSource3D on a child of node
+-- (node's scene's listener hears it; near and far its distances, 2 and
+-- 32 m). blip.design(sound, on_save) opens the designer with the sound,
+-- its Save calling on_save(the sound packed, "blip1:...") and closing it
+-- ([KIT_SOUNDS]); blip.design(sound, on_save, {rect = {x, y, w, h},
+-- world = {x, y, w, h}}) puts its controls in rect and the code in world
+-- (UI units; Kit's touch mode: its UI half and its world's). blip.gen and blip.mix are
 -- the generator and the mixer, which an app may also copy into itself.
 -- Its versioning is its formats' (blip1), not the engine's.
 local api = buildat.safe or buildat
@@ -74,11 +81,24 @@ end
 
 local function play_on(sound, opts)
 	opts = opts or {}
-	local source = (opts.node or own_node()):CreateComponent("SoundSource")
+	local source
+	if opts.at then
+		-- [KIT_SOUNDS] Positional: a node of its own, gone with the sound
+		local a = opts.at
+		local n = (opts.node or own_node()):CreateChild("blip_at")
+		n.worldPosition = type(a) == "table" and
+				magic.Vector3(a[1] or 0, a[2] or 0, a[3] or 0) or a
+		source = n:CreateComponent("SoundSource3D")
+		source.nearDistance = opts.near or 2
+		source.farDistance = opts.far or 32
+		source.autoRemoveMode = magic.REMOVE_NODE
+	else
+		source = (opts.node or own_node()):CreateComponent("SoundSource")
+		source.panning = opts.panning or 0
+		source.autoRemoveMode = magic.REMOVE_COMPONENT
+	end
 	source.gain = opts.gain or 1
-	source.panning = opts.panning or 0
 	source.soundType = opts.type or "Effect"
-	source.autoRemoveMode = magic.REMOVE_COMPONENT
 	source:Play(sound)
 	return source
 end
@@ -344,7 +364,10 @@ end
 
 local designer = nil
 
-local function open_designer()
+-- sound and on_save: [KIT_SOUNDS] the designer on that sound, a Save
+-- button calling on_save(the sound packed) and closing it
+local function open_designer(sound, on_save, opts)
+	opts = opts or {}
 	if designer then
 		return
 	end
@@ -352,8 +375,8 @@ local function open_designer()
 	local ui_utils = require("buildat/extension/ui_utils")
 	local import = api.run_extension_file("import.lua")(gen)
 	-- d.p is the sound, its first layer; d.layer the one being edited
-	local d = {p = gen.preset("pickup", 1), seed = 1, format = "compact",
-		use = "play", layer = 1}
+	local d = {p = sound and gen.params(sound) or gen.preset("pickup", 1),
+		seed = 1, format = "compact", use = "play", layer = 1}
 	-- Seeds drawn, not counted: a preset at seeds next to each other
 	-- makes its first choices alike, so clicking a button again repeats
 	local seeds = gen.rng(api.get_time_us() % 2147483646)
@@ -376,14 +399,38 @@ local function open_designer()
 	-- resized while it is open keeps the layout it opened with
 	local ui_w, ui_h = magic.ui.root.width, magic.ui.root.height
 	local col, code_col = win, nil
-	if ui_w >= 820 and ui_w > ui_h then
+	local rect = opts.rect
+	if rect then
+		-- Placed by the caller: the controls clipped to rect, the code in a
+		-- window of its own in opts.world
+		-- simplified: the controls keep their desktop sizes (28 high)
+		root:SetLayout(magic.LM_FREE, 0, magic.IntRect(0, 0, 0, 0))
+		root:SetAlignment(magic.HA_LEFT, magic.VA_TOP)
+		root:SetPosition(0, 0)
+		root:SetFixedSize(ui_w, ui_h)
+		win:SetPosition(rect[1], rect[2])
+		win:SetFixedSize(rect[3], rect[4])
+		win.clipChildren = true
+		local wr = opts.world
+		if wr and wr[3] >= 120 and wr[4] >= 80 then
+			code_col = root:CreateChild("Window")
+			code_col:SetStyleAuto()
+			code_col:SetName("blip code")
+			code_col:SetPosition(wr[1], wr[2])
+			code_col:SetFixedSize(wr[3], wr[4])
+			code_col.clipChildren = true
+		end
+	elseif ui_w >= 820 and ui_w > ui_h then
 		win:SetLayout(LM_HORIZONTAL, 12, magic.IntRect(10, 10, 10, 10))
 		-- On the left, the layout's order; filled below
 		code_col = win:CreateChild("UIElement")
 		col = win:CreateChild("UIElement")
 		col:SetLayout(LM_VERTICAL, 6, magic.IntRect(0, 0, 0, 0))
 	end
+	-- Its clicks are its own, not a game's or Kit editor's view's
+	ui_utils.wants_clicks(win)
 	local function close()
+		win.visible = false
 		state.on_update = nil
 		designer = nil
 		uistack.main:pop(root)
@@ -452,6 +499,16 @@ local function open_designer()
 	local function say(s)
 		status.text = s
 		log:info("designer: " .. s)
+	end
+	if on_save then
+		local sr = row()
+		button(sr, "Save", function()
+			local packed = gen.pack(d.p)
+			log:info("designer: saved " .. packed)
+			close()
+			on_save(packed)
+		end)
+		button(sr, "Cancel", close)
 	end
 
 	-- Play on every change; while a slider moves, the next play waits
@@ -593,7 +650,7 @@ local function open_designer()
 	button(layer_row, "Remove", function()
 		local ls = layers()
 		if #ls == 0 then
-			say("the only layer is not removed")
+			say("the only layer cannot be removed")
 			return
 		end
 		if d.layer == 1 then
@@ -642,7 +699,7 @@ local function open_designer()
 	-- As wide as the column (its layout stretches it); the rows are
 	-- made as wide below, once the column has its width
 	view:SetFixedHeight(math.min(260,
-			math.max(120, magic.ui.root.height - 430)))
+			math.max(120, (rect and rect[4] or magic.ui.root.height) - 430)))
 	-- The layer's offset first, in seconds: up to 1 here, up to
 	-- gen.MAX_AT in the formats; the first layer's is 0
 	local defs = {{"at", 0, 1, 0}}
@@ -773,8 +830,8 @@ local function open_designer()
 		end
 		set_sound(p, "imported from " .. from)
 		status.text = status.text .. "\nClose to " .. from ..
-				"'s sound, not the same" .. (#dropped > 0 and
-				("; dropped " .. table.concat(dropped, ", ")) or "")
+				"'s sound but not identical" .. (#dropped > 0 and
+				("; dropped: " .. table.concat(dropped, ", ")) or "")
 	end
 	-- Over the designer: a field to paste into, Import and Cancel (and
 	-- Escape); a paste that does not read keeps it open, the reason
@@ -784,6 +841,7 @@ local function open_designer()
 		droot.defaultStyle = root.defaultStyle
 		local dw = droot:CreateChild("Window")
 		dw:SetStyleAuto()
+		ui_utils.dim_behind(dw, "blip import")
 		dw:SetLayout(LM_VERTICAL, 6, magic.IntRect(10, 10, 10, 10))
 		text(dw, "Import a sound")
 		local field = dw:CreateChild("LineEdit")
@@ -793,8 +851,8 @@ local function open_designer()
 		field.textSelectable = true
 		field.textCopyable = true
 		field:SetFixedSize(math.min(480, ui_w - 40), 140)
-		text(dw, "A blip1 string, a sound table or the code Copy makes;\n" ..
-				"or jsfxr's string or JSON")
+		text(dw, "A blip1 string, a sound table or the code Copy makes,\n" ..
+				"or a jsfxr string or JSON")
 		local why = text(dw, "", field.width)
 		why:SetWordwrap(true)
 		local brow = dw:CreateChild("UIElement")
@@ -856,7 +914,7 @@ local function open_designer()
 	end
 
 	status = text(col, "")
-	status:SetFixedWidth(360)
+	status:SetFixedWidth(rect and math.max(40, rect[3] - 24) or 360)
 	if code_col then
 		-- As tall as the controls beside it: a horizontal layout gives a
 		-- child with no fixed height the window's. As wide as the room
@@ -875,13 +933,37 @@ local function open_designer()
 		code.clipBorder = magic.IntRect(3, 3, 3, 3)
 		code.textSelectable = true
 		code.textCopyable = true
-		code:SetFixedWidth(math.max(360, math.min(720, ui_w - 460)))
+		if rect then
+			code_col:SetLayout(LM_VERTICAL, 6, magic.IntRect(10, 10, 10, 10))
+			code:SetFixedSize(opts.world[3] - 20, math.max(40, opts.world[4] - 50))
+		else
+			code:SetFixedWidth(math.max(360, math.min(720, ui_w - 460)))
+		end
 	end
 	-- The rows as wide as the view, less its scroll bar
-	page:SetFixedWidth(view.width - 24)
+	page:SetFixedWidth((rect and rect[3] - 20 or view.width) - 24)
 	show_values()
 	show_code()
 	log:info("designer shown")
+end
+
+function M.safe.design(sound, on_save, opts)
+	assert(type(on_save) == "function", "blip.design: on_save a function")
+	local function rect(r)
+		if r == nil then
+			return nil
+		end
+		assert(type(r) == "table" and #r == 4, "blip.design: a rect {x, y, w, h}")
+		local o = {}
+		for i = 1, 4 do
+			assert(type(r[i]) == "number", "blip.design: a rect's numbers")
+			o[i] = math.floor(math.max(0, math.min(100000, r[i])))
+		end
+		return o
+	end
+	opts = type(opts) == "table" and opts or {}
+	open_designer(gen.params(sound), on_save, {rect = rect(opts.rect),
+		world = opts.rect and rect(opts.world)})
 end
 
 -- The launch tile's way in (launcher/init.lua); params as a server's

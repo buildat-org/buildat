@@ -322,7 +322,9 @@ local function ask_user(server, uri, entry, on_answer, suggested)
 	if (suggested or "") == "" then
 		log:warning("no description from the caller for "..uri)
 	end
-	local root = uistack.main:push({desc="network permission dialog"})
+	-- Its tap off is its own (below), not TAP_BACK's Escape, a Decline
+	local root = uistack.main:push({desc="network permission dialog",
+			tap_outside = false})
 	require("buildat/extension/ui_utils").client_screen(root)
 	dialogs_up = dialogs_up + 1
 	root.defaultStyle = magic.cache:GetResource(
@@ -331,12 +333,18 @@ local function ask_user(server, uri, entry, on_answer, suggested)
 	-- to see what they are asked
 	root.priority = 1000
 
-	local menu = ui_utils.vertical_menu(root, {min_width = 400})
+	-- No wider than a phone's screen, its lines wrapped to it
+	-- ([UI_SERVER_NARROW])
+	local width = math.min(400, magic.ui.root.width - 40)
+	local menu = ui_utils.vertical_menu(root, {min_width = width})
 	local window = menu.window
+	ui_utils.dim_behind(window, "network permission dialog")
 
 	local function add_text(text)
 		local t = window:CreateChild("Text")
 		t:SetStyleAuto()
+		t:SetWordwrap(true)
+		t:SetFixedWidth(width)
 		t.text = text
 		t:SetTextAlignment(HA_LEFT)
 		return t
@@ -349,7 +357,7 @@ local function ask_user(server, uri, entry, on_answer, suggested)
 	elseif server:match("^local:") then
 		add_text("Your local game "..server:sub(7))
 	else
-		add_text("A script of the server")
+		add_text("A script from the server")
 		add_text("  "..server)
 	end
 	add_text("wants to use the network:")
@@ -369,7 +377,7 @@ local function ask_user(server, uri, entry, on_answer, suggested)
 	edit.textCopyable = true
 	edit.textSelectable = true
 	edit.minHeight = 24
-	edit.minWidth = 380
+	edit.minWidth = math.min(380, magic.ui.root.width - 60)
 	edit:SetText((entry and entry.description ~= "" and entry.description) or
 			suggested or "")
 
@@ -399,7 +407,9 @@ local function ask_user(server, uri, entry, on_answer, suggested)
 		answer(false)
 	end)
 
-	function answer(accepted)
+	-- not_now: closed by a tap off it, an answer for this request only;
+	-- nothing stored, the next one asks again
+	function answer(accepted, not_now)
 		if answered then
 			return
 		end
@@ -416,10 +426,11 @@ local function ask_user(server, uri, entry, on_answer, suggested)
 		local waiting = asking[k]
 		asking[k] = nil
 		for _, f in ipairs(waiting) do
-			f(accepted, description)
+			f(accepted, description, not_now)
 		end
 		-- What a check waits for
-		log:info("The user " .. (accepted and "accepted " or "declined ") .. uri)
+		log:info("The user " .. (not_now and "put off " or accepted and
+				"accepted " or "declined ") .. uri)
 	end
 
 	local accept = menu:add("Accept", function() answer(true) end)
@@ -438,6 +449,13 @@ local function ask_user(server, uri, entry, on_answer, suggested)
 		if key == KEY_ESCAPE then
 			answer(false)
 			return true -- taken; the menu's own Escape = Back stands down
+		end
+	end)
+	-- [UI_MODAL_DIM] A tap on nothing beside it (TAP_BACK's test) closes it
+	-- as "not now": a stray tap is no answer to keep
+	root:SubscribeToStackEvent("UIMouseClick", function(_, d)
+		if ui:GetElementAt(IntVector2(d:GetInt("X"), d:GetInt("Y")), true) == nil then
+			answer(false, true)
 		end
 	end)
 end
@@ -474,6 +492,7 @@ function M.pick_export(accept, cb, dir, back, parts)
 	root.priority = 1000
 	local width = math.min(560, magic.ui.root.width - 40)
 	local menu = ui_utils.vertical_menu(root, {min_width = width})
+	ui_utils.dim_behind(menu.window, "file picker")
 	local function add_text(text)
 		local t = menu.window:CreateChild("Text")
 		t:SetStyleAuto()
@@ -924,8 +943,10 @@ local function connect(server, is_udp, host, port, cb, options)
 		return
 	end
 	log:info("Asking the user about "..uri.." for \""..server.."\"")
-	ask_user(server, uri, entry, function(accepted, description)
-		store_answer(server, uri, accepted, description, entry)
+	ask_user(server, uri, entry, function(accepted, description, not_now)
+		if not not_now then
+			store_answer(server, uri, accepted, description, entry)
+		end
 		if not accepted then
 			cb(nil, "Declined by user: "..uri)
 			return
@@ -1058,8 +1079,10 @@ local function gated_http(server, url, cb, options, body, hops, trusted)
 		return
 	end
 	log:info("Asking the user about "..uri.." for \""..server.."\"")
-	ask_user(server, uri, entry, function(accepted, description)
-		store_answer(server, uri, accepted, description, entry)
+	ask_user(server, uri, entry, function(accepted, description, not_now)
+		if not not_now then
+			store_answer(server, uri, accepted, description, entry)
+		end
 		if not accepted then
 			cb(nil, "Declined by user: "..uri)
 			return

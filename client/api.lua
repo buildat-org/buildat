@@ -495,7 +495,8 @@ end
 -- launch(key[, save]): run one of them. The key is looked up in the table
 -- the trusted side built, so a sandbox cannot name anything that is not
 -- on the grid, and it never hands a function across. A save action's
--- save is one list_saves(app) answers, as launch_save's.
+-- save is one list_saves(app) answers, as launch_save's; any other
+-- action is handed it as a plain string, or nil.
 buildat.safe.launch = function(key, save)
 	if type(key) ~= "string" then
 		return false, "launch(key): a string from launch_actions()"
@@ -516,7 +517,9 @@ buildat.safe.launch = function(key, save)
 		return false, "launch(" .. key .. "): no such action"
 	end
 	launch_history_note(key)
-	run()
+	-- A Luanti connect's address ([SERVERS_SCREEN]); the action reads
+	-- it as untrusted
+	run(type(save) == "string" and save or nil)
 	return true
 end
 -- **Its own persistent storage**, one directory per launch extension
@@ -761,6 +764,7 @@ local function cache_read(who, name)
 	end
 	local data = f:read("*a")
 	f:close()
+	__buildat_touch_file(path) -- [CACHE_GC] used
 	return data
 end
 local function cache_write(who, name, data)
@@ -1107,11 +1111,18 @@ local function game_target()
 	end
 	-- An app from Aitta is a package: its subject as [PACKAGE_SUBJECT]
 	-- makes it, and the Hearth's package page
-	local author, name, version = app:match("^([%w_]+)%.([%w_]+)@(.+)$")
+	-- [AITTA_KEY_IDENTITY] Its id "<fp>.<name>@<version>", the key in
+	-- installed/<fp>/.key and the author its manifest's
+	local fp, name, version = app:match("^([%w_]+)%.([%w_]+)@(.+)$")
+	local author = nil
+	for _, g in ipairs(fp and __buildat_list_apps() or {}) do
+		if g.name == app then
+			author = g.author
+		end
+	end
 	if author then
-		local dir = __buildat_get_path("user") .. "/installed/" .. author ..
-				"/" .. name
-		local kf = io.open(dir .. "/key", "rb")
+		local kf = io.open(__buildat_get_path("user") .. "/installed/" .. fp ..
+				"/.key", "rb")
 		local key = kf and kf:read("*a"):match("%x+") or ""
 		if kf then kf:close() end
 		return {name = author .. "/" .. name, source = "aitta",
@@ -1219,7 +1230,8 @@ local function a_preference(name)
 end
 buildat.safe.list_preferences = __buildat_list_preferences
 buildat.safe.get_preference = function(name)
-	if not a_preference(name) then
+	-- lighting_auto: whether "lighting" is unset ([LIGHTING_PREF_LABELS])
+	if name ~= "lighting_auto" and not a_preference(name) then
 		return nil
 	end
 	return __buildat_get_preference(name)
@@ -1516,7 +1528,7 @@ local function launch_ui_says(name, word)
 	return false
 end
 function buildat.launch_ui_sandboxed(name)
-	-- One installed from Aitta ("<author>__<name>") always is
+	-- One installed from Aitta ("<fp>__<name>") always is
 	return type(name) == "string" and name:find("__", 1, true) ~= nil or
 			launch_ui_says(name, "sandboxed")
 end
@@ -2012,7 +2024,11 @@ local function client_keys_changed()
 		__buildat_apply_client_keys(__buildat_client_key_names())
 	end
 end
-local MAX_KEY_ACTIONS = 64
+-- An app's actions in the store at most: a bound on what one app (served
+-- code too) writes into keys.txt and lists in the keys page. Kit's own
+-- 48, an app's (Workbench's 10) and a world's 16 (builtin/kit's
+-- MAX_ACTIONS) go in one app's list, the world's last
+local MAX_KEY_ACTIONS = 128
 -- declare_keys(app, label, actions) -> {action id = key name}, and
 -- {action id = the key it has without the app's override}
 local function declare_keys(app_id, label, actions, served)
@@ -2196,6 +2212,42 @@ buildat.safe.declare_fov = function(app, default, on_change)
 		on_change = type(on_change) == "function" and on_change or nil}
 	return __buildat_get_preference("fov." .. app) or default
 end
+-- **A preference an app shows in its settings** ([KIT_EDITOR_FONT]):
+-- declare_preference(name[, on_change]) -> its value; the game settings
+-- window gets its row, and on_change(value) is called when that row
+-- changes it. Only the preferences that are an app's: the editors' text,
+-- Kit's editor layout, its fullscreen and its pause menu on a lost focus
+-- ([KIT_PAUSE_ALONE]), floorplanner's layout.
+-- Until the connection ends.
+local DECLARABLE = {kit_editor_font = true, floorplanner_font = true,
+	kit_ui_mode = true, kit_fullscreen = true, fp_ui_mode = true,
+	kit_pause_unfocused = true}
+-- **A layout an app's own gesture sets** ([KIT_PHONE_EDITING]: Kit's touch
+-- mode's divider dragged, kept per device rather than per game):
+-- get_app_preference(name), set_app_preference(name, value) -> true, or
+-- false and why. Only these names, never the user's choices; the client's
+-- parser range checks the value
+local APP_WRITABLE = {kit_ui_split = true, fp_ui_split = true}
+buildat.safe.get_app_preference = function(name)
+	if not APP_WRITABLE[name] then
+		return nil
+	end
+	return __buildat_get_preference(name)
+end
+buildat.safe.set_app_preference = function(name, value)
+	if not APP_WRITABLE[name] or type(value) ~= "string" then
+		return false, "set_app_preference: not an app's layout"
+	end
+	return __buildat_set_preference(name, value)
+end
+local game_declared = {}
+buildat.safe.declare_preference = function(name, on_change)
+	if not DECLARABLE[name] then
+		return nil, "declare_preference: not an app's preference"
+	end
+	game_declared[name] = type(on_change) == "function" and on_change or true
+	return __buildat_get_preference(name)
+end
 buildat.safe.show_game_settings = function(o)
 	if type(o) ~= "table" then
 		return false, "show_game_settings{on_close =, sections =}"
@@ -2207,7 +2259,7 @@ buildat.safe.show_game_settings = function(o)
 	game_settings = game_settings or launch_grid.screens("preferences.lua")
 	game_settings.show_game({on_close = o.on_close,
 		sections = type(o.sections) == "table" and o.sections or nil,
-		fov = game_fov}, served_key_app(), extra)
+		fov = game_fov, declared = game_declared}, served_key_app(), extra)
 	return true
 end
 -- show_game_keys{on_close = f}: the window's keys page alone, for a game
@@ -2239,6 +2291,7 @@ end
 function __buildat_game_settings_reset()
 	game_settings_extra = {}
 	game_fov = nil
+	game_declared = {}
 	if game_settings then
 		game_settings.close_game()
 	end
@@ -2304,7 +2357,7 @@ end
 -- menu's "Open to LAN" says it)
 buildat.safe.lan_address = __buildat_lan_address
 -- lan_servers() -> {{host, port, name, app, version, players, account},
--- ...}: the games announcing themselves on this network, heard within
+-- ...}: the games announcing themselves on the LAN, heard within
 -- 6 s ([LAN_DISCOVERY]); empty while connected to a server. Ask it every
 -- second or so while the list is on the screen.
 buildat.safe.lan_servers = __buildat_lan_servers
@@ -2327,7 +2380,7 @@ end
 -- gain is made from it in the client, in the one place it is applied.
 buildat.safe.get_sound = function()
 	return __buildat_get_preference("sound_mute") == true,
-			__buildat_get_preference("sound_volume_db") or 0
+			__buildat_get_preference("sound_volume_db") or -3
 end
 buildat.safe.set_sound = function(mute, db)
 	if type(mute) ~= "boolean" or type(db) ~= "number" then
@@ -2491,9 +2544,17 @@ function __buildat_idle_pending()
 	table.sort(out)
 	return table.concat(out, ", ")
 end
--- resources() -> {memory_mb, mesh_threads, isolated, touch, platform}: what
--- this client got to run in ([WEB_MESH_OFF_THREAD]; doc/client_api.txt)
+-- idle_pending() -> what the idle sources say is still queued ("": none),
+-- as a drive's idle reads it ([KIT_AGENT_NEXT_1]: the server's camera
+-- waits for it before it draws)
+buildat.safe.idle_pending = __buildat_idle_pending
+-- resources() -> {memory_mb, mesh_threads, isolated, touch, platform,
+-- renderer, api, os, browser, msaa, vsync, max_fps}: what this client got to
+-- run in ([WEB_MESH_OFF_THREAD], [KIT_PLAYTEST_REC_2]; doc/client_api.txt)
 buildat.safe.resources = __buildat_resources
+-- idle_rate() -> whether the frames are held at the rate for a user away
+-- ([KIT_PLAYTEST_REC_2]; doc/client_api.txt)
+buildat.safe.idle_rate = __buildat_idle_rate
 -- The join's loading screen ([JOIN_STRIPES]): state.cpp says what the wait
 -- for the game's files is at, and ui_utils draws it. An error in it is
 -- the log's, not the client's end.
@@ -2560,6 +2621,10 @@ buildat.safe.write_shorts             = __buildat_write_shorts
 -- [SYNTH_BLOCKS]: synth.buffer(n), a buffer of samples in C++ and the
 -- blocks that write it (src/lua_bindings/synth.cpp, doc/client_api.txt)
 buildat.safe.synth = {buffer = __buildat_synth_buffer}
+-- [MUSIC_SYNTH]: jam.song(text[, tempo]), a song in the jam1 format to play
+-- from the audio thread (src/lua_bindings/jam.cpp, doc/client_api.txt);
+-- apps reach it through extensions/jam
+buildat.safe.jam = {song = __buildat_jam_song}
 -- add_resource_dir(path) and compose_image(args), in the sandbox as they
 -- are (decided 2026-09-13). What they give sandboxed code is "write files
 -- under the cache and make them loadable", which a server can already do
@@ -2715,6 +2780,11 @@ end
 buildat.safe.server_address = function()
 	return __buildat_server_address()
 end
+-- server_version() -> the joined server's Buildat version ("0.8.0-alpha.34"),
+-- as its hello said it; nil before one ([SERVER_VERSION_SHOWN])
+buildat.safe.server_version = function()
+	return __buildat_server_version()
+end
 -- get_cache_path() -> the directory those two work in. The share and user
 -- paths stay out of the sandbox; this is here because writing a file under
 -- the cache means knowing where the cache is.
@@ -2789,6 +2859,12 @@ buildat.safe.SpatialUpdateQueue = function()
 			end
 			internal:set_dir(getmetatable(safe_dir).unsafe)
 		end,
+		-- [SK_RESPAWN_DRAW_SLOW] set_near_boost(type, d, w): nil on a
+		-- client built before the queue had it
+		set_near_boost = internal.set_near_boost and
+				function(self, type, d, w)
+			internal:set_near_boost(type, d, w)
+		end or nil,
 	}
 end
 
@@ -2904,6 +2980,13 @@ function buildat.safe.set_mesh_alpha_nibbles(on)
 	__buildat_set_mesh_alpha_nibbles(on == true)
 end
 
+-- set_mesh_sky_full(on): the sky's light read as full, the voxels' light
+-- bits not, for meshes made after it. See src/interface/mesh.h
+-- set_sky_full()
+function buildat.safe.set_mesh_sky_full(on)
+	__buildat_set_mesh_sky_full(on == true)
+end
+
 -- horizon_merge(cys, heights, chunk) -> string; see src/lua_bindings/mesh.cpp
 function buildat.safe.horizon_merge(cys, heights, chunk)
 	if type(cys) ~= "string" or type(heights) ~= "string" or
@@ -2946,7 +3029,8 @@ end
 
 -- set_triangle_geometry(node, verts): a triangle list, 12 numbers a vertex
 -- (position, normal, colour, texture coordinate), as the node's
--- CustomGeometry; see src/lua_bindings/mesh.cpp
+-- CustomGeometry; or a list of such lists, a geometry each (up to 64); see
+-- src/lua_bindings/mesh.cpp
 function buildat.safe.set_triangle_geometry(safe_node, verts)
 	if not getmetatable(safe_node) or
 			getmetatable(safe_node).type_name ~= "Node" then

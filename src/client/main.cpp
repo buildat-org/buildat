@@ -14,6 +14,7 @@
 #include <c55/getopt.h>
 #include <Context.h>
 #include <cstdio> // sscanf()
+#include <cstring> // memset()
 #include <cstdlib> // srand()
 #include <fstream>
 #include <thread> // the Aitta publish's wait
@@ -96,8 +97,10 @@ static int aitta_main(int argc, char *argv[])
 			aitta = argv[2];
 		}
 		if(!zip_path.empty()){
+			// (a page's kind is not known: refused as an app's)
 			const ss_ refusal = interface::aitta::publish_refusal(
-					BUILDAT_VERSION, aitta);
+					BUILDAT_VERSION, aitta, verb == "publish" ?
+					interface::aitta::release_kind(zip_path) : "");
 			if(!refusal.empty())
 				throw Exception(refusal);
 			// The release to an Aitta: its .sig first, which says who
@@ -105,12 +108,6 @@ static int aitta_main(int argc, char *argv[])
 			// names; a refusal for the Aitta's rate waits and sends again
 			const ss_ sig_path =
 					interface::fs::strip_file_extension(zip_path)+".sig";
-			ss_ base = aitta;
-			if(base.find("://") == ss_::npos)
-				base = "http://"+base;
-			while(!base.empty() && base.back() == '/')
-				base.pop_back();
-			base += "/api/v1/aitta/";
 			auto read_all = [](const ss_ &path){
 				std::ifstream f(path, std::ios::binary);
 				if(!f.good())
@@ -119,41 +116,12 @@ static int aitta_main(int argc, char *argv[])
 				os<<f.rdbuf();
 				return os.str();
 			};
-			const ss_ zip = read_all(zip_path), sig = read_all(sig_path);
-			json::json_error_t e;
-			const json::Value sigv = json::load_string(sig.c_str(), &e);
-			const ss_ sha = sigv.get("sha256").is_string() ?
-					sigv.get("sha256").as_string() : "";
-			auto call = [&](const ss_ &url, const ss_ &body, const char *type){
-				ss_ out = interface::http_post(url, body, type);
-				json::Value v = json::load_string(out.c_str(), &e);
-				while(v.get("error").is_string() && v.get("error").as_string().find(
-						"too many requests") != ss_::npos){
-					printf("waiting for the Aitta's limit on uploads a minute\n");
-					std::this_thread::sleep_for(std::chrono::seconds(5));
-					out = interface::http_post(url, body, type);
-					v = json::load_string(out.c_str(), &e);
-				}
-				if(!v.get("ok").is_true())
-					throw Exception(v.get("error").is_string() ?
-							v.get("error").as_string() : "Aitta said: "+out);
-				return v;
-			};
-			const json::Value begun = call(base+"upload_begin?size="+
-					itos((int64_t)zip.size()), sig, "application/json");
-			const size_t piece = begun.get("piece").is_number() &&
-					begun.get("piece").as_number() > 0 ?
-					(size_t)begun.get("piece").as_number() : 60000;
-			for(size_t at = 0; at < zip.size(); at += piece)
-				call(base+"upload_part?sha256="+sha+"&offset="+itos((int64_t)at),
-						zip.substr(at, piece), "application/octet-stream");
-			const json::Value v = call(base+"upload_end?sha256="+sha, "",
-					"application/octet-stream");
+			const ss_ result = interface::aitta::upload(aitta,
+					read_all(sig_path), read_all(zip_path), [](const ss_ &s){
+				printf("%s\n", s.c_str());
+			});
 			printf("%s: %s\n", verb == "page" ? "page" : "listed",
-					v.get("result").is_string() ?
-					v.get("result").as_cstring() : "?");
-			if(v.get("warning").is_string())
-				printf("warning: %s", v.get("warning").as_cstring());
+					result.c_str());
 			return 0;
 		}
 		if(verb == "install" && argc == 4){
@@ -209,16 +177,14 @@ static int aitta_main(int argc, char *argv[])
 					sha = pick.get("sha256").as_string();
 			if(!plain(a) || !plain(n) || !plain(v) || !plain(sha))
 				throw Exception("the list's release has a name not taken");
-			const ss_ dir = user+"/installed/"+a+"/"+n+"/"+v;
+			// [AITTA_KEY_IDENTITY] Its key's, as the list says it; the .sig's
+			// own is what the install keys it by
+			const ss_ fp = interface::aitta::fingerprint(
+					pick.get("key").is_string() ? pick.get("key").as_string() : "");
+			const ss_ dir = user+"/installed/"+fp+"/"+n+"/"+v;
 			// [AITTA_NATIVE_WASM] The .wasm its Aitta built, on a server with
-			// no toolchain the only way this runs: a warning where not had.
-			// .aitta_from is what lets a server use them (the client's own
-			// install writes it too); this one's name stays the first's
+			// no toolchain the only way this runs: a warning where not had
 			auto fetch_wasm = [&](const ss_ &to){
-				if(!interface::fs::path_exists(to+"/.aitta_from") &&
-						!interface::fs::write_file(to+"/.aitta_from", base+"\n"))
-					fprintf(stderr, "warning: %s/%s %s: cannot write its "
-							".aitta_from\n", a.c_str(), n.c_str(), v.c_str());
 				for(const ss_ &why : interface::aitta::fetch_built_wasm(base,
 						pick.get("web_wasm"), to))
 					fprintf(stderr, "warning: %s/%s %s: %s\n", a.c_str(),
@@ -242,7 +208,19 @@ static int aitta_main(int argc, char *argv[])
 			}
 			ss_ out;
 			try {
-				out = interface::aitta::install(tmp+".zip", tmp+".sig", user);
+				out = interface::aitta::install(tmp+".zip", tmp+".sig", user,
+						false, "", base);
+				// Who the Aitta says the key is: asked of it, not the list
+				json::json_error_t se;
+				const ss_ key = json::load_file((tmp+".sig").c_str(), &se).
+						get("key").as_string();
+				const ss_ why = interface::aitta::vouch(base, key, a);
+				if(why.empty())
+					interface::aitta::record_vouch(user,
+							interface::aitta::fingerprint(key), base, a);
+				else
+					fprintf(stderr, "%s/%s: unverified: %s\n", a.c_str(),
+							n.c_str(), why.c_str());
 			} catch(...){
 				std::remove((tmp+".zip").c_str());
 				std::remove((tmp+".sig").c_str());
@@ -306,7 +284,7 @@ int main(int argc, char *argv[])
 
 	client::Config &config = g_client_config;
 
-	const char opts[100] = "hs:P:C:D:U:l:L:m:u:w:o:c:Ra:";
+	const char opts[100] = "hs:P:C:D:U:l:L:m:u:w:o:c:Ra:T:";
 	const char usagefmt[] =
 			"Usage: %s [OPTION]...\n"
 			"  -h                   Show this help\n"
@@ -317,22 +295,35 @@ int main(int argc, char *argv[])
 			"                       <cache>/scripted)\n"
 			"  -D [user_path]       Specify user/ path\n"
 			"  -U [urho3d_path]     Specify Urho3D path\n"
-			"  -l [level number]    Set maximum log level (0...5)\n"
-			"  -L [log file path]   Append log to a specified file. A local\n"
+			"  -l [level number]    Set the maximum log level (0...5)\n"
+			"  -L [log file path]   Append the log to this file. A local\n"
 			"                       server this client starts logs beside it,\n"
 			"                       with _server before the extension\n"
-			"  -m [name]            Choose menu extension name\n"
+			"  -m [name]            Choose the menu extension by name\n"
 			"  -u [scale]           UI scale (0 = auto from short side / 1080)\n"
 			"  -w [WxH]             Windowed at this size; not remembered\n"
 			"  -o [k=v,...]         Set preferences; not remembered. Keys:\n"
 			"                       render_scale, vsync, max_fps,\n"
 			"                       multisampling, sound_volume_db, sound_mute,\n"
+			"                       music_volume_db,\n"
 			"                       ui_size (auto, or the UI scale 0.5 to 3),\n"
 			"                       page_size (the most items a Page Up or\n"
 			"                       Down moves, 1 to 100),\n"
+			"                       kit_editor_font, floorplanner_font (the\n"
+			"                       editors' text, a percent 50 to 150),\n"
+			"                       kit_ui_mode (Kit's editor: 0 the device's,\n"
+			"                       1 desktop, 2 touch RH, 3 touch LH),\n"
+			"                       fp_ui_mode (floorplanner's editor, the\n"
+			"                       same),\n"
+			"                       kit_pause_unfocused (1: Kit's pause menu\n"
+			"                       opens as the window loses focus),\n"
+			"                       cache_keep (days a cache file may go\n"
+			"                       unused: 7, 14, 30 or 90; 0 forever),\n"
+			"                       cache_per_server (1: a server's files\n"
+			"                       count as cached only once it sent them),\n"
 			"                       web_idle_fps (the web client: 1, 5, 10,\n"
 			"                       30 or 60 while unfocused or idle)\n"
-			"  -c [commands]        Run command sequence and exit\n"
+			"  -c [commands]        Run a command sequence and exit\n"
 			"                       One command per line. @file reads a file,\n"
 			"                       - reads standard input as it arrives.\n"
 			"                       See doc/client_commands.txt\n"
@@ -347,6 +338,11 @@ int main(int argc, char *argv[])
 			"                       the id the app's launcher/init.lua gives\n"
 			"                       its tile; a wrong one logs \"Launch\n"
 			"                       action ... is not here\"\n"
+			"  -T [token]           Log in to the -s server with an agent's MCP\n"
+			"                       token (bat_...: My account, Connect an\n"
+			"                       agent...) as its account; never logged or\n"
+			"                       saved. BUILDAT_AGENT_TOKEN does the same and\n"
+			"                       keeps it out of the process list\n"
 			"\n"
 			"  aitta ...            As the first argument: an app's key, signed\n"
 			"                       release and install, from a file or by\n"
@@ -369,6 +365,16 @@ int main(int argc, char *argv[])
 	int c;
 	// What this is, before anything else, so every log begins with it
 	log_i(MODULE, "%s %s (%s)", "buildat", BUILDAT_VERSION, BUILDAT_GIT_HASH);
+	// [KIT_AGENT_VISUALS] 3: out of the environment before any Lua runs, as
+	// a server's Lua reads BUILDAT_ variables (get_env)
+	if(const char *t = getenv("BUILDAT_AGENT_TOKEN")){
+		client::g_agent_token = t;
+#ifdef _WIN32
+		_putenv("BUILDAT_AGENT_TOKEN=");
+#else
+		unsetenv("BUILDAT_AGENT_TOKEN");
+#endif
+	}
 	while((c = c55_getopt(argc, argv, opts)) != -1)
 	{
 		switch(c)
@@ -509,6 +515,12 @@ int main(int argc, char *argv[])
 		case 'R':
 			config.set("reload_modules", true);
 			break;
+		case 'T':
+			client::g_agent_token = c55_optarg;
+			// Gone from what ps shows of this process from here on (it
+			// points into argv)
+			memset((char*)c55_optarg, '*', strlen(c55_optarg));
+			break;
 		default:
 			fprintf(stderr, "Invalid command-line argument\n");
 			fprintf(stderr, usagefmt, argv[0]);
@@ -537,6 +549,23 @@ int main(int argc, char *argv[])
 
 	app::Options app_options;
 	app_options.preference_overrides = preference_overrides;
+	// The editors' text size the checks measured their clicks at
+	// (util/check_lib.sh): a default and not an -o, so the preferences
+	// file is still read and written ([KIT_EDITOR_FONT])
+	if(const char *f = getenv("BUILDAT_TEST_EDITOR_FONT")){
+		ss_ err;
+		if(!app::parse_preference_options(ss_()+"kit_editor_font="+f+
+				",floorplanner_font="+f, &app_options, &err))
+			log_w(MODULE, "BUILDAT_TEST_EDITOR_FONT: %s", err.c_str());
+	}
+	// [KIT_PHONE_EDITING] Kit's editor layout the checks measured their
+	// clicks in (util/check_lib.sh: desktop), a default as the font's
+	if(const char *m = getenv("BUILDAT_TEST_KIT_UI_MODE")){
+		ss_ err;
+		if(!app::parse_preference_options(ss_()+"kit_ui_mode="+m,
+				&app_options, &err))
+			log_w(MODULE, "BUILDAT_TEST_KIT_UI_MODE: %s", err.c_str());
+	}
 	if(forced_w > 0){
 		app_options.graphics.window_w = forced_w;
 		app_options.graphics.window_h = forced_h;
@@ -552,6 +581,7 @@ int main(int argc, char *argv[])
 
 		if(config.get<ss_>("server_address") != ""){
 			ss_ error;
+			client::g_agent_address = config.get<ss_>("server_address");
 			if(!state->connect(config.get<ss_>("server_address"), &error)){
 				log_e(MODULE, "Connect failed: %s", cs(error));
 				return 1;

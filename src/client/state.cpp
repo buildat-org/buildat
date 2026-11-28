@@ -80,9 +80,9 @@ static ss_ unpack_packet(const ss_ &data)
 	if(data[0] == interface::PACKET_PLAIN)
 		return data.substr(1);
 	if(data[0] != interface::PACKET_ZSTD)
-		throw interface::RecordError("The server compressed its files by a "
+		throw interface::RecordError("The server compressed its files with "
 				"method "+itos((int64_t)(uint8_t)data[0])+
-				" this does not know");
+				", which this client does not know");
 	std::ostringstream os(std::ios::binary);
 	interface::decompress_zstd(data.substr(1), os);
 	return os.str();
@@ -153,6 +153,16 @@ struct CState: public State
 	ss_ m_remote_cache_path;
 	// What this connection has written into it, against REMOTE_WRITE_MAX
 	uint64_t m_remote_written = 0;
+	// **A file cache of its own per server** ([CACHE_PER_SERVER], user
+	// 2026-11-03, the preference cache_per_server): on, a stored file
+	// counts as cached only if its hash is in m_sent, what this server has
+	// sent this client (remote/servers/<server>, a hex hash a line), or in
+	// m_local, the client's own (add_local_files). Else it is asked for
+	// again, into the same store file. See sent_here()
+	bool m_per_server = false;
+	ss_ m_sent_path;
+	set_<ss_> m_sent; // hex
+	set_<ss_> m_local; // raw
 	ss_ m_tmp_path;
 	sm_<ss_, ss_> m_file_hashes; // name -> hash
 	set_<ss_> m_waiting_files; // name
@@ -195,6 +205,8 @@ struct CState: public State
 	int64_t m_synced = 0;
 	// [COMPAT_BREAK_07] 8a: the server's core:hello, its first packet
 	bool m_hello_seen = false;
+	// [SERVER_VERSION_SHOWN] its version, for buildat.server_version()
+	ss_ m_server_version;
 	// **A connection that died without closing** (user, 2026-09-30: the
 	// web client froze, saying nothing): a server that sends
 	// network:keepalive to an idle peer is heard from every few seconds,
@@ -341,6 +353,7 @@ struct CState: public State
 		for(auto &pair : m_file_hashes)
 			served.push_back(pair.first);
 		m_file_hashes.clear();
+		m_local.clear();
 		for(const ss_ &name : served)
 			m_app->served_file_forgotten(name);
 		m_waiting_files.clear();
@@ -352,6 +365,7 @@ struct CState: public State
 		m_connected = false;
 		m_disconnected = false;
 		m_hello_seen = false;
+		m_server_version.clear();
 		m_last_data_us = 0;
 		m_received_bytes = 0;
 		m_received_us = 0;
@@ -493,6 +507,11 @@ struct CState: public State
 		return m_address;
 	}
 
+	ss_ get_server_version()
+	{
+		return m_server_version;
+	}
+
 	// accounts:owner_token sent on this connection
 	bool m_owner_sent = false;
 
@@ -503,14 +522,22 @@ struct CState: public State
 			m_address = address;
 		}
 		m_owner_sent = false;
-		// **A cache of its own per server** ([SECURITY_RUN_1]): the files
-		// are kept by their hash and a client asks only for those it does
-		// not have, so in one cache every server learned which of another
-		// server's files this client held -- where it had been. This
-		// machine's own servers share one, the launcher's game being on a
-		// new port each time. And what a connection may write into it is
-		// bounded (file_contents).
-		{
+		// **One store for every server** ([CACHE_GC], user 2026-11-03:
+		// servers reuse media, and per address the same 95 MB was kept up
+		// to five times): a file is kept under its sha1 only once its
+		// content was checked against it (file_contents), so a server
+		// cannot put a wrong file under another's hash. It was a store per
+		// server ([SECURITY_RUN_1]): a client asks only for what it does
+		// not have, so a server can tell which of another server's files
+		// this client holds. What a connection may write is bounded
+		// (file_contents)
+		m_remote_written = 0;
+		// [CACHE_PER_SERVER] Named as the store per server was: this
+		// machine's own servers are one, the launcher's game being on a new
+		// port each time
+		m_per_server = m_app && m_app->cache_per_server();
+		m_sent.clear();
+		if(m_per_server){
 			ss_ name = "local";
 			if(address.compare(0, 10, "localhost:") != 0 &&
 					address.compare(0, 10, "127.0.0.1:") != 0 &&
@@ -521,14 +548,16 @@ struct CState: public State
 					if(!(isalnum((unsigned char)c) || c == '-' || c == '.'))
 						c = '_';
 			}
-			m_remote_cache_path = g_client_config.get<ss_>("cache_path")+
-					"/remote/"+name;
-			interface::fs::create_directories(m_remote_cache_path);
-			m_remote_written = 0;
+			interface::fs::create_directories(m_remote_cache_path+"/servers");
+			m_sent_path = m_remote_cache_path+"/servers/"+name;
+			std::ifstream f(m_sent_path);
+			for(ss_ line; std::getline(f, line);)
+				m_sent.insert(line);
+			interface::fs::touch(m_sent_path); // [CACHE_GC] used
 		}
 		if(address.empty()){
 			if(error)
-				*error = "Cannot connect to empty address";
+				*error = "Cannot connect to an empty address";
 			return false;
 		}
 		ss_ host;
@@ -664,7 +693,8 @@ struct CState: public State
 		m_files_asked += wanted.size();
 		show_file_progress();
 		log_i(MODULE, "%zu of %zu announced files are cached, %zu asked for",
-				task.cached.size(), task.files.size(), wanted.size());
+				task.cached.size(), task.cached.size() + task.wanted.size(),
+				wanted.size());
 		if(!wanted.empty()){
 			std::ostringstream os(std::ios::binary);
 			{
@@ -680,6 +710,14 @@ struct CState: public State
 		run_held_scripts();
 	}
 
+	// [CACHE_PER_SERVER] Whether a stored file of this hash may count as
+	// this server's
+	bool sent_here(const ss_ &file_hash)
+	{
+		return !m_per_server || m_local.count(file_hash) ||
+				m_sent.count(interface::sha1::hex(file_hash));
+	}
+
 	ss_ get_file_path(const ss_ &name, ss_ *dst_file_hash)
 	{
 		auto it = m_file_hashes.find(name);
@@ -688,6 +726,12 @@ struct CState: public State
 		const ss_ &file_hash = it->second;
 		ss_ file_hash_hex = interface::sha1::hex(file_hash);
 		ss_ path = m_remote_cache_path+"/"+file_hash_hex;
+		// [CACHE_PER_SERVER] Not sent by this server yet: a path that is
+		// never there, as the store's would be for a file on its way, so
+		// neither the resource route nor get_file_content reads another
+		// server's copy
+		if(!sent_here(file_hash))
+			path += ".unsent";
 		if(dst_file_hash != nullptr)
 			*dst_file_hash = file_hash;
 		return path;
@@ -783,9 +827,7 @@ struct CState: public State
 
 	void add_local_files(const sv_<std::pair<ss_, ss_>> &name_paths)
 	{
-		m_remote_cache_path = g_client_config.get<ss_>("cache_path")+
-				"/remote/local";
-		interface::fs::create_directories(m_remote_cache_path);
+		// Under the hash of what was read, as a server's file is
 		for(const auto &np : name_paths){
 			std::ifstream f(np.second, std::ios::binary);
 			if(!f.good())
@@ -798,6 +840,7 @@ struct CState: public State
 			// Whole or not at all: CheckAnnouncedTask takes it as it is
 			interface::fs::write_file(path, content);
 			m_file_hashes[np.first] = hash;
+			m_local.insert(hash); // [CACHE_PER_SERVER] no list
 			m_app->file_updated_in_cache(np.first, hash, path);
 		}
 	}
@@ -840,8 +883,13 @@ struct CState: public State
 		if(m_wss){
 			ss_ got, why;
 			const int n = m_wss->read(got, &why);
-			if(n < 0)
+			// What came before the end first, as below: the goodbye of a
+			// local server that goes on ([KIT_WORKBENCH_WEB_LOCAL]: a
+			// Workbench switch in the page)
+			if(n < 0){
+				handle_socket_buffer();
 				lost_connection(why);
+			}
 			if(n <= 0)
 				return false;
 			m_last_data_us = m_received_us = get_timeofday_us();
@@ -898,6 +946,9 @@ struct CState: public State
 								name+" before a hello");
 					const interface::Hello h = interface::hello_of(data);
 					m_hello_seen = true;
+					// The server's own words: as long as the refusal
+					// quotes them
+					m_server_version = h.version.substr(0, 40);
 					log_i(MODULE, "The server: Buildat %s, protocol %u-%u",
 							cs(h.version), h.protocol_min, h.protocol_max);
 					const ss_ refusal = interface::hello_refusal(h, "server");
@@ -1017,6 +1068,18 @@ struct CState: public State
 
 	void handle_packet_(const ss_ &packet_name, const ss_ &data)
 	{
+		// A check's record of what came ([KIT_AGENT_VISUALS]: a visitor is
+		// never sent an entity's comments): BUILDAT_PACKET_DUMP=<file>
+		// appends each packet's name, size and body as it came
+		static FILE *dump = []{
+			const char *p = getenv("BUILDAT_PACKET_DUMP");
+			return p && *p ? fopen(p, "ab") : nullptr;
+		}();
+		if(dump){
+			fprintf(dump, "\n%s %zu\n", packet_name.c_str(), data.size());
+			fwrite(data.data(), 1, data.size(), dump);
+			fflush(dump);
+		}
 		// The connection's own (keepalives) are not something that came,
 		// and another packet does not hide a file or a chunk for a second:
 		// a Luanti world's object packets come every tick. The handlers
@@ -1145,6 +1208,9 @@ void CState::setup_packet_handlers()
 				send_packet("accounts:owner_token", token);
 				send_packet("launch:untrusted", m_app->local_server_launch());
 			}
+			// [KIT_AGENT_VISUALS] 3: to the server it was given for only
+			if(!g_agent_token.empty() && get_address() == g_agent_address)
+				send_packet("accounts:agent_token", g_agent_token);
 		}
 		// The names and their hashes are the main thread's, because
 		// get_file_path() answers out of this the moment anything asks
@@ -1159,8 +1225,19 @@ void CState::setup_packet_handlers()
 		m_announce_checking = true;
 		interface::thread_pool::ThreadPool *pool =
 				m_app ? m_app->get_thread_pool() : nullptr;
+		// [CACHE_PER_SERVER] What this server has not sent is asked for,
+		// whatever is in the store
+		sv_<std::tuple<ss_, ss_>> unsent;
+		if(m_per_server){
+			sv_<std::tuple<ss_, ss_>> rest;
+			for(auto &pair : files)
+				(sent_here(std::get<1>(pair)) ? rest : unsent).push_back(
+						std::move(pair));
+			files.swap(rest);
+		}
 		up_<CheckAnnouncedTask> task(new CheckAnnouncedTask(
 				this, std::move(files), m_remote_cache_path));
+		task->wanted = std::move(unsent);
 		if(pool){
 			pool->add_task(std::move(task));
 		} else {
@@ -1222,8 +1299,8 @@ void CState::setup_packet_handlers()
 				continue;
 			}
 			// simplified: a ceiling per connection, not on the cache: a
-			// server sends at most this much a session, and the disk is the
-			// user's to clear (the cache directory)
+			// server sends at most this much a session, and what goes
+			// unused is swept ([CACHE_GC])
 			static const uint64_t REMOTE_WRITE_MAX =
 					(uint64_t)2 * 1024 * 1024 * 1024;
 			if(m_remote_written + file_content.size() > REMOTE_WRITE_MAX){
@@ -1237,9 +1314,14 @@ void CState::setup_packet_handlers()
 			ss_ path = m_remote_cache_path+"/"+file_hash_hex;
 			log_d(MODULE, "Saving %s to %s", cs(file_name), cs(path));
 			// Whole or not at all: CheckAnnouncedTask takes it as it is
-			if(!interface::fs::write_file(path, file_content))
+			if(!interface::fs::write_file(path, file_content)){
 				log_w(MODULE, "Could not save \"%s\" to %s", cs(file_name),
 						cs(path));
+			} else if(m_per_server && m_sent.insert(file_hash_hex).second){
+				// [CACHE_PER_SERVER] Sent by this server from now on
+				std::ofstream(m_sent_path, std::ios::app) << file_hash_hex
+						<< "\n";
+			}
 			// Let Lua resource wrapper know that this happened so it can
 			// update the copy made for Urho3D's resource cache
 			m_app->file_updated_in_cache(file_name, file_hash, path);
@@ -1399,6 +1481,7 @@ void CState::setup_packet_handlers()
 			log_d(MODULE, "Updating node %i (LatestDataUpdate)", node_id);
 			node->ReadLatestDataUpdate(msg);
 			node_arrived(node);
+			lua_bindings::replicate::on_node_updated(m_app->get_lua(), node_id);
 		} else {
 			log_w(MODULE, "Out-of-order node data ignored for %i", node_id);
 			// Note: Network/Connection.cpp would buffer this
@@ -1440,6 +1523,7 @@ void CState::setup_packet_handlers()
 				node->SetVar(key, msg.ReadVariant());
 				num_vars--;
 			}
+			lua_bindings::replicate::on_node_updated(m_app->get_lua(), node_id);
 		} else {
 			log_w(MODULE, "Out-of-order node data ignored for %i", node_id);
 			// Note: Network/Connection.cpp would NOT buffer this
@@ -1505,7 +1589,10 @@ bool CheckAnnouncedTask::thread()
 		// 15 s at each join.
 		// simplified: a copy changed on the disk afterwards is used as it
 		// is; deleting the cache directory is the way out
-		const bool cached_is_ok = interface::fs::path_exists(path);
+		// A hit marks it used ([CACHE_GC]); one the sweep took in between
+		// is asked for again
+		const bool cached_is_ok = interface::fs::touch(path) ||
+				interface::fs::path_exists(path);
 		if(cached_is_ok)
 			cached.push_back(std::make_tuple(file_name, file_hash, path));
 		else
@@ -1524,5 +1611,7 @@ State* createState(sp_<app::App> app)
 {
 	return new CState(app);
 }
+
+ss_ g_agent_token, g_agent_address;
 }
 // vim: set noet ts=4 sw=4:

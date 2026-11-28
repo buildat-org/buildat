@@ -12,10 +12,11 @@
 #
 # **An app from an Aitta** ([AITTA_SERVE]): a game <author>/<name> (a slash
 # tells it from the release's own apps) runs the newest version installed
-# under <user dir>/installed/<author>/<name>/, which
+# under <user dir>/installed/<fp>/<name>/ (fp its key's, its manifest's
+# author <author>), which
 #   bin/buildat aitta install <Aitta> <author>/<name> <user dir>
 # (in a release's directory) puts there; the server calls it
-# <author>.<name>, as its saves under <user dir>/apps/. Its version moves
+# <fp>.<name>, as its saves under <user dir>/apps/. Its version moves
 # only when told: with AITTA=<the Aitta's address>, each update check
 # installs the app's newest listed release there and restarts onto it as
 # for a new engine release, with the same wait and warning; without it the
@@ -166,7 +167,7 @@ games=() ids=() ports=() users=() opts=()
 while [ $# -gt 0 ]; do
 	[ $# -lt 3 ] && usage
 	games+=("$1")
-	# What the server calls it, and its files here and under <user dir>
+	# Its files here; under <user dir> and the cache, app_id's name
 	ids+=("${1/\//.}")
 	ports+=("$2")
 	mkdir -p "$3" || exit 1
@@ -190,13 +191,28 @@ while [ $# -gt 0 ]; do
 done
 [ ${#games[@]} -eq 0 ] && usage
 
-# An Aitta app's directory: its newest version installed, or nothing
+# An Aitta app's directory: its newest version installed, or nothing.
+# [AITTA_KEY_IDENTITY] installed/<fp>/<name>/, fp its key's: the one whose
+# manifest's author is the game's (two keys' are refused, which is which
+# not said)
 aitta_dir(){
-	local d="${users[$1]}/installed/${games[$1]}" v
-	# Its versions are directories; the key beside them is a file
-	v=$(cd "$d" 2>/dev/null && ls -1d -- */ | tr -d / |
-		grep -vxF -- "${app_bad[$1]:-}" | sort -V | tail -n 1)
-	[ -n "$v" ] && echo "$d/$v"
+	local a=${games[$1]%%/*} n=${games[$1]#*/} d v found=
+	for d in "${users[$1]}"/installed/*/"$n"; do
+		[ -d "$d" ] || continue
+		# Its versions are directories
+		v=$(cd "$d" 2>/dev/null && ls -1d -- */ | tr -d / |
+			grep -vxF -- "${app_bad[$1]:-}" | sort -V | tail -n 1)
+		[ -n "$v" ] || continue
+		python3 -I -c 'import json, sys
+sys.exit(json.load(open(sys.argv[1])).get("author") != sys.argv[2])' \
+			"$d/$v/meta.json" "$a" 2>/dev/null || continue
+		if [ -n "$found" ]; then
+			echo "${games[$1]} is installed by two keys in ${users[$1]}" >&2
+			return 1
+		fi
+		found="$d/$v"
+	done
+	[ -n "$found" ] && echo "$found"
 }
 for i in "${!games[@]}"; do
 	case ${games[$i]} in */*) ;; *) continue ;; esac
@@ -249,9 +265,10 @@ fi
 mkdir -p "$base/versions"
 cd "$base" || exit 1
 # [SERVE_UPDATE_ADMIN] Nothing waits yet: what a run before left goes
+# (every app's: app_id() is not defined yet, and an Aitta app's directory
+# is its key's; only this script writes these)
 for i in "${!games[@]}"; do
-	rm -f "${users[$i]}/apps/${ids[$i]}/update_ready" \
-		"${users[$i]}/apps/${ids[$i]}/update_now"
+	rm -f "${users[$i]}"/apps/*/update_ready "${users[$i]}"/apps/*/update_now
 done
 
 say(){ echo "[serve $(date '+%F %T')] $*"; }
@@ -487,11 +504,26 @@ running=()
 app_last_file(){ echo "$base/app_version-${ids[$1]}-${ports[$1]}"; }
 app_last(){ cat "$(app_last_file "$1")" 2>/dev/null; }
 
-# Server i's saves when it runs app, <dir>/installed/<who>/<name>/<version>:
-# the server calls the app <who>.<name>
+# What the server calls app i, under apps/ and cache/apps/: a game its name, an
+# Aitta app <who>.<name> of <dir>/installed/<who>/<name>/<version> (<who> the
+# key's fingerprint, not the author ids[] has) -- the app given, else the one it
+# runs, else the one installed
+app_id(){ # i [app]
+	case ${games[$1]} in
+	*/*)
+		local a=${2:-${running[$1]:-}}
+		[ -n "$a" ] || a=$(aitta_dir "$1")
+		[ -n "$a" ] || { echo "${ids[$1]}"; return; }
+		a=${a%/*}
+		echo "$(basename "${a%/*}").${a##*/}"
+		;;
+	*) echo "${ids[$1]}" ;;
+	esac
+}
+
+# Server i's saves when it runs app
 app_saves_dir(){ # i app
-	local a=${2%/*}
-	echo "${users[$1]}/apps/$(basename "${a%/*}").${a##*/}/saves"
+	echo "${users[$1]}/apps/$(app_id "$1" "$2")/saves"
 }
 
 # Before server i, stopped, starts app: its first start of that version copies
@@ -656,7 +688,7 @@ compile(){
 builds_ask(){ # i release version result
 	local i=$1 rel=$2 ver=$3 out=$4 first said="" code wait
 	local what="${games[$i]}${ver:+ $ver} on $rel"
-	local dest="${BUILDAT_CACHE_PATH:-$base/versions/$rel/cache}/apps/${ids[$i]}/rccpp_build"
+	local dest="${BUILDAT_CACHE_PATH:-$base/versions/$rel/cache}/apps/$(app_id "$i")/rccpp_build"
 	local q=(--data-urlencode "release=$rel" --data-urlencode "app=${games[$i]}")
 	[ -n "$ver" ] && q+=(--data-urlencode "aitta=$AITTA" --data-urlencode "version=$ver")
 	first=$(date +%s)
@@ -880,8 +912,10 @@ build_aitta(){
 # writes too: the name removed and made anew with noclobber (O_EXCL), so a
 # link the app put there is not followed out of the sandbox
 app_note(){ # i file text
-	local f="${users[$1]}/apps/${ids[$1]}/$2"
-	mkdir -p "${users[$1]}/apps/${ids[$1]}"
+	local d
+	d="${users[$1]}/apps/$(app_id "$1")"
+	local f="$d/$2"
+	mkdir -p "$d"
 	rm -f "$f"
 	( set -o noclobber; printf '%s\n' "$3" > "$f" ) 2>/dev/null ||
 		say "could not write $f"
@@ -905,9 +939,9 @@ restart(){
 	standin_stop "$i"
 	withdrawn[$i]=""
 	# What it was told is over: the new one starts with nothing waiting
-	rm -f "${users[$i]}/apps/${ids[$i]}/shutdown_reason" \
-		"${users[$i]}/apps/${ids[$i]}/update_ready" \
-		"${users[$i]}/apps/${ids[$i]}/update_now"
+	rm -f "${users[$i]}/apps/$(app_id "$i")/shutdown_reason" \
+		"${users[$i]}/apps/$(app_id "$i")/update_ready" \
+		"${users[$i]}/apps/$(app_id "$i")/update_now"
 	ready_said[$i]=""
 	local log="$base/server-${ids[$i]}-${ports[$i]}.log" from n
 	from=$(wc -l 2>/dev/null < "$log" || echo 0)
@@ -930,7 +964,7 @@ restart(){
 
 # Who is on server i, by its /health; 0 when it does not answer
 players(){
-	local i=$1 tok="${users[$1]}/apps/${ids[$1]}/health_token.txt" auth=()
+	local i=$1 tok="${users[$1]}/apps/$(app_id "$1")/health_token.txt" auth=()
 	# Not through a link the app put there (dd's nofollow)
 	[ -f "$tok" ] && auth=(-H "Authorization: Bearer $(dd if="$tok" \
 		iflag=nofollow bs=256 count=1 2>/dev/null | head -n 1 | tr -d '\r')")
@@ -968,7 +1002,7 @@ update(){
 # value known here; anything else is the default
 update_policy(){ # i
 	local p
-	p=$(dd if="${users[$1]}/apps/${ids[$1]}/update_policy" iflag=nofollow \
+	p=$(dd if="${users[$1]}/apps/$(app_id "$1")/update_policy" iflag=nofollow \
 		bs=64 count=1 2>/dev/null | head -n 1 | tr -d '\r')
 	case $p in
 	quiet_5|quiet_30|quiet_120|at_once|quiet_or_manual) echo "$p" ;;
@@ -1001,7 +1035,7 @@ update_when_quiet(){
 	for i in "${!games[@]}"; do
 		# [SERVE_UPDATE_ADMIN] Update now: taken on every pass (rm follows no
 		# link), kept while something waits
-		if rm "${users[$i]}/apps/${ids[$i]}/update_now" 2>/dev/null &&
+		if rm "${users[$i]}/apps/$(app_id "$i")/update_now" 2>/dev/null &&
 				[ -n "$pending${app_new[*]:-}" ] && [ -z "${asked_at[$i]:-}" ]; then
 			asked_at[$i]=$now
 			say "${games[$i]} on port ${ports[$i]}: its admin asked to update now"
@@ -1015,7 +1049,7 @@ update_when_quiet(){
 			if [ -n "$what" ]; then
 				app_note "$i" update_ready "$what"
 			else
-				rm -f "${users[$i]}/apps/${ids[$i]}/update_ready"
+				rm -f "${users[$i]}/apps/$(app_id "$i")/update_ready"
 			fi
 		fi
 	done

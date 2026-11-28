@@ -89,10 +89,14 @@ namespace app
 		// nothing). 0 dB is full, the steps are 3 dB down to -30, and
 		// SOUND_OFF_DB is the step under that, which is silence. The
 		// gain is made from it where it is applied and nowhere else.
-		float sound_volume_db = 0.0f;
+		// -3 by default ([VOLUME_DEFAULT], kit_plan 4z37h: not the loudest
+		// application on the machine); a saved one stays as it is
+		float sound_volume_db = -3.0f;
+		// [MUSIC_SYNTH] the "Music" sound type's, under the master's
+		float music_volume_db = 0.0f;
 		bool sound_mute = false;
 		// **Listening for LAN games** ([WIN_FIREWALL]): off until the
-		// player first opens the list of this network's games, then on
+		// player first opens the list of the LAN's games, then on
 		// from each start. The listen is on every interface, which is what
 		// Windows' firewall asks about: asked once, when the player looked.
 		bool lan_discovery = false;
@@ -128,10 +132,45 @@ namespace app
 		// definitely have different preferences"): items, 1 to 100; never
 		// more than are in sight either (ui_utils)
 		int page_size = 10;
+		// **Unused cache files kept** ([CACHE_GC], user 2026-11-03): days,
+		// 7, 14, 30 or 90; 0 is forever. No size limit: a cache holding
+		// what every visited server needs saves fetching it again
+		int cache_keep = 14;
+		// **A file cache of its own per server** ([CACHE_PER_SERVER], user
+		// 2026-11-03): a stored file counts as cached only once this server
+		// has sent it, so no server learns what another sent this client
+		bool cache_per_server = false;
 		// **A field of view per app** ([FOV_SETTING]): "fov.<app>", the
 		// degrees of the app's most common camera, 30 to 140; an app
 		// unset here has its own default (buildat.declare_fov)
 		std::map<ss_, int> fov;
+		// **Kit's lighting** ([KIT_FORCE_CARTOON], user 2026-11-03): "game"
+		// draws what the game sets, "cartoon" draws its physical lighting as
+		// cartoon on this client (a weak device); empty is the device's
+		// default, cartoon on software GL (soft_gl()), set as "auto"
+		ss_ lighting;
+		// **The editors' text size** ([KIT_EDITOR_FONT], user 2026-11-08):
+		// a percent of the default, 50 to 150, Kit's editor panels'
+		// (Workbench) and floorplanner's; the play HUD keeps its size
+		int kit_editor_font = 80;
+		int floorplanner_font = 80;
+		// [KIT_PHONE_EDITING] Kit's editor layout: 0 the device's (touch on
+		// a touchscreen, else desktop), 1 desktop, 2 touch with the UI on the
+		// right, 3 touch with it on the left (in landscape)
+		int kit_ui_mode = 0;
+		// Its touch mode's divider, kept per device: "<tall> <wide>", the
+		// world's share of a tall screen's height and the UI half's of a
+		// wide one's width, each 0.2 to 0.8; empty is the defaults
+		ss_ kit_ui_split;
+		// The same two of floorplanner's editor (4z11 stage 5)
+		int fp_ui_mode = 0;
+		ss_ fp_ui_split;
+		// Kit's editor fullscreen (on the web the page, which also holds
+		// screen_orientation then); a check run pins it off
+		bool kit_fullscreen = false;
+		// [KIT_PAUSE_ALONE] Kit's pause menu opened as the window loses the
+		// focus
+		bool kit_pause_unfocused = false;
 	};
 
 	// Parses "k=v[,k=v...]" on top of whatever *opt already holds. Returns
@@ -176,6 +215,8 @@ namespace app
 		virtual Urho3D::Scene* get_scene() = 0;
 		virtual interface::thread_pool::ThreadPool* get_thread_pool() = 0;
 		virtual lua_State* get_lua() = 0;
+		// Options::cache_per_server, read at each connect
+		virtual bool cache_per_server() = 0;
 	};
 
 	App* createApp(Urho3D::Context *context, const Options &options = Options());

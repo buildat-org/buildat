@@ -68,11 +68,17 @@ local function menu_actions()
 			icon = "own:launch_menu/res/icon_local.png", resolved_icon = true,
 			description = "Start an app on this machine",
 			run = function() M.screens().show_local_apps() end},
-		{id = "connect", label = "Join a Buildat server", order = 2,
+		-- [SERVERS_SCREEN] The LAN's, the ones joined, the public lists
+		{id = "servers", label = "Servers", order = 2,
 			category = "connect",
 			icon = "own:launch_menu/res/icon_network.png", resolved_icon = true,
-			description = "By its address, on this network or from the Starports",
-			run = function() M.screens().show_connect_to_server() end},
+			description = "On the LAN, joined before, or public",
+			run = function() M.screens().show_servers() end},
+		{id = "connect", label = "Join by address...", order = 3,
+			category = "connect",
+			icon = "own:launch_menu/res/icon_network.png", resolved_icon = true,
+			description = "A Buildat or Luanti server by its address",
+			run = function() M.screens().show_join_by_address() end},
 	}
 	-- [AITTA_REVIEW]: where the filters (under Starport's lock) hide
 	-- unreviewed content, the tile lists reviewed releases only
@@ -293,11 +299,12 @@ local function feedback_target(source)
 	if not home then
 		return nil
 	end
-	local kf = io.open(source.path .. "/../key", "rb")
+	-- [AITTA_KEY_IDENTITY] installed/<fp>/.key; the author its manifest's
+	local kf = io.open(source.path .. "/../../.key", "rb")
 	local key = kf and kf:read("*a"):match("%x+") or ""
 	if kf then kf:close() end
-	local author, name, version = source.name:match("^(.-)%.(.-)@(.*)$")
-	return hearth_target(home, author, name, version, key)
+	local _, name, version = source.name:match("^(.-)%.(.-)@(.*)$")
+	return hearth_target(home, tostring(m.author), name, version, key)
 end
 
 -- [SAVE_CONTEXT_MENU] An app's actions on one of its saves, a launcher's
@@ -332,11 +339,39 @@ function M.actions(log)
 	local sources = buildat.list_launchers()
 	-- How many versions of each installed app are here ([AITTA_MVP])
 	local versions = {}
+	-- [AITTA_KEY_IDENTITY] The installed ones' authors by name, the keys
+	-- each name has here: two keys' "alice" are told apart by their
+	-- Aittas' hosts
+	local keys_of = {}
 	for _, source in ipairs(sources) do
 		if source.kind == "installed" then
 			local app = source.name:match("^(.-)@")
 			versions[app] = (versions[app] or 0) + 1
 		end
+		if source.fp and source.author then
+			keys_of[source.author] = keys_of[source.author] or {}
+			keys_of[source.author][source.fp] = true
+		end
+	end
+	local function by(source)
+		if not (source.fp and source.author) then
+			return nil
+		end
+		local n = 0
+		for _ in pairs(keys_of[source.author]) do
+			n = n + 1
+		end
+		local host = tostring(source.aitta ~= "" and source.aitta or
+				source.from or ""):match("^%a+://([^/]+)") or ""
+		return "By " .. source.author .. ((n > 1 or source.aitta == "") and
+				host ~= "" and " @" .. host or "") ..
+				(source.aitta == "" and " (unverified)" or "")
+	end
+	-- A tile's description, and who it is by
+	local function describe(a, source)
+		local d = type(a.description) == "string" and a.description or nil
+		local b = by(source)
+		return b and (d and d .. "\n" .. b or b) or d
 	end
 	for _, source in ipairs(sources) do
 		local actions, from = nil, source.kind.."/"..source.name
@@ -429,8 +464,8 @@ function M.actions(log)
 			actions[#actions + 1] = {id = "move_saves",
 				label = tostring(first.label) .. " " ..
 						source.name:match("@(.*)$") .. ": move saves here",
-				description = "Play this version, moving the saves another " ..
-						"version made to it",
+				description = "Play this version, moving the saves of other " ..
+						"versions to it",
 				run = function()
 					do_launch(log, from, {app = source.name,
 						params = {aitta_move_saves = 1}})
@@ -502,8 +537,10 @@ function M.actions(log)
 				end
 			end
 			local aitta = (read(".aitta_from") or ""):match("^(https?://%S+)")
-			local author, name, version = source.name:gsub("^review:", ""):
+			-- [AITTA_KEY_IDENTITY] The Aitta's id for it, its author's
+			local _, name, version = source.name:gsub("^review:", ""):
 					match("^([%w_]+)%.([%w_]+)@(.+)$")
+			local author = source.author
 			local ok, aitta_ext = pcall(require, "buildat/core/aitta")
 			if aitta and author and ok and type(aitta_ext) == "table" then
 				actions[#actions + 1] = {id = "report",
@@ -583,8 +620,7 @@ function M.actions(log)
 							"review") and a.id ~= "move_saves" and
 							a.id ~= "remove") and
 							a.label.." "..source.name:match("@(.*)$") or a.label,
-					description = type(a.description) == "string" and
-							a.description or nil,
+					description = describe(a, source),
 					order = tonumber(a.order),
 					kind = source.kind, from = from,
 					category = category_of(a) or
@@ -595,8 +631,10 @@ function M.actions(log)
 					network = short_name(a.network),
 					listed_by = short_name(a.listed_by),
 					section = short_name(a.section),
-					run = function()
-						local ok, err = pcall(run)
+					-- arg: launch()'s second, a string or nil (a Luanti
+					-- connect's address, [SERVERS_SCREEN])
+					run = function(arg)
+						local ok, err = pcall(run, arg)
 						if not ok then
 							log:warning("launcher "..from..": "..tostring(err))
 						end

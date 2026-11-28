@@ -378,7 +378,7 @@ local function step(from, kind)
 			end
 		end
 		if skipped > 0 then
-			doc.notice(skipped .. " voxels changed by somebody else since")
+			doc.notice(skipped .. " voxels were changed by someone else and left as they are")
 		end
 		if next(sets) then
 			doc.set_voxels(ops.def, sets, kind)
@@ -387,7 +387,7 @@ local function step(from, kind)
 	end
 	local left, skipped = still_applies(ops)
 	if skipped > 0 then
-		doc.notice(skipped .. " changed by somebody else since; left as is")
+		doc.notice(skipped .. " were changed by someone else and left as they are")
 	end
 	if #left > 0 then
 		doc.send(left, nil, kind)
@@ -738,6 +738,8 @@ msg_text.verticalAlignment = magic.VA_BOTTOM
 msg_text:SetPosition(10, -44)
 msg_text:SetTextEffect(magic.TE_SHADOW)
 msg_text.priority = 100
+-- (put in the touch mode's world, the editor's shell.lua)
+doc.msg_text = msg_text
 
 local function redraw_messages()
 	local now = buildat.get_time_us()
@@ -834,6 +836,9 @@ local function open_chat(initial)
 		return
 	end
 	chat_input = magic.ui.root:CreateChild("LineEdit")
+	if editor then
+		editor.panel.track(chat_input)
+	end
 	chat_input.textCopyable = true
 	chat_input.textSelectable = true
 	chat_input:SetStyleAuto()
@@ -1313,10 +1318,10 @@ local function show_group(id)
 	for _, n in ipairs(g.untrusted) do
 		new[n] = true
 	end
-	text(g.trusted == 1 and "A trusted group: a new member who edits on " ..
-			"3 days here is trusted, or when an admin vouches for them." or
-			"Not a trusted group: it leads to no trust until every admin " ..
-			"of it is trusted.")
+	text(g.trusted == 1 and "A trusted group: a new member becomes trusted after " ..
+			"editing here on 3 days, or when an admin vouches for them." or
+			"Not a trusted group: it gives no trust until all its admins " ..
+			"are trusted.")
 	text("Members:")
 	local names = {}
 	for n in pairs(g.members) do
@@ -1428,7 +1433,7 @@ function doc.show_groups()
 		end)
 	end
 	if #gs.groups == 0 then
-		text("You are in no group. A group's members share plans with " ..
+		text("You are not in any group. A group's members share plans with " ..
 				"each other.")
 	end
 	text("A new group, by name:")
@@ -1629,6 +1634,7 @@ function doc.joined()
 		end
 		editor = m
 		doc.editor = m
+		editor.panel.track(msg_text)
 		editor.start(doc)
 	end
 	-- Where this client was in the plan, last time: once a visit, since a

@@ -360,9 +360,12 @@ quit
 EOF
 # Both spawn at one place: bones at 8 beside it make client2 look like a
 # skeleton to client1 until it walks off (7 and the box: bones.h's self test).
-# The skeleton on the clean side, 20 off: it comes at the players, and in
-# the zone the bones would shade it from the sun
-BUILDAT_SKELDAT_SURVEY=1 BUILDAT_SKELDAT_TEST="skeleton 0 -20 marked; boar 6 0; bones 1 0 8" \
+# The skeleton on the clean side, 20 off, in the sun: it burns to death
+# there. hp 1, so the first burn does it ([SK_CHECK_SKELETON_RANGE]):
+# with its 20 hp it found shelter 2 voxels off before the world was relit
+# (the sun's light not in yet) and shot client1, put back at the spawn by
+# the movement check, to death before its dig
+BUILDAT_SKELDAT_SURVEY=1 BUILDAT_SKELDAT_TEST="skeleton 0 -20 marked hp 1; boar 6 0; bones 1 0 8" \
 	server "$t/srv1.log"
 client a1 "$t/a1.cmds"; a=$CLIENT
 wait_for_log "$t/srv1.log" "client1 joins" 330 || fail "client1 did not join ($t/a1.log)"
@@ -773,9 +776,17 @@ BUILDAT_SKELDAT_WORLD=take BUILDAT_SKELDAT_TERRAIN=flat BUILDAT_SKELDAT_SEED=2 B
 	"$here/Build/bin/buildat_server" -m "$here/apps/skeldat" \
 	-D "$t/srv13" -C "$t/srv.cache" -l 3 || fail "the server ($log13)"
 CHECK_PIDS+=($SERVER_PID)
+# The button held until the client's dig is done ([SKELDAT_DIG_BEFORE_KIT]:
+# a fixed 600 ms for the hand's 0.5 s ran out on a busy client, whose
+# frame times lag the wall clock's, and no dig was sent)
+# [SK_BOW_DRAW_SLOW_HOST] The place when the skull is in the hand: a busy
+# client (600 KB of the world's packets behind) had the inventory still on
+# its way after a fixed 800 ms, and no place was sent; then waited for
+# the client's "place sent"
 printf '%s\n' "$placed" "delay 1500" "look 0 -60" "delay 500" "mouse_down left" \
-	"delay 600" "mouse_up left" "delay 800" "look 0 -60" "delay 500" \
-	"mouse_down right" "delay 150" "mouse_up right" "delay 800" \
+	"wait_log 5000 dig: done at" "mouse_up left" \
+	"wait_log_any 20000 skeldat: in hand skeldat:marker_skull" "look 0 -60" "delay 500" \
+	"mouse_down right" "wait_log 10000 skeldat: place sent at" "mouse_up right" "delay 800" \
 	"screenshot $t/take.png" "delay 14000" quit > "$t/take.cmds"
 client take "$t/take.cmds"
 wait $CLIENT || fail "the drive by the lantern ($t/take.log)"
@@ -803,8 +814,14 @@ BUILDAT_SKELDAT_WORLD=dig BUILDAT_SKELDAT_TERRAIN=flat BUILDAT_SKELDAT_SEED=2 BU
 	"$here/Build/bin/buildat_server" -m "$here/apps/skeldat" \
 	-D "$t/srv14" -C "$t/srv.cache" -l 3 || fail "the server ($log14)"
 CHECK_PIDS+=($SERVER_PID)
+# [SK_BOW_DRAW_SLOW_HOST] The holds by the client's lines, not wall time:
+# the dig let go at its "done" (held 2500 ms, a busy client dug the same
+# voxel again before the server's air reached it, and the server refused
+# it: 2 dones, 1 dig), the second press looked away at its first crack
+# frame (a wait_log sees the lines after it starts)
 printf '%s\n' "$placed" "delay 1500" "look 0 -60" "delay 500" "mouse_down left" \
-	"delay 2500" "mouse_up left" "delay 500" "mouse_down left" "delay 200" \
+	"wait_log 10000 dig: done at" "mouse_up left" "delay 500" "mouse_down left" \
+	"wait_log 5000 dig: the crack's frame" \
 	"look 0 60" "delay 500" "mouse_up left" "delay 500" quit > "$t/dig.cmds"
 client dig "$t/dig.cmds"
 wait $CLIENT || fail "the dig's drive ($t/dig.log)"
@@ -812,7 +829,9 @@ kill $SERVER_PID; wait $SERVER_PID 2>/dev/null
 # "f N" a frame, "done" a dig sent, "gone": each crack's frames climb and
 # it goes; one gone after a "done" a dig (the held button digs on into
 # the next voxel), as many as the server's digs, and one cut off
-crack=$(grep -a "dig: the crack\|dig: done" "$t/dig.log" | sed 's/.*frame \([0-9]*\) .*/f \1/; s/.*the crack gone/gone/; s/.*dig: done.*/done/' | tr '\n' ' ')
+# The game's lines alone: the drive's own wait_log commands, echoed in
+# the log, name them too
+crack=$(grep -a "skeldat : dig: the crack\|skeldat : dig: done" "$t/dig.log" | sed 's/.*frame \([0-9]*\) .*/f \1/; s/.*the crack gone/gone/; s/.*dig: done.*/done/' | tr '\n' ' ')
 digs=$(grep -ac "client1 digs " "$log14")
 echo "$crack" | awk -v digs="$digs" '{ n = split($0, w, " "); last = -1; d = 0
 	for(i = 1; i <= n; i++){
@@ -985,8 +1004,9 @@ picks=$(grep -ac "skeldat: sound_own pickup" "$t/drops.log")
 	fail "18 stacks picked up with $picks pickup sounds ($t/drops.log)"
 # 15. A respawn 250 voxels from the death ([SKELDAT_RESPAWN_LOAD]), in
 # 512 x 128 x 512: the player's range follows it, the chunks within 2 of
-# the eye drawn within 30 s (a join's 2.5 s; before, not until the player
-# walked into another section); the death by drowning there
+# the eye drawn within 30 s times CHECK_SLOW (a join's 2.5 s; before,
+# not until the player walked into another section); the death by
+# drowning there
 log18="$t/srv18.log"
 BUILDAT_SKELDAT_WORLD=respawn BUILDAT_SKELDAT_SEED=2 BUILDAT_SKELDAT_SIZE="4 -1 0" \
 	BUILDAT_SKELDAT_TIME=0.4 BUILDAT_SKELDAT_SPAWN="0 0" \
@@ -995,10 +1015,13 @@ BUILDAT_SKELDAT_WORLD=respawn BUILDAT_SKELDAT_SEED=2 BUILDAT_SKELDAT_SIZE="4 -1 
 	"$here/Build/bin/buildat_server" -m "$here/apps/skeldat" \
 	-D "$t/srv18" -C "$t/srv.cache" -l 3 -u launcher=1 || fail "the server ($log18)"
 CHECK_PIDS+=($SERVER_PID)
+# [SK_RESPAWN_DRAW_SLOW] 30 s on the desk, scaled by the machine's
+# speed: a full tier's loaded box took longer with the order right
+slow_limit respawn_ms 30000
 printf '%s\n' "wait_log 300000 skeldat: the chunks within 2 drawn" \
 	"wait_log 60000 pause: the death screen shown" \
 	"delay 1000" 'click Button "Respawn"' \
-	"wait_log 30000 skeldat: the chunks within 2 drawn" quit > "$t/respawn.cmds"
+	"wait_log ${respawn_ms%.*} skeldat: the chunks within 2 drawn" quit > "$t/respawn.cmds"
 client respawn "$t/respawn.cmds"
 wait $CLIENT || fail "the respawn's world not drawn ($t/respawn.log, $log18)"
 kill $SERVER_PID; wait $SERVER_PID 2>/dev/null
@@ -1151,11 +1174,15 @@ PY
 # it stands, beside a bone block, which does not burn; one 20 off with no
 # bones round it, which does as it walks in. Both marked, as the marker
 # skull a skeleton puts in the next column on seeing a player would keep
-# the sun off it too
+# the sun off it too. The first walled in by stone (which keeps no sun
+# off) round the block: its light form reads its column's bones only, not
+# the block, and before the body came it once stepped out of the block's
+# reach
 log23="$t/srv23.log"
+pen=$(walls "-1 5" "0 5" "1 5" "-1 6" "-1 7" "0 7" "1 7")
 BUILDAT_SKELDAT_WORLD=sun BUILDAT_SKELDAT_TERRAIN=flat BUILDAT_SKELDAT_SEED=2 BUILDAT_SKELDAT_SIZE="2 -1 0" \
 	BUILDAT_SKELDAT_TIME=0.5 BUILDAT_SKELDAT_SPAWN="0 0" BUILDAT_SKELDAT_DAY=2400 \
-	BUILDAT_SKELDAT_TEST="skeleton 0 6 marked; marker 1 6 skeldat:bone_block; skeleton 0 -20 marked" \
+	BUILDAT_SKELDAT_TEST="${pen}skeleton 0 6 marked; marker 1 6 skeldat:bone_block; skeleton 0 -20 marked" \
 	start_server "$log23" "STATUS Listening" 300 auto \
 	"$here/Build/bin/buildat_server" -m "$here/apps/skeldat" \
 	-D "$t/srv23" -C "$t/srv.cache" -l 3 --sim-rate 1 || fail "the server ($log23)"
@@ -1241,7 +1268,7 @@ grep -aq "skeleton ($4) finds a way to .*, 0 bone blocks" "$log25" &&
 	fail "a block built where a walking way is ($log25)"
 # 23. The bow ([SKELDAT_BOW]): the launcher's client, invulnerable, a
 # bow and 6 arrows, a skeleton 6 ahead at midnight in its lane. A full
-# draw (1.2 s) shoots at the bow's speed, a half (0.5 s) at half, a tap
+# draw (1.2 s) shoots at the bow's speed, a part (let go past 0.4) at part, a tap
 # nothing; two more full ones and the skeleton is dead. Held looking down the bow digs
 # nothing: the arrow shot into the ground at its feet is picked up. Five
 # presses far off: two or more shots, then with none left (the
@@ -1256,8 +1283,17 @@ grep -aq "skeleton ($4) finds a way to .*, 0 bone blocks" "$log25" &&
 log26="$t/srv26.log"
 { echo "$placed"; toggle; echo "look 0 -5"; echo "delay 1000"
 	echo "screenshot $t/bow_rest.png"
-	shot 1200 "$t/bow_full.png"; shot 450 "$t/bow_half.png"; shot 10
-	shot 1200; shot 1200
+	# [SK_BOW_DRAW_SLOW_HOST] The part draw let go at the client's line
+	# past 0.4 (a command acts before the frame's update: 0.4 to 0.4 and a
+	# frame), no screenshot inside it; the half drawn hand's screenshot in
+	# the next full draw. A delay of 450 at 2 frames a second held 1.0
+	shot 1200 "$t/bow_full.png"
+	printf '%s\n' "mouse_down left" "wait_log 10000 skeldat: the bow past 0.4" \
+		"mouse_up left" "delay 1500"
+	shot 10
+	printf '%s\n' "mouse_down left" "wait_log 10000 skeldat: the bow past 0.4" \
+		"screenshot $t/bow_half.png" "delay 1200" "mouse_up left" "delay 1500"
+	shot 1200
 	echo "look 0 -60"; shot 2500
 	echo "look 90 0"; shot 1200; shot 1200; shot 1200; shot 1200; shot 1200
 	fast "$t/srv26"; echo "delay 66000"; echo quit; } > "$t/bow1.cmds"
@@ -1274,7 +1310,7 @@ for n in 1 2; do
 	CHECK_PIDS+=($SERVER_PID)
 	[ $n = 1 ] && { wait_for_log "$t/srv26_1.log" "skeldat: the world relit" 300 ||
 		fail "the world not relit ($t/srv26_1.log)"; }
-	client bow$n "$t/bow$n.cmds"
+	BUILDAT_SKELDAT_SELF_TEST=1 client bow$n "$t/bow$n.cmds"
 	if [ $n = 1 ]; then
 		sped "$t/bow1.log" && wait_for_log "$t/srv26_1.log" "a stuck arrow kept at" 66 "$t/srv26"
 		ended "$t/bow1.log"
@@ -1294,18 +1330,32 @@ draws=$(grep -ac "client1 draws the bow" "$s1")
 undrawn=$(grep -ac "client1 lets the bow go undrawn" "$s1")
 # [CHECK_TIMING_LIMITS] Each draw the server timed is the hold the client
 # timed (its "released at", 0.04 apart on the check box), and goes undrawn
-# exactly when that is under BOW_MIN (0.1): the drive's 1200, 450 and 10 ms
-# are wall time, which a slow client stretches by its frames (a 4 fps one
-# held the tap 0.27 and the half, a screenshot inside it, 0.81). Here the
-# half is a part draw and the tap a tap
+# exactly when that is under BOW_MIN (0.1). The part draw is let go at
+# the client's own line past 0.4 ([SK_BOW_DRAW_SLOW_HOST]): a wall-clock
+# delay a slow client stretched by its frames (at 2 frames a second the
+# half held 1.0); the tap is a frame, judged by the client's frames
 python3 -I - "$t/bow1.log" "$s1" <<'PY' || fail "the bow's draws: $speeds, $undrawn undrawn ($s1, $t/bow1.log)"
 import re, sys
 held = [float(x) for x in re.findall(r"skeldat: the bow released at ([\d.]+)", open(sys.argv[1], errors="replace").read())]
-srv = [float(a or b) for a, b in re.findall(r"client1 (?:shoots an arrow at [\d.]+ \(drawn ([\d.]+)\)|lets the bow go undrawn \(([\d.]+)\))", open(sys.argv[2], errors="replace").read())]
+srv_lines = re.findall(r"client1 (?:shoots an arrow at [\d.]+ \(drawn ([\d.]+)\)|lets the bow go undrawn \(([\d.]+)\))", open(sys.argv[2], errors="replace").read())
+srv = [float(a or b) for a, b in srv_lines]
+# The server's verdict by its line: its hold is printed to 0.01, so a
+# 0.091 it let go undrawn reads "0.10"
+undrawn = [bool(b) for a, b in srv_lines]
 assert len(held) == len(srv) and len(held) >= 7, (held, srv)
-for h, s in zip(held, srv):
-    assert abs(h - s) <= 0.15 and ((s < 0.1) == (h < 0.1) or abs(h - 0.1) < 0.05), (h, s)
-assert held[0] == 1 and 0.4 <= held[1] < 0.95 and held[2] < 0.5, held[:3]
+# [SK_BOW_DRAW_SLOW_HOST] The client's slowest frame average (its "frames
+# N ms" lines): its draw is its frames' time steps, smoothed, the
+# server's the wall clock's, apart by up to a frame (0.62 and 0.77 at
+# 4 frames a second)
+frames = [float(x) / 1000 for x in re.findall(r"skeldat: frames ([\d.]+) ms", open(sys.argv[1], errors="replace").read())]
+apart = max([0.15] + frames)
+for h, s, u in zip(held, srv, undrawn):
+    assert abs(h - s) <= apart and (u == (h < 0.1) or abs(h - 0.1) < 0.05), (h, s, u, apart)
+# The tap is one frame at least (a mouse_up waits for the frame that read
+# the down, [SEQ_HOLD_FRAME]): under 0.5, or two of the client's slowest
+# frame average (0.47 at 2 to 4 frames a second)
+tap = max([0.5] + [2 * f for f in frames])
+assert held[0] == 1 and 0.4 <= held[1] < 0.95 and held[2] < tap, (held[:3], tap)
 print("the bow: held %s, the server's %s" % (held, srv))
 PY
 [ $# -ge 7 ] && [ $draws = $(($# + undrawn)) ] && [ $draws -lt 11 ] ||
@@ -1323,14 +1373,22 @@ grep -aq "client1 picks up an arrow" "$s1" || fail "the arrow at the feet not pi
 # the user's blip ([SKELDAT_BOW_RELEASE_PICK]) hashed
 b1="$t/bow1.log"
 skel=$(grep -ac "a skeleton shoots at client1" "$s1")
+# The release's sound goes by the client's own hold: a tap of 0.09 here read
+# 0.13 on the server, a shot with no sound of its own (the draws' check above
+# lets the two differ round BOW_MIN). The log's two decimals round 0.095 up,
+# so a hold printed 0.10 may be either
+own=$(grep -ac "skeldat: sound bow (own)" "$b1")
+held=$(grep -a "skeldat: the bow released at" "$b1" | sed 's/.*released at \([0-9.]*\).*/\1/')
+own_least=$(echo "$held" | awk '$1 > 0.1 {n++} END {print n + 0}')
+own_most=$(echo "$held" | awk '$1 >= 0.1 {n++} END {print n + 0}')
 [ "$(grep -ac "skeldat: sound bow_draw (own)" "$b1")" = "$draws" ] &&
 	[ "$(grep -ac "skeldat: sound bow_draw at" "$b1")" = "$(grep -ac "skeleton ([0-9]*) draws at" "$s1")" ] &&
-	[ "$(grep -ac "skeldat: sound bow (own)" "$b1")" = "$#" ] &&
+	[ "$own" -ge "$own_least" ] && [ "$own" -le "$own_most" ] && [ "$own" -ge $(($# - 1)) ] &&
 	[ "$(grep -ac "skeldat: sound bow at" "$b1")" = "$skel" ] && [ "$skel" -ge 1 ] &&
 	grep -aq "skeldat: sound arrow_land at" "$b1" &&
 	grep -aq "skeldat: 184 sounds made" "$b1" &&
 	grep -aq "skeldat: sounds: self-check passed, bow [0-9a-f]\{8\} " "$b1" ||
-	fail "the bow's sounds: $draws draws, $# shots and $skel of the skeleton's, 23 sounds of 8 made ($b1)"
+	fail "the bow's sounds: $draws draws, $# shots, $own own, $skel of the skeleton's, 23 sounds of 8 made ($b1)"
 echo "the bow's sounds: $draws draws, $# shots and $skel of the skeleton's; $(grep -a "sounds: self-check" "$b1" | head -1 | sed 's/.*skeldat: //')"
 [ -n "$kept" ] && grep -aq "client1 picks up an arrow at ${kept% *}.0,[-0-9.]*,${kept#* }.0" "$t/srv26_2.log" ||
 	fail "no stuck-arrow voxel, or not picked up after the restart: ${kept:-none} ($t/srv26_2.log)"
@@ -1393,7 +1451,9 @@ BUILDAT_SKELDAT_WORLD=board BUILDAT_SKELDAT_TERRAIN=flat BUILDAT_SKELDAT_STILL_W
 	"$here/Build/bin/buildat_server" -m "$here/apps/skeldat" \
 	-D "$t/srv27" -C "$t/srv.cache" -l 3 || fail "the server ($log27)"
 CHECK_PIDS+=($SERVER_PID)
-client board1 "$t/board1.cmds"; a=$CLIENT
+# [SK_BOARD_SOUND_SELFTEST] the board sound's self test, which a player's
+# start leaves out
+BUILDAT_SKELDAT_SELF_TEST=1 client board1 "$t/board1.cmds"; a=$CLIENT
 wait_for_log "$log27" "skeldat: test: a course" 330 || fail "no course ($log27)"
 client board2 "$t/board2.cmds"; bpid=$CLIENT
 wait $a || fail "the board's drive ($t/board1.log)"
@@ -1609,7 +1669,7 @@ intro_server()
 		-D "$t/srv31" -C "$t/srv.cache" -l 3 || fail "the server ($t/srv31_$1.log)"
 	CHECK_PIDS+=($SERVER_PID)
 }
-printf '%s\n' "$placed" "wait_log 30000 pause: how to play shown" "delay 500" \
+printf '%s\n' "$placed" "wait_log_any 30000 pause: how to play shown" "delay 500" \
 	"screenshot $t/intro.png" "keypress Escape" "wait_log 5000 pause: the menu closed" \
 	"delay 500" quit > "$t/intro1.cmds"
 intro_server 1
@@ -1929,9 +1989,9 @@ delay 500
 click Button "w2"
 wait_log 5000 world_menu: the list shown
 delay 500
-expect_error Disconnected from server: The server switches
+expect_error Disconnected from server: The server is switching
 click Button "Play"
-wait_log 30000 Disconnected from server: The server switches to the world w2
+wait_log 30000 Disconnected from server: The server is switching to the world w2
 quit
 EOF
 client wa1 "$t/wa1.cmds"; a=$CLIENT
@@ -2195,8 +2255,8 @@ PY
 ) || fail "the stars moved against the moon: $(echo "$stars" | tail -1) ($t/sky_a.png, $t/sky_b.png)"
 echo "stars: $(echo "$stars" | tail -1)"
 # 35. The bow on the move ([SKELDAT_BOW_AIM]): on 24's course, a bow and
-# arrows, the ride down the slope looking to the side: five short draws
-# at different moments of the 0.1 s where, then one lying flat. Each
+# arrows, the ride down the slope looking to the side: one lying flat,
+# then five short draws at different moments of the 0.1 s where. Each
 # arrow starts on the crosshair's line: from the eye the client released
 # at, within 0.3; the server's copy, its where applied at the release,
 # under 1.5 off (before: 1.4 to 6.1, up to 0.3 s old); flat, 0.5 and a
@@ -2222,9 +2282,12 @@ quick() { printf '%s\n' "mouse_down left" "delay 300" "mouse_up left" "delay $1"
 	# way while the look turns ([SKELDAT_CAMERA_STEER])
 	echo "wait_log 5000 skeldat: on the board"
 	echo "delay 600"; echo "look 0 0"
+	# Flat first, waited on: a slow host's frames ran the draws past the
+	# board's landing, Shift then off the board ([SK_BOW_FLAT_BUILDBOX])
+	echo "keydown Left Shift"; echo "wait_log 5000 skeldat: lying flat"
+	quick 200; echo "keyup Left Shift"
 	quick 130; quick 160; quick 110; quick 190; quick 150
-	echo "keydown Left Shift"; echo "delay 700"; quick 200
-	echo "keyup Left Shift"; echo "keyup W"; echo "delay 1500"; echo quit; } > "$t/aim1.cmds"
+	echo "keyup W"; echo "delay 1500"; echo quit; } > "$t/aim1.cmds"
 aim_server "$log39"
 client aim1 "$t/aim1.cmds"
 wait $CLIENT || fail "the ride's drive ($t/aim1.log)"
@@ -2244,13 +2307,20 @@ assert max(gaps) < 0.3, "the arrows from %s off the eyes" % gaps
 # The copy too, its where applied at the release (luanti's session
 # applies them every 0.2 s): no more than the wire's wait behind
 assert max(s[3] for s in shots) < 1.5, "the copy's off: %s" % [s[3] for s in shots]
-flat = shots[5][1] - shots[5][4]
+flat = shots[0][1] - shots[0][4]
 assert 0.45 < flat < 0.8, "lying flat, the eye %.2f over the feet" % flat
 print("the eyes within %.3f; the copy's off %s; flat %.2f over the feet" % (
     max(gaps), " ".join("%.2f" % s[3] for s in shots), flat))
 PY
 ) || fail "the bow on the move: $aim ($t/aim1.log, $log39)"
 echo "the bow on the move: $aim"
+# [SOFT_GL_CARTOON] The light profile on software GL alone (lighting
+# unset: cartoon there)
+if soft_gl "$t/aim1.log"; then
+	grep -aq "skeldat: the light profile on: no shadows, the view 64 " "$t/aim1.log"
+else
+	! grep -aq "skeldat: the light profile on" "$t/aim1.log"
+fi || fail "the light profile not on software GL alone ($t/aim1.log)"
 printf '%s\n' "$placed" "wait_log 60000 skeldat: placed at (-40.0," "delay 1500" \
 	"mouse_down left" "delay 500" "mouse_up left" "delay 3000" quit > "$t/aim2.cmds"
 aim_server "$t/srv39b.log" 5
@@ -2458,7 +2528,7 @@ CHECK_PIDS+=($SERVER_PID)
 # to the side on the grass
 printf '%s\n' "$placed" "keydown S" "delay 800" "keyup S" "delay 14700" \
 	"keydown D" "delay 800" "keyup D" "delay 1500" quit > "$t/snd2.cmds"
-client snd1 "$t/snd1.cmds"
+BUILDAT_SKELDAT_SELF_TEST=1 client snd1 "$t/snd1.cmds"
 p1=$CLIENT
 # The first to join has the bow (the test's give)
 wait_for_log "$t/snd1.log" "skeldat: placed at" 300 || fail "the shooter not placed ($t/snd1.log)"
@@ -2872,9 +2942,11 @@ s = open(sys.argv[2], errors="replace").read().split("\n")
 assert not any("shoots at client1" in l for l in s), "a shot out of the sealed box"
 tries = {}
 for l in s:
-    m = re.search(r"a skeleton \((\d+)\) has no clear shot at client1, no spot", l)
+    # The game's time: a tick late under load and the next on time read 0.5 s
+    # short by the log's clock
+    m = re.search(r"a skeleton \((\d+)\) has no clear shot at client1, no spot, world_t ([\d.]+)", l)
     if m:
-        tries.setdefault(m.group(1), []).append(ts(l))
+        tries.setdefault(m.group(1), []).append(float(m.group(2)))
 assert len(tries) >= 10, tries
 gap = min(b - a for v in tries.values() for a, b in zip(v, v[1:]))
 assert gap >= 2.9, gap
@@ -2895,7 +2967,7 @@ PY
 # no shelter line. A skeleton in lava (walled in) burns in lava 4 hp a
 # second (two burns a second apart at least: a test marker over a voxel
 # not loaded yet floats, and the lava can run out), no "is in water"; one
-# in water dies at once. The fixtures clear of seed 2's trees (tree_at;
+# in water (walled in as well) dies at once. The fixtures clear of seed 2's trees (tree_at;
 # (29,3) and (-23,-22) the nearest, (32,25) the cave skeleton's), whose
 # sections can be made after a marker went up and put a crown through a
 # room.
@@ -2942,7 +3014,11 @@ lava=$(for dz in -2 -1 0 1 2; do for dx in -2 -1 0 1 2; do
 # The player in a stone column 3 high, roofed, which no arrow passes
 box=$(for d in "-1 -1" "0 -1" "1 -1" "-1 0" "1 0" "-1 1" "0 1" "1 1"; do
 	for k in 1 2 3; do printf 'marker %s skeldat:stone 0; ' "$d"; done; done)
-test="$box$(room 30 -6 x)$(room 0 30 z)${lava}marker 20 -20 skeldat:water_source; "
+# The water walled in too, and its skeleton with it: on the open flat the
+# water spreads and the skeleton walks off at once (for the room's
+# shelter), and in a loaded run its body was first stepped out of it
+pond=$(walls "19 -21" "20 -21" "21 -21" "19 -20" "21 -20" "19 -19" "20 -19" "21 -19")
+test="$box$(room 30 -6 x)$(room 0 30 z)${lava}${pond}marker 20 -20 skeldat:water_source; "
 test="${test}marker 0 0 skeldat:stone 2; "
 test="${test}skeleton 36 -6; skeleton -25 0 marked; skeleton 0 31; cave_skeleton 34 32; skeleton -12 -20; skeleton 20 -20"
 # [SKELDAT_CHECK_WAITS] The lava's burns are read by the log's times, and
@@ -3645,6 +3721,119 @@ grep -aq "the skeleton (1) is in a lamp light of" "$log66" &&
 	! grep -aq "the skeleton (2) burns\|the skeleton (2) is in a lamp" "$log66" ||
 	fail "the torchlight: $(grep -a "lamp light\|dies\|(2) burns" "$log66" | sed 's/.*skeldat: //' | tr '\n' ';') ($log66)"
 torchlight=$(grep -a "the skeleton (1) is in a lamp light of" "$log66" | head -1 | sed 's/.*light of //')
+# 62. Kit in skeldat ([KIT] stage 6a, 6a2 persistent): flat ground at
+# noon, the launcher's client (the admin, a builder). Running from the
+# start, persistent: no Run, End or Save as start on the editor's bar, a
+# stop refused. In Kit's editor a kit/item_giver of 3 coal, a
+# skeldat/mob_spawner of 2 boars and a skeldat/bones of 8 bones placed and
+# a cobble set; the spawner tried in edit mode spawns its boars at once.
+# Out of the tools the giver used, the coal in skeldat's own inventory;
+# the bones used, the voxels round it boned. Nothing copied out. Run 2,
+# the server started again: the boars, the entities and the cobble still
+# there, no start rows. [KIT_EDITOR_VIEW_HDR] The 3D view (F2) as bright
+# and as saturated as the walk view it starts from; [KIT_SK_2D_EMPTY] the
+# 2D view (F1) showing the grass.
+log67="$t/srv67.log"; log67b="$t/srv67b.log"
+gy=6
+BUILDAT_SKELDAT_WORLD=kit BUILDAT_SKELDAT_TERRAIN=flat BUILDAT_SKELDAT_SEED=2 \
+	BUILDAT_SKELDAT_SIZE="1 -1 0" BUILDAT_SKELDAT_TIME=0.5 BUILDAT_SKELDAT_SPAWN="0 0" \
+	BUILDAT_SKELDAT_SKELETONS=0 \
+	start_server "$log67" "STATUS Listening" 300 auto \
+	"$here/Build/bin/buildat_server" -m "$here/apps/skeldat" \
+	-D "$t/srv67" -C "$t/srv.cache" -l 3 -u launcher=1 || fail "the server ($log67)"
+CHECK_PIDS+=($SERVER_PID)
+printf '%s\n' "$placed" "look 0 -30" "wait_log_any 60000 kit editor: edit rights: yes" \
+	"wait_log_any 10000 kit editor: the server is Running (by ), persistent" \
+	'event kit_edit {"op": "stop"}' \
+	'event kit_edit {"op": "mode", "on": true}' "wait_log 10000 kit editor: edit mode on" \
+	"event kit_edit {\"op\": \"place\", \"type\": \"kit/item_giver\", \"pos\": [2, $gy, 2]}" \
+	"wait_log 10000 kit editor: state: 2 entities" \
+	'event kit_edit {"op": "set", "id": 3, "comp": 0, "param": "item", "value": "coal"}' \
+	'event kit_edit {"op": "set", "id": 3, "comp": 0, "param": "count", "value": 3}' \
+	"event kit_edit {\"op\": \"place\", \"type\": \"skeldat/mob_spawner\", \"pos\": [-3, $gy, 5]}" \
+	"wait_log 10000 kit editor: state: 3 entities" \
+	'event kit_edit {"op": "set", "id": 4, "comp": 0, "param": "kind", "value": "boar"}' \
+	'event kit_edit {"op": "set", "id": 4, "comp": 0, "param": "count", "value": 2}' \
+	"event kit_edit {\"op\": \"place\", \"type\": \"skeldat/bones\", \"pos\": [3, $gy, 5]}" \
+	"wait_log 10000 kit editor: state: 4 entities" \
+	"event kit_edit {\"op\": \"set_voxel\", \"pos\": [4, $gy, -2], \"voxel\": \"skeldat:cobble\"}" \
+	'event kit_edit {"op": "try", "id": 4, "input": "spawn"}' "delay 1500" \
+	"screenshot $t/kit_edit.png" \
+	"keypress F2" "wait_log 10000 kit editor: the view is 3D" "delay 1000" \
+	"screenshot $t/kit_3d.png" \
+	"keypress F1" "wait_log 10000 kit editor: the view is 2D" "delay 1000" \
+	"screenshot $t/kit_2d.png" \
+	"keypress F3" "wait_log 10000 kit editor: the view is Walk" "delay 500" \
+	'event kit_edit {"op": "mode", "on": false}' "wait_log 10000 kit editor: edit mode off" \
+	"delay 500" "event kit_use 3" "event kit_use 5" "delay 1500" \
+	"screenshot $t/kit_play.png" "keypress Escape" "wait_log 5000 pause: the menu shown" \
+	"delay 500" "screenshot $t/kit_menu.png" "keypress Escape" "delay 500" quit > "$t/kit.cmds"
+client kit "$t/kit.cmds"
+wait $CLIENT || fail "Kit's drive ($t/kit.log)"
+kill $SERVER_PID; wait $SERVER_PID 2>/dev/null
+grep -a "skeldat: \(Kit\|a boar\|client1 gets\)" "$log67" | sed 's/.*skeldat: //'
+grep -a "kit editor: bar:" "$t/kit.log" | tail -1 | sed 's/.*kit editor: //'
+[ $(grep -ac "skeldat: a boar ([0-9]*) at" "$log67") = 2 ] &&
+	grep -aq "skeldat: Kit hosted, persistent" "$log67" &&
+	grep -aq "An edit (stop) by peer [0-9]* refused: the world is persistent" "$log67" &&
+	grep -aq "A voxel edit by client1: placed skeldat:cobble at (4,$gy,-2)" "$log67" &&
+	grep -aq "skeldat: client1 gets 3 skeldat:coal by Kit" "$log67" &&
+	grep -aq "skeldat: Kit's bones: [1-9][0-9]* voxels at 3,$gy,5 to 8" "$log67" &&
+	! grep -aq "sections copied out (" "$log67" &&
+	grep -aq "kit editor: bar: " "$t/kit.log" &&
+	! grep -a "kit editor: bar: " "$t/kit.log" | grep -q "Run \|End \|Save as start" ||
+	fail "Kit in skeldat, persistent ($log67, $t/kit.log)"
+# [KIT_EDITOR_VIEW_HDR] The editor's 3D view (F2, from the walk view's
+# eye) drawn as the walk view is: skeldat's HDR path's exposure and
+# tonemap, not a raw frame (it was white at noon: a mean of 247, 0.13
+# saturated, against the walk view's 102 and 0.58). The view's middle,
+# clear of the panels; the boars may move between the two
+# [KIT_SK_2D_EMPTY] The 2D view (F1) not empty: its cut from the ground
+# under the eye (skeldat's at 6; at the constant 1.5 it showed nothing, a
+# dark grey), drawn by the same path: the grass green, not white
+python3 -I - "$t/kit_edit.png" "$t/kit_3d.png" "$t/kit_2d.png" <<'PY2' ||
+import colorsys, sys
+from PIL import Image
+def stats(f):
+	im = Image.open(f).convert("RGB")
+	w, h = im.size
+	px = list(im.crop((w // 4, h // 4, 3 * w // 4, 3 * h // 4)).resize((80, 50)).getdata())
+	l = sum(0.2126 * r + 0.7152 * g + 0.0722 * b for r, g, b in px) / len(px)
+	s = sum(colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)[1] for r, g, b in px) / len(px)
+	return l, s
+(lw, sw), (l3, s3) = stats(sys.argv[1]), stats(sys.argv[2])
+print("  Kit's views: walk mean %.1f saturation %.3f, 3D %.1f %.3f" % (lw, sw, l3, s3))
+assert abs(l3 - lw) < 15 and abs(s3 - sw) < 0.06
+l2, s2 = stats(sys.argv[3])
+print("  Kit's 2D view: mean %.1f saturation %.3f" % (l2, s2))
+assert 40 < l2 < 200 and s2 > 0.3
+PY2
+	fail "Kit's 3D view not as the walk view, or its 2D view empty ($t/kit_edit.png, $t/kit_3d.png, $t/kit_2d.png)"
+# The same world: BUILDAT_SKELDAT_SIZE is not in the save, and without it this
+# was a 1024 wide world (its bones spreading and 60 s of making on a loaded box)
+# holding the 8 sections made above
+BUILDAT_SKELDAT_WORLD=kit BUILDAT_SKELDAT_TERRAIN=flat BUILDAT_SKELDAT_SEED=2 \
+	BUILDAT_SKELDAT_SIZE="1 -1 0" BUILDAT_SKELDAT_TIME=0.5 BUILDAT_SKELDAT_SPAWN="0 0" \
+	BUILDAT_SKELDAT_SKELETONS=0 \
+	start_server "$log67b" "STATUS Listening" 300 auto \
+	"$here/Build/bin/buildat_server" -m "$here/apps/skeldat" \
+	-D "$t/srv67" -C "$t/srv.cache" -l 3 -u launcher=1 || fail "the server ($log67b)"
+CHECK_PIDS+=($SERVER_PID)
+printf '%s\n' "$placed" "wait_log_any 60000 kit editor: edit rights: yes" \
+	'event kit_edit {"op": "mode", "on": true}' "wait_log 60000 kit editor: state: 4 entities" \
+	"event kit_edit {\"op\": \"voxel_info\", \"pos\": [4, $gy, -2]}" \
+	"delay 1000" quit > "$t/kit2.cmds"
+client kit2 "$t/kit2.cmds"
+wait $CLIENT || fail "Kit's second drive ($t/kit2.log)"
+wait_for_log "$log67b" "Voxel at (4,$gy,-2)" 30
+kill $SERVER_PID; wait $SERVER_PID 2>/dev/null
+kmobs=$(grep -a 'the world "kit" starts' "$log67b" | sed 's/.*furnaces, \([0-9]*\) mobs.*/\1/')
+grep -aq "skeldat: Kit hosted, persistent" "$log67b" &&
+	grep -aq "Voxel at (4,$gy,-2): skeldat:cobble" "$log67b" &&
+	grep -aq "The server is Running (by [^)]*): 0 sections copied out, 0 to put back" "$log67b" &&
+	[ "${kmobs:-0}" -ge 2 ] ||
+	fail "persistent over a restart: $kmobs mobs ($log67b)"
+echo "Kit in skeldat, persistent: types placed, 2 boars spawned in edit mode, 3 coal given, bones set; over a restart $kmobs mobs, the entities and the cobble kept"
 # 63. A restart reads its save ([SK_REJOIN_SAVE_LOSS]): voxelworld's tick,
 # its own thread, loading between skeldat's making the instance and giving
 # it the save generated the world again and wrote it over the save, the

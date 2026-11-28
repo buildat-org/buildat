@@ -342,8 +342,16 @@
 					itos((int)(e->GetWidth() * k))+"x"+
 					itos((int)(e->GetHeight() * k));
 			ss_ left;
-			if(prefix ? label.compare(0, want_s.size(), want_s) != 0 :
-					label != want_s)
+			// Or its name: one of several alike (a list's "Select"s) by
+			// whose it is ([KIT_LIST_TABS])
+			ss_ name = e->GetName().CString();
+			auto match = [&](const ss_ &l){
+				return prefix ? l.compare(0, want_s.size(), want_s) == 0 :
+						l == want_s;
+			};
+			// An unnamed element is not one named "" ([WORLD_MENU_SEED_FIELD]:
+			// a LineEdit "" took the first field, its name unset)
+			if(!match(label) && (name.empty() || !match(name)))
 				left = "another label";
 			else if(!e->IsVisibleEffective())
 				left = "hidden";
@@ -467,6 +475,24 @@
 			EM_ASM({ Module.buildatFound = ($0 ? [$1, $2] : UTF8ToString($3)); },
 					ok, x, y, err.c_str());
 		}
+		// web_drive.js's event: a native sequence's event line, its receiver
+		// answering in the log
+		while(char *l = (char*)EM_ASM_PTR({
+				var q = Module.buildatEvents;
+				return q && q.length ? stringToNewUTF8(q.shift()) : 0; })){
+			sv_<client::command_seq::Command> cmds;
+			ss_ err = "not an event line";
+			if(client::command_seq::parse(l, &cmds, &err) && cmds.size() == 1 &&
+					cmds[0].type == client::command_seq::Type::Event){
+				magic::VariantMap data;
+				data["Param"] = magic::String(cmds[0].param.c_str());
+				SendEvent(magic::StringHash(
+						magic::String(("command_seq:"+cmds[0].s).c_str())), data);
+			} else {
+				log_w(MODULE, "web drive: %s: %s", l, cs(err));
+			}
+			free(l);
+		}
 	}
 #endif
 
@@ -487,10 +513,15 @@
 			ok = client::command_seq::inject_key(input, c.s, true, true, &err);
 			break;
 		case Type::MousePos:
-			ok = client::command_seq::inject_mouse_pos(input,
-					logical_mode() ? (int)(m_logical_ox + c.x * m_logical_scale) : c.x,
-					logical_mode() ? (int)(m_logical_oy + c.y * m_logical_scale) : c.y,
-					&err);
+			{
+				// By label: where the click by label would go
+				int x = c.x, y = c.y;
+				ok = (c.s.empty() || command_seq_find_click(c, &x, &y, &err)) &&
+						client::command_seq::inject_mouse_pos(input,
+						logical_mode() ? (int)(m_logical_ox + x * m_logical_scale) : x,
+						logical_mode() ? (int)(m_logical_oy + y * m_logical_scale) : y,
+						&err);
+			}
 			break;
 		case Type::MouseMove:
 			ok = client::command_seq::inject_mouse_move(input, c.x, c.y, &err);
@@ -540,19 +571,44 @@
 			break;
 		case Type::Tap:
 		case Type::Finger:
-			ok = client::command_seq::inject_finger(input, c.type == Type::Tap ?
-					"tap" : c.param, (int)c.n,
-					logical_mode() ? (int)(m_logical_ox + c.x * m_logical_scale) : c.x,
-					logical_mode() ? (int)(m_logical_oy + c.y * m_logical_scale) : c.y,
-					&err);
+			{
+				// A tap by label: where the click by label would go (its
+				// c.n is the hint's, a tap's finger is 1)
+				const bool tap = c.type == Type::Tap;
+				int x = c.x, y = c.y;
+				if(tap && !c.s.empty())
+					ok = command_seq_find_click(c, &x, &y, &err);
+				// A finger down by label: c.s is its click's line
+				sv_<client::command_seq::Command> k;
+				if(!tap && !c.s.empty())
+					ok = client::command_seq::parse("click "+c.s, &k, &err) &&
+							command_seq_find_click(k[0], &x, &y, &err);
+				ok = ok && client::command_seq::inject_finger(input,
+						tap ? "tap" : c.param, tap ? 1 : (int)c.n,
+						logical_mode() ? (int)(m_logical_ox + x * m_logical_scale) : x,
+						logical_mode() ? (int)(m_logical_oy + y * m_logical_scale) : y,
+						&err);
+			}
 			break;
 		case Type::Text:
 			ok = client::command_seq::inject_text(input, c.s, &err);
 			break;
+		case Type::Window:
+			m_options.graphics.fullscreen = false;
+			m_options.graphics.window_w = c.x;
+			m_options.graphics.window_h = c.y;
+			m_options.graphics.apply(GetSubsystem<magic::Graphics>());
+			break;
 		case Type::Event:
 			{
 				// Sent now, in the sequence's own frame; the receiver
-				// answers in the log, which is what a test reads
+				// answers in the log, which is what a test reads. Not in
+				// the frame input went in: the game reads that in the
+				// frame after, and a click's dig went out after the
+				// packet of an event later in the sequence
+				// ([KIT_DIG_STOP_ORDER])
+				if(m_input_frame == m_frame_count)
+					return false;
 				magic::VariantMap data;
 				data["Param"] = magic::String(c.param.c_str());
 				SendEvent(magic::StringHash(
@@ -574,6 +630,8 @@
 		}
 		if(!ok)
 			command_seq_fail(err);
+		else if(c.type != Type::Event)
+			m_input_frame = m_frame_count;
 		return ok;
 	}
 
@@ -688,6 +746,20 @@
 				m_command_index++;
 				continue;
 			}
+			if(c.type == Type::MaxFps){
+				GetSubsystem<magic::Engine>()->SetMaxFps((int)c.n);
+				log_i(MODULE, "command: max_fps %i", (int)c.n);
+				m_command_index++;
+				continue;
+			}
+			// (off: Urho3D finds the window's own flag clear, as a driven
+			// window is never given the desk's focus, and loses it)
+			if(c.type == Type::Focus){
+				GetSubsystem<magic::Input>()->SetForceInputFocus(c.n != 0);
+				log_i(MODULE, "command: focus %s", c.n ? "on" : "off");
+				m_command_index++;
+				continue;
+			}
 			if(c.type == Type::WaitLog || c.type == Type::WaitLogAny ||
 					c.type == Type::WaitLogAbsent){
 				if(m_wait_log_since < 0){
@@ -777,6 +849,11 @@
 			if(c.type == Type::Idle || c.type == Type::Sync){
 				const bool idle = c.type == Type::Idle;
 				const char *name = idle ? "idle" : "sync";
+				// A sync from the frame the game read the input before it
+				// in: its packets go out before the sync's
+				if(!idle && m_drive_wait_until_us < 0 &&
+						m_input_frame == m_frame_count)
+					return;
 				if(m_drive_wait_until_us < 0){
 					m_drive_wait_until_us = now + c.n * 1000;
 					m_drive_wait_frame = m_frame_count;

@@ -36,7 +36,7 @@ using storage::unpack;
 
 namespace accounts {
 
-static const char *REFUSED = "There are no accounts in a server in a browser";
+static const char *REFUSED = "A server running in a browser has no accounts";
 
 struct Module: public interface::Module, public Interface
 {
@@ -153,7 +153,7 @@ struct Module: public interface::Module, public Interface
 					error.empty() ? m_name : ss_())));
 		};
 		if(packet.sender != m_local)
-			return reply("This server has one player, who is here");
+			return reply("This server has one player, who is already here");
 		if(m_joined)
 			return reply("Already joined");
 		if(!m_store)
@@ -162,7 +162,7 @@ struct Module: public interface::Module, public Interface
 			return reply("Malformed login");
 		if(m_name.empty()){
 			if(!valid_name(cred.name))
-				return reply("A name is 1 to 20 letters, digits, - and _");
+				return reply("A name must be 1 to 20 letters, digits, - and _");
 			m_name = cred.name;
 			m_store->set("local_name", m_name);
 		}
@@ -204,6 +204,8 @@ struct Module: public interface::Module, public Interface
 		const PeerId p = find_peer(name);
 		return p ? sv_<PeerId>{p} : sv_<PeerId>{};
 	}
+	// One client joins here, ever: no second login of a name to allow, or
+	// to ask about ([ACC_ALREADY_HERE])
 	void set_multiple_logins(bool on){}
 	void set_guests(bool on){}
 	ss_ address_of(PeerId peer){ return ""; }
@@ -216,6 +218,8 @@ struct Module: public interface::Module, public Interface
 	}
 	bool is_local(PeerId peer){ return peer != 0 && peer == m_local; }
 	bool launched(){ return true; }
+	// A page's server is never opened to the LAN
+	bool lan_open(){ return false; }
 	void set_lan_name(const ss_ &name, bool account){}
 	void kick(PeerId peer, const ss_ &why)
 	{
@@ -256,6 +260,20 @@ struct Module: public interface::Module, public Interface
 			const std::map<ss_, uint64_t> &bytes){}
 	uint64_t storage_budget(){ return 2048ull * 1024 * 1024; }
 	void notify(int min_level, const ss_ &text, const ss_ &link){}
+	// No Starport ID logins in the page
+	sv_<ss_> starport_ids(const ss_ &name){ return {}; }
+	// The page's one player is the admin, who needs no builder privilege
+	bool has_priv(const ss_ &name, const ss_ &priv){ return false; }
+	ss_ set_priv(const ss_ &name, const ss_ &priv, bool on, const ss_ &by)
+	{
+		return REFUSED;
+	}
+	// [KIT_AGENTS] no HTTP in a page, so no agents
+	ss_ check_agent(const ss_ &token, AgentToken &out){ return REFUSED; }
+	bool agents_on(){ return false; }
+	void expect_camera(const ss_ &secret){}
+	bool is_camera(PeerId peer){ return false; }
+	bool camera_on(){ return false; }
 };
 
 extern "C" {

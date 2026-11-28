@@ -14,17 +14,23 @@
 -- with a menu of its own (vanilla) opens the screen itself:
 --   local world_menu = require("buildat/module/world_menu")
 --   world_menu.open(spec) -> {root, play}  -- the screen, its Play button
--- spec: title; worlds = {{name, label}} (label: the row and what the
+-- spec: title; noun (what one is called, "world", "game": the
+-- screen's own lines say it, [WORKBENCH_PROJECTS]); worlds = {{name,
+-- label}} (label: the row and what the
 -- filter reads, the name by default); selected (the menu writes it back,
 -- and calls on_select(name)); empty (the text for no worlds); new_label;
--- play(name), new(), rename(name, to) (nil: no Rename), delete(name),
+-- play(name), new(), rename(name, to) (nil: no Rename), copy(name, to)
+-- (nil: no Copy..., [KIT_PROJECT_EXPORT]), delete(name),
 -- delete_text(name), delete_yes; trash = {{entry, name, date}} (what
 -- delete moved to the trash, listed after the worlds), trash_restore(entry)
 -- and trash_delete(entry) ([WORLD_MENU_TRASH]); play_label(name); back() (Escape and the
--- ×); push(kind) -> root, the app's own screen pushed for "worlds" and
--- "rename"; and what the app adds: footer(left) under the list,
--- under(add, left) after New, panel(add, right, name, head) before Play,
--- where add(label, action) is a button in the screen's keyboard walk.
+-- ×); push(kind, keep_taps) -> root, the app's own screen pushed for
+-- "worlds" and "rename" (keep_taps: a tap beside it is not Back); and
+-- what the app adds: footer(left) under the list, under(add, left) after
+-- New, panel(add, right, name, head) before Play, where add(label, action) is a button in the screen's keyboard walk.
+-- The server's way in: M.running_panel(add, close), the app's buttons on
+-- the running world's right column; a field's file choice is the list's
+-- Import ... from a file... too.
 local magic = require("buildat/extension/urho3d")
 local ui_utils = require("buildat/extension/ui_utils")
 ui_utils = ui_utils.safe or ui_utils
@@ -61,9 +67,13 @@ local function close()
 	end
 end
 
-local function own_push(kind)
+-- keep_taps: a tap beside it is not Back ([UI_MODAL_DIM]: the boot list,
+-- whose Back leaves the server; [UI_MODAL_DIM_LEFT] a name screen, whose
+-- Back loses what was typed)
+local function own_push(kind, keep_taps)
 	pop()
-	own_root = uistack.main:push({desc = "world menu: " .. kind})
+	own_root = uistack.main:push({desc = "world menu: " .. kind,
+			tap_outside = not keep_taps})
 	return own_root
 end
 
@@ -81,11 +91,13 @@ local fit, narrow = M.fit, M.narrow
 local function text_on(parent, s, width)
 	local t = parent:CreateChild("Text")
 	t:SetStyleAuto()
-	t:SetText(s)
+	-- (the width first: a long text set before it widened the window for
+	-- good, its unwrapped width)
 	if width then
 		t:SetWordwrap(true)
 		t:SetFixedWidth(width)
 	end
+	t:SetText(s)
 	return t
 end
 
@@ -121,8 +133,8 @@ local function button_on(menu, parent, label, action, width, main)
 	return b
 end
 
-local function screen(spec, kind)
-	local root = (spec.push or own_push)(kind)
+local function screen(spec, kind, keep_taps)
+	local root = (spec.push or own_push)(kind, keep_taps)
 	local menu = ui_utils.vertical_menu(root, {min_width = fit(420)})
 	menu.window:SetAlignment(magic.HA_CENTER, magic.VA_CENTER)
 	return menu, root
@@ -161,7 +173,7 @@ end
 
 -- A world's new name
 local function draw_rename(spec, name)
-	local menu, root = screen(spec, "rename")
+	local menu, root = screen(spec, "rename", true)
 	text_on(menu.window, "Rename " .. name .. " to:")
 	-- Empty: what is typed is the whole name
 	local edit = edit_on(menu.window, "")
@@ -182,9 +194,42 @@ local function draw_rename(spec, name)
 	log:info("world_menu: the name screen shown")
 end
 
+-- [KIT_PROJECT_EXPORT] A copy's name, the world's with the first _<n> no
+-- world has (floorplanner's [FP_COPY])
+local function draw_copy(spec, name)
+	local taken = {}
+	for _, w in ipairs(spec.worlds) do
+		taken[w.name] = true
+	end
+	local n = 1
+	while taken[name .. "_" .. n] do
+		n = n + 1
+	end
+	local menu, root = screen(spec, "copy", true)
+	text_on(menu.window, "Copy " .. name .. " as:")
+	local edit = edit_on(menu.window, name .. "_" .. n)
+	local function ok()
+		local to = edit:GetText():match("^%s*(.-)%s*$")
+		if to == "" or to == name then
+			return
+		end
+		log:info("world_menu: copy " .. name .. " as " .. to)
+		spec.selected = to
+		spec.copy(name, to)
+	end
+	menu:add("Copy", ok, true)
+	menu:add("Back", function() M.open(spec) end)
+	on_escape(menu, root, function() M.open(spec) end)
+	edit:SetFocus(true)
+	magic.input:SetMouseVisible(true, "a menu screen")
+	log:info("world_menu: the copy screen shown")
+end
+
 function M.open(spec)
-	local menu, root = screen(spec, "worlds")
-	text_on(menu.window, spec.title)
+	local menu, root = screen(spec, "worlds", not spec.back)
+	-- Wrapped to the columns' width: a note under it is long
+	-- ([KIT_GAME_NOT_HOSTED]: why a game did not load)
+	text_on(menu.window, spec.title, narrow() and fit(520) or fit(956))
 	local columns = menu.window:CreateChild("UIElement")
 	columns:SetLayout(narrow() and magic.LM_VERTICAL or magic.LM_HORIZONTAL,
 			16, magic.IntRect(0, 0, 0, 0))
@@ -213,9 +258,9 @@ function M.open(spec)
 	end
 	-- simplified: the filter applies on Enter (TextChanged is not in the
 	-- sandbox's events) and the screen is drawn again
-	text_on(left, filter ~= "" and ("filter (enter to apply): " .. #shown ..
+	text_on(left, filter ~= "" and ("Filter (Enter to apply): " .. #shown ..
 			" of " .. #spec.worlds .. " shown") or
-			("filter (enter to apply), " .. #spec.worlds .. " in the list:"))
+			("Filter (Enter to apply), " .. #spec.worlds .. " in the list:"))
 	local edit = edit_on(left, filter)
 	magic.SubscribeToEvent(edit, "TextFinished", function()
 		filter = edit:GetText()
@@ -261,11 +306,14 @@ function M.open(spec)
 	for _, e in ipairs(spec.trash or {}) do
 		if M.matches(e.name, filter) then
 			trashed = trashed + 1
-			local when = e.date ~= "" and (", " .. e.date:sub(1, 10) .. " " ..
-					e.date:sub(12, 13) .. ":" .. e.date:sub(14, 15)) or ""
+			-- ([KIT_TEMPLATE_RESET] a backup copy's "YYYY-MM-DD_<n>")
+			local when = #e.date == 17 and (", " .. e.date:sub(1, 10) .. " " ..
+					e.date:sub(12, 13) .. ":" .. e.date:sub(14, 15)) or
+					e.date ~= "" and (", " .. e.date:sub(1, 10) .. " backup " ..
+					e.date:sub(12)) or ""
 			local row = add_row(e.name .. " (in the trash" .. when .. ")")
 			menu:add(row, function()
-				ui_utils.show_confirm_dialog("The world " .. e.name ..
+				ui_utils.show_confirm_dialog("The " .. spec.noun .. " " .. e.name ..
 						" is in the trash" .. when .. ".", function()
 					log:info("world_menu: restore " .. e.entry)
 					spec.trash_restore(e.entry)
@@ -279,7 +327,8 @@ function M.open(spec)
 		end
 	end
 	if #shown == 0 and trashed == 0 then
-		text_on(left, #spec.worlds == 0 and (spec.empty or "No worlds yet") or
+		text_on(left, #spec.worlds == 0 and (spec.empty or
+				("No " .. spec.noun .. "s yet")) or
 				"Nothing matches")
 	end
 	if spec.footer then
@@ -288,15 +337,15 @@ function M.open(spec)
 	local function add_left(label, action)
 		return button_on(menu, left, label, action, fit(520))
 	end
-	add_left(spec.new_label or "New world...", spec.new)
+	add_left(spec.new_label or ("New " .. spec.noun .. "..."), spec.new)
 	if spec.under then
 		spec.under(add_left, left)
 	end
 	on_escape(menu, root, spec.back or function() buildat.leave() end)
 
 	-- The right column: the selected world and what it does
-	local head = text_on(right, spec.selected or (narrow() and
-			"Pick a world above" or "Pick a world on the left"))
+	local head = text_on(right, spec.selected or ("Pick a " .. spec.noun ..
+			(narrow() and " above" or " on the left")))
 	local out = {root = root}
 	if spec.selected then
 		local name = spec.selected
@@ -311,9 +360,12 @@ function M.open(spec)
 		if spec.rename then
 			add_right("Rename...", function() draw_rename(spec, name) end)
 		end
+		if spec.copy then
+			add_right("Copy...", function() draw_copy(spec, name) end)
+		end
 		add_right("Delete...", function()
 			ui_utils.show_confirm_dialog(spec.delete_text and
-					spec.delete_text(name) or ("Move the world " .. name ..
+					spec.delete_text(name) or ("Move the " .. spec.noun .. " " .. name ..
 					" to the trash?"), function()
 				log:info("world_menu: delete " .. name)
 				select(nil)
@@ -408,14 +460,19 @@ local served = {}
 
 -- A new world's name and the app's options; `preset` the index of the
 -- app's preset whose options fill the fields ([SKELDAT_HIGH_SCORES]),
--- `typed` the name typed before it was picked
-local function draw_new(state, preset, typed)
-	local menu, root = screen(served, "new world")
-	text_on(menu.window, state.title .. ": a new world, named:")
+-- `typed` the name typed before it was picked; `start` options set where
+-- no preset is (the list's Import: the file choice)
+local function draw_new(state, preset, typed, start)
+	local menu, root = screen(served, "new world", true)
+	-- A preset picked (draw_new again), a file being picked
+	-- ([KIT_PROJECT_EXPORT]: {name, options})
+	local picked, picking = nil, nil
+	text_on(menu.window, state.title .. ": a new " .. state.noun .. ", named:")
 	local name = edit_on(menu.window, typed or
-			(#state.worlds == 0 and "world" or ""))
+			(#state.worlds == 0 and state.noun or ""))
 	local presets = state.presets or {}
-	local from = preset and presets[preset] and presets[preset].options or {}
+	local from = preset and presets[preset] and presets[preset].options or
+			start or {}
 	if #presets > 0 then
 		local list = {{"(none)", "0"}}
 		for i, p in ipairs(presets) do
@@ -423,18 +480,10 @@ local function draw_new(state, preset, typed)
 		end
 		-- Drawn again on the next frame, not inside the dropdown's own
 		-- event, which the redraw removes
-		local picked = nil
 		menu:add_dropdown("From the high scores", list, tostring(preset or 0),
 				function(v)
 			log:info("world_menu: preset " .. v .. " picked")
 			picked = tonumber(v)
-		end)
-		root:SubscribeToStackEvent("Update", function()
-			if picked then
-				local p = picked
-				picked = nil
-				draw_new(state, p ~= 0 and p or nil, name:GetText())
-			end
 		end)
 	end
 	local fields = {}
@@ -449,10 +498,23 @@ local function draw_new(state, preset, typed)
 					value = c[1]
 				end
 			end
+			local note = nil
+			local labels = {}
+			for i, c in ipairs(f.choices) do
+				labels[i] = c[2]
+			end
+			log:info("world_menu: " .. f.key .. " choices: " ..
+					table.concat(labels, ", "))
 			menu:add_dropdown(f.label, list, value, function(v)
 				value = v
 				log:info("world_menu: " .. f.key .. " picked: " .. v)
+				if note then
+					note:SetText((f.notes or {})[v] or "")
+				end
 			end)
+			if next(f.notes or {}) then
+				note = text_on(menu.window, f.notes[value] or "", fit(420))
+			end
 			fields[f.key] = {GetText = function() return value end}
 		elseif f.ask ~= false then
 			text_on(menu.window, f.label .. ((f.hint or "") ~= "" and
@@ -469,11 +531,49 @@ local function draw_new(state, preset, typed)
 		for key, e in pairs(fields) do
 			options[key] = e:GetText():match("^%s*(.-)%s*$")
 		end
+		-- [KIT_PROJECT_EXPORT] A choice that is a file: picked, and sent
+		-- before the create
+		for _, f in ipairs(state.fields) do
+			local accept = (f.files or {})[options[f.key]]
+			if accept then
+				log:info("world_menu: pick a file (" .. accept .. ")")
+				picking = {name = n, options = options}
+				buildat.pick_file(accept)
+				return
+			end
+		end
 		log:info("world_menu: create " .. n)
 		served.selected = n
 		send("create", {name = n, options = options})
 		waiting("Creating " .. n .. "...")
 	end
+	local said = nil
+	root:SubscribeToStackEvent("Update", function()
+		if picked then
+			local p = picked
+			picked = nil
+			draw_new(state, p ~= 0 and p or nil, name:GetText(), start)
+		end
+		if not picking then
+			return
+		end
+		local file_name, data = buildat.picked_file()
+		if file_name then
+			local p = picking
+			picking = nil
+			log:info("world_menu: create " .. p.name .. " from " .. file_name ..
+					" (" .. #data .. " bytes)")
+			buildat.send_packet("world_menu:file", data)
+			served.selected = p.name
+			send("create", {name = p.name, options = p.options})
+			waiting("Creating " .. p.name .. " from " .. file_name .. "...")
+		elseif data then
+			picking = nil
+			log:info("world_menu: no file: " .. tostring(data))
+			said = said or text_on(menu.window, "", fit(420))
+			said:SetText("No file: " .. tostring(data))
+		end
+	end)
 	menu:add("Create", ok, true)
 	menu:add("Back", function() M.open(served) end)
 	on_escape(menu, root, function() M.open(served) end)
@@ -490,7 +590,7 @@ buildat.sub_packet("world_menu:list", function(data)
 		-- peer replaces its name), whose Create has the code's field
 		local extra = nil
 		local text = (state.wait or "") ~= "" and state.wait or
-				"Waiting for an admin to pick a world"
+				"Waiting for an admin to pick a " .. state.noun
 		if (state.wait or "") == "" and state.no_admin then
 			text = "This server has no admin yet: join with the setup code " ..
 					"from the server's log"
@@ -502,6 +602,11 @@ buildat.sub_packet("world_menu:list", function(data)
 				end
 			end}
 		end
+		-- [KIT_GAME_NOT_HOSTED] the app's note over the wait (Workbench's
+		-- "No game is loaded")
+		if (state.note or "") ~= "" then
+			text = state.note .. "\n" .. text
+		end
 		waiting(text, extra)
 		log:info("world_menu: the wait shown: " .. text)
 		return
@@ -512,7 +617,7 @@ buildat.sub_packet("world_menu:list", function(data)
 	for _, w in ipairs(state.worlds) do
 		by_name[w.name] = w
 	end
-	served.title = state.title .. ": which world?"
+	served.title = state.title .. ": which " .. state.noun .. "?"
 	served.worlds = state.worlds
 	-- [SKELDAT_SAVE_WORLD_MENU] The world the launch named, once: the
 	-- server sends it in one list only, so a click after stands
@@ -523,6 +628,8 @@ buildat.sub_packet("world_menu:list", function(data)
 	-- [SKELDAT_WORLD_ADMIN] Shown in a running world: it marked, Back
 	-- and Close world; a refusal said over the list
 	local running = (state.running or "") ~= "" and state.running or nil
+	-- (4z37i) none selected: the running one, its buttons shown
+	served.selected = served.selected or running
 	for _, w in ipairs(state.worlds) do
 		w.label = w.name == running and (w.name .. " (running)") or nil
 	end
@@ -542,6 +649,10 @@ buildat.sub_packet("world_menu:list", function(data)
 		send("rename", {name = name, to = to})
 		waiting("Renaming " .. name .. "...")
 	end
+	served.copy = state.copy and function(name, to)
+		send("copy", {name = name, to = to})
+		waiting("Copying " .. name .. "...")
+	end or nil
 	served.delete = function(name)
 		send("delete", {name = name})
 		waiting("Moving " .. name .. " to the trash...")
@@ -556,8 +667,20 @@ buildat.sub_packet("world_menu:list", function(data)
 		waiting("Deleting...")
 	end
 	served.under = function(add)
+		-- (kit_plan 4z37i) Import: New with the first choice that is a file
+		-- picked (Workbench's Start from: From a file...)
+		for _, f in ipairs(state.fields) do
+			local v = next(f.files or {})
+			if v then
+				add("Import a " .. state.noun .. " from a file...", function()
+					log:info("world_menu: import")
+					draw_new(state, nil, nil, {[f.key] = v})
+				end)
+				break
+			end
+		end
 		if running then
-			add("Close world", function()
+			add("Close " .. state.noun, function()
 				log:info("world_menu: close " .. running)
 				send("close", {})
 				waiting("Closing " .. running .. "...")
@@ -572,10 +695,24 @@ buildat.sub_packet("world_menu:list", function(data)
 		text_on(right, "On disk: " .. M.mb(w.bytes or 0))
 		for _, f in ipairs(state.fields) do
 			local v = w.options and w.options[f.key]
+			for _, c in ipairs(v and f.choices or {}) do
+				v = c[1] == v and c[2] or v
+			end
 			if v then
 				text_on(right, f.label .. ": " .. v, fit(420))
 			end
 		end
+		-- (kit_plan 4z37i) M.running_panel(add, close): the app's buttons for
+		-- the running one (Workbench's Export and Publish)
+		if name == running and M.running_panel then
+			M.running_panel(add, close)
+		end
+	end
+	served.noun = state.noun
+	-- [WORKBENCH_PROJECTS] The launch's New: the name screen, once
+	if state.new then
+		draw_new(state)
+		return
 	end
 	M.open(served)
 end)

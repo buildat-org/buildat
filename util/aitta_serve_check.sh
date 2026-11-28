@@ -10,9 +10,10 @@
 #   3. serve_latest_release.sh tester/pt with neither AITTA nor an install:
 #      refused with the install command.
 #   4. With AITTA, from a release made from this tree: installs and serves
-#      it as tester.pt (/health); 1.0.1 published, it is installed,
+#      it as <fp>.pt (/health); a player on, 1.0.1 published: they are warned
+#      and it waits ([SERVE_KIT_APP_ID]); they leave, and it is installed,
 #      compiled and the server restarted onto it, a save under
-#      apps/tester.pt kept. A build host that offers nothing (404) is
+#      apps/<fp>.pt kept. A build host that offers nothing (404) is
 #      asked for the release's build with aitta= and version=1.0.0, the
 #      install before it, and for 1.0.1's ([BUILDS_AITTA_ASK]); the
 #      stand-ins started with no log yet print no error.
@@ -49,6 +50,7 @@ CHECK_PIDS+=($SERVER_PID)
 P=$SERVER_PORT
 code=$(grep -ao "setup code [A-Z0-9]*" "$t/srv.log" | cut -d' ' -f3)
 "$b" aitta keygen "$t/key" > "$t/pub" 2>/dev/null || fail "keygen"
+fp=$(aitta_fp "$t/pub")
 printf 'wait_log_any 20000 ai: {"id":2,\nquit\n' > "$t/reqs.cmds"
 BUILDAT_AITTA_CREATE=1 BUILDAT_AITTA_NAME=admin BUILDAT_AITTA_PASSWORD=checkpass \
 	BUILDAT_AITTA_CODE=$code \
@@ -75,7 +77,7 @@ publish 1.0.0
 
 # 1. By name
 d=$("$b" aitta install 127.0.0.1:$P tester/pt "$t/u0" 2>"$t/err") &&
-	[ "$d" = "$t/u0/installed/tester/pt/1.0.0" ] && [ -f "$d/main/main.cpp" ] ||
+	[ "$d" = "$t/u0/installed/$fp/pt/1.0.0" ] && [ -f "$d/main/main.cpp" ] ||
 	fail "install by name: $d $(cat "$t/err")"
 ls "$t/u0" | grep -q "^\.aitta" && fail "the download left behind"
 d=$("$b" aitta install 127.0.0.1:$P tester/pt@1.0.0 "$t/u0" 2>"$t/err") &&
@@ -145,10 +147,44 @@ setsid env AITTA=127.0.0.1:$P BUILDS_URL="http://127.0.0.1:$BP/build" \
 groups+=($!)
 wait_for_log "$slog" "Listening at" 180 || fail "1.0.0 did not start ($t/serve.log)"
 curl -s -m 5 "http://127.0.0.1:$SP/health" | grep -q . || fail "no /health"
-[ -d "$t/u1/installed/tester/pt/1.0.0" ] || fail "not installed by the script"
-echo kept > "$t/u1/apps/tester.pt/save.txt"
+[ -d "$t/u1/installed/$fp/pt/1.0.0" ] || fail "not installed by the script"
+echo kept > "$t/u1/apps/$fp.pt/save.txt"
 echo "ok: installed and serving 1.0.0"
+# [SERVE_KIT_APP_ID] A player on: the script finds them in the app's directory,
+# <fp>.pt: the restart waits for them, and the warning reaches them. Gone, it goes
+# The stand-in shares the port until a moment after the server listens, and a
+# join it answers fails: its 503 not seen for a while
+ok=0
+for _i in $(seq 100); do
+	[ "$(curl -s -o /dev/null -w '%{http_code}' -m 5 "http://127.0.0.1:$SP/health")" = 200 ] &&
+		ok=$((ok + 1)) || ok=0
+	[ $ok -ge 8 ] && break
+	sleep 0.2
+done
+[ $ok -ge 8 ] || fail "the stand-in stayed ($t/serve.log)"
+cat > "$t/on.cmds" <<C
+wait_log_any 60000 demo_board_game/init.lua loaded
+wait_log 180000 Notice from the server: The server updates to a new version in 60 s
+quit
+C
+timeout 240 bin/buildat -D "$t/cl_on" -s 127.0.0.1:$SP -w 800x600 -l 3 \
+	-c @"$t/on.cmds" > "$t/on.log" 2>&1 &
+on=$!
+CHECK_PIDS+=($on)
+for _i in $(seq 300); do
+	curl -s -m 5 "http://127.0.0.1:$SP/health" | grep -q '"players": *1' && break
+	kill -0 $on 2>/dev/null || fail "the player's client ended ($t/on.log)"
+	sleep 0.2
+done
+curl -s -m 5 "http://127.0.0.1:$SP/health" | grep -q '"players": *1' ||
+	fail "no player on the app ($t/on.log)"
 publish 1.0.1
+wait $on || fail "the player's client: no notice? ($t/on.log, $t/serve.log, $slog)"
+grep -aq "warning tester/pt on port $SP" "$t/serve.log" &&
+	[ "$(grep -ac "Listening at" "$slog")" = 1 ] ||
+	fail "restarted before the player was warned ($t/serve.log)"
+[ -e "$t/u1/apps/tester.pt" ] && fail "a note under <author>.<name>, not <fp>.pt"
+echo "ok: a restart waits for a player on the app, its notice reached them"
 wait_for_log "$t/serve.log" "tester/pt 1.0.1 is ready" 180 ||
 	fail "no update to 1.0.1 ($t/serve.log)"
 for _i in $(seq 300); do
@@ -157,8 +193,8 @@ for _i in $(seq 300); do
 	sleep 0.2
 done
 [ "$(grep -ac "Listening at" "$slog")" -ge 2 ] || fail "1.0.1 did not start ($slog)"
-pgrep -f "installed/tester/pt/1.0.1" > /dev/null || fail "not on 1.0.1"
-[ "$(cat "$t/u1/apps/tester.pt/save.txt")" = kept ] || fail "the save lost"
+pgrep -f "installed/$fp/pt/1.0.1" > /dev/null || fail "not on 1.0.1"
+[ "$(cat "$t/u1/apps/$fp.pt/save.txt")" = kept ] || fail "the save lost"
 echo "ok: 1.0.1 installed, compiled and restarted onto, the save kept"
 grep -q "('aitta', '127.0.0.1:$P').*('release', 'buildat-0.0.1-.*('version', '1.0.0')" \
 	"$t/builds.log" || fail "the release's ask without the version ($t/builds.log)"
@@ -189,7 +225,7 @@ done
 publish 1.0.2
 # A wait for nothing to happen: three of the script's 5 s polls
 sleep 15
-[ -d "$t/u1/installed/tester/pt/1.0.2" ] && fail "1.0.2 installed without AITTA"
+[ -d "$t/u1/installed/$fp/pt/1.0.2" ] && fail "1.0.2 installed without AITTA"
 grep -aq "tester/pt 1.0.2" "$t/serve2.log" && fail "updated without AITTA"
 
 # 6. The page's order
@@ -254,7 +290,7 @@ slog7="$t/serve7/server-tester.pt-$SP2.log"
 wait_for_log "$slog7" "Listening at" 180 || fail "1.0.2 did not start ($s7)"
 grep -q "warning: $(n7 0.0.2) could not install tester/pt from 127.0.0.1:$P; going on with .*/1.0.2" "$s7" ||
 	fail "the failed install not said ($s7)"
-pgrep -f "installed/tester/pt/1.0.2" > /dev/null || fail "not on 1.0.2"
+pgrep -f "installed/$fp/pt/1.0.2" > /dev/null || fail "not on 1.0.2"
 echo "ok: a release that cannot install goes on with what is installed"
 publish 1.0.3
 wait_for_log "$s7" "could not read tester/pt's releases" 30 || fail "the old release's install ($s7)"
@@ -265,23 +301,23 @@ wait_for_log "$s7" "tester/pt 1.0.3 installed for $(n7 0.0.3); the server stays 
 # Passes of build_release while the host says building, and a server that dies
 wait_for_log "$t/builds.log" "0.0.3-.*'version', '1.0.3'" 30 || fail "not asked for 1.0.3 ($t/builds.log)"
 from=$(grep -ac "Listening at" "$slog7")
-kill "$(pgrep -f "installed/tester/pt/1.0.2" | head -1)" || fail "no server to stop"
+kill "$(pgrep -f "installed/$fp/pt/1.0.2" | head -1)" || fail "no server to stop"
 for _i in $(seq 150); do
 	[ "$(grep -ac "Listening at" "$slog7")" -gt "$from" ] && break
 	sleep 0.2
 done
 [ "$(grep -ac "Listening at" "$slog7")" -gt "$from" ] || fail "not back after it died ($s7)"
-pgrep -f "installed/tester/pt/1.0.2" > /dev/null && ! pgrep -f "installed/tester/pt/1.0.3" > /dev/null ||
+pgrep -f "installed/$fp/pt/1.0.2" > /dev/null && ! pgrep -f "installed/$fp/pt/1.0.3" > /dev/null ||
 	fail "not back on 1.0.2 before the switch ($s7)"
 echo "ok: 1.0.3 installed by the new release; a server that died meanwhile back on 1.0.2"
 lis7=$(grep -ac "Listening at" "$slog7")
 : > "$t/built"
 wait_for_log "$s7" "starting tester/pt on port $SP2 on $(n7 0.0.3)" 180 || fail "no switch to 0.0.3 ($s7)"
 for _i in $(seq 300); do
-	pgrep -f "installed/tester/pt/1.0.3" > /dev/null && break
+	pgrep -f "installed/$fp/pt/1.0.3" > /dev/null && break
 	sleep 0.2
 done
-pgrep -f "installed/tester/pt/1.0.3" > /dev/null || fail "not on 1.0.3 ($s7)"
+pgrep -f "installed/$fp/pt/1.0.3" > /dev/null || fail "not on 1.0.3 ($s7)"
 [ "$(grep -c "installing tester/pt's newest from .* for $(n7 0.0.3)" "$s7")" = 1 ] ||
 	fail "installed other than once ($s7)"
 c=$(grep -n "compiling tester/pt on $(n7 0.0.3)" "$s7" | head -1 | cut -d: -f1)
@@ -318,7 +354,7 @@ grep -q "tester/pt 1.0.4 removed with $(n7 0.0.4)" "$s7" || fail "1.0.4 not remo
 [ ! -e "$t/serve7/versions/$(n7 0.0.4)" ] || fail "0.0.4's directory kept"
 [ -d "$t/serve7/versions/$(n7 0.0.3)" ] && [ -d "$t/serve7/versions/$(n7 0.0.2)" ] ||
 	fail "the running version or the rollback copy gone: $(ls "$t/serve7/versions")"
-pgrep -f "installed/tester/pt/1.0.3" > /dev/null || fail "1.0.3 stopped by the refusal"
+pgrep -f "installed/$fp/pt/1.0.3" > /dev/null || fail "1.0.3 stopped by the refusal"
 wait_for_log "$s7" "tester/pt 1.0.4 is ready" 60 || fail "1.0.4 not followed after the refusal ($s7)"
 [ "$(grep -c "GET /$(n7 0.0.4).tar.gz" "$t/http.log")" = 1 ] || fail "0.0.4 fetched again ($t/http.log)"
 echo "ok: a release that does not compile leaves with what it installed, then the app follows on the running one"

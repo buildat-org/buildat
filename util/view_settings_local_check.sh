@@ -2,6 +2,7 @@
 # tier: full
 # cost: ~2.5 min (2026-10-12)
 # covers: builtin/luanti/client_lua/client.lua apps/vanilla/main/client_lua/init.lua builtin/luanti/client_lua/module.lua client/api.lua
+# drives: extensions/launch_menu/preferences.lua
 # [VIEW_SETTINGS_LOCAL]: the render mode in vanilla's View settings.
 #   1. A launcher's game (save vs, the minimal game), settings.json saying
 #      pbr and a stale view_render_mode of unlit in the game's storage:
@@ -35,11 +36,12 @@ echo '{"render_mode": "pbr", "view_range": "90", "distant_detail": "half"}' > "$
 mkdir -p "$d/apps/vanilla/client"
 printf unlit > "$d/apps/vanilla/client/view_render_mode"
 # mode <m>: View's render mode one step down, from the pause menu (at
-# 1100x600, the row vanilla_player_settings_check found); 15 s in the
+# 1100x600 at the automatic UI size, 56 %: the first row of the settings
+# window, 90 % of the root high since [UI_SERVER_NARROW]); 15 s in the
 # game after, past the old server's 10 s stop ([REJOIN_KILLS_SERVER]).
 # The 500 ms after the drop-down's click is its list opening: nothing
 # logs it
-mode(){ printf 'keypress Escape\nwait_log 5000 pause: the menu shown\ndelay 500\nclick Button "Settings..."\nwait_log 5000 Game settings shown\ndelay 1000\nclick DropDownList "▼" 668 120\ndelay 500\nkeypress Down\nkeypress Return\nwait_log 60000 drawing the world %s\ndelay 15000\n' "$1"; }
+mode(){ printf 'keypress Escape\nwait_log 5000 pause: the menu shown\ndelay 500\nclick Button "Settings..."\nwait_log 5000 Game settings shown\ndelay 1000\nclick DropDownList "▼" 668 92\ndelay 500\nkeypress Down\nkeypress Return\nwait_log 60000 drawing the world %s\ndelay 15000\n' "$1"; }
 json(){ python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$F" "$1"; }
 
 # 1.
@@ -83,7 +85,7 @@ CHECK_PIDS+=($SERVER_PID)
 # Through the connect screen, which the rejoin comes back to; shadows,
 # Down, is unlit
 {
-	printf 'wait_log_any 30000 Join a Buildat server: shown\ndelay 500\nclick LineEdit "29500"\ndelay 300\nkeypress End\n'
+	printf 'wait_log_any 30000 Join by address: shown\ndelay 500\nclick LineEdit "localhost:29500"\ndelay 300\nkeypress End\n'
 	printf 'keypress Backspace\n%.0s' 1 2 3 4 5
 	printf 'text %s\ndelay 300\nclick Button "Join"\n' $SERVER_PORT
 	printf 'wait_log 60000 load: the world is in\ndelay 1500\n'

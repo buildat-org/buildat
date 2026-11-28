@@ -467,8 +467,13 @@ bool Graphics::SetMode(int width, int height, bool fullscreen, bool borderless, 
             else
             {
 #ifndef __EMSCRIPTEN__
+                // buildat: SDL 2.32 takes the OpenGL flag as a hint; 2.0.5
+                // had Urho3D's flags argument
                 if (!window_)
-                    window_ = SDL_CreateWindowFrom(externalWindow_, SDL_WINDOW_OPENGL);
+                {
+                    SDL_SetHint(SDL_HINT_VIDEO_FOREIGN_WINDOW_OPENGL, "1");
+                    window_ = SDL_CreateWindowFrom(externalWindow_);
+                }
                 fullscreen = false;
 #endif
             }
@@ -3220,8 +3225,14 @@ void Graphics::PrepareDraw()
             }
         }
 
-        // Finally disable unnecessary vertex attributes
-        unsigned disableVertexAttributes = impl_->enabledVertexAttributes_ & (~impl_->usedVertexAttributes_);
+        // Finally disable unnecessary vertex attributes, and (buildat) also the
+        // ones the shader reads but no bound buffer supplies: left enabled they
+        // keep the previous draw's pointer, which WebGL (Firefox) refuses as a
+        // fetch out of range and native GL reads past; disabled, the shader
+        // reads the attribute's constant value. A CustomGeometry with no
+        // texcoords (a lit shader reads iTexCoord) vanished in Firefox after a
+        // 24-vertex box was drawn before it
+        unsigned disableVertexAttributes = impl_->enabledVertexAttributes_ & (~assignedLocations);
         unsigned location = 0;
         while (disableVertexAttributes)
         {

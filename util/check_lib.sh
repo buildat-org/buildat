@@ -21,9 +21,25 @@ mkdir -p "$BUILDAT_USER_PATH/shared/vanilla" "$BUILDAT_CACHE_PATH"
 # server running. Started under `timeout N`, the parent is timeout, which
 # lives on up to N seconds.
 export BUILDAT_DIE_WITH_PARENT=1
+# A client's SDL without RandR: its X11 RandR init probes every output at
+# each start (4 bursts), and on a laptop's panel a probe is EDID/AUX
+# traffic that powers the panel and its backlight up, also while the screen
+# is locked and DPMS off -- checks starting clients every second or so kept
+# it lit (user, 2026-11-12; 0 probes with this). SDL falls back to core X
+# for the desktop's size, which the client reads only for a default window
+# size; the checks give -w.
+export SDL_VIDEO_X11_XRANDR=0
 # builtin/luanti's self-checks (the shapes, the registry, the map's round
 # trip) run only when asked ([LUANTI_SELFCHECKS_OFF]): every check asks
 export BUILDAT_LUANTI_SELFCHECKS=1
+# Kit's and floorplanner's editor text at 100 %, where the checks measured
+# their clicks; the default is 80 ([KIT_EDITOR_FONT]). A native client only.
+export BUILDAT_TEST_EDITOR_FONT="${BUILDAT_TEST_EDITOR_FONT:-100}"
+# [KIT_PHONE_EDITING] Kit's editor in its desktop layout, a touch client's
+# too (BUILDAT_TOUCH=1 is the touch mode's otherwise): where the checks'
+# clicks were measured. A native client only; util/web_drive.js asks the
+# page for the same.
+export BUILDAT_TEST_KIT_UI_MODE="${BUILDAT_TEST_KIT_UI_MODE:-1}"
 # The ci mode ([CI_TIER] 3): under BUILDAT_CI a client draws unlit unless
 # the runner names a mode -- a third to a quarter of pbr's cost on
 # llvmpipe (the item's table). Without the variable nothing changes.
@@ -339,6 +355,10 @@ web_login_steps(){
 		wait_for_log "$2" "setup code [A-Z0-9]+" 30
 		code=$(grep -ao "setup code [A-Z0-9]*" "$2" | head -1 | cut -d' ' -f3)
 		[ -n "$code" ] || { echo "no setup code ($2)"; return 1; }
+		# An admin made meanwhile (a check's native clients joined first):
+		# the make page has no code field, and the code's Tab would land on
+		# "Back to login" ([CHAT_TOP_WEB_RED])
+		! grep -aq "The server has an admin: not offered to be claimed" "$2" || code=""
 	fi
 	cat <<J
  ["waitlog", "accounts: the login page shown", 120], ["wait", 1000],
@@ -352,6 +372,19 @@ J
 	[ -z "$code" ] ||
 		echo ' ["type", "'"$code"'"], ["frames", 2], ["key", "Tab"], ["frames", 2],'
 	echo ' ["key", "Enter"], ["waitlog", "Joined as '"$1"'", 30],'
+}
+# [KIT_PALETTE_SECTIONS] The Kit editor's Place tab narrowed by its filter to
+# <text> (an entry's name; a prefab's without its brackets), so a click on
+# the entry finds it whatever the palette's length or sections. The filter
+# runs as the text changes, the frames are its rebuild's.
+#   pal_find <text>                  a native drive's lines
+#   pal_find_web <text> [click|tap]  web_drive steps, a comma after
+pal_find(){
+	printf 'click Button "palette filter clear"\nframes 2\nclick LineEdit "palette filter"\nframes 2\ntext %s\nframes 3\n' "$1"
+}
+pal_find_web(){
+	local c=${2:-click}
+	echo "[\"$c\", \"Button\", \"palette filter clear\"], [\"frames\", 2], [\"$c\", \"LineEdit\", \"palette filter\"], [\"frames\", 2], [\"type\", \"$1\"], [\"frames\", 3],"
 }
 fail(){ echo "FAIL: $*"; exit 1; }
 skip() { echo "SKIP: $*"; exit $SKIP; }
@@ -615,5 +648,15 @@ wait_quiet()
 		sleep 0.2
 	done
 	return 0
+}
+# [AITTA_KEY_IDENTITY] A public key's fingerprint (its hex, or a file of
+# it): the first 20 hex digits of the sha256 of its bytes, which name a
+# package where it is installed (installed/<fp>/<name>, "<fp>.<name>")
+aitta_fp() # <public key hex or file>
+{
+	local k=$1
+	[ -f "$k" ] && k=$(tr -d ' \n' < "$k")
+	python3 -I -c 'import hashlib, sys
+print(hashlib.sha256(bytes.fromhex(sys.argv[1])).hexdigest()[:20])' "$k"
 }
 # vim: set noet ts=4 sw=4:

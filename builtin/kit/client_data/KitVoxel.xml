@@ -1,0 +1,13 @@
+<!-- [KIT_VOXEL_FORMAT] Kit's solid voxels (Diff.xml's passes): KitVoxel.glsl with
+     the tint (module.lua's voxel_look), masked by the texture's alpha
+     ([KIT_TINT_MASK]). -->
+<technique vs="kit/KitVoxel" ps="kit/KitVoxel" vsdefines="KITTINT" psdefines="KITCUT DIFFMAP KITTINT KITTINTMASK">
+    <pass name="base" />
+    <pass name="litbase" psdefines="AMBIENT" />
+    <pass name="light" depthtest="equal" depthwrite="false" blend="add" />
+    <pass name="prepass" psdefines="PREPASS" />
+    <pass name="material" psdefines="MATERIAL" depthtest="equal" depthwrite="false" />
+    <pass name="deferred" psdefines="DEFERRED" />
+    <pass name="depth" vs="Depth" ps="Depth" />
+    <pass name="shadow" vs="Shadow" ps="Shadow" />
+</technique>

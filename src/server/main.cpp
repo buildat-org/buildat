@@ -113,8 +113,15 @@ int main(int argc, char *argv[])
 	bool unconfined = interface::os::unconfined_by_env();
 	// --connect-ports P,Q: what a boxed server may connect to beyond
 	// buildat's own ports; also BUILDAT_CONNECT_PORTS
+	if(getenv("BUILDAT_KIT_VOUCH"))
+		config.set("kit_vouch", ss_(getenv("BUILDAT_KIT_VOUCH")));
 	if(getenv("BUILDAT_CONNECT_PORTS"))
 		config.set("connect_ports", ss_(getenv("BUILDAT_CONNECT_PORTS")));
+	// [KIT_AGENT_NEXT_1] --camera-display :N: the X display the server's
+	// camera draws on where its SDL has no offscreen driver (a host's Xvfb);
+	// also BUILDAT_CAMERA_DISPLAY. Never the server's own DISPLAY
+	if(getenv("BUILDAT_CAMERA_DISPLAY"))
+		config.set("camera_display", ss_(getenv("BUILDAT_CAMERA_DISPLAY")));
 	// The launcher's owner token: kept in the config, where no game's Lua
 	// reaches, and out of the environment, where os.getenv() would
 	if(const char *token = getenv("BUILDAT_OWNER_TOKEN")){
@@ -180,6 +187,9 @@ int main(int argc, char *argv[])
 		} else if(ss_(argv[i]) == "--connect-ports" && i + 1 < argc){
 			config.set("connect_ports", ss_(argv[i + 1]));
 			take = 2;
+		} else if(ss_(argv[i]) == "--camera-display" && i + 1 < argc){
+			config.set("camera_display", ss_(argv[i + 1]));
+			take = 2;
 		} else if((ss_(argv[i]) == "--max-players" ||
 				ss_(argv[i]) == "--max-view-range" ||
 				ss_(argv[i]) == "--max-disk-mb" ||
@@ -229,16 +239,17 @@ int main(int argc, char *argv[])
 			"  -C [cache_path]      Specify cache/ path (compiled modules, the\n"
 			"                       runtime build under it); the client's -C\n"
 			"  -U [urho3d_path]     Specify Urho3D path\n"
-			"  -c [command]         Set compiler command\n"
-			"  -l [integer]         Set maximum log level (0...5)\n"
-			"  -L [log file path]   Append log to a specified file\n"
-			"  -x [module_name]     Skip compiling specified module\n"
-			"  -A [address]         Set listening address (default any: IPv6 and IPv4)\n"
-			"  -P [port]            Set network port (default 29500, or the\n"
+			"  -c [command]         Set the compiler command\n"
+			"  -l [integer]         Set the maximum log level (0...5)\n"
+			"  -L [log file path]   Append the log to this file\n"
+			"  -x [module_name]     Skip compiling this module\n"
+			"  -A [address]         Set the listening address (default any: IPv6\n"
+			"                       and IPv4)\n"
+			"  -P [port]            Set the network port (default 29500, or the\n"
 			"                       app's default_port: Starport's 29595)\n"
 			"  -W [web_client_path] Serve the web client from here\n"
 			"                       (default share_path/web)\n"
-			"  -T [proxies]         Believe X-Forwarded-For from these\n"
+			"  -T [proxies]         Trust X-Forwarded-For from these\n"
 			"                       (comma separated; default 127.0.0.1,::1)\n"
 			"  -w                   Watch served files and push changes to\n"
 			"                       connected clients (for development)\n"
@@ -252,11 +263,17 @@ int main(int argc, char *argv[])
 			"                       beyond 80, 443, 465, 587, 29500 and\n"
 			"                       29595, or \"any\" (also\n"
 			"                       BUILDAT_CONNECT_PORTS)\n"
+			"  --camera-display :N  The X display Kit's server camera draws\n"
+			"                       on where SDL has no offscreen driver\n"
+			"                       (a host's Xvfb; also\n"
+			"                       BUILDAT_CAMERA_DISPLAY)\n"
 			"  --lan-announce NAME  Announce this server to the LAN under\n"
 			"                       NAME (also BUILDAT_LAN_ANNOUNCE)\n"
-			"  --max-players N      Players at once; admins join over it\n"
-			"  --max-view-range N   The world sent to a client, in voxels\n"
-			"  --max-disk-mb N      What the app may write (its saves,\n"
+			"  --max-players N      The most players at once; admins can join\n"
+			"                       past it\n"
+			"  --max-view-range N   How far the world is sent to a client, in\n"
+			"                       voxels\n"
+			"  --max-disk-mb N      How much the app may write (its saves,\n"
 			"                       games, cache); over it a world forgets\n"
 			"                       land nobody changed, and at it nothing\n"
 			"                       new is generated (--max-world-mb)\n"
@@ -539,6 +556,16 @@ int main(int argc, char *argv[])
 	// [CLIENT_WASM] Looked for before the box, which is given their
 	// directories to read
 	server::find_wasm_toolchain(config);
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+	// [AITTA_BUILD_MEM] The builds' cgroup before the camera's launcher is
+	// forked: it would share the server's cgroup, which is then refused
+	if(!unconfined)
+		server::make_build_cgroup();
+	// [KIT_AGENT_NEXT_1] The camera's launcher, outside the box and before
+	// any thread (confine.h)
+	if(!config.get<bool>("compile_only") && !free_run && !boxed)
+		server::start_camera_launcher(config, module_path);
+#endif
 	// [PROCESS_SANDBOX]: the box, before anything of the app is loaded.
 	// Where it cannot be made the server refuses to start (decided
 	// 2026-10-02), and says how to start it anyway.

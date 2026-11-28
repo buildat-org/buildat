@@ -22,6 +22,10 @@ struct PlayersHost
 	virtual void joined(size_t peer, Player &pl) = 0;
 	// A skip of time running: the players held
 	virtual bool skipping() = 0;
+	// [KIT] stage 6a: a player dug or placed at x, y, z; the inventory
+	// as just sent (Kit reads its counts)
+	virtual void wrote(size_t peer, int x, int y, int z){}
+	virtual void items_sent(size_t peer){}
 protected:
 	~PlayersHost() {}
 };
@@ -100,6 +104,14 @@ struct Players: public luanti_session::Game, public MobsHost
 		send_time(peer);
 		host.send_end(peer);
 		host.send_world(peer);
+		// [SK_WEB_INTRO_LATE] The how-to-play with the world, not once the
+		// client is in: sent then, it came behind the sections round the
+		// player (a slow web join handled it 5 s late), and a web client's
+		// pointer lock rule had opened the pause menu under it by then
+		if(pl.intro){
+			pl.intro = false;
+			host.send_intro(peer);
+		}
 		host.joined(peer, pl);
 		world.load_points_dirty = true;
 		log_i(MODULE, "skeldat: %s joins at (%.1f, %.1f, %.1f)", cs(name),
@@ -114,10 +126,6 @@ struct Players: public luanti_session::Game, public MobsHost
 		// is in, its screens up by then (the join's was sent before)
 		if(it != all.end() && it->second.hp <= 0)
 			send_stats(peer, it->second);
-		if(it != all.end() && it->second.intro){
-			it->second.intro = false;
-			host.send_intro(peer);
-		}
 	}
 
 	void remove_player(const ss_ &name){}
@@ -363,6 +371,7 @@ struct Players: public luanti_session::Game, public MobsHost
 		pl.cy = pl.y;
 		pl.cz = pl.z;
 		pl.check_t = world.time;
+		pl.check_us = interface::os::time_us();
 		pl.check_air = false;
 		pl.moved = true;
 		pl.places = (pl.places + 1) & PLACES_MASK;
@@ -451,6 +460,7 @@ struct Players: public luanti_session::Game, public MobsHost
 				list_text("craft", pl.craft)+
 				list_text("craftresult", pl.craftresult)+
 				list_text("craftpreview", preview));
+		host.items_sent(peer);
 	}
 
 	void send_furnace(const ss_ &at)
@@ -771,6 +781,7 @@ struct Players: public luanti_session::Game, public MobsHost
 		// again at midnight
 		world.set_node(x, y, z, n->name == "skeldat:apple_fruit" ?
 				world.id_of("skeldat:apple_branch") : ID_AIR);
+		host.wrote(peer, x, y, z);
 		if(cap && cap->uses > 0){
 			tool.wear += skeldat::WEAR_MAX / cap->uses;
 			if(tool.wear >= skeldat::WEAR_MAX)
@@ -857,6 +868,7 @@ struct Players: public luanti_session::Game, public MobsHost
 		if(n->groups.count("leaves"))
 			param = 1;
 		world.set_node(x, y, z, id, param);
+		host.wrote(peer, x, y, z);
 		log_i(MODULE, "skeldat: %s places %s at %s", cs(pl.name),
 				cs(n->name), cs(pos_key(x, y, z)));
 		if(n->name == "skeldat:furnace" || n->name == "skeldat:lantern")
@@ -1046,13 +1058,19 @@ struct Players: public luanti_session::Game, public MobsHost
 	// (2026-10-15); spread them over the second when there are many
 	void check_moves()
 	{
+		const int64_t now_us = interface::os::time_us();
 		for(auto &pair : all){
 			const size_t peer = pair.first;
 			Player &pl = pair.second;
 			host.update_role(peer, pl, false);
 			if(!pl.placed)
 				continue;
-			const float dt = (float)(world.time - pl.check_t);
+			// [SK_HONEST_PULL_FLAKE] The longer of the game's time and the
+			// wall clock's since the last check: a tick of 4.8 s under
+			// load moved the game's clock on a second, and an honest walk
+			// of 10.8 voxels in the 2.7 s it took was pulled back
+			const float dt = (float)std::max(world.time - pl.check_t,
+					(now_us - pl.check_us) / 1e6);
 			skeldat::move_check::Board bd;
 			bd.on = pl.board_seen;
 			bd.v0 = pl.check_v;
@@ -1065,6 +1083,7 @@ struct Players: public luanti_session::Game, public MobsHost
 				pl.cy = pl.y;
 				pl.cz = pl.z;
 				pl.check_t = world.time;
+				pl.check_us = now_us;
 				pl.check_air = false;
 				pl.check_v = 0;
 				pl.board_air = 0;
@@ -1081,6 +1100,7 @@ struct Players: public luanti_session::Game, public MobsHost
 				pl.cy = pl.y;
 				pl.cz = pl.z;
 				pl.check_t = world.time;
+				pl.check_us = now_us;
 				pl.check_air = v.air;
 				pl.check_v = v.speed;
 				pl.board_air = bd.on && v.air ? bd.air + 1 : 0;

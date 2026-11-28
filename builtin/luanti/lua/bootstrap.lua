@@ -1077,8 +1077,8 @@ local ACCOUNT_COMMANDS = {setpassword = true, clearpassword = true}
 function core.__chat_message(name, message)
 	local command = message:match("^/(%S+)")
 	if core.__public and command and ACCOUNT_COMMANDS[command] then
-		core.chat_send_player(name, "Passwords are this server's accounts': " ..
-				"change yours in the menu")
+		core.chat_send_player(name, "Passwords belong to this server's " ..
+				"accounts: change yours in the menu")
 		return true
 	end
 	for _, cb in ipairs(core.registered_on_chat_messages or {}) do
@@ -1528,10 +1528,14 @@ end
 -- fly, fast, noclip, settime and the rest -- and a hosted server hands out
 -- default_privs and nothing more. A world opened through the launcher is
 -- somebody's own world, so this is true unless the world says otherwise.
+-- [LUANTI_IS_SINGLEPLAYER] Until its owner opens it to the LAN: a hosted
+-- game is not singleplayer, from then on for the rest of the server's
+-- life. A mod that read it while loading keeps what it read.
 function core.is_singleplayer()
 	-- A public server's is not ([VANILLA_PUBLIC] 3): apps/vanilla sets
 	-- core.__public before the game loads
-	if core.__public then
+	if core.__public or (__luanti_accounts and
+			__luanti_accounts("lan_open") == "1") then
 		return false
 	end
 	return core.settings:get_bool("singleplayer", true)
@@ -1736,12 +1740,14 @@ end
 -- one on every dig of a node whose definition has an after_dig_node, so this
 -- is what makes those callbacks work at all.
 --
--- simplified: in memory, so it is gone when the server stops. Putting it in
--- the save is step 5c of doc/plan/world_persistence_plan.md -- "with M4, not
--- before it" -- and until then a chest remembers what is in it for as long
--- as the server runs and no longer. Worth knowing before building on it.
+-- In memory for the sections the module has taken in; saved as voxelworld's
+-- voxel owners, an entry per position (node_meta.h, [KIT]).
 
 local node_meta = {}
+-- [LUANTI_META_FAR_WRITE] The section of a position taken in, its saved
+-- metadata loaded, before anything reads or writes the position's: a
+-- position with no entry may be in a section the module has not taken in
+local __take_in_meta = __luanti_take_in_meta
 
 -- core.fix_light(pos1, pos2) -> true: the light in the box worked out again
 -- now, ahead of the tick's own relight queue (which a flooding ocean keeps
@@ -2074,6 +2080,10 @@ function core.get_meta(pos)
 	local key = pos_key(x, y, z)
 	local meta = node_meta[key]
 	if meta == nil then
+		__take_in_meta(x, y, z)
+		meta = node_meta[key]
+	end
+	if meta == nil then
 		meta = core.__new_metadata({})
 		-- A node's metadata carries an inventory and an item stack's does
 		-- not, which is the whole difference between the two in Luanti as
@@ -2141,11 +2151,12 @@ end
 -- An inventory is stacks and a stack is an object, so what goes in is what
 -- ItemStack() takes back.
 --
--- A blob per section, written when voxelworld unloads that section and read
--- when it loads it again, which is how Luanti keeps a block's metadata with
--- the block. What is in memory is what the loaded sections hold.
---
--- See step 5c of doc/plan/world_persistence_plan.md.
+-- [KIT] A string per position (core.serialize() of fields and lists), an
+-- entry of voxelworld's voxel owners, which keeps it with its section: the
+-- module hands them over at a checkpoint and when the section unloads, and
+-- back when it loads, which is how Luanti keeps a block's metadata with the
+-- block. What is in memory is what the loaded sections hold. Between here
+-- and the module they go as flat lists: x, y, z, data, x, y, z, data, ...
 
 -- One metadata object as the save holds it, or nil for one that holds
 -- nothing: an inventory is stacks and a stack is an object, so what goes in
@@ -2217,15 +2228,16 @@ end
 -- the place to keep one is here.
 function core.__take_node_meta(x0, y0, z0, x1, y1, z1)
 	local out = {}
-	local n = 0
 	for key, meta in pairs(node_meta) do
 		local p = meta.pos
 		if p and p.x >= x0 and p.x <= x1 and p.y >= y0 and p.y <= y1 and
 				p.z >= z0 and p.z <= z1 then
 			local saved = save_one_meta(meta)
 			if saved then
-				out[key] = saved
-				n = n + 1
+				out[#out + 1] = p.x
+				out[#out + 1] = p.y
+				out[#out + 1] = p.z
+				out[#out + 1] = core.serialize(saved)
 			end
 			node_meta[key] = nil
 			-- The timers in it stop with it, the way Luanti's do; a
@@ -2234,41 +2246,44 @@ function core.__take_node_meta(x0, y0, z0, x1, y1, z1)
 			core.__drop_node_timer(key)
 		end
 	end
-	if n == 0 then
-		return "", 0
-	end
-	return core.serialize(out), n
+	return out
 end
 
--- The same, grouped by the section each position is in: what the one-blob
--- save is turned into, once, the first time a world made by an older build
--- is opened. The key is the section, as "x,y,z".
-function core.__regroup_node_meta(section_size)
+-- Every position that has anything, left in memory: a checkpoint's, and
+-- the importer's
+function core.__dump_node_meta()
 	local out = {}
-	local n = 0
-	for key, meta in pairs(node_meta) do
+	for _, meta in pairs(node_meta) do
 		local saved = save_one_meta(meta)
 		local p = meta.pos
 		if saved and p then
-			local sx = math.floor(p.x / section_size)
-			local sy = math.floor(p.y / section_size)
-			local sz = math.floor(p.z / section_size)
-			local sk = sx .. "," .. sy .. "," .. sz
-			local group = out[sk]
-			if group == nil then
-				group = {}
-				out[sk] = group
-			end
-			group[key] = saved
-			n = n + 1
+			out[#out + 1] = p.x
+			out[#out + 1] = p.y
+			out[#out + 1] = p.z
+			out[#out + 1] = core.serialize(saved)
 		end
 	end
-	local flat = {}
-	for sk, group in pairs(out) do
-		flat[#flat + 1] = sk
-		flat[#flat + 1] = core.serialize(group)
+	return out
+end
+
+-- An older save's blob ({["x,y,z"] = saved, ...}, the whole world's or a
+-- section's) as a flat list, for the module's migration
+function core.__split_node_meta(data)
+	local t = core.deserialize(data, true)
+	local out = {}
+	if type(t) ~= "table" then
+		return out
 	end
-	return flat, n
+	for key, saved in pairs(t) do
+		local x, y, z = string.match(key, "^(-?%d+),(-?%d+),(-?%d+)$")
+		if x and type(saved) == "table" then
+			out[#out + 1] = tonumber(x)
+			out[#out + 1] = tonumber(y)
+			out[#out + 1] = tonumber(z)
+			out[#out + 1] = core.serialize(saved)
+		end
+	end
+	return out
 end
 
 -- What both the save and the importer put back: fields as strings and
@@ -2287,18 +2302,13 @@ function core.__set_node_meta(pos, fields, lists)
 	end
 end
 
-function core.__load_node_meta(data)
-	local t = core.deserialize(data)
-	if type(t) ~= "table" then
-		return 0
-	end
+function core.__load_node_meta(flat)
 	local n = 0
-	for key, saved in pairs(t) do
-		local x, y, z = string.match(key, "^(-?%d+),(-?%d+),(-?%d+)$")
-		if x then
-			core.__set_node_meta(
-					{x = tonumber(x), y = tonumber(y), z = tonumber(z)},
-					saved.fields, saved.inventory)
+	for i = 1, #flat - 3, 4 do
+		local saved = core.deserialize(flat[i + 3], true)
+		if type(saved) == "table" then
+			core.__set_node_meta({x = flat[i], y = flat[i + 1],
+					z = flat[i + 2]}, saved.fields, saved.inventory)
 			n = n + 1
 		end
 	end
@@ -2417,8 +2427,9 @@ function core.set_node(pos, node)
 	end
 	__set_node(x, y, z, id, param1, param2)
 	-- "Any existing metadata is deleted", which is what separates set_node
-	-- from swap_node; see core.get_meta(). The timer goes with it: it was
-	-- the old node's.
+	-- from swap_node; see core.get_meta(), and the saved one too. The timer
+	-- goes with it: it was the old node's.
+	__take_in_meta(x, y, z)
 	node_meta[pos_key(x, y, z)] = nil
 	node_timers[pos_key(x, y, z)] = nil
 	local newdef = core.registered_nodes[core.get_name_from_content_id(id)]
@@ -2826,6 +2837,7 @@ function core.bulk_set_node(positions, node)
 		end
 		local x, y, z = to_pos(pos)
 		__set_node(x, y, z, id, param1, param2)
+		__take_in_meta(x, y, z)
 		node_meta[pos_key(x, y, z)] = nil
 		node_timers[pos_key(x, y, z)] = nil
 		if newdef and newdef.on_construct then
@@ -3765,27 +3777,17 @@ end
 
 -- The server's admins ([VANILLA_PUBLIC] 3): every privilege, in every world.
 -- apps/vanilla says who they are, from builtin/accounts, and again when
--- that changes.
+-- that changes. [VANILLA_OWNER_ACCOUNT] The launcher's owner is one: it
+-- logs in through builtin/accounts as everyone does, and its every
+-- privilege is its account's admin.
 core.__admins = {}
 function core.__set_admin(name, on)
 	core.__admins[name] = on and true or nil
 	core.__send_privs(name)
 end
 
--- The singleplayer's name, which vanilla gives only to the launcher's own
--- client (the owner token, builtin/accounts): every other peer is
--- client<n>, and singleplayer mode's every privilege is the owner's alone
--- -- another user on the machine reaches 127.0.0.1 too, and the LAN does
--- once the game is opened to it ([SECURITY_RUN_1])
-local singleplayer_name = os.getenv("BUILDAT_LUANTI_NAME")
-if singleplayer_name == nil or singleplayer_name == "" then
-	singleplayer_name = "singleplayer"
-end
-core.__singleplayer_name = singleplayer_name
-
 function core.get_player_privs(name)
-	if (core.is_singleplayer() and name == singleplayer_name) or
-			core.__admins[name] then
+	if core.__admins[name] then
 		local all = {}
 		for priv, _ in pairs(core.registered_privileges or {}) do
 			all[priv] = true
@@ -3795,6 +3797,62 @@ function core.get_player_privs(name)
 	local handler = core.get_auth_handler and core.get_auth_handler()
 	local entry = handler and handler.get_auth and handler.get_auth(name)
 	return (entry and entry.privileges) or {}
+end
+
+-- [VANILLA_OWNER_ACCOUNT] (b) **The world's privileges per account**, for
+-- vanilla's admin page: core.__world_privs(names) is
+-- {"priv,priv,...", name, "priv,...", name, ...}, the registered privileges
+-- first, then each name's in the world's auth table (default_privs for a
+-- name with no entry, which it gets at its first join); an admin's are
+-- those stored, under the every privilege it has while an admin.
+local function stored_privs(name)
+	local handler = core.get_auth_handler()
+	local entry = handler.get_auth(name)
+	if entry then
+		return table.copy(entry.privileges)
+	end
+	return core.string_to_privs(core.settings:get("default_privs") or "")
+end
+local function privs_csv(privs)
+	local list = {}
+	for priv, on in pairs(privs) do
+		if on then
+			list[#list + 1] = priv
+		end
+	end
+	table.sort(list)
+	return table.concat(list, ",")
+end
+function core.__world_privs(names)
+	local all = {}
+	for priv, _ in pairs(core.registered_privileges) do
+		all[priv] = true
+	end
+	local out = {privs_csv(all)}
+	for _, name in ipairs(type(names) == "table" and names or {}) do
+		out[#out + 1] = tostring(name)
+		out[#out + 1] = privs_csv(stored_privs(tostring(name)))
+	end
+	return out
+end
+-- core.__set_world_priv({name, priv, on}): one privilege granted or
+-- revoked in the auth table, the grant and revoke callbacks run and the
+-- player's client told, as /grant and /revoke do; "" when done, else why
+-- not
+function core.__set_world_priv(t)
+	local name, priv = type(t) == "table" and t[1], type(t) == "table" and t[2]
+	if type(name) ~= "string" or name == "" or type(priv) ~= "string" then
+		return "malformed"
+	end
+	if not core.registered_privileges[priv] then
+		return "no privilege " .. priv
+	end
+	local privs = stored_privs(name)
+	privs[priv] = t[3] and true or nil
+	core.get_auth_handler().set_privileges(name, privs)
+	core.log("action", "[VANILLA_OWNER_ACCOUNT] " .. priv .. " " ..
+			(t[3] and "granted to " or "revoked from ") .. name)
+	return ""
 end
 
 -- The player's privileges to their client, sorted, on join and whenever

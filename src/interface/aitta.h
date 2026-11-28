@@ -3,6 +3,7 @@
 #pragma once
 #include "core/types.h"
 #include "core/json.h"
+#include <functional>
 
 namespace interface
 {
@@ -35,6 +36,38 @@ namespace interface
 				return "it needs a newer Buildat (engine API "+itos(api)+
 						"; this one runs "+itos(ENGINE_API_MIN)+"-"+
 						itos(ENGINE_API)+")";
+			return "";
+		}
+		// [KIT_API_1] Kit's file format ("kit" at the top of a game's
+		// composition, the authored row and a prefab) and its script level
+		// ("api" there, "kit_api" in a Kit kind's meta.json) this Buildat
+		// reads up to. A newer one is refused, never loaded half-way;
+		// "kit" is raised when a file's structure changes, "api" only by a
+		// game's builder
+		static const int KIT_FORMAT = 1;
+		static const int KIT_API = 1;
+		// The refusal of what a newer Buildat made: what, "Kit format 2";
+		// reads, "reads up to Kit format 1"; by, the Buildat that wrote it
+		// if known ("" not)
+		static inline ss_ kit_newer(const ss_ &what, const ss_ &reads,
+				const ss_ &by = "")
+		{
+			return "This game was made with a newer Buildat ("+what+
+					(by.empty() ? ss_() : ", Buildat "+by.substr(0, 40))+
+					"). This Buildat "+reads+". Update Buildat to open it.";
+		}
+		// "" when this Buildat reads a file's "kit" and "api" (none: a file
+		// from before, format and level 1), else kit_newer()'s
+		static inline ss_ kit_level_refusal(const json::Value &file,
+				const ss_ &by = "")
+		{
+			const json::Value &k = file.get("kit"), &a = file.get("api");
+			if(k.is_number() && k.as_number() > KIT_FORMAT)
+				return kit_newer("Kit format "+itos((int64_t)k.as_number()),
+						"reads up to Kit format "+itos(KIT_FORMAT), by);
+			if(a.is_number() && a.as_number() > KIT_API)
+				return kit_newer("Kit API "+itos((int64_t)a.as_number()),
+						"reads up to Kit API "+itos(KIT_API), by);
 			return "";
 		}
 
@@ -93,8 +126,20 @@ namespace interface
 				const ss_ &key_path, const ss_ &out_dir);
 		// "app", "extension" ([AITTA] step 3's second kind): a client
 		// extension, run in the client's sandbox under the name
-		// "<author>__<name>", or "world" ([WORLD_PACKAGES], install_world())
+		// "<author>__<name>", "world" ([WORLD_PACKAGES], install_world()),
+		// "remix" or "kit" ([KIT] stage 5: component types, prefabs and
+		// voxel types, installed into a server's composition by Kit),
+		// "template" or "scene" ([KIT_SCENE_PACKAGES]: one scene of a
+		// project, added to another by Kit; template_refusal() checks both)
 		ss_ kind_of(const json::Value &m);
+		// [KIT_TEMPLATES] Why a directory is no template's, "" when it is one
+		ss_ template_refusal(const ss_ &dir);
+		// [KIT_PROJECT_EXPORT] A zip of {name, data}, each deflated, as
+		// pack() writes one (unsigned here)
+		ss_ zip_files(const sv_<std::pair<ss_, ss_>> &files);
+
+		// a < b in SemVer's order
+		bool version_less(const ss_ &a, const ss_ &b);
 
 		// A SemVer 2.0 version, 40 characters at most
 		bool semver_ok(const ss_ &v);
@@ -102,7 +147,9 @@ namespace interface
 		// [LUANTI_APP_PACKAGES] The app a variant is made on ([GAME_BASE]):
 		// its manifest's "base", a plain name -- an app beside app_dir, as
 		// in the tree, else one shipped in <share_path>/apps -- or
-		// "<author>.<name>", an installed package: the newest installed
+		// "<author>.<name>", an installed package (resolve_installed(), on
+		// the Aitta in app_dir's .aitta_from; the key it resolved to kept
+		// in app_dir's .aitta_base and followed after): the newest installed
 		// version, or with "base_version" the newest of its major at that
 		// version or above. The base's directory; "" with *why empty for
 		// no base, "" with *why set for one not there.
@@ -122,19 +169,30 @@ namespace interface
 		// with the key in key_path. Returns the zip's path; throws why not.
 		ss_ pack(const ss_ &app_dir, const ss_ &key_path, const ss_ &out_dir);
 
+		// **A package is its key and its name** ([AITTA_KEY_IDENTITY]):
+		// <fp>/<name>, fp the signing key's fingerprint, the first
+		// FINGERPRINT_LEN hex digits of the sha256 of its 65 bytes. Two
+		// Aittas may each bind an author "alice"; their packages are two.
+		// The manifest's "author" is a name to show, and which Aitta
+		// vouches for it (vouch()) says whose. "" for no key.
+		static const size_t FINGERPRINT_LEN = 20;
+		ss_ fingerprint(const ss_ &public_hex);
+		bool fingerprint_ok(const ss_ &s);
+
 		// Checks a release -- the hash, the signature, the manifest, the
 		// engine API -- and unpacks it into
-		// <user>/installed/<author>/<name>/<version>/. The first install of
-		// an author/name keeps its key, and a later version signed by
-		// another key is refused. Returns the directory; throws why not.
-		// review: a reviewer's playtest ([AITTA_REVIEW]), an app only, into
-		// <user>/review/<author>__<name>/<version>/, no key kept, over one
-		// there was.
+		// <user>/installed/<fp>/<name>/<version>/: a version of another
+		// key is another package. Returns the directory; throws why not.
+		// from: the Aitta it came from, in the version's .aitta_from,
+		// which its references to other packages resolve on
+		// (resolve_installed()). review: a reviewer's playtest
+		// ([AITTA_REVIEW]), an app only, into
+		// <user>/review/<fp>__<name>/<version>/, over one there was.
 		// share_path given: a variant whose base is not there (find_base())
 		// is refused, naming it.
 		ss_ install(const ss_ &zip_path, const ss_ &sig_path,
 				const ss_ &user_path, bool review = false,
-				const ss_ &share_path = "");
+				const ss_ &share_path = "", const ss_ &from = "");
 
 		// [AITTA_NATIVE_WASM] What an installed release's .wasm built by its
 		// Aitta are kept in, in the version's directory
@@ -157,13 +215,91 @@ namespace interface
 		sv_<ss_> fetch_built_wasm(const ss_ &aitta,
 				const json::Value &web_wasm, const ss_ &version_dir);
 
+		// [AITTA_KEY_IDENTITY] A package named as its manifests name one
+		// -- "<author>/<name>" (a Kit dependency), "<author>.<name>" (a
+		// base, a world's app), "<author>__<name>" (an extension) --
+		// resolved to an installed one: the fingerprint of the one whose
+		// manifest's author that is, from the Aitta `from` (its
+		// .aitta_from); with from "" (a local file), the only one by that
+		// author and name. "" and *why for none or more than one.
+		ss_ resolve_installed(const ss_ &user_path, const ss_ &author,
+				const ss_ &name, const ss_ &from, ss_ *why);
+
+		// **Who vouches for a key**: the Aitta's own word, its
+		// GET <aitta>/api/v1/aitta/info?key=<key>, whose "author" is the
+		// one it binds the key to -- never what a package or an uploading
+		// client says. vouch_answer(): that answer's body read against the
+		// manifest's author, "" or why not. vouch(): the GET (blocking) and
+		// the same.
+		ss_ vouch_answer(const ss_ &body, const ss_ &author);
+		ss_ vouch(const ss_ &aitta, const ss_ &public_hex, const ss_ &author);
+		// The vouch a server asks for a client that named the Aitta
+		// (Kit's install of a package): the server's GET to a host it was
+		// told, so its reach is narrowed. The Aitta is an origin,
+		// https://host[:port] and nothing after it; its name's addresses
+		// each a public one (none private, link-local, CGNAT, multicast,
+		// unspecified, or loopback: loopback, and http with it, only with
+		// loopback_ok, which a caller gives where the asking client is on
+		// the server's machine itself and reaches its loopback already);
+		// then one GET to the address checked (http_get_pinned): no
+		// redirect, VOUCH_MAX_BYTES, VOUCH_TIMEOUT_S. "" when it vouches,
+		// else why not.
+		static const size_t VOUCH_MAX_BYTES = 4096;
+		static const long VOUCH_TIMEOUT_S = 5;
+		ss_ vouch_guarded(const ss_ &aitta, const ss_ &public_hex,
+				const ss_ &author, bool loopback_ok);
+		// An address a server's GET to a host a client named may go to
+		// (vouch_guarded()): a numeric v4 or v6
+		bool public_address(const ss_ &ip, bool loopback_ok);
+		// The host an Aitta's address names ("aitta.buildat.org",
+		// "127.0.0.1:8080"), for showing whose an author is
+		ss_ aitta_host(const ss_ &aitta);
 		// [ALPHA_BUILDS] Why an engine of this version does not publish to
 		// this address, "" when it does: an alpha stays off the official
 		// Aitta, by the actual name and not the BUILDAT_AITTA_DEFAULT a check
 		// or a test Aitta sets. A build could be changed to go past it: it
 		// keeps people's test packages out of the list, and it is no
-		// protection of the list.
-		ss_ publish_refusal(const ss_ &version, const ss_ &aitta);
+		// protection of the list. [ALPHA_KIT_PACKAGES_PUBLIC] A release of
+		// Kit's kinds (kit_kind(): kit, template, scene) goes there from an
+		// alpha too: no stable client installs them. kind: the release's
+		// manifest's (kind_of()), "" not known (a page): refused
+		ss_ publish_refusal(const ss_ &version, const ss_ &aitta,
+				const ss_ &kind = "");
+		bool kit_kind(const ss_ &kind);
+		// A release zip's manifest's kind (kind_of()), "" for none
+		ss_ release_kind(const ss_ &zip_path);
+		// A Kit kind's manifest's "buildat_version" (pack() writes it) when
+		// it is another than this engine's: " (made with 0.8.0-alpha.26;
+		// this is 0.8.0-alpha.30)", for a refusal where it loads; else ""
+		ss_ made_with(const json::Value &m);
+		// [KIT_SERVER_PUBLISH] An Aitta a server's admin listed, trusted as
+		// typed (http, LAN and loopback too): listed_origin() its
+		// http(s)://host[:port] as it is compared ("" not one); listed_get()
+		// one GET of origin+path to its name's first address
+		// (http_get_pinned): no redirect, max_bytes, timeout_s. Blocking;
+		// throws as http_get does
+		ss_ listed_origin(const ss_ &aitta);
+		ss_ listed_get(const ss_ &origin, const ss_ &path, size_t max_bytes,
+				long timeout_s);
+		// vouch() through listed_get(): "" when the Aitta binds the key to
+		// author, else why not
+		ss_ listed_vouch(const ss_ &origin, const ss_ &public_hex,
+				const ss_ &author);
+		// A release up to an Aitta (`buildat aitta publish`'s): its .sig,
+		// then the zip in the pieces upload_begin names, a refusal for the
+		// Aitta's rate waited out (note() told). Blocking; the Aitta's
+		// "result" ("listed", ...), or throws its error
+		ss_ upload(const ss_ &aitta, const ss_ &sig, const ss_ &zip,
+				std::function<void(const ss_&)> note = nullptr);
+		// An installed key's vouch, <user>/installed/<fp>/.vouch
+		// ({"aitta", "author"}), written by the installing client after
+		// its own vouch() (or a GET of its own to the same address) and
+		// read for the tile's "alice (aitta.buildat.org)" or "alice
+		// (unverified)". record_vouch() writes it; installed_vouch()
+		// reads it: the Aitta's address, "" for unverified.
+		void record_vouch(const ss_ &user_path, const ss_ &fp,
+				const ss_ &aitta, const ss_ &author);
+		ss_ installed_vouch(const ss_ &user_path, const ss_ &fp);
 
 		// [WORLD_PACKAGES] A world: a save on top of a named app ("kind":
 		// "world", "app", "app_version", "buildat_version"), its save

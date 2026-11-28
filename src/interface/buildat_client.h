@@ -253,6 +253,8 @@ BUILDAT_CLIENT_IMPORT("Component.enabled=boolean", buildat_c_Component_set_enabl
 BUILDAT_CLIENT_IMPORT("Octree:GetDrawables(BoundingBox):table", buildat_c_Octree_GetDrawables)
 BUILDAT_CLIENT_IMPORT("Drawable.castShadows:boolean", buildat_c_Drawable_get_castShadows)
 BUILDAT_CLIENT_IMPORT("Drawable.castShadows=boolean", buildat_c_Drawable_set_castShadows)
+BUILDAT_CLIENT_IMPORT("Drawable.drawDistance:number", buildat_c_Drawable_get_drawDistance)
+BUILDAT_CLIENT_IMPORT("Drawable.drawDistance=number", buildat_c_Drawable_set_drawDistance)
 BUILDAT_CLIENT_IMPORT("Drawable.worldBoundingBox:BoundingBox", buildat_c_Drawable_get_worldBoundingBox)
 BUILDAT_CLIENT_IMPORT("Drawable.worldBoundingBox=BoundingBox", buildat_c_Drawable_set_worldBoundingBox)
 BUILDAT_CLIENT_IMPORT("CustomGeometry:BeginGeometry(number,number)", buildat_c_CustomGeometry_BeginGeometry)
@@ -382,6 +384,8 @@ BUILDAT_CLIENT_IMPORT("Material.cullMode:number", buildat_c_Material_get_cullMod
 BUILDAT_CLIENT_IMPORT("Material.cullMode=number", buildat_c_Material_set_cullMode)
 BUILDAT_CLIENT_IMPORT("Material.fillMode:number", buildat_c_Material_get_fillMode)
 BUILDAT_CLIENT_IMPORT("Material.fillMode=number", buildat_c_Material_set_fillMode)
+BUILDAT_CLIENT_IMPORT("Material.renderOrder:number", buildat_c_Material_get_renderOrder)
+BUILDAT_CLIENT_IMPORT("Material.renderOrder=number", buildat_c_Material_set_renderOrder)
 BUILDAT_CLIENT_IMPORT("Material.shadowCullMode:number", buildat_c_Material_get_shadowCullMode)
 BUILDAT_CLIENT_IMPORT("Material.shadowCullMode=number", buildat_c_Material_set_shadowCullMode)
 BUILDAT_CLIENT_IMPORT("Texture:SetNumLevels(number)", buildat_c_Texture_SetNumLevels)
@@ -604,6 +608,7 @@ BUILDAT_CLIENT_IMPORT("UIElement:GetName():string", buildat_c_UIElement_GetName)
 BUILDAT_CLIENT_IMPORT("UIElement:GetNumChildren():number", buildat_c_UIElement_GetNumChildren)
 BUILDAT_CLIENT_IMPORT("UIElement:GetText():any", buildat_c_UIElement_GetText)
 BUILDAT_CLIENT_IMPORT("UIElement:GetTypeName():string", buildat_c_UIElement_GetTypeName)
+BUILDAT_CLIENT_IMPORT("UIElement:GetVar(string):any", buildat_c_UIElement_GetVar)
 BUILDAT_CLIENT_IMPORT("UIElement:HasFocus():boolean", buildat_c_UIElement_HasFocus)
 BUILDAT_CLIENT_IMPORT("UIElement:HasRecursiveFocus():any", buildat_c_UIElement_HasRecursiveFocus)
 BUILDAT_CLIENT_IMPORT("UIElement:IsCaretOnLastRow():boolean", buildat_c_UIElement_IsCaretOnLastRow)
@@ -702,6 +707,8 @@ BUILDAT_CLIENT_IMPORT("BorderImage.texture:Texture2D", buildat_c_BorderImage_get
 BUILDAT_CLIENT_IMPORT("BorderImage.texture=Texture2D", buildat_c_BorderImage_set_texture)
 BUILDAT_CLIENT_IMPORT("BorderImage.tiled:boolean", buildat_c_BorderImage_get_tiled)
 BUILDAT_CLIENT_IMPORT("BorderImage.tiled=boolean", buildat_c_BorderImage_set_tiled)
+BUILDAT_CLIENT_IMPORT("Window.modalShadeColor:Color", buildat_c_Window_get_modalShadeColor)
+BUILDAT_CLIENT_IMPORT("Window.modalShadeColor=Color", buildat_c_Window_set_modalShadeColor)
 BUILDAT_CLIENT_IMPORT("View3D:GetViewport():any", buildat_c_View3D_GetViewport)
 BUILDAT_CLIENT_IMPORT("View3D:QueueUpdate()", buildat_c_View3D_QueueUpdate)
 BUILDAT_CLIENT_IMPORT("View3D:SetView(Scene,Camera,boolean?):any", buildat_c_View3D_SetView)
@@ -713,6 +720,8 @@ BUILDAT_CLIENT_IMPORT("Button.pressedOffset:IntVector2", buildat_c_Button_get_pr
 BUILDAT_CLIENT_IMPORT("Button.pressedOffset=IntVector2", buildat_c_Button_set_pressedOffset)
 BUILDAT_CLIENT_IMPORT("CheckBox.checked:boolean", buildat_c_CheckBox_get_checked)
 BUILDAT_CLIENT_IMPORT("CheckBox.checked=boolean", buildat_c_CheckBox_set_checked)
+BUILDAT_CLIENT_IMPORT("LineEdit.childOffset:IntVector2", buildat_c_LineEdit_get_childOffset)
+BUILDAT_CLIENT_IMPORT("LineEdit.childOffset=IntVector2", buildat_c_LineEdit_set_childOffset)
 BUILDAT_CLIENT_IMPORT("LineEdit.clipBorder:IntRect", buildat_c_LineEdit_get_clipBorder)
 BUILDAT_CLIENT_IMPORT("LineEdit.clipBorder=IntRect", buildat_c_LineEdit_set_clipBorder)
 BUILDAT_CLIENT_IMPORT("LineEdit.cursor:any", buildat_c_LineEdit_get_cursor)
@@ -870,6 +879,7 @@ BUILDAT_CLIENT_IMPORT("Cursor.useSystemShapes=boolean", buildat_c_Cursor_set_use
 BUILDAT_CLIENT_IMPORT("Text3D:SetAlignment(number,number)", buildat_c_Text3D_SetAlignment)
 BUILDAT_CLIENT_IMPORT("Text3D:SetColor(Color)", buildat_c_Text3D_SetColor)
 BUILDAT_CLIENT_IMPORT("Text3D:SetFont(Font,number?):boolean", buildat_c_Text3D_SetFont)
+BUILDAT_CLIENT_IMPORT("Text3D:SetTextAlignment(number)", buildat_c_Text3D_SetTextAlignment)
 BUILDAT_CLIENT_IMPORT("Text3D.effectColor:Color", buildat_c_Text3D_get_effectColor)
 BUILDAT_CLIENT_IMPORT("Text3D.effectColor=Color", buildat_c_Text3D_set_effectColor)
 BUILDAT_CLIENT_IMPORT("Text3D.effectStrokeThickness:number", buildat_c_Text3D_get_effectStrokeThickness)
@@ -880,6 +890,7 @@ BUILDAT_CLIENT_IMPORT("Text3D.fixedScreenSize:boolean", buildat_c_Text3D_get_fix
 BUILDAT_CLIENT_IMPORT("Text3D.fixedScreenSize=boolean", buildat_c_Text3D_set_fixedScreenSize)
 BUILDAT_CLIENT_IMPORT("Text3D.fontSize:number", buildat_c_Text3D_get_fontSize)
 BUILDAT_CLIENT_IMPORT("Text3D.fontSize=number", buildat_c_Text3D_set_fontSize)
+BUILDAT_CLIENT_IMPORT("Text3D.height:number", buildat_c_Text3D_get_height)
 BUILDAT_CLIENT_IMPORT("Text3D.material:Material", buildat_c_Text3D_get_material)
 BUILDAT_CLIENT_IMPORT("Text3D.material=Material", buildat_c_Text3D_set_material)
 BUILDAT_CLIENT_IMPORT("Text3D.opacity:number", buildat_c_Text3D_get_opacity)
@@ -907,6 +918,8 @@ BUILDAT_CLIENT_IMPORT("UI.root:UIElement", buildat_c_UI_get_root)
 BUILDAT_CLIENT_IMPORT("UI.root=UIElement", buildat_c_UI_set_root)
 BUILDAT_CLIENT_IMPORT("UI.scale:any", buildat_c_UI_get_scale)
 BUILDAT_CLIENT_IMPORT("UI.scale=any", buildat_c_UI_set_scale)
+BUILDAT_CLIENT_IMPORT("Input:GetControllerAxis(number):any", buildat_c_Input_GetControllerAxis)
+BUILDAT_CLIENT_IMPORT("Input:GetControllerButtonDown(number):any", buildat_c_Input_GetControllerButtonDown)
 BUILDAT_CLIENT_IMPORT("Input:GetKeyDown(number):any", buildat_c_Input_GetKeyDown)
 BUILDAT_CLIENT_IMPORT("Input:GetKeyFromName(string):number", buildat_c_Input_GetKeyFromName)
 BUILDAT_CLIENT_IMPORT("Input:GetKeyName(number):string", buildat_c_Input_GetKeyName)
@@ -2254,6 +2267,10 @@ public:
 	bool castShadows() const;
 	// Drawable.castShadows=boolean
 	void castShadows(bool a1) const;
+	// Drawable.drawDistance:number
+	double drawDistance() const;
+	// Drawable.drawDistance=number
+	void drawDistance(double a1) const;
 	// Drawable.worldBoundingBox:BoundingBox
 	::buildat::BoundingBox worldBoundingBox() const;
 	// Drawable.worldBoundingBox=BoundingBox
@@ -2582,6 +2599,10 @@ public:
 	double fillMode() const;
 	// Material.fillMode=number
 	void fillMode(double a1) const;
+	// Material.renderOrder:number
+	double renderOrder() const;
+	// Material.renderOrder=number
+	void renderOrder(double a1) const;
 	// Material.shadowCullMode:number
 	double shadowCullMode() const;
 	// Material.shadowCullMode=number
@@ -3225,6 +3246,8 @@ public:
 	::buildat::Value GetText() const;
 	// UIElement:GetTypeName():string
 	::buildat::Str GetTypeName() const;
+	// UIElement:GetVar(string):any
+	::buildat::Value GetVar(::buildat::Str a1) const;
 	// UIElement:HasFocus():boolean
 	bool HasFocus() const;
 	// UIElement:HasRecursiveFocus():any
@@ -3444,6 +3467,10 @@ class Window: public BorderImage
 public:
 	constexpr Window() {}
 	constexpr explicit Window(unsigned int handle): BorderImage(handle) {}
+	// Window.modalShadeColor:Color
+	::buildat::Color modalShadeColor() const;
+	// Window.modalShadeColor=Color
+	void modalShadeColor(const ::buildat::Color & a1) const;
 };
 class View3D: public Window
 {
@@ -3491,6 +3518,10 @@ class LineEdit: public BorderImage
 public:
 	constexpr LineEdit() {}
 	constexpr explicit LineEdit(unsigned int handle): BorderImage(handle) {}
+	// LineEdit.childOffset:IntVector2
+	::buildat::IntVector2 childOffset() const;
+	// LineEdit.childOffset=IntVector2
+	void childOffset(const ::buildat::IntVector2 & a1) const;
 	// LineEdit.clipBorder:IntRect
 	::buildat::IntRect clipBorder() const;
 	// LineEdit.clipBorder=IntRect
@@ -3869,6 +3900,8 @@ public:
 	// Text3D:SetFont(Font,number?):boolean
 	bool SetFont(const ::buildat::Font & a1) const;
 	bool SetFont(const ::buildat::Font & a1, double a2) const;
+	// Text3D:SetTextAlignment(number)
+	void SetTextAlignment(double a1) const;
 	// Text3D.effectColor:Color
 	::buildat::Color effectColor() const;
 	// Text3D.effectColor=Color
@@ -3889,6 +3922,8 @@ public:
 	double fontSize() const;
 	// Text3D.fontSize=number
 	void fontSize(double a1) const;
+	// Text3D.height:number
+	double height() const;
 	// Text3D.material:Material
 	::buildat::Material material() const;
 	// Text3D.material=Material
@@ -3962,6 +3997,10 @@ class Input: public Object
 public:
 	constexpr Input() {}
 	constexpr explicit Input(unsigned int handle): Object(handle) {}
+	// Input:GetControllerAxis(number):any
+	::buildat::Value GetControllerAxis(double a1) const;
+	// Input:GetControllerButtonDown(number):any
+	::buildat::Value GetControllerButtonDown(double a1) const;
 	// Input:GetKeyDown(number):any
 	::buildat::Value GetKeyDown(double a1) const;
 	// Input:GetKeyFromName(string):number
@@ -4606,6 +4645,7 @@ namespace PhysicsCollision { enum { BodyA = 0, BodyB = 1, Contacts = 2, NodeA = 
 namespace PhysicsPostStep { enum { TimeStep = 0 }; }
 namespace PhysicsPreStep { enum { TimeStep = 0 }; }
 namespace PostRenderUpdate { enum { TimeStep = 0 }; }
+namespace SceneUpdate { enum { TimeStep = 0 }; }
 namespace ScreenMode { enum { Borderless = 0, Fullscreen = 1, Height = 2, Resizable = 3, Width = 4 }; }
 namespace ScrollBarChanged { enum { Element = 0, Value = 1 }; }
 namespace SelectionChanged { enum { Element = 0 }; }
@@ -4971,6 +5011,8 @@ inline void Component::enabled(bool a1) const{ ::buildat::detail::Reply r = ::bu
 inline ::buildat::Table Octree::GetDrawables(const ::buildat::BoundingBox & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Octree_GetDrawables, *this, a1); return ::buildat::Table(r.handle()); }
 inline bool Drawable::castShadows() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Drawable_get_castShadows, *this); return r.boolean(); }
 inline void Drawable::castShadows(bool a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Drawable_set_castShadows, *this, a1); (void)r; }
+inline double Drawable::drawDistance() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Drawable_get_drawDistance, *this); return r.number(); }
+inline void Drawable::drawDistance(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Drawable_set_drawDistance, *this, a1); (void)r; }
 inline ::buildat::BoundingBox Drawable::worldBoundingBox() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Drawable_get_worldBoundingBox, *this); return ::buildat::BoundingBox(r.handle()); }
 inline void Drawable::worldBoundingBox(const ::buildat::BoundingBox & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Drawable_set_worldBoundingBox, *this, a1); (void)r; }
 inline void CustomGeometry::BeginGeometry(double a1, double a2) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_CustomGeometry_BeginGeometry, *this, a1, a2); (void)r; }
@@ -5110,6 +5152,8 @@ inline double Material::cullMode() const{ ::buildat::detail::Reply r = ::buildat
 inline void Material::cullMode(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Material_set_cullMode, *this, a1); (void)r; }
 inline double Material::fillMode() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Material_get_fillMode, *this); return r.number(); }
 inline void Material::fillMode(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Material_set_fillMode, *this, a1); (void)r; }
+inline double Material::renderOrder() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Material_get_renderOrder, *this); return r.number(); }
+inline void Material::renderOrder(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Material_set_renderOrder, *this, a1); (void)r; }
 inline double Material::shadowCullMode() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Material_get_shadowCullMode, *this); return r.number(); }
 inline void Material::shadowCullMode(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Material_set_shadowCullMode, *this, a1); (void)r; }
 inline void Texture::SetNumLevels(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Texture_SetNumLevels, *this, a1); (void)r; }
@@ -5369,6 +5413,7 @@ inline ::buildat::Str UIElement::GetName() const{ ::buildat::detail::Reply r = :
 inline double UIElement::GetNumChildren() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_UIElement_GetNumChildren, *this); return r.number(); }
 inline ::buildat::Value UIElement::GetText() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_UIElement_GetText, *this); return r.value(); }
 inline ::buildat::Str UIElement::GetTypeName() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_UIElement_GetTypeName, *this); return r.string(); }
+inline ::buildat::Value UIElement::GetVar(::buildat::Str a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_UIElement_GetVar, *this, a1); return r.value(); }
 inline bool UIElement::HasFocus() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_UIElement_HasFocus, *this); return r.boolean(); }
 inline ::buildat::Value UIElement::HasRecursiveFocus() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_UIElement_HasRecursiveFocus, *this); return r.value(); }
 inline bool UIElement::IsCaretOnLastRow() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_UIElement_IsCaretOnLastRow, *this); return r.boolean(); }
@@ -5472,6 +5517,8 @@ inline ::buildat::Texture2D BorderImage::texture() const{ ::buildat::detail::Rep
 inline void BorderImage::texture(const ::buildat::Texture2D & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_BorderImage_set_texture, *this, a1); (void)r; }
 inline bool BorderImage::tiled() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_BorderImage_get_tiled, *this); return r.boolean(); }
 inline void BorderImage::tiled(bool a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_BorderImage_set_tiled, *this, a1); (void)r; }
+inline ::buildat::Color Window::modalShadeColor() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Window_get_modalShadeColor, *this); ::buildat::Color v{}; r.get(v); return v; }
+inline void Window::modalShadeColor(const ::buildat::Color & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Window_set_modalShadeColor, *this, a1); (void)r; }
 inline ::buildat::Value View3D::GetViewport() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_View3D_GetViewport, *this); return r.value(); }
 inline void View3D::QueueUpdate() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_View3D_QueueUpdate, *this); (void)r; }
 inline ::buildat::Value View3D::SetView(const ::buildat::Scene & a1, const ::buildat::Camera & a2) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_View3D_SetView, *this, a1, a2); return r.value(); }
@@ -5484,6 +5531,8 @@ inline ::buildat::IntVector2 Button::pressedOffset() const{ ::buildat::detail::R
 inline void Button::pressedOffset(const ::buildat::IntVector2 & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Button_set_pressedOffset, *this, a1); (void)r; }
 inline bool CheckBox::checked() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_CheckBox_get_checked, *this); return r.boolean(); }
 inline void CheckBox::checked(bool a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_CheckBox_set_checked, *this, a1); (void)r; }
+inline ::buildat::IntVector2 LineEdit::childOffset() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_LineEdit_get_childOffset, *this); ::buildat::IntVector2 v{}; r.get(v); return v; }
+inline void LineEdit::childOffset(const ::buildat::IntVector2 & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_LineEdit_set_childOffset, *this, a1); (void)r; }
 inline ::buildat::IntRect LineEdit::clipBorder() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_LineEdit_get_clipBorder, *this); ::buildat::IntRect v{}; r.get(v); return v; }
 inline void LineEdit::clipBorder(const ::buildat::IntRect & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_LineEdit_set_clipBorder, *this, a1); (void)r; }
 inline ::buildat::Value LineEdit::cursor() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_LineEdit_get_cursor, *this); return r.value(); }
@@ -5645,6 +5694,7 @@ inline void Text3D::SetAlignment(double a1, double a2) const{ ::buildat::detail:
 inline void Text3D::SetColor(const ::buildat::Color & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text3D_SetColor, *this, a1); (void)r; }
 inline bool Text3D::SetFont(const ::buildat::Font & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text3D_SetFont, *this, a1); return r.boolean(); }
 inline bool Text3D::SetFont(const ::buildat::Font & a1, double a2) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text3D_SetFont, *this, a1, a2); return r.boolean(); }
+inline void Text3D::SetTextAlignment(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text3D_SetTextAlignment, *this, a1); (void)r; }
 inline ::buildat::Color Text3D::effectColor() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text3D_get_effectColor, *this); ::buildat::Color v{}; r.get(v); return v; }
 inline void Text3D::effectColor(const ::buildat::Color & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text3D_set_effectColor, *this, a1); (void)r; }
 inline double Text3D::effectStrokeThickness() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text3D_get_effectStrokeThickness, *this); return r.number(); }
@@ -5655,6 +5705,7 @@ inline bool Text3D::fixedScreenSize() const{ ::buildat::detail::Reply r = ::buil
 inline void Text3D::fixedScreenSize(bool a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text3D_set_fixedScreenSize, *this, a1); (void)r; }
 inline double Text3D::fontSize() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text3D_get_fontSize, *this); return r.number(); }
 inline void Text3D::fontSize(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text3D_set_fontSize, *this, a1); (void)r; }
+inline double Text3D::height() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text3D_get_height, *this); return r.number(); }
 inline ::buildat::Material Text3D::material() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text3D_get_material, *this); return ::buildat::Material(r.handle()); }
 inline void Text3D::material(const ::buildat::Material & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text3D_set_material, *this, a1); (void)r; }
 inline double Text3D::opacity() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text3D_get_opacity, *this); return r.number(); }
@@ -5683,6 +5734,8 @@ inline ::buildat::UIElement UI::root() const{ ::buildat::detail::Reply r = ::bui
 inline void UI::root(const ::buildat::UIElement & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_UI_set_root, *this, a1); (void)r; }
 inline ::buildat::Value UI::scale() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_UI_get_scale, *this); return r.value(); }
 inline void UI::scale(const ::buildat::Any & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_UI_set_scale, *this, a1); (void)r; }
+inline ::buildat::Value Input::GetControllerAxis(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Input_GetControllerAxis, *this, a1); return r.value(); }
+inline ::buildat::Value Input::GetControllerButtonDown(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Input_GetControllerButtonDown, *this, a1); return r.value(); }
 inline ::buildat::Value Input::GetKeyDown(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Input_GetKeyDown, *this, a1); return r.value(); }
 inline double Input::GetKeyFromName(::buildat::Str a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Input_GetKeyFromName, *this, a1); return r.number(); }
 inline ::buildat::Str Input::GetKeyName(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Input_GetKeyName, *this, a1); return r.string(); }

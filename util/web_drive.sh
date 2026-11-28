@@ -39,24 +39,31 @@ free_port(){
 port=$(free_port 29600)
 bport=$(free_port 9400)
 pids=()
+# Chrome's TMPDIR: its com.google.Chrome.* singleton dir goes here, not
+# /tmp's top (thousands were left there). Short and in /tmp, not under
+# $out: the singleton socket's path must fit a unix socket's 108 bytes; a
+# run killed before cleanup leaves a buildat_* dir the daily sweep takes
+chrome_tmp=""
 cleanup(){
 	# Each was started in a process group of its own: the whole group goes,
 	# the browser's children with it, and nothing else
 	for p in "${pids[@]}"; do
 		kill -- -"$p" 2>/dev/null
 	done
+	[ -z "$chrome_tmp" ] || { sleep 0.2; rm -rf "$chrome_tmp"; }
 }
 trap cleanup EXIT
 
 # WEB_DRIVE_URL: a server already running there (a package's smoke), and
-# none started here
+# none started here. WEB_DRIVE_WEB: the web client's files from there
+# instead of web/ (an older build's, to compare)
 url=${WEB_DRIVE_URL:-}
 code=""
 if [ -z "$url" ]; then
 	echo "web_drive: $browser, $game on port $port, out $out"
 	cd "$here"
 	setsid Build/bin/buildat_server -m "apps/$game" -D "$out/user" -P "$port" \
-			-W "$here/web" -l 3 > "$out/server.log" 2>&1 &
+			-W "${WEB_DRIVE_WEB:-$here/web}" -l 3 > "$out/server.log" 2>&1 &
 	pids+=($!)
 	for i in $(seq 1 120); do
 		grep -q "Listening at" "$out/server.log" && break
@@ -112,7 +119,8 @@ case "$browser" in
 				[ -e /dev/dri/renderD128 ] && [ -f "$mesa" ]; then
 			gl="--use-angle=gl-egl"
 		fi
-		__EGL_VENDOR_LIBRARY_FILENAMES=$mesa \
+		chrome_tmp=$(mktemp -d /tmp/buildat_chrome.XXXXXX)
+		TMPDIR=$chrome_tmp __EGL_VENDOR_LIBRARY_FILENAMES=$mesa \
 		setsid "${CHROME:-google-chrome}" --headless=new --mute-audio \
 				--remote-debugging-port="$bport" --user-data-dir="$out/profile" \
 				--use-gl=angle $gl \

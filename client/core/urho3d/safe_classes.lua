@@ -960,6 +960,9 @@ function M.define(dst, util)
 			-- Where the thing ended up, in the scene: the one way to ask
 			-- a mesher what it built without reading its offsets
 			worldBoundingBox = util.simple_property(dst.BoundingBox),
+			-- Past this far from the camera (its box's middle) it is not
+			-- drawn; 0: at any distance (Kit's looks past the fog)
+			drawDistance = util.simple_property("number"),
 		},
 	})
 
@@ -1270,6 +1273,9 @@ function M.define(dst, util)
 			-- FILL_WIREFRAME draws a selection box the way every voxel
 			-- game draws one, without twelve thin boxes to move about
 			fillMode = util.simple_property("number"),
+			-- 0...255, 128 by default: lower is drawn first within a pass
+			-- (Kit's far layers after the sky, which is 128)
+			renderOrder = util.simple_property("number"),
 		},
 	})
 
@@ -2064,6 +2070,12 @@ function M.define(dst, util)
 					self:SetVar(StringHash(name), Variant(value))
 				end
 			),
+			-- The root's "FitFactor", the client's UI fit
+			GetVar = util.wrap_function({"UIElement", "string"},
+				function(self, name)
+					return self:GetVar(StringHash(name)):GetString()
+				end
+			),
 			CreateChild = util.wrap_function({"UIElement", "string",
 					{"string", "__nil"}},
 				function(self, element_type, name)
@@ -2484,6 +2496,11 @@ function M.define(dst, util)
 
 	util.wc("Window", {
 		inherited_from_by_wrapper = dst.BorderImage,
+		properties = {
+			-- [UI_MODAL_DIM] drawn over the whole root under the window,
+			-- modal or not (buildat's Window.cpp; ui_utils.dim_behind)
+			modalShadeColor = util.simple_property(dst.Color),
+		},
 	})
 
 	-- A UI element that draws a scene of its own. Urho3D renders the scene
@@ -2588,6 +2605,10 @@ function M.define(dst, util)
 			-- Enter breaks the line, Ctrl+Enter finishes, the text wraps
 			-- ([HEARTH_MVP]: a message has paragraphs)
 			multiLine = util.simple_property("boolean"),
+			-- How far its text is scrolled (y: minus the pixels scrolled
+			-- down), for a scroll bar beside a multi-line field
+			-- ([KIT_AGENT_FEEDBACK_1117]); the caret and the wheel move it too
+			childOffset = util.simple_property(dst.IntVector2),
 		},
 	})
 
@@ -2893,6 +2914,9 @@ function M.define(dst, util)
 					{"Text3D", "Font", {"number", "__nil"}}),
 			SetAlignment = util.self_function("SetAlignment", {},
 					{"Text3D", "number", "number"}),
+			-- How its lines line up with each other (a sign's several)
+			SetTextAlignment = util.self_function("SetTextAlignment", {},
+					{"Text3D", "number"}),
 			SetColor = util.self_function("SetColor", {},
 					{"Text3D", "Color"}),
 		},
@@ -2906,6 +2930,9 @@ function M.define(dst, util)
 			-- Wrapped at this many pixels of its own space, 0 for not
 			width = util.simple_property("number"),
 			wordwrap = util.simple_property("boolean"),
+			-- Its lines' height in its own pixels, as wrapped (a sign made
+			-- smaller to fit its board, [KIT_SIGN_WRAP])
+			height = util.read_only_property("number"),
 			-- Whether it is always the same size on the screen however far
 			-- away it is, and which way it turns to face the camera
 			fixedScreenSize = util.simple_property("boolean"),
@@ -3069,6 +3096,15 @@ function M.define(dst, util)
 	local function scripted_now()
 		return __buildat_is_scripted()
 	end
+	local function first_controller(input)
+		for i = 0, input.numJoysticks - 1 do
+			local j = input:GetJoystickByIndex(i)
+			if j and j:IsController() then
+				return j
+			end
+		end
+		return nil
+	end
 	util.wc("Input", {
 		properties = {
 			-- **Read-only, and now actually so**: the setter is
@@ -3123,6 +3159,23 @@ function M.define(dst, util)
 					{"Input"}),
 			-- A key's name and back, for a bindings file a person can read
 			-- ([KEY_BINDINGS])
+			-- [KIT_INPUT_ACTIONS] The first game controller's (SDL's
+			-- layout: buttons A 0, B 1, X 2, Y 3, Back 4, Guide 5, Start 6,
+			-- the sticks 7 8, the shoulders 9 10, the pad 11-14; axes the
+			-- left stick 0 1, the right 2 3, the triggers 4 5): a button
+			-- held, an axis -1..1; false and 0 without one. Not the
+			-- JoystickState itself: two numbers are what a game reads
+			GetControllerButtonDown = util.wrap_function({"Input", "number"},
+				function(self, b)
+					local j = first_controller(self)
+					return j ~= nil and not secret_focus() and j:GetButtonDown(b)
+				end),
+			GetControllerAxis = util.wrap_function({"Input", "number"},
+				function(self, a)
+					local j = first_controller(self)
+					return j ~= nil and not secret_focus() and
+							j:GetAxisPosition(a) or 0
+				end),
 			GetKeyName = util.self_function("GetKeyName", {"string"}, {"Input", "number"}),
 			GetKeyFromName = util.self_function("GetKeyFromName", {"number"}, {"Input", "string"}),
 			GetKeyPress = util.wrap_function({"Input", "number"},

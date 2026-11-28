@@ -424,14 +424,16 @@ local function button_menu_nav(root, options)
 
 	-- The item that is the way back, by its label: "< back", "Back",
 	-- "Cancel", "< back to the launcher" and the like -- what Escape
-	-- presses. nil for a screen with none.
+	-- presses, and a tap beside the screen ([TAP_BACK]). nil for a screen
+	-- with none. ([UI_MODAL_DIM] "Keep": world_menu's delete question's
+	-- cancel, a tap beside it eaten before)
 	function nav:back_item()
 		for _, item in ipairs(items) do
 			local text = item.button:GetChild("ButtonText")
 			local label = text and text.text or ""
 			label = label:lower()
 			if label:sub(1, 1) == "<" or label == "back" or label == "cancel" or
-					label == "ok" or label == "close" then
+					label == "ok" or label == "close" or label == "keep" then
 				return item
 			end
 		end
@@ -1574,7 +1576,8 @@ local message_handle = nil
 -- longest choice's, at least min_width), height (28), label (a text
 -- before it, label_width wide), none (what it says in red while nothing
 -- is chosen), on_dismiss (called when it closes with no pick), fill (as
--- wide as its row lets it, at least that).
+-- wide as its row lets it, at least that), name (its, and its rows' after
+-- it, for a drive; else dropdown_<n>).
 -- By the keyboard (keyboard_page takes it as a button): Enter or Space
 -- opens it, Up and Down move, Enter picks; Escape or a press outside it
 -- closes it with the choice as it was, and the page does not see that
@@ -1612,7 +1615,7 @@ function M.safe.dropdown(parent, choices, current, on_choose, options)
 	end
 	local drop = parent:CreateChild("DropDownList")
 	drop_serial = drop_serial + 1
-	drop:SetName("dropdown_" .. drop_serial)
+	drop:SetName(options.name or "dropdown_" .. drop_serial)
 	if row and not options.label_width then
 		local l = row:GetChild(0)
 		drop_labels[drop:GetName()] = {l, row, options.fill, l.width}
@@ -1913,9 +1916,24 @@ end
 -- simplified: the extents of the overlay with no ID logged in, whether
 -- shown or not, as a script is not told F9's state ([TRUST_CODE]); each ID
 -- logged in adds a row that can cover the × again (Escape still closes).
+-- (4z37h) A button b (text t) that is a thing to pick (an entity, a scene),
+-- not an action: no bevel, its text at the left, a cyan fill (stronger under
+-- the pointer), selected amber with a bar at the left (res/style.xml's
+-- Selectable). The user's: "they don't look like a label and they don't
+-- need a separate select button". Actions keep Button's look
+function M.safe.selectable(b, t, selected)
+	b:SetStyle(selected and "SelectableSelected" or "Selectable")
+	b.blendMode = magic.BLEND_ALPHA
+	t:SetAlignment(magic.HA_LEFT, magic.VA_CENTER)
+	t:SetPosition(selected and 7 or 4, 0)
+end
+
 local OVERLAY_W, OVERLAY_BOTTOM = 384, 49
 local has_overlay = buildat.get_env("BUILDAT_PAGE_HTTPS") == nil
-function M.safe.close_glyph(parent, window, on_close)
+-- close_button(parent, window, on_close): the same × where `parent`'s
+-- layout puts it, as in a window's own header row ([UI_SERVER_NARROW]):
+-- nothing keeps it at a corner
+function M.safe.close_button(parent, window, on_close)
 	local b = parent:CreateChild("Button")
 	b:SetName("close_glyph")
 	b.color = magic.Color(0, 0, 0, 0)
@@ -1943,6 +1961,11 @@ function M.safe.close_glyph(parent, window, on_close)
 		log:info("close_glyph: closing")
 		if on_close then on_close() else uistack.press_back() end
 	end)
+	return b
+end
+
+function M.safe.close_glyph(parent, window, on_close)
+	local b = M.safe.close_button(parent, window, on_close)
 	local sub
 	-- [REWORK_1019_PERF] client 5: read each frame in one guarded call,
 	-- written only where it differs; the position against the glyph's
@@ -2067,6 +2090,21 @@ function M.client_screen(root)
 end
 function M.safe.wants_clicks(window)
 	click_windows[#click_windows + 1] = window
+end
+
+-- [UI_MODAL_DIM] **A menu the user is not to click off shades the rest**
+-- (the user, 2026-11-21): a dialog, a context menu, a window a game opened,
+-- whose click off it closes it or is eaten; not a panel beside the work, nor
+-- a tooltip. The Window draws the shade itself (buildat's Urho3D
+-- Window.cpp), over the whole root just before the window, so it is under
+-- the window and over everything drawn before it, goes with the window
+-- (hidden or removed), follows the root's size and the UI fit, and takes
+-- no clicks. DIM_ALPHA: plain to see, what is under it still legible.
+--   ui_utils.dim_behind(window, name)   window: a Window; name: logged
+local DIM_ALPHA = 0.4
+function M.safe.dim_behind(window, name)
+	window.modalShadeColor = magic.Color(0, 0, 0, DIM_ALPHA)
+	log:info("dim behind: " .. tostring(name))
 end
 function M.safe.clicks_wanted()
 	-- Off the stack, a client screen is gone for good
@@ -2321,6 +2359,7 @@ function M.safe.show_message_dialog(message, on_close, copy)
 	window:SetName("show_message_dialog window")
 	window:SetLayout(LM_VERTICAL, 10, magic.IntRect(10, 10, 10, 10))
 	window:SetAlignment(HA_LEFT, VA_CENTER)
+	M.safe.dim_behind(window, "message dialog")
 
 	local message_text = window:CreateChild("Text")
 	message_text:SetName("message_text")
@@ -2332,6 +2371,13 @@ function M.safe.show_message_dialog(message, on_close, copy)
 	-- its own and a message longer than that is otherwise cut off. A Text
 	-- knows how wide it turned out once it has text and a font.
 	local function fit_window()
+		-- No wider than the screen ([UI_SERVER_NARROW]: a log's line ran
+		-- off a phone's): a longer line wraps
+		local most = magic.ui.root.width - 60
+		if message_text.width > most then
+			message_text:SetWordwrap(true)
+			message_text:SetFixedWidth(most)
+		end
 		-- The text's own width plus the window's layout border and the frame
 		-- its style draws
 		local wanted = message_text.width + 40
@@ -2422,10 +2468,16 @@ function M.safe.show_confirm_dialog(message, on_yes, on_no, yes_label, no_label,
 	window:SetStyleAuto()
 	window:SetLayout(LM_VERTICAL, 10, magic.IntRect(10, 10, 10, 10))
 	window:SetAlignment(HA_LEFT, VA_CENTER)
+	M.safe.dim_behind(window, "confirm dialog")
 
 	local message_text = window:CreateChild("Text")
 	message_text:SetStyleAuto()
 	message_text.text = message
+	-- No wider than the screen ([UI_SERVER_NARROW]): a longer line wraps
+	if message_text.width > magic.ui.root.width - 60 then
+		message_text:SetWordwrap(true)
+		message_text:SetFixedWidth(magic.ui.root.width - 60)
+	end
 
 	local function finish(yes)
 		uistack.main:pop(root)
@@ -2504,6 +2556,28 @@ end
 local notification = nil
 local notification_update_subscribed = false
 
+-- Under the Server button at the top right (builtin/accounts'), which it
+-- covered ([KIT_EDIT_NOTICE_SERVER]), and Kit's bar, whose end it covered. Each
+-- frame: the notice that tells of edit rights comes before the bar it goes under
+local function notification_under_top()
+	local root = magic.ui.root
+	local foot = 0
+	for i = 0, root:GetNumChildren() - 1 do
+		-- nil for the client's own hidden UI
+		local c = root:GetChild(i)
+		if c and c.visible and (c:GetName() == "accounts: server button" or
+				c:GetName() == "kit: bar") then
+			foot = math.max(foot, c.position.y + c.height)
+		end
+	end
+	local y = foot > 0 and foot + 4 or 0
+	if y ~= notification.window.position.y then
+		notification.window:SetPosition(0, y)
+		log:info(string.format("notification: from y %d, the top's foot at %d",
+				y, foot))
+	end
+end
+
 function M.safe.show_notification(text, duration_s)
 	duration_s = duration_s or 2.0
 
@@ -2519,6 +2593,12 @@ function M.safe.show_notification(text, duration_s)
 	window:SetName("show_notification window")
 	window:SetLayout(LM_VERTICAL, 0, magic.IntRect(10, 6, 10, 6))
 	window:SetFocusMode(FM_NOTFOCUSABLE)
+	-- Nor a click: a tap on what is under it (Kit's bar's Palette, put
+	-- under it as it went below the Server button) goes there
+	window.enabled = false
+	-- Over a window clicked to the front (Urho's BringToFront passes over
+	-- a disabled one): Workbench's Games list's Export said under it
+	window.priority = 1500
 
 	local message_text = window:CreateChild("Text")
 	message_text:SetStyleAuto()
@@ -2526,11 +2606,11 @@ function M.safe.show_notification(text, duration_s)
 
 	-- Align once the text is in; alignment does not follow a later resize
 	window:SetAlignment(HA_RIGHT, VA_TOP)
-
 	notification = {
 		window = window,
 		end_time_us = buildat.get_time_us() + duration_s * 1000000,
 	}
+	notification_under_top()
 
 	-- One subscription for the lifetime of the process. Unsubscribing from
 	-- inside a handler breaks extension/urho3d's global event multiplexer.
@@ -2542,10 +2622,21 @@ function M.safe.show_notification(text, duration_s)
 				notification.window:Remove()
 				notification = nil
 			end
+			if notification then
+				notification_under_top()
+			end
 		end)
 	end
 end
 
+
+-- What it says no longer holds (a hint to do what was just done)
+function M.safe.close_notification()
+	if notification then
+		notification.window:Remove()
+		notification = nil
+	end
+end
 
 -- The half of `event scan` that reads the UI ([SCAN_EVENT], [FIRST_RUN]):
 -- every element under one, with its kind, its rectangle in window pixels
@@ -2621,6 +2712,11 @@ function M.safe.scan_ui(label, element, depth, out)
 			end
 			if child.visible == false then
 				line = line .. " hidden"
+			end
+			-- [UI_MODAL_DIM] dim_behind's shade under it
+			if kind == "Window" and select(2, pcall(function()
+						return child.modalShadeColor.a > 0 end)) == true then
+				line = line .. " dimmed"
 			end
 			-- What draws over what among siblings
 			if child.priority ~= 0 then
@@ -2897,10 +2993,11 @@ local function load_open()
 			-- An iPhone's own PNG (Apple's CgBI) is not read: said so, not
 			-- as any picture that does not decode
 			if data:sub(1, 4) == "\137PNG" and data:sub(13, 16) == "CgBI" then
-				return nil, "an iPhone's PNG (Apple's CgBI), which is not " ..
+				return nil, "an iPhone PNG (Apple's CgBI), which cannot be " ..
 						"read here: save it again as a plain PNG or a JPEG"
 			end
-			return nil, #data .. " bytes; a PNG or JPEG, 4096 a side at most"
+			return nil, #data .. " bytes, not a PNG or JPEG of at most 4096 " ..
+					"pixels a side"
 		end
 		local tex = magic.Texture2D:new()
 		tex:SetData(img)

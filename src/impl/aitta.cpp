@@ -14,14 +14,27 @@
 #include "core/log.h"
 #include "core/version.h"
 #include "zlib.h"
+#ifdef _WIN32
+	#include <winsock2.h>
+	#include <ws2tcpip.h>
+	#undef interface
+#else
+	#include <arpa/inet.h>
+	#include <netdb.h>
+	#include <netinet/in.h>
+	#include <sys/socket.h>
+#endif
 #include <mbedtls/ecdsa.h>
 #include <mbedtls/ecp.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cctype>
 #include <cstring>
 #include <fstream>
+#include <set>
 #include <sstream>
+#include <thread>
 #include <tuple>
 
 using interface::sha256::unhex;
@@ -276,7 +289,7 @@ ss_ module_meta_refusal(const json::Value &v, bool builtin)
 		"client_main", "client_extensions", "disable_cpp", "dependencies",
 		"reverse_dependencies", "cxxflags", "ldflags", "cxxflags_windows",
 		"ldflags_windows", "cxxflags_linux", "ldflags_linux", "web",
-		"server_wasm"};
+		"server_wasm", "wasm_box"};
 	for(json::Iterator it(v); it.valid(); it.next()){
 		const ss_ key = it.key();
 		bool ok = false;
@@ -290,6 +303,11 @@ ss_ module_meta_refusal(const json::Value &v, bool builtin)
 	// server's build (util/web_server.cmake), not here
 	if(!v.get("web").is_undefined() && !v.get("web").is_boolean())
 		return "meta.json: \"web\" is true or false";
+	// [KIT] The directory its Server::create_wasm_box() builds, named for
+	// the builds that make it beforehand (util/web_server.cmake,
+	// util/prebuild_wasm.py)
+	if(!v.get("wasm_box").is_undefined() && !v.get("wasm_box").is_string())
+		return "meta.json: \"wasm_box\" is a directory's name";
 	const json::Value &api = v.get("engine_api");
 	if(builtin && api.is_undefined())
 		return "";
@@ -321,6 +339,16 @@ ss_ check_manifest(const json::Value &m, bool service)
 		return "\"engine_api\": the engine API it is written against, 1 or more";
 	if(!service && !engine_api_refusal(api.as_integer()).empty())
 		return engine_api_refusal(api.as_integer());
+	// [KIT_API_1] A Kit kind's script level (none: from before, 1): one
+	// above this Kit's is refused at install, before anything is
+	// downloaded into a save
+	const json::Value &ka = m.get("kit_api");
+	if(!ka.is_undefined() && (!ka.is_integer() || ka.as_integer() < 1))
+		return "\"kit_api\": the Kit API level it is made for, 1 or more";
+	if(!service && kit_kind(str("kind")) && ka.is_integer() &&
+			ka.as_integer() > KIT_API)
+		return kit_newer("Kit API "+itos(ka.as_integer()), "reads up to Kit "
+				"API "+itos(KIT_API), str("buildat_version"));
 	if(str("license_code").empty() || str("license_media").empty())
 		return "\"license_code\" and \"license_media\": its licences";
 	if(str("description").size() > 300)
@@ -364,8 +392,51 @@ ss_ check_manifest(const json::Value &m, bool service)
 	};
 	if(!known("audience", {"everyone", "teen", "adult"}))
 		return "\"audience\": \"everyone\", \"teen\" or \"adult\"";
-	if(!known("kind", {"app", "extension", "world", "remix"}))
-		return "\"kind\": \"app\", \"extension\", \"world\" or \"remix\"";
+	if(!known("kind", {"app", "extension", "world", "remix", "kit", "template",
+			"scene"}))
+		return "\"kind\": \"app\", \"extension\", \"world\", \"remix\", "
+				"\"kit\", \"template\" or \"scene\"";
+	// [KIT_SCENE_PACKAGES] The game a template or a scene is of, the
+	// template its project was made from: "<author>/<name>"
+	if(!m.get("game").is_undefined()){
+		const ss_ g = str("game");
+		const size_t slash = g.find('/');
+		if(slash == ss_::npos || !plain_name(g.substr(0, slash), false) ||
+				!plain_name(g.substr(slash + 1), false))
+			return "\"game\": the template it is of, \"<author>/<name>\"";
+	}
+	// [KIT_TEMPLATES] What New shows of a template; it uses Kit's own types.
+	// simplified: no dependencies on Kit packages, whose install is a builder's
+	// into a running save (kit:package); installing them at the project's
+	// first start is the upgrade. [KIT_SCENE_PACKAGES] A scene's the same,
+	// what the palette's New tab lists, its game named
+	if(kind_of(m) == "scene" && m.get("game").is_undefined())
+		return "\"game\": a scene names the game it is made for, "
+				"\"<author>/<name>\"";
+	if(kind_of(m) == "template" || kind_of(m) == "scene"){
+		if(str("title").empty() || str("title").size() > 40)
+			return "\"title\": what New lists it as, 40 bytes at most";
+		if(!m.get("dependencies").is_undefined())
+			return "\"dependencies\": a template uses Kit's own types only";
+	}
+	// [KIT] stage 5: a Kit package's dependencies, the Kit packages it
+	// uses, each at a version or newer
+	if(kind_of(m) == "kit" && !m.get("dependencies").is_undefined()){
+		const json::Value &ds = m.get("dependencies");
+		if(!ds.is_array() || ds.size() > 32)
+			return "\"dependencies\": a list of 32 at most";
+		for(unsigned i = 0; i < ds.size(); i++){
+			const ss_ k = ds.at(i).get("kit").is_string() ?
+					ds.at(i).get("kit").as_string() : "";
+			const size_t slash = k.find('/');
+			const json::Value &v = ds.at(i).get("version");
+			if(slash == ss_::npos || !plain_name(k.substr(0, slash), false) ||
+					!plain_name(k.substr(slash + 1), false) ||
+					!v.is_string() || !semver_ok(v.as_string()))
+				return "\"dependencies\": each {\"kit\": \"<author>/<name>\", "
+						"\"version\": the lowest version it works with}";
+		}
+	}
 	// [APP_REMIX] The settings an app declares, and a remix's values of
 	// its base's (checked against them where the base is: remix_refusal)
 	if(!m.get("settings").is_undefined()){
@@ -507,18 +578,29 @@ ss_ check_media(const json::Value &m, const ss_ &dir)
 	return "";
 }
 
-// a < b in SemVer's order. simplified: MAJOR.MINOR.PATCH by number and a
-// prerelease below its release; two prereleases compare as strings, not
-// by SemVer's identifiers (1.0.0-beta.11 is below 1.0.0-beta.2 here)
-static bool version_less(const ss_ &a, const ss_ &b)
+// a < b in SemVer's order: MAJOR.MINOR.PATCH by number, a prerelease below
+// its release, two prereleases by their dot-separated identifiers (a
+// number by its value and below a word; a set below a longer one it
+// begins): 0.8.0-alpha.9 below 0.8.0-alpha.65 ([KIT_GAME_NOT_HOSTED])
+bool version_less(const ss_ &a, const ss_ &b)
 {
 	auto key = [](const ss_ &v){
 		const ss_ head = v.substr(0, v.find('+'));
 		const size_t dash = head.find('-');
 		long long n[3] = {0, 0, 0};
 		sscanf(head.c_str(), "%lld.%lld.%lld", &n[0], &n[1], &n[2]);
-		return std::make_tuple(n[0], n[1], n[2], dash == ss_::npos,
-				dash == ss_::npos ? ss_() : head.substr(dash + 1));
+		std::vector<std::tuple<bool, long long, ss_>> pre;
+		if(dash != ss_::npos){
+			std::istringstream in(head.substr(dash + 1));
+			ss_ id;
+			while(std::getline(in, id, '.')){
+				const bool word = id.empty() ||
+						id.find_first_not_of("0123456789") != ss_::npos;
+				pre.emplace_back(word, word ? 0 : strtoll(id.c_str(), nullptr,
+						10), word ? id : ss_());
+			}
+		}
+		return std::make_tuple(n[0], n[1], n[2], dash == ss_::npos, pre);
 	};
 	return key(a) < key(b);
 }
@@ -527,6 +609,9 @@ static ss_ major_of(const ss_ &v)
 {
 	return v.substr(0, v.find('.'));
 }
+
+static ss_ first_line(const ss_ &path);
+static ss_ newest_version_dir(const ss_ &dir);
 
 ss_ find_base(const json::Value &m, const ss_ &app_dir,
 		const ss_ &share_path, const ss_ &user_path, ss_ *why)
@@ -556,7 +641,24 @@ ss_ find_base(const json::Value &m, const ss_ &app_dir,
 		*why = "the base \""+b+"\" is not <author>.<name>";
 		return "";
 	}
-	const ss_ dir = user_path+"/installed/"+author+"/"+name;
+	// [AITTA_KEY_IDENTITY] The author's on the Aitta app_dir came from,
+	// and once resolved that key's, kept beside it (where it can be
+	// written: confine's find_base() before a boxed server's, whose box
+	// does not list the installed packages); a key no longer installed
+	// resolved again
+	ss_ fp = first_line(app_dir+"/.aitta_base");
+	if(!fingerprint_ok(fp) || !fs::path_exists(user_path+"/installed/"+fp+
+			"/"+name)){
+		fp = resolve_installed(user_path, author, name,
+				first_line(app_dir+"/.aitta_from"), why);
+		if(fp.empty()){
+			*why = "the base "+*why;
+			return "";
+		}
+		std::ofstream o(app_dir+"/.aitta_base", std::ios::binary);
+		o<<fp<<"\n";
+	}
+	const ss_ dir = user_path+"/installed/"+fp+"/"+name;
 	ss_ best;
 	for(const fs::Node &n : fs::list_directory(dir)){
 		if(!n.is_directory || !semver_ok(n.name) ||
@@ -577,12 +679,102 @@ ss_ find_base(const json::Value &m, const ss_ &app_dir,
 	return dir+"/"+best;
 }
 
+// [KIT_TEMPLATES] What a template's directory has to hold: its composition,
+// and a licence file of its own (its content's, not the engine's).
+// [KIT_CUSTOM_TYPES] Its own types in types/, <name>.lua and its
+// <name>.client.lua (Kit's caps: 64 of them, 64 and 32 KiB), the project's
+// local/<name> once made from it
+ss_ template_refusal(const ss_ &dir)
+{
+	std::set<ss_> own;
+	for(const fs::Node &n : fs::list_directory(dir+"/types")){
+		const size_t dot = n.name.find('.');
+		const ss_ ext = dot == ss_::npos ? "" : n.name.substr(dot);
+		const ss_ base = n.name.substr(0, dot);
+		if(n.is_directory || (ext != ".lua" && ext != ".client.lua") ||
+				!plain_name(base, false))
+			return "a template's types/ holds <name>.lua and <name>.client.lua "
+					"only, a name lowercase letters, digits and _: "+
+					n.name.substr(0, 60);
+		// (0 for a link, or anything but a regular file). simplified: on
+		// Windows file_size() follows a link (a reparse point is a cloud
+		// file too); a check of FILE_ATTRIBUTE_REPARSE_POINT here is the
+		// upgrade if templates are made there by hand
+		const uint64_t size = fs::file_size(dir+"/types/"+n.name);
+		if(size == 0)
+			return "types/"+n.name.substr(0, 60)+": not a regular file of "
+					"some bytes (a link is refused)";
+		if(size > (uint64_t)(ext == ".lua" ? 64 : 32) << 10)
+			return "types/"+n.name+": past "+(ext == ".lua" ? "64" : "32")+
+					" KiB";
+		if(ext == ".lua")
+			own.insert(base);
+	}
+	if(own.size() > 64)
+		return "a template has 64 types at most";
+	json::json_error_t e;
+	const json::Value c = json::load_file((dir+"/composition.json").c_str(), &e);
+	const json::Value &es = c.get("entities");
+	if(!es.is_array())
+		return "a template has composition.json at its root, its \"entities\" "
+				"a list";
+	// [KIT_API_1] its file format and script level this Kit's or older
+	if(!kit_level_refusal(c).empty())
+		return "composition.json: "+kit_level_refusal(c);
+	for(unsigned i = 0; i < es.size(); i++){
+		const json::Value &cs = es.at(i).get("components");
+		for(unsigned k = 0; cs.is_array() && k < cs.size(); k++){
+			const json::Value &t = cs.at(k).get("type");
+			const ss_ s = t.is_string() ? t.as_string() : "";
+			if(s.compare(0, 4, "kit/") != 0 && !(s.compare(0, 6, "local/") == 0 &&
+					own.count(s.substr(6))))
+				return "a template uses Kit's own types, kit/<name>, and its "
+						"own, local/<name> with types/<name>.lua: "+
+						(t.is_string() ? s.substr(0, 60) : ss_("no type"));
+		}
+	}
+	// [KIT_PROJECT_EXPORT] An exported project's rows beside the
+	// composition: items.json, sounds.json, voxels.json, prefabs.json and
+	// weaves.json (4 MiB each), textures/<16 hex digits>.png (Kit's caps:
+	// 256 of them, 64 KiB) and edits.bin (16 MiB), regular files
+	for(const char *f : {"items.json", "sounds.json", "voxels.json",
+			"prefabs.json", "weaves.json", "edits.bin"}){
+		const ss_ p = dir+"/"+f;
+		if(!fs::path_exists(p))
+			continue;
+		const uint64_t size = fs::file_size(p);
+		if(size == 0 || size > (uint64_t)(ss_(f) == "edits.bin" ? 16 : 4) << 20)
+			return ss_(f)+": a regular file of at most "+(ss_(f) == "edits.bin" ?
+					"16" : "4")+" MiB (a link is refused)";
+	}
+	const sv_<fs::Node> textures = fs::list_directory(dir+"/textures");
+	if(textures.size() > 256)
+		return "a template has 256 textures at most";
+	for(const fs::Node &n : textures){
+		bool hex = n.name.size() == 20 && n.name.compare(16, 4, ".png") == 0;
+		for(size_t i = 0; hex && i < 16; i++)
+			hex = isdigit((unsigned char)n.name[i]) ||
+					(n.name[i] >= 'a' && n.name[i] <= 'f');
+		const uint64_t size = n.is_directory ? 0 :
+				fs::file_size(dir+"/textures/"+n.name);
+		if(!hex || size == 0 || size > (64 << 10))
+			return "textures/"+n.name.substr(0, 60)+": a template's textures "
+					"are <16 hex digits>.png, regular files of at most 64 KiB";
+	}
+	for(const fs::Node &n : fs::list_directory(dir))
+		if(!n.is_directory && (n.name.compare(0, 7, "LICENSE") == 0 ||
+				n.name.compare(0, 7, "LICENCE") == 0))
+			return "";
+	return "a template has its own licence file at its root, LICENSE...";
+}
+
 ss_ kind_of(const json::Value &m)
 {
 	const json::Value &k = m.get("kind");
 	return k.is_string() && (k.as_string() == "extension" ||
-			k.as_string() == "world" || k.as_string() == "remix") ?
-			k.as_string() : "app";
+			k.as_string() == "world" || k.as_string() == "remix" ||
+			k.as_string() == "kit" || k.as_string() == "template" ||
+			k.as_string() == "scene") ? k.as_string() : "app";
 }
 
 // [APP_REMIX] **An app's settings and a remix of it**
@@ -940,7 +1132,7 @@ sv_<ss_> package_files(const ss_ &dir)
 }
 
 // The files' names and data in a zip
-static ss_ zip_entries(const sv_<std::pair<ss_, ss_>> &files)
+ss_ zip_files(const sv_<std::pair<ss_, ss_>> &files)
 {
 	ss_ out, central;
 	for(const auto &f : files){
@@ -973,12 +1165,27 @@ static ss_ zip_entries(const sv_<std::pair<ss_, ss_>> &files)
 	return out;
 }
 
-static ss_ zip_directory(const ss_ &dir)
+ss_ release_kind(const ss_ &zip_path)
 {
-	sv_<std::pair<ss_, ss_>> files;
-	for(const ss_ &name : package_files(dir))
-		files.emplace_back(name, read_file(dir+"/"+name));
-	return zip_entries(files);
+	const ss_ tmp = zip_path+".kind";
+	fs::remove_all(tmp);
+	ss_ kind;
+	try {
+		bool has = false;
+		for(const ZipEntry &e : zip_list(zip_path))
+			has = has || e.name == "meta.json";
+		if(has){
+			// simplified: the whole release unpacked for its meta.json (the
+			// zip reader has no single entry)
+			zip_extract(zip_path, tmp, 1 << 30);
+			json::json_error_t e;
+			kind = kind_of(json::load_file((tmp+"/meta.json").c_str(), &e));
+		}
+	} catch(std::exception &){
+		kind = "";
+	}
+	fs::remove_all(tmp);
+	return kind;
 }
 
 // <base>.zip and its <base>.sig: the hash, the key and its signature in
@@ -1014,6 +1221,9 @@ ss_ pack(const ss_ &app_dir, const ss_ &key_path, const ss_ &out_dir)
 	if(kind_of(m) == "world" && !fs::path_exists(app_dir+"/world/save.sqlite"))
 		throw Exception(app_dir+": a world has its save in world/, "
 				"save.sqlite at its root");
+	if((kind_of(m) == "template" || kind_of(m) == "scene") &&
+			!template_refusal(app_dir).empty())
+		throw Exception(app_dir+": "+template_refusal(app_dir));
 	const ss_ media = check_media(m, app_dir);
 	if(!media.empty())
 		throw Exception(app_dir+"/meta.json: "+media);
@@ -1024,7 +1234,18 @@ ss_ pack(const ss_ &app_dir, const ss_ &key_path, const ss_ &out_dir)
 		if(!why.empty())
 			throw Exception(app_dir+": "+why);
 	}
-	return write_signed(zip_directory(app_dir), read_file(key_path),
+	// [ALPHA_KIT_PACKAGES_PUBLIC] A Kit kind's says the Buildat that packed
+	// it, as a world's does: a refusal where it loads names it
+	sv_<std::pair<ss_, ss_>> files;
+	for(const ss_ &name : package_files(app_dir)){
+		files.emplace_back(name, read_file(app_dir+"/"+name));
+		if(name == "meta.json" && kit_kind(kind_of(m))){
+			json::Value v = m.deepcopy();
+			v.set("buildat_version", BUILDAT_VERSION);
+			files.back().second = v.stringify()+"\n";
+		}
+	}
+	return write_signed(zip_files(files), read_file(key_path),
 			SIG_FORMAT, out_dir+"/"+m.get("author").as_string()+"-"+
 			m.get("name").as_string()+"-"+m.get("version").as_string());
 }
@@ -1113,19 +1334,326 @@ ss_ pack_page(const ss_ &page_dir, const ss_ &package, const ss_ &key_path,
 		entries.emplace_back(n, files[n]);
 	ss_ base = package;
 	base[base.find('/')] = '-';
-	return write_signed(zip_entries(entries), read_file(key_path),
+	return write_signed(zip_files(entries), read_file(key_path),
 			PAGE_FORMAT, out_dir+"/"+base+"-page");
 }
 
-ss_ publish_refusal(const ss_ &version, const ss_ &aitta)
+// [AITTA_KEY_IDENTITY]
+ss_ fingerprint(const ss_ &public_hex)
+{
+	if(!sha256::is_hex(public_hex, 130) || public_hex.compare(0, 2, "04") != 0)
+		return "";
+	return sha256::hex(sha256::calculate(unhex(public_hex))).substr(0,
+			FINGERPRINT_LEN);
+}
+
+bool fingerprint_ok(const ss_ &s)
+{
+	return sha256::is_hex(s, FINGERPRINT_LEN);
+}
+
+// A small file's first line, "" for none
+static ss_ first_line(const ss_ &path)
+{
+	std::ifstream f(path, std::ios::binary);
+	ss_ line;
+	if(f.good())
+		std::getline(f, line);
+	while(!line.empty() && (line.back() == '\r' || line.back() == ' '))
+		line.pop_back();
+	return line;
+}
+
+// The newest version directory of an installed package's dir, "" for none
+static ss_ newest_version_dir(const ss_ &dir)
+{
+	ss_ best;
+	for(const fs::Node &n : fs::list_directory(dir))
+		if(n.is_directory && semver_ok(n.name) &&
+				fs::path_exists(dir+"/"+n.name+"/meta.json") &&
+				(best.empty() || version_less(best, n.name)))
+			best = n.name;
+	return best.empty() ? "" : dir+"/"+best;
+}
+
+ss_ resolve_installed(const ss_ &user_path, const ss_ &author,
+		const ss_ &name, const ss_ &from, ss_ *why)
+{
+	const ss_ installed = user_path+"/installed";
+	sv_<ss_> any, there;
+	for(const fs::Node &k : fs::list_directory(installed)){
+		if(!k.is_directory || !fingerprint_ok(k.name))
+			continue;
+		const ss_ v = newest_version_dir(installed+"/"+k.name+"/"+name);
+		if(v.empty())
+			continue;
+		json::json_error_t e;
+		const json::Value m = json::load_file((v+"/meta.json").c_str(), &e);
+		if(!m.get("author").is_string() || m.get("author").as_string() != author)
+			continue;
+		any.push_back(k.name);
+		if(!from.empty() && first_line(v+"/.aitta_from") == from)
+			there.push_back(k.name);
+	}
+	const sv_<ss_> &c = from.empty() ? any : there;
+	if(c.size() == 1){
+		why->clear();
+		return c[0];
+	}
+	*why = author+"/"+name+(c.empty() ? " is not installed"+(from.empty() ?
+			ss_() : " from "+from) : " is installed by "+itos(c.size())+
+			" keys; which one is not said");
+	return "";
+}
+
+ss_ vouch_answer(const ss_ &body, const ss_ &author)
+{
+	json::json_error_t e;
+	const json::Value v = json::load_string(body.c_str(), &e);
+	const json::Value &a = v.get("author");
+	if(!v.is_object() || !v.get("ok").is_boolean() || !v.get("ok").as_boolean())
+		return "the Aitta's answer was not its info";
+	if(!a.is_string() || a.as_string().empty())
+		return "the Aitta binds no author to the key";
+	if(a.as_string() != author)
+		return "the Aitta binds the key to "+a.as_string().substr(0, 40)+
+				", not "+author;
+	return "";
+}
+
+ss_ vouch(const ss_ &aitta, const ss_ &public_hex, const ss_ &author)
+{
+	if(fingerprint(public_hex).empty())
+		return "not a key";
+	try {
+		// No redirect followed: the answer is that address's own
+		ss_ redirect;
+		const ss_ body = http_get(aitta+"/api/v1/aitta/info?key="+public_hex,
+				&redirect);
+		if(!redirect.empty())
+			return "the Aitta answered with a redirect";
+		return vouch_answer(body, author);
+	} catch(std::exception &e){
+		return ss_("the Aitta was not reached: ")+e.what();
+	}
+}
+
+bool public_address(const ss_ &ip, bool loopback_ok)
+{
+	unsigned char a[16];
+	if(inet_pton(AF_INET, ip.c_str(), a) == 1){
+		const unsigned b0 = a[0], b1 = a[1];
+		if(b0 == 127)
+			return loopback_ok;
+		return !(b0 == 0 || b0 == 10 || (b0 == 100 && (b1 & 0xc0) == 64) ||
+				(b0 == 169 && b1 == 254) || (b0 == 172 && (b1 & 0xf0) == 16) ||
+				(b0 == 192 && b1 == 168) || (b0 == 192 && b1 == 0 &&
+				a[2] == 0) || (b0 == 198 && (b1 & 0xfe) == 18) || b0 >= 224);
+	}
+	if(inet_pton(AF_INET6, ip.c_str(), a) != 1)
+		return false;
+	static const unsigned char LOOP[16] = {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1};
+	static const unsigned char ZERO[16] = {0};
+	if(memcmp(a, LOOP, 16) == 0)
+		return loopback_ok;
+	if(memcmp(a, ZERO, 16) == 0)
+		return false;
+	// v4-mapped (::ffff:a.b.c.d) as that v4 address
+	static const unsigned char MAPPED[12] = {0,0,0,0,0,0,0,0,0,0,0xff,0xff};
+	if(memcmp(a, MAPPED, 12) == 0)
+		return public_address(itos(a[12])+"."+itos(a[13])+"."+itos(a[14])+
+				"."+itos(a[15]), loopback_ok);
+	// Unique local fc00::/7, link-local fe80::/10, multicast ff00::/8,
+	// and the documentation's and v4-compatible ones
+	return !((a[0] & 0xfe) == 0xfc || (a[0] == 0xfe && (a[1] & 0xc0) == 0x80) ||
+			a[0] == 0xff || (a[0] == 0x20 && a[1] == 0x01 && a[2] == 0x0d &&
+			a[3] == 0xb8) || memcmp(a, ZERO, 12) == 0);
+}
+
+ss_ vouch_guarded(const ss_ &aitta, const ss_ &public_hex,
+		const ss_ &author, bool loopback_ok)
+{
+	if(fingerprint(public_hex).empty())
+		return "not a key";
+	Url u;
+	if(aitta.size() > 200 || !parse_url(aitta, &u) || u.host.empty() ||
+			!(u.path.empty() || u.path == "/"))
+		return "the Aitta is not an origin (https://host[:port])";
+	for(char c : u.host)
+		if(!(isalnum((unsigned char)c) || c == '.' || c == '-' || c == ':'))
+			return "the Aitta's host is not a name or an address";
+	if(u.scheme != "https" && !(u.scheme == "http" && loopback_ok))
+		return "the Aitta is not https";
+	struct addrinfo hints, *res = nullptr;
+	memset(&hints, 0, sizeof hints);
+	hints.ai_socktype = SOCK_STREAM;
+	if(getaddrinfo(u.host.c_str(), u.port.c_str(), &hints, &res) != 0 || !res)
+		return "the Aitta's name "+u.host+" does not resolve";
+	ss_ ip, bad;
+	for(struct addrinfo *r = res; r; r = r->ai_next){
+		char buf[64] = {0};
+		const void *src = r->ai_family == AF_INET ?
+				(const void*)&((struct sockaddr_in*)r->ai_addr)->sin_addr :
+				r->ai_family == AF_INET6 ?
+				(const void*)&((struct sockaddr_in6*)r->ai_addr)->sin6_addr :
+				nullptr;
+		if(!src || !inet_ntop(r->ai_family, src, buf, sizeof buf))
+			continue;
+		if(!public_address(buf, loopback_ok))
+			bad = buf;
+		else if(ip.empty())
+			ip = buf;
+	}
+	freeaddrinfo(res);
+	if(!bad.empty())
+		return "the Aitta's name "+u.host+" has the address "+bad+
+				", which this server does not ask";
+	if(ip.empty())
+		return "the Aitta's name "+u.host+" has no address";
+	if(u.scheme == "http" && !loopback_ok)
+		return "the Aitta is not https";
+	try {
+		const ss_ origin = u.scheme+"://"+join_host_port(u.host, u.port);
+		const ss_ body = http_get_pinned(origin+"/api/v1/aitta/info?key="+
+				public_hex, ip, VOUCH_MAX_BYTES, VOUCH_TIMEOUT_S);
+		return vouch_answer(body, author);
+	} catch(std::exception &e){
+		return ss_("the Aitta was not reached: ")+e.what();
+	}
+}
+
+ss_ listed_origin(const ss_ &aitta)
+{
+	Url u;
+	if(aitta.size() > 200 || !parse_url(aitta, &u) || u.host.empty() ||
+			!(u.path.empty() || u.path == "/") ||
+			(u.scheme != "https" && u.scheme != "http"))
+		return "";
+	ss_ host;
+	for(char c : u.host){
+		if(!(isalnum((unsigned char)c) || c == '.' || c == '-' || c == ':'))
+			return "";
+		host += (char)tolower((unsigned char)c);
+	}
+	return u.scheme+"://"+join_host_port(host, u.port_given ? u.port : "");
+}
+
+ss_ listed_get(const ss_ &origin, const ss_ &path, size_t max_bytes,
+		long timeout_s)
+{
+	Url u;
+	if(listed_origin(origin) != origin || !parse_url(origin, &u))
+		throw Exception("not an Aitta's origin: "+origin.substr(0, 80));
+	struct addrinfo hints, *res = nullptr;
+	memset(&hints, 0, sizeof hints);
+	hints.ai_socktype = SOCK_STREAM;
+	if(getaddrinfo(u.host.c_str(), u.port.c_str(), &hints, &res) != 0 || !res)
+		throw Exception("the Aitta's name "+u.host+" does not resolve");
+	ss_ ip;
+	for(struct addrinfo *r = res; r && ip.empty(); r = r->ai_next){
+		char buf[64] = {0};
+		const void *src = r->ai_family == AF_INET ?
+				(const void*)&((struct sockaddr_in*)r->ai_addr)->sin_addr :
+				r->ai_family == AF_INET6 ?
+				(const void*)&((struct sockaddr_in6*)r->ai_addr)->sin6_addr :
+				nullptr;
+		if(src && inet_ntop(r->ai_family, src, buf, sizeof buf))
+			ip = buf;
+	}
+	freeaddrinfo(res);
+	if(ip.empty())
+		throw Exception("the Aitta's name "+u.host+" has no address");
+	return http_get_pinned(origin+path, ip, max_bytes, timeout_s);
+}
+
+ss_ listed_vouch(const ss_ &origin, const ss_ &public_hex, const ss_ &author)
+{
+	if(fingerprint(public_hex).empty())
+		return "not a key";
+	try {
+		return vouch_answer(listed_get(origin, "/api/v1/aitta/info?key="+
+				public_hex, VOUCH_MAX_BYTES, VOUCH_TIMEOUT_S), author);
+	} catch(std::exception &e){
+		return ss_("the Aitta was not reached: ")+e.what();
+	}
+}
+
+ss_ upload(const ss_ &aitta, const ss_ &sig, const ss_ &zip,
+		std::function<void(const ss_&)> note)
+{
+	ss_ base = aitta;
+	if(base.find("://") == ss_::npos)
+		base = "http://"+base;
+	while(!base.empty() && base.back() == '/')
+		base.pop_back();
+	base += "/api/v1/aitta/";
+	json::json_error_t e;
+	const json::Value sigv = json::load_string(sig.c_str(), &e);
+	const ss_ sha = sigv.get("sha256").is_string() ?
+			sigv.get("sha256").as_string() : "";
+	auto call = [&](const ss_ &url, const ss_ &body, const char *type){
+		ss_ out = http_post(url, body, type);
+		json::Value v = json::load_string(out.c_str(), &e);
+		// simplified: waits for the Aitta's rate as long as it takes
+		while(v.get("error").is_string() && v.get("error").as_string().find(
+				"too many requests") != ss_::npos){
+			if(note)
+				note("waiting for the Aitta's limit on uploads a minute");
+			std::this_thread::sleep_for(std::chrono::seconds(5));
+			out = http_post(url, body, type);
+			v = json::load_string(out.c_str(), &e);
+		}
+		if(!v.get("ok").is_true())
+			throw Exception(v.get("error").is_string() ?
+					v.get("error").as_string() : "Aitta said: "+out.substr(0, 200));
+		return v;
+	};
+	const json::Value begun = call(base+"upload_begin?size="+
+			itos((int64_t)zip.size()), sig, "application/json");
+	const size_t piece = begun.get("piece").is_number() &&
+			begun.get("piece").as_number() > 0 ?
+			(size_t)begun.get("piece").as_number() : 60000;
+	for(size_t at = 0; at < zip.size(); at += piece)
+		call(base+"upload_part?sha256="+sha+"&offset="+itos((int64_t)at),
+				zip.substr(at, piece), "application/octet-stream");
+	const json::Value v = call(base+"upload_end?sha256="+sha, "",
+			"application/octet-stream");
+	if(v.get("warning").is_string() && note)
+		note("warning: "+v.get("warning").as_string());
+	return v.get("result").is_string() ? v.get("result").as_string() : "?";
+}
+
+ss_ made_with(const json::Value &m)
+{
+	const json::Value &v = m.get("buildat_version");
+	if(!v.is_string() || v.as_string() == BUILDAT_VERSION)
+		return "";
+	return " (made with "+v.as_string().substr(0, 40)+"; this is "+
+			BUILDAT_VERSION+")";
+}
+
+bool kit_kind(const ss_ &kind)
+{
+	return kind == "kit" || kind == "template" || kind == "scene";
+}
+
+ss_ aitta_host(const ss_ &aitta)
+{
+	size_t p = aitta.find("://");
+	ss_ h = p == ss_::npos ? aitta : aitta.substr(p + 3);
+	h = h.substr(0, h.find('/'));
+	return h;
+}
+
+ss_ publish_refusal(const ss_ &version, const ss_ &aitta, const ss_ &kind)
 {
 	// client/core/starport/init.lua's DEFAULT_AITTA, as it stands unoverridden
 	static const ss_ OFFICIAL = "aitta.buildat.org";
-	if(!buildat_version_is_alpha(version.c_str()))
+	// [ALPHA_KIT_PACKAGES_PUBLIC] Kit's kinds go: no stable client takes
+	// them (an Aitta lists them as "other")
+	if(!buildat_version_is_alpha(version.c_str()) || kit_kind(kind))
 		return "";
-	const size_t scheme = aitta.find("://");
-	ss_ h = scheme == ss_::npos ? aitta : aitta.substr(scheme + 3);
-	h = h.substr(0, h.find('/'));
+	ss_ h = aitta_host(aitta);
 	h = h.substr(h.rfind('@') + 1);
 	h = h.substr(0, h.find_first_of(":?#"));
 	if(!h.empty() && h.back() == '.')
@@ -1133,9 +1661,35 @@ ss_ publish_refusal(const ss_ &version, const ss_ &aitta)
 	std::transform(h.begin(), h.end(), h.begin(), ::tolower);
 	if(h != OFFICIAL)
 		return "";
-	return "This is an alpha build ("+version+"): it does not publish to the "
-			"official Aitta, "+OFFICIAL+". Publish with a stable build, or "
+	return "This is an alpha build ("+version+"): it does not publish "+
+			(kind.empty() ? ss_("") : "a package of kind \""+kind.substr(0, 20)+
+			"\" ")+"to the official Aitta, "+OFFICIAL+" (Kit's templates, "
+			"scenes and Kit packages it does). Publish with a stable build, or "
 			"name another Aitta.";
+}
+
+void record_vouch(const ss_ &user_path, const ss_ &fp, const ss_ &aitta,
+		const ss_ &author)
+{
+	if(!fingerprint_ok(fp))
+		return;
+	json::Value v = json::object();
+	v.set("aitta", aitta);
+	v.set("author", author);
+	const ss_ dir = user_path+"/installed/"+fp;
+	fs::create_directories(dir);
+	std::ofstream o(dir+"/.vouch", std::ios::binary);
+	o<<v.stringify()<<"\n";
+}
+
+ss_ installed_vouch(const ss_ &user_path, const ss_ &fp)
+{
+	if(!fingerprint_ok(fp))
+		return "";
+	json::json_error_t e;
+	const json::Value v = json::load_file((user_path+"/installed/"+fp+
+			"/.vouch").c_str(), &e);
+	return v.get("aitta").is_string() ? v.get("aitta").as_string() : "";
 }
 
 // A release's .sig read and checked against its archive: the .sig, or
@@ -1237,7 +1791,7 @@ sv_<ss_> fetch_built_wasm(const ss_ &aitta, const json::Value &web_wasm,
 }
 
 ss_ install(const ss_ &zip_path, const ss_ &sig_path, const ss_ &user_path,
-		bool review, const ss_ &share_path)
+		bool review, const ss_ &share_path, const ss_ &from)
 {
 	const json::Value sig = verified_sig(zip_path, sig_path);
 	json::json_error_t e;
@@ -1245,6 +1799,12 @@ ss_ install(const ss_ &zip_path, const ss_ &sig_path, const ss_ &user_path,
 		const json::Value &v = sig.get(k);
 		return v.is_string() ? v.as_string() : "";
 	};
+	// [AITTA_KEY_IDENTITY] Its key is half its name
+	const ss_ fp = fingerprint(sstr("key"));
+	if(fp.empty())
+		throw Exception("the .sig's key is not a key");
+	if(from.find_first_of("\n\r") != ss_::npos)
+		throw Exception("not an Aitta's address: "+from);
 
 	// Unpacked beside where it goes, and moved into place once its
 	// manifest has been read: nothing half there under its own name
@@ -1261,6 +1821,9 @@ ss_ install(const ss_ &zip_path, const ss_ &sig_path, const ss_ &user_path,
 		const ss_ why = check_manifest(m);
 		if(!why.empty())
 			throw Exception("meta.json: "+why);
+		// Where it came from, for its base to resolve on (find_base())
+		if(!from.empty())
+			write_file(incoming+"/.aitta_from", from+"\n");
 		if(!share_path.empty()){
 			ss_ why;
 			find_base(m, incoming, share_path, user_path, &why);
@@ -1271,6 +1834,12 @@ ss_ install(const ss_ &zip_path, const ss_ &sig_path, const ss_ &user_path,
 		if(kind == "world")
 			throw Exception("a world is installed as a new save of its app, "
 					"from the client's Apps from Aitta");
+		if(kind == "kit")
+			throw Exception("a Kit package is installed into an app's "
+					"composition, from Kit's palette");
+		if(kind == "scene")
+			throw Exception("a scene is added to a Workbench game, from "
+					"Kit's palette");
 		// [APP_REMIX] A stranger's settings and files over an app that is
 		// here: data only, each checked against the base
 		if(kind == "remix"){
@@ -1290,8 +1859,7 @@ ss_ install(const ss_ &zip_path, const ss_ &sig_path, const ss_ &user_path,
 			if(kind != "app" && kind != "remix")
 				throw Exception("only an app is playtested; an extension "
 						"is reviewed by its files");
-			const ss_ app = installed+"/"+m.get("author").as_string()+"__"+
-					m.get("name").as_string();
+			const ss_ app = installed+"/"+fp+"__"+m.get("name").as_string();
 			const ss_ dir = app+"/"+m.get("version").as_string();
 			fs::remove_all(dir);
 			fs::create_directories(app);
@@ -1300,14 +1868,15 @@ ss_ install(const ss_ &zip_path, const ss_ &sig_path, const ss_ &user_path,
 			write_file(dir+"/.aitta_sha256", sstr("sha256")+"\n");
 			return dir;
 		}
-		const ss_ app = installed+"/"+m.get("author").as_string()+"/"+
-				m.get("name").as_string();
+		const ss_ app = installed+"/"+fp+"/"+m.get("name").as_string();
 		const ss_ dir = app+"/"+m.get("version").as_string();
 		if(fs::path_exists(dir))
 			throw Exception("already installed: "+dir);
 		if(kind == "extension" && !fs::path_exists(incoming+"/init.lua"))
 			throw Exception("an extension with no init.lua at its root");
-		// An author/name stays the kind it was first installed as
+		if(kind == "template" && !template_refusal(incoming).empty())
+			throw Exception(template_refusal(incoming));
+		// A key's name stays the kind it was first installed as
 		for(const auto &n : fs::list_directory(app)){
 			const ss_ was = n.is_directory ? kind_of(json::load_file(
 					(app+"/"+n.name+"/meta.json").c_str(), &e)) : kind;
@@ -1316,21 +1885,10 @@ ss_ install(const ss_ &zip_path, const ss_ &sig_path, const ss_ &user_path,
 						m.get("name").as_string()+" is installed as "+
 						(was == "remix" ? "a " : "an ")+was);
 		}
-		// The first install's key is the app's: a later version signed by
-		// another is someone else's (trust on first install)
+		// The key, beside its versions: a package of another key is
+		// another package, in a directory of its own
 		fs::create_directories(app);
-		const ss_ key_file = app+"/key";
-		if(fs::path_exists(key_file)){
-			ss_ known = read_file(key_file);
-			while(!known.empty() && (known.back() == '\n' || known.back() == '\r'))
-				known.pop_back();
-			if(known != sstr("key"))
-				throw Exception("signed by another key than the installed "
-						"versions of "+m.get("author").as_string()+"/"+
-						m.get("name").as_string());
-		} else {
-			write_file(key_file, sstr("key")+"\n");
-		}
+		write_file(user_path+"/installed/"+fp+"/.key", sstr("key")+"\n");
 		if(!fs::rename(incoming, dir))
 			throw Exception("cannot move it into "+dir);
 		// Inside, where the app's boxed server can read it to pin a save
@@ -1382,12 +1940,22 @@ ss_ install_world(const ss_ &zip_path, const ss_ &sig_path,
 		if(kind_of(m) != "world")
 			throw Exception("not a world: an app or an extension is installed "
 					"as one");
-		if(str("app") != app)
-			throw Exception("a world of "+str("app")+", not of "+app);
 		// The app it is a save of, here: one that comes with Buildat, or an
 		// installed package -- of the version that made it, which another
 		// version does not open (storage's pin)
 		const size_t dot = app.find('.');
+		// [AITTA_KEY_IDENTITY] An installed app is <fp>.<name> here and
+		// <author>.<name> in a manifest: the one here by that author
+		ss_ app_author = app;
+		if(dot != ss_::npos){
+			const ss_ v = newest_version_dir(user_path+"/installed/"+
+					app.substr(0, dot)+"/"+app.substr(dot + 1));
+			const json::Value am = json::load_file((v+"/meta.json").c_str(), &e);
+			app_author = (am.get("author").is_string() ?
+					am.get("author").as_string() : "?")+app.substr(dot);
+		}
+		if(str("app") != app_author)
+			throw Exception("a world of "+str("app")+", not of "+app_author);
 		if(dot == ss_::npos){
 			if(!fs::path_exists(share_path+"/apps/"+app))
 				throw Exception("its app "+app+" is not here");

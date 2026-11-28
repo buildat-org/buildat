@@ -341,9 +341,13 @@ static void web_text_sync(magic::UI *ui)
 // after it. So on a page with a touchscreen the editable LineEdits shown
 // are given to the page whenever they change, "x,y,w,h,secret;" each in
 // the canvas's pixels, the topmost last; index.html's touchend focuses the
-// stand-in for the one tapped, inside the event.
-// simplified: a field under another window counts as tapped; the next
-// frame's sync takes the stand-in away again if the engine did not focus it
+// stand-in for the one tapped, inside the event. Each by what of it is in
+// sight: clipped by what it scrolls in (a ScrollView, its window), and none
+// under another element at that part's middle -- the phone test of
+// 2026-11-12 had a field scrolled out of a pane take the taps over it.
+// simplified: a field partly under another element counts by its middle;
+// the next frame's sync takes the stand-in away again if the engine did not
+// focus it
 static void web_fields_publish(magic::UI *ui)
 {
 	// A touchscreen by what the page says, or by a touch it has seen
@@ -370,8 +374,29 @@ static void web_fields_publish(magic::UI *ui)
 				continue;
 			magic::LineEdit *e = static_cast<magic::LineEdit*>(c);
 			const magic::IntVector2 p = e->GetScreenPosition(), s = e->GetSize();
-			snprintf(buf, sizeof buf, "%d,%d,%d,%d,%d;", (int)(p.x_ * k),
-					(int)(p.y_ * k), (int)(s.x_ * k), (int)(s.y_ * k),
+			magic::IntRect r(p.x_, p.y_, p.x_ + s.x_, p.y_ + s.y_);
+			for(magic::UIElement *a = e->GetParent(); a; a = a->GetParent()){
+				if(!a->GetClipChildren())
+					continue;
+				const magic::IntVector2 ap = a->GetScreenPosition(),
+						as = a->GetSize();
+				const magic::IntRect b = a->GetClipBorder();
+				r.left_ = std::max(r.left_, ap.x_ + b.left_);
+				r.top_ = std::max(r.top_, ap.y_ + b.top_);
+				r.right_ = std::min(r.right_, ap.x_ + as.x_ - b.right_);
+				r.bottom_ = std::min(r.bottom_, ap.y_ + as.y_ - b.bottom_);
+			}
+			if(r.left_ >= r.right_ || r.top_ >= r.bottom_)
+				continue;
+			magic::UIElement *hit = ui->GetElementAt(magic::IntVector2(
+					(r.left_ + r.right_) / 2, (r.top_ + r.bottom_) / 2), true);
+			while(hit && hit != e)
+				hit = hit->GetParent();
+			if(!hit)
+				continue;
+			snprintf(buf, sizeof buf, "%d,%d,%d,%d,%d;", (int)(r.left_ * k),
+					(int)(r.top_ * k), (int)((r.right_ - r.left_) * k),
+					(int)((r.bottom_ - r.top_) * k),
 					!e->IsTextCopyable() || e->GetEchoCharacter() ? 1 : 0);
 			out += buf;
 		}
@@ -432,12 +457,32 @@ bool parse_preference_options(const ss_ &s, Options *opt, ss_ *error)
 			opt->graphics.web_address_bar = value;
 			continue;
 		}
+		if(key == "lighting"){
+			if(value != "auto" && value != "game" && value != "cartoon"){
+				*error = "lighting: auto, game or cartoon";
+				return false;
+			}
+			// [LIGHTING_PREF_LABELS] auto: unset, the device's default
+			opt->lighting = value == "auto" ? "" : value;
+			continue;
+		}
 		if(key == "screen_orientation"){
 			if(value != "auto" && value != "landscape" && value != "portrait"){
 				*error = "screen_orientation: auto, landscape or portrait";
 				return false;
 			}
 			opt->graphics.screen_orientation = value;
+			continue;
+		}
+		if(key == "kit_ui_split" || key == "fp_ui_split"){
+			float t = 0, w = 0;
+			char rest = 0;
+			if(sscanf(value.c_str(), "%f %f%c", &t, &w, &rest) != 2 ||
+					t < 0.2f || t > 0.8f || w < 0.2f || w > 0.8f){
+				*error = key+": two shares, 0.2 to 0.8";
+				return false;
+			}
+			(key == "kit_ui_split" ? opt->kit_ui_split : opt->fp_ui_split) = value;
 			continue;
 		}
 		if(key == "default_username"){
@@ -512,17 +557,41 @@ bool parse_preference_options(const ss_ &s, Options *opt, ss_ *error)
 		} else if(key == "sound_volume_db"){
 			in_range = (v >= app::SOUND_OFF_DB && v <= 0.0);
 			opt->sound_volume_db = (float)v;
+		} else if(key == "music_volume_db"){
+			in_range = (v >= app::SOUND_OFF_DB && v <= 0.0);
+			opt->music_volume_db = (float)v;
 		} else if(key == "sound_mute"){
 			opt->sound_mute = (v != 0);
 		} else if(key == "lan_discovery"){
 			opt->lan_discovery = (v != 0);
+		} else if(key == "cache_per_server"){
+			opt->cache_per_server = (v != 0);
 		} else if(key == "ui_size"){
 			in_range = (v >= 0.5 && v <= 3.0);
 			opt->ui_size = (float)v;
 			opt->ui_size_auto = false;
+		} else if(key == "kit_editor_font"){
+			in_range = (v >= 50 && v <= 150 && v == (int)v);
+			opt->kit_editor_font = (int)v;
+		} else if(key == "floorplanner_font"){
+			in_range = (v >= 50 && v <= 150 && v == (int)v);
+			opt->floorplanner_font = (int)v;
+		} else if(key == "kit_ui_mode"){
+			in_range = (v >= 0 && v <= 3 && v == (int)v);
+			opt->kit_ui_mode = (int)v;
+		} else if(key == "fp_ui_mode"){
+			in_range = (v >= 0 && v <= 3 && v == (int)v);
+			opt->fp_ui_mode = (int)v;
+		} else if(key == "kit_fullscreen"){
+			opt->kit_fullscreen = (v != 0);
+		} else if(key == "kit_pause_unfocused"){
+			opt->kit_pause_unfocused = (v != 0);
 		} else if(key == "page_size"){
 			in_range = (v >= 1 && v <= 100 && v == (int)v);
 			opt->page_size = (int)v;
+		} else if(key == "cache_keep"){
+			in_range = (v == 0 || v == 7 || v == 14 || v == 30 || v == 90);
+			opt->cache_keep = (int)v;
 		} else if(key == "log_level"){
 			in_range = (v >= 0 && v <= 6);
 			opt->log_level = (int)v;
@@ -595,6 +664,26 @@ static void check_parse_preference_options()
 		throw Exception("parse_preference_options: took an out-of-range value");
 	if(app::parse_preference_options("multisampling=3", &o, &err))
 		throw Exception("parse_preference_options: took a bad sample count");
+	if(app::parse_preference_options("kit_editor_font=40", &o, &err) ||
+			app::parse_preference_options("floorplanner_font=80.5", &o, &err) ||
+			!app::parse_preference_options("kit_editor_font=100", &o, &err) ||
+			o.kit_editor_font != 100 || o.floorplanner_font != 80)
+		throw Exception("parse_preference_options: the editors' fonts");
+	if(app::parse_preference_options("kit_ui_mode=4", &o, &err) ||
+			!app::parse_preference_options("kit_ui_mode=3", &o, &err) ||
+			o.kit_ui_mode != 3)
+		throw Exception("parse_preference_options: kit_ui_mode");
+	if(app::parse_preference_options("kit_ui_split=0.1 0.5", &o, &err) ||
+			app::parse_preference_options("kit_ui_split=0.5", &o, &err) ||
+			!app::parse_preference_options("kit_ui_split=0.300 0.600", &o, &err) ||
+			o.kit_ui_split != "0.300 0.600")
+		throw Exception("parse_preference_options: kit_ui_split");
+	if(app::parse_preference_options("fp_ui_mode=4", &o, &err) ||
+			!app::parse_preference_options("fp_ui_mode=2,fp_ui_split=0.4 0.7",
+				&o, &err) ||
+			o.fp_ui_mode != 2 || o.fp_ui_split != "0.4 0.7" ||
+			o.kit_ui_split != "0.300 0.600")
+		throw Exception("parse_preference_options: fp_ui_mode, fp_ui_split");
 	if(app::parse_preference_options("page_size=0", &o, &err) ||
 			app::parse_preference_options("page_size=2.5", &o, &err) ||
 			!app::parse_preference_options("page_size=3", &o, &err) ||
@@ -624,6 +713,12 @@ static void check_parse_preference_options()
 			!app::parse_preference_options("fov.skeldat=default", &o, &err) ||
 			o.fov.count("skeldat"))
 		throw Exception("parse_preference_options: fov.<app>'s values");
+	if(app::parse_preference_options("lighting=physical", &o, &err) ||
+			!app::parse_preference_options("lighting=cartoon", &o, &err) ||
+			o.lighting != "cartoon" ||
+			!app::parse_preference_options("lighting=auto", &o, &err) ||
+			!o.lighting.empty())
+		throw Exception("parse_preference_options: lighting's choices");
 	if(app::parse_preference_options("nonesuch=1", &o, &err))
 		throw Exception("parse_preference_options: took an unknown key");
 }
@@ -783,6 +878,7 @@ static bool load_preferences(int desk_w, int desk_h, app::Options *opt)
 	// on the other -- which is why the key is a new one.
 	const json::Value &jsv_old = o.get("sound_volume");
 	const json::Value &jsm = o.get("sound_mute");
+	const json::Value &jmv = o.get("music_volume_db");
 	const json::Value &jld = o.get("lan_discovery");
 	const json::Value &jus = o.get("ui_size");
 	const json::Value &jui = o.get("launch_ui");
@@ -792,6 +888,17 @@ static bool load_preferences(int desk_w, int desk_h, app::Options *opt)
 	const json::Value &jll = o.get("log_level");
 	const json::Value &jsl = o.get("server_log_level");
 	const json::Value &jps = o.get("page_size");
+	const json::Value &jkf = o.get("kit_editor_font");
+	const json::Value &jff = o.get("floorplanner_font");
+	const json::Value &jkm = o.get("kit_ui_mode");
+	const json::Value &jks = o.get("kit_ui_split");
+	const json::Value &jfm = o.get("fp_ui_mode");
+	const json::Value &jfs = o.get("fp_ui_split");
+	const json::Value &jkfs = o.get("kit_fullscreen");
+	const json::Value &jkpu = o.get("kit_pause_unfocused");
+	const json::Value &jck = o.get("cache_keep");
+	const json::Value &jcp = o.get("cache_per_server");
+	const json::Value &jlt = o.get("lighting");
 	// Through the same parser as -o, so that the range checks are written
 	// once and a hand-edited file is refused the same way a flag is
 	ss_ items;
@@ -801,6 +908,27 @@ static bool load_preferences(int desk_w, int desk_h, app::Options *opt)
 		items += ss_()+(items.empty()?"":",")+"server_log_level="+itos(jsl.as_integer());
 	if(jps.is_integer())
 		items += ss_()+(items.empty()?"":",")+"page_size="+itos(jps.as_integer());
+	if(jkf.is_integer())
+		items += ss_()+(items.empty()?"":",")+"kit_editor_font="+itos(jkf.as_integer());
+	if(jff.is_integer())
+		items += ss_()+(items.empty()?"":",")+"floorplanner_font="+itos(jff.as_integer());
+	if(jkm.is_integer())
+		items += ss_()+(items.empty()?"":",")+"kit_ui_mode="+itos(jkm.as_integer());
+	// (no comma in it: one item)
+	if(jks.is_string() && !jks.as_string().empty() &&
+			ss_(jks.as_string()).find(',') == ss_::npos)
+		items += ss_()+(items.empty()?"":",")+"kit_ui_split="+jks.as_string();
+	if(jfm.is_integer())
+		items += ss_()+(items.empty()?"":",")+"fp_ui_mode="+itos(jfm.as_integer());
+	if(jfs.is_string() && !jfs.as_string().empty() &&
+			ss_(jfs.as_string()).find(',') == ss_::npos)
+		items += ss_()+(items.empty()?"":",")+"fp_ui_split="+jfs.as_string();
+	if(jkfs.is_boolean())
+		items += ss_()+(items.empty()?"":",")+"kit_fullscreen="+(jkfs.as_boolean()?"1":"0");
+	if(jkpu.is_boolean())
+		items += ss_()+(items.empty()?"":",")+"kit_pause_unfocused="+(jkpu.as_boolean()?"1":"0");
+	if(jck.is_integer())
+		items += ss_()+(items.empty()?"":",")+"cache_keep="+itos(jck.as_integer());
 	if(jrs.is_number())
 		items += ss_()+(items.empty()?"":",")+"render_scale="+ftos(jrs.as_number());
 	else if(jrs.is_string() && jrs.as_string() == "auto")
@@ -837,8 +965,12 @@ static bool load_preferences(int desk_w, int desk_h, app::Options *opt)
 	}
 	if(jsm.is_boolean())
 		items += ss_()+(items.empty()?"":",")+"sound_mute="+(jsm.as_boolean()?"1":"0");
+	if(jmv.is_number())
+		items += ss_()+(items.empty()?"":",")+"music_volume_db="+ftos(jmv.as_number());
 	if(jld.is_boolean())
 		items += ss_()+(items.empty()?"":",")+"lan_discovery="+(jld.as_boolean()?"1":"0");
+	if(jcp.is_boolean())
+		items += ss_()+(items.empty()?"":",")+"cache_per_server="+(jcp.as_boolean()?"1":"0");
 	if(jus.is_number())
 		items += ss_()+(items.empty()?"":",")+"ui_size="+ftos(jus.as_number());
 	else if(jus.is_string() && jus.as_string() == "auto")
@@ -848,6 +980,8 @@ static bool load_preferences(int desk_w, int desk_h, app::Options *opt)
 	if(jwa.is_string() && !jwa.as_string().empty())
 		items += ss_()+(items.empty()?"":",")+"web_address_bar="+
 				jwa.as_string();
+	if(jlt.is_string() && !jlt.as_string().empty())
+		items += ss_()+(items.empty()?"":",")+"lighting="+jlt.as_string();
 	if(jso.is_string())
 		items += ss_()+(items.empty()?"":",")+"screen_orientation="+
 				jso.as_string();
@@ -891,6 +1025,84 @@ static bool load_preferences(int desk_w, int desk_h, app::Options *opt)
 	return true;
 }
 
+// **The cache collected** ([CACHE_GC], user 2026-11-03): at the start, at
+// most once a day (<cache>/cache_sweep holds when it last ran), a thread
+// removes what has not been used for cache_keep days from the directories
+// that are only cache, each file's modification time its last use (a hit
+// sets it). Never anything else: installed_games, the logs, the shared
+// rccpp_build (the archive's prebuilt modules, which a box reads and cannot
+// mark used, and a client without a compiler cannot build again). A file
+// gone under another process is a miss, fetched or built again.
+// simplified: no size limit (the user's call); a client that exits
+// mid-sweep leaves the rest to the next day's
+static struct CacheSweep {
+	std::atomic<bool> stop{false};
+	std::thread thread;
+	// At the process's exit too, which does not always destroy the app
+	~CacheSweep()
+	{
+		stop = true;
+		if(thread.joinable())
+			thread.join();
+	}
+} g_cache_sweep;
+static void start_cache_sweep(const ss_ &cache, int keep_days)
+{
+	const int64_t now = time(nullptr);
+	const ss_ stamp = cache+"/cache_sweep";
+	std::ifstream f(stamp);
+	int64_t last = 0;
+	if(keep_days <= 0 || ((f >> last) && last <= now && now - last < 86400))
+		return;
+	interface::fs::write_file(stamp, std::to_string(now)+"\n");
+	g_cache_sweep.thread = std::thread([cache, keep_days, now](){
+		const int64_t before = now - (int64_t)keep_days * 86400;
+		sv_<ss_> dirs = {"remote", "luanti_media", "luanti_res",
+				"luanti_client", "scripted", "tmp", "wasm2c"};
+		// The boxed apps' own builds and the compiler's temporary files
+		for(const auto &n : interface::fs::list_directory(cache+"/apps")){
+			if(!n.is_directory)
+				continue;
+			dirs.push_back("apps/"+n.name+"/rccpp_build");
+			dirs.push_back("apps/"+n.name+"/tmp");
+		}
+		size_t removed = 0;
+		for(const ss_ &d : dirs)
+			removed += interface::fs::remove_older(cache+"/"+d, before,
+					&g_cache_sweep.stop);
+		// [CACHE_PER_SERVER] A server's list keeps only what is still in
+		// the store; one unused past cache_keep went above, as any file.
+		// simplified: a list rewritten here counts as used today, so one
+		// whose files keep expiring stays until none does; and an append
+		// by a client connecting meanwhile may be lost (that file is then
+		// asked for once more)
+		const ss_ remote = cache+"/remote";
+		for(const auto &n : interface::fs::list_directory(remote+"/servers")){
+			if(n.is_directory || g_cache_sweep.stop)
+				continue;
+			const ss_ list = remote+"/servers/"+n.name;
+			std::ifstream f(list);
+			ss_ kept;
+			bool dropped = false;
+			for(ss_ line; std::getline(f, line);){
+				if(line.size() == 40 &&
+						line.find_first_not_of("0123456789abcdef") ==
+						ss_::npos &&
+						interface::fs::path_exists(remote+"/"+line))
+					kept += line+"\n";
+				else
+					dropped = true;
+			}
+			f.close();
+			if(dropped)
+				interface::fs::write_file(list, kept);
+		}
+		if(!g_cache_sweep.stop)
+			log_i(MODULE, "Cache sweep: %zu files unused for over %i days "
+					"removed", removed, keep_days);
+	});
+}
+
 static void save_preferences(const app::Options &opt)
 {
 	// Nothing that came from the command line is remembered: -o's
@@ -931,6 +1143,7 @@ static void save_preferences(const app::Options &opt)
 	o.set("multisampling", opt.graphics.multisampling);
 	o.set("sound_volume_db", opt.sound_volume_db);
 	o.set("sound_mute", opt.sound_mute);
+	o.set("music_volume_db", opt.music_volume_db);
 	o.set("lan_discovery", opt.lan_discovery);
 	if(opt.ui_size_auto)
 		o.set("ui_size", "auto");
@@ -941,6 +1154,20 @@ static void save_preferences(const app::Options &opt)
 	o.set("launch_ui", opt.launch_ui);
 	o.set("default_username", opt.default_username);
 	o.set("page_size", opt.page_size);
+	o.set("kit_editor_font", opt.kit_editor_font);
+	o.set("floorplanner_font", opt.floorplanner_font);
+	o.set("kit_ui_mode", opt.kit_ui_mode);
+	if(!opt.kit_ui_split.empty())
+		o.set("kit_ui_split", opt.kit_ui_split);
+	o.set("fp_ui_mode", opt.fp_ui_mode);
+	if(!opt.fp_ui_split.empty())
+		o.set("fp_ui_split", opt.fp_ui_split);
+	o.set("kit_fullscreen", opt.kit_fullscreen);
+	o.set("kit_pause_unfocused", opt.kit_pause_unfocused);
+	o.set("cache_keep", opt.cache_keep);
+	o.set("cache_per_server", opt.cache_per_server);
+	if(!opt.lighting.empty())
+		o.set("lighting", opt.lighting);
 	if(!opt.fov.empty()){
 		json::Value f = json::object();
 		for(auto &kv : opt.fov)
@@ -948,6 +1175,47 @@ static void save_preferences(const app::Options &opt)
 		o.set("fov", f);
 	}
 	o.save_file(preferences_path().c_str());
+}
+
+// **Whether the GPU is the CPU** (SwiftShader, llvmpipe, softpipe,
+// Microsoft's basic renderer): by the GL renderer's name natively and by
+// WebGL's unmasked one on the web (Chrome gives it; a browser that does not
+// reads as a GPU). Asked once a GL context is up; until then false and
+// asked again.
+static bool soft_gl()
+{
+	static int known = -1;
+	if(known >= 0)
+		return known;
+#ifdef __EMSCRIPTEN__
+	known = EM_ASM_INT({
+		try {
+			var gl = document.createElement('canvas').getContext('webgl');
+			var info = gl && gl.getExtension('WEBGL_debug_renderer_info');
+			var name = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : '';
+			var lose = gl && gl.getExtension('WEBGL_lose_context');
+			if(lose)
+				lose.loseContext();
+			return /swiftshader|llvmpipe|softpipe|basic render|software/i.test(name)
+					? 1 : 0;
+		} catch(e){}
+		return 0;
+	});
+#else
+	typedef const unsigned char *(*GetString)(unsigned int);
+	GetString gs = (GetString)SDL_GL_GetProcAddress("glGetString");
+	const char *r = gs ? (const char*)gs(0x1F01) : nullptr; // GL_RENDERER
+	if(!r)
+		return false;
+	ss_ name = r;
+	std::transform(name.begin(), name.end(), name.begin(), ::tolower);
+	known = 0;
+	for(const char *w : {"swiftshader", "llvmpipe", "softpipe",
+			"basic render", "software"})
+		if(name.find(w) != ss_::npos)
+			known = 1;
+#endif
+	return known;
 }
 
 // What render_scale "auto" is: natively 1, the bypass
@@ -966,16 +1234,8 @@ static float auto_render_scale()
 				(window.innerWidth * window.innerHeight * dpr * dpr)));
 		if(Math.max(screen.width, screen.height) * dpr > 3000)
 			s = Math.min(s, 0.5);
-		try {
-			var gl = document.createElement('canvas').getContext('webgl');
-			var info = gl && gl.getExtension('WEBGL_debug_renderer_info');
-			var name = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : '';
-			if(/swiftshader|llvmpipe|softpipe|basic render|software/i.test(name))
-				s = Math.min(s, 0.5);
-			var lose = gl && gl.getExtension('WEBGL_lose_context');
-			if(lose)
-				lose.loseContext();
-		} catch(e){}
+		if($0)
+			s = Math.min(s, 0.5);
 		// (no [a, b] here: a comma outside parentheses splits the macro)
 		var steps = '1 0.75 0.67 0.5 0.33 0.25'.split(' ');
 		for(var i = 0; i < steps.length; i++){
@@ -983,7 +1243,7 @@ static float auto_render_scale()
 				return +steps[i];
 		}
 		return 0.25;
-	});
+	}, soft_gl());
 #else
 	return 1.0f;
 #endif
@@ -1031,9 +1291,10 @@ static bool valid_app_name(const ss_ &name)
 }
 
 // **An app installed from a release** ([AITTA_MVP]) is named on the grid
-// and to start_local_server() "<author>.<name>@<version>", and lives in
-// <user>/installed/<author>/<name>/<version>/; its server calls it
-// "<author>.<name>" (server::app_of()). Each part as the install checked
+// and to start_local_server() "<fp>.<name>@<version>", fp its key's
+// fingerprint ([AITTA_KEY_IDENTITY]), and lives in
+// <user>/installed/<fp>/<name>/<version>/; its server calls it
+// "<fp>.<name>" (server::app_of()). Each part as the install checked
 // it (interface::aitta::check_manifest()); "" for anything else.
 static ss_ installed_app_dir(const ss_ &id)
 {
@@ -1058,10 +1319,10 @@ static ss_ installed_app_dir(const ss_ &id)
 			name+"/"+version;
 }
 
-// **A reviewer's playtest** ([AITTA_REVIEW]): "review:<author>.<name>
+// **A reviewer's playtest** ([AITTA_REVIEW]): "review:<fp>.<name>
 // @<version>" on the grid and to start_local_server(), in
-// <user>/review/<author>__<name>/<version>/, apart from the installed
-// ones; its server calls it "review.<author>__<name>", its saves its own
+// <user>/review/<fp>__<name>/<version>/, apart from the installed
+// ones; its server calls it "review.<fp>__<name>", its saves its own
 static ss_ review_app_dir(const ss_ &id)
 {
 	if(id.compare(0, 7, "review:") != 0)
@@ -1152,10 +1413,12 @@ static sv_<ss_> installed_app_ids(bool extensions = false)
 			for(const auto &v : interface::fs::list_directory(
 					installed+"/"+a.name+"/"+n.name)){
 				const ss_ id = a.name+"."+n.name+"@"+v.name;
-				if(v.is_directory && !installed_app_dir(id).empty() &&
-						(interface::aitta::kind_of(json::load_file((
-						installed_app_dir(id)+"/meta.json").c_str())) ==
-						"extension") == extensions)
+				if(!v.is_directory || installed_app_dir(id).empty())
+					continue;
+				const ss_ kind = interface::aitta::kind_of(json::load_file((
+						installed_app_dir(id)+"/meta.json").c_str()));
+				// (a template is Workbench's to list, not a tile)
+				if(kind != "template" && (kind == "extension") == extensions)
 					ids.push_back(id);
 			}
 	std::sort(ids.begin(), ids.end());
@@ -1172,7 +1435,20 @@ static ss_ installed_extension_dir(const ss_ &name)
 	for(const DevEntry &e : dev_entries())
 		if(!e.client_name.empty() && e.client_name == name)
 			return e.dir;
-	const ss_ prefix = name.substr(0, sep)+"."+name.substr(sep + 2)+"@";
+	// [AITTA_KEY_IDENTITY] "<fp>__<name>" is that key's; "<author>__<name>",
+	// as code requires one, the only installed one by that author
+	// simplified: not by the Aitta the requiring app came from, which
+	// extension_path() is not told; two by one author name are neither
+	ss_ fp = name.substr(0, sep);
+	if(!interface::aitta::fingerprint_ok(fp)){
+		ss_ why;
+		fp = interface::aitta::resolve_installed(
+				g_client_config.get<ss_>("user_path"), fp, name.substr(sep + 2),
+				"", &why);
+		if(fp.empty())
+			return "";
+	}
+	const ss_ prefix = fp+"."+name.substr(sep + 2)+"@";
 	for(const ss_ &id : installed_app_ids(true))
 		if(id.compare(0, prefix.size(), prefix) == 0)
 			return installed_app_dir(id);
@@ -1391,6 +1667,7 @@ public:
 					path = dest;
 				}
 			} else {
+				interface::fs::touch(dest); // [CACHE_GC] used
 				path = dest;
 			}
 		}
@@ -1530,6 +1807,9 @@ struct CApp: public App, public magic::Application
 	// ([WB_TOUCH_NEW_PROJECT]: web_drive.js's tap by label found "New
 	// project..." at the old scale, and the fit moved it before the tap)
 	bool m_fit_settled = true;
+	// The frame update_ui_fit() last wanted a new scale in: one is made
+	// only when two frames running want one; see there
+	int64_t m_fit_wanted_frame = -2;
 	bool m_restore_maximized = false;
 	Options m_options;
 	bool m_draw_debug_geometry = false;
@@ -1557,6 +1837,8 @@ struct CApp: public App, public magic::Application
 	// [DRIVE_WAITS] frames rendered; frames' end, idle's first frame and
 	// idle's or sync's end, -1 when not in one; the last network:sync sent
 	int64_t m_frame_count = 0;
+	// [KIT_DIG_STOP_ORDER] the frame the sequence last injected input in
+	int64_t m_input_frame = -1;
 	int64_t m_frames_end = -1;
 	int64_t m_drive_wait_frame = -1;
 	int64_t m_drive_wait_until_us = -1;
@@ -1573,7 +1855,12 @@ struct CApp: public App, public magic::Application
 	float m_logical_scale = 1.f;
 	int m_logical_ox = 0;
 	int m_logical_oy = 0;
-	bool logical_mode() const { return m_command_seq_active && m_logical_w > 0; }
+	// BUILDAT_TEST_REAL_WINDOW: a drive of what a person's window does, the fit on
+	bool logical_mode() const
+	{
+		static const bool real = getenv("BUILDAT_TEST_REAL_WINDOW") != nullptr;
+		return !real && m_command_seq_active && m_logical_w > 0;
+	}
 	void update_logical_placement()
 	{
 		magic::Graphics *g = GetSubsystem<magic::Graphics>();
@@ -1623,6 +1910,8 @@ struct CApp: public App, public magic::Application
 	sv_<magic::IntRect> m_preferred_rects;
 	magic::SharedPtr<magic::Texture2D> m_preferred_texture;
 	magic::SharedPtr<magic::BorderImage> m_preferred_image;
+	// The picture the UI is drawn over next (picture_ui())
+	magic::WeakPtr<magic::Texture2D> m_picture_ui;
 
 	// **What the launcher's UI was before a game was started**
 	// ([MENU_CONTEXT]). A game's client half puts its HUD straight on
@@ -1660,6 +1949,9 @@ struct CApp: public App, public magic::Application
 	sp_<interface::thread_pool::ThreadPool> m_thread_pool;
 	// The pool's threads, for resources() ([WEB_MESH_OFF_THREAD])
 	int m_mesh_threads = 0;
+	// [KIT_PLAYTEST_REC_2] The GPU's name, for resources(): GL_RENDERER as
+	// the window came up; on the web read at the first ask
+	ss_ m_gl_renderer;
 
 	CApp(magic::Context *context, const Options &options):
 		magic::Application(context),
@@ -1694,7 +1986,7 @@ struct CApp: public App, public magic::Application
 		// so one built in its first frames (launch_world's floor) has
 		// heard the 2 s announcements by then: the window takes ~2 s.
 		// No address given is a launcher (boot_to_menu, set after this).
-		// Once the player has looked at this network's games ([WIN_FIREWALL])
+		// Once the player has looked at the LAN's games ([WIN_FIREWALL])
 		if(g_client_config.get<ss_>("server_address").empty() &&
 				m_options.lan_discovery)
 			lan_listen();
@@ -2310,14 +2602,16 @@ struct CApp: public App, public magic::Application
 		return L;
 	}
 
+	bool cache_per_server()
+	{
+		return m_options.cache_per_server;
+	}
+
 	// Non-public methods
 
-	void apply_ui_scale()
+	// The UI scale a screen of w x h gets, before the fit
+	float ui_scale_for(int w, int h)
 	{
-		magic::Graphics *g = GetSubsystem<magic::Graphics>();
-		magic::UI *ui = GetSubsystem<magic::UI>();
-		if(!g || !ui)
-			return;
 		float s = 0.f;
 		if(m_ui_scale_lua > 0.f)
 			s = m_ui_scale_lua;
@@ -2328,12 +2622,7 @@ struct CApp: public App, public magic::Application
 			else if(!m_options.ui_size_auto)
 				s = m_options.ui_size;
 			else {
-				// From the logical size in a scripted client, so that the
-				// layout does not move with the window ([SEQ_FIXED_SIZE])
-				int short_side = logical_mode() ? m_logical_w : g->GetWidth();
-				int other = logical_mode() ? m_logical_h : g->GetHeight();
-				if(other < short_side)
-					short_side = other;
+				int short_side = std::min(w, h);
 #ifdef __EMSCRIPTEN__
 				// [FP_TOUCH] 1: the canvas is at device pixels, and a CSS
 				// pixel is about as big to the eye on any screen, so the UI
@@ -2378,9 +2667,27 @@ struct CApp: public App, public magic::Application
 				}
 			}
 		}
+		return s;
+	}
+
+	void apply_ui_scale()
+	{
+		magic::Graphics *g = GetSubsystem<magic::Graphics>();
+		magic::UI *ui = GetSubsystem<magic::UI>();
+		if(!g || !ui)
+			return;
+		// From the logical size in a scripted client, so that the layout
+		// does not move with the window ([SEQ_FIXED_SIZE])
+		float s = logical_mode() ? ui_scale_for(m_logical_w, m_logical_h) :
+				ui_scale_for(g->GetWidth(), g->GetHeight());
 		// A scripted client keeps its logical size, which is what its
 		// pictures are compared at; update_ui_fit() leaves it at 1 there
 		s *= m_fit_factor;
+		// The fit read by a game ([KIT_PHONE_EDITING]): what it lays out to
+		// the root's width at x1 (Kit's bar) does not follow the fit, which
+		// wrapped it wider at each fit down and ratcheted the scale down
+		ui->GetRoot()->SetVar(magic::StringHash("FitFactor"),
+				magic::String(m_fit_factor));
 		if(logical_mode()){
 			// The root stays the logical size over the game's own UI scale,
 			// drawn at that scale times the window's, and sits in the
@@ -2410,6 +2717,80 @@ struct CApp: public App, public magic::Application
 		log_i(MODULE, "UI scale %g (%ix%i)", s, g->GetWidth(), g->GetHeight());
 	}
 
+	// [KIT_PLAY_PICTURE_UI] **The UI in the server's camera's pictures**:
+	// Kit's play picture is the player's screen, so the UI is laid out as a
+	// screen of the picture's size lays it out (the scale from that size,
+	// the root that size over it) and drawn over the picture's world as its
+	// view is done (picture_ui(), client/core/urho3d). The server's camera's
+	// alone: a scripted client logged in by the camera's secret (cam_...),
+	// whose window no one sees -- its layout stays the last picture's -- and
+	// whose trust colour and code are its own, shown to no person. In a
+	// person's client it would lay their screen out anew and hand their UI
+	// to a server's script. The client's own UI (every "__trusted..."
+	// element) and the world's image are left out of the pass all the same.
+	bool is_server_camera() const
+	{
+		return m_command_seq_active &&
+				client::g_agent_token.compare(0, 4, "cam_") == 0;
+	}
+
+	void picture_ui_start(magic::Texture2D *t)
+	{
+		m_picture_ui = t;
+		SubscribeToEvent(magic::E_ENDVIEWRENDER,
+				URHO3D_HANDLER(CApp, on_picture_view));
+		magic::UI *ui = GetSubsystem<magic::UI>();
+		const int w = t->GetWidth(), h = t->GetHeight();
+		const float s = ui_scale_for(w, h);
+		if(ui->GetCustomSize() == magic::IntVector2(w, h) && ui->GetScale() == s &&
+				ui->GetRoot()->GetPosition() == magic::IntVector2::ZERO)
+			return;
+		ui->SetCustomSize(w, h);
+		ui->SetScale(s);
+		ui->GetRoot()->SetPosition(0, 0);
+		log_i(MODULE, "The UI laid out at %ix%i (scale %g) for the camera's "
+				"pictures", w, h, s);
+	}
+
+	void on_picture_view(magic::StringHash event_type, magic::VariantMap &event_data)
+	{
+		magic::Texture2D *t = m_picture_ui;
+		if(t && event_data[magic::EndViewRender::P_TEXTURE].GetPtr() != t)
+			return;
+		UnsubscribeFromEvent(magic::E_ENDVIEWRENDER);
+		m_picture_ui.Reset();
+		magic::UI *ui = GetSubsystem<magic::UI>();
+		magic::Graphics *g = GetSubsystem<magic::Graphics>();
+		magic::Renderer *r = GetSubsystem<magic::Renderer>();
+		magic::RenderSurface *surface = t ? t->GetRenderSurface() : nullptr;
+		if(!surface || !ui || !g || !r)
+			return;
+		magic::PODVector<magic::UIElement*> all, more;
+		ui->GetRoot()->GetChildren(all, true);
+		ui->GetRootModalElement()->GetChildren(more, true);
+		all.Push(more);
+		sv_<magic::UIElement*> hidden;
+		for(magic::UIElement *e : all){
+			if(e->IsVisible() && (e == m_preferred_image ||
+					e == ui->GetCursor() || e->GetName().StartsWith("__trusted"))){
+				e->SetVisible(false);
+				hidden.push_back(e);
+			}
+		}
+		ui->RenderUpdate();
+		g->SetRenderTarget(0, surface);
+		for(unsigned i = 1; i < magic::MAX_RENDERTARGETS; i++)
+			g->SetRenderTarget(i, (magic::RenderSurface*)nullptr);
+		g->SetDepthStencil(r->GetDepthStencil(t->GetWidth(), t->GetHeight(),
+				surface->GetMultiSample(), surface->GetAutoResolve()));
+		g->SetViewport(magic::IntRect(0, 0, t->GetWidth(), t->GetHeight()));
+		ui->Render(false);
+		for(magic::UIElement *e : hidden)
+			e->SetVisible(true);
+		// The window's own UI drawn as before (Render() draws once a frame)
+		ui->RenderUpdate();
+	}
+
 	// **Menus fit the screen** (user, 2026-09-30): each frame, the visible
 	// top-level UI elements' sizes in UI units -- which a scale does not
 	// change, so shrinking cannot feed back -- against the screen, and the
@@ -2436,6 +2817,21 @@ struct CApp: public App, public magic::Application
 		magic::Input *in = GetSubsystem<magic::Input>();
 		if(!g || !ui || !in)
 			return;
+		// **No refit under a finger's typing** ([KIT_PHONE_EDITING]): a
+		// field focused or the on-screen keyboard up holds the scale, so
+		// the field stays where it was tapped
+		const char *touch = getenv("BUILDAT_TOUCH");
+		if(touch && touch[0] == '1'){
+			magic::UIElement *f = ui->GetFocusElement();
+			int kb = 0;
+#ifdef __EMSCRIPTEN__
+			kb = EM_ASM_INT({
+				return window.buildatKeyboard ? buildatKeyboard.height() : 0;
+			});
+#endif
+			if(kb > 0 || (f && f->GetType() == magic::LineEdit::GetTypeStatic()))
+				return;
+		}
 		const int64_t now = get_timeofday_us();
 		bool busy = in->GetMouseButtonDown(magic::MOUSEB_LEFT |
 				magic::MOUSEB_MIDDLE | magic::MOUSEB_RIGHT) ||
@@ -2469,11 +2865,20 @@ struct CApp: public App, public magic::Application
 			for(magic::UIElement *c : parent->GetChildren()){
 				if(!c || !c->IsVisible())
 					continue;
+				// A dropdown's popup is placed where its dropdown is; its
+				// height is ui_utils' to keep on the screen
+				if(c->GetVars().Contains(magic::StringHash("Origin")))
+					continue;
 				// A wrapped text is as wide as it was made, never what is in
 				// it: a chat line follows the root's width, and counted it
 				// scaled the UI down to fit itself ([LUANTI_CHAT_WRAP])
 				if(c->GetType() == magic::Text::GetTypeStatic() &&
 						static_cast<magic::Text *>(c)->GetWordwrap())
+					continue;
+				// Sized from the root less its margins (Kit's Signals view):
+				// after a fit it grows with the root and holds the fit down
+				// for good, the window enlarged or not
+				if(c->GetVar(magic::StringHash("FollowsRoot")).GetString() == "1")
 					continue;
 				const magic::IntVector2 sz = c->GetSize();
 				// The root's own size, give or take its rounding -- or its
@@ -2513,7 +2918,22 @@ struct CApp: public App, public magic::Application
 			}
 		};
 		scan(root, 0);
+		// **A popup open takes its top-level element along under the
+		// modal root** ([TOUCH_UI_SCALE_JUMP]: the inspector a dropdown
+		// was tapped in left the root, the fit went back to x1, and the
+		// list opened off the screen): it is counted there
+		scan(ui->GetRootModalElement(), 0);
 		float f = std::max(FIT_FLOOR, std::min(1.f, need / base));
+		// **Wanted two frames running** ([KIT_PHONE_EDITING]): a window
+		// made in an input's handler is seen before its game's Update
+		// scales it (Kit's editor text, 80 %), for a frame at its full
+		// size, and the UI went down and back up at each tap
+		if(std::fabs(f - m_fit_factor) > 0.02f &&
+				m_fit_wanted_frame != m_frame_count - 1){
+			m_fit_wanted_frame = m_frame_count;
+			m_fit_settled = false;
+			return;
+		}
 		if(std::fabs(f - m_fit_factor) > 0.02f){
 			m_fit_factor = f;
 			m_fit_prev_root = rs;
@@ -2562,11 +2982,16 @@ struct CApp: public App, public magic::Application
 		if(GetString gs = (GetString)SDL_GL_GetProcAddress("glGetString")){
 			const unsigned char *r = gs(0x1F01); // GL_RENDERER
 			log_i(MODULE, "GL renderer: %s", r ? (const char*)r : "?");
+			m_gl_renderer = r ? (const char*)r : "";
 		}
 #endif
 
 		GetSubsystem<magic::Engine>()->SetMaxFps(m_options.graphics.max_fps);
 		apply_sound_preferences();
+#ifndef __EMSCRIPTEN__
+		start_cache_sweep(g_client_config.get<ss_>("cache_path"),
+				m_options.cache_keep);
+#endif
 
 		if(!m_options.graphics.fullscreen && m_restore_maximized){
 			magic::Graphics *g = GetSubsystem<magic::Graphics>();
@@ -2686,6 +3111,8 @@ struct CApp: public App, public magic::Application
 		DEF_BUILDAT_FUNC(disconnect)
 		DEF_BUILDAT_FUNC(list_apps)
 		DEF_BUILDAT_FUNC(aitta_install)
+		DEF_BUILDAT_FUNC(aitta_vouch)
+		DEF_BUILDAT_FUNC(aitta_fingerprint)
 		DEF_BUILDAT_FUNC(remove_review)
 		DEF_BUILDAT_FUNC(aitta_dev)
 		DEF_BUILDAT_FUNC(open_url)
@@ -2711,6 +3138,7 @@ struct CApp: public App, public magic::Application
 		DEF_BUILDAT_FUNC(game_storage_dir)
 		DEF_BUILDAT_FUNC(set_client_keys)
 		DEF_BUILDAT_FUNC(server_address)
+		DEF_BUILDAT_FUNC(server_version)
 		DEF_BUILDAT_FUNC(lan_address)
 		DEF_BUILDAT_FUNC(lan_servers)
 		DEF_BUILDAT_FUNC(local_server_status)
@@ -2732,6 +3160,7 @@ struct CApp: public App, public magic::Application
 		DEF_BUILDAT_FUNC(get_file_content)
 		DEF_BUILDAT_FUNC(get_path)
 		DEF_BUILDAT_FUNC(create_directories)
+		DEF_BUILDAT_FUNC(touch_file)
 		DEF_BUILDAT_FUNC(count_files)
 		DEF_BUILDAT_FUNC(read_under)
 		DEF_BUILDAT_FUNC(write_under)
@@ -2750,7 +3179,9 @@ struct CApp: public App, public magic::Application
 		DEF_BUILDAT_FUNC(last_arrival)
 		DEF_BUILDAT_FUNC(in_flight)
 		DEF_BUILDAT_FUNC(resources)
+		DEF_BUILDAT_FUNC(idle_rate)
 		DEF_BUILDAT_FUNC(logical_size)
+		DEF_BUILDAT_FUNC(picture_ui)
 		DEF_BUILDAT_FUNC(get_preferred_render_scale)
 		DEF_BUILDAT_FUNC(viewport_generation)
 		DEF_BUILDAT_FUNC(get_preference)
@@ -2886,7 +3317,7 @@ struct CApp: public App, public magic::Application
 							"buildat could not start a launch UI.\n\n"
 							"Asked for: " + extname + "\n" +
 							(tried_fallback ?
-							"The built-in menu (launch_menu) raised as well.\n" :
+							"The built-in menu (launch_menu) failed as well.\n" :
 							"") +
 							"\nStart it with another one:\n"
 							"    buildat -m launch_world\n"
@@ -3500,6 +3931,7 @@ struct CApp: public App, public magic::Application
 		const GraphicsOptions &g = m_options.graphics;
 		const GraphicsOptions &b = before.graphics;
 		if(m_options.sound_volume_db != before.sound_volume_db ||
+				m_options.music_volume_db != before.music_volume_db ||
 				m_options.sound_mute != before.sound_mute)
 			apply_sound_preferences();
 		if(m_options.lan_discovery)
@@ -3543,6 +3975,10 @@ struct CApp: public App, public magic::Application
 				db <= app::SOUND_OFF_DB + 0.01f) ? 0.0f :
 				(float)pow(10.0, db / 20.0);
 		audio->SetMasterGain("Master", gain);
+		// [MUSIC_SYNTH] jam's songs (and any "Music" source) under it
+		const float mdb = m_options.music_volume_db;
+		audio->SetMasterGain("Music", mdb <= app::SOUND_OFF_DB + 0.01f ?
+				0.0f : (float)pow(10.0, mdb / 20.0));
 	}
 
 	// With the cursor hidden, Urho3D on Linux hands the focus back only on

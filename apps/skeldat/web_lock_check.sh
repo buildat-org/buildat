@@ -28,7 +28,9 @@ command -v "${CHROME:-google-chrome}" > /dev/null || skip "no Chrome"
 [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
 check_tmp sk_web_lock; t=$CHECK_TMP
 trap check_cleanup EXIT
-BUILDAT_SKELDAT_WORLD=wl BUILDAT_SKELDAT_SEED=2 BUILDAT_SKELDAT_TIME=0.5 \
+# [SK_OWNER_NO_ADMIN_PAGES] A web peer is never the launcher's own (local)
+# client: no login without a dialog; the scripted page joins as a guest
+BUILDAT_SKELDAT_GUEST_JOIN=1 BUILDAT_SKELDAT_WORLD=wl BUILDAT_SKELDAT_SEED=2 BUILDAT_SKELDAT_TIME=0.5 \
 	BUILDAT_SKELDAT_SIZE="1 -1 0" BUILDAT_SKELDAT_TERRAIN=flat BUILDAT_SKELDAT_SKELETONS=0 \
 	start_server "$t/srv.log" "STATUS Listening" 300 auto \
 	"$here/Build/bin/buildat_server" -u launcher=1 -A 127.0.0.1 \
@@ -63,7 +65,7 @@ cat > "$t/steps.json" <<J
  ["eval", "document.exitPointerLock()"], ["waitlog", "pause: the menu shown", 10],
  ["wait", 1000], $lock,
  ["shot", "\${OUT}/paused.png"],
- ["click", 600, 277], ["waitlog", "pause: the menu closed", 10],
+ ["click", "Button", "Continue"], ["waitlog", "pause: the menu closed", 10],
  ["waitlog", "mouse mode 1 ", 10], ["wait", 1500], $lock,
  ["key", "e"], ["waitlog", "inventory: .* opened", 10], ["wait", 1000],
  ["key", "e"], ["waitlog", "inventory: closed", 10], ["wait", 1500], $lock,
@@ -90,8 +92,13 @@ after=$(sed -n '/pause: Escape kept on the web/,$p' "$t/drive/page.log" |
 [ "$after" = "pause: a click off the menu,pause: the menu closed," ] ||
 	fail "after the Escape kept: \"$after\" ($t/drive/page.log)"
 # The pause menu twice, the lock lost and not given: none after Continue
-# or the inventory closed by its key
-shown=$(grep -ac "pause: the menu shown" "$t/drive/page.log")
-[ "$shown" = 2 ] && [ "$(grep -ac "pause: the pointer lock" "$t/drive/page.log")" = 1 ] ||
+# or the inventory closed by its key. Counted from the how-to-play on: a
+# join with no lock (the stand-in goes in at the dialog) opens the menu
+# by the rule when the world is in before the dialog's packet, which the
+# dialog then replaces ([SK_WEB_LOCK_FAIL], the build box: the intro
+# handled 5 s after the server sent it, behind the world's packets)
+from_intro=$(sed -n '/pause: how to play shown/,$p' "$t/drive/page.log")
+shown=$(grep -ac "pause: the menu shown" <<< "$from_intro")
+[ "$shown" = 2 ] && [ "$(grep -ac "pause: the pointer lock" <<< "$from_intro")" = 1 ] ||
 	fail "the pause menu $shown times, or the lock's rule not once ($t/drive/page.log)"
 echo "PASS: on the web a lost or refused pointer lock opens skeldat's pause menu, which Escape keeps and a click off closes"

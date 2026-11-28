@@ -41,6 +41,9 @@ using interface::VoxelSample;
 using interface::VoxelSampleView;
 using interface::VoxelRegistry;
 
+// set_sky_full(); read into each VoxelFmt, so a mesh job sees one value
+static std::atomic<bool> g_sky_full{false};
+
 // The voxel format's fields, read out of the registry once per chunk instead
 // of once per voxel; see VoxelFormat in interface/voxel.h. A format is set
 // before the first voxel is added and never after, so nothing here needs the
@@ -70,10 +73,14 @@ struct VoxelFmt
 	// one field; read once per chunk with the rest
 	interface::VoxelFormat format;
 	interface::VoxelSelector look;
+	// [KIT_SKY_LIGHT_CAVES] the sky's light taken as full, its bits not
+	// read (set_sky_full())
+	bool sky_full = false;
 
 	VoxelFmt(){}
 	VoxelFmt(VoxelRegistry *voxel_reg)
 	{
+		sky_full = g_sky_full;
 		const interface::VoxelFormat &f = voxel_reg->get_format();
 		format = f;
 		look = voxel_reg->get_look_selector();
@@ -146,6 +153,8 @@ struct VoxelFmt
 	}
 	float sky_f(const VoxelSample &v) const
 	{
+		if(sky_full)
+			return 1.0f;
 		return light_sky.bound() ?
 				(float)light_sky.get(v) / sky_div : 0.0f;
 	}
@@ -457,6 +466,12 @@ static bool occludes(VoxelVolume &volume,
 	const interface::CachedVoxelDefinition *def = voxel_reg->get_cached(v);
 	if(def == nullptr)
 		return false;
+	// [KIT_SKY_LIGHT_CAVES] The corner shade alone: a blended voxel (water,
+	// glass) is no crease, a sea's bed read as buried in its every corner.
+	// simplified: only there; with the flood's light the bed under water
+	// is dim anyway, and luanti_client's fitted probes keep the table
+	if(fmt.sky_full && def->translucent)
+		return false;
 	return def->edge_material_id != interface::EDGEMATERIALID_EMPTY;
 }
 
@@ -499,6 +514,11 @@ static std::atomic<bool> alpha_nibbles{false};
 void set_alpha_nibbles(bool on)
 {
 	alpha_nibbles = on;
+}
+
+void set_sky_full(bool on)
+{
+	g_sky_full = on;
 }
 
 static float sky_alpha(float sky_f, float shade, bool packed)
@@ -614,6 +634,12 @@ static uint32_t mul_rgb(uint32_t a, uint32_t b)
 static uint32_t tint_ramp_color(const interface::CachedVoxelDefinition *def,
 		float t)
 {
+	// [KIT_TINT_PALETTE] a palette's entry; past its end, the first
+	const auto &pal = def->tint_palette;
+	if(!pal.empty()){
+		const int i = t <= 0.0f ? 0 : t >= 1.0f ? 15 : (int)(t * 15.0f + 0.5f);
+		return (i < (int)pal.size() ? pal[i] : pal[0]) & 0xffffff;
+	}
 	const uint32_t a = def->tint_ramp[0], b = def->tint_ramp[1];
 	if(a == 0xffffff && b == 0xffffff)
 		return 0xffffff;
@@ -2126,13 +2152,15 @@ void set_voxel_geometry(CustomGeometry *cg, Context *context,
 			// and these two constants are only added on top of them
 			material->SetShaderParameter("Roughness", 0.0f);
 			material->SetShaderParameter("Metallic", 0.0f);
-			material->SetTexture(TU_NORMAL, atlas_cache->normal_texture);
-			material->SetTexture(TU_SPECULAR, atlas_cache->spec_texture);
 		} else {
 			material->SetTechnique(0,
 					cache->GetResource<Technique>("Techniques/Diff.xml"));
 		}
 		material->SetTexture(TU_DIFFUSE, atlas_cache->texture);
+		// Either way: a game's material callback may set a technique that
+		// reads them ([KIT_SPOTS]: Kit's, with no sky light nor tint)
+		material->SetTexture(TU_NORMAL, atlas_cache->normal_texture);
+		material->SetTexture(TU_SPECULAR, atlas_cache->spec_texture);
 		cg->SetMaterial(cg_i, material);
 		cg_i++;
 	}
@@ -2457,13 +2485,15 @@ void set_voxel_lod_geometry(int lod, CustomGeometry *cg, Context *context,
 			// The game sets the technique; see set_voxel_geometry()
 			material->SetShaderParameter("Roughness", 0.0f);
 			material->SetShaderParameter("Metallic", 0.0f);
-			material->SetTexture(TU_NORMAL, atlas_cache->normal_texture);
-			material->SetTexture(TU_SPECULAR, atlas_cache->spec_texture);
 		} else {
 			material->SetTechnique(0,
 					cache->GetResource<Technique>("Techniques/Diff.xml"));
 		}
 		material->SetTexture(TU_DIFFUSE, atlas_cache->texture);
+		// Either way: a game's material callback may set a technique that
+		// reads them ([KIT_SPOTS]: Kit's, with no sky light nor tint)
+		material->SetTexture(TU_NORMAL, atlas_cache->normal_texture);
+		material->SetTexture(TU_SPECULAR, atlas_cache->spec_texture);
 		cg->SetMaterial(cg_i, material);
 		cg_i++;
 	}

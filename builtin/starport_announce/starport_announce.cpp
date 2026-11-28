@@ -650,11 +650,14 @@ struct Module: public interface::Module, public Interface
 
 	size_t player_count()
 	{
-		size_t n = 0;
+		// health_json()'s players: the server's camera not counted
+		ss_ h;
 		network::access(m_server, [&](network::Interface *iface){
-			n = iface->list_peers().size();
+			h = iface->health_json();
 		});
-		return n;
+		json::json_error_t err;
+		const json::Value v = json::load_string(h.c_str(), &err);
+		return (size_t)std::max<int64_t>(0, json::jint(v, "players"));
 	}
 
 	// False when the Starport said it was too soon (try again shortly)
@@ -1082,7 +1085,7 @@ struct Module: public interface::Module, public Interface
 	ss_ verify_id_token(const ss_ &token, IdLogin *out)
 	{
 		if(!accepts_ids())
-			return "This server does not take Starport IDs";
+			return "This server does not accept Starport IDs";
 		const size_t dot = token.find('.');
 		if(dot == ss_::npos || token.size() > 2000)
 			return "Not a Starport ID token";
@@ -1113,9 +1116,9 @@ struct Module: public interface::Module, public Interface
 		const json::Value p = json::load_string(unbase64url(payload).c_str());
 		if(!p.is_object() || !p.get("sub").is_string() ||
 				!p.get("name").is_string() || !p.get("v").is_integer())
-			return "A malformed token";
+			return "The token is malformed";
 		if(p.get("v").as_integer() != 1)
-			return "A token this version of Buildat cannot read";
+			return "This version of Buildat cannot read the token";
 		// A site's token is not a server's, and one for another listing
 		// on the same secret is not this one's
 		if(!p.get("typ").is_string() || p.get("typ").as_string() != "server")
@@ -1148,6 +1151,31 @@ struct Module: public interface::Module, public Interface
 					p.get("moved_to").as_string() : "";
 		}
 		return "";
+	}
+
+	ss_ public_host()
+	{
+		const json::Value c = config();
+		const json::Value &a = c.get("address");
+		json::Value body = json::object();
+		if(!a.is_string() || !public_address(a.as_string(), 0, body) ||
+				!body.get("address").is_string())
+			return "";
+		ss_ h = body.get("address").as_string();
+		std::transform(h.begin(), h.end(), h.begin(), ::tolower);
+		return h;
+	}
+
+	sv_<std::pair<ss_, ss_>> id_listings()
+	{
+		sv_<std::pair<ss_, ss_>> out;
+		if(!accepts_ids())
+			return out;
+		std::lock_guard<std::mutex> lock(m_mutex);
+		for(auto &pair : m_listings)
+			if(!pair.second.id.empty())
+				out.emplace_back(pair.first, pair.second.id);
+		return out;
 	}
 
 	void* get_interface()

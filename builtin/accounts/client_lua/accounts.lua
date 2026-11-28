@@ -20,7 +20,8 @@
 -- A scripted client joins by the environment: <env>_NAME, <env>_PASSWORD,
 -- <env>_CODE and <env>_TOTP, or by a Starport ID's token in <env>_STARPORT;
 -- <env>_CREATE=1 makes the account (else an unknown name is refused).
--- (env is "BUILDAT_JOIN" by default).
+-- (env is "BUILDAT_JOIN" by default). start{local_login = true}: the
+-- launcher's own user (hello.local) is logged in without the dialog.
 local log = buildat.Logger("accounts")
 local magic = require("buildat/extension/urho3d")
 local cereal = require("buildat/extension/cereal")
@@ -54,7 +55,9 @@ local HELLO = {"object", {"local", "byte"}, {"setup", "byte"},
 		{"open_registration", "byte"}, {"starport", "byte"},
 		{"announce", "byte"}, {"version", "string"},
 		-- [HC_GUEST_PLAY] the app lets a guest in
-		{"guests", "byte"}}
+		{"guests", "byte"},
+		-- [KIT_AGENTS] the server has Kit's MCP endpoint
+		{"agents", "byte"}}
 local ADMIN = {"object", {"cmd", "string"}, {"name", "string"},
 		{"arg", "string"}, {"on", "byte"}}
 local USERS = {"object",
@@ -77,6 +80,10 @@ local USERS = {"object",
 	-- [FP_ABUSE] 3: the storage budget in MB, and what all apps keep
 	{"budget_mb", "int32_t"},
 	{"storage", "string"},
+	-- [KIT_AGENTS] the admin's switch
+	{"agents", "byte"},
+	-- [KIT_AGENT_NEXT_1] the admin's switch: the server's camera
+	{"camera", "byte"},
 }
 
 -- [TRUST_LADDER] The trust levels' names, as builtin/accounts/api.h's
@@ -137,6 +144,7 @@ local ban_page
 local sw = {}
 local web = buildat.get_env("BUILDAT_PAGE_HTTPS") ~= nil
 local draw_sidebar, server_element, server_close, sidebar_need, server_entries
+local server_head
 local health_page, health_capture, updates_page
 -- The Starport panel open: "starports", "listing" or "ids"
 local starport_page, sp_panel
@@ -334,6 +342,56 @@ local function show_moved(from, to, name)
 	end
 end
 
+-- **The account is here on another client already** ([ACC_ALREADY_HERE]):
+-- the login was proved, and the server waits for one of three. Kick: the
+-- other clients go and this one is the account's; guest: a guest<n> here
+-- (testing multiplayer); Leave: back at the login form, with no automatic
+-- sign-in, for another name
+local function show_here(name)
+	M.close()
+	local w = page_window(380)
+	window = w
+	page_text(w, name .. " is already logged in on another client.")
+	local choices = {
+		{"Kick out the other clients", function()
+			buildat.send_packet("accounts:here", "kick")
+			M.close()
+			window = page_window(380)
+			page_text(window, "Waiting for the other clients to leave...")
+		end},
+		{"Log in as a guest", function()
+			guest_join = true
+			last_login = nil
+			buildat.send_packet("accounts:here", "guest")
+		end},
+		{"Leave", function()
+			buildat.send_packet("accounts:here", "leave")
+			show_login(nil)
+		end},
+	}
+	-- None the default: Return, pressed on into this from the form, is
+	-- Leave's, never a kick
+	local last
+	for _, c in ipairs(choices) do
+		local b = w:CreateChild("Button")
+		b:SetStyleAuto()
+		b.minHeight = 30
+		b:SetFocusMode(magic.FM_FOCUSABLE)
+		local bt = b:CreateChild("Text")
+		bt:SetStyleAuto()
+		bt:SetText(c[1])
+		bt:SetAlignment(magic.HA_CENTER, magic.VA_CENTER)
+		magic.SubscribeToEvent(b, "Released", function()
+			log:info("accounts: chose " .. c[1])
+			c[2]()
+		end)
+		last = b
+	end
+	last:SetFocus(true)
+	-- What a check waits for before it clicks
+	log:info("accounts: " .. name .. " is here already: choose")
+end
+
 -- **"That's my account"** ([ID_CLAIM_ACCOUNT]): a Starport ID whose name
 -- here is an account of this server's links to it by one login with the
 -- account's password; `token` is the refused login's ID token, sent with
@@ -462,7 +520,7 @@ show_login = function(error_text)
 				send_login("", "", "", nil, keep and keep.on, "", token)
 			end)
 		end)
-		label("or with an account of this server:")
+		label("or with an account on this server:")
 	end
 	label("Name")
 	-- The name used last on this server, kept on the client; else the one
@@ -625,7 +683,7 @@ function show_create(error_text)
 		local n = name:GetText()
 		local pw = password:GetText()
 		if pw ~= password2:GetText() then
-			return show_create("The two passwords are not the same")
+			return show_create("The passwords do not match")
 		end
 		buildat.storage_write("name", n)
 		M.name = n
@@ -725,6 +783,16 @@ local function on_hello(data)
 				buildat.get_env(env .. "_KEEP") == "1",
 				buildat.get_env(env .. "_TOTP") or "", "",
 				buildat.get_env(env .. "_CREATE") == "1")
+	elseif opts.local_login and M.hello["local"] == 1 and not M.auto_tried then
+		-- [WB_LAN] The launcher's own user, as the name kept here or the
+		-- launcher's default name: the server takes it without a password
+		-- (the first such account is the admin)
+		M.auto_tried = true
+		local kept = buildat.storage_read("name") or ""
+		M.name = kept ~= "" and kept or
+				buildat.get_preference("default_username") or "User"
+		log:info("Logging in as " .. M.name .. " on this computer")
+		send_login(M.name, "", "", nil, false, "", "")
 	elseif totp_wait() ~= "" then
 		-- Back at the code, if the server still waits for it
 		M.name = buildat.storage_read("name") or ""
@@ -782,6 +850,12 @@ local function on_login_result(data)
 	local err = r.error
 	if err ~= "" then
 		log:info("Login refused: " .. err)
+		-- [ACC_ALREADY_HERE] Proved, the account here already: the kept
+		-- login stands, and the code's wait is used up
+		if err:sub(1, 5) == "HERE:" then
+			buildat.storage_write("totp_wait", "")
+			return show_here(err:sub(6))
+		end
 		-- A kept login that did not work is forgotten
 		if token_tried then
 			buildat.storage_write("token", "")
@@ -827,12 +901,12 @@ local function on_login_result(data)
 						return show_login(why ~= "cancelled" and why or nil)
 					end
 					send_login("", "", code, nil, keep, "", token)
-				end, "The name you have in this community is taken here by "..
-						"an account of this server. Pick another; it is kept "..
+				end, "Your name in this community is taken here by an "..
+						"account on this server. Pick another one; it is kept "..
 						"for this community on the Starport. If that account "..
 						"is yours, choose \"That's my account\" and log in "..
-						"with its password: your ID is linked to it, and logs "..
-						"in as it from then on.")
+						"with its password. Your ID is then linked to it and "..
+						"logs in as it from then on.")
 				return
 			end
 		end
@@ -867,7 +941,10 @@ local function on_login_result(data)
 	-- [ACCOUNT_WHO] How, as sent. simplified: a TOTP wait's resend
 	-- reads as the kept login
 	local l = last_login or {}
-	M.login_how = M.hello["local"] == 1 and "local" or
+	-- [KIT_AGENT_VISUALS] 3: none sent, the server joined it by the agent
+	-- token the client was started with
+	M.login_how = not last_login and "agent token" or
+			M.hello["local"] == 1 and "local" or
 			(l[6] or "") ~= "" and "Starport ID" or
 			(l[4] or "") ~= "" and "kept login" or
 			(l[3] or "") ~= "" and "password and setup code" or "password"
@@ -887,16 +964,23 @@ local function on_login_result(data)
 	local admin = buildat.get_env((opts.env or "BUILDAT_JOIN") .. "_ADMIN")
 	if admin and admin ~= "" and not M.admin_sent then
 		M.admin_sent = true
+		-- Each but "list" has one admin_result, counted for the check's
+		-- "admin script: done". Kept in the storage: an app's own copy of
+		-- this file, run after the join's (Workbench's main/init.lua), takes
+		-- the answers to this copy's requests.
+		-- simplified: a run that quit before its answers leaves a count
+		-- for the next one's admin results to finish off (a line logged)
+		local reqs, left = {}, 0
 		for l in admin:gmatch("[^\n]+") do
 			local cmd, name, arg = l:match("^(%S+)%s*(%S*)%s*(.*)$")
 			if cmd then
-				-- Each but "list" has one admin_result, counted for the
-				-- check's "admin script: done"
-				if cmd ~= "list" then
-					M.admin_left = (M.admin_left or 0) + 1
-				end
-				M.admin(cmd, name, arg, cmd == "priv" or arg == "on")
+				reqs[#reqs + 1] = {cmd, name, arg}
+				left = left + (cmd ~= "list" and 1 or 0)
 			end
+		end
+		buildat.storage_write("admin_left", tostring(left))
+		for _, r in ipairs(reqs) do
+			M.admin(r[1], r[2], r[3], r[1] == "priv" or r[3] == "on")
 		end
 	end
 	-- A scripted client's ntfy requests, "cmd [url]" a line each
@@ -951,9 +1035,10 @@ end)
 buildat.sub_packet("accounts:admin_result", function(data)
 	M.message = cereal.binary_input(data, TEXT).text
 	log:info("admin result: " .. M.message)
-	if (M.admin_left or 0) > 0 then
-		M.admin_left = M.admin_left - 1
-		if M.admin_left == 0 then
+	local left = tonumber(buildat.storage_read("admin_left") or "") or 0
+	if left > 0 then
+		buildat.storage_write("admin_left", tostring(left - 1))
+		if left == 1 then
 			log:info("admin script: done")
 		end
 	end
@@ -984,8 +1069,8 @@ end)
 
 buildat.sub_packet("accounts:link_result", function(data)
 	local text = cereal.binary_input(data, TEXT).text
-	text = text == "" and "The Starport ID is linked: it logs in as this "..
-			"account now" or text
+	text = text == "" and "The Starport ID is linked. It now logs in as "..
+			"this account." or text
 	log:info("link result: " .. text)
 	if page_kind == "account" then
 		account_page(page_back, text)
@@ -1013,6 +1098,9 @@ buildat.sub_packet("accounts:kicked", function(data)
 	-- [LEAVE_WITH_REASON]: the server drops the connection next, and the
 	-- client's leave to the launcher says this
 	buildat.set_leave_reason(text)
+	-- [ACC_ALREADY_HERE] A kicked web page is not reloaded by itself on
+	-- its return, into a login of its own: it waits for a click
+	buildat.set_reload_on_return(false)
 	if M.on_kicked then
 		M.on_kicked(text)
 	end
@@ -1140,7 +1228,7 @@ local function field(parent, label, secret, on_finish, value)
 		magic.SubscribeToEvent(e, "TextFinished", function() on_finish() end)
 	end
 	e:SetText(value or "")
-	return e
+	return e, r
 end
 -- The same look for a game's pages: Starport's, Aitta's
 M.page_row = row
@@ -1246,7 +1334,8 @@ local DIM = magic.Color(rgb("dim"))
 -- or bad(name, error) for a text that is not JSON.
 function M.settings_rows(page, set, notes, save, bad)
 	local encode = require("buildat/extension/network").write_json
-	page_text(page, "Each value is JSON; Enter in a field saves it.", DIM)
+	page_text(page, "Each value is JSON; press Enter in a field to save it.",
+			DIM)
 	local keys = {}
 	for k in pairs(set) do
 		keys[#keys + 1] = k
@@ -1307,8 +1396,19 @@ function M.close_page()
 	end
 end
 
+-- Nothing at the top of a Server window that is the app's own
+local function go_back()
+	local back = page_back
+	if back then
+		drop_page()
+		M.message = nil
+		back()
+	end
+end
+
 -- `help`, a function, puts a Help button at the title's right; a nil
--- title puts none. `top`: page_window's.
+-- title puts none. `top`: page_window's. In the Server window the title
+-- and Help go into its header row (server_head).
 local function open_page(kind, title, back, width, help, top)
 	drop_page()
 	page_kind, page_back = kind, back
@@ -1317,7 +1417,9 @@ local function open_page(kind, title, back, width, help, top)
 	-- is drawn into
 	M.page = sw.frame and server_element() or M.page_parent and
 			M.page_parent(width or 560) or page_window(width or 560, top)
-	if not title then
+	if sw.frame then
+		server_head(kind, title, back, go_back, help)
+	elseif not title then
 	elseif help then
 		local r = M.page:CreateChild("UIElement")
 		r:SetLayout(magic.LM_HORIZONTAL, 4, magic.IntRect(0, 0, 0, 0))
@@ -1333,13 +1435,12 @@ local function open_page(kind, title, back, width, help, top)
 	return M.page
 end
 
--- Nothing at the top of a Server window that is the app's own
-local function go_back()
-	local back = page_back
-	if back then
-		drop_page()
-		M.message = nil
-		back()
+-- **A page's Back** ([UI_SERVER_NARROW]): none in the Server window on a
+-- page of the sidebar's, where it would only go to the sidebar or close
+-- the window: its header row's "< Server" and × do that
+local function back_button(parent)
+	if page_back and not (sw.frame and not sw.nested) then
+		return button(parent, "Back", go_back)
 	end
 end
 -- [ESC_ACCOUNT]: My account, in the Server window, as the top right
@@ -1371,7 +1472,7 @@ passwd_page = function(back, message)
 	local old, new1, new2
 	local function change()
 		if new1:GetText() ~= new2:GetText() then
-			return passwd_page(back, "The new passwords differ")
+			return passwd_page(back, "The new passwords do not match")
 		end
 		M.passwd(old:GetText(), new1:GetText())
 	end
@@ -1380,7 +1481,7 @@ passwd_page = function(back, message)
 	new2 = field(w, "New again", true, change)
 	local r = row(w)
 	button(r, "Change", change)
-	button(r, "Back", go_back)
+	back_button(r)
 	old:SetFocus(true)
 end
 M.password_page = function(back) passwd_page(back) end
@@ -1445,7 +1546,7 @@ totp_page = function(back)
 			buildat.send_packet("accounts:totp", cereal.binary_output(
 					{cmd = "confirm", code = code:GetText()}, TOTP_REQ))
 		end)
-		button(r, "Back", go_back)
+		back_button(r)
 		return
 	end
 	page_text(w, st.on == 1 and "On: logging in asks for a code from your " ..
@@ -1458,14 +1559,14 @@ totp_page = function(back)
 			buildat.send_packet("accounts:totp", cereal.binary_output(
 					{cmd = "off", code = code:GetText()}, TOTP_REQ))
 		end)
-		button(r, "Back", go_back)
+		back_button(r)
 	else
 		local r = row(w)
 		button(r, "Turn on...", function()
 			buildat.send_packet("accounts:totp", cereal.binary_output(
 					{cmd = "begin", code = ""}, TOTP_REQ))
 		end)
-		button(r, "Back", go_back)
+		back_button(r)
 	end
 end
 M.totp_page = function(back)
@@ -1490,9 +1591,9 @@ ntfy_page = function(back)
 	local w = open_page("ntfy", "Pushes to your phone (ntfy)", back)
 	local st = ntfy_state
 	if st.ask then
-		page_text(w, "Get a push on your phone for reports and the " ..
-				"server's trouble? It goes through ntfy, an app for " ..
-				"Android and iOS; nothing is sent until you add it.")
+		page_text(w, "Get a push on your phone for reports and server " ..
+				"problems? It goes through ntfy, an app for Android and " ..
+				"iOS. Nothing is sent until you add it.")
 		local r = row(w)
 		button(r, "Add now", function()
 			st.ask = false
@@ -1516,26 +1617,25 @@ ntfy_page = function(back)
 			ntfy_send("never")
 			done()
 		end)
-		page_text(w, "Don't add: not asked again. It stays in My account.",
-				DIM)
+		page_text(w, "Don't add: you are not asked again. You can still " ..
+				"add it in My account.", DIM)
 		return
 	end
 	if st.note ~= "" then
 		page_text(w, st.note, WARN)
 	end
 	if st.may ~= "1" then
-		if back then
-			button(w, "Back", go_back)
-		end
+		back_button(w)
 		return
 	end
-	page_text(w, st.url ~= "" and "On: reports and the server's trouble " ..
-			"are pushed to this ntfy topic, at most one push in 5 minutes." or
-			"Off. Subscribe to this topic in the ntfy app, then Save. It is " ..
-			"made for you on this server; the part before the topic is the " ..
-			"ntfy server, ntfy.sh or your own.")
-	page_text(w, "A push says what happened and how many are open, never " ..
-			"who or what: anyone who knows a topic's name can read it.", DIM)
+	page_text(w, st.url ~= "" and "On: reports and server problems are " ..
+			"pushed to this ntfy topic, at most once every 5 minutes." or
+			"Off. Subscribe to this topic in the ntfy app, then press Save. " ..
+			"The topic was made for you on this server; the part of the " ..
+			"address before it is the ntfy server, ntfy.sh or your own.")
+	page_text(w, "A push says what happened and how many reports are open, " ..
+			"never who or what: anyone who knows a topic's name can read it.",
+			DIM)
 	-- A line of its own each: the whole address shows
 	local function line(label, text)
 		page_text(w, label)
@@ -1561,9 +1661,7 @@ ntfy_page = function(back)
 		button(r, "Test", function() ntfy_send("test") end)
 		button(r, "Turn off", function() ntfy_send("set", "") end)
 	end
-	if back then
-		button(r, "Back", go_back)
-	end
+	back_button(r)
 end
 M.ntfy_page = function(back)
 	ntfy_state.note = ""
@@ -1629,13 +1727,18 @@ account_page = function(back, message)
 	if M.users and M.users.level >= 30 then
 		button(w, "Notify me by ntfy...", function() M.ntfy_page(here) end)
 	end
+	-- [KIT_AGENTS] A token for one's own agentic tool (a guest has no
+	-- account to give it)
+	if M.hello.agents == 1 and how ~= "guest" then
+		button(w, "Connect an agent...", function() M.agents_page(here) end)
+	end
 	-- [STARPORT] 10g: this account the one a Starport ID logs in as
 	if M.hello.starport == 1 then
 		page_text(w, "A linked Starport ID logs in as this account.", DIM)
 		-- One per Starport ([ID_CLAIM_ACCOUNT] 5)
 		for _, l in ipairs(M.links) do
 			local r = row(w)
-			local t = page_text(r, "Linked: an ID of " .. l)
+			local t = page_text(r, "Linked: an ID from " .. l)
 			t:SetWordwrap(false)
 			local b = button(r, "Unlink", function()
 				buildat.send_packet("accounts:unlink_starport", l)
@@ -1658,9 +1761,7 @@ account_page = function(back, message)
 		end)
 	end
 	button(w, "Log out", M.logout)
-	if back then
-		button(w, "Back", go_back)
-	end
+	back_button(w)
 end
 -- A game's "My account...": the Server window at it; `back` is what
 -- closing the window goes back to
@@ -1687,12 +1788,12 @@ local BAN_REASONS = {
 	{"other", "Breaking this server's rules", false},
 }
 ban_page = function(name, back)
-	local w = open_page("ask", "Ban " .. name, back)
+	local w = open_page("ask", "Ban " .. name, function() users_page(back) end)
 	local reason, report = nil, false
 	local rb = nil
 	local function draw()
 		rb:GetChild(0):SetText((report and "[x]" or "[ ]") ..
-				" Report to Starport (a Starport ID only)")
+				" Report to the Starport (Starport IDs only)")
 	end
 	local choices = {}
 	for i, x in ipairs(BAN_REASONS) do
@@ -1713,7 +1814,7 @@ ban_page = function(name, back)
 		M.admin("ban", name, reason or "other", report)
 		users_page(back)
 	end)
-	button(r, "Back", function() users_page(back) end)
+	button(r, "Back", go_back)
 end
 
 -- [STARPORT_DEFAULT_URL]: "https://host[:port]", the address the admin
@@ -1753,11 +1854,202 @@ local function admin_public_address()
 			public_https(buildat.server_address() or "") or nil
 end
 
+-- [KIT_AGENTS] **Connect an agent** (user, 2026-11-14: streamlined, "to not
+-- make users give up on it"): a token for the user's own agentic tool
+-- that does not sign in by OAuth (Cursor, a script), local or in the cloud,
+-- which reaches Kit's MCP endpoint on this server's own port with it.
+-- Behind "Make a token..." (the URL is all a tool that signs in needs):
+-- builder scope, or Admin for an admin who asks; a label; then, shown once, the
+-- endpoint's address and the token, each with its Copy (user, 2026-11-15:
+-- most only want the address), and behind "Claude Code" and "JSON config"
+-- a ready `claude mcp add` line or a generic MCP config with its Copy. The
+-- account's tokens under it, with their last use and Revoke. No answer is
+-- logged: a make's holds the token.
+-- The address is the one this client joined by, whose port serves the web
+-- too; joined by TLS (a hosted server's HTTPS proxy, which passes /api/),
+-- https, which is what a cloud agent reaches.
+-- simplified: a Windows client's boxed local server ("pipe:...") has no
+-- address a tool reaches, and the URL shown is a wrong one
+local ag = {scope = "builder", label = "My agent"}
+function M.mcp_url(address, tls)
+	local a = address:gsub("^%a+://", ""):gsub("/.*$", "")
+	local host = a:match("^%[.-%]") or a:match("^[^:]*")
+	local port = a:sub(#host + 2)
+	if port == "" then
+		port = tls and "443" or "29500"
+	end
+	return (tls and "https://" or "http://") .. host ..
+			((tls and port == "443") and "" or ":" .. port) .. "/api/v1/mcp"
+end
+assert(M.mcp_url("https://wb.example.org", true) ==
+		"https://wb.example.org/api/v1/mcp")
+assert(M.mcp_url("wb.example.org:8443", true) ==
+		"https://wb.example.org:8443/api/v1/mcp")
+assert(M.mcp_url("localhost:29731", false) ==
+		"http://localhost:29731/api/v1/mcp")
+assert(M.mcp_url("[::1]", false) == "http://[::1]:29500/api/v1/mcp")
+-- The examples by their buttons' labels
+function ag.example(kind, url, token)
+	if kind == "Claude Code" then
+		return "claude mcp add --transport http buildat " .. url ..
+				" --header \"Authorization: Bearer " .. token .. "\""
+	end
+	return '{"mcpServers": {"buildat": {"type": "http", "url": "' .. url ..
+			'", "headers": {"Authorization": "Bearer ' .. token .. '"}}}}'
+end
+-- A Copy button (named "copy <what>" for a drive) putting text there
+function ag.copy(parent, what, text)
+	button(parent, "Copy", function()
+		magic.ui:SetClipboardText(text)
+		notice("Copied the " .. what)
+		log:info("accounts: agents: the " .. what .. " copied")
+	end):SetName("copy " .. what)
+end
+function ag.redraw()
+	if page_kind == "agents" then
+		ag.draw()
+	end
+end
+ag.req = M.requester("accounts:agent", function(why)
+	ag.error = why
+	log:info("accounts: agents: " .. why)
+	ag.redraw()
+end)
+function ag.answer(res)
+	ag.res = res
+	log:info("accounts: agents: " .. #res.tokens .. " tokens, " ..
+			(res.on and "on" or "off"))
+	ag.redraw()
+end
+function ag.draw()
+	local w = open_page("agents", "Connect an agent", ag.back)
+	local r = ag.res
+	if ag.error then
+		page_text(w, ag.error, WARN)
+	end
+	if not r then
+		page_text(w, "Waiting for the server...")
+		back_button(w)
+		return
+	end
+	if ag.token then
+		local tls = buildat.connection_encrypted()
+		local url = M.mcp_url(buildat.server_address() or "", tls)
+		page_text(w, "For your agent, shown once: copy it now. If it leaks, " ..
+				"revoke the token on this page.", WARN)
+		for _, v in ipairs({{"MCP URL", "URL", url}, {"Token", "token", ag.token}}) do
+			local e, fr = field(w, v[1], false, nil, v[3])
+			e.cursorPosition = 0 -- (its start shown)
+			ag.copy(fr, v[2], v[3])
+		end
+		-- (that a tool that signs in needs only the URL is said before a
+		-- token is made: one more line here pushes Done off a phone)
+		page_text(w, "Your tool sends the token as the header " ..
+				"Authorization: Bearer <token>. Examples:", DIM)
+		local rr = row(w)
+		for _, kind in ipairs({"Claude Code", "JSON config"}) do
+			button(rr, kind, function()
+				ag.shown = kind
+				log:info("accounts: agents: the " .. kind .. " example shown")
+				ag.draw()
+			end)
+		end
+		if ag.shown then
+			local text = ag.example(ag.shown, url, ag.token)
+			page_text(w, text)
+			ag.copy(w, ag.shown .. " example", text)
+		end
+		button(w, "Done", function()
+			ag.token, ag.shown = nil, nil
+			ag.draw()
+		end, true)
+		if not tls then
+			page_text(w, "Plain HTTP sends the token unencrypted: fine on " ..
+					"this machine or a trusted LAN, but a server for others " ..
+					"needs HTTPS.", DIM)
+		end
+		if not public_https(url) then
+			page_text(w, "This address is on this machine or its LAN: an " ..
+					"agent here can reach it, a cloud agent cannot.", DIM)
+		end
+		return
+	end
+	if not r.on then
+		page_text(w, "Agent access is off on this server. Its admin can " ..
+				"turn it on in Accounts.", WARN)
+	else
+		page_text(w, "Your own agentic tool works here through MCP as " ..
+				tostring(M.who()) .. "'s agent, with your rights. Its edits " ..
+				"go straight into the live round and are logged as its own.",
+				DIM)
+		-- [KIT_AGENTS_OAUTH] A tool that signs in by OAuth makes its own
+		local url = M.mcp_url(buildat.server_address() or "",
+				buildat.connection_encrypted())
+		local e, fr = field(w, "MCP URL", false, nil, url)
+		e.cursorPosition = 0
+		ag.copy(fr, "URL", url)
+		page_text(w, "A tool that signs in (claude.ai, ChatGPT, Claude Code, " ..
+				"Codex, Gemini CLI...) needs only this URL.", DIM)
+		-- (a token for a tool that does not sign in: Cursor, a script; behind
+		-- a button, user, 2026-11-15: the page read as if a token were needed)
+		if not ag.make then
+			button(w, "Make a token...", function()
+				ag.make = true
+				ag.draw()
+			end)
+		end
+	end
+	if r.on and ag.make then
+		page_text(w, "A token for a tool that does not sign in:", DIM)
+		if r.admin then
+			button(w, ag.scope == "admin" and "Scope: Admin (all you may do)" or
+					"Scope: Builder (edits, no admin rights)", function()
+				ag.scope = ag.scope == "admin" and "builder" or "admin"
+				ag.draw()
+			end)
+		else
+			ag.scope = "builder"
+			page_text(w, "Scope: Builder")
+		end
+		local label = field(w, "Label", false, function() end, ag.label)
+		button(w, "Make a token", function()
+			ag.label, ag.error = label:GetText(), nil
+			ag.req("make", {scope = ag.scope, label = ag.label}, function(res)
+				ag.token = res.token
+				log:info("accounts: agents: a token made, " .. ag.scope)
+				ag.answer(res)
+			end)
+		end, true)
+	end
+	if #r.tokens > 0 then
+		page_text(w, "Your agent tokens:")
+	end
+	for _, t in ipairs(r.tokens) do
+		page_text(w, t.label .. " (" .. t.scope ..
+				(t.signed_in and ", signed in" or "") .. "): made " .. t.made ..
+				", last used " .. t.used, DIM)
+		button(w, "Revoke " .. t.label, function()
+			ag.error = nil
+			ag.req("revoke", {token_id = t.id}, function(res)
+				log:info("accounts: agents: revoked " .. t.label)
+				ag.answer(res)
+			end)
+		end)
+	end
+	back_button(w)
+end
+function M.agents_page(back)
+	ag.back, ag.res, ag.token, ag.error, ag.shown = back, nil, nil, nil, nil
+	ag.make = nil
+	ag.req("list", {}, ag.answer)
+	ag.draw()
+end
+
 -- A page of fields under the users page: a password for an account, or a
 -- new account's name and password
 local function ask_page(title, labels, on_done)
-	local w = open_page("ask", title, page_back)
 	local back = page_back
+	local w = open_page("ask", title, function() users_page(back) end)
 	local es = {}
 	local function done()
 		local v = {}
@@ -1778,7 +2070,7 @@ local function ask_page(title, labels, on_done)
 	end
 	local r = row(w)
 	button(r, "OK", done)
-	button(r, "Back", function() users_page(back) end)
+	button(r, "Back", go_back)
 	es[1]:SetFocus(true)
 end
 
@@ -1811,9 +2103,7 @@ users_page = function(back)
 	local u = M.users
 	if not u then
 		page_text(w, "Waiting for the server...")
-		if back then
-			button(w, "Back", go_back)
-		end
+		back_button(w)
 		return
 	end
 	-- [STARPORT] 10g: admins that all log in by a Starport ID only are
@@ -1833,7 +2123,7 @@ users_page = function(back)
 	-- or the server
 	local admin = u.level >= 40
 	if admin and admins > 0 and id_only_admins == admins then
-		page_text(w, "Every admin logs in only by a Starport ID: while the "..
+		page_text(w, "Every admin logs in only with a Starport ID. While the "..
 				"Starport cannot be reached, nobody can manage this server. "..
 				"Give an admin a local password (Password... on their row).",
 				magic.Color(rgb("error")))
@@ -1874,6 +2164,14 @@ users_page = function(back)
 			button(r, has.admin and "Admin: yes" or "Admin: no", function()
 				M.admin("priv", user.name, "admin", not has.admin)
 			end)
+			-- [KIT] Kit's edit rights, which an admin has anyway; a row of
+			-- its own, the first is full on a narrow window
+			if not has.admin then
+				button(row(it), has.builder and "Builder: yes" or "Builder: no",
+						function()
+					M.admin("priv", user.name, "builder", not has.builder)
+				end)
+			end
 		end
 		if user.here == 1 and (admin or below) then
 			button(r, "Kick", function() M.admin("kick", user.name) end)
@@ -1903,13 +2201,14 @@ users_page = function(back)
 			end)
 			button(r, "Delete...", function()
 				local w2 = open_page("ask", "Delete the account " .. user.name ..
-						"? Their session ends.", back)
+						"? Their session ends.",
+						function() users_page(back) end)
 				local r2 = row(w2)
 				button(r2, "Delete", function()
 					M.admin("delete", user.name)
 					users_page(back)
 				end)
-				button(r2, "Back", function() users_page(back) end)
+				button(r2, "Back", go_back)
 			end)
 		end
 	end
@@ -1956,10 +2255,21 @@ users_page = function(back)
 			ask_page("The storage budget in MB", {"MB"},
 					function(mb) M.admin("setting", "storage_budget", mb) end)
 		end)
+		-- [KIT_AGENTS] on by default; off, no agent token works
+		if M.hello.agents == 1 then
+			button(w, u.agents == 1 and "Agents (MCP): on, with the tokens "..
+					"users made" or "Agents (MCP): off", function()
+				M.admin("setting", "agents", "", u.agents ~= 1)
+			end)
+			-- [KIT_AGENT_NEXT_1] the agents' pictures by a client of the
+			-- server's own, when theirs is not here
+			button(w, u.camera == 1 and "Server camera (agents' pictures): "..
+					"on" or "Server camera (agents' pictures): off", function()
+				M.admin("setting", "server_camera", "", u.camera ~= 1)
+			end)
+		end
 	end
-	if back then
-		button(w, "Back", go_back)
-	end
+	back_button(w)
 end
 --
 -- **The server's Starport page** ([STARPORT] 10g): starport.json, which
@@ -2069,13 +2379,13 @@ local STARPORT_HELP = {
 	"The server reads that file again within seconds of a change, so it can "..
 	"also be edited by hand or by a script, and nothing has to restart.",
 	"# Starport: on / off",
-	"Off: the server is on no list and takes no Starport IDs; the "..
-	"Starports are told at once and keep the listing for when it comes "..
+	"Off: the server is on no list and accepts no Starport IDs. The "..
+	"Starports are told at once and keep the listing for when it is turned "..
 	"back on.",
 	"# Unlisted",
-	"Yes: the server stays off the public lists, and still takes Starport "..
-	"IDs. For a private community that wants Starport logins without "..
-	"advertising itself.",
+	"Yes: the server stays off the public lists but still accepts Starport "..
+	"IDs. This is for a private community that wants Starport logins "..
+	"without advertising itself.",
 	"# The Starports",
 	"Each Starport the server announces to, with what it last answered: "..
 	"listed; unlisted; unclaimed (an operator has not claimed it yet); "..
@@ -2087,10 +2397,10 @@ local STARPORT_HELP = {
 	"Anyone with the code can claim it: keep it among this server's admins. "..
 	"(A server in a fleet is claimed by the fleet line instead.)",
 	"Accounts linked to its IDs: how many of this server's accounts log in "..
-	"by an ID of that Starport. Removing the Starport stops their ID "..
+	"with an ID from that Starport. Removing the Starport stops their ID "..
 	"logins; an admin can give them passwords on the Accounts page.",
 	"Follows: the blocklists of that Starport this server subscribes to. "..
-	"An ID they ban cannot join; its account here cannot log in by "..
+	"An ID they ban cannot join, and its account here cannot log in with a "..
 	"password either, unless it is an admin or a moderator.",
 	"Add a Starport: its address. A host name alone, like "..
 	"starport.example.org, means http://starport.example.org:29595, "..
@@ -2099,24 +2409,24 @@ local STARPORT_HELP = {
 	"https://starport.buildat.org in it; turning Starport IDs on with none "..
 	"added adds that one, unlisted.",
 	"# The listing",
-	"What the Starport shows of this server. Nothing is sent until Save the "..
-	"listing; a dropdown with a red ? is a choice not made yet, which the "..
-	"Starport refuses (its status then says which). Unlisted, they may be "..
-	"left out: the name is then the server's address.",
+	"What the Starport shows about this server. Nothing is sent until you "..
+	"press Save the listing. A dropdown with a red ? is a choice not made "..
+	"yet, which the Starport refuses (its status then says which). An "..
+	"unlisted server may leave them out; its name is then its address.",
 	"Name: what the list shows, 1 to 60 characters. Example: Lakeside "..
 	"builders' plans.",
 	"Description: a sentence or two, up to 500 characters. Example: A shared "..
 	"floor plan for the lakeside house; visitors welcome to look.",
-	"Public address: where players reach this server. Empty: the address "..
-	"the announce comes from, and this server's own port. Behind a proxy "..
-	"with TLS, its https:// address, which clients join by a secure "..
-	"WebSocket; the Starport checks the server through it. Examples: "..
-	"https://fp.example.org, fp.example.org:30000. Empty, and this page "..
-	"reached by https at an address that is not this machine's or the "..
-	"LAN's, the field has that address in it.",
+	"Public address: where players reach this server. If it is empty, the "..
+	"address the announcement comes from and this server's own port are "..
+	"used. Behind a proxy with TLS, use its https:// address: clients join "..
+	"through a secure WebSocket, and the Starport checks the server "..
+	"through it. Examples: https://fp.example.org, fp.example.org:30000. "..
+	"If this page was opened by https at an address outside this machine "..
+	"and the LAN, an empty field is filled with that address.",
 	"Sign-up address: with access \"external\" only, where an account is "..
 	"made before joining. Example: https://example.org/join.",
-	"Region: where the server is, for players choosing a near one and for a "..
+	"Region: where the server is, for players choosing a nearby one and for a "..
 	"pool's choice. Example: eu, us-east.",
 	"Fleet: puts this server in a fleet of one operator's servers, shown "..
 	"together. The line is the fleet's id and code, from the Fleets page "..
@@ -2132,7 +2442,7 @@ local STARPORT_HELP = {
 	"and end. app: not a game -- a tool, a creative or social space (the "..
 	"floor planner is one). other: none of these.",
 	"# Audience",
-	"The server's own rating, as an app store's. everyone: for all ages. "..
+	"The server's own rating, like an app store's. everyone: for all ages. "..
 	"teen: 13 and over. adult: 18 and over. Starports may hide some "..
 	"audiences (the official one leaves adult out), and a player's filters "..
 	"and age decide what they see.",
@@ -2157,10 +2467,10 @@ local STARPORT_HELP = {
 	"like) or betting.",
 	"Personal data: yes if the server collects personal data beyond play, "..
 	"such as e-mail addresses.",
-	"An audience of everyone with unmoderated chat or player content is "..
-	"looked at by the Starport's moderators. Moderators may relabel a "..
-	"listing that says less than it has; its operator gets a statement of "..
-	"reasons and can appeal.",
+	"A listing for everyone with unmoderated chat or player content is "..
+	"reviewed by the Starport's moderators. Moderators may relabel a "..
+	"listing that declares less than the server has; its operator gets a "..
+	"statement of reasons and can appeal.",
 }
 -- A heading is a line beginning with "# "
 
@@ -2214,15 +2524,13 @@ starport_page = function(back, panel, confirm_remove)
 	local w = open_page("starport", "Starport: " .. PANELS[panel], back, 840,
 			starport_help)
 	local function back_row()
-		if back then
-			button(w, "Back", go_back)
-		end
+		back_button(w)
 	end
 	if panel == "ids" then
 		local u = M.users
-		page_text(w, "Whether players log in here by their Starport ID, "..
-				"made on a Starport this server is listed on. The Starports "..
-				"are on the Starports panel.", DIM)
+		page_text(w, "Whether players can log in here with a Starport ID "..
+				"from a Starport this server is listed on. The Starports "..
+				"are set on the Starports panel.", DIM)
 		if not u then
 			page_text(w, "Waiting for the server...")
 			return back_row()
@@ -2262,8 +2570,8 @@ starport_page = function(back, panel, confirm_remove)
 	if info.message and info.message ~= "" then
 		page_text(w, info.message, WARN)
 	end
-	page_text(w, "Kept in the app's starport.json; an edit there counts too",
-			DIM)
+	page_text(w, "Kept in the app's starport.json; edits to that file count "..
+			"too", DIM)
 	if panel == "starports" then
 		local r = row(w)
 		button(r, c.enabled == false and "Starport: off" or "Starport: on",
@@ -2271,7 +2579,7 @@ starport_page = function(back, panel, confirm_remove)
 			c.enabled = c.enabled == false
 			save()
 		end)
-		button(r, c.unlisted and "Unlisted: yes (IDs, not in the list)" or
+		button(r, c.unlisted and "Unlisted: yes (IDs only, no listing)" or
 				"Unlisted: no", function()
 			c.unlisted = not c.unlisted
 			save()
@@ -2449,9 +2757,7 @@ starport_page = function(back, panel, confirm_remove)
 		end
 		save()
 	end)
-	if back then
-		button(r3, "Back", go_back)
-	end
+	back_button(r3)
 end
 M.starport_page = function(back, panel)
 	starport_info = nil
@@ -2720,8 +3026,8 @@ stats_page = function(back)
 		return t
 	end
 
-	page_text(w, "The week, by the hour (players: the most faint, the "..
-			"average solid, the fewest a line)", WARN)
+	page_text(w, "The week, by hour (players: the most faint, the "..
+			"average solid, the fewest as a line)", WARN)
 	local hours, hbars, gbars, hmarks = by_unit(v.hours), {}, {}, {}
 	local first = v.hour - 167
 	for i = 1, 168 do
@@ -2741,10 +3047,10 @@ stats_page = function(back)
 	local g1 = bar_graph(w, hbars, width, 110, hmarks, hour_line)
 	page_text(w, "The longest tick gap in each hour", DIM)
 	local g2 = bar_graph(w, gbars, width, 40, nil, hour_line)
-	g1.label = page_text(w, "Point at a bar for its hour.", DIM)
+	g1.label = page_text(w, "Point at a bar to see its hour.", DIM)
 	g2.label = g1.label
 
-	page_text(w, "The half year, by the day", WARN)
+	page_text(w, "The half year, by day", WARN)
 	local days, dbars, nbars, mbars, dmarks = by_unit(v.days), {}, {}, {}, {}
 	local dfirst = v.day - 181
 	for i = 1, 182 do
@@ -2767,7 +3073,7 @@ stats_page = function(back)
 	page_text(w, "Different players each day, and accounts made", DIM)
 	local d2 = bar_graph(w, nbars, width, 40, nil, day_line)
 	local d3 = bar_graph(w, mbars, width, 30, nil, day_line)
-	d1.label = page_text(w, "Point at a bar for its day (UTC days).", DIM)
+	d1.label = page_text(w, "Point at a bar to see its day (UTC).", DIM)
 	d2.label, d3.label = d1.label, d1.label
 
 	page_text(w, "Accounts", WARN)
@@ -2781,7 +3087,7 @@ stats_page = function(back)
 	page_text(w, string.format("Made in the last 30 days: %d. Not joined "..
 			"in 90 days: %d.", tonumber(v.made_30) or 0,
 			tonumber(v.idle_90) or 0))
-	page_text(w, "The most time joined", WARN)
+	page_text(w, "The most time on the server", WARN)
 	for _, t in ipairs(v.top or {}) do
 		page_text(w, string.format("%s: %s; last joined %s, made %s", t[1],
 				duration(t[4]), t[3] > 0 and when(t[3] + off) or "never",
@@ -2841,10 +3147,9 @@ health_page = function(back)
 	if h.mail then
 		page_text(w, h.mail, h.mail:sub(1, 5) == "Sent:" and nil or WARN)
 	end
-	page_text(w, "Only the mail server's answer is checked here. Whether "..
-			"mail reaches inboxes (SPF, DKIM, DMARC) is for an online mail "..
-			"tester: find one, send its address a test mail from here, and "..
-			"read its report.", DIM)
+	page_text(w, "This checks only the mail server's answer. To see whether "..
+			"mail reaches inboxes (SPF, DKIM, DMARC), send a test mail from "..
+			"here to an online mail tester and read its report.", DIM)
 
 	head("The server's sandbox")
 	page_text(w, "Layers: " .. tostring(h.box ~= nil and h.box ~= "" and
@@ -2866,7 +3171,7 @@ health_page = function(back)
 					x.status or "not announced yet"))
 		end
 		if info and #(info.starports or {}) == 0 then
-			page_text(w, "On no Starport (the Starports panel).", DIM)
+			page_text(w, "Not on any Starport (see the Starports panel).", DIM)
 		end
 		button(w, "Announce now", function()
 			M.admin("announce_now")
@@ -2878,11 +3183,11 @@ health_page = function(back)
 	head("Address")
 	local addr = buildat.server_address() or "?"
 	local tls = buildat.connection_encrypted()
-	page_text(w, "Reached at " .. tostring(addr) .. (tls and ", under TLS" or
+	page_text(w, "Reached at " .. tostring(addr) .. (tls and ", over TLS" or
 			", not encrypted"))
 	page_text(w, "Public address: " .. (admin_public_address() or
-			"none (only an https address that is not this machine's or the "..
-			"LAN's counts)"), DIM)
+			"none (only an https address outside this machine and the LAN "..
+			"counts)"), DIM)
 
 	head("Disk")
 	page_text(w, tostring(h.disk_path or "?") .. ": " .. bytes(h.disk_used) ..
@@ -2935,12 +3240,10 @@ health_page = function(back)
 		lines = lines + 1
 	end
 	if lines == 0 then
-		page_text(w, "None since the start.", DIM)
+		page_text(w, "None since the server started.", DIM)
 	end
 	list.viewPosition = magic.IntVector2(0, 1000000)
-	if back then
-		button(w, "Back", go_back)
-	end
+	back_button(w)
 end
 M.health_page = function(back)
 	M.admin("health")
@@ -2971,7 +3274,7 @@ updates_page = function(back)
 	if ready ~= "" then
 		page_text(w, ready .. " is ready.", WARN)
 		if u.asked then
-			page_text(w, "Update now was asked: everyone on is told, and " ..
+			page_text(w, "Update now was pressed: everyone on is told, and " ..
 					"the server restarts a minute later.")
 		else
 			button(w, "Update now", function() M.admin("update_now") end, true)
@@ -2997,24 +3300,23 @@ updates_page = function(back)
 	ui_utils.dropdown(w, choices, current, function(v)
 		M.admin("setting", "update_policy", v)
 	end, {label = "Updates"})
-	page_text(w, "A new release, or a new version of this app, is made " ..
-			"ready while the server runs on; then the server restarts onto " ..
-			"it, at once when nobody is on. Whoever is on is told a minute " ..
-			"before, with At once and Update now too.", DIM)
+	page_text(w, "A new release, or a new version of this app, is prepared " ..
+			"while the server keeps running. Then the server restarts onto " ..
+			"it, at once if nobody is on. Players who are on are told a " ..
+			"minute before, also with At once and Update now.", DIM)
 	if M.message and M.message ~= "" then
 		page_text(w, M.message, WARN)
 	end
-	if back then
-		button(w, "Back", go_back)
-	end
+	back_button(w)
 end
 
 --
 -- **The Server window** ([SERVER_ADMIN_PAGE]; user, 2026-10-07): Starport's
 -- window ([STARPORT_UI]) made builtin's. A sidebar of entries under grey
 -- headers, each with a count of what waits on it; the page beside it,
--- scrolling inside the window, which keeps its size; under 560 px the
--- sidebar is a screen of its own ([STARPORT_UI_KEYS] for the keys).
+-- scrolling inside the window, which keeps its size; under 544 px wide
+-- the sidebar is a screen of its own ([STARPORT_UI_KEYS] for the keys).
+-- Over them a fixed header row: the page's title and the × (draw_head).
 -- builtin's entries are Mine / Account and an admin's Admin / Accounts,
 -- the Starport panels (a server with starport_announce: never a Starport)
 -- and Health. An app puts its own first:
@@ -3022,7 +3324,7 @@ end
 --       add(header or nil, label, key, draw, count)
 --   end
 -- a header of the same name shared. Opened with on_close (a game's "My
--- account...") it has Close, its top page's Back closes it, and
+-- account...") its header has the ×, Escape at a top page closes it, and
 -- M.close_page() closes it too; without, it is the app's own UI.
 -- M.server_open(title, back) is an app's page in it, M.server_show(key)
 -- an entry, M.server_sidebar() the sidebar drawn again, M.frame the
@@ -3030,20 +3332,27 @@ end
 --
 M.server_menu = nil
 
+local draw_head
 local function show_sidebar()
 	drop_page()
 	sw.app_back = nil
 	sw.sidebar.visible = true
 	sw.view.visible = false
+	draw_head()
+end
+
+local function close_back()
+	server_close()
 end
 
 -- What Back does at a page's top: the sidebar on a narrow screen; closing
--- a window a game opened
+-- a window a game opened. Either is a page of the sidebar's, not nested
+-- (server_head)
 local function top_back()
 	if sw.narrow then
 		return show_sidebar
 	end
-	return sw.on_close and function() server_close() end or nil
+	return sw.on_close and close_back or nil
 end
 
 server_entries = function()
@@ -3077,9 +3386,9 @@ server_entries = function()
 	if M.hello and M.hello["local"] == 1 then
 		add("Mine", "Open to LAN", "lan", function()
 			local w = M.server_open("Open to LAN")
-			page_text(w, "Players on this network find the server in " ..
-					"their launcher's \"On this network\" and join it; " ..
-					"until then it listens on this computer only.")
+			page_text(w, "Once it is open, players on the LAN find the " ..
+					"server under LAN in their launcher's Servers. Until " ..
+					"then, it listens on this computer only.")
 			M.lan_row(w)
 		end)
 	end
@@ -3143,9 +3452,12 @@ end
 
 -- simplified: a count is "any waiting", in the highlight colour; per-item
 -- seen times are the upgrade
--- The height the sidebar's entries take, and the window's margins
+-- The header row's height, and the gap under it
+local HEAD_H, HEAD_GAP = 36, 4
+-- The height the sidebar's entries take, and the window's margins (and the
+-- header row over it on a narrow window)
 sidebar_need = function()
-	local h, n = 16, 0
+	local h, n = 16 + (sw.narrow and HEAD_H + HEAD_GAP or 0), 0
 	for i = 0, sw.sidebar:GetNumChildren() - 1 do
 		local c = sw.sidebar:GetChild(i)
 		if c then
@@ -3223,34 +3535,162 @@ draw_sidebar = function()
 end
 M.server_sidebar = function() draw_sidebar() end
 
+-- `t` (a Text that does not wrap) showing `s`, cut with ".." at its end
+-- to at most `w` wide
+local function cut_text(t, s, w)
+	t:SetText(s)
+	while t.minWidth > w and s ~= "" do
+		-- (a whole UTF-8 character off the end)
+		local shorter = s:gsub("[%z\1-\127\192-\255][\128-\191]*$", "")
+		if shorter == s then
+			break
+		end
+		s = shorter
+		t:SetText(s .. "..")
+	end
+end
+
+-- **The header row** ([UI_SERVER_NARROW]; the user's pick, a window
+-- manager's title bar): fixed atop the window, the page's title in it
+-- rather than in the page that scrolls, and the × at its right with
+-- nothing under it (it was over the page's top right). A narrow window's
+-- page has "< Server" at its left, which shows the sidebar; a page under
+-- another has "< <its parent>" instead, wide or narrow. On a wide window
+-- the row is over the page only, beside the sidebar. The sidebar's own
+-- (narrow) is "Server".
+draw_head = function()
+	local hd = sw.head
+	if not hd then
+		return
+	end
+	hd:RemoveAllChildren()
+	local t = sw.trail or {}
+	local cur = sw.view.visible and t[#t] or nil
+	local back, label
+	if cur and cur.back then
+		back, label = cur.back, t[#t - 1] and t[#t - 1].title or "Back"
+	elseif cur and sw.narrow then
+		back, label = show_sidebar, "Server"
+	end
+	-- What is left of the row for the title: the rest less a gap each
+	local room = sw.frame.width - 16 - (sw.narrow and 0 or 158)
+	if back then
+		local b = button(hd, "", back)
+		cut_text(b:GetChild(0), "< " .. label, math.floor(room * 0.45))
+		b:SetFixedWidth(b:GetChild(0).minWidth + 24)
+		room = room - b.width - 4
+	end
+	local tt = hd:CreateChild("Text")
+	tt:SetStyleAuto()
+	tt:SetAlignment(magic.HA_LEFT, magic.VA_CENTER)
+	local help = cur and cur.help
+	local hb = help and button(hd, "Help", help)
+	if hb then
+		hb:SetFixedWidth(hb.minWidth)
+		room = room - hb.width - 4
+	end
+	local close = sw.on_close and close_back or sw.on_exit
+	if close then
+		-- An app's own window: the × is its on_exit ([STARPORT_CLOSE]). An
+		-- older client's ui_utils has no close_button: its close_glyph,
+		-- kept at the window's corner, the row's end too
+		local u = ui_utils.safe or ui_utils
+		local x = (u.close_button or u.close_glyph)(hd, sw.frame,
+				function() close() end)
+		x:SetFixedSize(HEAD_H, HEAD_H)
+		room = room - HEAD_H - 4
+	end
+	local title = cur and cur.title or "Server"
+	cut_text(tt, title, room)
+	tt:SetFixedWidth(math.max(0, room))
+	-- What a check reads: the scan has the rectangles
+	local said = (back and "< " .. label or "-") .. " | " .. title ..
+			(close and " | ×" or "")
+	if said ~= sw.head_said then
+		sw.head_said = said
+		log:info("server window: the header " .. said)
+	end
+end
+
+-- The page shown is `key`'s, `title` its title: a page of the sidebar's
+-- when `back` is what top_back() gives, else under the one shown before
+-- (the trail goes back to `key` when it is on it, as a page drawn again)
+-- and `on_back` is what its "< <parent>" does
+server_head = function(key, title, back, on_back, help)
+	local nested = back ~= nil and back ~= show_sidebar and back ~= close_back
+	local t = nested and sw.trail or {}
+	for i = #t, 1, -1 do
+		if t[i].key == key then
+			for j = #t, i, -1 do
+				t[j] = nil
+			end
+			break
+		end
+	end
+	t[#t + 1] = {key = key, title = title or "",
+		back = nested and on_back or nil, help = help}
+	sw.trail, sw.nested = t, nested
+	draw_head()
+end
+
 local function build_frame()
 	local root = magic.ui.root
 	local f = page_window(880)
-	f:SetLayout(magic.LM_HORIZONTAL, 8, magic.IntRect(8, 8, 8, 8))
 	sw.frame = f
 	M.frame = f
+	-- **Its size** ([UI_SERVER_NARROW]; the user: "On small screens, the
+	-- server menu should take the entire screen or at least most of it"):
+	-- on a phone either way up (the UI's root under 600 wide or 500 high)
+	-- the screen less 4 each side; else up to 1000 wide (was 880: the
+	-- Starport listing's rows were cut at the page's right; a line of text
+	-- is some 115 characters, so no wider) and 90 % of the height (was 80).
+	-- simplified: no safe-area insets (nothing in the client reads them);
+	-- a notch's phone in landscape may cover a corner
+	local small = root.width < 600 or root.height < 500
+	local m = small and 4 or 8
+	f:SetFixedWidth(small and root.width - 2 * m or
+			math.min(1000, root.width - 2 * m))
+	-- Narrow: the header row over the sidebar or the page, whichever is
+	-- shown; wide: over the page only, the sidebar the window's height
+	sw.narrow = f.width < 544
+	f:SetLayout(sw.narrow and magic.LM_VERTICAL or magic.LM_HORIZONTAL,
+			sw.narrow and HEAD_GAP or 8, magic.IntRect(8, 8, 8, 8))
+	local function head(parent)
+		sw.head = parent:CreateChild("UIElement")
+		sw.head:SetLayout(magic.LM_HORIZONTAL, 4, magic.IntRect(0, 0, 0, 0))
+		sw.head:SetFixedHeight(HEAD_H)
+	end
+	if sw.narrow then
+		head(f)
+	end
 	sw.sidebar = f:CreateChild("UIElement")
 	sw.sidebar:SetLayout(magic.LM_VERTICAL, 2, magic.IntRect(0, 0, 0, 0))
 	sw.building = true
 	draw_sidebar()
 	sw.building = nil
+	local h = math.max(small and root.height - 2 * m or
+			math.floor(root.height * 0.9), sidebar_need())
+	f:SetFixedHeight(h)
 	-- **As tall as its sidebar** (user, 2026-10-09): on a phone turned or
 	-- at a big UI size the entries ran off the screen's bottom. Taller
 	-- than the screen, the client's fit (update_ui_fit) brings the UI's
 	-- scale down for it, and the window takes the width that frees: the
-	-- screen's shape at its height, less the black round it (50) and a
-	-- margin. A scale does not change that shape, so the fit has nothing
-	-- of its own to follow.
-	local h = math.max(math.floor(root.height * 0.8), sidebar_need())
-	f:SetFixedHeight(h)
-	if h + 50 > root.height * 0.98 then
-		f:SetFixedWidth(math.max(f.width, math.floor((h + 50) *
-				root.width / root.height * 0.96) - 50))
+	-- screen's shape at its height, less the margin. A scale does not
+	-- change that shape, so the fit has nothing of its own to follow.
+	if h > root.height - 2 * m then
+		f:SetFixedWidth(math.max(f.width, math.floor((h + 2 * m) *
+				root.width / root.height) - 2 * m))
 	end
 	local inner = f.width - 16
-	sw.narrow = f.width < 544
 	sw.sidebar:SetFixedWidth(sw.narrow and inner or 150)
-	sw.view = f:CreateChild("ScrollView")
+	local col = f
+	if not sw.narrow then
+		col = f:CreateChild("UIElement")
+		col:SetLayout(magic.LM_VERTICAL, HEAD_GAP, magic.IntRect(0, 0, 0, 0))
+		col:SetFixedWidth(inner - 150 - 8)
+		head(col)
+	end
+	sw.view = col:CreateChild("ScrollView")
 	sw.view:SetStyleAuto()
 	sw.view:SetFixedWidth(sw.narrow and inner or inner - 150 - 8)
 	sw.view.scrollBarsAutoVisible = true
@@ -3263,14 +3703,7 @@ local function build_frame()
 	if sw.narrow then
 		sw.view.visible = false
 	end
-	-- Not on the stack, so its own on_close ([CLOSE_GLYPH])
-	local glyph = (ui_utils.safe or ui_utils).close_glyph
-	if sw.on_close then
-		glyph(root, f, function() server_close() end)
-	elseif sw.on_exit then
-		-- An app's own window: the × is its on_exit ([STARPORT_CLOSE])
-		glyph(root, f, function() sw.on_exit() end)
-	end
+	draw_head()
 end
 
 -- The page's element in the window's right side, the last one gone
@@ -3292,17 +3725,13 @@ server_element = function()
 	return p
 end
 
--- An app's page in the window: a Back over its title when there is
--- somewhere to go back to (`back`, a step inside the app's page)
+-- An app's page in the window, its title in the header row; `back`, a
+-- step inside the app's page, is the header's "< <the page before>"
 function M.server_open(title, back)
 	drop_page()
 	local w = server_element()
-	local b = back or top_back()
-	sw.app_back = b
-	if b then
-		button(row(w), "Back", b)
-	end
-	page_text(w, title)
+	sw.app_back = back or top_back()
+	server_head(title, title, back, back)
 	return w
 end
 
@@ -3365,22 +3794,27 @@ function M.server_window(key, on_close, on_exit)
 			free_sub = magic.SubscribeToEvent("Update", free_pointer)
 		end
 	end
-	-- **Black behind a window a game opened** (user, 2026-10-07), 25 UI
-	-- pixels round it: told apart from the game's UI under it
-	if on_close and not sw.backdrop then
-		local b = magic.ui.root:CreateChild("BorderImage")
-		b.color = magic.Color(0, 0, 0, 1)
-		-- Over the game's own windows (100), the window over it
-		b.priority = 101
+	-- **A window a game opened shades the game** ([UI_MODAL_DIM]; a solid
+	-- black border round it since 2026-10-07): told apart from the game's UI
+	-- under it, which a click off it closes it over
+	if on_close then
+		-- Over the game's own windows (100)
 		sw.frame.priority = 102
-		b.width = sw.frame.width + 50
-		b.height = sw.frame.height + 50
-		b.horizontalAlignment = magic.HA_CENTER
-		b.verticalAlignment = magic.VA_CENTER
-		b:SetPosition(0, 0)
-		sw.backdrop = b
+		local dim = (ui_utils.safe or ui_utils).dim_behind
+		dim(sw.frame, "server window")
 	end
 	ask_hello()
+	-- A game's instance asks for its hello just now: the page is drawn before
+	-- it comes, and again then (My account's "Connect an agent..." is the
+	-- hello's agents)
+	if not M.hello.version then
+		hello_redraw = function()
+			if sw.frame and sw.current then
+				log:info("accounts: the hello came: the page drawn again")
+				M.server_show(sw.current)
+			end
+		end
+	end
 	if not M.users and not M.list_asked then
 		M.list_asked = true
 		M.admin("list")
@@ -3390,6 +3824,23 @@ function M.server_window(key, on_close, on_exit)
 		M.server_show(server_entries()[1].items[1].key)
 	end
 end
+
+-- A check's `event scan <label>` reads this window too
+-- ([UI_SERVER_NARROW]): the stack's scan reads its top screen, which this
+-- is not on. The window's own line, then ui_utils.scan_ui's under it.
+magic.SubscribeToEvent("command_seq:scan", function(_, data)
+	if not sw.frame then
+		return
+	end
+	local u = ui_utils.safe or ui_utils
+	local label = (data:GetString("Param") or ""):match("^%d*%s*(%S+)") or
+			"scan"
+	local at = sw.frame.screenPosition
+	local out = {string.format("scan %s: server window at %d,%d size %dx%d",
+			label, u.scan_pixels(at.x, at.y, sw.frame.width, sw.frame.height))}
+	u.scan_ui(label, sw.frame, 1, out)
+	log:info(table.concat(out, "\n"))
+end)
 
 -- silent: not going back to what opened it (the game closes it itself)
 server_close = function(silent)
@@ -3401,9 +3852,6 @@ server_close = function(silent)
 	end
 	if sw.help then
 		sw.help:Remove()
-	end
-	if sw.backdrop then
-		sw.backdrop:Remove()
 	end
 	if sw.hid_cursor and not web then
 		magic.input:SetMouseVisible(false, "the Server window closed")
@@ -3723,6 +4171,8 @@ show_account_button = function()
 	b:SetFixedWidth(t.width + 24)
 	b:SetAlignment(magic.HA_RIGHT, magic.VA_TOP)
 	b:SetPosition(-8, 8)
+	-- ui_utils' notices go under it ([KIT_EDIT_NOTICE_SERVER])
+	b:SetName("accounts: server button")
 	magic.SubscribeToEvent(b, "Released", function()
 		-- Closing the window is all; the app's own UI is under it
 		M.server_window("account", function() end)

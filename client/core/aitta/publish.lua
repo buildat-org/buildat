@@ -136,7 +136,7 @@ local function ask_new(kind, back)
 	local root, w = open_window("aitta new", 560, back,
 			{close_glyph = false})
 	add_text(w, "A new " .. kind .. " in " .. USER .. "/dev_apps/. Its name: " ..
-			"a-z, 0-9 and _, 40 at most.")
+			"a-z, 0-9 and _, at most 40 characters.")
 	local e = add_edit(w, "")
 	local why = add_text(w, "", WARN)
 	local r = add_row(w)
@@ -153,7 +153,7 @@ local function ask_new(kind, back)
 		st.result = nil
 		refresh_menu()
 		page_package("Made " .. path .. (kind == "app" and
-				": it is on the grid as a Dev tile, to play" or ""))
+				". It is on the grid as a Dev tile, ready to play." or ""))
 	end
 	magic.SubscribeToEvent(e, "TextFinished", go)
 	add_button(r, "Make it", go, nil, true)
@@ -191,7 +191,9 @@ page_package = function(message)
 	for _, e in ipairs(entries) do
 		names[#names + 1] = {e.name .. (e.kind == "extension" and
 				" (ext.)" or e.kind == "world" and " (world)" or
-				e.kind == "remix" and " (my version)" or ""), e.name}
+				e.kind == "remix" and " (my version)" or
+				e.kind == "kit" and " (Kit)" or
+				e.kind == "scene" and " (scene)" or ""), e.name}
 	end
 	if #names > 0 then
 		add_dropdown(pr, names, st.selected, function(name)
@@ -223,16 +225,16 @@ page_package = function(message)
 	end
 	log:info("aitta publish: the package page, " .. tostring(st.selected))
 	if not entry then
-		add_text(w, "Choose a package, or make a new one: an app is on " ..
-				"the grid at once, to play before it is published.", DIM)
+		add_text(w, "Choose a package or make a new one. A new app is on " ..
+				"the grid at once, so you can play it before publishing.", DIM)
 		return
 	end
 	local m = read_meta(entry.name)
 	-- [APP_REMIX] A remix says what it is made on, its settings a page back
 	if entry.kind == "remix" then
-		add_text(w, "My own version of " .. tostring(m.base) .. ": its " ..
-				"settings and files over " .. tostring(m.base) .. "'s, which " ..
-				"runs it.", DIM)
+		add_text(w, "My own version of " .. tostring(m.base) .. ": its own " ..
+				"settings and files over " .. tostring(m.base) .. "'s, run by " ..
+				"its code.", DIM)
 		add_button(add_row(w), "Settings and files...", function()
 			uistack.main:pop(root)
 			page_remix()
@@ -243,9 +245,9 @@ page_package = function(message)
 		add_text(w, "A world for " .. tostring(m.app) .. (m.app_version and
 				" " .. tostring(m.app_version) or "") .. ", made with Buildat " ..
 				tostring(m.buildat_version) .. ". Everything in the save " ..
-				"goes in but its players: the map and its settings, not who " ..
-				"played it, their privileges or what they carry. Publish " ..
-				"this world again on the save to copy it again.", DIM)
+				"goes in except its players: the map and its settings, but not " ..
+				"who played it, their privileges or what they carry. " ..
+				"Publishing this world again copies the save again.", DIM)
 	end
 	m.name = m.name or entry.name
 	m.version = m.version or "0.1.0"
@@ -280,7 +282,7 @@ page_package = function(message)
 		for _, k in ipairs({"license_code", "license_media"}) do
 			if field ~= k and m[k] and m[k] ~= "" and
 					not licence_ok(m[k], licences) then
-				why_of[k].text = m[k] .. " is not one this Aitta takes"
+				why_of[k].text = "This Aitta does not take " .. m[k]
 				why = why ~= "" and why or why_of[k].text
 			end
 		end
@@ -368,7 +370,7 @@ end
 -- release takes the time the Aitta wants. progress(fraction, waiting) as
 -- it goes, when given.
 local function upload(url, zip_path, done, progress)
-	local refusal = __buildat_aitta_dev("publish_refusal", url)
+	local refusal = __buildat_aitta_dev("publish_refusal", url, zip_path)
 	if refusal ~= "" then
 		return done(nil, refusal)
 	end
@@ -441,11 +443,11 @@ page_publish = function(message)
 	end
 	-- The key
 	local pub = __buildat_aitta_dev("public", author)
-	add_text(w, "Your publishing key is who you are as a publisher: whoever " ..
-			"has the file publishes as " .. author .. ". It is not encrypted. " ..
-			"Copy it somewhere safe (a USB stick, a password manager) from " ..
-			KEYS .. "/" .. author .. ".key; without it, no new version " ..
-			"of your packages can be published.", DIM)
+	add_text(w, "Your publishing key is your identity as a publisher: " ..
+			"whoever has the file can publish as " .. author .. ". It is not " ..
+			"encrypted. Copy " .. KEYS .. "/" .. author .. ".key somewhere " ..
+			"safe (a USB stick, a password manager): without it, you cannot " ..
+			"publish new versions of your packages.", DIM)
 	local kr = add_row(w)
 	if pub then
 		add_label(kr, "Key: " .. author .. ".key  " .. pub:sub(1, 18) .. "...", 0)
@@ -491,7 +493,7 @@ page_publish = function(message)
 			end)
 		elseif info.error then
 			status.text = url .. " did not say whether the key is bound (" ..
-					info.error .. "); publishing tells"
+					info.error .. "). Publishing will show it."
 		elseif info.author == author then
 			status.text = "The key is bound to " .. author .. " on " .. url
 			status.color = OK
@@ -500,8 +502,8 @@ page_publish = function(message)
 					url .. ", and the manifest says " .. author
 			status.color = WARN
 		else
-			status.text = "The key is not bound on " .. url .. " yet: bind it " ..
-					"there, logged in, then come back here"
+			status.text = "The key is not bound on " .. url .. " yet. Log in " ..
+					"there, bind it, then come back here."
 		end
 		if not (info and info.author == author) then
 			add_button(br, "Bind on " .. url .. "...", function()
@@ -570,8 +572,8 @@ page_publish = function(message)
 			st.result_ok, st.raise = id ~= nil, false
 			if id then
 				st.result = "Published " .. id .. " on " .. url .. ". It is " ..
-						"listed as unreviewed, under Apps from Aitta" ..
-						" (an update waits out the Aitta's update delay)." ..
+						"listed as unreviewed under Apps from Aitta" ..
+						" (an update shows after the Aitta's update delay)." ..
 						(warning and "\n" .. warning or "")
 			elseif tostring(why):find("here already", 1, true) then
 				st.result = tostring(m.version) .. " is already published: " ..
@@ -585,7 +587,7 @@ page_publish = function(message)
 		end, function(f, waiting)
 			result.text = "Packed " .. zip .. "; uploading to " .. url .. ": " ..
 					math.floor(f * 100) .. " %" .. (waiting and
-					", waiting for the Aitta's limit on uploads a minute" or "")
+					", waiting for the Aitta's upload limit" or "")
 		end)
 	end, pub ~= nil, true)
 	if st.raise and not st.result_ok then
@@ -620,15 +622,16 @@ page_page = function(message)
 	local root, w = open_window("aitta page", 780)
 	add_text(w, "The page of " .. pkg .. " on " .. tostring(url))
 	local desc, shots, dir = __buildat_aitta_dev("page_read", name)
-	add_text(w, "On the package's page on the Aitta, not in any release. " ..
-			"The description: 20000 characters at most, a blank line " ..
-			"between paragraphs, an http(s):// address a link.", DIM)
+	add_text(w, "Shown on the package's page on the Aitta, not in any " ..
+			"release. The description: at most 20000 characters, a blank " ..
+			"line between paragraphs; an http(s):// address becomes a link.",
+			DIM)
 	local e = add_edit(w, desc or "")
 	e.multiLine = true
 	e:SetFixedHeight(220)
 	shots = shots or {}
-	add_text(w, #shots .. " screenshots (PNG or JPEG, 8 at most, 1920 px " ..
-			"and 2 MB each, in the order of their names) in " ..
+	add_text(w, #shots .. " screenshots (PNG or JPEG, at most 8, each at most " ..
+			"1920 px and 2 MB, in name order) in " ..
 			tostring(dir) .. (#shots > 0 and ": " ..
 			table.concat(shots, ", ") or ""), DIM)
 	local result = add_text(w, message or "", st.page_ok and OK or WARN)
@@ -679,9 +682,9 @@ page_remix = function(message)
 		return
 	end
 	local base = tostring(r.base)
-	add_text(w, "Its settings and files over " .. base .. "'s; " .. base ..
-			"'s code runs it. It is on the grid as a Dev tile, to play as " ..
-			"it is saved.", DIM)
+	add_text(w, "Its own settings and files over " .. base .. "'s, run " ..
+			"by " .. base .. "'s code. It is on the grid as a Dev tile, to " ..
+			"play as saved.", DIM)
 	local m = read_meta(name)
 	if type(m.setting_values) ~= "table" then
 		m.setting_values = {}
@@ -714,8 +717,8 @@ page_remix = function(message)
 		log:info("aitta remix: " .. k .. " = " .. tostring(v))
 	end, widgets, files)
 	add_text(w, "Files of your own: a file in " .. USER .. "/dev_apps/" ..
-			name .. "/<module>/client_data/ is used in place of " .. base ..
-			"'s of the same name (" .. #(r.files or {}) .. " it has: " ..
+			name .. "/<module>/client_data/ replaces " .. base ..
+			"'s file of the same name (it has " .. #(r.files or {}) .. ": " ..
 			"textures, models, sounds and worlds). " .. (#mine > 0 and
 			"Yours: " .. table.concat(mine, ", ") or "None of yours yet."),
 			DIM)
@@ -785,8 +788,132 @@ function M.publish_world(app, save, code, rows)
 				"Could not publish " .. tostring(save) .. ": " .. tostring(err))
 	end
 	st.selected, st.result = name, nil
-	page_package("The save " .. save .. " copied into " .. USER ..
+	page_package("The save " .. save .. " was copied into " .. USER ..
 			"/dev_apps/" .. name .. "/world")
+end
+
+-- [KIT] stage 5: Kit's export (init.lua's kit_publish, which a server's
+-- script calls) written into the Kit package dev_apps/<name>, once the
+-- user says yes in a window of this client's: the files of types/ and
+-- textures/ only, and the manifest's kind, name and dependencies (the
+-- other fields kept, or the author's and a version to start from); then
+-- the screen opened on it. [KIT_SCENE_PACKAGES] t.kind "scene": a scene
+-- package, its composition, custom types, rows, textures and edits.bin,
+-- the manifest's title and game too; its LICENSE (all rights reserved)
+-- and licences only where the folder has none
+-- simplified: a file the export no longer has stays in the folder
+function M.publish_kit(t)
+	local ui = require("buildat/extension/ui_utils").safe
+	local scene = t.kind == "scene"
+	local what = scene and "the scene" or "Kit's export"
+	local function refuse(why)
+		log:info("aitta publish: " .. what .. " refused: " .. why)
+		ui.show_message_dialog("Not published: " .. why)
+	end
+	if GetPlatform() == "Web" then
+		return refuse("publishing needs the native client")
+	end
+	local name, author = tostring(t.name), tostring(t.author)
+	for _, n in ipairs({name, author}) do
+		if not n:match("^[a-z0-9_]+$") or #n > 40 then
+			return refuse("a name is 1 to 40 of a-z, 0-9 and _: " .. n:sub(1, 40))
+		end
+	end
+	local game = tostring(t.game or "")
+	if scene and (not game:match("^[a-z0-9_]+/[a-z0-9_]+$") or #game > 81) then
+		return refuse("a scene's game is <author>/<name>: " .. game:sub(1, 81))
+	end
+	local paths = scene and {files = {"^composition%.json$",
+			"^types/[%w_]+%.lua$", "^types/[%w_]+%.client%.lua$",
+			"^items%.json$", "^sounds%.json$", "^voxels%.json$",
+			"^prefabs%.json$", "^LICENSE$"},
+			hex = {"^textures/%x+%.png$", "^edits%.bin$"}} or
+			{files = {"^types/[%w_]+%.[a-z]+%.json$"},
+			hex = {"^textures/[%w_]+%.png$"}}
+	local writes, total = {}, 0
+	for which, patterns in pairs(paths) do
+		for path, v in pairs(type(t[which]) == "table" and t[which] or {}) do
+			local ok = false
+			for _, pattern in ipairs(patterns) do
+				ok = ok or (type(path) == "string" and path:match(pattern) ~= nil)
+			end
+			if not ok or type(v) ~= "string" or (which == "hex" and
+					(#v % 2 ~= 0 or v:find("[^%x]"))) then
+				return refuse("not a file of a " .. (scene and "scene" or "Kit") ..
+						" package: " .. tostring(path):sub(1, 60))
+			end
+			writes[path] = which == "hex" and v:gsub("%x%x", function(h)
+				return string.char(tonumber(h, 16))
+			end) or v
+			total = total + #writes[path]
+		end
+	end
+	local max = (scene and 40 or 4) * 1024 * 1024
+	if next(writes) == nil or total > max then
+		return refuse("no files, or more than " .. max / 1024 / 1024 .. " MiB")
+	end
+	local deps = {}
+	for _, d in ipairs(type(t.dependencies) == "table" and t.dependencies or {}) do
+		deps[#deps + 1] = {kit = tostring(d.kit), version = tostring(d.version)}
+	end
+	local dir = USER .. "/dev_apps/" .. name
+	local m = read_meta(name)
+	local kind = scene and "scene" or "kit"
+	if next(m) ~= nil and m.kind ~= kind then
+		return refuse(dir .. " is a package of another kind")
+	end
+	-- The author's own licence stays
+	local lf = scene and io.open(dir .. "/LICENSE", "rb")
+	if lf then
+		lf:close()
+		writes.LICENSE = nil
+	end
+	local n = 0
+	for _ in pairs(writes) do
+		n = n + 1
+	end
+	local root, w = open_window("aitta kit", 560, nil, {close_glyph = false})
+	add_text(w, "Write " .. n .. " files of " .. author .. "'s " ..
+			(scene and "scene " .. tostring(t.title or name):sub(1, 40) or
+			"prefabs and voxel types") .. " into " .. dir ..
+			", and open the publish screen on it?")
+	local r = add_row(w)
+	add_button(r, "Yes", function()
+		uistack.main:pop(root)
+		for _, sub in ipairs({"", "/types", "/textures"}) do
+			__buildat_create_directories(dir .. sub)
+		end
+		for path, data in pairs(writes) do
+			local ok, err = buildat.write_file_atomic(dir .. "/" .. path, data)
+			if not ok then
+				return refuse(tostring(err))
+			end
+		end
+		m.kind, m.name = kind, name
+		m.author = m.author or author
+		m.version = m.version or "0.1.0"
+		if scene then
+			m.title = tostring(t.title or name):sub(1, 40)
+			m.game = game
+			m.description = m.description or "A scene made in Kit"
+		else
+			m.dependencies = deps
+			m.description = m.description or "Prefabs and voxel types made in Kit"
+		end
+		local ok, err = write_meta(name, m)
+		if not ok then
+			return refuse(tostring(err))
+		end
+		log:info("aitta publish: " .. what .. ", " .. n .. " files in " .. dir)
+		st.selected, st.result = name, nil
+		refresh_menu()
+		page_package((scene and "The scene" or "Kit's export") ..
+				" written into " .. dir)
+	end, nil, true)
+	add_button(r, "Cancel", function()
+		uistack.main:pop(root)
+	end)
+	log:info("aitta publish: " .. what .. " asked, " .. n .. " files")
 end
 end
 -- vim: set noet ts=4 sw=4:

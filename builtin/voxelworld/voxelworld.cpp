@@ -144,6 +144,15 @@ struct Section
 	int64_t saved_bytes = 0;
 	int32_t visited_day = -1;
 	bool index_dirty = false;
+	// [KIT] Its voxel owners (Instance::set_owned()), and whether they
+	// changed since the save had them
+	std::map<pv::Vector3DInt32, voxelworld::Owned> owned;
+	bool owned_dirty = false;
+	bool owned_unreadable = false;
+	// [KIT] stage 4c: the section watch's generation it was told of in
+	uint32_t watch_gen = 0;
+	// [KIT_SESSIONS_1] made of the instance's SectionSource's voxels
+	bool sourced = false;
 
 	Section(): // Needed for containers
 		chunk_size(0, 0, 0) // This is used to detect uninitialized instance
@@ -296,6 +305,11 @@ struct CInstance: public voxelworld::Instance
 	sp_<interface::VoxelRegistry> m_voxel_reg;
 
 	sv_<up_<CommitHook>> m_commit_hooks;
+	// [KIT] Per owner, for routed_set_voxel()
+	std::map<ss_, sp_<OwnerHandler>> m_owner_handlers;
+	// [KIT] stage 4c: the section watch and its generation
+	sp_<SectionWatch> m_section_watch;
+	uint32_t m_watch_gen = 1;
 
 	// One node holds one chunk of voxels (eg. 24x24x24)
 	pv::Vector3DInt16 m_chunk_size_voxels = pv::Vector3DInt16(32, 32, 32);
@@ -923,7 +937,8 @@ struct CInstance: public voxelworld::Instance
 		Section &section = force_get_section(sp);
 		if(section.loaded)
 			return true;
-		if(load_saved_section(section)){
+		section.sourced = false;
+		if(load_saved_section(section) || load_from_source(section)){
 			section.loaded = true;
 			m_server->emit_event("voxelworld:section_loaded",
 					new SectionLoaded(m_scene_ref, sp));
@@ -1160,14 +1175,30 @@ struct CInstance: public voxelworld::Instance
 					cs(parts));
 	}
 
+	// [KIT_SCENES] Only this instance's scene: every instance gets every
+	// event, and with two scenes a peer was taken by both
 	void on_peer_joined_scene(const replicate::PeerJoinedScene &event)
 	{
+		if(event.scene != m_scene_ref)
+			return;
 		initialize_peer(event.peer);
 	}
 
 	void on_peer_left_scene(const replicate::PeerLeftScene &event)
 	{
+		if(event.scene != m_scene_ref)
+			return;
 		m_clients_initialized.erase(event.peer);
+		forget_peer(event.peer);
+	}
+
+	// A peer gone to another scene: where it was is forgotten, so that it
+	// is sent its chunks afresh when it comes back. Its load point is the
+	// game's to take out (set_load_points()).
+	void forget_peer(replicate::PeerId peer)
+	{
+		std::lock_guard<std::mutex> lock(m_send_mutex);
+		m_peer_section.erase(peer);
 	}
 
 	void initialize_peer(replicate::PeerId peer)
@@ -2278,10 +2309,13 @@ struct CInstance: public voxelworld::Instance
 			const interface::VoxelSample &v, bool disable_warnings)
 	{
 		pv::Vector3DInt32 voxel_p;
+		Section *section = nullptr;
+		watch_voxel(p);
 		ChunkBuffer *buf = buffer_for(p, &voxel_p, disable_warnings,
-				"set_sample");
+				"set_sample", &section);
 		if(buf == nullptr)
 			return;
+		note_cause(section);
 		// A chunk written before the world had these planes, or one that
 		// has never had anything but the first written into it, takes them
 		// on here. The size test is what keeps this off the hot path.
@@ -2516,6 +2550,7 @@ struct CInstance: public voxelworld::Instance
 				PV3I_PARAMS(p), v.data);*/
 		pv::Vector3DInt32 voxel_p, chunk_p;
 		Section *section = nullptr;
+		watch_voxel(p);
 		ChunkBuffer *bufp = buffer_for(p, &voxel_p, disable_warnings,
 				"set_voxel", &section, &chunk_p);
 		if(bufp == nullptr)
@@ -2677,6 +2712,57 @@ struct CInstance: public voxelworld::Instance
 		write_volume(volume, create_missing_sections, false, owned);
 	}
 
+	// Whether a merge writes a voxel over what is there: see merge_volume()
+	// in api.h. write_volume()'s walk and merge_into_volume() both ask
+	bool merge_takes(const interface::VoxelSample &src_v,
+			const interface::VoxelSample &dst_v, bool old_undefined,
+			bool writer_owns, bool keep_standing)
+	{
+		if(keep_standing && !old_undefined && !voxel_is_fully_empty(dst_v))
+			return false;
+		if(!writer_owns && !old_undefined){
+			// Anything already standing here wins
+			if(!voxel_is_fully_empty(dst_v))
+				return false;
+			// Empty stays empty unless something is put in it
+			if(voxel_is_fully_empty(src_v))
+				return false;
+		}
+		return true;
+	}
+
+	void merge_into_volume(VoxelVolume &dst, const VoxelVolume &volume,
+			const pv::Region *owned, bool keep_standing)
+	{
+		pv::Region r = volume.getEnclosingRegion();
+		r.cropTo(dst.getEnclosingRegion());
+		const pv::Vector3DInt32 lc = r.getLowerCorner();
+		const pv::Vector3DInt32 uc = r.getUpperCorner();
+		if(lc.getX() > uc.getX() || lc.getY() > uc.getY() ||
+				lc.getZ() > uc.getZ())
+			return;
+		dst.add_planes(volume.planes());
+		const size_t planes = std::min(dst.planes().size(),
+				volume.planes().size());
+		for(int z = lc.getZ(); z <= uc.getZ(); z++)
+		for(int y = lc.getY(); y <= uc.getY(); y++)
+		for(int x = lc.getX(); x <= uc.getX(); x++){
+			const interface::VoxelSample src_v = volume.sample_at(x, y, z);
+			if(is_undefined(VoxelInstance(src_v.planes[0])))
+				continue;
+			const interface::VoxelSample dst_v = dst.sample_at(x, y, z);
+			const bool writer_owns = owned != nullptr &&
+					owned->containsPoint(pv::Vector3DInt32(x, y, z));
+			if(!merge_takes(src_v, dst_v,
+					is_undefined(VoxelInstance(dst_v.planes[0])),
+					writer_owns, keep_standing))
+				continue;
+			for(size_t pi = 0; pi < std::max<size_t>(planes, 1); pi++)
+				dst.set_plane_at((uint8_t)pi, x, y, z,
+						volume.plane_at((uint8_t)pi, x, y, z));
+		}
+	}
+
 	// The same walk that overwrites instead, which is what everything that
 	// is not a generator wants: an importer, a VoxelManip, a mod putting a
 	// building down.
@@ -2704,6 +2790,36 @@ struct CInstance: public voxelworld::Instance
 		pv::Vector3DInt32 chunk_uc = container_coord(ruc, m_chunk_size_voxels);
 
 		size_t num_written = 0;
+		// [KIT] stage 4c: the sections an overwrite reaches, told of first
+		// (the copy reads them before any chunk here is written)
+		if(overwrite && m_section_watch)
+			for(int cz = chunk_lc.getZ(); cz <= chunk_uc.getZ(); cz++)
+			for(int cy = chunk_lc.getY(); cy <= chunk_uc.getY(); cy++)
+			for(int cx = chunk_lc.getX(); cx <= chunk_uc.getX(); cx++)
+				watch_voxel(pv::Vector3DInt32(cx * m_chunk_size_voxels.getX(),
+						cy * m_chunk_size_voxels.getY(),
+						cz * m_chunk_size_voxels.getZ()));
+		// [KIT_ROUND_START] and the sections a merge reaches, told of it
+		// before it writes (keep_standing as the walk below decides it)
+		if(!overwrite && m_section_watch){
+			sp_<SectionWatch> watch = m_section_watch;
+			std::set<std::tuple<int, int, int>> told;
+			for(int cz = chunk_lc.getZ(); cz <= chunk_uc.getZ(); cz++)
+			for(int cy = chunk_lc.getY(); cy <= chunk_uc.getY(); cy++)
+			for(int cx = chunk_lc.getX(); cx <= chunk_uc.getX(); cx++){
+				const pv::Vector3DInt32 chunk_p(cx, cy, cz);
+				if(!chunk_section_fits(chunk_p))
+					continue;
+				const pv::Vector3DInt16 sp =
+						container_coord16(chunk_p, m_section_size_chunks);
+				if(!told.insert(std::make_tuple(sp.getX(), sp.getY(),
+						sp.getZ())).second)
+					continue;
+				Section *s = get_section(sp);
+				watch->merged(this, sp, volume, owned,
+						owned != nullptr && (s == nullptr || !s->arrived));
+			}
+		}
 		for(int cz = chunk_lc.getZ(); cz <= chunk_uc.getZ(); cz++){
 		for(int cy = chunk_lc.getY(); cy <= chunk_uc.getY(); cy++){
 		for(int cx = chunk_lc.getX(); cx <= chunk_uc.getX(); cx++){
@@ -2726,7 +2842,7 @@ struct CInstance: public voxelworld::Instance
 					load_section(new_section);
 				section = &new_section;
 			}
-			note_cause(section);
+			note_cause(section, !overwrite);
 			ChunkBuffer &buf = section->get_buffer(chunk_p, m_server,
 					&m_total_buffers_loaded);
 			if(!buf.volume){
@@ -2814,17 +2930,9 @@ struct CInstance: public voxelworld::Instance
 						y <= owned->getUpperCorner().getY() &&
 						z >= owned->getLowerCorner().getZ() &&
 						z <= owned->getUpperCorner().getZ());
-				if(keep_standing && !old_undefined &&
-						!voxel_is_fully_empty(dst_v))
+				if(!merge_takes(src_v, dst_v, old_undefined, writer_owns,
+						keep_standing))
 					continue;
-				if(!writer_owns && !old_undefined){
-					// Anything already standing here wins
-					if(!voxel_is_fully_empty(dst_v))
-						continue;
-					// Empty stays empty unless something is put in it
-					if(voxel_is_fully_empty(src_v))
-						continue;
-				}
 
 				// Only the faces of the volume touch what was already in
 				// the world: a voxel inside it that had no light and is

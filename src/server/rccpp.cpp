@@ -79,7 +79,10 @@ struct RCCPP_Info {
 // difference between an array access and a function call per voxel: lighting a
 // section measured 178 ms at -O0 and 40 ms here. -O2 gets that to 37 ms but
 // costs a third more compile time on every module reload, which is the thing
-// this engine does constantly. Here so the module hash covers them.
+// this engine does constantly. -g1, not -g ([MODULE_COMPILE_TIME]): a
+// backtrace keeps its functions and lines, gdb loses the locals and types,
+// and every module compiles about 35% faster (kit.cpp 35 s to 22.5 s).
+// Here so the module hash covers them.
 ss_ cxxflags_fixed()
 {
 	const ss_ fixed = " -DRCCPP -fPIC -fvisibility=hidden -shared -std=c++11";
@@ -88,9 +91,9 @@ ss_ cxxflags_fixed()
 	// client's packet is handled, and a fuzz run against an uninstrumented
 	// module sees a crash and nothing short of one. In the module hash as
 	// well, so neither build is handed the other's.
-	return "-O1 -g -fsanitize=" BUILDAT_SANITIZE " -fno-omit-frame-pointer"+fixed;
+	return "-O1 -g1 -fsanitize=" BUILDAT_SANITIZE " -fno-omit-frame-pointer"+fixed;
 #else
-	return "-O1 -g"+fixed;
+	return "-O1 -g1"+fixed;
 #endif
 }
 
