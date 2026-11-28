@@ -1,6 +1,6 @@
 #!/bin/bash
 # tier: full
-# cost: ~1 min (2026-11-28)
+# cost: ~1 min (2026-11-29)
 # covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/electrical.lua apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/overlay.lua
 # [FP_ELECTRICAL] (6) The Electrical view's View panel, on
 # electrical_check.sh's case: every label kind turned on and counted (a
@@ -10,8 +10,14 @@
 # shots, twice the pixels at twice the zoom, and the screen's 16 px the
 # same at both; an object hidden (white where it was) and back; the
 # panel's own controls clicked (a label toggle, the fold); the settings
-# exported with the plan and imported the same. Shots zoomed out and at
-# one room (KEEP_TMP=1 keeps them).
+# exported with the plan and imported the same. The circuit filter (all,
+# power, data, one circuit): the runs and labels drawn, the faint boxes,
+# the legend, a box on no circuit, the setting's round trip. A 20 mm
+# symbol unit on a shot. The junction box's empty circle. Boxes 200 mm
+# apart on one wall, every label on: the label blocks overlapping one
+# another or a symbol, without and with the avoidance; no role text for
+# an unnamed box. Shots zoomed out, at one room, filtered and of the
+# close boxes (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_view_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -98,6 +104,63 @@ screenshot $t/folded.png
 click Button "View"
 frames 5
 event fp_elec probe clicked
+event fp_elec viewset el_labels 255
+sync 5000
+event fp_elec viewset el_sym 100
+sync 5000
+event fp_elec view 4500 3500 9000 select
+frames 5
+event fp_elec probe f_all
+C
+	for f in "-1 power" "-2 data" "1 c1"; do
+		set -- $f
+		echo "event fp_elec viewset el_circuit $1"; echo "sync 5000"; echo "frames 5"
+		echo "event fp_elec probe f_$2"; echo "screenshot $t/filter_$2.png"
+	done
+	cat <<C
+event fp_elec viewset el_circuit 0
+sync 5000
+event fp_elec viewset el_labels 0
+sync 5000
+event fp_elec viewset el_sym 20
+sync 5000
+event fp_elec view 2000 2000 900 select
+frames 10
+event fp_elec probe u20
+screenshot $t/u20.png
+event fp_elec segs
+event fp_elec viewset el_sym 50
+sync 5000
+event fp_elec viewset el_text 50
+sync 5000
+event fp_elec viewset el_labels 127
+sync 5000
+event fp_elec closecase
+wait_log 10000 fp elec: closecase
+sync 5000
+event fp_elec viewset el_circuit -1
+sync 5000
+frames 5
+event fp_elec probe g_power
+event fp_elec viewset el_circuit -2
+sync 5000
+frames 5
+event fp_elec probe g_data
+event fp_elec viewset el_circuit 0
+sync 5000
+event fp_elec view 2300 700 1800 select
+event fp_elec avoid 0
+frames 5
+event fp_elec probe before
+screenshot $t/close_before.png
+event fp_elec avoid 1
+frames 5
+event fp_elec probe after
+screenshot $t/close_after.png
+event fp_elec viewset el_circuit 3
+sync 5000
+frames 5
+event fp_elec probe f_c3
 event fp_elec settings exported
 event fp_elec export
 wait_log 10000 Exported to
@@ -210,9 +273,43 @@ assert labels("clicked")["conductors"] == 15 and labels("clicked")["cable"] == 0
 # The settings, exported and imported
 ex = re.search(r"fp elec settings exported: ([^\n]*)", log).group(1)
 im = re.search(r"fp elec settings imported: ([^\n]*)", log)
-assert ex == "el_sym=0 el_text=100 el_objects=0 el_walls=0 el_outline=0 el_labels=1", ex
+assert ex == "el_sym=50 el_text=50 el_objects=0 el_walls=0 el_outline=0 el_labels=127 el_circuit=3", ex
 assert im and im.group(1) == ex, (ex, im and im.group(1))
+# **The circuit filter**: runs drawn, faint boxes (17: 6 on circuit 1, 2
+# data), the labels of the shown only, the legend's circuits and groups
+def place(tag):
+	m = re.search(r"fp elec probe " + tag + r": filter (-?\d+), runs (\d+), faint (\d+), blocks (\d+), overlaps (\d+) (\d+), in view (\d+) (\d+), role texts (\d+)", log)
+	assert m, ("no place", tag)
+	return [int(v) for v in m.groups()]
+for tag, f, runs, faint, lab in [
+		("f_all", 0, 15, 0, dict(conductors=15, cable=15, circuit=15, length=15, height=10, name=17, inserts=4, legend=23)),
+		("f_power", -1, 14, 2, dict(conductors=14, cable=14, circuit=14, length=14, height=8, name=15, inserts=4, legend=21)),
+		("f_data", -2, 1, 15, dict(conductors=1, cable=1, circuit=1, length=1, height=2, name=2, inserts=0, legend=10)),
+		("f_c1", 1, 5, 11, dict(conductors=5, cable=5, circuit=5, length=5, height=3, name=6, inserts=2, legend=15))]:
+	p = place(tag)
+	print("filter %s: %d runs, %d faint, labels %s" % (tag, p[1], p[2], labels(tag)))
+	assert p[:3] == [f, runs, faint], (tag, p)
+	assert labels(tag) == lab, (tag, labels(tag))
+# With the close case's 6 boxes (23), circuit 7's 4 runs: a box on no
+# circuit power (Lone P), an RJ45 one data (Lone D); circuit 3's 6 boxes
+for tag, want in [("g_power", [-1, 18, 3]), ("g_data", [-2, 1, 20]), ("f_c3", [3, 5, 17])]:
+	assert place(tag)[:3] == want, (tag, place(tag))
+# A 20 mm unit: the lamp 2.4 units across, 48 px at 1 mm a pixel
+p20 = lamp(t + "/u20.png")
+print("a 20 mm unit: the lamp %d px across (48 wanted), the probe's unit %s px" % (p20, sizes("u20")[0]))
+assert abs(float(sizes("u20")[0]) - 20) < 0.01 and 44 <= p20 <= 52, (p20, sizes("u20"))
+# **The junction box an empty circle**: its 12 lines, no inner circle (6)
+segs = re.findall(r"fp elec segs: junction wall (\d): (\d+)", log)
+assert segs == [("1", "12"), ("0", "12")], segs
+# **Close boxes**: the overlapping label blocks (pairs, and blocks over
+# another's symbol) as before the avoidance and with it; no role text for
+# the unnamed box (legend off)
+b, a = place("before"), place("after")
+print("close boxes, overlaps before: %d blocks, %d symbols (in view %d, %d); after: %d, %d (%d, %d); %d blocks" % (b[4], b[5], b[6], b[7], a[4], a[5], a[6], a[7], a[3]))
+# (14 before, 5 pairs and 9 on symbols, on 2026-11-29)
+assert b[3] == a[3] and b[6] + b[7] >= 10 and a[4] + a[5] == 0, (b, a)
+assert a[8] == 0 and b[8] == 0, (b, a)
 print("labels counted by kind; the notation as by hand; a symbol twice the pixels at twice the zoom; objects hidden; the settings round trip")
 PY
-echo "PASS: the Electrical view's View panel: labels, notation, sizes, dims, the panel's clicks, export and import"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/default.png $t/all_out.png $t/room.png $t/study.png $t/z1.png $t/z2.png $t/obj_dim.png $t/obj_hidden.png $t/obj_normal.png $t/folded.png"; fi
+echo "PASS: the Electrical view's View panel: labels, notation, sizes, dims, the panel's clicks, the circuit filter, label placement, export and import"
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/default.png $t/all_out.png $t/room.png $t/study.png $t/z1.png $t/z2.png $t/obj_dim.png $t/obj_hidden.png $t/obj_normal.png $t/folded.png $t/filter_power.png $t/filter_data.png $t/filter_c1.png $t/u20.png $t/close_before.png $t/close_after.png"; fi

@@ -10,10 +10,12 @@
 --
 -- A power circuit's runs are a tree from its board (main.cpp refuses a
 -- loop). Its loads are the outlet (Schuko), device, ceiling and equipment
--- boxes on it. A switch gang controls a list of loads; the gangs that
--- control the same list are a control group: one gang one-way, two in
--- different boxes two-way, more with intermediate switches between them.
--- Each run then carries:
+-- boxes on it. A controller's output (a switch's gang, a thermostat, a
+-- cabinet's contactor: CONTROLLERS) controls a list of loads; the outputs
+-- that control the same list are a control group, combined 2-way (below),
+-- in parallel or in series (power_circuit). A group of switches is 2-way
+-- unless set otherwise: one gang one-way, two in different boxes two-way,
+-- more with intermediate switches between them. Each run then carries:
 --   PE and N towards every load past it;
 --   the permanent live (each of the circuit's phases) towards every load
 --   no switch controls, and towards each group's first switch (its feed);
@@ -27,9 +29,40 @@
 local M = {}
 
 M.ROLE = {junction = 0, switch = 1, outlet = 2, device = 3, ceiling = 4,
-	equipment = 5, board = 6}
+	equipment = 5, board = 6, thermostat = 7, cabinet = 8}
 M.ROLE_NAMES = {[0] = "Junction box", "Switch box", "Outlet box",
-	"Device box", "Ceiling box", "Equipment", "Board"}
+	"Device box", "Ceiling box", "Equipment", "Board", "Thermostat box",
+	"Automation cabinet"}
+
+-- **The controllers**: the roles whose outputs switch loads, an output's
+-- loads its list controls<n>. outputs, their count (nil: the box's gangs,
+-- up to max); n, it takes the circuit's PE and N as a load does; poles, an
+-- output switches a pole on each circuit its loads are on (else it has
+-- one, and over two circuits warns); spares, an output linked to nothing
+-- is no warning; output, what the panel calls one; insert, its kind for
+-- the listing and the inspector (a switch's in a 2-way group by its
+-- chain); short, the plan's insert label, in Finnish as "vaihto" and
+-- "risti" are. Each role's symbol is tool_electrical.lua's symbol(). A
+-- timer, a motion sensor or a dimmer would be one more line.
+-- simplified: a cabinet takes neither PE nor N: its contactors' coils and
+-- the automation system's supply are out of scope (the user)
+M.OUTPUTS = 24 -- main.cpp's EB_OUTPUTS
+M.CONTROLLERS = {
+	[M.ROLE.switch] = {max = 2, output = "gang", insert = "1-way"},
+	[M.ROLE.thermostat] = {outputs = 1, n = true, output = "output",
+		insert = "thermostat", short = "termostaatti"},
+	[M.ROLE.cabinet] = {max = M.OUTPUTS, poles = true, spares = true,
+		output = "contactor", insert = "contactor", short = "kontaktori"},
+}
+function M.outputs(b)
+	local k = M.CONTROLLERS[b.ints.role]
+	return k and (k.outputs or b.ints.gangs) or 0
+end
+-- **How a group's outputs combine** (the loads several outputs share), by
+-- an output's `mode`: 2-way (switches only) with travellers and
+-- intermediates; parallel, any output closes the loads; series, all must,
+-- in the group's order
+M.MODES = {"2-way", "parallel", "series"}
 M.SECTIONS = {"1.5 mm2", "2.5 mm2", "6.0 mm2", "CAT5E"}
 -- As a cable's name has them
 local SECTION_MM = {"1.5", "2.5", "6"}
@@ -146,7 +179,8 @@ end
 function M.box_size(b)
 	local i = b.ints
 	local w, h, d = 80, 80, i.surface == 1 and 45 or 10
-	if i.role == M.ROLE.board then
+	-- simplified: a cabinet the board's size
+	if i.role == M.ROLE.board or i.role == M.ROLE.cabinet then
 		w, h, d = 400, 500, 100
 	end
 	local function f(v, def)
@@ -262,7 +296,8 @@ end
 -- says, the box, run or circuit it is about, its kind. The kinds, in the
 -- order the list has them:
 M.WARN_KINDS = {"circuit_runs", "circuit_board", "box_circuit", "data_power",
-	"gang_nothing", "switch_circuit", "switch_other", "run_board", "section"}
+	"gang_nothing", "switch_circuit", "switch_other", "pole", "run_board",
+	"section", "exist_stale", "exist_cable"}
 local function warn(out, kind, id, text)
 	out.warnings[#out.warnings + 1] = {text = text, id = id, kind = kind}
 end
@@ -272,20 +307,25 @@ end
 -- and installation method
 M.SECTION_FUSE = {10, 16, 25}
 
--- The gangs that control the same loads, by that list: {key, loads (ids,
--- sorted), name, gangs = {{box, gang}, ...} in box order}
+-- The outputs that control the same loads, by that list: {key, loads
+-- (ids, sorted), name, mode (M.MODES' index), gangs = {{box, gang, kind
+-- (its CONTROLLERS entry), mode, pos}, ...} in the group's order}. The
+-- mode is the first output's that has one (in box order), else 2-way for
+-- switches only and parallel with any other; 2-way with another, parallel.
+-- The order: by place (`order`; none last), then box and output.
+-- simplified: outputs that disagree on the mode take the first's
 local function control_groups(ents)
 	local groups, list = {}, {}
 	local ids = {}
 	for id, e in pairs(ents) do
-		if e.type == "ebox" and e.ints.role == M.ROLE.switch then
+		if e.type == "ebox" and M.CONTROLLERS[e.ints.role] then
 			ids[#ids + 1] = id
 		end
 	end
 	table.sort(ids)
 	for _, id in ipairs(ids) do
 		local e = ents[id]
-		for g = 1, e.ints.gangs do
+		for g = 1, M.outputs(e) do
 			local loads = {}
 			for _, l in ipairs(e.lists["controls" .. g] or {}) do
 				if ents[l] then
@@ -306,13 +346,33 @@ local function control_groups(ents)
 					groups[key] = gr
 					list[#list + 1] = gr
 				end
-				gr.gangs[#gr.gangs + 1] = {box = id, gang = g}
+				gr.gangs[#gr.gangs + 1] = {box = id, gang = g,
+						kind = M.CONTROLLERS[e.ints.role], mode = (e.lists.mode or {})[g] or 0,
+						pos = (e.lists.order or {})[g] or 0}
 			end
 		end
+	end
+	for _, gr in ipairs(list) do
+		local switches, mode = true, 0
+		for _, s in ipairs(gr.gangs) do
+			switches = switches and ents[s.box].ints.role == M.ROLE.switch
+			mode = mode ~= 0 and mode or s.mode
+		end
+		gr.mode = (mode == 0 or mode == 1 and not switches) and
+				(switches and 1 or 2) or mode
+		table.sort(gr.gangs, function(x, y)
+			local px, py = x.pos > 0 and x.pos or math.huge, y.pos > 0 and y.pos or
+					math.huge
+			if px ~= py then
+				return px < py
+			end
+			return x.box * 100 + x.gang < y.box * 100 + y.gang
+		end)
 	end
 	table.sort(list, function(x, y) return x.key < y.key end)
 	return list
 end
+M.control_groups = control_groups
 
 -- The orders a chain of switches may take: every one up to 5, else
 -- nearest the board first
@@ -439,15 +499,20 @@ local function power_circuit(ents, c, runs, groups, out)
 			end
 		end
 		if #loads > 0 then
-			local sw = {}
+			-- (its loads on this circuit, which a group over several is not)
+			local sw, names = {}, {}
+			for k, l in ipairs(loads) do
+				names[k] = M.box_name(ents, l)
+			end
 			for _, s in ipairs(g.gangs) do
 				if depth[s.box] then
 					sw[#sw + 1] = s
 				else
-					cr.warn[#cr.warn + 1] = "group '" .. g.name .. "': switch box " ..
-							s.box .. " is not on this circuit's runs"
+					cr.warn[#cr.warn + 1] = "group '" .. g.name .. "': " ..
+							M.box_name(ents, s.box) .. " is not on this circuit's runs"
 					-- (listed once every circuit's tree is known)
-					out.off[#out.off + 1] = {box = s.box, name = g.name, c = c}
+					out.off[#out.off + 1] = {box = s.box, name = table.concat(names, " + "),
+							c = c}
 				end
 			end
 			if #sw > 0 then
@@ -474,15 +539,56 @@ local function power_circuit(ents, c, runs, groups, out)
 			end
 		end
 	end
-	-- Each group's chain, the cheapest in conductor length: its feed's
-	-- live where none runs yet, two travellers between each pair, the
-	-- switched live from the last to the loads
+	-- A parallel group's switched live: one conductor on each run of the
+	-- tree that joins its outputs and its loads. On a run with a single
+	-- output on one side of it and the rest on the other, that output's own
+	-- before the join (s[run] its place in the group's order), else the
+	-- joined one (0).
+	local function parallel(o, loads, s)
+		local terms, below = {}, {}
+		for i, x in ipairs(o) do
+			terms[#terms + 1] = {v = x.box, i = #o > 1 and i or 0}
+		end
+		for _, l in ipairs(loads) do
+			terms[#terms + 1] = {v = l, i = 0}
+		end
+		-- below[v]: the ones at v or past it from the board
+		for k, t in ipairs(terms) do
+			local v = t.v
+			while v do
+				below[v] = below[v] or {}
+				table.insert(below[v], k)
+				v = par[v]
+			end
+		end
+		for v, ks in pairs(below) do
+			if par_run[v] and #ks < #terms then
+				local own, inside = 0, {}
+				for _, k in ipairs(ks) do
+					inside[k] = true
+				end
+				for k, t in ipairs(terms) do
+					if #ks == 1 and inside[k] or #ks == #terms - 1 and not inside[k] then
+						own = t.i
+					end
+				end
+				s[par_run[v]] = own
+			end
+		end
+	end
+	-- Each group's conductors by its mode. 2-way: the chain the cheapest
+	-- in conductor length, its feed's live where none runs yet, two
+	-- travellers between each pair, the switched live from the last to the
+	-- loads. Parallel: each output fed, its switched live to the loads,
+	-- joined (above). Series: the first fed, a link from each output to the
+	-- next's input, the last's switched live to the loads. An output whose
+	-- kind needs N gets PE and N as a load does.
 	-- simplified: the groups one at a time, each given the live the ones
 	-- before it brought; exact for one group
-	local trav, sl = {}, {}
+	local trav, sl, link = {}, {}, {}
 	for _, m in ipairs(mine) do
-		local best, best_cost
-		for _, o in ipairs(orders(m.sw, depth)) do
+		local best, best_cost = m.sw, nil
+		for _, o in ipairs(m.g.mode == 1 and orders(m.sw, depth) or {}) do
 			local cost = 0
 			for _, e in ipairs(path(root, o[1].box)) do
 				if not live[e] then
@@ -506,29 +612,47 @@ local function power_circuit(ents, c, runs, groups, out)
 			end
 		end
 		m.chain = best
-		for _, e in ipairs(path(root, best[1].box)) do
-			live[e] = 1
-		end
-		local t, s = {}, {}
-		for i = 2, #best do
-			add(t, path(best[i - 1].box, best[i].box), 2)
-		end
-		for _, l in ipairs(m.loads) do
-			for _, e in ipairs(path(best[#best].box, l)) do
-				s[e] = 1
+		local t, s, x = {}, {}, {}
+		for i, o in ipairs(best) do
+			if i == 1 or m.g.mode == 2 then
+				for _, e in ipairs(path(root, o.box)) do
+					live[e] = 1
+				end
+			end
+			if o.kind.n then
+				add(pe, path(root, o.box))
 			end
 		end
-		trav[m], sl[m] = t, s
+		if m.g.mode == 2 then
+			parallel(best, m.loads, s)
+		else
+			for i = 2, #best do
+				local p = path(best[i - 1].box, best[i].box)
+				if m.g.mode == 1 then
+					add(t, p, 2)
+				end
+				for _, e in ipairs(m.g.mode == 3 and p or {}) do
+					x[e] = x[e] or {}
+					table.insert(x[e], i - 1)
+				end
+			end
+			for _, l in ipairs(m.loads) do
+				for _, e in ipairs(path(best[#best].box, l)) do
+					s[e] = 0
+				end
+			end
+		end
+		trav[m], sl[m], link[m] = t, s, x
 		local chain = {}
 		for i, s in ipairs(best) do
-			local kind = #best == 1 and "1-way" or (i == 1 or i == #best) and
-					"2-way (vaihto)" or "intermediate (risti)"
+			local kind = m.g.mode ~= 1 and s.kind.insert or #best == 1 and "1-way" or
+					(i == 1 or i == #best) and "2-way (vaihto)" or "intermediate (risti)"
 			out.gangs[s.box .. ":" .. s.gang] = kind
 			chain[i] = s.box .. "/" .. s.gang
 		end
 		out.groups[#out.groups + 1] = {name = m.g.name, circuit = c.id,
 				chain = chain, loads = m.loads, feed = best[1].box,
-				last = best[#best].box}
+				last = best[#best].box, key = m.g.key, mode = m.g.mode}
 	end
 	-- Each run's conductors
 	local cond = c.ints.cond
@@ -567,8 +691,14 @@ local function power_circuit(ents, c, runs, groups, out)
 			end
 		end
 		for _, m in ipairs(mine) do
-			if sl[m][r.id] then
-				item(lname .. " switched", 1, m.g.name)
+			for _, i in ipairs(link[m][r.id] or {}) do
+				item(lname .. " link " .. i, 1, m.g.name)
+			end
+		end
+		for _, m in ipairs(mine) do
+			local i = sl[m][r.id]
+			if i then
+				item(lname .. " switched" .. (i > 0 and " " .. i or ""), 1, m.g.name)
 			end
 		end
 		for _, w in ipairs(wires) do
@@ -619,40 +749,64 @@ function M.items_text(items)
 	return #t > 0 and table.concat(t, ", ") or "nothing (no load past it)"
 end
 
--- **A run's conductors as the Electrical view's label says them**,
--- short enough to sit beside the run: PE, N and the phases by name; nT(A)
--- n travellers of control group A; S(A) group A's switched live (both on
--- the circuit's first phase); a circuit's own wires by name, quoted when
--- there is a space in one and more than one wire; "-" for none. The
--- groups' letters are derive()'s (groups[i].letter).
--- simplified: a traveller's or a switched live's phase is not said: the
--- first phase is the only one the derivation switches
-function M.items_short(items, der)
+local function group_letters(der)
 	local letter = {}
 	for _, g in ipairs(der.groups) do
 		letter[g.name] = g.letter
 	end
-	local t = {}
-	for _, it in ipairs(items or {}) do
-		local g = it.group and "(" .. (letter[it.group] or "?") .. ")"
-		if it.name:find(" travellers$") then
-			t[#t + 1] = it.n .. "T" .. g
-		elseif it.name:find(" switched$") then
-			t[#t + 1] = (it.n > 1 and it.n or "") .. "S" .. g
-		else
-			t[#t + 1] = (it.n > 1 and it.n .. "×" or "") .. ((#items > 1 and
-					it.name:find(" ")) and '"' .. it.name .. '"' or it.name)
-		end
+	return letter
+end
+-- One conductor's name in the notation below (a run's `exist` marks it
+-- by that); quoted, a custom name with a space
+local function token(it, letter, quote)
+	local g = it.group and (letter[it.group] or "?")
+	local k = it.name:match(" %a+ (%d+)$") or ""
+	if it.name:find(" travellers$") then
+		return it.n .. "T(" .. g .. ")"
+	elseif it.name:find(" switched") then
+		return (it.n > 1 and it.n or "") .. "S(" .. g .. k .. ")"
+	elseif it.name:find(" link %d+$") then
+		return "X(" .. g .. k .. ")"
 	end
+	return (it.n > 1 and it.n .. "×" or "") .. ((quote and it.name:find(" ")) and
+			'"' .. it.name .. '"' or it.name)
+end
+
+-- **A run's conductors as the Electrical view's label says them**,
+-- short enough to sit beside the run: PE, N and the phases by name; nT(A)
+-- n travellers of control group A; S(A) group A's switched live, S(A2)
+-- its parallel output 2's before they join; X(A1) the series link from
+-- its output 1 to output 2 (all on the circuit's first phase); a
+-- circuit's own wires by name, quoted when
+-- there is a space in one and more than one wire; "-" for none. The
+-- groups' letters are derive()'s (groups[i].letter). On a run partly
+-- there already (a renovation's), the existing ones first, then each new
+-- one with a "+": "N L1 +PE"; all there or all new, as before.
+-- simplified: a traveller's or a switched live's phase is not said: the
+-- first phase is the only one the derivation switches
+function M.items_short(items, der)
+	local letter = group_letters(der)
+	local old, new = {}, {}
+	for _, it in ipairs(items or {}) do
+		local l = it.exist and old or new
+		l[#l + 1] = token(it, letter, #items > 1)
+	end
+	for _, t in ipairs(#old > 0 and new or {}) do
+		old[#old + 1] = "+" .. t
+	end
+	local t = #old > 0 and old or new
 	return #t > 0 and table.concat(t, " ") or "-"
 end
 
 -- Everything derived: runs[id] = {pts, on, len, horiz, vert, elev, items,
 -- count, text, cable, section, conduit, conduit_d, warn, stack (within
--- one), rev (b toward the board)}; gangs["box:gang"]
+-- one), rev (b toward the board), conduit_exist, exist, partial, buy,
+-- buy_cable}; gangs["box:gang"]
 -- = the insert's kind; boxes[id] = {inserts}; groups = {{name, circuit,
--- chain, loads, feed, last, letter}}; circuits[id] = {warn = {...}};
--- warnings = {{text, id, kind}, ...} in WARN_KINDS order
+-- chain, loads, feed, last, key, mode, letter}} a group's on each circuit;
+-- control = the control groups (control_groups); circuits[id] = {warn = {...}};
+-- warnings = {{text, id, kind}, ...} in WARN_KINDS order; any_exist (a box
+-- or a whole run there already), any_partial (a run partly)
 function M.derive(ents, geom)
 	local st = settings(ents)
 	local out = {runs = {}, gangs = {}, boxes = {}, groups = {}, circuits = {},
@@ -717,7 +871,9 @@ function M.derive(ents, geom)
 			end
 			o.count = n
 			o.text = M.items_text(o.items)
-			o.conduit = i.conduit == 1 or i.conduit == 0 and c.ints.conduit == 1
+			-- (an existing conduit is one)
+			o.conduit = i.conduit == 1 or i.conduit == 0 and c.ints.conduit == 1 or
+					i.exist_conduit == 1
 			o.conduit_d = o.conduit and (i.conduit_d > 0 and i.conduit_d or
 					st.el_conduit_d or 20) or 0
 			local sec = c.ints.kind == 1 and 4 or i.section > 0 and i.section or
@@ -732,16 +888,112 @@ function M.derive(ents, geom)
 			local kind = i.cable > 0 and i.cable or c.ints.kind == 1 and 4 or
 					o.conduit and 1 or 2
 			o.cable = cables(kind, n_pe, n, sec)
+			o.kind, o.sec = kind, sec
 		end
 	end
-	-- The groups' letters, A to Z, then A2 on
-	for i, g in ipairs(out.groups) do
-		g.letter = string.char(65 + (i - 1) % 26) ..
-				(i > 26 and tostring(math.floor((i - 1) / 26) + 1) or "")
+	-- The groups' letters, A to Z, then A2 on; a group over several
+	-- circuits one letter
+	local letters, n = {}, 0
+	for _, g in ipairs(out.groups) do
+		if not letters[g.key] then
+			n = n + 1
+			letters[g.key] = string.char(65 + (n - 1) % 26) ..
+					(n > 26 and tostring(math.floor((n - 1) / 26) + 1) or "")
+		end
+		g.letter = letters[g.key]
 	end
-	-- Each switch box's inserts, for the listing: per gang its kind, from
-	-- the chains above; a gang that controls nothing on a circuit, unlinked
+	-- **What of a run is there already** (a renovation's): its conductors
+	-- marked by their names (`exist`; an item's key and exist), its conduit
+	-- (conduit_exist). exist: all of it, grey in the plan. What is bought
+	-- (buy, buy_cable): ML only the new wires; a cable lacking one a new
+	-- cable whole, as one cannot be extended (a warning). A name marked
+	-- that the run no longer has (controls changed) warns, to be marked
+	-- again; the run's panel drops it when it next saves.
+	-- simplified: names between commas, so a comma in one (a data
+	-- circuit's cable label) is a ";" there
+	local letter = group_letters(out)
+	for _, id in ipairs(rids) do
+		local o, r = out.runs[id], ents[id]
+		local have, new, n, stale = {}, {}, 0, {}
+		for w in (r.strs.exist or ""):gmatch("[^,]+") do
+			have[w] = true
+		end
+		for _, it in ipairs(o.items) do
+			it.key = (token(it, letter):gsub(",", ";"))
+			it.exist = have[it.key]
+			have[it.key] = nil
+			if not it.exist then
+				new[#new + 1], n = it, n + it.n
+			end
+		end
+		for w in (r.strs.exist or ""):gmatch("[^,]+") do
+			stale[#stale + 1] = have[w] and w or nil
+		end
+		o.conduit_exist = o.conduit and r.ints.exist_conduit == 1
+		o.exist = #new == 0 and (o.conduit_exist or not o.conduit and #o.items > 0)
+		o.partial = #new > 0 and #new < #o.items
+		out.any_exist = out.any_exist or o.exist
+		out.any_partial = out.any_partial or o.partial
+		local c = ents[r.ints.circuit]
+		if o.kind == 1 then
+			o.buy, o.buy_cable = new, cables(1, 0, n, o.sec)
+		elseif #new == 0 then
+			o.buy, o.buy_cable = {}, "none"
+		else
+			o.buy, o.buy_cable = o.items, o.cable
+			if o.partial then
+				local t = {}
+				for k, it in ipairs(new) do
+					t[k] = it.key
+				end
+				warn(out, "exist_cable", id, run_name(ents, r, c) .. ": existing cable lacks " ..
+						table.concat(t, ", ") .. ": replaced")
+			end
+		end
+		if #stale > 0 then
+			warn(out, "exist_stale", id, run_name(ents, r, c) .. ": marked existing " ..
+					table.concat(stale, ", ") .. " no longer derived")
+		end
+	end
+	for _, e in pairs(ents) do
+		out.any_exist = out.any_exist or e.type == "ebox" and e.ints.exist == 1
+	end
+	out.control = groups
+	-- **A single pole over circuits**: a switch's gang or a thermostat
+	-- switches one live, so loads on two circuits (two neutrals, maybe
+	-- behind two RCDs) cannot both be on it; a contactor switches a pole a
+	-- circuit
+	for _, g in ipairs(groups) do
+		local on, ns = {}, {}
+		for _, rc in ipairs(reach) do
+			for _, l in ipairs(g.loads) do
+				if rc.depth[l] and is_load(ents[l]) and not on[rc.c.ints.number] then
+					on[rc.c.ints.number] = true
+					ns[#ns + 1] = rc.c.ints.number
+				end
+			end
+		end
+		table.sort(ns)
+		for _, s in ipairs(#ns > 1 and g.gangs or {}) do
+			if not s.kind.poles then
+				warn(out, "pole", s.box, M.box_name(ents, s.box) ..
+						(M.outputs(ents[s.box]) > 1 and " " .. s.kind.output .. " " .. s.gang or
+						"") .. ": one pole switches circuits " ..
+						table.concat(ns, ", ", 1, #ns - 1) .. " and " .. ns[#ns])
+			end
+		end
+	end
+	-- Each controller box's inserts, for the listing: a switch's per gang
+	-- its kind, from the chains above, a gang that controls nothing on a
+	-- circuit unlinked; a thermostat's, a cabinet's contactors
 	for id, e in pairs(ents) do
+		local k = e.type == "ebox" and e.ints.role ~= M.ROLE.switch and
+				M.CONTROLLERS[e.ints.role]
+		if k then
+			local n = M.outputs(e)
+			out.boxes[id] = {inserts = (n > 1 and n .. " " .. k.insert .. "s" or
+					k.insert)}
+		end
 		if e.type == "ebox" and e.ints.role == M.ROLE.switch then
 			local kinds = {}
 			for g = 1, e.ints.gangs do
@@ -764,16 +1016,16 @@ function M.derive(ents, geom)
 		if e.type == "ebox" and e.ints.role ~= M.ROLE.board and not ran[id] then
 			warn(out, "box_circuit", id, M.box_name(ents, id) .. ": on no circuit")
 		end
-		if e.type == "ebox" and e.ints.role == M.ROLE.switch then
-			for g = 1, e.ints.gangs do
-				local n = 0
-				for _, l in ipairs(e.lists["controls" .. g] or {}) do
-					n = n + (ents[l] and is_load(ents[l]) and 1 or 0)
-				end
-				if n == 0 then
-					warn(out, "gang_nothing", id, M.box_name(ents, id) .. ": " ..
-							(e.ints.gangs > 1 and "gang " .. g .. " " or "") .. "controls nothing")
-				end
+		local k = e.type == "ebox" and M.CONTROLLERS[e.ints.role]
+		for g = 1, k and not k.spares and M.outputs(e) or 0 do
+			local n = 0
+			for _, l in ipairs(e.lists["controls" .. g] or {}) do
+				n = n + (ents[l] and is_load(ents[l]) and 1 or 0)
+			end
+			if n == 0 then
+				warn(out, "gang_nothing", id, M.box_name(ents, id) .. ": " ..
+						(M.outputs(e) > 1 and k.output .. " " .. g .. " " or "") ..
+						"controls nothing")
 			end
 		end
 	end
@@ -811,14 +1063,14 @@ end
 -- top, a conduit's its length and the waste; each line's metres rounded
 -- up.
 -- simplified: ML colours by IEC 60445 for PE, N and the phases (L1 brown,
--- L2 black, L3 grey); travellers black and a switched live grey are
--- picks, as is a circuit's own wire listed by its name
+-- L2 black, L3 grey); travellers black and a switched live or a series
+-- link grey are picks, as is a circuit's own wire listed by its name
 -- simplified: the slack and the waste, 300 mm a box end and 10 %, are
 -- picks in Plan settings
 local COLOURS = {PE = "yellow-green", N = "blue", L1 = "brown", L2 = "black",
 	L3 = "grey"}
-local KINDS = {"Board", "Box", "Outlet", "Switch", "Equipment", "Cable",
-	"ML wire", "Conduit", "Fuse"}
+local KINDS = {"Board", "Box", "Outlet", "Switch", "Control", "Equipment",
+	"Cable", "ML wire", "Conduit", "Fuse"}
 
 function M.listing(ents, geom, der)
 	der = der or M.derive(ents, geom)
@@ -846,13 +1098,21 @@ function M.listing(ents, geom, der)
 			box_cs[b][ents[r.circuit].ints.number] = true
 		end
 	end
+	-- (an existing box, its inserts and all, none)
 	for id, b in pairs(ents) do
-		local i = b.type == "ebox" and b.ints
+		local i = b.type == "ebox" and b.ints.exist ~= 1 and b.ints
 		local cs = box_cs[id] or {}
 		if i and i.role == M.ROLE.board then
 			add("Board", (b.strs.name ~= "" and b.strs.name or "Board") ..
 					", main fuse " .. i.fuse .. " A", 1, "pcs", cs)
+		elseif i and i.role == M.ROLE.cabinet then
+			-- (its own enclosure, as the board is)
+			add("Control", "Automation cabinet, " .. i.gangs ..
+					(i.gangs == 1 and " contactor" or " contactors"), 1, "pcs", cs)
 		elseif i then
+			if i.role == M.ROLE.thermostat then
+				add("Control", "Thermostat", 1, "pcs", cs)
+			end
 			add("Box", M.ROLE_NAMES[i.role] .. (i.surface == 1 and ", surface" or
 					", flush"), 1, "pcs", cs)
 			if i.role == M.ROLE.outlet then
@@ -875,19 +1135,21 @@ function M.listing(ents, geom, der)
 		local c = ents[ents[id].ints.circuit]
 		local cs = {[c.ints.number] = true}
 		local mm = (r.len + 2 * slack) * (1 + waste)
-		for part in (r.cable .. " + "):gmatch("(.-) %+ ") do
+		-- (what is bought of it: derive's buy)
+		for part in (r.buy_cable .. " + "):gmatch("(.-) %+ ") do
 			if part:sub(1, 3) == "ML " then
-				for _, it in ipairs(r.items) do
+				for _, it in ipairs(r.buy) do
 					local col = COLOURS[it.name] or
 							it.name:find(" travellers$") and "black" or
-							it.name:find(" switched$") and "grey" or "'" .. it.name .. "'"
+							(it.name:find(" switched") or it.name:find(" link %d+$")) and
+						"grey" or "'" .. it.name .. "'"
 					add("ML wire", "ML " .. r.section .. " " .. col, mm * it.n, "m", cs)
 				end
 			elseif part ~= "none" then
 				add("Cable", part, mm, "m", cs)
 			end
 		end
-		if r.conduit then
+		if r.conduit and not r.conduit_exist then
 			add("Conduit", r.conduit_d .. " mm", r.len * (1 + waste), "m", cs)
 		end
 	end

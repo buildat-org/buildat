@@ -238,7 +238,19 @@ enum DefKind { DK_BOX, DK_VOXEL, DK_OPENING, DK_DOOR, DK_WINDOW, DK_SWITCH,
 // [FP_ELECTRICAL] What a box is for. Every box is a junction too.
 // electrical.lua's ROLE has the same numbers.
 enum EBoxRole { EB_JUNCTION, EB_SWITCH, EB_OUTLET, EB_DEVICE, EB_CEILING,
-	EB_EQUIPMENT, EB_BOARD, EB_COUNT };
+	EB_EQUIPMENT, EB_BOARD, EB_THERMOSTAT, EB_CABINET, EB_COUNT };
+// A controller's outputs (a switch's gangs, a thermostat's one, an
+// automation cabinet's contactors), each a list `controls<n>` of the loads
+// it switches
+// simplified: at most 24, a list each; past that, one list of (output,
+// load) pairs
+static const int32_t EB_OUTPUTS = 24;
+static const sv_<ss_> EB_CONTROLS = []{
+	sv_<ss_> v;
+	for(int32_t g = 1; g <= EB_OUTPUTS; g++)
+		v.push_back("controls"+itos(g));
+	return v;
+}();
 
 // Material types, as the palette's `kind` field holds them. The shader and
 // the client's palette editor use the same numbers.
@@ -295,7 +307,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		// 3 hidden, walls 0-2 the same, outlines 1 grey 0 off, and the
 		// labels drawn: bits 1 conductors, 2 cable, 4 circuit, 8 length,
 		// 16 box height, 32 box name, 64 switch inserts, 128 the legend;
-		// the warnings' markers 1 on, 0 off (for a printout)
+		// the warnings' markers 1 on, 0 off (for a printout); the circuits
+		// shown: 0 all, -1 power, -2 data, n the circuit numbered n (a
+		// printout a circuit)
 		// simplified: picks: the symbols and the dimming as before, text
 		// 100 mm, the circuit numbers only
 		{"el_sym", 0, 1000, 0},
@@ -305,6 +319,10 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"el_outline", 0, 1, 1},
 		{"el_labels", 0, 255, 4},
 		{"el_warn", 0, 1, 1},
+		{"el_circuit", -2, 999, 0},
+		// Existing parts (a renovation's): 0 drawn as the rest, 1 grey, 2
+		// hidden (existing boxes and fully existing runs)
+		{"el_exist", 0, 2, 1},
 	}, {}, {}, true},
 	// A floor or a building placed in the world ([FP_LAYOUTS]): its own
 	// coordinates turned by yaw (millidegrees) and moved to x, y, z. The
@@ -417,7 +435,11 @@ static const sv_<TypeSchema> SCHEMA = {
 	// the floor; or with no wall on the ceiling at x, z. Flush or surface.
 	// What it is for by EBoxRole; a board is a box too, which its circuits
 	// and their runs start from. An outlet box holds `count` outlets of one
-	// kind; a switch box `gangs` switches, each with the loads it controls.
+	// kind; a switch box `gangs` switches, each with the loads it controls,
+	// a cabinet `gangs` contactors. Each output's combine mode for the
+	// loads it shares with others (`mode` by output: 0 the default, 1
+	// 2-way, 2 parallel, 3 series) and its place in a series (`order`, 0
+	// none). exist 1: already there (a renovation's), off the listing.
 	{"ebox", {
 		{"layout", 1, INT32_MAX, 0, "layout", OnDelete::Restrict},
 		{"wall", 0, INT32_MAX, 0, "wall", OnDelete::Cascade, true},
@@ -430,7 +452,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"role", 0, EB_COUNT - 1, EB_JUNCTION},
 		{"outlet", 0, 1, 0},       // 0 Schuko, 1 RJ45
 		{"count", 1, 8, 1},
-		{"gangs", 1, 2, 1},
+		{"gangs", 1, EB_OUTPUTS, 1},
 		{"fuse", 1, 1000, 25},     // a board's main fuse, A
 		// Its cuboid in 3D: wide along its wall (a ceiling box's along x),
 		// high up it (along z), deep out of its face; 0 its role's
@@ -439,12 +461,17 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"size_h", 0, 5000, 0},
 		{"size_d", 0, 5000, 0},
 		{"mat", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
+		{"exist", 0, 1, 0},
 	}, {
 		{"name", ""},              // a board's, an equipment box's label
-	}, {
-		{"controls1", "ebox", OnDelete::Remove, 0},
-		{"controls2", "ebox", OnDelete::Remove, 0},
-	}},
+	}, []{
+		sv_<ListField> l;
+		for(const ss_ &n : EB_CONTROLS)
+			l.push_back({n.c_str(), "ebox", OnDelete::Remove, 0});
+		l.push_back({"mode", nullptr, OnDelete::None, 0});
+		l.push_back({"order", nullptr, OnDelete::None, 0});
+		return l;
+	}()},
 	// A final circuit: its board and number there, power (0) or data, its
 	// conductors (bits PE 1, N 2, L1 4, L2 8, L3 16, and `wires`, custom
 	// names between commas), its fuse in A, its cross section (1 1.5 mm2,
@@ -470,7 +497,11 @@ static const sv_<TypeSchema> SCHEMA = {
 	// conduit_d mm (0 the settings'); cable 0 by its conductors, 1 ML, 2
 	// MMJ, 3 MCMK, 4 CAT5E; section 0 the circuit's, else as its; elev the
 	// height over the floor a wall route runs at, 0 the higher box's. b in
-	// another layout: a riser between the floors.
+	// another layout: a riser between the floors. What of it is already
+	// there (a renovation's): exist_conduit 1 its conduit (it is then in
+	// one, and may go where no cavity is installable: the building's own
+	// in a floor that cannot be opened); `exist` its conductors, by their
+	// names in electrical.lua's notation between commas ("PE,N,L1").
 	{"erun", {
 		{"circuit", 1, INT32_MAX, 0, "circuit", OnDelete::Cascade},
 		{"a", 1, INT32_MAX, 0, "ebox", OnDelete::Cascade},
@@ -481,7 +512,10 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"cable", 0, 4, 0},
 		{"section", 0, 4, 0},
 		{"elev", 0, 20000, 0},
-	}, {}, {
+		{"exist_conduit", 0, 1, 0},
+	}, {
+		{"exist", ""},
+	}, {
 		{"pts", nullptr, OnDelete::None, 0},
 	}},
 	// One material: its type, its own colour, the paint over it, and the
@@ -1449,7 +1483,8 @@ struct Plan
 					e.ints.at("along") < 0 || e.ints.at("along") > len)
 				return "The box is not on its wall";
 		}
-		if(e.ints.at("surface") == 0){
+		// (an existing one is where it is, cavity or not)
+		if(e.ints.at("surface") == 0 && e.ints.at("exist") == 0){
 			if(wall && m_ents[wall].ints.at("cavity") != 1)
 				return "A flush box needs an installable cavity, and wall "+
 						itos(wall)+" has none: make it a surface box";
@@ -1459,19 +1494,32 @@ struct Plan
 				return "A flush box needs an installable cavity, and the "
 						"ceiling here has none: make it a surface box";
 		}
+		// A controller's outputs, as electrical.lua's CONTROLLERS has them
 		const int32_t role = e.ints.at("role");
-		for(const char *f : {"controls1", "controls2"}){
+		const int32_t outputs = role == EB_SWITCH || role == EB_CABINET ?
+				e.ints.at("gangs") : role == EB_THERMOSTAT ? 1 : 0;
+		if(role == EB_SWITCH && outputs > 2)
+			return "A switch box has one or two gangs";
+		for(const char *f : {"mode", "order"}){
 			const sv_<int32_t> &l = e.lists.at(f);
+			bool bad = l.size() > (size_t)EB_OUTPUTS;
+			for(int32_t v : l)
+				bad = bad || v < 0 || v > (ss_(f) == "mode" ? 3 : 999);
+			if(bad)
+				return "A box's "+ss_(f)+" is a small number an output";
+		}
+		for(int32_t g = 1; g <= EB_OUTPUTS; g++){
+			const sv_<int32_t> &l = e.lists.at(EB_CONTROLS[g - 1]);
 			if(l.empty())
 				continue;
-			if(role != EB_SWITCH || (ss_(f) == "controls2" &&
-					e.ints.at("gangs") < 2))
-				return "Only a switch controls loads, one list a gang";
+			if(g > outputs)
+				return "Only a switch, a thermostat or a cabinet's contactor "
+						"controls loads, one list an output";
 			for(int32_t id : l){
 				int32_t r = m_ents[id].ints.at("role");
 				if(r != EB_OUTLET && r != EB_DEVICE && r != EB_CEILING &&
 						r != EB_EQUIPMENT)
-					return "A switch controls loads: outlets, devices, ceiling "
+					return "An output controls loads: outlets, devices, ceiling "
 							"and equipment boxes";
 			}
 		}
@@ -1490,11 +1538,12 @@ struct Plan
 
 	// A run's route goes where there is an installable cavity: a wall's
 	// at the boxes on walls and along every wall it passes; the floor's or
-	// the ceiling's at every point and the middle of each segment
+	// the ceiling's at every point and the middle of each segment. An
+	// existing conduit goes where it is.
 	ss_ check_route(const Entity &e)
 	{
 		const int32_t route = e.ints.at("route");
-		if(route > 2)
+		if(route > 2 || e.ints.at("exist_conduit") == 1)
 			return "";
 		const Entity &a = m_ents[e.ints.at("a")];
 		const Entity &b = m_ents[e.ints.at("b")];
