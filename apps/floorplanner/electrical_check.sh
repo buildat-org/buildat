@@ -120,11 +120,14 @@ C
 	echo "event fp_elec where csw_placed"
 	# With the Box tool: SW C dragged 500 mm north along its wall; J1 from
 	# the ceiling onto the west wall at z 2500, and off it back to where it
-	# was; no box added
+	# was; no box added. A tool's drag leaves the box selected with Select,
+	# so the tool again before each.
 	drag 368 450 368 300; echo "sync 5000"
-	echo "event fp_elec where tool_along"
+	echo "event fp_elec where tool_along"; echo "event fp_elec tool tool_along"
+	echo "event fp_elec view 1500 3000 3000 ebox 1 0"; echo "frames 3"
 	drag 650 750 352 600; echo "sync 5000"
 	echo "event fp_elec where tool_onto"
+	echo "event fp_elec view 1500 3000 3000 ebox 1 0"; echo "frames 3"
 	drag 375 600 650 750; echo "sync 5000"
 	echo "event fp_elec where tool_off"
 }
@@ -419,6 +422,8 @@ assert where("csw_placed") == w and "A switch box goes on a wall: click one" in 
 # The Box tool's drags: a box moved, not added
 w = dict(w, **{"box SW C": "at 50 3500, wall 0,0+7000 side 1"})
 assert where("tool_along") == w, where("tool_along")
+# The box a tool's drag moved is selected with Select (a tester)
+assert re.search(r"fp elec tool tool_along: select, sel SW C \[", log), "the tool after a drag"
 assert where("tool_onto") == dict(w, **{"box J1": "at 50 2500, wall 0,0+7000 side 1"}), where("tool_onto")
 assert where("tool_off") == w, where("tool_off")
 # A riser from J1 to a ceiling box 1000 mm east on the floor above, after
