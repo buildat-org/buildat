@@ -68,10 +68,12 @@ C
 	drag 793 375 1250 750
 	echo "sync 5000"
 	echo "event fp_elec where box_refused"
-	# SJ-Outlet S selected at x 3700; a point added from its middle (4475,
-	# 5500) dragged to z 6500, moved to x 5000, undone, and dropped on SJ
-	click_at 455 375; echo "frames 5"
-	drag 571 375 571 225
+	# SJ-Outlet S selected on its curve at x 3700 (bowed north 213 mm
+	# there); a point added from the curve's middle (4475, 5795: the bow,
+	# 10 % of 2950) dragged to z 6500, moved to x 5000, undone, and dropped
+	# on SJ
+	click_at 455 343; echo "frames 5"
+	drag 571 331 571 225
 	echo "sync 5000"
 	echo "event fp_elec where pt_added"; echo "frames 3"
 	echo "screenshot $t/handles.png"
