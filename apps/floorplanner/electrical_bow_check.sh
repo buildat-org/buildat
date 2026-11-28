@@ -1,0 +1,171 @@
+#!/bin/bash
+# tier: full
+# cost: ~1 min (2026-11-28)
+# covers: apps/floorplanner/main/client_lua/electrical.lua apps/floorplanner/main/client_lua/tool_electrical.lua
+# [FP_ELECTRICAL] (12) Runs drawn bowed, on electrical_check.sh's case
+# and a kitchen lamp more, its run drawn from it to KJ by the Run tool (so
+# that its end b is toward the board): every run with no points an arc
+# 10 % of its chord deep (600 mm at most), to the left as seen from its
+# end toward the board; KJ's two runs north apart; a run picked by a click
+# on its arc's apex, not on its chord's middle; a point added from the
+# arc's middle by Select's drag, the curve through it rounded (no corner
+# over 20 degrees between its drawn lines); each run's labels half way
+# along its drawn line, along it there. Shots of the living room and the
+# kitchen with labels on, and of the run with its point (KEEP_TMP=1 keeps
+# them).
+#   apps/floorplanner/electrical_bow_check.sh
+set -u
+. "$(dirname "$0")/../../util/check_lib.sh"
+here=$(cd "$(dirname "$0")/../.." && pwd)
+[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
+check_tmp fp_elec_bow; t=$CHECK_TMP
+trap check_cleanup EXIT
+click_at() {
+	echo "mouse_pos $1 $2"; echo "frames 3"; echo "mouse_down left"
+	echo "frames 2"; echo "mouse_up left"
+}
+drag() {
+	echo "mouse_pos $1 $2"; echo "frames 3"; echo "mouse_down left"; echo "frames 2"
+	echo "mouse_pos $((($1 + $3) / 2)) $((($2 + $4) / 2))"; echo "frames 2"
+	echo "mouse_pos $3 $4"; echo "frames 3"; echo "mouse_up left"; echo "frames 2"
+}
+# Views 3000 mm tall in 900 px: x z at 800 + (x - cx) * 0.3, 450 - (z -
+# cz) * 0.3. The kitchen's (7500, 3000): KJ (7500, 2000) at 800 750, the
+# new lamp (7500, 3600) at 800 270. Living B-SW E's (5000, 2000): the
+# chord from (4000, 2000) to SW E's face (5950, 2000), its middle (4975,
+# 2000) at 792 450, the apex 195 mm north at 792 391.
+{
+	cat <<C
+wait_log 60000 Entered the plan
+frames 3
+click Button "Start editing"
+sync 5000
+C
+	for w in "0 0 9000 0" "0 0 0 7000" "6000 0 6000 7000" "9000 0 9000 4000" \
+			"0 7000 6000 7000" "0 4000 9000 4000"; do
+		echo "event fp_wall $w"; echo "sync 5000"
+	done
+	cat <<C
+event fp_elec case
+wait_log 10000 fp elec: case
+sync 5000
+event fp_elec view 7500 3000 3000 ebox 4 0
+frames 5
+C
+	click_at 800 270; echo "wait_log 5000 fp elec: box placed"; echo "sync 5000"
+	echo "event fp_elec view 7500 3000 3000 erun 2"; echo "frames 5"
+	click_at 800 270; echo "frames 3"; click_at 800 750
+	echo "wait_log 5000 fp elec: run drawn"; echo "sync 5000"
+	echo "event fp_elec view 5000 2000 3000 select"; echo "frames 5"
+	click_at 792 450; echo "frames 3"; echo "event fp_elec sel chord"
+	click_at 792 391; echo "frames 3"; echo "event fp_elec sel apex"
+	# The arc's middle (its + handle) dragged to (5000, 2800)
+	drag 792 391 800 210; echo "sync 5000"
+	echo "event fp_elec where pt"
+	cat <<C
+event fp_elec curves bowed
+event fp_elec viewset el_labels 15
+sync 5000
+frames 5
+screenshot $t/point.png
+event fp_elec view 3000 2000 4500 select
+frames 10
+screenshot $t/living.png
+event fp_elec view 7500 2000 4500 select
+frames 10
+screenshot $t/kitchen.png
+event fp_elec curves labelled
+quit
+C
+} > "$t/cmds"
+BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=elec timeout 240 "$here/Build/bin/buildat" \
+	-o launch_ui=launch_menu -w 1600x900 -u 1 -l 3 -o sound_mute=1 \
+	-C "$t/c" -D "$t/u" -a app/floorplanner/play -c @"$t/cmds" > "$t/f.log" 2>&1 ||
+	fail "the drive ($t/f.log: $(grep -a "Command sequence failed" "$t/f.log" | tail -1))"
+python3 -I - "$t/f.log" <<'PY' || fail "the bows, the picks or the labels ($t/f.log)"
+import sys, re, math
+log = open(sys.argv[1], errors="replace").read()
+def curves(tag):
+	out = {}
+	for m in re.finditer(r"fp elec curves " + tag + r": ([^:\n]+): label ([^;]*); pts ([^\n]*)", log):
+		name = re.sub(r"(ceiling box) \d+", r"\1 N", m.group(1))
+		v = [float(x) for x in m.group(3).split()]
+		out[name] = ([float(x) for x in m.group(2).split()], list(zip(v[0::2], v[1::2])))
+	return out
+cv = curves("bowed")
+assert len(cv) == 16 and "ceiling box N-KJ" in cv, sorted(cv)
+def sub(p, q): return (p[0] - q[0], p[1] - q[1])
+def dist(p, q): return math.hypot(*sub(p, q))
+def to_line(p, pts):
+	best = 1e18
+	for a, b in zip(pts, pts[1:]):
+		dx, dz = sub(b, a)
+		l2 = dx * dx + dz * dz
+		u = 0 if l2 == 0 else max(0, min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / l2))
+		best = min(best, dist(p, (a[0] + dx * u, a[1] + dz * u)))
+	return best
+# Every run with no points: its drawn middle off the chord's middle by
+# 10 % of the chord (600 at most), to the left walking from its end toward
+# the board, which is a but for the new lamp's run (drawn from the lamp); a
+# run between two boxes on one face of a wall bowed into the room
+rev = {"ceiling box N-KJ"}
+for name, (lab, pts) in sorted(cv.items()):
+	if name == "Living B-SW E":
+		continue
+	assert len(pts) == 17, (name, len(pts))
+	a, b, m = pts[0], pts[-1], pts[8]
+	c = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+	ch = dist(a, b)
+	depth = dist(m, c)
+	want = min(0.1 * ch, 600)
+	side = (b[0] - a[0]) * (m[1] - c[1]) - (b[1] - a[1]) * (m[0] - c[0])
+	assert abs(depth - want) < 1.5, (name, depth, want)
+	if name == "Desk 1-Desk 2":
+		# Both on the study's south wall's face (z 6950): into the room
+		assert m[1] < 6950 - 0.09 * ch, (name, m)
+		continue
+	assert (side < 0) == (name in rev), (name, side)
+print("15 runs each an arc 10 % of its chord deep, on its side as seen from the board")
+# KJ's two runs north (to Kitchen 2 and the new lamp) bow the same way,
+# apart: the shorter one's apex off the longer, the longer's points
+# beyond Kitchen 2 further
+k2, k3 = cv["KJ-Kitchen 2"][1], cv["ceiling box N-KJ"][1]
+assert k2[8][0] < 7500 and k3[8][0] < 7500, (k2[8], k3[8])
+gap, far = to_line(k2[8], k3), max(to_line(p, k2) for p in k3)
+print("KJ's two runs north: %.0f mm apart at the shorter's apex, %.0f at most" % (gap, far))
+assert gap > 25 and far > 150, (gap, far)
+# Picks: the chord's middle took no run, the apex Living B-SW E
+assert re.search(r"fp elec sel chord: none\n", log), re.findall(r"fp elec sel chord: [^\n]*", log)
+assert re.search(r"fp elec sel apex: run Living B-SW E\n", log), re.findall(r"fp elec sel apex: [^\n]*", log)
+# The point from the arc's middle at (5000, 2800) (4975 to the grid); the
+# curve near it, rounded: no turn over 20 degrees between its lines
+assert re.search(r"fp elec where pt: run Living B-SW E: pts 5000 2800\n", log)
+lab, pts = cv["Living B-SW E"]
+assert len(pts) == 1 + 3 * 16, len(pts)
+near = min(dist(p, (5000, 2800)) for p in pts)
+worst = 0
+for name, (_, p) in cv.items():
+	for a, b, c in zip(p, p[1:], p[2:]):
+		u, v = sub(b, a), sub(c, b)
+		if math.hypot(*u) > 0 and math.hypot(*v) > 0:
+			ang = math.degrees(abs(math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1])))
+			worst = max(worst, ang)
+print("the point's curve %.0f mm from it at the nearest; the sharpest turn of any run %.1f degrees" % (near, worst))
+assert near < 400 and worst < 20, (near, worst)
+# The labels half way along each drawn line, along its direction there
+for name, (lab, p) in curves("labelled").items():
+	seg = [dist(a, b) for a, b in zip(p, p[1:])]
+	h = sum(seg) / 2
+	for (a, b), l in zip(zip(p, p[1:]), seg):
+		if l > 0 and h <= l:
+			at = (a[0] + (b[0] - a[0]) * h / l, a[1] + (b[1] - a[1]) * h / l)
+			d = ((b[0] - a[0]) / l, (b[1] - a[1]) / l)
+			break
+		h -= l
+	# (the direction within a drawn line's turn: the logged points are
+	# rounded, and half way may be at a joint)
+	assert dist(at, lab[:2]) < 1 and abs(d[0] - lab[2]) < 0.1 and abs(d[1] - lab[3]) < 0.1, (name, at, d, lab)
+print("each run's labels half way along its curve")
+PY
+echo "PASS: runs bowed by their side from the board, picked on the curve, rounded at a point, labelled half way along"
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/point.png $t/living.png $t/kitchen.png"; fi

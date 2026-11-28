@@ -238,11 +238,72 @@ local function box_at(x, z, skip)
 	return best
 end
 
+-- **A run bowed, as the plan draws it** (the user: "each run has a bend
+-- to it automatically when represented, which makes it easy to follow
+-- where its ends are going", off another run, a wall line; "a rounded turn
+-- at the bend"): a control point off each segment's middle by twice its
+-- bow, to the left as seen from the run's end toward the board (rev: its
+-- b), the run's points between; the quadratic B-spline of those, end to
+-- end. A run with no points is one arc that deep at its middle; one with
+-- points is rounded at each, passing near it. Drawn and picked only: the
+-- length is the points' path's. The second table: each segment's piece's
+-- middle on the curve, where a point is added from.
+-- simplified: a bow 10 % of the segment, 600 mm at most, the same at any
+-- zoom; 16 lines a piece
+local BOW, BOW_MAX, BOW_N = 0.1, 600, 16
+local function bowed(pts, rev)
+	local q = {pts[1]}
+	for j = 2, #pts do
+		local p, n = pts[j - 1], pts[j]
+		local dx, dz = n[1] - p[1], n[2] - p[2]
+		local l = geom.len(dx, dz)
+		local k = l > 0 and 2 * math.min(BOW * l, BOW_MAX) / l * (rev and -1 or 1) or 0
+		q[#q + 1] = {(p[1] + n[1]) / 2 - dz * k, (p[2] + n[2]) / 2 + dx * k}
+		q[#q + 1] = n
+	end
+	local out, mids = {pts[1]}, {}
+	for i = 2, #q - 1 do
+		local c = q[i]
+		local a = i == 2 and q[1] or {(q[i - 1][1] + c[1]) / 2, (q[i - 1][2] + c[2]) / 2}
+		local b = i == #q - 1 and q[#q] or {(c[1] + q[i + 1][1]) / 2, (c[2] + q[i + 1][2]) / 2}
+		for t = 1, BOW_N do
+			local u = t / BOW_N
+			local w0, w1, w2 = (1 - u) * (1 - u), 2 * u * (1 - u), u * u
+			out[#out + 1] = {w0 * a[1] + w1 * c[1] + w2 * b[1], w0 * a[2] + w1 * c[2] + w2 * b[2]}
+		end
+		if i % 2 == 0 then
+			mids[i / 2] = out[#out - BOW_N / 2]
+		end
+	end
+	return out, mids
+end
+
+-- Half way along a line: the point, the direction there, the length
+local function middle(pts)
+	local total = 0
+	for j = 2, #pts do
+		total = total + geom.len(pts[j][1] - pts[j - 1][1], pts[j][2] - pts[j - 1][2])
+	end
+	local h = total / 2
+	for j = 2, #pts do
+		local p, q = pts[j - 1], pts[j]
+		local l = geom.len(q[1] - p[1], q[2] - p[2])
+		if l > 0 and (h <= l or j == #pts) then
+			local f = math.min(h, l) / l
+			return p[1] + (q[1] - p[1]) * f, p[2] + (q[2] - p[2]) * f,
+					(q[1] - p[1]) / l, (q[2] - p[2]) / l, total
+		end
+		h = h - l
+	end
+	return pts[1][1], pts[1][2], 1, 0, total
+end
+
 -- **Each run's path as this floor's plan draws it**: r.on's, but a run
 -- within a stack, which has no length in the plan, beside the column from
 -- one symbol to the other, on the side its boxes' labels are not; each
 -- such run of a stack a lane further out. The second table: those runs'
--- direction away from the column.
+-- direction away from the column. The third: the lines drawn, the others
+-- bowed.
 -- simplified: the lanes' labels may meet when a stack has several runs
 local function plan_paths()
 	local d, der, s = doc(), E.elec_derived(), sym_unit()
@@ -255,7 +316,7 @@ local function plan_paths()
 		ids[#ids + 1] = id
 	end
 	table.sort(ids)
-	local out, away, lanes = {}, {}, {}
+	local out, away, lanes, drawn = {}, {}, {}, {}
 	for _, id in ipairs(ids) do
 		local r, e = der.runs[id], d.ents[id]
 		local a, b = here[e.ints.a], here[e.ints.b]
@@ -268,19 +329,31 @@ local function plan_paths()
 				return {m.x + m.vx * s - ux * o, m.z + m.vz * s - uz * o}
 			end
 			out[id], away[id] = {at(a), at(b)}, {-ux, -uz}
+			drawn[id] = out[id]
 		else
 			out[id] = r.on[S.layout]
+			-- Between two boxes on one face of a wall: into the room, not
+			-- across the wall line (Desk 1-Desk 2 bowed into the wall)
+			local rev, p = r.rev, out[id]
+			if p and a and b and a.wall and b.wall and a.e.ints.wall == b.e.ints.wall and
+					a.e.ints.side == b.e.ints.side then
+				local dx, dz = p[#p][1] - p[1][1], p[#p][2] - p[1][2]
+				rev = -dz * a.vx + dx * a.vz < 0
+			end
+			drawn[id] = p and bowed(p, rev)
 		end
 	end
-	return out, away
+	return out, away, drawn
 end
 
+-- The run whose drawn line is at x, z
 local function run_at(x, z)
 	if not x then
 		return nil
 	end
 	local best, bd = nil, snap_radius()
-	for id, pts in pairs(plan_paths()) do
+	local _, _, drawn = plan_paths()
+	for id, pts in pairs(drawn) do
 		for i = 2, #pts do
 			local p, q = pts[i - 1], pts[i]
 			local _, _, _, dd = geom.nearest_on_segment(x, z, p[1], p[2], q[1], q[2])
@@ -293,16 +366,16 @@ local function run_at(x, z)
 end
 
 -- A run's handles: its points (pt, its index), and the middle of each
--- segment (ins, the index a point added there takes)
+-- segment's piece of the curve (ins, the index a point added there takes)
 -- simplified: on the floor it was drawn on only, not a riser's other
 local function handles(r)
 	local out = {}
 	for k = 2, #r.pts - 1 do
 		out[#out + 1] = {pt = k - 1, x = r.pts[k][1], z = r.pts[k][2]}
 	end
+	local _, mids = bowed(r.pts, r.rev)
 	for j = 1, #r.pts - 1 do
-		out[#out + 1] = {ins = j, x = (r.pts[j][1] + r.pts[j + 1][1]) / 2,
-				z = (r.pts[j][2] + r.pts[j + 1][2]) / 2}
+		out[#out + 1] = {ins = j, x = mids[j][1], z = mids[j][2]}
 	end
 	return out
 end
@@ -1398,8 +1471,9 @@ local label_font = magic.cache:GetResource("Font", buildat.font_sans)
 local FONT_PT = 40
 local EM = FONT_PT * 96 / 72 / 128
 local TEXT = magic.Color(0.1, 0.1, 0.12)
--- What the last build drew, by kind, for a check
-local label_counts = {}
+-- What the last build drew, by kind, and where each run's labels are
+-- (x, z, the curve's direction), for a check
+local label_counts, label_at = {}, {}
 local DARK = magic.Color(0.1, 0.25, 0.75)
 local SURFACE = magic.Color(0.65, 0.15, 0.65)
 local CIRCUIT_COLORS = {magic.Color(0.85, 0.2, 0.1), magic.Color(0.1, 0.55, 0.15),
@@ -1543,13 +1617,25 @@ local function build_lines(y)
 		out[n + 8], out[n + 9], out[n + 10] = W(bx), y, W(bz)
 		out[n + 11], out[n + 12], out[n + 13], out[n + 14] = c.r, c.g, c.b, 1
 	end
-	local function dashes(p, q, col)
-		local n = math.max(1, math.floor(geom.len(q[1] - p[1], q[2] - p[2]) /
-				(s * 5 / 16)))
-		for t = 0, n - 1, 2 do
-			add(p[1] + (q[1] - p[1]) * t / n, p[2] + (q[2] - p[2]) * t / n,
-					p[1] + (q[1] - p[1]) * (t + 1) / n,
-					p[2] + (q[2] - p[2]) * (t + 1) / n, col)
+	-- A line dashed along its length: every other of its n equal pieces
+	local function dashes(pts, col)
+		local _, _, _, _, total = middle(pts)
+		local n = math.max(1, math.floor(total / (s * 5 / 16)))
+		local dl, d = total / n, 0
+		for j = 2, #pts do
+			local p, q = pts[j - 1], pts[j]
+			local l = geom.len(q[1] - p[1], q[2] - p[2])
+			local a = 0
+			while a < l do
+				local k = math.floor((d + a) / dl + 1e-6)
+				local b = math.min(l, (k + 1) * dl - d)
+				if k % 2 == 0 then
+					add(p[1] + (q[1] - p[1]) * a / l, p[2] + (q[2] - p[2]) * a / l,
+							p[1] + (q[1] - p[1]) * b / l, p[2] + (q[2] - p[2]) * b / l, col)
+				end
+				a = b
+			end
+			d = d + l
 		end
 	end
 	labels_node:Remove()
@@ -1558,51 +1644,45 @@ local function build_lines(y)
 	local function count(kind)
 		counts[kind] = (counts[kind] or 0) + 1
 	end
-	-- The runs: solid in a cavity, dashed on a surface; a slanted tick a
-	-- conductor (to eight) across the middle of the longest segment, and
-	-- there the labels: the circuit, the cable and the length over the
-	-- run, the conductors under it, along it and read from the left or
-	-- from below
-	-- simplified: at the longest segment's middle, which a short one's
-	-- boxes may be under
+	-- The runs, bowed (plan_paths): solid in a cavity, dashed on a
+	-- surface; a slanted tick a conductor (to eight) across the curve half
+	-- way along it, and there the labels: the circuit, the cable and the
+	-- length over the run, the conductors under it, along it and read from
+	-- the left or from below
+	-- simplified: half way along, which a short one's boxes may be under,
+	-- and a label straight along the curve's direction there
 	-- A run within a stack beside its column (plan_paths), both its
 	-- labels on the side away from it, a tick to each symbol
-	local paths, away = plan_paths()
+	local _, away, drawn = plan_paths()
+	label_at = {}
 	for id, r in pairs(der.runs) do
 		local e = d.ents[id]
-		local pts = paths[id]
+		local pts = drawn[id]
 		local aw = away[id]
 		if pts then
 			local c = d.ents[e.ints.circuit]
 			local col = circuit_color(c)
-			local long, li = -1, 2
-			for j = 2, #pts do
-				local p, q = pts[j - 1], pts[j]
-				local l = geom.len(q[1] - p[1], q[2] - p[2])
-				if l > long then
-					long, li = l, j
-				end
-				if e.ints.route >= 3 then
-					dashes(p, q, col)
-				else
-					add(p[1], p[2], q[1], q[2], col)
+			if e.ints.route >= 3 then
+				dashes(pts, col)
+			else
+				for j = 2, #pts do
+					add(pts[j - 1][1], pts[j - 1][2], pts[j][1], pts[j][2], col)
 				end
 			end
-			local p, q = pts[li - 1], pts[li]
 			if aw then
-				for _, m in ipairs({p, q}) do
+				for _, m in ipairs({pts[1], pts[#pts]}) do
 					add(m[1], m[2], m[1] - aw[1] * 0.8 * s, m[2] - aw[2] * 0.8 * s, col)
 				end
 			end
-			local ux, uz = 1, 0
+			local mx, mz, ux, uz, long = middle(pts)
+			label_at[id] = {mx, mz, ux, uz}
 			if long > 0 then
-				ux, uz = (q[1] - p[1]) / long, (q[2] - p[2]) / long
 				local n = math.min(r.count or 0, 8)
 				for t = 1, n do
 					local o = (t - (n + 1) / 2) * 0.5 * s
-					local mx, mz = (p[1] + q[1]) / 2 + ux * o, (p[2] + q[2]) / 2 + uz * o
-					add(mx - (uz + ux * 0.5) * s * 0.7, mz + (ux - uz * 0.5) * s * 0.7,
-							mx + (uz + ux * 0.5) * s * 0.7, mz - (ux - uz * 0.5) * s * 0.7,
+					local tx, tz = mx + ux * o, mz + uz * o
+					add(tx - (uz + ux * 0.5) * s * 0.7, tz + (ux - uz * 0.5) * s * 0.7,
+							tx + (uz + ux * 0.5) * s * 0.7, tz - (ux - uz * 0.5) * s * 0.7,
 							col)
 				end
 			end
@@ -1610,9 +1690,8 @@ local function build_lines(y)
 			-- Up on the text: the run's left as it reads
 			local vx, vz = -uz, ux
 			local yaw = math.deg(math.atan2(-uz, ux))
-			local mx, mz = (p[1] + q[1]) / 2, (p[2] + q[2]) / 2
 			local gap = 0.8 * s + 0.15 * tm
-			-- A label as wide as the segment between its boxes' symbols at
+			-- A label as wide as the curve between its boxes' symbols at
 			-- most (a character half its em), the text smaller to fit
 			-- simplified: shrunk, to half the text at least, not moved
 			-- elsewhere along the run, and nothing keeps it off a box's
@@ -1795,7 +1874,7 @@ local function build_lines(y)
 				add(x - 2 * lu, zz, x + 2 * lu, zz, TEXT)
 			end)
 			line("a run on a surface", nil, function(x, zz)
-				dashes({x - 2 * lu, zz}, {x + 2 * lu, zz}, TEXT)
+				dashes({{x - 2 * lu, zz}, {x + 2 * lu, zz}}, TEXT)
 			end)
 			line("ticks across a run: its conductors")
 			if on(1) then
@@ -2019,15 +2098,15 @@ function E.elec_overlay(line, dashed)
 	-- The selection, where a drag has it: a run's points and the middles
 	-- of its segments (a point added there) on the floor it was drawn on
 	local dg = S.drag and S.drag.kind == "elec" and S.drag
-	local paths = plan_paths()
+	local paths, _, drawn = plan_paths()
 	local here = {}
 	for _, b in ipairs(boxes_here()) do
 		here[b.id] = b
 	end
 	for id, kind in pairs(S.sel) do
 		local r = kind == "erun" and der.runs[id]
-		local pts = r and (dg and dg.run == id and dg.x and drag_pts(dg) or
-				paths[id])
+		local pts = r and (dg and dg.run == id and dg.x and bowed(drag_pts(dg), r.rev) or
+				drawn[id])
 		if pts then
 			local h = 6 * mm_per_px()
 			for j = 2, #pts do
@@ -2518,6 +2597,25 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 				log:info(string.format("fp elec probe %s: object at %d %d", arg,
 						math.floor(cx + 0.5), math.floor(cz + 0.5)))
 			end
+		end
+	elseif cmd == "curves" then
+		-- Each run as this floor's plan draws it, by its boxes' names: its
+		-- labels' point and direction, the drawn line's points
+		E.elec_overlay(function() end, function() end)
+		local d, lines = doc(), {}
+		local _, _, drawn = plan_paths()
+		for id, pts in pairs(drawn) do
+			local e, l, t = d.ents[id], label_at[id] or {0, 0, 0, 0}, {}
+			for _, p in ipairs(pts) do
+				t[#t + 1] = string.format("%.1f %.1f", p[1], p[2])
+			end
+			lines[#lines + 1] = string.format("fp elec curves %s: %s-%s: label %.1f %.1f %.4f %.4f; pts %s",
+					arg, el.box_name(d.ents, e.ints.a), el.box_name(d.ents, e.ints.b),
+					l[1], l[2], l[3], l[4], table.concat(t, " "))
+		end
+		table.sort(lines)
+		for _, l in ipairs(lines) do
+			log:info(l)
 		end
 	elseif cmd == "settings" then
 		-- The View panel's settings, for a round trip

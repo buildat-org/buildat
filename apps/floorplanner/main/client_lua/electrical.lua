@@ -318,6 +318,8 @@ local function power_circuit(ents, c, runs, groups, out)
 		if depth[r.ints.a] == nil then
 			out.runs[r.id].warn = "not connected to the board"
 		end
+		-- Its end b toward the board
+		out.runs[r.id].rev = par_run[r.ints.a] == r.id
 	end
 	local function path(u, v)
 		local edges = {}
@@ -560,7 +562,7 @@ end
 
 -- Everything derived: runs[id] = {pts, on, len, horiz, vert, elev, items,
 -- count, text, cable, section, conduit, conduit_d, warn, stack (within
--- one)}; gangs["box:gang"]
+-- one), rev (b toward the board)}; gangs["box:gang"]
 -- = the insert's kind; boxes[id] = {inserts}; groups = {{name, circuit,
 -- chain, loads, feed, last, letter}}; circuits[id] = {warn = {...}}
 function M.derive(ents, geom)
