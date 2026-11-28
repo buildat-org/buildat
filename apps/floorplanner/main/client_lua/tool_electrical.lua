@@ -874,7 +874,8 @@ function E.elec_toolbar(add)
 					S.tool == id)
 		end
 	end
-	add("Circuits", nil, function()
+	local n = #E.elec_derived().warnings
+	add("Circuits" .. (n > 0 and " (" .. n .. ")" or ""), nil, function()
 		-- In the Layouts window's place: both are at the top middle
 		S.circuits_open = not S.circuits_open
 		S.layouts_open = S.layouts_open and not S.circuits_open
@@ -1161,8 +1162,46 @@ function E.elec_export()
 			"Exported " .. name .. ": see your downloads" or "Exported to " .. path)
 end
 
+-- A warning's thing shown: a circuit's page opened; a box or a run
+-- selected, its floor's plan shown and moved to it when it is off the
+-- screen
+-- simplified: the plan view only; in 3D it is selected and the camera
+-- stays
+function E.elec_show(id)
+	local d = doc()
+	local e = d.ents[id]
+	if not e then
+		return
+	end
+	if e.type == "circuit" then
+		S.elec.circuit, S.elec.page = id, "circuits"
+		return refresh_panels()
+	end
+	local r = e.type == "erun" and E.elec_derived().runs[id]
+	local box = r and d.ents[e.ints.a] or e
+	local x, z
+	if r then
+		x, z = middle(r.pts)
+	else
+		x, z = el.box_xz(d.ents, e, geom)
+	end
+	if S.view == "2d" then
+		if box.ints.layout ~= S.layout then
+			E.place.switch(box.ints.layout)
+		end
+		local hz = S.span / 2
+		local hx = hz * magic.graphics.width / magic.graphics.height
+		if math.abs(x - S.cx) > hx * 0.9 or math.abs(z - S.cz) > hz * 0.9 then
+			S.cx, S.cz = x, z
+			S.dirty = true
+		end
+	end
+	select(e.type, id)
+end
+
 -- **The Circuits window**: every circuit, picked to be drawn for and
--- edited, and the picked one's fields; or, its other page, what to buy
+-- edited, and the picked one's fields; or its other pages, what to buy and
+-- the warnings
 function E.elec_window()
 	if E.elec_win then
 		panel.discard(E.elec_win)
@@ -1175,17 +1214,35 @@ function E.elec_window()
 	local w = panel.window(magic.HA_CENTER, magic.VA_TOP, 0, S.panel_y or 50)
 	E.elec_win = w
 	local top = panel.row(w)
-	for _, p in ipairs({{"Circuits", false}, {"To buy", true}}) do
+	local warnings = E.elec_derived().warnings
+	for _, p in ipairs({{"Circuits", "circuits"}, {"To buy", "buy"},
+			{"Warnings" .. (#warnings > 0 and " (" .. #warnings .. ")" or ""), "warnings"}}) do
 		panel.keep(function() return panel.button(top, p[1], function()
-			S.elec.buy = p[2]
+			S.elec.page = p[2]
 			refresh_panels()
-		end, (S.elec.buy or false) == p[2]) end)
+		end, (S.elec.page or "circuits") == p[2]) end)
 	end
 	panel.keep(function() return panel.button(top, "Close", function()
 		S.circuits_open = false
 		refresh_panels()
 	end) end)
-	if S.elec.buy then
+	if S.elec.page == "warnings" then
+		-- A line a warning, as the derivation sorts them; a click selects
+		-- its box or run, the plan moved to it if it is off the screen, or
+		-- opens its circuit's page
+		if #warnings == 0 then
+			panel.label(w, "No warnings")
+		end
+		for _, wn in ipairs(warnings) do
+			panel.keep(function()
+				local b = panel.button(w, wn.text, function() E.elec_show(wn.id) end)
+				b:GetChild(0):SetColor(magic.Color(1, 0.6, 0.4))
+				return b
+			end)
+		end
+		return
+	end
+	if S.elec.page == "buy" then
 		-- The listing's lines, as the CSV has them, in two columns
 		local st = settings()
 		local row = panel.row(w)
@@ -1341,6 +1398,9 @@ function E.elec_view_panel(w)
 	panel.check(w, "Outlines (grey)", st.el_outline == 1, function()
 		set("el_outline", 1 - st.el_outline)
 	end)
+	panel.check(w, "Warnings", st.el_warn == 1, function()
+		set("el_warn", 1 - st.el_warn)
+	end)
 	for _, l in ipairs(LABELS) do
 		local on = el.bit(st.el_labels, l[1])
 		panel.check(w, l[2], on, function()
@@ -1396,6 +1456,7 @@ local TEXT = magic.Color(0.1, 0.1, 0.12)
 local label_counts, label_at = {}, {}
 local DARK = magic.Color(0.1, 0.25, 0.75)
 local SURFACE = magic.Color(0.65, 0.15, 0.65)
+local WARN = magic.Color(1.0, 0.5, 0.0)
 local CIRCUIT_COLORS = {magic.Color(0.85, 0.2, 0.1), magic.Color(0.1, 0.55, 0.15),
 	magic.Color(0.1, 0.35, 0.85), magic.Color(0.75, 0.45, 0.0),
 	magic.Color(0.55, 0.1, 0.7), magic.Color(0.0, 0.55, 0.55)}
@@ -1724,6 +1785,38 @@ local function build_lines(y)
 			end
 		end
 	end
+	-- **The warnings' markers** (the View panel's Warnings): an orange
+	-- triangle with a "!" for each box or run a warning is about, a box's
+	-- beside its symbol on the side its labels are not, a run's on its
+	-- curve past the ticks at its middle
+	if st.el_warn == 1 then
+		local here, seen = {}, {}
+		for _, b in ipairs(boxes_here()) do
+			here[b.id] = b
+		end
+		local function marker(cx, cz)
+			for _, sg in ipairs({{0, 0.7, -0.8, -0.6}, {-0.8, -0.6, 0.8, -0.6},
+					{0.8, -0.6, 0, 0.7}, {0, 0.35, 0, -0.15}, {0, -0.3, 0, -0.4}}) do
+				add(cx + sg[1] * s, cz + sg[2] * s, cx + sg[3] * s, cz + sg[4] * s, WARN)
+			end
+			count("warning")
+		end
+		for _, wn in ipairs(der.warnings) do
+			local b, l = here[wn.id], label_at[wn.id]
+			if not seen[wn.id] and (b or l) then
+				seen[wn.id] = true
+				if l then
+					local o = (0.25 * math.min(der.runs[wn.id].count or 0, 8) + 1.6) * s
+					marker(l[1] + l[3] * o, l[2] + l[4] * o)
+				elseif b.wall then
+					local ux, uz = label_u(b.ux, b.uz)
+					marker(b.x - ux * 2.2 * s + b.vx * s, b.z - uz * 2.2 * s + b.vz * s)
+				else
+					marker(b.x - 1.8 * s, b.z + 1.4 * s)
+				end
+			end
+		end
+	end
 	-- **The legend**, right of the floor's walls and boxes, so that a
 	-- printout explains itself: each symbol drawn, the boxes' colours, the
 	-- runs' lines, the conductors' notation and groups, the circuits
@@ -2008,7 +2101,7 @@ function E.elec_overlay(line, dashed)
 	-- (the zoom only while the symbols are the screen's size)
 	local key = gen .. ":" .. (st.el_sym > 0 and "" or mm_per_px()) .. ":" ..
 			tostring(S.layout) .. ":" .. cut .. ":" .. st.el_sym .. ":" ..
-			st.el_text .. ":" .. st.el_labels
+			st.el_text .. ":" .. st.el_labels .. ":" .. st.el_warn
 	if key ~= lines_key then
 		lines_key = key
 		build_lines(y)
@@ -2189,9 +2282,31 @@ local CASE_RUNS = {
 	{4, "Data 1", "Data 2", 3},
 }
 
-local function build_case()
+-- One of each warning on top of the case (electrical_warn_check): a box
+-- with no run, a circuit with none, one off the board, a gang controlling
+-- nothing, Outlet S linked from a switch with no runs and from one on
+-- circuit 2, a 1.5 mm2 run behind 16 A, an RJ45 box on a power circuit
+local WARN_BOXES = {
+	{"Lone", R.junction, 1500, 4800},
+	{"Iso A", R.junction, 6800, 600},
+	{"Iso B", R.junction, 8200, 600},
+	{"SW X", R.switch, 0, 5000, 1000, 5000, 1050},
+	{"SW Y", R.switch, 6000, 1000, 7000, 1000, 1050},
+	{"Data 3", R.outlet, 2000, 4000, 2000, 5000, 300, {outlet = 1}},
+}
+local WARN_CONTROLS = {{"SW X", 1, {"Outlet S"}}, {"SW Y", 1, {"Outlet S"}}}
+local WARN_CIRCUITS = {{5, "Spare", {}}, {6, "Island", {}}}
+local WARN_RUNS = {{6, "Iso A", "Iso B", 2}, {2, "KJ", "SW Y", 2},
+	{3, "SJ", "Data 3", 2}}
+-- {box, fields} or {a, b, fields} for the run between them
+local WARN_SETS = {{"SW K", {gangs = 2}}, {"SJ", "Outlet S", {section = 1}}}
+
+local function build_case(boxes, controls, cs, runs, sets)
 	local ops, ph = {}, {}
-	for _, b in ipairs(CASE_BOXES) do
+	local function box(n)
+		return ph[n] or by_name(n).id
+	end
+	for _, b in ipairs(boxes) do
 		local id = doc().placeholder()
 		ph[b[1]] = id
 		local ints = {layout = S.layout, role = b[2]}
@@ -2212,39 +2327,50 @@ local function build_case()
 		ops[#ops + 1] = {op = "create", ent = {id = id, type = "ebox", ints = ints,
 				strs = {name = b[1]}}}
 	end
-	for _, c in ipairs(CASE_CONTROLS) do
+	for _, c in ipairs(controls) do
 		local l = {}
 		for k, n in ipairs(c[3]) do
-			l[k] = ph[n]
+			l[k] = box(n)
 		end
-		ops[#ops + 1] = {op = "set", ent = {id = ph[c[1]],
+		ops[#ops + 1] = {op = "set", ent = {id = box(c[1]),
 				lists = {["controls" .. c[2]] = l}}}
 	end
-	for _, c in ipairs(CASE_CIRCUITS) do
+	for _, c in ipairs(cs) do
 		local id = doc().placeholder()
 		ph["c" .. c[1]] = id
-		local ints = {board = ph["Main board"], number = c[1]}
+		local ints = {board = box("Main board"), number = c[1]}
 		for k, v in pairs(c[3]) do
 			ints[k] = v
 		end
 		ops[#ops + 1] = {op = "create", ent = {id = id, type = "circuit",
 				ints = ints, strs = {name = c[2], wires = c[4] or ""}}}
 	end
-	for _, r in ipairs(CASE_RUNS) do
-		local ints = {circuit = ph["c" .. r[1]], a = ph[r[2]], b = ph[r[3]],
-				route = r[4]}
+	for _, r in ipairs(runs) do
+		local ints = {circuit = ph["c" .. r[1]] or circuit_no(r[1]).id, a = box(r[2]),
+				b = box(r[3]), route = r[4]}
 		for k, v in pairs(r[5] or {}) do
 			ints[k] = v
 		end
 		ops[#ops + 1] = {op = "create", ent = {id = doc().placeholder(),
 				type = "erun", ints = ints, lists = {pts = {}}}}
 	end
-	-- The kitchen's outer wall a framed one with no cavity to cut into
-	local w = wall_near(9000, 2000)
-	if w then
-		ops[#ops + 1] = {op = "set", ent = {id = w, ints = {cavity = 0}}}
+	for _, st in ipairs(sets or {}) do
+		local id = not st[3] and box(st[1])
+		for _, r in ipairs(st[3] and doc().of_type("erun") or {}) do
+			if r.ints.a == box(st[1]) and r.ints.b == box(st[2]) then
+				id = r.id
+			end
+		end
+		ops[#ops + 1] = {op = "set", ent = {id = id, ints = st[3] or st[2]}}
 	end
-	send(ops, done("case"))
+	if not sets then
+		-- The kitchen's outer wall a framed one with no cavity to cut into
+		local w = wall_near(9000, 2000)
+		if w then
+			ops[#ops + 1] = {op = "set", ent = {id = w, ints = {cavity = 0}}}
+		end
+	end
+	send(ops, done(sets and "warncase" or "case"))
 end
 
 -- Every run's derivation, by its boxes' names, and every switch box's
@@ -2311,6 +2437,9 @@ local function try(what)
 		-- In the walls' cavities from SW K east, then 2500 mm along the
 		-- kitchen's outer wall, 50 mm off its line, to a ceiling box
 		run(2, "SW K", "Kitchen 1", 0, {8950, 3500, 8950, 1000})
+	elseif what == "lone_run" then
+		-- The warnings' lone box put on circuit 1
+		run(1, "J1", "Lone", 2)
 	elseif what == "ceiling_switch" then
 		-- A switch box on the ceiling 300 mm off the living room's west
 		-- wall, as a click beside a wall used to put one, run to J1
@@ -2327,7 +2456,21 @@ end
 magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 	local cmd, arg = ev:GetString("Param"):match("^(%S+) ?(.*)$")
 	if cmd == "case" then
-		build_case()
+		build_case(CASE_BOXES, CASE_CONTROLS, CASE_CIRCUITS, CASE_RUNS)
+	elseif cmd == "warncase" then
+		build_case(WARN_BOXES, WARN_CONTROLS, WARN_CIRCUITS, WARN_RUNS, WARN_SETS)
+	elseif cmd == "warnings" then
+		-- The warnings, the markers drawn, the window's page and circuit, the
+		-- plan's middle
+		E.elec_overlay(function() end, function() end)
+		for _, wn in ipairs(E.elec_derived().warnings) do
+			log:info("fp elec warnings " .. arg .. ": " .. wn.kind .. ": " .. wn.text)
+		end
+		local c = S.elec.circuit and doc().ents[S.elec.circuit]
+		log:info(string.format("fp elec warnings %s: %d, markers %d, page %s, circuit %s, at %d %d",
+				arg, #E.elec_derived().warnings, label_counts.warning or 0,
+				tostring(S.elec.page), c and c.ints.number or "none",
+				math.floor(S.cx + 0.5), math.floor(S.cz + 0.5)))
 	elseif cmd == "dump" then
 		dump(arg)
 	elseif cmd == "try" then

@@ -205,6 +205,26 @@ function M.box_name(ents, id)
 	return M.ROLE_NAMES[b.ints.role]:lower() .. " " .. id
 end
 
+local function run_name(ents, r, c)
+	return "Run " .. M.box_name(ents, r.ints.a) .. " - " .. M.box_name(ents, r.ints.b) ..
+			" (circuit " .. c.ints.number .. ")"
+end
+
+-- **A warning** (the user: "like a box not being connected to any
+-- circuit, or a circuit not being connected to the main panel"): what it
+-- says, the box, run or circuit it is about, its kind. The kinds, in the
+-- order the list has them:
+M.WARN_KINDS = {"circuit_runs", "circuit_board", "box_circuit", "data_power",
+	"gang_nothing", "switch_circuit", "switch_other", "run_board", "section"}
+local function warn(out, kind, id, text)
+	out.warnings[#out.warnings + 1] = {text = text, id = id, kind = kind}
+end
+-- The largest fuse each cross section is behind (SFS 6000 in practice: 1.5
+-- mm2 10 A, 2.5 mm2 16 A in cavities)
+-- simplified: 6.0 mm2 25 A, the user's pick; one table for every route
+-- and installation method
+M.SECTION_FUSE = {10, 16, 25}
+
 -- The gangs that control the same loads, by that list: {key, loads (ids,
 -- sorted), name, gangs = {{box, gang}, ...} in box order}
 local function control_groups(ents)
@@ -314,12 +334,29 @@ local function power_circuit(ents, c, runs, groups, out)
 		end
 	end
 	local cr = out.circuits[c.id]
+	if #runs == 0 then
+		warn(out, "circuit_runs", c.id, "Circuit " .. c.ints.number .. ": no runs")
+	elseif qi == 2 then
+		warn(out, "circuit_board", c.id, "Circuit " .. c.ints.number ..
+				": no run reaches the board")
+	end
+	local data = {}
 	for _, r in ipairs(runs) do
 		if depth[r.ints.a] == nil then
 			out.runs[r.id].warn = "not connected to the board"
+			warn(out, "run_board", r.id, run_name(ents, r, c) ..
+					": not connected to the board")
 		end
 		-- Its end b toward the board
 		out.runs[r.id].rev = par_run[r.ints.a] == r.id
+		for _, x in ipairs({r.ints.a, r.ints.b}) do
+			local i = ents[x].ints
+			if i.role == M.ROLE.outlet and i.outlet == 1 and not data[x] then
+				data[x] = true
+				warn(out, "data_power", x, M.box_name(ents, x) ..
+						": a data outlet on power circuit " .. c.ints.number)
+			end
+		end
 	end
 	local function path(u, v)
 		local edges = {}
@@ -362,6 +399,8 @@ local function power_circuit(ents, c, runs, groups, out)
 				else
 					cr.warn[#cr.warn + 1] = "group '" .. g.name .. "': switch box " ..
 							s.box .. " is not on this circuit's runs"
+					-- (listed once every circuit's tree is known)
+					out.off[#out.off + 1] = {box = s.box, name = g.name, c = c}
 				end
 			end
 			if #sw > 0 then
@@ -490,6 +529,7 @@ local function power_circuit(ents, c, runs, groups, out)
 		end
 		out.runs[r.id].items = items
 	end
+	return depth
 end
 
 -- The cables a run needs for its conductors: ML one wire each, MMJ and
@@ -564,10 +604,13 @@ end
 -- count, text, cable, section, conduit, conduit_d, warn, stack (within
 -- one), rev (b toward the board)}; gangs["box:gang"]
 -- = the insert's kind; boxes[id] = {inserts}; groups = {{name, circuit,
--- chain, loads, feed, last, letter}}; circuits[id] = {warn = {...}}
+-- chain, loads, feed, last, letter}}; circuits[id] = {warn = {...}};
+-- warnings = {{text, id, kind}, ...} in WARN_KINDS order
 function M.derive(ents, geom)
 	local st = settings(ents)
-	local out = {runs = {}, gangs = {}, boxes = {}, groups = {}, circuits = {}}
+	local out = {runs = {}, gangs = {}, boxes = {}, groups = {}, circuits = {},
+			warnings = {}, off = {}}
+	local reach = {}
 	local by_circuit = {}
 	local cids = {}
 	for id, e in pairs(ents) do
@@ -611,8 +654,12 @@ function M.derive(ents, geom)
 			for _, r in ipairs(by_circuit[cid]) do
 				out.runs[r.id].items = {{name = wires, n = 1}}
 			end
+			if #by_circuit[cid] == 0 then
+				warn(out, "circuit_runs", cid, "Circuit " .. c.ints.number .. ": no runs")
+			end
 		else
-			power_circuit(ents, c, by_circuit[cid], groups, out)
+			reach[#reach + 1] = {c = c, depth = power_circuit(ents, c, by_circuit[cid],
+					groups, out)}
 		end
 		for _, r in ipairs(by_circuit[cid]) do
 			local o, i = out.runs[r.id], r.ints
@@ -629,6 +676,12 @@ function M.derive(ents, geom)
 			local sec = c.ints.kind == 1 and 4 or i.section > 0 and i.section or
 					c.ints.section
 			o.section = M.SECTIONS[sec]
+			local max = c.ints.kind == 0 and M.SECTION_FUSE[sec]
+			if max and c.ints.fuse > max then
+				warn(out, "section", r.id, run_name(ents, r, c) .. ": " .. o.section ..
+						" is too small for a " .. c.ints.fuse .. " A fuse (" .. max ..
+						" A at most)")
+			end
 			local kind = i.cable > 0 and i.cable or c.ints.kind == 1 and 4 or
 					o.conduit and 1 or 2
 			o.cable = cables(kind, n_pe, n, sec)
@@ -653,6 +706,52 @@ function M.derive(ents, geom)
 					"single: ") .. table.concat(kinds, " + ")}
 		end
 	end
+	-- The boxes and switches the warnings are about: a box with no run, a
+	-- gang with no load, a switch off its loads' circuit (on another one's
+	-- or on none)
+	local ran = {}
+	for id in pairs(out.runs) do
+		ran[ents[id].ints.a], ran[ents[id].ints.b] = true, true
+	end
+	for id, e in pairs(ents) do
+		if e.type == "ebox" and e.ints.role ~= M.ROLE.board and not ran[id] then
+			warn(out, "box_circuit", id, M.box_name(ents, id) .. ": on no circuit")
+		end
+		if e.type == "ebox" and e.ints.role == M.ROLE.switch then
+			for g = 1, e.ints.gangs do
+				local n = 0
+				for _, l in ipairs(e.lists["controls" .. g] or {}) do
+					n = n + (ents[l] and is_load(ents[l]) and 1 or 0)
+				end
+				if n == 0 then
+					warn(out, "gang_nothing", id, M.box_name(ents, id) .. ": " ..
+							(e.ints.gangs > 1 and "gang " .. g .. " " or "") .. "controls nothing")
+				end
+			end
+		end
+	end
+	for _, o in ipairs(out.off) do
+		local on
+		for _, rc in ipairs(reach) do
+			on = on or rc.depth[o.box] and rc.c
+		end
+		local n = "circuit " .. o.c.ints.number
+		warn(out, on and "switch_other" or "switch_circuit", o.box,
+				M.box_name(ents, o.box) .. (on and ": on circuit " .. on.ints.number ..
+				", its loads (" .. o.name .. ") on " .. n or ": not on " .. n ..
+				", which its loads (" .. o.name .. ") are on"))
+	end
+	out.off = nil
+	local rank = {}
+	for k, v in ipairs(M.WARN_KINDS) do
+		rank[v] = k
+	end
+	table.sort(out.warnings, function(a, b)
+		if a.kind ~= b.kind then
+			return rank[a.kind] < rank[b.kind]
+		end
+		return a.text < b.text
+	end)
 	return out
 end
 
