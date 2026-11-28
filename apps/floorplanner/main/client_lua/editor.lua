@@ -3959,7 +3959,8 @@ build_palette = function()
 	M.palette_view = nil
 	palette_win = panel.window(magic.HA_LEFT, magic.VA_TOP, 8, S.panel_y or 50,
 			false, "palette")
-	if panel.folded("palette") then
+	-- (the Electrical view has no use for it: hidden while it is on)
+	if panel.folded("palette") or S.electrical then
 		palette_win.visible = false
 		return
 	end
