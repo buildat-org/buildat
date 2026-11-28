@@ -320,6 +320,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"el_labels", 0, 255, 4},
 		{"el_warn", 0, 1, 1},
 		{"el_circuit", -2, 999, 0},
+		// Existing parts (a renovation's): 0 drawn as the rest, 1 grey, 2
+		// hidden (existing boxes and fully existing runs)
+		{"el_exist", 0, 2, 1},
 	}, {}, {}, true},
 	// A floor or a building placed in the world ([FP_LAYOUTS]): its own
 	// coordinates turned by yaw (millidegrees) and moved to x, y, z. The
@@ -436,7 +439,7 @@ static const sv_<TypeSchema> SCHEMA = {
 	// a cabinet `gangs` contactors. Each output's combine mode for the
 	// loads it shares with others (`mode` by output: 0 the default, 1
 	// 2-way, 2 parallel, 3 series) and its place in a series (`order`, 0
-	// none).
+	// none). exist 1: already there (a renovation's), off the listing.
 	{"ebox", {
 		{"layout", 1, INT32_MAX, 0, "layout", OnDelete::Restrict},
 		{"wall", 0, INT32_MAX, 0, "wall", OnDelete::Cascade, true},
@@ -458,6 +461,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"size_h", 0, 5000, 0},
 		{"size_d", 0, 5000, 0},
 		{"mat", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
+		{"exist", 0, 1, 0},
 	}, {
 		{"name", ""},              // a board's, an equipment box's label
 	}, []{
@@ -493,7 +497,11 @@ static const sv_<TypeSchema> SCHEMA = {
 	// conduit_d mm (0 the settings'); cable 0 by its conductors, 1 ML, 2
 	// MMJ, 3 MCMK, 4 CAT5E; section 0 the circuit's, else as its; elev the
 	// height over the floor a wall route runs at, 0 the higher box's. b in
-	// another layout: a riser between the floors.
+	// another layout: a riser between the floors. What of it is already
+	// there (a renovation's): exist_conduit 1 its conduit (it is then in
+	// one, and may go where no cavity is installable: the building's own
+	// in a floor that cannot be opened); `exist` its conductors, by their
+	// names in electrical.lua's notation between commas ("PE,N,L1").
 	{"erun", {
 		{"circuit", 1, INT32_MAX, 0, "circuit", OnDelete::Cascade},
 		{"a", 1, INT32_MAX, 0, "ebox", OnDelete::Cascade},
@@ -504,7 +512,10 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"cable", 0, 4, 0},
 		{"section", 0, 4, 0},
 		{"elev", 0, 20000, 0},
-	}, {}, {
+		{"exist_conduit", 0, 1, 0},
+	}, {
+		{"exist", ""},
+	}, {
 		{"pts", nullptr, OnDelete::None, 0},
 	}},
 	// One material: its type, its own colour, the paint over it, and the
@@ -1471,7 +1482,8 @@ struct Plan
 					e.ints.at("along") < 0 || e.ints.at("along") > len)
 				return "The box is not on its wall";
 		}
-		if(e.ints.at("surface") == 0){
+		// (an existing one is where it is, cavity or not)
+		if(e.ints.at("surface") == 0 && e.ints.at("exist") == 0){
 			if(wall && m_ents[wall].ints.at("cavity") != 1)
 				return "A flush box needs an installable cavity, and wall "+
 						itos(wall)+" has none: make it a surface box";
@@ -1525,11 +1537,12 @@ struct Plan
 
 	// A run's route goes where there is an installable cavity: a wall's
 	// at the boxes on walls and along every wall it passes; the floor's or
-	// the ceiling's at every point and the middle of each segment
+	// the ceiling's at every point and the middle of each segment. An
+	// existing conduit goes where it is.
 	ss_ check_route(const Entity &e)
 	{
 		const int32_t route = e.ints.at("route");
-		if(route > 2)
+		if(route > 2 || e.ints.at("exist_conduit") == 1)
 			return "";
 		const Entity &a = m_ents[e.ints.at("a")];
 		const Entity &b = m_ents[e.ints.at("b")];

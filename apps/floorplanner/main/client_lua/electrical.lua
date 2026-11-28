@@ -297,7 +297,7 @@ end
 -- order the list has them:
 M.WARN_KINDS = {"circuit_runs", "circuit_board", "box_circuit", "data_power",
 	"gang_nothing", "switch_circuit", "switch_other", "pole", "run_board",
-	"section"}
+	"section", "exist_stale", "exist_cable"}
 local function warn(out, kind, id, text)
 	out.warnings[#out.warnings + 1] = {text = text, id = id, kind = kind}
 end
@@ -749,6 +749,29 @@ function M.items_text(items)
 	return #t > 0 and table.concat(t, ", ") or "nothing (no load past it)"
 end
 
+local function group_letters(der)
+	local letter = {}
+	for _, g in ipairs(der.groups) do
+		letter[g.name] = g.letter
+	end
+	return letter
+end
+-- One conductor's name in the notation below (a run's `exist` marks it
+-- by that); quoted, a custom name with a space
+local function token(it, letter, quote)
+	local g = it.group and (letter[it.group] or "?")
+	local k = it.name:match(" %a+ (%d+)$") or ""
+	if it.name:find(" travellers$") then
+		return it.n .. "T(" .. g .. ")"
+	elseif it.name:find(" switched") then
+		return (it.n > 1 and it.n or "") .. "S(" .. g .. k .. ")"
+	elseif it.name:find(" link %d+$") then
+		return "X(" .. g .. k .. ")"
+	end
+	return (it.n > 1 and it.n .. "×" or "") .. ((quote and it.name:find(" ")) and
+			'"' .. it.name .. '"' or it.name)
+end
+
 -- **A run's conductors as the Electrical view's label says them**,
 -- short enough to sit beside the run: PE, N and the phases by name; nT(A)
 -- n travellers of control group A; S(A) group A's switched live, S(A2)
@@ -756,39 +779,34 @@ end
 -- its output 1 to output 2 (all on the circuit's first phase); a
 -- circuit's own wires by name, quoted when
 -- there is a space in one and more than one wire; "-" for none. The
--- groups' letters are derive()'s (groups[i].letter).
+-- groups' letters are derive()'s (groups[i].letter). On a run partly
+-- there already (a renovation's), the existing ones first, then each new
+-- one with a "+": "N L1 +PE"; all there or all new, as before.
 -- simplified: a traveller's or a switched live's phase is not said: the
 -- first phase is the only one the derivation switches
 function M.items_short(items, der)
-	local letter = {}
-	for _, g in ipairs(der.groups) do
-		letter[g.name] = g.letter
-	end
-	local t = {}
+	local letter = group_letters(der)
+	local old, new = {}, {}
 	for _, it in ipairs(items or {}) do
-		local g = it.group and (letter[it.group] or "?")
-		local k = it.name:match(" %a+ (%d+)$") or ""
-		if it.name:find(" travellers$") then
-			t[#t + 1] = it.n .. "T(" .. g .. ")"
-		elseif it.name:find(" switched") then
-			t[#t + 1] = (it.n > 1 and it.n or "") .. "S(" .. g .. k .. ")"
-		elseif it.name:find(" link %d+$") then
-			t[#t + 1] = "X(" .. g .. k .. ")"
-		else
-			t[#t + 1] = (it.n > 1 and it.n .. "×" or "") .. ((#items > 1 and
-					it.name:find(" ")) and '"' .. it.name .. '"' or it.name)
-		end
+		local l = it.exist and old or new
+		l[#l + 1] = token(it, letter, #items > 1)
 	end
+	for _, t in ipairs(#old > 0 and new or {}) do
+		old[#old + 1] = "+" .. t
+	end
+	local t = #old > 0 and old or new
 	return #t > 0 and table.concat(t, " ") or "-"
 end
 
 -- Everything derived: runs[id] = {pts, on, len, horiz, vert, elev, items,
 -- count, text, cable, section, conduit, conduit_d, warn, stack (within
--- one), rev (b toward the board)}; gangs["box:gang"]
+-- one), rev (b toward the board), conduit_exist, exist, partial, buy,
+-- buy_cable}; gangs["box:gang"]
 -- = the insert's kind; boxes[id] = {inserts}; groups = {{name, circuit,
 -- chain, loads, feed, last, key, mode, letter}} a group's on each circuit;
 -- control = the control groups (control_groups); circuits[id] = {warn = {...}};
--- warnings = {{text, id, kind}, ...} in WARN_KINDS order
+-- warnings = {{text, id, kind}, ...} in WARN_KINDS order; any_exist (a box
+-- or a whole run there already), any_partial (a run partly)
 function M.derive(ents, geom)
 	local st = settings(ents)
 	local out = {runs = {}, gangs = {}, boxes = {}, groups = {}, circuits = {},
@@ -853,7 +871,9 @@ function M.derive(ents, geom)
 			end
 			o.count = n
 			o.text = M.items_text(o.items)
-			o.conduit = i.conduit == 1 or i.conduit == 0 and c.ints.conduit == 1
+			-- (an existing conduit is one)
+			o.conduit = i.conduit == 1 or i.conduit == 0 and c.ints.conduit == 1 or
+					i.exist_conduit == 1
 			o.conduit_d = o.conduit and (i.conduit_d > 0 and i.conduit_d or
 					st.el_conduit_d or 20) or 0
 			local sec = c.ints.kind == 1 and 4 or i.section > 0 and i.section or
@@ -868,6 +888,7 @@ function M.derive(ents, geom)
 			local kind = i.cable > 0 and i.cable or c.ints.kind == 1 and 4 or
 					o.conduit and 1 or 2
 			o.cable = cables(kind, n_pe, n, sec)
+			o.kind, o.sec = kind, sec
 		end
 	end
 	-- The groups' letters, A to Z, then A2 on; a group over several
@@ -880,6 +901,62 @@ function M.derive(ents, geom)
 					(n > 26 and tostring(math.floor((n - 1) / 26) + 1) or "")
 		end
 		g.letter = letters[g.key]
+	end
+	-- **What of a run is there already** (a renovation's): its conductors
+	-- marked by their names (`exist`; an item's key and exist), its conduit
+	-- (conduit_exist). exist: all of it, grey in the plan. What is bought
+	-- (buy, buy_cable): ML only the new wires; a cable lacking one a new
+	-- cable whole, as one cannot be extended (a warning). A name marked
+	-- that the run no longer has (controls changed) warns, to be marked
+	-- again; the run's panel drops it when it next saves.
+	-- simplified: names between commas, so a comma in one (a data
+	-- circuit's cable label) is a ";" there
+	local letter = group_letters(out)
+	for _, id in ipairs(rids) do
+		local o, r = out.runs[id], ents[id]
+		local have, new, n, stale = {}, {}, 0, {}
+		for w in (r.strs.exist or ""):gmatch("[^,]+") do
+			have[w] = true
+		end
+		for _, it in ipairs(o.items) do
+			it.key = (token(it, letter):gsub(",", ";"))
+			it.exist = have[it.key]
+			have[it.key] = nil
+			if not it.exist then
+				new[#new + 1], n = it, n + it.n
+			end
+		end
+		for w in (r.strs.exist or ""):gmatch("[^,]+") do
+			stale[#stale + 1] = have[w] and w or nil
+		end
+		o.conduit_exist = o.conduit and r.ints.exist_conduit == 1
+		o.exist = #new == 0 and (o.conduit_exist or not o.conduit and #o.items > 0)
+		o.partial = #new > 0 and #new < #o.items
+		out.any_exist = out.any_exist or o.exist
+		out.any_partial = out.any_partial or o.partial
+		local c = ents[r.ints.circuit]
+		if o.kind == 1 then
+			o.buy, o.buy_cable = new, cables(1, 0, n, o.sec)
+		elseif #new == 0 then
+			o.buy, o.buy_cable = {}, "none"
+		else
+			o.buy, o.buy_cable = o.items, o.cable
+			if o.partial then
+				local t = {}
+				for k, it in ipairs(new) do
+					t[k] = it.key
+				end
+				warn(out, "exist_cable", id, run_name(ents, r, c) .. ": existing cable lacks " ..
+						table.concat(t, ", ") .. ": replaced")
+			end
+		end
+		if #stale > 0 then
+			warn(out, "exist_stale", id, run_name(ents, r, c) .. ": marked existing " ..
+					table.concat(stale, ", ") .. " no longer derived")
+		end
+	end
+	for _, e in pairs(ents) do
+		out.any_exist = out.any_exist or e.type == "ebox" and e.ints.exist == 1
 	end
 	out.control = groups
 	-- **A single pole over circuits**: a switch's gang or a thermostat
@@ -1021,8 +1098,9 @@ function M.listing(ents, geom, der)
 			box_cs[b][ents[r.circuit].ints.number] = true
 		end
 	end
+	-- (an existing box, its inserts and all, none)
 	for id, b in pairs(ents) do
-		local i = b.type == "ebox" and b.ints
+		local i = b.type == "ebox" and b.ints.exist ~= 1 and b.ints
 		local cs = box_cs[id] or {}
 		if i and i.role == M.ROLE.board then
 			add("Board", (b.strs.name ~= "" and b.strs.name or "Board") ..
@@ -1057,9 +1135,10 @@ function M.listing(ents, geom, der)
 		local c = ents[ents[id].ints.circuit]
 		local cs = {[c.ints.number] = true}
 		local mm = (r.len + 2 * slack) * (1 + waste)
-		for part in (r.cable .. " + "):gmatch("(.-) %+ ") do
+		-- (what is bought of it: derive's buy)
+		for part in (r.buy_cable .. " + "):gmatch("(.-) %+ ") do
 			if part:sub(1, 3) == "ML " then
-				for _, it in ipairs(r.items) do
+				for _, it in ipairs(r.buy) do
 					local col = COLOURS[it.name] or
 							it.name:find(" travellers$") and "black" or
 							(it.name:find(" switched") or it.name:find(" link %d+$")) and
@@ -1070,7 +1149,7 @@ function M.listing(ents, geom, der)
 				add("Cable", part, mm, "m", cs)
 			end
 		end
-		if r.conduit then
+		if r.conduit and not r.conduit_exist then
 			add("Conduit", r.conduit_d .. " mm", r.len * (1 + waste), "m", cs)
 		end
 	end
