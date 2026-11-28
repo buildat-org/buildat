@@ -6160,10 +6160,17 @@ do
 					keys.name("up") .. " and " .. keys.name("down") ..
 					" go up and down" or "Noclip off")
 		elseif S.view == "2d" and doc.can("edit") and M.selected_any() and
-				(is("forward") or is("back") or is("left") or is("right")) then
+				(is("forward") or is("back") or is("left") or is("right") or
+				key == magic.KEY_UP or key == magic.KEY_DOWN or
+				key == magic.KEY_LEFT or key == magic.KEY_RIGHT) then
+			-- The arrows too, in the plan, where they turn no view (a
+			-- tester: "Sähköasioiden liikuttaminen nuolilla")
+			local r = is("right") or key == magic.KEY_RIGHT
+			local l = is("left") or key == magic.KEY_LEFT
+			local f = is("forward") or key == magic.KEY_UP
+			local b = is("back") or key == magic.KEY_DOWN
 			local g = grid_step() * (S.shift and 10 or 1)
-			M.move_selection((is("right") and g or is("left") and -g or 0),
-					(is("forward") and g or is("back") and -g or 0))
+			M.move_selection(r and g or l and -g or 0, f and g or b and -g or 0)
 		elseif is("use") then
 			use()
 		elseif is("next_user") then

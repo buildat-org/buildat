@@ -71,7 +71,7 @@ C
 	echo "event fp_elec where undone_wall"
 	echo "event fp_elec view 1000 2000 3000 select"; echo "frames 5"
 	click_at 800 450; probe j1
-	keyed D; keyed W
+	keyed Right; keyed Up
 	echo "event fp_elec where keyed_ceiling"
 	echo "event fp_elec undo"; echo "sync 5000"
 	echo "event fp_elec where undone_ceiling"
