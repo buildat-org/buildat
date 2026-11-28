@@ -238,7 +238,19 @@ enum DefKind { DK_BOX, DK_VOXEL, DK_OPENING, DK_DOOR, DK_WINDOW, DK_SWITCH,
 // [FP_ELECTRICAL] What a box is for. Every box is a junction too.
 // electrical.lua's ROLE has the same numbers.
 enum EBoxRole { EB_JUNCTION, EB_SWITCH, EB_OUTLET, EB_DEVICE, EB_CEILING,
-	EB_EQUIPMENT, EB_BOARD, EB_COUNT };
+	EB_EQUIPMENT, EB_BOARD, EB_THERMOSTAT, EB_CABINET, EB_COUNT };
+// A controller's outputs (a switch's gangs, a thermostat's one, an
+// automation cabinet's contactors), each a list `controls<n>` of the loads
+// it switches
+// simplified: at most 24, a list each; past that, one list of (output,
+// load) pairs
+static const int32_t EB_OUTPUTS = 24;
+static const sv_<ss_> EB_CONTROLS = []{
+	sv_<ss_> v;
+	for(int32_t g = 1; g <= EB_OUTPUTS; g++)
+		v.push_back("controls"+itos(g));
+	return v;
+}();
 
 // Material types, as the palette's `kind` field holds them. The shader and
 // the client's palette editor use the same numbers.
@@ -420,7 +432,11 @@ static const sv_<TypeSchema> SCHEMA = {
 	// the floor; or with no wall on the ceiling at x, z. Flush or surface.
 	// What it is for by EBoxRole; a board is a box too, which its circuits
 	// and their runs start from. An outlet box holds `count` outlets of one
-	// kind; a switch box `gangs` switches, each with the loads it controls.
+	// kind; a switch box `gangs` switches, each with the loads it controls,
+	// a cabinet `gangs` contactors. Each output's combine mode for the
+	// loads it shares with others (`mode` by output: 0 the default, 1
+	// 2-way, 2 parallel, 3 series) and its place in a series (`order`, 0
+	// none).
 	{"ebox", {
 		{"layout", 1, INT32_MAX, 0, "layout", OnDelete::Restrict},
 		{"wall", 0, INT32_MAX, 0, "wall", OnDelete::Cascade, true},
@@ -433,7 +449,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"role", 0, EB_COUNT - 1, EB_JUNCTION},
 		{"outlet", 0, 1, 0},       // 0 Schuko, 1 RJ45
 		{"count", 1, 8, 1},
-		{"gangs", 1, 2, 1},
+		{"gangs", 1, EB_OUTPUTS, 1},
 		{"fuse", 1, 1000, 25},     // a board's main fuse, A
 		// Its cuboid in 3D: wide along its wall (a ceiling box's along x),
 		// high up it (along z), deep out of its face; 0 its role's
@@ -444,10 +460,14 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"mat", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 	}, {
 		{"name", ""},              // a board's, an equipment box's label
-	}, {
-		{"controls1", "ebox", OnDelete::Remove, 0},
-		{"controls2", "ebox", OnDelete::Remove, 0},
-	}},
+	}, []{
+		sv_<ListField> l;
+		for(const ss_ &n : EB_CONTROLS)
+			l.push_back({n.c_str(), "ebox", OnDelete::Remove, 0});
+		l.push_back({"mode", nullptr, OnDelete::None, 0});
+		l.push_back({"order", nullptr, OnDelete::None, 0});
+		return l;
+	}()},
 	// A final circuit: its board and number there, power (0) or data, its
 	// conductors (bits PE 1, N 2, L1 4, L2 8, L3 16, and `wires`, custom
 	// names between commas), its fuse in A, its cross section (1 1.5 mm2,
@@ -1461,19 +1481,32 @@ struct Plan
 				return "A flush box needs an installable cavity, and the "
 						"ceiling here has none: make it a surface box";
 		}
+		// A controller's outputs, as electrical.lua's CONTROLLERS has them
 		const int32_t role = e.ints.at("role");
-		for(const char *f : {"controls1", "controls2"}){
+		const int32_t outputs = role == EB_SWITCH || role == EB_CABINET ?
+				e.ints.at("gangs") : role == EB_THERMOSTAT ? 1 : 0;
+		if(role == EB_SWITCH && outputs > 2)
+			return "A switch box has one or two gangs";
+		for(const char *f : {"mode", "order"}){
 			const sv_<int32_t> &l = e.lists.at(f);
+			bool bad = l.size() > (size_t)EB_OUTPUTS;
+			for(int32_t v : l)
+				bad = bad || v < 0 || v > (ss_(f) == "mode" ? 3 : 999);
+			if(bad)
+				return "A box's "+ss_(f)+" is a small number an output";
+		}
+		for(int32_t g = 1; g <= EB_OUTPUTS; g++){
+			const sv_<int32_t> &l = e.lists.at(EB_CONTROLS[g - 1]);
 			if(l.empty())
 				continue;
-			if(role != EB_SWITCH || (ss_(f) == "controls2" &&
-					e.ints.at("gangs") < 2))
-				return "Only a switch controls loads, one list a gang";
+			if(g > outputs)
+				return "Only a switch, a thermostat or a cabinet's contactor "
+						"controls loads, one list an output";
 			for(int32_t id : l){
 				int32_t r = m_ents[id].ints.at("role");
 				if(r != EB_OUTLET && r != EB_DEVICE && r != EB_CEILING &&
 						r != EB_EQUIPMENT)
-					return "A switch controls loads: outlets, devices, ceiling "
+					return "An output controls loads: outlets, devices, ceiling "
 							"and equipment boxes";
 			}
 		}

@@ -1,0 +1,184 @@
+#!/bin/bash
+# tier: full
+# cost: ~1 min (2026-11-29)
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/electrical.lua apps/floorplanner/main/client_lua/tool_electrical.lua
+# [FP_ELECTRICAL] (14) The controls generalised, on a tester's building: two
+# wall heaters (device boxes) on two circuits, two thermostats, an
+# automation cabinet of two contactors on both circuits (fp_elec
+# ctlcase). Stages: (a) T1 over both heaters with contactor 1 in parallel:
+# T1 warned as one pole over two circuits, the contactor not; (b) a
+# heater a thermostat, a contactor in parallel with each; (c) T1 and
+# contactor 1 in series; (d) the contactor first, by the Up in the
+# cabinet's panel while its contactor 1 is linked (Controls).
+# Asserted: every run's conductors, label, cable and length against a
+# hand count, the inserts, the groups and their modes, the warnings, no
+# conductor of a group on another circuit's run, the listing's lines.
+# Shots of the plan with the new symbols and of the cabinet's panel
+# (KEEP_TMP=1 keeps them).
+#   apps/floorplanner/electrical_ctl_check.sh
+set -u
+. "$(dirname "$0")/../../util/check_lib.sh"
+here=$(cd "$(dirname "$0")/../.." && pwd)
+[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
+check_tmp fp_elec_ctl; t=$CHECK_TMP
+trap check_cleanup EXIT
+{
+	cat <<C
+wait_log 60000 Entered the plan
+frames 3
+click Button "Start editing"
+sync 5000
+C
+	for w in "0 0 6000 0" "0 0 0 4000" "6000 0 6000 4000" "0 4000 6000 4000"; do
+		echo "event fp_wall $w"; echo "sync 5000"
+	done
+	cat <<C
+event fp_elec ctlcase
+wait_log 10000 fp elec: ctlcase
+sync 5000
+event fp_elec ctl a
+wait_log 5000 fp elec: ctl a
+sync 5000
+event fp_elec ctldump a
+event fp_elec ctl b
+wait_log 5000 fp elec: ctl b
+sync 5000
+event fp_elec ctldump b
+event fp_elec viewset el_labels 255
+wait_log 5000 fp elec: viewset el_labels 255
+sync 5000
+event fp_elec view 3000 2000 5000 select
+frames 10
+screenshot $t/plan.png
+event fp_elec list
+wait_log_any 5000 fp elec: listing
+event fp_elec ctl c
+wait_log 5000 fp elec: ctl c
+sync 5000
+event fp_elec ctldump c
+event fp_elec pick K
+frames 5
+click Button "Link contactor 1: click its loads"
+frames 5
+screenshot $t/panel.png
+click Button "Up"
+wait_log 5000 fp elec: combine series
+sync 5000
+event fp_elec ctldump d
+quit
+C
+} > "$t/cmds"
+BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=ctl timeout 240 "$here/Build/bin/buildat" \
+	-o launch_ui=launch_menu -w 1600x900 -u 1 -l 3 -o sound_mute=1 \
+	-C "$t/c" -D "$t/u" -a app/floorplanner/play -c @"$t/cmds" > "$t/f.log" 2>&1 ||
+	fail "the drive ($t/f.log: $(grep -a "Command sequence failed" "$t/f.log" | tail -1))"
+python3 -I - "$t/f.log" "$t/u/exports/ctl-electrical.csv" <<'PY' || fail "the derivation ($t/f.log)"
+import sys, re
+log = open(sys.argv[1], errors="replace").read()
+csv = open(sys.argv[2]).read().splitlines()
+def dump(tag):
+	return sorted(re.findall(r"fp elec ctl " + tag + r": ([^\n]*)", log))
+# **By hand.** The board on the south wall at x 1000 (its face z 50, h
+# 1500), K at x 3000 (h 1500), H1 and H2 on the west and east walls at z
+# 2000 (faces x 50 and 5950, h 300), T1 and T2 on the north wall at x 1000
+# and 5000 (face z 3950, h 1050), J1 and J2 on the ceiling at (1000, 2000)
+# and (5000, 2000); every run in the ceiling's cavity at 2600: a run's
+# length its plan length and each wall box's drop to 2600.
+#   Main board-J1 1950 + 1100 = 3050; J1-H1 950 + 2300 = 3250; J1-T1 1950
+#   + 1550 = 3500; J1-K sqrt(2000^2 + 1950^2) = 2793.30 + 1100 = 3893;
+#   Main board-J2 sqrt(4000^2 + 1950^2) = 4449.99 + 1100 = 5550; J2-H2
+#   3250; J2-T2 3500; J2-K 3893.
+# A cable MMJ, its cores the live ones and PE (3 at least).
+L = {"B1": "Main board-J1", "H1": "J1-H1", "T1": "J1-T1", "K1": "J1-K",
+	"B2": "Main board-J2", "H2": "J2-H2", "T2": "J2-T2", "K2": "J2-K"}
+LEN = {"B1": 3050, "H1": 3250, "T1": 3500, "K1": 3893, "B2": 5550, "H2": 3250,
+	"T2": 3500, "K2": 3893}
+def runs(want):
+	out = []
+	for k, (text, short, cable) in want.items():
+		out.append("run %s %s: %s | %s | %s | %d mm" % (k[-1], L[k], text, short, cable, LEN[k]))
+	return out
+feed = ("PE, N, L1", "PE N L1", "MMJ 3x1.5S")
+boxes = ["box K: 2 contactors | 2×kontaktori", "box T1: thermostat | termostaatti",
+	"box T2: thermostat | termostaatti"]
+# (a) Group A, H1 + H2: T1 (output 1, the lower id) and contactor 1
+# (output 2), parallel (the default with a non-switch). Circuit 1 has H1,
+# T1 and K on its tree: each output fed (L1 to T1 and K), T1 its PE and N
+# as a thermostat; one switched live over the tree joining T1, K and H1,
+# joined at J1: J1-T1 T1's own S(A1), J1-K K's S(A2), J1-H1 the joined
+# S(A). Circuit 2 has H2 and K, not T1 (a warning): K alone, its switched
+# live S(A) to H2 on circuit 2's runs, its own L1; T2 controls nothing, so
+# nothing on J2-T2. One letter for the group on both circuits; no
+# conductor shared: each circuit's PE, N and L1 from its own board run.
+g = "(group 'H1 + H2')"
+want = {
+	"B1": feed,
+	"H1": ("PE, N, L1 switched " + g, "PE N S(A)", "MMJ 3x1.5S"),
+	"T1": ("PE, N, L1, L1 switched 1 " + g, "PE N L1 S(A1)", "MMJ 4x1.5S"),
+	"K1": ("L1, L1 switched 2 " + g, "L1 S(A2)", "MMJ 3x1.5S"),
+	"B2": feed,
+	"H2": ("PE, N, L1 switched " + g, "PE N S(A)", "MMJ 3x1.5S"),
+	"T2": ("nothing (no load past it)", "-", "none"),
+	"K2": ("L1, L1 switched " + g, "L1 S(A)", "MMJ 3x1.5S"),
+}
+# A single pole over two circuits warns for T1, not for the contactor
+warnings = ["warning gang_nothing: T2: controls nothing",
+	"warning pole: T1: one pole switches circuits 1 and 2",
+	"warning switch_other: T1: on circuit 1, its loads (H2) on circuit 2"]
+expect = {"a": sorted(runs(want) + boxes + warnings +
+		["group A 1: H1 + H2, parallel", "group A 2: H1 + H2, parallel"])}
+# (b) A: H1 by T1 and contactor 1, B: H2 by T2 and contactor 2, both
+# parallel; each as circuit 1 above on its own circuit's runs
+want = dict(want, **{
+	"H1": ("PE, N, L1 switched (group 'H1')", "PE N S(A)", "MMJ 3x1.5S"),
+	"T1": ("PE, N, L1, L1 switched 1 (group 'H1')", "PE N L1 S(A1)", "MMJ 4x1.5S"),
+	"K1": ("L1, L1 switched 2 (group 'H1')", "L1 S(A2)", "MMJ 3x1.5S"),
+	"H2": ("PE, N, L1 switched (group 'H2')", "PE N S(B)", "MMJ 3x1.5S"),
+	"T2": ("PE, N, L1, L1 switched 1 (group 'H2')", "PE N L1 S(B1)", "MMJ 4x1.5S"),
+	"K2": ("L1, L1 switched 2 (group 'H2')", "L1 S(B2)", "MMJ 3x1.5S"),
+})
+expect["b"] = sorted(runs(want) + boxes + ["group A 1: H1, parallel",
+		"group B 2: H2, parallel"])
+# (c) A in series, T1 then K (the box order): L1 to T1 only, the link
+# X(A1) from T1's output back through J1 to K's input, K's switched live
+# through J1 to H1; T1 its PE and N
+want = dict(want, **{
+	"T1": ("PE, N, L1, L1 link 1 (group 'H1')", "PE N L1 X(A1)", "MMJ 4x1.5S"),
+	"K1": ("L1 link 1 (group 'H1'), L1 switched (group 'H1')", "X(A1) S(A)", "MMJ 3x1.5S"),
+})
+expect["c"] = sorted(runs(want) + boxes + ["group A 1: H1, series",
+		"group B 2: H2, parallel"])
+# (d) The panel's Up: K first: L1 and the link out on J1-K, the link in
+# and T1's switched live on J1-T1
+want = dict(want, **{
+	"T1": ("PE, N, L1 link 1 (group 'H1'), L1 switched (group 'H1')", "PE N X(A1) S(A)", "MMJ 4x1.5S"),
+	"K1": ("L1, L1 link 1 (group 'H1')", "L1 X(A1)", "MMJ 3x1.5S"),
+})
+expect["d"] = expect["c"][:]
+expect["d"] = sorted([l for l in expect["c"] if not l.startswith("run")] + runs(want))
+for tag in "abcd":
+	got = dump(tag)
+	for a, b in zip(got + [""] * len(expect[tag]), expect[tag] + [""] * len(got)):
+		if a != b:
+			print(tag + " got:  " + a + "\n" + tag + " want: " + b)
+	assert got == expect[tag], tag
+	# No group's conductor on another circuit's run
+	on = {}
+	for l in got:
+		m = re.match(r"group (\w+) (\d+):", l)
+		if m:
+			on.setdefault(m.group(1), set()).add(m.group(2))
+	for l in got:
+		m = re.match(r"run (\d+) [^:]*: [^|]*\| ([^|]*)\|", l)
+		for letter in re.findall(r"\(([A-Z])\d*\)", m.group(2) if m else ""):
+			assert m.group(1) in on[letter], (tag, l)
+# The listing (stage b): the thermostats and the cabinet, their boxes
+for line in ['Box,"Thermostat box, flush",2,pcs,"circuits 1, 2"',
+		'Control,"Automation cabinet, 2 contactors",1,pcs,"circuits 1, 2"',
+		'Control,Thermostat,2,pcs,"circuits 1, 2"']:
+	assert line in csv, (line, csv)
+assert not [l for l in csv if l.startswith("Box,") and "cabinet" in l], csv
+print("4 stages' 8 runs as counted by hand; inserts, groups, warnings; no conductor across circuits; the listing")
+PY
+echo "PASS: thermostats and contactors in parallel and in series, over two circuits, as counted by hand"
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/plan.png $t/panel.png"; fi
