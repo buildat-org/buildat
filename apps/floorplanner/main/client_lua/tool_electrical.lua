@@ -362,6 +362,21 @@ local function select(kind, id)
 	refresh_panels()
 end
 
+-- **A tool's panel is its new things' settings, never a thing's** (a
+-- tester: "when a thing has been placed, its tool deactivates, and the
+-- properties panel is not the tool"): a tool picked starts with nothing
+-- selected; a thing placed, or one a tool's click or drag takes, is
+-- selected with Select's
+local function use_tool(id)
+	S.sel, S.sel_face, S.primary = {}, {}, nil
+	E.set_tool(id)
+end
+
+local function take(kind, id)
+	E.set_tool("select")
+	select(kind, E.real_id(id))
+end
+
 local function height_for(role, layout, x, z)
 	local st = settings()
 	local h = ({[R.switch] = st.el_h_switch, [R.outlet] = st.el_h_outlet,
@@ -402,11 +417,12 @@ local function wall_point()
 	end
 	local along = geom.snap((s.x - f.ax) * f.ux + (s.z - f.az) * f.uz, grid_step())
 	along = math.max(0, math.min(f.len, along))
-	local side = s.side == "left" and 0 or s.side == "right" and 1
-	if not side then
-		local cx, cz = cursor_floor()
-		side = cx and ((cx - f.ax) * f.nx + (cz - f.az) * f.nz) < 0 and 1 or 0
-	end
+	-- The face of the half the point is in: the wall's middle is (lo - ro)
+	-- / 2 left of its line (pick.lua's 2D side is by the line, and a wall
+	-- justified left or right is all on one side of it: a box went on one
+	-- face whichever was clicked, a tester); a 3D hit on a face is on it
+	local side = (s.x - f.ax) * f.nx + (s.z - f.az) * f.nz < (f.lo - f.ro) / 2 and
+			1 or 0
 	return {wall = s.id, along = math.floor(along + 0.5), side = side,
 			x = f.ax + f.ux * along, z = f.az + f.uz * along}
 end
@@ -414,6 +430,16 @@ end
 local function done(what)
 	return function(err)
 		log:info("fp elec: " .. what .. (err == "" and " done" or ": " .. err))
+	end
+end
+
+-- done, and the thing made or moved selected, its tool off (take)
+local function placed(what, kind, id)
+	return function(err)
+		done(what)(err)
+		if err == "" then
+			take(kind, id)
+		end
 	end
 end
 
@@ -454,7 +480,7 @@ function E.elec_tool_drag()
 	local b = box_at(cursor_floor())
 	S.mx, S.my = mx, my
 	if b then
-		select("ebox", b.id)
+		take("ebox", b.id)
 		return E.elec_drag({kind = "ebox", id = b.id})
 	end
 end
@@ -556,6 +582,36 @@ function E.elec_drag_end(dg)
 	send({{op = "set", ent = {id = dg.run, lists = {pts = l}}}}, done("run points"))
 end
 
+-- **The movement keys move the selected boxes** (a tester), as they move
+-- the rest (editor.lua's M.move_selection): a wall box a step along its
+-- wall, a key within 60 degrees of it; a ceiling box in x and z. A run
+-- not: its points are dragged, never selected.
+-- simplified: a stacked box steps out of its stack alone, and one stepped
+-- into a stack keeps its height, taken or not (a drag finds a free one)
+function E.elec_key_move(dx, dz)
+	local d, ops, g = doc(), {}, math.abs(dx) + math.abs(dz)
+	for id, kind in pairs(S.sel) do
+		local e = kind == "ebox" and d.ents[id]
+		local i = e and e.ints
+		local f = i and i.wall ~= 0 and el.wall_line(d.ents, i.wall, geom)
+		local a = f and dx * f.ux + dz * f.uz
+		if f and math.abs(a) >= g / 2 then
+			local along = math.max(0, math.min(math.floor(f.len),
+					i.along + (a > 0 and g or -g)))
+			ops[#ops + 1] = {op = "set", ent = {id = id, ints = {along = along}}}
+		elseif e and i.wall == 0 then
+			ops[#ops + 1] = {op = "set", ent = {id = id, ints = {x = i.x + dx,
+					z = i.z + dz}}}
+		end
+	end
+	if not ops[1] then
+		return false
+	end
+	-- Into the replica at once: the next press starts from it
+	send(ops, done("box keyed"), true)
+	return true
+end
+
 -- A new box: on the wall under the pointer, else on the ceiling there;
 -- onto, a wall box's place in the plan, into its stack. One at a stack's
 -- point joins it, at its role's height or over the stack's top.
@@ -596,7 +652,7 @@ E.tools.eboard = {
 	press = function()
 		local b = box_at(cursor_floor())
 		if b then
-			return select("ebox", b.id)
+			return take("ebox", b.id)
 		end
 		local ints = add_box({role = R.board, surface = 1, fuse = 25}, true)
 		if not ints then
@@ -607,10 +663,11 @@ E.tools.eboard = {
 		if old then
 			send({{op = "set", ent = {id = old.id, ints = {layout = ints.layout,
 					wall = ints.wall, along = ints.along, side = ints.side}}}},
-					done("board moved"))
+					placed("board moved", "ebox", old.id))
 		else
-			send({{op = "create", ent = {id = doc().placeholder(), type = "ebox",
-					ints = ints, strs = {name = "Main board"}}}}, done("board placed"))
+			local ph = doc().placeholder()
+			send({{op = "create", ent = {id = ph, type = "ebox", ints = ints,
+					strs = {name = "Main board"}}}}, placed("board placed", "ebox", ph))
 		end
 	end,
 	guide = function(g, hl)
@@ -628,14 +685,15 @@ E.tools.ebox = {
 	press = function()
 		local b = box_at(cursor_floor())
 		if b and not b.wall then
-			return select("ebox", b.id)
+			return take("ebox", b.id)
 		end
 		local e = S.elec
 		local ints = add_box({role = e.role, surface = e.surface,
 				outlet = e.outlet, count = e.count, gangs = e.gangs}, false, b)
 		if ints then
-			send({{op = "create", ent = {id = doc().placeholder(), type = "ebox",
-					ints = ints}}}, done("box placed"))
+			local ph = doc().placeholder()
+			send({{op = "create", ent = {id = ph, type = "ebox", ints = ints}}},
+					placed("box placed", "ebox", ph))
 		end
 	end,
 	guide = function(g, hl)
@@ -673,7 +731,7 @@ E.tools.erun = {
 			if not b then
 				local r = run_at(x, z)
 				if r then
-					select("erun", r)
+					take("erun", r)
 				end
 				return
 			end
@@ -694,9 +752,10 @@ E.tools.erun = {
 				local w = doc().ents[b.e.ints.wall]
 				route = w and w.ints.cavity == 1 and 0 or 3
 			end
-			send({{op = "create", ent = {id = doc().placeholder(), type = "erun",
+			local ph = doc().placeholder()
+			send({{op = "create", ent = {id = ph, type = "erun",
 					ints = {circuit = current_circuit().id, a = dr.a, b = b.id,
-					route = route}, lists = {pts = pts}}}}, done("run drawn"))
+					route = route}, lists = {pts = pts}}}}, placed("run drawn", "erun", ph))
 			S.elec.draw = nil
 		elseif not b and x then
 			if S.layout ~= dr.layout then
@@ -797,8 +856,15 @@ function E.elec_toolbar(add)
 	end
 	if doc().can("edit") then
 		for _, id in ipairs(ELEC_TOOLS) do
-			add(E.tools[id].label, nil, function() E.set_tool(id, true) end,
-					S.tool == id)
+			-- Picked again with something selected: its panel, not off
+			-- (a tester pressed Run several times to get to draw one)
+			add(E.tools[id].label, nil, function()
+				if S.tool == id and not next(S.sel) then
+					E.set_tool(id, true)
+				else
+					use_tool(id)
+				end
+			end, S.tool == id)
 		end
 	end
 	add("Circuits", nil, function()
@@ -938,6 +1004,16 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			end
 		end
 		del()
+		-- The Box tool with this one's settings, to tweak and click on
+		-- (a tester); one board, so none for it
+		if i.role ~= R.board then
+			panel.button(props, "Add another like this", function()
+				local e = S.elec
+				e.role, e.surface, e.outlet, e.count, e.gangs = i.role, i.surface,
+						i.outlet, i.count, i.gangs
+				use_tool("ebox")
+			end)
+		end
 		return true
 	elseif sel and sel.type == "erun" then
 		local i = sel.ints
@@ -997,6 +1073,10 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			end
 		end
 		del()
+		panel.button(props, "Add another like this", function()
+			S.elec.circuit, S.elec.route = i.circuit, i.route
+			use_tool("erun")
+		end)
 		return true
 	elseif sel or not IS_ELEC_TOOL[S.tool] then
 		return false
@@ -2461,6 +2541,65 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		table.sort(lines)
 		for _, l in ipairs(lines) do
 			log:info(l)
+		end
+	elseif cmd == "tool" then
+		-- The tool, the selection, the tools' settings and which of the
+		-- panels' texts are up
+		local d, e, up = doc(), S.primary and doc().ents[S.primary], {}
+		local marks = {{"New boxes:", "box tool"}, {"Click a box, the points", "run tool"},
+			{"Click a wall to put the board", "board tool"},
+			{"Click a switch box", "link tool"}, {"Add another like this", "add another"}}
+		local function walk(u)
+			-- (the sandbox hands back nil for a child of a type it has not)
+			if not (u and u.visible) then
+				return
+			end
+			for _, m in ipairs(marks) do
+				if u:GetTypeName() == "Text" and u.text:find(m[1], 1, true) then
+					up[#up + 1] = m[2]
+				end
+			end
+			for k = 0, u:GetNumChildren() - 1 do
+				walk(u:GetChild(k))
+			end
+		end
+		walk(magic.ui.root)
+		table.sort(up)
+		-- A box or the tool's new ones: role surface outlet count gangs; a
+		-- run or the tool's: circuit (its number) and route
+		local function box(i)
+			return string.format("%d %d %d %d %d", i.role, i.surface, i.outlet,
+					i.count, i.gangs)
+		end
+		local function run(circuit, route)
+			local c = d.ents[circuit or 0]
+			return (c and c.ints.number or "-") .. " " .. route
+		end
+		local sel = "none"
+		if e and e.type == "erun" then
+			sel = "run " .. el.box_name(d.ents, e.ints.a) .. "-" ..
+					el.box_name(d.ents, e.ints.b) .. " [" .. run(e.ints.circuit,
+					e.ints.route) .. "]"
+		elseif e then
+			sel = el.box_name(d.ents, e.id) .. " [" .. box(e.ints) .. "]"
+		end
+		log:info(string.format("fp elec tool %s: %s, sel %s; panel %s; new box [%s] run [%s]",
+				arg, tostring(S.tool), sel, table.concat(up, ", "), box(S.elec),
+				run(S.elec.circuit, S.elec.route)))
+	elseif cmd == "labels" then
+		-- The plan's label nodes, and how many of them are enabled
+		local n, on = labels_node:GetNumChildren(), 0
+		for k = 0, n - 1 do
+			on = on + (labels_node:GetChild(k).enabled and 1 or 0)
+		end
+		log:info("fp elec labels " .. arg .. ": " .. on .. " of " .. n .. " enabled")
+	elseif cmd == "wallset" then
+		-- A field of the wall through x z: "wallset x z justify 1"
+		local x, z, k, v = arg:match("^(%-?%d+) (%-?%d+) (%S+) (%-?%d+)$")
+		local w = wall_near(tonumber(x), tonumber(z))
+		if w then
+			send({{op = "set", ent = {id = w, ints = {[k] = tonumber(v)}}}},
+					done("wallset " .. arg))
 		end
 	elseif cmd == "windows" then
 		log:info("fp elec windows: layouts " .. tostring(E.place.win ~= nil) ..

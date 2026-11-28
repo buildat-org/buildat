@@ -4966,7 +4966,11 @@ do
 		end
 		local inst, nodes = moved_by(sel)
 		if not next(inst) and not next(nodes) then
-			return false
+			-- [FP_ELECTRICAL] Boxes, as one undo step as below
+			doc.merge_tag = "keys " .. M.sel_gen
+			local moved = E.elec_key_move(dx, dz)
+			doc.merge_tag = nil
+			return moved
 		end
 		local d = {kind = "move", inst = inst, nodes = nodes, dx = dx, dz = dz,
 				moved = true, keys = true}
