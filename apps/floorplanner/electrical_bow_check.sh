@@ -106,7 +106,8 @@ def to_line(p, pts):
 	return best
 # Every run with no points: its drawn middle off the chord's middle by
 # 10 % of the chord (600 at most), to the left walking from its end toward
-# the board, which is a but for the new lamp's run (drawn from the lamp)
+# the board, which is a but for the new lamp's run (drawn from the lamp); a
+# run between two boxes on one face of a wall bowed into the room
 rev = {"ceiling box N-KJ"}
 for name, (lab, pts) in sorted(cv.items()):
 	if name == "Living B-SW E":
@@ -119,6 +120,10 @@ for name, (lab, pts) in sorted(cv.items()):
 	want = min(0.1 * ch, 600)
 	side = (b[0] - a[0]) * (m[1] - c[1]) - (b[1] - a[1]) * (m[0] - c[0])
 	assert abs(depth - want) < 1.5, (name, depth, want)
+	if name == "Desk 1-Desk 2":
+		# Both on the study's south wall's face (z 6950): into the room
+		assert m[1] < 6950 - 0.09 * ch, (name, m)
+		continue
 	assert (side < 0) == (name in rev), (name, side)
 print("15 runs each an arc 10 % of its chord deep, on its side as seen from the board")
 # KJ's two runs north (to Kitchen 2 and the new lamp) bow the same way,

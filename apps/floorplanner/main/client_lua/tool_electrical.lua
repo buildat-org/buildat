@@ -332,7 +332,15 @@ local function plan_paths()
 			drawn[id] = out[id]
 		else
 			out[id] = r.on[S.layout]
-			drawn[id] = out[id] and bowed(out[id], r.rev)
+			-- Between two boxes on one face of a wall: into the room, not
+			-- across the wall line (Desk 1-Desk 2 bowed into the wall)
+			local rev, p = r.rev, out[id]
+			if p and a and b and a.wall and b.wall and a.e.ints.wall == b.e.ints.wall and
+					a.e.ints.side == b.e.ints.side then
+				local dx, dz = p[#p][1] - p[1][1], p[#p][2] - p[1][2]
+				rev = -dz * a.vx + dx * a.vz < 0
+			end
+			drawn[id] = p and bowed(p, rev)
 		end
 	end
 	return out, away, drawn
