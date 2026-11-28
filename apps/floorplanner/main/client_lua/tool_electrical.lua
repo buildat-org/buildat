@@ -8,8 +8,9 @@
 -- symbols, each named when pointed at; the tools place the board, place
 -- boxes, draw runs and link what a switch controls; the properties panel
 -- edits a box or a run and shows what electrical.lua derives for it; the
--- Circuits window lists and edits the circuits. In 3D the view shows the
--- boxes' symbols at their places, and no runs.
+-- Circuits window lists and edits the circuits. In 3D the boxes are
+-- cuboids of the building, Electrical on or off; the view puts their
+-- symbols on them, and no runs.
 return function(E)
 local S, M, geom, magic, panel = E.S, E.M, E.geom, E.magic, E.panel
 local send, refresh_panels, pick_surface, cursor_floor = E.send, E.refresh_panels,
@@ -29,7 +30,7 @@ S.electrical = false
 -- What the Box tool puts in, the route the Run tool draws, the circuit it
 -- draws for, the run being drawn, the switch and gang being linked
 S.elec = {role = R.outlet, surface = 0, outlet = 0, count = 1, gangs = 1,
-	route = 2, circuit = nil, draw = nil, link = nil, gang = 1}
+	size_w = 0, size_h = 0, size_d = 0, mat = 0, route = 2, circuit = nil, draw = nil, link = nil, gang = 1}
 local ELEC_TOOLS = {"eboard", "ebox", "erun", "elink"}
 local IS_ELEC_TOOL = {eboard = true, ebox = true, erun = true, elink = true}
 
@@ -762,7 +763,8 @@ E.tools.ebox = {
 		end
 		local e = S.elec
 		local ints = add_box({role = e.role, surface = e.surface,
-				outlet = e.outlet, count = e.count, gangs = e.gangs}, false, b)
+				outlet = e.outlet, count = e.count, gangs = e.gangs, size_w = e.size_w,
+				size_h = e.size_h, size_d = e.size_d, mat = e.mat}, false, b)
 		if ints then
 			local ph = doc().placeholder()
 			send({{op = "create", ent = {id = ph, type = "ebox", ints = ints}}},
@@ -973,6 +975,15 @@ local function dropdown(parent, label, choices, current, f)
 	return panel.dropdown(parent, label, choices, current, f)
 end
 
+-- A box's materials: its own white plastic, or one of the palette's
+local function materials()
+	local out = {{"White plastic", 0}}
+	for _, p in ipairs(doc().of_type("palette")) do
+		out[#out + 1] = {p.strs.name .. "  #" .. p.id, p.id}
+	end
+	return out
+end
+
 local ROLE_CHOICES = {}
 for i = 0, R.equipment do
 	ROLE_CHOICES[#ROLE_CHOICES + 1] = {el.ROLE_NAMES[i], i}
@@ -1034,6 +1045,16 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			panel.label(props, "On the ceiling, at " ..
 					el.box_height(d.ents, sel, geom) .. " mm")
 		end
+		-- Its cuboid in 3D: the size it is drawn at; a 0 typed its role's
+		local sw, sh, sd = el.box_size(sel)
+		int_field(sel.id, "Size W mm", "size_w", sw)
+		int_field(sel.id, "Size H mm", "size_h", sh)
+		int_field(sel.id, "Size D mm", "size_d", sd)
+		panel.label(props, i.wall ~= 0 and "(W along the wall, H up, D out; 0 the role's)"
+				or "(W along x, H along z, D down; 0 the role's)")
+		dropdown(props, "Material", materials(), i.mat, function(v)
+			set(sel.id, {ints = {mat = v}})
+		end)
 		if i.role == R.outlet then
 			dropdown(props, "Outlets", OUTLET_CHOICES, i.outlet, function(v)
 				set(sel.id, {ints = {outlet = v}})
@@ -1085,6 +1106,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				local e = S.elec
 				e.role, e.surface, e.outlet, e.count, e.gangs = i.role, i.surface,
 						i.outlet, i.count, i.gangs
+				e.size_w, e.size_h, e.size_d, e.mat = i.size_w, i.size_h, i.size_d, i.mat
 				use_tool("ebox")
 			end)
 		end
@@ -1184,6 +1206,11 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				end)
 			end
 		end)
+		if e.size_w + e.size_h + e.size_d + e.mat > 0 then
+			local w, h, dd = el.box_size({ints = e})
+			panel.label(props, string.format("Size %d x %d x %d mm, %s", w, h, dd,
+					d.ents[e.mat] and "#" .. e.mat or "white plastic"))
+		end
 		panel.label(props, "Heights: Plan settings")
 	elseif S.tool == "eboard" then
 		panel.label(props, "Click a wall to put the board on;")
@@ -2003,110 +2030,162 @@ local function tip(id)
 			string.format(", up the wall %d mm", math.floor(r.len + 0.5)) or "")
 end
 
--- **The boxes in 3D** (the user: "to check their placement, as
--- symbols", every box in a stack too): a wall box's symbol on the wall's
--- face, in its plane, the symbol's v (into the room in the plan) up and
--- its middle at the box's height, u along the wall to the right as seen
--- from the room; a ceiling box's under the ceiling, in the plan's frame.
--- Lines, depth tested and 5 mm off the face, so that a wall hides those
--- behind it and not its own. No runs, no controls. Hidden with their
--- layouts as the building's are. Built again on a change, drawn each
--- frame by the debug renderer: it draws after the 3D view's tone map and
--- eye (FpFrame), which made line geometry in the scene (as the plan's)
--- white on a sunlit wall.
--- simplified: 40 mm a symbol unit while the View panel's is the
--- screen's; a tooltip is the nearest symbol's within 20 px, a wall in
--- front of it or not
-local boxes3d_key, boxes3d_segs, boxes3d_at, boxes3d_counts = nil, {}, {}, {}
-local OFF3D, UNIT3D = 5, 40
+-- **The boxes in 3D**: cuboids of the building (rebuild.lua), shown with
+-- Electrical on or off; with it on, each with its symbol as a label
+-- facing the camera at its front face's middle (a tester: "camera-facing
+-- labels in white if the material is dark and in black if the material
+-- is lightly colored, sized to fit on the box"), LABEL_FIT of the face's
+-- smaller side. Lines by the debug renderer, which draws after the 3D
+-- view's tone map and eye (FpFrame), so that black is black (line
+-- geometry in the scene came out white on a sunlit wall); turned to face
+-- the camera each frame rather than drawn into a texture a symbol, of
+-- which there are many (counts, gangs, inserts). Depth tested, and put
+-- in front of the face each frame by as much as the turned label reaches
+-- back, so that its own box never hides it and a wall in front does.
+-- Drawn only from in front of the face. No runs, no controls; hidden
+-- with their layouts as the building's are. Built again on a change.
+-- simplified: black on a material whose colour's luminance (Rec. 709 of
+-- its sRGB) is over 0.5, else white; the tooltip the box whose face's
+-- outline on the screen the pointer is in, a wall in front of it or not
+local boxes3d_key, boxes3d_at, boxes3d_counts, boxes3d_tip = nil, {}, {}, nil
+local LABEL_FIT = 0.8
 local function build3d()
-	boxes3d_segs, boxes3d_at, boxes3d_counts = {}, {}, {}
-	local d, der, st = doc(), E.elec_derived(), settings()
-	local s = st.el_sym > 0 and st.el_sym or UNIT3D
+	boxes3d_at, boxes3d_counts = {}, {}
+	local d, der = doc(), E.elec_derived()
 	local cur = E.place.current()
 	for _, l in ipairs(d.of_type("layout")) do
 		local rel = E.place.rel(l.ints, cur)
-		local function V(p)
-			local x, y, z = E.place.point(rel, p[1], p[2], p[3])
-			return magic.Vector3(W(x), W(y), W(z))
-		end
-		local function add(p, q, c)
-			boxes3d_segs[#boxes3d_segs + 1] = {l.id, V(p), V(q), c}
+		-- A point in the scene's frame, mm
+		local function V(x, y, z)
+			local wx, wy, wz = E.place.point(rel, x, y, z)
+			return {x = wx, y = wy, z = wz}
 		end
 		for _, b in ipairs(d.of_type("ebox")) do
-			local i = b.ints
-			if i.layout == l.id then
-				local f = i.wall ~= 0 and el.wall_line(d.ents, i.wall, geom)
-				local x, z = el.box_xz(d.ents, b, geom)
-				local h = el.box_height(d.ents, b, geom)
-				local map
-				if f then
-					local nx, nz = -f.uz, f.ux
-					if i.side == 1 then
-						nx, nz = -nx, -nz
-					end
-					x, z = x + nx * OFF3D, z + nz * OFF3D
-					map = function(a, c)
-						return {x - nz * a * s, h + (c - 1) * s, z + nx * a * s}
-					end
-				else
-					h = h - OFF3D
-					map = function(a, c)
-						return {x + a * s, h, z + c * s}
-					end
-				end
+			if b.ints.layout == l.id then
+				local s = el.box_solid(d.ents, b, geom)
+				-- The symbol's lines in mm about its middle, a right, b up
+				local segs, x0, z0, x1, z1 = {}, math.huge, math.huge, -math.huge,
+						-math.huge
 				symbol(function(ax, az, bx, bz)
-					add(map(ax, az), map(bx, bz), i.surface == 1 and SURFACE or DARK)
+					segs[#segs + 1] = {ax, az, bx, bz}
+					x0, x1 = math.min(x0, ax, bx), math.max(x1, ax, bx)
+					z0, z1 = math.min(z0, az, bz), math.max(z1, az, bz)
 				end, b, der.gangs)
-				local kind = el.ROLE_NAMES[i.role]
+				local k = LABEL_FIT * math.min(s.fw, s.fh) / math.max(x1 - x0, z1 - z0)
+				local cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
+				for _, sg in ipairs(segs) do
+					sg[1], sg[2] = (sg[1] - cx) * k, (sg[2] - cz) * k
+					sg[3], sg[4] = (sg[3] - cx) * k, (sg[4] - cz) * k
+				end
+				-- The face's middle, its normal and its corners (u across it:
+				-- along the wall, or the plan's x)
+				local f = V(s.fx, s.fy, s.fz)
+				local n = V(s.fx + s.nx, s.fy + s.ny, s.fz + s.nz)
+				n = {x = n.x - f.x, y = n.y - f.y, z = n.z - f.z}
+				local ux, uz, vy, vz = s.nz, -s.nx, 1, 0
+				if s.ny ~= 0 then
+					ux, uz, vy, vz = 1, 0, 0, 1
+				end
+				local corners = {}
+				for _, c in ipairs({{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}) do
+					local a, v = c[1] * s.fw / 2, c[2] * s.fh / 2
+					corners[#corners + 1] = V(s.fx + ux * a, s.fy + vy * v,
+							s.fz + uz * a + vz * v)
+				end
+				local m = b.ints.mat
+				local rgb = m ~= 0 and E.palette_rgb(m) or M.PLASTIC_RGB
+				local lum = (0.2126 * math.floor(rgb / 65536) +
+						0.7152 * (math.floor(rgb / 256) % 256) + 0.0722 * (rgb % 256)) / 255
+				local kind = el.ROLE_NAMES[b.ints.role]
 				boxes3d_counts[kind] = (boxes3d_counts[kind] or 0) + 1
-				local wx, wy, wz = E.place.point(rel, x, h, z)
-				boxes3d_at[#boxes3d_at + 1] = {id = b.id, x = wx, y = wy, z = wz,
-						layout = l.id}
+				boxes3d_at[#boxes3d_at + 1] = {id = b.id, layout = l.id, f = f, n = n,
+						corners = corners, segs = segs, hw = (x1 - x0) / 2 * k,
+						hh = (z1 - z0) / 2 * k, dark = lum <= 0.5,
+						col = lum > 0.5 and magic.Color(0, 0, 0) or magic.Color(1, 1, 1)}
 			end
 		end
 	end
 end
 
--- Each frame: the 3D symbols built again on a change, drawn with their
+-- The camera's right, up and forward (its rotation is Quaternion(pitch,
+-- yaw, 0)) and where it is, mm
+local function camera_frame()
+	local yaw, pitch = math.rad(S.yaw), math.rad(S.pitch)
+	return {x = math.cos(yaw), y = 0, z = -math.sin(yaw)},
+			{x = math.sin(yaw) * math.sin(pitch), y = math.cos(pitch),
+			z = math.cos(yaw) * math.sin(pitch)},
+			{x = S.pos.x * 1000, y = S.pos.y * 1000, z = S.pos.z * 1000},
+			{x = math.sin(yaw) * math.cos(pitch), y = -math.sin(pitch),
+			z = math.cos(yaw) * math.cos(pitch)}
+end
+local function dot(a, b)
+	return a.x * b.x + a.y * b.y + a.z * b.z
+end
+
+-- A box's label as this frame draws it: its lines' ends in the scene's
+-- frame, mm; nil when the camera is not in front of its face
+local function label_lines(a, r, u, eye)
+	if dot({x = eye.x - a.f.x, y = eye.y - a.f.y, z = eye.z - a.f.z}, a.n) <= 0 then
+		return nil
+	end
+	local off = math.abs(dot(r, a.n)) * a.hw + math.abs(dot(u, a.n)) * a.hh + 2
+	local c = {x = a.f.x + a.n.x * off, y = a.f.y + a.n.y * off,
+		z = a.f.z + a.n.z * off}
+	local out = {}
+	for _, sg in ipairs(a.segs) do
+		for k = 1, 3, 2 do
+			out[#out + 1] = {x = c.x + r.x * sg[k] + u.x * sg[k + 1],
+				y = c.y + r.y * sg[k] + u.y * sg[k + 1],
+				z = c.z + r.z * sg[k] + u.z * sg[k + 1]}
+		end
+	end
+	return out
+end
+
+-- Each frame: the labels built again on a change, drawn with their
 -- layouts, and the tooltip
 local function boxes3d()
 	if not (S.electrical and S.view ~= "2d") then
 		return
 	end
-	local key = gen .. ":" .. M.build_gen .. ":" .. settings().el_sym .. ":" ..
-			tostring(S.layout)
+	local key = gen .. ":" .. M.build_gen .. ":" .. tostring(S.layout)
 	if key ~= boxes3d_key then
 		boxes3d_key = key
 		build3d()
 	end
 	local shown = E.place.shown
-	for _, sg in ipairs(boxes3d_segs) do
-		if shown[sg[1]] ~= false then
-			E.debug:AddLine(sg[2], sg[3], sg[4], true)
+	local r, u, eye, fwd = camera_frame()
+	for _, a in ipairs(boxes3d_at) do
+		local l = shown[a.layout] ~= false and label_lines(a, r, u, eye)
+		for k = 1, #(l or {}), 2 do
+			E.debug:AddLine(magic.Vector3(W(l[k].x), W(l[k].y), W(l[k].z)),
+					magic.Vector3(W(l[k + 1].x), W(l[k + 1].y), W(l[k + 1].z)), a.col, true)
 		end
 	end
 	if E.over_ui() or S.captured then
 		return
 	end
 	local w, h = magic.graphics.width, magic.graphics.height
-	local yaw, pitch = math.rad(S.yaw), math.rad(S.pitch)
-	local fx, fy, fz = math.sin(yaw) * math.cos(pitch), -math.sin(pitch),
-			math.cos(yaw) * math.cos(pitch)
-	local best, bd = nil, 20
+	local best, bd = nil, math.huge
 	for _, a in ipairs(boxes3d_at) do
-		local px, py, pz = W(a.x), W(a.y), W(a.z)
-		if shown[a.layout] ~= false and
-				(px - S.pos.x) * fx + (py - S.pos.y) * fy + (pz - S.pos.z) * fz > 0 then
-			local p = E.cam3d:WorldToScreenPoint(magic.Vector3(px, py, pz))
-			local dd = geom.len(p.x * w - S.mx, p.y * h - S.my)
-			if dd < bd then
+		if shown[a.layout] ~= false and dot({x = a.f.x - eye.x, y = a.f.y - eye.y,
+				z = a.f.z - eye.z}, fwd) > 0 then
+			local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
+			for _, c in ipairs(a.corners) do
+				local p = E.cam3d:WorldToScreenPoint(magic.Vector3(W(c.x), W(c.y), W(c.z)))
+				x0, x1 = math.min(x0, p.x * w), math.max(x1, p.x * w)
+				y0, y1 = math.min(y0, p.y * h), math.max(y1, p.y * h)
+			end
+			local dd = geom.len((x0 + x1) / 2 - S.mx, (y0 + y1) / 2 - S.my)
+			if S.mx >= x0 - 4 and S.mx <= x1 + 4 and S.my >= y0 - 4 and
+					S.my <= y1 + 4 and dd < bd then
 				best, bd = a, dd
 			end
 		end
 	end
+	boxes3d_tip = best and tip(best.id)
 	if best then
-		world_label(best.x, best.y, best.z, tip(best.id))
+		world_label(best.f.x, best.f.y, best.f.z, boxes3d_tip)
 	end
 end
 
@@ -2115,6 +2194,11 @@ end
 -- switch's links; in 3D, the boxes
 function E.elec_overlay(line, dashed)
 	boxes3d()
+	-- The boxes' cuboids in 3D only, by their own nodes: a parent's flag is
+	-- not its children's (Urho3D's Node.enabled)
+	for _, c in ipairs(E.ebox_nodes or {}) do
+		c.node.enabled = S.view ~= "2d" and E.place.shown[c.layout] ~= false
+	end
 	local on = S.electrical and S.view == "2d"
 	local aw, ao = dim_alphas()
 	dim_node.enabled = on and aw > 0
@@ -2666,14 +2750,44 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		table.sort(kinds)
 		log:info("fp elec probe3d " .. arg .. ": " .. tostring(S.electrical and
 				S.view ~= "2d") .. ", symbols " .. table.concat(kinds, ", "))
+		-- The cuboids by kind, and how many of them are enabled
+		local cub, on = {}, 0
+		for _, c in ipairs(E.ebox_nodes or {}) do
+			local k = el.ROLE_NAMES[c.role]
+			cub[k] = (cub[k] or 0) + 1
+			on = on + (c.node.enabled and 1 or 0)
+		end
+		kinds = {}
+		for k, c in pairs(cub) do
+			kinds[#kinds + 1] = k .. " " .. c
+		end
+		table.sort(kinds)
+		log:info("fp elec probe3d " .. arg .. ": cuboids " .. table.concat(kinds, ", ") ..
+				"; " .. on .. " enabled")
+		-- Each wall box: its face's middle, its floor's and ceiling's
+		-- under it; its size, its label's colour, and the label's extent
+		-- as this frame draws it, all in pixels
 		local d = doc()
+		local r, u, eye = camera_frame()
+		boxes3d_key = nil
+		build3d()
 		for _, a in ipairs(boxes3d_at) do
 			local b = d.ents[a.id]
 			if b.ints.wall ~= 0 and b.ints.layout == S.layout then
-				log:info(string.format("fp elec probe3d %s: %s h %d at %s, floor %s, ceiling %s",
-						arg, el.box_name(d.ents, a.id), b.ints.height, px(a.x, a.y, a.z),
-						px(a.x, 0, a.z), px(a.x, el.ceiling_at(d.ents, S.layout, a.x, a.z,
-						geom), a.z)))
+				local f = a.f
+				local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
+				for _, p in ipairs(label_lines(a, r, u, eye) or {}) do
+					local q = E.cam3d:WorldToScreenPoint(magic.Vector3(W(p.x), W(p.y), W(p.z)))
+					x0, x1 = math.min(x0, q.x * w), math.max(x1, q.x * w)
+					y0, y1 = math.min(y0, q.y * h), math.max(y1, q.y * h)
+				end
+				local sw, sh, sd = el.box_size(b)
+				log:info(string.format("fp elec probe3d %s: %s h %d at %s, floor %s, ceiling %s; size %dx%dx%d mat %d %s label %s",
+						arg, el.box_name(d.ents, a.id), b.ints.height, px(f.x, f.y, f.z),
+						px(f.x, 0, f.z), px(f.x, el.ceiling_at(d.ents, S.layout, f.x, f.z,
+						geom), f.z), sw, sh, sd, b.ints.mat, a.dark and "white" or "black",
+						x0 < math.huge and string.format("%.0f %.0f %.0f %.0f", x0, y0, x1, y1)
+						or "none"))
 			end
 		end
 	elseif cmd == "riser" then
@@ -2842,6 +2956,40 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			send({{op = "set", ent = {id = w, ints = {[k] = tonumber(v)}}}},
 					done("wallset " .. arg))
 		end
+	elseif cmd == "palette" then
+		-- A palette entry of a colour: "palette 202020 Dark"; with x z, on
+		-- both faces of the wall through there too
+		local rgb, name, x, z = arg:match("^(%x+) (%S+) ?(%-?%d*) ?(%-?%d*)$")
+		local ph = doc().placeholder()
+		local ops = {{op = "create", ent = {id = ph, type = "palette",
+				ints = {base = tonumber(rgb, 16)}, strs = {name = name}}}}
+		local w = x ~= "" and wall_near(tonumber(x), tonumber(z))
+		if w then
+			ops[2] = {op = "set", ent = {id = w, ints = {mat_left = ph, mat_right = ph}}}
+		end
+		send(ops, done("palette " .. name))
+	elseif cmd == "boxes" then
+		-- Every box's size and material fields and its drawn size, by name;
+		-- what the 3D tooltip names
+		local d, lines = doc(), {}
+		for _, b in ipairs(d.of_type("ebox")) do
+			local i, m = b.ints, d.ents[b.ints.mat]
+			local w, h, dd = el.box_size(b)
+			lines[#lines + 1] = string.format("%s h %d: size %d %d %d (%dx%dx%d), mat %s",
+					el.box_name(d.ents, b.id), i.height, i.size_w, i.size_h, i.size_d,
+					w, h, dd, m and m.strs.name or tostring(i.mat))
+		end
+		table.sort(lines)
+		for _, l in ipairs(lines) do
+			log:info("fp elec boxes " .. arg .. ": " .. l)
+		end
+		log:info("fp elec boxes " .. arg .. ": tooltip " .. tostring(boxes3d_tip))
+	elseif cmd == "electrical" then
+		-- The view on (1) or off (0), as its toolbar button does
+		if S.electrical ~= (arg == "1") then
+			E.elec_toggle()
+		end
+		log:info("fp elec electrical " .. arg)
 	elseif cmd == "windows" then
 		log:info("fp elec windows: layouts " .. tostring(E.place.win ~= nil) ..
 				", circuits " .. tostring(E.elec_win ~= nil))
