@@ -1867,7 +1867,9 @@ function E.elec_overlay(line, dashed)
 	local aw, ao = dim_alphas()
 	dim_node.enabled = on and aw > 0
 	lines_node.enabled = on
-	labels_node.enabled = on
+	-- The whole subtree: .enabled is the node's own, and the labels are
+	-- its children (they showed in 3D and with Electrical off: a tester)
+	labels_node:SetDeepEnabled(on)
 	dim_objects_node.enabled = on and ao > 0
 	if not on then
 		return
