@@ -90,9 +90,9 @@ C
 	click_at 776 375; probe outlet_sel
 	echo 'click Button "Box"'; probe box_picked
 	click_at 797 300; placed "box placed"; probe box_placed
-	# SJ-Outlet S picked at x 3700, its route set to the ceiling's
+	# SJ-Outlet S picked on its bow at x 3700 (y 343), its route set to the ceiling's
 	# surface; another like it from Outlet S to the new box
-	click_at 455 375; probe run_sel
+	click_at 455 343; probe run_sel
 	echo "event fp_elec runset route 4"; echo "wait_log 5000 fp elec: runset route 4 done"
 	echo "sync 5000"
 	probe run_set
