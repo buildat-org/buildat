@@ -2,4 +2,5 @@
 	<technique name="Techniques/NoTextureUnlitAlpha.xml" />
 	<parameter name="MatDiffColor" value="1 1 1 0.6" />
 	<cull value="none" />
+	<renderorder value="101" />
 </material>
