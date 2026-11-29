@@ -46,6 +46,13 @@
 # newer one is. What it did to the saves in that time is lost. Past the trial a
 # crash is restarted as any other.
 #
+# **Starport settings before the first start** ([SERVE_STARPORT_JSON]):
+# with STARPORT_JSON=<file>, a server whose app directory has no
+# starport.json gets a copy of the file there before it starts. That
+# directory is apps/<fp>.<name> for an Aitta app, which is known only once
+# the app is installed. A starport.json already there (the admin's, or an
+# earlier copy) is never overwritten.
+#
 # Each server is a game, a port and a user directory, which holds its
 # saves and accounts. Every version uses it (-D), and it can be one a
 # server used before. Each server has its own: two given one directory
@@ -224,6 +231,11 @@ for i in "${!games[@]}"; do
 		exit 2
 	fi
 done
+
+if [ -n "${STARPORT_JSON:-}" ] && ! [ -f "$STARPORT_JSON" -a -r "$STARPORT_JSON" ]; then
+	echo "STARPORT_JSON=$STARPORT_JSON is not a readable file" >&2
+	exit 2
+fi
 
 base=${BUILDAT_SERVE_DIR:-$HOME/buildat-serve}
 poll=${POLL_SECONDS:-300}
@@ -633,6 +645,16 @@ start(){
 	say "starting $game on port $port on $current, user ${users[$i]}"
 	echo "$current" > "$base/current"
 	running[$i]=$app
+	# [SERVE_STARPORT_JSON] STARPORT_JSON=<file>: the app's Starport settings
+	# while its directory (app_id, known only now for an Aitta app) has none;
+	# never over the admin's. Nothing there, a link included: the app may
+	# have put one in its own directory
+	if [ -n "${STARPORT_JSON:-}" ]; then
+		local sp="${users[$i]}/apps/$(app_id "$i")/starport.json"
+		[ -e "$sp" ] || [ -L "$sp" ] || { mkdir -p "${sp%/*}" &&
+			cp "$STARPORT_JSON" "$sp" && say "wrote $sp from STARPORT_JSON"; } ||
+			say "could not write $sp"
+	fi
 	# [AITTA_KIT_IN_RELEASE] The version's own SDK for an Aitta's C++
 	# servers for the page, where it has one
 	(cd "$dir" || exit 1

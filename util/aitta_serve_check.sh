@@ -18,6 +18,8 @@
 #      install before it, and for 1.0.1's ([BUILDS_AITTA_ASK]); the
 #      stand-ins started with no log yet print no error.
 #   5. Restarted without AITTA, 1.0.2 published: stays on 1.0.1.
+#      STARPORT_JSON ([SERVE_STARPORT_JSON]): copied into apps/<fp>.pt at the
+#      first start, the admin's file kept at the restart.
 #   6. The page with the three ([AITTA_INSTALL_HELP]): 1.0.2 outside a
 #      fold, the two others in a closed "Older releases (2)"; Install
 #      after the releases and before Report, "On the client" (unreviewed:
@@ -112,8 +114,11 @@ echo "[{\"browser_download_url\": \"http://127.0.0.1:$HP/$(basename "$r").tar.gz
 setsid python3 -m http.server $HP --bind 127.0.0.1 --directory "$t/rel" \
 	> "$t/http.log" 2>&1 &
 groups+=($!)
+# [SERVE_STARPORT_JSON] the host's Starport settings, for a directory only
+# known after the install (no Starport there: ids off, an unbound port)
+echo '{"starports": ["http://127.0.0.1:9"], "ids": "off"}' > "$t/sp.json"
 serve=(env BUILDAT_SERVE_DIR="$t/serve" POLL_SECONDS=5 UPDATE_MAX_WAIT=60
-	RELEASES_URL="http://127.0.0.1:$HP/releases.json"
+	RELEASES_URL="http://127.0.0.1:$HP/releases.json" STARPORT_JSON="$t/sp.json"
 	"$here/util/serve_latest_release.sh" tester/pt $SP "$t/u1")
 slog="$t/serve/server-tester.pt-$SP.log"
 
@@ -149,7 +154,12 @@ wait_for_log "$slog" "Listening at" 180 || fail "1.0.0 did not start ($t/serve.l
 curl -s -m 5 "http://127.0.0.1:$SP/health" | grep -q . || fail "no /health"
 [ -d "$t/u1/installed/$fp/pt/1.0.0" ] || fail "not installed by the script"
 echo kept > "$t/u1/apps/$fp.pt/save.txt"
-echo "ok: installed and serving 1.0.0"
+cmp -s "$t/sp.json" "$t/u1/apps/$fp.pt/starport.json" ||
+	fail "STARPORT_JSON not copied into apps/$fp.pt"
+echo "ok: installed and serving 1.0.0, STARPORT_JSON copied"
+# The admin's own settings, which a restart must keep
+echo '{"starports": ["http://127.0.0.1:9"], "ids": "off", "name": "admin"}' \
+	> "$t/u1/apps/$fp.pt/starport.json"
 # [SERVE_KIT_APP_ID] A player on: the script finds them in the app's directory,
 # <fp>.pt: the restart waits for them, and the warning reaches them. Gone, it goes
 # The stand-in shares the port until a moment after the server listens, and a
@@ -227,6 +237,8 @@ publish 1.0.2
 sleep 15
 [ -d "$t/u1/installed/$fp/pt/1.0.2" ] && fail "1.0.2 installed without AITTA"
 grep -aq "tester/pt 1.0.2" "$t/serve2.log" && fail "updated without AITTA"
+grep -q '"admin"' "$t/u1/apps/$fp.pt/starport.json" ||
+	fail "STARPORT_JSON overwrote the admin's starport.json"
 
 # 6. The page's order
 curl -s "http://127.0.0.1:$P/p/tester/pt" > "$t/page3"
