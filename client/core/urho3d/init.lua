@@ -703,7 +703,7 @@ end)
 
 -- **A render target's pixels as a PNG** ([KIT_AGENT_VISUALS]): the bytes
 -- (RGB), or nil and why not. A texture made a render target by the caller
--- (SetSize with TEXTURE_RENDERTARGET), RGBA or RGB, 2048 a side at most:
+-- (SetSize with TEXTURE_RENDERTARGET), RGBA or RGB, 8192 a side at most:
 -- what it drew there itself, never the window. See l_texture_png() in
 -- src/lua_bindings/misc_urho3d.cpp.
 Safe.texture_png = wrap_function({"Texture2D"}, function(texture)

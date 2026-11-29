@@ -416,7 +416,8 @@ static int l_image_load_data(lua_State *L)
 // [KIT_AGENT_VISUALS] **A render target's pixels as a PNG**: what Kit's
 // get_view sends an agent, its client having drawn an off-screen camera
 // into a texture of its own (builtin/kit/client_lua/module.lua). A render
-// target of RGBA or RGB only, 2048 a side at most: what its caller drew
+// target of RGBA or RGB only, 8192 a side at most (the floor planner's
+// exported plan, [FP_EXPORT_PICTURE]): what its caller drew
 // into it with its own scene and camera, never the window (whose UI shows
 // what a server must not read: another's windows, the user's typing) and
 // never a texture of the cache. The read waits for the GPU.
@@ -432,19 +433,23 @@ static int l_texture_png(lua_State *L)
 	const int w = texture->GetWidth(), h = texture->GetHeight();
 	const unsigned fmt = texture->GetFormat();
 	if(texture->GetUsage() != TEXTURE_RENDERTARGET || w < 1 || h < 1 ||
-			w > 2048 || h > 2048 || (fmt != Graphics::GetRGBAFormat() &&
+			w > 8192 || h > 8192 || (fmt != Graphics::GetRGBAFormat() &&
 			fmt != Graphics::GetRGBFormat()))
-		return refuse("an RGBA or RGB render target 2048 a side at most");
+		return refuse("an RGBA or RGB render target 8192 a side at most");
 	const unsigned c = fmt == Graphics::GetRGBAFormat() ? 4 : 3;
-	std::vector<unsigned char> px((size_t)w * h * c);
-	if(!texture->GetData(0, px.data()))
-		return refuse("the texture could not be read");
-	// RGB: a render target's alpha is whatever the passes left in it
+	// RGB: a render target's alpha is whatever the passes left in it.
+	// The pixels freed before the PNG is made: at 8192 a side they are
+	// 256 MB, and a web client's heap is 2 GB at most
 	Image img(texture->GetContext());
 	img.SetSize(w, h, 3);
-	unsigned char *out = img.GetData();
-	for(size_t i = 0, n = (size_t)w * h; i < n; i++)
-		memcpy(out + i * 3, px.data() + i * c, 3);
+	{
+		std::vector<unsigned char> px((size_t)w * h * c);
+		if(!texture->GetData(0, px.data()))
+			return refuse("the texture could not be read");
+		unsigned char *out = img.GetData();
+		for(size_t i = 0, n = (size_t)w * h; i < n; i++)
+			memcpy(out + i * 3, px.data() + i * c, 3);
+	}
 	VectorBuffer buf;
 	if(!img.Save(buf))
 		return refuse("the PNG could not be made");
