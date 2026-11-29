@@ -4749,8 +4749,9 @@ struct Module: public interface::Module
 			{"get_plan",
 				"A plan's entities as JSON: {plan, role, can_edit, entities: [{id, "
 				"type, ints: {...}, strs: {...}, lists: {...}}], schema?}. "
-				"Units: millimetres for every length and coordinate (x east, z "
-				"south in the plan view, y up); angles in millidegrees "
+				"Units: millimetres for every length and coordinate (x to the "
+				"right and z up the plan view, which is north unless settings."
+				"north turns it; y up); angles in millidegrees "
 				"(yaw 0-359999, clockwise seen from above) unless the schema says "
 				"otherwise. Types: settings (one: ceiling height, the plan "
 				"view's cut, the Electrical view's el_* look), layout (a floor or "
