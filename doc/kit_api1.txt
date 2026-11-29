@@ -1114,6 +1114,9 @@ type kit/game_rules param screen | {"default": true, "kind": "bool"}
 type kit/game_rules param show_health | {"default": true, "kind": "bool"}
 type kit/game_rules param slots | {"default": 36, "kind": "number", "max": 100, "min": 0}
 type kit/game_rules param stack | {"default": 99, "kind": "number", "max": 1000000, "min": 1}
+type kit/game_rules param voice | {"default": false, "kind": "bool"} [experimental]
+type kit/game_rules param voice_channel | {"choices": ["proximity", "team", "global"], "default": "proximity", "kind": "string"} [experimental]
+type kit/game_rules param voice_range | {"default": 20, "kind": "number", "max": 500, "min": 1} [experimental]
 type kit/game_rules input respawn | any
 type kit/gate | version 2
 type kit/gate handlers | on_input

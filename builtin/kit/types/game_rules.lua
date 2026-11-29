@@ -36,6 +36,11 @@
 -- player in it (placed, not editing) has the pause menu open: its bodies,
 -- creatures, vehicles, projectiles, timers and clock (c.now) stop until
 -- the menu closes or a second player comes in
+-- [VOICE_CHAT] voice (experimental): players talk (builtin/voice/api.h);
+-- voice_channel "proximity" (within voice_range cells, fainter farther),
+-- "team" (the kit/team's players, anywhere in the scene) or "global" (the
+-- scene). Each player's own preference opens their microphone; a scene
+-- hears only itself.
 -- [KIT_RTS] fog: fog of war in its scenes. A unit (kit/unit) of a team and
 -- what is under it reach a player of another team only while one of their
 -- team's units sees it (its sight, through rock); the voxels their units do
@@ -131,6 +136,10 @@ return {
 			choices = {"at_once", "on_signal"}},
 		pause_alone = {type = "bool", default = true},
 		fog = {type = "bool", default = false},
+		voice = {type = "bool", default = false},
+		voice_channel = {type = "string", default = "proximity",
+			choices = {"proximity", "team", "global"}},
+		voice_range = {type = "number", default = 20, min = 1, max = 500},
 	},
 	about = {
 		group = "World",
@@ -185,6 +194,9 @@ return {
 			respawn = "A dead player respawns at once, or waits for the respawn input.",
 			pause_alone = "The scene pauses while its only player has the pause menu open.",
 			fog = "Fog of war: another team's units are hidden from a player until one of their team's units sees them.",
+			voice = "Voice chat: players talk with their microphones (each turns it on in their own preferences). Experimental.",
+			voice_channel = "Who hears a player: those near (proximity, louder nearer), their team (anywhere in the scene; one in no team: proximity) or everyone in the scene. Experimental.",
+			voice_range = "Proximity's range in cells: heard at full within a quarter of it, then fainter to nothing at it. Experimental.",
 		},
 	},
 	inputs = {respawn = "any"},

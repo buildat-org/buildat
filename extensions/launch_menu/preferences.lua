@@ -112,6 +112,20 @@ local PREFERENCES = {
 			return ui_utils.db_text(v)
 		end,
 	},
+	-- [VOICE_CHAT] Off: no voice heard nor sent; listen (the default):
+	-- heard, the microphone never opened; push to talk: opened at the
+	-- first press of the client's voice key (V), sent while it is held;
+	-- open mic: opened as a game with voice starts, sent while loud enough
+	{
+		name = "voice_chat",
+		label = "Voice chat",
+		values = {"off", "listen", "push_to_talk", "open_mic"},
+		show = function(v)
+			return ({off = "off", listen = "listen only",
+				push_to_talk = "push to talk",
+				open_mic = "open microphone"})[v] or tostring(v)
+		end,
+	},
 	-- [KIT_FORCE_CARTOON] Kit's physical lighting drawn as cartoon on this
 	-- client, a weak device's; unset ("auto") it is cartoon on software GL.
 	-- [SOFT_GL_CARTOON] skeldat and hillclimb draw no shadows and a shorter
@@ -552,8 +566,10 @@ end
 local CLIENT_KEY_LABEL = {overlay = "Trusted overlay on and off",
 	profiler = "The engine's profiler (Ctrl: physics geometry)",
 	fullscreen = "Fullscreen on and off",
-	screenshot = "A screenshot (Ctrl: the sandbox scan)"}
-local CLIENT_KEYS_SHOWN = {fullscreen = "Fullscreen", screenshot = "Screenshot"}
+	screenshot = "A screenshot (Ctrl: the sandbox scan)",
+	voice = "Push to talk (voice chat)"}
+local CLIENT_KEYS_SHOWN = {fullscreen = "Fullscreen", screenshot = "Screenshot",
+	voice = "Push to talk"}
 -- A shared name's glyph, and so an app's action under it ([GLYPH_ICONS])
 local KEY_GLYPH = {["move.forward"] = "↑", ["move.back"] = "↓",
 	["move.left"] = "←", ["move.right"] = "→",
@@ -789,7 +805,8 @@ end
 -- added (accounts' Server), and Logs and errors.
 --
 local GAME_ROWS = {
-	{"Sound", {"sound_volume_db", "sound_mute", "music_volume_db"}},
+	{"Sound", {"sound_volume_db", "sound_mute", "music_volume_db",
+		"voice_chat"}},
 	{"Video", {"render_scale", "max_fps", "vsync", "multisampling",
 		"lighting", "ui_size", "page_size", "web_address_bar", "screen_orientation", "web_idle_fps",
 		"kit_editor_font", "floorplanner_font", "kit_ui_mode", "fp_ui_mode",

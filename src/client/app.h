@@ -171,7 +171,15 @@ namespace app
 		// [KIT_PAUSE_ALONE] Kit's pause menu opened as the window loses the
 		// focus
 		bool kit_pause_unfocused = false;
+		// [VOICE_CHAT] off, listen (others heard, the microphone closed),
+		// push_to_talk or open_mic
+		ss_ voice_chat = "listen";
 	};
+	// voice_chat as lua_bindings::voice_set_mode() takes it
+	inline int voice_mode(const ss_ &v)
+	{
+		return v == "off" ? 0 : v == "push_to_talk" ? 2 : v == "open_mic" ? 3 : 1;
+	}
 
 	// Parses "k=v[,k=v...]" on top of whatever *opt already holds. Returns
 	// false and fills *error on a malformed item, an unknown key or a value

@@ -42,6 +42,7 @@ buildat.has(name) -> bool
     core_require        require("buildat/core/<name>") (0.7.10)
     sound_from_samples  magic.Sound:new(), SetFormat, SetData (0.7.10)
     synth_blocks        buildat.synth (0.7.10)
+    voice_chat          buildat.voice (0.8.x, [VOICE_CHAT])
 
 buildat.get_time_us() -> microseconds, a monotonic clock
 buildat.get_local_time() -> day of the year (1..366), hour, minute, second
@@ -1434,7 +1435,10 @@ overridden for one run by -o (see README.md).
     sound_mute      that gain forced to zero
         music_volume_db the music's volume (sound type "Music": jam's songs)
                     below that, on the same scale
-    ui_size         the UI scale, 0.5 to 3, or "auto", the default, which
+    voice_chat      [VOICE_CHAT] off, listen (the default: heard, the
+                    microphone never opened), push_to_talk (opened at the
+                    first press of the client key "voice"), open_mic
+    ui_size        the UI scale, 0.5 to 3, or "auto", the default, which
                     follows the window (see get_ui_size); -u for a run
                     wins over it
     default_username the name an app offers when it asks for one, "User"
@@ -1507,6 +1511,26 @@ blip.gen, blip.mix
   (the designer's "Save the files"), and so not follow blip's versions.
 
 jam
+---
+Voice chat ([VOICE_CHAT], experimental): builtin/voice's client half uses
+buildat.voice; an app places its players for builtin/voice on the server
+(builtin/voice/api.h) and needs nothing here. Under the preference
+voice_chat (off, listen: the default, push_to_talk, open_mic) the client
+opens the microphone only for push_to_talk (at the first press of the
+client key "voice", V) or open_mic, and only while connected to a server
+whose game has voice on.
+buildat.voice.poll() -> frames or nil, talking
+- The frames taken since the last call (each a voice:up payload: IMA
+  ADPCM, 16 kHz, 40 ms, 327 bytes), only while the user talks: the key held
+  (not with Ctrl, not while typing) or, open mic, loud enough.
+buildat.voice.play(speaker, name, packet, volume) -> bool
+- A voice:down packet into that speaker's stream, at the server's gain
+  times volume (0...2), panned as the server said. Sound type "VoiceChat"
+  (under Master only: an app's "Voice" gain does not reach it).
+buildat.voice.stop(speaker); buildat.voice.close(): the microphone closed
+  and every stream gone; buildat.voice.stats() -> {mode, open, talking,
+  sent, sent_bytes, speakers}
+
 ---
 Music from text ([MUSIC_SYNTH]): a song in the jam1 format, synthesised as
 it plays on the audio thread (src/impl/jam.cpp, the server's too: it

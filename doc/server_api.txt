@@ -839,6 +839,15 @@ require("buildat/module/chat"). join(peer, name) / leave(peer); say(line),
 a line of the server's own; set_default_min(everyone|member|helper)
 while no moderator has set one; may_talk(peer, name, why).
 
+builtin/voice/api.h -- voice::Interface ([VOICE_CHAT], experimental): the
+players' voices forwarded, not mixed, each frame to whom the server picks
+(the same room, the room's channel: proximity by range, team or global;
+not muted by a moderator, nor by the listener). set_places(places) (each
+peer's name, room, pos, yaw, team and the room's on, channel, range),
+remove(peer), talking(), set_muted(name, muted) / is_muted(name) (a
+moderator's, in the save "_voice"). Nothing heard is kept; the log has
+counts. Kit places its players by kit/game_rules' voice.
+
 builtin/starport_announce/api.h -- starport_announce::Interface: the
 server's listing on its Starports (starport.json). accepts_ids / ids_mode
 / set_ids_mode (whether Starport IDs log in, written into starport.json);
@@ -1022,6 +1031,7 @@ builtin/network/api.h: PeerId, address_bin, address_key, PeerInfo, Id, Packet, T
 builtin/replicate/api.h: SceneReference, PeerId, PeerJoinedScene, PeerLeftScene, Interface, assign_scene_to_peer, find_peers_on_scene, find_peers_that_know_node, set_node_filter, set_named_node_filter, set_node_priority, refresh_peer_nodes, refresh_peer_node_ids, sync_node_immediate, access
 builtin/starport_announce/api.h: IdLogin, Interface, accepts_ids, ids_mode, starports, set_game, set_ids_mode, is_blocked, announce_soon, verify_id_token, id_listings, public_host, access
 builtin/storage/api.h: Store, ~Store, get, set, remove, list, batch, Save, ~Save, store, path, bytes, compact, copy_to, Usage, total, OverLimit, SaveInfo, TrashInfo, trash_info, Interface, open, create, close, rename, trash, trash_copy, list_trash, remove_trashed, restore, valid_name, usage, used_bytes, limit_bytes, room_bytes, remeasure, access, pack, os, ar, unpack, is
+builtin/voice/api.h: Place, Interface, set_places, remove, talking, set_muted, is_muted, access
 builtin/voxel_objects/api.h: SceneReference, Model, name, size_x, size_y, size_z, loaded, get_voxel, set_voxel, set_voxel_state, content_hash, rev, Instance, set_save, create_model, get_model, remove_model, create_object, remove_object, num_objects, set_body_pose, ray_down, commit, Interface, create_instance, delete_instance, get_instance, access
 builtin/voxelworld/api.h: SceneReference, GenerationRequest, SectionLoaded, SectionUnloaded, SectionsForgotten, SectionStat, NodeVolumeUpdated, LoadPoint, Owned, OwnedList, OwnerHandler, ~OwnerHandler, on_write, SectionWatch, ~SectionWatch, before_write, merged, SectionSource, ~SectionSource, section, CommitHook, ~CommitHook, in_thread, in_scene, Instance, get_voxel_reg, set_migration, set_save, set_name_aliases, save, set_cause, set_writes_alter, set_save_unaltered, section_stats, forget_sections, trim_to, add_commit_hook, get_section_size_voxels, get_section_region_voxels, get_chunk_size_voxels, get_chunk_region_voxels, load_or_generate_section, load_section_no_generate, set_load_points, get_load_points, get_loaded_sections, set_stream_budget, unload_section, is_section_loaded, is_section_generated, set_section_generated, set_voxel, get_owned, set_owned, get_section_owned, set_section_owned, set_owner_handler, routed_set_voxel, set_section_watch, put_section, set_section_source, read_section, sourced_sections, get_volume, set_volume, merge_volume, merge_into_volume, set_light_maintained, set_skylight_enabled, relight_region, relight_region_later, relight_stale, set_light_deferred, commit, get_voxel, set_sample, get_sample, Interface, create_instance, delete_instance, get_instance, access, v
 builtin/world_menu/api.h: PeerId, Field, Config, Preset, Play, Copy, Close, Interface, configure, show, set_running, progress, set_presets, show_running, is_picker, select, open_new, tell, access

@@ -2011,7 +2011,7 @@
 				"default_username", "page_size", "lighting", "cache_keep",
 				"cache_per_server", "kit_editor_font", "floorplanner_font",
 				"kit_ui_mode", "kit_ui_split", "fp_ui_mode", "fp_ui_split",
-				"kit_pause_unfocused",
+				"kit_pause_unfocused", "voice_chat",
 #ifdef __EMSCRIPTEN__
 				// Only where it does something
 				"web_idle_fps", "kit_fullscreen",
@@ -2140,6 +2140,8 @@
 			lua_pushinteger(L, o.cache_keep);
 		else if(name == "cache_per_server")
 			lua_pushboolean(L, o.cache_per_server);
+		else if(name == "voice_chat")
+			lua_pushstring(L, o.voice_chat.c_str());
 		// Unset is the device's: cartoon on software GL
 		else if(name == "lighting")
 			lua_pushstring(L, !o.lighting.empty() ? o.lighting.c_str() :
