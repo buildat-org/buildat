@@ -90,7 +90,8 @@ account's rights; its edits go into the live round and are logged as the
 agent's. Its guide, made from the server's own types, is in the MCP
 initialize answer (get_guide gives all of it). The tools and the rules
 are described at [KIT_AGENTS] in builtin/kit/kit.cpp. The admin turns
-agents off on the Accounts page (util/kit_agents_check.sh).
+agents off on the Accounts page (util/kit_agents_check.sh), and makes a
+Builder token for any account there with its Tokens...
 export_template returns the game's export as text (edits.bin and
 textures in base64). list_games, copy_game and rename_game are Manage's
 actions, so only an admin's agent can use them, with an Admin token (or a

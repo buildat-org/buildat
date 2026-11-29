@@ -960,7 +960,8 @@ local function on_login_result(data)
 	end
 	-- A scripted admin's requests, a line each, "cmd name [arg]" -- what a
 	-- check does as an admin (<env>_ADMIN; the server checks the admin);
-	-- "setting open_registration on" turns a setting on
+	-- "setting open_registration on" turns a setting on; "tokens <name>"
+	-- opens the account's agent tokens page (the Host's only)
 	local admin = buildat.get_env((opts.env or "BUILDAT_JOIN") .. "_ADMIN")
 	if admin and admin ~= "" and not M.admin_sent then
 		M.admin_sent = true
@@ -975,12 +976,16 @@ local function on_login_result(data)
 			local cmd, name, arg = l:match("^(%S+)%s*(%S*)%s*(.*)$")
 			if cmd then
 				reqs[#reqs + 1] = {cmd, name, arg}
-				left = left + (cmd ~= "list" and 1 or 0)
+				left = left + ((cmd ~= "list" and cmd ~= "tokens") and 1 or 0)
 			end
 		end
 		buildat.storage_write("admin_left", tostring(left))
 		for _, r in ipairs(reqs) do
-			M.admin(r[1], r[2], r[3], r[1] == "priv" or r[3] == "on")
+			if r[1] == "tokens" then
+				M.agent_tokens_page(r[2])
+			else
+				M.admin(r[1], r[2], r[3], r[1] == "priv" or r[3] == "on")
+			end
 		end
 	end
 	-- A scripted client's ntfy requests, "cmd [url]" a line each
@@ -1922,6 +1927,9 @@ function ag.answer(res)
 	ag.redraw()
 end
 function ag.draw()
+	if ag.account then
+		return ag.draw_for()
+	end
 	local w = open_page("agents", "Connect an agent", ag.back)
 	local r = ag.res
 	if ag.error then
@@ -2041,8 +2049,80 @@ function ag.draw()
 end
 function M.agents_page(back)
 	ag.back, ag.res, ag.token, ag.error, ag.shown = back, nil, nil, nil, nil
-	ag.make = nil
+	ag.make, ag.account = nil, nil
 	ag.req("list", {}, ag.answer)
+	ag.draw()
+end
+
+-- [HEARTH_POST_API] **An account's agent tokens, by the Host** (user,
+-- 2026-11-25: "to make the token for Claude as an admin without logging
+-- in as Claude"): the Accounts page's Tokens..., for any account in any
+-- app (a script posting to Hearth). A label and Make a token, in Builder
+-- scope; the token shown once with its Copy; the account's tokens with
+-- Revoke. The server checks that this is the Host.
+ag.for_label = "script"
+function ag.draw_for()
+	local name = ag.account
+	local w = open_page("agents", name .. "'s agent tokens", ag.back)
+	local r = ag.res
+	if ag.error then
+		page_text(w, ag.error, WARN)
+	end
+	if not r then
+		page_text(w, "Waiting for the server...")
+		back_button(w)
+		return
+	end
+	if ag.token then
+		page_text(w, "For " .. name .. "'s tool or script, shown once: copy " ..
+				"it now. If it leaks, revoke it on this page.", WARN)
+		local e, fr = field(w, "Token", false, nil, ag.token)
+		e.cursorPosition = 0
+		ag.copy(fr, "token", ag.token)
+		page_text(w, "It goes as the header Authorization: Bearer <token>.", DIM)
+		button(w, "Done", function()
+			ag.token = nil
+			ag.draw()
+		end, true)
+		return
+	end
+	if not r.on then
+		page_text(w, "Agent tokens are off on this server: none works until " ..
+				"they are turned on in Accounts.", WARN)
+	end
+	page_text(w, "A token works as " .. name .. ", with " .. name ..
+			"'s rights (Builder scope), for a tool or a script.", DIM)
+	local label = field(w, "Label", false, function() end, ag.for_label)
+	button(w, "Make a token", function()
+		ag.for_label, ag.error = label:GetText(), nil
+		ag.req("make", {account = name, scope = "builder",
+				label = ag.for_label}, function(res)
+			ag.token = res.token
+			log:info("accounts: agents: a token made for " .. name)
+			ag.answer(res)
+		end)
+	end, true)
+	if #r.tokens > 0 then
+		page_text(w, name .. "'s agent tokens:")
+	end
+	for _, t in ipairs(r.tokens) do
+		page_text(w, t.label .. " (" .. t.scope ..
+				(t.signed_in and ", signed in" or "") .. "): made " .. t.made ..
+				", last used " .. t.used, DIM)
+		button(w, "Revoke " .. t.label, function()
+			ag.error = nil
+			ag.req("revoke", {account = name, token_id = t.id}, function(res)
+				log:info("accounts: agents: revoked " .. t.label .. " of " .. name)
+				ag.answer(res)
+			end)
+		end)
+	end
+	back_button(w)
+end
+function M.agent_tokens_page(name, back)
+	ag.back, ag.res, ag.token, ag.error = back, nil, nil, nil
+	ag.account = name
+	ag.req("list", {account = name}, ag.answer)
 	ag.draw()
 end
 
@@ -2200,6 +2280,11 @@ users_page = function(back)
 				ask_page("A new password for " .. user.name, {"Password"},
 						function(p) M.admin("password", user.name, p) end)
 			end)
+			-- [HEARTH_POST_API] its agent tokens; a row of its own, the
+			-- first is full on a narrow window
+			button(row(it), "Tokens...", function()
+				M.agent_tokens_page(user.name, function() users_page(back) end)
+			end):SetName("tokens " .. user.name)
 			button(r, "Delete...", function()
 				local w2 = open_page("ask", "Delete the account " .. user.name ..
 						"? Their session ends.",
@@ -2256,12 +2341,15 @@ users_page = function(back)
 			ask_page("The storage budget in MB", {"MB"},
 					function(mb) M.admin("setting", "storage_budget", mb) end)
 		end)
-		-- [KIT_AGENTS] on by default; off, no agent token works
-		if (M.hello.agents or 0) >= 1 then
-			button(w, u.agents == 1 and "Agents (MCP): on, with the tokens "..
-					"users made" or "Agents (MCP): off", function()
-				M.admin("setting", "agents", "", u.agents ~= 1)
-			end)
+		-- [KIT_AGENTS] on by default; off, no agent token works. In every
+		-- app: the Host makes tokens here ([HEARTH_POST_API])
+		local mcp = (M.hello.agents or 0) >= 1
+		button(w, (mcp and "Agents (MCP): " or "Agent tokens: ") ..
+				(u.agents == 1 and "on, with the tokens made" or "off"),
+				function()
+			M.admin("setting", "agents", "", u.agents ~= 1)
+		end)
+		if mcp then
 			-- [KIT_AGENT_NEXT_1] the agents' pictures by a client of the
 			-- server's own, when theirs is not here
 			button(w, u.camera == 1 and "Server camera (agents' pictures): "..

@@ -3251,7 +3251,9 @@ struct Module: public interface::Module, public Interface
 	// network::answer_request: {"cmd": "list"}, {"cmd": "make", "scope",
 	// "label"} (the one answer with "token" in it) or {"cmd": "revoke",
 	// "token_id"} ("id" is the request's); each answered with {"on",
-	// "admin", "tokens": [{"id", "label", "scope", "made", "used"}]}
+	// "admin", "tokens": [{"id", "label", "scope", "made", "used"}]}.
+	// [HEARTH_POST_API] With "account", another account's, the Host's only
+	// (the Accounts page's Tokens..., in any app): made in builder scope
 	void on_agent_req(const network::Packet &packet)
 	{
 		auto it = m_peers.find(packet.sender);
@@ -3260,12 +3262,25 @@ struct Module: public interface::Module, public Interface
 				it->second.name;
 		network::answer_request(m_server, packet, "accounts:agent:res", name,
 				m_store ? "" : "the server is starting",
-				[&](const json::Value &req){ return agent_request(name, req); });
+				[&](const json::Value &req){
+			const ss_ account = jstr(req, "account");
+			if(account.empty() || account == name)
+				return agent_request(name, req);
+			if(!is_admin(name))
+				throw Exception("Only the "+level_name(LV_ADMIN)+" makes "
+						"another account's agent tokens");
+			if(!exists(account))
+				throw Exception("No such account");
+			return agent_request(account, req, name);
+		});
 	}
 
-	json::Value agent_request(const ss_ &name, const json::Value &req)
+	// by: the Host, for another account's (on_agent_req())
+	json::Value agent_request(const ss_ &name, const json::Value &req,
+			const ss_ &by = "")
 	{
 		const ss_ cmd = jstr(req, "cmd");
+		const ss_ whose = by.empty() ? ss_("You have") : name+" has";
 		json::Value out = json::object();
 		// By their making, oldest first
 		std::map<std::pair<int64_t, ss_>, AgentRecord> mine = agents_of(name);
@@ -3275,11 +3290,11 @@ struct Module: public interface::Module, public Interface
 				throw Exception("Agent access is off on this server");
 			if(scope != "builder" && scope != "admin")
 				throw Exception("The scope must be builder or admin");
-			if(scope == "admin" && !is_admin(name))
+			if(scope == "admin" && (!is_admin(name) || !by.empty()))
 				throw Exception("Only the "+level_name(LV_ADMIN)+
-						" can make an admin token");
+						" can make an admin token, for itself");
 			if(mine.size() >= AGENTS_A_USER)
-				throw Exception("You have "+itos(AGENTS_A_USER)+" agent "
+				throw Exception(whose+" "+itos(AGENTS_A_USER)+" agent "
 						"tokens: revoke one first");
 			ss_ label = line_text(jstr(req, "label"), 40);
 			if(label.empty())
@@ -3297,8 +3312,9 @@ struct Module: public interface::Module, public Interface
 			const ss_ key = agent_key(token);
 			m_store->set(key, pack(a));
 			mine[std::make_pair(a.made_us, key.substr(6))] = a;
-			log_i(MODULE, "%s made an agent token %s (%s, \"%s\")", cs(name),
-					cs(key.substr(6, 8)), cs(scope), cs(label));
+			log_i(MODULE, "%s made an agent token %s (%s, \"%s\")%s",
+					cs(by.empty() ? name : by), cs(key.substr(6, 8)), cs(scope),
+					cs(label), by.empty() ? "" : cs(" for "+name));
 			out.set("token", token);
 		} else if(cmd == "revoke"){
 			const ss_ id = jstr(req, "token_id");
@@ -3307,16 +3323,18 @@ struct Module: public interface::Module, public Interface
 				if(it->first.second != id || id.empty())
 					continue;
 				m_store->remove("agent/"+id);
-				log_i(MODULE, "%s revoked the agent token %s (\"%s\")",
-						cs(name), cs(id.substr(0, 8)),
-						cs(it->second.label));
+				log_i(MODULE, "%s revoked the agent token %s (\"%s\")%s",
+						cs(by.empty() ? name : by), cs(id.substr(0, 8)),
+						cs(it->second.label), by.empty() ? "" :
+						cs(" of "+name));
 				m_server->emit_event("accounts:agent_revoked", new Login(0, id));
 				mine.erase(it);
 				found = true;
 				break;
 			}
 			if(!found)
-				throw Exception("No such agent token of yours");
+				throw Exception(by.empty() ? "No such agent token of yours" :
+						"No such agent token of "+name);
 		} else if(cmd != "list"){
 			throw Exception("No such request");
 		}
