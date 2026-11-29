@@ -7,7 +7,7 @@
 # param (a shape's facing), tint and sky light in one word; shapes as
 # voxels of their own ("kit/stone:stair"); the World's sky_light. A fresh
 # save, the admin Ended ([KIT_WALK_WHEEL] walking, the voxels tool on
-# (V): the wheel steps the voxel in hand and back, Shift+wheel its shape,
+# (N): the wheel steps the voxel in hand and back, Shift+wheel its shape,
 # Ctrl+Shift+wheel its tint; with the tool away the wheel leaves it), a
 # World (flat grassland):
 #   1. Placed by the editor's set_voxel: a stone stair facing 5 (upside

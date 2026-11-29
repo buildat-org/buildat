@@ -1265,9 +1265,9 @@ draw_brush = function(dbg, mx, my)
 			col, false)
 end
 
--- ---- [KIT_EDIT_VOXELS] the voxels tool (V, or Voxels on the palette's
+-- ---- [KIT_EDIT_VOXELS] the voxels tool (N, or Voxels on the palette's
 -- title): on while a voxel is in hand (the palette's Voxel list; "none"
--- puts it away, as do V and Escape). A left click places it on the face
+-- puts it away, as do N and Escape). A left click places it on the face
 -- pointed at, Shift+left digs the voxel pointed at, each one edit (one
 -- undo) through Kit's routed writes ("set_voxel"); walking, as play, the
 -- left button digs and the right one places (a tap and a finger held), at

@@ -1124,7 +1124,7 @@ EOF
 # goes into the crosshair and Escape comes out of it before the menu;
 # the inspector's x typed in and Move, a kit/terrain placed (game-wide), selected
 # from the list and deleted by the inspector's Delete, and the undo.
-# ([KIT_EDIT_VOXELS]) The voxels tool (V): a voxel placed by a click at the
+# ([KIT_EDIT_VOXELS]) The voxels tool (N): a voxel placed by a click at the
 # pointer in 3D, and walking at the crosshair as in play
 # ([KIT_PLAYTEST_TWEAKS]) one placed (right), dug (left) and the dig undone
 # (Ctrl+Z), each one undo; Escape out of the crosshair, then the tool away.
