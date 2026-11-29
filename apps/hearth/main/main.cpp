@@ -23,8 +23,8 @@
 //   /api/v1/topics   every topic's {id, name, parent} as JSON
 //   POST /api/v1/post  {token, topic, title, body[, kind]} or {token,
 //                    thread, body}: a thread or a reply by a script, as
-//                    the account of a token the admin made in Settings,
-//                    "API tokens" ([HEARTH_POST_API]); see post_api()
+//                    the account of an agent token of builtin/accounts
+//                    ([HEARTH_POST_API]); see post_api()
 // **To take part**: the buildat client, joined by builtin/accounts (a local
 // account or a Starport ID, as the admin set up its logins). "hr:req"
 // carries a JSON {id, cmd, ...} and "hr:res" the answer {id, ok, result |
@@ -390,11 +390,9 @@ static const char *INDEXES =
 	"CREATE TABLE IF NOT EXISTS thanks(message INTEGER NOT NULL, "
 		"account TEXT NOT NULL, time INTEGER NOT NULL, "
 		"active INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(message, account));"
-	// [HEARTH_POST_API]: an account's one API token, as its sha256 (hex);
-	// when the admin made it and when it was last used (0: never)
-	"CREATE TABLE IF NOT EXISTS api_tokens(account TEXT PRIMARY KEY, "
-		"hash TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, "
-		"used INTEGER NOT NULL DEFAULT 0);";
+	// [HEARTH_POST_API]: Hearth's own API tokens of before, gone for
+	// accounts' agent tokens; an old "hrt_" one is then a bad token
+	"DROP TABLE IF EXISTS api_tokens;";
 
 static const char *const COLUMNS_ADDED[][3] = {
 	{"threads", "answer", "INTEGER NOT NULL DEFAULT 0"},
@@ -2175,12 +2173,6 @@ struct Module: public interface::Module
 		respond(r, 200, page(title, body, r.path));
 	}
 
-	// [HEARTH_POST_API] What a token is kept as
-	static ss_ token_hash(const ss_ &token)
-	{
-		return interface::sha256::hex(interface::sha256::calculate(token));
-	}
-
 	// [HEARTH_POST_API] **POST /api/v1/post**, for a script (release notes):
 	// {token, topic, title, body[, kind]} starts a thread, {token, thread,
 	// body} replies -- the client's new_thread and reply, as the token's
@@ -2188,9 +2180,10 @@ struct Module: public interface::Module
 	// id, url} (the thread's id, or the reply's), or {ok: false, error}:
 	// 403 a bad or revoked token (BAD_TOKENS_A_MINUTE an address), 400 what
 	// Hearth refuses. Not cached, and nothing for a page: a request with an
-	// Origin (a browser's) is refused.
-	// simplified: Hearth's own token, one an account, made by the admin;
-	// accounts' agent tokens ([KIT_AGENTS]) once kit merges into dev
+	// Origin (a browser's) is refused. The token is an agent token of
+	// builtin/accounts' (api.h's check_agent()), which the admin makes for
+	// any account on the Server window's Accounts page: in "token", or as
+	// the header Authorization: Bearer <token>.
 	void post_api(const network::HttpRequest &r, const ss_ &from)
 	{
 		auto answer = [&](int status, const json::Value &v){
@@ -2211,28 +2204,33 @@ struct Module: public interface::Module
 			return refuse(429, "too many bad tokens from this address; try "
 					"again in a minute");
 		const json::Value q = json::load_string(r.body.c_str());
-		const ss_ token = jstr(q, "token");
-		ss_ name;
-		if(token.compare(0, 4, "hrt_") == 0){
-			Q t(m_db, "SELECT account FROM api_tokens WHERE hash = ?");
-			t.b(token_hash(token));
-			if(t.step())
-				name = t.s(0);
+		ss_ token = jstr(q, "token");
+		const ss_ auth = r.header("authorization");
+		if(token.empty() && auth.size() > 7 && (auth.compare(0, 7,
+				"Bearer ") == 0 || auth.compare(0, 7, "bearer ") == 0))
+			token = auth.substr(7);
+		while(!token.empty() && token.back() == ' ')
+			token.pop_back();
+		accounts::Interface::AgentToken at;
+		ss_ why = "no accounts on this server";
+		accounts::access(m_server, [&](accounts::Interface *a){
+			why = a->check_agent(token, at);
+		});
+		if(why == "off")
+			return refuse(403, "agent tokens are off on this server: its "
+					"Host turned them off on the Accounts page");
+		if(why == "expired")
+			return refuse(403, "the token has expired: a sign-in's token "
+					"lasts an hour; make one on the Accounts page instead");
+		if(!why.empty()){
+			// A token of this server's refused (its account banned) is no
+			// guess
+			if(at.id.empty())
+				m_searches.ok("token", from, BAD_TOKENS_A_MINUTE, 60);
+			return refuse(403, at.id.empty() ? "a bad or revoked token" :
+					"the token's account is refused: "+why);
 		}
-		bool gone = false;
-		if(!name.empty())
-			accounts::access(m_server, [&](accounts::Interface *a){
-				gone = !a->exists(name);
-				for(const ss_ &b : a->ban_list())
-					gone = gone || b.substr(0, b.find('|')) == name;
-			});
-		if(name.empty() || gone){
-			m_searches.ok("token", from, BAD_TOKENS_A_MINUTE, 60);
-			return refuse(403, name.empty() ? "a bad or revoked token" :
-					"the token's account is banned or deleted");
-		}
-		Q u(m_db, "UPDATE api_tokens SET used = ? WHERE account = ?");
-		u.b(now_s()).b(name).step();
+		const ss_ name = at.name;
 		const bool reply = !q.get("thread").is_undefined();
 		json::Value c = json::object();
 		for(const char *k : reply ? sv_<const char*>{"thread", "body"} :
@@ -2255,8 +2253,8 @@ struct Module: public interface::Module
 		}
 		m_api = false;
 		push();
-		log_i(MODULE, "%s posted %s %lld by API token", cs(name),
-				reply ? "the reply" : "the thread", (long long)id);
+		log_i(MODULE, "%s posted %s %lld by the agent token \"%s\"", cs(name),
+				reply ? "the reply" : "the thread", (long long)id, cs(at.label));
 		json::Value v = json::object();
 		v.set("ok", true);
 		v.set("id", id);
