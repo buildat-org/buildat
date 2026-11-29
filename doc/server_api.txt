@@ -120,7 +120,13 @@ make it too. client_extensions names extensions (<share>/extensions/<name>) the
 server serves for the module's client scripts, which run that copy
 (buildat.run_script_file("<name>/init.lua")) rather than the client's
 bundled one: client_file::serve_extension(). "web": true says the module
-keeps to the web API (below).
+keeps to the web API (below). "sources": ["more.cpp", "sub/other.cpp"]
+names the module's other C++ compile units ([KIT_CPP_SPLIT]), .cpp or .cc
+files under its directory (a-z, A-Z, 0-9, _, - and /): compiled with its
+<name>.cpp on one command line, so into the same .so, hashed and watched
+(-R) with their includes as it is, and in the web build beside it (a
+<name>_web.cpp stand-in leaves them out). A compile's estimated peak
+memory is its largest unit's, each one being a compiler process of its own.
 
 **The web API** ([WEB_LOCAL_SERVER]): util/build_web_server.sh <app>
 builds the server with the app's modules compiled into it, to run in a

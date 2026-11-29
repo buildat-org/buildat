@@ -289,7 +289,7 @@ ss_ module_meta_refusal(const json::Value &v, bool builtin)
 		"client_main", "client_extensions", "disable_cpp", "dependencies",
 		"reverse_dependencies", "cxxflags", "ldflags", "cxxflags_windows",
 		"ldflags_windows", "cxxflags_linux", "ldflags_linux", "web",
-		"server_wasm", "wasm_box"};
+		"server_wasm", "wasm_box", "sources"};
 	for(json::Iterator it(v); it.valid(); it.next()){
 		const ss_ key = it.key();
 		bool ok = false;
@@ -308,6 +308,34 @@ ss_ module_meta_refusal(const json::Value &v, bool builtin)
 	// util/prebuild_wasm.py)
 	if(!v.get("wasm_box").is_undefined() && !v.get("wasm_box").is_string())
 		return "meta.json: \"wasm_box\" is a directory's name";
+	// [KIT_CPP_SPLIT] Its other compile units: each a .cpp or .cc under
+	// its directory, on the compiler's command line as it is
+	const json::Value &srcs = v.get("sources");
+	if(!srcs.is_undefined()){
+		const ss_ why = "meta.json: \"sources\" is a list of at most 64 "
+				".cpp or .cc files under the module's directory (a-z, A-Z, "
+				"0-9, _, - and /)";
+		if(!srcs.is_array() || srcs.size() > 64)
+			return why;
+		for(unsigned int i = 0; i < srcs.size(); i++){
+			if(!srcs.at(i).is_string())
+				return why;
+			const ss_ s = srcs.at(i).as_string();
+			const size_t dot = s.rfind('.');
+			const ss_ ext = dot == ss_::npos ? "" : s.substr(dot);
+			bool ok = s.size() <= 200 && dot > 0 &&
+					(ext == ".cpp" || ext == ".cc") &&
+					s[0] != '/' && s[0] != '-' && s.find("//") == ss_::npos;
+			for(size_t k = 0; ok && k < dot; k++){
+				const char c = s[k];
+				ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+						(c >= '0' && c <= '9') || c == '_' || c == '-' ||
+						(c == '/' && s[k + 1] != '/' && s[k + 1] != '.');
+			}
+			if(!ok)
+				return why;
+		}
+	}
 	const json::Value &api = v.get("engine_api");
 	if(builtin && api.is_undefined())
 		return "";

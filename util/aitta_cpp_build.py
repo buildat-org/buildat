@@ -24,6 +24,7 @@
 import json, os, re, shlex, shutil, subprocess, sys
 
 PLAIN = re.compile(r"^[A-Za-z0-9_]{1,64}$")
+SOURCE = re.compile(r"^(?!.{201})[A-Za-z0-9_](?:[A-Za-z0-9_-]|/(?=[A-Za-z0-9_-]))*\.(?:cpp|cc)$")
 HEADERS = (".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".tcc", ".inc")
 
 def die(why):
@@ -201,11 +202,19 @@ def build(sdk, job, emsdk):
         if name in k["builtins"]:
             die("the module %s has a builtin's name" % name)
         main = os.path.join(d, name + "_web.cpp")
+        files = [main]
         if not os.path.isfile(main):
             main = os.path.join(d, name + ".cpp")
+            # [KIT_CPP_SPLIT] its other compile units, as module_meta_refusal()
+            # takes their names
+            srcs = m.get("sources") or []
+            if not isinstance(srcs, list) or len(srcs) > 64 or not all(
+                    isinstance(s, str) and SOURCE.match(s) for s in srcs):
+                die("the module %s: \"sources\" is not a list of .cpp or .cc "
+                        "files under it" % name)
+            files = [main] + [os.path.join(d, s) for s in srcs]
         if not os.path.isfile(main):
             die("the module %s has no %s.cpp" % (name, name))
-        files = [main]
         extra = []
         if os.path.isdir(os.path.join(d, "wasm")):
             extra = ["-ffp-contract=off"]
