@@ -509,7 +509,9 @@ do
 				E.doc.copy_plan(n)
 			end
 		end
-		e = panel.field(w, "Name", E.doc.copy_name(), copy, 180)
+		local offer = E.doc.copy_name()
+		E.log:info("Copy offered as " .. offer)
+		e = panel.field(w, "Name", offer, copy, 180)
 		local r = panel.row(w)
 		panel.button(r, "Copy", copy)
 		panel.button(r, "Back", function() open_pause() end)
