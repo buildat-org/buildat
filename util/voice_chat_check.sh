@@ -1,9 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~40 s (2026-11-29)
-# covers: builtin/voice/voice.cpp builtin/voice/client_lua/module.lua src/lua_bindings/voice.cpp builtin/kit/types/game_rules.lua
-# [VOICE_CHAT] Voice chat on a fresh Workbench project, three clients, no
+# cost: ~45 s (2026-11-29)
+# covers: builtin/voice/voice.cpp builtin/voice/client_lua/module.lua src/lua_bindings/voice.cpp builtin/kit/types/game_rules.lua src/client/web/index.html
+# [VOICE_CHAT] Voice chat on a fresh Workbench project, four clients, no
 # microphone and no speakers: a talker's microphone is a test tone
 # (BUILDAT_VOICE_TEST_SOURCE), each client logs what it decodes
 # (BUILDAT_VOICE_TEST_SINK: frames, frequency, level, gain, pan) and
@@ -25,6 +25,9 @@
 #     and a V into the chat line leave his microphone closed
 #  7. V held: his microphone opens, kitbob hears 880 Hz; released, then
 #     Ctrl+V and a V into the field with it open: no frame more sent
+#  8. the web client in Chrome (skipped without Chrome or web/), a fake
+#     microphone playing 1320 Hz: the address's open mic refused, open mic
+#     set in the game's settings, kitbob hears it
 # Then the server's counts line: the bandwidth a talker, and the latency
 # from capture to decode (the test source's capture times).
 #   util/voice_chat_check.sh
@@ -41,7 +44,7 @@ export BUILDAT_WORKBENCH_PROJECT=world BUILDAT_WORKBENCH_STONE=1
 export BUILDAT_JOIN_PASSWORD=checkpass12 BUILDAT_JOIN_CREATE=1
 export SDL_AUDIODRIVER=dummy BUILDAT_VOICE_TEST_SINK=1
 start_server "$t/srv.log" "Listening at" 300 auto \
-	bin/buildat_server -m ../apps/workbench -D "$t/user" -l 3 ||
+	bin/buildat_server -m ../apps/workbench -D "$t/user" -W "$here/web" -l 3 ||
 	fail "the server did not come up ($t/srv.log)"
 CHECK_PIDS+=($SERVER_PID)
 wait_for_log "$t/srv.log" "setup code [A-Z0-9]+" 30
@@ -268,6 +271,57 @@ print("7: kitdan: %d frames sent while V was held; at each up after: %s" % (rele
 sys.exit(0 if release > 0 and len(after) >= 2 and set(after) == {release} else 1)
 EOF
 
+# 8. The web client in Chrome, its microphone Chrome's fake one playing a
+# WAV of 1320 Hz: kitweb's address asks for open mic and is refused; the
+# game's settings set it, kitbob hears him, kitboss's mute ends the drive
+web=
+if command -v "${CHROME:-google-chrome}" > /dev/null && [ -f "$here/web/buildat.wasm" ]; then
+python3 -I - "$t/tone.wav" <<'EOF'
+import math, struct, sys, wave
+w = wave.open(sys.argv[1], "wb")
+w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000)
+w.writeframes(b"".join(struct.pack("<h", int(10000 * math.sin(2 * math.pi * 1320 * i / 48000)))
+	for i in range(48000)))
+EOF
+cat > "$t/web.json" <<'J'
+[
+ ["nav", "${URL}?pref=voice_chat=open_mic"],
+ ["waitlog_any", "Not taken from the address: pref=voice_chat=open_mic", 60],
+ ["waitlog", "accounts: the login page shown", 120], ["frames", 3],
+ ["click", "Button", "Create a new account"], ["frames", 3],
+ ["type", "kitweb"], ["key", "Tab"], ["type", "checkpass12"], ["key", "Tab"],
+ ["type", "checkpass12"], ["frames", 2], ["click", "Button", "Create account"],
+ ["waitlog", "Joined as kitweb", 30],
+ ["waitlog", "microphone stays closed: voice_chat is listen", 120],
+ ["key", "Escape"], ["waitlog", "pause: the menu shown", 10], ["frames", 3],
+ ["click", "Button", "Settings..."], ["waitlog", "Game settings shown", 10], ["frames", 3],
+ ["click", "DropDownList", "dropdown_voice_chat"],
+ ["waitlog", "dropdown_voice_chat open", 10], ["frames", 3],
+ ["click", "Text", "open microphone"],
+ ["waitlog", "microphone opened \\(the default capture device", 10],
+ ["waitlog", "muted by a moderator", 60]
+]
+J
+WEB_DRIVE_URL="http://127.0.0.1:$SERVER_PORT/" WEB_DRIVE_CHROME_ARGS="--use-fake-device-for-media-stream --use-fake-ui-for-media-stream --use-file-for-fake-audio-capture=$t/tone.wav" \
+	"$here/util/web_drive.sh" chrome workbench "$t/web.json" "$t/web" > "$t/web.txt" 2>&1 &
+web=$!
+CHECK_PIDS+=($web)
+# Until kitbob has heard 2 s of him, or the drive ended
+for i in $(seq 900); do
+	[ "$(lines "$t/bob.log" "voice sink: kitweb \(")" -ge 2 ] && break
+	kill -0 $web 2>/dev/null || break
+	sleep 0.2
+done
+l=$(heard bob web | tail -1)
+[ -n "$l" ] || fail "8: kitbob does not hear kitweb ($t/web.txt, $t/web/page.log)"
+echo "8: kitbob: $l"
+hz_ok "$l" 1320 || fail "8: kitbob does not hear 1320 Hz: $l"
+say boss 'event voice admin_mute kitweb'
+wait $web || fail "8: the web drive ($t/web.txt)"
+else
+	echo "8: skipped: no Chrome or web/"
+fi
+
 # The counts: a line each 10 s
 need "$t/srv.log" "voice: [0-9]+ s: .*kbit/s a talker" 20 "the server's counts"
 grep -a "voice: [0-9]* s: " "$t/srv.log" | sed 's/^.*voice *: /  server: /'
@@ -304,5 +358,5 @@ d.sort()
 print("latency, capture to decode: %d frames, median %.1f ms, max %.1f ms (playback adds the 80 ms buffer)" % (len(d), d[len(d) // 2], d[-1]))
 sys.exit(0 if d[len(d) // 2] < 200 else 1)
 EOF
-echo "PASS: voice chat: proximity, team and global channels, a moderator's and a player's mutes, the defaults' microphone closed; push to talk: closed until V, Ctrl+V and V in a field ignored, V heard, nothing after its release"
+echo "PASS: voice chat: proximity, team and global channels, a moderator's and a player's mutes, the defaults' microphone closed; push to talk: closed until V, Ctrl+V and V in a field ignored, V heard, nothing after its release; the web client's open mic heard"
 # vim: set noet ts=4 sw=4:
