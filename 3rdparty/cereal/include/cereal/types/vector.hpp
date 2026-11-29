@@ -32,6 +32,7 @@
 
 #include <cereal/cereal.hpp>
 #include <vector>
+#include <algorithm>
 
 namespace cereal
 {
@@ -78,9 +79,18 @@ namespace cereal
     size_type size;
     ar( make_size_tag( size ) );
 
-    vector.resize( static_cast<std::size_t>( size ) );
-    for( auto it = vector.begin(), end = vector.end(); it != end; ++it )
-      ar( *it );
+    // buildat: grown as its elements are read, not made the size tag's
+    // first -- the tag is checked against the bytes left only, and an
+    // element made is sizeof(T), so a packet of M bytes claiming M ops
+    // made ~190 M bytes of them before failing ([SECURITY_RUN_8])
+    vector.clear();
+    vector.reserve( std::min<std::size_t>( static_cast<std::size_t>( size ),
+        65536 / sizeof(T) + 1 ) );
+    for( size_type i = 0; i < size; ++i )
+    {
+      vector.emplace_back();
+      ar( vector.back() );
+    }
   }
 
   //! Serialization for bool vector types

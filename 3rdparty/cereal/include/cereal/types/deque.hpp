@@ -52,10 +52,13 @@ namespace cereal
     size_type size;
     ar( make_size_tag( size ) );
 
-    deque.resize( static_cast<size_t>( size ) );
-
-    for( auto & i : deque )
-      ar( i );
+    // buildat: grown as read, as vector.hpp's ([SECURITY_RUN_8])
+    deque.clear();
+    for( size_type i = 0; i < size; ++i )
+    {
+      deque.emplace_back();
+      ar( deque.back() );
+    }
   }
 } // namespace cereal
 
