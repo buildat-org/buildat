@@ -541,8 +541,9 @@ namespace kit {
 		Rec *r = rec_of(peer);
 		const int64_t now = interface::os::time_us();
 		if(!r || now - r->mark_at < 2000000 || r->pictures >= 50 || r->full){
-			log_i(MODULE, "A mark from peer %zu refused: not recorded, too soon, "
-					"50 already or past the cap", peer);
+			if(peer_logs(peer))
+				log_i(MODULE, "A mark from peer %zu refused: not recorded, too "
+						"soon, 50 already or past the cap", peer);
 			return;
 		}
 		r->mark_at = now;
@@ -3543,8 +3544,9 @@ namespace kit {
 		if(it == m_view_waits.end() || it->second.client != packet.sender ||
 				k < 0 || k >= (int)it->second.png.size() ||
 				!it->second.png[k].empty() || !it->second.why[k].empty()){
-			log_i(MODULE, "A picture from peer %zu refused: not one asked of "
-					"it (or late)", packet.sender);
+			if(peer_logs(packet.sender))
+				log_i(MODULE, "A picture from peer %zu refused: not one asked of "
+						"it (or late)", packet.sender);
 			return;
 		}
 		ViewWait &w = it->second;
