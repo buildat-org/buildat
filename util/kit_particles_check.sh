@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1.5 min (2026-11-06)
-# covers: builtin/kit/kit.cpp builtin/kit/api.h builtin/kit/box/box.c builtin/kit/types/effect.lua builtin/kit/types/explosive.lua builtin/kit/types/controls.lua builtin/kit/types/pickup.lua builtin/kit/client_lua/effects.lua builtin/kit/client_lua/players.lua builtin/kit/client_lua/controls.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/api.h builtin/kit/box/box.c builtin/kit/types/effect.lua builtin/kit/types/explosive.lua builtin/kit/types/controls.lua builtin/kit/types/pickup.lua builtin/kit/client_lua/effects.lua builtin/kit/client_lua/players.lua builtin/kit/client_lua/controls.lua
 # [KIT_PARTICLES], [KIT_FEEDBACK_EFFECTS] kit/effect on a fresh Workbench
 # save, two clients. kitboss composes: a World, rules, a pvp region where
 # all may dig and place, a knife, kit/controls with a distance on its shake

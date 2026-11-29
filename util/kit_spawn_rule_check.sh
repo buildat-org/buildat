@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-09)
-# covers: builtin/kit/kit.cpp builtin/kit/types/spawn_rule.lua builtin/kit/types/creature.prefab.json builtin/kit/box/box.c builtin/kit/api.h
+# covers: builtin/kit/kit.cpp builtin/kit/kit_build.cpp builtin/kit/types/spawn_rule.lua builtin/kit/types/creature.prefab.json builtin/kit/box/box.c builtin/kit/api.h
 # [KIT_SPAWN_RULE] kit/spawn_rule on a fresh Workbench save composed by the
 # editor's ops, an infinite flat World (stone on top), peaceful: kitbob at the spawn (0, 0)
 # and kitboss 300 m off. Played with the rule disabled: nothing; enabled on a

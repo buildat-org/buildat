@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~4 min, ~5 min with web (2026-11-07)
-# covers: builtin/kit/kit.cpp builtin/kit/client_lua/controls.lua builtin/kit/client_lua/move.lua builtin/kit/client_lua/editor.lua builtin/kit/types/sea_vessel.lua builtin/kit/types/airship.lua builtin/kit/types/turret.lua builtin/kit/types/course.lua builtin/kit/types/car.lua builtin/kit/types/wave.lua builtin/kit/box/box.c apps/workbench/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/client_lua/controls.lua builtin/kit/client_lua/move.lua builtin/kit/client_lua/editor.lua builtin/kit/types/sea_vessel.lua builtin/kit/types/airship.lua builtin/kit/types/turret.lua builtin/kit/types/course.lua builtin/kit/types/car.lua builtin/kit/types/wave.lua builtin/kit/box/box.c apps/workbench/**
 # [KIT_VEHICLE_MOVEMENTS] Steered vehicles on a fresh Workbench save: one voxel hull
 # prefab, placed free with each stock movement.
 #   - 5 a sea vessel with a seat (6) and a turret (7) with its own seat (8) on its deck,

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1 min (2026-11-04)
-# covers: builtin/kit/kit.cpp builtin/kit/types/flag.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_build.cpp builtin/kit/types/flag.lua
 # [KIT_CTF] What play moves (c:move) is never the composition's: a fresh
 # save on Workbench, the admin places a probe P (3, a type of the check's
 # own: its input "move" a c:move) at (3, 1, -8). Running:

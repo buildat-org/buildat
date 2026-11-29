@@ -51,7 +51,7 @@ natively). The file is checked as an installed template is, and the game
 opens Stopped in the editor. The zip is a template package
 (doc/aitta.txt, Templates), with all rights reserved by the exporting
 account; what it carries and leaves out is described at
-[KIT_PROJECT_EXPORT] in builtin/kit/kit.cpp. Manage's Copy... copies a
+[KIT_PROJECT_EXPORT] in builtin/kit/kit_build.cpp. Manage's Copy... copies a
 whole game with its save as it is, a running round and kept state
 included. To add an export to this tree and keep a template's own
 meta.json and LICENSE (a new template takes the export's and edits

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1 min (2026-11-08)
-# covers: builtin/kit/kit.cpp builtin/kit/terrain.h builtin/kit/types/terrain_region.lua builtin/kit/client_lua/editor_input.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_build.cpp builtin/kit/terrain.h builtin/kit/types/terrain_region.lua builtin/kit/client_lua/editor_input.lua
 # [KIT_AIRSHIPS_2] kit/terrain_region and the terrain tool on floating islands,
 # in Workbench's world project, its World (3) a heightmap 128 x 128 at level
 # -20; kitboss edits in Kit's editor:

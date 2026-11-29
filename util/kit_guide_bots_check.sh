@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-09)
-# covers: builtin/kit/kit.cpp builtin/kit/box/box.c builtin/kit/types/bot.lua builtin/kit/types/bot.client.lua builtin/kit/types/bot.prefab.json builtin/kit/types/guide.prefab.json builtin/kit/types/goal.lua builtin/kit/types/creature_walker.lua builtin/kit/types/pause_menu_action.lua builtin/kit/types/spawner.lua builtin/kit/client_lua/ui.lua builtin/kit/client_lua/players.lua apps/workbench/templates/puzzle_room/** apps/workbench/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/box/box.c builtin/kit/types/bot.lua builtin/kit/types/bot.client.lua builtin/kit/types/bot.prefab.json builtin/kit/types/guide.prefab.json builtin/kit/types/goal.lua builtin/kit/types/creature_walker.lua builtin/kit/types/pause_menu_action.lua builtin/kit/types/spawner.lua builtin/kit/client_lua/ui.lua builtin/kit/client_lua/players.lua apps/workbench/templates/puzzle_room/** apps/workbench/**
 # [KIT_GUIDE_BOTS] (kit_plan 4z7) the puzzle room's guide, done by a bot and seen
 # by a player, on a fresh Workbench project from the template:
 #   1. Played: kitboss sees the guide's first step in its corner window

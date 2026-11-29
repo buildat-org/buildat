@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~40 s (2026-11-08)
-# covers: builtin/kit/client_lua/editor.lua builtin/kit/client_lua/controls.lua builtin/kit/kit.cpp
+# covers: builtin/kit/client_lua/editor.lua builtin/kit/client_lua/controls.lua builtin/kit/kit.cpp builtin/kit/kit_play.cpp
 # [KIT_WALK_HERE] The view dropdown's last entry, "Walk here", on a fresh Workbench
 # project, the game Running: in Walk it does nothing; in 3D (the camera at 6 8 -6
 # looking at 0 1 0) the walker is put under the camera, the walk camera looking as the

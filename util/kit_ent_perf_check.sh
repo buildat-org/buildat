@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-24)
-# covers: builtin/kit/kit.cpp builtin/kit/box/box.c builtin/kit/types/unit_walker.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/box/box.c builtin/kit/types/unit_walker.lua
 # [KIT_ENT_PERF] (kit_plan 4z37zzk, doc/plan/kit_rts_perf.md) The server's
 # cost of many entities, on one Workbench server at a time (three in turn)
 # with one scripted client on a headless weston's Xwayland of the check's

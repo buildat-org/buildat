@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-04)
-# covers: builtin/kit/kit.cpp builtin/kit/api.h builtin/kit/terrain.h builtin/kit/box/box.c builtin/kit/types/health.lua builtin/kit/types/game_rules.lua builtin/kit/client_lua/controls.lua builtin/kit/client_lua/inventory.lua apps/workbench/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/api.h builtin/kit/terrain.h builtin/kit/box/box.c builtin/kit/types/health.lua builtin/kit/types/game_rules.lua builtin/kit/client_lua/controls.lua builtin/kit/client_lua/inventory.lua apps/workbench/**
 # [KIT_CTF] P2: death, respawn, hurts and blasts on a fresh Workbench
 # save, with a check's own type workbench/probe (BUILDAT_WORKBENCH_TYPES:
 # its on_died and on_blast logged; used: c:hurt by a fraction or

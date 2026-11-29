@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3.5 min (2026-11-07)
-# covers: builtin/kit/kit.cpp builtin/kit/api.h builtin/kit/box/box.c builtin/kit/types/arena.lua builtin/kit/types/scene_info.lua builtin/kit/client_lua/editor.lua apps/workbench/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/kit_build.cpp builtin/kit/api.h builtin/kit/box/box.c builtin/kit/types/arena.lua builtin/kit/types/scene_info.lua builtin/kit/client_lua/editor.lua apps/workbench/**
 # [KIT_MAP_ROTATION] (kit_plan stage 7b) One composition, a lobby and three
 # maps as scenes of it, composed on a fresh Workbench save with the editor's
 # ops (kitboss, the admin) and played by kitboss and kitbob. The maps:

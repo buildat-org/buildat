@@ -112,7 +112,7 @@ namespace interface
 // {value:int} (with {value}, a kit/ui_text's or kit/ui_bar's value; a
 // kit/stopwatch's running time counts on in each). Any other word is drawn as
 // written, and an edit setting it, Play and get_goal_warnings warn of it
-// (kit.cpp's placeholder_warnings()): a later Kit may give
+// (kit_agents.cpp's placeholder_warnings()): a later Kit may give
 // it a meaning, so a game must not use it for one of its own. A
 // "[<word>]" is drawn as written.
 // Outside the promise (any release may change them):

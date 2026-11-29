@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1 min (2026-11-02)
-# covers: builtin/kit/kit.cpp builtin/kit/api.h builtin/kit/types/region.lua builtin/kit/client_lua/module.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/api.h builtin/kit/types/region.lua builtin/kit/client_lua/module.lua
 # [KIT_USE_ACCESS] who may use an object, in apps/sample_kit (kitbob at
 # (0, 1, 0), no edit rights; kitboss builds in Kit's editor). Placed: a
 # kit/door D (17, use nobody); kit/buttons 18, 20 and 22, each linked to

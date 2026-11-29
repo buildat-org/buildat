@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~4 min (2026-11-18)
-# covers: apps/workbench/templates/brimstone_speedway/** builtin/kit/types/controls.lua util/kit_racer_drive.py builtin/kit/client_lua/music.lua builtin/kit/types/mute_button.prefab.json builtin/kit/client_lua/move.lua builtin/kit/client_lua/players.lua builtin/kit/client_lua/controls.lua builtin/kit/kit.cpp builtin/kit/types/checkpoint.lua
+# covers: apps/workbench/templates/brimstone_speedway/** builtin/kit/types/controls.lua util/kit_racer_drive.py builtin/kit/client_lua/music.lua builtin/kit/types/mute_button.prefab.json builtin/kit/client_lua/move.lua builtin/kit/client_lua/players.lua builtin/kit/client_lua/controls.lua builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/types/checkpoint.lua
 # [KIT_TOP_DOWN] (7), (8) The Brimstone Speedway template (a top-down racer:
 # local/brim_car in kit/controls' plane horizontal, its race, checkpoints,
 # crates and mines) on Workbench; one server, kitboss (the admin) and kitbob

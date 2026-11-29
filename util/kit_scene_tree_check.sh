@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~4 min (2026-11-16)
-# covers: builtin/kit/kit.cpp builtin/kit/client_lua/editor.lua builtin/kit/client_lua/editor_input.lua builtin/kit/client_lua/shell.lua builtin/kit/client_lua/signals.lua builtin/kit/types/controls.lua builtin/kit/types/game_rules.lua builtin/kit/types/ui_scene_list.lua apps/workbench/main/main.cpp util/web_drive.js
+# covers: builtin/kit/kit.cpp builtin/kit/kit_build.cpp builtin/kit/client_lua/editor.lua builtin/kit/client_lua/editor_input.lua builtin/kit/client_lua/shell.lua builtin/kit/client_lua/signals.lua builtin/kit/types/controls.lua builtin/kit/types/game_rules.lua builtin/kit/types/ui_scene_list.lua apps/workbench/main/main.cpp util/web_drive.js
 # [KIT_SCENE_TREE] Scenes under scenes. kitboss, the admin of two Workbench
 # servers one after the other, on a headless weston's Xwayland of the
 # check's own:

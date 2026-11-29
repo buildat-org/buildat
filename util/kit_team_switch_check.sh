@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~40 s (2026-11-08)
-# covers: builtin/kit/kit.cpp builtin/kit/types/team.lua builtin/kit/types/health.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/types/team.lua builtin/kit/types/health.lua
 # [KIT_TEAM_JOIN_LEAVES_OTHERS] A join leaves the scene's other teams: on a
 # fresh Workbench project (flat stone) Red (3) and Blue (4), a players'
 # spawner (5) and a deadly kit/trigger_zone (6). kitboss, Running, joins Blue
