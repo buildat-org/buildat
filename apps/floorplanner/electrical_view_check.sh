@@ -15,8 +15,8 @@
 # the legend, a box on no circuit, the setting's round trip. A 20 mm
 # symbol unit on a shot. The junction box's empty circle. Boxes 200 mm
 # apart on one wall, every label on: the label blocks overlapping one
-# another or a symbol, without and with the avoidance; no role text for
-# an unnamed box. Shots zoomed out, at one room, filtered and of the
+# another or a symbol, without and with the avoidance; the unnamed box's
+# name what the panels call it, one role text ([FP_ELEC_UX]). Shots zoomed out, at one room, filtered and of the
 # close boxes (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_view_check.sh
 set -u
@@ -302,13 +302,14 @@ assert abs(float(sizes("u20")[0]) - 20) < 0.01 and 44 <= p20 <= 52, (p20, sizes(
 segs = re.findall(r"fp elec segs: junction wall (\d): (\d+)", log)
 assert segs == [("1", "12"), ("0", "12")], segs
 # **Close boxes**: the overlapping label blocks (pairs, and blocks over
-# another's symbol) as before the avoidance and with it; no role text for
-# the unnamed box (legend off)
+# another's symbol) as before the avoidance and with it; the unnamed
+# box's label its panel name, "outlet box N", the one role text (legend
+# off; Box name on: [FP_ELEC_UX], it was none before)
 b, a = place("before"), place("after")
 print("close boxes, overlaps before: %d blocks, %d symbols (in view %d, %d); after: %d, %d (%d, %d); %d blocks" % (b[4], b[5], b[6], b[7], a[4], a[5], a[6], a[7], a[3]))
 # (14 before, 5 pairs and 9 on symbols, on 2026-11-29)
 assert b[3] == a[3] and b[6] + b[7] >= 10 and a[4] + a[5] == 0, (b, a)
-assert a[8] == 0 and b[8] == 0, (b, a)
+assert a[8] == 1 and b[8] == 1, (b, a)
 print("labels counted by kind; the notation as by hand; a symbol twice the pixels at twice the zoom; objects hidden; the settings round trip")
 PY
 echo "PASS: the Electrical view's View panel: labels, notation, sizes, dims, the panel's clicks, the circuit filter, label placement, export and import"

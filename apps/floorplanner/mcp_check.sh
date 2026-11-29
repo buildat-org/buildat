@@ -22,7 +22,8 @@
 #      CSV the same as alice's client's own export of it;
 #   3. get_view 2D (the Electrical layer, a View setting overridden) and
 #      3D: PNGs decoded, the size asked, not blank, the 2D one's walls dark
-#      and its floor light;
+#      and its floor light; the outlet at a 300 mm symbol unit, its lines
+#      3 px ([FP_ELEC_UX]);
 #   4. show: alice's one client in p1 pointed at the outlet box (its
 #      notice); undo: the electrical edit gone, then the room;
 #   5. bob's (viewer): list_plans, get_plan, edit refused; carol's: p1 not
@@ -325,6 +326,7 @@ def png(b64):
         rows.append(line)
         prev = line
     lum = lambda x, y: sum(rows[y][x * bpp:x * bpp + 3]) / 3
+    png.rgb = lambda x, y: rows[y][x * bpp:x * bpp + 3]
     return w, h, lum
 view = {"plan": "p1", "view": "2d", "w": 640, "h": 480, "cx": 2000,
     "cz": 1500, "span": 4000}
@@ -346,6 +348,25 @@ w, h, lum2 = png(r["content"][1]["data"])
 diff = sum(abs(lum(x, y) - lum2(x, y)) > 30 for x in range(0, 640, 4)
     for y in range(0, 480, 4))
 assert diff > 50, ("the Electrical layer drew nothing", diff)
+# [FP_ELEC_UX] its lines as thick as a client's at that size: a 300 mm
+# symbol unit, 1400 mm over 480 px, a symbol 2.5 units 257 px wide, its
+# lines 3 px (the commonest run of the symbols' blue along a row)
+r = call("get_view", {"plan": "p1", "view": "2d", "w": 640, "h": 480, "cx": 3700,
+    "cz": 1000, "span": 1400, "electrical": True,
+    "settings": {"el_sym": 300, "el_labels": 0}}, raw=True)
+open(t + "/view2d_thick.png", "wb").write(base64.b64decode(r["content"][1]["data"]))
+w, h, _ = png(r["content"][1]["data"])
+strokes = {}
+for y in range(h):
+    n = 0
+    for x in range(w + 1):
+        p = png.rgb(x, y) if x < w else (255, 255, 255)
+        if p[2] > 140 and p[0] < 90 and p[1] < 120:
+            n += 1
+        elif n:
+            strokes[n], n = strokes.get(n, 0) + 1, 0
+thick = max(strokes, key=strokes.get) if strokes else 0
+assert thick == 3, ("the printout's symbol lines", thick, strokes)
 r = call("get_view", {"plan": "p1", "view": "3d", "w": 400, "h": 300,
     "pos": [2000, 6000, 9000], "look_at": [2000, 0, 1500]}, raw=True)
 w, h, lum = png(r["content"][1]["data"])
@@ -359,8 +380,8 @@ t0 = time.time()
 r = call("get_view", {"plan": "p1", "view": "2d", "w": 64, "h": 64,
     "cx": 1e300, "cz": -1e300, "span": 1e-9}, raw=True)
 assert len(r["content"]) == 2 and time.time() - t0 < 8, (time.time() - t0, r)
-ok("get_view: 2D (wall %d, floor %d of 255) and 3D decoded, not blank" %
-    (wall, floor))
+ok("get_view: 2D (wall %d, floor %d of 255) and 3D decoded, not blank; "
+    "a 257 px symbol's lines %d px" % (wall, floor, thick))
 
 # 4. show, undo
 m0 = len(open(CL, errors="replace").read())

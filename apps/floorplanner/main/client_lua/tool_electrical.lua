@@ -33,7 +33,11 @@ S.electrical = false
 -- What the Box tool puts in, the route the Run tool draws, the circuit it
 -- draws for, the run being drawn, the switch and gang being linked
 S.elec = {role = R.outlet, surface = 0, outlet = 0, count = 1, gangs = 1,
-	size_w = 0, size_h = 0, size_d = 0, mat = 0, route = 2, circuit = nil, draw = nil, link = nil, gang = 1}
+	size_w = 0, size_h = 0, size_d = 0, mat = 0, route = 2, circuit = nil, draw = nil, link = nil, gang = 1,
+	-- **Keep adding** (the user): the Run and Box tools' checkboxes, this
+	-- client's: a thing placed keeps the tool, runs chained
+	keep_run = buildat.storage_read("elec_keep_run") == "1",
+	keep_box = buildat.storage_read("elec_keep_box") == "1"}
 local ELEC_TOOLS = {"eboard", "ebox", "erun", "elink"}
 local IS_ELEC_TOOL = {eboard = true, ebox = true, erun = true, elink = true}
 
@@ -189,6 +193,16 @@ end
 local function sym_unit()
 	local mm = settings().el_sym
 	return mm > 0 and mm or 16 * mm_per_px()
+end
+
+-- **The layer's lines thicker as its symbols are drawn bigger** (the
+-- user: 1 px at any zoom, faint at ~200 px a symbol): in pixels, a
+-- symbol's width (2.5 units, an outlet's or a lamp's) over 80, rounded,
+-- 1 to 4; so 1 px to 120 px a symbol, as before at the screen's 16 px a
+-- unit. The runs, ticks and highlights the same.
+-- simplified: whole pixels, so that a line is as thick along its length
+local function line_px()
+	return math.max(1, math.min(4, math.floor(2.5 * sym_unit() / mm_per_px() / 80 + 0.5)))
 end
 
 -- **A stack in the plan**: a column out from the wall into the room, the
@@ -356,14 +370,42 @@ local function middle(pts, f)
 	return pts[1][1], pts[1][2], 1, 0, total
 end
 
+-- **A run to a stacked box ends at that box's symbol in the column**, not
+-- at the stack's wall point (the user: which run goes to which box did
+-- not show): the path p's end at a (its first point) or b moved to round
+-- the symbol's middle, toward the path's next point; a and b boxes_here's
+-- or nil. p itself when neither is stacked.
+-- simplified: a circle 1.3 units round the middle, whatever the symbol
+local function stack_ends(p, a, b)
+	if not (p and p[2] and (a and a.stack or b and b.stack)) then
+		return p
+	end
+	local s, q = sym_unit(), {}
+	for k, v in ipairs(p) do
+		q[k] = v
+	end
+	for _, e in ipairs({{a, 1, 2}, {b, #q, #q - 1}}) do
+		local h, k, n = e[1], e[2], e[3]
+		if h and h.stack then
+			local cx, cz = h.x + h.vx * s, h.z + h.vz * s
+			local dx, dz = q[n][1] - cx, q[n][2] - cz
+			local l = geom.len(dx, dz)
+			local r = l > 1.3 * s and 1.3 * s / l or 0
+			q[k] = {cx + dx * r, cz + dz * r}
+		end
+	end
+	return q
+end
+
 -- **Each run's path as this floor's plan draws it**: r.on's, but a run
 -- within a stack, which has no length in the plan, beside the column from
 -- one symbol to the other, on the side its boxes' labels are not; each
 -- such run of a stack a lane further out. The second table: those runs'
 -- direction away from the column. The third: the lines drawn, the others
--- bowed. Only the circuits the filter shows (circuit_shown), so that the
--- others are neither drawn nor picked; nor a run all there already while
--- the View panel hides those.
+-- bowed, a run to a stacked box from its symbol (stack_ends); the fourth:
+-- the others' paths with those ends, unbowed. Only the circuits the
+-- filter shows (circuit_shown), so that the others are neither drawn nor
+-- picked; nor a run all there already while the View panel hides those.
 -- simplified: the lanes' labels may meet when a stack has several runs
 local function plan_paths()
 	local d, der, s = doc(), E.elec_derived(), sym_unit()
@@ -379,7 +421,7 @@ local function plan_paths()
 		end
 	end
 	table.sort(ids)
-	local out, away, lanes, drawn = {}, {}, {}, {}
+	local out, away, lanes, drawn, ends = {}, {}, {}, {}, {}
 	for _, id in ipairs(ids) do
 		local r, e = der.runs[id], d.ents[id]
 		local a, b = here[e.ints.a], here[e.ints.b]
@@ -403,10 +445,11 @@ local function plan_paths()
 				local dx, dz = p[#p][1] - p[1][1], p[#p][2] - p[1][2]
 				rev = -dz * a.vx + dx * a.vz < 0
 			end
-			drawn[id] = p and bowed(p, rev)
+			ends[id] = stack_ends(p, a, b)
+			drawn[id] = p and bowed(ends[id], rev)
 		end
 	end
-	return out, away, drawn
+	return out, away, drawn, ends
 end
 
 -- The run whose drawn line is at x, z
@@ -429,14 +472,15 @@ local function run_at(x, z)
 end
 
 -- A run's handles: its points (pt, its index), and the middle of each
--- segment's piece of the curve (ins, the index a point added there takes)
+-- segment's piece of the curve (ins, the index a point added there takes);
+-- pts its path as the plan draws it (plan_paths' fourth)
 -- simplified: on the floor it was drawn on only, not a riser's other
-local function handles(r)
+local function handles(r, pts)
 	local out = {}
 	for k = 2, #r.pts - 1 do
 		out[#out + 1] = {pt = k - 1, x = r.pts[k][1], z = r.pts[k][2]}
 	end
-	local _, mids = bowed(r.pts, r.rev)
+	local _, mids = bowed(pts or r.pts, r.rev)
 	for j = 1, #r.pts - 1 do
 		out[#out + 1] = {ins = j, x = mids[j][1], z = mids[j][2]}
 	end
@@ -447,11 +491,12 @@ end
 local function handle_at(x, z)
 	local id = S.primary
 	local r = S.sel[id] == "erun" and E.elec_derived().runs[id]
-	if not (x and r and plan_paths()[id] == r.pts) then
+	local paths, _, _, ends = plan_paths()
+	if not (x and r and paths[id] == r.pts) then
 		return nil
 	end
 	local best, bd = nil, snap_radius()
-	for _, h in ipairs(handles(r)) do
+	for _, h in ipairs(handles(r, ends[id])) do
 		local dd = geom.len(h.x - x, h.z - z)
 		if dd < bd then
 			best, bd = h, dd
@@ -502,7 +547,8 @@ end
 -- tester: "when a thing has been placed, its tool deactivates, and the
 -- properties panel is not the tool"): a tool picked starts with nothing
 -- selected; a thing placed, or one a tool's click or drag takes, is
--- selected with Select's
+-- selected with Select's. Not a box or run placed while its tool's "Keep
+-- adding" is ticked (keep_check): the tool stays, nothing selected.
 local function use_tool(id)
 	S.sel, S.sel_face, S.primary = {}, {}, nil
 	E.set_tool(id)
@@ -833,7 +879,7 @@ E.tools.ebox = {
 		if ints then
 			local ph = doc().placeholder()
 			send({{op = "create", ent = {id = ph, type = "ebox", ints = ints}}},
-					placed("box placed", "ebox", ph))
+					e.keep_box and done("box placed") or placed("box placed", "ebox", ph))
 		end
 	end,
 	guide = function(g, hl)
@@ -893,9 +939,15 @@ E.tools.erun = {
 				route = w and w.ints.cavity == 1 and 0 or 3
 			end
 			local ph = doc().placeholder()
+			local keep = S.elec.keep_run
 			send({{op = "create", ent = {id = ph, type = "erun",
 					ints = {circuit = current_circuit().id, a = dr.a, b = b.id,
-					route = route}, lists = {pts = pts}}}}, placed("run drawn", "erun", ph))
+					route = route}, lists = {pts = pts}}}},
+					keep and done("run drawn") or placed("run drawn", "erun", ph))
+			-- Kept, chained: the next from the box this one ends at
+			S.elec.draw = keep and {a = b.id, layout = S.layout, pts = {}, chain = true} or nil
+		elseif not b and x and dr.chain then
+			-- (the chain's end, the tool kept)
 			S.elec.draw = nil
 		elseif not b and x then
 			if S.layout ~= dr.layout then
@@ -916,6 +968,10 @@ E.tools.erun = {
 			g.left = b and "start a run of circuit " .. (c and c.ints.number or
 					"(none)") .. " at " .. E.elec_name(b.id) or
 					"click a box or the board to start a run"
+		elseif dr.chain then
+			g.left = b and b.id ~= dr.a and "run on to " .. E.elec_name(b.id) or
+					"click: end the chain"
+			g.note = "Esc: end the chain"
 		else
 			g.left = b and b.id ~= dr.a and "end the run at " .. E.elec_name(b.id) or
 					"a point of the run here"
@@ -1154,6 +1210,19 @@ end
 
 -- The properties panel's part: a box, a run, or a tool's settings; true
 -- when it took the panel
+-- A tool's "keep adding" checkbox, S.elec[k], remembered by this client;
+-- unticked, a chain being drawn ends
+local function keep_check(props, k, text)
+	panel.check(props, text, S.elec[k], function()
+		S.elec[k] = not S.elec[k]
+		buildat.storage_write("elec_" .. k, S.elec[k] and "1" or "0")
+		if not S.elec[k] and S.elec.draw and S.elec.draw.chain then
+			S.elec.draw = nil
+		end
+		refresh_panels()
+	end)
+end
+
 function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 	local d = doc()
 	local function del()
@@ -1430,6 +1499,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 					if v and v >= 1 and v <= el.OUTPUTS then e.gangs = math.floor(v) end
 				end)
 			end
+			keep_check(props, "keep_box", "Keep adding (the tool stays)")
 		end)
 		if e.size_w + e.size_h + e.size_d + e.mat > 0 then
 			local w, h, dd = el.box_size({ints = e})
@@ -1464,7 +1534,12 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				S.elec.route = v
 				refresh_panels()
 			end)
+			keep_check(props, "keep_run", "Keep adding, chained")
 		end)
+		if S.elec.keep_run then
+			panel.label(props, "Each run on from the last's end;")
+			panel.label(props, "Esc or empty space ends the chain")
+		end
 	elseif S.tool == "elink" then
 		local sw = S.elec.link and d.ents[S.elec.link]
 		local k = sw and el.CONTROLLERS[sw.ints.role]
@@ -1785,6 +1860,9 @@ end
 local dim_node = scene:CreateChild("ElecDim")
 local dim_material = magic.cache:GetResource("Material", "main/fp_dim.xml")
 local lines_node = scene:CreateChild("ElecLines")
+-- and those thicker than a pixel, as triangles (build_lines)
+local thick_node = scene:CreateChild("ElecThick")
+local thick_n = 0
 -- The objects under the cut dimmed again, over the first (walls a little,
 -- objects much)
 local dim_objects_node = scene:CreateChild("ElecDimObjects")
@@ -2021,13 +2099,38 @@ local function build_lines(y)
 	local function on(bit)
 		return el.bit(lb, bit)
 	end
-	local out = {}
+	local out, tris = {}, {}
+	-- A line: of the line list at 1 px; thicker, a quad of two triangles
+	-- (WebGL draws no lines wider than 1 px), square ends half its width
+	-- past each end so that a symbol's segments meet
+	local hw = line_px() / 2 * mm_per_px()
 	local function add(ax, az, bx, bz, c)
-		local n = #out
-		out[n + 1], out[n + 2], out[n + 3] = W(ax), y, W(az)
-		out[n + 4], out[n + 5], out[n + 6], out[n + 7] = c.r, c.g, c.b, 1
-		out[n + 8], out[n + 9], out[n + 10] = W(bx), y, W(bz)
-		out[n + 11], out[n + 12], out[n + 13], out[n + 14] = c.r, c.g, c.b, 1
+		if hw <= 0.5 * mm_per_px() then
+			local n = #out
+			out[n + 1], out[n + 2], out[n + 3] = W(ax), y, W(az)
+			out[n + 4], out[n + 5], out[n + 6], out[n + 7] = c.r, c.g, c.b, 1
+			out[n + 8], out[n + 9], out[n + 10] = W(bx), y, W(bz)
+			out[n + 11], out[n + 12], out[n + 13], out[n + 14] = c.r, c.g, c.b, 1
+			return
+		end
+		local l = geom.len(bx - ax, bz - az)
+		if l == 0 then
+			return
+		end
+		local ux, uz = (bx - ax) / l * hw, (bz - az) / l * hw
+		local p1 = {ax - ux - uz, az - uz + ux}
+		local p2 = {ax - ux + uz, az - uz - ux}
+		local p3 = {bx + ux + uz, bz + uz - ux}
+		local p4 = {bx + ux - uz, bz + uz + ux}
+		-- (wound to face up, as the dim's quad)
+		local n = #tris
+		for _, p in ipairs({p1, p3, p2, p1, p4, p3}) do
+			tris[n + 1], tris[n + 2], tris[n + 3] = W(p[1]), y, W(p[2])
+			tris[n + 4], tris[n + 5], tris[n + 6] = 0, 1, 0
+			tris[n + 7], tris[n + 8], tris[n + 9], tris[n + 10] = c.r, c.g, c.b, 1
+			tris[n + 11], tris[n + 12] = 0, 0
+			n = n + 12
+		end
 	end
 	-- A line dashed along its length: every other of its n equal pieces
 	local function dashes(pts, col)
@@ -2130,16 +2233,20 @@ local function build_lines(y)
 			count("faint")
 		end
 	end
-	-- Their labels: the name (a given one only: the symbol says the role),
-	-- the inserts, the height
+	-- Their labels: the name, the inserts, the height
 	for _, b in ipairs(here_boxes) do
 		local i = b.e.ints
 		local lines = {}
-		-- (a board's and an equipment box's name always, as before)
-		if shown[b.id] and b.e.strs.name ~= "" and (on(32) or i.role == R.board or
-				i.role == R.equipment) then
-			lines[#lines + 1] = b.e.strs.name
+		-- (a board's and an equipment box's given name always, as before;
+		-- an unnamed box's what the panels call it, "switch box 42", so
+		-- that it is found from the runs' and controls' lists: the user)
+		if shown[b.id] and (on(32) or b.e.strs.name ~= "" and (i.role == R.board or
+				i.role == R.equipment)) then
+			lines[#lines + 1] = el.box_name(d.ents, b.id)
 			count("name")
+			if b.e.strs.name == "" then
+				count("unnamed")
+			end
 		end
 		if shown[b.id] and on(64) and el.CONTROLLERS[i.role] then
 			lines[#lines + 1] = inserts_short(der, b.e)
@@ -2487,10 +2594,14 @@ local function build_lines(y)
 		end
 	end
 	label_counts = counts
-	lines_n = #out
+	lines_n, thick_n = #out, #tris
 	if lines_n > 0 then
 		buildat.set_line_geometry(lines_node, out)
 		lines_node:GetComponent("CustomGeometry"):SetMaterial(0, flat_material)
+	end
+	if thick_n > 0 then
+		buildat.set_triangle_geometry(thick_node, tris)
+		thick_node:GetComponent("CustomGeometry"):SetMaterial(0, flat_material)
 	end
 end
 
@@ -2676,6 +2787,7 @@ function E.elec_overlay(line, dashed)
 	local aw, ao = dim_alphas()
 	dim_node.enabled = on and aw > 0
 	lines_node.enabled = on
+	thick_node.enabled = on
 	-- The whole subtree: .enabled is the node's own, and the labels are
 	-- its children (they showed in 3D and with Electrical off: a tester)
 	labels_node:SetDeepEnabled(on)
@@ -2736,7 +2848,9 @@ function E.elec_overlay(line, dashed)
 	end
 	local der = E.elec_derived()
 	-- (the zoom only while the symbols are the screen's size)
-	local key = gen .. ":" .. (st.el_sym > 0 and "" or mm_per_px()) .. ":" ..
+	-- (and while the lines are thicker than a pixel: their width is the
+	-- screen's)
+	local key = gen .. ":" .. (st.el_sym > 0 and line_px() == 1 and "" or mm_per_px()) .. ":" ..
 			tostring(S.layout) .. ":" .. cut .. ":" .. st.el_sym .. ":" ..
 			st.el_text .. ":" .. st.el_labels .. ":" .. st.el_warn .. ":" ..
 			st.el_circuit .. ":" .. st.el_exist .. ":" .. tostring(avoid)
@@ -2745,26 +2859,71 @@ function E.elec_overlay(line, dashed)
 		build_lines(y)
 	end
 	lines_node.enabled = lines_n > 0
+	thick_node.enabled = thick_n > 0
 	local accent = magic.Color(1.0, 0.6, 0.1)
+	-- A line as thick as the layer's (line_px), by lines side by side
+	local lw, k = line_px(), mm_per_px()
+	local function wide(ax, az, bx, bz, col)
+		local dx, dz = bx - ax, bz - az
+		local l = geom.len(dx, dz)
+		if lw <= 1 or l == 0 then
+			return line(ax, az, bx, bz, col)
+		end
+		local nx, nz = -dz / l * k, dx / l * k
+		for t = 0, lw - 1 do
+			local o = t - (lw - 1) / 2
+			line(ax + nx * o, az + nz * o, bx + nx * o, bz + nz * o, col)
+		end
+	end
 	-- The selection, where a drag has it: a run's points and the middles
 	-- of its segments (a point added there) on the floor it was drawn on
 	local dg = S.drag and S.drag.kind == "elec" and S.drag
-	local paths, _, drawn = plan_paths()
+	local paths, _, drawn, ends = plan_paths()
 	local here = {}
 	for _, b in ipairs(boxes_here()) do
 		here[b.id] = b
 	end
+	-- A box's ring: a stacked box's at its symbol; a dragged one's where it
+	-- goes; none for one on another floor (a riser's other end)
+	local ringed = {}
+	local function ring(id)
+		local x, z
+		if dg and dg.box == id then
+			x, z = el.box_xz(d.ents, {ints = dg.ints}, geom)
+		elseif here[id] then
+			x, z = here[id].x, here[id].z
+		end
+		if not x or ringed[id] then
+			return
+		end
+		ringed[id] = true
+		local s = 1.75 * sym_unit()
+		for t = 0, 15 do
+			local a0, a1 = t / 16 * 2 * math.pi, (t + 1) / 16 * 2 * math.pi
+			wide(x + s * math.cos(a0), z + s * math.sin(a0), x + s * math.cos(a1),
+					z + s * math.sin(a1), accent)
+		end
+	end
+	local function run_line(pts)
+		for j = 2, #pts do
+			wide(pts[j - 1][1], pts[j - 1][2], pts[j][1], pts[j][2], accent)
+		end
+	end
+	-- **What goes with the selection, highlighted as it is** (the user): a
+	-- selected run's two boxes, a selected box's runs
 	for id, kind in pairs(S.sel) do
 		local r = kind == "erun" and der.runs[id]
-		local pts = r and (dg and dg.run == id and dg.x and bowed(drag_pts(dg), r.rev) or
+		local e = d.ents[id]
+		local pts = r and (dg and dg.run == id and dg.x and
+				bowed(stack_ends(drag_pts(dg), here[e.ints.a], here[e.ints.b]), r.rev) or
 				drawn[id])
 		if pts then
-			local h = 6 * mm_per_px()
-			for j = 2, #pts do
-				line(pts[j - 1][1], pts[j - 1][2], pts[j][1], pts[j][2], accent)
-			end
+			local h = 6 * k
+			run_line(pts)
+			ring(e.ints.a)
+			ring(e.ints.b)
 			for _, hd in ipairs(paths[id] == r.pts and not dg and
-					handles(r) or {}) do
+					handles(r, ends[id]) or {}) do
 				if hd.pt then
 					for _, s in ipairs({{-h, -h, h, -h}, {h, -h, h, h}, {h, h, -h, h},
 							{-h, h, -h, -h}}) do
@@ -2775,19 +2934,15 @@ function E.elec_overlay(line, dashed)
 					line(hd.x, hd.z - h, hd.x, hd.z + h, accent)
 				end
 			end
-		elseif kind == "ebox" and d.ents[id] then
-			-- (a stacked box's at its symbol; a dragged one's where it goes)
-			local x, z = el.box_xz(d.ents, d.ents[id], geom)
-			if dg and dg.box == id then
-				x, z = el.box_xz(d.ents, {ints = dg.ints}, geom)
-			elseif here[id] then
-				x, z = here[id].x, here[id].z
-			end
-			local s = 1.75 * sym_unit()
-			for t = 0, 15 do
-				local a0, a1 = t / 16 * 2 * math.pi, (t + 1) / 16 * 2 * math.pi
-				line(x + s * math.cos(a0), z + s * math.sin(a0), x + s * math.cos(a1),
-						z + s * math.sin(a1), accent)
+		elseif kind == "ebox" and e then
+			ring(id)
+			if not (dg and dg.box == id) then
+				for rid, rp in pairs(drawn) do
+					local re = d.ents[rid]
+					if re.ints.a == id or re.ints.b == id then
+						run_line(rp)
+					end
+				end
 			end
 		end
 	end
@@ -2823,9 +2978,7 @@ function E.elec_overlay(line, dashed)
 				pts[#pts + 1] = {x, z}
 			end
 			if dr.layout == S.layout then
-				for j = 2, #pts do
-					line(pts[j - 1][1], pts[j - 1][2], pts[j][1], pts[j][2], accent)
-				end
+				run_line(stack_ends(pts, here[dr.a]))
 			end
 		end
 	end
@@ -2835,6 +2988,11 @@ function E.elec_overlay(line, dashed)
 		local r = not b and run_at(x, z)
 		if b or r then
 			world_label(x, 0, z - 24 * mm_per_px(), tip(b and b.id or r))
+		end
+		-- (a run pointed at: its boxes)
+		if r then
+			ring(d.ents[r].ints.a)
+			ring(d.ents[r].ints.b)
 		end
 	end
 end
@@ -3632,6 +3790,25 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		log:info(string.format("fp elec tool %s: %s, sel %s; panel %s; new box [%s] run [%s]",
 				arg, tostring(S.tool), sel, table.concat(up, ", "), box(S.elec),
 				run(S.elec.circuit, S.elec.route)))
+		-- The run being drawn, from which box; the keep checkboxes
+		local dr = S.elec.draw
+		log:info(string.format("fp elec draw %s: %s, keep run %s box %s", arg,
+				dr and (dr.chain and "chain from " or "from ") .. el.box_name(d.ents, dr.a) or "none",
+				tostring(S.elec.keep_run), tostring(S.elec.keep_box)))
+	elseif cmd == "texts" then
+		-- The layer's line width and its line and triangle vertices; each
+		-- label's text, a line's breaks as " / "
+		E.elec_overlay(function() end, function() end)
+		log:info(string.format("fp elec texts %s: lines %d px, %d line vertices, %d triangle vertices",
+				arg, line_px(), lines_n / 7, thick_n / 12))
+		local t = {}
+		for c = 0, labels_node:GetNumChildren() - 1 do
+			t[#t + 1] = labels_node:GetChild(c):GetComponent("Text3D").text:gsub("\n", " / ")
+		end
+		table.sort(t)
+		for _, l in ipairs(t) do
+			log:info("fp elec texts " .. arg .. ": " .. l)
+		end
 	elseif cmd == "labels" then
 		-- The plan's label nodes, and how many of them are enabled
 		local n, on = labels_node:GetNumChildren(), 0
