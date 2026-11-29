@@ -876,8 +876,11 @@ local page_text = accounts.page_text
 
 -- The plans ([FP_PLANS] 4): after the join, the ones this user may read,
 -- to open one or make a new one, which is theirs
+-- ([FP_PLAN_LIST] age: seconds since its last edit, -1 not known; star: 0
+-- none, a guest's, 1 off, 2 a favourite)
 local PLAN_ROWS = {"array", {"object", {"name", "string"}, {"owner", "string"},
-		{"role", "string"}, {"here", "int32_t"}}}
+		{"role", "string"}, {"here", "int32_t"}, {"age", "int32_t"},
+		{"star", "byte"}}}
 doc.plans = {}
 local auto_plan_done = false
 
@@ -954,6 +957,128 @@ end
 local ROLE_TEXT = {admin = "admin", owner = "yours", editor = "can edit",
 		viewer = "can read"}
 
+-- **The plan list** ([FP_PLAN_LIST]). What was typed in its field, the
+-- filter: kept over the page drawn again, as it is whenever someone opens
+-- a plan and the list comes again
+local plan_filter = ""
+-- And the list shown, whose scroll the next one keeps
+local plan_list = nil
+local ROW_H = 30
+local STAR = magic.cache:GetResource("Texture2D", "main/star.png")
+local AMBER, GREY = magic.Color(1.0, 0.75, 0.2), magic.Color(0.45, 0.45, 0.45)
+local DIM = magic.Color(0.7, 0.7, 0.7)
+
+-- An edit's age as people say it
+local function age_text(s)
+	if s < 0 then
+		return ""
+	elseif s < 60 then
+		return "just now"
+	elseif s < 3600 then
+		return math.floor(s / 60) .. " min ago"
+	elseif s < 86400 then
+		return math.floor(s / 3600) .. " h ago"
+	elseif s < 86400 * 365 then
+		return math.floor(s / 86400) .. " d ago"
+	end
+	return math.floor(s / (86400 * 365)) .. " y ago"
+end
+
+-- The plan opened last, then the favourites, then the rest; each part by
+-- the last edit, the newest first (one never timed last), then in the
+-- server's order: by name, a number in it by its value
+local function plans_in_order()
+	local last = buildat.storage_read("last_plan")
+	local rows, at = {}, {}
+	for i, p in ipairs(doc.plans) do
+		rows[i], at[p] = p, i
+	end
+	local function part(p)
+		return p.name == last and 0 or p.star == 2 and 1 or 2
+	end
+	local function age(p)
+		return p.age < 0 and math.huge or p.age
+	end
+	table.sort(rows, function(a, b)
+		if part(a) ~= part(b) then
+			return part(a) < part(b)
+		elseif age(a) ~= age(b) then
+			return age(a) < age(b)
+		end
+		return at[a] < at[b]
+	end)
+	return rows
+end
+
+-- A row: a click opens the plan, one on its star (an account's, not a
+-- guest's) makes it a favourite or no longer. `width` the row's inside;
+-- `wide` columns, else the name over the rest
+local function plan_row(list, p, width, wide)
+	local row = list:CreateChild("Button")
+	row:SetStyleAuto()
+	row:SetName("plan " .. p.name)
+	row:SetLayout(magic.LM_HORIZONTAL, 6, magic.IntRect(8, 0, 4, 0))
+	row:SetFixedSize(width, wide and ROW_H or ROW_H * 2 - 4)
+	local function cell(parent, s, w, color)
+		local c = parent:CreateChild("UIElement")
+		c:SetFixedWidth(w)
+		c.clipChildren = true
+		local t = c:CreateChild("Text")
+		t:SetStyleAuto()
+		t:SetText(s)
+		t:SetAlignment(magic.HA_LEFT, magic.VA_CENTER)
+		if color then
+			t:SetColor(color)
+		end
+		return c
+	end
+	local role = (ROLE_TEXT[p.role] or p.role) .. (p.owner ~= "" and
+			p.role ~= "owner" and ", " .. p.owner .. "'s" or "")
+	local here = p.here > 0 and p.here .. " here" or ""
+	local rest = width - 12 - (ROW_H + 6)
+	if wide then
+		cell(row, p.name, math.floor(rest * 0.46))
+		cell(row, role, math.floor(rest * 0.26), DIM)
+		cell(row, here, math.floor(rest * 0.1), DIM)
+		cell(row, age_text(p.age), math.floor(rest * 0.18) - 18, DIM)
+	else
+		local col = row:CreateChild("UIElement")
+		-- (each line a cell as high as a wide row's: in a lower one the
+		-- clip took an underscore's stroke)
+		col:SetLayout(magic.LM_VERTICAL, 0, magic.IntRect(0, 0, 0, 0))
+		cell(col, p.name, rest)
+		local more = {role}
+		for _, s in ipairs({here, age_text(p.age)}) do
+			if s ~= "" then
+				more[#more + 1] = s
+			end
+		end
+		cell(col, table.concat(more, ", "), rest, DIM)
+	end
+	if p.star > 0 then
+		local b = row:CreateChild("Button")
+		b:SetStyleAuto()
+		b:SetName("star " .. p.name)
+		b:SetFixedSize(ROW_H - 4, ROW_H - 4)
+		b:SetAlignment(magic.HA_LEFT, magic.VA_CENTER)
+		local s = b:CreateChild("BorderImage")
+		s.texture = STAR
+		s.blendMode = magic.BLEND_ALPHA
+		s:SetFixedSize(ROW_H - 12, ROW_H - 12)
+		s:SetAlignment(magic.HA_CENTER, magic.VA_CENTER)
+		s.color = p.star == 2 and AMBER or GREY
+		magic.SubscribeToEvent(b, "Released", function()
+			log:info("Plan star clicked: " .. p.name)
+			buildat.send_packet("fp:favourite", cereal.binary_output(
+					{text = p.name}, TEXT))
+		end)
+	end
+	magic.SubscribeToEvent(row, "Released", function()
+		open_plan(p.name, false)
+	end)
+	return row
+end
+
 local show_plans
 local in_picker_menu = false
 
@@ -999,10 +1124,12 @@ end
 
 show_plans = function(message)
 	in_picker_menu = false
+	-- (only while it is the page up: another page's window took its place)
+	local scrolled = doc.on_plans and plan_list and plan_list.viewPosition.y
 	if login_window then
 		login_window:Remove()
 	end
-	local w = page_window(420)
+	local w = page_window(640)
 	login_window = w
 	local function text(t, color)
 		page_text(w, t, color)
@@ -1041,30 +1168,16 @@ show_plans = function(message)
 			end)
 		end
 	end
-	-- The one this user was in last, first
-	local last = buildat.storage_read("plan")
-	local rows = {}
-	for _, p in ipairs(doc.plans) do
-		if p.name == last then
-			table.insert(rows, 1, p)
-		else
-			rows[#rows + 1] = p
-		end
-	end
-	for _, p in ipairs(rows) do
-		local label = p.name .. "  (" .. (ROLE_TEXT[p.role] or p.role) ..
-				(p.owner ~= "" and p.role ~= "owner" and ", " .. p.owner .. "'s" or
-				"") .. (p.here > 0 and ", " .. p.here .. " here" or "") .. ")"
-		button(label, function() open_plan(p.name, false) end)
-	end
-	if #rows == 0 then
-		text("There are no plans yet")
-	end
-	text("Or a new one, by name:")
-	local e = w:CreateChild("LineEdit")
+	-- [FP_PLAN_LIST] 6: the field filters the list as it is typed, and Enter
+	-- or New plan makes a plan of its name
+	text("Find a plan, or name a new one:")
+	local top = w:CreateChild("UIElement")
+	top:SetLayout(magic.LM_HORIZONTAL, 6, magic.IntRect(0, 0, 0, 0))
+	local e = top:CreateChild("LineEdit")
 	e:SetStyleAuto()
 	e.minHeight = 26
 	e.textSelectable = true
+	e:SetText(plan_filter)
 	local function create()
 		local n = e:GetText()
 		if n ~= "" then
@@ -1072,12 +1185,62 @@ show_plans = function(message)
 		end
 	end
 	magic.SubscribeToEvent(e, "TextFinished", create)
-	button("New plan", create)
+	accounts.page_button(top, "New plan", create)
+	-- 4: a row a plan in a list that scrolls (world_menu's ListView: the
+	-- wheel, its bar, a finger), its columns where the page is wide enough,
+	-- else the name over the rest
+	local list = w:CreateChild("ListView")
+	list:SetStyleAuto()
+	-- The page's inside less the list's bar and borders
+	local inner = w.width - 32 - list.verticalScrollBar.width - 8
+	local wide = inner >= 460
+	local rows = plans_in_order()
+	local function fill()
+		list:RemoveAllItems()
+		local want = plan_name(plan_filter):lower()
+		local shown = {}
+		for _, p in ipairs(rows) do
+			if p.name:lower():find(want, 1, true) then
+				shown[#shown + 1] = p
+				list:AddItem(plan_row(list, p, inner, wide))
+			end
+		end
+		-- What a check reads: the rows in order, a favourite starred
+		local names = {}
+		for i, p in ipairs(shown) do
+			names[i] = (p.star == 2 and "*" or "") .. p.name
+		end
+		log:info("Plan list (\"" .. plan_filter .. "\"): " .. #shown .. " of " ..
+				#rows .. ": " .. table.concat(names, ", "))
+		return #shown
+	end
+	local n = fill()
+	list:SetFixedHeight(0)
+	local empty = page_text(w, #rows == 0 and "There are no plans yet" or
+			"No plan has that in its name")
+	empty.visible = n == 0
+	magic.SubscribeToEvent(e, "TextChanged", function()
+		plan_filter = e:GetText()
+		n = fill()
+		empty.visible = n == 0
+	end)
 	button("Import a plan...", function() doc.show_import() end)
 	button("Groups...", function() doc.show_groups() end)
 	-- The basics, step by step ([FP_TUTORIAL])
 	button("Tutorial", function() doc.tutorial.start() end)
 	button("Menu...", picker_menu)
+	-- The list as high as its rows, up to the screen's room beside the
+	-- page's other lines, three rows at least.
+	-- simplified: measured once; a window resized meanwhile keeps it
+	local room = magic.ui.root.height - (w.height - list.height) - 16
+	local h = wide and ROW_H or ROW_H * 2 - 4
+	list:SetFixedHeight(math.max(math.min(#rows, 3) * h + 8,
+			math.min(room, #rows * h + 8)))
+	list.visible = #rows > 0
+	if scrolled then
+		list.viewPosition = magic.IntVector2(0, scrolled)
+	end
+	plan_list = list
 	e:SetFocus(true)
 end
 
@@ -1552,10 +1715,16 @@ buildat.sub_packet("fp:entered", function(data)
 	doc.in_plan = true
 	doc.view_restored = false
 	doc.backup = nil
-	-- A backup (its name begins with _) is not what a next join opens
+	-- A backup (its name begins with _) is not what a next join opens.
+	-- "plan" is what the next join opens, and Other plan... clears it;
+	-- "last_plan" stays, first in the plan list ([FP_PLAN_LIST] 1)
 	if doc.plan_name:sub(1, 1) ~= "_" then
 		buildat.storage_write("plan", doc.plan_name)
+		buildat.storage_write("last_plan", doc.plan_name)
 	end
+	-- The list's filter and scroll done with: a name typed for a new plan
+	-- was the filter
+	plan_filter, plan_list = "", nil
 	log:info("Entered the plan " .. doc.plan_name)
 	-- A check's copy of the first plan entered
 	local copy = buildat.get_env("BUILDAT_FP_COPY")
@@ -1603,17 +1772,39 @@ function doc.copy_plan(name)
 			TEXT))
 end
 
--- The name a copy is offered: the plan's own and _n, the lowest n no plan
--- has
+-- The name a copy is offered ([FP_PLAN_LIST] 6): the next version's, the
+-- first not taken -- a letter after a digit at the end the next letter
+-- ("_1e" -> "_1f"), else the last number one more ("_2" -> "_3", "v09" ->
+-- "v10"); with neither, or past z or 40 letters, the plan's own and _n,
+-- the lowest n no plan has. Taken in any case, as the server compares
+-- ([SECURITY_RUN_1])
 function doc.copy_name()
 	local taken = {}
 	for _, p in ipairs(doc.plans or {}) do
-		taken[p.name] = true
+		taken[p.name:lower()] = true
 	end
 	local base = doc.backup and doc.backup.of or
 			doc.plan_name ~= "" and doc.plan_name or "plan"
+	local name = base
+	while true do
+		local head, letter = name:match("^(.*%d)(%a)$")
+		local a, digits, b = name:match("^(.-)(%d+)(%D*)$")
+		if letter and letter:lower() ~= "z" then
+			name = head .. string.char(letter:byte() + 1)
+		elseif not letter and digits and #digits <= 9 then
+			local d = tostring(tonumber(digits) + 1)
+			name = a .. string.rep("0", #digits - #d) .. d .. b
+		else
+			break
+		end
+		if #name > 40 then
+			break
+		elseif not taken[name:lower()] then
+			return name
+		end
+	end
 	local n = 1
-	while taken[base .. "_" .. n] do
+	while taken[(base .. "_" .. n):lower()] do
 		n = n + 1
 	end
 	return base .. "_" .. n

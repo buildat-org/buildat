@@ -231,6 +231,8 @@ assert tools == ["list_plans", "get_plan", "edit", "undo", "get_derived",
     "get_view", "show"], tools
 pl = json.loads(call("list_plans"))
 assert [(p["name"], p["role"], p["here"]) for p in pl] == [("p1", "owner", 1)], pl
+# [FP_PLAN_LIST] its edit time (the save's, a minute at most ago) and no star
+assert abs(pl[0]["edited"] - time.time()) < 120 and pl[0]["favourite"] is False, pl
 p = plan(schema=True)
 assert p["can_edit"] and p["schema"]["ebox"]["ints"]["role"][:2] == [0, 8], p["schema"]["ebox"]
 lay = [e["id"] for e in p["entities"] if e["type"] == "layout"][0]

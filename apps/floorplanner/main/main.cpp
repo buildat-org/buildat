@@ -780,6 +780,9 @@ struct Plan
 	// Written to since the last backup, and when that was
 	bool m_changed = false;
 	int64_t m_last_backup = 0;
+	// [FP_PLAN_LIST] What flush() writes is an edit, timed in meta/edited:
+	// off for load()'s own fixes (a new plan's singletons, a migration)
+	bool m_edits = false;
 	// A backup opened to look at ([FP_BACKUPS]): the plan it is of, and
 	// when it was made. Everyone in it is a viewer, and it goes when it
 	// closes.
@@ -1028,6 +1031,8 @@ struct Plan
 		m_store->batch([&](){
 			// For the next open: changed since its last backup
 			m_store->set("meta/unbacked", "1");
+			if(m_edits)
+				m_store->set("meta/edited", itos((int64_t)time(nullptr)));
 			for(int32_t id : m_dirty){
 				ss_ key = "e/"+itos(id);
 				auto it = m_ents.find(id);
@@ -1766,6 +1771,40 @@ static bool valid_plan_name(const ss_ &name)
 	return true;
 }
 
+// [FP_PLAN_LIST] Names as a person orders them: case aside, and a run of
+// digits by its number ("v2" before "v10"); the bytes last, so that no
+// two names tie
+static bool name_less(const ss_ &a, const ss_ &b)
+{
+	size_t i = 0, j = 0;
+	while(i < a.size() && j < b.size()){
+		if(isdigit((unsigned char)a[i]) && isdigit((unsigned char)b[j])){
+			size_t ie = i, je = j;
+			while(ie < a.size() && isdigit((unsigned char)a[ie])) ie++;
+			while(je < b.size() && isdigit((unsigned char)b[je])) je++;
+			// The numbers without their leading zeros: the longer is larger
+			size_t is = i, js = j;
+			while(is + 1 < ie && a[is] == '0') is++;
+			while(js + 1 < je && b[js] == '0') js++;
+			if(ie - is != je - js)
+				return ie - is < je - js;
+			const int c = a.compare(is, ie - is, b, js, je - js);
+			if(c != 0)
+				return c < 0;
+			i = ie, j = je;
+			continue;
+		}
+		const int ca = tolower((unsigned char)a[i]),
+				cb = tolower((unsigned char)b[j]);
+		if(ca != cb)
+			return ca < cb;
+		i++, j++;
+	}
+	if(a.size() - i != b.size() - j)
+		return a.size() - i < b.size() - j;
+	return a < b;
+}
+
 struct Module: public interface::Module
 {
 	interface::Server *m_server;
@@ -1823,7 +1862,7 @@ struct Module: public interface::Module
 				"fp:preview", "fp:presence", "fp:export", "fp:import",
 				"fp:backups", "fp:open_backup", "fp:restore_backup",
 				"fp:set_editing", "fp:group", "fp:group_chat",
-				"fp:branch_point", "fp:agent"})
+				"fp:branch_point", "fp:agent", "fp:favourite"})
 			m_server->sub_event(this,
 					Event::t(ss_("network:packet_received/")+name));
 	}
@@ -1848,6 +1887,8 @@ struct Module: public interface::Module
 		EVENT_TYPEN("network:packet_received/fp:leave_plan", on_leave_plan,
 				network::Packet)
 		EVENT_TYPEN("network:packet_received/fp:copy_plan", on_copy_plan,
+				network::Packet)
+		EVENT_TYPEN("network:packet_received/fp:favourite", on_favourite,
 				network::Packet)
 		EVENT_TYPEN("network:packet_received/fp:branch_point", on_branch_point,
 				network::Packet)
@@ -1974,6 +2015,9 @@ struct Module: public interface::Module
 		if(!valid_plan_name(name))
 			return nullptr;
 		up_<Plan> plan(new Plan(m_server, name));
+		// [FP_PLAN_LIST] Its save file's time before this open writes
+		std::map<ss_, int64_t> mod;
+		plan_names(&mod);
 		storage::access(m_server, [&](storage::Interface *istorage){
 			plan->m_save = istorage->open(name);
 			if(plan->m_save){
@@ -2006,6 +2050,13 @@ struct Module: public interface::Module
 			close_save(plan.get());
 			return nullptr;
 		}
+		plan->flush();
+		plan->m_edits = true;
+		// A plan from before meta/edited: its file's time, before its close
+		// moves it whether or not it was edited (edited_s())
+		ss_ v;
+		if(!plan->m_store->get("meta/edited", v) && mod.count(name))
+			plan->m_store->set("meta/edited", itos(mod[name] / 1000000));
 		plan->find_images();
 		log_i(MODULE, "Opened the plan %s", cs(name));
 		Plan *p = plan.get();
@@ -2067,15 +2118,20 @@ struct Module: public interface::Module
 		return false;
 	}
 
-	sv_<ss_> plan_names()
+	// By name_less; `modified_us` gets each one's save file's time
+	sv_<ss_> plan_names(std::map<ss_, int64_t> *modified_us = nullptr)
 	{
 		sv_<ss_> names;
 		storage::access(m_server, [&](storage::Interface *istorage){
-			for(const storage::SaveInfo &i : istorage->list())
-				if(valid_plan_name(i.name))
-					names.push_back(i.name);
+			for(const storage::SaveInfo &i : istorage->list()){
+				if(!valid_plan_name(i.name))
+					continue;
+				names.push_back(i.name);
+				if(modified_us)
+					(*modified_us)[i.name] = i.modified_us;
+			}
 		});
-		std::sort(names.begin(), names.end());
+		std::sort(names.begin(), names.end(), name_less);
 		return names;
 	}
 
@@ -2087,6 +2143,7 @@ struct Module: public interface::Module
 		ss_ owner;
 		std::map<ss_, ss_> roles; // name -> editor or viewer
 		uint64_t bytes = 0;       // a closed plan's, as last closed
+		int64_t edited = 0;       // Plan::flush()'s meta/edited; 0 none
 	};
 
 	PlanMeta read_meta(storage::Store *store, const ss_ &name)
@@ -2096,6 +2153,8 @@ struct Module: public interface::Module
 		ss_ v;
 		if(store->get("meta/owner", v))
 			m.owner = v;
+		if(store->get("meta/edited", v))
+			m.edited = atoll(v.c_str());
 		for(const ss_ &key : store->list("role/"))
 			if(store->get(key, v))
 				m.roles[key.substr(5)] = v;
@@ -2309,18 +2368,114 @@ struct Module: public interface::Module
 		ss_ owner;
 		ss_ role;       // the user's
 		int32_t here = 0;
+		// [FP_PLAN_LIST] Seconds since its last edit, -1 not known; and its
+		// star: 0 none (no account to keep it), 1 off, 2 a favourite
+		int32_t age = -1;
+		uint8_t star = 0;
 		template<class Archive>
 		void serialize(Archive &archive){
-			archive(name, owner, role, here);
+			archive(name, owner, role, here, age, star);
 		}
 	};
+
+	// [FP_PLAN_LIST] When a plan was last edited, unix seconds, 0 not known:
+	// its meta/edited (Plan::flush(), each second while it is edited;
+	// open_plan() gives a plan from before the key its file's time). One
+	// not opened since, or made and never edited, by its save file's time
+	// (SaveInfo::modified_us), which moves only when the save is
+	// checkpointed: at its close, edited or not
+	int64_t edited_s(const PlanMeta &m, const std::map<ss_, int64_t> &mod)
+	{
+		if(m.edited > 0)
+			return m.edited;
+		auto it = mod.find(m.name);
+		return it == mod.end() ? 0 : it->second / 1000000;
+	}
+
+	// [FP_PLAN_LIST] **The favourites, per account**: a line a plan, in the
+	// _groups save's store "fav" under the account's name. A guest (a name
+	// no account has) keeps none
+	bool keeps_favourites(const ss_ &user)
+	{
+		bool yes = false;
+		accounts::access(m_server, [&](accounts::Interface *i){
+			yes = i->exists(user);
+		});
+		return yes;
+	}
+	set_<ss_> favourites(const ss_ &user)
+	{
+		set_<ss_> out;
+		ss_ v;
+		if(m_groups_save->store("fav")->get(user, v)){
+			std::istringstream is(v);
+			for(ss_ line; std::getline(is, line);)
+				out.insert(line);
+		}
+		return out;
+	}
+	// Kept to the plans there are: a deleted plan's star goes at the next
+	// change, and a plan made again of its name starts without
+	void set_favourites(const ss_ &user, const set_<ss_> &favs)
+	{
+		ss_ v;
+		for(const ss_ &n : plan_names())
+			if(favs.count(n))
+				v += n+"\n";
+		storage::Store *store = m_groups_save->store("fav");
+		if(v.empty())
+			store->remove(user);
+		else
+			store->set(user, v);
+	}
+	void drop_stars(const ss_ &plan)
+	{
+		for(const ss_ &user : m_groups_save->store("fav")->list("")){
+			set_<ss_> favs = favourites(user);
+			if(favs.erase(plan))
+				set_favourites(user, favs);
+		}
+	}
+
+	// A star on a plan or off, by its user on the plans page, who gets the
+	// list again on each client there
+	void on_favourite(const network::Packet &packet)
+	{
+		auto it = m_peers.find(packet.sender);
+		ss_ name;
+		if(it == m_peers.end() || it->second.name.empty() ||
+				!unpack(packet.data, name) || !spend_msg(packet.sender, 20))
+			return;
+		const ss_ user = it->second.name;
+		if(!keeps_favourites(user))
+			return;
+		const sv_<ss_> names = plan_names();
+		if(std::find(names.begin(), names.end(), name) == names.end() ||
+				role_in(plan_meta(name), user).empty())
+			return;
+		set_<ss_> favs = favourites(user);
+		const bool on = !favs.erase(name);
+		if(on)
+			favs.insert(name);
+		set_favourites(user, favs);
+		log_i(MODULE, "%s: %s %s a favourite", cs(user), cs(name),
+				on ? "made" : "no longer");
+		for(auto &pair : m_peers)
+			if(pair.second.name == user && pair.second.plan.empty())
+				send_plans(pair.first);
+	}
 
 	// The plans a user may read, to open one or make one ([FP_PLANS] 4)
 	void send_plans(network::PeerId peer)
 	{
 		const ss_ user = m_peers[peer].name;
+		std::map<ss_, int64_t> mod;
+		const sv_<ss_> names = plan_names(&mod);
+		const bool stars = keeps_favourites(user);
+		const set_<ss_> favs = stars ? favourites(user) : set_<ss_>();
+		const int64_t now = (int64_t)time(nullptr);
 		sv_<PlanRow> rows;
-		for(const ss_ &name : plan_names()){
+		for(const ss_ &name : names){
 			PlanMeta m = plan_meta(name);
 			PlanRow row;
 			row.name = name;
@@ -2332,6 +2487,10 @@ struct Module: public interface::Module
 				if(pair.second.plan == name && !pair.second.name.empty() &&
 						!pair.second.camera)
 					row.here++;
+			const int64_t e = edited_s(m, mod);
+			row.age = e > 0 ? (int32_t)std::max<int64_t>(0,
+					std::min<int64_t>(now - e, INT32_MAX)) : -1;
+			row.star = !stars ? 0 : favs.count(name) ? 2 : 1;
 			rows.push_back(row);
 		}
 		send(peer, "fp:plans", pack(rows));
@@ -3260,6 +3419,7 @@ struct Module: public interface::Module
 				istorage->remove(bp_name(name));
 			});
 			log_i(MODULE, "%s deleted the plan %s", cs(by), cs(name));
+			drop_stars(name);
 			for(auto &pair : m_groups)
 				if(pair.second.shares.erase(name))
 					save_group(pair.first);
@@ -4183,9 +4343,11 @@ struct Module: public interface::Module
 			});
 			for(auto &pair : m_groups)
 				pair.second.shares.erase(name);
+			drop_stars(name);
 			log_i(MODULE, "The plan %s of the deleted account %s deleted",
 					cs(name), cs(gone));
 		}
+		m_groups_save->store("fav")->remove(gone);
 		// Its roles in the others' plans: the name is free again, and a new
 		// account of it got them ([SECURITY_RUN_3])
 		for(const ss_ &name : plan_names()){
@@ -4772,8 +4934,10 @@ struct Module: public interface::Module
 			{"list_plans",
 				"The floor plans your account may open: name, owner, your role "
 				"(owner, admin, editor or viewer: an editor's, owner's or admin's "
-				"agent edits, a viewer's reads) and how many people are in each "
-				"now. Every other tool takes one of these names as `plan`.",
+				"agent edits, a viewer's reads), how many people are in each "
+				"now, when it was last edited (unix seconds, 0 not known) and "
+				"whether your account starred it as a favourite. Every other "
+				"tool takes one of these names as `plan`.",
 				R"({"type": "object", "properties": {}})"},
 			{"get_plan",
 				"A plan's entities as JSON: {plan, role, can_edit, entities: [{id, "
@@ -4967,7 +5131,10 @@ struct Module: public interface::Module
 		};
 		if(name == "list_plans"){
 			json::Value list = json::array();
-			for(const ss_ &n : plan_names()){
+			std::map<ss_, int64_t> mod;
+			const sv_<ss_> names = plan_names(&mod);
+			const set_<ss_> favs = favourites(at.name);
+			for(const ss_ &n : names){
 				const PlanMeta m = plan_meta(n);
 				const ss_ role = role_in(m, at.name, at.scope == "admin");
 				if(role.empty())
@@ -4981,6 +5148,8 @@ struct Module: public interface::Module
 					here += p.second.plan == n && !p.second.camera &&
 							!p.second.name.empty();
 				o.set("here", here);
+				o.set("edited", edited_s(m, mod));
+				o.set("favourite", favs.count(n) != 0);
 				list.append(o);
 			}
 			c.text = list.stringify();
