@@ -71,7 +71,7 @@ EOF
 		ep lighting "\"$lt\""
 		ep weather_fade 0
 		ep cloud_cover 0.2
-		echo "keypress V"
+		echo "keypress N"
 		echo "frames 5"
 		ep time 12
 		shot noon

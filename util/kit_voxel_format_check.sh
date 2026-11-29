@@ -139,7 +139,7 @@ keypress F6
 wait_log 10000 kit editor: state: 1 entities, 0 to undo
 event kit_edit {"op": "stop"}
 wait_log 10000 kit editor: the server is Ended (by kitboss)
-keypress v
+keypress n
 wait_log 10000 kit editor: in hand
 mouse_wheel 1
 wait_log 5000 kit editor: in hand
@@ -157,7 +157,7 @@ mouse_wheel 1
 wait_log 5000 kit editor: tint
 keyup ctrl
 keyup shift
-keypress v
+keypress n
 mouse_wheel -1
 wait_log_absent 1000 kit editor: in hand
 EOF

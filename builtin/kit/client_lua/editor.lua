@@ -56,7 +56,7 @@
 --     own selection moves nothing), Shift+Tab the other way
 --   - **The panel** (left; [KIT_EDITOR_PANELS]): its tabs are the tools,
 --     each tab's body (it scrolls) the tool's options -- Place,
---     Terrain (T), Voxels (V); Box (B), Entities, Items and Sounds, in
+--     Terrain (T), Voxels (N; V is push-to-talk, [VOICE_CHAT]); Box (B), Entities, Items and Sounds, in
 --     two rows
 --     ([KIT_TABS_TWO_ROWS]); the tabs and the 3D camera as the builder
 --     left them in the project, kit.remember ([WB_EDITOR_VIEW_MEMORY]).

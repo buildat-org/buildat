@@ -1355,7 +1355,7 @@ click Button "Delete"
 wait_log_any 5000 kit editor: state: 5 entities, 9 to undo
 click Button "Undo"
 wait_log_any 5000 kit editor: state: 6 entities, 8 to undo
-keypress V
+keypress N
 wait_log 5000 kit editor: tool voxels
 keypress F2
 wait_log 5000 kit editor: the view is 3D
@@ -1828,7 +1828,7 @@ wait_log_any 10000 kit editor: edit rights: yes
 keypress F6
 wait_log 10000 kit editor: state:
 event wb_column
-keypress V
+keypress N
 wait_log 5000 kit editor: tool voxels
 keypress F3
 wait_log 5000 kit editor: the view is Walk
@@ -1950,7 +1950,7 @@ wait_log_any 30000 heightmap: terrain built
 wait_log_any 10000 kit editor: edit rights: yes
 keypress F6
 wait_log 10000 kit editor: state:
-keypress V
+keypress N
 wait_log 5000 kit editor: tool voxels
 keypress F3
 wait_log 5000 kit editor: the view is Walk
