@@ -160,9 +160,13 @@ static void give_compile_slot(int fd)
 #endif
 }
 
-// The memory the system says is available, in bytes; -1 if unknown
+// The memory the system says is available, in bytes; -1 if unknown.
+// BUILDAT_COMPILE_MEMORY_MB stands for it (the checks of a small box).
 static int64_t available_memory()
 {
+	if(const char *v = getenv("BUILDAT_COMPILE_MEMORY_MB"))
+		if(*v)
+			return atoll(v) * 1024 * 1024;
 #ifdef _WIN32
 	MEMORYSTATUSEX ms;
 	ms.dwLength = sizeof ms;
@@ -1028,7 +1032,51 @@ struct CState: public State, public interface::Server
 		ss_ extra_cxxflags;
 		ss_ extra_ldflags;
 		bool skip_compile = false;
+		int64_t peak = 0;  // the compile's estimated peak memory, bytes
 	};
+
+	// [MODULE_COMPILE_MEMORY] A GCC's garbage collector collects when its
+	// heap has grown by ggc-min-expand percent past ggc-min-heapsize KiB,
+	// both picked by GCC from the RAM or rlimit up to 1 GB of it: 100 and
+	// 131072 on any box past that, so a 1.5 GB VM compiled kit.cpp at
+	// 2.53 GB, thrashed for 30 min and was killed. These two took it to
+	// 1.4-1.45 GB, 71 s to 81-96 s (GCC 15.2). On the command line only, never
+	// in the module hash: the .so is the same (but ~64 bytes of recorded
+	// command line), and a prebuilt cache has to match on any box.
+	static constexpr const char *ggc_params =
+			" --param ggc-min-expand=10 --param ggc-min-heapsize=65536";
+	// What a compile of job needs with avail bytes (-1 unknown) left for it
+	int64_t compile_need(const BuildJob &job, int64_t avail)
+	{
+		// simplified: the params below 4 GiB available, for any module; a
+		// small one would fit without them, but a GCC grows into the
+		// memory its collector lets it, and the cost is time alone
+		const bool params = m_compiler->gcc && avail >= 0 &&
+				avail < 4096LL * 1024 * 1024;
+		// simplified: one ratio for every module; measured kit 0.57 (2472
+		// to 1408 MiB, 71 to 81 s), voxelworld, accounts and network
+		// 0.65-0.67, the ones under 50 KiB 0.63-0.83 (sample_kit's 16
+		// modules, 2026-11-29). 0.60 is within ~10 % of each.
+		return params ? job.peak / 100 * 60 : job.peak;
+	}
+	// The params added to job's flags if avail asks for them, said; and
+	// a warning if even so it does not fit. Compiled anyway: the estimate
+	// is coarse, and a refusal would be a start that never happens.
+	void fit_compile_to_memory(const ss_ &name, BuildJob &job, int64_t avail)
+	{
+		const int64_t need = compile_need(job, avail);
+		if(need != job.peak){
+			job.extra_cxxflags += ggc_params;
+			log_i(MODULE, "%s: compiled with%s: %lld MiB available for it, "
+					"under 4096; its estimated peak %lld MiB, not %lld",
+					cs(name), ggc_params, (long long)(avail >> 20),
+					(long long)(need >> 20), (long long)(job.peak >> 20));
+		}
+		if(avail >= 0 && need > avail)
+			log_w(MODULE, "%s: its compile's estimated peak, %lld MiB, is past "
+					"the %lld MiB available; compiling it anyway, alone",
+					cs(name), (long long)(need >> 20), (long long)(avail >> 20));
+	}
 
 	// A .hash file: the build's key in hex, then a line naming the compiler
 	// that built it. A compiler change is a rebuild, but for a build made to
@@ -1129,6 +1177,28 @@ struct CState: public State, public interface::Server
 					files_to_hash.push_back(i);
 			}
 		}
+		// [MODULE_COMPILE_MEMORY] The compile's peak from the size of the
+		// module's own sources, those under its directory; the engine's
+		// headers are about the same for every module, the floor.
+		// simplified: two constants fitted at -O1 -g1 with GCC 15.2
+		// (2026-11-29, /usr/bin/time's peak of sample_kit's 16 modules):
+		// kit 2057 KiB 2472 MiB, voxelworld 247 KiB 497 MiB, accounts
+		// 208 KiB 464 MiB, network 116 KiB 367 MiB, the ones under 50 KiB
+		// 145-312 MiB. Within ~10 % from 100 KiB up, the small ones' floor
+		// above theirs. Refit them, or keep each module's measured peak
+		// as compile_times.txt keeps its time, if they misjudge.
+		int64_t own_bytes = 0;
+		for(const ss_ &p : files_to_hash){
+			if(p.compare(0, info.path.size() + 1, info.path+"/") != 0)
+				continue;
+			std::ifstream f(p, std::ios::binary | std::ios::ate);
+			if(f.good())
+				own_bytes += (int64_t)f.tellg();
+		}
+		const int64_t peak = 250LL * 1024 * 1024 + own_bytes * 1150;
+		log_d(MODULE, "%s: %lld KiB of its own sources, its compile's "
+				"estimated peak %lld MiB", cs(info.name),
+				(long long)(own_bytes >> 10), (long long)(peak >> 20));
 		// The flags go in too; without them a cache built with others is kept
 		// and silently used
 		ss_ content_hash = hash_files(files_to_hash, flags_key);
@@ -1236,6 +1306,7 @@ struct CState: public State, public interface::Server
 		job.extra_cxxflags = extra_cxxflags;
 		job.extra_ldflags = extra_ldflags;
 		job.skip_compile = skip_compile;
+		job.peak = peak;
 		return job;
 	}
 
@@ -1292,6 +1363,8 @@ struct CState: public State, public interface::Server
 
 		BuildJob job = plan_build_u(info, includes);
 		const bool skip_compile = job.skip_compile;
+		if(!skip_compile)
+			fit_compile_to_memory(info.name, job, available_memory());
 
 		// The status line a start is read by ([START_PROGRESS]): the
 		// client's waiting screen tails the log for "STATUS ", and a
@@ -1627,26 +1700,15 @@ struct CState: public State, public interface::Server
 		if(todo.size() < 2)
 			return true;
 		// The longest first, so it is not the one left running alone at the
-		// end. simplified: the source file's size stands for the compile's
-		// time; the last compile's time per module if it misjudges
-		auto size_of = [](const ss_ &path){
-			std::ifstream f(path, std::ios::binary | std::ios::ate);
-			return f.good() ? (int64_t)f.tellg() : (int64_t)0;
-		};
-		sm_<ss_, int64_t> sizes;
-		for(auto &item : todo)
-			sizes[item.first] = size_of(item.second.init_cpp_path);
+		// end. simplified: the estimated peak, which goes by the sources'
+		// size, stands for the compile's time; the last compile's time per
+		// module if it misjudges
 		std::stable_sort(todo.begin(), todo.end(),
 				[&](const std::pair<ss_, BuildJob> &a,
 						const std::pair<ss_, BuildJob> &b){
-					return sizes[a.first] > sizes[b.first];
+					return a.second.peak > b.second.peak;
 				});
 
-		// One compiler's peak: builtin/luanti's, the largest, measured
-		// 860 MB with /usr/bin/time (2026-10-04), rounded up.
-		// simplified: one fixed peak for every module; per-module peaks if
-		// this holds back too much
-		const int64_t peak = 1024LL * 1024 * 1024;
 		// What is left free besides; BUILDAT_COMPILE_RESERVE_MB raises it
 		// (the check of the one-at-a-time path does)
 		int64_t reserve = 1024LL * 1024 * 1024;
@@ -1659,7 +1721,7 @@ struct CState: public State, public interface::Server
 
 		std::mutex mutex;
 		std::condition_variable cv;
-		std::set<ss_> running;
+		sm_<ss_, int64_t> running;  // and each one's estimated need
 		size_t most_running = 0;
 		size_t done = 0;
 		ss_ failed;
@@ -1709,8 +1771,8 @@ struct CState: public State, public interface::Server
 					(int)std::min(100.0, 100 * part / total));
 			said_us = now;
 			ss_ names;
-			for(const ss_ &name : running)
-				names += (names.empty() ? "" : ", ") + name;
+			for(auto &pair : running)
+				names += (names.empty() ? "" : ", ") + pair.first;
 			log_i(MODULE, "STATUS Compiling %s (%zu of %zu, %d%%)",
 					cs(names), done + running.size(), todo.size(), said_percent);
 		};
@@ -1728,20 +1790,25 @@ struct CState: public State, public interface::Server
 		open_compile_slots();
 		for(auto &item : todo){
 			std::unique_lock<std::mutex> lock(mutex);
-			// The running ones counted again on purpose: one just started
-			// has not reached its peak
+			// [MODULE_COMPILE_MEMORY] The running ones' estimates taken off
+			// what is available, on purpose: one just started has not
+			// reached its peak. One alone always starts.
 			int slot = -1;
+			int64_t avail = -1;
 			for(;;){
+				avail = available_memory();
+				for(auto &pair : running)
+					if(avail >= 0)
+						avail = std::max((int64_t)0, avail - pair.second);
 				if(!failed.empty() || running.empty())
 					break;
 				if(running.size() >= max_running){
 					held_by = "the cores";
 				} else {
-					const int64_t avail = available_memory();
-					if(avail >= 0 && avail <
-							(int64_t)(running.size() + 1) * peak + reserve){
+					if(avail >= 0 &&
+							avail < compile_need(item.second, avail) + reserve){
 						held_by = "memory ("+itos(avail / 1024 / 1024)+
-								" MiB available)";
+								" MiB available besides the running ones)";
 					} else if((slot = take_compile_slot()) >= 0){
 						break;
 					} else {
@@ -1754,7 +1821,8 @@ struct CState: public State, public interface::Server
 			}
 			if(!failed.empty())
 				break;
-			running.insert(item.first);
+			fit_compile_to_memory(item.first, item.second, avail);
+			running[item.first] = compile_need(item.second, avail);
 			most_running = std::max(most_running, running.size());
 			started_us[item.first] = interface::os::time_us();
 			status();

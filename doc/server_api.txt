@@ -23,9 +23,15 @@ and builtin/client_data ship to the client. Modules under builtin/ are the
 engine's own; an app's are under apps/<app>/. The engine loads
 builtin/loader first, and it reads the rest. Once the load order is
 known, the modules whose build is not current are compiled side by side,
-the largest first, on at most half the usable cores. Each further
-compiler starts only while free memory covers 1 GiB for each running one
-plus a 1 GiB reserve (BUILDAT_COMPILE_RESERVE_MB raises it), and each one
+the largest first, on at most half the usable cores. Each compile's peak
+memory is estimated from the size of the module's own sources; a further
+compiler starts only while the available memory, less the running ones'
+estimates, covers its estimate plus a 1 GiB reserve
+(BUILDAT_COMPILE_RESERVE_MB raises it; BUILDAT_COMPILE_MEMORY_MB stands
+for the available memory). Under 4 GiB a GCC is given --param
+ggc-min-expand=10 --param ggc-min-heapsize=65536 (kit.cpp 2.5 GB to
+1.4 GB, 15-35 % more time; not in the module hash), and a compile that
+does not fit even alone is warned of and run anyway. Each one
 beyond a server's first needs one of the half-the-cores slots that all of
 the user's servers share (/tmp/buildat-compile-<uid>, or
 BUILDAT_COMPILE_SLOTS; with none usable, one at a time). Loading and
