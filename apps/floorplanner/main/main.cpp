@@ -1207,11 +1207,20 @@ struct Plan
 			}
 		}
 
-		// Every reference of what changed points at what it may
+		// Every reference of what changed points at what it may, all of them
+		// before any rule: a rule looks at other entities (a box at its
+		// runs, their other ends), which may be in this batch, unchecked
 		for(int32_t id : changed){
 			if(deleted.count(id))
 				continue;
 			ss_ err = check_refs(m_ents[id]);
+			if(!err.empty())
+				return rollback(err);
+		}
+		for(int32_t id : changed){
+			if(deleted.count(id))
+				continue;
+			ss_ err = check_rules(m_ents[id]);
 			if(!err.empty())
 				return rollback(err);
 		}
@@ -1344,6 +1353,12 @@ struct Plan
 					return e.type+"."+f.name+" holds an id twice";
 			}
 		}
+		return "";
+	}
+
+	// What an entity whose references hold must also be
+	ss_ check_rules(const Entity &e)
+	{
 		if(e.type == "wall" && e.ints.at("a") == e.ints.at("b"))
 			return "A wall needs two different nodes";
 		if(e.type == "instance"){
