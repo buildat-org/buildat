@@ -26,6 +26,14 @@ namespace rccpp
 		virtual bool compile(const std::string &in_path,
 				const std::string &out_path,
 				const ss_ &extra_cxxflags, const ss_ &extra_ldflags) = 0;
+		// [KIT_CPP_SPLIT] A module of several units: each compiled to an
+		// object (-c; a .c as C), then the objects linked as compile() links.
+		// What the compiler said goes to log_path. Thread-safe as compile().
+		virtual bool compile_unit(const ss_ &in_path, const ss_ &obj_path,
+				const ss_ &extra_cxxflags, const ss_ &log_path) = 0;
+		virtual bool link(const sv_<ss_> &obj_paths, const ss_ &out_path,
+				const ss_ &extra_cxxflags, const ss_ &extra_ldflags,
+				const ss_ &log_path) = 0;
 
 		// What says which compiler this is, for the build cache: --version's
 		// first line, less the program's name a path or a symlink changes.

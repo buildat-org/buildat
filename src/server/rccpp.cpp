@@ -109,41 +109,97 @@ struct CCompiler: public Compiler
 	{
 	}
 
-	bool compile(const std::string &in_path, const std::string &out_path,
-			const ss_ &extra_cxxflags, const ss_ &extra_ldflags)
+	bool no_compiler(const ss_ &in_path)
 	{
-		if(m_compiler_command.empty()){
-			// [LUANTI_BUILD]: the archive without a compiler
-			log_e(MODULE, "%s: no C++ compiler, and this module is not "
-					"prebuilt in the cache: a game with C++ modules that are "
-					"not prebuilt needs one (on Linux, the system's c++; on "
-					"Windows, the full archive's compiler/)", cs(in_path));
+		if(!m_compiler_command.empty())
 			return false;
-		}
-		// Every path quoted: a space in one split it ([WIN_INSTALL_SPACE])
-		using interface::process::quote_arg;
-		ss_ command = quote_arg(m_compiler_command);
-		// Without an -O flag gcc defaults to -O0, which for a voxel module is
-		// the difference between an array access and a function call per
-		// voxel. Modules are compiled once at startup, so the extra compile
-		// time is paid once and the code runs for the life of the server.
+		// [LUANTI_BUILD]: the archive without a compiler
+		log_e(MODULE, "%s: no C++ compiler, and this module is not "
+				"prebuilt in the cache: a game with C++ modules that are "
+				"not prebuilt needs one (on Linux, the system's c++; on "
+				"Windows, the full archive's compiler/)", cs(in_path));
+		return true;
+	}
+
+	// The compiler, the fixed flags and extra_cxxflags. Every path quoted: a
+	// space in one split it ([WIN_INSTALL_SPACE])
+	ss_ command_start(const ss_ &extra_cxxflags)
+	{
+		ss_ command = interface::process::quote_arg(m_compiler_command);
 		command += " "+cxxflags_fixed();
 		if(extra_cxxflags != "")
 			command += ss_()+" "+extra_cxxflags;
-
+		return command;
+	}
+	ss_ include_flags()
+	{
+		ss_ r;
 		for(const std::string &dir : include_directories)
-			command += " -I"+quote_arg(dir);
+			r += " -I"+interface::process::quote_arg(dir);
+		return r;
+	}
+	ss_ library_flags()
+	{
+		ss_ r;
 		for(const std::string &dir : library_directories)
-			command += " -L"+quote_arg(dir);
+			r += " -L"+interface::process::quote_arg(dir);
+		return r;
+	}
+	ss_ link_end(const ss_ &extra_ldflags)
+	{
+		ss_ r;
+		if(extra_ldflags != "")
+			r += ss_()+" "+extra_ldflags;
+		for(const std::string &lib : libraries) r += " "+lib;
+		return r;
+	}
 
+	bool compile(const std::string &in_path, const std::string &out_path,
+			const ss_ &extra_cxxflags, const ss_ &extra_ldflags)
+	{
+		if(no_compiler(in_path))
+			return false;
+		using interface::process::quote_arg;
+		ss_ command = command_start(extra_cxxflags) + include_flags() +
+				library_flags();
 		command += " -o"+quote_arg(out_path);
 		command += " "+quote_arg(in_path);
+		command += link_end(extra_ldflags);
+		return run(command, out_path, out_path + ".compile.log");
+	}
 
-		if(extra_ldflags != "")
-			command += ss_()+" "+extra_ldflags;
+	bool compile_unit(const ss_ &in_path, const ss_ &obj_path,
+			const ss_ &extra_cxxflags, const ss_ &log_path)
+	{
+		if(no_compiler(in_path))
+			return false;
+		using interface::process::quote_arg;
+		ss_ command = command_start(extra_cxxflags) + include_flags();
+		command += " -c -o"+quote_arg(obj_path);
+		const bool c = in_path.size() > 2 &&
+				in_path.compare(in_path.size() - 2, 2, ".c") == 0;
+		command += (c ? " -x c " : " ")+quote_arg(in_path);
+		return run(command, obj_path, log_path);
+	}
 
-		for(const std::string &lib : libraries) command += " "+lib;
+	bool link(const sv_<ss_> &obj_paths, const ss_ &out_path,
+			const ss_ &extra_cxxflags, const ss_ &extra_ldflags,
+			const ss_ &log_path)
+	{
+		if(no_compiler(out_path))
+			return false;
+		using interface::process::quote_arg;
+		ss_ command = command_start(extra_cxxflags) + library_flags();
+		command += " -o"+quote_arg(out_path);
+		for(const ss_ &obj : obj_paths)
+			command += " "+quote_arg(obj);
+		command += link_end(extra_ldflags);
+		return run(command, out_path, log_path);
+	}
 
+	// command run, what it said in log_path; out_path is the file it makes
+	bool run(const ss_ &command, const ss_ &out_path, const ss_ &log_path)
+	{
 		interface::process::ExecOptions exec_opts;
 #ifdef _WIN32
 		// If compiler_command looks like a path, add the directory part of it to
@@ -178,7 +234,7 @@ struct CCompiler: public Compiler
 		// into the log at warning when the build failed: a box with no
 		// console had "Failed to build module" and nothing else
 		// ([WIN8_START] 9)
-		exec_opts.output_path = out_path + ".compile.log";
+		exec_opts.output_path = log_path;
 		int exit_status = interface::process::shell_exec(command, exec_opts);
 		// [WIN_PACKAGE_052] gcc's own start of one of its programs failing
 		// ("cannot execute 'as'" / "...cc1plus.exe': CreateProcess"), the
