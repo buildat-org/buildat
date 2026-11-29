@@ -693,6 +693,9 @@ struct Peer
 
 static const double OPS_PER_SECOND = 400;
 static const double OPS_BURST = 4000;
+// An edit's rule checks cost an operation this much of their work
+// (Plan::m_check_work): the burst covers the most an edit may take
+static const double CHECK_WORK_AN_OP = 25000;
 // A presence or a preview costs 1 (a drag sends both at its frame rate), a
 // chat line 20, an export 100: five lines a second, one export a second
 static const double MSGS_PER_SECOND = 100;
@@ -760,6 +763,22 @@ struct Plan
 	storage::Store *m_store = nullptr;
 
 	std::map<int32_t, Entity> m_ents;
+	// What apply()'s rule checks looked at, an entity or a room's corner a
+	// unit: an edit past MAX_CHECK_WORK is refused, and an editor pays for
+	// it (CHECK_WORK_AN_OP), as a batch of big rooms and long runs on the
+	// floor costs seconds of the module's thread
+	static constexpr uint64_t MAX_CHECK_WORK = 50000000;
+	uint64_t m_check_work = 0;
+	// The rooms' outlines, made once an apply() by cavity_at()
+	struct RoomShape
+	{
+		const Entity *room;
+		int32_t layout;
+		double area, x0, z0, x1, z1;
+		sv_<std::pair<double, double>> pts;
+	};
+	sv_<RoomShape> m_shapes;
+	bool m_shapes_made = false;
 	// Each voxel volume's voxels: the cell, packed as voxel_key() does, to
 	// the palette entry it is made of. Kept when its definition is deleted,
 	// so an undo that restores the definition gets them back.
@@ -1005,19 +1024,22 @@ struct Plan
 	// and voxels as stored, and its pictures
 	// simplified: the stored size by its parts, not the database file's,
 	// which does not shrink when things are deleted; backups uncounted
+	static uint64_t ent_bytes(const Entity &e)
+	{
+		uint64_t n = 16 + e.type.size();
+		for(auto &i : e.ints)
+			n += i.first.size() + 4;
+		for(auto &t : e.strs)
+			n += t.first.size() + t.second.size();
+		for(auto &l : e.lists)
+			n += l.first.size() + 4 * l.second.size();
+		return n;
+	}
 	uint64_t bytes()
 	{
 		uint64_t n = m_images_bytes;
-		for(auto &pair : m_ents){
-			const Entity &e = pair.second;
-			n += 16 + e.type.size();
-			for(auto &i : e.ints)
-				n += i.first.size() + 4;
-			for(auto &t : e.strs)
-				n += t.first.size() + t.second.size();
-			for(auto &l : e.lists)
-				n += l.first.size() + 4 * l.second.size();
-		}
+		for(auto &pair : m_ents)
+			n += ent_bytes(pair.second);
 		for(auto &pair : m_voxels)
 			n += 8 * pair.second.size();
 		return n;
@@ -1054,6 +1076,9 @@ struct Plan
 	ss_ apply(const sv_<Op> &ops, std::map<int32_t, int32_t> &placeholders,
 			set_<int32_t> &changed, set_<int32_t> &deleted)
 	{
+		m_check_work = 0;
+		m_shapes.clear();
+		m_shapes_made = false;
 		// The previous state of every entity touched, for rolling back
 		std::map<int32_t, std::pair<bool, Entity>> journal;
 		int32_t next_id_before = m_next_id;
@@ -1072,6 +1097,7 @@ struct Plan
 					m_ents.erase(pair.first);
 			}
 			m_next_id = next_id_before;
+			m_shapes.clear();
 			placeholders.clear();
 			changed.clear();
 			deleted.clear();
@@ -1226,9 +1252,13 @@ struct Plan
 			if(deleted.count(id))
 				continue;
 			ss_ err = check_rules(m_ents[id]);
+			if(m_check_work > MAX_CHECK_WORK)
+				return rollback("Too much to check in one edit: fewer runs, "
+						"or fewer rooms or points on their routes");
 			if(!err.empty())
 				return rollback(err);
 		}
+		m_shapes.clear();
 
 		for(auto &pair : journal)
 			m_dirty.insert(pair.first);
@@ -1452,36 +1482,56 @@ struct Plan
 	// room there says, else the layout
 	bool cavity_at(int32_t layout, double x, double z, const char *field)
 	{
+		if(!m_shapes_made){
+			m_shapes_made = true;
+			for(auto &pair : m_ents){
+				const Entity &r = pair.second;
+				m_check_work++;
+				if(r.type != "room")
+					continue;
+				const sv_<int32_t> &ns = r.lists.at("nodes");
+				RoomShape s{&r, 0, 0, 1e18, 1e18, -1e18, -1e18, {}};
+				for(int32_t n : ns){
+					auto it = m_ents.find(n);
+					if(it == m_ents.end() || (!s.pts.empty() &&
+							it->second.ints.at("layout") != s.layout))
+						break;
+					s.layout = it->second.ints.at("layout");
+					s.pts.push_back({(double)it->second.ints.at("x"),
+							(double)it->second.ints.at("z")});
+				}
+				m_check_work += ns.size();
+				if(s.pts.size() != ns.size() || s.pts.size() < 3)
+					continue;
+				for(size_t i = 0, j = s.pts.size() - 1; i < s.pts.size(); j = i++){
+					const auto &a = s.pts[i], &b = s.pts[j];
+					s.area += a.first * b.second - b.first * a.second;
+					s.x0 = std::min(s.x0, a.first);
+					s.z0 = std::min(s.z0, a.second);
+					s.x1 = std::max(s.x1, a.first);
+					s.z1 = std::max(s.z1, a.second);
+				}
+				s.area = std::fabs(s.area);
+				m_shapes.push_back(std::move(s));
+			}
+		}
 		const Entity *best = nullptr;
 		double best_area = 0;
-		for(auto &pair : m_ents){
-			const Entity &r = pair.second;
-			if(r.type != "room")
+		for(const RoomShape &s : m_shapes){
+			if(s.layout != layout || x < s.x0 || x > s.x1 || z < s.z0 ||
+					z > s.z1 || m_check_work > MAX_CHECK_WORK)
 				continue;
-			const sv_<int32_t> &ns = r.lists.at("nodes");
-			sv_<std::pair<double, double>> pts;
-			for(int32_t n : ns){
-				auto it = m_ents.find(n);
-				if(it == m_ents.end() || it->second.ints.at("layout") != layout)
-					break;
-				pts.push_back({(double)it->second.ints.at("x"),
-						(double)it->second.ints.at("z")});
-			}
-			if(pts.size() != ns.size() || pts.size() < 3)
-				continue;
+			m_check_work += s.pts.size();
 			bool inside = false;
-			double area = 0;
-			for(size_t i = 0, j = pts.size() - 1; i < pts.size(); j = i++){
-				const auto &a = pts[i], &b = pts[j];
+			for(size_t i = 0, j = s.pts.size() - 1; i < s.pts.size(); j = i++){
+				const auto &a = s.pts[i], &b = s.pts[j];
 				if((a.second > z) != (b.second > z) && x < (b.first - a.first) *
 						(z - a.second) / (b.second - a.second) + a.first)
 					inside = !inside;
-				area += a.first * b.second - b.first * a.second;
 			}
-			area = std::fabs(area);
-			if(inside && (!best || area < best_area)){
-				best = &r;
-				best_area = area;
+			if(inside && (!best || s.area < best_area)){
+				best = s.room;
+				best_area = s.area;
 			}
 		}
 		int32_t own = best ? best->ints.at(field) : 0;
@@ -1547,6 +1597,7 @@ struct Plan
 			}
 		}
 		// Moved, its runs' routes as a run's own edit checks them
+		m_check_work += m_ents.size();
 		for(auto &pair : m_ents){
 			const Entity &r = pair.second;
 			if(r.type == "erun" && (r.ints.at("a") == e.id ||
@@ -1594,13 +1645,17 @@ struct Plan
 			// A wall it runs along: 300 mm or more of a segment within the
 			// wall's thickness of its line, at under 30 degrees to it
 			// simplified: the thickness either side, whatever its justify
+			m_check_work += m_ents.size();
 			for(auto &pair : m_ents){
 				const Entity &w = pair.second;
 				double ax, az, ux, uz, len;
+				if(m_check_work > MAX_CHECK_WORK)
+					return "";
 				if(w.type != "wall" || w.ints.at("cavity") == 1 ||
 						m_ents[w.ints.at("a")].ints.at("layout") != layout ||
 						!wall_line(w.id, ax, az, ux, uz, len))
 					continue;
+				m_check_work += pts.size();
 				const double band = w.ints.at("thickness");
 				for(size_t i = 0; i + 1 < pts.size(); i++){
 					// The segment in the wall's frame: t along, s across
@@ -1657,6 +1712,7 @@ struct Plan
 	{
 		const Entity &c = m_ents[id];
 		sv_<const Entity*> runs;
+		m_check_work += m_ents.size();
 		for(auto &pair : m_ents)
 			if(pair.second.type == "erun" && pair.second.ints.at("circuit") == id)
 				runs.push_back(&pair.second);
@@ -1699,6 +1755,8 @@ static const float PLAN_IDLE_S = 60;
 // **Storage per user** ([FP_GROUPS]; user, 2026-10-07): the plans a user
 // owns, with their pictures, at most this; the server's admin uncounted
 static const uint64_t USER_BYTES = 5 * 1024 * 1024;
+// An account's agents' undo, as stored (Module::m_agent_undo)
+static const uint64_t AGENT_UNDO_BYTES = 2 * USER_BYTES;
 
 // [FP_ABUSE] (user, 2026-10-08) open registration made safe. Per account:
 // plans owned and groups made; per group, invites pending; per inviter,
@@ -1855,6 +1913,7 @@ struct Module: public interface::Module
 		m_server->sub_event(this, Event::t("accounts:login"));
 		m_server->sub_event(this, Event::t("accounts:privs"));
 		m_server->sub_event(this, Event::t("accounts:deleted"));
+		m_server->sub_event(this, Event::t("accounts:agent_revoked"));
 		m_server->sub_event(this, Event::t("network:http_request"));
 		for(const char *name : {"fp:open", "fp:leave_plan",
 				"fp:copy_plan", "fp:plan_admin", "fp:batch", "fp:chat",
@@ -1882,6 +1941,7 @@ struct Module: public interface::Module
 		EVENT_TYPEN("accounts:login", on_accounts_login, accounts::Login)
 		EVENT_TYPEN("accounts:privs", on_accounts_privs, accounts::Login)
 		EVENT_TYPEN("accounts:deleted", on_accounts_deleted, accounts::Login)
+		EVENT_TYPEN("accounts:agent_revoked", on_agent_revoked, accounts::Login)
 		EVENT_TYPEN("network:packet_received/fp:open", on_open,
 				network::Packet)
 		EVENT_TYPEN("network:packet_received/fp:leave_plan", on_leave_plan,
@@ -3124,6 +3184,8 @@ struct Module: public interface::Module
 		auto refuse = [&](const ss_ &why){
 			send(packet.sender, "fp:open_result", pack(why));
 		};
+		if(it->second.op_budget < 0)
+			return refuse("Too many operations; slow down");
 		ImportRequest req;
 		if(packet.data.size() > MAX_IMPORT_BYTES)
 			return refuse("The file is over "+itos(MAX_IMPORT_BYTES >> 20)+
@@ -3251,6 +3313,7 @@ struct Module: public interface::Module
 		std::map<int32_t, int32_t> placeholders;
 		set_<int32_t> changed, deleted;
 		ss_ err = plan->apply(ops, placeholders, changed, deleted);
+		m_peers[packet.sender].op_budget -= plan->m_check_work / CHECK_WORK_AN_OP;
 		if(!err.empty())
 			return discard("The plan in the file is not valid: "+err);
 
@@ -4016,6 +4079,9 @@ struct Module: public interface::Module
 			m_editing_timer = 0;
 			expire_editing();
 		}
+		for(auto it = m_agent_ops.begin(); it != m_agent_ops.end();)
+			it = (it->second += OPS_PER_SECOND * event.dtime) >= OPS_BURST ?
+					m_agent_ops.erase(it) : std::next(it);
 		for(auto &pair : m_peers){
 			pair.second.op_budget = std::min(OPS_BURST,
 					pair.second.op_budget + OPS_PER_SECOND * event.dtime);
@@ -4328,6 +4394,19 @@ struct Module: public interface::Module
 	// pictures and backups; its invites, made and had; and each group it
 	// was the last admin of goes to another member -- the highest trust
 	// level, then the one in it longest -- or, with none left, is deleted
+	// An agent token's undo, by its id; "" every token's
+	void drop_agent_undo(const ss_ &id)
+	{
+		for(auto it = m_agent_undo.begin(); it != m_agent_undo.end();)
+			it = id.empty() || it->first.find("\n"+id+"\n") != ss_::npos ?
+					m_agent_undo.erase(it) : std::next(it);
+	}
+
+	void on_agent_revoked(const accounts::Login &login)
+	{
+		drop_agent_undo(login.name);
+	}
+
 	void on_accounts_deleted(const accounts::Login &login)
 	{
 		const ss_ &gone = login.name;
@@ -4573,6 +4652,7 @@ struct Module: public interface::Module
 			set_<int32_t> changed, deleted;
 			result.error = plan->apply(batch.ops, result.placeholders, changed,
 					deleted);
+			peer.op_budget -= plan->m_check_work / CHECK_WORK_AN_OP;
 			if(result.error.empty()){
 				broadcast_changes(*plan, batch.seq, packet.sender, changed,
 						deleted);
@@ -4671,7 +4751,9 @@ struct Module: public interface::Module
 	size_t m_next_job = 1;
 	float m_cam_timer = 0;
 	// [FP_MCP] An agent's own edits, to undo: each entity it changed as it
-	// was and as the edit left it, by "<token>\n<plan>", the last 50
+	// was and as the edit left it, by "<account>\n<token>\n<plan>", the last
+	// 50; an account's at most AGENT_UNDO_BYTES (as stored), its newest edit
+	// kept whatever its size. A token revoked or banned, its undo goes.
 	struct AgentStep
 	{
 		int32_t id = 0;
@@ -4679,6 +4761,8 @@ struct Module: public interface::Module
 		Entity before, after;
 	};
 	std::map<ss_, std::deque<sv_<AgentStep>>> m_agent_undo;
+	// An account's agents' op_budget, by name: those below OPS_BURST
+	std::map<ss_, double> m_agent_ops;
 
 	static bool same_ent(const Entity &a, const Entity &b)
 	{
@@ -5082,11 +5166,7 @@ struct Module: public interface::Module
 			m_mcp.module = MODULE;
 			m_mcp.server_name = "buildat-floorplanner";
 			m_mcp.on_off = [](){};
-			m_mcp.on_banned = [this](const ss_ &id){
-				for(auto it = m_agent_undo.begin(); it != m_agent_undo.end();)
-					it = it->first.compare(0, id.size() + 1, id+"\n") == 0 ?
-							m_agent_undo.erase(it) : std::next(it);
-			};
+			m_mcp.on_banned = [this](const ss_ &id){ drop_agent_undo(id); };
 			m_mcp.instructions = [](const accounts::Interface::AgentToken &at){
 				return "Buildat "+ss_(BUILDAT_VERSION)+" floor planner. You are "+
 						at.name+"'s agent, with "+at.name+"'s roles in the plans: "
@@ -5159,7 +5239,7 @@ struct Module: public interface::Module
 		Plan *plan = agent_plan(at, args, role, why);
 		if(!plan)
 			return fail(why);
-		const ss_ undo_key = at.id+"\n"+plan->m_name;
+		const ss_ undo_key = at.name+"\n"+at.id+"\n"+plan->m_name;
 		if(name == "get_plan"){
 			set_<ss_> types;
 			set_<int32_t> ids;
@@ -5245,9 +5325,14 @@ struct Module: public interface::Module
 			set_<int32_t> own;
 			for(const Op &op : ops)
 				own.insert(op.ent.id);
+			auto budget = m_agent_ops.emplace(at.name, OPS_BURST).first;
+			if(budget->second < ops.size())
+				return fail("Too many operations; slow down");
+			plan->m_check_work = 0;
 			why = agent_apply(*plan, at.name, ops, placeholders,
 					name == "edit" ? &steps : nullptr,
 					name == "undo" ? &own : nullptr);
+			budget->second -= ops.size() + plan->m_check_work / CHECK_WORK_AN_OP;
 			if(!why.empty())
 				return fail("Refused, nothing changed: "+why);
 			if(name == "undo"){
@@ -5259,6 +5344,37 @@ struct Module: public interface::Module
 			undo.push_back(steps);
 			if(undo.size() > 50)
 				undo.pop_front();
+			// Past the account's AGENT_UNDO_BYTES, its other plans' and
+			// tokens' go, then this one's oldest
+			const ss_ mine = at.name+"\n";
+			auto size = [](const sv_<AgentStep> &st){
+				uint64_t n = 0;
+				for(const AgentStep &s : st)
+					n += Plan::ent_bytes(s.before) + Plan::ent_bytes(s.after);
+				return n;
+			};
+			auto in = [&](std::map<ss_, std::deque<sv_<AgentStep>>>::iterator it){
+				return it != m_agent_undo.end() &&
+						it->first.compare(0, mine.size(), mine) == 0;
+			};
+			uint64_t total = 0;
+			for(auto it = m_agent_undo.lower_bound(mine); in(it); ++it)
+				for(const auto &st : it->second)
+					total += size(st);
+			for(auto it = m_agent_undo.lower_bound(mine);
+					in(it) && total > AGENT_UNDO_BYTES;){
+				if(it->first == undo_key){
+					++it;
+					continue;
+				}
+				for(const auto &st : it->second)
+					total -= size(st);
+				it = m_agent_undo.erase(it);
+			}
+			while(total > AGENT_UNDO_BYTES && undo.size() > 1){
+				total -= size(undo.front());
+				undo.pop_front();
+			}
 			json::Value out = json::object(), ph = json::object(),
 					changed = json::array(), deleted = json::array();
 			for(auto &p : placeholders)
