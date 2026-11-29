@@ -1,6 +1,6 @@
 #!/bin/bash
 # tier: full
-# cost: ~1 min (2026-11-28)
+# cost: ~1.5 min (2026-11-29)
 # covers: apps/floorplanner/main/client_lua/electrical.lua apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/main.cpp apps/floorplanner/main/client_data/fp_dim.xml apps/floorplanner/main/client_data/fp_dim_objects.xml
 # [FP_ELECTRICAL] (9) stacks and (12) boxes in 3D, on electrical_check.sh's
 # case: on the living room's south wall at x 3000, an outlet put in by the
@@ -23,8 +23,19 @@
 # height and size put it; with Electrical on a label per box, white on
 # the Dark one and black on the white ones, as wide from in front as from
 # 60 degrees aside (facing the camera); the tooltip from the cuboid.
-# Shots of the plan at the room (its labels dark over the dims) and of 3D
-# (KEEP_TMP=1 keeps them).
+# [FP_ELEC_UX]: the J1 run's drawn line ending at the low outlet's symbol
+# in the column, not the wall's point; after the export, with Box name on,
+# the unnamed boxes labelled as the panels name them ("outlet box 58");
+# the stack at a 100 mm symbol unit in four zooms, a lamp 48 to 384 px
+# wide, its lines 1, 1, 3 and 4 px (triangles past 1 px), as thick in the
+# shots; the Box tool's "Keep adding" ticked, four boxes by four clicks,
+# the tool kept; the Run tool's "Keep adding, chained", the board -> A ->
+# B -> C by four clicks, nothing selected, the next run from C; Esc ends
+# the chain, as a click on empty space ends the next (C -> D); the tool
+# kept; the first user's client restarted, both ticks remembered.
+# Shots of the plan at the room (its labels dark over the dims), of the
+# names, the zooms, the chain, a box's runs highlighted, of 3D and of the
+# restarted client's Run tool (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_stack_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -101,8 +112,10 @@ C
 	echo "event fp_elec view $V elink"; echo "frames 5"
 	click_at 800 647; echo "frames 3"; click_at 800 703; echo "wait_log 5000 fp elec: linked"
 	echo "sync 5000"
-	# The stack's run beside the column, 2.8 units west of it
+	# The stack's run beside the column, 2.8 units west of it; the runs'
+	# drawn lines first
 	echo "event fp_elec view $V select"; echo "frames 5"
+	echo "event fp_elec curves stack"
 	click_at 755 675; echo "frames 3"; echo "event fp_elec sel run"
 	cat <<C
 event fp_elec runset cable 3
@@ -157,8 +170,55 @@ screenshot $t/plan_off.png
 event fp_elec boxes made
 event fp_elec export
 wait_log 10000 Exported to
-quit
+event fp_elec electrical 1
+event fp_elec viewset el_labels 36
+sync 5000
+event fp_elec view 3000 600 2400 select
+mouse_pos 1300 850
+frames 5
+event fp_elec texts names
+screenshot $t/names.png
+event fp_elec viewset el_sym 100
+sync 5000
 C
+	# **After the export** ([FP_ELEC_UX]): the names above (Box name on);
+	# the stack at a 100 mm symbol unit, a lamp's width 50 to 400 px
+	for z in 4500 2250 1125 562; do
+		echo "event fp_elec view 3000 400 $z select"; echo "frames 5"
+		echo "event fp_elec texts z$z"; echo "screenshot $t/z$z.png"
+	done
+	echo "event fp_elec viewset el_sym 0"; echo "sync 5000"
+	# **Keep adding**: the Box tool's checkbox ticked, four junction boxes
+	# on the living room's ceiling by four clicks, the tool kept. (3000,
+	# 1500) at the middle, 4000 mm tall, 0.225 px a mm: A (2000, 1000) at
+	# 575 562, B (4000, 1000) 1025 562, C (3500, 2700) 912 180, D (2000,
+	# 3000) 575 112; the board's symbol's middle (1000, 121) at 350 760.
+	echo "event fp_elec view 3000 1500 4000 ebox 0 0"; echo "frames 5"
+	echo 'click Button "Keep adding*"'; echo "frames 3"
+	for p in "575 562" "1025 562" "912 180" "575 112"; do
+		click_at $p; echo "wait_log 5000 fp elec: box placed"; echo "sync 5000"
+	done
+	echo "event fp_elec tool keep_box"
+	# The Run tool's, chained: the board, A, B, C by four clicks; Esc ends
+	# the chain; C, D; a click on empty space ends that one
+	echo "event fp_elec view 3000 1500 4000 erun 2"; echo "frames 5"
+	echo 'click Button "Keep adding, chained"'; echo "frames 3"
+	click_at 350 760; echo "frames 3"
+	for p in "575 562" "1025 562" "912 180"; do
+		click_at $p; echo "wait_log 5000 fp elec: run drawn"; echo "sync 5000"
+	done
+	echo "event fp_elec tool chained"; echo "screenshot $t/chained.png"
+	echo "keypress Escape"; echo "frames 3"; echo "event fp_elec tool esc"
+	click_at 912 180; echo "frames 3"; click_at 575 112
+	echo "wait_log 5000 fp elec: run drawn"; echo "sync 5000"
+	echo "event fp_elec tool chained2"
+	click_at 800 450; echo "frames 3"; echo "event fp_elec tool empty"
+	echo "event fp_elec where chain"
+	# B selected: its two runs highlighted
+	echo "event fp_elec view 3000 1500 4000 select"; echo "frames 3"
+	click_at 1025 562; echo "mouse_pos 1300 850"; echo "frames 5"
+	echo "screenshot $t/highlight.png"
+	echo "quit"
 } > "$t/cmds"
 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=elec timeout 240 "$here/Build/bin/buildat" \
 	-o launch_ui=launch_menu -w 1600x900 -u 1 -l 3 -o sound_mute=1 \
@@ -211,6 +271,94 @@ BUILDAT_FP_NAME=owner timeout 240 "$here/Build/bin/buildat" \
 	-o launch_ui=launch_menu -w 1600x900 -u 1 -l 3 -o sound_mute=1 \
 	-C "$t/c2" -D "$t/u2" -a app/floorplanner/play -c @"$t/cmds2" > "$t/f2.log" 2>&1 ||
 	fail "the import ($t/f2.log: $(grep -a "Command sequence failed" "$t/f2.log" | tail -1))"
+# The first user's client again: the checkboxes remembered
+cat > "$t/cmds3" <<C
+wait_log 60000 Entered the plan
+frames 3
+click Button "Start editing"
+sync 5000
+event fp_elec view 3000 1500 4000 erun 2
+frames 5
+event fp_elec tool restart
+screenshot $t/restart.png
+quit
+C
+BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=elec timeout 240 "$here/Build/bin/buildat" \
+	-o launch_ui=launch_menu -w 1600x900 -u 1 -l 3 -o sound_mute=1 \
+	-C "$t/c" -D "$t/u" -a app/floorplanner/play -c @"$t/cmds3" > "$t/f3.log" 2>&1 ||
+	fail "the restart ($t/f3.log: $(grep -a "Command sequence failed" "$t/f3.log" | tail -1))"
+python3 -I - "$t/f.log" "$t" <<'PY' || fail "names, runs to stacked boxes, line widths or keep adding ($t/f.log, $t/f3.log)"
+import sys, re, math
+from PIL import Image
+log, t = open(sys.argv[1], errors="replace").read(), sys.argv[2]
+log3 = open(t + "/f3.log", errors="replace").read()
+def one(pat, text=log):
+	m = re.findall(pat, text)
+	assert len(m) == 1, (pat, m)
+	return m[0]
+# **An unnamed box's label** with Box name on: what the panels call it,
+# over its height in the stack
+names = re.findall(r"fp elec texts names: ([^\n]*)", log)
+for want in (r"outlet box \d+ / h 300", r"switch box \d+ / h 1050", r"outlet box \d+ / h 1350", "J1", "Main board"):
+	assert [n for n in names if re.fullmatch(want, n)], (want, names)
+# **A run to a stacked box** ends at its symbol in the column, not at the
+# wall's point (3000, 50): 1.3 units off the low outlet's symbol's middle,
+# 2 units (16 px of 3.33 mm) out, toward J1; J1's end where it is
+pts = one(r"fp elec curves stack: J1-outlet box \d+: label [^;]*; pts ([^\n]*)").split()
+pts = [(float(pts[k]), float(pts[k + 1])) for k in range(0, len(pts), 2)]
+u = 16 * 3000 / 900
+mid = (3000, 50 + 2 * u)
+end = pts[-1]
+d = math.hypot(end[0] - mid[0], end[1] - mid[1])
+print("J1-outlet: drawn from %.0f %.0f to %.1f %.1f, %.1f mm off the symbol's middle %.1f %.1f" % (pts[0] + end + (d,) + mid))
+assert pts[0] == (1000.0, 2000.0) and abs(d - 1.3 * u) < 1 and end[1] > 100, (pts[0], end, d)
+# and toward J1: off the middle by the last stretch's own direction
+p = pts[-2]
+assert (p[0] - end[0]) * (end[0] - mid[0]) + (p[1] - end[1]) * (end[1] - mid[1]) > 0, (p, end)
+# **Line widths**: 1 px to a 120 px symbol, then its width over 80, 4 at
+# most; the shots' blue strokes as thick (the commonest run of blue
+# pixels along a row)
+def strokes(f):
+	im = Image.open(t + "/" + f).convert("RGB")
+	w, h = im.size
+	px = im.load()
+	runs = {}
+	for y in range(40, h - 40):
+		n = 0
+		for x in range(320, 1440):
+			p = px[x, y]
+			if p[2] > 140 and p[0] < 90 and p[1] < 120:
+				n += 1
+			elif n:
+				runs[n] = runs.get(n, 0) + 1
+				n = 0
+	return max(runs, key=runs.get) if runs else 0
+for z, lw in ((4500, 1), (2250, 1), (1125, 3), (562, 4)):
+	m = re.search(r"fp elec texts z%d: lines (\d+) px, (\d+) line vertices, (\d+) triangle vertices" % z, log)
+	s = strokes("z%d.png" % z)
+	print("a lamp %d px wide: lines %s px (%s line, %s triangle vertices), the shot's strokes %d px" % (2.4 * 100 * 900 / z, m.group(1), m.group(2), m.group(3), s))
+	assert int(m.group(1)) == lw and (int(m.group(3)) > 0) == (lw > 1) and abs(s - lw) <= 1, (z, m.groups(), s)
+# **Keep adding**: the Box tool kept, four boxes placed; the Run tool
+# kept, nothing selected, chained from the last run's end box; Esc and
+# a click on empty space end the chain, the tool kept; remembered
+jb = dict((pos, n) for n, pos in re.findall(r"fp elec where chain: box junction box (\d+): at (\d+ \d+), wall none", log))
+A, B, C, D = (jb.get(k) for k in ("2000 1000", "4000 1000", "3500 2700", "2000 3000"))
+assert A and B and C and D, jb
+def tool(tag, text=log):
+	return one(r"fp elec tool " + tag + r": (\w+, sel \w+)", text), one(r"fp elec draw " + tag + r": ([^\n]*)", text)
+assert tool("keep_box") == ("ebox, sel none", "none, keep run false box true"), tool("keep_box")
+assert tool("chained") == ("erun, sel none", "chain from junction box %s, keep run true box true" % C), tool("chained")
+assert tool("esc") == ("erun, sel none", "none, keep run true box true"), tool("esc")
+assert tool("chained2") == ("erun, sel none", "chain from junction box %s, keep run true box true" % D), tool("chained2")
+assert tool("empty") == ("erun, sel none", "none, keep run true box true"), tool("empty")
+assert tool("restart", log3) == ("erun, sel none", "none, keep run true box true"), tool("restart", log3)
+runs = sorted(re.findall(r"fp elec where chain: run ((?:Main board|junction box \d+)-junction box \d+): pts none", log))
+want = sorted(["Main board-junction box " + A, "junction box %s-junction box %s" % (A, B),
+		"junction box %s-junction box %s" % (B, C), "junction box %s-junction box %s" % (C, D)])
+assert runs == want, (runs, want)
+assert len(re.findall(r"fp elec: run drawn done", log)) == 6 and len(re.findall(r"fp elec: box placed done", log)) == 7
+print("unnamed boxes labelled by their names; a run ending at a stacked box's symbol; lines 1 to 4 px; four boxes and four chained runs with the tools kept, remembered")
+PY
 python3 -I - "$t/f.log" "$t" <<'PY' || fail "stacks or the 3D symbols ($t/f.log)"
 import sys, re
 from PIL import Image
@@ -349,5 +497,5 @@ for h in (1050, 1350):
 	print("box at %d: its label %dx%d px in front, %dx%d px 60 degrees aside" % ((h,) + got[0] + got[1]))
 	assert got[0][0] >= 25 and abs(got[1][0] - got[0][0]) <= 4 and abs(got[1][1] - got[0][1]) <= 4, got
 PY
-echo "PASS: a stack made, drawn, picked, left and joined; its run's length the height difference; the boxes in 3D, their sizes, materials and labels"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/plan.png $t/3d_off.png $t/3d.png $t/3d_hover.png $t/near.png $t/side.png"; fi
+echo "PASS: a stack made, drawn, picked, left and joined; its run's length the height difference; a run ending at a stacked box's symbol; unnamed boxes named; lines thicker on big symbols; Box and Run tools kept, runs chained, remembered; the boxes in 3D, their sizes, materials and labels"
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/plan.png $t/names.png $t/z4500.png $t/z2250.png $t/z1125.png $t/z562.png $t/chained.png $t/highlight.png $t/restart.png $t/3d_off.png $t/3d.png $t/3d_hover.png $t/near.png $t/side.png"; fi
