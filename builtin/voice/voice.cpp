@@ -69,6 +69,7 @@ struct Module: public interface::Module, public Interface
 		m_server->sub_event(this, Event::t("core:start"));
 		m_server->sub_event(this, Event::t("core:tick"));
 		m_server->sub_event(this, Event::t("network:client_disconnected"));
+		m_server->sub_event(this, Event::t("accounts:privs"));
 		for(const char *n : {"hello", "up", "mute", "admin_mute"})
 			m_server->sub_event(this, Event::t(
 					ss_("network:packet_received/voice:")+n));
@@ -80,6 +81,8 @@ struct Module: public interface::Module, public Interface
 		EVENT_VOIDN("core:tick", on_tick)
 		EVENT_TYPEN("network:client_disconnected", on_disconnected,
 				network::OldClient)
+		// A level changed (a moderator made or unmade): asked again
+		EVENT_TYPEN("accounts:privs", on_privs, accounts::Login)
 		static const ss_ PREFIX = "network:packet_received/voice:";
 		for(const char *n : {"hello", "up", "mute", "admin_mute"}){
 			if(type == Event::t(PREFIX+n)){
@@ -226,6 +229,12 @@ struct Module: public interface::Module, public Interface
 			m.second.erase(peer);
 		m_bucket.erase(peer);
 		m_told.erase(peer);
+	}
+
+	void on_privs(const accounts::Login &login)
+	{
+		m_moderator.erase(login.peer);
+		send_state(login.peer);
 	}
 
 	// Speaker `peer` stopped: told to those told it began
