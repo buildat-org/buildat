@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~1.5 min (2026-11-29)
+# cost: ~40 s (2026-11-29)
 # covers: builtin/voice/voice.cpp builtin/voice/client_lua/module.lua src/lua_bindings/voice.cpp builtin/kit/types/game_rules.lua
 # [VOICE_CHAT] Voice chat on a fresh Workbench project, three clients, no
 # microphone and no speakers: a talker's microphone is a test tone
@@ -10,9 +10,10 @@
 # SDL's audio is the dummy driver.
 # kitboss (the admin, open mic, 440 Hz) places 3 kit/game_rules (voice on,
 # range 12), 4 a players' spawner, 5 kit/team Red, 6 a "Join red" button,
-# 7 kit/controls with a free pointer. kitbob (the defaults: listen, his
-# microphone never opened) joins on the spawner; it moves 60 m away and
-# kitcat (open mic, 660 Hz) joins there.
+# 7 kit/controls with a free pointer, 8 a kit/ui_chat. kitbob (the
+# defaults: listen, his microphone never opened) joins on the spawner; it
+# moves 60 m away and kitcat (open mic, 660 Hz) and kitdan (push to talk,
+# 880 Hz) join there.
 #  1. proximity: kitbob, 6 m from kitboss, hears 440 Hz at less than full;
 #     kitcat hears nothing, and nobody hears kitcat
 #  2. team: kitboss and kitcat join Red: kitcat hears him across 60 m,
@@ -20,6 +21,10 @@
 #  3. global: kitbob hears both; kitbob's moderator mute is refused
 #  4. kitboss mutes kitcat for everyone: kitbob stops hearing her
 #  5. kitbob mutes kitboss for himself: the server stops sending him
+#  6. push to talk: nobody has heard kitdan; Ctrl+V (Ctrl let go first)
+#     and a V into the chat line leave his microphone closed
+#  7. V held: his microphone opens, kitbob hears 880 Hz; released, then
+#     Ctrl+V and a V into the field with it open: no frame more sent
 # Then the server's counts line: the bandwidth a talker, and the latency
 # from capture to decode (the test source's capture times).
 #   util/voice_chat_check.sh
@@ -110,6 +115,7 @@ set_p 6 label '"Join red"'
 edit '{"op": "link", "id": 6, "comp": 0, "output": "pressed", "to": 5, "input": "join"}'
 edit '{"op": "place", "type": "kit/controls", "pos": [5, 1, 3]}'
 set_p 7 pointer '"cursor"'
+edit '{"op": "place", "type": "kit/ui_chat", "pos": [6, 1, 3]}'
 grep -aq "voice: on" "$t/boss.log" && fail "voice on before kit/game_rules' voice ($t/boss.log)"
 set_p 3 voice true
 set_p 3 voice_range 12
@@ -122,6 +128,10 @@ edit '{"op": "move", "id": 4, "pos": [60, 1, 0]}'
 BUILDAT_VOICE_TEST_SOURCE=tone:660 client cat -o voice_chat=open_mic
 need "$t/cat.log" "player physics enabled" 60 "kitcat"
 need "$t/cat.log" "voice: on, proximity, range 12" 20 "kitcat in voice"
+BUILDAT_VOICE_TEST_SOURCE=tone:880 client dan -o voice_chat=push_to_talk
+need "$t/dan.log" "voice: on, proximity, range 12" 60 "kitdan in voice"
+need "$t/dan.log" "push to talk: the microphone opens at the first press" 10 \
+	"kitdan's push to talk"
 say boss 'event kit_edit {"op": "walk_here", "pos": [6, 1, 0]}'
 need "$t/srv.log" "kitboss walks here" 10 "kitboss's walk"
 
@@ -187,10 +197,81 @@ await_n "$t/cat.log" "voice sink: kitboss \(" $((mark + 3)) 20 "5: kitcat hearin
 [ "$(heard bob boss | wc -l)" -le $((bob0 + 1)) ] ||
 	fail "5: kitbob hears kitboss after muting him"
 
+# 6. Push to talk: nothing from kitdan yet; Ctrl+V and V into a field are
+# no press (each said, so the drive knows the key was read down)
+[ -z "$(heard bob dan)$(heard boss dan)$(heard cat dan)" ] ||
+	fail "6: kitdan heard before he pressed V"
+# <why> <case> [drive line]: V held 1 s, read as down and not as talk;
+# the drive line once it was read
+ptt_ignored()
+{
+	local k
+	k=$(lines "$t/dan.log" "voice key ignored: $1")
+	say dan 'keydown V'
+	await_n "$t/dan.log" "voice key ignored: $1" $((k + 1)) 10 "$2"
+	[ -z "${3:-}" ] || say dan "$3"
+	say dan 'delay 1000'
+	k=$(lines "$t/dan.log" "voice key up, ")
+	say dan 'keyup V'
+	await_n "$t/dan.log" "voice key up, " $((k + 1)) 10 "$2: V up"
+}
+# Ctrl let go first, as a paste's often is: still no talk
+ptt_ctrl()
+{
+	say dan 'keydown Ctrl'
+	ptt_ignored "Ctrl held" "$1" 'keyup Ctrl'
+}
+ptt_field()
+{
+	say dan 'click LineEdit "kit chat 8"'
+	say dan 'delay 300'
+	ptt_ignored "a text field has the keys" "$1"
+	# Enter on the empty line gives the keys back
+	say dan 'keypress Return'
+	say dan 'delay 300'
+}
+ptt_ctrl "6: Ctrl+V"
+ptt_field "6: V into the chat line"
+grep -aq "microphone opened" "$t/dan.log" &&
+	fail "6: kitdan's microphone opened before a plain V ($t/dan.log)"
+grep -a "voice key up, " "$t/dan.log" | grep -vq "up, 0 frames" &&
+	fail "6: kitdan sent frames on Ctrl+V or in a field ($t/dan.log)"
+
+# 7. V held: the microphone opens, kitbob hears him; let go, nothing more
+say dan 'keydown V'
+need "$t/dan.log" "microphone opened \(the test source tone:880\)" 10 "7: V"
+await_n "$t/bob.log" "voice sink: kitdan \(" 1 10 "7: kitbob hearing kitdan"
+l=$(heard bob dan | tail -1)
+echo "7: kitbob: $l"
+hz_ok "$l" 880 || fail "7: kitbob does not hear 880 Hz: $l"
+k=$(lines "$t/dan.log" "voice key up, ")
+say dan 'keyup V'
+await_n "$t/dan.log" "voice key up, " $((k + 1)) 10 "7: V up"
+bob0=$(heard bob dan | wc -l)
+ptt_ctrl "7: Ctrl+V, the microphone open"
+ptt_field "7: V into the chat line, the microphone open"
+[ "$(heard bob dan | wc -l)" -le $((bob0 + 1)) ] ||
+	fail "7: kitbob hears kitdan after V's release ($t/bob.log)"
+# The frames sent at each V up since the microphone opened: at the
+# release's (a held key Urho dropped and the drive pressed again is an up
+# of its own, so the last before the first ignored press), the same at
+# each up after
+python3 -I - "$t/dan.log" <<'EOF' || fail "7: kitdan sent frames after V's release ($t/dan.log)"
+import re, sys
+log = open(sys.argv[1], errors="replace").read()
+log = log[log.index("microphone opened"):]
+ev = re.findall(r"voice key (ignored): |voice key up, (\d+) frames sent", log)
+first = [i for i, e in enumerate(ev) if e[0]][0]
+release = int(ev[first - 1][1]) if first > 0 else 0
+after = [int(e[1]) for e in ev[first:] if not e[0]]
+print("7: kitdan: %d frames sent while V was held; at each up after: %s" % (release, after))
+sys.exit(0 if release > 0 and len(after) >= 2 and set(after) == {release} else 1)
+EOF
+
 # The counts: a line each 10 s
 need "$t/srv.log" "voice: [0-9]+ s: .*kbit/s a talker" 20 "the server's counts"
 grep -a "voice: [0-9]* s: " "$t/srv.log" | sed 's/^.*voice *: /  server: /'
-for p in boss bob cat; do say $p quit; done
+for p in boss bob cat dan; do say $p quit; done
 for i in $(seq 50); do
 	pgrep -f "[b]in/buildat -C $t/cc_" >/dev/null || break
 	sleep 0.2
@@ -223,5 +304,5 @@ d.sort()
 print("latency, capture to decode: %d frames, median %.1f ms, max %.1f ms (playback adds the 80 ms buffer)" % (len(d), d[len(d) // 2], d[-1]))
 sys.exit(0 if d[len(d) // 2] < 200 else 1)
 EOF
-echo "PASS: voice chat: proximity, team and global channels, a moderator's and a player's mutes, the defaults' microphone closed"
+echo "PASS: voice chat: proximity, team and global channels, a moderator's and a player's mutes, the defaults' microphone closed; push to talk: closed until V, Ctrl+V and V in a field ignored, V heard, nothing after its release"
 # vim: set noet ts=4 sw=4:
