@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~45 s (2026-11-29)
-# covers: builtin/voice/voice.cpp builtin/voice/client_lua/module.lua src/lua_bindings/voice.cpp builtin/kit/types/game_rules.lua src/client/web/index.html
+# covers: builtin/voice/voice.cpp builtin/voice/client_lua/module.lua src/lua_bindings/voice.cpp builtin/kit/types/game_rules.lua src/client/web/index.html client/core/urho3d/overlay.lua
 # [VOICE_CHAT] Voice chat on a fresh Workbench project, four clients, no
 # microphone and no speakers: a talker's microphone is a test tone
 # (BUILDAT_VOICE_TEST_SOURCE), each client logs what it decodes
@@ -24,10 +24,11 @@
 #  6. push to talk: nobody has heard kitdan; Ctrl+V (Ctrl let go first)
 #     and a V into the chat line leave his microphone closed
 #  7. V held: his microphone opens, kitbob hears 880 Hz; released, then
-#     Ctrl+V and a V into the field with it open: no frame more sent
+#     Ctrl+V and a V into the field with it open: no frame more sent;
+#     the client's own microphone marker shown only while V was held
 #  8. the web client in Chrome (skipped without Chrome or web/), a fake
 #     microphone playing 1320 Hz: the address's open mic refused, open mic
-#     set in the game's settings, kitbob hears it
+#     set in the game's settings, the marker shown, kitbob hears it
 # Then the server's counts line: the bandwidth a talker, and the latency
 # from capture to decode (the test source's capture times).
 #   util/voice_chat_check.sh
@@ -247,6 +248,7 @@ await_n "$t/bob.log" "voice sink: kitdan \(" 1 10 "7: kitbob hearing kitdan"
 l=$(heard bob dan | tail -1)
 echo "7: kitbob: $l"
 hz_ok "$l" 880 || fail "7: kitbob does not hear 880 Hz: $l"
+say dan "screenshot $t/dan_sending.png"
 k=$(lines "$t/dan.log" "voice key up, ")
 say dan 'keyup V'
 await_n "$t/dan.log" "voice key up, " $((k + 1)) 10 "7: V up"
@@ -258,18 +260,30 @@ ptt_field "7: V into the chat line, the microphone open"
 # The frames sent at each V up since the microphone opened: at the
 # release's (a held key Urho dropped and the drive pressed again is an up
 # of its own, so the last before the first ignored press), the same at
-# each up after
-python3 -I - "$t/dan.log" <<'EOF' || fail "7: kitdan sent frames after V's release ($t/dan.log)"
+# each up after. The client's own microphone marker (client/core/urho3d/
+# overlay.lua): never before V, "sending" while it was held, hidden at its
+# release and from then on.
+python3 -I - "$t/dan.log" <<'EOF' || fail "7: kitdan sent frames or showed the marker after V's release ($t/dan.log)"
 import re, sys
 log = open(sys.argv[1], errors="replace").read()
-log = log[log.index("microphone opened"):]
-ev = re.findall(r"voice key (ignored): |voice key up, (\d+) frames sent", log)
+at = log.index("microphone opened")
+if "microphone marker" in log[:at]:
+	print("7: kitdan's microphone marker before V"); sys.exit(1)
+ev = re.findall(r"voice key (ignored): |voice key up, (\d+) frames sent|microphone marker: (\w+)", log[at:])
 first = [i for i, e in enumerate(ev) if e[0]][0]
-release = int(ev[first - 1][1]) if first > 0 else 0
-after = [int(e[1]) for e in ev[first:] if not e[0]]
-print("7: kitdan: %d frames sent while V was held; at each up after: %s" % (release, after))
-sys.exit(0 if release > 0 and len(after) >= 2 and set(after) == {release} else 1)
+ups = [e for e in ev[:first] if e[1]]
+release = int(ups[-1][1]) if ups else 0
+after = [int(e[1]) for e in ev[first:] if e[1]]
+marks = [e[2] for e in ev if e[2]]
+print("7: kitdan: %d frames sent while V was held; at each up after: %s; the marker: %s" % (release, after, " ".join(marks)))
+ok = release > 0 and len(after) >= 2 and set(after) == {release}
+# Its last before the first ignored press hidden, none after it
+ok = ok and "sending" in marks and [e[2] for e in ev[:first] if e[2]][-1] == "hidden" and \
+	not [e for e in ev[first:] if e[2]]
+sys.exit(0 if ok else 1)
 EOF
+grep -aq "microphone marker: sending to " "$t/boss.log" ||
+	fail "kitboss (open mic) was not shown the microphone marker ($t/boss.log)"
 
 # 8. The web client in Chrome, its microphone Chrome's fake one playing a
 # WAV of 1320 Hz: kitweb's address asks for open mic and is refused; the
@@ -299,6 +313,8 @@ cat > "$t/web.json" <<'J'
  ["waitlog", "dropdown_voice_chat open", 10], ["frames", 3],
  ["click", "Text", "open microphone"],
  ["waitlog", "microphone opened \\(the default capture device", 10],
+ ["waitlog", "microphone marker: sending to ", 10], ["frames", 3],
+ ["shot", "${OUT}/sending.png"],
  ["waitlog", "muted by a moderator", 60]
 ]
 J
@@ -337,6 +353,7 @@ wait "$SERVER_PID" 2>/dev/null
 grep -aq "voice: the microphone stays closed: voice_chat is listen" "$t/bob.log" ||
 	fail "kitbob (the defaults) did not say his microphone stays closed"
 grep -aq "microphone opened" "$t/bob.log" && fail "kitbob's microphone opened"
+grep -aq "microphone marker" "$t/bob.log" && fail "kitbob shown the microphone marker"
 grep -aq "microphone opened (the test source tone:440)" "$t/boss.log" ||
 	fail "kitboss's test source did not open"
 grep -a "voice test: the codec" "$t/boss.log" | sed 's/^.*voice *: /  client: /'
@@ -358,5 +375,5 @@ d.sort()
 print("latency, capture to decode: %d frames, median %.1f ms, max %.1f ms (playback adds the 80 ms buffer)" % (len(d), d[len(d) // 2], d[-1]))
 sys.exit(0 if d[len(d) // 2] < 200 else 1)
 EOF
-echo "PASS: voice chat: proximity, team and global channels, a moderator's and a player's mutes, the defaults' microphone closed; push to talk: closed until V, Ctrl+V and V in a field ignored, V heard, nothing after its release; the web client's open mic heard"
+echo "PASS: voice chat: proximity, team and global channels, a moderator's and a player's mutes, the defaults' microphone closed; push to talk: closed until V, Ctrl+V and V in a field ignored, V heard, nothing after its release, the microphone marker while sending; the web client's open mic heard"
 # vim: set noet ts=4 sw=4:
