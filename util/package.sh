@@ -740,8 +740,9 @@ WEB_LOCAL_APPS="hillclimb demo_aggregate skeldat sample_kit workbench _aitta"
 
 # The apps web-precompiled carries compiled ([LINUX_SERVER]), chosen one by
 # one (user, 2026-09-29): the others ship as source, and on a box with no
-# compiler do not start
-WEB_PRECOMPILED_APPS="floorplanner vanilla demo_aggregate demo_bomber_drone"
+# compiler do not start. workbench brings kit and heightmap: kit.cpp alone
+# takes ~2 GB to compile, more than a small host has
+WEB_PRECOMPILED_APPS="floorplanner vanilla demo_aggregate demo_bomber_drone workbench"
 
 # Those apps' modules compiled into a stage's cache: each game started once
 # on the staged server until it listens, with a user directory of its own
