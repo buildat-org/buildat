@@ -1184,7 +1184,7 @@ namespace interface
 //   roll; [KIT_STUNTS] (G6) at any turn, below), not by the clients' physics; with kit/controls' plane vertical only
 //   where its depth spans the plane's z (others background or foreground).
 //   [KIT_TOP_DOWN] (1) kit/controls' plane horizontal holds the bodies at one
-//   height (the feet on the bottom of the spawn's cell, kit.cpp's plane_of()),
+//   height (the feet on the bottom of the spawn's cell, module.h's plane_of()),
 //   moving in x and z: kit/walker there has no gravity and no jump; a step's
 //   w.horizontal is true, w.plane that cell's middle y, and w:circle's and
 //   w:segment's x, y are the world's x and z (move.lua's header).

@@ -3476,7 +3476,7 @@ local function env_chain(e)
 	return out
 end
 -- Whether an environment's parameter k is its own: the root's all, a
--- scene's those set on it (kit.cpp's env_own)
+-- scene's those set on it (module.h's env_own)
 local function env_own(c, k, root)
 	if root then
 		return true

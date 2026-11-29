@@ -481,7 +481,7 @@ def kit_surface():
     for k in re.findall(r"k:sub\(1, \d+\) == '(\w+)'", ok_):
         srv["reserved ext.%s*" % k] = ""
     # [KIT_TEXT_PLACEHOLDER] {<word>:...} in a drawn text: Kit's syntax,
-    # the words it has (kit.cpp's TEXT_PLACEHOLDERS)
+    # the words it has (module.h's TEXT_PLACEHOLDERS)
     srv["reserved text {<word>:...}"] = ""
     for w in cpp_strings(kc, "TEXT_PLACEHOLDERS[] =", "};"):
         srv["reserved text {%s:...}" % w] = ""
