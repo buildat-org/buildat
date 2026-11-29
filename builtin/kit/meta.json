@@ -1,6 +1,7 @@
 {
 	"web": true,
 	"wasm_box": "box",
+	"sources": ["kit_agents.cpp"],
 	"client_extensions": ["physical_sky", "sky_render", "voxel_light",
 		"cartoon_sky"],
 	"dependencies": [

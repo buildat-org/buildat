@@ -6,1725 +6,11 @@
 // instances, the queue of runs a tick works through within its budget,
 // the save's two rows, the nodes that carry shared state to the clients,
 // and the voxels the instances own.
-#include "kit/api.h"
-#include "accounts/api.h"
-#include "accounts/mcp.h"
-#include "main_context/api.h"
-#include "network/api.h"
-#include "replicate/api.h"
-#include "storage/api.h"
-#include "voxelworld/api.h"
-#include "interface/wasm_box.h"
-#include "core/log.h"
-#include "core/json.h"
-#include "core/version.h"
-#include "interface/fs.h"
-#include "interface/module.h"
-#include "interface/server.h"
-#include "interface/event.h"
-#include "interface/voxel.h"
-#include "interface/voxel_selector.h"
-#include "interface/sha256.h"
-#include "interface/os.h"
-#include "interface/aitta.h"
-#include "interface/address.h"
-#include "interface/zip.h"
-#include "interface/compress.h"
-#include "interface/jam.h"
-#include "kit/terrain.h"
-#include "kit/symmetry.h"
-#include "kit/creatures.h"
-#include "voxel_objects/api.h"
-#include "client_file/api.h"
-#include "voice/api.h"
-#include <Scene.h>
-#include <Image.h>
-#include <MemoryBuffer.h>
-#include <VectorBuffer.h>
-#include <Node.h>
-#include <array>
-#include <chrono>
-#include <cmath>
-#include <deque>
-#include <fstream>
-#include <mutex>
-#include <future>
-#include <algorithm>
-#include <random>
-#include <set>
-#include <sstream>
-#include <thread>
-#include <unordered_set>
-#ifndef _WIN32
-	// [KIT_SERVER_PUBLISH] the server's key file's mode
-	#include <fcntl.h>
-	#include <sys/stat.h>
-	#include <unistd.h>
-#else
-	// [WIN_KIT_BUILD] camera_say()'s write and camera_read()'s read (mingw's;
-	// there no camera_launcher is given, so they are never called)
-	#include <io.h>
-#endif
-#define MODULE "kit"
+#include "kit/module.h"
 
 namespace kit {
 
-namespace pv = PolyVox;
-namespace magic = Urho3D;
-using interface::Event;
-using json::jstr;
-
-// [KIT_WORKBENCH_WEB_LOCAL] A server in the page (util/web_server.cmake)
-// reaches no Aitta: publishing as the server is refused with this, which
-// the editor's Publish entries say (state no_publish)
-#ifdef BUILDAT_WEB_MODULE
-static const char *NO_PUBLISH = "A game running in the page cannot publish: "
-		"use Export this game, and import the file on a server to publish it";
-#else
-static const char *NO_PUBLISH = nullptr;
-#endif
-
-// A signal passed along more links than this is a loop, and cut
-static const int MAX_HOPS = 16;
-static const size_t MAX_QUEUE = 4096;
-// [KIT] stage 7b's first part: named timers an instance (c:after)
-static const size_t MAX_TIMERS = 64;
-// [KIT] stage 4l: the window costs are measured over
-static const int64_t COST_WINDOW_US = 5000000;
-// A run's slice of the box's meter is its budget() / this (about 5 ms of
-// a plain loop); a tick works through TICK_SLICES of them at most
-static const int64_t SLICE_DIV = 20;
-static const int64_t TICK_SLICES = 4;
-// [KIT_INPUT_ACTIONS] The actions a type declares, the actions in the
-// world at once (the clients' key store's room), a client's acts a
-// second (kit:action, kit:use and kit:exit together; [KIT_USE_FLOOD])
-// and their burst, and how often "held" comes
-static const size_t MAX_TYPE_ACTIONS = 8, MAX_ACTIONS = 16;
-static const double ACTION_RATE = 20, ACTION_BURST = 40;
-// A builder's generator builds: their allowance in a build's call budgets
-// (a build costs what its run spent, BUILD_MIN at least; [KIT_BUILD_SLICED]
-// owed BUILD_BURST at most), BUILD_RATE a second coming back up to
-// BUILD_BURST; an edit that would build with less is refused.
-// simplified: a refusal, not a build deferred; the allowance a peer's, not
-// a name's (a reconnect starts it full; a slow way round it)
-static const double BUILD_RATE = 0.2, BUILD_BURST = 1, BUILD_MIN = 0.05;
-// [KIT_INTERP_BUDGETS] In the interpreter a body's batch and a build get
-// these times the engine's budget (box_call())
-static const int64_t INTERP_STEP = 4, INTERP_BUILD = 16;
-// [KIT_BUILD_SLICED] (kit_plan 4z37p) A generator's build in slices of this
-// time each (the box's count hook yields it), a slice a tick, BUILD_CAP of
-// a build's call budgets at most in all
-static const int64_t BUILD_SLICE_MS = 10, BUILD_SLICE_MS_INTERP = 20;
-static const int64_t BUILD_CAP = 10;
-static const int64_t HELD_EVERY_US = 100000;
-static const size_t MAX_TYPE_SOURCE = 256 << 10;
-// [KIT_CUSTOM_TYPES] A project's own types (local/<name>): how many, each
-// part's bytes (its declaration's too), and a "kit:type" packet's
-static const size_t MAX_LOCAL_TYPES = 64, MAX_LOCAL_SOURCE = 64 << 10,
-		MAX_LOCAL_CLIENT = 32 << 10,
-		MAX_TYPE_PACKET = MAX_LOCAL_SOURCE * 2 + MAX_LOCAL_CLIENT * 2 + 1024;
-// A zone's or an owned volume's extent in cells, each way, and the cells
-// a volume has at most
-static const int MAX_EXTENT = 64;
-static const int MAX_VOLUME = 64;
-// [KIT_PLANE] stage 3: kit/polygon's points at most (its edit, 18 bytes a point
-// written to the 1/16, a set's packet: MAX_SET_PACKET). [KIT_POLYGON_POINTS] 512:
-// a skyline in one piece (its crossing check about 1 ms; a step's queries look at
-// runs of its edges, move.lua's CHUNK)
-static const size_t MAX_POLYGON_POINTS = 512;
-// [KIT_SIDE_SCENERY] its points' reach from its place each way (512 wide: a
-// skyline or a ridge in one piece); the other looks keep MAX_EXTENT
-static const int MAX_POLYGON_EXTENT = 256;
-// [KIT_CTF] A region's extent each way: the World's whole height, so a
-// map-wide region and a column down to the World's bottom fit;
-// [KIT_AIRSHIPS_2] the widest World's side (kit/terrain's width), so one
-// covers a whole 1024 heightmap (the airships template's deadly ground)
-static const int MAX_REGION_EXTENT = 2048;
-// The cells a grants type's c:set_voxel sets at most (its box)
-static const int MAX_SET_CELLS = 4096;
-// [KIT_RTS] c:voxels_at's cells a call at most, and a world cell's farthest
-// coordinate (c:set_voxels_at's; past it no cell)
-static const int MAX_READ_CELLS = 4096, MAX_WORLD_CELL = 1 << 20;
-// [KIT_CTF] c:explode: its radius in cells (a sphere of about 3050 cells
-// at most), the reach of its kill and hurt radii, the entities told
-// (on_blast), and Kit's blasts a second (a server's, every round's
-// together) and their burst
-static const double MAX_BLAST_RADIUS = 9, MAX_BLAST_REACH = 32;
-static const size_t MAX_BLAST_TOLD = 64;
-static const double EXPLODE_RATE = 4, EXPLODE_BURST = 16;
-// [KIT_PARTICLES] c:effect: the particles of a burst, the colours and voxel
-// materials it shares them between, how far from a player it is sent at
-// most (m), and Kit's bursts a second (a server's, every round's together)
-// and their burst
-static const int MAX_EFFECT_PARTICLES = 256;
-static const unsigned MAX_EFFECT_KINDS = 4;
-static const double MAX_EFFECT_RANGE = 128;
-static const double EFFECT_RATE = 240, EFFECT_BURST = 480;
-// [KIT_VOXEL_STATES] A voxel_box's extent each way, a pattern parameter's
-// bytes and the voxel names in it at most
-static const int MAX_VOXEL_BOX = 16;
-static const size_t MAX_PATTERN = 32768;
-static const size_t MAX_PATTERN_NAMES = 256;
-// The most of an item a player has (Kit's own counts, c:add)
-static const int64_t MAX_ITEMS = 1000000;
-// What an editor's packet may be and do
-static const size_t MAX_EDIT_PACKET = 4096;
-// [KIT_AGENT_VISUALS] An entity's comments at most, and an edit packet of
-// them (JSON's escapes: a character at most six bytes, as \u001f is)
-static const size_t MAX_COMMENTS = 4096;
-static const size_t MAX_COMMENTS_PACKET = 6 * MAX_COMMENTS + 256;
-// [JAM_EDITOR] A set of a song (jam's text, Brimstone's 7 KB): its newlines
-// and quotes two bytes each in JSON
-// simplified: a song of many other escapes (\u....) nears jam's 64 KB sooner
-static const size_t MAX_SET_PACKET = 2 * interface::jam::MAX_TEXT + 256;
-// [KIT_SIGNALS_LIVE] The most of a value a builder's test sends
-static const size_t MAX_TRY_VALUE = 512;
-// The most of an output's value a watcher is told, and how often
-static const size_t WATCH_VALUE_BYTES = 64;
-static const int64_t WATCH_EVERY_US = 200000;
-static const size_t MAX_STRING = 256;
-static const double MAX_COORD = 30000;
-static const size_t MAX_ENTITIES = 4096;
-// [KIT_NESTING] The levels of entities under entities a scene has at most
-static const int MAX_NEST = 16;
-// [KIT_PREFAB_ROOT] What a placed prefab's members are under
-static const char *const PREFAB_ROOT = "kit/prefab_copy";
-// [KIT_COMPONENTS] What moves a free object by a function of the round's time
-static const char *const WAVE_TYPE = "kit/wave";
-// [KIT_SYMMETRY]
-static const char *const SYMMETRY_TYPE = "kit/symmetry";
-// [KIT_VEHICLE_MOVEMENTS] A free object's course there and back, a movement
-static const char *const COURSE_TYPE = "kit/course";
-// [KIT_AIRSHIPS] Who builds on a free copy in play and what a voxel costs; the
-// players' money for the round; a ship's core voxel (one a ship, stage 4's)
-static const char *const HULL_TYPE = "kit/hull";
-static const char *const WALLET_TYPE = "kit/wallet";
-static const char *const CORE_VOXEL = "kit/core";
-// [KIT_AIRSHIPS] stages 3-5: a ship's parts summed for its movement, its radar,
-// the zone whose `deadly` loses a ship touching it
-static const char *const ENGINE_TYPE = "kit/engine";
-static const char *const RADAR_TYPE = "kit/radar";
-static const char *const TRIGGER_TYPE = "kit/trigger_zone";
-// [KIT_RACE_PIECES] its state `last` its scene's (share_checkpoints())
-static const char *const CHECKPOINT_TYPE = "kit/checkpoint";
-static const char *const LOBBY_TYPE = "kit/lobby"; // [KIT_LOBBY_OUT_OF_PLAY]
-static const size_t MAX_LINKS = 64;
-// [KIT_COMPONENTS] Components an entity has at most, by Add component
-static const size_t MAX_COMPONENTS = 16;
-// [KIT] stage 4g: the builders' voxel types and uploaded textures a save
-// has at most, and what an upload may be
-static const size_t MAX_VOXEL_TYPES = 256, MAX_TEXTURES = 256;
-static const size_t MAX_ITEM_TYPES = 256; // [KIT_TOOLS_1]
-// [KIT_SOUNDS] the sounds a save has at most, a sound's params' length
-static const size_t MAX_SOUNDS = 256, MAX_SOUND = 2048;
-// [KIT_TEXTURE_DESIGNER] the recipe textures a save names at most
-static const size_t MAX_WEAVES = 256;
-static const size_t MAX_PROJECTILES = 256; // [KIT_TOOLS_2] a round's
-static const size_t MAX_TEXTURE_BYTES = 64 << 10;
-static const uint32_t MAX_TEXTURE_SIDE = 128;
-// An editor's undo goes back this many edits
-static const size_t UNDO_MAX = 50;
-// [KIT_VOXEL_EDITS] The edited sections "kit:edited" lists at most
-static const size_t MAX_EDITED_LISTED = 256;
-// [KIT] stage 4d: the entities play makes at most (copies), a prefab's
-// members, the lines an entity's log keeps, the signals a tick shows the
-// builders flowing
-static const size_t MAX_MADE = 1024;
-static const size_t MAX_PREFAB = 64;
-// [KIT_GENERATORS] The children a generator's build makes at most: with
-// the generator, a prefab's members; [KIT_GENERATORS] (4z37f) a type's
-// `children` up to MAX_BUILT_MOST (a track's lap of road, walls and junk)
-static const size_t MAX_BUILT = MAX_PREFAB - 1;
-static const size_t MAX_BUILT_MOST = 1023;
-// [KIT_PREFAB_VOXELS] A prefab's voxel box each way, and the kinds of cell
-// (a voxel, its param and tint) in it at most
-static const int MAX_PREFAB_BOX = 64;
-static const size_t MAX_PREFAB_KINDS = 256;
-static const size_t LOG_LINES = 50;
-static const size_t MAX_FLOWS = 64;
-// [KIT] stage 4f: a brush's radius at most, a fill's side and depth at most;
-// on a heightmap a dab's step a strength (metres) and the slope (rise a
-// metre) its ground turns stone over (builtin/heightmap's generation's)
-static const int MAX_BRUSH = 12;
-// [KIT_AIRSHIPS_2] a kit/terrain_region's side at most
-static const int MAX_WORLD_REGION = 128;
-static const int MAX_FILL = 64;
-// [KIT_AGENT_NEXT_2] an edit_terrain area's side (65536 samples a call)
-static const int MAX_AREA = 256;
-static const double HM_STEP = 0.25;
-static const float HM_ROCK_SLOPE = 0.35f;
-// [KIT_HEIGHTMAP_REGEN_LOSS] The edited samples' rows' chunk side, and how
-// far round an edited sample a generated one is blended toward it
-static const int HM_EDIT_CHUNK = 64, HM_BLEND = 4;
-// on_remove runs inside the run that removed: so deep at most
-static const int MAX_REMOVE_DEPTH = 4;
-// [KIT] stage 5: what a Kit package may be, packed and unpacked, and the
-// packages a save has at most
-static const size_t MAX_PACKAGE_BYTES = 1 << 20, MAX_PACKAGE_UNPACKED = 4 << 20;
-// [KIT_SCENE_PACKAGES] A scene package's zip and its files unpacked (what
-// template_refusal() lets through, with room for its composition)
-static const size_t MAX_SCENE_BYTES = 40 << 20, MAX_SCENE_UNPACKED = 64 << 20;
-static const size_t MAX_PACKAGES = 128;
-
-struct Link
-{
-	ss_ output;
-	uint64_t to = 0;
-	ss_ input;
-	// [KIT] stage 4l: its signals are drawn for players too, in play
-	bool visible = false;
-	// [KIT_SCENE_PACKAGES] a target by its name (to 0): the entity of that
-	// name in the scene of the player who set the signal off ("to_name")
-	ss_ name;
-};
-
-struct Instance
-{
-	ss_ type; // "<author>/<name>"
-	int64_t version = 1; // authored: the type's version it was made with
-	json::Value params = json::object(); // authored
-	sv_<Link> links; // authored
-	json::Value state = json::object(); // runtime
-	ss_ disabled; // runtime: why, "" while it runs
-	// runtime: its timers (c:after), each by its name and player ("" the
-	// shared one), when due on the game's clock, and who set off the run
-	// that set it ([KIT] stage 7b's first part: named, many an instance)
-	struct Timer {
-		ss_ name, player;
-		int64_t due_us = 0;
-		ss_ by;
-	};
-	sv_<Timer> timers;
-	// runtime: the players in its zone, by their entity's id ([KIT] stage
-	// 4d: saved, so a restart does not enter them again)
-	std::set<ss_> inside;
-	// authored: a prefab copy's parameters set on this copy, kept as the
-	// prefab changes ([KIT] stage 4d)
-	std::set<ss_> overrides;
-	// authored ([KIT_API_1]): what a migrate (or an edited local/ type's
-	// file) left out, {name: value}, kept for its builder (get_entity, the
-	// builder op clear_old_params); undefined if none
-	json::Value old_params;
-	// authored: the keys a newer Kit wrote that this one does not read,
-	// written back as they were; undefined if none
-	json::Value rest;
-	// runtime, not saved ([KIT] stage 4l): the meter it spent in this cost
-	// window
-	int64_t spent = 0;
-};
-
-struct Entity
-{
-	uint64_t id = 0, parent = 0;
-	// "app", "scene", "player" (runtime, [KIT] stage 4d) or "" (an entity)
-	ss_ name, kind;
-	bool has_pos = false;
-	double pos[3] = {0, 0, 0};
-	// [KIT] stage 4e2: its turn round y, degrees 0...360 (its node's, its
-	// look turning with it). [KIT_FREE_ROTATION] pitch and roll too, Urho3D's
-	// Quaternion(pitch, yaw, roll) (roll first, then pitch, then yaw)
-	double yaw = 0, pitch = 0, roll = 0;
-	sv_<Instance> comps;
-	uint32_t node = 0; // a positional one's node in its scene
-	// [KIT_SCENE_PACKAGES] a UI element on the root: its node in each scene
-	// (node 0), by the scene's name
-	std::map<ss_, uint32_t> nodes;
-	// [KIT_PREFAB_ROOT] authored: a placed prefab's root (kit/prefab_copy),
-	// {"of", "version", "voxels" (the prefab's voxels_version this copy last
-	// stamped, if it has any)}, its members its built children. Made in play
-	// (c:spawn, no root): each member's {"of", "version", "member", "copy"
-	// (the copy's first entity)}. Undefined if none
-	json::Value prefab;
-	// authored ([KIT_GENERATORS]): a generator's child, {"by" (its id),
-	// "member" (its number in the build), "moved": true (put elsewhere by
-	// a builder: a rebuild keeps its place)}; undefined if none
-	json::Value built;
-	// authored ([KIT_AGENT_VISUALS]): a builder's notes on it, as comments
-	// in code are (MAX_COMMENTS bytes), in the editor state only: never sent
-	// to a client that is not editing
-	ss_ comments;
-	// runtime ([KIT] stage 4d): made in play (0: authored), 'g' a game
-	// change or 'b' a build by made_by (a player's name), and the instance
-	// that made it
-	char made = 0;
-	ss_ made_by;
-	uint64_t maker = 0;
-	size_t maker_comp = 0;
-	// runtime: a guest's player entity (an agent's play body too), left
-	// out of the runtime row ([KIT_REPORT_1123]: one there at a stop came
-	// back to the next of that name, its per_player entries with it)
-	bool guest = false;
-	// authored ([KIT_API_1]): the keys a newer Kit wrote that this one does
-	// not read, written back as they were; undefined if none
-	json::Value rest;
-};
-
-// [KIT_API_1] The keys of j not in known, undefined if none
-static json::Value rest_of(const json::Value &j, const std::set<ss_> &known)
-{
-	json::Value r;
-	for(json::Iterator it(j); j.is_object() && it; ++it){
-		if(known.count(it.key()))
-			continue;
-		if(r.is_undefined())
-			r = json::object();
-		r.set(it.key(), (*it).deepcopy());
-	}
-	return r;
-}
-// Puts rest's keys into j where j has none of that name
-static void put_rest(json::Value &j, const json::Value &rest)
-{
-	for(json::Iterator it(rest); rest.is_object() && it; ++it)
-		if(j.get(it.key()).is_undefined())
-			j.set(it.key(), *it);
-}
-static const std::set<ss_> ENTITY_KEYS = {"id", "parent", "name", "kind",
-		"prefab", "built", "comments", "pos", "yaw", "pitch", "roll",
-		"components"};
-static const std::set<ss_> COMPONENT_KEYS = {"type", "version", "params",
-		"old_params", "overrides", "links"};
-
-struct Type
-{
-	json::Value decl;
-	std::set<ss_> inputs, outputs, handlers, shared;
-	// [KIT_UI_COMPONENTS] The state each player has their own of, {"player:
-	// <id>": value} (per_player = true): each client is sent only theirs
-	std::set<ss_> per_player;
-	// [CRAG_BEST_RESET] The state play never resets (kept = true): Play, Stop,
-	// a round and a restart keep it, the save's runtime row holds it (never
-	// the start's); a builder's op clear_kept puts its defaults back
-	std::set<ss_> kept;
-	// [CRAG_BEST_RESET] It reads the entities linking to it (linked_in =
-	// true: c.linked_in = {input = {id...}}), and reaches them
-	bool linked_in = false;
-	// [KIT_ZONE_SHAPES] Its file names params_of: its runs carry the same
-	// entity's other components' parameters (c:params_of)
-	bool params_of = false;
-	// [KIT_SCENE_PACKAGES] It reads the listed scenes (listed = true:
-	// c.listed, each scene with a kit/scene_info listing it)
-	bool listed = false;
-	// [KIT] stage 4d: each signal's value's type ("any" where the file
-	// gives none; "none": no value)
-	sm_<ss_, ss_> in_types, out_types;
-	// It reads every player entity (reads_players = true); it is on each player
-	// entity, not placed (player = true)
-	bool players = false, player = false;
-	// [KIT_PARTICLES] The parameter saying which world event its on_event
-	// takes (events = "<param>"; "": none)
-	ss_ events;
-	// [KIT_TOOLS_1] A player's type builders also place on entities
-	// (placeable = true: kit/health); it is health (health = true: on_hit,
-	// what a hit damages), equipment (equipment = true: the hands slot,
-	// on_tool, the wear)
-	bool placeable = false, health = false, equipment = false;
-	// [KIT_MINIGAMES_1] It is a team (team = true: the Team interface, its
-	// state members and score); it reads every team (reads_teams = true)
-	bool team = false, teams = false;
-	// [KIT_RTS] A unit a player commands (unit = true: its param team, the
-	// orders' on_order; kit/unit); [KIT_RTS] (4z37zzo) it reads its scene's
-	// units (reads_units = true: c.units, c:order)
-	bool unit = false, units = false;
-	// [KIT_RTS] Its number parameter that is how far a unit sees for its
-	// team under fog of war (vision = "<param>"; "": none)
-	ss_ vision;
-	// [KIT_CTF] It reads its scene's regions (reads_regions = true:
-	// c:region_at)
-	bool regions = false;
-	// Its client part, <name>.client.lua beside it ("" none)
-	ss_ client;
-	bool usable = false, owns_voxel = false;
-	// It provides the players' inventory (inventory = true)
-	bool inventory = false;
-	// [KIT] stage 4c: it places players at the round's start (spawn), it
-	// says what players keep between plays (between_plays), it goes on the
-	// app root (root)
-	bool spawn = false, between_plays = false, root = false;
-	// [KIT_NO_WORLD_TYPES]
-	bool no_position = false;
-	// [KIT] stage 4e: it is the World (kit/terrain; the first on the root)
-	bool world = false;
-	// [KIT_ENVIRONMENT] it is an environment (kit/environment: the root's
-	// for every scene, a scene's own for it)
-	bool environment = false;
-	// [KIT_SINGLE] at most one a holder (single = true: the app root, a scene)
-	bool single = false;
-	ss_ spawn_param;
-	// Its voxel writes are builds by the player who set the run off, not
-	// game changes (builds = true)
-	bool builds = false;
-	int64_t version = 1;
-	// [KIT_GENERATORS] (4z37f) the children its on_build makes at most
-	size_t children = MAX_BUILT;
-	// The position parameters that are its zone's, its owned volume's and
-	// its grants' extent ("" for none)
-	ss_ zone, volume, grants;
-	// [KIT] stage 4j: the position parameter that is its region's extent
-	// ("" none): it decides digging, placing, entering, pvp and damage in
-	// it by its state's rules and owners
-	ss_ region;
-	// [KIT_VOXEL_STATES] The position parameter that is the box its
-	// c:set_voxels writes in ("" none), and whether its runs read that
-	// box's voxels (reads_voxels = true)
-	ss_ voxel_box;
-	bool reads_voxels = false;
-	// [KIT_RTS] Its runs read and write the World's cells (world_voxels =
-	// true: c:voxel_at, c:voxels_at, c:set_voxels_at)
-	bool world_voxels = false;
-	// [KIT_AIRSHIPS_2] The position parameter that is its kit/terrain_region
-	// box ("" none): the World's voxels Kit generates in it
-	ss_ world_region;
-	// [KIT_SYMMETRY] Its parameters' kinds in space (api.h), as kit/symmetry's
-	// copies take them: declared (space = {}) or of its boxes
-	std::map<ss_, ss_> space;
-};
-
-// [KIT_VOXEL_STATES] A voxel pattern (a "voxels" parameter): a box's
-// size, its voxel names and each cell's index in them, in box order (x
-// fastest, then z, then y). Its text: "<sx> <sy> <sz>;<name> ...;<run>
-// ..." with a run "<i>" or "<i>*<n>" (i from 0); "" is no pattern
-struct Pattern
-{
-	int n[3] = {0, 0, 0};
-	sv_<ss_> names;
-	sv_<uint16_t> cells;
-};
-
-static bool voxel_name_ok(const ss_ &v)
-{
-	if(v.empty() || v.size() > 64)
-		return false;
-	for(char c : v)
-		if(!isalnum((unsigned char)c) && c != '_' && c != ':' && c != '/')
-			return false;
-	return true;
-}
-
-// The pattern in `text`, or false and why
-static bool parse_pattern(const ss_ &text, Pattern &out, ss_ &why)
-{
-	out = Pattern();
-	if(text.size() > MAX_PATTERN){
-		why = "a pattern of at most "+itos(MAX_PATTERN)+" bytes";
-		return false;
-	}
-	const size_t a = text.find(';'), b = a == ss_::npos ? a :
-			text.find(';', a + 1);
-	if(b == ss_::npos){
-		why = "a pattern: \"<sx> <sy> <sz>;<names>;<runs>\"";
-		return false;
-	}
-	{
-		std::istringstream is(text.substr(0, a));
-		size_t total = 1;
-		for(int k = 0; k < 3; k++){
-			if(!(is >> out.n[k]) || out.n[k] < 1 || out.n[k] > MAX_VOXEL_BOX){
-				why = "a pattern's size: three whole numbers 1..."+
-						itos(MAX_VOXEL_BOX);
-				return false;
-			}
-			total *= out.n[k];
-		}
-		out.cells.reserve(total);
-	}
-	{
-		std::istringstream is(text.substr(a + 1, b - a - 1));
-		ss_ v;
-		while(is >> v){
-			if(!voxel_name_ok(v) || out.names.size() >= MAX_PATTERN_NAMES){
-				why = "a pattern's names: at most "+itos(MAX_PATTERN_NAMES)+
-						" voxel names";
-				return false;
-			}
-			out.names.push_back(v);
-		}
-	}
-	const size_t total = (size_t)out.n[0] * out.n[1] * out.n[2];
-	std::istringstream is(text.substr(b + 1));
-	ss_ run;
-	while(is >> run){
-		const size_t star = run.find('*');
-		char *end = nullptr;
-		const long i = strtol(run.c_str(), &end, 10);
-		long n = 1;
-		if(star != ss_::npos)
-			n = strtol(run.c_str() + star + 1, nullptr, 10);
-		if(end == run.c_str() || (star == ss_::npos ? *end != 0 :
-				end != run.c_str() + star) || i < 0 ||
-				(size_t)i >= out.names.size() || n < 1 ||
-				out.cells.size() + n > total){
-			why = "a pattern's runs: \"<i>\" or \"<i>*<n>\", its cells "+
-					itos(total);
-			return false;
-		}
-		out.cells.insert(out.cells.end(), n, (uint16_t)i);
-	}
-	if(out.cells.size() != total){
-		why = "a pattern of "+itos(total)+" cells has "+
-				itos(out.cells.size());
-		return false;
-	}
-	return true;
-}
-
-// A box's voxels (names in box order) as a pattern's text
-static ss_ encode_pattern(const int n[3], const sv_<ss_> &cells)
-{
-	sv_<ss_> names;
-	sm_<ss_, size_t> index;
-	ss_ runs;
-	for(size_t i = 0; i < cells.size();){
-		auto it = index.find(cells[i]);
-		if(it == index.end()){
-			it = index.insert(std::make_pair(cells[i], names.size())).first;
-			names.push_back(cells[i]);
-		}
-		size_t j = i + 1;
-		while(j < cells.size() && cells[j] == cells[i])
-			j++;
-		runs += (runs.empty() ? "" : " ")+itos(it->second)+
-				(j - i > 1 ? "*"+itos(j - i) : "");
-		i = j;
-	}
-	ss_ o = itos(n[0])+" "+itos(n[1])+" "+itos(n[2])+";";
-	for(size_t i = 0; i < names.size(); i++)
-		o += (i ? " " : "")+names[i];
-	return o+";"+runs;
-}
-
-struct Run
-{
-	uint64_t entity = 0;
-	size_t comp = 0;
-	ss_ handler;
-	json::Value args = json::array();
-	ss_ by = "app"; // who caused it, carried along the links
-	int hops = 0;
-	// [KIT_TRY_INPUTS] The peer + 1 of the builder whose Try it is (0:
-	// none), told what it emits
-	size_t tried = 0;
-	// [KIT_AFTER_DRIFT] on_timer's: the timer's due time; set again in
-	// its own handler, it counts from that, not from the tick it ran in
-	int64_t timer_due = 0;
-};
-
-struct Write
-{
-	main_context::SceneReference scene = nullptr;
-	pv::Vector3DInt32 p;
-	ss_ voxel, by;
-	// Its origin while Running ([KIT] stage 4c): 'g' a game change, 'b' a
-	// build by the player in `by`, 'k' kept as it is made (by `by`)
-	char origin = 'g';
-};
-
-struct Peer
-{
-	ss_ name, scene;
-	double pos[3] = {0, 0, 0};
-	// [KIT_MOVING_OBJECTS] The moving object their body stands on (0: none) and
-	// where they would be with it at rest: what their node says
-	uint64_t frame = 0;
-	double frame_rest[3] = {0, 0, 0};
-	bool editing = false;
-	// [KIT_JOIN_ORIGIN_POSITION] Joined, the join's runs (a spawner's
-	// teleport) not done yet: in no zone, its place the app's
-	bool spawning = false;
-	// [KIT_RTS] Through round_join(), its runs (a team's join among them) not
-	// done yet: under fog, while in no team, they see none of the fogged
-	bool joining = false;
-	// [KIT_LOBBY_OUT_OF_PLAY] In a kit/lobby's lobby or result (its
-	// out_of_play on), not editing: lobby_out_tick()'s
-	bool lobby_out = false;
-	// [KIT_CLIENT_REACT] (9) and that lobby's keep_own_body on: their body
-	// still drawn on their own client (set_pose()'s flag 8)
-	bool lobby_keep = false;
-	// The tools' colour (an index of COLORS, -1 while they are off), the
-	// selected entity (0: none) and the cursor (null: none), which the
-	// other builders see
-	int color = -1;
-	uint64_t sel = 0;
-	json::Value cursor = json::null();
-	// Their player entity ([KIT] stage 4d; 0 before they have a name)
-	uint64_t player = 0;
-	// [KIT] 4d's answer: no account (a guest, p1...): their entity goes
-	// when they leave or log in
-	bool guest = false;
-	// [KIT] stage 4j: where they last stood that they may enter (a refused
-	// region puts them back), and when they were last told why
-	double ok_pos[3] = {0, 0, 0};
-	bool has_ok = false;
-	int64_t told_us = 0;
-	// [KIT_INPUT_ACTIONS] The actions they hold: when pressed and when
-	// "held" last came (game_us); their allowance of acts (time_us)
-	std::map<ss_, std::pair<int64_t, int64_t>> held;
-	double action_tokens = ACTION_BURST;
-	int64_t action_at = 0;
-	// Their generator builds' allowance (BUILD_RATE; time_us)
-	double build_tokens = BUILD_BURST;
-	int64_t build_at = 0;
-	// [KIT_USE_FLOOD] The refusal last logged and when (time_us): the
-	// same one again is logged once a second at most
-	ss_ refused_why;
-	int64_t refused_at = 0;
-	// [KIT_UI_COMPONENTS] Their own of each per_player state as last sent
-	// ("<entity>:<key>": JSON), and the UI buttons they hold
-	std::map<ss_, ss_> mine_sent;
-	std::set<uint64_t> ui_held;
-	// [KIT_PLAYER_PARAMS] "kit:pparams" as last sent ("": none; "-" nothing
-	// sent yet: a joining client is told, what it had from elsewhere dropped)
-	ss_ pparams_sent = "-";
-	// [KIT_EDIT_MODE_FPS] kit:edit_state's keys as last sent (JSON): one the
-	// same again goes by name in "same", not again (about 100 KB a state
-	// in edit mode, the types' declarations most of it)
-	std::map<ss_, ss_> state_sent;
-	// [KIT_AGENTS] An agent's: its account, whose name its prefabs and voxel
-	// types are under ("" for everyone else: theirs are under `name`)
-	ss_ account;
-	// [KIT_AGENT_NEXT_1] The server's camera while it plays no body: no
-	// entity, no round, no act of its own (act_allowed())
-	bool still = false;
-	// [KIT_PAUSE_ALONE] Their pause menu (or a page of it) up ("kit:menu")
-	bool menu = false;
-	// [MUSIC_SYNTH] The music last sent ("kit:music"): "<entity>:<the
-	// song's hash>:<t0>" ("" none) and its mood
-	ss_ music_key, music_mood;
-};
-
-// Whose name a peer's prefabs, voxel and item types are under
-static const ss_ &author_of(const Peer &p)
-{
-	return p.account.empty() ? p.name : p.account;
-}
-
-// A builder's colour while their tools are on: the first one no other
-// builder has
-static const char *COLORS[] = {"#ff5a4a", "#4aa0ff", "#50d050", "#ffb030",
-	"#c060ff", "#30d0d0", "#ff70c0", "#c0c040"};
-static const int NUM_COLORS = sizeof COLORS / sizeof COLORS[0];
-
-// [KIT] stage 4c: a cell play changed and who: a build ('b', kept only if a
-// builder keeps it at Stop) or kept as it is made ('k': a live edit, or a
-// build with "Always keep builds"), and the voxel it was given. A cell the
-// game changed has none; a build whose voxel is another at Stop was
-// changed by the game after (the last writer's). A game write leaves a 'k'
-// mark: Stop writes the cell back as edited. [KIT_ROUND_START] A build over
-// an edit keeps the edit under it (under_by, under_id), given back when the
-// build is discarded or the game writes over it
-struct Mark
-{
-	char kind = 'b';
-	ss_ by;
-	uint32_t id = 0;
-	ss_ under_by; // empty: no edit under it
-	uint32_t under_id = 0;
-};
-
-// A build Stop discarded: its cell and final voxel, until the next Play;
-// or ([KIT] stage 4d) an entity a player made (`entity` its row) or removed
-// (`removed`, `entity` the authored one)
-struct Discarded
-{
-	ss_ scene;
-	int p[3] = {0, 0, 0};
-	uint32_t id = 0;
-	ss_ by;
-	json::Value entity;
-	bool removed = false;
-};
-
-// [KIT] stage 4d: an authored entity play removed, back at Stop: a game
-// change, or a build ('b') of a player's
-struct Removed
-{
-	Entity e;
-	char origin = 'g';
-	ss_ by;
-};
-
-// [KIT] stage 4f: a decoration on a heightmap surface: a voxel object of
-// its structure's model, turned about y (degrees)
-struct Decor
-{
-	ss_ structure;
-	float x = 0, y = 0, z = 0, yaw = 0;
-	unsigned node = 0;
-	// [KIT_HEIGHTMAP_REGEN_LOSS] put by a builder (the decorate brush): kept
-	// over a regeneration, as the edited samples are
-	bool hand = false;
-};
-
-// One edit: the entities it changed as they were before (null: not there),
-// in the order an undo puts them back
-struct Change
-{
-	sv_<std::pair<uint64_t, json::Value>> before;
-	// [KIT] stage 4f: a terrain stroke (its id, -1: none), all its dabs one
-	// change: the World's cells as they were before its first write to
-	// each, a heightmap's samples likewise, and the decorations it put on
-	// a heightmap (their ids in Kit's list)
-	int64_t stroke = -1;
-	std::map<std::tuple<int, int, int>, uint32_t> cells;
-	std::map<std::pair<int, int>, std::pair<float, heightmap::Weights>>
-			samples;
-	sv_<uint64_t> decor;
-	// [KIT_EDIT_VOXELS] a voxel edit's scene (the builder's), its cell in
-	// cells; nullptr: the World's
-	main_context::SceneReference scene = nullptr;
-	// [KIT_VOXEL_EDITS] a regeneration's sections (the World's), their
-	// cells that differed from the generator's in cells: undone once they
-	// are generated again
-	sv_<pv::Vector3DInt16> regen;
-	// [KIT_HEIGHTMAP_REGEN_LOSS] a heightmap stroke's samples' edit marks
-	// as they were (false: not edited), and a regeneration of all (its
-	// undo the previous heightmap put back)
-	std::map<std::pair<int, int>, std::pair<bool, std::pair<float,
-			heightmap::Weights>>> hm_marks;
-	bool hm_restore = false;
-	// [KIT_PREFAB_VOXELS] stroke -3: a prefab's place, its entities in
-	// before and its voxels' cells in cells (scene's), undone together
-	// [KIT_SYMMETRY] the decorations it removed (kit/symmetry's copy over
-	// the other slices), put back by its undo
-	sv_<Decor> decor_gone;
-	// [KIT_CUSTOM_TYPES] a custom type's put or delete: its name ("" none)
-	// and its row before (not an object: there was none)
-	ss_ local_type;
-	json::Value local_before;
-	// [CRAG_BEST_RESET] a clear_kept's instance (kept_id 0: none) and its
-	// kept state before
-	uint64_t kept_id = 0;
-	size_t kept_comp = 0;
-	json::Value kept_before;
-	// [KIT_BUILD_SLICED] which commit() made it (a sliced build's landing
-	// joins its edit's)
-	uint64_t serial = 0;
-};
-
-// [KIT] stage 4e: a scene's World (terrain.h; [KIT_SCENES] one a scene):
-// the parameters applied (its row) and parsed, the finite map's lowest and
-// highest ground, the section each player is in (an infinite world loads
-// round them), and the sections generated (logged as worldgen's queue
-// empties)
-struct World
-{
-	// The scene's name and its reference
-	ss_ name;
-	main_context::SceneReference world_scene = nullptr;
-	// [KIT_HM_FREE] The World's voxels when it is a heightmap: a section
-	// not loaded is air (never generated round a player); an edit
-	// generates its own (hm_section())
-	voxelworld::Instance *hm_world = nullptr;
-	// A game session's finite map: loaded round its players and the
-	// spawn, as an infinite World is; a section it does not hold stays
-	// the start's alone (its SessionSource's), copied in for a player
-	// near it or a write (lean_section())
-	voxelworld::Instance *lean_world = nullptr;
-	json::Value world_applied;
-	world::Params wp;
-	// [KIT_MATERIAL_SETS] the material set it is made of (its
-	// "materials": the app's, or an installed package's)
-	world::MaterialSet materials;
-	int world_min = 0, world_max = 0;
-	int section_size = 32;
-	sm_<size_t, std::array<int32_t, 3>> world_peers;
-	// Where players appear on a voxel World: the cell their feet go in
-	std::array<int, 3> world_spawn = {{0, 1, 0}};
-	size_t world_generated = 0, world_logged = 0;
-	// A regeneration whose sections are not all generated again yet
-	bool world_regenerating = false;
-	// [KIT_SCENES_GENERATED] A World with no section in the save, its
-	// first sections not all generated yet (a new scene's)
-	bool world_first = false;
-	// The loaded sections regenerate() unloaded: the load points bring them
-	// back over the next passes, so an empty worldgen queue is not the end
-	// until each is in again ([KIT_REGENERATED_EARLY])
-	// simplified: one the load points no longer reach keeps the notice
-	// back until the next regeneration
-	sv_<pv::Vector3DInt16> regen_wait;
-	// [KIT_VOXEL_EDITS] what the World's generator was made of, for a
-	// copy that says what a section would be (generated())
-	world::Params gen_p;
-	world::Ids gen_ids;
-	int gen_hi = 0;
-	bool gen_voxels = false;
-	// The decorations on a heightmap surface (its row "decor"), by id, and
-	// the voxel objects' models made, by structure
-	std::map<uint64_t, Decor> decor;
-	uint64_t next_decor = 1;
-	// [KIT_HEIGHTMAP_REGEN_LOSS] a builder's decorations off the map (it
-	// was made smaller): kept in the save, back if it grows again
-	sv_<Decor> decor_off;
-	// The heightmap's samples the terrain tools wrote, by cell (the map is
-	// from the origin, a sample a cell): their height and layers, kept
-	// over every regeneration and resize (those off the map too), saved in
-	// rows "hm_edit/<cx>,<cz>" by HM_EDIT_CHUNK cells; the chunks changed
-	std::map<std::pair<int, int>, std::pair<float, heightmap::Weights>>
-			hm_edits;
-	std::set<std::pair<int, int>> hm_edits_dirty;
-	bool hm_edits_loaded = false;
-	// A regeneration of everything asked (regenerate_all()): apply_world
-	// generates though nothing changed
-	bool hm_force = false;
-	// [KIT_HM_ORIGIN] The heightmap's sample (0, 0) at the world's origin
-	// (a World saved before maps had an origin: kept where it was), not at
-	// the map's corner (x0(), z0()), as the voxels' finite area
-	bool hm_corner = false;
-	bool decor_dirty = false;
-	std::set<ss_> decor_models;
-	// [KIT_VOXEL_FORMAT] its sky light (apply_sky()) and the loaded
-	// sections' relight under way
-	bool sky = false;
-	size_t sky_relight = 0;
-	size_t sky_left = 0;
-	int64_t sky_relight_us = 0, sky_relight_t0 = 0, sky_relight_max_us = 0;
-	// [KIT_HM_FREE] its heightmap's loaded sections, logged as they change
-	size_t hm_loaded = 0;
-	int hm_ticks = 0;
-};
-
-// [KIT_SCENES] The World the code at hand is about, for a scope: m_w set
-// to w (null: left as it is) and put back after
-struct WorldScope
-{
-	World *&ref;
-	World *was;
-	WorldScope(World *&ref, World *w): ref(ref), was(ref)
-	{
-		if(w)
-			ref = w;
-	}
-	~WorldScope(){ ref = was; }
-};
-
-struct Module;
-
-// voxelworld's side: a write to a position Kit owns, queued for Kit's
-// thread (it comes on voxelworld's, under its lock)
-struct Owner: public voxelworld::OwnerHandler
-{
-	main_context::SceneReference scene;
-	std::mutex *mutex;
-	std::deque<Write> *queue;
-	void on_write(voxelworld::Instance *world, const pv::Vector3DInt32 &p,
-			const interface::VoxelInstance &v, const voxelworld::Owned &owned,
-			const ss_ &by)
-	{
-		Write w;
-		w.scene = scene;
-		w.p = p;
-		const interface::VoxelDefinition *def =
-				world->get_voxel_reg()->get(world->get_voxel_reg()->get_format().
-				id.get(v.data));
-		w.voxel = def ? def->name.block_name : "?";
-		w.by = by;
-		std::lock_guard<std::mutex> lock(*mutex);
-		if(queue->size() < MAX_QUEUE)
-			queue->push_back(w);
-	}
-};
-
-// A section's copy for the store (its key, the copy), or
-// ([KIT_ROUND_START]) a generator's merge into a copied section: its part
-// of the merge's volume, to make into the copy too
-struct Copy
-{
-	ss_ key, data;
-	up_<interface::VoxelVolume> merge;
-	bool has_owned = false;
-	pv::Region owned;
-	bool keep_standing = false;
-};
-
-// [KIT_SESSIONS_1] The start's copies of one scene's sections the default
-// round wrote, as a session's source reads them on voxelworld's thread: the
-// Watch's in flight (before Kit's next tick stores them), else the store's
-// rows ("start:<scene>:x,y,z"); cleared as the copies go (Play, Stop, Save
-// as start)
-struct StartCopies
-{
-	std::mutex mutex;
-	std::map<ss_, ss_> data;
-	storage::Store *store = nullptr;
-	void put(const ss_ &key, const ss_ &d)
-	{
-		std::lock_guard<std::mutex> lock(mutex);
-		data[key] = d;
-	}
-	void clear()
-	{
-		std::lock_guard<std::mutex> lock(mutex);
-		data.clear();
-		kept.clear();
-	}
-	// The cells of a section kept as made (live edits, marks 'k') since
-	// its copy, by its key
-	std::map<ss_, sv_<pv::Vector3DInt32>> kept;
-	void set_kept(const ss_ &key, const sv_<pv::Vector3DInt32> &cells)
-	{
-		std::lock_guard<std::mutex> lock(mutex);
-		if(cells.empty())
-			kept.erase(key);
-		else
-			kept[key] = cells;
-	}
-	sv_<pv::Vector3DInt32> kept_of(const ss_ &key)
-	{
-		std::lock_guard<std::mutex> lock(mutex);
-		auto it = kept.find(key);
-		return it == kept.end() ? sv_<pv::Vector3DInt32>() : it->second;
-	}
-	bool get(const ss_ &key, ss_ &out)
-	{
-		if(store && store->get(key, out))
-			return true;
-		std::lock_guard<std::mutex> lock(mutex);
-		auto it = data.find(key);
-		if(it == data.end())
-			return false;
-		out = it->second;
-		return true;
-	}
-};
-
-// [KIT_SESSIONS_1] A session's scene's voxels, copy-on-write over the
-// start's (voxelworld's SectionSource): a section the default round wrote,
-// its copy (the round's live edits over it); else the default's instance's
-// own (loaded, or its save's); else none (the session's World generates
-// it, as the start's would).
-// simplified: read as the session first loads it; a live edit in the
-// default since the session started is in a section it loads after
-// (its entities are the start's as it started). A snapshot of the start
-// at the session's start is the upgrade
-struct SessionSource: public voxelworld::SectionSource
-{
-	ss_ scene;
-	voxelworld::Instance *base = nullptr;
-	sp_<StartCopies> copies;
-	bool section(voxelworld::Instance *world, const pv::Vector3DInt16 &sp,
-			interface::VoxelVolume &out)
-	{
-		ss_ data;
-		const ss_ key = "start:"+scene+":"+itos(sp.getX())+","+
-				itos(sp.getY())+","+itos(sp.getZ());
-		if(copies && copies->get(key, data)){
-			up_<interface::VoxelVolume> v = interface::deserialize_volume(data);
-			if(v){
-				out = *v;
-				const sv_<pv::Vector3DInt32> kept = copies->kept_of(key);
-				interface::VoxelVolume now(out.getEnclosingRegion());
-				if(!kept.empty() && base && base->read_section(sp, now))
-					for(const pv::Vector3DInt32 &p : kept)
-						out.setVoxelAt(p, now.getVoxelAt(p));
-				return true;
-			}
-		}
-		return base && base->read_section(sp, out);
-	}
-};
-
-// [KIT_SESSIONS_1] A session's store: an overlay over Kit's, its rows in
-// memory (read through to the start's), so nothing a session does reaches
-// the save; the builder's own server-wide rows (prefabs, voxel types,
-// textures, packages) pass through
-struct OverlayStore: public storage::Store
-{
-	storage::Store *base = nullptr;
-	// key -> (there, value)
-	std::map<ss_, std::pair<bool, ss_>> own;
-	static bool through(const ss_ &key)
-	{
-		for(const char *pre : {"prefab:", "voxel:", "texture:", "package:"})
-			if(key.compare(0, strlen(pre), pre) == 0)
-				return true;
-		return false;
-	}
-	bool get(const ss_ &key, ss_ &value_out)
-	{
-		auto it = own.find(key);
-		if(it == own.end() || through(key))
-			return base->get(key, value_out);
-		if(!it->second.first)
-			return false;
-		value_out = it->second.second;
-		return true;
-	}
-	void set(const ss_ &key, const ss_ &value)
-	{
-		if(through(key))
-			return base->set(key, value);
-		own[key] = std::make_pair(true, value);
-	}
-	void remove(const ss_ &key)
-	{
-		if(through(key))
-			return base->remove(key);
-		own[key] = std::make_pair(false, ss_());
-	}
-	sv_<ss_> list(const ss_ &prefix)
-	{
-		std::set<ss_> r;
-		for(const ss_ &k : base->list(prefix))
-			r.insert(k);
-		for(auto it = own.lower_bound(prefix); it != own.end() &&
-				it->first.compare(0, prefix.size(), prefix) == 0; ++it){
-			if(through(it->first))
-				continue;
-			if(it->second.first)
-				r.insert(it->first);
-			else
-				r.erase(it->first);
-		}
-		return sv_<ss_>(r.begin(), r.end());
-	}
-	void batch(std::function<void()> writes)
-	{
-		writes();
-	}
-};
-
-// [KIT] stage 4c: voxelworld's side of the copy-on-write start. A section's
-// voxels before the round first writes to it, queued for Kit's thread (it
-// comes on voxelworld's, under its lock) as the store's key and the copy;
-// then a merge into a copied one (`copied`, the copies' keys: the round's
-// before this watch, and those it made), after its copy
-struct Watch: public voxelworld::SectionWatch
-{
-	ss_ scene;
-	std::mutex *mutex;
-	std::deque<Copy> *queue;
-	std::set<ss_> copied;
-	// [KIT_SESSIONS_1] the sessions' view of the copies
-	sp_<StartCopies> start;
-	ss_ key_of(const pv::Vector3DInt16 &sp)
-	{
-		return "start:"+scene+":"+itos(sp.getX())+","+
-				itos(sp.getY())+","+itos(sp.getZ());
-	}
-	void before_write(voxelworld::Instance *world,
-			const pv::Vector3DInt16 &sp, const interface::VoxelVolume &before)
-	{
-		Copy c;
-		c.key = key_of(sp);
-		c.data = interface::serialize_volume_compressed(before);
-		if(start)
-			start->put(c.key, c.data);
-		std::lock_guard<std::mutex> lock(*mutex);
-		copied.insert(c.key);
-		queue->push_back(std::move(c));
-	}
-	void merged(voxelworld::Instance *world, const pv::Vector3DInt16 &sp,
-			const interface::VoxelVolume &volume, const pv::Region *owned,
-			bool keep_standing)
-	{
-		Copy c;
-		c.key = key_of(sp);
-		{
-			std::lock_guard<std::mutex> lock(*mutex);
-			if(!copied.count(c.key))
-				return;
-		}
-		// The merge's part in the section
-		pv::Region r = volume.getEnclosingRegion();
-		const pv::Vector3DInt16 ss = world->get_section_size_voxels();
-		const pv::Vector3DInt32 sl(sp.getX() * ss.getX(),
-				sp.getY() * ss.getY(), sp.getZ() * ss.getZ());
-		r.cropTo(pv::Region(sl, sl + pv::Vector3DInt32(ss.getX() - 1,
-				ss.getY() - 1, ss.getZ() - 1)));
-		const pv::Vector3DInt32 lc = r.getLowerCorner();
-		const pv::Vector3DInt32 uc = r.getUpperCorner();
-		if(lc.getX() > uc.getX() || lc.getY() > uc.getY() ||
-				lc.getZ() > uc.getZ())
-			return;
-		c.merge.reset(new interface::VoxelVolume(r, volume.planes()));
-		const size_t n = (size_t)(uc.getX() - lc.getX() + 1);
-		for(int z = lc.getZ(); z <= uc.getZ(); z++)
-		for(int y = lc.getY(); y <= uc.getY(); y++)
-			c.merge->copy_run_from(volume, lc.getX(), y, z, lc.getX(), y, z, n);
-		c.has_owned = owned != nullptr;
-		if(owned)
-			c.owned = *owned;
-		c.keep_standing = keep_standing;
-		std::lock_guard<std::mutex> lock(*mutex);
-		queue->push_back(std::move(c));
-	}
-};
-
-// A JSON value as a Lua literal, for the box's requests (which it reads
-// with an empty environment)
-static void lua_lit(const json::Value &v, ss_ &o, int depth = 0)
-{
-	if(depth > 32){
-		o += "nil";
-		return;
-	}
-	switch(v.get_type()){
-	case json::Value::T_BOOL:
-		o += v.as_boolean() ? "true" : "false";
-		return;
-	case json::Value::T_INT:
-		o += itos(v.as_integer());
-		return;
-	case json::Value::T_FLOAT: {
-		const double d = v.as_real();
-		if(d != d){
-			o += "(0/0)";
-		} else if(std::isinf(d)){
-			o += d > 0 ? "(1/0)" : "(-1/0)";
-		} else {
-			char b[40];
-			snprintf(b, sizeof b, "%.17g", d);
-			o += b;
-		}
-		return; }
-	case json::Value::T_STRING: {
-		o += '"';
-		for(unsigned char c : v.as_string()){
-			if(c == '"' || c == '\\'){
-				o += '\\';
-				o += (char)c;
-			} else if(c < 32 || c == 127){
-				char b[8];
-				snprintf(b, sizeof b, "\\%03d", c);
-				o += b;
-			} else {
-				o += (char)c;
-			}
-		}
-		o += '"';
-		return; }
-	case json::Value::T_ARRAY:
-		o += '{';
-		for(unsigned i = 0; i < v.size(); i++){
-			lua_lit(v.at(i), o, depth + 1);
-			o += ',';
-		}
-		o += '}';
-		return;
-	case json::Value::T_OBJECT:
-		o += '{';
-		for(json::Iterator it(v); it; ++it){
-			o += '[';
-			lua_lit(json::Value(it.key()), o, depth + 1);
-			o += "]=";
-			lua_lit(*it, o, depth + 1);
-			o += ',';
-		}
-		o += '}';
-		return;
-	default:
-		o += "nil";
-	}
-}
-
-// [KIT_SAME_STATE] A JSON value with its numbers to the last bit (%.17g, as
-// the box writes them): json::Value::stringify() has six digits, and a body's
-// state sent so was never the one its client predicted
-static void json_exact(const json::Value &v, ss_ &o)
-{
-	switch(v.get_type()){
-	case json::Value::T_BOOL:
-		o += v.as_boolean() ? "true" : "false";
-		return;
-	case json::Value::T_INT:
-		o += itos(v.as_integer());
-		return;
-	case json::Value::T_FLOAT: {
-		const double d = v.as_real();
-		if(d != d || std::isinf(d)){
-			o += "null";
-		} else {
-			char b[40];
-			snprintf(b, sizeof b, "%.17g", d);
-			o += b;
-		}
-		return; }
-	case json::Value::T_STRING:
-		o += v.stringify();
-		return;
-	case json::Value::T_ARRAY:
-		o += '[';
-		for(unsigned i = 0; i < v.size(); i++){
-			if(i)
-				o += ',';
-			json_exact(v.at(i), o);
-		}
-		o += ']';
-		return;
-	case json::Value::T_OBJECT: {
-		o += '{';
-		bool first = true;
-		for(json::Iterator it(v); it; ++it){
-			if(!first)
-				o += ',';
-			first = false;
-			o += json::Value(it.key()).stringify();
-			o += ':';
-			json_exact(*it, o);
-		}
-		o += '}';
-		return; }
-	default:
-		o += "null";
-	}
-}
-static ss_ json_exact(const json::Value &v)
-{
-	ss_ o;
-	json_exact(v, o);
-	return o;
-}
-
-static ss_ read_file(const ss_ &path)
-{
-	std::ifstream f(path, std::ios::binary);
-	std::ostringstream os(std::ios::binary);
-	os<<f.rdbuf();
-	return os.str();
-}
-
-static bool name_ok(const ss_ &s)
-{
-	if(s.empty() || s.size() > 64)
-		return false;
-	for(char c : s)
-		if(!isalnum((unsigned char)c) && c != '_')
-			return false;
-	return true;
-}
-
-// [KIT] stage 4d, typed signals: a value's type, as a signal declares it
-static const char *SIGNAL_TYPES[] = {"any", "none", "number", "bool",
-	"string", "entity", "position"};
-
-// [KIT_TEXT_PLACEHOLDER] {<word>:...} in a text a client draws is Kit's
-// (Kit API 1 reserves it): these words have a meaning (input.lua's
-// {key:<action>}, ui.lua's {value:time}, {value:time1} and {value:int});
-// any other is
-// drawn as written, warned (placeholder_warnings()), and a later Kit may
-// give it one
-static const char *TEXT_PLACEHOLDERS[] = {"key", "value"};
-
-// The words of the {<word>:...} in s that Kit has no meaning for, each once
-static sv_<ss_> unknown_placeholders(const ss_ &s)
-{
-	sv_<ss_> out;
-	for(size_t i = s.find('{'); i != ss_::npos; i = s.find('{', i + 1)){
-		size_t j = i + 1;
-		while(j < s.size() && (isalnum((unsigned char)s[j]) || s[j] == '_'))
-			j++;
-		if(j == i + 1 || j >= s.size() || s[j] != ':')
-			continue;
-		const ss_ w = s.substr(i + 1, j - i - 1);
-		bool known = false;
-		for(const char *k : TEXT_PLACEHOLDERS)
-			known = known || w == k;
-		if(!known && std::find(out.begin(), out.end(), w) == out.end())
-			out.push_back(w);
-	}
-	return out;
-}
-
-// A type's inputs or outputs as its file gives them, {"a", b = "number"}
-// (an array, or an object whose number keys are names of type "any"):
-// the names, each one's type; the declaration's key made the array of the
-// names and "<key>_types" an object of their types. "string:player" is a
-// string, its label ("<key>_labels") what the editor calls it: a link looks
-// at the type alone, so that a text element still takes a player's name
-static bool signals(json::Value &decl, const char *key, std::set<ss_> &names,
-		sm_<ss_, ss_> &types, ss_ &why)
-{
-	const json::Value &v = decl.get(key);
-	json::Value list = json::array(), typed = json::object(),
-			labels = json::object();
-	auto add = [&](const ss_ &name, const ss_ &declared) -> bool {
-		const size_t colon = declared.find(':');
-		const ss_ type = declared.substr(0, colon);
-		if(colon != ss_::npos){
-			const ss_ label = declared.substr(colon + 1);
-			if(type != "string" || !name_ok(label)){
-				why = ss_(key)+": "+name+": only a string has a label, of "
-						"letters, digits and _ (not \""+declared.substr(0, 32)+"\")";
-				return false;
-			}
-			labels.set(name, label);
-		}
-		if(!name_ok(name)){
-			why = ss_(key)+": a name is letters, digits and _: \""+
-					name.substr(0, 64)+"\"";
-			return false;
-		}
-		if(std::find_if(std::begin(SIGNAL_TYPES), std::end(SIGNAL_TYPES),
-				[&](const char *t){ return type == t; }) ==
-				std::end(SIGNAL_TYPES)){
-			why = ss_(key)+": "+name+"'s type is one of any, none, number, "
-					"bool, string, entity, position (not \""+type.substr(0, 32)+"\")";
-			return false;
-		}
-		names.insert(name);
-		types[name] = type;
-		list.append(name);
-		typed.set(name, type);
-		return true;
-	};
-	if(v.is_array()){
-		for(unsigned i = 0; i < v.size(); i++)
-			if(v.at(i).is_string() && !add(v.at(i).as_string(), "any"))
-				return false;
-	} else if(v.is_object()){
-		for(json::Iterator it(v); it; ++it){
-			const bool index = !it.key().empty() && std::all_of(
-					it.key().begin(), it.key().end(), ::isdigit);
-			if(index && (*it).is_string()){
-				if(!add((*it).as_string(), "any"))
-					return false;
-			} else if(!add(it.key(), (*it).is_string() ? (*it).as_string() :
-					json::jstr(*it, "type"))){
-				return false;
-			}
-		}
-	} else if(!v.is_undefined()){
-		why = ss_(key)+" is a list of names";
-		return false;
-	}
-	decl.set(key, list);
-	decl.set(ss_(key)+"_types", typed);
-	decl.set(ss_(key)+"_labels", labels);
-	return true;
-}
-
-// Whether a value is of a signal's type
-static bool signal_ok(const ss_ &type, const json::Value &v)
-{
-	if(type == "number")
-		return v.is_number() && std::isfinite(v.as_number());
-	if(type == "bool")
-		return v.is_boolean();
-	if(type == "string")
-		return v.is_string();
-	if(type == "entity")
-		return v.is_number() && v.as_number() >= 0 &&
-				v.as_number() == std::floor(v.as_number());
-	if(type == "position"){
-		if(!v.is_array() || v.size() != 3)
-			return false;
-		for(unsigned k = 0; k < 3; k++)
-			if(!v.at(k).is_number())
-				return false;
-		return true;
-	}
-	return true; // any, none
-}
-
-// Whether an output's values go to an input: either takes any, or the
-// input takes none, or they are the same
-static bool signals_meet(const ss_ &out, const ss_ &in)
-{
-	return out == "any" || in == "any" || in == "none" || out == in;
-}
-
-struct Module: public interface::Module, public Interface
-{
-	interface::Server *m_server;
-	bool m_hosted = false;
-	// [KIT_GAME_NOT_HOSTED] Why the app's last game did not load, kept
-	// over the app's reload into no game (host()): what the agents are told
-	ss_ m_not_hosted;
-	// The Buildat that made the composition being loaded, if known (a
-	// template's meta.json, a save's version before this one's): whether a
-	// parameter this Kit does not know is one gone since or a newer one
-	ss_ m_made_by;
-	Host m_host;
-	storage::Store *m_store = nullptr;
-	up_<interface::WasmBox> m_box;
-	// [SK_KIT_START_STALL] The first box, made from init() on a thread of
-	// its own: its box/ built to a .wasm on a cold cache took 5.9 s, which
-	// an app hosting Kit late (skeldat, once its world is in) waited out
-	// on its tick with every player behind it. start_box() takes it.
-	std::future<std::pair<interface::WasmBox*, ss_>> m_early_box;
-	bool m_starting = false;
-	sm_<ss_, ss_> m_sources; // the types' Lua, by name
-	sm_<ss_, Type> m_types;
-	std::map<uint64_t, Entity> m_entities;
-	uint64_t m_next_id = 2;
-	// Players' entities have their own range, so a join does not move the
-	// ids authoring gives out next
-	// simplified: authored ids are not kept below it (a million entities)
-	static const uint64_t FIRST_PLAYER = 1000000;
-	uint64_t m_next_player = FIRST_PLAYER;
-	std::deque<Run> m_queue;
-	sm_<size_t, Peer> m_peers;
-	bool m_runtime_dirty = false;
-	// [KIT_EDIT_TICK] The composition's row to write (save_authored()), and
-	// when it was last written
-	bool m_authored_dirty = false;
-	int64_t m_authored_at = 0;
-	// Writes routed to owned voxels, from voxelworld's thread
-	std::mutex m_writes_mutex;
-	std::deque<Write> m_writes;
-	// Voxels an instance set whose section was not loaded: tried each tick
-	std::deque<Write> m_pending_voxels;
-	// [KIT_CTF] c:explode's allowance (EXPLODE_RATE), time_us
-	double m_blast_tokens = EXPLODE_BURST;
-	int64_t m_blast_at = 0;
-	// [KIT_PARTICLES] c:effect's allowance (EFFECT_RATE), time_us
-	double m_effect_tokens = EFFECT_BURST;
-	int64_t m_effect_at = 0;
-	// The editor: edit rights the app gave or took (set_editor) over the
-	// accounts' default, the types an editor places (each of Kit's
-	// and the app's that loads), each editor's undo, and the sections Kit owns
-	// positions in, each scene's
-	std::map<ss_, bool> m_rights;
-	// The replacing inventory provider (an entity's id and its instance; 0:
-	// none: each player entity's own), and those refused as a second
-	uint64_t m_provider = 0;
-	size_t m_provider_comp = 0;
-	std::set<ss_> m_inv_refused;
-	// Types are "<author>/<name>": Kit's own in builtin/kit/types/ (author
-	// "kit"), the app's in Host::types_path under its author
-	ss_ m_kit_types, m_author;
-	// [KIT] stage 5: the Kit packages installed (rows
-	// "package:<fp>/<name>", [AITTA_KEY_IDENTITY]), by id, and their
-	// component types, {"source", "client", "package"} by type
-	sm_<ss_, json::Value> m_packages;
-	// [AITTA_KEY_IDENTITY] The vouches asked of the Aittas the installing
-	// clients named, each a GET on a thread of its own: the package's id
-	// and when (once per package and key; one unreached is asked again
-	// after VOUCH_AGAIN_US), their answers ("" or why not) as they come
-	struct VouchResults {
-		std::mutex m;
-		sv_<std::pair<ss_, ss_>> r;
-	};
-	std::shared_ptr<VouchResults> m_vouches =
-			std::make_shared<VouchResults>();
-	sm_<ss_, int64_t> m_vouch_asked;
-	// [KIT_SCENE_PACKAGES] a scene's vouch asked: "scene:<name>", the peer
-	// that added it and "<author>@<host>"
-	sm_<ss_, std::pair<size_t, ss_>> m_scene_vouch;
-	// The peers on this machine (a loopback address): the Aitta they name
-	// may be on its loopback too
-	std::set<size_t> m_local_peers;
-	sm_<ss_, json::Value> m_package_types;
-	// [KIT_CUSTOM_TYPES] The project's own types, {"source", "client",
-	// "by"} by local/<name>: Kit's store's type:<name> rows
-	sm_<ss_, json::Value> m_local_types;
-	// [KIT_SET_UPGRADE_BREAKS] set_breaks()'s set, by package, while it tries
-	sm_<ss_, json::Value> m_set_trial;
-	// The app's defaults for parameters, {type: {param: value}}
-	json::Value m_defaults = json::object();
-	std::set<ss_> m_palette;
-	// Bare type names made <author>/<name> as the composition was read
-	size_t m_migrated = 0;
-	// [KIT_WORLD_RENAME] kit/world(_region) components read as
-	// kit/terrain(_region)
-	size_t m_renamed = 0;
-	// [KIT] stage 4j: the entities a load made regions of dig zones
-	std::set<uint64_t> m_from_dig_zone;
-	// A handler's answer (what it returned: [value, reason]), the last run's
-	json::Value m_ret = json::null();
-	// Instances of Kit's own types made their file's version
-	size_t m_upgraded = 0;
-	sm_<ss_, std::deque<Change>> m_undo;
-	std::map<main_context::SceneReference,
-			std::set<std::tuple<int, int, int>>> m_owned_sections;
-	// [KIT] stage 4c: the server Stopped or Running, one session (stage 7
-	// adds more). The save's row "session" is it, "start" each instance's
-	// state at the start ({"<id>": [{type, state, timer, timer_by}]}; none:
-	// its type's defaults), and "start:<scene>:x,y,z" the voxel copies
-	struct Session
-	{
-		bool running = false;
-		ss_ by; // who started the round
-		// The players who went through this round's start
-		std::set<ss_> round;
-		// The sections copied out this round, and copies that wait for
-		// their section to load to be put back (a Stop's), as store keys
-		std::set<ss_> copied, restore;
-	} m_session;
-	json::Value m_start = json::object();
-	// Copies from voxelworld's thread (Watch)
-	std::mutex m_copies_mutex;
-	std::deque<Copy> m_copies;
-	// The origins of the round's changed cells ("<scene>:x,y,z" a section,
-	// its cells; saved as "marks:<scene>:x,y,z" beside its copy), the
-	// sections changed since the last save, and the builds the last Stop
-	// discarded (the row "discarded")
-	std::map<ss_, std::map<std::tuple<int, int, int>, Mark>> m_marks;
-	std::set<ss_> m_marks_dirty;
-	sv_<Discarded> m_discarded;
-	// Writes into the start (a migrated door's voxels cleared), tried each
-	// tick until their section is loaded
-	std::deque<Write> m_start_writes;
-	// Migrated objects: their entity, cells that were owned and the voxel
-	// that clears them ([KIT] stage 4c, the starter objects)
-	struct Migrated
-	{
-		uint64_t id;
-		sv_<pv::Vector3DInt32> cells;
-		ss_ air;
-	};
-	sv_<Migrated> m_migrated_objects;
-	// [KIT] stage 4d: authored entities play removed, back at Stop
-	std::map<uint64_t, Removed> m_removed;
-	// [KIT_API_1] The runtime row's made entries this Kit could not read (a
-	// newer Kit's), written back as they were; gone at Stop as the made
-	// ones. simplified: a save-as-start leaves them round-made
-	json::Value m_raw_made = json::array();
-	// The players' entities by name (kept: a player's id is stable), and
-	// what each keeps between plays ("keep inventory": their items)
-	std::map<ss_, uint64_t> m_players;
-	json::Value m_aside = json::object();
-	// [KIT_PLAYER_PERSIST] kit/player_state's remember: where each player
-	// was as they left or the server stopped, {name: {"scene", "pos",
-	// "yaw"}}, the default session's (the runtime row's players' "spot")
-	json::Value m_spots = json::object();
-	// The types each player entity carries (`player = true`), Kit's own
-	// inventory and score among them
-	// simplified: [KIT_SCENE_TREE] game-wide, the same in every scene (a
-	// player has one health, inventory, equipment, score wherever they
-	// are); per group the chunk after its to weigh
-	sv_<ss_> m_player_types;
-	// Prefabs by "<author>/<name>", as read, and those placeable
-	sm_<ss_, json::Value> m_prefabs;
-	std::set<ss_> m_prefab_palette;
-	// [KIT_PREFAB_VOXELS] Each builder's copy: an unnamed prefab ("copy"),
-	// and a place's voxels, written once its entities are in (on_edit())
-	sm_<ss_, json::Value> m_clipboard;
-	struct VoxelPaste
-	{
-		json::Value vox;
-		int base[3] = {0, 0, 0};
-		int turn = 0;
-		bool set = false;
-		// [KIT_PREFAB_ROOT] a stamp's: this box's cells emptied first, and
-		// the undo the same as the move just before it
-		bool clear = false, merge = false;
-		int clear_at[3] = {0, 0, 0}, clear_size[3] = {0, 0, 0};
-		// [KIT_FREE_PREFAB] the box emptied, nothing written
-		bool only_clear = false;
-	} m_paste;
-	// [KIT_FREE_PREFAB] (sync_free_objects()) by root; each scene's models made;
-	// each model's boxes in its object's frame, x0 y0 z0 x1 y1 z1 each, for the
-	// bodies; what each peer has been sent of those. simplified: a model's boxes
-	// stay here once made, a few KB a saved version until the server stops;
-	// erasing them with the last scene's model is the upgrade
-	struct FreeObject
-	{
-		main_context::SceneReference ref = nullptr;
-		ss_ model;
-		uint node = 0;
-		// x y z yaw pitch roll
-		std::array<double, 6> place = {{0, 0, 0, 0, 0, 0}};
-		// [KIT_MOVING_OBJECTS] the node from the root, in its frame; the body is off
-		// its node
-		double corner[3] = {0, 0, 0};
-		bool body_moved = false;
-		// [KIT_AIRSHIPS] its boxes' name in m_free_boxes: the model's, or its own
-		// voxels' (a new name each rebuild, so a client is sent them again)
-		ss_ boxes;
-	};
-	std::map<uint64_t, FreeObject> m_free_objects;
-	// [KIT_AIRSHIPS] A free copy's own voxels in play (own_build()): its prefab's
-	// cells copied into a cube of OWN_SIDE about the prefab's box once a player
-	// changes one, shown by a model of its own ("kitown_<id>") with boxes of its own,
-	// made again at most once in OWN_REBUILD_GAP for all copies together. Play
-	// state: gone at Stop, the copy showing its prefab's model again
-	static const int OWN_SIDE = 32;
-	struct OwnCell
-	{
-		interface::VoxelTypeId id = 0;
-		uint8_t param = 0, tint = 0;
-	};
-	struct OwnGrid
-	{
-		int a[3] = {0, 0, 0}; // the entity frame's cell at the cube's (0, 0, 0)
-		sv_<OwnCell> v; // x + OWN_SIDE * (y + OWN_SIDE * z)
-		std::set<int> changed; // since its model last took them
-		bool made = false; // its model and boxes exist
-		bool dirty = false;
-		int64_t since = 0; // the first change waiting, us
-		int rev = 0;
-		ss_ boxes;
-		// The core (kit/core): the cell connection is reckoned from (stage 4);
-		// -1: none
-		int core = -1;
-		// [KIT_AIRSHIPS] stage 3: its voxels' mass (-1: to be summed again); the
-		// parts mounted on each cell (their first entity's ids). Stage 4: the
-		// damage each cell has taken, and what each destroyed cell was (a repair
-		// puts it back)
-		double mass = -1;
-		int lo[3] = {0, 0, 0}, hi[3] = {-1, -1, -1}; // its voxels' cells, with mass
-		std::map<int, sv_<uint64_t>> mounts;
-		std::map<int, int> mounted_on; // a part's cell: the voxel it is on (a shot there hits that)
-		std::map<int, double> hurt;
-		std::map<int, OwnCell> lost;
-	};
-	std::map<uint64_t, OwnGrid> m_own;
-	// [KIT_AIRSHIPS] stage 3: the radars' contacts last made (us)
-	int64_t m_radar_at = 0;
-	// Not a session's: one budget for every ship of the server
-	int64_t m_own_rebuilt_at = 0;
-	std::map<main_context::SceneReference, std::set<ss_>> m_free_models;
-	sm_<ss_, sv_<float>> m_free_boxes;
-	sm_<size_t, std::set<ss_>> m_boxes_sent;
-	// [KIT_PREFAB_ROOT] a save's: the copies of this prefab but that one
-	// are built again (rebuilds())
-	ss_ m_follow;
-	uint64_t m_follow_source = 0;
-	// [KIT_PREFAB_BENCH] The prefab this edit saved in a bench
-	ss_ m_bench_saved;
-	// [KIT_GENERATORS] a build's call under way (box_call(): its budget)
-	bool m_building = false;
-	// [KIT_BUILD_SLICED] a sliced build's units left of its BUILD_CAP (0:
-	// one call's), and the box's count (start_box(): a new box knows no
-	// build under way)
-	int64_t m_build_left = 0;
-	uint64_t m_box_n = 0;
-	// Those that did not load (logged once), and those loading now (a
-	// prefab naming itself is none)
-	std::set<ss_> m_bad_prefabs, m_prefab_loading;
-	// Signals passed along links this tick, for the builders' link lines
-	json::Value m_flows = json::array();
-	// [KIT] stage 4l: the signals along links shown in play, by scene; its
-	// players not editing are sent them
-	std::map<ss_, json::Value> m_play_flows;
-	// Each entity's log (its c:log lines and Kit's about it), not saved,
-	// and those with new lines this tick
-	std::map<uint64_t, std::deque<ss_>> m_logs;
-	std::set<uint64_t> m_log_dirty;
-	int m_remove_depth = 0;
-	// Ids of entities being made together (a composition, a prefab's
-	// copy), which an entity parameter may name before they are there
-	std::set<uint64_t> m_pending_ids;
-	// [KIT_SCENES] Each scene's World, by the scene's name, and the one the
-	// code at hand is about (m_w; use_world()). A scene not the app's World
-	// scene's kind (Host::world_scene "": none) has m_none's
-	std::map<ss_, World> m_worlds;
-	World m_none;
-	World *m_w = &m_none;
-	// Guests' dropped entities' names by their `by`, for this run
-	// simplified: kept for the run (a name each guest that came)
-	sm_<ss_, ss_> m_gone_guests;
-	// [KIT] stage 4g: the builders' voxel types (rows "voxel:<name>") by
-	// name, and the uploaded textures' served names (rows
-	// "texture:<hash>")
-	sm_<ss_, json::Value> m_voxel_types;
-	// [KIT] stage 6a (Host::app_items): each player's inventory as the app
-	// last gave it (set_items), by name
-	sm_<ss_, json::Value> m_app_items;
-	std::set<ss_> m_textures;
-	// [KIT_TEXTURE_DESIGNER] the project's recipe textures (rows
-	// "weave:<author>/<name>") by name, {recipe, author, name, version}
-	sm_<ss_, json::Value> m_weaves;
-	// The properties of what register_voxels() and a builder's type
-	// registered, by name (voxel_type())
-	sm_<ss_, world::Material> m_registered;
-	Module(interface::Server *server):
-		interface::Module(MODULE),
-		m_server(server)
-	{}
-
-	~Module()
+	Module::~Module()
 	{
 		if(m_early_box.valid())
 			delete m_early_box.get().first;
@@ -1776,7 +62,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	void init()
+	void Module::init()
 	{
 		// [KIT_WORKBENCH_WEB_LOCAL] Not in the page: a box's instance is
 		// the JS of the thread that made it (src/wasm/engine.cpp, bw_new),
@@ -1870,14 +156,9 @@ struct Module: public interface::Module, public Interface
 		sub(m_server, "worldgen:queue_modified", &Module::on_gen_queue);
 	}
 
-	void* get_interface()
-	{
-		return dynamic_cast<Interface*>(this);
-	}
-
 	// ---- The box
 
-	bool start_box(ss_ &why)
+	bool Module::start_box(ss_ &why)
 	{
 		// The new box is made before the old one goes: a compile of the
 		// .wasm under way is then the new one's to wait on, not killed (and
@@ -1947,23 +228,13 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	bool interp_box() const
-	{
-		return m_box && m_box->engine_name().compare(0, 11, "interpreter") == 0;
-	}
-	// A step request's slice of the meter (box_call's)
-	int64_t step_slice() const
-	{
-		return m_box ? m_box->budget() / 4 * (interp_box() ? INTERP_STEP : 1) : 0;
-	}
-
 	// One request: true and the answer, or false and the error.
 	// *runaway: the meter stopped it (the box is a new one after that)
 	// *in_provider: the meter stopped it in a call into the replacing
 	// inventory provider (the box's last mark "P")
-	bool box_call(const ss_ &request, ss_ &answer, ss_ &error,
-			bool *runaway = nullptr, int64_t *spent = nullptr,
-			bool *in_provider = nullptr, bool *pending = nullptr)
+	bool Module::box_call(const ss_ &request, ss_ &answer, ss_ &error,
+			bool *runaway, int64_t *spent,
+			bool *in_provider, bool *pending)
 	{
 		if(pending)
 			*pending = false;
@@ -2075,7 +346,7 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	bool define(const ss_ &name, const ss_ &src, ss_ &decl_json, ss_ &why)
+	bool Module::define(const ss_ &name, const ss_ &src, ss_ &decl_json, ss_ &why)
 	{
 		ss_ request = "D"+name;
 		request += '\0';
@@ -2090,7 +361,7 @@ struct Module: public interface::Module, public Interface
 	// The directory an author's types are in: "" for an author not here
 	// (Kit's and the app's; other authors' are installed packages',
 	// m_package_types)
-	ss_ author_path(const ss_ &author)
+	ss_ Module::author_path(const ss_ &author)
 	{
 		if(author == "kit")
 			return m_kit_types;
@@ -2105,7 +376,7 @@ struct Module: public interface::Module, public Interface
 	// and kit/terrain_region now: a composition, prefab or save naming the
 	// old ones reads as the new (an exception to Kit's no-compatibility
 	// rule; load_composition() logs it)
-	ss_ full_type(const ss_ &type)
+	ss_ Module::full_type(const ss_ &type)
 	{
 		if(type == "kit/world" || type == "kit/world_region")
 			return "kit/terrain"+type.substr(9);
@@ -2120,7 +391,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_API_1] (decision 4) The names a type table may hold: Kit's
 	// (api.h's "Types"), a helper goes in a local. kit_plan 4z37j (3) C's
 	// experimental too
-	static const std::set<ss_> &type_fields()
+	const std::set<ss_> &Module::type_fields()
 	{
 		static const std::set<ss_> F = {"about", "actions", "between_plays",
 				"bot", "builds", "children", "client_params", "component",
@@ -2138,7 +409,7 @@ struct Module: public interface::Module, public Interface
 		return F;
 	}
 	// ... and the functions: its handlers
-	static const std::set<ss_> &handler_names()
+	const std::set<ss_> &Module::handler_names()
 	{
 		static const std::set<ss_> H = {"allow", "inventory_add",
 				"inventory_count", "inventory_list", "inventory_take", "migrate",
@@ -2153,7 +424,7 @@ struct Module: public interface::Module, public Interface
 	}
 	// Why its table is not one Kit knows, each ("": it is): a field or a
 	// function not Kit's, a parameter or state key in Kit's kit_ prefix
-	static sv_<ss_> type_table_faults(const json::Value &decl,
+	sv_<ss_> Module::type_table_faults(const json::Value &decl,
 			const std::set<ss_> &handlers)
 	{
 		sv_<ss_> out;
@@ -2187,7 +458,7 @@ struct Module: public interface::Module, public Interface
 
 	// strict: put by a builder (put_type, the editor), where
 	// type_table_faults() refuse it; a load only warns of them
-	bool load_type(const ss_ &name, ss_ &why, bool strict = false)
+	bool Module::load_type(const ss_ &name, ss_ &why, bool strict)
 	{
 		if(m_types.count(name))
 			return true;
@@ -2598,7 +869,7 @@ struct Module: public interface::Module, public Interface
 	// ---- The tree
 
 	// [KIT_NO_WORLD_TYPES] Whether all its types say no_position (api.h)
-	bool no_position(const Entity &e)
+	bool Module::no_position(const Entity &e)
 	{
 		if(e.comps.empty() || !e.kind.empty())
 			return false;
@@ -2617,7 +888,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_PANEL_PARENT] A UI element: no position and a `ui` (not a flag's or
 	// an arena's, which stand in the world); is_panel: one of kind "panel",
 	// which those under it are laid out in
-	bool is_ui_element(const Entity &e)
+	bool Module::is_ui_element(const Entity &e)
 	{
 		if(!no_position(e))
 			return false;
@@ -2626,7 +897,7 @@ struct Module: public interface::Module, public Interface
 				return true;
 		return false;
 	}
-	bool is_panel(const Entity &e)
+	bool Module::is_panel(const Entity &e)
 	{
 		if(!no_position(e))
 			return false;
@@ -2640,7 +911,7 @@ struct Module: public interface::Module, public Interface
 	// The panel a UI element is in: its parent if one, 0 none.
 	// [KIT_GUIDE_BOTS_2] Or the panel its `hud_panel` names (kit/goal's: a
 	// goal has a place, so no panel is its parent)
-	uint64_t panel_of(const Entity &e)
+	uint64_t Module::panel_of(const Entity &e)
 	{
 		auto it = m_entities.find(e.parent);
 		if(it != m_entities.end() && is_panel(it->second))
@@ -2656,7 +927,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// [KIT_PREFAB_ROOT] Whether it is a placed prefab's root
-	static bool is_root(const Entity &e)
+	bool Module::is_root(const Entity &e)
 	{
 		if(!e.prefab.is_object())
 			return false;
@@ -2668,7 +939,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_COMPONENTS] Whether a type goes on an entity through the inspector's
 	// Add component: one without a place (api.h)
-	bool addable(const ss_ &type)
+	bool Module::addable(const ss_ &type)
 	{
 		const auto t = m_types.find(type);
 		if(t == m_types.end())
@@ -2678,17 +949,10 @@ struct Module: public interface::Module, public Interface
 				(t->second.no_position && !t->second.decl.get("ui").is_object());
 	}
 
-	// Whether it has a node: one with no position's is its shared state's and
-	// its HUD element's alone, nothing drawn in the world
-	bool wants_node(const Entity &e)
-	{
-		return e.has_pos || (no_position(e) && scene_of(e)) || root_ui(e);
-	}
-
 	// [KIT_SCENE_PACKAGES] A UI element on the root (under the app, or under
 	// a panel there): every scene's, a node in each (Entity::nodes) drawn
 	// for the players there, pressed from any of them
-	bool root_ui(const Entity &e)
+	bool Module::root_ui(const Entity &e)
 	{
 		if(e.has_pos || !e.kind.empty() || !is_ui_element(e))
 			return false;
@@ -2704,13 +968,8 @@ struct Module: public interface::Module, public Interface
 		return false;
 	}
 
-	static bool has_node(const Entity &e)
-	{
-		return e.node || !e.nodes.empty();
-	}
-
 	// Each node an entity has (its scene's; a root UI element's in each)
-	void each_node(const Entity &e, const std::function<void(magic::Node*)> &f)
+	void Module::each_node(const Entity &e, const std::function<void(magic::Node*)> &f)
 	{
 		if(e.node){
 			main_context::access(m_server, scene_of(e), [&](magic::Scene *sc){
@@ -2729,7 +988,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	main_context::SceneReference scene_of(const Entity &e, ss_ *name = nullptr)
+	main_context::SceneReference Module::scene_of(const Entity &e, ss_ *name)
 	{
 		uint64_t id = e.parent;
 		for(int i = 0; i < 64 && id; i++){
@@ -2747,115 +1006,8 @@ struct Module: public interface::Module, public Interface
 		return nullptr;
 	}
 
-	// ---- [KIT_NESTING] Children for places: an entity under a positioned
-	// one has its position and yaw in its parent's frame, moving and turning
-	// with it; under a scene, the world's. Its node is its scene's child
-	// all the same, at its place in the world, with "kit_parent" its
-	// parent's id (0: none).
-	// simplified: replicate's nodes flat, each placed in the world (the
-	// clients' code reads node.position as the world's); a parent's move
-	// places each node under it again, a scan of the entities a level
-
-	// [KIT_FREE_ROTATION] A turn as a quaternion, in doubles: world poses are
-	// composed in these, rows keep the angles
-	struct Turn
-	{
-		double w = 1, x = 0, y = 0, z = 0;
-		Turn(){}
-		Turn(double w, double x, double y, double z): w(w), x(x), y(y), z(z){}
-		// Degrees, as magic::Quaternion(pitch, yaw, roll)
-		static Turn of(double yaw, double pitch = 0, double roll = 0)
-		{
-			if(yaw == 0 && pitch == 0 && roll == 0)
-				return Turn();
-			const double k = 3.14159265358979323846 / 360;
-			const double sy = std::sin(yaw * k), cy = std::cos(yaw * k);
-			const double sx = std::sin(pitch * k), cx = std::cos(pitch * k);
-			const double sz = std::sin(roll * k), cz = std::cos(roll * k);
-			return Turn(cy * cx * cz + sy * sx * sz, cy * sx * cz + sy * cx * sz,
-					sy * cx * cz - cy * sx * sz, cy * cx * sz - sy * sx * cz);
-		}
-		static Turn of(const Entity &e)
-		{
-			return of(e.yaw, e.pitch, e.roll);
-		}
-		// Round an axis of length 1
-		static Turn around(const double a[3], double degrees)
-		{
-			const double r = degrees * 3.14159265358979323846 / 360;
-			const double sn = std::sin(r);
-			return Turn(std::cos(r), a[0] * sn, a[1] * sn, a[2] * sn);
-		}
-		// This one after b (a parent's * a child's)
-		Turn operator*(const Turn &b) const
-		{
-			return Turn(w * b.w - x * b.x - y * b.y - z * b.z,
-					w * b.x + x * b.w + y * b.z - z * b.y,
-					w * b.y - x * b.z + y * b.w + z * b.x,
-					w * b.z + x * b.y - y * b.x + z * b.w);
-		}
-		Turn inverse() const
-		{
-			return Turn(w, -x, -y, -z);
-		}
-		bool none() const
-		{
-			return std::fabs(x) + std::fabs(y) + std::fabs(z) < 1e-9;
-		}
-		void apply(double v[3]) const
-		{
-			if(x == 0 && y == 0 && z == 0)
-				return;
-			const double tx = 2 * (y * v[2] - z * v[1]);
-			const double ty = 2 * (z * v[0] - x * v[2]);
-			const double tz = 2 * (x * v[1] - y * v[0]);
-			v[0] += w * tx + y * tz - z * ty;
-			v[1] += w * ty + z * tx - x * tz;
-			v[2] += w * tz + x * ty - y * tx;
-		}
-		// Its angles, each 0...360 and to a millionth of a degree (what a yaw
-		// of 90 is tested by). At a pitch of 90 all of it is yaw
-		void angles(double &yaw, double &pitch, double &roll) const
-		{
-			const double d = 180 / 3.14159265358979323846;
-			const double check = 2 * (w * x - y * z);
-			if(std::fabs(check) > 1 - 1e-10){
-				pitch = check > 0 ? 90 : -90;
-				yaw = 2 * std::atan2(y, w) * d;
-				roll = 0;
-			} else {
-				pitch = std::asin(check) * d;
-				yaw = std::atan2(2 * (x * z + w * y), 1 - 2 * (x * x + y * y)) * d;
-				roll = std::atan2(2 * (x * y + w * z), 1 - 2 * (x * x + z * z)) * d;
-			}
-			for(double *a : {&yaw, &pitch, &roll}){
-				*a = std::fmod(std::round(*a * 1e6) / 1e6, 360.0) + 0.0;
-				if(*a < 0)
-					*a += 360;
-			}
-		}
-		// The way it faces on the level: what a spawn looks along
-		double yaw() const
-		{
-			double a, b, c;
-			angles(a, b, c);
-			return a;
-		}
-		magic::Quaternion q() const
-		{
-			return magic::Quaternion((float)w, (float)x, (float)y, (float)z);
-		}
-	};
-
-	// A row's pitch and roll taken from another's
-	static void row_tilt(json::Value &row, const json::Value &from)
-	{
-		for(const char *k : {"pitch", "roll"})
-			if(from.get(k).is_number())
-				row.set(k, norm_yaw(from.get(k).as_number()));
-	}
 	// A row's turn, as kept: yaw always, the others when it has them
-	static void row_turn(json::Value &row, double yaw, double pitch, double roll)
+	void Module::row_turn(json::Value &row, double yaw, double pitch, double roll)
 	{
 		row.set("yaw", norm_yaw(yaw));
 		if(pitch != 0 || row.get("pitch").is_number())
@@ -2863,23 +1015,12 @@ struct Module: public interface::Module, public Interface
 		if(roll != 0 || row.get("roll").is_number())
 			row.set("roll", norm_yaw(roll));
 	}
-	static void row_turn(json::Value &row, const Turn &q)
-	{
-		double a, b, c;
-		q.angles(a, b, c);
-		row_turn(row, a, b, c);
-	}
-	static double row_num(const json::Value &row, const char *k)
-	{
-		const json::Value &v = row.get(k);
-		return v.is_number() && std::isfinite(v.as_number()) ? v.as_number() : 0;
-	}
 
 	// The frame the entities under id are in: its place in the world,
 	// moved by what its look carries (kit/mover's offset while out: they
 	// go where it goes, at once, as its box does for the players); the
 	// world's for a scene, the root or one with no position
-	void frame_of(uint64_t id, double o[3], Turn &q, int depth = 0)
+	void Module::frame_of(uint64_t id, double o[3], Turn &q, int depth)
 	{
 		o[0] = o[1] = o[2] = 0;
 		q = Turn();
@@ -2919,7 +1060,7 @@ struct Module: public interface::Module, public Interface
 	// it is where its row says
 	// [KIT_VEHICLE_MOVEMENTS] Built each tick by sync_motions(): kit/wave's and
 	// kit/course's parameters together, and a steered one's track
-	const json::Value* motion_of(const Entity &e)
+	const json::Value* Module::motion_of(const Entity &e)
 	{
 		if(!m_session.running)
 			return nullptr;
@@ -2929,7 +1070,7 @@ struct Module: public interface::Module, public Interface
 
 	// A free root's wave and course, one table as move.lua's M.wave reads it (an
 	// object; empty: neither moves it)
-	json::Value timed_motion(const Entity &e)
+	json::Value Module::timed_motion(const Entity &e)
 	{
 		json::Value m = json::object();
 		if(!is_root(e) || !m_free_objects.count(e.id))
@@ -2956,43 +1097,9 @@ struct Module: public interface::Module, public Interface
 		return m;
 	}
 
-	// ---- [KIT_VEHICLE_MOVEMENTS] Steered movements. A movement on a free object's
-	// root, or on an entity under one that moves (a turret, a car on a deck), is
-	// stepped here, not by its holder's body: its input from the seat's holder (their
-	// inputs as they come), else its instance's `throttle` and `steer` state (signals,
-	// an NPC's), stepped ahead of the round's time by DRIVE_LEAD. Each batch ends in a
-	// key {t ms, x, y, z, yaw, pitch, roll} (its place in its parent's frame), sent to
-	// every client in its scene ("kit:track"); the pose at a time is the keys'
-	// (move.lua's M.track_at, track_at() here: between two, or on from the last), so a
-	// passenger's step and the server's of it pose the deck alike while the keys came
-	// before the stamp. kit/wave goes on top as on any free object.
-	// simplified: the holder's input takes effect as it comes, a network's delay and
-	// DRIVE_LEAD after it was pressed; a stamped input applied at its stamp plus a
-	// fixed delay is the upgrade if a driver's timing ever matters
-	static constexpr double DRIVE_LEAD = 0.1; // s
-	static constexpr double TRACK_KEEP = 3; // s of keys kept
-	// [KIT_ENT_PERF_2] (kit_plan 4z37zzm) A drive's or a body's steps past their
-	// box budget (a call stopped by the meter, a step "too slow", or a call over
-	// three quarters of its slice) are throttled, not stopped for good: its steps
-	// a call halved (cap), and at one a call tried again only every `wait` ticks
-	// (doubling to THROTTLE_WAIT_MAX); THROTTLE_CALM cheap calls in a row (a
-	// quarter of the slice at most) double it back, the wait first. Its time: a
-	// drive catches up as far as its cap lets it and loses what falls over a
-	// second behind (slowed, step_drives); a body's inputs meanwhile are answered
-	// where it stands (its client set back). Logged as it changes ("throttled
-	// to", "back to full steps"); the meter counts the throttled ones. The
-	// tick's own budget still caps them all (step_drives starts where the last
-	// tick's ran out)
-	static constexpr int THROTTLE_WAIT_MAX = 300, THROTTLE_CALM = 10;
-	struct Throttle
-	{
-		int cap = 0; // steps a call at most (0: not throttled)
-		int wait = 0, skip = 0; // ticks between tries at one a call, left now
-		int calm = 0; // cheap calls in a row
-	};
 	// What a call of n steps that ran past (or near) its budget does to t: what
 	// it is now, for the log
-	static ss_ throttle_hit(Throttle &t, int n)
+	ss_ Module::throttle_hit(Throttle &t, int n)
 	{
 		t.calm = 0;
 		if(n > 1){
@@ -3007,7 +1114,7 @@ struct Module: public interface::Module, public Interface
 	}
 	// A call that went through, `used` of its `slice`, `full` steps a call
 	// unthrottled: whether t has just come back to full steps
-	static bool throttle_ok(Throttle &t, int64_t used, int64_t slice, int full)
+	bool Module::throttle_ok(Throttle &t, int64_t used, int64_t slice, int full)
 	{
 		if(!t.cap)
 			return false;
@@ -3027,88 +1134,10 @@ struct Module: public interface::Module, public Interface
 		t = Throttle();
 		return true;
 	}
-	struct Drive
-	{
-		int64_t gen = 0;
-		ss_ type, scene;
-		json::Value params = json::object();
-		json::Value state = json::object();
-		double t = 0; // stepped to, the round's time (s)
-		std::deque<std::array<double, 7>> keys;
-		ss_ input; // the holder's last, fields of a Lua table
-		bool held = false;
-		bool failed = false;
-		uint64_t deck = 0; // under a moving free object: steps on its boxes, in its frame
-		double speed = 0, turn = 0; // m/s, degrees/s: the last batch's
-		// [KIT_AIRSHIPS] a ship's: its parts as last logged, its speed as last logged
-		ss_ parts;
-		double logged_speed = -1;
-		// [KIT_CREATURES_8A] a creature's (movement = {steered = true}): its state's
-		// pos and yaw the world's, its keys its parent's frame's; asleep while its
-		// section is not loaded, since then (us)
-		bool creature = false;
-		int64_t asleep_us = 0;
-		// [KIT_GUIDE_BOTS] a bot's: drawn as a player, its pose as last set
-		bool bot = false;
-		ss_ pose_sent;
-		// [KIT_BOT_DRIVE] a driving bot's: the players' movement (bot_car()),
-		// s.pose last set on its node ("kit_mpose")
-		bool car = false;
-		ss_ mpose_sent;
-		// [KIT_ENT_PERF] a native "path" movement's (native_path()): the cells
-		// round it as last read, when (us)
-		creatures::Grid near;
-		int64_t near_us = 0;
-		Throttle th; // [KIT_ENT_PERF_2]
-	};
-	std::map<uint64_t, Drive> m_drives;
-	int64_t m_drive_gen = 0;
-	uint64_t m_drive_from = 0; // [KIT_ENT_PERF_2] the drive a tick starts at
-	// [KIT_GUIDE_STATIONS] The bots in seats (by the bot): the seat, its input
-	// there (a holder's fields, kit/bot's c:drive), where it stood before
-	struct BotSeat
-	{
-		uint64_t seat = 0;
-		ss_ input;
-		double from[3] = {0, 0, 0};
-	};
-	std::map<uint64_t, BotSeat> m_bot_seats;
-	// [KIT_BOT_DRIVE] A driving bot's (kit/bot `drive`) as a player's Body has
-	// them: its c:drive input, c:body_var's vars and c:speed's factor; kept
-	// over a put (its drive is not), gone with the bot or at Stop
-	struct BotBody
-	{
-		ss_ input;
-		json::Value vars = json::object();
-		double speed = 1;
-		// [KIT_MOVE_DRAW] as a Body's
-		json::Value pub = json::object();
-		ss_ mvars_sent;
-	};
-	std::map<uint64_t, BotBody> m_bot_bodies;
-	std::map<uint64_t, json::Value> m_motions;
-	// What each peer has of each track: its gen, its last key's time
-	std::map<size_t, std::map<uint64_t, std::pair<int64_t, double>>> m_track_sent;
-	// [KIT_VEHICLE_MOVEMENTS] c:set_param's: entity, type, parameter, value; play's
-	std::map<uint64_t, std::map<ss_, json::Value>> m_play_params;
-	// [KIT_PLAYER_PARAMS] c:set_param's {player = by}: each player's own (by
-	// their entity), over play's for them alone: entity, "type|param", value;
-	// their changes this second (PLAYER_PARAM_RATE), a refusal logged once a
-	// second. Gone at Stop, as play's
-	struct PlayerParams
-	{
-		std::map<uint64_t, std::map<ss_, json::Value>> vals;
-		size_t count = 0;
-		int64_t sec = 0, refused_sec = 0;
-		int n = 0;
-	};
-	std::map<uint64_t, PlayerParams> m_player_params;
-	static const int PLAYER_PARAM_RATE = 20; // changes a player and second
-	static const size_t PLAYER_PARAM_MAX = 256; // values a player
 
 	// [KIT_PLAYER_PARAMS] Play's values of entity id's component of a type over
 	// p: c:set_param's for everyone, then the player's own (0: none)
-	void play_over(json::Value &p, uint64_t id, const ss_ &type, uint64_t player)
+	void Module::play_over(json::Value &p, uint64_t id, const ss_ &type, uint64_t player)
 	{
 		auto over = [&](const std::map<ss_, json::Value> &m){
 			for(auto &kv : m)
@@ -3127,14 +1156,7 @@ struct Module: public interface::Module, public Interface
 			over(vi->second);
 	}
 
-	// [KIT_ENT_PERF] A drive's key (its time a whole ms) kept as kit:track sends it:
-	// a mm, a hundredth of a degree (the clients' keys the server's, a deck's pose
-	// the same at both ends), and TRACK_SPACING ms after the last at least (both
-	// ends interpolate between them; 30 keys a second at %.17g were 2 kB/s a unit
-	// a client). The first is kept, a later one not after the last ignored; those
-	// past TRACK_KEEP go (two stay)
-	static constexpr double TRACK_SPACING = 100;
-	static void add_key(Drive &d, std::array<double, 7> key, double now)
+	void Module::add_key(Drive &d, std::array<double, 7> key, double now)
 	{
 		for(int k = 1; k < 7; k++){
 			const double f = k < 4 ? 1000 : 100;
@@ -3149,7 +1171,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A track's pose at t (s); false: no key yet
-	static bool track_at(const std::deque<std::array<double, 7>> &k, double t, double v[6])
+	bool Module::track_at(const std::deque<std::array<double, 7>> &k, double t, double v[6])
 	{
 		if(k.empty())
 			return false;
@@ -3192,7 +1214,7 @@ struct Module: public interface::Module, public Interface
 
 	// The motions of this tick: each free root's wave and course, each steered
 	// movement's drive (made at its first tick in play, gone with it)
-	void sync_motions()
+	void Module::sync_motions()
 	{
 		m_motions.clear();
 		if(!m_session.running){
@@ -3316,26 +1338,10 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	// [KIT_CREATURES_8A] A creature's movement (kit/creature_walker): stepped here
-	// wherever it is, its way the pathfinder's
-	bool creature_movement(const Entity &e)
-	{
-		const Instance *mv = movement_on(e);
-		return mv && m_types[mv->type].decl.get("movement").get("steered").is_true();
-	}
-
-	// A movement's type stepped here: one with a step and a body, not kit/course
-	// (a function of time)
-	bool steerable(const Entity &e)
-	{
-		const Instance *mv = movement_on(e);
-		return mv && !m_types[mv->type].decl.get("movement").get("timed").is_true();
-	}
-
 	// A movement's parameters, play's (c:set_param) over the row's, the scene's
 	// gravity and sea level in ([KIT_PLAYER_PARAMS] a rider's own over play's)
-	json::Value move_params(const Entity &e, const Instance &in, const ss_ &scene,
-			bool env = true, uint64_t player = 0)
+	json::Value Module::move_params(const Entity &e, const Instance &in, const ss_ &scene,
+			bool env, uint64_t player)
 	{
 		json::Value p = params_of(in.type, &in);
 		play_over(p, e.id, in.type, player);
@@ -3350,35 +1356,20 @@ struct Module: public interface::Module, public Interface
 		return json::load_string(p.stringify().c_str());
 	}
 
-	double motion_t()
-	{
-		if(!m_motion_base)
-			m_motion_base = now_us();
-		return (now_us() - m_motion_base) / 1e6;
-	}
-
 	// [KIT_PAUSE_ALONE] A scene's own clock: the round's less the time it was
 	// paused (pause_tick()), so what it times stops while it is. Running only
 	// (play() starts them all at the round's)
-	int64_t scene_lag(const ss_ &scene)
+	int64_t Module::scene_lag(const ss_ &scene)
 	{
 		auto it = m_pauses.find(scene);
 		if(it == m_pauses.end())
 			return 0;
 		return it->second.lag + (it->second.since ? now_us() - it->second.since : 0);
 	}
-	double motion_t(const ss_ &scene)
-	{
-		return motion_t() - scene_lag(scene) / 1e6;
-	}
-	bool paused(const ss_ &scene)
-	{
-		auto it = m_pauses.find(scene);
-		return it != m_pauses.end() && it->second.since;
-	}
+
 	// The scene an entity is in: a player's their client's, else its scene
 	// entity's ("": none)
-	ss_ scene_name_of(const Entity &e)
+	ss_ Module::scene_name_of(const Entity &e)
 	{
 		if(e.kind == "player")
 			if(const size_t peer = peer_of_player(e.id))
@@ -3387,12 +1378,8 @@ struct Module: public interface::Module, public Interface
 		scene_of(e, &s);
 		return s;
 	}
-	// An entity's clock (no scene paused yet this round: the round's)
-	double motion_t(const Entity &e)
-	{
-		return m_pauses.empty() ? motion_t() : motion_t(scene_name_of(e));
-	}
-	bool in_paused(const Entity &e)
+
+	bool Module::in_paused(const Entity &e)
 	{
 		for(auto &p : m_pauses)
 			if(p.second.since)
@@ -3400,15 +1387,8 @@ struct Module: public interface::Module, public Interface
 		return false;
 	}
 
-	static double swing(const json::Value &m, const char *k, double t)
-	{
-		const double period = row_num(m, (ss_(k)+"_period").c_str());
-		return period > 0 ? row_num(m, k) * std::sin(2 *
-				3.14159265358979323846 * t / period) : 0;
-	}
-
 	// v and q, an object's place and turn in its parent, as its motion has them at t
-	void moved_local(const json::Value &m, double t, double v[3], Turn &q)
+	void Module::moved_local(const json::Value &m, double t, double v[3], Turn &q)
 	{
 		// [KIT_VEHICLE_MOVEMENTS] a steered one's place and turn: its track's
 		if(m.get("track").is_number()){
@@ -3445,19 +1425,9 @@ struct Module: public interface::Module, public Interface
 		q = q * wave;
 	}
 
-	// While alive, world_of() says where things are at rest: what the replicated
-	// nodes say and the rows' places. The clients turn the rest into now themselves
-	struct AtRest
-	{
-		bool &flag;
-		const bool was;
-		AtRest(bool &f): flag(f), was(f){ flag = true; }
-		~AtRest(){ flag = was; }
-	};
-
 	// An entity's place and turn in the world, moved by its motion and its parents'
-	void world_of(const Entity &e, double w[3], Turn *wq = nullptr,
-			int depth = 0)
+	void Module::world_of(const Entity &e, double w[3], Turn *wq,
+			int depth)
 	{
 		double o[3];
 		Turn pq;
@@ -3477,7 +1447,7 @@ struct Module: public interface::Module, public Interface
 	// What moves it: its own object's motion and those of the objects it is under,
 	// each {x, y, z, yaw, pitch, roll (at rest, in the world), parameters}, the nearest
 	// first (move.lua's M.link_at; empty: nothing)
-	json::Value links_of(const Entity &e)
+	json::Value Module::links_of(const Entity &e)
 	{
 		AtRest rest(m_at_rest);
 		json::Value out = json::array();
@@ -3503,7 +1473,7 @@ struct Module: public interface::Module, public Interface
 		return out;
 	}
 
-	bool moves(const Entity &e)
+	bool Module::moves(const Entity &e)
 	{
 		const Entity *at = &e;
 		for(int depth = 0; at && depth <= MAX_NEST + 2; depth++){
@@ -3516,8 +1486,8 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A place and turn in the world as an entity under `parent` has them
-	void to_local(uint64_t parent, const double w[3], double l[3],
-			const Turn *wq = nullptr, Turn *lq = nullptr)
+	void Module::to_local(uint64_t parent, const double w[3], double l[3],
+			const Turn *wq, Turn *lq)
 	{
 		double o[3];
 		Turn pq;
@@ -3533,7 +1503,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_FREE_ROTATION] Where a zone's or a region's box is: its corner
 	// cell's middle and its turn. Level (no turn in the world) it stays on
 	// voxel_p's cell
-	void box_frame(const Entity &e, double o[3], Turn &q)
+	void Module::box_frame(const Entity &e, double o[3], Turn &q)
 	{
 		world_of(e, o, &q);
 		if(q.none())
@@ -3543,7 +1513,7 @@ struct Module: public interface::Module, public Interface
 
 	// Whether a point (a cell's middle is its whole coordinates) is in a box
 	// of n cells from that corner, along its turned axes
-	static bool box_holds(const double o[3], const Turn &q, const int n[3],
+	bool Module::box_holds(const double o[3], const Turn &q, const int n[3],
 			const double p[3])
 	{
 		double l[3] = {p[0] - o[0], p[1] - o[1], p[2] - o[2]};
@@ -3556,55 +1526,7 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	// [KIT_ZONE_SHAPES] A zone's shape in the world: a box of cells (a
-	// position parameter's, as box_holds meets it: 'c'), or (zone = "look")
-	// its entity's look: a turned box ('b'), a sphere ('s') or a polygon's
-	// outline over its depth ('p')
-	struct ZoneShape
-	{
-		char kind = 'c';
-		// cells: the corner cell's middle; a box's or a sphere's middle; a
-		// polygon's place
-		double o[3] = {0, 0, 0};
-		Turn q;
-		int n[3] = {1, 1, 1};
-		// its own box from o along q's axes (a polygon's points' and depth's)
-		double a[3] = {0, 0, 0}, b[3] = {0, 0, 0};
-		double r = 0; // a sphere's radius, a polygon's half depth
-		sv_<double> pts; // a polygon's x, y... in its own frame
-		double lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0}; // its bounds in the world
-		void bound()
-		{
-			for(int k = 0; k < 3; k++)
-				lo[k] = 1e300, hi[k] = -1e300;
-			for(int c = 0; c < 8; c++){
-				double v[3];
-				for(int k = 0; k < 3; k++)
-					v[k] = (c >> k & 1) ? b[k] : a[k];
-				q.apply(v);
-				for(int k = 0; k < 3; k++)
-					lo[k] = std::min(lo[k], v[k] + o[k]),
-					hi[k] = std::max(hi[k], v[k] + o[k]);
-			}
-		}
-		const char *name() const
-		{
-			return kind == 'c' ? "cells" : kind == 'b' ? "box" : kind == 's' ?
-					"sphere" : "polygon";
-		}
-	};
-
-	// [KIT_ZONE_SHAPES] A body as the zones meet it: its point (Peer::pos, as
-	// before), its movement's spheres or its body's box, in the world
-	struct BodyShape
-	{
-		double p[3] = {0, 0, 0};
-		sv_<std::array<double, 4>> spheres;
-		bool box = false;
-		double lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
-	};
-
-	static bool in_outline(const sv_<double> &q, double x, double y)
+	bool Module::in_outline(const sv_<double> &q, double x, double y)
 	{
 		bool inside = false;
 		const size_t n = q.size() / 2;
@@ -3617,7 +1539,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// How far a point is from a zone's shape, squared (0: in it)
-	static double zone_d2(const ZoneShape &z, const double p[3])
+	double Module::zone_d2(const ZoneShape &z, const double p[3])
 	{
 		double l[3] = {p[0] - z.o[0], p[1] - z.o[1], p[2] - z.o[2]};
 		z.q.inverse().apply(l);
@@ -3656,7 +1578,7 @@ struct Module: public interface::Module, public Interface
 	// simplified: no edge-against-edge axes (a box a hair off along a
 	// diagonal may meet a turned one); a polygon turned off the world's x
 	// and y meets the box round the body's box as it sees it
-	static bool zone_box(const ZoneShape &z, const double lo[3], const double hi[3])
+	bool Module::zone_box(const ZoneShape &z, const double lo[3], const double hi[3])
 	{
 		if(z.kind == 's'){
 			double d2 = 0;
@@ -3719,7 +1641,7 @@ struct Module: public interface::Module, public Interface
 
 	// Whether a body meets a zone: its bounds first, then its spheres, its
 	// box or its point (a point in a box of cells exactly as box_holds has it)
-	static bool zone_meets(const ZoneShape &z, const BodyShape &s)
+	bool Module::zone_meets(const ZoneShape &z, const BodyShape &s)
 	{
 		if(z.kind == 'c' && !s.box && s.spheres.empty())
 			return box_holds(z.o, z.q, z.n, s.p);
@@ -3742,7 +1664,7 @@ struct Module: public interface::Module, public Interface
 
 	// A row's "pos" and turn, given in the world, made its parent's
 	// frame's (on the grid; nothing for a row under a scene)
-	void localize(json::Value &row)
+	void Module::localize(json::Value &row)
 	{
 		const uint64_t parent = (uint64_t)json::jint(row, "parent", 0);
 		auto pi = m_entities.find(parent);
@@ -3765,7 +1687,7 @@ struct Module: public interface::Module, public Interface
 
 	// An authored row as the editors get it: its place and turn the
 	// world's
-	json::Value world_row(const Entity &e)
+	json::Value Module::world_row(const Entity &e)
 	{
 		json::Value j = entity_json(e);
 		auto pi = m_entities.find(e.parent);
@@ -3794,7 +1716,7 @@ struct Module: public interface::Module, public Interface
 	// parent's copy (or the kit/symmetry), {"by", "member" (source * 8 +
 	// slice), "source", "slice"} its built
 
-	static const Instance *symmetry_in(const Entity &e)
+	const Instance *Module::symmetry_in(const Entity &e)
 	{
 		for(const Instance &in : e.comps)
 			if(in.type == SYMMETRY_TYPE)
@@ -3803,7 +1725,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The kit/symmetry a copy is of (0: it is none)
-	uint64_t copy_by(const Entity &e)
+	uint64_t Module::copy_by(const Entity &e)
 	{
 		if(!e.built.is_object() || !e.built.get("slice").is_number())
 			return 0;
@@ -3811,15 +1733,10 @@ struct Module: public interface::Module, public Interface
 		auto it = m_entities.find(by);
 		return it != m_entities.end() && symmetry_in(it->second) ? by : 0;
 	}
-	uint64_t copy_by(uint64_t id)
-	{
-		auto it = m_entities.find(id);
-		return it == m_entities.end() ? 0 : copy_by(it->second);
-	}
 
 	// The kit/symmetry, on, an entity is a source of (0: none; a copy is
 	// none's)
-	uint64_t sym_source(uint64_t id)
+	uint64_t Module::sym_source(uint64_t id)
 	{
 		auto it = m_entities.find(id);
 		if(it == m_entities.end() || copy_by(it->second))
@@ -3835,7 +1752,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// Its slices on its scene's World
-	bool sym_config(const Entity &s, symmetry::Config &c, ss_ &why)
+	bool Module::sym_config(const Entity &s, symmetry::Config &c, ss_ &why)
 	{
 		const Instance *in = symmetry_in(s);
 		ss_ scene;
@@ -3856,7 +1773,7 @@ struct Module: public interface::Module, public Interface
 	// image is turned from the source flipped along its x (z for a type
 	// with a mirror of its own, kit/door's), its look not flipped; the
 	// first box or cells parameter alone places it
-	void sym_image(const Entity &e, const symmetry::Map &m, double w[3],
+	void Module::sym_image(const Entity &e, const symmetry::Map &m, double w[3],
 			Turn &q, sv_<json::Value> &params)
 	{
 		AtRest rest(m_at_rest);
@@ -3994,7 +1911,7 @@ struct Module: public interface::Module, public Interface
 
 	// Each on kit/symmetry's copies made as its sources are now (and those
 	// of one gone or off gone), the rows they were in `before`
-	void symmetries(sv_<std::pair<uint64_t, json::Value>> *before)
+	void Module::symmetries(sv_<std::pair<uint64_t, json::Value>> *before)
 	{
 		std::map<uint64_t, sv_<uint64_t>> kids;
 		sv_<uint64_t> syms;
@@ -4219,7 +2136,7 @@ struct Module: public interface::Module, public Interface
 	// newly, a source of an on kit/symmetry stays in its authored slice
 	// (kit/wave none); a kit/symmetry stands at its World's middle (put
 	// there), level, under its scene, one a scene
-	bool sym_check(sv_<std::pair<uint64_t, json::Value>> &change, ss_ &why)
+	bool Module::sym_check(sv_<std::pair<uint64_t, json::Value>> &change, ss_ &why)
 	{
 		std::set<uint64_t> gone;
 		std::map<uint64_t, json::Value> rows;
@@ -4461,15 +2378,7 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	// ---- [KIT_SINGLE] A type with `single = true` (api.h): at most one
-	// instance a holder, the app root or a scene (the nearest scene above
-	// the entity, else the root). The authored entities' single instances
-	// as an edit leaves them (change: its rows over the entities; empty:
-	// as they are), by (type, holder), each (entity id, whether it arrived
-	// there: new, from another holder or the type newly on it)
-	typedef std::map<std::pair<ss_, uint64_t>,
-			sv_<std::pair<uint64_t, bool>>> Singles;
-	Singles singles(const sv_<std::pair<uint64_t, json::Value>> &change)
+	Module::Singles Module::singles(const sv_<std::pair<uint64_t, json::Value>> &change)
 	{
 		Singles out;
 		std::set<ss_> types;
@@ -4535,8 +2444,8 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A holder as a refusal names it: "the app root", "scene <name>"
-	ss_ holder_text(uint64_t h, const sv_<std::pair<uint64_t, json::Value>>
-			&change = {})
+	ss_ Module::holder_text(uint64_t h, const sv_<std::pair<uint64_t, json::Value>>
+			&change)
 	{
 		if(h <= 1)
 			return "the app root";
@@ -4550,8 +2459,8 @@ struct Module: public interface::Module, public Interface
 	// Whether an edit leaves a single type's second instance where one
 	// arrived ("scene world has kit/environment 12 already: one per
 	// scene"); *existing: that one (the one there before the edit)
-	bool single_check(const sv_<std::pair<uint64_t, json::Value>> &change,
-			ss_ &why, uint64_t *existing = nullptr)
+	bool Module::single_check(const sv_<std::pair<uint64_t, json::Value>> &change,
+			ss_ &why, uint64_t *existing)
 	{
 		// (none new, moved or with a single type: nothing arrives; a set
 		// or a voxel's edit scans nothing)
@@ -4600,7 +2509,7 @@ struct Module: public interface::Module, public Interface
 	// The single types' duplicates the entities have (a save of a Buildat
 	// before [KIT_SINGLE], or a type made single since): each logged, the
 	// first (by id) the one Kit uses
-	void single_warn()
+	void Module::single_warn()
 	{
 		for(auto &g : singles({})){
 			if(g.second.size() < 2)
@@ -4624,7 +2533,7 @@ struct Module: public interface::Module, public Interface
 	// after each regeneration; at Play only compared
 
 	// The on kit/symmetry of a scene's World and its slices (nullptr: none)
-	const Entity *sym_scene(main_context::SceneReference ref,
+	const Entity *Module::sym_scene(main_context::SceneReference ref,
 			symmetry::Config &c)
 	{
 		if(!ref)
@@ -4640,7 +2549,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A cell's state as its image by m: a shape's facing turned
-	static uint32_t sym_word(voxelworld::Instance *w, uint32_t word,
+	uint32_t Module::sym_word(voxelworld::Instance *w, uint32_t word,
 			const symmetry::Map &m)
 	{
 		const interface::VoxelFormat &f = w->get_voxel_reg()->get_format();
@@ -4662,7 +2571,7 @@ struct Module: public interface::Module, public Interface
 	// images written as it is, each one past a seam its source's image (or
 	// as it was, `before`'s, with none); the cells' old states into
 	// `before` (the edit's undo) the first time. The images written
-	size_t sym_write(voxelworld::Instance *w, main_context::SceneReference ref,
+	size_t Module::sym_write(voxelworld::Instance *w, main_context::SceneReference ref,
 			const symmetry::Config &c, const sv_<pv::Vector3DInt32> &wrote,
 			std::map<std::tuple<int, int, int>, uint32_t> *before,
 			const ss_ &who)
@@ -4713,22 +2622,9 @@ struct Module: public interface::Module, public Interface
 		return n;
 	}
 
-	// What the copy over the other slices writes (or, `write` false, would):
-	// each loaded cell of them its source's image; on a heightmap each
-	// sample and the decorations (those outside the authored slice gone,
-	// each authored one's images put). The old ones into c (an undo's)
-	struct SymCounts
-	{
-		size_t cells = 0, samples = 0, decor = 0;
-		ss_ text() const
-		{
-			return itos(cells)+" cells, "+itos(samples)+" samples, "+
-					itos(decor)+" decorations";
-		}
-	};
-	SymCounts sym_copy(main_context::SceneReference ref,
+	Module::SymCounts Module::sym_copy(main_context::SceneReference ref,
 			const symmetry::Config &cf, bool write, Change *c, const ss_ &who,
-			bool decor_only = false)
+			bool decor_only)
 	{
 		WorldScope ws(m_w, world_at(ref));
 		SymCounts n;
@@ -4852,7 +2748,7 @@ struct Module: public interface::Module, public Interface
 
 	// The entities of its scene outside it, in the other slices: single,
 	// unlike the slices (a warning's text; "": none)
-	ss_ sym_parity_entities(const Entity &s, const symmetry::Config &cf)
+	ss_ Module::sym_parity_entities(const Entity &s, const symmetry::Config &cf)
 	{
 		const main_context::SceneReference ref = scene_of(s);
 		size_t n = 0;
@@ -4878,7 +2774,7 @@ struct Module: public interface::Module, public Interface
 	// {id, on, why (what its slices can't be), slice, maps [[a, b, c, d]],
 	// planes [[a, b]] (the authored slice: a x + b z >= 0), x0, z0, width,
 	// depth, parity (the entities outside it in the other slices)}
-	json::Value sym_state(const ss_ &scene)
+	json::Value Module::sym_state(const ss_ &scene)
 	{
 		json::Value a = json::array();
 		auto si = m_host.scenes.find(scene);
@@ -4930,7 +2826,7 @@ struct Module: public interface::Module, public Interface
 	// there; one with a position under a scene or a positioned entity (no
 	// player); no loop, MAX_NEST levels under its scene at most. Its own
 	// id may be in the tree already (an edit of it)
-	bool nest_ok(const Entity &n, ss_ &why)
+	bool Module::nest_ok(const Entity &n, ss_ &why)
 	{
 		auto pi = m_entities.find(n.parent);
 		if(n.id == 1)
@@ -4970,15 +2866,10 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	// An entity's node at its place in the world, and those under it
-	void place_nodes(uint64_t id)
-	{
-		place_nodes(std::set<uint64_t>{id});
-	}
 	// [KIT_EDIT_TICK] (what is under each found once, each scene's nodes
 	// set in one access: a scan of every entity and an access for each node
 	// were most of placing a big generator's children)
-	void place_nodes(const std::set<uint64_t> &ids)
+	void Module::place_nodes(const std::set<uint64_t> &ids)
 	{
 		std::map<uint64_t, sv_<uint64_t>> under;
 		for(auto &p : m_entities)
@@ -5028,7 +2919,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The cell an entity is in, the world's
-	pv::Vector3DInt32 voxel_p(const Entity &e)
+	pv::Vector3DInt32 Module::voxel_p(const Entity &e)
 	{
 		double w[3];
 		world_of(e, w);
@@ -5037,8 +2928,8 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// An extent parameter's cells each way: whole numbers, 1...max
-	static void extent(const json::Value &v, int out[3],
-			int max = MAX_EXTENT)
+	void Module::extent(const json::Value &v, int out[3],
+			int max)
 	{
 		for(unsigned k = 0; k < 3; k++){
 			const double d = v.at(k).is_number() ? v.at(k).as_number() : 1;
@@ -5050,8 +2941,8 @@ struct Module: public interface::Module, public Interface
 	// [KIT_VOXEL_STATES] An instance's voxel_box: its first cell and its
 	// extent; false if its type has none, the entity no place, or a side
 	// is past MAX_VOXEL_BOX (why)
-	bool voxel_box(const Entity &e, const Instance &in, pv::Vector3DInt32 &o,
-			int n[3], ss_ *why = nullptr)
+	bool Module::voxel_box(const Entity &e, const Instance &in, pv::Vector3DInt32 &o,
+			int n[3], ss_ *why)
 	{
 		const Type &t = m_types[in.type];
 		if(t.voxel_box.empty() || !e.has_pos){
@@ -5073,7 +2964,7 @@ struct Module: public interface::Module, public Interface
 
 	// The box's voxels' names in box order (x fastest, then z, then y),
 	// "" where its section is not loaded, "air" where never written
-	sv_<ss_> read_box(const Entity &e, const pv::Vector3DInt32 &o,
+	sv_<ss_> Module::read_box(const Entity &e, const pv::Vector3DInt32 &o,
 			const int n[3])
 	{
 		sv_<ss_> out((size_t)n[0] * n[1] * n[2]);
@@ -5105,7 +2996,7 @@ struct Module: public interface::Module, public Interface
 	// says world_voxels, MAX_READ_CELLS at most; out: the names, each
 	// ending in '\n', a '\0', each cell's index in them (from 1; 0 not
 	// loaded) as 2 bytes little-endian, x fastest, then z, then y
-	bool world_voxels_query(const ss_ &in, ss_ &out)
+	bool Module::world_voxels_query(const ss_ &in, ss_ &out)
 	{
 		double q[7];
 		if(sscanf(in.c_str(), "%lf %lf %lf %lf %lf %lf %lf", &q[0], &q[1],
@@ -5149,7 +3040,7 @@ struct Module: public interface::Module, public Interface
 	// The cells an entity owns: its own, or its owning instance's volume
 	// (from its cell up and on, the volume's extent; simplified: one past
 	// MAX_VOLUME cells is its own cell alone)
-	sv_<pv::Vector3DInt32> owned_cells(const Entity &e)
+	sv_<pv::Vector3DInt32> Module::owned_cells(const Entity &e)
 	{
 		sv_<pv::Vector3DInt32> out;
 		if(!e.has_pos)
@@ -5176,7 +3067,7 @@ struct Module: public interface::Module, public Interface
 	// A parameter's value as its declaration types it: "" when it is one,
 	// else what it should be. The composition's, the save's and an
 	// editor's values all pass here
-	ss_ check_param(const json::Value &decl, const json::Value &v)
+	ss_ Module::check_param(const json::Value &decl, const json::Value &v)
 	{
 		const ss_ t = jstr(decl, "type");
 		// A parameter of a few choices ([KIT] stage 4d): one of them
@@ -5281,8 +3172,7 @@ struct Module: public interface::Module, public Interface
 	// order (a track's corner's radius), each within its min and max.
 	// [KIT_STUNTS] crossing (the parameter's `crossing` = true): its edges may
 	// cross and its area be 0 (a loop round a figure eight)
-	static ss_ points_ok(const json::Value &v, const json::Value &values =
-			json::Value(), bool crossing = false)
+	ss_ Module::points_ok(const json::Value &v, const json::Value &values, bool crossing)
 	{
 		const unsigned nv = values.is_array() ? values.size() : 0;
 		ss_ names;
@@ -5365,7 +3255,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_PLANE] stage 3: a polygon look's box round its points (size, offset), as
 	// a box look's: its reach and the inspector's outline, its depth the z side
-	static void polygon_box(json::Value &l)
+	void Module::polygon_box(json::Value &l)
 	{
 		const json::Value &pts = l.get("points");
 		double lo[2] = {0, 0}, hi[2] = {0, 0};
@@ -5389,15 +3279,8 @@ struct Module: public interface::Module, public Interface
 		l.set("offset", off);
 	}
 
-	// An editor's coordinate: on a 1/16 cell's grid ([KIT] stage 4d: off
-	// the voxels' own, kit/part's)
-	static double grid(double v)
-	{
-		return std::round(v * 16) / 16;
-	}
-
 	// A turn as kept: 0...360, on a 1/16 degree's grid
-	static double norm_yaw(double a)
+	double Module::norm_yaw(double a)
 	{
 		if(!std::isfinite(a))
 			return 0;
@@ -5408,7 +3291,7 @@ struct Module: public interface::Module, public Interface
 		return a >= 360 ? 0 : a;
 	}
 
-	static bool pos_ok(const json::Value &p)
+	bool Module::pos_ok(const json::Value &p)
 	{
 		if(!p.is_array() || p.size() != 3)
 			return false;
@@ -5431,8 +3314,8 @@ struct Module: public interface::Module, public Interface
 	// out, each logged (a migrate that fails leaves the parameters as
 	// they were for that). [KIT_API_1] dropped: those left out, {name:
 	// [value, why]}
-	void migrate_params(const ss_ &type, int64_t from, json::Value &params,
-			const ss_ &who, json::Value *dropped = nullptr)
+	void Module::migrate_params(const ss_ &type, int64_t from, json::Value &params,
+			const ss_ &who, json::Value *dropped)
 	{
 		const Type &t = m_types[type];
 		if(t.handlers.count("migrate")){
@@ -5477,7 +3360,7 @@ struct Module: public interface::Module, public Interface
 		params = kept;
 	}
 
-	bool migrate_object(const Entity &e, Instance &in, const json::Value &pj)
+	bool Module::migrate_object(const Entity &e, Instance &in, const json::Value &pj)
 	{
 		static const char *OLD[] = {"closed", "open", "up", "down",
 				"off_voxel", "on_voxel"};
@@ -5523,7 +3406,7 @@ struct Module: public interface::Module, public Interface
 
 	// An entity as the authored row has it (the parent and the links not
 	// checked against the tree here)
-	bool entity_from_json(const json::Value &j, Entity &e, ss_ &why)
+	bool Module::entity_from_json(const json::Value &j, Entity &e, ss_ &why)
 	{
 		e.id = (uint64_t)json::jint(j, "id", 0);
 		e.parent = (uint64_t)json::jint(j, "parent", 1);
@@ -5783,7 +3666,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_AGENT_VISUALS] Comments as kept: no control characters but
 	// newlines and tabs ("\r\n" a newline)
-	static ss_ clean_comments(const ss_ &s)
+	ss_ Module::clean_comments(const ss_ &s)
 	{
 		ss_ o;
 		for(char c : s)
@@ -5793,7 +3676,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// At most n bytes, not cut inside a UTF-8 sequence
-	static ss_ cut_utf8(const ss_ &s, size_t n)
+	ss_ Module::cut_utf8(const ss_ &s, size_t n)
 	{
 		if(s.size() <= n)
 			return s;
@@ -5802,7 +3685,7 @@ struct Module: public interface::Module, public Interface
 		return s.substr(0, n);
 	}
 
-	json::Value entity_json(const Entity &e)
+	json::Value Module::entity_json(const Entity &e)
 	{
 		json::Value j = json::object();
 		j.set("id", (int64_t)e.id);
@@ -5864,17 +3747,6 @@ struct Module: public interface::Module, public Interface
 		return j;
 	}
 
-	// [KIT_TEMPLATES] Host::opens_in_edit's first builder is yet to come
-	bool m_open_tools = false;
-
-	// [KIT_API_1] The game's script level, its composition's "api" (none:
-	// from before, 1): what its own types are written for. Saving never
-	// raises it
-	int64_t m_api = interface::aitta::KIT_API;
-	// [KIT_API_1] The composition's keys a newer Kit wrote (rest_of()'s),
-	// written back
-	json::Value m_comp_rest;
-
 	// [KIT_API_1] A component's version in a file (a composition, a
 	// prefab): its own; none, in a file of "kit" 1 or more 1 (Kit writes
 	// each one's since), in one from before the type's current (Kit left
@@ -5883,7 +3755,7 @@ struct Module: public interface::Module, public Interface
 	// level: the version a file from before left out (its writer did where
 	// it was the type's then); 0 for the rest (today's is that one)
 	// simplified: a bare type name read as Kit's
-	static int64_t legacy_version(ss_ type)
+	int64_t Module::legacy_version(ss_ type)
 	{
 		static const sm_<ss_, int64_t> V = {{"kit/effect", 1},
 				{"kit/symmetry", 1}, {"kit/spawn_rule", 1},
@@ -5893,7 +3765,7 @@ struct Module: public interface::Module, public Interface
 		auto it = V.find(type);
 		return it == V.end() ? 0 : it->second;
 	}
-	static int64_t file_version(const json::Value &file, const json::Value &c)
+	int64_t Module::file_version(const json::Value &file, const json::Value &c)
 	{
 		const json::Value &v = c.get("version");
 		if(v.is_number())
@@ -5902,7 +3774,7 @@ struct Module: public interface::Module, public Interface
 				legacy_version(jstr(c, "type"));
 	}
 	// The file's entities with file_version()'s, each component's
-	static json::Value file_versions(const json::Value &file,
+	json::Value Module::file_versions(const json::Value &file,
 			const json::Value &es)
 	{
 		if(!es.is_array())
@@ -5923,7 +3795,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// by: the Buildat that wrote it, if known (a template's meta.json's)
-	bool load_composition(const json::Value &c, ss_ &why, const ss_ &by = "")
+	bool Module::load_composition(const json::Value &c, ss_ &why, const ss_ &by)
 	{
 		why = interface::aitta::kit_level_refusal(c, by);
 		if(!why.empty())
@@ -5986,18 +3858,7 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	// Whether an entity is the composition's: not made in play, no player
-	static bool authored(const Entity &e)
-	{
-		return !e.made && e.kind != "player";
-	}
-
-	// What play moved goes back to: its row's place and turn
-	static std::array<double, 6> home_of(const Entity &e)
-	{
-		return {{e.pos[0], e.pos[1], e.pos[2], e.yaw, e.pitch, e.roll}};
-	}
-	static void home_put(Entity &e, const std::array<double, 6> &h)
+	void Module::home_put(Entity &e, const std::array<double, 6> &h)
 	{
 		for(int k = 0; k < 3; k++)
 			e.pos[k] = h[k];
@@ -6009,7 +3870,7 @@ struct Module: public interface::Module, public Interface
 	// The composition: the authored entities, those play removed too.
 	// world: [KIT_NESTING] each one's place and turn the world's (the
 	// editors'), else its parent's frame's (the save's)
-	json::Value authored_json(bool world = false)
+	json::Value Module::authored_json(bool world)
 	{
 		std::map<uint64_t, const Entity*> all;
 		for(auto &p : m_entities)
@@ -6050,7 +3911,7 @@ struct Module: public interface::Module, public Interface
 	// start, the round's entities: "made": [{"entity", "origin", "by",
 	// "maker": [id, comp]}], "removed": [{"entity", "origin", "by"}], the
 	// players {name: {"id", "aside"}} and "next_id"
-	json::Value runtime_json(bool for_start = false)
+	json::Value Module::runtime_json(bool for_start)
 	{
 		json::Value r = json::object();
 		const int64_t now = now_us();
@@ -6143,7 +4004,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// An instance's runtime from a runtime row's entry for it
-	void runtime_from(Instance &in, const json::Value &s)
+	void Module::runtime_from(Instance &in, const json::Value &s)
 	{
 		const json::Value &st = s.get("state");
 		if(st.is_object())
@@ -6180,7 +4041,7 @@ struct Module: public interface::Module, public Interface
 				in.inside.insert(ins.at(i).as_string());
 	}
 
-	void on_shutdown()
+	void Module::on_shutdown()
 	{
 		// [KIT_SERVER_PUBLISH]
 		if(m_pub_save)
@@ -6217,12 +4078,7 @@ struct Module: public interface::Module, public Interface
 					" last tick (the runtime, the composition, marks)", n);
 	}
 
-	// [KIT_EDIT_TICK] The composition's row, which commit() leaves to the
-	// next tick (a big composition's took a quarter of an edit's tick), at
-	// most every AUTHORED_SAVE_US: an edit's in the save a tick to a second
-	// later. now: whatever the time (the stop)
-	static const int64_t AUTHORED_SAVE_US = 1000000;
-	void save_authored(bool now = false)
+	void Module::save_authored(bool now)
 	{
 		const int64_t t = interface::os::time_us();
 		if(!m_store || !m_authored_dirty || (!now && t - m_authored_at <
@@ -6233,7 +4089,7 @@ struct Module: public interface::Module, public Interface
 		m_authored_at = t;
 	}
 
-	void save_runtime()
+	void Module::save_runtime()
 	{
 		if(!m_store || !m_runtime_dirty)
 			return;
@@ -6244,7 +4100,7 @@ struct Module: public interface::Module, public Interface
 
 	// ---- Hosting
 
-	bool host(const Host &host, ss_ &why)
+	bool Module::host(const Host &host, ss_ &why)
 	{
 		if(m_hosted){
 			why = "Kit is hosted already";
@@ -6268,7 +4124,7 @@ struct Module: public interface::Module, public Interface
 	// put on the players instead
 	// simplified: a package's player type installed while the server runs
 	// is on the players from the next start
-	void palette_add(const ss_ &t, bool starting)
+	void Module::palette_add(const ss_ &t, bool starting)
 	{
 		ss_ why;
 		if(!load_type(t, why)){
@@ -6298,7 +4154,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	bool host_u(const Host &host, ss_ &why)
+	bool Module::host_u(const Host &host, ss_ &why)
 	{
 		m_host = host;
 		if(!host.save){
@@ -6647,7 +4503,7 @@ struct Module: public interface::Module, public Interface
 	// ---- The World ([KIT] stage 4e; terrain.h)
 
 	// Kit's own material set's voxels, for an app that builds with them
-	void register_voxels(interface::VoxelRegistry *reg)
+	void Module::register_voxels(interface::VoxelRegistry *reg)
 	{
 		world::MaterialSet set;
 		ss_ why;
@@ -6712,7 +4568,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_TINT_MATERIALS] An app's own voxel as a material (terrain.h's
 	// set's voxel: its palette, its kind), registered unless it is there
-	bool register_material(interface::VoxelRegistry *reg, const ss_ &name,
+	bool Module::register_material(interface::VoxelRegistry *reg, const ss_ &name,
 			const json::Value &material, ss_ *why)
 	{
 		world::Material m;
@@ -6731,7 +4587,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A cube's shape types where they are not yet
-	void register_shapes(interface::VoxelRegistry *reg,
+	void Module::register_shapes(interface::VoxelRegistry *reg,
 			const interface::VoxelDefinition &cube)
 	{
 		if(!reg->get_format().param.bound())
@@ -6743,18 +4599,11 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	json::Value voxel_type(const ss_ &name)
-	{
-		auto it = m_registered.find(world::material_of(name));
-		return it == m_registered.end() ? json::Value() :
-				it->second.properties();
-	}
-
 	// ---- [KIT] stage 4g: voxel types made by builders (api.h)
 
 	// A builder's name as an author: letters, digits and _ ("" for none
 	// that may be one)
-	static ss_ builder_author(const ss_ &name)
+	ss_ Module::builder_author(const ss_ &name)
 	{
 		ss_ author = name.substr(0, 64);
 		for(char &c : author)
@@ -6766,7 +4615,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The registries of the app's scenes that have voxels
-	void each_registry(std::function<void(interface::VoxelRegistry*)> f)
+	void Module::each_registry(std::function<void(interface::VoxelRegistry*)> f)
 	{
 		voxelworld::access(m_server, [&](voxelworld::Interface *ivw){
 			for(auto &s : m_host.scenes){
@@ -6781,7 +4630,7 @@ struct Module: public interface::Module, public Interface
 	// one registered: at the next start)
 	// simplified: a registry's definitions never change once added (its
 	// rule), so a new version of a type is drawn at the next start
-	void register_builder_voxel(const ss_ &name, const json::Value &row)
+	void Module::register_builder_voxel(const ss_ &name, const json::Value &row)
 	{
 		world::Material m;
 		if(!m.parse(row)){
@@ -6803,20 +4652,10 @@ struct Module: public interface::Module, public Interface
 		});
 	}
 
-	// The save's: the uploaded textures served, the builders' types
-	// registered, before a section is loaded (the save's names then
-	// resolve to them)
-	// [KIT_API_1] A row's "format" this Kit reads ("" none: one from
-	// before)
-	static bool format_ok(const json::Value &row, const char *format)
-	{
-		const json::Value &f = row.get("format");
-		return f.is_undefined() || (f.is_string() && f.as_string() == format);
-	}
 	// A field of a voxel type's row world::Material::parse() does not read
 	// (nor the row's own), "" none: a newer Kit's. simplified: the list is
 	// parse()'s by hand; a field it gains goes here too
-	static ss_ unknown_voxel_field(const json::Value &row)
+	ss_ Module::unknown_voxel_field(const json::Value &row)
 	{
 		static const std::set<ss_> KNOWN = {"format", "author", "name",
 				"version", "package", "texture", "top", "side", "bottom", "kind",
@@ -6829,16 +4668,8 @@ struct Module: public interface::Module, public Interface
 				return it.key();
 		return "";
 	}
-	// What a file's unknown behaviour field is refused as (what: "the voxel
-	// type x/y", the field)
-	static ss_ newer_field(const ss_ &what, const ss_ &field)
-	{
-		return what+" has a field this Buildat does not know, "+
-				field.substr(0, 64)+": "+interface::aitta::kit_newer(what+"'s "+
-				field.substr(0, 64), "does not read it");
-	}
 
-	void load_builder_voxels()
+	void Module::load_builder_voxels()
 	{
 		for(const ss_ &k : m_store->list("texture:")){
 			ss_ png;
@@ -6873,7 +4704,7 @@ struct Module: public interface::Module, public Interface
 				m_weaves.size());
 	}
 
-	void serve_texture(const ss_ &hash, const ss_ &png)
+	void Module::serve_texture(const ss_ &hash, const ss_ &png)
 	{
 		const ss_ name = "kit/up/"+hash+".png";
 		client_file::access(m_server, [&](client_file::Interface *i){
@@ -6885,7 +4716,7 @@ struct Module: public interface::Module, public Interface
 	// The textures a builder's type may wear: every registered voxel's, the
 	// uploaded ones and the project's recipe textures (any weave1 name is
 	// worn too: weave_texture_ok())
-	std::set<ss_> texture_choices()
+	std::set<ss_> Module::texture_choices()
 	{
 		std::set<ss_> out = m_textures;
 		for(auto &w : m_weaves)
@@ -6901,7 +4732,7 @@ struct Module: public interface::Module, public Interface
 
 	// The voxels to place, for the palette: each registered one but air,
 	// a builder's with its properties
-	json::Value voxel_palette()
+	json::Value Module::voxel_palette()
 	{
 		json::Value out = json::array();
 		std::set<ss_> seen;
@@ -6946,7 +4777,7 @@ struct Module: public interface::Module, public Interface
 	// "light", "friction", "blast_resist", "surface", "group", "level", "sound_dig",
 	// "sound_place", "drop", "translucency"}: the builder's voxel type "<their name>/<name>", or its
 	// next version
-	void make_voxel(const Peer &p, const json::Value &j,
+	void Module::make_voxel(const Peer &p, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		const ss_ short_name = jstr(j, "name");
@@ -7052,18 +4883,7 @@ struct Module: public interface::Module, public Interface
 		send_state_all();
 	}
 
-	// "kit:texture" (a PNG's bytes): a builder with the tools on uploads a
-	// texture for their voxel types; answered with "kit:texture" (its
-	// name, "kit/up/<hash>.png") or "kit:edit_refused". Decoded here and
-	// saved again as a PNG: a client is sent only what decoded
-	// [KIT_SESSIONS_1] in the sender's session
-	void on_texture(const network::Packet &packet)
-	{
-		SessionScope sc(*this, session_of_peer(packet.sender));
-		on_texture_u(packet);
-	}
-
-	void on_texture_u(const network::Packet &packet)
+	void Module::on_texture_u(const network::Packet &packet)
 	{
 		const size_t peer = packet.sender;
 		auto refuse = [&](const ss_ &why){
@@ -7093,8 +4913,8 @@ struct Module: public interface::Module, public Interface
 	// its name ("kit/up/<hash>.png"), or "" and why not.
 	// [KIT_SET_ORPHAN_TEXTURES] pending: only checked and decoded, put
 	// there by hash, stored once the whole package is taken
-	ss_ store_texture(const ss_ &d, ss_ &why,
-			sm_<ss_, ss_> *pending = nullptr)
+	ss_ Module::store_texture(const ss_ &d, ss_ &why,
+			sm_<ss_, ss_> *pending)
 	{
 		auto refuse = [&](const ss_ &s){
 			why = s;
@@ -7148,7 +4968,7 @@ struct Module: public interface::Module, public Interface
 	// delete_type), each an undo. They run as a package's types do: the
 	// server part in the box, the client part in the clients' sandbox
 
-	void load_local_types()
+	void Module::load_local_types()
 	{
 		for(const ss_ &k : m_kit_store->list("type:local/")){
 			ss_ row;
@@ -7167,7 +4987,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_CUSTOM_TYPES] A fresh project's types from its template
 	// (Host::local_types_path): <name>.lua and its <name>.client.lua
-	void import_local_types(const ss_ &dir)
+	void Module::import_local_types(const ss_ &dir)
 	{
 		for(const auto &n : interface::fs::list_directory(dir)){
 			const size_t dot = n.name.find('.');
@@ -7202,15 +5022,8 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	// "bike" is local/bike
-	static ss_ local_name(const ss_ &s)
-	{
-		return s.find('/') == ss_::npos ? "local/"+s.substr(0, 80) :
-				s.substr(0, 80);
-	}
-
 	// Why a custom type is not one to keep ("": it is)
-	ss_ local_refusal(const ss_ &name, const ss_ &source, const ss_ &client)
+	ss_ Module::local_refusal(const ss_ &name, const ss_ &source, const ss_ &client)
 	{
 		if(name.compare(0, 6, "local/") != 0 || !name_ok(name.substr(6)))
 			return "a custom type is local/<name>, its name 1 to 64 letters, "
@@ -7232,7 +5045,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// Who may: a builder with the tools on, in the default round
-	ss_ local_rights(size_t peer)
+	ss_ Module::local_rights(size_t peer)
 	{
 		auto pi = m_peers.find(peer);
 		if(!m_hosted)
@@ -7247,7 +5060,7 @@ struct Module: public interface::Module, public Interface
 	// Why the session at hand changes no custom type ("" it may): the
 	// game's, every session's ([KIT_ROOT_EDIT] a draft's change would be
 	// the main round's at once)
-	ss_ types_session()
+	ss_ Module::types_session()
 	{
 		GameSession *gs = active_session();
 		return !gs ? "" : gs->draft && !gs->bench ? "in a draft: custom types "
@@ -7257,7 +5070,7 @@ struct Module: public interface::Module, public Interface
 
 	// A type's files: a custom type's, Kit's own (examples) or an installed
 	// package's; never the app's own (its logic may be private)
-	bool get_local(const ss_ &name, json::Value &out, ss_ &why)
+	bool Module::get_local(const ss_ &name, json::Value &out, ss_ &why)
 	{
 		auto lt = m_local_types.find(name);
 		auto src = m_sources.find(name);
@@ -7283,7 +5096,7 @@ struct Module: public interface::Module, public Interface
 	// prefab, the controls' movement
 	// simplified: a prefab or the start naming it as a string anywhere (a
 	// parameter's value too) counts as a use
-	ss_ local_used(const ss_ &name)
+	ss_ Module::local_used(const ss_ &name)
 	{
 		ss_ where;
 		each_session([&]{
@@ -7311,8 +5124,8 @@ struct Module: public interface::Module, public Interface
 	// Installed at once, Running or not; refused, the version before
 	// stays (its error in the Log of each entity it is on). what: the
 	// edit's text
-	ss_ install_local(const ss_ &name, const json::Value &row, ss_ &what,
-			bool strict = false)
+	ss_ Module::install_local(const ss_ &name, const json::Value &row, ss_ &what,
+			bool strict)
 	{
 		auto old = m_local_types.find(name);
 		const json::Value was = old == m_local_types.end() ? json::Value() :
@@ -7412,7 +5225,7 @@ struct Module: public interface::Module, public Interface
 	// new version's state keys added at their defaults), its errors
 	// forgotten, its look drawn again; the players' bodies on it step
 	// with it (step_bodies() and send_controls() see the new source)
-	size_t local_reloaded(const ss_ &name, const ss_ &by)
+	size_t Module::local_reloaded(const ss_ &name, const ss_ &by)
 	{
 		size_t n = 0;
 		// Its params as the file has them: a new one at its default, one it
@@ -7491,7 +5304,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_AGENT_FEEDBACK_1117] 1: edit_type's edits ([{find, replace,
 	// client}]) over a type's source and client part, in order, each find
 	// there once at its turn: "" or why not
-	static ss_ type_edits(const json::Value &edits, ss_ &source, ss_ &client)
+	ss_ Module::type_edits(const json::Value &edits, ss_ &source, ss_ &client)
 	{
 		if(!edits.is_array() || edits.size() < 1 || edits.size() > 32)
 			return "edits: a list of 1 to 32 {find, replace, client}";
@@ -7516,7 +5329,7 @@ struct Module: public interface::Module, public Interface
 
 	// A put (client "" for none) or a delete (delete true) by builder p,
 	// one undo: what it did or why not
-	bool put_local(Peer &p, const ss_ &name, bool del, const ss_ &source,
+	bool Module::put_local(Peer &p, const ss_ &name, bool del, const ss_ &source,
 			const ss_ &client, ss_ &what, ss_ &why)
 	{
 		// A put that took long (a file that runs to the box's budget): the
@@ -7575,10 +5388,9 @@ struct Module: public interface::Module, public Interface
 		history(p.name, what);
 		return true;
 	}
-	sm_<ss_, int64_t> m_type_slow;
 
 	// Its undo: the row before put back, or none
-	bool undo_local(const Change &c, Peer &p, ss_ &why)
+	bool Module::undo_local(const Change &c, Peer &p, ss_ &why)
 	{
 		if(!c.local_before.is_object()){
 			why = local_used(c.local_type);
@@ -7600,7 +5412,7 @@ struct Module: public interface::Module, public Interface
 	// "kit:type": {"op": "get"|"put"|"delete", "name", "source", "client"}
 	// from a builder's editor (local_rights()); answered with "kit:type"
 	// {"op", "name", "ok", "what" | "why"}, a get's with its files
-	void on_type(const network::Packet &packet)
+	void Module::on_type(const network::Packet &packet)
 	{
 		SessionScope sc(*this, session_of_peer(packet.sender));
 		const size_t peer = packet.sender;
@@ -7637,7 +5449,7 @@ struct Module: public interface::Module, public Interface
 
 	// ---- Packages ([KIT] stage 5): api.h says what one is
 
-	void load_packages()
+	void Module::load_packages()
 	{
 		for(const ss_ &k : m_store->list("package:")){
 			ss_ row;
@@ -7653,7 +5465,7 @@ struct Module: public interface::Module, public Interface
 			ask_vouch(p.first, p.second.get("local").is_true());
 	}
 
-	void add_package(const ss_ &name, const json::Value &r)
+	void Module::add_package(const ss_ &name, const json::Value &r)
 	{
 		for(auto it = m_package_types.begin(); it != m_package_types.end();)
 			if(jstr(it->second, "package") == name)
@@ -7671,18 +5483,7 @@ struct Module: public interface::Module, public Interface
 			}
 	}
 
-	// "kit:package" (the Aitta it came from, a 0 byte, a release's .sig,
-	// a 0 byte and its zip, as the Aitta serves them): a builder with the
-	// tools on installs a Kit package, or a newer version of one. Answered
-	// with "kit:package", {"ok": true, "what"} or {"ok": false, "why"}
-	// [KIT_SESSIONS_1] in the sender's session
-	void on_package(const network::Packet &packet)
-	{
-		SessionScope sc(*this, session_of_peer(packet.sender));
-		on_package_u(packet);
-	}
-
-	void on_package_u(const network::Packet &packet)
+	void Module::on_package_u(const network::Packet &packet)
 	{
 		const size_t peer = packet.sender;
 		auto answer = [&](bool ok, const ss_ &s){
@@ -7721,7 +5522,7 @@ struct Module: public interface::Module, public Interface
 
 	// A release's .sig and zip checked, unpacked and installed
 	// (install_package()); [KIT_SERVER_PUBLISH] one the server fetched too
-	ss_ take_package(const ss_ &by, const json::Value &sig, const ss_ &zip,
+	ss_ Module::take_package(const ss_ &by, const json::Value &sig, const ss_ &zip,
 			const ss_ &aitta, bool loopback_ok)
 	{
 		const ss_ sha = interface::sha256::hex(
@@ -7761,7 +5562,7 @@ struct Module: public interface::Module, public Interface
 	// it: its author's name and its own, with its Aitta's host where
 	// another installed package's author has that name under another key,
 	// and " (unverified)" (and the host) where its Aitta did not vouch
-	ss_ package_label(const ss_ &id, const ss_ &what = "")
+	ss_ Module::package_label(const ss_ &id, const ss_ &what)
 	{
 		auto pk = m_packages.find(id);
 		if(pk == m_packages.end())
@@ -7782,7 +5583,7 @@ struct Module: public interface::Module, public Interface
 
 	// A package's thing, "<fp>/<n>", as people read it ("alice/lamp");
 	// anything else as it is
-	ss_ shown(const ss_ &n)
+	ss_ Module::shown(const ss_ &n)
 	{
 		const size_t slash = n.find('/');
 		if(slash == ss_::npos ||
@@ -7795,14 +5596,7 @@ struct Module: public interface::Module, public Interface
 		return n;
 	}
 
-	// [AITTA_KEY_IDENTITY] The vouch for a package, asked of the Aitta its
-	// installing client named, on a thread (vouch_guarded() narrows where
-	// it goes); once per package and key, again after VOUCH_AGAIN_US where
-	// it was not reached. The server's "kit_vouch" setting: "" asks any
-	// Aitta a client names, "none" none, else the Aittas (origins) it
-	// lists, comma-separated
-	static const int64_t VOUCH_AGAIN_US = 60 * 1000000LL;
-	void ask_vouch(const ss_ &id, bool loopback_ok)
+	void Module::ask_vouch(const ss_ &id, bool loopback_ok)
 	{
 		auto pk = m_packages.find(id);
 		if(pk == m_packages.end() || pk->second.get("vouched").is_true())
@@ -7827,7 +5621,7 @@ struct Module: public interface::Module, public Interface
 		vouch_thread(id, aitta, key, author, loopback_ok);
 	}
 
-	bool vouch_listed(const ss_ &aitta)
+	bool Module::vouch_listed(const ss_ &aitta)
 	{
 		// [KIT_SERVER_PUBLISH] one the admin listed, always
 		if(!pub_listed(aitta).empty())
@@ -7844,7 +5638,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The vouch asked on a thread, its answer for take_vouches() under id
-	void vouch_thread(const ss_ &id, const ss_ &aitta, const ss_ &key,
+	void Module::vouch_thread(const ss_ &id, const ss_ &aitta, const ss_ &key,
 			const ss_ &author, bool loopback_ok)
 	{
 		std::shared_ptr<VouchResults> results = m_vouches;
@@ -7862,7 +5656,7 @@ struct Module: public interface::Module, public Interface
 
 	// The vouches answered: each package's row says it, and everyone's
 	// labels follow
-	void take_vouches()
+	void Module::take_vouches()
 	{
 		sv_<std::pair<ss_, ss_>> got;
 		{
@@ -7910,7 +5704,7 @@ struct Module: public interface::Module, public Interface
 	// [AITTA_KEY_IDENTITY] JSON from a package, every "<author>/<n>" of an
 	// author in `keys` made "<fp>/<n>" (its own author's and its
 	// dependencies')
-	static void resolve_names(json::Value &v, const sm_<ss_, ss_> &keys)
+	void Module::resolve_names(json::Value &v, const sm_<ss_, ss_> &keys)
 	{
 		if(v.is_string()){
 			const ss_ s = v.as_string();
@@ -7940,7 +5734,7 @@ struct Module: public interface::Module, public Interface
 	// A package's files installed: "ok <what was done>", or why not.
 	// aitta: the one its client named it from; loopback_ok: that client
 	// is on this machine
-	ss_ install_package(const ss_ &by, const json::Value &sig,
+	ss_ Module::install_package(const ss_ &by, const json::Value &sig,
 			sm_<ss_, ss_> &files, const ss_ &aitta, bool loopback_ok)
 	{
 		const json::Value m = json::load_string(files["meta.json"].c_str());
@@ -8414,7 +6208,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT] stage 5: who made what the composition uses, for the credits:
 	// each package its types and prefabs came in, and each other author
 	// (Kit, the app's, a builder's prefabs), with what of theirs it uses
-	json::Value credits()
+	json::Value Module::credits()
 	{
 		sm_<ss_, std::set<ss_>> uses; // "p<package>" or "a<author>": what
 		auto by = [&](const ss_ &n, const ss_ &pkg, const ss_ &what){
@@ -8479,7 +6273,7 @@ struct Module: public interface::Module, public Interface
 	// prefabs' types came in, at the versions here
 	// simplified: a prefab of the app's own types installs where that app
 	// is (the install's check of it says so elsewhere)
-	void export_package(size_t peer, const Peer &p,
+	void Module::export_package(size_t peer, const Peer &p,
 			std::function<void(const ss_&)> refuse)
 	{
 		json::Value j;
@@ -8499,7 +6293,7 @@ struct Module: public interface::Module, public Interface
 	// export_package()'s answer; as ([KIT_SERVER_PUBLISH]): the package's
 	// author when another than the builder's (the server's), the builder's
 	// own names made its
-	bool prefab_export(const Peer &p, const ss_ &as, json::Value &j,
+	bool Module::prefab_export(const Peer &p, const ss_ &as, json::Value &j,
 			ss_ &why)
 	{
 		auto refuse = [&](const ss_ &s){
@@ -8694,7 +6488,7 @@ struct Module: public interface::Module, public Interface
 
 	// A JSON value on one line, ", " and ": " between, an entity's keys in
 	// the hand-written templates' order (the rest sorted)
-	static ss_ json_line(const json::Value &v)
+	ss_ Module::json_line(const json::Value &v)
 	{
 		static const char *FIRST[] = {"id", "parent", "name", "kind", "type",
 				"version", "prefab", "built", "pos", "yaw", "pitch", "roll",
@@ -8724,14 +6518,9 @@ struct Module: public interface::Module, public Interface
 		return "{"+s+"}";
 	}
 
-	static ss_ base64(const ss_ &d)
-	{
-		return accounts::mcp::base64(d);
-	}
-
 	// [KIT_AGENT_VISUALS] base64's bytes (whitespace skipped, "=" only at the
 	// end); false: not base64
-	static bool unbase64(const ss_ &s, ss_ &out)
+	bool Module::unbase64(const ss_ &s, ss_ &out)
 	{
 		out.clear();
 		uint32_t n = 0;
@@ -8759,7 +6548,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A package's names: a-z, 0-9 and _, 40 at most
-	static ss_ plain_id(const ss_ &s, const char *def)
+	ss_ Module::plain_id(const ss_ &s, const char *def)
 	{
 		ss_ o;
 		for(char c : s)
@@ -8771,7 +6560,7 @@ struct Module: public interface::Module, public Interface
 
 	// simplified: cut at 40 bytes on a character's start, the last whole
 	// one dropped with a cut one
-	static ss_ title_cut(ss_ title)
+	ss_ Module::title_cut(ss_ title)
 	{
 		if(title.size() > 40){
 			title.resize(40);
@@ -8790,7 +6579,7 @@ struct Module: public interface::Module, public Interface
 	// simplified: a project no template made is its first exporting
 	// builder's (keep: an export, which stores it); before that each builder
 	// is shown their own (author: the builder's author_of())
-	ss_ game_of(const ss_ &author, bool keep = false)
+	ss_ Module::game_of(const ss_ &author, bool keep)
 	{
 		ss_ g;
 		if(m_kit_store && m_kit_store->get("game", g) && !g.empty())
@@ -8803,7 +6592,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A template's first start: the game of the template it was made from
-	void take_game(const ss_ &dir)
+	void Module::take_game(const ss_ &dir)
 	{
 		json::json_error_t e;
 		const json::Value m = json::load_file((dir+"/meta.json").c_str(), &e);
@@ -8822,7 +6611,7 @@ struct Module: public interface::Module, public Interface
 
 	// An export's meta.json and LICENSE, all rights reserved; what: "The
 	// Workbench game <title>" or so
-	void export_head(sv_<std::pair<ss_, ss_>> &files, const ss_ &kind,
+	void Module::export_head(sv_<std::pair<ss_, ss_>> &files, const ss_ &kind,
 			const ss_ &author, const ss_ &name, const ss_ &title, const ss_ &what,
 			const ss_ &game)
 	{
@@ -8849,7 +6638,7 @@ struct Module: public interface::Module, public Interface
 				"license_media.\n"});
 	}
 
-	bool project_files(const Peer &p, sv_<std::pair<ss_, ss_>> &files,
+	bool Module::project_files(const Peer &p, sv_<std::pair<ss_, ss_>> &files,
 			ss_ &why)
 	{
 		if(m_host.project.empty()){
@@ -8900,7 +6689,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_API_1] An export's composition's first lines: "kit" and "api"
 	// (rest: and the composition's keys a newer Kit wrote)
-	ss_ levels_text(bool rest = false)
+	ss_ Module::levels_text(bool rest)
 	{
 		ss_ s = "\t\"kit\": "+itos(interface::aitta::KIT_FORMAT)+",\n\t\"api\": "+
 				itos(m_api)+",\n";
@@ -8916,7 +6705,7 @@ struct Module: public interface::Module, public Interface
 	// (Host::defaults: another project's may differ), each one's version
 	// ([KIT_API_1]: a type bumped later migrates it). Refused: a type not
 	// Kit's or the project's own
-	bool export_entities(const json::Value &es, ss_ &comp, ss_ &why)
+	bool Module::export_entities(const json::Value &es, ss_ &comp, ss_ &why)
 	{
 		for(unsigned i = 0; i < es.size(); i++){
 			json::Value e = es.at(i).deepcopy(), comps = json::array();
@@ -8958,7 +6747,7 @@ struct Module: public interface::Module, public Interface
 	// A scene of these the app's default World stood in for
 	// (Host::world_default: a Workbench project from before New's heightmap)
 	// gets it as an entity, which a template's has to have
-	void world_stand_in(const std::set<uint64_t> &scenes, int64_t &next,
+	void Module::world_stand_in(const std::set<uint64_t> &scenes, int64_t &next,
 			ss_ &comp)
 	{
 		for(auto &sc : m_entities){
@@ -8993,7 +6782,7 @@ struct Module: public interface::Module, public Interface
 	// prefabs.json, weaves.json: {"<author>/<n>": its row}, a package's left
 	// out) and the uploads they wear, textures/<hash>.png; used: only those
 	// of these store keys ("voxel:<author>/<n>")
-	void export_rows(sv_<std::pair<ss_, ss_>> &files,
+	void Module::export_rows(sv_<std::pair<ss_, ss_>> &files,
 			const std::set<ss_> *used)
 	{
 		ss_ worn;
@@ -9028,7 +6817,7 @@ struct Module: public interface::Module, public Interface
 
 	// The current World's heightmap's edited samples and its builders'
 	// decorations as edits.bin has them; the samples' count
-	size_t hm_decor_edits(json::Value &hm, json::Value &decor)
+	size_t Module::hm_decor_edits(json::Value &hm, json::Value &decor)
 	{
 		hm_edits_load();
 		for(auto &e : m_w->hm_edits){
@@ -9052,7 +6841,7 @@ struct Module: public interface::Module, public Interface
 	// A World's edits as edits.bin has them: its cells that differ from its
 	// generator's, its heightmap's edited samples and its builders'
 	// decorations (false: none)
-	bool world_edits(World &wd, json::Value &o, size_t &cells_n,
+	bool Module::world_edits(World &wd, json::Value &o, size_t &cells_n,
 			size_t &samples_n)
 	{
 		if(!wd.world_scene || wd.name.find('~') != ss_::npos)
@@ -9123,7 +6912,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// edits.bin of these {"<scene>": world_edits()'s} (none: no file)
-	static void edits_file(sv_<std::pair<ss_, ss_>> &files,
+	void Module::edits_file(sv_<std::pair<ss_, ss_>> &files,
 			const json::Value &scenes)
 	{
 		if(!scenes.size())
@@ -9140,7 +6929,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// What a template's install takes (aitta's template_refusal())
-	static bool export_caps(const sv_<std::pair<ss_, ss_>> &files, ss_ &why)
+	bool Module::export_caps(const sv_<std::pair<ss_, ss_>> &files, ss_ &why)
 	{
 		for(auto &f : files)
 			if(f.second.size() > (size_t)(f.first == "edits.bin" ? 16 : 4) << 20){
@@ -9179,7 +6968,7 @@ struct Module: public interface::Module, public Interface
 	// simplified: a name in a custom type's file counts only in double quotes
 
 	// A type's parameters of type "entity"
-	sv_<ss_> entity_params(const ss_ &type)
+	sv_<ss_> Module::entity_params(const ss_ &type)
 	{
 		sv_<ss_> o;
 		auto t = m_types.find(type);
@@ -9192,7 +6981,7 @@ struct Module: public interface::Module, public Interface
 		return o;
 	}
 
-	bool scene_files(const ss_ &author_in, const ss_ &scene,
+	bool Module::scene_files(const ss_ &author_in, const ss_ &scene,
 			sv_<std::pair<ss_, ss_>> &files, ss_ &why)
 	{
 		if(m_host.project.empty()){
@@ -9385,7 +7174,7 @@ struct Module: public interface::Module, public Interface
 	// byte and the zip; publish: "kit:scene_publish", {name, author, title,
 	// game, files: {path: text}, hex: {path: its bytes as hex}}, meta.json
 	// left out, for Aitta's publish screen (kit_publish's kind "scene")
-	void export_scene(size_t peer, const Peer &p, const json::Value &j,
+	void Module::export_scene(size_t peer, const Peer &p, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		const ss_ scene = jstr(j, "scene").empty() ? p.scene :
@@ -9430,20 +7219,7 @@ struct Module: public interface::Module, public Interface
 		});
 	}
 
-	// "kit:scene": a scene package's zip (a file the builder picked), or the
-	// Aitta it came from, a 0 byte, its release's .sig, a 0 byte and its zip
-	// (the palette's New tab, the signature checked as a Kit package's): a
-	// builder with the tools on adds its scene to the project, Stopped
-	// (import_scene()). Answered with "kit:scene", {"ok": true, "what",
-	// "scene", "game", "dropped": [what was left out], "kept": [its types
-	// the project's own were kept over]} or {"ok": false, "why"}
-	void on_scene(const network::Packet &packet)
-	{
-		SessionScope sc(*this, session_of_peer(packet.sender));
-		on_scene_u(packet);
-	}
-
-	void on_scene_u(const network::Packet &packet)
+	void Module::on_scene_u(const network::Packet &packet)
 	{
 		const size_t peer = packet.sender;
 		json::Value a = json::object();
@@ -9464,8 +7240,8 @@ struct Module: public interface::Module, public Interface
 	// the scene it goes under ("": the root); the packet's data may begin
 	// \1<parent>\0 for it. dup: a copy of this game's own scene
 	// (duplicate_scene())
-	ss_ add_scene_data(size_t peer, const ss_ &d_in, json::Value &a,
-			ss_ parent = "", bool dup = false)
+	ss_ Module::add_scene_data(size_t peer, const ss_ &d_in, json::Value &a,
+			ss_ parent, bool dup)
 	{
 		ss_ d = d_in;
 		if(!d.empty() && d[0] == '\1'){
@@ -9560,7 +7336,7 @@ struct Module: public interface::Module, public Interface
 	// package's MiB, composition.json's 4, edits.bin's 16) is refused as its
 	// export would be; a copy straight from the entities and the World's
 	// rows is the upgrade
-	ss_ duplicate_scene(size_t peer, ss_ scene, json::Value &a)
+	ss_ Module::duplicate_scene(size_t peer, ss_ scene, json::Value &a)
 	{
 		auto pi = m_peers.find(peer);
 		if(pi == m_peers.end())
@@ -9596,9 +7372,9 @@ struct Module: public interface::Module, public Interface
 	// maps) names the scene gets the copy in it too, and each of its links
 	// into the scene one into the copy's entity as well; the copy's own
 	// kit/scene_info title gets its name after it. All in the one undo
-	ss_ import_scene(Peer &p, size_t peer, const ss_ &dir, const ss_ &aitta,
+	ss_ Module::import_scene(Peer &p, size_t peer, const ss_ &dir, const ss_ &aitta,
 			const json::Value &sig, json::Value &a, const ss_ &parent,
-			bool dup = false)
+			bool dup)
 	{
 		json::json_error_t err;
 		const json::Value m = json::load_file((dir+"/meta.json").c_str(), &err);
@@ -10035,7 +7811,7 @@ struct Module: public interface::Module, public Interface
 
 	// {"op": "export_project"}: "kit:project_export", the file's name
 	// ("<project>.template.zip"), a 0 byte and the zip
-	void export_project(size_t peer, const Peer &p,
+	void Module::export_project(size_t peer, const Peer &p,
 			std::function<void(const ss_&)> refuse)
 	{
 		sv_<std::pair<ss_, ss_>> files;
@@ -10049,39 +7825,7 @@ struct Module: public interface::Module, public Interface
 		});
 	}
 
-	// ---- [KIT_SERVER_PUBLISH] Publishing as the server, and installing
-	// through it (kit_plan 4z20 (10)). The server has one key, which an
-	// admin makes on the Publishing page (Workbench's Server window,
-	// Admin): in Kit's own save "_kit" (its directory's publish.key, made
-	// 0600 and refused when others may read it; never in a log, a packet
-	// or an export), whose store "publish" has "author" (the name the
-	// Aittas bind the key to), "aittas" (the admin's list, trusted as
-	// typed: the Aittas the server publishes to and fetches from, no
-	// other) and "log/<time>", a row a release ({time, builder, package,
-	// version, sha256, aitta}). Who may publish: an admin, and an account
-	// with the privilege "publisher" (accounts' set_priv), checked here at
-	// each publish. A release is the server's (its author, its key), its
-	// meta.json's published_by the builder's account (and Starport ID),
-	// its LICENSE naming the builder as the work's author. Each network
-	// step on a thread (pub_thread()), its end on Kit's (take_pub_jobs()).
-	// simplified: detached threads, as the vouch's: a module unloaded
-	// while one runs (hot reload, off by default) leaves it running
-	struct PubJobs {
-		std::mutex m;
-		sv_<std::function<void()>> done;
-	};
-	sp_<PubJobs> m_pub_jobs = std::make_shared<PubJobs>();
-	storage::Save *m_pub_save = nullptr;
-	// Each listed Aitta's word on the key: "" bound to the author, else why
-	// not ("asking..." while asked)
-	sm_<ss_, ss_> m_pub_bound;
-	// Who has the Publishing page or a publish form open (told again as
-	// the Aittas answer)
-	std::set<size_t> m_pub_open;
-	static const size_t PUB_LIST_MAX = 8 << 20, PUB_TEMPLATE_MAX = 64 << 20;
-	static const long PUB_TIMEOUT_S = 20;
-
-	void pub_thread(std::function<std::function<void()>()> work)
+	void Module::pub_thread(std::function<std::function<void()>()> work)
 	{
 		sp_<PubJobs> jobs = m_pub_jobs;
 		std::thread([jobs, work](){
@@ -10096,7 +7840,7 @@ struct Module: public interface::Module, public Interface
 		}).detach();
 	}
 
-	void take_pub_jobs()
+	void Module::take_pub_jobs()
 	{
 		sv_<std::function<void()>> got;
 		{
@@ -10112,7 +7856,7 @@ struct Module: public interface::Module, public Interface
 				"get_state or publish_log says when it is done");
 	}
 
-	storage::Store* pub_store()
+	storage::Store* Module::pub_store()
 	{
 		if(!m_pub_save && m_server->has_module("storage"))
 			storage::access(m_server, [&](storage::Interface *i){
@@ -10123,7 +7867,7 @@ struct Module: public interface::Module, public Interface
 		return m_pub_save ? m_pub_save->store("publish") : nullptr;
 	}
 
-	ss_ pub_get(const ss_ &key)
+	ss_ Module::pub_get(const ss_ &key)
 	{
 		ss_ v;
 		storage::Store *s = pub_store();
@@ -10132,14 +7876,9 @@ struct Module: public interface::Module, public Interface
 		return v;
 	}
 
-	ss_ pub_key_path()
-	{
-		return pub_store() ? m_pub_save->path()+"/publish.key" : ss_();
-	}
-
 	// The server's key file's text; "" and why: none yet, others may read
 	// it (POSIX), not a key
-	ss_ pub_key(ss_ &why)
+	ss_ Module::pub_key(ss_ &why)
 	{
 		const ss_ path = pub_key_path();
 		why = "";
@@ -10172,14 +7911,7 @@ struct Module: public interface::Module, public Interface
 		return "";
 	}
 
-	ss_ pub_public()
-	{
-		ss_ why;
-		const ss_ k = pub_key(why);
-		return k.empty() ? ss_() : interface::aitta::public_of(k);
-	}
-
-	static bool pub_name_ok(const ss_ &s)
+	bool Module::pub_name_ok(const ss_ &s)
 	{
 		if(s.empty() || s.size() > 40)
 			return false;
@@ -10190,7 +7922,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The key made: one per server, its author name with it ("" or why)
-	ss_ pub_keygen(const ss_ &author, const ss_ &by)
+	ss_ Module::pub_keygen(const ss_ &author, const ss_ &by)
 	{
 		if(!pub_name_ok(author))
 			return "the author name: 1 to 40 of a-z, 0-9 and _ (what the Aitta "
@@ -10228,7 +7960,7 @@ struct Module: public interface::Module, public Interface
 		return "";
 	}
 
-	sv_<ss_> pub_aittas()
+	sv_<ss_> Module::pub_aittas()
 	{
 		sv_<ss_> out;
 		const json::Value l = json::load_string(pub_get("aittas").c_str());
@@ -10240,7 +7972,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The listed Aitta an address names, as listed; "" for one not listed
-	ss_ pub_listed(const ss_ &aitta)
+	ss_ Module::pub_listed(const ss_ &aitta)
 	{
 		const ss_ o = interface::aitta::listed_origin(aitta);
 		for(const ss_ &a : pub_aittas())
@@ -10251,7 +7983,7 @@ struct Module: public interface::Module, public Interface
 
 	// Whether peer may publish as the server: an admin's (the server's
 	// own machine's too), or an account with "publisher"
-	bool may_publish(size_t peer, ss_ *account = nullptr)
+	bool Module::may_publish(size_t peer, ss_ *account)
 	{
 		bool admin = false;
 		const ss_ a = account_of(peer, &admin);
@@ -10267,7 +7999,7 @@ struct Module: public interface::Module, public Interface
 
 	// Each listed Aitta asked whether it binds the key to the author (again:
 	// those asked before too); its answer to whoever has the page open
-	void pub_check(bool again)
+	void Module::pub_check(bool again)
 	{
 		const ss_ pub = pub_public(), author = pub_get("author");
 		if(pub.empty())
@@ -10293,7 +8025,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	static ss_ pub_raise(const ss_ &v)
+	ss_ Module::pub_raise(const ss_ &v)
 	{
 		int n[3] = {0, 0, 0};
 		if(sscanf(v.c_str(), "%d.%d.%d", &n[0], &n[1], &n[2]) != 3)
@@ -10302,7 +8034,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The log's rows, the oldest first
-	json::Value pub_log()
+	json::Value Module::pub_log()
 	{
 		json::Value out = json::array();
 		storage::Store *s = pub_store();
@@ -10322,7 +8054,7 @@ struct Module: public interface::Module, public Interface
 	// Aitta binds it), may, last: {name: the version last published}};
 	// an admin's page also people: [{name, admin, builder, publisher}] and
 	// the log
-	void send_publishing(size_t peer)
+	void Module::send_publishing(size_t peer)
 	{
 		if(!m_peers.count(peer))
 			return;
@@ -10388,7 +8120,7 @@ struct Module: public interface::Module, public Interface
 	// "kit:publishing" {"op"}: "get" the form's or page's (as
 	// send_publishing()); an admin's: "keygen" {author}, "aittas" {list},
 	// "publisher" {name, on}, "check" (each Aitta asked again), "close"
-	void on_publishing(const network::Packet &packet)
+	void Module::on_publishing(const network::Packet &packet)
 	{
 		const size_t peer = packet.sender;
 		const json::Value j = json::load_string(packet.data.c_str());
@@ -10475,20 +8207,13 @@ struct Module: public interface::Module, public Interface
 		send_publishing(peer);
 	}
 
-	static const char *const* pub_licences()
-	{
-		static const char *const L[] = {"CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0",
-				"MIT", "LicenseRef-All-rights-reserved", nullptr};
-		return L;
-	}
-
 	// [KIT_API_1] (kit_api1_review.md items 3, 4 and 10) What a game's own
 	// type or client part may use that Kit API 1 does not promise: it may
 	// change in any release (api.h's "Kit API 1"). get_guide, put_type's
 	// text and api.h say "(experimental)" beside each; a whole type of
 	// Kit's is marked by its own `experimental = true` (kit/path,
 	// kit/parallax). A name ending in "(" is a call
-	static const char *const* experimental_names()
+	const char *const* Module::experimental_names()
 	{
 		static const char *const N[] = {
 			// generators
@@ -10525,7 +8250,7 @@ struct Module: public interface::Module, public Interface
 	// "--" hides the rest of its line, a --[[ block's later lines are read
 	// as code); a kit/bot_driver a spawner names is
 	// not seen (Brimstone's generator says it anyway)
-	ss_ pub_experimental(const sv_<std::pair<ss_, ss_>> &files)
+	ss_ Module::pub_experimental(const sv_<std::pair<ss_, ss_>> &files)
 	{
 		auto word = [](char c){
 			return isalnum((unsigned char)c) || c == '_';
@@ -10597,7 +8322,7 @@ struct Module: public interface::Module, public Interface
 
 	// The warning on a release made by the builder's own key (an export's
 	// publish): logged, and to the builder's client as a kit:warning
-	void pub_warn_experimental(size_t peer, const Peer &p,
+	void Module::pub_warn_experimental(size_t peer, const Peer &p,
 			const sv_<std::pair<ss_, ss_>> &files)
 	{
 		const ss_ w = pub_experimental(files);
@@ -10616,7 +8341,7 @@ struct Module: public interface::Module, public Interface
 	// made as `buildat aitta pack` makes one (its checks), signed with the
 	// server's key and put on the Aitta on a thread; answered
 	// "kit:server_publish" {ok, what or why, name, version, sha256, aitta}
-	void server_publish(size_t peer, Peer &p, const json::Value &j,
+	void Module::server_publish(size_t peer, Peer &p, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		ss_ account, why;
@@ -10800,29 +8525,9 @@ struct Module: public interface::Module, public Interface
 		});
 	}
 
-	// [KIT_AGENTS] A tool whose answer comes from a thread: the HTTP
-	// request it came in, answered by mcp_answer() (on_http() keeps it when
-	// m_mcp_defer is set; late, said past 8 s, empty: a publish's)
-	accounts::mcp::Waits m_mcp_waits;
-	size_t m_mcp_defer = 0;
-	ss_ m_mcp_late;
-
-	void pub_wait(size_t peer)
-	{
-		if(agent_of(peer))
-			m_mcp_defer = peer;
-	}
-
-	// [KIT_AGENT_VISUALS] with pngs: the text and the pictures (get_view)
-	void mcp_answer(size_t peer, const ss_ &text, bool failed,
-			const sv_<ss_> &pngs = sv_<ss_>())
-	{
-		m_mcp_waits.answer(m_server, peer, text, failed, pngs);
-	}
-
 	// A thread's end said: to an agent its tool's answer (text), to a
 	// client the packet a
-	void pub_answer(size_t peer, const ss_ &packet, const json::Value &a,
+	void Module::pub_answer(size_t peer, const ss_ &packet, const json::Value &a,
 			const ss_ &text, bool failed)
 	{
 		if(m_mcp_waits.count(peer))
@@ -10838,7 +8543,7 @@ struct Module: public interface::Module, public Interface
 	// (<fp>/<name>), not delisted and of this engine's API: {aitta, key,
 	// author, name, version, title, description, game, sha256, review,
 	// dependencies}. Blocking (a thread's)
-	static json::Value pub_list(const ss_ &aitta, const ss_ &kind)
+	json::Value Module::pub_list(const ss_ &aitta, const ss_ &kind)
 	{
 		const json::Value v = json::load_string(interface::aitta::listed_get(
 				aitta, "/api/v1/aitta/list", PUB_LIST_MAX, PUB_TIMEOUT_S).c_str());
@@ -10887,7 +8592,7 @@ struct Module: public interface::Module, public Interface
 	// {"op": "aitta_list", "kind": "kit", "scene" or "template", "game"
 	// (none: any)}: each listed Aitta's (pub_list()), on a thread:
 	// "kit:aitta_list" {kind, items, failed: [an Aitta's why]}
-	void aitta_list(size_t peer, const json::Value &j,
+	void Module::aitta_list(size_t peer, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		const ss_ kind = jstr(j, "kind"), game = jstr(j, "game");
@@ -10926,7 +8631,7 @@ struct Module: public interface::Module, public Interface
 
 	// A release's .sig and zip off a listed Aitta, the zip max_bytes at
 	// most. Blocking (a thread's)
-	static std::pair<ss_, ss_> pub_fetch(const ss_ &aitta, const ss_ &sha,
+	std::pair<ss_, ss_> Module::pub_fetch(const ss_ &aitta, const ss_ &sha,
 			size_t max_bytes)
 	{
 		const ss_ base = "/api/v1/aitta/archive/"+sha;
@@ -10944,7 +8649,7 @@ struct Module: public interface::Module, public Interface
 	// template installed into <user>/installed (New's Start from), its
 	// Aitta's vouch recorded. Answered "kit:aitta_install" {ok, what or
 	// why}; a scene's "kit:scene" too, as an add from a file
-	void aitta_install(size_t peer, Peer &p, const json::Value &j,
+	void Module::aitta_install(size_t peer, Peer &p, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		const ss_ kind = jstr(j, "kind"), key = jstr(j, "key"),
@@ -11089,7 +8794,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// [KIT_AGENTS] publish_log: the log's rows (an admin token's)
-	ss_ agent_publish_log(size_t peer, bool &failed)
+	ss_ Module::agent_publish_log(size_t peer, bool &failed)
 	{
 		bool admin = false;
 		account_of(peer, &admin);
@@ -11105,7 +8810,7 @@ struct Module: public interface::Module, public Interface
 	// voxel types, item types, sounds and prefabs; each scene's heightmap
 	// samples and decorations, rows the World takes as it starts. Its
 	// edits.bin's, for import_cells() after
-	json::Value import_export(const ss_ &dir)
+	json::Value Module::import_export(const ss_ &dir)
 	{
 		size_t textures = 0, took = 0, left = 0, kept = 0, samples = 0,
 				decors = 0;
@@ -11128,9 +8833,9 @@ struct Module: public interface::Module, public Interface
 	// stays the project's, the export's left out (counted in kept; one that
 	// differs, its version aside, logged and its key put in differ). keep: a
 	// scene's ([KIT_SCENE_PACKAGES]), for the log's words
-	void import_rows(const ss_ &dir, bool keep, size_t &textures,
+	void Module::import_rows(const ss_ &dir, bool keep, size_t &textures,
 			size_t &took, size_t &left, size_t &kept,
-			std::set<ss_> *differ = nullptr)
+			std::set<ss_> *differ)
 	{
 		const char *from = keep ? "scene" : "template";
 		sv_<std::pair<ss_, ss_>> renamed;
@@ -11312,7 +9017,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_API_1] "" if this build's generators made what an edits.bin's
 	// cells differ from (none: a file from before, taken as this build's)
-	static ss_ edits_refusal(const json::Value &edits)
+	ss_ Module::edits_refusal(const json::Value &edits)
 	{
 		const json::Value &g = edits.get("generator");
 		if(g.is_undefined() || json::jint(edits, "generator", -1) ==
@@ -11327,7 +9032,7 @@ struct Module: public interface::Module, public Interface
 
 	// An export's edits.bin (undefined: none or not one, logged; why: a
 	// refusal's, edits_refusal()'s)
-	json::Value read_edits(const ss_ &dir, ss_ *why = nullptr)
+	json::Value Module::read_edits(const ss_ &dir, ss_ *why)
 	{
 		json::Value edits;
 		const ss_ z = read_file(dir+"/edits.bin");
@@ -11357,7 +9062,7 @@ struct Module: public interface::Module, public Interface
 
 	// read_edits()'s heightmap samples and decorations into each scene's
 	// rows, which its World takes as it starts
-	void import_hm(const json::Value &edits, size_t &samples, size_t &decors)
+	void Module::import_hm(const json::Value &edits, size_t &samples, size_t &decors)
 	{
 		const json::Value &sc = edits.get("scenes");
 		const int M = heightmap::MAX_MATERIALS, C = HM_EDIT_CHUNK;
@@ -11426,20 +9131,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	// [KIT_PROJECT_EXPORT] edits.bin's cells into their Worlds, the World
-	// started: each section the generator's, the cells over it, generated
-	// (no generator over it after) and written (altered: the export's again)
-	// [KIT_SCENE_ADD_LIVE] Sections import_cells() puts in a few a tick:
-	// each generated, its cells over it
-	struct CellJob {
-		ss_ scene;
-		std::tuple<int, int, int> section;
-		sv_<std::array<int64_t, 4>> cells;
-	};
-	std::deque<CellJob> m_cell_jobs;
-	static const size_t CELL_JOBS_PER_TICK = 2;
-
-	size_t cell_jobs_of(const ss_ &scene)
+	size_t Module::cell_jobs_of(const ss_ &scene)
 	{
 		size_t n = 0;
 		for(const CellJob &c : m_cell_jobs)
@@ -11449,7 +9141,7 @@ struct Module: public interface::Module, public Interface
 
 	// Each section generated and its cells put over it (its World's
 	// diff_generator(), as an export compared them)
-	void put_sections(World *wd, const sv_<CellJob> &jobs)
+	void Module::put_sections(World *wd, const sv_<CellJob> &jobs)
 	{
 		WorldScope ws(m_w, wd);
 		up_<world::Generator> g = diff_generator();
@@ -11472,7 +9164,7 @@ struct Module: public interface::Module, public Interface
 		});
 	}
 
-	void cell_jobs_tick()
+	void Module::cell_jobs_tick()
 	{
 		for(size_t n = 0; n < CELL_JOBS_PER_TICK && !m_cell_jobs.empty(); n++){
 			const CellJob job = m_cell_jobs.front();
@@ -11488,7 +9180,7 @@ struct Module: public interface::Module, public Interface
 
 	// later ([KIT_SCENE_ADD_LIVE]): the sections queued for
 	// cell_jobs_tick(), not put in now
-	void import_cells(const json::Value &edits, bool later = false)
+	void Module::import_cells(const json::Value &edits, bool later)
 	{
 		const json::Value &sc = edits.get("scenes");
 		for(json::Iterator it(sc); sc.is_object() && it; ++it){
@@ -11512,11 +9204,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	// A scene's edits.bin cells ({names, cells}) by section, as words of
-	// this World's (false: none to read); put: those taken, left: refused
-	typedef std::map<std::tuple<int, int, int>, sv_<std::array<int64_t, 4>>>
-			CellsBy;
-	bool edit_cells(World *wd, const json::Value &sj, CellsBy &by, size_t &put,
+	bool Module::edit_cells(World *wd, const json::Value &sj, CellsBy &by, size_t &put,
 			size_t &left)
 	{
 		const json::Value &names = sj.get("names"), &cells = sj.get("cells");
@@ -11572,7 +9260,7 @@ struct Module: public interface::Module, public Interface
 	// scene ([KIT_SCENES]; before, on the root), over its type's defaults
 	// (the app's among them); none: the defaults, [KIT_NO_WORLD] their
 	// surface "none" (no ground) unless the app's defaults are a World
-	json::Value world_params()
+	json::Value Module::world_params()
 	{
 		json::Value out = json::object();
 		ss_ type;
@@ -11613,7 +9301,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A builder is told: the World's refusals and seams
-	void warn(const ss_ &text)
+	void Module::warn(const ss_ &text)
 	{
 		log_w(MODULE, "World: %s", cs(text));
 		sv_<size_t> to;
@@ -11627,7 +9315,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// [KIT_SCENES] The app asked for a scene of this name (Host::make_scene)
-	bool make_scene(const ss_ &name, ss_ &why)
+	bool Module::make_scene(const ss_ &name, ss_ &why)
 	{
 		if(!m_host.make_scene){
 			why = "scene "+name+": the app has none of that name";
@@ -11651,7 +9339,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// [KIT_SCENES] The scene entity of this name (0: none)
-	uint64_t scene_id(const ss_ &name)
+	uint64_t Module::scene_id(const ss_ &name)
 	{
 		if(name.empty())
 			return 0;
@@ -11661,13 +9349,7 @@ struct Module: public interface::Module, public Interface
 		return 0;
 	}
 
-	World *world_named(const ss_ &scene)
-	{
-		auto it = m_worlds.find(scene);
-		return it == m_worlds.end() ? nullptr : &it->second;
-	}
-
-	World *world_at(main_context::SceneReference ref)
+	World *Module::world_at(main_context::SceneReference ref)
 	{
 		if(!ref)
 			return nullptr;
@@ -11677,25 +9359,9 @@ struct Module: public interface::Module, public Interface
 		return nullptr;
 	}
 
-	// A peer's scene's World, the main one's for a peer not placed
-	World *world_of_peer(size_t peer)
-	{
-		auto it = m_peers.find(peer);
-		World *w = it == m_peers.end() ? nullptr : world_named(it->second.scene);
-		return w ? w : m_w;
-	}
-
-	// The save's row of the current World: the main scene's by its old
-	// name, another's with ":<scene>"
-	ss_ world_row(const ss_ &base)
-	{
-		return m_w->name == m_host.world_scene || m_w->name.empty() ? base :
-				base+":"+m_w->name;
-	}
-
 	// [KIT_SCENES] A World on the root (before every scene owned its own)
 	// moved onto the main scene
-	bool migrate_root_world()
+	bool Module::migrate_root_world()
 	{
 		const uint64_t main = scene_id(m_host.world_scene);
 		if(!main)
@@ -11723,8 +9389,8 @@ struct Module: public interface::Module, public Interface
 	// else an installed package's ("<fp>/<name>"), the sets it extends
 	// under it (world::merge_sets). pin: the packages and their versions,
 	// what the World's row keeps
-	bool material_json(const ss_ &id, json::Value &out, ss_ &pin, ss_ &why,
-			int depth = 0)
+	bool Module::material_json(const ss_ &id, json::Value &out, ss_ &pin, ss_ &why,
+			int depth)
 	{
 		if(id.empty() || id == "kit/default"){
 			const ss_ ms = !id.empty() || m_host.materials.empty() ?
@@ -11764,7 +9430,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_SET_UPGRADE_BREAKS] Why package id's set `set` in place of its
 	// installed one would break a World made of it ("": none would)
-	ss_ set_breaks(const ss_ &id, const json::Value &set)
+	ss_ Module::set_breaks(const ss_ &id, const json::Value &set)
 	{
 		ss_ out;
 		for(auto &w : m_worlds){
@@ -11790,7 +9456,7 @@ struct Module: public interface::Module, public Interface
 		return out;
 	}
 
-	bool material_set(const ss_ &id, world::MaterialSet &out, ss_ &pin,
+	bool Module::material_set(const ss_ &id, world::MaterialSet &out, ss_ &pin,
 			ss_ &why)
 	{
 		json::Value j;
@@ -11808,7 +9474,7 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	bool host_world(ss_ &why)
+	bool Module::host_world(ss_ &why)
 	{
 		if(m_host.world_scene.empty())
 			return true;
@@ -11836,7 +9502,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// One scene's World made and applied (hosting, a new scene)
-	bool host_world_of(const ss_ &name, ss_ &why)
+	bool Module::host_world_of(const ss_ &name, ss_ &why)
 	{
 		auto si = m_host.scenes.find(name);
 		if(si == m_host.scenes.end()){
@@ -11888,7 +9554,7 @@ struct Module: public interface::Module, public Interface
 
 	// The World's parameters changed (an edit, an undo): applied (true: one
 	// was)
-	bool world_check(const ss_ &by)
+	bool Module::world_check(const ss_ &by)
 	{
 		bool any = false;
 		// [KIT_SCENES] each scene's
@@ -11901,7 +9567,7 @@ struct Module: public interface::Module, public Interface
 		return any;
 	}
 
-	bool world_check_one(const ss_ &by)
+	bool Module::world_check_one(const ss_ &by)
 	{
 		if(!m_w->world_scene)
 			return false;
@@ -11916,7 +9582,7 @@ struct Module: public interface::Module, public Interface
 
 	// Why a World of these parameters cannot be made of the set ("": it
 	// can): its biome, the roles its generator needs, a heightmap's layers
-	static ss_ set_refusal(const world::Params &p, const world::MaterialSet &ms)
+	ss_ Module::set_refusal(const world::Params &p, const world::MaterialSet &ms)
 	{
 		auto bi = ms.biomes.find(p.biome);
 		if(bi == ms.biomes.end())
@@ -11953,16 +9619,7 @@ struct Module: public interface::Module, public Interface
 		return "";
 	}
 
-	// [KIT_TERRAIN_FLATTEN] The parts a noise ground flattens round: the
-	// authored entities of the World's scene with a look (look_zone(), at
-	// rest) whose box reaches within FLAT_BAND of the flat level; their
-	// boxes on x and z.
-	// simplified: taken as the World generates (its parameters changed, a
-	// start, a regeneration): a part placed or moved later is flattened
-	// round at the next. A box is its look's world bounds (a turned wall's
-	// is wider than the wall); voxel objects and prefabs' voxels are not parts
-	static constexpr double FLAT_BAND = 3;
-	sp_<const world::Flatten> flatten_boxes(const world::Params &p)
+	sp_<const world::Flatten> Module::flatten_boxes(const world::Params &p)
 	{
 		AtRest rest(m_at_rest);
 		sp_<world::Flatten> f = std::make_shared<world::Flatten>();
@@ -11983,7 +9640,7 @@ struct Module: public interface::Module, public Interface
 		return f;
 	}
 
-	bool apply_world(const json::Value &params, const ss_ &by, bool first,
+	bool Module::apply_world(const json::Value &params, const ss_ &by, bool first,
 			ss_ &why)
 	{
 		world::Params p;
@@ -12232,7 +9889,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The World's parameters but its sky light, which generates nothing
-	static ss_ ground_key(const json::Value &params)
+	ss_ Module::ground_key(const json::Value &params)
 	{
 		if(!params.is_object())
 			return params.stringify();
@@ -12264,7 +9921,7 @@ struct Module: public interface::Module, public Interface
 	// when it is on again). A heightmap's world has none (its ground is no
 	// voxels). simplified: per World, not per scene -- a peer in another
 	// scene is told the World's
-	void apply_sky(bool on, const ss_ &by)
+	void Module::apply_sky(bool on, const ss_ &by)
 	{
 		if(on == m_w->sky)
 			return;
@@ -12299,12 +9956,7 @@ struct Module: public interface::Module, public Interface
 		send_sky(-1);
 	}
 
-	// The loaded sections' relight, a slice a tick (a section is a quarter
-	// of a million voxels: 8 of them at once were a 2.5 s step); each
-	// commit sends what is done. Until then a section wears its old light
-	// (none: dark until it is relit)
-	static constexpr int64_t SKY_RELIGHT_BUDGET_US = 20000;
-	void sky_relight_tick()
+	void Module::sky_relight_tick()
 	{
 		if(!m_w->sky_relight || !m_w->world_scene)
 			return;
@@ -12333,7 +9985,7 @@ struct Module: public interface::Module, public Interface
 
 	// "kit:sky" {"on": bool, "relit": true once the loaded sections are} to
 	// a peer (-1: all of them)
-	void send_sky(int64_t peer, bool relit = false)
+	void Module::send_sky(int64_t peer, bool relit)
 	{
 		// [KIT_SCENES] A peer's own scene's; all: the current World's
 		// scene's peers
@@ -12355,7 +10007,7 @@ struct Module: public interface::Module, public Interface
 	// The voxels' generator, and voxelworld told what to keep: a section
 	// any write but the generator's changed is edited; an infinite world
 	// saves only those
-	void set_world_generator(const world::Params &p, const world::Ids &ids,
+	void Module::set_world_generator(const world::Params &p, const world::Ids &ids,
 			up_<world::Heights> h, int lo, int hi)
 	{
 		world::Generator *g = new world::Generator();
@@ -12406,7 +10058,7 @@ struct Module: public interface::Module, public Interface
 	// Every section nobody edited generated again (unloaded and forgotten:
 	// the load points bring them back); the edited ones stay, and those
 	// beside a regenerated one are the seams
-	void regenerate(const ss_ &by, bool seams_named = true)
+	void Module::regenerate(const ss_ &by, bool seams_named)
 	{
 		size_t again = 0;
 		std::set<std::tuple<int, int, int>> edited, redo;
@@ -12485,7 +10137,7 @@ struct Module: public interface::Module, public Interface
 	// and not regenerated: its cells unread, an undo would have nothing
 
 	// A copy of the World's generator, to say what a section would be
-	up_<world::Generator> diff_generator()
+	up_<world::Generator> Module::diff_generator()
 	{
 		up_<world::Generator> g(new world::Generator());
 		g->p = m_w->gen_p;
@@ -12511,9 +10163,9 @@ struct Module: public interface::Module, public Interface
 
 	// A loaded, generated World section's cells that differ from the
 	// generator's: how many, and (out) each one's id now
-	bool section_diff(voxelworld::Instance *w, world::Generator &g,
+	bool Module::section_diff(voxelworld::Instance *w, world::Generator &g,
 			const pv::Vector3DInt16 &s, size_t &n,
-			std::map<std::tuple<int, int, int>, uint32_t> *out = nullptr)
+			std::map<std::tuple<int, int, int>, uint32_t> *out)
 	{
 		n = 0;
 		if(!w->is_section_loaded(s) || !w->is_section_generated(s))
@@ -12540,7 +10192,7 @@ struct Module: public interface::Module, public Interface
 	// "kit:edited" {"size": a section's side, "sections": [{"s": [x, y, z],
 	// "cells": n (-1: not loaded), "owned": true (a component's voxels in
 	// it: not regenerated)}], "more": n past MAX_EDITED_LISTED}
-	void send_edited(size_t peer)
+	void Module::send_edited(size_t peer)
 	{
 		json::Value list = json::array();
 		size_t more = 0;
@@ -12596,7 +10248,7 @@ struct Module: public interface::Module, public Interface
 	// {"op": "regenerate", "s": [x, y, z]} one edited section, {"all":
 	// true} every one that can be: Ended only (a Running round's copies of
 	// the start would put its voxels back at End), or a persistent world
-	void regenerate_sections(Peer &p, size_t peer, const json::Value &j,
+	void Module::regenerate_sections(Peer &p, size_t peer, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		if(!m_w->world_scene)
@@ -12688,8 +10340,8 @@ struct Module: public interface::Module, public Interface
 	// by the builder; Running only (the editor runs the game first). Its
 	// runs' emits are answered with "kit:tried". dry: checked only
 	// (play_input's steps before they run)
-	void try_input(Peer &p, size_t peer, const json::Value &j,
-			std::function<void(const ss_&)> refuse, bool dry = false)
+	void Module::try_input(Peer &p, size_t peer, const json::Value &j,
+			std::function<void(const ss_&)> refuse, bool dry)
 	{
 		ss_ why;
 		Entity *e = entity_arg(j, "id", why);
@@ -12762,24 +10414,7 @@ struct Module: public interface::Module, public Interface
 				" as "+as));
 	}
 
-	// [KIT_SIGNALS_LIVE] {"op": "watch", "id": n}: this builder is shown what
-	// entity n's outputs emit in their session ("kit:fired", at most every
-	// WATCH_EVERY_US); 0 stops. Nothing is kept or done while nobody watches.
-	// simplified: an output's last value of the period, from any player; a
-	// per-player view of it is the upgrade
-	struct SignalWatch {
-		struct Fired {
-			ss_ value;
-			int n = 0;
-		};
-		uint64_t session = 0;
-		uint64_t id = 0;
-		std::map<std::pair<size_t, ss_>, Fired> fired;
-		int64_t sent = 0;
-	};
-	std::map<size_t, SignalWatch> m_watches;
-
-	void watch_op(Peer &p, size_t peer, const json::Value &j,
+	void Module::watch_op(Peer &p, size_t peer, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		const json::Value &v = j.get("id");
@@ -12804,7 +10439,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// An emit, while somebody watches
-	void watch_fired(uint64_t id, size_t comp, const ss_ &output,
+	void Module::watch_fired(uint64_t id, size_t comp, const ss_ &output,
 			const json::Value &value)
 	{
 		for(auto &o : m_watches){
@@ -12826,7 +10461,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// What fired since the last time, and whether each may still watch
-	void watch_flush()
+	void Module::watch_flush()
 	{
 		const int64_t now = interface::os::time_us();
 		for(auto it = m_watches.begin(); it != m_watches.end();){
@@ -12876,27 +10511,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	// [KIT_HM_ORIGIN] A heightmap's sample (0, 0) as a world cell
-	static int hm_ox(heightmap::Instance *map)
-	{
-		return (int)std::floor(map->get_size().origin_x + 0.5f);
-	}
-	static int hm_oz(heightmap::Instance *map)
-	{
-		return (int)std::floor(map->get_size().origin_z + 0.5f);
-	}
-
-	// ---- [KIT_HEIGHTMAP_REGEN_LOSS] A heightmap's edited samples
-	// (World::hm_edits): the terrain tools mark what they write, a
-	// regeneration generates the rest and puts them back over it, the
-	// generated ones within HM_BLEND of them blended toward them
-
-	static int floor_div(int a, int b)
-	{
-		return a >= 0 ? a / b : -((-a - 1) / b) - 1;
-	}
-
-	void hm_edits_load()
+	void Module::hm_edits_load()
 	{
 		if(m_w->hm_edits_loaded)
 			return;
@@ -12929,7 +10544,7 @@ struct Module: public interface::Module, public Interface
 	// The chunks of edits changed, to their rows (a chunk with none: gone)
 	// simplified: the float as this machine has it (a save moved to a
 	// big-endian one reads its edits wrong)
-	void hm_edits_save()
+	void Module::hm_edits_save()
 	{
 		const int C = HM_EDIT_CHUNK;
 		for(const auto &ch : m_w->hm_edits_dirty){
@@ -12959,7 +10574,7 @@ struct Module: public interface::Module, public Interface
 
 	// A sample marked edited (with what it holds) or not, its mark as it
 	// was kept in the change for an undo
-	void hm_mark(int x, int z, bool edited, float h,
+	void Module::hm_mark(int x, int z, bool edited, float h,
 			const heightmap::Weights &w, Change *c)
 	{
 		hm_edits_load();
@@ -12981,7 +10596,7 @@ struct Module: public interface::Module, public Interface
 	// nearest edited sample within HM_BLEND (its difference from the
 	// generator's there, fading with the distance). deltas: those
 	// differences, kept over calls
-	float hm_blended(world::Heights &h, int x, int z,
+	float Module::hm_blended(world::Heights &h, int x, int z,
 			std::map<std::pair<int, int>, float> &deltas)
 	{
 		const float g = h.at((float)x, (float)z);
@@ -13009,7 +10624,7 @@ struct Module: public interface::Module, public Interface
 
 	// The edited samples over a map just generated, and the generated ones
 	// round them blended
-	void hm_overlay(heightmap::Instance *map, world::Heights &h)
+	void Module::hm_overlay(heightmap::Instance *map, world::Heights &h)
 	{
 		hm_edits_load();
 		// [KIT_HM_ORIGIN] the edits by world cell, the samples from the
@@ -13051,7 +10666,7 @@ struct Module: public interface::Module, public Interface
 	// row "hm_prev" its World's parameters and decorations; restoring swaps
 	// them, so a restore is undone by another
 
-	static void clear_rows(storage::Store *st, const ss_ &prefix)
+	void Module::clear_rows(storage::Store *st, const ss_ &prefix)
 	{
 		st->batch([&](){
 			for(const ss_ &k : st->list(prefix))
@@ -13059,7 +10674,7 @@ struct Module: public interface::Module, public Interface
 		});
 	}
 
-	static void copy_rows(storage::Store *st, const ss_ &from, const ss_ &to)
+	void Module::copy_rows(storage::Store *st, const ss_ &from, const ss_ &to)
 	{
 		st->batch([&](){
 			for(const ss_ &k : st->list(to))
@@ -13073,7 +10688,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The map's and the edits' rows as they are now
-	void hm_flush()
+	void Module::hm_flush()
 	{
 		heightmap::access(m_server, [&](heightmap::Interface *ih){
 			heightmap::Instance *map = ih->get_instance(m_w->world_scene);
@@ -13086,7 +10701,7 @@ struct Module: public interface::Module, public Interface
 		save_decor();
 	}
 
-	void hm_backup()
+	void Module::hm_backup()
 	{
 		storage::Store *hs = m_host.save ? m_host.save->store("heightmap") :
 				nullptr;
@@ -13108,7 +10723,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The first World entity on the World's scene and its instance's index
-	bool world_entity(uint64_t &id, size_t &comp)
+	bool Module::world_entity(uint64_t &id, size_t &comp)
 	{
 		const uint64_t sid = scene_id(m_w->name);
 		for(auto &p : m_entities){
@@ -13127,7 +10742,7 @@ struct Module: public interface::Module, public Interface
 
 	// The previous heightmap back (swapped with this one): its samples,
 	// edits, decorations and the World's parameters it was made by
-	bool hm_restore(const ss_ &by, ss_ &why)
+	bool Module::hm_restore(const ss_ &by, ss_ &why)
 	{
 		storage::Store *hs = m_host.save ? m_host.save->store("heightmap") :
 				nullptr;
@@ -13202,7 +10817,7 @@ struct Module: public interface::Module, public Interface
 	// {"op": "hm_regenerate"}: the heightmap generated anew, its
 	// edited samples and a builder's decorations discarded (the map before
 	// kept as the previous one: the undo restores it)
-	void regenerate_heightmap(Peer &p, size_t peer, const json::Value &j,
+	void Module::regenerate_heightmap(Peer &p, size_t peer, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		(void)j;
@@ -13247,7 +10862,7 @@ struct Module: public interface::Module, public Interface
 	// even where the World's parameters differ from those it was made by
 	// (a warning): only a builder's change generates it again, and then
 	// only its unedited samples (hm_overlay())
-	static int hm_chunk(const world::Params &p)
+	int Module::hm_chunk(const world::Params &p)
 	{
 		int c = 4;
 		while(c < 64 && c < std::min(p.width, p.depth))
@@ -13255,7 +10870,7 @@ struct Module: public interface::Module, public Interface
 		return c;
 	}
 
-	bool apply_heightmap(const world::Params &p, world::Heights &h,
+	bool Module::apply_heightmap(const world::Params &p, world::Heights &h,
 			const sv_<int> &layers, const world::Ids &ids, bool again,
 			bool first, uint32_t &hash, ss_ &why)
 	{
@@ -13327,7 +10942,7 @@ struct Module: public interface::Module, public Interface
 	// an object a decoration, the list saved in the row "decor"
 
 	// The scene's voxel objects, made at the first need
-	voxel_objects::Instance* decor_instance()
+	voxel_objects::Instance* Module::decor_instance()
 	{
 		voxel_objects::Instance *vo = nullptr;
 		voxel_objects::access(m_server, [&](voxel_objects::Interface *iv){
@@ -13339,7 +10954,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A structure's model, made once from the material set's voxels
-	bool decor_model(const ss_ &name)
+	bool Module::decor_model(const ss_ &name)
 	{
 		if(m_w->decor_models.count(name))
 			return true;
@@ -13378,7 +10993,7 @@ struct Module: public interface::Module, public Interface
 	// changes all of them. The objects follow the entities and prefabs here,
 	// after whatever changed them. Not saved: the rows say it all
 
-	static bool is_free(const Entity &e)
+	bool Module::is_free(const Entity &e)
 	{
 		if(!is_root(e))
 			return false;
@@ -13388,21 +11003,7 @@ struct Module: public interface::Module, public Interface
 		return false;
 	}
 
-	// The solid cells merged along x, z, then y, in the object's frame (a
-	// cell's middle its whole coordinates). simplified: past MAX_FREE_BOXES the
-	// model's whole box, a warning said; a sweep through a grid in the object's
-	// frame is the upgrade
-	static const size_t MAX_FREE_BOXES = 4096;
-	struct FreeCells
-	{
-		int n[3], a[3];
-		sv_<char> solid;
-		char& at(int x, int y, int z)
-		{
-			return solid[(size_t)x + (size_t)n[0] * ((size_t)z + (size_t)n[2] * y)];
-		}
-	};
-	static void free_boxes(FreeCells &g, sv_<float> &out)
+	void Module::free_boxes(FreeCells &g, sv_<float> &out)
 	{
 		auto put = [&](int x0, int y0, int z0, int x1, int y1, int z1){
 			out.push_back(g.a[0] + x0 - 0.5f);
@@ -13447,7 +11048,7 @@ struct Module: public interface::Module, public Interface
 	// The prefab's voxels as a model of the scene's (its registry's ids; a
 	// voxel it has not is empty), made once. A shape's own boxes for the bodies,
 	// as a world cell's
-	void free_model(voxel_objects::Instance *vo, main_context::SceneReference ref,
+	void Module::free_model(voxel_objects::Instance *vo, main_context::SceneReference ref,
 			const ss_ &model, const json::Value &vx)
 	{
 		if(vo->get_model(model))
@@ -13531,7 +11132,7 @@ struct Module: public interface::Module, public Interface
 				", voxels the scene has not left out" : "");
 	}
 
-	void sync_free_objects()
+	void Module::sync_free_objects()
 	{
 		voxel_objects::Interface *iv = nullptr;
 		voxel_objects::access(m_server, [&](voxel_objects::Interface *i){ iv = i; });
@@ -13671,7 +11272,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_MOVING_OBJECTS] Each tick the collision of what moves follows, its node
 	// staying where its row says; back there when it stops moving
-	void free_bodies_tick()
+	void Module::free_bodies_tick()
 	{
 		for(auto &f : m_free_objects){
 			auto it = m_entities.find(f.first);
@@ -13694,16 +11295,9 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	// ---- [KIT_AIRSHIPS] Voxels on a free object in play (kit_plan 4s stage 1)
-
-	static ss_ own_model(uint64_t id)
-	{
-		return "kitown_"+itos(id);
-	}
-
 	// A voxel's solid shape as an object's boxes take it: solid, and its boxes
 	// about the cell's middle (none: the whole cell)
-	static void cell_shape(interface::VoxelRegistry *reg, interface::VoxelTypeId id,
+	void Module::cell_shape(interface::VoxelRegistry *reg, interface::VoxelTypeId id,
 			uint8_t param, bool &solid, sv_<float> &shape)
 	{
 		solid = false;
@@ -13720,7 +11314,7 @@ struct Module: public interface::Module, public Interface
 
 	// The copy's prefab's cells in a new grid, its box in the cube's middle;
 	// false: a prefab larger than the cube
-	bool own_grid(const Entity &e, OwnGrid &g, ss_ &why)
+	bool Module::own_grid(const Entity &e, OwnGrid &g, ss_ &why)
 	{
 		const json::Value *pf = prefab(jstr(e.prefab, "of"));
 		if(!pf || !pf->get("voxels").is_object()){
@@ -13783,7 +11377,7 @@ struct Module: public interface::Module, public Interface
 
 	// Its model and boxes made again from the grid: the model's changed cells
 	// (all of them the first time), the boxes under a new name
-	void own_rebuild(uint64_t id, OwnGrid &g)
+	void Module::own_rebuild(uint64_t id, OwnGrid &g)
 	{
 		auto fi = m_free_objects.find(id);
 		if(fi == m_free_objects.end())
@@ -13865,13 +11459,7 @@ struct Module: public interface::Module, public Interface
 				(interface::os::time_us() - t1) / 1000.0, waited);
 	}
 
-	// Each tick: the copy waiting longest made again, at most one in OWN_REBUILD_GAP
-	// for all of them (the budget: about one collision and mesh rebuild a second
-	// shared by every ship, kit_plan 4s). simplified: a fixed gap, not a measured
-	// cost; a cost per rebuild against a time budget is the upgrade if ships get
-	// dear
-	static constexpr int64_t OWN_REBUILD_GAP = 500000; // us
-	void own_tick()
+	void Module::own_tick()
 	{
 		const int64_t now = interface::os::time_us();
 		if(now - m_own_rebuilt_at < OWN_REBUILD_GAP)
@@ -13888,7 +11476,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The kit/hull on a free copy's root: who builds on it, what a voxel costs
-	const Instance* hull_of(const Entity &e)
+	const Instance* Module::hull_of(const Entity &e)
 	{
 		for(const Instance &in : e.comps)
 			if(in.type == HULL_TYPE)
@@ -13897,7 +11485,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// [KIT_RTS] A team entity's name (its team type's name param)
-	ss_ team_name(uint64_t team)
+	ss_ Module::team_name(uint64_t team)
 	{
 		auto it = m_entities.find(team);
 		if(it != m_entities.end())
@@ -13908,7 +11496,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The team a player is in (0: none)
-	uint64_t team_of_player(uint64_t player)
+	uint64_t Module::team_of_player(uint64_t player)
 	{
 		for(auto &p : m_entities)
 			for(const Instance &in : p.second.comps)
@@ -13918,7 +11506,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The player's kit/wallet (nullptr: none)
-	Instance* wallet_of(uint64_t player)
+	Instance* Module::wallet_of(uint64_t player)
 	{
 		auto it = m_entities.find(player);
 		if(it == m_entities.end())
@@ -13929,17 +11517,7 @@ struct Module: public interface::Module, public Interface
 		return nullptr;
 	}
 
-	// "kit:obuild" {"id", "cell": [x, y, z] (the entity's frame: a cell's middle
-	// its whole coordinates), "voxel" (a name, "air" digs), "param", "tint"}: a
-	// placed peer's place or dig on a free object, its kit/hull's rules first.
-	// Refused: told why
-	void on_obuild(const network::Packet &packet)
-	{
-		SessionScope sc(*this, session_of_peer(packet.sender));
-		on_obuild_u(packet);
-	}
-
-	void on_obuild_u(const network::Packet &packet)
+	void Module::on_obuild_u(const network::Packet &packet)
 	{
 		const size_t peer = packet.sender;
 		auto pi = m_peers.find(peer);
@@ -14131,7 +11709,7 @@ struct Module: public interface::Module, public Interface
 
 	// A free copy's own grid, its prefab's cells copied the first time (a build,
 	// a hit, its parts summed): nullptr if it can't have one (why)
-	OwnGrid* own_of(const Entity &e, ss_ &why)
+	Module::OwnGrid* Module::own_of(const Entity &e, ss_ &why)
 	{
 		auto oi = m_own.find(e.id);
 		if(oi != m_own.end())
@@ -14145,7 +11723,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// Which of its components is its kit/hull
-	size_t hull_comp(const Entity &e)
+	size_t Module::hull_comp(const Entity &e)
 	{
 		for(size_t k = 0; k < e.comps.size(); k++)
 			if(e.comps[k].type == HULL_TYPE)
@@ -14153,7 +11731,7 @@ struct Module: public interface::Module, public Interface
 		return 0;
 	}
 
-	interface::VoxelRegistry* registry_of(const Entity &e)
+	interface::VoxelRegistry* Module::registry_of(const Entity &e)
 	{
 		interface::VoxelRegistry *reg = nullptr;
 		voxelworld::access(m_server, scene_of(e), [&](voxelworld::Instance *w){
@@ -14166,7 +11744,7 @@ struct Module: public interface::Module, public Interface
 	// material's group: stone is the armour.
 	// simplified: by group, not numbers of a material's own; a materials.json
 	// field each is the upgrade
-	void ship_cell_stats(interface::VoxelRegistry *reg, interface::VoxelTypeId id,
+	void Module::ship_cell_stats(interface::VoxelRegistry *reg, interface::VoxelTypeId id,
 			double &mass, double &tough)
 	{
 		mass = 1;
@@ -14183,7 +11761,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// Its voxels' mass, summed again after a change, with the box they fill
-	double ship_mass(uint64_t id, OwnGrid &g)
+	double Module::ship_mass(uint64_t id, OwnGrid &g)
 	{
 		if(g.mass >= 0)
 			return g.mass;
@@ -14218,7 +11796,7 @@ struct Module: public interface::Module, public Interface
 	// anywhere under it) thrust and lift summed.
 	// simplified: the server's only; a drive is stepped here, its rider
 	// predicting nothing (4r6), so the client needs none of it
-	json::Value ship_parts(uint64_t id)
+	json::Value Module::ship_parts(uint64_t id)
 	{
 		json::Value p = json::object();
 		auto ei = m_entities.find(id);
@@ -14248,7 +11826,7 @@ struct Module: public interface::Module, public Interface
 	// A part (a prefab without voxels: kit/airship_engine...) put on a ship's
 	// empty cell i, on the face of a voxel beside it (the one under it first):
 	// made in play under the ship's root, the hull's, mounted on that voxel
-	bool mount_part(const Entity &root, OwnGrid &g, int i, const ss_ &name,
+	bool Module::mount_part(const Entity &root, OwnGrid &g, int i, const ss_ &name,
 			const ss_ &by, ss_ &why)
 	{
 		const json::Value *pf = prefab(name);
@@ -14340,7 +11918,7 @@ struct Module: public interface::Module, public Interface
 
 	// What is mounted on those cells drops (simplified: removed, not a falling
 	// object)
-	void drop_mounts(uint64_t root, OwnGrid &g, const sv_<int> &cells, const ss_ &by)
+	void Module::drop_mounts(uint64_t root, OwnGrid &g, const sv_<int> &cells, const ss_ &by)
 	{
 		sv_<uint64_t> ids;
 		for(int c : cells){
@@ -14378,7 +11956,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_AIRSHIPS] stage 4: damage on a ship's cells ({cell, amount}...), what a
 	// shot or a blast did: a cell past its toughness destroyed, the core hit the
 	// ship lost
-	void ship_damage(uint64_t root, const sv_<std::pair<int, double>> &hits,
+	void Module::ship_damage(uint64_t root, const sv_<std::pair<int, double>> &hits,
 			const ss_ &by, const ss_ &what)
 	{
 		auto ei = m_entities.find(root);
@@ -14415,7 +11993,7 @@ struct Module: public interface::Module, public Interface
 	// mounted on all of them; the model and boxes made again in the budget.
 	// simplified: debris is removed, not a falling free object (the upgrade:
 	// a free object of its cells, falling until it lands, then gone)
-	void ship_destroy(uint64_t root, OwnGrid &g, const sv_<int> &gone, const ss_ &by,
+	void Module::ship_destroy(uint64_t root, OwnGrid &g, const sv_<int> &gone, const ss_ &by,
 			const ss_ &what)
 	{
 		const int S = OWN_SIDE;
@@ -14472,7 +12050,7 @@ struct Module: public interface::Module, public Interface
 
 	// A ship lost (its core hit, a deadly zone touched): its root and all under it
 	// gone, its owner told, the shop that sold it ("lost") told
-	void ship_lost(uint64_t root, const ss_ &by, const ss_ &why)
+	void Module::ship_lost(uint64_t root, const ss_ &by, const ss_ &why)
 	{
 		auto ei = m_entities.find(root);
 		if(ei == m_entities.end() || !hull_of(ei->second))
@@ -14495,7 +12073,7 @@ struct Module: public interface::Module, public Interface
 	// The nearest ship cell (a free object with kit/hull, not skip) along a ray (d
 	// a unit vector) from o within max, in steps of 5 cm: its root (0: none), t its
 	// distance, cell its index
-	uint64_t ray_ship(main_context::SceneReference sref, const double o[3],
+	uint64_t Module::ray_ship(main_context::SceneReference sref, const double o[3],
 			const double d[3], double max, uint64_t skip, double &t, int &cell)
 	{
 		uint64_t best = 0;
@@ -14559,11 +12137,7 @@ struct Module: public interface::Module, public Interface
 		return best;
 	}
 
-	// A blast's damage on the ships near it: a cell within radius takes power *
-	// (1 - distance / radius) * BLAST_SHIP_DAMAGE (a blast of power 1 at its
-	// middle a shot's 10)
-	static constexpr double BLAST_SHIP_DAMAGE = 10;
-	void ships_blast(main_context::SceneReference sref, const double at[3],
+	void Module::ships_blast(main_context::SceneReference sref, const double at[3],
 			double radius, double power, const ss_ &by, const ss_ &who)
 	{
 		if(radius <= 0)
@@ -14610,7 +12184,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_AIRSHIPS] stage 3: each radar's contacts, twice a second: the other ships
 	// in its scene within its range, nearest first (5 at most), off its ship's
 	// heading
-	void radars_tick()
+	void Module::radars_tick()
 	{
 		const int64_t now = interface::os::time_us();
 		if(now - m_radar_at < 500000)
@@ -14699,7 +12273,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_AIRSHIPS] stage 4: a repair (kit/wallet's "repair"): each ship the player
 	// owns has its destroyed voxels back, as they were, where nothing is now.
 	// simplified: what dropped with them (mounted parts) does not come back
-	void repair_ships(uint64_t player)
+	void Module::repair_ships(uint64_t player)
 	{
 		for(auto &o : m_own){
 			auto ei = m_entities.find(o.first);
@@ -14733,7 +12307,7 @@ struct Module: public interface::Module, public Interface
 
 	// A decoration's object: its structure's origin cell on (x, y, z),
 	// turned by yaw about it
-	void decor_object(Decor &d)
+	void Module::decor_object(Decor &d)
 	{
 		if(!decor_model(d.structure))
 			return;
@@ -14749,14 +12323,7 @@ struct Module: public interface::Module, public Interface
 		});
 	}
 
-	// Where a decoration stands on the map: a little into the ground, so
-	// a slope shows no gap under it
-	float decor_y(heightmap::Instance *map, float x, float z)
-	{
-		return map->height_at(x, z) - 0.35f;
-	}
-
-	uint64_t add_decor(const ss_ &structure, float x, float y, float z,
+	uint64_t Module::add_decor(const ss_ &structure, float x, float y, float z,
 			float yaw)
 	{
 		Decor d;
@@ -14769,7 +12336,7 @@ struct Module: public interface::Module, public Interface
 		return id;
 	}
 
-	void remove_decor(uint64_t id)
+	void Module::remove_decor(uint64_t id)
 	{
 		auto it = m_w->decor.find(id);
 		if(it == m_w->decor.end())
@@ -14783,7 +12350,7 @@ struct Module: public interface::Module, public Interface
 		m_w->decor_dirty = true;
 	}
 
-	void save_decor()
+	void Module::save_decor()
 	{
 		if(!m_w->decor_dirty)
 			return;
@@ -14808,7 +12375,7 @@ struct Module: public interface::Module, public Interface
 
 	// FNV-1a over the decorations, in their order: their structures' names
 	// and their places in sixteenths
-	uint32_t decor_hash()
+	uint32_t Module::decor_hash()
 	{
 		uint32_t h = 2166136261u;
 		auto add = [&](uint8_t b){ h ^= b; h *= 16777619u; };
@@ -14827,7 +12394,7 @@ struct Module: public interface::Module, public Interface
 	// The decoration a heightmap's sample (x, z) carries by the biome's
 	// scatter (a structure more than a cell, on dry ground not too steep):
 	// "" none
-	ss_ decor_pick(heightmap::Instance *map, const world::BiomeIds &b,
+	ss_ Module::decor_pick(heightmap::Instance *map, const world::BiomeIds &b,
 			const sv_<world::StructIds> &structs, uint32_t seed, int x, int z,
 			double mult, float &yaw)
 	{
@@ -14857,7 +12424,7 @@ struct Module: public interface::Module, public Interface
 
 	// The decorations removed: their objects and the list (the row
 	// "decor" is save_decor()'s)
-	void decor_clear()
+	void Module::decor_clear()
 	{
 		for(auto &d : m_w->decor)
 			if(d.second.node)
@@ -14873,7 +12440,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_HEIGHTMAP_REGEN_LOSS] A generated map keeps a builder's
 	// decorations (the row's, "hand"), each on the ground there, those off
 	// the map kept aside
-	void decor_start(const world::Params &p, const world::Ids &ids,
+	void Module::decor_start(const world::Params &p, const world::Ids &ids,
 			bool generated)
 	{
 		decor_clear();
@@ -14972,7 +12539,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The decorations over a rectangle of samples back on the ground
-	void reseat_decor(int x0, int z0, int x1, int z1)
+	void Module::reseat_decor(int x0, int z0, int x1, int z1)
 	{
 		sv_<uint64_t> moved;
 		heightmap::access(m_server, m_w->world_scene, [&](heightmap::Instance *map){
@@ -14997,7 +12564,7 @@ struct Module: public interface::Module, public Interface
 
 	// Kit's material set as the brushes see a world's voxels: every biome's
 	// roles and decorations as ids, the kinds of cells
-	bool make_brush(voxelworld::Instance *w, world::Brush &br, ss_ &why)
+	bool Module::make_brush(voxelworld::Instance *w, world::Brush &br, ss_ &why)
 	{
 		interface::VoxelRegistry *reg = w->get_voxel_reg();
 		auto id = [&](const ss_ &name) -> interface::VoxelTypeId {
@@ -15037,7 +12604,7 @@ struct Module: public interface::Module, public Interface
 
 	// A column's cells from over its top down, as runs: "kit/grass 3,
 	// kit/dirt 0..2, kit/stone -4..-1" (what a check reads)
-	ss_ describe_column(voxelworld::Instance *w, world::Brush &br, int x,
+	ss_ Module::describe_column(voxelworld::Instance *w, world::Brush &br, int x,
 			int z, int hi, int lo)
 	{
 		ss_ out, run;
@@ -15068,7 +12635,7 @@ struct Module: public interface::Module, public Interface
 
 	// One dab of a stroke (or a fill, or a look at a column). Everything
 	// in it is checked here; the client is trusted with nothing
-	void terrain(Peer &p, size_t peer, const json::Value &j,
+	void Module::terrain(Peer &p, size_t peer, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		if(!m_w->world_scene)
@@ -15207,7 +12774,7 @@ struct Module: public interface::Module, public Interface
 		});
 	}
 
-	ss_ terrain_voxels(Peer &p, const ss_ &tool, double fx, double fy,
+	ss_ Module::terrain_voxels(Peer &p, const ss_ &tool, double fx, double fy,
 			double fz, double fx1, double fz1, int r, double s, double level,
 			const ss_ &biome, Change *c, ss_ &why)
 	{
@@ -15502,17 +13069,10 @@ struct Module: public interface::Module, public Interface
 		return what;
 	}
 
-	// The heightmap's layer each biome role's voxel is (-1: none)
-	int layer_of(const world::Biome &b, const char *role)
-	{
-		auto m = m_w->materials.voxels.find(m_w->materials.resolve(b, role));
-		return m == m_w->materials.voxels.end() ? -1 : m->second.layer;
-	}
-
-	ss_ terrain_heightmap(Peer &p, const ss_ &tool, double fx, double fy,
+	ss_ Module::terrain_heightmap(Peer &p, const ss_ &tool, double fx, double fy,
 			double fz, double fx1, double fz1, int r, double s, double level,
-			const ss_ &biome, Change *c, ss_ &why, bool area = false,
-			double amount = 0)
+			const ss_ &biome, Change *c, ss_ &why, bool area,
+			double amount)
 	{
 		(void)p;
 		(void)fy;
@@ -15856,7 +13416,7 @@ struct Module: public interface::Module, public Interface
 
 
 	// The regions' cells of a World's config (its "regions" row's array)
-	bool region_cells(voxelworld::Instance *w, const json::Value &cfg,
+	bool Module::region_cells(voxelworld::Instance *w, const json::Value &cfg,
 			std::unordered_map<int64_t, interface::VoxelTypeId> &out,
 			ss_ &why)
 	{
@@ -15916,7 +13476,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The World's regions as the entities have them now
-	json::Value regions_now()
+	json::Value Module::regions_now()
 	{
 		json::Value out = json::array();
 		for(auto &p : m_entities){
@@ -15949,7 +13509,7 @@ struct Module: public interface::Module, public Interface
 
 	// Every World's regions written as they are now (Stopped or not, never
 	// in a session: a round's World is its start's); back: the edit's undo
-	void regions_sync(Change *back, const ss_ &by)
+	void Module::regions_sync(Change *back, const ss_ &by)
 	{
 		if(!m_hosted || m_active)
 			return;
@@ -15961,7 +13521,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	void region_sync_one(Change *back, const ss_ &by)
+	void Module::region_sync_one(Change *back, const ss_ &by)
 	{
 		const json::Value now = regions_now();
 		ss_ row;
@@ -16121,7 +13681,7 @@ struct Module: public interface::Module, public Interface
 
 	// An editor's undo of a terrain stroke: its cells, samples and
 	// decorations as they were
-	void undo_terrain(const Change &c, const Peer &p)
+	void Module::undo_terrain(const Change &c, const Peer &p)
 	{
 		WorldScope ws(m_w, world_at(c.scene));
 		size_t cells = 0;
@@ -16206,7 +13766,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_VOXEL_FORMAT] {"op": "voxel_info", "pos": [x, y, z]}: what a
 	// cell of the builder's scene holds, logged -- its voxel, param (a
 	// shape's facing), tint and sky light (a check's read-back)
-	void voxel_info(Peer &p, const json::Value &j,
+	void Module::voxel_info(Peer &p, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		const json::Value &pos = j.get("pos");
@@ -16253,7 +13813,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_MOVING_OBJECTS] {"op": "body_ray", "pos": [x, y, z]}: what Bullet's bodies
 	// in the builder's scene say straight down from there, and the motion's time,
 	// logged (a check's read-back that the collision goes with a moving object)
-	void body_ray(Peer &p, const json::Value &j,
+	void Module::body_ray(Peer &p, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		const json::Value &pos = j.get("pos");
@@ -16274,7 +13834,7 @@ struct Module: public interface::Module, public Interface
 				motion_t(), hit ? cs(ftos(at)) : "nothing");
 	}
 
-	void edit_voxel(Peer &p, size_t peer, const json::Value &j,
+	void Module::edit_voxel(Peer &p, size_t peer, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		const json::Value &pos = j.get("pos");
@@ -16373,25 +13933,7 @@ struct Module: public interface::Module, public Interface
 		send_state(peer);
 	}
 
-	// [KIT_AGENT_NEXT_2] 4: a box of voxels at once (an agent's edit_voxels),
-	// {"op": "region", "action", "at", "size", ...}: fill (voxel, param,
-	// tint), hollow (its shell voxel, else the shell as it is; the inside
-	// air), clear, replace (voxel's cells with `with`), copy (into the
-	// builder's clipboard, voxels only), paste (the clipboard's low corner
-	// at `at`, turned `turn` degrees about it; air: its air cells too) and
-	// move (to `to`, likewise; the box cleared first). The sections it
-	// touches are loaded first, MAX_REGION_LOADS a call as get_voxels
-	// loads them: while one is generated, nothing is written. One undo;
-	// cells past a heightmap's map skipped, counted.
-	// simplified: written straight as a prefab's voxels are (set_id): an
-	// owned voxel's owner is not asked
-	// 32 a side: a call's stall ~30-55 ms, its undo entry ~2 MB (64: ~200-430
-	// ms and ~17 MB, a stack of them near a GB)
-	static const int MAX_REGION_SIDE = 32;
-	static const int64_t MAX_REGION_CELLS = (int64_t)MAX_REGION_SIDE *
-			MAX_REGION_SIDE * MAX_REGION_SIDE;
-	static const int MAX_REGION_LOADS = 8;
-	void region_op(Peer &p, size_t peer, const json::Value &j,
+	void Module::region_op(Peer &p, size_t peer, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		const int64_t t0 = interface::os::time_us();
@@ -16676,7 +14218,7 @@ struct Module: public interface::Module, public Interface
 	// "show", "voxel" (fill's)}: the box's voxels recorded in it, it made
 	// one voxel throughout, or it written into the box. Each an edit,
 	// undone as others
-	void pattern_op(Peer &p, size_t peer, const json::Value &j,
+	void Module::pattern_op(Peer &p, size_t peer, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		Entity *e = nullptr;
@@ -16812,7 +14354,7 @@ struct Module: public interface::Module, public Interface
 	// Where voxelworld keeps the World loaded: a finite map's sections
 	// pinned, its whole; an infinite one, and a heightmap's voxels (air
 	// over the terrain), round each player and the spawn
-	void world_load_points()
+	void Module::world_load_points()
 	{
 		if(!m_w->world_scene)
 			return;
@@ -16870,7 +14412,7 @@ struct Module: public interface::Module, public Interface
 
 	// An infinite World, or a heightmap's voxels, load round a player as
 	// they go (the section they are in changed)
-	void world_peer(size_t peer, const ss_ &scene, double x, double y,
+	void Module::world_peer(size_t peer, const ss_ &scene, double x, double y,
 			double z)
 	{
 		// [KIT_SCENES] Gone from another scene's World: it loads round
@@ -16901,13 +14443,7 @@ struct Module: public interface::Module, public Interface
 		world_load_points();
 	}
 
-	void scene_spawn(const ss_ &scene, double &x, double &y, double &z)
-	{
-		WorldScope ws(m_w, scene.empty() ? nullptr : world_named(scene));
-		world_spawn(x, y, z);
-	}
-
-	void world_spawn(double &x, double &y, double &z)
+	void Module::world_spawn(double &x, double &y, double &z)
 	{
 		x = 0.5;
 		y = 1;
@@ -16953,7 +14489,7 @@ struct Module: public interface::Module, public Interface
 
 	// The valleys' surface for these heights (luanti_mapgen's; its
 	// rivers' size 0: the valleys stay, no channel is cut)
-	void valleys_query(world::Heights &h)
+	void Module::valleys_query(world::Heights &h)
 	{
 		if(h.p.generator != "valleys")
 			return;
@@ -16974,7 +14510,7 @@ struct Module: public interface::Module, public Interface
 
 	// The spawn: the dry column nearest the middle (of the map, or the
 	// origin's 128 x 128), on the water at the middle if there is none
-	void find_spawn(world::Heights &h, const world::Ids &ids)
+	void Module::find_spawn(world::Heights &h, const world::Ids &ids)
 	{
 		const world::Params &p = h.p;
 		m_w->world_spawn = {{0, p.generator == "empty" ? p.level : 1, 0}};
@@ -17029,7 +14565,7 @@ struct Module: public interface::Module, public Interface
 					p.sea_level) + 1, 0}};
 	}
 
-	void on_generated(const worldgen::SectionGenerated &e)
+	void Module::on_generated(const worldgen::SectionGenerated &e)
 	{
 		WorldScope ws(m_w, world_at(e.scene));
 		if(e.scene == m_w->world_scene && m_w->world_scene)
@@ -17053,7 +14589,7 @@ struct Module: public interface::Module, public Interface
 		m_w->sky_relight++;
 	}
 
-	void on_gen_queue(const worldgen::QueueModifiedEvent &e)
+	void Module::on_gen_queue(const worldgen::QueueModifiedEvent &e)
 	{
 		WorldScope ws(m_w, world_at(e.scene));
 		if(e.scene != m_w->world_scene || !m_w->world_scene || e.queue_size ||
@@ -17159,7 +14695,7 @@ struct Module: public interface::Module, public Interface
 	// ---- Players as entities ([KIT] stage 4d)
 
 	// An instance as new: its type's parameters and state at their defaults
-	void fresh(Instance &in)
+	void Module::fresh(Instance &in)
 	{
 		const json::Value &decl = m_types[in.type].decl;
 		in.version = m_types[in.type].version;
@@ -17173,7 +14709,7 @@ struct Module: public interface::Module, public Interface
 	// Its state's keys at their defaults: a key's `param`'s value if it has
 	// one ([KIT_HUD_BAR_START] a ui_bar placed in a Running game its start,
 	// not 0)
-	void state_defaults(Instance &in)
+	void Module::state_defaults(Instance &in)
 	{
 		const json::Value &sd = m_types[in.type].decl.get("state");
 		if(sd.is_object())
@@ -17188,7 +14724,7 @@ struct Module: public interface::Module, public Interface
 	// under the root until the app places them, each player type's
 	// instance on it. Its id is theirs from then on (`by` is
 	// "player:<id>"), kept in the runtime row
-	uint64_t ensure_player(const ss_ &name)
+	uint64_t Module::ensure_player(const ss_ &name)
 	{
 		auto it = m_players.find(name);
 		if(it != m_players.end() && m_entities.count(it->second))
@@ -17214,7 +14750,7 @@ struct Module: public interface::Module, public Interface
 
 	// The players' entities from the runtime row; from before [KIT] stage
 	// 4d, the session's "aside" (each player's items kept between plays)
-	void load_players(const json::Value &rt, const json::Value &old_aside)
+	void Module::load_players(const json::Value &rt, const json::Value &old_aside)
 	{
 		const json::Value &pl = rt.get("players");
 		if(pl.is_object())
@@ -17243,7 +14779,7 @@ struct Module: public interface::Module, public Interface
 
 	// The round's entities from the runtime row (Running): those play
 	// made, and the authored ones it removed
-	void load_round(const json::Value &rt)
+	void Module::load_round(const json::Value &rt)
 	{
 		const json::Value &made = rt.get("made");
 		m_raw_made = json::array();
@@ -17303,7 +14839,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The player entity `by` is ("player:<id>"), or 0
-	uint64_t player_id(const ss_ &by)
+	uint64_t Module::player_id(const ss_ &by)
 	{
 		if(by.compare(0, 7, "player:") != 0 || by.size() == 7 ||
 				by.find_first_not_of("0123456789", 7) != ss_::npos)
@@ -17315,7 +14851,7 @@ struct Module: public interface::Module, public Interface
 
 	// The player's name `by` is: their entity's; "player:<name>" from
 	// before [KIT] stage 4d its name; "" for no player
-	ss_ player_of(const ss_ &by)
+	ss_ Module::player_of(const ss_ &by)
 	{
 		const uint64_t id = player_id(by);
 		if(id)
@@ -17328,31 +14864,9 @@ struct Module: public interface::Module, public Interface
 		return by.compare(0, 7, "player:") == 0 ? by.substr(7) : "";
 	}
 
-	// A player's `by`: "player:<their entity's id>"
-	ss_ by_of(const ss_ &name)
-	{
-		return "player:"+itos(ensure_player(name));
-	}
-
-	// A `by` as the app gives it ("player:<name>", as a routed voxel write
-	// carries it) as Kit's: "player:<id>"
-	ss_ norm_by(const ss_ &by)
-	{
-		if(player_id(by) || by.compare(0, 7, "player:") != 0 || by.size() == 7)
-			return by;
-		return by_of(by.substr(7));
-	}
-
-	// `by` as a log says it: "player:7 (kitboss)"
-	ss_ by_text(const ss_ &by)
-	{
-		const uint64_t id = player_id(by);
-		return id ? by+" ("+m_entities[id].name+")" : by;
-	}
-
 	// A player entity's own inventory: its type with the inventory's
 	// handlers (Kit's kit/inventory)
-	Instance* own_inventory(uint64_t player)
+	Instance* Module::own_inventory(uint64_t player)
 	{
 		auto it = m_entities.find(player);
 		if(it == m_entities.end())
@@ -17364,7 +14878,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The scene entity of a scene's name (0: none)
-	uint64_t scene_entity(const ss_ &scene)
+	uint64_t Module::scene_entity(const ss_ &scene)
 	{
 		for(auto &e : m_entities)
 			if(e.second.kind == "scene" && e.second.name == scene)
@@ -17374,7 +14888,7 @@ struct Module: public interface::Module, public Interface
 
 	// A placed player's entity where the app puts them: in their scene,
 	// its node there carrying its shared state (a score)
-	void place_player(Peer &p)
+	void Module::place_player(Peer &p)
 	{
 		if(p.name.empty() || p.still)
 			return;
@@ -17421,7 +14935,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A player gone (or by another name): their entity stays, unplaced
-	void unplace_player(uint64_t id)
+	void Module::unplace_player(uint64_t id)
 	{
 		auto it = m_entities.find(id);
 		if(it == m_entities.end() || it->second.kind != "player")
@@ -17442,7 +14956,7 @@ struct Module: public interface::Module, public Interface
 	// while Running, on each `reads_players` instance there with it and on
 	// the root's (with no position: each scene they leave, as their on_join
 	// each they come into); before the entity moves, so once a leave
-	void away_runs(const Entity &pe)
+	void Module::away_runs(const Entity &pe)
 	{
 		ss_ scene;
 		if(!m_session.running || !scene_of(pe, &scene))
@@ -17471,7 +14985,7 @@ struct Module: public interface::Module, public Interface
 	// The cells migrated objects owned: their owner entries emptied (by
 	// own_voxels(), which empties the sections it owned in) and their voxels
 	// cleared, written into the start
-	void clear_migrated()
+	void Module::clear_migrated()
 	{
 		voxelworld::access(m_server, [&](voxelworld::Interface *ivw){
 			for(const Migrated &m : m_migrated_objects){
@@ -17499,16 +15013,11 @@ struct Module: public interface::Module, public Interface
 		m_migrated_objects.clear();
 	}
 
-	static int div_floor(int32_t a, int b)
-	{
-		return (int)std::floor((double)a / b);
-	}
-
 	// A look as the clients get it: the type's, its extent (a position
 	// parameter: the cells from its own up and on) made a size (its sides,
 	// the z side its depth when it has one) and an offset of its middle
 	// from the entity's position
-	json::Value look_of(const Instance &in, const json::Value &decl)
+	json::Value Module::look_of(const Instance &in, const json::Value &decl)
 	{
 		json::Value l = decl.deepcopy();
 		// [KIT] stage 4d: "param:<name>" anywhere in it (its `when` too) is
@@ -17562,7 +15071,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_FLAG_CLICK_RANGE] A type's own `use_range` ("param:<name>"): its
 	// parameter's value, -1 with none
-	double use_range_of(const Instance &in)
+	double Module::use_range_of(const Instance &in)
 	{
 		const json::Value &u = m_types[in.type].decl.get("use_range");
 		if(!u.is_string() || u.as_string().compare(0, 6, "param:") != 0)
@@ -17572,7 +15081,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// What its types show every client: the first look and hud
-	json::Value show_of(const Entity &e)
+	json::Value Module::show_of(const Entity &e)
 	{
 		json::Value show = json::object(), parts = json::array(),
 				zones = json::array();
@@ -17761,7 +15270,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_SIDE_SCENERY] (8) Whether it is under a parallax layer (a type
 	// with `parallax`, kit/parallax): drawn offset by the clients' cameras,
 	// so never met (the collision snapshot and the bots' grid leave it out)
-	bool under_parallax(const Entity &e)
+	bool Module::under_parallax(const Entity &e)
 	{
 		uint64_t id = e.parent;
 		for(int i = 0; i < 16 && id; i++){
@@ -17776,15 +15285,8 @@ struct Module: public interface::Module, public Interface
 		return false;
 	}
 
-	// [KIT_NESTING] The entity a positioned one is under (0: a scene)
-	uint64_t parent_node_id(const Entity &e)
-	{
-		auto it = m_entities.find(e.parent);
-		return it != m_entities.end() && it->second.has_pos ? e.parent : 0;
-	}
-
 	// [KIT_SCENE_PACKAGES] A root UI element's node in one scene
-	void root_node_in(Entity &e, const ss_ &name,
+	void Module::root_node_in(Entity &e, const ss_ &name,
 			main_context::SceneReference ref, const ss_ &show)
 	{
 		if(e.nodes.count(name))
@@ -17801,7 +15303,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_SCENE_PACKAGES] A scene made later (a new one, a session's): the
 	// root UI elements' nodes in it too (one of a scene of that name before
 	// it went no longer there)
-	void root_ui_into(const ss_ &name, main_context::SceneReference ref)
+	void Module::root_ui_into(const ss_ &name, main_context::SceneReference ref)
 	{
 		for(auto &p : m_entities){
 			Entity &e = p.second;
@@ -17815,7 +15317,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	void make_node(Entity &e)
+	void Module::make_node(Entity &e)
 	{
 		const json::Value show = show_of(e);
 		if(root_ui(e)){
@@ -17851,7 +15353,7 @@ struct Module: public interface::Module, public Interface
 				replicate_state(e, i, k);
 	}
 
-	void replicate_state(const Entity &e, size_t comp, const ss_ &key)
+	void Module::replicate_state(const Entity &e, size_t comp, const ss_ &key)
 	{
 		if(!has_node(e))
 			return;
@@ -17878,8 +15380,8 @@ struct Module: public interface::Module, public Interface
 	// the entity's scene: their own ({"player:<id>": v}'s; null: none),
 	// into the batch or sent as "kit:mine" {"list": [{"id", "key",
 	// "value"}]} when it is not what they were sent last
-	void send_mine(size_t peer, const Entity &e, size_t comp, const ss_ &key,
-			json::Value *batch = nullptr)
+	void Module::send_mine(size_t peer, const Entity &e, size_t comp, const ss_ &key,
+			json::Value *batch)
 	{
 		auto pi = m_peers.find(peer);
 		// ([KIT_RTS] none while the fog keeps it from them: fog_tick() sends
@@ -17921,7 +15423,7 @@ struct Module: public interface::Module, public Interface
 
 	// All of a peer's own, as they come into a scene or as another player:
 	// "kit:mine" {"all": true, "list"} (what they had before dropped)
-	void send_all_mine(size_t peer)
+	void Module::send_all_mine(size_t peer)
 	{
 		auto pi = m_peers.find(peer);
 		if(pi == m_peers.end())
@@ -17943,7 +15445,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_REPORT_1123] The per_player entries whose key `gone` says goes
 	// out of every component's (a body or bot gone: its "player:<id>" or
 	// "bot:<id>"), sent as a change is; the count
-	size_t drop_per_player(const std::function<bool(const ss_&)> &gone)
+	size_t Module::drop_per_player(const std::function<bool(const ss_&)> &gone)
 	{
 		size_t n = 0;
 		for(auto &p : m_entities)
@@ -17970,16 +15472,12 @@ struct Module: public interface::Module, public Interface
 			}
 		return n;
 	}
-	void drop_body_state(const ss_ &by)
-	{
-		drop_per_player([&](const ss_ &k){ return k == by; });
-	}
 
 	// [KIT_UI_COMPONENTS] Whether a UI entity (a type with `ui`) is up for
 	// a player (their entity): its state `shown`, everyone's, under their
 	// own ("own": {"player:<id>": {shown}}), and its panel's (its parent,
 	// if a panel) the same way
-	bool ui_visible(uint64_t id, uint64_t player, int depth = 0)
+	bool Module::ui_visible(uint64_t id, uint64_t player, int depth)
 	{
 		auto it = m_entities.find(id);
 		if(it == m_entities.end() || depth > 8)
@@ -18003,7 +15501,7 @@ struct Module: public interface::Module, public Interface
 		return false;
 	}
 
-	void own_voxels()
+	void Module::own_voxels()
 	{
 		voxelworld::access(m_server, [&](voxelworld::Interface *ivw){
 			for(auto &s : m_host.scenes){
@@ -18049,7 +15547,7 @@ struct Module: public interface::Module, public Interface
 
 	// ---- Runs
 
-	void queue_run(const Run &r)
+	void Module::queue_run(const Run &r)
 	{
 		if(m_queue.size() >= MAX_QUEUE){
 			log_w(MODULE, "The queue is full: %s on entity %s dropped",
@@ -18067,7 +15565,7 @@ struct Module: public interface::Module, public Interface
 	// are every one.
 	// simplified: right under, not deeper: a hub's list names its groups,
 	// each group's its tracks; a list across the tree is the game's own
-	json::Value listed_scenes(const Entity *of = nullptr)
+	json::Value Module::listed_scenes(const Entity *of)
 	{
 		if(of){
 			ss_ own;
@@ -18111,7 +15609,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_SCENE_PACKAGES] The scene a player or bot (a `by`) is in now ("":
 	// neither, or nowhere)
-	ss_ actor_scene(const ss_ &by)
+	ss_ Module::actor_scene(const ss_ &by)
 	{
 		ss_ scene;
 		const uint64_t pid = player_id(by);
@@ -18130,7 +15628,7 @@ struct Module: public interface::Module, public Interface
 	// 0 and why without one.
 	// simplified: a scan of the entities each such signal; an index of names
 	// by scene is the upgrade if a game sends them often
-	uint64_t named_in_scene(const ss_ &name, const ss_ &by, ss_ &why)
+	uint64_t Module::named_in_scene(const ss_ &name, const ss_ &by, ss_ &why)
 	{
 		if(!actor_id(by)){
 			why = "no player set it off";
@@ -18154,8 +15652,8 @@ struct Module: public interface::Module, public Interface
 	// An input to an entity: each of its instances that has it, the value
 	// as the input declares it ([KIT] stage 4d). from and output: the
 	// link's other end, the builders shown it passing
-	void deliver(uint64_t to, const ss_ &input, const json::Value &value,
-			const ss_ &by, int hops, uint64_t from = 0, const ss_ &output = "")
+	void Module::deliver(uint64_t to, const ss_ &input, const json::Value &value,
+			const ss_ &by, int hops, uint64_t from, const ss_ &output)
 	{
 		auto it = m_entities.find(to);
 		if(it == m_entities.end())
@@ -18200,7 +15698,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	ss_ request_of(const Entity &e, const Instance &in, const Run &r)
+	ss_ Module::request_of(const Entity &e, const Instance &in, const Run &r)
 	{
 		ss_ o = "Rreturn {type=";
 		lua_lit(json::Value(in.type), o);
@@ -18635,7 +16133,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// One run; what it spent of the meter
-	int64_t run(const Run &r)
+	int64_t Module::run(const Run &r)
 	{
 		m_scan_gen++; // [KIT_ENT_PERF] what it changes: the scans' lists made again
 		auto it = m_entities.find(r.entity);
@@ -19132,7 +16630,7 @@ struct Module: public interface::Module, public Interface
 	// entity parameters name, the copies it made, the player who set the
 	// run off, every player for a type that reads them (`reads_players`), and
 	// [KIT_PANEL_PARENT] the panel it is in
-	std::set<uint64_t> reach(const Entity &e, size_t comp, const ss_ &by)
+	std::set<uint64_t> Module::reach(const Entity &e, size_t comp, const ss_ &by)
 	{
 		std::set<uint64_t> r;
 		r.insert(e.id);
@@ -19180,7 +16678,7 @@ struct Module: public interface::Module, public Interface
 	// it goes to
 	// ([KIT_SCENE_PACKAGES] and one by its name, which may reach it: a
 	// hub's lobby linked to each track's run)
-	sm_<ss_, std::set<uint64_t>> linked_in(uint64_t id)
+	sm_<ss_, std::set<uint64_t>> Module::linked_in(uint64_t id)
 	{
 		sm_<ss_, std::set<uint64_t>> r;
 		auto self = m_entities.find(id);
@@ -19201,7 +16699,7 @@ struct Module: public interface::Module, public Interface
 	// any (a placed prefab's own)
 	// [KIT_CTF] A `next_map` scene in its state (kit/arena's next round's,
 	// of its `maps`): that scene's teams
-	sv_<uint64_t> teams_of(const Entity &e)
+	sv_<uint64_t> Module::teams_of(const Entity &e)
 	{
 		ss_ scene;
 		scene_of(e, &scene);
@@ -19232,7 +16730,7 @@ struct Module: public interface::Module, public Interface
 	// MAX_PREFAB of them
 	// A copy an instance made, by its first entity: not under another of
 	// its copies' entities, nor a prefab copy's later member
-	bool made_head(const Entity &x, uint64_t maker, size_t comp)
+	bool Module::made_head(const Entity &x, uint64_t maker, size_t comp)
 	{
 		if(!x.made || x.maker != maker || x.maker_comp != comp)
 			return false;
@@ -19244,7 +16742,7 @@ struct Module: public interface::Module, public Interface
 		return !copy || copy == (int64_t)x.id;
 	}
 
-	sv_<uint64_t> group_of(uint64_t id, size_t max = MAX_PREFAB)
+	sv_<uint64_t> Module::group_of(uint64_t id, size_t max)
 	{
 		sv_<uint64_t> g;
 		if(!m_entities.count(id))
@@ -19263,7 +16761,7 @@ struct Module: public interface::Module, public Interface
 	// What an instance may copy (c:spawn): a prefab its parameters name
 	// ("prefab:<name>"), and an entity it reaches that is no scene, app or
 	// player ("entity:<id>"), each with how many entities a copy makes
-	std::map<ss_, size_t> copy_sizes(const Entity &e, size_t comp)
+	std::map<ss_, size_t> Module::copy_sizes(const Entity &e, size_t comp)
 	{
 		std::map<ss_, size_t> out;
 		if(comp >= e.comps.size())
@@ -19292,7 +16790,7 @@ struct Module: public interface::Module, public Interface
 		return out;
 	}
 
-	size_t made_count()
+	size_t Module::made_count()
 	{
 		size_t n = 0;
 		for(auto &p : m_entities)
@@ -19303,7 +16801,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_AIRSHIPS] A free copy's root row, as place_prefab's "free": kit/prefab_copy
 	// and the prefab's "root" components ({"root": {"components": [{"type",
 	// "params"}...]}}: what a copy's root carries, a movement, a hull), at base
-	json::Value free_root_row(const json::Value &pf, const ss_ &name, uint64_t id,
+	json::Value Module::free_root_row(const json::Value &pf, const ss_ &name, uint64_t id,
 			uint64_t parent, const double base[3])
 	{
 		json::Value row = json::object(), comps = json::array(), comp = json::object(),
@@ -19328,7 +16826,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The prefab's root components appended to a copy root's
-	void root_components(const json::Value &pf, json::Value &comps)
+	void Module::root_components(const json::Value &pf, json::Value &comps)
 	{
 		const json::Value &rc = pf.get("root").get("components");
 		for(unsigned i = 0; i < rc.size(); i++){
@@ -19347,7 +16845,7 @@ struct Module: public interface::Module, public Interface
 	// build of the player who set the run off for a type with `builds`
 	// ("Always keep builds": the start's at once). Each instance's
 	// on_start runs
-	void spawn(uint64_t maker, size_t comp, const ss_ &by, const json::Value &s)
+	void Module::spawn(uint64_t maker, size_t comp, const ss_ &by, const json::Value &s)
 	{
 		Entity &e = m_entities[maker];
 		const ss_ ref = jstr_at(s, 0);
@@ -19481,7 +16979,7 @@ struct Module: public interface::Module, public Interface
 	// children made in play under it (gone at Stop); nothing saved.
 	// simplified: a live build writes no voxels; a persistent world has no
 	// rounds to undo it, so it is refused there
-	void live_generate(uint64_t maker, size_t comp, const ss_ &by,
+	void Module::live_generate(uint64_t maker, size_t comp, const ss_ &by,
 			const json::Value &s)
 	{
 		const uint64_t id = s.at(0u).is_number() ?
@@ -19539,7 +17037,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// live_generate()'s build ended (built: pf, else why)
-	void live_built(uint64_t maker, size_t comp, const ss_ &by, uint64_t id,
+	void Module::live_built(uint64_t maker, size_t comp, const ss_ &by, uint64_t id,
 			size_t ci, bool built, json::Value &pf, const ss_ &why, int64_t t0)
 	{
 		auto refuse = [&](const ss_ &why){
@@ -19671,7 +17169,7 @@ struct Module: public interface::Module, public Interface
 
 	// An entity's handler run at once (on_remove, before it goes), each of
 	// its instances that has it
-	void run_now(uint64_t id, const char *handler, const ss_ &by)
+	void Module::run_now(uint64_t id, const char *handler, const ss_ &by)
 	{
 		for(size_t i = 0; ; i++){
 			auto it = m_entities.find(id);
@@ -19693,7 +17191,7 @@ struct Module: public interface::Module, public Interface
 	// an authored one comes back at Stop (a game change, or a build of the
 	// player who set it off for a type with `builds`, which "Keep them"
 	// takes out of the start)
-	void remove_entity(uint64_t maker, size_t comp, const ss_ &by, uint64_t id)
+	void Module::remove_entity(uint64_t maker, size_t comp, const ss_ &by, uint64_t id)
 	{
 		auto mi = m_entities.find(maker);
 		const char *why = mi == m_entities.end() ? "its remover is gone" :
@@ -19778,7 +17276,7 @@ struct Module: public interface::Module, public Interface
 
 	// A prefab by its name: the save's row (a builder's) over the file;
 	// null when there is none or it does not read (logged once)
-	const json::Value* prefab(const ss_ &name)
+	const json::Value* Module::prefab(const ss_ &name)
 	{
 		auto it = m_prefabs.find(name);
 		if(it != m_prefabs.end())
@@ -19813,7 +17311,7 @@ struct Module: public interface::Module, public Interface
 	// A prefab's file as Kit takes it: its members, their parents earlier
 	// members, their types, parameters and links as an authored entity's
 	// ([KIT_GENERATORS] max: a generator's build's, its children and itself)
-	bool check_prefab(const json::Value &j, ss_ &why, size_t max = MAX_PREFAB)
+	bool Module::check_prefab(const json::Value &j, ss_ &why, size_t max)
 	{
 		if(!j.is_object() || jstr(j, "format") != "kit_prefab"){
 			why = "not a JSON object of \"format\": \"kit_prefab\"";
@@ -19985,7 +17483,7 @@ struct Module: public interface::Module, public Interface
 	// there; else they are skipped), "kinds": [[voxel name, param, tint]...]
 	// (MAX_PREFAB_KINDS at most), "runs": [count, kind, count, kind...]
 	// (the cells x fastest, then z, then y, every one)}
-	static bool check_voxels(const json::Value &v, ss_ &why)
+	bool Module::check_voxels(const json::Value &v, ss_ &why)
 	{
 		if(!v.is_object()){
 			why = "an object";
@@ -20056,7 +17554,7 @@ struct Module: public interface::Module, public Interface
 	// A cell of a prefab's box turned k quarter turns round y about its
 	// base cell (a cell's middle is its whole coordinates; Urho3D's +z
 	// towards +x, as move_group()'s): x, z from the base
-	static void turn_cell(int &x, int &z, int k)
+	void Module::turn_cell(int &x, int &z, int k)
 	{
 		for(int i = 0; i < (k & 3); i++){
 			const int nx = z, nz = -x;
@@ -20065,7 +17563,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 	// An offset (a member's position) turned likewise
-	static void turn_offset(double &x, double &z, int k)
+	void Module::turn_offset(double &x, double &z, int k)
 	{
 		for(int i = 0; i < (k & 3); i++){
 			const double nx = z, nz = -x;
@@ -20076,7 +17574,7 @@ struct Module: public interface::Module, public Interface
 
 	// Whether a voxel's param is a shape's facing (terrain.h's shapes:
 	// "<material>:<shape>")
-	static bool is_shape(const ss_ &name)
+	bool Module::is_shape(const ss_ &name)
 	{
 		const size_t colon = name.rfind(':');
 		if(colon == ss_::npos)
@@ -20092,9 +17590,9 @@ struct Module: public interface::Module, public Interface
 	// not loaded or the scene has no voxels. [KIT_PREFAB_ROOT] k: the box
 	// is the prefab's, whose copy stands turned k quarter turns about base:
 	// the cells read there, a shape's facing turned back
-	json::Value read_voxels(main_context::SceneReference ref,
+	json::Value Module::read_voxels(main_context::SceneReference ref,
 			const int o[3], const int n[3], const int base[3], bool air,
-			ss_ &why, size_t *solid = nullptr, int k = 0)
+			ss_ &why, size_t *solid, int k)
 	{
 		json::Value out = json::null();
 		bool any = false;
@@ -20192,7 +17690,7 @@ struct Module: public interface::Module, public Interface
 	// air cells skipped unless it has "air"; each cell's old word in nc
 	// (an undo's) the first time. Cells not loaded and voxels the scene
 	// has not are skipped, counted
-	void write_voxels(const json::Value &vox, main_context::SceneReference ref,
+	void Module::write_voxels(const json::Value &vox, main_context::SceneReference ref,
 			const int base[3], int k, Change &nc, const ss_ &who,
 			size_t &written, size_t &missing, size_t &unknown)
 	{
@@ -20261,7 +17759,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_PREFAB_ROOT] All cells of a box air, terrain too; each cell's old
 	// word in nc (an undo's) the first time; cells not loaded skipped, counted
-	void clear_voxels(main_context::SceneReference ref, const int o[3],
+	void Module::clear_voxels(main_context::SceneReference ref, const int o[3],
 			const int n[3], Change &nc, const ss_ &who, size_t &cleared,
 			size_t &missing)
 	{
@@ -20297,7 +17795,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_PREFAB_ROOT] The cells a prefab's voxels fill with its base at
 	// base, turned k quarter turns: the low corner and the size
-	static void placed_box(const json::Value &vx, const int base[3], int k,
+	void Module::placed_box(const json::Value &vx, const int base[3], int k,
 			int o[3], int n[3])
 	{
 		int x0 = (int)vx.get("at").at(0u).as_number();
@@ -20317,7 +17815,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_PREFAB_ROOT] A root's base cell and quarter turns, the world's:
 	// false with why where the turn is no multiple of 90 (voxels only turn
 	// so) or it has no place
-	bool root_frame(const Entity &e, int base[3], int &k, ss_ &why)
+	bool Module::root_frame(const Entity &e, int base[3], int &k, ss_ &why)
 	{
 		if(!e.has_pos){
 			why = "entity "+itos(e.id)+" has no place, so no voxels' box";
@@ -20342,7 +17840,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The placeable prefabs: Kit's and the app's files, the builders' rows
-	void load_prefab_palette()
+	void Module::load_prefab_palette()
 	{
 		std::set<ss_> names;
 		for(const ss_ &author : {ss_("kit"), m_author}){
@@ -20373,7 +17871,7 @@ struct Module: public interface::Module, public Interface
 	// frame's), links and entity parameters among them made the members',
 	// others left out
 	// Where a group's first member with a place is (base as it was: none)
-	void first_place(const sv_<uint64_t> &ids, double base[3])
+	void Module::first_place(const sv_<uint64_t> &ids, double base[3])
 	{
 		for(uint64_t id : ids)
 			if(m_entities[id].has_pos){
@@ -20385,9 +17883,9 @@ struct Module: public interface::Module, public Interface
 	// [KIT_PREFAB_ROOT] frame: what those directly under it keep their own
 	// places in, as a member's frame (a root's save); numbers: their ids in
 	// the prefab
-	json::Value group_prefab(const sv_<uint64_t> &ids, const double base[3],
-			uint64_t frame = 0,
-			const std::map<uint64_t, int64_t> *numbers = nullptr)
+	json::Value Module::group_prefab(const sv_<uint64_t> &ids, const double base[3],
+			uint64_t frame,
+			const std::map<uint64_t, int64_t> *numbers)
 	{
 		std::map<uint64_t, int64_t> local;
 		for(size_t i = 0; i < ids.size(); i++)
@@ -20501,9 +17999,9 @@ struct Module: public interface::Module, public Interface
 	// round y about the base ([KIT_PREFAB_VOXELS]), each member's position
 	// and yaw
 	// fixed: each member's id given ([KIT_GENERATORS] a rebuild's)
-	void instantiate(const json::Value &pf, const ss_ &name, uint64_t scene,
+	void Module::instantiate(const json::Value &pf, const ss_ &name, uint64_t scene,
 			const double base[3], uint64_t first, sv_<json::Value> &out,
-			int turn = 0, const std::map<int64_t, uint64_t> *fixed = nullptr)
+			int turn, const std::map<int64_t, uint64_t> *fixed)
 	{
 		const json::Value &es = pf.get("entities");
 		std::map<int64_t, uint64_t> ids;
@@ -20630,7 +18128,7 @@ struct Module: public interface::Module, public Interface
 	// (members, their yaws, its voxels and their shapes' facings); its
 	// voxels written in on_edit() once the entities are in (m_paste), its
 	// base the cell pos is in (a cell's middle its whole coordinates)
-	bool place_prefab(const json::Value &j, const Peer &p,
+	bool Module::place_prefab(const json::Value &j, const Peer &p,
 			sv_<std::pair<uint64_t, json::Value>> &change, ss_ &what,
 			ss_ &why)
 	{
@@ -20789,7 +18287,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_PREFAB_ROOT] Whether a copy of it has a place: a positioned member,
 	// or voxels
-	static bool needs_place(const json::Value &pf)
+	bool Module::needs_place(const json::Value &pf)
 	{
 		if(pf.get("voxels").is_object())
 			return true;
@@ -20800,15 +18298,9 @@ struct Module: public interface::Module, public Interface
 		return false;
 	}
 
-	// [KIT_PREFAB_ROOT] The version a prefab's voxels last changed in
-	static int64_t voxels_version(const json::Value &pf)
-	{
-		return json::jint(pf, "voxels_version", json::jint(pf, "version", 1));
-	}
-
 	// [KIT_PREFAB_VOXELS] {"box": [x0, y0, z0, x1, y1, z1]} (cells, both
 	// corners in it) as its low corner and size, MAX_PREFAB_BOX each way
-	bool box_arg(const json::Value &j, int o[3], int n[3], ss_ &why)
+	bool Module::box_arg(const json::Value &j, int o[3], int n[3], ss_ &why)
 	{
 		const json::Value &b = j.get("box");
 		if(!b.is_array() || b.size() != 6){
@@ -20840,7 +18332,7 @@ struct Module: public interface::Module, public Interface
 	// an unnamed prefab: its base the box's low corner (else the first
 	// entity's position; a cell's corner with voxels), the entities a
 	// parent before its children. false with why
-	bool group_with_voxels(const json::Value &j, const Peer &p,
+	bool Module::group_with_voxels(const json::Value &j, const Peer &p,
 			sv_<uint64_t> &group, json::Value &pf, ss_ &why)
 	{
 		const json::Value &ids = j.get("ids");
@@ -20923,7 +18415,7 @@ struct Module: public interface::Module, public Interface
 	// x1, y1, z1], "air": bool}: the builder's copy (an unnamed prefab,
 	// the server's: a paste is a place of it), entities, a box of voxels or
 	// both
-	void copy_op(Peer &p, size_t peer, const json::Value &j,
+	void Module::copy_op(Peer &p, size_t peer, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		sv_<uint64_t> group;
@@ -20944,8 +18436,8 @@ struct Module: public interface::Module, public Interface
 	// twice), or false with why
 	// ([KIT_PANEL_LEFTOVERS] positionless: one with no position too, a
 	// player's or a bot's not)
-	bool group_arg(const json::Value &j, sv_<uint64_t> &group, ss_ &why,
-			bool positionless = false)
+	bool Module::group_arg(const json::Value &j, sv_<uint64_t> &group, ss_ &why,
+			bool positionless)
 	{
 		const json::Value &ids = j.get("ids");
 		if(!ids.is_array() || ids.size() < 1 || ids.size() > MAX_PREFAB){
@@ -20975,7 +18467,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// [KIT_NESTING] Whether an entity is under one of `ids` (at any depth)
-	bool under_one_of(uint64_t id, const std::set<uint64_t> &ids)
+	bool Module::under_one_of(uint64_t id, const std::set<uint64_t> &ids)
 	{
 		auto it = m_entities.find(id);
 		for(int d = 0; it != m_entities.end() && d <= MAX_NEST + 2; d++){
@@ -20993,7 +18485,7 @@ struct Module: public interface::Module, public Interface
 	// (an editor's drag of its selection), turned about their middle (the mean
 	// of their positions) round a line of the world (y unless axis says) and
 	// each by as much. The turn is by, not to: quick presses all count
-	bool move_group(const json::Value &j,
+	bool Module::move_group(const json::Value &j,
 			sv_<std::pair<uint64_t, json::Value>> &change, ss_ &what,
 			ss_ &why)
 	{
@@ -21090,7 +18582,7 @@ struct Module: public interface::Module, public Interface
 	// parameters among them made the copies' (a prefab copy's copy is a
 	// plain one); [KIT_PANEL_LEFTOVERS] one with no position (a panel)
 	// too, its copy under the same parent
-	bool duplicate(const json::Value &j, const Peer &p,
+	bool Module::duplicate(const json::Value &j, const Peer &p,
 			sv_<std::pair<uint64_t, json::Value>> &change, ss_ &what,
 			ss_ &why)
 	{
@@ -21154,7 +18646,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// How deep an entity is under the root
-	int depth(uint64_t id)
+	int Module::depth(uint64_t id)
 	{
 		int d = 0;
 		for(auto it = m_entities.find(id); it != m_entities.end() && d < 64 &&
@@ -21165,7 +18657,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_PREFAB_ROOT] The name a builder's prefabs are under: "" if none may
 	// be, "kit" being Kit's
-	static ss_ prefab_author(const Peer &p)
+	ss_ Module::prefab_author(const Peer &p)
 	{
 		ss_ author = author_of(p).substr(0, 64);
 		for(char &c : author)
@@ -21175,7 +18667,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// [KIT_PREFAB_ROOT] An edit's root of a placed prefab
-	Entity* root_arg(const json::Value &j, const char *key, ss_ &why)
+	Entity* Module::root_arg(const json::Value &j, const char *key, ss_ &why)
 	{
 		Entity *e = entity_arg(j, key, why);
 		if(e && !is_root(*e)){
@@ -21195,7 +18687,7 @@ struct Module: public interface::Module, public Interface
 	// back to the prefab's frame ("air" as given, else as it was); it is then
 	// what the prefab says, overrides and moves no more. Whichever: every copy
 	// follows (rebuilds()). A prefab that was deleted comes back so.
-	bool save_prefab(const json::Value &j, const Peer &p,
+	bool Module::save_prefab(const json::Value &j, const Peer &p,
 			sv_<std::pair<uint64_t, json::Value>> &change, ss_ &what,
 			ss_ &why)
 	{
@@ -21428,7 +18920,7 @@ struct Module: public interface::Module, public Interface
 	// terrain too: the box at `from` (a move's, where it was), else the one it
 	// is stamped in. merge: one undo with the root's move just before. Its
 	// voxels are this version's on the root from then on
-	bool stamp(const json::Value &j, const Peer &p,
+	bool Module::stamp(const json::Value &j, const Peer &p,
 			sv_<std::pair<uint64_t, json::Value>> &change, ss_ &what, ss_ &why)
 	{
 		Entity *e = root_arg(j, "id", why);
@@ -21508,7 +19000,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_PREFAB_ROOT] {"op": "prefab_detach", "id": root}: the root gone,
 	// what is under it plain entities under its parent, where they are; the
 	// voxels stay. (Links to the root: it has no inputs.)
-	bool detach_prefab(const json::Value &j,
+	bool Module::detach_prefab(const json::Value &j,
 			sv_<std::pair<uint64_t, json::Value>> &change, ss_ &what, ss_ &why)
 	{
 		Entity *e = root_arg(j, "id", why);
@@ -21546,7 +19038,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_PREFAB_ROOT] {"op": "prefab_reset", "id", "comp", "param"}: a copy's
 	// member's parameter the prefab's again, no longer its own
-	bool reset_param(const json::Value &j,
+	bool Module::reset_param(const json::Value &j,
 			sv_<std::pair<uint64_t, json::Value>> &change, ss_ &what, ss_ &why)
 	{
 		Entity *e = nullptr;
@@ -21641,7 +19133,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_PREFAB_ROOT] A row of an entity or a prefab's member: what it names
 	// of prefab `from` by `to`. Whether it named it
-	bool row_prefab_renamed(json::Value &row, const ss_ &from, const ss_ &to)
+	bool Module::row_prefab_renamed(json::Value &row, const ss_ &from, const ss_ &to)
 	{
 		bool any = false;
 		if(jstr(row.get("prefab"), "of") == from){
@@ -21676,7 +19168,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_PREFAB_ROOT] What in a prefab or an entity's parameters names a
 	// prefab, for a refusal; "" none
-	ss_ prefab_named_by(const ss_ &name)
+	ss_ Module::prefab_named_by(const ss_ &name)
 	{
 		for(const ss_ &k : m_store->list("prefab:")){
 			if(k.substr(7) == name)
@@ -21707,7 +19199,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_PREFAB_ROOT] A prefab that this builder may rename or delete, with
 	// why not: their own, of a row, no package's
-	const json::Value* own_prefab(const Peer &p, const ss_ &name, ss_ &why)
+	const json::Value* Module::own_prefab(const Peer &p, const ss_ &name, ss_ &why)
 	{
 		const json::Value *pf = prefab(name);
 		const ss_ author = prefab_author(p);
@@ -21728,7 +19220,7 @@ struct Module: public interface::Module, public Interface
 	// under the other name, and what names it: its copies in every session,
 	// their undo, other prefabs, parameters and item types' looks. Refused if
 	// it went into a package (others' copies know it by its name)
-	void rename_prefab(Peer &p, const json::Value &j,
+	void Module::rename_prefab(Peer &p, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		const ss_ name = jstr(j, "name"), to = jstr(j, "to");
@@ -21820,7 +19312,7 @@ struct Module: public interface::Module, public Interface
 	// placed stay as they are, their "of" naming nothing: they follow nothing,
 	// and a Save to prefab on one makes it again. What must find it (an item's
 	// look, a parameter, another prefab's parameter) refuses it
-	void delete_prefab(Peer &p, const json::Value &j,
+	void Module::delete_prefab(Peer &p, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		const ss_ name = jstr(j, "name");
@@ -21845,27 +19337,8 @@ struct Module: public interface::Module, public Interface
 					send_state(o.first);
 		});
 	}
-	// ---- [KIT_GENERATORS] Generators: a type with on_build makes its own
-	// children from its parameters, in the editor (api.h)
 
-	// (4z37f) Each generator's last run (get_state's and the editor's
-	// generators): when, by whom, its children (kept, gone), its log or why
-	// it was refused; live: a round's c:generate.
-	// simplified: in memory, gone at a restart
-	struct GenRun
-	{
-		int64_t t = 0, us = 0;
-		ss_ by, why;
-		bool ok = false, live = false;
-		size_t children = 0, kept = 0, gone = 0;
-		json::Value log;
-	};
-	std::map<uint64_t, GenRun> m_gen_runs;
-	uint64_t m_force_build = 0;
-	size_t m_rb_rows = 0, m_rb_kept = 0, m_rb_gone = 0;
-	json::Value m_build_log = json::array();
-
-	bool is_generator(const Entity &e)
+	bool Module::is_generator(const Entity &e)
 	{
 		for(const Instance &in : e.comps)
 			if(m_types[in.type].handlers.count("on_build"))
@@ -21877,7 +19350,7 @@ struct Module: public interface::Module, public Interface
 	// type, not a copy's): {id, name, type, scene, children (built by it
 	// now), comp (its index), building (a build under way), last: {time,
 	// by, ok, children, kept, gone, ms, why | log, live}}
-	json::Value generators_json(const ss_ &only_scene = "*")
+	json::Value Module::generators_json(const ss_ &only_scene)
 	{
 		json::Value out = json::array();
 		std::map<uint64_t, size_t> kids;
@@ -21936,8 +19409,8 @@ struct Module: public interface::Module, public Interface
 	// (their positions its frame's), checked as a prefab's, MAX_BUILT at
 	// most, no generators, root, World or environment types among them;
 	// metered as a handler's run
-	bool build_of(const Entity &e, size_t comp, json::Value &pf, ss_ &why,
-			int64_t *spent_out = nullptr)
+	bool Module::build_of(const Entity &e, size_t comp, json::Value &pf, ss_ &why,
+			int64_t *spent_out)
 	{
 		Run r;
 		r.entity = e.id;
@@ -21972,7 +19445,7 @@ struct Module: public interface::Module, public Interface
 
 	// (4z37i) "kit:generating" {"on"} to those in a scene ("": every
 	// scene's, a generator on the root)
-	void generating(const ss_ &gen_scene, bool on)
+	void Module::generating(const ss_ &gen_scene, bool on)
 	{
 		network::access(m_server, [&](network::Interface *inetwork){
 			for(auto &o : m_peers)
@@ -21983,7 +19456,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// on_build's answer as the build's children (build_of())
-	bool build_answer(const Entity &e, size_t comp, const ss_ &answer,
+	bool Module::build_answer(const Entity &e, size_t comp, const ss_ &answer,
 			json::Value &pf, ss_ &why)
 	{
 		const json::Value fx = json::load_string(answer.c_str());
@@ -22107,58 +19580,7 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	// ---- [KIT_BUILD_SLICED] (kit_plan 4z37p) A generator's build across
-	// ticks: on_build in a coroutine of the box's ("B"), its count hook
-	// yielding it after BUILD_SLICE_MS. The first slice runs at once: a
-	// build that ends there is as it always was (the edit with it, or
-	// refused). One that does not goes on a slice a tick (builds_tick(), the
-	// builds under way in turn, one a tick), its children applied at once as
-	// it ends, never half of them:
-	// - an edit's: the edit is made at once, the generator's children as they
-	//   were ("Generating..." in its scene); as the build ends, the op
-	//   "build" again with its answer (m_landing), one undo with the edit
-	//   (sliced_steps()). Refused (on_build's error, BUILD_CAP), the edit is
-	//   undone if it is still its builder's last, and the builder told. An
-	//   edit building the same generator again drops the one under way, the
-	//   two edits one undo; an undo of the edit drops it;
-	// - a round's (c:generate): made as it ends, if the round is that one.
-	// Each builder's allowance charged a slice at a time.
-	// simplified: one build's slice a tick, whoever's; a round's live build
-	// lands that many ticks later
-	struct SlicedBuild
-	{
-		uint64_t n = 0, id = 0, session = 0, box = 0;
-		size_t comp = 0;
-		// its type and parameters as built, its request, its scene
-		ss_ key, request, scene, answer;
-		int64_t spent = 0, t0 = 0, slices = 0, tick = 0, gap = 0, worst = 0;
-		// An edit's: its builder, op, what it said, undo step (bound by
-		// commit()), the step of the build it replaced (joined), the ids
-		// before and after; mcp: its agent's answer waits for it
-		size_t peer = 0;
-		ss_ by, op, what;
-		bool bound = false, mcp = false;
-		uint64_t step = 0, joins = 0, next0 = 0, next1 = 0;
-		// A round's: its maker, the c:generate's, the round (its start)
-		bool live = false;
-		uint64_t maker = 0;
-		size_t maker_comp = 0;
-		ss_ maker_by;
-		int64_t round = 0;
-	};
-	std::deque<SlicedBuild> m_sliced;
-	uint64_t m_sliced_n = 0, m_change_serial = 0;
-	int64_t m_tick_n = 0, m_tick_at = 0;
-	// The edit under way (on_edit()): its peer (0: none; a build outside an
-	// edit is one call, as one with m_build_sync), op and next id before it
-	size_t m_edit_peer = 0;
-	ss_ m_edit_op;
-	uint64_t m_edit_next0 = 0;
-	int m_build_sync = 0;
-	const SlicedBuild *m_landing = nullptr;
-	// [KIT_EDIT_TICK] The editors whose state is to send, by session
-	std::set<std::pair<uint64_t, size_t>> m_state_due;
-	void send_due_states()
+	void Module::send_due_states()
 	{
 		const std::set<std::pair<uint64_t, size_t>> due = m_state_due;
 		m_state_due.clear();
@@ -22172,21 +19594,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	ss_ build_key(const Entity &e, size_t comp)
-	{
-		return e.comps[comp].type+"\n"+e.comps[comp].params.stringify();
-	}
-	bool box_interp()
-	{
-		return m_box && m_box->engine_name().compare(0, 11, "interpreter") == 0;
-	}
-	// A build's call budget (the allowance's unit)
-	int64_t build_unit()
-	{
-		return m_box ? std::max<int64_t>(1, m_box->budget() *
-				(box_interp() ? INTERP_BUILD : 1)) : 1;
-	}
-	bool building(uint64_t id)
+	bool Module::building(uint64_t id)
 	{
 		for(const SlicedBuild &b : m_sliced)
 			if(b.id == id)
@@ -22195,7 +19603,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The box's coroutine of b gone
-	void build_drop_box(SlicedBuild &b)
+	void Module::build_drop_box(SlicedBuild &b)
 	{
 		if(m_box && b.box == m_box_n){
 			ss_ a, e;
@@ -22205,7 +19613,7 @@ struct Module: public interface::Module, public Interface
 	}
 	// b ended or dropped (not in m_sliced): Generating... off in its scene
 	// unless another there goes on
-	void build_off(const SlicedBuild &b)
+	void Module::build_off(const SlicedBuild &b)
 	{
 		for(const SlicedBuild &o : m_sliced)
 			if(o.session == b.session && o.scene == b.scene)
@@ -22216,7 +19624,7 @@ struct Module: public interface::Module, public Interface
 		generating(b.scene, false);
 	}
 	// Those matching f dropped
-	void build_cancel(const std::function<bool(const SlicedBuild&)> &f)
+	void Module::build_cancel(const std::function<bool(const SlicedBuild&)> &f)
 	{
 		for(auto it = m_sliced.begin(); it != m_sliced.end();){
 			if(!f(*it)){
@@ -22236,7 +19644,7 @@ struct Module: public interface::Module, public Interface
 
 	// One slice of b, in its session: 1 ended (b.answer), 0 under way, -1
 	// failed (why)
-	int build_slice(SlicedBuild &b, ss_ &why)
+	int Module::build_slice(SlicedBuild &b, ss_ &why)
 	{
 		if(!m_box){
 			why = "on_build: no box";
@@ -22288,7 +19696,7 @@ struct Module: public interface::Module, public Interface
 	// e's build started, its first slice run: 1 ended (pf), 0 under way
 	// (m_sliced's last), -1 refused (why); spent the slice's. One under way
 	// of the same generator dropped (by's own edit's: its step joined)
-	int build_start(const Entity &e, size_t comp, json::Value &pf, ss_ &why,
+	int Module::build_start(const Entity &e, size_t comp, json::Value &pf, ss_ &why,
 			int64_t &spent, bool live, const ss_ &by)
 	{
 		uint64_t joins = 0;
@@ -22328,7 +19736,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_BUILD_SLICED] The builds' slice this tick: one, the next in turn
 	// (none that ran since the last tick)
-	void builds_tick()
+	void Module::builds_tick()
 	{
 		const int64_t now = interface::os::time_us();
 		const int64_t gap = m_tick_at ? now - m_tick_at : 0;
@@ -22368,7 +19776,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// b ended (ok: b.answer), in its session
-	void build_land(SlicedBuild &b, bool ok, ss_ why)
+	void Module::build_land(SlicedBuild &b, bool ok, ss_ why)
 	{
 		const int64_t us = interface::os::time_us() - b.t0;
 		log_i(MODULE, "Entity %s's build %s: %lld slices, %lld ms, spent %lld M "
@@ -22447,7 +19855,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// b's edit undone, if it is still its builder's last undo
-	bool build_undo(const SlicedBuild &b)
+	bool Module::build_undo(const SlicedBuild &b)
 	{
 		auto pi = m_peers.find(b.peer);
 		if(pi == m_peers.end() || !b.bound)
@@ -22469,7 +19877,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A round's build ended: made, if the round is still the one it began in
-	void live_land(SlicedBuild &b, bool ok, const ss_ &why)
+	void Module::live_land(SlicedBuild &b, bool ok, const ss_ &why)
 	{
 		auto gi = m_entities.find(b.id);
 		if(!m_session.running || m_motion_base != b.round ||
@@ -22488,7 +19896,7 @@ struct Module: public interface::Module, public Interface
 
 	// commit()'s undo step u.back(): a landing's joined with its edit's, a
 	// build this edit started bound to it (one it replaced: joined with its)
-	void sliced_steps(std::deque<Change> &u)
+	void Module::sliced_steps(std::deque<Change> &u)
 	{
 		if(!m_edit_peer || u.empty())
 			return;
@@ -22537,7 +19945,7 @@ struct Module: public interface::Module, public Interface
 	// (or another copy's root) built is its builder's own affair while that
 	// builder stays: no row of it here, it goes with that builder, and comes
 	// new with a new one
-	void rebuild(const Entity &n, const json::Value &pf,
+	void Module::rebuild(const Entity &n, const json::Value &pf,
 			sv_<std::pair<uint64_t, json::Value>> &change, ss_ &what)
 	{
 		const uint64_t g = n.id;
@@ -22793,7 +20201,7 @@ struct Module: public interface::Module, public Interface
 	// placed (not a copy with its children) or with its parameters
 	// changed. A child of one a builder moved or put elsewhere is marked
 	// so first. false and why: a build refused (the edit with it)
-	bool rebuilds(sv_<std::pair<uint64_t, json::Value>> &change,
+	bool Module::rebuilds(sv_<std::pair<uint64_t, json::Value>> &change,
 			Peer &p, ss_ &what, ss_ &why)
 	{
 		// ([KIT_GENERATORS] 4z37f: the op "build"'s, built whatever changed)
@@ -22985,7 +20393,7 @@ struct Module: public interface::Module, public Interface
 
 	// ---- Debugging for novices ([KIT] stage 4d): each entity's log
 
-	void add_log(uint64_t id, const ss_ &line)
+	void Module::add_log(uint64_t id, const ss_ &line)
 	{
 		if(!id)
 			return;
@@ -23001,14 +20409,7 @@ struct Module: public interface::Module, public Interface
 		m_log_dirty.insert(id);
 	}
 
-	// [KIT_CLIENT_REACT] (4) A client part's handler failed on a client
-	// (module.lua's call(), the first failure of that part on that entity
-	// there): "kit:part_failed" {id, type, handler, error} into the entity's
-	// log (get_log, a builder's editor Log), saying whose client.
-	// PART_FAILS_A_MINUTE a client at most, the rest dropped
-	static const int PART_FAILS_A_MINUTE = 10;
-	std::map<size_t, std::pair<int64_t, int>> m_part_fails;
-	void on_part_failed(const network::Packet &packet)
+	void Module::on_part_failed(const network::Packet &packet)
 	{
 		const size_t peer = packet.sender;
 		auto &rate = m_part_fails[peer];
@@ -23052,7 +20453,7 @@ struct Module: public interface::Module, public Interface
 
 	// The log of the entity a builder has selected, to them: whole as they
 	// select it, then as it grows
-	void send_log(size_t peer)
+	void Module::send_log(size_t peer)
 	{
 		auto pi = m_peers.find(peer);
 		if(pi == m_peers.end() || !pi->second.editing || !pi->second.sel)
@@ -23069,7 +20470,7 @@ struct Module: public interface::Module, public Interface
 
 	// At a tick's end: the builders are sent the signals that passed along
 	// links (their lines light up), and their selection's new log lines
-	void send_debug()
+	void Module::send_debug()
 	{
 		sv_<size_t> editors;
 		for(auto &p : m_peers)
@@ -23100,7 +20501,7 @@ struct Module: public interface::Module, public Interface
 		m_log_dirty.clear();
 	}
 	// The peer a player's name is, in a scene (0: none)
-	size_t peer_of(const ss_ &name, const ss_ &scene)
+	size_t Module::peer_of(const ss_ &name, const ss_ &scene)
 	{
 		for(auto &p : m_peers)
 			if(p.second.name == name && p.second.scene == scene)
@@ -23114,10 +20515,10 @@ struct Module: public interface::Module, public Interface
 	// [KIT_SCENES] `scene`: to pos in another scene of the composition (the
 	// app moving them there); `entity`: to that entity's place, in its
 	// scene, arriving there silently (its zone not entered)
-	void teleport(const Entity &e, const ss_ &type, const ss_ &who,
+	void Module::teleport(const Entity &e, const ss_ &type, const ss_ &who,
 			const json::Value &pos, const json::Value &yaw,
-			const json::Value &to_scene_v = json::Value(),
-			const json::Value &to_entity = json::Value())
+			const json::Value &to_scene_v,
+			const json::Value &to_entity)
 	{
 		ss_ scene;
 		// [KIT_SCENE_PACKAGES] from the root (a kit/lobby there): the player
@@ -23216,7 +20617,7 @@ struct Module: public interface::Module, public Interface
 	// after (pos where it landed; nil: nothing below, it stayed). A
 	// player's entity (c:teleport moves them) or one owning voxels is
 	// refused
-	void move_fx(Entity &e, size_t comp, const json::Value &m, const ss_ &by)
+	void Module::move_fx(Entity &e, size_t comp, const json::Value &m, const ss_ &by)
 	{
 		const uint64_t id = e.id;
 		const ss_ type = comp < e.comps.size() ? e.comps[comp].type : "";
@@ -23275,7 +20676,7 @@ struct Module: public interface::Module, public Interface
 	// (or a heightmap's ground over it): w[1] the middle of the cell over
 	// it (the ground + 0.5). A cell not loaded counts as solid, as
 	// move.lua's; false: nothing down to the World's bottom
-	bool fall_to(const Entity &e, double w[3])
+	bool Module::fall_to(const Entity &e, double w[3])
 	{
 		ss_ scene;
 		main_context::SceneReference sr = scene_of(e, &scene);
@@ -23334,7 +20735,7 @@ struct Module: public interface::Module, public Interface
 	// client's prediction (controls_for sends the parameters), until the
 	// next call, their body's going (a leave, another session) or Stop. A
 	// player it reaches: the run's, or any for a type with `reads_players`
-	void speed_fx(const Entity &e, size_t comp, const ss_ &by,
+	void Module::speed_fx(const Entity &e, size_t comp, const ss_ &by,
 			const json::Value &s)
 	{
 		const json::Value &who = s.at(0u);
@@ -23373,18 +20774,7 @@ struct Module: public interface::Module, public Interface
 		b.speed = f;
 	}
 
-	// [KIT_BODY_VARS] c:body_var(player, key, value): a value in the body's state
-	// (s.vars.<key>) from now on, so a movement's step reads it on the server and
-	// in the client's prediction alike: it goes with each state the server sends
-	// (kit:body), the client's steps since re-stepped with it. Until another
-	// call (nil clears), Stop or the body's going; kept over a put. A player it
-	// reaches, as c:speed's. Bounded: MAX_BODY_VARS keys of 1 to 32 letters,
-	// digits or _ (not a digit first), each a number, a boolean or a string of
-	// at most 64 bytes. s is {player, key[, value[, public]]}: [KIT_MOVE_DRAW]
-	// c:body_var(by, key, value, {public = true}) also in every client's draw
-	// (s.vars, other players' too: public_vars()); each call says it again
-	static const size_t MAX_BODY_VARS = 16;
-	void body_var_fx(const Entity &e, size_t comp, const ss_ &by,
+	void Module::body_var_fx(const Entity &e, size_t comp, const ss_ &by,
 			const json::Value &s)
 	{
 		const json::Value &who = s.at(0u), &k = s.at(1u), &v = s.at(2u);
@@ -23457,7 +20847,7 @@ struct Module: public interface::Module, public Interface
 	// set), a client that comes later gets it with the node. Every client's draw
 	// reads them (players.lua's hooked()). Called on a change and with each pose
 	// (a node made anew: another scene)
-	void public_vars(const Entity &e, const json::Value &vars, const json::Value &pub,
+	void Module::public_vars(const Entity &e, const json::Value &vars, const json::Value &pub,
 			ss_ &sent)
 	{
 		if(!e.node)
@@ -23490,7 +20880,7 @@ struct Module: public interface::Module, public Interface
 	// simplified: movements, kit/controls and `ui` read them (play_over()); the
 	// other types' c.params stay their rows' (a handler's c.params would take
 	// play_over() for the run's by)
-	void set_param_fx(const Entity &e, size_t comp, const ss_ &by, const json::Value &s)
+	void Module::set_param_fx(const Entity &e, size_t comp, const ss_ &by, const json::Value &s)
 	{
 		const uint64_t id = s.at(0u).is_number() ? (uint64_t)s.at(0u).as_number() : 0;
 		const ss_ type = s.at(1u).is_string() ? s.at(1u).as_string() : ss_();
@@ -23565,7 +20955,7 @@ struct Module: public interface::Module, public Interface
 	// server's steps and their prediction), a UI type's `ui` (their client's,
 	// send_player_params()). A change counts toward PLAYER_PARAM_RATE a second
 	// (the same value again is free), PLAYER_PARAM_MAX values a player
-	void player_param(const Entity &e, uint64_t id, const ss_ &type,
+	void Module::player_param(const Entity &e, uint64_t id, const ss_ &type,
 			const ss_ &param, const json::Value &v, uint64_t pid)
 	{
 		const bool gone = v.is_null() || v.is_undefined();
@@ -23617,15 +21007,7 @@ struct Module: public interface::Module, public Interface
 				cs(type), cs(param), cs(v.stringify()), cs(who));
 	}
 
-	// [KIT_CARRY_ATTACH] c:attach(player, {bone, offset}): its own entity
-	// on a player it reaches, in its scene: drawn by every client at the
-	// player's drawn body (the node's "kit_attach": "<player> <bone> <x>
-	// <y> <z>"), its place (c.pos, for logic) the server's, ATTACH_US
-	// apart (attach_tick()). Not a player's entity, nor one owning voxels.
-	// Until c:detach(), Stop, either going, or the player leaving the
-	// scene; where it was at Stop it is again (as c:move's)
-	static const int64_t ATTACH_US = 200000;
-	void attach_fx(Entity &e, size_t comp, const ss_ &by, const json::Value &a)
+	void Module::attach_fx(Entity &e, size_t comp, const ss_ &by, const json::Value &a)
 	{
 		const json::Value &who = a.at(0u);
 		const uint64_t pid = who.is_string() ? actor_id(who.as_string()) :
@@ -23673,7 +21055,7 @@ struct Module: public interface::Module, public Interface
 		attach_tick(e.id);
 	}
 
-	void detach(uint64_t id, const ss_ &why)
+	void Module::detach(uint64_t id, const ss_ &why)
 	{
 		auto ai = m_attached.find(id);
 		if(ai == m_attached.end())
@@ -23694,7 +21076,7 @@ struct Module: public interface::Module, public Interface
 	// Each attached entity's place kept on its player's (only = one now):
 	// the bone's rough height over the feet, the offset turned by the
 	// view's yaw; the client's node told once it is there
-	void attach_tick(uint64_t only = 0)
+	void Module::attach_tick(uint64_t only)
 	{
 		const int64_t now = interface::os::time_us();
 		sv_<std::pair<uint64_t, ss_>> gone;
@@ -23771,10 +21153,6 @@ struct Module: public interface::Module, public Interface
 			detach(g.first, g.second);
 	}
 
-	// [KIT_SCENES] A player teleported onto an entity, by name: its id and
-	// until when (game µs) stepping into its zone is no entering
-	std::map<ss_, std::pair<uint64_t, int64_t>> m_arrive;
-
 	// ---- [KIT_ENVIRONMENT] The environment: a scene's own kit/environment
 	// (on its scene entity, no position), else the root's; its parameters
 	// over the type's defaults and what its signals set (state.set). Kit
@@ -23783,7 +21161,7 @@ struct Module: public interface::Module, public Interface
 	// the season's voxel textures go as a registry ("kit:season")
 
 	// The environment instance on an entity (nullptr: none)
-	const Instance* env_on(const Entity &e)
+	const Instance* Module::env_on(const Entity &e)
 	{
 		if(e.has_pos || !e.kind.empty())
 			return nullptr;
@@ -23796,7 +21174,7 @@ struct Module: public interface::Module, public Interface
 
 	// The environment on an entity's children: the root's (1) or a
 	// scene's; its entity's id in *id
-	const Instance* env_at(uint64_t parent, uint64_t *id = nullptr)
+	const Instance* Module::env_at(uint64_t parent, uint64_t *id)
 	{
 		if(!parent)
 			return nullptr;
@@ -23815,8 +21193,8 @@ struct Module: public interface::Module, public Interface
 
 	// A scene's: its own, else the root's; from says which ([KIT_SCENE_TREE]
 	// a scene's it is under before the root's, the nearest first: "scene")
-	const Instance* env_of(const ss_ &scene, uint64_t *id = nullptr,
-			const char **from = nullptr)
+	const Instance* Module::env_of(const ss_ &scene, uint64_t *id,
+			const char **from)
 	{
 		for(uint64_t h : scene_chain(scene))
 			if(const Instance *in = env_at(h, id)){
@@ -23829,7 +21207,7 @@ struct Module: public interface::Module, public Interface
 		return nullptr;
 	}
 
-	json::Value env_values(const Instance &in)
+	json::Value Module::env_values(const Instance &in)
 	{
 		json::Value v = params_of(in.type, &in);
 		const json::Value &set = in.state.get("set");
@@ -23842,20 +21220,11 @@ struct Module: public interface::Module, public Interface
 		return v;
 	}
 
-	// [KIT_ENV_INHERIT] Whether an environment's parameter is its own: the
-	// root's all, a scene's those set on it (its overrides) or by a signal
-	// (state.set); the rest the one's above
-	static bool env_own(uint64_t holder, const Instance &in, const ss_ &k)
-	{
-		return holder == 1 || in.overrides.count(k) ||
-				!in.state.get("set").get(k).is_undefined();
-	}
-
 	// [KIT_ENV_INHERIT] A scene's environment's values: each parameter the
 	// nearest environment's from the scene up that has it as its own, else
 	// the type's default; undefined with none. clock: the entity whose
 	// clock it runs on, the nearest with the time or day_minutes its own
-	json::Value env_merged(const ss_ &scene, uint64_t *clock = nullptr)
+	json::Value Module::env_merged(const ss_ &scene, uint64_t *clock)
 	{
 		uint64_t ck = 0;
 		const Instance *nearest = env_of(scene, &ck);
@@ -23884,7 +21253,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_ENV_INHERIT] A scene's environment entity's parameters it has
 	// from above, {name: value} (empty: the root's, or all its own)
-	json::Value env_inherited(const Entity &e, const Instance &in)
+	json::Value Module::env_inherited(const Entity &e, const Instance &in)
 	{
 		json::Value out = json::object();
 		auto s = m_entities.find(e.parent);
@@ -23902,7 +21271,7 @@ struct Module: public interface::Module, public Interface
 	// from the scene up that says other than inherit; inherit on the root's
 	// is fast_physical, no environment on the root cartoon.
 	// [KIT_ENV_INHERIT] a scene's counts where it is its own
-	ss_ env_lighting(const ss_ &scene)
+	ss_ Module::env_lighting(const ss_ &scene)
 	{
 		for(uint64_t h : scene_chain(scene)){
 			const Instance *in = env_at(h);
@@ -23916,38 +21285,9 @@ struct Module: public interface::Module, public Interface
 		return "cartoon";
 	}
 
-	double env_gravity(const ss_ &scene)
-	{
-		const json::Value g = env_merged(scene).get("gravity");
-		return g.is_number() && std::isfinite(g.as_number()) ?
-				std::max(0.0, std::min(10.0, g.as_number())) : 1;
-	}
-
-	// An environment's clock: from `base` hours at `at` (game µs), a day
-	// each `minutes`; started again as set_time's count or the time
-	// parameter changes
-	struct EnvClock
-	{
-		ss_ seq;
-		double base = 12, minutes = 0, last = -1;
-		int64_t at = 0;
-	};
-	std::map<uint64_t, EnvClock> m_env_clock;
-	sm_<ss_, ss_> m_env_sent, m_season_sent;
-	// A scene's season registry, by scene and season: the base registry's
-	// count it was made of, and it serialized ("": nothing to swap)
-	std::map<ss_, std::pair<size_t, ss_>> m_season_regs;
-
-	static double env_num(const json::Value &v, const char *k, double def)
-	{
-		const json::Value &x = v.get(k);
-		return x.is_number() && std::isfinite(x.as_number()) ?
-				x.as_number() : def;
-	}
-
 	// ([KIT_ENV_INHERIT] v a scene's merged values, id the entity whose
 	// clock: the time as v has it, set_time's count as id's has it)
-	EnvClock& env_clock(uint64_t id, const json::Value &v)
+	Module::EnvClock& Module::env_clock(uint64_t id, const json::Value &v)
 	{
 		EnvClock &c = m_env_clock[id];
 		const int64_t now = now_us();
@@ -23970,7 +21310,7 @@ struct Module: public interface::Module, public Interface
 		return c;
 	}
 
-	static double env_hours(const EnvClock &c, int64_t now)
+	double Module::env_hours(const EnvClock &c, int64_t now)
 	{
 		if(c.minutes <= 0)
 			return c.base;
@@ -23981,7 +21321,7 @@ struct Module: public interface::Module, public Interface
 
 	// What the clients of a scene are told: {"on"} with none, else the
 	// values, "from" (root or scene) and the time now
-	json::Value env_json(const ss_ &scene, ss_ *key = nullptr)
+	json::Value Module::env_json(const ss_ &scene, ss_ *key)
 	{
 		json::Value j = json::object();
 		uint64_t id = 0;
@@ -24014,7 +21354,7 @@ struct Module: public interface::Module, public Interface
 		return j;
 	}
 
-	void send_env(size_t peer)
+	void Module::send_env(size_t peer)
 	{
 		auto pi = m_peers.find(peer);
 		if(pi == m_peers.end())
@@ -24028,7 +21368,7 @@ struct Module: public interface::Module, public Interface
 
 	// Each tick: a scene's environment changed is told to its peers; the
 	// clocks' dawn (6) and dusk (18) run on_daytime, Running
-	void env_tick()
+	void Module::env_tick()
 	{
 		for(auto &sc : m_host.scenes){
 			const ss_ &scene = sc.first;
@@ -24080,7 +21420,7 @@ struct Module: public interface::Module, public Interface
 	// The season's registry to a scene's peers (-1: those not told it
 	// yet) or one peer: the base registry with the season textures of the
 	// materials that have them; "" swaps back
-	void send_season(const ss_ &scene, int64_t peer)
+	void Module::send_season(const ss_ &scene, int64_t peer)
 	{
 		const ss_ season = jstr(env_merged(scene), "season");
 		if(peer < 0 && m_season_sent[scene] == season)
@@ -24157,7 +21497,7 @@ struct Module: public interface::Module, public Interface
 
 	// The replacing provider: the first authored instance (by entity id)
 	// whose type has inventory = true; another is refused, logged once
-	void pick_provider()
+	void Module::pick_provider()
 	{
 		const uint64_t was = m_provider;
 		const size_t was_comp = m_provider_comp;
@@ -24191,7 +21531,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The replacing provider's instance, running (not disabled), or null
-	Instance* provider()
+	Instance* Module::provider()
 	{
 		auto it = m_entities.find(m_provider);
 		if(it == m_entities.end() || m_provider_comp >= it->second.comps.size())
@@ -24203,7 +21543,7 @@ struct Module: public interface::Module, public Interface
 	// A player's inventory ([KIT] stage 4d): the replacing provider, else
 	// their entity's own (Kit's kit/inventory), running; null for neither.
 	// id and comp: whose
-	Instance* provider_for(uint64_t player, uint64_t &id, size_t &comp)
+	Instance* Module::provider_for(uint64_t player, uint64_t &id, size_t &comp)
 	{
 		Instance *pv = provider();
 		if(pv){
@@ -24221,7 +21561,7 @@ struct Module: public interface::Module, public Interface
 
 	// A run's inventory calls done: the player's items as the provider
 	// lists them now, sent to their client
-	void got_items(const Entity &e, const ss_ &type, const ss_ &who,
+	void Module::got_items(const Entity &e, const ss_ &type, const ss_ &who,
 			const json::Value &items)
 	{
 		json::Value mine = json::object();
@@ -24251,14 +21591,7 @@ struct Module: public interface::Module, public Interface
 		send_items(who, mine);
 	}
 
-	// [KIT] stage 6a: the app's own inventory is the players' (Host::
-	// app_items), unless a component replaces it
-	bool app_items()
-	{
-		return m_host.app_items && !m_provider;
-	}
-
-	void set_items(const ss_ &player, const json::Value &items)
+	void Module::set_items(const ss_ &player, const json::Value &items)
 	{
 		json::Value mine = json::object();
 		if(items.is_object())
@@ -24272,7 +21605,7 @@ struct Module: public interface::Module, public Interface
 
 	// c:app(what, value) ([KIT] stage 6a): the app's own types' calls into
 	// its native code, the event kit:app; another author's refused
-	void app_call(const Entity &e, const ss_ &type, const ss_ &by,
+	void Module::app_call(const Entity &e, const ss_ &type, const ss_ &by,
 			const ss_ &who, const json::Value &call)
 	{
 		const ss_ what = jstr_at(call, 0);
@@ -24304,7 +21637,7 @@ struct Module: public interface::Module, public Interface
 	// inventory's ("items" of Kit's kit/inventory)
 	// simplified: under a replacing provider a client is sent its list
 	// only after a run that touched it, not as it joins
-	void send_items(const ss_ &who, json::Value mine = json::Value())
+	void Module::send_items(const ss_ &who, json::Value mine)
 	{
 		if(mine.is_undefined()){
 			auto it = m_players.find(who);
@@ -24326,7 +21659,7 @@ struct Module: public interface::Module, public Interface
 	// Whether an instance in the peer's scene grants them key ("dig" or
 	// "place") at the cell: its type's `grants` box holds the cell and its
 	// state's key is true
-	bool granted(size_t peer, const char *key, int x, int y, int z)
+	bool Module::granted(size_t peer, const char *key, int x, int y, int z)
 	{
 		auto pi = m_peers.find(peer);
 		// Stopped, the world is the start: only a builder changes it
@@ -24357,24 +21690,7 @@ struct Module: public interface::Module, public Interface
 		return false;
 	}
 
-	bool can_dig(size_t peer, int x, int y, int z)
-	{
-		SessionScope sc(*this, session_of_peer(peer));
-		return can_dig_u(peer, x, y, z);
-	}
-
-	bool can_dig_u(size_t peer, int x, int y, int z)
-	{
-		return allows(peer, "dig", x, y, z, nullptr);
-	}
-
-	uint64_t region_of(size_t peer, int x, int y, int z)
-	{
-		SessionScope sc(*this, session_of_peer(peer));
-		return region_of_u(peer, x, y, z);
-	}
-
-	uint64_t region_of_u(size_t peer, int x, int y, int z)
+	uint64_t Module::region_of_u(size_t peer, int x, int y, int z)
 	{
 		auto pi = m_peers.find(peer);
 		if(!m_hosted || pi == m_peers.end())
@@ -24383,31 +21699,9 @@ struct Module: public interface::Module, public Interface
 		return region_at(pi->second.scene, x, y, z, &re) ? re->id : 0;
 	}
 
-	bool can_place(size_t peer, int x, int y, int z)
-	{
-		SessionScope sc(*this, session_of_peer(peer));
-		return can_place_u(peer, x, y, z);
-	}
-
-	bool can_place_u(size_t peer, int x, int y, int z)
-	{
-		return allows(peer, "place", x, y, z, nullptr);
-	}
-
-	// ---- [KIT] stage 4j: regions
-
-	// A region's extent: its state's size while a signal resized it, else
-	// its parameter's
-	void region_extent(const Instance &in, const Type &t, int n[3])
-	{
-		const json::Value &sz = in.state.get("size");
-		extent(pos_ok(sz) ? sz : in.params.get(t.region), n,
-				MAX_REGION_EXTENT);
-	}
-
 	// The region deciding a cell of a scene: the smallest enabled one
 	// holding it (nullptr: none), and the entity it is on
-	const Instance *region_at(const ss_ &scene, int x, int y, int z,
+	const Instance *Module::region_at(const ss_ &scene, int x, int y, int z,
 			const Entity **on)
 	{
 		const Instance *best = nullptr;
@@ -24450,8 +21744,8 @@ struct Module: public interface::Module, public Interface
 	// Whether the peer is among a region's owners: "nobody", "builders"
 	// (edit rights), "team" (the members of the team the region `re` is
 	// under, [KIT_MINIGAMES_1]), or names (a list, or a text of them)
-	bool owns(size_t peer, const json::Value &owners,
-			const Entity *re = nullptr)
+	bool Module::owns(size_t peer, const json::Value &owners,
+			const Entity *re)
 	{
 		const Peer &p = m_peers[peer];
 		if(owners.is_string()){
@@ -24487,7 +21781,7 @@ struct Module: public interface::Module, public Interface
 	// (itself or the nearest one up its parents with a `team` type's
 	// instance), 0 none; whether a player's entity is among a team's
 	// members (its state's list of ids)
-	uint64_t team_over(const Entity &e)
+	uint64_t Module::team_over(const Entity &e)
 	{
 		const Entity *x = &e;
 		for(int i = 0; x && i <= MAX_NEST; i++){
@@ -24502,7 +21796,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_TEAM_JOIN_LEAVES_OTHERS] A player out of every team in the scene
 	// of the one they joined but it
-	void leave_teams(uint64_t player, const Entity &joined)
+	void Module::leave_teams(uint64_t player, const Entity &joined)
 	{
 		ss_ scene;
 		scene_of(joined, &scene);
@@ -24537,7 +21831,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	bool in_team(uint64_t player, uint64_t team)
+	bool Module::in_team(uint64_t player, uint64_t team)
 	{
 		auto it = m_entities.find(team);
 		if(!player || it == m_entities.end())
@@ -24554,7 +21848,7 @@ struct Module: public interface::Module, public Interface
 		return false;
 	}
 
-	static const char *refusal(const ss_ &action)
+	const char *Module::refusal(const ss_ &action)
 	{
 		return action == "dig" ? "Protected: no digging here" :
 				action == "place" ? "Protected: no placing here" :
@@ -24572,7 +21866,7 @@ struct Module: public interface::Module, public Interface
 	// rules, the owners' column or everyone else's. Outside every region
 	// digging and placing by the World's dig and place (terrain_rule()) or
 	// a type's grants, entering, pvp and damage yes. Edit mode is not in it
-	bool allows(size_t peer, const ss_ &action, int x, int y, int z, ss_ *why)
+	bool Module::allows(size_t peer, const ss_ &action, int x, int y, int z, ss_ *why)
 	{
 		SessionScope sc(*this, session_of_peer(peer));
 		if(!allows_u(peer, action, x, y, z, why))
@@ -24603,7 +21897,7 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	bool allows_u(size_t peer, const ss_ &action, int x, int y, int z, ss_ *why)
+	bool Module::allows_u(size_t peer, const ss_ &action, int x, int y, int z, ss_ *why)
 	{
 		auto pi = m_peers.find(peer);
 		const bool build = action == "dig" || action == "place";
@@ -24694,7 +21988,7 @@ struct Module: public interface::Module, public Interface
 	// the World's dig or place ("all", "builders" or "none") over the
 	// cells it covers (a finite map's area, an infinite one's all), none
 	// past a finite map's edge
-	ss_ terrain_rule(const ss_ &scene, const ss_ &action, int x, int z)
+	ss_ Module::terrain_rule(const ss_ &scene, const ss_ &action, int x, int z)
 	{
 		const World *w = world_named(scene);
 		if(!w || !w->world_applied.is_object() || !w->wp.in_map(x, z))
@@ -24704,7 +21998,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The World's rule, or a type's grants
-	bool terrain_allows(size_t peer, const ss_ &action, int x, int y, int z)
+	bool Module::terrain_allows(size_t peer, const ss_ &action, int x, int y, int z)
 	{
 		if(granted(peer, action.c_str(), x, y, z))
 			return true;
@@ -24716,7 +22010,7 @@ struct Module: public interface::Module, public Interface
 	// this round: its mark a build ('b') of a voxel, not a dig. Edits
 	// ('k': a builder's, or any with "Always keep builds") and a
 	// persistent world's (no marks) do not count
-	bool player_placed(const ss_ &scene, int x, int y, int z)
+	bool Module::player_placed(const ss_ &scene, int x, int y, int z)
 	{
 		auto si = m_host.scenes.find(scene);
 		if(si == m_host.scenes.end())
@@ -24739,7 +22033,7 @@ struct Module: public interface::Module, public Interface
 
 	// Who stands where they may not enter is put back where they last
 	// could (while Running, by an app that moves its players), and told
-	void check_regions()
+	void Module::check_regions()
 	{
 		if(!m_hosted || !m_session.running ||
 				(!m_host.moves_players && !m_host.controls))
@@ -24782,18 +22076,10 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	// A line shown to a peer ("kit:warning", a notification)
-	void tell(size_t peer, const ss_ &text)
-	{
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:warning", text);
-		});
-	}
-
 	// [KIT_HM_FREE] How many of a heightmap's sections are loaded, logged
 	// as it changes (a few ticks apart): only what was built and edited,
 	// none round a player for walking
-	void hm_sections_tick()
+	void Module::hm_sections_tick()
 	{
 		if(!m_w->hm_world || ++m_w->hm_ticks < 10)
 			return;
@@ -24813,7 +22099,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_HM_FREE] A heightmap's section an edit goes in: generated
 	// (all air) if not loaded; false elsewhere or past the map
 	// [KIT_SCENES] The World whose heightmap's voxels w is, null for none
-	World *hm_world_of(voxelworld::Instance *w)
+	World *Module::hm_world_of(voxelworld::Instance *w)
 	{
 		for(auto &x : m_worlds)
 			if(w && x.second.hm_world == w)
@@ -24821,7 +22107,7 @@ struct Module: public interface::Module, public Interface
 		return nullptr;
 	}
 
-	bool hm_section(voxelworld::Instance *w, const pv::Vector3DInt32 &p)
+	bool Module::hm_section(voxelworld::Instance *w, const pv::Vector3DInt32 &p)
 	{
 		if(w && !loaded(w, p) && lean_section(w, p))
 			return loaded(w, p);
@@ -24858,7 +22144,7 @@ struct Module: public interface::Module, public Interface
 	// simplified: a read of a cell far from every player sees it not
 	// loaded, as an infinite World's (an entity there reads no voxels);
 	// reading the start's through the SessionSource would take that away
-	bool lean_section(voxelworld::Instance *w, const pv::Vector3DInt32 &p)
+	bool Module::lean_section(voxelworld::Instance *w, const pv::Vector3DInt32 &p)
 	{
 		World *wd = nullptr;
 		for(auto &x : m_worlds)
@@ -24879,15 +22165,7 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	static pv::Vector3DInt16 section_of(voxelworld::Instance *w,
-			const pv::Vector3DInt32 &p)
-	{
-		const pv::Vector3DInt16 ss = w->get_section_size_voxels();
-		return pv::Vector3DInt16(div_floor(p.getX(), ss.getX()),
-				div_floor(p.getY(), ss.getY()), div_floor(p.getZ(), ss.getZ()));
-	}
-
-	static bool loaded(voxelworld::Instance *world, const pv::Vector3DInt32 &p)
+	bool Module::loaded(voxelworld::Instance *world, const pv::Vector3DInt32 &p)
 	{
 		const pv::Vector3DInt16 ss = world->get_section_size_voxels();
 		auto div = [](int32_t a, int b){
@@ -24902,8 +22180,8 @@ struct Module: public interface::Module, public Interface
 	// most, each a registered voxel's name; all written or, one refused,
 	// none (logged). [KIT_RTS] world: c:set_voxels_at's, the World's whole
 	// cells (of the entity's scene, as ever), no box
-	void set_voxels(const Entity &e, const Instance &in, const json::Value &vx,
-			const ss_ &by, char origin, bool world = false)
+	void Module::set_voxels(const Entity &e, const Instance &in, const json::Value &vx,
+			const ss_ &by, char origin, bool world)
 	{
 		pv::Vector3DInt32 o(0, 0, 0);
 		int n[3] = {0, 0, 0};
@@ -24970,7 +22248,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A voxel an instance sets: false if its section is not loaded yet
-	bool set_voxel(const Write &w)
+	bool Module::set_voxel(const Write &w)
 	{
 		bool done = true;
 		voxelworld::access(m_server, [&](voxelworld::Interface *ivw){
@@ -25011,8 +22289,8 @@ struct Module: public interface::Module, public Interface
 	// c:after(seconds, name, player): the instance's timer of that name and
 	// player set (again), or taken back (seconds < 0); MAX_TIMERS at most.
 	// from: when it counts from (0: now)
-	void set_timer(const Entity &e, Instance &in, const ss_ &name,
-			const ss_ &player, double s, const ss_ &by, int64_t from = 0)
+	void Module::set_timer(const Entity &e, Instance &in, const ss_ &name,
+			const ss_ &player, double s, const ss_ &by, int64_t from)
 	{
 		auto it = std::find_if(in.timers.begin(), in.timers.end(),
 				[&](const Instance::Timer &t){
@@ -25042,7 +22320,7 @@ struct Module: public interface::Module, public Interface
 	// Timers due on the game's clock: on_timer(c, name, player), as by
 	// whoever set it off ([KIT_PAUSE_ALONE] none in a paused scene: its
 	// wake moves them on)
-	void run_timers()
+	void Module::run_timers()
 	{
 		const int64_t now = now_us();
 		for(auto &p : m_entities){
@@ -25096,7 +22374,7 @@ struct Module: public interface::Module, public Interface
 	// M.look_poly), a sphere of equal
 	// sides. simplified: a wedge and a sphere of unequal sides are their
 	// boxes. False: it has no look
-	bool look_zone(const Entity &e, ZoneShape &z)
+	bool Module::look_zone(const Entity &e, ZoneShape &z)
 	{
 		for(const Instance &in : e.comps){
 			const json::Value &d = m_types[in.type].decl.get("look");
@@ -25217,11 +22495,7 @@ struct Module: public interface::Module, public Interface
 		return false;
 	}
 
-	// [KIT_ZONE_SHAPES] A movement's s.spheres: {x, y, z, r} from the feet
-	// (s.pos) along the world's axes, MAX_BODY_SPHERES at most (the rest
-	// dropped), each within 16 m of the feet, r 0.01 to 8; a bad one dropped
-	static const unsigned MAX_BODY_SPHERES = 8;
-	static void body_spheres(const json::Value &v, sv_<std::array<double, 4>> &out)
+	void Module::body_spheres(const json::Value &v, sv_<std::array<double, 4>> &out)
 	{
 		for(unsigned i = 0; v.is_array() && i < v.size() &&
 				out.size() < MAX_BODY_SPHERES; i++){
@@ -25242,7 +22516,7 @@ struct Module: public interface::Module, public Interface
 	// spheres (s.spheres), else a walker's body box (the movement's zone =
 	// "box": {r, h} from the feet, a hair in), else its point as before (a
 	// seat's holder, a body not put, an app's own movement)
-	BodyShape body_shape(size_t peer, const Peer &p)
+	Module::BodyShape Module::body_shape(size_t peer, const Peer &p)
 	{
 		BodyShape s;
 		for(int k = 0; k < 3; k++)
@@ -25278,7 +22552,7 @@ struct Module: public interface::Module, public Interface
 	// A zone's shape now (zone_meets() meets it); false: nobody is in it
 	// ([KIT_ZONE_SHAPES] a look zone with no look, or under a kit/parallax
 	// layer)
-	bool zone_shape(const Entity &e, const Instance &in, ZoneShape &z)
+	bool Module::zone_shape(const Entity &e, const Instance &in, ZoneShape &z)
 	{
 		const Type &t = m_types[in.type];
 		if(t.zone == "look")
@@ -25309,7 +22583,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_ZONE_SHAPES] get_state's: a zone's kind (box: a position
 	// parameter's cells; look) and its shape now, its bounds in the world
-	json::Value zone_json(const Entity &e, const Instance &in)
+	json::Value Module::zone_json(const Entity &e, const Instance &in)
 	{
 		json::Value o = json::object();
 		ZoneShape z;
@@ -25365,7 +22639,7 @@ struct Module: public interface::Module, public Interface
 	// server is leaving the zone, and joining inside one enters it (4d's
 	// answer, user 2026-10-30: a scoring zone guards re-entry itself); so
 	// is a restart: those not back yet leave
-	void check_zones()
+	void Module::check_zones()
 	{
 		// [KIT_AIRSHIPS] stage 5: the ships touching a deadly kit/trigger_zone
 		// (lost after the scan)
@@ -25484,7 +22758,7 @@ struct Module: public interface::Module, public Interface
 
 	// A reach goal's via a seat on a ship, held: who of `now` (a zone's, by
 	// entity id or "bot:<id>") is aboard that ship counts as its holder
-	void via_holder(const Instance &in, std::set<ss_> &now)
+	void Module::via_holder(const Instance &in, std::set<ss_> &now)
 	{
 		const json::Value &rv = in.params.get("via");
 		auto si = rv.is_number() && rv.as_number() >= 2 ?
@@ -25516,7 +22790,7 @@ struct Module: public interface::Module, public Interface
 
 	// The ships (free objects with kit/hull) in a scene with a corner of their
 	// boxes' bounds, or their middle, in a box (a zone's)
-	void ships_in_box(uint64_t zone, const ss_ &scene, const double o[3], const Turn &q,
+	void Module::ships_in_box(uint64_t zone, const ss_ &scene, const double o[3], const Turn &q,
 			const int n[3], sv_<std::pair<uint64_t, uint64_t>> &out)
 	{
 		for(auto &f : m_free_objects){
@@ -25554,7 +22828,7 @@ struct Module: public interface::Module, public Interface
 
 	// A player placed for the first time (or as another name): Running,
 	// through the round's start (round_join); and their items
-	void joined(size_t peer)
+	void Module::joined(size_t peer)
 	{
 		const Peer &p = m_peers[peer];
 		log_i(MODULE, "%s joined %s as entity %s", cs(p.name), cs(p.scene),
@@ -25595,7 +22869,7 @@ struct Module: public interface::Module, public Interface
 			send_state(peer);
 	}
 
-	void on_tick(const interface::TickEvent &event)
+	void Module::on_tick(const interface::TickEvent &event)
 	{
 		// [KIT_AGENTS] an agent idle so long leaves
 		for(auto it = m_agents.begin(); it != m_agents.end();){
@@ -25668,32 +22942,7 @@ struct Module: public interface::Module, public Interface
 		rec_tick(tick_us);
 	}
 
-	// [KIT_CROWD_CHECK] BUILDAT_KIT_METER=1: a line every 5 s of the ticks'
-	// gaps, Kit's own time in a tick and the box's meter spent of a tick's
-	// budget (the rounds' together, so over 100 % with sessions), each mean
-	// and worst, and the bodies and drives stepped (util/kit_crowd_check.sh)
-	struct Meter {
-		int64_t spent = 0, budget = 0, since = 0, last = 0, n = 0, gaps = 0;
-		int64_t gap_sum = 0, gap_max = 0, own_sum = 0, own_max = 0;
-		double pct_sum = 0, pct_max = 0;
-	} m_meter;
-	const bool m_meter_on = getenv("BUILDAT_KIT_METER") &&
-			getenv("BUILDAT_KIT_METER")[0] == '1';
-	// [KIT_ENT_PERF] the tick's phases on the meter's "phases:" line: wall ms a
-	// tick each (the player's own steps step_bodies, the drives' step_drives)
-	enum Phase { PH_SYNC, PH_BODIES, PH_MINDS, PH_DRIVES, PH_TRACKS, PH_SHOTS,
-		PH_QUEUE, PH_FOG, PH_N };
-	int64_t m_phase_us[PH_N] = {};
-	struct PhaseTimer
-	{
-		int64_t *at;
-		int64_t t0;
-		PhaseTimer(Module &m, Phase p): at(m.m_meter_on ? &m.m_phase_us[p] : nullptr),
-				t0(at ? interface::os::time_us() : 0){}
-		~PhaseTimer(){ if(at) *at += interface::os::time_us() - t0; }
-	};
-
-	void meter_tick(int64_t t0)
+	void Module::meter_tick(int64_t t0)
 	{
 		Meter &m = m_meter;
 		const int64_t now = interface::os::time_us();
@@ -25745,85 +22994,8 @@ struct Module: public interface::Module, public Interface
 		m.last = t0;
 	}
 
-	// ---- [KIT_PLAYTEST_REC] **Playtest recording for agents**: the play of
-	// a player with edit rights (not an agent's, the server's camera's or a
-	// bot's) recorded as one timeline a connection, typed rows {t (seconds
-	// from its start), kind, ...}:
-	//   session  start (player, scene), client (platform, screen, input:
-	//            the client's word; [KIT_PLAYTEST_REC_2] its GPU, OS, browser
-	//            and the settings a frame's cost follows), end
-	//   pos      the body's position, speed and scene, 1 Hz (a body that
-	//            stays: every 10 s)
-	//   event    emit (an output emitted by them), ui and menu (a kit/ui
-	//            button's or a pause menu action's press), scene (a switch),
-	//            edit (into the tools or out: no pos rows while in them)
-	//   perf     the client's every 5 s: median and 5th-percentile fps, the
-	//            worst frame (ms, where), with the server's tick gaps over the
-	//            last 5 s; [KIT_PLAYTEST_REC_2] draw calls, triangles, Kit's
-	//            Lua ms a frame, the 3D's size, and the seconds at the idle
-	//            rate (buildat.idle_rate()), which the figures leave out
-	//   error    client_part (theirs), type (a handler of their session's
-	//            failing), budget (one past the box's), movement (their body's)
-	//   mark     their note, where, and the picture their client drew then
-	// A later kind is another row. Kept in the game's save, store "playtest":
-	// "h/<id>" a session's head (its summary's fields), "r/<id>/<n>" its rows
-	// as JSON lines a flush (every 10 s and at its end), "p/<id>/<k>" a mark's
-	// PNG. REC_CAP bytes a game (BUILDAT_KIT_REC_CAP), the oldest sessions
-	// dropped first; none past 7 days. get_session reads them.
-	// simplified: rights are looked at as the recording starts (one that
-	// loses them is recorded to the end); an emit or error again within its
-	// window adds to its row's n; the server's stalls are its tick gaps (a
-	// span of its own, not the client's exact 5 s)
-	static constexpr int64_t REC_CAP = 1 << 20, REC_DAYS_S = 7 * 24 * 3600;
-	static constexpr size_t REC_PICTURE_MAX = 256 * 1024;
-	struct Rec {
-		int64_t id = 0, t0 = 0, sampled = 0, written = 0, flushed = 0;
-		int64_t perf_at = 0, mark_at = 0;
-		ss_ player, by, scene;
-		uint64_t session = 0;
-		double pos[3] = {0, 0, 0};
-		bool has_pos = false, full = false, editing = false;
-		sv_<json::Value> rows; // not stored yet
-		std::map<ss_, std::pair<size_t, int64_t>> merge; // key: row, time_us
-		int64_t chunks = 0, pictures = 0;
-		json::Value head = json::object();
-		std::set<ss_> scenes;
-		sv_<double> fps;
-		// [KIT_PLAYTEST_REC_2] the perf rows' draw calls, triangles and Kit
-		// ms (their medians the head's), the idle seconds summed
-		sv_<double> draws, tris, kit_ms;
-		double idle_s = 0;
-		bool idle_known = false; // (a client that leaves idle frames out)
-	};
-	std::map<size_t, Rec> m_recs; // by peer
-	std::map<size_t, int64_t> m_rec_later; // not recorded: looked at again then
-	std::map<int64_t, int64_t> m_rec_bytes; // stored sessions' bytes, by id
-	bool m_rec_loaded = false;
-	int64_t m_rec_next = 1, m_rec_flush_at = 0;
-	// The tick gaps: this span's and the last span's (ms)
-	int64_t m_rec_gap_last = 0, m_rec_gap_since = 0, m_rec_gap_n = 0;
-	double m_rec_gap_sum = 0, m_rec_gap_max = 0, m_rec_gap_mean_was = 0,
-			m_rec_gap_max_was = 0;
-
-	storage::Store* rec_store()
-	{
-		return m_hosted && m_host.save ? m_host.save->store("playtest") : nullptr;
-	}
-	static int64_t rec_cap()
-	{
-		const char *e = getenv("BUILDAT_KIT_REC_CAP");
-		const int64_t c = e ? atoll(e) : 0;
-		return c > 0 ? c : (int64_t)REC_CAP;
-	}
-	static ss_ rec_key(const char *what, int64_t id)
-	{
-		char b[32];
-		snprintf(b, sizeof b, "%s/%08lld", what, (long long)id);
-		return b;
-	}
-
 	// The stored sessions' sizes and the next id, read once
-	void rec_load()
+	void Module::rec_load()
 	{
 		storage::Store *st = rec_store();
 		if(m_rec_loaded || !st)
@@ -25842,7 +23014,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A session's rows gone from the store
-	void rec_drop(int64_t id, const char *why)
+	void Module::rec_drop(int64_t id, const char *why)
 	{
 		storage::Store *st = rec_store();
 		if(!st)
@@ -25856,7 +23028,7 @@ struct Module: public interface::Module, public Interface
 		m_rec_bytes.erase(id);
 	}
 
-	bool rec_live(int64_t id)
+	bool Module::rec_live(int64_t id)
 	{
 		for(auto &r : m_recs)
 			if(r.second.id == id)
@@ -25867,7 +23039,7 @@ struct Module: public interface::Module, public Interface
 	// The game's store within its cap and its days: the oldest sessions
 	// dropped (never a live one nor the newest); live ones over it alone
 	// stop recording
-	void rec_trim()
+	void Module::rec_trim()
 	{
 		storage::Store *st = rec_store();
 		if(!st)
@@ -25910,14 +23082,9 @@ struct Module: public interface::Module, public Interface
 				}
 	}
 
-	double rec_t(const Rec &r)
-	{
-		return round1((interface::os::time_us() - r.t0) / 1e6);
-	}
-
 	// A row; one of the same key within window_us of its first adds to its n
-	void rec_add(Rec &r, json::Value row, const ss_ &key = "",
-			int64_t window_us = 0)
+	void Module::rec_add(Rec &r, json::Value row, const ss_ &key,
+			int64_t window_us)
 	{
 		const int64_t now = interface::os::time_us();
 		if(!key.empty()){
@@ -25948,7 +23115,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// Its rows since the last flush stored, and its head
-	void rec_flush(Rec &r)
+	void Module::rec_flush(Rec &r)
 	{
 		storage::Store *st = rec_store();
 		if(!st)
@@ -26005,7 +23172,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The body's place and scene (in its session's scope)
-	bool rec_body(size_t peer, double pos[3], ss_ &scene)
+	bool Module::rec_body(size_t peer, double pos[3], ss_ &scene)
 	{
 		auto pi = m_peers.find(peer);
 		if(pi == m_peers.end())
@@ -26021,7 +23188,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// Each round's tick: its builders' recordings started, their places
-	void rec_round()
+	void Module::rec_round()
 	{
 		const int64_t now = interface::os::time_us();
 		for(auto &pp : m_peers){
@@ -26105,7 +23272,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The server's tick: its gaps measured, the recordings flushed
-	void rec_tick(int64_t t0)
+	void Module::rec_tick(int64_t t0)
 	{
 		if(m_rec_gap_last){
 			const double g = (t0 - m_rec_gap_last) / 1e3;
@@ -26127,7 +23294,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// Their connection's end: the session's
-	void rec_end(size_t peer)
+	void Module::rec_end(size_t peer)
 	{
 		m_rec_later.erase(peer);
 		auto ri = m_recs.find(peer);
@@ -26147,7 +23314,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_PLAYTEST_REC_2] A head's client: "Firefox 145, Windows NT 10.0,
 	// ANGLE (...) (GLES3)", what it has of them
-	static ss_ rec_client_text(const json::Value &h)
+	ss_ Module::rec_client_text(const json::Value &h)
 	{
 		ss_ s;
 		for(const char *k : {"browser", "os", "renderer"})
@@ -26158,14 +23325,8 @@ struct Module: public interface::Module, public Interface
 		return s.empty() ? "an unnamed GPU" : s;
 	}
 
-	Rec* rec_of(size_t peer)
-	{
-		auto ri = m_recs.find(peer);
-		return ri == m_recs.end() ? nullptr : &ri->second;
-	}
-
 	// An output emitted by `by` in this round
-	void rec_emit(const ss_ &by, const Entity &e, const ss_ &output,
+	void Module::rec_emit(const ss_ &by, const Entity &e, const ss_ &output,
 			const json::Value &value)
 	{
 		for(auto &rp : m_recs){
@@ -26188,7 +23349,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// An error: to peer's recording, or (peer 0) every one in this round
-	void rec_error(size_t peer, const ss_ &what, uint64_t entity,
+	void Module::rec_error(size_t peer, const ss_ &what, uint64_t entity,
 			const ss_ &type, const ss_ &handler, const ss_ &error)
 	{
 		json::Value row = json::object();
@@ -26215,7 +23376,7 @@ struct Module: public interface::Module, public Interface
 	// perf row of idle time alone has no fps. Each checked alone: a number
 	// clamped, a text cut and its control characters made spaces, one
 	// missing or of another type left out
-	void on_rec(const network::Packet &packet)
+	void Module::on_rec(const network::Packet &packet)
 	{
 		Rec *r = rec_of(packet.sender);
 		const json::Value j = packet.data.size() <= 2048 ?
@@ -26361,7 +23522,7 @@ struct Module: public interface::Module, public Interface
 	// "kit:mark" from a recorded client: "<{note}>\n<PNG>" (or no PNG): the
 	// note, where its body is and the picture (REC_PICTURE_MAX bytes, 1024x768
 	// at most, decoded and made anew)
-	void on_mark(const network::Packet &packet)
+	void Module::on_mark(const network::Packet &packet)
 	{
 		const size_t peer = packet.sender;
 		Rec *r = rec_of(peer);
@@ -26436,9 +23597,7 @@ struct Module: public interface::Module, public Interface
 		rec_flush(*r);
 	}
 
-	// get_session {player, session, kinds, since}
-	sv_<ss_> m_mcp_pngs; // a synchronous answer's pictures
-	ss_ agent_session(const json::Value &a, bool &failed)
+	ss_ Module::agent_session(const json::Value &a, bool &failed)
 	{
 		failed = true;
 		storage::Store *st = rec_store();
@@ -26583,7 +23742,7 @@ struct Module: public interface::Module, public Interface
 	// session's has no copies or start of its own to write
 	// simplified: each session runs its round with a tick's whole budget
 	// (MAX_SESSIONS of them at most), not a share of one
-	void tick_round(std::deque<Write> &writes)
+	void Module::tick_round(std::deque<Write> &writes)
 	{
 		m_scan_gen++; // [KIT_ENT_PERF] (packets, edits between ticks)
 		pause_tick(); // [KIT_PAUSE_ALONE]
@@ -26727,17 +23886,7 @@ struct Module: public interface::Module, public Interface
 		send_costs(budget);
 	}
 
-	// ---- Costs ([KIT] stage 4l): what each instance spent of the meter,
-	// over COST_WINDOW_US, as a share of Kit's budget for that time (a
-	// tick's budget times the ticks); sent to the builders ("kit:costs"
-	// {"entities": {id: percent}, "types": {type: the average of its
-	// instances}}): the inspector shows the selected entity's, the palette
-	// an armed type's. simplified: the runs only, not a body's steps
-	int64_t m_cost_since = 0;
-	int64_t m_cost_budget = 0;
-	json::Value m_costs = json::object();
-
-	void send_costs(int64_t tick_budget)
+	void Module::send_costs(int64_t tick_budget)
 	{
 		const int64_t now = interface::os::time_us();
 		if(!m_cost_since)
@@ -26779,84 +23928,9 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	// ---- [KIT] stage 4h: the players' controls (Host::controls). Each
-	// placed player has a body that a movement type steps (kit/walker; a
-	// seat's own while they hold it: kit/car, kit/ball): `movement` says
-	// its body, `step(s, i, dt, w, p)` its steps, in the box on this side
-	// and in the client's own Lua for its prediction, both with
-	// client_lua/move.lua's world. The client sends its inputs numbered
-	// ("kit:input"), each one step at the movement's rate; the server steps
-	// those it gets, no more than the clock allows, within the tick's
-	// budget, and answers the state after the last ("kit:body", the input
-	// it ends with); the client takes it and steps again those it sent
-	// since (hillclimb's prediction). A put ("kit:body" with put) starts
-	// it over. The camera, the pointer, the effects and the movement each
-	// player has come in "kit:controls" (controls_for()), sent again as
-	// they change.
-	struct Body
-	{
-		bool put = false;
-		ss_ type; // the movement stepping it now
-		json::Value params = json::object();
-		json::Value state = json::object();
-		ss_ state_json = "{}";
-		uint32_t ack = 0; // the last input stepped
-		std::deque<std::pair<uint32_t, ss_>> inputs; // each a Lua literal
-		double allowance = 0;
-		int64_t last_us = 0;
-		int64_t puts = 0;
-		double home[3] = {0, 0, 0}; // the last put's cell
-		uint64_t seat = 0; // the seat held (an entity, 0: none)
-		// [KIT_VEHICLE_MOVEMENTS] the steered vehicle it rides (0: none; a seat on
-		// one that is not steered here moves it by this body's steps)
-		uint64_t ride = 0;
-		bool failed = false; // a step's error logged
-		// [KIT_ENT_PERF_2] its steps past the box's budget: throttled (was
-		// [KIT_PLANE] stage 4's stop till a put or the type's next version)
-		Throttle th;
-		// [KIT_PLANE] stage 4: s.pose last set on the player's node ("kit_mpose")
-		ss_ mpose_sent;
-		// [KIT_TOOLS_1] the last input's yaw (degrees from +z toward +x):
-		// a hit's knockback where nothing else gives its direction
-		double look_yaw = 0;
-		// [KIT_CTF] c:speed's factor on the movement's `speed`
-		double speed = 1;
-		// [KIT_BODY_VARS] c:body_var's values: the state's `vars` (with_vars())
-		json::Value vars = json::object();
-		// [KIT_MOVE_DRAW] the keys set {public = true} (key: true), every
-		// client's draw's s.vars; on the player's node as "kit_mvars" as last set
-		json::Value pub = json::object();
-		ss_ mvars_sent;
-		// [KIT_PLAYER_MODEL] the last input's view pitch (degrees, down
-		// positive), the client's count of its swings and its digging (1)
-		// or not; the pose last set on the player's node
-		double look_pitch = 0, swings = 0, dig = 0;
-		ss_ pose_sent;
-		// [KIT_PUT_COUNTED_CORRECTION] Play and Stop move what is under a body
-		// before its client hears of it: the acks until then say "settle", a
-		// difference the client takes without counting a correction.
-		// simplified: a fixed time (SETTLE_US); a tick the client acknowledges
-		// would end it exactly
-		int64_t settle_until = 0;
-		// [KIT_PLANE] the z it is held at (plane_depth(); NaN: kit/controls'
-		// plane is none); [KIT_TOP_DOWN] plane_h: a level plane's y (plane_of())
-		double plane_z = NAN;
-		bool plane_h = false;
-		// [KIT_RTS] kit/controls' camera "rts": a camera alone, no body (no
-		// movement stepped, not drawn, not hit, in no zone)
-		bool camera = false;
-	};
-	static constexpr int64_t SETTLE_US = 500000;
-	// [KIT_RTS] Whether a player is a camera alone (Body::camera)
-	bool camera_only(uint64_t player)
-	{
-		const size_t p = player ? peer_of_player(player) : 0;
-		auto bi = p ? m_bodies.find(p) : m_bodies.end();
-		return bi != m_bodies.end() && bi->second.camera;
-	}
 	// [KIT_BODY_VARS] The state's `vars` the body's own (a step's change to them
 	// undone; none: no key), state_json with it
-	void with_vars(Body &b)
+	void Module::with_vars(Body &b)
 	{
 		if(!b.state.is_object() || (!b.vars.size() &&
 				b.state.get("vars").is_undefined()))
@@ -26867,39 +23941,9 @@ struct Module: public interface::Module, public Interface
 			b.state.del_key("vars");
 		b.state_json = json_exact(b.state);
 	}
-	ss_ settle_json(const Body &b) const
-	{
-		return interface::os::time_us() < b.settle_until ? ",\"settle\":true" : "";
-	}
-	void settle_bodies()
-	{
-		for(auto &bp : m_bodies)
-			bp.second.settle_until = interface::os::time_us() + SETTLE_US;
-	}
-	std::map<size_t, Body> m_bodies;
-	sm_<size_t, ss_> m_controls_sent;
-	// [KIT_MOVING_OBJECTS] when each peer last got the shared time (time_us)
-	sm_<size_t, int64_t> m_clock_sent;
-	// Vehicles moved in play, where they were: back at Stop
-	std::map<uint64_t, std::array<double, 6>> m_seat_home;
-	// [KIT_CARRY_ATTACH] Entities on players (c:attach): the player, the
-	// bone ("" the feet, "head", "body", "hand"), the offset (m, in the
-	// body's turn), the node told and when it was last placed
-	struct Attach
-	{
-		uint64_t player = 0;
-		ss_ bone;
-		double off[3] = {0, 0, 0};
-		uint32_t told = 0;
-		int64_t at_us = 0;
-	};
-	std::map<uint64_t, Attach> m_attached;
-
-	static const int MAX_INPUTS = 120; // queued, a body
-	static const int BATCH = 8; // inputs a step request
 
 	// A movement type: its file's `movement` and a step
-	bool is_movement(const ss_ &type)
+	bool Module::is_movement(const ss_ &type)
 	{
 		ss_ why;
 		if(type.empty() || !load_type(type, why))
@@ -26915,7 +23959,7 @@ struct Module: public interface::Module, public Interface
 	// play)
 	// simplified: an empty world; a step slow only with much round it is stopped
 	// in play (step_bodies)
-	bool steps_tried(const ss_ &name, ss_ &why)
+	bool Module::steps_tried(const ss_ &name, ss_ &why)
 	{
 		ss_ o = "Sreturn {type=";
 		lua_lit(json::Value(name), o);
@@ -26939,7 +23983,7 @@ struct Module: public interface::Module, public Interface
 	// choices_from "movements" (kit/controls' movement) "none" or a type stepping
 	// players (not a creature's, not a course's). Not checked at a load: a movement
 	// gone would refuse the whole composition (the players then stand)
-	ss_ check_set_param(const json::Value &decl, const json::Value &v)
+	ss_ Module::check_set_param(const json::Value &decl, const json::Value &v)
 	{
 		const ss_ bad = check_param(decl, v);
 		if(!bad.empty() || jstr(decl, "choices_from") != "movements" ||
@@ -26956,7 +24000,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// [KIT_COMPONENTS] An entity's one movement (nullptr: none)
-	const Instance* movement_on(const Entity &e)
+	const Instance* Module::movement_on(const Entity &e)
 	{
 		for(const Instance &in : e.comps)
 			if(is_movement(in.type))
@@ -26966,7 +24010,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_VEHICLE_MOVEMENTS] What a seat drives: the nearest of it and what it is
 	// under with a movement, not a course's (nullptr: none)
-	Entity* vehicle_of(const Entity &seat)
+	Entity* Module::vehicle_of(const Entity &seat)
 	{
 		auto it = m_entities.find(seat.id);
 		for(int depth = 0; it != m_entities.end() && depth <= MAX_NEST + 2; depth++){
@@ -26977,22 +24021,11 @@ struct Module: public interface::Module, public Interface
 		}
 		return nullptr;
 	}
-	Entity* vehicle_of(uint64_t seat)
-	{
-		auto it = m_entities.find(seat);
-		return it == m_entities.end() ? nullptr : vehicle_of(it->second);
-	}
-
-	// The first instance of a type on the app root (nullptr: none)
-	const Instance* root_instance(const ss_ &type)
-	{
-		return scene_instance(type, "");
-	}
 
 	// [KIT_SCENE_TREE] Where a scene's game-wide types are looked up: the
 	// scene, each scene it is under (the nearest first), the app root (1)
 	// last; "" or no such scene: the root alone
-	sv_<uint64_t> scene_chain(const ss_ &scene)
+	sv_<uint64_t> Module::scene_chain(const ss_ &scene)
 	{
 		sv_<uint64_t> out;
 		uint64_t id = scene_id(scene);
@@ -27013,8 +24046,8 @@ struct Module: public interface::Module, public Interface
 	// under the scene with no position (placed "on": "scene"), else under each
 	// scene it is under, the app root's last; the first of them there.
 	// nullptr: none. holder, comp: its entity and index
-	const Instance* scene_instance(const ss_ &type, const ss_ &scene,
-			uint64_t *holder = nullptr, size_t *comp = nullptr)
+	const Instance* Module::scene_instance(const ss_ &type, const ss_ &scene,
+			uint64_t *holder, size_t *comp)
 	{
 		const sv_<uint64_t> chain = scene_chain(scene);
 		const Instance *best = nullptr;
@@ -27045,7 +24078,7 @@ struct Module: public interface::Module, public Interface
 	// An instance's parameters over its type's defaults (nullptr: the
 	// defaults), as the client gets them (JSON's own precision), so both
 	// sides step with the same
-	json::Value params_of(const ss_ &type, const Instance *in)
+	json::Value Module::params_of(const ss_ &type, const Instance *in)
 	{
 		json::Value out = json::object();
 		const json::Value &pd = m_types[type].decl.get("params");
@@ -27061,7 +24094,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_SCENE_TREE] scene's: its nearest kit/controls ("": the root's)
 	// ([KIT_PLAYER_PARAMS] c:set_param's over its row's, everyone's and the
 	// player's own)
-	json::Value controls_params(const ss_ &scene = "", uint64_t player = 0)
+	json::Value Module::controls_params(const ss_ &scene, uint64_t player)
 	{
 		ss_ why;
 		if(!load_type("kit/controls", why))
@@ -27081,7 +24114,7 @@ struct Module: public interface::Module, public Interface
 	// simplified: one plane a scene; a team's pad at another depth has its players
 	// put onto this one (zones of their own are [KIT_PLANE]'s later stage)
 	// [KIT_TOP_DOWN] k: the axis (1: a level plane's y, the spawn cell's middle)
-	double plane_depth(const ss_ &scene, int k = 2)
+	double Module::plane_depth(const ss_ &scene, int k)
 	{
 		uint64_t best = 0;
 		double z = 0;
@@ -27108,19 +24141,9 @@ struct Module: public interface::Module, public Interface
 		return std::floor(z + 0.5);
 	}
 
-	// [KIT_TOP_DOWN] kit/controls' plane in a scene: the coordinate it holds
-	// (vertical: plane_depth()'s z; horizontal: the spawn cell's middle y, the
-	// feet held at that cell's bottom), NaN: none; *h: level
-	double plane_of(const ss_ &scene, bool *h)
-	{
-		const ss_ p = jstr(controls_params(scene), "plane");
-		*h = p == "horizontal";
-		return p == "vertical" || *h ? plane_depth(scene, *h ? 1 : 2) : NAN;
-	}
-
 	// The movement a body has: its seat's, else the controls' choice
 	// ([KIT_PLAYER_PARAMS] player: their entity, their own parameters over)
-	void body_movement(Body &b, ss_ &type, json::Value &params,
+	void Module::body_movement(Body &b, ss_ &type, json::Value &params,
 			const ss_ &scene, uint64_t player)
 	{
 		body_movement_of(b, type, params, scene, player);
@@ -27136,7 +24159,7 @@ struct Module: public interface::Module, public Interface
 	// Its players are held where they are (no movement, as kit/controls'
 	// "none"), not dropped into a fall that meets nothing; a spawner (a
 	// level of polygons or objects) walks them as ever
-	bool scene_holds(const ss_ &scene)
+	bool Module::scene_holds(const ss_ &scene)
 	{
 		const World *w = world_named(scene);
 		if(!w || !w->world_scene || !w->wp.none())
@@ -27158,7 +24181,7 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	void body_movement_of(Body &b, ss_ &type, json::Value &params,
+	void Module::body_movement_of(Body &b, ss_ &type, json::Value &params,
 			const ss_ &scene, uint64_t player)
 	{
 		// [KIT_VEHICLE_MOVEMENTS] the vehicle's, a seat's or what it is on; play's
@@ -27198,25 +24221,10 @@ struct Module: public interface::Module, public Interface
 		params = json::load_string(params.stringify().c_str());
 	}
 
-	static double num(const json::Value &v, const char *k, double def,
-			double lo, double hi)
-	{
-		const json::Value &x = v.get(k);
-		const double d = x.is_number() ? x.as_number() : def;
-		return std::isfinite(d) ? std::max(lo, std::min(hi, d)) : def;
-	}
-
-	// The movement's body: {r, h, eye}
-	json::Value body_decl(const ss_ &type)
-	{
-		const json::Value &m = m_types[type].decl.get("movement");
-		return m.get("body").is_object() ? m.get("body") : json::object();
-	}
-
 	// The voxels' friction and surface ([KIT] stage 4g's properties: Kit's
 	// set's and the builders' types), those other than friction 1 and no
 	// surface
-	json::Value voxel_extra()
+	json::Value Module::voxel_extra()
 	{
 		json::Value out = json::object();
 		for(auto &r : m_registered){
@@ -27235,7 +24243,7 @@ struct Module: public interface::Module, public Interface
 	// What a peer's client controls with: the camera, the pointer, the
 	// effects and the signals for them, the movement (its source, its
 	// parameters, its body) and the seat
-	json::Value controls_for(size_t peer)
+	json::Value Module::controls_for(size_t peer)
 	{
 		WorldScope ws(m_w, world_of_peer(peer));
 		json::Value c = json::object();
@@ -27350,7 +24358,7 @@ struct Module: public interface::Module, public Interface
 		return c;
 	}
 
-	bool any_moving()
+	bool Module::any_moving()
 	{
 		for(auto &f : m_free_objects){
 			auto it = m_entities.find(f.first);
@@ -27360,7 +24368,7 @@ struct Module: public interface::Module, public Interface
 		return false;
 	}
 
-	void send_controls()
+	void Module::send_controls()
 	{
 		if(!m_host.controls)
 			return;
@@ -27414,7 +24422,7 @@ struct Module: public interface::Module, public Interface
 	// has it), sent as it changes; ui.lua draws them over the show's.
 	// simplified: the top level of `ui` alone ("param:" in its `when` stays the
 	// row's); a client part's e.params (client_params) stay the rows'
-	void send_player_params()
+	void Module::send_player_params()
 	{
 		for(auto &p : m_peers){
 			Peer &pe = p.second;
@@ -27463,20 +24471,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	// ---- [MUSIC_SYNTH] kit/music: each player's song, played by their client
-	// (client_lua/music.lua) from the audio thread
-
-	// A round's kit/music entities (looked for once a second) and when each
-	// went on (motion_t()), by the session
-	struct MusicSession
-	{
-		int64_t scanned = 0;
-		sv_<uint64_t> ids;
-		std::map<uint64_t, double> t0;
-	};
-	std::map<uint64_t, MusicSession> m_music;
-
-	static const Instance* music_of(const Entity &e)
+	const Instance* Module::music_of(const Entity &e)
 	{
 		for(const Instance &in : e.comps)
 			if(in.type == "kit/music")
@@ -27486,7 +24481,7 @@ struct Module: public interface::Module, public Interface
 
 	// A kit/music's state for a player: their own entry ("player:<id>")
 	// over everyone's
-	static const json::Value& music_state(const Instance &in, const char *own,
+	const json::Value& Module::music_state(const Instance &in, const char *own,
 			const char *all, uint64_t player)
 	{
 		const json::Value &o = in.state.get(own);
@@ -27500,7 +24495,7 @@ struct Module: public interface::Module, public Interface
 
 	// The kit/music on for a peer (0: none): the highest priority, then a
 	// scene's over the root's, then the lowest id
-	uint64_t music_for(const Peer &p, const MusicSession &ms)
+	uint64_t Module::music_for(const Peer &p, const MusicSession &ms)
 	{
 		uint64_t best = 0;
 		double best_pri = 0;
@@ -27528,18 +24523,7 @@ struct Module: public interface::Module, public Interface
 		return best;
 	}
 
-	// Each player's music, sent as "kit:music" {"id", "song", "t0", "now",
-	// "mood"} when it changes (only {"id", "mood"} for a mood; {"id": 0}:
-	// none). An entity's t0 is when it went on for anyone, on the round's
-	// clock, so everyone hearing it hears the same bar; nothing plays while
-	// the round is not Running
-	// [VOICE_CHAT] This session's players placed for builtin/voice ten times
-	// a second: their scene's kit/game_rules voice, voice_channel and
-	// voice_range, where they are and look, their team. A room is a scene of
-	// a session: the scene hears only itself. The server's camera and the
-	// agents are in none.
-	std::map<uint64_t, int64_t> m_voice_at;
-	void voice_tick()
+	void Module::voice_tick()
 	{
 		const int64_t now = interface::os::time_us();
 		int64_t &at = m_voice_at[m_active];
@@ -27577,7 +24561,7 @@ struct Module: public interface::Module, public Interface
 		});
 	}
 
-	void music_tick()
+	void Module::music_tick()
 	{
 		MusicSession &ms = m_music[m_active];
 		const int64_t real = interface::os::time_us();
@@ -27633,17 +24617,9 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	// A round's start: every song from its start again
-	void music_restart()
-	{
-		m_music[m_active].t0.clear();
-		for(auto &p : m_peers)
-			p.second.music_key.clear();
-	}
-
 	// What a player hears, for get_state: {entity, title, mood, bar} (null:
 	// nothing)
-	json::Value music_heard(const Peer &p)
+	json::Value Module::music_heard(const Peer &p)
 	{
 		if(p.music_key.empty())
 			return json::null();
@@ -27667,7 +24643,7 @@ struct Module: public interface::Module, public Interface
 
 	// Where a body's state puts a peer (the middle of the cell their feet
 	// are in: x and z as they are, the feet + 0.5), and their entity
-	void body_moved(size_t peer, Body &b)
+	void Module::body_moved(size_t peer, Body &b)
 	{
 		const json::Value &pos = b.state.get("pos");
 		if(!pos.is_array() || pos.size() != 3)
@@ -27733,7 +24709,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_VEHICLE_MOVEMENTS] A rider where its seat is now; drawn by the clients on
 	// the seat as it rests, carried by the vehicle's links (kit_frame, kit_rest)
-	void ride_moved(size_t peer, Body &b)
+	void Module::ride_moved(size_t peer, Body &b)
 	{
 		auto si = m_entities.find(b.seat);
 		if(si == m_entities.end())
@@ -27764,9 +24740,9 @@ struct Module: public interface::Module, public Interface
 	// A body put: its state new at the cell (its feet just over the cell's
 	// bottom), the client told
 	// look: the view's yaw set too, level (NaN: the view kept)
-	void put_body(size_t peer, Body &b, double x, double y, double z,
-			double yaw = 0, const json::Value *state = nullptr,
-			double look = NAN)
+	void Module::put_body(size_t peer, Body &b, double x, double y, double z,
+			double yaw, const json::Value *state,
+			double look)
 	{
 		body_movement(b, b.type, b.params, m_peers[peer].scene,
 				m_peers[peer].player);
@@ -27820,14 +24796,7 @@ struct Module: public interface::Module, public Interface
 		});
 	}
 
-	void put_player(size_t peer, double x, double y, double z,
-			double look = NAN) override
-	{
-		SessionScope sc(*this, session_of_peer(peer));
-		put_player_u(peer, x, y, z, look);
-	}
-
-	void put_player_u(size_t peer, double x, double y, double z,
+	void Module::put_player_u(size_t peer, double x, double y, double z,
 			double look)
 	{
 		if(!m_host.controls || !m_peers.count(peer) || m_peers[peer].still)
@@ -27844,7 +24813,7 @@ struct Module: public interface::Module, public Interface
 	// after the last the client heard of, numbered on; put: the last put
 	// it heard of, those of an earlier one dropped)
 	// [KIT_SESSIONS_1] in the sender's session
-	void on_input(const network::Packet &packet)
+	void Module::on_input(const network::Packet &packet)
 	{
 		SessionScope sc(*this, session_of_peer(packet.sender));
 		auto pi = m_peers.find(packet.sender);
@@ -27853,7 +24822,7 @@ struct Module: public interface::Module, public Interface
 		on_input_u(packet);
 	}
 
-	void on_input_u(const network::Packet &packet)
+	void Module::on_input_u(const network::Packet &packet)
 	{
 		auto bi = m_bodies.find(packet.sender);
 		if(bi == m_bodies.end() || !bi->second.put ||
@@ -27947,21 +24916,11 @@ struct Module: public interface::Module, public Interface
 		set_pose(packet.sender, b);
 	}
 
-	// [KIT_PLANE] stage 4: the movement's component on the app root (where
-	// root_instance() has its parameters from): its entity and index
-	// ([KIT_SCENE_TREE] the scene's nearest copy, where the body's parameters
-	// are from)
-	bool movement_root(const ss_ &type, const ss_ &scene, uint64_t &id,
-			size_t &comp)
-	{
-		return scene_instance(type, scene, &id, &comp) != nullptr;
-	}
-
 	// [KIT_PLANE] stage 4: the server's steps' s.events ({"name" | ["name",
 	// value]...}): outputs of the movement's component (none placed: nowhere),
 	// as by the body's player (box.c's "@events"; by: theirs, [KIT_BOT_DRIVE]
 	// a bot's "bot:<id>")
-	void movement_events(const ss_ &type, const ss_ &by,
+	void Module::movement_events(const ss_ &type, const ss_ &by,
 			const ss_ &scene, const json::Value &ev)
 	{
 		uint64_t id = 0;
@@ -27980,7 +24939,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_PLANE] stage 4: s.pose (16 numbers at most, set by the steps; [KIT_STUNTS]
 	// 8 before), what the others' draw hook poses the body by: on the player's node
 	// as "kit_mpose", set as it changes
-	void movement_pose(size_t peer, Body &b)
+	void Module::movement_pose(size_t peer, Body &b)
 	{
 		auto pi = m_peers.find(peer);
 		if(pi == m_peers.end() || !pi->second.player)
@@ -27992,7 +24951,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 	// (on an entity's node: a player's, [KIT_BOT_DRIVE] a driving bot's)
-	void movement_pose(const Entity &e, const json::Value &state, ss_ &mpose_sent)
+	void Module::movement_pose(const Entity &e, const json::Value &state, ss_ &mpose_sent)
 	{
 		const json::Value &ps = state.get("pose");
 		ss_ pose;
@@ -28022,7 +24981,7 @@ struct Module: public interface::Module, public Interface
 	// <swings> <flags> <held item>" (flags: 1 digging, 2 in a seat, 4 not
 	// in play: waiting to respawn, [KIT_LOBBY_OUT_OF_PLAY] in a lobby), set
 	// as it changes
-	void set_pose(size_t peer, Body &b)
+	void Module::set_pose(size_t peer, Body &b)
 	{
 		auto pi = m_peers.find(peer);
 		if(pi == m_peers.end() || !pi->second.player)
@@ -28057,7 +25016,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_MOVING_OBJECTS] How fast what links_of() said can take a point at most rad
 	// from the object: m/s
-	double motion_speed(const json::Value &links, double rad)
+	double Module::motion_speed(const json::Value &links, double rad)
 	{
 		double v = 0;
 		const double tau = 2 * 3.14159265358979323846, deg = tau / 360;
@@ -28086,7 +25045,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_AIRSHIP_CORE_DEATH] How far a look's box reaches from its entity's place
 	// at most (move.lua's M.look_box: its size, a state's scale, the offsets;
 	// [KIT_SIDE_SCENERY] a polygon's, its farthest point and half its depth)
-	static double look_reach(const json::Value &look)
+	double Module::look_reach(const json::Value &look)
 	{
 		if(jstr(look, "shape") == "polygon"){
 			const json::Value &pts = look.get("points"), &d = look.get("depth");
@@ -28133,7 +25092,7 @@ struct Module: public interface::Module, public Interface
 	// M.look_poly have it: solid by its state (on: its when's solid, if it has
 	// one, over its own), or a polygon's floor. One they make nothing of meets
 	// nothing, sent or not
-	static bool look_met(const json::Value &look, bool on)
+	bool Module::look_met(const json::Value &look, bool on)
 	{
 		bool solid = look.get("solid").is_true();
 		const json::Value &wh = look.get("when");
@@ -28151,7 +25110,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_ENT_PERF] Whether a look's declaration (decl) on an instance can make one
 	// look_met() takes in some state: its solid, its when's or its floor true or a
 	// parameter that is; anything else unusual counted as can
-	static bool look_may_meet(const Instance &in, const json::Value &decl)
+	bool Module::look_may_meet(const Instance &in, const json::Value &decl)
 	{
 		if(!decl.is_object())
 			return true;
@@ -28164,28 +25123,7 @@ struct Module: public interface::Module, public Interface
 				(wh.is_object() && may(wh.get("solid")));
 	}
 
-	// [KIT_ENT_PERF] The entities a step or the pathfinder may meet, made once and
-	// read by every drive's and body's snapshot and each search's grid_looks: the
-	// placed ones, no player, with a look that may meet (look_may_meet), each with
-	// its looks (look_of, in its components' order), its scene, and where it is if
-	// nothing in a tick moves it (fixed: no motion on it or above it, no player
-	// above it). Made again after a run (it may change any of it), in each tick and
-	// session (m_scan_gen). A scan of every entity for each drive was 0.3 ms a
-	// drive at 500 entities; the looks of a unit's parts with collision off are
-	// none of these
-	struct Solid
-	{
-		uint64_t id = 0;
-		ss_ scene;
-		main_context::SceneReference ref = nullptr;
-		bool fixed = false, poly = false, parallax = false;
-		double w[3] = {0, 0, 0};
-		Turn wq;
-		sv_<std::pair<size_t, json::Value>> looks;
-	};
-	sv_<Solid> m_solids;
-	uint64_t m_scan_gen = 1, m_solids_gen = 0;
-	const sv_<Solid>& solids()
+	const sv_<Module::Solid>& Module::solids()
 	{
 		if(m_solids_gen == m_scan_gen)
 			return m_solids;
@@ -28227,7 +25165,7 @@ struct Module: public interface::Module, public Interface
 		return m_solids;
 	}
 	// Where a Solid's entity is now (its world_of())
-	void solid_at(const Solid &s, const Entity &e, double w[3], Turn &wq)
+	void Module::solid_at(const Solid &s, const Entity &e, double w[3], Turn &wq)
 	{
 		if(!s.fixed)
 			return world_of(e, w, &wq);
@@ -28238,7 +25176,7 @@ struct Module: public interface::Module, public Interface
 
 	// The world round a body for a step: its cells, the solid looks near
 	// it and a heightmap's samples (move.lua's snapshot)
-	void snapshot(ss_ &o, const Peer &pe, const Body &b, const double pos[3],
+	void Module::snapshot(ss_ &o, const Peer &pe, const Body &b, const double pos[3],
 			double r, double h, double reach)
 	{
 		const Entity *v = b.seat ? vehicle_of(b.seat) : nullptr;
@@ -28256,7 +25194,7 @@ struct Module: public interface::Module, public Interface
 	// not pe's nor the bot own's. [KIT_BOT_DRIVE] the driving bots' too.
 	// [KIT_STUNTS] y, h: their feet's height and their body's (a level plane's
 	// circle meets one only where they span its slice)
-	void bodies_lit(ss_ &o, const ss_ &scene, const Peer *pe, uint64_t own,
+	void Module::bodies_lit(ss_ &o, const ss_ &scene, const Peer *pe, uint64_t own,
 			const double pos[3], double reach)
 	{
 		o += ",bodies={";
@@ -28303,9 +25241,9 @@ struct Module: public interface::Module, public Interface
 	// under it; the tracks of the scene's steered ones
 	// [KIT_PLANE] plane: the z the body is held at (NaN: none; [KIT_TOP_DOWN] level:
 	// a y, plane_of()'s)
-	void snapshot(ss_ &o, const ss_ &scene_name, const json::Value &state, uint64_t own,
+	void Module::snapshot(ss_ &o, const ss_ &scene_name, const json::Value &state, uint64_t own,
 			const double pos[3], double r, double h, double reach,
-			double plane = NAN, bool level = false, const ss_ &bodies = "")
+			double plane, bool level, const ss_ &bodies)
 	{
 		WorldScope ws(m_w, world_named(scene_name));
 		auto si = m_host.scenes.find(scene_name);
@@ -28589,7 +25527,7 @@ struct Module: public interface::Module, public Interface
 	// back at most). [KIT_CROWD_CHECK] used: only those a link sent names
 	// (tracks_used()): every steered one's in every step's request made 50
 	// driving bots' steps O(n^2), in the text and in the box's parse of it
-	void tracks_lit(ss_ &o, const ss_ &scene_name, const std::set<uint64_t> *used = nullptr)
+	void Module::tracks_lit(ss_ &o, const ss_ &scene_name, const std::set<uint64_t> *used)
 	{
 		o += ",tracks={";
 		const double from = (motion_t(scene_name) - 1.5) * 1000;
@@ -28617,7 +25555,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The tracks links_of()'s motions name (move.lua's M.link_at reads them)
-	static void tracks_used(const json::Value &links, std::set<uint64_t> &used)
+	void Module::tracks_used(const json::Value &links, std::set<uint64_t> &used)
 	{
 		for(unsigned i = 0; i < links.size(); i++){
 			const json::Value &t = links.at(i).at(6u).get("track");
@@ -28627,7 +25565,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// Whether e is id or under it
-	bool under_or(const Entity &e, uint64_t id)
+	bool Module::under_or(const Entity &e, uint64_t id)
 	{
 		const Entity *at = &e;
 		for(int depth = 0; at && depth <= MAX_NEST + 2; depth++){
@@ -28641,7 +25579,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_VEHICLE_MOVEMENTS] Each drive stepped on to DRIVE_LEAD past the round's
 	// time, one box call, a key at its end: what it spent
-	int64_t step_drives(int64_t budget)
+	int64_t Module::step_drives(int64_t budget)
 	{
 		int64_t spent = 0;
 		// [KIT_GUIDE_STATIONS] the seats of bots gone (removed, a round over)
@@ -28929,37 +25867,9 @@ struct Module: public interface::Module, public Interface
 		return spent;
 	}
 
-	// ---- [KIT_CREATURES_8A] Creatures (kit_plan stage 8, slice 8a). A creature is an
-	// entity whose movement says `steered = true` (kit/creature_walker): a drive
-	// wherever it is, its way the pathfinder's (creatures.h). Its behaviours (kit/wander,
-	// kit/follow, kit/flee, kit/attack, a builder's) propose where to go,
-	// c:propose_move{to = {x, y, z}, range = m, speed = factor} (nil takes it back); the
-	// first enabled one in the entity's order of components that proposes wins. Its way
-	// there is found here, again as the goal moves a metre (0.5 s apart at most) or
-	// when it stopped short, and given to its step as the state's `path` (feet points
-	// in the world), which the step walks and empties. Far from players it sleeps: its
-	// section not loaded, it neither steps nor runs its timers, and goes on where it
-	// was when the section is back, its timers as far from due as they were.
-	// simplified: sleep only (no keep running or coarse); paths over the grid's
-	// cells, walk and jump (no swim, fly, climb); a node budget a tick, a search past
-	// it waits for the next tick
-	static constexpr int PATH_NODES_ONE = 4000; // a search's at most
-	static constexpr int PATH_NODES_TICK = 8000; // the tick's for all of them
-	static constexpr int PATH_REACH = 40; // cells a search goes (a goal further: towards it)
-	static constexpr size_t PATH_WAYPOINTS = 64;
-	struct Mind
-	{
-		std::map<ss_, json::Value> props; // by type (a type once an entity)
-		ss_ winner;
-		double goal[3] = {0, 0, 0};
-		int64_t pathed_us = 0, gen = 0;
-		bool walking = false, arrived = false;
-	};
-	std::map<uint64_t, Mind> m_minds;
-
 	// A creature's section loaded (awake) or not (asleep, d.t kept at now): the
 	// changes logged; waking moves its timers on by the time it slept
-	bool creature_awake(const Entity &e, Drive &d, double now)
+	bool Module::creature_awake(const Entity &e, Drive &d, double now)
 	{
 		const json::Value &sp = d.state.get("pos");
 		if(!pos_ok(sp))
@@ -29001,14 +25911,9 @@ struct Module: public interface::Module, public Interface
 		}
 		return true;
 	}
-	bool asleep(uint64_t id)
-	{
-		auto it = m_drives.find(id);
-		return it != m_drives.end() && it->second.asleep_us;
-	}
 
 	// The scene's cells in a box as the pathfinder reads them
-	void read_grid(main_context::SceneReference ref, creatures::Grid &g, uint64_t self)
+	void Module::read_grid(main_context::SceneReference ref, creatures::Grid &g, uint64_t self)
 	{
 		g.c.assign((size_t)g.nx * g.ny * g.nz, creatures::UNKNOWN);
 		voxelworld::access(m_server, [&](voxelworld::Interface *ivw){
@@ -29044,7 +25949,7 @@ struct Module: public interface::Module, public Interface
 	// overlap by over a tenth solid. simplified: its own size and offset and a
 	// when's solid only (no when offset or scale), turned by quarter turns of
 	// yaw only; what moves (a link) is where it rests
-	void grid_looks(main_context::SceneReference ref, creatures::Grid &g, uint64_t self)
+	void Module::grid_looks(main_context::SceneReference ref, creatures::Grid &g, uint64_t self)
 	{
 		// ([KIT_ENT_PERF] those that may meet: solids(); a scan of every entity
 		// was 5-6 ms a search at 1000 entities)
@@ -29124,7 +26029,7 @@ struct Module: public interface::Module, public Interface
 
 	// Each creature's winning proposal and its way there; the nodes searched charged
 	// to the tick's budget
-	int64_t minds_tick(int64_t budget)
+	int64_t Module::minds_tick(int64_t budget)
 	{
 		if(!m_session.running){
 			m_minds.clear();
@@ -29255,30 +26160,7 @@ struct Module: public interface::Module, public Interface
 		return budget * nodes / PATH_NODES_TICK;
 	}
 
-	// [KIT_ENT_PERF] A movement saying `native = "path"` (kit/unit_walker), stepped
-	// here with no box call: kit/creature_walker's step done in C++. Towards the
-	// state's path at speed (times speed_k), up to it at `acceleration`; a jump
-	// (jump_height) where the next point is higher, `gravity`; its body (width x
-	// height) against the cells round it (read_grid(): the voxels and the solid
-	// looks), and pushed out of the other native units' bodies (units: {id, x, y,
-	// z, r, h} of its scene, as the tick began).
-	// simplified: cells as whole boxes (a slab is a cell: no step_height or
-	// slope_limit), no swim or kit/controls plane, the cells read again every
-	// NEAR_US or as it nears their edge (a door shut since is met late),
-	// separation by position against every unit of the scene (O(n^2): a grid of
-	// buckets past a few hundred)
-	static constexpr int64_t NEAR_US = 500000;
-	bool native(const Drive &d)
-	{
-		return d.creature && !d.car &&
-				jstr(m_types[d.type].decl.get("movement"), "native") == "path";
-	}
-	struct NativeUnit
-	{
-		uint64_t id;
-		double p[3], r, h;
-	};
-	void native_path(Drive &d, const Entity &e, int n, double dt,
+	void Module::native_path(Drive &d, const Entity &e, int n, double dt,
 			const sv_<NativeUnit> &units)
 	{
 		static constexpr double PI = 3.14159265358979323846;
@@ -29410,7 +26292,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// c:propose_move's goal checked: {to = {x, y, z}, range, speed}; false: taken back
-	void propose_fx(const Entity &e, const ss_ &type, const json::Value &g)
+	void Module::propose_fx(const Entity &e, const ss_ &type, const json::Value &g)
 	{
 		Mind &m = m_minds[e.id];
 		if(!g.is_object()){
@@ -29426,20 +26308,7 @@ struct Module: public interface::Module, public Interface
 		m.props[type] = g;
 	}
 
-	// [KIT_CREATURES_8A] Spatial queries: the placed entities and players by their
-	// place in the world, in columns of INDEX_CELL m, made again at most every 50 ms
-	// (a tick's) as one is asked
-	static constexpr double INDEX_CELL = 16;
-	struct Indexed
-	{
-		uint64_t id;
-		double w[3];
-		main_context::SceneReference scene;
-	};
-	sv_<Indexed> m_index_items;
-	std::map<std::pair<int, int>, sv_<size_t>> m_index;
-	int64_t m_index_us = 0;
-	void index_build()
+	void Module::index_build()
 	{
 		const int64_t t = interface::os::time_us();
 		if(t - m_index_us < 50000)
@@ -29463,7 +26332,7 @@ struct Module: public interface::Module, public Interface
 	// What is within range of e, the nearest first (16 at most): {id, pos, dist,
 	// player, name, alive, types; sight: nothing solid between its eye and their
 	// middle, for a type that says sight}
-	json::Value nearby_of(const Entity &e, double range, bool sight)
+	json::Value Module::nearby_of(const Entity &e, double range, bool sight)
 	{
 		index_build();
 		double w[3];
@@ -29528,7 +26397,7 @@ struct Module: public interface::Module, public Interface
 	// `despawn` m (0: never).
 	// simplified: a dozen random tries a player a call; no block light (the
 	// voxels' own), no free objects' decks; the kind by the prefab only
-	void spawn_spots_lit(const Entity &e, const Instance &in, size_t ci,
+	void Module::spawn_spots_lit(const Entity &e, const Instance &in, size_t ci,
 			ss_ &o)
 	{
 		static std::mt19937 rng(std::random_device{}());
@@ -29669,7 +26538,7 @@ struct Module: public interface::Module, public Interface
 
 	// For a type with `creature = true`: its entity's senses' target ({id, pos,
 	// dist, player}), its health's share and whether it walks a way now
-	void creature_lit(const Entity &e, ss_ &o)
+	void Module::creature_lit(const Entity &e, ss_ &o)
 	{
 		double w[3];
 		world_of(e, w);
@@ -29717,29 +26586,16 @@ struct Module: public interface::Module, public Interface
 	// (player_state, user_db), it has no edit or admin rights, publishes
 	// nothing and has no chat name; what is sent to a player's client is
 	// sent to no one for it.
-	const Instance *bot_comp(const Entity &e)
+	const Instance *Module::bot_comp(const Entity &e)
 	{
 		for(const Instance &in : e.comps)
 			if(m_types[in.type].decl.get("bot").is_true())
 				return &in;
 		return nullptr;
 	}
-	bool is_bot(const Entity &e){ return bot_comp(e) != nullptr; }
-	bool is_bot_id(uint64_t id)
-	{
-		auto it = m_entities.find(id);
-		return it != m_entities.end() && it->second.has_pos && is_bot(it->second);
-	}
-
-	ss_ bot_name(const Entity &e)
-	{
-		const Instance *in = bot_comp(e);
-		const ss_ n = in ? jstr(in->params, "name") : ss_();
-		return (n.empty() ? ss_("Bot") : n)+" "+itos(e.id);
-	}
 
 	// The bot a `by` names ("bot:<id>"), or none
-	const Entity *bot_of(const ss_ &by)
+	const Entity *Module::bot_of(const ss_ &by)
 	{
 		if(by.compare(0, 4, "bot:") != 0)
 			return nullptr;
@@ -29748,7 +26604,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// [KIT_GUIDE_BOTS_2] The player or bot a `by` is (0: neither)
-	uint64_t actor_id(const ss_ &by)
+	uint64_t Module::actor_id(const ss_ &by)
 	{
 		if(const uint64_t pid = player_id(by))
 			return pid;
@@ -29758,7 +26614,7 @@ struct Module: public interface::Module, public Interface
 
 	// Kit's player types (kit/inventory, kit/equipment, kit/health...) on a
 	// bot that has not got them: as a player's entity carries them
-	void bot_player_types(Entity &e)
+	void Module::bot_player_types(Entity &e)
 	{
 		if(!is_bot(e))
 			return;
@@ -29777,7 +26633,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_BOT_DRIVE] A driving bot's movement (its kit/bot's `drive`): its
 	// scene's players' (kit/controls'), "" for none or a bot that walks
-	ss_ bot_car(const Entity &e, const ss_ &scene)
+	ss_ Module::bot_car(const Entity &e, const ss_ &scene)
 	{
 		const Instance *in = bot_comp(e);
 		if(!in || !in->params.get("drive").is_true() || scene_holds(scene))
@@ -29788,7 +26644,7 @@ struct Module: public interface::Module, public Interface
 
 	// A bot put at a world place (yaw: NAN keeps its own), its walk begun
 	// again from there
-	void bot_put(uint64_t id, const double w[3], double yaw)
+	void Module::bot_put(uint64_t id, const double w[3], double yaw)
 	{
 		auto it = m_entities.find(id);
 		if(it == m_entities.end() || !it->second.has_pos)
@@ -29808,7 +26664,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The entity a bot carries (c:attach'd to it; 0: none)
-	uint64_t bot_carries(uint64_t bot)
+	uint64_t Module::bot_carries(uint64_t bot)
 	{
 		for(auto &a : m_attached)
 			if(a.second.player == bot)
@@ -29817,7 +26673,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The team the region at an entity's place is of (0: none)
-	uint64_t region_team(const Entity &at)
+	uint64_t Module::region_team(const Entity &at)
 	{
 		ss_ scene;
 		double w[3];
@@ -29833,7 +26689,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_GUIDE_BOTS_2] A goal's target as an actor (a player or a bot at w)
 	// has it: `pick` "entity" its `target` (followed as it moves), "own_team"
 	// the actor's team, "their_team" the nearest other team of its scene
-	const Entity *goal_target(const Entity &g, const Instance &in,
+	const Entity *Module::goal_target(const Entity &g, const Instance &in,
 			uint64_t actor, const double w[3])
 	{
 		const ss_ pick = jstr(in.params, "pick", "entity");
@@ -29927,7 +26783,7 @@ struct Module: public interface::Module, public Interface
 
 	// Whether an entity takes a use now: its type's use_when state (a flag
 	// while it can be taken); none declared: always
-	bool usable_now(const Entity &t)
+	bool Module::usable_now(const Entity &t)
 	{
 		for(const Instance &in : t.comps){
 			const json::Value &uw = m_types[in.type].decl.get("use_when");
@@ -29938,7 +26794,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// [KIT_GOAL_PRIORITIES] Whether an item type has a tag (its sheet's tags)
-	bool item_tagged(const ss_ &item, const ss_ &tag)
+	bool Module::item_tagged(const ss_ &item, const ss_ &tag)
 	{
 		auto it = m_item_types.find(item);
 		if(it == m_item_types.end())
@@ -29954,7 +26810,7 @@ struct Module: public interface::Module, public Interface
 	// item tagged "weapon"; else an item with that tag. A player holds what
 	// is in their hands, a bot all it has (no hands to choose with). item:
 	// the one that has it (a bot's first by name)
-	bool holds(uint64_t actor, const ss_ &when, ss_ *item = nullptr)
+	bool Module::holds(uint64_t actor, const ss_ &when, ss_ *item)
 	{
 		if(when.empty())
 			return true;
@@ -29981,7 +26837,7 @@ struct Module: public interface::Module, public Interface
 
 	// Where a goal's target is: a player's entity at their peer's place
 	// (Peer::pos, the feet + 0.5), anything else its own
-	void place_of(const Entity &t, double w[3])
+	void Module::place_of(const Entity &t, double w[3])
 	{
 		const size_t pr = t.kind == "player" ? peer_of_player(t.id) : 0;
 		if(!pr){
@@ -30002,7 +26858,7 @@ struct Module: public interface::Module, public Interface
 	// batch's), params (the movement's); a gun's muzzle and life (a shot's
 	// seconds)}. 1: one; 0: no station (the goal as without); -1: one held by
 	// another
-	int station_lit(const Entity &bot, const Instance &in, json::Value &out)
+	int Module::station_lit(const Entity &bot, const Instance &in, json::Value &out)
 	{
 		const json::Value &rv = in.params.get("via");
 		auto si = rv.is_number() && rv.as_number() >= 2 ?
@@ -30053,7 +26909,7 @@ struct Module: public interface::Module, public Interface
 	// {{x, y, z}...}}": its kit/bot's `path`, else its scene's first kit/path
 	// (by id), the points in the world; none: no path.
 	// simplified: the path's turn about y only
-	void bot_path_lit(const Entity &e, const Drive &d, ss_ &o)
+	void Module::bot_path_lit(const Entity &e, const Drive &d, ss_ &o)
 	{
 		json::Value b = json::object();
 		for(const char *k : {"pos", "vel", "yaw"})
@@ -30111,7 +26967,7 @@ struct Module: public interface::Module, public Interface
 	// damage, reach and cooldown with it. [KIT_GUIDE_STATIONS] station: a
 	// reach's or an attack's via as station_lit() has it (one held by another:
 	// not acted on); seat: the seat it holds
-	void bot_goal_lit(const Entity &e, ss_ &o)
+	void Module::bot_goal_lit(const Entity &e, ss_ &o)
 	{
 		// [KIT_GUIDE_STATIONS] its seat (c.seat)
 		auto bs = m_bot_seats.find(e.id);
@@ -30244,7 +27100,7 @@ struct Module: public interface::Module, public Interface
 	// seated, nor at a foe aboard a ship (out of reach).
 	// simplified: the gun of the ship it was on, or its hands, no other
 	// way (a ship's gun from the deck at a foe on foot is the upgrade)
-	void bot_foe_lit(const Entity &e, const double w[3], const ss_ &scene,
+	void Module::bot_foe_lit(const Entity &e, const double w[3], const ss_ &scene,
 			json::Value &best)
 	{
 		auto fi = m_bot_foes.find(e.id);
@@ -30315,28 +27171,8 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	// ---- [KIT_AIRSHIPS_BOTS_2] Kind "crew" (kit/goal, bots only): its team's ship
-	// (a free object whose kit/hull's owner is of its team) bought, armed and
-	// crewed, fought with against the other teams' ships. One step at a time,
-	// as c.goal of a kind kit/bot knows:
-	//   a part held and a ship it may build on: "use" the ship (bot_mount())
-	//   no ship: "use" its team's shop of ships (the dearest it can pay)
-	//   a ship with no gun it may arm: "use" its team's shop of guns
-	//   the gun, its helm held by another or, alone, the foe within CREW_RANGE:
-	//     "attack" through it (no foe ship: aimed at their team, `hold` fire)
-	//   the helm: "reach" through it toward the nearest foe ship (else their
-	//     team), stopping CREW_KEEP from it (`keep`)
-	//   both held by others: another ship bought if it can, else nothing.
-	// A shop is its team's when that team (kit/team) is the nearest one to it.
-	// simplified: a priority list, not a plan; the helm steers level (no
-	// climb); a lone bot leaves the helm for the gun (the ship coasting); two
-	// bots of a team that buy at once may buy two ships; out of money (a lost
-	// ship) it has nothing to do. Picks for review: the two ranges.
-	static constexpr double CREW_RANGE = 35; // m (pick)
-	static constexpr double CREW_KEEP = 25; // m (pick)
-
 	// Whether a player or a bot may build on a ship (its hull's `build`)
-	bool may_build(uint64_t who, const Entity &root)
+	bool Module::may_build(uint64_t who, const Entity &root)
 	{
 		const Instance *hull = hull_of(root);
 		if(!hull)
@@ -30350,7 +27186,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// Whether a prefab has a station of that kind (a part's turret: "gun")
-	bool prefab_station(const ss_ &name, const ss_ &does)
+	bool Module::prefab_station(const ss_ &name, const ss_ &does)
 	{
 		const json::Value *pf = prefab(name);
 		const json::Value &es = pf ? pf->get("entities") : json::Value();
@@ -30366,7 +27202,7 @@ struct Module: public interface::Module, public Interface
 		return false;
 	}
 
-	bool crew_lit(const Entity &bot, const Entity &g, const double w[3], json::Value &j)
+	bool Module::crew_lit(const Entity &bot, const Entity &g, const double w[3], json::Value &j)
 	{
 		const uint64_t team = team_of_player(bot.id);
 		if(!team)
@@ -30561,7 +27397,7 @@ struct Module: public interface::Module, public Interface
 	// on the empty cell over a voxel that is highest, then nearest the
 	// middle across, then furthest along +z (a skiff's bow).
 	// simplified: a fixed place, not one the bot chooses for a reason
-	void bot_mount(uint64_t bot, uint64_t id)
+	void Module::bot_mount(uint64_t bot, uint64_t id)
 	{
 		auto bi = m_entities.find(bot);
 		auto ri = m_entities.find(id);
@@ -30611,7 +27447,7 @@ struct Module: public interface::Module, public Interface
 	// use range (what it carries: anywhere). simplified: no who-may-use rule
 	// (a region's, a part's own), no seat or chest; may_use() for a bot is
 	// the upgrade
-	void bot_use(uint64_t bot, uint64_t id)
+	void Module::bot_use(uint64_t bot, uint64_t id)
 	{
 		auto bi = m_entities.find(bot);
 		auto it = m_entities.find(id);
@@ -30668,12 +27504,7 @@ struct Module: public interface::Module, public Interface
 		fire_event(scene, ev, by);
 	}
 
-	// [KIT_GOAL_PRIORITIES] A bot's use of an item it has of use kind "use"
-	// (kit/bot's c:use_item, a place_item goal's): the item hooks as a
-	// player's click of it on nothing (kit/placer's), at most once a second.
-	// simplified: no item cooldown of its own (a second for all), no target
-	std::map<uint64_t, int64_t> m_bot_item_at;
-	void bot_use_item(uint64_t bot, const ss_ &item)
+	void Module::bot_use_item(uint64_t bot, const ss_ &item)
 	{
 		auto bi = m_entities.find(bot);
 		if(bi == m_entities.end() || !bi->second.has_pos)
@@ -30708,7 +27539,7 @@ struct Module: public interface::Module, public Interface
 	// death take it out, back where it stood before it took the seat
 
 	// The free object (a ship) an entity is under (0: none)
-	uint64_t free_root_of(uint64_t id)
+	uint64_t Module::free_root_of(uint64_t id)
 	{
 		for(auto pi = m_entities.find(id); pi != m_entities.end();
 				pi = m_entities.find(pi->second.parent))
@@ -30719,7 +27550,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_AIRSHIPS_BOTS_LEFTOVERS] Whether a player's or a bot's entity is
 	// aboard a ship: in a seat under it, or (a player) on its deck
-	bool aboard(uint64_t id, uint64_t ship)
+	bool Module::aboard(uint64_t id, uint64_t ship)
 	{
 		if(!ship)
 			return false;
@@ -30740,7 +27571,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_AIRSHIPS_BOTS_2] The ship a player or a bot is aboard (0: none),
 	// as aboard() has it
-	uint64_t ship_of(uint64_t id)
+	uint64_t Module::ship_of(uint64_t id)
 	{
 		auto bs = m_bot_seats.find(id);
 		if(bs != m_bot_seats.end())
@@ -30757,19 +27588,9 @@ struct Module: public interface::Module, public Interface
 		return 0;
 	}
 
-	// [KIT_AIRSHIPS_BOTS_LEFTOVERS] Who last hurt a bot or the ship it crews
-	// (by its entity), that ship and when (now_us): for FOE_US it fights back
-	// from that ship's gun (bot_foe_lit)
-	struct BotFoe
-	{
-		uint64_t foe = 0, ship = 0;
-		int64_t at_us = 0;
-	};
-	std::map<uint64_t, BotFoe> m_bot_foes;
-	static constexpr int64_t FOE_US = 30000000;
 	// A hit by `by` ("player:<entity>" or "bot:<id>") on a bot (bot) or on a
 	// ship's cells (ship, bot 0: its crew of bots)
-	void bot_attacked(uint64_t bot, uint64_t ship, const ss_ &by)
+	void Module::bot_attacked(uint64_t bot, uint64_t ship, const ss_ &by)
 	{
 		const size_t c = by.find(':');
 		const uint64_t foe = c == ss_::npos ? 0 : strtoull(by.c_str() + c + 1, nullptr, 10);
@@ -30805,7 +27626,7 @@ struct Module: public interface::Module, public Interface
 	// left the foe alive, so bot_foe_lit's player_alive() never ended
 	// one: each hit renewed it, and four bots with swords fought on with
 	// the flag left at home)
-	void bot_foes_forget(uint64_t dead)
+	void Module::bot_foes_forget(uint64_t dead)
 	{
 		for(auto it = m_bot_foes.begin(); it != m_bot_foes.end();){
 			if(it->first != dead && it->second.foe != dead){
@@ -30820,7 +27641,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// Who holds a vehicle, a player or a bot, but `bot` ("": nobody)
-	ss_ vehicle_holder(const Entity *ve, uint64_t bot = 0)
+	ss_ Module::vehicle_holder(const Entity *ve, uint64_t bot)
 	{
 		for(auto &o : m_bodies)
 			if(o.second.seat && vehicle_of(o.second.seat) == ve)
@@ -30839,7 +27660,7 @@ struct Module: public interface::Module, public Interface
 	// deck the pathfinder does not walk) from anywhere in its scene.
 	// simplified: boarding a ship is a jump into the seat; paths over the
 	// free objects' boxes are the upgrade
-	void bot_seat(uint64_t bot, uint64_t id)
+	void Module::bot_seat(uint64_t bot, uint64_t id)
 	{
 		auto bi = m_entities.find(bot);
 		auto si = m_entities.find(id);
@@ -30878,7 +27699,7 @@ struct Module: public interface::Module, public Interface
 		log_i(MODULE, "%s takes the seat of entity %s", cs(name), cs(itos(id)));
 	}
 
-	void bot_unseat(uint64_t bot, const char *why)
+	void Module::bot_unseat(uint64_t bot, const char *why)
 	{
 		auto it = m_bot_seats.find(bot);
 		auto bi = m_entities.find(bot);
@@ -30895,7 +27716,7 @@ struct Module: public interface::Module, public Interface
 
 	// c:drive (a bot's): its seat's input; false: out of it
 	// ([KIT_BOT_DRIVE] a driving bot's: its own body's, fire the jump key)
-	void bot_drive(uint64_t bot, const json::Value &v)
+	void Module::bot_drive(uint64_t bot, const json::Value &v)
 	{
 		auto it = m_bot_seats.find(bot);
 		auto di = m_drives.find(bot);
@@ -30920,7 +27741,7 @@ struct Module: public interface::Module, public Interface
 	// Each tick (step_drives): a bot in a seat where the seat is, its keys
 	// ahead as a creature's. false: its seat gone or no longer one, for
 	// the caller to bot_unseat() once out of its m_drives loop
-	bool bot_in_seat(const Entity &e, Drive &d, double now)
+	bool Module::bot_in_seat(const Entity &e, Drive &d, double now)
 	{
 		const uint64_t seat = m_bot_seats[e.id].seat;
 		auto si = m_entities.find(seat);
@@ -30954,7 +27775,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_GUIDE_BOTS_2] c:teleport by a bot: it is put there, in its own scene
 	// (simplified: not into another scene)
-	void bot_teleport(const Entity &e, const ss_ &type, const Entity &bot,
+	void Module::bot_teleport(const Entity &e, const ss_ &type, const Entity &bot,
 			const json::Value &pos, const json::Value &yaw,
 			const json::Value &to_entity)
 	{
@@ -30988,7 +27809,7 @@ struct Module: public interface::Module, public Interface
 
 	// A bot's respawn after its death: its team's pad, else the scene's
 	// spawner of players, else where it is
-	void bot_respawn(uint64_t bot)
+	void Module::bot_respawn(uint64_t bot)
 	{
 		auto bi = m_entities.find(bot);
 		if(bi == m_entities.end())
@@ -31020,27 +27841,7 @@ struct Module: public interface::Module, public Interface
 		bot_put(bot, w, wq.yaw());
 	}
 
-	// [KIT_GUIDE_BOTS_2] The bots in a round started (c:session_start) or
-	// joined (c:session_move) from the default: each one waits in the default
-	// (no place: drawn nowhere, in no zone) while its copy plays in the
-	// session -- made at the round's map's spawn, joining it as a player does
-	// (the scene's on_join and the maker's: its team, put on its pad) -- and
-	// is back where it was when the session ends. simplified: a copy with the
-	// bot's types and parameters (their state new but the bot type's, which
-	// holds kit/bot's knobs: its inventory empty), by a
-	// new id and so a new name; a restart while away leaves it waiting
-	// (sessions are not saved)
-	std::map<uint64_t, uint64_t> m_bots_away; // the default's bot -> session
-
-	// A bot bots_into() takes: placed in the default, not away already
-	bool bot_free(uint64_t bid)
-	{
-		auto bi = m_entities.find(bid);
-		return bi != m_entities.end() && bi->second.has_pos &&
-				is_bot(bi->second) && !m_bots_away.count(bid);
-	}
-
-	void bots_into(const sv_<uint64_t> &bots, uint64_t to)
+	void Module::bots_into(const sv_<uint64_t> &bots, uint64_t to)
 	{
 		if(m_active || !to || !m_sessions.count(to))
 			return;
@@ -31117,7 +27918,7 @@ struct Module: public interface::Module, public Interface
 
 	// A bot just made: its node, its on_start runs and its join, as a
 	// player's (round_join): the scene's on_join runs. Entered
-	void bot_joins(uint64_t id, const ss_ &scene)
+	void Module::bot_joins(uint64_t id, const ss_ &scene)
 	{
 		Entity &ne = m_entities[id];
 		if(wants_node(ne))
@@ -31151,7 +27952,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The bots a session had back in the default, as it ends
-	void bots_back(uint64_t from)
+	void Module::bots_back(uint64_t from)
 	{
 		SessionScope sc(*this, 0);
 		for(auto it = m_bots_away.begin(); it != m_bots_away.end();){
@@ -31174,7 +27975,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// Its pose for players.lua (set_pose()'s): the way it faces
-	void bot_pose(const Entity &e, Drive &d, double yaw)
+	void Module::bot_pose(const Entity &e, Drive &d, double yaw)
 	{
 		char buf[32];
 		snprintf(buf, sizeof buf, "%.0f 0 0 0 ", yaw);
@@ -31192,7 +27993,7 @@ struct Module: public interface::Module, public Interface
 	// A drive under a moving free object (d.deck): its world the deck's boxes in its
 	// parent's frame, nothing else (simplified: the world's voxels and other objects
 	// are not met on a deck)
-	void deck_snapshot(ss_ &o, const Drive &d, const Entity &e, const double pos[3],
+	void Module::deck_snapshot(ss_ &o, const Drive &d, const Entity &e, const double pos[3],
 			double r, double h, double reach)
 	{
 		o += "{x0=0,y0=0,z0=0,nx=0,ny=0,nz=0,cells=\"\",classes={},looks={},t=";
@@ -31240,7 +28041,7 @@ struct Module: public interface::Module, public Interface
 
 	// "kit:track": "<id> <gen> <t> <x> <y> <z> <yaw> <pitch> <roll> ...;..." the keys a
 	// peer in the drive's scene has not had (a new gen: all of them, from the first)
-	void send_tracks()
+	void Module::send_tracks()
 	{
 		for(auto &p : m_peers){
 			if(!p.second.player)
@@ -31280,56 +28081,9 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	// ---- [KIT_RTS] Fog of war (kit/game_rules' fog; api.h's [KIT_RTS]): in
-	// a scene with it on, a unit (`unit = true`, its team param a kit/team's
-	// name) and what is under it are not sent to a peer of another team while
-	// none of that team's units sees it (a sphere of its `vision` parameter's
-	// metres round each). Worked out FOG_EVERY_US apart, and on the next tick
-	// for a unit made (fog_new_node() keeps it back meanwhile). replicate's
-	// filter answers from m_fog_nodes, under m_fog_mutex, on its own thread: a
-	// peer not worked out yet (just joined) gets none of the scene's fogged
-	// entities, nor one in no team while its join's runs wait (Peer::joining:
-	// a team's join in on_join comes before they see all as a spectator). A
-	// team's members changed: worked out again after the tick's queue.
-	// simplified: a team joined later than the join's runs (a c:after, a
-	// lobby's button) follows a spectator's view of all; a hold until the
-	// scene says who plays is the upgrade
-	// simplified: a sphere through rock, no line of sight (a voxel walk from
-	// each unit at a low rate is the upgrade); O(seers x units) with squared
-	// distances (a grid bucket is the upgrade past a few hundred units)
-	static constexpr int64_t FOG_EVERY_US = 200000;
-	static constexpr double MAX_VISION = 64;
-	struct FogPeer
-	{
-		// Under fog (in a team, placed, not in the tools; or held, team ""), in
-		// which scene, their team's name; the entities not sent to them
-		bool fogged = false;
-		ss_ scene, team;
-		std::set<uint64_t> hidden;
-	};
-	// By peer (the server's, not a session's: a peer is in one session); one
-	// for each peer in a fog's scene
-	std::map<size_t, FogPeer> m_fog_peers;
-	// m_fog_mutex's: by peer, its scene and the nodes kept from it there; by
-	// scene, its fogged entities' nodes (what a peer not worked out does not
-	// get)
-	std::mutex m_fog_mutex;
-	std::map<size_t, std::pair<main_context::SceneReference,
-			std::unordered_set<uint32_t>>> m_fog_nodes;
-	std::map<main_context::SceneReference, std::unordered_set<uint32_t>>
-			m_fog_ref_nodes;
-	// The scenes whose filter is set; by session the fog's scenes, their
-	// fogged entities, when it was last worked out and whether a unit made
-	// wants it again
-	std::set<main_context::SceneReference> m_fog_refs;
-	std::map<uint64_t, std::set<ss_>> m_fog_scenes;
-	std::map<uint64_t, std::set<uint64_t>> m_fog_ents;
-	std::map<uint64_t, int64_t> m_fog_at;
-	std::set<uint64_t> m_fog_due;
-
 	// Whether the fog keeps entity id from this peer now (one in the active
 	// session; not worked out yet: every fogged entity)
-	bool fog_hides(size_t peer, uint64_t id) const
+	bool Module::fog_hides(size_t peer, uint64_t id) const
 	{
 		if(m_fog_peers.empty() && m_fog_ents.empty())
 			return false;
@@ -31341,7 +28095,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// Its first running unit instance (nullptr: none)
-	const Instance* unit_instance(const Entity &e) const
+	const Instance* Module::unit_instance(const Entity &e) const
 	{
 		for(const Instance &in : e.comps){
 			auto ti = m_types.find(in.type);
@@ -31352,7 +28106,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// How far it sees (m; 0 none): its types' `vision` parameters, the most
-	double vision_of(const Entity &e) const
+	double Module::vision_of(const Entity &e) const
 	{
 		double r = 0;
 		for(const Instance &in : e.comps){
@@ -31366,7 +28120,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The fogged units it is or is under (a team param set), the nearest first
-	sv_<const Entity*> fog_units_over(const Entity &e) const
+	sv_<const Entity*> Module::fog_units_over(const Entity &e) const
 	{
 		sv_<const Entity*> out;
 		const Entity *at = &e;
@@ -31381,7 +28135,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The filter on a scene, on or off
-	void fog_filter(main_context::SceneReference ref, bool on)
+	void Module::fog_filter(main_context::SceneReference ref, bool on)
 	{
 		if(on == (m_fog_refs.count(ref) != 0))
 			return;
@@ -31411,7 +28165,7 @@ struct Module: public interface::Module, public Interface
 
 	// make_node()'s, in main_context as the node is made: a fogged entity kept
 	// from the fogged peers of other teams until fog_tick() says (next tick)
-	void fog_new_node(const Entity &e, uint32_t node)
+	void Module::fog_new_node(const Entity &e, uint32_t node)
 	{
 		auto si = m_fog_scenes.find(m_active);
 		if(si == m_fog_scenes.end() || si->second.empty())
@@ -31439,7 +28193,7 @@ struct Module: public interface::Module, public Interface
 		m_fog_due.insert(m_active);
 	}
 
-	void fog_tick()
+	void Module::fog_tick()
 	{
 		const int64_t now = interface::os::time_us();
 		int64_t &at = m_fog_at[m_active];
@@ -31637,19 +28391,11 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	// A peer out of a session (gone, or to another): nothing of theirs kept
-	void fog_forget(size_t peer)
-	{
-		m_fog_peers.erase(peer);
-		std::lock_guard<std::mutex> lock(m_fog_mutex);
-		m_fog_nodes.erase(peer);
-	}
-
 	// [KIT_SURVIVAL_TUNING] Fall damage: a landing's speed (move.lua's
 	// s.impact, taken here) as the height fallen (v^2 / 2g); past the
 	// movement's fall_safe metres, fall_damage hit points a metre (0: none),
 	// a hit of type "fall" while Running (not a builder in edit mode)
-	void fall_hurt(size_t peer, Body &b)
+	void Module::fall_hurt(size_t peer, Body &b)
 	{
 		const double v = num(b.state, "impact", 0, 0, 1000);
 		if(v <= 0)
@@ -31682,7 +28428,7 @@ struct Module: public interface::Module, public Interface
 
 	// The bodies' inputs stepped, the clock's worth for each, within the
 	// tick's budget: what it spent
-	int64_t step_bodies(int64_t budget)
+	int64_t Module::step_bodies(int64_t budget)
 	{
 		int64_t spent = 0;
 		const int64_t now = interface::os::time_us();
@@ -31927,19 +28673,9 @@ struct Module: public interface::Module, public Interface
 		return spent;
 	}
 
-	// Possession: a seat (a type with `seat = true` and a movement) used
-	// takes the player's controls until they leave it ("kit:exit")
-	// What a use reaches on it: an on_use, or a seat ([KIT] stage 4h)
-	bool use_kind(const Entity &e, const Instance &in)
-	{
-		const Type &ty = m_types[in.type];
-		return ty.usable && (ty.handlers.count("on_use") || (m_host.controls &&
-				ty.decl.get("seat").is_true() && vehicle_of(e)));
-	}
-
 	// [KIT_COMPONENTS] Whether a player can hold it: a seat and a movement on it
 	// ([KIT_VEHICLE_MOVEMENTS] or on what it is under)
-	bool has_seat(const Entity &e)
+	bool Module::has_seat(const Entity &e)
 	{
 		for(const Instance &in : e.comps)
 			if(m_types[in.type].decl.get("seat").is_true())
@@ -31953,7 +28689,7 @@ struct Module: public interface::Module, public Interface
 	// (kit/region's owner: nobody, the builders or named players, a
 	// set_owner's capture), none outside every region; an owner of its
 	// own (a name per object) when one is asked for
-	bool may_use(size_t peer, const Entity &e, const Instance &in, ss_ *why)
+	bool Module::may_use(size_t peer, const Entity &e, const Instance &in, ss_ *why)
 	{
 		const ss_ use = jstr(in.params, "use");
 		if(use == "nobody"){
@@ -31974,7 +28710,7 @@ struct Module: public interface::Module, public Interface
 		return false;
 	}
 
-	void seat(size_t peer, uint64_t id)
+	void Module::seat(size_t peer, uint64_t id)
 	{
 		Body &b = m_bodies[peer];
 		// [KIT_VEHICLE_MOVEMENTS] one holder a vehicle, whichever of its seats
@@ -32018,7 +28754,7 @@ struct Module: public interface::Module, public Interface
 
 	// Out of the seat: beside it (its right, its left, behind, on it),
 	// standing; put: the client told
-	void unseat(size_t peer, Body &b, bool put = true)
+	void Module::unseat(size_t peer, Body &b, bool put)
 	{
 		const uint64_t id = b.seat, ride = b.ride;
 		b.seat = 0;
@@ -32087,14 +28823,7 @@ struct Module: public interface::Module, public Interface
 		put_body(peer, b, x, y, z);
 	}
 
-	// [KIT_SESSIONS_1] in the sender's session
-	void on_exit(const network::Packet &packet)
-	{
-		SessionScope sc(*this, session_of_peer(packet.sender));
-		on_exit_u(packet);
-	}
-
-	void on_exit_u(const network::Packet &packet)
+	void Module::on_exit_u(const network::Packet &packet)
 	{
 		auto pi = m_peers.find(packet.sender);
 		if(pi == m_peers.end() || !act_allowed(pi->second))
@@ -32107,7 +28836,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_PAUSE_ALONE] "kit:menu" "open" or "closed": the player's pause menu
 	// (or a page of it) up or not. Any round's: the flag goes with them
-	void on_menu(const network::Packet &packet)
+	void Module::on_menu(const network::Packet &packet)
 	{
 		SessionScope sc(*this, session_of_peer(packet.sender));
 		auto pi = m_peers.find(packet.sender);
@@ -32120,23 +28849,7 @@ struct Module: public interface::Module, public Interface
 				open ? "open" : "closed");
 	}
 
-	// [KIT_PAUSE_ALONE] Running, a scene pauses while the one player who
-	// counts in it has the pause menu open, by kit/game_rules' pause_alone
-	// (the scene's): its bodies, drives, creatures, projectiles, held actions
-	// and timers stop, and its clock (scene_lag(): c.now, the clients'
-	// kit:clock, what moves by it). Counting: placed, in play, not the
-	// server's camera nor editing. A second one coming in wakes it, the menu
-	// staying open. The day's clock and the music go on (the round's).
-	// simplified: a timer's time left as saved meanwhile counts the pause
-	// (a restart mid-pause cuts it short); an action held through it
-	// counts it in its "held" time
-	struct Pause
-	{
-		int64_t since = 0; // now_us() as it paused (0: running)
-		int64_t lag = 0; // its pauses' sum before
-	};
-	std::map<ss_, Pause> m_pauses; // by the scene (a round's: Ctx)
-	void pause_tick()
+	void Module::pause_tick()
 	{
 		if(!m_session.running){
 			m_pauses.clear();
@@ -32192,7 +28905,7 @@ struct Module: public interface::Module, public Interface
 
 	// Stop: everyone out of the seats, the vehicles (and what c:move moved,
 	// [KIT_CTF]) back
-	void seats_home()
+	void Module::seats_home()
 	{
 		m_bot_seats.clear(); // [KIT_GUIDE_STATIONS]
 		for(auto &bp : m_bodies){
@@ -32229,7 +28942,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_USE_FLOOD] A placed peer's act (kit:action, kit:use, kit:exit)
 	// taken from their allowance: ACTION_RATE a second, ACTION_BURST at
 	// once; false: dropped, unsaid
-	static bool act_allowed(Peer &pe)
+	bool Module::act_allowed(Peer &pe)
 	{
 		if(pe.still)
 			return false;
@@ -32246,7 +28959,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_CTF] A dead player waiting to respawn acts on nothing: refused
 	// (logged as other refusals)
 	// ([KIT_LOBBY_OUT_OF_PLAY] nor one in a lobby: "out of play")
-	bool waiting_refused(Peer &pe, const char *what)
+	bool Module::waiting_refused(Peer &pe, const char *what)
 	{
 		if(!out_of_play(pe.player))
 			return false;
@@ -32258,7 +28971,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// Whether a refusal is logged: not the same one again within a second
-	static bool log_refusal(Peer &pe, const ss_ &why)
+	bool Module::log_refusal(Peer &pe, const ss_ &why)
 	{
 		const int64_t now = interface::os::time_us();
 		if(why == pe.refused_why && now - pe.refused_at < 1000000)
@@ -32268,14 +28981,7 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	// [KIT_SESSIONS_1] in the sender's session
-	void on_use(const network::Packet &packet)
-	{
-		SessionScope sc(*this, session_of_peer(packet.sender));
-		on_use_u(packet);
-	}
-
-	void on_use_u(const network::Packet &packet)
+	void Module::on_use_u(const network::Packet &packet)
 	{
 		const size_t peer = packet.sender;
 		const ss_ data = packet.data.substr(0, 32);
@@ -32379,66 +29085,8 @@ struct Module: public interface::Module, public Interface
 		fire_event(scene, ev, by);
 	}
 
-	// ---- [KIT_TOOLS_1] (stage 7c's first part) Tools and weapons: item
-	// types, the hands slot (kit/equipment), the hit through health's
-	// modifiers (kit/health), melee, digging by a voxel's material group and
-	// level, wear (api.h)
-
-	// The item types by name: Kit's (types/<name>.item.json, the presets)
-	// and the builders' (the rows "item:<author>/<name>")
-	sm_<ss_, json::Value> m_item_types;
-	// [KIT_SOUNDS] the project's sounds by name, {params, author, name,
-	// version, package}
-	sm_<ss_, json::Value> m_sounds;
-	// Each placed peer's last hit or item use (the game's clock) and the
-	// dig under way: its cell and when it started
-	struct ToolUse
-	{
-		bool used = false;
-		int64_t used_us = 0;
-		bool digging = false;
-		int dig[3] = {0, 0, 0};
-		int64_t dig_us = 0;
-		// [KIT_TOOLS_2] a charge's draw begun ("kit:draw") and when; a
-		// reload under way: the item and when its round is in
-		bool drawing = false;
-		int64_t draw_us = 0;
-		ss_ reloading;
-		int64_t reload_us = 0;
-	};
-	std::map<size_t, ToolUse> m_tool_use;
-	// [KIT_TOOLS_2] A projectile in flight: the server's own (no entity
-	// row: not saved, gone at Stop), stepped each tick on the game's clock
-	struct Projectile
-	{
-		uint64_t id = 0;
-		size_t peer = 0; // whose shot (gone with them)
-		ss_ item;
-		json::Value sheet;
-		double pos[3] = {0, 0, 0}, vel[3] = {0, 0, 0};
-		double damage = 0;
-		int64_t at_us = 0, until_us = 0;
-		// [KIT_AIRSHIPS] the ship it was fired from (a turret's): not hit by it
-		uint64_t ship = 0;
-		// [KIT_GUIDE_STATIONS] a bot's (its seat's gun; peer 0): the bot
-		uint64_t bot = 0;
-		// [KIT_ENT_PERF] an entity's (c:fire; peer 0): it, its run's by
-		uint64_t unit = 0;
-		ss_ by;
-	};
-	std::vector<Projectile> m_projectiles;
-	uint64_t m_next_shot = 1;
-	// The items each player had as a run last listed them (a replacing
-	// provider's: Kit reads its own kit/inventory's state)
-	sm_<ss_, json::Value> m_items_seen;
-	// modify_hit's answer (run()'s fx.hit)
-	json::Value m_hit_ret;
-	// [KIT_HIT_FEEDBACK] the item of the player's hit being applied (a
-	// death's kill message names it)
-	ss_ m_striking;
-
 	// An item: letters, digits and _, or an item type's "<author>/<name>"
-	static bool item_ok(const ss_ &s)
+	bool Module::item_ok(const ss_ &s)
 	{
 		const size_t sl = s.find('/');
 		if(sl == ss_::npos)
@@ -32448,7 +29096,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_API_1] A field of an item type's row (j) its sheet (item_sheet()'s
 	// of it) does not have, nor the row's own: "" none, else a newer Kit's
-	static ss_ unknown_item_field(const json::Value &j, const json::Value &sheet)
+	ss_ Module::unknown_item_field(const json::Value &j, const json::Value &sheet)
 	{
 		static const std::set<ss_> ROW = {"format", "author", "name",
 				"version", "package", "preset", "look_data"};
@@ -32462,7 +29110,7 @@ struct Module: public interface::Module, public Interface
 	// base (a preset's; null: the defaults): each field checked, those it
 	// does not know left out. One flat sheet for every use kind; 7c-2's
 	// ranged, loading and look go beside these
-	static bool item_sheet(const json::Value &j, const json::Value &base,
+	bool Module::item_sheet(const json::Value &j, const json::Value &base,
 			json::Value &out, ss_ &why)
 	{
 		struct Field { const char *name; double lo, hi, def; bool whole; };
@@ -32670,16 +29318,9 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	static ss_ dtos(double v)
-	{
-		char b[32];
-		snprintf(b, sizeof b, "%g", v);
-		return b;
-	}
-
 	// Kit's item types (the presets: kit/sword, kit/pickaxe) and the
 	// save's builders'
-	void load_items()
+	void Module::load_items()
 	{
 		m_item_types.clear();
 		const ss_ dir = author_path("kit");
@@ -32735,7 +29376,7 @@ struct Module: public interface::Module, public Interface
 	// null: no such prefab (the default look is drawn).
 	// simplified: a member's place adds its parents' places, not their
 	// turns; a part's own rotation is kept
-	json::Value look_data(const ss_ &name)
+	json::Value Module::look_data(const ss_ &name)
 	{
 		const json::Value *pf = prefab(name);
 		if(!pf)
@@ -32770,7 +29411,7 @@ struct Module: public interface::Module, public Interface
 
 	// "kit:item_types" {name: sheet}: to a peer of this session, or every
 	// one of every session (-1)
-	void send_item_types(int64_t peer)
+	void Module::send_item_types(int64_t peer)
 	{
 		json::Value all = json::object();
 		for(auto &it : m_item_types){
@@ -32798,7 +29439,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_ITEMS_TAB] {"op": "item_delete", "name"}: a builder's item type
 	// gone (the project's own: Kit's and a package's are not); what holds
 	// it keeps the name, an item of no type
-	void delete_item(const Peer &p, const json::Value &j,
+	void Module::delete_item(const Peer &p, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		if(active_session())
@@ -32818,7 +29459,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_ITEMS_TAB] {"op": "give", "item"}: one of an item to the
 	// builder's own player in play, as a dig's drop goes (kit/equipment's
 	// on_tool: the slots, a full inventory's rule)
-	void give_me(const Peer &p, const json::Value &j,
+	void Module::give_me(const Peer &p, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		const ss_ item = jstr(j, "item");
@@ -32834,7 +29475,7 @@ struct Module: public interface::Module, public Interface
 	// fields}: the builder's item type "<their name>/<n>" (the row
 	// "item:<their name>/<n>", its version counted up by each), the
 	// preset's sheet under the fields given
-	void make_item(const Peer &p, const json::Value &j,
+	void Module::make_item(const Peer &p, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		const ss_ short_name = jstr(j, "name");
@@ -32889,7 +29530,7 @@ struct Module: public interface::Module, public Interface
 	// by name, "kit:sound" {name, at: [x, y, z] | null} to the peers in its
 	// scene
 
-	static bool sound_params_ok(const ss_ &s)
+	bool Module::sound_params_ok(const ss_ &s)
 	{
 		if(s.size() < 7 || s.size() > MAX_SOUND || s.compare(0, 6, "blip1:"))
 			return false;
@@ -32899,7 +29540,7 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	void load_sounds()
+	void Module::load_sounds()
 	{
 		m_sounds.clear();
 		const json::Value own = json::load_string(read_file(
@@ -32928,7 +29569,7 @@ struct Module: public interface::Module, public Interface
 
 	// "kit:sounds" to a peer of this session, or every one of every
 	// session (-1)
-	void send_sounds(int64_t peer)
+	void Module::send_sounds(int64_t peer)
 	{
 		json::Value all = json::object();
 		for(auto &it : m_sounds)
@@ -32951,7 +29592,7 @@ struct Module: public interface::Module, public Interface
 	// made ("<their name>/<n>") or one of the project's changed (n its
 	// whole name, a builder's or a package's not; Kit's are copied, not
 	// changed); {"op": "sound_delete", "name": whole name}
-	void make_sound(const Peer &p, const json::Value &j,
+	void Module::make_sound(const Peer &p, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		ss_ name = jstr(j, "name");
@@ -32992,7 +29633,7 @@ struct Module: public interface::Module, public Interface
 		send_sounds(-1);
 	}
 
-	void delete_sound(const Peer &p, const json::Value &j,
+	void Module::delete_sound(const Peer &p, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		const ss_ name = jstr(j, "name");
@@ -33012,22 +29653,7 @@ struct Module: public interface::Module, public Interface
 		send_sounds(-1);
 	}
 
-	// ---- [KIT_TEXTURE_DESIGNER] The project's recipe textures: weave1
-	// recipes (extensions/weave; data, not pixels: a client makes the pixels
-	// from the texture's name, which is the recipe), the builders' rows
-	// "weave:<author>/<name>" {recipe, author, name, version}, in the
-	// builders' state as "weaves". A voxel type wears one by its texture
-	// name, weave_texture(); any well-formed one is worn, named here or not
-
-	// weave1's parameters as weave_gen.lua's G.PARAMS has them, in the
-	// compact form's order
-	struct WeaveParam
-	{
-		const char *name;
-		double lo, hi, def;
-		bool whole;
-	};
-	static const sv_<WeaveParam> &weave_params()
+	const sv_<Module::WeaveParam> &Module::weave_params()
 	{
 		static const sv_<WeaveParam> t = {
 			{"grain", 0, 1, 0.3, false}, {"octaves", 1, 4, 3, true},
@@ -33041,17 +29667,10 @@ struct Module: public interface::Module, public Interface
 		};
 		return t;
 	}
-	static const char *weave_b32() { return "0123456789abcdefghijklmnopqrstuv"; }
-	static const sv_<ss_> &weave_colors()
-	{
-		static const sv_<ss_> c = {"color_a", "color_b", "gap_color",
-			"speckle_color"};
-		return c;
-	}
 
 	// weave1's compact form read as weave_gen.lua's unpack() reads it, into
 	// t (its table form; null: only checked)
-	static bool weave_unpack(const ss_ &s, json::Value *t)
+	bool Module::weave_unpack(const ss_ &s, json::Value *t)
 	{
 		static const char *const PATTERNS[] = {"none", "bricks", "tiles",
 			"planks", "cobbles", "stripes"};
@@ -33100,14 +29719,10 @@ struct Module: public interface::Module, public Interface
 		}
 		return true;
 	}
-	static bool weave_ok(const ss_ &s)
-	{
-		return weave_unpack(s, nullptr);
-	}
 
 	// A table form packed as weave_gen.lua's params() packs it: the fields
 	// given over the defaults, numbers clamped, a whole one rounded
-	static bool weave_pack(const json::Value &t, ss_ &out, ss_ &why)
+	bool Module::weave_pack(const json::Value &t, ss_ &out, ss_ &why)
 	{
 		static const sv_<ss_> PATTERNS = {"none", "bricks", "tiles", "planks",
 			"cobbles", "stripes"};
@@ -33178,23 +29793,11 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	// The texture a recipe is worn as, and whether a name is one
-	static ss_ weave_texture(const ss_ &recipe)
-	{
-		return "generated/weave/weave1/"+recipe.substr(std::min<size_t>(7,
-				recipe.size()));
-	}
-	static bool weave_texture_ok(const ss_ &name)
-	{
-		return name.compare(0, 23, "generated/weave/weave1/") == 0 &&
-				weave_ok("weave1:"+name.substr(23));
-	}
-
 	// {"op": "weave", "name": n, "recipe": "weave1:..."}: a builder's
 	// recipe texture made ("<their name>/<n>", or n a whole name of theirs:
 	// its next version); {"op": "weave_delete", "name": whole name}. The
 	// project's, so not in a draft
-	void make_weave(const Peer &p, const json::Value &j,
+	void Module::make_weave(const Peer &p, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		if(active_session())
@@ -33231,7 +29834,7 @@ struct Module: public interface::Module, public Interface
 		send_state_all();
 	}
 
-	void delete_weave(const Peer &p, const json::Value &j,
+	void Module::delete_weave(const Peer &p, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		if(active_session())
@@ -33252,8 +29855,8 @@ struct Module: public interface::Module, public Interface
 	// of this session in `scene` (null: in any): at a place (positional),
 	// or at == null for each where they are; except a peer (0 none: its
 	// client played it already). why: the trigger, for the log
-	void play_sound(const ss_ &name, const ss_ *scene, const double *at,
-			const ss_ &why, size_t except = 0, uint64_t from = 0)
+	void Module::play_sound(const ss_ &name, const ss_ *scene, const double *at,
+			const ss_ &why, size_t except, uint64_t from)
 	{
 		if(name.empty())
 			return;
@@ -33282,17 +29885,8 @@ struct Module: public interface::Module, public Interface
 				where, n);
 	}
 
-	// An item type's sound for an action ("swing", "shot", "hit",
-	// "reload", "break"; its sheet's sound_<action>)
-	ss_ item_sound(const ss_ &item, const char *action)
-	{
-		auto it = m_item_types.find(item);
-		return it == m_item_types.end() ? ss_() :
-				jstr(it->second, (ss_("sound_")+action).c_str());
-	}
-
 	// A peer's own place (its body's middle) and the item's sound there
-	void play_item_sound(size_t peer, const ss_ &item, const char *action,
+	void Module::play_item_sound(size_t peer, const ss_ &item, const char *action,
 			bool except_them)
 	{
 		auto pi = m_peers.find(peer);
@@ -33304,7 +29898,7 @@ struct Module: public interface::Module, public Interface
 
 	// A player's equipment (kit/equipment on their entity): its instance
 	// and index, null for none (or disabled)
-	Instance* equipment_of(uint64_t player, size_t *comp = nullptr)
+	Instance* Module::equipment_of(uint64_t player, size_t *comp)
 	{
 		auto it = m_entities.find(player);
 		if(it == m_entities.end())
@@ -33321,7 +29915,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// What a player holds ("" a hand) and its sheet (null: no item type)
-	ss_ hands_of(uint64_t player, const json::Value **sheet = nullptr)
+	ss_ Module::hands_of(uint64_t player, const json::Value **sheet)
 	{
 		const Instance *eq = equipment_of(player);
 		const ss_ item = eq ? jstr(eq->state, "hands") : ss_();
@@ -33334,7 +29928,7 @@ struct Module: public interface::Module, public Interface
 
 	// Whether a player has an item (Kit's kit/inventory's state, the app's
 	// list, or a replacing provider's as a run last listed it)
-	bool has_item(const ss_ &who, const ss_ &item)
+	bool Module::has_item(const ss_ &who, const ss_ &item)
 	{
 		const json::Value *list = nullptr;
 		if(app_items()){
@@ -33354,7 +29948,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The hands emptied when what they held is gone from the list
-	void check_hands(const ss_ &who, const json::Value &items)
+	void Module::check_hands(const ss_ &who, const json::Value &items)
 	{
 		auto pl = m_players.find(who);
 		size_t comp = 0;
@@ -33383,8 +29977,8 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// slot: the inventory's slot they hold (-1: as it was)
-	void set_hands(uint64_t player, size_t comp, const ss_ &item,
-			int64_t slot = -1)
+	void Module::set_hands(uint64_t player, size_t comp, const ss_ &item,
+			int64_t slot)
 	{
 		Entity &e = m_entities[player];
 		e.comps[comp].state.set("hands", item);
@@ -33396,16 +29990,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	// "kit:hold" <item>: a placed peer's hands take one of their items
-	// ("": a hand)
-	// [KIT_SESSIONS_1] in the sender's session
-	void on_hold(const network::Packet &packet)
-	{
-		SessionScope sc(*this, session_of_peer(packet.sender));
-		on_hold_u(packet);
-	}
-
-	void on_hold_u(const network::Packet &packet)
+	void Module::on_hold_u(const network::Packet &packet)
 	{
 		const size_t peer = packet.sender;
 		const ss_ item = packet.data.substr(0, 130);
@@ -33461,16 +30046,9 @@ struct Module: public interface::Module, public Interface
 		tool_run(p.player, item, 0, 0, "");
 	}
 
-	// The cell a world point is in
-	static pv::Vector3DInt32 cell_of(const double w[3])
-	{
-		return pv::Vector3DInt32((int)std::floor(w[0] + 0.5),
-				(int)std::floor(w[1] + 0.5), (int)std::floor(w[2] + 0.5));
-	}
-
 	// Whether nothing solid of the scene's voxels is between two points
 	// (each tenth of a metre)
-	bool in_sight(main_context::SceneReference scene, const double a[3],
+	bool Module::in_sight(main_context::SceneReference scene, const double a[3],
 			const double b[3])
 	{
 		bool clear = true;
@@ -33497,7 +30075,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_CTF] Whether a player is alive (c.players' alive): placed, not
 	// waiting to respawn and their health's hp above 0 where they have one
-	bool player_alive(const Entity &pe)
+	bool Module::player_alive(const Entity &pe)
 	{
 		if(!pe.has_pos)
 			return false;
@@ -33511,7 +30089,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The placed peer of a player's entity in this round (0: none)
-	size_t peer_of_player(uint64_t player)
+	size_t Module::peer_of_player(uint64_t player)
 	{
 		for(auto &p : m_peers)
 			if(p.second.player == player)
@@ -33525,7 +30103,7 @@ struct Module: public interface::Module, public Interface
 	// attacker against a player, its damage rule for the player hit (an
 	// entity: for the attacker) -- and a team's friendly fire (kit/team's
 	// friendly_fire, off by default: its members do not hurt each other)
-	bool hit_allowed(size_t peer, const Entity &t, ss_ &why)
+	bool Module::hit_allowed(size_t peer, const Entity &t, ss_ &why)
 	{
 		double w[3];
 		world_of(t, w);
@@ -33554,7 +30132,7 @@ struct Module: public interface::Module, public Interface
 
 	// Whether a team spares a player from another's hit: both its members
 	// and its friendly_fire off (kit/team's default)
-	bool spared(uint64_t me, uint64_t target, ss_ &why)
+	bool Module::spared(uint64_t me, uint64_t target, ss_ &why)
 	{
 		for(auto &e : m_entities)
 			for(const Instance &in : e.second.comps)
@@ -33572,7 +30150,7 @@ struct Module: public interface::Module, public Interface
 	// A world event ({kind, pos, ...}) to on_event(c, ev, by) of the
 	// instances asking for its kind (their `events` parameter) in the scene
 	// and with no place on the root. Queued: it runs in this tick
-	void fire_event(const ss_ &scene, const json::Value &ev, const ss_ &by)
+	void Module::fire_event(const ss_ &scene, const json::Value &ev, const ss_ &by)
 	{
 		const ss_ kind = jstr(ev, "kind");
 		for(auto &e : m_entities){
@@ -33600,7 +30178,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A player's dig or place, as world events
-	void voxel_event(size_t peer, const char *kind, int x, int y, int z,
+	void Module::voxel_event(size_t peer, const char *kind, int x, int y, int z,
 			const ss_ &voxel)
 	{
 		auto pi = m_peers.find(peer);
@@ -33623,7 +30201,7 @@ struct Module: public interface::Module, public Interface
 	// landed, how much of the target's health (share, 0...1), and with a
 	// hit.from the way its spray goes (dir): towards it, or with hit.away
 	// away from it
-	void hit_event(uint64_t target, const json::Value &hit, double amount,
+	void Module::hit_event(uint64_t target, const json::Value &hit, double amount,
 			const ss_ &by)
 	{
 		auto it = m_entities.find(target);
@@ -33673,7 +30251,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// c:event(kind): a type's own world event, not one of Kit's
-	void event_fx(const Entity &e, const ss_ &ctype, const json::Value &x,
+	void Module::event_fx(const Entity &e, const ss_ &ctype, const json::Value &x,
 			const ss_ &by)
 	{
 		const ss_ kind = jstr_at(x, 0);
@@ -33700,7 +30278,7 @@ struct Module: public interface::Module, public Interface
 	// c:effect{...}, its fields as kit/effect's parameters (api.h): each
 	// clamped here, for it comes from a composition, and sent to the
 	// players of the scene near enough; the arc to its player alone
-	void effect_fx(const Entity &e, const ss_ &ctype, const json::Value &x)
+	void Module::effect_fx(const Entity &e, const ss_ &ctype, const json::Value &x)
 	{
 		const ss_ who = "Entity "+itos(e.id)+"'s "+ctype;
 		const int64_t now = interface::os::time_us();
@@ -33891,7 +30469,7 @@ struct Module: public interface::Module, public Interface
 	// it goes on (nil: as it was; an amount of 0 ends it: armour, a
 	// shield, an effect's resistance, stage 9's), then its health's on_hit.
 	// What it came to (0: nothing)
-	double apply_hit(uint64_t target, json::Value hit, const ss_ &by)
+	double Module::apply_hit(uint64_t target, json::Value hit, const ss_ &by)
 	{
 		for(size_t i = 0; ; i++){
 			auto it = m_entities.find(target);
@@ -33950,7 +30528,7 @@ struct Module: public interface::Module, public Interface
 
 	// A player's health: the first enabled instance of a `health` type on
 	// their entity (nullptr: none)
-	Instance *health_of(uint64_t player, size_t *comp = nullptr)
+	Instance *Module::health_of(uint64_t player, size_t *comp)
 	{
 		auto it = m_entities.find(player);
 		if(it == m_entities.end())
@@ -33967,7 +30545,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A player's health state set by Kit (its "waiting", its "hp")
-	void set_health(uint64_t player, const ss_ &key, const json::Value &v)
+	void Module::set_health(uint64_t player, const ss_ &key, const json::Value &v)
 	{
 		size_t comp = 0;
 		Instance *h = health_of(player, &comp);
@@ -33979,33 +30557,10 @@ struct Module: public interface::Module, public Interface
 			replicate_state(m_entities[player], comp, key);
 	}
 
-	// Whether a player is dead and waiting to respawn (kit/game_rules'
-	// respawn "on_signal"): their health's state "waiting"
-	bool player_waiting(uint64_t player)
-	{
-		const Instance *h = player ? health_of(player) : nullptr;
-		return h && h->state.get("waiting").is_true();
-	}
-
-	// [KIT_LOBBY_OUT_OF_PLAY] Whether a player is in a kit/lobby's lobby or
-	// result (Peer::lobby_out): their body hidden, not hit, in no zone
-	bool lobby_out(uint64_t player)
-	{
-		const size_t p = player ? peer_of_player(player) : 0;
-		return p && m_peers[p].lobby_out;
-	}
-
-	// Out of play as a dead player waiting to respawn is, or in a lobby:
-	// no walking, no actions, the client spectating
-	bool out_of_play(uint64_t player)
-	{
-		return player_waiting(player) || lobby_out(player);
-	}
-
 	// Each round's tick: every placed player's lobby_out from the kit/lobby
 	// instances' per-player states ("lobby" and "over" out, where its
 	// out_of_play is on), logged as it changes; none while Stopped
-	void lobby_out_tick()
+	void Module::lobby_out_tick()
 	{
 		// ([KIT_CLIENT_REACT] (9) keep: those of a lobby with keep_own_body)
 		std::set<ss_> out, keep;
@@ -34039,7 +30594,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The most health a player has (their health's max)
-	double health_max(uint64_t player)
+	double Module::health_max(uint64_t player)
 	{
 		const Instance *h = health_of(player);
 		if(!h)
@@ -34051,7 +30606,7 @@ struct Module: public interface::Module, public Interface
 
 	// A player back from a death: not waiting, their health at its max, at
 	// their spawn (their team's pad...), through the kits
-	void revive(uint64_t player)
+	void Module::revive(uint64_t player)
 	{
 		set_health(player, "waiting", false);
 		const double max = health_max(player);
@@ -34071,7 +30626,7 @@ struct Module: public interface::Module, public Interface
 	// respawn: "at_once" back at their spawn, "on_signal" waiting (no
 	// actions, the body still) until a c:respawn_waiting() (game_rules'
 	// input "respawn")
-	void player_death(uint64_t player, const ss_ &by, const ss_ &type)
+	void Module::player_death(uint64_t player, const ss_ &by, const ss_ &type)
 	{
 		auto pe = m_entities.find(player);
 		if(pe == m_entities.end() || player_waiting(player))
@@ -34144,7 +30699,7 @@ struct Module: public interface::Module, public Interface
 	// copied to every other kit/checkpoint there, so each reads the same.
 	// simplified: one course a scene; one spawned in play starts empty until
 	// the next set
-	void share_checkpoints(const Entity &from, const json::Value &last)
+	void Module::share_checkpoints(const Entity &from, const json::Value &last)
 	{
 		ss_ scene, s;
 		scene_of(from, &scene);
@@ -34158,7 +30713,7 @@ struct Module: public interface::Module, public Interface
 	// c:respawn_waiting(): every player of the round waiting to respawn
 	// back at their spawn ([KIT_BOT_DRIVE] a bot too); how many.
 	// [KIT_RACE_PIECES] only: that player alone
-	int respawn_waiting(uint64_t only = 0)
+	int Module::respawn_waiting(uint64_t only)
 	{
 		sv_<uint64_t> list;
 		for(auto &e : m_entities)
@@ -34174,7 +30729,7 @@ struct Module: public interface::Module, public Interface
 	// Whether Kit lets a player take damage that is no player's hit (a
 	// component's c:hurt, a blast), and why not: waiting to respawn, the
 	// game's peaceful, the region at them (its damage rule for them)
-	bool takes_damage(uint64_t player, ss_ &why)
+	bool Module::takes_damage(uint64_t player, ss_ &why)
 	{
 		if(out_of_play(player)){
 			why = player_waiting(player) ? "waiting to respawn" : "out of play";
@@ -34201,7 +30756,7 @@ struct Module: public interface::Module, public Interface
 	// c:hurt(player, amount | {amount, fraction, type}): a player of the
 	// round hurt by a component, through their modifiers and health as a
 	// hit (type "hurt" by default); fraction: of their health's max
-	void hurt(const Entity &e, const ss_ &ctype, const json::Value &h,
+	void Module::hurt(const Entity &e, const ss_ &ctype, const json::Value &h,
 			const ss_ &by)
 	{
 		const json::Value &pv = h.at(0u);
@@ -34251,7 +30806,7 @@ struct Module: public interface::Module, public Interface
 	// members of the team of the player who set it off); on_blast(c, pos,
 	// by) of the entities within radius. Kit's blasts a second
 	// (EXPLODE_RATE) are limited
-	void explode(const Entity &e, const ss_ &ctype, const json::Value &x,
+	void Module::explode(const Entity &e, const ss_ &ctype, const json::Value &x,
 			const ss_ &by)
 	{
 		const ss_ who = "Entity "+itos(e.id)+"'s "+ctype;
@@ -34463,7 +31018,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	void respawn_at(uint64_t player, size_t peer)
+	void Module::respawn_at(uint64_t player, size_t peer)
 	{
 		const ss_ scene = m_peers[peer].scene;
 		const Entity *pad = nullptr, *spawner = nullptr;
@@ -34504,7 +31059,7 @@ struct Module: public interface::Module, public Interface
 	// A player's knockback: their body's speed added to, away along the
 	// hit's direction (dx, dz, level) and a little up, put again so the
 	// client steps from it
-	void knock(size_t peer, double dx, double dz, double k)
+	void Module::knock(size_t peer, double dx, double dz, double k)
 	{
 		auto bi = m_bodies.find(peer);
 		if(!m_host.controls || bi == m_bodies.end() || !bi->second.put ||
@@ -34536,9 +31091,8 @@ struct Module: public interface::Module, public Interface
 	// magazine, or its ammo item where it has none. Run with only the
 	// item it says the instance (equipment's "held", the client's). False:
 	// refused (why: no rounds)
-	bool tool_run(uint64_t player, const ss_ &item, int64_t cost,
-			int64_t uses, const ss_ &drop, const json::Value &shot =
-			json::Value(), ss_ *why = nullptr)
+	bool Module::tool_run(uint64_t player, const ss_ &item, int64_t cost,
+			int64_t uses, const ss_ &drop, const json::Value &shot, ss_ *why)
 	{
 		size_t comp = 0;
 		if(!equipment_of(player, &comp) || (drop.empty() && item.empty()))
@@ -34567,20 +31121,8 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	// The hooks for the rest ([KIT_TOOLS_1]): on_item(c, item, action,
-	// target, by) of each instance in the player's scene, on the root and
-	// on their entity, after what the item did -- "hit" (target the
-	// entity), "dig" (the cell {x, y, z}) or "use" (a use kind "use"
-	// item's click: the entity pointed at, 0 none)
-	void item_hooks(size_t peer, const ss_ &item, const ss_ &action,
-			const json::Value &target)
-	{
-		const Peer &p = m_peers[peer];
-		item_hooks_of(p.player, "player:"+itos(p.player), p.scene, item, action,
-				target);
-	}
 	// ([KIT_GOAL_PRIORITIES] a bot's too: bot_use_item)
-	void item_hooks_of(uint64_t actor, const ss_ &by, const ss_ &scene,
+	void Module::item_hooks_of(uint64_t actor, const ss_ &by, const ss_ &scene,
 			const ss_ &item, const ss_ &action, const json::Value &target)
 	{
 		for(auto &e : m_entities){
@@ -34610,7 +31152,7 @@ struct Module: public interface::Module, public Interface
 
 	// A placed peer's use of their hands now (a hit, an item's use): past
 	// its cooldown (the game's clock), taken; false: refused, why
-	bool cooled(size_t peer, const json::Value &sheet, ss_ &why)
+	bool Module::cooled(size_t peer, const json::Value &sheet, ss_ &why)
 	{
 		ToolUse &tu = m_tool_use[peer];
 		const int64_t now = now_us();
@@ -34624,20 +31166,7 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	// "kit:hit" <id>: a placed peer's melee hit with what they hold, on an
-	// entity with health (a player, or one placed with kit/health). The
-	// client has played the swing; the server decides: Running, out of
-	// the tools, a melee item held, its cooldown, the target in the
-	// peer's scene within its reach and in sight; then Kit's rules, the
-	// item's wear, the target's modifiers and health, knockback, the hooks
-	// [KIT_SESSIONS_1] in the sender's session
-	void on_hit(const network::Packet &packet)
-	{
-		SessionScope sc(*this, session_of_peer(packet.sender));
-		on_hit_u(packet);
-	}
-
-	void on_hit_u(const network::Packet &packet)
+	void Module::on_hit_u(const network::Packet &packet)
 	{
 		const size_t peer = packet.sender;
 		const ss_ data = packet.data.substr(0, 32);
@@ -34729,9 +31258,9 @@ struct Module: public interface::Module, public Interface
 	// player (away along dx, dz, or where the attacker looks when on
 	// top), the hooks' "hit". allowed: Kit's rules asked already; else
 	// asked here (refused: logged and told)
-	void strike(size_t peer, uint64_t id, const ss_ &item,
+	void Module::strike(size_t peer, uint64_t id, const ss_ &item,
 			const json::Value &sheet, double amount, bool crit, double dx,
-			double dz, bool allowed = false)
+			double dz, bool allowed)
 	{
 		auto it = m_entities.find(id);
 		auto pi = m_peers.find(peer);
@@ -34799,17 +31328,7 @@ struct Module: public interface::Module, public Interface
 			item_hooks(peer, item, "hit", json::Value((int64_t)id));
 	}
 
-	// "kit:item" <id>: a placed peer's click with a use kind "use" item
-	// (a wand): its cooldown, then the hooks' "use" with the entity
-	// pointed at (0: none; one in their scene within use range)
-	// [KIT_SESSIONS_1] in the sender's session
-	void on_item_use(const network::Packet &packet)
-	{
-		SessionScope sc(*this, session_of_peer(packet.sender));
-		on_item_use_u(packet);
-	}
-
-	void on_item_use_u(const network::Packet &packet)
+	void Module::on_item_use_u(const network::Packet &packet)
 	{
 		const size_t peer = packet.sender;
 		const ss_ data = packet.data.substr(0, 32);
@@ -34870,7 +31389,7 @@ struct Module: public interface::Module, public Interface
 	// metre (2000 at most). [KIT_STATIONS_LEFTOVERS] Water stops it too
 	// (Kit's water kind: edge material 10, terrain.h); a cell not loaded
 	// does not (controls.lua's impact marker reads both the same)
-	double ray_wall(main_context::SceneReference scene, const double o[3],
+	double Module::ray_wall(main_context::SceneReference scene, const double o[3],
 			const double d[3], double max)
 	{
 		double hit = max;
@@ -34899,7 +31418,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A ray's entry into a box (lo...hi) at t >= 0
-	static bool ray_box(const double o[3], const double d[3],
+	bool Module::ray_box(const double o[3], const double d[3],
 			const double lo[3], const double hi[3], double &t)
 	{
 		double t0 = 0, t1 = 1e30;
@@ -34921,23 +31440,7 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	// The nearest entity with health in the scene along a ray (d a unit
-	// vector) from o within max, skip not: a player's body a box 0.7 wide
-	// from its node's 0.5 down to 1.2 up (its head the top 0.3), another's
-	// a cell round it. 0 for none; t its distance, head a player's head.
-	// [KIT_AIRSHIPS_BOTS_LEFTOVERS] ship: a shot from that ship's gun passes
-	// its crew (aboard())
-	// [KIT_ENT_PERF] The placed entities with a health type ({id, where}), made once
-	// (m_scan_gen: again after a run, in each tick and session); ray_target's. Its
-	// scan of every entity was 43 us a ray at 1000 entities
-	struct Healthy
-	{
-		uint64_t id;
-		double w[3];
-	};
-	sv_<Healthy> m_healthy;
-	uint64_t m_healthy_gen = 0;
-	const sv_<Healthy>& healthy()
+	const sv_<Module::Healthy>& Module::healthy()
 	{
 		if(m_healthy_gen == m_scan_gen)
 			return m_healthy;
@@ -34958,9 +31461,9 @@ struct Module: public interface::Module, public Interface
 		return m_healthy;
 	}
 
-	uint64_t ray_target(const ss_ &scene, const double o[3],
+	uint64_t Module::ray_target(const ss_ &scene, const double o[3],
 			const double d[3], double max, uint64_t skip, double &t,
-			bool &head, uint64_t ship = 0)
+			bool &head, uint64_t ship)
 	{
 		uint64_t best = 0;
 		// ([KIT_ENT_PERF] healthy(); one whose place as listed is further than
@@ -35013,7 +31516,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The aim d turned at random within spread (radians) off it
-	static void spread_dir(const double d[3], double spread, double out[3])
+	void Module::spread_dir(const double d[3], double spread, double out[3])
 	{
 		static std::mt19937 rng(std::random_device{}());
 		std::uniform_real_distribution<double> u(0, 1);
@@ -35035,7 +31538,7 @@ struct Module: public interface::Module, public Interface
 					v2[k] * std::sin(phi)) * std::sin(a);
 	}
 
-	static json::Value point(const double p[3])
+	json::Value Module::point(const double p[3])
 	{
 		json::Value v = json::array();
 		for(int k = 0; k < 3; k++)
@@ -35044,7 +31547,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A packet to every peer in a scene (shots and projectiles drawn)
-	void send_scene(const ss_ &scene, const char *name, const ss_ &data)
+	void Module::send_scene(const ss_ &scene, const char *name, const ss_ &data)
 	{
 		network::access(m_server, [&](network::Interface *inetwork){
 			for(auto &p : m_peers)
@@ -35055,7 +31558,7 @@ struct Module: public interface::Module, public Interface
 
 	// The held ranged item of a placed peer able to use it: its sheet
 	// (null: refused, why)
-	const json::Value* ranged_held(size_t peer, ss_ &item, ss_ &why)
+	const json::Value* Module::ranged_held(size_t peer, ss_ &item, ss_ &why)
 	{
 		Peer &p = m_peers[peer];
 		const json::Value *sheet = nullptr;
@@ -35074,7 +31577,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// [KIT_SESSIONS_1] each in the sender's session
-	void on_draw(const network::Packet &packet)
+	void Module::on_draw(const network::Packet &packet)
 	{
 		SessionScope sc(*this, session_of_peer(packet.sender));
 		auto pi = m_peers.find(packet.sender);
@@ -35087,13 +31590,7 @@ struct Module: public interface::Module, public Interface
 		tu.draw_us = now_us();
 	}
 
-	void on_shoot(const network::Packet &packet)
-	{
-		SessionScope sc(*this, session_of_peer(packet.sender));
-		on_shoot_u(packet);
-	}
-
-	void on_shoot_u(const network::Packet &packet)
+	void Module::on_shoot_u(const network::Packet &packet)
 	{
 		const size_t peer = packet.sender;
 		auto pi = m_peers.find(peer);
@@ -35219,7 +31716,7 @@ struct Module: public interface::Module, public Interface
 	// A projectile from `from` along d (a unit vector) at speed v, the sheet's
 	// gravity, lifetime, colour and ([KIT_SHIP]) size; drawn by every client in
 	// the scene. False: too many in flight
-	bool launch(size_t peer, const ss_ &who, const ss_ &item, const json::Value &sheet,
+	bool Module::launch(size_t peer, const ss_ &who, const ss_ &item, const json::Value &sheet,
 			const double from[3], const double d[3], double v, double damage,
 			uint64_t me, const ss_ &scene)
 	{
@@ -35255,10 +31752,9 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	static constexpr double SHOT_LIFE = 4; // s, a turret's shot's
 	// [KIT_GUIDE_STATIONS] A gun's muzzle (kit/turret's: a metre out of its
 	// front) and its facing, a unit vector, in the world
-	void muzzle_of(const Entity &e, double from[3], double d[3])
+	void Module::muzzle_of(const Entity &e, double from[3], double d[3])
 	{
 		double w[3];
 		Turn q;
@@ -35272,7 +31768,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_SHIP] A turret's shot (kit/turret's s.shots went up): its holder's, a
 	// cannonball from its front along its facing. [KIT_GUIDE_STATIONS] The
 	// holder a bot (peer 0) or a peer
-	void drive_shot(size_t peer, uint64_t bot, const Entity &e,
+	void Module::drive_shot(size_t peer, uint64_t bot, const Entity &e,
 			const json::Value &params)
 	{
 		auto pi = m_peers.find(peer);
@@ -35314,19 +31810,9 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	// [KIT_GUIDE_STATIONS] A bot's projectile on what has health: a hit as a
-	// player's strike. simplified: no hit rules (a region's damage) and no
-	// knockback, as kit/bot's attack
-	void bot_strike(uint64_t bot, uint64_t id, const ss_ &item,
-			const json::Value &sheet, double amount, const double from[3])
-	{
-		auto bi = m_entities.find(bot);
-		if(bi != m_entities.end())
-			strike_as(bot_name(bi->second), "bot:"+itos(bot), id, item, sheet, amount, from);
-	}
 	// ([KIT_ENT_PERF] and an entity's, c:fire's: the hit's unit its id)
-	void strike_as(const ss_ &name, const ss_ &by, uint64_t id, const ss_ &item,
-			const json::Value &sheet, double amount, const double from[3], uint64_t unit = 0)
+	void Module::strike_as(const ss_ &name, const ss_ &by, uint64_t id, const ss_ &item,
+			const json::Value &sheet, double amount, const double from[3], uint64_t unit)
 	{
 		if(!m_entities.count(id))
 			return;
@@ -35345,17 +31831,7 @@ struct Module: public interface::Module, public Interface
 		m_striking.clear();
 	}
 
-	// [KIT_ENT_PERF] c:fire{item, at | dir, from}: a shot of a ranged item of
-	// shot "projectile" (its sheet's speed, damage, gravity, lifetime, pellets
-	// and spread) from the entity's place (and `from`, {0, 0.5, 0} by default,
-	// off it along the world's axes), towards `at` or along `dir`; at most one a
-	// cooldown (the item's) an entity. It hits as a bot's does (strike_as: no
-	// knockback or hit rules), the hit's `unit` the shooter's id, its by the
-	// run's; the shooter is not hit by its own. Running only.
-	// simplified: projectiles only (a hitscan item refused), no magazine, ammo or
-	// wear; the shooter gone, its shots go with it
-	std::map<uint64_t, int64_t> m_fire_at;
-	void fire_fx(const Entity &e, const ss_ &type, const ss_ &by, const json::Value &f)
+	void Module::fire_fx(const Entity &e, const ss_ &type, const ss_ &by, const json::Value &f)
 	{
 		const ss_ item = f.at(0u).is_string() ? f.at(0u).as_string() : ss_();
 		auto ti = m_item_types.find(item);
@@ -35409,7 +31885,7 @@ struct Module: public interface::Module, public Interface
 	// twentieth of a second at most each step), each hitting what the
 	// step's path meets first -- an entity with health (strike), a solid
 	// voxel -- or gone at its lifetime; their shooter gone, they go
-	void projectiles_tick()
+	void Module::projectiles_tick()
 	{
 		const int64_t now = now_us();
 		for(size_t i = 0; i < m_projectiles.size(); ){
@@ -35522,7 +31998,7 @@ struct Module: public interface::Module, public Interface
 	// "kit:reload": the held ranged item's magazine filled after its
 	// reload time (one round each time, one at a time), from its ammo
 	// items if it takes any (kit/equipment's on_reload)
-	void on_reload(const network::Packet &packet)
+	void Module::on_reload(const network::Packet &packet)
 	{
 		SessionScope sc(*this, session_of_peer(packet.sender));
 		const size_t peer = packet.sender;
@@ -35561,7 +32037,7 @@ struct Module: public interface::Module, public Interface
 
 	// Each tick, Running: the reloads due (the hands still holding the
 	// item): on_reload; one at a time, again while it says there is more
-	void reloads_tick()
+	void Module::reloads_tick()
 	{
 		const int64_t now = now_us();
 		sv_<size_t> due;
@@ -35606,34 +32082,10 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-
-	// The material of a voxel by name (Kit's set's, a builder's), null for
-	// another's (the app's own)
-	const world::Material* material_named(const ss_ &voxel)
-	{
-		auto it = m_registered.find(world::material_of(voxel));
-		return it == m_registered.end() ? nullptr : &it->second;
-	}
-
-	bool dig_ready(size_t peer, int x, int y, int z, const ss_ &voxel,
-			double *wait) override
-	{
-		SessionScope sc(*this, session_of_peer(peer));
-		return dig_ready_u(peer, x, y, z, voxel, wait);
-	}
-
-	// [KIT_DEFAULT_GROUPS] Digging by tools: [KIT_INVENTORY_PLAY]
-	// kit/game_rules' building "inventory" (the default; "creative": every
-	// voxel digs at once and drops nothing, as before groups)
-	bool dig_by_tools(const ss_ &scene)
-	{
-		return inventory_mode(scene);
-	}
-
 	// A bare hand's speed for a material group (1 / the seconds a voxel
 	// takes), also an item's for a group its sheet's dig leaves out; a
 	// group not named here 1
-	static double hand_speed(const ss_ &group)
+	double Module::hand_speed(const ss_ &group)
 	{
 		static const std::map<ss_, double> speeds = {{"stone", 0.25},
 				{"dirt", 1}, {"sand", 1.5}, {"wood", 0.5}, {"leaves", 4},
@@ -35642,7 +32094,7 @@ struct Module: public interface::Module, public Interface
 		return it == speeds.end() ? 1 : it->second;
 	}
 
-	bool dig_ready_u(size_t peer, int x, int y, int z, const ss_ &voxel,
+	bool Module::dig_ready_u(size_t peer, int x, int y, int z, const ss_ &voxel,
 			double *wait)
 	{
 		auto pi = m_peers.find(peer);
@@ -35715,7 +32167,7 @@ struct Module: public interface::Module, public Interface
 		return false;
 	}
 
-	void dug(size_t peer, int x, int y, int z, const ss_ &voxel) override
+	void Module::dug(size_t peer, int x, int y, int z, const ss_ &voxel)
 	{
 		SessionScope sc(*this, session_of_peer(peer));
 		auto pi = m_peers.find(peer);
@@ -35755,7 +32207,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_SOUNDS] A voxel type's dig or place sound at the cell's middle,
 	// edit mode too
-	void voxel_sound(size_t peer, int x, int y, int z, const ss_ &name,
+	void Module::voxel_sound(size_t peer, int x, int y, int z, const ss_ &name,
 			const ss_ &why)
 	{
 		auto pi = m_peers.find(peer);
@@ -35765,7 +32217,7 @@ struct Module: public interface::Module, public Interface
 		play_sound(name, &pi->second.scene, c, why);
 	}
 
-	bool place_ready(size_t peer, const ss_ &voxel, ss_ *why) override
+	bool Module::place_ready(size_t peer, const ss_ &voxel, ss_ *why)
 	{
 		SessionScope sc(*this, session_of_peer(peer));
 		auto pi = m_peers.find(peer);
@@ -35782,7 +32234,7 @@ struct Module: public interface::Module, public Interface
 		return false;
 	}
 
-	void placed(size_t peer, int x, int y, int z, const ss_ &voxel) override
+	void Module::placed(size_t peer, int x, int y, int z, const ss_ &voxel)
 	{
 		SessionScope sc(*this, session_of_peer(peer));
 		const world::Material *mt = material_named(voxel);
@@ -35835,7 +32287,7 @@ struct Module: public interface::Module, public Interface
 	// simplified: the inventory's size and screen (slots, hotbar, stack,
 	// full, drop_items, screen) are the root's whatever the scene: game-wide,
 	// per group or track the chunk after [KIT_SCENE_TREE]'s to weigh
-	json::Value game_rules(const ss_ &scene = "")
+	json::Value Module::game_rules(const ss_ &scene)
 	{
 		static const char *GAME_WIDE[] = {"slots", "hotbar", "stack", "full",
 				"drop_items", "screen"};
@@ -35862,7 +32314,7 @@ struct Module: public interface::Module, public Interface
 	// root's, a scene's own kit/game_rules over them for that scene
 	// ([KIT_SCENE_TREE] each scene's it is under before it, the outermost
 	// first: each parameter the nearest copy's that sets it)
-	json::Value hud_rules(const ss_ &scene)
+	json::Value Module::hud_rules(const ss_ &scene)
 	{
 		const json::Value r = game_rules();
 		json::Value h = json::object();
@@ -35892,22 +32344,9 @@ struct Module: public interface::Module, public Interface
 		return h;
 	}
 
-	// [KIT_SCENE_TREE] scene's (kit/game_rules' building)
-	bool inventory_mode(const ss_ &scene)
-	{
-		return jstr(game_rules(scene), "building") != "creative";
-	}
-
-	// Kit's own slots in play (not under a replacing provider or the app's
-	// items)
-	bool own_slots()
-	{
-		return !provider() && !app_items();
-	}
-
 	// kit/inventory's params: the rules it stores by (game-wide: see
 	// game_rules())
-	json::Value inv_params()
+	json::Value Module::inv_params()
 	{
 		const json::Value r = game_rules();
 		json::Value p = json::object(), st = json::object();
@@ -35921,7 +32360,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// An item's stack size by the rules (unlimited slots: no limit)
-	int64_t stack_of(const json::Value &rules, const ss_ &item)
+	int64_t Module::stack_of(const json::Value &rules, const ss_ &item)
 	{
 		if(json::jint(rules, "slots", 0) <= 0)
 			return MAX_ITEMS;
@@ -35933,18 +32372,8 @@ struct Module: public interface::Module, public Interface
 		return std::max<int64_t>(1, std::min(MAX_ITEMS, s));
 	}
 
-	static int64_t slot_n(const json::Value &s)
-	{
-		return s.is_object() ? json::jint(s, "n", 0) : 0;
-	}
-
-	static ss_ slot_item(const json::Value &s)
-	{
-		return slot_n(s) > 0 ? jstr(s, "item") : ss_();
-	}
-
 	// A player's slots (a copy; empty without Kit's own inventory)
-	json::Value slots_of(uint64_t pid)
+	json::Value Module::slots_of(uint64_t pid)
 	{
 		const Instance *own = own_inventory(pid);
 		const json::Value &s = own ? own->state.get("slots") :
@@ -35954,8 +32383,8 @@ struct Module: public interface::Module, public Interface
 
 	// A list of slots made sound (each {item, n, inst} or {}), at most
 	// `size` (0: any) of them, the trailing empties dropped; the counts
-	static json::Value clean_slots(const json::Value &in, size_t size,
-			json::Value *items = nullptr)
+	json::Value Module::clean_slots(const json::Value &in, size_t size,
+			json::Value *items)
 	{
 		json::Value out = json::array();
 		if(items)
@@ -35988,7 +32417,7 @@ struct Module: public interface::Module, public Interface
 
 	// A player's slots set (Kit's own inventory): the counts with them,
 	// their client told, the hands following the held slot
-	void set_slots(uint64_t pid, const json::Value &slots)
+	void Module::set_slots(uint64_t pid, const json::Value &slots)
 	{
 		Instance *own = own_inventory(pid);
 		auto ei = m_entities.find(pid);
@@ -36002,7 +32431,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// Where a player is: their peer's scene and place (false: not placed)
-	bool player_at(uint64_t pid, ss_ &scene, double p[3])
+	bool Module::player_at(uint64_t pid, ss_ &scene, double p[3])
 	{
 		const size_t peer = peer_of_player(pid);
 		// [KIT_GUIDE_BOTS_2] a bot's place
@@ -36022,7 +32451,7 @@ struct Module: public interface::Module, public Interface
 
 	// A pickup (kit/pickup) of n of an item made at a world point of a
 	// scene, a game change gone at Stop
-	void make_pickup(const ss_ &scene, const double p[3], const ss_ &item,
+	void Module::make_pickup(const ss_ &scene, const double p[3], const ss_ &item,
 			int64_t n, const json::Value &inst)
 	{
 		const uint64_t sc = scene_entity(scene);
@@ -36061,8 +32490,8 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// Each slot's stack a pickup where a player is (at most 64)
-	void drop_slots(uint64_t pid, const json::Value &slots,
-			const double *at = nullptr)
+	void Module::drop_slots(uint64_t pid, const json::Value &slots,
+			const double *at)
 	{
 		ss_ scene;
 		double p[3];
@@ -36082,7 +32511,7 @@ struct Module: public interface::Module, public Interface
 	// After an inventory change of Kit's own: what did not fit dropped as
 	// a pickup where the player is (got_items: then the hands follow the
 	// held slot, check_hands, and send_items sends the slots)
-	void slots_changed(const ss_ &who)
+	void Module::slots_changed(const ss_ &who)
 	{
 		auto pl = m_players.find(who);
 		Instance *own = pl == m_players.end() ? nullptr :
@@ -36100,7 +32529,7 @@ struct Module: public interface::Module, public Interface
 	// "kit:slots" {slots: [{item, n, wear, loaded}...], held, rules} to a
 	// player's clients: their slots (the first instance's wear and rounds)
 	// and the rules the hotbar, the screen and the HUD go by
-	void send_slots(const ss_ &who)
+	void Module::send_slots(const ss_ &who)
 	{
 		auto pl = m_players.find(who);
 		json::Value j = json::object(), l = json::array();
@@ -36140,10 +32569,7 @@ struct Module: public interface::Module, public Interface
 		});
 	}
 
-	// The rules as last sent: a change (an edit of kit/game_rules) sends
-	// every player's slots again
-	ss_ m_rules_sent;
-	void rules_watch()
+	void Module::rules_watch()
 	{
 		// (a scene's own kit/game_rules too: its HUD's override;
 		// [KIT_SCENE_TREE] its rules)
@@ -36167,7 +32593,7 @@ struct Module: public interface::Module, public Interface
 	// stack size: onto an empty slot or the same item's as far as it
 	// fits; a whole stack onto another item's swaps them. The instances'
 	// data goes with the first ones moved
-	bool move_slots(json::Value &a, unsigned ai, json::Value &b, unsigned bi,
+	bool Module::move_slots(json::Value &a, unsigned ai, json::Value &b, unsigned bi,
 			int64_t n, const json::Value &rules, bool same)
 	{
 		while(a.size() <= ai)
@@ -36222,10 +32648,7 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	// The chest a peer has open: its entity, while it is there, in their
-	// scene and in reach (0: none)
-	sm_<size_t, uint64_t> m_open_chest;
-	Instance* open_chest(size_t peer, Entity **ep = nullptr)
+	Instance* Module::open_chest(size_t peer, Entity **ep)
 	{
 		auto oc = m_open_chest.find(peer);
 		auto pi = m_peers.find(peer);
@@ -36255,16 +32678,9 @@ struct Module: public interface::Module, public Interface
 		return nullptr;
 	}
 
-	size_t chest_size(const Instance &in)
-	{
-		const ss_ p = jstr(m_types[in.type].decl, "container");
-		return (size_t)std::max<int64_t>(1, std::min<int64_t>(54,
-				json::jint(in.params, p.c_str(), 27)));
-	}
-
 	// "kit:chest" {id, name, size, slots} to the peers with it open ({}
 	// for one whose chest is gone)
-	void send_chest(size_t peer)
+	void Module::send_chest(size_t peer)
 	{
 		Entity *e = nullptr;
 		Instance *in = open_chest(peer, &e);
@@ -36291,7 +32707,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A container type's use: it opens on the user's screen
-	void chest_opened(size_t peer, uint64_t id)
+	void Module::chest_opened(size_t peer, uint64_t id)
 	{
 		if(!own_slots() || !game_rules().get("screen").is_true())
 			return;
@@ -36301,17 +32717,7 @@ struct Module: public interface::Module, public Interface
 		send_chest(peer);
 	}
 
-	// "kit:inv" {op, ...} from a placed peer ([KIT_SESSIONS_1] in their
-	// session): "move" {from: [where, slot], to: [where, slot], n} (where
-	// "p" their own, "c" their open chest; slots from 1), "drop" {slot, n,
-	// dir: [x, z]} (a pickup two metres along dir), "close" (the chest)
-	void on_inv(const network::Packet &packet)
-	{
-		SessionScope sc(*this, session_of_peer(packet.sender));
-		on_inv_u(packet);
-	}
-
-	void on_inv_u(const network::Packet &packet)
+	void Module::on_inv_u(const network::Packet &packet)
 	{
 		const size_t peer = packet.sender;
 		auto pi = m_peers.find(peer);
@@ -36420,7 +32826,7 @@ struct Module: public interface::Module, public Interface
 	// entity -- when "death" or "round_end"; kept what the player will
 	// have, gone what is dropped or lost -- returns them as it wants them
 	// (nil: as they are)
-	void inventory_hooks(uint64_t pid, const ss_ &when, json::Value &kept,
+	void Module::inventory_hooks(uint64_t pid, const ss_ &when, json::Value &kept,
 			json::Value &gone)
 	{
 		ss_ scene;
@@ -36467,7 +32873,7 @@ struct Module: public interface::Module, public Interface
 	// A player's death (kit/health's respawn), before they are put back:
 	// kit/game_rules' on_death -- keep, drop (each stack a pickup where
 	// they died) or lose --, through the hook; marked died for the round
-	void player_died(uint64_t pid)
+	void Module::player_died(uint64_t pid)
 	{
 		Instance *own = own_inventory(pid);
 		if(!own || !own_slots())
@@ -36495,7 +32901,7 @@ struct Module: public interface::Module, public Interface
 	// ("spawn": those whose `when` is spawn); in the player's scene or on
 	// the root, one under a team its members' only. A kit's `clear`
 	// empties the inventory first
-	void give_kits(uint64_t pid, bool respawn)
+	void Module::give_kits(uint64_t pid, bool respawn)
 	{
 		ss_ scene;
 		double p[3];
@@ -36532,21 +32938,8 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	// ---- The round's ends ([KIT_INVENTORY_PLAY]; kit/arena's at_start
-	// and at_end, kit/player_state's carry): what goes into a game session
-	// and back, by the player's name
-	struct Carry {
-		json::Value slots = json::array();
-		json::Value numbers = json::object(); // {type: {key: value}}
-		ss_ at_start = "kit";
-	};
-	sm_<ss_, Carry> m_carry_in;
-	// The players whose round's starting kits wait for its joins: {session,
-	// player entity}
-	std::set<std::pair<uint64_t, uint64_t>> m_kits_due;
-
 	// In a round's tick, its queue run through
-	void kits_due()
+	void Module::kits_due()
 	{
 		sv_<uint64_t> due;
 		for(auto it = m_kits_due.begin(); it != m_kits_due.end();)
@@ -36561,7 +32954,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// kit/player_state's carry: the state keys that carry
-	std::set<ss_> carried_keys()
+	std::set<ss_> Module::carried_keys()
 	{
 		std::set<ss_> out;
 		for(auto &p : m_entities)
@@ -36578,7 +32971,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A player entity's numbers in the carried keys, {type: {key: value}}
-	json::Value numbers_of(uint64_t pid, const std::set<ss_> &keys)
+	json::Value Module::numbers_of(uint64_t pid, const std::set<ss_> &keys)
 	{
 		json::Value out = json::object();
 		auto it = m_entities.find(pid);
@@ -36595,7 +32988,7 @@ struct Module: public interface::Module, public Interface
 		return out;
 	}
 
-	void set_numbers(uint64_t pid, const json::Value &nums)
+	void Module::set_numbers(uint64_t pid, const json::Value &nums)
 	{
 		auto it = m_entities.find(pid);
 		if(it == m_entities.end() || !nums.is_object())
@@ -36616,7 +33009,7 @@ struct Module: public interface::Module, public Interface
 
 	// A game session's maker's parameter (kit/arena's at_start, at_end):
 	// read in the default round
-	ss_ maker_param(uint64_t session, const char *key, const ss_ &def)
+	ss_ Module::maker_param(uint64_t session, const char *key, const ss_ &def)
 	{
 		auto si = m_sessions.find(session);
 		if(si == m_sessions.end() || si->second->draft)
@@ -36635,7 +33028,7 @@ struct Module: public interface::Module, public Interface
 	// (api.h), each client's keys for them its own (the clients' key
 	// store), a press reaching the instances that declare it
 
-	static bool action_name_ok(const ss_ &n)
+	bool Module::action_name_ok(const ss_ &n)
 	{
 		if(n.empty() || n.size() > 32)
 			return false;
@@ -36647,7 +33040,7 @@ struct Module: public interface::Module, public Interface
 
 	// An instance's actions, {name, key, label}: its type's with
 	// "param:<name>" that parameter's value; a bad name left out
-	sv_<json::Value> actions_of(const Instance &in)
+	sv_<json::Value> Module::actions_of(const Instance &in)
 	{
 		sv_<json::Value> out;
 		const json::Value &a = m_types[in.type].decl.get("actions");
@@ -36668,13 +33061,9 @@ struct Module: public interface::Module, public Interface
 		return out;
 	}
 
-	std::set<ss_> m_action_names;
-	ss_ m_actions_sent;
-	int64_t m_actions_at = 0;
-
 	// "kit:actions" [{name, key, label}...], the world's (the first
 	// MAX_ACTIONS names): to a peer, or to all (-1) when it changed
-	void send_actions(int64_t peer)
+	void Module::send_actions(int64_t peer)
 	{
 		json::Value l = json::array();
 		std::set<ss_> names;
@@ -36705,7 +33094,7 @@ struct Module: public interface::Module, public Interface
 	// on_action(c, name, phase, value, by) on each instance declaring the
 	// action, in the player's scene or on the root: phase "pressed",
 	// "released" or "held" (value: the seconds held)
-	void action_runs(size_t peer, const ss_ &name, const ss_ &phase,
+	void Module::action_runs(size_t peer, const ss_ &name, const ss_ &phase,
 			const json::Value &value)
 	{
 		const Peer &pe = m_peers[peer];
@@ -36738,17 +33127,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	// "kit:action" "<name> 1" pressed, "<name> 0" released: from a peer
-	// the app placed, in play (not in the tools), an action the world
-	// declares, within ACTION_RATE a second
-	// [KIT_SESSIONS_1] in the sender's session
-	void on_action(const network::Packet &packet)
-	{
-		SessionScope sc(*this, session_of_peer(packet.sender));
-		on_action_u(packet);
-	}
-
-	void on_action_u(const network::Packet &packet)
+	void Module::on_action_u(const network::Packet &packet)
 	{
 		const size_t peer = packet.sender;
 		const ss_ d = packet.data.substr(0, 40);
@@ -36796,7 +33175,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_RTS] Whether a player of team `team` (its name, "" none) commands an
 	// entity: one of its types says unit = true, enabled, its team param "" or
 	// that name
-	bool commands(const Entity &e, const ss_ &team)
+	bool Module::commands(const Entity &e, const ss_ &team)
 	{
 		for(const Instance &in : e.comps)
 			if(m_types[in.type].unit && in.disabled.empty()){
@@ -36806,24 +33185,7 @@ struct Module: public interface::Module, public Interface
 		return false;
 	}
 
-	// [KIT_RTS] "kit:order" {"ids": [id...], "at": [x, y, z]} or {"ids",
-	// "target": id}: a placed peer's order in play (not in the tools, within
-	// the acts' allowance) to ORDER_MAX units at most, each one they command
-	// (commands()) in their scene, the others left out; on_order(c, order, by)
-	// on each instance of theirs that has it. order: {at = its own spot, in a
-	// square ORDER_SPACING m apart about the point (the units sorted by z then
-	// x, as the spots), center = the point, k = its place in the order (from
-	// 1), n = how many} or {target = id, k, n} (an entity with a place in that
-	// scene); the spots out of walls (issue_order())
-	static constexpr size_t ORDER_MAX = 256;
-	static constexpr double ORDER_SPACING = 1.5;
-	void on_order(const network::Packet &packet)
-	{
-		SessionScope sc(*this, session_of_peer(packet.sender));
-		on_order_u(packet);
-	}
-
-	void on_order_u(const network::Packet &packet)
+	void Module::on_order_u(const network::Packet &packet)
 	{
 		const size_t peer = packet.sender;
 		auto pi = m_peers.find(peer);
@@ -36900,14 +33262,7 @@ struct Module: public interface::Module, public Interface
 					p[0], p[1], p[2]);
 	}
 
-	// [KIT_RTS] An order's runs: on_order(c, order, by) on each unit's
-	// instances that have it, their spots laid out about p (nullptr: a
-	// target's order). (4z37zzo) A spot whose cell a body cannot stand in (a
-	// wall, the air over a drop) moves to the nearest that it can within
-	// ORDER_SNAP cells (the pathfinder's cells: the voxels and the solid
-	// looks), else to the point itself
-	static constexpr int ORDER_SNAP = 3;
-	void issue_order(sv_<std::pair<uint64_t, std::array<double, 3>>> units,
+	void Module::issue_order(sv_<std::pair<uint64_t, std::array<double, 3>>> units,
 			const double *p, uint64_t target, const ss_ &by)
 	{
 		typedef std::pair<uint64_t, std::array<double, 3>> U;
@@ -37001,7 +33356,7 @@ struct Module: public interface::Module, public Interface
 	// from a reads_units type: its scene's units among the ids (any team's:
 	// the game's own code), ordered as a player's kit:order does them
 	// (issue_order), by the run's by
-	void order_fx(const Entity &e, const ss_ &by, const json::Value &o)
+	void Module::order_fx(const Entity &e, const ss_ &by, const json::Value &o)
 	{
 		if(!o.is_array() || o.size() < 3)
 			return;
@@ -37046,7 +33401,7 @@ struct Module: public interface::Module, public Interface
 			issue_order(units, target ? nullptr : p, target, by);
 	}
 
-	bool is_unit(const Entity &e)
+	bool Module::is_unit(const Entity &e)
 	{
 		for(const Instance &in : e.comps)
 			if(m_types[in.type].unit && in.disabled.empty())
@@ -37058,7 +33413,7 @@ struct Module: public interface::Module, public Interface
 	// scene, {id, pos, team, types, health (its kit/health's share; none
 	// without), moving (a way to walk), target (a senses type's state target,
 	// 0 none)}, by id
-	json::Value units_lit(const Entity &self)
+	json::Value Module::units_lit(const Entity &self)
 	{
 		ss_ scene;
 		json::Value out = json::array();
@@ -37107,21 +33462,8 @@ struct Module: public interface::Module, public Interface
 		return out;
 	}
 
-	// [KIT_UI_COMPONENTS] "kit:ui" "<id> 1" pressed, "<id> 0" released:
-	// a UI button (a `ui` of kind "button" with on_ui) on a player's screen,
-	// from a peer the app placed, in play, in the button's scene, while it
-	// is up for them (ui_visible), within the acts' allowance
-	// (act_allowed, kit:action's); on_ui(c, phase, by) on it. A release
-	// lets go of a press only
-	// [KIT_SESSIONS_1] in the sender's session
-	void on_ui_press(const network::Packet &packet)
-	{
-		SessionScope sc(*this, session_of_peer(packet.sender));
-		on_ui_press_u(packet);
-	}
-
 	// (refused: why it was, for play_input's press)
-	void on_ui_press_u(const network::Packet &packet, ss_ *refused = nullptr)
+	void Module::on_ui_press_u(const network::Packet &packet, ss_ *refused)
 	{
 		const size_t peer = packet.sender;
 		ss_ d = packet.data.substr(0, 40);
@@ -37231,18 +33573,7 @@ struct Module: public interface::Module, public Interface
 		queue_run(r);
 	}
 
-	// [KIT_TEXT_INPUT] "kit:ui_text" "<id> <text>": a line a player
-	// entered in a UI text input (a `ui` of kind "input" with on_ui) on
-	// their screen, checked as a press is; on_ui(c, "entered", by, text),
-	// the text without control characters, 200 bytes at most (the type cuts
-	// it to its own max_length)
-	void on_ui_text(const network::Packet &packet)
-	{
-		SessionScope sc(*this, session_of_peer(packet.sender));
-		on_ui_text_u(packet);
-	}
-
-	void on_ui_text_u(const network::Packet &packet)
+	void Module::on_ui_text_u(const network::Packet &packet)
 	{
 		const size_t peer = packet.sender;
 		const ss_ &d = packet.data;
@@ -37309,7 +33640,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// "held" every HELD_EVERY_US of game time while held (in play)
-	void actions_held()
+	void Module::actions_held()
 	{
 		const int64_t now = now_us();
 		for(auto &pp : m_peers){
@@ -37326,7 +33657,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	void on_joined(const network::NewClient &nc)
+	void Module::on_joined(const network::NewClient &nc)
 	{
 		const ss_ &a = nc.info.address;
 		ss_ host = a, port;
@@ -37336,7 +33667,7 @@ struct Module: public interface::Module, public Interface
 			m_local_peers.insert(nc.info.id);
 	}
 
-	void on_left(const network::OldClient &old)
+	void Module::on_left(const network::OldClient &old)
 	{
 		view_tick(old.info.id);
 		rec_end(old.info.id); // [KIT_PLAYTEST_REC]
@@ -37374,7 +33705,7 @@ struct Module: public interface::Module, public Interface
 
 	// A peer out of the round entered: gone from the server, or
 	// ([KIT_SESSIONS_1]) to another session's (a guest's entity kept)
-	void leave_round(size_t peer, bool gone)
+	void Module::leave_round(size_t peer, bool gone)
 	{
 		if(gone)
 			keep_spot(peer);
@@ -37412,7 +33743,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_SESSIONS_1] The app's scene "<scene>~<id>" is session id's
 	// scene: the peer's there once Kit moved them (move_peer()); a place
 	// in another than their session's is from before the move
-	void set_peer(size_t peer, const ss_ &app_name, const ss_ &app_scene,
+	void Module::set_peer(size_t peer, const ss_ &app_name, const ss_ &app_scene,
 			double x, double y, double z)
 	{
 		// [KIT_AGENT_NEXT_1] the server's camera: still, or its agent's body
@@ -37457,7 +33788,7 @@ struct Module: public interface::Module, public Interface
 
 	// The last spawner of players in the scene (as a round's joins leave
 	// one): its place and facing
-	bool stopped_spawn(const ss_ &who, const ss_ &scene, double &x, double &y,
+	bool Module::stopped_spawn(const ss_ &who, const ss_ &scene, double &x, double &y,
 			double &z, double &look)
 	{
 		const Entity *at = scene_spawner(scene, x, y, z, look);
@@ -37468,7 +33799,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The scene's last spawner of players: its place and facing
-	const Entity* scene_spawner(const ss_ &scene, double &x, double &y,
+	const Entity* Module::scene_spawner(const ss_ &scene, double &x, double &y,
 			double &z, double &look)
 	{
 		const Entity *at = nullptr;
@@ -37495,7 +33826,7 @@ struct Module: public interface::Module, public Interface
 		return at;
 	}
 
-	void set_peer_u(size_t peer, const ss_ &name, const ss_ &scene,
+	void Module::set_peer_u(size_t peer, const ss_ &name, const ss_ &scene,
 			double x, double y, double z)
 	{
 		Peer &p = m_peers[peer];
@@ -37568,7 +33899,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT] 4d's answer (user, 2026-10-30): a guest's player entity is
 	// dropped when they leave or log in, not kept in the runtime row
-	void drop_guest(const ss_ &name)
+	void Module::drop_guest(const ss_ &name)
 	{
 		auto it = m_players.find(name);
 		if(name.empty() || it == m_players.end())
@@ -37592,13 +33923,7 @@ struct Module: public interface::Module, public Interface
 		log_i(MODULE, "Guest %s's entity %s dropped", cs(name), cs(itos(id)));
 	}
 
-	void input(uint64_t entity, const ss_ &input, const ss_ &value)
-	{
-		deliver(entity, input, value.empty() ? json::null() :
-				json::load_string(value.c_str()), "app", 0);
-	}
-
-	ss_ get_state(uint64_t entity, size_t component, const ss_ &key)
+	ss_ Module::get_state(uint64_t entity, size_t component, const ss_ &key)
 	{
 		auto it = m_entities.find(entity);
 		if(it == m_entities.end() || component >= it->second.comps.size())
@@ -37607,7773 +33932,9 @@ struct Module: public interface::Module, public Interface
 		return v.is_undefined() ? "" : v.stringify();
 	}
 
-	// ---- [KIT_AGENTS] A builder's agent, by MCP (apps/workbench/README.txt)
-	//
-	// POST /api/v1/mcp: JSON-RPC 2.0 as MCP's Streamable HTTP transport has
-	// it, protocol 2025-11-25 and the two before, a JSON answer to each
-	// request (no SSE stream, no session id), from a builder's own agentic
-	// tool with an agent token of theirs (accounts/api.h) as its bearer
-	// token. Its tools are Kit's edit ops, run as a peer of the network's
-	// with no socket (add_local_peer()) named "<account>'s agent": its edits
-	// logged and undone as that name's, in the default session's live round
-	// ([KIT_AGENT_NEXT_1] 2: or its draft's); in the builders' list from its
-	// first call to agent_idle_us() after its last. Its rights are its
-	// account's at each call, an admin's only with an admin token
-	// (account_of(), can_edit_u()); what Kit refuses it is the tool's error
-	// text. No CORS: a request with an Origin (a page in a
-	// browser) is refused. Its reads are what the account's editor shows;
-	// its prefabs and voxel types are under the account's name. The guide
-	// (agent_guide()) is the initialize answer's instructions, which Claude
-	// Code puts into the model's context (a resource it only lists), cut to
-	// its 4096 characters; get_guide gives it whole.
-	// A revoked token's agent leaves at once (accounts:agent_revoked), and a
-	// deleted account's.
-	// simplified: an account's tokens share one agent name, so one undo
-	// stack. An agent has no body: voxels are edited and read only where a
-	// player has their sections loaded
-	struct Agent
-	{
-		size_t peer = 0;
-		ss_ account, scope, label;
-		int64_t last_us = 0;
-		// [KIT_AGENT_NEXT_1] its last place (an edit's pos or at, and its
-		// scene): where the server's camera looks with no pose given
-		bool has_at = false;
-		double at[3] = {0, 0, 0};
-		ss_ at_scene;
-	};
-	// (BUILDAT_AGENT_IDLE_S for a check, 300)
-	static int64_t agent_idle_us()
-	{
-		const char *e = getenv("BUILDAT_AGENT_IDLE_S");
-		const int s = e ? atoi(e) : 0;
-		return (s > 0 ? s : 300) * 1000000LL;
-	}
-	// Requests a token makes a minute; tokens matching nothing an address's
-	// network sends
-	static const int AGENT_CALLS = 120, AGENT_FAILS = 30;
-	// By the token's id (its sha256), and the peers' token ids
-	sm_<ss_, Agent> m_agents;
-	sm_<size_t, ss_> m_agent_peers;
-	// What the network sends an agent's peer during its call (on the
-	// sender's thread); between its calls, its Try's answers, its watch's
-	// emits and warnings (get_events), the last AGENT_EVENTS of them
-	struct AgentBox
-	{
-		std::mutex m;
-		size_t want = 0;
-		sv_<std::pair<ss_, ss_>> got;
-		std::map<size_t, std::deque<std::pair<ss_, ss_>>> later;
-	};
-	static const size_t AGENT_EVENTS = 50, AGENT_EVENT_BYTES = 2000;
-	sp_<AgentBox> m_agent_box = std::make_shared<AgentBox>();
-	// The last edit's or undo's text, as its log line says it
-	ss_ m_edit_what;
-
-	// [KIT_AGENT_FEEDBACK_1117] 11: who changed the game, what and when
-	// (get_history), the newest last; the same again within a minute
-	// counted in times. Recorded where an edit is said: on_edit()'s
-	// m_edit_what, put_local(), edit_voxel(), terrain(), publish(),
-	// checkpoint_restore(), import_scene(), keep(), save_as_start()
-	// simplified: in memory, the last HISTORY_MAX; gone at a restart (the
-	// log keeps the lines)
-	struct Change1
-	{
-		int64_t t = 0;
-		ss_ by, what, where;
-		int64_t times = 1;
-	};
-	std::deque<Change1> m_history;
-	static const size_t HISTORY_MAX = 500;
-	// [KIT_AGENT_NEXT_2] a batch running: its ops one line, after
-	bool m_batch = false;
-
-	void history(const ss_ &by, const ss_ &what)
-	{
-		if(m_batch)
-			return;
-		const int64_t t = time(nullptr);
-		const ss_ where = session_where(m_active), w = cut_utf8(what, 300);
-		if(!m_history.empty()){
-			Change1 &l = m_history.back();
-			if(l.by == by && l.what == w && l.where == where && t - l.t < 60){
-				l.t = t;
-				l.times++;
-				return;
-			}
-		}
-		Change1 c;
-		c.t = t;
-		c.by = by;
-		c.what = w;
-		c.where = where;
-		m_history.push_back(c);
-		while(m_history.size() > HISTORY_MAX)
-			m_history.pop_front();
-	}
-
-	static ss_ utc_text(int64_t t)
-	{
-		char s[32] = "";
-		const struct tm tmv = interface::os::utc_tm(t);
-		strftime(s, sizeof s, "%Y-%m-%dT%H:%M:%SZ", &tmv);
-		return s;
-	}
-
-	// get_history {since, limit}
-	ss_ agent_history(const json::Value &a, bool &failed)
-	{
-		// (as text: the entries' times sort as they read)
-		ss_ since;
-		const json::Value &sv = a.get("since"), &lv = a.get("limit");
-		if(sv.is_number() && std::fabs(sv.as_number()) < 1e11)
-			since = utc_text((int64_t)sv.as_number());
-		else if(sv.is_string() && sv.as_string().size() >= 4 &&
-				isdigit((unsigned char)sv.as_string()[0]))
-			since = sv.as_string();
-		else if(!sv.is_undefined()){
-			failed = true;
-			return "since: a time as the entries' (2026-11-17T10:00:00Z, or "
-					"its start: 2026-11-17T10) or seconds since 1970";
-		}
-		const int64_t limit = lv.is_number() ? std::max<int64_t>(1,
-				std::min<int64_t>(200, (int64_t)lv.as_number())) : 50;
-		json::Value out = json::array();
-		size_t first = m_history.size();
-		while(first > 0 && (int64_t)(m_history.size() - first) < limit &&
-				utc_text(m_history[first - 1].t) >= since)
-			first--;
-		for(size_t i = first; i < m_history.size(); i++){
-			const Change1 &c = m_history[i];
-			json::Value o = json::object();
-			o.set("time", utc_text(c.t));
-			o.set("by", c.by);
-			o.set("what", c.what);
-			o.set("where", c.where);
-			if(c.times > 1)
-				o.set("times", c.times);
-			out.append(o);
-		}
-		return out.stringify();
-	}
-
-	// A tool: Kit's edit op it is and the arguments it passes on (its
-	// schema's properties, over the defaults), or a read ("=...")
-	struct AgentTool
-	{
-		const char *name, *op, *about, *schema, *defaults;
-		// [KIT_AGENT_FEEDBACK_1117] 14: listed only for a token that may use
-		// it: "admin" (an admin token's), "publisher" (publishes as the
-		// server); the dispatch refuses the others as ever
-		const char *who;
-	};
-	static const sv_<AgentTool> &agent_tools()
-	{
-		static const sv_<AgentTool> t = {
-			{"get_state", "=state", "The composition as built: each authored "
-				"entity's id, parent, name, position (x, y, z; y up, 1 per cell) "
-				"and components (type, params, links to other entities' inputs; "
-				"a scene's kit/environment's overrides: those set on it, "
-				"inherited: the rest's values from above), its comments "
-				"(builders' notes); whether the round is Running, and then each "
-				"component's state; round: its state (Running, "
-				"Ended), who started it, its phase (ended or playing; with a "
-				"kit/lobby, each player's: lobby, playing or over), bodies (each "
-				"player's body's c:body_var values, keyed by its by); your scene "
-				"and the scenes; scenes_from: where each scene's kit/controls, "
-				"kit/game_rules and kit/environment come from (own, the scene it "
-				"is under that has one, root or none); how many of your edits "
-				"there are to undo; the game's name (\"<author>/<name>\", "
-				"list_aitta's filter) and its save; session: where you are (the "
-				"main round or your draft); buildat_version: the server's "
-				"Buildat version; voice_talking: who is talking in voice chat "
-				"now (names; you hear nothing; experimental). main: true reads "
-				"the main round's state from "
-				"your draft. An entity on the app root (every scene's: the "
-				"game-wide rules, a lobby and its screens) has app_root: true. "
-				"scene, ids, type: only those entities (scene \"\": the app "
-				"root's); state: false leaves the components' state out.",
-				R"J({"type": "object", "properties": {"main": {"type": "boolean",
-				"description": "From your draft: the main round's state"},
-				"scene": {"type": "string", "description":
-					"Only the entities in this scene (its own entity among them); \"\": the app root's"},
-				"ids": {"type": "array", "items": {"type": "integer"},
-					"description": "Only these entities"},
-				"type": {"type": "string", "description":
-					"Only the entities with a component of this type"},
-				"state": {"type": "boolean", "description":
-					"false: no component's state (Running)"}}})J", ""},
-			{"list_types", "=types", "The types an entity can be placed as: "
-				"each one's name, group and what it is. With type: its "
-				"declaration, its params (each one's type, default, min, max, "
-				"choices; about.params what each is), its inputs and outputs "
-				"(their values' types) and what each does.",
-				R"J({"type": "object", "properties": {"type": {"type": "string",
-				"description": "A type, as \"kit/counter\""}}})J", ""},
-			// [KIT_CUSTOM_TYPES]
-			{"get_type", "=type", "A type's files (Kit's own, an installed "
-				"package's or a custom one's): {type, custom, source, client "
-				"(its client part; \"\": none)}, and a custom type's by (who put "
-				"it last). Kit's own types serve as examples: kit/counter, "
-				"kit/timer, kit/door, kit/walker (a movement), kit/ball (a seat "
-				"that rolls).",
-				R"J({"type": "object", "properties": {"type": {"type": "string",
-				"description": "As \"kit/counter\"; \"bike\" is local/bike"}},
-				"required": ["type"]})J", ""},
-			// The reads (agent_read())
-			{"get_guide", "=guide", "How Kit's compositions are built and run, "
-				"and every type of this server's with the names of its inputs, "
-				"outputs and params. Read it first. topic \"visuals\": how a "
-				"game looks (camera, sky, light, ground, voxels, textures, "
-				"effects), what you can and cannot see of it; read it before "
-				"changing a look. topic \"music\": kit/music and the song format "
-				"(jam1), every line and parameter; read it before writing a "
-				"song.",
-				R"J({"type": "object", "properties": {"topic": {"type": "string",
-				"enum": ["visuals", "music"], "description": "None: the main guide"}}})J", ""},
-			{"analyze_music", "=music", "Your ears for music: renders a song "
-				"on the server and measures it, since you cannot listen. It "
-				"renders the whole play order plus 0.1 s past the loop's join, "
-				"or seconds of it (at most 120) from its start; in a mood (\"\": "
-				"every track) or one track alone. Gives loudness (integrated "
-				"LUFS; about -14 is the norm here), short-term loudness's range, "
-				"peak dBFS, the energy in sub/low/mid/high/air bands (%), the "
-				"same for each track (after its inserts, before the buses), the "
-				"loop's join (the step there against the median step: a click is "
-				"a big one), peak voices and the render's cost. The song: entity "
-				"(a kit/music's) or text (a song not set yet; a parse error "
-				"comes back with its line). It stalls the round while it renders "
-				"(about 2 s for a minute).",
-				R"J({"type": "object", "properties": {"entity": {"type": "integer",
-				"description": "A kit/music entity's id"},
-				"text": {"type": "string", "description": "A song's text instead"},
-				"seconds": {"type": "number", "description": "From the start; none: the play order"},
-				"mood": {"type": "string", "description": "A mood of the song"},
-				"track": {"type": "string", "description": "One track alone"}}})J", ""},
-			{"get_links", "=links", "The links: each one's entity, component, "
-				"output, the entity it goes to and its input, with their value "
-				"types. With id: those from it and to it.",
-				R"J({"type": "object", "properties": {"id": {"type": "integer"}}})J",
-				""},
-			{"get_log", "=log", "An entity's log, the last 50 lines: what its "
-				"components logged (c:log) and what came to it, with the game "
-				"clock's minutes and seconds; and its client part's first "
-				"failure on each client (which handler, the error, whose "
-				"client).",
-				R"J({"type": "object", "properties": {"id": {"type": "integer"}},
-				"required": ["id"]})J", ""},
-			// [KIT_AGENT_VISUALS] 2 (agent_view())
-			{"get_view", "view", "Pictures of the game as it is drawn (PNGs): "
-				"a client of your own account in your session draws them from a "
-				"camera of its own and sends them; its window's view is left as "
-				"it is, and it shows \"Your agent took a picture\". With none of "
-				"yours there, the server's camera draws (a client of the "
-				"server's own, started when first needed: the first call may "
-				"answer that it is starting; call again), from what the server "
-				"has loaded around the pose. pos and look_at, or pos, yaw and "
-				"pitch (degrees: yaw 0 looks along +z, 90 along +x; pitch down), "
-				"positions in cells (y up); none: that client's own view (the "
-				"server's camera's: over your last place, else the spawn; your "
-				"body's screen, its UI too, while you play one). "
-				"views: several poses in one call. preset: \"map\" (top-down, "
-				"orthographic, +z up; over area [x0, z0, x1, z1] or the scene's "
-				"extent), \"turn\" (count pictures around entity id, 4 unless "
-				"given), \"frame\" (one on entity id's box). compare: each "
-				"pose's last picture before the new one (before and after a "
-				"change). width and height 512x384 unless given, 1024x768 at "
-				"most; 8 views and 1572864 pixels a call at most. The scene "
-				"drawn is the one that client is in (scene: refused unless one "
-				"is; the server's camera goes there), as far as it has loaded "
-				"it. Look before and after a change of looks, and say so when "
-				"you could not. With no client of yours and no server camera it "
-				"is refused. A client of yours is your builder's own, or one you "
-				"run yourself on Linux with no display, from a release "
-				"(https://github.com/celeron55/buildat/releases, the "
-				"linux-x86_64-portable archive), unpacked, drawing off-screen "
-				"with no X server and a software GL (Debian: apt-get install "
-				"libgl1 libegl1 libegl-mesa0 libgl1-mesa-dri libcurl4): "
-				"BUILDAT_AGENT_TOKEN=<your token> SDL_VIDEODRIVER=offscreen "
-				"bin/buildat -s <host:port, or https://host> -w 640x480 -o "
-				"sound_mute=1; it logs in as your account (\"Joined as <name>\") "
-				"while your builder's own client is not here (a builder token "
-				"works only for an account that is neither a Host nor a "
-				"Steward). The token: My account, Connect an agent... (a "
-				"sign-in's token stays inside your tool).",
-				R"J({"type": "object", "properties": {
-				"pos": {"type": "array", "items": {"type": "number"},
-					"minItems": 3, "maxItems": 3, "description": "The camera, x, y, z"},
-				"look_at": {"type": "array", "items": {"type": "number"},
-					"minItems": 3, "maxItems": 3, "description": "What it looks at"},
-				"yaw": {"type": "number"}, "pitch": {"type": "number"},
-				"width": {"type": "integer"}, "height": {"type": "integer"},
-				"scene": {"type": "string", "description":
-					"Refused unless a client of yours is in it, or the server's camera"},
-				"views": {"type": "array", "maxItems": 8, "items": {"type": "object",
-					"description": "A pose: pos, and look_at or yaw and pitch; width, height"}},
-				"preset": {"type": "string", "enum": ["map", "turn", "frame"]},
-				"id": {"type": "integer", "description": "turn's and frame's entity"},
-				"count": {"type": "integer", "description": "turn's pictures, 2 to 8"},
-				"area": {"type": "array", "items": {"type": "number"}, "minItems": 4,
-					"maxItems": 4, "description": "map's [x0, z0, x1, z1]"},
-				"compare": {"type": "boolean"}}})J", ""},
-			// [KIT_AGENT_NEXT_2] 5 (agent_show())
-			{"show", "show", "Shows your builder where you work, drawn in the "
-				"clients of your account (in play and in the editor): a marker "
-				"(a post) at `at`, a wire box (two corners), the entities ids "
-				"outlined, and label over them. Each call replaces the last; a "
-				"call with none of them clears it; it is gone when you leave "
-				"(idle or revoked). Every builder's editor shows your cursor "
-				"(at) and selection (the first of ids) with your name. The "
-				"answer says how many clients of yours it reached.",
-				R"J({"type": "object", "properties": {
-				"at": {"type": "array", "items": {"type": "number"},
-					"minItems": 3, "maxItems": 3},
-				"box": {"type": "array", "items": {"type": "number"},
-					"minItems": 6, "maxItems": 6,
-					"description": "x0, y0, z0, x1, y1, z1: two corners (cells)"},
-				"ids": {"type": "array", "items": {"type": "integer"},
-					"maxItems": 32},
-				"label": {"type": "string", "description": "80 bytes at most"}}})J",
-				""},
-			// [KIT_AGENT_NEXT_1] 3a: the server's camera plays a body
-			// (agent_play())
-			{"play_join", "play_join", "Play the game yourself: the server's "
-				"camera (get_view's) takes a player body in the scene you edit "
-				"(switch_scene's), a guest's, named \"<account>'s agent\", put "
-				"by the scene's spawner of players (kit/spawner with players: "
-				"true) as a joining player would be, else at the scene's spawn. "
-				"If you already play in another scene, the body moves to yours. "
-				"The round must be Running (start). Its answer waits while the "
-				"camera starts or goes to your scene, up to 7 s, then says "
-				"\"Still starting\" (an error): call again. One agent plays at "
-				"a time. Its answer names the body's by (\"player:<id>\"): the "
-				"key of per_player state, not the body's name; and its screen's "
-				"buttons and texts, as play_input's.",
-				R"J({"type": "object", "properties": {}})J", ""},
-			{"play_input", "play_input", "Plays your body as a player's client "
-				"does (keys predicted and all): steps, up to 16, in order: "
-				"{keys, seconds, yaw, pitch, jump, use, actions}: keys held "
-				"(SDL's names: W, A, S, D, Space, Left Shift, ...; up to 6) and "
-				"the game's input actions (up to 4) for seconds (0.1 to 4, 1 "
-				"unless given), yaw and pitch looked to first (degrees as "
-				"get_view's), jump, use (an entity's id, as a click on it); "
-				"{press, row}: a button on your body's screen pressed, as a "
-				"click (a kit/ui_button, a pause menu item, a kit/ui_scene_list's "
-				"row: Play in a lobby), by its id or label (a list's row by its "
-				"title, or row from 1; an action's button: held till the end); "
-				"{try_input: {id, input, value}}: try_input as your body; {wait: "
-				"s}; {picture: true, width, height}: its screen then, its UI laid "
-				"out as a screen of that size shows it (a fade, a pop: a wait "
-				"between two). At most 6 s of keys and waits, 4 pictures. "
-				"Without steps, one step's fields as parameters (press first, "
-				"picture: true one at the end). Answers your body's place before "
-				"and after, how far it moved, its components' states (health, "
-				"score, inventory...), alive, its by and vars (c:body_var's), the "
-				"outputs entities emitted meanwhile (by \"you\" when your body "
-				"did it), the screen's buttons (id, label; a list's rows) and "
-				"texts (each UI text up for your body, as its client shows it, "
-				"{value} filled), and pictures: each one's step and t (s from "
-				"the start). An output emitted again is one entry: count, the "
-				"first value and t, last_value and last_t; mute: outputs left "
-				"out (\"<output>\" or \"<id>:<output>\", up to 16; muted: how "
-				"many were).",
-				R"J({"type": "object", "properties": {
-				"steps": {"type": "array", "maxItems": 16, "items": {"type": "object",
-					"description": "One of: keys...; press, row; try_input; wait; picture, width, height",
-					"properties": {
-					"keys": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
-					"actions": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
-					"seconds": {"type": "number"}, "yaw": {"type": "number"},
-					"pitch": {"type": "number"}, "jump": {"type": "boolean"},
-					"use": {"type": "integer"},
-					"press": {"description": "A button's entity id or its label"},
-					"row": {"type": "integer", "description": "press's list's row, from 1"},
-					"try_input": {"type": "object", "properties": {"id": {"type": "integer"},
-						"input": {"type": "string"}, "value": {"description": "As the input's type is"}},
-					"required": ["id", "input"]},
-					"wait": {"type": "number", "description": "Seconds"},
-					"picture": {"type": "boolean"},
-					"width": {"type": "integer"}, "height": {"type": "integer"}}}},
-				"keys": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
-				"actions": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
-				"seconds": {"type": "number"}, "yaw": {"type": "number"},
-				"pitch": {"type": "number"}, "jump": {"type": "boolean"},
-				"use": {"type": "integer"}, "picture": {"type": "boolean"},
-				"width": {"type": "integer"}, "height": {"type": "integer"},
-				"press": {"description": "A button's entity id or its label"},
-				"row": {"type": "integer", "description": "press's list's row, from 1"},
-				"mute": {"type": "array", "items": {"type": "string"}, "maxItems": 16,
-					"description": "Outputs left out: \"<output>\" or \"<id>:<output>\""}}})J",
-				""},
-			{"play_leave", "play_leave", "Takes your body away: the server's "
-				"camera stops playing (as it does after 120 s unused).",
-				R"J({"type": "object", "properties": {}})J", ""},
-			{"get_events", "=events", "What came for you since you last asked "
-				"(the last 50): try_input's answers (what its runs emitted), "
-				"what the entity you watch emitted (at most every 0.2 s: each "
-				"output's last value and count), and warnings.",
-				R"J({"type": "object", "properties": {}})J", ""},
-			{"get_goal_warnings", "=goals", "What a kit/goal's links leave "
-				"missing, as the editor warns at Publish: nothing activates it, "
-				"no target, no via, no chain of links to its validate_reachable. "
-				"Then the level's warnings (publish asks about none of these): "
-				"entities still with a default name (type and id); scenes with "
-				"no way in (not where players join, not listed, named by no "
-				"parameter or custom type); entities lacking a link from an "
-				"output or to an input that at least 3 in 4 of their type have "
-				"(of 4 or more); in a side view (kit/controls camera side), "
-				"scenery wholly in front of the plane by more than side_clip "
-				"(lower z, the foreground), which is never drawn; a text's "
-				"{<word>:...} of a word Kit has no meaning for (drawn as "
-				"written: {<word>:...} is reserved, Kit has {key:<action>} and "
-				"{value:time}, {value:time1}, {value:int}); a link into a "
-				"kit/ui_text's or kit/sign's value whose text has no {value}, "
-				"which drops every value.",
-				R"J({"type": "object", "properties": {}})J", ""},
-			// [KIT_AGENT_FEEDBACK_1117] 11 (history())
-			{"get_history", "=history", "Who changed the game and when, the "
-				"newest last: builders' and agents' edits, undos, custom types, "
-				"voxels and terrain (repeats counted in times), draft publishes, "
-				"checkpoint restores, scenes added; each {time (UTC), by, what, "
-				"where (the main round or a draft), times}. since: from that "
-				"time on (as an entry's time, or seconds since 1970); limit: the "
-				"last that many (50 unless given, 200 at most). Kept since the "
-				"server started, the last 500 at most.",
-				R"J({"type": "object", "properties": {
-				"since": {"description": "A time as the entries' or seconds since 1970"},
-				"limit": {"type": "integer"}}})J", ""},
-			// [KIT_PLAYTEST_REC] (agent_session())
-			{"get_session", "=session", "Builders' playtests as they were "
-				"played (every player with edit rights is recorded, one session "
-				"a connection; 1 MB a game, the oldest dropped, 7 days at most). "
-				"None: the recent sessions, the newest first, each with a "
-				"summary (player, start, length, scenes, median fps with the "
-				"frames' draw calls, triangles, Kit ms and 3D size, time idle, "
-				"marks, errors, the client's browser, OS and GPU); player: only "
-				"theirs. session: its rows, each {t "
-				"(seconds from its start), kind, ...}: session (start, client: "
-				"platform, screen, input, renderer, api, os, browser, msaa, "
-				"vsync, max_fps, render_scale, ui_scale, mesh_threads, "
-				"memory_mb; end), pos (1 Hz: pos, speed, scene), "
-				"event (emit: an output by them; ui, menu: a button's press; "
-				"scene: a switch), perf (every 5 s: the client's median fps, "
-				"fps5 its 5th percentile, the worst frame's ms and place, draws "
-				"and tris (draw calls, triangles) and kit_ms (Kit's Lua) a "
-				"frame, render (the 3D's size); idle_s: seconds at the idle "
-				"rate (the page hidden, unfocused or a minute untouched, the "
-				"window unfocused), left out of the figures, none if all idle; "
-				"the server's tick_ms and tick_max_ms), error (client_part, type, "
-				"budget, movement), mark (the builder's note at a moment, F8 "
-				"or the pause menu's \"Mark this moment\": pos, scene and the "
-				"picture their client drew then, an image after the text, 4 a "
-				"call); one repeated within a second or so counted in n. kinds: "
-				"only those; since: from that t; 300 rows a call (more: where "
-				"to go on). Read the marks first: they are what the builder "
-				"wants you to see.",
-				R"J({"type": "object", "properties": {
-				"player": {"type": "string", "description": "Only this player's sessions"},
-				"session": {"type": "integer", "description": "A session's number, from the list"},
-				"kinds": {"type": "array", "items": {"type": "string", "enum":
-					["session", "pos", "event", "perf", "error", "mark"]}},
-				"since": {"type": "number", "description": "Seconds from the session's start"}}})J",
-				""},
-			{"list_prefabs", "=prefabs", "The prefabs to place: each one's "
-				"version, number of copies placed, voxel box and whether it is "
-				"yours (save_prefab makes a new version). With prefab: its "
-				"entities.",
-				R"J({"type": "object", "properties": {"prefab": {"type": "string",
-				"description": "A prefab, as \"kit/hut\""}}})J", ""},
-			{"list_items", "=items", "The item types (what a kit/pickup, a shop "
-				"or a starting kit gives): each one's declaration.",
-				R"J({"type": "object", "properties": {}})J", ""},
-			{"list_voxel_types", "=voxel_types", "The voxels set_voxels "
-				"places: each one's name, kind and whether it is solid; for a "
-				"builder's voxel type, also its textures.",
-				R"J({"type": "object", "properties": {}})J", ""},
-			// [KIT_AGENT_NEXT_2] 6
-			{"list_sounds", "=sounds", "The sounds a type's sound parameter "
-				"or an item's sound_<action> names: each one's name, author, "
-				"version and params (blip1's compact form). With sound: that "
-				"one's parameters as put_sound takes them.",
-				R"J({"type": "object", "properties": {"sound": {"type": "string",
-				"description": "A sound's name, as \"kit/click\""}}})J", ""},
-			{"get_voxels", "=voxels", "The voxels of a box of your scene, at "
-				"most 4096 cells: a key from characters to voxel names (\".\": "
-				"air, \"?\": not loaded), then each layer from y up, each of its "
-				"rows from z up, each character one x from at's. The sections "
-				"(64 cells a side) it reads are loaded for it, 8 a call at most "
-				"(not_loaded says why a \"?\" is left). For the ground's height "
-				"over a wide area, use get_ground.",
-				R"J({"type": "object", "properties": {
-				"at": {"type": "array", "items": {"type": "integer"},
-					"minItems": 3, "maxItems": 3, "description": "Its lowest corner"},
-				"size": {"type": "array", "items": {"type": "integer"},
-					"minItems": 3, "maxItems": 3, "description": "Cells each way"}},
-				"required": ["at", "size"]})J", ""},
-			// [KIT_AGENT_VISUALS]
-			{"get_ground", "=ground", "The ground's height over an area of "
-				"your scene, from its kit/terrain, without loading or generating "
-				"anything: rows (from z up) of heights every step cells (from x "
-				"up) (a heightmap's surface, or a voxel World's generated top "
-				"cell; null past a finite map), at most 1024 cells a side and "
-				"4096 heights (step unless given: the least that fits); the sea "
-				"level, the map's x, z, width and depth, and the voxel sections "
-				"(64 cells a side, [x, y, z]) loaded there. Hand edits, caves "
-				"and decorations are only in get_voxels.",
-				R"J({"type": "object", "properties": {
-				"at": {"type": "array", "items": {"type": "integer"},
-					"minItems": 2, "maxItems": 2, "description": "x, z: its corner"},
-				"size": {"type": "array", "items": {"type": "integer"},
-					"minItems": 2, "maxItems": 2, "description": "Width (x) and depth (z)"},
-				"step": {"type": "integer", "description": "Cells between samples, 1...64"}},
-				"required": ["at", "size"]})J", ""},
-			{"place", "place", "Places an entity of a type at pos, its params "
-				"set at once if given (each checked as set_param checks it), "
-				"under parent if given. The answer names its new id. A type with "
-				"no_position takes a pos too, but has no position. A root type "
-				"(list_types: root) goes on the app root; on \"scene\" puts it "
-				"on your scene (its own copy). A single type (list_types: "
-				"single; kit/environment, kit/controls, kit/game_rules, the "
-				"World) is one on the app root and one a scene at most: a "
-				"second is refused naming the one there (set its params). kit/environment goes on your "
-				"scene in a game of more than one scene (in a one-scene game, on "
-				"the app root while it has none); on \"root\" (or parent "
-				"\"root\") puts it on the app root: the sky of every scene "
-				"without its own. The answer says which. parent \"root\" also "
-				"puts a type with no_position on the app root, in every scene: a "
-				"game-wide lobby (kit/lobby) and its screens (a kit/ui_panel, "
-				"then a kit/ui_scene_list or buttons placed under it), each "
-				"linking by to_name into the scene of the player who set it off "
-				"(each scene's \"the run\"); a scene's own lobby stays in its "
-				"scene.",
-				R"J({"type": "object", "properties": {
-				"type": {"type": "string", "description": "From list_types"},
-				"pos": {"type": "array", "items": {"type": "number"},
-					"minItems": 3, "maxItems": 3, "description": "x, y, z"},
-				"params": {"type": "object",
-					"description": "Parameter values by name"},
-				"parent": {"description":
-					"An entity's id to put it under (0 or the scene's own id: the scene), or \"root\": the app root"},
-				"on": {"type": "string", "enum": ["scene", "root"], "description":
-					"A root type's place: your scene's own copy, or the app root"},
-				"pitch": {"type": "number", "description":
-					"Degrees about x in the world (90: a kit/polygon lying flat, its points the world's x and z)"}},
-				"required": ["type", "pos"]})J", ""},
-			{"set_param", "set", "Sets a parameter of an entity's component to "
-				"value, checked against its type's declaration. Or params: "
-				"several of that component's parameters at once, each checked "
-				"first, all or none set, one undo. A scene's kit/environment has "
-				"each parameter not set on it from the one above (get_state: "
-				"overrides lists those set on it, inherited what the rest are); "
-				"inherit: true instead of value makes param inherited again.",
-				R"J({"type": "object", "properties": {
-				"id": {"type": "integer"},
-				"comp": {"type": "integer", "description":
-					"The component's index on the entity, 0 (the first) unless given"},
-				"param": {"type": "string"},
-				"value": {"description":
-					"A number, string, boolean, array or object, as the parameter's type is"},
-				"params": {"type": "object", "description":
-					"Instead of param and value: {param: value, ...}"},
-				"inherit": {"type": "boolean", "description":
-					"Instead of value: a scene's kit/environment's param from the one above again"}},
-				"required": ["id"]})J", R"J({"comp": 0})J"},
-			// [KIT_GENERATORS] (4z37f)
-			{"run_generator", "build", "Runs a generator (experimental; an "
-				"entity whose type "
-				"has on_build; get_state's generators lists them, with their last "
-				"run): params (some of its parameters' values) set first, then its "
-				"children built again: those it made last time replaced, "
-				"hand-placed ones kept, one undo. The answer says how many were "
-				"kept, new and gone; a refusal (its own error) says why.",
-				R"J({"type": "object", "properties": {
-				"id": {"type": "integer", "description": "The generator's entity"},
-				"comp": {"type": "integer", "description":
-					"Its component's index, 0 (the first) unless given"},
-				"params": {"type": "object", "description":
-					"Parameter values by name, set first"}},
-				"required": ["id"]})J", R"J({"comp": 0})J"},
-			{"link", "link", "Links an output of an entity's component to an "
-				"input of entity `to`: each time the output signals, the input "
-				"gets its value. Their value types must be compatible. Or "
-				"to_name, by name: each signal reaches the entity of that name "
-				"in the scene of the player who set it off (if there is none, "
-				"the signal is dropped), so one entity on the root (a vehicle, a "
-				"lobby) reaches only that player's scene's entity (each track's "
-				"\"the run\"), whereas a link by id reaches the entity it names "
-				"whoever set it off.",
-				R"J({"type": "object", "properties": {
-				"id": {"type": "integer", "description": "The entity whose output it is"},
-				"comp": {"type": "integer", "description":
-					"Its component's index, 0 (the first) unless given"},
-				"output": {"type": "string"},
-				"to": {"type": "integer", "description": "The entity whose input it is"},
-				"to_name": {"type": "string", "description":
-					"Instead of to: a name, resolved in the scene of whoever set it off"},
-				"input": {"type": "string"}},
-				"required": ["id", "output", "input"]})J", R"J({"comp": 0})J"},
-			{"delete", "delete", "Deletes an entity, those under it and the "
-				"links to them.",
-				R"J({"type": "object", "properties": {"id": {"type": "integer"}},
-				"required": ["id"]})J", ""},
-			{"unlink", "unlink", "Removes a link (named as link names it).",
-				R"J({"type": "object", "properties": {
-				"id": {"type": "integer"}, "comp": {"type": "integer"},
-				"output": {"type": "string"}, "to": {"type": "integer"},
-				"to_name": {"type": "string"}, "input": {"type": "string"}},
-				"required": ["id", "output", "input"]})J", R"J({"comp": 0})J"},
-			{"move", "move", "Moves entity id to pos (the world's), turned to "
-				"yaw, pitch and roll (degrees; each one left out is kept); or "
-				"moves entities ids together by [dx, dy, dz] and turns them turn "
-				"degrees around axis (y unless given) about their middle. What "
-				"is under them moves along.",
-				R"J({"type": "object", "properties": {
-				"id": {"type": "integer"},
-				"pos": {"type": "array", "items": {"type": "number"},
-					"minItems": 3, "maxItems": 3},
-				"yaw": {"type": "number"}, "pitch": {"type": "number"},
-				"roll": {"type": "number"},
-				"ids": {"type": "array", "items": {"type": "integer"}},
-				"by": {"type": "array", "items": {"type": "number"},
-					"minItems": 3, "maxItems": 3},
-				"turn": {"type": "number"},
-				"axis": {"type": "array", "items": {"type": "number"},
-					"minItems": 3, "maxItems": 3}}})J", ""},
-			{"rename", "rename", "Names an entity as builders see it (\"\": "
-				"back to its type and id).",
-				R"J({"type": "object", "properties": {"id": {"type": "integer"},
-				"name": {"type": "string"}}, "required": ["id", "name"]})J", ""},
-			// [KIT_AGENT_VISUALS]
-			{"set_comments", "comments", "Sets an entity's comments (a scene's "
-				"entity too): notes for builders, like code comments, never sent "
-				"to players. Newlines are kept; 4096 bytes at most; \"\": none. "
-				"One undo. get_state shows them.",
-				R"J({"type": "object", "properties": {"id": {"type": "integer"},
-				"text": {"type": "string"}}, "required": ["id", "text"]})J", ""},
-			{"add_component", "add_component", "Adds a component of an addable "
-				"type (list_types with type says) to an entity, its params at "
-				"their defaults. One component of each type per entity.",
-				R"J({"type": "object", "properties": {"id": {"type": "integer"},
-				"type": {"type": "string"}}, "required": ["id", "type"]})J", ""},
-			{"remove_component", "remove_component", "Removes component comp "
-				"(its index) from an entity; not the first, which is what the "
-				"entity is.",
-				R"J({"type": "object", "properties": {"id": {"type": "integer"},
-				"comp": {"type": "integer"}}, "required": ["id", "comp"]})J", ""},
-			{"set_parent", "parent", "Puts an entity (and what is under it) "
-				"under parent, a positioned entity of your scene (0: the scene), "
-				"keeping its place in the world; it then moves with its parent "
-				"(under a kit/parallax it is drawn as a backdrop by the "
-				"parallax's follow and repeat, never met). \"root\" moves an "
-				"entity with no position (a kit/lobby, a kit/ui_panel with what "
-				"is in it, a root type) onto the app root, into every scene from "
-				"then on, its links kept; 0 moves one on the root into your "
-				"scene (no position needed). A scene's entity goes under another "
-				"scene (0: the root), taking the scenes under it along; it then "
-				"has that scene's game-wide types where it has none of its own.",
-				R"J({"type": "object", "properties": {"id": {"type": "integer"},
-				"parent": {"description": "An entity's id, 0 or \"root\""}},
-				"required": ["id", "parent"]})J",
-				""},
-			{"duplicate", "duplicate", "Copies entities ids (each with what is "
-				"under it) offset by [dx, dy, dz]; links and entity params among "
-				"them point to the copies. The answer names the new ids.",
-				R"J({"type": "object", "properties": {
-				"ids": {"type": "array", "items": {"type": "integer"}},
-				"by": {"type": "array", "items": {"type": "number"},
-					"minItems": 3, "maxItems": 3}},
-				"required": ["ids", "by"]})J", ""},
-			{"place_prefab", "place", "Places a copy of a prefab "
-				"(list_prefabs) at pos, turned turn degrees (a multiple of 90), "
-				"its voxels written into the world; it follows the prefab's new "
-				"versions. free: its voxels as a moving object instead; "
-				"detached: plain entities that follow nothing.",
-				R"J({"type": "object", "properties": {
-				"prefab": {"type": "string"},
-				"pos": {"type": "array", "items": {"type": "number"},
-					"minItems": 3, "maxItems": 3},
-				"turn": {"type": "number"}, "parent": {"type": "integer",
-					"description": "0 or the scene's own id: the scene"},
-				"free": {"type": "boolean"}, "detached": {"type": "boolean"}},
-				"required": ["prefab", "pos"]})J", ""},
-			// [KIT_AGENT_NEXT_2] 4 (scatter_ops(), agent_batch())
-			{"scatter_prefab", "scatter", "Places copies of a prefab, each as "
-				"place_prefab places one, all one undo (if one is refused, none "
-				"is placed): count copies (8 unless given) at random (seed) in "
-				"area [x0, z0, x1, z1], at least spacing cells apart (4 unless "
-				"given), or along path (2 to 64 points [x, y, z]) every spacing "
-				"cells from its first point; each on the ground (a heightmap's "
-				"surface; a voxel World's generated top, hand edits not seen; "
-				"none past a map) unless ground: false (then the path's own y). "
-				"turn: degrees, a multiple of 90, or \"random\". 64 copies a "
-				"call at most.",
-				R"J({"type": "object", "properties": {
-				"prefab": {"type": "string"},
-				"area": {"type": "array", "items": {"type": "number"},
-					"minItems": 4, "maxItems": 4},
-				"count": {"type": "integer"}, "spacing": {"type": "number"},
-				"seed": {"type": "integer"},
-				"path": {"type": "array", "items": {"type": "array"},
-					"minItems": 2, "maxItems": 64},
-				"ground": {"type": "boolean"},
-				"turn": {"description": "Degrees (a multiple of 90) or \"random\""},
-				"free": {"type": "boolean"}, "detached": {"type": "boolean"}},
-				"required": ["prefab"]})J", ""},
-			{"save_prefab", "save_prefab", "Saves entities ids as the prefab "
-				"\"<your account>/<name>\" (a new version if there is one), "
-				"placeable from then on; they stay as they are. Or root, a "
-				"placed copy of a prefab of yours: what is under it becomes the "
-				"prefab's new version, and every copy follows. Either way with "
-				"the voxels of box (air: its air cells too, clearing where it is "
-				"placed).",
-				R"J({"type": "object", "properties": {
-				"ids": {"type": "array", "items": {"type": "integer"}},
-				"name": {"type": "string", "description": "Letters, digits and _"},
-				"root": {"type": "integer"},
-				"box": {"type": "array", "items": {"type": "integer"},
-					"minItems": 6, "maxItems": 6,
-					"description": "x0, y0, z0, x1, y1, z1: two corners"},
-				"air": {"type": "boolean"}}})J", ""},
-			{"set_voxels", "set_voxel", "Places voxel (list_voxel_types; "
-				"\"air\" digs) in each cell of a box of your scene, at most 512 "
-				"cells, one undo. param: a shape's facing; tint: 0...15. Stops "
-				"at a refused cell (one not loaded: no player near it).",
-				R"J({"type": "object", "properties": {
-				"voxel": {"type": "string"},
-				"at": {"type": "array", "items": {"type": "integer"},
-					"minItems": 3, "maxItems": 3},
-				"size": {"type": "array", "items": {"type": "integer"},
-					"minItems": 3, "maxItems": 3, "description": "[1, 1, 1] unless given"},
-				"param": {"type": "integer"}, "tint": {"type": "integer"}},
-				"required": ["voxel", "at"]})J", ""},
-			// [KIT_AGENT_NEXT_2] 4 (region_op())
-			{"edit_voxels", "region", "Edits a box of voxels of your scene at "
-				"once, one undo. action fill (voxel; param, tint as "
-				"set_voxels'), hollow (the inside made air; voxel: the shell "
-				"made of it, else left as it is), clear (air), replace (voxel's "
-				"cells with `with`), copy (the box into your clipboard), paste "
-				"(the copy, its low corner at `at`, turned turn degrees, a "
-				"multiple of 90; air: its air cells too, else what is there "
-				"stays), move (the box's cells to `to`, likewise; the box "
-				"cleared first). size: 32 a side at most. The sections it "
-				"touches are loaded for it, 8 a call at most: while one is being "
-				"generated, it is refused with nothing changed; call again. "
-				"Cells past a heightmap's map are skipped. get_voxels reads the "
-				"result.",
-				R"J({"type": "object", "properties": {
-				"action": {"type": "string", "enum": ["fill", "hollow", "clear",
-					"replace", "copy", "paste", "move"]},
-				"at": {"type": "array", "items": {"type": "integer"},
-					"minItems": 3, "maxItems": 3,
-					"description": "The box's low corner (paste: the copy's)"},
-				"size": {"type": "array", "items": {"type": "integer"},
-					"minItems": 3, "maxItems": 3, "description": "Cells each way"},
-				"voxel": {"type": "string"},
-				"with": {"type": "string", "description": "replace's new voxel"},
-				"to": {"type": "array", "items": {"type": "integer"},
-					"minItems": 3, "maxItems": 3, "description": "move's low corner"},
-				"turn": {"type": "number"}, "air": {"type": "boolean"},
-				"param": {"type": "integer"}, "tint": {"type": "integer"}},
-				"required": ["action", "at"]})J", ""},
-			{"edit_terrain", "terrain", "Edits a heightmap World's ground over "
-				"an area of your scene at once (the editor's brushes on a "
-				"rectangle, no falloff), one undo: tool raise or lower (by "
-				"amount cells, 1 unless given, 64 at most), flatten (to level), "
-				"smooth (toward the neighbours' mean, strength 1 to 5, 2 unless "
-				"given; again for more). area [x0, z0, x1, z1], 256 cells a side "
-				"at most. The ground's layers follow (stone where steep). "
-				"get_ground reads it back. For a voxel World's ground, use "
-				"edit_voxels.",
-				R"J({"type": "object", "properties": {
-				"tool": {"type": "string", "enum": ["raise", "lower", "flatten",
-					"smooth"]},
-				"area": {"type": "array", "items": {"type": "number"},
-					"minItems": 4, "maxItems": 4},
-				"amount": {"type": "number"}, "level": {"type": "number"},
-				"strength": {"type": "integer"}},
-				"required": ["tool", "area"]})J", ""},
-			// [KIT_AGENT_VISUALS]
-			{"put_texture", "texture_put", "Uploads a texture, as the editor's "
-				"Upload does: a square PNG, its side a power of two 8...128, 64 "
-				"KiB at most, decoded and saved again; it is named "
-				"\"kit/up/<hash>.png\" (the same image gets the same name). Or "
-				"makes a recipe texture as the editor's texture designer does: "
-				"recipe, saved as \"<your account>/<name>\" (a new version if "
-				"there is one); it is named \"generated/weave/weave1/...\", and "
-				"every client draws it from that. The answer is its name. voxel: "
-				"also makes a voxel type of yours wearing it, \"<your "
-				"account>/<name>\" (a new version if there is one), placeable "
-				"with set_voxels and a kit/part's or kit/polygon's voxel "
-				"parameter.",
-				R"J({"type": "object", "properties": {
-				"png": {"type": "string", "description": "The PNG's bytes in base64"},
-				"recipe": {"description": "\"weave1:...\" (list_textures: the project's and the presets'), or a table {size (16, 32, 64), pattern (none, bricks, tiles, planks, cobbles, stripes), seed (0...1048575), color_a, color_b, gap_color, speckle_color (\"#rrggbb\"), grain, contrast, balance, ridge, relief, gap, offset, jitter, variation, bevel, speckle (0...1), stretch (-1...1), octaves (1...4), count (1...16), levels (0...16)}, those not given their defaults"},
-				"name": {"type": "string", "description": "A recipe's: letters, digits and _"},
-				"voxel": {"type": "object", "description":
-					"{name (letters, digits and _), face (all, top or bottom: which this texture is; all unless given), texture, top, bottom (the other faces': a texture's name or a recipe), kind (solid, leaves, plant, water; solid unless given), solid (true unless given), transparent, light (0...15), friction (0...10, 1 unless given), surface (a tag)}"}}})J", ""},
-			// [KIT_TEXTURE_DESIGNER]
-			{"list_textures", "=textures", "The textures a voxel type may "
-				"wear: uploads, the project's recipe textures (name, version, "
-				"recipe, texture: the name a voxel wears) and the presets' "
-				"recipes. With texture (a recipe texture's name or a recipe): "
-				"its recipe as put_texture's table.",
-				R"J({"type": "object", "properties": {"texture": {"type": "string"}}})J", ""},
-			// [KIT_AGENT_NEXT_2] 6 (agent_put_sound())
-			{"put_sound", "sound", "Makes or changes a sound as the editor's "
-				"sound designer does: name, made as \"<your account>/<name>\", "
-				"or the whole name of a builder's sound (a new version; not "
-				"Kit's or a package's: list_sounds gives its params to copy); "
-				"256 sounds a game, no undo, not in a draft. The whole name is "
-				"what a type's sound parameter names. sound: blip1's compact "
-				"form (list_sounds), or a table {wave (square, saw, sine, noise, "
-				"triangle), seed, env_attack, env_sustain, env_punch, env_decay, "
-				"base_freq, freq_limit, freq_ramp, freq_dramp, vib_strength, "
-				"vib_speed, arp_mod, arp_speed, duty, duty_ramp, repeat_speed, "
-				"pha_offset, pha_ramp, lpf_freq, lpf_ramp, lpf_resonance, "
-				"hpf_freq, hpf_ramp, volume, trem_depth, trem_speed, crackle, "
-				"pluck, layers: [{at (s), wave, ...}] (15 at most)}: each 0...1 "
-				"(the ramps, arp_mod and pha_offset -1...1), clamped; those not "
-				"given take the designer's defaults. delete: true deletes sound "
-				"name (its whole name; not Kit's or a package's). The answer is "
-				"its name, version and compact form.",
-				R"J({"type": "object", "properties": {
-				"name": {"type": "string", "description": "Letters, digits and _"},
-				"sound": {"description": "\"blip1:...\" or a table"},
-				"delete": {"type": "boolean"}},
-				"required": ["name"]})J", ""},
-			// [KIT_CUSTOM_TYPES]
-			{"put_type", "type_put", "Puts a custom type of this game, "
-				"local/<name> (any builder may edit any; one undo), loaded at "
-				"once, Running or not; it is the game's, so not in a draft "
-				"(leave_draft first). On an error (syntax, load) the answer is "
-				"the error and the version before runs on. Once taken, the "
-				"entities of the type keep their params and state and run its "
-				"new handlers; a movement's bodies step with its new step. "
-				"source: Lua 5.1 run in Kit's box (base, string, table, math; no "
-				"os, io, require, pcall or loadstring), returning a table: "
-				"version = n (raise it to migrate placed ones: migrate(params, "
-				"from)); about = {what, group = \"Logic\" (or World, Building, "
-				"Game, Players, Vehicles, Items, UI), inputs = {name = \"what it "
-				"does\"}, outputs = {...}, params = {name = \"what it is, one "
-				"line\"} (the inspector's tooltip)}; params = {name = {type = "
-				"\"number\"|\"string\"|\"bool\"|\"voxel\"|\"entity\"|\"position\", "
-				"default, min, max, choices = {...}}}; state = {name = {default, "
-				"shared = true (sent to the clients), kept = true (play never "
-				"resets it: Play, Stop, rounds and restarts keep it, only "
-				"clear_kept clears it, or one key of it; a game's best times by "
-				"c:name(by))}}; "
-				"linked_in = true: c.linked_in = {input = {id...}}, the entities "
-				"linking to it, which it reaches (c:send); inputs = {name = "
-				"\"none\"|\"number\"|\"string\"|\"bool\"|\"entity\"|\"position\"|\"any\"}, "
-				"outputs likewise; usable = true (players use it: on_use); "
-				"reads_players = true (c.players), reads_teams = true (c.teams); "
-				"single = true (one on the app root and one a scene at most: "
-				"a second's place there refused); no other field or function (a helper goes in a local), no kit_ "
-				"param or state name (Kit's); look "
-				"= {shape = \"box\"|\"sphere\", size = n or {x, y, z}, color = "
-				"\"#rrggbb\", solid = true, text = \"<shared state key>\"}; zone "
-				"= \"<a position param>\" (a box of cells from its place) or "
-				"\"look\" (the entity's own look as drawn and turned: a "
-				"kit/polygon's outline over its depth, a part's box; a spike "
-				"hazard: component = true, zone = \"look\" on the polygon), "
-				"on_enter(c, by) and on_leave(c, by) as a body enters and leaves "
-				"it. Handlers: on_start(c) (the round starts or it is placed "
-				"Running), on_input(c, input, value, by), on_use(c, by), "
-				"on_timer(c, name, player) (player: \"player:<id>\" when "
-				"c:after(s, name, {player = by}) set it, else nil), "
-				"on_params(c, changed), on_remove(c). c: "
-				"c.id, c.pos, c.params, c.state (read and write), "
-				"c:params_of(type) (the params of the same entity's component of "
-				"that type, a copy read at use, so always current; nil: none; "
-				"c:params_of(\"kit/polygon\").points), c:emit(output, value), "
-				"c:after(seconds, name, {player = by}) (then on_timer; one a name "
-				"and player), c:log(...) (get_log), "
-				"c:name(by), c:teleport({x, y, z}) (who set the run off). A "
-				"movement (a seat's: seat = true, usable = true; or "
-				"kit/controls' movement): movement = {body = {r = 0.45, h = 1.7, "
-				"eye = 1.55}, camera = \"chase\"} and step = function(s, i, dt, "
-				"w, p): s its state (s.pos {x, y, z} the feet, s.vel, kept "
-				"between steps; s.vars what a component's c:body_var(by, key, "
-				"value) set on the body: a number, boolean or short string, 16 "
-				"keys, read only, the server's on both sides: a step reacts to "
-				"the run's state, such as an open finish; set {public = true} "
-				"also in every client's draw, other players' too), i the input "
-				"(i.f, i.r forward and right -1...1, i.jump 1 when held, i.yaw "
-				"degrees, i.out_of_play true while out of play: dead waiting, a "
-				"kit/lobby's lobby or result, i.speed c:speed's factor: 1, 0 "
-				"frozen), w the world (w:move({x, y, z, r, "
-				"h}, dx, dy, dz, step_up) -> mx, my, mz, hits; w.sin, w.cos, "
-				"w.sqrt, w.PI; Kit API 1's methods: w:cell, walk, move, ray, "
-				"down, under, contacts, circle, segment, unbury, the rest "
-				"internal: move.lua's head), p its params; it runs on the "
-				"server and on each "
-				"client (get_type kit/ball). [KIT_PLANE] The side view's: "
-				"w:circle(x, y, r) -> {{depth, nx, ny, info}...}, w:segment(x0, "
-				"y0, x1, y1) -> t, nx, ny, info (info.surface, info.friction: a "
-				"voxel's, a kit/polygon's surface and friction params; "
-				"\"spikes\" a step reacts to itself). [KIT_TOP_DOWN] With "
-				"kit/controls' plane horizontal (w.horizontal; w.plane the y of "
-				"the spawn's cell, the feet held at w.plane - 0.5, no speed up) "
-				"their x, y are the world's x and z, nx, ny the normal's x and "
-				"z; a kit/polygon lying flat (pitch 90) is walls there, "
-				"w:under(x, y, z) -> info a floor polygon's (floor on, collision "
-				"off) over its area. [KIT_TOP_DOWN] (8) movement.bodies = true "
-				"there: w:circle meets the other players' bodies in the scene "
-				"(in play, not seated) as circles of their body's r, info.body "
-				"their by, info.vel {vx, vz}; the step pushes its own body out "
-				"(the server's place is the answer, a client predicting against "
-				"the others' last known places), each only where its feet's "
-				"height and body h span the circle's slice; none without it. "
-				"movement.own_height = true there: no height held, the step's "
-				"own (s.pos[2], s.vel[2]: a car's jumps on w:down's floor), its "
-				"w:circle asked at its own y (the last argument). Its file's "
-				"math is w's on both sides (floor, ceil, sqrt, abs, fmod, min, "
-				"max, sin, cos, atan, atan2; no random). s.events = {\"name\" | "
-				"{\"name\", value}...} set in a step: outputs of its component "
-				"on the app root (declare them), as by the player; s.pose = "
-				"{n...} (16): what the other clients draw by (movement.pose = "
-				"{\"a\", \"dir\"...} names the slots: s.pose.a written and "
-				"read by name or index). A put (a teleport, a respawn) starts s "
-				"afresh. s.spheres = {{x, y, "
-				"z, r}...} (8; from s.pos along the world's axes, within 16, r "
-				"0.01 to 8): the body's shape the zones meet (a bike's wheels "
-				"and head; get_state's and play_input's shape); none: "
-				"movement.zone = \"box\" its body box (kit/walker's), else its "
-				"point. A step of more than 200000 Lua instructions is too slow: "
-				"a put with such a step is refused (the version before runs on); "
-				"in play, the body is throttled (stepped less often, logged). "
-				"movement.raw_keys = true: the side "
-				"camera's keys as they are (f, r); touch = \"drive\" (Gas, "
-				"Brake, the stick's r), touch_buttons = {{\"Turn\", \"jump\"}} "
-				"(above Brake; a third \"low\": under Gas), touch_axes "
-				"(experimental) = "
-				"{{\"Left\", \"r\", -1}, {\"Right\", \"r\", 1}} (a stack at the "
-				"lower left, each holding f or r at that value); help = "
-				"{{\"{key:forward}/{key:back}\", \"gas, brake\", \"f\"}...} and "
-				"touch_help alike: the help line in play (keys, what, the input "
-				"f, r, jump or down), each item gone once its input is used. "
-				"client: an optional client part the clients run (sandboxed): a "
-				"table of on_add(e), on_state(e, key), on_update(e, dt), "
-				"on_remove(e), on_enter(e) and on_leave(e) (this client's own "
-				"predicted body in its zone, tested on the client in the "
-				"server's shapes, before the server's on_enter: "
-				"e:predict(\"taken\", true, 1) a gem gone at once); e.state, "
-				"e.node, e:log(text); require(\"buildat/module/kit\").shared one "
-				"table every client part on that client shares (keys: your "
-				"type's name); no node:GetScene(), no globals set in a handler; "
-				"a handler that errs is off for that entity on that client, its "
-				"first failure in get_log (get_guide: all a client part "
-				"reaches); a movement's draw(s, node, yaw, p) draws each player's "
-				"body (node at its feet, made anew when the part is put again; s "
-				"its state; another's {pos, pose, vars: the public ones}; yaw "
-				"the own body's as drawn between its steps, degrees; p the "
-				"params, so no size is copied from the step; scenery is "
-				"kit/parallax's, not a client part's; kit.shake(a), "
-				"kit.effect{at, ...}, kit.mark{at, yaw, size, color} and "
-				"kit.material(hex, {unlit, texture}) from any of them: get_guide); with client left out, the type's "
-				"client part stays as it is; \"\" takes it away. A few lines "
-				"changed: edit_type.",
-				R"J({"type": "object", "properties": {
-				"name": {"type": "string", "description":
-					"local/<name> or <name>: letters, digits and _"},
-				"source": {"type": "string", "description":
-					"The type's file, 64 KiB at most"},
-				"client": {"type": "string", "description":
-					"Its client part, 32 KiB at most (left out: kept as it is; \"\": none)"}},
-				"required": ["name", "source"]})J", ""},
-			// [KIT_AGENT_FEEDBACK_1117] 1 (type_edits())
-			{"edit_type", "type_edit", "Changes a custom type in place: each "
-				"of edits replaces its find with its replace, in order, in the "
-				"type's source or (client: true) its client part; each find must "
-				"be there exactly once at its turn, else nothing is changed and "
-				"the answer names the edit. Then the type is put as put_type "
-				"puts it (its checks, loaded at once, one undo; not in a draft). "
-				"get_type reads the files.",
-				R"J({"type": "object", "properties": {
-				"name": {"type": "string", "description": "local/<name> or <name>"},
-				"edits": {"type": "array", "minItems": 1, "maxItems": 32, "items": {
-					"type": "object", "properties": {
-					"find": {"type": "string", "description": "Text found there exactly once"},
-					"replace": {"type": "string"},
-					"client": {"type": "boolean", "description":
-						"In its client part (the source unless given)"}},
-					"required": ["find", "replace"]}}},
-				"required": ["name", "edits"]})J", ""},
-			{"delete_type", "type_delete", "Deletes a custom type nothing uses "
-				"(no entity, prefab or round's start has it). One undo; not in a "
-				"draft.",
-				R"J({"type": "object", "properties": {"name": {"type": "string"}},
-				"required": ["name"]})J", ""},
-			{"new_scene", "new_scene", "Makes a scene (letters, digits and _) "
-				"and takes your edits there; copy: true copies your scene's "
-				"World into it (without it: empty, no ground). parent: the scene "
-				"it goes under (none: the root). Not in a draft: scenes are the "
-				"game's.",
-				R"J({"type": "object", "properties": {"name": {"type": "string"},
-				"copy": {"type": "boolean"}, "parent": {"type": "string"}},
-				"required": ["name"]})J", ""},
-			// [KIT_SCENE_DUPLICATE]
-			{"duplicate_scene", "duplicate_scene", "Copies scene name (none: "
-				"yours) as a new scene beside it, as the Scenes window's "
-				"Duplicate does, and takes your edits there: the next free name "
-				"(track_2...), its entities new ids, the links and entity "
-				"parameters among them onto the copy's, those onto entities "
-				"outside it as they are, its World's voxels, heightmap and "
-				"decorations. Its kit/scene_info title gets \" (<name>)\" "
-				"after it; a scene list naming the scene (kit/arena's maps) "
-				"gets the copy too, with that entity's links into the scene "
-				"also into the copy. One undo; not in a draft. While Running "
-				"it is added unlisted. Answers as import_scene.",
-				R"J({"type": "object", "properties": {"name": {"type": "string"}}})J",
-				""},
-			// [KIT_ROOT_EDIT] the editor's Remove scene
-			{"delete_scene", "remove_scene", "Removes scene name, all its "
-				"entities and the links to them, one undo (its World's voxels "
-				"stay), as the editor's Remove scene does. Refused for the "
-				"game's first scene, one with scenes under it, one with a player "
-				"in it (unlist it: they leave as they finish) and in a draft "
-				"(scenes are the game's). Your edits there go to the game's "
-				"first scene.",
-				R"J({"type": "object", "properties": {"name": {"type": "string"}},
-				"required": ["name"]})J", ""},
-			{"switch_scene", "scene", "Takes your edits to another scene "
-				"(get_state lists them).",
-				R"J({"type": "object", "properties": {"name": {"type": "string"}},
-				"required": ["name"]})J", ""},
-			{"undo", "undo", "Takes back your last edit (yours only).",
-				R"J({"type": "object", "properties": {}})J", ""},
-			// [KIT_AGENT_NEXT_2] 4 (agent_batch())
-			{"batch", "batch", "Many edits in one call, all or nothing, one "
-				"undo: ops [{tool, args}] (64 at most), each as that tool alone "
-				"would do it, in order. Tools: place, place_prefab, set_param, "
-				"link, unlink, delete, move, rename, set_comments, "
-				"add_component, remove_component, set_parent, duplicate, "
-				"set_voxels, edit_voxels, edit_terrain. Every op is checked "
-				"before any runs (its tool, its required args); if one is "
-				"refused while they run, those before it are taken back and "
-				"nothing is changed. An arg {\"id_of\": k} is the id op k (from "
-				"0) made. The answer is each op's answer.",
-				R"J({"type": "object", "properties": {
-				"ops": {"type": "array", "maxItems": 64, "items": {"type": "object",
-					"properties": {"tool": {"type": "string"},
-					"args": {"type": "object"}}, "required": ["tool"]}}},
-				"required": ["ops"]})J", ""},
-			// [KIT_AGENT_NEXT_1] 2: the sandbox (agent_draft() and on)
-			{"draft", "draft", "Moves you into a draft of your own, as the "
-				"editor's Draft does: a copy of the game's start, running, for "
-				"you alone; the main round (the builders' and players') is left "
-				"as it is. Your edits, start and stop (in a draft: its round "
-				"from its start again), get_view (the server's camera follows), "
-				"get_state (its session says where you are) and playtest go "
-				"there; edits to what is the game's (custom types, scenes, voxel "
-				"types, items, sounds, the World, the app root's environment) "
-				"are refused there; a scene's own kit/environment is the draft's "
-				"(place puts one there). publish puts what you changed into the "
-				"game's start; leave_draft drops it. It ends on leave_draft or "
-				"after 5 minutes without a call of yours, never for lack of a "
-				"connection; 8 sessions a server at most, drafts and rounds "
-				"together. Your builder's Draft button takes them into it to see "
-				"it.",
-				R"J({"type": "object", "properties": {}})J", ""},
-			{"publish", "publish", "In your draft: writes it over the game's "
-				"start, as the editor's Publish does: the entities you changed "
-				"as the draft has them and the voxels you set, one edit (undo "
-				"in the main round takes it back); the draft goes on. Refused "
-				"while the draft has goal warnings (get_goal_warnings, which the "
-				"editor's Publish asks about) unless anyway: true.",
-				R"J({"type": "object", "properties": {"anyway": {"type": "boolean",
-				"description": "Publish with goal warnings"}}})J", ""},
-			{"leave_draft", "leave_draft", "Goes back to the main round: your "
-				"draft ends, and what publish did not take goes with it (a "
-				"builder in it goes back too).",
-				R"J({"type": "object", "properties": {}})J", ""},
-			{"checkpoint", "checkpoint", "Saves the game's start (what stop "
-				"goes back to: the main round's, from a draft too) as checkpoint "
-				"name, in the game's save: the composition (entities, "
-				"components, params, links, comments), each component's start "
-				"state and each World's edited voxels, heightmap samples and "
-				"placed decorations, as a save and an export hold them. The same "
-				"name again replaces it; delete: true deletes it. At most 16 "
-				"checkpoints and 32 MiB a game (list_checkpoints): past either, "
-				"it is refused: delete one first.",
-				R"J({"type": "object", "properties": {
-				"name": {"type": "string", "description": "1 to 64 bytes"},
-				"delete": {"type": "boolean"}}, "required": ["name"]})J", ""},
-			{"list_checkpoints", "=checkpoints", "The checkpoints: each one's "
-				"name, by, time (UTC), bytes, entities and edited voxel cells; "
-				"their total and the caps.",
-				R"J({"type": "object", "properties": {}})J", ""},
-			{"restore_checkpoint", "restore", "Puts checkpoint name back as "
-				"the game's start: the composition (one edit, which undo takes "
-				"back, though not the voxels), the start states and the edited "
-				"voxels (each section edited now or then generated again, its "
-				"cells over it), a heightmap's edited samples and placed "
-				"decorations (the map generated again under them where they "
-				"differ). Only in the main round and Stopped: it is refused from "
-				"a draft (the draft is a copy and stays as it is: leave_draft "
-				"first) and while Running (stop first). The start as it was is "
-				"kept first as the checkpoint \"before restore <name>\" "
-				"(replacing one so named); refused if that passes the caps.",
-				R"J({"type": "object", "properties": {"name": {"type": "string"}},
-				"required": ["name"]})J", ""},
-			{"diff", "=diff", "What changed. In a draft: the draft against the "
-				"game's start as it is now (what publish brings). With "
-				"checkpoint: that checkpoint against the start now. entities: "
-				"added, removed, moved (pos in its parent's frame, yaw, pitch, "
-				"roll), renamed, params (was and now), components added or "
-				"removed, links, comments; voxels: the cells changed, counted "
-				"per 16-cell box (its min and max cell). Each list 40 at most, "
-				"the rest counted (<list>_more); summary sums it up.",
-				R"J({"type": "object", "properties": {"checkpoint": {"type": "string",
-				"description": "None: the draft against the start"}}})J", ""},
-			// [KIT_AGENT_NEXT_1] 3b (playtest_start())
-			{"playtest", "playtest", "Runs bots in your draft for seconds (the "
-				"game's: real time on most servers), from its start again, then "
-				"puts it back at its start (as stop: what play made gone; the "
-				"voxels play wrote stay). The bots are the kit/bot prefab's (a "
-				"walker that does the kit/goals a player would, one at a time) "
-				"and join as players do (a kit/spawner of players places them, "
-				"spread around it). Outside a draft it is refused, unless main: "
-				"true and the main round is Stopped (it is started for the "
-				"playtest, every player in it, and stopped after). One playtest "
-				"at a time on a server. Answers at once: playtest_report reads "
-				"the report.",
-				R"J({"type": "object", "properties": {
-				"bots": {"type": "integer", "description": "1 to 8, 2 unless given"},
-				"seconds": {"type": "integer", "description": "5 to 120, 30 unless given"},
-				"main": {"type": "boolean", "description": "The main round, Stopped"}}})J",
-				""},
-			{"playtest_report", "=playtest", "The last playtest's report (while "
-				"it runs, so far): each bot's finish time (a kit/goal done whose "
-				"done links to no other goal) or outcome, its goals done, deaths "
-				"(time, cause: the damage type and by what, place) and stuck "
-				"(kit/bot's stuck output, why); stuck spots (where bots moved "
-				"under 1.5 cells in 4 s, clustered within 3 cells: place, bots, "
-				"times); the goal warnings at its start; a summary.",
-				R"J({"type": "object", "properties": {}})J", ""},
-			{"start", "play", "Starts the round (Play): the composition runs, "
-				"live, with the players in it. Edits go on while it runs. In "
-				"your draft (which always runs): its round from its start again.",
-				R"J({"type": "object", "properties": {}})J", ""},
-			{"stop", "stop", "Ends the round (Stop): the world goes back to "
-				"its start, and what play made is gone. In your draft: its round "
-				"from its start again (your edits kept, the voxels play wrote "
-				"too).",
-				R"J({"type": "object", "properties": {}})J", ""},
-			{"try_input", "try", "Running: sends value to entity id's input "
-				"as a link would; what its runs emit comes in get_events. as: who "
-				"set it off (the `by` its handlers get, whose scene a link by "
-				"name goes to): \"nobody\" unless given (as a link from no "
-				"player: a timer's), \"me\" (your body: play_join's, a player as "
-				"any other), or a player's name in the round (\"this rider "
-				"crashed\").",
-				R"J({"type": "object", "properties": {"id": {"type": "integer"},
-				"input": {"type": "string"}, "value": {"description":
-					"As the input's type is; none for a \"none\" input"},
-				"as": {"type": "string", "description":
-					"\"nobody\" (unless given), \"me\" or a player's name"}},
-				"required": ["id", "input"]})J", R"J({"as": "nobody"})J"},
-			{"watch", "watch", "Watches entity id's outputs (one entity at a "
-				"time; 0 stops): what they emit comes in get_events.",
-				R"J({"type": "object", "properties": {"id": {"type": "integer"}},
-				"required": ["id"]})J", ""},
-			{"clear_kept", "clear_kept", "Resets the kept state (a type's "
-				"state with kept = true: what play never resets, a game's best "
-				"times) of entity id's component comp to its defaults; with key, "
-				"only removes that key from each kept table that has it (one "
-				"player's best from kit/records' bests, by their name; refused "
-				"if none has it), the rest kept. One undo.",
-				R"J({"type": "object", "properties": {"id": {"type": "integer"},
-				"comp": {"type": "integer", "description": "From 0"},
-				"key": {"type": "string", "description": "Only this key of the kept tables (a player's name)"}},
-				"required": ["id"]})J", R"J({"comp": 0})J"},
-			// [KIT_API_1]
-			{"clear_old_params", "clear_old_params", "Removes the old_params "
-				"of entity id's component comp: the values an upgrade of its "
-				"type left out (shown in get_state, logged). One undo.",
-				R"J({"type": "object", "properties": {"id": {"type": "integer"},
-				"comp": {"type": "integer", "description": "From 0"}},
-				"required": ["id"]})J", R"J({"comp": 0})J"},
-			{"keep", "keep", "When Stopped: puts the builds the last Stop "
-				"discarded (what players built and made in play) into the start: "
-				"all of them, or those named in names.",
-				R"J({"type": "object", "properties": {"names": {"type": "array",
-				"items": {"type": "string"}}}})J", ""},
-			{"set_builder", "builder", "Grants (on: true) or removes an "
-				"account's edit rights. The Host's only: needs an admin token.",
-				R"J({"type": "object", "properties": {
-				"name": {"type": "string", "description": "The account"},
-				"on": {"type": "boolean"}}, "required": ["name", "on"]})J", "",
-				"admin"},
-			// [KIT_PROJECT_EXPORT]
-			{"export_template", "=export", "The game's start (what stop goes "
-				"back to) as a Workbench template, the files the editor's Export "
-				"this game zips: {game (its name), files: {path: text}, base64: "
-				"{path: its bytes}}. meta.json, LICENSE (all rights reserved), "
-				"composition.json, types/<name>.lua and .client.lua, items.json, "
-				"sounds.json, voxels.json, prefabs.json, weaves.json; "
-				"textures/<hash>.png and edits.bin (the World's hand-edited "
-				"voxels and heightmap, zlib) in base64. Zipped, they are what "
-				"New's Start from: From a file... takes; as a directory, what "
-				"the repo's templates/ holds. warning: the experimental parts "
-				"of Kit it uses (outside Kit API 1; get_guide), as publishing "
-				"says them.",
-				R"J({"type": "object", "properties": {}})J", ""},
-			// [KIT_SCENE_PACKAGES]
-			{"export_scene", "=export_scene", "One scene of the game's start "
-				"as a scene package, the files the editor's Export this scene "
-				"zips, as export_template gives them: meta.json (kind scene, its "
-				"game), LICENSE, composition.json (the scene entity and those "
-				"under it, the scenes under it among them; the rules it has from "
-				"above on an entity \"Rules from above\"; \"outside\": by name, "
-				"the entities outside it that its links and entity parameters "
-				"name), the custom types, rows and textures it uses, edits.bin "
-				"(each scene's World's). The Scenes window's Import a scene... "
-				"takes the zip into another game; import_scene takes these "
-				"files.",
-				R"J({"type": "object", "properties": {"scene": {"type": "string",
-				"description": "Its name; none: the scene the agent is in"}}})J",
-				""},
-			// (kit_plan 4z37i)
-			{"import_scene", "import_scene", "Adds a scene package as a new "
-				"scene, as the Scenes window's Import a scene... adds a file: "
-				"export_scene's files and base64 (of this game or another), "
-				"checked as a file is (its files, sizes, meta.json's kind and "
-				"version). It gets the next free name (track, track_2...) and "
-				"its entities new ids; a link or entity parameter onto an entity "
-				"outside it goes to this game's entity of that name, or is left "
-				"out if there is none (dropped); its custom types and rows that "
-				"this game already has stay as this game's (kept). While "
-				"Running, it is added unlisted. Answers {what, scene, dropped, "
-				"kept}.",
-				R"J({"type": "object", "properties": {
-				"files": {"type": "object", "description": "export_scene's files: {path: text}"},
-				"base64": {"type": "object", "description": "export_scene's base64: {path: bytes}"},
-				"parent": {"type": "string", "description": "The scene it goes under; none: the root"}},
-				"required": ["files"]})J", ""},
-			{"list_games", "=projects", "The app's games (its saves): each "
-				"one's name, bytes on disk and whether it runs. Needs an admin "
-				"token, as the Games page is an admin's.",
-				R"J({"type": "object", "properties": {}})J", "", "admin"},
-			{"copy_game", "=copy_project", "Copies game name as a new game, "
-				"to: all of it, as saved now (a running one's round and kept "
-				"state too). Needs an admin token.",
-				R"J({"type": "object", "properties": {"name": {"type": "string"},
-				"to": {"type": "string"}}, "required": ["name", "to"]})J", "",
-				"admin"},
-			{"rename_game", "=rename_project", "Renames game name to to; not "
-				"the running one. Needs an admin token.",
-				R"J({"type": "object", "properties": {"name": {"type": "string"},
-				"to": {"type": "string"}}, "required": ["name", "to"]})J", "",
-				"admin"},
-			// [KIT_SERVER_PUBLISH]
-			{"publish_game", "server_publish", "Publishes the game's start as "
-				"a template on an Aitta the server lists, as the server: its "
-				"author name and key, published_by your account (shown in the "
-				"release), the LICENSE naming you. Needs the right to publish as "
-				"the server (the Host's to give; an admin has it). Answers when "
-				"the Aitta has taken it, naming the experimental parts of Kit "
-				"it uses (outside Kit API 1: they may change).",
-				R"J({"type": "object", "properties": {
-				"name": {"type": "string", "description": "The package's name: a-z, 0-9 and _"},
-				"version": {"type": "string", "description": "SemVer; none: the one after the last published"},
-				"license": {"type": "string", "enum": ["CC0-1.0", "CC-BY-4.0",
-				"CC-BY-SA-4.0", "MIT", "LicenseRef-All-rights-reserved"]},
-				"description": {"type": "string", "description": "300 characters at most"},
-				"title": {"type": "string", "description": "40 bytes at most; none: the game's"},
-				"aitta": {"type": "string", "description": "One of list_aitta's Aittas"}},
-				"required": ["name", "license", "aitta"]})J", R"J({"what": "project"})J",
-				"publisher"},
-			{"publish_scene", "server_publish", "Publishes one scene as a scene "
-				"package (export_scene's files) on an Aitta the server lists, as "
-				"the server, as publish_game does.",
-				R"J({"type": "object", "properties": {
-				"scene": {"type": "string", "description": "Its name; none: the scene the agent is in"},
-				"name": {"type": "string"}, "version": {"type": "string"},
-				"license": {"type": "string", "enum": ["CC0-1.0", "CC-BY-4.0",
-				"CC-BY-SA-4.0", "MIT", "LicenseRef-All-rights-reserved"]},
-				"description": {"type": "string"}, "title": {"type": "string"},
-				"aitta": {"type": "string"}},
-				"required": ["name", "license", "aitta"]})J", R"J({"what": "scene"})J",
-				"publisher"},
-			{"publish_kit_package", "server_publish", "Publishes your prefabs, "
-				"voxel types, item types and sounds (as Publish my prefabs... "
-				"does) as a Kit package on an Aitta the server lists, as the "
-				"server, its names changed to the server author's, as "
-				"publish_game does.",
-				R"J({"type": "object", "properties": {
-				"name": {"type": "string"}, "version": {"type": "string"},
-				"license": {"type": "string", "enum": ["CC0-1.0", "CC-BY-4.0",
-				"CC-BY-SA-4.0", "MIT", "LicenseRef-All-rights-reserved"]},
-				"description": {"type": "string"}, "aitta": {"type": "string"}},
-				"required": ["name", "license", "aitta"]})J", R"J({"what": "prefabs"})J",
-				"publisher"},
-			{"list_aitta", "aitta_list", "The packages of a kind on the Aittas "
-				"the server lists (the Host's list; no others), the newest "
-				"release of each: [{aitta, key, author, name, version, title, "
-				"description, game, sha256, review, buildat_version}]. game "
-				"(\"<author>/<name>\", get_state's): only those made for it.",
-				R"J({"type": "object", "properties": {
-				"kind": {"type": "string", "enum": ["scene", "kit", "template"]},
-				"game": {"type": "string"}}, "required": ["kind"]})J", ""},
-			{"install_from_aitta", "aitta_install", "Fetches a package that "
-				"list_aitta lists, by its key and Aitta; the server checks its "
-				"signature and asks its Aitta whose key it is. A scene is added "
-				"to the game as a new scene (unlisted while Running) with the "
-				"scenes under it, under parent (none: the root), a Kit package "
-				"(and those it depends on) is installed into it; a template "
-				"(needs an admin token) goes into New's Start from.",
-				R"J({"type": "object", "properties": {
-				"kind": {"type": "string", "enum": ["scene", "kit", "template"]},
-				"key": {"type": "string", "description": "list_aitta's key, <fp>/<name>"},
-				"aitta": {"type": "string"},
-				"parent": {"type": "string", "description": "A scene's: the scene it goes under"}},
-				"required": ["kind", "key", "aitta"]})J",
-				""},
-			{"publish_log", "=publish_log", "What was published as the server: "
-				"[{time, builder: {account, starport_id}, package, kind, "
-				"version, sha256, aitta}], the oldest first. Needs an admin "
-				"token.",
-				R"J({"type": "object", "properties": {}})J", "", "admin"},
-		};
-		return t;
-	}
-
-	const Agent *agent_of(size_t peer)
-	{
-		auto it = m_agent_peers.find(peer);
-		auto a = it == m_agent_peers.end() ? m_agents.end() :
-				m_agents.find(it->second);
-		return a == m_agents.end() ? nullptr : &a->second;
-	}
-
-	// The endpoint (accounts/mcp.h): Kit's tools and its agents
-	accounts::mcp::Endpoint m_mcp;
-
-	void on_http(const network::HttpRequest &r)
-	{
-		if(r.path != "/api/v1/mcp")
-			return;
-		if(!m_mcp.call){
-			m_mcp.module = MODULE;
-			m_mcp.server_name = "buildat-kit";
-			m_mcp.calls_per_min = AGENT_CALLS;
-			m_mcp.fails_per_min = AGENT_FAILS;
-			m_mcp.on_off = [this](){
-				while(!m_agents.empty())
-					drop_agent(m_agents.begin()->first, "agent access is off");
-			};
-			m_mcp.on_banned = [this](const ss_ &id){
-				drop_agent(id, "its account is banned");
-			};
-			// The guide, as Claude Code puts it into the model's context (a
-			// resource it only lists): get_guide has it whole
-			m_mcp.instructions = [this](const accounts::Interface::AgentToken &at){
-				return m_hosted ? agent_guide(at.name+"'s agent", false) :
-						ss_("Buildat ")+BUILDAT_VERSION+" server. Its tools "
-						"refuse: "+not_hosted_text();
-			};
-			m_mcp.list = [this](const accounts::Interface::AgentToken &at,
-					json::Value &list){
-				// [KIT_AGENT_FEEDBACK_1117] 14: as account_of() and
-				// may_publish() see the token's agent
-				bool admin = false, publisher = false;
-				accounts::access(m_server, [&](accounts::Interface *i){
-					admin = at.scope == "admin" && i->is_admin(at.name);
-					publisher = i->is_admin(at.name) || i->has_priv(at.name,
-							"publisher");
-				});
-				for(const AgentTool &t : agent_tools()){
-					if(t.who && !(ss_(t.who) == "admin" ? admin : admin || publisher))
-						continue;
-					json::Value o = json::object();
-					o.set("name", t.name);
-					o.set("description", t.about);
-					o.set("inputSchema", json::load_string(t.schema));
-					list.append(o);
-				}
-			};
-			m_mcp.has_tool = [this](const ss_ &name){
-				for(const AgentTool &x : agent_tools())
-					if(name == x.name)
-						return true;
-				return false;
-			};
-			m_mcp.call = [this](const accounts::Interface::AgentToken &at,
-					const ss_ &name, const json::Value &args,
-					accounts::mcp::Call &c){
-				const AgentTool *t = nullptr;
-				for(const AgentTool &x : agent_tools())
-					if(name == x.name)
-						t = &x;
-				m_mcp_defer = 0;
-				m_mcp_late.clear();
-				m_mcp_pngs.clear();
-				c.text = agent_tool(at, *t, args, c.failed);
-				// [KIT_SERVER_PUBLISH] its answer from a thread (mcp_answer());
-				// [KIT_PLAYTEST_REC] get_session's marks' pictures
-				c.defer = m_mcp_defer;
-				c.late = m_mcp_late;
-				c.pngs.swap(m_mcp_pngs);
-				m_mcp_defer = 0;
-			};
-		}
-		m_mcp.serve(m_server, r, m_mcp_waits);
-	}
-
-	// The agent's peer, made at its first call
-	size_t agent_peer(const accounts::Interface::AgentToken &at)
-	{
-		Agent &a = m_agents[at.id];
-		a.account = at.name;
-		a.scope = at.scope;
-		a.label = at.label;
-		a.last_us = interface::os::time_us();
-		if(a.peer)
-			return a.peer;
-		sp_<AgentBox> box = m_agent_box;
-		sp_<size_t> self = std::make_shared<size_t>(0);
-		network::access(m_server, [&](network::Interface *i){
-			a.peer = i->add_local_peer([box, self](const ss_ &name,
-					const ss_ &data){
-				std::lock_guard<std::mutex> lock(box->m);
-				if(!*self)
-					return;
-				const bool now = box->want == *self;
-				if(now && name != "kit:tried" && name != "kit:fired"){
-					box->got.push_back(std::make_pair(name, data));
-				} else if(name == "kit:tried" || name == "kit:fired" ||
-						name == "kit:warning"){
-					auto &q = box->later[*self];
-					q.push_back(std::make_pair(name.substr(4),
-							data.substr(0, AGENT_EVENT_BYTES)));
-					while(q.size() > AGENT_EVENTS)
-						q.pop_front();
-				}
-			});
-		});
-		if(!a.peer){
-			m_agents.erase(at.id);
-			return 0;
-		}
-		{
-			std::lock_guard<std::mutex> lock(box->m);
-			*self = a.peer;
-		}
-		m_agent_peers[a.peer] = at.id;
-		Peer &p = m_peers[a.peer];
-		p.name = at.name+"'s agent";
-		p.account = at.name;
-		p.scene = !m_host.world_scene.empty() || m_host.scenes.empty() ?
-				m_host.world_scene : m_host.scenes.begin()->first;
-		log_i(MODULE, "%s (\"%s\", %s token) is here, peer %zu", cs(p.name),
-				cs(at.label), cs(at.scope), a.peer);
-		return a.peer;
-	}
-
-	// A token revoked, all of them (agent access off) or an account's
-	// (deleted): their agents gone at once
-	void on_agent_revoked(const accounts::Login &l)
-	{
-		drop_agents(l.name.empty() ? "agent access is off" :
-				"its token was revoked", [&](const ss_ &id, const Agent &){
-			return l.name.empty() || id == l.name;
-		});
-	}
-
-	void on_account_deleted(const accounts::Login &l)
-	{
-		drop_agents("its account was deleted", [&](const ss_ &, const Agent &a){
-			return a.account == l.name;
-		});
-	}
-
-	void drop_agents(const char *why,
-			const std::function<bool(const ss_&, const Agent&)> &which)
-	{
-		sv_<ss_> ids;
-		for(auto &a : m_agents)
-			if(which(a.first, a.second))
-				ids.push_back(a.first);
-		for(const ss_ &id : ids)
-			drop_agent(id, why);
-	}
-
-	void drop_agent(const ss_ &id, const char *why)
-	{
-		auto it = m_agents.find(id);
-		if(it == m_agents.end())
-			return;
-		const size_t peer = it->second.peer;
-		// [KIT_AGENT_NEXT_2] 5: its marker cleared, its copy gone
-		json::Value shown = json::object();
-		shown.set("from", it->second.account+"'s agent");
-		show_to(it->second.account, shown);
-		m_clipboard.erase(it->second.account+"'s agent");
-		// [KIT_AGENT_NEXT_1] 2: its draft ends with it (who is in it back in
-		// the default), and it is back there to leave
-		{
-			SessionScope sc(*this, 0);
-			const uint64_t sid = session_of_peer(peer);
-			auto si = m_sessions.find(sid);
-			if(si != m_sessions.end() && si->second->draft &&
-					si->second->by == it->second.account+"'s agent")
-				end_session(sid, it->second.account+"'s agent ("+why+")");
-			agent_move(peer, 0);
-		}
-		m_agents.erase(it);
-		m_agent_peers.erase(peer);
-		if(peer && peer == m_cam.play_agent)
-			play_end("its agent left");
-		{
-			SessionScope sc(*this, 0);
-			auto pi = m_peers.find(peer);
-			if(pi != m_peers.end()){
-				log_i(MODULE, "%s left: %s", cs(pi->second.name), why);
-				leave_round(peer, false);
-			}
-		}
-		network::access(m_server, [&](network::Interface *i){
-			i->remove_local_peer(peer);
-		});
-		m_watches.erase(peer);
-		std::lock_guard<std::mutex> lock(m_agent_box->m);
-		m_agent_box->later.erase(peer);
-	}
-
-	// (kit_plan 4z37i) import_scene: export_scene's files and base64 zipped
-	// and added as the editor's Import a scene... adds a file
-	// (add_scene_data()'s checks); the answer kit:scene's
-	ss_ agent_import_scene(size_t peer, const json::Value &a, bool &failed)
-	{
-		failed = true;
-		sv_<std::pair<ss_, ss_>> files;
-		size_t total = 0;
-		for(const char *k : {"files", "base64"}){
-			const json::Value &o = a.get(k);
-			if(!o.is_undefined() && !o.is_object())
-				return ss_("Refused: ")+k+" is not an object";
-			for(json::Iterator it(o); o.is_object() && it; ++it){
-				const ss_ name = it.key().substr(0, 201);
-				if(name.empty() || name.size() > 200 || !(*it).is_string())
-					return ss_("Refused: ")+k+": "+name.substr(0, 80)+": not text, "
-							"or a name past 200 bytes";
-				ss_ data = (*it).as_string();
-				if(k[0] == 'b' && !unbase64((*it).as_string(), data))
-					return "Refused: base64: "+name+" is not base64";
-				total += data.size();
-				if(files.size() >= 4096 || total > MAX_SCENE_UNPACKED)
-					return "Refused: past 4096 files or "+
-							itos(MAX_SCENE_UNPACKED >> 20)+" MiB";
-				files.push_back({name, data});
-			}
-		}
-		if(files.empty())
-			return "Refused: no files (export_scene's files and base64)";
-		json::Value s = json::object();
-		const ss_ why = add_scene_data(peer, interface::aitta::zip_files(files),
-				s, jstr(a, "parent").substr(0, 64));
-		log_i(MODULE, "A scene by agent peer %zu %s: %s", peer, why.empty() ?
-				"added" : "refused", cs(why.empty() ? jstr(s, "what") : why));
-		if(!why.empty())
-			return "Refused: "+why;
-		failed = false;
-		return s.stringify();
-	}
-
-	// What the agents are told while Kit is not hosted: [KIT_GAME_NOT_HOSTED]
-	// no game, why the last did not load
-	ss_ not_hosted_text()
-	{
-		if(m_not_hosted.empty())
-			return "Kit is not hosted by this server's app";
-		ss_ s = m_not_hosted;
-		while(!s.empty() && s.back() == '.')
-			s.pop_back();
-		return "No game is loaded on this server: "+s+". An admin joining the "
-				"server opens another game or makes one";
-	}
-
-	ss_ agent_tool(const accounts::Interface::AgentToken &at,
-			const AgentTool &t, const json::Value &args, bool &failed)
-	{
-		SessionScope top(*this, 0);
-		failed = true;
-		if(!m_hosted)
-			return not_hosted_text();
-		const size_t peer = agent_peer(at);
-		if(!peer)
-			return "This server runs no agents";
-		if(!can_edit(peer))
-			return "No edit rights here: "+at.name+" is not a builder";
-		const ss_ op = t.op;
-		const json::Value a = args.is_object() ? args : json::object();
-		// [KIT_AGENT_NEXT_1] 2: a draft made or left at the top; the rest in
-		// its session (its draft's)
-		if(op == "draft" || op == "leave_draft")
-			return agent_draft(op == "draft", peer, failed);
-		SessionScope sc(*this, session_of_peer(peer));
-		Peer &p = m_peers[peer];
-		if(!p.editing){
-			tools(p, peer, true);
-			send_builders();
-		}
-		failed = false;
-		// [KIT_AGENT_NEXT_1] its last place
-		const json::Value &lp = a.get("pos").is_array() ? a.get("pos") :
-				a.get("at");
-		if(op != "view" && op[0] != '=' && lp.is_array() && lp.size() == 3 &&
-				lp.at(0).is_number() && lp.at(1).is_number() &&
-				lp.at(2).is_number()){
-			Agent &ag = m_agents[at.id];
-			for(unsigned k = 0; k < 3; k++)
-				ag.at[k] = std::max(-MAX_COORD, std::min(MAX_COORD,
-						lp.at(k).as_number()));
-			ag.has_at = true;
-			ag.at_scene = p.scene;
-		}
-		if(op[0] == '=')
-			return agent_read(p, peer, op, a, failed);
-		if(op == "import_scene")
-			return agent_import_scene(peer, a, failed);
-		if(op == "duplicate_scene"){
-			json::Value s = json::object();
-			const ss_ why = duplicate_scene(peer, jstr(a, "name").substr(0, 64),
-					s);
-			failed = !why.empty();
-			return failed ? "Refused: "+why : s.stringify();
-		}
-		if(op == "view")
-			return agent_view(p, peer, a, failed);
-		if(op.compare(0, 5, "play_") == 0)
-			return agent_play(op, p, peer, a, failed);
-		if(op == "set_voxel")
-			return agent_voxels(p, peer, a, failed);
-		// [KIT_AGENT_NEXT_1] 2, 3b
-		if(op == "publish")
-			return agent_publish(peer, a, failed);
-		if(op == "checkpoint" || op == "restore")
-			return agent_checkpoint(op == "restore", p, a, failed);
-		if(op == "playtest")
-			return playtest_start(p, a, failed);
-		if((op == "play" || op == "stop") && in_draft() &&
-				!active_session()->bench){
-			if(m_test.on && m_test.session == m_active){
-				failed = true;
-				return "Refused: a playtest runs in your draft (playtest_report)";
-			}
-			draft_again();
-			return "Your draft's round runs from its start again (a draft always "
-					"runs): what play made is gone, each component is at its "
-					"start, and your edits are kept";
-		}
-		// [KIT_CUSTOM_TYPES] outside kit:edit (its 4096 bytes)
-		if(op == "type_put" || op == "type_delete" || op == "type_edit"){
-			const ss_ name = local_name(jstr(a, "name"));
-			auto had = m_local_types.find(name);
-			ss_ source = jstr(a, "source"), client = jstr(a, "client"), what,
-					why;
-			// [KIT_AGENT_FEEDBACK_1117] 2: a put's client left out keeps the
-			// type's; 1: an edit's find-and-replace over its files
-			if(had != m_local_types.end() && (op == "type_edit" ||
-					!a.get("client").is_string()))
-				client = jstr(had->second, "client");
-			if(op == "type_edit"){
-				failed = true;
-				if(had == m_local_types.end())
-					return "Refused: no custom type "+name.substr(0, 80)+
-							" (put_type makes one)";
-				source = jstr(had->second, "source");
-				why = type_edits(a.get("edits"), source, client);
-				if(!why.empty())
-					return "Refused: "+why+"; nothing changed";
-			}
-			m_edit_what.clear();
-			failed = !put_local(p, name, op == "type_delete", source, client,
-					what, why);
-			return failed ? "Refused: "+why : what;
-		}
-		// [KIT_AGENT_VISUALS] a texture as a client's "kit:texture" uploads
-		// it (store_texture()'s checks), and a voxel type wearing it if asked
-		if(op == "texture_put"){
-			failed = true;
-			ss_ name, made;
-			const json::Value &rj = a.get("recipe");
-			if(!rj.is_undefined()){
-				// [KIT_TEXTURE_DESIGNER] a recipe texture, as the designer's
-				// Save makes one (its "weave" op)
-				ss_ recipe, why;
-				if(rj.is_string())
-					recipe = rj.as_string();
-				else if(!weave_pack(rj, recipe, why))
-					return "Refused: recipe: "+why;
-				if(!weave_ok(recipe))
-					return "Refused: recipe: weave1's compact form or a table";
-				json::Value e = json::object();
-				e.set("op", "weave");
-				e.set("name", jstr(a, "name"));
-				e.set("recipe", recipe);
-				m_edit_what.clear();
-				ss_ refused, warnings;
-				if(!agent_edit(peer, e, refused, warnings))
-					return "Refused: "+refused+warnings;
-				name = weave_texture(recipe);
-				made = m_edit_what+": "+name;
-			} else {
-				ss_ b64 = jstr(a, "png"), png, why;
-				// (a data URL's head too)
-				if(b64.compare(0, 5, "data:") == 0 && b64.find(',') != ss_::npos)
-					b64 = b64.substr(b64.find(',') + 1);
-				if(b64.size() > (MAX_TEXTURE_BYTES + 2) / 3 * 4 + 4096 ||
-						!unbase64(b64, png))
-					return "Refused: png: a PNG's bytes in base64, "+
-							itos(MAX_TEXTURE_BYTES >> 10)+" KiB at most; or "
-							"a recipe";
-				name = store_texture(png, why);
-				if(name.empty())
-					return "Refused: "+why;
-				log_i(MODULE, "%s uploaded texture %s", cs(p.name), cs(name));
-				send_state_all();
-				made = "Texture "+name;
-			}
-			failed = false;
-			const json::Value &v = a.get("voxel");
-			if(!v.is_object())
-				return rj.is_undefined() ? name : made+" (a voxel type's "
-						"texture, top or bottom)";
-			json::Value e = v.deepcopy();
-			const ss_ face = jstr(v, "face", "all");
-			e.del_key("face");
-			e.set("op", "voxel");
-			e.set(face == "top" || face == "bottom" ? face : ss_("texture"),
-					name);
-			ss_ refused, warnings;
-			if(!agent_edit(peer, e, refused, warnings)){
-				failed = true;
-				return made+"; the voxel type refused: "+refused+warnings;
-			}
-			return made+"; voxel type "+builder_author(author_of(p))+"/"+
-					jstr(v, "name")+" wears it"+(face == "top" ||
-					face == "bottom" ? " on its "+face : ss_())+warnings;
-		}
-		// [KIT_AGENT_NEXT_2]
-		if(op == "batch" || op == "scatter"){
-			// ([KIT_BUILD_SLICED] its builds one call each: one answer)
-			m_build_sync++;
-			const ss_ r = agent_batch(op == "scatter", p, peer, a, failed);
-			m_build_sync--;
-			return r;
-		}
-		if(op == "show")
-			return agent_show(p, peer, a, failed);
-		if(op == "sound")
-			return agent_put_sound(p, peer, a, failed);
-		return agent_op(p, peer, t, a, failed);
-	}
-
-	// The edit as an editor's client sends it
-	ss_ agent_op(Peer &p, size_t peer, const AgentTool &t,
-			const json::Value &a, bool &failed)
-	{
-		const ss_ op = t.op;
-		json::Value e = t.defaults[0] ? json::load_string(t.defaults) :
-				json::object();
-		const json::Value schema = json::load_string(t.schema);
-		for(json::Iterator it(schema.get("properties")); it; ++it)
-			if(!a.get(it.key()).is_undefined())
-				e.set(it.key(), a.get(it.key()));
-		e.set("op", op);
-		m_edit_what.clear();
-		const bool ran = m_session.running;
-		ss_ refused, warnings;
-		if(!agent_edit(peer, e, refused, warnings)){
-			failed = true;
-			return "Refused: "+refused+warnings;
-		}
-		// [KIT_BUILD_SLICED] a build it started under way: the answer as it
-		// ends (build_land()), the edit's as one call's
-		for(SlicedBuild &b : m_sliced)
-			if(!b.live && b.peer == peer && b.bound && !b.mcp && !m_build_sync){
-				b.mcp = true;
-				m_mcp_defer = peer;
-				m_mcp_late = "Still going after 8 s: "+itos(b.id)+"'s build under "
-						"way; get_state's generators say when it ends (building, "
-						"last)";
-			}
-		return (!m_edit_what.empty() ? m_edit_what : m_session.running != ran ?
-				ss_(m_session.running ? "Running" : "Ended: the world at its "
-				"start") : op == "scene" ? "In the scene "+p.scene :
-				op == "try" || op == "watch" ? ss_("Done: get_events reads "
-				"what comes") : ss_("Done"))+warnings;
-	}
-
-	// An edit through on_edit() as the agent's peer, what Kit sends it then
-	// (its refusal, warnings) read back
-	bool agent_edit(size_t peer, const json::Value &e, ss_ &refused,
-			ss_ &warnings)
-	{
-		{
-			std::lock_guard<std::mutex> lock(m_agent_box->m);
-			m_agent_box->want = peer;
-			m_agent_box->got.clear();
-		}
-		on_edit(network::Packet(peer, "kit:edit", e.stringify()));
-		sv_<std::pair<ss_, ss_>> got;
-		{
-			std::lock_guard<std::mutex> lock(m_agent_box->m);
-			m_agent_box->want = 0;
-			got.swap(m_agent_box->got);
-		}
-		for(auto &g : got){
-			if(g.first == "kit:edit_refused")
-				refused += (refused.empty() ? "" : "\n")+g.second;
-			else if(g.first == "kit:warning")
-				warnings += "\n"+g.second;
-			// [KIT_AGENT_NEXT_2] a terrain edit's text (it has no m_edit_what)
-			else if(g.first == "kit:terrain")
-				m_edit_what = jstr(json::load_string(g.second.c_str()), "what");
-		}
-		return refused.empty();
-	}
-
-	// set_voxels: Kit's set_voxel each cell of the box, its undos one
-	// ([KIT_AGENT_NEXT_2] all: a cell refused fails it, for a batch)
-	ss_ agent_voxels(Peer &p, size_t peer, const json::Value &a, bool &failed,
-			bool all = false)
-	{
-		static const int64_t MAX_CELLS = 512;
-		failed = true;
-		int at[3], n[3] = {1, 1, 1};
-		const json::Value &aj = a.get("at"), &nj = a.get("size");
-		for(unsigned k = 0; k < 3; k++){
-			if(!aj.is_array() || aj.size() != 3 || !aj.at(k).is_number() ||
-					std::fabs(aj.at(k).as_number()) > MAX_COORD)
-				return "at: three whole numbers within "+itos((int)MAX_COORD);
-			at[k] = (int)std::floor(aj.at(k).as_number());
-			if(nj.is_undefined())
-				continue;
-			if(!nj.is_array() || nj.size() != 3 || !nj.at(k).is_number() ||
-					nj.at(k).as_number() < 1 || nj.at(k).as_number() > MAX_CELLS)
-				return "size: three whole numbers 1 or more";
-			n[k] = (int)nj.at(k).as_number();
-		}
-		if((int64_t)n[0] * n[1] * n[2] > MAX_CELLS)
-			return "size: "+itos(MAX_CELLS)+" cells at most";
-		json::Value e = json::object();
-		e.set("op", "set_voxel");
-		e.set("voxel", jstr(a, "voxel").substr(0, 130));
-		for(const char *k : {"param", "tint"})
-			if(!a.get(k).is_undefined())
-				e.set(k, a.get(k));
-		std::deque<Change> &u = m_undo[p.name];
-		const Change *mine = nullptr;
-		ss_ refused, warnings;
-		int64_t done = 0;
-		for(int y = 0; y < n[1] && refused.empty(); y++)
-		for(int z = 0; z < n[2] && refused.empty(); z++)
-		for(int x = 0; x < n[0] && refused.empty(); x++){
-			json::Value pos = json::array();
-			for(int c : {at[0] + x, at[1] + y, at[2] + z})
-				pos.append((int64_t)c);
-			e.set("pos", pos);
-			const Change *was = u.empty() ? nullptr : &u.back();
-			if(!agent_edit(peer, e, refused, warnings))
-				break;
-			done++;
-			// (none if routed to an owner)
-			Change *now = u.empty() || &u.back() == was ? nullptr : &u.back();
-			if(!now)
-				continue;
-			if(!mine){
-				mine = now;
-				continue;
-			}
-			// The older one of a cell kept (its images may meet this box)
-			Change &m = u[u.size() - 2];
-			for(auto &c : now->cells)
-				m.cells.insert(c);
-			u.pop_back();
-		}
-		failed = done == 0 || (all && !refused.empty());
-		json::Value from = json::array(), size = json::array();
-		for(int k = 0; k < 3; k++){
-			from.append((int64_t)at[k]);
-			size.append((int64_t)n[k]);
-		}
-		const ss_ voxel = jstr(e, "voxel");
-		const ss_ what = (voxel == "air" ? ss_("dug ") : "placed "+voxel+
-				" in ")+itos(done)+" of "+itos((int64_t)n[0] * n[1] * n[2])+
-				" cells of the box "+size.stringify()+" at "+from.stringify()+
-				(done ? ", one undo" : ss_());
-		if(done)
-			log_i(MODULE, "%s: %s", cs(p.name), cs(what));
-		return what+(refused.empty() ? ss_() : "; refused: "+refused)+warnings;
-	}
-
-	// ---- [KIT_AGENT_NEXT_2] 4: batch and scatter_prefab. A batch's ops run
-	// as their tools alone run them (agent_op(), agent_voxels()), in order,
-	// on an undo stack of their own whose changes are merged into one; one
-	// refused: those before it taken back as an undo does, nothing kept and
-	// nothing in the history. Its writes are capped as one call's: cells as
-	// one edit_voxels writes, samples as one edit_terrain
-	static const size_t MAX_BATCH = 64;
-	ss_ agent_batch(bool scatter, Peer &p, size_t peer, const json::Value &a,
-			bool &failed)
-	{
-		static const std::set<ss_> OK = {"place", "place_prefab",
-			"set_param", "link", "unlink", "delete", "move", "rename",
-			"set_comments", "add_component", "remove_component", "set_parent",
-			"duplicate", "set_voxels", "edit_voxels", "edit_terrain"};
-		failed = true;
-		sv_<std::pair<const AgentTool*, json::Value>> ops;
-		ss_ why, title;
-		if(scatter && !scatter_ops(p, a, ops, title, why))
-			return "Refused: "+why;
-		const json::Value &oj = a.get("ops");
-		if(!scatter && (!oj.is_array() || oj.size() == 0 ||
-				oj.size() > MAX_BATCH))
-			return "Refused: ops: a list of 1 to "+itos(MAX_BATCH)+
-					" {tool, args}";
-		for(unsigned i = 0; !scatter && i < oj.size(); i++){
-			const json::Value &o = oj.at(i);
-			const ss_ name = jstr(o, "tool"), k = "op "+itos(i)+": ";
-			const AgentTool *t = nullptr;
-			for(const AgentTool &x : agent_tools())
-				if(name == x.name)
-					t = &x;
-			if(!t)
-				return "Refused: "+k+"no tool \""+name.substr(0, 64)+"\"; nothing "
-						"changed";
-			if(!OK.count(name))
-				return "Refused: "+k+"a batch has no "+name+" (its tools: place, "
-						"place_prefab, set_param, link, unlink, delete, move, "
-						"rename, set_comments, add_component, remove_component, "
-						"set_parent, duplicate, set_voxels, edit_voxels, "
-						"edit_terrain); nothing changed";
-			const json::Value args = o.get("args").is_object() ?
-					o.get("args") : json::object();
-			if(!o.get("args").is_undefined() && !o.get("args").is_object())
-				return "Refused: "+k+"args: an object; nothing changed";
-			const json::Value schema = json::load_string(t->schema);
-			const json::Value &req = schema.get("required");
-			for(unsigned r = 0; r < req.size(); r++)
-				if(args.get(req.at(r).as_string()).is_undefined())
-					return "Refused: "+k+name+" needs "+req.at(r).as_string()+
-							"; nothing changed";
-			with_ids(args, i, nullptr, why);
-			if(!why.empty())
-				return "Refused: "+k+why+"; nothing changed";
-			ops.push_back(std::make_pair(t, args));
-		}
-		if(!scatter)
-			title = "batch of "+itos(ops.size())+" edits";
-		// The cells and samples it writes at most, each op's box
-		auto vol = [](const json::Value &s){
-			int64_t c = 1;
-			for(unsigned k = 0; k < 3; k++)
-				c *= s.is_array() && s.size() == 3 && s.at(k).is_number() ?
-						(int64_t)std::max(1.0, std::min(1e4,
-						std::fabs(s.at(k).as_number()))) : 1;
-			return c;
-		};
-		auto ci = m_clipboard.find(p.name);
-		int64_t cells = 0, samples = 0, clip = ci == m_clipboard.end() ? 0 :
-				vol(ci->second.get("voxels").get("size"));
-		for(auto &o : ops){
-			const ss_ n = o.first->name, act = jstr(o.second, "action");
-			const json::Value &ar = o.second.get("area");
-			if(n == "set_voxels" || (n == "edit_voxels" && act != "copy" &&
-					act != "paste"))
-				cells += vol(o.second.get("size")) * (act == "move" ? 2 : 1);
-			if(n == "edit_voxels" && act == "copy")
-				clip = vol(o.second.get("size"));
-			if(n == "edit_voxels" && act == "paste")
-				cells += clip;
-			if(n == "place_prefab" && prefab(jstr(o.second, "prefab")))
-				cells += vol(prefab(jstr(o.second, "prefab"))->get("voxels").
-						get("size"));
-			if(n == "edit_terrain" && ar.is_array() && ar.size() == 4)
-				samples += (int64_t)(std::min(1e4, std::fabs(ar.at(2u).as_number() -
-						ar.at(0u).as_number())) + 1) * (int64_t)(std::min(1e4,
-						std::fabs(ar.at(3u).as_number() - ar.at(1u).as_number())) + 1);
-		}
-		if(cells > MAX_REGION_CELLS || samples > (int64_t)MAX_AREA * MAX_AREA)
-			return "Refused: the "+ss_(scatter ? "copies" : "ops")+" write up to "+
-					itos(cells)+" cells and "+itos(samples)+" ground samples; one "
-					"call writes "+itos(MAX_REGION_CELLS)+" and "+itos((int64_t)MAX_AREA *
-					MAX_AREA)+" at most; nothing changed";
-		// Run on an undo stack of their own
-		std::deque<Change> &u = m_undo[p.name], kept;
-		kept.swap(u);
-		Change all;
-		std::set<uint64_t> had;
-		auto take = [&]{
-			for(const Change &c : u){
-				for(auto &b : c.before)
-					if(had.insert(b.first).second)
-						all.before.push_back(b);
-				all.cells.insert(c.cells.begin(), c.cells.end());
-				all.samples.insert(c.samples.begin(), c.samples.end());
-				all.hm_marks.insert(c.hm_marks.begin(), c.hm_marks.end());
-				all.decor.insert(all.decor.end(), c.decor.begin(), c.decor.end());
-				all.decor_gone.insert(all.decor_gone.end(), c.decor_gone.begin(),
-						c.decor_gone.end());
-				if(!all.scene)
-					all.scene = c.scene;
-			}
-			u.clear();
-		};
-		sv_<uint64_t> made;
-		ss_ out, refused;
-		m_batch = true;
-		for(size_t i = 0; i < ops.size() && refused.empty(); i++){
-			why.clear();
-			const json::Value args = with_ids(ops[i].second, i, &made, why);
-			const uint64_t next0 = m_next_id;
-			bool f = false;
-			ss_ text = !why.empty() ? why : ss_(ops[i].first->op) == "set_voxel" ?
-					agent_voxels(p, peer, args, f, true) :
-					agent_op(p, peer, *ops[i].first, args, f);
-			take();
-			made.push_back(m_next_id > next0 ? next0 : 0);
-			if(text.compare(0, 9, "Refused: ") == 0)
-				text = text.substr(9);
-			if(f || !why.empty())
-				refused = "op "+itos(i)+" ("+ops[i].first->name+") refused: "+text;
-			else
-				out += "\n"+itos(i)+" "+ops[i].first->name+": "+text;
-		}
-		m_batch = false;
-		const bool voxels = !all.cells.empty() || !all.samples.empty() ||
-				!all.decor.empty() || !all.decor_gone.empty();
-		if(!refused.empty()){
-			// Those before it taken back, as an undo does
-			if(voxels)
-				undo_terrain(all, p);
-			if(!all.before.empty())
-				commit(all.before, nullptr);
-			u.swap(kept);
-			log_i(MODULE, "%s's %s: %s; taken back", cs(p.name), cs(title),
-					cs(refused));
-			return "Refused: "+refused+"; those before it taken back, nothing "
-					"changed";
-		}
-		u.swap(kept);
-		if(!all.before.empty() || voxels){
-			all.stroke = all.before.empty() ? -2 : voxels ? -3 : -1;
-			u.push_back(all);
-			while(u.size() > UNDO_MAX)
-				u.pop_front();
-		}
-		failed = false;
-		history(p.name, title);
-		log_i(MODULE, "%s: %s, %zu entities and %zu cells, one undo", cs(p.name),
-				cs(title), all.before.size(), all.cells.size());
-		return title+", one undo:"+out;
-	}
-
-	// A batch op's args with each {"id_of": k} as the id op k made (made
-	// null: only checked); why set if one is wrong
-	static json::Value with_ids(const json::Value &v, size_t i,
-			const sv_<uint64_t> *made, ss_ &why)
-	{
-		if(v.is_object() && !v.get("id_of").is_undefined()){
-			const json::Value &k = v.get("id_of");
-			if(v.size() != 1 || !k.is_number() || k.as_number() < 0 ||
-					k.as_number() >= i || k.as_number() != std::floor(k.as_number())){
-				why = "{\"id_of\": k}: k an op before this one";
-				return v;
-			}
-			const size_t n = (size_t)k.as_number();
-			if(made && !(*made)[n])
-				why = "op "+itos(n)+" made no entity";
-			return made ? json::Value((int64_t)(*made)[n]) : v;
-		}
-		if(v.is_array()){
-			json::Value out = json::array();
-			for(unsigned n = 0; n < v.size(); n++)
-				out.append(with_ids(v.at(n), i, made, why));
-			return out;
-		}
-		if(v.is_object()){
-			json::Value out = json::object();
-			for(json::Iterator it(v); it; ++it)
-				out.set(it.key(), with_ids(*it, i, made, why));
-			return out;
-		}
-		return v;
-	}
-
-	// scatter_prefab's places as place_prefab ops: count at random in area
-	// (spacing apart; seeded) or along path every spacing, each on the
-	// ground unless ground: false
-	// simplified: a voxel World's ground is its generator's (get_ground's),
-	// hand edits not seen
-	bool scatter_ops(const Peer &p, const json::Value &a,
-			sv_<std::pair<const AgentTool*, json::Value>> &ops, ss_ &title,
-			ss_ &why)
-	{
-		const AgentTool *t = nullptr;
-		for(const AgentTool &x : agent_tools())
-			if(ss_(x.name) == "place_prefab")
-				t = &x;
-		const ss_ name = jstr(a, "prefab");
-		if(!prefab(name)){
-			why = "no prefab \""+name.substr(0, 130)+"\" (list_prefabs)";
-			return false;
-		}
-		const json::Value &area = a.get("area"), &path = a.get("path"),
-				&tj = a.get("turn");
-		if(area.is_undefined() == path.is_undefined()){
-			why = "area or path, one of them";
-			return false;
-		}
-		auto num = [&](const char *k, double lo, double hi, double def,
-				double &out){
-			const json::Value &v = a.get(k);
-			out = v.is_undefined() ? def : v.is_number() ? v.as_number() : NAN;
-			if(!(out >= lo && out <= hi))
-				why = ss_(k)+": "+dtos(lo)+" to "+dtos(hi);
-			return why.empty();
-		};
-		double count, spacing, seed;
-		if(!num("count", 1, MAX_BATCH, area.is_undefined() ? MAX_BATCH : 8,
-				count) || !num("spacing", 0.5, 1024, 4, spacing) ||
-				!num("seed", 0, 4294967295.0, 0, seed))
-			return false;
-		const bool any_turn = tj.is_string() && tj.as_string() == "random";
-		if(!tj.is_undefined() && !any_turn && !(tj.is_number() &&
-				std::fabs(tj.as_number()) <= 3600 &&
-				std::fmod(tj.as_number(), 90.0) == 0)){
-			why = "turn: a multiple of 90 degrees, or \"random\"";
-			return false;
-		}
-		std::mt19937 rng((uint32_t)seed);
-		sv_<std::array<double, 3>> at;
-		auto coords = [&](const json::Value &v, unsigned n){
-			bool ok = v.is_array() && v.size() == n;
-			for(unsigned k = 0; ok && k < n; k++)
-				ok = v.at(k).is_number() && std::fabs(v.at(k).as_number()) <=
-						MAX_COORD;
-			return ok;
-		};
-		if(!area.is_undefined()){
-			if(!coords(area, 4)){
-				why = "area: [x0, z0, x1, z1] within "+itos((int)MAX_COORD);
-				return false;
-			}
-			const int x0 = (int)std::ceil(std::min(area.at(0u).as_number(),
-					area.at(2u).as_number())), x1 = (int)std::floor(std::max(
-					area.at(0u).as_number(), area.at(2u).as_number())),
-					z0 = (int)std::ceil(std::min(area.at(1u).as_number(),
-					area.at(3u).as_number())), z1 = (int)std::floor(std::max(
-					area.at(1u).as_number(), area.at(3u).as_number()));
-			for(int tries = 0; x0 <= x1 && z0 <= z1 && at.size() < count &&
-					tries < 64 * count; tries++){
-				const double x = x0 + (int)(rng() % (uint32_t)(x1 - x0 + 1)),
-						z = z0 + (int)(rng() % (uint32_t)(z1 - z0 + 1));
-				bool near = false;
-				for(auto &q : at)
-					near = near || (q[0] - x) * (q[0] - x) + (q[2] - z) *
-							(q[2] - z) < spacing * spacing;
-				if(!near)
-					at.push_back({{x, 0, z}});
-			}
-		} else {
-			bool ok = path.is_array() && path.size() >= 2 && path.size() <= 64;
-			for(unsigned i = 0; ok && i < path.size(); i++)
-				ok = coords(path.at(i), 3);
-			if(!ok){
-				why = "path: 2 to 64 points [x, y, z] within "+itos((int)MAX_COORD);
-				return false;
-			}
-			// Every spacing along it from its first point
-			double d = 0;
-			for(unsigned i = 0; i + 1 < path.size() && at.size() < count; i++){
-				double s[3], e[3];
-				for(unsigned k = 0; k < 3; k++){
-					s[k] = path.at(i).at(k).as_number();
-					e[k] = path.at(i + 1).at(k).as_number();
-				}
-				const double len = std::sqrt((e[0] - s[0]) * (e[0] - s[0]) +
-						(e[1] - s[1]) * (e[1] - s[1]) + (e[2] - s[2]) * (e[2] - s[2]));
-				for(; d <= len + 1e-9 && at.size() < count; d += spacing){
-					const double f = len > 0 ? d / len : 0;
-					at.push_back({{s[0] + (e[0] - s[0]) * f, s[1] + (e[1] - s[1]) * f,
-							s[2] + (e[2] - s[2]) * f}});
-				}
-				d -= len;
-			}
-		}
-		// On the ground: a heightmap's surface, else the top cell's face
-		size_t past = 0;
-		if(!a.get("ground").is_false()){
-			World *pw = world_named(p.scene);
-			if(!pw || !pw->world_scene || pw->wp.none() || (!pw->wp.heightmap() &&
-					pw->wp.generator == "empty")){
-				why = "the scene has no ground (ground: false places at the "
-						"path's own heights)";
-				return false;
-			}
-			const world::Params &wp = pw->wp;
-			sv_<std::array<double, 3>> on;
-			if(wp.heightmap()){
-				heightmap::access(m_server, pw->world_scene,
-						[&](heightmap::Instance *map){
-					for(auto &q : at){
-						const int sx = (int)std::floor(q[0] + 0.5) - hm_ox(map),
-								sz = (int)std::floor(q[2] + 0.5) - hm_oz(map);
-						if(sx < 0 || sz < 0 || sx >= map->samples_x() ||
-								sz >= map->samples_z())
-							continue;
-						on.push_back({{q[0], map->get_height(sx, sz), q[2]}});
-					}
-				});
-			} else {
-				world::Heights h;
-				h.p = wp;
-				valleys_query(h);
-				if(h.p.generator == "valleys" && !h.valleys){
-					why = "the valleys generator needs builtin/luanti_mapgen";
-					return false;
-				}
-				sv_<int> top;
-				for(auto &q : at){
-					const int wx = (int)std::floor(q[0] + 0.5),
-							wz = (int)std::floor(q[2] + 0.5);
-					if(wp.finite() && !wp.in_map(wx, wz))
-						continue;
-					h.tops(wx, wz, 1, 1, top);
-					on.push_back({{q[0], top[0] + 0.5, q[2]}});
-				}
-			}
-			past = at.size() - on.size();
-			at.swap(on);
-		}
-		if(at.empty()){
-			why = "no place for a copy (the area past the map, or spacing "
-					"wider than it)";
-			return false;
-		}
-		for(auto &q : at){
-			json::Value o = json::object(), pos = json::array();
-			for(int k = 0; k < 3; k++)
-				pos.append(std::round(q[k] * 100) / 100);
-			o.set("prefab", name);
-			o.set("pos", pos);
-			if(any_turn)
-				o.set("turn", (int64_t)(rng() % 4 * 90));
-			else if(tj.is_number())
-				o.set("turn", tj);
-			for(const char *k : {"free", "detached"})
-				if(a.get(k).is_boolean())
-					o.set(k, a.get(k));
-			ops.push_back(std::make_pair(t, o));
-		}
-		title = "scatter_prefab "+name+": "+itos(ops.size())+" copies"+
-				(ops.size() < count && !area.is_undefined() ? " of "+
-				itos((int64_t)count)+" (no room for more "+dtos(spacing)+
-				" apart)" : ss_())+(past ? ", "+itos(past)+" places past the "
-				"map skipped" : ss_());
-		return true;
-	}
-
-	// ---- [KIT_AGENT_NEXT_2] 5: show, the agent's marker in its builder's
-	// clients: "kit:agent_show" {from, color, at, box, ids: [{id, at}],
-	// label} (none of them: cleared); and its cursor and selection in every
-	// builder's editor (focus)
-	// simplified: a client joining later has none of it until the next show
-	ss_ agent_show(Peer &p, size_t peer, const json::Value &a, bool &failed)
-	{
-		failed = true;
-		const json::Value &at = a.get("at"), &box = a.get("box"),
-				&ids = a.get("ids"), &label = a.get("label");
-		if(!at.is_undefined() && !pos_ok(at))
-			return "Refused: at: three numbers within "+itos((int)MAX_COORD);
-		bool ok = box.is_undefined() || (box.is_array() && box.size() == 6);
-		for(unsigned k = 0; ok && !box.is_undefined() && k < 6; k++)
-			ok = box.at(k).is_number() && std::fabs(box.at(k).as_number()) <=
-					MAX_COORD;
-		if(!ok)
-			return "Refused: box: [x0, y0, z0, x1, y1, z1] within "+
-					itos((int)MAX_COORD);
-		if(!ids.is_undefined() && !(ids.is_array() && ids.size() <= 32))
-			return "Refused: ids: 32 entities' ids at most";
-		if(!label.is_undefined() && !(label.is_string() &&
-				label.as_string().size() <= 80))
-			return "Refused: label: 80 bytes at most";
-		json::Value m = json::object(), il = json::array();
-		m.set("from", p.name);
-		m.set("color", COLORS[std::max(0, p.color) % NUM_COLORS]);
-		for(unsigned k = 0; k < ids.size(); k++){
-			const json::Value &v = ids.at(k);
-			auto e = v.is_number() && v.as_number() >= 0 ?
-					m_entities.find((uint64_t)v.as_number()) : m_entities.end();
-			if(e == m_entities.end())
-				return "Refused: ids: no entity "+v.stringify().substr(0, 40);
-			double w[3];
-			world_of(e->second, w);
-			json::Value o = json::object();
-			o.set("id", (int64_t)e->first);
-			o.set("at", vec1(w));
-			il.append(o);
-		}
-		if(!at.is_undefined())
-			m.set("at", at);
-		if(!box.is_undefined())
-			m.set("box", box);
-		if(il.size())
-			m.set("ids", il);
-		if(!label.is_undefined())
-			m.set("label", label);
-		const bool clear = m.size() == 2;
-		json::Value f = json::object();
-		f.set("op", "focus");
-		f.set("sel", il.size() ? il.at(0u).get("id") : json::Value((int64_t)0));
-		f.set("cursor", at.is_undefined() ? json::null() : at);
-		ss_ refused, warnings;
-		agent_edit(peer, f, refused, warnings);
-		const size_t n = show_to(p.account, m);
-		failed = false;
-		log_i(MODULE, "%s %s: %zu clients of %s's", cs(p.name), clear ?
-				"cleared its marker" : "shows a marker", n, cs(p.account));
-		return ss_(clear ? "Cleared" : "Shown")+" in "+itos(n)+" client(s) of "+
-				p.account+"'s"+(n ? ss_() : " (none connected: the builders' "
-				"editors still show your cursor and selection)");
-	}
-
-	// "kit:agent_show" m to an account's clients (not its agents', not the
-	// server's camera); how many
-	size_t show_to(const ss_ &account, const json::Value &m)
-	{
-		sv_<size_t> theirs;
-		if(m_server->has_module("accounts"))
-			accounts::access(m_server, [&](accounts::Interface *i){
-				theirs = i->find_peers(account);
-			});
-		size_t n = 0;
-		const ss_ data = m.stringify();
-		network::access(m_server, [&](network::Interface *i){
-			for(size_t c : theirs)
-				if(c != m_cam.peer && !agent_of(c)){
-					i->send(c, "kit:agent_show", data);
-					n++;
-				}
-		});
-		return n;
-	}
-
-	// ---- [KIT_AGENT_NEXT_2] 6: put_sound, a sound made as the editor's
-	// sound designer makes one (its "sound" op), from blip1's compact form or
-	// its table (packed here as extensions/blip/blip_gen.lua packs it)
-	ss_ agent_put_sound(Peer &p, size_t peer, const json::Value &a,
-			bool &failed)
-	{
-		failed = true;
-		const ss_ name = jstr(a, "name");
-		json::Value e = json::object(), t;
-		e.set("name", name);
-		ss_ params, why;
-		if(a.get("delete").is_true()){
-			e.set("op", "sound_delete");
-		} else {
-			const json::Value &s = a.get("sound");
-			if(s.is_string())
-				params = s.as_string();
-			else if(!s.is_object() || !blip_pack(s, params, why))
-				return "Refused: sound: "+(why.empty() ? ss_("blip1's compact "
-						"form or a table") : why);
-			if(params.size() > MAX_SOUND || !blip_unpack(params, t, why))
-				return "Refused: sound: "+(why.empty() ? "at most "+
-						itos(MAX_SOUND)+" characters" : why);
-			e.set("op", "sound");
-			e.set("params", params);
-		}
-		m_edit_what.clear();
-		ss_ refused, warnings;
-		if(!agent_edit(peer, e, refused, warnings))
-			return "Refused: "+refused+warnings;
-		failed = false;
-		return m_edit_what+(params.empty() ? ss_() : ": "+params)+warnings;
-	}
-
-	// blip1's parameters: name, range and default, in the compact form's
-	// order (blip_gen.lua's G.PARAMS; sfxr's 23 first)
-	struct BlipParam
-	{
-		const char *name;
-		double lo, hi, def;
-	};
-	static const sv_<BlipParam> &blip_params()
-	{
-		static const sv_<BlipParam> t = {
-			{"env_attack", 0, 1, 0}, {"env_sustain", 0, 1, 0.3},
-			{"env_punch", 0, 1, 0}, {"env_decay", 0, 1, 0.4},
-			{"base_freq", 0, 1, 0.3}, {"freq_limit", 0, 1, 0},
-			{"freq_ramp", -1, 1, 0}, {"freq_dramp", -1, 1, 0},
-			{"vib_strength", 0, 1, 0}, {"vib_speed", 0, 1, 0},
-			{"arp_mod", -1, 1, 0}, {"arp_speed", 0, 1, 0}, {"duty", 0, 1, 0},
-			{"duty_ramp", -1, 1, 0}, {"repeat_speed", 0, 1, 0},
-			{"pha_offset", -1, 1, 0}, {"pha_ramp", -1, 1, 0},
-			{"lpf_freq", 0, 1, 1}, {"lpf_ramp", -1, 1, 0},
-			{"lpf_resonance", 0, 1, 0}, {"hpf_freq", 0, 1, 0},
-			{"hpf_ramp", -1, 1, 0}, {"volume", 0, 1, 0.5},
-			{"trem_depth", 0, 1, 0}, {"trem_speed", 0, 1, 0},
-			{"crackle", 0, 1, 0}, {"pluck", 0, 1, 0}};
-		return t;
-	}
-	static const size_t BLIP_SFXR = 23;
-	static const char *blip_b64()
-	{
-		return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-	}
-	static const char *const *blip_waves()
-	{
-		static const char *const w[] = {"square", "saw", "sine", "noise",
-			"triangle"};
-		return w;
-	}
-	static int64_t blip_q(const BlipParam &d, double x)
-	{
-		return d.lo < 0 ? (int64_t)std::floor(x * 2047 + 0.5) + 2047 :
-				(int64_t)std::floor(x * 4095 + 0.5);
-	}
-
-	// A sound's table (blip_gen.lua's G.params() of one: wave, seed, the
-	// parameters by name, clamped, the others the defaults; layers: up to
-	// 15 more, each with at) packed as G.pack() packs it
-	static bool blip_pack(const json::Value &t, ss_ &out, ss_ &why,
-			bool layer = false)
-	{
-		auto put = [&](int64_t v, int chars){
-			for(int i = chars - 1; i >= 0; i--)
-				out += blip_b64()[(v >> (6 * i)) & 63];
-		};
-		int wave = 0;
-		double at = 0;
-		int64_t seed = 0;
-		sv_<double> v;
-		for(const BlipParam &d : blip_params())
-			v.push_back(d.def);
-		for(json::Iterator it(t); it; ++it){
-			const ss_ k = it.key();
-			const json::Value &x = *it;
-			size_t i = 0;
-			while(i < v.size() && k != blip_params()[i].name)
-				i++;
-			if(k == "v" && !(x.is_number() && x.as_number() == 1)){
-				why = "v: 1 (blip1)";
-			} else if(k == "wave"){
-				while(wave < 5 && !(x.is_string() && x.as_string() ==
-						blip_waves()[wave]))
-					wave++;
-				if(wave == 5)
-					why = "wave: square, saw, sine, noise or triangle";
-			} else if(k == "seed"){
-				if(!(x.is_number() && x.as_number() == std::floor(x.as_number()) &&
-						x.as_number() >= 0 && x.as_number() <= 16777215))
-					why = "seed: a whole number 0...16777215";
-				else
-					seed = (int64_t)x.as_number();
-			} else if(k == "at" && layer){
-				if(!x.is_number())
-					why = "a layer's at: a number (seconds)";
-				else
-					at = std::max(0.0, std::min(4.095, x.as_number()));
-			} else if(k == "layers" && !layer){
-				if(!x.is_array() || x.size() > 15)
-					why = "layers: a list of 15 at most";
-			} else if(k != "v" && i == v.size()){
-				why = "no parameter "+k.substr(0, 40);
-			} else if(i < v.size()){
-				if(!x.is_number())
-					why = k+": a number";
-				else
-					v[i] = std::max(blip_params()[i].lo, std::min(
-							blip_params()[i].hi, x.as_number()));
-			}
-			if(!why.empty())
-				return false;
-		}
-		if(layer){
-			out += "+";
-			put((int64_t)std::floor(at * 1000 + 0.5), 2);
-		} else {
-			out = "blip1:";
-		}
-		put(wave, 1);
-		bool ext = false;
-		for(size_t i = 0; i < v.size(); i++){
-			if(i < BLIP_SFXR)
-				put(blip_q(blip_params()[i], v[i]), 2);
-			else
-				ext = ext || blip_q(blip_params()[i], v[i]) !=
-						blip_q(blip_params()[i], blip_params()[i].def);
-		}
-		put(seed, 4);
-		for(size_t i = BLIP_SFXR; ext && i < v.size(); i++)
-			put(blip_q(blip_params()[i], v[i]), 2);
-		const json::Value &ls = t.get("layers");
-		for(unsigned i = 0; !layer && i < ls.size(); i++){
-			if(!ls.at(i).is_object()){
-				why = "layers: tables";
-				return false;
-			}
-			if(!ls.at(i).get("layers").is_undefined()){
-				why = "a layer with layers of its own";
-				return false;
-			}
-			if(!blip_pack(ls.at(i), out, why, true))
-				return false;
-		}
-		return true;
-	}
-
-	// The compact form as a table (blip_gen.lua's G.unpack(), its numbers
-	// to 4 places: packed again, the same); false with why if it is none
-	static bool blip_unpack(const ss_ &s, json::Value &t, ss_ &why)
-	{
-		const size_t VOICE = 1 + 2 * BLIP_SFXR + 4,
-				VOICE_EXT = VOICE + 2 * (blip_params().size() - BLIP_SFXR);
-		why = "not blip1's compact form";
-		if(s.compare(0, 6, "blip1:") != 0)
-			return false;
-		sv_<ss_> parts;
-		size_t from = 6;
-		for(;;){
-			const size_t plus = s.find('+', from);
-			parts.push_back(s.substr(from, plus == ss_::npos ? ss_::npos :
-					plus - from));
-			if(plus == ss_::npos)
-				break;
-			from = plus + 1;
-		}
-		if(parts.size() > 16){
-			why = "more than 16 layers";
-			return false;
-		}
-		auto value = [](char c) -> int {
-			const char *p = strchr(blip_b64(), c);
-			return c && p ? (int)(p - blip_b64()) : -1;
-		};
-		json::Value layers = json::array();
-		for(size_t li = 0; li < parts.size(); li++){
-			const ss_ &part = parts[li];
-			const size_t skip = li ? 2 : 0;
-			if(part.size() != VOICE + skip && part.size() != VOICE_EXT + skip)
-				return false;
-			for(char c : part)
-				if(value(c) < 0)
-					return false;
-			size_t pos = 0;
-			auto get = [&](int chars){
-				int64_t r = 0;
-				for(int i = 0; i < chars; i++)
-					r = r * 64 + value(part[pos++]);
-				return r;
-			};
-			json::Value o = json::object();
-			if(li)
-				o.set("at", std::min(4.095, get(2) / 1000.0));
-			const int64_t w = get(1);
-			if(w >= 5)
-				return false;
-			o.set("wave", blip_waves()[w]);
-			const bool ext = part.size() == VOICE_EXT + skip;
-			for(size_t i = 0; i < blip_params().size(); i++){
-				const BlipParam &d = blip_params()[i];
-				if(i == BLIP_SFXR)
-					o.set("seed", get(4));
-				const double q = i < BLIP_SFXR || ext ? (double)get(2) : -1;
-				const double x = q < 0 ? d.def : d.lo < 0 ? std::max(-1.0,
-						std::min(1.0, (q - 2047) / 2047)) : q / 4095;
-				o.set(d.name, std::round(x * 1e4) / 1e4);
-			}
-			if(li)
-				layers.append(o);
-			else
-				t = o;
-		}
-		if(layers.size())
-			t.set("layers", layers);
-		why.clear();
-		return true;
-	}
-
-	// ---- [KIT_AGENT_VISUALS] 2: **get_view**, an agent's pictures. A
-	// client of the agent's own account (joined as it in accounts: the
-	// builder's own, or one the agent runs itself by its token, accounts.cpp's
-	// agent_login()) in the agent's session, else ([KIT_AGENT_NEXT_1]) the
-	// server's camera (below), is sent "kit:view" {id, camera, budget, views:
-	// [{w, h, pos, look_at or yaw and pitch, ortho, far}]}; it draws each view
-	// with an off-screen camera of its own (client_lua/module.lua) and
-	// answers "kit:view" "<id> <k> <settled>\n<PNG>" a view (or why not in
-	// place of the PNG); all in, they answer the agent's call (MCP image
-	// content, m_mcp_defer). An answer is taken only from the client asked,
-	// for the id it was given (a random one), within VIEW_TIMEOUT_US (the
-	// camera's: CAMERA_CALL_US from the call); a PNG of the size asked,
-	// MAX_VIEW_BYTES at most, its IHDR read before it is decoded, decoded and
-	// made again (the agent gets only what decoded). Another account's
-	// client is never asked. One call an agent at a time.
-	// simplified: the client in the agent's scene first, else the first
-	struct ViewWait
-	{
-		size_t client = 0, agent = 0;
-		ss_ account, scene, who;
-		uint64_t session = 0;
-		int64_t since = 0, deadline = 0;
-		// The request (sent once a client is there: the camera's when it is
-		// in), each view's words, PNG or why not, its compare key, whether
-		// it was drawn before its loading settled
-		json::Value q;
-		sv_<ss_> what, png, why, key;
-		std::vector<bool> early;
-		size_t done = 0;
-		bool camera = false, compare = false;
-		// Where the camera loads round
-		double at[3] = {0, 0, 0};
-		// [KIT_REPORT_1123] the play_input run whose picture step it is
-		ss_ run;
-	};
-	std::map<ss_, ViewWait> m_view_waits; // by the request's id
-	static const int VIEW_MAX_W = 1024, VIEW_MAX_H = 768;
-	static const int64_t VIEW_TIMEOUT_US = 5000000;
-	static const size_t MAX_VIEW_BYTES = 4 << 20;
-	// [KIT_AGENT_NEXT_1] The views of a call and their pixels together
-	static const size_t VIEWS_MAX = 8;
-	static const int64_t VIEW_CALL_PIXELS = 1024 * 768 * 2;
-	// compare's: an account's last pictures, the newest last
-	struct LastView
-	{
-		ss_ key, png;
-		int64_t at = 0;
-	};
-	std::map<ss_, std::deque<LastView>> m_view_last;
-	static const size_t VIEW_LAST = 8;
-
-	// A pose ({pos, look_at | yaw, pitch}: the arguments' or a views
-	// item's) into o; "" or why not
-	ss_ view_pose(const json::Value &a, json::Value &o)
-	{
-		for(const char *k : {"pos", "look_at"}){
-			const json::Value &v = a.get(k);
-			if(v.is_undefined())
-				continue;
-			if(!v.is_array() || v.size() != 3)
-				return ss_(k)+": three numbers";
-			json::Value l = json::array();
-			for(unsigned i = 0; i < 3; i++){
-				if(!v.at(i).is_number() || !std::isfinite(v.at(i).as_number()) ||
-						std::fabs(v.at(i).as_number()) > MAX_COORD)
-					return ss_(k)+": three numbers within "+itos((int)MAX_COORD);
-				l.append(v.at(i).as_number());
-			}
-			o.set(k, l);
-		}
-		for(const char *k : {"yaw", "pitch"}){
-			const json::Value &v = a.get(k);
-			if(v.is_undefined())
-				continue;
-			if(!v.is_number() || !std::isfinite(v.as_number()))
-				return ss_(k)+": a number of degrees";
-			o.set(k, v.as_number());
-		}
-		if(o.get("pos").is_undefined() && (!o.get("look_at").is_undefined() ||
-				!o.get("yaw").is_undefined() || !o.get("pitch").is_undefined()))
-			return "look_at, yaw and pitch go with a pos";
-		return "";
-	}
-
-	// width and height of a, over wh; "" or why not
-	static ss_ view_size(const json::Value &a, int wh[2])
-	{
-		const char *names[2] = {"width", "height"};
-		const int max[2] = {VIEW_MAX_W, VIEW_MAX_H};
-		for(int k = 0; k < 2; k++){
-			const json::Value &v = a.get(names[k]);
-			if(v.is_undefined())
-				continue;
-			if(!v.is_number() || v.as_number() < 16 || v.as_number() > max[k])
-				return ss_(names[k])+": 16 to "+itos(max[k]);
-			wh[k] = (int)v.as_number();
-		}
-		return "";
-	}
-
-	// "from [x, y, z] looking at [...]", "its own view"
-	static ss_ view_what(const json::Value &v)
-	{
-		if(v.get("pos").is_undefined())
-			return "its own view";
-		auto num = [&](const char *k){
-			return json::Value(v.get(k).is_number() ? v.get(k).as_number() :
-					0.0).stringify();
-		};
-		ss_ s = "from "+v.get("pos").stringify()+(!v.get("look_at").is_undefined() ?
-				" looking at "+v.get("look_at").stringify() : " yaw "+num("yaw")+
-				" pitch "+num("pitch"));
-		if(v.get("ortho").is_number())
-			s += ", orthographic, "+num("ortho")+" cells high";
-		return s;
-	}
-
-	// [KIT_AGENT_NEXT_1] An entity's box, its middle and half its diagonal.
-	// simplified: its own and its descendants' places, each grown by half
-	// its components' "size" (a kit/part's: three numbers or one); a mesh's
-	// or a prefab's voxels' real bounds are the upgrade
-	bool view_bounds(uint64_t id, double c[3], double &r)
-	{
-		double lo[3] = {INFINITY, INFINITY, INFINITY},
-				hi[3] = {-INFINITY, -INFINITY, -INFINITY};
-		for(auto &p : m_entities){
-			const Entity &e = p.second;
-			if(!e.has_pos)
-				continue;
-			uint64_t up = e.id;
-			for(int n = 0; up && up != id && n < 64; n++){
-				auto u = m_entities.find(up);
-				up = u == m_entities.end() ? 0 : u->second.parent;
-			}
-			if(up != id)
-				continue;
-			double w[3], half = 0.5;
-			world_of(e, w);
-			for(const Instance &in : e.comps){
-				const json::Value &sz = in.params.get("size");
-				if(sz.is_number())
-					half = std::max(half, sz.as_number() / 2);
-				for(unsigned k = 0; sz.is_array() && k < sz.size() && k < 3; k++)
-					if(sz.at(k).is_number())
-						half = std::max(half, sz.at(k).as_number() / 2);
-				// [KIT_SIDE_SCENERY] a polygon's points
-				const json::Value &pts = in.params.get("points");
-				for(unsigned i = 0; pts.is_array() && i < pts.size(); i++)
-					for(unsigned k = 0; pts.at(i).is_array() && k < pts.at(i).size(); k++)
-						if(pts.at(i).at(k).is_number())
-							half = std::max(half, std::fabs(pts.at(i).at(k).as_number()));
-			}
-			half = std::min(half, 512.0);
-			for(int k = 0; k < 3; k++){
-				lo[k] = std::min(lo[k], w[k] - half);
-				hi[k] = std::max(hi[k], w[k] + half);
-			}
-		}
-		if(lo[0] > hi[0])
-			return false;
-		r = 0;
-		for(int k = 0; k < 3; k++){
-			c[k] = (lo[k] + hi[k]) / 2;
-			r += (hi[k] - lo[k]) * (hi[k] - lo[k]) / 4;
-		}
-		r = std::max(1.0, std::sqrt(r));
-		return true;
-	}
-
-	// A map's area of the scene: its entities' places and a finite World's
-	// ground (x0, z0, x1, z1), and the highest place's y
-	void view_extent(const ss_ &scene, double a[4], double &top)
-	{
-		a[0] = a[1] = INFINITY;
-		a[2] = a[3] = -INFINITY;
-		top = 0;
-		auto grow = [&](double x, double z){
-			a[0] = std::min(a[0], x);
-			a[1] = std::min(a[1], z);
-			a[2] = std::max(a[2], x);
-			a[3] = std::max(a[3], z);
-		};
-		for(auto &p : m_entities){
-			ss_ es;
-			if(!p.second.has_pos || !scene_of(p.second, &es) || es != scene)
-				continue;
-			double w[3];
-			world_of(p.second, w);
-			grow(w[0], w[2]);
-			top = std::max(top, w[1]);
-		}
-		WorldScope ws(m_w, world_named(scene));
-		if(m_w && m_w->world_scene && m_w->wp.finite() && !m_w->wp.none()){
-			grow(m_w->wp.x0(), m_w->wp.z0());
-			grow(m_w->wp.x0() + m_w->wp.width, m_w->wp.z0() + m_w->wp.depth);
-		}
-		if(a[0] > a[2]){
-			double x, y, z;
-			scene_spawn(scene, x, y, z);
-			grow(x - 16, z - 16);
-			grow(x + 16, z + 16);
-		}
-	}
-
-	// [KIT_AGENT_NEXT_1] Where a session is, for a refusal
-	ss_ session_where(uint64_t id)
-	{
-		auto it = m_sessions.find(id);
-		if(!id)
-			return "in the main round";
-		if(it == m_sessions.end())
-			return "in session "+itos(id);
-		const GameSession &g = *it->second;
-		return g.draft ? "in a draft by "+g.by : g.bench ?
-				"on the prefab bench of "+g.prefab : "in a game session (by "+
-				g.by+")";
-	}
-
-	ss_ agent_view(Peer &p, size_t peer, const json::Value &a, bool &failed)
-	{
-		failed = true;
-		if(m_mcp_waits.count(peer))
-			return "Your last call is still going (a picture or a publish): "
-					"one at a time";
-		int wh[2] = {512, 384};
-		ss_ why = view_size(a, wh);
-		if(!why.empty())
-			return why;
-		const ss_ want = jstr(a, "scene"), preset = jstr(a, "preset");
-		ss_ scene = want.empty() ? p.scene : want;
-		sv_<json::Value> views;
-		double at[3] = {NAN, NAN, NAN};
-		auto add = [&](const json::Value &pose, int w, int h){
-			json::Value v = pose.deepcopy();
-			v.set("w", (int64_t)w);
-			v.set("h", (int64_t)h);
-			views.push_back(v);
-		};
-		// (a preset's places to the hundredth: read as the agent's own)
-		auto vec = [](double x, double y, double z){
-			json::Value l = json::array();
-			for(double c : {x, y, z})
-				l.append(std::round(c * 100) / 100 + 0.0);
-			return l;
-		};
-		if(preset == "map"){
-			double ar[4], top = 0;
-			view_extent(scene, ar, top);
-			const json::Value &av = a.get("area");
-			if(!av.is_undefined()){
-				if(!av.is_array() || av.size() != 4)
-					return "area: [x0, z0, x1, z1]";
-				for(unsigned k = 0; k < 4; k++){
-					if(!av.at(k).is_number() || std::fabs(av.at(k).as_number()) >
-							MAX_COORD)
-						return "area: four numbers within "+itos((int)MAX_COORD);
-					ar[k] = av.at(k).as_number();
-				}
-				if(ar[2] < ar[0])
-					std::swap(ar[0], ar[2]);
-				if(ar[3] < ar[1])
-					std::swap(ar[1], ar[3]);
-			}
-			const double dx = std::max(ar[2] - ar[0], 4.0),
-					dz = std::max(ar[3] - ar[1], 4.0);
-			if(dx > 2048 || dz > 2048)
-				return "area: 2048 cells a side at most";
-			const double y = std::min(top, MAX_COORD - 400) + 60;
-			json::Value v = json::object();
-			v.set("pos", vec((ar[0] + ar[2]) / 2, y, (ar[1] + ar[3]) / 2));
-			v.set("yaw", 0.0);
-			v.set("pitch", 90.0);
-			v.set("ortho", std::max(dz, dx * wh[1] / wh[0]) * 1.05 + 2);
-			v.set("far", y + 300);
-			add(v, wh[0], wh[1]);
-			double sx, sy, sz;
-			scene_spawn(scene, sx, sy, sz);
-			at[0] = (ar[0] + ar[2]) / 2;
-			at[1] = sy;
-			at[2] = (ar[1] + ar[3]) / 2;
-		} else if(preset == "turn" || preset == "frame"){
-			const json::Value &iv = a.get("id");
-			auto e = iv.is_number() ? m_entities.find((uint64_t)iv.as_number()) :
-					m_entities.end();
-			double c[3], r = 1;
-			if(e == m_entities.end() || !view_bounds(e->first, c, r))
-				return "id: a placed entity's, to "+ss_(preset == "turn" ?
-						"turn around" : "frame");
-			ss_ es;
-			if(scene_of(e->second, &es))
-				scene = es;
-			const json::Value &nv = a.get("count");
-			const int n = preset == "frame" ? 1 : nv.is_number() ?
-					(int)nv.as_number() : 4;
-			if(n < 2 && preset == "turn")
-				return "count: 2 to "+itos((int)VIEWS_MAX);
-			if(n > (int)VIEWS_MAX)
-				return "count: 2 to "+itos((int)VIEWS_MAX);
-			// The play camera's 60 degrees or so: its box fills about half
-			const double d = std::max(4.0, r * 2.4);
-			for(int i = 0; i < n; i++){
-				const double pi = 3.14159265358979323846,
-					yaw = preset == "turn" ? i * 2 * pi / n : pi / 4;
-				json::Value v = json::object();
-				v.set("pos", vec(c[0] + std::sin(yaw) * d * 0.9, c[1] + d * 0.45,
-						c[2] + std::cos(yaw) * d * 0.9));
-				v.set("look_at", vec(c[0], c[1], c[2]));
-				add(v, wh[0], wh[1]);
-			}
-			for(int k = 0; k < 3; k++)
-				at[k] = c[k];
-		} else if(!preset.empty()){
-			return "preset: map, turn or frame";
-		} else if(!a.get("views").is_undefined()){
-			const json::Value &vs = a.get("views");
-			if(!vs.is_array() || vs.size() < 1 || vs.size() > VIEWS_MAX)
-				return "views: 1 to "+itos((int)VIEWS_MAX)+" poses";
-			for(unsigned i = 0; i < vs.size(); i++){
-				json::Value o = json::object();
-				int vw[2] = {wh[0], wh[1]};
-				why = !vs.at(i).is_object() ? ss_("views: objects") :
-						view_pose(vs.at(i), o);
-				if(why.empty() && o.get("pos").is_undefined())
-					why = "views: each one's pos";
-				if(why.empty())
-					why = view_size(vs.at(i), vw);
-				if(!why.empty())
-					return "views["+itos(i)+"]: "+why;
-				add(o, vw[0], vw[1]);
-			}
-		} else {
-			json::Value o = json::object();
-			why = view_pose(a, o);
-			if(!why.empty())
-				return why;
-			add(o, wh[0], wh[1]);
-		}
-		if(std::isnan(at[0]) && !views[0].get("pos").is_undefined())
-			for(unsigned k = 0; k < 3; k++)
-				at[k] = views[0].get("pos").at(k).as_number();
-		int64_t px = 0;
-		for(const json::Value &v : views)
-			px += json::jint(v, "w") * json::jint(v, "h");
-		if(px > VIEW_CALL_PIXELS)
-			return itos(views.size())+" pictures of "+itos(px)+" pixels: "+
-					itos(VIEW_CALL_PIXELS)+" at most per call (smaller width and "
-					"height, or fewer)";
-		// The account's clients: what accounts says, so not an agent's peer
-		// (none of its), a bot nor the server's camera; in the agent's
-		// session, the one in its scene first
-		const ss_ account = author_of(p);
-		const uint64_t sid = session_of_peer(peer);
-		const bool any_scene = want.empty() && preset.empty();
-		size_t client = 0;
-		ss_ cscene;
-		sv_<ss_> elsewhere, other_scene;
-		sv_<size_t> theirs;
-		if(m_server->has_module("accounts"))
-			accounts::access(m_server, [&](accounts::Interface *i){
-				theirs = i->find_peers(account);
-			});
-		for(size_t c : theirs){
-			if(c == peer || agent_of(c))
-				continue;
-			const uint64_t csid = session_of_peer(c);
-			ss_ sc_name;
-			{
-				SessionScope sc(*this, csid);
-				auto pi = m_peers.find(c);
-				if(pi == m_peers.end() || pi->second.guest)
-					continue;
-				sc_name = pi->second.scene;
-			}
-			if(csid != sid){
-				elsewhere.push_back(session_where(csid));
-				continue;
-			}
-			if(!any_scene && sc_name != scene){
-				other_scene.push_back(sc_name);
-				continue;
-			}
-			if(!client || (sc_name == p.scene && cscene != p.scene)){
-				client = c;
-				cscene = sc_name;
-			}
-		}
-		ss_ where;
-		for(const ss_ &w : elsewhere)
-			where += (where.empty() ? "" : ", ")+w;
-		const bool scene_ok = m_host.scenes.count(scene) != 0;
-		// [KIT_AGENT_NEXT_1] None of theirs: the server's camera, unless it
-		// is off (then as before it was)
-		ss_ cam_why = client ? ss_() : camera_allowed();
-		const bool cam_off = !cam_why.empty() && (!m_host.camera ||
-				cam_why.find(" is off") != ss_::npos);
-		if(!client && (!scene_ok || (cam_off && !other_scene.empty())))
-			return !other_scene.empty() ? "No client of "+account+"'s is in the "
-					"scene "+scene+" (yours is in "+other_scene[0]+"): get_view "
-					"draws the scene its client is in" : "scene: no scene "+scene;
-		if(!client && cam_why.empty() && !m_cam.play.empty() &&
-				(m_cam.play != account || session_of_peer(m_cam.peer) != sid))
-			cam_why = "it plays a body for "+m_cam.play+"'s agent";
-		if(!client && cam_why.empty())
-			cam_why = camera_start();
-		if(!client && !cam_why.empty())
-			return "No client of "+account+"'s is connected to this server"+
-					(where.empty() ? ss_() : " in your session (yours: "+where+")")+
-					(cam_off ? ss_() : ", and the server's camera cannot draw: "+
-					cam_why)+": get_view asks one to draw. Ask your builder to join "
-					"with theirs, or run one yourself with your token (this tool's "
-					"description says how: a release's client, headless)";
-		// The camera with no pose: over what the agent placed last, else the
-		// scene's spawn; ([KIT_PLAY_PICTURE_UI]) its body's own view, its
-		// screen, while it plays one for the agent
-		if(!client && views.size() == 1 && views[0].get("pos").is_undefined() &&
-				m_cam.play.empty()){
-			const Agent *ag = agent_of(peer);
-			double c[3], look = 0;
-			if(ag && ag->has_at && ag->at_scene == scene){
-				for(int k = 0; k < 3; k++)
-					c[k] = ag->at[k];
-			} else if(!scene_spawner(scene, c[0], c[1], c[2], look)){
-				scene_spawn(scene, c[0], c[1], c[2]);
-			}
-			views[0].set("pos", vec(c[0] + 6, c[1] + 5, c[2] + 6));
-			views[0].set("look_at", vec(c[0], c[1] + 1, c[2]));
-			for(int k = 0; k < 3; k++)
-				at[k] = c[k];
-		}
-		std::random_device rd;
-		char id[24];
-		snprintf(id, sizeof id, "%08x%08x", rd(), rd());
-		const int64_t now = interface::os::time_us();
-		ViewWait &w = m_view_waits[id];
-		w.agent = peer;
-		w.account = account;
-		w.session = sid;
-		w.scene = client ? cscene : scene;
-		w.since = now;
-		w.camera = !client;
-		w.compare = a.get("compare").is_true();
-		w.deadline = now + (client ? VIEW_TIMEOUT_US : CAMERA_CALL_US);
-		w.who = client ? account+"'s client" : ss_("The server's camera");
-		for(int k = 0; k < 3; k++)
-			w.at[k] = std::isnan(at[k]) ? 0 : at[k];
-		json::Value vl = json::array();
-		for(const json::Value &v : views){
-			vl.append(v);
-			w.what.push_back(itos(json::jint(v, "w"))+"x"+itos(json::jint(v, "h"))+" "+
-					view_what(v));
-			w.key.push_back(w.scene+"|"+itos(sid)+"|"+v.stringify());
-		}
-		w.png.resize(views.size());
-		w.why.resize(views.size());
-		w.early.resize(views.size());
-		w.q = json::object();
-		w.q.set("id", ss_(id));
-		w.q.set("views", vl);
-		if(client){
-			w.client = client;
-			network::access(m_server, [&](network::Interface *i){
-				i->send(client, "kit:view", w.q.stringify());
-			});
-		}
-		log_i(MODULE, "%s asks %s (peer %zu, scene %s) for %s %s", cs(p.name),
-				cs(client ? account+"'s client" : ss_("the server's camera")),
-				client, cs(w.scene), cs(views.size() == 1 ? ss_("a picture") :
-				itos(views.size())+" pictures, the first"), cs(w.what[0]));
-		// The answer comes in on_view() or view_tick()
-		m_mcp_defer = peer;
-		failed = false;
-		return "";
-	}
-
-	// A view's PNG checked and made again; "" or why not
-	ss_ view_png(const ViewWait &w, size_t k, const ss_ &body, ss_ &png)
-	{
-		const json::Value &v = w.q.get("views").at((unsigned)k);
-		const uint32_t vw = (uint32_t)json::jint(v, "w"), vh = (uint32_t)json::jint(v, "h");
-		const ss_ who = w.who;
-		if(body.compare(0, 8, "\x89PNG\r\n\x1a\n", 8) != 0){
-			// Its why not: a line of text
-			if(body.size() > 300 || body.find('\0') != ss_::npos)
-				return who+" sent no PNG";
-			return who+" could not draw it: "+body;
-		}
-		auto be32 = [&](size_t at){
-			return (uint32_t)(uint8_t)body[at] << 24 |
-					(uint32_t)(uint8_t)body[at + 1] << 16 |
-					(uint32_t)(uint8_t)body[at + 2] << 8 | (uint8_t)body[at + 3];
-		};
-		if(body.size() > MAX_VIEW_BYTES || body.size() < 33 ||
-				body.compare(12, 4, "IHDR") != 0 || be32(16) != vw ||
-				be32(20) != vh)
-			return who+" sent no PNG of "+itos(vw)+"x"+itos(vh)+" within "+
-					itos((int)(MAX_VIEW_BYTES >> 20))+" MiB";
-		main_context::access(m_server, [&](main_context::Interface *imc){
-			magic::Image img(imc->get_context());
-			magic::MemoryBuffer in(body.data(), (unsigned)body.size());
-			if(!img.Load(in) || img.IsCompressed() || img.GetWidth() != (int)vw ||
-					img.GetHeight() != (int)vh)
-				return;
-			magic::VectorBuffer buf;
-			if(img.Save(buf))
-				png.assign((const char*)buf.GetData(), buf.GetSize());
-		});
-		return png.empty() ? who+"'s PNG did not decode" : ss_();
-	}
-
-	// "kit:view" from a client: "<id> <k> <settled>\n" and a PNG, or why not
-	void on_view(const network::Packet &packet)
-	{
-		const ss_ &d = packet.data;
-		const size_t nl = d.find('\n');
-		char id[72] = {0};
-		int k = -1, settled = 1;
-		const bool head = nl != ss_::npos && nl < 80 && sscanf(
-				d.substr(0, nl).c_str(), "%64s %d %d", id, &k, &settled) >= 2;
-		auto it = head ? m_view_waits.find(id) : m_view_waits.end();
-		if(it == m_view_waits.end() || it->second.client != packet.sender ||
-				k < 0 || k >= (int)it->second.png.size() ||
-				!it->second.png[k].empty() || !it->second.why[k].empty()){
-			log_i(MODULE, "A picture from peer %zu refused: not one asked of "
-					"it (or late)", packet.sender);
-			return;
-		}
-		ViewWait &w = it->second;
-		ss_ png;
-		const ss_ why = view_png(w, k, d.substr(nl + 1), png);
-		if(!why.empty()){
-			log_i(MODULE, "A picture from %s (peer %zu) refused: %s", cs(w.who),
-					packet.sender, cs(why));
-			w.why[k] = why;
-		} else {
-			log_i(MODULE, "A picture from %s (peer %zu) for its agent: %s, %zu "
-					"bytes%s", cs(w.who), packet.sender, cs(w.what[k]), png.size(),
-					settled ? "" : ", before its loading settled");
-			w.png[k] = png;
-			w.early[k] = !settled;
-		}
-		if(++w.done == w.png.size())
-			view_answer(it, "");
-	}
-
-	// The call's answer: the pictures that came (and with compare the last
-	// of each pose before them), the rest's why not; late: why the rest
-	// did not come
-	void view_answer(std::map<ss_, ViewWait>::iterator it, const ss_ &late)
-	{
-		const ViewWait w = it->second;
-		m_view_waits.erase(it);
-		if(w.camera)
-			m_cam.used = interface::os::time_us();
-		if(!w.run.empty())
-			return play_picture(w, late);
-		const int64_t now = interface::os::time_us();
-		const size_t n = w.png.size();
-		std::deque<LastView> &last = m_view_last[w.account];
-		sv_<ss_> pngs;
-		ss_ list, first_why;
-		for(size_t k = 0; k < n; k++){
-			const ss_ num = n > 1 ? itos(k + 1)+". " : "";
-			if(w.png[k].empty()){
-				const ss_ why = w.why[k].empty() ? late : w.why[k];
-				if(first_why.empty())
-					first_why = why;
-				list += num+w.what[k]+": none: "+why+"\n";
-				continue;
-			}
-			ss_ before;
-			for(auto l = last.rbegin(); w.compare && l != last.rend(); ++l){
-				if(l->key != w.key[k])
-					continue;
-				pngs.push_back(l->png);
-				before = " (two pictures: before, "+itos((now - l->at) / 1000000)+
-						" s ago, and now)";
-				break;
-			}
-			if(w.compare && before.empty())
-				before = " (no picture of this pose before it)";
-			pngs.push_back(w.png[k]);
-			list += num+w.what[k]+before+(w.early[k] ? " (drawn before its "
-					"loading settled: far parts may be missing)" : "")+"\n";
-			LastView lv;
-			lv.key = w.key[k];
-			lv.png = w.png[k];
-			lv.at = now;
-			for(auto l = last.begin(); l != last.end(); ++l)
-				if(l->key == lv.key){
-					last.erase(l);
-					break;
-				}
-			last.push_back(lv);
-			while(last.size() > VIEW_LAST)
-				last.pop_front();
-		}
-		const ss_ where = ", in the scene "+w.scene+(w.camera ? " (as far as "
-				"this server has it loaded round the pose)." : " (the scene that "
-				"client is in, as far as it has loaded it).");
-		if(pngs.empty()){
-			mcp_answer(w.agent, first_why.empty() ? late : first_why, true);
-			return;
-		}
-		// One picture as before ([KIT_AGENT_VISUALS]): "<who> drew this ..."
-		const ss_ text = n == 1 && !w.compare ? w.who+" drew this "+w.what[0]+
-				where+(w.early[0] ? " Drawn before its loading settled: far parts "
-				"may be missing." : "") : w.who+" drew "+itos(n)+" view"+
-				(n == 1 ? "" : "s")+where+" The pictures in this order:\n"+list;
-		mcp_answer(w.agent, text, false, pngs);
-	}
-
-	// A picture not come in time, or its client gone (left: the peer that
-	// left); the camera's waits sent once it is in its place
-	void view_tick(size_t left = 0)
-	{
-		const int64_t now = interface::os::time_us();
-		sv_<ss_> ids;
-		for(auto &w : m_view_waits)
-			ids.push_back(w.first);
-		for(const ss_ &id : ids){
-			auto it = m_view_waits.find(id);
-			if(it == m_view_waits.end())
-				continue;
-			ViewWait &w = it->second;
-			if(w.camera && !w.client){
-				if(m_cam.ready && m_cam.peer && now < w.deadline &&
-						camera_place(w)){
-					camera_send(w);
-					continue;
-				}
-				if(m_cam.running && now < w.deadline)
-					continue;
-				const ss_ why = m_cam.running ? "The server's camera is starting "
-						"("+itos((now - m_cam.started) / 1000000)+" s so far; its "
-						"first start loads the game's files): call get_view again "
-						"in a few seconds" : "No client of "+w.account+"'s is "
-						"connected to this server, and the server's camera could "
-						"not start: "+(m_cam.failed.empty() ? ss_("it stopped") :
-						m_cam.failed)+". get_view asks a client to "
-						"draw: ask your builder to join with theirs, or run one "
-						"yourself with your token (this tool's description says "
-						"how: a release's client, headless)";
-				log_i(MODULE, "A picture for %s's agent: %s", cs(w.account),
-						cs(why));
-				mcp_answer(w.agent, why, true);
-				m_view_waits.erase(it);
-				continue;
-			}
-			if(w.client != left && now < w.deadline)
-				continue;
-			const ss_ why = w.client == left ? w.who+" left before it sent the "
-					"picture" : w.camera ? "No picture from the server's camera in "
-					"time: try again" : "No picture from "+w.account+"'s client in "+
-					itos((int)(VIEW_TIMEOUT_US / 1000000))+" s (it may be busy, "
-					"minimized or stalled): try again";
-			log_i(MODULE, "A picture for %s's agent: %s", cs(w.account), cs(why));
-			view_answer(it, why);
-		}
-	}
-
-	// ---- [KIT_AGENT_NEXT_1] **The server's camera**: a headless client of
-	// the server's own, which draws an agent's get_view when no client of
-	// its account is in the agent's session, and plays a body for it
-	// (play_join, 3a below). src/server/confine.h's launcher, forked before
-	// the server's box, starts it in a box of its own: on SDL's offscreen
-	// driver (tried first; EGL and a GL, Mesa's llvmpipe with no GPU), else
-	// on the X display the host gave (--camera-display), else
-	// refused saying what the host needs. One a server (Host::camera: the
-	// app's), started at the first need, stopped unused for
-	// camera_idle_us() (BUILDAT_CAMERA_IDLE_S, 180) and when the Host turns
-	// it off (accounts' camera_on(), the Accounts page). It logs in by a
-	// secret made here for that start (accounts' expect_camera(): once,
-	// from loopback): no account, no rights, no body unless it plays
-	// (Peer::still), not in the counts. It goes to the agent's session and
-	// scene before it draws, and loads round the pose (world_peer).
-	struct ServerCamera: accounts::mcp::Camera
-	{
-		ServerCamera(): accounts::mcp::Camera(MODULE){}
-		int64_t moved = 0;
-		// [3a] whose agent it plays for ("": none) and that agent's peer;
-		// play_input's emits while it runs
-		ss_ play;
-		size_t play_agent = 0;
-		bool rec = false;
-		uint64_t rec_session = 0, rec_player = 0;
-		json::Value events = json::array();
-		// An entity's output again: counted on its first entry (its index in
-		// events by "<id>:<output>"); outputs muted ("<output>" or
-		// "<id>:<output>") and the emits they left out
-		std::map<ss_, unsigned> event_at;
-		sv_<ss_> mute;
-		int64_t muted = 0;
-	} m_cam;
-	// A call's answer within the network's 10 s (take_pub_jobs' 8)
-	static const int64_t CAMERA_CALL_US = accounts::mcp::Camera::CALL_US;
-	static const int64_t CAMERA_JOIN_US = accounts::mcp::Camera::JOIN_US;
-	static const int64_t PLAY_IDLE_US = 120000000;
-
-	static int64_t camera_idle_us()
-	{
-		return accounts::mcp::Camera::idle_us();
-	}
-
-	void camera_say(const ss_ &line)
-	{
-		m_cam.say(line);
-	}
-
-	void camera_pace(bool slow)
-	{
-		m_cam.pace(slow);
-	}
-
-	// "" when it may run, else why not
-	ss_ camera_allowed()
-	{
-		return m_cam.allowed(m_server, m_host.camera);
-	}
-
-	// Started unless it runs: "" or why not
-	ss_ camera_start()
-	{
-		return m_cam.start(m_server, m_host.camera);
-	}
-
-	void camera_stop(const ss_ &why)
-	{
-		m_cam.stop(m_server, why, [&](){ play_end(why); });
-	}
-
-	// The launcher's answers
-	void camera_read()
-	{
-		m_cam.read_answers(m_server);
-	}
-
-	bool camera_busy()
-	{
-		for(auto &w : m_view_waits)
-			if(w.second.camera)
-				return true;
-		return !m_play.id.empty();
-	}
-
-	void camera_tick()
-	{
-		camera_read();
-		const int64_t now = interface::os::time_us();
-		if(!m_play.id.empty() && now > m_play.deadline)
-			play_finish("its input had not ended in time");
-		// [KIT_REPORT_1123] a wait step's end; the run's, its steps all done
-		if(!m_play.id.empty() && m_play.until && now >= m_play.until){
-			m_play.until = 0;
-			m_play.k++;
-			play_go();
-		}
-		if(!m_play.id.empty() && m_play.k >= m_play.steps.size())
-			play_finish(m_play.note, !m_play.note.empty());
-		if(m_hold.agent)
-			play_retry();
-		camera_pace(m_cam.ready && m_cam.play.empty() && !camera_busy() &&
-				now - m_cam.used > 2000000);
-		if(!m_cam.running || now - m_cam.checked < 1000000)
-			return;
-		m_cam.checked = now;
-		const ss_ why = camera_allowed();
-		if(!why.empty())
-			camera_stop(why);
-		else if(!m_cam.ready && now - m_cam.started > CAMERA_JOIN_US){
-			camera_stop("not in "+itos(CAMERA_JOIN_US / 1000000)+" s after its "
-					"start");
-			m_cam.failed = "it did not join in "+itos(CAMERA_JOIN_US / 1000000)+
-					" s";
-		} else if(!m_cam.play.empty() && now - m_cam.used > PLAY_IDLE_US)
-			play_end("its agent's play idle");
-		else if(m_cam.ready && m_cam.play.empty() && !camera_busy() &&
-				now - m_cam.used > camera_idle_us())
-			camera_stop("unused for "+itos(camera_idle_us() / 1000000)+" s");
-	}
-
-	// The joined client named CAMERA_NAME that accounts says is the
-	// camera; its name: its own, or while it plays its agent's
-	ss_ camera_name(size_t peer, const ss_ &app_name)
-	{
-		if(!m_cam.joined(m_server, peer, app_name))
-			return app_name;
-		return m_cam.play.empty() ? app_name : m_cam.play+"'s agent";
-	}
-
-	void on_camera_ready(const network::Packet &packet)
-	{
-		if(packet.sender != m_cam.peer || !m_cam.running || m_cam.ready)
-			return;
-		m_cam.ready = true;
-		log_i(MODULE, "The server's camera is in (peer %zu, %s, %.1f s after its "
-				"start)", m_cam.peer, cs(m_cam.mode), (interface::os::time_us() -
-				m_cam.started) / 1e6);
-	}
-
-	// The camera in a wait's session and scene, loading round its pose: true
-	// once it is there (on its way: asked to go)
-	bool camera_place(ViewWait &w)
-	{
-		const size_t cam = m_cam.peer;
-		if(!m_cam.play.empty()){
-			// Its body stays: drawn where it plays
-			SessionScope sc(*this, session_of_peer(cam));
-			auto pi = m_peers.find(cam);
-			if(pi != m_peers.end())
-				w.scene = pi->second.scene;
-			return pi != m_peers.end();
-		}
-		if(session_of_peer(cam) != w.session){
-			move_peer(cam, w.session);
-			return false;
-		}
-		SessionScope sc(*this, w.session);
-		auto pi = m_peers.find(cam);
-		if(pi == m_peers.end())
-			return false;
-		if(pi->second.scene != w.scene){
-			const int64_t now = interface::os::time_us();
-			if(now - m_cam.moved > 3000000){
-				m_cam.moved = now;
-				log_i(MODULE, "The server's camera to the scene %s",
-						cs(w.scene));
-				m_server->emit_event("kit:change_scene", new ChangeScene(cam,
-						app_scene(w.scene, w.session), w.at[0], w.at[1], w.at[2]));
-			}
-			return false;
-		}
-		world_peer(cam, w.scene, w.at[0], w.at[1], w.at[2]);
-		return true;
-	}
-
-	void camera_send(ViewWait &w)
-	{
-		const int64_t now = interface::os::time_us();
-		w.client = m_cam.peer;
-		w.who = "The server's camera";
-		w.q.set("camera", true);
-		// What it may wait for its loading to settle, all views together
-		w.q.set("budget", (int64_t)std::max<int64_t>(300,
-				(w.deadline - now - 1200000) / 1000));
-		m_cam.used = now;
-		network::access(m_server, [&](network::Interface *i){
-			i->send(w.client, "kit:view", w.q.stringify());
-		});
-	}
-
-	// ---- [KIT_AGENT_NEXT_1] 3a: **Play**: the server's camera plays a
-	// body for an agent (play_join) as a player's client does, its inputs
-	// the client's drive commands (doc/client_commands.txt) sent through
-	// the launcher, so the body moves as a player's would, predicted and
-	// all; Kit's input actions are pressed here, as its client's
-	// "kit:action" would. The round must run in the agent's session. Its
-	// body is "<account>'s agent", a guest's (gone as it leaves): play_leave,
-	// PLAY_IDLE_US unused or its agent gone give it back
-	// [KIT_REPORT_1123] (2) play_input's steps, run in order on the
-	// server's ticks: keys held for seconds (looks, jumps, uses first), a
-	// press on the body's screen, a try_input as the body, a wait, a
-	// picture of its screen ([KIT_PLAY_PICTURE_UI] its UI drawn over it)
-	struct PlayStep
-	{
-		char kind = 'k'; // keys, press, try_input (t), wait, picture (i)
-		sv_<ss_> cmds, actions; // keys': its drive commands, actions held
-		double secs = 0; // keys' or wait's
-		json::Value arg; // press's id or label; try_input's arguments
-		int64_t row = 0;
-		int wh[2] = {512, 384};
-		bool settle = false; // (the flat picture: once its loading settled)
-	};
-	struct PlayPicture
-	{
-		size_t step = 0;
-		double t = 0;
-		int wh[2] = {0, 0};
-		ss_ png, why;
-		bool early = false;
-	};
-	struct PlayWait
-	{
-		size_t agent = 0;
-		ss_ id;
-		int64_t since = 0, deadline = 0;
-		double from[3] = {0, 0, 0};
-		sv_<ss_> actions; // held till the end (a press's action)
-		double secs = 0; // its keys' and waits' time
-		bool flat = false;
-		sv_<PlayStep> steps;
-		size_t k = 0; // the step running
-		int64_t until = 0; // a wait's end
-		ss_ view, note; // a picture's request; why a step could not run
-		std::vector<PlayPicture> pics;
-	};
-	PlayWait m_play; // id "": none
-	static const size_t PLAY_STEPS = 16, PLAY_PICTURES = 4;
-	static constexpr double PLAY_SECONDS = 6;
-
-	// The camera's body now: its place, scene, components' states
-	json::Value play_body()
-	{
-		json::Value r = json::object();
-		SessionScope sc(*this, session_of_peer(m_cam.peer));
-		auto pi = m_peers.find(m_cam.peer);
-		if(pi == m_peers.end())
-			return r;
-		const Peer &p = pi->second;
-		auto e = m_entities.find(p.player);
-		double w[3] = {p.pos[0], p.pos[1], p.pos[2]};
-		r.set("name", p.name);
-		// [KIT_BODY_VARS] (2) the body's by (per_player state's key; not its
-		// name) and its c:body_var values
-		if(p.player)
-			r.set("by", "player:"+itos(p.player));
-		auto bi = m_bodies.find(m_cam.peer);
-		if(bi != m_bodies.end() && bi->second.vars.size())
-			r.set("vars", bi->second.vars);
-		r.set("scene", p.scene);
-		if(e != m_entities.end()){
-			r.set("entity", (int64_t)e->first);
-			if(e->second.has_pos)
-				world_of(e->second, w);
-			json::Value st = json::object();
-			for(const Instance &in : e->second.comps)
-				st.set(in.type, in.state);
-			r.set("state", st);
-			r.set("alive", player_alive(e->second));
-		}
-		json::Value pos = json::array();
-		for(int k = 0; k < 3; k++)
-			pos.append(std::round(w[k] * 100) / 100);
-		r.set("pos", pos);
-		// [KIT_ZONE_SHAPES] how the zones meet it (in the world)
-		{
-			const BodyShape bs = body_shape(m_cam.peer, p);
-			json::Value sh = json::object();
-			auto rd = [](double v){ return std::round(v * 1000) / 1000; };
-			sh.set("kind", !bs.spheres.empty() ? "spheres" : bs.box ? "box" : "point");
-			json::Value ss = json::array(), lo = json::array(), hi = json::array();
-			for(const auto &c : bs.spheres){
-				json::Value one = json::array();
-				for(int k = 0; k < 4; k++)
-					one.append(rd(c[k]));
-				ss.append(one);
-			}
-			for(int k = 0; k < 3; k++)
-				lo.append(rd(bs.lo[k])), hi.append(rd(bs.hi[k]));
-			if(ss.size())
-				sh.set("spheres", ss);
-			if(bs.box){
-				sh.set("lo", lo);
-				sh.set("hi", hi);
-			}
-			r.set("shape", sh);
-		}
-		const json::Value b = screen_buttons(p);
-		if(b.size())
-			r.set("buttons", b);
-		const json::Value tx = screen_texts(p);
-		if(tx.size())
-			r.set("texts", tx);
-		return r;
-	}
-
-	// [KIT_AGENT_FEEDBACK_1117] 8: the buttons on a player's screen as
-	// on_ui_press_u() takes their presses (a button, a pause menu item, a
-	// list; in their scene or the root's, up for them): [{id, label, action,
-	// rows}], 30 at most
-	json::Value screen_buttons(const Peer &pe)
-	{
-		json::Value r = json::array();
-		for(auto &x : m_entities){
-			const Entity &e = x.second;
-			if(!e.kind.empty() || r.size() >= 30)
-				continue;
-			for(const Instance &in : e.comps){
-				const Type &t = m_types[in.type];
-				const json::Value &ui = t.decl.get("ui");
-				const ss_ kind = jstr(ui, "kind");
-				if((kind != "button" && kind != "menu" && kind != "list") ||
-						!t.handlers.count("on_ui"))
-					continue;
-				ss_ scene;
-				scene_of(e, &scene);
-				if((scene != pe.scene && !root_ui(e)) ||
-						!ui_visible(e.id, pe.player))
-					break;
-				auto param = [&](const char *k){
-					const ss_ v = jstr(ui, k);
-					const json::Value &pv = v.compare(0, 6, "param:") ? json::Value() :
-							in.params.get(v.substr(6));
-					return pv.is_string() ? pv.as_string() : v.compare(0, 6,
-							"param:") ? v : ss_();
-				};
-				json::Value o = json::object();
-				o.set("id", (int64_t)e.id);
-				o.set("label", param("text"));
-				if(!e.name.empty())
-					o.set("name", e.name);
-				if(!param("action").empty())
-					o.set("action", param("action"));
-				if(kind == "menu")
-					o.set("in", "the pause menu");
-				if(kind == "list"){
-					json::Value rows = json::array();
-					const json::Value &v = in.state.get("value");
-					for(unsigned i = 0; v.is_array() && i < v.size() && i < 20; i++)
-						rows.append(v.at(i).is_array() && v.at(i).size() &&
-								v.at(i).at(0u).is_string() ?
-								v.at(i).at(0u).as_string() : ss_());
-					o.set("rows", rows);
-				}
-				r.append(o);
-				break;
-			}
-		}
-		return r;
-	}
-
-	// [KIT_AGENT_PLAY_TEXTS] A text as a player's client draws it (ui.lua's
-	// shown_text): {value}, {value:time}, {value:time1}, {value:int} (a
-	// kit/stopwatch's running value counted on), | a new line, {key:<action>}
-	// a game action's key. simplified: {key:} of Kit's own actions (forward,
-	// jump, use...) and a player's own bindings are left as written: the
-	// keys are the client's
-	ss_ shown_text(ss_ s, const json::Value &value, const ss_ &scene)
-	{
-		auto replace = [&](const ss_ &what, const std::function<ss_()> &with){
-			for(size_t at = s.find(what); at != ss_::npos; at = s.find(what, at)){
-				const ss_ w = with();
-				s.replace(at, what.size(), w);
-				at += w.size();
-			}
-		};
-		auto fmt = [](const char *f, double a, double b = 0){
-			char buf[64];
-			snprintf(buf, sizeof buf, f, a, b);
-			return ss_(buf);
-		};
-		ss_ v;
-		double n = 0;
-		bool has_n = false;
-		if(value.is_object() && value.get("since").is_number()){
-			n = std::floor(std::max(0.0, motion_t(scene) - value.get("since").as_number()) *
-					10) / 10;
-			has_n = true;
-			v = fmt("%.1f", n);
-		} else if(value.is_string()){
-			v = value.as_string();
-		} else if(value.is_number()){
-			v = fmt("%.14g", value.as_number());
-		} else if(value.is_boolean()){
-			v = value.is_true() ? "true" : "false";
-		} else if(value.is_object() || value.is_array()){
-			v = value.stringify();
-		}
-		if(!has_n && !v.empty()){
-			char *end = nullptr;
-			n = strtod(v.c_str(), &end);
-			while(end && isspace((unsigned char)*end))
-				end++;
-			has_n = end && !*end && std::isfinite(n);
-		}
-		v = v.substr(0, 200);
-		replace("{value:time}", [&]{
-			if(!has_n)
-				return v;
-			const double t = std::max(0.0, std::floor(n + 0.5));
-			return fmt("%.0f:%02.0f", std::floor(t / 60), std::fmod(t, 60));
-		});
-		replace("{value:time1}", [&]{
-			if(!has_n && !v.empty())
-				return v;
-			const double t = std::max(0.0, std::floor((has_n ? n : 0) * 10 + 0.5) /
-					10), m = std::floor(t / 60);
-			return m > 0 ? fmt("%.0f:%04.1f", m, t - m * 60) : fmt("%.1f", t);
-		});
-		replace("{value:int}", [&]{
-			return has_n ? fmt("%.0f", n) : v.empty() ? ss_("0") : v;
-		});
-		replace("{value}", [&]{ return v; });
-		std::replace(s.begin(), s.end(), '|', '\n');
-		for(size_t at = s.find("{key:"); at != ss_::npos; at = s.find("{key:", at + 1)){
-			const size_t end = s.find('}', at);
-			if(end == ss_::npos)
-				break;
-			const ss_ name = s.substr(at + 5, end - at - 5);
-			ss_ key;
-			for(auto &x : m_entities)
-				for(const Instance &in : x.second.comps)
-					for(const json::Value &a : actions_of(in))
-						if(key.empty() && jstr(a, "name") == name)
-							key = jstr(a, "key");
-			if(!key.empty())
-				s.replace(at, end - at + 1, key);
-		}
-		return s;
-	}
-
-	// [KIT_AGENT_PLAY_TEXTS] The texts on a player's screen beside its
-	// buttons (screen_buttons()): each UI element up for them in their scene
-	// or the root's but a button or a pause menu item, its text (a
-	// kit/ui_text's, a bar's label, a panel's title...) as their client
-	// shows it, their own value (to "player", "team") over everyone's;
-	// [{id, name, kind (but "text"), text, clear_after, when_holding}], 30
-	// at most. A full screen up (a lobby): its own alone, as the client
-	// hides the rest. simplified: a clear_after's clearing and a goal's
-	// when_holding are the client's (said, not applied); kit/ui_chat's lines
-	// and a player list's rows not listed
-	json::Value screen_texts(const Peer &pe)
-	{
-		json::Value r = json::array();
-		sv_<uint64_t> full;
-		sv_<sv_<uint64_t>> in_panels;
-		for(auto &x : m_entities){
-			const Entity &e = x.second;
-			if(!e.kind.empty() || r.size() >= 30)
-				continue;
-			for(const Instance &in : e.comps){
-				const json::Value &d = m_types[in.type].decl.get("ui");
-				if(!d.is_object())
-					continue;
-				const json::Value u = look_of(in, d);
-				const ss_ kind = jstr(u, "kind");
-				ss_ scene;
-				scene_of(e, &scene);
-				if(kind == "button" || kind == "menu" || (scene != pe.scene &&
-						!root_ui(e)) || !ui_visible(e.id, pe.player))
-					break;
-				if(kind == "panel" && jstr(u, "screen") == "full")
-					full.push_back(e.id);
-				json::Value value = in.state.get("value");
-				const json::Value &owns = in.state.get("own");
-				const json::Value &own = owns.is_object() ? owns.get("player:"+
-						itos(pe.player)) : json::Value();
-				if(own.is_object() && !own.get("value").is_undefined() &&
-						!own.get("value").is_null())
-					value = own.get("value");
-				auto pi = m_entities.find(pe.player);
-				if(jstr(u, "source") == "health" && pi != m_entities.end())
-					for(const Instance &pin : pi->second.comps)
-						if(m_types[pin.type].health && pin.state.get("hp").is_number())
-							value = pin.state.get("hp");
-				const ss_ text = shown_text(jstr(u, "text"), value, pe.scene);
-				if(text.empty())
-					break;
-				json::Value o = json::object();
-				o.set("id", (int64_t)e.id);
-				if(!e.name.empty())
-					o.set("name", e.name);
-				if(kind != "text")
-					o.set("kind", kind);
-				o.set("text", cut_utf8(text, 200));
-				if(row_num(u, "clear_after") > 0)
-					o.set("clear_after", row_num(u, "clear_after"));
-				if(!jstr(u, "holding").empty())
-					o.set("when_holding", jstr(u, "holding"));
-				sv_<uint64_t> chain(1, e.id);
-				for(uint64_t pid = panel_of(e); pid && chain.size() < 9;){
-					chain.push_back(pid);
-					auto pi = m_entities.find(pid);
-					pid = pi != m_entities.end() ? panel_of(pi->second) : 0;
-				}
-				in_panels.push_back(chain);
-				r.append(o);
-				break;
-			}
-		}
-		if(full.empty())
-			return r;
-		json::Value only = json::array();
-		for(unsigned i = 0; i < r.size(); i++)
-			if(std::find(in_panels[i].begin(), in_panels[i].end(), full[0]) !=
-					in_panels[i].end())
-				only.append(r.at(i));
-		return only;
-	}
-
-	// play_input's press: the button (and the list's row, from 1) on the
-	// body's screen it names, and its action if it is an action's; "" or
-	// why not
-	ss_ press_target(const Peer &pe, const json::Value &press, int64_t &id,
-			int64_t &row, ss_ &action)
-	{
-		const json::Value b = screen_buttons(pe);
-		auto lower = [](ss_ s){
-			for(char &c : s)
-				c = tolower((unsigned char)c);
-			return s;
-		};
-		const ss_ want = press.is_string() ? lower(press.as_string()) : "";
-		sv_<std::pair<int64_t, int64_t>> found;
-		for(unsigned i = 0; i < b.size(); i++){
-			const json::Value &o = b.at(i);
-			const int64_t oid = json::jint(o, "id");
-			const json::Value &rows = o.get("rows");
-			if(press.is_number()){
-				if(oid == (int64_t)press.as_number())
-					found.push_back(std::make_pair(oid, (int64_t)0));
-			} else if(lower(jstr(o, "label")) == want ||
-					lower(jstr(o, "name")) == want){
-				found.push_back(std::make_pair(oid, (int64_t)0));
-			} else {
-				for(unsigned k = 0; rows.is_array() && k < rows.size(); k++)
-					if(lower(rows.at(k).as_string()) == want)
-						found.push_back(std::make_pair(oid, (int64_t)k + 1));
-			}
-		}
-		if(found.empty())
-			return "press: no button "+(press.is_string() ? "\""+cut_utf8(
-					press.as_string(), 64)+"\"" : press.stringify().substr(0, 20))+
-					" on your body's screen (its buttons: "+b.stringify().
-					substr(0, 600)+")";
-		if(found.size() > 1)
-			return "press: "+itos(found.size())+" buttons have that label: "
-					"press one by its id ("+b.stringify().substr(0, 600)+")";
-		id = found[0].first;
-		if(found[0].second)
-			row = found[0].second;
-		for(unsigned i = 0; i < b.size(); i++){
-			const json::Value &o = b.at(i);
-			if(json::jint(o, "id") != id)
-				continue;
-			action = jstr(o, "action");
-			const json::Value &rows = o.get("rows");
-			if(rows.is_array() && (row < 1 || row > (int64_t)rows.size()))
-				return "press: the list "+itos(id)+"'s row: 1 to "+
-						itos(rows.size())+" (row, or its title as press)";
-			if(!rows.is_array() && row)
-				return "press: "+itos(id)+" is not a list (no row)";
-		}
-		if(action == "pause_menu")
-			return "press: "+itos(id)+" opens the pause menu (Escape's): "
-					"press its items";
-		if(action == "mute")
-			return "press: "+itos(id)+" mutes a player's own client "
-					"([KIT_MUTE_BUTTON]): nothing of the game's to press";
-		if(!action.empty() && !m_action_names.count(action))
-			return "press: "+itos(id)+"'s action "+action+" is not an action of the "
-					"game";
-		return "";
-	}
-
-	// [KIT_AGENT_PLAY_TEXTS] play_join held while the camera starts or goes
-	// to the agent's scene (its answer later, as a publish's: m_mcp_defer),
-	// tried again each tick (play_retry()) and answered once it plays, or
-	// after CAMERA_CALL_US "Still starting" (an error: call again); the
-	// scene the body left said in the answer. The other play ops need no
-	// hold: play_input and play_leave have a body only once the camera is in
-	struct PlayHold
-	{
-		size_t agent = 0;
-		ss_ moved, why;
-	};
-	PlayHold m_hold; // agent 0: none
-
-	ss_ play_hold(size_t peer, const ss_ &moved, const ss_ &why, bool &failed)
-	{
-		if(m_hold.agent != peer || !m_mcp_waits.count(peer))
-			m_hold = PlayHold();
-		m_hold.agent = peer;
-		if(!moved.empty())
-			m_hold.moved = moved;
-		m_hold.why = (m_hold.moved.empty() ? ss_() : "Your body left the scene "+
-				m_hold.moved+". ")+"Still starting after "+
-				itos(CAMERA_CALL_US / 1000000)+" s: "+why;
-		m_mcp_defer = peer;
-		m_mcp_late = m_hold.why;
-		auto w = m_mcp_waits.find(peer);
-		if(w != m_mcp_waits.end())
-			w->second.late = m_hold.why;
-		failed = false;
-		return "";
-	}
-
-	void play_retry()
-	{
-		const size_t peer = m_hold.agent;
-		auto w = m_mcp_waits.find(peer);
-		if(!peer || w == m_mcp_waits.end()){
-			m_hold = PlayHold();
-			return;
-		}
-		if(interface::os::time_us() - w->second.since > CAMERA_CALL_US){
-			const ss_ why = m_hold.why;
-			m_hold = PlayHold();
-			log_i(MODULE, "play_join held: %s", cs(why));
-			return mcp_answer(peer, why, true);
-		}
-		SessionScope sc(*this, session_of_peer(peer));
-		auto pi = m_peers.find(peer);
-		if(pi == m_peers.end()){
-			m_hold = PlayHold();
-			return mcp_answer(peer, "Your agent's peer is gone", true);
-		}
-		bool failed = true;
-		m_mcp_defer = 0;
-		const ss_ text = agent_play("play_join", pi->second, peer, json::object(),
-				failed);
-		const bool held = m_mcp_defer == peer;
-		m_mcp_defer = 0;
-		m_mcp_late.clear();
-		if(held)
-			return;
-		m_hold = PlayHold();
-		mcp_answer(peer, text, failed);
-	}
-
-	ss_ agent_play(const ss_ &op, Peer &p, size_t peer, const json::Value &a,
-			bool &failed)
-	{
-		failed = true;
-		const ss_ account = author_of(p);
-		if(op == "play_leave"){
-			if(m_cam.play != account)
-				return "You play no body";
-			play_end("play_leave");
-			failed = false;
-			return "Your body is gone; the server's camera plays no more";
-		}
-		if(!m_cam.play.empty() && m_cam.play != account)
-			return "The server's camera plays for "+m_cam.play+"'s agent: one at "
-					"a time";
-		// The round first: the camera not started for nothing
-		const uint64_t sid = session_of_peer(peer);
-		bool running = false;
-		{
-			SessionScope sc(*this, sid);
-			running = m_session.running;
-		}
-		if(!running){
-			if(m_cam.play == account)
-				play_end("the round ended");
-			return "The round is Ended in your session (Stopped): nothing plays. "
-					"start runs it; then "+op;
-		}
-		// (a body is the camera's while it is in: none to play, none started)
-		if(op != "play_join" && m_cam.play != account)
-			return "You play no body: play_join first";
-		if(m_hold.agent && m_hold.agent != peer && m_mcp_waits.count(m_hold.agent))
-			return "The server's camera is starting for another agent's play_join: "
-					"one at a time";
-		const ss_ why = camera_start();
-		if(!why.empty())
-			return "The server's camera cannot play: "+why;
-		const int64_t now = interface::os::time_us();
-		if(!m_cam.ready)
-			return m_cam.running ? play_hold(peer, "", "the server's camera is "
-					"starting (its first start loads the game's files): call "
-					"play_join again in a few seconds", failed) :
-					"The server's camera could not start: "+m_cam.failed;
-		const size_t cam = m_cam.peer;
-		if(op == "play_join"){
-			// [KIT_SIDE_SCENERY] (5) Your body in another scene (or session)
-			// than the one you edit: it leaves, and joins yours as below
-			ss_ moved = m_hold.agent == peer && m_mcp_waits.count(peer) ?
-					m_hold.moved : "";
-			if(m_cam.play == account){
-				const json::Value b = play_body();
-				if(jstr(b, "scene") == p.scene && session_of_peer(cam) == sid)
-					return "You play a body already: "+b.stringify();
-				moved = jstr(b, "scene");
-				play_end("play_join into the scene "+p.scene);
-			}
-			ViewWait w;
-			w.session = sid;
-			w.scene = p.scene;
-			scene_spawn(p.scene, w.at[0], w.at[1], w.at[2]);
-			if(!camera_place(w))
-				return play_hold(peer, moved, "the server's camera is on its way to "
-						"your scene: call play_join again in a second", failed);
-			double x = w.at[0], y = w.at[1], z = w.at[2], look = 0;
-			{
-				SessionScope sc(*this, sid);
-				scene_spawner(p.scene, x, y, z, look);
-				m_cam.play = account;
-				m_cam.play_agent = peer;
-				leave_round(cam, false);
-			}
-			set_peer(cam, accounts::CAMERA_NAME, app_scene(p.scene, sid), x, y, z);
-			m_cam.used = now;
-			log_i(MODULE, "The server's camera plays for %s's agent", cs(account));
-			failed = false;
-			// [KIT_BODY_VARS] (2) its by named: not its name, not session.by
-			const json::Value pb = play_body();
-			return (moved.empty() ? ss_() : "Your body left the scene "+moved+
-					". ")+"You play a body (a guest's, gone when you leave): "+
-					pb.stringify()+". play_input moves it; play_leave ends it, as "
-					"do "+itos(PLAY_IDLE_US / 1000000)+" s unused. Your body is "+
-					jstr(pb, "by", "?")+" (its by: per_player state is keyed by it, "
-					"c:speed and c:body_var take it; not its name \""+
-					jstr(pb, "name")+"\" nor a draft's session.by)";
-		}
-		// play_input
-		if(m_cam.play != account)
-			return "You play no body: play_join first";
-		if(!m_play.id.empty() || m_mcp_waits.count(peer))
-			return "Your last call is still going: one at a time";
-		static const std::set<ss_> FLAT = {"keys", "actions", "seconds", "yaw",
-				"pitch", "jump", "use", "press", "row", "picture", "width",
-				"height"};
-		bool flat = false;
-		for(json::Iterator it(a); a.is_object() && it; ++it){
-			if(FLAT.count(it.key()))
-				flat = true;
-			else if(it.key() != "steps" && it.key() != "mute")
-				return "play_input has no parameter \""+cut_utf8(it.key(), 32)+
-						"\" (steps: keys, press, try_input, wait and picture)";
-		}
-		sv_<ss_> mute;
-		const json::Value &mv = a.get("mute");
-		for(unsigned i = 0; mv.is_array() && i < mv.size(); i++){
-			const ss_ m = mv.at(i).is_string() ? mv.at(i).as_string() : "";
-			if(m.empty() || m.size() > 64 || mute.size() >= 16)
-				return "mute: up to 16 outputs, \"<output>\" or \"<id>:<output>\"";
-			mute.push_back(m);
-		}
-		if(!mv.is_undefined() && !mv.is_array())
-			return "mute: a list of outputs";
-		PlayWait w;
-		// [KIT_REPORT_1123] (2) steps, or as text (a client keeping an older
-		// schema sends a parameter it doesn't know so): the list as a JSON
-		// string
-		json::Value sl = a.get("steps");
-		if(sl.is_string()){
-			const json::Value l = json::load_string(sl.as_cstring());
-			if(!l.is_undefined())
-				sl = l;
-		}
-		if(!sl.is_undefined()){
-			if(flat)
-				return "steps or the flat parameters (keys, press, picture...), "
-						"not both: put them in a step";
-			if(!sl.is_array() || sl.size() < 1 || sl.size() > PLAY_STEPS)
-				return "steps: a list of 1 to "+itos(PLAY_STEPS)+" steps (or the "
-						"list as a JSON string)";
-			for(unsigned i = 0; i < sl.size(); i++){
-				PlayStep st;
-				const ss_ why = play_step(sl.at(i), st, p, peer, sid);
-				if(!why.empty())
-					return "steps["+itos(i)+"]: "+why;
-				w.steps.push_back(st);
-			}
-		} else {
-			// The flat parameters: press first, the keys, a picture at the end
-			w.flat = true;
-			PlayStep st;
-			if(!a.get("press").is_undefined() || !a.get("row").is_undefined()){
-				json::Value pr = json::object();
-				pr.set("press", a.get("press"));
-				if(!a.get("row").is_undefined())
-					pr.set("row", a.get("row"));
-				const ss_ why = play_step(pr, st, p, peer, sid);
-				if(!why.empty())
-					return why;
-				w.steps.push_back(st);
-			}
-			st = PlayStep();
-			ss_ why = play_keys(a, st, sid);
-			if(!why.empty())
-				return why;
-			w.steps.push_back(st);
-			st = PlayStep();
-			st.kind = 'i';
-			st.settle = true;
-			why = view_size(a, st.wh);
-			if(!why.empty())
-				return why;
-			if(a.get("picture").is_true())
-				w.steps.push_back(st);
-		}
-		// Today's caps over the whole run
-		size_t pics = 0;
-		int64_t pixels = 0;
-		for(const PlayStep &st : w.steps){
-			if(st.kind == 'k' || st.kind == 'w')
-				w.secs += st.secs;
-			if(st.kind == 'i'){
-				pics++;
-				pixels += (int64_t)st.wh[0] * st.wh[1];
-			}
-		}
-		if(w.secs > PLAY_SECONDS + 1e-9)
-			return "steps: "+json::Value(w.secs).stringify()+" s of keys and waits: "+
-					json::Value(PLAY_SECONDS).stringify()+" at most";
-		if(pics > PLAY_PICTURES)
-			return "steps: "+itos(pics)+" pictures: "+itos(PLAY_PICTURES)+
-					" at most";
-		if(pixels > VIEW_CALL_PIXELS)
-			return itos(pics)+" pictures of "+itos(pixels)+" pixels: "+
-					itos(VIEW_CALL_PIXELS)+" pixels at most per call (smaller width "
-					"and height, or fewer)";
-		std::random_device rd;
-		char id[24];
-		snprintf(id, sizeof id, "%08x%08x", rd(), rd());
-		w.agent = peer;
-		w.id = id;
-		w.since = now;
-		// simplified: the camera's whole call time, whatever the steps take;
-		// a stalled camera is said late
-		w.deadline = now + CAMERA_CALL_US;
-		const json::Value body = play_body();
-		for(unsigned k = 0; k < 3 && body.get("pos").is_array(); k++)
-			w.from[k] = body.get("pos").at(k).as_number();
-		m_play = w;
-		m_cam.rec = true;
-		m_cam.rec_session = sid;
-		m_cam.rec_player = (uint64_t)json::jint(body, "entity");
-		m_cam.events = json::array();
-		m_cam.event_at.clear();
-		m_cam.mute = mute;
-		m_cam.muted = 0;
-		m_cam.used = now;
-		log_i(MODULE, "%s plays %zu step%s, %g s", cs(p.name), w.steps.size(),
-				w.steps.size() == 1 ? "" : "s", w.secs);
-		// The first steps now: one that cannot run first refused, as nothing
-		// ran; a later one ends the run (play_go())
-		const ss_ first = play_next();
-		if(!first.empty() && m_play.k == 0){
-			m_play = PlayWait();
-			m_cam.rec = false;
-			return w.flat ? first : "steps[0]: "+first;
-		}
-		if(!first.empty())
-			play_stop(first);
-		m_mcp_defer = peer;
-		failed = false;
-		return "";
-	}
-
-	// A keys step (or the flat parameters'): its drive commands and actions
-	ss_ play_keys(const json::Value &a, PlayStep &st, uint64_t sid)
-	{
-		const json::Value &sv = a.get("seconds");
-		st.secs = sv.is_undefined() ? 1.0 : sv.is_number() ? sv.as_number() : -1;
-		if(!(st.secs >= 0.1 && st.secs <= 4))
-			return "seconds: 0.1 to 4";
-		sv_<ss_> keys;
-		const json::Value &kv = a.get("keys"), &av = a.get("actions");
-		for(unsigned i = 0; kv.is_array() && i < kv.size(); i++){
-			const ss_ k = kv.at(i).is_string() ? kv.at(i).as_string() : "";
-			bool ok = !k.empty() && k.size() <= 16;
-			for(char c : k)
-				ok = ok && (isalnum((unsigned char)c) || c == ' ');
-			if(!ok || keys.size() >= 6)
-				return "keys: up to 6 key names (SDL's: W, A, S, D, Space, Left "
-						"Shift, Up, ...)";
-			keys.push_back(k);
-		}
-		if(!kv.is_undefined() && !kv.is_array())
-			return "keys: a list of key names";
-		{
-			SessionScope sc(*this, sid);
-			for(unsigned i = 0; av.is_array() && i < av.size(); i++){
-				const ss_ n = av.at(i).is_string() ? av.at(i).as_string() : "";
-				if(!m_action_names.count(n) || st.actions.size() >= 4)
-					return "actions: up to 4 of the game's input actions (get_state "
-							"lists the types' actions; none: "+n.substr(0, 32)+")";
-				st.actions.push_back(n);
-			}
-		}
-		if(!av.is_undefined() && !av.is_array())
-			return "actions: a list of action names";
-		const json::Value &yv = a.get("yaw"), &pv = a.get("pitch");
-		if(!yv.is_undefined() || !pv.is_undefined()){
-			if((!yv.is_undefined() && (!yv.is_number() ||
-					!std::isfinite(yv.as_number()))) || (!pv.is_undefined() &&
-					(!pv.is_number() || !std::isfinite(pv.as_number()))))
-				return "yaw and pitch: degrees";
-			char l[64];
-			// The drive's pitch is up, get_view's down
-			snprintf(l, sizeof l, "look %.2f %.2f", yv.is_number() ?
-					yv.as_number() : 0.0, pv.is_number() ? -pv.as_number() : 0.0);
-			st.cmds.push_back(l);
-		}
-		const json::Value &uv = a.get("use");
-		if(!uv.is_undefined()){
-			if(!uv.is_number() || uv.as_number() < 1)
-				return "use: an entity's id";
-			st.cmds.push_back("event kit_use "+itos((int64_t)uv.as_number()));
-		}
-		for(const ss_ &k : keys)
-			st.cmds.push_back("keydown "+k);
-		const int ms = (int)(st.secs * 1000);
-		if(a.get("jump").is_true()){
-			st.cmds.push_back("keydown Space");
-			st.cmds.push_back("delay "+itos(std::min(ms, 150)));
-			st.cmds.push_back("keyup Space");
-			if(ms > 150)
-				st.cmds.push_back("delay "+itos(ms - 150));
-		} else {
-			st.cmds.push_back("delay "+itos(ms));
-		}
-		for(const ss_ &k : keys)
-			st.cmds.push_back("keyup "+k);
-		return "";
-	}
-
-	// One of play_input's steps checked and made; "" or why not
-	ss_ play_step(const json::Value &s, PlayStep &st, Peer &p, size_t peer,
-			uint64_t sid)
-	{
-		static const std::map<ss_, char> FIELDS = {{"keys", 'k'},
-				{"actions", 'k'}, {"seconds", 'k'}, {"yaw", 'k'}, {"pitch", 'k'},
-				{"jump", 'k'}, {"use", 'k'}, {"press", 'p'}, {"row", 'p'},
-				{"try_input", 't'}, {"wait", 'w'}, {"picture", 'i'},
-				{"width", 'i'}, {"height", 'i'}};
-		char kind = 0;
-		for(json::Iterator it(s); s.is_object() && it; ++it){
-			auto f = FIELDS.find(it.key());
-			if(f == FIELDS.end())
-				return "a step has no field \""+cut_utf8(it.key(), 32)+"\"";
-			if(kind && kind != f->second)
-				return "one of keys, press, try_input, wait or picture a step ("+
-						it.key()+" with another's fields)";
-			kind = f->second;
-		}
-		if(!kind)
-			return "a step: {keys, seconds, ...}, {press, row}, {try_input: {id, "
-					"input, value}}, {wait: s} or {picture: true, width, height}";
-		st.kind = kind;
-		if(kind == 'k')
-			return play_keys(s, st, sid);
-		if(kind == 'p'){
-			st.arg = s.get("press");
-			const json::Value &rv = s.get("row");
-			if(!(st.arg.is_string() || st.arg.is_number()) || !(rv.is_undefined() ||
-					rv.is_number()))
-				return "press: a button's id or its label; row: a list's row, "
-						"from 1";
-			st.row = rv.is_number() ? (int64_t)rv.as_number() : 0;
-			return "";
-		}
-		if(kind == 't'){
-			// As the agent's body, as try_input's as "me"
-			const json::Value &tv = s.get("try_input");
-			if(!tv.is_object())
-				return "try_input: {id, input, value}";
-			for(json::Iterator it(tv); it; ++it)
-				if(it.key() != "id" && it.key() != "input" && it.key() != "value")
-					return "try_input: {id, input, value} (as your body), no \""+
-							cut_utf8(it.key(), 32)+"\"";
-			st.arg = tv.deepcopy();
-			st.arg.set("as", ss_("me"));
-			ss_ why;
-			try_input(p, peer, st.arg, [&](const ss_ &w){ why = w; }, true);
-			return why.empty() ? why : "try_input: "+why;
-		}
-		if(kind == 'w'){
-			const json::Value &wv = s.get("wait");
-			st.secs = wv.is_number() ? wv.as_number() : -1;
-			if(!(st.secs >= 0.05 && st.secs <= PLAY_SECONDS))
-				return "wait: seconds, 0.05 to "+json::Value(PLAY_SECONDS).
-						stringify();
-			return "";
-		}
-		if(!s.get("picture").is_true())
-			return "picture: true (width, height)";
-		return view_size(s, st.wh);
-	}
-
-	// play_input's steps from m_play.k on: those done at once run, the next
-	// that takes time started; "" or why step k could not run
-	ss_ play_next()
-	{
-		while(!m_play.id.empty() && m_play.k < m_play.steps.size()){
-			PlayWait &w = m_play;
-			const PlayStep &st = w.steps[w.k];
-			const size_t cam = m_cam.peer;
-			if(st.kind == 'k'){
-				for(const ss_ &n : st.actions)
-					on_action(network::Packet(cam, "kit:action", n+" 1"));
-				for(const ss_ &c : st.cmds)
-					camera_say("cmd "+c);
-				camera_say("cmd event kit_play_done "+w.id+"_"+itos(w.k));
-				return "";
-			}
-			if(st.kind == 'w'){
-				w.until = interface::os::time_us() + (int64_t)(st.secs * 1e6);
-				return "";
-			}
-			if(st.kind == 'i'){
-				play_picture_ask(st);
-				return "";
-			}
-			if(st.kind == 'p'){
-				// [KIT_AGENT_FEEDBACK_1117] 8: a button on the body's screen
-				// pressed as its client's click sends it (an action's button:
-				// that action held till the end)
-				SessionScope sc(*this, session_of_peer(cam));
-				auto ci = m_peers.find(cam);
-				if(ci == m_peers.end())
-					return "press: your body is not placed yet";
-				int64_t id = 0, row = st.row;
-				ss_ action;
-				const ss_ why = press_target(ci->second, st.arg, id, row, action);
-				if(!why.empty())
-					return why;
-				if(!action.empty()){
-					if(std::find(w.actions.begin(), w.actions.end(), action) ==
-							w.actions.end()){
-						w.actions.push_back(action);
-						on_action(network::Packet(cam, "kit:action", action+" 1"));
-					}
-				} else {
-					const ss_ rs = row ? " "+itos(row) : "";
-					ss_ refused;
-					on_ui_press_u(network::Packet(cam, "kit:ui", itos(id)+" 1"+rs),
-							&refused);
-					if(!refused.empty())
-						return "press: "+itos(id)+" refused: "+refused;
-					on_ui_press_u(network::Packet(cam, "kit:ui", itos(id)+" 0"+rs));
-				}
-				log_i(MODULE, "play_input pressed %s%s", cs(itos(id)), row ?
-						cs(" row "+itos(row)) : "");
-			}
-			if(st.kind == 't'){
-				SessionScope sc(*this, session_of_peer(w.agent));
-				auto pi = m_peers.find(w.agent);
-				if(pi == m_peers.end())
-					return "try_input: your agent's peer is gone";
-				ss_ why;
-				try_input(pi->second, w.agent, st.arg, [&](const ss_ &s){
-					why = s; });
-				if(!why.empty())
-					return "try_input: "+why;
-			}
-			w.k++;
-		}
-		return "";
-	}
-
-	// A step that could not run: the run ends there (on the next tick)
-	void play_stop(const ss_ &why)
-	{
-		m_play.note = "steps["+itos(m_play.k)+"] did not run: "+why;
-		m_play.k = m_play.steps.size();
-	}
-
-	void play_go()
-	{
-		const ss_ why = play_next();
-		if(!why.empty())
-			play_stop(why);
-	}
-
-	// A picture step: the server's camera's own view, the player's screen,
-	// [KIT_PLAY_PICTURE_UI] its UI laid out at the picture's size and drawn
-	// over it (client_lua/module.lua's VIEW, magic.picture_ui()); now, or
-	// (the flat picture) once its loading settled
-	void play_picture_ask(const PlayStep &st)
-	{
-		PlayWait &w = m_play;
-		std::random_device rd;
-		char id[24];
-		snprintf(id, sizeof id, "%08x%08x", rd(), rd());
-		const int64_t now = interface::os::time_us();
-		ViewWait &v = m_view_waits[id];
-		v.agent = w.agent;
-		v.account = m_cam.play;
-		v.session = session_of_peer(m_cam.peer);
-		v.since = now;
-		v.deadline = w.deadline;
-		v.camera = true;
-		v.run = w.id;
-		json::Value view = json::object();
-		view.set("w", (int64_t)st.wh[0]);
-		view.set("h", (int64_t)st.wh[1]);
-		if(!st.settle)
-			view.set("at", (int64_t)0);
-		v.what.push_back(itos(st.wh[0])+"x"+itos(st.wh[1])+" "+view_what(view));
-		v.key.push_back("");
-		v.png.resize(1);
-		v.why.resize(1);
-		v.early.resize(1);
-		v.q = json::object();
-		v.q.set("id", ss_(id));
-		v.q.set("views", json::array().append(view));
-		PlayPicture pp;
-		pp.step = w.k;
-		pp.t = std::round((now - w.since) / 10000.0) / 100;
-		pp.wh[0] = st.wh[0];
-		pp.wh[1] = st.wh[1];
-		w.pics.push_back(pp);
-		w.view = id;
-		camera_send(v);
-	}
-
-	// A picture step's picture come (or why not): the next steps
-	void play_picture(const ViewWait &v, const ss_ &late)
-	{
-		if(m_play.id != v.run || m_play.pics.empty())
-			return;
-		PlayPicture &pp = m_play.pics.back();
-		pp.png = v.png[0];
-		pp.why = !pp.png.empty() ? ss_() : !v.why[0].empty() ? v.why[0] : late;
-		pp.early = v.early[0];
-		m_play.view.clear();
-		m_play.k++;
-		play_go();
-	}
-
-	// An emit while play_input runs, in its session
-	void play_fired(const Entity &e, const ss_ &output, const json::Value &value,
-			const ss_ &by)
-	{
-		const ss_ key = itos(e.id)+":"+output;
-		for(const ss_ &m : m_cam.mute){
-			if(m == output || m == key){
-				m_cam.muted++;
-				return;
-			}
-		}
-		const ss_ v = value.is_null() ? ss_() : value.is_string() ?
-				value.as_string() : value.stringify();
-		const double t = std::round((interface::os::time_us() - m_play.since) /
-				10000.0) / 100;
-		// The same entity's output again (one emitted every tick filled the
-		// list): counted on its first entry
-		auto it = m_cam.event_at.find(key);
-		if(it != m_cam.event_at.end()){
-			json::Value &o = m_cam.events[it->second];
-			o.set("count", json::jint(o, "count") + 1);
-			o.set("last_value", v.substr(0, 100));
-			o.set("last_t", t);
-			return;
-		}
-		if(m_cam.events.size() >= 40)
-			return;
-		json::Value o = json::object();
-		o.set("id", (int64_t)e.id);
-		o.set("name", e.name);
-		o.set("output", output);
-		if(!v.empty())
-			o.set("value", v.substr(0, 100));
-		o.set("t", t);
-		o.set("count", (int64_t)1);
-		if(!by.empty())
-			o.set("by", by == "player:"+itos(m_cam.rec_player) ? ss_("you") : by);
-		m_cam.event_at[key] = m_cam.events.size();
-		m_cam.events.append(o);
-	}
-
-	// A keys step's commands run ("event kit_play_done <id>_<step>", the last
-	// of them): its actions let go, the next steps
-	void on_play_done(const network::Packet &packet)
-	{
-		if(packet.sender != m_cam.peer || m_play.id.empty() ||
-				m_play.k >= m_play.steps.size() ||
-				packet.data != m_play.id+"_"+itos(m_play.k))
-			return;
-		for(const ss_ &n : m_play.steps[m_play.k].actions)
-			on_action(network::Packet(m_cam.peer, "kit:action", n+" 0"));
-		m_play.k++;
-		play_go();
-	}
-
-	// play_input's end: its actions let go, its answer and its pictures
-	void play_finish(const ss_ &note, bool failed = false)
-	{
-		const PlayWait w = m_play;
-		m_play = PlayWait();
-		m_cam.rec = false;
-		if(!w.view.empty())
-			m_view_waits.erase(w.view);
-		if(w.k < w.steps.size())
-			for(const ss_ &n : w.steps[w.k].actions)
-				on_action(network::Packet(m_cam.peer, "kit:action", n+" 0"));
-		for(const ss_ &n : w.actions)
-			on_action(network::Packet(m_cam.peer, "kit:action", n+" 0"));
-		json::Value r = play_body();
-		double d = 0;
-		for(unsigned k = 0; k < 3 && r.get("pos").is_array(); k++)
-			d += std::pow(r.get("pos").at(k).as_number() - w.from[k], 2);
-		json::Value from = json::array();
-		for(int k = 0; k < 3; k++)
-			from.append(w.from[k]);
-		r.set("from", from);
-		r.set("moved", std::round(std::sqrt(d) * 100) / 100);
-		r.set("events", m_cam.events);
-		if(m_cam.muted)
-			r.set("muted", m_cam.muted);
-		m_cam.events = json::array();
-		m_cam.event_at.clear();
-		m_cam.used = interface::os::time_us();
-		// The pictures in step order, each one's step and time (s from the
-		// start, as it was asked: drawn a few frames after)
-		json::Value pl = json::array();
-		sv_<ss_> pngs;
-		bool early = false;
-		for(const PlayPicture &pp : w.pics){
-			json::Value o = json::object();
-			o.set("step", (int64_t)pp.step);
-			o.set("t", pp.t);
-			o.set("width", (int64_t)pp.wh[0]);
-			o.set("height", (int64_t)pp.wh[1]);
-			if(pp.png.empty()){
-				o.set("none", pp.why.empty() ? ss_("the run ended first") : pp.why);
-			} else {
-				pngs.push_back(pp.png);
-				if(pp.early)
-					o.set("early", true);
-				early = early || pp.early;
-			}
-			pl.append(o);
-		}
-		if(pl.size())
-			r.set("pictures", pl);
-		const ss_ secs = json::Value(w.secs).stringify();
-		ss_ text = (w.flat ? "Played "+secs+" s" : "Played "+itos(w.steps.size())+
-				" steps in "+secs+" s of keys and waits")+(note.empty() ? ss_() :
-				" ("+note+")")+": "+r.stringify();
-		log_i(MODULE, "The server's camera played: %s", cs(text.substr(0, 300)));
-		if(!pngs.empty())
-			text += "\nThe server's camera drew its pictures (your body's screen) "
-					"in step order: pictures says each one's step and t"+ss_(early ?
-					"; early: drawn before its loading settled, far parts may be "
-					"missing" : "")+".";
-		mcp_answer(w.agent, text, failed, pngs);
-	}
-
-	// A play_input waiting answered: why it ends
-	void play_wait_end(const ss_ &why)
-	{
-		if(m_play.id.empty())
-			return;
-		m_cam.rec = false;
-		if(!m_play.view.empty())
-			m_view_waits.erase(m_play.view);
-		mcp_answer(m_play.agent, "No answer: "+why, true);
-		m_play = PlayWait();
-	}
-
-	// Its body given back: the camera still again where it was
-	void play_end(const ss_ &why)
-	{
-		if(m_cam.play.empty())
-			return;
-		log_i(MODULE, "The server's camera plays for %s's agent no more: %s",
-				cs(m_cam.play), cs(why));
-		play_wait_end(why);
-		m_cam.play.clear();
-		m_cam.play_agent = 0;
-		const size_t cam = m_cam.peer;
-		if(!cam)
-			return;
-		const uint64_t sid = session_of_peer(cam);
-		ss_ scene, name;
-		double pos[3] = {0, 0, 0};
-		{
-			SessionScope sc(*this, sid);
-			auto pi = m_peers.find(cam);
-			if(pi == m_peers.end())
-				return;
-			scene = pi->second.scene;
-			name = pi->second.name;
-			for(int k = 0; k < 3; k++)
-				pos[k] = pi->second.pos[k];
-			leave_round(cam, false);
-			drop_guest(name);
-		}
-		set_peer(cam, accounts::CAMERA_NAME, app_scene(scene, sid), pos[0],
-				pos[1], pos[2]);
-	}
-
-	ss_ agent_state(const Peer &p, const json::Value &a, bool &failed)
-	{
-		json::Value s = json::object(), scenes = json::array();
-		// [SERVER_VERSION_SHOWN]
-		s.set("buildat_version", ss_(BUILDAT_VERSION));
-		s.set("running", m_session.running);
-		s.set("scene", p.scene);
-		// [VOICE_CHAT] who is talking now (an agent hears nothing)
-		json::Value talking = json::array();
-		voice::access(m_server, [&](voice::Interface *v){
-			for(const ss_ &n : v->talking())
-				talking.append(n);
-		});
-		s.set("voice_talking", talking);
-		// [KIT_AGENT_VISUALS] its entity (a parent as 0 is)
-		s.set("scene_id", (int64_t)scene_entity(p.scene));
-		// [KIT_SCENE_TREE] each before those under it; under: the scene
-		// each is under
-		json::Value under = json::object();
-		const json::Value tree = scene_tree();
-		for(unsigned i = 0; i < tree.size(); i++){
-			scenes.append(tree.at(i).get("name"));
-			if(!jstr(tree.at(i), "up").empty())
-				under.set(jstr(tree.at(i), "name"), tree.at(i).get("up"));
-		}
-		s.set("scenes", scenes);
-		if(under.size())
-			s.set("scenes_under", under);
-		s.set("can_make_scenes", (bool)m_host.make_scene);
-		// [KIT_AGENT_VISUALS] where each scene's controls, rules and
-		// environment come from: its own, a scene's it is under, the root's
-		// or none
-		json::Value from = json::object();
-		auto source = [&](uint64_t holder, const ss_ &scene) -> ss_ {
-			auto h = m_entities.find(holder);
-			if(!holder || h == m_entities.end())
-				return "none";
-			auto up = m_entities.find(h->second.parent);
-			if(h->second.parent == 1 || up == m_entities.end())
-				return "root";
-			return up->second.name == scene ? ss_("own") : up->second.name;
-		};
-		for(unsigned i = 0; i < tree.size(); i++){
-			const ss_ name = jstr(tree.at(i), "name");
-			json::Value f = json::object();
-			uint64_t holder = 0;
-			scene_instance("kit/controls", name, &holder);
-			f.set("controls", source(holder, name));
-			holder = 0;
-			scene_instance("kit/game_rules", name, &holder);
-			f.set("rules", source(holder, name));
-			holder = 0;
-			env_of(name, &holder);
-			f.set("environment", source(holder, name));
-			from.set(name, f);
-		}
-		s.set("scenes_from", from);
-		// The default round: Running or Ended (Stop), a kit/lobby's players'
-		// states (lobby, playing, over); the arenas' rounds beside it
-		json::Value round = json::object(), lobby = json::object();
-		round.set("state", m_session.running ? "Running" : "Ended");
-		if(m_session.running && !m_session.by.empty())
-			round.set("by", m_session.by);
-		std::map<uint64_t, ss_> named;
-		for(auto &pp : m_peers)
-			if(pp.second.player)
-				named[pp.second.player] = pp.second.name;
-		for(auto &e : m_entities)
-			for(const Instance &in : e.second.comps){
-				const json::Value &st = in.state.get("states");
-				if(in.type != LOBBY_TYPE || !in.disabled.empty() || !st.is_object())
-					continue;
-				for(json::Iterator it(st); it; ++it){
-					const ss_ k = it.key();
-					const uint64_t pl = k.compare(0, 7, "player:") == 0 ?
-							(uint64_t)atoll(k.c_str() + 7) : 0;
-					if((*it).is_string())
-						lobby.set(named.count(pl) ? named[pl] : k, *it);
-				}
-			}
-		ss_ phase = m_session.running ? "playing" : "ended";
-		if(m_session.running && lobby.size()){
-			bool playing = false, over = false;
-			for(json::Iterator it(lobby); it; ++it){
-				playing = playing || (*it).as_string() == "playing";
-				over = over || (*it).as_string() == "over";
-			}
-			phase = playing ? "playing" : over ? "over" : "lobby";
-		}
-		round.set("phase", phase);
-		if(lobby.size())
-			round.set("lobby", lobby);
-		// [KIT_BODY_VARS] the bodies with c:body_var's values, by their by
-		json::Value bodies = json::object();
-		for(auto &bp : m_bodies){
-			auto pp = m_peers.find(bp.first);
-			if(!bp.second.vars.size() || pp == m_peers.end() || !pp->second.player)
-				continue;
-			json::Value o = json::object();
-			o.set("name", pp->second.name);
-			o.set("vars", bp.second.vars);
-			bodies.set("player:"+itos(pp->second.player), o);
-		}
-		if(bodies.size())
-			round.set("bodies", bodies);
-		// [MUSIC_SYNTH] what each player hears
-		json::Value music = json::object();
-		for(auto &pp : m_peers){
-			json::Value h = pp.second.player ? music_heard(pp.second) :
-					json::null();
-			if(!h.is_null())
-				music.set("player:"+itos(pp.second.player), h);
-		}
-		if(music.size())
-			round.set("music", music);
-		int64_t rounds = 0;
-		for(auto &gs : m_sessions)
-			rounds += !gs.second->draft && !gs.second->bench;
-		if(rounds)
-			round.set("arena_rounds", rounds);
-		s.set("round", round);
-		// [KIT_AGENT_NEXT_1] 2: the session it is in: the main round or its
-		// draft
-		{
-			GameSession *gs = active_session();
-			json::Value se = json::object();
-			se.set("id", (int64_t)m_active);
-			se.set("kind", ss_(!gs ? "main" : gs->bench ? "bench" : gs->draft ?
-					"draft" : "game"));
-			se.set("where", session_where(m_active));
-			s.set("session", se);
-		}
-		// [WB_RENAME_LEFTOVERS] list_aitta's game filter, as kit:edit_state's
-		if(!m_host.project.empty())
-			s.set("game", game_of(author_of(p)));
-		// [KIT_AGENT_VISUALS] the save it is
-		if(!m_host.project.empty())
-			s.set("save", m_host.project);
-		s.set("undo", (int64_t)m_undo[p.name].size());
-		// [KIT_GENERATORS] (4z37f) the generators and their last runs
-		const json::Value gens = generators_json(a.get("scene").is_string() ?
-				a.get("scene").as_string() : ss_("*"));
-		if(gens.size())
-			s.set("generators", gens);
-		// [KIT_AGENT_FEEDBACK_1117] 10: only a scene's, some ids' or a type's
-		// entities; state false: no component's state
-		const json::Value &fs = a.get("scene"), &fi = a.get("ids"),
-				&ft = a.get("type");
-		const bool with_state = !a.get("state").is_false();
-		std::set<uint64_t> ids;
-		for(unsigned i = 0; fi.is_array() && i < fi.size(); i++)
-			if(fi.at(i).is_number())
-				ids.insert((uint64_t)fi.at(i).as_number());
-		failed = true;
-		if(!fi.is_undefined() && (!fi.is_array() || fi.size() > 1000))
-			return "ids: a list of entity ids, 1000 at most";
-		// ([KIT_ROOT_EDIT] scene "": the app root's)
-		if(!fs.is_undefined() && (!fs.is_string() || (!fs.as_string().empty() &&
-				!scene_entity(fs.as_string()))))
-			return "scene: no scene named "+fs.stringify().substr(0, 80)+
-					" (get_state's scenes; \"\": the app root's)";
-		if(!ft.is_undefined() && !ft.is_string())
-			return "type: a type's name (kit/part, local/...)";
-		failed = false;
-		json::Value es = authored_json(true).get("entities"), kept = json::array();
-		for(unsigned i = 0; i < es.size(); i++){
-			const uint64_t id = (uint64_t)json::jint(es.at(i), "id", 0);
-			auto it = m_entities.find(id);
-			ss_ sc;
-			const bool in_scene = it != m_entities.end() &&
-					scene_of(it->second, &sc);
-			const bool root = it != m_entities.end() && on_root(it->second);
-			if((fi.is_array() && !ids.count(id)) || (fs.is_string() &&
-					(it == m_entities.end() || !(fs.as_string().empty() ? root :
-					(it->second.kind == "scene" && it->second.name ==
-					fs.as_string()) || (in_scene && sc == fs.as_string())))))
-				continue;
-			// [KIT_ROOT_EDIT] the app root's marked: every scene's
-			if(root)
-				es[i].set("app_root", true);
-			json::Value &cs_ = es[i]["components"];
-			bool typed = !ft.is_string();
-			for(unsigned c = 0; c < cs_.size(); c++)
-				typed = typed || jstr(cs_.at(c), "type") == ft.as_string();
-			if(!typed)
-				continue;
-			for(unsigned c = 0; with_state && m_session.running &&
-					it != m_entities.end() && c < cs_.size() &&
-					c < it->second.comps.size(); c++)
-				cs_[c].set("state", it->second.comps[c].state);
-			// [KIT_ZONE_SHAPES] a zone's kind and shape
-			for(unsigned c = 0; it != m_entities.end() && it->second.has_pos &&
-					c < cs_.size() && c < it->second.comps.size(); c++)
-				if(!m_types[it->second.comps[c].type].zone.empty())
-					cs_[c].set("zone", zone_json(it->second, it->second.comps[c]));
-			// [KIT_ENV_INHERIT] a scene's environment's parameters from above
-			for(unsigned c = 0; it != m_entities.end() && c < cs_.size() &&
-					c < it->second.comps.size(); c++){
-				const json::Value inh = env_inherited(it->second,
-						it->second.comps[c]);
-				if(inh.size())
-					cs_[c].set("inherited", inh);
-			}
-			kept.append(es.at(i));
-		}
-		s.set("entities", kept);
-		return s.stringify();
-	}
-
-	ss_ agent_types(const ss_ &type, bool &failed)
-	{
-		if(!type.empty()){
-			if(!m_palette.count(type)){
-				failed = true;
-				return "No type \""+type.substr(0, 64)+"\" in the palette";
-			}
-			json::Value o = json::object();
-			const json::Value &d = m_types[type].decl;
-			o.set("type", type);
-			for(const char *k : {"about", "params", "inputs", "outputs",
-					"no_position", "component", "root", "single", "player",
-					"zone"})
-				if(!d.get(k).is_undefined())
-					o.set(k, d.get(k));
-			o.set("addable", addable(type));
-			// [KIT_CUSTOM_TYPES] the project's own (get_type, put_type)
-			if(m_local_types.count(type))
-				o.set("custom", true);
-			return o.stringify();
-		}
-		json::Value list = json::array();
-		for(const ss_ &t : m_palette){
-			const json::Value &about = m_types[t].decl.get("about");
-			json::Value o = json::object();
-			o.set("type", t);
-			o.set("group", jstr(about, "group"));
-			o.set("what", jstr(about, "what"));
-			if(m_local_types.count(t))
-				o.set("custom", true);
-			list.append(o);
-		}
-		return list.stringify();
-	}
-
-	// The reads ("=..." tools): what the account's editor shows, of its
-	// session and the agent's scene
-	ss_ agent_read(Peer &p, size_t peer, const ss_ &op, const json::Value &a,
-			bool &failed)
-	{
-		// [KIT_AGENT_NEXT_1] 2: from a draft, the main round's
-		if(op == "=state" && a.get("main").is_true() && m_active){
-			SessionScope sc(*this, 0);
-			return agent_state(p, a, failed);
-		}
-		WorldScope ws(m_w, world_named(p.scene));
-		uint64_t id = 0;
-		const json::Value &iv = a.get("id");
-		const bool id_ok = iv.is_number() && iv.as_number() >= 1 &&
-				iv.as_number() <= 9e15 && iv.as_number() == std::floor(iv.as_number());
-		if(id_ok)
-			id = (uint64_t)iv.as_number();
-		if(op == "=state")
-			return agent_state(p, a, failed);
-		// [KIT_AGENT_NEXT_1] 2, 3b
-		if(op == "=checkpoints")
-			return checkpoint_list();
-		if(op == "=diff")
-			return agent_diff(a, failed);
-		if(op == "=playtest")
-			return playtest_report(failed);
-		if(op == "=types")
-			return agent_types(jstr(a, "type"), failed);
-		// [KIT_PROJECT_EXPORT]
-		// [KIT_SCENE_PACKAGES] and =export_scene, one scene's
-		if(op == "=export" || op == "=export_scene"){
-			sv_<std::pair<ss_, ss_>> files;
-			ss_ why;
-			failed = op == "=export" ? !project_files(p, files, why) :
-					!scene_files(author_of(p), jstr(a, "scene").empty() ? p.scene :
-					jstr(a, "scene").substr(0, 64), files, why);
-			if(failed)
-				return "Refused: "+why;
-			json::Value o = json::object(), t = json::object(),
-					b = json::object();
-			for(auto &f : files)
-				if(f.first == "edits.bin" || f.first.compare(0, 9, "textures/") == 0)
-					b.set(f.first, base64(f.second));
-				else
-					t.set(f.first, f.second);
-			o.set("game", m_host.project);
-			o.set("files", t);
-			o.set("base64", b);
-			// [KIT_API_1] (item 10) as a publish's
-			const ss_ w = pub_experimental(files);
-			if(!w.empty())
-				o.set("warning", w);
-			return o.stringify();
-		}
-		if(op == "=projects" || op == "=copy_project" ||
-				op == "=rename_project"){
-			bool admin = false;
-			account_of(peer, &admin);
-			const ss_ what = op == "=projects" ? "list" :
-					op == "=copy_project" ? "copy" : "rename";
-			json::Value out = json::object();
-			ss_ why = !admin ? "the games are an admin's: an admin token's "
-					"(an admin's account, its scope Admin)" : !m_host.projects ?
-					"this app has no games" : "";
-			{
-				// [KIT_EDIT_TICK] a copy of this game has its last edits
-				SessionScope sc(*this, 0);
-				save_authored(true);
-			}
-			failed = !why.empty() || !m_host.projects(what, a, out, why);
-			log_i(MODULE, "%s: %s %s: %s", cs(p.name), cs(what),
-					cs(a.stringify().substr(0, 200)), failed ? cs("refused, "+why) :
-					"done");
-			return failed ? "Refused: "+why : out.stringify();
-		}
-		if(op == "=type"){
-			json::Value o = json::object();
-			ss_ why;
-			if(!get_local(local_name(jstr(a, "type")), o, why)){
-				failed = true;
-				return why;
-			}
-			return o.stringify();
-		}
-		if(op == "=publish_log")
-			return agent_publish_log(peer, failed);
-		if(op == "=guide"){
-			// [KIT_AGENT_VISUALS]
-			const ss_ topic = jstr(a, "topic");
-			if(topic == "visuals")
-				return agent_visuals();
-			if(topic == "music")
-				return agent_music();
-			if(!topic.empty()){
-				failed = true;
-				return "topic: \"visuals\", \"music\" or none (the main guide)";
-			}
-			return agent_guide(p.name, true);
-		}
-		// [MUSIC_SYNTH]
-		if(op == "=music"){
-			ss_ text = jstr(a, "text");
-			if(a.get("entity").is_number()){
-				auto it = m_entities.find((uint64_t)a.get("entity").as_number());
-				const Instance *in = it == m_entities.end() ? nullptr :
-						music_of(it->second);
-				if(!in){
-					failed = true;
-					return "entity: a kit/music's id";
-				}
-				text = jstr(in->params, "song");
-			}
-			ss_ why;
-			auto song = interface::jam::parse(text, &why);
-			if(!song){
-				failed = true;
-				return text.empty() ? "entity or text: a song" : why;
-			}
-			const double sec = a.get("seconds").is_number() ?
-					a.get("seconds").as_number() : 0;
-			if(!(sec >= 0 && sec <= 120)){
-				failed = true;
-				return "seconds: 0...120";
-			}
-			// simplified: rendered on Kit's thread, the round waiting
-			// (~33 ms a second of music); a worker thread is the upgrade
-			// if agents analyze while others play
-			const interface::jam::Info info = interface::jam::info(*song);
-			const double whole = (double)info.end / interface::jam::RATE + 0.1;
-			ss_ out = interface::jam::analyze(*song, sec > 0 ? sec :
-					std::min(whole, 120.0), jstr(a, "mood"), jstr(a, "track"));
-			failed = out.compare(0, 9, "{\"error\":") == 0;
-			return out;
-		}
-		if(op == "=goals"){
-			json::Value w = agent_goals();
-			level_warnings(w);
-			return w.stringify();
-		}
-		if(op == "=history")
-			return agent_history(a, failed);
-		if(op == "=session")
-			return agent_session(a, failed);
-		if(op == "=voxels")
-			return agent_get_voxels(p, a, failed);
-		if(op == "=ground")
-			return agent_get_ground(p, a, failed);
-		if(op == "=links"){
-			if(!iv.is_undefined() && !id_ok){
-				failed = true;
-				return "id: an entity's";
-			}
-			auto takes = [&](uint64_t to, const ss_ &input){
-				auto e = m_entities.find(to);
-				for(size_t c = 0; e != m_entities.end() && c < e->second.comps.size(); c++){
-					auto t = m_types.find(e->second.comps[c].type);
-					if(t != m_types.end() && t->second.in_types.count(input))
-						return t->second.in_types.at(input);
-				}
-				return ss_("?");
-			};
-			json::Value out = json::array();
-			for(auto &x : m_entities){
-				if(!authored(x.second))
-					continue;
-				for(size_t c = 0; c < x.second.comps.size(); c++){
-					const Instance &in = x.second.comps[c];
-					auto t = m_types.find(in.type);
-					for(const Link &l : in.links){
-						if(id && x.first != id && l.to != id)
-							continue;
-						json::Value o = json::object();
-						o.set("id", (int64_t)x.first);
-						o.set("comp", (int64_t)c);
-						o.set("output", l.output);
-						o.set("to", (int64_t)l.to);
-						// [KIT_SCENE_PACKAGES] by name, in the player's scene
-						if(!l.name.empty())
-							o.set("to_name", l.name);
-						o.set("input", l.input);
-						o.set("sends", t != m_types.end() &&
-								t->second.out_types.count(l.output) ?
-								t->second.out_types.at(l.output) : ss_("?"));
-						o.set("takes", takes(l.to, l.input));
-						out.append(o);
-					}
-				}
-			}
-			return out.stringify();
-		}
-		if(op == "=log"){
-			auto it = m_logs.find(id);
-			if(!id_ok || (!m_entities.count(id) && it == m_logs.end())){
-				failed = true;
-				return "id: an entity's";
-			}
-			json::Value lines = json::array();
-			for(size_t i = 0; it != m_logs.end() && i < it->second.size(); i++)
-				lines.append(it->second[i]);
-			return lines.stringify();
-		}
-		if(op == "=events"){
-			std::deque<std::pair<ss_, ss_>> q;
-			{
-				std::lock_guard<std::mutex> lock(m_agent_box->m);
-				auto it = m_agent_box->later.find(peer);
-				if(it != m_agent_box->later.end()){
-					q.swap(it->second);
-					m_agent_box->later.erase(it);
-				}
-			}
-			json::Value out = json::array();
-			for(auto &e : q){
-				json::Value o = json::object();
-				o.set("event", e.first);
-				const json::Value v = e.first == "warning" ? json::Value() :
-						json::load_string(e.second.c_str());
-				if(v.is_undefined())
-					o.set("text", e.second);
-				else
-					o.set("data", v);
-				out.append(o);
-			}
-			return out.stringify();
-		}
-		if(op == "=prefabs"){
-			const ss_ name = jstr(a, "prefab");
-			if(!name.empty()){
-				const json::Value *pf = m_prefab_palette.count(name) ?
-						prefab(name) : nullptr;
-				if(!pf){
-					failed = true;
-					return "No prefab \""+name.substr(0, 130)+"\" in the palette";
-				}
-				json::Value o = json::object(), v = json::object();
-				o.set("prefab", name);
-				for(const char *k : {"version", "group", "entities"})
-					if(!pf->get(k).is_undefined())
-						o.set(k, pf->get(k));
-				const json::Value &vx = pf->get("voxels");
-				for(const char *k : {"at", "size", "air"})
-					if(vx.is_object() && !vx.get(k).is_undefined())
-						v.set(k, vx.get(k));
-				if(vx.is_object())
-					o.set("voxels", v);
-				return o.stringify();
-			}
-			const ss_ author = prefab_author(p);
-			std::map<ss_, int64_t> copies;
-			for(auto &e : m_entities)
-				if(authored(e.second) && is_root(e.second))
-					copies[jstr(e.second.prefab, "of")]++;
-			json::Value out = json::array();
-			for(const ss_ &n : m_prefab_palette){
-				const json::Value *pf = prefab(n);
-				if(!pf)
-					continue;
-				json::Value o = json::object();
-				o.set("prefab", n);
-				o.set("version", json::jint(*pf, "version", 1));
-				o.set("entities", (int64_t)pf->get("entities").size());
-				o.set("copies", copies[n]);
-				if(pf->get("group").is_string())
-					o.set("group", pf->get("group"));
-				if(pf->get("voxels").is_object())
-					o.set("voxels", pf->get("voxels").get("size"));
-				if(!author.empty() && jstr(*pf, "package").empty() &&
-						n.compare(0, author.size() + 1, author+"/") == 0)
-					o.set("own", true);
-				out.append(o);
-			}
-			return out.stringify();
-		}
-		if(op == "=items"){
-			json::Value out = json::object();
-			for(auto &it : m_item_types)
-				out.set(it.first, it.second);
-			return out.stringify();
-		}
-		if(op == "=voxel_types"){
-			const json::Value all = voxel_palette();
-			json::Value out = json::array();
-			for(unsigned i = 0; i < all.size(); i++){
-				json::Value o = json::object();
-				for(const char *k : {"name", "kind", "solid", "transparent",
-						"light", "top", "bottom"})
-					if(!all.at(i).get(k).is_undefined())
-						o.set(k, all.at(i).get(k));
-				// [KIT_TEXTURE_DESIGNER] a builder's type's texture, to edit
-				if(!all.at(i).get("author").is_undefined())
-					o.set("texture", all.at(i).get("texture"));
-				out.append(o);
-			}
-			return out.stringify();
-		}
-		// [KIT_AGENT_NEXT_2] 6
-		if(op == "=sounds"){
-			const ss_ one = jstr(a, "sound");
-			if(!one.empty()){
-				auto it = m_sounds.find(one);
-				json::Value t;
-				ss_ why;
-				if(it == m_sounds.end() || !blip_unpack(jstr(it->second, "params"),
-						t, why)){
-					failed = true;
-					return it == m_sounds.end() ? "No sound "+one.substr(0, 129) :
-							"Its params: "+why;
-				}
-				return t.stringify();
-			}
-			json::Value out = json::array();
-			for(auto &it : m_sounds){
-				json::Value o = json::object();
-				o.set("name", it.first);
-				for(const char *k : {"author", "version", "params", "package"})
-					if(!it.second.get(k).is_undefined())
-						o.set(k, it.second.get(k));
-				out.append(o);
-			}
-			return out.stringify();
-		}
-		// [KIT_TEXTURE_DESIGNER]
-		if(op == "=textures"){
-			// The designer's presets at seed 1 (weave.preset(name, 1))
-			static const char *const PRESETS[][2] = {
-				{"grass", "weave1:00000g4l2936b99n4kgq97veq0mo1bsdefv00c1399f5aga3bl765"},
-				{"dirt", "weave1:00000g7akpb5if134kgq98qraegb2a9f2fv00dl399f5aga3bl5j5"},
-				{"stone", "weave1:00000g8f2s36iqrf4kgq94qjak9u3dfdefvaee238pgta38ebv2n5"},
-				{"cobble", "weave1:04000g8b2c16eqbd4gga9164omeo272f2fv00ae2asf5k3gfl8005"},
-				{"bricks", "weave1:01000g9ei997idp5ctftn164omhu172f2fv008r3ahf544d9d8005"},
-				{"planks", "weave1:03000ga6u9v8an9n58dp9164omd52a9f2ub00783ahacgtbma2005"},
-				{"sand", "weave1:00000gdfhs7c7bbn4kgq9a72qul415ff2nv00ae399f5aga3bl404"},
-				{"regolith", "weave1:00000g9b4s37esrd4kgq94uiqabi3bsdefv00n8399f5aga3bl8p5"},
-				{"metal", "weave1:02000g9vad78f3sl5kmb5164om5513sf2pi00421ah00003vqg006"},
-				{"ice", "weave1:00000g8vgure7svp4kgq9164om552i82tfvvv4f38pgta38ebv005"},
-			};
-			const ss_ one = jstr(a, "texture");
-			if(!one.empty()){
-				auto it = m_weaves.find(one);
-				const ss_ recipe = it != m_weaves.end() ? jstr(it->second,
-						"recipe") : weave_texture_ok(one) ? "weave1:"+one.substr(23) :
-						one;
-				json::Value t;
-				failed = !weave_unpack(recipe, &t);
-				return failed ? "No recipe texture "+one.substr(0, 129) :
-						t.stringify();
-			}
-			json::Value out = json::object(), up = json::array(),
-					rs = json::array(), ps = json::object();
-			for(const ss_ &t : m_textures)
-				up.append(t);
-			for(auto &it : m_weaves){
-				json::Value o = json::object();
-				o.set("name", it.first);
-				o.set("version", it.second.get("version"));
-				o.set("recipe", it.second.get("recipe"));
-				o.set("texture", weave_texture(jstr(it.second, "recipe")));
-				rs.append(o);
-			}
-			for(auto &pr : PRESETS)
-				ps.set(pr[0], ss_(pr[1]));
-			out.set("uploads", up);
-			out.set("recipes", rs);
-			out.set("presets", ps);
-			return out.stringify();
-		}
-		failed = true;
-		return "No read "+op;
-	}
-
-	// get_voxels: a box's voxels as characters, a key of them to names
-	ss_ agent_get_voxels(const Peer &p, const json::Value &a, bool &failed)
-	{
-		static const int64_t MAX_CELLS = 4096;
-		static const char KEYS[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP"
-				"QRSTUVWXYZ0123456789";
-		failed = true;
-		int at[3], n[3];
-		const json::Value &aj = a.get("at"), &nj = a.get("size");
-		for(unsigned k = 0; k < 3; k++){
-			if(!aj.is_array() || aj.size() != 3 || !aj.at(k).is_number() ||
-					std::fabs(aj.at(k).as_number()) > MAX_COORD)
-				return "at: three whole numbers within "+itos((int)MAX_COORD);
-			if(!nj.is_array() || nj.size() != 3 || !nj.at(k).is_number() ||
-					nj.at(k).as_number() < 1 || nj.at(k).as_number() > MAX_CELLS)
-				return "size: three whole numbers 1 or more";
-			at[k] = (int)std::floor(aj.at(k).as_number());
-			n[k] = (int)nj.at(k).as_number();
-		}
-		if((int64_t)n[0] * n[1] * n[2] > MAX_CELLS)
-			return "size: "+itos(MAX_CELLS)+" cells at most";
-		auto si = m_host.scenes.find(p.scene);
-		if(si == m_host.scenes.end())
-			return "not in a scene of the app's";
-		std::map<ss_, char> key = {{"air", '.'}};
-		json::Value layers = json::array();
-		bool any = false;
-		// [KIT_AGENT_VISUALS] the sections it reads loaded (generated), as a
-		// player near them would, MAX_LOADS a call (each takes a moment)
-		static const int MAX_LOADS = 8;
-		const World *pw = world_named(p.scene);
-		const bool may_load = !(pw && pw->world_scene && pw->wp.none());
-		std::set<std::tuple<int, int, int>> tried;
-		int loads = 0, unloaded = 0, generating = 0;
-		voxelworld::access(m_server, si->second, [&](voxelworld::Instance *w){
-			any = true;
-			const interface::VoxelFormat &f = w->get_voxel_reg()->get_format();
-			for(int y = 0; y < n[1]; y++){
-				json::Value rows = json::array();
-				for(int z = 0; z < n[2]; z++){
-					ss_ row;
-					for(int x = 0; x < n[0]; x++){
-						const pv::Vector3DInt32 q(at[0] + x, at[1] + y, at[2] + z);
-						const pv::Vector3DInt16 sp = section_of(w, q);
-						if(may_load && !loaded(w, q) && loads < MAX_LOADS &&
-								sp.getY() >= WORLD_SECTION_Y0 &&
-								sp.getY() <= WORLD_SECTION_Y1 &&
-								tried.insert(std::make_tuple(sp.getX(), sp.getY(),
-								sp.getZ())).second){
-							if(!hm_section(w, q) && !loaded(w, q))
-								w->load_or_generate_section(sp);
-							loads++;
-						}
-						char ch = '?';
-						const interface::VoxelDefinition *d = !loaded(w, q) ?
-								nullptr : w->get_voxel_reg()->get(
-								f.id.get(w->get_voxel(q, true).data));
-						// [KIT_SCENES_EMPTY_CELL] id 0, nameless: loaded and
-						// not generated yet ("?" as unloaded is)
-						if(d && d->name.block_name.empty()){
-							d = nullptr;
-							generating++;
-						}
-						if(d){
-							const ss_ &name = d->name.block_name;
-							auto ki = key.find(name);
-							if(ki != key.end()){
-								ch = ki->second;
-							} else if(key.size() - 1 < sizeof KEYS - 1){
-								ch = KEYS[key.size() - 1];
-								key[name] = ch;
-							} else {
-								ch = '*';
-							}
-						}
-						unloaded += ch == '?';
-						row += ch;
-					}
-					rows.append(row);
-				}
-				layers.append(rows);
-			}
-		});
-		if(!any)
-			return "the scene has no voxels";
-		failed = false;
-		json::Value o = json::object(), from = json::array(), size = json::array(),
-				names = json::object();
-		for(int k = 0; k < 3; k++){
-			from.append((int64_t)at[k]);
-			size.append((int64_t)n[k]);
-		}
-		for(auto &k : key)
-			names.set(ss_(1, k.second), k.first);
-		if(key.size() - 1 >= sizeof KEYS - 1)
-			names.set("*", "another voxel (more than "+itos(sizeof KEYS - 1)+
-					" in the box)");
-		o.set("at", from);
-		o.set("size", size);
-		o.set("key", names);
-		o.set("layers", layers);
-		if(loads)
-			o.set("sections_loaded", (int64_t)loads);
-		if(unloaded)
-			o.set("not_loaded", itos(unloaded)+" cells (\"?\"): "+(generating ?
-					ss_("being generated; ask again in a moment") : !may_load ?
-					ss_("the scene's kit/terrain surface is none") : loads >=
-					MAX_LOADS ? "more sections than "+itos(MAX_LOADS)+" a call "
-					"loads; ask again" : ss_("above or below the world's "
-					"sections")));
-		return o.stringify();
-	}
-
-	// [KIT_AGENT_VISUALS] get_ground: the ground's height over an area of the
-	// agent's scene, every step cells, from its World (the heightmap's
-	// samples, or the generator's ground), nothing loaded; and the voxel
-	// sections loaded there
-	// simplified: a voxel World's is the generator's alone (edits, caves,
-	// decorations and kit/terrain_region's islands not in it); get_voxels
-	// reads those
-	ss_ agent_get_ground(const Peer &p, const json::Value &a, bool &failed)
-	{
-		static const int MAX_SIDE = 1024, MAX_SAMPLES = 4096, MAX_STEP = 64;
-		failed = true;
-		const json::Value &aj = a.get("at"), &nj = a.get("size"),
-				&sj = a.get("step");
-		int at[2], n[2];
-		for(unsigned k = 0; k < 2; k++){
-			if(!aj.is_array() || aj.size() != 2 || !aj.at(k).is_number() ||
-					std::fabs(aj.at(k).as_number()) > MAX_COORD)
-				return "at: [x, z], whole numbers within "+itos((int)MAX_COORD);
-			if(!nj.is_array() || nj.size() != 2 || !nj.at(k).is_number() ||
-					nj.at(k).as_number() < 1 || nj.at(k).as_number() > MAX_SIDE)
-				return "size: [width, depth], each 1..."+itos(MAX_SIDE);
-			at[k] = (int)std::floor(aj.at(k).as_number());
-			n[k] = (int)nj.at(k).as_number();
-		}
-		auto samples = [&](int s){
-			return (int64_t)((n[0] + s - 1) / s) * ((n[1] + s - 1) / s);
-		};
-		int step = 1;
-		if(!sj.is_undefined()){
-			if(!sj.is_number() || sj.as_number() < 1 || sj.as_number() > MAX_STEP)
-				return "step: 1..."+itos(MAX_STEP);
-			step = (int)sj.as_number();
-		} else {
-			while(step < MAX_STEP && samples(step) > MAX_SAMPLES)
-				step++;
-		}
-		if(samples(step) > MAX_SAMPLES)
-			return "size and step: "+itos(MAX_SAMPLES)+" samples at most (a "
-					"larger step)";
-		World *pw = world_named(p.scene);
-		auto si = m_host.scenes.find(p.scene);
-		if(!pw || !pw->world_scene || si == m_host.scenes.end())
-			return "the scene has no World";
-		const world::Params &wp = pw->wp;
-		if(wp.none() || (!wp.heightmap() && wp.generator == "empty"))
-			return "the scene has no ground: its kit/terrain's surface is none "
-					"or its generator empty";
-		json::Value rows = json::array();
-		if(wp.heightmap()){
-			bool any = false;
-			heightmap::access(m_server, pw->world_scene,
-					[&](heightmap::Instance *map){
-				any = true;
-				const int ox = hm_ox(map), oz = hm_oz(map);
-				for(int z = 0; z < n[1]; z += step){
-					json::Value row = json::array();
-					for(int x = 0; x < n[0]; x += step){
-						const int sx = at[0] + x - ox, sz = at[1] + z - oz;
-						if(sx < 0 || sz < 0 || sx >= map->samples_x() ||
-								sz >= map->samples_z())
-							row.append(json::null());
-						else
-							row.append(std::round(map->get_height(sx, sz) * 100) /
-									100);
-					}
-					rows.append(row);
-				}
-			});
-			if(!any)
-				return "the scene's heightmap is not there";
-		} else {
-			world::Heights h;
-			h.p = wp;
-			valleys_query(h);
-			if(h.p.generator == "valleys" && !h.valleys)
-				return "the valleys generator needs builtin/luanti_mapgen";
-			sv_<int> top;
-			for(int z = 0; z < n[1]; z += step){
-				json::Value row = json::array();
-				for(int x = 0; x < n[0]; x += step){
-					const int wx = at[0] + x, wz = at[1] + z;
-					if(wp.finite() && !wp.in_map(wx, wz)){
-						row.append(json::null());
-						continue;
-					}
-					h.tops(wx, wz, 1, 1, top);
-					row.append((int64_t)top[0]);
-				}
-				rows.append(row);
-			}
-		}
-		// The sections loaded over the area (players near, edits, get_voxels)
-		json::Value secs = json::array();
-		size_t more = 0;
-		voxelworld::access(m_server, si->second, [&](voxelworld::Instance *w){
-			const pv::Vector3DInt16 ss = w->get_section_size_voxels();
-			for(const pv::Vector3DInt16 &s : w->get_loaded_sections()){
-				const int x0 = s.getX() * ss.getX(), z0 = s.getZ() * ss.getZ();
-				if(x0 + ss.getX() <= at[0] || x0 >= at[0] + n[0] ||
-						z0 + ss.getZ() <= at[1] || z0 >= at[1] + n[1])
-					continue;
-				if(secs.size() >= 256){
-					more++;
-					continue;
-				}
-				json::Value sv = json::array();
-				sv.append((int64_t)s.getX());
-				sv.append((int64_t)s.getY());
-				sv.append((int64_t)s.getZ());
-				secs.append(sv);
-			}
-		});
-		failed = false;
-		json::Value o = json::object(), from = json::array(), size = json::array();
-		for(int k = 0; k < 2; k++){
-			from.append((int64_t)at[k]);
-			size.append((int64_t)n[k]);
-		}
-		o.set("at", from);
-		o.set("size", size);
-		o.set("step", (int64_t)step);
-		o.set("surface", wp.heightmap() ? "heightmap" : "voxels");
-		o.set("generator", wp.generator);
-		o.set("sea_level", (int64_t)wp.sea_level);
-		if(wp.finite()){
-			json::Value m = json::array();
-			for(int64_t v : {(int64_t)wp.x0(), (int64_t)wp.z0(),
-					(int64_t)wp.width, (int64_t)wp.depth})
-				m.append(v);
-			o.set("map", m);
-		}
-		o.set("heights", rows);
-		o.set("about", wp.heightmap() ? "each row z from at's up, each "
-				"height x from at's, every step cells: the heightmap's surface "
-				"(null: past it)" : "each row z from at's up, each value x from "
-				"at's, every step cells: the top cell of the generated ground "
-				"(null: past the map; water over it up to sea_level). Hand "
-				"edits, caves, decorations and islands are not in it: "
-				"get_voxels reads them");
-		o.set("section_size", (int64_t)WORLD_SECTION);
-		o.set("loaded_sections", secs);
-		if(more)
-			o.set("loaded_sections_more", (int64_t)more);
-		return o.stringify();
-	}
-
-	// [KIT_GOALS] The editor's goal warnings (editor.lua's NT.goal_check(), of
-	// the authored entities of every scene)
-	json::Value agent_goals()
-	{
-		auto goal_of = [&](uint64_t id) -> const Instance* {
-			auto it = m_entities.find(id);
-			for(size_t c = 0; it != m_entities.end() && authored(it->second) &&
-					c < it->second.comps.size(); c++)
-				if(it->second.comps[c].type == "kit/goal")
-					return &it->second.comps[c];
-			return nullptr;
-		};
-		auto there = [&](const json::Value &v){
-			if(!v.is_number() || v.as_number() < 1 || v.as_number() > 9e15)
-				return false;
-			auto it = m_entities.find((uint64_t)v.as_number());
-			return it != m_entities.end() && authored(it->second);
-		};
-		typedef std::map<uint64_t, sv_<uint64_t>> Next;
-		Next from, into;
-		std::set<uint64_t> activated;
-		for(auto &x : m_entities){
-			if(!authored(x.second))
-				continue;
-			for(const Instance &c : x.second.comps)
-				for(const Link &l : c.links){
-					auto to = m_entities.find(l.to);
-					if(to == m_entities.end() || !authored(to->second) ||
-							l.to == x.first)
-						continue;
-					const bool goal = goal_of(l.to);
-					if(!goal || l.input == "activate"){
-						from[x.first].push_back(l.to);
-						into[l.to].push_back(x.first);
-					}
-					if(goal && l.input == "activate")
-						activated.insert(l.to);
-				}
-		}
-		auto walk = [](Next &next, uint64_t start){
-			std::map<uint64_t, int> depth = {{start, 0}};
-			std::deque<uint64_t> q = {start};
-			while(!q.empty()){
-				const uint64_t id = q.front();
-				q.pop_front();
-				const int d = depth[id] + 1;
-				for(uint64_t to : next[id])
-					if(depth.emplace(to, d).second)
-						q.push_back(to);
-			}
-			return depth;
-		};
-		// The deepest goal of a walk, the lowest id of those
-		auto deepest = [&](const std::map<uint64_t, int> &depth){
-			uint64_t best = 0;
-			int bd = -1;
-			for(auto &x : depth)
-				if(goal_of(x.first) && x.second > bd){
-					best = x.first;
-					bd = x.second;
-				}
-			return best;
-		};
-		auto label = [&](uint64_t id){
-			auto it = m_entities.find(id);
-			return "entity "+itos(id)+(it == m_entities.end() ? ss_() :
-					" ("+it->second.name+")");
-		};
-		json::Value out = json::array();
-		for(auto &x : m_entities){
-			const Instance *c = goal_of(x.first);
-			if(!c)
-				continue;
-			const json::Value &ps = c->params;
-			const ss_ kind = jstr(ps, "kind"), pick = jstr(ps, "pick", "entity");
-			auto warn = [&](const ss_ &line){
-				out.append(label(x.first)+": "+line);
-			};
-			if(!activated.count(x.first) && !ps.get("autostart").is_true())
-				warn("nothing activates it: no link to its activate, autostart off");
-			if(kind == "use" && !there(ps.get("target")))
-				warn("a use goal with no object to use (target)");
-			if(kind == "place_item" && pick == "entity" && !there(ps.get("target")))
-				warn("a place_item goal with nowhere to put it (target or pick)");
-			if(kind == "attack" && pick == "entity" && !there(ps.get("target")))
-				warn("an attack goal with no one to attack (target or pick)");
-			if(kind == "signal" && jstr(ps, "audience") != "players" &&
-					!there(ps.get("via")))
-				warn("a signal goal with nothing for bots to use (via)");
-			const json::Value &vr = ps.get("validate_reachable");
-			if(!vr.is_number() || vr.as_number() == 0)
-				continue;
-			const uint64_t fin = there(vr) ? (uint64_t)vr.as_number() : 0;
-			if(!goal_of(fin)){
-				warn("validate reachable names no goal");
-				continue;
-			}
-			const std::map<uint64_t, int> depth = walk(from, x.first);
-			if(!depth.count(fin))
-				warn("no chain of links reaches "+label(fin)+": last reached "+
-						label(deepest(depth))+", first cut off "+
-						label(deepest(walk(into, fin))));
-		}
-		return out;
-	}
-
-	// [KIT_SIDE_SCENERY] (3) Whether an authored entity's look lies wholly in
-	// front of its scene's side camera's clip: kit/controls camera side, the
-	// camera at lower z than the plane (lower z the foreground), what is
-	// nearer than side_clip in front of the plane never drawn (controls.lua).
-	// front: the farthest z its look reaches; clip: the z the view begins at.
-	// simplified: a look's box (a polygon's points and depth, a size, a
-	// sphere's radius) turned with the entity; a look with its own rotation or
-	// an extent by a sphere round all of it, so such a one may go unwarned
-	// clips: the scenes' clips found so far (a scan's), NaN where not side
-	bool side_clipped(const Entity &e, double &front, double &clip,
-			std::map<ss_, double> *clips = nullptr)
-	{
-		auto num = [](const json::Value &v, double def){
-			return v.is_number() && std::isfinite(v.as_number()) ? v.as_number() : def;
-		};
-		// (scenery: not one with a movement, which goes where it steps)
-		ss_ scene;
-		if(!e.has_pos || !e.kind.empty() || !authored(e) || movement_on(e) ||
-				!scene_of(e, &scene))
-			return false;
-		auto ci = clips ? clips->find(scene) : std::map<ss_, double>::iterator();
-		if(clips && ci != clips->end()){
-			clip = ci->second;
-		} else {
-			const json::Value cp = controls_params(scene);
-			clip = jstr(cp, "camera") != "side" ? NAN : plane_depth(scene) -
-					std::min(num(cp.get("distance"), 6), num(cp.get("side_clip"), 0.55));
-			if(clips)
-				(*clips)[scene] = clip;
-		}
-		if(std::isnan(clip))
-			return false;
-		double w[3];
-		Turn q;
-		world_of(e, w, &q);
-		bool any = false;
-		front = -1e300;
-		for(const Instance &in : e.comps){
-			const json::Value &d = m_types[in.type].decl.get("look");
-			if(!d.is_object())
-				continue;
-			const json::Value look = look_of(in, d);
-			double c[3] = {0, 0, 0}, h[3] = {0.4, 0.4, 0.4};
-			const json::Value &pts = look.get("points"), &sz = look.get("size"),
-					&off = look.get("offset");
-			if(jstr(look, "shape") == "polygon" && pts.is_array() && pts.size()){
-				double lo[2] = {1e300, 1e300}, hi[2] = {-1e300, -1e300};
-				for(unsigned i = 0; i < pts.size(); i++)
-					for(unsigned k = 0; k < 2; k++){
-						const double v = num(pts.at(i).at(k), 0);
-						lo[k] = std::min(lo[k], v);
-						hi[k] = std::max(hi[k], v);
-					}
-				for(int k = 0; k < 2; k++){
-					c[k] = (lo[k] + hi[k]) / 2;
-					h[k] = (hi[k] - lo[k]) / 2;
-				}
-				h[2] = num(look.get("depth"), 1) / 2;
-			} else if(sz.is_array()){
-				for(unsigned k = 0; k < 3; k++)
-					h[k] = std::fabs(num(sz.at(k), 1)) / 2;
-			} else if(sz.is_number()){
-				h[0] = h[1] = h[2] = std::fabs(num(sz, 0.4));
-			}
-			for(unsigned k = 0; k < 3 && off.is_array(); k++)
-				c[k] += num(off.at(k), 0);
-			const json::Value &rot = look.get("rotation");
-			const bool round = !look.get("extent").is_undefined() ||
-					!look.get("when").is_undefined() || (rot.is_array() &&
-					(num(rot.at(0u), 0) || num(rot.at(1u), 0) || num(rot.at(2u), 0)));
-			double z = w[2];
-			if(round){
-				z += std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]) +
-						std::sqrt(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]) +
-						(look.get("extent").is_undefined() ? 0 : 1e6);
-			} else {
-				q.apply(c);
-				z += c[2];
-				for(int k = 0; k < 3; k++){
-					double a[3] = {0, 0, 0};
-					a[k] = 1;
-					q.apply(a);
-					z += std::fabs(a[2]) * h[k];
-				}
-			}
-			front = std::max(front, z);
-			any = true;
-		}
-		return any && front < clip;
-	}
-
-	// [KIT_SIDE_SCENERY] (3) The entities a change left wholly in front of
-	// the side view's clip: a line for the editor's notification and the
-	// agent's answer ("": none)
-	ss_ side_clip_note(const sv_<std::pair<uint64_t, json::Value>> &change)
-	{
-		ss_ ids;
-		double front = 0, clip = 0;
-		size_t n = 0;
-		std::map<ss_, double> clips;
-		for(const auto &c : change){
-			auto it = m_entities.find(c.first);
-			double f, cl;
-			if(it == m_entities.end() || !side_clipped(it->second, f, cl, &clips))
-				continue;
-			ids += (n ? ", " : "")+itos(c.first);
-			if(!n++)
-				front = f, clip = cl;
-		}
-		if(!n)
-			return "";
-		auto z = [](double v){
-			return json::Value(std::round(v * 100) / 100).stringify();
-		};
-		// (a line the editor's notification shows whole at 1024 wide)
-		return (n == 1 ? "Entity "+ids+" is" : "Entities "+ids+" are")+
-				" wholly in front of the side view's clip (z "+z(clip)+(n == 1 ?
-				"; it reaches "+z(front) : ss_())+"), never drawn: lower z is the "
-				"foreground. Move "+(n == 1 ? "it" : "them")+" to z "+z(clip)+
-				" or more, or raise side_clip";
-	}
-
-	// [KIT_AGENT_FEEDBACK_1117] 12: get_goal_warnings' level checks after
-	// the goals' (publish asks about none): entities on a default name
-	// (place's "<type> <id>"), scenes with no way in, and per type the
-	// entities with no link out (in) where at least 3 of 4 of 4 or more of
-	// that type have one; [KIT_SIDE_SCENERY] (3) scenery a side view clips.
-	// simplified: a way in is any parameter or custom type's source naming
-	// the scene, a listing or players joining there; whether that
-	// teleport is ever reached is not followed
-	void level_warnings(json::Value &out)
-	{
-		auto ids = [](const sv_<uint64_t> &v){
-			ss_ s;
-			for(size_t i = 0; i < v.size() && i < 12; i++)
-				s += (i ? ", " : "")+itos(v[i]);
-			return s+(v.size() > 12 ? ", ..." : "");
-		};
-		sv_<uint64_t> unnamed;
-		// type -> {with a link out, without}, {with one in, without}
-		std::map<ss_, std::pair<sv_<uint64_t>, sv_<uint64_t>>> outs, ins;
-		std::set<uint64_t> linked_to;
-		std::set<ss_> named_to, mentioned;
-		for(auto &x : m_entities){
-			const Entity &e = x.second;
-			if(!authored(e) || !e.kind.empty())
-				continue;
-			for(const Instance &in : e.comps){
-				for(const Link &l : in.links)
-					if(l.name.empty())
-						linked_to.insert(l.to);
-					else
-						named_to.insert(l.name);
-				for(json::Iterator it(in.params); it; ++it)
-					if((*it).is_string() && !(*it).as_string().empty())
-						mentioned.insert((*it).as_string());
-			}
-		}
-		for(auto &x : m_entities){
-			const Entity &e = x.second;
-			if(!authored(e) || !e.kind.empty() || e.comps.empty())
-				continue;
-			if(e.name == e.comps[0].type+" "+itos(e.id))
-				unnamed.push_back(e.id);
-			const ss_ &t = e.comps[0].type;
-			const bool in = linked_to.count(e.id) || named_to.count(e.name);
-			(in ? ins[t].first : ins[t].second).push_back(e.id);
-			bool o = false;
-			for(const Instance &c : e.comps)
-				o = o || !c.links.empty();
-			(o ? outs[t].first : outs[t].second).push_back(e.id);
-		}
-		if(!unnamed.empty())
-			out.append(itos(unnamed.size())+" entities still on a default name "
-					"(type and id; rename names them): "+ids(unnamed));
-		const json::Value tree = scene_tree(), listed = listed_scenes();
-		std::set<ss_> ups, listed_names;
-		for(unsigned i = 0; i < tree.size(); i++)
-			ups.insert(jstr(tree.at(i), "up"));
-		for(unsigned i = 0; i < listed.size(); i++)
-			listed_names.insert(jstr(listed.at(i), "scene"));
-		for(unsigned i = 0; i < tree.size(); i++){
-			const ss_ s = jstr(tree.at(i), "name");
-			bool in_source = false;
-			for(auto &lt : m_local_types)
-				in_source = in_source || jstr(lt.second, "source").find("\""+s+
-						"\"") != ss_::npos;
-			if(s == m_host.world_scene || ups.count(s) || listed_names.count(s) ||
-					mentioned.count(s) || in_source)
-				continue;
-			out.append("scene "+s+": no way in (players join "+(
-					m_host.world_scene.empty() ? ss_("elsewhere") :
-					"in "+m_host.world_scene)+"; it is not listed by a "
-					"kit/scene_info, and no parameter or custom type names it)");
-		}
-		auto few = [&](const char *what,
-				const std::map<ss_, std::pair<sv_<uint64_t>, sv_<uint64_t>>> &m){
-			for(auto &x : m){
-				const size_t yes = x.second.first.size(), no = x.second.second.size();
-				if(no && yes + no >= 4 && yes * 4 >= (yes + no) * 3)
-					out.append(x.first+": "+itos(no)+" of "+itos(yes + no)+" have no "+
-							what+" (the others do): "+ids(x.second.second));
-			}
-		};
-		few("link out", outs);
-		few("link in", ins);
-		// [KIT_SIDE_SCENERY] (3) scenery a side view never draws
-		std::map<ss_, double> clips;
-		std::map<ss_, sv_<uint64_t>> clipped;
-		for(auto &x : m_entities){
-			double f, cl;
-			ss_ sn;
-			if(side_clipped(x.second, f, cl, &clips) && scene_of(x.second, &sn))
-				clipped[sn].push_back(x.first);
-		}
-		for(auto &c : clipped)
-			out.append("scene "+c.first+": "+itos(c.second.size())+" entities "
-					"wholly in front of the side view's clip (z "+json::Value(
-					std::round(clips[c.first] * 100) / 100).stringify()+": the "
-					"plane less kit/controls' side_clip), never drawn; lower z is "
-					"the foreground: "+ids(c.second));
-		for(const ss_ &w : placeholder_warnings())
-			out.append(w);
-	}
-
-	// [KIT_TEXT_PLACEHOLDER] The authored texts' {<word>:...} of a word Kit
-	// has no meaning for: drawn as written, the word Kit's to give one later;
-	// [KIT_LINK_DROPPED] a value linked into a text with no {value}.
-	// At Play, in get_goal_warnings and (only: those) after an edit.
-	// simplified: every string parameter read as a text, drawn or not
-	sv_<ss_> placeholder_warnings(const std::set<uint64_t> *only = nullptr)
-	{
-		ss_ known;
-		for(const char *k : TEXT_PLACEHOLDERS)
-			known += ss_(known.empty() ? "" : ", ")+"{"+k+":...}";
-		sv_<ss_> out;
-		for(auto &x : m_entities){
-			if(!authored(x.second) || (only && !only->count(x.first)))
-				continue;
-			for(const Instance &in : x.second.comps)
-				for(json::Iterator it(in.params); it; ++it)
-					if((*it).is_string())
-						for(const ss_ &w : unknown_placeholders(
-								(*it).as_string()))
-							out.push_back("entity "+itos(x.first)+"'s "+in.type+
-									" "+it.key()+": {"+w+":...} is no text "
-									"placeholder of Kit's, shown as written ("
-									"{<word>:...} is reserved; Kit has "+known+")");
-		}
-		// [KIT_LINK_DROPPED] a link into the value of a type that shows it
-		// only in its text (an input value and a string param text: kit/
-		// ui_text, kit/sign), its text with no {value...}: every value
-		// dropped. Warned for an entity in `only` at either end of the link.
-		// simplified: links by id; a to_name link is not followed
-		std::map<uint64_t, std::set<uint64_t>> into;
-		for(auto &x : m_entities)
-			if(authored(x.second))
-				for(const Instance &in : x.second.comps)
-					for(const Link &l : in.links)
-						if(l.input == "value" && l.name.empty())
-							into[l.to].insert(x.first);
-		for(auto &v : into){
-			auto e = m_entities.find(v.first);
-			bool asked = !only || only->count(v.first);
-			for(uint64_t f : v.second)
-				asked = asked || only->count(f);
-			if(e == m_entities.end() || !authored(e->second) || !asked)
-				continue;
-			for(const Instance &in : e->second.comps){
-				auto t = m_types.find(in.type);
-				if(t == m_types.end() || !t->second.inputs.count("value") ||
-						jstr(t->second.decl.get("params").get("text"), "type") !=
-						"string" || jstr(in.params, "text").find("{value") !=
-						ss_::npos)
-					continue;
-				ss_ from;
-				for(uint64_t f : v.second)
-					from += (from.empty() ? "" : ", ")+itos(f);
-				out.push_back("entity "+itos(v.first)+" takes value, but its "
-						"text has no {value} ("+in.type+", linked from "+from+
-						"): every value is dropped; put {value} in its text");
-				break;
-			}
-		}
-		return out;
-	}
-
-	// The guide: how a composition is built and run, then the palette's
-	// types by group; full (get_guide) with each one's what, inputs, outputs
-	// and params' names, else (initialize's instructions, which Claude Code
-	// cuts at 4096 characters) their names only, cut to fit
-	// ---- [KIT_AGENT_NEXT_1] 2: the agent's sandbox. draft: its peer into a
-	// draft of its own (make_draft(), the editor's Draft), where its edits,
-	// start and stop (draft_again()), get_view (the server's camera follows
-	// its session) and playtest go. The draft ends on leave_draft and as the
-	// agent leaves (agent_idle_us() without a call, its token revoked:
-	// drop_agent()), never for want of a connection: its peer is the
-	// server's own and in the session as long as it is (the sweep's "nobody
-	// in it" never holds). Its builder's Draft takes them into it
-	// (make_draft()); their Leave draft takes them back alone.
-
-	// The agent's peer into session `to` (0: the default) at once: no client
-	// places it (the app's change_scene knows its own peers only), so its
-	// Peer is made there as agent_peer() made it, in the scene of the same
-	// name (else the World's), its tools on. At the top
-	void agent_move(size_t peer, uint64_t to)
-	{
-		const uint64_t from = session_of_peer(peer);
-		if(from == to || (to && !m_sessions.count(to)))
-			return;
-		ss_ name, account, scene;
-		{
-			SessionScope sc(*this, from);
-			auto pi = m_peers.find(peer);
-			if(pi == m_peers.end())
-				return;
-			name = pi->second.name;
-			account = pi->second.account;
-			scene = pi->second.scene;
-			leave_round(peer, false);
-		}
-		if(to)
-			m_peer_session[peer] = to;
-		else
-			m_peer_session.erase(peer);
-		SessionScope sc(*this, to);
-		if(!m_host.scenes.count(scene))
-			scene = !m_host.world_scene.empty() || m_host.scenes.empty() ?
-					m_host.world_scene : m_host.scenes.begin()->first;
-		Peer &p = m_peers[peer];
-		p.name = name;
-		p.account = account;
-		p.scene = scene;
-		if(can_edit_u(peer))
-			tools(p, peer, true);
-		send_builders();
-		log_i(MODULE, "%s from session %s to session %s (scene %s)", cs(name),
-				cs(itos(from)), cs(itos(to)), cs(scene));
-	}
-
-	// draft and leave_draft, at the top
-	ss_ agent_draft(bool make, size_t peer, bool &failed)
-	{
-		failed = true;
-		const uint64_t sid = session_of_peer(peer);
-		if(make){
-			if(sid)
-				return "Refused: you are "+session_where(sid)+" already "
-						"(leave_draft first)";
-			json::Value e = json::object();
-			e.set("op", "draft");
-			ss_ refused, warnings;
-			if(!agent_edit(peer, e, refused, warnings))
-				return "Refused: "+refused;
-			const uint64_t id = session_of_peer(peer);
-			if(!id)
-				return "Refused: no draft was made";
-			failed = false;
-			return "In your draft (session "+itos(id)+"): a copy of the game's "
-					"start, running, yours alone; the main round goes on as it "
-					"is. diff says what you changed, publish puts it into the "
-					"start, leave_draft drops it"+warnings;
-		}
-		if(!m_sessions.count(sid))
-			return "Refused: not in a draft";
-		const Agent *ag = agent_of(peer);
-		const ss_ by = m_sessions[sid]->by;
-		if(ag && by == ag->account+"'s agent")
-			end_session(sid, by);
-		else
-			agent_move(peer, 0);
-		failed = false;
-		return "Back in the main round: your draft ended, what publish did not "
-				"take gone with it";
-	}
-
-	// publish: the editor's Publish, refused with goal warnings unless
-	// anyway (its dialog's "Publish anyway"). In the draft
-	ss_ agent_publish(size_t peer, const json::Value &a, bool &failed)
-	{
-		failed = true;
-		GameSession *gs = active_session();
-		if(!gs || !gs->draft || gs->bench)
-			return "Refused: not in a draft (draft makes one)";
-		const json::Value gw = agent_goals();
-		if(gw.size() && !a.get("anyway").is_true())
-			return "Refused: "+itos(gw.size())+" goal warnings, which the "
-					"editor's Publish asks about (anyway: true publishes with "
-					"them): "+gw.stringify();
-		size_t cells = 0;
-		for(auto &s : m_marks)
-			cells += s.second.size();
-		const size_t ents = gs->touched.size();
-		json::Value e = json::object();
-		e.set("op", "publish");
-		ss_ refused, warnings;
-		if(!agent_edit(peer, e, refused, warnings))
-			return "Refused: "+refused+warnings;
-		failed = false;
-		return "Published into the game's start: "+itos(ents)+" entities, "+
-				itos(cells)+" voxel cells (one edit; undo in the main round "
-				"takes the entities back); your draft goes on"+(gw.size() ?
-				", with "+itos(gw.size())+" goal warnings" : ss_())+warnings;
-	}
-
-	// A draft's round from its start again (its start and stop; a playtest's
-	// before and after), entered: what play made gone and what it removed
-	// back (end_round_entities()), each component at its start and its
-	// on_start run, as the draft began; its edits kept.
-	// simplified: the cells play wrote stay (a draft's play and edits write
-	// one World); leave_draft and draft again is the clean start
-	void draft_again()
-	{
-		m_queue.clear();
-		end_round_entities();
-		m_discarded.clear();
-		m_drives.clear();
-		m_play_params.clear();
-		m_player_params.clear(); // [KIT_PLAYER_PARAMS]
-		m_bot_seats.clear();
-		for(auto &pe : m_entities)
-			for(size_t i = 0; i < pe.second.comps.size(); i++){
-				to_start(pe.second, i);
-				Run r;
-				r.entity = pe.first;
-				r.comp = i;
-				r.handler = "on_start";
-				queue_run(r);
-			}
-		if(GameSession *gs = active_session())
-			gs->bots = 0;
-		m_runtime_dirty = true;
-		settle_bodies();
-		own_voxels();
-		pick_provider();
-		log_i(MODULE, "Draft %s: its round from its start again",
-				cs(itos(m_active)));
-	}
-
-	// ---- Checkpoints: named snapshots of the game's start (the main
-	// round's, what Stop shows), the row "checkpoint:<name>" in the game's
-	// own store (from a draft too): {"by", "time" (Unix seconds), "authored"
-	// (the save's row of that name, load_composition()'s form), "start" (the
-	// row "start": each instance's start state), "edits" (an export's
-	// edits.bin, kit_world_edits zlib'd, in base64; "": none)}, at most
-	// checkpoint_caps() of them. A restore (checkpoint_restore()) writes the
-	// start, in the main round and Stopped only; from a draft it is refused:
-	// the draft is a copy and stays as it is (one rule: a checkpoint holds
-	// the start, a restore writes it).
-	static void checkpoint_caps(size_t &count, size_t &bytes)
-	{
-		count = 16;
-		bytes = 32 << 20;
-		const char *e = getenv("BUILDAT_CHECKPOINT_CAPS");
-		long c = 0, b = 0;
-		if(e && sscanf(e, "%ld %ld", &c, &b) == 2 && c > 0 && b > 0){
-			count = (size_t)c;
-			bytes = (size_t)b;
-		}
-	}
-
-	// Name -> its row's bytes
-	std::map<ss_, size_t> checkpoints()
-	{
-		std::map<ss_, size_t> r;
-		for(const ss_ &k : m_kit_store->list("checkpoint:")){
-			ss_ v;
-			if(m_kit_store->get(k, v))
-				r[k.substr(11)] = v.size();
-		}
-		return r;
-	}
-
-	// The start as a checkpoint's row. At the top
-	ss_ checkpoint_row(const ss_ &by, size_t &ents, size_t &cells)
-	{
-		json::Value r = json::object();
-		r.set("by", by);
-		r.set("time", (int64_t)time(nullptr));
-		const json::Value au = authored_json();
-		ents = au.get("entities").size();
-		r.set("authored", au);
-		r.set("start", m_start);
-		json::Value scenes = json::object();
-		size_t samples = 0;
-		cells = 0;
-		for(auto &wp : m_worlds){
-			json::Value o;
-			if(world_edits(wp.second, o, cells, samples))
-				scenes.set(wp.second.name, o);
-		}
-		sv_<std::pair<ss_, ss_>> files;
-		edits_file(files, scenes);
-		r.set("edits", files.empty() ? ss_() : base64(files[0].second));
-		return r.stringify();
-	}
-
-	// The start kept as checkpoint name (one so named replaced), within the
-	// caps. At the top
-	bool checkpoint_put(const ss_ &name, const ss_ &by, ss_ &why, size_t &bytes,
-			size_t &ents, size_t &cells)
-	{
-		size_t max_n = 0, max_b = 0;
-		checkpoint_caps(max_n, max_b);
-		const ss_ row = checkpoint_row(by, ents, cells);
-		const std::map<ss_, size_t> have = checkpoints();
-		size_t total = 0;
-		for(auto &c : have)
-			if(c.first != name)
-				total += c.second;
-		if(!have.count(name) && have.size() >= max_n){
-			why = itos(max_n)+" checkpoints a game at most: delete one first "
-					"(checkpoint with delete: true)";
-			return false;
-		}
-		if(total + row.size() > max_b){
-			why = "it would be "+itos(row.size())+" bytes, the others "+
-					itos(total)+", and a game's checkpoints "+itos(max_b)+
-					" bytes at most: delete one first";
-			return false;
-		}
-		m_kit_store->set("checkpoint:"+name, row);
-		bytes = row.size();
-		log_i(MODULE, "%s keeps checkpoint \"%s\": %zu entities, %zu cells, "
-				"%zu bytes", cs(by), cs(name), ents, cells, bytes);
-		return true;
-	}
-
-	// A checkpoint's edits.bin (undefined: none); false: not readable
-	static bool checkpoint_edits(const json::Value &c, json::Value &edits,
-			ss_ &why)
-	{
-		const ss_ b64 = jstr(c, "edits");
-		if(b64.empty())
-			return true;
-		ss_ z;
-		if(!unbase64(b64, z)){
-			why = "its voxels are not base64";
-			return false;
-		}
-		try {
-			std::istringstream is(z, std::ios::binary);
-			std::ostringstream os(std::ios::binary);
-			interface::decompress_zlib(is, os, 64 << 20);
-			edits = json::load_string(os.str().c_str());
-		} catch(std::exception &e){
-			why = "its voxels: "+ss_(e.what());
-			return false;
-		}
-		if(jstr(edits, "format") != "kit_world_edits"){
-			why = "its voxels are not kit_world_edits";
-			return false;
-		}
-		why = edits_refusal(edits);
-		return why.empty();
-	}
-
-	ss_ checkpoint_list()
-	{
-		size_t max_n = 0, max_b = 0, total = 0;
-		checkpoint_caps(max_n, max_b);
-		json::Value o = json::object(), l = json::array();
-		for(auto &c : checkpoints()){
-			ss_ row;
-			m_kit_store->get("checkpoint:"+c.first, row);
-			const json::Value r = json::load_string(row.c_str());
-			json::Value e = json::object();
-			e.set("name", c.first);
-			e.set("by", jstr(r, "by"));
-			char t[32] = "";
-			const struct tm tmv = interface::os::utc_tm(json::jint(r, "time", 0));
-			strftime(t, sizeof t, "%Y-%m-%dT%H:%M:%SZ", &tmv);
-			e.set("time", ss_(t));
-			e.set("bytes", (int64_t)c.second);
-			e.set("entities", (int64_t)r.get("authored").get("entities").size());
-			json::Value edits;
-			ss_ why;
-			int64_t cells = 0;
-			if(checkpoint_edits(r, edits, why))
-				for(json::Iterator it(edits.get("scenes"));
-						edits.get("scenes").is_object() && it; ++it)
-					cells += (*it).get("cells").size() / 5;
-			e.set("cells", cells);
-			l.append(e);
-			total += c.second;
-		}
-		o.set("checkpoints", l);
-		o.set("bytes", (int64_t)total);
-		o.set("max_checkpoints", (int64_t)max_n);
-		o.set("max_bytes", (int64_t)max_b);
-		return o.stringify();
-	}
-
-	// checkpoint (make, delete) and restore_checkpoint, in the agent's
-	// session; the start's, so at the top
-	ss_ agent_checkpoint(bool restore, Peer &p, const json::Value &a,
-			bool &failed)
-	{
-		failed = true;
-		const ss_ name = jstr(a, "name");
-		bool ok = !name.empty() && name.size() <= (restore ? 128 : 64);
-		for(unsigned char c : name)
-			ok = ok && c >= 32 && c != 127;
-		if(!ok)
-			return "Refused: name: 1 to 64 bytes, no control characters";
-		if(restore && m_active)
-			return "Refused: in your draft: a restore writes the main round's "
-					"start, and the draft is a copy that stays as it is "
-					"(leave_draft, or publish, first)";
-		const ss_ who = p.name;
-		SessionScope sc(*this, 0);
-		if(restore)
-			return checkpoint_restore(who, name, failed);
-		if(a.get("delete").is_true()){
-			ss_ v;
-			if(!m_kit_store->get("checkpoint:"+name, v))
-				return "Refused: no checkpoint \""+name+"\" (list_checkpoints)";
-			m_kit_store->remove("checkpoint:"+name);
-			log_i(MODULE, "%s deletes checkpoint \"%s\"", cs(who), cs(name));
-			failed = false;
-			return "Checkpoint \""+name+"\" deleted";
-		}
-		ss_ why;
-		size_t bytes = 0, ents = 0, cells = 0;
-		if(!checkpoint_put(name, who, why, bytes, ents, cells))
-			return "Refused: "+why;
-		failed = false;
-		return "Checkpoint \""+name+"\": the game's start, "+itos(ents)+
-				" entities, "+itos(cells)+" edited voxel cells, "+itos(bytes)+
-				" bytes";
-	}
-
-	// The checkpoint as the game's start, the start before kept as "before
-	// restore <name>". At the top, Stopped
-	ss_ checkpoint_restore(const ss_ &who, const ss_ &name, bool &failed)
-	{
-		failed = true;
-		ss_ row, why;
-		if(!m_kit_store->get("checkpoint:"+name, row))
-			return "Refused: no checkpoint \""+name+"\" (list_checkpoints)";
-		if(m_host.persistent)
-			return "Refused: the world is persistent: it has no start";
-		if(m_session.running)
-			return "Refused: the main round is Running: a restore writes its "
-					"start, which Stop shows (stop first, asking the builder)";
-		if(!m_session.restore.empty())
-			return "Refused: "+itos(m_session.restore.size())+" sections the "
-					"last Stop puts back wait for their load";
-		const json::Value c = json::load_string(row.c_str());
-		const json::Value &au = c.get("authored");
-		json::Value edits;
-		if(!au.get("entities").is_array())
-			return "Refused: checkpoint \""+name+"\" has no composition";
-		if(!checkpoint_edits(c, edits, why))
-			return "Refused: checkpoint \""+name+"\": "+why;
-		const ss_ before = cut_utf8("before restore "+name, 128);
-		size_t bytes = 0, ents = 0, cells = 0;
-		if(!checkpoint_put(before, who, why, bytes, ents, cells))
-			return "Refused: the start as it is is kept first as \""+before+
-					"\", and "+why;
-		// The composition: one edit, one undo
-		std::map<uint64_t, json::Value> want;
-		const json::Value &es = au.get("entities");
-		for(unsigned i = 0; i < es.size(); i++)
-			want[(uint64_t)json::jint(es.at(i), "id", 0)] = es.at(i);
-		std::map<uint64_t, ss_> have;
-		const json::Value now = authored_json();
-		const json::Value &ns = now.get("entities");
-		for(unsigned i = 0; i < ns.size(); i++)
-			have[(uint64_t)json::jint(ns.at(i), "id", 0)] = ns.at(i).stringify();
-		sv_<std::pair<uint64_t, json::Value>> change;
-		for(auto &w : want)
-			if(w.first >= 2 && (!have.count(w.first) ||
-					have[w.first] != w.second.stringify()))
-				change.push_back(std::make_pair(w.first, w.second.deepcopy()));
-		for(auto &h : have)
-			if(!want.count(h.first))
-				change.push_back(std::make_pair(h.first, json::null()));
-		m_next_id = std::max(m_next_id, (uint64_t)json::jint(au, "next_id", 0));
-		if(!change.empty()){
-			commit(change, &m_undo[who]);
-			world_check(who);
-		}
-		// Each instance's start state
-		if(c.get("start").is_object()){
-			m_start = c.get("start").deepcopy();
-			m_store->set("start", m_start.stringify());
-			for(auto &pe : m_entities)
-				for(size_t i = 0; i < pe.second.comps.size(); i++)
-					to_start(pe.second, i);
-			m_runtime_dirty = true;
-			save_runtime();
-		}
-		// The voxels: each section edited now or then generated again, the
-		// checkpoint's cells over it
-		size_t secs = 0, put = 0, left = 0;
-		for(auto &wp : m_worlds){
-			World &wd = wp.second;
-			if(!wd.world_scene || wd.name.find('~') != ss_::npos)
-				continue;
-			CellsBy by;
-			voxelworld::access(m_server, wd.world_scene,
-					[&](voxelworld::Instance *w){
-				w->save();
-				for(const auto &s : w->section_stats())
-					if(s.altered)
-						by[std::make_tuple((int)s.p.getX(), (int)s.p.getY(),
-								(int)s.p.getZ())];
-			});
-			const json::Value &sj = edits.get("scenes").get(wd.name);
-			if(sj.is_object())
-				edit_cells(&wd, sj, by, put, left);
-			sv_<CellJob> jobs;
-			for(auto &s : by)
-				jobs.push_back({wd.name, s.first, s.second});
-			put_sections(&wd, jobs);
-			secs += jobs.size();
-		}
-		// [KIT_AGENT_FEEDBACK_1117] (4z26) a heightmap World's edited
-		// samples and a builder's decorations the checkpoint's too where
-		// they differ: their rows as a template's import writes them, the
-		// map generated anew under them (regenerate_heightmap()'s way; the
-		// checkpoint "before restore ..." has those of now)
-		size_t maps = 0, samples = 0, decors = 0;
-		ss_ map_why;
-		for(auto &wp : m_worlds){
-			World &wd = wp.second;
-			if(!wd.world_scene || wd.name.find('~') != ss_::npos ||
-					!wd.wp.heightmap())
-				continue;
-			WorldScope ws(m_w, &wd);
-			hm_flush();
-			json::Value hm = json::array(), decor = json::array(),
-					sj = edits.get("scenes").get(wd.name);
-			hm_decor_edits(hm, decor);
-			auto text = [](const json::Value &v){
-				return v.is_array() ? v.stringify() : ss_("[]");
-			};
-			if(text(hm) == text(sj.get("hm")) && text(decor) == text(sj.get("decor")))
-				continue;
-			clear_rows(m_store, world_row("hm_edit")+"/");
-			m_store->remove(world_row("decor"));
-			json::Value one = json::object(), sc = json::object();
-			one.set("materials", (int64_t)heightmap::MAX_MATERIALS);
-			if(sj.is_object())
-				sc.set(wd.name, sj);
-			one.set("scenes", sc);
-			import_hm(one, samples, decors);
-			decor_clear();
-			m_w->decor_off.clear();
-			m_w->hm_edits_loaded = false;
-			m_w->hm_edits.clear();
-			m_w->hm_edits_dirty.clear();
-			m_w->hm_force = true;
-			ss_ w;
-			if(!apply_world(world_params(), who, false, w))
-				map_why += "; the scene "+wd.name+"'s heightmap: "+w;
-			m_w->hm_force = false;
-			maps++;
-		}
-		log_i(MODULE, "%s restores checkpoint \"%s\": %zu entities changed, "
-				"%zu cells in %zu sections (%zu left out), %zu heightmaps (%zu "
-				"samples, %zu decorations); the start before kept as \"%s\"%s",
-				cs(who), cs(name), change.size(), put, secs, left, maps, samples,
-				decors, cs(before), cs(map_why));
-		history(who, "restored checkpoint \""+name+"\"");
-		for(auto &pp : m_peers)
-			if(pp.second.editing)
-				send_state(pp.first);
-		failed = false;
-		return "Checkpoint \""+name+"\" is the game's start again: "+
-				itos(change.size())+" entities changed (one edit: undo takes it "
-				"back, not the voxels), "+itos(put)+" edited voxel cells in "+
-				itos(secs)+" sections generated again"+(left ? " ("+itos(left)+
-				" cells of voxels this server lacks left out)" : ss_())+(maps ?
-				", "+itos(maps)+" heightmaps generated again under its "+
-				itos(samples)+" edited samples and "+itos(decors)+" placed "
-				"decorations" : ss_())+map_why+"; the start before is the "
-				"checkpoint \""+before+"\"";
-	}
-
-	// ---- diff: two compositions (load_composition()'s form), was -> now,
-	// and the voxel cells changed, each list DIFF_LIST at most (the rest
-	// counted in "<list>_more")
-	static const unsigned DIFF_LIST = 40;
-	struct DiffOut
-	{
-		json::Value o = json::object();
-		std::map<ss_, size_t> n;
-		void add(const ss_ &list, const json::Value &v)
-		{
-			if(n[list]++ < DIFF_LIST){
-				if(!o.get(list).is_array())
-					o.set(list, json::array());
-				o[list].append(v);
-			} else {
-				o.set(list+"_more", (int64_t)(n[list] - DIFF_LIST));
-			}
-		}
-	};
-	typedef sv_<std::pair<ss_, std::array<int, 3>>> DiffCells;
-
-	static ss_ jtext(const json::Value &v)
-	{
-		return v.is_undefined() ? ss_() : v.stringify();
-	}
-
-	void diff_entities(const json::Value &was, const json::Value &now,
-			DiffOut &d)
-	{
-		auto by_id = [](const json::Value &c){
-			std::map<uint64_t, json::Value> m;
-			const json::Value &es = c.get("entities");
-			for(unsigned i = 0; i < es.size(); i++)
-				m[(uint64_t)json::jint(es.at(i), "id", 0)] = es.at(i);
-			return m;
-		};
-		auto types = [](const json::Value &e){
-			json::Value t = json::array();
-			const json::Value &cs = e.get("components");
-			for(unsigned i = 0; i < cs.size(); i++)
-				t.append(jstr(cs.at(i), "type"));
-			return t;
-		};
-		auto cut = [](const json::Value &v){
-			const ss_ s = jtext(v);
-			return v.is_undefined() ? json::null() : s.size() <= 200 ? v :
-					json::Value(cut_utf8(s, 200)+"...");
-		};
-		auto head = [](uint64_t id, const json::Value &e){
-			json::Value h = json::object();
-			h.set("id", (int64_t)id);
-			h.set("name", jstr(e, "name"));
-			return h;
-		};
-		auto links = [](const json::Value &cj){
-			std::set<ss_> s;
-			const json::Value &ls = cj.get("links");
-			for(unsigned i = 0; i < ls.size(); i++){
-				const json::Value &l = ls.at(i);
-				s.insert(jstr(l, "output")+" -> "+(l.get("to").is_number() ?
-						itos(json::jint(l, "to", 0)) : jstr(l, "to_name"))+"."+
-						jstr(l, "input"));
-			}
-			return s;
-		};
-		const std::map<uint64_t, json::Value> w = by_id(was), n = by_id(now);
-		for(auto &x : n)
-			if(!w.count(x.first)){
-				json::Value h = head(x.first, x.second);
-				h.set("types", types(x.second));
-				if(x.second.get("pos").is_array())
-					h.set("pos", x.second.get("pos"));
-				d.add("added", h);
-			}
-		for(auto &x : w)
-			if(!n.count(x.first)){
-				json::Value h = head(x.first, x.second);
-				h.set("types", types(x.second));
-				d.add("removed", h);
-			}
-		static const char *PLACE[] = {"pos", "yaw", "pitch", "roll", "parent"};
-		for(auto &x : n){
-			auto wi = w.find(x.first);
-			if(wi == w.end())
-				continue;
-			const json::Value &a = wi->second, &b = x.second;
-			if(a.stringify() == b.stringify())
-				continue;
-			if(jstr(a, "name") != jstr(b, "name")){
-				json::Value h = head(x.first, b);
-				h.set("was", jstr(a, "name"));
-				d.add("renamed", h);
-			}
-			json::Value pw = json::object(), pn = json::object();
-			for(const char *k : PLACE)
-				if(jtext(a.get(k)) != jtext(b.get(k))){
-					pw.set(k, a.get(k).is_undefined() ? json::Value(k[0] == 'p' &&
-							k[1] == 'o' ? json::null() : json::Value(0)) : a.get(k));
-					pn.set(k, b.get(k).is_undefined() ? json::Value(k[0] == 'p' &&
-							k[1] == 'o' ? json::null() : json::Value(0)) : b.get(k));
-				}
-			if(pw.size()){
-				json::Value h = head(x.first, b);
-				h.set("was", pw);
-				h.set("now", pn);
-				d.add("moved", h);
-			}
-			// Its components by type (one of a type an entity)
-			std::map<ss_, json::Value> ca, cb;
-			for(unsigned i = 0; i < a.get("components").size(); i++)
-				ca[jstr(a.get("components").at(i), "type")] =
-						a.get("components").at(i);
-			for(unsigned i = 0; i < b.get("components").size(); i++)
-				cb[jstr(b.get("components").at(i), "type")] =
-						b.get("components").at(i);
-			for(auto &c : cb)
-				if(!ca.count(c.first)){
-					json::Value h = head(x.first, b);
-					h.set("added", c.first);
-					d.add("components", h);
-				}
-			for(auto &c : ca)
-				if(!cb.count(c.first)){
-					json::Value h = head(x.first, b);
-					h.set("removed", c.first);
-					d.add("components", h);
-				}
-			for(auto &c : cb){
-				auto ci = ca.find(c.first);
-				if(ci == ca.end())
-					continue;
-				const json::Value &pa = ci->second.get("params"),
-						&pb = c.second.get("params");
-				std::set<ss_> keys;
-				for(json::Iterator it(pa); pa.is_object() && it; ++it)
-					keys.insert(it.key());
-				for(json::Iterator it(pb); pb.is_object() && it; ++it)
-					keys.insert(it.key());
-				for(const ss_ &k : keys)
-					if(jtext(pa.get(k)) != jtext(pb.get(k))){
-						json::Value h = head(x.first, b);
-						h.set("type", c.first);
-						h.set("param", k);
-						h.set("was", cut(pa.get(k)));
-						h.set("now", cut(pb.get(k)));
-						d.add("params", h);
-					}
-				const std::set<ss_> la = links(ci->second), lb = links(c.second);
-				if(la != lb){
-					json::Value h = head(x.first, b), ad = json::array(),
-							rm = json::array();
-					for(const ss_ &l : lb)
-						if(!la.count(l))
-							ad.append(l);
-					for(const ss_ &l : la)
-						if(!lb.count(l))
-							rm.append(l);
-					h.set("type", c.first);
-					h.set("added", ad);
-					h.set("removed", rm);
-					d.add("links", h);
-				}
-			}
-			if(jstr(a, "comments") != jstr(b, "comments")){
-				json::Value h = head(x.first, b);
-				h.set("was", cut_utf8(jstr(a, "comments"), 120));
-				h.set("now", cut_utf8(jstr(b, "comments"), 120));
-				d.add("comments", h);
-			}
-		}
-	}
-
-	// A scene's edits.bin cells, "<voxel> <rest>" by place
-	static void edit_map(const json::Value &sj,
-			std::map<std::array<int, 3>, ss_> &m)
-	{
-		const json::Value &names = sj.get("names"), &cs = sj.get("cells");
-		for(unsigned i = 0; i + 5 <= cs.size(); i += 5){
-			bool ok = true;
-			for(unsigned k = 0; k < 5; k++)
-				ok = ok && cs.at(i + k).is_number();
-			if(!ok)
-				continue;
-			const std::array<int, 3> p = {{(int)cs.at(i).as_number(),
-					(int)cs.at(i + 1).as_number(), (int)cs.at(i + 2).as_number()}};
-			m[p] = jstr_at(names, (unsigned)cs.at(i + 3).as_number())+" "+
-					itos((int64_t)cs.at(i + 4).as_number());
-		}
-	}
-
-	// The cells changed counted per 16-cell box, the most first
-	void diff_cells(const DiffCells &cells, DiffOut &d)
-	{
-		struct Area
-		{
-			size_t n = 0;
-			std::array<int, 3> lo, hi;
-		};
-		std::map<std::pair<ss_, std::array<int, 3>>, Area> areas;
-		for(auto &c : cells){
-			std::array<int, 3> b;
-			for(int k = 0; k < 3; k++)
-				b[k] = floor_div(c.second[k], 16) * 16;
-			Area &a = areas[std::make_pair(c.first, b)];
-			for(int k = 0; k < 3; k++){
-				a.lo[k] = a.n ? std::min(a.lo[k], c.second[k]) : c.second[k];
-				a.hi[k] = a.n ? std::max(a.hi[k], c.second[k]) : c.second[k];
-			}
-			a.n++;
-		}
-		sv_<std::pair<size_t, json::Value>> list;
-		auto arr = [](const std::array<int, 3> &v){
-			json::Value j = json::array();
-			for(int x : v)
-				j.append((int64_t)x);
-			return j;
-		};
-		for(auto &a : areas){
-			json::Value j = json::object();
-			j.set("scene", a.first.first);
-			j.set("box", arr(a.first.second));
-			j.set("cells", (int64_t)a.second.n);
-			j.set("min", arr(a.second.lo));
-			j.set("max", arr(a.second.hi));
-			list.push_back(std::make_pair(a.second.n, j));
-		}
-		std::stable_sort(list.begin(), list.end(), [](
-				const std::pair<size_t, json::Value> &x,
-				const std::pair<size_t, json::Value> &y){
-			return x.first > y.first;
-		});
-		json::Value v = json::object(), al = json::array();
-		v.set("cells", (int64_t)cells.size());
-		for(size_t i = 0; i < list.size() && i < DIFF_LIST; i++)
-			al.append(list[i].second);
-		v.set("areas", al);
-		if(list.size() > DIFF_LIST)
-			v.set("areas_more", (int64_t)(list.size() - DIFF_LIST));
-		d.o.set("voxels", v);
-		d.n["voxel cells"] = cells.size();
-		d.n["voxel areas"] = list.size();
-	}
-
-	ss_ agent_diff(const json::Value &a, bool &failed)
-	{
-		failed = true;
-		DiffOut d;
-		DiffCells cells;
-		const ss_ cp = jstr(a, "checkpoint");
-		ss_ against;
-		if(!cp.empty()){
-			ss_ row, why;
-			if(!m_kit_store->get("checkpoint:"+cp, row))
-				return "Refused: no checkpoint \""+cp+"\" (list_checkpoints)";
-			const json::Value c = json::load_string(row.c_str());
-			json::Value edits;
-			if(!checkpoint_edits(c, edits, why))
-				return "Refused: checkpoint \""+cp+"\": "+why;
-			SessionScope sc(*this, 0);
-			diff_entities(c.get("authored"), authored_json(), d);
-			// Each World's edited cells then and now
-			std::set<ss_> scenes;
-			for(json::Iterator it(edits.get("scenes"));
-					edits.get("scenes").is_object() && it; ++it)
-				scenes.insert(it.key());
-			std::map<ss_, json::Value> nowe;
-			for(auto &wp : m_worlds){
-				json::Value o;
-				size_t cn = 0, sn = 0;
-				if(world_edits(wp.second, o, cn, sn))
-					nowe[wp.second.name] = o;
-				scenes.insert(wp.second.name);
-			}
-			for(const ss_ &s : scenes){
-				std::map<std::array<int, 3>, ss_> x, y;
-				edit_map(edits.get("scenes").get(s), x);
-				if(nowe.count(s))
-					edit_map(nowe[s], y);
-				for(auto &c : x)
-					if(!y.count(c.first) || y[c.first] != c.second)
-						cells.push_back(std::make_pair(s, c.first));
-				for(auto &c : y)
-					if(!x.count(c.first))
-						cells.push_back(std::make_pair(s, c.first));
-			}
-			against = "checkpoint \""+cp+"\" (was) against the game's start "
-					"now (now)";
-		} else {
-			GameSession *gs = active_session();
-			if(!gs || !gs->draft || gs->bench)
-				return "Refused: not in a draft: draft makes one; checkpoint: "
-						"a checkpoint against the start";
-			json::Value start;
-			{
-				SessionScope sc(*this, 0);
-				start = authored_json();
-			}
-			diff_entities(start, authored_json(), d);
-			// The cells its edits and play wrote that differ from the start's
-			voxelworld::access(m_server, [&](voxelworld::Interface *ivw){
-				for(auto &sec : m_marks){
-					const ss_ scene = sec.first.substr(0, sec.first.find(':'));
-					auto si = m_host.scenes.find(scene);
-					auto di = m_default_ctx.scenes.find(scene);
-					voxelworld::Instance *w = si == m_host.scenes.end() ? nullptr :
-							ivw->get_instance(si->second);
-					voxelworld::Instance *dw = di == m_default_ctx.scenes.end() ?
-							nullptr : ivw->get_instance(di->second);
-					for(auto &c : sec.second){
-						const pv::Vector3DInt32 p(std::get<0>(c.first),
-								std::get<1>(c.first), std::get<2>(c.first));
-						if(w && dw && w->get_voxel(p).data == dw->get_voxel(p).data)
-							continue;
-						cells.push_back(std::make_pair(scene, std::array<int, 3>{{
-								p.getX(), p.getY(), p.getZ()}}));
-					}
-				}
-			});
-			against = "the game's start (was) against your draft (now)";
-		}
-		diff_cells(cells, d);
-		ss_ sum;
-		for(const char *k : {"added", "removed", "moved", "renamed", "params",
-				"components", "links", "comments", "voxel cells", "voxel areas"})
-			if(d.n[k])
-				sum += (sum.empty() ? "" : ", ")+itos(d.n[k])+" "+k;
-		d.o.set("against", against);
-		d.o.set("summary", sum.empty() ? ss_("no changes") : sum);
-		failed = false;
-		return d.o.stringify();
-	}
-
-	// ---- [KIT_AGENT_NEXT_1] 3b: a playtest. N bots (the kit/bot prefab's)
-	// made in play, joining as players do (bot_joins(): a spawner of players
-	// puts them), in the agent's draft from its start again (draft_again()),
-	// or in the main round started for it (main, Stopped only), for M seconds
-	// of game time (game_us(): real time, unless the server runs with a
-	// --sim-rate; Kit has no rate of its own); then the world back at its
-	// start (the draft's again, the main round's Stop). One at a time a
-	// server. Each bot's goals done (a kit/goal's done by it: its finish one
-	// whose done links to no other goal), deaths (player_death()), stuck
-	// outputs (kit/bot's), and its place every 0.5 s: a stuck spell where it
-	// moved under STUCK_M in STUCK_US, the spells clustered within 3 cells
-	// as the report's stuck spots; the goal warnings at its start.
-	// simplified: no map picture with the spots marked (get_view's preset
-	// map of the area shows the place)
-	static constexpr double STUCK_M = 1.5;
-	static const int64_t STUCK_US = 4000000;
-	static const unsigned TEST_LIST = 20;
-	struct Playtest
-	{
-		struct Bot
-		{
-			ss_ name, outcome;
-			json::Value goals = json::array(), deaths = json::array(),
-					stuck = json::array();
-			size_t n_goals = 0, n_deaths = 0, n_stuck = 0;
-			double finished = -1;
-			// Its last place, and where and when it last moved STUCK_M
-			double at[3] = {0, 0, 0}, from[3] = {0, 0, 0};
-			int64_t from_us = 0;
-			bool held = false, seen = false;
-		};
-		struct Spot
-		{
-			double p[3];
-			double t;
-			uint64_t bot;
-		};
-		bool on = false, main = false;
-		uint64_t session = 0;
-		ss_ by, scene, ended;
-		int64_t started = 0, until = 0, next = 0, stopped = 0;
-		int seconds = 0;
-		json::Value warnings = json::array();
-		std::map<uint64_t, Bot> bots;
-		sv_<Spot> spots;
-	};
-	Playtest m_test;
-
-	static double round1(double v){ return std::round(v * 10) / 10; }
-	static json::Value vec1(const double p[3])
-	{
-		json::Value j = json::array();
-		for(int k = 0; k < 3; k++)
-			j.append(round1(p[k]));
-		return j;
-	}
-	double test_t()
-	{
-		return round1((interface::os::game_us() - m_test.started) / 1e6);
-	}
-	static void test_add(json::Value &list, size_t &n, const json::Value &v)
-	{
-		if(n++ < TEST_LIST)
-			list.append(v);
-	}
-
-	// In the agent's session
-	ss_ playtest_start(Peer &p, const json::Value &a, bool &failed)
-	{
-		failed = true;
-		const int64_t now = interface::os::game_us();
-		if(m_test.on)
-			return "Refused: a playtest runs ("+itos((m_test.until - now) /
-					1000000)+" s left, by "+m_test.by+"): playtest_report";
-		GameSession *gs = active_session();
-		const bool main = a.get("main").is_true();
-		if(gs && (!gs->draft || gs->bench))
-			return "Refused: not in a draft of yours";
-		if(gs && main)
-			return "Refused: main is the main round's, and you are in your "
-					"draft (leave_draft first)";
-		if(!gs && !main)
-			return "Refused: not in a draft: draft first (a playtest runs in a "
-					"copy of yours), or main: true for the main round, Stopped";
-		if(!gs && m_host.persistent)
-			return "Refused: the world is persistent: no rounds";
-		if(!gs && m_session.running)
-			return "Refused: the main round is Running: a playtest of it starts "
-					"it from its start and stops it after, so Stopped only (stop "
-					"first, asking the builder; or draft)";
-		int n = 2, secs = 30;
-		auto num = [&](const char *k, int lo, int hi, int &v){
-			const json::Value &x = a.get(k);
-			if(x.is_undefined())
-				return true;
-			if(!x.is_number() || x.as_number() != std::floor(x.as_number()) ||
-					x.as_number() < lo || x.as_number() > hi)
-				return false;
-			v = (int)x.as_number();
-			return true;
-		};
-		if(!num("bots", 1, 8, n))
-			return "Refused: bots: 1 to 8";
-		if(!num("seconds", 5, 120, secs))
-			return "Refused: seconds: 5 to 120";
-		if(!prefab("kit/bot"))
-			return "Refused: no kit/bot prefab on this server";
-		if(!scene_entity(p.scene))
-			return "Refused: your scene "+p.scene+" is no scene of the game's";
-		m_test = Playtest();
-		m_test.on = true;
-		m_test.main = main;
-		m_test.session = m_active;
-		m_test.by = p.name;
-		m_test.scene = p.scene;
-		m_test.seconds = secs;
-		m_test.warnings = agent_goals();
-		if(gs)
-			draft_again();
-		else
-			play(p.name);
-		m_test.started = m_test.next = interface::os::game_us();
-		m_test.until = m_test.started + secs * 1000000LL;
-		for(int k = 0; k < n; k++){
-			const uint64_t id = test_bot(p.scene);
-			if(id)
-				m_test.bots[id].name = bot_name(m_entities[id]);
-		}
-		log_i(MODULE, "%s's playtest: %zu bots %s, scene %s, for %d s",
-				cs(p.name), m_test.bots.size(), cs(session_where(m_active)),
-				cs(p.scene), secs);
-		failed = false;
-		return "Playtest: "+itos(m_test.bots.size())+" bots "+(main ? "in the "
-				"main round (started for it)" : "in your draft (from its start "
-				"again)")+" for "+itos(secs)+" s, real time: playtest_report "
-				"then (and meanwhile); get_view shows them";
-	}
-
-	// A bot of the kit/bot prefab's, made in play (gone at Stop and as its
-	// draft starts again), at the spawn, joining the scene. Entered
-	uint64_t test_bot(const ss_ &scene)
-	{
-		const json::Value *pf = prefab("kit/bot");
-		const uint64_t sid = scene_entity(scene);
-		if(!pf || !sid)
-			return 0;
-		const json::Value &cs = pf->get("entities").at(0u).get("components");
-		Entity n;
-		n.id = m_next_id++;
-		n.parent = sid;
-		n.name = "bot";
-		n.has_pos = true;
-		scene_spawn(scene, n.pos[0], n.pos[1], n.pos[2]);
-		n.made = 'g';
-		for(unsigned i = 0; i < cs.size(); i++){
-			Instance in;
-			in.type = jstr(cs.at(i), "type");
-			if(!m_types.count(in.type))
-				continue;
-			fresh(in);
-			const json::Value &ps = cs.at(i).get("params");
-			for(json::Iterator it(ps); ps.is_object() && it; ++it)
-				in.params.set(it.key(), *it);
-			state_defaults(in);
-			n.comps.push_back(in);
-		}
-		if(!is_bot(n))
-			return 0;
-		bot_player_types(n);
-		m_entities[n.id] = n;
-		if(GameSession *gs = active_session())
-			gs->bots++;
-		bot_joins(n.id, scene);
-		return n.id;
-	}
-
-	// At the top
-	void playtest_tick()
-	{
-		if(!m_test.on)
-			return;
-		if(m_test.session && !m_sessions.count(m_test.session))
-			return playtest_end("its draft ended");
-		SessionScope sc(*this, m_test.session);
-		if(m_test.main && !m_session.running)
-			return playtest_end("the main round was stopped");
-		const int64_t now = interface::os::game_us();
-		if(now >= m_test.next){
-			m_test.next = now + 500000;
-			playtest_sample(now);
-		}
-		if(now >= m_test.until)
-			playtest_end("");
-	}
-
-	// Entered
-	void playtest_sample(int64_t now)
-	{
-		for(auto &b : m_test.bots){
-			auto it = m_entities.find(b.first);
-			if(it == m_entities.end() || !it->second.has_pos)
-				continue;
-			Playtest::Bot &tb = b.second;
-			double w[3];
-			world_of(it->second, w);
-			double d2 = 0;
-			for(int k = 0; k < 3; k++){
-				tb.at[k] = w[k];
-				d2 += (w[k] - tb.from[k]) * (w[k] - tb.from[k]);
-			}
-			if(!tb.seen || d2 > STUCK_M * STUCK_M){
-				for(int k = 0; k < 3; k++)
-					tb.from[k] = w[k];
-				tb.from_us = now;
-				tb.held = false;
-				tb.seen = true;
-				continue;
-			}
-			if(!tb.held && tb.finished < 0 && now - tb.from_us >= STUCK_US){
-				tb.held = true;
-				Playtest::Spot s;
-				for(int k = 0; k < 3; k++)
-					s.p[k] = tb.from[k];
-				s.t = round1((tb.from_us - m_test.started) / 1e6);
-				s.bot = b.first;
-				m_test.spots.push_back(s);
-			}
-		}
-	}
-
-	// What a bot is doing (kit/bot's state). Entered
-	ss_ playtest_outcome(uint64_t id, const Playtest::Bot &tb)
-	{
-		if(tb.finished >= 0)
-			return "finished at "+ftos1(tb.finished)+" s";
-		auto it = m_entities.find(id);
-		const Instance *in = it == m_entities.end() ? nullptr :
-				bot_comp(it->second);
-		if(!in)
-			return "gone";
-		const ss_ why = tb.stuck.size() ? jstr(tb.stuck.at(tb.stuck.size() - 1),
-				"why") : ss_();
-		if(in->state.get("stuck").is_true())
-			return "stuck: "+why;
-		// (kit/bot's "<id> <text>", 0: none)
-		const json::Value &g = in->state.get("goal");
-		return g.is_string() && !g.as_string().empty() ? "not there, on goal "+
-				g.as_string() : ss_("no goal");
-	}
-	static ss_ ftos1(double v)
-	{
-		char b[32];
-		snprintf(b, sizeof b, "%.1f", v);
-		return b;
-	}
-
-	// The end: the world back at its start (its draft's again, the main
-	// round's Stop), unless why says it went already
-	void playtest_end(const ss_ &why)
-	{
-		const bool gone = m_test.session && !m_sessions.count(m_test.session);
-		const int64_t now = interface::os::game_us();
-		if(!gone){
-			SessionScope sc(*this, m_test.session);
-			playtest_sample(now);
-			for(auto &b : m_test.bots)
-				b.second.outcome = playtest_outcome(b.first, b.second);
-			if(why.empty() && m_test.main){
-				stop(m_test.by);
-			} else if(why.empty()){
-				for(auto &b : m_test.bots)
-					if(m_entities.count(b.first))
-						remove_bot(b.first);
-				draft_again();
-			}
-		}
-		for(auto &b : m_test.bots)
-			if(b.second.outcome.empty())
-				b.second.outcome = b.second.finished >= 0 ? "finished at "+
-						ftos1(b.second.finished)+" s" : ss_("gone with the draft");
-		m_test.on = false;
-		m_test.stopped = now;
-		m_test.ended = why.empty() ? "after its "+itos(m_test.seconds)+" s, the "
-				"world back at its start" : why;
-		log_i(MODULE, "Playtest by %s ended (%s): %s", cs(m_test.by),
-				cs(m_test.ended), cs(jstr(playtest_json(), "summary")));
-	}
-
-	// A goal done by a bot of the playtest's, and a bot's stuck output
-	void playtest_fired(const Entity &e, const Instance &in, const ss_ &output,
-			const json::Value &value, const ss_ &by)
-	{
-		auto bi = m_test.bots.find(e.id);
-		if(output == "stuck" && bi != m_test.bots.end()){
-			json::Value s = json::object();
-			s.set("t", test_t());
-			s.set("why", value.is_string() ? value : json::Value(""));
-			s.set("at", vec1(bi->second.at));
-			test_add(bi->second.stuck, bi->second.n_stuck, s);
-			return;
-		}
-		if(in.type != "kit/goal" || output != "done")
-			return;
-		const Entity *b = bot_of(by);
-		bi = b ? m_test.bots.find(b->id) : m_test.bots.end();
-		for(auto it = m_test.bots.begin(); bi == m_test.bots.end() &&
-				it != m_test.bots.end(); ++it)
-			if(value.is_string() && value.as_string() == it->second.name)
-				bi = it;
-		if(bi == m_test.bots.end())
-			return;
-		bool last = true;
-		for(const Link &l : in.links){
-			auto to = l.output == "done" ? m_entities.find(l.to) :
-					m_entities.end();
-			for(size_t c = 0; to != m_entities.end() &&
-					c < to->second.comps.size(); c++)
-				last = last && to->second.comps[c].type != "kit/goal";
-		}
-		const double t = test_t();
-		json::Value g = json::object();
-		g.set("t", t);
-		g.set("goal", (int64_t)e.id);
-		g.set("name", e.name);
-		g.set("text", jstr(in.params, "text"));
-		test_add(bi->second.goals, bi->second.n_goals, g);
-		if(last && bi->second.finished < 0)
-			bi->second.finished = t;
-	}
-
-	void playtest_death(uint64_t bot, const ss_ &by, const ss_ &type)
-	{
-		Playtest::Bot &tb = m_test.bots[bot];
-		json::Value d = json::object();
-		d.set("t", test_t());
-		d.set("cause", type);
-		if(!by.empty())
-			d.set("by", by);
-		auto it = m_entities.find(bot);
-		if(it != m_entities.end()){
-			double w[3];
-			world_of(it->second, w);
-			d.set("at", vec1(w));
-		}
-		test_add(tb.deaths, tb.n_deaths, d);
-	}
-
-	json::Value playtest_json()
-	{
-		const int64_t now = interface::os::game_us();
-		json::Value r = json::object(), bots = json::array();
-		r.set("state", m_test.on ? "running" : "done");
-		r.set("where", m_test.main ? ss_("the main round") : "a draft (session "+
-				itos(m_test.session)+")");
-		r.set("by", m_test.by);
-		r.set("scene", m_test.scene);
-		r.set("seconds", round1(((m_test.on ? now : m_test.stopped) -
-				m_test.started) / 1e6));
-		if(m_test.on)
-			r.set("left", round1((m_test.until - now) / 1e6));
-		else
-			r.set("ended", m_test.ended);
-		size_t done = 0, deaths = 0;
-		double first = -1;
-		std::map<ss_, size_t> causes;
-		const bool here = m_test.on && (!m_test.session ||
-				m_sessions.count(m_test.session));
-		SessionScope sc(*this, here ? m_test.session : m_active);
-		for(auto &b : m_test.bots){
-			const Playtest::Bot &tb = b.second;
-			json::Value j = json::object();
-			j.set("name", tb.name);
-			j.set("finished", tb.finished >= 0 ? json::Value(tb.finished) :
-					json::null());
-			j.set("outcome", here ? playtest_outcome(b.first, tb) : tb.outcome);
-			j.set("goals_done", tb.goals);
-			if(tb.n_goals > TEST_LIST)
-				j.set("goals_more", (int64_t)(tb.n_goals - TEST_LIST));
-			j.set("deaths", tb.deaths);
-			if(tb.n_deaths > TEST_LIST)
-				j.set("deaths_more", (int64_t)(tb.n_deaths - TEST_LIST));
-			j.set("stuck", tb.stuck);
-			if(tb.n_stuck > TEST_LIST)
-				j.set("stuck_more", (int64_t)(tb.n_stuck - TEST_LIST));
-			j.set("at", vec1(tb.at));
-			bots.append(j);
-			if(tb.finished >= 0){
-				done++;
-				first = first < 0 ? tb.finished : std::min(first, tb.finished);
-			}
-			deaths += tb.n_deaths;
-			for(unsigned i = 0; i < tb.deaths.size(); i++)
-				causes[jstr(tb.deaths.at(i), "cause")]++;
-		}
-		r.set("bots", bots);
-		// The stuck spells clustered within 3 cells, the most first
-		struct Cluster
-		{
-			double p[3];
-			size_t n = 0;
-			double t = 0;
-			std::set<uint64_t> bots;
-		};
-		sv_<Cluster> cl;
-		for(const Playtest::Spot &s : m_test.spots){
-			Cluster *c = nullptr;
-			for(Cluster &x : cl){
-				double d2 = 0;
-				for(int k = 0; k < 3; k++)
-					d2 += (x.p[k] - s.p[k]) * (x.p[k] - s.p[k]);
-				if(d2 <= 9){
-					c = &x;
-					break;
-				}
-			}
-			if(!c){
-				cl.push_back(Cluster());
-				c = &cl.back();
-				c->t = s.t;
-			}
-			for(int k = 0; k < 3; k++)
-				c->p[k] = (c->p[k] * c->n + s.p[k]) / (c->n + 1);
-			c->n++;
-			c->bots.insert(s.bot);
-		}
-		std::stable_sort(cl.begin(), cl.end(), [](const Cluster &x,
-				const Cluster &y){ return x.n > y.n; });
-		json::Value spots = json::array();
-		for(size_t i = 0; i < cl.size() && i < TEST_LIST; i++){
-			json::Value j = json::object(), names = json::array();
-			j.set("at", vec1(cl[i].p));
-			for(uint64_t b : cl[i].bots)
-				names.append(m_test.bots[b].name);
-			j.set("bots", names);
-			j.set("times", (int64_t)cl[i].n);
-			j.set("first", cl[i].t);
-			spots.append(j);
-		}
-		r.set("stuck_spots", spots);
-		r.set("goal_warnings", m_test.warnings);
-		ss_ sum = itos(done)+" of "+itos(m_test.bots.size())+" bots finished"+
-				(first >= 0 ? " (first at "+ftos1(first)+" s)" : ss_())+"; "+
-				itos(deaths)+" deaths";
-		ss_ cs_;
-		for(auto &c : causes)
-			cs_ += (cs_.empty() ? "" : ", ")+c.first+" "+itos(c.second);
-		sum += (cs_.empty() ? "" : " ("+cs_+")")+"; "+itos(cl.size())+
-				" stuck spots; "+itos(m_test.warnings.size())+" goal warnings";
-		r.set("summary", sum);
-		return r;
-	}
-
-	ss_ playtest_report(bool &failed)
-	{
-		if(!m_test.started){
-			failed = true;
-			return "No playtest yet: playtest runs one";
-		}
-		return playtest_json().stringify();
-	}
-
-	// [KIT_AGENT_VISUALS] Whether this server's tools show an agent the view
-	static bool has_view()
-	{
-		for(const AgentTool &t : agent_tools())
-			if(ss_(t.name) == "get_view")
-				return true;
-		return false;
-	}
-
-	// [MUSIC_SYNTH] get_guide's topic "music": kit/music and jam1, the song
-	// format (its one reference; doc/client_api.txt points here). The
-	// parser is src/impl/jam.cpp's; a name or range it does not take is
-	// an error with its line
-	static ss_ agent_music()
-	{
-		return "Music in Kit: kit/music plays a song written as text (the "
-			"jam1 format, below), synthesised on each client as it plays: "
-			"no samples, no files. Its params: song (the text), autoplay (on "
-			"for everyone from the round's start), mood (a mood's name, \"\" "
-			"every track), priority. Placed on a scene (no position) it is "
-			"that scene's, on the app's root every scene's; each player "
-			"hears the one playing for them with the highest priority (then a "
-			"scene's over the root's, then the lowest id). Its inputs: play, "
-			"stop (with a player, theirs alone, else everyone's) and mood "
-			"(value: a mood name, from the next bar, faded over a beat). It "
-			"plays from when it was turned on, on the round's clock, so all hear "
-			"the same bar; the round's end stops it; a scene change keeps it "
-			"if it is still the one. With a kit/lobby the music follows each "
-			"player's runs by links: the lobby's song (autoplay) played by its "
-			"in_lobby and stopped by its entered, a run's song (autoplay off, "
-			"a higher priority) played by the game's start (as GO) and stopped "
-			"by the lobby's left: silence in the countdown and on the result "
-			"until they pick Again or the lobby. get_state's round.music says what each "
-			"player hears, its mood and bar. You cannot listen: "
-			"analyze_music measures a song (loudness, peaks, bands, each "
-			"track, the loop's join). Aim at about -17 LUFS with master "
-			"gain= and ceiling= (background music, room for the game's "
-			"sounds), peaks under the ceiling, no track much louder than the "
-			"rest; a loop join step near the median step.\n\n"
-			"## The format (jam1)\n"
-			"One statement a line; an unknown line or parameter, or a value out "
-			"of its range, is an error with its line number. # at a line's start or after a space "
-			"starts a comment (C#3 is a note). Order: settings, instruments, "
-			"tracks, then patterns, sections, play, loop, moods.\n"
-			"  jam 1              # optional, the first line: the format's "
-			"version (none: 1; a higher one is refused, a newer Buildat's)\n"
-			"  title Scrap Heat\n"
-			"  tempo 150          # beats a minute (20..400)\n"
-			"  steps 16           # steps a bar\n"
-			"  beat 4             # steps a beat (delay times count steps)\n"
-			"  swing 0            # 0..0.5: every odd step late by this part of a step\n"
-			"  reverb size=0.8 decay=1.3 damp=0.5 predelay=0.015 lowcut=200 gain=0\n"
-			"  delay time=3 feedback=0.3 tone=2500 gain=0   # time in steps\n"
-			"  master comp=-12 ratio=2 catk=0.01 crel=0.15 ceiling=-1 release=0.08 gain=0\n"
-			"  inst NAME SOURCE|INST k=v ...   # a source (below), or an inst to copy\n"
-			"  track NAME inst=INST k=v ...\n"
-			"  def NAME TOKEN                  # a token alias: def em9 G3+B3+D4+F#4\n"
-			"  pattern NAME [bars=N]\n"
-			"  TRACK: tokens ...               # lines append; a bar a line is usual\n"
-			"  TRACK: = OTHER                  # a copy of OTHER's lane above\n"
-			"  TRACK~PARAM: values ...         # per-step instrument params, . keeps\n"
-			"  section NAME: ENTRY ...         # ENTRY: pat, pat+pat (layered), pat*N\n"
-			"  play SECTION ...\n"
-			"  loop SECTION                    # where play goes after its end (first)\n"
-			"  mood NAME TRACK=off|dB ...      # a set of track gains\n"
-			"A lane shorter than its pattern repeats (its length divides the "
-			"pattern's); layered patterns last as long as the longest.\n"
-			"Melodic tokens, one a step: . rest, - hold, E2 C#3 Bb1 a note "
-			"(C4 = MIDI 60), E2+G2+B2 together (8 at most), then modifiers: ! "
-			"accent (velocity 1), ? soft (0.5), @0.6 a velocity, m palm mute "
-			"(pluck), ~ slide into the next note, ' staccato, %30 played on "
-			"30 % of the passes (picked anew on each pass, the same way on "
-			"every playback). Default velocity 0.8; a note lasts its steps "
-			"times the instrument's gate.\n"
-			"Drum lanes (kick, snare, hat, cymbal), a character a step, "
-			"spaces and | ignored: X accent, x hit, g ghost, o/O open hat, f "
-			"flam, . nothing. A tom is pitched and takes melodic tokens.\n"
-			"## Instrument parameters\n"
-			"Times in seconds (d r fd fr decay: to fall 60 dB), gains dB, "
-			"levels 0..1.\n"
-			"- all: src, gain, vels (velocity to level), a d s r (amp ADSR), "
-			"gate, glide, vib (cents) vibrate (Hz) vibdelay, tune (cents), "
-			"chord (intervals: 0,7,12), strum (s between), spread (cents "
-			"across a chord), drive (dB into a soft clip)\n"
-			"- filter: ftype (none lp bp hp), cut (Hz), res (0..0.98), fenv "
-			"(octaves), fa fd fs fr, ktrack, velf, poles (2 or 4), flfo "
-			"(octaves) and flforate (Hz): a cutoff LFO that runs on the song's "
-			"clock, not the note's, for a slow sweep across notes\n"
-			"- osc: wave wave2 (saw square pulse tri sine none), mix2, "
-			"detune2 (cents), oct2, pw, pwm, pwmrate, sub, noise\n"
-			"- pluck (Karplus-Strong): bright, decay, pick (0..0.5), mdecay "
-			"mbright (palm mute), rdecay (after the gate)\n"
-			"- fm: ratio, index, idecay, ifloor, tine, tratio, tdecay\n"
-			"- kick: tone (Hz), pdrop, pdecay, click\n"
-			"- snare, tom: tone, pdrop, pdecay, snappy, ndecay, nfreq\n"
-			"- hat, cymbal: tone (50: the TR-808's tuning), metal, noise, "
-			"nfreq, odecay (open), bell\n"
-			"## Track parameters\n"
-			"inst, gain, pan, rev dly (sends), mono (a new note stops the "
-			"others), choke (the same for drums), transpose, tune (cents), hum "
-			"(up to ms late, the same every time), velr (velocity +-), seed, "
-			"trem (depth) tremsteps (period), EQ hp lp (Hz) lo hi (shelf dB at "
-			"lof 150 / hif 5000), compressor comp (threshold dB) ratio catk "
-			"crel makeup, the guitar amp: amp (drive dB; on when set), bias, "
-			"tight (Hz), hump mid (pre-drive boost dB, Hz), fizz (Hz), cab "
-			"(Hz), thump thumpf mud presence (dB), ampout (dB), blend (0..1, "
-			"the rest dry).\n"
-			"Limits: 64 KiB of text, 32 tracks, 64 instruments, 60000 notes, "
-			"30 minutes of play order, 64 voices at once (a note past them is "
-			"not played).\n";
-	}
-
-	// [KIT_AGENT_VISUALS] get_guide's topic "visuals": how Workbench draws a
-	// game and which types decide it (each type's file, get_type, has the
-	// details), what an agent sees of it, and the rules a look's change
-	// follows (a playtester's agent, 2026-11-16, claimed looks it could not
-	// see)
-	ss_ agent_visuals()
-	{
-		return ss_("How a game looks in Workbench (Kit's types decide it; "
-			"get_type kit/<type> reads a type's file, whose comments state the "
-			"facts, and list_types with type gives its params' ranges and choices: "
-			"read those, never guess a name or a range).\n\n"
-			"## What you can see\n"
-			"- get_state: the entities, their params and comments, the round, "
-			"and scenes_from: where each scene's controls, rules and "
-			"environment come from. get_voxels: the cells of a box (its "
-			"sections loaded for it). get_ground: the ground's height over an "
-			"area, from kit/terrain. list_voxel_types, list_prefabs, get_log, "
-			"get_events.\n")+(has_view() ?
-			"- get_view: a picture of the scene as a player's camera draws "
-			"it: your builder's client's, else the server's camera's (a "
-			"client of the server's own; its first call may say it is "
-			"starting). views takes several poses at once; the presets are map "
-			"(top down), turn (around an entity) and frame (on an entity); compare "
-			"puts each pose's last picture before the new one. Look before "
-			"and after a change of the look.\n" :
-			"- No pixels: no tool here shows you the screen. The sky, the "
-			"light, colours as drawn, fog, particles and what a player sees "
-			"are not visible to you.\n")+
-			"\n## Rules for a look's change\n"
-			"- Say what you have not seen: tell the builder what you set "
-			"(type, params, values) and ask them to look. Never claim a look "
-			"improved or matches a picture unless you saw it.\n"
-			"- Before a big change: draft, and make it there (publish takes it "
-			"into the game, leave_draft drops it), or checkpoint the start "
-			"(restore_checkpoint puts it back; diff says what changed since); "
-			"export_scene's files are a copy outside the game. Undo takes back "
-			"only your own last 50 edits.\n"
-			"- One change at a time, read back with get_state, then the next.\n"
-			"- Ask the builder before start or stop in the main round: they "
-			"affect every player and stop puts the world back at its start (in "
-			"your draft they restart it alone).\n"
-			"- A voxel world is stylized: cells of 1 m, textures 8 to 128 "
-			"pixels a side, simple lights. Promise a style, never "
-			"photorealism.\n"
-			"\n## Per scene or game-wide\n"
-			"A scene's look comes from three root types, each looked up from "
-			"the scene up the scene tree, the nearest copy winning whole (the app "
-			"root's last; a copy is on a scene when it is right under its "
-			"entity with no position): kit/controls, kit/environment and "
-			"kit/game_rules (scenes_from in get_state says whose each scene "
-			"has). place puts them on the app root, or with on \"scene\" on your "
-			"scene; kit/environment goes on your scene in a game of more than "
-			"one scene (on \"root\": the app root's, every scene's sky). Each scene "
-			"has its own World (kit/terrain); a new scene has none (no ground) "
-			"unless made with new_scene's copy. Game-wide: the voxel types, "
-			"textures, prefabs and item "
-			"types. Entities (parts, polygons, effects) are their scene's.\n"
-			"\n## kit/controls: the camera\n"
-			"camera first_person (the eye), chase (behind the player, distance "
-			"away; chase_follow above 0: behind the way a car or other body "
-			"with a heading points, following it with that many seconds of lag, "
-			"chase_pitch degrees down, the mouse not turning it; first_person "
-			"follows the heading so too, looking level), top_down (from height at angle and yaw; ortho: flat; dead_zone, "
-			"look_ahead and look_velocity as side's, on the ground) or "
-			"side (across a plane looking along +z; ortho, side_clip, dead_zone, "
-			"look_ahead: lower z, toward the camera, is the foreground, higher "
-			"the background; what lies wholly nearer than side_clip in front "
-			"of the plane is never drawn, as get_goal_warnings and the editor "
-			"say; backdrops: kit/parallax, below); fov (20...150), smoothing, "
-			"offsets and roll; pointer "
-			"auto, crosshair or cursor; plane vertical holds bodies at one z "
-			"(side-scrollers, with kit/polygon), horizontal at one height, the "
-			"feet on the bottom of the spawn's cell, moving in x and z "
-			"(top-down: kit/walker with no gravity or jump; bodies pass through "
-			"each other unless the movement's type says movement.bodies = true, "
-			"a car's: then its step meets the others as circles, the server "
-			"deciding); the effects tint and "
-			"tint_amount, vignette, blur and glitch (0...1) colour the whole "
-			"view, and its inputs shake, fov, glitch, tint flash them in play; "
-			"its input camera changes the mode, camera_target (an entity id or "
-			"[x, y, z]; 0 back) points the camera: side, top_down and chase "
-			"follow it, first_person looks at it; for the player who set it "
-			"off, else everyone. Out of play (waiting to respawn, a kit/lobby's "
-			"lobby or result) side, top_down and chase stay on the body, a click "
-			"cycling to the others; first_person is a free camera. "
-			"edit_view auto, 2d or 3d is the editor's first view (auto with a "
-			"plane: 2d, its right drag panning).\n"
-			"\n## Side views: backdrops and parallax\n"
-			"A side camera gives far scenery no depth by itself (ortho none at "
-			"all). For a skyline, hills or clouds use kit/parallax "
-			"(experimental: outside Kit API 1, it may change in any release), never a "
-			"movement's or a type's client code: place it, then the scenery "
-			"under it (place's parent, or set_parent; polygons, parts, nested "
-			"too). What is under it moves with the camera by 1 - follow of "
-			"its travel (follow 0: as far as the sky, 1: the world; follow_y up "
-			"and down, 1 by default: a skyline's foot stays on the horizon; along z "
-			"with kit/controls' plane horizontal), "
-			"repeat (m, 0 none) copies it every repeat along x to fill the "
-			"view. Place it where it looks right with the camera at the "
-			"layer's x, behind the plane (higher z). Visual only: it is never "
-			"met. get_view draws it as play does; the editor draws it where "
-			"authored. A far skyline 128 wide, repeated: place kit/parallax at "
-			"[0, 0, z] (z: the plane's + 20) with params {\"follow\": 0.2, "
-			"\"repeat\": 128}, then kit/polygon at [0, 0, z] with parent its id "
-			"and params {\"points\": [[-64, 0], [-64, 10], [-44, 10], [-44, 18], "
-			"[-24, 18], [-24, 8], [0, 8], [0, 24], [16, 24], [16, 12], [40, 12], "
-			"[40, 16], [64, 16], [64, 0]], \"color\": \"#4a5a78\"}.\n"
-			"\n## kit/environment: sky, fog, light, weather\n"
-			"sky (the sky's and the far fog's colour), fog_start and fog_end "
-			"(cells), ambient (the ambient light's colour), time (hours) and "
-			"day_minutes (0: the time stands), sun, moon and stars (off for "
-			"underground or space), clouds (cover 0...1, height, wind), "
-			"weather clear, cloudy, rain, snow or storm at intensity (it dims "
-			"the light and thickens the fog; weather_fade seconds), season "
-			"(the voxels' season textures), latitude, north, gravity. lighting: "
-			"inherit (the default: a scene's the environment's above it, the "
-			"root's fast_physical), cartoon (flat, one sun, the fog), "
-			"fast_physical (physical's sky, light of the hour and voxel lamps "
-			"without the shadow map or bloom) or physical (HDR, bloom, the "
-			"sun's shadow map); a scene's other than inherit is that scene's. "
-			"A scene's own kit/environment has only the parameters set on it "
-			"(at its place or by set_param) its own, each other one the "
-			"environment's above it (the root's), so one placed to change the "
-			"sky keeps the root's light, fog and time; set_param inherit: true "
-			"gives one back. No kit/environment: cartoon and Kit's defaults.\n"
-			"\n## kit/terrain: the World (the ground)\n"
-			"generator empty, flat (at level), noise (level +- height, a "
-			"feature every spread cells) or valleys; seed; materials (a "
-			"material set; \"\" Kit's) and its biome (Kit's: grassland, desert, "
-			"rock), sea_level (water over lower ground), soil_depth; size "
-			"finite (width x depth round the origin, border void, wall or "
-			"water) or infinite; surface voxels, heightmap (a smooth "
-			"terrain, finite) or none (no ground at all: nothing to stand on); "
-			"caves; decorations (the biome's trees, bushes, flowers, grass); "
-			"sky_light (caves and rooms dark, not on a heightmap). Changing them "
-			"generates the unedited sections again. kit/terrain_region adds "
-			"islands in a box or sphere.\n"
-			"\n## Voxels, materials, textures\n"
-			"Each cell holds a voxel type: its texture (top, side and bottom in a "
-			"set's), kind (solid, water, leaves, plant, glass), light 0...15 "
-			"(fast_physical and physical draw the nearest as lamps: 8 at "
-			"most, within 8 cells of the camera), tint (set_voxels' tint: the type's palette). "
-			"list_voxel_types lists them; set_voxels places them (one "
-			"undo). put_texture uploads a square PNG (8...128 pixels a side, "
-			"64 KiB), and its voxel argument makes a voxel type of yours wearing it.\n"
-			"Or a recipe texture, seamless pixel art made of parameters (the "
-			"editor's texture designer): put_texture's recipe, \"weave1:...\" "
-			"or a table (list_textures: the presets' and the project's); a "
-			"voxel type's texture, top and bottom take one too. A grass top on "
-			"a dirt side: put_texture {\"name\": \"grass_top\", \"recipe\": "
-			"\"weave1:00000g4l2936b99n4kgq97veq0mo1bsdefv00c1399f5aga3bl765\", "
-			"\"voxel\": {\"name\": \"grassy\", \"face\": \"top\", \"texture\": "
-			"\"weave1:00000g7akpb5if134kgq98qraegb2a9f2fv00dl399f5aga3bl5j5\"}}.\n"
-			"\n## Shapes and effects off the grid\n"
-			"kit/part: a box, wedge or sphere of any size and rotation, its "
-			"color and material plain, metal, glass or glow (glow: unlit, "
-			"bright, casting no light), or voxel: a voxel type's texture. "
-			"kit/polygon: an extruded outline for side views, its points "
-			"within 256 of its place (a skyline or ridge 512 wide in one "
-			"piece); turned pitch 90 it lies flat, its points the world's x "
-			"and z, its depth up: a top-down view's walls, edited in the plan "
-			"view, or with floor on and collision off a floor patch (ice, mud) "
-			"whose surface and friction a body meets under its feet; voxel wears a voxel type's textures, world-aligned so "
-			"pieces side by side tile, the type's top as a band edge_depth "
-			"cells deep along the edges facing up (color then unused, material "
-			"kept). A grass-edged cliff: place kit/polygon with params "
-			"{\"points\": [[-20, -6], [20, -6], [20, 2], [-20, 2]], \"voxel\": "
-			"\"kit/grass\", \"edge_depth\": 0.25}; an uploaded texture through "
-			"put_texture's voxel. kit/parallax: a side view's backdrop layer "
-			"(follow, follow_y, repeat) for what is put under it, never met "
-			"(above). kit/effect: "
-			"particle bursts (count, shape, colors, speed, gravity, ttl, size) "
-			"and a short light without shadow, on a signal or a world event "
-			"(dig, place, hit, blast, respawn, pickup). Prefabs group parts "
-			"and voxels as one.\n"
-			"\n## Costs\n"
-			"Every player's computer draws it, phones too. Light costs the "
-			"most: physical's shadow map most, each voxel lamp and effect "
-			"light (8 at once at most, never shadowed) more; fast_physical or "
-			"cartoon for a big world. Particles: at most 1500 live per client. "
-			"A big fog_end, a wide view and many parts cost frame time; fewer "
-			"larger parts beat many small ones.\n";
-	}
-
-	ss_ agent_guide(const ss_ &who, bool full)
-	{
-		static const size_t MAX_INSTRUCTIONS = 4000;
-		// [SERVER_VERSION_SHOWN] the version first
-		ss_ s = ss_("Buildat ")+BUILDAT_VERSION+" server. Kit runs on it: a game "
-			"(the composition) its builders build together, live. You edit "
-			"it as "+who+", with that "
-			"account's rights; your edits are logged by that name, and undo "
-			"takes back yours only (the last 50).\n"
-			"- An entity has an id, a name, a place (x, y, z in cells, y up) "
-			"and components; place makes one of a type, its first component. "
-			"add_component adds more of the addable types. set_param sets "
-			"their params, checked against the type's declaration "
-			"(list_types with type: each param's type, default, min, max, "
-			"choices; each input and output and what it does).\n"
-			"- Links carry signals: each time a component's output fires, "
-			"every input linked to it gets its value. The value types must "
-			"be compatible (none, "
-			"number, string, ...). get_links lists them, unlink removes one. "
-			"to_name links by name, in the scene of whoever set it off (a "
-			"root entity's signal reaches each scene's own).\n"
-			"- Nothing runs while the round is Ended. start runs it (Play) "
-			"with the players in it, edits still live; stop ends it and puts "
-			"the world back at its start. Running: try_input sends an input as "
-			"a link would; watch an entity to see its outputs fire; get_events "
-			"reads both; get_log reads an entity's log; get_state, each "
-			"component's state.\n"
-			"- Prefabs place groups of entities and voxels as one "
-			"(list_prefabs, place_prefab, scatter_prefab; save_prefab makes "
-			"yours). Voxels: list_voxel_types, set_voxels, edit_voxels (a "
-			"box), get_voxels; a heightmap's ground: edit_terrain, get_ground. "
-			"batch: many edits, one undo, all or nothing. Sounds: list_sounds, "
-			"put_sound; textures: list_textures, put_texture. show marks where you work for your builder. Scenes: get_state "
-			"names them and yours (where you edit); switch_scene, new_scene, "
-			"delete_scene. The app root (place's or set_parent's parent "
-			"\"root\") holds what every scene shares: a game-wide lobby, its "
-			"screens, the root types; they reach the player's scene by "
-			"to_name links. "
-			"move, rename, set_parent, duplicate, delete edit entities; "
-			"get_goal_warnings checks kit/goal chains.\n"
-			"- Custom types: put_type writes a type of this game's own, "
-			"local/<name> (its description gives the file's format), live at once; "
-			"edit_type changes a few lines; "
-			"get_type reads a type's file (Kit's are examples), "
-			"delete_type removes one. A movement of your own steps the "
-			"players (kit/controls' movement): its events are its outputs, "
-			"its client part's draw(s, node, yaw, p) draws them (the Crag Trial "
-			"template's local/crag_bike). State with kept = true (best "
-			"times) outlives Stop and restarts (a game session's its own); "
-			"clear_kept clears it (with key one player's entry).\n"
-			"- Work in small steps and read back: get_state (or list_types), "
-			"then place, set_param, link, start, try_input, get_events, "
-			"get_log, stop, fix, again. An edit's arguments are 4 KB at "
-			"most. A refusal is a tool error saying why.\n"
-			// [KIT_AGENT_NEXT_1] 2, 3b
-			"- Make big changes in a draft (your own copy; publish or "
-			"leave_draft), after a checkpoint of the start; playtest runs "
-			"bots through it. get_session: how the builders played it "
-			"(their marks first).\n"
-			// [KIT_AGENT_VISUALS]
-			"- The look: get_guide topic \"visuals\" first. "+ss_(has_view() ?
-			"Look with get_view before and after a change; " :
-			"You see no pixels: ")+"say what you set, never that a look "
-			"improved unseen. set_comments leaves notes on an entity for the "
-			"builders.\n"
-			// (user, 2026-11-18: an agent linked the tag decided much better)
-			// simplified: VERSION names the last cut, so a server built
-			// between cuts is a little newer than its tag
-			"- Buildat's source, for what the tools and this guide leave out "
-			"(how a type or tool behaves, a limit, a refusal's reason): "
-			"https://github.com/buildat-org/buildat/tree/v"+BUILDAT_VERSION+
-			" (in builtin/kit: api.h the type API, types Kit's types, kit.cpp "
-			"the server, client_lua the client).\n";
-		// [KIT_SCENE_TREE] (get_guide's: the instructions are cut at 4000)
-		if(full)
-			// [KIT_API_1] (items 11 and 12, api.h's)
-			s += "- Kit API 1: a game made with it keeps loading and playing "
-				"the same way in every later Buildat. Promised: the game file's "
-				"structure; each Kit type's params (defaults, meanings), inputs, "
-				"outputs and state keys; the type API (c:, the handlers, the "
-				"type fields, signal types); movements (s, i, p and w's 10 "
-				"methods: cell, walk, move, ray, down, under, contacts, circle, "
-				"segment, unbury); client parts' handlers, e and their kit's 15 "
-				"names; jam1, blip1 and weave1. Kit only adds within API 1, a "
-				"renamed thing keeping its old name. Not promised, changing in "
-				"any release: what is marked experimental (generators, driving "
-				"bots and kit/path, kit/parallax, touch_axes; publishing warns), "
-				"kit.internal and w's other methods, the texts of refusals, "
-				"errors, logs, these tools and this guide (never branch on an "
-				"error's text), network protocols, per-run caps and rates (c:hurt "
-				"16 a run, c:after 64, set_voxels 4096...: never rely on meeting "
-				"one), and the editor's UI.\n"
-				// [KIT_API_1] (decision 5) api.h's "Names"
-				"- Names: a type table holds Kit's fields and handlers alone (a "
-				"helper goes in a local); names starting kit_ are Kit's. Kit's "
-				"own: a bool on from the start is enabled; inputs show/hide (UI), "
-				"on/off (a switch), enable/disable (a behaviour); radius an "
-				"area, range noticing, distance kept, reach an attack's; speed "
-				"and top_speed m/s, other speeds relative; damage is type; read "
-				"access is reads_*.\n"
-				"- Scenes in a tree: a scene may sit under another "
-				"(new_scene's parent, set_parent with a scene's id; get_state's "
-				"scenes_under), a group (a hub or a menu, a real scene with its "
-				"own World) and its tracks. Root types (kit/controls, the "
-				"movement's, kit/game_rules, kit/environment, your own) are "
-				"looked up from a player's scene up, the nearest copy (placed on "
-				"a scene) winning, the root's last; the inventory's size, "
-				"kit/player_state and the types on every player stay game-wide. "
-				"A kit/ui_scene_list or kit/arena (maps \"*\") lists the listed "
-				"scenes right under its scene (if none are there: all). A scene "
-				"with scenes under it cannot be removed. export_scene takes the scenes "
-				"under it, and the rules it has from above. A new scene is empty "
-				"(no ground: its players held still until it has ground or a "
-				"spawner of players).\n"
-				// [KIT_GENERATORS] (4z37f)
-				"- Generators (experimental: outside Kit API 1, they may change "
-				"in any release; publishing warns): a type with on_build(c) builds its own children "
-				"from its params (a track, a maze, scatter): c:child{type, name, "
-				"pos (its frame's), yaw, pitch, params, parent} -> a number, "
-				"c:link(child, output, to, input) (to: a child's number, 0 the "
-				"generator, {id = n} an entity of the scene's), c:voxel_box{...}; "
-				"c.entities, the scene's other entities ({id, name, types, pos, "
-				"yaw}), to avoid or decorate; c.move_lib, move.lua's library; its "
-				"type's children = n caps them (63 by default, 1023 at most); an error() "
-				"refuses the run, its text the reason. get_state's generators "
-				"lists them and their last run (children, kept, gone, its c:log "
-				"lines, or why refused). run_generator (or a param's set_param) "
-				"builds it again: what it made last time replaced, hand-placed "
-				"entities kept, one undo. A \"points\" param with values = {{name, "
-				"min, max, default}...} has more numbers per point ([x, z, r]: a "
-				"track's corners, level = true: the frame's x and z, dragged in "
-				"the plan view). In play c:generate(id, {seed = n}) (a generator it "
-				"reaches) builds it live for the round: a new layout, nothing "
-				"saved, the authored one back at stop. Brimstone Speedway's "
-				"local/brim_yard is one.\n"
-				// [KIT_BOT_DRIVE] (4z37i (4))
-				"- Driving bots (experimental, as generators: kit/bot's drive, "
-				"skill and ask, kit/path, a type's c:drive, c.body and c.path; a "
-				"kit/bot walking the goals is Kit API 1's): a kit/bot with drive = true (the prefab "
-				"kit/bot_driver) drives the players' movement (the scene's "
-				"kit/controls movement: a race's car) along a kit/path (its "
-				"path param, else the scene's first; a loop through its points, "
-				"a racing line; local/brim_yard makes one), braking for the "
-				"bends ahead and backing off when stuck. It is a player to the "
-				"game: \"bot:<id>\" in c.players, zones, c:speed, c:body_var and "
-				"the movement's events. Its one knob is skill (0...100 %, "
-				"default 60: how near the line, how late it brakes, how fast): "
-				"the bot's skill param or input (try_input on the bot, value a "
-				"number), or its Add bot dialog. Players add them as in CTF: a "
-				"kit/spawner of the prefab and kit/pause_menu_actions linked to "
-				"its spawn and clear (try_input on the spawner as an agent). "
-				"Brimstone Speedway's race puts them on its grid.\n"
-				// [KIT_ROOT_EDIT]
-				"- The app root: a game of several tracks (Crag Trial's "
-				"template) has its kit/lobby and its screens there (place or "
-				"set_parent with parent \"root\"; a kit/ui_panel with "
-				"lobby_screen naming it and to \"player\", a kit/ui_scene_list "
-				"under it linked picked -> the lobby's play), and the lobby's "
-				"entered linked by to_name to each scene's \"the run\": a pick "
-				"takes the player to that scene and starts its run. A lobby in "
-				"a scene is that scene's alone. Links by id from the root reach "
-				"the entity they name whoever set them off. get_state marks the "
-				"root's (app_root; scene \"\" lists them); any scene's edits "
-				"reach them.\n"
-				// [KIT_MUTE_BUTTON]
-				"- A mute button: place the prefab kit/mute_button (a "
-				"kit/ui_button of action \"mute\", top right; set_parent it "
-				"into a lobby screen). It mutes and unmutes the player's own "
-				"client, its text Sound on or Sound off.\n"
-				// [KIT_AGENT_FEEDBACK_1117]
-				"- In a type's Lua: c:params_of(type) reads the params of the "
-				"same entity's component of that type (a polygon's points), "
-				"current at each run: no copy of them kept, no on_params for "
-				"it. A zone = \"look\" type meets bodies by the entity's own look "
-				"(a spike hazard: a component with zone = \"look\" on the "
-				"spikes' kit/polygon, reacting in on_enter; under a kit/parallax "
-				"layer never met), a movement's s.spheres meet zones as its "
-				"wheels and head (local/crag_bike's). A kit/polygon's surface "
-				"(a tag) and friction reach a movement's step in what it hits "
-				"(w:circle's info.surface): a step can crash on \"spikes\" "
-				"itself, at once on the client too. Out of play (dead and "
-				"waiting, a kit/lobby's lobby or result) a step's i.out_of_play "
-				"is true (its keys none): a bike's step can hold it still under its result "
-				"card. c:body_var(by, key, value) sets s.vars.<key> on a player's "
-				"body (16 keys of 32 characters, a number, boolean or string of "
-				"64 bytes; nil clears; until Stop or the body goes, kept over a "
-				"teleport): its step reads it on the server and in the client's "
-				"prediction alike (the client re-steps with the server's), so "
-				"local/crag_bike holds itself on the finish line (a kit/polygon "
-				"surface \"finish\") while crag_run's finish_open, set with the "
-				"last gem: no freeze from the server, no rewind (simplified: a "
-				"value set under a round trip before it is needed still rewinds). "
-				"c:body_var(by, key, value, {public = true}): also in every "
-				"client's draw (s.vars, the other riders' too; sent as it "
-				"changes): a rider's style or paint. "
-				"The lobby's keep_own_body keeps the player's own body "
-				"drawn for them, the camera on it, hidden from the others. "
-				"A client part's on_enter(e) and on_leave(e) run on the "
-				"player's own client as their predicted body meets the zone "
-				"(the server's shapes), a round trip before the server's "
-				"on_enter: animate there (e:predict), decide on the server. "
-				"c.players (reads_players = true) lists every "
-				"scene's players, each p.scene theirs and p.away true outside the "
-				"component's own scene: a scene's run or HUD keeps to those not p.away. "
-				"State per_player = true is a table by `by` (\"player:<id>\"): "
-				"for by, v in pairs(c.state.<key>) lists it, c.state.<key>[by] = "
-				"nil clears one; a body's entry is dropped when the body goes "
-				"(play_leave, a guest leaving, a bot removed).\n"
-				// [KIT_CLIENT_REACT] (2), (3), (4)
-				"- A type's client part (put_type's client) runs on each client, "
-				"in its sandbox. Its handlers get e: e.id, e.node (its "
-				"replicated node: children and components of your own under "
-				"it), e.state (the shared state), e:shown(key) (as drawn: a "
-				"per_player state this player's own), e:predict(key, v, secs), "
-				"e.mine, e.you, e:near(d), e:log(text) (that client's own log, "
-				"not get_log). local kit = require(\"buildat/module/kit\") has "
-				"16 names: shared, pointed, use, body_state, body_pos, seated, "
-				"shake, effect, mark, clear_marks, ui_keys, press_action, "
-				"key_down, key_name, key_text and material (any other is nil; "
-				"kit.internal, the whole client module, is outside Kit API 1 "
-				"and may change in any release). "
-				"kit.shared is one table all client parts on that client share "
-				"(by convention keyed by your type's name; a part's reload, a "
-				"scene switch, Play and Stop keep it; clear your keys in "
-				"on_remove), kit.body_state() is this client's predicted body. "
-				// [RACER_FEEL] (2), (3)
-				"From a handler or a movement's draw(s, node, yaw, p), on that client "
-				"alone, at once: kit.shake(amount) shakes the camera (0 to 5, "
-				"decaying at kit/controls' shake_decay; a crash felt the frame "
-				"it is predicted); kit.effect{at = {x, y, z}, count, ...} a "
-				"burst of c:effect's particles (its particle fields, clamped "
-				"the same; keep a description fixed, vary at, dir and count; "
-				"64 bursts live and 240 a second from all parts, the rest "
-				"dropped: a stream is a small count every 0.1 s, ttl under 1 s); "
-				"kit.mark{at = {x, y, z}, yaw, size, color, alpha} a flat quad on the "
-				"ground (a tyre's mark: size {across, along} m, yaw as s.yaw, "
-				"0.02 m above y; the newest 1024 kept, shown within 0.1 s; ~60 "
-				"us each: one a wheel every metre or so, not every frame), "
-				"kit.clear_marks() takes them away. "
-				"Urho3D: require(\"buildat/extension/urho3d\"), the sandbox's "
-				"classes; change only what you made under e.node, never Kit's "
-				"own nodes. Refused: node:GetScene(), a global set in a handler "
-				"(locals of the part's file, fields on e or kit.shared instead). "
-				"A handler that errs is switched off "
-				"for that part on that entity on that client; its first failure "
-				"there is in the entity's get_log and the builders' Log (\"the "
-				"client part of <type>: <handler> failed on <player>'s client: "
-				"<error>\"; before your body plays, the server's camera's: "
-				"\"failed on the server's camera\").\n"
-				// [KIT_AGENT_NEXT_1]
-				"- Play it yourself: play_join gives you a body in your scene "
-				"(the round Running), a guest's, by the server's camera; "
-				"play_input runs up to 16 steps in order: keys or the game's "
-				"actions held for up to 4 s (looking, jumping, using an entity "
-				"first), a button on its screen pressed (Play in a lobby), "
-				"try_input as your body, a wait, a picture of its screen (two "
-				"with a wait between catch a fade or a pop); it answers where "
-				"the body went, its state (health, score, inventory) and what "
-				"entities emitted meanwhile (an output emitted again is one "
-				"entry with its count; mute leaves a busy one out), the "
-				"pictures in step order; play_leave ends it. "
-				"Walk into what you built and read what fired. try_input as "
-				"\"me\" sends as your body, as a player's name as theirs. The "
-				"body is a player's (its by \"player:<id>\") and its client "
-				"predicts it as a player's does: per_player state, client "
-				"parts and the movement's draw run there as for a player. "
-				"play_join names it (\"Your body is player:<id>\"): per_player "
-				"state is keyed by that by, not by the body's name "
-				"(\"<account>'s agent\") nor a draft's session.by.\n"
-				// [KIT_AGENT_FEEDBACK_1117] 11
-				"- get_history: who changed what and when, since a time.\n"
-				// [KIT_AGENT_NEXT_2]
-				"- Building in bulk: edit_voxels works on a box of up to 64 a "
-				"side (fill, hollow, clear, replace, copy into your clipboard, "
-				"paste and move, turned in steps of 90 degrees), edit_terrain on a heightmap's "
-				"rectangle of up to 256 a side, scatter_prefab places up to 64 "
-				"copies of a prefab over an area or along a path, each on the "
-				"ground; batch runs up to 64 edits as one (place, set_param, "
-				"link, ..., the voxel and terrain tools; {\"id_of\": k} the id op "
-				"k made), all refused if one is. Each is one undo. Read the "
-				"result back (get_voxels, get_ground, get_state). show draws a "
-				"marker (a post, a box, entities outlined, a label) in your "
-				"builder's own client, in play too, to point at what you made "
-				"or ask about; it goes when you leave. put_sound makes a sound "
-				"as the editor's sound designer does (blip1, sfxr's parameters "
-				"by name), named by a type's sound parameter; list_sounds lists "
-				"them and reads one back as a table.\n"
-				// [KIT_AGENT_NEXT_1] 2, 3b
-				"- Your sandbox. draft moves you into your own copy of the game's "
-				"start (the editor's Draft), running; your edits, start "
-				"and stop (there: its round from its start again), get_view and "
-				"playtest go there, the main round left as it is, and get_state's "
-				"session says where you are. diff lists what you changed against "
-				"the start; publish writes it into the start (refused with goal "
-				"warnings unless anyway); leave_draft drops it. It ends after 5 "
-				"minutes without a call of yours. checkpoint keeps the start "
-				"under a name (at most 16 and 32 MiB a game), list_checkpoints lists "
-				"them, diff with checkpoint compares one with the start now, "
-				"restore_checkpoint puts one back (in the main round, Stopped; "
-				"the start before kept as \"before restore <name>\"). playtest "
-				"runs 1 to 8 bots (kit/bot: they do the kit/goal chain a "
-				"player would) through your draft for up to 120 s, then puts it "
-				"back at its start; playtest_report says each one's finish time "
-				"or where it is, its deaths and their causes, where bots got "
-				"stuck, and the goal warnings. A course a bot cannot finish is "
-				"often one a player cannot either.\n";
-		std::map<ss_, sv_<ss_>> groups;
-		for(const ss_ &t : m_palette){
-			const ss_ g = jstr(m_types[t].decl.get("about"), "group");
-			groups[g.empty() ? "Other" : g].push_back(t);
-		}
-		s += full ? "\nThe types by group:\n" : "\nThe types by group, "
-				"kit/ left out (get_guide: each one's inputs, outputs and "
-				"params):\n";
-		auto ports = [](const sm_<ss_, ss_> &typed){
-			ss_ r;
-			for(auto &x : typed)
-				r += (r.empty() ? "" : ", ")+x.first+(x.second != "none" ?
-						" ("+x.second+")" : ss_());
-			return r;
-		};
-		for(auto &g : groups){
-			if(!full){
-				ss_ line = g.first+":";
-				for(const ss_ &t : g.second)
-					line += " "+(t.rfind("kit/", 0) == 0 ? t.substr(4) : t);
-				line += "\n";
-				if(s.size() + line.size() > MAX_INSTRUCTIONS - 40)
-					return s+"... (get_guide lists them all)\n";
-				s += line;
-				continue;
-			}
-			s += "## "+g.first+"\n";
-			for(const ss_ &t : g.second){
-				const Type &ty = m_types[t];
-				ss_ params;
-				const json::Value &ps = ty.decl.get("params");
-				for(json::Iterator it(ps); ps.is_object() && it; ++it)
-					params += (params.empty() ? "" : ", ")+it.key();
-				s += "- "+t+(addable(t) ? " (addable)" : "")+
-						(m_local_types.count(t) ? " (custom)" : "")+
-						// [KIT_API_1] (item 10)
-						(ty.decl.get("experimental").is_true() ?
-						" (experimental)" : "")+": "+
-						jstr(ty.decl.get("about"), "what");
-				for(auto &k : {std::make_pair(" In: ", ports(ty.in_types)),
-						std::make_pair(" Out: ", ports(ty.out_types)),
-						std::make_pair(" Params: ", params)})
-					if(!k.second.empty())
-						s += k.first+k.second+".";
-				s += "\n";
-			}
-		}
-		return s;
-	}
-
 	// ---- The editor (api.h: edit mode, the packet kit:edit)
 
-	void set_editor(const ss_ &player, bool can)
+	void Module::set_editor(const ss_ &player, bool can)
 	{
 		m_rights[player] = can;
 		log_i(MODULE, "%s %s edit rights (the app's)", cs(player),
@@ -45383,7 +33944,7 @@ struct Module: public interface::Module, public Interface
 
 	// The accounts' name of a peer and whether it is the server's admin
 	// (the launcher's own user is): "" and false without builtin/accounts
-	ss_ account_of(size_t peer, bool *admin = nullptr)
+	ss_ Module::account_of(size_t peer, bool *admin)
 	{
 		ss_ name;
 		bool a = false;
@@ -45413,7 +33974,7 @@ struct Module: public interface::Module, public Interface
 		return name;
 	}
 
-	bool is_builder(const ss_ &account)
+	bool Module::is_builder(const ss_ &account)
 	{
 		bool b = false;
 		if(!account.empty() && m_server->has_module("accounts"))
@@ -45423,17 +33984,7 @@ struct Module: public interface::Module, public Interface
 		return b;
 	}
 
-	// Edit rights: the app's word for the name it gave the player, else
-	// builtin/accounts': the admin, and the accounts the admin made
-	// builders. By the peer's account, not the app's name for it: a name
-	// the app makes up may be someone's account
-	bool can_edit(size_t peer)
-	{
-		SessionScope sc(*this, session_of_peer(peer));
-		return can_edit_u(peer);
-	}
-
-	bool can_edit_u(size_t peer)
+	bool Module::can_edit_u(size_t peer)
 	{
 		auto pi = m_peers.find(peer);
 		if(pi == m_peers.end())
@@ -45452,22 +34003,9 @@ struct Module: public interface::Module, public Interface
 		return admin || is_builder(name);
 	}
 
-	// [KIT_BUILDER_PLAY_RULES] In edit mode now (api.h)
-	bool is_editing(size_t peer)
-	{
-		SessionScope sc(*this, session_of_peer(peer));
-		return is_editing_u(peer);
-	}
-
-	bool is_editing_u(size_t peer)
-	{
-		auto pi = m_peers.find(peer);
-		return pi != m_peers.end() && pi->second.editing && can_edit(peer);
-	}
-
 	// An editor who lost the rights leaves edit mode; the admins' lists
 	// of who is a builder are sent again
-	void recheck_rights()
+	void Module::recheck_rights()
 	{
 		bool left = false;
 		for(auto &p : m_peers){
@@ -45485,13 +34023,7 @@ struct Module: public interface::Module, public Interface
 			send_builders();
 	}
 
-	// The player is told, so a new builder's client says it may edit now
-	void on_privs(const accounts::Login &login)
-	{
-		each_session([&]{ on_privs_u(login); });
-	}
-
-	void on_privs_u(const accounts::Login &login)
+	void Module::on_privs_u(const accounts::Login &login)
 	{
 		recheck_rights();
 		auto pi = m_peers.find(login.peer);
@@ -45502,7 +34034,7 @@ struct Module: public interface::Module, public Interface
 	// ---- Origins ([KIT] stage 4c): a round's builds, game changes and live
 	// edits. A cell's mark is beside its section's copy; Stop reads them
 
-	ss_ scene_name(main_context::SceneReference ref)
+	ss_ Module::scene_name(main_context::SceneReference ref)
 	{
 		for(auto &s : m_host.scenes)
 			if(s.second == ref)
@@ -45513,7 +34045,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_VOXEL_FORMAT] A voxel's state where its section is loaded: its
 	// word less its light (id, param, tint), what undo, the round's copies
 	// and the marks keep, so a shape's facing and a tint survive them
-	static uint32_t state_mask(const interface::VoxelFormat &f)
+	uint32_t Module::state_mask(const interface::VoxelFormat &f)
 	{
 		uint32_t m = 0;
 		f.id.set(m, 0xffffffff);
@@ -45525,7 +34057,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// (A heightmap's cell not loaded: 0, never written, air)
-	bool voxel_id(voxelworld::Instance *w, const pv::Vector3DInt32 &p,
+	bool Module::voxel_id(voxelworld::Instance *w, const pv::Vector3DInt32 &p,
 			uint32_t &id)
 	{
 		if(!loaded(w, p)){
@@ -45539,21 +34071,8 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	// The type id alone of a state voxel_id() gave
-	static uint32_t type_of(voxelworld::Instance *w, uint32_t state)
-	{
-		return w->get_voxel_reg()->get_format().id.get(state);
-	}
-
-	static void set_id(voxelworld::Instance *w, const pv::Vector3DInt32 &p,
-			uint32_t state)
-	{
-		w->set_voxel(p, interface::VoxelInstance(
-				state & state_mask(w->get_voxel_reg()->get_format())));
-	}
-
 	// "<scene>:x,y,z", the section of a cell
-	static ss_ section_key(const ss_ &scene, voxelworld::Instance *w,
+	ss_ Module::section_key(const ss_ &scene, voxelworld::Instance *w,
 			const pv::Vector3DInt32 &p)
 	{
 		const pv::Vector3DInt16 ss = w->get_section_size_voxels();
@@ -45563,7 +34082,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// "<scene>:x,y,z", the section of a cell of a Kit scene's World
-	ss_ cell_key(const ss_ &scene, int x, int y, int z)
+	ss_ Module::cell_key(const ss_ &scene, int x, int y, int z)
 	{
 		const World *wd = world_named(scene);
 		const int S = wd ? wd->section_size : 64;
@@ -45574,7 +34093,7 @@ struct Module: public interface::Module, public Interface
 	// A game session's room for a write to a section (its key): one it
 	// wrote, or SESSION_MAX_WRITTEN not reached; `take` counts it in. The
 	// default round and a draft have no bound
-	bool session_room(const ss_ &key, bool take)
+	bool Module::session_room(const ss_ &key, bool take)
 	{
 		GameSession *gs = active_session();
 		if(!gs || gs->draft || gs->written.count(key))
@@ -45588,7 +34107,7 @@ struct Module: public interface::Module, public Interface
 
 	// "Always keep builds": keep_builds of the first between_plays instance
 	// (kit/player_state)
-	bool always_keep()
+	bool Module::always_keep()
 	{
 		for(auto &p : m_entities)
 			for(const Instance &in : p.second.comps)
@@ -45603,7 +34122,7 @@ struct Module: public interface::Module, public Interface
 	// made with "Always keep builds"; over an edit, the edit kept under
 	// it), 'k' kept as made. Running only: Stopped, every write is the
 	// start's
-	void mark(voxelworld::Instance *w, main_context::SceneReference ref,
+	void Module::mark(voxelworld::Instance *w, main_context::SceneReference ref,
 			const pv::Vector3DInt32 &p, char origin, const ss_ &who)
 	{
 		if(!m_session.running || m_host.persistent)
@@ -45648,15 +34167,7 @@ struct Module: public interface::Module, public Interface
 		m_marks_dirty.insert(key);
 	}
 
-	// The app's write for a player, their own dig or place: a build, or a
-	// game change (build false), or with their tools on a live edit
-	void player_wrote(size_t peer, int x, int y, int z, bool build)
-	{
-		SessionScope sc(*this, session_of_peer(peer));
-		player_wrote_u(peer, x, y, z, build);
-	}
-
-	void player_wrote_u(size_t peer, int x, int y, int z, bool build)
+	void Module::player_wrote_u(size_t peer, int x, int y, int z, bool build)
 	{
 		auto pi = m_peers.find(peer);
 		if(!m_hosted || !m_session.running || pi == m_peers.end())
@@ -45677,7 +34188,7 @@ struct Module: public interface::Module, public Interface
 				"a game change");
 	}
 
-	void save_marks()
+	void Module::save_marks()
 	{
 		if(m_marks_dirty.empty() || !m_store)
 			return;
@@ -45711,7 +34222,7 @@ struct Module: public interface::Module, public Interface
 		m_marks_dirty.clear();
 	}
 
-	void load_marks()
+	void Module::load_marks()
 	{
 		for(const ss_ &k : m_store->list("marks:")){
 			ss_ v;
@@ -45740,18 +34251,7 @@ struct Module: public interface::Module, public Interface
 		}
 	}
 
-	static ss_ jstr_at(const json::Value &a, unsigned i)
-	{
-		return a.at(i).is_string() ? a.at(i).as_string() : ss_();
-	}
-
-	// Each builder's discarded builds, {name: cells}
-	json::Value discarded_counts()
-	{
-		return discarded_counts(m_discarded);
-	}
-
-	static json::Value discarded_counts(const sv_<Discarded> &l)
+	json::Value Module::discarded_counts(const sv_<Discarded> &l)
 	{
 		json::Value n = json::object();
 		for(const Discarded &d : l)
@@ -45760,7 +34260,7 @@ struct Module: public interface::Module, public Interface
 		return n;
 	}
 
-	static ss_ counts_text(const json::Value &n)
+	ss_ Module::counts_text(const json::Value &n)
 	{
 		ss_ s;
 		for(json::Iterator it(n); it; ++it)
@@ -45768,7 +34268,7 @@ struct Module: public interface::Module, public Interface
 		return s;
 	}
 
-	void save_discarded()
+	void Module::save_discarded()
 	{
 		if(m_discarded.empty()){
 			m_store->remove("discarded");
@@ -45794,7 +34294,7 @@ struct Module: public interface::Module, public Interface
 		m_store->set("discarded", a.stringify());
 	}
 
-	void discarded_from(const json::Value &a)
+	void Module::discarded_from(const json::Value &a)
 	{
 		for(unsigned i = 0; i < a.size(); i++){
 			const json::Value &j = a.at(i);
@@ -45818,7 +34318,7 @@ struct Module: public interface::Module, public Interface
 
 	// Cells put into the world as they were at Stop: how many could be
 	// (a section not loaded is loaded for them, as a copy is)
-	size_t put_cells(const sv_<Discarded> &cells)
+	size_t Module::put_cells(const sv_<Discarded> &cells)
 	{
 		size_t n = 0;
 		voxelworld::access(m_server, [&](voxelworld::Interface *ivw){
@@ -45852,7 +34352,7 @@ struct Module: public interface::Module, public Interface
 	// gave (else the game wrote it last) into m_discarded, the edit under
 	// it into `kept`. The marks go
 	// simplified: a marked cell in a section unloaded by now is dropped
-	void sort_marks(sv_<Discarded> &kept)
+	void Module::sort_marks(sv_<Discarded> &kept)
 	{
 		m_discarded.clear();
 		voxelworld::access(m_server, [&](voxelworld::Interface *ivw){
@@ -45889,7 +34389,7 @@ struct Module: public interface::Module, public Interface
 		drop_marks();
 	}
 
-	void drop_marks()
+	void Module::drop_marks()
 	{
 		for(auto &sec : m_marks)
 			m_marks_dirty.insert(sec.first);
@@ -45899,7 +34399,7 @@ struct Module: public interface::Module, public Interface
 
 	// The Stop notice: to each builder, and each player whose builds were
 	// discarded, who built how many cells ("you" the one it is sent to)
-	void send_discarded()
+	void Module::send_discarded()
 	{
 		const json::Value counts = discarded_counts();
 		// The rights first: accounts is not reached from inside network
@@ -45923,7 +34423,7 @@ struct Module: public interface::Module, public Interface
 	// {"op": "keep", "names": [name...]}: Stopped, the builds the last Stop
 	// discarded put into the start (all, or those players'), each cell its
 	// voxel at Stop. Until the next Play
-	void keep(const Peer &p, const json::Value &j,
+	void Module::keep(const Peer &p, const json::Value &j,
 			const std::function<void(const ss_&)> &refuse)
 	{
 		if(m_session.running)
@@ -45974,7 +34474,7 @@ struct Module: public interface::Module, public Interface
 	// {"op": "always_keep", "on": bool}: "Always keep builds", the
 	// parameter keep_builds of the game-wide kit/player_state (the first
 	// between_plays instance; one placed on the app root for it). An edit
-	void set_always_keep(Peer &p, const json::Value &j,
+	void Module::set_always_keep(Peer &p, const json::Value &j,
 			const std::function<void(const ss_&)> &refuse)
 	{
 		const bool on = j.get("on").is_true();
@@ -46021,15 +34521,7 @@ struct Module: public interface::Module, public Interface
 				"always kept" : "kept only by a builder's choice");
 	}
 
-	// ---- Edit and play ([KIT] stage 4c): the server Stopped or Running
-
-	static ss_ digest(const json::Value &v)
-	{
-		return interface::sha256::hex(interface::sha256::calculate(
-				v.stringify())).substr(0, 16);
-	}
-
-	void save_session()
+	void Module::save_session()
 	{
 		json::Value j = json::object();
 		j.set("running", m_session.running);
@@ -46044,18 +34536,9 @@ struct Module: public interface::Module, public Interface
 		m_store->set("session", j.stringify());
 	}
 
-	// voxelworld's section watch on, each scene's (a new round of copies:
-	// every section copied again at its next write), or off. Never on in
-	// a persistent world: nothing to put back
-	void watch(bool on)
-	{
-		for(auto &s : m_host.scenes)
-			watch_scene(s.first, s.second, on);
-	}
-
 	// One scene's watch; [KIT_SCENE_RUNNING_UNWATCHED] a scene made while
 	// Running gets its own at once
-	void watch_scene(const ss_ &name, main_context::SceneReference ref,
+	void Module::watch_scene(const ss_ &name, main_context::SceneReference ref,
 			bool on)
 	{
 		on = on && !m_host.persistent;
@@ -46087,7 +34570,7 @@ struct Module: public interface::Module, public Interface
 	// crash between them loses that section's start
 	// [KIT_ROUND_START] A generator's merge into a copied section is made
 	// into the copy too, in the queue's order (after the copy)
-	void flush_copies()
+	void Module::flush_copies()
 	{
 		std::deque<Copy> copies;
 		{
@@ -46151,7 +34634,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A copy's key, "start:<scene>:x,y,z", as its scene and section
-	bool parse_copy(const ss_ &key, main_context::SceneReference &scene,
+	bool Module::parse_copy(const ss_ &key, main_context::SceneReference &scene,
 			pv::Vector3DInt16 &sp)
 	{
 		const size_t c = key.rfind(':');
@@ -46173,7 +34656,7 @@ struct Module: public interface::Module, public Interface
 	// simplified: the copy holds this run's voxel ids; an app that
 	// registers its voxels in another order after a restart mid-round
 	// gets other voxels back. The names' table with the copy is the upgrade
-	bool put_back(const ss_ &key)
+	bool Module::put_back(const ss_ &key)
 	{
 		main_context::SceneReference scene = nullptr;
 		pv::Vector3DInt16 sp;
@@ -46203,7 +34686,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A section that a Stop's copy waits for has loaded
-	void on_section_loaded(const voxelworld::SectionLoaded &ev)
+	void Module::on_section_loaded(const voxelworld::SectionLoaded &ev)
 	{
 		if(!m_hosted || m_session.restore.empty())
 			return;
@@ -46230,7 +34713,7 @@ struct Module: public interface::Module, public Interface
 	// An instance's state at the start: the row "start"'s, over its
 	// type's defaults (a key's `param`'s value if it has one); nothing
 	// disabled. [CRAG_BEST_RESET] Its kept state stays as it is
-	void to_start(Entity &e, size_t i)
+	void Module::to_start(Entity &e, size_t i)
 	{
 		Instance &in = e.comps[i];
 		json::Value kept = json::object();
@@ -46253,7 +34736,7 @@ struct Module: public interface::Module, public Interface
 
 	// [CRAG_BEST_RESET] An instance's kept state set from values (a
 	// clear_kept's defaults, its undo's state before), saved and logged
-	void set_kept(Entity &e, size_t i, const json::Value &values,
+	void Module::set_kept(Entity &e, size_t i, const json::Value &values,
 			const ss_ &how)
 	{
 		Instance &in = e.comps[i];
@@ -46272,7 +34755,7 @@ struct Module: public interface::Module, public Interface
 
 	// What players keep between plays: the first instance (by entity id)
 	// of a between_plays type, its keep_inventory and keep_position
-	void between_plays(bool &keep_inventory, bool &keep_position)
+	void Module::between_plays(bool &keep_inventory, bool &keep_position)
 	{
 		keep_inventory = keep_position = false;
 		for(auto &p : m_entities)
@@ -46288,7 +34771,7 @@ struct Module: public interface::Module, public Interface
 	// simplified: [KIT_SCENE_TREE] kit/player_state is game-wide, the first
 	// copy's wherever it is (not the nearest to a scene); per group the
 	// chunk after its to weigh
-	bool remembers()
+	bool Module::remembers()
 	{
 		for(auto &p : m_entities)
 			for(const Instance &in : p.second.comps)
@@ -46301,7 +34784,7 @@ struct Module: public interface::Module, public Interface
 	// Running, the default session, a named player out of edit mode.
 	// Their items and carried numbers need nothing: their entity keeps them
 	// through the round (and through Stop with keep_inventory)
-	void keep_spot(size_t peer)
+	void Module::keep_spot(size_t peer)
 	{
 		auto pi = m_peers.find(peer);
 		if(pi == m_peers.end() || m_active || !m_hosted || !m_session.running)
@@ -46324,7 +34807,7 @@ struct Module: public interface::Module, public Interface
 
 	// Whether a body fits at a place: its feet's cell and the one over it
 	// not solid (a section not loaded is loaded for it)
-	bool standable(const ss_ &scene, double x, double y, double z)
+	bool Module::standable(const ss_ &scene, double x, double y, double z)
 	{
 		auto si = m_host.scenes.find(scene);
 		if(si == m_host.scenes.end())
@@ -46352,7 +34835,7 @@ struct Module: public interface::Module, public Interface
 
 	// A returning player put where they were kept (true), the spot used up;
 	// one built over goes to the spawn as before
-	bool put_back(size_t peer)
+	bool Module::put_back(size_t peer)
 	{
 		auto pi = m_peers.find(peer);
 		if(pi == m_peers.end() || m_active || !remembers())
@@ -46388,7 +34871,7 @@ struct Module: public interface::Module, public Interface
 	// the app places them, on_join in their scene, a spawn type's placing
 	// them. At Play, keep_position leaves them where they are, and no spawn
 	// type in their scene is the app's default spawn
-	void round_join(size_t peer, bool at_play)
+	void Module::round_join(size_t peer, bool at_play)
 	{
 		auto pi = m_peers.find(peer);
 		// [KIT_AGENTS] an agent has no player
@@ -46507,7 +34990,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// Each player is told the server's state, and the app
-	void session_changed(bool saved, const ss_ &by)
+	void Module::session_changed(bool saved, const ss_ &by)
 	{
 		if(!m_session.running)
 			seats_home();
@@ -46520,7 +35003,7 @@ struct Module: public interface::Module, public Interface
 	// Play: a round from the start. Each instance's state from the start
 	// and its on_start, voxels copied out as play writes to them, every
 	// player there through the round's start
-	void play(const ss_ &by)
+	void Module::play(const ss_ &by)
 	{
 		if(m_session.running)
 			return;
@@ -46627,7 +35110,7 @@ struct Module: public interface::Module, public Interface
 	// the authored ones it removed come back. A player's builds among them
 	// (a type with `builds`) are discarded, to keep until the next Play
 	// (after sort_marks(), which starts the list)
-	void end_round_entities()
+	void Module::end_round_entities()
 	{
 		// [KIT_AIRSHIPS] the free copies' own voxels gone: their prefabs' again
 		// (sync_free_objects() below)
@@ -46684,7 +35167,7 @@ struct Module: public interface::Module, public Interface
 	// they were at Play, the entities it made gone and those it removed
 	// back, each instance's state its start; the players' inventories
 	// dropped, or put aside to give back at Play
-	void stop(const ss_ &by)
+	void Module::stop(const ss_ &by)
 	{
 		if(!m_session.running)
 			return;
@@ -46779,7 +35262,7 @@ struct Module: public interface::Module, public Interface
 	// go (the sections as they stand are the start), the entities play
 	// made are authored and those it removed gone ([KIT] stage 4d), each
 	// instance's state now its start; the round goes on
-	void save_as_start(const ss_ &by)
+	void Module::save_as_start(const ss_ &by)
 	{
 		if(!m_session.running)
 			return;
@@ -46822,12 +35305,8 @@ struct Module: public interface::Module, public Interface
 			if(p.second.editing)
 				send_state(p.first);
 	}
-	bool running()
-	{
-		return m_session.running;
-	}
 
-	void set_running(bool running, const ss_ &by)
+	void Module::set_running(bool running, const ss_ &by)
 	{
 		if(!m_hosted || m_host.persistent)
 			return;
@@ -46839,7 +35318,7 @@ struct Module: public interface::Module, public Interface
 
 	// The builders with the tools on: their colours, selections and
 	// cursors, to each of them ("you" the one it is sent to)
-	void send_builders()
+	void Module::send_builders()
 	{
 		network::access(m_server, [&](network::Interface *inetwork){
 			for(auto &to : m_peers){
@@ -46864,7 +35343,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A colour no other builder with the tools on has
-	int free_color(size_t peer)
+	int Module::free_color(size_t peer)
 	{
 		for(int c = 0; c < NUM_COLORS; c++){
 			bool used = false;
@@ -46878,7 +35357,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A builder's tools on or off: nothing of their play resets
-	void tools(Peer &p, size_t peer, bool on)
+	void Module::tools(Peer &p, size_t peer, bool on)
 	{
 		p.editing = on;
 		p.color = on ? (p.color >= 0 ? p.color : free_color(peer)) : -1;
@@ -46890,7 +35369,7 @@ struct Module: public interface::Module, public Interface
 
 	// {"op": "focus", "sel": n, "cursor": [x, y, z]}: what the builder
 	// has selected and their cursor
-	void focus(size_t peer, const json::Value &j,
+	void Module::focus(size_t peer, const json::Value &j,
 			const std::function<void(const ss_&)> &refuse)
 	{
 		Peer &p = m_peers[peer];
@@ -46926,7 +35405,7 @@ struct Module: public interface::Module, public Interface
 
 	// {"op": "builder", "name": n, "on": bool}: the admin grants or takes
 	// an account's edit rights, kept in builtin/accounts
-	void grant(size_t peer, const json::Value &j,
+	void Module::grant(size_t peer, const json::Value &j,
 			const std::function<void(const ss_&)> &refuse)
 	{
 		bool admin = false;
@@ -46948,18 +35427,7 @@ struct Module: public interface::Module, public Interface
 		m_edit_what = name+(on ? " is a builder" : " is no longer a builder");
 	}
 
-	// [KIT_EDIT_TICK] send_state()'s palette and types, the same for every
-	// editor (a Bone Yard edit's send built them again: a quarter of it),
-	// made again only when a type is loaded or dropped or the palette
-	// changes (m_types_gen), or m_types' size does (an m_types[] that
-	// added one)
-	struct TypesSent {
-		uint64_t gen = ~(uint64_t)0;
-		size_t types_n = 0, palette_n = 0;
-		ss_ palette, types;
-	} m_types_sent;
-	uint64_t m_types_gen = 0;
-	const TypesSent &types_strings()
+	const Module::TypesSent &Module::types_strings()
 	{
 		TypesSent &c = m_types_sent;
 		if(c.gen == m_types_gen && c.types_n == m_types.size() &&
@@ -47022,12 +35490,10 @@ struct Module: public interface::Module, public Interface
 		c.palette_n = m_palette.size();
 		return c;
 	}
-	// (commit()'s, while it sends to its editors)
-	ss_ *m_authored_share = nullptr;
 
 	// What an editor's client shows: the palette and the authored tree, or
 	// that it is not editing
-	void send_state(size_t peer)
+	void Module::send_state(size_t peer)
 	{
 		// [KIT_AGENTS] an agent reads what it asks for (agent_state())
 		if(m_agent_peers.count(peer))
@@ -47359,7 +35825,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// [KIT_SESSIONS_1] in the sender's session
-	void on_edit(const network::Packet &packet)
+	void Module::on_edit(const network::Packet &packet)
 	{
 		SessionScope sc(*this, session_of_peer(packet.sender));
 		// [KIT_AGENT_FEEDBACK_1117] 11: what it did, its text kept
@@ -47379,7 +35845,7 @@ struct Module: public interface::Module, public Interface
 			history(who, m_edit_what);
 	}
 
-	void on_edit_u(const network::Packet &packet)
+	void Module::on_edit_u(const network::Packet &packet)
 	{
 		const size_t peer = packet.sender;
 		// ([KIT_AGENT_VISUALS] comments' are longer, [JAM_EDITOR] a set's too,
@@ -47998,7 +36464,7 @@ struct Module: public interface::Module, public Interface
 	// or an environment's: 0 neither, 1 a World's, 2 the app root's
 	// environment, 3 a scene's ([KIT_SIDE_SCENERY] (2): a draft may hold
 	// that one, its state being the session's as its entities are)
-	int world_or_env(uint64_t id, const json::Value &after)
+	int Module::world_or_env(uint64_t id, const json::Value &after)
 	{
 		int k = 0;
 		bool root = after.is_object() && json::jint(after, "parent", 0) == 1;
@@ -48025,7 +36491,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_SCENES] A two-way teleporter in a change, onto an entity: that
 	// entity teleports back (a teleporter put on it, or its own one with no
 	// target given this one), in the same undo
-	void two_way_returns(sv_<std::pair<uint64_t, json::Value>> &change,
+	void Module::two_way_returns(sv_<std::pair<uint64_t, json::Value>> &change,
 			ss_ &what)
 	{
 		const size_t n = change.size();
@@ -48084,7 +36550,7 @@ struct Module: public interface::Module, public Interface
 	// so, Host::world_default); the app makes it
 	// (Host::make_scene). simplified: an undo takes the entities back, the
 	// app's scene stays (empty, unused)
-	bool new_scene_change(const json::Value &j, const Peer &p,
+	bool Module::new_scene_change(const json::Value &j, const Peer &p,
 			sv_<std::pair<uint64_t, json::Value>> &change, ss_ &what,
 			ss_ &why)
 	{
@@ -48148,7 +36614,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_SCENE_TREE] {"op": "parent", "id": a scene's entity, "parent": a
 	// scene's (0: the root)}: the scene (and what is under it) under that
 	// one; not under itself or a scene under it
-	bool scene_parent_change(const json::Value &j,
+	bool Module::scene_parent_change(const json::Value &j,
 			sv_<std::pair<uint64_t, json::Value>> &change, ss_ &what, ss_ &why)
 	{
 		auto si = m_entities.find((uint64_t)json::jint(j, "id", 0));
@@ -48192,7 +36658,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_SCENE_TREE] The scenes as a tree, each before those under it (by
 	// id among siblings): [{name, id, up (the scene it is under, "" the
 	// root), depth}]
-	json::Value scene_tree()
+	json::Value Module::scene_tree()
 	{
 		json::Value out = json::array();
 		std::function<void(uint64_t, const ss_&, int)> under =
@@ -48217,7 +36683,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_SCENE_ADD_LIVE] Why a change taking a scene away is refused: the
 	// players in it (its sessions' copies too) other than `by`, or `by`
 	// there; "" none
-	ss_ scene_busy(const sv_<std::pair<uint64_t, json::Value>> &change,
+	ss_ Module::scene_busy(const sv_<std::pair<uint64_t, json::Value>> &change,
 			const ss_ &by)
 	{
 		for(const auto &c : change){
@@ -48253,7 +36719,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_SCENE_ADD_LIVE] {"op": "remove_scene", "name"}: a scene and all
 	// under it taken away, one undo (its World, rows and types stay, as an
 	// added one's undo leaves them); the World's own scene stays
-	bool remove_scene_change(const json::Value &j, const Peer &p,
+	bool Module::remove_scene_change(const json::Value &j, const Peer &p,
 			sv_<std::pair<uint64_t, json::Value>> &change, ss_ &what,
 			ss_ &why)
 	{
@@ -48290,13 +36756,9 @@ struct Module: public interface::Module, public Interface
 		return true;
 	}
 
-	// [KIT_SCENES] Where each player last was in each scene, by name and
-	// scene: a builder going back to one comes back there
-	std::map<std::pair<ss_, ss_>, std::array<double, 3>> m_scene_pos;
-
 	// A builder to another scene of the composition: where they last were
 	// in it, else its World's spawn
-	void go_to_scene(Peer &p, size_t peer, const ss_ &name)
+	void Module::go_to_scene(Peer &p, size_t peer, const ss_ &name)
 	{
 		// [KIT_AGENTS] an agent has no body: the scene its edits are in
 		if(m_agent_peers.count(peer)){
@@ -48320,8 +36782,8 @@ struct Module: public interface::Module, public Interface
 
 	// A player put at x, y, z of a scene: their own, put now; another,
 	// by the app (kit:change_scene)
-	void to_scene(size_t peer, const ss_ &scene, double x, double y,
-			double z, double look = NAN)
+	void Module::to_scene(size_t peer, const ss_ &scene, double x, double y,
+			double z, double look)
 	{
 		auto pi = m_peers.find(peer);
 		if(pi == m_peers.end())
@@ -48340,7 +36802,7 @@ struct Module: public interface::Module, public Interface
 				new ChangeScene(peer, app_scene(scene, m_active), x, y, z, look));
 	}
 
-	void switch_scene(Peer &p, size_t peer, const json::Value &j,
+	void Module::switch_scene(Peer &p, size_t peer, const json::Value &j,
 			std::function<void(const ss_&)> refuse)
 	{
 		const ss_ name = jstr(j, "name");
@@ -48354,7 +36816,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// An id in a client's packet: a whole number of an entity that is there
-	Entity* entity_arg(const json::Value &j, const char *key, ss_ &why)
+	Entity* Module::entity_arg(const json::Value &j, const char *key, ss_ &why)
 	{
 		const json::Value &v = j.get(key);
 		if(!v.is_number() || v.as_number() != std::floor(v.as_number()) ||
@@ -48379,7 +36841,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// An instance of an entity in a client's packet: "id" and "comp"
-	Instance* instance_arg(const json::Value &j, Entity *&e, ss_ &why)
+	Instance* Module::instance_arg(const json::Value &j, Entity *&e, ss_ &why)
 	{
 		e = entity_arg(j, "id", why);
 		if(!e)
@@ -48401,8 +36863,8 @@ struct Module: public interface::Module, public Interface
 	// one). [KIT_AGENT_VISUALS] The editor's scene's own entity is 0 too.
 	// [KIT_ROOT_EDIT] root_ok: "root" (or 1) is the app root, parent 1.
 	// false with why
-	bool parent_arg(const json::Value &j, const Peer &p, uint64_t &parent,
-			ss_ &why, int height = 1, bool ui_child = false, bool root_ok = false)
+	bool Module::parent_arg(const json::Value &j, const Peer &p, uint64_t &parent,
+			ss_ &why, int height, bool ui_child, bool root_ok)
 	{
 		parent = 0;
 		const json::Value &v = j.get("parent");
@@ -48445,7 +36907,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// How many levels an entity and those under it are
-	int height_of(uint64_t id, int d = 0)
+	int Module::height_of(uint64_t id, int d)
 	{
 		int h = 1;
 		if(d > MAX_NEST + 2)
@@ -48460,7 +36922,7 @@ struct Module: public interface::Module, public Interface
 	// app root, "" if it may: the root's are every scene's and have no
 	// position (a game-wide lobby, its screens, a root type); a World is
 	// its scene's
-	ss_ off_root(const Entity &e)
+	ss_ Module::off_root(const Entity &e)
 	{
 		for(const Instance &in : e.comps){
 			auto t = m_types.find(in.type);
@@ -48473,24 +36935,13 @@ struct Module: public interface::Module, public Interface
 					"it, a root type)";
 		return "";
 	}
-	bool root_type(const Entity &e)
-	{
-		return !e.comps.empty() && m_types[e.comps[0].type].root;
-	}
-	// [KIT_ROOT_EDIT] Whether it is the app root's: in no scene
-	bool on_root(const Entity &e)
-	{
-		ss_ scene;
-		scene_of(e, &scene);
-		return e.kind.empty() && scene.empty();
-	}
 
 	// [KIT_NESTING] {"op": "parent", "id": n, "parent": m (0: the scene)}:
 	// the entity (and what is under it) under m, where it is in the world
 	// kept; m not it nor under it. [KIT_ROOT_EDIT] m "root" (or 1): onto
 	// the app root, one with no position; one there is the editor's from
 	// any scene, 0 putting it into the editor's
-	bool parent_change(const json::Value &j, const Peer &p,
+	bool Module::parent_change(const json::Value &j, const Peer &p,
 			sv_<std::pair<uint64_t, json::Value>> &change, ss_ &what,
 			ss_ &why)
 	{
@@ -48556,7 +37007,7 @@ struct Module: public interface::Module, public Interface
 
 	// An entity's delete as a change: it gone ([KIT_NESTING] and what is
 	// under it), and the links to them from the other authored entities
-	void delete_change(uint64_t id,
+	void Module::delete_change(uint64_t id,
 			sv_<std::pair<uint64_t, json::Value>> &change)
 	{
 		const sv_<uint64_t> g = group_of(id, MAX_ENTITIES);
@@ -48584,7 +37035,7 @@ struct Module: public interface::Module, public Interface
 
 	// What an editor's op changes: each entity after it (null: gone).
 	// Everything in it is checked here; the client is trusted with nothing
-	bool build_change(const ss_ &op, const json::Value &j, const Peer &p,
+	bool Module::build_change(const ss_ &op, const json::Value &j, const Peer &p,
 			sv_<std::pair<uint64_t, json::Value>> &change, ss_ &what, ss_ &why)
 	{
 		if(op == "place" && (!j.get("prefab").is_undefined() ||
@@ -49182,7 +37633,7 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_WAVE_PIVOT_CENTER] A placed prefab's centre in its root's frame: the middle
 	// of its voxels' box (cells' middles at at...at+size-1); none: its root's place
-	json::Value centre_of(const Entity &e)
+	json::Value Module::centre_of(const Entity &e)
 	{
 		json::Value c = json::array();
 		const json::Value *pf = e.prefab.is_object() ? prefab(jstr(e.prefab, "of")) :
@@ -49199,7 +37650,7 @@ struct Module: public interface::Module, public Interface
 	// "remove_component", "id", "comp"}: a component without a place on an entity, or
 	// off it. A type once an entity, so (entity, type) names a component whatever is
 	// added or removed beside it; a comp index is as the state last said.
-	bool component_change(const ss_ &op, const json::Value &j,
+	bool Module::component_change(const ss_ &op, const json::Value &j,
 			sv_<std::pair<uint64_t, json::Value>> &change, ss_ &what, ss_ &why)
 	{
 		Entity *e = entity_arg(j, "id", why);
@@ -49309,7 +37760,7 @@ struct Module: public interface::Module, public Interface
 	// and owned voxels follow, the authored row is saved, and each editor
 	// is sent the tree. undo: the editor's, which gets what puts it back.
 	// Running, a deleted entity's on_remove runs first ([KIT] stage 4d)
-	void commit(const sv_<std::pair<uint64_t, json::Value>> &change_in,
+	void Module::commit(const sv_<std::pair<uint64_t, json::Value>> &change_in,
 			std::deque<Change> *undo)
 	{
 		// (change_in's rows in order, not copied)
@@ -49405,7 +37856,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_NESTING] A change in the order it applies in: the entities that
 	// go first, those under others before them; then the rows, a parent's
 	// before those under it (an undo's rows are its change's, in its order)
-	sv_<std::pair<uint64_t, json::Value>> ordered(
+	sv_<std::pair<uint64_t, json::Value>> Module::ordered(
 			const sv_<std::pair<uint64_t, json::Value>> &change)
 	{
 		sv_<std::pair<uint64_t, json::Value>> out;
@@ -49414,7 +37865,7 @@ struct Module: public interface::Module, public Interface
 		return out;
 	}
 	// (its order as indices into change: no copy of the rows)
-	sv_<size_t> order_of(const sv_<std::pair<uint64_t, json::Value>> &change)
+	sv_<size_t> Module::order_of(const sv_<std::pair<uint64_t, json::Value>> &change)
 	{
 		sv_<size_t> out;
 		sv_<size_t> gone;
@@ -49461,7 +37912,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// (the caller sets node 0 and clears nodes for an entity it keeps)
-	void remove_node(const Entity &e)
+	void Module::remove_node(const Entity &e)
 	{
 		if(!has_node(e))
 			return;
@@ -49473,7 +37924,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_COMPONENTS] What names an instance of `id` by its number, as an edit
 	// moves them (same: each new number's old): the queued runs (one of an instance
 	// gone, dropped), what it made and its sessions
-	void renumber(uint64_t id, const std::map<size_t, size_t> &same, size_t was)
+	void Module::renumber(uint64_t id, const std::map<size_t, size_t> &same, size_t was)
 	{
 		std::map<size_t, size_t> to;
 		bool moved = same.size() != was;
@@ -49500,7 +37951,7 @@ struct Module: public interface::Module, public Interface
 				gs.second->maker_comp = to[gs.second->maker_comp];
 	}
 
-	void apply(uint64_t id, const json::Value &after)
+	void Module::apply(uint64_t id, const json::Value &after)
 	{
 		auto it = m_entities.find(id);
 		if(after.is_null()){
@@ -49671,16 +38122,8 @@ struct Module: public interface::Module, public Interface
 		else
 			place_nodes(id);
 	}
-	// [KIT_EDIT_TICK] commit()'s nodes placed and their looks set after its
-	// rows, each scene's in one access
-	std::set<uint64_t> *m_place_batch = nullptr;
-	struct Show {
-		uint64_t id;
-		ss_ show;
-		int parent;
-	};
-	sv_<Show> m_show_batch;
-	void show_nodes(const sv_<Show> &shows)
+
+	void Module::show_nodes(const sv_<Show> &shows)
 	{
 		std::map<main_context::SceneReference, sv_<std::pair<uint32_t,
 				const Show*>>> by;
@@ -49709,85 +38152,7 @@ struct Module: public interface::Module, public Interface
 			});
 	}
 
-	// ---- [KIT_SESSIONS_1] Sessions (api.h): game sessions and builders'
-	// private drafts beside the default round, each a round of its own from
-	// the start in the app's scenes "<scene>~<id>". The members a round has
-	// of its own are swapped in as the code at hand is about one
-	// (enter_session(); SessionScope): the rest (types, palette, prefabs,
-	// packages, rights, ids) are the server's
-
-	static const size_t MAX_SESSIONS = 8;
-	// The sections a game session writes, its own beside the start's
-	// (each a copy of up to ~100 KB in memory): a write into one more is
-	// refused
-	static const size_t SESSION_MAX_WRITTEN = 256;
-	static const int64_t SESSION_IDLE_US = 60000000;
-
-	struct Ctx
-	{
-		std::map<uint64_t, Entity> entities;
-		std::deque<Run> queue;
-		sm_<size_t, Peer> peers;
-		bool runtime_dirty = false;
-		bool authored_dirty = false;
-		int64_t authored_at = 0;
-		std::deque<Write> pending_voxels;
-		uint64_t provider = 0;
-		size_t provider_comp = 0;
-		std::set<ss_> inv_refused;
-		sm_<ss_, std::deque<Change>> undo;
-		std::map<main_context::SceneReference,
-				std::set<std::tuple<int, int, int>>> owned_sections;
-		Session session;
-		json::Value start = json::object();
-		std::map<ss_, std::map<std::tuple<int, int, int>, Mark>> marks;
-		std::set<ss_> marks_dirty;
-		sv_<Discarded> discarded;
-		std::map<uint64_t, Removed> removed;
-		json::Value raw_made = json::array();
-		std::map<ss_, uint64_t> players;
-		json::Value aside = json::object();
-		json::Value flows = json::array();
-		std::map<ss_, json::Value> play_flows;
-		std::map<uint64_t, std::deque<ss_>> logs;
-		std::set<uint64_t> log_dirty;
-		std::map<ss_, World> worlds;
-		World *w = nullptr;
-		sm_<ss_, main_context::SceneReference> scenes;
-		storage::Store *store = nullptr;
-		std::map<ss_, std::pair<uint64_t, int64_t>> arrive;
-		std::map<uint64_t, EnvClock> env_clock;
-		sm_<ss_, ss_> env_sent, season_sent;
-		int64_t cost_since = 0, cost_budget = 0;
-		json::Value costs = json::object();
-		std::map<size_t, Body> bodies;
-		sm_<size_t, ss_> controls_sent;
-		std::map<uint64_t, std::array<double, 6>> seat_home;
-		// [KIT_VEHICLE_MOVEMENTS]
-		std::map<uint64_t, Drive> drives;
-		std::map<uint64_t, Mind> minds; // [KIT_GUIDE_BOTS_2] a round's creatures
-		std::map<uint64_t, BotSeat> bot_seats; // [KIT_GUIDE_STATIONS]
-		std::map<uint64_t, json::Value> motions;
-		std::map<size_t, std::map<uint64_t, std::pair<int64_t, double>>> track_sent;
-		std::map<uint64_t, std::map<ss_, json::Value>> play_params;
-		std::map<uint64_t, PlayerParams> player_params; // [KIT_PLAYER_PARAMS]
-		std::map<uint64_t, Attach> attached;
-		std::set<ss_> action_names;
-		ss_ actions_sent;
-		int64_t actions_at = 0;
-		std::map<std::pair<ss_, ss_>, std::array<double, 3>> scene_pos;
-		std::vector<Projectile> projectiles; // [KIT_TOOLS_2]
-		std::map<uint64_t, FreeObject> free_objects;
-		std::map<uint64_t, OwnGrid> own;
-		int64_t radar_at = 0;
-		std::map<main_context::SceneReference, std::set<ss_>> free_models;
-		sm_<size_t, std::set<ss_>> boxes_sent;
-		int64_t clock_base = 0;
-		int64_t motion_base = 0;
-		std::map<ss_, Pause> pauses; // [KIT_PAUSE_ALONE]
-	};
-
-	void swap_ctx(Ctx &c)
+	void Module::swap_ctx(Ctx &c)
 	{
 		using std::swap;
 		m_scan_gen++; // [KIT_ENT_PERF] another session's entities
@@ -49853,104 +38218,8 @@ struct Module: public interface::Module, public Interface
 		swap(m_projectiles, c.projectiles);
 	}
 
-	struct GameSession
-	{
-		uint64_t id = 0;
-		bool draft = false;
-		ss_ by; // who made it: a builder's name (a draft), a run's by
-		// The instance that made it (0: none), told on_session_end
-		uint64_t maker = 0;
-		size_t maker_comp = 0;
-		Ctx ctx;
-		up_<OverlayStore> store;
-		// A draft's: the entities its edits changed (Publish's)
-		std::set<uint64_t> touched;
-		// The app's scenes made for it, by their names
-		std::set<ss_> app_scenes;
-		// Since when nobody is in it (time_us; 0: someone is)
-		int64_t empty_since = 0;
-		// The sections its players and entities wrote ("<scene>:x,y,z")
-		std::set<ss_> written;
-		// [KIT_LATE_JOIN] The players its start took in, bots too
-		size_t start_players = 0;
-		// [KIT_GUIDE_BOTS_2] The bots' copies made in it (one keeps it used)
-		size_t bots = 0;
-		// [KIT_CTF] The scene its round is played in ("": the maker's own);
-		// [KIT_MAP_ROTATION] the rotation's other maps: their entities do
-		// not run in it
-		ss_ map;
-		std::set<ss_> left_out;
-		// [KIT_PREFAB_BENCH] A prefab's temporary scene (prefab_bench()): which
-		// prefab, its copy's root, its box of voxels ([x0, y0, z0, x1, y1, z1]
-		// or null) and where its builder came from. stamp: its voxels until
-		// they are laid out (null then), retried at stamp_next (time_us)
-		bool bench = false;
-		ss_ prefab;
-		uint64_t root = 0;
-		json::Value box = json::null();
-		ss_ back_scene;
-		double back_pos[3] = {0, 0, 0};
-		double at[3] = {0, 0, 0};
-		json::Value stamp = json::null();
-		int64_t stamp_next = 0;
-		size_t stamped = 0;
-	};
-	std::map<uint64_t, up_<GameSession>> m_sessions;
-	// The default round's members while a session is entered
-	Ctx m_default_ctx;
-	uint64_t m_active = 0;
-	uint64_t m_next_session = 1;
-	// The peers in a session (none: the default)
-	std::map<size_t, uint64_t> m_peer_session;
-	// [KIT_DRAFT_LEAVE_PLAY] The builders moved back to the default with
-	// their tools on: on again there as they join
-	std::set<size_t> m_tools_back;
-	std::map<main_context::SceneReference, uint64_t> m_ref_session;
-	// The app's scenes of ended sessions, dropped once their players are
-	// out (time_us)
-	sv_<std::pair<int64_t, ss_>> m_drop_scenes;
-	// What runs asked (c:session_start/move/end), done after the tick's
-	// rounds
-	struct SessionOp
-	{
-		ss_ op;
-		uint64_t from = 0, maker = 0, target = 0;
-		size_t comp = 0;
-		ss_ by;
-		sv_<size_t> peers;
-		// [KIT_GUIDE_BOTS_2] the bots it takes (the default's ids)
-		sv_<uint64_t> bots;
-		// [KIT_MINIGAMES_1] an end's result, on_session_end's third
-		json::Value result = json::null();
-		// [KIT_MAP_ROTATION] a start's map and the rotation's others
-		ss_ map;
-		std::set<ss_> left_out;
-	};
-	std::deque<SessionOp> m_session_ops;
-	// The round's clock: game time since its start (the default's: the
-	// server's)
-	int64_t m_clock_base = 0;
-	// [KIT_MOVING_OBJECTS] now_us() where a motion's time begins: at Play, the wave
-	// from where its row says
-	int64_t m_motion_base = 0;
-	bool m_at_rest = false;
-	// Kit's own store (a session's m_store is its overlay)
-	storage::Store *m_kit_store = nullptr;
-	// The start's voxel copies the sessions read, by scene
-	sm_<ss_, sp_<StartCopies>> m_start_copies;
-
-	int64_t now_us()
-	{
-		return interface::os::game_us() - m_clock_base;
-	}
-
-	Ctx& stash_of(uint64_t id)
-	{
-		return id ? m_sessions[id]->ctx : m_default_ctx;
-	}
-
 	// The members the session's (0: the default round's) from here on
-	void enter_session(uint64_t id)
+	void Module::enter_session(uint64_t id)
 	{
 		if(id && !m_sessions.count(id))
 			id = 0;
@@ -49961,21 +38230,10 @@ struct Module: public interface::Module, public Interface
 		m_active = id;
 	}
 
-	struct SessionScope
-	{
-		Module &m;
-		uint64_t was;
-		SessionScope(Module &m, uint64_t id): m(m), was(m.m_active)
-		{
-			m.enter_session(id);
-		}
-		~SessionScope(){ m.enter_session(was); }
-	};
-
 	// [KIT_BROADCAST_SESSION] f in the default session's scope and then in
 	// each other's: m_peers is a session's, so what is the whole server's
 	// (item types, voxel types, textures, packages, prefabs) is sent so
-	void each_session(const std::function<void()> &f)
+	void Module::each_session(const std::function<void()> &f)
 	{
 		sv_<uint64_t> ids = {0};
 		for(auto &s : m_sessions)
@@ -49988,7 +38246,7 @@ struct Module: public interface::Module, public Interface
 
 	// The editor state to every session's peers: the server's palette,
 	// voxel types, textures or packages changed
-	void send_state_all()
+	void Module::send_state_all()
 	{
 		each_session([&]{
 			for(auto &o : m_peers)
@@ -49996,38 +38254,8 @@ struct Module: public interface::Module, public Interface
 		});
 	}
 
-	uint64_t session_of_peer(size_t peer)
-	{
-		auto it = m_peer_session.find(peer);
-		return it == m_peer_session.end() ? 0 : it->second;
-	}
-
-	uint64_t session_of_ref(main_context::SceneReference ref)
-	{
-		auto it = m_ref_session.find(ref);
-		return it == m_ref_session.end() ? 0 : it->second;
-	}
-
-	GameSession* active_session()
-	{
-		auto it = m_sessions.find(m_active);
-		return it == m_sessions.end() ? nullptr : it->second.get();
-	}
-
-	bool in_draft()
-	{
-		GameSession *s = active_session();
-		return s && s->draft;
-	}
-
-	// A scene of Kit's as the app has it in session `id`
-	static ss_ app_scene(const ss_ &scene, uint64_t id)
-	{
-		return id ? scene+"~"+itos(id) : scene;
-	}
-
 	// The app's scene name as a session's (0 for none) and Kit's name
-	static uint64_t split_scene(const ss_ &app, ss_ &scene)
+	uint64_t Module::split_scene(const ss_ &app, ss_ &scene)
 	{
 		const size_t t = app.rfind('~');
 		scene = app;
@@ -50041,7 +38269,7 @@ struct Module: public interface::Module, public Interface
 		return std::stoull(n);
 	}
 
-	sp_<StartCopies> start_copies(const ss_ &scene)
+	sp_<StartCopies> Module::start_copies(const ss_ &scene)
 	{
 		sp_<StartCopies> &c = m_start_copies[scene];
 		if(!c){
@@ -50051,16 +38279,10 @@ struct Module: public interface::Module, public Interface
 		return c;
 	}
 
-	void clear_start_copies()
-	{
-		for(auto &c : m_start_copies)
-			c.second->clear();
-	}
-
 	// A section's live edits kept (marks 'k'), which the start's copy has
 	// not before a Stop: the sessions' source reads them from the default's
 	// voxels
-	void kept_to_copies(const ss_ &key)
+	void Module::kept_to_copies(const ss_ &key)
 	{
 		if(m_active)
 			return;
@@ -50079,7 +38301,7 @@ struct Module: public interface::Module, public Interface
 	// have (and ended ones' not dropped yet), which a restart drops
 	// (sessions are not saved), and the live ones' makers [id, entity,
 	// comp], told on_session_end at the restart
-	void save_sessions()
+	void Module::save_sessions()
 	{
 		json::Value live = json::array(), makers = json::array();
 		for(auto &s : m_sessions){
@@ -50103,7 +38325,7 @@ struct Module: public interface::Module, public Interface
 		m_kit_store->set("sessions", j.stringify());
 	}
 
-	void sessions_from_save()
+	void Module::sessions_from_save()
 	{
 		ss_ row;
 		if(!m_kit_store->get("sessions", row))
@@ -50150,7 +38372,7 @@ struct Module: public interface::Module, public Interface
 	// voxels the start's, copy-on-write (SessionSource), its registry the
 	// default scene's order (the copies' ids are the default's), its save
 	// only what the session changed
-	void session_scene(const ss_ &name, main_context::SceneReference ref)
+	void Module::session_scene(const ss_ &name, main_context::SceneReference ref)
 	{
 		GameSession *s = active_session();
 		s->app_scenes.insert(app_scene(name, m_active));
@@ -50206,9 +38428,9 @@ struct Module: public interface::Module, public Interface
 	// entities at their start (the row "start" over the types' defaults),
 	// each scene's World as the default's, its on_start runs. 0 with why
 	// when refused. Made at the top (the default round entered)
-	uint64_t make_session(bool draft, const ss_ &by, uint64_t maker,
-			size_t comp, ss_ &why, const json::Value *bench = nullptr,
-			const ss_ &back_scene = "")
+	uint64_t Module::make_session(bool draft, const ss_ &by, uint64_t maker,
+			size_t comp, ss_ &why, const json::Value *bench,
+			const ss_ &back_scene)
 	{
 		if(!m_host.make_scene || !m_host.drop_scene){
 			why = "the app makes no scenes for sessions";
@@ -50261,7 +38483,7 @@ struct Module: public interface::Module, public Interface
 		return id;
 	}
 
-	bool session_load(const json::Value &c, ss_ &why)
+	bool Module::session_load(const json::Value &c, ss_ &why)
 	{
 		const uint64_t next = m_next_id;
 		const bool bench = active_session()->bench;
@@ -50300,7 +38522,7 @@ struct Module: public interface::Module, public Interface
 	// app told to take them to the scene of that name in session `to` (0:
 	// the default; there at the scene's spawn), where set_peer() joins them
 	// to its round. At the top
-	void move_peer(size_t peer, uint64_t to)
+	void Module::move_peer(size_t peer, uint64_t to)
 	{
 		// [KIT_AGENT_NEXT_1] 2: an agent's at once (no client places it)
 		if(m_agent_peers.count(peer))
@@ -50384,7 +38606,7 @@ struct Module: public interface::Module, public Interface
 	// what they had before it), keep, clear, or "living" (the round's if
 	// they did not die in it) -- through the hook ("round_end": kept, gone),
 	// and the numbers back. Drafts carry nothing
-	void round_ends(size_t peer, uint64_t from, uint64_t to)
+	void Module::round_ends(size_t peer, uint64_t from, uint64_t to)
 	{
 		ss_ name;
 		{
@@ -50450,8 +38672,8 @@ struct Module: public interface::Module, public Interface
 
 	// A session ended: its players back in the default round, its scenes
 	// dropped once they are out, its maker told (on_session_end). At the top
-	void end_session(uint64_t id, const ss_ &by, bool tell = true,
-			const json::Value &result = json::null())
+	void Module::end_session(uint64_t id, const ss_ &by, bool tell,
+			const json::Value &result)
 	{
 		auto it = m_sessions.find(id);
 		if(it == m_sessions.end())
@@ -50519,7 +38741,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// The app's scenes of ended sessions, once their players are out
-	void drop_scenes()
+	void Module::drop_scenes()
 	{
 		const int64_t now = interface::os::time_us();
 		for(size_t i = 0; i < m_drop_scenes.size();){
@@ -50540,7 +38762,7 @@ struct Module: public interface::Module, public Interface
 	// none of it runs (its timers would reach the arena's "win").
 	// simplified: the map's scene is still made per session, its entities
 	// still loaded; loading only the picked map would make many maps cheaper
-	bool left_out(uint64_t entity, const std::set<ss_> &maps)
+	bool Module::left_out(uint64_t entity, const std::set<ss_> &maps)
 	{
 		if(maps.empty())
 			return false;
@@ -50556,7 +38778,7 @@ struct Module: public interface::Module, public Interface
 	// scene, so a map runs only in a round on it.
 	// simplified: made each tick with runs queued (a scan of the entities);
 	// kept until an edit or Play is the upgrade if a big world makes it a cost
-	std::set<ss_> left_out_maps()
+	std::set<ss_> Module::left_out_maps()
 	{
 		if(const GameSession *gs = active_session())
 			return gs->left_out;
@@ -50594,7 +38816,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// What the tick's runs asked of sessions, at the top
-	void session_ops()
+	void Module::session_ops()
 	{
 		while(!m_session_ops.empty()){
 			const SessionOp o = m_session_ops.front();
@@ -50659,7 +38881,7 @@ struct Module: public interface::Module, public Interface
 	// c:session_end(id): the players it reaches (in its zone, the run's,
 	// any for a type with `reads_players`), the sessions it made; none from a
 	// session but its own end and moves back
-	void session_fx(const Entity &e, size_t comp, const Run &r,
+	void Module::session_fx(const Entity &e, size_t comp, const Run &r,
 			const json::Value &ops)
 	{
 		const Instance &in = e.comps[comp];
@@ -50765,7 +38987,7 @@ struct Module: public interface::Module, public Interface
 
 	// The rounds' sessions' stats ({"op": "sessions"}): each one's kind,
 	// players, clock, entities, runtime and voxel sections
-	json::Value session_stats()
+	json::Value Module::session_stats()
 	{
 		json::Value a = json::array();
 		sv_<uint64_t> ids = {0};
@@ -50827,7 +39049,7 @@ struct Module: public interface::Module, public Interface
 
 	// A builder's private draft ([KIT_SESSIONS_1]): a session of the start
 	// for them alone, their tools on in it
-	void make_draft(Peer &p, size_t peer,
+	void Module::make_draft(Peer &p, size_t peer,
 			const std::function<void(const ss_&)> &refuse)
 	{
 		if(m_active)
@@ -50856,7 +39078,7 @@ struct Module: public interface::Module, public Interface
 	// Save is the root's save_prefab; the project's copies follow it
 	// (bench_follow()). {"op": "leave_draft"} ends it, as does leaving.
 	// One a builder, for them alone; MAX_SESSIONS with the others
-	void prefab_bench(Peer &p, size_t peer, const json::Value &j,
+	void Module::prefab_bench(Peer &p, size_t peer, const json::Value &j,
 			const std::function<void(const ss_&)> &refuse)
 	{
 		if(m_active)
@@ -50988,7 +39210,7 @@ struct Module: public interface::Module, public Interface
 
 	// The bench's copy's voxels, as their sections are there; a Save waits for
 	// them, or it would lose those not laid out. Entered
-	void bench_stamp()
+	void Module::bench_stamp()
 	{
 		GameSession *gs = active_session();
 		const int64_t now = interface::os::time_us();
@@ -51021,7 +39243,7 @@ struct Module: public interface::Module, public Interface
 	// project's follow here. No undo: the temporary scene's history stays its
 	// own, and the project's has nothing of it.
 	// simplified: others' drafts' copies do not follow (as a save from a draft)
-	void bench_follow(Peer &p)
+	void Module::bench_follow(Peer &p)
 	{
 		const ss_ name = m_bench_saved;
 		m_bench_saved.clear();
@@ -51050,7 +39272,7 @@ struct Module: public interface::Module, public Interface
 	// [KIT_BUILDER_ROUND_CONTROLS] A builder's "End all rounds": every game
 	// session (no draft, no bench) ended as an "end" of its own, its
 	// players and bots back in the default round
-	void end_rounds(const Peer &p, const std::function<void(const ss_&)> &refuse)
+	void Module::end_rounds(const Peer &p, const std::function<void(const ss_&)> &refuse)
 	{
 		size_t n = 0;
 		for(auto &s : m_sessions){
@@ -51072,7 +39294,7 @@ struct Module: public interface::Module, public Interface
 	// made in play (a spawner's copy, a round's copy of one), in the default
 	// and in each game session, gone with what is under it. An authored bot
 	// stays. simplified: no on_remove runs (a bot's types have none)
-	void remove_bots(const Peer &p, const std::function<void(const ss_&)> &refuse)
+	void Module::remove_bots(const Peer &p, const std::function<void(const ss_&)> &refuse)
 	{
 		sv_<uint64_t> sids = {0};
 		for(auto &s : m_sessions)
@@ -51101,14 +39323,7 @@ struct Module: public interface::Module, public Interface
 		log_i(MODULE, "%s removed all bots (%zu)", cs(p.name), n);
 	}
 
-	// (4z37i) Whether End all rounds and Remove all bots have anything to
-	// do (a game session; a bot made in play in the default or one), in the
-	// editor state ("rounds", "bots"), sent to the builders as either turns.
-	// simplified: reckoned twice a second (a walk of each round's entities),
-	// not at each session's start and end and each bot's making and removal
-	bool m_rc_rounds = false, m_rc_bots = false;
-	int64_t m_rc_at = 0;
-	void round_controls_tick()
+	void Module::round_controls_tick()
 	{
 		const int64_t now = interface::os::time_us();
 		if(now - m_rc_at < 500000)
@@ -51143,7 +39358,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// A bot gone with what is under it, what it carried and drove let go
-	void remove_bot(uint64_t bid)
+	void Module::remove_bot(uint64_t bid)
 	{
 		for(uint64_t x : group_of(bid, MAX_ENTITIES)){
 			auto it = m_entities.find(x);
@@ -51162,7 +39377,7 @@ struct Module: public interface::Module, public Interface
 	// them, into the default's composition (one edit, one undo), and the
 	// cells its builds and edits wrote into the start, as live edits. The
 	// draft goes on, its edits published
-	void publish(Peer &p, const std::function<void(const ss_&)> &refuse)
+	void Module::publish(Peer &p, const std::function<void(const ss_&)> &refuse)
 	{
 		GameSession *s = active_session();
 		if(!s || !s->draft)
@@ -51227,7 +39442,6 @@ struct Module: public interface::Module, public Interface
 		history(name, "published draft "+itos(id)+": "+itos(change.size())+
 				" entities, "+itos(cells.size())+" cells");
 	}
-};
 
 extern "C" {
 	BUILDAT_EXPORT void* createModule_kit(interface::Server *server){

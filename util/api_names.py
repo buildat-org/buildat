@@ -383,9 +383,13 @@ def kit_surface():
     this script"""
     out = []
     add = lambda k, v="": out.append((k, v))
-    kc = kit_read(KIT + "/kit.cpp")
+    # [KIT_CPP_SPLIT] kit.cpp, its other units (meta.json's "sources") and
+    # its header: the bodies (Module::f) first, the declarations last
+    kc = "\n".join(kit_read(KIT + "/" + f) for f in ["kit.cpp"] +
+            json.loads(kit_read(KIT + "/meta.json")).get("sources", []) +
+            ["module.h"])
     pre = kit_prelude(kit_read(KIT + "/box/box.c"))
-    exp = cpp_strings(kc, "experimental_names()\n", "nullptr")
+    exp = cpp_strings(kc, "Module::experimental_names()\n", "nullptr")
 
     def tag(key):
         for n in exp:
@@ -449,11 +453,11 @@ def kit_surface():
         srv["server env math." + n] = ""
     for n in json.loads(a2)["m"]:
         srv["move math." + n] = ""
-    for h in cpp_strings(kc, "&handler_names()", "};"):
+    for h in cpp_strings(kc, "&Module::handler_names()", "};"):
         srv["server handler " + h] = ""
-    for f in cpp_strings(kc, "&type_fields()", "};"):
+    for f in cpp_strings(kc, "&Module::type_fields()", "};"):
         srv["server type_field " + f] = ""
-    a = kc.index("ss_ check_param(const json::Value &decl")
+    a = kc.index("ss_ Module::check_param(const json::Value &decl")
     for t in set(re.findall(r'\bt == "(\w+)"', kc[a:kc.index("\n\t}\n", a)])):
         srv["server param_type " + t] = ""
     for t in cpp_strings(kc, "SIGNAL_TYPES[] =", "};"):
@@ -461,13 +465,13 @@ def kit_surface():
     # Reserved: kit_ in a type's params and state (type_table_faults()),
     # ext's player and kit_ (box.c's ext_ok()), the parameters Kit puts on
     # a type (load_type()), the type names read as their new ones
-    a = kc.index("static sv_<ss_> type_table_faults(")
+    a = kc.index("sv_<ss_> Module::type_table_faults(")
     tf = kc[a:kc.index("\n\t}\n", a)]
     pre_k = re.search(r'compare\(0, \d+, "(\w+)"\)', tf).group(1)
     for k in re.search(r"for\(const char \*k : \{([^}]*)\}\)", tf).group(1).split(","):
         srv["reserved %s.%s*" % (k.strip().strip('"'), pre_k)] = ""
     # [KIT_WORLD_RENAME] the old type names full_type() reads as the new
-    a = kc.index("ss_ full_type(const ss_ &type)")
+    a = kc.index("ss_ Module::full_type(const ss_ &type)")
     for old in re.findall(r'type == "(kit/\w+)"', kc[a:kc.index("\n\t}\n", a)]):
         srv["reserved type " + old] = ""
     ok_ = pre[pre.index("local function ext_ok("):]
