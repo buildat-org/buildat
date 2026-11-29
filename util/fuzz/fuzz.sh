@@ -186,7 +186,13 @@ build() {
 
 status=0
 for t in $targets; do
-	build "$t" || { status=1; continue; }
+	# FUZZ_BUILD_LOCK: a file to flock for the build alone, not the run
+	# (a desk shared with other builds)
+	if [ -n "${FUZZ_BUILD_LOCK:-}" ]; then
+		( flock 9 && build "$t" ) 9>"$FUZZ_BUILD_LOCK"
+	else
+		build "$t"
+	fi || { status=1; continue; }
 	mkdir -p "$out/$t/corpus" "$out/$t/crashes"
 	[ -d "$me/seeds/$t" ] && cp -n "$me/seeds/$t"/* "$out/$t/corpus/" 2>/dev/null
 	# [wasm]: the modules the servers of the checks built (sample_wasm's
