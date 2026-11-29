@@ -19,6 +19,10 @@ local room_ceiling, wall_between, wall_span = E.room_ceiling, E.wall_between, E.
 -- [KIT_PHONE_EDITING] The view is the touch mode's world rect where it is
 -- on (E.world_rect, pixels, shell.lua), else the window
 local function screen_size()
+	-- [FP_MCP] an agent's picture's size, while it is drawn (agent.lua)
+	if E.capture_size then
+		return E.capture_size[1], E.capture_size[2]
+	end
 	local r = E.world_rect
 	if r then
 		return r[3], r[4]

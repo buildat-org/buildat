@@ -403,6 +403,7 @@ struct OAuthPage
 	bool off = false; // agent access is off: Deny only
 	bool ended = false; // no sign-in waits: the text only
 	bool by_password = false; // a password tried: its form, not the choice
+	bool kit = true; // [FP_MCP] else another app's endpoint
 	// The tool's redirect with its error, a link the user may follow
 	// (never a redirect before the user acts: RFC 9700 4.11.2)
 	ss_ back;
@@ -432,8 +433,10 @@ static std::pair<ss_, ss_> oauth_page(const OAuthPage &p)
 				"</b> as your agent, with "+(p.admin_name.empty() ?
 				ss_("your builder rights (after signing in, an admin may add "
 				"the Host's)") : ss_("<span id=\"rights\">your builder rights "
-				"(none of the Host's)</span>"))+". Its edits go into the "
-				"live round and are logged as your agent's.</p>\n"
+				"(none of the Host's)</span>"))+(p.kit ? ". Its edits go into the "
+				"live round and are logged as your agent's.</p>\n" : ". Its "
+				"edits are shown to the others at once and are logged as your "
+				"agent's.</p>\n")+
 				"<p class=\"meta\">Allowing it sends you back to <b>"+
 				html(rhost)+"</b>"+(oauth_loopback(rhost) ? ", a program on "
 				"the device you opened this on" : "")+". It is then listed in "

@@ -465,8 +465,9 @@ end
 --
 -- The document, as the editor reads it
 --
+-- ([FP_MCP] an agent's picture's View panel, agent.lua's)
 local function settings()
-	return doc.settings().ints
+	return E.settings_over or doc.settings().ints
 end
 
 -- SNAP_PX and DRAG_PX for a finger ([FP_TOUCH] 4): a pixel is a device's, a fraction of
@@ -1228,7 +1229,7 @@ local rebuild, instances_of, voxel_meshes, open_amount = E.rebuild,
 
 -- Picking and snapping ([FP_EDITOR_MODULES]): what it reads of this file
 E.ANGLE_STEPS, E.FRAME_W, E.KIND, E.M = ANGLE_STEPS, FRAME_W, KIND, M
-E.S, E.SNAP_PX, E.W, E.cam3d = S, SNAP_PX, W, cam3d
+E.S, E.SNAP_PX, E.W, E.cam3d, E.cam2d = S, SNAP_PX, W, cam3d, cam2d
 E.geom, E.grid_step, E.is_lamp, E.magic = geom, grid_step, is_lamp, magic
 E.node_pos, E.of_type, E.open_amount, E.room_at = node_pos, of_type, open_amount, room_at
 E.room_ceiling, E.wall_between, E.wall_span = room_ceiling, wall_between, wall_span
@@ -7211,6 +7212,7 @@ E.crosshair, E.user_color, E.over_ui = crosshair, user_color, over_ui
 local draw_overlay = load("overlay.lua")(E)
 load("tool_measure.lua")(E)
 load("tool_electrical.lua")(E)
+load("agent.lua")(E)
 
 -- This user's presence, for the others, every PRESENCE_SECONDS
 local PRESENCE_SECONDS = 0.1
@@ -7815,6 +7817,10 @@ function M.update(dt)
 		end
 	else
 		hud.visible = true
+	end
+	-- [FP_MCP] The server's camera's pictures: the labels, none of the rest
+	if E.camera then
+		E.camera_ui(label_nodes, label_i)
 	end
 end
 

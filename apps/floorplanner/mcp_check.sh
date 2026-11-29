@@ -1,0 +1,383 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# tier: full
+# cost: ~2 min (2026-11-29)
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/agent.lua builtin/accounts/mcp.h builtin/accounts/accounts.cpp
+# [FP_MCP] An agent on the floor planner through MCP (POST /api/v1/mcp on
+# the server's port), from Python's stdlib as a web agent's tool would.
+# alice (the first admin, by first_admin) on a headless weston's Xwayland
+# of the check's own makes the plan p1, the accounts bob and carol, and
+# bob p1's viewer; her token made as a user does (My account, Connect an
+# agent..., Make a token, its Copy: xclip reads it); bob's and carol's by
+# signing in (OAuth: registration, the authorize form's password, the
+# code for a token), as claude.ai does.
+#   1. alice's: initialize, tools/list (the seven), list_plans, get_plan
+#      with the schema; edit: a 4 x 3 m room (four nodes, four walls, the
+#      room); a board and an outlet box on two of its walls, a circuit and
+#      a run; refused with the server's own text: a three-gang switch box;
+#      a batch whose second op names no entity, refused whole (the plan's
+#      entities as they were); the edits in alice's client at once (its
+#      log's chat line);
+#   2. get_derived: the room's 12 m2, the run's conductors, the listing's
+#      CSV the same as alice's client's own export of it;
+#   3. get_view 2D (the Electrical layer, a View setting overridden) and
+#      3D: PNGs decoded, the size asked, not blank, the 2D one's walls dark
+#      and its floor light;
+#   4. show: alice's one client in p1 pointed at the outlet box (its
+#      notice); undo: the electrical edit gone, then the room;
+#   5. bob's (viewer): list_plans, get_plan, edit refused; carol's: p1 not
+#      there for her, by list_plans and by get_plan;
+#   6. the camera, unused for BUILDAT_CAMERA_IDLE_S (10 here), stopped and
+#      its process gone.
+#   apps/floorplanner/mcp_check.sh
+set -u
+. "$(dirname "$0")/../../util/check_lib.sh"
+here=$(cd "$(dirname "$0")/../.." && pwd)
+for c in weston xclip; do
+	command -v $c > /dev/null || skip "no $c"
+done
+if check_pgrep buildat_server >/dev/null || check_pgrep buildat >/dev/null; then
+	skip "a buildat server or client is already running"
+fi
+check_tmp fp_mcp; t=$CHECK_TMP
+cd "$here/Build"
+check_build
+sock=buildat-fpmcp-$$
+weston --backend=headless --xwayland --socket=$sock --width=1100 \
+	--height=800 > "$t/weston.log" 2>&1 &
+CHECK_PIDS+=($!)
+for i in $(seq 50); do
+	d=$(grep -ao "xserver listening on display :[0-9]*" "$t/weston.log" | grep -o ":[0-9]*$")
+	[ -n "$d" ] && break
+	sleep 0.2
+done
+[ -n "$d" ] || fail "weston's Xwayland ($t/weston.log)"
+cam_egl=$(ls /usr/share/glvnd/egl_vendor.d/*_mesa.json 2>/dev/null | head -1)
+[ -n "$cam_egl" ] && export __EGL_VENDOR_LIBRARY_FILENAMES=$cam_egl
+SL=$t/srv.log CL=$t/alice.log
+mkdir -p "$t/user"
+echo "name alice alicepass12" > "$t/user/first_admin"
+start_server "$SL" "Listening at" 300 auto \
+	env BUILDAT_CAMERA_IDLE_S=10 bin/buildat_server -m ../apps/floorplanner -D "$t/user" -l 3 ||
+	fail "the server did not come up ($SL)"
+CHECK_PIDS+=($SERVER_PID)
+B=http://127.0.0.1:$SERVER_PORT
+mark() { wc -c < "$1"; }
+await() # <log> <offset> <seconds> <regex>
+{
+	local i
+	for i in $(seq $(($3 * 5))); do
+		tail -c +$(($2 + 1)) "$1" 2>/dev/null | grep -qaE "$4" && return 0
+		kill -0 $CLIENT 2>/dev/null || fail "gone while waiting for \"$4\" ($1)"
+		sleep 0.2
+	done
+	fail "no \"$4\" in $1 in $3 s ($SL)"
+}
+cmd() { printf '%s\n' "$@" >&3; }
+step() # <seconds> <regex in the client's log> <command>...
+{
+	local s=$1 re=$2 m
+	shift 2
+	m=$(mark "$CL")
+	cmd "$@"
+	await "$CL" "$m" "$s" "$re"
+}
+mkfifo "$t/alice.cmd"
+sleep 900 > "$t/alice.cmd" &
+CHECK_PIDS+=($!)
+env DISPLAY=$d WAYLAND_DISPLAY= SDL_VIDEODRIVER=x11 BUILDAT_FP_NAME=alice \
+	BUILDAT_FP_PASSWORD=alicepass12 BUILDAT_FP_PLAN=p1 \
+	"BUILDAT_FP_ADMIN=$(printf 'add bob bobpass1234\nadd carol carolpass12')" \
+	"BUILDAT_FP_ROLES=bob viewer" \
+	timeout 600 bin/buildat -o launch_ui=launch_menu -C "$t/client_cache" \
+	-D "$t/cu" -s 127.0.0.1:$SERVER_PORT -w 1024x700 -l 3 -o sound_mute=1 -c - \
+	< "$t/alice.cmd" > "$CL" 2>&1 &
+CLIENT=$!
+CHECK_PIDS+=($CLIENT)
+exec 3> "$t/alice.cmd"
+await "$CL" 0 120 "Entered the plan p1"
+await "$CL" 0 30 "admin script: done"
+wait_for_log "$SL" "alice made bob viewer in p1" 30 || fail "bob not p1's viewer ($SL)"
+# alice's token, as she makes it (the admin's first join's ntfy page shut)
+step 30 "server window: closed" "wait_log_any 30000 server window: the page ntfy" \
+	"frames 3" 'click Button "Don'"'"'t add"'
+step 10 "Pause menu shown" "frames 3" "keypress Escape"
+step 10 "accounts: agents: 0 tokens, on" "frames 3" 'click Button "My account*"' \
+	"frames 5" 'click Button "Connect an agent..."'
+step 10 "accounts: agents: a token made, builder" "frames 3" \
+	'click Button "Make a token..."' "frames 3" 'click Button "Make a token"'
+step 10 "accounts: agents: the token copied" "frames 3" 'click Button "copy token"'
+for i in $(seq 50); do
+	tok=$(DISPLAY=$d xclip -selection clipboard -o 2>/dev/null)
+	[ -n "$tok" ] && break
+	sleep 0.2
+done
+[[ $tok =~ ^bat_[0-9a-f]{64}$ ]] || fail "alice's token: $tok"
+cmd "frames 3" 'click Button "Done"' "frames 3" "keypress Escape" "frames 3" \
+	"keypress Escape"
+echo "ok: alice's token made on her agents page; bob p1's viewer"
+
+cat > "$t/mcp.py" <<'PY'
+import base64, hashlib, json, os, re, secrets, struct
+import sys, threading, time, urllib.error, urllib.parse, urllib.request, zlib
+B, tok, t, CL, SL = sys.argv[1:6]
+MCP = B + "/api/v1/mcp"
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+op = urllib.request.build_opener(NoRedirect)
+def req(method, url, body=None, headers={}):
+    if isinstance(body, dict):
+        body = urllib.parse.urlencode(body).encode()
+        headers = dict({"Content-Type": "application/x-www-form-urlencoded"},
+            **headers)
+    r = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with op.open(r, timeout=30) as x:
+            return x.status, x.read().decode(), x.headers
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode(), e.headers
+def ok(what):
+    print("ok:", what, flush=True)
+
+# bob's and carol's tokens by signing in, as a web agent's tool does
+REDIR = "http://127.0.0.1:9/cb"
+s, b, h = req("POST", B + "/api/v1/oauth/register", json.dumps({
+    "redirect_uris": [REDIR], "client_name": "fp check",
+    "grant_types": ["authorization_code", "refresh_token"],
+    "response_types": ["code"], "token_endpoint_auth_method": "none"}).encode(),
+    {"Content-Type": "application/json"})
+assert s == 201, (s, b)
+cid = json.loads(b)["client_id"]
+s, b, h = req("GET", B + "/.well-known/oauth-protected-resource/api/v1/mcp")
+assert s == 200 and json.loads(b)["resource_name"] == "Buildat Floor planner (MCP)", (s, b)
+def sign_in(name, password):
+    v = secrets.token_urlsafe(48)
+    ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).decode().rstrip("=")
+    s, b, h = req("GET", B + "/api/v1/oauth/authorize?" + urllib.parse.urlencode({
+        "response_type": "code", "client_id": cid, "redirect_uri": REDIR,
+        "state": "s", "code_challenge": ch, "code_challenge_method": "S256",
+        "scope": "builder", "resource": MCP}))
+    assert s == 200 and "shown to the others at once" in b, (s, b[:2000])
+    rid = re.search(r'name="rid" value="([0-9a-f]{32})"', b).group(1)
+    s, b, h = req("POST", B + "/api/v1/oauth/authorize", {"rid": rid,
+        "name": name, "password": password, "action": "allow"}, {"Origin": B})
+    assert s == 303, (s, b[:2000])
+    code = urllib.parse.parse_qs(urllib.parse.urlparse(h["Location"]).query)["code"][0]
+    s, b, h = req("POST", B + "/api/v1/oauth/token", {"grant_type":
+        "authorization_code", "code": code, "redirect_uri": REDIR,
+        "code_verifier": v, "client_id": cid})
+    assert s == 200, (s, b)
+    return json.loads(b)["access_token"]
+bob, carol = sign_in("bob", "bobpass1234"), sign_in("carol", "carolpass12")
+ok("bob's and carol's tokens by signing in (the page says the floor "
+    "planner's edits are shown at once)")
+
+n = 0
+def rpc(method, params=None, tk=tok):
+    global n
+    n += 1
+    m = {"jsonrpc": "2.0", "id": n, "method": method}
+    if params is not None:
+        m["params"] = params
+    s, b, h = req("POST", MCP, json.dumps(m).encode(), {"Content-Type":
+        "application/json", "Accept": "application/json, text/event-stream",
+        "Authorization": "Bearer " + tk})
+    assert s == 200, (method, s, b)
+    return json.loads(b)
+def call(name, args={}, error=False, tk=tok, raw=False):
+    # The camera's first call may say "call again" while it starts
+    for i in range(10):
+        r = rpc("tools/call", {"name": name, "arguments": args}, tk)["result"]
+        text = r["content"][0]["text"]
+        if not re.match(r"(Still|The server's camera is starting)", text):
+            break
+        print("  ", name, "->", text)
+    assert r["isError"] == error, (name, json.dumps(args)[:300], text[:1500])
+    print("  ", name, json.dumps(args)[:150], "->", text[:200].replace("\n", " "))
+    return r if raw else text
+def plan(**kw):
+    return json.loads(call("get_plan", dict(plan="p1", **kw)))
+def ents(kind):
+    return [e for e in plan(types=[kind])["entities"]]
+def grep(path, regex):
+    return re.findall(regex, open(path, errors="replace").read())
+def until(f, what, secs=10):
+    for i in range(secs * 5):
+        v = f()
+        if v:
+            return v
+        time.sleep(0.2)
+    raise AssertionError("not in %d s: %s" % (secs, what))
+
+# 1. alice's agent
+r = rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+    "clientInfo": {"name": "fp check", "version": "1"}})["result"]
+assert r["serverInfo"]["name"] == "buildat-floorplanner", r
+assert "alice's agent" in r["instructions"], r
+tools = [x["name"] for x in rpc("tools/list")["result"]["tools"]]
+assert tools == ["list_plans", "get_plan", "edit", "undo", "get_derived",
+    "get_view", "show"], tools
+pl = json.loads(call("list_plans"))
+assert [(p["name"], p["role"], p["here"]) for p in pl] == [("p1", "owner", 1)], pl
+p = plan(schema=True)
+assert p["can_edit"] and p["schema"]["ebox"]["ints"]["role"][:2] == [0, 8], p["schema"]["ebox"]
+lay = [e["id"] for e in p["entities"] if e["type"] == "layout"][0]
+before = len(p["entities"])
+ok("initialize, the seven tools, list_plans, get_plan with the schema")
+
+N = lambda i, x, z: {"op": "create", "ent": {"id": i, "type": "node",
+    "ints": {"layout": lay, "x": x, "z": z}}}
+W = lambda i, a, b: {"op": "create", "ent": {"id": i, "type": "wall",
+    "ints": {"a": a, "b": b}}}
+m0 = len(open(CL, errors="replace").read())
+d = json.loads(call("edit", {"plan": "p1", "ops": [N(-1, 0, 0), N(-2, 4000, 0),
+    N(-3, 4000, 3000), N(-4, 0, 3000), W(-5, -1, -2), W(-6, -2, -3),
+    W(-7, -3, -4), W(-8, -4, -1), {"op": "create", "ent": {"id": -9,
+    "type": "room", "strs": {"name": "Kitchen"}, "lists": {"nodes": [-1, -2,
+    -3, -4]}}}]}))
+ids = {int(k): v for k, v in d["ids"].items()}
+assert len(ids) == 9 and len(d["changed"]) == 9, d
+w1, w2, room = ids[-5], ids[-6], ids[-9]
+B_ = lambda i, w, role, h, name="": {"op": "create", "ent": {"id": i,
+    "type": "ebox", "ints": {"layout": lay, "wall": w, "along": 1000,
+    "height": h, "role": role}, "strs": {"name": name}}}
+d = json.loads(call("edit", {"plan": "p1", "ops": [B_(-1, w1, 6, 1500, "Board"),
+    B_(-2, w2, 2, 300), {"op": "create", "ent": {"id": -3, "type": "circuit",
+    "ints": {"board": -1, "number": 1, "fuse": 10, "section": 1}}},
+    {"op": "create", "ent": {"id": -4, "type": "erun", "ints": {"circuit": -3,
+    "a": -1, "b": -2, "route": 0}}}]}))
+board, outlet, circ, run = (d["ids"][k] for k in ("-1", "-2", "-3", "-4"))
+until(lambda: re.search(r"\*\*\* alice's agent edited \(4 changes\)",
+    open(CL, errors="replace").read()[m0:]), "the edit in alice's client")
+t1 = call("edit", {"plan": "p1", "ops": [{"op": "create", "ent": {"id": -1,
+    "type": "ebox", "ints": {"layout": lay, "wall": w1, "along": 2000,
+    "height": 1050, "role": 1, "gangs": 3}}}]}, error=True)
+assert t1 == "Refused, nothing changed: A switch box has one or two gangs", t1
+n1 = len(plan()["entities"])
+t2 = call("edit", {"plan": "p1", "ops": [N(-1, 100, 100), {"op": "set", "ent":
+    {"id": 999999, "ints": {"x": 0}}}]}, error=True)
+assert t2 == "Refused, nothing changed: No entity 999999", t2
+assert len(plan()["entities"]) == n1 == before + 13, (n1, before)
+ok("edit: the room, its boxes, a circuit and a run, in alice's client at "
+    "once; the server's refusal; a batch refused whole")
+
+# 2. derived
+dv = json.loads(call("get_derived", {"plan": "p1"}))
+assert [(r["name"], r["area_m2"]) for r in dv["rooms"]] == [("Kitchen", 12)], dv["rooms"]
+el = dv["electrical"]
+runs = {r["id"]: r for r in el["runs"]}
+assert runs[run]["conductors"] == "PE N L1" and runs[run]["circuit"] == 1, runs
+m0 = len(open(CL, errors="replace").read())
+os.write(3, b"event fp_elec list\n")
+path = until(lambda: re.findall(r"fp elec: listing exported to (\S+)",
+    open(CL, errors="replace").read()[m0:]), "alice's own listing")[0]
+own = open(path).read()
+assert el["listing_csv"] == own and "MMJ" in own, (el["listing_csv"], own)
+ok("get_derived: the room's 12 m2, the run's PE N L1, the listing the same "
+    "as alice's client's export:\n" + own)
+
+# 3. pictures
+def png(b64):
+    d = base64.b64decode(b64)
+    assert d[:8] == b"\x89PNG\r\n\x1a\n"
+    i, idat, w = 8, b"", 0
+    while i < len(d):
+        ln, kind = struct.unpack(">I4s", d[i:i + 8])
+        c = d[i + 8:i + 8 + ln]
+        if kind == b"IHDR":
+            w, h, depth, ct = struct.unpack(">IIBB", c[:10])
+            assert depth == 8 and ct in (2, 6), (depth, ct)
+            bpp = 3 if ct == 2 else 4
+        elif kind == b"IDAT":
+            idat += c
+        i += 12 + ln
+    raw, rows, prev = zlib.decompress(idat), [], bytearray(w * bpp)
+    stride = w * bpp + 1
+    for y in range(h):
+        f, line = raw[y * stride], bytearray(raw[y * stride + 1:(y + 1) * stride])
+        for x in range(len(line)):
+            a = line[x - bpp] if x >= bpp else 0
+            b, c = prev[x], prev[x - bpp] if x >= bpp else 0
+            if f == 1: line[x] = (line[x] + a) & 255
+            elif f == 2: line[x] = (line[x] + b) & 255
+            elif f == 3: line[x] = (line[x] + (a + b) // 2) & 255
+            elif f == 4:
+                pp = a + b - c
+                pa, pb, pc = abs(pp - a), abs(pp - b), abs(pp - c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(line)
+        prev = line
+    lum = lambda x, y: sum(rows[y][x * bpp:x * bpp + 3]) / 3
+    return w, h, lum
+view = {"plan": "p1", "view": "2d", "w": 640, "h": 480, "cx": 2000,
+    "cz": 1500, "span": 4000}
+r = call("get_view", view, raw=True)
+w, h, lum = png(r["content"][1]["data"])
+assert (w, h) == (640, 480), (w, h)
+open(t + "/view2d.png", "wb").write(base64.b64decode(r["content"][1]["data"]))
+# 4000 mm over 480 px, 8.3 mm a pixel: the walls at z 0 and 3000 are 180
+# px above and below the middle (x 80 to 560); the floor between
+wall = max(lum(360, 60), lum(360, 420))
+floor = lum(420, 300)
+vals = [lum(x, y) for x in range(0, 640, 16) for y in range(0, 480, 16)]
+assert max(vals) - min(vals) > 60, (min(vals), max(vals))
+assert wall < floor - 40, ("the walls not darker than the floor", wall, floor)
+r = call("get_view", dict(view, electrical=True, settings={"el_labels": 4 + 32}),
+    raw=True)
+open(t + "/view2d_el.png", "wb").write(base64.b64decode(r["content"][1]["data"]))
+w, h, lum2 = png(r["content"][1]["data"])
+diff = sum(abs(lum(x, y) - lum2(x, y)) > 30 for x in range(0, 640, 4)
+    for y in range(0, 480, 4))
+assert diff > 50, ("the Electrical layer drew nothing", diff)
+r = call("get_view", {"plan": "p1", "view": "3d", "w": 400, "h": 300,
+    "pos": [2000, 6000, 9000], "look_at": [2000, 0, 1500]}, raw=True)
+w, h, lum = png(r["content"][1]["data"])
+vals = [lum(x, y) for x in range(0, 400, 10) for y in range(0, 300, 10)]
+assert (w, h) == (400, 300) and max(vals) - min(vals) > 40, (w, h, min(vals), max(vals))
+open(t + "/view3d.png", "wb").write(base64.b64decode(r["content"][1]["data"]))
+call("get_view", {"plan": "p1", "w": 20}, error=True)
+ok("get_view: 2D (wall %d, floor %d of 255) and 3D decoded, not blank" %
+    (wall, floor))
+
+# 4. show, undo
+m0 = len(open(CL, errors="replace").read())
+assert call("show", {"plan": "p1", "ids": [outlet], "text": "the outlet"}) == "Shown in 1 client"
+until(lambda: "alice's agent: the outlet" in open(CL, errors="replace").read()[m0:],
+    "the notice in alice's client")
+call("undo", {"plan": "p1"})
+left = plan(types=["ebox", "circuit", "erun"])["entities"]
+assert left == [], left
+call("undo", {"plan": "p1"})
+assert len(plan()["entities"]) == before, plan()
+call("undo", {"plan": "p1"}, error=True)
+ok("show reached alice's client; two undos took the edits back")
+
+# 5. bob, carol
+pl = json.loads(call("list_plans", tk=bob))
+assert [(p["name"], p["role"]) for p in pl] == [("p1", "viewer")], pl
+assert json.loads(call("get_plan", {"plan": "p1"}, tk=bob))["role"] == "viewer"
+t3 = call("edit", {"plan": "p1", "ops": [N(-1, 0, 0)]}, error=True, tk=bob)
+assert t3 == "You are a viewer of the plan p1: bob's agent cannot edit it", t3
+assert json.loads(call("list_plans", tk=carol)) == []
+t4 = call("get_plan", {"plan": "p1"}, error=True, tk=carol)
+t5 = call("get_plan", {"plan": "nosuch"}, error=True, tk=carol)
+assert t4.replace("p1", "X") == t5.replace("nosuch", "X"), (t4, t5)
+call("get_view", {"plan": "p1"}, error=True, tk=carol)
+ok("bob's agent reads p1 and is refused its edit; carol's finds no p1")
+assert len(grep(SL, r"An edit by alice.s agent")) == 2 and len(grep(SL, r"An undo by alice.s agent")) == 2, grep(SL, r"An (edit|undo) by .*")
+print("ok: the agent's calls")
+PY
+python3 -I "$t/mcp.py" "$B" "$tok" "$t" "$CL" "$SL" 3>&3 ||
+	fail "the agent's calls ($SL)"
+# 6. the camera stops when unused (BUILDAT_CAMERA_IDLE_S, 10 here)
+cam=$(grep -ao "The server's camera is process [0-9]*" "$SL" | tail -1 | grep -o "[0-9]*$")
+wait_for_log "$SL" "The server's camera stops: unused for 10 s" 30 ||
+	fail "the camera did not stop when unused ($SL)"
+for i in $(seq 25); do
+	kill -0 "$cam" 2>/dev/null || break
+	sleep 0.2
+done
+kill -0 "$cam" 2>/dev/null && fail "the camera's process $cam still there"
+echo "ok: the camera stopped when unused, its process gone"
+echo "PASS: fp_mcp"

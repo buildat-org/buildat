@@ -500,7 +500,8 @@ local function draw_overlay()
 	crosshair.visible = S.captured or false
 	draw_guide(S.guide, P, line, outline)
 	-- The others: their cursors, their cameras, what they have selected
-	for _, o in pairs(E.doc.others) do
+	-- (not in the server's camera's pictures, [FP_MCP])
+	for _, o in pairs(E.camera and {} or E.doc.others) do
 		local p = o.p and place.presence(o.p, true)
 		if p and o.name then
 			local col = user_color(o.name)

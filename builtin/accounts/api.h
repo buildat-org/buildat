@@ -243,6 +243,11 @@ namespace accounts
 		// The Host's switch on the Accounts page (setting server_camera),
 		// on by default
 		virtual bool camera_on() = 0;
+		// [FP_MCP] An app other than Kit with an MCP endpoint of its own
+		// (accounts/mcp.h), by its title: agent tokens are made for it
+		// (Hello's agents 2) and the sign-in's paths are served for it as
+		// for Kit
+		virtual void set_agents_app(const ss_ &title) = 0;
 	};
 	static const char CAMERA_NAME[] = "(camera)";
 

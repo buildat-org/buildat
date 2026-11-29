@@ -19,6 +19,7 @@
 #include "network/api.h"
 #include "storage/api.h"
 #include "accounts/api.h"
+#include "accounts/mcp.h"
 #include "core/log.h"
 #include <cereal/archives/portable_binary.hpp>
 #include <cereal/types/map.hpp>
@@ -677,6 +678,8 @@ struct Peer
 	ss_ name; // empty until logged in
 	ss_ address;
 	ss_ plan; // the plan the user is in ([FP_PLANS] 3), or ""
+	// [FP_MCP] the server's camera: in a plan unseen, never in its counts
+	bool camera = false;
 
 	Presence presence;
 	bool has_presence = false;
@@ -1791,7 +1794,12 @@ struct Module: public interface::Module
 		m_server(server)
 	{}
 
-	~Module(){}
+	~Module()
+	{
+		// [FP_MCP] the camera ends with this instance
+		if(m_cam.running)
+			m_cam.say("stop");
+	}
 
 	void init()
 	{
@@ -1808,13 +1816,14 @@ struct Module: public interface::Module
 		m_server->sub_event(this, Event::t("accounts:login"));
 		m_server->sub_event(this, Event::t("accounts:privs"));
 		m_server->sub_event(this, Event::t("accounts:deleted"));
+		m_server->sub_event(this, Event::t("network:http_request"));
 		for(const char *name : {"fp:open", "fp:leave_plan",
 				"fp:copy_plan", "fp:plan_admin", "fp:batch", "fp:chat",
 				"fp:voxels", "fp:lock", "fp:unlock",
 				"fp:preview", "fp:presence", "fp:export", "fp:import",
 				"fp:backups", "fp:open_backup", "fp:restore_backup",
 				"fp:set_editing", "fp:group", "fp:group_chat",
-				"fp:branch_point"})
+				"fp:branch_point", "fp:agent"})
 			m_server->sub_event(this,
 					Event::t(ss_("network:packet_received/")+name));
 	}
@@ -1874,6 +1883,9 @@ struct Module: public interface::Module
 				network::Packet)
 		EVENT_TYPEN("network:packet_received/fp:presence", on_presence,
 				network::Packet)
+		EVENT_TYPEN("network:http_request", on_http, network::HttpRequest)
+		EVENT_TYPEN("network:packet_received/fp:agent", on_agent_answer,
+				network::Packet)
 	}
 
 	// The start
@@ -1900,6 +1912,8 @@ struct Module: public interface::Module
 		// ([FP_TWO_CLIENTS])
 		accounts::access(m_server, [&](accounts::Interface *i){
 			i->set_multiple_logins(true);
+			// [FP_MCP] agent tokens and sign-ins for this app's endpoint
+			i->set_agents_app("Floor planner");
 		});
 		m_launch_plan = launch_param("save");
 		// Backups opened to look at when the server last stopped
@@ -2313,7 +2327,8 @@ struct Module: public interface::Module
 			if(row.role.empty())
 				continue;
 			for(auto &pair : m_peers)
-				if(pair.second.plan == name && !pair.second.name.empty())
+				if(pair.second.plan == name && !pair.second.name.empty() &&
+						!pair.second.camera)
 					row.here++;
 			rows.push_back(row);
 		}
@@ -2374,7 +2389,9 @@ struct Module: public interface::Module
 		}
 		log_i(MODULE, "%s entered the plan %s", cs(peer.name),
 				cs(plan->m_name));
-		send_to_plan(plan->m_name, "fp:chat", pack("*** "+peer.name+" joined"));
+		if(!peer.camera)
+			send_to_plan(plan->m_name, "fp:chat", pack("*** "+peer.name+
+					" joined"));
 		if(role_manages(peer_role(peer_id)))
 			send_members(peer_id);
 	}
@@ -2393,7 +2410,7 @@ struct Module: public interface::Module
 		if(p != m_plans.end())
 			unlock_all(*p->second, peer_id);
 		send_to_plan(plan, "fp:gone", pack((int32_t)peer_id));
-		if(!it->second.name.empty())
+		if(!it->second.name.empty() && !it->second.camera)
 			send_to_plan(plan, "fp:chat", pack("*** "+it->second.name+" left"));
 	}
 
@@ -3831,6 +3848,7 @@ struct Module: public interface::Module
 			m_flush_timer = 0;
 			flush_all();
 		}
+		agents_tick(event.dtime);
 		m_editing_timer += event.dtime;
 		if(m_editing_timer >= 5.0f){
 			m_editing_timer = 0;
@@ -3886,6 +3904,10 @@ struct Module: public interface::Module
 		if(it == m_peers.end())
 			return;
 		const ss_ name = it->second.name;
+		if(it->second.camera && client.info.id == m_cam.peer){
+			m_cam.peer = 0;
+			m_cam.ready = false;
+		}
 		leave_plan(client.info.id);
 		m_editing.erase(client.info.id);
 		m_peers.erase(client.info.id);
@@ -4055,7 +4077,8 @@ struct Module: public interface::Module
 	void on_presence(const network::Packet &packet)
 	{
 		Plan *plan = plan_of(packet.sender);
-		if(!plan || !spend_msg(packet.sender, 1))
+		if(!plan || m_peers[packet.sender].camera ||
+				!spend_msg(packet.sender, 1))
 			return;
 		Peer &peer = m_peers[packet.sender];
 		Presence p;
@@ -4122,6 +4145,15 @@ struct Module: public interface::Module
 		if(it == m_peers.end())
 			return;
 		it->second.name = login.name;
+		// [FP_MCP] The server's camera: in, and nothing of a user's
+		if(m_cam.joined(m_server, login.peer, login.name)){
+			it->second.camera = true;
+			m_cam.ready = true;
+			log_i(MODULE, "The server's camera is in (peer %zu, %s, %.1f s "
+					"after its start)", (size_t)login.peer, cs(m_cam.mode),
+					(interface::os::time_us() - m_cam.started) / 1e6);
+			return;
+		}
 		send(login.peer, "fp:launch", pack(is_local(login.peer) ?
 				m_launch_plan : ss_()));
 		send_privs(login.peer);
@@ -4439,6 +4471,771 @@ struct Module: public interface::Module
 		for(auto &pair : m_peers)
 			if(!pair.second.name.empty() && pair.second.plan == plan.m_name)
 				send(pair.first, "fp:changes", pair.first == sender ? own : others);
+	}
+
+	// ---- [FP_MCP] **Agents**: a user's own agentic tool works on the
+	// plans their account may open, through MCP (POST /api/v1/mcp,
+	// accounts/mcp.h, Kit's endpoint's plumbing), by an agent token of
+	// theirs (My account, Connect an agent...) or a sign-in's (OAuth,
+	// accounts/oauth.h). A plan's role decides, as for the user: a viewer's
+	// agent reads, an editor's edits; the Host's reach to every plan only
+	// with an admin token. An agent's edit goes through what a client's
+	// does (on_batch()'s checks, apply()) and is shown at once to those in
+	// the plan, said in its chat as the agent's. What the client derives
+	// (the electrical design's conductors, groups, warnings and listing,
+	// the rooms' areas) and its pictures come from the server's camera
+	// (accounts/mcp.h), a client of the server's own running this app's
+	// client Lua: started at an agent's first get_view or get_derived,
+	// stopped unused for BUILDAT_CAMERA_IDLE_S (180), a viewer of the
+	// plan it is put in, unseen by the people there.
+	// simplified: the camera always, never a user's own client: a user's
+	// window is never moved or redrawn for an agent; the cost is the
+	// camera's start, some 5 to 20 s, at an agent's first picture
+	accounts::mcp::Endpoint m_mcp;
+	accounts::mcp::Waits m_mcp_waits;
+	accounts::mcp::Camera m_cam = accounts::mcp::Camera(MODULE);
+	// The camera's work, one at a time: an agent's call, by its wait's key
+	struct CamJob
+	{
+		size_t key = 0;
+		ss_ plan;
+		json::Value q;
+		bool sent = false;
+		int64_t since = 0;
+	};
+	std::deque<CamJob> m_jobs;
+	size_t m_next_job = 1;
+	float m_cam_timer = 0;
+	// [FP_MCP] An agent's own edits, to undo: each entity it changed as it
+	// was and as the edit left it, by "<token>\n<plan>", the last 50
+	struct AgentStep
+	{
+		int32_t id = 0;
+		bool had = false, has = false;
+		Entity before, after;
+	};
+	std::map<ss_, std::deque<sv_<AgentStep>>> m_agent_undo;
+
+	static bool same_ent(const Entity &a, const Entity &b)
+	{
+		return a.type == b.type && a.ints == b.ints && a.strs == b.strs &&
+				a.lists == b.lists;
+	}
+
+	static json::Value ent_json(const Entity &e)
+	{
+		json::Value o = json::object(), ints = json::object(),
+				strs = json::object(), lists = json::object();
+		o.set("id", (int64_t)e.id);
+		o.set("type", e.type);
+		for(auto &p : e.ints)
+			ints.set(p.first, (int64_t)p.second);
+		o.set("ints", ints);
+		for(auto &p : e.strs)
+			strs.set(p.first, p.second);
+		if(!e.strs.empty())
+			o.set("strs", strs);
+		for(auto &p : e.lists){
+			json::Value a = json::array();
+			for(int32_t v : p.second)
+				a.append((int64_t)v);
+			lists.set(p.first, a);
+		}
+		if(!e.lists.empty())
+			o.set("lists", lists);
+		return o;
+	}
+
+	// The schema as the agent reads it: per type, ints {name: [min, max,
+	// default, the type it refers to or null]}, strs {name: default},
+	// lists {name: the type its ids are of, or null for plain numbers}
+	static json::Value schema_json()
+	{
+		json::Value out = json::object();
+		for(const TypeSchema &s : SCHEMA){
+			json::Value t = json::object(), ints = json::object(),
+					strs = json::object(), lists = json::object();
+			for(const IntField &f : s.ints){
+				json::Value a = json::array();
+				a.append((int64_t)f.min);
+				a.append((int64_t)f.max);
+				a.append((int64_t)f.def);
+				a.append(f.ref ? json::Value(f.ref) : json::null());
+				ints.set(f.name, a);
+			}
+			for(const StrField &f : s.strs)
+				strs.set(f.name, f.def);
+			for(const ListField &f : s.lists)
+				lists.set(f.name, f.ref ? json::Value(f.ref) : json::null());
+			t.set("ints", ints);
+			t.set("strs", strs);
+			t.set("lists", lists);
+			if(s.singleton)
+				t.set("singleton", true);
+			out.set(s.type, t);
+		}
+		return out;
+	}
+
+	// An entity's layout (its floor): its own, its node's, its box's; 0
+	// for what is of the whole plan
+	static int32_t layout_of(Plan &plan, const Entity &e)
+	{
+		auto ref = [&](int32_t id) -> const Entity* {
+			auto it = plan.m_ents.find(id);
+			return it == plan.m_ents.end() ? nullptr : &it->second;
+		};
+		auto in = [&](const Entity *x, const char *k) -> int32_t {
+			if(!x)
+				return 0;
+			auto it = x->ints.find(k);
+			return it == x->ints.end() ? 0 : it->second;
+		};
+		// (a wall's node a, a run's box a)
+		if(e.type == "wall" || e.type == "erun")
+			return in(ref(in(&e, "a")), "layout");
+		if(e.type == "room"){
+			auto l = e.lists.find("nodes");
+			return l == e.lists.end() || l->second.empty() ? 0 :
+					in(ref(l->second[0]), "layout");
+		}
+		if(e.type == "layout")
+			return e.id;
+		return in(&e, "layout");
+	}
+
+	// The plan an agent named, with its role there: nullptr and why not.
+	// The same answer for a plan there is none of and one not open to it.
+	Plan* agent_plan(const accounts::Interface::AgentToken &at,
+			const json::Value &args, ss_ &role, ss_ &why)
+	{
+		const ss_ name = json::jstr(args, "plan");
+		bool exists = false;
+		if(valid_plan_name(name))
+			for(const ss_ &n : plan_names())
+				exists |= n == name;
+		role = exists ? role_in(plan_meta(name), at.name) : "";
+		// The Host's reach to every plan only by an admin token
+		if(role == "admin" && at.scope != "admin")
+			role = "";
+		if(role.empty()){
+			why = "No plan \""+name.substr(0, 40)+"\" open to "+at.name+
+					" (list_plans lists them)";
+			return nullptr;
+		}
+		Plan *plan = open_plan(name, false);
+		if(!plan)
+			why = "Could not open the plan "+name;
+		return plan;
+	}
+
+	// ops in the client's own format: [{op, ent: {id, type, ints, strs,
+	// lists}}]; "" or why not
+	static ss_ parse_ops(const json::Value &a, sv_<Op> &ops)
+	{
+		if(!a.is_array() || a.size() == 0)
+			return "ops: a list of {op, ent} (create, set or delete)";
+		if(a.size() > MAX_OPS_PER_BATCH)
+			return "Too many operations in one batch (2000 at most)";
+		for(unsigned i = 0; i < a.size(); i++){
+			const json::Value &o = a.at(i), &e = o.get("ent");
+			const ss_ at = "ops["+itos(i)+"]";
+			const ss_ k = json::jstr(o, "op");
+			Op op;
+			op.op = k == "create" ? 0 : k == "set" ? 1 : k == "delete" ? 2 : 9;
+			if(op.op == 9)
+				return at+".op: create, set or delete";
+			if(!e.is_object() || !e.get("id").is_number())
+				return at+".ent: an object with an id (a new one's negative)";
+			const int64_t id = json::jint(e, "id");
+			if(id < INT32_MIN || id > INT32_MAX)
+				return at+".ent.id out of range";
+			op.ent.id = (int32_t)id;
+			op.ent.type = json::jstr(e, "type");
+			if(op.op == 0 && op.ent.type.empty())
+				return at+".ent.type: what a new one is (get_plan's schema)";
+			const json::Value &ints = e.get("ints"), &strs = e.get("strs"),
+					&lists = e.get("lists");
+			if((!ints.is_undefined() && !ints.is_object()) ||
+					(!strs.is_undefined() && !strs.is_object()) ||
+					(!lists.is_undefined() && !lists.is_object()))
+				return at+".ent: ints, strs and lists are objects";
+			if(ints.is_object())
+				for(json::Iterator it(ints); it; ++it){
+					const json::Value &v = *it;
+					if(!v.is_number() || json::jint(ints, it.ckey(), INT64_MAX) <
+							INT32_MIN || json::jint(ints, it.ckey()) > INT32_MAX)
+						return at+".ent.ints."+it.key()+": a whole number";
+					op.ent.ints[it.key()] = (int32_t)json::jint(ints, it.ckey());
+				}
+			if(strs.is_object())
+				for(json::Iterator it(strs); it; ++it){
+					if(!(*it).is_string())
+						return at+".ent.strs."+it.key()+": a text";
+					op.ent.strs[it.key()] = (*it).as_string();
+				}
+			if(lists.is_object())
+				for(json::Iterator it(lists); it; ++it){
+					const json::Value &l = *it;
+					if(!l.is_array())
+						return at+".ent.lists."+it.key()+": a list of numbers";
+					sv_<int32_t> &out = op.ent.lists[it.key()];
+					for(unsigned j = 0; j < l.size(); j++){
+						if(!l.at(j).is_number())
+							return at+".ent.lists."+it.key()+": a list of numbers";
+						const double d = l.at(j).as_number();
+						if(d < INT32_MIN || d > INT32_MAX)
+							return at+".ent.lists."+it.key()+" out of range";
+						out.push_back((int32_t)d);
+					}
+				}
+			ops.push_back(op);
+		}
+		return "";
+	}
+
+	// An agent's batch, through what on_batch() checks but the editing
+	// switch (an agent has no window to switch in): "" or why not
+	ss_ agent_apply(Plan &plan, const ss_ &who, const sv_<Op> &ops,
+			std::map<int32_t, int32_t> &placeholders, sv_<AgentStep> *steps)
+	{
+		ss_ why;
+		if(ops.size() > MAX_OPS_PER_BATCH)
+			return "Too many operations in one batch";
+		if(!(why = locked_by_other(plan, ops, 0)).empty() ||
+				!(why = grows_past_limit(plan, ops, 0)).empty())
+			return why;
+		// simplified: the whole plan copied for the undo's "before"; an
+		// agent's edits are few. A journal out of apply() is the upgrade.
+		std::map<int32_t, Entity> before;
+		if(steps)
+			before = plan.m_ents;
+		set_<int32_t> changed, deleted;
+		why = plan.apply(ops, placeholders, changed, deleted);
+		if(!why.empty())
+			return why;
+		broadcast_changes(plan, -1, 0, changed, deleted);
+		note_edit(who);
+		if(ghost_on(&plan) != plan.m_ghost_on)
+			send_ghost(&plan);
+		ss_ made;
+		for(const Op &op : ops)
+			if(op.op == 0 && made.size() < 200)
+				made += (made.empty() ? "" : " ")+op.ent.type;
+		log_i(MODULE, "An %s by %s's agent: %zu ops%s%s", steps ? "edit" :
+				"undo", cs(who), ops.size(), made.empty() ? "" : ", made: ",
+				cs(made));
+		send_to_plan(plan.m_name, "fp:chat", pack("*** "+who+"'s agent "+
+				(steps ? "edited (" : "undid (")+itos(ops.size())+
+				(ops.size() == 1 ? " change)" : " changes)")));
+		if(!steps)
+			return "";
+		set_<int32_t> all = changed;
+		all.insert(deleted.begin(), deleted.end());
+		for(int32_t id : all){
+			AgentStep s;
+			s.id = id;
+			auto b = before.find(id);
+			auto a = plan.m_ents.find(id);
+			s.had = b != before.end();
+			s.has = a != plan.m_ents.end();
+			if(s.had)
+				s.before = b->second;
+			if(s.has)
+				s.after = a->second;
+			if(s.had || s.has)
+				steps->push_back(s);
+		}
+		return "";
+	}
+
+	// The agent's tools: name, what it is (the agent's documentation) and
+	// its input's JSON schema
+	struct FpTool { const char *name, *about, *schema; };
+	static const sv_<FpTool>& fp_tools()
+	{
+		static const sv_<FpTool> t = {
+			{"list_plans",
+				"The floor plans your account may open: name, owner, your role "
+				"(owner, admin, editor or viewer: an editor's, owner's or admin's "
+				"agent edits, a viewer's reads) and how many people are in each "
+				"now. Every other tool takes one of these names as `plan`.",
+				R"({"type": "object", "properties": {}})"},
+			{"get_plan",
+				"A plan's entities as JSON: {plan, role, can_edit, entities: [{id, "
+				"type, ints: {...}, strs: {...}, lists: {...}}], schema?}. "
+				"Units: millimetres for every length and coordinate (x to the "
+				"right and z up the plan view, which is north unless settings."
+				"north turns it; y up); angles in millidegrees "
+				"(yaw 0-359999, clockwise seen from above) unless the schema says "
+				"otherwise. Types: settings (one: ceiling height, the plan "
+				"view's cut, the Electrical view's el_* look), layout (a floor or "
+				"a building: its own coordinates moved by x, y, z and turned by "
+				"yaw; nodes, instances, boxes and pictures are a layout's, in its "
+				"coordinates), node (a corner: x, z), wall (between nodes a and "
+				"b: thickness, justify, height 0 = full, materials), room (lists."
+				"nodes, 3 or more, counter-clockwise; strs.name), definition (a "
+				"shape: kind 0 box, 1 voxel volume, 2 opening, 3 door, 4 window, "
+				"5 switch, 6 stairs; w, h, d), instance (a definition placed: x, "
+				"z, yaw, offset from the floor; in a wall with host = the wall "
+				"id, along = from its a end, sill; a lamp is a box of a lamp "
+				"material), palette (a material: kind 4 is a lamp), ebox (an "
+				"electrical box: on a wall's side 0 left / 1 right of a->b at "
+				"along and height, or wall 0 on the ceiling at x, z; role 0 "
+				"junction, 1 switch, 2 outlet, 3 device, 4 ceiling, 5 equipment, "
+				"6 board, 7 thermostat, 8 cabinet; lists.controls1..24: the "
+				"loads each switch gang controls), circuit (of a board: number, "
+				"kind 0 power 1 data, cond bits PE 1 N 2 L1 4 L2 8 L3 16, fuse A, "
+				"section 1 1.5 mm2 2 2.5 3 6.0 4 CAT5E), erun (a run of a circuit "
+				"from box a to box b through lists.pts x, z pairs; route 0 wall "
+				"cavity, 1 floor, 2 ceiling, 3 on a wall, 4 on the ceiling), "
+				"image (a traced picture), viewport (a saved camera). Filters: "
+				"types (a list of type names), layout (a layout's id: its "
+				"entities and those of the whole plan), ids. schema: true adds "
+				"every type's fields: ints {name: [min, max, default, the type "
+				"it refers to or null]}, strs {name: default}, lists {name: the "
+				"type of its ids or null}; ask for it once before editing.",
+				R"({"type": "object", "properties": {"plan": {"type": "string"},
+				"types": {"type": "array", "items": {"type": "string"}},
+				"layout": {"type": "integer"}, "ids": {"type": "array", "items":
+				{"type": "integer"}}, "schema": {"type": "boolean"}},
+				"required": ["plan"]})"},
+			{"edit",
+				"Changes a plan: one batch of ops, all or nothing, checked as a "
+				"user's own edit is (the fields' ranges, references, what a "
+				"delete takes with it, locks of things someone is dragging, the "
+				"owner's limits). Each op is {op: \"create\" | \"set\" | "
+				"\"delete\", ent: {id, type, ints, strs, lists}}: create takes a "
+				"new negative id (-1, -2, ...) other ops of the batch may refer "
+				"to, its type, and the fields it does not want at their default "
+				"(a node, instance, ebox or image needs ints.layout, a layout's "
+				"id); set takes the id and only the fields it changes (a list is "
+				"replaced whole); delete takes the id (a wall's delete takes the "
+				"doors in it; a node's its walls; a box's its runs). Refused, "
+				"nothing changes and the answer says why. Done, it says the new "
+				"entities' ids by their negative ones, and those in the plan "
+				"see it at once. Example: a 4 x 3 m room on layout 5: four nodes "
+				"{op: \"create\", ent: {id: -1, type: \"node\", ints: {layout: 5, "
+				"x: 0, z: 0}}} ... -4, four walls {op: \"create\", ent: {id: -5, "
+				"type: \"wall\", ints: {a: -1, b: -2}}} ..., and {op: \"create\", "
+				"ent: {id: -9, type: \"room\", strs: {name: \"Kitchen\"}, lists: "
+				"{nodes: [-1, -2, -3, -4]}}}. An outlet box on wall 12, 500 mm "
+				"from its a end: {op: \"create\", ent: {id: -1, type: \"ebox\", "
+				"ints: {layout: 5, wall: 12, along: 500, height: 300, role: 2}}}; "
+				"a circuit of board 30: {type: \"circuit\", ints: {board: 30, "
+				"number: 3, fuse: 16, section: 2}}; a run: {type: \"erun\", ints: "
+				"{circuit: -2, a: 30, b: -1, route: 0}}.",
+				R"({"type": "object", "properties": {"plan": {"type": "string"},
+				"ops": {"type": "array", "items": {"type": "object"}}},
+				"required": ["plan", "ops"]})"},
+			{"undo",
+				"Undoes this token's last edit in the plan (up to 50 back), if "
+				"nothing it changed has been changed since by anyone; refused "
+				"otherwise, and then nothing changes.",
+				R"({"type": "object", "properties": {"plan": {"type": "string"}},
+				"required": ["plan"]})"},
+			{"get_derived",
+				"What the planner derives from a plan, as its own window shows "
+				"it (the same code, run by the server's camera, a client of the "
+				"server's own; its first call after a while starts it, 5 to 20 s, "
+				"and may answer \"call again\"): {rooms: [{id, name, layout, "
+				"area_m2}], electrical: {runs: [{id, name, circuit, conductors "
+				"(the label the plan shows, e.g. \"PE N L1 2T(A)\"), text, count, "
+				"cable, buy_cable, section, conduit, length_mm}], boxes: [{id, "
+				"name, inserts}], groups (the control groups: name, letter, "
+				"circuit, chain, loads), warnings: [{kind, id, text}], listing "
+				"(To buy: [{kind, item, qty, unit, notes}]), listing_csv (the "
+				"same CSV the Circuits window's Export gives)}}.",
+				R"({"type": "object", "properties": {"plan": {"type": "string"}},
+				"required": ["plan"]})"},
+			{"get_view",
+				"A picture of a plan (PNG), drawn by the server's camera (a "
+				"client of the server's own: no user's window is touched; its "
+				"first call after a while starts it, 5 to 20 s, and may answer "
+				"\"call again\"). view \"2d\": the plan view centred at cx, cz "
+				"(mm) showing span mm from top to bottom (default: the whole "
+				"floor; x grows to the right, z up the picture), electrical true for the Electrical view's layer, and "
+				"settings to override the View panel's for this picture: el_sym "
+				"(symbol size in plan mm, 0 auto), el_text (label text mm), "
+				"el_objects (0 normal, 1 dim, 2 faint, 3 hidden), el_walls (0-2), "
+				"el_outline, el_labels (bits 1 conductors, 2 cable, 4 circuit, 8 "
+				"length, 16 box height, 32 box name, 64 switch inserts, 128 "
+				"legend), el_warn, el_circuit (0 all, -1 power, -2 data, n that "
+				"circuit), el_exist (existing parts 0 as the rest, 1 grey, 2 "
+				"hidden). view \"3d\": a camera at pos [x, y, z] mm (y up from "
+				"the floor), looking at look_at [x, y, z] or by yaw and pitch "
+				"in degrees (pitch 90 straight down; default: from above the "
+				"floor's middle); lit as the plan is (sun, windows, lamps): "
+				"ceilings are not seen from above, and a room with no window "
+				"or lamp is dark, so look into a room from inside it. "
+				"layout: the floor (default the first). w, h: "
+				"pixels, 64 to 1024 (800 x 600).",
+				R"({"type": "object", "properties": {"plan": {"type": "string"},
+				"view": {"enum": ["2d", "3d"]}, "layout": {"type": "integer"},
+				"w": {"type": "integer"}, "h": {"type": "integer"},
+				"cx": {"type": "number"}, "cz": {"type": "number"},
+				"span": {"type": "number"}, "electrical": {"type": "boolean"},
+				"settings": {"type": "object"},
+				"pos": {"type": "array", "items": {"type": "number"}},
+				"look_at": {"type": "array", "items": {"type": "number"}},
+				"yaw": {"type": "number"}, "pitch": {"type": "number"}},
+				"required": ["plan"]})"},
+			{"show",
+				"Points your own clients that are in the plan at something: "
+				"ids selected and the plan view moved to them, or the plan view "
+				"centred at x, z (mm) on layout, span mm tall; text, a line "
+				"shown to you there. Says how many of your clients it reached "
+				"(0 when you have none in that plan).",
+				R"({"type": "object", "properties": {"plan": {"type": "string"},
+				"ids": {"type": "array", "items": {"type": "integer"}},
+				"layout": {"type": "integer"}, "x": {"type": "number"},
+				"z": {"type": "number"}, "span": {"type": "number"},
+				"text": {"type": "string"}}, "required": ["plan"]})"},
+		};
+		return t;
+	}
+
+	void on_http(const network::HttpRequest &r)
+	{
+		if(r.path != "/api/v1/mcp")
+			return;
+		if(!m_mcp.call){
+			m_mcp.module = MODULE;
+			m_mcp.server_name = "buildat-floorplanner";
+			m_mcp.on_off = [](){};
+			m_mcp.on_banned = [this](const ss_ &id){
+				for(auto it = m_agent_undo.begin(); it != m_agent_undo.end();)
+					it = it->first.compare(0, id.size() + 1, id+"\n") == 0 ?
+							m_agent_undo.erase(it) : std::next(it);
+			};
+			m_mcp.instructions = [](const accounts::Interface::AgentToken &at){
+				return "Buildat "+ss_(BUILDAT_VERSION)+" floor planner. You are "+
+						at.name+"'s agent, with "+at.name+"'s roles in the plans: "
+						"list_plans, then get_plan (schema: true once) to read one, "
+						"edit to change it (all or nothing, as the user's own "
+						"edit), undo for your last edit, get_derived for what the "
+						"planner derives (areas, the electrical listing and "
+						"warnings), get_view for a picture, show to point the "
+						"user's own window at something. Lengths are millimetres.";
+			};
+			m_mcp.list = [](const accounts::Interface::AgentToken&,
+					json::Value &list){
+				for(const FpTool &t : fp_tools()){
+					json::Value o = json::object();
+					o.set("name", t.name);
+					o.set("description", t.about);
+					o.set("inputSchema", json::load_string(t.schema));
+					list.append(o);
+				}
+			};
+			m_mcp.has_tool = [](const ss_ &name){
+				for(const FpTool &t : fp_tools())
+					if(name == t.name)
+						return true;
+				return false;
+			};
+			m_mcp.call = [this](const accounts::Interface::AgentToken &at,
+					const ss_ &name, const json::Value &args,
+					accounts::mcp::Call &c){
+				agent_call(at, name, args.is_object() ? args : json::object(), c);
+			};
+		}
+		m_mcp.serve(m_server, r, m_mcp_waits);
+	}
+
+	void agent_call(const accounts::Interface::AgentToken &at, const ss_ &name,
+			const json::Value &args, accounts::mcp::Call &c)
+	{
+		auto fail = [&](const ss_ &why){
+			c.text = why;
+			c.failed = true;
+		};
+		if(name == "list_plans"){
+			json::Value list = json::array();
+			for(const ss_ &n : plan_names()){
+				const PlanMeta m = plan_meta(n);
+				ss_ role = role_in(m, at.name);
+				if(role == "admin" && at.scope != "admin")
+					role = "";
+				if(role.empty())
+					continue;
+				json::Value o = json::object();
+				o.set("name", n);
+				o.set("owner", m.owner);
+				o.set("role", role);
+				int64_t here = 0;
+				for(auto &p : m_peers)
+					here += p.second.plan == n && !p.second.camera &&
+							!p.second.name.empty();
+				o.set("here", here);
+				list.append(o);
+			}
+			c.text = list.stringify();
+			return;
+		}
+		ss_ role, why;
+		Plan *plan = agent_plan(at, args, role, why);
+		if(!plan)
+			return fail(why);
+		const ss_ undo_key = at.id+"\n"+plan->m_name;
+		if(name == "get_plan"){
+			set_<ss_> types;
+			set_<int32_t> ids;
+			const json::Value &tl = args.get("types"), &il = args.get("ids");
+			for(unsigned i = 0; tl.is_array() && i < tl.size(); i++)
+				if(tl.at(i).is_string())
+					types.insert(tl.at(i).as_string());
+			for(unsigned i = 0; il.is_array() && i < il.size(); i++)
+				if(il.at(i).is_number())
+					ids.insert((int32_t)il.at(i).as_number());
+			const int64_t layout = json::jint(args, "layout");
+			json::Value out = json::object(), ents = json::array();
+			out.set("plan", plan->m_name);
+			out.set("role", role);
+			out.set("can_edit", role_edits(role));
+			for(auto &p : plan->m_ents){
+				const Entity &e = p.second;
+				if((!types.empty() && !types.count(e.type)) ||
+						(!ids.empty() && !ids.count(e.id)))
+					continue;
+				if(layout){
+					const int32_t l = layout_of(*plan, e);
+					if(l && l != layout)
+						continue;
+				}
+				ents.append(ent_json(e));
+			}
+			out.set("entities", ents);
+			if(args.get("schema").is_true())
+				out.set("schema", schema_json());
+			c.text = out.stringify();
+			return;
+		}
+		if(name == "edit" || name == "undo"){
+			if(!role_edits(role))
+				return fail("You are a viewer of the plan "+plan->m_name+
+						": "+at.name+"'s agent cannot edit it");
+			sv_<Op> ops;
+			if(name == "edit"){
+				why = parse_ops(args.get("ops"), ops);
+				if(!why.empty())
+					return fail(why);
+			}
+			auto &undo = m_agent_undo[undo_key];
+			if(name == "undo"){
+				if(undo.empty())
+					return fail("Nothing of this token's to undo in "+
+							plan->m_name);
+				// Each as the edit left it, or the undo is not done
+				for(const AgentStep &s : undo.back()){
+					auto it = plan->m_ents.find(s.id);
+					const bool has = it != plan->m_ents.end();
+					if(has != s.has || (has && !same_ent(it->second, s.after))){
+						undo.pop_back();
+						return fail("Not undone: entity "+itos(s.id)+" has "
+								"changed since your edit (someone else's edit, or "
+								"a later one of yours undone first). Nothing "
+								"changed; that edit is off the undo list.");
+					}
+				}
+				// Back as it was: the deleted restored, the made deleted, the
+				// changed set to what they were
+				for(const AgentStep &s : undo.back()){
+					Op op;
+					op.ent.id = s.id;
+					if(s.had && !s.has){
+						op.op = 3;
+						op.ent = s.before;
+					} else if(!s.had){
+						op.op = 2;
+					} else {
+						op.op = 1;
+						op.ent.ints = s.before.ints;
+						op.ent.strs = s.before.strs;
+						op.ent.lists = s.before.lists;
+					}
+					ops.push_back(op);
+				}
+			}
+			std::map<int32_t, int32_t> placeholders;
+			sv_<AgentStep> steps;
+			why = agent_apply(*plan, at.name, ops, placeholders,
+					name == "edit" ? &steps : nullptr);
+			if(!why.empty())
+				return fail("Refused, nothing changed: "+why);
+			if(name == "undo"){
+				undo.pop_back();
+				c.text = "Undone: "+itos(ops.size())+" entities as they were "
+						"before your edit";
+				return;
+			}
+			undo.push_back(steps);
+			if(undo.size() > 50)
+				undo.pop_front();
+			json::Value out = json::object(), ph = json::object(),
+					changed = json::array(), deleted = json::array();
+			for(auto &p : placeholders)
+				ph.set(itos(p.first), (int64_t)p.second);
+			for(const AgentStep &s : steps)
+				(s.has ? changed : deleted).append((int64_t)s.id);
+			out.set("done", true);
+			out.set("ids", ph);
+			out.set("changed", changed);
+			out.set("deleted", deleted);
+			c.text = out.stringify();
+			return;
+		}
+		if(name == "show"){
+			json::Value q = json::object();
+			const json::Value &il = args.get("ids");
+			json::Value ids = json::array();
+			for(unsigned i = 0; il.is_array() && i < il.size() && i < 1000; i++)
+				if(il.at(i).is_number())
+					ids.append((int64_t)il.at(i).as_number());
+			q.set("ids", ids);
+			for(const char *k : {"layout", "x", "z", "span"})
+				if(args.get(k).is_number())
+					q.set(k, json::jint(args, k));
+			const ss_ text = json::jstr(args, "text").substr(0, 300);
+			q.set("text", at.name+"'s agent"+(text.empty() ? ss_() : ": "+text));
+			int n = 0;
+			for(auto &p : m_peers)
+				if(p.second.name == at.name && p.second.plan == plan->m_name &&
+						!p.second.camera){
+					send(p.first, "fp:show", q.stringify());
+					n++;
+				}
+			c.text = n == 0 ? "None of "+at.name+"'s clients is in the plan "+
+					plan->m_name+": nothing shown" : "Shown in "+itos(n)+
+					(n == 1 ? " client" : " clients");
+			return;
+		}
+		// get_derived, get_view: the camera's
+		json::Value q = args.deepcopy();
+		q.set("kind", name == "get_view" ? "view" : "derived");
+		if(name == "get_view"){
+			const int64_t w = json::jint(args, "w", 800), h = json::jint(args,
+					"h", 600);
+			if(w < 64 || h < 64 || w > 1024 || h > 1024)
+				return fail("w and h: 64 to 1024 pixels");
+			q.set("w", w);
+			q.set("h", h);
+			const ss_ v = json::jstr(args, "view", "2d");
+			if(v != "2d" && v != "3d")
+				return fail("view: \"2d\" or \"3d\"");
+			q.set("view", v);
+			const json::Value &st = args.get("settings");
+			json::Value set = json::object(), none = json::object();
+			if(!st.is_undefined() && !st.is_object())
+				return fail("settings: an object of the View panel's el_* "
+						"fields");
+			for(json::Iterator it(st.is_object() ? st : none); it; ++it){
+				const IntField *f = nullptr;
+				for(const IntField &ff : find_schema("settings")->ints)
+					if(it.key() == ff.name && it.key().compare(0, 3, "el_") == 0)
+						f = &ff;
+				const int64_t val = json::jint(st, it.ckey(), INT64_MIN);
+				if(!f || val < f->min || val > f->max)
+					return fail("settings."+it.key()+": not a View panel field "
+							"or out of its range (get_plan's schema: settings)");
+				set.set(it.key(), val);
+			}
+			q.set("settings", set);
+		}
+		const ss_ cam_why = m_cam.start(m_server, true);
+		if(!cam_why.empty())
+			return fail("No server camera: "+cam_why);
+		CamJob j;
+		j.key = m_next_job++;
+		j.plan = plan->m_name;
+		q.set("key", (int64_t)j.key);
+		j.q = q;
+		j.since = interface::os::time_us();
+		m_jobs.push_back(j);
+		c.defer = j.key;
+		c.late = m_cam.ready ? "Still drawing after 8 s: call again" :
+				"The server's camera is starting (it was not running; its "
+				"start takes 5 to 20 s): call again in 10 s";
+	}
+
+	// The camera's work and its life, each tick
+	void agents_tick(float dtime)
+	{
+		m_cam.read_answers(m_server);
+		m_mcp_waits.tick(m_server, "Still going after 8 s: call again");
+		const int64_t now = interface::os::time_us();
+		while(!m_jobs.empty()){
+			CamJob &j = m_jobs.front();
+			// Answered already (late, or its agent gone): dropped unless the
+			// camera has it, which answers it into nothing
+			if(!m_mcp_waits.count(j.key) && (!j.sent ||
+					now - j.since > 20000000)){
+				m_jobs.pop_front();
+				continue;
+			}
+			if(!j.sent && !m_cam.running){
+				m_mcp_waits.answer(m_server, j.key, "The server's camera did not "
+						"start: "+(m_cam.failed.empty() ? ss_("it stopped") :
+						m_cam.failed), true);
+				m_jobs.pop_front();
+				continue;
+			}
+			if(!j.sent && m_cam.ready && m_peers.count(m_cam.peer)){
+				Plan *plan = open_plan(j.plan, false);
+				if(!plan){
+					m_mcp_waits.answer(m_server, j.key, "Could not open the plan "+
+							j.plan, true);
+					m_jobs.pop_front();
+					continue;
+				}
+				m_cam.pace(false);
+				if(m_peers[m_cam.peer].plan != j.plan)
+					enter_plan(m_cam.peer, plan);
+				j.sent = true;
+				j.since = now;
+				m_cam.used = now;
+				send(m_cam.peer, "fp:agent", j.q.stringify());
+			}
+			break;
+		}
+		m_cam.pace(m_cam.ready && m_jobs.empty() && now - m_cam.used > 2000000);
+		m_cam_timer += dtime;
+		if(!m_cam.running || m_cam_timer < 1.0f)
+			return;
+		m_cam_timer = 0;
+		const ss_ why = m_cam.allowed(m_server, true);
+		if(!why.empty())
+			m_cam.stop(m_server, why);
+		else if(!m_cam.ready && now - m_cam.started > m_cam.JOIN_US)
+			m_cam.stop(m_server, "not in "+itos(m_cam.JOIN_US / 1000000)+" s "
+					"after its start");
+		else if(m_cam.ready && m_jobs.empty() &&
+				now - m_cam.used > m_cam.idle_us())
+			m_cam.stop(m_server, "unused for "+itos(m_cam.idle_us() / 1000000)+
+					" s");
+	}
+
+	// The camera's answer: "<key> <failed 0|1> <text's bytes>\n<text><PNG>"
+	void on_agent_answer(const network::Packet &packet)
+	{
+		if(!m_cam.peer || packet.sender != m_cam.peer || m_jobs.empty() ||
+				!m_jobs.front().sent)
+			return;
+		const ss_ &d = packet.data;
+		const size_t nl = d.find('\n');
+		unsigned long long key = 0, len = 0;
+		int failed = 0;
+		if(nl == ss_::npos || sscanf(d.substr(0, nl).c_str(), "%llu %d %llu",
+				&key, &failed, &len) != 3 || key != m_jobs.front().key ||
+				len > d.size() - nl - 1)
+			return;
+		sv_<ss_> pngs;
+		if(d.size() > nl + 1 + len)
+			pngs.push_back(d.substr(nl + 1 + len));
+		m_mcp_waits.answer(m_server, key, d.substr(nl + 1, len), failed != 0,
+				pngs);
+		m_jobs.pop_front();
+		m_cam.used = interface::os::time_us();
 	}
 };
 
