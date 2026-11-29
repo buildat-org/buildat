@@ -1729,7 +1729,7 @@ account_page = function(back, message)
 	end
 	-- [KIT_AGENTS] A token for one's own agentic tool (a guest has no
 	-- account to give it)
-	if M.hello.agents == 1 and how ~= "guest" then
+	if (M.hello.agents or 0) >= 1 and how ~= "guest" then
 		button(w, "Connect an agent...", function() M.agents_page(here) end)
 	end
 	-- [STARPORT] 10g: this account the one a Starport ID logs in as
@@ -1980,7 +1980,8 @@ function ag.draw()
 	else
 		page_text(w, "Your own agentic tool works here through MCP as " ..
 				tostring(M.who()) .. "'s agent, with your rights. Its edits " ..
-				"go straight into the live round and are logged as its own.",
+				(M.hello.agents == 1 and "go straight into the live round" or
+				"are shown to the others at once") .. " and are logged as its own.",
 				DIM)
 		-- [KIT_AGENTS_OAUTH] A tool that signs in by OAuth makes its own
 		local url = M.mcp_url(buildat.server_address() or "",
@@ -2256,7 +2257,7 @@ users_page = function(back)
 					function(mb) M.admin("setting", "storage_budget", mb) end)
 		end)
 		-- [KIT_AGENTS] on by default; off, no agent token works
-		if M.hello.agents == 1 then
+		if (M.hello.agents or 0) >= 1 then
 			button(w, u.agents == 1 and "Agents (MCP): on, with the tokens "..
 					"users made" or "Agents (MCP): off", function()
 				M.admin("setting", "agents", "", u.agents ~= 1)

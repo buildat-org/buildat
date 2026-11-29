@@ -614,6 +614,8 @@ struct Module: public interface::Module, public Interface
 	// [KIT_AGENT_NEXT_1] The camera's one-time secret, while Kit waits for
 	// it ("": none)
 	ss_ m_camera_secret;
+	// [FP_MCP] another app's MCP endpoint (set_agents_app()), by its title
+	ss_ m_agents_app;
 	// [SERVER_STATS] The hour in progress, written at each minute's sample
 	StatRow m_hour;
 	int64_t m_hour_no = -1;
@@ -801,11 +803,8 @@ struct Module: public interface::Module, public Interface
 			// [KIT_AGENTS_OAUTH] The metadata, where a tool looks for it,
 			// and the sign-in page's logo and fonts (/api/v1/oauth/ comes
 			// as /api/ does)
-			if(m_server->has_module("kit")){
-				inetwork->claim_http_path("/.well-known/oauth-");
-				inetwork->claim_http_path("/.well-known/openid-configuration");
-				inetwork->claim_http_path("/brand/");
-			}
+			if(m_server->has_module("kit"))
+				claim_oauth_paths(inetwork);
 		});
 		if(m_store)
 			return;
@@ -1804,7 +1803,7 @@ struct Module: public interface::Module, public Interface
 		h.open_registration = m_access.open_registration;
 		h.version = ss_(BUILDAT_VERSION) + "-" + BUILDAT_GIT_HASH;
 		h.guests = m_guests;
-		h.agents = m_server->has_module("kit");
+		h.agents = m_server->has_module("kit") ? 1 : m_agents_app.empty() ? 0 : 2;
 		starport_announce::access(m_server,
 				[&](starport_announce::Interface *s){
 			h.starport = s->accepts_ids() ? 1 : 0;
@@ -2606,6 +2605,27 @@ struct Module: public interface::Module, public Interface
 	{
 		auto it = m_peers.find(peer);
 		return it != m_peers.end() && it->second.camera;
+	}
+
+	void claim_oauth_paths(network::Interface *inetwork)
+	{
+		inetwork->claim_http_path("/.well-known/oauth-");
+		inetwork->claim_http_path("/.well-known/openid-configuration");
+		inetwork->claim_http_path("/brand/");
+	}
+
+	// Kit's or the app's that has its own
+	bool agents_app()
+	{
+		return m_server->has_module("kit") || !m_agents_app.empty();
+	}
+
+	void set_agents_app(const ss_ &title)
+	{
+		m_agents_app = title;
+		network::access(m_server, [&](network::Interface *inetwork){
+			claim_oauth_paths(inetwork);
+		});
 	}
 
 	bool camera_on()
@@ -3475,14 +3495,14 @@ struct Module: public interface::Module, public Interface
 		const ss_ &p = r.path;
 		// The page's logo and fonts, which an app with pages of its own
 		// (Starport, Hearth) serves itself
-		if(p.compare(0, 7, "/brand/") == 0 && m_server->has_module("kit")){
+		if(p.compare(0, 7, "/brand/") == 0 && agents_app()){
 			if(!network::serve_brand(m_server, r))
 				http_answer(r, 404, "text/plain; charset=utf-8", "Not found\n",
 						"");
 			return;
 		}
 		const bool known = p.compare(0, 13, "/.well-known/") == 0;
-		const bool kit = m_server->has_module("kit");
+		const bool kit = agents_app();
 		// (another app's /.well-known/ paths are its own)
 		if(known ? !kit : p.compare(0, 14, "/api/v1/oauth/") != 0)
 			return;
@@ -3528,7 +3548,8 @@ struct Module: public interface::Module, public Interface
 			v.set("bearer_methods_supported", list({"header"}));
 			// What a tool asks for when it is not told: the least
 			v.set("scopes_supported", list({"builder"}));
-			v.set("resource_name", "Buildat Kit (MCP)");
+			v.set("resource_name", m_server->has_module("kit") ?
+					ss_("Buildat Kit (MCP)") : "Buildat "+m_agents_app+" (MCP)");
 		} else {
 			return http_answer(r, 404, "text/plain; charset=utf-8",
 					"Not found\n", "");
@@ -3672,6 +3693,7 @@ struct Module: public interface::Module, public Interface
 			const ss_ &origin)
 	{
 		OAuthPage page;
+		page.kit = m_server->has_module("kit");
 		OAuthClient c;
 		get_client(q.client, c);
 		page.client = c.name;
@@ -3702,6 +3724,7 @@ struct Module: public interface::Module, public Interface
 		const int64_t now = interface::os::wall_us();
 		OAuthPage page;
 		page.server = origin.substr(origin.find("://") + 3);
+		page.kit = m_server->has_module("kit");
 		auto show = [&](int status){
 			const std::pair<ss_, ss_> ph = oauth_page(page);
 			http_answer(r, status, "text/html; charset=utf-8", ph.first,

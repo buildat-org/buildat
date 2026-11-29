@@ -1563,6 +1563,14 @@ buildat.sub_packet("fp:entered", function(data)
 		doc.copy_done = true
 		doc.copy_plan(copy)
 	end
+	-- And its roles in it, "name role" a line ([FP_MCP]'s check)
+	local roles = buildat.get_env("BUILDAT_FP_ROLES")
+	if roles and not doc.roles_done then
+		doc.roles_done = true
+		for n, r in roles:gmatch("(%S+) (%S+)") do
+			doc.plan_admin("role", n, r)
+		end
+	end
 end)
 
 -- Out of the plan ([FP_OTHER_PLAN], [FP_PLANS] 4): nothing of it is kept,

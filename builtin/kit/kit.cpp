@@ -8,6 +8,7 @@
 // and the voxels the instances own.
 #include "kit/api.h"
 #include "accounts/api.h"
+#include "accounts/mcp.h"
 #include "main_context/api.h"
 #include "network/api.h"
 #include "replicate/api.h"
@@ -8724,19 +8725,7 @@ struct Module: public interface::Module, public Interface
 
 	static ss_ base64(const ss_ &d)
 	{
-		static const char *B = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-				"0123456789+/";
-		ss_ o;
-		for(size_t i = 0; i < d.size(); i += 3){
-			const uint32_t n = (uint32_t)(uint8_t)d[i] << 16 |
-					(i + 1 < d.size() ? (uint32_t)(uint8_t)d[i + 1] << 8 : 0) |
-					(i + 2 < d.size() ? (uint32_t)(uint8_t)d[i + 2] : 0);
-			o += B[n >> 18 & 63];
-			o += B[n >> 12 & 63];
-			o += i + 1 < d.size() ? B[n >> 6 & 63] : '=';
-			o += i + 2 < d.size() ? B[n & 63] : '=';
-		}
-		return o;
+		return accounts::mcp::base64(d);
 	}
 
 	// [KIT_AGENT_VISUALS] base64's bytes (whitespace skipped, "=" only at the
@@ -10118,15 +10107,8 @@ struct Module: public interface::Module, public Interface
 				f();
 		// [KIT_AGENTS] a tool's answer that would come past the network's
 		// ten seconds: said to be on its way
-		const int64_t now = interface::os::time_us();
-		sv_<std::pair<size_t, ss_>> late;
-		for(auto &w : m_mcp_waits)
-			if(now - w.second.since > 8000000)
-				late.push_back(std::make_pair(w.first, w.second.late));
-		for(auto &l : late)
-			mcp_answer(l.first, !l.second.empty() ? l.second : "Still going "
-					"after 8 s: list_aitta, get_state or publish_log says when it "
-					"is done", false);
+		m_mcp_waits.tick(m_server, "Still going after 8 s: list_aitta, "
+				"get_state or publish_log says when it is done");
 	}
 
 	storage::Store* pub_store()
@@ -10813,14 +10795,8 @@ struct Module: public interface::Module, public Interface
 
 	// [KIT_AGENTS] A tool whose answer comes from a thread: the HTTP
 	// request it came in, answered by mcp_answer() (on_http() keeps it when
-	// m_mcp_defer is set)
-	struct McpWait {
-		size_t http = 0;
-		json::Value id;
-		int64_t since = 0;
-		ss_ late; // (said past 8 s; empty: a publish's)
-	};
-	std::map<size_t, McpWait> m_mcp_waits;
+	// m_mcp_defer is set; late, said past 8 s, empty: a publish's)
+	accounts::mcp::Waits m_mcp_waits;
 	size_t m_mcp_defer = 0;
 	ss_ m_mcp_late;
 
@@ -10834,31 +10810,7 @@ struct Module: public interface::Module, public Interface
 	void mcp_answer(size_t peer, const ss_ &text, bool failed,
 			const sv_<ss_> &pngs = sv_<ss_>())
 	{
-		auto w = m_mcp_waits.find(peer);
-		if(w == m_mcp_waits.end())
-			return;
-		json::Value o = json::object(), res = json::object(),
-				content = json::array(), c = json::object();
-		c.set("type", "text");
-		c.set("text", text);
-		content.append(c);
-		for(const ss_ &png : pngs){
-			json::Value i = json::object();
-			i.set("type", "image");
-			i.set("data", base64(png));
-			i.set("mimeType", "image/png");
-			content.append(i);
-		}
-		res.set("content", content);
-		res.set("isError", failed);
-		o.set("jsonrpc", "2.0");
-		o.set("id", w->second.id);
-		o.set("result", res);
-		const size_t http = w->second.http;
-		m_mcp_waits.erase(w);
-		network::access(m_server, [&](network::Interface *i){
-			i->http_respond(http, 200, "application/json", o.stringify(), "");
-		});
+		m_mcp_waits.answer(m_server, peer, text, failed, pngs);
 	}
 
 	// A thread's end said: to an agent its tool's answer (text), to a
@@ -37663,7 +37615,6 @@ struct Module: public interface::Module, public Interface
 	};
 	static const size_t AGENT_EVENTS = 50, AGENT_EVENT_BYTES = 2000;
 	sp_<AgentBox> m_agent_box = std::make_shared<AgentBox>();
-	network::RateTable m_agent_rates;
 	// The last edit's or undo's text, as its log line says it
 	ss_ m_edit_what;
 
@@ -38934,11 +38885,6 @@ struct Module: public interface::Module, public Interface
 		return t;
 	}
 
-	static bool mcp_version_ok(const ss_ &v)
-	{
-		return v == "2025-11-25" || v == "2025-06-18" || v == "2025-03-26";
-	}
-
 	const Agent *agent_of(size_t peer)
 	{
 		auto it = m_agent_peers.find(peer);
@@ -38947,214 +38893,78 @@ struct Module: public interface::Module, public Interface
 		return a == m_agents.end() ? nullptr : &a->second;
 	}
 
+	// The endpoint (accounts/mcp.h): Kit's tools and its agents
+	accounts::mcp::Endpoint m_mcp;
+
 	void on_http(const network::HttpRequest &r)
 	{
 		if(r.path != "/api/v1/mcp")
 			return;
-		auto respond = [&](int status, const ss_ &body, const ss_ &extra){
-			network::access(m_server, [&](network::Interface *i){
-				i->http_respond(r.peer, status, "application/json", body, extra);
-			});
-		};
-		auto reply = [&](const json::Value &id, const char *key,
-				const json::Value &v, int status, const ss_ &extra){
-			json::Value o = json::object();
-			o.set("jsonrpc", "2.0");
-			o.set("id", id);
-			o.set(key, v);
-			respond(status, o.stringify(), extra);
-		};
-		auto error = [&](int status, const json::Value &id, int code,
-				const ss_ &message, const ss_ &extra = ""){
-			json::Value e = json::object();
-			e.set("code", (int64_t)code);
-			e.set("message", message);
-			reply(id, "error", e, status, extra);
-		};
-		if(r.method != "POST")
-			return error(405, json::null(), -32600, "POST only: this server "
-					"opens no stream", "Allow: POST\r\n");
-		if(!r.origin.empty())
-			return error(403, json::null(), -32600, "Not from a page in a "
-					"browser: an agent token is for an agent's tool");
-		ss_ host = r.address, port;
-		interface::split_host_port(r.address, &host, &port, "0");
-		const ss_ bin = network::address_bin(host);
-		if(!m_agent_rates.ok("mcp_fail", bin, AGENT_FAILS, 60, false))
-			return error(429, json::null(), -32000, "Too many refused requests "
-					"from your network: wait a minute");
-		const ss_ auth = r.header("authorization");
-		ss_ token;
-		if(auth.size() > 7 && (auth.compare(0, 7, "Bearer ") == 0 ||
-				auth.compare(0, 7, "bearer ") == 0))
-			token = auth.substr(7);
-		while(!token.empty() && token.back() == ' ')
-			token.pop_back();
-		accounts::Interface::AgentToken at;
-		ss_ why = "no accounts on this server";
-		accounts::access(m_server, [&](accounts::Interface *i){
-			why = i->check_agent(token, at);
-		});
-		if(why == "off"){
-			while(!m_agents.empty())
-				drop_agent(m_agents.begin()->first, "agent access is off");
-			return error(403, json::null(), -32001, "Agent access is off on "
-					"this server: its Host turned it off on the Accounts page");
-		}
-		if(!why.empty()){
-			// [KIT_AGENTS_OAUTH] A try is a token that matches nothing: none
-			// (a tool's first probe, before it signs in) and a known one
-			// refused (its hour's access token expired, its account banned)
-			// are routine, and a hosted tool's users share its network
-			if(!token.empty() && at.id.empty())
-				m_agent_rates.ok("mcp_fail", bin, AGENT_FAILS, 60);
-			log_i(MODULE, "MCP: a request from %s refused: %s", cs(r.address),
-					token.empty() ? "no bearer token" : cs(why));
-			// The agent of a banned account leaves, told why; an expired
-			// token's stays, its refresh coming
-			if(!at.id.empty() && why != "expired"){
-				drop_agent(at.id, "its account is banned");
-				return error(403, json::null(), -32001, why);
-			}
-			// [KIT_AGENTS_OAUTH] Where a tool that signs in finds how
-			// (builtin/accounts/oauth.h): RFC 9728's metadata of this
-			// endpoint, by the URL the tool used
-			const ss_ origin = network::public_origin(r);
-			return error(401, json::null(), -32001, token.empty() ?
-					"No agent token: sign in, or make one on My account, "
-					"Connect an agent..." : "Not an agent token of this "
-					"server's (revoked, expired, its account gone, or "
-					"mistyped): sign in again, or make one on My account, "
-					"Connect an agent...", "WWW-Authenticate: Bearer"+
-					(origin.empty() ? ss_() : " resource_metadata=\""+origin+
-					"/.well-known/oauth-protected-resource/api/v1/mcp\", "
-					"scope=\"builder\"")+(token.empty() ? ss_() :
-					ss_(origin.empty() ? " " : ", ")+"error=\"invalid_token\"")+
-					"\r\n");
-		}
-		const ss_ pv = r.header("mcp-protocol-version");
-		if(!pv.empty() && !mcp_version_ok(pv))
-			return error(400, json::null(), -32600, "MCP-Protocol-Version "+
-					pv.substr(0, 32)+": this server speaks 2025-11-25, "
-					"2025-06-18 and 2025-03-26");
-		const json::Value j = json::load_string(r.body.c_str());
-		if(j.is_undefined())
-			return error(400, json::null(), -32700, "Not JSON");
-		if(!j.is_object() || jstr(j, "jsonrpc") != "2.0")
-			return error(400, json::null(), -32600, "Expected one JSON-RPC 2.0 "
-					"message, an object (no batches)");
-		const json::Value &id = j.get("id");
-		// A notification (notifications/initialized) or a response: taken
-		if(id.is_undefined() || !j.get("method").is_string())
-			return respond(202, "", "");
-		if(!id.is_string() && !id.is_number())
-			return error(400, json::null(), -32600, "id: a string or a number");
-		const ss_ method = jstr(j, "method");
-		const json::Value &params = j.get("params");
-		const bool calls_ok = m_agent_rates.ok("mcp", at.id, AGENT_CALLS, 60);
-		if(!calls_ok && method != "tools/call")
-			return error(429, id, -32000, "Over "+itos(AGENT_CALLS)+" requests "
-					"a minute: wait");
-		if(method == "initialize"){
-			const ss_ want = params.is_object() ?
-					jstr(params, "protocolVersion") : "";
-			json::Value res = json::object(), caps = json::object(),
-					tl = json::object(), info = json::object();
-			res.set("protocolVersion", mcp_version_ok(want) ? want :
-					ss_("2025-11-25"));
-			tl.set("listChanged", false);
-			caps.set("tools", tl);
-			res.set("capabilities", caps);
-			info.set("name", "buildat-kit");
-			info.set("version", ss_(BUILDAT_VERSION));
-			res.set("serverInfo", info);
+		if(!m_mcp.call){
+			m_mcp.module = MODULE;
+			m_mcp.server_name = "buildat-kit";
+			m_mcp.calls_per_min = AGENT_CALLS;
+			m_mcp.fails_per_min = AGENT_FAILS;
+			m_mcp.on_off = [this](){
+				while(!m_agents.empty())
+					drop_agent(m_agents.begin()->first, "agent access is off");
+			};
+			m_mcp.on_banned = [this](const ss_ &id){
+				drop_agent(id, "its account is banned");
+			};
 			// The guide, as Claude Code puts it into the model's context (a
 			// resource it only lists): get_guide has it whole
-			res.set("instructions", m_hosted ? agent_guide(at.name+"'s agent",
-					false) : ss_("Buildat ")+BUILDAT_VERSION+" server. Its tools "
-					"refuse: "+not_hosted_text());
-			log_i(MODULE, "MCP: %s's agent (\"%s\", %s token) from %s, protocol "
-					"%s", cs(at.name), cs(at.label), cs(at.scope), cs(r.address),
-					cs(res.get("protocolVersion").as_string()));
-			return reply(id, "result", res, 200, "");
-		}
-		if(method == "ping")
-			return reply(id, "result", json::object(), 200, "");
-		if(method == "tools/list"){
-			json::Value list = json::array(), res = json::object();
-			// [KIT_AGENT_FEEDBACK_1117] 14: as account_of() and may_publish()
-			// see the token's agent
-			bool admin = false, publisher = false;
-			accounts::access(m_server, [&](accounts::Interface *i){
-				admin = at.scope == "admin" && i->is_admin(at.name);
-				publisher = i->is_admin(at.name) || i->has_priv(at.name,
-						"publisher");
-			});
-			for(const AgentTool &t : agent_tools()){
-				if(t.who && !(ss_(t.who) == "admin" ? admin : admin || publisher))
-					continue;
-				json::Value o = json::object();
-				o.set("name", t.name);
-				o.set("description", t.about);
-				o.set("inputSchema", json::load_string(t.schema));
-				list.append(o);
-			}
-			res.set("tools", list);
-			return reply(id, "result", res, 200, "");
-		}
-		if(method == "tools/call"){
-			const ss_ name = params.is_object() ? jstr(params, "name") : "";
-			const json::Value &args = params.is_object() ?
-					params.get("arguments") : json::Value();
-			const AgentTool *t = nullptr;
-			for(const AgentTool &x : agent_tools())
-				if(name == x.name)
-					t = &x;
-			if(!t)
-				return error(200, id, -32602, "No tool \""+name.substr(0, 64)+
-						"\"");
-			if(!args.is_undefined() && !args.is_object())
-				return error(200, id, -32602, "arguments: an object");
-			bool failed = !calls_ok;
-			m_mcp_defer = 0;
-			m_mcp_late.clear();
-			m_mcp_pngs.clear();
-			const ss_ text = failed ? "Over "+itos(AGENT_CALLS)+" calls a "
-					"minute: wait" : agent_tool(at, *t, args, failed);
-			// [KIT_SERVER_PUBLISH] its answer from a thread (mcp_answer())
-			if(m_mcp_defer && !failed){
-				McpWait &w = m_mcp_waits[m_mcp_defer];
-				w.http = r.peer;
-				w.id = id;
-				w.since = interface::os::time_us();
-				w.late = m_mcp_late;
+			m_mcp.instructions = [this](const accounts::Interface::AgentToken &at){
+				return m_hosted ? agent_guide(at.name+"'s agent", false) :
+						ss_("Buildat ")+BUILDAT_VERSION+" server. Its tools "
+						"refuse: "+not_hosted_text();
+			};
+			m_mcp.list = [this](const accounts::Interface::AgentToken &at,
+					json::Value &list){
+				// [KIT_AGENT_FEEDBACK_1117] 14: as account_of() and
+				// may_publish() see the token's agent
+				bool admin = false, publisher = false;
+				accounts::access(m_server, [&](accounts::Interface *i){
+					admin = at.scope == "admin" && i->is_admin(at.name);
+					publisher = i->is_admin(at.name) || i->has_priv(at.name,
+							"publisher");
+				});
+				for(const AgentTool &t : agent_tools()){
+					if(t.who && !(ss_(t.who) == "admin" ? admin : admin || publisher))
+						continue;
+					json::Value o = json::object();
+					o.set("name", t.name);
+					o.set("description", t.about);
+					o.set("inputSchema", json::load_string(t.schema));
+					list.append(o);
+				}
+			};
+			m_mcp.has_tool = [this](const ss_ &name){
+				for(const AgentTool &x : agent_tools())
+					if(name == x.name)
+						return true;
+				return false;
+			};
+			m_mcp.call = [this](const accounts::Interface::AgentToken &at,
+					const ss_ &name, const json::Value &args,
+					accounts::mcp::Call &c){
+				const AgentTool *t = nullptr;
+				for(const AgentTool &x : agent_tools())
+					if(name == x.name)
+						t = &x;
 				m_mcp_defer = 0;
-				return;
-			}
-			m_mcp_defer = 0;
-			json::Value res = json::object(), content = json::array(),
-					c = json::object();
-			c.set("type", "text");
-			c.set("text", text);
-			content.append(c);
-			// [KIT_PLAYTEST_REC] get_session's marks' pictures
-			for(const ss_ &png : m_mcp_pngs){
-				json::Value i = json::object();
-				i.set("type", "image");
-				i.set("data", base64(png));
-				i.set("mimeType", "image/png");
-				content.append(i);
-			}
-			m_mcp_pngs.clear();
-			res.set("content", content);
-			res.set("isError", failed);
-			return reply(id, "result", res, 200, "");
+				m_mcp_late.clear();
+				m_mcp_pngs.clear();
+				c.text = agent_tool(at, *t, args, c.failed);
+				// [KIT_SERVER_PUBLISH] its answer from a thread (mcp_answer());
+				// [KIT_PLAYTEST_REC] get_session's marks' pictures
+				c.defer = m_mcp_defer;
+				c.late = m_mcp_late;
+				c.pngs.swap(m_mcp_pngs);
+				m_mcp_defer = 0;
+			};
 		}
-		// A client of MCP's stateless versions after 2025-11-25 asks this
-		// first; refused, it falls back to initialize
-		return error(method == "server/discover" ? 400 : 200, id, -32601,
-				"No method \""+method.substr(0, 64)+"\" (this server speaks "
-				"MCP 2025-11-25 and before)");
+		m_mcp.serve(m_server, r, m_mcp_waits);
 	}
 
 	// The agent's peer, made at its first call
@@ -41011,26 +40821,10 @@ struct Module: public interface::Module, public Interface
 	// from loopback): no account, no rights, no body unless it plays
 	// (Peer::still), not in the counts. It goes to the agent's session and
 	// scene before it draws, and loads round the pose (world_peer).
-	struct ServerCamera
+	struct ServerCamera: accounts::mcp::Camera
 	{
-		// The launcher's pipes (-1: none; parsed: looked for)
-		int req = -1, ans = -1;
-		bool parsed = false;
-		ss_ got;
-		// Started (the launcher asked) and its process; its mode (offscreen,
-		// x11) and whether offscreen failed (x11 from then on)
-		bool running = false;
-		int pid = 0;
-		ss_ mode;
-		bool no_offscreen = false;
-		// Its peer once joined, and in (its Kit module said so)
-		size_t peer = 0;
-		bool ready = false;
-		int64_t started = 0, used = 0, checked = 0, moved = 0;
-		// Told to draw CAMERA_IDLE_FPS (camera_pace)
-		bool slow = false;
-		// Why the last start ended
-		ss_ failed;
+		ServerCamera(): accounts::mcp::Camera(MODULE){}
+		int64_t moved = 0;
 		// [3a] whose agent it plays for ("": none) and that agent's peer;
 		// play_input's emits while it runs
 		ss_ play;
@@ -41046,177 +40840,46 @@ struct Module: public interface::Module, public Interface
 		int64_t muted = 0;
 	} m_cam;
 	// A call's answer within the network's 10 s (take_pub_jobs' 8)
-	static const int64_t CAMERA_CALL_US = 7500000;
-	static const int64_t CAMERA_JOIN_US = 40000000;
+	static const int64_t CAMERA_CALL_US = accounts::mcp::Camera::CALL_US;
+	static const int64_t CAMERA_JOIN_US = accounts::mcp::Camera::JOIN_US;
 	static const int64_t PLAY_IDLE_US = 120000000;
 
 	static int64_t camera_idle_us()
 	{
-		const char *e = getenv("BUILDAT_CAMERA_IDLE_S");
-		const int s = e ? atoi(e) : 0;
-		return (s > 0 ? s : 180) * 1000000LL;
+		return accounts::mcp::Camera::idle_us();
 	}
 
 	void camera_say(const ss_ &line)
 	{
-		if(m_cam.req < 0)
-			return;
-		const ss_ l = line+"\n";
-		if(write(m_cam.req, l.data(), l.size()) != (ssize_t)l.size())
-			log_w(MODULE, "The camera's launcher took no \"%s\"",
-					cs(line.substr(0, line.find(' '))));
+		m_cam.say(line);
 	}
 
-	// [KIT_AGENT_FEEDBACK_1117] Idle 2 s (no picture, no body played), it
-	// draws CAMERA_IDLE_FPS frames a second, else 20 (confine.cpp's
-	// max_fps): its frames were most of its CPU (llvmpipe, 24 % of a core
-	// at 20). Back at 20 before a call's work is sent, the first frame
-	// 1 / CAMERA_IDLE_FPS s away at most
-	static const int CAMERA_IDLE_FPS = 4;
 	void camera_pace(bool slow)
 	{
-		if(slow == m_cam.slow || !m_cam.running)
-			return;
-		m_cam.slow = slow;
-		camera_say("cmd max_fps "+itos(slow ? CAMERA_IDLE_FPS : 20));
-		log_i(MODULE, "The server's camera at %i frames a second%s",
-				slow ? CAMERA_IDLE_FPS : 20, slow ? " (idle)" : "");
+		m_cam.pace(slow);
 	}
 
 	// "" when it may run, else why not
 	ss_ camera_allowed()
 	{
-		if(!m_cam.parsed){
-			m_cam.parsed = true;
-			int r = -1, a = -1;
-			if(sscanf(m_server->get_config().get<ss_>("camera_launcher").c_str(),
-					"%d %d", &r, &a) == 2 && r >= 0 && a >= 0){
-				m_cam.req = r;
-				m_cam.ans = a;
-			}
-		}
-		if(!m_host.camera)
-			return "this app has no server camera";
-		if(m_cam.req < 0)
-			return "this server cannot start one (it needs Linux and its client, "
-					"bin/buildat, beside the server; a server in a browser has "
-					"none)";
-		bool on = false;
-		if(m_server->has_module("accounts"))
-			accounts::access(m_server, [&](accounts::Interface *i){
-				on = i->camera_on();
-			});
-		if(!on)
-			return "the server's camera is off (its Host's setting on the "
-					"Accounts page)";
-		return "";
+		return m_cam.allowed(m_server, m_host.camera);
 	}
 
 	// Started unless it runs: "" or why not
 	ss_ camera_start()
 	{
-		const ss_ why = camera_allowed();
-		if(!why.empty())
-			return why;
-		m_cam.used = interface::os::time_us();
-		if(m_cam.running){
-			camera_pace(false);
-			return "";
-		}
-		m_cam.slow = false;
-		m_cam.mode = m_cam.no_offscreen ? "x11" : "offscreen";
-		std::random_device rd;
-		char secret[48];
-		snprintf(secret, sizeof secret, "cam_%08x%08x%08x%08x", rd(), rd(), rd(),
-				rd());
-		accounts::access(m_server, [&](accounts::Interface *i){
-			i->expect_camera(secret);
-		});
-		m_cam.running = true;
-		m_cam.pid = 0;
-		m_cam.peer = 0;
-		m_cam.ready = false;
-		m_cam.failed.clear();
-		m_cam.started = m_cam.used;
-		camera_say("start "+m_cam.mode+" 320 240 "+secret);
-		log_i(MODULE, "The server's camera starts (%s)", m_cam.mode == "x11" ?
-				"on the host's X display" : "SDL's offscreen driver");
-		return "";
+		return m_cam.start(m_server, m_host.camera);
 	}
 
 	void camera_stop(const ss_ &why)
 	{
-		if(!m_cam.running)
-			return;
-		log_i(MODULE, "The server's camera stops: %s", cs(why));
-		play_end(why);
-		camera_say("stop");
-		accounts::access(m_server, [&](accounts::Interface *i){
-			i->expect_camera("");
-		});
-		m_cam.running = false;
-		m_cam.pid = 0;
-		m_cam.ready = false;
+		m_cam.stop(m_server, why, [&](){ play_end(why); });
 	}
 
 	// The launcher's answers
 	void camera_read()
 	{
-		if(m_cam.ans < 0)
-			return;
-		char buf[512];
-		ssize_t n;
-		while((n = read(m_cam.ans, buf, sizeof buf)) > 0){
-			m_cam.got.append(buf, n);
-			if(m_cam.got.size() > 8192)
-				m_cam.got.erase(0, m_cam.got.size() - 8192);
-		}
-		size_t nl;
-		while((nl = m_cam.got.find('\n')) != ss_::npos){
-			const ss_ line = m_cam.got.substr(0, nl);
-			m_cam.got.erase(0, nl + 1);
-			if(line.compare(0, 8, "started ") == 0){
-				if(m_cam.running && !m_cam.pid){
-					m_cam.pid = atoi(line.c_str() + 8);
-					log_i(MODULE, "The server's camera is process %i", m_cam.pid);
-				}
-			} else if(line.compare(0, 8, "refused ") == 0){
-				if(!m_cam.running)
-					continue;
-				m_cam.running = false;
-				const ss_ why = line.substr(8);
-				m_cam.failed = why != "no display" ? "its launcher refused it: "+
-						why : m_cam.no_offscreen ? "it could not draw off-screen "
-						"(SDL's offscreen driver needs EGL and a GL; Debian: "
-						"apt-get install libgl1 libegl1 libegl-mesa0 "
-						"libgl1-mesa-dri libcurl4), and the server was given no X "
-						"display. "
-						"Its host installs those, or starts it with "
-						"--camera-display :N (or BUILDAT_CAMERA_DISPLAY=:N), an X "
-						"server of its own such as `Xvfb :N -screen 0 1280x800x24` "
-						"with Mesa's software GL" :
-						"no X display";
-				log_w(MODULE, "The server's camera did not start: %s", cs(why));
-			} else if(line.compare(0, 7, "exited ") == 0){
-				if(!m_cam.running || !m_cam.pid)
-					continue;
-				const ss_ how = line.substr(7);
-				m_cam.running = false;
-				m_cam.pid = 0;
-				// Any end before it was in: SDL 2.32 has the driver, so EGL or
-				// a GL is what is missing (no word of that in "how")
-				if(!m_cam.ready && m_cam.mode == "offscreen"){
-					m_cam.no_offscreen = true;
-					log_i(MODULE, "The server's camera could not draw off-screen "
-							"(%s): the host's X display next", cs(how));
-					camera_start();
-					continue;
-				}
-				m_cam.failed = ss_(m_cam.ready ? "it stopped, " :
-						"it did not start, ")+how;
-				log_w(MODULE, "The server's camera: %s", cs(m_cam.failed));
-			}
-		}
+		m_cam.read_answers(m_server);
 	}
 
 	bool camera_busy()
@@ -41267,19 +40930,8 @@ struct Module: public interface::Module, public Interface
 	// camera; its name: its own, or while it plays its agent's
 	ss_ camera_name(size_t peer, const ss_ &app_name)
 	{
-		if(app_name != accounts::CAMERA_NAME)
+		if(!m_cam.joined(m_server, peer, app_name))
 			return app_name;
-		if(peer != m_cam.peer){
-			bool is = false;
-			if(m_cam.running && m_server->has_module("accounts"))
-				accounts::access(m_server, [&](accounts::Interface *i){
-					is = i->is_camera(peer);
-				});
-			if(!is)
-				return app_name;
-			m_cam.peer = peer;
-			log_i(MODULE, "The server's camera joined, peer %zu", peer);
-		}
 		return m_cam.play.empty() ? app_name : m_cam.play+"'s agent";
 	}
 

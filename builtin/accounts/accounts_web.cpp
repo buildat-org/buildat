@@ -274,6 +274,7 @@ struct Module: public interface::Module, public Interface
 	void expect_camera(const ss_ &secret){}
 	bool is_camera(PeerId peer){ return false; }
 	bool camera_on(){ return false; }
+	void set_agents_app(const ss_ &title){}
 };
 
 extern "C" {
