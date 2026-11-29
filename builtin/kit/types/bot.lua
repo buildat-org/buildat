@@ -17,7 +17,7 @@
 -- [KIT_GUIDE_STATIONS] A reach or an attack goal whose via is a station
 -- (c.goal.station: a seat on a steered vehicle whose movement declares
 -- `station`): it takes the seat (walks within reach; one on a ship from
--- anywhere, kit.cpp's bot_seat), then drives through the seat's inputs
+-- anywhere, kit_play.cpp's bot_seat), then drives through the seat's inputs
 -- (c:drive): a "helm" into the goal's box, the rudder on the bearing and
 -- forward slowing as it nears; a "gun" turned and raised onto the arc that
 -- meets the target (c.aim: the shot's speed and gravity, move.lua's M.aim),
@@ -31,15 +31,15 @@
 -- player) asks that player for them: a dialog on their screen
 -- (bot.client.lua), the bot standing until they answer ("kit:ui_text"
 -- "<id> <aim> <reaction> <speed>", or "cancel": it is gone) or ASK_S pass.
--- A round's copy of it carries them (kit.cpp's bots_into, its state).
+-- A round's copy of it carries them (kit_play.cpp's bots_into, its state).
 -- [KIT_AIRSHIPS_BOTS_LEFTOVERS] Hurt, or the ship it crews hit, by someone
 -- not aboard: for 30 s its goal is "fight back" (id -1, before any other), an
 -- attack on them through that ship's gun if nobody else holds it (kit.cpp's
 -- bot_foe_lit). A ship's gun's shots pass its own crew.
 -- [KIT_AIRSHIPS_BOTS_2] Hurt on foot: the "fight back" goal is an attack on
--- them on foot (kit.cpp's bot_foe_lit); [KIT_CTF_BOTS_FIX] not while it
+-- them on foot (kit_play.cpp's bot_foe_lit); [KIT_CTF_BOTS_FIX] not while it
 -- carries something to place (a flag home), and a death, its or theirs,
--- ends it. Kind "crew" (kit.cpp's crew_lit) comes
+-- ends it. Kind "crew" (kit_play.cpp's crew_lit) comes
 -- as the step it is on, each its own text (a new step a new goal here): a
 -- helm's `keep` (m) is how far from the goal's place it stops, a gun's
 -- `hold` aims without firing.

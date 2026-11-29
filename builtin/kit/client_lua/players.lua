@@ -12,7 +12,7 @@
 -- others at their node's place 0.1 s back, between the places the server
 -- sent (interpolated); this player's own where controls.lua predicts it,
 -- out of first person. What the node's place does not say comes in its
--- "kit_pose" (kit.cpp set_pose(): yaw, pitch, swings, flags, held item).
+-- "kit_pose" (kit_play.cpp set_pose(): yaw, pitch, swings, flags, held item).
 --
 -- simplified: one skin for all (64x32, VoxeLibre's layout), its shirt
 -- found by its red; no skins uploaded, no armour, no equipment slots, no
@@ -267,7 +267,7 @@ local bodies = {} -- player id -> body
 local SP = {on = false, target = nil, pos = nil, hint = nil, text = nil}
 
 -- [KIT_CARRY_ATTACH] The entities on players (the node's "kit_attach":
--- "<player> <bone> <x> <y> <z>", kit.cpp attach_fx()): their looks drawn
+-- "<player> <bone> <x> <y> <z>", kit_play.cpp attach_fx()): their looks drawn
 -- at the player's body as it is drawn now, the bone's point (its pivot,
 -- posed) and the offset (m) in the body's turn (the hand's: the arm's
 -- too), over where the server's node has them (update_play's)

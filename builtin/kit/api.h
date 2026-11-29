@@ -1217,7 +1217,7 @@ namespace interface
 //   top a floor. kit/polygon's `floor` (with collision off; flat only): a
 //   floor patch, no wall, its info what w:under(x, y, z) gives over its area
 //   (a walker's s.surface and s.friction), on both sides. The creatures'
-//   pathfinder takes a flat one's box turned so (kit.cpp's grid_looks).
+//   pathfinder takes a flat one's box turned so (kit_play.cpp's grid_looks).
 //   Its size and offset are its points' box (kit.cpp's). [KIT_SIDE_SCENERY]
 //   voxel (a voxel type's name) and edge_depth: its textures world-aligned and
 //   a band of its top along the edges facing up (module.lua's polygon_mesh).
@@ -2084,7 +2084,7 @@ namespace interface
 // reads, in on_timer, c.spots = {{x, y, z}...} (a spot by each player its
 // parameters allow: prefab, radius, on_voxels, light_min, light_max, apart,
 // apart_any) and c.far = {id...} (its copies no player is within despawn
-// m of); kit.cpp's spawn_spots_lit, kit/spawn_rule. A creature whose section is not loaded
+// m of); kit_play.cpp's spawn_spots_lit, kit/spawn_rule. A creature whose section is not loaded
 // sleeps: no steps, no timers (they are pushed on by its sleep), and goes
 // on where it was when the section is back. The pathfinder's cells: the
 // World's voxels and the solid looks (kit/part's, a shut door's).

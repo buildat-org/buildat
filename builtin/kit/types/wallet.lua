@@ -7,7 +7,7 @@
 -- kit/shop with `mount` sold it): their next place on a ship they may build
 -- on puts it there instead of a voxel (Kit's, which empties it). Stage 4:
 -- "repair" (a kit/supply's) puts back the destroyed voxels of every ship its
--- player owns (Kit's, kit.cpp's repair_ships())
+-- player owns (Kit's, kit_play.cpp's repair_ships())
 -- [KIT_AIRSHIPS_2] `free` (set_free, a kit/shop's free_outside_rounds out
 -- of a round): voxels on a ship cost nothing (Kit's), the money left as it
 -- is; such a shop sells for nothing there too

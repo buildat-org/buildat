@@ -3065,7 +3065,7 @@ local function field(name, d, values)
 		end
 	elseif d.choices_from == "movements" then
 		-- [KIT_PLANE] The types stepping players' bodies (a `movement` and not a
-		-- creature's or a course's: kit.cpp's check_set_param), and none; the
+		-- creature's or a course's: kit_play.cpp's check_set_param), and none; the
 		-- value too when it is none of them
 		f.type = "choice"
 		local names = {}
@@ -3577,7 +3577,7 @@ function NT.params_form(w, e, ci, c, t, keep)
 				end
 			end
 			-- [KIT_SIDE_SCENERY] (8) under a parallax layer nothing is met
-			-- (kit.cpp's under_parallax()): its collision says so
+			-- (kit_play.cpp's under_parallax()): its collision says so
 			if k == "collision" and (NT.parallax_note(e) or ""):find("^Under") then
 				f.label = "collision (none: under a parallax layer)"
 				if NT.col_said ~= e.id then

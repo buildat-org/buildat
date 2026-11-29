@@ -195,7 +195,7 @@
 -- [KIT_TOP_DOWN] (8) Bodies pass through each other unless a movement asks:
 -- movement.bodies = true (its type's declaration) in a level plane, its w:circle
 -- meets the other players' bodies as circles (w.bodies, t.bodies {{x, z, r, vx, vz,
--- by, y, h}...}: kit.cpp's bodies_lit() for the server's step, the others' last known
+-- by, y, h}...}: kit_play.cpp's bodies_lit() for the server's step, the others' last known
 -- places on a client, players.lua's others_bodies()), info.body their by, info.vel
 -- {vx, vz}; [KIT_STUNTS] y and h their feet's height and their body's: a body is met
 -- only where y...y + h spans the slice (none given: at any). Each step pushes its
@@ -476,7 +476,7 @@ end
 -- Where a shot from o ({x, y, z}) along the unit d at v m/s, falling at g,
 -- first meets a solid cell (solid(i, j, k), a cell's middle its whole
 -- coordinates) within life seconds: x, y, z, true; else its arc's end, false.
--- Steps of `step` m along the ground (kit.cpp's ray_wall takes 0.1 m).
+-- Steps of `step` m along the ground (kit_play.cpp's ray_wall takes 0.1 m).
 -- [KIT_STATIONS_LEFTOVERS] seg(ax, ay, az, bx, by, bz), if given: what else
 -- a step's chord meets first (entities, ships), its fraction 0...1 or nil
 function M.impact(v, g, life, o, d, solid, step, seg)
@@ -3610,7 +3610,7 @@ function W:walk(s, b, wx, wz, jump, dt, p, auto)
 				o = t
 			end
 		end
-		-- A knock from the server (kit.cpp's knock()): out, its speed the world's
+		-- A knock from the server (kit_play.cpp's knock()): out, its speed the world's
 		local push = s.push
 		s.push = nil
 		if o and type(push) == "table" then
@@ -3706,7 +3706,7 @@ function W:walk(s, b, wx, wz, jump, dt, p, auto)
 		end
 	end
 	-- [KIT_SURVIVAL_TUNING] a landing's speed (the fastest of the steps since
-	-- the server last took it: kit.cpp's fall_hurt)
+	-- the server last took it: kit_play.cpp's fall_hurt)
 	if on and not ground and -vy > num(s.impact, 0) then
 		s.impact = -vy
 	end
@@ -3834,7 +3834,7 @@ M.MAX_EVENTS = 16
 -- [KIT_MOVE_DRAW] movement.pose = {"name"...}: the slots' names (M.POSE_MAX at
 -- most, the rest and a name that is no plain string or is a slot's number left
 -- out); nil: none
--- ([KIT_STUNTS] 16, room for a pitch and a roll: kit.cpp's movement_pose sends
+-- ([KIT_STUNTS] 16, room for a pitch and a roll: kit_play.cpp's movement_pose sends
 -- as many; 8 before)
 M.POSE_MAX = 16
 function M.pose_names(d)

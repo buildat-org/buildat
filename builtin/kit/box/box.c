@@ -833,7 +833,7 @@ static const char PRELUDE[] =
 "		fx.propose = {to = {tonumber(g.to[1]) or 0, tonumber(g.to[2]) or 0, tonumber(g.to[3]) or 0},\n"
 "			range = tonumber(g.range) or 0, speed = tonumber(g.speed) or 1}\n"
 "	end\n"
-"	-- [KIT_ENT_PERF] a shot of a ranged item from its own entity (kit.cpp's fire_fx)\n"
+"	-- [KIT_ENT_PERF] a shot of a ranged item from its own entity (kit_play.cpp's fire_fx)\n"
 "	function c:fire(t)\n"
 "		if type(t) ~= 'table' or type(t.item) ~= 'string' or (type(t.at) ~= 'table' and type(t.dir) ~= 'table') then error('fire: {item = name, at = {x, y, z} | dir = {x, y, z}, from = {x, y, z}}', 2) end\n"
 "		local s = fx.fire or {}\n"

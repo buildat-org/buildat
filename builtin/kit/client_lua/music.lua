@@ -2,7 +2,7 @@
 -- http://www.apache.org/licenses/LICENSE-2.0
 -- Copyright 2026 Perttu Ahola <celeron55@gmail.com>
 -- [MUSIC_SYNTH] kit/music on the client: "kit:music" {id, song, t0, now,
--- mood} (kit.cpp's music_tick()) played by jam (extensions/jam), which
+-- mood} (kit_play.cpp's music_tick()) played by jam (extensions/jam), which
 -- renders it on the audio thread. A song starts at now - t0 on its
 -- timeline, the place everyone hearing it is at; {id, mood} switches the
 -- mood from the next bar; {id: 0} stops it. One player for the app's

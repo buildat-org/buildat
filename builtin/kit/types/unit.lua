@@ -1,7 +1,7 @@
 -- A unit a player commands ([KIT_RTS], kit_plan 4z37zzn): `unit = true` makes
 -- its entity one that the members of its team (the kit/team named by `team`;
 -- "": any player) select and order with kit/controls' rts camera
--- (client_lua/rts.lua). An order (kit.cpp's on_order_u) runs on_order(c, order,
+-- (client_lua/rts.lua). An order (kit_play.cpp's on_order_u) runs on_order(c, order,
 -- by) on each of the entity's types that has it; this one's: a point
 -- (order.at, its own spot about the point clicked) is walked to
 -- (c:propose_move: a movement such as kit/unit_walker walks it), an entity

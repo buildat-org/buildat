@@ -1,7 +1,7 @@
 -- [KIT_RTS] kit/controls' camera "rts" (kit_plan 4z37zzn): a camera alone (no
 -- body: the server steps none, players.lua draws none), an orbit round a
 -- point, a depth cut, and the selection of and the orders to kit/unit's
--- entities (kit.cpp's on_order_u).
+-- entities (kit_play.cpp's on_order_u).
 --
 --   The orbit: kit/controls' height m from the point (times the zoom: the
 --   wheel, a pinch), angle degrees down, yaw its first turn. The movement keys

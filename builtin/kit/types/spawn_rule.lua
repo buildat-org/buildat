@@ -8,7 +8,7 @@
 -- of its kind (copies of the prefab, its own or another's; apart_any:
 -- any creature) within `apart` m; at most `max` of its copies at once.
 -- Copies with no player within `despawn` m (0: never) are taken away,
--- so the cap follows the players. Spots: kit.cpp's spawn_spots_lit.
+-- so the cap follows the players. Spots: kit_play.cpp's spawn_spots_lit.
 -- "enable" and "disable" (the param `enabled` at the start: a night's
 -- dusk and dawn), "clear" takes its copies away. Its copies are play
 -- state, gone at Stop.

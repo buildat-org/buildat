@@ -4,7 +4,7 @@
 -- SPDX-License-Identifier: Apache-2.0 OR MIT
 --
 -- [KIT_PARTICLES], [KIT_FEEDBACK_EFFECTS] A component's c:effect drawn:
--- "kit:effect" (kit.cpp effect_fx(), which clamped it; api.h) a burst of
+-- "kit:effect" (kit_play.cpp effect_fx(), which clamped it; api.h) a burst of
 -- particles (an Urho3D ParticleEmitter a burst, a colour and a texture; its
 -- ParticleEffect cached), a light with no shadow, a player's body tinted
 -- (players.lua's M.flash_player); "kit:effect_arc" the arc at this player's
@@ -268,7 +268,7 @@ end)
 -- [RACER_FEEL] (3) kit.effect{...}: a burst of particles from a client part
 -- (a handler or a movement's draw), drawn this frame on this client alone:
 -- c:effect's particle fields (api.h; light, flash and arc not), clamped as
--- kit.cpp's effect_fx clamps them, at {x, y, z} (needed). Returns how many
+-- kit_play.cpp's effect_fx clamps them, at {x, y, z} (needed). Returns how many
 -- particles it made (0: dropped). Its description is cached as c:effect's:
 -- what varies call to call goes in at, dir and count
 local function vec3(v, lim)

@@ -309,7 +309,7 @@ local function world(skip)
 	for id, n in pairs(P.nodes) do
 		local show = type(n.show) == "table" and n.show or {}
 		-- ([KIT_SIDE_SCENERY] (8) what is under a kit/parallax layer is never
-		-- met: kit.cpp's snapshot leaves it out too)
+		-- met: kit_play.cpp's snapshot leaves it out too)
 		if type(show.look) == "table" and not show.player and not skip(id, n) and
 				not M.parallax_layer(id, n) then
 			local on = show.look.state and K.value(n, show.look.state) == true
@@ -956,7 +956,7 @@ function frame_parent(n)
 end
 
 -- What moves an entity's node: its own object's links, those of what it is under, or
--- a body's deck ("kit_frame", kit.cpp's place_player); nil: nothing
+-- a body's deck ("kit_frame", kit_play.cpp's place_player); nil: nothing
 function M.links_of(id, n)
 	if not next(C.links) then
 		return nil
@@ -1165,7 +1165,7 @@ function M.moving_tick()
 	end
 	for id, n in pairs(C.mt) do
 		local links = links_kept(id, n)
-		-- A body on a deck: its rest in "kit_rest" (kit.cpp's place_player)
+		-- A body on a deck: its rest in "kit_rest" (kit_play.cpp's place_player)
 		if links and frame_parent(n) ~= 0 then
 			local rs = n.node:GetVar("kit_rest"):GetString()
 			if rs ~= n.body_rest_s then
@@ -1714,7 +1714,7 @@ local function gather()
 				fmt(go_next[3], 2)
 		go_next = nil
 	end
-	-- [KIT_CLIENT_REACT] (10) out of play, the step told (as kit.cpp's on_input_u
+	-- [KIT_CLIENT_REACT] (10) out of play, the step told (as kit_play.cpp's on_input_u
 	-- tells the server's)
 	if M.out_of_play() then
 		i.out_of_play = true

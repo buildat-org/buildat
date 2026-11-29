@@ -65,12 +65,12 @@
 -- thing with health (kit/health, hp left) that is no player or bot.
 -- [KIT_AIRSHIPS_BOTS_LEFTOVERS] A reach goal through a station on a ship,
 -- the station held: whoever aboard enters the box enters it as the holder
--- (kit.cpp's via_holder: the helm took them there, not the gunner).
+-- (kit_play.cpp's via_holder: the helm took them there, not the gunner).
 -- [KIT_AIRSHIPS_BOTS_2] Kind "crew", a bot's in a team: crew its team's
 -- ship (a free object whose kit/hull's owner is of the team): buy one at
 -- the team's kit/shop (the nearest team's), buy a gun and put it on, take
 -- the helm toward the nearest other team's ship or its gun, and fight
--- (kit.cpp's crew_lit). Not acted on out of a team; a player's line is a
+-- (kit_play.cpp's crew_lit). Not acted on out of a team; a player's line is a
 -- hint.
 -- simplified: a priority list, not a planner; a reach goal with a picked
 -- target other than "entity" is never entered (its box stays at its place)

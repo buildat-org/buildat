@@ -18,7 +18,7 @@
 -- simplified: not on a free object's deck (W:walk_on).
 -- [KIT_SURVIVAL_TUNING] fall_damage: hit points a metre fallen past
 -- fall_safe metres (0, the default: none), a hit of type "fall" while
--- Running (kit.cpp's fall_hurt; the height from the landing's speed).
+-- Running (kit_play.cpp's fall_hurt; the height from the landing's speed).
 -- simplified: not a landing on a free object's deck while on one (walk_on)
 -- The keys W A S D and Space; a touchscreen's stick and Jump.
 -- [KIT_PLANE] kit/controls' plane vertical holds it at one z (move.lua: no

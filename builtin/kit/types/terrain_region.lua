@@ -7,7 +7,7 @@
 -- the box's bottom (-1: its middle), `height` and `spread` the noise's.
 -- The voxels are the World's own (built on, dug, the terrain tool's), Kit
 -- writes them as it is placed or changed while editing (one undo with the
--- edit; kit.cpp's regions_sync()): its cells (air over its ground too),
+-- edit; kit_build.cpp's regions_sync()): its cells (air over its ground too),
 -- and a change takes back the cells still as it made them (its old ground
 -- over the World's own generated ground there again). A heightmap's
 -- World has its regions in its voxels over the map. With kit/symmetry on,

@@ -1,6 +1,6 @@
 -- A unit's movement ([KIT_ENT_PERF], kit_plan 4z37zzk): kit/creature_walker for
 -- many at once, an RTS's units. Its movement says `native = "path"`: the server
--- steps it in C++ (kit.cpp's native_path(), no box call), along the way Kit's
+-- steps it in C++ (kit_play.cpp's native_path(), no box call), along the way Kit's
 -- pathfinder found to where its winning behaviour proposes (c:propose_move), and
 -- pushes it out of the other units' bodies. The step below is the same walk in
 -- Lua, run only where the server cannot step it so (held, on a moving deck).

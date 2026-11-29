@@ -7,7 +7,7 @@
 -- whatever is below it. Driven by whoever holds a seat on it or under it, else by
 -- its inputs throttle, steer and climb (-1...1).
 -- [KIT_AIRSHIPS] stage 3: on a ship (a free object with kit/hull) its numbers come
--- from its parts, p.parts = {mass, thrust, lift} (kit.cpp's ship_parts(): its
+-- from its parts, p.parts = {mass, thrust, lift} (kit_play.cpp's ship_parts(): its
 -- voxels' masses by material, its engines' thrust and lift): with `mass` set (0:
 -- not reckoned), thrust and top speed are for that mass and go down as the ship
 -- gets heavier (thrust / (mass / `mass`)); each engine's thrust adds to `thrust`

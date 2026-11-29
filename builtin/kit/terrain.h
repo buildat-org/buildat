@@ -59,7 +59,7 @@
 // archive), and "extends": "kit/default" or "<author>/<name>" of a set
 // package it depends on (merge_sets(): the later set winning per voxel,
 // palette, fallback, structure and biome role). The World's "materials"
-// names one (kit.cpp material_json()).
+// names one (kit_build.cpp material_json()).
 // simplified: a set's voxel looks on a heightmap as one of Kit's ground
 // layers ("heightmap": n), not as its own texture: a set's ground on a
 // heightmap surface wears Kit's textures; the upgrade is heightmap
@@ -925,7 +925,7 @@ inline json::Value merge_sets(const json::Value &base, const json::Value &over)
 }
 
 // [KIT_TERRAIN_FLATTEN] Where a noise ground is flat at its level: round
-// the boxes of the scene's parts on the ground (kit.cpp flatten_boxes()),
+// the boxes of the scene's parts on the ground (kit_build.cpp flatten_boxes()),
 // flat to FLAT past a box, the hills back over RAMP more. Made once a
 // generation and read from worldgen's thread (not changed after)
 struct Flatten
