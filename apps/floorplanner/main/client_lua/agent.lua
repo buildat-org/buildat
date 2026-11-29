@@ -111,9 +111,18 @@ local function extent()
 	return x0, z0, x1, z1
 end
 
+-- An agent's coordinate (mm), within the plan's (main.cpp's MAX_COORD):
+-- the plan view's grid steps from one edge to the other, and at 1e300 a
+-- step adds nothing, so its loop never ended (the camera held 30 s by one
+-- get_view, until the watchdog)
+local function coord(v)
+	v = tonumber(v)
+	return v and v == v and math.max(-1e8, math.min(1e8, v)) or nil
+end
+
 local function vec(t)
-	return type(t) == "table" and tonumber(t[1]) and tonumber(t[2]) and
-			tonumber(t[3]) and {tonumber(t[1]), tonumber(t[2]), tonumber(t[3])}
+	return type(t) == "table" and coord(t[1]) and coord(t[2]) and
+			coord(t[3]) and {coord(t[1]), coord(t[2]), coord(t[3])}
 end
 
 -- The picture in the making: its texture, and the frames since
@@ -157,7 +166,7 @@ local function view(q)
 		S.pitch = math.max(-90, math.min(90, S.pitch))
 	else
 		E.set_view("2d")
-		S.cx, S.cz = tonumber(q.cx) or cx, tonumber(q.cz) or cz
+		S.cx, S.cz = coord(q.cx) or cx, coord(q.cz) or cz
 		S.span = math.max(500, math.min(200000, tonumber(q.span) or
 				(x0 and math.max(z1 - z0, (x1 - x0) * h / w, 2000) * 1.15 or 10000)))
 	end
@@ -284,7 +293,7 @@ buildat.sub_packet("fp:show", function(data)
 		E.elec_toggle()
 	end
 	-- Where: given, else the first thing's place
-	local x, z = tonumber(q.x), tonumber(q.z)
+	local x, z = coord(q.x), coord(q.z)
 	if not x and first then
 		if first.type == "ebox" then
 			x, z = el.box_xz(d.ents, first, geom)

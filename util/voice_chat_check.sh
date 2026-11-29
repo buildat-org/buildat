@@ -20,6 +20,8 @@
 #  3. global: kitbob hears both; kitbob's moderator mute is refused
 #  4. kitboss mutes kitcat for everyone: kitbob stops hearing her
 #  5. kitbob mutes kitboss for himself: the server stops sending him
+#  6. kitboss, rejoined, makes kitcat a moderator: her mute for everyone
+#     works at once
 # Then the server's counts line: the bandwidth a talker, and the latency
 # from capture to decode (the test source's capture times).
 #   util/voice_chat_check.sh
@@ -190,7 +192,27 @@ await_n "$t/cat.log" "voice sink: kitboss \(" $((mark + 3)) 20 "5: kitcat hearin
 # The counts: a line each 10 s
 need "$t/srv.log" "voice: [0-9]+ s: .*kbit/s a talker" 20 "the server's counts"
 grep -a "voice: [0-9]* s: " "$t/srv.log" | sed 's/^.*voice *: /  server: /'
-for p in boss bob cat; do say $p quit; done
+
+# 6. [SEC_REVIEW_082] A level changed while connected counts at once:
+# kitboss, back with "level kitcat 30", makes kitcat a moderator, and her
+# mute for everyone works without her reconnecting (voice kept its first
+# answer: a moderator made a Resident went on muting)
+say boss quit
+for i in $(seq 50); do
+	pgrep -f "[b]in/buildat -C $t/cc_boss " >/dev/null || break
+	sleep 0.2
+done
+mkfifo "$t/boss2.cmd"
+sleep 900 > "$t/boss2.cmd" &
+CHECK_PIDS+=($!)
+env BUILDAT_JOIN_NAME=kitboss "BUILDAT_JOIN_ADMIN=level kitcat 30" bin/buildat \
+	-C "$t/cc_boss" -D "$t/cu_boss" -s localhost:$SERVER_PORT -w 640x400 -l 3 \
+	-o sound_mute=1 -c - < "$t/boss2.cmd" > "$t/boss2.log" 2>&1 &
+CHECK_PIDS+=($!)
+need "$t/boss2.log" "admin result: kitcat is a" 120 "6: kitcat made a moderator"
+say cat 'event voice admin_mute kitbob'
+need "$t/srv.log" "voice: kitcat mutes kitbob" 10 "6: kitcat's mute as a moderator"
+for p in boss2 bob cat; do say $p quit; done
 for i in $(seq 50); do
 	pgrep -f "[b]in/buildat -C $t/cc_" >/dev/null || break
 	sleep 0.2
@@ -223,5 +245,5 @@ d.sort()
 print("latency, capture to decode: %d frames, median %.1f ms, max %.1f ms (playback adds the 80 ms buffer)" % (len(d), d[len(d) // 2], d[-1]))
 sys.exit(0 if d[len(d) // 2] < 200 else 1)
 EOF
-echo "PASS: voice chat: proximity, team and global channels, a moderator's and a player's mutes, the defaults' microphone closed"
+echo "PASS: voice chat: proximity, team and global channels, a moderator's and a player's mutes, a moderator made mid-connection, the defaults' microphone closed"
 # vim: set noet ts=4 sw=4:

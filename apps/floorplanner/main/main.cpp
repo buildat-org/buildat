@@ -2155,13 +2155,15 @@ struct Module: public interface::Module
 
 	// What a user is in a plan: admin, owner, editor, viewer, or "" (not
 	// let in). Past owner and admin, the highest of their own role and
-	// those of the groups they are in that it is shared with ([FP_GROUPS])
-	ss_ role_in(const PlanMeta &m, const ss_ &user)
+	// those of the groups they are in that it is shared with ([FP_GROUPS]).
+	// admin false: the user's own role, the Host's reach left out ([FP_MCP]:
+	// an admin's agent by a builder's token)
+	ss_ role_in(const PlanMeta &m, const ss_ &user, bool admin = true)
 	{
 		// Owner first: the admin's own plan is theirs as well
 		if(!m.owner.empty() && m.owner == user)
 			return "owner";
-		if(is_admin(user))
+		if(admin && is_admin(user))
 			return "admin";
 		auto rank = [](const ss_ &r){
 			return r == "editor" ? 2 : r == "viewer" ? 1 : 0;
@@ -4614,10 +4616,9 @@ struct Module: public interface::Module
 		if(valid_plan_name(name))
 			for(const ss_ &n : plan_names())
 				exists |= n == name;
-		role = exists ? role_in(plan_meta(name), at.name) : "";
 		// The Host's reach to every plan only by an admin token
-		if(role == "admin" && at.scope != "admin")
-			role = "";
+		role = exists ? role_in(plan_meta(name), at.name,
+				at.scope == "admin") : "";
 		if(role.empty()){
 			why = "No plan \""+name.substr(0, 40)+"\" open to "+at.name+
 					" (list_plans lists them)";
@@ -4662,11 +4663,11 @@ struct Module: public interface::Module
 				return at+".ent: ints, strs and lists are objects";
 			if(ints.is_object())
 				for(json::Iterator it(ints); it; ++it){
-					const json::Value &v = *it;
-					if(!v.is_number() || json::jint(ints, it.ckey(), INT64_MAX) <
-							INT32_MIN || json::jint(ints, it.ckey()) > INT32_MAX)
+					// (past int64's range jint() gives the default: refused)
+					const int64_t v = json::jint(ints, it.ckey(), INT64_MAX);
+					if(!(*it).is_number() || v < INT32_MIN || v > INT32_MAX)
 						return at+".ent.ints."+it.key()+": a whole number";
-					op.ent.ints[it.key()] = (int32_t)json::jint(ints, it.ckey());
+					op.ent.ints[it.key()] = (int32_t)v;
 				}
 			if(strs.is_object())
 				for(json::Iterator it(strs); it; ++it){
@@ -4695,9 +4696,13 @@ struct Module: public interface::Module
 	}
 
 	// An agent's batch, through what on_batch() checks but the editing
-	// switch (an agent has no window to switch in): "" or why not
+	// switch (an agent has no window to switch in): "" or why not. only (an
+	// undo's): the entities it may change, the edit's own; one more (a wall
+	// someone drew since on the agent's node, which its delete would take)
+	// and nothing is changed
 	ss_ agent_apply(Plan &plan, const ss_ &who, const sv_<Op> &ops,
-			std::map<int32_t, int32_t> &placeholders, sv_<AgentStep> *steps)
+			std::map<int32_t, int32_t> &placeholders, sv_<AgentStep> *steps,
+			const set_<int32_t> *only = nullptr)
 	{
 		ss_ why;
 		if(ops.size() > MAX_OPS_PER_BATCH)
@@ -4705,15 +4710,24 @@ struct Module: public interface::Module
 		if(!(why = locked_by_other(plan, ops, 0)).empty() ||
 				!(why = grows_past_limit(plan, ops, 0)).empty())
 			return why;
-		// simplified: the whole plan copied for the undo's "before"; an
-		// agent's edits are few. A journal out of apply() is the upgrade.
+		// simplified: the whole plan copied for the undo's "before" and its
+		// putting back; an agent's edits are few. A journal out of apply()
+		// is the upgrade.
 		std::map<int32_t, Entity> before;
-		if(steps)
+		if(steps || only)
 			before = plan.m_ents;
 		set_<int32_t> changed, deleted;
 		why = plan.apply(ops, placeholders, changed, deleted);
 		if(!why.empty())
 			return why;
+		// (an undo makes nothing: m_next_id is as it was)
+		for(const set_<int32_t> *s : {&changed, &deleted})
+			for(int32_t id : *s)
+				if(only && !only->count(id)){
+					plan.m_ents.swap(before);
+					return "it would change entity "+itos(id)+", not of that "
+							"edit's (someone's since, on what it made)";
+				}
 		broadcast_changes(plan, -1, 0, changed, deleted);
 		note_edit(who);
 		if(ghost_on(&plan) != plan.m_ghost_on)
@@ -4830,8 +4844,9 @@ struct Module: public interface::Module
 				"required": ["plan", "ops"]})"},
 			{"undo",
 				"Undoes this token's last edit in the plan (up to 50 back), if "
-				"nothing it changed has been changed since by anyone; refused "
-				"otherwise, and then nothing changes.",
+				"nothing it changed has been changed since by anyone and it "
+				"would take nothing else with it (a wall drawn since on a node "
+				"it made); refused otherwise, and then nothing changes.",
 				R"({"type": "object", "properties": {"plan": {"type": "string"}},
 				"required": ["plan"]})"},
 			{"get_derived",
@@ -4954,9 +4969,7 @@ struct Module: public interface::Module
 			json::Value list = json::array();
 			for(const ss_ &n : plan_names()){
 				const PlanMeta m = plan_meta(n);
-				ss_ role = role_in(m, at.name);
-				if(role == "admin" && at.scope != "admin")
-					role = "";
+				const ss_ role = role_in(m, at.name, at.scope == "admin");
 				if(role.empty())
 					continue;
 				json::Value o = json::object();
@@ -5059,8 +5072,13 @@ struct Module: public interface::Module
 			}
 			std::map<int32_t, int32_t> placeholders;
 			sv_<AgentStep> steps;
+			// An undo changes the edit's own entities and nothing more
+			set_<int32_t> own;
+			for(const Op &op : ops)
+				own.insert(op.ent.id);
 			why = agent_apply(*plan, at.name, ops, placeholders,
-					name == "edit" ? &steps : nullptr);
+					name == "edit" ? &steps : nullptr,
+					name == "undo" ? &own : nullptr);
 			if(!why.empty())
 				return fail("Refused, nothing changed: "+why);
 			if(name == "undo"){
