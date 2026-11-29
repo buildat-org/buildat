@@ -32,6 +32,10 @@ namespace rccpp
 		// Empty without a compiler or when it does not answer. Asked once;
 		// scratch_path is a file to overwrite, removed after.
 		virtual ss_ version(const ss_ &scratch_path) = 0;
+		// Set by version(): its answer names the Free Software Foundation,
+		// which a GCC's does whatever its first line says (Debian's "g++
+		// (Debian 12.2.0-14)", mingw's) and clang's does not
+		bool gcc = false;
 
 		virtual void* construct(const char *name, interface::Server *server) = 0;
 

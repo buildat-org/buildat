@@ -1,0 +1,43 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# tier: quick
+# cost: ~20s (2026-11-29)
+# covers: src/server/state.cpp src/server/rccpp.cpp
+# [MODULE_COMPILE_MEMORY] apps/sample_module_calls's modules from an empty
+# build cache, with BUILDAT_COMPILE_MEMORY_MB saying a box far smaller
+# than any module's compile: a GCC gets the --param flags (and the .so
+# says so), the compiles go one at a time for memory, and each one too
+# big even alone is warned of and compiled anyway. Then a start that has
+# the memory finds every build current: the flags are not in the hash.
+#   util/compile_memory_check.sh
+set -u
+. "$(dirname "$0")/check_lib.sh"
+here=$(cd "$(dirname "$0")/.." && pwd)
+b="$here/Build/bin/buildat_server"
+[ -x "$b" ] || fail "no $b"
+c++ --version 2>/dev/null | grep -q "Free Software Foundation" || skip "c++ is not GCC"
+check_tmp compile_memory; t=$CHECK_TMP
+mkdir -m 0700 "$t/slots"
+export BUILDAT_COMPILE_SLOTS="$t/slots"
+cd "$here/Build" || fail "no Build/"
+run(){ # <MiB> <log>
+	BUILDAT_COMPILE_MEMORY_MB=$1 BUILDAT_COMPILE_RESERVE_MB=0 BUILDAT_UNCONFINED=1 \
+		timeout 300 "$b" --compile-only -m "$here/apps/sample_module_calls" \
+		-D "$t/user" -C "$t/cache" -r "$t/build" > "$2" 2>&1
+}
+run 64 "$t/small.log" || fail "the start on 64 MiB failed: $(tail -3 "$t/small.log")"
+grep -aq "test1: compiled with --param ggc-min-expand=10 --param ggc-min-heapsize=65536" \
+	"$t/small.log" || fail "no params said for test1: $(grep -a "param\|Compil" "$t/small.log" | head -5)"
+grep -aq "ggc-min-expand=10" "$t/build/"*test1.so ||
+	fail "test1's .so was not built with the params"
+grep -aq "at most 1 at once, no more for memory" "$t/small.log" ||
+	fail "not one at a time for memory: $(grep -a "Compiled" "$t/small.log")"
+grep -aq "W.*test1: its compile's estimated peak, [0-9]* MiB, is past the 64 MiB available; compiling it anyway" \
+	"$t/small.log" || fail "no warning for test1: $(grep -a "W " "$t/small.log" | head -3)"
+n=$(grep -ac "is past the 64 MiB available" "$t/small.log")
+
+run 100000 "$t/big.log" || fail "the second start failed: $(tail -3 "$t/big.log")"
+grep -aq "STATUS Compiling\|the cached hash differs\|compiled with --param" "$t/big.log" &&
+	fail "the second start compiled: $(grep -a "Compiling\|differs" "$t/big.log" | head -3)"
+grep -aq "STATUS Loading test1" "$t/big.log" || fail "test1 not loaded from the cache"
+echo "PASS: on 64 MiB the params, one at a time, $n warned of and built; the same builds current with memory to spare"

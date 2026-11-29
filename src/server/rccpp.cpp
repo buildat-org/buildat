@@ -275,6 +275,9 @@ struct CCompiler: public Compiler
 		{
 			std::ifstream f(scratch_path);
 			std::getline(f, line);
+			const ss_ rest((std::istreambuf_iterator<char>(f)),
+					std::istreambuf_iterator<char>());
+			gcc = status == 0 && rest.find("Free Software Foundation") != ss_::npos;
 		}
 		interface::fs::remove_all(scratch_path);
 		if(status != 0)
