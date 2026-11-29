@@ -29,6 +29,11 @@
 #      there for her, by list_plans and by get_plan;
 #   6. the camera, unused for BUILDAT_CAMERA_IDLE_S (10 here), stopped and
 #      its process gone.
+# [SEC_REVIEW_082] also: an int past int64's range refused; a 2D view
+# centred at 1e300 drawn at once (its grid's loop held the camera 30 s);
+# alice's undo refused while erin's (p1's editor) wall stands on the nodes
+# it would delete, done once the wall is gone; dave, an admin, by a
+# builder's token is p1's viewer as his role says (it had nothing).
 #   apps/floorplanner/mcp_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -87,8 +92,8 @@ sleep 900 > "$t/alice.cmd" &
 CHECK_PIDS+=($!)
 env DISPLAY=$d WAYLAND_DISPLAY= SDL_VIDEODRIVER=x11 BUILDAT_FP_NAME=alice \
 	BUILDAT_FP_PASSWORD=alicepass12 BUILDAT_FP_PLAN=p1 \
-	"BUILDAT_FP_ADMIN=$(printf 'add bob bobpass1234\nadd carol carolpass12')" \
-	"BUILDAT_FP_ROLES=bob viewer" \
+	"BUILDAT_FP_ADMIN=$(printf 'add bob bobpass1234\nadd carol carolpass12\nadd erin erinpass1234\nadd dave davepass1234\npriv dave admin')" \
+	"BUILDAT_FP_ROLES=bob viewer erin editor dave viewer" \
 	timeout 600 bin/buildat -o launch_ui=launch_menu -C "$t/client_cache" \
 	-D "$t/cu" -s 127.0.0.1:$SERVER_PORT -w 1024x700 -l 3 -o sound_mute=1 -c - \
 	< "$t/alice.cmd" > "$CL" 2>&1 &
@@ -97,7 +102,7 @@ CHECK_PIDS+=($CLIENT)
 exec 3> "$t/alice.cmd"
 await "$CL" 0 120 "Entered the plan p1"
 await "$CL" 0 30 "admin script: done"
-wait_for_log "$SL" "alice made bob viewer in p1" 30 || fail "bob not p1's viewer ($SL)"
+wait_for_log "$SL" "alice made dave viewer in p1" 30 || fail "the roles in p1 ($SL)"
 # alice's token, as she makes it (the admin's first join's ntfy page shut)
 step 30 "server window: closed" "wait_log_any 30000 server window: the page ntfy" \
 	"frames 3" 'click Button "Don'"'"'t add"'
@@ -162,6 +167,11 @@ def sign_in(name, password):
     rid = re.search(r'name="rid" value="([0-9a-f]{32})"', b).group(1)
     s, b, h = req("POST", B + "/api/v1/oauth/authorize", {"rid": rid,
         "name": name, "password": password, "action": "allow"}, {"Origin": B})
+    if s == 200 and 'name="host"' in b:
+        # An admin's step after the sign-in, the Host's box unticked: a
+        # builder's token
+        s, b, h = req("POST", B + "/api/v1/oauth/authorize", {"rid": rid,
+            "action": "allow"}, {"Origin": B})
     assert s == 303, (s, b[:2000])
     code = urllib.parse.parse_qs(urllib.parse.urlparse(h["Location"]).query)["code"][0]
     s, b, h = req("POST", B + "/api/v1/oauth/token", {"grant_type":
@@ -170,6 +180,7 @@ def sign_in(name, password):
     assert s == 200, (s, b)
     return json.loads(b)["access_token"]
 bob, carol = sign_in("bob", "bobpass1234"), sign_in("carol", "carolpass12")
+erin, dave = sign_in("erin", "erinpass1234"), sign_in("dave", "davepass1234")
 ok("bob's and carol's tokens by signing in (the page says the floor "
     "planner's edits are shown at once)")
 
@@ -258,6 +269,9 @@ n1 = len(plan()["entities"])
 t2 = call("edit", {"plan": "p1", "ops": [N(-1, 100, 100), {"op": "set", "ent":
     {"id": 999999, "ints": {"x": 0}}}]}, error=True)
 assert t2 == "Refused, nothing changed: No entity 999999", t2
+# [SEC_REVIEW_082] past int64's range: refused, not taken as 0
+t2 = call("edit", {"plan": "p1", "ops": [N(-1, 1e300, 0)]}, error=True)
+assert t2 == "ops[0].ent.ints.x: a whole number", t2
 assert len(plan()["entities"]) == n1 == before + 13, (n1, before)
 ok("edit: the room, its boxes, a circuit and a run, in alice's client at "
     "once; the server's refusal; a batch refused whole")
@@ -337,6 +351,12 @@ vals = [lum(x, y) for x in range(0, 400, 10) for y in range(0, 300, 10)]
 assert (w, h) == (400, 300) and max(vals) - min(vals) > 40, (w, h, min(vals), max(vals))
 open(t + "/view3d.png", "wb").write(base64.b64decode(r["content"][1]["data"]))
 call("get_view", {"plan": "p1", "w": 20}, error=True)
+# [SEC_REVIEW_082] a centre far past the plan's coordinates: the grid's
+# loop held the camera 30 s (to the watchdog), every agent's pictures with it
+t0 = time.time()
+r = call("get_view", {"plan": "p1", "view": "2d", "w": 64, "h": 64,
+    "cx": 1e300, "cz": -1e300, "span": 1e-9}, raw=True)
+assert len(r["content"]) == 2 and time.time() - t0 < 8, (time.time() - t0, r)
 ok("get_view: 2D (wall %d, floor %d of 255) and 3D decoded, not blank" %
     (wall, floor))
 
@@ -352,6 +372,19 @@ call("undo", {"plan": "p1"})
 assert len(plan()["entities"]) == before, plan()
 call("undo", {"plan": "p1"}, error=True)
 ok("show reached alice's client; two undos took the edits back")
+# [SEC_REVIEW_082] An undo takes nothing someone made since on its edit:
+# erin's wall between alice's agent's nodes stays, and so does the undo
+d = json.loads(call("edit", {"plan": "p1", "ops": [N(-1, 0, 0), N(-2, 3000, 0)]}))
+n1, n2 = d["ids"]["-1"], d["ids"]["-2"]
+d = json.loads(call("edit", {"plan": "p1", "ops": [W(-1, n1, n2)]}, tk=erin))
+wall = d["ids"]["-1"]
+t6 = call("undo", {"plan": "p1"}, error=True)
+assert t6.startswith("Refused, nothing changed: it would change entity %d" % wall), t6
+assert len(plan(ids=[n1, n2, wall])["entities"]) == 3
+call("edit", {"plan": "p1", "ops": [{"op": "delete", "ent": {"id": wall}}]}, tk=erin)
+call("undo", {"plan": "p1"})
+assert plan(ids=[n1, n2, wall])["entities"] == []
+ok("an undo refused while erin's wall stood on its nodes, done after")
 
 # 5. bob, carol
 pl = json.loads(call("list_plans", tk=bob))
@@ -364,8 +397,14 @@ t4 = call("get_plan", {"plan": "p1"}, error=True, tk=carol)
 t5 = call("get_plan", {"plan": "nosuch"}, error=True, tk=carol)
 assert t4.replace("p1", "X") == t5.replace("nosuch", "X"), (t4, t5)
 call("get_view", {"plan": "p1"}, error=True, tk=carol)
-ok("bob's agent reads p1 and is refused its edit; carol's finds no p1")
-assert len(grep(SL, r"An edit by alice.s agent")) == 2 and len(grep(SL, r"An undo by alice.s agent")) == 2, grep(SL, r"An (edit|undo) by .*")
+# [SEC_REVIEW_082] an admin's builder token: their own role, not the Host's
+pl = json.loads(call("list_plans", tk=dave))
+assert [(p["name"], p["role"]) for p in pl] == [("p1", "viewer")], pl
+assert json.loads(call("get_plan", {"plan": "p1"}, tk=dave))["role"] == "viewer"
+call("edit", {"plan": "p1", "ops": [N(-1, 0, 0)]}, error=True, tk=dave)
+ok("bob's agent reads p1 and is refused its edit; carol's finds no p1; "
+    "dave's, an admin's by a builder's token, is p1's viewer")
+assert len(grep(SL, r"An edit by alice.s agent")) == 3 and len(grep(SL, r"An undo by alice.s agent")) == 3, grep(SL, r"An (edit|undo) by .*")
 print("ok: the agent's calls")
 PY
 python3 -I "$t/mcp.py" "$B" "$tok" "$t" "$CL" "$SL" 3>&3 ||
