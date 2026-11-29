@@ -3293,6 +3293,13 @@ struct Module: public interface::Module, public Interface
 			if(scope == "admin" && (!is_admin(name) || !by.empty()))
 				throw Exception("Only the "+level_name(LV_ADMIN)+
 						" can make an admin token, for itself");
+			// Without an agents app (Hearth: Hello.agents 0) an account's
+			// tokens are the Host's to make, on its Tokens... page; one
+			// made by the account itself would be listed to no one but the
+			// Host, and stand past a reset of its password
+			if(by.empty() && !agents_app() && !is_admin(name))
+				throw Exception("On this server the "+level_name(LV_ADMIN)+
+						" makes agent tokens");
 			if(mine.size() >= AGENTS_A_USER)
 				throw Exception(whose+" "+itos(AGENTS_A_USER)+" agent "
 						"tokens: revoke one first");
