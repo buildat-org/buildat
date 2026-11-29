@@ -56,7 +56,7 @@
 --     own selection moves nothing), Shift+Tab the other way
 --   - **The panel** (left; [KIT_EDITOR_PANELS]): its tabs are the tools,
 --     each tab's body (it scrolls) the tool's options -- Place,
---     Terrain (T), Voxels (V); Box (B), Entities, Items and Sounds, in
+--     Terrain (T), Voxels (N; V is push-to-talk, [VOICE_CHAT]); Box (B), Entities, Items and Sounds, in
 --     two rows
 --     ([KIT_TABS_TWO_ROWS]); the tabs and the 3D camera as the builder
 --     left them in the project, kit.remember ([WB_EDITOR_VIEW_MEMORY]).
@@ -82,7 +82,7 @@
 --     project's named sounds (blip's parameters), each played, edited in
 --     blip's designer (its Save writes it back), copied as new or deleted;
 --     "New sound..." names one and opens the designer
---   - **The voxels tool** (V, or the panel's Voxels; an app
+--   - **The voxels tool** (N, or the panel's Voxels; an app
 --     with solid): a left click places the voxel in hand on the face
 --     pointed at, Shift+left digs the voxel pointed at, each one undo;
 --     walking as play ([KIT_PLAYTEST_TWEAKS]): the left button digs, the
@@ -1640,7 +1640,7 @@ local palette
 -- Terrain, Voxels, Box and Entities (the list) -- each tab's body the
 -- tool's options, in a view that scrolls (NT.view), bounded each frame
 -- above the builders' panel or the screen's foot (NT.fit_panel). A tab
--- chosen is its tool on; a tool on (its key: T, V, B) is its tab; put away
+-- chosen is its tool on; a tool on (its key: T, N, B) is its tab; put away
 -- (Escape, a right click) the panel goes back to Place or Entities,
 -- whichever was last (S.panel_tab)
 -- [KIT_TABS_TWO_ROWS] in two rows, the panel as narrow as its content
@@ -2991,7 +2991,7 @@ function M.pick_voxel(name)
 	palette()
 end
 
--- V or Voxels: the tool on (with the list's first in hand if none is) or
+-- N or Voxels: the tool on (with the list's first in hand if none is) or
 -- away
 function M.toggle_voxels()
 	if S.tool == "voxels" then

@@ -36,6 +36,7 @@
 #include "kit/creatures.h"
 #include "voxel_objects/api.h"
 #include "client_file/api.h"
+#include "voice/api.h"
 #include <Scene.h>
 #include <Image.h>
 #include <MemoryBuffer.h>
@@ -10501,6 +10502,9 @@ struct Module: public interface::Module, public Interface
 			// published game linking to ask is not warned; a driving bot is,
 			// by pub_experimental's own test)
 			"kit/bot param drive", "kit/bot param skill", "kit/bot input ask",
+			// [VOICE_CHAT] voice chat (the same: pub_experimental's own test)
+			"kit/game_rules param voice", "kit/game_rules param voice_channel",
+			"kit/game_rules param voice_range",
 			// a movement's touch bar
 			"touch_axes",
 			// outside the promise: the client's whole module, a movement's
@@ -10538,6 +10542,9 @@ struct Module: public interface::Module, public Interface
 					types.insert(t);
 				if(t == "kit/bot" && v.get("params").get("drive").is_true())
 					types.insert("kit/bot's drive");
+				if(t == "kit/game_rules" &&
+						v.get("params").get("voice").is_true())
+					types.insert("kit/game_rules' voice");
 			}
 			if(v.is_object() || v.is_array())
 				for(json::Iterator it(v); it; ++it)
@@ -26619,6 +26626,7 @@ struct Module: public interface::Module, public Interface
 		send_controls();
 		send_player_params();
 		music_tick();
+		voice_tick(); // [VOICE_CHAT]
 		env_tick();
 		lobby_out_tick();
 		rec_round(); // [KIT_PLAYTEST_REC]
@@ -27525,6 +27533,50 @@ struct Module: public interface::Module, public Interface
 	// none). An entity's t0 is when it went on for anyone, on the round's
 	// clock, so everyone hearing it hears the same bar; nothing plays while
 	// the round is not Running
+	// [VOICE_CHAT] This session's players placed for builtin/voice ten times
+	// a second: their scene's kit/game_rules voice, voice_channel and
+	// voice_range, where they are and look, their team. A room is a scene of
+	// a session: the scene hears only itself. The server's camera and the
+	// agents are in none.
+	std::map<uint64_t, int64_t> m_voice_at;
+	void voice_tick()
+	{
+		const int64_t now = interface::os::time_us();
+		int64_t &at = m_voice_at[m_active];
+		if(now - at < 100000)
+			return;
+		at = now;
+		sv_<voice::Place> places;
+		std::map<ss_, json::Value> rules;
+		for(auto &pp : m_peers){
+			const Peer &p = pp.second;
+			if(p.still || p.name.empty() || !p.account.empty())
+				continue;
+			auto ri = rules.find(p.scene);
+			if(ri == rules.end())
+				ri = rules.emplace(p.scene, game_rules(p.scene)).first;
+			voice::Place v;
+			v.peer = pp.first;
+			v.name = p.name;
+			v.room = itos(m_active)+"/"+p.scene;
+			for(int k = 0; k < 3; k++)
+				v.pos[k] = p.pos[k];
+			auto bi = m_bodies.find(pp.first);
+			if(bi != m_bodies.end())
+				v.yaw = bi->second.look_yaw;
+			const uint64_t team = p.player ? team_of_player(p.player) : 0;
+			v.team = team ? itos(team) : "";
+			v.on = ri->second.get("voice").is_true();
+			v.channel = jstr(ri->second, "voice_channel", "proximity");
+			const json::Value &r = ri->second.get("voice_range");
+			v.range = r.is_number() ? r.as_number() : 20;
+			places.push_back(v);
+		}
+		voice::access(m_server, [&](voice::Interface *i){
+			i->set_places(places);
+		});
+	}
+
 	void music_tick()
 	{
 		MusicSession &ms = m_music[m_active];
@@ -37734,7 +37786,9 @@ struct Module: public interface::Module, public Interface
 				"there are to undo; the game's name (\"<author>/<name>\", "
 				"list_aitta's filter) and its save; session: where you are (the "
 				"main round or your draft); buildat_version: the server's "
-				"Buildat version. main: true reads the main round's state from "
+				"Buildat version; voice_talking: who is talking in voice chat "
+				"now (names; you hear nothing; experimental). main: true reads "
+				"the main round's state from "
 				"your draft. An entity on the app root (every scene's: the "
 				"game-wide rules, a lobby and its screens) has app_root: true. "
 				"scene, ids, type: only those entities (scene \"\": the app "
@@ -42119,6 +42173,13 @@ struct Module: public interface::Module, public Interface
 		s.set("buildat_version", ss_(BUILDAT_VERSION));
 		s.set("running", m_session.running);
 		s.set("scene", p.scene);
+		// [VOICE_CHAT] who is talking now (an agent hears nothing)
+		json::Value talking = json::array();
+		voice::access(m_server, [&](voice::Interface *v){
+			for(const ss_ &n : v->talking())
+				talking.append(n);
+		});
+		s.set("voice_talking", talking);
 		// [KIT_AGENT_VISUALS] its entity (a parent as 0 is)
 		s.set("scene_id", (int64_t)scene_entity(p.scene));
 		// [KIT_SCENE_TREE] each before those under it; under: the scene

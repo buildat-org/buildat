@@ -121,7 +121,7 @@ wait_log 5000 Game settings shown
 delay 1000
 screenshot $t/settings.png
 mouse_pos 550 300
-$(for _ in $(seq 10); do echo "mouse_wheel -1"; done)
+$(for _ in $(seq 12); do echo "mouse_wheel -1"; done)
 # The frames after the input: the list scrolled before the click looks
 delay 500
 click Button "Key bindings..."

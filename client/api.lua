@@ -1916,7 +1916,11 @@ for _, n in ipairs(SHARED_KEY_NAMES) do shared_key_name[n] = true end
 -- The client's own keys and their defaults; the overlay's cannot be
 -- unbound, so the client's trust signal always has a key
 local CLIENT_KEYS = {{"overlay", "F9"}, {"profiler", "F10"},
-	{"fullscreen", "F11"}, {"screenshot", "F12"}}
+	{"fullscreen", "F11"}, {"screenshot", "F12"}, {"voice", "V"}}
+-- [VOICE_CHAT] **The voice key is not kept**: the apps hear it too (Kit's
+-- editor has V), the microphone reads it held (src/lua_bindings/voice.cpp)
+-- while voice_chat is push_to_talk, and no server may claim it or bind it
+local CLIENT_KEY_SHARED = {voice = true}
 local KEY_ID = "^[%w_%.%-/]+$"
 local key_store_cache = nil
 local function key_store_path()
@@ -2039,7 +2043,9 @@ local function declare_keys(app_id, label, actions, served)
 	end
 	local st = key_store_load()
 	local client = {}
-	for _, c in ipairs(CLIENT_KEYS) do client[st.client[c[1]]] = true end
+	for _, c in ipairs(CLIENT_KEYS) do
+		if not CLIENT_KEY_SHARED[c[1]] then client[st.client[c[1]]] = true end
+	end
 	local a = st.apps[app_id]
 	if not a then
 		a = {id = app_id, actions = {}, by_id = {}, overrides = {}}
@@ -2625,6 +2631,23 @@ buildat.safe.synth = {buffer = __buildat_synth_buffer}
 -- from the audio thread (src/lua_bindings/jam.cpp, doc/client_api.txt);
 -- apps reach it through extensions/jam
 buildat.safe.jam = {song = __buildat_jam_song}
+-- [VOICE_CHAT]: the microphone and the speakers' streams
+-- (src/lua_bindings/voice.cpp, doc/client_api.txt); builtin/voice's client
+-- Lua is their one user. poll() hands frames only while served code runs:
+-- a launcher's sandbox, not connected, never hears the microphone
+buildat.safe.voice = {
+	poll = function()
+		if not __buildat_game_storage_dir() then
+			return nil, false
+		end
+		return __buildat_voice_poll()
+	end,
+	play = __buildat_voice_play,
+	stop = __buildat_voice_stop,
+	stats = __buildat_voice_stats,
+	-- The game's voice off: the microphone closed, the streams gone
+	close = function() __buildat_voice_close(true) end,
+}
 -- add_resource_dir(path) and compose_image(args), in the sandbox as they
 -- are (decided 2026-09-13). What they give sandboxed code is "write files
 -- under the cache and make them loadable", which a server can already do

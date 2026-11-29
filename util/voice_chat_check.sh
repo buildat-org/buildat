@@ -1,0 +1,227 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# tier: full
+# cost: ~1.5 min (2026-11-29)
+# covers: builtin/voice/voice.cpp builtin/voice/client_lua/module.lua src/lua_bindings/voice.cpp builtin/kit/types/game_rules.lua
+# [VOICE_CHAT] Voice chat on a fresh Workbench project, three clients, no
+# microphone and no speakers: a talker's microphone is a test tone
+# (BUILDAT_VOICE_TEST_SOURCE), each client logs what it decodes
+# (BUILDAT_VOICE_TEST_SINK: frames, frequency, level, gain, pan) and
+# SDL's audio is the dummy driver.
+# kitboss (the admin, open mic, 440 Hz) places 3 kit/game_rules (voice on,
+# range 12), 4 a players' spawner, 5 kit/team Red, 6 a "Join red" button,
+# 7 kit/controls with a free pointer. kitbob (the defaults: listen, his
+# microphone never opened) joins on the spawner; it moves 60 m away and
+# kitcat (open mic, 660 Hz) joins there.
+#  1. proximity: kitbob, 6 m from kitboss, hears 440 Hz at less than full;
+#     kitcat hears nothing, and nobody hears kitcat
+#  2. team: kitboss and kitcat join Red: kitcat hears him across 60 m,
+#     kitbob nothing
+#  3. global: kitbob hears both; kitbob's moderator mute is refused
+#  4. kitboss mutes kitcat for everyone: kitbob stops hearing her
+#  5. kitbob mutes kitboss for himself: the server stops sending him
+# Then the server's counts line: the bandwidth a talker, and the latency
+# from capture to decode (the test source's capture times).
+#   util/voice_chat_check.sh
+set -u
+. "$(dirname "$0")/check_lib.sh"
+here=$(cd "$(dirname "$0")/.." && pwd)
+[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
+if check_pgrep buildat_server >/dev/null || check_pgrep buildat >/dev/null; then
+	skip "a buildat server or client is already running"
+fi
+check_tmp voice_chat; t=$CHECK_TMP
+cd "$here/Build"
+export BUILDAT_WORKBENCH_PROJECT=world BUILDAT_WORKBENCH_STONE=1
+export BUILDAT_JOIN_PASSWORD=checkpass12 BUILDAT_JOIN_CREATE=1
+export SDL_AUDIODRIVER=dummy BUILDAT_VOICE_TEST_SINK=1
+start_server "$t/srv.log" "Listening at" 300 auto \
+	bin/buildat_server -m ../apps/workbench -D "$t/user" -l 3 ||
+	fail "the server did not come up ($t/srv.log)"
+CHECK_PIDS+=($SERVER_PID)
+wait_for_log "$t/srv.log" "setup code [A-Z0-9]+" 30
+code=$(grep -aoP 'setup code \K[A-Z0-9]+' "$t/srv.log" | head -1)
+[ -n "$code" ] || fail "no setup code ($t/srv.log)"
+
+# client <name> [-o ...]: a client driven through the fifo $t/<name>.cmd
+client()
+{
+	local n=$1
+	shift
+	mkfifo "$t/$n.cmd"
+	sleep 900 > "$t/$n.cmd" &
+	CHECK_PIDS+=($!)
+	env BUILDAT_JOIN_NAME=kit$n bin/buildat -C "$t/cc_$n" -D "$t/cu_$n" \
+		-s localhost:$SERVER_PORT -w 640x400 -l 3 -o sound_mute=1 "$@" -c - \
+		< "$t/$n.cmd" > "$t/$n.log" 2>&1 &
+	CHECK_PIDS+=($!)
+	wait_for_log "$t/$n.log" "Joined as kit$n" 120 ||
+		fail "$n did not join ($t/$n.log, $t/srv.log)"
+}
+say() { echo "$2" > "$t/$1.cmd"; }
+need() # <log> <regex> <seconds> <what>
+{
+	wait_for_log "$1" "$2" "$3" || fail "$4: no \"$2\" in $1"
+}
+lines() { grep -acE "$2" "$1" 2>/dev/null; }
+# Until <log> has <n> lines matching <regex>
+await_n() # <log> <regex> <n> <seconds> <what>
+{
+	local i
+	for i in $(seq $(($4 * 5))); do
+		[ "$(lines "$1" "$2")" -ge "$3" ] && return 0
+		sleep 0.2
+	done
+	fail "$5: no $3 lines \"$2\" in $1"
+}
+n=0
+edit()
+{
+	n=$((n + 1))
+	say boss "event kit_edit $1"
+	await_n "$t/boss.log" "entities, $n to undo" 1 10 "edit $n ($1)"
+}
+set_p() { edit "{\"op\": \"set\", \"id\": $1, \"comp\": 0, \"param\": \"$2\", \"value\": $3}"; }
+# The sink's 1 s lines of <speaker> in <name>'s log
+heard() { grep -a "voice sink: kit$2 (" "$t/$1.log"; }
+hz_ok() # <line> <hz>: within 5 %
+{
+	local f
+	f=$(echo "$1" | grep -oP '[0-9]+(?= Hz)')
+	[ -n "$f" ] && [ "$f" -ge $(($2 * 95 / 100)) ] && [ "$f" -le $(($2 * 105 / 100)) ]
+}
+
+BUILDAT_VOICE_TEST_SOURCE=tone:440 BUILDAT_JOIN_CODE=$code \
+	BUILDAT_JOIN_ADMIN="setting open_registration on" \
+	client boss -o voice_chat=open_mic
+say boss 'wait_log_any 30000 server window: the page ntfy'
+say boss 'frames 3'
+say boss 'click Button "Don*"'
+need "$t/boss.log" "kit editor: edit rights: yes" 60 "kitboss"
+say boss 'event kit_edit {"op": "mode", "on": true}'
+need "$t/boss.log" "kit editor: edit mode on" 10 "kitboss"
+# Before anyone has voice, nothing is placed in it
+edit '{"op": "place", "type": "kit/game_rules", "pos": [0, 1, 0]}'
+edit '{"op": "place", "type": "kit/spawner", "pos": [0, 1, 0]}'
+set_p 4 players true
+edit '{"op": "place", "type": "kit/team", "pos": [3, 1, 3]}'
+edit '{"op": "place", "type": "kit/ui_button", "pos": [4, 1, 3]}'
+set_p 6 label '"Join red"'
+edit '{"op": "link", "id": 6, "comp": 0, "output": "pressed", "to": 5, "input": "join"}'
+edit '{"op": "place", "type": "kit/controls", "pos": [5, 1, 3]}'
+set_p 7 pointer '"cursor"'
+grep -aq "voice: on" "$t/boss.log" && fail "voice on before kit/game_rules' voice ($t/boss.log)"
+set_p 3 voice true
+set_p 3 voice_range 12
+need "$t/boss.log" "voice: on, proximity, range 12" 10 "game_rules' voice reaching the client"
+
+client bob
+need "$t/bob.log" "player physics enabled" 60 "kitbob"
+need "$t/bob.log" "voice: on, proximity, range 12" 20 "kitbob in voice"
+edit '{"op": "move", "id": 4, "pos": [60, 1, 0]}'
+BUILDAT_VOICE_TEST_SOURCE=tone:660 client cat -o voice_chat=open_mic
+need "$t/cat.log" "player physics enabled" 60 "kitcat"
+need "$t/cat.log" "voice: on, proximity, range 12" 20 "kitcat in voice"
+say boss 'event kit_edit {"op": "walk_here", "pos": [6, 1, 0]}'
+need "$t/srv.log" "kitboss walks here" 10 "kitboss's walk"
+
+# 1. Proximity
+mark=$(heard bob boss | wc -l)
+await_n "$t/bob.log" "voice sink: kitboss \(" $((mark + 3)) 20 "1: kitbob hearing kitboss"
+l=$(heard bob boss | tail -1)
+echo "1: kitbob: $l"
+hz_ok "$l" 440 || fail "1: kitbob does not hear 440 Hz: $l"
+g=$(echo "$l" | grep -oP 'gain \K[0-9.]+')
+awk -v g="$g" 'BEGIN { exit !(g > 0.3 && g < 0.95) }' ||
+	fail "1: kitboss 6 m away at gain $g, not between full and none"
+[ -z "$(heard cat boss)" ] || fail "1: kitcat, 60 m away, hears kitboss ($t/cat.log)"
+[ -z "$(heard bob cat)$(heard boss cat)" ] || fail "1: kitcat heard 60 m away"
+
+# 2. Team: Red's two hear each other across the 60 m, kitbob nothing
+say boss 'event kit_edit {"op": "try", "id": 5, "input": "join", "value": null}'
+need "$t/srv.log" "kitboss joins team Red" 10 "2: kitboss's join"
+say cat 'click Button "Join red"'
+need "$t/srv.log" "kitcat joins team Red" 20 "2: kitcat's join"
+set_p 3 voice_channel '"team"'
+need "$t/bob.log" "voice: on, team, range 12" 10 "2: the team channel"
+bob0=$(heard bob boss | wc -l)
+await_n "$t/cat.log" "voice sink: kitboss \(" 3 20 "2: kitcat hearing kitboss"
+await_n "$t/boss.log" "voice sink: kitcat \(" 3 20 "2: kitboss hearing kitcat"
+l=$(heard cat boss | tail -1)
+echo "2: kitcat: $l"
+hz_ok "$l" 440 || fail "2: kitcat does not hear 440 Hz: $l"
+echo "$l" | grep -q "gain 1.00" || fail "2: a team's voice not at full: $l"
+[ "$(heard bob boss | wc -l)" -le $((bob0 + 1)) ] ||
+	fail "2: kitbob, in no team, hears Red's kitboss"
+[ -z "$(heard bob cat)" ] || fail "2: kitbob hears Red's kitcat"
+
+# 3. Global; a player's moderator mute refused
+set_p 3 voice_channel '"global"'
+need "$t/bob.log" "voice: on, global, range 12" 10 "3: the global channel"
+say bob 'event voice admin_mute kitboss'
+await_n "$t/bob.log" "voice sink: kitcat \(" 3 20 "3: kitbob hearing kitcat"
+l=$(heard bob cat | tail -1)
+echo "3: kitbob: $l"
+hz_ok "$l" 660 || fail "3: kitbob does not hear 660 Hz: $l"
+mark=$(heard bob boss | wc -l)
+await_n "$t/bob.log" "voice sink: kitboss \(" $((mark + 2)) 20 "3: kitbob hearing kitboss"
+grep -aq "kitbob mutes" "$t/srv.log" && fail "3: kitbob, no moderator, muted someone"
+heard bob boss | tail -1 | grep -q "gain 1.00" || fail "3: global not at full"
+
+# 4. A moderator's mute
+say boss 'event voice admin_mute kitcat'
+need "$t/srv.log" "voice: kitboss mutes kitcat" 10 "4: the admin's mute"
+need "$t/cat.log" "muted by a moderator" 10 "4: kitcat told"
+cat0=$(heard bob cat | wc -l)
+mark=$(heard bob boss | wc -l)
+await_n "$t/bob.log" "voice sink: kitboss \(" $((mark + 3)) 20 "4: kitbob hearing kitboss on"
+[ "$(heard bob cat | wc -l)" -le $((cat0 + 1)) ] ||
+	fail "4: kitbob hears kitcat after her mute ($t/bob.log)"
+
+# 5. kitbob's own mute of kitboss: no more sent to him
+say bob 'event voice mute kitboss'
+need "$t/bob.log" "voice: kitboss muted here" 10 "5: kitbob's mute"
+bob0=$(heard bob boss | wc -l)
+mark=$(heard cat boss | wc -l)
+await_n "$t/cat.log" "voice sink: kitboss \(" $((mark + 3)) 20 "5: kitcat hearing kitboss on"
+[ "$(heard bob boss | wc -l)" -le $((bob0 + 1)) ] ||
+	fail "5: kitbob hears kitboss after muting him"
+
+# The counts: a line each 10 s
+need "$t/srv.log" "voice: [0-9]+ s: .*kbit/s a talker" 20 "the server's counts"
+grep -a "voice: [0-9]* s: " "$t/srv.log" | sed 's/^.*voice *: /  server: /'
+for p in boss bob cat; do say $p quit; done
+for i in $(seq 50); do
+	pgrep -f "[b]in/buildat -C $t/cc_" >/dev/null || break
+	sleep 0.2
+done
+kill -INT "$SERVER_PID" 2>/dev/null
+wait "$SERVER_PID" 2>/dev/null
+
+# kitbob's microphone: never opened, said so
+grep -aq "voice: the microphone stays closed: voice_chat is listen" "$t/bob.log" ||
+	fail "kitbob (the defaults) did not say his microphone stays closed"
+grep -aq "microphone opened" "$t/bob.log" && fail "kitbob's microphone opened"
+grep -aq "microphone opened (the test source tone:440)" "$t/boss.log" ||
+	fail "kitboss's test source did not open"
+grep -a "voice test: the codec" "$t/boss.log" | sed 's/^.*voice *: /  client: /'
+# Latency: a frame's capture (its last sample) to its decode, same clock
+python3 -I - "$t/boss.log" "$t/bob.log" "$t/cat.log" <<'EOF' || fail "latency"
+import re, sys
+cap = {}
+for m in re.finditer(r"voice test: frame (\d+) captured at (\d+) us", open(sys.argv[1], errors="replace").read()):
+	cap[int(m.group(1))] = int(m.group(2))
+d = []
+for f in sys.argv[2:]:
+	for m in re.finditer(r"voice sink: frame (\d+) from kitboss arrived at (\d+) us", open(f, errors="replace").read()):
+		s = int(m.group(1))
+		if s in cap:
+			d.append((int(m.group(2)) - cap[s]) / 1000.0)
+if not d:
+	print("no frame matched"); sys.exit(1)
+d.sort()
+print("latency, capture to decode: %d frames, median %.1f ms, max %.1f ms (playback adds the 80 ms buffer)" % (len(d), d[len(d) // 2], d[-1]))
+sys.exit(0 if d[len(d) // 2] < 200 else 1)
+EOF
+echo "PASS: voice chat: proximity, team and global channels, a moderator's and a player's mutes, the defaults' microphone closed"
+# vim: set noet ts=4 sw=4:

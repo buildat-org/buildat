@@ -457,6 +457,15 @@ bool parse_preference_options(const ss_ &s, Options *opt, ss_ *error)
 			opt->graphics.web_address_bar = value;
 			continue;
 		}
+		if(key == "voice_chat"){
+			if(value != "off" && value != "listen" && value != "push_to_talk" &&
+					value != "open_mic"){
+				*error = "voice_chat: off, listen, push_to_talk or open_mic";
+				return false;
+			}
+			opt->voice_chat = value;
+			continue;
+		}
 		if(key == "lighting"){
 			if(value != "auto" && value != "game" && value != "cartoon"){
 				*error = "lighting: auto, game or cartoon";
@@ -899,6 +908,7 @@ static bool load_preferences(int desk_w, int desk_h, app::Options *opt)
 	const json::Value &jck = o.get("cache_keep");
 	const json::Value &jcp = o.get("cache_per_server");
 	const json::Value &jlt = o.get("lighting");
+	const json::Value &jvc = o.get("voice_chat");
 	// Through the same parser as -o, so that the range checks are written
 	// once and a hand-edited file is refused the same way a flag is
 	ss_ items;
@@ -982,6 +992,8 @@ static bool load_preferences(int desk_w, int desk_h, app::Options *opt)
 				jwa.as_string();
 	if(jlt.is_string() && !jlt.as_string().empty())
 		items += ss_()+(items.empty()?"":",")+"lighting="+jlt.as_string();
+	if(jvc.is_string())
+		items += ss_()+(items.empty()?"":",")+"voice_chat="+jvc.as_string();
 	if(jso.is_string())
 		items += ss_()+(items.empty()?"":",")+"screen_orientation="+
 				jso.as_string();
@@ -1168,6 +1180,7 @@ static void save_preferences(const app::Options &opt)
 	o.set("cache_per_server", opt.cache_per_server);
 	if(!opt.lighting.empty())
 		o.set("lighting", opt.lighting);
+	o.set("voice_chat", opt.voice_chat);
 	if(!opt.fov.empty()){
 		json::Value f = json::object();
 		for(auto &kv : opt.fov)
@@ -1982,6 +1995,7 @@ struct CApp: public App, public magic::Application
 					&m_options, &err))
 				throw AppStartupError("-o: "+err);
 		}
+		lua_bindings::voice_set_mode(app::voice_mode(m_options.voice_chat));
 		// [LAN_DISCOVERY]: a launcher listens from the client's start,
 		// so one built in its first frames (launch_world's floor) has
 		// heard the 2 s announcements by then: the window takes ~2 s.
@@ -2179,6 +2193,7 @@ struct CApp: public App, public magic::Application
 	{
 		int r = magic::Application::Run();
 		// Before the Lua state's close, which is the Context's
+		lua_bindings::voice_close("the client stops");
 		lua_bindings::release_held_refs(true);
 		if(m_command_seq_failed)
 			return 1;
@@ -3934,6 +3949,7 @@ struct CApp: public App, public magic::Application
 				m_options.music_volume_db != before.music_volume_db ||
 				m_options.sound_mute != before.sound_mute)
 			apply_sound_preferences();
+		lua_bindings::voice_set_mode(app::voice_mode(m_options.voice_chat));
 		if(m_options.lan_discovery)
 			lan_listen();
 		// The client's own level at once; the server's on its next start.

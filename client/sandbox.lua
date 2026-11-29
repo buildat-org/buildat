@@ -241,6 +241,8 @@ end
 -- replaces it by name.
 function __buildat_reset_sandbox()
 	__buildat_reset_packet_subs()
+	-- [VOICE_CHAT] the microphone closed with the connection
+	__buildat_voice_close()
 	-- The join's loading screen, if it is still up ([JOIN_STRIPES])
 	local ui_utils = __buildat_loaded_extension("ui_utils")
 	if ui_utils then

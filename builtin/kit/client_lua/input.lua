@@ -85,7 +85,7 @@ local KIT_KEYS = {
 	{id = "duplicate", label = "Editor: duplicate, with Ctrl", default = "D"},
 	{id = "delete", label = "Editor: delete", default = "Delete"},
 	{id = "terrain", label = "Editor: the terrain brush", default = "T"},
-	{id = "voxels", label = "Editor: the voxel brush", default = "V"},
+	{id = "voxels", label = "Editor: the voxel brush", default = "N"},
 	{id = "box", label = "Editor: the box", default = "B"},
 	{id = "smaller", label = "Editor: a smaller brush (Shift: weaker)",
 		default = "["},

@@ -603,6 +603,7 @@ if(BUILD_CLIENT)
 		src/lua_bindings/replicate.cpp
 		src/lua_bindings/synth.cpp
 		src/lua_bindings/jam.cpp
+		src/lua_bindings/voice.cpp
 		src/lua_bindings/wasm.cpp
 		src/wasm/engine.cpp
 		# [WASM_MAIN_WEB_PATHS] a serverless app's .wasm (app::serverless_wasms)

@@ -415,6 +415,8 @@ function __buildat_apply_client_keys(names)
 	end
 	overlay_key = codes.overlay ~= 0 and codes.overlay or KEY_F9
 	__buildat_set_client_keys(codes.profiler, codes.fullscreen, codes.screenshot)
+	-- [VOICE_CHAT] not kept: the apps hear it too
+	__buildat_voice_set_key(code(names.voice))
 end
 __buildat_apply_client_keys(__buildat_client_key_names())
 

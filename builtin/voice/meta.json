@@ -1,0 +1,9 @@
+{
+	"web": true,
+	"dependencies": [
+		{"module": "network"},
+		{"module": "storage"},
+		{"module": "client_lua"},
+		{"module": "accounts", "optional": true}
+	]
+}
