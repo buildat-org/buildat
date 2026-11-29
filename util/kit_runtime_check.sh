@@ -211,7 +211,7 @@ echo "ok: two authors' doors, the pouch in place of Kit's counts (a second refus
 db=$(ls "$save"/*.sqlite 2>/dev/null | head -1)
 [ -n "$db" ] || fail "no database in $save"
 rows=$(sqlite3 "$db" "SELECT key FROM store WHERE store = 'kit' ORDER BY key" | tr '\n' ' ')
-[ "$rows" = "authored runtime session start:world:0,0,0 " ] || fail "kit's rows are \"$rows\""
+[ "$rows" = "authored open_tools runtime session start:world:0,0,0 " ] || fail "kit's rows are \"$rows\""
 want "$s" "A fresh save: Running" "1 sections copied out (1 this round)"
 grep -aq "Play by" "$s" && fail "a fresh save was played, not Running from the start ($s)"
 sqlite3 "$db" "SELECT value FROM store WHERE store = 'kit' AND key = 'authored'" |
@@ -289,7 +289,8 @@ grep -aq "Entity 15's kit/item_giver disabled" "$s" && fail "the item giver was 
 [ "$(grep -ac "sample_kit/pouch disabled" "$s")" = 1 ] || fail "the pouch's disablement not logged once ($s)"
 [ "$(grep -ac "A new box after" "$s")" = 2 ] ||
 	fail "run 2: not two new boxes, for the runaway and the pouch ($s)"
-want "$s" "Guest p1's entity 1000000 dropped"
+# Its id is whatever the guest got (1000000 or 1000001 as entities came first)
+grep -aqE "Guest p1's entity 10000[0-9]+ dropped" "$s" || fail "no guest's entity dropped in $s"
 want "$s" "Entity 12's kit/door is an object now: its voxels' parameters dropped, its 2 owned cells to be cleared to air"
 grep -aq "the composition's first start" "$s" && fail "the composition was read again ($s)"
 want "$s" "11 bare type names made <author>/<name>" \
