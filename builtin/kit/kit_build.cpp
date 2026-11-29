@@ -1504,8 +1504,9 @@ namespace kit {
 		const size_t peer = packet.sender;
 		json::Value a = json::object();
 		const ss_ why = add_scene_data(peer, packet.data, a);
-		log_i(MODULE, "A scene by peer %zu %s: %s", peer, why.empty() ?
-				"added" : "refused", cs(why.empty() ? jstr(a, "what") : why));
+		if(why.empty() || peer_logs(peer))
+			log_i(MODULE, "A scene by peer %zu %s: %s", peer, why.empty() ?
+					"added" : "refused", cs(why.empty() ? jstr(a, "what") : why));
 		a.set("ok", why.empty());
 		if(!why.empty())
 			a.set("why", why);
@@ -10693,8 +10694,9 @@ namespace kit {
 		const ss_ op = j.is_object() ? jstr(j, "op").substr(0, 16) : "";
 		m_edit_op = op;
 		auto refuse = [&](const ss_ &why){
-			log_i(MODULE, "An edit (%s) by peer %zu refused: %s",
-					op.empty() ? "?" : cs(op), peer, cs(why));
+			if(peer_logs(peer))
+				log_i(MODULE, "An edit (%s) by peer %zu refused: %s",
+						op.empty() ? "?" : cs(op), peer, cs(why));
 			network::access(m_server, [&](network::Interface *inetwork){
 				inetwork->send(peer, "kit:edit_refused", (op.empty() ? "?" :
 						op)+": "+why);

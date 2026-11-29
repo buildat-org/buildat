@@ -100,6 +100,8 @@ namespace kit {
 		for(const ss_ kind : {"use", "edit"})
 			sub<network::Packet>(m_server, "network:packet_received/kit:"+kind,
 					[this, kind](const network::Packet &p){
+				if(kind == "edit" && !edit_allowed(p.sender))
+					return;
 				m_server->emit_event_after_queued(interface::Event(
 						"kit:"+kind+"_through", new network::Packet(p)));
 			});
@@ -4894,7 +4896,8 @@ namespace kit {
 	{
 		const size_t peer = packet.sender;
 		auto refuse = [&](const ss_ &why){
-			log_i(MODULE, "A texture by peer %zu refused: %s", peer, cs(why));
+			if(peer_logs(peer))
+				log_i(MODULE, "A texture by peer %zu refused: %s", peer, cs(why));
 			network::access(m_server, [&](network::Interface *inetwork){
 				inetwork->send(peer, "kit:edit_refused", "texture: "+why);
 			});
@@ -5447,8 +5450,9 @@ namespace kit {
 		a.set("ok", ok);
 		if(!ok || op != "get")
 			a.set(ok ? "what" : "why", ok ? what : why);
-		log_i(MODULE, "A type %s (%s) by peer %zu %s%s", cs(op.empty() ? "?" :
-				op), cs(name), peer, ok ? "done" : "refused: ", cs(ok ? "" : why));
+		if(ok || peer_logs(peer))
+			log_i(MODULE, "A type %s (%s) by peer %zu %s%s", cs(op.empty() ? "?" :
+					op), cs(name), peer, ok ? "done" : "refused: ", cs(ok ? "" : why));
 		network::access(m_server, [&](network::Interface *inetwork){
 			inetwork->send(peer, "kit:type", a.stringify());
 		});
@@ -5494,8 +5498,9 @@ namespace kit {
 	{
 		const size_t peer = packet.sender;
 		auto answer = [&](bool ok, const ss_ &s){
-			log_i(MODULE, "A package by peer %zu %s: %s", peer,
-					ok ? "taken" : "refused", cs(s));
+			if(ok || peer_logs(peer))
+				log_i(MODULE, "A package by peer %zu %s: %s", peer,
+						ok ? "taken" : "refused", cs(s));
 			json::Value a = json::object();
 			a.set("ok", ok);
 			a.set(ok ? "what" : "why", s);
@@ -6105,14 +6110,17 @@ namespace kit {
 			why = "no op \""+op.substr(0, 32)+"\"";
 		}
 		if(!why.empty()){
-			log_i(MODULE, "Publishing: %s by %s refused: %s", cs(op), cs(by),
-					cs(why));
+			if(peer_logs(peer))
+				log_i(MODULE, "Publishing: %s by %s refused: %s",
+						cs(op.substr(0, 32)), cs(by), cs(why));
 			json::Value a = json::object();
 			a.set("why", why);
 			network::access(m_server, [&](network::Interface *inetwork){
 				inetwork->send(peer, "kit:publishing_refused", a.stringify());
 			});
-			if(op == "get")
+			// (the page again after an admin's or a builder's refusal; a
+			// player who is neither gets none)
+			if(op == "get" || (!admin && !can_edit(peer)))
 				return;
 		}
 		m_pub_open.insert(peer);

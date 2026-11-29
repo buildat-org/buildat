@@ -3173,6 +3173,27 @@ struct Module: public interface::Module, public Interface
 	static const int PART_FAILS_A_MINUTE = 10;
 	std::map<size_t, std::pair<int64_t, int>> m_part_fails;
 	void on_part_failed(const network::Packet &packet);
+
+	// [SECURITY_RUN_8] A line a peer's packet logs before any budget of
+	// theirs is spent (a refusal of rights, the pause menu's flag), any
+	// peer's, logged in or not: PEER_LOGS a second a peer, the rest counted
+	// and their number logged at the first line of a later second.
+	// simplified: a peer that stops sending leaves its last count unsaid
+	static const int PEER_LOGS = 20;
+	struct PeerLog {
+		int64_t since = 0;
+		int n = 0;
+		size_t dropped = 0;
+	};
+	std::map<size_t, PeerLog> m_peer_logs;
+	bool peer_logs(size_t peer);
+	// [SECURITY_RUN_8] A peer's kit:edit packets, any peer's (an editor's
+	// client sends a few a second, a drag 30): EDIT_RATE a second, EDIT_BURST
+	// at once, the excess dropped unsaid before it is read. An agent's edits
+	// (agent_edit()) are not packets
+	static constexpr double EDIT_RATE = 100, EDIT_BURST = 200;
+	std::map<size_t, std::pair<double, int64_t>> m_edit_tokens;
+	bool edit_allowed(size_t peer);
 	void send_log(size_t peer);
 	void send_debug();
 	size_t peer_of(const ss_ &name, const ss_ &scene);

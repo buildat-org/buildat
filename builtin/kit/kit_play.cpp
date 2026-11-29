@@ -2489,6 +2489,43 @@ namespace kit {
 		rec_error(peer, "client_part", e->first, type, handler, err);
 	}
 
+	bool Module::peer_logs(size_t peer)
+	{
+		PeerLog &l = m_peer_logs[peer];
+		const int64_t now = interface::os::time_us();
+		if(now - l.since >= 1000000){
+			if(l.dropped)
+				log_i(MODULE, "Peer %zu: %zu more lines in a second not logged",
+						peer, l.dropped);
+			l.since = now;
+			l.n = 0;
+			l.dropped = 0;
+		}
+		if(l.n < PEER_LOGS){
+			l.n++;
+			return true;
+		}
+		l.dropped++;
+		return false;
+	}
+
+	bool Module::edit_allowed(size_t peer)
+	{
+		const int64_t now = interface::os::time_us();
+		auto it = m_edit_tokens.find(peer);
+		if(it == m_edit_tokens.end())
+			it = m_edit_tokens.insert(std::make_pair(peer,
+					std::make_pair(EDIT_BURST, now))).first;
+		auto &b = it->second;
+		b.first = std::min(EDIT_BURST, b.first + (now - b.second) * 1e-6 *
+				EDIT_RATE);
+		b.second = now;
+		if(b.first < 1)
+			return false;
+		b.first -= 1;
+		return true;
+	}
+
 	// The log of the entity a builder has selected, to them: whole as they
 	// select it, then as it grows
 	void Module::send_log(size_t peer)
@@ -10280,8 +10317,9 @@ namespace kit {
 				(!open && packet.data != "closed"))
 			return;
 		pi->second.menu = open;
-		log_i(MODULE, "[KIT_PAUSE_ALONE] %s's pause menu %s", cs(pi->second.name),
-				open ? "open" : "closed");
+		if(peer_logs(packet.sender))
+			log_i(MODULE, "[KIT_PAUSE_ALONE] %s's pause menu %s",
+					cs(pi->second.name), open ? "open" : "closed");
 	}
 
 	void Module::pause_tick()
@@ -15116,6 +15154,8 @@ namespace kit {
 		}
 		m_local_peers.erase(old.info.id);
 		m_part_fails.erase(old.info.id);
+		m_peer_logs.erase(old.info.id);
+		m_edit_tokens.erase(old.info.id);
 		m_watches.erase(old.info.id);
 		m_pub_open.erase(old.info.id);
 		// [KIT_SESSIONS_1] from their session's round; a guest's entity
