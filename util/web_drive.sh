@@ -120,11 +120,13 @@ case "$browser" in
 			gl="--use-angle=gl-egl"
 		fi
 		chrome_tmp=$(mktemp -d /tmp/buildat_chrome.XXXXXX)
+		# WEB_DRIVE_CHROME_ARGS: more of Chrome's flags, split at spaces
+		# (voice_chat_check's fake microphone)
 		TMPDIR=$chrome_tmp __EGL_VENDOR_LIBRARY_FILENAMES=$mesa \
 		setsid "${CHROME:-google-chrome}" --headless=new --mute-audio \
 				--remote-debugging-port="$bport" --user-data-dir="$out/profile" \
 				--use-gl=angle $gl \
-				--disable-default-apps \
+				--disable-default-apps ${WEB_DRIVE_CHROME_ARGS:-} \
 				--window-size=1200,800 about:blank > "$out/browser.log" 2>&1 &
 		pids+=($!)
 		ready="DevTools listening" ;;

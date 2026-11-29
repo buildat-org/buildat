@@ -238,6 +238,10 @@ struct State
 	std::atomic<int> mode{MODE_LISTEN};
 	int key = KEY_V;
 	bool said_closed = false;
+	// Push to talk: the key read down last frame; why this press is not
+	// talk (nullptr: it is), kept until the key is up
+	bool key_was_down = false;
+	const char *ignored = nullptr;
 	// The microphone: SDL's device, or the test source
 	SDL_AudioDeviceID dev = 0;
 	bool open = false;
@@ -385,17 +389,32 @@ static Context* context_of(lua_State *L)
 }
 
 // The voice key held, not typing into a field and without Ctrl (Kit's
-// editor pastes with Ctrl+V)
+// editor pastes with Ctrl+V). A press that was either is none until the
+// key is up: Ctrl let go before the V of a paste does not talk.
 static bool key_held(lua_State *L)
 {
 	Context *c = context_of(L);
 	Input *in = c ? c->GetSubsystem<Input>() : nullptr;
-	if(!in || g.key <= 0 || !in->GetKeyDown(g.key) ||
-			in->GetQualifierDown(QUAL_CTRL))
+	const bool down = in && g.key > 0 && in->GetKeyDown(g.key);
+	if(!down){
+		if(g.key_was_down)
+			log_i(MODULE, "voice: the voice key up, %lld frames sent",
+					(long long)g.sent);
+		g.key_was_down = false;
+		g.ignored = nullptr;
+		return false;
+	}
+	g.key_was_down = true;
+	if(g.ignored)
 		return false;
 	UI *ui = c->GetSubsystem<UI>();
 	UIElement *f = ui ? ui->GetFocusElement() : nullptr;
-	return !(f && f->GetType() == LineEdit::GetTypeStatic());
+	g.ignored = in->GetQualifierDown(QUAL_CTRL) ? "Ctrl held" :
+			f && f->IsInstanceOf<LineEdit>() ? "a text field has the keys" :
+			nullptr;
+	if(g.ignored)
+		log_i(MODULE, "voice: the voice key ignored: %s", g.ignored);
+	return !g.ignored;
 }
 
 // poll() -> {frame, ...} or nil, talking: what was said since the last
@@ -416,6 +435,11 @@ static int l_poll(lua_State *L)
 		return 2;
 	}
 	const bool held = mode == MODE_PTT && key_held(L);
+	if(mode == MODE_PTT && !g.open && !held && !g.said_closed){
+		g.said_closed = true;
+		log_i(MODULE, "voice: push to talk: the microphone opens at the "
+				"first press of the voice key");
+	}
 	if(!g.open && (mode == MODE_OPEN || held) && !open_capture()){
 		// Not again: the user's preference is to talk, the device is not
 		// there; a change of the preference tries again
@@ -632,6 +656,8 @@ void voice_close(const char *why)
 	g.speakers.clear();
 	g.scene.Reset();
 	g.said_closed = false;
+	g.key_was_down = false;
+	g.ignored = nullptr;
 	g.seq = 0;
 }
 

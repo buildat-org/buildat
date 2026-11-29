@@ -459,5 +459,55 @@ Safe.SubscribeToEvent("Update", function(_, event_data)
 	end
 end)
 
+-- **The microphone's own marker** ([VOICE_CHAT] privacy): any served code
+-- can call buildat.safe.voice.poll(), and voice_chat is the user's for
+-- every server, so what tells the user a server hears them is drawn here,
+-- where no script reaches it (raw elements under a hidden name, over
+-- anything a script draws): "Microphone: sending to <server>" at the
+-- bottom right while frames go (push to talk held, open mic loud enough),
+-- and with open mic "Microphone open: <server>" while the device is.
+-- simplified: on the web the page is the server's ([WEB_ID_TRUST]), so
+-- there the browser's own recording mark is what vouches; this is drawn
+-- the same
+local mic = nil
+local mic_said = "hidden"
+add_global_event_handler("Update", "__buildat_voice_indicator", function()
+	local s = __buildat_voice_stats()
+	local to = tostring(__buildat_server_address() or "this game")
+	local say = s.talking and "sending to " .. to or
+			(s.open and s.mode == "open_mic") and "open, " .. to or "hidden"
+	if mic then
+		-- A script's Menu popup is drawn in the modal root, over the root:
+		-- while one is there, so is the marker. Never there alone, which
+		-- would leave the root's elements no input.
+		local modal = ui:GetRootModalElement()
+		local inside = mic:GetParent() == modal
+		local others = modal:GetNumChildren() - (inside and 1 or 0)
+		local want = mic.visible and others > 0
+		if want ~= inside then
+			mic:SetParent(want and modal or ui.root)
+		end
+	end
+	if say == mic_said then
+		return
+	end
+	mic_said = say
+	log:info("voice: the microphone marker: " .. say)
+	if not mic then
+		mic = ui.root:CreateChild("BorderImage")
+		mic:SetName("__trusted_hidden_voice_mic")
+		mic.defaultStyle = cache:GetResource("XMLFile", "own:ui_utils/res/style.xml")
+		mic.priority = 2002
+		mic:SetLayout(LM_HORIZONTAL, 0, IntRect(8, 4, 8, 4))
+		mic:SetAlignment(HA_RIGHT, VA_BOTTOM)
+		mic:SetPosition(-8, -8)
+		mic:CreateChild("Text"):SetStyleAuto()
+	end
+	mic.visible = say ~= "hidden"
+	mic.color = s.talking and Color(0.7, 0.1, 0.1, 0.9) or Color(0.4, 0.3, 0.1, 0.9)
+	mic:GetChild(0).text = s.talking and "Microphone: sending to " .. to or
+			"Microphone open: " .. to
+end)
+
 return {trust_color = trust_color, trust_code_text = trust_code_text}
 -- vim: set noet ts=4 sw=4:

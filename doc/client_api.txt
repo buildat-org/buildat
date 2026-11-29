@@ -1517,12 +1517,15 @@ buildat.voice; an app places its players for builtin/voice on the server
 (builtin/voice/api.h) and needs nothing here. Under the preference
 voice_chat (off, listen: the default, push_to_talk, open_mic) the client
 opens the microphone only for push_to_talk (at the first press of the
-client key "voice", V) or open_mic, and only while connected to a server
-whose game has voice on.
+client key "voice", V) or open_mic, and only while connected (any served
+code that calls poll(), builtin/voice's when the game has voice on). The
+client's own overlay shows "Microphone: sending to <server>" while frames
+go, and with open_mic "Microphone open: <server>" while the device is.
 buildat.voice.poll() -> frames or nil, talking
 - The frames taken since the last call (each a voice:up payload: IMA
   ADPCM, 16 kHz, 40 ms, 327 bytes), only while the user talks: the key held
-  (not with Ctrl, not while typing) or, open mic, loud enough.
+  (a press with Ctrl held or a text field focused is none until the key is
+  up) or, open mic, loud enough.
 buildat.voice.play(speaker, name, packet, volume) -> bool
 - A voice:down packet into that speaker's stream, at the server's gain
   times volume (0...2), panned as the server said. Sound type "VoiceChat"

@@ -342,8 +342,10 @@ struct Module: public interface::Module, public Interface
 		} else if(what == "admin_mute"){
 			const ss_ who = jstr(q, "name");
 			const auto me = m_places.find(peer);
-			if(!moderator(peer) || who.empty() || (me != m_places.end() &&
-					me->second.name == who) ||
+			// At most 64 bytes, a name voice:who shows (the client's cut),
+			// before it goes into the save
+			if(!moderator(peer) || who.empty() || who.size() > 64 ||
+					(me != m_places.end() && me->second.name == who) ||
 					accounts::level(m_server, who) >= accounts::LV_MODERATOR)
 				return;
 			const bool mute = q.get("mute").is_true();
