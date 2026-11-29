@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1 min (2026-11-09)
-# covers: builtin/kit/kit.cpp builtin/kit/types/ui_input.lua builtin/kit/client_lua/ui.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/types/ui_input.lua builtin/kit/client_lua/ui.lua
 # [KIT_TEXT_INPUT] A kit/ui_input on Workbench: kitboss (the admin) places a
 # kit/ui_panel 3 "Name", in it 4 kit/ui_input "Name:" (max_length 8) and
 # 5 kit/ui_text "Said: {value}", 4 entered -> 5 value; in play he clicks

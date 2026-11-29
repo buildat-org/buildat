@@ -28,6 +28,9 @@ namespace interface
 		ss_ ldflags_linux;
 		ss_ cxxflags_windows;
 		ss_ ldflags_windows;
+		// [KIT_CPP_SPLIT] Its other C++ compile units, relative to its
+		// directory, compiled and linked with its <name>.cpp
+		sv_<ss_> sources;
 		sv_<ModuleDependency> dependencies;
 		sv_<ModuleDependency> reverse_dependencies;
 		// [SERVER_WASM] The module is a .wasm, not C++: built from this

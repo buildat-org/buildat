@@ -1538,7 +1538,7 @@ buildat.voice.stop(speaker); buildat.voice.close(): the microphone closed
 Music from text ([MUSIC_SYNTH]): a song in the jam1 format, synthesised as
 it plays on the audio thread (src/impl/jam.cpp, the server's too: it
 checks songs and measures them). No samples, no files. The format's
-reference is Kit's get_guide topic "music" (builtin/kit/kit.cpp's
+reference is Kit's get_guide topic "music" (builtin/kit/kit_agents.cpp's
 agent_music()); jam1 is frozen: a song sounds the same in every later
 jam, natively and on the web (util/jam_check.sh holds the hashes).
 A song's optional first line `jam 1` names its format (a song without it is

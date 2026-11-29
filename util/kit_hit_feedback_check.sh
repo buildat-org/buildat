@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-04)
-# covers: builtin/kit/kit.cpp builtin/kit/client_lua/hands.lua apps/workbench/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/client_lua/hands.lua apps/workbench/**
 # [KIT_HIT_FEEDBACK] What a fight shows, on a fresh Workbench save. The
 # admin (kitboss), Stopped, in edit mode: an item type kitboss/knife
 # (kit/sword's preset, damage 10), kit/game_rules, a spawner of players,

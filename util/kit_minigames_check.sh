@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-03)
-# covers: builtin/kit/kit.cpp builtin/kit/api.h builtin/kit/box/box.c builtin/kit/types/arena.lua builtin/kit/types/team.lua builtin/kit/types/region.lua builtin/kit/types/button.lua builtin/kit/types/team_match.prefab.json builtin/kit/client_lua/ui.lua apps/workbench/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/api.h builtin/kit/box/box.c builtin/kit/types/arena.lua builtin/kit/types/team.lua builtin/kit/types/region.lua builtin/kit/types/button.lua builtin/kit/types/team_match.prefab.json builtin/kit/client_lua/ui.lua apps/workbench/**
 # [KIT_MINIGAMES_1] (kit_plan stage 7b, its first part) A round-based
 # game from the palette: a fresh save on Workbench, the admin (kitboss)
 # places kit/team_match (an arena -- the lobby, queue and round --, the

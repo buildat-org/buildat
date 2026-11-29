@@ -20,7 +20,8 @@ out=$(python3 "$here/util/api_names.py" --kit-check 2>&1) ||
 $out"
 echo "$out"
 check_tmp kit_api1_surface; t=$CHECK_TMP
-(cd "$here" && cp --parents -r builtin/kit/kit.cpp builtin/kit/box/box.c \
+(cd "$here" && cp --parents -r builtin/kit/*.cpp builtin/kit/*.h \
+	builtin/kit/meta.json builtin/kit/box/box.c \
 	builtin/kit/box/lua/lstrlib.c builtin/kit/box/lua/ltablib.c \
 	builtin/kit/client_lua builtin/kit/types builtin/kit/sounds.json \
 	builtin/kit/materials.json src/interface/aitta.h src/impl/jam.cpp \

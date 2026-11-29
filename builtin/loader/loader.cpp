@@ -41,6 +41,9 @@ static interface::ModuleMeta load_module_meta(const json::Value &v)
 	r.ldflags_windows = v.get("ldflags_windows").as_string();
 	r.cxxflags_linux = v.get("cxxflags_linux").as_string();
 	r.ldflags_linux = v.get("ldflags_linux").as_string();
+	const json::Value &src_v = v.get("sources");
+	for(unsigned int i = 0; src_v.is_array() && i < src_v.size(); i++)
+		r.sources.push_back(src_v.at(i).as_string());
 	const json::Value &deps_v = v.get("dependencies");
 	for(unsigned int i = 0; i < deps_v.size(); i++){
 		const json::Value &dep_v = deps_v.at(i);

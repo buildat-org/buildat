@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-09)
-# covers: builtin/kit/kit.cpp builtin/kit/types/player_state.lua apps/workbench/main/main.cpp
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/types/player_state.lua apps/workbench/main/main.cpp
 # [KIT_PLAYER_PERSIST] kit/player_state's remember, on a fresh Workbench
 # save. The admin (kitboss), Stopped, places a spawner of players (3, at
 # (0, 1, -4)), a giver of kit/pickaxe (4), kit/player_state (5, remember

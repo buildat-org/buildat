@@ -12,7 +12,8 @@ promises") says what the promise is; this file is its inventory.
 The listing at the end is made from the code by
 `util/api_names.py --kit-write`: the box's own Lua (box.c's PRELUDE, run
 under luajit) defines the builtin types as a server does, and the rest
-is read from box.c, kit.cpp, client_lua/ and src/interface/aitta.h.
+is read from box.c, kit's units (module.h, kit.cpp and meta.json's
+"sources"), client_lua/ and src/interface/aitta.h.
 util/kit_api1_surface_check.sh (`util/api_names.py --kit-check`)
 compares the code with it.
 

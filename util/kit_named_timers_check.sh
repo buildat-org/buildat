@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~15 s, more with a cold module cache (2026-11-06)
-# covers: builtin/kit/kit.cpp builtin/kit/box/box.c builtin/kit/api.h builtin/kit/types/timer.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/box/box.c builtin/kit/api.h builtin/kit/types/timer.lua
 # [KIT] stage 7b's first part, named timers and their scopes, on
 # apps/sample_kit, the server's admin driving Kit's editor (one server,
 # one client). The admin places a kit/timer T (id 17: every 0.5 s,

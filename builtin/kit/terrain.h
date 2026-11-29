@@ -979,7 +979,7 @@ struct Params
 	// [KIT] stage 4f: caves and the biome's decorations
 	bool caves = false, decorations = true;
 	// [KIT_TERRAIN_FLATTEN] noise flat round the parts (the parameter), and
-	// where (set by kit.cpp's apply_world(); none: nowhere)
+	// where (set by kit_build.cpp's apply_world(); none: nowhere)
 	bool flatten = true;
 	sp_<const Flatten> flat;
 

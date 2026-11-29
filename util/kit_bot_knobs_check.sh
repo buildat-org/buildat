@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~6 min (2026-11-10)
-# covers: builtin/kit/kit.cpp builtin/kit/types/bot.lua builtin/kit/types/bot.client.lua builtin/kit/types/spawner.lua builtin/kit/types/pause_menu_action.lua builtin/kit/types/goal.lua builtin/kit/types/turret.lua builtin/kit/types/airship.lua builtin/kit/types/ui_player_list.lua builtin/kit/types/shop.lua builtin/kit/client_lua/module.lua apps/workbench/templates/ctf/** apps/workbench/templates/airships/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/types/bot.lua builtin/kit/types/bot.client.lua builtin/kit/types/spawner.lua builtin/kit/types/pause_menu_action.lua builtin/kit/types/goal.lua builtin/kit/types/turret.lua builtin/kit/types/airship.lua builtin/kit/types/ui_player_list.lua builtin/kit/types/shop.lua builtin/kit/client_lua/module.lua apps/workbench/templates/ctf/** apps/workbench/templates/airships/**
 # [KIT_BOT_DIFFICULTY] "Add bot" asks for the bot's knobs, on two fresh
 # Workbench projects:
 #   1. Capture the flag (a round for 2): "Add bot" in the pause menu opens

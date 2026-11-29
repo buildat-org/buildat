@@ -701,7 +701,7 @@ end
 print("ok: a flat polygon turned in yaw (30, 135, 200, 317.5; pitch 90 and -90): the server's angles, a client's from a float rotation and Urho3D's split the same frame to the bit; its corner, wall and zone where the turn puts them")
 
 -- [KIT_TOP_DOWN] (8) The other bodies: in a level plane (the server's snapshot,
--- kit.cpp's bodies_lit()) w:circle meets them as circles, info.body their by and
+-- kit_play.cpp's bodies_lit()) w:circle meets them as circles, info.body their by and
 -- info.vel; none in a vertical plane or without them
 local OTHERS = {{3, 0, 1, 2, -1, "player:7"}}
 local wb = MV.snapshot{plane = 1, horizontal = true, bodies = OTHERS}

@@ -1093,6 +1093,16 @@ struct CState: public State, public interface::Server
 		return built_by.empty() || compiler.empty() || built_by == compiler;
 	}
 
+	// [KIT_CPP_SPLIT] meta.json's "sources": the module's other compile
+	// units (module_meta_refusal() checked their names), by path
+	static sv_<ss_> module_sources(const interface::ModuleInfo &info)
+	{
+		sv_<ss_> r;
+		for(const ss_ &s : info.meta.sources)
+			r.push_back(info.path+"/"+s);
+		return r;
+	}
+
 	BuildJob plan_build_u(const interface::ModuleInfo &info,
 			const sv_<ss_> &includes)
 	{
@@ -1136,6 +1146,11 @@ struct CState: public State, public interface::Server
 		sv_<ss_> files_to_hash = {init_cpp_path};
 		files_to_hash.insert(
 				files_to_hash.begin(), includes.begin(), includes.end());
+		// The compile units: each is one cc1plus of its own, one after
+		// another (the peak below)
+		std::set<ss_> units = {init_cpp_path};
+		sv_<ss_> include_dirs = m_compiler->include_directories;
+		include_dirs.push_back(m_modules_path);
 
 		// [CLIENT_WASM] step 5: wasm/'s C and C++, the code the clients run
 		// as a .wasm, compiled into the module too, so the server calls the
@@ -1162,8 +1177,6 @@ struct CState: public State, public interface::Server
 			if(interface::fs::path_exists(wasm_dir))
 				scan(wasm_dir);
 			std::sort(sources.begin(), sources.end());
-			sv_<ss_> include_dirs = m_compiler->include_directories;
-			include_dirs.push_back(m_modules_path);
 			if(!sources.empty()){
 				extra_cxxflags += " -ffp-contract=off";
 				flags_key += "\n-ffp-contract=off";
@@ -1172,31 +1185,52 @@ struct CState: public State, public interface::Server
 				const bool c = p.size() > 2 && p.compare(p.size() - 2, 2, ".c") == 0;
 				const ss_ q = interface::process::quote_arg(p);
 				extra_cxxflags += c ? " -x c "+q+" -x none" : " "+q;
+				units.insert(p);
 				files_to_hash.push_back(p);
 				for(const ss_ &i : list_includes(p, include_dirs))
 					files_to_hash.push_back(i);
 			}
 		}
+		// [KIT_CPP_SPLIT] meta.json's "sources", the same way: on the
+		// command line before the module's own file, hashed with their
+		// includes
+		for(const ss_ &p : module_sources(info)){
+			extra_cxxflags += " "+interface::process::quote_arg(p);
+			units.insert(p);
+			files_to_hash.push_back(p);
+			for(const ss_ &i : list_includes(p, include_dirs))
+				files_to_hash.push_back(i);
+		}
 		// [MODULE_COMPILE_MEMORY] The compile's peak from the size of the
 		// module's own sources, those under its directory; the engine's
-		// headers are about the same for every module, the floor.
+		// headers are about the same for every module, the floor. A unit
+		// at a time: its largest unit's size and the module's own headers.
 		// simplified: two constants fitted at -O1 -g1 with GCC 15.2
 		// (2026-11-29, /usr/bin/time's peak of sample_kit's 16 modules):
 		// kit 2057 KiB 2472 MiB, voxelworld 247 KiB 497 MiB, accounts
 		// 208 KiB 464 MiB, network 116 KiB 367 MiB, the ones under 50 KiB
 		// 145-312 MiB. Within ~10 % from 100 KiB up, the small ones' floor
 		// above theirs. Refit them, or keep each module's measured peak
-		// as compile_times.txt keeps its time, if they misjudge.
-		int64_t own_bytes = 0;
-		for(const ss_ &p : files_to_hash){
+		// as compile_times.txt keeps its time, if they misjudge. Every
+		// header is counted in each unit, as if each included them all.
+		int64_t header_bytes = 0, unit_bytes = 0;
+		for(const ss_ &p : std::set<ss_>(files_to_hash.begin(),
+				files_to_hash.end())){
 			if(p.compare(0, info.path.size() + 1, info.path+"/") != 0)
 				continue;
 			std::ifstream f(p, std::ios::binary | std::ios::ate);
-			if(f.good())
-				own_bytes += (int64_t)f.tellg();
+			if(!f.good())
+				continue;
+			const int64_t n = (int64_t)f.tellg();
+			if(units.count(p))
+				unit_bytes = std::max(unit_bytes, n);
+			else
+				header_bytes += n;
 		}
+		const int64_t own_bytes = header_bytes + unit_bytes;
 		const int64_t peak = 250LL * 1024 * 1024 + own_bytes * 1150;
-		log_d(MODULE, "%s: %lld KiB of its own sources, its compile's "
+		log_d(MODULE, "%s: %lld KiB of its own sources in its largest "
+				"unit, its compile's "
 				"estimated peak %lld MiB", cs(info.name),
 				(long long)(own_bytes >> 10), (long long)(peak >> 20));
 		// The flags go in too; without them a cache built with others is kept
@@ -1341,6 +1375,12 @@ struct CState: public State, public interface::Server
 			sv_<ss_> files_to_watch = {init_cpp_path};
 			files_to_watch.insert(files_to_watch.end(), includes.begin(),
 					includes.end());
+			// [KIT_CPP_SPLIT] its other units and theirs
+			for(const ss_ &p : module_sources(info)){
+				files_to_watch.push_back(p);
+				for(const ss_ &i : list_includes(p, include_dirs))
+					files_to_watch.push_back(i);
+			}
 
 			if(m_module_file_watches.count(info.name) == 0){
 				sp_<interface::FileWatch> w(interface::createFileWatch());

@@ -30,6 +30,8 @@ try none main '{"disable_cpp": true}' '"engine_api": the engine API it is writte
 try old main '{"engine_api": 1, "disable_cpp": true}' 'made for an older Buildat (engine API 1'
 try newer main '{"engine_api": 99, "disable_cpp": true}' 'needs a newer Buildat (engine API 99'
 try unknown main '{"engine_api": 2, "disable_cpp": true, "colour": 1}' '"colour" is not a key this Buildat knows'
+# [KIT_CPP_SPLIT] a compile unit outside the module's directory
+try sources main '{"engine_api": 2, "sources": ["../x.cpp"]}' '"sources" is a list of at most 64 .cpp or .cc files under the module'"'"'s directory'
 try builtin storage '{"engine_api": 2, "disable_cpp": true}' 'the app'"'"'s module "storage" has the name of a module Buildat comes with'
 try good main '{"engine_api": 2, "disable_cpp": true, "dependencies": [{"module": "network"}]}' 'STATUS Listening'
-echo "PASS: no engine_api, 1, 99, an unknown key and a builtin's name refused at load with the reason; engine_api 2 loads"
+echo "PASS: no engine_api, 1, 99, an unknown key, a source outside the module and a builtin's name refused at load with the reason; engine_api 2 loads"

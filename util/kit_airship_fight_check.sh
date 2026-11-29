@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-08)
-# covers: apps/workbench/templates/airships/** builtin/kit/types/airship*.json builtin/kit/types/airship.lua builtin/kit/types/engine.lua builtin/kit/types/radar.lua builtin/kit/types/radar.client.lua builtin/kit/types/supply.lua builtin/kit/types/trigger_zone.lua builtin/kit/types/shop.lua builtin/kit/types/wallet.lua builtin/kit/types/wallet.client.lua builtin/kit/types/turret.lua builtin/kit/kit.cpp builtin/kit/types/pause_menu_action.lua builtin/kit/types/arena.lua builtin/kit/client_lua/ui.lua
+# covers: apps/workbench/templates/airships/** builtin/kit/types/airship*.json builtin/kit/types/airship.lua builtin/kit/types/engine.lua builtin/kit/types/radar.lua builtin/kit/types/radar.client.lua builtin/kit/types/supply.lua builtin/kit/types/trigger_zone.lua builtin/kit/types/shop.lua builtin/kit/types/wallet.lua builtin/kit/types/wallet.client.lua builtin/kit/types/turret.lua builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/types/pause_menu_action.lua builtin/kit/types/arena.lua builtin/kit/client_lua/ui.lua
 # [KIT_AIRSHIPS] (kit_plan 4s, stages 3 to 6) The airships template's round:
 # kitboss steps on the arena's pad, the round starts, he is Red. He buys a
 # skiff, a gun and a radar, mounts the gun on his deck, stacks two voxels and

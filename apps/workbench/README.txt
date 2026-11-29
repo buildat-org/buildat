@@ -51,7 +51,7 @@ natively). The file is checked as an installed template is, and the game
 opens Stopped in the editor. The zip is a template package
 (doc/aitta.txt, Templates), with all rights reserved by the exporting
 account; what it carries and leaves out is described at
-[KIT_PROJECT_EXPORT] in builtin/kit/kit.cpp. Manage's Copy... copies a
+[KIT_PROJECT_EXPORT] in builtin/kit/kit_build.cpp. Manage's Copy... copies a
 whole game with its save as it is, a running round and kept state
 included. To add an export to this tree and keep a template's own
 meta.json and LICENSE (a new template takes the export's and edits
@@ -89,7 +89,7 @@ their last use and a Revoke button. The tool then reaches POST
 account's rights; its edits go into the live round and are logged as the
 agent's. Its guide, made from the server's own types, is in the MCP
 initialize answer (get_guide gives all of it). The tools and the rules
-are described at [KIT_AGENTS] in builtin/kit/kit.cpp. The admin turns
+are described at [KIT_AGENTS] in builtin/kit/module.h. The admin turns
 agents off on the Accounts page (util/kit_agents_check.sh), and makes a
 Builder token for any account there with its Tokens...
 export_template returns the game's export as text (edits.bin and
@@ -117,7 +117,7 @@ the address, and its proxy passes Host, X-Forwarded-For and
 X-Forwarded-Proto.
 
 An agent sees what it built with get_view ([KIT_AGENT_VISUALS] in
-builtin/kit/kit.cpp). A client of the agent's own account, connected to
+builtin/kit/module.h). A client of the agent's own account, connected to
 the server, draws a camera of its own (a pose, or that client's view)
 off-screen and sends a PNG, which the agent gets as MCP image content.
 The client's window is left as it is and shows "Your agent took a

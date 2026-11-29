@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1.5 min (2026-11-09)
-# covers: builtin/kit/types/walker.lua builtin/kit/client_lua/move.lua builtin/kit/client_lua/controls.lua builtin/kit/kit.cpp util/web_drive.js
+# covers: builtin/kit/types/walker.lua builtin/kit/client_lua/move.lua builtin/kit/client_lua/controls.lua builtin/kit/kit.cpp builtin/kit/kit_play.cpp util/web_drive.js
 # [KIT_AUTO_JUMP] kit/walker's auto_jump, on a fresh Workbench save (stone):
 # a spawner of players (3) at (0, 1, 0) facing +z, a kit/walker (4), a
 # platform one voxel high from z 3 to 9 with a wall two high on it at z 8.

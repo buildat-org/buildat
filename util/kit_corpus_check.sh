@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: 30 s (2026-11-20)
-# covers: builtin/kit/kit.cpp builtin/kit/box/box.c builtin/kit/types/** builtin/kit/materials.json builtin/kit/sounds.json apps/workbench/main/main.cpp src/interface/aitta.h src/impl/aitta.cpp src/impl/jam.cpp util/kit_corpus/** util/kit_api1_alpha47.json
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/kit_build.cpp builtin/kit/box/box.c builtin/kit/types/** builtin/kit/materials.json builtin/kit/sounds.json apps/workbench/main/main.cpp src/interface/aitta.h src/impl/aitta.cpp src/impl/jam.cpp util/kit_corpus/** util/kit_api1_alpha47.json
 # [KIT_API1_CORPUS] (kit_plan 4z37j (5)) Kit API 1's corpus: games saved
 # and exported by earlier Buildats, loaded and played by this one, each
 # against what was recorded of it (util/kit_corpus/expected/). A game

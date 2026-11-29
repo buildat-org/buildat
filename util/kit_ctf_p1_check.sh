@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1 min (2026-11-04)
-# covers: builtin/kit/kit.cpp builtin/kit/api.h builtin/kit/box/box.c builtin/kit/client_lua/ui.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/controls.lua apps/workbench/main/main.cpp
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/api.h builtin/kit/box/box.c builtin/kit/client_lua/ui.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/controls.lua apps/workbench/main/main.cpp
 # [KIT_CTF] P1: positions, moves, regions, speed and markers for any game,
 # on Workbench (its stone floor; the admin kitboss, one client), with a
 # type of the check's own (BUILDAT_WORKBENCH_TYPES: workbench/probe, its

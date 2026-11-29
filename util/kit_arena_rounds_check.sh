@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-04)
-# covers: builtin/kit/kit.cpp builtin/kit/api.h builtin/kit/types/arena.lua builtin/kit/types/team.lua apps/workbench/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/api.h builtin/kit/types/arena.lua builtin/kit/types/team.lua apps/workbench/**
 # kit/arena's rounds: [KIT_ARENA_SCORE_TO_WIN], [KIT_ARENA_INSTANT_ROUND],
 # [KIT_LATE_JOIN]. A fresh Workbench save, the admin (kitboss) places
 # kit/team_match round the spawn (the arena's zone over it: players come

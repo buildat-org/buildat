@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2.5 min, ~3 min with web (2026-11-07)
-# covers: builtin/kit/kit.cpp builtin/kit/client_lua/module.lua builtin/kit/client_lua/move.lua builtin/kit/client_lua/controls.lua builtin/kit/client_lua/players.lua builtin/kit/types/prefab_copy.lua builtin/kit/types/wave.lua builtin/voxel_objects/** apps/workbench/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/client_lua/module.lua builtin/kit/client_lua/move.lua builtin/kit/client_lua/controls.lua builtin/kit/client_lua/players.lua builtin/kit/types/prefab_copy.lua builtin/kit/types/wave.lua builtin/voxel_objects/** apps/workbench/**
 # [KIT_MOVING_OBJECTS] A free object's pose as a function of the shared time, on a
 # fresh Workbench save: deck 7 rolling, pitching, swinging and heaving round its centre,
 # deck 8 on a course, a trigger zone under deck 7; a spawner of players over 7.

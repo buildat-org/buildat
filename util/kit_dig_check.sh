@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-04)
-# covers: builtin/kit/kit.cpp builtin/kit/client_lua/hands.lua builtin/kit/client_lua/module.lua builtin/kit/client_data/crack_*.png apps/workbench/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/client_lua/hands.lua builtin/kit/client_lua/module.lua builtin/kit/client_data/crack_*.png apps/workbench/**
 # [KIT_DIG_LOOK] [KIT_DIG_HOLD] Digging's look and the held button, on a
 # fresh Workbench save. The admin (kitboss), Stopped, in edit mode: a
 # voxel type kitboss/clay (group wood: 2 s with a pickaxe, which has no

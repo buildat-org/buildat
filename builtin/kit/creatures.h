@@ -2,7 +2,7 @@
 // Copyright 2026 Perttu Ahola <celeron55@gmail.com>
 //
 // [KIT_CREATURES_8A] Kit's pathfinder (kit_plan stage 8): A* over a box of a
-// scene's cells read once (kit.cpp's read_grid()), for a body of a footprint
+// scene's cells read once (kit_play.cpp's read_grid()), for a body of a footprint
 // and a height in cells that walks, steps or jumps up `jump` cells and drops
 // `drop`. A cell's middle is its whole coordinates; a node is the cell a
 // body's feet are in: free for the body's height, solid under its middle.

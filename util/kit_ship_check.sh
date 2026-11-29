@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min, ~4 min with web (2026-11-07)
-# covers: apps/workbench/templates/ship/** builtin/kit/types/ship.prefab.json builtin/kit/types/turret.lua builtin/kit/types/sea_vessel.lua builtin/kit/types/wave.lua builtin/kit/kit.cpp builtin/kit/client_lua/controls.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/hands.lua builtin/kit/client_lua/move.lua builtin/kit/types/ui_text.lua
+# covers: apps/workbench/templates/ship/** builtin/kit/types/ship.prefab.json builtin/kit/types/turret.lua builtin/kit/types/sea_vessel.lua builtin/kit/types/wave.lua builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/client_lua/controls.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/hands.lua builtin/kit/client_lua/move.lua builtin/kit/types/ui_text.lua
 # [KIT_SHIP] (kit_plan 4r7) The ship template played through: New's "Ship", opened in
 # edit mode, played by three: kitboss the captain at the wheel, kitbob the gunner at
 # the cannon's seat (its aim by "event kit_aim", its shots Space), kitcat walking the
