@@ -140,13 +140,15 @@ local function draw_overlay()
 			grid_node:GetComponent("CustomGeometry"):SetMaterial(0,
 					flat_material)
 		end
-		grid_node.enabled = true
+		-- (an exported picture: the plan without the grid or the ghost,
+		-- agent.lua)
+		grid_node.enabled = not E.picturing
 		-- **The branch point's ghost** ([FP_GHOST]): its walls' outlines
 		-- and its rooms' edges on this layout (matched by id), one faded
 		-- colour, just over the floors so the plan's own walls cover it;
 		-- nothing picks or snaps to it, and 3D draws none of it
 		-- simplified: no doors, windows or objects of it
-		local gh = E.doc.ghost
+		local gh = not E.picturing and E.doc.ghost
 		if gh then
 			local key = E.doc.ghost_gen .. ":" .. tostring(S.layout)
 			if key ~= M.ghost_key then
@@ -271,6 +273,12 @@ local function draw_overlay()
 		else
 			plan_lines(line)
 		end
+	end
+	-- An exported picture: the Electrical layer, and none of the selection,
+	-- the pointer, the tools or the others
+	if E.picturing then
+		crosshair.visible = false
+		return E.elec_overlay(line, dashed)
 	end
 	local accent = magic.Color(1.0, 0.6, 0.1)
 	-- **The selection's outlines, kept on a node** in the plan view while

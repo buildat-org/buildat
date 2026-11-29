@@ -128,6 +128,33 @@ end
 -- The picture in the making: its texture, and the frames since
 local job
 
+-- A render target of w x h, or nil where the GPU has none that big
+local function render_target(w, h)
+	local tex = magic.Texture2D:new()
+	tex:SetNumLevels(1)
+	return tex:SetSize(w, h, magic.Graphics.GetRGBAFormat(),
+			magic.TEXTURE_RENDERTARGET) and tex or nil
+end
+
+-- cam drawn into tex as the view is, after min_frames and min_us (the
+-- scene settling); done(png, why) once read. ui: the UI's labels over it
+-- (the server's camera's picture_ui)
+local function take(tex, cam, ui, min_frames, min_us, done)
+	local vp = magic.Viewport:new(E.scene, cam)
+	vp.renderPath = M.world_vp.renderPath
+	local surface = tex:GetRenderSurface()
+	surface:SetViewport(0, vp)
+	surface.updateMode = magic.SURFACE_MANUALUPDATE
+	if ui then
+		-- The UI (the labels) laid out at the picture's size from now, and
+		-- drawn over it
+		magic.picture_ui(tex)
+	end
+	job = {tex = tex, vp = vp, surface = surface, frames = 0,
+			t = buildat.get_time_us(), min_frames = min_frames, min_us = min_us,
+			done = done}
+end
+
 local function view(q)
 	local d = doc()
 	local lay = tonumber(q.layout)
@@ -171,27 +198,125 @@ local function view(q)
 				(x0 and math.max(z1 - z0, (x1 - x0) * h / w, 2000) * 1.15 or 10000)))
 	end
 	S.dirty = true
-	local tex = magic.Texture2D:new()
-	tex:SetNumLevels(1)
-	if not tex:SetSize(w, h, magic.Graphics.GetRGBAFormat(),
-			magic.TEXTURE_RENDERTARGET) then
+	local tex = render_target(w, h)
+	if not tex then
 		E.capture_size, E.settings_over = nil, nil
 		return answer(q.key, true, "No render target of " .. w .. "x" .. h)
 	end
-	local vp = magic.Viewport:new(E.scene, q.view == "3d" and E.cam3d or
-			E.cam2d)
-	vp.renderPath = M.world_vp.renderPath
-	local surface = tex:GetRenderSurface()
-	surface:SetViewport(0, vp)
-	surface.updateMode = magic.SURFACE_MANUALUPDATE
-	-- The UI (the labels) laid out at the picture's size from now, and
-	-- drawn over it
-	magic.picture_ui(tex)
 	-- A 3D view's light and white settle (FpFrame.glsl's eye, a second
 	-- or so)
-	job = {key = q.key, tex = tex, vp = vp, surface = surface, frames = 0,
-			t = buildat.get_time_us(), min_frames = q.view == "3d" and 12 or 3,
-			min_us = q.view == "3d" and 1500000 or 0}
+	take(tex, q.view == "3d" and E.cam3d or E.cam2d, true,
+			q.view == "3d" and 12 or 3, q.view == "3d" and 1500000 or 0,
+			function(png, why)
+		log:info("fp agent: picture " .. (png and #png .. " bytes" or tostring(why)))
+		if png then
+			answer(q.key, false, "", png)
+		else
+			answer(q.key, true, "No picture: " .. tostring(why))
+		end
+	end)
+end
+
+-- [FP_EXPORT_PICTURE] **The floor's plan saved as a PNG** (the user: "Only
+-- the 2D view, without textures ... If Electrical mode is active, then as
+-- seen there, with the selected View options"): the server camera's
+-- picture taken in the user's own client. The floor's whole extent in the
+-- plan view, in the mode the user is in with the View panel as it is; the
+-- materials' flat colours (the plan look's "flat", or technical if that
+-- is on); no grid, selection, pointer or tool (E.picturing, overlay.lua
+-- and elec_overlay). The UI is not in it (picture_ui is the server
+-- camera's alone), so the rooms' names and areas are text in the scene
+-- for it, at the View panel's text size. Its scale from that size: a
+-- label's em 24 px. Then the view, the mode and the camera back as they
+-- were.
+local PICTURE_EM_PX = 24
+function E.export_picture()
+	local d = doc()
+	if job then
+		return d.notice("A picture is being taken")
+	end
+	local x0, z0, x1, z1 = extent()
+	if not x0 then
+		return d.notice("Nothing on this floor to export")
+	end
+	-- The Electrical legend right of it, as last drawn
+	-- simplified: from 3D that may be another floor's or settings' (the
+	-- legend is built only in the plan view)
+	local lg = S.electrical and E.elec_legend
+	if lg then
+		x1, z0 = math.max(x1, lg.x), math.min(z0, lg.z)
+	end
+	local em = E.settings().el_text
+	local k = PICTURE_EM_PX / em
+	-- A margin for the labels and symbols out past the walls
+	local pad = 0.05 * math.max(x1 - x0, z1 - z0) + 4 * em
+	local wmm, hmm = x1 - x0 + 2 * pad, z1 - z0 + 2 * pad
+	-- simplified: one texture, no tiles: a floor past 8192 px a side at
+	-- that scale (34 m at the default 100 mm text) is drawn smaller, its
+	-- text under 24 px; tiles stitched into one PNG would keep the scale
+	local side, tex, w, h = 8192
+	while not tex and side >= 512 do
+		local s = math.min(1, side / math.max(wmm * k, hmm * k))
+		w = math.max(16, math.floor(wmm * k * s + 0.5))
+		h = math.max(16, math.floor(hmm * k * s + 0.5))
+		tex = render_target(w, h)
+		side = side / 2
+	end
+	if not tex then
+		return d.notice("Not exported: no render target for the picture")
+	end
+	local was = {view = S.view, vp = S.vp, cx = S.cx, cz = S.cz, span = S.span,
+			look = S.plan_look, crosshair = S.crosshair, pos = S.pos, yaw = S.yaw,
+			pitch = S.pitch, no_plan_return = S.no_plan_return}
+	E.picturing, E.capture_size = true, {w, h}
+	-- (out of a viewport and back without leaving it: set_view leaves one)
+	S.vp = nil
+	S.plan_look = math.max(S.plan_look, 1)
+	if S.view ~= "2d" or S.plan_look ~= was.look then
+		E.set_view("2d")
+	end
+	S.cx, S.cz, S.span = (x0 + x1) / 2, (z0 + z1) / 2, hmm
+	S.dirty = true
+	local labels = E.scene:CreateChild("PictureLabels")
+	local y = E.W(E.settings().cut) - 0.002
+	for id, r in pairs(E.room_data) do
+		local cx, cz = geom.centroid(r.pts)
+		E.text3d(cx, y, cz, d.ents[id].strs.name .. "\n" .. E.m2(r.net), em,
+				E.TEXT3D_COLOR, 0, magic.HA_CENTER, magic.VA_CENTER, labels)
+	end
+	local mode = S.electrical and "electrical" or "plan"
+	local lay = d.ents[S.layout]
+	local name = (d.plan_name ~= "" and d.plan_name or "plan") .. "-" ..
+			(lay and lay.strs.name ~= "" and lay.strs.name or "floor") .. "-" ..
+			mode .. ".png"
+	log:info(string.format("fp picture: %s %dx%d, %.4f px/mm, from %s %d %d %d",
+			mode, w, h, h / hmm, was.view, was.cx, was.cz, was.span))
+	take(tex, E.cam2d, false, 3, 0, function(png, why)
+		labels:Remove()
+		E.picturing = nil
+		S.cx, S.cz, S.span, S.plan_look = was.cx, was.cz, was.span, was.look
+		if S.view ~= was.view or S.shown_look ~= (was.view == "2d" and
+				was.look or 0) then
+			E.set_view(was.view)
+		end
+		S.vp, S.crosshair, S.no_plan_return = was.vp, was.crosshair,
+				was.no_plan_return
+		S.pos, S.yaw, S.pitch = was.pos, was.yaw, was.pitch
+		E.update_capture()
+		S.dirty = true
+		log:info(string.format("fp picture: back %s %d %d %d %s", S.view, S.cx,
+				S.cz, S.span, S.electrical and "electrical" or "plan"))
+		local path
+		if png then
+			path, why = buildat.save_file(name, png)
+		end
+		log:info("fp picture: " .. (path and "exported to " .. (path ~= "" and
+				path or name) or "not exported: " .. tostring(why)))
+		d.notice(not path and "Not exported: " .. tostring(why) or
+				(path == "" and "Exported " .. name .. " (" .. w .. "x" .. h ..
+				" px): see your downloads" or "Exported to " .. path .. " (" .. w ..
+				"x" .. h .. " px)"))
+	end)
 end
 
 magic.SubscribeToEvent("Update", function()
@@ -215,12 +340,7 @@ magic.SubscribeToEvent("Update", function()
 	local png, why = magic.texture_png(j.tex)
 	E.capture_size, E.settings_over = nil, nil
 	S.dirty = true
-	log:info("fp agent: picture " .. (png and #png .. " bytes" or tostring(why)))
-	if png then
-		answer(j.key, false, "", png)
-	else
-		answer(j.key, true, "No picture: " .. tostring(why))
-	end
+	j.done(png, why)
 end)
 
 -- The server's camera's: the labels and nothing else of the UI (editor's

@@ -1659,11 +1659,15 @@ function E.elec_window()
 	if S.elec.page == "buy" then
 		-- The listing's lines, as the CSV has them, in two columns
 		local st = settings()
-		local row = panel.row(w)
-		panel.label(row, "Cables: " .. st.el_slack .. " mm slack a box end, " ..
+		panel.label(w, "Cables: " .. st.el_slack .. " mm slack a box end, " ..
 				st.el_waste .. " % waste (Plan settings)")
+		-- (the buttons a row of their own: beside the text the second
+		-- ran past the window's edge)
+		local row = panel.row(w)
 		panel.keep(function() return panel.button(row, "Export CSV",
 				E.elec_export) end)
+		panel.keep(function() return panel.button(row, "Export picture (PNG)",
+				E.export_picture) end)
 		-- The pieces' kinds and the rest's, side by side; shorter than the
 		-- CSV's: what the item says already, a switch's kinds in English
 		local cols = panel.row(w)
@@ -2007,9 +2011,10 @@ local function symbol(seg, b, kinds)
 end
 
 -- A text in the plan at its scale: mm its em, turned yaw degrees from the
--- plan's x, aligned to its point as ha, va say
-local function text3d(x, y, z, text, mm, col, yaw, ha, va)
-	local n = labels_node:CreateChild("label")
+-- plan's x, aligned to its point as ha, va say; under parent, else the
+-- labels' node
+local function text3d(x, y, z, text, mm, col, yaw, ha, va, parent)
+	local n = (parent or labels_node):CreateChild("label")
 	n.position = magic.Vector3(W(x), y, W(z))
 	-- As the plan's camera looks, turned about the vertical
 	n.rotation = magic.Quaternion(90, yaw or 0, 0)
@@ -2023,6 +2028,8 @@ local function text3d(x, y, z, text, mm, col, yaw, ha, va)
 	t.textEffect = magic.TE_STROKE
 	t.effectColor = magic.Color(1, 1, 1, 0.9)
 end
+-- (the exported picture's room names, agent.lua)
+E.text3d, E.TEXT3D_COLOR = text3d, TEXT
 
 -- A switch box's inserts, short: "2×vaihto", "1-way + risti"
 local INSERT_SHORT = {["2-way (vaihto)"] = "vaihto", ["intermediate (risti)"] = "risti"}
@@ -2487,7 +2494,10 @@ local function build_lines(y)
 	end
 	-- **The legend**, right of the floor's walls and boxes, so that a
 	-- printout explains itself: each symbol drawn, the boxes' colours, the
-	-- runs' lines, the conductors' notation and groups, the circuits
+	-- runs' lines, the conductors' notation and groups, the circuits. Its
+	-- right and bottom edges kept for an exported picture (agent.lua),
+	-- its text's width estimated as block()'s
+	E.elec_legend = nil
 	if on(128) then
 		local x1, z1 = -math.huge, -math.huge
 		for _, n in ipairs(d.of_type("node")) do
@@ -2509,6 +2519,10 @@ local function build_lines(y)
 				text3d(x0 + 6 * lu, y, z, text, tm, col or TEXT, 0, magic.HA_LEFT,
 						magic.VA_CENTER)
 				count("legend")
+				local lg = E.elec_legend or {x = x0, z = z}
+				lg.x = math.max(lg.x, x0 + 6 * lu + #text:gsub("[\128-\191]", "") * 0.5 * tm)
+				lg.z = z - tm
+				E.elec_legend = lg
 			end
 			line("Legend")
 			-- The symbols the floor shows, a role's variants each once
@@ -2860,6 +2874,10 @@ function E.elec_overlay(line, dashed)
 	end
 	lines_node.enabled = lines_n > 0
 	thick_node.enabled = thick_n > 0
+	-- (an exported picture: none of the selection, the pointer or a tool)
+	if E.picturing then
+		return
+	end
 	local accent = magic.Color(1.0, 0.6, 0.1)
 	-- A line as thick as the layer's (line_px), by lines side by side
 	local lw, k = line_px(), mm_per_px()

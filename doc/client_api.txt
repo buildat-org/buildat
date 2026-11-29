@@ -1374,9 +1374,10 @@ magic.texture_set_region(texture2d, image, x, y, w, h)
 magic.texture_png(texture2d) -> PNG bytes, or nil and why not
 - A render target's pixels as a PNG (RGB, alpha dropped): a Texture2D the
   script made with SetSize(w, h, Graphics.GetRGBAFormat(),
-  TEXTURE_RENDERTARGET), 2048 a side at most, that it drew its own camera
+  TEXTURE_RENDERTARGET), 8192 a side at most, that it drew its own camera
   into. Never the window. Reading waits for the GPU. Kit's get_view sends
-  an agent one ([KIT_AGENT_VISUALS]).
+  an agent one ([KIT_AGENT_VISUALS]); the floor planner's "Export picture"
+  saves one ([FP_EXPORT_PICTURE]).
 
 magic.picture_ui(texture2d) -> true, or nil and why not
 - In the server's camera only ([KIT_PLAY_PICTURE_UI]; any other client
