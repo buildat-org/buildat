@@ -66,7 +66,9 @@ grep -q "could not start a program of its own; once more" "$t/4.log" ||
 # compile needs none, the rest wait for one
 holders=""
 for i in $(seq 0 $(( $(nproc) / 2 > 1 ? $(nproc) / 2 - 1 : 0 ))); do
-	flock -n "$t/slots/slot$i" sleep 300 &
+	# The holder is the sleep itself, so the kill below ends it (a flock
+	# with a command left its sleep running for 300 s)
+	( exec 9>"$t/slots/slot$i"; flock -n 9 && exec sleep 300 ) &
 	holders="$holders $!"
 done
 run "$t/b5" "$here/apps/sample_module_calls" "$t/5.log"
