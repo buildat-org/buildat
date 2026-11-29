@@ -252,7 +252,13 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 	// ([WEB_MAIN_THREAD]); a log line, nothing else
 	var frame_split = false;
 	query.forEach(function(value, key){
-		if(flags.hasOwnProperty(key))
+		// **No microphone from a link** ([VOICE_CHAT] privacy): the
+		// address may turn voice chat down (off, listen), never up to
+		// push_to_talk or open_mic: where the browser already lets the
+		// origin have the microphone, a link's open_mic would send the room
+		if(key === 'pref' && /(^|,)voice_chat=(?!(off|listen)(,|$))/.test(value))
+			console.log('Not taken from the address: ' + key + '=' + value);
+		else if(flags.hasOwnProperty(key))
 			args.push(flags[key], value);
 		else if(key === 'frame_split')
 			frame_split = value === '1';
