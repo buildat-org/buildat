@@ -24,7 +24,7 @@
 import json, os, re, shlex, shutil, subprocess, sys
 
 PLAIN = re.compile(r"^[A-Za-z0-9_]{1,64}$")
-SOURCE = re.compile(r"^(?!.{201})[A-Za-z0-9_](?:[A-Za-z0-9_-]|/(?=[A-Za-z0-9_-]))*\.(?:cpp|cc)$")
+SOURCE = re.compile(r"^(?!.{201})[A-Za-z0-9_](?:[A-Za-z0-9_-]|/(?=[A-Za-z0-9_-]))*\.(?:cpp|cc)\Z")
 HEADERS = (".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".tcc", ".inc")
 
 def die(why):
