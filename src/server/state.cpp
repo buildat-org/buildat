@@ -1032,7 +1032,19 @@ struct CState: public State, public interface::Server
 		ss_ extra_cxxflags;
 		ss_ extra_ldflags;
 		bool skip_compile = false;
-		int64_t peak = 0;  // the compile's estimated peak memory, bytes
+		int64_t peak = 0;  // its largest unit's below
+		// [KIT_CPP_SPLIT] The compile units in the link order, the module's
+		// own .cpp last. One is compiled and linked by one command; more
+		// each to an object (<build_dst>.<n>.o, removed after), side by side
+		// as memory allows, then linked.
+		struct Unit {
+			ss_ path;
+			// In the log and compile_times.txt: the module's name for its
+			// own .cpp, else "<module>:<the path under it>"
+			ss_ key;
+			int64_t peak = 0;  // its compile's estimated peak memory, bytes
+		};
+		sv_<Unit> units;
 	};
 
 	// [MODULE_COMPILE_MEMORY] A GCC's garbage collector collects when its
@@ -1045,8 +1057,9 @@ struct CState: public State, public interface::Server
 	// command line), and a prebuilt cache has to match on any box.
 	static constexpr const char *ggc_params =
 			" --param ggc-min-expand=10 --param ggc-min-heapsize=65536";
-	// What a compile of job needs with avail bytes (-1 unknown) left for it
-	int64_t compile_need(const BuildJob &job, int64_t avail)
+	// What a compile of an estimated peak needs with avail bytes (-1
+	// unknown) left for it
+	int64_t compile_need(int64_t peak, int64_t avail)
 	{
 		// simplified: the params below 4 GiB available, for any module; a
 		// small one would fit without them, but a GCC grows into the
@@ -1057,20 +1070,21 @@ struct CState: public State, public interface::Server
 		// to 1408 MiB, 71 to 81 s), voxelworld, accounts and network
 		// 0.65-0.67, the ones under 50 KiB 0.63-0.83 (sample_kit's 16
 		// modules, 2026-11-29). 0.60 is within ~10 % of each.
-		return params ? job.peak / 100 * 60 : job.peak;
+		return params ? peak / 100 * 60 : peak;
 	}
-	// The params added to job's flags if avail asks for them, said; and
-	// a warning if even so it does not fit. Compiled anyway: the estimate
+	// The params added to cxxflags if avail asks for them, said; and a
+	// warning if even so it does not fit. Compiled anyway: the estimate
 	// is coarse, and a refusal would be a start that never happens.
-	void fit_compile_to_memory(const ss_ &name, BuildJob &job, int64_t avail)
+	void fit_compile_to_memory(const ss_ &name, int64_t peak, ss_ &cxxflags,
+			int64_t avail)
 	{
-		const int64_t need = compile_need(job, avail);
-		if(need != job.peak){
-			job.extra_cxxflags += ggc_params;
+		const int64_t need = compile_need(peak, avail);
+		if(need != peak){
+			cxxflags += ggc_params;
 			log_i(MODULE, "%s: compiled with%s: %lld MiB available for it, "
 					"under 4096; its estimated peak %lld MiB, not %lld",
 					cs(name), ggc_params, (long long)(avail >> 20),
-					(long long)(need >> 20), (long long)(job.peak >> 20));
+					(long long)(need >> 20), (long long)(peak >> 20));
 		}
 		if(avail >= 0 && need > avail)
 			log_w(MODULE, "%s: its compile's estimated peak, %lld MiB, is past "
@@ -1146,9 +1160,9 @@ struct CState: public State, public interface::Server
 		sv_<ss_> files_to_hash = {init_cpp_path};
 		files_to_hash.insert(
 				files_to_hash.begin(), includes.begin(), includes.end());
-		// The compile units: each is one cc1plus of its own, one after
-		// another (the peak below)
-		std::set<ss_> units = {init_cpp_path};
+		// The compile units, the module's own .cpp last (the link order
+		// of the one command line they were once on)
+		sv_<ss_> units;
 		sv_<ss_> include_dirs = m_compiler->include_directories;
 		include_dirs.push_back(m_modules_path);
 
@@ -1156,8 +1170,7 @@ struct CState: public State, public interface::Server
 		// as a .wasm, compiled into the module too, so the server calls the
 		// same functions natively. A .c as C. No a * b + c fused into one
 		// rounding anywhere in the module, as in the .wasm (wasm_build.cpp):
-		// main.cpp inlines wasm/'s headers. The sources go on the one
-		// command line through the flags, before the module's own file.
+		// main.cpp inlines wasm/'s headers. Each source a compile unit.
 		// simplified: no import reaches the server (wasm_api.h's natively
 		// trap); a module whose wasm/ cannot build natively is refused
 		{
@@ -1182,29 +1195,25 @@ struct CState: public State, public interface::Server
 				flags_key += "\n-ffp-contract=off";
 			}
 			for(const ss_ &p : sources){
-				const bool c = p.size() > 2 && p.compare(p.size() - 2, 2, ".c") == 0;
-				const ss_ q = interface::process::quote_arg(p);
-				extra_cxxflags += c ? " -x c "+q+" -x none" : " "+q;
-				units.insert(p);
+				units.push_back(p);
 				files_to_hash.push_back(p);
 				for(const ss_ &i : list_includes(p, include_dirs))
 					files_to_hash.push_back(i);
 			}
 		}
-		// [KIT_CPP_SPLIT] meta.json's "sources", the same way: on the
-		// command line before the module's own file, hashed with their
-		// includes
+		// [KIT_CPP_SPLIT] meta.json's "sources", the same way, hashed with
+		// their includes
 		for(const ss_ &p : module_sources(info)){
-			extra_cxxflags += " "+interface::process::quote_arg(p);
-			units.insert(p);
+			units.push_back(p);
 			files_to_hash.push_back(p);
 			for(const ss_ &i : list_includes(p, include_dirs))
 				files_to_hash.push_back(i);
 		}
+		units.push_back(init_cpp_path);
 		// [MODULE_COMPILE_MEMORY] The compile's peak from the size of the
 		// module's own sources, those under its directory; the engine's
-		// headers are about the same for every module, the floor. A unit
-		// at a time: its largest unit's size and the module's own headers.
+		// headers are about the same for every module, the floor. Each
+		// unit's: its size and the module's own headers.
 		// simplified: two constants fitted at -O1 -g1 with GCC 15.2
 		// (2026-11-29, /usr/bin/time's peak of sample_kit's 16 modules):
 		// kit 2057 KiB 2472 MiB, voxelworld 247 KiB 497 MiB, accounts
@@ -1213,7 +1222,8 @@ struct CState: public State, public interface::Server
 		// above theirs. Refit them, or keep each module's measured peak
 		// as compile_times.txt keeps its time, if they misjudge. Every
 		// header is counted in each unit, as if each included them all.
-		int64_t header_bytes = 0, unit_bytes = 0;
+		int64_t header_bytes = 0;
+		sm_<ss_, int64_t> unit_bytes;
 		for(const ss_ &p : std::set<ss_>(files_to_hash.begin(),
 				files_to_hash.end())){
 			if(p.compare(0, info.path.size() + 1, info.path+"/") != 0)
@@ -1222,17 +1232,28 @@ struct CState: public State, public interface::Server
 			if(!f.good())
 				continue;
 			const int64_t n = (int64_t)f.tellg();
-			if(units.count(p))
-				unit_bytes = std::max(unit_bytes, n);
+			if(std::count(units.begin(), units.end(), p))
+				unit_bytes[p] = n;
 			else
 				header_bytes += n;
 		}
-		const int64_t own_bytes = header_bytes + unit_bytes;
-		const int64_t peak = 250LL * 1024 * 1024 + own_bytes * 1150;
-		log_d(MODULE, "%s: %lld KiB of its own sources in its largest "
-				"unit, its compile's "
-				"estimated peak %lld MiB", cs(info.name),
-				(long long)(own_bytes >> 10), (long long)(peak >> 20));
+		sv_<BuildJob::Unit> job_units;
+		int64_t peak = 0;
+		for(const ss_ &p : units){
+			BuildJob::Unit u;
+			u.path = p;
+			u.key = p == init_cpp_path ? info.name :
+					info.name+":"+p.substr(info.path.size() + 1);
+			// compile_times.txt's "<key> <seconds>"
+			std::replace(u.key.begin(), u.key.end(), ' ', '_');
+			const int64_t own_bytes = header_bytes + unit_bytes[p];
+			u.peak = 250LL * 1024 * 1024 + own_bytes * 1150;
+			peak = std::max(peak, u.peak);
+			log_d(MODULE, "%s: %lld KiB of its own sources, its compile's "
+					"estimated peak %lld MiB", cs(u.key),
+					(long long)(own_bytes >> 10), (long long)(u.peak >> 20));
+			job_units.push_back(u);
+		}
 		// The flags go in too; without them a cache built with others is kept
 		// and silently used
 		ss_ content_hash = hash_files(files_to_hash, flags_key);
@@ -1341,6 +1362,7 @@ struct CState: public State, public interface::Server
 		job.extra_ldflags = extra_ldflags;
 		job.skip_compile = skip_compile;
 		job.peak = peak;
+		job.units = job_units;
 		return job;
 	}
 
@@ -1402,9 +1424,10 @@ struct CState: public State, public interface::Server
 		// Build
 
 		BuildJob job = plan_build_u(info, includes);
-		const bool skip_compile = job.skip_compile;
-		if(!skip_compile)
-			fit_compile_to_memory(info.name, job, available_memory());
+		bool skip_compile = job.skip_compile;
+		if(!skip_compile && job.units.size() == 1)
+			fit_compile_to_memory(info.name, job.peak, job.extra_cxxflags,
+					available_memory());
 
 		// The status line a start is read by ([START_PROGRESS]): the
 		// client's waiting screen tails the log for "STATUS ", and a
@@ -1419,6 +1442,13 @@ struct CState: public State, public interface::Server
 					skip_compile ? "Loading" : "Compiling", cs(info.name),
 					m_module_load_order.size() + 1);
 
+		// [KIT_CPP_SPLIT] Several units: theirs, then the .so loaded as built
+		if(!skip_compile && job.units.size() > 1){
+			if(!run_compiles({{info.name, job}}, nullptr))
+				return nullptr;
+			skip_compile = true;
+		}
+
 		m_compiler->include_directories.push_back(m_modules_path);
 		bool build_ok = m_compiler->build(info.name, job.init_cpp_path,
 				job.build_dst, job.extra_cxxflags, job.extra_ldflags, skip_compile);
@@ -1429,7 +1459,7 @@ struct CState: public State, public interface::Server
 			return nullptr;
 		}
 
-		// Update hash file
+		// Update hash file (run_compiles() writes its own)
 		if(!skip_compile){
 			std::ofstream f(job.hashfile_path);
 			f<<job.hash_text;
@@ -1722,6 +1752,7 @@ struct CState: public State, public interface::Server
 		return true;
 #endif
 		sv_<std::pair<ss_, BuildJob>> todo;
+		size_t units = 0;
 		{
 			interface::MutexScope ms(m_modules_mutex);
 			sv_<ss_> include_dirs = m_compiler->include_directories;
@@ -1732,22 +1763,65 @@ struct CState: public State, public interface::Server
 					continue;
 				BuildJob job = plan_build_u(info, list_includes(
 						info.path+"/"+info.name+".cpp", include_dirs));
-				if(!job.skip_compile)
+				if(!job.skip_compile){
+					units += job.units.size();
 					todo.emplace_back(info.name, job);
+				}
 			}
 		}
 		// One is compiled by load_module() as it always was
-		if(todo.size() < 2)
+		if(units < 2)
 			return true;
+		return run_compiles(todo, failed_module);
+	}
+
+	// [KIT_CPP_SPLIT] A unit's compiler output (or the link's) appended to
+	// its module's .compile.log, named; its own file removed unless it
+	// failed, as the server log's "the rest in" names it
+	static void append_compile_log(const ss_ &to, const ss_ &what,
+			const ss_ &from, bool ok)
+	{
+		{
+			std::ifstream f(from, std::ios::binary);
+			std::ofstream o(to, std::ios::app | std::ios::binary);
+			o<<"== "<<what<<" ==\n";
+			if(f.good() && f.peek() != EOF)
+				o<<f.rdbuf();
+		}
+		if(ok)
+			interface::fs::remove_all(from);
+	}
+
+	// todo's modules compiled, side by side as the cores, the slots and the
+	// memory allow, a unit a compile ([KIT_CPP_SPLIT]); each hash file
+	// written as its .so is. On a failure no more start, and the module's
+	// name goes in failed_module.
+	bool run_compiles(sv_<std::pair<ss_, BuildJob>> todo, ss_ *failed_module)
+	{
+		struct Item {
+			size_t job, unit;
+			ss_ key;
+			int64_t peak;
+		};
+		sv_<Item> items;
+		sv_<size_t> left;  // each module's units not yet compiled
+		for(size_t j = 0; j < todo.size(); j++){
+			const BuildJob &job = todo[j].second;
+			for(size_t u = 0; u < job.units.size(); u++)
+				items.push_back({j, u, job.units[u].key, job.units[u].peak});
+			left.push_back(job.units.size());
+			if(job.units.size() > 1){
+				interface::fs::create_directories(
+						interface::fs::strip_file_name(job.build_dst));
+				std::ofstream(job.build_dst+".compile.log");
+			}
+		}
 		// The longest first, so it is not the one left running alone at the
 		// end. simplified: the estimated peak, which goes by the sources'
 		// size, stands for the compile's time; the last compile's time per
-		// module if it misjudges
-		std::stable_sort(todo.begin(), todo.end(),
-				[&](const std::pair<ss_, BuildJob> &a,
-						const std::pair<ss_, BuildJob> &b){
-					return a.second.peak > b.second.peak;
-				});
+		// unit if it misjudges
+		std::stable_sort(items.begin(), items.end(),
+				[&](const Item &a, const Item &b){ return a.peak > b.peak; });
 
 		// What is left free besides; BUILDAT_COMPILE_RESERVE_MB raises it
 		// (the check of the one-at-a-time path does)
@@ -1756,24 +1830,26 @@ struct CState: public State, public interface::Server
 			reserve = atoll(v) * 1024 * 1024;
 		const size_t cores = usable_cores();
 		const size_t max_running = std::max((size_t)1, cores / 2);
-		log_i(MODULE, "Compiling %zu modules, at most %zu at once (%zu cores)",
-				todo.size(), max_running, cores);
+		log_i(MODULE, "Compiling %zu modules (%zu compile units), at most %zu "
+				"at once (%zu cores)", todo.size(), items.size(), max_running,
+				cores);
 
 		std::mutex mutex;
 		std::condition_variable cv;
 		sm_<ss_, int64_t> running;  // and each one's estimated need
 		size_t most_running = 0;
-		size_t done = 0;
+		size_t done = 0;  // units
+		size_t modules_done = 0;
 		ss_ failed;
 		ss_ held_by;  // why no more ran, the last time it held
 		sv_<std::thread> threads;
 
-		// [START_STRIPES_ETA] Each module's last good compile time on this
-		// machine, "<name> <seconds>" a line; an unknown one's estimate the
+		// [START_STRIPES_ETA] Each unit's last good compile time on this
+		// machine, "<key> <seconds>" a line; an unknown one's estimate the
 		// known ones' mean, or 30 s. The share of the estimates done is the
 		// STATUS line's percentage, said once a second while compiling.
-		// simplified: kept by the module's name, not its hash; a module
-		// much changed is mis-estimated once
+		// simplified: kept by the unit's name, not its hash; a unit much
+		// changed is mis-estimated once
 		const ss_ times_path = g_server_config.get<ss_>("rccpp_build_path")+
 				"/compile_times.txt";
 		sm_<ss_, double> times;
@@ -1790,11 +1866,11 @@ struct CState: public State, public interface::Server
 			mean += pair.second / times.size();
 		sm_<ss_, double> estimate;
 		double total = 0;
-		for(auto &item : todo){
-			auto it = times.find(item.first);
-			estimate[item.first] = it != times.end() ? it->second :
+		for(const Item &item : items){
+			auto it = times.find(item.key);
+			estimate[item.key] = it != times.end() ? it->second :
 					mean > 0 ? mean : 30;
-			total += estimate[item.first];
+			total += estimate[item.key];
 		}
 		sm_<ss_, int64_t> started_us;
 		double done_estimates = 0;
@@ -1814,7 +1890,7 @@ struct CState: public State, public interface::Server
 			for(auto &pair : running)
 				names += (names.empty() ? "" : ", ") + pair.first;
 			log_i(MODULE, "STATUS Compiling %s (%zu of %zu, %d%%)",
-					cs(names), done + running.size(), todo.size(), said_percent);
+					cs(names), done + running.size(), items.size(), said_percent);
 		};
 		auto wait_a_second = [&](std::unique_lock<std::mutex> &lock){
 			cv.wait_for(lock, std::chrono::seconds(1));
@@ -1822,13 +1898,16 @@ struct CState: public State, public interface::Server
 					interface::os::time_us() - said_us >= 1000000)
 				status();
 		};
+		auto obj_path = [&](const BuildJob &job, size_t u){
+			return job.build_dst+"."+itos(u)+".o";
+		};
 
 		// compile() reads the include directories; nothing changes them
 		// until every thread is joined
 		m_compiler->include_directories.push_back(m_modules_path);
 		// [COMPILE_SLOTS] Past the first, each compile a shared slot's
 		open_compile_slots();
-		for(auto &item : todo){
+		for(const Item &item : items){
 			std::unique_lock<std::mutex> lock(mutex);
 			// [MODULE_COMPILE_MEMORY] The running ones' estimates taken off
 			// what is available, on purpose: one just started has not
@@ -1846,7 +1925,7 @@ struct CState: public State, public interface::Server
 					held_by = "the cores";
 				} else {
 					if(avail >= 0 &&
-							avail < compile_need(item.second, avail) + reserve){
+							avail < compile_need(item.peak, avail) + reserve){
 						held_by = "memory ("+itos(avail / 1024 / 1024)+
 								" MiB available besides the running ones)";
 					} else if((slot = take_compile_slot()) >= 0){
@@ -1861,33 +1940,71 @@ struct CState: public State, public interface::Server
 			}
 			if(!failed.empty())
 				break;
-			fit_compile_to_memory(item.first, item.second, avail);
-			running[item.first] = compile_need(item.second, avail);
+			ss_ cxxflags = todo[item.job].second.extra_cxxflags;
+			fit_compile_to_memory(item.key, item.peak, cxxflags, avail);
+			running[item.key] = compile_need(item.peak, avail);
 			most_running = std::max(most_running, running.size());
-			started_us[item.first] = interface::os::time_us();
+			started_us[item.key] = interface::os::time_us();
 			status();
-			threads.emplace_back([&, item, slot](){
-				const BuildJob &job = item.second;
+			threads.emplace_back([&, item, slot, cxxflags](){
+				const BuildJob &job = todo[item.job].second;
+				const ss_ &path = job.units[item.unit].path;
+				const bool one = job.units.size() == 1;
+				const ss_ log = job.build_dst+".compile.log";
 				interface::fs::create_directories(
 						interface::fs::strip_file_name(job.build_dst));
-				bool ok = m_compiler->compile(job.init_cpp_path, job.build_dst,
-						job.extra_cxxflags, job.extra_ldflags);
+				const ss_ obj = obj_path(job, item.unit);
+				bool ok = one ?
+						m_compiler->compile(path, job.build_dst, cxxflags,
+								job.extra_ldflags) :
+						m_compiler->compile_unit(path, obj, cxxflags,
+								obj+".compile.log");
+				// The module's last unit links it, in its slot and under its
+				// estimate. simplified: a link needs far less than a compile
+				bool link = false;
+				{
+					std::unique_lock<std::mutex> lock(mutex);
+					if(!one)
+						append_compile_log(log, path, obj+".compile.log", ok);
+					if(!ok){
+						log_w(MODULE, "%s: %s did not compile", cs(item.key),
+								cs(path));
+						if(failed.empty())
+							failed = todo[item.job].first;
+					}
+					link = !one && --left[item.job] == 0 && failed.empty();
+				}
+				if(link){
+					sv_<ss_> objs;
+					for(size_t u = 0; u < job.units.size(); u++)
+						objs.push_back(obj_path(job, u));
+					const ss_ link_log = job.build_dst+".link.log";
+					ok = m_compiler->link(objs, job.build_dst,
+							job.extra_cxxflags, job.extra_ldflags, link_log);
+					std::unique_lock<std::mutex> lock(mutex);
+					append_compile_log(log, "the link", link_log, ok);
+					if(!ok && failed.empty())
+						failed = todo[item.job].first;
+				}
 				give_compile_slot(slot);
-				if(ok){
+				const bool built = ok && (one || link);
+				if(built){
 					std::ofstream f(job.hashfile_path);
 					f<<job.hash_text;
 				}
 				std::unique_lock<std::mutex> lock(mutex);
-				running.erase(item.first);
+				running.erase(item.key);
 				done++;
+				if(built)
+					modules_done++;
 				const double took = (interface::os::time_us() -
-						started_us[item.first]) / 1e6;
-				started_us.erase(item.first);
-				done_estimates += estimate[item.first];
+						started_us[item.key]) / 1e6;
+				started_us.erase(item.key);
+				done_estimates += estimate[item.key];
 				if(ok)
-					times[item.first] = took;
+					times[item.key] = took;
 				if(!ok && failed.empty())
-					failed = item.first;
+					failed = todo[item.job].first;
 				cv.notify_all();
 			});
 		}
@@ -1897,11 +2014,16 @@ struct CState: public State, public interface::Server
 				wait_a_second(lock);
 			if(failed.empty())
 				log_i(MODULE, "STATUS Compiled %zu modules (%zu of %zu, 100%%)",
-						done, done, todo.size());
+						modules_done, done, items.size());
 		}
 		for(std::thread &t : threads)
 			t.join();
 		m_compiler->include_directories.pop_back();
+		// The objects, linked or not
+		for(auto &pair : todo)
+			if(pair.second.units.size() > 1)
+				for(size_t u = 0; u < pair.second.units.size(); u++)
+					interface::fs::remove_all(obj_path(pair.second, u));
 		{
 			std::ofstream f(times_path);
 			for(auto &pair : times)
@@ -1909,7 +2031,7 @@ struct CState: public State, public interface::Server
 		}
 
 		log_i(MODULE, "Compiled %zu of %zu modules, at most %zu at once%s",
-				done, todo.size(), most_running, held_by.empty() ? "" :
+				modules_done, todo.size(), most_running, held_by.empty() ? "" :
 				cs(", no more for "+held_by));
 		if(!failed.empty()){
 			log_w(MODULE, "Failed to build module %s", cs(failed));
