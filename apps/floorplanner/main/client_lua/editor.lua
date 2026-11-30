@@ -988,24 +988,20 @@ local function room_ceiling(e)
 end
 -- **The ceiling over a point** (user, 2026-10-02: what hung from the
 -- ceiling hung from the plan's, not its room's): the smallest room of the
--- layout being looked at that the point is in, else the plan's. From the
--- rooms themselves, as it is wanted before their data is built.
+-- layout being looked at that the point is in, else the plan's
+-- (electrical.lua's ceiling_in). From the rooms themselves, where a drag
+-- has their nodes, as it is wanted before their data is built.
 function M.ceiling_at(x, z)
-	local best, area = nil, math.huge
+	local rooms = {}
 	for _, e in ipairs(of_type("room")) do
 		local pts = {}
 		for _, n in ipairs(e.lists.nodes) do
 			local nx, nz = node_pos(n)
 			pts[#pts + 1] = {nx, nz}
 		end
-		if #pts >= 3 and geom.point_in_polygon(x, z, pts) then
-			local a = math.abs(geom.area(pts))
-			if a < area then
-				best, area = e, a
-			end
-		end
+		rooms[#rooms + 1] = {pts = pts, ceiling = e.ints.ceiling}
 	end
-	return best and room_ceiling(best) or settings().ceiling
+	return E.electrical.ceiling_in(rooms, x, z, geom, settings().ceiling)
 end
 
 -- [FP_NET_WALLS] A wall hung from the ceiling with its bottom this high

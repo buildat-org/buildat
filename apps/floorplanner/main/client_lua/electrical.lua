@@ -123,31 +123,56 @@ function M.box_xz(ents, b, geom)
 	return lx - f.uz * off, lz + f.ux * off, lx, lz
 end
 
--- The ceiling over a point of a layout: the smallest room's there, else
--- the plan's
-function M.ceiling_at(ents, layout, x, z, geom)
+-- **The ceiling over a point**, the one rule (editor.lua's M.ceiling_at
+-- too): the smallest of the rooms ({pts =, ceiling =}, by id) the point
+-- is in, its own ceiling if it has one; else the plan's (def)
+function M.ceiling_in(rooms, x, z, geom, def)
 	local best, area = nil, math.huge
-	for _, e in pairs(ents) do
-		if e.type == "room" then
-			local pts = {}
-			for _, n in ipairs(e.lists.nodes) do
-				local ne = ents[n]
-				if not ne or ne.ints.layout ~= layout then
-					pts = {}
-					break
-				end
-				pts[#pts + 1] = {ne.ints.x, ne.ints.z}
-			end
-			if #pts >= 3 and geom.point_in_polygon(x, z, pts) then
-				local a = math.abs(geom.area(pts))
-				if a < area then
-					best, area = e, a
-				end
+	for _, r in ipairs(rooms) do
+		if #r.pts >= 3 and geom.point_in_polygon(x, z, r.pts) then
+			local a = math.abs(geom.area(r.pts))
+			if a < area then
+				best, area = r, a
 			end
 		end
 	end
-	return best and best.ints.ceiling > 0 and best.ints.ceiling or
-			settings(ents).ceiling or 2600
+	return best and best.ceiling > 0 and best.ceiling or def
+end
+
+-- Each layout's rooms with their outlines, and the plan's ceiling: for
+-- ceiling_at, made once by a caller that asks it many times (derive, the
+-- 3D boxes)
+function M.ceilings(ents)
+	local out = {}
+	for _, e in pairs(ents) do
+		if e.type == "room" then
+			local pts, lay = {}, nil
+			for _, n in ipairs(e.lists.nodes) do
+				local ne = ents[n]
+				if not ne or lay and ne.ints.layout ~= lay then
+					pts = {}
+					break
+				end
+				lay = ne.ints.layout
+				pts[#pts + 1] = {ne.ints.x, ne.ints.z}
+			end
+			if #pts >= 3 then
+				out[lay] = out[lay] or {}
+				table.insert(out[lay], {id = e.id, pts = pts, ceiling = e.ints.ceiling})
+			end
+		end
+	end
+	for _, l in pairs(out) do
+		table.sort(l, function(a, b) return a.id < b.id end)
+	end
+	return {rooms = out, ceiling = settings(ents).ceiling or 2600}
+end
+
+-- The ceiling over a point of a layout: the smallest room's there, else
+-- the plan's; c from ceilings(ents), else made here
+function M.ceiling_at(ents, layout, x, z, geom, c)
+	c = c or M.ceilings(ents)
+	return M.ceiling_in(c.rooms[layout] or {}, x, z, geom, c.ceiling)
 end
 
 -- **A stack**: boxes on one face of a wall at one point, at different
@@ -161,12 +186,12 @@ function M.stacked(a, b)
 			i.layout == j.layout and math.abs(i.along - j.along) <= M.STACK_MM
 end
 
-function M.box_height(ents, b, geom)
+function M.box_height(ents, b, geom, c)
 	if b.ints.wall ~= 0 then
 		return b.ints.height
 	end
 	local x, z = M.box_xz(ents, b, geom)
-	return M.ceiling_at(ents, b.ints.layout, x, z, geom)
+	return M.ceiling_at(ents, b.ints.layout, x, z, geom, c)
 end
 
 -- **A box's cuboid in 3D** (a tester: "boxes with no details on them,
@@ -194,10 +219,10 @@ end
 -- front face's middle (fx, fy, fz), its normal (nx, ny, nz) and size (fw
 -- by fh). A wall box's back on the wall's face, its middle at its height;
 -- a ceiling box's top on the ceiling.
-function M.box_solid(ents, b, geom)
+function M.box_solid(ents, b, geom, c)
 	local w, h, d = M.box_size(b)
 	local x, z = M.box_xz(ents, b, geom)
-	local y = M.box_height(ents, b, geom)
+	local y = M.box_height(ents, b, geom, c)
 	local f = b.ints.wall ~= 0 and M.wall_line(ents, b.ints.wall, geom)
 	local s = {fw = w, fh = h}
 	if f then
@@ -240,7 +265,7 @@ end
 -- stack, with no points, goes up the wall from one box to the other,
 -- whatever its route (the floor's or the ceiling's took it down or up and
 -- back), and the fifth value says so.
-function M.run_path(ents, r, geom)
+function M.run_path(ents, r, geom, c)
 	local a, b = ents[r.ints.a], ents[r.ints.b]
 	local la = a.ints.layout
 	local ax, az = M.box_xz(ents, a, geom)
@@ -250,10 +275,10 @@ function M.run_path(ents, r, geom)
 		pts[#pts + 1] = {p[i], p[i + 1]}
 	end
 	local bx, bz = M.box_xz(ents, b, geom)
-	local hb = M.box_height(ents, b, geom)
+	local hb = M.box_height(ents, b, geom, c)
 	bx, hb, bz = between(ents, b.ints.layout, la, bx, hb, bz, geom)
 	pts[#pts + 1] = {bx, bz}
-	local ha = M.box_height(ents, a, geom)
+	local ha = M.box_height(ents, a, geom, c)
 	if #p == 0 and M.stacked(a, b) then
 		return pts, 0, math.abs(ha - hb), math.max(ha, hb), true
 	end
@@ -262,7 +287,7 @@ function M.run_path(ents, r, geom)
 	if route == 1 then
 		e = 0
 	elseif route == 2 or route == 4 then
-		e = M.ceiling_at(ents, la, ax, az, geom)
+		e = M.ceiling_at(ents, la, ax, az, geom, c)
 	elseif r.ints.elev > 0 then
 		e = r.ints.elev
 	else
@@ -864,9 +889,10 @@ function M.derive(ents, geom)
 		end
 	end
 	table.sort(rids)
+	local ceil = M.ceilings(ents)
 	for _, id in ipairs(rids) do
 		local r = ents[id]
-		local pts, horiz, vert, elev, stack = M.run_path(ents, r, geom)
+		local pts, horiz, vert, elev, stack = M.run_path(ents, r, geom, ceil)
 		-- Where each floor's plan draws it: a riser on both its floors
 		local la, lb = ents[r.ints.a].ints.layout, ents[r.ints.b].ints.layout
 		local on = {[la] = pts}

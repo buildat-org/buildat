@@ -636,10 +636,11 @@ end
 -- nearer than t when given, and its gang: of two, the half the ray meets,
 -- 1 the left one seen from the front
 function E.switch_at_ray(o, d, t)
-	local best, gang
+	local best, gang, ceil
 	for _, b in ipairs(doc().of_type("ebox")) do
 		if b.ints.role == R.switch and b.ints.layout == S.view_layout then
-			local s = el.box_solid(doc().ents, b, geom)
+			ceil = ceil or el.ceilings(doc().ents)
+			local s = el.box_solid(doc().ents, b, geom, ceil)
 			local bt = M.ray_instance_box({x = s.x, y = s.y, z = s.z, hx = s.hx,
 					hy = s.hy, hz = s.hz, yaw = s.yaw, pitch = 0, roll = 0}, o, d)
 			if bt and (not t or bt < t) then
@@ -2901,7 +2902,7 @@ local LABEL_FIT = 0.8
 local function build3d()
 	boxes3d_at, boxes3d_counts = {}, {}
 	local d, der = doc(), E.elec_derived()
-	local cur = E.place.current()
+	local cur, ceil = E.place.current(), el.ceilings(d.ents)
 	for _, l in ipairs(d.of_type("layout")) do
 		local rel = E.place.rel(l.ints, cur)
 		-- A point in the scene's frame, mm
@@ -2911,7 +2912,7 @@ local function build3d()
 		end
 		for _, b in ipairs(d.of_type("ebox")) do
 			if b.ints.layout == l.id then
-				local s = el.box_solid(d.ents, b, geom)
+				local s = el.box_solid(d.ents, b, geom, ceil)
 				-- The symbol's lines in mm about its middle, a right, b up
 				local segs, x0, z0, x1, z1 = {}, math.huge, math.huge, -math.huge,
 						-math.huge
