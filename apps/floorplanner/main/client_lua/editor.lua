@@ -1988,7 +1988,7 @@ do
 		local id = voxel_target()
 		if not id then
 			local x, z = snapped_point(nil)
-			-- In 3D, on the top of what the crosshair is on (user: a lamp on
+			-- In 3D, on the top of what the pointer is on (user: a lamp on
 			-- a cupboard), a new volume starts there
 			local offset = nil
 			if S.view ~= "2d" then
@@ -2682,28 +2682,11 @@ local label_nodes = {}
 
 local refresh_panels
 
--- Walking and the voxel tool in 3D have two levels ([FP_ESC]): the pointer,
--- for the panels, and above it the crosshair, which holds the mouse
--- Luanti's way -- the view turns with it and the crosshair picks. A click on
--- the view goes up into the crosshair and Esc comes back down.
-local function crosshair_view()
-	-- A touchscreen has no pointer to hold: walking is by the stick and a
-	-- drag ([FP_TOUCH] 3), and the voxel tool by taps
-	-- The voxel tool works at the pointer in 3D (user: a touchscreen has
-	-- no crosshair, and it needs none)
-	return not S.touch and S.view == "walk"
-end
-
-local function update_capture()
-	local want = S.crosshair and crosshair_view() and not S.paused or false
-	if want ~= (S.captured or false) then
-		S.captured = want
-		S.looking = want
-		magic.input:SetMouseMode(want and magic.MM_RELATIVE or magic.MM_ABSOLUTE)
-		-- What a check reads: a -c run's mouse mode stays absolute
-		log:info(want and "The crosshair holds the mouse" or "The pointer is free")
-	end
-end
+-- **Walking is at the pointer** ([FP_WALK_NO_GRAB], user, 2026-11-30: the
+-- crosshair's pointer grab did not sit well with the planner): no level
+-- holds the mouse. A right drag turns, a right click uses, a middle drag
+-- walks, and the left button is the tool's as in 3D. A drag holds the
+-- mouse (MM_RELATIVE) only while its button is down.
 
 -- **The free camera and the walker are each their own** (user,
 -- 2026-10-01: a walking shot could not be taken again from the same place
@@ -2735,10 +2718,6 @@ local function set_view(v)
 		end
 		S.yaw, S.pitch = S.walk.yaw, S.walk.pitch
 	end
-	-- A view starts at its pointer, so the view button can go on from it
-	if v ~= S.view then
-		S.crosshair = false
-	end
 	S.view = v
 	-- Only when it changes: the walk and the free camera share a viewport.
 	-- The lighting's HDR frame is for the 3D one under PBR.
@@ -2765,7 +2744,6 @@ local function set_view(v)
 	glass_material:SetShaderParameter("PlanLook", flat)
 	caps_node.enabled = v == "2d"
 	pieces_node.enabled = v ~= "2d"
-	update_capture()
 	refresh_panels()
 end
 
@@ -2985,9 +2963,6 @@ local function set_tool(t, toggle)
 				"Viewing only: no edit privilege")
 		return
 	end
-	if t ~= S.tool and S.view == "3d" then
-		S.crosshair = false
-	end
 	-- A placing tool starts with nothing selected, so its panel is the
 	-- settings of what it puts in until it has put one in
 	if t ~= S.tool and (t == "wall" or t == "room" or t == "box" or
@@ -2998,7 +2973,6 @@ local function set_tool(t, toggle)
 	S.draw = nil
 	S.corners = nil
 	S.typed = ""
-	update_capture()
 	refresh_panels()
 end
 
@@ -4637,7 +4611,7 @@ end
 -- The pause menu ([FP_EDITOR_MODULES]): what it reads of this file
 E.pause_win = nil
 E.GRID_STEPS, E.keys, E.panel, E.refresh_panels = GRID_STEPS, keys, panel, refresh_panels
-E.send, E.set_view, E.update_capture = send, set_view, update_capture
+E.send, E.set_view = send, set_view
 E.set_tool, E.real_id = set_tool, real_id
 load("pause.lua")(E)
 local open_pause, close_pause = E.open_pause, E.close_pause
@@ -5526,8 +5500,7 @@ do
 		end
 		-- A copy being put into a wall (copy_selected): a click on one puts
 		-- it there, and a click on nothing does nothing
-		if S.place_copy and button == magic.MOUSEB_LEFT and not over_ui() and
-				not S.captured then
+		if S.place_copy and button == magic.MOUSEB_LEFT and not over_ui() then
 			local s = pick_surface()
 			if s and s.kind == "wall" and doc.can("edit") then
 				M.place_copy(s.id, s.x, s.z, s.side)
@@ -5535,64 +5508,13 @@ do
 			S.swallow_up = true
 			return
 		end
-		if crosshair_view() and not S.captured and not over_ui() and
-				button == magic.MOUSEB_LEFT and (S.tool or not M.use_pointed()) then
-			-- A click on the view goes up into the crosshair; with no tool,
-			-- one on what can be used uses it (click)
-			S.crosshair = true
-			update_capture()
-			S.swallow_up = true
-			return
-		end
-		if S.captured and S.tool ~= "voxel" and button == magic.MOUSEB_RIGHT then
-			-- Walking: the right button is Luanti's use, a door or a switch;
-			-- with neither at the crosshair, it clears the selection as a
-			-- right click does elsewhere (user)
-			-- (the target at the crosshair, not the selected switch E takes)
-			if S.tool ~= "select" or M.use_pointed() then
-				use()
-			else
-				S.sel, S.primary = {}, nil
-				S.palette_collapsed = true
-				S.dirty = true
-				refresh_panels()
-			end
-			return
-		end
-		if S.captured and S.tool == "voxel" then
-			-- Luanti's: the left button digs, the right one places -- and
-			-- **held, a box** (user): from the cell pressed to the one let go
-			-- on, both in; released where nothing is, nothing. A new volume
-			-- when none is selected, on the press, as before.
-			if button ~= magic.MOUSEB_LEFT and button ~= magic.MOUSEB_RIGHT then
-				return
-			end
-			-- The other button while a box is held gives the box up, as Esc
-			-- does (user); its own release is then nothing either
-			if S.voxel_box then
-				S.voxel_box.cancelled = true
-				S.dirty = true
-				return
-			end
-			if not voxel_target() then
-				voxel_edit(button == magic.MOUSEB_LEFT, S.shift)
-				return
-			end
-			local mode = button == magic.MOUSEB_RIGHT and "place" or
-					S.shift and "paint" or "dig"
-			local id, c = M.voxel_cell(mode)
-			if id then
-				S.voxel_box = {mode = mode, id = id, a = c, button = button}
-				S.dirty = true
-			end
-			return
-		end
-		-- **The voxel tool at the pointer in 3D** (user): the left button
-		-- does what the panel's Click says -- place, dig or paint -- Ctrl
-		-- digs and Shift paints; held, a box. The right one orbits as ever.
-		-- Pressed on nothing of the volume, it is a press as any other, so
-		-- a finger's drag moves the view.
-		if S.tool == "voxel" and S.view == "3d" and not S.captured and
+		-- **The voxel tool at the pointer in 3D and walking** (user): the
+		-- left button does what the panel's Click says -- place, dig or
+		-- paint -- Ctrl digs and Shift paints; held, a box, from the cell
+		-- pressed to the one let go on. The right one orbits or turns as
+		-- ever. Pressed on nothing of the volume, it is a press as any
+		-- other, so a finger's drag moves the view.
+		if S.tool == "voxel" and S.view ~= "2d" and
 				button == magic.MOUSEB_LEFT and not over_ui() then
 			local mode = S.ctrl and "dig" or S.shift and "paint" or S.voxel_mode
 			if S.voxel_box then
@@ -5641,8 +5563,7 @@ do
 				set_view("3d")
 			end
 			if S.view == "walk" and not over_ui() then
-				-- Walking at the pointer: a right drag turns, as the mouse does
-				-- in the crosshair
+				-- Walking: a right drag turns
 				S.looking = true
 				magic.input:SetMouseMode(magic.MM_RELATIVE)
 			end
@@ -5665,13 +5586,13 @@ do
 				S.pinch = true
 			elseif S.view == "2d" then
 				S.panning = true
-			elseif S.view == "walk" and not S.captured then
+			elseif S.view == "walk" then
 				-- And a middle drag walks, as WASD do: up is forward
 				if not over_ui() then
 					S.walk_drag = true
 					magic.input:SetMouseMode(magic.MM_RELATIVE)
 				end
-			elseif not S.captured then
+			else
 				local p = camera_pivot()
 				S.pan3d = {dist = p and geom.len(geom.len(p.x - S.pos.x,
 						p.y - S.pos.y), p.z - S.pos.z) or 5}
@@ -5725,7 +5646,7 @@ do
 			-- **A right click on what has no right click action clears the
 			-- selection** (user), and folds the palette: the view cleared
 			-- of its panels. The drag it may have started ends below.
-			if rc.moved < 5 and S.tool == "select" and not S.captured then
+			if rc.moved < 5 and S.tool == "select" then
 				S.sel, S.primary = {}, nil
 				S.palette_collapsed = true
 				S.dirty = true
@@ -5744,9 +5665,6 @@ do
 			end
 			S.touch_cam, S.panning, S.orbit, S.press = nil, false, nil, nil
 			S.pan3d = nil
-			return
-		end
-		if S.captured and (S.tool == "voxel" or button ~= magic.MOUSEB_LEFT) then
 			return
 		end
 		if button == magic.MOUSEB_MIDDLE and S.walk_drag then
@@ -6381,7 +6299,7 @@ do
 		return panel.nudge_focused(key == magic.KEY_UP and 1 or -1, shift)
 	end
 
-	-- Down one level ([FP_ESC]): the pause menu, the crosshair, what is in
+	-- Down one level ([FP_ESC]): the pause menu, what is in
 	-- progress; at the bottom of a view, the pause menu. Esc's, and the
 	-- touch bar's Cancel ([FP_TOUCH] 4).
 	function M.escape()
@@ -6418,9 +6336,6 @@ do
 		elseif S.type_open then
 			S.type_open = false
 			refresh_panels()
-		elseif S.captured then
-			S.crosshair = false
-			update_capture()
 		elseif S.draw or S.corners then
 			S.draw = nil
 			S.corners = nil
@@ -6436,8 +6351,7 @@ do
 		elseif S.tool and S.tool ~= "select" then
 			-- **A tool is a level of its own** (user): out of it to Select,
 			-- and from Select, or no tool, to the pause menu. The same in
-			-- every view, walking included, where the mouse's capture goes
-			-- first.
+			-- every view.
 			set_tool("select")
 		else
 			open_pause()
@@ -6752,13 +6666,6 @@ if S.touch then
 	hud:SetWordwrap(true)
 end
 
-local crosshair = magic.ui.root:CreateChild("Text")
-crosshair:SetFont(magic.cache:GetResource("Font", buildat.font_mono), 24)
-crosshair:SetText("+")
-crosshair:SetAlignment(magic.HA_CENTER, magic.VA_CENTER)
-crosshair.visible = false
-crosshair.priority = -10
-
 -- A text over a place in the world, for this frame
 local label_i = 0
 -- The text each label was last set to (on M: the chunk is at Lua's
@@ -6933,28 +6840,8 @@ do
 	end
 
 	compute_guide = function()
-		if S.paused or (over_ui() and not S.captured) then
+		if S.paused or over_ui() then
 			return nil
-		end
-		-- At the pointer of a view with a crosshair, a click goes up into it
-		if crosshair_view() and not S.captured then
-			local walking = S.view == "walk"
-			local g = {hl = {}, left = walking and
-					"into the crosshair: walk, look and point (Esc: back)" or
-					"into the crosshair to dig and place (Esc: back)",
-					right = walking and "drag: turn" or nil,
-					middle = walking and "drag: walk" or nil}
-			-- A right click uses what it is on (mouse_up), and with no tool
-			-- a left one too
-			local uid, ukind = M.use_pointed()
-			if walking and uid then
-				g.right = "click: " .. M.use_text(uid, ukind) .. "; drag: turn"
-				g.hl[1] = M.use_hl(uid, ukind)
-				if not S.tool then
-					g.left = M.use_text(uid, ukind)
-				end
-			end
-			return g
 		end
 		local g = {hl = {}}
 		local function hl(t)
@@ -6967,11 +6854,16 @@ do
 		elseif S.orbit and plan_facing() and not S.no_plan_return then
 			g.right = plan_aligned() and "let go: back to the plan view" or
 					"turn it north-up to let go into the plan view"
-		elseif not S.captured then
-			local s = pick_surface()
-			g.right = (s or not next(E.room_data)) and
-					"drag: orbit round what the pointer is on" or
-					"drag: orbit round the middle of the plan"
+		else
+			if S.view == "walk" then
+				g.right, g.middle = "drag: turn", "drag: walk"
+			else
+				local s = pick_surface()
+				g.right = (s or not next(E.room_data)) and
+						"drag: orbit round what the pointer is on" or
+						"drag: orbit round the middle of the plan"
+				g.middle = "drag: pan the view"
+			end
 			-- A right click uses what it is on (mouse_up)
 			local uid, ukind = M.use_pointed()
 			if uid then
@@ -6981,7 +6873,6 @@ do
 					g.left = M.use_text(uid, ukind)
 				end
 			end
-			g.middle = "drag: pan the view"
 		end
 		local cur = default_material()
 		local edit = doc.can("edit")
@@ -6996,14 +6887,6 @@ do
 			-- selected switch E works from anywhere
 			if uid ~= M.use_pointed() then
 				hl({kind = "instance", id = uid, col = PLACE})
-			end
-			if S.captured and S.tool ~= "voxel" then
-				g.right = what
-				-- The right button is the use key there: its colour
-				hl(M.use_hl(uid, ukind))
-				if not S.tool and M.use_pointed() == uid then
-					g.left = what
-				end
 			end
 		end
 		if S.calib then
@@ -7139,12 +7022,7 @@ do
 				local x, z = snapped_point(nil)
 				if x then
 					hl({kind = "point", x = x, z = z})
-					local what = "start a voxel volume here, of " .. mat_text(cur)
-					if S.captured then
-						g.right = what
-					else
-						g.left = what
-					end
+					g.left = "start a voxel volume here, of " .. mat_text(cur)
 				end
 			elseif S.view == "2d" then
 				local cx, cz, top = voxel_column(id)
@@ -7176,35 +7054,20 @@ do
 					g.left = "let go here: nothing (point at the volume); Esc: none"
 				end
 			else
-				local hit, place = voxel_ray(id)
+				local hit = voxel_ray(id)
 				local pok, pc = M.voxel_cell("place")
-				if not S.captured then
-					-- At the pointer: the left button by the panel's Click
-					local mode = S.ctrl and "dig" or S.shift and "paint" or
-							S.voxel_mode
-					if mode == "place" and pok then
-						hl({kind = "cell", id = id, c = pc, col = PLACE})
-						g.left = "place a voxel of " .. mat_text(cur) ..
-								" here (hold: a box); Ctrl: dig, Shift: paint"
-					elseif mode ~= "place" and hit then
-						hl({kind = "cell", id = id, c = hit, col = DIG})
-						g.left = (mode == "dig" and "dig this voxel (" ..
-								mat_text(cell_of(id, hit)) .. ")" or "make this voxel " ..
-								mat_text(cur)) .. " (hold: a box)"
-					end
-					hit = nil
-				elseif hit then
-					hl({kind = "cell", id = id, c = hit, col = DIG})
-					g.left = "dig this voxel (" .. mat_text(cell_of(id, hit)) ..
-							"); Shift+click: make it " .. mat_text(cur)
-				end
-				if pok and S.captured then
+				-- The left button by the panel's Click
+				local mode = S.ctrl and "dig" or S.shift and "paint" or
+						S.voxel_mode
+				if mode == "place" and pok then
 					hl({kind = "cell", id = id, c = pc, col = PLACE})
-					g.right = "place a voxel of " .. mat_text(cur) ..
-							" here (hold: a box)"
-				end
-				if hit then
-					g.left = g.left .. " (hold: a box)"
+					g.left = "place a voxel of " .. mat_text(cur) ..
+							" here (hold: a box); Ctrl: dig, Shift: paint"
+				elseif mode ~= "place" and hit then
+					hl({kind = "cell", id = id, c = hit, col = DIG})
+					g.left = (mode == "dig" and "dig this voxel (" ..
+							mat_text(cell_of(id, hit)) .. ")" or "make this voxel " ..
+							mat_text(cur)) .. " (hold: a box)"
 				end
 			end
 		elseif tool == "paint" then
@@ -7429,7 +7292,7 @@ end
 -- rebuild and the picking have not put in E
 E.debug, E.BODY_R, E.HEAD, E.world_label = debug, BODY_R, HEAD, world_label
 E.m2, E.plan_symbol, E.draw_guide, E.mm_text = m2, plan_symbol, draw_guide, mm_text
-E.crosshair, E.user_color, E.over_ui = crosshair, user_color, over_ui
+E.user_color, E.over_ui = user_color, over_ui
 local draw_overlay = load("overlay.lua")(E)
 load("tool_measure.lua")(E)
 load("tool_electrical.lua")(E)
@@ -7470,8 +7333,6 @@ local SCENE_PARTS = {walls_node, caps_node, overhead_node, pieces_node,
 	images_node, decals_node, lamps_node}
 function M.suspend()
 	close_pause()
-	S.crosshair = false
-	update_capture()
 	S.suspended = true
 	S.sel, S.primary, S.nodes, S.sel_face = {}, nil, {}, {}
 	S.draw, S.corners, S.linking, S.calib, S.drag, S.press = nil
@@ -7507,7 +7368,6 @@ function M.suspend()
 		t.visible = false
 	end
 	hud:SetText("")
-	crosshair.visible = false
 end
 
 -- **Where the view was, per plan** (user, 2026-09-30): the mode, the
@@ -8005,7 +7865,7 @@ function M.update(dt)
 		hud:SetFixedWidth(magic.ui.root.width - 24)
 		hud:SetPosition(0, -(S.touch_bar and S.touch_bar.height + 20 or 12))
 	end
-	M.sh.place_overlays(hud, crosshair, M.clock)
+	M.sh.place_overlays(hud, M.clock)
 	local text = guide_text(S.guide)
 	if hud.text ~= text then
 		hud:SetText(text)
@@ -8037,7 +7897,7 @@ function M.update(dt)
 	if doc.ui_hidden then
 		-- (pairs: any of them may be nil, where ipairs would stop)
 		for _, w in pairs({toolbar, props, palette_win, picker_win, place.win,
-				E.pause_win, S.touch_bar, hud, crosshair}) do
+				E.pause_win, S.touch_bar, hud}) do
 			panel.top(w).visible = false
 		end
 		for i = 1, label_i do
@@ -8208,8 +8068,11 @@ function M.start(d)
 	local function probe_id()
 		return S.tool == "node" and next(S.nodes) or S.primary
 	end
+	-- "event fp_view <label>": the view, and what a right click there uses
 	magic.SubscribeToEvent("command_seq:fp_view", function(_, d)
-		log:info("fp_view (" .. d:GetString("Param") .. "): " .. M.view_text())
+		local uid, ukind = M.use_pointed()
+		log:info("fp_view (" .. d:GetString("Param") .. "): " .. M.view_text() ..
+				(uid and "; right click: " .. M.use_text(uid, ukind) or ""))
 	end)
 	magic.SubscribeToEvent("command_seq:fp_where", function()
 		local e = doc.ents[probe_id() or 0]

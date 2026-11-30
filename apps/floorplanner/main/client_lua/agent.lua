@@ -266,7 +266,7 @@ function E.export_picture()
 		return d.notice("Not exported: no render target for the picture")
 	end
 	local was = {view = S.view, vp = S.vp, cx = S.cx, cz = S.cz, span = S.span,
-			look = S.plan_look, crosshair = S.crosshair, pos = S.pos, yaw = S.yaw,
+			look = S.plan_look, pos = S.pos, yaw = S.yaw,
 			pitch = S.pitch, no_plan_return = S.no_plan_return}
 	E.picturing, E.capture_size = true, {w, h}
 	-- (out of a viewport and back without leaving it: set_view leaves one)
@@ -299,10 +299,8 @@ function E.export_picture()
 				was.look or 0) then
 			E.set_view(was.view)
 		end
-		S.vp, S.crosshair, S.no_plan_return = was.vp, was.crosshair,
-				was.no_plan_return
+		S.vp, S.no_plan_return = was.vp, was.no_plan_return
 		S.pos, S.yaw, S.pitch = was.pos, was.yaw, was.pitch
-		E.update_capture()
 		S.dirty = true
 		log:info(string.format("fp picture: back %s %d %d %d %s", S.view, S.cx,
 				S.cz, S.span, S.electrical and "electrical" or "plan"))

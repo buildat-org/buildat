@@ -75,9 +75,6 @@ local function cursor_ray()
 	local tan = math.tan(math.rad(cam3d.fov) / 2)
 	local nx = (2 * mx / w - 1) * tan * w / h
 	local ny = (1 - 2 * my / h) * tan
-	if S.looking then
-		nx, ny = 0, 0
-	end
 	local d = {x = f.x + r.x * nx + u.x * ny, y = f.y + r.y * nx + u.y * ny,
 			z = f.z + r.z * nx + u.z * ny}
 	return S.pos, d

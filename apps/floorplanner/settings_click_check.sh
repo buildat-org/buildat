@@ -4,13 +4,11 @@
 # covers: apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/pause.lua extensions/launch_menu/preferences.lua
 # [FP_SETTINGS_MOUSE_GRAB]: the planner stays paused under the client's
 # settings window (Client settings...), so a click on the window is the
-# window's: walking's crosshair took the mouse at the first one. A local
-# plan walked (F3) at 1100x1000: the pause menu, Client settings..., the
-# Angle dropdown's "45 deg" picked (the section drawn again) and picked
-# again (only closed), Key bindings... and its Escape, Key bindings...
-# again, Escape back to the pause menu; Continue, and a click on the view,
-# which is the one time the crosshair takes the mouse. The editor logs its
-# crosshair's hold, as a -c run's mouse mode stays absolute.
+# window's: it went on into the view under it. A local plan walked (F3)
+# at 1100x1000: the pause menu, Client settings..., the Angle dropdown's
+# "45 deg" picked (the section drawn again) and picked again (only
+# closed), Key bindings... and its Escape, Key bindings... again, Escape
+# back to the pause menu, and Escape on to the plan.
 #   apps/floorplanner/settings_click_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -58,11 +56,6 @@ wait_log 3000 Pause menu shown
 delay 300
 keypress Escape
 frames 3
-mouse_pos 550 500
-mouse_click left
-wait_log 3000 The crosshair holds the mouse
-keypress Escape
-wait_log 3000 The pointer is free
 quit
 C
 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=sc timeout 240 "$here/Build/bin/buildat" \
@@ -71,8 +64,6 @@ BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=sc timeout 240 "$here/Build/bin/buildat" \
 	fail "the drive ($t/f.log: $(grep -a "Command sequence failed" "$t/f.log" | tail -1))"
 # The app's lines, not the drive's waits that quote them
 said(){ grep -a "$1" "$t/f.log" | grep -avc " __app   : "; }
-[ "$(said "The crosshair holds the mouse")" = 1 ] ||
-	fail "a click on the settings window went into the crosshair ($t/f.log)"
 [ "$(said "Pause menu shown")" = 2 ] ||
 	fail "the pause menu not shown once before the window and once after ($t/f.log)"
 # The pick drew the section again, a new dropdown; the same choice picked
@@ -80,4 +71,4 @@ said(){ grep -a "$1" "$t/f.log" | grep -avc " __app   : "; }
 [ "$(grep -ao "dropdown_[0-9]* open" "$t/f.log" | sort -u | wc -l)" = 2 ] &&
 	[ "$(said "dropdown_[0-9]* closed")" = 1 ] ||
 	fail "the angle dropdown did not take the pick ($t/f.log)"
-echo "PASS: a click on the client's settings window is the window's, not the crosshair's"
+echo "PASS: a click on the client's settings window is the window's"

@@ -17,8 +17,7 @@
 --     preference fp_ui_split).
 --   - The world is the viewport's rect; the rays, the plan's scale, the
 --     field of view and the labels go by it (E.world_rect, pick.lua's
---     screen_size). Over it only the plan's own, the tool's guide line and
---     the crosshair, at its middle.
+--     screen_size). Over it only the plan's own and the tool's guide line.
 --   - The UI half: a header ("< <the pane's title>" for Back, the title
 --     alone where Back goes nowhere, 2D | 3D | Walk with the one on lit,
 --     "..."), the pane, the touch bar's buttons (Undo, Redo, Delete, Angle,
@@ -588,17 +587,16 @@ local function fit_view(rec, pr, tall)
 	end
 end
 
--- The guide line, the crosshair, the time-lapse's clock and the chat's
+-- The guide line, the time-lapse's clock and the chat's
 -- lines (init.lua's) in the world's rect (after editor.lua's own placing,
 -- M.update)
-function SH.place_overlays(hud, crosshair, clock)
+function SH.place_overlays(hud, clock)
 	local r = SH.world
 	local msg = E.doc and E.doc.msg_text
 	if not r then
 		if SH.overlaid then
 			SH.overlaid = nil
 			hud:SetPosition(0, -12)
-			crosshair:SetPosition(0, 0)
 			if clock then
 				clock:SetPosition(0, 40)
 			end
@@ -618,7 +616,6 @@ function SH.place_overlays(hud, crosshair, clock)
 		hud:SetFixedWidth(math.max(SH.TOUCH, r[3] - 24))
 	end
 	hud:SetPosition(dx, r[2] + r[4] - root.height - 12)
-	crosshair:SetPosition(dx, math.floor(r[2] + r[4] / 2 - root.height / 2))
 	if clock then
 		clock:SetPosition(dx, r[2] + 40)
 	end
