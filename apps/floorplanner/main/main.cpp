@@ -2668,34 +2668,45 @@ struct Module: public interface::Module
 				send_plans(pair.first);
 	}
 
-	// The plans a user may read, to open one or make one ([FP_PLANS] 4)
-	void send_plans(network::PeerId peer)
+	// The plans a user may read, as the plan list has them, each with its
+	// edited_s(); admin: whether an admin's role reaches every plan
+	sv_<std::pair<PlanRow, int64_t>> plan_rows(const ss_ &user, bool admin)
 	{
-		const ss_ user = m_peers[peer].name;
 		std::map<ss_, int64_t> mod;
 		const sv_<ss_> names = plan_names(&mod);
 		const bool stars = keeps_favourites(user);
 		const set_<ss_> favs = stars ? favourites(user) : set_<ss_>();
 		const int64_t now = (int64_t)time(nullptr);
-		sv_<PlanRow> rows;
+		std::map<ss_, int32_t> here;
+		for(auto &pair : m_peers)
+			if(!pair.second.name.empty() && !pair.second.camera)
+				here[pair.second.plan]++;
+		sv_<std::pair<PlanRow, int64_t>> rows;
 		for(const ss_ &name : names){
 			PlanMeta m = plan_meta(name);
 			PlanRow row;
 			row.name = name;
 			row.owner = m.owner;
-			row.role = role_in(m, user);
+			row.role = role_in(m, user, admin);
 			if(row.role.empty())
 				continue;
-			for(auto &pair : m_peers)
-				if(pair.second.plan == name && !pair.second.name.empty() &&
-						!pair.second.camera)
-					row.here++;
+			auto h = here.find(name);
+			row.here = h == here.end() ? 0 : h->second;
 			const int64_t e = edited_s(m, mod);
 			row.age = e > 0 ? (int32_t)std::max<int64_t>(0,
 					std::min<int64_t>(now - e, INT32_MAX)) : -1;
 			row.star = !stars ? 0 : favs.count(name) ? 2 : 1;
-			rows.push_back(row);
+			rows.push_back({row, e});
 		}
+		return rows;
+	}
+
+	// The plans a user may read, to open one or make one ([FP_PLANS] 4)
+	void send_plans(network::PeerId peer)
+	{
+		sv_<PlanRow> rows;
+		for(const auto &r : plan_rows(m_peers[peer].name, true))
+			rows.push_back(r.first);
 		send(peer, "fp:plans", pack(rows));
 	}
 
@@ -4816,18 +4827,10 @@ struct Module: public interface::Module
 					deleted);
 			peer.op_budget -= plan->m_check_work / CHECK_WORK_AN_OP;
 			if(result.error.empty()){
-				broadcast_changes(*plan, batch.seq, packet.sender, changed,
-						deleted);
-				note_edit(peer.name);
-				// What an edit made, for a check (util/fp_touch_mode_check.sh)
-				ss_ made;
-				for(const Op &op : batch.ops)
-					if(op.op == 0 && made.size() < 200)
-						made += (made.empty() ? "" : " ")+op.ent.type;
-				log_i(MODULE, "An edit by %s: %zu ops%s%s", cs(peer.name),
-						batch.ops.size(), made.empty() ? "" : ", made: ", cs(made));
-				if(ghost_on(plan) != plan->m_ghost_on)
-					send_ghost(plan);
+				const ss_ made = after_edit(*plan, batch.seq, packet.sender,
+						peer.name, batch.ops, changed, deleted);
+				log_i(MODULE, "An edit by %s: %zu ops%s", cs(peer.name),
+						batch.ops.size(), cs(made));
 			}
 		}
 		result.seq = batch.seq;
@@ -4835,6 +4838,24 @@ struct Module: public interface::Module
 			log_i(MODULE, "Batch %i from %s refused: %s", batch.seq,
 					cs(peer.name), cs(result.error));
 		send(packet.sender, "fp:batch_result", pack(result));
+	}
+
+	// An applied edit to the plan's clients, the editor's trust days and
+	// the ghost: ", made: <types>" of what it made, for the log (a check
+	// reads it: util/fp_touch_mode_check.sh), "" if nothing
+	ss_ after_edit(Plan &plan, int32_t seq, network::PeerId sender,
+			const ss_ &who, const sv_<Op> &ops, const set_<int32_t> &changed,
+			const set_<int32_t> &deleted)
+	{
+		broadcast_changes(plan, seq, sender, changed, deleted);
+		note_edit(who);
+		if(ghost_on(&plan) != plan.m_ghost_on)
+			send_ghost(&plan);
+		ss_ made;
+		for(const Op &op : ops)
+			if(op.op == 0 && made.size() < 200)
+				made += (made.empty() ? "" : " ")+op.ent.type;
+		return made.empty() ? "" : ", made: "+made;
 	}
 
 	ss_ locked_by_other(Plan &plan, const sv_<Op> &ops, network::PeerId sender)
@@ -5120,17 +5141,9 @@ struct Module: public interface::Module
 		why = plan.apply(ops, placeholders, changed, deleted, &before, only);
 		if(!why.empty())
 			return why;
-		broadcast_changes(plan, -1, 0, changed, deleted);
-		note_edit(who);
-		if(ghost_on(&plan) != plan.m_ghost_on)
-			send_ghost(&plan);
-		ss_ made;
-		for(const Op &op : ops)
-			if(op.op == 0 && made.size() < 200)
-				made += (made.empty() ? "" : " ")+op.ent.type;
-		log_i(MODULE, "An %s by %s's agent: %zu ops%s%s", steps ? "edit" :
-				"undo", cs(who), ops.size(), made.empty() ? "" : ", made: ",
-				cs(made));
+		const ss_ made = after_edit(plan, -1, 0, who, ops, changed, deleted);
+		log_i(MODULE, "An %s by %s's agent: %zu ops%s", steps ? "edit" :
+				"undo", cs(who), ops.size(), cs(made));
 		send_to_plan(plan.m_name, "fp:chat", pack("*** "+who+"'s agent "+
 				(steps ? "edited (" : "undid (")+itos(ops.size())+
 				(ops.size() == 1 ? " change)" : " changes)")));
@@ -5361,25 +5374,14 @@ struct Module: public interface::Module
 		};
 		if(name == "list_plans"){
 			json::Value list = json::array();
-			std::map<ss_, int64_t> mod;
-			const sv_<ss_> names = plan_names(&mod);
-			const set_<ss_> favs = favourites(at.name);
-			for(const ss_ &n : names){
-				const PlanMeta m = plan_meta(n);
-				const ss_ role = role_in(m, at.name, at.scope == "admin");
-				if(role.empty())
-					continue;
+			for(const auto &r : plan_rows(at.name, at.scope == "admin")){
 				json::Value o = json::object();
-				o.set("name", n);
-				o.set("owner", m.owner);
-				o.set("role", role);
-				int64_t here = 0;
-				for(auto &p : m_peers)
-					here += p.second.plan == n && !p.second.camera &&
-							!p.second.name.empty();
-				o.set("here", here);
-				o.set("edited", edited_s(m, mod));
-				o.set("favourite", favs.count(n) != 0);
+				o.set("name", r.first.name);
+				o.set("owner", r.first.owner);
+				o.set("role", r.first.role);
+				o.set("here", (int64_t)r.first.here);
+				o.set("edited", r.second);
+				o.set("favourite", r.first.star == 2);
 				list.append(o);
 			}
 			c.text = list.stringify();
