@@ -52,10 +52,20 @@ return function(doc)
 		end
 		return doc.ents[id] and doc.ents[id].ints.on == 1
 	end
+	-- The first switch box's lamps: those of the ceiling boxes its gangs
+	-- control
 	local function first_switch_lamps()
-		for _, sw in ipairs(instances(5)) do
-			if #sw.lists.lamps > 0 then
-				return sw.lists.lamps
+		for _, b in ipairs(of("ebox")) do
+			local t = {}
+			for g = 1, b.ints.role == 1 and b.ints.gangs or 0 do
+				for _, c in ipairs(b.lists["controls" .. g] or {}) do
+					for _, l in ipairs(doc.ents[c] and doc.ents[c].lists.lamps or {}) do
+						t[#t + 1] = l
+					end
+				end
+			end
+			if #t > 0 then
+				return t
 			end
 		end
 		return {}
@@ -218,18 +228,15 @@ return function(doc)
 					end
 					return false
 				end},
-		{function() return click("A switch for it:\n- Choose \"2D\"" .. kk("view_2d") .. "\n" ..
-				"- Pick \"Wall items\"" .. kk("hosted") .. "\n" ..
-				"- Set \"Kind\" to \"Switch\" and click a wall\n" ..
-				"- Click the switch to select it\n" ..
-				"- Press \"Link lamps\" in its panel\n" ..
-				"- Click the lamp and press \"Done linking\"") .. props() end,
-				function()
-					for _, sw in ipairs(instances(5)) do
-						if #sw.lists.lamps > 0 then return true end
-					end
-					return false
-				end},
+		{function() return click("A light switch for a room's ceiling lamp, in the " ..
+				"electrical design:\n- Choose \"2D\"" .. kk("view_2d") ..
+				" and press \"Electrical\"" .. kk("electrical") .. " in the toolbar\n" ..
+				"- Pick \"Box\", set \"Role\" to \"Ceiling box\" and click on the " ..
+				"lamp: the box links it\n" ..
+				"- Pick \"Box\" again, set \"Role\" to \"Switch box\" and click a wall\n" ..
+				"- Press \"Link gang 1\" in its panel and click the ceiling box\n" ..
+				"No circuit is needed for the switch to work.") .. props() end,
+				function() return #first_switch_lamps() > 0 end},
 		{function() return click("Stairs:\n" ..
 				"- Click the \"drywall\" entry in the palette (new things get " ..
 				"the chosen entry)\n" ..
@@ -279,8 +286,8 @@ return function(doc)
 					end
 					return false
 				end},
-		{function() return touch and "Switch the lamp:\n- Tap the switch on the " ..
-				"wall" or "Switch the lamp:\n- Point at the switch and press " ..
+		{function() return touch and "Switch the lamp:\n- Tap the switch box on " ..
+				"the wall" or "Switch the lamp:\n- Point at the switch box and press " ..
 				k("use") end,
 				function() return lamps_state() ~= mark.lamps end,
 				function() mark.lamps = lamps_state() end},

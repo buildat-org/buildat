@@ -232,7 +232,8 @@ struct TypeSchema {
 		singleton(singleton){}
 };
 
-// What a definition is. A voxel volume comes with [FP_VOXELS].
+// What a definition is. A voxel volume comes with [FP_VOXELS]. DK_SWITCH
+// is retired: migrate_switches() makes old ones electrical boxes.
 enum DefKind { DK_BOX, DK_VOXEL, DK_OPENING, DK_DOOR, DK_WINDOW, DK_SWITCH,
 	DK_STAIRS, DK_COUNT };
 
@@ -427,10 +428,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"open", 0, 1889, 0},
 		{"on", 0, 1, 1},          // a lamp's
 		{"blinds", 0, 1000, 0},   // a window's blind, thousandths down
-	}, {}, {
-		// A switch's lamps
-		{"lamps", "instance", OnDelete::Remove, 0},
-	}},
+	}, {}, {}},
 	// **The electrical design** ([FP_ELECTRICAL]). A box: on a wall, `along`
 	// it from its a end on its left (side 0) or right face, `height` over
 	// the floor; or with no wall on the ceiling at x, z. Flush or surface.
@@ -440,7 +438,9 @@ static const sv_<TypeSchema> SCHEMA = {
 	// a cabinet `gangs` contactors. Each output's combine mode for the
 	// loads it shares with others (`mode` by output: 0 the default, 1
 	// 2-way, 2 parallel, 3 series) and its place in a series (`order`, 0
-	// none). exist 1: already there (a renovation's), off the listing.
+	// none). exist 1: already there (a renovation's), off the listing. A
+	// ceiling box's `lamps`: the lamp objects at it, which walking's use key
+	// on a switch controlling it turns ([FP_LIGHTS_ELEC]), circuits or not.
 	{"ebox", {
 		{"layout", 1, INT32_MAX, 0, "layout", OnDelete::Restrict},
 		{"wall", 0, INT32_MAX, 0, "wall", OnDelete::Cascade, true},
@@ -471,6 +471,7 @@ static const sv_<TypeSchema> SCHEMA = {
 			l.push_back({n.c_str(), "ebox", OnDelete::Remove, 0});
 		l.push_back({"mode", nullptr, OnDelete::None, 0});
 		l.push_back({"order", nullptr, OnDelete::None, 0});
+		l.push_back({"lamps", "instance", OnDelete::Remove, 0});
 		return l;
 	}()},
 	// A final circuit: its board and number there, power (0) or data, its
@@ -608,6 +609,93 @@ static Entity make_default(const TypeSchema &s)
 	for(const ListField &f : s.lists)
 		e.lists[f.name] = {};
 	return e;
+}
+
+// [FP_LIGHTS_ELEC] The old Switch objects into the electrical model,
+// at load and at import: each instance of a DK_SWITCH definition becomes
+// a one-gang switch box where it was (its wall's face at its middle's
+// height, or unhosted at its x, z), and each lamp in some switch's list
+// one ceiling box at the lamp, linked to it, which the gangs control. Two
+// switches of the same lamps so make one 2-way group; lists that share
+// only some lamps share those lamps' boxes, so each switch still switches
+// its own lamps. The switches and their definitions go. lamps: each
+// instance's old `lamps` list (the schema no longer has it). Returns the
+// ids made, changed or deleted.
+// simplified: surface boxes (an old switch knew no cavity); a voxel
+// lamp's box at its origin, not its middle
+static set_<int32_t> migrate_switches(std::map<int32_t, Entity> &ents,
+		const std::map<int32_t, sv_<int32_t>> &lamps, int32_t &next_id)
+{
+	auto get = [](const Entity &e, const char *k){
+		auto it = e.ints.find(k);
+		return it == e.ints.end() ? 0 : it->second;
+	};
+	set_<int32_t> defs, touched;
+	for(auto &p : ents)
+		if(p.second.type == "definition" && get(p.second, "kind") == DK_SWITCH)
+			defs.insert(p.first);
+	if(defs.empty())
+		return touched;
+	sv_<int32_t> switches;
+	for(auto &p : ents)
+		if(p.second.type == "instance" && defs.count(get(p.second, "def")))
+			switches.push_back(p.first);
+	const TypeSchema &ebox = *find_schema("ebox");
+	std::map<int32_t, int32_t> box_of; // a lamp's ceiling box
+	for(int32_t id : switches){
+		const Entity s = ents[id];
+		Entity b = make_default(ebox);
+		b.id = next_id++;
+		b.ints["role"] = EB_SWITCH;
+		b.ints["surface"] = 1;
+		b.ints["layout"] = get(s, "layout");
+		auto w = ents.find(get(s, "host"));
+		if(get(s, "host") && w != ents.end() && w->second.type == "wall"){
+			b.ints["wall"] = w->first;
+			b.ints["along"] = get(s, "along");
+			b.ints["side"] = get(s, "flip") & 1;
+			b.ints["height"] = get(s, "sill") + get(ents[get(s, "def")], "h") / 2;
+			auto a = ents.find(get(w->second, "a"));
+			if(a != ents.end())
+				b.ints["layout"] = get(a->second, "layout");
+		} else {
+			b.ints["x"] = get(s, "x");
+			b.ints["z"] = get(s, "z");
+		}
+		auto l = lamps.find(id);
+		for(int32_t lamp : l == lamps.end() ? sv_<int32_t>() : l->second){
+			auto li = ents.find(lamp);
+			if(li == ents.end() || li->second.type != "instance" ||
+					defs.count(get(li->second, "def")))
+				continue;
+			auto c = box_of.find(lamp);
+			if(c == box_of.end()){
+				Entity cb = make_default(ebox);
+				cb.id = next_id++;
+				cb.ints["role"] = EB_CEILING;
+				cb.ints["surface"] = 1;
+				cb.ints["layout"] = get(li->second, "layout");
+				cb.ints["x"] = get(li->second, "x");
+				cb.ints["z"] = get(li->second, "z");
+				cb.lists["lamps"] = {lamp};
+				ents[cb.id] = cb;
+				touched.insert(cb.id);
+				c = box_of.emplace(lamp, cb.id).first;
+			}
+			sv_<int32_t> &ctl = b.lists["controls1"];
+			if(std::find(ctl.begin(), ctl.end(), c->second) == ctl.end())
+				ctl.push_back(c->second);
+		}
+		ents[b.id] = b;
+		ents.erase(id);
+		touched.insert(b.id);
+		touched.insert(id);
+	}
+	for(int32_t id : defs){
+		ents.erase(id);
+		touched.insert(id);
+	}
+	return touched;
 }
 
 static bool valid_text(const ss_ &s)
@@ -914,6 +1002,7 @@ struct Plan
 			return false;
 		}
 		int32_t stored = version.empty() ? SCHEMA_VERSION : std::stoi(version);
+		std::map<int32_t, sv_<int32_t>> old_lamps; // migrate_switches()'
 		for(const ss_ &key : m_store->list("e/")){
 			ss_ data;
 			Entity e;
@@ -929,6 +1018,10 @@ struct Plan
 				e.ints["base"] = e.ints["color"];
 				e.ints["color"] = 0xffffff;
 			}
+			auto lamps = e.lists.find("lamps");
+			if(e.type == "instance" && lamps != e.lists.end() &&
+					!lamps->second.empty())
+				old_lamps[e.id] = lamps->second;
 			// A field added since it was saved takes its default, and one
 			// that is gone goes
 			Entity d = make_default(*find_schema(e.type));
@@ -983,6 +1076,11 @@ struct Plan
 				m_dirty.insert(e.id);
 			}
 		}
+		set_<int32_t> migrated = migrate_switches(m_ents, old_lamps, m_next_id);
+		if(!migrated.empty())
+			log_i(MODULE, "%s: the old switches made electrical boxes (%zu "
+					"entities)", cs(m_name), migrated.size());
+		m_dirty.insert(migrated.begin(), migrated.end());
 		if(m_ents.size() == count_type("settings") + count_type("layout")){
 			Entity e = make_default(*find_schema("palette"));
 			e.id = m_next_id++;
@@ -1402,12 +1500,9 @@ struct Plan
 			bool hosted = kind == DK_OPENING || kind == DK_DOOR ||
 					kind == DK_WINDOW;
 			int32_t host = e.ints.at("host");
-			// A switch goes on a wall or anywhere
-			if(kind != DK_SWITCH && hosted != (host != 0))
+			if(hosted != (host != 0))
 				return hosted ? "An opening needs a wall" :
-						"Only openings, doors, windows and switches go in a wall";
-			if(!e.lists.at("lamps").empty() && kind != DK_SWITCH)
-				return "Only a switch has lamps";
+						"Only openings, doors and windows go in a wall";
 			// It fits the wall it is put in. Checked when the instance
 			// changes, not when the wall does: a wall shortened under a
 			// door is the user's to sort out, not a refused drag.
@@ -1424,6 +1519,11 @@ struct Plan
 					return "It does not fit its wall";
 			}
 		}
+		// [FP_LIGHTS_ELEC] Retired: a switch is a switch box now
+		if(e.type == "definition" && e.ints.at("kind") == DK_SWITCH)
+			return "There are no Switch objects any more: a light switch is "
+					"a switch box (Electrical), controlling ceiling boxes that "
+					"link lamps";
 		if(e.type == "ebox")
 			return check_ebox(e);
 		if(e.type == "circuit"){
@@ -1569,6 +1669,8 @@ struct Plan
 		}
 		// A controller's outputs, as electrical.lua's CONTROLLERS has them
 		const int32_t role = e.ints.at("role");
+		if(!e.lists.at("lamps").empty() && role != EB_CEILING)
+			return "Only a ceiling box links lamps";
 		const int32_t outputs = role == EB_SWITCH || role == EB_CABINET ?
 				e.ints.at("gangs") : role == EB_THERMOSTAT ? 1 : 0;
 		if(role == EB_SWITCH && outputs > 2)
@@ -3222,6 +3324,29 @@ struct Module: public interface::Module
 						"use");
 		}
 
+		// [FP_LIGHTS_ELEC] An old file's switches, as load() migrates them,
+		// and its instances' `lamps` lists dropped (empty but on every one).
+		// (ids under 2^30 leave the migration's new ids room in an int32)
+		{
+			std::map<int32_t, Entity> ents;
+			std::map<int32_t, sv_<int32_t>> lamps;
+			int32_t next = 1;
+			for(const Entity &e : f.ents){
+				if(e.id <= 0 || e.id > (1 << 30) || ents.count(e.id))
+					return refuse("The file's entity ids are not valid");
+				Entity &c = ents[e.id] = e;
+				next = std::max(next, e.id + 1);
+				auto l = c.lists.find("lamps");
+				if(c.type == "instance" && l != c.lists.end()){
+					lamps[e.id] = l->second;
+					c.lists.erase(l);
+				}
+			}
+			migrate_switches(ents, lamps, next);
+			f.ents.clear();
+			for(auto &pair : ents)
+				f.ents.push_back(pair.second);
+		}
 		// The ops: every entity made, and then its references set, since
 		// apply() resolves a placeholder when it meets it. The file's ids
 		// become placeholders; a singleton is set on the new plan's own.
@@ -5038,7 +5163,8 @@ struct Module: public interface::Module
 				"b: thickness, justify, height 0 = full, materials), room (lists."
 				"nodes, 3 or more, counter-clockwise; strs.name), definition (a "
 				"shape: kind 0 box, 1 voxel volume, 2 opening, 3 door, 4 window, "
-				"5 switch, 6 stairs; w, h, d), instance (a definition placed: x, "
+				"6 stairs (5 was the retired switch); w, h, d), instance (a "
+				"definition placed: x, "
 				"z, yaw, offset from the floor; in a wall with host = the wall "
 				"id, along = from its a end, sill; a lamp is a box of a lamp "
 				"material), palette (a material: kind 4 is a lamp), ebox (an "
@@ -5046,7 +5172,10 @@ struct Module: public interface::Module
 				"along and height, or wall 0 on the ceiling at x, z; role 0 "
 				"junction, 1 switch, 2 outlet, 3 device, 4 ceiling, 5 equipment, "
 				"6 board, 7 thermostat, 8 cabinet; lists.controls1..24: the "
-				"loads each switch gang controls), circuit (of a board: number, "
+				"loads each switch gang controls; a ceiling box's lists.lamps: "
+				"its lamp instances, which a switch box controlling it turns on "
+				"and off in walking mode, with or without circuits and runs), "
+				"circuit (of a board: number, "
 				"kind 0 power 1 data, cond bits PE 1 N 2 L1 4 L2 8 L3 16, fuse A, "
 				"section 1 1.5 mm2 2 2.5 3 6.0 4 CAT5E), erun (a run of a circuit "
 				"from box a to box b through lists.pts x, z pairs; route 0 wall "

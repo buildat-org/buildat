@@ -15,7 +15,7 @@ local function texts(touch)
 	local NAMES = {room = "P", view_2d = "F1", view_3d = "F2",
 			view_walk = "F3", hosted = "I", select = "V", box = "O",
 			voxel = "K", forward = "W", back = "S", left = "A", right = "D",
-			use = "E"}
+			use = "E", electrical = "J"}
 	local doc = {editor = {keys = {name = function(a) return NAMES[a] end},
 			S = {}, folded = function() return false end},
 			ents = {}, voxels = {}, can = function() return false end,
