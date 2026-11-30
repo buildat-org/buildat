@@ -7001,6 +7001,7 @@ namespace kit {
 			return 0;
 		bot_player_types(n);
 		m_entities[n.id] = n;
+		scene_moved();
 		if(GameSession *gs = active_session())
 			gs->bots++;
 		bot_joins(n.id, scene);

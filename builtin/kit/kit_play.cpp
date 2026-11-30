@@ -890,6 +890,7 @@ namespace kit {
 			e.maker = root.id;
 			e.maker_comp = hc;
 			m_entities[e.id] = e;
+			scene_moved();
 			made.push_back(e.id);
 		}
 		m_pending_ids.clear();
@@ -1490,6 +1491,7 @@ namespace kit {
 			e.comps.push_back(in);
 		}
 		m_entities[e.id] = e;
+		scene_moved();
 		m_players[name] = e.id;
 		m_runtime_dirty = true;
 		if(m_hosted)
@@ -1565,6 +1567,7 @@ namespace kit {
 					is_number() ? m.get("maker").at(1u).as_number() : 0.0);
 			m_next_id = std::max(m_next_id, e.id + 1);
 			m_entities[e.id] = e;
+			scene_moved();
 		}
 		m_pending_ids.clear();
 		const json::Value &removed = rt.get("removed");
@@ -1581,6 +1584,7 @@ namespace kit {
 			rm.by = jstr(r, "by");
 			m_removed[it->first] = rm;
 			m_entities.erase(it);
+			scene_moved();
 		}
 		if(made.size() || removed.size())
 			log_i(MODULE, "The round's entities: %u made, %zu removed",
@@ -1654,6 +1658,7 @@ namespace kit {
 			e.node = 0;
 			e.parent = scene;
 			e.has_pos = true;
+			scene_moved();
 		}
 		for(int k = 0; k < 3; k++)
 			e.pos[k] = p.pos[k];
@@ -1698,6 +1703,7 @@ namespace kit {
 		it->second.node = 0;
 		it->second.has_pos = false;
 		it->second.parent = 1;
+		scene_moved();
 	}
 
 	// [KIT_SMALL_PIECES] on_away(c, by): a placed player out of their scene
@@ -3247,13 +3253,14 @@ namespace kit {
 	{
 		if(!parent)
 			return nullptr;
-		for(auto &p : m_entities){
-			if(p.second.parent != parent)
-				continue;
-			const Instance *in = env_on(p.second);
+		// (env_on() takes position-less entities only)
+		for(uint64_t c : scene_loose(parent)){
+			auto it = m_entities.find(c);
+			const Instance *in = it == m_entities.end() ? nullptr :
+					env_on(it->second);
 			if(in){
 				if(id)
-					*id = p.first;
+					*id = c;
 				return in;
 			}
 		}
@@ -5511,30 +5518,23 @@ namespace kit {
 	const Instance* Module::scene_instance(const ss_ &type, const ss_ &scene,
 			uint64_t *holder, size_t *comp)
 	{
-		const sv_<uint64_t> chain = scene_chain(scene);
-		const Instance *best = nullptr;
-		size_t rank = chain.size();
-		for(auto &p : m_entities){
-			const Entity &e = p.second;
-			if(e.has_pos || !e.kind.empty())
-				continue;
-			size_t r = 0;
-			while(r < rank && chain[r] != e.parent)
-				r++;
-			if(r >= rank)
-				continue;
-			for(size_t i = 0; i < e.comps.size(); i++)
-				if(e.comps[i].type == type){
-					best = &e.comps[i];
-					rank = r;
-					if(holder)
-						*holder = p.first;
-					if(comp)
-						*comp = i;
-					break;
-				}
-		}
-		return best;
+		// The nearest level first, each in id order
+		for(uint64_t h : scene_chain(scene))
+			for(uint64_t c : scene_loose(h)){
+				auto it = m_entities.find(c);
+				if(it == m_entities.end() || !it->second.kind.empty())
+					continue;
+				const Entity &e = it->second;
+				for(size_t i = 0; i < e.comps.size(); i++)
+					if(e.comps[i].type == type){
+						if(holder)
+							*holder = c;
+						if(comp)
+							*comp = i;
+						return &e.comps[i];
+					}
+			}
+		return nullptr;
 	}
 
 	// An instance's parameters over its type's defaults (nullptr: the
@@ -9312,6 +9312,7 @@ namespace kit {
 				remove_node(b);
 				b.node = 0;
 				b.has_pos = false;
+				scene_moved();
 				for(auto it = m_attached.begin(); it != m_attached.end();)
 					it = it->second.player == bid ? m_attached.erase(it) : ++it;
 				m_drives.erase(bid);
@@ -9346,6 +9347,7 @@ namespace kit {
 			}
 			bot_player_types(n);
 			m_entities[n.id] = n;
+			scene_moved();
 			gs.bots++;
 			bot_joins(n.id, scene);
 			Entity &ne = m_entities[n.id];
@@ -9418,6 +9420,7 @@ namespace kit {
 			if(bi != m_entities.end()){
 				Entity &b = bi->second;
 				b.has_pos = true;
+				scene_moved();
 				if(wants_node(b))
 					make_node(b);
 				m_runtime_dirty = true;
@@ -13762,11 +13765,11 @@ namespace kit {
 				h.set(it.key(), *it);
 		const sv_<uint64_t> chain = scene_chain(scene);
 		for(size_t c = chain.size() - 1; c-- > 0;){
-			const uint64_t sc = chain[c];
-			for(auto &p : m_entities){
-				if(p.second.parent != sc || p.second.has_pos)
+			for(uint64_t id : scene_loose(chain[c])){
+				auto p = m_entities.find(id);
+				if(p == m_entities.end())
 					continue;
-				for(const Instance &i : p.second.comps)
+				for(const Instance &i : p->second.comps)
 					if(i.type == "kit/game_rules" && i.params.is_object())
 						for(json::Iterator it(i.params); it; ++it)
 							if(is_hud(it.key()))
@@ -13910,6 +13913,7 @@ namespace kit {
 			in.state.set("inst", inst);
 		e.comps.push_back(in);
 		m_entities[e.id] = e;
+		scene_moved();
 		make_node(m_entities[e.id]);
 		Run r;
 		r.entity = e.id;
@@ -15344,6 +15348,7 @@ namespace kit {
 		if(e != m_entities.end()){
 			remove_node(e->second);
 			m_entities.erase(e);
+			scene_moved();
 		}
 		m_players.erase(it);
 		m_aside.del_key(name);

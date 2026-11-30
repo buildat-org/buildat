@@ -3817,6 +3817,7 @@ namespace kit {
 		root.kind = "app";
 		root.name = "app";
 		m_entities[1] = root;
+		scene_moved();
 		const json::Value es = file_versions(c, c.get("entities"));
 		m_pending_ids.clear();
 		m_from_dig_zone.clear();
@@ -3834,6 +3835,7 @@ namespace kit {
 				return false;
 			}
 			m_entities[e.id] = e;
+			scene_moved();
 		}
 		m_pending_ids.clear();
 		m_next_id = std::max<uint64_t>((uint64_t)json::jint(c, "next_id", 2), 2);
@@ -8866,6 +8868,7 @@ namespace kit {
 		}
 		// ([KIT_AIRSHIPS] after every node: a made free copy's members are under
 		// its root, their scene found through it)
+		scene_moved();
 		for(uint64_t id : made)
 			m_entities.erase(id);
 		for(auto &r : m_removed){
@@ -9534,6 +9537,7 @@ namespace kit {
 				const bool bot = is_bot(it->second);
 				remove_node(it->second);
 				m_entities.erase(it);
+				scene_moved();
 				if(bot)
 					drop_body_state("bot:"+itos(id));
 			}
@@ -9635,6 +9639,7 @@ namespace kit {
 					}
 		}
 		m_entities[id] = std::move(n);
+		scene_moved();
 		Entity &e = m_entities[id];
 		// Running, live: a new instance starts at once, and joins those in
 		// its scene. Stopped, it is at its start
@@ -10941,6 +10946,7 @@ namespace kit {
 				continue;
 			remove_node(it->second);
 			m_entities.erase(it);
+			scene_moved();
 		}
 		for(auto it = m_attached.begin(); it != m_attached.end();)
 			it = it->second.player == bid ? m_attached.erase(it) : ++it;

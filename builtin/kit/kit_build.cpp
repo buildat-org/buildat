@@ -2610,10 +2610,36 @@ namespace kit {
 	{
 		if(name.empty())
 			return 0;
-		for(auto &e : m_entities)
-			if(e.second.kind == "scene" && e.second.name == name)
-				return e.first;
-		return 0;
+		const auto &by = scene_index().by_name;
+		auto it = by.find(name);
+		return it == by.end() ? 0 : it->second;
+	}
+
+	// [KIT_ENT_PERF] Made again when m_scan_gen moves or after scene_moved()
+	const Module::SceneIndex& Module::scene_index()
+	{
+		if(m_scene_gen == m_scan_gen)
+			return m_scene_index;
+		m_scene_gen = m_scan_gen;
+		m_scene_index.by_name.clear();
+		m_scene_index.loose.clear();
+		for(auto &p : m_entities){
+			const Entity &e = p.second;
+			// (the first in id order kept, as the scan found it)
+			if(e.kind == "scene" && !e.name.empty())
+				m_scene_index.by_name.emplace(e.name, p.first);
+			if(!e.has_pos)
+				m_scene_index.loose[e.parent].push_back(p.first);
+		}
+		return m_scene_index;
+	}
+
+	const sv_<uint64_t>& Module::scene_loose(uint64_t parent)
+	{
+		static const sv_<uint64_t> none;
+		const auto &l = scene_index().loose;
+		auto it = l.find(parent);
+		return it == l.end() ? none : it->second;
 	}
 
 	World *Module::world_at(main_context::SceneReference ref)
@@ -2641,6 +2667,7 @@ namespace kit {
 			for(const Instance &i : e.comps)
 				if(m_types.count(i.type) && m_types[i.type].world){
 					e.parent = main;
+					scene_moved();
 					moved = true;
 					log_i(MODULE, "World: entity %llu moved from the root onto "
 							"the scene %s", (unsigned long long)e.id,
@@ -6831,6 +6858,7 @@ namespace kit {
 			// [KIT_GUIDE_BOTS_2] a bot made: Kit's player types on it
 			bot_player_types(n);
 			m_entities[n.id] = n;
+			scene_moved();
 			made.push_back(n.id);
 		}
 		m_pending_ids.clear();
@@ -6989,6 +7017,7 @@ namespace kit {
 				m_removed[*x] = rm;
 			}
 			m_entities.erase(it);
+			scene_moved();
 		}
 		const uint64_t first = m_next_id;
 		sv_<json::Value> rows;
@@ -7032,6 +7061,7 @@ namespace kit {
 			n.maker = id;
 			n.maker_comp = ci;
 			m_entities[n.id] = n;
+			scene_moved();
 			made.push_back(n.id);
 		}
 		m_pending_ids.clear();
@@ -7155,6 +7185,7 @@ namespace kit {
 				}
 			}
 			m_entities.erase(it);
+			scene_moved();
 			n++;
 		}
 		for(uint64_t b : bots)
