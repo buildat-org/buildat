@@ -1169,16 +1169,22 @@ struct Plan
 	}
 
 
+	// Every entity an apply() touched: whether it was there, and as it was
+	typedef std::map<int32_t, std::pair<bool, Entity>> Journal;
+
 	// Applies ops to the document, all or nothing. On success returns ""
-	// and fills changed and deleted; on failure the document is as it was.
+	// and fills changed and deleted, and journal_out if given; on failure
+	// the document is as it was. only (an agent's undo): the entities it
+	// may change or delete; one more refuses it.
 	ss_ apply(const sv_<Op> &ops, std::map<int32_t, int32_t> &placeholders,
-			set_<int32_t> &changed, set_<int32_t> &deleted)
+			set_<int32_t> &changed, set_<int32_t> &deleted,
+			Journal *journal_out = nullptr, const set_<int32_t> *only = nullptr)
 	{
 		m_check_work = 0;
 		m_shapes.clear();
 		m_shapes_made = false;
 		// The previous state of every entity touched, for rolling back
-		std::map<int32_t, std::pair<bool, Entity>> journal;
+		Journal journal;
 		int32_t next_id_before = m_next_id;
 		auto touch = [&](int32_t id){
 			if(journal.count(id))
@@ -1357,9 +1363,18 @@ struct Plan
 				return rollback(err);
 		}
 		m_shapes.clear();
+		if(only)
+			for(const set_<int32_t> *s : {&changed, &deleted})
+				for(int32_t id : *s)
+					if(!only->count(id))
+						return rollback("it would change entity "+itos(id)+
+								", not of that edit's (someone's since, on what it "
+								"made)");
 
 		for(auto &pair : journal)
 			m_dirty.insert(pair.first);
+		if(journal_out)
+			journal_out->swap(journal);
 		return "";
 	}
 
@@ -5077,24 +5092,11 @@ struct Module: public interface::Module
 		if(!(why = locked_by_other(plan, ops, 0)).empty() ||
 				!(why = grows_past_limit(plan, ops, 0)).empty())
 			return why;
-		// simplified: the whole plan copied for the undo's "before" and its
-		// putting back; an agent's edits are few. A journal out of apply()
-		// is the upgrade.
-		std::map<int32_t, Entity> before;
-		if(steps || only)
-			before = plan.m_ents;
 		set_<int32_t> changed, deleted;
-		why = plan.apply(ops, placeholders, changed, deleted);
+		Plan::Journal before;
+		why = plan.apply(ops, placeholders, changed, deleted, &before, only);
 		if(!why.empty())
 			return why;
-		// (an undo makes nothing: m_next_id is as it was)
-		for(const set_<int32_t> *s : {&changed, &deleted})
-			for(int32_t id : *s)
-				if(only && !only->count(id)){
-					plan.m_ents.swap(before);
-					return "it would change entity "+itos(id)+", not of that "
-							"edit's (someone's since, on what it made)";
-				}
 		broadcast_changes(plan, -1, 0, changed, deleted);
 		note_edit(who);
 		if(ghost_on(&plan) != plan.m_ghost_on)
@@ -5118,10 +5120,10 @@ struct Module: public interface::Module
 			s.id = id;
 			auto b = before.find(id);
 			auto a = plan.m_ents.find(id);
-			s.had = b != before.end();
+			s.had = b != before.end() && b->second.first;
 			s.has = a != plan.m_ents.end();
 			if(s.had)
-				s.before = b->second;
+				s.before = b->second.second;
 			if(s.has)
 				s.after = a->second;
 			if(s.had || s.has)
