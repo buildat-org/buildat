@@ -1,4 +1,7 @@
 #!/bin/bash
+# tier: full
+# cost: ~70 s (2026-11-30)
+# covers: apps/sample_ui/**
 # apps/sample_ui: the client sandbox's UI, and the procedural texture and
 # sound paths ([LAUNCH_WORLD]'s whitelist bill), a Sound from samples
 # played by two sources and one over the cap refused
@@ -27,7 +30,7 @@ srv=$(check_pgrep buildat_server | head -1)
 trap 'kill -INT "$srv" 2>/dev/null' EXIT
 { echo "delay 4000"; echo "screenshot $out/sample_ui.png"; echo "delay 500"
 	echo "quit"; } > "$out/cmds.txt"
-bin/buildat -o launch_ui=launch_menu -s localhost:29793 -w 640x480 -l 3 -c @"$out/cmds.txt" > "$out/cli.log" 2>&1
+bin/buildat -o launch_ui=launch_menu -o sound_mute=1 -s localhost:29793 -w 640x480 -l 3 -c @"$out/cmds.txt" > "$out/cli.log" 2>&1
 kill -INT "$srv" 2>/dev/null
 for i in $(seq 1 30); do kill -0 "$srv" 2>/dev/null || break; sleep 1; done
 for what in "procedural texture" "procedural sound" "sound from samples" "synth"; do
