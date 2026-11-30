@@ -21,6 +21,7 @@ M.BINDINGS = {
 	{action = "down", key = magic.KEY_C, what = "Down"},
 	{action = "use", key = magic.KEY_E, what = "Open, close or switch"},
 	{action = "noclip", key = magic.KEY_F, what = "Noclip (walking)"},
+	{action = "sit", key = magic.KEY_P, what = "Sit and stand (walking)"},
 	{action = "turn_view_left", key = magic.KEY_LEFT, what = "Turn the view left"},
 	{action = "turn_view_right", key = magic.KEY_RIGHT, what = "Turn the view right"},
 	{action = "tilt_up", key = magic.KEY_UP, what = "Tilt the view up"},

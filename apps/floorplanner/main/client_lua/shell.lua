@@ -21,7 +21,7 @@
 --   - The UI half: a header ("< <the pane's title>" for Back, the title
 --     alone where Back goes nowhere, 2D | 3D | Walk with the one on lit,
 --     "..."), the pane, the touch bar's buttons (Undo, Redo, Delete, Angle,
---     Use in Walk, Cancel) and a status line. The panes are the editor's
+--     Use and Sit in Walk, Cancel) and a status line. The panes are the editor's
 --     windows: Tools (the toolbar less its views and Menu), Palette,
 --     Properties, Layouts, Circuits (Electrical's, [FP_TOUCH_ELEC]) and a
 --     dialog (the colour picker, Replace, Fit to samples); "..." lists them
@@ -327,10 +327,12 @@ function SH.build()
 				S.touch_angle = not S.touch_angle
 			end},
 			{"use", "Use", function() M.use() end},
+			{"sit", "Sit", function() M.sit() end},
 			{"cancel", "Cancel", function() M.escape() end}}) do
 		local b = panel.button(w, a[2], a[3])
 		b:SetName("shell " .. a[1])
-		SH.acts[#SH.acts + 1] = {b = b, t = b:GetChild(0), use = a[1] == "use"}
+		SH.acts[#SH.acts + 1] = {b = b, t = b:GetChild(0),
+			use = a[1] == "use" or a[1] == "sit"}
 	end
 	SH.status = panel.label(w, "")
 	SH.status_said = nil
@@ -345,7 +347,7 @@ local function place_shell()
 	local sy = u[4] - PAD - SH.status.height
 	SH.status:SetPosition(PAD, sy)
 	-- The buttons in rows as they fit (each its label's width, at least the
-	-- touch size), each row stretched across; Use in Walk only
+	-- touch size), each row stretched across; Use and Sit in Walk only
 	local room, rows = u[3] - 2 * PAD, {{used = -4}}
 	for _, a in ipairs(SH.acts) do
 		local b = a.b
