@@ -203,14 +203,12 @@ local function in_hole(wall, x, y, z)
 	for id, it in pairs(E.inst_data) do
 		if it.hosted and E.doc.ents[id].ints.host == wall then
 			local def = E.doc.ents[it.def].ints
-			if def.kind ~= KIND.switch then
-				local f = it.frame
-				local along = (x - f.ax) * f.ux + (z - f.az) * f.uz
-				local sill = E.doc.ents[id].ints.sill
-				if math.abs(along - it.along) < def.w / 2 and y > sill and
-						y < sill + def.h then
-					return true
-				end
+			local f = it.frame
+			local along = (x - f.ax) * f.ux + (z - f.az) * f.uz
+			local sill = E.doc.ents[id].ints.sill
+			if math.abs(along - it.along) < def.w / 2 and y > sill and
+					y < sill + def.h then
+				return true
 			end
 		end
 	end

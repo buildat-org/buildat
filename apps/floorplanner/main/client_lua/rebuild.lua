@@ -67,11 +67,6 @@ local function build_inst_data()
 				local trim = p.kind == KIND.opening and 0 or p.trim
 				local td = p.kind == KIND.opening and 0 or p.trim_depth
 				local thick = f.lo + f.ro + 2 * td
-				if p.kind == KIND.switch then
-					-- On one face, standing out of it
-					mid = i.flip % 2 == 0 and f.lo + 5 or -f.ro - 5
-					trim, thick = 0, 10
-				end
 				it = {x = f.ax + f.ux * along + f.nx * mid,
 						z = f.az + f.uz * along + f.nz * mid,
 						y = i.sill + p.h / 2, yaw = f.yaw, pitch = 0, roll = 0,
@@ -263,14 +258,6 @@ end
 -- along the wall, Y up from the floor, Z to the wall's left
 local function build_hosted(id, it, def, e, geometry, commit)
 	if def.kind == KIND.opening then
-		return
-	end
-	if def.kind == KIND.switch then
-		local g, node = geometry(P.pieces)
-		node.position = magic.Vector3(W(it.x), W(it.y), W(it.z))
-		node.rotation = magic.Quaternion(0, it.yaw, 0)
-		box_geometry(g, W(def.w) / 2, W(def.h) / 2, W(5), row(def.mat))
-		commit(g, lit_material)
 		return
 	end
 	local f = it.frame
@@ -1616,7 +1603,7 @@ local function build_layout(seen_voxels, wells)
 	-- The openings in each wall, by where they are along it
 	local holes = {}
 	for id, it in pairs(E.inst_data) do
-		if it.hosted and E.doc.ents[it.def].ints.kind ~= KIND.switch then
+		if it.hosted then
 			local host = E.doc.ents[id].ints.host
 			local p = E.doc.ents[it.def].ints
 			holes[host] = holes[host] or {}

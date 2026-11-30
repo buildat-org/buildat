@@ -48,18 +48,18 @@ local BODY_R, STEP, HEAD = 250, 250, 1750
 local JUSTIFY_CHOICES = {{"centered", 0}, {"left", 1}, {"right", 2},
 	{"custom", 3}}
 -- What a definition is, as main.cpp's DefKind
+-- (5 was the Switch, retired: switch boxes, [FP_LIGHTS_ELEC])
 local KIND = {box = 0, voxel = 1, opening = 2, door = 3, window = 4,
-	switch = 5, stairs = 6}
+	stairs = 6}
 -- A door's or a window's parts, by the field each keeps its material in
 local DOOR_PARTS = {mat = true, mat_leaf = true, mat_glass = true}
 local KIND_NAMES = {[0] = "Box", [2] = "Opening", [3] = "Door",
-	[4] = "Window", [5] = "Switch", [6] = "Stairs"}
+	[4] = "Window", [6] = "Stairs"}
 -- A new opening, door and window
 local HOSTED = {
 	[2] = {w = 900, h = 2100, sill = 0},
 	[3] = {w = 900, h = 2100, sill = 0},
 	[4] = {w = 1200, h = 1200, sill = 900},
-	[5] = {w = 80, h = 80, sill = 1050},
 }
 -- A door leaf's thickness and the gap round it, and a window's frame
 local LEAF_T, LEAF_GAP, FRAME_W = 40, 4, 50
@@ -107,7 +107,7 @@ local S = {
 	local_open = {},
 	local_on = {},
 	local_blinds = {},
-	linking = nil,  -- the switch whose lamps clicks add and remove
+	linking = nil,  -- the ceiling box whose lamps clicks add and remove
 	material = nil, -- the palette entry picked
 	-- The cursor, in window pixels
 	mx = 0, my = 0,
@@ -3185,17 +3185,7 @@ local function build_props()
 		sized(i.def, "Height mm", "h", p.h, 2 * inset)
 		sized(sel.id, "Sill mm", "sill", i.sill, -inset)
 		int_field(sel.id, "Along mm", "along", i.along)
-		if p.kind == KIND.switch then
-			panel.label(props, #sel.lists.lamps .. " lamps (E switches them)")
-			panel.button(props, S.linking == sel.id and "Done linking" or
-					"Link lamps: click them", function()
-				S.linking = S.linking ~= sel.id and sel.id or nil
-				refresh_panels()
-			end, S.linking == sel.id)
-			panel.button(props, "Other side of the wall", function()
-				set(sel.id, {ints = {flip = bit_xor(i.flip, 1)}})
-			end)
-		elseif p.kind ~= KIND.opening then
+		if p.kind ~= KIND.opening then
 			int_field(i.def, "Trim mm", "trim", p.trim)
 			int_field(i.def, "Trim depth mm", "trim_depth", p.trim_depth)
 			if p.kind == KIND.door then
@@ -3562,7 +3552,7 @@ local function build_props()
 	elseif S.tool == "hosted" then
 		panel.label(props, "Click a wall to put one in (I: next kind):")
 		local kinds = {}
-		for _, k in ipairs({KIND.opening, KIND.door, KIND.window, KIND.switch}) do
+		for _, k in ipairs({KIND.opening, KIND.door, KIND.window}) do
 			kinds[#kinds + 1] = {KIND_NAMES[k], k}
 		end
 		panel.dropdown(props, "Kind", kinds, S.hosted, function(k)
@@ -5095,7 +5085,7 @@ do
 			return
 		end
 		if S.linking then
-			-- A lamp clicked joins the switch's lamps, or leaves them
+			-- A lamp clicked joins the ceiling box's lamps, or leaves them
 			local sw = doc.ents[S.linking]
 			if t and t.kind == "instance" and sw and is_lamp(t.id) then
 				local l, found = {}, false
@@ -5358,9 +5348,7 @@ do
 			-- with neither at the crosshair, it clears the selection as a
 			-- right click does elsewhere (user)
 			-- (the target at the crosshair, not the selected switch E takes)
-			local s = pick_surface(true)
-			if S.tool ~= "select" or s and s.kind == "instance" and
-					use_target() == s.id then
+			if S.tool ~= "select" or M.use_pointed() then
 				use()
 			else
 				S.sel, S.primary = {}, nil
@@ -6043,31 +6031,55 @@ do
 		end
 	end
 
-	-- A switch's lamps
-	local function flip_switch(id)
-		local lamps = doc.ents[id].lists.lamps
+	-- [FP_LIGHTS_ELEC] **A switch box's gang's lamps**: those of the
+	-- ceiling boxes it controls, as every output of its control group
+	-- does (a group is the outputs of one list); circuits and runs or not
+	function M.switch_lamps(id, gang)
+		local lamps, seen = {}, {}
+		for _, b in ipairs(doc.ents[id].lists["controls" .. gang] or {}) do
+			for _, l in ipairs(doc.ents[b] and doc.ents[b].lists.lamps or {}) do
+				if doc.ents[l] and not seen[l] then
+					seen[l], lamps[#lamps + 1] = true, l
+				end
+			end
+		end
+		table.sort(lamps)
+		return lamps
+	end
+	local function flip_switch(id, gang)
+		local lamps = M.switch_lamps(id, gang)
+		log:info("fp switch " .. id .. " gang " .. gang .. ": lamps " ..
+				table.concat(lamps, " "))
 		if #lamps == 0 then
-			doc.notice("This switch has no lamps; link some to it")
+			doc.notice("This switch controls no lamps: in Electrical, link it " ..
+					"to ceiling boxes and lamps to them")
 			return
 		end
 		M.flip_lamps(lamps)
 	end
-	M.flip_switch = flip_switch
 
 	-- **What can be used**, by the use key and by a right click alike
 	-- (user, 2026-10-02): a door, a window, a switch or a lamp. An editor's
 	-- use is everybody's; a viewer's is their own.
 	-- What is under the pointer to use -- all of a door or a window, its
 	-- frame and its hole too: an open door is shut by pointing through
-	-- it. Its id and kind, or nil.
+	-- it. Its id and kind, or nil. A switch box's kind is "gang1" or
+	-- "gang2": with two gangs, the half pointed at.
 	function M.use_pointed()
 		local s = pick_surface(true)
+		if S.view ~= "2d" then
+			local o, d = cursor_ray()
+			local sw, gang = E.switch_at_ray(o, d, s and s.t)
+			if sw then
+				return sw, "gang" .. gang
+			end
+		end
 		local e = s and s.kind == "instance" and doc.ents[s.id]
 		if not e then
 			return nil
 		end
 		local kind = doc.ents[e.ints.def].ints.kind
-		if kind == KIND.switch or kind == KIND.door or kind == KIND.window then
+		if kind == KIND.door or kind == KIND.window then
 			return s.id, kind
 		end
 		-- A lamp on its own (user: as a door or a switch)
@@ -6084,15 +6096,15 @@ do
 			return id, kind
 		end
 		local p = S.primary and doc.ents[S.primary]
-		if p and p.type == "instance" and
-				doc.ents[p.ints.def].ints.kind == KIND.switch then
-			return S.primary, KIND.switch
+		if p and p.type == "ebox" and p.ints.role == E.electrical.ROLE.switch then
+			return S.primary, "gang1"
 		end
 		return nil
 	end
 	function M.use_id(id, kind)
-		if kind == KIND.switch then
-			flip_switch(id)
+		local gang = type(kind) == "string" and tonumber(kind:match("^gang(%d+)$"))
+		if gang then
+			flip_switch(id, gang)
 		elseif kind == "lamp" then
 			M.flip_lamps({id})
 		elseif kind == KIND.window then
@@ -6611,13 +6623,7 @@ local function plan_symbol(id, it, line)
 	end
 	local hw = def.w / 2
 	local mid = (f.lo - f.ro) / 2
-	if def.kind == KIND.switch then
-		local pts = it.foot
-		for i = 1, #pts do
-			local p, q = pts[i], pts[i % #pts + 1]
-			line(p[1], p[2], q[1], q[2], col)
-		end
-	elseif def.kind == KIND.window then
+	if def.kind == KIND.window then
 		for _, c in ipairs({mid - 15, mid + 15}) do
 			local ax, az = at(-hw, c)
 			local bx, bz = at(hw, c)
@@ -6683,12 +6689,14 @@ do
 	-- What using a thing does, and its highlight in the right button's
 	-- colour: a door's or a window's leaves, the rest whole
 	function M.use_text(id, kind)
-		if kind == KIND.switch then
+		local gang = type(kind) == "string" and tonumber(kind:match("^gang(%d+)$"))
+		if gang then
 			local any = false
-			for _, l in ipairs(doc.ents[id].lists.lamps) do
+			for _, l in ipairs(M.switch_lamps(id, gang)) do
 				any = any or lamp_on(l)
 			end
-			return "turn " .. name_of(id) .. "'s lamps " .. (any and "off" or "on")
+			return "turn " .. name_of(id) .. (doc.ents[id].ints.gangs > 1 and
+					" gang " .. gang or "") .. "'s lamps " .. (any and "off" or "on")
 		elseif kind == "lamp" then
 			return "turn " .. name_of(id) .. (lamp_on(id) and " off" or " on")
 		elseif kind == KIND.window then
@@ -6698,7 +6706,10 @@ do
 		return (open_amount(id) > 0 and "close " or "open ") .. name_of(id)
 	end
 	function M.use_hl(id, kind)
-		return {kind = (kind == KIND.switch or kind == "lamp") and "instance" or
+		-- simplified: a switch box's ("gang<n>") outlines nothing, being no
+		-- instance; the guide's text names it and the gang. The upgrade: an
+		-- ebox kind in the highlights, from box_solid
+		return {kind = type(kind) == "string" and "instance" or
 				"leaves", id = id, col = RIGHT}
 	end
 

@@ -609,6 +609,28 @@ function E.elec_target()
 	return r and {kind = "erun", id = r} or nil
 end
 
+-- [FP_LIGHTS_ELEC] **A light switch in 3D and walking**, as its cuboid is
+-- drawn: the switch box the ray (o, d in world metres) meets first,
+-- nearer than t when given, and its gang: of two, the half the ray meets,
+-- 1 the left one seen from the front
+function E.switch_at_ray(o, d, t)
+	local best, gang
+	for _, b in ipairs(doc().of_type("ebox")) do
+		if b.ints.role == R.switch and b.ints.layout == S.view_layout then
+			local s = el.box_solid(doc().ents, b, geom)
+			local bt = M.ray_instance_box({x = s.x, y = s.y, z = s.z, hx = s.hx,
+					hy = s.hy, hz = s.hz, yaw = s.yaw, pitch = 0, roll = 0}, o, d)
+			if bt and (not t or bt < t) then
+				-- Its right: the side of (d.z, -d.x)
+				local hx, hz = o.x + d.x * bt - W(s.x), o.z + d.z * bt - W(s.z)
+				t, best = bt, b.id
+				gang = b.ints.gangs > 1 and hx * d.z - hz * d.x > 0 and 2 or 1
+			end
+		end
+	end
+	return best, gang
+end
+
 local function select(kind, id)
 	S.sel, S.sel_face, S.primary = {[id] = kind}, {}, id
 	refresh_panels()
@@ -948,8 +970,20 @@ E.tools.ebox = {
 				el.CONTROLLERS[e.role] and el.CONTROLLERS[e.role].max or e.gangs), size_w = e.size_w,
 				size_h = e.size_h, size_d = e.size_d, mat = e.mat}, false, b)
 		if ints then
+			-- [FP_LIGHTS_ELEC] A ceiling box put under a lamp links it, and
+			-- goes to its middle
+			local lamps, cx, cz = {}, cursor_floor()
+			for id, it in pairs(ints.role == R.ceiling and not ints.wall and
+					E.inst_data or {}) do
+				if E.is_lamp(id) and doc().ents[id].ints.layout == ints.layout and
+						geom.point_in_polygon(cx, cz, it.foot) then
+					lamps[#lamps + 1] = id
+					ints.x, ints.z = math.floor(it.x + 0.5), math.floor(it.z + 0.5)
+				end
+			end
 			local ph = doc().placeholder()
-			send({{op = "create", ent = {id = ph, type = "ebox", ints = ints}}},
+			send({{op = "create", ent = {id = ph, type = "ebox", ints = ints,
+					lists = {lamps = lamps}}}},
 					e.keep_box and done("box placed") or placed("box placed", "ebox", ph))
 		end
 	end,
@@ -1318,7 +1352,8 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				-- Its outputs past the new role's go, with their links
 				local k = el.CONTROLLERS[v]
 				local ints = {role = v, gangs = math.min(i.gangs, k and k.max or 1)}
-				local lists = {}
+				-- (lamps only at a ceiling box)
+				local lists = {lamps = v == R.ceiling and sel.lists.lamps or {}}
 				for g = el.outputs({ints = ints}) + 1, el.outputs(sel) do
 					lists["controls" .. g] = {}
 				end
@@ -1362,6 +1397,16 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				set(sel.id, {ints = {outlet = v}})
 			end)
 			int_field(sel.id, "Count", "count", i.count)
+		elseif i.role == R.ceiling then
+			-- [FP_LIGHTS_ELEC] Its lamps, which a switch controlling it turns
+			-- on and off when walking (E), circuits or not
+			panel.label(props, #(sel.lists.lamps or {}) ..
+					" lamps (a switch linked to this box turns them)")
+			panel.button(props, S.linking == sel.id and "Done linking" or
+					"Link lamps: click them", function()
+				S.linking = S.linking ~= sel.id and sel.id or nil
+				refresh_panels()
+			end, S.linking == sel.id)
 		elseif el.CONTROLLERS[i.role] then
 			-- A controller's outputs: a switch's gangs, a cabinet's
 			-- contactors, a thermostat's one; fewer, the links of those gone
@@ -3469,6 +3514,98 @@ local function try(what)
 	end
 end
 
+-- [FP_LIGHTS_ELEC] The lights check's commands; a box is "sw<n>" or
+-- "c<n>", the nth switch or ceiling box by id. "lights <tag>": every box
+-- (place, gangs, controls, lamps), every lamp's state, what is left of the
+-- Switch kind, the control groups and the warnings; "lightface <box>
+-- <gang>": the walker 700 mm out from the box's face, looking at its
+-- middle or, of two gangs, that gang's half; "lightset <switch> <gangs>
+-- <boxes>,... <boxes>,...": its gangs' controls; "lightpick <box>":
+-- selected
+local function lights_command(cmd, arg)
+	local d = doc()
+	local function box(ref)
+		local role, n = ref:match("^(%a+)(%d+)$")
+		local ids = {}
+		for _, b in ipairs(d.of_type("ebox")) do
+			if b.ints.role == (role == "sw" and R.switch or R.ceiling) then
+				ids[#ids + 1] = b.id
+			end
+		end
+		table.sort(ids)
+		return d.ents[ids[tonumber(n)] or 0]
+	end
+	if cmd == "lights" then
+		local lines = {}
+		for _, b in ipairs(d.of_type("ebox")) do
+			local i, l = b.ints, b.lists
+			lines[#lines + 1] = string.format("box %d role %d wall %d along %d side %d " ..
+					"height %d x %d z %d surface %d gangs %d c1 %s c2 %s lamps %s", b.id,
+					i.role, i.wall, i.along, i.side, i.height, i.x, i.z, i.surface, i.gangs,
+					table.concat(l.controls1, ","), table.concat(l.controls2, ","),
+					table.concat(l.lamps, ","))
+		end
+		local old = 0
+		for _, e in ipairs(d.of_type("definition")) do
+			old = old + (e.ints.kind == 5 and 1 or 0)
+		end
+		for _, e in ipairs(d.of_type("instance")) do
+			if E.is_lamp(e.id) then
+				lines[#lines + 1] = string.format("lamp %d on %d lit %s at %d %d", e.id,
+						e.ints.on, tostring(E.lamp_on(e.id)), e.ints.x, e.ints.z)
+			end
+		end
+		lines[#lines + 1] = "switch definitions " .. old
+		local der = E.elec_derived()
+		for _, g in ipairs(der.control) do
+			lines[#lines + 1] = "group " .. g.key .. ": " .. #g.gangs .. " " .. el.MODES[g.mode]
+		end
+		for _, wn in ipairs(der.warnings) do
+			lines[#lines + 1] = "warning " .. wn.kind .. " " .. tostring(wn.id)
+		end
+		table.sort(lines)
+		for _, ln in ipairs(lines) do
+			log:info("fp lights " .. arg .. ": " .. ln)
+		end
+	elseif cmd == "lightface" then
+		local ref, gang = arg:match("^(%S+) (%d+)$")
+		local b = box(ref)
+		local s = el.box_solid(d.ents, b, geom)
+		local ex, ez = s.fx + s.nx * 700, s.fz + s.nz * 700
+		local tx, tz = s.fx, s.fz
+		if b.ints.gangs > 1 then
+			-- Right, seen looking at it: (-nz, nx)
+			local k = (gang == "2" and 1 or -1) * s.fw / 4
+			tx, tz = tx - s.nz * k, tz + s.nx * k
+		end
+		M.pick_view("walk")
+		S.walk.x, S.walk.z, S.walk.feet, S.walk.placed = ex, ez, 0, true
+		local dx, dy, dz = tx - ex, s.fy - S.eye, tz - ez
+		S.yaw = math.deg(math.atan2(dx, dz))
+		S.pitch = math.deg(math.atan2(-dy, math.sqrt(dx * dx + dz * dz)))
+		S.walk.yaw, S.walk.pitch = S.yaw, S.pitch
+		S.dirty = true
+		log:info(string.format("fp lights lightface %s: box %d gang %s", arg, b.id, gang))
+	elseif cmd == "lightset" then
+		local ref, g, c1, c2 = arg:match("^(%S+) (%d) (%S*) ?(%S*)$")
+		local function ids(t)
+			local out = {}
+			for r in t:gmatch("[^,]+") do
+				out[#out + 1] = box(r).id
+			end
+			return out
+		end
+		send({{op = "set", ent = {id = box(ref).id, ints = {gangs = tonumber(g)},
+				lists = {controls1 = ids(c1), controls2 = ids(c2)}}}}, done("lightset " .. arg))
+	elseif cmd == "lightpick" then
+		select("ebox", box(arg).id)
+		log:info("fp lights lightpick " .. arg)
+	else
+		return false
+	end
+	return true
+end
+
 -- The controls' check's commands, out of the handler (Lua's 60
 -- upvalues a function); false for another
 local function ctl_command(cmd, arg)
@@ -3618,7 +3755,7 @@ local function ctl_command(cmd, arg)
 			log:info("fp elec exists " .. arg .. ": " .. l)
 		end
 	else
-		return false
+		return lights_command(cmd, arg)
 	end
 	return true
 end

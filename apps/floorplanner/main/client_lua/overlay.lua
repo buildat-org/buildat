@@ -371,14 +371,14 @@ local function draw_overlay()
 			end
 		end
 	end
-	-- A switch's lamps, joined to it by dashed lines
-	local sw = S.primary and E.doc.ents[S.primary]
-	if sw and sw.type == "instance" and #sw.lists.lamps > 0 and E.inst_data[sw.id] then
-		local a = E.inst_data[sw.id]
-		for _, l in ipairs(sw.lists.lamps) do
+	-- A ceiling box's lamps, joined to it by dashed lines
+	local cb = S.primary and E.doc.ents[S.primary]
+	if cb and cb.type == "ebox" and #(cb.lists.lamps or {}) > 0 then
+		local ax, az = E.electrical.box_xz(E.doc.ents, cb, geom)
+		for _, l in ipairs(cb.lists.lamps) do
 			local b = E.inst_data[l]
 			if b then
-				dashed({{a.x, a.z}, {b.x, b.z}}, magic.Color(0.9, 0.7, 0.1))
+				dashed({{ax, az}, {b.x, b.z}}, magic.Color(0.9, 0.7, 0.1))
 			end
 		end
 	end
