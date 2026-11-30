@@ -867,6 +867,20 @@ struct Plan
 	};
 	sv_<RoomShape> m_shapes;
 	bool m_shapes_made = false;
+	// Each circuit's runs and its check's answer, made once an apply() by
+	// check_circuit(): a batch of runs on one circuit checks it once
+	std::map<int32_t, sv_<const Entity*>> m_circuit_runs;
+	std::map<int32_t, ss_> m_circuits_checked;
+	bool m_circuit_runs_made = false;
+	// What the above hold, gone: they point into m_ents
+	void forget_checks()
+	{
+		m_shapes.clear();
+		m_shapes_made = false;
+		m_circuit_runs.clear();
+		m_circuits_checked.clear();
+		m_circuit_runs_made = false;
+	}
 	// Each voxel volume's voxels: the cell, packed as voxel_key() does, to
 	// the palette entry it is made of. Kept when its definition is deleted,
 	// so an undo that restores the definition gets them back.
@@ -1181,8 +1195,7 @@ struct Plan
 			Journal *journal_out = nullptr, const set_<int32_t> *only = nullptr)
 	{
 		m_check_work = 0;
-		m_shapes.clear();
-		m_shapes_made = false;
+		forget_checks();
 		// The previous state of every entity touched, for rolling back
 		Journal journal;
 		int32_t next_id_before = m_next_id;
@@ -1201,7 +1214,7 @@ struct Plan
 					m_ents.erase(pair.first);
 			}
 			m_next_id = next_id_before;
-			m_shapes.clear();
+			forget_checks();
 			placeholders.clear();
 			changed.clear();
 			deleted.clear();
@@ -1362,7 +1375,7 @@ struct Plan
 			if(!err.empty())
 				return rollback(err);
 		}
-		m_shapes.clear();
+		forget_checks();
 		if(only)
 			for(const set_<int32_t> *s : {&changed, &deleted})
 				for(int32_t id : *s)
@@ -1827,12 +1840,22 @@ struct Plan
 	// between two RJ45 boxes
 	ss_ check_circuit(int32_t id)
 	{
-		const Entity &c = m_ents[id];
-		sv_<const Entity*> runs;
-		m_check_work += m_ents.size();
-		for(auto &pair : m_ents)
-			if(pair.second.type == "erun" && pair.second.ints.at("circuit") == id)
-				runs.push_back(&pair.second);
+		auto done = m_circuits_checked.find(id);
+		if(done != m_circuits_checked.end())
+			return done->second;
+		if(!m_circuit_runs_made){
+			m_circuit_runs_made = true;
+			m_check_work += m_ents.size();
+			for(auto &pair : m_ents)
+				if(pair.second.type == "erun")
+					m_circuit_runs[pair.second.ints.at("circuit")].push_back(
+							&pair.second);
+		}
+		return m_circuits_checked[id] = circuit_error(m_ents[id],
+				m_circuit_runs[id]);
+	}
+	ss_ circuit_error(const Entity &c, const sv_<const Entity*> &runs)
+	{
 		if(c.ints.at("kind") == 1){
 			if(runs.size() > 1)
 				return "A data circuit is one run, point to point";
