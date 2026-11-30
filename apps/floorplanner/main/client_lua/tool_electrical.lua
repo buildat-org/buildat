@@ -218,7 +218,21 @@ local STACK_LEAD, STACK_PITCH = 1, 3.5
 -- ceiling box: the plan's); (wx, wz) the box's point on the wall's face;
 -- a stacked box's stack (lowest first) and its slot in it. An existing
 -- box not, while the View panel hides those.
+-- **Made once while what it reads is the same** (a frame asked for it 7
+-- times, for plan_paths 4): the document (gen; build_gen for a move
+-- shown before the server has it), the layout, the View panel's filters,
+-- the symbols' and the pixels' size. A caller may add fields to its boxes
+-- (build_lines), not change them.
+local here_key, here_cache, paths_cache
 local function boxes_here()
+	E.elec_derived()
+	local st = settings()
+	local key = gen .. ":" .. M.build_gen .. ":" .. tostring(S.layout) .. ":" ..
+			st.el_exist .. ":" .. st.el_circuit .. ":" .. sym_unit() .. ":" .. mm_per_px()
+	if key == here_key then
+		return here_cache
+	end
+	here_key, paths_cache = key, nil
 	local d, out = doc(), {}
 	local walls = {}
 	local hide = settings().el_exist == 2
@@ -276,6 +290,7 @@ local function boxes_here()
 			i = j + 1
 		end
 	end
+	here_cache = out
 	return out
 end
 
@@ -430,10 +445,16 @@ local function lane(pts, o)
 	return out
 end
 
+-- (made once as boxes_here is)
 local function plan_paths()
+	local listed = boxes_here()
+	local c = paths_cache
+	if c then
+		return c[1], c[2], c[3], c[4], c[5], c[6]
+	end
 	local d, der, s = doc(), E.elec_derived(), sym_unit()
 	local here = {}
-	for _, b in ipairs(boxes_here()) do
+	for _, b in ipairs(listed) do
 		here[b.id] = b
 	end
 	local ids = {}
@@ -511,6 +532,7 @@ local function plan_paths()
 			end
 		end
 	end
+	paths_cache = {out, away, drawn, ends, revs, twins}
 	return out, away, drawn, ends, revs, twins
 end
 
@@ -884,8 +906,11 @@ function E.elec_key_move(dx, dz)
 	if not ops[1] then
 		return false
 	end
-	-- Into the replica at once: the next press starts from it
+	-- Into the replica at once: the next press starts from it. Nobody is
+	-- told (doc.apply_sets), so the layer is told here: it drew the box
+	-- where it was until the next change.
 	send(ops, done("box keyed"), true)
+	gen = gen + 1
 	return true
 end
 
@@ -2051,6 +2076,8 @@ local lines_node = scene:CreateChild("ElecLines")
 -- and those thicker than a pixel, as triangles (build_lines)
 local thick_node = scene:CreateChild("ElecThick")
 local thick_n = 0
+-- The selection's highlights (elec_overlay)
+local hl_node, hl_key = scene:CreateChild("ElecHighlight"), nil
 -- The objects under the cut dimmed again, over the first (walls a little,
 -- objects much)
 local dim_objects_node = scene:CreateChild("ElecDimObjects")
@@ -3026,6 +3053,7 @@ function E.elec_overlay(line, dashed)
 	dim_node.enabled = on and aw > 0
 	lines_node.enabled = on
 	thick_node.enabled = on
+	hl_node.enabled = false
 	-- The whole subtree: .enabled is the node's own, and the labels are
 	-- its children (they showed in 3D and with Electrical off: a tester)
 	labels_node:SetDeepEnabled(on)
@@ -3104,18 +3132,26 @@ function E.elec_overlay(line, dashed)
 		return
 	end
 	local accent = magic.Color(1.0, 0.6, 0.1)
+	-- (into the selection's node while sink is set)
+	local sink
+	local function seg(ax, az, bx, bz, col)
+		if sink then
+			return sink(ax, az, bx, bz, col)
+		end
+		line(ax, az, bx, bz, col)
+	end
 	-- A line as thick as the layer's (line_px), by lines side by side
 	local lw, k = line_px(), mm_per_px()
 	local function wide(ax, az, bx, bz, col)
 		local dx, dz = bx - ax, bz - az
 		local l = geom.len(dx, dz)
 		if lw <= 1 or l == 0 then
-			return line(ax, az, bx, bz, col)
+			return seg(ax, az, bx, bz, col)
 		end
 		local nx, nz = -dz / l * k, dx / l * k
 		for t = 0, lw - 1 do
 			local o = t - (lw - 1) / 2
-			line(ax + nx * o, az + nz * o, bx + nx * o, bz + nz * o, col)
+			seg(ax + nx * o, az + nz * o, bx + nx * o, bz + nz * o, col)
 		end
 	end
 	-- The selection, where a drag has it: a run's points and the middles
@@ -3153,8 +3189,28 @@ function E.elec_overlay(line, dashed)
 		end
 	end
 	-- **What goes with the selection, highlighted as it is** (the user): a
-	-- selected run's two boxes, a selected box's runs
+	-- selected run's two boxes, a selected box's runs. Kept on a node while
+	-- nothing is dragged, as overlay.lua keeps its selection's ([FRAME_WORK]):
+	-- a selected run at 4 px was some 200 debug lines a frame.
+	local ks = {}
 	for id, kind in pairs(S.sel) do
+		ks[#ks + 1] = id .. kind
+	end
+	table.sort(ks)
+	local hk = not S.drag and here_key .. ":" .. cut .. ":" .. table.concat(ks, " ")
+	local hl_out = hk and hk ~= hl_key and {}
+	hl_node.enabled, hl_key = hk and true or false, hk
+	if hl_out then
+		local hy = W(cut) - 0.001
+		sink = function(ax, az, bx, bz, c)
+			local n = #hl_out
+			hl_out[n + 1], hl_out[n + 2], hl_out[n + 3] = W(ax), hy, W(az)
+			hl_out[n + 4], hl_out[n + 5], hl_out[n + 6], hl_out[n + 7] = c.r, c.g, c.b, 1
+			hl_out[n + 8], hl_out[n + 9], hl_out[n + 10] = W(bx), hy, W(bz)
+			hl_out[n + 11], hl_out[n + 12], hl_out[n + 13], hl_out[n + 14] = c.r, c.g, c.b, 1
+		end
+	end
+	for id, kind in pairs(hk and not hl_out and {} or S.sel) do
 		local r = kind == "erun" and der.runs[id]
 		local e = d.ents[id]
 		local pts = r and (dg and dg.run == id and dg.x and
@@ -3170,11 +3226,11 @@ function E.elec_overlay(line, dashed)
 				if hd.pt then
 					for _, s in ipairs({{-h, -h, h, -h}, {h, -h, h, h}, {h, h, -h, h},
 							{-h, h, -h, -h}}) do
-						line(hd.x + s[1], hd.z + s[2], hd.x + s[3], hd.z + s[4], accent)
+						seg(hd.x + s[1], hd.z + s[2], hd.x + s[3], hd.z + s[4], accent)
 					end
 				else
-					line(hd.x - h, hd.z, hd.x + h, hd.z, accent)
-					line(hd.x, hd.z - h, hd.x, hd.z + h, accent)
+					seg(hd.x - h, hd.z, hd.x + h, hd.z, accent)
+					seg(hd.x, hd.z - h, hd.x, hd.z + h, accent)
 				end
 			end
 		elseif kind == "ebox" and e then
@@ -3188,6 +3244,11 @@ function E.elec_overlay(line, dashed)
 				end
 			end
 		end
+	end
+	sink = nil
+	if hl_out then
+		buildat.set_line_geometry(hl_node, hl_out)
+		hl_node:GetComponent("CustomGeometry"):SetMaterial(0, flat_material)
 	end
 	-- What a controller controls, dashed to each load, while it is selected or
 	-- being linked
