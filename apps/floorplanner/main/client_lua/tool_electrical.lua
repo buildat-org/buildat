@@ -1138,6 +1138,10 @@ function E.elec_toolbar(add)
 	end
 	local n = #E.elec_derived().warnings
 	add("Circuits" .. (n > 0 and " (" .. n .. ")" or ""), nil, function()
+		-- (the touch mode's: a pane, [FP_TOUCH_ELEC])
+		if M.sh.on() then
+			return M.sh.show("circuits")
+		end
 		-- In the Layouts window's place: both are at the top middle
 		S.circuits_open = not S.circuits_open
 		S.layouts_open = S.layouts_open and not S.circuits_open
@@ -1689,6 +1693,23 @@ function E.elec_show(id)
 	select(e.type, id)
 end
 
+-- A text in lines as wide as a touch mode's pane
+-- simplified: by an average character's width at the text size; a text of
+-- wide letters may still run a little past
+local function pane_lines(text)
+	local n = math.floor((M.sh.pane_w() - 48) / (9 * panel.share()))
+	local lines, line = {}, ""
+	for word in text:gmatch("%S+") do
+		if line ~= "" and #line + 1 + #word > n then
+			lines[#lines + 1], line = line, word
+		else
+			line = line == "" and word or line .. " " .. word
+		end
+	end
+	lines[#lines + 1] = line
+	return table.concat(lines, "\n")
+end
+
 -- **The Circuits window**: every circuit, picked to be drawn for and
 -- edited, and the picked one's fields; or its other pages, what to buy and
 -- the warnings
@@ -1701,8 +1722,12 @@ function E.elec_window()
 		return
 	end
 	local d = doc()
-	local w = panel.window(magic.HA_CENTER, magic.VA_TOP, 0, S.panel_y or 50)
+	local w = panel.window(magic.HA_CENTER, magic.VA_TOP, 0, S.panel_y or 50,
+			false, "circuits")
 	E.elec_win = w
+	-- (the touch mode's pane, [FP_TOUCH_ELEC]: Back closes it, and the
+	-- pieces one under another, side by side they ran off a phone's)
+	local pane = panel.top(w) ~= w
 	local top = panel.row(w)
 	local warnings = E.elec_derived().warnings
 	for _, p in ipairs({{"Circuits", "circuits"}, {"To buy", "buy"},
@@ -1712,10 +1737,12 @@ function E.elec_window()
 			refresh_panels()
 		end, (S.elec.page or "circuits") == p[2]) end)
 	end
-	panel.keep(function() return panel.button(top, "Close", function()
-		S.circuits_open = false
-		refresh_panels()
-	end) end)
+	if not pane then
+		panel.keep(function() return panel.button(top, "Close", function()
+			S.circuits_open = false
+			refresh_panels()
+		end) end)
+	end
 	if S.elec.page == "warnings" then
 		-- A line a warning, as the derivation sorts them; a click selects
 		-- its box or run, the plan moved to it if it is off the screen, or
@@ -1725,29 +1752,37 @@ function E.elec_window()
 		end
 		for _, wn in ipairs(warnings) do
 			panel.keep(function()
-				local b = panel.button(w, wn.text, function() E.elec_show(wn.id) end)
-				b:GetChild(0):SetColor(magic.Color(1, 0.6, 0.4))
+				local b = panel.button(w, pane and pane_lines(wn.text) or wn.text,
+						function() E.elec_show(wn.id) end)
+				local t = b:GetChild(0)
+				t:SetColor(magic.Color(1, 0.6, 0.4))
+				b.minHeight = math.max(b.minHeight, t.height + 8)
 				return b
 			end)
 		end
 		return
 	end
 	if S.elec.page == "buy" then
-		-- The listing's lines, as the CSV has them, in two columns
+		-- The listing's lines, as the CSV has them, in two columns (one in
+		-- the pane)
 		local st = settings()
-		panel.label(w, "Cables: " .. st.el_slack .. " mm slack a box end, " ..
-				st.el_waste .. " % waste (Plan settings)")
+		local cables = "Cables: " .. st.el_slack .. " mm slack a box end, " ..
+				st.el_waste .. " % waste (Plan settings)"
+		panel.label(w, pane and pane_lines(cables) or cables)
 		-- (the buttons a row of their own: beside the text the second
 		-- ran past the window's edge)
-		local row = panel.row(w)
+		local row = pane and w or panel.row(w)
 		panel.keep(function() return panel.button(row, "Export CSV",
 				E.elec_export) end)
 		panel.keep(function() return panel.button(row, "Export picture (PNG)",
 				E.export_picture) end)
 		-- The pieces' kinds and the rest's, side by side; shorter than the
 		-- CSV's: what the item says already, a switch's kinds in English
-		local cols = panel.row(w)
-		local c1, c2 = panel.column(cols), panel.column(cols)
+		local c1, c2 = w, w
+		if not pane then
+			local cols = panel.row(w)
+			c1, c2 = panel.column(cols), panel.column(cols)
+		end
 		local short = {Board = "", Box = "", Control = "", Cable = "", ["ML wire"] = ""}
 		for _, r in ipairs(el.listing(d.ents, geom, E.elec_derived())) do
 			local text = (short[r.kind] or r.kind .. " ") ..

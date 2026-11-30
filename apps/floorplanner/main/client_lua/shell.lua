@@ -24,13 +24,15 @@
 --     "..."), the pane, the touch bar's buttons (Undo, Redo, Delete, Angle,
 --     Use in Walk, Cancel) and a status line. The panes are the editor's
 --     windows: Tools (the toolbar less its views and Menu), Palette,
---     Properties, Layouts and a dialog (the colour picker, Replace, Fit to
---     samples); "..." lists them and Menu (the pause menu). The pane follows
---     what is done: Properties as something is selected or a tool other
---     than Material is taken, the Palette for Material, the dialog while it
---     is up. A pane's window is made in a view that scrolls (panel.window's
---     pane, SH.wrap), its rows spread across it, its targets at least
---     SH.TOUCH UI pixels; out of the client's UI fit (FollowsRoot).
+--     Properties, Layouts, Circuits (Electrical's, [FP_TOUCH_ELEC]) and a
+--     dialog (the colour picker, Replace, Fit to samples); "..." lists them
+--     and Menu (the pause menu). The pane follows what is done: Properties
+--     as something is selected or a tool other than Material is taken, the
+--     Palette for Material, the dialog while it is up. A pane's window is
+--     made in a view that scrolls (panel.window's pane, SH.wrap), kept
+--     where it was scrolled to over a rebuild showing the same, its rows
+--     spread across it, its targets at least SH.TOUCH UI pixels; out of
+--     the client's UI fit (FollowsRoot).
 --   - Tall, a field typed in with the on-screen keyboard up: the UI half
 --     moves up by the keyboard's height, unresized, and the world loses as
 --     much (Kit's); a keyboard taller than the world shortens the UI half,
@@ -54,8 +56,8 @@ M.sh = SH
 SH.TOUCH = 48
 local PAD = 6
 local TITLES = {tools = "Tools", palette = "Palette", props = "Properties",
-	layouts = "Layouts"}
-local PANES = {"tools", "palette", "props", "layouts", "dialog"}
+	layouts = "Layouts", circuits = "Circuits"}
+local PANES = {"tools", "palette", "props", "layouts", "circuits", "dialog"}
 
 local mode = buildat.declare_preference and
 		buildat.declare_preference("fp_ui_mode", function(v)
@@ -96,7 +98,7 @@ local function available(p)
 	if p == "dialog" then
 		return S.picker ~= nil or S.replace ~= nil
 	end
-	return true
+	return p ~= "circuits" or S.electrical
 end
 
 -- The world's and the UI half's rects ({x, y, w, h}, UI units), whether the
@@ -144,11 +146,12 @@ local function drop_more()
 	end
 end
 
--- Pane p shown: Layouts' window is up only as its pane
+-- Pane p shown: Layouts' and Circuits' windows are up only as their panes
 local function set_pane(p)
 	SH.pane, SH.placed = p, {}
 	drop_more()
 	S.layouts_open = p == "layouts"
+	S.circuits_open = p == "circuits"
 	A.refresh()
 end
 
@@ -196,10 +199,23 @@ function SH.back()
 	set_pane(p)
 end
 
+-- What a pane shows, for its scroll kept over a rebuild ([FP_TOUCH_ELEC]):
+-- Properties the same thing selected (or tool, with nothing), a dialog the
+-- same one, the rest (Circuits after a warning's thing shown in
+-- Properties and Back) the Electrical view on or off
+local function scroll_key(p)
+	return p .. " " .. tostring(p == "props" and (S.primary or S.tool) or
+			p == "dialog" and (S.picker or S.replace) or S.electrical)
+end
+-- (the pane -> {key, y} its view was last scrolled to, fit_view's)
+SH.scrolled = {}
+
 -- panel.window's for a pane's window ({pane = ...}): a view that scrolls
 -- in it, whose body the window's builder fills; nil off the touch mode
--- (the shell sizes the view each frame, fit_view)
-function SH.wrap(w)
+-- (the shell sizes the view each frame, fit_view). Rebuilt showing the
+-- same, it is scrolled to where the one before it was (a tap on a check
+-- far down a run's panel left it at the top)
+function SH.wrap(w, p)
 	if not SH.on() then
 		return nil
 	end
@@ -213,7 +229,9 @@ function SH.wrap(w)
 	view.contentElement = body
 	body:SetPosition(0, 0)
 	view:SetFixedSize(SH.TOUCH, SH.TOUCH)
-	SH.views[w] = {view = view}
+	local key, was = scroll_key(p), SH.scrolled[p]
+	SH.views[w] = {view = view, pane = p, key = key,
+		keep = was and was.key == key and was.y > 0 and was.y or nil}
 	return body
 end
 panel.pane_wrap = SH.wrap
@@ -510,7 +528,8 @@ end
 
 -- A pane's view in the pane: as tall as its body, at most to the pane's
 -- foot and, with a wide screen's keyboard up, to above it; its body the
--- view's width. The field typed in scrolled into it once (Kit's fit_view)
+-- view's width. The field typed in scrolled into it once (Kit's fit_view);
+-- a rebuilt one's scroll put back, and where it is kept (SH.wrap)
 local function fit_view(rec, pr, tall)
 	local view = rec.view
 	local body = view.contentElement
@@ -534,6 +553,15 @@ local function fit_view(rec, pr, tall)
 		body:SetFixedWidth(bw)
 		view:SetFixedSize(vw, h)
 	end
+	if rec.keep then
+		view.viewPosition = magic.IntVector2(0, math.min(rec.keep,
+				math.max(0, bh - h)))
+		-- (for a check)
+		log:info("fp shell: the " .. rec.pane .. " pane kept scrolled at " ..
+				view.viewPosition.y .. " (was " .. rec.keep .. ")")
+		rec.keep = nil
+	end
+	SH.scrolled[rec.pane] = {key = rec.key, y = view.viewPosition.y}
 	if kb == 0 then
 		return
 	end
@@ -645,7 +673,8 @@ function SH.tick()
 		SH.back()
 	end
 	SH.was_dlg = dlg
-	if SH.pane == "layouts" and not S.layouts_open then
+	if SH.pane == "layouts" and not S.layouts_open or
+			SH.pane == "circuits" and not S.circuits_open then
 		SH.back()
 	end
 	if S.primary ~= SH.was_primary and S.primary ~= nil then
@@ -861,7 +890,8 @@ magic.SubscribeToEvent("command_seq:fp_touch_targets", function(_, data)
 	local ws = A.wins()
 	ws.more = SH.more_w
 	local up = {}
-	for _, p in ipairs({"tools", "palette", "props", "layouts", "dialog", "more"}) do
+	for _, p in ipairs({"tools", "palette", "props", "layouts", "circuits", "dialog",
+			"more"}) do
 		local w = ws[p] and panel.top(ws[p])
 		if w and w.visible then
 			local q = w.screenPosition

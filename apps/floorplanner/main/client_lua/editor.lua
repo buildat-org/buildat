@@ -4458,13 +4458,13 @@ load("shell.lua")({S = S, E = E, M = M, magic = magic, log = log,
 	delete_selected = function() delete_selected() end,
 	wins = function()
 		return {tools = toolbar, props = props, palette = palette_win,
-			layouts = place.win, dialog = picker_win}
+			layouts = place.win, dialog = picker_win, circuits = E.elec_win}
 	end})
 -- (and its field entry mode: M.fe)
 load("field_entry.lua")({S = S, E = E, M = M, magic = magic, log = log,
 	panel = panel, wins = function()
 		return {tools = toolbar, props = props, palette = palette_win,
-			layouts = place.win, dialog = picker_win}
+			layouts = place.win, dialog = picker_win, circuits = E.elec_win}
 	end})
 
 local function over_ui()
