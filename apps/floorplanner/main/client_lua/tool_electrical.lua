@@ -1831,9 +1831,8 @@ function E.elec_window()
 		local short = {Board = "", Box = "", Control = "", Cable = "", ["ML wire"] = ""}
 		for _, r in ipairs(el.listing(d.ents, geom, E.elec_derived())) do
 			local text = (short[r.kind] or r.kind .. " ") ..
-					r.item:gsub(" %(%a+%)", "") .. (r.kind == "Fuse" and ", " ..
-					r.notes:gsub(":.*", "") or "") .. ": " .. r.qty .. " " .. r.unit
-			panel.label(r.unit == "pcs" and r.kind ~= "Fuse" and c1 or c2, text)
+					r.item:gsub(" %(%a+%)", "") .. ": " .. r.qty .. " " .. r.unit
+			panel.label(r.unit == "pcs" and c1 or c2, text)
 		end
 		return
 	end
