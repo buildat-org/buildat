@@ -532,14 +532,16 @@ local function pointer()
 	return p.x / sc, p.y / sc
 end
 
--- The sheet's entry under the pointer, or nil
-local sheet = nil -- {button, cols, say(text)} of the window up now
+-- The sheet's entry under the pointer, or nil. The tile by the sheet's
+-- size as drawn over its texels: the editor's text size scales the sheet
+-- ([FP_COLOR_SCALE]: by SHEET_TILE the pick drifted from the corner)
+local sheet = nil -- {button, cols, w, h (texels), say(text)} of the window up now
 local function sheet_entry()
-	local at = sheet.button.screenPosition
+	local at, size = sheet.button.screenPosition, sheet.button.size
 	local px, py = pointer()
-	local x = math.floor((px - at.x) / SHEET_TILE)
-	local y = math.floor((py - at.y) / SHEET_TILE)
-	if x < 0 or y < 0 or x >= SHEET_BAND then
+	local x = math.floor((px - at.x) * sheet.w / size.x)
+	local y = math.floor((py - at.y) * sheet.h / size.y)
+	if x < 0 or y < 0 or x >= sheet.w or y >= sheet.h then
 		return nil
 	end
 	local col = sheet.cols[math.floor(y / 13) * SHEET_BAND + x + 1]
@@ -623,19 +625,21 @@ function M.color_sheet(parent, cols, o)
 	face:SetFixedSize(w * SHEET_TILE, h * SHEET_TILE)
 	face.texture = t
 	face.blendMode = magic.BLEND_ALPHA
-	-- The value's own tile, framed
+	-- The value's own tile, framed. Its sizes are scaled with the sheet
+	-- (M.scale), its places here
 	if at_col then
-		local T = SHEET_TILE
+		local T, k = SHEET_TILE, M.share()
 		-- 2 px: at a UI scale under one a 1 px line can round to nothing
 		for _, r in ipairs({{-2, -2, T + 4, 2}, {-2, T, T + 4, 2},
 				{-2, 0, 2, T}, {T, 0, 2, T}}) do
 			local line = face:CreateChild("BorderImage")
-			line:SetPosition(at_col * T + r[1], at_row * T + r[2])
+			line:SetPosition(math.floor((at_col * T + r[1]) * k + 0.5),
+					math.floor((at_row * T + r[2]) * k + 0.5))
 			line:SetFixedSize(r[3], r[4])
 			line.color = magic.Color(1, 1, 1)
 		end
 	end
-	sheet = {button = b, cols = cols, say = o.say}
+	sheet = {button = b, cols = cols, w = w, h = h, say = o.say}
 	magic.SubscribeToEvent(b, "Released", function()
 		local n = sheet and sheet_entry()
 		if n then
@@ -674,12 +678,13 @@ function M.color_picker(o)
 	face.color = magic.Color(v, v, v)
 	face.blendMode = magic.BLEND_ALPHA
 	magic.SubscribeToEvent(disk, "Released", function()
-		local at = disk.screenPosition
-		local c = (WHEEL - 1) / 2
+		-- By the disk as drawn: the editor's text size scales it
+		local at, size = disk.screenPosition, disk.size
+		local cx, cy = (size.x - 1) / 2, (size.y - 1) / 2
 		local px, py = pointer()
-		local dx = px - at.x - c
-		local dy = py - at.y - c
-		local r = math.sqrt(dx * dx + dy * dy) / c
+		local dx = (px - at.x - cx) / cx
+		local dy = (py - at.y - cy) / cy
+		local r = math.sqrt(dx * dx + dy * dy)
 		if r <= 1.02 then
 			-- A black one has no hue to keep; the wheel's pick is seen
 			o.on_pick(M.hsv_rgb((math.atan2(-dy, dx) / (2 * math.pi)) % 1,
