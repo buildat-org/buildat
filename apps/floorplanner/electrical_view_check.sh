@@ -16,8 +16,11 @@
 # symbol unit on a shot. The junction box's empty circle. Boxes 200 mm
 # apart on one wall, every label on: the label blocks overlapping one
 # another or a symbol, without and with the avoidance; the unnamed box's
-# name what the panels call it, one role text ([FP_ELEC_UX]). Shots zoomed out, at one room, filtered and of the
-# close boxes (KEEP_TMP=1 keeps them).
+# name what the panels call it, one role text ([FP_ELEC_UX]). The
+# notation and control groups not in the View panel with Conductors on, on
+# the Circuits window's Signals page ([FP_ELEC_SIGNALS_TAB]). Shots zoomed
+# out, at one room, filtered, of the close boxes and of the Signals page
+# (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_view_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -111,6 +114,17 @@ sync 5000
 event fp_elec view 4500 3500 9000 select
 frames 5
 event fp_elec probe f_all
+event fp_elec shown view S(A): group A
+event fp_elec shown view C: Kitchen 1 + Kitchen 2
+click Button "Circuits"
+frames 5
+click Button "Signals"
+frames 5
+event fp_elec shown tab S(A): group A
+event fp_elec shown tab C: Kitchen 1 + Kitchen 2
+screenshot $t/signals.png
+click Button "Close"
+frames 3
 C
 	for f in "-1 power" "-2 data" "1 c1"; do
 		set -- $f
@@ -310,7 +324,12 @@ print("close boxes, overlaps before: %d blocks, %d symbols (in view %d, %d); aft
 # (14 before, 5 pairs and 9 on symbols, on 2026-11-29)
 assert b[3] == a[3] and b[6] + b[7] >= 10 and a[4] + a[5] == 0, (b, a)
 assert a[8] == 1 and b[8] == 1, (b, a)
+# **The signals** ([FP_ELEC_SIGNALS_TAB]): with Conductors on, not in the
+# View panel; on the Circuits window's Signals page
+shown = dict(((m[0], m[1]), int(m[2])) for m in re.findall(r"fp elec shown (\w+): ([^\n]*) = (\d+)", log))
+assert shown == {("view", "S(A): group A"): 0, ("view", "C: Kitchen 1 + Kitchen 2"): 0,
+	("tab", "S(A): group A"): 1, ("tab", "C: Kitchen 1 + Kitchen 2"): 1}, shown
 print("labels counted by kind; the notation as by hand; a symbol twice the pixels at twice the zoom; objects hidden; the settings round trip")
 PY
 echo "PASS: the Electrical view's View panel: labels, notation, sizes, dims, the panel's clicks, the circuit filter, label placement, export and import"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/default.png $t/all_out.png $t/room.png $t/study.png $t/z1.png $t/z2.png $t/obj_dim.png $t/obj_hidden.png $t/obj_normal.png $t/folded.png $t/filter_power.png $t/filter_data.png $t/filter_c1.png $t/u20.png $t/close_before.png $t/close_after.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/default.png $t/all_out.png $t/room.png $t/study.png $t/z1.png $t/z2.png $t/obj_dim.png $t/obj_hidden.png $t/obj_normal.png $t/folded.png $t/filter_power.png $t/filter_data.png $t/filter_c1.png $t/u20.png $t/close_before.png $t/close_after.png $t/signals.png"; fi

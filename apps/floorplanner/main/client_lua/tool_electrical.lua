@@ -1830,7 +1830,7 @@ function E.elec_window()
 	local pane = panel.top(w) ~= w
 	local top = panel.row(w)
 	local warnings = E.elec_derived().warnings
-	for _, p in ipairs({{"Circuits", "circuits"}, {"To buy", "buy"},
+	for _, p in ipairs({{"Circuits", "circuits"}, {"To buy", "buy"}, {"Signals", "signals"},
 			{"Warnings" .. (#warnings > 0 and " (" .. #warnings .. ")" or ""), "warnings"}}) do
 		panel.keep(function() return panel.button(top, p[1], function()
 			S.elec.page = p[2]
@@ -1859,6 +1859,30 @@ function E.elec_window()
 				b.minHeight = math.max(b.minHeight, t.height + 8)
 				return b
 			end)
+		end
+		return
+	end
+	if S.elec.page == "signals" then
+		-- The conductors' notation and every control group's letter (in
+		-- the View panel they stretched it past ~20 groups)
+		local der = E.elec_derived()
+		local lines = {"nT(A): n travellers of group A", "S(A): group A's switched live",
+			der.any_partial and "+PE: new on a run partly there already" or nil}
+		for _, t in ipairs(notation_more(der)) do
+			lines[#lines + 1] = t
+		end
+		local said = {}
+		for _, g in ipairs(der.groups) do
+			if not said[g.letter] then
+				said[g.letter] = true
+				lines[#lines + 1] = g.letter .. ": " .. g.name
+			end
+		end
+		if #der.groups == 0 then
+			lines[#lines + 1] = "No control groups"
+		end
+		for _, t in ipairs(lines) do
+			panel.label(w, pane and pane_lines(t) or t)
 		end
 		return
 	end
@@ -2047,23 +2071,6 @@ function E.elec_view_panel(w)
 		end)
 	end
 	panel.view_only = false
-	if el.bit(st.el_labels, 1) then
-		panel.label(w, "nT(A): n travellers of group A")
-		panel.label(w, "S(A): group A's switched live")
-		if E.elec_derived().any_partial then
-			panel.label(w, "+PE: new on a run partly there already")
-		end
-		for _, t in ipairs(notation_more(E.elec_derived())) do
-			panel.label(w, t)
-		end
-		local said = {}
-		for _, g in ipairs(E.elec_derived().groups) do
-			if circuit_shown(doc().ents[g.circuit]) and not said[g.letter] then
-				said[g.letter] = true
-				panel.label(w, g.letter .. ": " .. g.name)
-			end
-		end
-	end
 end
 
 --
@@ -4346,6 +4353,23 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			E.elec_toggle()
 		end
 		log:info("fp elec electrical " .. arg)
+	elseif cmd == "shown" then
+		-- How many shown texts of the UI have this in them: "shown tag text"
+		local tag, text = arg:match("^(%S+) (.*)$")
+		local n = 0
+		local function walk(u)
+			if not (u and u.visible) then
+				return
+			end
+			if u:GetTypeName() == "Text" and u.text:find(text, 1, true) then
+				n = n + 1
+			end
+			for k = 0, u:GetNumChildren() - 1 do
+				walk(u:GetChild(k))
+			end
+		end
+		walk(magic.ui.root)
+		log:info("fp elec shown " .. tag .. ": " .. text .. " = " .. n)
 	elseif cmd == "windows" then
 		log:info("fp elec windows: layouts " .. tostring(E.place.win ~= nil) ..
 				", circuits " .. tostring(E.elec_win ~= nil))
