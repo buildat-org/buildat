@@ -926,20 +926,18 @@ local function open_socket(is_udp, host, port, cb)
 	end)
 end
 
--- cb(socket, error): socket is nil if the connection was not made or the user
--- declined the address
-local function connect(server, is_udp, host, port, cb, options)
-	if type(host) ~= "string" or not tonumber(port) or type(cb) ~= "function" then
-		error("network: connect(host: string, port: number, cb: function)")
-	end
-	local suggested = type(options) == "table" and
-			type(options.description) == "string" and options.description or nil
-	local uri = (is_udp and "udp://" or "tcp://")..host..":"..port
+-- The gate of a socket and of an HTTP request: start() if the user accepted
+-- uri for server within ACCEPTANCE_VALID_S, else once they do, the answer
+-- stored; cb(nil, error) if they decline. options.description, a string,
+-- is what the dialog's field suggests (anything else raised in ask_user,
+-- past its asking[] entry, and every later request there queued with no
+-- dialog)
+local function consented(server, uri, start, cb, options)
 	local entry = load_store()[key(server, uri)]
 	if entry and entry.accepted and
 			os.time() - entry.last_attempt < ACCEPTANCE_VALID_S then
 		touch_entry(server, uri)
-		open_socket(is_udp, host, port, cb)
+		start()
 		return
 	end
 	log:info("Asking the user about "..uri.." for \""..server.."\"")
@@ -951,8 +949,21 @@ local function connect(server, is_udp, host, port, cb, options)
 			cb(nil, "Declined by user: "..uri)
 			return
 		end
+		start()
+	end, type(options) == "table" and
+			type(options.description) == "string" and options.description or nil)
+end
+
+-- cb(socket, error): socket is nil if the connection was not made or the user
+-- declined the address
+local function connect(server, is_udp, host, port, cb, options)
+	if type(host) ~= "string" or not tonumber(port) or type(cb) ~= "function" then
+		error("network: connect(host: string, port: number, cb: function)")
+	end
+	local uri = (is_udp and "udp://" or "tcp://")..host..":"..port
+	consented(server, uri, function()
 		open_socket(is_udp, host, port, cb)
-	end, suggested)
+	end, cb, options)
 end
 
 function M.safe.tcp_connect(host, port, cb, options)
@@ -1071,24 +1082,9 @@ local function gated_http(server, url, cb, options, body, hops, trusted)
 		http_start(url, cb, body)
 		return
 	end
-	local entry = load_store()[key(server, uri)]
-	if entry and entry.accepted and
-			os.time() - entry.last_attempt < ACCEPTANCE_VALID_S then
-		touch_entry(server, uri)
+	consented(server, uri, function()
 		http_start(url, cb, body)
-		return
-	end
-	log:info("Asking the user about "..uri.." for \""..server.."\"")
-	ask_user(server, uri, entry, function(accepted, description, not_now)
-		if not not_now then
-			store_answer(server, uri, accepted, description, entry)
-		end
-		if not accepted then
-			cb(nil, "Declined by user: "..uri)
-			return
-		end
-		http_start(url, cb, body)
-	end, type(options) == "table" and options.description or nil)
+	end, cb, options)
 end
 
 local function http_get(server, url, cb, options, trusted)
