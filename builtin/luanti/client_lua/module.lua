@@ -355,10 +355,12 @@ end
 -- that brings them: extra_ordinance's 1024-pixel JPEGs took 0.7 s each, and
 -- 34 of them in one call were stopped by the watchdog at 30 s with the
 -- module half loaded. The world waits for the last of them as it did.
-local texmod_queue = {}
-buildat.idle_source("luanti textures to compose", function()
-	return #texmod_queue
-end)
+-- (its own end: # is not to be trusted once the front is nil)
+local texmod_queue, texmod_head, texmod_tail = {}, 1, 0
+local function texmods_left()
+	return texmod_tail - texmod_head + 1
+end
+buildat.idle_source("luanti textures to compose", texmods_left)
 local texmod_counts = nil
 -- In the call: what every game here has, so their textures are there before
 -- the rest of the module runs, as they always were; a frame's after it
@@ -368,20 +370,23 @@ local function texmods_from_data(data)
 	local values = cereal.binary_input(data, {"array", "string"})
 	-- Already a queue: the frames have it, and a second call (the packet
 	-- after the served file) held the client two seconds more
-	local busy = #texmod_queue > 0
+	local busy = texmods_left() > 0
 	-- The pairs are flat: a resource name and then the expression it is for
 	for i = 1, #values - 1, 2 do
-		texmod_queue[#texmod_queue + 1] = {values[i], values[i + 1]}
+		texmod_tail = texmod_tail + 1
+		texmod_queue[texmod_tail] = {values[i], values[i + 1]}
 	end
-	texmod_counts = texmod_counts or {n = 0, failed = 0}
+	texmod_counts = texmod_counts or {n = 0, kept = 0, failed = 0,
+			t0 = buildat.get_time_us()}
 	if not busy then
 		texmods_step(TEXMOD_CALL_US)
 	end
 end
-local function texmods_finish(n, failed)
+local function texmods_finish(c)
 	texmods_done = true
-	log:info("luanti:texmods: " .. n .. " textures composed, " .. failed ..
-			" could not be")
+	log:info("luanti:texmods: " .. c.n .. " textures composed, " .. c.kept ..
+			" kept from before, " .. c.failed .. " could not be, in " ..
+			math.floor((buildat.get_time_us() - c.t0) / 1000) .. " ms")
 	-- Now the world may come: nothing is meshed before its textures are
 	-- there ([TEXMOD_RACE])
 	voxelworld.allow_streaming()
@@ -389,9 +394,33 @@ local function texmods_finish(n, failed)
 		log:info("texmod: no \"" .. name .. "\" yet")
 	end
 	-- Whatever has been drawn already was drawn without these
-	if n > 0 or failed > 0 then
+	if c.n > 0 or c.kept > 0 or c.failed > 0 then
 		voxelworld.remesh_all()
 	end
+end
+-- A composite kept from an earlier run: the server names one by its
+-- expression and what it reads, by content (registry.h texmod_key()), so
+-- one under the name is this one. A flat colour is written under the name
+-- too, so a composite that worked leaves a mark beside it, and only a
+-- marked one is kept.
+-- simplified: a kept file is not marked used for [CACHE_GC] (the sandbox
+-- has no verb for it), so it is swept 14 days after it was made and made
+-- again at the next join; a join while that day's sweep runs can find it
+-- and then lose it. A sandbox verb that marks a cache file used is the
+-- upgrade.
+local function mark_of(resource)
+	return (string.gsub(resource, "%.png$", ".ok.png"))
+end
+local function texmod_kept(resource)
+	-- (it raises while the directory is not there: the first run's)
+	pcall(added_dir)
+	return dir_added and magic.cache:Exists(mark_of(resource)) and
+			magic.cache:Exists(resource)
+end
+local function mark_kept(resource)
+	pcall(buildat.compose_image, {size = {1, 1},
+			ops = {{op = "fill", color = {0, 0, 0, 0}}},
+			write = path_of(mark_of(resource))})
 end
 texmods_step = function(budget_us)
 	local c = texmod_counts
@@ -399,12 +428,20 @@ texmods_step = function(budget_us)
 		return
 	end
 	local t0 = buildat.get_time_us()
-	while #texmod_queue > 0 and buildat.get_time_us() - t0 < budget_us do
-		local resource, expr = texmod_queue[1][1], texmod_queue[1][2]
-		table.remove(texmod_queue, 1)
-		if composed[expr] ~= resource then
+	while texmods_left() > 0 and buildat.get_time_us() - t0 < budget_us do
+		local resource, expr = texmod_queue[texmod_head][1],
+				texmod_queue[texmod_head][2]
+		texmod_queue[texmod_head] = nil
+		texmod_head = texmod_head + 1
+		if composed[expr] == resource then
+			-- (composed already this run)
+		elseif texmod_kept(resource) then
+			composed[expr] = resource
+			c.kept = c.kept + 1
+		else
 			local got = compose(expr, resource)
 			if got == resource then
+				mark_kept(resource)
 				c.n = c.n + 1
 			else
 				-- Either the expression uses something texmod.lua does not
@@ -416,11 +453,12 @@ texmods_step = function(budget_us)
 			end
 		end
 	end
-	if #texmod_queue == 0 then
+	if texmods_left() == 0 then
+		texmod_queue, texmod_head, texmod_tail = {}, 1, 0
 		texmod_counts = nil
-		texmods_finish(c.n, c.failed)
+		texmods_finish(c)
 	elseif budget_us == TEXMOD_CALL_US then
-		log:info("luanti:texmods: " .. #texmod_queue ..
+		log:info("luanti:texmods: " .. texmods_left() ..
 				" left after the call, composed a frame at a time")
 	end
 end

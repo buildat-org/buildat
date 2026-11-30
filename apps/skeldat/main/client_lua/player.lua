@@ -2,9 +2,8 @@
 -- http://www.apache.org/licenses/LICENSE-2.0
 -- Copyright 2026 Perttu Ahola <celeron55@gmail.com>
 --
--- Copied from builtin/luanti/client_lua/player.lua ([SKELDAT]: the
--- movement copied into the app), itself a copy of
--- extensions/luanti_client/player.lua, where its checks are. Nothing in it
+-- Copied from extensions/luanti_client/res/player.lua ([SKELDAT]: the
+-- movement copied into the app), where its checks are. Nothing in it
 -- knows Luanti's protocol or Urho3D; edit it there and copy it here
 -- rather than letting the copies drift.
 -- The board ([SKELDAT_SKATEBOARD], below the walk) is this copy's own.

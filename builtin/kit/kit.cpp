@@ -3817,6 +3817,7 @@ namespace kit {
 		root.kind = "app";
 		root.name = "app";
 		m_entities[1] = root;
+		scene_moved();
 		const json::Value es = file_versions(c, c.get("entities"));
 		m_pending_ids.clear();
 		m_from_dig_zone.clear();
@@ -3834,6 +3835,7 @@ namespace kit {
 				return false;
 			}
 			m_entities[e.id] = e;
+			scene_moved();
 		}
 		m_pending_ids.clear();
 		m_next_id = std::max<uint64_t>((uint64_t)json::jint(c, "next_id", 2), 2);
@@ -4884,11 +4886,9 @@ namespace kit {
 		if(taken)
 			for(auto &o : m_peers)
 				if(o.second.name == p.name)
-					network::access(m_server, [&](network::Interface *in){
-						in->send(o.first, "kit:warning", "Voxel type "+name+
-								" version "+itos(version)+" is drawn so at the "
-								"next start");
-					});
+					network::send(m_server, o.first, "kit:warning", "Voxel type "+name+
+							" version "+itos(version)+" is drawn so at the "
+							"next start");
 		send_state_all();
 	}
 
@@ -4898,9 +4898,7 @@ namespace kit {
 		auto refuse = [&](const ss_ &why){
 			if(peer_logs(peer))
 				log_i(MODULE, "A texture by peer %zu refused: %s", peer, cs(why));
-			network::access(m_server, [&](network::Interface *inetwork){
-				inetwork->send(peer, "kit:edit_refused", "texture: "+why);
-			});
+			network::send(m_server, peer, "kit:edit_refused", "texture: "+why);
 		};
 		auto pi = m_peers.find(peer);
 		if(!m_hosted || pi == m_peers.end() || !pi->second.editing ||
@@ -4913,9 +4911,7 @@ namespace kit {
 		log_i(MODULE, "%s uploaded texture %s", cs(pi->second.name), cs(name));
 		// The state first: the answer's name is in its textures
 		send_state_all();
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:texture", name);
-		});
+		network::send(m_server, peer, "kit:texture", name);
 	}
 
 	// A texture's PNG checked, decoded and saved again as a PNG (a client
@@ -5453,9 +5449,7 @@ namespace kit {
 		if(ok || peer_logs(peer))
 			log_i(MODULE, "A type %s (%s) by peer %zu %s%s", cs(op.empty() ? "?" :
 					op), cs(name), peer, ok ? "done" : "refused: ", cs(ok ? "" : why));
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:type", a.stringify());
-		});
+		network::send(m_server, peer, "kit:type", a.stringify());
 	}
 
 	// ---- Packages ([KIT] stage 5): api.h says what one is
@@ -5504,9 +5498,7 @@ namespace kit {
 			json::Value a = json::object();
 			a.set("ok", ok);
 			a.set(ok ? "what" : "why", s);
-			network::access(m_server, [&](network::Interface *inetwork){
-				inetwork->send(peer, "kit:package", a.stringify());
-			});
+			network::send(m_server, peer, "kit:package", a.stringify());
 		};
 		auto pi = m_peers.find(peer);
 		if(!m_hosted || pi == m_peers.end() || !pi->second.editing ||
@@ -6030,9 +6022,7 @@ namespace kit {
 			j.set("people", people);
 			j.set("log", rows);
 		}
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:publishing", j.stringify());
-		});
+		network::send(m_server, peer, "kit:publishing", j.stringify());
 	}
 
 	// "kit:publishing" {"op"}: "get" the form's or page's (as
@@ -6115,9 +6105,7 @@ namespace kit {
 						cs(op.substr(0, 32)), cs(by), cs(why));
 			json::Value a = json::object();
 			a.set("why", why);
-			network::access(m_server, [&](network::Interface *inetwork){
-				inetwork->send(peer, "kit:publishing_refused", a.stringify());
-			});
+			network::send(m_server, peer, "kit:publishing_refused", a.stringify());
 			// (the page again after an admin's or a builder's refusal; a
 			// player who is neither gets none)
 			if(op == "get" || (!admin && !can_edit(peer)))
@@ -6250,9 +6238,7 @@ namespace kit {
 		if(w.empty())
 			return;
 		log_i(MODULE, "%s publishes with the own key: %s", cs(p.name), cs(w));
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:warning", w);
-		});
+		network::send(m_server, peer, "kit:warning", w);
 	}
 
 	// {"op": "server_publish", "what": "scene", "project" or "prefabs",
@@ -6455,9 +6441,7 @@ namespace kit {
 			return mcp_answer(peer, text, failed);
 		if(!m_peers.count(peer) || agent_of(peer))
 			return;
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, packet, a.stringify());
-		});
+		network::send(m_server, peer, packet, a.stringify());
 	}
 
 	// A listed Aitta's list, its releases of a kind the newest each
@@ -6686,9 +6670,7 @@ namespace kit {
 					if(!w.empty())
 						s.set("why", w);
 					if(!agent_of(peer) && m_peers.count(peer))
-						network::access(m_server, [&](network::Interface *inetwork){
-							inetwork->send(peer, "kit:scene", s.stringify());
-						});
+						network::send(m_server, peer, "kit:scene", s.stringify());
 				} else if(w.empty()){
 					SessionScope sc(*this, session_of_peer(peer));
 					for(auto &g : got){
@@ -7391,9 +7373,7 @@ namespace kit {
 			log_i(MODULE, "A try of entity %s's %s emitted %s", cs(itos(r.entity)),
 					cs(r.args.at(0u).stringify()), cs(tried_out.stringify().
 					substr(0, 200)));
-			network::access(m_server, [&](network::Interface *inetwork){
-				inetwork->send(r.tried - 1, "kit:tried", a.stringify());
-			});
+			network::send(m_server, r.tried - 1, "kit:tried", a.stringify());
 		}
 		// The provider's state, changed by the inventory calls of this run
 		Instance *pv_ = provider_for(aid, inv_id, inv_comp);
@@ -7734,17 +7714,28 @@ namespace kit {
 		if(pi == m_peers.end())
 			return false;
 		// [KIT_AGENTS] an agent's: its account's (an admin token or not)
-		const Agent *ag = agent_of(peer);
-		auto o = m_rights.find(ag ? ag->account : pi->second.name);
+		if(const Agent *ag = agent_of(peer))
+			return can_edit_account(ag->account);
+		auto o = m_rights.find(pi->second.name);
 		if(o != m_rights.end())
 			return o->second;
 		bool admin = false;
 		const ss_ name = account_of(peer, &admin);
-		if(ag && m_server->has_module("accounts"))
-			accounts::access(m_server, [&](accounts::Interface *i){
-				admin = i->is_admin(name);
-			});
 		return admin || is_builder(name);
+	}
+
+	// By the account alone: an agent's, checked before it has a peer
+	bool Module::can_edit_account(const ss_ &account)
+	{
+		auto o = m_rights.find(account);
+		if(o != m_rights.end())
+			return o->second;
+		bool admin = false;
+		if(m_server->has_module("accounts"))
+			accounts::access(m_server, [&](accounts::Interface *i){
+				admin = i->is_admin(account);
+			});
+		return admin || is_builder(account);
 	}
 
 	// An editor who lost the rights leaves edit mode; the admins' lists
@@ -8877,6 +8868,7 @@ namespace kit {
 		}
 		// ([KIT_AIRSHIPS] after every node: a made free copy's members are under
 		// its root, their scene found through it)
+		scene_moved();
 		for(uint64_t id : made)
 			m_entities.erase(id);
 		for(auto &r : m_removed){
@@ -9177,16 +9169,18 @@ namespace kit {
 		if(c.gen == m_types_gen && c.types_n == m_types.size() &&
 				c.palette_n == m_palette.size())
 			return c;
+		// The decl keys an editor is sent, of every type
+		static const char *const KEYS[] = {"params", "inputs", "outputs",
+				"gizmo", "usable", "zone", "volume", "grants", "region",
+				"voxel_box", "world_region", "version", "inventory", "root",
+				"no_position", "inputs_types", "outputs_types", "inputs_labels",
+				"outputs_labels", "player", "ui", "about", "seat", "movement",
+				"world", "environment", "parallax", "single"};
 		json::Value pal = json::object();
 		for(const ss_ &t : m_palette){
 			const json::Value &d = m_types[t].decl;
 			json::Value o = json::object();
-			for(const char *k : {"params", "inputs", "outputs", "gizmo",
-					"usable", "zone", "volume", "grants", "region", "voxel_box",
-					"world_region", "version",
-					"inventory", "root", "no_position", "inputs_types", "outputs_types",
-					"inputs_labels", "outputs_labels", "player", "ui", "about", "seat",
-					"movement", "world", "environment", "parallax", "single"})
+			for(const char *k : KEYS)
 				if(!d.get(k).is_undefined())
 					o.set(k, d.get(k));
 			if(addable(t))
@@ -9202,12 +9196,7 @@ namespace kit {
 		for(auto &t : m_types)
 			if(!m_palette.count(t.first)){
 				json::Value o = json::object();
-				for(const char *k : {"params", "inputs", "outputs", "gizmo",
-						"zone", "volume", "grants", "region", "voxel_box", "world_region",
-						"version", "inventory",
-						"root", "no_position", "inputs_types", "outputs_types", "inputs_labels",
-						"outputs_labels", "player", "ui", "about", "seat", "movement",
-						"world", "environment", "parallax", "single"})
+				for(const char *k : KEYS)
 					if(!t.second.decl.get(k).is_undefined())
 						o.set(k, t.second.decl.get(k));
 				if(addable(t.first))
@@ -9548,6 +9537,7 @@ namespace kit {
 				const bool bot = is_bot(it->second);
 				remove_node(it->second);
 				m_entities.erase(it);
+				scene_moved();
 				if(bot)
 					drop_body_state("bot:"+itos(id));
 			}
@@ -9649,6 +9639,7 @@ namespace kit {
 					}
 		}
 		m_entities[id] = std::move(n);
+		scene_moved();
 		Entity &e = m_entities[id];
 		// Running, live: a new instance starts at once, and joins those in
 		// its scene. Stopped, it is at its start
@@ -10955,6 +10946,7 @@ namespace kit {
 				continue;
 			remove_node(it->second);
 			m_entities.erase(it);
+			scene_moved();
 		}
 		for(auto it = m_attached.begin(); it != m_attached.end();)
 			it = it->second.player == bid ? m_attached.erase(it) : ++it;

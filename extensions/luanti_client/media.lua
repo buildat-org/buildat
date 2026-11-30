@@ -50,7 +50,7 @@ end
 function M.new(buildat, log, dir)
 	local self = {dir = dir}
 
-	-- name -> true for files that are on disk with the announced sha1
+	-- name -> its sha1 for files that are on disk with the announced sha1
 	local have = {}
 	-- name -> sha1 for files that have been asked for and not arrived
 	local missing = {}
@@ -71,7 +71,7 @@ function M.new(buildat, log, dir)
 				else
 					local data = buildat.cache_read(dir.."/"..file.name)
 					if data and buildat.sha1(data) == file.sha1 then
-						have[file.name] = true
+						have[file.name] = file.sha1
 					else
 						missing[file.name] = file.sha1
 						ask[#ask + 1] = file.name
@@ -99,7 +99,7 @@ function M.new(buildat, log, dir)
 						" does not have the sha1 the server announced")
 				missing[file.name] = nil
 			elseif buildat.cache_write(dir.."/"..file.name, file.data) then
-				have[file.name] = true
+				have[file.name] = sha1
 				missing[file.name] = nil
 				written = written + 1
 			else
@@ -111,7 +111,12 @@ function M.new(buildat, log, dir)
 	end
 
 	function self:have_file(name)
-		return have[name] == true
+		return have[name] ~= nil
+	end
+
+	-- The sha1 (raw) of a file on disk, or nil
+	function self:sha1_of(name)
+		return have[name]
 	end
 
 	function self:missing_count()

@@ -123,10 +123,6 @@ function core.__liquid_node_written(x, y, z)
 	end
 end
 
-function core.__liquid_queue_length()
-	return tail - head + 1
-end
-
 -- get_max_liquid_level: the level a neighbour would give this node
 local function max_level_from(nb_level, nb_flow_down, nt, current)
 	if nt == UPPER then

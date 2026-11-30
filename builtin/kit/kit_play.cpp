@@ -890,6 +890,7 @@ namespace kit {
 			e.maker = root.id;
 			e.maker_comp = hc;
 			m_entities[e.id] = e;
+			scene_moved();
 			made.push_back(e.id);
 		}
 		m_pending_ids.clear();
@@ -1490,6 +1491,7 @@ namespace kit {
 			e.comps.push_back(in);
 		}
 		m_entities[e.id] = e;
+		scene_moved();
 		m_players[name] = e.id;
 		m_runtime_dirty = true;
 		if(m_hosted)
@@ -1565,6 +1567,7 @@ namespace kit {
 					is_number() ? m.get("maker").at(1u).as_number() : 0.0);
 			m_next_id = std::max(m_next_id, e.id + 1);
 			m_entities[e.id] = e;
+			scene_moved();
 		}
 		m_pending_ids.clear();
 		const json::Value &removed = rt.get("removed");
@@ -1581,6 +1584,7 @@ namespace kit {
 			rm.by = jstr(r, "by");
 			m_removed[it->first] = rm;
 			m_entities.erase(it);
+			scene_moved();
 		}
 		if(made.size() || removed.size())
 			log_i(MODULE, "The round's entities: %u made, %zu removed",
@@ -1654,6 +1658,7 @@ namespace kit {
 			e.node = 0;
 			e.parent = scene;
 			e.has_pos = true;
+			scene_moved();
 		}
 		for(int k = 0; k < 3; k++)
 			e.pos[k] = p.pos[k];
@@ -1698,6 +1703,7 @@ namespace kit {
 		it->second.node = 0;
 		it->second.has_pos = false;
 		it->second.parent = 1;
+		scene_moved();
 	}
 
 	// [KIT_SMALL_PIECES] on_away(c, by): a placed player out of their scene
@@ -2165,9 +2171,7 @@ namespace kit {
 		json::Value m = json::object(), l = json::array();
 		l.append(o);
 		m.set("list", l);
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:mine", m.stringify());
-		});
+		network::send(m_server, peer, "kit:mine", m.stringify());
 	}
 
 	// All of a peer's own, as they come into a scene or as another player:
@@ -2186,9 +2190,7 @@ namespace kit {
 		json::Value m = json::object();
 		m.set("all", true);
 		m.set("list", l);
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:mine", m.stringify());
-		});
+		network::send(m_server, peer, "kit:mine", m.stringify());
 	}
 
 	// [KIT_REPORT_1123] The per_player entries whose key `gone` says goes
@@ -2538,9 +2540,7 @@ namespace kit {
 		for(const ss_ &l : m_logs[pi->second.sel])
 			lines.append(l);
 		j.set("lines", lines);
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:log", j.stringify());
-		});
+		network::send(m_server, peer, "kit:log", j.stringify());
 	}
 
 	// At a tick's end: the builders are sent the signals that passed along
@@ -3253,13 +3253,14 @@ namespace kit {
 	{
 		if(!parent)
 			return nullptr;
-		for(auto &p : m_entities){
-			if(p.second.parent != parent)
-				continue;
-			const Instance *in = env_on(p.second);
+		// (env_on() takes position-less entities only)
+		for(uint64_t c : scene_loose(parent)){
+			auto it = m_entities.find(c);
+			const Instance *in = it == m_entities.end() ? nullptr :
+					env_on(it->second);
 			if(in){
 				if(id)
-					*id = p.first;
+					*id = c;
 				return in;
 			}
 		}
@@ -3435,9 +3436,7 @@ namespace kit {
 		if(pi == m_peers.end())
 			return;
 		const ss_ s = env_json(pi->second.scene).stringify();
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:environment", s);
-		});
+		network::send(m_server, peer, "kit:environment", s);
 		send_season(pi->second.scene, (int64_t)peer);
 	}
 
@@ -5394,9 +5393,7 @@ namespace kit {
 		for(auto &p : m_peers){
 			if(!p.second.editing)
 				continue;
-			network::access(m_server, [&](network::Interface *inetwork){
-				inetwork->send(p.first, "kit:costs", data);
-			});
+			network::send(m_server, p.first, "kit:costs", data);
 		}
 	}
 
@@ -5521,30 +5518,23 @@ namespace kit {
 	const Instance* Module::scene_instance(const ss_ &type, const ss_ &scene,
 			uint64_t *holder, size_t *comp)
 	{
-		const sv_<uint64_t> chain = scene_chain(scene);
-		const Instance *best = nullptr;
-		size_t rank = chain.size();
-		for(auto &p : m_entities){
-			const Entity &e = p.second;
-			if(e.has_pos || !e.kind.empty())
-				continue;
-			size_t r = 0;
-			while(r < rank && chain[r] != e.parent)
-				r++;
-			if(r >= rank)
-				continue;
-			for(size_t i = 0; i < e.comps.size(); i++)
-				if(e.comps[i].type == type){
-					best = &e.comps[i];
-					rank = r;
-					if(holder)
-						*holder = p.first;
-					if(comp)
-						*comp = i;
-					break;
-				}
-		}
-		return best;
+		// The nearest level first, each in id order
+		for(uint64_t h : scene_chain(scene))
+			for(uint64_t c : scene_loose(h)){
+				auto it = m_entities.find(c);
+				if(it == m_entities.end() || !it->second.kind.empty())
+					continue;
+				const Entity &e = it->second;
+				for(size_t i = 0; i < e.comps.size(); i++)
+					if(e.comps[i].type == type){
+						if(holder)
+							*holder = c;
+						if(comp)
+							*comp = i;
+						return &e.comps[i];
+					}
+			}
+		return nullptr;
 	}
 
 	// An instance's parameters over its type's defaults (nullptr: the
@@ -5860,9 +5850,7 @@ namespace kit {
 				const ss_ &sn = p.second.scene;
 				snprintf(clk, sizeof clk, "%.0f %.9g", motion_t(sn) * 1000,
 						paused(sn) ? 0.0 : interface::os::game_rate());
-				network::access(m_server, [&](network::Interface *inetwork){
-					inetwork->send(p.first, "kit:clock", clk);
-				});
+				network::send(m_server, p.first, "kit:clock", clk);
 			}
 			if(s == sent)
 				continue;
@@ -5937,9 +5925,7 @@ namespace kit {
 					s.empty() ? "none" : cs(s));
 			json::Value m = json::object();
 			m.set("ui", ui);
-			network::access(m_server, [&](network::Interface *inetwork){
-				inetwork->send(p.first, "kit:pparams", m.stringify());
-			});
+			network::send(m_server, p.first, "kit:pparams", m.stringify());
 		}
 	}
 
@@ -6076,9 +6062,7 @@ namespace kit {
 				continue;
 			p.music_key = key;
 			p.music_mood = mood;
-			network::access(m_server, [&](network::Interface *inetwork){
-				inetwork->send(pp.first, "kit:music", m.stringify());
-			});
+			network::send(m_server, pp.first, "kit:music", m.stringify());
 		}
 		// one nobody hears starts again when it next goes on
 		for(auto it = ms.t0.begin(); it != ms.t0.end();){
@@ -6260,12 +6244,10 @@ namespace kit {
 		body_moved(peer, b);
 		// The controls first: the client steps the put with the movement
 		send_controls();
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:body", "{\"put\":"+itos(n)+",\"ack\":"+
-					itos(b.ack)+(std::isnan(look) ? ss_() :
-					",\"look\":"+json::Value(look).stringify())+
-					",\"s\":"+b.state_json+"}");
-		});
+		network::send(m_server, peer, "kit:body", "{\"put\":"+itos(n)+",\"ack\":"+
+				itos(b.ack)+(std::isnan(look) ? ss_() :
+				",\"look\":"+json::Value(look).stringify())+
+				",\"s\":"+b.state_json+"}");
 	}
 
 	void Module::put_player_u(size_t peer, double x, double y, double z,
@@ -9330,6 +9312,7 @@ namespace kit {
 				remove_node(b);
 				b.node = 0;
 				b.has_pos = false;
+				scene_moved();
 				for(auto it = m_attached.begin(); it != m_attached.end();)
 					it = it->second.player == bid ? m_attached.erase(it) : ++it;
 				m_drives.erase(bid);
@@ -9364,6 +9347,7 @@ namespace kit {
 			}
 			bot_player_types(n);
 			m_entities[n.id] = n;
+			scene_moved();
 			gs.bots++;
 			bot_joins(n.id, scene);
 			Entity &ne = m_entities[n.id];
@@ -9436,6 +9420,7 @@ namespace kit {
 			if(bi != m_entities.end()){
 				Entity &b = bi->second;
 				b.has_pos = true;
+				scene_moved();
 				if(wants_node(b))
 					make_node(b);
 				m_runtime_dirty = true;
@@ -9547,9 +9532,7 @@ namespace kit {
 			}
 			if(out.empty())
 				continue;
-			network::access(m_server, [&](network::Interface *inetwork){
-				inetwork->send(p.first, "kit:track", out);
-			});
+			network::send(m_server, p.first, "kit:track", out);
 		}
 	}
 
@@ -9992,10 +9975,8 @@ namespace kit {
 				b.ack = b.inputs.back().first;
 				b.inputs.clear();
 				ride_moved(bp.first, b);
-				network::access(m_server, [&](network::Interface *inetwork){
-					inetwork->send(bp.first, "kit:body", "{\"ack\":"+itos(b.ack)+
-							",\"s\":"+b.state_json+"}");
-				});
+				network::send(m_server, bp.first, "kit:body", "{\"ack\":"+itos(b.ack)+
+						",\"s\":"+b.state_json+"}");
 				continue;
 			}
 			const double rate = num(b.params, "rate", 60, 10, 120);
@@ -10013,10 +9994,8 @@ namespace kit {
 			if(waits && !b.inputs.empty()){
 				b.ack = b.inputs.back().first;
 				b.inputs.clear();
-				network::access(m_server, [&](network::Interface *inetwork){
-					inetwork->send(bp.first, "kit:body", "{\"ack\":"+itos(b.ack)+
-							",\"s\":"+b.state_json+"}");
-				});
+				network::send(m_server, bp.first, "kit:body", "{\"ack\":"+itos(b.ack)+
+						",\"s\":"+b.state_json+"}");
 			}
 			while(!b.inputs.empty() && b.allowance >= 1 && spent < budget &&
 					m_box){
@@ -10089,10 +10068,8 @@ namespace kit {
 					b.failed = !slow;
 					if(slow){
 						b.ack = b.inputs.empty() ? last : b.inputs.back().first;
-						network::access(m_server, [&](network::Interface *inetwork){
-							inetwork->send(bp.first, "kit:body", "{\"ack\":"+itos(b.ack)+
-									",\"s\":"+b.state_json+"}");
-						});
+						network::send(m_server, bp.first, "kit:body", "{\"ack\":"+itos(b.ack)+
+								",\"s\":"+b.state_json+"}");
 					}
 					b.inputs.clear();
 					break;
@@ -10135,10 +10112,8 @@ namespace kit {
 				continue;
 			}
 			body_moved(bp.first, b);
-			network::access(m_server, [&](network::Interface *inetwork){
-				inetwork->send(bp.first, "kit:body", "{\"ack\":"+itos(b.ack)+
-						settle_json(b)+",\"s\":"+b.state_json+"}");
-			});
+			network::send(m_server, bp.first, "kit:body", "{\"ack\":"+itos(b.ack)+
+					settle_json(b)+",\"s\":"+b.state_json+"}");
 			// (last: a death in it may put the body back at a spawn)
 			fall_hurt(bp.first, b);
 		}
@@ -11145,8 +11120,6 @@ namespace kit {
 	// t (its table form; null: only checked)
 	bool Module::weave_unpack(const ss_ &s, json::Value *t)
 	{
-		static const char *const PATTERNS[] = {"none", "bricks", "tiles",
-			"planks", "cobbles", "stripes"};
 		if(s.size() != 7 + 53 || s.compare(0, 7, "weave1:") != 0)
 			return false;
 		size_t at = 7;
@@ -11161,13 +11134,13 @@ namespace kit {
 			return v;
 		};
 		const int64_t size = get(1), pattern = get(1), seed = get(4);
-		if(!ok || size > 2 || pattern > 5)
+		if(!ok || size > 2 || pattern >= (int64_t)weave_patterns().size())
 			return false;
 		if(t){
 			*t = json::object();
 			t->set("v", (int64_t)1);
 			t->set("size", (int64_t)16 << size);
-			t->set("pattern", ss_(PATTERNS[pattern]));
+			t->set("pattern", weave_patterns()[pattern]);
 			t->set("seed", seed);
 		}
 		for(const ss_ &c : weave_colors()){
@@ -11197,8 +11170,7 @@ namespace kit {
 	// given over the defaults, numbers clamped, a whole one rounded
 	bool Module::weave_pack(const json::Value &t, ss_ &out, ss_ &why)
 	{
-		static const sv_<ss_> PATTERNS = {"none", "bricks", "tiles", "planks",
-			"cobbles", "stripes"};
+		const sv_<ss_> &PATTERNS = weave_patterns();
 		int64_t size = 0, pattern = 0, seed = 0;
 		sm_<ss_, int64_t> colors = {{"color_a", 0x808080},
 			{"color_b", 0x606060}, {"gap_color", 0x404040},
@@ -11905,9 +11877,7 @@ namespace kit {
 				a.set("from", point(from));
 				a.set("color", ac);
 				a.set("time", atime);
-				network::access(m_server, [&](network::Interface *inetwork){
-					inetwork->send(ap, "kit:effect_arc", a.stringify());
-				});
+				network::send(m_server, ap, "kit:effect_arc", a.stringify());
 				log_v(MODULE, "%s: a hit's arc to player %s", cs(who),
 						cs(itos(player)));
 			}
@@ -12781,9 +12751,7 @@ namespace kit {
 			json::Value hl = json::object();
 			hl.set("id", (int64_t)id);
 			hl.set("amount", came);
-			network::access(m_server, [&](network::Interface *inetwork){
-				inetwork->send(peer, "kit:hit_landed", hl.stringify());
-			});
+			network::send(m_server, peer, "kit:hit_landed", hl.stringify());
 		}
 		if(came > 0 && tp && m_bodies.count(tp) && m_bodies[tp].puts == puts &&
 				!out_of_play(id)){
@@ -13503,9 +13471,7 @@ namespace kit {
 		json::Value rj = json::object();
 		rj.set("item", item);
 		rj.set("time", time);
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:reloading", rj.stringify());
-		});
+		network::send(m_server, peer, "kit:reloading", rj.stringify());
 	}
 
 	// Each tick, Running: the reloads due (the hands still holding the
@@ -13593,9 +13559,7 @@ namespace kit {
 			if(log_refusal(pi->second, why)){
 				log_i(MODULE, "A dig by %s refused: %s (level %i)",
 						cs(pi->second.name), cs(why), m->level);
-				network::access(m_server, [&](network::Interface *inetwork){
-					inetwork->send(peer, "kit:warning", why);
-				});
+				network::send(m_server, peer, "kit:warning", why);
 			}
 			if(wait)
 				*wait = 0;
@@ -13630,9 +13594,7 @@ namespace kit {
 		// [KIT_DIG_LOOK] the whole dig on the wall clock (the crack's, the
 		// swing's)
 		j.set("span", rate > 0 ? need / 1e6 / rate : need / 1e6);
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:digging", j.stringify());
-		});
+		network::send(m_server, peer, "kit:digging", j.stringify());
 		if(!same)
 			log_i(MODULE, "%s digs %s (%s, level %i) with %s: %g s",
 					cs(pi->second.name), cs(voxel), cs(m->group), m->level,
@@ -13803,11 +13765,11 @@ namespace kit {
 				h.set(it.key(), *it);
 		const sv_<uint64_t> chain = scene_chain(scene);
 		for(size_t c = chain.size() - 1; c-- > 0;){
-			const uint64_t sc = chain[c];
-			for(auto &p : m_entities){
-				if(p.second.parent != sc || p.second.has_pos)
+			for(uint64_t id : scene_loose(chain[c])){
+				auto p = m_entities.find(id);
+				if(p == m_entities.end())
 					continue;
-				for(const Instance &i : p.second.comps)
+				for(const Instance &i : p->second.comps)
 					if(i.type == "kit/game_rules" && i.params.is_object())
 						for(json::Iterator it(i.params); it; ++it)
 							if(is_hud(it.key()))
@@ -13951,6 +13913,7 @@ namespace kit {
 			in.state.set("inst", inst);
 		e.comps.push_back(in);
 		m_entities[e.id] = e;
+		scene_moved();
 		make_node(m_entities[e.id]);
 		Run r;
 		r.entity = e.id;
@@ -14174,9 +14137,7 @@ namespace kit {
 			}
 			j.set("slots", l);
 		}
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:chest", j.stringify());
-		});
+		network::send(m_server, peer, "kit:chest", j.stringify());
 	}
 
 	// A container type's use: it opens on the user's screen
@@ -15387,6 +15348,7 @@ namespace kit {
 		if(e != m_entities.end()){
 			remove_node(e->second);
 			m_entities.erase(e);
+			scene_moved();
 		}
 		m_players.erase(it);
 		m_aside.del_key(name);

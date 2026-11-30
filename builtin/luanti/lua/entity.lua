@@ -33,6 +33,9 @@
 
 local objects = {}      -- id -> the object's own state
 local next_id = 1
+-- Every id given out, in order (next_id only grows): what a step goes
+-- over, the removed ones dropped there
+local object_order = {}
 
 local __show_objects_to = __luanti_show_objects_to
 local __show_object_props_to = __luanti_show_object_props_to
@@ -707,6 +710,7 @@ function core.add_entity(pos, name, staticdata)
 		hp = 1,
 	}
 	objects[id] = o
+	object_order[#object_order + 1] = id
 	-- What a mod holds an object by when a reference will not do: unique
 	-- while the world runs, and in the table Luanti keeps them in.
 	--
@@ -2782,6 +2786,7 @@ function core.__add_player(name)
 	o.props.breath_max = core.PLAYER_MAX_BREATH_DEFAULT or 10
 	o.props.collisionbox = {-0.3, 0.0, -0.3, 0.3, 1.7, 0.3}
 	objects[id] = o
+	object_order[#object_order + 1] = id
 	core.object_refs[id] = ref
 	core.objects_by_guid[name] = ref
 	players[name] = id
@@ -3420,10 +3425,8 @@ end
 -- and one texture. Luanti's visuals are more than these three, and the ones
 -- that are not here fall back to the plain box they were before.
 --
--- simplified: one texture rather than six for a cube, and a mesh is a cube
--- wearing its first texture. The upgrade path is the shapes themselves --
--- b3dmesh.lua and objmesh.lua in extensions/luanti_client read the two
--- formats Luanti ships -- and it is a milestone of its own.
+-- simplified: one texture rather than six for a cube. A mesh goes by name
+-- and is read by extensions/luanti_client/res/mesh_read.lua's readers.
 local function appearance_of(o)
 	local props = o.props
 	local visual = props.visual or "sprite"
@@ -3841,24 +3844,20 @@ local function send_inventories()
 			o.sent_detached = o.sent_detached or {}
 			-- The form a game showed, and the player's own inventory form,
 			-- which the client opens by itself whenever it likes
-			local wanted = {}
-			for inv_name, _ in pairs(form_detached[name] or {}) do
-				wanted[inv_name] = true
-			end
-			for inv_name, _ in pairs(o.own_detached or {}) do
-				wanted[inv_name] = true
-			end
-			for inv_name, _ in pairs(wanted) do
-				local inv = core.get_inventory({type = "detached",
-						name = inv_name})
-				if inv and o.sent_detached[inv_name] ~= inv.gen then
-					o.sent_detached[inv_name] = inv.gen
-					__send_node_inventory(name,
-							flatten_lists(inv, {"detached:" .. inv_name}))
+			local shown, own = form_detached[name] or {}, o.own_detached or {}
+			for _, names in ipairs({shown, own}) do
+				for inv_name, _ in pairs(names) do
+					local inv = core.get_inventory({type = "detached",
+							name = inv_name})
+					if inv and o.sent_detached[inv_name] ~= inv.gen then
+						o.sent_detached[inv_name] = inv.gen
+						__send_node_inventory(name,
+								flatten_lists(inv, {"detached:" .. inv_name}))
+					end
 				end
 			end
 			for inv_name, _ in pairs(o.sent_detached) do
-				if not wanted[inv_name] then
+				if not (shown[inv_name] or own[inv_name]) then
 					o.sent_detached[inv_name] = nil
 				end
 			end
@@ -3866,11 +3865,17 @@ local function send_inventories()
 		-- The form the player's own inventory key opens, when a mod has
 		-- changed it. It is sent when it changes rather than when it is
 		-- asked for, so that opening it costs no round trip.
-		local inv_spec = o and prepended(name, o.inventory_formspec or "")
-		if o and inv_spec ~= o.sent_inventory_formspec then
-			o.sent_inventory_formspec = inv_spec
-			o.own_detached = detached_in_spec(o.inventory_formspec)
-			__player_formspec(name, inv_spec)
+		-- (by its parts: the joined form is made only when one changed)
+		if o and ((o.inventory_formspec or "") ~= o.sent_form_spec or
+				(o.formspec_prepend or "") ~= o.sent_form_prepend) then
+			o.sent_form_spec = o.inventory_formspec or ""
+			o.sent_form_prepend = o.formspec_prepend or ""
+			local inv_spec = prepended(name, o.inventory_formspec or "")
+			if inv_spec ~= o.sent_inventory_formspec then
+				o.sent_inventory_formspec = inv_spec
+				o.own_detached = detached_in_spec(o.inventory_formspec)
+				__player_formspec(name, inv_spec)
+			end
 		end
 	end
 end
@@ -4016,14 +4021,21 @@ function core.__step_objects(dtime)
 	place_the_unplaced(dtime)
 	damage_players(dtime)
 	breathe_players(dtime)
-	-- Over the ids taken first, because a step adds and removes objects
-	local ids = {}
-	for id, _ in pairs(objects) do
-		ids[#ids + 1] = id
+	-- Over the ids there at the start, in order, because a step adds and
+	-- removes objects; the removed ones dropped first
+	local n, live = #object_order, 0
+	for i = 1, n do
+		local id = object_order[i]
+		if objects[id] then
+			live = live + 1
+			object_order[live] = id
+		end
 	end
-	table.sort(ids)
-	for _, id in ipairs(ids) do
-		local o = objects[id]
+	for i = n, live + 1, -1 do
+		object_order[i] = nil
+	end
+	for i = 1, live do
+		local o = objects[object_order[i]]
 		-- Where a player is is their client's to say, and everything else
 		-- steps while it is in the active range -- which is where a player
 		-- is, so a player is always in one. Luanti takes an entity out of

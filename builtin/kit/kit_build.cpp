@@ -565,9 +565,7 @@ namespace kit {
 		for(json::Iterator it(j.get("files")); it; ++it)
 			files.push_back({it.key(), (*it).as_string()});
 		pub_warn_experimental(peer, p, files);
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:export", j.stringify());
-		});
+		network::send(m_server, peer, "kit:export", j.stringify());
 	}
 
 	// export_package()'s answer; as ([KIT_SERVER_PUBLISH]): the package's
@@ -1465,10 +1463,8 @@ namespace kit {
 			return refuse(why);
 		if(!j.get("publish").is_true()){
 			const ss_ zip = interface::aitta::zip_files(files);
-			network::access(m_server, [&](network::Interface *inetwork){
-				inetwork->send(peer, "kit:scene_export", scene+".scene.zip"+
-						ss_(1, '\0')+zip);
-			});
+			network::send(m_server, peer, "kit:scene_export", scene+".scene.zip"+
+					ss_(1, '\0')+zip);
 			return;
 		}
 		pub_warn_experimental(peer, p, files);
@@ -1494,9 +1490,7 @@ namespace kit {
 		}
 		a.set("files", t);
 		a.set("hex", h);
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:scene_publish", a.stringify());
-		});
+		network::send(m_server, peer, "kit:scene_publish", a.stringify());
 	}
 
 	void Module::on_scene_u(const network::Packet &packet)
@@ -1510,9 +1504,7 @@ namespace kit {
 		a.set("ok", why.empty());
 		if(!why.empty())
 			a.set("why", why);
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:scene", a.stringify());
-		});
+		network::send(m_server, peer, "kit:scene", a.stringify());
 	}
 
 	// "kit:scene"'s data (a zip, or <aitta>\0<sig>\0<zip>: a release the
@@ -2100,10 +2092,8 @@ namespace kit {
 		if(!project_files(p, files, why))
 			return refuse(why);
 		const ss_ zip = interface::aitta::zip_files(files);
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:project_export", m_host.project+
-					".template.zip"+ss_(1, '\0')+zip);
-		});
+		network::send(m_server, peer, "kit:project_export", m_host.project+
+				".template.zip"+ss_(1, '\0')+zip);
 	}
 
 	// An export's rows (import_export()'s); a row of a key the project has
@@ -2620,10 +2610,36 @@ namespace kit {
 	{
 		if(name.empty())
 			return 0;
-		for(auto &e : m_entities)
-			if(e.second.kind == "scene" && e.second.name == name)
-				return e.first;
-		return 0;
+		const auto &by = scene_index().by_name;
+		auto it = by.find(name);
+		return it == by.end() ? 0 : it->second;
+	}
+
+	// [KIT_ENT_PERF] Made again when m_scan_gen moves or after scene_moved()
+	const Module::SceneIndex& Module::scene_index()
+	{
+		if(m_scene_gen == m_scan_gen)
+			return m_scene_index;
+		m_scene_gen = m_scan_gen;
+		m_scene_index.by_name.clear();
+		m_scene_index.loose.clear();
+		for(auto &p : m_entities){
+			const Entity &e = p.second;
+			// (the first in id order kept, as the scan found it)
+			if(e.kind == "scene" && !e.name.empty())
+				m_scene_index.by_name.emplace(e.name, p.first);
+			if(!e.has_pos)
+				m_scene_index.loose[e.parent].push_back(p.first);
+		}
+		return m_scene_index;
+	}
+
+	const sv_<uint64_t>& Module::scene_loose(uint64_t parent)
+	{
+		static const sv_<uint64_t> none;
+		const auto &l = scene_index().loose;
+		auto it = l.find(parent);
+		return it == l.end() ? none : it->second;
 	}
 
 	World *Module::world_at(main_context::SceneReference ref)
@@ -2651,6 +2667,7 @@ namespace kit {
 			for(const Instance &i : e.comps)
 				if(m_types.count(i.type) && m_types[i.type].world){
 					e.parent = main;
+					scene_moved();
 					moved = true;
 					log_i(MODULE, "World: entity %llu moved from the root onto "
 							"the scene %s", (unsigned long long)e.id,
@@ -3517,9 +3534,7 @@ namespace kit {
 		j.set("size", (int64_t)m_w->section_size);
 		j.set("sections", list);
 		j.set("more", (int64_t)more);
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:edited", j.stringify());
-		});
+		network::send(m_server, peer, "kit:edited", j.stringify());
 	}
 
 	// {"op": "regenerate", "s": [x, y, z]} one edited section, {"all":
@@ -3779,9 +3794,7 @@ namespace kit {
 				a.set("fired", fired);
 				log_i(MODULE, "Fired for %s: entity %s: %s", cs(pi->second.name),
 						cs(itos(w.id)), cs(fired.stringify().substr(0, 200)));
-				network::access(m_server, [&](network::Interface *inetwork){
-					inetwork->send(peer, "kit:fired", a.stringify());
-				});
+				network::send(m_server, peer, "kit:fired", a.stringify());
 				w.fired.clear();
 			}
 			++it;
@@ -4744,9 +4757,7 @@ namespace kit {
 		a.set("stroke", stroke);
 		a.set("undo", (int64_t)undo);
 		a.set("what", what);
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:terrain", a.stringify());
-		});
+		network::send(m_server, peer, "kit:terrain", a.stringify());
 	}
 
 	ss_ Module::terrain_voxels(Peer &p, const ss_ &tool, double fx, double fy,
@@ -6847,6 +6858,7 @@ namespace kit {
 			// [KIT_GUIDE_BOTS_2] a bot made: Kit's player types on it
 			bot_player_types(n);
 			m_entities[n.id] = n;
+			scene_moved();
 			made.push_back(n.id);
 		}
 		m_pending_ids.clear();
@@ -7005,6 +7017,7 @@ namespace kit {
 				m_removed[*x] = rm;
 			}
 			m_entities.erase(it);
+			scene_moved();
 		}
 		const uint64_t first = m_next_id;
 		sv_<json::Value> rows;
@@ -7048,6 +7061,7 @@ namespace kit {
 			n.maker = id;
 			n.maker_comp = ci;
 			m_entities[n.id] = n;
+			scene_moved();
 			made.push_back(n.id);
 		}
 		m_pending_ids.clear();
@@ -7171,6 +7185,7 @@ namespace kit {
 				}
 			}
 			m_entities.erase(it);
+			scene_moved();
 			n++;
 		}
 		for(uint64_t b : bots)
@@ -9722,9 +9737,7 @@ namespace kit {
 				if(b.mcp)
 					mcp_answer(b.peer, "Refused: "+text, true);
 				else
-					network::access(m_server, [&](network::Interface *inetwork){
-						inetwork->send(b.peer, "kit:edit_refused", text);
-					});
+					network::send(m_server, b.peer, "kit:edit_refused", text);
 			}
 			log_i(MODULE, "Entity %s's build refused: %s%s", cs(itos(b.id)),
 					cs(why), undone ? "; its edit undone" : "");
@@ -10653,9 +10666,7 @@ namespace kit {
 		} else {
 			data = j.stringify();
 		}
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:edit_state", data);
-		});
+		network::send(m_server, peer, "kit:edit_state", data);
 	}
 
 	// [KIT_SESSIONS_1] in the sender's session
@@ -10697,10 +10708,8 @@ namespace kit {
 			if(peer_logs(peer))
 				log_i(MODULE, "An edit (%s) by peer %zu refused: %s",
 						op.empty() ? "?" : cs(op), peer, cs(why));
-			network::access(m_server, [&](network::Interface *inetwork){
-				inetwork->send(peer, "kit:edit_refused", (op.empty() ? "?" :
-						op)+": "+why);
-			});
+			network::send(m_server, peer, "kit:edit_refused", (op.empty() ? "?" :
+					op)+": "+why);
 		};
 		if(!m_hosted)
 			return refuse("Kit is not hosted");
@@ -10907,9 +10916,7 @@ namespace kit {
 			if(!why.empty())
 				return refuse(why);
 			a.set("ok", true);
-			network::access(m_server, [&](network::Interface *inetwork){
-				inetwork->send(peer, "kit:scene", a.stringify());
-			});
+			network::send(m_server, peer, "kit:scene", a.stringify());
 			return;
 		}
 		// [KIT_SERVER_PUBLISH]
@@ -11115,9 +11122,7 @@ namespace kit {
 				json::Value s = json::object();
 				s.set("id", (int64_t)single);
 				s.set("text", "place: "+why);
-				network::access(m_server, [&](network::Interface *inetwork){
-					inetwork->send(peer, "kit:single", s.stringify());
-				});
+				network::send(m_server, peer, "kit:single", s.stringify());
 				return;
 			}
 			return refuse(why);

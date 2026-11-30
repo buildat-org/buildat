@@ -229,9 +229,7 @@ namespace kit {
 				rec_add(r, row);
 				log_i(MODULE, "Playtest session %lld: %s's play recorded",
 						(long long)r.id, cs(p.name));
-				network::access(m_server, [&](network::Interface *i){
-					i->send(peer, "kit:rec", "1");
-				});
+				network::send(m_server, peer, "kit:rec", "1");
 				ri = m_recs.find(peer);
 			}
 			Rec &r = ri->second;
@@ -2104,11 +2102,12 @@ namespace kit {
 		failed = true;
 		if(!m_hosted)
 			return not_hosted_text();
+		// Before agent_peer(): a refused token makes no peer
+		if(!can_edit_account(at.name))
+			return "No edit rights here: "+at.name+" is not a builder";
 		const size_t peer = agent_peer(at);
 		if(!peer)
 			return "This server runs no agents";
-		if(!can_edit(peer))
-			return "No edit rights here: "+at.name+" is not a builder";
 		const ss_ op = t.op;
 		const json::Value a = args.is_object() ? args : json::object();
 		// [KIT_AGENT_NEXT_1] 2: a draft made or left at the top; the rest in
@@ -3482,9 +3481,7 @@ namespace kit {
 		w.q.set("views", vl);
 		if(client){
 			w.client = client;
-			network::access(m_server, [&](network::Interface *i){
-				i->send(client, "kit:view", w.q.stringify());
-			});
+			network::send(m_server, client, "kit:view", w.q.stringify());
 		}
 		log_i(MODULE, "%s asks %s (peer %zu, scene %s) for %s %s", cs(p.name),
 				cs(client ? account+"'s client" : ss_("the server's camera")),
@@ -3783,9 +3780,7 @@ namespace kit {
 		w.q.set("budget", (int64_t)std::max<int64_t>(300,
 				(w.deadline - now - 1200000) / 1000));
 		m_cam.used = now;
-		network::access(m_server, [&](network::Interface *i){
-			i->send(w.client, "kit:view", w.q.stringify());
-		});
+		network::send(m_server, w.client, "kit:view", w.q.stringify());
 	}
 
 	// The camera's body now: its place, scene, components' states
@@ -7006,6 +7001,7 @@ namespace kit {
 			return 0;
 		bot_player_types(n);
 		m_entities[n.id] = n;
+		scene_moved();
 		if(GameSession *gs = active_session())
 			gs->bots++;
 		bot_joins(n.id, scene);

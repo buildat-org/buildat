@@ -5,8 +5,9 @@
 -- A window onto a Luanti world running inside buildat_server, and the player
 -- standing in it: the box walks, falls, climbs a step and is stopped by what
 -- it runs into, and the camera sits where its eyes are. The physics is
--- player.lua, copied from extensions/luanti_client, which is also where its
--- checks live; what is here is the keys, the camera and the world to ask
+-- player.lua, luanti_client's res/player.lua served (luanti.cpp
+-- serve_shared_lua), its checks in extensions/luanti_client/test.lua; what
+-- is here is the keys, the camera and the world to ask
 -- about.
 -- **The client loop** ([LUANTI_APP_GLUE]): an app runs it with
 -- luanti.run_client(app) (module.lua), app being its hooks:

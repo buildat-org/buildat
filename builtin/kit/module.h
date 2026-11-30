@@ -2591,6 +2591,24 @@ struct Module: public interface::Module, public Interface
 	void warn(const ss_ &text);
 	bool make_scene(const ss_ &name, ss_ &why);
 	uint64_t scene_id(const ss_ &name);
+	// [KIT_ENT_PERF] The scenes by name (the first in id order) and each
+	// entity's children with no position (in id order): scene_id's,
+	// env_at's, scene_instance's and hud_rules' lookups. Made once a
+	// m_scan_gen (a tick, a run, a session) and again after an entity is
+	// added, removed or moved under another outside those (scene_moved()).
+	// Each was a scan of every entity, 4 us at 1000 entities, and a steered
+	// entity's or a body's movement made about 6 of them a tick
+	struct SceneIndex
+	{
+		sm_<ss_, uint64_t> by_name;
+		sm_<uint64_t, sv_<uint64_t>> loose;
+	};
+	SceneIndex m_scene_index;
+	uint64_t m_scene_gen = 0;
+	const SceneIndex& scene_index();
+	void scene_moved(){ m_scene_gen = 0; }
+	// (read while nothing adds, removes or moves an entity)
+	const sv_<uint64_t>& scene_loose(uint64_t parent);
 
 	World *world_named(const ss_ &scene)
 	{
@@ -3367,9 +3385,7 @@ struct Module: public interface::Module, public Interface
 	// A line shown to a peer ("kit:warning", a notification)
 	void tell(size_t peer, const ss_ &text)
 	{
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:warning", text);
-		});
+		network::send(m_server, peer, "kit:warning", text);
 	}
 	void hm_sections_tick();
 	World *hm_world_of(voxelworld::Instance *w);
@@ -4251,6 +4267,13 @@ struct Module: public interface::Module, public Interface
 	{
 		static const sv_<ss_> c = {"color_a", "color_b", "gap_color",
 			"speckle_color"};
+		return c;
+	}
+	// weave_gen.lua's patterns, by their number in the compact form
+	static const sv_<ss_> &weave_patterns()
+	{
+		static const sv_<ss_> c = {"none", "bricks", "tiles", "planks",
+			"cobbles", "stripes"};
 		return c;
 	}
 	static bool weave_unpack(const ss_ &s, json::Value *t);
@@ -5280,6 +5303,7 @@ struct Module: public interface::Module, public Interface
 		return can_edit_u(peer);
 	}
 	bool can_edit_u(size_t peer);
+	bool can_edit_account(const ss_ &account);
 
 	// [KIT_BUILDER_PLAY_RULES] In edit mode now (api.h)
 	bool is_editing(size_t peer)

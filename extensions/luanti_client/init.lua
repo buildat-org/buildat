@@ -48,7 +48,7 @@ local VIEW_BOBBING = tonumber(buildat.get_env("BUILDAT_VIEW_BOBBING") or "") or 
 local world = buildat.run_extension_file("world.lua")
 local nodedef = buildat.run_extension_file("nodedef.lua")
 local media = buildat.run_extension_file("media.lua")
-local player = buildat.run_extension_file("player.lua")
+local player = buildat.run_extension_file("res/player.lua")
 local texmod = buildat.run_extension_file("res/texmod.lua")
 local itemdef = buildat.run_extension_file("itemdef.lua")
 local inventory = buildat.run_extension_file("inventory.lua")
@@ -636,9 +636,26 @@ local function show_client(host, port, name, password, mode, origin)
 		local composed_count = 0
 
 		local function hex_hash(s)
-			return (buildat.sha1(s):gsub(".", function(c)
-				return string.format("%02x", c:byte())
-			end))
+			return buildat.hex(buildat.sha1(s))
+		end
+		-- A composite's file is named by the expression and what its
+		-- operations read, a server's file by its sha1: one the server
+		-- changed under the same name is composed again, not the old one
+		-- reused. A source that is itself a composite carries its own key
+		-- in its name.
+		local function compose_key(expr, ops)
+			local key = {expr}
+			local prefix = server_key.."/"
+			for _, op in ipairs(ops) do
+				if op.src then
+					key[#key + 1] = op.src
+					if op.src:sub(1, #prefix) == prefix then
+						key[#key + 1] = store:sha1_of(
+								op.src:sub(#prefix + 1)) or ""
+					end
+				end
+			end
+			return table.concat(key, "\0")
 		end
 
 		-- A tile's texture name -> a resource name, or nil for one that
@@ -659,7 +676,7 @@ local function show_client(host, port, name, password, mode, origin)
 				if resource then
 					return resource
 				end
-				local file = hex_hash(expr)..".png"
+				local file = hex_hash(compose_key(expr, ops))..".png"
 				resource = server_key.."/composed/"..file
 				local path = COMPOSED_DIR.."/"..file
 				if not buildat.cache_read(resource) then

@@ -40,7 +40,7 @@ buildat = {
 
 local serialize = dofile(dir.."/serialize.lua")
 local connection = dofile(dir.."/connection.lua")
-local player = dofile(dir.."/player.lua")
+local player = dofile(dir.."/res/player.lua")
 local texmod = dofile(dir.."/res/texmod.lua")
 -- Its own checks run when it loads; loading it here is what runs them outside
 -- a client
