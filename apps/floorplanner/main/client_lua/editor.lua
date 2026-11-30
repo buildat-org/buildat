@@ -2177,6 +2177,209 @@ do
 		end)
 	end
 
+	-- **Ctrl+C, Ctrl+V** ([FP_PLAN_PASTE]): the selection's walls with their
+	-- nodes and the doors and windows in them, its free objects with their
+	-- definitions and voxels, and every room all of whose corners came
+	-- along, kept here as they were -- the editor stays loaded over a plan
+	-- switch, so the clipboard does; leaving the floor planner drops it.
+	-- Pasted onto the current layout at the same coordinates, in the plan it
+	-- came from offset as Ctrl+D; definitions always new ones, materials
+	-- matched field for field in the plan's palette or added; nothing joined
+	-- to what is there.
+	-- simplified: electrical boxes and runs are left out; the voxels are a
+	-- second message, so undoing a paste of a voxel object is two steps
+	local clip = nil
+	local function same_fields(a, b)
+		for k, v in pairs(a) do
+			if b[k] ~= v then
+				return false
+			end
+		end
+		return true
+	end
+	function M.clip_copy()
+		local c = {plan = doc.plan_name, mats = {}, nodes = {}, walls = {},
+				defs = {}, voxels = {}, insts = {}, rooms = {}}
+		local function mats_of(ints)
+			for k, v in pairs(ints) do
+				local p = k:match("^mat") and doc.ents[v]
+				if p and p.type == "palette" then
+					c.mats[v] = {ints = copy_fields(p.ints), strs = copy_fields(p.strs)}
+				end
+			end
+		end
+		local function inst(e)
+			local d = e.ints.def
+			c.insts[e.id] = copy_fields(e.ints)
+			if not c.defs[d] then
+				c.defs[d] = copy_fields(doc.ents[d].ints)
+				mats_of(c.defs[d])
+				c.voxels[d] = copy_fields(doc.voxels[d] or {})
+				for _, m in pairs(c.voxels[d]) do
+					mats_of({mat = m})
+				end
+			end
+		end
+		local function node(n)
+			c.nodes[n] = {x = doc.ents[n].ints.x, z = doc.ents[n].ints.z}
+		end
+		for id, kind in pairs(S.sel) do
+			local e = doc.ents[id]
+			if e and kind == "wall" then
+				c.walls[id] = copy_fields(e.ints)
+				mats_of(e.ints)
+				node(e.ints.a)
+				node(e.ints.b)
+			elseif e and kind == "room" then
+				for _, n in ipairs(e.lists.nodes) do
+					node(n)
+				end
+			elseif e and kind == "instance" and e.ints.host == 0 then
+				inst(e)
+			end
+		end
+		-- The doors and windows in the walls, selected or not
+		for _, e in ipairs(of_type("instance")) do
+			if c.walls[e.ints.host] then
+				inst(e)
+			end
+		end
+		local n = {walls = 0, objects = 0, rooms = 0}
+		for _, r in ipairs(of_type("room")) do
+			local all = true
+			for _, rn in ipairs(r.lists.nodes) do
+				all = all and c.nodes[rn] ~= nil
+			end
+			if all then
+				c.rooms[r.id] = {ints = copy_fields(r.ints), strs = copy_fields(r.strs),
+						nodes = copy_fields(r.lists.nodes)}
+				mats_of(r.ints)
+				n.rooms = n.rooms + 1
+			end
+		end
+		for _ in pairs(c.walls) do n.walls = n.walls + 1 end
+		for _ in pairs(c.insts) do n.objects = n.objects + 1 end
+		if n.walls + n.objects + n.rooms == 0 then
+			doc.notice(next(S.sel) and "Nothing to copy: walls, rooms and " ..
+					"objects are copied, a door or window with its wall" or
+					"Select something to copy")
+			return
+		end
+		clip = c
+		local function count(k, what)
+			return k .. " " .. what .. (k == 1 and "" or "s")
+		end
+		doc.notice("Copied " .. count(n.walls, "wall") .. ", " ..
+				count(n.objects, "object") .. ", " .. count(n.rooms, "room") ..
+				": Ctrl+V pastes")
+	end
+	function M.clip_paste()
+		if not clip then
+			doc.notice("Nothing copied: Ctrl+C copies the selection")
+			return
+		elseif not doc.can("edit") then
+			doc.notice(doc.can("can_edit") and
+					"Viewing: switch to Editing in the menu to paste" or
+					"Viewing only: no edit privilege")
+			return
+		end
+		local c = clip
+		local dx, dz = 0, 0
+		if c.plan == doc.plan_name then
+			dx, dz = COPY_OFFSET, -COPY_OFFSET
+		end
+		-- Old id -> the new one (ids are unique across types)
+		local ops, map = {}, {}
+		local function create(old, type, ints, strs, lists)
+			map[old] = doc.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = map[old], type = type,
+					ints = ints, strs = strs, lists = lists}}
+		end
+		local function mapped(ints)
+			local i = copy_fields(ints)
+			for k, v in pairs(i) do
+				if k:match("^mat") and v ~= 0 then
+					i[k] = map[v] or 0
+				end
+			end
+			return i
+		end
+		local palette = of_type("palette")
+		for old, m in pairs(c.mats) do
+			for _, p in ipairs(palette) do
+				if not map[old] and same_fields(m.ints, p.ints) and
+						same_fields(m.strs, p.strs) then
+					map[old] = p.id
+				end
+			end
+			if not map[old] then
+				create(old, "palette", copy_fields(m.ints), copy_fields(m.strs))
+			end
+		end
+		for old, p in pairs(c.nodes) do
+			create(old, "node", {x = p.x + dx, z = p.z + dz})
+		end
+		for old, w in pairs(c.walls) do
+			local i = mapped(w)
+			i.a, i.b = map[w.a], map[w.b]
+			create(old, "wall", i)
+		end
+		for old, d in pairs(c.defs) do
+			create(old, "definition", mapped(d))
+		end
+		for old, v in pairs(c.insts) do
+			local i = mapped(v)
+			-- The current layout's (doc.send), and no switch's lamps
+			i.layout, i.def = nil, map[v.def]
+			if v.host ~= 0 then
+				i.host = map[v.host]
+			else
+				i.x, i.z = v.x + dx, v.z + dz
+			end
+			create(old, "instance", i)
+		end
+		for old, r in pairs(c.rooms) do
+			local l = {}
+			for k, n in ipairs(r.nodes) do
+				l[k] = map[n]
+			end
+			create(old, "room", mapped(r.ints), copy_fields(r.strs), {nodes = l})
+		end
+		send(ops, function(err)
+			if err ~= "" then
+				return
+			end
+			for old, vox in pairs(c.voxels) do
+				if next(vox) and S.real[map[old]] then
+					local sets = {}
+					for k, m in pairs(vox) do
+						sets[k] = real_id(map[m]) or 0
+					end
+					doc.set_voxels(S.real[map[old]], sets)
+				end
+			end
+			-- What was pasted is selected, to be moved
+			if S.tool ~= "select" then
+				E.set_tool("select")
+			end
+			S.sel, S.sel_face, S.primary = {}, {}, nil
+			for old in pairs(c.walls) do
+				S.sel[S.real[map[old]]] = "wall"
+			end
+			for old in pairs(c.rooms) do
+				S.sel[S.real[map[old]]] = "room"
+			end
+			for old, v in pairs(c.insts) do
+				if v.host == 0 then
+					S.sel[S.real[map[old]]] = "instance"
+				end
+			end
+			S.primary = next(S.sel)
+			log:info("Pasted: " .. #ops .. " entities")
+			M.refresh_panels()
+		end)
+	end
+
 	unlink = function(id)
 		local i = doc.ents[id].ints
 		local def = doc.placeholder()
@@ -6288,6 +6491,10 @@ do
 				copy_selected(false)
 			elseif key == magic.KEY_L then
 				copy_selected(true)
+			elseif key == magic.KEY_C then
+				M.clip_copy()
+			elseif key == magic.KEY_V then
+				M.clip_paste()
 			end
 			return
 		end
@@ -8001,6 +8208,102 @@ function M.start(d)
 			log:info(string.format("fp_where: %d %d %d %d grid %d", e.id, e.ints.x,
 					e.ints.z, e.ints.along or 0, grid_step()))
 		end
+	end)
+	-- [FP_PLAN_PASTE] For a check: "event fp_paste_fixture", a 4 x 3 m room
+	-- with walls, a window in the first, a palette entry "Paste red" on the
+	-- walls' left faces, the floor, the window and the two voxels of a
+	-- volume in the room; the walls, the room and the volume selected.
+	-- "event fp_sel_dump": the selection (and the windows in its walls)
+	-- logged by place and material names, and the palette's entries
+	magic.SubscribeToEvent("command_seq:fp_paste_fixture", function()
+		local red, n, ops = doc.placeholder(), {}, {}
+		ops[1] = {op = "create", ent = {id = red, type = "palette",
+				ints = {kind = 0, base = 0xc03030}, strs = {name = "Paste red"}}}
+		for k, p in ipairs({{0, 0}, {4000, 0}, {4000, 3000}, {0, 3000}}) do
+			n[k] = doc.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = n[k], type = "node",
+					ints = {x = p[1], z = p[2]}}}
+		end
+		local walls = {}
+		for k = 1, 4 do
+			walls[k] = doc.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = walls[k], type = "wall",
+					ints = {a = n[k], b = n[k % 4 + 1], thickness = 100,
+					mat_left = red, mat_right = default_material()}}}
+		end
+		local wdef, vdef, vol = doc.placeholder(), doc.placeholder(), doc.placeholder()
+		ops[#ops + 1] = {op = "create", ent = {id = wdef, type = "definition",
+				ints = {kind = KIND.window, w = 1200, h = 1200, mat = red}}}
+		ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(),
+				type = "instance", ints = {def = wdef, host = walls[1], along = 2000,
+				sill = 900}}}
+		ops[#ops + 1] = {op = "create", ent = {id = vdef, type = "definition",
+				ints = {kind = KIND.voxel, voxel_size = 150}}}
+		ops[#ops + 1] = {op = "create", ent = {id = vol, type = "instance",
+				ints = {def = vdef, x = 2000, z = 1500}}}
+		local room = doc.placeholder()
+		ops[#ops + 1] = {op = "create", ent = {id = room, type = "room",
+				ints = {mat_floor = red}, strs = {name = "Pasted room"},
+				lists = {nodes = n}}}
+		send(ops, function(err)
+			if err ~= "" then
+				return
+			end
+			doc.set_voxels(S.real[vdef], {[doc.voxel_key(0, 0, 0)] = S.real[red],
+					[doc.voxel_key(1, 0, 0)] = S.real[red]})
+			set_tool("select")
+			S.sel, S.primary = {[S.real[vol]] = "instance", [S.real[room]] = "room"},
+					S.real[vol]
+			for _, w in ipairs(walls) do
+				S.sel[S.real[w]] = "wall"
+			end
+			refresh_panels()
+			log:info("fp_paste_fixture: done")
+		end)
+	end)
+	magic.SubscribeToEvent("command_seq:fp_sel_dump", function()
+		local function name(id)
+			local p = doc.ents[id]
+			return p and p.strs.name or "-"
+		end
+		local function at(n)
+			return doc.ents[n].ints.x .. "," .. doc.ents[n].ints.z
+		end
+		local out = {}
+		for id, kind in pairs(S.sel) do
+			local e = doc.ents[id]
+			local i = e and e.ints
+			if kind == "wall" then
+				out[#out + 1] = "wall " .. at(i.a) .. " to " .. at(i.b) .. " " ..
+						name(i.mat_left)
+				for _, h in ipairs(of_type("instance")) do
+					if h.ints.host == id then
+						out[#out + 1] = string.format("in wall %s to %s kind %d along %d %s",
+								at(i.a), at(i.b), doc.ents[h.ints.def].ints.kind,
+								h.ints.along, name(doc.ents[h.ints.def].ints.mat))
+					end
+				end
+			elseif kind == "room" then
+				out[#out + 1] = "room " .. e.strs.name .. " " .. #e.lists.nodes ..
+						" from " .. at(e.lists.nodes[1]) .. " " .. name(i.mat_floor)
+			elseif kind == "instance" then
+				local v = {}
+				for key, m in pairs(doc.voxels[i.def] or {}) do
+					v[#v + 1] = table.concat({doc.voxel_cell(key)}, ",") .. " " .. name(m)
+				end
+				table.sort(v)
+				out[#out + 1] = string.format("object %d,%d voxels %s", i.x, i.z,
+						table.concat(v, " "))
+			end
+		end
+		table.sort(out)
+		local reds = 0
+		for _, p in ipairs(of_type("palette")) do
+			reds = reds + (p.strs.name == "Paste red" and 1 or 0)
+		end
+		log:info("fp_sel: " .. table.concat(out, "; "))
+		log:info(string.format("fp_palette: %d entries, %d Paste red, %d walls",
+				#of_type("palette"), reds, #of_type("wall")))
 	end)
 	magic.SubscribeToEvent("command_seq:fp_bad_move", function()
 		local e = doc.ents[probe_id() or 0]

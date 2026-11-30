@@ -53,6 +53,8 @@ M.BINDINGS = {
 	{name = "Ctrl+Y", what = "Redo"},
 	{name = "Ctrl+D", what = "Copy"},
 	{name = "Ctrl+L", what = "Linked clone"},
+	{name = "Ctrl+C", what = "Copy to paste in this or another plan"},
+	{name = "Ctrl+V", what = "Paste"},
 	{name = "Shift", what = "Faster; angle step"},
 	{name = "Ctrl", what = "Free node drag"},
 	{name = "0 - 9, Enter", what = "Typed length"},
