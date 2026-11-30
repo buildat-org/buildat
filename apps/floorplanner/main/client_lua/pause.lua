@@ -756,6 +756,28 @@ do
 		return E.pause_win ~= nil and E.pause_win == S.pause_top
 	end
 	M.open_pause = function() open_pause() end
+	-- **A question** ([FP_ELEC_LOOP_ASK]): a page of the menu's window with
+	-- lines of text and buttons {label, fn}; a button closes it and does
+	-- its fn, and what closes the menu (Esc, a press off it) answers none
+	M.ask = function(title, lines, buttons)
+		S.pause_page, S.paused = "ask", true
+		S.press, S.drag = nil, nil
+		update_capture()
+		local w = dialog(title)
+		for _, l in ipairs(lines) do
+			panel.label(w, l)
+		end
+		local labels = {}
+		for _, b in ipairs(buttons) do
+			panel.button(w, b[1], function()
+				close_pause()
+				b[2]()
+			end)
+			labels[#labels + 1] = b[1]
+		end
+		-- What a check waits for
+		E.log:info("Asked: " .. title .. " | " .. table.concat(labels, "; "))
+	end
 end
 
 E.open_pause, E.close_pause = open_pause, close_pause

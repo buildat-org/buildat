@@ -286,6 +286,40 @@ function M.box_name(ents, id)
 	return M.ROLE_NAMES[b.ints.role]:lower() .. " " .. id
 end
 
+-- [FP_ELEC_LOOP_ASK] The runs of the circuit on its tree path from box a
+-- to box b, from b's end: what a run a-b would make a loop with; nil
+-- when a and b are not joined by its runs
+function M.loop_path(ents, circuit, a, b)
+	local adj = {}
+	for id, e in pairs(ents) do
+		if e.type == "erun" and e.ints.circuit == circuit then
+			for _, p in ipairs({{e.ints.a, e.ints.b}, {e.ints.b, e.ints.a}}) do
+				adj[p[1]] = adj[p[1]] or {}
+				table.insert(adj[p[1]], {from = p[1], to = p[2], run = id})
+			end
+		end
+	end
+	local par, queue, qi = {[a] = false}, {a}, 1
+	while queue[qi] do
+		for _, e in ipairs(adj[queue[qi]] or {}) do
+			if par[e.to] == nil then
+				par[e.to] = e
+				queue[#queue + 1] = e.to
+			end
+		end
+		qi = qi + 1
+	end
+	if par[b] == nil then
+		return nil
+	end
+	local out, v = {}, b
+	while par[v] do
+		out[#out + 1] = par[v].run
+		v = par[v].from
+	end
+	return out
+end
+
 local function run_name(ents, r, c)
 	return "Run " .. M.box_name(ents, r.ints.a) .. " - " .. M.box_name(ents, r.ints.b) ..
 			" (circuit " .. c.ints.number .. ")"
