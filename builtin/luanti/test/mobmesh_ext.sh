@@ -44,10 +44,11 @@ start_luanti_server "$work" "$out/luanti.conf" "$out/luanti_srv.log" ||
 port=$LUANTI_PORT
 # mobmesh.lua puts the player twice: on the stage 6 s after the join,
 # turned east (Luanti's yaw 270), then beside the zombie 16 s later; the
-# client logs each move
+# client logs each move. The zombie's model may be read before the
+# textures line (a mob spawner's doll, or a quick join): wait_log_any
 cat > "$out/cmds.txt" <<CMDS
 wait_log 90000 voxel types have their own textures
-wait_log 60000 model mobs_mc_zombie.b3d
+wait_log_any 60000 model mobs_mc_zombie.b3d
 wait_log_any 30000 yaw 270
 look_dir 1 -0.15 0
 delay 2000
