@@ -1,0 +1,150 @@
+#!/bin/bash
+# tier: full
+# cost: ~1 min (2026-11-30)
+# covers: apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/editor.lua
+# [FP_ELEC_TWIN] Runs of several circuits between the same two boxes: three
+# from the board to J1, two between J1 and J2 (one drawn from J2). Each
+# drawn in its lane beside the shared curve in its own circuit's colour
+# (lanes a line width and a pixel apart, seen on a shot), one set of ticks counting
+# all their conductors, one label each joining their values by " + " in
+# circuit order. With the filter at one circuit a run is alone again, as
+# before. Clicks at a bundle go round its runs.
+# [FP_VIEW_REMEMBER] Electrical and the plan's look (L) as left: a second
+# client run with the same storage comes back with both.
+#   apps/floorplanner/electrical_twin_check.sh
+set -u
+. "$(dirname "$0")/../../util/check_lib.sh"
+here=$(cd "$(dirname "$0")/../.." && pwd)
+[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
+check_tmp fp_elec_twin; t=$CHECK_TMP
+trap check_cleanup EXIT
+# The view 4500 mm tall in 900 px about (3000, 2000): x z at 800 + (x -
+# 3000) * 0.2, 450 - (z - 2000) * 0.2
+{
+	cat <<C
+wait_log 60000 Entered the plan
+frames 3
+click Button "Start editing"
+sync 5000
+C
+	for w in "0 0 6000 0" "0 0 0 4000" "6000 0 6000 4000" "0 4000 6000 4000"; do
+		echo "event fp_wall $w"; echo "sync 5000"
+	done
+	cat <<C
+event fp_elec twincase
+wait_log 10000 fp elec: twincase
+sync 5000
+event fp_elec viewset el_labels 15
+sync 5000
+event fp_elec view 3000 2000 4500 select
+frames 10
+event fp_elec notation
+event fp_elec twins all
+screenshot $t/all.png
+event fp_elec twinpick J1 - J2
+event fp_elec twinpick J1 - J2
+event fp_elec twinpick J1 - J2
+event fp_elec viewset el_circuit 2
+sync 5000
+frames 5
+event fp_elec twins c2
+event fp_elec viewset el_circuit 0
+sync 5000
+keypress l
+wait_log 5000 The plan's look: 2
+frames 3
+quit
+C
+} > "$t/cmds"
+run() {
+	BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=twin timeout 240 "$here/Build/bin/buildat" \
+		-o launch_ui=launch_menu -w 1600x900 -u 1 -l 3 -o sound_mute=1 \
+		-C "$t/c" -D "$t/u" -a app/floorplanner/play -c @"$1" > "$2" 2>&1 ||
+		fail "the drive ($2: $(grep -a "Command sequence failed" "$2" | tail -1))"
+}
+run "$t/cmds" "$t/f.log"
+cat > "$t/cmds2" <<C
+wait_log 60000 The view's modes put back
+frames 3
+event fp_elec twins again
+quit
+C
+run "$t/cmds2" "$t/f2.log"
+grep -aq "The view's modes put back: look 2, electrical true" "$t/f2.log" ||
+	fail "L and Electrical not put back ($t/f2.log: $(grep -a "modes put back" "$t/f2.log"))"
+grep -aq "fp elec twins again: J1-J2 c1" "$t/f2.log" ||
+	fail "no runs drawn after the rejoin ($t/f2.log)"
+python3 -I - "$t/f.log" "$t/all.png" <<'PY' || fail "the twins ($t/f.log)"
+import sys, re, math
+from PIL import Image
+log = open(sys.argv[1], errors="replace").read()
+img = Image.open(sys.argv[2]).convert("RGB")
+def runs(tag):
+	out = {}
+	for m in re.finditer(r"fp elec twins %s: (.+?) \| twins ([^|]*)\| "
+			r"ticks (\S+) \| over '([^']*)' \| cond '([^']*)' \| own (\d+) '([^']*)' '([^']*)' \| "
+			r"at (\S+) (\S+) \| rgb (\d+) (\d+) (\d+)" % tag, log):
+		g = m.groups()
+		out[g[0]] = {"twins": [x for x in g[1].strip().split(", ") if x],
+			"ticks": g[2], "over": g[3], "cond": g[4], "own": int(g[5]), "self": g[6],
+			"cable": g[7], "at": (float(g[8]), float(g[9])),
+			"rgb": tuple(int(x) for x in g[10:13])}
+	return out
+a = runs("all")
+assert len(a) == 8, sorted(a)
+bad = []
+def bundle(lead, members):
+	l = a[lead]
+	if l["twins"] != members:
+		bad.append("%s: twins %s" % (lead, l["twins"]))
+	want = sum(a[m]["own"] for m in members)
+	if l["ticks"] != str(want) or want == 0:
+		bad.append("%s: %s ticks, not %d" % (lead, l["ticks"], want))
+	cables = " + ".join(a[m]["cable"] for m in members)
+	nums = " + ".join(m.rsplit(" c", 1)[1] for m in members)
+	if not l["over"].startswith(cables + " / " + nums + "  "):
+		bad.append("%s: over '%s', not '%s / %s ...'" % (lead, l["over"], cables, nums))
+	wc = " + ".join(a[m]["self"] for m in members)
+	if l["cond"] != wc:
+		bad.append("%s: cond '%s', not '%s'" % (lead, l["cond"], wc))
+	for m in members[1:]:
+		if a[m]["ticks"] != "nil":
+			bad.append("%s: labels of its own" % m)
+	# Each lane in its colour, 3 px apart from the next (1 px lines)
+	for i, m in enumerate(members):
+		x, z = a[m]["at"]
+		px, py = 800 + (x - 3000) * 0.2, 450 - (z - 2000) * 0.2
+		near = [img.getpixel((int(px) + dx, int(py) + dy)) for dx in (-1, 0, 1)
+				for dy in (-1, 0, 1)]
+		if not any(sum(abs(p[k] - a[m]["rgb"][k]) for k in range(3)) < 60 for p in near):
+			bad.append("%s: not its colour %s at %d %d: %s" % (m, a[m]["rgb"], px, py, near))
+		if i > 0:
+			x0, z0 = a[members[i - 1]]["at"]
+			g = math.hypot(x - x0, z - z0) * 0.2
+			if abs(g - 3) > 0.3:
+				bad.append("%s: %.2f px from the lane before" % (m, g))
+bundle("Main board-J1 c1", ["Main board-J1 c1", "Main board-J1 c2", "Main board-J1 c3"])
+bundle("J1-J2 c1", ["J1-J2 c1", "J2-J1 c2"])
+for m in ("J1-Lamp C c3", "J2-Lamp A c1", "J2-Lamp B c2"):
+	if a[m]["twins"] or a[m]["ticks"] != str(a[m]["own"]):
+		bad.append("%s alone: %s" % (m, a[m]))
+# Clicks at J1-J2 go round its two runs
+picks = re.findall(r"fp elec twinpick J1 - J2: (.*)", log)
+if len(picks) != 3 or picks[0] == picks[1] or picks[0] != picks[2]:
+	bad.append("picks %s" % picks)
+# One circuit shown: its run alone, labelled as before
+c = runs("c2")
+if sorted(c) != ["J2-J1 c2", "J2-Lamp B c2", "Main board-J1 c2"]:
+	bad.append("filtered: %s" % sorted(c))
+else:
+	j = c["J2-J1 c2"]
+	if j["twins"] or j["ticks"] != str(j["own"]) or " / 2  " not in j["over"] or \
+			j["cond"] != j["self"]:
+		bad.append("filtered J2-J1: %s" % j)
+if bad:
+	print("\n".join(bad))
+	sys.exit(1)
+print("ok: %s" % {k: (a[k]["ticks"], a[k]["over"], a[k]["cond"]) for k in
+		("Main board-J1 c1", "J1-J2 c1")})
+PY
+echo "ok: twins in lanes, ticks summed, labels joined, picked in turn; L and Electrical kept"
