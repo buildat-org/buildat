@@ -87,7 +87,7 @@ disk = [e for e in els if e[0] == "Button" and e[1] == "" and 60 < e[4] < 300 an
         abs(e[4] - e[5]) <= 1]
 if not sheet or not disk:
     fail("no sheet or wheel in the picker: %s" % els)
-sheet, disk = sheet[0], disk[0]
+sheet, disk = max(sheet, key=lambda e: e[4]), disk[0]
 
 # The sheet's columns, as editor.lua's load_named and panel.lua's
 # color_picker make them: the paints in file order, a column a family
@@ -127,8 +127,11 @@ print("ok: the sheet's tile %d,%d of %dx%d (%.2f px) picked %06x" % (x, y, W, H,
 send("screenshot " + shot)
 
 cx, cy, r = disk[2] + disk[4] / 2, disk[3] + disk[5] / 2, disk[4] / 2 * 0.6
+# A value no field read before (the palette's Own colour is a field too)
+before = {int(e[1], 16) for e in targets()
+          if e[0] == "LineEdit" and re.fullmatch("[0-9a-f]{6}", e[1])}
 click(cx + r * math.cos(math.pi / 4), cy - r * math.sin(math.pi / 4))
-got = wait_value(lambda v: v != want, "the wheel's pick")
+got = wait_value(lambda v: v not in before, "the wheel's pick")
 h, s, v = colorsys.rgb_to_hsv((got >> 16) / 255, (got >> 8 & 255) / 255, (got & 255) / 255)
 if abs(h - 0.125) > 0.03 or abs(s - 0.6) > 0.06:
     fail("the wheel at 45 degrees, 0.6 out, picked %06x: hue %.3f, saturation %.2f" % (got, h, s))
