@@ -32,7 +32,7 @@ local WALL_ONLY = {[R.switch] = true, [R.outlet] = true, [R.board] = true,
 S.electrical = false
 -- What the Box tool puts in, the route the Run tool draws, the circuit it
 -- draws for, the run being drawn, the switch and gang being linked
-S.elec = {role = R.outlet, surface = 0, outlet = 0, count = 1, gangs = 1,
+S.elec = {role = R.outlet, surface = 0, outlet = 0, count = 1, gangs = 1, place = 0,
 	size_w = 0, size_h = 0, size_d = 0, mat = 0, route = 2, circuit = nil, draw = nil, link = nil, gang = 1,
 	-- **Keep adding** (the user): the Run and Box tools' checkboxes, this
 	-- client's: a thing placed keeps the tool, runs chained
@@ -185,6 +185,7 @@ function E.elec_name(id)
 	end
 	return t .. (e.strs.name ~= "" and " '" .. e.strs.name .. "'" or "") ..
 			(i.surface == 1 and ", surface" or ", flush") ..
+			(i.wall == 0 and (i.place or 0) ~= 0 and ", " .. el.PLACES[i.place]:lower() or "") ..
 			(i.exist == 1 and ", existing" or "")
 end
 
@@ -854,7 +855,7 @@ function E.elec_drag_end(dg)
 				i.wall ~= 0 and i.height ~= e.ints.height) then
 			send({{op = "set", ent = {id = dg.box, ints = i.wall ~= 0 and
 					{wall = i.wall, along = i.along, side = i.side,
-						height = i.height} or
+						height = i.height, place = 0} or
 					{wall = 0, side = 0, x = i.x, z = i.z}}}}, done("box moved"))
 		end
 		return
@@ -930,6 +931,7 @@ local function add_box(fields, at_wall_only, onto)
 		ints.wall, ints.along, ints.side = wp.wall, st[1] and st[1].ints.along or
 				wp.along, wp.side
 		ints.height = free_height(st, height_for(ints.role, S.layout, wp.x, wp.z))
+		ints.place = nil
 	elseif at_wall_only then
 		doc().notice("A board goes on a wall: click one")
 		return
@@ -994,7 +996,7 @@ E.tools.ebox = {
 		local ints = add_box({role = e.role, surface = e.surface,
 				outlet = e.outlet, count = e.count, gangs = math.min(e.gangs,
 				el.CONTROLLERS[e.role] and el.CONTROLLERS[e.role].max or e.gangs), size_w = e.size_w,
-				size_h = e.size_h, size_d = e.size_d, mat = e.mat}, false, b)
+				size_h = e.size_h, size_d = e.size_d, mat = e.mat, place = e.place}, false, b)
 		if ints then
 			-- [FP_LIGHTS_ELEC] A ceiling box put under a lamp links it, and
 			-- goes to its middle
@@ -1025,7 +1027,7 @@ E.tools.ebox = {
 				(S.elec.surface == 1 and ", surface" or ", flush")
 		g.left = wp and "put a " .. what .. (stack_at(S.layout, wp.wall, wp.side,
 				wp.along)[1] and " in the stack" or "") .. " on wall " .. wp.wall or
-				"put a " .. what .. " on the ceiling here"
+				"put a " .. what .. " " .. el.PLACES[S.elec.place]:lower() .. " here"
 	end,
 }
 
@@ -1258,6 +1260,9 @@ function E.elec_toggle()
 		if IS_ELEC_TOOL[S.tool] then
 			E.set_tool("select")
 		end
+	elseif not S.tool then
+		-- (never without a tool in it, [FP_ELEC_SELECT_DEFAULT])
+		S.tool = "select"
 	end
 	S.dirty = true
 	refresh_panels()
@@ -1283,6 +1288,7 @@ for i = 0, #el.ROLE_NAMES do
 	end
 end
 local OUTLET_CHOICES = {{"Schuko", 0}, {"RJ45", 1}}
+local PLACE_CHOICES = {{el.PLACES[0], 0}, {el.PLACES[1], 1}, {el.PLACES[2], 2}}
 
 -- Lines of a long text, split at its commas to the panel's width
 local function wrapped(props, text, width)
@@ -1438,8 +1444,11 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		else
 			int_field(sel.id, "X mm", "x", i.x)
 			int_field(sel.id, "Z mm", "z", i.z)
-			panel.label(props, "On the ceiling, at " ..
-					el.box_height(d.ents, sel, geom) .. " mm")
+			-- [FP_ELEC_CRAWL] where it is, for its runs' lengths
+			dropdown(props, "Place", PLACE_CHOICES, i.place, function(v)
+				set(sel.id, {ints = {place = v}})
+			end)
+			panel.label(props, "At " .. el.box_height(d.ents, sel, geom) .. " mm")
 		end
 		-- Its cuboid in 3D: the size it is drawn at; a 0 typed its role's
 		local sw, sh, sd = el.box_size(sel)
@@ -1535,6 +1544,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				e.role, e.surface, e.outlet, e.count, e.gangs = i.role, i.surface,
 						i.outlet, i.count, i.gangs
 				e.size_w, e.size_h, e.size_d, e.mat = i.size_w, i.size_h, i.size_d, i.mat
+				e.place = i.wall == 0 and i.place or e.place
 				use_tool("ebox")
 			end)
 		end
@@ -1648,7 +1658,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 	end
 	if S.tool == "ebox" then
 		local e = S.elec
-		panel.label(props, "New boxes: click a wall, or the ceiling")
+		panel.label(props, "New boxes: click a wall, or off the walls")
 		panel.keep(function()
 			dropdown(props, "Role", ROLE_CHOICES, e.role, function(v)
 				e.role = v
@@ -1658,6 +1668,12 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				e.surface = 1 - e.surface
 				refresh_panels()
 			end)
+			if not WALL_ONLY[e.role] then
+				dropdown(props, "Off a wall", PLACE_CHOICES, e.place, function(v)
+					e.place = v
+					refresh_panels()
+				end)
+			end
 			if e.role == R.outlet then
 				dropdown(props, "Outlets", OUTLET_CHOICES, e.outlet, function(v)
 					e.outlet = v
@@ -1830,7 +1846,7 @@ function E.elec_window()
 	local pane = panel.top(w) ~= w
 	local top = panel.row(w)
 	local warnings = E.elec_derived().warnings
-	for _, p in ipairs({{"Circuits", "circuits"}, {"To buy", "buy"},
+	for _, p in ipairs({{"Circuits", "circuits"}, {"To buy", "buy"}, {"Signals", "signals"},
 			{"Warnings" .. (#warnings > 0 and " (" .. #warnings .. ")" or ""), "warnings"}}) do
 		panel.keep(function() return panel.button(top, p[1], function()
 			S.elec.page = p[2]
@@ -1859,6 +1875,30 @@ function E.elec_window()
 				b.minHeight = math.max(b.minHeight, t.height + 8)
 				return b
 			end)
+		end
+		return
+	end
+	if S.elec.page == "signals" then
+		-- The conductors' notation and every control group's letter (in
+		-- the View panel they stretched it past ~20 groups)
+		local der = E.elec_derived()
+		local lines = {"nT(A): n travellers of group A", "S(A): group A's switched live",
+			der.any_partial and "+PE: new on a run partly there already" or nil}
+		for _, t in ipairs(notation_more(der)) do
+			lines[#lines + 1] = t
+		end
+		local said = {}
+		for _, g in ipairs(der.groups) do
+			if not said[g.letter] then
+				said[g.letter] = true
+				lines[#lines + 1] = g.letter .. ": " .. g.name
+			end
+		end
+		if #der.groups == 0 then
+			lines[#lines + 1] = "No control groups"
+		end
+		for _, t in ipairs(lines) do
+			panel.label(w, pane and pane_lines(t) or t)
 		end
 		return
 	end
@@ -2047,23 +2087,6 @@ function E.elec_view_panel(w)
 		end)
 	end
 	panel.view_only = false
-	if el.bit(st.el_labels, 1) then
-		panel.label(w, "nT(A): n travellers of group A")
-		panel.label(w, "S(A): group A's switched live")
-		if E.elec_derived().any_partial then
-			panel.label(w, "+PE: new on a run partly there already")
-		end
-		for _, t in ipairs(notation_more(E.elec_derived())) do
-			panel.label(w, t)
-		end
-		local said = {}
-		for _, g in ipairs(E.elec_derived().groups) do
-			if circuit_shown(doc().ents[g.circuit]) and not said[g.letter] then
-				said[g.letter] = true
-				panel.label(w, g.letter .. ": " .. g.name)
-			end
-		end
-	end
 end
 
 --
@@ -3609,6 +3632,21 @@ local SIDE_RUNS = {{1, "Main board", "J1", 2}, {1, "J1", "Lamp 2", 2, {}, nil, {
 	{1, "Lamp 2", "A low", 2}, {1, "A low", "A high", 2},
 	{2, "Lamp 4", "B low", 2}, {2, "B low", "B high", 2}}
 
+-- The attic's and the crawl space's case (electrical_crawl_check): on to
+-- a lamp through a ceiling box (Attic), on to an outlet through a ceiling
+-- junction (Crawl) by the floor's cavity, one circuit in conduit
+local CRAWL_BOXES = {
+	{"Main board", R.board, 1000, 0, 1000, 1000, 1500, {surface = 1, fuse = 25}},
+	{"Attic", R.ceiling, 2000, 2000},
+	{"Lamp", R.ceiling, 4000, 2000},
+	{"O1", R.outlet, 6000, 2000, 5000, 2000, 300},
+	{"Crawl", R.junction, 4000, 5000},
+	{"O2", R.outlet, 0, 5000, 1000, 5000, 300},
+}
+local CRAWL_CIRCUITS = {{1, "Mixed", {conduit = 1}}}
+local CRAWL_RUNS = {{1, "Main board", "Attic", 2}, {1, "Attic", "Lamp", 2},
+	{1, "Main board", "O1", 2}, {1, "O1", "Crawl", 1}, {1, "Crawl", "O2", 1}}
+
 local function build_case(boxes, controls, cs, runs, sets, tag)
 	local ops, ph = {}, {}
 	local function box(n)
@@ -3861,6 +3899,40 @@ end
 local function ctl_command(cmd, arg)
 	if cmd == "ctlcase" then
 		build_case(CTL_BOXES, {}, CTL_CIRCUITS, CTL_RUNS, {}, "ctlcase")
+	elseif cmd == "crawlcase" then
+		-- (the floor's cavity open, for the runs through it)
+		send({{op = "set", ent = {id = S.layout, ints = {cavity_floor = 1}}}})
+		build_case(CRAWL_BOXES, {}, CRAWL_CIRCUITS, CRAWL_RUNS, {}, "crawlcase")
+	elseif cmd == "boxset" then
+		-- A box's field by its name: "boxset Crawl place 2"
+		local n, k, v = arg:match("^(%S+) (%S+) (%-?%d+)$")
+		send({{op = "set", ent = {id = by_name(n).id, ints = {[k] = tonumber(v)}}}},
+				done("boxset " .. arg))
+	elseif cmd == "crawl" then
+		-- Each run's length, each line to buy, each box off the walls'
+		-- place, height and cuboid's bottom and top
+		local d, der, lines = doc(), E.elec_derived(), {}
+		for id, r in pairs(der.runs) do
+			local e = d.ents[id]
+			lines[#lines + 1] = string.format("run %s-%s: %d mm", el.box_name(d.ents, e.ints.a),
+					el.box_name(d.ents, e.ints.b), math.floor(r.len + 0.5))
+		end
+		for _, r in ipairs(el.listing(d.ents, geom, der)) do
+			lines[#lines + 1] = "buy " .. r.kind .. " " .. r.item .. ": " .. r.qty .. " " .. r.unit
+		end
+		for _, b in ipairs(d.of_type("ebox")) do
+			if b.ints.wall == 0 then
+				local s = el.box_solid(d.ents, b, geom)
+				lines[#lines + 1] = string.format("box %s: role %d place %d, height %d, cuboid %d %d",
+						el.box_name(d.ents, b.id), b.ints.role, b.ints.place,
+						el.box_height(d.ents, b, geom), math.floor(s.y - s.hy + 0.5),
+						math.floor(s.y + s.hy + 0.5))
+			end
+		end
+		table.sort(lines)
+		for _, l in ipairs(lines) do
+			log:info("fp elec crawl " .. arg .. ": " .. l)
+		end
 	elseif cmd == "ctl" then
 		-- A stage's controls, as the Controls tool and panel set them
 		local ops = {}
@@ -4478,6 +4550,23 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			E.elec_toggle()
 		end
 		log:info("fp elec electrical " .. arg)
+	elseif cmd == "shown" then
+		-- How many shown texts of the UI have this in them: "shown tag text"
+		local tag, text = arg:match("^(%S+) (.*)$")
+		local n = 0
+		local function walk(u)
+			if not (u and u.visible) then
+				return
+			end
+			if u:GetTypeName() == "Text" and u.text:find(text, 1, true) then
+				n = n + 1
+			end
+			for k = 0, u:GetNumChildren() - 1 do
+				walk(u:GetChild(k))
+			end
+		end
+		walk(magic.ui.root)
+		log:info("fp elec shown " .. tag .. ": " .. text .. " = " .. n)
 	elseif cmd == "windows" then
 		log:info("fp elec windows: layouts " .. tostring(E.place.win ~= nil) ..
 				", circuits " .. tostring(E.elec_win ~= nil))

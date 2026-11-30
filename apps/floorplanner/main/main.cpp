@@ -464,6 +464,8 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"size_d", 0, 5000, 0},
 		{"mat", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"exist", 0, 1, 0},
+		// Off the walls: 0 on the ceiling, 1 in the attic, 2 in the crawl space
+		{"place", 0, 2, 0},
 	}, {
 		{"name", ""},              // a board's, an equipment box's label
 	}, []{
@@ -1685,6 +1687,8 @@ struct Plan
 					e.ints.at("along") < 0 || e.ints.at("along") > len)
 				return "The box is not on its wall";
 		}
+		if(wall && e.ints.at("place") != 0)
+			return "A box in the attic or the crawl space is off the walls";
 		// (an existing one is where it is, cavity or not)
 		if(e.ints.at("surface") == 0 && e.ints.at("exist") == 0){
 			if(wall && m_ents[wall].ints.at("cavity") != 1)
@@ -1692,7 +1696,8 @@ struct Plan
 						itos(wall)+" has none: make it a surface box";
 			double x, z;
 			box_xz(e, x, z);
-			if(!wall && !cavity_at(e.ints.at("layout"), x, z, "cavity_ceiling"))
+			if(!wall && e.ints.at("place") == 0 &&
+					!cavity_at(e.ints.at("layout"), x, z, "cavity_ceiling"))
 				return "A flush box needs an installable cavity, and the "
 						"ceiling here has none: make it a surface box";
 		}
@@ -5199,7 +5204,8 @@ struct Module: public interface::Module
 				"id, along = from its a end, sill; a lamp is a box of a lamp "
 				"material), palette (a material: kind 4 is a lamp), ebox (an "
 				"electrical box: on a wall's side 0 left / 1 right of a->b at "
-				"along and height, or wall 0 on the ceiling at x, z; role 0 "
+				"along and height, or wall 0 off the walls at x, z, place 0 on "
+				"the ceiling, 1 in the attic, 2 in the crawl space; role 0 "
 				"junction, 1 switch, 2 outlet, 3 device, 4 ceiling, 5 equipment, "
 				"6 board, 7 thermostat, 8 cabinet; lists.controls1..24: the "
 				"loads each switch gang controls; a ceiling box's lists.lamps: "

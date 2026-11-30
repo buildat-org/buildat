@@ -186,12 +186,23 @@ function M.stacked(a, b)
 			i.layout == j.layout and math.abs(i.along - j.along) <= M.STACK_MM
 end
 
+-- **A box off the walls** ([FP_ELEC_CRAWL]) is on the ceiling, in the
+-- attic or in the crawl space (`place` 0, 1, 2): its height, so its runs'
+-- lengths, through the ceiling up or through the floor down.
+-- simplified: one depth for every plan: the attic box on top of a 300 mm
+-- ceiling structure, the crawl space one under a 300 mm floor structure;
+-- a plan setting each if real plans need others
+M.PLACES = {[0] = "On the ceiling", "In the attic", "In the crawl space"}
+M.ATTIC_MM, M.CRAWL_MM = 300, 300
 function M.box_height(ents, b, geom, c)
 	if b.ints.wall ~= 0 then
 		return b.ints.height
+	elseif b.ints.place == 2 then
+		return -M.CRAWL_MM
 	end
 	local x, z = M.box_xz(ents, b, geom)
-	return M.ceiling_at(ents, b.ints.layout, x, z, geom, c)
+	return M.ceiling_at(ents, b.ints.layout, x, z, geom, c) +
+			(b.ints.place == 1 and M.ATTIC_MM or 0)
 end
 
 -- **A box's cuboid in 3D** (a tester: "boxes with no details on them,
@@ -218,7 +229,8 @@ end
 -- degrees about the vertical, half sizes (hx, hy, hz) in that frame; the
 -- front face's middle (fx, fy, fz), its normal (nx, ny, nz) and size (fw
 -- by fh). A wall box's back on the wall's face, its middle at its height;
--- a ceiling box's top on the ceiling.
+-- a ceiling box's top on the ceiling (an attic one's bottom over it, a
+-- crawl space one's top under the floor, box_height).
 function M.box_solid(ents, b, geom, c)
 	local w, h, d = M.box_size(b)
 	local x, z = M.box_xz(ents, b, geom)
@@ -234,7 +246,8 @@ function M.box_solid(ents, b, geom, c)
 		s.yaw = math.deg(math.atan2(-f.uz, f.ux))
 		s.hx, s.hy, s.hz = w / 2, h / 2, d / 2
 	else
-		s.nx, s.ny, s.nz = 0, -1, 0
+		-- (an attic one's bottom on the ceiling structure, facing up)
+		s.nx, s.ny, s.nz = 0, b.ints.place == 1 and 1 or -1, 0
 		s.yaw, s.hx, s.hy, s.hz = 0, w / 2, d / 2, h / 2
 	end
 	s.x, s.y, s.z = x + s.nx * d / 2, y + s.ny * d / 2, z + s.nz * d / 2
