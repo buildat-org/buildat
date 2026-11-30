@@ -5,7 +5,8 @@
 # [FP_ELEC_LOOP_ASK] A run drawn with the Run tool that would make a loop
 # asks: the twins' case's circuit 1 (board - J1 - J2 - Lamp A), a second
 # J2 - J1 drawn: "Delete the other run" or "Don't add"; Don't add, a press
-# off the dialog and Esc each leave the runs as they were; Delete the
+# off the dialog, Esc and Enter (Don't add the default) each leave the
+# runs as they were; Delete the
 # other run puts the new one in its place, one undo back. Lamp A - J1 (two
 # runs on the loop): a button each. [FP_ELEC_NOFUSE] The listing's CSV has
 # no Fuse line. A shot of each dialog (KEEP_TMP=1 keeps them).
@@ -57,6 +58,9 @@ C
 	echo "keypress Escape"; echo "frames 5"; echo "sync 5000"
 	echo "event fp_elec twins esc"
 	ask 1000 450 400 450 "$q"
+	echo "keypress Return"; echo "frames 5"; echo "sync 5000"
+	echo "event fp_elec twins enter"
+	ask 1000 450 400 450 "$q"
 	echo 'click Button "Delete the other run"'
 	echo "wait_log 5000 fp elec: run drawn done"; echo "sync 5000"
 	echo "event fp_elec twins deleted"
@@ -83,18 +87,18 @@ def runs(tag):
 	return sorted(re.findall(r"fp elec twins %s: (.+?) \|" % tag, log))
 before = runs("before")
 assert len(before) == 8 and "J1-J2 c1" in before, before
-for tag in ("dont", "outside", "esc", "two", "undone"):
+for tag in ("dont", "outside", "esc", "enter", "two", "undone"):
 	assert runs(tag) == before, (tag, runs(tag), before)
 deleted = runs("deleted")
 assert deleted == sorted([r for r in before if r != "J1-J2 c1"] + ["J2-J1 c1"]), deleted
 # The buttons: the user's two with one run on the loop, a run each with two
 asks = re.findall(r"Asked: [^|\n]*\| ([^\n]*)", log)
 one = "Delete the other run; Don't add"
-assert asks == [one] * 4 + ["Delete the run J1 - J2; Delete the run J2 - Lamp A; Don't add"], asks
+assert asks == [one] * 5 + ["Delete the run J1 - J2; Delete the run J2 - Lamp A; Don't add"], asks
 csv = open(sys.argv[2]).read()
 assert csv.startswith("kind,") and "\nFuse," not in csv, csv
-print("dialogs %d; runs kept by Don't add, a press off, Esc; deleted %s; undone" %
+print("dialogs %d; runs kept by Don't add, a press off, Esc, Enter; deleted %s; undone" %
 		(len(asks), deleted))
 PY
-echo "PASS: a loop asks; Don't add, off and Esc keep the runs; Delete the other run in one undo step; no Fuse line"
+echo "PASS: a loop asks; Don't add, off, Esc and Enter keep the runs; Delete the other run in one undo step; no Fuse line"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/one.png $t/two.png"; fi

@@ -1053,7 +1053,8 @@ E.tools.erun = {
 				send(ops, keep and done("run drawn") or placed("run drawn", "erun", ph))
 			end
 			-- [FP_ELEC_LOOP_ASK] A loop in a power circuit (main.cpp refuses
-			-- it): asked which run on it goes, a button each; none, nothing
+			-- it): asked which run on it goes, a button each; none, nothing,
+			-- Enter's too
 			-- simplified: the first 6 from the new run's end; a longer loop's
 			-- others deleted by hand first
 			local loop = c.ints.kind == 0 and el.loop_path(doc().ents, c.id, dr.a, b.id)
@@ -1073,7 +1074,7 @@ E.tools.erun = {
 						" would make a loop in circuit " .. c.ints.number,
 						{"A circuit's runs are a tree: " .. (one and "there is a run " ..
 						"between these boxes already" or #loop .. " runs join these " ..
-						"boxes already") .. "."}, buttons)
+						"boxes already") .. "."}, buttons, #buttons)
 			else
 				add()
 			end

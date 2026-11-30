@@ -758,8 +758,10 @@ do
 	M.open_pause = function() open_pause() end
 	-- **A question** ([FP_ELEC_LOOP_ASK]): a page of the menu's window with
 	-- lines of text and buttons {label, fn}; a button closes it and does
-	-- its fn, and what closes the menu (Esc, a press off it) answers none
-	M.ask = function(title, lines, buttons)
+	-- its fn, and what closes the menu (Esc, a press off it) answers none.
+	-- Enter presses buttons[default] (the keyboard page keeps a focus
+	-- given), the first when nil
+	M.ask = function(title, lines, buttons, default)
 		S.pause_page, S.paused = "ask", true
 		S.press, S.drag = nil, nil
 		update_capture()
@@ -768,11 +770,14 @@ do
 			panel.label(w, l)
 		end
 		local labels = {}
-		for _, b in ipairs(buttons) do
-			panel.button(w, b[1], function()
+		for i, b in ipairs(buttons) do
+			local e = panel.button(w, b[1], function()
 				close_pause()
 				b[2]()
 			end)
+			if i == default then
+				e:SetFocus(true)
+			end
 			labels[#labels + 1] = b[1]
 		end
 		-- What a check waits for
