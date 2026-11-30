@@ -4884,11 +4884,9 @@ namespace kit {
 		if(taken)
 			for(auto &o : m_peers)
 				if(o.second.name == p.name)
-					network::access(m_server, [&](network::Interface *in){
-						in->send(o.first, "kit:warning", "Voxel type "+name+
-								" version "+itos(version)+" is drawn so at the "
-								"next start");
-					});
+					network::send(m_server, o.first, "kit:warning", "Voxel type "+name+
+							" version "+itos(version)+" is drawn so at the "
+							"next start");
 		send_state_all();
 	}
 
@@ -4898,9 +4896,7 @@ namespace kit {
 		auto refuse = [&](const ss_ &why){
 			if(peer_logs(peer))
 				log_i(MODULE, "A texture by peer %zu refused: %s", peer, cs(why));
-			network::access(m_server, [&](network::Interface *inetwork){
-				inetwork->send(peer, "kit:edit_refused", "texture: "+why);
-			});
+			network::send(m_server, peer, "kit:edit_refused", "texture: "+why);
 		};
 		auto pi = m_peers.find(peer);
 		if(!m_hosted || pi == m_peers.end() || !pi->second.editing ||
@@ -4913,9 +4909,7 @@ namespace kit {
 		log_i(MODULE, "%s uploaded texture %s", cs(pi->second.name), cs(name));
 		// The state first: the answer's name is in its textures
 		send_state_all();
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:texture", name);
-		});
+		network::send(m_server, peer, "kit:texture", name);
 	}
 
 	// A texture's PNG checked, decoded and saved again as a PNG (a client
@@ -5453,9 +5447,7 @@ namespace kit {
 		if(ok || peer_logs(peer))
 			log_i(MODULE, "A type %s (%s) by peer %zu %s%s", cs(op.empty() ? "?" :
 					op), cs(name), peer, ok ? "done" : "refused: ", cs(ok ? "" : why));
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:type", a.stringify());
-		});
+		network::send(m_server, peer, "kit:type", a.stringify());
 	}
 
 	// ---- Packages ([KIT] stage 5): api.h says what one is
@@ -5504,9 +5496,7 @@ namespace kit {
 			json::Value a = json::object();
 			a.set("ok", ok);
 			a.set(ok ? "what" : "why", s);
-			network::access(m_server, [&](network::Interface *inetwork){
-				inetwork->send(peer, "kit:package", a.stringify());
-			});
+			network::send(m_server, peer, "kit:package", a.stringify());
 		};
 		auto pi = m_peers.find(peer);
 		if(!m_hosted || pi == m_peers.end() || !pi->second.editing ||
@@ -6030,9 +6020,7 @@ namespace kit {
 			j.set("people", people);
 			j.set("log", rows);
 		}
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:publishing", j.stringify());
-		});
+		network::send(m_server, peer, "kit:publishing", j.stringify());
 	}
 
 	// "kit:publishing" {"op"}: "get" the form's or page's (as
@@ -6115,9 +6103,7 @@ namespace kit {
 						cs(op.substr(0, 32)), cs(by), cs(why));
 			json::Value a = json::object();
 			a.set("why", why);
-			network::access(m_server, [&](network::Interface *inetwork){
-				inetwork->send(peer, "kit:publishing_refused", a.stringify());
-			});
+			network::send(m_server, peer, "kit:publishing_refused", a.stringify());
 			// (the page again after an admin's or a builder's refusal; a
 			// player who is neither gets none)
 			if(op == "get" || (!admin && !can_edit(peer)))
@@ -6250,9 +6236,7 @@ namespace kit {
 		if(w.empty())
 			return;
 		log_i(MODULE, "%s publishes with the own key: %s", cs(p.name), cs(w));
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:warning", w);
-		});
+		network::send(m_server, peer, "kit:warning", w);
 	}
 
 	// {"op": "server_publish", "what": "scene", "project" or "prefabs",
@@ -6455,9 +6439,7 @@ namespace kit {
 			return mcp_answer(peer, text, failed);
 		if(!m_peers.count(peer) || agent_of(peer))
 			return;
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, packet, a.stringify());
-		});
+		network::send(m_server, peer, packet, a.stringify());
 	}
 
 	// A listed Aitta's list, its releases of a kind the newest each
@@ -6686,9 +6668,7 @@ namespace kit {
 					if(!w.empty())
 						s.set("why", w);
 					if(!agent_of(peer) && m_peers.count(peer))
-						network::access(m_server, [&](network::Interface *inetwork){
-							inetwork->send(peer, "kit:scene", s.stringify());
-						});
+						network::send(m_server, peer, "kit:scene", s.stringify());
 				} else if(w.empty()){
 					SessionScope sc(*this, session_of_peer(peer));
 					for(auto &g : got){
@@ -7391,9 +7371,7 @@ namespace kit {
 			log_i(MODULE, "A try of entity %s's %s emitted %s", cs(itos(r.entity)),
 					cs(r.args.at(0u).stringify()), cs(tried_out.stringify().
 					substr(0, 200)));
-			network::access(m_server, [&](network::Interface *inetwork){
-				inetwork->send(r.tried - 1, "kit:tried", a.stringify());
-			});
+			network::send(m_server, r.tried - 1, "kit:tried", a.stringify());
 		}
 		// The provider's state, changed by the inventory calls of this run
 		Instance *pv_ = provider_for(aid, inv_id, inv_comp);

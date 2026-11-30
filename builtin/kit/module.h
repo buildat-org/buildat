@@ -3367,9 +3367,7 @@ struct Module: public interface::Module, public Interface
 	// A line shown to a peer ("kit:warning", a notification)
 	void tell(size_t peer, const ss_ &text)
 	{
-		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:warning", text);
-		});
+		network::send(m_server, peer, "kit:warning", text);
 	}
 	void hm_sections_tick();
 	World *hm_world_of(voxelworld::Instance *w);
