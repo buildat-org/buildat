@@ -885,6 +885,16 @@ struct Module: public interface::Module, public Interface
 
 	sv_<SaveInfo> list()
 	{
+		return list(true);
+	}
+
+	sv_<SaveInfo> list_unsized()
+	{
+		return list(false);
+	}
+
+	sv_<SaveInfo> list(bool sizes)
+	{
 		sv_<SaveInfo> result;
 		for(const interface::fs::Node &n :
 				interface::fs::list_directory(m_saves_path)){
@@ -896,6 +906,10 @@ struct Module: public interface::Module, public Interface
 			SaveInfo info;
 			info.name = n.name;
 			info.modified_us = file_modified_us(db);
+			if(!sizes){
+				result.push_back(info);
+				continue;
+			}
 			const ss_ path = m_saves_path+"/"+n.name;
 			info.bytes = (int64_t)interface::fs::directory_tree_size(path);
 			for(const up_<CSave> &save : m_open)

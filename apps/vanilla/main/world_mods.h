@@ -12,7 +12,7 @@ static sv_<ss_> worlds_with_txp(interface::Server *server, const ss_ &name)
 	sv_<ss_> out;
 	sv_<storage::SaveInfo> infos;
 	storage::access(server, [&](storage::Interface *istorage){
-		infos = istorage->list();
+		infos = istorage->list_unsized();
 	});
 	for(const storage::SaveInfo &info : infos){
 		ss_ path;
@@ -109,7 +109,7 @@ static sv_<ss_> worlds_enabling(interface::Server *server, const ss_ &mod)
 	sv_<ss_> out;
 	sv_<storage::SaveInfo> infos;
 	storage::access(server, [&](storage::Interface *istorage){
-		infos = istorage->list();
+		infos = istorage->list_unsized();
 	});
 	for(const storage::SaveInfo &info : infos){
 		ss_ path;

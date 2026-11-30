@@ -2121,7 +2121,7 @@ struct Module: public interface::Module
 		m_launch_plan = launch_param("save");
 		// Backups opened to look at when the server last stopped
 		storage::access(m_server, [&](storage::Interface *istorage){
-			for(const storage::SaveInfo &i : istorage->list())
+			for(const storage::SaveInfo &i : istorage->list_unsized())
 				if(i.name.compare(0, 8, "_backup-") == 0)
 					istorage->remove(i.name);
 			m_groups_save = istorage->open("_groups");
@@ -2285,7 +2285,7 @@ struct Module: public interface::Module
 	{
 		sv_<ss_> names;
 		storage::access(m_server, [&](storage::Interface *istorage){
-			for(const storage::SaveInfo &i : istorage->list()){
+			for(const storage::SaveInfo &i : istorage->list_unsized()){
 				if(!valid_plan_name(i.name))
 					continue;
 				names.push_back(i.name);
@@ -2295,6 +2295,11 @@ struct Module: public interface::Module
 		});
 		std::sort(names.begin(), names.end(), name_less);
 		return names;
+	}
+	bool plan_exists(const ss_ &name)
+	{
+		const sv_<ss_> names = plan_names();
+		return std::find(names.begin(), names.end(), name) != names.end();
 	}
 
 	// Who a plan is whose ([FP_PLANS] 2): read from the plan's store, which
@@ -2611,9 +2616,7 @@ struct Module: public interface::Module
 		const ss_ user = it->second.name;
 		if(!keeps_favourites(user))
 			return;
-		const sv_<ss_> names = plan_names();
-		if(std::find(names.begin(), names.end(), name) == names.end() ||
-				role_in(plan_meta(name), user).empty())
+		if(!plan_exists(name) || role_in(plan_meta(name), user).empty())
 			return;
 		set_<ss_> favs = favourites(user);
 		const bool on = !favs.erase(name);
@@ -2769,9 +2772,7 @@ struct Module: public interface::Module
 		if(!valid_plan_name(req.name))
 			return refuse("A plan's name is 1 to 40 letters, digits, _ or -, "
 					"and cannot start with _");
-		bool exists = false;
-		for(const ss_ &n : plan_names())
-			exists |= n == req.name;
+		const bool exists = plan_exists(req.name);
 		if(req.create && (exists || name_taken(req.name)))
 			return refuse("There is a plan called "+req.name+" already");
 		if(!req.create && !exists)
@@ -3011,10 +3012,8 @@ struct Module: public interface::Module
 		} else if(r.cmd == "here" || r.cmd == "import"){
 			Plan *from = plan;
 			if(r.cmd == "import"){
-				bool exists = false;
-				for(const ss_ &n : plan_names())
-					exists |= n == r.arg;
-				if(!exists || role_in(plan_meta(r.arg), user).empty())
+				if(!plan_exists(r.arg) ||
+						role_in(plan_meta(r.arg), user).empty())
 					return refuse("No plan called "+r.arg+" is open to you");
 				from = open_plan(r.arg, false);
 				if(!from)
@@ -4983,10 +4982,7 @@ struct Module: public interface::Module
 			const json::Value &args, ss_ &role, ss_ &why)
 	{
 		const ss_ name = json::jstr(args, "plan");
-		bool exists = false;
-		if(valid_plan_name(name))
-			for(const ss_ &n : plan_names())
-				exists |= n == name;
+		const bool exists = valid_plan_name(name) && plan_exists(name);
 		// The Host's reach to every plan only by an admin token
 		role = exists ? role_in(plan_meta(name), at.name,
 				at.scope == "admin") : "";
