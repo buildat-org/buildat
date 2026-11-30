@@ -1805,9 +1805,11 @@ local function build_layout(seen_voxels, wells)
 	-- and material (electrical.lua's box_solid), Electrical on or off; in
 	-- 3D only, as the doors' parts (the plan view draws their symbols)
 	local el = E.electrical
+	local ceil
 	for _, b in ipairs(el and of_type("ebox") or {}) do
 		if b.ints.layout == S.view_layout then
-			local s = el.box_solid(E.doc.ents, b, geom)
+			ceil = ceil or el.ceilings(E.doc.ents)
+			local s = el.box_solid(E.doc.ents, b, geom, ceil)
 			local g, node = geometry(P.pieces)
 			node.position = magic.Vector3(W(s.x), W(s.y), W(s.z))
 			node.rotation = magic.Quaternion(0, s.yaw, 0)
