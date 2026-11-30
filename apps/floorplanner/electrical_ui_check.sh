@@ -16,7 +16,11 @@
 # the run then drawn has them; on SW W the Box tool with a two-gang
 # switch's settings, and the box then placed is one; Run, Controls and
 # Board picked with something selected show their panels; the Board
-# tool's click moves the board and selects it. The labels: none enabled
+# tool's click moves the board and selects it. Never without a tool in
+# Electrical ([FP_ELEC_SELECT_DEFAULT]): Select on after a tool's own
+# button again (Run, Wall, Select), Esc, a Run chain ended and Esc, and on
+# turning the view on with no tool; off the view, no tool as before. The
+# labels: none enabled
 # in 3D or with the view off. A shot of the wall sides (KEEP_TMP=1 keeps
 # it).
 #   apps/floorplanner/electrical_ui_check.sh
@@ -112,6 +116,24 @@ C
 	click_at 681 450; probe link_sw
 	echo 'click Button "Board"'; probe board_picked
 	click_at 655 600; placed "board moved"; probe board_moved
+	# **Never without a tool** ([FP_ELEC_SELECT_DEFAULT]): Run's own
+	# button again, Esc in Box, Wall's button again, Select's again: Select
+	# on after each; a chain of the Run tool's (SW W to the new switch box
+	# at z 3000, y 150) ended by Esc, the tool kept, Esc again: Select; with
+	# the view off, Wall's button again: no tool, as before
+	echo "event fp_elec view 500 2000 3000 select"; echo "frames 5"
+	echo 'click Button "Run"'; echo "frames 3"; echo 'click Button "Run"'; probe off_button
+	echo 'click Button "Box"'; echo "frames 3"; echo "keypress Escape"; probe off_esc
+	echo 'click Button "Wall (B)"'; echo "frames 3"; echo 'click Button "Wall (B)"'; probe off_wall
+	echo 'click Button "Select (V)"'; probe off_select
+	echo 'click Button "Run"'; echo "frames 3"
+	echo 'click Button "Keep adding, chained"'; echo "frames 3"
+	click_at 681 450; echo "frames 3"; click_at 681 150; placed "run drawn"; probe chained
+	echo "keypress Escape"; probe chain_esc
+	echo "keypress Escape"; probe chain_off
+	echo "event fp_elec electrical 0"; echo "frames 3"
+	echo 'click Button "Wall (B)"'; echo "frames 3"; echo 'click Button "Wall (B)"'; probe outside
+	echo "event fp_elec electrical 1"; probe outside_on
 	cat <<C
 event fp_elec where board
 event fp_elec view 3000 3500 9000 select
@@ -194,10 +216,22 @@ want = {
 	"link_sw": "elink, sel SW W [1 0 0 1 2]; panel add another",
 	"board_picked": "eboard, sel none; panel board tool",
 	"board_moved": "select, sel Main board [",
+	"off_button": "select, sel none",
+	"off_esc": "select, sel none",
+	"off_wall": "select, sel none",
+	"off_select": "select, sel none",
+	"chained": "erun, sel none",
+	"chain_esc": "erun, sel none",
+	"chain_off": "select, sel none",
+	"outside": "nil, sel none",
+	"outside_on": "select, sel none",
 }
 for tag, w in want.items():
 	got = tool(tag)
 	assert got.startswith(w), (tag, got, w)
+# The chain: on from the new switch box; Esc ended it
+assert re.search(r"fp elec draw chained: chain from switch box \d+,", log), tool("chained")
+assert one(r"fp elec draw chain_esc: ([^,]*),") == "none"
 # The tools' settings: Add another like this copied them
 assert "run [3 4]" in tool("run_another"), tool("run_another")
 assert "new box [1 0 0 1 2]" in tool("sw_another"), tool("sw_another")

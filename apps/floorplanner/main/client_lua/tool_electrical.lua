@@ -1258,6 +1258,9 @@ function E.elec_toggle()
 		if IS_ELEC_TOOL[S.tool] then
 			E.set_tool("select")
 		end
+	elseif not S.tool then
+		-- (never without a tool in it, [FP_ELEC_SELECT_DEFAULT])
+		S.tool = "select"
 	end
 	S.dirty = true
 	refresh_panels()

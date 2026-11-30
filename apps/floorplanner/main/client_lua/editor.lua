@@ -2966,7 +2966,9 @@ end
 
 local function set_tool(t, toggle)
 	if toggle and t == S.tool then
-		S.tool = nil
+		-- Electrical mode never without a tool ([FP_ELEC_SELECT_DEFAULT]):
+		-- Select comes on (Select's own toggle a fresh Select)
+		S.tool = S.electrical and "select" or nil
 		S.draw, S.corners, S.drag = nil, nil, nil
 		clear_tools()
 		S.sel, S.sel_face, S.primary, S.nodes = {}, {}, nil, {}
