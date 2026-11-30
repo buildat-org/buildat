@@ -38,7 +38,9 @@
 #      another's sign-in goes on; tokenless MCP probes not counted against
 #      a network, bad tokens counted;
 #   6. reader's Starport ID (Chrome, the Starport's own window): the code,
-#      the client by HTTP Basic, MCP; reader banned by boss's admin script
+#      the client by HTTP Basic, MCP; its tool call refused (no builder)
+#      with no agent made; made a builder, its agent; reader banned by
+#      boss's admin script
 #      (a native client): the grant's MCP call and refresh refused, its
 #      agent gone; unbanned;
 #   7. reader's client again: My account, Connect an agent... lists the
@@ -366,6 +368,10 @@ def projects(tok, answered):
     text = r["content"][0]["text"]
     assert r["isError"] != answered and (answered or "an admin's" in text), text
     return text
+def get_state(tok):
+    s, b, h = mcp(tok, "tools/call", {"name": "get_state", "arguments": {}}, 5)
+    assert s == 200, (s, b)
+    return json.loads(b)["result"]
 
 if phase == "a":
     # 1. Discovery, as MCP's spec has a client do it
@@ -669,14 +675,24 @@ if phase == "a":
     s, j = token(code, basic)
     assert s == 200 and j["scope"] == "builder", j
     n = mcp_works(j["access_token"])
-    # A call: reader's agent is here (its ban below sends it off)
-    s, b, h = mcp(j["access_token"], "tools/call", {"name": "get_state",
-            "arguments": {}}, 5)
-    assert s == 200 and "result" in json.loads(b), (s, b)
+    # A call: reader is no builder yet, so refused before Kit makes its
+    # agent (security run 8 F4): no "reader's agent ... is here"
+    r = get_state(j["access_token"])
+    assert r["isError"] and "reader is not a builder" in \
+            r["content"][0]["text"], r
+    assert not re.search(r"reader's agent \(.*\) is here",
+            open(T + "/wb.log", errors="replace").read())
     state.update(access=j["access_token"], refresh=j["refresh_token"],
             basic=basic)
     ok("reader's Starport ID in the Starport's window: the code, the client "
-            "by HTTP Basic, MCP (%d tools)" % n)
+            "by HTTP Basic, MCP (%d tools); a non-builder's call refused, no "
+            "agent made" % n)
+elif phase == "builder":
+    # reader made a builder: its call answered, its agent here (its ban
+    # below sends it off)
+    r = get_state(state["access"])
+    assert not r["isError"], r
+    ok("reader a builder: its call answered")
 elif phase == "ban":
     # 6b. reader banned (boss's admin script): its grant's MCP call and its
     # refresh refused, the grant kept for the unban
@@ -778,6 +794,11 @@ priv carl builder" "admin result: carl is a builder" || fail "boss's add ($t/add
 grep -aq "admin result: carl is a builder" "$t/add1.log" ||
 	fail "boss's add: $(grep -a 'admin result\|refused' "$t/add1.log" | head -2)"
 python3 "$t/oauth.py" a "http://127.0.0.1:$WB" "$t" || fail "the OAuth client ($t/wb.log)"
+admin priv1 "priv reader builder" "admin result: reader is a builder" ||
+	fail "boss's priv ($t/priv1.log)"
+python3 "$t/oauth.py" builder "http://127.0.0.1:$WB" "$t" || fail "reader as a builder ($t/wb.log)"
+grep -aqE "reader's agent \(.*\) is here" "$t/wb.log" ||
+	fail "no agent for reader as a builder ($t/wb.log)"
 
 # 6b. A ban stops a grant: boss bans reader by an admin script, the grant's
 # MCP call and refresh refused and its agent gone; then unbanned

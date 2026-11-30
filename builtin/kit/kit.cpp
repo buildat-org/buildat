@@ -7734,17 +7734,28 @@ namespace kit {
 		if(pi == m_peers.end())
 			return false;
 		// [KIT_AGENTS] an agent's: its account's (an admin token or not)
-		const Agent *ag = agent_of(peer);
-		auto o = m_rights.find(ag ? ag->account : pi->second.name);
+		if(const Agent *ag = agent_of(peer))
+			return can_edit_account(ag->account);
+		auto o = m_rights.find(pi->second.name);
 		if(o != m_rights.end())
 			return o->second;
 		bool admin = false;
 		const ss_ name = account_of(peer, &admin);
-		if(ag && m_server->has_module("accounts"))
-			accounts::access(m_server, [&](accounts::Interface *i){
-				admin = i->is_admin(name);
-			});
 		return admin || is_builder(name);
+	}
+
+	// By the account alone: an agent's, checked before it has a peer
+	bool Module::can_edit_account(const ss_ &account)
+	{
+		auto o = m_rights.find(account);
+		if(o != m_rights.end())
+			return o->second;
+		bool admin = false;
+		if(m_server->has_module("accounts"))
+			accounts::access(m_server, [&](accounts::Interface *i){
+				admin = i->is_admin(account);
+			});
+		return admin || is_builder(account);
 	}
 
 	// An editor who lost the rights leaves edit mode; the admins' lists

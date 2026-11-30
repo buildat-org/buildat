@@ -2104,11 +2104,12 @@ namespace kit {
 		failed = true;
 		if(!m_hosted)
 			return not_hosted_text();
+		// Before agent_peer(): a refused token makes no peer
+		if(!can_edit_account(at.name))
+			return "No edit rights here: "+at.name+" is not a builder";
 		const size_t peer = agent_peer(at);
 		if(!peer)
 			return "This server runs no agents";
-		if(!can_edit(peer))
-			return "No edit rights here: "+at.name+" is not a builder";
 		const ss_ op = t.op;
 		const json::Value a = args.is_object() ? args : json::object();
 		// [KIT_AGENT_NEXT_1] 2: a draft made or left at the top; the rest in

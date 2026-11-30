@@ -5280,6 +5280,7 @@ struct Module: public interface::Module, public Interface
 		return can_edit_u(peer);
 	}
 	bool can_edit_u(size_t peer);
+	bool can_edit_account(const ss_ &account);
 
 	// [KIT_BUILDER_PLAY_RULES] In edit mode now (api.h)
 	bool is_editing(size_t peer)
