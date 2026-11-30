@@ -2282,8 +2282,20 @@ local function block(x, z, ux, uz, text, mm, ha, va)
 end
 
 -- Whether two such rectangles overlap (more than touch): no axis of
--- either separates them
+-- either separates them; first their reach in x and z (kept on them)
+local function reach_xz(r)
+	if not r.ex then
+		r.ex = math.abs(r.ux) * r.hw + math.abs(r.uz) * r.hh
+		r.ez = math.abs(r.uz) * r.hw + math.abs(r.ux) * r.hh
+	end
+	return r.ex, r.ez
+end
 local function overlap(p, q)
+	local px, pz = reach_xz(p)
+	local qx, qz = reach_xz(q)
+	if math.abs(q.cx - p.cx) >= px + qx - 1e-6 or math.abs(q.cz - p.cz) >= pz + qz - 1e-6 then
+		return false
+	end
 	for _, r in ipairs({p, q}) do
 		for k = 0, 1 do
 			local ax, az = k == 0 and r.ux or -r.uz, k == 0 and r.uz or r.ux
@@ -2387,9 +2399,10 @@ local function build_lines(y)
 	-- block placed before it, else at the first, where it went before
 	-- simplified: every block against every other and every symbol, O(n²)
 	-- for the ~100 things of a plan; the candidates a short fixed list; the
-	-- runs' lines, the leaders and the warnings' markers no obstacles
-	local syms, blocks = {}, {}
-	local function free(r, own)
+	-- leaders and the warnings' markers no obstacles, the runs' lines to
+	-- the runs' labels only (wires)
+	local syms, blocks, wires = {}, {}, {}
+	local function free(r, own, run)
 		for _, q in ipairs(syms) do
 			if q.id ~= own and overlap(r, q) then
 				return false
@@ -2397,6 +2410,11 @@ local function build_lines(y)
 		end
 		for _, q in ipairs(blocks) do
 			if overlap(r, q) then
+				return false
+			end
+		end
+		for _, q in ipairs(wires) do
+			if overlap(r, q.run == run and q or q.wide) then
 				return false
 			end
 		end
@@ -2526,13 +2544,19 @@ local function build_lines(y)
 	-- surface; a slanted tick a conductor (to eight) across the curve, and
 	-- there the labels: the circuit, the cable and the length over the run,
 	-- the conductors under it, along it and read from the left or from
-	-- below. Half way along, or the first of two fifths, three fifths and
-	-- so on to a fifth from an end where the labels meet nothing placed,
-	-- each of the two 2 or 4 symbol units further off the curve if need be
-	-- (a short run's past its boxes' blocks).
+	-- below. **Where they meet nothing** (a symbol, a label placed, another
+	-- run's line nearer than their own, their own run's line): half way
+	-- along, or the first of two fifths, three fifths and so on to a fifth
+	-- from an end; at each over and under the run, else both on one side
+	-- of it, else both on the other (the user: off a crowded side, so that
+	-- a run pulled away from a tight spot has its labels on the open side
+	-- of its curve, next to it); only then all that 2 or 4 symbol units
+	-- further off the curve (a short run's past its boxes' blocks).
 	-- simplified: a label straight along the curve's direction there
-	-- A run within a stack beside its column (plan_paths), both its
-	-- labels on the side away from it, a tick to each symbol. Twins
+	-- A run within a stack beside its column (plan_paths), its labels on
+	-- the side away from it, level at its middle, else (the user: over
+	-- the next stack along the wall) along it out from the wall, else so
+	-- in one line; a tick to each symbol. Twins
 	-- (plan_paths) each in its lane, their labels and ticks once along
 	-- the shared curve, at the first's turn: each label's values joined
 	-- by " + " in circuit order ("1 + 2", "N L2 + N L3"; one length if
@@ -2540,6 +2564,28 @@ local function build_lines(y)
 	-- colour.
 	local _, away, drawn, _, _, twins = plan_paths()
 	label_at, label_text, lines_twins = {}, {}, next(twins) ~= nil
+	-- The runs' lines as the labels' obstacles: each curve's fourth points
+	-- joined (a run's twins one run); wide, another run's line as far off
+	-- as the labels' own (the user: a label nearer another run was taken
+	-- for its)
+	local clr = 0.8 * s + 0.15 * tm
+	for id, p in pairs(drawn) do
+		local own = twins[id] and twins[id].ids[1] or id
+		for j = 1, #p - 1, 4 do
+			local a, q = p[j], p[math.min(j + 4, #p)]
+			local l = geom.len(q[1] - a[1], q[2] - a[2])
+			if l > 0 then
+				local w = {cx = (a[1] + q[1]) / 2, cz = (a[2] + q[2]) / 2,
+					ux = (q[1] - a[1]) / l, uz = (q[2] - a[2]) / l, hw = l / 2, hh = 0, run = own}
+				w.wide = {cx = w.cx, cz = w.cz, ux = w.ux, uz = w.uz, hw = w.hw + clr, hh = clr}
+				wires[#wires + 1] = w
+			end
+		end
+	end
+	local byid = {}
+	for _, b in ipairs(here_boxes) do
+		byid[b.id] = b
+	end
 	local ids = {}
 	for id in pairs(drawn) do
 		ids[#ids + 1] = id
@@ -2617,10 +2663,13 @@ local function build_lines(y)
 			local cond = on(1) and table.concat(joined(function(m)
 				return el.items_short(m.items, der)
 			end), " + ")
+			cond = cond ~= "" and cond
 			local mx, mz, ux, uz
+			local bl = {}
 			if aw then
-				-- A stack's run: its labels in one block, level, away from the
-				-- column at the run's middle, at the text's size
+				-- A stack's run: its labels in one block away from the column,
+				-- at the text's size: level at the run's middle; along the run
+				-- from its end at the wall out; so in one line
 				mx, mz, ux, uz = middle(pts)
 				local t = cond and {cond} or {}
 				for _, l in ipairs(over) do
@@ -2634,54 +2683,91 @@ local function build_lines(y)
 				if #t > 0 then
 					local x, z, text = mx + aw[1] * 0.8 * s, mz + aw[2] * 0.8 * s,
 							table.concat(t, "\n")
-					pick({{x, z, ha, va, block(x, z, 1, 0, text, tm, ha, va)}})
-					text3d(x, y, z, text, tm, col, 0, ha, va)
+					local cands = {{x, z, ha, va, block(x, z, 1, 0, text, tm, ha, va), yaw = 0,
+						text = text}}
+					local wb, p0, p1 = byid[e.ints.a], pts[1], pts[2]
+					if geom.len(p1[1] - wb.wx, p1[2] - wb.wz) < geom.len(p0[1] - wb.wx, p0[2] - wb.wz) then
+						p0, p1 = p1, p0
+					end
+					local l = geom.len(p1[1] - p0[1], p1[2] - p0[2])
+					local ox, oz = (p1[1] - p0[1]) / l, (p1[2] - p0[2]) / l
+					local lx, lz = label_u(ox, oz)
+					local ha2 = lx * ox + lz * oz > 0 and magic.HA_LEFT or magic.HA_RIGHT
+					local va2 = -lz * aw[1] + lx * aw[2] > 0 and magic.VA_BOTTOM or magic.VA_TOP
+					local bx, bz = p0[1] + aw[1] * 0.8 * s, p0[2] + aw[2] * 0.8 * s
+					for _, tt in ipairs({text, table.concat(t, "  ")}) do
+						cands[#cands + 1] = {bx, bz, ha2, va2, block(bx, bz, lx, lz, tt, tm, ha2, va2),
+							yaw = math.deg(math.atan2(-lz, lx)), text = tt}
+					end
+					-- (the first free, else the smallest)
+					local c = cands[1]
+					if avoid then
+						c = cands[#cands]
+						for _, k in ipairs(cands) do
+							if free(k[5], nil, id) then
+								c = k
+								break
+							end
+						end
+					end
+					blocks[#blocks + 1], bl[1] = c[5], c[5]
+					text3d(c[1], y, c[2], c.text, tm, col, c.yaw, c[3], c[4])
 				end
 			else
 				local over_t, fo = #over > 0 and table.concat(over, "\n"), fit(over)
 				local fc = cond and fit({cond})
-				-- Each of the two blocks at the first free of its offsets off
-				-- the curve there, else at the first
-				local function side(px, pz, lx, lz, text, size, sign, va)
-					local first
-					for _, e in ipairs(not text and {} or avoid and {0, 2, 4} or {0}) do
-						local g = sign * ((0.8 + e) * s + 0.15 * tm)
-						local c = {g = g, r = block(px - lz * g, pz + lx * g, lx, lz, text, size,
-								magic.HA_CENTER, va)}
-						if free(c.r) then
-							return c, true
-						end
-						first = first or c
-					end
-					return first, false
+				-- A block g off the curve at p (on the text's up side if g > 0)
+				local function at(px, pz, lx, lz, text, size, g)
+					local va = g > 0 and magic.VA_BOTTOM or magic.VA_TOP
+					return {g = g, va = va, r = block(px - lz * g, pz + lx * g, lx, lz, text, size,
+							magic.HA_CENTER, va)}
 				end
-				local cd
-				for _, f in ipairs(avoid and {0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8} or {0.5}) do
-					local px, pz, dx, dz = middle(pts, f)
+				-- The two blocks f along the curve, g off it: the over on side
+				-- so, the conductors on su; on one side the second past the
+				-- first, the over the upper still (the lines read in the same
+				-- order)
+				local mids = {}
+				local function arrange(f, g, so, su)
+					mids[f] = mids[f] or {middle(pts, f)}
+					local m = mids[f]
+					local px, pz, dx, dz = m[1], m[2], m[3], m[4]
 					local lx, lz = label_u(dx, dz)
-					local o, ook = side(px, pz, lx, lz, over_t, fo, 1, magic.VA_BOTTOM)
-					local u, uok = side(px, pz, lx, lz, cond, fc, -1, magic.VA_TOP)
-					local c = {px, pz, dx, dz, o = over_t and o, u = cond and u}
-					cd = cd or c
-					if (ook or not over_t) and (uok or not cond) then
-						cd = c
-						break
+					local o = over_t and at(px, pz, lx, lz, over_t, fo, so * g)
+					local u = cond and at(px, pz, lx, lz, cond, fc, su * g)
+					if o and u and so == su then
+						if so > 0 then
+							o = at(px, pz, lx, lz, over_t, fo, g + 2 * u.r.hh)
+						else
+							u = at(px, pz, lx, lz, cond, fc, -g - 2 * o.r.hh)
+						end
+					end
+					return {px, pz, dx, dz, o = o, u = u}
+				end
+				local function place()
+					for _, e in ipairs({0, 2, 4}) do
+						for _, f in ipairs({0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8}) do
+							for _, k in ipairs({{1, -1}, {1, 1}, {-1, -1}}) do
+								local c = arrange(f, (0.8 + e) * s + 0.15 * tm, k[1], k[2])
+								if (not c.o or free(c.o.r, nil, id)) and
+										(not c.u or free(c.u.r, nil, id)) then
+									return c
+								end
+							end
+						end
 					end
 				end
+				local cd = avoid and place() or arrange(0.5, 0.8 * s + 0.15 * tm, 1, -1)
 				mx, mz, ux, uz = cd[1], cd[2], cd[3], cd[4]
 				local lx, lz = label_u(ux, uz)
 				-- Up on the text: the run's left as it reads
 				local vx, vz = -lz, lx
 				local yaw = math.deg(math.atan2(-lz, lx))
-				if cd.o then
-					blocks[#blocks + 1] = cd.o.r
-					text3d(mx + vx * cd.o.g, y, mz + vz * cd.o.g, over_t, fo, col, yaw,
-							magic.HA_CENTER, magic.VA_BOTTOM)
-				end
-				if cd.u then
-					blocks[#blocks + 1] = cd.u.r
-					text3d(mx + vx * cd.u.g, y, mz + vz * cd.u.g, cond, fc, col, yaw,
-							magic.HA_CENTER, magic.VA_TOP)
+				for _, k in ipairs({{cd.o, over_t, fo}, {cd.u, cond, fc}}) do
+					if k[1] then
+						blocks[#blocks + 1], bl[#bl + 1] = k[1].r, k[1].r
+						text3d(mx + vx * k[1].g, y, mz + vz * k[1].g, k[2], k[3], col, yaw,
+								magic.HA_CENTER, k[1].va)
+					end
 				end
 			end
 			-- (the ticks: each run's, to eight, in its colour)
@@ -2698,7 +2784,7 @@ local function build_lines(y)
 				label_at[m] = {mx, mz, ux, uz, n}
 			end
 			label_text[id] = {over = over[1] and table.concat(over, "\n") or "",
-				cond = cond or "", ticks = long > 0 and n or 0}
+				cond = cond or "", ticks = long > 0 and n or 0, blocks = bl}
 			if long > 0 then
 				for t = 1, n do
 					local o = (t - (n + 1) / 2) * 0.5 * s
@@ -3505,6 +3591,24 @@ local TWIN_RUNS = {{1, "Main board", "J1", 2}, {2, "Main board", "J1", 2},
 	{3, "Main board", "J1", 2}, {1, "J1", "J2", 2}, {2, "J2", "J1", 2},
 	{1, "J2", "Lamp A", 2}, {2, "J2", "Lamp B", 2}, {3, "J1", "Lamp C", 2}}
 
+-- Crowded labels' case (electrical_side_check): J1-Lamp 2 pulled north
+-- by a point, J3-Lamp 4 the same curve 120 mm inside it; on the north
+-- wall two stacks 600 mm apart, a run within each
+local SIDE_BOXES = {
+	{"Main board", R.board, 500, 4000, 500, 3000, 1500, {surface = 1, fuse = 25}},
+	{"J1", R.junction, 1000, 1500}, {"Lamp 2", R.ceiling, 5000, 1500},
+	{"J3", R.junction, 1000, 1380}, {"Lamp 4", R.ceiling, 5000, 1380},
+	{"A low", R.outlet, 4800, 4000, 4800, 3000, 300},
+	{"A high", R.outlet, 4800, 4000, 4800, 3000, 1050},
+	{"B low", R.outlet, 4200, 4000, 4200, 3000, 300},
+	{"B high", R.outlet, 4200, 4000, 4200, 3000, 1050},
+}
+local SIDE_CIRCUITS = {{1, "Outer", {}}, {2, "Inner", {}}}
+local SIDE_RUNS = {{1, "Main board", "J1", 2}, {1, "J1", "Lamp 2", 2, {}, nil, {3000, 2800}},
+	{2, "Main board", "J3", 2}, {2, "J3", "Lamp 4", 2, {}, nil, {3000, 2680}},
+	{1, "Lamp 2", "A low", 2}, {1, "A low", "A high", 2},
+	{2, "Lamp 4", "B low", 2}, {2, "B low", "B high", 2}}
+
 local function build_case(boxes, controls, cs, runs, sets, tag)
 	local ops, ph = {}, {}
 	local function box(n)
@@ -3556,7 +3660,7 @@ local function build_case(boxes, controls, cs, runs, sets, tag)
 			ints[k] = v
 		end
 		ops[#ops + 1] = {op = "create", ent = {id = doc().placeholder(),
-				type = "erun", ints = ints, strs = {exist = r[6]}, lists = {pts = {}}}}
+				type = "erun", ints = ints, strs = {exist = r[6]}, lists = {pts = r[7] or {}}}}
 	end
 	for _, st in ipairs(sets or {}) do
 		local id = not st[3] and box(st[1])
@@ -3799,6 +3903,34 @@ local function ctl_command(cmd, arg)
 		end
 	elseif cmd == "twincase" then
 		build_case(TWIN_BOXES, {}, TWIN_CIRCUITS, TWIN_RUNS, {}, "twincase")
+	elseif cmd == "sidecase" then
+		build_case(SIDE_BOXES, {}, SIDE_CIRCUITS, SIDE_RUNS, {}, "sidecase")
+	elseif cmd == "sides" then
+		-- Each run's labels: its label point and the curve's direction
+		-- there, its blocks (middle, half sizes, text direction) and whether
+		-- they meet another block or a symbol
+		E.elec_overlay(function() end, function() end)
+		local d, lines = doc(), {}
+		for id, lt in pairs(label_text) do
+			local e, l, t, clear = d.ents[id], label_at[id], {}, true
+			for _, r in ipairs(lt.blocks) do
+				t[#t + 1] = string.format("%.1f %.1f %.1f %.1f %.3f %.3f", r.cx, r.cz,
+						r.hw, r.hh, r.ux, r.uz)
+				for _, q in ipairs(placed_syms) do
+					clear = clear and not overlap(r, q)
+				end
+				for _, q in ipairs(placed_blocks) do
+					clear = clear and (q == r or not overlap(r, q))
+				end
+			end
+			lines[#lines + 1] = string.format("fp elec sides %s: %s-%s: at %.1f %.1f %.4f %.4f; %s; %s",
+					arg, el.box_name(d.ents, e.ints.a), el.box_name(d.ents, e.ints.b),
+					l[1], l[2], l[3], l[4], clear and "clear" or "meets", table.concat(t, "; "))
+		end
+		table.sort(lines)
+		for _, l in ipairs(lines) do
+			log:info(l)
+		end
 	elseif cmd == "twins" or cmd == "twinpick" then
 		-- twins: each run drawn, by its boxes' names and circuit: its twins,
 		-- the labels and ticks drawn for it (a twin's for the first only),
