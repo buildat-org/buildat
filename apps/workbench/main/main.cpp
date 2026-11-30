@@ -591,7 +591,7 @@ struct Module: public interface::Module
 						"starting with _";
 				return;
 			}
-			for(const storage::SaveInfo &info : i->list())
+			for(const storage::SaveInfo &info : i->list_unsized())
 				if(info.name == to){
 					why = "the name "+to+" is taken";
 					return;

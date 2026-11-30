@@ -16,6 +16,7 @@
 #include "interface/server_config.h"
 #include "interface/event.h"
 #include "interface/fs.h"
+#include "interface/text_util.h"
 #include "luanti/api.h"
 #include "network/api.h"
 #include "replicate/api.h"

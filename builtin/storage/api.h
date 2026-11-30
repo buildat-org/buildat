@@ -115,6 +115,8 @@ namespace storage
 		virtual Save* create(const ss_ &name) = 0;
 		virtual void close(Save *save) = 0;
 		virtual sv_<SaveInfo> list() = 0;
+		// As list() with bytes left 0: no walk of each save's files
+		virtual sv_<SaveInfo> list_unsized() = 0;
 		// Deletes the save's directory and everything in it
 		virtual void remove(const ss_ &name) = 0;
 		// [WORLD_MENU] The save named `to` from now on; false if `from` is no

@@ -1455,7 +1455,7 @@ local function name_field(w, on_go)
 	return e
 end
 local function kib_text(kib)
-	return string.format("%.1f MB", kib / 1024)
+	return require("buildat/extension/ui_utils").format_bytes(kib * 1024)
 end
 
 local function show_group(id)

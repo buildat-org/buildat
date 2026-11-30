@@ -406,7 +406,7 @@ files=$(grep -o '<ul class="files">.*</ul>' "$t/page")
 echo "$files" | grep -q "far.jpg</a> <span class=\"meta\">JPEG image, " &&
 	echo "$files" | grep -q "<img src=\"/f/$FP/thumb\"" &&
 	! echo "$files" | grep -q "<img src=\"/f/$FJ/thumb\"" &&
-	echo "$files" | grep -q "notes.txt</a> <span class=\"meta\">file, 5 bytes" ||
+	echo "$files" | grep -q "notes.txt</a> <span class=\"meta\">file, 5 B<" ||
 	fail "the files' list: $files"
 [ "$(res "$t/admin_att2.log" 1001 '[(f["name"], f["image"], f["drawn"]) for f in r["result"]["list"][0]["files"]]')" = "[('far.jpg', True, True), ('dot.png', True, False), ('notes.txt', False, False)]" ] ||
 	fail "the files to the client: $(answer "$t/admin_att2.log" 1001 | head -c 600)"

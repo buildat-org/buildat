@@ -1342,7 +1342,7 @@ struct Module: public interface::Module, public PlayersHost,
 			return;
 		}
 		storage::access(m_server, [&](storage::Interface *i){
-			for(const storage::SaveInfo &info : i->list())
+			for(const storage::SaveInfo &info : i->list_unsized())
 				if(info.name == name){
 					// [SECURITY_RUN_7] Any player starts a re-run: the old
 					// one to the trash, where the world menu restores it

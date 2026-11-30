@@ -224,7 +224,7 @@ struct Module: public interface::Module, public Interface
 
 	static bool exists(storage::Interface *i, const ss_ &name)
 	{
-		for(const storage::SaveInfo &info : i->list())
+		for(const storage::SaveInfo &info : i->list_unsized())
 			if(info.name == name)
 				return true;
 		return false;
