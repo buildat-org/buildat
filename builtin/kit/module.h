@@ -4251,6 +4251,13 @@ struct Module: public interface::Module, public Interface
 			"speckle_color"};
 		return c;
 	}
+	// weave_gen.lua's patterns, by their number in the compact form
+	static const sv_<ss_> &weave_patterns()
+	{
+		static const sv_<ss_> c = {"none", "bricks", "tiles", "planks",
+			"cobbles", "stripes"};
+		return c;
+	}
 	static bool weave_unpack(const ss_ &s, json::Value *t);
 	static bool weave_ok(const ss_ &s)
 	{

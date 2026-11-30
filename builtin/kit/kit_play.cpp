@@ -11117,8 +11117,6 @@ namespace kit {
 	// t (its table form; null: only checked)
 	bool Module::weave_unpack(const ss_ &s, json::Value *t)
 	{
-		static const char *const PATTERNS[] = {"none", "bricks", "tiles",
-			"planks", "cobbles", "stripes"};
 		if(s.size() != 7 + 53 || s.compare(0, 7, "weave1:") != 0)
 			return false;
 		size_t at = 7;
@@ -11133,13 +11131,13 @@ namespace kit {
 			return v;
 		};
 		const int64_t size = get(1), pattern = get(1), seed = get(4);
-		if(!ok || size > 2 || pattern > 5)
+		if(!ok || size > 2 || pattern >= (int64_t)weave_patterns().size())
 			return false;
 		if(t){
 			*t = json::object();
 			t->set("v", (int64_t)1);
 			t->set("size", (int64_t)16 << size);
-			t->set("pattern", ss_(PATTERNS[pattern]));
+			t->set("pattern", weave_patterns()[pattern]);
 			t->set("seed", seed);
 		}
 		for(const ss_ &c : weave_colors()){
@@ -11169,8 +11167,7 @@ namespace kit {
 	// given over the defaults, numbers clamped, a whole one rounded
 	bool Module::weave_pack(const json::Value &t, ss_ &out, ss_ &why)
 	{
-		static const sv_<ss_> PATTERNS = {"none", "bricks", "tiles", "planks",
-			"cobbles", "stripes"};
+		const sv_<ss_> &PATTERNS = weave_patterns();
 		int64_t size = 0, pattern = 0, seed = 0;
 		sm_<ss_, int64_t> colors = {{"color_a", 0x808080},
 			{"color_b", 0x606060}, {"gap_color", 0x404040},

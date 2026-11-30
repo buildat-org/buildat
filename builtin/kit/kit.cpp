@@ -9166,16 +9166,18 @@ namespace kit {
 		if(c.gen == m_types_gen && c.types_n == m_types.size() &&
 				c.palette_n == m_palette.size())
 			return c;
+		// The decl keys an editor is sent, of every type
+		static const char *const KEYS[] = {"params", "inputs", "outputs",
+				"gizmo", "usable", "zone", "volume", "grants", "region",
+				"voxel_box", "world_region", "version", "inventory", "root",
+				"no_position", "inputs_types", "outputs_types", "inputs_labels",
+				"outputs_labels", "player", "ui", "about", "seat", "movement",
+				"world", "environment", "parallax", "single"};
 		json::Value pal = json::object();
 		for(const ss_ &t : m_palette){
 			const json::Value &d = m_types[t].decl;
 			json::Value o = json::object();
-			for(const char *k : {"params", "inputs", "outputs", "gizmo",
-					"usable", "zone", "volume", "grants", "region", "voxel_box",
-					"world_region", "version",
-					"inventory", "root", "no_position", "inputs_types", "outputs_types",
-					"inputs_labels", "outputs_labels", "player", "ui", "about", "seat",
-					"movement", "world", "environment", "parallax", "single"})
+			for(const char *k : KEYS)
 				if(!d.get(k).is_undefined())
 					o.set(k, d.get(k));
 			if(addable(t))
@@ -9191,12 +9193,7 @@ namespace kit {
 		for(auto &t : m_types)
 			if(!m_palette.count(t.first)){
 				json::Value o = json::object();
-				for(const char *k : {"params", "inputs", "outputs", "gizmo",
-						"zone", "volume", "grants", "region", "voxel_box", "world_region",
-						"version", "inventory",
-						"root", "no_position", "inputs_types", "outputs_types", "inputs_labels",
-						"outputs_labels", "player", "ui", "about", "seat", "movement",
-						"world", "environment", "parallax", "single"})
+				for(const char *k : KEYS)
 					if(!t.second.decl.get(k).is_undefined())
 						o.set(k, t.second.decl.get(k));
 				if(addable(t.first))
