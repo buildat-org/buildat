@@ -162,10 +162,7 @@ Cable,MMJ 3x1.5S,11,m,circuit 2
 ML wire,ML 1.5 mm2 blue,8,m,circuit 1
 ML wire,ML 1.5 mm2 brown,8,m,circuit 1
 ML wire,ML 1.5 mm2 yellow-green,12,m,circuit 1
-Conduit,20 mm,8,m,circuit 1
-Fuse,10 A,1,pcs,circuit 1: Conduit
-Fuse,10 A,1,pcs,circuit 2: Cable
-Fuse,10 A,1,pcs,circuit 3: Light""".splitlines()
+Conduit,20 mm,8,m,circuit 1""".splitlines()
 for a, b in zip(csv + [""] * len(want_csv), want_csv + [""] * len(csv)):
 	if a != b:
 		print("csv got:  " + a + "\ncsv want: " + b)

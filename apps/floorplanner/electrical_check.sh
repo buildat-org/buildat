@@ -284,7 +284,7 @@ cat "$t/f.log" "$t/f2.log" > "$t/all.log"
 # Circuit 4: Data 1-Data 2 2900: 3850, CAT5E -> 4 m
 # Boxes: the board; J1, KJ, SJ junction; four lamps' ceiling boxes; four
 # switch boxes; Desk 1, Desk 2, Outlet S, Data 1 and 2 flush outlet boxes
-# and the one surface outlet box. Fuses: circuits 1-3, 4 is data.
+# and the one surface outlet box.
 cat > "$t/want.csv" <<'CSV'
 kind,item,quantity,unit,notes
 Board,"Main board, main fuse 25 A",1,pcs,"circuits 1, 2, 3"
@@ -307,9 +307,6 @@ ML wire,ML 2.5 mm2 brown,21,m,circuit 3
 ML wire,ML 2.5 mm2 grey,14,m,circuit 3
 ML wire,ML 2.5 mm2 yellow-green,23,m,circuit 3
 Conduit,20 mm,25,m,circuit 3
-Fuse,10 A,1,pcs,circuit 1: Living lights
-Fuse,10 A,1,pcs,circuit 2: Kitchen lights
-Fuse,16 A,1,pcs,circuit 3: Study outlets
 CSV
 diff "$t/want.csv" "$t/u/exports/elec-electrical.csv" ||
 	fail "the listing: the export (+) against the hand count (-)"

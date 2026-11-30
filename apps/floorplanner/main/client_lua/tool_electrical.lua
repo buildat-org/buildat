@@ -1043,12 +1043,41 @@ E.tools.erun = {
 				local w = doc().ents[b.e.ints.wall]
 				route = w and w.ints.cavity == 1 and 0 or 3
 			end
-			local ph = doc().placeholder()
-			local keep = S.elec.keep_run
-			send({{op = "create", ent = {id = ph, type = "erun",
-					ints = {circuit = current_circuit().id, a = dr.a, b = b.id,
-					route = route}, lists = {pts = pts}}}},
-					keep and done("run drawn") or placed("run drawn", "erun", ph))
+			local keep, c = S.elec.keep_run, current_circuit()
+			local function add(del)
+				local ph = doc().placeholder()
+				local ops = del and {{op = "delete", ent = {id = del}}} or {}
+				ops[#ops + 1] = {op = "create", ent = {id = ph, type = "erun",
+						ints = {circuit = c.id, a = dr.a, b = b.id,
+						route = route}, lists = {pts = pts}}}
+				send(ops, keep and done("run drawn") or placed("run drawn", "erun", ph))
+			end
+			-- [FP_ELEC_LOOP_ASK] A loop in a power circuit (main.cpp refuses
+			-- it): asked which run on it goes, a button each; none, nothing,
+			-- Enter's too
+			-- simplified: the first 6 from the new run's end; a longer loop's
+			-- others deleted by hand first
+			local loop = c.ints.kind == 0 and el.loop_path(doc().ents, c.id, dr.a, b.id)
+			if loop then
+				local ents, one, buttons = doc().ents, #loop == 1, {}
+				local function name(id)
+					return el.box_name(ents, id)
+				end
+				for i = 1, math.min(#loop, 6) do
+					local r = ents[loop[i]]
+					buttons[i] = {one and "Delete the other run" or "Delete the run " ..
+							name(r.ints.a) .. " - " .. name(r.ints.b),
+							function() add(loop[i]) end}
+				end
+				buttons[#buttons + 1] = {"Don't add", function() end}
+				M.ask("The run " .. name(dr.a) .. " - " .. name(b.id) ..
+						" would make a loop in circuit " .. c.ints.number,
+						{"A circuit's runs are a tree: " .. (one and "there is a run " ..
+						"between these boxes already" or #loop .. " runs join these " ..
+						"boxes already") .. "."}, buttons, #buttons)
+			else
+				add()
+			end
 			-- Kept, chained: the next from the box this one ends at
 			S.elec.draw = keep and {a = b.id, layout = S.layout, pts = {}, chain = true} or nil
 		elseif not b and x and dr.chain then
@@ -1831,9 +1860,8 @@ function E.elec_window()
 		local short = {Board = "", Box = "", Control = "", Cable = "", ["ML wire"] = ""}
 		for _, r in ipairs(el.listing(d.ents, geom, E.elec_derived())) do
 			local text = (short[r.kind] or r.kind .. " ") ..
-					r.item:gsub(" %(%a+%)", "") .. (r.kind == "Fuse" and ", " ..
-					r.notes:gsub(":.*", "") or "") .. ": " .. r.qty .. " " .. r.unit
-			panel.label(r.unit == "pcs" and r.kind ~= "Fuse" and c1 or c2, text)
+					r.item:gsub(" %(%a+%)", "") .. ": " .. r.qty .. " " .. r.unit
+			panel.label(r.unit == "pcs" and c1 or c2, text)
 		end
 		return
 	end

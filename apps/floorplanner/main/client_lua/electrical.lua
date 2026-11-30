@@ -286,6 +286,40 @@ function M.box_name(ents, id)
 	return M.ROLE_NAMES[b.ints.role]:lower() .. " " .. id
 end
 
+-- [FP_ELEC_LOOP_ASK] The runs of the circuit on its tree path from box a
+-- to box b, from b's end: what a run a-b would make a loop with; nil
+-- when a and b are not joined by its runs
+function M.loop_path(ents, circuit, a, b)
+	local adj = {}
+	for id, e in pairs(ents) do
+		if e.type == "erun" and e.ints.circuit == circuit then
+			for _, p in ipairs({{e.ints.a, e.ints.b}, {e.ints.b, e.ints.a}}) do
+				adj[p[1]] = adj[p[1]] or {}
+				table.insert(adj[p[1]], {from = p[1], to = p[2], run = id})
+			end
+		end
+	end
+	local par, queue, qi = {[a] = false}, {a}, 1
+	while queue[qi] do
+		for _, e in ipairs(adj[queue[qi]] or {}) do
+			if par[e.to] == nil then
+				par[e.to] = e
+				queue[#queue + 1] = e.to
+			end
+		end
+		qi = qi + 1
+	end
+	if par[b] == nil then
+		return nil
+	end
+	local out, v = {}, b
+	while par[v] do
+		out[#out + 1] = par[v].run
+		v = par[v].from
+	end
+	return out
+end
+
 local function run_name(ents, r, c)
 	return "Run " .. M.box_name(ents, r.ints.a) .. " - " .. M.box_name(ents, r.ints.b) ..
 			" (circuit " .. c.ints.number .. ")"
@@ -1058,7 +1092,7 @@ end
 -- notes the circuits a line is for. The board; the boxes by role and
 -- mounting; the inserts (outlets by kind and count a box, switches by
 -- their gangs' kinds, equipment connections by label); each cable; ML
--- wire by section and colour; conduit by diameter; a fuse a circuit. A
+-- wire by section and colour; conduit by diameter. A
 -- run's cable is its length, the slack at both ends and the waste on
 -- top, a conduit's its length and the waste; each line's metres rounded
 -- up.
@@ -1070,18 +1104,18 @@ end
 local COLOURS = {PE = "yellow-green", N = "blue", L1 = "brown", L2 = "black",
 	L3 = "grey"}
 local KINDS = {"Board", "Box", "Outlet", "Switch", "Control", "Equipment",
-	"Cable", "ML wire", "Conduit", "Fuse"}
+	"Cable", "ML wire", "Conduit"}
 
 function M.listing(ents, geom, der)
 	der = der or M.derive(ents, geom)
 	local st = settings(ents)
 	local slack, waste = st.el_slack or 300, (st.el_waste or 10) / 100
 	local lines = {}
-	local function add(kind, item, qty, unit, cs, key, note)
-		key = kind .. "\0" .. (key or item)
+	local function add(kind, item, qty, unit, cs)
+		local key = kind .. "\0" .. item
 		local l = lines[key]
 		if not l then
-			l = {kind = kind, item = item, qty = 0, unit = unit, cs = {}, note = note}
+			l = {kind = kind, item = item, qty = 0, unit = unit, cs = {}}
 			lines[key] = l
 		end
 		l.qty = l.qty + qty
@@ -1153,14 +1187,6 @@ function M.listing(ents, geom, der)
 			add("Conduit", r.conduit_d .. " mm", r.len * (1 + waste), "m", cs)
 		end
 	end
-	for _, c in pairs(ents) do
-		if c.type == "circuit" and c.ints.kind == 0 then
-			local n = c.ints.number
-			add("Fuse", c.ints.fuse .. " A", 1, "pcs", {[n] = true},
-					string.format("%05d", n), "circuit " .. n ..
-					(c.strs.name ~= "" and ": " .. c.strs.name or ""))
-		end
-	end
 	local rank = {}
 	for k, v in ipairs(KINDS) do
 		rank[v] = k
@@ -1174,7 +1200,7 @@ function M.listing(ents, geom, der)
 		table.sort(cs)
 		rows[#rows + 1] = {kind = l.kind, item = l.item, key = key, unit = l.unit,
 				qty = l.unit == "m" and math.ceil(l.qty / 1000 - 1e-6) or l.qty,
-				notes = l.note or #cs > 0 and (#cs > 1 and "circuits " or "circuit ") ..
+				notes = #cs > 0 and (#cs > 1 and "circuits " or "circuit ") ..
 				table.concat(cs, ", ") or ""}
 	end
 	table.sort(rows, function(x, y)
