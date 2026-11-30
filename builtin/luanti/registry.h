@@ -12,6 +12,7 @@
 #include "interface/mutex.h"
 #include "interface/server.h"
 #include "interface/voxel.h"
+#include "interface/sha1.h"
 #include "main_context/api.h"
 #include "luanti/node_registry.h"
 #include "luanti/lua_util.h"
@@ -60,17 +61,13 @@ static ss_ media_resource_name(const ss_ &file_name)
 
 // A tile that is a texture modifier gets a name of its own, by what it is:
 // the same expression in two node definitions is one texture. The client is
-// what composes it; see the texmods packet.
-static ss_ texmod_resource_name(const ss_ &expr)
+// what composes it; see the texmods packet. `key` is what else it is made
+// of (Registry::texmod_key()): the client keeps a composite it finds under
+// the name from an earlier run, so the name changes with what it reads.
+static ss_ texmod_resource_name(const ss_ &expr, const ss_ &key)
 {
-	uint32_t h = 2166136261u;
-	for(char c : expr){
-		h ^= (uint8_t)c;
-		h *= 16777619u;
-	}
-	char buf[48];
-	snprintf(buf, sizeof buf, "luanti_texmod/%08x.png", h);
-	return buf;
+	return "luanti_texmod/"+interface::sha1::hex(
+			interface::sha1::calculate(expr+'\0'+key)).substr(0, 16)+".png";
 }
 
 static ss_ node_texture_name(const ss_ &name)
@@ -423,11 +420,48 @@ struct Registry
 		if(plain_media_name(tile))
 			return media_resource_name(tile);
 		if(is_texmod(tile)){
-			ss_ resource = texmod_resource_name(tile);
+			ss_ resource = texmod_resource_name(tile, texmod_key(tile));
 			m_texmods[resource] = tile;
 			return resource;
 		}
 		return "";
+	}
+
+	// The sha1 of a file, read once (raw; empty for one not there)
+	sm_<ss_, ss_> m_file_sha1;
+	const ss_& file_sha1(const ss_ &path)
+	{
+		auto it = m_file_sha1.find(path);
+		if(it == m_file_sha1.end()){
+			std::ifstream ifs(path, std::ios::binary);
+			std::ostringstream os;
+			os<<ifs.rdbuf();
+			it = m_file_sha1.emplace(path, ifs ?
+					interface::sha1::calculate(os.str()) : ss_()).first;
+		}
+		return it->second;
+	}
+
+	// What a texmod is composed from besides its expression: the game's
+	// files it names and the texmod.lua that reads it, by content. A word of
+	// the expression that is a served file's name is taken as naming it.
+	// simplified: compose_image() itself (the client's engine) is not in
+	// it; a change there that alters pixels wants the name's form changed
+	ss_ texmod_key(const ss_ &expr)
+	{
+		ss_ key = file_sha1(m_server->get_config().get<ss_>("share_path")+
+				"/extensions/luanti_client/res/texmod.lua");
+		size_t i = 0;
+		while(i < expr.size()){
+			size_t j = expr.find_first_of("^:,=[]()&{}\\", i);
+			if(j == ss_::npos)
+				j = expr.size();
+			auto it = m_served_media.find(expr.substr(i, j - i));
+			if(it != m_served_media.end())
+				key += file_sha1(it->second);
+			i = j + 1;
+		}
+		return key;
 	}
 
 	// The game's media, as node_registry.h's builder asks for it
