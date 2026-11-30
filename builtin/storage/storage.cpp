@@ -261,14 +261,19 @@ struct CSave: public Save
 		return st.step() ? atoll(st.s(0).c_str()) : 0;
 	}
 
+	// The database's pages in use
+	int64_t live_bytes()
+	{
+		if(!m_db)
+			return 0;
+		interface::MutexScope ms(m_mutex);
+		return (pragma("PRAGMA page_count") -
+				pragma("PRAGMA freelist_count")) * pragma("PRAGMA page_size");
+	}
+
 	int64_t bytes()
 	{
-		int64_t live = 0;
-		if(m_db){
-			interface::MutexScope ms(m_mutex);
-			live = (pragma("PRAGMA page_count") -
-					pragma("PRAGMA freelist_count")) * pragma("PRAGMA page_size");
-		}
+		const int64_t live = live_bytes();
 		if(m_path.empty())
 			return live;
 		return live + (int64_t)interface::fs::directory_tree_size(m_path) -
@@ -534,8 +539,11 @@ struct Module: public interface::Module, public Interface
 		for(const up_<CSave> &save : m_open){
 			if(!seen.insert(save->m_path).second)
 				continue;
-			saves -= (int64_t)interface::fs::directory_tree_size(save->m_path);
-			saves += save->bytes();
+			// bytes() less its directory, which is in saves already
+			saves += save->live_bytes();
+			if(!save->m_path.empty())
+				saves -= (int64_t)interface::fs::file_size(
+						save->m_path+"/save.sqlite");
 		}
 		m_usage.saves = std::max<int64_t>(saves, 0);
 		m_saves_measured_us = now;
@@ -557,9 +565,13 @@ struct Module: public interface::Module, public Interface
 		const bool first = !m_said_limit;
 		if(!first && now - m_saves_measured_us < 10000000)
 			return;
+		// With no limit nobody needs it each 10 s: usage() measures
+		const int64_t limit = limit_bytes();
+		if(!first && limit <= 0)
+			return;
 		m_said_limit = true;
 		measure(first);
-		const int64_t used = m_usage.total(), limit = limit_bytes();
+		const int64_t used = m_usage.total();
 		// Whole MB, 1000000 bytes: the option's own unit
 		auto mb = [](int64_t b){ return (long long)((b + 500000) / 1000000); };
 		if(first && limit > 0)
@@ -594,6 +606,9 @@ struct Module: public interface::Module, public Interface
 	{
 		if(m_saves_measured_us == 0)
 			measure(true);
+		else if(limit_bytes() <= 0 && interface::os::time_us() -
+				m_saves_measured_us >= 10000000)
+			measure(false);
 		return m_usage;
 	}
 	int64_t used_bytes(){ return usage().total(); }

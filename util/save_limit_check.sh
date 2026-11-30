@@ -7,9 +7,10 @@
 # same every time, and not compressing to nothing; glass was 13 GB of
 # client meshes, a face for each stone beside it) and an area kept loaded
 # walking +x across it.
-#   0. A first start with no limit says what the app takes (its compiled
-#      modules most of it); the run's --max-disk-mb is that plus half a
-#      MB over 90%, since a trim goes to 90% of the limit.
+#   0. A first start with a limit far over it (with none, storage measures
+#      only when asked) says what the app takes (its compiled modules most
+#      of it); the run's --max-disk-mb is that plus half a MB over 90%,
+#      since a trim goes to 90% of the limit.
 #   1. A ContentDB install bigger than the room left (a local server
 #      answering ContentDB's API with a zip 1 MB over it) is refused and
 #      leaves nothing behind. Before it, on a server with no world
@@ -172,7 +173,7 @@ kb() # the storage lines' total, kB, one a line
 }
 
 # 0.
-server "$t/s0.log"
+server "$t/s0.log" --max-disk-mb 1000000
 wait_for_log "$t/s0.log" "The world is up" 120 || fail "no world ($t/s0.log)"
 n=$(grep -ac "storage : saves: " "$t/s0.log")
 for i in $(seq 30); do [ "$(grep -ac "storage : saves: " "$t/s0.log")" -gt "$n" ] && break; sleep 1; done
