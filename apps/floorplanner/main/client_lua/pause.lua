@@ -263,52 +263,22 @@ do
 	end
 
 	-- **This client's own settings**, kept here and nobody else's
-	-- **The keys** (user: a key mapping menu like vanilla's): a row per
-	-- action, its key a button; pressed, the next key down binds it --
-	-- Escape leaves it, Backspace puts the default back. A key bound to
-	-- two actions shows red on both, and either can be the one it does.
-	-- Saved at once, in this client's storage (keys.lua).
-	local function keys_page()
-		local w = dialog("Keys")
-		panel.label(w, "Press a key's button, then the new key.")
-		panel.label(w, "Escape cancels, Backspace restores the default.")
-		local cols = panel.row(w)
-		local half = math.ceil(#keys.BINDINGS / 2)
-		local col = panel.column(cols)
-		for i, b in ipairs(keys.BINDINGS) do
-			if i == half + 1 then
-				col = panel.column(cols)
-			end
-			local r = panel.row(col)
-			panel.label(r, b.what):SetFixedWidth(230)
-			if b.action then
-				local bt = panel.button(r, S.binding == b.action and "Press a key..." or
-						keys.name(b.action), function()
-					S.binding = b.action
-					S.binding_t = buildat.get_time_us()
-					keys_page()
-				end, S.binding == b.action, 110)
-				bt:SetFixedWidth(110)
-				if keys.taken(b) then
-					bt:GetChild(0):SetColor(magic.Color(1.0, 0.35, 0.3))
-				end
-			else
-				panel.label(r, b.name, magic.Color(0.7, 0.7, 0.7)):SetFixedWidth(110)
-			end
-		end
-		local r = panel.row(w)
-		panel.button(r, "Defaults", function()
-			S.binding = nil
-			keys.defaults()
-			refresh_panels()
-			keys_page()
-		end)
-		panel.button(r, "Back", function()
-			S.binding = nil
-			open_pause()
-		end)
+	-- **The keys** ([FP_KEYS_STORE]): the client's keys page in its
+	-- settings window, the planner paused under it as under Client
+	-- settings; keys.lua reads them again after either
+	local function keys_closed()
+		keys.load()
+		refresh_panels()
+		open_pause()
 	end
-	M.keys_page = keys_page
+	local function keys_page()
+		if E.pause_win then
+			panel.discard(E.pause_win)
+			E.pause_win = nil
+		end
+		S.pause_page = "client settings"
+		buildat.show_game_keys{on_close = keys_closed}
+	end
 
 	-- **The plan's viewports** (user, 2026-10-01): each one's name, a way
 	-- to it, whether it brings its date and time with it and what they
@@ -489,9 +459,14 @@ do
 			E.pause_win = nil
 		end
 		S.pause_page = "client settings"
-		buildat.show_game_settings{on_close = open_pause, sections = {
+		buildat.show_game_settings{on_close = keys_closed, sections = {
 			{title = "Floor planner", draw = function(w, ui)
 				client_rows(w, ui.redraw)
+				-- The keys that cannot be bound (keys.lua)
+				ui.text("Fixed keys:")
+				for _, t in ipairs(keys.LISTED) do
+					ui.text(t)
+				end
 			end}}}
 	end
 

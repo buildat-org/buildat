@@ -2,25 +2,30 @@
 -- http://www.apache.org/licenses/LICENSE-2.0
 -- Copyright 2026 Perttu Ahola <celeron55@gmail.com>
 --
--- **The key bindings** (user: a key mapping menu like vanilla's): the
--- table the editor's keys are read from, so a key cannot be bound here and
--- missed there, and what the pause menu's "Keys..." page edits. What
--- differs from the defaults is kept in this client's storage as
--- "<action>=<key name>" lines; the names are Urho3D's. The rest are listed
--- for the user's sake and are not bindable.
+-- **The key bindings**: the table the editor's keys are read from, so a
+-- key cannot be bound here and missed there. They are the client's key
+-- store's ([FP_KEYS_STORE]): declared there, bound on its keys page (the
+-- pause menu's Keys...), and read again here after it. The movement keys,
+-- noclip and chat under the store's shared names. LISTED are fixed, shown
+-- for the user's sake in the Client settings.
 local magic = require("buildat/extension/urho3d")
 
 local M = {}
 
 M.BINDINGS = {
-	{action = "forward", key = magic.KEY_W, what = "Forward"},
-	{action = "back", key = magic.KEY_S, what = "Back"},
-	{action = "left", key = magic.KEY_A, what = "Left"},
-	{action = "right", key = magic.KEY_D, what = "Right"},
+	{action = "forward", key = magic.KEY_W, what = "Forward",
+		shared = "move.forward"},
+	{action = "back", key = magic.KEY_S, what = "Back",
+		shared = "move.back"},
+	{action = "left", key = magic.KEY_A, what = "Left",
+		shared = "move.left"},
+	{action = "right", key = magic.KEY_D, what = "Right",
+		shared = "move.right"},
 	{action = "up", key = magic.KEY_SPACE, what = "Up (3D; noclip)"},
 	{action = "down", key = magic.KEY_C, what = "Down"},
 	{action = "use", key = magic.KEY_E, what = "Open, close or switch"},
-	{action = "noclip", key = magic.KEY_F, what = "Noclip (walking)"},
+	{action = "noclip", key = magic.KEY_F, what = "Noclip (walking)",
+		shared = "noclip"},
 	{action = "sit", key = magic.KEY_P, what = "Sit and stand (walking)"},
 	{action = "turn_view_left", key = magic.KEY_LEFT, what = "Turn the view left"},
 	{action = "turn_view_right", key = magic.KEY_RIGHT, what = "Turn the view right"},
@@ -47,26 +52,21 @@ M.BINDINGS = {
 	{action = "flat", key = magic.KEY_L, what = "The plan's look: lit, flat, technical"},
 	{action = "electrical", key = magic.KEY_J, what = "The Electrical view"},
 	{action = "next_user", key = magic.KEY_U, what = "To the next user's view"},
-	{action = "chat", key = magic.KEY_T, what = "Chat"},
-	-- Listed, not bindable
-	{name = "Escape", what = "Menu, or cancel"},
-	{name = "Ctrl+Z", what = "Undo"},
-	{name = "Ctrl+Y", what = "Redo"},
-	{name = "Ctrl+D", what = "Copy"},
-	{name = "Ctrl+L", what = "Linked clone"},
-	{name = "Ctrl+C", what = "Copy to paste in this or another plan"},
-	{name = "Ctrl+V", what = "Paste"},
-	{name = "Shift", what = "Faster; angle step"},
-	{name = "Ctrl", what = "Free node drag"},
-	{name = "0 - 9, Enter", what = "Typed length"},
+	{action = "chat", key = magic.KEY_T, what = "Chat",
+		shared = "chat"},
+}
+M.LISTED = {
+	"Escape: the menu, or cancel",
+	"Ctrl+Z: undo, Ctrl+Y: redo",
+	"Ctrl+D: copy, Ctrl+L: linked clone",
+	"Ctrl+C, Ctrl+V: copy and paste, also between plans",
+	"Shift: faster; the angle step. Ctrl: a free node drag",
+	"0 - 9, Enter: a typed length",
 }
 
 M.BIND = {}
 for _, b in ipairs(M.BINDINGS) do
-	if b.action then
-		M.BIND[b.action] = b
-		b.default_key = b.key
-	end
+	M.BIND[b.action] = b
 end
 
 -- simplified: an unknown action errors here rather than reading as no key
@@ -80,47 +80,20 @@ function M.down(action)
 	return magic.input:GetKeyDown(M.BIND[action].key)
 end
 
--- Whether another binding has this one's key
-function M.taken(b)
-	for _, o in ipairs(M.BINDINGS) do
-		if o ~= b and o.key and o.key == b.key then
-			return true
-		end
-	end
-	return false
-end
-
+-- Declared to the store and each one's key read back: at start, and after
+-- the keys page. An action the store has no key for has none (0).
 function M.load()
-	for _, b in pairs(M.BIND) do
-		b.key = b.default_key
+	local list = {}
+	for i, b in ipairs(M.BINDINGS) do
+		b.default = b.default or magic.input:GetKeyName(b.key)
+		list[i] = {id = b.action, label = b.what, default = b.default,
+			shared = b.shared}
 	end
-	for line in (buildat.storage_read("keys") or ""):gmatch("[^\n]+") do
-		local action, name = line:match("^([%w_]+)=(.+)$")
-		local key = name and magic.input:GetKeyFromName(name) or 0
-		if action and M.BIND[action] and key ~= 0 then
-			M.BIND[action].key = key
-		end
+	local names = buildat.declare_keys(nil, "Floor planner", list)
+	for _, b in ipairs(M.BINDINGS) do
+		local name = type(names) == "table" and names[b.action] or b.default
+		b.key = magic.input:GetKeyFromName(name or "")
 	end
-end
-
--- key nil: the default
-function M.set(action, key)
-	local b = M.BIND[action]
-	b.key = key or b.default_key
-	local lines = {}
-	for _, o in ipairs(M.BINDINGS) do
-		if o.action and o.key ~= o.default_key then
-			lines[#lines + 1] = o.action .. "=" .. magic.input:GetKeyName(o.key)
-		end
-	end
-	buildat.storage_write("keys", table.concat(lines, "\n"))
-end
-
-function M.defaults()
-	for _, b in pairs(M.BIND) do
-		b.key = b.default_key
-	end
-	buildat.storage_write("keys", "")
 end
 
 M.load()

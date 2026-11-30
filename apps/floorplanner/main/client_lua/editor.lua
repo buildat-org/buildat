@@ -6367,29 +6367,7 @@ do
 		end
 	end
 
-	-- A key being bound takes the next key ([the keys page])
-	function M.capture_key(key)
-		local action = S.binding
-		-- Not the Enter or Space that pressed the key's button itself,
-		-- which reaches here after the UI took it
-		if not action or buildat.get_time_us() - (S.binding_t or 0) < 100000 then
-			return false
-		end
-		S.binding = nil
-		if key == magic.KEY_BACKSPACE then
-			keys.set(action, nil)
-		elseif key ~= magic.KEY_ESCAPE then
-			keys.set(action, key)
-		end
-		refresh_panels()
-		M.keys_page()
-		return true
-	end
-
 	function M.key_down(key, event_data)
-		if M.capture_key(key) then
-			return
-		end
 		local qualifiers = event_data and event_data:GetInt("Qualifiers") or 0
 		local ctrl = qualifiers % 4 >= 2
 		-- Alt with anything is the window manager's: Alt+Tab switches windows,
