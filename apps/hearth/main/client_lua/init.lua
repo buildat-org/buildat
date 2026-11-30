@@ -734,13 +734,6 @@ local function thumb_picture(parent, id, v, o)
 	return b
 end
 
--- "12 KiB", as the page says a file's size
-local function size_text(b)
-	return b < 1024 and b .. " bytes" or b < 1024 * 1024 and
-			math.floor((b + 512) / 1024) .. " KiB" or
-			math.floor((b + 512 * 1024) / (1024 * 1024)) .. " MiB"
-end
-
 -- [HEARTH_LINES_CODE] A code block: its lines in the mono font on a
 -- darker ground, not wrapped; a line past the width cut with "..."
 -- simplified: no sideways scroll (the web page has it)
@@ -1429,7 +1422,7 @@ show_thread = function(id, at, missing)
 				end
 				text(box, f.name .. " -- " .. (f.type == "image/png" and
 						"PNG image" or f.type == "image/jpeg" and "JPEG image" or
-						"file") .. ", " .. size_text(f.bytes) ..
+						"file") .. ", " .. ui.format_bytes(f.bytes) ..
 						(f.vetted == false and "; a new account's image, " ..
 						(f.shown and "not shown to everyone yet" or
 						"not shown until a helper approves it") or ""), DIM, W - 32)

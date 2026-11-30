@@ -15,6 +15,7 @@
 #include "interface/fs.h"
 #include "interface/server_config.h"
 #include "interface/os.h"
+#include "interface/text_util.h"
 #include "client_file/api.h"
 #include "network/api.h"
 #include "storage/api.h"
@@ -1950,13 +1951,6 @@ struct GroupMore
 	}
 };
 
-static ss_ mb_text(uint64_t bytes)
-{
-	char buf[32];
-	snprintf(buf, sizeof buf, "%.1f MB", bytes / (1024.0 * 1024.0));
-	return buf;
-}
-
 // A plan's name: what a save's directory can be called on every system,
 // and never the server's own store, whose name begins with _
 static bool valid_plan_name(const ss_ &name)
@@ -3778,9 +3772,11 @@ struct Module: public interface::Module
 		const uint64_t used = usage(user);
 		if(used + more <= USER_BYTES)
 			return "";
-		return "Your plans use "+mb_text(used)+" of the "+mb_text(USER_BYTES)+
-				" each user has"+(more ? ", and this takes "+mb_text(more) :
-				ss_())+": delete something first";
+		using interface::format_bytes;
+		return "Your plans use "+format_bytes(used)+" of the "+
+				format_bytes(USER_BYTES)+" each user has"+(more ?
+				", and this takes "+format_bytes(more) : ss_())+
+				": delete something first";
 	}
 
 	// A batch that makes something, or voxels added, in a plan whose owner

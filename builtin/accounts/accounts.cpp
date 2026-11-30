@@ -11,6 +11,7 @@
 #include "interface/module.h"
 #include "interface/server.h"
 #include "interface/server_config.h"
+#include "interface/text_util.h"
 #include "interface/event.h"
 #include "interface/sha256.h"
 #include "interface/sha1.h"
@@ -547,16 +548,6 @@ struct UsersInfo
 };
 
 static const int64_t DEFAULT_BUDGET_MB = 2048;
-
-static ss_ size_text(uint64_t bytes)
-{
-	char buf[32];
-	if(bytes >= 1024 * 1024)
-		snprintf(buf, sizeof buf, "%.1f MB", bytes / (1024.0 * 1024.0));
-	else
-		snprintf(buf, sizeof buf, "%.0f kB", bytes / 1024.0);
-	return buf;
-}
 
 struct Peer
 {
@@ -1566,9 +1557,10 @@ struct Module: public interface::Module, public Interface
 			if(!n)
 				continue;
 			sum += n;
-			apps += (apps.empty() ? "" : ", ")+app.first+" "+size_text(n);
+			apps += (apps.empty() ? "" : ", ")+app.first+" "+
+					interface::format_bytes(n);
 		}
-		return sum ? size_text(sum)+" ("+apps+")" : "";
+		return sum ? interface::format_bytes(sum)+" ("+apps+")" : "";
 	}
 
 	// [DELETED_NAME_REUSE] A deleted account's name takes no new account:

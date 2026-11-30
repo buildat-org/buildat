@@ -8,6 +8,8 @@
 // Included by main.cpp inside namespace vanilla, after struct World
 #pragma once
 
+using interface::format_bytes;
+
 // A public server's chat: the lines a player may send at once before
 // the limit, one a second after (on_chat(), and the world's own,
 // set_chat_limit())
@@ -157,17 +159,8 @@ static ss_ no_room(interface::Server *server, int64_t need = 0)
 	});
 	if(limit <= 0 || room > need)
 		return "";
-	char buf[100];
-	snprintf(buf, sizeof buf, "Not enough room: %.1f of %.1f MB used",
-			used / 1e6, limit / 1e6);
-	return buf;
-}
-
-static ss_ mb_text(int64_t bytes)
-{
-	char buf[32];
-	snprintf(buf, sizeof buf, "%.1f MB", bytes / 1000000.0);
-	return buf;
+	return "Not enough room: "+format_bytes(used)+" of "+format_bytes(limit)+
+			" used";
 }
 
 // name, or name_2, _3... where no save is

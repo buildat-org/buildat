@@ -329,8 +329,8 @@ struct Importer
 		if(size <= 0 || !full.empty())
 			return menu_error(m_server, packet.sender,
 					size <= 0 ? ss_("The file is empty") :
-					full+"; the zip is "+mb_text(size)+". Delete a world or "
-					"a game first.");
+					full+"; the zip is "+format_bytes(size)+". Delete a world "
+					"or a game first.");
 		// The save's name from the file's: letters, digits, _ and -
 		ss_ name;
 		for(char c : values[0].substr(0, values[0].find('.')))
@@ -435,8 +435,8 @@ struct Importer
 			for(const auto &e : interface::zip_list(zip))
 				declared += e.size;
 			if((int64_t)declared > room)
-				return "it unpacks to "+mb_text(declared)+", and there is "
-						"room for "+mb_text(room);
+				return "it unpacks to "+format_bytes(declared)+", and there is "
+						"room for "+format_bytes(room);
 			interface::zip_extract(zip, dir+"/x", (uint64_t)room);
 		} catch(std::exception &e){
 			return e.what();

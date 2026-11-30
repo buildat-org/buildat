@@ -363,7 +363,7 @@ struct Saves
 		if(verb == "ask"){
 			sv_<ss_> flat{save, pick.list.empty() ? "Nothing to forget."+
 					skipped : itos(pick.list.size())+" sections would be "
-					"forgotten, about "+mb_text(pick.bytes)+(pick.altered ?
+					"forgotten, about "+format_bytes(pick.bytes)+(pick.altered ?
 					", "+itos(pick.altered)+" of them with player builds" :
 					ss_())+"; generated again if visited."+skipped};
 			flat.insert(flat.end(), req.begin(), req.end());
@@ -386,8 +386,8 @@ struct Saves
 				(int)((interface::os::time_us() - t0) / 1000),
 				err.empty() ? "" : cs(": "+err));
 		send_trim_info(packet.sender, save, itos(n)+" sections forgotten; "+
-				mb_text(have)+" to "+mb_text(after)+"."+skipped+(err.empty() ?
-				ss_() : " Not compacted: "+err));
+				format_bytes(have)+" to "+format_bytes(after)+"."+skipped+
+				(err.empty() ? ss_() : " Not compacted: "+err));
 	}
 
 	// main:save_info <name>: what a save answers at a glance, as a flat

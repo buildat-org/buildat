@@ -64,6 +64,7 @@
 #include "interface/server_config.h"
 #include "interface/event.h"
 #include "interface/fs.h"
+#include "interface/text_util.h"
 #include "interface/bignum.h"
 #include "interface/markup.h"
 #include "interface/web_brand.h"
@@ -1978,12 +1979,6 @@ struct Module: public interface::Module
 		return type == "image/png" ? "PNG image" : type == "image/jpeg" ?
 				"JPEG image" : "file";
 	}
-	static ss_ size_text(int64_t b)
-	{
-		return b < 1024 ? itos(b)+" bytes" : b < 1024 * 1024 ?
-				itos((b + 512) / 1024)+" KiB" :
-				itos((b + 512 * 1024) / (1024 * 1024))+" MiB";
-	}
 
 	// [HEARTH_NEW_IMAGES] What a reader sees for an image not shown yet
 	static constexpr const char *NOT_SHOWN = "a new account's image, not "
@@ -2037,7 +2032,7 @@ struct Module: public interface::Module
 						"loading=\"lazy\"></a> ";
 			out += "<a href=\""+href+"\">"+html(jstr(f, "name"))+
 					"</a> <span class=\"meta\">"+html(file_kind(jstr(f, "type")))+
-					", "+size_text(jint(f, "bytes"))+(shown ? "" :
+					", "+interface::format_bytes(jint(f, "bytes"))+(shown ? "" :
 					"; "+ss_(NOT_SHOWN))+"</span></li>";
 		}
 		return out+"</ul>";
