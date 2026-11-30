@@ -2992,7 +2992,10 @@ local function label_lines(a, r, u, eye)
 end
 
 -- Each frame: the labels built again on a change, drawn with their
--- layouts, and the tooltip
+-- layouts, and the tooltip. The labels' lines (debug lines, drawn again
+-- each frame) worked out again only when the camera or a layout's shown
+-- changed, the box pointed at only when the pointer did too.
+local label_key, label_lines_at, hover_key, hover_best
 local function boxes3d()
 	if not (S.electrical and S.view ~= "2d") then
 		return
@@ -3004,34 +3007,52 @@ local function boxes3d()
 	end
 	local shown = E.place.shown
 	local r, u, eye, fwd = camera_frame()
-	for _, a in ipairs(boxes3d_at) do
-		local l = shown[a.layout] ~= false and label_lines(a, r, u, eye)
-		for k = 1, #(l or {}), 2 do
-			E.debug:AddLine(magic.Vector3(W(l[k].x), W(l[k].y), W(l[k].z)),
-					magic.Vector3(W(l[k + 1].x), W(l[k + 1].y), W(l[k + 1].z)), a.col, true)
+	local sh = {}
+	for id, on in pairs(shown) do
+		sh[#sh + 1] = id .. tostring(on)
+	end
+	table.sort(sh)
+	local lk = table.concat({key, S.pos.x, S.pos.y, S.pos.z, S.yaw, S.pitch,
+			table.concat(sh, " ")}, ":")
+	if lk ~= label_key then
+		label_key, label_lines_at = lk, {}
+		for _, a in ipairs(boxes3d_at) do
+			local l = shown[a.layout] ~= false and label_lines(a, r, u, eye)
+			for k = 1, #(l or {}), 2 do
+				label_lines_at[#label_lines_at + 1] = {magic.Vector3(W(l[k].x), W(l[k].y),
+						W(l[k].z)), magic.Vector3(W(l[k + 1].x), W(l[k + 1].y), W(l[k + 1].z)), a.col}
+			end
 		end
+	end
+	for _, v in ipairs(label_lines_at) do
+		E.debug:AddLine(v[1], v[2], v[3], true)
 	end
 	if E.over_ui() or S.captured then
 		return
 	end
 	local w, h = magic.graphics.width, magic.graphics.height
-	local best, bd = nil, math.huge
-	for _, a in ipairs(boxes3d_at) do
-		if shown[a.layout] ~= false and dot({x = a.f.x - eye.x, y = a.f.y - eye.y,
-				z = a.f.z - eye.z}, fwd) > 0 then
-			local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
-			for _, c in ipairs(a.corners) do
-				local p = E.cam3d:WorldToScreenPoint(magic.Vector3(W(c.x), W(c.y), W(c.z)))
-				x0, x1 = math.min(x0, p.x * w), math.max(x1, p.x * w)
-				y0, y1 = math.min(y0, p.y * h), math.max(y1, p.y * h)
-			end
-			local dd = geom.len((x0 + x1) / 2 - S.mx, (y0 + y1) / 2 - S.my)
-			if S.mx >= x0 - 4 and S.mx <= x1 + 4 and S.my >= y0 - 4 and
-					S.my <= y1 + 4 and dd < bd then
-				best, bd = a, dd
+	local hk = lk .. ":" .. S.mx .. ":" .. S.my .. ":" .. w .. ":" .. h .. ":" .. E.cam3d.fov
+	if hk ~= hover_key then
+		hover_key, hover_best = hk, nil
+		local bd = math.huge
+		for _, a in ipairs(boxes3d_at) do
+			if shown[a.layout] ~= false and dot({x = a.f.x - eye.x, y = a.f.y - eye.y,
+					z = a.f.z - eye.z}, fwd) > 0 then
+				local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
+				for _, c in ipairs(a.corners) do
+					local p = E.cam3d:WorldToScreenPoint(magic.Vector3(W(c.x), W(c.y), W(c.z)))
+					x0, x1 = math.min(x0, p.x * w), math.max(x1, p.x * w)
+					y0, y1 = math.min(y0, p.y * h), math.max(y1, p.y * h)
+				end
+				local dd = geom.len((x0 + x1) / 2 - S.mx, (y0 + y1) / 2 - S.my)
+				if S.mx >= x0 - 4 and S.mx <= x1 + 4 and S.my >= y0 - 4 and
+						S.my <= y1 + 4 and dd < bd then
+					hover_best, bd = a, dd
+				end
 			end
 		end
 	end
+	local best = hover_best
 	boxes3d_tip = best and tip(best.id)
 	if best then
 		world_label(best.f.x, best.f.y, best.f.z, boxes3d_tip)
