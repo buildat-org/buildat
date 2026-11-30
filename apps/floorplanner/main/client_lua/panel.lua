@@ -53,7 +53,7 @@ function M.top(w)
 end
 function M.window(halign, valign, x, y, horizontal, pane)
 	local w = M.window_of(halign, valign, x, y, horizontal)
-	local body = pane and M.pane_wrap and M.pane_wrap(w)
+	local body = pane and M.pane_wrap and M.pane_wrap(w, pane)
 	if body then
 		M.outer[body] = w
 		return body
