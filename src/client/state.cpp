@@ -31,6 +31,7 @@
 #include <SmoothedTransform.h>
 #include <cstring>
 #include <fstream>
+#include <algorithm>
 #include <deque>
 #include <set>
 #include <thread>
@@ -171,6 +172,9 @@ struct CState: public State
 	// the socket and not yet handled: see handle_socket_buffer()
 	set_<ss_> m_unordered;
 	std::deque<std::pair<ss_, ss_>> m_parsed;
+	// How many at the front of m_parsed the out-of-order pass has looked
+	// at; at a core: packet it stops and stays there until that is drained
+	size_t m_unordered_scanned = 0;
 	// How many were asked for since the wait began, for the progress line
 	size_t m_files_asked = 0;
 	bool m_tell_after_all_files_transferred_requested = false;
@@ -344,6 +348,7 @@ struct CState: public State
 		m_parsed.clear();
 		m_parsed_bytes = 0;
 		m_unordered.clear();
+		m_unordered_scanned = 0;
 		m_packet_stream = interface::PacketStream();
 		// **What the server served under a bundled resource's name goes
 		// back to the bundled file** ([SECURITY_RUN_6]): a texture or a
@@ -664,6 +669,7 @@ struct CState: public State
 			m_parsed.push_front(std::move(*it));
 		}
 		m_deferred.clear();
+		m_unordered_scanned = 0;
 	}
 
 	void announce_checked(CheckAnnouncedTask &task)
@@ -991,18 +997,22 @@ struct CState: public State
 		// **Never past a core: packet**: a run_script starts the handlers of
 		// what follows it, and an unordered packet taken ahead of it found
 		// nobody (the first placement, luanti:player_pos, was lost). Up to
-		// the first one, then, and in order from there.
+		// the first one, then, and in order from there. Only what arrived
+		// since the last pass is looked at: what it left in front holds
+		// nothing unordered, and a fence it stopped at is where it stays.
 		if(!m_unordered.empty() && m_parsed.size() > 1){
-			std::deque<std::pair<ss_, ss_>> rest;
-			std::deque<std::pair<ss_, ss_>> first;
-			bool fence = false;
-			for(auto &p : m_parsed){
-				if(!fence && p.first.compare(0, 5, "core:") == 0)
-					fence = true;
-				(!fence && m_unordered.count(p.first) ? first : rest).push_back(
-						std::move(p));
-			}
-			m_parsed = std::move(rest);
+			auto b = m_parsed.begin() + std::min(m_unordered_scanned,
+					m_parsed.size());
+			auto fence = std::find_if(b, m_parsed.end(),
+					[](const std::pair<ss_, ss_> &p){
+						return p.first.compare(0, 5, "core:") == 0; });
+			auto mid = std::stable_partition(b, fence,
+					[&](const std::pair<ss_, ss_> &p){
+						return !m_unordered.count(p.first); });
+			std::deque<std::pair<ss_, ss_>> first(
+					std::make_move_iterator(mid), std::make_move_iterator(fence));
+			m_unordered_scanned = mid - m_parsed.begin();
+			m_parsed.erase(mid, fence);
 			for(auto &p : first){
 				m_parsed_bytes -= p.second.size();
 				dispatch(p);
@@ -1013,6 +1023,8 @@ struct CState: public State
 		while(!m_parsed.empty()){
 			std::pair<ss_, ss_> p = std::move(m_parsed.front());
 			m_parsed.pop_front();
+			if(m_unordered_scanned > 0)
+				m_unordered_scanned--;
 			m_parsed_bytes -= p.second.size();
 			dispatch(p);
 			if(m_disconnected)
@@ -1129,6 +1141,7 @@ void CState::setup_packet_handlers()
 			ar(names);
 		}
 		m_unordered = set_<ss_>(names.begin(), names.end());
+		m_unordered_scanned = 0;
 		log_v(MODULE, "%zu packet names may be handled out of order",
 				names.size());
 	};
