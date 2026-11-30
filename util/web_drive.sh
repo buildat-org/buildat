@@ -36,7 +36,7 @@ free_port(){
 	echo "web_drive: no free port from $1" >&2
 	exit 1
 }
-port=$(free_port 29600)
+port=$(free_port 31500) # check_lib.sh's start_server: why there
 bport=$(free_port 9400)
 pids=()
 # Chrome's TMPDIR: its com.google.Chrome.* singleton dir goes here, not

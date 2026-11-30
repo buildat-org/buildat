@@ -140,7 +140,8 @@ namespace storage
 		// that would make it something other than one directory name
 		virtual bool valid_name(const ss_ &name) = 0;
 		// [SAVE_LIMIT] As last measured: the saves every 10 s, the rest each
-		// minute and on remeasure() (after an install)
+		// minute and on remeasure() (after an install); with no limit,
+		// when asked once that much older
 		virtual Usage usage() = 0;
 		virtual int64_t used_bytes() = 0;
 		// The host's max_disk_mb, 0 for none

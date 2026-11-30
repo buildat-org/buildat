@@ -76,6 +76,53 @@ end
 -- simplified: network.http_get's own 64 MiB bounds a fetch; the cap on
 -- what is kept is checked after it
 local WASM_MAX = 8 * 1024 * 1024
+
+-- The .wasm of list ({name, sha, max}: checked by the caller) in dir from
+-- its Aitta: one there with its sha256 is kept, a fetched one checked by it
+-- and by max (WASM_MAX if nil) and written atomically. fail("<name>: why")
+-- for one not had, which stops them if it returns true; done() after them
+local function fetch_wasm(aitta, dir, list, what, fail, done)
+	local todo = {}
+	for _, w in ipairs(list) do
+		local f = io.open(dir .. "/" .. w.name, "rb")
+		local have = f and f:read("*a")
+		if f then
+			f:close()
+		end
+		if not have or __buildat_hex(__buildat_sha256(have)) ~= w.sha then
+			todo[#todo + 1] = w
+		end
+	end
+	local function next_one()
+		local w = table.remove(todo)
+		if not w then
+			return done()
+		end
+		network.http_get(aitta .. "/api/v1/aitta/wasm/" .. w.sha .. ".wasm",
+				function(body, err)
+			local why
+			if not body or #body > (w.max or WASM_MAX) or
+					__buildat_hex(__buildat_sha256(body)) ~= w.sha then
+				why = body and "not the one its Aitta listed" or tostring(err)
+			else
+				__buildat_create_directories(dir)
+				if not buildat.write_file_atomic(dir .. "/" .. w.name, body) then
+					why = "could not be written"
+				end
+			end
+			if why then
+				if fail(w.name .. ": " .. why) then
+					return
+				end
+			else
+				log:info("aitta: " .. what .. ": " .. w.name .. " fetched")
+			end
+			next_one()
+		end, {description = "Aitta (install)"})
+	end
+	next_one()
+end
+
 local function fetch_built_wasm(aitta, dir, rel, done)
 	local wasm_dir = tostring(dir) .. "/.aitta_wasm"
 	local todo = {}
@@ -90,49 +137,14 @@ local function fetch_built_wasm(aitta, dir, rel, done)
 			log:warning("aitta: " .. tostring(rel.name) ..
 					": its Aitta's list names a .wasm wrongly")
 		else
-			local f = io.open(wasm_dir .. "/" .. name, "rb")
-			local have = f and f:read("*a")
-			if f then
-				f:close()
-			end
-			if not have or __buildat_hex(__buildat_sha256(have)) ~= sha then
-				todo[#todo + 1] = {name = name, sha = sha}
-			end
+			todo[#todo + 1] = {name = name, sha = sha}
 		end
 	end
-	local function next_one()
-		local w = table.remove(todo)
-		if not w then
-			return done and done()
-		end
-		network.http_get(aitta .. "/api/v1/aitta/wasm/" .. w.sha .. ".wasm",
-				function(body, err)
-			if not body or #body > WASM_MAX or
-					__buildat_hex(__buildat_sha256(body)) ~= w.sha then
-				log:warning("aitta: " .. tostring(rel.name) .. ": " .. w.name ..
-						": " .. (body and "not the one its Aitta listed" or
-						tostring(err)))
-				return next_one()
-			end
-			__buildat_create_directories(wasm_dir)
-			local to = wasm_dir .. "/" .. w.name
-			local f = io.open(to .. ".part", "wb")
-			if f then
-				f:write(body)
-				f:close()
-				os.remove(to)
-			end
-			if not f or not os.rename(to .. ".part", to) then
-				log:warning("aitta: " .. tostring(rel.name) .. ": " .. w.name ..
-						" could not be written")
-			else
-				log:info("aitta: " .. tostring(rel.name) .. ": " .. w.name ..
-						" fetched")
-			end
-			next_one()
-		end, {description = "Aitta (install)"})
-	end
-	next_one()
+	fetch_wasm(aitta, wasm_dir, todo, tostring(rel.name), function(why)
+		log:warning("aitta: " .. tostring(rel.name) .. ": " .. why)
+	end, function()
+		return done and done()
+	end)
 end
 
 -- **A release fetched and installed** ([REWORK_1019_FIXES] client 10):
@@ -422,43 +434,26 @@ local function go_in_page(key, rel)
 			return ui.show_message_dialog("Could not start " .. key ..
 					": its Aitta's list names its server wrongly")
 		end
-		todo[#todo + 1] = {name = "server.engine.wasm", sha = sha:lower()}
+		-- No module, so not under the engine's cap
+		todo[#todo + 1] = {name = "server.engine.wasm", sha = sha:lower(),
+				max = math.huge}
 		server_json = network.write_json({js = js:lower(),
 				shift = string.format("%d", shift)})
 	end
-	local left = #todo
-	local function next_one()
-		if left == 0 then
-			local f = io.open(dir .. "/server.json", "wb")
-			if not f then
-				return ui.show_message_dialog("Could not start " .. key ..
-						": server.json could not be written")
-			end
-			f:write(server_json)
-			f:close()
-			log:info("aitta: play " .. id .. " in the page")
-			return __buildat_web_go_local(id)
+	-- Kept from the last Play: what is there with its sha256 is not fetched
+	-- again (Workbench's server.engine.wasm, over 15 MB)
+	fetch_wasm(rel.aitta, dir, todo, id, function(why)
+		log:warning("aitta: could not start " .. id .. ": " .. why)
+		ui.show_message_dialog("Could not start " .. key .. ": " .. why)
+		return true
+	end, function()
+		if not buildat.write_file_atomic(dir .. "/server.json", server_json) then
+			return ui.show_message_dialog("Could not start " .. key ..
+					": server.json could not be written")
 		end
-		local w = todo[left]
-		left = left - 1
-		network.http_get(rel.aitta .. "/api/v1/aitta/wasm/" .. w.sha .. ".wasm",
-				function(body, err)
-			if not body or __buildat_hex(__buildat_sha256(body)) ~= w.sha then
-				return ui.show_message_dialog("Could not start " .. key ..
-						": " .. w.name .. " " .. (body and
-						"is not the one its Aitta listed" or tostring(err)))
-			end
-			local f = io.open(dir .. "/" .. w.name, "wb")
-			if not f then
-				return ui.show_message_dialog("Could not start " .. key ..
-						": " .. w.name .. " could not be written")
-			end
-			f:write(body)
-			f:close()
-			next_one()
-		end, {description = "Aitta (install)"})
-	end
-	next_one()
+		log:info("aitta: play " .. id .. " in the page")
+		return __buildat_web_go_local(id)
+	end)
 end
 
 -- An installed release's client half started with no server, the pages
