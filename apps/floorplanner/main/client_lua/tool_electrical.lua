@@ -3137,7 +3137,7 @@ local function boxes3d()
 	for _, v in ipairs(label_lines_at) do
 		E.debug:AddLine(v[1], v[2], v[3], true)
 	end
-	if E.over_ui() or S.captured then
+	if E.over_ui() then
 		return
 	end
 	local w, h = magic.graphics.width, magic.graphics.height

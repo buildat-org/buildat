@@ -9,7 +9,7 @@ return function(E)
 local ANGLE_STEPS, GRID_STEPS, M, S = E.ANGLE_STEPS, E.GRID_STEPS, E.M, E.S
 local geom, grid_step, keys, magic = E.geom, E.grid_step, E.keys, E.magic
 local of_type, panel, refresh_panels, send = E.of_type, E.panel, E.refresh_panels, E.send
-local set_view, settings, update_capture = E.set_view, E.settings, E.update_capture
+local set_view, settings = E.set_view, E.settings
 
 -- The pause menu ([FP_ESC]): what Esc opens at the bottom of any view, and
 -- a level of its own, so Esc on it is Continue. Its Settings are the
@@ -481,7 +481,7 @@ do
 	end
 	-- The menu makes way for it and the planner stays paused under it, as
 	-- under an account page ([FP_SETTINGS_MOUSE_GRAB]: a click on the
-	-- window went on into the view, walking's crosshair taking the mouse);
+	-- window went on into the view);
 	-- its Escape is its own
 	client_settings_page = function()
 		if E.pause_win then
@@ -648,7 +648,6 @@ do
 		-- A phone's address bar back with the menu, away without it
 		buildat.set_web_fullscreen(false)
 		S.press, S.drag = nil, nil
-		update_capture()
 		local version, hash = buildat.version()
 		local w = dialog("Floor planner v." .. tostring(version) .. (hash and hash ~= "" and ("-" .. hash) or ""))
 		-- Which plan this is, at a glance (user); a backup says so
@@ -749,7 +748,6 @@ do
 		end
 		S.paused = false
 		buildat.set_web_fullscreen(true)
-		update_capture()
 	end
 	-- Whether the menu's first page is what is up
 	function M.pause_top()
@@ -764,7 +762,6 @@ do
 	M.ask = function(title, lines, buttons, default)
 		S.pause_page, S.paused = "ask", true
 		S.press, S.drag = nil, nil
-		update_capture()
 		local w = dialog(title)
 		for _, l in ipairs(lines) do
 			panel.label(w, l)

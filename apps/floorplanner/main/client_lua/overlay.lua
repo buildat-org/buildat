@@ -12,7 +12,7 @@ local place, BODY_R, HEAD = E.place, E.BODY_R, E.HEAD
 local W, settings, mm_per_px, grid_step = E.W, E.settings, E.mm_per_px, E.grid_step
 local screen_size, flat_material, world_label, m2 = E.screen_size, E.flat_material, E.world_label, E.m2
 local wall_span, plan_symbol, draw_guide, mm_text = E.wall_span, E.plan_symbol, E.draw_guide, E.mm_text
-local room_ceiling, wall_gaps, crosshair, user_color = E.room_ceiling, E.wall_gaps, E.crosshair, E.user_color
+local room_ceiling, wall_gaps, user_color = E.room_ceiling, E.wall_gaps, E.user_color
 local of_type, node_pos, over_ui, snapped_point = E.of_type, E.node_pos, E.over_ui, E.snapped_point
 
 -- **What the plan view draws that changes only with the plan or the zoom**
@@ -277,7 +277,6 @@ local function draw_overlay()
 	-- An exported picture: the Electrical layer, and none of the selection,
 	-- the pointer, the tools or the others
 	if E.picturing then
-		crosshair.visible = false
 		return E.elec_overlay(line, dashed)
 	end
 	local accent = magic.Color(1.0, 0.6, 0.1)
@@ -504,8 +503,7 @@ local function draw_overlay()
 	if tl and tl.overlay then
 		tl.overlay(thick)
 	end
-	-- The voxel tool's and walking's crosshair, and what the pointer is on
-	crosshair.visible = S.captured or false
+	-- What the pointer is on
 	draw_guide(S.guide, P, line, outline)
 	-- The others: their cursors, their cameras, what they have selected
 	-- (not in the server's camera's pictures, [FP_MCP])

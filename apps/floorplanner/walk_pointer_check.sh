@@ -1,0 +1,90 @@
+#!/bin/bash
+# tier: full
+# cost: ~1 min (2026-11-30)
+# covers: apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/pick.lua
+# [FP_WALK_NO_GRAB] Walking stays at the pointer: nothing holds the mouse.
+# A wall from (0, 4000) to (6000, 4000), the walker at (3000, 2000) facing
+# it (the 3D camera there, then F3). A right click on the wall clears the
+# selection and a left click selects the wall (Select's pick at the
+# pointer); the mouse moved after it does not turn the view (no capture);
+# a right drag turns it; the wall items tool puts a door in at the
+# pointer; back in Select, a right click on the door opens it.
+#   apps/floorplanner/walk_pointer_check.sh
+set -u
+. "$(dirname "$0")/../../util/check_lib.sh"
+here=$(cd "$(dirname "$0")/../.." && pwd)
+[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
+check_tmp fp_walk_pointer; t=$CHECK_TMP
+trap check_cleanup EXIT
+drag() { # <dx>: the mouse from the window's middle, then back to it
+	for i in 1 2 3 4; do echo "mouse_pos $((800 + i * $1 / 4)) 450"; echo "frames 2"; done
+}
+cat > "$t/cmds" <<C
+wait_log 60000 Entered the plan
+frames 3
+click Button "Start editing"
+sync 5000
+event fp_wall 0 4000 6000 4000
+sync 5000
+event fp_elec cam3d 3000 1600 2000 0 0
+frames 3
+keypress F3
+frames 3
+mouse_pos 800 450
+frames 3
+event fp_view start
+mouse_click right
+frames 3
+event fp_sel_dump
+mouse_click left
+frames 3
+event fp_sel_dump
+$(drag 200)
+event fp_view moved
+mouse_pos 800 450
+frames 3
+mouse_down right
+frames 2
+$(drag 200)
+mouse_up right
+frames 3
+event fp_view turned
+mouse_pos 800 450
+mouse_down right
+frames 2
+$(drag -200)
+mouse_up right
+frames 3
+mouse_pos 800 450
+keypress i
+frames 3
+mouse_click left
+sync 5000
+frames 3
+keypress Escape
+frames 3
+event fp_view door
+screenshot $t/walk.png
+mouse_click right
+sync 5000
+frames 3
+event fp_view opened
+quit
+C
+BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=wp timeout 240 "$here/Build/bin/buildat" \
+	-o launch_ui=launch_menu -w 1600x900 -u 1 -l 3 -o sound_mute=1 \
+	-C "$t/c" -D "$t/u" -a app/floorplanner/play -c @"$t/cmds" > "$t/f.log" 2>&1 ||
+	fail "the drive ($t/f.log: $(grep -a "Command sequence failed" "$t/f.log" | tail -1))"
+yaw() { grep -ao "fp_view ($1): walk: .*yaw [-0-9.]*" "$t/f.log" | sed 's/.*yaw //'; }
+sel=$(grep -a "fp_sel: " "$t/f.log" | grep -av " __app   : " | sed 's/.*fp_sel: //')
+[ "$sel" = "$(printf '\nwall 0,4000 to 6000,4000 white drywall')" ] ||
+	fail "a right click did not clear the selection or a left click did not select the wall: $sel ($t/f.log)"
+[ -n "$(yaw start)" ] && [ "$(yaw start)" = "$(yaw moved)" ] ||
+	fail "the mouse turned the view after a left click: $(yaw start) to $(yaw moved) ($t/f.log)"
+awk -v a="$(yaw start)" -v b="$(yaw turned)" 'BEGIN { d = b - a; exit !(d > 10 || d < -10) }' ||
+	fail "a right drag did not turn the view: $(yaw start) to $(yaw turned) ($t/f.log)"
+grep -aq "fp_view (door): .*right click: open " "$t/f.log" ||
+	fail "no door to open at the pointer ($t/f.log)"
+grep -aq "fp_view (opened): .*right click: close " "$t/f.log" ||
+	fail "a right click did not open the door ($t/f.log)"
+echo "PASS: walking at the pointer: a left click picks and holds nothing, a right drag turns, a right click opens a door"
