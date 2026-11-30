@@ -403,10 +403,33 @@ end
 -- such run of a stack a lane further out. The second table: those runs'
 -- direction away from the column. The third: the lines drawn, the others
 -- bowed, a run to a stacked box from its symbol (stack_ends); the fourth:
--- the others' paths with those ends, unbowed. Only the circuits the
--- filter shows (circuit_shown), so that the others are neither drawn nor
--- picked; nor a run all there already while the View panel hides those.
+-- the others' paths with those ends, unbowed; the fifth: which way each
+-- of those is bowed through its own points (bowed's rev). Only the
+-- circuits the filter shows (circuit_shown), so that the others are
+-- neither drawn nor picked; nor a run all there already while the View
+-- panel hides those.
+-- **Twins** ([FP_ELEC_TWIN]; the user: two circuits' runs between the
+-- same boxes drew as one curve in one colour): runs of the same two boxes
+-- (either way round) on the same path share the first's (the lowest id's)
+-- curve, each drawn a lane beside it, by circuit number, a line width
+-- and a pixel apart, centred on the curve, so that they read as a double
+-- (triple...) line. The sixth table: each such run's twins, {ids by
+-- circuit number, pts = the shared curve}; their labels and ticks are
+-- drawn once, along that curve (build_lines).
+-- simplified: the lanes the screen's pixels apart (the layer redrawn on
+-- a zoom while there are twins)
 -- simplified: the lanes' labels may meet when a stack has several runs
+local function lane(pts, o)
+	local out = {}
+	for k = 1, #pts do
+		local p, q = pts[math.max(1, k - 1)], pts[math.min(#pts, k + 1)]
+		local dx, dz = q[1] - p[1], q[2] - p[2]
+		local l = geom.len(dx, dz)
+		out[k] = l > 0 and {pts[k][1] - dz / l * o, pts[k][2] + dx / l * o} or pts[k]
+	end
+	return out
+end
+
 local function plan_paths()
 	local d, der, s = doc(), E.elec_derived(), sym_unit()
 	local here = {}
@@ -421,7 +444,8 @@ local function plan_paths()
 		end
 	end
 	table.sort(ids)
-	local out, away, lanes, drawn, ends = {}, {}, {}, {}, {}
+	local out, away, lanes, drawn, ends, revs, twins = {}, {}, {}, {}, {}, {}, {}
+	local by_key, groups = {}, {}
 	for _, id in ipairs(ids) do
 		local r, e = der.runs[id], d.ents[id]
 		local a, b = here[e.ints.a], here[e.ints.b]
@@ -445,11 +469,49 @@ local function plan_paths()
 				local dx, dz = p[#p][1] - p[1][1], p[#p][2] - p[1][2]
 				rev = -dz * a.vx + dx * a.vz < 0
 			end
-			ends[id] = stack_ends(p, a, b)
+			ends[id], revs[id] = stack_ends(p, a, b), rev
 			drawn[id] = p and bowed(ends[id], rev)
+			if p then
+				-- (the key: the boxes and the points, from the lower id's end)
+				local q, t, back = ends[id], {}, e.ints.a > e.ints.b
+				for k = 1, #q do
+					local v = q[back and #q + 1 - k or k]
+					t[k] = string.format("%.0f %.0f", v[1], v[2])
+				end
+				local key = math.min(e.ints.a, e.ints.b) .. ":" ..
+						math.max(e.ints.a, e.ints.b) .. ":" .. table.concat(t, " ")
+				local g = by_key[key]
+				if g then
+					-- its curve the first's, through its own points
+					local first = g.ids[1]
+					revs[id] = (e.ints.a == d.ents[first].ints.a) == (revs[first] == true)
+					g.ids[#g.ids + 1] = id
+				else
+					by_key[key] = {ids = {id}, pts = drawn[id]}
+					groups[#groups + 1] = by_key[key]
+				end
+			end
 		end
 	end
-	return out, away, drawn, ends
+	-- (a line width and a pixel more between them: 1 px lines on a slant
+	-- touched one another a pixel apart)
+	local gap = (2 * line_px() + 1) * mm_per_px()
+	for _, g in ipairs(groups) do
+		local n = #g.ids
+		if n > 1 then
+			local function no(id)
+				local c = d.ents[d.ents[id].ints.circuit]
+				return c and c.ints.number or 0
+			end
+			table.sort(g.ids, function(x, y)
+				return no(x) ~= no(y) and no(x) < no(y) or no(x) == no(y) and x < y
+			end)
+			for i, id in ipairs(g.ids) do
+				drawn[id], twins[id] = lane(g.pts, (i - (n + 1) / 2) * gap), g
+			end
+		end
+	end
+	return out, away, drawn, ends, revs, twins
 end
 
 -- The run whose drawn line is at x, z
@@ -458,7 +520,7 @@ local function run_at(x, z)
 		return nil
 	end
 	local best, bd = nil, snap_radius()
-	local _, _, drawn = plan_paths()
+	local _, _, drawn, _, _, twins = plan_paths()
 	for id, pts in pairs(drawn) do
 		for i = 2, #pts do
 			local p, q = pts[i - 1], pts[i]
@@ -468,19 +530,28 @@ local function run_at(x, z)
 			end
 		end
 	end
+	-- Twins' lanes are pixels apart: the nearest, but with one of them
+	-- selected the one after it, so that clicks go round them
+	local g = best and twins[best]
+	for i, id in ipairs(g and g.ids or {}) do
+		if S.primary == id and S.sel[id] == "erun" then
+			return g.ids[i % #g.ids + 1]
+		end
+	end
 	return best
 end
 
 -- A run's handles: its points (pt, its index), and the middle of each
 -- segment's piece of the curve (ins, the index a point added there takes);
--- pts its path as the plan draws it (plan_paths' fourth)
+-- pts its path as the plan draws it (plan_paths' fourth), bowed rev's way
+-- (the fifth)
 -- simplified: on the floor it was drawn on only, not a riser's other
-local function handles(r, pts)
+local function handles(r, pts, rev)
 	local out = {}
 	for k = 2, #r.pts - 1 do
 		out[#out + 1] = {pt = k - 1, x = r.pts[k][1], z = r.pts[k][2]}
 	end
-	local _, mids = bowed(pts or r.pts, r.rev)
+	local _, mids = bowed(pts or r.pts, rev)
 	for j = 1, #r.pts - 1 do
 		out[#out + 1] = {ins = j, x = mids[j][1], z = mids[j][2]}
 	end
@@ -491,12 +562,12 @@ end
 local function handle_at(x, z)
 	local id = S.primary
 	local r = S.sel[id] == "erun" and E.elec_derived().runs[id]
-	local paths, _, _, ends = plan_paths()
+	local paths, _, _, ends, revs = plan_paths()
 	if not (x and r and paths[id] == r.pts) then
 		return nil
 	end
 	local best, bd = nil, snap_radius()
-	for _, h in ipairs(handles(r, ends[id])) do
+	for _, h in ipairs(handles(r, ends[id], revs[id])) do
 		local dd = geom.len(h.x - x, h.z - z)
 		if dd < bd then
 			best, bd = h, dd
@@ -1084,6 +1155,11 @@ end
 function E.elec_toggle()
 	S.electrical = not S.electrical
 	log:info("Electrical view " .. (S.electrical and "on" or "off"))
+	-- kept on the client for the next join (editor.restore_view); the
+	-- server's camera's toggles are its requests'
+	if not E.camera then
+		buildat.storage_write("electrical", S.electrical and "1" or "0")
+	end
 	if not S.electrical then
 		S.circuits_open = false
 		if IS_ELEC_TOOL[S.tool] then
@@ -1895,7 +1971,9 @@ local EM = FONT_PT * 96 / 72 / 128
 local TEXT = magic.Color(0.1, 0.1, 0.12)
 -- What the last build drew, by kind, and where each run's labels are
 -- (x, z, the curve's direction), for a check
-local label_counts, label_at = {}, {}
+-- (and each label's texts and ticks, by the run they were drawn for; and
+-- whether any were twins', which a zoom redraws: plan_paths)
+local label_counts, label_at, label_text, lines_twins = {}, {}, {}, false
 local DARK = magic.Color(0.1, 0.25, 0.75)
 -- A box on no circuit the filter shows
 local FAINT = magic.Color(0.75, 0.75, 0.77)
@@ -2318,9 +2396,14 @@ local function build_lines(y)
 	-- (a short run's past its boxes' blocks).
 	-- simplified: a label straight along the curve's direction there
 	-- A run within a stack beside its column (plan_paths), both its
-	-- labels on the side away from it, a tick to each symbol
-	local _, away, drawn = plan_paths()
-	label_at = {}
+	-- labels on the side away from it, a tick to each symbol. Twins
+	-- (plan_paths) each in its lane, their labels and ticks once along
+	-- the shared curve, at the first's turn: each label's values joined
+	-- by " + " in circuit order ("1 + 2", "N L2 + N L3"; one length if
+	-- they are the same), in the text's colour; each one's ticks in its
+	-- colour.
+	local _, away, drawn, _, _, twins = plan_paths()
+	label_at, label_text, lines_twins = {}, {}, next(twins) ~= nil
 	local ids = {}
 	for id in pairs(drawn) do
 		ids[#ids + 1] = id
@@ -2348,113 +2431,146 @@ local function build_lines(y)
 				add(m[1], m[2], m[1] - aw[1] * 0.8 * s, m[2] - aw[2] * 0.8 * s, col)
 			end
 		end
-		local _, _, _, _, long = middle(pts)
-		-- A label as wide as the curve between its boxes' symbols at
-		-- most (a character half its em), the text smaller to fit
-		-- simplified: shrunk, to half the text at least
-		local function fit(lines)
-			local n = 0
-			for _, l in ipairs(lines) do
-				n = math.max(n, #l)
+		local tw = twins[id]
+		if not tw or tw.ids[1] == id then
+			local group = tw and tw.ids or {id}
+			if tw then
+				pts, col = tw.pts, TEXT
 			end
-			return math.max(0.5 * tm, math.min(tm, (long - 3 * s) / (0.5 * n)))
-		end
-		local num, over = {}, {}
-		if on(2) then
-			over[#over + 1] = r.cable
-			count("cable")
-		end
-		if on(4) then
-			num[#num + 1] = tostring(c and c.ints.number or "?")
-			count("circuit")
-		end
-		if on(8) then
-			num[#num + 1] = string.format("%.1f m", r.len / 1000)
-			count("length")
-		end
-		if #num > 0 then
-			over[#over + 1] = table.concat(num, "  ")
-		end
-		if on(1) then
-			count("conductors")
-		end
-		local cond = on(1) and el.items_short(r.items, der)
-		local mx, mz, ux, uz
-		if aw then
-			-- A stack's run: its labels in one block, level, away from the
-			-- column at the run's middle, at the text's size
-			mx, mz, ux, uz = middle(pts)
-			local t = cond and {cond} or {}
-			for _, l in ipairs(over) do
-				t[#t + 1] = l
+			local function joined(f)
+				local t, same = {}, true
+				for i, m in ipairs(group) do
+					t[i] = f(der.runs[m], d.ents[d.ents[m].ints.circuit])
+					same = same and t[i] == t[1]
+				end
+				return t, same
 			end
-			local ha, va = magic.HA_CENTER, aw[2] < 0 and magic.VA_TOP or
-					magic.VA_BOTTOM
-			if math.abs(aw[1]) > math.abs(aw[2]) then
-				ha, va = aw[1] < 0 and magic.HA_RIGHT or magic.HA_LEFT, magic.VA_CENTER
+			local _, _, _, _, long = middle(pts)
+			-- A label as wide as the curve between its boxes' symbols at
+			-- most (a character half its em), the text smaller to fit
+			-- simplified: shrunk, to half the text at least
+			local function fit(lines)
+				local n = 0
+				for _, l in ipairs(lines) do
+					n = math.max(n, #l)
+				end
+				return math.max(0.5 * tm, math.min(tm, (long - 3 * s) / (0.5 * n)))
 			end
-			if #t > 0 then
-				local x, z, text = mx + aw[1] * 0.8 * s, mz + aw[2] * 0.8 * s,
-						table.concat(t, "\n")
-				pick({{x, z, ha, va, block(x, z, 1, 0, text, tm, ha, va)}})
-				text3d(x, y, z, text, tm, col, 0, ha, va)
+			local num, over = {}, {}
+			if on(2) then
+				over[#over + 1] = table.concat(joined(function(m) return m.cable end), " + ")
+				count("cable")
 			end
-		else
-			local over_t, fo = #over > 0 and table.concat(over, "\n"), fit(over)
-			local fc = cond and fit({cond})
-			-- Each of the two blocks at the first free of its offsets off
-			-- the curve there, else at the first
-			local function side(px, pz, lx, lz, text, size, sign, va)
-				local first
-				for _, e in ipairs(not text and {} or avoid and {0, 2, 4} or {0}) do
-					local g = sign * ((0.8 + e) * s + 0.15 * tm)
-					local c = {g = g, r = block(px - lz * g, pz + lx * g, lx, lz, text, size,
-							magic.HA_CENTER, va)}
-					if free(c.r) then
-						return c, true
+			if on(4) then
+				num[#num + 1] = table.concat(joined(function(_, mc)
+					return tostring(mc and mc.ints.number or "?")
+				end), " + ")
+				count("circuit")
+			end
+			if on(8) then
+				local t, same = joined(function(m) return string.format("%.1f m", m.len / 1000) end)
+				num[#num + 1] = same and t[1] or table.concat(t, " + ")
+				count("length")
+			end
+			if #num > 0 then
+				over[#over + 1] = table.concat(num, "  ")
+			end
+			if on(1) then
+				count("conductors")
+			end
+			local cond = on(1) and table.concat(joined(function(m)
+				return el.items_short(m.items, der)
+			end), " + ")
+			local mx, mz, ux, uz
+			if aw then
+				-- A stack's run: its labels in one block, level, away from the
+				-- column at the run's middle, at the text's size
+				mx, mz, ux, uz = middle(pts)
+				local t = cond and {cond} or {}
+				for _, l in ipairs(over) do
+					t[#t + 1] = l
+				end
+				local ha, va = magic.HA_CENTER, aw[2] < 0 and magic.VA_TOP or
+						magic.VA_BOTTOM
+				if math.abs(aw[1]) > math.abs(aw[2]) then
+					ha, va = aw[1] < 0 and magic.HA_RIGHT or magic.HA_LEFT, magic.VA_CENTER
+				end
+				if #t > 0 then
+					local x, z, text = mx + aw[1] * 0.8 * s, mz + aw[2] * 0.8 * s,
+							table.concat(t, "\n")
+					pick({{x, z, ha, va, block(x, z, 1, 0, text, tm, ha, va)}})
+					text3d(x, y, z, text, tm, col, 0, ha, va)
+				end
+			else
+				local over_t, fo = #over > 0 and table.concat(over, "\n"), fit(over)
+				local fc = cond and fit({cond})
+				-- Each of the two blocks at the first free of its offsets off
+				-- the curve there, else at the first
+				local function side(px, pz, lx, lz, text, size, sign, va)
+					local first
+					for _, e in ipairs(not text and {} or avoid and {0, 2, 4} or {0}) do
+						local g = sign * ((0.8 + e) * s + 0.15 * tm)
+						local c = {g = g, r = block(px - lz * g, pz + lx * g, lx, lz, text, size,
+								magic.HA_CENTER, va)}
+						if free(c.r) then
+							return c, true
+						end
+						first = first or c
 					end
-					first = first or c
+					return first, false
 				end
-				return first, false
-			end
-			local cd
-			for _, f in ipairs(avoid and {0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8} or {0.5}) do
-				local px, pz, dx, dz = middle(pts, f)
-				local lx, lz = label_u(dx, dz)
-				local o, ook = side(px, pz, lx, lz, over_t, fo, 1, magic.VA_BOTTOM)
-				local u, uok = side(px, pz, lx, lz, cond, fc, -1, magic.VA_TOP)
-				local c = {px, pz, dx, dz, o = over_t and o, u = cond and u}
-				cd = cd or c
-				if (ook or not over_t) and (uok or not cond) then
-					cd = c
-					break
+				local cd
+				for _, f in ipairs(avoid and {0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8} or {0.5}) do
+					local px, pz, dx, dz = middle(pts, f)
+					local lx, lz = label_u(dx, dz)
+					local o, ook = side(px, pz, lx, lz, over_t, fo, 1, magic.VA_BOTTOM)
+					local u, uok = side(px, pz, lx, lz, cond, fc, -1, magic.VA_TOP)
+					local c = {px, pz, dx, dz, o = over_t and o, u = cond and u}
+					cd = cd or c
+					if (ook or not over_t) and (uok or not cond) then
+						cd = c
+						break
+					end
+				end
+				mx, mz, ux, uz = cd[1], cd[2], cd[3], cd[4]
+				local lx, lz = label_u(ux, uz)
+				-- Up on the text: the run's left as it reads
+				local vx, vz = -lz, lx
+				local yaw = math.deg(math.atan2(-lz, lx))
+				if cd.o then
+					blocks[#blocks + 1] = cd.o.r
+					text3d(mx + vx * cd.o.g, y, mz + vz * cd.o.g, over_t, fo, col, yaw,
+							magic.HA_CENTER, magic.VA_BOTTOM)
+				end
+				if cd.u then
+					blocks[#blocks + 1] = cd.u.r
+					text3d(mx + vx * cd.u.g, y, mz + vz * cd.u.g, cond, fc, col, yaw,
+							magic.HA_CENTER, magic.VA_TOP)
 				end
 			end
-			mx, mz, ux, uz = cd[1], cd[2], cd[3], cd[4]
-			local lx, lz = label_u(ux, uz)
-			-- Up on the text: the run's left as it reads
-			local vx, vz = -lz, lx
-			local yaw = math.deg(math.atan2(-lz, lx))
-			if cd.o then
-				blocks[#blocks + 1] = cd.o.r
-				text3d(mx + vx * cd.o.g, y, mz + vz * cd.o.g, over_t, fo, col, yaw,
-						magic.HA_CENTER, magic.VA_BOTTOM)
+			-- (the ticks: each run's, to eight, in its colour)
+			local tick_cols = {}
+			for _, m in ipairs(group) do
+				local mc = grey and der.runs[m].exist and EXIST or
+						circuit_color(d.ents[d.ents[m].ints.circuit])
+				for _ = 1, math.min(der.runs[m].count or 0, 8) do
+					tick_cols[#tick_cols + 1] = mc
+				end
 			end
-			if cd.u then
-				blocks[#blocks + 1] = cd.u.r
-				text3d(mx + vx * cd.u.g, y, mz + vz * cd.u.g, cond, fc, col, yaw,
-						magic.HA_CENTER, magic.VA_TOP)
+			local n = #tick_cols
+			for _, m in ipairs(group) do
+				label_at[m] = {mx, mz, ux, uz, n}
 			end
-		end
-		label_at[id] = {mx, mz, ux, uz}
-		if long > 0 then
-			local n = math.min(r.count or 0, 8)
-			for t = 1, n do
-				local o = (t - (n + 1) / 2) * 0.5 * s
-				local tx, tz = mx + ux * o, mz + uz * o
-				add(tx - (uz + ux * 0.5) * s * 0.7, tz + (ux - uz * 0.5) * s * 0.7,
-						tx + (uz + ux * 0.5) * s * 0.7, tz - (ux - uz * 0.5) * s * 0.7,
-						col)
+			label_text[id] = {over = over[1] and table.concat(over, "\n") or "",
+				cond = cond or "", ticks = long > 0 and n or 0}
+			if long > 0 then
+				for t = 1, n do
+					local o = (t - (n + 1) / 2) * 0.5 * s
+					local tx, tz = mx + ux * o, mz + uz * o
+					add(tx - (uz + ux * 0.5) * s * 0.7, tz + (ux - uz * 0.5) * s * 0.7,
+							tx + (uz + ux * 0.5) * s * 0.7, tz - (ux - uz * 0.5) * s * 0.7,
+							tick_cols[t])
+				end
 			end
 		end
 	end
@@ -2481,7 +2597,7 @@ local function build_lines(y)
 			if not seen[wn.id] and (b or l) then
 				seen[wn.id] = true
 				if l then
-					local o = (0.25 * math.min(der.runs[wn.id].count or 0, 8) + 1.6) * s
+					local o = (0.25 * l[5] + 1.6) * s
 					marker(l[1] + l[3] * o, l[2] + l[4] * o)
 				elseif b.wall then
 					local ux, uz = label_u(b.ux, b.uz)
@@ -2864,7 +2980,8 @@ function E.elec_overlay(line, dashed)
 	-- (the zoom only while the symbols are the screen's size)
 	-- (and while the lines are thicker than a pixel: their width is the
 	-- screen's)
-	local key = gen .. ":" .. (st.el_sym > 0 and line_px() == 1 and "" or mm_per_px()) .. ":" ..
+	local key = gen .. ":" .. (st.el_sym > 0 and line_px() == 1 and not lines_twins and
+			"" or mm_per_px()) .. ":" ..
 			tostring(S.layout) .. ":" .. cut .. ":" .. st.el_sym .. ":" ..
 			st.el_text .. ":" .. st.el_labels .. ":" .. st.el_warn .. ":" ..
 			st.el_circuit .. ":" .. st.el_exist .. ":" .. tostring(avoid)
@@ -2896,7 +3013,7 @@ function E.elec_overlay(line, dashed)
 	-- The selection, where a drag has it: a run's points and the middles
 	-- of its segments (a point added there) on the floor it was drawn on
 	local dg = S.drag and S.drag.kind == "elec" and S.drag
-	local paths, _, drawn, ends = plan_paths()
+	local paths, _, drawn, ends, revs = plan_paths()
 	local here = {}
 	for _, b in ipairs(boxes_here()) do
 		here[b.id] = b
@@ -2941,7 +3058,7 @@ function E.elec_overlay(line, dashed)
 			ring(e.ints.a)
 			ring(e.ints.b)
 			for _, hd in ipairs(paths[id] == r.pts and not dg and
-					handles(r, ends[id]) or {}) do
+					handles(r, ends[id], revs[id]) or {}) do
 				if hd.pt then
 					for _, s in ipairs({{-h, -h, h, -h}, {h, -h, h, h}, {h, h, -h, h},
 							{-h, h, -h, -h}}) do
@@ -3181,6 +3298,22 @@ local EXIST_RUNS = {
 	{3, "Main board", "SW3", 2, {}, "PE,N,L1"}, {3, "SW3", "Lamp", 2, {}, "PE,N,S(A)"},
 }
 
+-- Twins' case (electrical_twin_check): three circuits' runs from the
+-- board to J1, two from J1 to J2, one of them drawn from J2, and a lamp
+-- for each circuit
+local TWIN_BOXES = {
+	{"Main board", R.board, 1000, 0, 1000, 1000, 1500, {surface = 1, fuse = 25}},
+	{"J1", R.junction, 1000, 2000},
+	{"J2", R.junction, 4000, 2000},
+	{"Lamp A", R.ceiling, 4600, 3000},
+	{"Lamp B", R.ceiling, 3400, 3000},
+	{"Lamp C", R.ceiling, 1000, 3400},
+}
+local TWIN_CIRCUITS = {{1, "A", {}}, {2, "B", {}}, {3, "C", {}}}
+local TWIN_RUNS = {{1, "Main board", "J1", 2}, {2, "Main board", "J1", 2},
+	{3, "Main board", "J1", 2}, {1, "J1", "J2", 2}, {2, "J2", "J1", 2},
+	{1, "J2", "Lamp A", 2}, {2, "J2", "Lamp B", 2}, {3, "J1", "Lamp C", 2}}
+
 local function build_case(boxes, controls, cs, runs, sets, tag)
 	local ops, ph = {}, {}
 	local function box(n)
@@ -3380,6 +3513,60 @@ local function ctl_command(cmd, arg)
 		table.sort(lines)
 		for _, l in ipairs(lines) do
 			log:info("fp elec ctl " .. arg .. ": " .. l)
+		end
+	elseif cmd == "twincase" then
+		build_case(TWIN_BOXES, {}, TWIN_CIRCUITS, TWIN_RUNS, {}, "twincase")
+	elseif cmd == "twins" or cmd == "twinpick" then
+		-- twins: each run drawn, by its boxes' names and circuit: its twins,
+		-- the labels and ticks drawn for it (a twin's for the first only),
+		-- a point of its line a quarter along it and its colour; twinpick
+		-- "a b": a click at the labels' point of the runs between boxes a
+		-- and b, as Select's (run_at), the run selected named
+		E.elec_overlay(function() end, function() end)
+		local d, der = doc(), E.elec_derived()
+		local _, _, drawn, _, _, twins = plan_paths()
+		local function name(id)
+			local e = d.ents[id]
+			return el.box_name(d.ents, e.ints.a) .. "-" .. el.box_name(d.ents, e.ints.b) ..
+					" c" .. d.ents[e.ints.circuit].ints.number
+		end
+		if cmd == "twinpick" then
+			local a, b = arg:match("^(.-) %- (.+)$")
+			for id in pairs(drawn) do
+				local e = d.ents[id]
+				local n = {el.box_name(d.ents, e.ints.a), el.box_name(d.ents, e.ints.b)}
+				if (n[1] == a and n[2] == b or n[1] == b and n[2] == a) and label_at[id] then
+					local r = run_at(label_at[id][1], label_at[id][2])
+					if r then
+						select("erun", r)
+					end
+					log:info("fp elec twinpick " .. arg .. ": " .. (r and name(r) or "none"))
+					return true
+				end
+			end
+			log:info("fp elec twinpick " .. arg .. ": no run")
+			return true
+		end
+		local lines = {}
+		for id, pts in pairs(drawn) do
+			local tw, lt = twins[id], label_text[id] or {}
+			local p = pts[math.max(1, math.floor(#pts / 4))]
+			local col = circuit_color(d.ents[d.ents[id].ints.circuit])
+			local t = {}
+			for _, m in ipairs(tw and tw.ids or {}) do
+				t[#t + 1] = name(m)
+			end
+			lines[#lines + 1] = string.format("%s | twins %s | ticks %s | over '%s' | " ..
+					"cond '%s' | own %d '%s' '%s' | at %.1f %.1f | rgb %d %d %d", name(id),
+					table.concat(t, ", "), tostring(lt.ticks), (lt.over or ""):gsub("\n", " / "),
+					lt.cond or "", math.min(der.runs[id].count or 0, 8),
+					el.items_short(der.runs[id].items, der), der.runs[id].cable, p[1], p[2],
+					math.floor(col.r * 255 + 0.5), math.floor(col.g * 255 + 0.5),
+					math.floor(col.b * 255 + 0.5))
+		end
+		table.sort(lines)
+		for _, l in ipairs(lines) do
+			log:info("fp elec twins " .. arg .. ": " .. l)
 		end
 	elseif cmd == "pick" then
 		-- A box selected by name, as a click with Select does
