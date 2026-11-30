@@ -1915,9 +1915,10 @@ magic.SubscribeToEvent("KeyDown", function(event_type, event_data)
 		-- A viewport's hidden menus come back, and the key does nothing else
 		editor.show_ui()
 		return
-	elseif editor and editor.capture_key(key) then
-		return
-	elseif editor and key == editor.keys.key("chat") then
+	-- The chat key, but not one being bound in the client's settings
+	-- window ([FP_KEYS_STORE])
+	elseif editor and key == editor.keys.key("chat") and not (editor.S.paused and
+			editor.S.pause_page == "client settings") then
 		chat_pending = true
 	elseif key == magic.KEY_ESCAPE and not editor then
 		escape_without_editor()

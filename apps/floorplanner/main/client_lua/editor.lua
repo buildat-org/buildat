@@ -45,6 +45,8 @@ local VIEW_NAMES = {["2d"] = "2D", ["3d"] = "3D", walk = "Walk"}
 -- Walking: the body's radius, how high a step it takes, its height, mm.
 -- A step takes a stair's riser, which building codes cap near 220 mm.
 local BODY_R, STEP, HEAD = 250, 250, 1750
+-- Sitting's eye above the feet at each sit ([FP_WALK_SIT])
+local SIT_EYE = 1200
 local JUSTIFY_CHOICES = {{"centered", 0}, {"left", 1}, {"right", 2},
 	{"custom", 3}}
 -- What a definition is, as main.cpp's DefKind
@@ -2703,6 +2705,10 @@ local function set_view(v)
 	if v ~= "3d" then
 		S.no_plan_return = nil
 	end
+	-- [FP_WALK_SIT] Leaving walking stands up
+	if v ~= "walk" and S.walk.sit then
+		M.sit()
+	end
 	if v == "walk" and S.view ~= "walk" then
 		if not S.walk.placed then
 			-- On the floor under the camera, or the plan's middle
@@ -3133,6 +3139,7 @@ local function build_toolbar()
 		end
 		if S.view == "walk" then
 			panel.button(b, "Use", function() M.use() end)
+			panel.button(b, "Sit", function() M.sit() end)
 		end
 		panel.button(b, "Cancel", function() M.escape() end)
 	end
@@ -5924,7 +5931,9 @@ do
 					S.cx, S.cz, S.span)
 		end
 		return string.format("%s: the camera at %.2f, %.2f, %.2f m, yaw %.1f, " ..
-				"pitch %.1f", S.view, S.pos.x, S.pos.y, S.pos.z, S.yaw, S.pitch)
+				"pitch %.1f", S.view, S.pos.x, S.pos.y, S.pos.z, S.yaw, S.pitch) ..
+				(S.view == "walk" and (S.walk.sit and ", sitting" or "") ..
+				(S.walk.noclip and ", noclip" or "") or "")
 	end
 
 	-- **Fingers** ([FP_TOUCH] 3). The first is also the left mouse button,
@@ -6358,29 +6367,7 @@ do
 		end
 	end
 
-	-- A key being bound takes the next key ([the keys page])
-	function M.capture_key(key)
-		local action = S.binding
-		-- Not the Enter or Space that pressed the key's button itself,
-		-- which reaches here after the UI took it
-		if not action or buildat.get_time_us() - (S.binding_t or 0) < 100000 then
-			return false
-		end
-		S.binding = nil
-		if key == magic.KEY_BACKSPACE then
-			keys.set(action, nil)
-		elseif key ~= magic.KEY_ESCAPE then
-			keys.set(action, key)
-		end
-		refresh_panels()
-		M.keys_page()
-		return true
-	end
-
 	function M.key_down(key, event_data)
-		if M.capture_key(key) then
-			return
-		end
 		local qualifiers = event_data and event_data:GetInt("Qualifiers") or 0
 		local ctrl = qualifiers % 4 >= 2
 		-- Alt with anything is the window manager's: Alt+Tab switches windows,
@@ -6443,6 +6430,8 @@ do
 			doc.notice(S.walk.noclip and "Noclip: walls do not stop you; " ..
 					keys.name("up") .. " and " .. keys.name("down") ..
 					" go up and down" or "Noclip off")
+		elseif is("sit") and S.view == "walk" then
+			M.sit()
 		elseif S.view == "2d" and doc.can("edit") and M.selected_any() and
 				(is("forward") or is("back") or is("left") or is("right") or
 				key == magic.KEY_UP or key == magic.KEY_DOWN or
@@ -6572,8 +6561,29 @@ do
 		else
 			w.x, w.z, w.feet = collide(w.x + dx, w.z + dz, w.feet)
 		end
-		S.pos = {x = w.x / 1000, y = (w.feet + S.eye) / 1000, z = w.z / 1000}
+		S.pos = {x = w.x / 1000, y = (w.feet + (w.sit and SIT_EYE or S.eye)) / 1000,
+				z = w.z / 1000}
 		place.follow(w)
+	end
+
+	-- **Sitting** ([FP_WALK_SIT]): the eye SIT_EYE above the feet, noclip
+	-- on, so a chair can be walked onto and the up and down keys move it.
+	-- Again stands: the noclip from before, and the feet no lower than they
+	-- sat, so going down while sitting leaves no one under the floor; in a
+	-- chair, collide() pushes the walker out of it.
+	function M.sit()
+		local w = S.walk
+		if w.sit then
+			w.noclip, w.feet = w.sit.noclip, math.max(w.feet, w.sit.feet)
+			w.sit = nil
+			doc.notice("Standing")
+		elseif S.view == "walk" then
+			w.sit = {noclip = w.noclip, feet = w.feet}
+			w.noclip = true
+			doc.notice("Sitting: noclip on; " .. keys.name("up") .. " and " ..
+					keys.name("down") .. " go up and down, " .. keys.name("sit") ..
+					" stands up")
+		end
 	end
 
 	end

@@ -142,7 +142,7 @@ wait_log 5000 Game settings shown
 delay 1000
 screenshot $t/f_window.png
 mouse_pos 550 500
-$(for _ in $(seq 20); do echo "mouse_wheel -1"; done)
+$(for _ in $(seq 30); do echo "mouse_wheel -1"; done)
 # the wheel's frames: the scrolls read before the click looks for its button
 delay 500
 click Button "Server..."
@@ -153,7 +153,7 @@ keypress Escape
 wait_log 5000 Game settings shown
 delay 500
 mouse_pos 550 500
-$(for _ in $(seq 20); do echo "mouse_wheel -1"; done)
+$(for _ in $(seq 30); do echo "mouse_wheel -1"; done)
 # the wheel's frames: the scrolls read before the click looks for its button
 delay 500
 click Button "Open to LAN"
