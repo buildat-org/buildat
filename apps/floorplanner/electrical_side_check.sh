@@ -1,0 +1,94 @@
+#!/bin/bash
+# tier: full
+# cost: ~1 min (2026-11-30)
+# covers: apps/floorplanner/main/client_lua/tool_electrical.lua
+# [FP_ELEC_LABEL_SIDE] Run labels in a crowded plan (50 mm symbol unit
+# and text): J1-Lamp 2 pulled north by a point, J3-Lamp 4 the same curve
+# 120 mm inside it. Each one's labels all on its open side (J1-Lamp 2's
+# on the outside of its curve, J3-Lamp 4's on the inside of its own,
+# away from the other), next to the run (not shoved off), meeting no
+# other label or symbol. Two stacks 600 mm apart on a wall, a run within
+# each: A's labels, crowded by B's boxes' labels, along its run in one
+# line; B's, with room, level as before; neither meeting anything. Shots
+# of the curves and of the stacks (KEEP_TMP=1 keeps them).
+#   apps/floorplanner/electrical_side_check.sh
+set -u
+. "$(dirname "$0")/../../util/check_lib.sh"
+here=$(cd "$(dirname "$0")/../.." && pwd)
+[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
+check_tmp fp_elec_side; t=$CHECK_TMP
+trap check_cleanup EXIT
+{
+	cat <<C
+wait_log 60000 Entered the plan
+frames 3
+click Button "Start editing"
+sync 5000
+C
+	for w in "0 0 6000 0" "0 0 0 4000" "6000 0 6000 4000" "0 4000 6000 4000"; do
+		echo "event fp_wall $w"; echo "sync 5000"
+	done
+	cat <<C
+event fp_elec sidecase
+wait_log 10000 fp elec: sidecase
+sync 5000
+event fp_elec viewset el_sym 50
+sync 5000
+event fp_elec viewset el_text 50
+sync 5000
+event fp_elec viewset el_labels 15
+sync 5000
+event fp_elec view 3000 2100 2500 select
+frames 10
+event fp_elec sides crowded
+screenshot $t/curves.png
+event fp_elec view 4350 3600 1200 select
+frames 10
+screenshot $t/stacks.png
+quit
+C
+} > "$t/cmds"
+BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=side timeout 240 "$here/Build/bin/buildat" \
+	-o launch_ui=launch_menu -w 1600x900 -u 1 -l 3 -o sound_mute=1 \
+	-C "$t/c" -D "$t/u" -a app/floorplanner/play -c @"$t/cmds" > "$t/f.log" 2>&1 ||
+	fail "the drive ($t/f.log: $(grep -a "Command sequence failed" "$t/f.log" | tail -1))"
+python3 -I - "$t/f.log" <<'PY' || fail "the labels' sides ($t/f.log)"
+import sys, re, math
+log = open(sys.argv[1], errors="replace").read()
+runs = {}
+for m in re.finditer(r"fp elec sides crowded: ([^:\n]+): at ([^;]*); (\w+); ([^\n]*)", log):
+	at = [float(v) for v in m.group(2).split()]
+	bl = [[float(v) for v in b.split()] for b in m.group(4).split("; ") if b]
+	runs[m.group(1)] = (at, m.group(3), bl)
+for k, (at, clear, bl) in sorted(runs.items()):
+	print("%s: at %.0f %.0f, %s, %d blocks: %s" % (k, at[0], at[1], clear, len(bl),
+		", ".join("%.0f %.0f" % (b[0], b[1]) for b in bl)))
+assert len(runs) == 8, sorted(runs)
+# Every run's labels meet no other label and no symbol
+assert all(r[1] == "clear" for r in runs.values()), [k for k, r in runs.items() if r[1] != "clear"]
+# Across the curve at the label point: + its left (north for these two,
+# drawn west to east)
+def across(at, b):
+	l = math.hypot(at[2], at[3])
+	return (at[2] * (b[1] - at[1]) - at[3] * (b[0] - at[0])) / l
+g = 0.8 * 50 + 0.15 * 50
+for name, side in (("J1-Lamp 2", 1), ("J3-Lamp 4", -1)):
+	at, _, bl = runs[name]
+	assert len(bl) == 2, (name, bl)
+	sides = [across(at, b) for b in bl]
+	assert all(v * side > 0 for v in sides), (name, "both sides wanted on", side, sides)
+	# the nearer block's edge g off the curve: not shoved away
+	near = min(abs(v) - b[3] for v, b in zip(sides, bl))
+	assert abs(near - g) < 2, (name, near, g)
+print("J1-Lamp 2's labels on its outer side, J3-Lamp 4's on its inner, %.1f mm off each" % g)
+# Stack A (x 4800): its labels along the run (the text up the screen),
+# in one line west of the column, short of B's boxes' labels; B's level
+at, _, bl = runs["A low-A high"]
+assert len(bl) == 1 and abs(bl[0][4]) < 0.01 and abs(abs(bl[0][5]) - 1) < 0.01, bl
+assert 4500 < bl[0][0] < 4800 and abs(bl[0][3] - 30) < 0.1, bl
+at, _, bl = runs["B low-B high"]
+assert len(bl) == 1 and abs(bl[0][4] - 1) < 0.01 and bl[0][0] < 4200, bl
+print("stack A's labels along its run, B's level")
+PY
+echo "PASS: run labels on their open side next to the run; a crowded stack run's labels along it"
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/curves.png $t/stacks.png"; fi
