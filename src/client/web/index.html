@@ -158,6 +158,9 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 		tick();
 	}
 	function tick(){
+		// Hidden, it is not restyled each 500 ms for the page's life
+		if(load.style.display === 'none')
+			return;
 		load1.textContent = shown + '... ' +
 			Math.floor((Date.now() - shown_at) / 1000) + ' s';
 		stripes();
@@ -580,6 +583,8 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 				if(err)
 					console.warn('IndexedDB read: ' + err);
 				idb_read = true;
+				// What the read wrote is what IndexedDB has
+				dirty = false;
 				if((local_app || local_pkg) && !Module.buildatPipe){
 					name_waited = true;
 					Module.addRunDependency('name');
@@ -587,7 +592,7 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 				start_named();
 				Module.removeRunDependency('idbfs');
 			});
-			var syncing = false, again = false, after = [];
+			var syncing = false, again = false, after = [], dirty = false;
 			// done, when given: called once what was written is saved
 			function save(done){
 				if(typeof done === 'function')
@@ -598,6 +603,7 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 				}
 				syncing = true;
 				again = false;
+				dirty = false;
 				FS.syncfs(false, function(err){
 					syncing = false;
 					if(err)
@@ -610,7 +616,44 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 				});
 			}
 			Module.buildatSave = save;
-			setInterval(save, 5000);
+			// **Every few seconds when something was written**
+			// ([REWORK_SWEEP_1130]): a save lists all of IndexedDB and stats
+			// every file of both mounts however little changed, and a game's
+			// media in the cache was walked every 5 s. A change to a file or
+			// a directory under /buildat/ marks it (FS resolves the paths it
+			// is given; a socket's stream is "socket[n]").
+			// simplified: but the logs in cache/, which the client writes
+			// every frame or so and so would mark it always: saved with the
+			// next other write, when the page is hidden and at the stop, so
+			// a tab killed unseen loses their tail since then. A log kept to
+			// the second would want its own, smaller store.
+			setInterval(function(){
+				if(dirty)
+					save();
+			}, 5000);
+			function inside(p){
+				return typeof p !== 'string' || (p.indexOf('/buildat/') === 0 &&
+						!/^\/buildat\/cache\/[^\/]*\.log$/.test(p));
+			}
+			function marks(name, paths){
+				var f = FS[name];
+				FS[name] = function(){
+					if(paths.apply(null, arguments).some(inside))
+						dirty = true;
+					return f.apply(this, arguments);
+				};
+			}
+			marks('write', function(s){ return [s && s.path]; });
+			marks('ftruncate', function(fd){
+				var s = FS.getStream(fd);
+				return [s && s.path];
+			});
+			['unlink', 'rmdir', 'mkdir', 'rename', 'symlink', 'truncate',
+					'utime'].forEach(function(n){
+				marks(n, function(a, b){
+					return typeof b === 'string' ? [a, b] : [a];
+				});
+			});
 			// **A game's storage written is saved at once** ([LOGIN_UNLOADED]):
 			// a login's TOTP wait and the name typed, for a tab the browser
 			// unloads while its user is in another app
@@ -618,6 +661,9 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 			FS.close = function(stream){
 				var wrote = stream && (stream.flags & 3) &&
 						/^\/buildat\/user\//.test(stream.path || '');
+				// A file made and nothing written into it
+				if(stream && (stream.flags & 3) && inside(stream.path))
+					dirty = true;
 				var r = close.apply(this, arguments);
 				if(wrote)
 					save();
