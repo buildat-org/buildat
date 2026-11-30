@@ -141,7 +141,7 @@ prints a failure and exits 0 is the fault this contract exists for. The
 kit besides: fail and skip, check_tmp (a temp directory removed at exit
 with its pids stopped; KEEP_TMP keeps it), wait_for_log, start_server
 <log> <ready-regex> <timeout_s> <port|auto> <command...> (a port already
-taken fails at once, naming its owner; auto picks one in 29700-29999),
+taken fails at once, naming its owner; auto picks one in 31200-31499),
 and check_pgrep / check_pkill, which match only processes run with the
 checks' user path, so a check never touches a playtest's. util/uidrive.py
 is the scan parser and a fifo-driven client for a UI drive.

@@ -203,7 +203,9 @@ check_build()
 # **The port is checked first**: one already listened on (a desk server
 # on 29500, another check) fails at once, naming it -- before, the check
 # waited out its timeout as "did not come up", or talked to the other
-# server. "auto" picks a free one in 29700-29999. A server that exits
+# server. "auto" picks a free one in 31200-31499, a block no runner names (the
+# fixed ports are in 29600-29999, start_luanti_server's in 30000-30999;
+# util/web_drive.sh picks in 31500-31799). A server that exits
 # while waited for fails at once too. Returns 1 when the server did not
 # come up, 2 when the port is taken, with the reason (and the log's tail)
 # on stderr; the caller says FAIL. A check with a verdict of its own on a
@@ -257,7 +259,7 @@ start_server()
 	check_build
 	if [ "$port" = auto ]; then
 		for _i in $(seq 50); do
-			port=$((29700 + RANDOM % 300))
+			port=$((31200 + RANDOM % 300))
 			port_taken $port || break
 		done
 	fi
