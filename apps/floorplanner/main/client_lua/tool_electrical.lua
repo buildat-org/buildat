@@ -1084,6 +1084,11 @@ end
 function E.elec_toggle()
 	S.electrical = not S.electrical
 	log:info("Electrical view " .. (S.electrical and "on" or "off"))
+	-- kept on the client for the next join (editor.restore_view); the
+	-- server's camera's toggles are its requests'
+	if not E.camera then
+		buildat.storage_write("electrical", S.electrical and "1" or "0")
+	end
 	if not S.electrical then
 		S.circuits_open = false
 		if IS_ELEC_TOOL[S.tool] then

@@ -78,7 +78,10 @@ local S = {
 	lighting = buildat.storage_read("lighting") or "pbr",
 	view = "2d",
 	show_ids = false, -- the material id decals
-	plan_look = 1, -- the plan view's look (L): 0 lit, 1 flat, 2 technical
+	-- the plan view's look (L): 0 lit, 1 flat, 2 technical; kept on the
+	-- client ([FP_VIEW_REMEMBER])
+	plan_look = math.floor(math.max(0, math.min(2,
+			tonumber(buildat.storage_read("plan_look") or "") or 1))),
 	tool = "select",
 	voxel_mode = "place", -- the voxel tool's click in 3D
 	angle = 4,      -- index into ANGLE_STEPS: the angle snap
@@ -6329,6 +6332,8 @@ do
 			E.elec_toggle()
 		elseif is("flat") then
 			S.plan_look = (S.plan_look + 1) % 3
+			buildat.storage_write("plan_look", tostring(S.plan_look))
+			log:info("The plan's look: " .. S.plan_look)
 			set_view(S.view)
 		elseif is("view_2d") then
 			M.pick_view("2d")
@@ -7339,6 +7344,13 @@ end
 -- Put back once the plan's document is here: init.lua calls it after the
 -- join. A layout that has gone leaves the current one as it is.
 function M.restore_view()
+	-- [FP_VIEW_REMEMBER] and Electrical, as this client last left it
+	if buildat.storage_read("electrical") == "1" and not S.electrical and
+			not E.camera then
+		E.elec_toggle()
+	end
+	log:info("The view's modes put back: look " .. S.plan_look .. ", electrical " ..
+			tostring(S.electrical))
 	local key = view_key()
 	local rec = key and buildat.storage_read(key)
 	if not rec then

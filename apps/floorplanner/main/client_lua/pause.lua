@@ -423,6 +423,7 @@ do
 				{{"Materials, lit", 0}, {"Materials, flat colours", 1},
 				{"Technical: no materials", 2}}, S.plan_look, function(v)
 			S.plan_look = v
+			buildat.storage_write("plan_look", tostring(v))
 			set_view(S.view)
 			again()
 		end)
