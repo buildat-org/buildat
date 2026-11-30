@@ -421,8 +421,6 @@ end
 -- apps/vanilla listens to the same event and shows the world to
 -- whoever it names, so a second one for a player already in the world
 -- re-runs their init.lua; that has to be settled first.
-local dynamic_media_n = 0
-
 function core.dynamic_add_media(options, callback)
 	local filename, filepath, filedata, to_player
 	if type(options) == "string" then
@@ -462,7 +460,6 @@ function core.dynamic_add_media(options, callback)
 				tostring(filepath) .. "\"")
 		return false
 	end
-	dynamic_media_n = dynamic_media_n + 1
 	if callback then
 		-- Not this tick: a mod calling it from inside a callback of its own
 		-- should not be called back before it has returned
@@ -477,12 +474,6 @@ function core.dynamic_add_media(options, callback)
 		end)
 	end
 	return true
-end
-
--- How many files this game has added while running, for the F5 line and for
--- a check that wants to know whether anything was added at all
-function core.__dynamic_media_count()
-	return dynamic_media_n
 end
 
 function core.get_temp_path(dir)

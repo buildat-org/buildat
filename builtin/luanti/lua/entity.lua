@@ -3420,10 +3420,8 @@ end
 -- and one texture. Luanti's visuals are more than these three, and the ones
 -- that are not here fall back to the plain box they were before.
 --
--- simplified: one texture rather than six for a cube, and a mesh is a cube
--- wearing its first texture. The upgrade path is the shapes themselves --
--- b3dmesh.lua and objmesh.lua in extensions/luanti_client read the two
--- formats Luanti ships -- and it is a milestone of its own.
+-- simplified: one texture rather than six for a cube. A mesh goes by name
+-- and is read by extensions/luanti_client/res/mesh_read.lua's readers.
 local function appearance_of(o)
 	local props = o.props
 	local visual = props.visual or "sprite"

@@ -333,7 +333,8 @@ struct Registry
 	// its definition, where every other drawtype's shape is: the client is
 	// sent quads and does not care where they came from.
 	// frame < 0: the bind pose; otherwise the model posed at that frame of
-	// its animation (b3d only; see lua/b3dmesh.lua)
+	// its animation (b3d only; see
+	// extensions/luanti_client/res/b3dmesh.lua)
 	sv_<interface::VoxelQuad> mesh_quads(const ss_ &name, float scale,
 			float frame = -1.0f)
 	{
