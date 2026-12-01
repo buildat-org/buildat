@@ -37,7 +37,8 @@
 #     1), its redo none (0), "1 edit made" on leaving; twice J1 nudged by
 #     the Right key in an editing time of its own, the selection kept: "1
 #     edit made" each time (the keys' merge into one undo step keeps off an
-#     entry from before editing began).
+#     entry from before editing began): the second nudge's Undo puts J1
+#     back by that nudge only.
 # Shots (KEEP_TMP=1 keeps them): <run>/viewing.png, editing.png, bar.png.
 #   apps/floorplanner/touch_edit_check.sh [p412x900 l900x412]
 set -u
@@ -404,8 +405,21 @@ if tall:
         p = mark()
         send('tap Button "shell corner"')
         wait_log("fp shell on", 20, p)
+        j0 = where("n%da" % i)["J1"]
         send("frames 5", "keypress Right", "sync 5000", "frames 5")
         wait_log(r"fp edit line: Moved Junction box J1", 10, p)
+        if i == 2:
+            # Its Undo takes back this nudge only (not merged into the first),
+            # then it is nudged again
+            j1 = where("n2b")["J1"]
+            p = mark()
+            send('tap Button "edit line undo"', "sync 5000")
+            wait_log(r"fp edit line: Undone: Moved Junction box J1", 10, p)
+            send("frames 5")
+            j2 = where("n2c")["J1"]
+            print("the second nudge:", j0, "->", j1, ", undone:", j2)
+            check(j1[0] > j0[0] and j2 == j0, "one Undo took back the second nudge only")
+            send("keypress Right", "sync 5000", "frames 5")
         p = mark()
         send('tap Button "shell corner"')
         wait_log("fp shell off", 20, p)

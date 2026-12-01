@@ -1317,15 +1317,15 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 	// floor planner's pane and was let go over a field opened the keyboard.
 	// A finger that went more than SLOP CSS pixels (a straight line's; the
 	// floor planner's shell.lua SLOP_CSS, the same) from where it went
-	// down, at any time, focuses a stand-in only when the field under it
-	// is the one the engine has focused already (Urho3D focuses a LineEdit
-	// at the touch's begin, as Kit's and the games' fields are; the floor
-	// planner's pane fields only on a tap): its keyboard opens, as it did
-	// before. simplified: the engine's focus reaches the page a frame
-	// later, so a drag shorter than a frame from a Kit field focuses no
-	// stand-in in its touchend (sync() does a frame on), and a focused
-	// field the drag scrolled matches its stand-in's box, synced a frame
-	// late, only within 2 px.
+	// down, at any time, focuses a stand-in only when it is let go on the
+	// field the engine has focused already, its stand-in's box (sync()'s:
+	// the whole field, where the list's is clipped by a scrolled view);
+	// Urho3D focuses a LineEdit at the touch's begin, as Kit's and the
+	// games' fields are, the floor planner's pane fields only on a tap:
+	// its keyboard opens, as it did before. simplified: the engine's focus
+	// reaches the page a frame later, so a drag shorter than a frame from
+	// a Kit field focuses no stand-in in its touchend (sync() does a frame
+	// on), and a box a frame old.
 	var SLOP = 10, down = {};
 	function far(d, t){
 		return Math.hypot(t.clientX - d[0], t.clientY - d[1]);
@@ -1348,13 +1348,15 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 		var d = t && down[t.identifier];
 		for(var i = 0; i < e.changedTouches.length; i++)
 			delete down[e.changedTouches[i].identifier];
-		// (the engine's focused field's box and the list's differ by a pixel)
-		var f = t && field_at(t), k = canvas.clientWidth / canvas.width,
-				b = (el.dataset.box || '').split(',');
-		if(f && !(d && Math.max(d[2], far(d, t)) <= SLOP) && !(active &&
-				f.slice(0, 4).every(function(v, i){
-					return Math.abs(v * k - b[i]) <= 2; })))
-			f = null;
+		var f = t && field_at(t);
+		if(f && !(d && Math.max(d[2], far(d, t)) <= SLOP)){
+			var r = canvas.getBoundingClientRect(),
+					x = t.clientX - r.left, y = t.clientY - r.top,
+					b = (el.dataset.box || '').split(',').map(Number);
+			if(!(active && x >= b[0] && x < b[0] + b[2] && y >= b[1] &&
+					y < b[1] + b[3]))
+				f = null;
+		}
 		if(!f)
 			return;
 		place(f[4] === 1, f[0], f[1], f[2], f[3], true);
