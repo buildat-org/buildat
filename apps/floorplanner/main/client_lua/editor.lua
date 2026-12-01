@@ -475,7 +475,9 @@ end
 -- ([FP_MCP] an agent's picture's View panel, agent.lua's)
 -- [FP_TOUCH_VIEWING] Viewing's own View options (Electrical's View panel,
 -- S.view_set: field -> value) over the plan's, this client's alone and
--- not while editing; merged once a frame
+-- not while editing; merged once a frame and once a change (a new
+-- S.view_set each, tool_electrical.lua's: a panel rebuilt by a tap's
+-- Released is before the frame's step)
 local view_st = {}
 local function settings()
 	if E.settings_over then
@@ -485,8 +487,8 @@ local function settings()
 	if not next(S.view_set) or doc.can("edit") then
 		return st
 	end
-	if view_st[1] ~= E.frame then
-		view_st = {E.frame}
+	if view_st[1] ~= E.frame or view_st[2] ~= S.view_set then
+		view_st = {E.frame, S.view_set}
 		for k, v in pairs(st) do
 			view_st[k] = v
 		end
@@ -3891,8 +3893,8 @@ local function build_props()
 		end)
 	end
 	if not doc.can("edit") then
-		-- (a touchscreen's is the corner button)
-		panel.label(props, doc.can("can_edit") and (S.touch and
+		-- (the touch layout's is the corner button)
+		panel.label(props, doc.can("can_edit") and (M.sh.viewing() and
 				"Viewing: Start editing is at the top right" or
 				"Viewing: Editing is in the menu") or
 				"Viewing only: no edit privilege", magic.Color(1, 0.6, 0.4))
@@ -5826,6 +5828,8 @@ do
 		if S.drag then
 			end_drag()
 		else
+			-- ([FP_TOUCH_VIEWING] for a sheet that comes over what it selects)
+			E.tap_px = {S.press.mx, S.press.my}
 			click()
 		end
 		if M.after_drag then
@@ -7593,6 +7597,8 @@ function M.suspend()
 	close_pause()
 	S.suspended = true
 	S.sel, S.primary, S.nodes, S.sel_face = {}, nil, {}, {}
+	-- ([FP_TOUCH_VIEWING] a viewer's own View options were this plan's)
+	S.view_set = {}
 	S.draw, S.corners, S.linking, S.calib, S.drag, S.press = nil
 	-- What the plan left behind goes ([FP_PLANS]): enabled = false is not
 	-- recursive, and it stayed drawn under the plans page. The next plan's

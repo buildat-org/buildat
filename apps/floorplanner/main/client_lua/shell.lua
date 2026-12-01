@@ -69,8 +69,10 @@
 --     over the world's lower part (a wide screen's handed half), as tall
 --     as it needs up to 60 % of the screen, a head with its title and X
 --     over it: Details (Properties, read-only), Filter (Select's, the
---     Properties with nothing selected), View (Electrical's), Palette,
---     Layouts, Circuits, Tools, from "..." with Menu. A sheet closes by X,
+--     Properties with nothing selected), View (Electrical's), Layouts,
+--     Circuits, Tools, from "..." with Menu. A sheet that comes over the
+--     selection moves the view so it is beside or above it; a rotation
+--     keeps it, placed again. A sheet closes by X,
 --     a swipe down begun on its head or on its pane scrolled to the top,
 --     a tap on the world (which does nothing else), Esc. Start editing
 --     opens on the sheet's pane in the split (Details: Properties), the
@@ -159,6 +161,9 @@ local function available(p)
 		return S.tool == "select"
 	elseif p == "props" and SH.viewing() then
 		return S.primary ~= nil
+	elseif p == "palette" and SH.viewing() then
+		-- (a viewer's palette is Electrical's View; materials are an edit's)
+		return S.electrical
 	end
 	return p ~= "circuits" or S.electrical
 end
@@ -256,7 +261,7 @@ function SH.close(why)
 	if not was then
 		return false
 	end
-	SH.sheet = nil
+	SH.sheet, SH.pan_due = nil, nil
 	log:info("fp shell: the sheet closed (" .. why .. ")")
 	S.layouts_open, S.circuits_open = false, false
 	if was == "filter" or was == "layouts" or was == "circuits" then
@@ -276,7 +281,7 @@ function SH.show(p)
 		drop_more()
 		if p ~= SH.sheet then
 			log:info("fp shell: the " .. p .. " sheet")
-			SH.sheet, SH.placed = p, {}
+			SH.sheet, SH.placed, SH.pan_due = p, {}, true
 			S.layouts_open, S.circuits_open = p == "layouts", p == "circuits"
 			A.refresh()
 		end
@@ -375,6 +380,9 @@ function SH.more()
 		return
 	end
 	local e = {}
+	if SH.walk_more then
+		e[1] = {"Walk", function() M.pick_view("walk") end}
+	end
 	for _, p in ipairs(SH.viewing() and SHEETS or PANES) do
 		if available(p) then
 			e[#e + 1] = {SH.title_of(p),
@@ -561,6 +569,8 @@ local function place_header(t)
 	local bar = SH.bar and not vw
 	SH.more_b.visible, SH.bar_undo.visible, SH.bar_elec.visible = not bar, bar,
 			bar or vw
+	SH.walk_more = false
+	SH.views_b[3].b.visible = true
 	if bar or vw then
 		SH.back_b.visible, SH.label.visible = false, false
 		SH.shown_title = ""
@@ -597,16 +607,32 @@ local function place_header(t)
 		SH.gap = {x - 4, end_x}
 		return
 	end
-	local vw, need = {}, 0
-	for i, e in ipairs(SH.views_b) do
-		vw[i] = math.max(T, e.t.width + 16)
-		need = need + vw[i] + 4
-	end
 	-- (the back button's room and the grip's, [FP_TOUCH_EDIT])
 	local room = x - 2 * PAD - 2 * T - 8
+	-- Short of room, less padding first, then Walk into "...", then all
+	-- narrower than the touch size: the corner button left a landscape
+	-- phone's UI half 2D and 3D 39 px wide
+	local function fit(n, least, pad)
+		local ws, need = {}, 0
+		for i = 1, n do
+			ws[i] = math.max(least, SH.views_b[i].t.width + pad)
+			need = need + ws[i] + 4
+		end
+		return ws, need
+	end
+	local n, ws, need = 3
+	for _, try in ipairs({{3, 16}, {3, 8}, {3, 2}, {2, 16}, {2, 2}}) do
+		n = try[1]
+		ws, need = fit(n, T, try[2])
+		if need <= room then
+			break
+		end
+	end
+	SH.walk_more = n < 3
+	SH.views_b[3].b.visible = not SH.walk_more
 	local k = need > room and room / need or 1
-	for i = #SH.views_b, 1, -1 do
-		local bw = math.floor(vw[i] * k)
+	for i = n, 1, -1 do
+		local bw = math.floor(ws[i] * k)
 		x = x - 4 - bw
 		SH.views_b[i].b:SetFixedSize(bw, T)
 		SH.views_b[i].b:SetPosition(x, PAD)
@@ -1155,6 +1181,44 @@ local function chip_line(w)
 	return head and table.concat(vals, " · ") or ""
 end
 
+-- [FP_TOUCH_VIEWING] The view as it is now, to know a tap's pixel still
+-- shows what it did
+local function cam_key()
+	if S.view == "2d" then
+		return table.concat({S.view, S.cx, S.cz, S.span}, " ")
+	end
+	local p = S.pos or {}
+	return table.concat({S.view, p.x or 0, p.y or 0, p.z or 0, S.yaw, S.pitch}, " ")
+end
+
+-- [FP_TOUCH_VIEWING] A sheet come up over the selection: the view moved
+-- so the tap that selected it is in the world left over (free, UI units), a
+-- touch size in from its edges; nothing when it is there already
+-- simplified: by the selecting tap's pixel, not the thing's own place: a
+-- selection made otherwise, or the view moved since, is not followed
+local function pan_to_free(free)
+	local a, T, sc = SH.sel_at, SH.TOUCH, magic.ui.scale
+	if not (a and a[4] == S.primary and a[3] == cam_key()) then
+		return
+	end
+	local function into(v, lo, n)
+		if n <= 2 * T then
+			return lo + n / 2
+		end
+		return math.max(lo + T, math.min(lo + n - T, v))
+	end
+	local x, y = a[1] / sc, a[2] / sc
+	local tx, ty = into(x, free[1], free[3]), into(y, free[2], free[4])
+	if math.abs(tx - x) < 1 and math.abs(ty - y) < 1 then
+		return
+	end
+	tx, ty = math.floor(tx * sc + 0.5), math.floor(ty * sc + 0.5)
+	E.view_move(a[1], a[2], tx, ty)
+	SH.sel_at = {tx, ty, cam_key(), S.primary}
+	log:info(string.format("fp shell: the view moved for the sheet: %d %d to %d %d",
+			a[1], a[2], tx, ty))
+end
+
 -- [FP_TOUCH_VIEWING] Viewing's each frame: the sheet's pane at the foot of
 -- its rect, as tall as it is, its head over it (once it is up); the chip
 -- at the world's foot, left of the touch bar (Use, Sit, Cancel), which a
@@ -1188,7 +1252,7 @@ local function view_tick(world, tops, pw, title)
 		end
 		local hh = T + 2 * PAD
 		local hy = y - hh
-		local k = title .. " " .. pr[1] .. " " .. hy .. " " .. pr[3]
+		local k = title .. " " .. pr[1] .. " " .. hy .. " " .. pr[3] .. " " .. bottom
 		if SH.head_at ~= k then
 			SH.head_at = k
 			h:SetPosition(pr[1], hy)
@@ -1207,6 +1271,10 @@ local function view_tick(world, tops, pw, title)
 		else
 			free[1] = pr[1] + pr[3] + PAD
 			free[3] = root.width - free[1]
+		end
+		if SH.pan_due and pw then
+			SH.pan_due = nil
+			pan_to_free(free)
 		end
 	end
 	if h.visible ~= head then
@@ -1295,11 +1363,14 @@ function SH.tick()
 		SH.ui, SH.laid = ui, nil
 		-- The panels unfolded meanwhile ([FP_TOUCH] 2's), each its pane
 		panel.no_folds = shell
-		-- (viewing starts with no sheet; editing on its pane's window)
-		SH.sheet = nil
-		if shell then
-			S.layouts_open = on and SH.pane == "layouts"
-			S.circuits_open = on and SH.pane == "circuits"
+		-- (viewing starts with no sheet, a rotation keeps it; editing on
+		-- its pane's window)
+		if not (vw and was == "view") then
+			SH.sheet = nil
+			if shell then
+				S.layouts_open = on and SH.pane == "layouts"
+				S.circuits_open = on and SH.pane == "circuits"
+			end
 		end
 		SH.build()
 		E.world_rect = shell and world_px(world) or nil
@@ -1367,7 +1438,12 @@ function SH.tick()
 			cur() == "circuits" and not S.circuits_open then
 		SH.back()
 	end
+	-- (the tap that made a selection: where it is on the screen, the view
+	-- it was made in)
+	local tap = E.tap_px
+	E.tap_px = nil
 	if S.primary ~= SH.was_primary and S.primary ~= nil then
+		SH.sel_at = tap and {tap[1], tap[2], cam_key(), S.primary}
 		local e = E.doc.ents[S.primary]
 		log:info("fp shell: selected " .. S.primary .. " (" ..
 				tostring(e and e.type) .. ")")
@@ -1444,8 +1520,11 @@ function SH.tick()
 		SH.laid = nil
 		log:info("fp shell: edits since editing began: " .. n)
 	end
+	-- (viewing's bar is as wide as the screen, whatever its height: a
+	-- phone's address bar shown or hidden)
 	local lk = table.concat(ui, " ") .. " " .. SH.win.width .. " " ..
-			tostring(S.view == "walk") .. " " .. angle_label()
+			tostring(S.view == "walk") .. " " .. angle_label() ..
+			(vw and " " .. magic.ui.root.height or "")
 	if lk ~= SH.laid then
 		SH.laid = lk
 		SH.acts[4].t.text = angle_label()
@@ -1512,7 +1591,10 @@ function SH.tick()
 		for _, e in ipairs(SH.views_b) do
 			local lit = S.view == e.v
 			e.t:SetColor(lit and LIT or WHITE)
-			names[#names + 1] = e.t.text
+			-- (the view lit whether or not its button is in "...")
+			if e.b.visible then
+				names[#names + 1] = e.t.text
+			end
 			lit_n = lit and e.t.text or lit_n
 		end
 		SH.bar_elec:GetChild(0):SetColor(S.electrical and LIT or WHITE)

@@ -14,7 +14,8 @@
 #   - no UI fit from edit mode on (a fixed scale; an earlier fit undone);
 #   - the world's rect and the UI half's apart and on the screen (the
 #     pixels line), the world where the layout puts it;
-#   - the header: 2D | 3D | Walk, lit as tapped;
+#   - the header: 2D | 3D | Walk (Walk in "..." if short of room), lit as
+#     tapped;
 #   - every target (a button, field, dropdown, check box: fp_touch_targets)
 #     but the corner button off the world's rect, and those in the UI half at least the touch
 #     size (48 UI px) each way; no pane's window over the world;
@@ -133,8 +134,10 @@ def rect(s): return list(map(int, s.split()))
 def overlap(a, b):
     return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
 if not touch:
+    # (the targets' event's lines, logged on a desktop too)
     assert not any("fp shell" in l and "fp shell: touch targets" not in l and
-        "fp shell: the windows at" not in l for l in page), "a touch shell on a desktop"
+        "fp shell: the windows at" not in l and "fp shell: the focus (" not in l
+        for l in page), "a touch shell on a desktop"
     w = next(l for l in page if "(desktop)" in l and "the windows at" in l)
     tb = re.search(r"tools (\d+) (\d+) (\d+) (\d+)", w)
     assert tb and int(tb[1]) < 20 and int(tb[2]) < 20, f"the toolbar not at the top left: {w}"
@@ -170,7 +173,8 @@ for l in page[on:]:
             x, y, w, h = rect(k[2])
             if w == 0 or h == 0:
                 continue
-            # (the corner button at its fixed place over the world: [FP_TOUCH_EDIT])
+            # (the corner button at its fixed place over the world: [FP_TOUCH_EDIT];
+            # by its label, the only "Start/Stop editing" in the shell's mode)
             if overlap([x, y, w, h], wr) and k[1] not in ("Start editing", "Stop editing"):
                 over.append(f"{k[0]} \"{k[1]}\" {k[2]}")
             cx, cy = x + w / 2, y + h / 2
@@ -188,14 +192,15 @@ for l in page[on:]:
                 f"the {k} window {r} over the world {geo['world']} ({m[2]})"
 assert seen["targets"] >= 4 and seen["windows"] >= 4, f"too few dumps: {seen}"
 hd = [l for l in page if "fp shell: the header: " in l]
-assert hd and all("2D | 3D | Walk" in l for l in hd), f"the header's views: {hd[:2]}"
+# (Walk in "..." where the header is short: a landscape phone's UI half)
+assert hd and all("2D | 3D" in l for l in hd), f"the header's views: {hd[:2]}"
 lits = " ".join(re.search(r", lit (\w+)$", l)[1] for l in hd)
 assert re.search(r"2D( \S+)* 3D( \S+)* 2D", lits), f"lit in turn: {lits}"
 for l in page:
     m = re.search(r"fp shell: touch targets \((\w+)\): (.*)", l)
     if m:
         got = set(re.findall(r'Button "(2D|3D|Walk|\.\.\.)"', m[2]))
-        assert got == {"2D", "3D", "Walk", "..."}, f"the header's buttons in {m[1]}: {got}"
+        assert got - {"Walk"} == {"2D", "3D", "..."}, f"the header's buttons in {m[1]}: {got}"
 mk = next(i for i, l in enumerate(page) if "touch targets (mark)" in l)
 sel = next((i for i in range(mk, len(page)) if re.search(r"fp shell: selected \d+ \(room\)", page[i])), None)
 assert sel is not None, "the room not selected by the tap"

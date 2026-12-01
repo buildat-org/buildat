@@ -19,10 +19,19 @@
 #   - Layouts, Circuits and Tools sheets from "..." (shots);
 #   - the corner button: a selection, no sheet: editing on the bar; Details
 #     up: editing on Properties; back to viewing: no sheet, the chip;
-#     nothing selected: the split.
+#     nothing selected: the split;
+#   - Details over J1 (tall): the view moved so J1 is above the sheet; not
+#     moved where it is beside it (wide); a check box's tap there sends
+#     nothing; a Circuits field's tap focuses nothing;
+#   - the View sheet's options, the plan's unchanged each time: Circuits
+#     (a dropdown) power, Use the plan's, Legend three times; the sheet kept
+#     over a rotation and a height's change; another plan's and back: the
+#     plan's again;
+#   - 3D: a wall under the Details sheet: the view moved, the wall where it
+#     says.
 # Shots (KEEP_TMP=1 keeps them): <run>/bar.png chip.png details.png
-# details_scrolled.png view.png filter.png layouts.png circuits.png
-# tools.png more.png.
+# details_scrolled.png view.png view_legend.png view_turned.png filter.png
+# layouts.png circuits.png tools.png more.png details_3d.png.
 #   apps/floorplanner/touch_viewing_check.sh [p412x900 l900x412]
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -32,7 +41,8 @@ check_tmp fp_touch_viewing; t=$CHECK_TMP
 for r in ${*:-p412x900 l900x412}; do
 	mkdir -p "$t/$r"
 	mkfifo "$t/$r/fifo"
-	BUILDAT_TOUCH=1 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=touchview timeout 300 \
+	# (a window as a person's: a "window" command turns the UI with it)
+	BUILDAT_TEST_REAL_WINDOW=1 BUILDAT_TOUCH=1 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=touchview timeout 300 \
 		"$here/Build/bin/buildat" -o launch_ui=launch_menu -w "${r#?}" -u 1 -l 3 \
 		-o sound_mute=1 -C "$t/$r/c" -D "$t/$r/u" -a app/floorplanner/play -c - \
 		> "$t/$r/f.log" 2>&1 < "$t/$r/fifo" &
@@ -123,6 +133,19 @@ def more(entry, pane):
     wait_log("fp shell: the %s sheet" % pane, 10, p)
     send("frames 10")
     return sheet(entry, p)
+def settings(tag):
+    # (this viewer's, the plan's)
+    send("frames 3", "event fp_elec settings " + tag)
+    m = wait_log(r"fp elec settings %s: ([^\n]*) plan: ([^\n]*)" % tag, 10)
+    return [dict(re.findall(r"(\w+)=(-?\d+)", g)) for g in m.groups()]
+def surface(tag):
+    p = mark()
+    send("event fp_elec boxint J1 surface")
+    return wait_log(r"fp elec boxint J1 surface: (\d+)", 10, p)[1]
+def no_edit(p, what):
+    q = text()[p:]
+    check("Refused" not in q and "fp notice: error" not in q and "An edit by" not in q,
+          what)
 def corner(to, after):
     send('tap Button "shell corner"')
     return wait_log("fp shell: the corner: to " + to, 10, after)
@@ -150,11 +173,12 @@ wv = world()
 hd = last(r'fp shell: the header: "([^"]*)", ([^\n]*), the empty part')
 c = [int(v) for v in last(r'fp shell: the corner "Start editing" at (\d+) (\d+) (\d+) (\d+)').groups()]
 print("the world", wv, "; the header:", hd[2], "; the corner", c)
-check(wv == [0, 60, W, H - 60], "the world all but the bar's row")
+BH = wv[1]
+check(wv == [0, BH, W, H - BH] and 50 <= BH <= 70, "the world all but the bar's row")
 check(hd[2] == "2D | 3D | Walk | Electrical", "the bar's buttons: %s" % hd[2])
-check(c[0] + c[2] >= W - 12 and c[1] < 60, "the corner at the top right")
+check(c[0] + c[2] >= W - 12 and c[1] < BH, "the corner at the top right")
 more_b = [e for e in targets("bar") if e[0] == "Button" and e[1] == "..."]
-check(more_b and more_b[0][2] + more_b[0][4] <= c[0] and more_b[0][3] < 60, "... in the bar, left of the corner")
+check(more_b and more_b[0][2] + more_b[0][4] <= c[0] and more_b[0][3] < BH, "... in the bar, left of the corner")
 send("screenshot %s/bar.png" % out)
 
 # A tap on J1: the chip
@@ -182,8 +206,24 @@ check(d[1] + d[3] <= H and d[1] + d[3] >= H - 12, "the sheet at the screen's foo
 if tall:
     check(d[0] < 12 and d[2] > W - 24 and d[1] >= H * 0.4 - 2, "tall: the lower part, across")
 else:
-    check(d[0] >= W // 2 - 12 and d[1] >= 60, "wide: the right half, under the bar")
+    check(d[0] >= W // 2 - 12 and d[1] >= BH, "wide: the right half, under the bar")
+mark()
+moved = last(r"fp shell: the view moved for the sheet: ([^\n]*)", p)
+jd = screen(w0["J1"], "vd")
+print("J1 at", (jx, jy), "-> %s with the sheet up;" % (jd,), "moved:", moved and moved[1])
+if tall:
+    check(moved and BH <= jd[1] <= d[1] - 40, "the view moved: J1 above the sheet")
+else:
+    check(not moved and jd[0] <= d[0] - 40, "J1 beside the sheet: the view not moved")
 send("screenshot %s/details.png" % out)
+# A Details check box tapped: nothing
+s0 = surface("sf0")
+p = mark()
+send('tap Button "Surface box*"', "sync 5000", "frames 5")
+s1 = surface("sf1")
+mark()
+no_edit(p, "the check box's tap sent nothing")
+check(s0 == s1 and "the sheet closed" not in text()[p:], "Surface box unchanged (%s)" % s1)
 def fields(tag):
     return sorted(e[3] for e in targets(tag) if e[0] == "LineEdit" and e[2] >= d[0])
 f0 = fields("s0")
@@ -215,22 +255,62 @@ q = text()[p:mark()]
 check("fp shell: selected" not in q and "fp shell: the chip hidden" not in q,
       "a tap on the world closed the sheet and changed no selection")
 
-# View: Legend tapped, viewing's own
-send("event fp_elec settings v0")
-v0 = int(wait_log(r"fp elec settings v0: [^\n]*el_labels=(\d+)", 10)[1])
+# View: viewing's own, change after change; the plan's again
+own, plan = settings("v0")
+v0 = int(own["el_labels"])
+check(own == plan, "the plan's to begin with")
 d = more("View", "palette")
+p0 = mark()
+dd = sorted((e for e in targets("dd") if e[0] == "DropDownList" and e[2] >= d[0]),
+            key=lambda e: e[3])
+p = mark()
+send('tap DropDownList "*" %d %d' % (dd[0][2] + dd[0][4] // 2, dd[0][3] + dd[0][5] // 2),
+     "wait_log 3000 dropdown_", "frames 5", 'tap Text "power"')
+wait_log(r"fp elec: view el_circuit -1 \(viewing's own\)", 10, p)
+send("frames 5")
+own, plan = settings("vc")
+check(own["el_circuit"] == "-1" and plan["el_circuit"] == "0",
+      "the Circuits dropdown: power for this viewer, all in the plan")
 send("screenshot %s/view.png" % out)
+p = mark()
+send('tap Button "Use the plan\'s"')
+wait_log(r"fp elec: view the plan's", 10, p)
+own, plan = settings("vp")
+check(own == plan, "Use the plan's: the plan's again")
 for _ in range(3):
     drag(d[0] + 12, d[1] + d[3] - 40, d[0] + 12, d[1] + 70)
+# (Legend three times: each the one before flipped; the plan's unchanged)
+for i, want in enumerate((v0 ^ 128, v0, v0 ^ 128)):
+    # (at the end again: Use the plan's came above it, or went)
+    drag(d[0] + 12, d[1] + d[3] - 40, d[0] + 12, d[1] + 70)
+    p = mark()
+    send('tap Button "Legend"')
+    said = int(wait_log(r"fp elec: view el_labels (\d+) \(viewing's own\)", 10, p)[1])
+    send("frames 3")
+    own, plan = settings("v%d" % (i + 1))
+    print("Legend tap %d: said %d, this viewer's %s, the plan's %s" % (
+        i + 1, said, own["el_labels"], plan["el_labels"]))
+    check(said == want and int(own["el_labels"]) == want and int(plan["el_labels"]) == v0,
+          "Legend tap %d: this viewer's flipped, the plan's not" % (i + 1))
+    if i == 0:
+        send("frames 5", "screenshot %s/view_legend.png" % out)
+no_edit(p0, "no edit sent")
+# A rotation and a height's change keep the sheet, placed again
 p = mark()
-send('tap Button "Legend"')
-wait_log(r"fp elec: view el_labels \d+ \(viewing's own\)", 10, p)
-send("sync 5000", "frames 5", "event fp_elec settings v1")
-v1 = int(wait_log(r"fp elec settings v1: [^\n]*el_labels=(\d+)", 10)[1])
-print("el_labels", v0, "->", v1)
-check(v1 == v0 ^ 128, "Legend flipped for this viewer")
-check("refused" not in text()[p:] and "An edit by" not in text()[p:], "no edit sent")
-send("frames 5", "screenshot %s/view_legend.png" % out)
+send("window %d %d" % (H, W))
+wait_log("fp shell viewing, [^\n]*" + (", wide" if tall else ", tall"), 20, p)
+r = sheet("View", p)
+send("frames 5", "screenshot %s/view_turned.png" % out)
+p = mark()
+send("window %d %d" % (W, H - 80))
+r2 = sheet("View", p)
+p = mark()
+send("window %d %d" % (W, H))
+r3 = sheet("View", p)
+print("the View sheet turned %s, 80 px shorter %s, back %s" % (r, r2, r3))
+check(r[1] + r[3] <= W and r2[1] + r2[3] <= H - 80 and r2[1] + r2[3] >= H - 92 and
+      r3[1] + r3[3] >= H - 12 and "the sheet closed" not in text()[p0:],
+      "the sheet kept over a rotation and a height's change, placed again")
 p = mark()
 send('tap Button "sheet close"')
 wait_log(r"fp shell: the sheet closed \(X\)", 10, p)
@@ -271,8 +351,24 @@ for e, pane in (("Layouts", "layouts"), ("Tools", "tools")):
     send('tap Button "sheet close"')
     wait_log(r"fp shell: the sheet closed \(X\)", 10, p)
 send('tap Button "shell bar electrical"', "frames 10")
-more("Circuits", "circuits")
+d = more("Circuits", "circuits")
 send("screenshot %s/circuits.png" % out)
+# (read-only: a field's tap focuses nothing and sends nothing)
+def circuit_fields(tag):
+    return [e for e in targets(tag) if e[0] == "LineEdit" and e[2] >= d[0] and
+            d[1] + 70 <= e[3] and e[3] + e[5] <= d[1] + d[3]]
+fs = circuit_fields("cr")
+if not fs:
+    drag(d[0] + 12, d[1] + d[3] - 40, d[0] + 12, d[1] + 90)
+    fs = circuit_fields("cr2")
+check(fs, "a field in the Circuits sheet")
+p = mark()
+mouse_tap(fs[0][2] + fs[0][4] // 2, fs[0][3] + fs[0][5] // 2)
+send("sync 5000", "frames 5", "event fp_touch_targets cf")
+fo = wait_log(r"fp shell: the focus \(cf\): ([^\n]*)", 10, p)[1]
+no_edit(p, "Circuits: a field's tap sent nothing")
+print("Circuits: a field (%s) tapped, the focus %s" % (fs and fs[0][1], fo))
+check(fo != "LineEdit", "Circuits read-only: no field focused")
 p = mark()
 send('tap Button "sheet close"')
 wait_log(r"fp shell: the sheet closed \(X\)", 10, p)
@@ -321,9 +417,63 @@ wait_log("fp shell on", 20, p)
 p = mark()
 corner("viewing", p)
 wait_log("fp shell viewing", 20, p)
+
+# Another plan's and back: this viewer's own View options gone
+own, plan = settings("pb")
+check(own != plan, "this viewer's own Legend before leaving the plan")
+p = mark()
+send('tap Button "shell more"', "frames 5", 'tap Button "menu Menu"',
+     "wait_log 5000 Pause menu shown", "frames 3", 'mouse_pos Button "Keys..."')
+# (the menu taller than a landscape phone: its end)
+send(*["mouse_wheel -1\nframes 1"] * 12)
+send("frames 3", 'tap Button "Other plan..."',
+     "wait_log 10000 Plan picker:", "frames 3", 'tap Button "plan touchview"')
+wait_log("Entered the plan touchview", 30, p)
+wait_log("fp shell viewing", 20, p)
+own, plan = settings("pe")
+check(own == plan, "back in the plan: the plan's View options")
+
+# 3D: the wall at the room's foot tapped, its Details sheet over it: the view
+# moved so it is above (tall) or beside (wide) the sheet; a tap there keeps it
+send("event fp_elec view 3000 2250 %d select" % SPAN, "frames 10")
+p = mark()
+send('tap Button "shell bar electrical"', "frames 10")
+wait_log(r"fp shell: the header: [^\n]*lit 2D\n", 10, p)
+wx, wy = screen((3000, 0), "v3")
+# (3D here: looking down at the plan view's middle)
+more("Tools", "tools")
+p = mark()
+send('tap Button "3D (here)"', "frames 10")
+wait_log(r"fp shell: the header: [^\n]*lit 3D\n", 10, p)
+if "fp shell: the sheet closed" not in text()[p:]:
+    send('tap Button "sheet close"')
+    wait_log(r"fp shell: the sheet closed", 10, p)
+send("frames 10", "screenshot %s/3d.png" % out, "event fp_view v3d")
+p = mark()
+mouse_tap(wx, wy + 3)
+wait_log(r"fp shell: selected \d+ \(wall\)", 10, p)
+p = mark()
+send('tap Button "shell details"', "frames 10")
+d = sheet("Details", p)
+mark()
+m = last(r"fp shell: the view moved for the sheet: (\d+) (\d+) to (\d+) (\d+)", p)
+print("3D: the wall tapped at", (wx, wy + 3), "; moved:", m and m.groups())
+check(m, "3D: the view moved for the sheet")
+send("frames 5", "screenshot %s/details_3d.png" % out)
+tx, ty = int(m[3]), int(m[4])
+check(ty <= d[1] - 40 if tall else tx <= d[0] - 40, "3D: the wall's tap above or beside the sheet")
+p = mark()
+send('tap Button "sheet close"')
+wait_log(r"fp shell: the sheet closed \(X\)", 10, p)
+p = mark()
+mouse_tap(tx, ty)
+send("frames 5")
+q = text()[p:mark()]
+check("fp shell: selected" not in q and "the chip hidden" not in q,
+      "3D: the wall where the view moved it")
 send("quit")
 PY
 	wait
 done
-echo "PASS: viewing on a touchscreen: the bar, a tap's chip, the Details sheet scrolled and closed by X, a swipe down and a tap on the world, the View sheet's own Legend, the Filter sheet's Walls, the corner button's context"
+echo "PASS: viewing on a touchscreen: the bar, a tap's chip, the Details sheet moved off J1, scrolled, read-only and closed by X, a swipe down and a tap on the world, the View sheet's own options and the plan's again, kept over a rotation, the Filter sheet's Walls, read-only Circuits, the corner button's context, 3D's move"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/*/*.png"; fi

@@ -254,6 +254,10 @@ function M.check(parent, text, checked, on_click)
 	-- The button takes the click, not the box
 	c.enabled = false
 	b.enabled = not M.view_only
+	-- (read-only reads as such: dimmed, [FP_TOUCH_VIEWING])
+	if M.view_only then
+		b.opacity = 0.45
+	end
 	local t = b:CreateChild("Text")
 	t:SetStyleAuto()
 	t:SetText(text)
