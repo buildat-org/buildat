@@ -47,6 +47,11 @@ function E.profile_extent(def)
 	return x0, y0, x1, y1
 end
 
+-- An outline's triangles by its points, made once for all its instances
+-- simplified: never emptied: an edited outline's old triangles (a few KiB)
+-- stay until the client restarts; the upgrade is one entry a definition
+local tris_of = {}
+
 -- The outline extruded from -d/2 to d/2 along z, about the node's origin
 function E.profile_mesh(g, pts, d, col, tint)
 	if #pts < 3 then
@@ -56,7 +61,13 @@ function E.profile_mesh(g, pts, d, col, tint)
 	local function v(p, z)
 		return E.V3(W(p[1]), W(p[2]), z)
 	end
-	for _, t in ipairs(geom.triangulate(pts)) do
+	local key = {}
+	for k, p in ipairs(pts) do
+		key[k] = p[1] .. "," .. p[2]
+	end
+	key = table.concat(key, " ")
+	tris_of[key] = tris_of[key] or geom.triangulate(pts)
+	for _, t in ipairs(tris_of[key]) do
 		for _, s in ipairs({1, -1}) do
 			E.tri(g, v(pts[t[1]], s * hz), v(pts[t[2]], s * hz), v(pts[t[3]], s * hz),
 					E.V3(0, 0, s), col, tint)
