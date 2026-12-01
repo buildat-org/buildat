@@ -42,8 +42,11 @@
 --     (left a finger, a right drag two fingers', the middle a pinch, the
 --     wheel zooming in 2D and 3D, not in Walk; Walk's mouse the desktop's).
 --     A pane's field takes the focus on a tap, and a drag from it scrolls
---     the pane ([FP_TOUCH_PANE_TAPS]); a swipe begun on a button or a
---     check box in it presses nothing ([FP_TOUCH_EDIT]).
+--     the pane ([FP_TOUCH_PANE_TAPS]). A swipe begun on a button, a check
+--     box or a dropdown in it presses nothing: Urho3D's (the fork's)
+--     ScrollView disables what is in it once a touch has moved 8 UI px,
+--     until after the UI's end of the touch, and a Menu opens on a touch's
+--     release ([TAP_DROPDOWN]).
 --   - [FP_TOUCH_EDIT] On a touchscreen, viewing too, Start/Stop editing is
 --     the corner button at the screen's top right: over the world in the
 --     tall split, at the header's right end where the header is there
@@ -600,6 +603,7 @@ function SH.corner_tap()
 	local p = A.wins().props
 	local shown = p and panel.top(p).visible and not panel.folded("props")
 	SH.want = S.primary and (shown and "props" or "bar") or "split"
+	SH.want_until = buildat.get_time_us() + 5000000
 	log:info("fp shell: the corner: to editing, " .. SH.want)
 	d.set_editing(true)
 end
@@ -643,6 +647,8 @@ function SH.edit_line(text, can_undo)
 	w:SetVar("FollowsRoot", "1")
 	w.priority = 40
 	w.visible = false
+	-- (a click on it is what is under it's, but on its Undo)
+	w.enabled = false
 	SH.line_t = panel.label(w, text)
 	SH.line_t.verticalAlignment = magic.VA_CENTER
 	SH.line_b = can_undo and panel.button(w, "Undo", function()
@@ -667,7 +673,9 @@ local function line_tick()
 		SH.line_w = nil
 		return
 	end
-	-- The world's top left, the corner's room kept; the desktop's top middle
+	-- The world's top left, the corner's room kept; the desktop's bottom
+	-- middle, over the hint lines (four at most, editor.lua's hud) as the
+	-- tutorial's window is, under no panel
 	local r, x, y, most = SH.world, nil, nil, nil
 	if r then
 		local cw = r[2] == 0 and r[1] + r[3] >= magic.ui.root.width and
@@ -677,7 +685,7 @@ local function line_tick()
 		most = magic.ui.root.width - 16 - (SH.corner and SH.corner.visible and
 				SH.corner_w() + 8 or 0)
 		x, y = math.floor((magic.ui.root.width - math.min(most, w.width)) / 2),
-				S.panel_y or 60
+				magic.ui.root.height - 12 - 4 * 20 - 8 - w.height
 	end
 	local at = x .. " " .. y .. " " .. most
 	if SH.line_at == at and w.visible then
@@ -703,10 +711,10 @@ local function line_tick()
 	w.visible = true
 end
 
--- Whether a point (UI units) is on the corner button or the edit line,
--- which are over the world
+-- Whether a point (UI units) is on the corner button or the edit line's
+-- Undo, which are over the world
 function SH.over(x, y)
-	return panel.over({SH.corner, SH.line_w}, x, y)
+	return panel.over({SH.corner, SH.line_w and SH.line_b}, x, y)
 end
 
 -- The divider dragged by the header: by as much as the pointer moved since
@@ -854,13 +862,19 @@ end
 -- [FP_TOUCH_PANE_TAPS] **A pane's field takes the focus on a tap only**
 -- (user: a swipe on Properties begun on a field opened the keyboard): on a
 -- touchscreen a pane's fields are not focusable (touch_size), so a finger
--- put on one focuses nothing; let go within SLOP UI pixels of where it went
+-- put on one focuses nothing; let go within slop() of where it went
 -- down, it focuses the field, and dragged further it scrolls the pane as a
 -- drag begun anywhere else in it does (Urho3D's ScrollView leaves a touch
 -- begun on a text field to the field), not selecting its text meanwhile.
 -- The field is focusable while it has the focus (Escape, the phone's Back,
 -- leaves it), and not again after (field_tick)
-local SLOP = 8
+-- (SLOP_CSS CSS pixels, a straight line's: index.html's touchend takes
+-- the same for a tap that focuses a field's stand-in; natively a CSS pixel
+-- is a device pixel)
+local SLOP_CSS = 10
+local function slop()
+	return SLOP_CSS * buildat.display_density() / magic.ui.scale
+end
 local held
 local function field_at(el, x, y, depth)
 	for i = 0, el:GetNumChildren() - 1 do
@@ -887,37 +901,28 @@ end
 local function pane_view()
 	return SH.on() and SH.placed.w and SH.views[SH.placed.w]
 end
+-- The touch let go of (its own end, a second finger's, its pane made
+-- again): its field's text selectable again (a pane made again meanwhile
+-- has it gone: pcall)
+local function release()
+	local h = held
+	held = nil
+	if h then
+		pcall(function() h.f.textSelectable = h.sel end)
+	end
+end
 -- The touch held, unless its pane was made again meanwhile (its field gone)
 local function holding(d)
 	local h, rec = held, pane_view()
 	if h and not (rec and rec.view == h.view) then
-		held = nil
+		release()
 	end
 	return held and d:GetInt("TouchID") == held.id and held
-end
--- [FP_TOUCH_EDIT] **A button acts on a tap only**: a check box, a dropdown
--- or a button a swipe began on is disabled once it has moved SLOP, so the
--- UI's end of the touch (before this file's) presses nothing; enabled
--- again at the end
-local function button_at(el, x, y, depth)
-	for i = 0, el:GetNumChildren() - 1 do
-		local c = el:GetChild(i)
-		if c.visible and depth < 20 then
-			local b = button_at(c, x, y, depth + 1)
-			if b then
-				return b
-			end
-			if c:GetTypeName() == "Button" and c.enabled and panel.over({c}, x, y) then
-				return c
-			end
-		end
-	end
-	return nil
 end
 magic.SubscribeToEvent("TouchBegin", function(_, d)
 	local rec = S.touch and pane_view()
 	local x, y = touch_xy(d)
-	held = nil
+	release()
 	if not rec or not panel.over({rec.view}, x, y) then
 		return
 	end
@@ -926,10 +931,6 @@ magic.SubscribeToEvent("TouchBegin", function(_, d)
 		held = {id = d:GetInt("TouchID"), f = f, view = rec.view, x = x, y = y,
 			vy = rec.view.viewPosition.y, sel = f.textSelectable}
 		f.textSelectable = false
-	elseif not f then
-		local b = button_at(rec.view.contentElement, x, y, 0)
-		held = b and {id = d:GetInt("TouchID"), b = b, view = rec.view, x = x,
-			y = y}
 	end
 end)
 magic.SubscribeToEvent("TouchMove", function(_, d)
@@ -938,13 +939,9 @@ magic.SubscribeToEvent("TouchMove", function(_, d)
 		return
 	end
 	local x, y = touch_xy(d)
-	h.moved = h.moved or math.abs(x - h.x) + math.abs(y - h.y) > SLOP
-	if h.b then
-		if h.moved and h.b.enabled then
-			h.b.enabled = false
-			log:info("fp shell: a swipe from a button")
-		end
-	elseif h.moved then
+	local k = slop()
+	h.moved = h.moved or (x - h.x) ^ 2 + (y - h.y) ^ 2 > k * k
+	if h.moved then
 		local v = h.view
 		local top = math.max(0, v.contentElement.height + 4 - v.height)
 		v.viewPosition = magic.IntVector2(0, math.max(0, math.min(top,
@@ -956,15 +953,14 @@ magic.SubscribeToEvent("TouchEnd", function(_, d)
 	if not h then
 		return
 	end
-	held = nil
-	if h.b then
-		if h.moved then
-			h.b.enabled = true
-		end
-		return
-	end
-	h.f.textSelectable = h.sel
+	release()
 	if not h.moved then
+		-- (the field tapped before not focusable again first: a second
+		-- field's tap in the same frame left it focusable)
+		local o = SH.tapped
+		if o and o ~= h.f then
+			pcall(function() o:SetFocusMode(magic.FM_NOTFOCUSABLE) end)
+		end
 		h.f:SetFocusMode(magic.FM_FOCUSABLE_DEFOCUSABLE)
 		h.f:SetFocus(true)
 		SH.tapped = h.f
@@ -1027,11 +1023,16 @@ function SH.tick()
 			SH.show("props")
 		end
 		SH.want = nil
+	elseif SH.want and (E.doc and E.doc.can("edit") or
+			buildat.get_time_us() > SH.want_until) then
+		-- (not taken: editing on the desktop's layout, or refused)
+		SH.want = nil
 	end
 	local world, ui, tall, kb = SH.layout()
 	SH.tall = tall
 	local key = tostring(on) .. " " .. SH.mode() .. " " .. tostring(tall)
-	if key ~= SH.key then
+	local same = key == SH.key
+	if not same then
 		local was = SH.key
 		SH.key = key
 		SH.ui, SH.laid = ui, nil
@@ -1050,7 +1051,8 @@ function SH.tick()
 	-- are made for a scale, and a drag's step made them again)
 	local wr, o = on and world_px(world) or nil, E.world_rect
 	local root = magic.ui.root.width .. " " .. magic.ui.root.height
-	if wr and o and S.view == "2d" and kb == 0 and SH.kb_was == 0 and
+	-- (not when the mode changed: rh to lh, the plan centred as before)
+	if same and wr and o and S.view == "2d" and kb == 0 and SH.kb_was == 0 and
 			SH.root_was == root and table.concat(wr, " ") ~= table.concat(o, " ") then
 		local k = S.span / o[4]
 		S.span = k * wr[4]
@@ -1174,9 +1176,16 @@ function SH.tick()
 		SH.acts[4].t.text = angle_label()
 		place_shell()
 		if moving and SH.placed.w then
-			-- (a drag's step: the pane moved, made for its width once let go)
-			SH.placed.w:SetPosition(SH.pane_rect[1], SH.pane_rect[2])
-			SH.placed.w.maxHeight = SH.pane_rect[4]
+			-- (a drag's step: the pane moved, made for its width once let go;
+			-- on a wide screen its window at the new width meanwhile, its rows
+			-- laid out again or clipped, not made again)
+			local r = SH.pane_rect
+			SH.placed.w:SetPosition(r[1], r[2])
+			SH.placed.w.maxHeight = r[4]
+			if not tall and SH.placed.width ~= r[3] then
+				SH.placed.w:SetFixedWidth(r[3])
+				SH.placed.width = r[3]
+			end
 		else
 			SH.placed = {}
 		end
@@ -1235,6 +1244,7 @@ function SH.tick()
 		if SH.bar then
 			table.insert(names, 1, SH.bar_undo:GetChild(0).text)
 			names[#names + 1] = "Electrical"
+			lit_n = lit_n .. (S.electrical and " Electrical" or "")
 		end
 		local sc = magic.ui.scale
 		local hl = string.format("fp shell: the header: \"%s\", %s, the empty " ..
@@ -1308,7 +1318,7 @@ end)
 -- button, a field, a dropdown or a check box, its rect in pixels; and the
 -- editor's windows up
 magic.SubscribeToEvent("command_seq:fp_touch_targets", function(_, data)
-	local sc, out = magic.ui.scale, {}
+	local sc, out, open = magic.ui.scale, {}, 0
 	local KINDS = {Button = true, LineEdit = true, DropDownList = true,
 		CheckBox = true}
 	local function walk(el, depth)
@@ -1324,6 +1334,7 @@ magic.SubscribeToEvent("command_seq:fp_touch_targets", function(_, data)
 				end
 				out[#out + 1] = string.format("%s \"%s\" %d %d %d %d", t, label,
 						p.x * sc, p.y * sc, c.width * sc, c.height * sc)
+				open = open + (t == "DropDownList" and c.showPopup and 1 or 0)
 			elseif t and t ~= "ScrollBar" and depth < 40 then
 				walk(c, depth + 1)
 			end
@@ -1333,6 +1344,7 @@ magic.SubscribeToEvent("command_seq:fp_touch_targets", function(_, data)
 	local what = data:GetString("Param")
 	log:info("fp shell: touch targets (" .. what .. "): " ..
 			table.concat(out, "; "))
+	log:info("fp shell: dropdowns open (" .. what .. "): " .. open)
 	local ws = A.wins()
 	ws.more = SH.more_w
 	local up = {}

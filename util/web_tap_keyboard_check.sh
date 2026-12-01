@@ -19,7 +19,11 @@
 # password typed into the stand-ins log in. The name as a phone's on-screen
 # keyboard types it ([WEB_KEYS]):Backspace and the arrows with no code
 # (Android's), the letters as Gboard's text (key code 229): "eix",
-# Backspace, Left, "r", Right, "n" is "erin".
+# Backspace, Left, "r", Right, "n" is "erin". The password field's tap
+# drifts 20 CSS px ([FP_TOUCH_EDIT]: a touch let go more than 10 px from
+# where it began is a drag to the floor planner's panes; the engine focuses
+# this field at the touch's begin, so its stand-in is still focused in the
+# touchend, and the keyboard opens).
 #   util/web_tap_keyboard_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -86,7 +90,7 @@ $taps
  ["vkey", "Backspace"], ["frames", 2], ["vkey", "Left"], ["frames", 2],
  ["vkey", "r"], ["frames", 2], ["vkey", "Right"], ["frames", 2], ["vkey", "n"], ["frames", 3],
  ["eval", "'the name: ' + document.getElementById('text').value"],
- ["tap", $pass], ["waitlog", "in the tap: ", 5], ["wait", 500],
+ ["drag_by", $pass, 20, 0], ["waitlog", "in the tap: ", 5], ["wait", 500],
  ["type", "rightpass123"], ["key", "Enter"],
  ["waitlog", "Joined as erin", 30]
 ]
@@ -110,6 +114,9 @@ echo "focus() in the taps: $in"
 ro=$(grep -a "^focus() in the tap: " "$t/drive/page.log" | sed -n 13p)
 [ "$ro" = "focus() in the tap: text" ] ||
 	fail "the tap after a read-only field: '$ro', not a focus on an editable stand-in ($t/drive/page.log)"
+drift=$(grep -a "^focus() in the tap: " "$t/drive/page.log" | sed -n 14p)
+[ "$drift" = "focus() in the tap: password" ] ||
+	fail "the password's tap drifted 20 px: '$drift', no focus() in the tap ($t/drive/page.log)"
 [ "$after" = "text password " ] || fail "the stand-ins not focused in the taps: $after ($t/drive/page.log)"
 [ $(grep -ac "a field focused in the tap: \(text\|password\)" "$t/drive/page.log") -ge 2 ] ||
 	fail "no \"a field focused in the tap\" ($t/drive/page.log)"

@@ -1314,20 +1314,27 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 		return null;
 	}
 	// **A drag is no tap** ([FP_TOUCH_PANE_TAPS]): a swipe that scrolled a
-	// pane and was let go over a field opened the keyboard; a finger let go
-	// more than 10 CSS pixels from where it went down focuses nothing.
-	// simplified: the engine's own slop is 8 UI pixels (ScrollView, the
-	// floor planner's panes); a move between the two is a drag to one only
-	var down = null;
+	// floor planner's pane and was let go over a field opened the keyboard.
+	// A finger let go more than SLOP CSS pixels (a straight line's; the
+	// floor planner's shell.lua SLOP_CSS, the same) from where it went
+	// down focuses a stand-in only when the engine has a field focused
+	// already (Urho3D focuses a LineEdit at the touch's begin, as Kit's
+	// and the games' fields are; the floor planner's pane fields only on a
+	// tap): its keyboard opens, as it did before.
+	var SLOP = 10, down = {};
 	canvas.addEventListener('touchstart', function(e){
-		var t = e.changedTouches[0];
-		down = t ? [t.identifier, t.clientX, t.clientY] : null;
+		for(var i = 0; i < e.changedTouches.length; i++){
+			var t = e.changedTouches[i];
+			down[t.identifier] = [t.clientX, t.clientY];
+		}
 	}, true);
 	canvas.addEventListener('touchend', function(e){
 		var t = e.changedTouches[0];
-		var f = t && down && t.identifier === down[0] &&
-				Math.abs(t.clientX - down[1]) + Math.abs(t.clientY - down[2]) <= 10 &&
-				field_at(t);
+		var d = t && down[t.identifier];
+		for(var i = 0; i < e.changedTouches.length; i++)
+			delete down[e.changedTouches[i].identifier];
+		var f = t && (active || (d && Math.hypot(t.clientX - d[0],
+				t.clientY - d[1]) <= SLOP)) && field_at(t);
 		if(!f)
 			return;
 		place(f[4] === 1, f[0], f[1], f[2], f[3], true);

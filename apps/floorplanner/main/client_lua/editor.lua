@@ -4732,10 +4732,12 @@ do
 				return et
 			end
 			local s = pick_surface(nil, M.sel_accept)
-			-- [FP_TOUCH_EDIT] A finger on another thing is on it: its drag moves
-			-- the view, not the selection beside it (the leeway is the floor's)
+			-- [FP_TOUCH_EDIT] A finger on another object or picture is on it:
+			-- its drag moves the view, not the selection beside it (the
+			-- leeway is the floor's, a wall's and a room's, which are large
+			-- and behind what is selected)
 			local other = S.touch and s and not S.sel[s.id] and
-					(s.kind == "instance" or s.kind == "wall" or s.kind == "image")
+					(s.kind == "instance" or s.kind == "image")
 			if not (s and S.sel[s.id]) and not other then
 				local near = M.near_selection()
 				if near then
@@ -6134,11 +6136,14 @@ do
 
 	-- A finger held still: the right button's, for what a finger can do
 	-- with it -- a wall or a room being drawn ends, and a door or a switch
-	-- is used
+	-- is used; a tool's long_press() first, true when it took it
 	function M.long_press()
 		S.press = nil
 		S.swallow_up = true
-		if S.draw or S.corners then
+		local tl = S.tool and E.tools[S.tool]
+		if tl and tl.long_press and tl.long_press() then
+			return
+		elseif S.draw or S.corners then
 			S.draw, S.corners, S.typed = nil, nil, ""
 			doc.notice("Drawing ended")
 		else
@@ -6904,7 +6909,7 @@ do
 		elseif e.type == "ebox" or e.type == "erun" then
 			return E.elec_short(e)
 		elseif e.type == "room" then
-			return "Room '" .. e.strs.name .. "'"
+			return "Room '" .. (e.strs and e.strs.name or "") .. "'"
 		end
 		local t = e.type == "node" and "corner" or e.type
 		return t:sub(1, 1):upper() .. t:sub(2) .. " " .. e.id
@@ -6929,7 +6934,7 @@ do
 	end
 	local function value(v)
 		return type(v) == "table" and "(list)" or type(v) == "string" and
-				'"' .. v .. '"' or tostring(v)
+				'"' .. v .. '"' or v == nil and "none" or tostring(v)
 	end
 	function M.edit_text(entry)
 		if entry.voxels then
@@ -6950,7 +6955,8 @@ do
 			end
 		end
 		if #gone > 0 then
-			return "Deleted " .. main_of(gone)
+			-- (a Replace: the old deleted and the new made in one batch)
+			return (#made > 0 and "Replaced " or "Deleted ") .. main_of(gone)
 		elseif #made > 0 then
 			local s = main_of(made)
 			return (DRAWN[made[1].type] and "Drew " or "Placed ") .. s
@@ -6959,9 +6965,16 @@ do
 		for _, op in ipairs(sets) do
 			local o, n = op.ent.ints or {}, op.expect.ints or {}
 			for _, part in ipairs({"ints", "strs", "lists"}) do
-				for k in pairs(op.ent[part] or {}) do
-					fields[#fields + 1] = {k = k, part = part, op = op}
-					moved = moved and part == "ints" and MOVE[k] or false
+				-- (a field it set that had no value is in expect only)
+				local seen = {}
+				for _, side in ipairs({op.ent[part] or {}, op.expect[part] or {}}) do
+					for k in pairs(side) do
+						if not seen[k] then
+							seen[k] = true
+							fields[#fields + 1] = {k = k, part = part, op = op}
+							moved = moved and part == "ints" and MOVE[k] or false
+						end
+					end
 				end
 			end
 			if not d and (o.x or o.z) then
@@ -6984,8 +6997,8 @@ do
 		elseif #fields == 1 then
 			local f = fields[1]
 			return who .. ": " .. f.k:gsub("_", " ") .. " " ..
-					value(f.op.ent[f.part][f.k]) .. " -> " ..
-					value(f.op.expect[f.part][f.k])
+					value((f.op.ent[f.part] or {})[f.k]) .. " -> " ..
+					value((f.op.expect[f.part] or {})[f.k])
 		end
 		local names = {}
 		for i = 1, math.min(3, #fields) do
@@ -8220,9 +8233,8 @@ function M.start(d)
 	end)
 	-- [FP_MOVE_FAST] For a check: "event fp_select <what> [view]", what
 	-- being furniture (the last box on the floor), door or node (a wall's;
-	-- the first) in the current layout by id selected (a node by the Nodes
-	-- tool), the
-	-- view (2d or 3d) picked and both cameras on it -- the plan view
+	-- the first) in the current layout, or an instance's id, selected (a
+	-- node by the Nodes tool), the view (2d or 3d) picked and both cameras on it -- the plan view
 	-- centred there, the 3D one 2.2 m over its floor looking down -- and
 	-- the moves from then on measured (M.probe_frame)
 	magic.SubscribeToEvent("command_seq:fp_select", function(_, d)
@@ -8230,8 +8242,10 @@ function M.start(d)
 		if view and view ~= "" then
 			M.pick_view(view)
 		end
-		local pick
-		for _, e in ipairs(of_type(what == "node" and "node" or "instance")) do
+		-- (or an instance by its id)
+		local pick = what:match("^%d+$") and doc.ents[tonumber(what)]
+		for _, e in ipairs(pick and {} or of_type(what == "node" and "node" or
+				"instance")) do
 			local i = e.ints
 			local def = what ~= "node" and doc.ents[i.def]
 			if (i.layout or 0) == (doc.layout or 0) and (what == "node" or

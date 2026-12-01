@@ -9,8 +9,9 @@
 #     editing at the screen's top right, the same right edge and top; in
 #     landscape the header's "..." left of it;
 #   - the divider dragged by the header's empty part: its frame times
-#     (logged; printed), no layout line logged during it, and the plan's
-#     scale (mm a pixel) the same after it;
+#     (logged; printed; p95 under 100 ms, loose: a host's load), no layout
+#     line logged during it, and the plan's scale (mm a pixel) the same
+#     after it;
 #   - a tap on the grip: the bar (the world all but the header's row),
 #     again: the split as dragged;
 #   - leaving editing: "N edits made", N the shell's count;
@@ -24,7 +25,15 @@
 #     tool: "Placed Junction box N", its Undo takes it away; Undo's count
 #     up by one and down again each time;
 #   - a swipe begun on a check box in Properties toggles nothing; a tap
-#     on it does (an edit line), undone.
+#     on it does (an edit line), undone; a swipe on it that a second finger
+#     interrupts leaves it working (a tap toggles it); a swipe begun on a
+#     dropdown opens nothing;
+#   - in the bar, Electrical off: two voxel volumes 100 mm apart, the one
+#     selected; a drag begun on the other within the selection's leeway
+#     (24 px; 19 here) moves the view, not the selection (on dev it moved
+#     the selection);
+#   - editing again: an undo of an edit made before is a change (the count
+#     1), its redo none (0), "1 edit made" on leaving.
 # Shots (KEEP_TMP=1 keeps them): <run>/viewing.png, editing.png, bar.png.
 #   apps/floorplanner/touch_edit_check.sh [p412x900 l900x412]
 set -u
@@ -169,6 +178,7 @@ else:
     drag(x0, y, x0 - 150, y, 40)
 m = wait_log(r"fp shell: the divider dragged: frames p50 ([\d.]+) p95 ([\d.]+) ms \((\d+)", 10, p)
 print("the divider drag's frames: p50 %s p95 %s ms, %s frames" % m.groups())
+check(float(m[2]) < 100, "the divider drag's frames p95 under 100 ms")
 q = text()[p:p + m.start()]
 check("fp shell: pixels" not in q and "fp shell: the header" not in q,
       "nothing laid out and logged during the drag")
@@ -248,6 +258,28 @@ if tall:
     send('tap Button "edit line undo"', "sync 5000")
     wait_log(r"fp edit line: Undone: Junction box J1", 10, p)
     send("frames 5")
+    # A second finger during the swipe: the check box works again after
+    send("event fp_elec view 3000 2250 6000 select", "event fp_elec pick J1", "frames 10")
+    p = mark()
+    send("finger_down 1 %d %d" % (cx, cy), "frames 2")
+    for i in range(1, 4):
+        send("finger_move 1 %d %d" % (cx + 8 * i, cy), "frames 2")
+    # (the second on the name field's label: a tap there does nothing)
+    nf = [e for e in targets("f2") if e[0] == "LineEdit" and e[1] == "J1"][0]
+    send("finger_down 2 %d %d" % (pr[0] + 12, nf[3] + nf[5] // 2), "frames 2", "finger_up 2",
+         "frames 2", "finger_up 1", "frames 10", "sync 5000")
+    p2 = mark()
+    q = text()[p:p2]
+    check("fp edit line" not in q, "a swipe with a second finger toggled nothing")
+    p = mark()
+    send("tap %d %d" % (cx, cy), "frames 5")
+    wait_log(r"fp edit line: Junction box J1: \w+ \d+ -> \d+", 10, p)
+    p = mark()
+    send('tap Button "edit line undo"', "sync 5000")
+    wait_log(r"fp edit line: Undone: Junction box J1", 10, p)
+    print("after a second finger: the check box toggled by a tap")
+    # A swipe up from the check box (it scrolls the pane)
+    send("event fp_elec view 3000 2250 6000 select", "event fp_elec pick J1", "frames 10")
     p = mark()
     send("finger_down 1 %d %d" % (cx, cy), "frames 2")
     for i in range(1, 11):
@@ -255,8 +287,63 @@ if tall:
     send("frames 3", "finger_up 1", "frames 10", "sync 5000")
     p2 = mark()
     q = text()[p:p2]
-    check("fp shell: a swipe from a button" in q, "the swipe began on the check box")
     check("fp edit line" not in q, "the swipe toggled nothing")
+
+    # A swipe up begun on a dropdown opens nothing
+    dd = [e for e in targets("dd") if e[0] == "DropDownList" and
+          pr[1] + 60 < e[3] and e[3] + e[5] < pr[1] + pr[3]]
+    check(dd, "a dropdown in J1's Properties: %s" % dd)
+    d0 = dd[0]
+    dx, dy = d0[2] + d0[4] // 2, d0[3] + d0[5] // 2
+    p = mark()
+    send("finger_down 1 %d %d" % (dx, dy), "frames 2")
+    for i in range(1, 11):
+        send("finger_move 1 %d %d" % (dx, dy - 15 * i), "frames 2")
+    send("frames 3", "finger_up 1", "frames 10")
+    p2 = mark()
+    q = text()[p:p2]
+    targets("ddswiped")
+    n_open = int(wait_log(r"fp shell: dropdowns open \(ddswiped\): (\d+)", 10, p)[1])
+    print("a swipe from the dropdown at", d0[2:], ": open", n_open)
+    check(n_open == 0 and "fp edit line" not in q,
+          "the swipe from a dropdown opened nothing")
+
+    # The leeway: in the bar, Electrical off, a drag begun on an unselected
+    # volume 100 mm from the selected one
+    send("event fp_elec view 8250 8000 6000 select", "frames 5")
+    check(grip_tap() == "the bar", "the bar for the leeway")
+    p = mark()
+    send('tap Button "shell bar electrical"', "frames 5")
+    wait_log(r"fp shell: the header: [^\n]*Electrical, the empty part [^\n]*lit 2D\n", 10, p)
+    ids = []
+    for x in (8000, 8600):
+        p = mark()
+        send("event fp_volume %d 8000 1 1 1 500" % x, "sync 5000")
+        ids.append(wait_log(r"fp_volume: (\d+)", 10, p)[1])
+    p = mark()
+    send("event fp_select %s 2d" % ids[0], "frames 3")
+    b = [int(v) for v in wait_log(r"fp_select: \S+ %s at (-?\d+) (-?\d+)" % ids[0], 10, p).groups()]
+    p = mark()
+    send("event fp_select %s 2d" % ids[1], "frames 5", "event fp_where")
+    a = [int(v) for v in wait_log(r"fp_select: \S+ %s at (-?\d+) (-?\d+)" % ids[1], 10, p).groups()]
+    wa = wait_log(r"fp_where: %s (-?\d+) (-?\d+)" % ids[1], 10, p).groups()
+    cx_, cz_, span = view("lw")
+    wx, wy, ww, wh = world()
+    k = span / wh
+    # B's edge facing A, 5 px in
+    fx = round(wx + ww / 2 + (b[0] + 250 - cx_) / k) - 5
+    fy = round(wy + wh / 2 - (b[1] - cz_) / k)
+    print("volumes B", b, "A", a, "; mm a pixel %.2f; the finger at %d %d, %.0f px from A" %
+          (k, fx, fy, (a[0] - 250 - b[0] - 250) / k + 5))
+    p = mark()
+    drag(fx, fy, fx - 60, fy + 30)
+    send("sync 5000", "frames 5", "event fp_where")
+    wa2 = wait_log(r"fp_where: %s (-?\d+) (-?\d+)" % ids[1], 10, p).groups()
+    q = text()[p:]
+    print("A at", wa, "->", wa2)
+    check(wa2 == wa and "fp edit line" not in q and "fp editor: the view dragged" in q,
+          "a drag from the unselected volume beside the selected one moved the view")
+    check(grip_tap() == "the split", "the split again")
 
 # Leaving editing: the count said
 n = count()
@@ -277,9 +364,29 @@ if tall:
     wait_log("fp shell: the corner: to editing, bar", 10, p)
     wait_log(r"fp shell: pixels: [^\n]*, the bar", 20, p)
     send("frames 5", "screenshot %s/opened_bar.png" % out)
+    # An undo of an edit made before editing began is a change; its redo none
+    p = mark()
+    send('tap Button "shell bar undo"', "sync 5000")
+    wait_log(r"fp edit line: Undone: ", 10, p)
+    send("frames 5")
+    n1 = count()
+    check(grip_tap() == "the split", "the split for Redo")
+    p = mark()
+    send('tap Button "Redo"', "sync 5000")
+    wait_log(r"fp edit line: Redone: ", 10, p)
+    send("frames 5")
+    n2 = count()
+    p = mark()
+    send('tap Button "Undo"', "sync 5000")
+    wait_log(r"fp edit line: Undone: ", 10, p)
+    send("frames 5")
+    n3 = count()
+    print("an older edit undone, redone, undone: the count", n1, n2, n3)
+    check((n1, n2, n3) == (1, 0, 1), "the count of an older edit's undo and redo")
     p = mark()
     send('tap Button "shell corner"')
     wait_log("fp shell off", 20, p)
+    check(wait_log(r"(\d+) edits? made", 10, p)[1] == "1", "1 edit made")
     send("frames 10", 'tap Button "Properties"', "frames 10", "event fp_elec pick J1",
          "frames 10")
     p = mark()
