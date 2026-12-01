@@ -110,6 +110,8 @@ struct CSave: public Save
 	// batch() nests: only the outermost begins and commits, so a save made of
 	// batches (a section's) can be one transaction inside a larger one
 	int m_batch_depth = 0;
+	// How long a statement waits on another connection's lock (see below)
+	static const int BUSY_TIMEOUT_MS = 5000;
 	std::map<ss_, up_<CStore>> m_stores;
 	// The prepared statements, finalized before the connection closes
 	sqlite_stmt::Cache m_stmts;
@@ -147,7 +149,7 @@ struct CSave: public Save
 		// has its own -- and the evidence is the log it came from, where a
 		// BEGIN IMMEDIATE failed 3 milliseconds after another connection to
 		// the same save was opened.
-		sqlite3_busy_timeout(m_db, 5000);
+		sqlite3_busy_timeout(m_db, BUSY_TIMEOUT_MS);
 		// **The save's format** ([COMPAT_BREAK_07] 8h): PRAGMA user_version,
 		// SAVE_FORMAT; a newer one is refused before anything is written,
 		// and the version that last opened it is a row of "__save"
@@ -309,7 +311,7 @@ struct CSave: public Save
 		sqlite3_busy_timeout(m_db, 0);
 		const int rc = sqlite3_wal_checkpoint_v2(m_db, nullptr,
 				SQLITE_CHECKPOINT_TRUNCATE, nullptr, nullptr);
-		sqlite3_busy_timeout(m_db, 5000);
+		sqlite3_busy_timeout(m_db, BUSY_TIMEOUT_MS);
 		return rc == SQLITE_OK ? "" : sqlite3_errmsg(m_db);
 	}
 	ss_ copy_to(const ss_ &file)

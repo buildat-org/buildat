@@ -281,23 +281,25 @@ trims=$(grep -ac "main    : trimmed: [1-9]" "$t/s.log")
 [ "$trims" -ge 2 ] || fail "$trims trims ($t/s.log)"
 # Storage measures each 10 s. Over the limit, a trim takes the world to 90%
 # of it and empties the -wal, and nothing new is generated until a measure
-# says it is under; the walk writes until voxelworld reads that, so a
-# second measure over is fair, a fourth is a world that cannot get under
+# says it is under; the walk writes until voxelworld reads that, so the
+# measure that sets a trim off and the next one can be over (2 in the runs
+# of 2026-12-01). Three running, the first trim's own counted, is the most
+# allowed: a world that cannot get under is over measure after measure
 # (2026-12-01: a full -wal no trim gave back held it there for minutes).
 # What a measure sees over the limit is mostly the -wal, which SQLite
 # checkpoints itself at 1000 pages (~4000 kB), and a MB more for the land
 # written meanwhile (2026-12-01, 4 MB limit: at most 3585 kB over in 4 runs).
 read -r most longest <<<"$(grep -a "main    : trimmed: [1-9]\|storage : saves: " "$t/s.log" |
 	awk -v lim=$((limit * 1000000 / 1024)) '
-	/trimmed/ { on = 1; next }
-	!on { next }
+	/trimmed/ { if(!on && prev > lim) longest = run = 1; on = 1; next }
 	{ sub(/.*saves: /, ""); kb = $1 + $4 + $7 }
+	!on { prev = kb; next }
 	kb > most { most = kb }
 	kb > lim { if(++run > longest) longest = run; next }
 	{ run = 0 }
 	END { print most + 0, longest + 0 }')"
 [ "$longest" -le 3 ] ||
-	fail "after the first trim the app was over $limit MB $longest measures running ($t/s.log)"
+	fail "from the first trim on the app was over $limit MB $longest measures running ($t/s.log)"
 [ "$most" -gt 0 ] && [ "$most" -lt $(( limit * 1000000 / 1024 + 5000 )) ] ||
 	fail "after the first trim the app had $most kB of $limit MB"
 echo "ok: over, $trims trims, at most $most kB after the first, over $limit MB at most $longest measures running"

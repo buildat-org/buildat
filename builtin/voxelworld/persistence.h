@@ -1002,8 +1002,9 @@
 		if(have > target_bytes){
 			n = forget_sections(choose_forget(section_stats(), today(),
 					have - target_bytes, altered_days));
+			const ss_ again = m_save->checkpoint();
 			if(err.empty())
-				err = m_save->checkpoint();
+				err = again;
 		}
 		log_i(MODULE, "World \"%s\": %lld kB, trimmed toward %lld kB: %zu "
 				"sections forgotten (%lld ms%s%s)", cs(m_world_name),
