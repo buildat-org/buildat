@@ -41,6 +41,8 @@
 --     press begun in the UI half none (editor.lua); the mouse is a finger's
 --     (left a finger, a right drag two fingers', the middle a pinch, the
 --     wheel zooming in 2D and 3D, not in Walk; Walk's mouse the desktop's).
+--     A pane's field takes the focus on a tap, and a drag from it scrolls
+--     the pane ([FP_TOUCH_PANE_TAPS]).
 -- simplified: the chat's lines at the world's lower left are as wide as on
 -- the desktop (a long one runs over the UI half); a viewport's hidden menus
 -- are as on the desktop; the colour sheet is wider than a phone's pane (it clips); a
@@ -437,6 +439,10 @@ local function touch_size(el, depth, scrolled)
 		if t == "CheckBox" then
 			c:SetFixedSize(T, T)
 		elseif t == "Button" or t == "LineEdit" or t == "DropDownList" then
+			-- (a pane's field focused by a tap only, [FP_TOUCH_PANE_TAPS])
+			if t == "LineEdit" and scrolled and S.touch then
+				c:SetFocusMode(magic.FM_NOTFOCUSABLE)
+			end
 			if c.maxHeight < T then
 				c.maxHeight = T
 			end
@@ -590,6 +596,101 @@ local function fit_view(rec, pr, tall)
 	end
 end
 
+-- [FP_TOUCH_PANE_TAPS] **A pane's field takes the focus on a tap only**
+-- (user: a swipe on Properties begun on a field opened the keyboard): on a
+-- touchscreen a pane's fields are not focusable (touch_size), so a finger
+-- put on one focuses nothing; let go within SLOP UI pixels of where it went
+-- down, it focuses the field, and dragged further it scrolls the pane as a
+-- drag begun anywhere else in it does (Urho3D's ScrollView leaves a touch
+-- begun on a text field to the field), not selecting its text meanwhile.
+-- The field is focusable while it has the focus (Escape, the phone's Back,
+-- leaves it), and not again after (field_tick)
+local SLOP = 8
+local held
+local function field_at(el, x, y, depth)
+	for i = 0, el:GetNumChildren() - 1 do
+		local c = el:GetChild(i)
+		if c.visible then
+			if c:GetTypeName() == "LineEdit" then
+				if panel.over({c}, x, y) then
+					return c
+				end
+			elseif depth < 20 then
+				local f = field_at(c, x, y, depth + 1)
+				if f then
+					return f
+				end
+			end
+		end
+	end
+	return nil
+end
+local function touch_xy(d)
+	local sc = magic.ui.scale
+	return d:GetInt("X") / sc, d:GetInt("Y") / sc
+end
+local function pane_view()
+	return SH.on() and SH.placed.w and SH.views[SH.placed.w]
+end
+-- The touch held, unless its pane was made again meanwhile (its field gone)
+local function holding(d)
+	local h, rec = held, pane_view()
+	if h and not (rec and rec.view == h.view) then
+		held = nil
+	end
+	return held and d:GetInt("TouchID") == held.id and held
+end
+magic.SubscribeToEvent("TouchBegin", function(_, d)
+	local rec = S.touch and pane_view()
+	local x, y = touch_xy(d)
+	held = nil
+	if not rec or not panel.over({rec.view}, x, y) then
+		return
+	end
+	local f = field_at(rec.view.contentElement, x, y, 0)
+	if f and not f:HasFocus() then
+		held = {id = d:GetInt("TouchID"), f = f, view = rec.view, x = x, y = y,
+			vy = rec.view.viewPosition.y, sel = f.textSelectable}
+		f.textSelectable = false
+	end
+end)
+magic.SubscribeToEvent("TouchMove", function(_, d)
+	local h = holding(d)
+	if not h then
+		return
+	end
+	local x, y = touch_xy(d)
+	h.moved = h.moved or math.abs(x - h.x) + math.abs(y - h.y) > SLOP
+	if h.moved then
+		local v = h.view
+		local top = math.max(0, v.contentElement.height + 4 - v.height)
+		v.viewPosition = magic.IntVector2(0, math.max(0, math.min(top,
+				math.floor(h.vy - (y - h.y) + 0.5))))
+	end
+end)
+magic.SubscribeToEvent("TouchEnd", function(_, d)
+	local h = holding(d)
+	if not h then
+		return
+	end
+	held = nil
+	h.f.textSelectable = h.sel
+	if not h.moved then
+		h.f:SetFocusMode(magic.FM_FOCUSABLE_DEFOCUSABLE)
+		h.f:SetFocus(true)
+		SH.tapped = h.f
+	end
+end)
+local function field_tick()
+	local f = SH.tapped
+	-- (a field gone with its pane reads as an error)
+	local ok, has = pcall(function() return f and f:HasFocus() end)
+	if f and not (ok and has) then
+		SH.tapped = nil
+		pcall(function() f:SetFocusMode(magic.FM_NOTFOCUSABLE) end)
+	end
+end
+
 -- The guide line, the time-lapse's clock and the chat's
 -- lines (init.lua's) in the world's rect (after editor.lua's own placing,
 -- M.update)
@@ -626,6 +727,7 @@ end
 
 -- Each frame, after the text size's scaling (editor.lua's M.update)
 function SH.tick()
+	field_tick()
 	local on = SH.on()
 	local world, ui, tall, kb = SH.layout()
 	SH.tall = tall
@@ -901,6 +1003,9 @@ magic.SubscribeToEvent("command_seq:fp_touch_targets", function(_, data)
 	end
 	log:info("fp shell: the windows at " .. table.concat(up, ", ") .. " (" ..
 			what .. ")")
+	local f = magic.ui.focusElement
+	log:info("fp shell: the focus (" .. what .. "): " .. (f and f:GetTypeName() ..
+			(f:GetTypeName() == "LineEdit" and " \"" .. f.text .. "\"" or "") or "none"))
 end)
 end
 -- vim: set noet ts=4 sw=4:

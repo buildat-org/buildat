@@ -786,15 +786,19 @@ end
 -- ipairs: a window that is not up is a nil in the list, and ipairs stopped
 -- at it -- a click on the colour picker, after the pause menu's nil, went
 -- through to the view behind.
+local function inside(el, ux, uy)
+	local p, s = el.screenPosition, el.size
+	return ux >= p.x and uy >= p.y and ux < p.x + s.x and uy < p.y + s.y
+end
 function M.over(elements, ux, uy)
 	for _, el in pairs(elements) do
-		-- (a pane's body by its window, which is what is hidden)
-		if el and el.visible and M.top(el).visible then
-			local p = el.screenPosition
-			local s = el.size
-			if ux >= p.x and uy >= p.y and ux < p.x + s.x and uy < p.y + s.y then
-				return true
-			end
+		-- (a pane's body by its window, which is what is hidden and what
+		-- clips it: a body scrolled up reaches over the world, out of
+		-- sight, [FP_TOUCH_PANE_TAPS])
+		local w = el and M.top(el)
+		if el and el.visible and w.visible and inside(el, ux, uy) and
+				inside(w, ux, uy) then
+			return true
 		end
 	end
 	return false
