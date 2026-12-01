@@ -240,10 +240,12 @@ local function draw_overlay()
 				elseif no_objects then
 					-- (hidden)
 				elseif it.y0 >= cut then
-					dashed(it.foot, ol, ln)
+					dashed(it.plan or it.foot, ol, ln)
 				else
-					for i = 1, #it.foot do
-						local p, q = it.foot[i], it.foot[i % #it.foot + 1]
+					-- (a profile lying flat its outline, [FP_PROFILE])
+					local f = it.plan or it.foot
+					for i = 1, #f do
+						local p, q = f[i], f[i % #f + 1]
 						ln(p[1], p[2], q[1], q[2], ol)
 					end
 				end
@@ -335,9 +337,11 @@ local function draw_overlay()
 			sel(outline, E.room_data[id].inner, magic.Color(0.2, 0.6, 1.0))
 		elseif kind == "image" and E.image_data[id] then
 			sel(thick, E.image_data[id].foot, accent)
-		elseif kind == "instance" and E.inst_data[id] then
+		elseif kind == "instance" and E.inst_data[id] and not (S.alone and
+				S.alone.tool == "profile") then
+			-- (a profile's outline is its tool's to draw, [FP_PROFILE])
 			local it = E.inst_data[id]
-			sel(thick, it.foot, accent, S.view ~= "2d" and
+			sel(thick, it.plan or it.foot, accent, S.view ~= "2d" and
 					{W(it.y0) + 0.004, W(it.y1) + 0.004} or nil)
 		end
 	end

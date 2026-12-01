@@ -73,15 +73,27 @@ local function build_inst_data()
 						ex = p.w + 2 * trim, ey = p.h, ez = thick,
 						hosted = true, along = along, frame = f}
 			end
-		elseif def and def.ints.kind == KIND.voxel then
+		elseif def and (def.ints.kind == KIND.voxel or def.ints.kind == KIND.profile) then
 			-- About its origin cell's corner, which is where it is placed:
-			-- its extent is what its voxels make it
+			-- its extent is what its voxels make it. [FP_PROFILE] A
+			-- profile's the same about its outline's origin, its outline's
+			-- extent d deep.
 			local p = def.ints
 			local sz = p.voxel_size
-			local b = voxel_bounds(i.def) or {0, 0, 0, 0, 0, 0}
-			local lx0, ly0, lz0 = b[1] * sz, b[2] * sz, b[3] * sz
-			local lx1, ly1, lz1 = (b[4] + 1) * sz, (b[5] + 1) * sz, (b[6] + 1) * sz
+			local lx0, ly0, lz0, lx1, ly1, lz1
+			if p.kind == KIND.profile then
+				lx0, ly0, lx1, ly1 = E.profile_extent(i.def)
+				lz0, lz1 = -p.d / 2, p.d / 2
+			else
+				local b = voxel_bounds(i.def) or {0, 0, 0, 0, 0, 0}
+				lx0, ly0, lz0 = b[1] * sz, b[2] * sz, b[3] * sz
+				lx1, ly1, lz1 = (b[4] + 1) * sz, (b[5] + 1) * sz, (b[6] + 1) * sz
+			end
 			local pitch, roll, yaw = i.pitch * 90, i.roll * 90, i.yaw / 1000
+			-- A profile's outline edited on its own faces the camera, unturned
+			if S.alone and S.alone.id == e.id and S.alone.tool == "profile" then
+				pitch, roll, yaw = 0, 0, 0
+			end
 			local ox, oz = i.x, i.z
 			if moved then
 				ox, oz = ox + d.dx, oz + d.dz
@@ -91,6 +103,10 @@ local function build_inst_data()
 					(lz0 + lz1) / 2, pitch, yaw, roll)
 			local ex, ey, ez = geom.rot(lx1 - lx0, ly1 - ly0, lz1 - lz0, pitch, 0,
 					roll)
+			-- A profile's box on the floor or under the ceiling, as a box's
+			if p.kind == KIND.profile then
+				oy = oy - cy + (i.align == 1 and -1 or 1) * math.abs(ey) / 2
+			end
 			-- [FP_VOXEL_ALONE] On its own: its bottom ALONE_LIFT over the
 			-- ground, for everything that reads where it is
 			if S.alone and S.alone.id == e.id then
@@ -100,8 +116,12 @@ local function build_inst_data()
 			it = {x = ox + cx, y = oy + cy, z = oz + cz, yaw = yaw, pitch = pitch,
 					roll = roll, ex = math.abs(ex), ey = math.abs(ey),
 					ez = math.abs(ez), hx = (lx1 - lx0) / 2, hy = (ly1 - ly0) / 2,
-					hz = (lz1 - lz0) / 2, voxel = true, ox = ox, oy = oy, oz = oz,
+					hz = (lz1 - lz0) / 2, voxel = p.kind == KIND.voxel,
+					profile = p.kind == KIND.profile, ox = ox, oy = oy, oz = oz,
 					size = sz}
+			if it.profile then
+				it.plan = E.profile_plan(it, E.profile_points(i.def))
+			end
 		elseif def then
 			local p = def.ints
 			local pitch, roll = i.pitch * 90, i.roll * 90
@@ -1503,6 +1523,7 @@ local function build_layout(seen_voxels, wells)
 	E.solids = {}
 	E.wall_data = {}
 	E.inst_nodes = {}
+	E.profile_nodes = {}
 	for _, e in ipairs(of_type("wall")) do
 		local w = e.ints
 		local ax, az = node_pos(w.a)
@@ -1736,8 +1757,8 @@ local function build_layout(seen_voxels, wells)
 		kind = it.hosted and "openings" or "objects"
 		local def = E.doc.ents[it.def].ints
 		local e = E.doc.ents[id].ints
-		M.geo_owner = (def.kind == KIND.box or def.kind == KIND.stairs) and id
-				or nil
+		M.geo_owner = (def.kind == KIND.box or def.kind == KIND.stairs or
+				def.kind == KIND.profile) and id or nil
 		local occ, a, b = M.inst_occlusion(it)
 		M.tri_occ = occ
 		-- A door's or a window's faces each their own room (commit):
@@ -1798,6 +1819,24 @@ local function build_layout(seen_voxels, wells)
 			if not flat then
 				E.solids[#E.solids + 1] = {pts = it.foot, y0 = it.y0, y1 = it.y1}
 			end
+		elseif def.kind == KIND.profile then
+			-- [FP_PROFILE] Its outline extruded about its origin; the plan
+			-- view's cap and lines its outline when it lies flat, else its
+			-- box, which it is walked as
+			local g, node = geometry(e.align == 1 and P.overhead or P.walls)
+			node.position = magic.Vector3(W(it.ox), W(it.oy), W(it.oz))
+			node.rotation = magic.Quaternion(it.pitch, it.yaw, it.roll)
+			E.profile_nodes[id] = node
+			if S.alone and S.alone.id == id then
+				M.tri_occ = 0
+			end
+			E.profile_mesh(g, E.profile_points(it.def), def.d, row(def.mat),
+					M.tech_tint())
+			commit(g, lit_material)
+			local rgb = M.cap_rgb(def.mat)
+			cap(it.plan or it.foot, it.y0, it.y1, rgb_color(rgb, 0.7),
+					rgb_color(rgb, 0.9))
+			E.solids[#E.solids + 1] = {pts = it.foot, y0 = it.y0, y1 = it.y1}
 		end
 	end
 	M.geo_owner, M.tri_sides = nil, nil
@@ -2013,7 +2052,7 @@ function M.drag_is_light(d)
 		local it = E.inst_data[id]
 		local kind = it and E.doc.ents[it.def].ints.kind
 		if not it or not (it.hosted or kind == KIND.box or kind == KIND.stairs or
-				kind == KIND.voxel) then
+				kind == KIND.voxel or kind == KIND.profile) then
 			return false
 		end
 		hosted = hosted or it.hosted

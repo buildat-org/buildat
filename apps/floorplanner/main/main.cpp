@@ -234,9 +234,12 @@ struct TypeSchema {
 };
 
 // What a definition is. A voxel volume comes with [FP_VOXELS]. DK_SWITCH
-// is retired: migrate_switches() makes old ones electrical boxes.
+// is retired: migrate_switches() makes old ones electrical boxes. A profile
+// is an outline extruded ([FP_PROFILE]).
 enum DefKind { DK_BOX, DK_VOXEL, DK_OPENING, DK_DOOR, DK_WINDOW, DK_SWITCH,
-	DK_STAIRS, DK_COUNT };
+	DK_STAIRS, DK_PROFILE, DK_COUNT };
+// A profile's outline: at most this many points
+static const size_t MAX_PROFILE_POINTS = 200;
 
 // [FP_ELECTRICAL] What a box is for. Every box is a junction too.
 // electrical.lua's ROLE has the same numbers.
@@ -403,7 +406,12 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"mat", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_leaf", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_glass", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
-	}, {}, {}},
+	}, {}, {
+		// [FP_PROFILE] A profile's outline: x, y pairs in mm in its own
+		// frame (x across, y up, its instance's origin at 0, 0), closed,
+		// extruded d along its z about 0; w and h follow its extent
+		{"pts", nullptr, OnDelete::None, 0},
+	}},
 	// A definition placed: yaw in millidegrees, pitch and roll in quarter
 	// turns, and its height from the floor up or the ceiling down
 	{"instance", {
@@ -1557,6 +1565,8 @@ struct Plan
 					return "It does not fit its wall";
 			}
 		}
+		if(e.type == "definition" && e.ints.at("kind") == DK_PROFILE)
+			return check_profile(m_ents[e.id]);
 		// [FP_LIGHTS_ELEC] Retired: a switch is a switch box now
 		if(e.type == "definition" && e.ints.at("kind") == DK_SWITCH)
 			return "There are no Switch objects any more: a light switch is "
@@ -1603,6 +1613,68 @@ struct Plan
 				return err;
 			return check_circuit(e.ints.at("circuit"));
 		}
+		return "";
+	}
+
+	// [FP_PROFILE] A profile's outline is a simple polygon of 3 to
+	// MAX_PROFILE_POINTS points within the definition's size bounds; its
+	// w and h are set to its extent
+	ss_ check_profile(Entity &e)
+	{
+		const sv_<int32_t> &v = e.lists.at("pts");
+		size_t n = v.size() / 2;
+		if(v.size() % 2 || n < 3 || n > MAX_PROFILE_POINTS)
+			return "A profile's outline is 3 to "+itos(MAX_PROFILE_POINTS)+
+					" points, x, y pairs";
+		auto X = [&](size_t i){ return (int64_t)v[i % n * 2]; };
+		auto Y = [&](size_t i){ return (int64_t)v[i % n * 2 + 1]; };
+		int64_t x0 = X(0), y0 = Y(0), x1 = x0, y1 = y0, area = 0;
+		for(size_t i = 0; i < n; i++){
+			area += X(i) * Y(i + 1) - X(i + 1) * Y(i);
+			x0 = std::min(x0, X(i));
+			x1 = std::max(x1, X(i));
+			y0 = std::min(y0, Y(i));
+			y1 = std::max(y1, Y(i));
+		}
+		if(x0 < -100000 || x1 > 100000 || y0 < -20000 || y1 > 20000 ||
+				x1 - x0 > 100000 || y1 - y0 > 20000)
+			return "A profile is at most 100 m wide and 20 m high";
+		if(area == 0)
+			return "A profile's outline has no area";
+		// Which side of a->b p is: 1 left, -1 right, 0 on its line
+		auto side = [&](size_t a, size_t b, size_t p){
+			int64_t c = (X(b) - X(a)) * (Y(p) - Y(a)) -
+					(Y(b) - Y(a)) * (X(p) - X(a));
+			return (c > 0) - (c < 0);
+		};
+		// p on the segment a-b, given it is on its line
+		auto within = [&](size_t a, size_t b, size_t p){
+			return std::min(X(a), X(b)) <= X(p) && X(p) <= std::max(X(a), X(b)) &&
+					std::min(Y(a), Y(b)) <= Y(p) && Y(p) <= std::max(Y(a), Y(b));
+		};
+		for(size_t i = 0; i < n; i++){
+			// A point given twice, or an edge folding back over the last
+			int64_t ux = X(i + 1) - X(i), uy = Y(i + 1) - Y(i);
+			int64_t wx = X(i + 2) - X(i + 1), wy = Y(i + 2) - Y(i + 1);
+			if((ux == 0 && uy == 0) || (side(i, i + 1, i + 2) == 0 &&
+					ux * wx + uy * wy < 0))
+				return "A profile's outline may not cross itself";
+			// No two edges but neighbours meet
+			for(size_t k = i + 2; k < n; k++){
+				if((k + 1) % n == i)
+					continue;
+				int s1 = side(i, i + 1, k), s2 = side(i, i + 1, k + 1);
+				int s3 = side(k, k + 1, i), s4 = side(k, k + 1, i + 1);
+				if((s1 * s2 < 0 && s3 * s4 < 0) ||
+						(s1 == 0 && within(i, i + 1, k)) ||
+						(s2 == 0 && within(i, i + 1, k + 1)) ||
+						(s3 == 0 && within(k, k + 1, i)) ||
+						(s4 == 0 && within(k, k + 1, i + 1)))
+					return "A profile's outline may not cross itself";
+			}
+		}
+		e.ints["w"] = (int32_t)(x1 - x0);
+		e.ints["h"] = (int32_t)(y1 - y0);
 		return "";
 	}
 
@@ -5226,7 +5298,11 @@ struct Module: public interface::Module
 				"b: thickness, justify, height 0 = full, materials), room (lists."
 				"nodes, 3 or more, counter-clockwise; strs.name), definition (a "
 				"shape: kind 0 box, 1 voxel volume, 2 opening, 3 door, 4 window, "
-				"6 stairs (5 was the retired switch); w, h, d), instance (a "
+				"6 stairs (5 was the retired switch), 7 profile (an outline in "
+				"lists.pts, x, y pairs in mm, 3 to 200 points, not crossing, in "
+				"its own frame: x across, y up from its instance's origin; "
+				"extruded d along its z about 0; w and h follow it); w, h, d), "
+				"instance (a "
 				"definition placed: x, "
 				"z, yaw, offset from the floor; in a wall with host = the wall "
 				"id, along = from its a end, sill; a lamp is a box of a lamp "
