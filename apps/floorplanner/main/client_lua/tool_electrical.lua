@@ -2423,8 +2423,17 @@ local function build_lines(y)
 	-- simplified: every block against every other and every symbol, O(n²)
 	-- for the ~100 things of a plan; the candidates a short fixed list; the
 	-- leaders and the warnings' markers no obstacles, the runs' lines to
-	-- the runs' labels only (wires)
-	local syms, blocks, wires = {}, {}, {}
+	-- the runs' labels only (wires), and so the walls (the ones near the
+	-- run placed)
+	local syms, blocks, wires, near = {}, {}, {}, {}
+	local function off_walls(r)
+		for _, q in ipairs(near) do
+			if overlap(r, q) then
+				return false
+			end
+		end
+		return true
+	end
 	local function free(r, own, run)
 		for _, q in ipairs(syms) do
 			if q.id ~= own and overlap(r, q) then
@@ -2441,7 +2450,7 @@ local function build_lines(y)
 				return false
 			end
 		end
-		return true
+		return not run or off_walls(r)
 	end
 	-- The first free of the candidates {x, z, ha, va, rects...}, else the
 	-- first; its rectangles placed
@@ -2605,6 +2614,36 @@ local function build_lines(y)
 			end
 		end
 	end
+	-- The walls as the runs' labels' obstacles (the user's: close boxes on
+	-- a wall had a label past its line, in the next room): each wall's
+	-- rectangle; a run's those within the reach of its labels
+	local walls = {}
+	for _, w in ipairs(d.of_type("wall")) do
+		local f = el.wall_line(d.ents, w.id, geom)
+		if f and d.ents[w.ints.a].ints.layout == S.layout then
+			local o = (f.lo - f.ro) / 2
+			walls[#walls + 1] = {cx = f.ax + f.ux * f.len / 2 - f.uz * o,
+				cz = f.az + f.uz * f.len / 2 + f.ux * o, ux = f.ux, uz = f.uz,
+				hw = f.len / 2, hh = (f.lo + f.ro) / 2}
+		end
+	end
+	local reach = 6 * s + 4 * tm
+	local function near_walls(pts)
+		local x0, z0, x1, z1 = math.huge, math.huge, -math.huge, -math.huge
+		for _, p in ipairs(pts) do
+			x0, z0 = math.min(x0, p[1]), math.min(z0, p[2])
+			x1, z1 = math.max(x1, p[1]), math.max(z1, p[2])
+		end
+		local out = {}
+		for _, q in ipairs(walls) do
+			local ex, ez = reach_xz(q)
+			if q.cx + ex > x0 - reach and q.cx - ex < x1 + reach and
+					q.cz + ez > z0 - reach and q.cz - ez < z1 + reach then
+				out[#out + 1] = q
+			end
+		end
+		return out
+	end
 	local byid = {}
 	for _, b in ipairs(here_boxes) do
 		byid[b.id] = b
@@ -2642,6 +2681,7 @@ local function build_lines(y)
 			if tw then
 				pts, col = tw.pts, TEXT
 			end
+			near = near_walls(pts)
 			local function joined(f)
 				local t, same = {}, true
 				for i, m in ipairs(group) do
@@ -2766,20 +2806,23 @@ local function build_lines(y)
 					end
 					return {px, pz, dx, dz, o = o, u = u}
 				end
-				local function place()
+				local function place(ok)
 					for _, e in ipairs({0, 2, 4}) do
 						for _, f in ipairs({0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8}) do
 							for _, k in ipairs({{1, -1}, {1, 1}, {-1, -1}}) do
 								local c = arrange(f, (0.8 + e) * s + 0.15 * tm, k[1], k[2])
-								if (not c.o or free(c.o.r, nil, id)) and
-										(not c.u or free(c.u.r, nil, id)) then
+								if (not c.o or ok(c.o.r, nil, id)) and
+										(not c.u or ok(c.u.r, nil, id)) then
 									return c
 								end
 							end
 						end
 					end
 				end
-				local cd = avoid and place() or arrange(0.5, 0.8 * s + 0.15 * tm, 1, -1)
+				-- (meeting something, then on the run's side of the walls:
+				-- in its room)
+				local cd = avoid and (place(free) or place(off_walls)) or
+						arrange(0.5, 0.8 * s + 0.15 * tm, 1, -1)
 				mx, mz, ux, uz = cd[1], cd[2], cd[3], cd[4]
 				local lx, lz = label_u(ux, uz)
 				-- Up on the text: the run's left as it reads
@@ -3616,7 +3659,8 @@ local TWIN_RUNS = {{1, "Main board", "J1", 2}, {2, "Main board", "J1", 2},
 
 -- Crowded labels' case (electrical_side_check): J1-Lamp 2 pulled north
 -- by a point, J3-Lamp 4 the same curve 120 mm inside it; on the north
--- wall two stacks 600 mm apart, a run within each
+-- wall two stacks 600 mm apart, a run within each; W1-W2 close on the
+-- south wall (the wall in the way of its labels)
 local SIDE_BOXES = {
 	{"Main board", R.board, 500, 4000, 500, 3000, 1500, {surface = 1, fuse = 25}},
 	{"J1", R.junction, 1000, 1500}, {"Lamp 2", R.ceiling, 5000, 1500},
@@ -3625,12 +3669,13 @@ local SIDE_BOXES = {
 	{"A high", R.outlet, 4800, 4000, 4800, 3000, 1050},
 	{"B low", R.outlet, 4200, 4000, 4200, 3000, 300},
 	{"B high", R.outlet, 4200, 4000, 4200, 3000, 1050},
+	{"W1", R.outlet, 2400, 0, 2400, 1000, 300}, {"W2", R.outlet, 2800, 0, 2800, 1000, 300},
 }
 local SIDE_CIRCUITS = {{1, "Outer", {}}, {2, "Inner", {}}}
 local SIDE_RUNS = {{1, "Main board", "J1", 2}, {1, "J1", "Lamp 2", 2, {}, nil, {3000, 2800}},
 	{2, "Main board", "J3", 2}, {2, "J3", "Lamp 4", 2, {}, nil, {3000, 2680}},
 	{1, "Lamp 2", "A low", 2}, {1, "A low", "A high", 2},
-	{2, "Lamp 4", "B low", 2}, {2, "B low", "B high", 2}}
+	{2, "Lamp 4", "B low", 2}, {2, "B low", "B high", 2}, {2, "W1", "W2", 2}}
 
 -- The attic's and the crawl space's case (electrical_crawl_check): on to
 -- a lamp through a ceiling box (Attic), on to an outlet through a ceiling

@@ -8,14 +8,17 @@
 #      a profile, a rectangle; its Edit outline (the alone view); a \__/
 #      bracket of a 20 mm bar drawn by typed lengths, the middle at 45
 #      degrees (300, 283, 300, 20, 292, 266, 292, Enter closes); a point
-#      put on an edge, dragged along it and taken off by a right click;
-#      Esc back to the plan;
+#      put on an edge, dragged along it, dragged again with 123 typed
+#      (Enter: 123 mm from the point before it) and taken off by a right
+#      click; Esc back to the plan;
 #   2. by MCP: get_plan has the bracket's 8 points (relative to its first
 #      as drawn) and w, h 500; a second profile lying flat (pitch 1) made
 #      by edit; a crossing outline refused with the server's text;
 #   3. the alone view's and the plan's shots (the flat one's outline drawn
 #      in the plan; look at them for the slant);
-#   4. the server restarted: get_plan has both outlines as they were.
+#   4. the server restarted: get_plan has both outlines as they were;
+#   5. a phone (BUILDAT_TOUCH=1): the bracket's outline edited, a finger
+#      held on a point takes it away (touch.png).
 #   apps/floorplanner/profile_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -158,6 +161,25 @@ def profiles():
     return defs, [e for e in es if e["type"] == "instance" and
         e["ints"]["def"] in defs]
 
+if phase == "touch":
+    # 5. a finger held on the bracket's first point (the third's going
+    # would make it cross itself)
+    until(lambda: "Entered the plan p1" in log(), "the plan", 120)
+    step("fp shell on", "frames 3", 'tap Button "Start editing"', secs=20)
+    step("fp_profile: ", "frames 3", "event fp_profile edit", "wait_log 5000 voxel alone:")
+    cmd("delay 800")
+    p = prof()
+    assert p["alone"] and len(p["pts"]) == 16, p
+    x, y = p["screen"][0]
+    step(r"profile: a point taken away, 7 points", "mouse_pos %d %d" % (x, y),
+        "finger_down 1 %d %d" % (x, y), "mouse_down left", "delay 800",
+        "finger_up 1", "mouse_up left")
+    p = until(lambda: (lambda q: len(q["pts"]) == 14 and q)(prof()), "7 points")
+    ok("touch: a finger held on a point took it away")
+    cmd("screenshot %s/touch.png" % t)
+    until(lambda: os.path.exists(t + "/touch.png"), "the touch shot")
+    sys.exit(0)
+
 if phase == "after":
     defs, insts = profiles()
     got = sorted((rel(defs[i["ints"]["def"]]["lists"]["pts"]), i["ints"]["pitch"])
@@ -207,9 +229,17 @@ step(r"profile: a point moved, 9 points", "mouse_pos %d %d" % (sx, sy),
 p = until(lambda: (lambda q: q["pts"][2] != p["pts"][2] and q)(prof()), "the point moved")
 assert len(p["pts"]) == 18 and p["pts"][3] == drawn[1], p["pts"]
 sx, sy = p["screen"][1]
+moved = p["pts"]
+step(r"profile: a point moved, 9 points", "mouse_pos %d %d" % (sx, sy),
+    "delay 200", "mouse_down left", "delay 100", "mouse_pos %d %d" % (sx + 30, sy),
+    "delay 200", "keypress 1", "keypress 2", "keypress 3", "keypress Return",
+    "delay 200", "mouse_up left")
+p = until(lambda: (lambda q: q["pts"] != moved and q)(prof()), "the point at 123")
+assert p["pts"][2:4] == [drawn[0] + 123, drawn[1]], p["pts"]
+sx, sy = p["screen"][1]
 step(r"profile: a point taken away, 8 points: " + " ".join(map(str, drawn)) + "\n",
     *click(sx, sy, "right"))
-ok("a point put on an edge, dragged along it, taken off by a right click")
+ok("a point put on an edge, dragged along it, dragged to 123 typed, taken off by a right click")
 cmd("mouse_pos 300 650", "delay 500", "screenshot %s/alone.png" % t, "delay 300")
 until(lambda: os.path.exists(t + "/alone.png"), "the alone shot")
 cmd("keypress Escape", "delay 800")
@@ -257,4 +287,18 @@ srv
 CHECK_PIDS+=($SERVER_PID)
 python3 -I "$t/p.py" after "http://127.0.0.1:$SERVER_PORT" "$t" "$CL" ||
 	fail "after the restart ($SL)"
+# 5. a phone
+CL=$t/touch.log
+mkfifo "$t/touch.cmd"
+sleep 600 > "$t/touch.cmd" &
+CHECK_PIDS+=($!)
+env BUILDAT_TOUCH=1 BUILDAT_FP_NAME=alice BUILDAT_FP_PASSWORD=alicepass12 BUILDAT_FP_PLAN=p1 \
+	timeout 600 bin/buildat -o launch_ui=launch_menu -C "$t/client_cache" \
+	-D "$t/cu" -s 127.0.0.1:$SERVER_PORT -w 412x900 -l 3 -o sound_mute=1 -c - \
+	< "$t/touch.cmd" > "$CL" 2>&1 &
+CHECK_PIDS+=($!)
+exec 3> "$t/touch.cmd"
+python3 -I "$t/p.py" touch "http://127.0.0.1:$SERVER_PORT" "$t" "$CL" 3>&3 ||
+	fail "the touch steps ($CL)"
+printf 'quit\n' >&3
 echo "PASS: fp_profile"

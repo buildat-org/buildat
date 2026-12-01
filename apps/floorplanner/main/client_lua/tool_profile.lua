@@ -7,13 +7,15 @@
 -- along its z, placed as a box is. Here: its points, extent, mesh and
 -- plan outline for rebuild.lua, its lines in the properties panel, and
 -- the outline's tool, used on its own ([FP_VOXEL_ALONE]'s view), unturned
--- and facing the camera: a point dragged moves it (the grid; Ctrl free),
--- an edge clicked takes a point there, a point right clicked goes; a click
--- off it draws a new outline from there, each point at the angle step and
--- the grid from the last, or a typed length and Enter, closed on the
--- first point or by Enter. Every change is one set of the definition.
+-- and facing the camera: a point dragged moves it (Ctrl free),
+-- an edge clicked takes a point there, a point right clicked (a finger
+-- held on it) goes; a click off it draws a new outline from there, each
+-- point at the angle step and the grid from the last, or a typed length
+-- and Enter, closed on the first point or by Enter. A dragged point goes
+-- as a drawn one from the point before it, a typed length and Enter
+-- putting it there. Every change is one set of the definition.
 -- simplified: the mesh follows on the server's answer, the drag's outline
--- drawn over it until then; no touch way to take a point away
+-- drawn over it until then
 return function(E)
 local S, M, geom, magic, W = E.S, E.M, E.geom, E.magic, E.W
 local panel, send, refresh_panels, grid_step = E.panel, E.send, E.refresh_panels, E.grid_step
@@ -178,10 +180,10 @@ local function on_grid(it, def)
 	return geom.snap(x, grid_step()), geom.snap(y, grid_step())
 end
 
--- The next point drawn from the last: the angle step and the grid's
--- lengths, as the wall tool's; Ctrl free
-local function next_point(it, def)
-	local last = P.draw[#P.draw]
+-- The next point drawn from the last (or from `last`): the angle step and
+-- the grid's lengths, as the wall tool's; Ctrl free
+local function next_point(it, def, last)
+	last = last or P.draw[#P.draw]
 	local x, y = cursor_local(it, def)
 	if not x then
 		return nil
@@ -273,12 +275,14 @@ E.tools.profile = {
 			return {kind = "profile_none", update = function() end,
 					finish = function() end}
 		end
+		P.typed = ""
 		return {kind = "profile", k = h.point, x = pts[h.point][1],
-				y = pts[h.point][2], update = function(d)
+				y = pts[h.point][2], prev = pts[(h.point - 2) % #pts + 1],
+				update = function(d)
 			local _, it2, def2 = target()
 			local x, y
 			if it2 then
-				x, y = on_grid(it2, def2)
+				x, y = next_point(it2, def2, d.prev)
 			end
 			if x then
 				d.x, d.y = x, y
@@ -315,16 +319,30 @@ E.tools.profile = {
 		end
 	end,
 	-- While drawing, a length typed: Enter puts the next point that far,
-	-- the way the pointer gives; Enter alone closes it
+	-- the way the pointer gives; Enter alone closes it. While dragging a
+	-- point, Enter puts it that far from the point before it, and the drag
+	-- ends there.
 	key = function(key)
 		local _, it, def = target()
-		if not (it and P.draw) then
+		local d = S.drag and S.drag.kind == "profile" and S.drag
+		if not (it and (P.draw or d)) then
 			return false
 		end
 		if key >= magic.KEY_0 and key <= magic.KEY_9 then
 			P.typed = P.typed .. tostring(key - magic.KEY_0)
 		elseif key == magic.KEY_BACKSPACE then
 			P.typed = P.typed:sub(1, -2)
+		elseif d and (key == magic.KEY_RETURN or key == magic.KEY_KP_ENTER) then
+			local v = tonumber(P.typed)
+			P.typed = ""
+			local l = geom.len(d.x - d.prev[1], d.y - d.prev[2])
+			if v and v > 0 and l > 0 then
+				d.x = round(d.prev[1] + (d.x - d.prev[1]) / l * v)
+				d.y = round(d.prev[2] + (d.y - d.prev[2]) / l * v)
+				d.finish(d)
+				-- (the button's release then nothing)
+				S.drag, S.press, S.swallow_up = nil, nil, true
+			end
 		elseif key == magic.KEY_RETURN or key == magic.KEY_KP_ENTER then
 			local v = tonumber(P.typed)
 			P.typed = ""
@@ -373,10 +391,22 @@ E.tools.profile = {
 					"Ctrl: free, else " .. snap .. "; Esc: give it up"
 			return
 		end
+		local d = S.drag and S.drag.kind == "profile" and S.drag
+		if d then
+			g.left = "let go: the point here, " .. mm_text(geom.len(d.x - d.prev[1],
+					d.y - d.prev[2])) .. " from the one before"
+			g.note = P.typed ~= "" and "Length: " .. P.typed .. " mm (Enter)" or
+					"Type a length and press Enter; Ctrl: free, else " .. snap ..
+					"; Esc: give it up"
+			return
+		end
 		local h = hover(it, def, E.profile_points(def.id))
 		if h and h.point then
-			g.left = "drag: move this point (Ctrl: off the grid)"
+			g.left = "drag: move this point (Ctrl: free)"
 			g.right = "click: take this point away"
+			if S.touch then
+				g.use = "take this point away"
+			end
 		elseif h and h.edge then
 			g.left = "a point here"
 		else
@@ -456,7 +486,8 @@ function M.profile_props(props, id)
 			def.ints.w, def.ints.h, math.floor(#def.lists.pts / 2)))
 	if S.tool == "profile" then
 		panel.label(props, "Drag a point; click an edge: a point there;")
-		panel.label(props, "right click a point: take it away; click")
+		panel.label(props, (S.touch and "hold" or "right click") ..
+				" a point: take it away; click")
 		panel.label(props, "off it: a new outline, lengths typed + Enter")
 		panel.button(props, "Done (Esc)", function() M.leave_alone() end)
 	elseif E.doc.can("edit") then
@@ -474,10 +505,34 @@ function M.edit_profile(id)
 	refresh_panels()
 end
 
+-- A finger held still on a point takes it away, and while drawing the
+-- last point back, as a right click does (Kit's polygon type); else as
+-- before (the editor's: a drawing ended, a door used)
+local long_press = M.long_press
+function M.long_press()
+	if S.tool == "profile" and target() then
+		S.press, S.swallow_up = nil, true
+		E.tools.profile.right_click()
+		return
+	end
+	long_press()
+end
+
 -- For a check: "event fp_profile", the selected profile's outline, the
--- tool's state, and each point's place on the screen (x,y pixels) and
--- the last drawn one's
-magic.SubscribeToEvent("command_seq:fp_profile", function()
+-- tool's state, and each point's place on the screen (x,y window pixels)
+-- and the last drawn one's; "event fp_profile edit", the first profile
+-- selected and its outline edited first
+magic.SubscribeToEvent("command_seq:fp_profile", function(_, ev)
+	if ev:GetString("Param") == "edit" then
+		for _, i in ipairs(E.doc.of_type("instance")) do
+			local idef = E.doc.ents[i.ints.def]
+			if idef and idef.ints.kind == KIND.profile then
+				S.sel, S.primary = {[i.id] = "instance"}, i.id
+				M.edit_profile(i.id)
+				break
+			end
+		end
+	end
 	local e = E.doc.ents[S.primary or 0]
 	local def = e and e.type == "instance" and E.doc.ents[e.ints.def]
 	if not def or def.ints.kind ~= KIND.profile then
@@ -486,17 +541,18 @@ magic.SubscribeToEvent("command_seq:fp_profile", function()
 	end
 	local _, it = target()
 	local scr = {}
+	local r = E.world_rect or {0, 0}
 	if it then
 		for _, p in ipairs(E.profile_points(def.id)) do
 			local sx, sy = screen(it, def, p[1], p[2])
-			scr[#scr + 1] = round(sx) .. "," .. round(sy)
+			scr[#scr + 1] = round(sx + r[1]) .. "," .. round(sy + r[2])
 		end
 	end
 	local last = "-"
 	if it and P.draw then
 		local p = P.draw[#P.draw]
 		local sx, sy = screen(it, def, p[1], p[2])
-		last = round(sx) .. "," .. round(sy)
+		last = round(sx + r[1]) .. "," .. round(sy + r[2])
 	end
 	log:info(string.format("fp_profile: %d def %d pts %s; w %d h %d d %d; tool %s; "
 			.. "%s; drawn %d; last %s; screen %s", e.id, def.id,
