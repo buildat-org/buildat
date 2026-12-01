@@ -69,7 +69,7 @@ printf 'wait_log_any 30000 admin script: done\nquit\n' > "$out/adm.cmds"
 client adm adm.log "$out/adm.cmds" BUILDAT_FP_CODE=$code BUILDAT_FP_CREATE=1 \
 	BUILDAT_FP_PASSWORD=adminpass12 "BUILDAT_FP_ADMIN=add a apass1234"
 
-T=Torkkola_suunnitelma1_
+T=sample_plan_
 names="${T}1a ${T}1b ${T}1c ${T}1d ${T}1e ${T}1f Haus_v2 haus_v3 Haus_v10"
 for i in $(seq -w 1 21); do names="$names p$i"; done
 {
