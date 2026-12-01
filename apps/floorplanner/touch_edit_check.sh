@@ -205,6 +205,8 @@ check(world() == w1, "the split as dragged: %s" % world())
 
 if tall:
     # Moves: the Lamp (not selected) dragged moves the view; J1 (selected) moves
+    # (the case's toasts gone first: their buttons over the Lamp, [FP_NOTICES])
+    send("event fp_notices seconds 0", "frames 3", "event fp_notices seconds 20")
     w0 = where("w0")
     send("event fp_elec view 3000 2250 6000 select", "event fp_elec pick J1", "frames 10")
     lx, ly = screen(w0["Lamp"], "v0")

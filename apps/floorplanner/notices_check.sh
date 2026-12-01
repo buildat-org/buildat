@@ -1,0 +1,277 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# tier: full
+# cost: ~1.5 min (2026-12-01)
+# covers: apps/floorplanner/main/client_lua/notices.lua apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/init.lua
+# [FP_NOTICES] The notices as toasts. alice (first_admin) on her server's
+# p1, electrical_check's case drawn by the drive ("fp_elec case"); another
+# client's edits are her agent's, by MCP (an edit there is not hers here).
+# Desktop (1600x900):
+#   1. the warnings' case added (an edit bringing 10 warnings): its toast
+#      orange, full, with Undo, naming the edit and the first warning
+#      ("(and 9 more)"), "10 warnings" over the toasts; the toast before
+#      it (the case's edit, light blue) dim;
+#   2. another client's edit: no toast, none dimmed;
+#   3. Ctrl+G with nothing selected: a refusal, red and full; the warning's
+#      toast dim, its Undo kept (its edit the undo stack's top); its Not
+#      now: the 10 hidden (no count, no markers), the refusal still full
+#      (a toast's button is no action), no Undo on the older edit's toast;
+#   4. a toast's time short: the old edit's toast gone by time, the refusal
+#      past that time still there and full;
+#   5. an edit of SW X (height): a light blue toast, the refusal dim and
+#      then gone by time; SW X's two warnings back (its thing changed);
+#   6. an edit and three more: its toast gone by actions (not after two);
+#   7. the count opens the Warnings list; Not now on "SW X: on no circuit":
+#      one left, the newest toast dim (a panel's control pressed: an
+#      action); another client's edit of SW X brings it back, no toast;
+# Touch (BUILDAT_TOUCH=1, 412x900):
+#   8. an edit's toast in the world's rect, off the corner button (the
+#      count's row beside it); its Undo tapped: "Undone: ..."; the count tapped:
+#      the Circuits pane on Warnings.
+# Shots (KEEP_TMP=1 keeps them): flash.png (the warning's toast as it
+# came), desktop.png (refusal, dim toasts), list.png, touch.png.
+#   apps/floorplanner/notices_check.sh
+set -u
+. "$(dirname "$0")/../../util/check_lib.sh"
+here=$(cd "$(dirname "$0")/../.." && pwd)
+[ -n "${DISPLAY:-}" ] || skip "no display"
+check_tmp fp_notices; t=$CHECK_TMP
+cd "$here/Build"
+check_build
+SL=$t/srv.log
+mkdir -p "$t/user"
+echo "name alice alicepass12" > "$t/user/first_admin"
+start_server "$SL" "Listening at" 300 auto bin/buildat_server \
+	-m ../apps/floorplanner -D "$t/user" -l 3 || fail "the server did not come up ($SL)"
+CHECK_PIDS+=($SERVER_PID)
+
+cat > "$t/p.py" <<'PY'
+import base64, hashlib, json, os, re, secrets, sys, time
+import urllib.error, urllib.parse, urllib.request
+phase, B, t, CL = sys.argv[1:5]
+MCP = B + "/api/v1/mcp"
+def ok(what):
+    print("ok:", what, flush=True)
+def until(f, what, secs=10):
+    for i in range(secs * 5):
+        v = f()
+        if v:
+            return v
+        time.sleep(0.2)
+    raise AssertionError("not in %d s: %s" % (secs, what))
+def log():
+    return open(CL, errors="replace").read()
+def cmd(*lines):
+    os.write(3, ("\n".join(lines) + "\n").encode())
+def step(regex, *lines, secs=10):
+    m = len(log())
+    cmd(*lines)
+    return until(lambda: re.search(regex, log()[m:]), regex, secs)
+n_q = 0
+def toasts():
+    # The count and the toasts, newest first: (kind, state, undo, age ms,
+    # rect, text)
+    global n_q
+    n_q += 1
+    r = step(r"fp notices \(q%d\): count (\d+), (\d+)(: [^\n]*)?\n" % n_q, "frames 2",
+        "event fp_notices q%d" % n_q).group(0)
+    count = int(re.search(r"count (\d+)", r).group(1))
+    out = [(k, s, bool(u), int(a), [int(v) for v in rect.split()], x) for k, s, u, a, rect, x in
+        re.findall(r'(\w+) (full|dim)( undo)?(?: hidden)? (\d+) ms at ([-\d ]+) "([^"]*)"', r)]
+    return count, out
+def shot(name):
+    cmd("frames 2", "screenshot %s/%s" % (t, name))
+    until(lambda: os.path.exists("%s/%s" % (t, name)), name)
+
+# MCP, signed in as a web agent's tool does: alice's agent, another client
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+op = urllib.request.build_opener(NoRedirect)
+def req(method, url, body=None, headers={}):
+    if isinstance(body, dict):
+        body = urllib.parse.urlencode(body).encode()
+        headers = dict({"Content-Type": "application/x-www-form-urlencoded"},
+            **headers)
+    r = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with op.open(r, timeout=30) as x:
+            return x.status, x.read().decode(), x.headers
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode(), e.headers
+def sign_in(name, password):
+    REDIR = "http://127.0.0.1:9/cb"
+    s, b, h = req("POST", B + "/api/v1/oauth/register", json.dumps({
+        "redirect_uris": [REDIR], "client_name": "fp check",
+        "grant_types": ["authorization_code"], "response_types": ["code"],
+        "token_endpoint_auth_method": "none"}).encode(),
+        {"Content-Type": "application/json"})
+    assert s == 201, (s, b)
+    cid = json.loads(b)["client_id"]
+    v = secrets.token_urlsafe(48)
+    ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).decode().rstrip("=")
+    s, b, h = req("GET", B + "/api/v1/oauth/authorize?" + urllib.parse.urlencode({
+        "response_type": "code", "client_id": cid, "redirect_uri": REDIR,
+        "state": "s", "code_challenge": ch, "code_challenge_method": "S256",
+        "scope": "builder", "resource": MCP}))
+    assert s == 200, (s, b[:2000])
+    rid = re.search(r'name="rid" value="([0-9a-f]{32})"', b).group(1)
+    s, b, h = req("POST", B + "/api/v1/oauth/authorize", {"rid": rid,
+        "name": name, "password": password, "action": "allow"}, {"Origin": B})
+    if s == 200 and 'name="host"' in b:
+        s, b, h = req("POST", B + "/api/v1/oauth/authorize", {"rid": rid,
+            "action": "allow"}, {"Origin": B})
+    assert s == 303, (s, b[:2000])
+    code = urllib.parse.parse_qs(urllib.parse.urlparse(h["Location"]).query)["code"][0]
+    s, b, h = req("POST", B + "/api/v1/oauth/token", {"grant_type":
+        "authorization_code", "code": code, "redirect_uri": REDIR,
+        "code_verifier": v, "client_id": cid})
+    assert s == 200, (s, b)
+    return json.loads(b)["access_token"]
+tok = sign_in("alice", "alicepass12")
+n = 0
+def call(name, args):
+    global n
+    n += 1
+    s, b, h = req("POST", MCP, json.dumps({"jsonrpc": "2.0", "id": n,
+        "method": "tools/call", "params": {"name": name, "arguments": args}}).encode(),
+        {"Content-Type": "application/json", "Accept":
+        "application/json, text/event-stream", "Authorization": "Bearer " + tok})
+    assert s == 200, (name, s, b)
+    r = json.loads(b)["result"]
+    assert not r["isError"], (name, r["content"][0]["text"][:1500])
+    return r["content"][0]["text"]
+def agent_sets(box, **ints):
+    # Another client's edit: the box's fields, by MCP; seen in alice's client
+    es = json.loads(call("get_plan", {"plan": "p1", "types": ["ebox"]}))["entities"]
+    bid = [e["id"] for e in es if e["strs"].get("name") == box][0]
+    m = len(log())
+    call("edit", {"plan": "p1", "ops": [{"op": "set", "ent": {"id": bid, "ints": ints}}]})
+    return m
+
+if phase == "touch":
+    until(lambda: "Entered the plan p1" in log(), "the plan", 120)
+    step("fp shell on", "frames 3", 'tap Button "Start editing"', secs=20)
+    cmd("event fp_elec view 4500 3500 9000 select", "frames 5")
+    step(r"fp edit line: Switch box SW Y: height", "event fp_elec boxset SW Y height 1150")
+    c, ts = toasts()
+    world = [int(v) for v in re.findall(r"fp shell: pixels: the world (\d+) (\d+) (\d+) (\d+)",
+        log())[-1]]
+    corner = [int(v) for v in re.findall(r'fp shell: the corner "[^"]+" at (\d+) (\d+) (\d+) (\d+)',
+        log())[-1]]
+    k, s, u, a, (x, y, w, h), text = ts[0]
+    print("touch: world %s, corner %s, the toast %s" % (world, corner, ts[0]))
+    assert (k, s, u) == ("edit", "full", True) and "SW Y: height 1050 -> 1150" in text, ts[0]
+    assert world[0] <= x and world[1] <= y and x + w <= world[0] + world[2] and \
+        y + h <= world[1] + world[3], (world, ts[0])
+    assert x + w <= corner[0] or y >= corner[1] + corner[3], (corner, ts[0])
+    ok("touch: the edit's toast in the world, off the corner button, with Undo")
+    shot("touch.png")
+    step(r"fp edit line: Undone: Switch box SW Y", 'tap Button "edit line undo"')
+    c, ts = toasts()
+    assert ts[0][0] == "edit" and ts[0][1] == "full" and not ts[0][2] and ts[1][1] == "dim", ts
+    ok("touch: its Undo: \"%s\", the toast before it dim" % ts[0][5])
+    assert c > 0, c
+    step(r"fp shell: the circuits pane", 'tap Button "notices warnings"')
+    m = step(r"fp elec warnings w: (\d+), markers \d+, page (\w+)", "event fp_elec warnings w")
+    assert m.group(2) == "warnings", m.group(0)
+    ok("touch: the count (%d) opens the Circuits pane on Warnings" % c)
+    sys.exit(0)
+
+until(lambda: "Entered the plan p1" in log(), "the plan", 120)
+step("server window: closed", "wait_log_any 30000 server window: the page ntfy",
+    "frames 3", "click Button \"Don't add\"", secs=40)
+cmd("frames 3", 'click Button "Start editing"', "sync 5000")
+for w in ["0 0 9000 0", "0 0 0 7000", "6000 0 6000 7000", "9000 0 9000 4000",
+        "0 7000 6000 7000", "0 4000 9000 4000"]:
+    cmd("event fp_wall " + w, "sync 5000")
+step("fp elec: case", "event fp_elec case", "sync 5000")
+cmd("event fp_elec view 4500 3500 9000 select", "frames 5", "event fp_notices seconds 100")
+# 1. an edit bringing warnings
+step(r"fp notice: warn: ", "event fp_elec warncase")
+shot("flash.png")
+c, ts = toasts()
+assert c == 10, c
+k, s, u, a, rect, text = ts[0]
+assert (k, s, u) == ("warn", "full", True), ts[0]
+assert text == "Placed Junction box Lone and 10 more / Warning: Circuit 5: no runs (and 9 more)", text
+assert ts[1][:3] == ("edit", "dim", False) and ts[1][5].startswith("Placed Board Main board"), ts[1]
+ok("the warnings' case: \"%s\", orange, full, Undo; 10 warnings; the case's edit dim" % text)
+# 2. another client's edit
+agent_sets("SW W", height=1000)
+cmd("sync 5000")
+c2, ts2 = toasts()
+assert [x[:3] + (x[5],) for x in ts2] == [x[:3] + (x[5],) for x in ts], (ts, ts2)
+ok("another client's edit: no toast, none dimmed")
+# 3. a refusal
+step(r"fp notice: error: Select two objects", "keydown ctrl", "keypress G", "keyup ctrl")
+c, ts = toasts()
+assert ts[0][:3] == ("error", "full", False) and ts[1][:3] == ("warn", "dim", True), ts
+step(r"fp notices: 0 warnings shown", 'click Button "notice not now"')
+m = step(r"fp elec warnings n: (\d+), markers (\d+)", "event fp_elec warnings n")
+assert m.group(1) == "10" and m.group(2) == "0", m.group(0)
+c, ts = toasts()
+assert c == 0 and [x[:3] for x in ts] == [("error", "full", False), ("edit", "dim", False)], ts
+ok("Ctrl+G: \"%s\" red and full; Not now: 10 hidden, no markers, the refusal full" % ts[0][5])
+shot("desktop.png")
+# 4. time
+step(r"fp notice gone \(time\): Placed Board", "event fp_notices seconds 0.3")
+c, ts = toasts()
+assert len(ts) == 1 and ts[0][:2] == ("error", "full") and ts[0][3] > 300, ts
+ok("time: the old edit's toast gone; the refusal, %d ms old, still full" % ts[0][3])
+# 5. the next action
+cmd("event fp_notices seconds 100")
+step(r"fp edit line: Switch box SW X: height 1050 -> 1100", "event fp_elec boxset SW X height 1100")
+c, ts = toasts()
+assert ts[0][:3] == ("edit", "full", True) and ts[1][:2] == ("error", "dim"), ts
+assert c == 2, c
+step(r"fp notice gone \(time\): Select two", "event fp_notices seconds 0.3")
+cmd("event fp_notices seconds 100")
+ok("an edit: light blue, the refusal dim then gone by time; SW X's 2 warnings back")
+# 6. actions
+for i, hgt in enumerate([1110, 1120, 1130, 1140]):
+    step(r"fp edit line: Switch box SW X: height \d+ -> %d" % hgt,
+        "event fp_elec boxset SW X height %d" % hgt)
+    c, ts = toasts()
+    there = any("1100 -> 1110" in x[5] for x in ts)
+    assert there == (i < 3), (i, ts)
+assert re.search(r"fp notice gone \(actions\): Switch box SW X: height 1100 -> 1110", log())
+ok("actions: the edit's toast there after two more, gone after three")
+# 7. the count opens the list; Not now there; another client's change
+step(r"fp elec: not now: SW X: on no circuit", 'click Button "notices warnings"', "frames 5",
+    'click Button "not now SW X: on no circuit"')
+c, ts = toasts()
+assert c == 1, c
+shot("list.png")
+m = agent_sets("SW X", height=1200)
+until(lambda: re.search(r"fp notices: 2 warnings shown", log()[m:]), "SW X's warning back")
+c2, ts2 = toasts()
+assert ts[0][1] == "dim", ts
+assert [x[5] for x in ts2] == [x[5] for x in ts] and ts2[0][1] == "dim", (ts, ts2)
+ok("the list's Not now: 1 left, the newest toast dim; another client's change to SW X: 2, no toast")
+cmd("quit")
+PY
+
+client() { # log fifo size [env...]
+	local l=$1 f=$2 size=$3; shift 3
+	mkfifo "$f"
+	env "$@" BUILDAT_FP_NAME=alice BUILDAT_FP_PASSWORD=alicepass12 BUILDAT_FP_PLAN=p1 \
+		timeout 300 bin/buildat -o launch_ui=launch_menu -C "$t/client_cache" \
+		-D "$t/cu" -s 127.0.0.1:$SERVER_PORT -w $size -l 3 -o sound_mute=1 -c - \
+		< "$f" > "$l" 2>&1 &
+	CLIENT=$!
+	CHECK_PIDS+=($CLIENT)
+}
+client "$t/desk.log" "$t/desk.cmd" 1600x900
+exec 3> "$t/desk.cmd"
+python3 -I "$t/p.py" desk "http://127.0.0.1:$SERVER_PORT" "$t" "$t/desk.log" 3>&3 ||
+	fail "the desktop's steps ($t/desk.log, $SL)"
+exec 3>&-
+for i in $(seq 50); do kill -0 $CLIENT 2>/dev/null || break; sleep 0.2; done
+client "$t/touch.log" "$t/touch.cmd" 412x900 BUILDAT_TOUCH=1
+exec 3> "$t/touch.cmd"
+python3 -I "$t/p.py" touch "http://127.0.0.1:$SERVER_PORT" "$t" "$t/touch.log" 3>&3 ||
+	fail "the touch steps ($t/touch.log)"
+printf 'quit\n' >&3
+echo "PASS: the notices: kinds, freshness (actions, time, others' edits), the warnings' toast, count and Not now; desktop and touch"
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/flash.png $t/desktop.png $t/list.png $t/touch.png"; fi

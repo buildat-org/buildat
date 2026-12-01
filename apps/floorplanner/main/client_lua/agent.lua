@@ -233,11 +233,11 @@ local PICTURE_EM_PX = 24
 function E.export_picture()
 	local d = doc()
 	if job then
-		return d.notice("A picture is being taken")
+		return d.notice("A picture is being taken", "error")
 	end
 	local x0, z0, x1, z1 = extent()
 	if not x0 then
-		return d.notice("Nothing on this floor to export")
+		return d.notice("Nothing on this floor to export", "error")
 	end
 	-- The Electrical legend right of it, as last drawn
 	-- simplified: from 3D that may be another floor's or settings' (the
@@ -263,7 +263,7 @@ function E.export_picture()
 		side = side / 2
 	end
 	if not tex then
-		return d.notice("Not exported: no render target for the picture")
+		return d.notice("Not exported: no render target for the picture", "error")
 	end
 	local was = {view = S.view, vp = S.vp, cx = S.cx, cz = S.cz, span = S.span,
 			look = S.plan_look, pos = S.pos, yaw = S.yaw,
@@ -313,7 +313,7 @@ function E.export_picture()
 		d.notice(not path and "Not exported: " .. tostring(why) or
 				(path == "" and "Exported " .. name .. " (" .. w .. "x" .. h ..
 				" px): see your downloads" or "Exported to " .. path .. " (" .. w ..
-				"x" .. h .. " px)"))
+				"x" .. h .. " px)"), not path and "error" or nil)
 	end)
 end
 
@@ -435,7 +435,7 @@ buildat.sub_packet("fp:show", function(data)
 	end
 	S.dirty = true
 	E.refresh_panels()
-	d.notice(type(q.text) == "string" and q.text or "Your agent")
+	d.notice(type(q.text) == "string" and q.text or "Your agent", "agent")
 end)
 end
 -- vim: set noet ts=4 sw=4:
