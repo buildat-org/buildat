@@ -252,7 +252,7 @@ function E.export_picture()
 	local pad = 0.05 * math.max(x1 - x0, z1 - z0) + 4 * em
 	local wmm, hmm = x1 - x0 + 2 * pad, z1 - z0 + 2 * pad
 	-- simplified: one texture, no tiles: a floor past 8192 px a side at
-	-- that scale (34 m at the default 100 mm text) is drawn smaller, its
+	-- that scale (13.6 m at the default 40 mm text) is drawn smaller, its
 	-- text under 24 px; tiles stitched into one PNG would keep the scale
 	local side, tex, w, h = 8192
 	while not tex and side >= 512 do

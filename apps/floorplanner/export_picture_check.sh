@@ -97,10 +97,12 @@ assert backs[0].endswith("plan") and backs[1].endswith("electrical"), backs
 sel = re.findall(r"fp elec sel (elec_\w+): ([^\n]*)", log)
 assert len(sel) == 2 and sel[0][1] == sel[1][1] and "Living A" in sel[0][1], sel
 # The floor's extent (the walls' 0..9000, 0..7000), a margin of 5 % and
-# four ems a side, at 24 px to the View panel's 100 mm em; the Electrical
-# one wider by its legend, which is not cut off: its last columns empty
-pad = 0.05 * 9000 + 400
-want = (round((9000 + 2 * pad) * 0.24), round((7000 + 2 * pad) * 0.24))
+# four ems a side, at 24 px to the View panel's em (the default 40 mm);
+# the Electrical one wider by its legend, which is not cut off: its last
+# columns empty
+em = 40
+pad = 0.05 * 9000 + 4 * em
+want = (round((9000 + 2 * pad) * 24 / em), round((7000 + 2 * pad) * 24 / em))
 def accent(im, box=None):
 	# The selection's orange (1.0, 0.6, 0.1)
 	im = im.crop(box) if box else im
@@ -118,7 +120,7 @@ for (mode, w, h, k), path, name in zip(pics, paths, ("pic-Ground_floor-plan.png"
 		assert im.size[0] > want[0] + 200 and im.size[1] >= want[1], (im.size, want)
 		edge = im.crop((im.size[0] - 40, 0, im.size[0], im.size[1])).getcolors(1 << 24)
 		assert len(edge) == 1, ("the legend cut off", sorted(edge)[:5])
-	assert abs(float(k) - 0.24) < 0.001, k
+	assert abs(float(k) - 24 / em) < 0.001, k
 	n = accent(im)
 	assert n == 0, (mode, "selection colour in the picture", n)
 # There was a selection on the screen (in the view, off the panels)
@@ -128,7 +130,7 @@ for s in ("plan_before", "elec_before"):
 	assert n > 30, (s, n)
 # The room's name and area at its middle (3000, 2000): dark text pixels
 im = Image.open(paths[0]).convert("RGB")
-cx, cy = round((3000 + pad) * 0.24), round((7000 + pad - 2000) * 0.24)
+cx, cy = round((3000 + pad) * 24 / em), round((7000 + pad - 2000) * 24 / em)
 dark = sum(n for n, (r, g, b) in im.crop((cx - 100, cy - 40, cx + 100, cy + 40)).getcolors(1 << 24)
 		if r + g + b < 200)
 print("room label: %d dark pixels" % dark)

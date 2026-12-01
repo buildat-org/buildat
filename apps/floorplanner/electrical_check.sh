@@ -139,6 +139,10 @@ wait_log 60000 Entered the plan
 frames 3
 click Button "Start editing"
 sync 5000
+event fp_elec viewset el_sym 0
+wait_log 5000 fp elec: viewset el_sym 0
+event fp_elec viewset el_text 100
+wait_log 5000 fp elec: viewset el_text 100
 C
 	for w in "0 0 9000 0" "0 0 0 7000" "6000 0 6000 7000" "9000 0 9000 4000" \
 			"0 7000 6000 7000" "0 4000 9000 4000"; do

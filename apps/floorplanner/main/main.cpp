@@ -316,10 +316,11 @@ static const sv_<TypeSchema> SCHEMA = {
 		// the warnings' markers 1 on, 0 off (for a printout); the circuits
 		// shown: 0 all, -1 power, -2 data, n the circuit numbered n (a
 		// printout a circuit)
-		// simplified: picks: the symbols and the dimming as before, text
-		// 100 mm, the circuit numbers only
-		{"el_sym", 0, 1000, 0},
-		{"el_text", 10, 2000, 100},
+		// simplified: picks: symbols 30 mm and text 40 mm (the user,
+		// 2026-12-01: fits a busy design, still reasonably sized), the
+		// dimming as before, the circuit numbers only
+		{"el_sym", 0, 1000, 30},
+		{"el_text", 10, 2000, 40},
 		{"el_objects", 0, 3, 1},
 		{"el_walls", 0, 2, 1},
 		{"el_outline", 0, 1, 1},
