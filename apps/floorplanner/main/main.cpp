@@ -1132,9 +1132,9 @@ struct Plan
 				moved.insert(e.id);
 			}
 		}
-		// A group's objects not in a wall, on the layout of its first one
-		// the above did not move (one it did, or one moved before the rules
-		// covered an object's moves, leaves); one left alone is no group
+		// A group's objects not in a wall and on one layout (one the above
+		// moved, or one moved before the rules covered an object's moves,
+		// leaves); one left alone is no group
 		for(auto it = m_ents.begin(); it != m_ents.end();){
 			Entity &g = it->second;
 			if(g.type != "objgroup"){
@@ -1147,12 +1147,25 @@ struct Plan
 				if(i != m_ents.end() && i->second.type == "instance")
 					objs.push_back(&i->second);
 			}
-			int32_t layout = objs.empty() ? 0 : objs[0]->ints["layout"];
+			// The layout most of those not in a wall share; of a tie, the
+			// first one's the above did not move
+			std::map<int32_t, size_t> on;
 			for(Entity *i : objs)
-				if(!moved.count(i->id)){
-					layout = i->ints["layout"];
-					break;
+				if(i->ints["host"] == 0)
+					on[i->ints["layout"]]++;
+			int32_t layout = 0;
+			size_t most = 0;
+			bool kept_put = false;
+			for(Entity *i : objs){
+				const int32_t l = i->ints["layout"];
+				const bool put = !moved.count(i->id);
+				if(i->ints["host"] == 0 && (on[l] > most ||
+						(on[l] == most && put && !kept_put))){
+					layout = l;
+					most = on[l];
+					kept_put = put;
 				}
+			}
 			sv_<int32_t> &mem = g.lists["members"], kept;
 			for(Entity *i : objs)
 				if(i->ints["host"] == 0 && i->ints["layout"] == layout)
@@ -1445,6 +1458,9 @@ struct Plan
 			if(!err.empty())
 				return rollback(err);
 		}
+		const ss_ too_much = "Too much to check in one edit: fewer runs, "
+				"profiles or grouped objects, or fewer rooms or points on their "
+				"routes";
 		// An instance's group is checked with it: one moved to another
 		// layout or into a wall is refused
 		set_<int32_t> to_check;
@@ -1455,12 +1471,12 @@ struct Plan
 			if(m_ents[id].type == "instance" && group_of(id) > 0)
 				to_check.insert(group_of(id));
 		}
+		if(m_check_work > MAX_CHECK_WORK)
+			return rollback(too_much);
 		for(int32_t id : to_check){
 			ss_ err = check_rules(m_ents[id]);
 			if(m_check_work > MAX_CHECK_WORK)
-				return rollback("Too much to check in one edit: fewer runs, "
-						"profiles or grouped objects, or fewer rooms or points "
-						"on their routes");
+				return rollback(too_much);
 			if(!err.empty())
 				return rollback(err);
 		}
@@ -1683,21 +1699,26 @@ struct Plan
 		return "";
 	}
 
-	// The instance id's objgroup: 0 none, -1 two or more
+	// The instance id's objgroup: 0 none, -1 two or more. Past
+	// MAX_CHECK_WORK the map is left part made, for apply() to refuse.
 	int32_t group_of(int32_t id)
 	{
 		if(!m_groups_made){
 			m_groups_made = true;
 			for(auto &pair : m_ents){
-				m_check_work++;
+				if(++m_check_work > MAX_CHECK_WORK)
+					break;
 				if(pair.second.type != "objgroup")
 					continue;
 				for(int32_t m : pair.second.lists.at("members")){
-					auto r = m_groups.emplace(m, pair.first);
-					if(!r.second)
-						r.first->second = -1;
+					auto it = m_groups.find(m);
+					if(it == m_groups.end())
+						m_groups[m] = pair.first;
+					else
+						it->second = -1;
+					if(++m_check_work > MAX_CHECK_WORK)
+						break;
 				}
-				m_check_work += pair.second.lists.at("members").size();
 			}
 		}
 		auto it = m_groups.find(id);
