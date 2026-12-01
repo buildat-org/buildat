@@ -1132,9 +1132,10 @@ struct Plan
 				moved.insert(e.id);
 			}
 		}
-		// A group's objects not in a wall and on one layout (one the above
-		// moved, or one moved before the rules covered an object's moves,
-		// leaves); one left alone is no group
+		// A group's objects not in a wall and on one layout, the one most of
+		// them are on (a tie: that of the first the above did not move); the
+		// rest, moved by the above or before the rules covered an object's
+		// moves, leave. A group of under two objects goes.
 		for(auto it = m_ents.begin(); it != m_ents.end();){
 			Entity &g = it->second;
 			if(g.type != "objgroup"){
@@ -1170,12 +1171,12 @@ struct Plan
 			for(Entity *i : objs)
 				if(i->ints["host"] == 0 && i->ints["layout"] == layout)
 					kept.push_back(i->id);
-			if(kept.size() == mem.size()){
+			if(kept.size() == mem.size() && kept.size() >= 2){
 				++it;
 				continue;
 			}
-			log_i(MODULE, "%s: group %i: %zu objects left it", cs(m_name),
-					g.id, mem.size() - kept.size());
+			log_i(MODULE, "%s: group %i: %zu of its %zu objects kept",
+					cs(m_name), g.id, kept.size(), mem.size());
 			m_dirty.insert(g.id);
 			mem = kept;
 			if(kept.size() < 2)

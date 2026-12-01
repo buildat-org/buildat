@@ -5,18 +5,21 @@
 # [FP_REVIEW_0814] A plan's rules on what was saved or made before them.
 # Plan files written here (main.cpp's PlanFile, cereal's portable binary):
 # big.fpplan, 3000 profiles of 200 points, and old.fpplan, its settings
-# without el_sym and el_text (from before 0.7.117) and groups of two, two
-# and three boxes on its second layout. A local play run:
+# without el_sym and el_text (from before 0.7.117) and groups of two, two,
+# three, four and two boxes on its second layout. A local play run:
 #   1. big.fpplan imported: refused by the check budget, at once;
 #   2. old.fpplan imported: its settings el_sym 0 and el_text 100 (as it
 #      was drawn then, not today's defaults); a group's member set on the
 #      first layout alone (fp_objgroup tofloor) refused, the groups kept.
 # Then, the save changed with the client gone, settings without el_sym
 # and el_text again, the second group's first member on a layout that is
-# not there and the third's on the first layout; opened again
-# (BUILDAT_FP_PLAN): settings 0 and 100; the second's member on the first
-# layout and out of its group, which, one left, goes; the third's first
-# member out of it, the two others kept; the first group as it was.
+# not there and the third's on the first layout, the fourth's [a, c, d, b]
+# a on a layout that is not there and b on the first layout, the fifth
+# down to one member; opened again (BUILDAT_FP_PLAN): settings 0 and 100;
+# the second's member on the first layout and out of its group, which,
+# one left, goes; the third's first member out of it, the two others
+# kept; the fourth's a and b out (a tie of two and two, won by c, the
+# first not moved), c and d kept; the fifth gone; the first as it was.
 #   apps/floorplanner/import_rules_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -84,10 +87,12 @@ if phase == "files":
     plan_file(t + "/u/exports/old.fpplan", [ent(1, "settings"),
         ent(2, "layout", strs={"name": "A"}), ent(3, "layout", strs={"name": "B"}),
         ent(4, "definition", {"kind": 0, "w": 600, "h": 750, "d": 600})] +
-        [ent(5 + k, "instance", {"def": 4, "layout": 3, "x": 1000 * k}) for k in range(7)] +
-        [ent(12, "objgroup", lists={"members": [5, 6]}),
-        ent(13, "objgroup", lists={"members": [7, 8]}),
-        ent(14, "objgroup", lists={"members": [9, 10, 11]})])
+        [ent(5 + k, "instance", {"def": 4, "layout": 3, "x": 1000 * k}) for k in range(13)] +
+        [ent(18, "objgroup", lists={"members": [5, 6]}),
+        ent(19, "objgroup", lists={"members": [7, 8]}),
+        ent(20, "objgroup", lists={"members": [9, 10, 11]}),
+        ent(21, "objgroup", lists={"members": [12, 13, 14, 15]}),
+        ent(22, "objgroup", lists={"members": [16, 17]})])
     sys.exit(0)
 es = ents()
 st = of(es, "settings")[0]["ints"]
@@ -97,8 +102,8 @@ inst = of(es, "instance")
 groups = [e["lists"]["members"] for e in of(es, "objgroup")]
 if phase == "imported":
     ids = [e["id"] for e in inst]
-    assert [e["ints"]["layout"] for e in inst] == [lb] * 7, inst
-    assert groups == [ids[0:2], ids[2:4], ids[4:7]], groups
+    assert [e["ints"]["layout"] for e in inst] == [lb] * 13, inst
+    assert groups == [ids[0:2], ids[2:4], ids[4:7], ids[7:11], ids[11:13]], groups
     print("ok: settings el_sym 0 el_text 100 as imported; the groups kept")
     s0 = of(es, "settings")[0]
     del s0["ints"]["el_sym"], s0["ints"]["el_text"]
@@ -107,13 +112,22 @@ if phase == "imported":
     put(inst[2])
     inst[4]["ints"]["layout"] = la
     put(inst[4])
+    inst[7]["ints"]["layout"] = 999999
+    put(inst[7])
+    inst[10]["ints"]["layout"] = la
+    put(inst[10])
+    g5 = of(es, "objgroup")[4]
+    g5["lists"]["members"] = [ids[11]]
+    put(g5)
 else:
     ids = [e["id"] for e in inst]
-    assert [e["ints"]["layout"] for e in inst] == [lb, lb, la, lb, la, lb, lb], inst
-    assert groups == [ids[0:2], ids[5:7]], groups
+    assert [e["ints"]["layout"] for e in inst] == [lb, lb, la, lb, la, lb, lb,
+        la, lb, lb, la, lb, lb], inst
+    assert groups == [ids[0:2], ids[5:7], ids[8:10]], groups
     print("ok: loaded again: settings el_sym 0 el_text 100; the member put on "
         "the first layout out of its group, which went; a group's first "
-        "member alone on another layout out of it, the two others kept")
+        "member alone on another layout out of it, the two others kept; a "
+        "tie kept the first not moved; a group of one gone")
 PY
 python3 -I "$t/p.py" files "$t" || fail "the plan files"
 cat > "$t/cmds" <<C
