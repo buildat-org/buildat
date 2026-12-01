@@ -67,6 +67,9 @@
 //   ["mdrag", x0, y0, x1, y1] the middle button, the same
 //   ["drag", type, label, x1, y1, "touch"]
 //                           the same from where the click by label would go
+//   ["drag_by", type, label, x, y, dx, dy]
+//                           a finger's drag by dx, dy from where the tap by
+//                           label (of several, the one nearest x, y) goes
 //   ["at_log", regex, "tap"]  a tap where the last console line matching
 //                           regex says: its two groups x, y (pixels)
 //   ["at_log", regex, "drag", dx, dy, ox, oy]
@@ -912,6 +915,10 @@ async function find(b, type, label, hx, hy) {
 				const [x, y] = await find(b, a, c);
 				console.log(op + ": " + a + " \"" + c + "\" at " + x + ", " + y);
 				await b.ops.hold(x, y, args[2]);
+			} else if (op === "drag_by") {
+				const [x, y] = await find(b, a, c, args[2], args[3]);
+				console.log(op + ": " + a + " \"" + c + "\" from " + x + ", " + y);
+				await b.ops.drag(x, y, x + args[4], y + args[5]);
 			} else if (op === "drag" && typeof a === "string") {
 				const [x, y] = await find(b, a, c);
 				console.log(op + ": " + a + " \"" + c + "\" from " + x + ", " + y);

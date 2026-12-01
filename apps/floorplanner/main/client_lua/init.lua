@@ -70,6 +70,64 @@ local doc = {
 }
 local UNDO_DEPTH = 200
 
+-- [FP_TOUCH_EDIT] **The user's changes since editing began**, for the
+-- shell's count and the "N edits made" said when editing ends: the steps
+-- in the undo history between the plan as it was then and as it is. The
+-- history is a line (the undo stack, then the redo stack); the undo
+-- stack's height is where the plan is on it, edit_base where it was. An
+-- undo or a redo moves along it (an undo of an edit older than editing is
+-- a change too, its redo none); an edit made below edit_base cuts the line
+-- there, so the steps from the start down to the cut (edit_extra) stay
+-- counted and the cut is the new base. on_edit(entry, kind), the
+-- editor's: an edit (kind nil), a redo or an undo is done; entry is what
+-- undoes the edit (for an undo, what it undid, its text in said from
+-- describe(entry), the editor's, taken before it was sent)
+doc.edit_base, doc.edit_extra = 0, 0
+function doc.edit_count()
+	return doc.edit_extra + math.abs(#doc.undo_stack - doc.edit_base)
+end
+-- An edit about to go on the undo stack
+local function edit_pushed()
+	local c = #doc.undo_stack
+	if c < doc.edit_base then
+		doc.edit_extra = doc.edit_extra + doc.edit_base - c
+		doc.edit_base = c
+	end
+end
+-- An undo taken off the stack at height h that changed nothing (refused,
+-- or all of it changed by someone else since): the line loses that step
+local function undo_dropped(h)
+	if doc.edit_base >= h then
+		doc.edit_base = doc.edit_base - 1
+	else
+		doc.edit_extra = doc.edit_extra + 1
+	end
+end
+-- A stack past UNDO_DEPTH loses its oldest
+local function trim(stack)
+	if #stack > UNDO_DEPTH then
+		table.remove(stack, 1)
+		if stack == doc.undo_stack then
+			undo_dropped(1)
+		end
+	end
+end
+-- "N edits made", editing ending
+local function said_edits()
+	local n = doc.edit_count()
+	if n > 0 then
+		doc.notice(n .. (n == 1 and " edit" or " edits") .. " made")
+	end
+end
+local function edited(entry, kind)
+	if doc.on_edit then
+		local ok, err = pcall(doc.on_edit, entry, kind)
+		if not ok then
+			log:warning("fp edit line: " .. tostring(err))
+		end
+	end
+end
+
 function doc.can(priv)
 	return doc.privs[priv] == true
 end
@@ -366,6 +424,7 @@ local function step(from, kind)
 		doc.notice("Nothing to " .. kind)
 		return
 	end
+	local h = kind == "undo" and #from + 1
 	if ops.voxels then
 		-- Voxels set back, but not where somebody has set them since
 		local sets, skipped = {}, 0
@@ -381,7 +440,9 @@ local function step(from, kind)
 			doc.notice(skipped .. " voxels were changed by someone else and left as they are")
 		end
 		if next(sets) then
-			doc.set_voxels(ops.def, sets, kind)
+			doc.set_voxels(ops.def, sets, kind, h)
+		elseif h then
+			undo_dropped(h)
 		end
 		return
 	end
@@ -390,7 +451,17 @@ local function step(from, kind)
 		doc.notice(skipped .. " were changed by someone else and left as they are")
 	end
 	if #left > 0 then
+		-- (an undo named while what it deletes is still there; a name that
+		-- fails loses no undo)
+		if kind == "undo" and doc.describe then
+			local ok, t = pcall(doc.describe, ops)
+			ops.said = ok and t or nil
+		end
 		doc.send(left, nil, kind)
+		doc.pending[doc.next_seq - 1].undid = ops
+		doc.pending[doc.next_seq - 1].height = h
+	elseif h then
+		undo_dropped(h)
 	end
 end
 
@@ -454,22 +525,30 @@ buildat.sub_packet("fp:batch_result", function(data)
 	if r.error == "" and p.inverse and #p.inverse > 0 then
 		local stack = p.kind == "undo" and doc.redo_stack or doc.undo_stack
 		local top = stack[#stack]
+		-- (not into an entry from before editing began: the edit counts)
 		local merged = p.merge and not p.kind and top and top.merge == p.merge
-				and doc.merge_inverse(top, p.inverse)
+				and #stack > doc.edit_base and doc.merge_inverse(top, p.inverse)
 		if merged then
 			stack[#stack] = merged
 		else
+			if not p.kind then
+				edit_pushed()
+			end
 			p.inverse.merge = not p.kind and p.merge or nil
 			stack[#stack + 1] = p.inverse
 		end
-		if #stack > UNDO_DEPTH then
-			table.remove(stack, 1)
-		end
+		trim(stack)
 		if not p.kind then
 			doc.redo_stack = {}
 		end
+		p.edited = p.kind == "undo" and p.undid or stack[#stack]
+	elseif p.height then
+		undo_dropped(p.height)
 	end
 	p.done(r.error, r.placeholders)
+	if p.edited then
+		edited(p.edited, p.kind)
+	end
 end)
 
 -- The pictures the server has to trace over, by file name
@@ -528,12 +607,18 @@ buildat.sub_packet("fp:admin_result", function(data)
 end)
 
 buildat.sub_packet("fp:privs", function(data)
+	local was = doc.privs.edit
 	doc.privs = {}
 	local list = cereal.binary_input(data, {"array", "string"})
 	for _, p in ipairs(list) do
 		doc.privs[p] = true
 	end
 	log:info("Privileges: " .. table.concat(list, " "))
+	if doc.privs.edit and not was then
+		doc.edit_base, doc.edit_extra = #doc.undo_stack, 0
+	elseif was and not doc.privs.edit then
+		said_edits()
+	end
 	-- A check's edit, once: editing on, then one palette entry made
 	-- ([FP_ABUSE]'s check)
 	if buildat.get_env("BUILDAT_FP_EDIT") and not doc.edit_script_done then
@@ -575,9 +660,9 @@ function doc.voxel_cell(key)
 end
 
 -- sets: cell key -> palette entry, 0 to empty the cell. Undone like a
--- batch: what the cells held before, back.
+-- batch: what the cells held before, back. height: an undo's (step()).
 local voxel_pending = {}
-function doc.set_voxels(def, sets, kind)
+function doc.set_voxels(def, sets, kind, height)
 	local seq = doc.next_seq
 	doc.next_seq = seq + 1
 	local cur = doc.voxels[def] or {}
@@ -586,8 +671,8 @@ function doc.set_voxels(def, sets, kind)
 		inverse[key] = cur[key] or 0
 		expect[key] = v
 	end
-	voxel_pending[seq] = {kind = kind, undo = {voxels = inverse, def = def,
-			expect = expect}}
+	voxel_pending[seq] = {kind = kind, height = height, undo = {voxels =
+			inverse, def = def, expect = expect}}
 	local pairs_ = {}
 	for key, v in pairs(sets) do
 		pairs_[#pairs_ + 1] = {k = key, v = v}
@@ -618,16 +703,21 @@ buildat.sub_packet("fp:voxels_result", function(data)
 	end
 	if r.error ~= "" then
 		doc.notice("Refused: " .. r.error)
+		if p.height then
+			undo_dropped(p.height)
+		end
 		return
 	end
 	local stack = p.kind == "undo" and doc.redo_stack or doc.undo_stack
-	stack[#stack + 1] = p.undo
-	if #stack > UNDO_DEPTH then
-		table.remove(stack, 1)
+	if not p.kind then
+		edit_pushed()
 	end
+	stack[#stack + 1] = p.undo
+	trim(stack)
 	if not p.kind then
 		doc.redo_stack = {}
 	end
+	edited(p.undo, p.kind)
 end)
 
 --
@@ -1746,6 +1836,9 @@ end)
 -- the editor waits under the plans page, which fp:plans brings
 buildat.sub_packet("fp:closed", function(data)
 	local why = cereal.binary_input(data, TEXT).text
+	if doc.privs.edit then
+		said_edits()
+	end
 	doc.in_plan = false
 	doc.joined_once = false
 	doc.ents, doc.voxels, doc.voxel_version = {}, {}, {}

@@ -335,6 +335,16 @@ E.tools.profile = {
 			E.doc.notice("An outline has 3 points at least")
 		end
 	end,
+	-- A finger held still on a point takes it away, and while drawing the
+	-- last point back, as a right click does (Kit's polygon type); else as
+	-- before (the editor's M.long_press: a drawing ended, a door used)
+	long_press = function()
+		if not target() then
+			return false
+		end
+		E.tools.profile.right_click()
+		return true
+	end,
 	-- While drawing, a length typed: Enter puts the next point that far,
 	-- the way the pointer gives; Enter alone closes it. While dragging a
 	-- point, Enter puts it that far from the point before it, and the drag
@@ -520,19 +530,6 @@ function M.edit_profile(id)
 		S.yaw, S.pitch = 0, 0
 	end
 	refresh_panels()
-end
-
--- A finger held still on a point takes it away, and while drawing the
--- last point back, as a right click does (Kit's polygon type); else as
--- before (the editor's: a drawing ended, a door used)
-local long_press = M.long_press
-function M.long_press()
-	if S.tool == "profile" and target() then
-		S.press, S.swallow_up = nil, true
-		E.tools.profile.right_click()
-		return
-	end
-	long_press()
 end
 
 -- For a check: "event fp_profile", the selected profile's outline, the

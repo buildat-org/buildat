@@ -3016,8 +3016,10 @@ local function build_toolbar()
 	local sh = M.sh.on()
 	toolbar = panel.window(magic.HA_LEFT, magic.VA_TOP, 8, 8, false, "tools")
 	local row, used = panel.row(toolbar), 0
+	-- (a touchscreen's corner button at the top right beside it)
 	local room = ((sh and M.sh.pane_w() - 24) or
-			(magic.ui.root.width - 16 - 12)) / panel.share()
+			(magic.ui.root.width - 16 - 12 - (S.touch and M.sh.corner_w() + 8 or
+			0))) / panel.share()
 	-- make(parent) makes the button
 	local function place(make)
 		-- Measured before it is put in a row: a row a button was taken back
@@ -3130,8 +3132,8 @@ local function build_toolbar()
 		refresh_panels()
 	end, S.show_ids)
 	-- Viewing with a role that edits: the way to editing, last (user),
-	-- where the tools were
-	if not doc.can("edit") and doc.can("can_edit") then
+	-- where the tools were (a touchscreen's is the shell's corner button)
+	if not doc.can("edit") and doc.can("can_edit") and not S.touch then
 		add("Start editing", nil, function() doc.set_editing(true) end)
 	end
 	-- The panels start under it
@@ -4676,7 +4678,7 @@ load("field_entry.lua")({S = S, E = E, M = M, magic = magic, log = log,
 local function over_ui()
 	local s = magic.ui.scale
 	-- (the touch mode's UI half all of it)
-	return M.sh.off_world(S.mx, S.my) or
+	return M.sh.off_world(S.mx, S.my) or M.sh.over(S.mx / s, S.my / s) or
 			panel.popup_open() or panel.over({toolbar, props, palette_win,
 			E.pause_win, picker_win, place.win, S.touch_bar, doc.accounts.page,
 			doc.accounts.frame, E.elec_win}, S.mx / s, S.my / s)
@@ -4730,7 +4732,13 @@ do
 				return et
 			end
 			local s = pick_surface(nil, M.sel_accept)
-			if not (s and S.sel[s.id]) then
+			-- [FP_TOUCH_EDIT] A finger on another object or picture is on it:
+			-- its drag moves the view, not the selection beside it (the
+			-- leeway is the floor's, a wall's and a room's, which are large
+			-- and behind what is selected)
+			local other = S.touch and s and not S.sel[s.id] and
+					(s.kind == "instance" or s.kind == "image")
+			if not (s and S.sel[s.id]) and not other then
 				local near = M.near_selection()
 				if near then
 					return near
@@ -6004,7 +6012,8 @@ do
 			return
 		end
 		local sc = magic.ui.scale
-		local on_ui = M.sh.off_world(x, y) or panel.popup_open() or
+		local on_ui = M.sh.off_world(x, y) or M.sh.over(x / sc, y / sc) or
+				panel.popup_open() or
 				panel.over({toolbar, props,
 				palette_win, E.pause_win, picker_win, place.win, S.touch_bar,
 				doc.accounts.page, doc.accounts.frame}, x / sc, y / sc)
@@ -6127,11 +6136,14 @@ do
 
 	-- A finger held still: the right button's, for what a finger can do
 	-- with it -- a wall or a room being drawn ends, and a door or a switch
-	-- is used
+	-- is used; a tool's long_press() first, true when it took it
 	function M.long_press()
 		S.press = nil
 		S.swallow_up = true
-		if S.draw or S.corners then
+		local tl = S.tool and E.tools[S.tool]
+		if tl and tl.long_press and tl.long_press() then
+			return
+		elseif S.draw or S.corners then
 			S.draw, S.corners, S.typed = nil, nil, ""
 			doc.notice("Drawing ended")
 		else
@@ -6876,6 +6888,125 @@ do
 		return e.type .. " " .. id
 	end
 	M.name_of = name_of
+
+	-- [FP_TOUCH_EDIT] **What an edit did, in a line** (the shell's edit
+	-- line): from what undoes it (init.lua's inverse_of): its deletes are
+	-- what it made, its restores what it deleted, its sets the fields as
+	-- they were (ent) and as it left them (expect). "Moved Box 12 by 120
+	-- mm", "Outlet box O1: height 1050 -> 1150", "Placed Box 12", "Deleted
+	-- Wall 7 and 2 more"
+	-- simplified: a wall moved is its two corners ("Moved 2 things")
+	local MOVE = {x = true, z = true, along = true, wall = true, host = true,
+		side = true}
+	local function short_name(e)
+		if not e then
+			return "?"
+		elseif e.type == "instance" then
+			local d = doc.ents[e.ints.def]
+			local kind = d and d.ints.kind
+			return (kind == KIND.voxel and "Voxels" or KIND_NAMES[kind] or
+					"Object") .. " " .. e.id
+		elseif e.type == "ebox" or e.type == "erun" then
+			return E.elec_short(e)
+		elseif e.type == "room" then
+			return "Room '" .. (e.strs and e.strs.name or "") .. "'"
+		end
+		local t = e.type == "node" and "corner" or e.type
+		return t:sub(1, 1):upper() .. t:sub(2) .. " " .. e.id
+	end
+	local RANK = {room = 1, wall = 2, instance = 3, ebox = 4, erun = 5}
+	local DRAWN = {room = true, wall = true, node = true, erun = true}
+	-- (a wall's corners not counted beside it)
+	local function main_of(list)
+		local rest = {}
+		for _, e in ipairs(list) do
+			if e.type ~= "node" then
+				rest[#rest + 1] = e
+			end
+		end
+		list = #rest > 0 and rest or list
+		table.sort(list, function(a, b)
+			local ra, rb = RANK[a.type] or 9, RANK[b.type] or 9
+			return ra < rb or ra == rb and a.id < b.id
+		end)
+		return short_name(list[1]) .. (#list > 1 and " and " .. (#list - 1) ..
+				" more" or "")
+	end
+	local function value(v)
+		return type(v) == "table" and "(list)" or type(v) == "string" and
+				'"' .. v .. '"' or v == nil and "none" or tostring(v)
+	end
+	function M.edit_text(entry)
+		if entry.voxels then
+			local n = 0
+			for _ in pairs(entry.voxels) do
+				n = n + 1
+			end
+			return "Changed " .. n .. " voxels"
+		end
+		local made, gone, sets = {}, {}, {}
+		for _, op in ipairs(entry) do
+			if op.op == "delete" then
+				made[#made + 1] = doc.ents[op.ent.id] or {type = "?", id = op.ent.id}
+			elseif op.op == "restore" then
+				gone[#gone + 1] = op.ent
+			else
+				sets[#sets + 1] = op
+			end
+		end
+		if #gone > 0 then
+			-- (a Replace: the old deleted and the new made in one batch)
+			return (#made > 0 and "Replaced " or "Deleted ") .. main_of(gone)
+		elseif #made > 0 then
+			local s = main_of(made)
+			return (DRAWN[made[1].type] and "Drew " or "Placed ") .. s
+		end
+		local fields, moved, d = {}, true, nil
+		for _, op in ipairs(sets) do
+			local o, n = op.ent.ints or {}, op.expect.ints or {}
+			for _, part in ipairs({"ints", "strs", "lists"}) do
+				-- (a field it set that had no value is in expect only)
+				local seen = {}
+				for _, side in ipairs({op.ent[part] or {}, op.expect[part] or {}}) do
+					for k in pairs(side) do
+						if not seen[k] then
+							seen[k] = true
+							fields[#fields + 1] = {k = k, part = part, op = op}
+							moved = moved and part == "ints" and MOVE[k] or false
+						end
+					end
+				end
+			end
+			if not d and (o.x or o.z) then
+				d = geom.len((n.x or 0) - (o.x or n.x or 0), (n.z or 0) - (o.z or n.z or 0))
+			elseif not d and o.along then
+				d = math.abs(n.along - o.along)
+			end
+		end
+		if #fields == 0 then
+			return "Changed nothing"
+		end
+		local ents = {}
+		for _, op in ipairs(sets) do
+			ents[#ents + 1] = doc.ents[op.ent.id] or {type = "?", id = op.ent.id}
+		end
+		local who = #ents == 1 and short_name(ents[1]) or #ents .. " things"
+		if moved then
+			return "Moved " .. who .. (d and string.format(" by %d mm",
+					math.floor(d + 0.5)) or "")
+		elseif #fields == 1 then
+			local f = fields[1]
+			return who .. ": " .. f.k:gsub("_", " ") .. " " ..
+					value((f.op.ent[f.part] or {})[f.k]) .. " -> " ..
+					value((f.op.expect[f.part] or {})[f.k])
+		end
+		local names = {}
+		for i = 1, math.min(3, #fields) do
+			names[i] = fields[i].k:gsub("_", " ")
+		end
+		return "Changed " .. who .. " (" .. table.concat(names, ", ") ..
+				(#fields > 3 and ", ..." or "") .. ")"
+	end
 	-- What using a thing does, and its highlight in the right button's
 	-- colour: a door's or a window's leaves, the rest whole
 	function M.use_text(id, kind)
@@ -8041,6 +8172,13 @@ function M.start(d)
 		S.dirty = true
 		refresh_panels()
 	end
+	-- [FP_TOUCH_EDIT] Each edit, undo and redo of the user's in the edit line
+	doc.describe = M.edit_text
+	doc.on_edit = function(entry, kind)
+		local t = entry.said or M.edit_text(entry)
+		M.sh.edit_line(kind == "undo" and "Undone: " .. t or
+				kind == "redo" and "Redone: " .. t or t, kind ~= "undo")
+	end
 	doc.on_round_trip = function(ms)
 		if M.probe_what then
 			M.probe_add("rtt", ms)
@@ -8095,9 +8233,8 @@ function M.start(d)
 	end)
 	-- [FP_MOVE_FAST] For a check: "event fp_select <what> [view]", what
 	-- being furniture (the last box on the floor), door or node (a wall's;
-	-- the first) in the current layout by id selected (a node by the Nodes
-	-- tool), the
-	-- view (2d or 3d) picked and both cameras on it -- the plan view
+	-- the first) in the current layout, or an instance's id, selected (a
+	-- node by the Nodes tool), the view (2d or 3d) picked and both cameras on it -- the plan view
 	-- centred there, the 3D one 2.2 m over its floor looking down -- and
 	-- the moves from then on measured (M.probe_frame)
 	magic.SubscribeToEvent("command_seq:fp_select", function(_, d)
@@ -8105,8 +8242,10 @@ function M.start(d)
 		if view and view ~= "" then
 			M.pick_view(view)
 		end
-		local pick
-		for _, e in ipairs(of_type(what == "node" and "node" or "instance")) do
+		-- (or an instance by its id)
+		local pick = what:match("^%d+$") and doc.ents[tonumber(what)]
+		for _, e in ipairs(pick and {} or of_type(what == "node" and "node" or
+				"instance")) do
 			local i = e.ints
 			local def = what ~= "node" and doc.ents[i.def]
 			if (i.layout or 0) == (doc.layout or 0) and (what == "node" or

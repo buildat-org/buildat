@@ -1314,20 +1314,49 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 		return null;
 	}
 	// **A drag is no tap** ([FP_TOUCH_PANE_TAPS]): a swipe that scrolled a
-	// pane and was let go over a field opened the keyboard; a finger let go
-	// more than 10 CSS pixels from where it went down focuses nothing.
-	// simplified: the engine's own slop is 8 UI pixels (ScrollView, the
-	// floor planner's panes); a move between the two is a drag to one only
-	var down = null;
+	// floor planner's pane and was let go over a field opened the keyboard.
+	// A finger that went more than SLOP CSS pixels (a straight line's; the
+	// floor planner's shell.lua SLOP_CSS, the same) from where it went
+	// down, at any time, focuses a stand-in only when it is let go on the
+	// field the engine has focused already, its stand-in's box (sync()'s:
+	// the whole field, where the list's is clipped by a scrolled view);
+	// Urho3D focuses a LineEdit at the touch's begin, as Kit's and the
+	// games' fields are, the floor planner's pane fields only on a tap:
+	// its keyboard opens, as it did before. simplified: the engine's focus
+	// reaches the page a frame later, so a drag shorter than a frame from
+	// a Kit field focuses no stand-in in its touchend (sync() does a frame
+	// on), and a box a frame old.
+	var SLOP = 10, down = {};
+	function far(d, t){
+		return Math.hypot(t.clientX - d[0], t.clientY - d[1]);
+	}
 	canvas.addEventListener('touchstart', function(e){
-		var t = e.changedTouches[0];
-		down = t ? [t.identifier, t.clientX, t.clientY] : null;
+		for(var i = 0; i < e.changedTouches.length; i++){
+			var t = e.changedTouches[i];
+			down[t.identifier] = [t.clientX, t.clientY, 0];
+		}
+	}, true);
+	canvas.addEventListener('touchmove', function(e){
+		for(var i = 0; i < e.changedTouches.length; i++){
+			var t = e.changedTouches[i], d = down[t.identifier];
+			if(d)
+				d[2] = Math.max(d[2], far(d, t));
+		}
 	}, true);
 	canvas.addEventListener('touchend', function(e){
 		var t = e.changedTouches[0];
-		var f = t && down && t.identifier === down[0] &&
-				Math.abs(t.clientX - down[1]) + Math.abs(t.clientY - down[2]) <= 10 &&
-				field_at(t);
+		var d = t && down[t.identifier];
+		for(var i = 0; i < e.changedTouches.length; i++)
+			delete down[e.changedTouches[i].identifier];
+		var f = t && field_at(t);
+		if(f && !(d && Math.max(d[2], far(d, t)) <= SLOP)){
+			var r = canvas.getBoundingClientRect(),
+					x = t.clientX - r.left, y = t.clientY - r.top,
+					b = (el.dataset.box || '').split(',').map(Number);
+			if(!(active && x >= b[0] && x < b[0] + b[2] && y >= b[1] &&
+					y < b[1] + b[3]))
+				f = null;
+		}
 		if(!f)
 			return;
 		place(f[4] === 1, f[0], f[1], f[2], f[3], true);
