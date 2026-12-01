@@ -21,8 +21,8 @@
 #      hashed and a timer digs a hole in it; past 2600 while a timer pours
 #      water at x 2600. Neither is a player's doing.
 #   3. The walk goes on past the limit: storage says so, vanilla trims,
-#      and the total stays under the limit plus a step (the most written
-#      between two of storage's measures, 10 s apart).
+#      and the total is over the limit at most three of storage's measures
+#      (10 s apart) running, never by more than a full -wal and a MB.
 #   4. The player's node is there; the section at x 2000, walked to again,
 #      hashes as before the timer's node (forgotten, made again the same),
 #      and the water is gone.
@@ -279,20 +279,28 @@ walk_wait "limit_check: done" 900 || fail "the walk did not end ($t/s.log, $t/cl
 grep -aq "storage : .* over the limit" "$t/s.log" || fail "never over ($t/s.log)"
 trims=$(grep -ac "main    : trimmed: [1-9]" "$t/s.log")
 [ "$trims" -ge 2 ] || fail "$trims trims ($t/s.log)"
-# Storage measures each 10 s, so the walk overshoots the limit by what it
-# writes in one of those (2-4 MB here): a step is the most the total rose
-# between two measures (a trim's next measure can be over the limit again).
-read -r most step <<<"$(grep -a "main    : trimmed: [1-9]\|storage : saves: " "$t/s.log" |
-	awk '
+# Storage measures each 10 s. Over the limit, a trim takes the world to 90%
+# of it and empties the -wal, and nothing new is generated until a measure
+# says it is under; the walk writes until voxelworld reads that, so a
+# second measure over is fair, a fourth is a world that cannot get under
+# (2026-12-01: a full -wal no trim gave back held it there for minutes).
+# What a measure sees over the limit is mostly the -wal, which SQLite
+# checkpoints itself at 1000 pages (~4000 kB), and a MB more for the land
+# written meanwhile (2026-12-01, 4 MB limit: at most 3585 kB over in 4 runs).
+read -r most longest <<<"$(grep -a "main    : trimmed: [1-9]\|storage : saves: " "$t/s.log" |
+	awk -v lim=$((limit * 1000000 / 1024)) '
 	/trimmed/ { on = 1; next }
+	!on { next }
 	{ sub(/.*saves: /, ""); kb = $1 + $4 + $7 }
-	n++ && kb - prev > step { step = kb - prev }
-	on && kb > most { most = kb }
-	{ prev = kb }
-	END { print most + 0, step + 0 }')"
-[ "$most" -gt 0 ] && [ "$most" -lt $(( limit * 1000000 / 1024 + step )) ] ||
-	fail "after the first trim the app had $most kB of $limit MB, a step $step kB"
-echo "ok: over, $trims trims, at most $most kB after the first (a step $step kB)"
+	kb > most { most = kb }
+	kb > lim { if(++run > longest) longest = run; next }
+	{ run = 0 }
+	END { print most + 0, longest + 0 }')"
+[ "$longest" -le 3 ] ||
+	fail "after the first trim the app was over $limit MB $longest measures running ($t/s.log)"
+[ "$most" -gt 0 ] && [ "$most" -lt $(( limit * 1000000 / 1024 + 5000 )) ] ||
+	fail "after the first trim the app had $most kB of $limit MB"
+echo "ok: over, $trims trims, at most $most kB after the first, over $limit MB at most $longest measures running"
 
 # 4.
 grep -aq "limit_check: the hole is floor:\(stone\|marker\)" "$t/s.log" ||
