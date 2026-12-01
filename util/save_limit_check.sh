@@ -21,7 +21,8 @@
 #      hashed and a timer digs a hole in it; past 2600 while a timer pours
 #      water at x 2600. Neither is a player's doing.
 #   3. The walk goes on past the limit: storage says so, vanilla trims,
-#      and the total stays under the limit plus a step.
+#      and the total stays under the limit plus a step (the most written
+#      between two of storage's measures, 10 s apart).
 #   4. The player's node is there; the section at x 2000, walked to again,
 #      hashes as before the timer's node (forgotten, made again the same),
 #      and the water is gone.
@@ -278,12 +279,20 @@ walk_wait "limit_check: done" 900 || fail "the walk did not end ($t/s.log, $t/cl
 grep -aq "storage : .* over the limit" "$t/s.log" || fail "never over ($t/s.log)"
 trims=$(grep -ac "main    : trimmed: [1-9]" "$t/s.log")
 [ "$trims" -ge 2 ] || fail "$trims trims ($t/s.log)"
-most=$(awk '/main    : trimmed: [1-9]/ { on = 1 } on && /storage : saves: / { print }' "$t/s.log" |
-	sed 's/.*saves: \([0-9]*\) kB, shared \([0-9]*\) kB, cache \([0-9]*\) kB.*/\1 \2 \3/' |
-	awk '{ print $1 + $2 + $3 }' | sort -n | tail -1)
-[ -n "$most" ] && [ "$most" -lt $(( (limit * 1000000 + 1000000) / 1024 )) ] ||
-	fail "after the first trim the app had ${most:-?} kB of $limit MB"
-echo "ok: over, $trims trims, at most $most kB after the first"
+# Storage measures each 10 s, so the walk overshoots the limit by what it
+# writes in one of those (2-4 MB here): a step is the most the total rose
+# between two measures (a trim's next measure can be over the limit again).
+read -r most step <<<"$(grep -a "main    : trimmed: [1-9]\|storage : saves: " "$t/s.log" |
+	awk '
+	/trimmed/ { on = 1; next }
+	{ sub(/.*saves: /, ""); kb = $1 + $4 + $7 }
+	n++ && kb - prev > step { step = kb - prev }
+	on && kb > most { most = kb }
+	{ prev = kb }
+	END { print most + 0, step + 0 }')"
+[ "$most" -gt 0 ] && [ "$most" -lt $(( limit * 1000000 / 1024 + step )) ] ||
+	fail "after the first trim the app had $most kB of $limit MB, a step $step kB"
+echo "ok: over, $trims trims, at most $most kB after the first (a step $step kB)"
 
 # 4.
 grep -aq "limit_check: the hole is floor:\(stone\|marker\)" "$t/s.log" ||
