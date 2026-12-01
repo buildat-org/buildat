@@ -42,11 +42,13 @@
 --     (left a finger, a right drag two fingers', the middle a pinch, the
 --     wheel zooming in 2D and 3D, not in Walk; Walk's mouse the desktop's).
 --     A pane's field takes the focus on a tap, and a drag from it scrolls
---     the pane ([FP_TOUCH_PANE_TAPS]). A swipe begun on a button, a check
---     box or a dropdown in it presses nothing: Urho3D's (the fork's)
---     ScrollView disables what is in it once a touch has moved 8 UI px,
---     until after the UI's end of the touch, and a Menu opens on a touch's
---     release ([TAP_DROPDOWN]).
+--     the pane ([FP_TOUCH_PANE_TAPS]). A swipe begun on a button, a
+--     panel.check or a dropdown in it presses nothing: Urho3D's (the
+--     fork's) ScrollView disables what is in it once a touch has moved 8
+--     UI px, until after the UI's end of the touch; a Button acts on its
+--     release and a Menu opens on a touch's release ([TAP_DROPDOWN]). (A
+--     raw CheckBox toggles at the touch's begin, CheckBox::OnClickBegin:
+--     the panes use panel.check, a Button.)
 --   - [FP_TOUCH_EDIT] On a touchscreen, viewing too, Start/Stop editing is
 --     the corner button at the screen's top right: over the world in the
 --     tall split, at the header's right end where the header is there
@@ -675,16 +677,20 @@ local function line_tick()
 	end
 	-- The world's top left, the corner's room kept; the desktop's bottom
 	-- middle, over the hint lines (four at most, editor.lua's hud) as the
-	-- tutorial's window is, under no panel
+	-- tutorial's window is, under no panel, left of that window when it is
+	-- shown (tutorial.lua: at the lower right, 4 px in)
 	local r, x, y, most = SH.world, nil, nil, nil
 	if r then
 		local cw = r[2] == 0 and r[1] + r[3] >= magic.ui.root.width and
 				SH.corner and SH.corner.visible and SH.corner_w() + 4 or 0
 		x, y, most = r[1] + PAD, r[2] + PAD, r[3] - 2 * PAD - cw
 	else
-		most = magic.ui.root.width - 16 - (SH.corner and SH.corner.visible and
+		local tw = E.doc.tutorial and E.doc.tutorial.window()
+		local right = magic.ui.root.width - (tw and tw.visible and
+				tw.width + 12 or 0)
+		most = right - 16 - (SH.corner and SH.corner.visible and
 				SH.corner_w() + 8 or 0)
-		x, y = math.floor((magic.ui.root.width - math.min(most, w.width)) / 2),
+		x, y = math.floor((right - math.min(most, w.width)) / 2),
 				magic.ui.root.height - 12 - 4 * 20 - 8 - w.height
 	end
 	local at = x .. " " .. y .. " " .. most
@@ -1031,8 +1037,7 @@ function SH.tick()
 	local world, ui, tall, kb = SH.layout()
 	SH.tall = tall
 	local key = tostring(on) .. " " .. SH.mode() .. " " .. tostring(tall)
-	local same = key == SH.key
-	if not same then
+	if key ~= SH.key then
 		local was = SH.key
 		SH.key = key
 		SH.ui, SH.laid = ui, nil
@@ -1051,8 +1056,7 @@ function SH.tick()
 	-- are made for a scale, and a drag's step made them again)
 	local wr, o = on and world_px(world) or nil, E.world_rect
 	local root = magic.ui.root.width .. " " .. magic.ui.root.height
-	-- (not when the mode changed: rh to lh, the plan centred as before)
-	if same and wr and o and S.view == "2d" and kb == 0 and SH.kb_was == 0 and
+	if wr and o and S.view == "2d" and kb == 0 and SH.kb_was == 0 and
 			SH.root_was == root and table.concat(wr, " ") ~= table.concat(o, " ") then
 		local k = S.span / o[4]
 		S.span = k * wr[4]
@@ -1318,7 +1322,7 @@ end)
 -- button, a field, a dropdown or a check box, its rect in pixels; and the
 -- editor's windows up
 magic.SubscribeToEvent("command_seq:fp_touch_targets", function(_, data)
-	local sc, out, open = magic.ui.scale, {}, 0
+	local sc, out = magic.ui.scale, {}
 	local KINDS = {Button = true, LineEdit = true, DropDownList = true,
 		CheckBox = true}
 	local function walk(el, depth)
@@ -1334,7 +1338,6 @@ magic.SubscribeToEvent("command_seq:fp_touch_targets", function(_, data)
 				end
 				out[#out + 1] = string.format("%s \"%s\" %d %d %d %d", t, label,
 						p.x * sc, p.y * sc, c.width * sc, c.height * sc)
-				open = open + (t == "DropDownList" and c.showPopup and 1 or 0)
 			elseif t and t ~= "ScrollBar" and depth < 40 then
 				walk(c, depth + 1)
 			end
@@ -1344,7 +1347,6 @@ magic.SubscribeToEvent("command_seq:fp_touch_targets", function(_, data)
 	local what = data:GetString("Param")
 	log:info("fp shell: touch targets (" .. what .. "): " ..
 			table.concat(out, "; "))
-	log:info("fp shell: dropdowns open (" .. what .. "): " .. open)
 	local ws = A.wins()
 	ws.more = SH.more_w
 	local up = {}

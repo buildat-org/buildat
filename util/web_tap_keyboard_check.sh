@@ -20,10 +20,11 @@
 # keyboard types it ([WEB_KEYS]):Backspace and the arrows with no code
 # (Android's), the letters as Gboard's text (key code 229): "eix",
 # Backspace, Left, "r", Right, "n" is "erin". The password field's tap
-# drifts 20 CSS px ([FP_TOUCH_EDIT]: a touch let go more than 10 px from
-# where it began is a drag to the floor planner's panes; the engine focuses
-# this field at the touch's begin, so its stand-in is still focused in the
-# touchend, and the keyboard opens).
+# drifts 20 CSS px, the name focused: a focus() in that tap still
+# ([FP_TOUCH_EDIT]: a touch gone more than 10 px from where it began is a
+# drag to the floor planner's panes; the page focuses a stand-in after one
+# only for the field the engine has focused, which the engine does for
+# this one at the touch's begin, the name's focus no help).
 #   util/web_tap_keyboard_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -42,6 +43,7 @@ server(){ # log, extra args...
 }
 # The account, made by a scripted client with the setup code
 server "$t/s1.log"
+wait_for_log "$t/s1.log" "setup code" 30 # may come after Listening
 code=$(grep -aoP 'setup code \K[A-Z0-9]+' "$t/s1.log" | head -1)
 [ -n "$code" ] || fail "no setup code ($t/s1.log)"
 printf 'wait_log_any 20000 Joined as erin\nquit\n' > "$t/seq"

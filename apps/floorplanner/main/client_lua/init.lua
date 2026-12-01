@@ -440,7 +440,7 @@ local function step(from, kind)
 			doc.notice(skipped .. " voxels were changed by someone else and left as they are")
 		end
 		if next(sets) then
-			doc.set_voxels(ops.def, sets, kind)
+			doc.set_voxels(ops.def, sets, kind, h)
 		elseif h then
 			undo_dropped(h)
 		end
@@ -525,8 +525,9 @@ buildat.sub_packet("fp:batch_result", function(data)
 	if r.error == "" and p.inverse and #p.inverse > 0 then
 		local stack = p.kind == "undo" and doc.redo_stack or doc.undo_stack
 		local top = stack[#stack]
+		-- (not into an entry from before editing began: the edit counts)
 		local merged = p.merge and not p.kind and top and top.merge == p.merge
-				and doc.merge_inverse(top, p.inverse)
+				and #stack > doc.edit_base and doc.merge_inverse(top, p.inverse)
 		if merged then
 			stack[#stack] = merged
 		else
@@ -659,9 +660,9 @@ function doc.voxel_cell(key)
 end
 
 -- sets: cell key -> palette entry, 0 to empty the cell. Undone like a
--- batch: what the cells held before, back.
+-- batch: what the cells held before, back. height: an undo's (step()).
 local voxel_pending = {}
-function doc.set_voxels(def, sets, kind)
+function doc.set_voxels(def, sets, kind, height)
 	local seq = doc.next_seq
 	doc.next_seq = seq + 1
 	local cur = doc.voxels[def] or {}
@@ -670,8 +671,8 @@ function doc.set_voxels(def, sets, kind)
 		inverse[key] = cur[key] or 0
 		expect[key] = v
 	end
-	voxel_pending[seq] = {kind = kind, undo = {voxels = inverse, def = def,
-			expect = expect}}
+	voxel_pending[seq] = {kind = kind, height = height, undo = {voxels =
+			inverse, def = def, expect = expect}}
 	local pairs_ = {}
 	for key, v in pairs(sets) do
 		pairs_[#pairs_ + 1] = {k = key, v = v}
@@ -702,6 +703,9 @@ buildat.sub_packet("fp:voxels_result", function(data)
 	end
 	if r.error ~= "" then
 		doc.notice("Refused: " .. r.error)
+		if p.height then
+			undo_dropped(p.height)
+		end
 		return
 	end
 	local stack = p.kind == "undo" and doc.redo_stack or doc.undo_stack

@@ -26,14 +26,18 @@
 #     up by one and down again each time;
 #   - a swipe begun on a check box in Properties toggles nothing; a tap
 #     on it does (an edit line), undone; a swipe on it that a second finger
-#     interrupts leaves it working (a tap toggles it); a swipe begun on a
-#     dropdown opens nothing;
+#     interrupts leaves it working (a tap toggles it); a dropdown opened by
+#     a tap and closed by another (ui_utils' lines), then a swipe begun on
+#     it opens nothing;
 #   - in the bar, Electrical off: two voxel volumes 100 mm apart, the one
 #     selected; a drag begun on the other within the selection's leeway
 #     (24 px; 19 here) moves the view, not the selection (on dev it moved
 #     the selection);
 #   - editing again: an undo of an edit made before is a change (the count
-#     1), its redo none (0), "1 edit made" on leaving.
+#     1), its redo none (0), "1 edit made" on leaving; twice J1 nudged by
+#     the Right key in an editing time of its own, the selection kept: "1
+#     edit made" each time (the keys' merge into one undo step keeps off an
+#     entry from before editing began).
 # Shots (KEEP_TMP=1 keeps them): <run>/viewing.png, editing.png, bar.png.
 #   apps/floorplanner/touch_edit_check.sh [p412x900 l900x412]
 set -u
@@ -295,6 +299,13 @@ if tall:
     check(dd, "a dropdown in J1's Properties: %s" % dd)
     d0 = dd[0]
     dx, dy = d0[2] + d0[4] // 2, d0[3] + d0[5] // 2
+    # (first a finger put on it and let go opens it, and again closes it:
+    # ui_utils' lines read)
+    for what in ("open", "closed"):
+        p = mark()
+        send("finger_down 1 %d %d" % (dx, dy), "frames 3", "finger_up 1", "frames 10")
+        wait_log(r"ui_utils: dropdown_\d+ " + what, 10, p)
+    print("the dropdown: a tap opened it, a second closed it")
     p = mark()
     send("finger_down 1 %d %d" % (dx, dy), "frames 2")
     for i in range(1, 11):
@@ -302,9 +313,8 @@ if tall:
     send("frames 3", "finger_up 1", "frames 10")
     p2 = mark()
     q = text()[p:p2]
-    targets("ddswiped")
-    n_open = int(wait_log(r"fp shell: dropdowns open \(ddswiped\): (\d+)", 10, p)[1])
-    print("a swipe from the dropdown at", d0[2:], ": open", n_open)
+    n_open = len(re.findall(r"ui_utils: dropdown_\d+ open", q))
+    print("a swipe from the dropdown at", d0[2:], ": opened", n_open)
     check(n_open == 0 and "fp edit line" not in q,
           "the swipe from a dropdown opened nothing")
 
@@ -387,6 +397,21 @@ if tall:
     send('tap Button "shell corner"')
     wait_log("fp shell off", 20, p)
     check(wait_log(r"(\d+) edits? made", 10, p)[1] == "1", "1 edit made")
+    # A nudge by a key, editing again with the same selection and nudged
+    # again: the second nudge (one undo step with the first, by the keys'
+    # merge) is an edit made too
+    for i in (1, 2):
+        p = mark()
+        send('tap Button "shell corner"')
+        wait_log("fp shell on", 20, p)
+        send("frames 5", "keypress Right", "sync 5000", "frames 5")
+        wait_log(r"fp edit line: Moved Junction box J1", 10, p)
+        p = mark()
+        send('tap Button "shell corner"')
+        wait_log("fp shell off", 20, p)
+        said = wait_log(r"(\d+) edits? made", 10, p)[1]
+        print("a nudge by a key, editing time %d: %s made" % (i, said))
+        check(said == "1", "the nudge counted (editing time %d)" % i)
     send("frames 10", 'tap Button "Properties"', "frames 10", "event fp_elec pick J1",
          "frames 10")
     p = mark()
