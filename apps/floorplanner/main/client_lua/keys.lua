@@ -60,6 +60,8 @@ M.LISTED = {
 	"Ctrl+Z: undo, Ctrl+Y: redo",
 	"Ctrl+D: copy, Ctrl+L: linked clone",
 	"Ctrl+C, Ctrl+V: copy and paste, also between plans",
+	"Ctrl+G: group objects, Ctrl+Shift+G: ungroup",
+	"Double click or Alt+click: one object of a group",
 	"Shift: faster; the angle step. Ctrl: a free node drag",
 	"0 - 9, Enter: a typed length",
 }

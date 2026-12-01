@@ -2097,7 +2097,7 @@ do
 			S.dirty = true
 			return
 		end
-		local ops, new, voxel_copies = {}, {}, {}
+		local ops, new, voxel_copies, map = {}, {}, {}, {}
 		for id, kind in pairs(S.sel) do
 			if kind == "instance" then
 				local i = copy_fields(doc.ents[id].ints)
@@ -2118,6 +2118,7 @@ do
 				end
 				local ph = doc.placeholder()
 				new[#new + 1] = ph
+				map[id] = ph
 				ops[#ops + 1] = {op = "create", ent = {id = ph, type = "instance",
 						ints = i}}
 			end
@@ -2126,6 +2127,8 @@ do
 			doc.notice("Only objects can be copied: select one")
 			return
 		end
+		-- A group copied whole is a group of the copies ([FP_OBJ_GROUPS])
+		M.group_copy(map, ops)
 		send(ops, function(err)
 			if err == "" then
 				copy_voxels(voxel_copies)
@@ -2242,6 +2245,7 @@ do
 				inst(e)
 			end
 		end
+		c.groups = M.group_clip(c.insts)
 		local n = {walls = 0, objects = 0, rooms = 0}
 		for _, r in ipairs(of_type("room")) do
 			local all = true
@@ -2343,6 +2347,7 @@ do
 			end
 			create(old, "room", mapped(r.ints), copy_fields(r.strs), {nodes = l})
 		end
+		M.group_copy(map, ops, c.groups)
 		send(ops, function(err)
 			if err ~= "" then
 				return
@@ -3299,7 +3304,7 @@ local function build_props()
 				delete_selected)
 		end
 	elseif count > 1 then
-		heading(count .. " selected")
+		heading(M.group_title(count) or (count .. " selected"))
 		-- Two corners: a room split or two combined there
 		if count == 2 then
 			local a = next(S.sel)
@@ -3320,6 +3325,7 @@ local function build_props()
 		panel.button(props, "Linked clones (Ctrl+L)", function()
 			copy_selected(true)
 		end)
+		M.group_buttons(props)
 		panel.button(props, "Apply the palette entry", apply_material)
 		panel.button(props, "Delete (" .. keys.name("delete") .. ")",
 				delete_selected)
@@ -5145,6 +5151,7 @@ do
 						S.primary = id
 					end
 				end
+				M.group_whole(S.sel)
 			end
 			refresh_panels()
 		elseif d.kind == "elec" then
@@ -5301,9 +5308,16 @@ do
 				S.primary = nil
 			end
 			if t then
+				-- [FP_OBJ_GROUPS] With its group, unless double or Alt clicked
+				local ids = M.group_click(t)
 				if S.sel[t.id] and S.shift then
-					S.sel[t.id] = nil
+					for _, id in ipairs(ids) do
+						S.sel[id] = nil
+					end
 				else
+					for _, id in ipairs(ids) do
+						S.sel[id] = "instance"
+					end
 					S.sel[t.id] = t.kind
 					S.sel_face[t.id] = t.side
 					S.primary = t.id
@@ -6406,6 +6420,10 @@ do
 				M.clip_copy()
 			elseif key == magic.KEY_V then
 				M.clip_paste()
+			elseif key == magic.KEY_G and S.shift then
+				M.ungroup_selected()
+			elseif key == magic.KEY_G then
+				M.group_selected()
 			end
 			return
 		end
@@ -7307,6 +7325,7 @@ local draw_overlay = load("overlay.lua")(E)
 load("tool_measure.lua")(E)
 load("tool_electrical.lua")(E)
 load("agent.lua")(E)
+load("objgroup.lua")(E)
 
 -- This user's presence, for the others, every PRESENCE_SECONDS
 local PRESENCE_SECONDS = 0.1
