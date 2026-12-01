@@ -335,7 +335,9 @@ local function draw_overlay()
 			ks[#ks + 1] = id .. kind
 		end
 		table.sort(ks)
-		local key = M.build_gen .. ":" .. mm_per_px() .. ":" .. y .. ":" ..
+		-- (dw.n: a group's dashed box is clipped to the dash window)
+		local key = M.build_gen .. ":" .. (dw and dw.n or "") .. ":" ..
+				mm_per_px() .. ":" .. y .. ":" ..
 				tostring(S.layout) .. ":" .. table.concat(ks, " ")
 		sel_kept = key == M.sel_lines_key
 		if not sel_kept then
