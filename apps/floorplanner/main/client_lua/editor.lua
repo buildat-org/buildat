@@ -90,7 +90,7 @@ local S = {
 	-- New walls
 	thickness = 120, -- a new wall's, mm: a 90 mm stud and a board on each side (user)
 	justify = 0,
-	shift = 0,      -- a custom justify's, mm left of the line
+	wall_shift = 0, -- a custom justify's, mm left of the line (S.shift is the Shift key)
 	height = 0,
 	hang = 0,
 	room_walls = true, -- a room drawn gets walls on its edges
@@ -1413,7 +1413,7 @@ do
 		local ph = doc.placeholder()
 		add_op(b, "create", {id = ph, type = "wall", ints = {
 				a = a, b = bnode, thickness = S.thickness, justify = S.justify,
-				shift = S.shift,
+				shift = S.wall_shift,
 				height = S.height, hang = S.hang,
 				mat_left = face_material(mx + nx * d, mz + nz * d),
 				mat_right = face_material(mx - nx * d, mz - nz * d)}})
@@ -3844,9 +3844,9 @@ local function build_props()
 			refresh_panels()
 		end)
 		if S.justify == 3 then
-			panel.field(props, "Offset mm (+ left)", S.shift, function(t)
+			panel.field(props, "Offset mm (+ left)", S.wall_shift, function(t)
 				local v = num(t)
-				if v then S.shift = math.max(-10000, math.min(10000, v)) end
+				if v then S.wall_shift = math.max(-10000, math.min(10000, v)) end
 			end)
 		end
 		panel.check(props, "Hang from the ceiling", S.hang == 1, function()
@@ -8079,12 +8079,12 @@ function M.start(d)
 		if not v[4] then
 			return
 		end
-		local keep = {S.thickness, S.justify, S.shift, S.height, S.hang}
-		S.thickness, S.justify, S.shift = 100, 0, 0
+		local keep = {S.thickness, S.justify, S.wall_shift, S.height, S.hang}
+		S.thickness, S.justify, S.wall_shift = 100, 0, 0
 		S.height, S.hang = v[5] and settings().ceiling - v[5] or 0,
 				v[5] and 1 or 0
 		add_wall({x = v[1], z = v[2]}, v[3], v[4], nil)
-		S.thickness, S.justify, S.shift, S.height, S.hang =
+		S.thickness, S.justify, S.wall_shift, S.height, S.hang =
 				keep[1], keep[2], keep[3], keep[4], keep[5]
 		S.draw = nil
 		log:info("A wall made by the drive")
