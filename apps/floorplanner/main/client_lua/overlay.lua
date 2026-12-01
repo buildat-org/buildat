@@ -21,8 +21,9 @@ local of_type, node_pos, over_ui, snapped_point = E.of_type, E.node_pos, E.over_
 -- each two sandboxed vectors): the walls and objects above the cut, the
 -- objects' outlines and the doors' and windows' symbols, as a line list on
 -- a node, made again when the plan, the zoom, the cut or the floor edited
--- change. Drawn a frame at a time as before during a drag that moves
--- things without a rebuild (not a box selection's).
+-- change, or the view leaves the dashes' window (dashed). Drawn a frame at
+-- a time as before during a drag that moves things without a rebuild (not
+-- a box selection's or an electrical one's).
 local plan_lines_node = scene:CreateChild("PlanLines")
 -- And the grid, over three times the view each way, made again when the
 -- view leaves that or the step changes
@@ -51,13 +52,46 @@ local function draw_overlay()
 		end
 		debug:AddLine(P(ax, az), P(bx, bz), col, false)
 	end
+	-- **Dashes only near the view** in the plan view ([FP_EL_2D_PERF]; the
+	-- user: a zoom step and a drag ~1 FPS zoomed in, where a plan's dashes
+	-- are tens of thousands): those of each edge's part in M.dash_win,
+	-- three times the view each way, made again (its n the next) when the
+	-- zoom changes or the view leaves it; each the same piece as before
+	local w, h = screen_size()
+	local hx, hz = S.span * w / h / 2, S.span / 2
+	local dw = M.dash_win
+	if S.view ~= "2d" or E.picturing then
+		dw = nil
+	elseif not (dw and dw.k == mm_per_px() and S.cx - hx >= dw.x0 and
+			S.cx + hx <= dw.x1 and S.cz - hz >= dw.z0 and S.cz + hz <= dw.z1) then
+		dw = {n = dw and dw.n + 1 or 1, k = mm_per_px(), x0 = S.cx - 3 * hx,
+				x1 = S.cx + 3 * hx, z0 = S.cz - 3 * hz, z1 = S.cz + 3 * hz}
+		M.dash_win = dw
+	end
 	local function dashed(pts, col, ln)
 		ln = ln or line
 		for i = 1, #pts do
 			local p, q = pts[i], pts[i % #pts + 1]
 			local l = geom.len(q[1] - p[1], q[2] - p[2])
 			local n = math.max(1, math.floor(l / (6 * mm_per_px())))
-			for j = 0, n - 1, 2 do
+			-- (the edge's t in the window, 0..1 at most: Liang-Barsky)
+			local t0, t1 = 0, 1
+			if dw then
+				for _, c in ipairs({{p[1] - q[1], p[1] - dw.x0}, {q[1] - p[1], dw.x1 - p[1]},
+						{p[2] - q[2], p[2] - dw.z0}, {q[2] - p[2], dw.z1 - p[2]}}) do
+					if c[1] == 0 then
+						if c[2] < 0 then
+							t0 = 2
+						end
+					elseif c[1] < 0 then
+						t0 = math.max(t0, c[2] / c[1])
+					else
+						t1 = math.min(t1, c[2] / c[1])
+					end
+				end
+			end
+			local j0 = math.floor(t0 * n)
+			for j = j0 - j0 % 2, math.min(n - 1, math.ceil(t1 * n)), 2 do
 				ln(p[1] + (q[1] - p[1]) * j / n, p[2] + (q[2] - p[2]) * j / n,
 						p[1] + (q[1] - p[1]) * (j + 1) / n,
 						p[2] + (q[2] - p[2]) * (j + 1) / n, col)
@@ -251,21 +285,30 @@ local function draw_overlay()
 				end
 			end
 		end
-		if not (S.drag and S.drag.kind ~= "box") then
-			local key = M.build_gen .. ":" .. mm_per_px() .. ":" .. cut ..
+		if not (S.drag and S.drag.kind ~= "box" and S.drag.kind ~= "elec") then
+			local key = M.build_gen .. ":" .. (dw and dw.n or "") .. ":" ..
+					mm_per_px() .. ":" .. cut ..
 					":" .. tostring(S.layout) .. ":" .. S.plan_look .. ":" ..
 					tostring(S.electrical) .. ":" .. tostring(no_lines) .. ":" ..
 					tostring(no_objects)
 			if key ~= M.plan_lines_key then
 				M.plan_lines_key = key
 				local out = {}
+				-- (a colour's components read once: each read is a call
+				-- into the engine)
+				local rgbas = {}
 				plan_lines(function(ax, az, bx, bz, c)
+					local v = rgbas[c]
+					if not v then
+						v = {c.r, c.g, c.b, c.a}
+						rgbas[c] = v
+					end
+					local r, g, b, a = v[1], v[2], v[3], v[4]
 					local k = #out
 					out[k + 1], out[k + 2], out[k + 3] = W(ax), y, W(az)
-					out[k + 4], out[k + 5], out[k + 6], out[k + 7] = c.r, c.g, c.b, c.a
+					out[k + 4], out[k + 5], out[k + 6], out[k + 7] = r, g, b, a
 					out[k + 8], out[k + 9], out[k + 10] = W(bx), y, W(bz)
-					out[k + 11], out[k + 12], out[k + 13], out[k + 14] =
-							c.r, c.g, c.b, c.a
+					out[k + 11], out[k + 12], out[k + 13], out[k + 14] = r, g, b, a
 				end)
 				buildat.set_line_geometry(plan_lines_node, out)
 				plan_lines_node:GetComponent("CustomGeometry"):SetMaterial(0,
@@ -292,7 +335,9 @@ local function draw_overlay()
 			ks[#ks + 1] = id .. kind
 		end
 		table.sort(ks)
-		local key = M.build_gen .. ":" .. mm_per_px() .. ":" .. y .. ":" ..
+		-- (dw.n: a group's dashed box is clipped to the dash window)
+		local key = M.build_gen .. ":" .. (dw and dw.n or "") .. ":" ..
+				mm_per_px() .. ":" .. y .. ":" ..
 				tostring(S.layout) .. ":" .. table.concat(ks, " ")
 		sel_kept = key == M.sel_lines_key
 		if not sel_kept then

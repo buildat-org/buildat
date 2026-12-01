@@ -5183,7 +5183,9 @@ do
 			end
 		end
 		S.drag = nil
-		S.dirty = true
+		-- (not for an electrical drag, which moved nothing built: its
+		-- edit's rebuild follows when the server has it, [FP_EL_2D_PERF])
+		S.dirty = S.dirty or d.kind ~= "elec"
 		if d.kind == "node" or d.kind == "move" then
 			-- After the drag's batch, which the server takes first
 			M.after_drag = true
@@ -5991,6 +5993,7 @@ do
 
 	-- The wheel's zoom by notches (up, in) about the pointer, in 2D and 3D
 	function M.zoom(notches)
+		M.zoom_frame = E.frame
 		local f = 0.8 ^ (notches * S.wheel_speed / 100)
 		if S.alone and S.alone.dist then
 			S.alone.dist = M.alone_clamp(S.alone.dist * f)
@@ -8623,6 +8626,7 @@ end
 -- frame's time over a drag; logged as "fp move: <what> <view> key N ms" and
 -- "... drag frames p50 N p95 N ms", with the rebuilds', the lighting's,
 -- the panels' and the round trip's times in between
+M.probe_zooms = {}
 function M.probe_add(k, ms)
 	local p = M.probe_drag or M.probe_key
 	if p and ms > 0.05 then
@@ -8668,8 +8672,14 @@ function M.probe_frame()
 				p.view, (now - p.t0) / 1000, probe_parts(p)))
 		M.probe_key = nil
 	end
+	-- ([FP_EL_2D_PERF] a wheel's zoom: the frame that drew it, the one
+	-- before this, as M.zoom marks it before the update; logged by "event
+	-- fp_elec zoomed")
+	if M.zoom_frame == E.frame - 2 and M.frame_t then
+		M.probe_zooms[#M.probe_zooms + 1] = (now - M.frame_t) / 1000
+	end
 	local d = S.drag
-	if d and (d.kind == "move" or d.kind == "node") then
+	if d and (d.kind == "move" or d.kind == "node" or d.kind == "elec") then
 		if not M.probe_drag then
 			M.probe_drag = {frames = {}, view = S.view}
 		elseif M.frame_t then
