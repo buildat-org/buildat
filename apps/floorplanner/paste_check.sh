@@ -95,7 +95,7 @@ off=$(items "$a" | perl -pe 's/(?<![\d,])(-?\d+),(-?\d+)(?![\d,])/($1+500).",".(
   got  ${sel[4]}
   want $off"
 [ "${pal[4]}" = "$((n0 + 1)) entries, 1 Paste red, 12 walls" ] || fail "pb at the end: ${pal[4]}"
-[ "$(grep -a "Copied 4 walls, 2 objects, 1 room:" "$t/f.log" | grep -avc "cmdseq\|__app")" = 2 ] ||
+[ "$(grep -ac "floorpla: Copied 4 walls, 2 objects, 1 room:" "$t/f.log")" = 2 ] ||
 	fail "not two copies ($t/f.log)"
 echo "ok: a paste in the plan copied from lands 500 over, -500 down"
 if grep -aq "stack traceback\|Crash: SIG" "$t/f.log"; then
