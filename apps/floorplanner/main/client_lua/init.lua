@@ -879,6 +879,8 @@ end
 function doc.notice(text, kind, with_edit)
 	log:info(text)
 	if with_edit then
+		-- simplified: lost from the toasts (kept in the chat console) when
+		-- the edit is refused or changes nothing
 		doc.also = {text, kind or "info"}
 	elseif not (doc.toast and doc.toast(text, kind)) then
 		show_message(text)

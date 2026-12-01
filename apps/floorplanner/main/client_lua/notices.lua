@@ -140,25 +140,25 @@ local function add(lines, kind, merge, passive)
 	local now = buildat.get_time_us()
 	local top = N.list[1]
 	local text = table.concat(lines, " / ")
-	-- (the same again, or the nudges' merged edit: the newest, flashed again)
+	-- (the same again, or the nudges' merged edit: the newest, flashed again;
+	-- the warnings it was told kept, as they are seen now)
 	if top and top.act == N.acts and (merge and top.merge == merge or
 			not merge and top.kind == kind and top.text == text) then
-		if top.not_now and kind ~= "warn" then
-			top.not_now:Remove()
-			top.not_now = nil
+		if top.warns then
+			lines[#lines + 1], kind = top.lines[#top.lines], "warn"
+			text = table.concat(lines, " / ")
 		end
 		set_lines(top, lines, kind)
 		top.t, top.t0, top.flashed = now, now, nil
 		log:info("fp notice: " .. kind .. ": " .. text)
 		return top
 	end
-	-- (an action of its own, unless one came since the newest toast)
-	if not passive then
-		if top and top.act == N.acts then
-			act(now)
-		end
-		N.last = now
+	-- (an action of its own, unless one came since the newest toast; the
+	-- agent's selection, which fp:show may change, none: N.last)
+	if not passive and top and top.act == N.acts then
+		act(now)
 	end
+	N.last = now
 	local w = panel.window(magic.HA_LEFT, magic.VA_TOP, 0, 0, true)
 	w:SetName("fp: notice")
 	w:SetVar("FollowsRoot", "1")
@@ -192,12 +192,24 @@ function N.edit(text, entry, merge, also)
 			E.doc.undo()
 		end) or false
 	end
+	-- simplified: one toast waits to be told its warnings; an edit of the
+	-- user's while the one before still waits takes over (its warnings
+	-- are told on the newer toast)
 	N.due = {n = n, t = buildat.get_time_us()}
 end
 
--- The warnings an edit brought, on its toast
+-- The warnings an edit brought, on its toast (more for a toast told some
+-- already: a nudge's merged edit)
 local function warned(n, warns)
 	local lines = {n.lines[1], n.lines[2]}
+	if n.warns then
+		lines[#lines] = nil
+		for _, wn in ipairs(warns) do
+			n.warns[#n.warns + 1] = wn
+		end
+		warns = n.warns
+	end
+	n.warns = warns
 	lines[#lines + 1] = "Warning: " .. warns[1].text .. (#warns > 1 and
 			" (and " .. (#warns - 1) .. " more)" or "")
 	set_lines(n, lines, "warn")
@@ -205,8 +217,8 @@ local function warned(n, warns)
 		n.t0, n.flashed = buildat.get_time_us(), nil
 	end
 	log:info("fp notice: warn: " .. n.text)
-	n.not_now = button(n.w, "Not now", "notice not now", function()
-		E.elec_hide(warns)
+	n.not_now = n.not_now or button(n.w, "Not now", "notice not now", function()
+		E.elec_hide(n.warns)
 		for i, o in ipairs(N.list) do
 			if o == n then
 				table.remove(N.list, i)
@@ -321,6 +333,16 @@ end
 function N.tick()
 	local d = E.doc
 	local now = buildat.get_time_us()
+	-- (another's delete may take from the selection: no action of the
+	-- user's, N.last)
+	if d and N.hooked ~= d then
+		N.hooked = d
+		d.listeners[#d.listeners + 1] = function(_, deleted)
+			if not d.own_change and deleted and #deleted > 0 then
+				N.last = buildat.get_time_us()
+			end
+		end
+	end
 	if S.tool ~= N.tool or M.sel_gen ~= N.sel_gen then
 		if N.tool and not S.suspended and #N.list > 0 and now - N.last > GRACE_US then
 			act(now)
