@@ -8,7 +8,7 @@
 return function(E)
 local S, M, magic, geom, scene, debug = E.S, E.M, E.magic, E.geom, E.scene,
 		E.debug
-local place, BODY_R, HEAD = E.place, E.BODY_R, E.HEAD
+local place = E.place
 local W, settings, mm_per_px, grid_step = E.W, E.settings, E.mm_per_px, E.grid_step
 local screen_size, flat_material, world_label, m2 = E.screen_size, E.flat_material, E.world_label, E.m2
 local wall_span, plan_symbol, draw_guide, mm_text = E.wall_span, E.plan_symbol, E.draw_guide, E.mm_text
@@ -526,20 +526,6 @@ local function draw_overlay()
 					debug:AddLine(c[i], c[i % 4 + 1], col, false)
 				end
 				world_label(p.px, S.view ~= "2d" and p.py or 0, p.pz, o.name)
-				if p.view == 2 then
-					-- Walking: a body under the eyes
-					local feet = p.py - S.eye
-					local ring = {}
-					for k = 0, 11 do
-						local a = k / 12 * math.pi * 2
-						ring[k + 1] = {p.px + math.cos(a) * BODY_R,
-								p.pz + math.sin(a) * BODY_R}
-					end
-					outline(ring, col, S.view == "2d" and {y} or
-							{W(feet) + 0.004, W(feet + HEAD) + 0.004})
-					debug:AddLine(magic.Vector3(W(p.px), W(feet), W(p.pz)), ex,
-							col, false)
-				end
 			else
 				debug:AddCross(P(p.cx, p.cz), size, col, false)
 				world_label(p.cx, 0, p.cz, o.name)
