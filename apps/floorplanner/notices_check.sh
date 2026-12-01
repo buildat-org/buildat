@@ -13,15 +13,17 @@
 #      it (the case's edit, light blue) dim;
 #   2. another client's edit: no toast, none dimmed;
 #   3. Ctrl+G with nothing selected: a refusal, red and full; the warning's
-#      toast dim and without Undo; its Not now: the 10 hidden (no count, no
-#      markers), the refusal still full;
+#      toast dim, its Undo kept (its edit the undo stack's top); its Not
+#      now: the 10 hidden (no count, no markers), the refusal still full
+#      (a toast's button is no action), no Undo on the older edit's toast;
 #   4. a toast's time short: the old edit's toast gone by time, the refusal
 #      past that time still there and full;
 #   5. an edit of SW X (height): a light blue toast, the refusal dim and
 #      then gone by time; SW X's two warnings back (its thing changed);
 #   6. an edit and three more: its toast gone by actions (not after two);
 #   7. the count opens the Warnings list; Not now on "SW X: on no circuit":
-#      one left; another client's edit of SW X brings it back, no toast;
+#      one left, the newest toast dim (a panel's control pressed: an
+#      action); another client's edit of SW X brings it back, no toast;
 # Touch (BUILDAT_TOUCH=1, 412x900):
 #   8. an edit's toast in the world's rect, off the corner button (the
 #      count's row beside it); its Undo tapped: "Undone: ..."; the count tapped:
@@ -75,7 +77,7 @@ def toasts():
         "event fp_notices q%d" % n_q).group(0)
     count = int(re.search(r"count (\d+)", r).group(1))
     out = [(k, s, bool(u), int(a), [int(v) for v in rect.split()], x) for k, s, u, a, rect, x in
-        re.findall(r'(\w+) (full|dim)( undo)? (\d+) ms at ([-\d ]+) "([^"]*)"', r)]
+        re.findall(r'(\w+) (full|dim)( undo)?(?: hidden)? (\d+) ms at ([-\d ]+) "([^"]*)"', r)]
     return count, out
 def shot(name):
     cmd("frames 2", "screenshot %s/%s" % (t, name))
@@ -204,12 +206,12 @@ ok("another client's edit: no toast, none dimmed")
 # 3. a refusal
 step(r"fp notice: error: Select two objects", "keydown ctrl", "keypress G", "keyup ctrl")
 c, ts = toasts()
-assert ts[0][:3] == ("error", "full", False) and ts[1][:3] == ("warn", "dim", False), ts
+assert ts[0][:3] == ("error", "full", False) and ts[1][:3] == ("warn", "dim", True), ts
 step(r"fp notices: 0 warnings shown", 'click Button "notice not now"')
 m = step(r"fp elec warnings n: (\d+), markers (\d+)", "event fp_elec warnings n")
 assert m.group(1) == "10" and m.group(2) == "0", m.group(0)
 c, ts = toasts()
-assert c == 0 and ts[0][:2] == ("error", "full") and [x[0] for x in ts] == ["error", "edit"], ts
+assert c == 0 and [x[:3] for x in ts] == [("error", "full", False), ("edit", "dim", False)], ts
 ok("Ctrl+G: \"%s\" red and full; Not now: 10 hidden, no markers, the refusal full" % ts[0][5])
 shot("desktop.png")
 # 4. time
@@ -244,8 +246,9 @@ shot("list.png")
 m = agent_sets("SW X", height=1200)
 until(lambda: re.search(r"fp notices: 2 warnings shown", log()[m:]), "SW X's warning back")
 c2, ts2 = toasts()
-assert [x[5] for x in ts2] == [x[5] for x in ts] and ts2[0][1] == "full", (ts, ts2)
-ok("the list's Not now: 1 left; another client's change to SW X: 2, no toast")
+assert ts[0][1] == "dim", ts
+assert [x[5] for x in ts2] == [x[5] for x in ts] and ts2[0][1] == "dim", (ts, ts2)
+ok("the list's Not now: 1 left, the newest toast dim; another client's change to SW X: 2, no toast")
 cmd("quit")
 PY
 

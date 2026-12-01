@@ -4,51 +4,78 @@
 --
 -- [FP_NOTICES] **Notices**: what the user's own actions came to, as toasts
 -- at the world's top, newest first, apart from the chat (init.lua's lines
--- at the lower left): in the touch shell's world rect (the first beside
--- the corner button); on the desktop centred under the toolbar, or under
--- the Layouts or Circuits window there. Coloured by kind: a refusal or an
--- error red, a warning orange, an edit light blue with Undo, the rest
--- white. The API:
---   doc.notice(text, kind)  (init.lua's) kind "error", "warn" or nil
---   N.edit(text, can_undo, merge, warns)  an edit of the user's (the
---       editor's doc.on_edit); merge: its undo entry's merge tag (the
---       movement keys' nudges: the newest toast's text replaced); warns:
---       the electrical warnings it brought (E.elec_new_warnings): the toast
---       orange, the first named, with Not now (E.elec_hide)
+-- at the lower left). In the touch shell: in the world rect, the first
+-- beside the corner button, two at most (the notices among them are in the
+-- chat console too). In the desktop layout: between the side windows (or
+-- under them when the gap is narrow), under the toolbar and a short window
+-- at the top middle, beside a tall one; over them when there is no room.
+-- Coloured by kind: a refusal or an error red, a warning orange, an edit
+-- light blue with Undo, the rest white. The API:
+--   doc.notice(text, kind, with_edit)  (init.lua's) kind "error", "warn",
+--       "agent" (the user's agent's, which is no action of the user's) or
+--       nil; with_edit: the text is the second line of the next edit's toast
+--   N.edit(text, entry, merge, also)  an edit of the user's (the editor's
+--       doc.on_edit); entry: what undoes it (nil for an undo), its Undo
+--       shown while that is the undo stack's top; merge: its entry's merge
+--       tag (the movement keys' nudges: the newest toast's text replaced);
+--       also: {text, kind}, a second line (doc.notice's with_edit)
+--   N.action(e)  a press on a panel's control e, an action of the user's
+--       unless e is a toast's (panel.lua's M.used); a tool or selection
+--       change is seen here
 --   N.over(x, y)  whether a point (UI units) is on a toast's button
+--   N.clear()  all gone (the editor suspended)
 -- **Freshness** (the user: "During fast editing, 20s is about the same as
 -- never disappearing. But also you might need 20s to actually read and
--- understand them"): each toast is one action of the user's. The newest is
--- at full strength with a short flash; an action more dims it; it goes
--- N.seconds (20) after it came or ACTIONS actions later. A refusal stays at full
--- strength until the next action, its time counted from then. Others'
--- edits make no toast and dim none. Undo on the newest toast only, while
--- editing (it undoes the newest edit). In Electrical, "n warnings" (the
--- ones not hidden by Not now) heads the toasts and opens the Warnings list.
--- A long line wraps; a toast past the world's bottom (touch) is not shown.
+-- understand them"): the user's actions are an edit, a tool change, a
+-- selection change and a press on a panel's control (a pan, a zoom or an
+-- orbit is none). The newest toast is at full strength with a short
+-- flash; the next action dims its text (its background stays opaque, over
+-- a window too); it goes N.seconds (20) after it came or ACTIONS actions
+-- later. A refusal stays at full strength until the next action, its time
+-- counted from then. Others' edits and the agent's notices dim none.
+-- **Electrical warnings**: an edit's toast is told the warnings it
+-- brought (E.elec_new_warnings) once no edit of the user's is in flight
+-- and WARN_US has passed (a held movement key's nudges: one look): it turns
+-- orange, names the first, with Not now (E.elec_hide). In Electrical,
+-- "n warnings" (those not hidden by Not now) heads the toasts and opens the
+-- Warnings list; in words, as Overpass, the UI's font, has no U+26A0.
 return function(A)
 local S, E, M, magic, log, panel = A.S, A.E, A.M, A.magic, A.log, A.panel
-local N = {list = {}, acts = 0, seconds = 20}
+local N = {list = {}, acts = 0, seconds = 20, last = 0}
 M.notices = N
 local ACTIONS = 3
 local FLASH_US = 600000
-local DIM, FULL = 0.45, 0.92
-local COLORS = {error = magic.Color(1, 0.45, 0.45), warn = magic.Color(1, 0.6, 0.3),
-	edit = magic.Color(0.6, 0.85, 1), info = magic.Color(1, 1, 1)}
+local WARN_US = 250000
+-- (a tool or selection change this soon after an action or a toast of the
+-- user's is that one's: a press on Split, its edit, the room selected)
+local GRACE_US = 300000
+local TOUCH_MOST = 2
+local MIN_GAP = 200
+local COLORS = {error = {1, 0.45, 0.45}, warn = {1, 0.6, 0.3},
+	edit = {0.6, 0.85, 1}, info = {1, 1, 1}, agent = {1, 1, 1}}
 -- (the window's background tinted, back to white over FLASH_US)
 local TINTS = {error = {1, 0.3, 0.3}, warn = {1, 0.55, 0.15},
-	edit = {0.35, 0.65, 1}, info = {1, 0.9, 0.45}}
+	edit = {0.35, 0.65, 1}, info = {1, 0.9, 0.45}, agent = {1, 0.9, 0.45}}
 
 local function gone(n, why)
 	n.w:Remove()
+	n.gone = true
 	log:info("fp notice gone (" .. why .. "): " .. n.text)
 	N.at = nil
+end
+
+-- Its lines in its kind's colour, half as strong when dim
+local function paint(n)
+	local c, a = COLORS[n.kind], n.act == N.acts and 1 or 0.5
+	for _, l in ipairs(n.labels) do
+		l:SetColor(magic.Color(c[1], c[2], c[3], a))
+	end
 end
 
 -- One action more: the newest dims (a refusal's time starts), those
 -- ACTIONS actions old go
 local function act(now)
-	N.acts = N.acts + 1
+	N.acts, N.last = N.acts + 1, now
 	local keep = {}
 	for _, n in ipairs(N.list) do
 		if N.acts - n.act >= ACTIONS then
@@ -58,13 +85,29 @@ local function act(now)
 				if n.kind == "error" then
 					n.t = now
 				end
-				n.w.opacity = DIM
 				n.w.color = magic.Color(1, 1, 1)
+				n.flashed = true
+				paint(n)
 			end
 			keep[#keep + 1] = n
 		end
 	end
 	N.list = keep
+end
+
+local MINE = {["edit line undo"] = true, ["notice not now"] = true,
+	["notices warnings"] = true}
+function N.action(e)
+	if #N.list > 0 and not MINE[e:GetName()] then
+		act(buildat.get_time_us())
+	end
+end
+
+function N.clear()
+	for _, n in ipairs(N.list) do
+		gone(n, "suspended")
+	end
+	N.list, N.due = {}, nil
 end
 
 local function button(w, text, name, f)
@@ -73,73 +116,105 @@ local function button(w, text, name, f)
 	return b
 end
 
--- A toast: lines (one or two), its kind's colour; nil while the editor is
--- not up (init.lua then shows it among the chat's lines)
-local function add(lines, kind, merge)
+-- Its lines and kind: a label a line
+local function set_lines(n, lines, kind)
+	n.lines, n.kind, n.text = lines, kind, table.concat(lines, " / ")
+	for i = #n.labels, #lines + 1, -1 do
+		n.labels[i]:Remove()
+		n.labels[i] = nil
+	end
+	for i = #n.labels + 1, #lines do
+		n.labels[i] = panel.label(n.col, "")
+	end
+	paint(n)
+	N.at = nil
+end
+
+-- A toast: lines (one or two) in kind's colour; nil while the editor is
+-- not up (init.lua then shows it among the chat's lines). passive: no
+-- action of the user's (the agent's)
+local function add(lines, kind, merge, passive)
 	if S.suspended or not E.doc then
 		return nil
 	end
 	local now = buildat.get_time_us()
 	local top = N.list[1]
+	local text = table.concat(lines, " / ")
 	-- (the same again, or the nudges' merged edit: the newest, flashed again)
-	if top and top.act == N.acts and top.kind == kind and (merge and top.merge == merge or
-			not merge and top.text == table.concat(lines, " / ")) then
-		top.lines, top.text, top.t, top.t0, top.flashed, N.at = lines,
-				table.concat(lines, " / "), now, now, nil, nil
-		log:info("fp notice: " .. kind .. ": " .. top.text)
+	if top and top.act == N.acts and (merge and top.merge == merge or
+			not merge and top.kind == kind and top.text == text) then
+		if top.not_now and kind ~= "warn" then
+			top.not_now:Remove()
+			top.not_now = nil
+		end
+		set_lines(top, lines, kind)
+		top.t, top.t0, top.flashed = now, now, nil
+		log:info("fp notice: " .. kind .. ": " .. text)
 		return top
 	end
-	act(now)
+	-- (an action of its own, unless one came since the newest toast)
+	if not passive then
+		if top and top.act == N.acts then
+			act(now)
+		end
+		N.last = now
+	end
 	local w = panel.window(magic.HA_LEFT, magic.VA_TOP, 0, 0, true)
 	w:SetName("fp: notice")
 	w:SetVar("FollowsRoot", "1")
 	w.priority = 40
 	w.visible = false
-	w.opacity = FULL
+	w.opacity = 1
 	-- (a click on it is what is under it's, but on its buttons)
 	w.enabled = false
 	local col = panel.column(w)
 	col.verticalAlignment = magic.VA_CENTER
-	local n = {w = w, kind = kind, lines = lines, text = table.concat(lines, " / "),
-		labels = {}, act = N.acts, t = now, t0 = now, merge = merge, new = true}
-	for i in ipairs(lines) do
-		n.labels[i] = panel.label(col, "", COLORS[kind])
-	end
+	local n = {w = w, col = col, labels = {}, act = N.acts, t = now, t0 = now,
+		merge = merge, new = true}
+	set_lines(n, lines, kind)
 	table.insert(N.list, 1, n)
-	N.at = nil
 	log:info("fp notice: " .. kind .. ": " .. n.text)
 	return n
 end
 
 function N.notice(text, kind)
-	return add({text}, kind or "info") ~= nil
+	return add({text}, kind or "info", nil, kind == "agent") ~= nil
 end
 
-function N.edit(text, can_undo, merge, warns)
-	local lines = {text}
-	if warns then
-		lines[2] = "Warning: " .. warns[1].text .. (#warns > 1 and " (and " ..
-				(#warns - 1) .. " more)" or "")
-	end
-	local n = add(lines, warns and "warn" or "edit", merge)
-	if not n or n.undo ~= nil then
+function N.edit(text, entry, merge, also)
+	local n = add({text, also and also[1]}, also and also[2] or "edit", merge)
+	if not n then
 		return
 	end
-	n.undo = can_undo and button(n.w, "Undo", "edit line undo", function()
-		E.doc.undo()
-	end) or false
-	if warns then
-		n.not_now = button(n.w, "Not now", "notice not now", function()
-			E.elec_hide(warns)
-			for i, o in ipairs(N.list) do
-				if o == n then
-					table.remove(N.list, i)
-					gone(n, "not now")
-					break
-				end
-			end
-		end)
+	n.entry = entry
+	if n.undo == nil then
+		n.undo = entry and button(n.w, "Undo", "edit line undo", function()
+			E.doc.undo()
+		end) or false
 	end
+	N.due = {n = n, t = buildat.get_time_us()}
+end
+
+-- The warnings an edit brought, on its toast
+local function warned(n, warns)
+	local lines = {n.lines[1], n.lines[2]}
+	lines[#lines + 1] = "Warning: " .. warns[1].text .. (#warns > 1 and
+			" (and " .. (#warns - 1) .. " more)" or "")
+	set_lines(n, lines, "warn")
+	if n.act == N.acts then
+		n.t0, n.flashed = buildat.get_time_us(), nil
+	end
+	log:info("fp notice: warn: " .. n.text)
+	n.not_now = button(n.w, "Not now", "notice not now", function()
+		E.elec_hide(warns)
+		for i, o in ipairs(N.list) do
+			if o == n then
+				table.remove(N.list, i)
+				gone(n, "not now")
+				break
+			end
+		end
+	end)
 end
 
 -- "n warnings" in Electrical: made once, shown while there are any
@@ -153,12 +228,14 @@ local function count_tick()
 		w:SetName("fp: warnings count")
 		w:SetVar("FollowsRoot", "1")
 		w.priority = 40
+		w.opacity = 1
 		w.enabled = false
 		N.count = w
 		N.count_b = button(w, "", "notices warnings", function()
 			E.elec_open_warnings()
 		end)
-		N.count_b:GetChild(0):SetColor(COLORS.warn)
+		local c = COLORS.warn
+		N.count_b:GetChild(0):SetColor(magic.Color(c[1], c[2], c[3]))
 		N.count_n = -1
 	end
 	if n ~= N.count_n then
@@ -185,10 +262,79 @@ local function fit(label, text, room)
 	end
 end
 
--- Each frame: the times, the newest's flash, the place when what it goes
--- by changed
+-- The desktop layout's column (UI units): its left and right ends, its top
+-- simplified: by the editor's own windows (A.wins) and the corner button;
+-- the pause menu, a dialog or the tutorial's window may still be under one
+local function column(root)
+	local wins = A.wins()
+	local function rect(w)
+		w = w and panel.top(w)
+		if w and w.visible then
+			local p = w.screenPosition
+			return p.x, p.y, p.x + w.width, p.y + w.height
+		end
+	end
+	local l, r, y, sides = 8, root.width - 8, 8, 8
+	local a, _, b, bottom = rect(wins.palette)
+	if a then
+		l, sides = b + 8, bottom + 8
+	end
+	a, _, b, bottom = rect(wins.props)
+	if a then
+		r, sides = a - 8, math.max(sides, bottom + 8)
+	end
+	if r - l < MIN_GAP then
+		l, r, y = 8, root.width - 8, sides
+	end
+	-- (under the toolbar and the corner button where they reach it)
+	local top = 8
+	for _, w in pairs({wins.tools or false, M.sh.corner or false}) do
+		a, _, b, bottom = rect(w or nil)
+		if a and a < r and b > l then
+			top = math.max(top, bottom + 8)
+		end
+	end
+	y = math.max(y, top)
+	-- (under a short window at the top middle, beside a tall one)
+	for _, k in ipairs({"layouts", "circuits"}) do
+		a, _, b, bottom = rect(wins[k])
+		if a and a < r and b > l then
+			if bottom <= root.height / 2 then
+				y = math.max(y, bottom + 8)
+			elseif a - 8 - l >= math.max(r - b - 8, MIN_GAP) then
+				r = a - 8
+			elseif r - b - 8 >= MIN_GAP then
+				l = b + 8
+			end
+		end
+	end
+	-- (no room under them: over the windows, under the toolbar)
+	if y > root.height - 120 then
+		l, r, y = 8, root.width - 8, top
+	end
+	return l, r, y
+end
+
+-- Each frame: the user's tool and selection, the times, the newest's
+-- flash, the warnings an edit brought, the place when what it goes by
+-- changed
 function N.tick()
 	local d = E.doc
+	local now = buildat.get_time_us()
+	if S.tool ~= N.tool or M.sel_gen ~= N.sel_gen then
+		if N.tool and not S.suspended and #N.list > 0 and now - N.last > GRACE_US then
+			act(now)
+		end
+		N.tool, N.sel_gen = S.tool, M.sel_gen
+	end
+	local due = N.due
+	if due and d and now - due.t > WARN_US and not next(d.pending) then
+		N.due = nil
+		local warns = E.elec_new_warnings and E.elec_new_warnings()
+		if warns and not due.n.gone then
+			warned(due.n, warns)
+		end
+	end
 	local nc = count_tick()
 	if #N.list == 0 and nc == 0 then
 		if N.count and N.count.visible then
@@ -196,7 +342,6 @@ function N.tick()
 		end
 		return
 	end
-	local now = buildat.get_time_us()
 	for i = #N.list, 1, -1 do
 		local n = N.list[i]
 		if now - n.t > N.seconds * 1000000 and not (n.kind == "error" and n.act == N.acts) then
@@ -214,26 +359,21 @@ function N.tick()
 	end
 	local up = d ~= nil and not S.suspended and not d.ui_hidden and M.fe.s == nil
 	local can = up and d.can("edit")
+	local undo_top = can and d.undo_stack[#d.undo_stack]
 	local sh, root = M.sh, magic.ui.root
 	local r = sh.world
 	-- What the place goes by: the world's rect and the corner button (touch),
-	-- the toolbar's and the top middle windows' bottoms (desktop)
-	local y0, x0, most, first = 8, nil, nil, nil
+	-- the windows (desktop)
+	local l, right, y0, first = nil, nil, nil, 0
 	if r then
 		first = r[2] == 0 and r[1] + r[3] >= root.width and sh.corner and
 				sh.corner.visible and sh.corner_w() + 4 or 0
-		x0, y0, most = r[1] + 6, r[2] + 6, r[3] - 12
+		l, right, y0 = r[1] + 6, r[1] + r[3] - 6, r[2] + 6
 	else
-		local wins = A.wins()
-		for _, k in ipairs({"tools", "layouts", "circuits"}) do
-			local w = wins[k] and panel.top(wins[k])
-			if w and w.visible then
-				y0 = math.max(y0, w.screenPosition.y + w.height + 8)
-			end
-		end
-		most = math.max(math.min(root.width - 32, 400), math.floor(root.width / 2))
-		first = 0
+		l, right, y0 = column(root)
 	end
+	local most = math.min(right - l, math.max(math.min(root.width - 32, 400),
+			math.floor(root.width / 2)))
 	-- (a new one placed once the text size's scaling is done, on the frame
 	-- after it was made: panel.scale before this)
 	if top and top.new then
@@ -241,8 +381,8 @@ function N.tick()
 		N.at = nil
 		return
 	end
-	local at = tostring(up) .. tostring(can) .. " " .. (x0 or "c") .. " " .. y0 ..
-			" " .. most .. " " .. first .. " " .. root.width .. " " .. nc
+	local at = tostring(up) .. tostring(undo_top) .. " " .. l .. " " .. right ..
+			" " .. y0 .. " " .. first .. " " .. root.width .. " " .. nc
 	if N.at == at then
 		return
 	end
@@ -265,20 +405,21 @@ function N.tick()
 		end
 		return room
 	end
-	-- (those past the world's bottom not shown: under them is the touch
-	-- shell's UI half)
-	local bottom = r and r[2] + r[4] or root.height
-	local function set(w)
+	-- (none past the world's bottom: under it is the touch shell's UI half;
+	-- none past TOUCH_MOST there)
+	local bottom, left = r and r[2] + r[4] or root.height, r and TOUCH_MOST or #N.list
+	local function set(w, toast)
 		if not up then
 			return
 		end
 		-- (a layout grows and never shrinks by itself)
 		w.width, w.height = 1, 1
-		if y + w.height > bottom then
+		if y + w.height > bottom or toast and left == 0 then
 			w.visible, bottom = false, -1
 			return
 		end
-		w:SetPosition(x0 or math.floor((root.width - w.width) / 2), y)
+		left = left - (toast and 1 or 0)
+		w:SetPosition(r and l or math.max(l, math.floor((l + right - w.width) / 2)), y)
 		y = y + w.height + 4
 	end
 	if N.count then
@@ -289,16 +430,16 @@ function N.tick()
 			N.count.visible = false
 		end
 	end
-	for k, n in ipairs(N.list) do
+	for _, n in ipairs(N.list) do
 		if n.undo then
-			n.undo.visible = k == 1 and can
+			n.undo.visible = n.entry == undo_top
 		end
 		local room = put(n.w, {n.undo or n.not_now, n.undo and n.not_now or nil})
 		if room then
-			for j, l in ipairs(n.labels) do
-				fit(l, n.lines[j], room - 12)
+			for j, lb in ipairs(n.labels) do
+				fit(lb, n.lines[j], room - 12)
 			end
-			set(n.w)
+			set(n.w, true)
 		end
 	end
 end

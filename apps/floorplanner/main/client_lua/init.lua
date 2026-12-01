@@ -112,16 +112,17 @@ local function trim(stack)
 		end
 	end
 end
--- "N edits made", editing ending
-local function said_edits()
-	local n = doc.edit_count()
+-- "N edits made" (n, or the count now), editing ending
+local function said_edits(n)
+	n = n or doc.edit_count()
 	if n > 0 then
 		doc.notice(n .. (n == 1 and " edit" or " edits") .. " made")
 	end
 end
-local function edited(entry, kind)
+-- (also: doc.notice's with_edit, {text, kind}, the edit's toast's second line)
+local function edited(entry, kind, also)
 	if doc.on_edit then
-		local ok, err = pcall(doc.on_edit, entry, kind)
+		local ok, err = pcall(doc.on_edit, entry, kind, also)
 		if not ok then
 			log:warning("fp edit line: " .. tostring(err))
 		end
@@ -177,6 +178,10 @@ local LAYERED = {node = true, instance = true, image = true}
 -- ([FP_MOVE_FAST]): its sets put into the replica at once, as the server
 -- will, so the change is shown without waiting for it (doc.apply_sets)
 function doc.send(ops, done, kind, apply)
+	-- ([FP_NOTICES] the electrical warnings before it, tool_electrical.lua)
+	if doc.before_send then
+		doc.before_send()
+	end
 	local seq = doc.next_seq
 	doc.next_seq = seq + 1
 	local wire = {}
@@ -191,14 +196,14 @@ function doc.send(ops, done, kind, apply)
 		wire[i] = {op = OP_CODES[op.op], ent = {id = e.id, type = e.type or "",
 				ints = ints, strs = e.strs or {}, lists = e.lists or {}}}
 	end
-	doc.pending[seq] = {kind = kind, merge = doc.merge_tag, say = doc.say,
+	doc.pending[seq] = {kind = kind, merge = doc.merge_tag, say = doc.say, also = doc.also,
 			sent = buildat.get_time_us(), before = apply and doc.apply_sets(ops),
 			done = done or function(err)
 		if err ~= "" then
 			doc.notice("Refused: " .. err, "error")
 		end
 	end}
-	doc.merge_tag, doc.say = nil, nil
+	doc.merge_tag, doc.say, doc.also = nil, nil, nil
 	buildat.send_packet("fp:batch",
 			cereal.binary_output({seq = seq, ops = wire}, BATCH))
 end
@@ -438,7 +443,7 @@ local function step(from, kind)
 		end
 		if skipped > 0 then
 			doc.notice(skipped .. " voxels were changed by someone else and left as they are",
-					"warn")
+					"warn", next(sets) ~= nil)
 		end
 		if next(sets) then
 			doc.set_voxels(ops.def, sets, kind, h)
@@ -449,7 +454,8 @@ local function step(from, kind)
 	end
 	local left, skipped = still_applies(ops)
 	if skipped > 0 then
-		doc.notice(skipped .. " were changed by someone else and left as they are", "warn")
+		doc.notice(skipped .. " were changed by someone else and left as they are", "warn",
+				#left > 0)
 	end
 	if #left > 0 then
 		-- (an undo named while what it deletes is still there; a name that
@@ -553,7 +559,7 @@ buildat.sub_packet("fp:batch_result", function(data)
 	end
 	p.done(r.error, r.placeholders)
 	if p.edited then
-		edited(p.edited, p.kind)
+		edited(p.edited, p.kind, p.also)
 	end
 end)
 
@@ -677,8 +683,9 @@ function doc.set_voxels(def, sets, kind, height)
 		inverse[key] = cur[key] or 0
 		expect[key] = v
 	end
-	voxel_pending[seq] = {kind = kind, height = height, undo = {voxels =
+	voxel_pending[seq] = {kind = kind, height = height, also = doc.also, undo = {voxels =
 			inverse, def = def, expect = expect}}
+	doc.also = nil
 	local pairs_ = {}
 	for key, v in pairs(sets) do
 		pairs_[#pairs_ + 1] = {k = key, v = v}
@@ -723,7 +730,7 @@ buildat.sub_packet("fp:voxels_result", function(data)
 	if not p.kind then
 		doc.redo_stack = {}
 	end
-	edited(p.undo, p.kind)
+	edited(p.undo, p.kind, p.also)
 end)
 
 --
@@ -866,10 +873,14 @@ local function show_message(text)
 	redraw_messages()
 end
 
--- kind ([FP_NOTICES]): "error" (refused, failed), "warn" or nil
-function doc.notice(text, kind)
+-- kind ([FP_NOTICES]): "error" (refused, failed), "warn", "agent" (the
+-- user's agent's) or nil; with_edit: the toast's second line of the edit
+-- sent next (notices.lua)
+function doc.notice(text, kind, with_edit)
 	log:info(text)
-	if not (doc.toast and doc.toast(text, kind)) then
+	if with_edit then
+		doc.also = {text, kind or "info"}
+	elseif not (doc.toast and doc.toast(text, kind)) then
 		show_message(text)
 	end
 	-- The chat console's too ([CHAT_CONSOLE]), which the pause menu opens
@@ -1849,9 +1860,7 @@ end)
 -- the editor waits under the plans page, which fp:plans brings
 buildat.sub_packet("fp:closed", function(data)
 	local why = cereal.binary_input(data, TEXT).text
-	if doc.privs.edit then
-		said_edits()
-	end
+	local made = doc.privs.edit and doc.edit_count()
 	doc.in_plan = false
 	doc.joined_once = false
 	doc.ents, doc.voxels, doc.voxel_version = {}, {}, {}
@@ -1859,6 +1868,10 @@ buildat.sub_packet("fp:closed", function(data)
 	doc.ghost_info, doc.ghost = "", nil
 	doc.undo_stack, doc.redo_stack = {}, {}
 	doc.suspend_editor()
+	-- (the editor suspended first: among the chat's lines, over the plans page)
+	if made then
+		said_edits(made)
+	end
 	if why ~= "" then
 		doc.notice(why)
 	end

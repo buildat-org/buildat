@@ -47,14 +47,16 @@ end
 
 -- What the document says, derived again after each change to it
 local gen, hooked, derived, derived_gen = 0, nil, nil, -1
-local seen_now
+-- (stale: the warnings seen before the user's next edit to be looked at
+-- again, as another's change came, [FP_NOTICES])
+local stale = true
 local function hook()
 	local d = doc()
 	if hooked ~= d then
 		hooked = d
 		table.insert(d.listeners, 1, function()
 			gen = gen + 1
-			seen_now()
+			stale = stale or not d.own_change
 		end)
 		gen = gen + 1
 	end
@@ -119,32 +121,40 @@ function E.elec_shown_warnings()
 	end
 	return shown_list
 end
--- **The warnings an edit of the user's brought** (its toast's): those not
--- there before it, nor hidden. seen: the warnings after each change, made
--- again at another's (the listener) and at the user's edit (here), not at
--- the user's own change, before its edit is told (init.lua's own_change)
--- simplified: the first edit after the view was loaded tells none
+-- **The warnings the user's edits brought** (their toast's, notices.lua):
+-- those not there before them, nor hidden. seen: the warnings before the
+-- user's next edit, looked at as it is sent (doc.before_send) when
+-- another's change came since (stale), and after the user's edits are all
+-- back (here, from notices.lua's tick); none derived for a plan without
+-- boxes
+-- simplified: another's change while an edit of the user's is in flight
+-- makes that edit tell none (whose the new warnings are is not known)
 local seen
-seen_now = function()
-	local d = doc()
-	if d.own_change then
-		return
+local function warn_keys()
+	local t = {}
+	for _, wn in ipairs(E.elec_derived().warnings) do
+		t[warn_key(wn)] = true
 	end
-	seen = {}
-	if #d.of_type("ebox") > 0 then
-		for _, wn in ipairs(E.elec_derived().warnings) do
-			seen[warn_key(wn)] = true
-		end
+	return t
+end
+local function seen_now()
+	local d = hook()
+	stale = false
+	seen = #d.of_type("ebox") > 0 and warn_keys() or {}
+end
+function E.elec_before_send()
+	if stale and not next(hook().pending) then
+		seen_now()
 	end
 end
 function E.elec_new_warnings()
-	local before = seen
-	hook()
+	local d, before = hook(), not stale and seen
 	local out = {}
-	for _, wn in ipairs(before and #doc().of_type("ebox") > 0 and
-			E.elec_shown_warnings() or {}) do
-		if not before[warn_key(wn)] then
-			out[#out + 1] = wn
+	if before and #d.of_type("ebox") > 0 then
+		for _, wn in ipairs(E.elec_shown_warnings()) do
+			if not before[warn_key(wn)] then
+				out[#out + 1] = wn
+			end
 		end
 	end
 	seen_now()
@@ -1960,8 +1970,12 @@ function E.elec_window()
 	local pane = panel.top(w) ~= w
 	local top = panel.row(w)
 	local warnings = E.elec_derived().warnings
+	-- (counted as the toasts' count, those not hidden by Not now)
+	local shown = #E.elec_shown_warnings()
+	local hid = #warnings - shown
 	for _, p in ipairs({{"Circuits", "circuits"}, {"To buy", "buy"}, {"Signals", "signals"},
-			{"Warnings" .. (#warnings > 0 and " (" .. #warnings .. ")" or ""), "warnings"}}) do
+			{"Warnings" .. (#warnings > 0 and " (" .. shown .. (hid > 0 and ", " ..
+			hid .. " hidden" or "") .. ")" or ""), "warnings"}}) do
 		panel.keep(function() return panel.button(top, p[1], function()
 			S.elec.page = p[2]
 			refresh_panels()

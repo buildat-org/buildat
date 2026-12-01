@@ -2656,7 +2656,7 @@ do
 		end
 		if faceless > 0 then
 			doc.notice(faceless .. " walls were selected with a box, not by a face: "
-					.. "click a wall's face to paint it", "warn")
+					.. "click a wall's face to paint it", "warn", #ops > 0)
 		end
 		if #ops > 0 then
 			send(ops)
@@ -4665,11 +4665,14 @@ load("shell.lua")({S = S, E = E, M = M, magic = magic, log = log,
 		return {tools = toolbar, props = props, palette = palette_win,
 			layouts = place.win, dialog = picker_win, circuits = E.elec_win}
 	end})
--- [FP_NOTICES] The toasts: M.notices
+-- [FP_NOTICES] The toasts: M.notices; a press on a panel's control is an
+-- action of the user's
 load("notices.lua")({S = S, E = E, M = M, magic = magic, log = log,
 	panel = panel, wins = function()
-		return {tools = toolbar, layouts = place.win, circuits = E.elec_win}
+		return {tools = toolbar, palette = palette_win, props = props,
+			layouts = place.win, circuits = E.elec_win}
 	end})
+panel.used = M.notices.action
 -- (and its field entry mode: M.fe)
 load("field_entry.lua")({S = S, E = E, M = M, magic = magic, log = log,
 	panel = panel, wins = function()
@@ -7573,6 +7576,7 @@ function M.suspend()
 	S.layout, S.layouts_open = nil, false
 	place.build_window()
 	E.elec_suspend()
+	M.notices.clear()
 	for _, n in ipairs(SCENE_PARTS) do
 		n.enabled = false
 	end
@@ -7738,6 +7742,7 @@ function M.save_viewport()
 	end
 	local walk = S.view == "walk"
 	local name = "Viewport " .. (n + 1)
+	doc.say = "Saved as " .. name
 	local function mm(m)
 		return math.floor(m * 1000 + 0.5)
 	end
@@ -7748,7 +7753,6 @@ function M.save_viewport()
 			fov = math.floor((walk and S.walk_fov or 60) + 0.5),
 			day = M.plan_day(), minute = math.floor(M.plan_minute()) % 1440,
 			recall = 1}, strs = {name = name}}}})
-	doc.notice("Saved as " .. name)
 end
 
 function M.hide_ui()
@@ -8179,13 +8183,15 @@ function M.start(d)
 	-- [FP_TOUCH_EDIT] Each edit, undo and redo of the user's a toast
 	-- ([FP_NOTICES]), with the electrical warnings it brought
 	doc.describe = M.edit_text
-	doc.on_edit = function(entry, kind)
+	doc.on_edit = function(entry, kind, also)
 		local t = entry.said or M.edit_text(entry)
 		t = kind == "undo" and "Undone: " .. t or kind == "redo" and "Redone: " .. t or t
 		log:info("fp edit line: " .. t)
-		M.notices.edit(t, kind ~= "undo", entry.merge, E.elec_new_warnings())
+		local undid = kind == "undo"
+		M.notices.edit(t, not undid and entry or nil, not undid and entry.merge or nil, also)
 	end
 	doc.toast = M.notices.notice
+	doc.before_send = E.elec_before_send
 	doc.on_round_trip = function(ms)
 		if M.probe_what then
 			M.probe_add("rtt", ms)

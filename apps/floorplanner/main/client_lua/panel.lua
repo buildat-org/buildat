@@ -8,6 +8,17 @@ local magic = require("buildat/extension/urho3d")
 local ui_utils = require("buildat/extension/ui_utils")
 local M = {}
 
+-- A control's press (Released) or entry (TextFinished): M.used(e) first,
+-- when set (an action of the user's: notices.lua's, [FP_NOTICES])
+local function on_use(e, event, f)
+	magic.SubscribeToEvent(e, event, function(...)
+		if M.used then
+			M.used(e)
+		end
+		return f(...)
+	end)
+end
+
 -- **The editor's text size** ([KIT_EDITOR_FONT]): the client's preference
 -- floorplanner_font, a percent (default 80), set in the game settings;
 -- every window and text the editor puts on the screen is drawn at it,
@@ -163,7 +174,7 @@ function M.button(parent, text, on_click, down, min_width)
 		t:SetColor(magic.Color(1.0, 0.85, 0.3))
 		b.selected = true
 	end
-	magic.SubscribeToEvent(b, "Released", function()
+	on_use(b, "Released", function()
 		on_click()
 	end)
 	if M.view_only then
@@ -247,7 +258,7 @@ function M.check(parent, text, checked, on_click)
 	t:SetStyleAuto()
 	t:SetText(text)
 	t.verticalAlignment = magic.VA_CENTER
-	magic.SubscribeToEvent(b, "Released", function()
+	on_use(b, "Released", function()
 		on_click()
 	end)
 	return b
@@ -361,7 +372,7 @@ function M.field(parent, label, value, on_finish, width, keep, step)
 			end
 		end)
 	end
-	magic.SubscribeToEvent(e, "TextFinished", function()
+	on_use(e, "TextFinished", function()
 		done = e:GetText()
 		on_finish(done)
 		-- Unless on_finish moved it on, to the next field of a form
@@ -393,7 +404,7 @@ function M.preview_button(parent, texture, rect, text, on_click, down)
 		t:SetColor(magic.Color(1.0, 0.85, 0.3))
 		b.selected = true
 	end
-	magic.SubscribeToEvent(b, "Released", function() on_click() end)
+	on_use(b, "Released", function() on_click() end)
 	return b
 end
 
@@ -421,7 +432,7 @@ function M.swatch_row(parent, rgb, text, on_click, down, text_color)
 	if down then
 		b.selected = true
 	end
-	magic.SubscribeToEvent(b, "Released", function()
+	on_use(b, "Released", function()
 		on_click()
 	end)
 	return b
@@ -512,7 +523,7 @@ function M.chip(parent, rgb, size, on_click, on_hover, text)
 	face:SetFixedSize(size, size)
 	face.color = to_color(rgb)
 	b.enabled = not M.view_only
-	magic.SubscribeToEvent(b, "Released", function() on_click() end)
+	on_use(b, "Released", function() on_click() end)
 	if on_hover then
 		magic.SubscribeToEvent(b, "HoverBegin", function() on_hover(text) end)
 	end
@@ -640,7 +651,7 @@ function M.color_sheet(parent, cols, o)
 		end
 	end
 	sheet = {button = b, cols = cols, w = w, h = h, say = o.say}
-	magic.SubscribeToEvent(b, "Released", function()
+	on_use(b, "Released", function()
 		local n = sheet and sheet_entry()
 		if n then
 			o.on_pick(n.rgb)
@@ -677,7 +688,7 @@ function M.color_picker(o)
 	face.texture = wheel()
 	face.color = magic.Color(v, v, v)
 	face.blendMode = magic.BLEND_ALPHA
-	magic.SubscribeToEvent(disk, "Released", function()
+	on_use(disk, "Released", function()
 		-- By the disk as drawn: the editor's text size scales it
 		local at, size = disk.screenPosition, disk.size
 		local cx, cy = (size.x - 1) / 2, (size.y - 1) / 2
@@ -712,7 +723,7 @@ function M.color_picker(o)
 	hex.textSelectable = true
 	hex.textCopyable = true
 	hex:SetText(string.format("%06x", o.rgb))
-	magic.SubscribeToEvent(hex, "TextFinished", function()
+	on_use(hex, "TextFinished", function()
 		local t = hex:GetText():gsub("^#", "")
 		local x = #t == 6 and tonumber(t, 16)
 		magic.ui:SetFocusElement(nil)

@@ -435,7 +435,7 @@ buildat.sub_packet("fp:show", function(data)
 	end
 	S.dirty = true
 	E.refresh_panels()
-	d.notice(type(q.text) == "string" and q.text or "Your agent")
+	d.notice(type(q.text) == "string" and q.text or "Your agent", "agent")
 end)
 end
 -- vim: set noet ts=4 sw=4:
