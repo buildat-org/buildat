@@ -88,6 +88,10 @@ for i in $(seq -w 1 21); do names="$names p$i"; done
 	echo quit
 } > "$out/make.cmds"
 client a make.log "$out/make.cmds"
+# (the waits above are on the snapshot, which carries no name)
+for n in $names; do
+	[ -n "$(lines make.log "Entered the plan $n\$")" ] || fail "$n not entered (make.log)"
+done
 echo "ok: 30 plans made"
 
 kill -INT $spid; wait $spid 2>/dev/null
