@@ -1,0 +1,508 @@
+-- Buildat: apps/floorplanner/main/client_lua/tool_profile.lua
+-- http://www.apache.org/licenses/LICENSE-2.0
+-- Copyright 2026 Perttu Ahola <celeron55@gmail.com>
+--
+-- **[FP_PROFILE] Profiles**: an outline (a definition's lists.pts, x, y
+-- pairs in its own frame, y up from its instance's origin) extruded d
+-- along its z, placed as a box is. Here: its points, extent, mesh and
+-- plan outline for rebuild.lua, its lines in the properties panel, and
+-- the outline's tool, used on its own ([FP_VOXEL_ALONE]'s view), unturned
+-- and facing the camera: a point dragged moves it (the grid; Ctrl free),
+-- an edge clicked takes a point there, a point right clicked goes; a click
+-- off it draws a new outline from there, each point at the angle step and
+-- the grid from the last, or a typed length and Enter, closed on the
+-- first point or by Enter. Every change is one set of the definition.
+-- simplified: the mesh follows on the server's answer, the drag's outline
+-- drawn over it until then; no touch way to take a point away
+return function(E)
+local S, M, geom, magic, W = E.S, E.M, E.geom, E.magic, E.W
+local panel, send, refresh_panels, grid_step = E.panel, E.send, E.refresh_panels, E.grid_step
+local world_label, mm_text, debug, log = E.world_label, E.mm_text, E.debug, E.log
+local KIND = E.KIND
+
+E.profile_nodes = {}
+
+-- A definition's outline: {{x, y}, ...} in mm
+function E.profile_points(def)
+	local e = E.doc.ents[def]
+	local v = e and e.lists.pts or {}
+	local pts = {}
+	for k = 1, #v - 1, 2 do
+		pts[#pts + 1] = {v[k], v[k + 1]}
+	end
+	return pts
+end
+
+-- Its x0, y0, x1, y1
+function E.profile_extent(def)
+	local pts = E.profile_points(def)
+	if #pts == 0 then
+		return 0, 0, 1, 1
+	end
+	local x0, y0, x1, y1 = pts[1][1], pts[1][2], pts[1][1], pts[1][2]
+	for _, p in ipairs(pts) do
+		x0, y0 = math.min(x0, p[1]), math.min(y0, p[2])
+		x1, y1 = math.max(x1, p[1]), math.max(y1, p[2])
+	end
+	return x0, y0, x1, y1
+end
+
+-- The outline extruded from -d/2 to d/2 along z, about the node's origin
+function E.profile_mesh(g, pts, d, col, tint)
+	if #pts < 3 then
+		return
+	end
+	local hz = W(d) / 2
+	local function v(p, z)
+		return E.V3(W(p[1]), W(p[2]), z)
+	end
+	for _, t in ipairs(geom.triangulate(pts)) do
+		for _, s in ipairs({1, -1}) do
+			E.tri(g, v(pts[t[1]], s * hz), v(pts[t[2]], s * hz), v(pts[t[3]], s * hz),
+					E.V3(0, 0, s), col, tint)
+		end
+	end
+	local out = geom.is_ccw(pts) and 1 or -1
+	for i = 1, #pts do
+		local p, q = pts[i], pts[i % #pts + 1]
+		local dx, dy = q[1] - p[1], q[2] - p[2]
+		local l = geom.len(dx, dy)
+		if l > 0.01 then
+			-- Outward of a counter-clockwise outline is to the right
+			local n = E.V3(out * dy / l, -out * dx / l, 0)
+			E.tri(g, v(p, -hz), v(q, -hz), v(q, hz), n, col, tint)
+			E.tri(g, v(p, -hz), v(q, hz), v(p, hz), n, col, tint)
+		end
+	end
+end
+
+-- The outline in the plan when it lies flat (a pitch of 90 or 270), else
+-- nil
+function E.profile_plan(it, pts)
+	if it.pitch % 180 ~= 90 or #pts < 3 then
+		return nil
+	end
+	local out = {}
+	for k, p in ipairs(pts) do
+		local x, _, z = geom.rot(p[1], p[2], 0, it.pitch, it.yaw, it.roll)
+		out[k] = {it.ox + x, it.oz + z}
+	end
+	return out
+end
+
+--
+-- The outline's tool
+--
+local P = {typed = ""}
+
+-- The profile edited: its instance's id, inst_data and definition
+local function target()
+	local id = S.alone and S.alone.tool == "profile" and S.alone.id
+	local it = id and E.inst_data[id]
+	local e = id and E.doc.ents[id]
+	if not (it and it.profile and e and E.doc.ents[e.ints.def]) then
+		return nil
+	end
+	return id, it, E.doc.ents[e.ints.def]
+end
+
+-- Its face toward the camera, local z in mm
+local function face(it, def)
+	return (S.pos.z * 1000 < it.oz and -1 or 1) * def.ints.d / 2
+end
+
+local function world(it, def, x, y)
+	return magic.Vector3(W(it.ox + x), W(it.oy + y), W(it.oz + face(it, def)))
+end
+
+-- Where the pointer is on that face, in the outline's mm; nil off it
+local function cursor_local(it, def)
+	local o, r = E.cursor_ray()
+	if math.abs(r.z) < 1e-9 then
+		return nil
+	end
+	local t = (W(it.oz + face(it, def)) - o.z) / r.z
+	if t <= 0 then
+		return nil
+	end
+	return (o.x + r.x * t) * 1000 - it.ox, (o.y + r.y * t) * 1000 - it.oy
+end
+
+local function screen(it, def, x, y)
+	local p = E.cam3d:WorldToScreenPoint(world(it, def, x, y))
+	local w, h = E.screen_size()
+	return p.x * w, p.y * h
+end
+
+local function round(v)
+	return math.floor(v + 0.5)
+end
+
+-- What the pointer is on (or the window's px, py): {point = k}, {edge = k,
+-- x, y} (the point on it), or nil
+local function hover(it, def, pts, px, py)
+	local mx, my = E.world_xy(px or S.mx, py or S.my)
+	local scr, best, bd = {}, nil, M.px(10)
+	for k, p in ipairs(pts) do
+		scr[k] = {screen(it, def, p[1], p[2])}
+		local d = geom.len(scr[k][1] - mx, scr[k][2] - my)
+		if d <= bd then
+			best, bd = {point = k}, d
+		end
+	end
+	if best then
+		return best
+	end
+	bd = M.px(8)
+	for k = 1, #pts do
+		local a, b = scr[k], scr[k % #pts + 1]
+		local _, _, t, d = geom.nearest_on_segment(mx, my, a[1], a[2], b[1], b[2])
+		if d <= bd and t > 0.01 and t < 0.99 then
+			local p, q = pts[k], pts[k % #pts + 1]
+			best, bd = {edge = k, x = round(p[1] + (q[1] - p[1]) * t),
+					y = round(p[2] + (q[2] - p[2]) * t)}, d
+		end
+	end
+	return best
+end
+
+-- The pointer's point on the grid, Ctrl free
+local function on_grid(it, def)
+	local x, y = cursor_local(it, def)
+	if not x then
+		return nil
+	end
+	if S.ctrl then
+		return round(x), round(y)
+	end
+	return geom.snap(x, grid_step()), geom.snap(y, grid_step())
+end
+
+-- The next point drawn from the last: the angle step and the grid's
+-- lengths, as the wall tool's; Ctrl free
+local function next_point(it, def)
+	local last = P.draw[#P.draw]
+	local x, y = cursor_local(it, def)
+	if not x then
+		return nil
+	end
+	if S.ctrl then
+		return round(x), round(y)
+	end
+	local ex, ey = geom.snap_direction(last[1], last[2], x, y,
+			E.ANGLE_STEPS[S.angle] or nil, grid_step())
+	return round(ex), round(ey)
+end
+
+-- Whether the pointer closes the outline being drawn: on its first point
+local function closes(it, def)
+	if #P.draw < 3 then
+		return false
+	end
+	local sx, sy = screen(it, def, P.draw[1][1], P.draw[1][2])
+	local mx, my = E.world_xy(S.mx, S.my)
+	return geom.len(sx - mx, sy - my) <= M.px(10)
+end
+
+local function send_points(def, pts, what)
+	local flat = {}
+	for _, p in ipairs(pts) do
+		flat[#flat + 1] = round(p[1])
+		flat[#flat + 1] = round(p[2])
+	end
+	log:info("profile: " .. what .. ", " .. #pts .. " points: " ..
+			table.concat(flat, " "))
+	send({{op = "set", ent = {id = def.id, lists = {pts = flat}}}})
+end
+
+local function add_drawn(x, y)
+	local last = P.draw[#P.draw]
+	if x and not (last and last[1] == x and last[2] == y) then
+		P.draw[#P.draw + 1] = {x, y}
+	end
+end
+
+local function finish_drawing(def)
+	local pts = P.draw
+	P.draw, P.typed = nil, ""
+	send_points(def, pts, "drawn")
+end
+
+E.tools.profile = {
+	label = "Outline",
+	clear = function()
+		P = {typed = ""}
+	end,
+	press = function()
+		local _, it, def = target()
+		if not it then
+			return
+		end
+		if P.draw then
+			if closes(it, def) then
+				finish_drawing(def)
+			else
+				add_drawn(next_point(it, def))
+			end
+			return
+		end
+		local pts = E.profile_points(def.id)
+		local h = hover(it, def, pts)
+		if h and h.edge then
+			table.insert(pts, h.edge + 1, {h.x, h.y})
+			send_points(def, pts, "a point added")
+		elseif not h then
+			local x, y = on_grid(it, def)
+			if x then
+				P.draw, P.typed = {}, ""
+				add_drawn(x, y)
+				log:info("profile: drawing from " .. x .. " " .. y)
+			end
+		end
+	end,
+	-- A point pressed on is dragged
+	drag = function()
+		local _, it, def = target()
+		if not it or P.draw then
+			return nil
+		end
+		local pts = E.profile_points(def.id)
+		local h = hover(it, def, pts, S.press.mx, S.press.my)
+		if not (h and h.point) then
+			-- Off the points a drag does nothing
+			return {kind = "profile_none", update = function() end,
+					finish = function() end}
+		end
+		return {kind = "profile", k = h.point, x = pts[h.point][1],
+				y = pts[h.point][2], update = function(d)
+			local _, it2, def2 = target()
+			local x, y
+			if it2 then
+				x, y = on_grid(it2, def2)
+			end
+			if x then
+				d.x, d.y = x, y
+			end
+		end, finish = function(d)
+			local _, _, def2 = target()
+			if def2 then
+				local p2 = E.profile_points(def2.id)
+				if p2[d.k] then
+					p2[d.k] = {d.x, d.y}
+					send_points(def2, p2, "a point moved")
+				end
+			end
+		end}
+	end,
+	-- A point taken away; while drawing, the last one drawn
+	right_click = function()
+		local _, it, def = target()
+		if not it then
+			return
+		end
+		if P.draw then
+			table.remove(P.draw)
+			P.draw = #P.draw > 0 and P.draw or nil
+			return
+		end
+		local pts = E.profile_points(def.id)
+		local h = hover(it, def, pts)
+		if h and h.point and #pts > 3 then
+			table.remove(pts, h.point)
+			send_points(def, pts, "a point taken away")
+		elseif h and h.point then
+			E.doc.notice("An outline has 3 points at least")
+		end
+	end,
+	-- While drawing, a length typed: Enter puts the next point that far,
+	-- the way the pointer gives; Enter alone closes it
+	key = function(key)
+		local _, it, def = target()
+		if not (it and P.draw) then
+			return false
+		end
+		if key >= magic.KEY_0 and key <= magic.KEY_9 then
+			P.typed = P.typed .. tostring(key - magic.KEY_0)
+		elseif key == magic.KEY_BACKSPACE then
+			P.typed = P.typed:sub(1, -2)
+		elseif key == magic.KEY_RETURN or key == magic.KEY_KP_ENTER then
+			local v = tonumber(P.typed)
+			P.typed = ""
+			if not v and #P.draw >= 3 then
+				finish_drawing(def)
+			elseif v and v > 0 then
+				local last = P.draw[#P.draw]
+				local x, y = next_point(it, def)
+				local l = x and geom.len(x - last[1], y - last[2]) or 0
+				if l > 0 then
+					add_drawn(round(last[1] + (x - last[1]) / l * v),
+							round(last[2] + (y - last[2]) / l * v))
+				end
+			end
+		else
+			return false
+		end
+		return true
+	end,
+	escape = function()
+		if P.draw then
+			P.draw, P.typed = nil, ""
+			return true
+		end
+		return false
+	end,
+	guide = function(g)
+		local _, it, def = target()
+		if not it or S.orbit then
+			return
+		end
+		local angle = E.ANGLE_STEPS[S.angle]
+		local snap = angle and "the grid, " .. angle .. " deg" or "the grid"
+		if P.draw then
+			local last = P.draw[#P.draw]
+			local x, y = next_point(it, def)
+			if closes(it, def) then
+				g.left = "close the outline"
+			elseif x then
+				g.left = "a point here, " .. mm_text(geom.len(x - last[1],
+						y - last[2])) .. " on"
+			end
+			g.right = "click: take the last point back"
+			g.note = P.typed ~= "" and "Length: " .. P.typed .. " mm (Enter)" or
+					"Type a length and press Enter; Enter alone closes it; " ..
+					"Ctrl: free, else " .. snap .. "; Esc: give it up"
+			return
+		end
+		local h = hover(it, def, E.profile_points(def.id))
+		if h and h.point then
+			g.left = "drag: move this point (Ctrl: off the grid)"
+			g.right = "click: take this point away"
+		elseif h and h.edge then
+			g.left = "a point here"
+		else
+			g.left = "draw a new outline from here"
+		end
+		g.note = "Esc: done"
+	end,
+	-- The outline on its face, its points, its edges' lengths and the grid
+	-- round it; the one being drawn or dragged as it would be
+	overlay = function()
+		local _, it, def = target()
+		if not it then
+			return
+		end
+		local pts = E.profile_points(def.id)
+		local d = S.drag and S.drag.kind == "profile" and S.drag
+		if d and pts[d.k] then
+			pts[d.k] = {d.x, d.y}
+		end
+		local x0, y0, x1, y1 = E.profile_extent(def.id)
+		local g = grid_step()
+		local fine = magic.Color(0.55, 0.6, 0.7, 0.5)
+		if (x1 - x0) / g + (y1 - y0) / g < 200 then
+			local gx0, gx1 = geom.snap(x0, g) - 2 * g, geom.snap(x1, g) + 2 * g
+			local gy0, gy1 = geom.snap(y0, g) - 2 * g, geom.snap(y1, g) + 2 * g
+			for x = gx0, gx1, g do
+				debug:AddLine(world(it, def, x, gy0), world(it, def, x, gy1), fine, false)
+			end
+			for y = gy0, gy1, g do
+				debug:AddLine(world(it, def, gx0, y), world(it, def, gx1, y), fine, false)
+			end
+		end
+		local line = magic.Color(1.0, 0.6, 0.1)
+		local function cross(p, col)
+			-- Some 5 pixels
+			local s = (S.alone.dist or 1) * 6
+			debug:AddLine(world(it, def, p[1] - s, p[2] - s),
+					world(it, def, p[1] + s, p[2] + s), col, false)
+			debug:AddLine(world(it, def, p[1] - s, p[2] + s),
+					world(it, def, p[1] + s, p[2] - s), col, false)
+		end
+		local function edges(list, closed, col)
+			for k = 1, closed and #list or #list - 1 do
+				local p, q = list[k], list[k % #list + 1]
+				debug:AddLine(world(it, def, p[1], p[2]), world(it, def, q[1], q[2]),
+						col, false)
+				local m = world(it, def, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2)
+				world_label(m.x * 1000, m.y * 1000, m.z * 1000,
+						mm_text(geom.len(q[1] - p[1], q[2] - p[2])))
+			end
+			for _, p in ipairs(list) do
+				cross(p, col)
+			end
+		end
+		if P.draw then
+			local list = {}
+			for k, p in ipairs(P.draw) do
+				list[k] = p
+			end
+			local x, y = next_point(it, def)
+			if x and not closes(it, def) then
+				list[#list + 1] = {x, y}
+			end
+			edges(pts, true, fine)
+			edges(list, closes(it, def), magic.Color(0.2, 1, 0.3))
+		else
+			edges(pts, true, line)
+		end
+	end,
+}
+
+-- The profile's lines in its properties panel: its size, and the way in
+-- to its outline or out of it
+function M.profile_props(props, id)
+	local def = E.doc.ents[E.doc.ents[id].ints.def]
+	panel.label(props, string.format("Outline %d x %d mm, %d points",
+			def.ints.w, def.ints.h, math.floor(#def.lists.pts / 2)))
+	if S.tool == "profile" then
+		panel.label(props, "Drag a point; click an edge: a point there;")
+		panel.label(props, "right click a point: take it away; click")
+		panel.label(props, "off it: a new outline, lengths typed + Enter")
+		panel.button(props, "Done (Esc)", function() M.leave_alone() end)
+	elseif E.doc.can("edit") then
+		panel.button(props, "Edit outline", function() M.edit_profile(id) end)
+	end
+end
+
+function M.edit_profile(id)
+	E.set_tool("profile")
+	M.enter_alone(id)
+	if S.alone then
+		-- Facing its outline
+		S.yaw, S.pitch = 0, 0
+	end
+	refresh_panels()
+end
+
+-- For a check: "event fp_profile", the selected profile's outline, the
+-- tool's state, and each point's place on the screen (x,y pixels) and
+-- the last drawn one's
+magic.SubscribeToEvent("command_seq:fp_profile", function()
+	local e = E.doc.ents[S.primary or 0]
+	local def = e and e.type == "instance" and E.doc.ents[e.ints.def]
+	if not def or def.ints.kind ~= KIND.profile then
+		log:info("fp_profile: none")
+		return
+	end
+	local _, it = target()
+	local scr = {}
+	if it then
+		for _, p in ipairs(E.profile_points(def.id)) do
+			local sx, sy = screen(it, def, p[1], p[2])
+			scr[#scr + 1] = round(sx) .. "," .. round(sy)
+		end
+	end
+	local last = "-"
+	if it and P.draw then
+		local p = P.draw[#P.draw]
+		local sx, sy = screen(it, def, p[1], p[2])
+		last = round(sx) .. "," .. round(sy)
+	end
+	log:info(string.format("fp_profile: %d def %d pts %s; w %d h %d d %d; tool %s; "
+			.. "%s; drawn %d; last %s; screen %s", e.id, def.id,
+			table.concat(def.lists.pts, " "), def.ints.w, def.ints.h, def.ints.d,
+			tostring(S.tool), S.alone and "alone" or "plan",
+			P.draw and #P.draw or 0, last, table.concat(scr, " ")))
+end)
+end
+-- vim: set noet ts=4 sw=4:

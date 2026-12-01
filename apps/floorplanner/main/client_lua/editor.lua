@@ -52,11 +52,11 @@ local JUSTIFY_CHOICES = {{"centered", 0}, {"left", 1}, {"right", 2},
 -- What a definition is, as main.cpp's DefKind
 -- (5 was the Switch, retired: switch boxes, [FP_LIGHTS_ELEC])
 local KIND = {box = 0, voxel = 1, opening = 2, door = 3, window = 4,
-	stairs = 6}
+	stairs = 6, profile = 7}
 -- A door's or a window's parts, by the field each keeps its material in
 local DOOR_PARTS = {mat = true, mat_leaf = true, mat_glass = true}
 local KIND_NAMES = {[0] = "Box", [2] = "Opening", [3] = "Door",
-	[4] = "Window", [6] = "Stairs"}
+	[4] = "Window", [6] = "Stairs", [7] = "Profile"}
 -- A new opening, door and window
 local HOSTED = {
 	[2] = {w = 900, h = 2100, sill = 0},
@@ -1813,6 +1813,14 @@ do
 			ints.kind, ints.h, ints.steps = KIND.stairs, h, n
 			ints.d = d or n * st.tread
 		end
+		local lists
+		if S.shape == "profile" then
+			-- [FP_PROFILE] A new one is a rectangle standing on its origin
+			local a = math.floor(w / 2 + 0.5)
+			local b = math.floor(w + 0.5) - a
+			ints.kind = KIND.profile
+			lists = {pts = {-a, 0, b, 0, b, S.box.h, -a, S.box.h}}
+		end
 		local ops = {}
 		local align, offset = S.box.align, S.box.offset
 		if S.shape == "lamp" then
@@ -1821,7 +1829,7 @@ do
 			return
 		end
 		ops[#ops + 1] = {op = "create", ent = {id = def, type = "definition",
-				ints = ints}}
+				ints = ints, lists = lists}}
 		ops[#ops + 1] = {op = "create", ent = {id = inst, type = "instance",
 				ints = {def = def, x = math.floor(x + 0.5),
 				z = math.floor(z + 0.5), align = align, offset = offset}}}
@@ -2105,7 +2113,8 @@ do
 					local def = doc.placeholder()
 					ops[#ops + 1] = {op = "create", ent = {id = def,
 							type = "definition", ints = copy_fields(
-							doc.ents[i.def].ints)}}
+							doc.ents[i.def].ints), lists = {pts = copy_fields(
+							doc.ents[i.def].lists.pts or {})}}}
 					voxel_copies[#voxel_copies + 1] = {to = def, from = i.def}
 					i.def = def
 				end
@@ -2197,7 +2206,7 @@ do
 	end
 	function M.clip_copy()
 		local c = {plan = doc.plan_name, mats = {}, nodes = {}, walls = {},
-				defs = {}, voxels = {}, insts = {}, rooms = {}}
+				defs = {}, pts = {}, voxels = {}, insts = {}, rooms = {}}
 		local function mats_of(ints)
 			for k, v in pairs(ints) do
 				local p = k:match("^mat") and doc.ents[v]
@@ -2211,6 +2220,7 @@ do
 			c.insts[e.id] = copy_fields(e.ints)
 			if not c.defs[d] then
 				c.defs[d] = copy_fields(doc.ents[d].ints)
+				c.pts[d] = copy_fields(doc.ents[d].lists.pts or {})
 				mats_of(c.defs[d])
 				c.voxels[d] = copy_fields(doc.voxels[d] or {})
 				for _, m in pairs(c.voxels[d]) do
@@ -2323,7 +2333,7 @@ do
 			create(old, "wall", i)
 		end
 		for old, d in pairs(c.defs) do
-			create(old, "definition", mapped(d))
+			create(old, "definition", mapped(d), nil, {pts = c.pts[old]})
 		end
 		for old, v in pairs(c.insts) do
 			local i = mapped(v)
@@ -2383,7 +2393,8 @@ do
 		local def = doc.placeholder()
 		send({
 			{op = "create", ent = {id = def, type = "definition",
-					ints = copy_fields(doc.ents[i.def].ints)}},
+					ints = copy_fields(doc.ents[i.def].ints),
+					lists = {pts = copy_fields(doc.ents[i.def].lists.pts or {})}}},
 			{op = "set", ent = {id = id, ints = {def = def}}},
 		}, function(err)
 			if err == "" then
@@ -2785,7 +2796,8 @@ function M.enter_alone(id)
 	if S.alone or not E.inst_data[id] then
 		return
 	end
-	S.alone = {id = id, prev = {view = S.view, yaw = S.yaw, pitch = S.pitch,
+	-- (tool: the voxel tool's, or a profile's outline's, [FP_PROFILE])
+	S.alone = {id = id, tool = S.tool, prev = {view = S.view, yaw = S.yaw, pitch = S.pitch,
 			pos = {x = S.pos.x, y = S.pos.y, z = S.pos.z}}}
 	if S.view ~= "3d" then
 		set_view("3d")
@@ -2810,6 +2822,10 @@ function M.leave_alone()
 	S.pos, S.yaw, S.pitch = a.prev.pos, a.prev.yaw, a.prev.pitch
 	S.daylight_key = nil
 	S.dirty = true
+	-- [FP_PROFILE] The outline's tool is only on its own
+	if S.tool == "profile" then
+		E.set_tool("select")
+	end
 	refresh_panels()
 	log:info("voxel alone: left")
 end
@@ -2830,8 +2846,8 @@ function M.apply_alone()
 			n:SetDeepEnabled(false)
 		end
 	end
-	local m = E.voxel_meshes[a.id]
-	if m then
+	local m = E.voxel_meshes[a.id] or {node = E.profile_nodes[a.id]}
+	if m.node then
 		m.node.enabled = true
 	end
 	if not a.dist then
@@ -3506,8 +3522,14 @@ local function build_props()
 		local links = instances_of(i.def)
 		heading(KIND_NAMES[p.kind] .. " " .. sel.id .. (links > 1 and
 				("   linked x" .. links) or ""))
-		int_field(i.def, "Width mm", "w", p.w)
-		if p.kind == KIND.stairs then
+		if p.kind == KIND.profile then
+			-- [FP_PROFILE] Its size is its outline's (tool_profile.lua)
+			M.profile_props(props, sel.id)
+		else
+			int_field(i.def, "Width mm", "w", p.w)
+		end
+		if p.kind == KIND.profile then
+		elseif p.kind == KIND.stairs then
 			-- **The height keeps the riser, and the steps follow** (user).
 			-- The riser is the one before the first height edit, kept while
 			-- these stairs stay selected, so that 10 mm at a time adds up
@@ -3761,14 +3783,16 @@ local function build_props()
 	elseif S.tool == "box" then
 		local stairs = S.shape == "stairs"
 		panel.dropdown(props, "Shape", {{"box", "box"}, {"stairs", "stairs"},
-				{"plafond lamp", "lamp"}}, S.shape or "box", function(v)
+				{"plafond lamp", "lamp"}, {"profile", "profile"}}, S.shape or "box",
+				function(v)
 			S.shape = v
 			refresh_panels()
 		end)
 		local lamp = S.shape == "lamp"
 		panel.label(props, lamp and "New lamps: click where one goes; on the ceiling, lit" or
-				stairs and "New stairs: click, or drag the footprint"
-				or "New boxes: drag the footprint")
+				stairs and "New stairs: click, or drag the footprint" or
+				S.shape == "profile" and "New profiles: drag the footprint; its " ..
+				"outline then by Edit outline" or "New boxes: drag the footprint")
 		if lamp then
 		elseif stairs then
 			local st = S.stairs
@@ -4784,6 +4808,12 @@ do
 
 	local function start_drag()
 		local t = S.press.target
+		-- A registered tool's own: {update(d), finish(d)}, or nil
+		local tl = E.tools[S.tool]
+		if tl and tl.drag then
+			S.drag = tl.drag()
+			return
+		end
 		-- **With something selected, the Object tool places nothing** (user,
 		-- 2026-10-01: a click to check what was just put in put in another):
 		-- a drag of the selected object moves it, as Select's does, and one
@@ -4958,6 +4988,9 @@ do
 	local function update_drag()
 		local d = S.drag
 		if d.kind == "box" then
+			return
+		elseif d.update then
+			d.update(d)
 			return
 		end
 		if d.kind == "elec" then
@@ -5147,6 +5180,8 @@ do
 				end
 			end
 			refresh_panels()
+		elseif d.finish then
+			d.finish(d)
 		elseif d.kind == "elec" then
 			E.elec_drag_end(d)
 		elseif d.kind == "footprint" then
@@ -5649,6 +5684,10 @@ do
 				magic.input:SetMouseMode(magic.MM_ABSOLUTE)
 				M.use_id(rc.use, rc.kind)
 				return
+			end
+			local tl = S.tool and E.tools[S.tool]
+			if rc.moved < 5 and tl and tl.right_click then
+				tl.right_click()
 			end
 			-- **A right click on what has no right click action clears the
 			-- selection** (user), and folds the palette: the view cleared
@@ -6333,6 +6372,8 @@ do
 		elseif S.place_copy then
 			S.place_copy = nil
 			S.dirty = true
+		elseif S.alone and tool_escape() then
+			-- the tool's own on its own ([FP_PROFILE]'s outline drawn)
 		elseif S.alone then
 			M.leave_alone()
 		elseif S.paused then
@@ -6373,6 +6414,11 @@ do
 		-- Alt with anything is the window manager's: Alt+Tab switches windows,
 		-- not views
 		if qualifiers % 8 >= 4 then
+			return
+		end
+		-- A registered tool's own keys first (true: taken)
+		local tl = S.tool and E.tools[S.tool]
+		if tl and tl.key and not ctrl and tl.key(key) then
 			return
 		end
 		if S.draw or S.corners then
@@ -6990,7 +7036,8 @@ do
 						S.shape == "stairs" and "put stairs here, " ..
 						S.stairs.w .. " mm wide, of " .. mat_text(cur) ..
 						"; drag: draw their footprint" or
-						"put a box here, " .. S.box.w .. " x " .. S.box.d ..
+						"put a " .. (S.shape == "profile" and "profile" or "box") ..
+						" here, " .. S.box.w .. " x " .. S.box.d ..
 						" mm, of " .. mat_text(cur) .. "; drag: draw its footprint"
 			end
 		elseif tool == "place_copy" then
@@ -7305,6 +7352,7 @@ E.m2, E.plan_symbol, E.draw_guide, E.mm_text = m2, plan_symbol, draw_guide, mm_t
 E.user_color, E.over_ui = user_color, over_ui
 local draw_overlay = load("overlay.lua")(E)
 load("tool_measure.lua")(E)
+load("tool_profile.lua")(E)
 load("tool_electrical.lua")(E)
 load("agent.lua")(E)
 
@@ -7821,7 +7869,7 @@ function M.update(dt)
 		S.walk.yaw, S.walk.pitch = S.yaw, S.pitch
 	end
 	-- [FP_VOXEL_ALONE] Out of it when the tool or the selection changes
-	if S.alone and (S.tool ~= "voxel" or S.primary ~= S.alone.id or
+	if S.alone and (S.tool ~= S.alone.tool or S.primary ~= S.alone.id or
 			not E.inst_data[S.alone.id]) then
 		M.leave_alone()
 	end

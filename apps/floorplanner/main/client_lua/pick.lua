@@ -468,7 +468,7 @@ function M.sel_category(kind, id)
 			return "stairs"
 		elseif k == KIND.voxel then
 			return "voxels"
-		elseif k and k ~= KIND.box then
+		elseif k and k ~= KIND.box and k ~= KIND.profile then
 			return "wall_items"
 		end
 		return is_lamp(id) and "lamps" or "objects"
