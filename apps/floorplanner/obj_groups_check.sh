@@ -85,7 +85,7 @@ C
 	echo "wait_log_any 5000 fp objgroup: ungrouped 1"
 	dump ungrouped
 	ctrl Z; dump regrouped
-	ctrl C; ctrl V; echo "wait_log 5000 Pasted:"; dump pasted
+	ctrl C; ctrl V; echo "wait_log_any 5000 Pasted:"; dump pasted
 	echo "quit"
 } > "$t/cmds"
 { start; dump reloaded; echo "quit"; } > "$t/cmds2"
