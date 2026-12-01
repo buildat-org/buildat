@@ -23,8 +23,8 @@ local function groups()
 	return doc().of_type("objgroup")
 end
 
--- The ids a click on target t selects: its group's members, or t alone
--- on a double click on it or with Alt held
+-- The ids a click on target t selects: its group's members Select's
+-- filter takes, or t alone on a double click on it or with Alt held
 local last_click
 function M.group_click(t)
 	local now = buildat.get_time_us()
@@ -39,14 +39,21 @@ function M.group_click(t)
 	for _, g in ipairs(groups()) do
 		for _, m in ipairs(g.lists.members) do
 			if m == t.id then
-				return g.lists.members
+				local ids = {}
+				for _, id in ipairs(g.lists.members) do
+					if id == t.id or M.sel_accept("instance", id) then
+						ids[#ids + 1] = id
+					end
+				end
+				return ids
 			end
 		end
 	end
 	return {t.id}
 end
 
--- Every group with a member in sel, whole in it (a box selection)
+-- Every group with a member in sel, whole in it (a box selection), but
+-- for the members Select's filter leaves out
 function M.group_whole(sel)
 	for _, g in ipairs(groups()) do
 		local any = false
@@ -54,7 +61,9 @@ function M.group_whole(sel)
 			any = any or sel[m] == "instance"
 		end
 		for _, m in ipairs(any and g.lists.members or {}) do
-			sel[m] = "instance"
+			if M.sel_accept("instance", m) then
+				sel[m] = "instance"
+			end
 		end
 	end
 end
@@ -305,6 +314,18 @@ magic.SubscribeToEvent("command_seq:fp_objgroup", function(_, ev)
 			S.primary = id
 		end
 		M.refresh_panels()
+	elseif cmd == "tofloor" then
+		-- The first group's first member set on another layout, alone
+		-- (import_rules_check.sh): "fp_objgroup tofloor: <the answer>"
+		local g = groups()[1]
+		local other
+		for _, l in ipairs(d.of_type("layout")) do
+			other = other or (l.id ~= d.ents[g.lists.members[1]].ints.layout and l.id)
+		end
+		E.send({{op = "set", ent = {id = g.lists.members[1], ints = {layout = other}}}},
+				function(err)
+			E.log:info("fp_objgroup tofloor: " .. err)
+		end)
 	elseif cmd == "dump" then
 		local sel = {}
 		for id in pairs(S.sel) do

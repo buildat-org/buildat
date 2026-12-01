@@ -49,8 +49,13 @@ function E.profile_extent(def)
 	return x0, y0, x1, y1
 end
 
--- The outline extruded from -d/2 to d/2 along z, about the node's origin
-function E.profile_mesh(g, pts, d, col, tint)
+-- A definition's outline's triangles, made once for all its instances:
+-- def id -> {key = its points as text, tris}
+local tris_of = {}
+
+-- The outline extruded from -d/2 to d/2 along z, about the node's origin;
+-- def, the definition's id, keeps its triangles for the next time
+function E.profile_mesh(g, pts, d, col, tint, def)
 	if #pts < 3 then
 		return
 	end
@@ -58,7 +63,19 @@ function E.profile_mesh(g, pts, d, col, tint)
 	local function v(p, z)
 		return E.V3(W(p[1]), W(p[2]), z)
 	end
-	for _, t in ipairs(geom.triangulate(pts)) do
+	local key = {}
+	for k, p in ipairs(pts) do
+		key[k] = p[1] .. "," .. p[2]
+	end
+	key = table.concat(key, " ")
+	local c = tris_of[def]
+	if not (c and c.key == key) then
+		c = {key = key, tris = geom.triangulate(pts)}
+		if def then
+			tris_of[def] = c
+		end
+	end
+	for _, t in ipairs(c.tris) do
 		for _, s in ipairs({1, -1}) do
 			E.tri(g, v(pts[t[1]], s * hz), v(pts[t[2]], s * hz), v(pts[t[3]], s * hz),
 					E.V3(0, 0, s), col, tint)

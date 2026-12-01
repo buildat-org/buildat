@@ -1831,7 +1831,7 @@ local function build_layout(seen_voxels, wells)
 				M.tri_occ = 0
 			end
 			E.profile_mesh(g, E.profile_points(it.def), def.d, row(def.mat),
-					M.tech_tint())
+					M.tech_tint(), it.def)
 			commit(g, lit_material)
 			local rgb = M.cap_rgb(def.mat)
 			cap(it.plan or it.foot, it.y0, it.y1, rgb_color(rgb, 0.7),
