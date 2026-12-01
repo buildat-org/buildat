@@ -1341,7 +1341,7 @@ function E.elec_toolbar(add)
 	local n = #E.elec_derived().warnings
 	add("Circuits" .. (n > 0 and " (" .. n .. ")" or ""), nil, function()
 		-- (the touch mode's: a pane, [FP_TOUCH_ELEC])
-		if M.sh.on() then
+		if M.sh.shell() then
 			return M.sh.show("circuits")
 		end
 		-- In the Layouts window's place: both are at the top middle
@@ -1924,7 +1924,7 @@ end
 -- The Warnings list opened (the warnings count's, [FP_NOTICES])
 function E.elec_open_warnings()
 	S.elec.page = "warnings"
-	if M.sh.on() then
+	if M.sh.shell() then
 		M.sh.show("circuits")
 	else
 		S.circuits_open, S.layouts_open = true, false
@@ -2181,7 +2181,16 @@ function E.elec_view_panel(w)
 		return
 	end
 	local sid = doc().settings().id
+	-- ([FP_TOUCH_VIEWING] viewing: the viewer's own, settings()'s)
+	local own = not doc().can("edit")
 	local function set(k, v)
+		if own then
+			S.view_set[k] = v
+			S.dirty = true
+			log:info("fp elec: view " .. k .. " " .. v .. " (viewing's own)")
+			refresh_panels()
+			return
+		end
 		send({{op = "set", ent = {id = sid, ints = {[k] = v}}}}, function(err)
 			done("view " .. k .. " " .. v)(err)
 			refresh_panels()
@@ -2199,7 +2208,12 @@ function E.elec_view_panel(w)
 		list = l
 		dropdown(w, label, list, st[k], function(v) set(k, v) end)
 	end
-	panel.view_only = not doc().can("edit")
+	-- (the view_only of what is made after it kept: Circuits read-only)
+	local was = panel.view_only
+	panel.view_only = false
+	if own then
+		panel.label(w, "Viewing: yours alone")
+	end
 	-- (the dropdown is the way to step through them, a printout each)
 	local cs = {{"all", 0}, {"power", -1}, {"data", -2}}
 	for _, c in ipairs(circuits()) do
@@ -2226,7 +2240,7 @@ function E.elec_view_panel(w)
 			set("el_labels", on and st.el_labels - l[1] or st.el_labels + l[1])
 		end)
 	end
-	panel.view_only = false
+	panel.view_only = was
 end
 
 --

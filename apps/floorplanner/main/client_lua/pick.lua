@@ -454,6 +454,7 @@ function M.set_sel_filter(kind, on)
 		end
 	end
 	buildat.storage_write("select_filter", table.concat(lines, "\n"))
+	E.log:info("fp select filter: " .. (kind or "all") .. (on and " on" or " off"))
 	-- What is selected and no longer may be lets go
 	M.sel_drop_filtered()
 end

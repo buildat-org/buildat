@@ -16,9 +16,9 @@
 #     again: the split as dragged;
 #   - leaving editing: "N edits made", N the shell's count;
 # portrait only:
-#   - Start editing opens on what was looked at: J1 selected with its
-#     properties folded, the bar; with Properties open, the Properties
-#     pane; Stop editing from it: viewing without the properties;
+#   - Start editing opens on what was looked at: J1 selected (its chip),
+#     the bar; with the Details sheet open, the Properties pane; Stop
+#     editing from it: viewing without a sheet;
 #   - a drag begun on the Lamp (not selected) moves the view, not it; one
 #     on J1 (selected) moves J1; the edit line "Moved Junction box J1 by
 #     N mm", its Undo puts it back; a box placed by a tap with the Box
@@ -428,8 +428,11 @@ if tall:
         said = wait_log(r"(\d+) edits? made", 10, p)[1]
         print("a nudge by a key, editing time %d: %s made" % (i, said))
         check(said == "1", "the nudge counted (editing time %d)" % i)
-    send("frames 10", 'tap Button "Properties"', "frames 10", "event fp_elec pick J1",
-         "frames 10")
+    # ([FP_TOUCH_VIEWING] the chip's Details: the Details sheet)
+    send("frames 10", "event fp_elec pick J1", "frames 10")
+    p = mark()
+    send('tap Button "shell details"')
+    wait_log('fp shell: the sheet "Details" at', 10, p)
     p = mark()
     send('tap Button "shell corner"')
     wait_log("fp shell: the corner: to editing, props", 10, p)

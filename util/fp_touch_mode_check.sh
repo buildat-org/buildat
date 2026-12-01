@@ -16,7 +16,7 @@
 #     pixels line), the world where the layout puts it;
 #   - the header: 2D | 3D | Walk, lit as tapped;
 #   - every target (a button, field, dropdown, check box: fp_touch_targets)
-#     off the world's rect, and those in the UI half at least the touch
+#     but the corner button off the world's rect, and those in the UI half at least the touch
 #     size (48 UI px) each way; no pane's window over the world;
 #   - the room made (the server's log), and the tap in it selected it and
 #     showed the Properties pane;
@@ -170,7 +170,8 @@ for l in page[on:]:
             x, y, w, h = rect(k[2])
             if w == 0 or h == 0:
                 continue
-            if overlap([x, y, w, h], wr):
+            # (the corner button at its fixed place over the world: [FP_TOUCH_EDIT])
+            if overlap([x, y, w, h], wr) and k[1] not in ("Start editing", "Stop editing"):
                 over.append(f"{k[0]} \"{k[1]}\" {k[2]}")
             cx, cy = x + w / 2, y + h / 2
             if ur[0] <= cx < ur[0] + ur[2] and ur[1] <= cy < ur[1] + ur[3] and \
