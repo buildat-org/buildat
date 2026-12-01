@@ -341,6 +341,12 @@ local function draw_overlay()
 					{W(it.y0) + 0.004, W(it.y1) + 0.004} or nil)
 		end
 	end
+	-- [FP_OBJ_GROUPS] A group selected whole, dashed round all of it
+	if not sel_kept then
+		for _, pts in ipairs(M.group_boxes()) do
+			sel(dashed, pts, accent)
+		end
+	end
 	if sel_out then
 		buildat.set_line_geometry(M.sel_lines_node, sel_out)
 		M.sel_lines_node:GetComponent("CustomGeometry"):SetMaterial(0,

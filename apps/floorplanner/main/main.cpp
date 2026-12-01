@@ -560,6 +560,13 @@ static const sv_<TypeSchema> SCHEMA = {
 	}, {
 		{"name", "Viewport"},
 	}, {}},
+	// **Objects that move as one** ([FP_OBJ_GROUPS]): free instances (not
+	// in a wall) of one layout, each in one group at most. Deleting it
+	// ungroups; one left alone is no group, so it goes.
+	// simplified: no groups in groups
+	{"objgroup", {}, {}, {
+		{"members", "instance", OnDelete::Remove, 2},
+	}},
 	{"palette", {
 		{"kind", 0, MK_COUNT - 1, MK_DRYWALL},
 		{"base", 0, 0xffffff, 0xe8e4dc},
@@ -1557,6 +1564,27 @@ struct Plan
 					"link lamps";
 		if(e.type == "ebox")
 			return check_ebox(e);
+		// simplified: checked when the group changes; an instance of one
+		// put into a wall later is left in it
+		if(e.type == "objgroup"){
+			const sv_<int32_t> &mem = e.lists.at("members");
+			if(mem.size() < 2)
+				return "A group needs two objects or more";
+			for(int32_t id : mem){
+				const Entity &i = m_ents[id];
+				if(i.ints.at("host") != 0)
+					return "A door, window or opening is not grouped";
+				if(i.ints.at("layout") != m_ents[mem[0]].ints.at("layout"))
+					return "A group's objects are on one floor";
+			}
+			for(auto &p : m_ents){
+				if(p.second.type != "objgroup" || p.first == e.id)
+					continue;
+				for(int32_t id : p.second.lists.at("members"))
+					if(std::find(mem.begin(), mem.end(), id) != mem.end())
+						return "An object is in one group at most";
+			}
+		}
 		if(e.type == "circuit"){
 			const Entity &board = m_ents[e.ints.at("board")];
 			if(board.ints.at("role") != EB_BOARD)
@@ -5216,7 +5244,11 @@ struct Module: public interface::Module
 				"section 1 1.5 mm2 2 2.5 3 6.0 4 CAT5E), erun (a run of a circuit "
 				"from box a to box b through lists.pts x, z pairs; route 0 wall "
 				"cavity, 1 floor, 2 ceiling, 3 on a wall, 4 on the ceiling), "
-				"image (a traced picture), viewport (a saved camera). Filters: "
+				"image (a traced picture), viewport (a saved camera), objgroup "
+				"(objects that move as one in the editor: lists.members, two or "
+				"more instances not in a wall, of one layout, each in one group "
+				"at most; create one to group, delete it to ungroup, its members "
+				"stay). Filters: "
 				"types (a list of type names), layout (a layout's id: its "
 				"entities and those of the whole plan), ids. schema: true adds "
 				"every type's fields: ints {name: [min, max, default, the type "
@@ -5238,7 +5270,8 @@ struct Module: public interface::Module
 				"(a node, instance, ebox or image needs ints.layout, a layout's "
 				"id); set takes the id and only the fields it changes (a list is "
 				"replaced whole); delete takes the id (a wall's delete takes the "
-				"doors in it; a node's its walls; a box's its runs). Refused, "
+				"doors in it; a node's its walls; a box's its runs; an "
+				"instance's its objgroup when one is left). Refused, "
 				"nothing changes and the answer says why. Done, it says the new "
 				"entities' ids by their negative ones, and those in the plan "
 				"see it at once. Example: a 4 x 3 m room on layout 5: four nodes "
