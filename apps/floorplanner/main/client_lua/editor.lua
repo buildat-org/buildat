@@ -109,6 +109,8 @@ local S = {
 	local_open = {},
 	local_on = {},
 	local_blinds = {},
+	-- Viewing's own View options (settings())
+	view_set = {},
 	linking = nil,  -- the ceiling box whose lamps clicks add and remove
 	material = nil, -- the palette entry picked
 	-- The cursor, in window pixels
@@ -471,8 +473,30 @@ end
 -- The document, as the editor reads it
 --
 -- ([FP_MCP] an agent's picture's View panel, agent.lua's)
+-- [FP_TOUCH_VIEWING] Viewing's own View options (Electrical's View panel,
+-- S.view_set: field -> value) over the plan's, this client's alone and
+-- not while editing; merged once a frame and once a change (a new
+-- S.view_set each, tool_electrical.lua's: a panel rebuilt by a tap's
+-- Released is before the frame's step)
+local view_st = {}
 local function settings()
-	return E.settings_over or doc.settings().ints
+	if E.settings_over then
+		return E.settings_over
+	end
+	local st = doc.settings().ints
+	if not next(S.view_set) or doc.can("edit") then
+		return st
+	end
+	if view_st[1] ~= E.frame or view_st[2] ~= S.view_set then
+		view_st = {E.frame, S.view_set}
+		for k, v in pairs(st) do
+			view_st[k] = v
+		end
+		for k, v in pairs(S.view_set) do
+			view_st[k] = v
+		end
+	end
+	return view_st
 end
 
 -- SNAP_PX and DRAG_PX for a finger ([FP_TOUCH] 4): a pixel is a device's, a fraction of
@@ -3010,7 +3034,7 @@ local function build_toolbar()
 	-- [KIT_PHONE_EDITING] In the touch mode the Tools pane (shell.lua): its
 	-- width, buttons of the touch size, no views (the header's) and no Menu
 	-- (its "..."'s)
-	local sh = M.sh.on()
+	local sh = M.sh.shell()
 	toolbar = panel.window(magic.HA_LEFT, magic.VA_TOP, 8, 8, false, "tools")
 	local row, used = panel.row(toolbar), 0
 	-- (a touchscreen's corner button at the top right beside it)
@@ -3130,7 +3154,7 @@ local function build_toolbar()
 	end, S.show_ids)
 	-- Viewing with a role that edits: the way to editing, last (user),
 	-- where the tools were (a touchscreen's is the shell's corner button)
-	if not doc.can("edit") and doc.can("can_edit") and not S.touch then
+	if not doc.can("edit") and doc.can("can_edit") and not S.touch and not sh then
 		add("Start editing", nil, function() doc.set_editing(true) end)
 	end
 	-- The panels start under it
@@ -3141,8 +3165,8 @@ local function build_toolbar()
 		S.touch_bar:Remove()
 		S.touch_bar = nil
 	end
-	-- (the touch mode's at its foot)
-	if S.touch and not sh then
+	-- (the touch mode's at its foot; viewing's beside the chip)
+	if S.touch and not M.sh.on() then
 		local b = panel.window(magic.HA_RIGHT, magic.VA_BOTTOM, -8, -8, true)
 		S.touch_bar = b
 		if doc.can("edit") then
@@ -3235,7 +3259,9 @@ local function build_props()
 	end
 	-- **Select's filter, with nothing selected** (M.sel_filter): what is
 	-- selected takes the panel over
-	if S.tool == "select" and not sel and sel_count() == 0 then
+	-- ([FP_TOUCH_VIEWING] and viewing's Filter sheet, a selection or not)
+	if S.tool == "select" and (not sel and sel_count() == 0 or
+			M.sh.viewing() and M.sh.sheet == "filter") then
 		local f = M.sel_filter()
 		local all = true
 		for _, k in ipairs(M.SEL_KINDS) do
@@ -3867,8 +3893,10 @@ local function build_props()
 		end)
 	end
 	if not doc.can("edit") then
-		panel.label(props, doc.can("can_edit") and
-				"Viewing: Editing is in the menu" or
+		-- (the touch layout's is the corner button)
+		panel.label(props, doc.can("can_edit") and ((S.touch or M.sh.viewing()) and
+				"Viewing: Start editing is at the top right" or
+				"Viewing: Editing is in the menu") or
 				"Viewing only: no edit privilege", magic.Color(1, 0.6, 0.4))
 	end
 end
@@ -4457,10 +4485,13 @@ place.build_window = function()
 	end
 	local top = panel.row(w)
 	panel.label(top, "Layouts: click one to edit it")
-	panel.keep(function() return panel.button(top, "Close", function()
-		S.layouts_open = false
-		refresh_panels()
-	end) end)
+	-- (a touch mode's pane is closed by its Back or X)
+	if panel.top(w) == w then
+		panel.keep(function() return panel.button(top, "Close", function()
+			S.layouts_open = false
+			refresh_panels()
+		end) end)
+	end
 	local list = doc.of_type("layout")
 	table.sort(list, function(a, b)
 		if a.strs.group ~= b.strs.group then
@@ -5789,9 +5820,16 @@ do
 		if button ~= magic.MOUSEB_LEFT or not S.press then
 			return
 		end
+		-- ([FP_TOUCH_VIEWING] a tap on the world with a sheet up closes it)
+		if not S.drag and M.sh.world_tap() then
+			S.press = nil
+			return
+		end
 		if S.drag then
 			end_drag()
 		else
+			-- ([FP_TOUCH_VIEWING] for a sheet that comes over what it selects)
+			E.tap_px = {S.press.mx, S.press.my}
 			click()
 		end
 		if M.after_drag then
@@ -6022,7 +6060,7 @@ do
 				panel.popup_open() or
 				panel.over({toolbar, props,
 				palette_win, E.pause_win, picker_win, place.win, S.touch_bar,
-				doc.accounts.page, doc.accounts.frame}, x / sc, y / sc)
+				doc.accounts.page, doc.accounts.frame, E.elec_win}, x / sc, y / sc)
 		S.fingers[id] = {x = x, y = y, x0 = x, y0 = y, t0 = buildat.get_time_us(),
 				ui = on_ui}
 		if on_ui or S.paused then
@@ -6414,6 +6452,8 @@ do
 			M.leave_alone()
 		elseif S.paused then
 			close_pause()
+		elseif M.sh.close("Esc") then
+			-- viewing's sheet ([FP_TOUCH_VIEWING])
 		elseif S.picker and S.picker.fit and S.picker.fit.adding then
 			S.picker.fit.adding = false
 			build_picker()
@@ -7334,6 +7374,10 @@ do
 				{"use", keys.name("use")}}
 		for _, b in ipairs(names) do
 			local t = g[b[1]]
+			-- ([FP_TOUCH_VIEWING] what a tap does with a sheet up)
+			if b[1] == "left" and M.sh.sheet and M.sh.viewing() then
+				t = "close the sheet"
+			end
 			-- A finger's drag on nothing moves the view, not a box
 			if t and S.touch then
 				t = t:gsub("; drag: select by a box", "")
@@ -7553,6 +7597,8 @@ function M.suspend()
 	close_pause()
 	S.suspended = true
 	S.sel, S.primary, S.nodes, S.sel_face = {}, nil, {}, {}
+	-- ([FP_TOUCH_VIEWING] a viewer's own View options were this plan's)
+	S.view_set = {}
 	S.draw, S.corners, S.linking, S.calib, S.drag, S.press = nil
 	-- What the plan left behind goes ([FP_PLANS]): enabled = false is not
 	-- recursive, and it stayed drawn under the plans page. The next plan's
@@ -7977,6 +8023,7 @@ function M.leave_viewport()
 end
 
 function M.update(dt)
+	E.frame = (E.frame or 0) + 1
 	panel.flush()
 	panel.scale()
 	-- (off under the plans page too: the viewport the whole window)
@@ -8523,7 +8570,7 @@ function M.start(d)
 		if S.paused and E.pause_win and not panel.over({E.pause_win}, ux, uy) then
 			S.close_on_up = "pause menu"
 		elseif not S.paused and place.win and not over_ui() and
-				not M.sh.on() then
+				not M.sh.shell() then
 			S.close_on_up = "layouts menu"
 		end
 		if S.close_on_up then

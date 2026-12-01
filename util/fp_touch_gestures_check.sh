@@ -58,8 +58,17 @@ UI = [W // 2, H - 8] if H > W else [W - W // 4, H - 8]
 def view(name):
     a("event", "fp_view " + name); a("waitlog", r"fp_view \(" + name + r"\)", 10)
 def views(v, n_):
-    a(tap, "Button", "shell view " + v)
+    # (a landscape phone's header has Walk in "...": the corner button there)
+    if v == "walk" and W > H and touch:
+        a(tap, "Button", "shell more"); fr(5)
+        a(tap, "Button", "menu Walk")
+    else:
+        a(tap, "Button", "shell view " + v)
     a("waitlog", r"fp shell: the header: .*, lit " + n_, 10); fr(10)
+    if v == "walk" and W > H and touch:
+        # (walking, its entry pressed)
+        a(tap, "Button", "shell more"); a("waitlog", r"fp shell: the \.\.\. menu: Walk \(on\)", 10)
+        a(tap, "Button", "shell more"); fr(5)
 a("nav", "${URL}?pref=floorplanner_font=100&pref=fp_ui_mode=" + mode)
 a("waitlog", "accounts: the login page shown", 120); a("wait", 1000)
 for _ in range(3): a("key", "Tab"); fr(2)

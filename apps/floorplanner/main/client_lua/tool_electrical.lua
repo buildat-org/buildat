@@ -1341,7 +1341,7 @@ function E.elec_toolbar(add)
 	local n = #E.elec_derived().warnings
 	add("Circuits" .. (n > 0 and " (" .. n .. ")" or ""), nil, function()
 		-- (the touch mode's: a pane, [FP_TOUCH_ELEC])
-		if M.sh.on() then
+		if M.sh.shell() then
 			return M.sh.show("circuits")
 		end
 		-- In the Layouts window's place: both are at the top middle
@@ -1924,7 +1924,7 @@ end
 -- The Warnings list opened (the warnings count's, [FP_NOTICES])
 function E.elec_open_warnings()
 	S.elec.page = "warnings"
-	if M.sh.on() then
+	if M.sh.shell() then
 		M.sh.show("circuits")
 	else
 		S.circuits_open, S.layouts_open = true, false
@@ -2156,8 +2156,9 @@ end
 -- user: what is drawn, how large, how dim, "to surface the useful
 -- information in a static image" for a printout for the electrician).
 -- Plan settings (main.cpp's el_sym on), so a printout's look is the
--- plan's; folded to its title as the palette is, the fold kept.
--- simplified: a viewer reads them and cannot change them
+-- plan's; folded to its title as the palette is, the fold kept. A viewer's
+-- are their own ([FP_TOUCH_VIEWING]: S.view_set over the plan's, editor.lua's
+-- settings()), until "Use the plan's" or another plan
 local LABELS = {{1, "Conductors"}, {2, "Cable or wires"}, {4, "Circuit number"},
 	{8, "Run length"}, {16, "Box height"}, {32, "Box name"},
 	{64, "Switch inserts"}, {128, "Legend"}}
@@ -2181,7 +2182,21 @@ function E.elec_view_panel(w)
 		return
 	end
 	local sid = doc().settings().id
+	-- ([FP_TOUCH_VIEWING] viewing: the viewer's own, settings()'s)
+	local own = not doc().can("edit")
 	local function set(k, v)
+		if own then
+			-- (a new table: settings()'s merge is made again)
+			local t = {[k] = v}
+			for f, x in pairs(S.view_set) do
+				t[f] = f == k and v or x
+			end
+			S.view_set = t
+			S.dirty = true
+			log:info("fp elec: view " .. k .. " " .. v .. " (viewing's own)")
+			refresh_panels()
+			return
+		end
 		send({{op = "set", ent = {id = sid, ints = {[k] = v}}}}, function(err)
 			done("view " .. k .. " " .. v)(err)
 			refresh_panels()
@@ -2199,7 +2214,20 @@ function E.elec_view_panel(w)
 		list = l
 		dropdown(w, label, list, st[k], function(v) set(k, v) end)
 	end
-	panel.view_only = not doc().can("edit")
+	-- (the view_only of what is made after it kept: Circuits read-only)
+	local was = panel.view_only
+	panel.view_only = false
+	if own then
+		panel.label(w, "Yours alone, not the plan's")
+		if next(S.view_set) then
+			panel.keep(function() return panel.button(w, "Use the plan's", function()
+				S.view_set = {}
+				S.dirty = true
+				log:info("fp elec: view the plan's")
+				refresh_panels()
+			end) end)
+		end
+	end
 	-- (the dropdown is the way to step through them, a printout each)
 	local cs = {{"all", 0}, {"power", -1}, {"data", -2}}
 	for _, c in ipairs(circuits()) do
@@ -2226,7 +2254,7 @@ function E.elec_view_panel(w)
 			set("el_labels", on and st.el_labels - l[1] or st.el_labels + l[1])
 		end)
 	end
-	panel.view_only = false
+	panel.view_only = was
 end
 
 --
@@ -4602,12 +4630,17 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		end
 	elseif cmd == "settings" then
 		-- The View panel's settings, for a round trip
-		local st, t = settings(), {}
-		for _, f in ipairs({"el_sym", "el_text", "el_objects", "el_walls",
-				"el_outline", "el_labels", "el_circuit"}) do
-			t[#t + 1] = f .. "=" .. tostring(st[f])
+		-- (viewing: and the plan's own after "plan:", a viewer's own over them)
+		local function line(st)
+			local t = {}
+			for _, f in ipairs({"el_sym", "el_text", "el_objects", "el_walls",
+					"el_outline", "el_labels", "el_circuit"}) do
+				t[#t + 1] = f .. "=" .. tostring(st[f])
+			end
+			return table.concat(t, " ")
 		end
-		log:info("fp elec settings " .. arg .. ": " .. table.concat(t, " "))
+		log:info("fp elec settings " .. arg .. ": " .. line(settings()) ..
+				(doc().can("edit") and "" or " plan: " .. line(doc().settings().ints)))
 	elseif cmd == "notation" then
 		-- Every run's label of its conductors, by its boxes' names
 		local d, der, lines = doc(), E.elec_derived(), {}
@@ -4713,6 +4746,14 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			ops[2] = {op = "set", ent = {id = w, ints = {mat_left = ph, mat_right = ph}}}
 		end
 		send(ops, done("palette " .. name))
+	elseif cmd == "boxint" then
+		-- "boxint <box> <field>": a box's int field, by its name
+		local name, f = arg:match("^(%S+) (%S+)$")
+		for _, b in ipairs(doc().of_type("ebox")) do
+			if b.strs.name == name then
+				log:info("fp elec boxint " .. arg .. ": " .. tostring(b.ints[f]))
+			end
+		end
 	elseif cmd == "boxes" then
 		-- Every box's size and material fields and its drawn size, by name;
 		-- what the 3D tooltip names

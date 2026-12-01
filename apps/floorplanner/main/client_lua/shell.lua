@@ -62,6 +62,22 @@
 --     user's edits since editing began (init.lua's doc.edit_count).
 --   - The notices (notices.lua, [FP_NOTICES]): toasts at the world's top
 --     left, the first beside the corner button; edits' with Undo.
+--   - [FP_TOUCH_VIEWING] **Viewing** in the touch mode (SH.viewing): the
+--     world all but a bar at the top (2D | 3D | Walk, Electrical, "...",
+--     the corner button). A selection shows a chip at the world's foot:
+--     its Properties' heading and two values, Details. A pane is a sheet
+--     over the world's lower part (a wide screen's handed half), as tall
+--     as it needs up to 60 % of the screen, a head with its title and X
+--     over it: Details (Properties, read-only), Filter (Select's, the
+--     Properties with nothing selected), View (Electrical's), Layouts,
+--     Circuits, Tools, from "..." with Menu. A sheet that comes over the
+--     selection moves the view so it is beside or above it; a rotation
+--     keeps it, placed again. A sheet closes by X,
+--     a swipe down begun on its head or on its pane scrolled to the top,
+--     a tap on the world (which does nothing else), Esc. Start editing
+--     opens on the sheet's pane in the split (Details: Properties), the
+--     bar for a selection with no sheet, else as last; editing ends with
+--     no sheet. The notices under the bar, off the sheet and the chip.
 -- simplified: the chat's lines at the world's lower left are as wide as on
 -- the desktop (a long one runs over the UI half); a viewport's hidden menus
 -- are as on the desktop; the colour sheet is wider than a phone's pane (it clips); a
@@ -78,6 +94,9 @@ local PAD = 6
 local TITLES = {tools = "Tools", palette = "Palette", props = "Properties",
 	layouts = "Layouts", circuits = "Circuits"}
 local PANES = {"tools", "palette", "props", "layouts", "circuits", "dialog"}
+-- (viewing's: "filter" is the props pane showing Select's filter)
+local SHEETS = {"props", "filter", "palette", "layouts", "circuits", "tools",
+	"dialog"}
 
 local mode = buildat.declare_preference and
 		buildat.declare_preference("fp_ui_mode", function(v)
@@ -106,6 +125,27 @@ function SH.on()
 			SH.mode() ~= "desktop"
 end
 
+-- [FP_TOUCH_VIEWING] Viewing in the touch mode (a viewport shown clean is
+-- the whole screen's, not this)
+function SH.viewing()
+	local d = E.doc
+	return d ~= nil and not S.suspended and not d.can("edit") and
+			not d.ui_hidden and SH.mode() ~= "desktop"
+end
+
+-- Either: the panes made in views that scroll
+function SH.shell()
+	return SH.on() or SH.viewing()
+end
+
+-- The pane shown: viewing's sheet's (nil with none)
+local function cur()
+	if SH.viewing() then
+		return SH.sheet == "filter" and "props" or SH.sheet
+	end
+	return SH.pane
+end
+
 -- Whether a point in pixels is off the world's rect (nothing is with the
 -- shell off): the UI half's, and anywhere under the field entry mode
 function SH.off_world(x, y)
@@ -117,8 +157,29 @@ end
 local function available(p)
 	if p == "dialog" then
 		return S.picker ~= nil or S.replace ~= nil
+	elseif p == "filter" then
+		return S.tool == "select"
+	elseif p == "props" and SH.viewing() then
+		return S.primary ~= nil
+	elseif p == "palette" and SH.viewing() then
+		-- (a viewer's palette is Electrical's View; materials are an edit's)
+		return S.electrical
 	end
 	return p ~= "circuits" or S.electrical
+end
+
+-- Viewing's sheet's most: its pane's rect under its head (UI units)
+local function sheet_rect()
+	local r = magic.ui.root
+	local rw, rh, hh = r.width, r.height, SH.TOUCH + 2 * PAD
+	local x, w, top = 0, rw, hh
+	if rh >= rw then
+		top = math.max(hh, math.floor(rh * 0.4))
+	else
+		w = math.floor(rw * SH.split.wide + 0.5)
+		x = SH.mode() == "lh" and 0 or rw - w
+	end
+	return {x + PAD, top + hh, w - 2 * PAD, rh - top - hh - PAD}
 end
 
 -- The world's and the UI half's rects ({x, y, w, h}, UI units), whether the
@@ -127,6 +188,10 @@ end
 function SH.layout()
 	local r = magic.ui.root
 	local rw, rh = r.width, r.height
+	if SH.viewing() then
+		local bh = SH.TOUCH + 2 * PAD
+		return {0, bh, rw, rh - bh}, {0, 0, rw, bh}, rh >= rw, 0
+	end
 	if SH.bar then
 		local bh = SH.TOUCH + 2 * PAD
 		if rh >= rw then
@@ -157,6 +222,9 @@ end
 -- The width a pane's window has (UI units)
 -- (the split's, the bar's too: the panes are made for when it is gone)
 function SH.pane_w()
+	if SH.viewing() then
+		return sheet_rect()[3]
+	end
 	local bar = SH.bar
 	SH.bar = false
 	local _, ui = SH.layout()
@@ -187,7 +255,38 @@ local function set_pane(p)
 	A.refresh()
 end
 
+-- Viewing's sheet closed (why: for the log); whether one was up
+function SH.close(why)
+	local was = SH.sheet
+	if not was then
+		return false
+	end
+	SH.sheet, SH.pan_due = nil, nil
+	log:info("fp shell: the sheet closed (" .. why .. ")")
+	S.layouts_open, S.circuits_open = false, false
+	if was == "filter" or was == "layouts" or was == "circuits" then
+		A.refresh()
+	end
+	return true
+end
+
+-- A tap on the world (editor.lua's, before its click): with a sheet up it
+-- closes it and is nothing else
+function SH.world_tap()
+	return SH.viewing() and SH.close("a tap on the world")
+end
+
 function SH.show(p)
+	if SH.viewing() then
+		drop_more()
+		if p ~= SH.sheet then
+			log:info("fp shell: the " .. p .. " sheet")
+			SH.sheet, SH.placed, SH.pan_due = p, {}, true
+			S.layouts_open, S.circuits_open = p == "layouts", p == "circuits"
+			A.refresh()
+		end
+		return
+	end
 	if p == SH.pane then
 		drop_more()
 		return
@@ -217,6 +316,10 @@ function SH.back_to()
 end
 
 function SH.back()
+	if SH.viewing() then
+		SH.close("back")
+		return
+	end
 	local p
 	repeat
 		p = table.remove(SH.stack)
@@ -236,7 +339,8 @@ end
 -- same one, the rest (Circuits after a warning's thing shown in
 -- Properties and Back) the Electrical view on or off
 local function scroll_key(p)
-	return p .. " " .. tostring(p == "props" and (S.primary or S.tool) or
+	return p .. " " .. tostring(p == "props" and (SH.sheet == "filter" and
+			"filter" or S.primary or S.tool) or
 			p == "dialog" and (S.picker or S.replace) or S.electrical)
 end
 -- (the pane -> {key, y} its view was last scrolled to, fit_view's)
@@ -248,7 +352,7 @@ SH.scrolled = {}
 -- same, it is scrolled to where the one before it was (a tap on a check
 -- far down a run's panel left it at the top)
 function SH.wrap(w, p)
-	if not SH.on() then
+	if not SH.shell() then
 		return nil
 	end
 	local view = w:CreateChild("ScrollView")
@@ -262,7 +366,7 @@ function SH.wrap(w, p)
 	body:SetPosition(0, 0)
 	view:SetFixedSize(SH.TOUCH, SH.TOUCH)
 	local key, was = scroll_key(p), SH.scrolled[p]
-	SH.views[w] = {view = view, pane = p, key = key,
+	SH.views[w] = {view = view, win = w, pane = p, key = key,
 		keep = was and was.key == key and was.y > 0 and was.y or nil}
 	return body
 end
@@ -276,7 +380,10 @@ function SH.more()
 		return
 	end
 	local e = {}
-	for _, p in ipairs(PANES) do
+	if SH.walk_more then
+		e[1] = {"Walk", function() M.pick_view("walk") end, S.view == "walk"}
+	end
+	for _, p in ipairs(SH.viewing() and SHEETS or PANES) do
 		if available(p) then
 			e[#e + 1] = {SH.title_of(p),
 				function() SH.show(p) end}
@@ -296,8 +403,8 @@ function SH.more()
 		panel.button(w, en[1], function()
 			drop_more()
 			en[2]()
-		end):SetName("menu " .. en[1])
-		names[i] = en[1]
+		end, en[3]):SetName("menu " .. en[1])
+		names[i] = en[1] .. (en[3] and " (on)" or "")
 	end
 	SH.more_w = w
 	log:info("fp shell: the ... menu: " .. table.concat(names, ", "))
@@ -309,14 +416,35 @@ end
 
 -- The shell's window: the UI half's background, header, foot and status
 function SH.build()
-	if SH.win then
-		SH.win:Remove()
-		SH.win = nil
+	for _, k in ipairs({"win", "head", "chip"}) do
+		if SH[k] then
+			SH[k]:Remove()
+			SH[k] = nil
+		end
 	end
 	drop_more()
 	SH.placed = {}
-	if not SH.on() then
+	if not SH.shell() then
 		return
+	end
+	-- Viewing's sheet's head (its title and X; a swipe down from it closes
+	-- it) and the selection's chip, over the world, placed by view_tick
+	if SH.viewing() then
+		local h = panel.window(magic.HA_LEFT, magic.VA_TOP, 0, 0)
+		h:SetName("fp: sheet head")
+		h:SetLayout(magic.LM_FREE, 0, magic.IntRect(0, 0, 0, 0))
+		h.priority, h.opacity = -1, 1
+		SH.head, SH.head_t = h, panel.label(h, "")
+		SH.head_x = panel.button(h, "X", function() SH.close("X") end)
+		SH.head_x:SetName("sheet close")
+		local c = panel.window(magic.HA_LEFT, magic.VA_TOP, 0, 0)
+		c:SetName("fp: chip")
+		c:SetLayout(magic.LM_FREE, 0, magic.IntRect(0, 0, 0, 0))
+		c.priority, c.opacity = -1, 1
+		SH.chip, SH.chip_t = c, panel.label(c, "")
+		SH.chip_b = panel.button(c, "Details", function() SH.show("props") end)
+		SH.chip_b:SetName("shell details")
+		SH.chip_of, SH.head_at, SH.chip_at = nil, nil, nil
 	end
 	local w = panel.window(magic.HA_LEFT, magic.VA_TOP, 0, 0)
 	SH.win = w
@@ -383,15 +511,16 @@ local function place_shell()
 	w:SetFixedSize(u[3], u[4])
 	local sy = u[4] - PAD - SH.status.height
 	SH.status:SetPosition(PAD, sy)
-	-- (the bar: the header alone)
-	SH.status.visible, SH.empty.visible = not SH.bar, not SH.bar
+	-- (the bar, and viewing's: the header alone)
+	local foot = SH.on() and not SH.bar
+	SH.status.visible, SH.empty.visible = foot, foot
 	-- The buttons in rows as they fit (each its label's width, at least the
 	-- touch size), each row stretched across; Use and Sit in Walk only
 	local room, rows = u[3] - 2 * PAD, {{used = -4}}
 	for _, a in ipairs(SH.acts) do
 		local b = a.b
 		local bw, r = math.max(T, a.t.width + 16), rows[#rows]
-		b.visible = not SH.bar and (not a.use or S.view == "walk")
+		b.visible = foot and (not a.use or S.view == "walk")
 		if not b.visible then
 			bw = nil
 		elseif #r > 0 and r.used + 4 + bw > room then
@@ -401,6 +530,10 @@ local function place_shell()
 		if bw then
 			r[#r + 1], r.used = {b = b, w = bw}, r.used + 4 + bw
 		end
+	end
+	if SH.viewing() then
+		SH.pane_rect = sheet_rect()
+		return
 	end
 	local ay = sy - #rows * (T + 4)
 	for i, r in ipairs(rows) do
@@ -431,20 +564,39 @@ local function place_header(t)
 	local x = right - T
 	SH.more_b:SetFixedSize(T, T)
 	SH.more_b:SetPosition(x, PAD)
-	local bar = SH.bar
+	-- ([FP_TOUCH_VIEWING] viewing's: the bar's less Undo, "..." kept)
+	local vw = SH.viewing()
+	local bar = SH.bar and not vw
 	SH.more_b.visible, SH.bar_undo.visible, SH.bar_elec.visible = not bar, bar,
-			bar
-	if bar then
+			bar or vw
+	SH.walk_more = false
+	SH.views_b[3].b.visible = true
+	if bar or vw then
 		SH.back_b.visible, SH.label.visible = false, false
 		SH.shown_title = ""
 		-- (narrowed as the views are, to leave the grip a touch target)
-		local bs, ws, need = {SH.bar_undo, SH.views_b[1].b, SH.views_b[2].b,
+		local bs, ws, need = {SH.views_b[1].b, SH.views_b[2].b,
 			SH.views_b[3].b, SH.bar_elec}, {}, 0
-		for i, b in ipairs(bs) do
-			ws[i] = math.max(T, b:GetChild(0).width + 16)
-			need = need + ws[i] + 4
+		if bar then
+			table.insert(bs, 1, SH.bar_undo)
 		end
-		local k = math.min(1, (right - 2 * PAD - T) / need)
+		-- (short of room, less padding first, then under the touch size:
+		-- 412 px of a phone ran Walk into Electrical)
+		-- simplified: past that the labels overlap; shorter ones (Elec.) if
+		-- a phone narrower than 412 px needs them
+		local room = (vw and x or right - T) - 2 * PAD
+		for _, lp in ipairs({{T, 16}, {T, 8}, {T, 2}, {0, 2}}) do
+			need = 0
+			for i, b in ipairs(bs) do
+				ws[i] = math.max(lp[1], b:GetChild(0).width + lp[2])
+				need = need + ws[i] + 4
+			end
+			if need <= room then
+				break
+			end
+		end
+		local k = math.min(1, room / need)
+		local end_x = vw and x or right
 		x = PAD
 		for i, b in ipairs(bs) do
 			local bw = math.floor(ws[i] * k)
@@ -452,19 +604,35 @@ local function place_header(t)
 			b:SetPosition(x, PAD)
 			x = x + bw + 4
 		end
-		SH.gap = {x - 4, right}
+		SH.gap = {x - 4, end_x}
 		return
-	end
-	local vw, need = {}, 0
-	for i, e in ipairs(SH.views_b) do
-		vw[i] = math.max(T, e.t.width + 16)
-		need = need + vw[i] + 4
 	end
 	-- (the back button's room and the grip's, [FP_TOUCH_EDIT])
 	local room = x - 2 * PAD - 2 * T - 8
+	-- Short of room, less padding first, then Walk into "...", then all
+	-- narrower than the touch size: the corner button left a landscape
+	-- phone's UI half 2D and 3D 39 px wide
+	local function fit(n, least, pad)
+		local ws, need = {}, 0
+		for i = 1, n do
+			ws[i] = math.max(least, SH.views_b[i].t.width + pad)
+			need = need + ws[i] + 4
+		end
+		return ws, need
+	end
+	local n, ws, need = 3
+	for _, try in ipairs({{3, 16}, {3, 8}, {3, 2}, {2, 16}, {2, 2}}) do
+		n = try[1]
+		ws, need = fit(n, T, try[2])
+		if need <= room then
+			break
+		end
+	end
+	SH.walk_more = n < 3
+	SH.views_b[3].b.visible = not SH.walk_more
 	local k = need > room and room / need or 1
-	for i = #SH.views_b, 1, -1 do
-		local bw = math.floor(vw[i] * k)
+	for i = n, 1, -1 do
+		local bw = math.floor(ws[i] * k)
 		x = x - 4 - bw
 		SH.views_b[i].b:SetFixedSize(bw, T)
 		SH.views_b[i].b:SetPosition(x, PAD)
@@ -542,6 +710,9 @@ function SH.title_of(p)
 		return S.replace and "Replace" or S.picker and (S.picker.fit and
 				"Fit to samples" or S.picker.title) or "Dialog"
 	end
+	if p == "filter" or p == "props" and SH.viewing() then
+		return p == "filter" and "Filter" or "Details"
+	end
 	-- (Electrical's View panel is in the palette's place, so its name)
 	return p == "palette" and S.electrical and "View" or TITLES[p]
 end
@@ -586,7 +757,7 @@ end
 -- screen's
 function SH.corner_in_header()
 	local u = SH.ui
-	return SH.on() and u ~= nil and u[2] == 0 and
+	return SH.shell() and u ~= nil and u[2] == 0 and
 			u[1] + u[3] >= magic.ui.root.width
 end
 function SH.corner_tap()
@@ -600,10 +771,15 @@ function SH.corner_tap()
 		d.set_editing(false)
 		return
 	end
-	-- What the view shows is what editing opens on
-	local p = A.wins().props
-	local shown = p and panel.top(p).visible and not panel.folded("props")
-	SH.want = S.primary and (shown and "props" or "bar") or "split"
+	-- What the view shows is what editing opens on ([FP_TOUCH_VIEWING]
+	-- viewing's: the sheet's pane)
+	if SH.viewing() then
+		SH.want = cur() or S.primary and "bar" or "split"
+	else
+		local p = A.wins().props
+		local shown = p and panel.top(p).visible and not panel.folded("props")
+		SH.want = S.primary and (shown and "props" or "bar") or "split"
+	end
 	SH.want_until = buildat.get_time_us() + 5000000
 	log:info("fp shell: the corner: to editing, " .. SH.want)
 	d.set_editing(true)
@@ -612,7 +788,9 @@ end
 -- at the top right
 local function corner_tick()
 	local d = E.doc
-	local up = S.touch and d ~= nil and not S.suspended and not S.paused and
+	-- (a mouse's touch mode too: viewing's bar has no other way to editing)
+	local up = (S.touch or SH.mode() ~= "desktop") and d ~= nil and
+			not S.suspended and not S.paused and
 			not d.ui_hidden and M.fe.s == nil and
 			(d.can("edit") or d.can("can_edit"))
 	local b = (up or SH.corner) and corner()
@@ -637,9 +815,10 @@ local function corner_tick()
 end
 
 -- Whether a point (UI units) is on the corner button or a toast's button
--- (notices.lua), which are over the world
+-- (notices.lua), viewing's chip or a sheet's head, which are over the world
 function SH.over(x, y)
-	return panel.over({SH.corner}, x, y) or M.notices.over(x, y)
+	return panel.over({SH.corner, SH.chip or false, SH.head or false}, x, y) or
+			M.notices.over(x, y)
 end
 
 -- The divider dragged by the header: by as much as the pointer moved since
@@ -717,9 +896,11 @@ local function drag_divider()
 	end
 end
 
+-- (rounded: %d cut 400 UI units at a scale of 1.03 to 411 px)
 local function px_rect(r)
 	local sc = magic.ui.scale
-	return string.format("%d %d %d %d", r[1] * sc, r[2] * sc, r[3] * sc, r[4] * sc)
+	local function p(v) return math.floor(v * sc + 0.5) end
+	return string.format("%d %d %d %d", p(r[1]), p(r[2]), p(r[3]), p(r[4]))
 end
 
 -- A pane's view in the pane: as tall as its body, at most to the pane's
@@ -733,7 +914,8 @@ local function fit_view(rec, pr, tall)
 	local typing = f ~= nil and f:GetTypeName() == "LineEdit"
 	local kb = typing and buildat.keyboard_height() or 0
 	local vy = view.screenPosition.y
-	local room = pr[2] + pr[4] - vy - 8
+	-- (by the view's place in its window, which viewing's sheet moves)
+	local room = pr[4] - (vy - rec.win.screenPosition.y) - 8
 	if kb > 0 and not tall then
 		room = math.min(room, magic.ui.root.height - kb - vy - 4)
 	end
@@ -824,7 +1006,7 @@ local function touch_xy(d)
 	return d:GetInt("X") / sc, d:GetInt("Y") / sc
 end
 local function pane_view()
-	return SH.on() and SH.placed.w and SH.views[SH.placed.w]
+	return SH.shell() and SH.placed.w and SH.views[SH.placed.w]
 end
 -- The touch let go of (its own end, a second finger's, its pane made
 -- again): its field's text selectable again (a pane made again meanwhile
@@ -844,10 +1026,20 @@ local function holding(d)
 	end
 	return held and d:GetInt("TouchID") == held.id and held
 end
+-- [FP_TOUCH_VIEWING] A swipe down closes viewing's sheet: begun on its
+-- head, or on its pane while that is scrolled to the top (and still is at
+-- its end), a TOUCH down and mostly down
+local swipe
 magic.SubscribeToEvent("TouchBegin", function(_, d)
 	local rec = S.touch and pane_view()
 	local x, y = touch_xy(d)
 	release()
+	swipe = nil
+	local body = rec and panel.over({rec.view}, x, y)
+	if SH.viewing() and SH.sheet and (panel.over({SH.head}, x, y) or body and
+			rec.view.viewPosition.y == 0) then
+		swipe = {id = d:GetInt("TouchID"), x = x, y = y, body = body}
+	end
 	if not rec or not panel.over({rec.view}, x, y) then
 		return
 	end
@@ -874,12 +1066,26 @@ magic.SubscribeToEvent("TouchMove", function(_, d)
 	end
 end)
 magic.SubscribeToEvent("TouchEnd", function(_, d)
+	local s = swipe
+	if s and d:GetInt("TouchID") == s.id then
+		swipe = nil
+		local x, y = touch_xy(d)
+		local rec = pane_view()
+		if y - s.y > SH.TOUCH and y - s.y > 2 * math.abs(x - s.x) and
+				not (s.body and rec and rec.view.viewPosition.y > 0) then
+			release()
+			SH.close("a swipe down")
+			return
+		end
+	end
 	local h = holding(d)
 	if not h then
 		return
 	end
 	release()
-	if not h.moved then
+	-- (viewing's read-only fields are not focused: a phone's keyboard
+	-- would come up for nothing)
+	if not h.moved and h.f.editable then
 		-- (the field tapped before not focusable again first: a second
 		-- field's tap in the same frame left it focusable)
 		local o = SH.tapped
@@ -935,17 +1141,213 @@ function SH.place_overlays(hud, clock)
 	end
 end
 
+-- The shell's own windows among A.wins()'s (not a pane's)
+local OWN = {shell = true, head = true, chip = true}
+
+-- [FP_TOUCH_VIEWING] The chip's line: the Properties' heading (its first
+-- text) and its first two values, a field's label and text or a "Label:
+-- value" text (a read-only dropdown's)
+local function chip_line(w)
+	local head, vals = nil, {}
+	local function walk(el, depth)
+		for i = 0, el:GetNumChildren() - 1 do
+			if #vals >= 2 then
+				return
+			end
+			local c = el:GetChild(i)
+			local t = c:GetTypeName()
+			if t == "Text" then
+				if not head then
+					head = c.text
+				elseif c.text:find(": ") then
+					vals[#vals + 1] = c.text
+				end
+			elseif t == "UIElement" and c:GetVar("FpRow") == "1" and
+					c:GetNumChildren() == 2 and
+					c:GetChild(1):GetTypeName() == "LineEdit" then
+				local v = c:GetChild(1).text
+				-- (a name alone)
+				local l = tostring(c:GetChild(0).text)
+				if v ~= "" then
+					vals[#vals + 1] = (l == "Name" and "" or l .. " ") .. v
+				end
+			elseif t ~= "Button" and depth < 8 then
+				walk(c, depth + 1)
+			end
+		end
+	end
+	walk(w, 0)
+	table.insert(vals, 1, head)
+	return head and table.concat(vals, " · ") or ""
+end
+
+-- [FP_TOUCH_VIEWING] The view as it is now, to know a tap's pixel still
+-- shows what it did
+local function cam_key()
+	if S.view == "2d" then
+		return table.concat({S.view, S.cx, S.cz, S.span}, " ")
+	end
+	local p = S.pos or {}
+	return table.concat({S.view, p.x or 0, p.y or 0, p.z or 0, S.yaw, S.pitch}, " ")
+end
+
+-- [FP_TOUCH_VIEWING] A sheet come up over the selection: the view moved
+-- so the tap that selected it is in the world left over (free, UI units), a
+-- touch size in from its edges; nothing when it is there already
+-- simplified: by the selecting tap's pixel, not the thing's own place: a
+-- selection made otherwise, or the view moved since, is not followed
+-- simplified: not while walking (S.pos is made again from the walker's
+-- feet each frame); a turn (E.view_move's 3D one) would do there if wanted
+local function pan_to_free(free)
+	local a, T, sc = SH.sel_at, SH.TOUCH, magic.ui.scale
+	if S.view == "walk" or not (a and a[4] == S.primary and a[3] == cam_key()) then
+		return
+	end
+	local function into(v, lo, n)
+		if n <= 2 * T then
+			return lo + n / 2
+		end
+		return math.max(lo + T, math.min(lo + n - T, v))
+	end
+	local x, y = a[1] / sc, a[2] / sc
+	local tx, ty = into(x, free[1], free[3]), into(y, free[2], free[4])
+	if math.abs(tx - x) < 1 and math.abs(ty - y) < 1 then
+		return
+	end
+	tx, ty = math.floor(tx * sc + 0.5), math.floor(ty * sc + 0.5)
+	E.view_move(a[1], a[2], tx, ty)
+	SH.sel_at = {tx, ty, cam_key(), S.primary}
+	log:info(string.format("fp shell: the view moved for the sheet: %d %d to %d %d",
+			a[1], a[2], tx, ty))
+end
+
+-- [FP_TOUCH_VIEWING] Viewing's each frame: the sheet's pane at the foot of
+-- its rect, as tall as it is, its head over it (once it is up); the chip
+-- at the world's foot, left of the touch bar (Use, Sit, Cancel), which a
+-- sheet hides; SH.world what of the world is left (the notices', the
+-- guide's, the chat's)
+local function view_tick(world, tops, pw, title)
+	local T, root, h, c, tb = SH.TOUCH, magic.ui.root, SH.head, SH.chip,
+			S.touch_bar
+	if h:GetVar("FpTouch") ~= "1" or c:GetVar("FpTouch") ~= "1" then
+		return
+	end
+	local free = {world[1], world[2], world[3], world[4]}
+	local up = SH.sheet ~= nil
+	if tb and tb.visible == up then
+		tb.visible = not up
+	end
+	-- (its buttons at the touch size, as the chip's)
+	if tb and tb.height < T then
+		for i = 0, tb:GetNumChildren() - 1 do
+			tb:GetChild(i).minHeight = T
+		end
+	end
+	-- (its pane's window not yet at the touch size: none yet)
+	local head = up and not (tops[cur()] and not pw)
+	if head then
+		local pr = SH.pane_rect
+		local bottom = pr[2] + pr[4]
+		local y = pw and bottom - pw.height or bottom
+		if pw and pw.position.y ~= y then
+			pw:SetPosition(pr[1], y)
+		end
+		local hh = T + 2 * PAD
+		local hy = y - hh
+		local k = title .. " " .. pr[1] .. " " .. hy .. " " .. pr[3] .. " " .. bottom
+		if SH.head_at ~= k then
+			SH.head_at = k
+			h:SetPosition(pr[1], hy)
+			h:SetFixedSize(pr[3], hh)
+			SH.head_x:SetFixedSize(T, T)
+			SH.head_x:SetPosition(pr[3] - PAD - T, PAD)
+			SH.head_t.text = title
+			SH.head_t:SetPosition(PAD + 8, PAD + math.floor((T - SH.head_t.height) / 2))
+			log:info(string.format("fp shell: the sheet \"%s\" at %s", title,
+					px_rect({pr[1], hy, pr[3], bottom - hy})))
+		end
+		if root.height >= root.width then
+			free[4] = hy - free[2]
+		elseif pr[1] > root.width / 4 then
+			free[3] = pr[1] - PAD - free[1]
+		else
+			free[1] = pr[1] + pr[3] + PAD
+			free[3] = root.width - free[1]
+		end
+		if SH.pan_due and pw then
+			SH.pan_due = nil
+			pan_to_free(free)
+		end
+	end
+	if h.visible ~= head then
+		h.visible = head
+	end
+	if not head then
+		SH.head_at = nil
+	end
+	local sel = not up and S.primary ~= nil
+	if sel and tops.props ~= SH.chip_of then
+		SH.chip_of = tops.props
+		SH.chip_line = tops.props and chip_line(tops.props) or ""
+	end
+	sel = sel and SH.chip_line ~= ""
+	local ch = T + 8
+	local cy = world[2] + world[4] - PAD - ch
+	-- (the touch bar over the chip)
+	local ty = (sel and -(PAD + ch + 4) or 0) - 8
+	if tb and tb.position.y ~= ty then
+		tb:SetPosition(-8, ty)
+	end
+	if sel then
+		local cw = free[3] - 2 * PAD
+		local k = SH.chip_line .. " " .. cw .. " " .. cy .. " " .. free[1]
+		if SH.chip_at ~= k then
+			SH.chip_at = k
+			c:SetPosition(free[1] + PAD, cy)
+			c:SetFixedSize(cw, ch)
+			local b = SH.chip_b
+			local bw = math.max(T, b:GetChild(0).width + 16)
+			b:SetFixedSize(bw, T)
+			b:SetPosition(cw - 4 - bw, 4)
+			-- (cut to what is left, at a character's start)
+			local tx, s, most = SH.chip_t, SH.chip_line, cw - bw - 24
+			tx.text = s
+			local n = #s
+			while tx.width > most and n > 0 do
+				n = n - 1
+				while n > 0 and s:byte(n + 1) >= 128 and s:byte(n + 1) < 192 do
+					n = n - 1
+				end
+				tx.text = s:sub(1, n) .. ".."
+			end
+			tx:SetPosition(8, 4 + math.floor((T - tx.height) / 2))
+			log:info(string.format("fp shell: the chip \"%s\" at %s", tx.text,
+					px_rect({free[1] + PAD, cy, cw, ch})))
+		end
+		free[4] = cy - 4 - free[2]
+	end
+	if tb and tb.visible then
+		free[4] = math.min(free[4], root.height + ty - tb.height - 4 - free[2])
+	end
+	if c.visible ~= sel then
+		c.visible = sel
+		log:info("fp shell: the chip " .. (sel and "shown" or "hidden"))
+	end
+	SH.world = free
+end
+
 -- Each frame, after the text size's scaling (editor.lua's M.update)
 function SH.tick()
 	field_tick()
-	local on = SH.on()
+	local on, vw = SH.on(), SH.viewing()
+	local shell = on or vw
 	-- Editing begun by the corner button: on what was being looked at
 	if on and SH.want then
 		if SH.want == "bar" then
 			SH.bar = true
-		elseif SH.want == "props" then
+		elseif SH.want ~= "split" then
 			SH.bar = false
-			SH.show("props")
+			SH.show(SH.want)
 		end
 		SH.want = nil
 	elseif SH.want and (E.doc and E.doc.can("edit") or
@@ -955,25 +1357,42 @@ function SH.tick()
 	end
 	local world, ui, tall, kb = SH.layout()
 	SH.tall = tall
-	local key = tostring(on) .. " " .. SH.mode() .. " " .. tostring(tall)
+	local state = on and "true" or vw and "view" or "false"
+	local key = state .. " " .. SH.mode() .. " " .. tostring(tall)
 	if key ~= SH.key then
-		local was = SH.key
+		local was = SH.key and SH.key:match("^%S+")
 		SH.key = key
 		SH.ui, SH.laid = ui, nil
 		-- The panels unfolded meanwhile ([FP_TOUCH] 2's), each its pane
-		panel.no_folds = on
+		panel.no_folds = shell
+		-- (viewing starts with no sheet, a rotation keeps it; editing on
+		-- its pane's window)
+		if not (vw and was == "view") then
+			SH.sheet = nil
+			if shell then
+				S.layouts_open = on and SH.pane == "layouts"
+				S.circuits_open = on and SH.pane == "circuits"
+			end
+		end
 		SH.build()
-		E.world_rect = on and world_px(world) or nil
-		if on or (was and was:sub(1, 4) == "true") then
-			log:info("fp shell " .. (on and "on, " .. SH.mode() ..
-					(tall and ", tall" or ", wide") or "off"))
+		E.world_rect = shell and world_px(world) or nil
+		if on then
+			log:info("fp shell on, " .. SH.mode() .. (tall and ", tall" or ", wide"))
+		elseif was == "true" or was == "view" and state ~= "view" then
+			log:info("fp shell off")
+		end
+		if vw then
+			log:info("fp shell viewing, " .. SH.mode() .. (tall and ", tall" or
+					", wide"))
+		end
+		if shell or was == "true" or was == "view" then
 			A.refresh()
 		end
 	end
 	-- [FP_TOUCH_EDIT] The world resized by the divider or the bar: the plan
 	-- keeps its scale and stays where it was on the screen (its drawings
 	-- are made for a scale, and a drag's step made them again)
-	local wr, o = on and world_px(world) or nil, E.world_rect
+	local wr, o = shell and world_px(world) or nil, E.world_rect
 	local root = magic.ui.root.width .. " " .. magic.ui.root.height
 	if wr and o and S.view == "2d" and kb == 0 and SH.kb_was == 0 and
 			SH.root_was == root and table.concat(wr, " ") ~= table.concat(o, " ") then
@@ -983,11 +1402,20 @@ function SH.tick()
 		S.cz = S.cz - (wr[2] + wr[4] / 2 - o[2] - o[4] / 2) * k
 	end
 	SH.kb_was, SH.root_was = kb, root
-	SH.world = on and world or nil
+	-- (the tap that left a selection: where it is on the screen, the view it
+	-- was made in; a selection made otherwise has none)
+	local tap = E.tap_px
+	E.tap_px = nil
+	if tap and S.primary then
+		SH.sel_at = {tap[1], tap[2], cam_key(), S.primary}
+	elseif S.primary ~= SH.was_primary then
+		SH.sel_at = nil
+	end
+	SH.world = shell and world or nil
 	E.world_rect = wr
 	A.apply_viewport()
 	corner_tick()
-	if not on or not SH.win then
+	if not shell or not SH.win then
 		SH.pane_rect = nil
 		return
 	end
@@ -1007,27 +1435,36 @@ function SH.tick()
 	SH.ui = ui
 	-- The pane follows the activity: a dialog up (gone, the pane before
 	-- it), a selection made, a tool taken
+	-- (viewing's: a selection made from a sheet shows its Details, none
+	-- closes them; the chip is a selection's otherwise)
 	local dlg = available("dialog")
 	if dlg and not SH.was_dlg then
 		SH.bar = false
 		SH.show("dialog")
-	elseif not dlg and SH.pane == "dialog" then
+	elseif not dlg and cur() == "dialog" then
 		SH.back()
 	end
 	SH.was_dlg = dlg
-	if SH.pane == "layouts" and not S.layouts_open or
-			SH.pane == "circuits" and not S.circuits_open then
+	if cur() == "layouts" and not S.layouts_open or
+			cur() == "circuits" and not S.circuits_open then
 		SH.back()
 	end
 	if S.primary ~= SH.was_primary and S.primary ~= nil then
 		local e = E.doc.ents[S.primary]
 		log:info("fp shell: selected " .. S.primary .. " (" ..
 				tostring(e and e.type) .. ")")
-		SH.show("props")
+		if on or SH.sheet then
+			SH.show("props")
+		end
+	elseif S.primary == nil and SH.sheet == "props" then
+		SH.close("nothing selected")
+	elseif SH.sheet and not available(SH.sheet) then
+		-- (View, Electrical's, gone with it)
+		SH.close("no longer offered")
 	end
 	SH.was_primary = S.primary
 	local tool = S.tool or false
-	if SH.was_tool ~= nil and tool ~= SH.was_tool then
+	if on and SH.was_tool ~= nil and tool ~= SH.was_tool then
 		if tool == "paint" then
 			SH.show("palette")
 		elseif tool and tool ~= "select" then
@@ -1040,7 +1477,7 @@ function SH.tick()
 	-- the scaling is scaled too. Whether one was meant to be shown is kept
 	-- (props with no tool is not)
 	local wins = A.wins()
-	wins.shell = SH.win
+	wins.shell, wins.head, wins.chip = SH.win, SH.head, SH.chip
 	local tops = {}
 	for p, b in pairs(wins) do
 		local w = panel.top(b)
@@ -1053,7 +1490,7 @@ function SH.tick()
 			w.visible = false
 		elseif v == "0" then
 			w:SetVar("FpTouch", "1")
-			if p ~= "shell" then
+			if not OWN[p] then
 				touch_size(w, 0)
 			end
 		end
@@ -1076,23 +1513,27 @@ function SH.tick()
 		SH.more_w:SetVar("FpTouch", "1")
 		touch_size(SH.more_w, 0)
 	end
-	-- (the bar's: none)
+	-- (the bar's: none; viewing's the sheet's)
+	local shown = not (on and SH.bar) and cur()
 	for p, w in pairs(tops) do
-		if (p ~= SH.pane or SH.bar) and p ~= "shell" and w.visible then
+		if p ~= shown and not OWN[p] and w.visible then
 			w.visible = false
 		end
 	end
 	-- Undo's count of the user's edits since editing began
-	local n = E.doc.edit_count()
-	local undo = "Undo" .. (n > 0 and " (" .. n .. ")" or "")
-	if SH.acts[1].t.text ~= undo then
+	local n = on and E.doc.edit_count() or 0
+	local undo = on and "Undo" .. (n > 0 and " (" .. n .. ")" or "") or ""
+	if on and SH.acts[1].t.text ~= undo then
 		SH.acts[1].t.text = undo
 		SH.bar_undo:GetChild(0).text = undo
 		SH.laid = nil
 		log:info("fp shell: edits since editing began: " .. n)
 	end
+	-- (viewing's bar is as wide as the screen, whatever its height: a
+	-- phone's address bar shown or hidden)
 	local lk = table.concat(ui, " ") .. " " .. SH.win.width .. " " ..
-			tostring(S.view == "walk") .. " " .. angle_label()
+			tostring(S.view == "walk") .. " " .. angle_label() ..
+			(vw and " " .. magic.ui.root.height or "")
 	if lk ~= SH.laid then
 		SH.laid = lk
 		SH.acts[4].t.text = angle_label()
@@ -1117,14 +1558,14 @@ function SH.tick()
 					px_rect(SH.pane_rect) .. ", the keyboard " ..
 					math.floor(kb * magic.ui.scale) .. ", the touch size " ..
 					math.floor(SH.TOUCH * magic.ui.scale) ..
-					(SH.bar and ", the bar" or ""))
+					(on and SH.bar and ", the bar" or ""))
 		end
 	end
 	if not SH.win.visible then
 		SH.win.visible = true
 	end
 	local pr = SH.pane_rect
-	local pw = not SH.bar and tops[SH.pane]
+	local pw = shown and tops[shown]
 	if pw and (pw:GetVar("FpTouch") ~= "1" or pw:GetVar("FpShown") ~= "1") then
 		pw = nil
 	elseif pw and SH.placed.w ~= pw then
@@ -1146,7 +1587,7 @@ function SH.tick()
 	end
 	-- The header: its title and the view on lit (a drive's line as either
 	-- changes)
-	local t = SH.title_of(SH.pane) or ""
+	local t = SH.title_of(on and SH.pane or SH.sheet) or ""
 	local hk = t .. "\0" .. tostring(S.view) .. "\0" .. ui[3] .. "\0" ..
 			tostring(SH.back_to()) .. "\0" .. tostring(SH.bar) .. "\0" ..
 			tostring(SH.corner_in_header()) .. "\0" .. undo .. "\0" ..
@@ -1159,12 +1600,20 @@ function SH.tick()
 		for _, e in ipairs(SH.views_b) do
 			local lit = S.view == e.v
 			e.t:SetColor(lit and LIT or WHITE)
-			names[#names + 1] = e.t.text
+			-- (the view lit whether or not its button is in "...")
+			if e.b.visible then
+				names[#names + 1] = e.t.text
+			end
 			lit_n = lit and e.t.text or lit_n
 		end
 		SH.bar_elec:GetChild(0):SetColor(S.electrical and LIT or WHITE)
-		if SH.bar then
-			table.insert(names, 1, SH.bar_undo:GetChild(0).text)
+		-- (walking with Walk in "...": "..." lit)
+		local wm = SH.walk_more and S.view == "walk"
+		SH.more_b:GetChild(0):SetColor(wm and LIT or WHITE)
+		if SH.bar and on or vw then
+			if not vw then
+				table.insert(names, 1, SH.bar_undo:GetChild(0).text)
+			end
 			names[#names + 1] = "Electrical"
 			lit_n = lit_n .. (S.electrical and " Electrical" or "")
 		end
@@ -1179,7 +1628,7 @@ function SH.tick()
 		end
 	end
 	local e = ""
-	if not pw then
+	if on and not pw then
 		e = SH.pane == "props" and (S.tool and "Nothing to show" or
 				"No tool: pick one in Tools") or ""
 	end
@@ -1202,6 +1651,10 @@ function SH.tick()
 			log:info(string.format("fp shell: the ... menu shown at %d %d %d %d " ..
 					"(pixels)", x * sc, y * sc, c.width * sc, c.height * sc))
 		end
+	end
+	if vw then
+		view_tick(world, tops, pw, t)
+		return
 	end
 	local s = status_text()
 	if s ~= SH.status_said then

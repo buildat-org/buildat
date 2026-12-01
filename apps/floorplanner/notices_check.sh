@@ -27,9 +27,11 @@
 # Touch (BUILDAT_TOUCH=1, 412x900):
 #   8. an edit's toast in the world's rect, off the corner button (the
 #      count's row beside it); its Undo tapped: "Undone: ..."; the count tapped:
-#      the Circuits pane on Warnings.
+#      the Circuits pane on Warnings; back in viewing with the View sheet
+#      up ([FP_TOUCH_VIEWING]): Ctrl+G's refusal under the bar, over the
+#      sheet.
 # Shots (KEEP_TMP=1 keeps them): flash.png (the warning's toast as it
-# came), desktop.png (refusal, dim toasts), list.png, touch.png.
+# came), desktop.png (refusal, dim toasts), list.png, touch.png, touch_viewing.png.
 #   apps/floorplanner/notices_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -176,6 +178,22 @@ if phase == "touch":
     m = step(r"fp elec warnings w: (\d+), markers \d+, page (\w+)", "event fp_elec warnings w")
     assert m.group(2) == "warnings", m.group(0)
     ok("touch: the count (%d) opens the Circuits pane on Warnings" % c)
+    # ([FP_TOUCH_VIEWING]) Viewing with a sheet up: the toasts under the bar,
+    # over the sheet's head
+    step("fp shell viewing", 'tap Button "shell corner"', secs=20)
+    step(r"fp shell: the \.\.\. menu: ", 'tap Button "shell more"', "frames 5")
+    m = step(r'fp shell: the sheet "View" at (\d+) (\d+) (\d+) (\d+)', 'tap Button "menu View"')
+    sheet = [int(v) for v in m.groups()]
+    world = [int(v) for v in re.findall(r"fp shell: pixels: the world (\d+) (\d+) (\d+) (\d+)",
+        log())[-1]]
+    step(r"fp notice: error: ", "keydown ctrl", "keypress G", "keyup ctrl")
+    c, ts = toasts()
+    print("touch, viewing: world %s, the View sheet %s, toasts %s" % (world, sheet, ts))
+    assert ts and world[1] > 0, (world, ts)
+    for k, st, u, a, (x, y, w, h), text in ts:
+        assert y >= world[1] and y + h <= sheet[1] - 48, (world, sheet, ts)
+    ok("touch, viewing: the toasts under the bar, over the sheet")
+    shot("touch_viewing.png")
     sys.exit(0)
 
 until(lambda: "Entered the plan p1" in log(), "the plan", 120)
