@@ -298,6 +298,20 @@ struct CSave: public Save
 		return "";
 	}
 	ss_ compact(){ return vacuum("VACUUM"); }
+	ss_ checkpoint()
+	{
+		interface::MutexScope ms(m_mutex);
+		if(!m_db)
+			return "no database";
+		if(m_batch_depth > 0)
+			return "a transaction is open";
+		// No busy wait: a reader on another connection leaves it partial
+		sqlite3_busy_timeout(m_db, 0);
+		const int rc = sqlite3_wal_checkpoint_v2(m_db, nullptr,
+				SQLITE_CHECKPOINT_TRUNCATE, nullptr, nullptr);
+		sqlite3_busy_timeout(m_db, 5000);
+		return rc == SQLITE_OK ? "" : sqlite3_errmsg(m_db);
+	}
 	ss_ copy_to(const ss_ &file)
 	{
 		ss_ quoted;
