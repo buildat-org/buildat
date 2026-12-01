@@ -617,6 +617,18 @@ static const TypeSchema* find_schema(const ss_ &type)
 	return nullptr;
 }
 
+// A settings entity from before the Electrical view's el_sym and el_text
+// (0.7.117) drawn as it was then, 0 (auto) and 100 mm, not with today's
+// defaults: whether it was one
+static bool old_el_look(Entity &e)
+{
+	if(e.type != "settings" || e.ints.count("el_sym"))
+		return false;
+	e.ints["el_sym"] = 0;
+	e.ints.emplace("el_text", 100);
+	return true;
+}
+
 static Entity make_default(const TypeSchema &s)
 {
 	Entity e;
@@ -870,9 +882,10 @@ struct Plan
 	storage::Store *m_store = nullptr;
 
 	std::map<int32_t, Entity> m_ents;
-	// What apply()'s rule checks looked at, an entity or a room's corner a
-	// unit: an edit past MAX_CHECK_WORK is refused, and an editor pays for
-	// it (CHECK_WORK_AN_OP), as a batch of big rooms and long runs on the
+	// What apply()'s rule checks looked at, an entity, a room's corner, a
+	// group's member or a profile's pair of edges a unit: an edit past
+	// MAX_CHECK_WORK is refused, and an editor pays for it
+	// (CHECK_WORK_AN_OP), as a batch of big rooms and long runs on the
 	// floor costs seconds of the module's thread
 	static constexpr uint64_t MAX_CHECK_WORK = 50000000;
 	uint64_t m_check_work = 0;
@@ -891,11 +904,17 @@ struct Plan
 	std::map<int32_t, sv_<const Entity*>> m_circuit_runs;
 	std::map<int32_t, ss_> m_circuits_checked;
 	bool m_circuit_runs_made = false;
+	// Each grouped instance's objgroup, -1 for one in two, made once an
+	// apply() by group_of()
+	std::map<int32_t, int32_t> m_groups;
+	bool m_groups_made = false;
 	// What the above hold, gone: they point into m_ents
 	void forget_checks()
 	{
 		m_shapes.clear();
 		m_shapes_made = false;
+		m_groups.clear();
+		m_groups_made = false;
 		m_circuit_runs.clear();
 		m_circuits_checked.clear();
 		m_circuit_runs_made = false;
@@ -1051,6 +1070,8 @@ struct Plan
 				e.ints["base"] = e.ints["color"];
 				e.ints["color"] = 0xffffff;
 			}
+			if(old_el_look(e))
+				m_dirty.insert(e.id);
 			auto lamps = e.lists.find("lamps");
 			if(e.type == "instance" && lamps != e.lists.end() &&
 					!lamps->second.empty())
@@ -1098,6 +1119,7 @@ struct Plan
 			m_ents[e.id] = e;
 			m_dirty.insert(e.id);
 		}
+		set_<int32_t> moved;
 		for(auto &pair : m_ents){
 			Entity &e = pair.second;
 			auto it = e.ints.find("layout");
@@ -1107,7 +1129,60 @@ struct Plan
 			if(l == m_ents.end() || l->second.type != "layout"){
 				it->second = first_layout;
 				m_dirty.insert(e.id);
+				moved.insert(e.id);
 			}
+		}
+		// A group's objects not in a wall and on one layout, the one most of
+		// them are on (a tie: that of the first the above did not move); the
+		// rest, moved by the above or before the rules covered an object's
+		// moves, leave. A group of under two objects goes.
+		for(auto it = m_ents.begin(); it != m_ents.end();){
+			Entity &g = it->second;
+			if(g.type != "objgroup"){
+				++it;
+				continue;
+			}
+			sv_<Entity*> objs;
+			for(int32_t id : g.lists["members"]){
+				auto i = m_ents.find(id);
+				if(i != m_ents.end() && i->second.type == "instance")
+					objs.push_back(&i->second);
+			}
+			// The layout most of those not in a wall share; of a tie, the
+			// first one's the above did not move
+			std::map<int32_t, size_t> on;
+			for(Entity *i : objs)
+				if(i->ints["host"] == 0)
+					on[i->ints["layout"]]++;
+			int32_t layout = 0;
+			size_t most = 0;
+			bool kept_put = false;
+			for(Entity *i : objs){
+				const int32_t l = i->ints["layout"];
+				const bool put = !moved.count(i->id);
+				if(i->ints["host"] == 0 && (on[l] > most ||
+						(on[l] == most && put && !kept_put))){
+					layout = l;
+					most = on[l];
+					kept_put = put;
+				}
+			}
+			sv_<int32_t> &mem = g.lists["members"], kept;
+			for(Entity *i : objs)
+				if(i->ints["host"] == 0 && i->ints["layout"] == layout)
+					kept.push_back(i->id);
+			if(kept.size() == mem.size() && kept.size() >= 2){
+				++it;
+				continue;
+			}
+			log_i(MODULE, "%s: group %i: %zu of its %zu objects kept",
+					cs(m_name), g.id, kept.size(), mem.size());
+			m_dirty.insert(g.id);
+			mem = kept;
+			if(kept.size() < 2)
+				it = m_ents.erase(it);
+			else
+				++it;
 		}
 		set_<int32_t> migrated = migrate_switches(m_ents, old_lamps, m_next_id);
 		if(!migrated.empty())
@@ -1384,13 +1459,25 @@ struct Plan
 			if(!err.empty())
 				return rollback(err);
 		}
+		const ss_ too_much = "Too much to check in one edit: fewer runs, "
+				"profiles or grouped objects, or fewer rooms or points on their "
+				"routes";
+		// An instance's group is checked with it: one moved to another
+		// layout or into a wall is refused
+		set_<int32_t> to_check;
 		for(int32_t id : changed){
 			if(deleted.count(id))
 				continue;
+			to_check.insert(id);
+			if(m_ents[id].type == "instance" && group_of(id) > 0)
+				to_check.insert(group_of(id));
+		}
+		if(m_check_work > MAX_CHECK_WORK)
+			return rollback(too_much);
+		for(int32_t id : to_check){
 			ss_ err = check_rules(m_ents[id]);
 			if(m_check_work > MAX_CHECK_WORK)
-				return rollback("Too much to check in one edit: fewer runs, "
-						"or fewer rooms or points on their routes");
+				return rollback(too_much);
 			if(!err.empty())
 				return rollback(err);
 		}
@@ -1575,25 +1662,21 @@ struct Plan
 					"link lamps";
 		if(e.type == "ebox")
 			return check_ebox(e);
-		// simplified: checked when the group changes; an instance of one
-		// put into a wall later is left in it
+		// Checked when the group changes and when one of its objects does
 		if(e.type == "objgroup"){
 			const sv_<int32_t> &mem = e.lists.at("members");
 			if(mem.size() < 2)
 				return "A group needs two objects or more";
+			m_check_work += mem.size();
 			for(int32_t id : mem){
 				const Entity &i = m_ents[id];
 				if(i.ints.at("host") != 0)
 					return "A door, window or opening is not grouped";
 				if(i.ints.at("layout") != m_ents[mem[0]].ints.at("layout"))
-					return "A group's objects are on one floor";
-			}
-			for(auto &p : m_ents){
-				if(p.second.type != "objgroup" || p.first == e.id)
-					continue;
-				for(int32_t id : p.second.lists.at("members"))
-					if(std::find(mem.begin(), mem.end(), id) != mem.end())
-						return "An object is in one group at most";
+					return "A group's objects are on one floor: move the "
+							"whole group, or ungroup it first";
+				if(group_of(id) != e.id)
+					return "An object is in one group at most";
 			}
 		}
 		if(e.type == "circuit"){
@@ -1615,6 +1698,32 @@ struct Plan
 			return check_circuit(e.ints.at("circuit"));
 		}
 		return "";
+	}
+
+	// The instance id's objgroup: 0 none, -1 two or more. Past
+	// MAX_CHECK_WORK the map is left part made, for apply() to refuse.
+	int32_t group_of(int32_t id)
+	{
+		if(!m_groups_made){
+			m_groups_made = true;
+			for(auto &pair : m_ents){
+				if(++m_check_work > MAX_CHECK_WORK)
+					break;
+				if(pair.second.type != "objgroup")
+					continue;
+				for(int32_t m : pair.second.lists.at("members")){
+					auto it = m_groups.find(m);
+					if(it == m_groups.end())
+						m_groups[m] = pair.first;
+					else
+						it->second = -1;
+					if(++m_check_work > MAX_CHECK_WORK)
+						break;
+				}
+			}
+		}
+		auto it = m_groups.find(id);
+		return it == m_groups.end() ? 0 : it->second;
 	}
 
 	// [FP_PROFILE] A profile's outline is a simple polygon of 3 to
@@ -1642,6 +1751,8 @@ struct Plan
 			return "A profile is at most 100 m wide and 20 m high";
 		if(area == 0)
 			return "A profile's outline has no area";
+		// The edges' pairs below
+		m_check_work += n * n / 2;
 		// Which side of a->b p is: 1 left, -1 right, 0 on its line
 		auto side = [&](size_t a, size_t b, size_t p){
 			int64_t c = (X(b) - X(a)) * (Y(p) - Y(a)) -
@@ -3483,6 +3594,7 @@ struct Module: public interface::Module
 				if(e.id <= 0 || e.id > (1 << 30) || ents.count(e.id))
 					return refuse("The file's entity ids are not valid");
 				Entity &c = ents[e.id] = e;
+				old_el_look(c);
 				next = std::max(next, e.id + 1);
 				auto l = c.lists.find("lamps");
 				if(c.type == "instance" && l != c.lists.end()){
@@ -5300,9 +5412,11 @@ struct Module: public interface::Module
 				"nodes, 3 or more, counter-clockwise; strs.name), definition (a "
 				"shape: kind 0 box, 1 voxel volume, 2 opening, 3 door, 4 window, "
 				"6 stairs (5 was the retired switch), 7 profile (an outline in "
-				"lists.pts, x, y pairs in mm, 3 to 200 points, not crossing, in "
-				"its own frame: x across, y up from its instance's origin; "
-				"extruded d along its z about 0; w and h follow it); w, h, d), "
+				"lists.pts, x, y pairs in mm, 3 to 200 points, in its own frame: "
+				"x across, y up from its instance's origin, x within -100 to 100 "
+				"m and y within -20 to 20 m, at most 100 m wide and 20 m high; "
+				"refused when it crosses itself or has no area; extruded d "
+				"along its z about 0; w and h follow it); w, h, d), "
 				"instance (a "
 				"definition placed: x, "
 				"z, yaw, offset from the floor; in a wall with host = the wall "
@@ -5325,7 +5439,8 @@ struct Module: public interface::Module
 				"(objects that move as one in the editor: lists.members, two or "
 				"more instances not in a wall, of one layout, each in one group "
 				"at most; create one to group, delete it to ungroup, its members "
-				"stay). Filters: "
+				"stay; a member set alone on another layout or into a wall is "
+				"refused: move the whole group, or ungroup it first). Filters: "
 				"types (a list of type names), layout (a layout's id: its "
 				"entities and those of the whole plan), ids. schema: true adds "
 				"every type's fields: ints {name: [min, max, default, the type "
