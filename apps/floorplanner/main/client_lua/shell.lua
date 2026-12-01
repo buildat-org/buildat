@@ -245,7 +245,7 @@ function SH.more()
 	local e = {}
 	for _, p in ipairs(PANES) do
 		if available(p) then
-			e[#e + 1] = {p == "dialog" and SH.title_of("dialog") or TITLES[p],
+			e[#e + 1] = {SH.title_of(p),
 				function() SH.show(p) end}
 		end
 	end
@@ -468,7 +468,8 @@ function SH.title_of(p)
 		return S.replace and "Replace" or S.picker and (S.picker.fit and
 				"Fit to samples" or S.picker.title) or "Dialog"
 	end
-	return TITLES[p]
+	-- (Electrical's View panel is in the palette's place, so its name)
+	return p == "palette" and S.electrical and "View" or TITLES[p]
 end
 
 local function status_text()

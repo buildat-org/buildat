@@ -7,7 +7,7 @@
 # electrical_exist_check.sh's case. A pane's scroll is kept over its
 # rebuild: the run SW3-Lamp selected, its panel dragged down by a finger and
 # its Existing N tapped: the props pane where it was (> 0), N unmarked
-# (exist 'PE,S(A)'); the View panel (the Palette pane) dragged to its end and its
+# (exist 'PE,S(A)'); the View panel (the palette's pane, "View" in Electrical) dragged to its end and its
 # Legend tapped: kept, the legend's bit set. The Circuits window is a pane:
 # from Tools, in the UI half, dragged to its end, Runs in conduit tapped: kept.
 # Back at its top, its Signals page ([FP_ELEC_SIGNALS_TAB]): the tabs inside
@@ -75,7 +75,7 @@ event fp_elec exists run
 event fp_elec settings before
 tap Button "shell more"
 frames 5
-tap Button "menu Palette"
+tap Button "menu View"
 frames 10
 C
 	drag 2
