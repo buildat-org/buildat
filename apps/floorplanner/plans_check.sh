@@ -58,12 +58,16 @@ client() {
 }
 # The client's own lines, not the drive's that quote them
 lines() { grep -a "$2" "$out/$1" | grep -av " __app   : \|cmdseq"; }
-# Back to the plans from a plan
+# Back to the plans from a plan. Esc is the pause menu only once the
+# snapshot has been taken (it follows "Entered the plan" a few ms later,
+# and before it the editor is not up), so callers wait for "Snapshot:"
 leave() {
 	printf 'frames 3\nkeypress escape\nwait_log 5000 Pause menu shown\nframes 2\nclick Button "Other plan..."\nwait_log 10000 Plan picker:\nframes 2\n'
 }
 
 server
+# The code is logged some ms after the "groups" line
+wait_for_log "$out/fp.log" "setup code [A-Z0-9]+" 30 || fail "no setup code ($out/fp.log)"
 code=$(grep -ao "setup code [A-Z0-9]*" "$out/fp.log" | tail -1 | awk '{print $3}')
 printf 'wait_log_any 30000 admin script: done\nquit\n' > "$out/adm.cmds"
 client adm adm.log "$out/adm.cmds" BUILDAT_FP_CODE=$code BUILDAT_FP_CREATE=1 \
@@ -78,12 +82,16 @@ for i in $(seq -w 1 21); do names="$names p$i"; done
 	for n in $names; do
 		echo "text $n"
 		echo "keypress return"
-		echo "wait_log 20000 Entered the plan $n"
+		echo "wait_log 20000 Snapshot:"
 		leave
 	done
 	echo quit
 } > "$out/make.cmds"
 client a make.log "$out/make.cmds"
+# (the waits above are on the snapshot, which carries no name)
+for n in $names; do
+	[ -n "$(lines make.log "Entered the plan $n\$")" ] || fail "$n not entered (make.log)"
+done
 echo "ok: 30 plans made"
 
 kill -INT $spid; wait $spid 2>/dev/null
@@ -109,7 +117,7 @@ server
 	echo 'wait_log 5000 Plan list ("p10"): 1 of 30: p10'
 	echo "frames 2"
 	echo 'click Button "plan p10"'
-	echo "wait_log 10000 Entered the plan p10"
+	echo "wait_log 10000 Snapshot:"
 	leave
 	echo "text Haus"
 	echo 'wait_log 5000 Plan list ("Haus"): 3 of 30: Haus_v2, haus_v3, Haus_v10'
@@ -164,7 +172,7 @@ echo "ok: the wheel scrolled to the last row; a star there kept the scroll, and 
 # 3., 4. Copy's offered name
 for p in "${T}1e ${T}1g" "Haus_v2 Haus_v4"; do
 	set -- $p
-	printf 'wait_log_any 60000 Entered the plan %s\nframes 3\nkeypress escape\nwait_log 5000 Pause menu shown\nframes 2\nclick Button "Copy this plan..."\nwait_log 5000 Copy offered as\nframes 2\nquit\n' "$1" > "$out/copy.cmds"
+	printf 'wait_log_any 60000 Entered the plan %s\nwait_log_any 5000 Snapshot:\nframes 3\nkeypress escape\nwait_log 5000 Pause menu shown\nframes 2\nclick Button "Copy this plan..."\nwait_log 5000 Copy offered as\nframes 2\nquit\n' "$1" > "$out/copy.cmds"
 	client a "copy_$1.log" "$out/copy.cmds" BUILDAT_FP_PLAN=$1
 	lines "copy_$1.log" "Copy offered as $2$" > /dev/null ||
 		fail "Copy of $1 offered $(lines "copy_$1.log" "Copy offered as" | sed 's/.*as //'), not $2"
