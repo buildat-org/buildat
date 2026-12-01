@@ -45,6 +45,12 @@ namespace storage
 		// next writes refill before it grows; a VACUUM gives it back, needing
 		// the space twice while it runs.
 		virtual int64_t bytes() = 0;
+		// [SAVE_LIMIT] The -wal written into the database and truncated to
+		// nothing, so the room a trim freed counts at once rather than at
+		// SQLite's own checkpoint (1000 pages, minutes away when little is
+		// written). Never waits on another connection's reader: then it is
+		// partial. "" or why not
+		virtual ss_ checkpoint() = 0;
 		// [WORLD_TRIM_MOVE] VACUUM: the file shrinks to its live pages, and
 		// the writes wait meanwhile, seconds on a large save. "" or why not
 		virtual ss_ compact() = 0;

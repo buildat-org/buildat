@@ -993,15 +993,24 @@
 	{
 		if(!m_store || !m_save)
 			return 0;
+		// The -wal is up to 4 MB that no forgetting gives back: emptied
+		// before measuring, so no land goes for it, and after the forgetting
+		const int64_t t0 = interface::os::time_us();
+		ss_ err = m_save->checkpoint();
 		const int64_t have = m_save->bytes();
-		if(have <= target_bytes)
-			return 0;
-		const sv_<pv::Vector3DInt16> pick = choose_forget(section_stats(),
-				today(), have - target_bytes, altered_days);
-		const size_t n = forget_sections(pick);
+		size_t n = 0;
+		if(have > target_bytes){
+			n = forget_sections(choose_forget(section_stats(), today(),
+					have - target_bytes, altered_days));
+			const ss_ again = m_save->checkpoint();
+			if(err.empty())
+				err = again;
+		}
 		log_i(MODULE, "World \"%s\": %lld kB, trimmed toward %lld kB: %zu "
-				"sections forgotten", cs(m_world_name), (long long)(have / 1024),
-				(long long)(target_bytes / 1024), n);
+				"sections forgotten (%lld ms%s%s)", cs(m_world_name),
+				(long long)(have / 1024), (long long)(target_bytes / 1024), n,
+				(long long)((interface::os::time_us() - t0) / 1000),
+				err.empty() ? "" : "; checkpoint: ", cs(err));
 		return n;
 	}
 
