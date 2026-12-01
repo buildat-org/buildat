@@ -3519,6 +3519,8 @@ local function build_props()
 		if links > 1 then
 			panel.button(props, "Unlink", function() unlink(sel.id) end)
 		end
+		-- A group's member alone (Alt+click): its group undone from here too
+		M.group_buttons(props)
 		panel.button(props, "Delete (" .. keys.name("delete") .. ")",
 				delete_selected)
 	elseif sel and sel.type == "instance" then
@@ -3634,6 +3636,8 @@ local function build_props()
 		if links > 1 then
 			panel.button(props, "Unlink", function() unlink(sel.id) end)
 		end
+		-- A group's member alone (Alt+click): its group undone from here too
+		M.group_buttons(props)
 		panel.button(props, "Apply the palette entry", apply_material)
 		panel.button(props, "Delete (" .. keys.name("delete") .. ")",
 				delete_selected)
