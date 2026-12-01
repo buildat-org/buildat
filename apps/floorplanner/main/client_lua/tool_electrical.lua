@@ -543,8 +543,8 @@ end
 -- (triple...) line. The sixth table: each such run's twins, {ids by
 -- circuit number, pts = the shared curve}; their labels and ticks are
 -- drawn once, along that curve (build_lines).
--- simplified: the lanes the screen's pixels apart (the layer redrawn on
--- a zoom while there are twins)
+-- simplified: the lanes the screen's pixels apart (the lines made again
+-- on a zoom while there are twins, emit_lines)
 -- simplified: the lanes' labels may meet when a stack has several runs
 local function lane(pts, o)
 	local out = {}
@@ -2274,7 +2274,7 @@ local hl_node, hl_key = scene:CreateChild("ElecHighlight"), nil
 -- objects much)
 local dim_objects_node = scene:CreateChild("ElecDimObjects")
 local dim_objects_material = magic.cache:GetResource("Material", "main/fp_dim_objects.xml")
-local dim_key, lines_key, lines_n, dim_objects_key, alpha_key
+local dim_key, lines_key, lines_zoom, lines_n, dim_objects_key, alpha_key
 -- How much of white each dim is, by the View panel's walls and objects:
 -- the walls' over all of the plan, the objects' (what they end at) over
 -- them; objects never brighter than the walls
@@ -2513,6 +2513,115 @@ end
 -- overlaps); avoid off: each label where it went before (a check's)
 local placed_blocks, placed_syms, avoid = {}, {}, true
 
+-- A line dashed along its length: every other of its n equal pieces of
+-- about s * 5 / 16, by add
+local function dashes(pts, col, s, add)
+	local _, _, _, _, total = middle(pts)
+	local n = math.max(1, math.floor(total / (s * 5 / 16)))
+	local dl, d = total / n, 0
+	for j = 2, #pts do
+		local p, q = pts[j - 1], pts[j]
+		local l = geom.len(q[1] - p[1], q[2] - p[2])
+		local a = 0
+		while a < l do
+			local k = math.floor((d + a) / dl + 1e-6)
+			local b = math.min(l, (k + 1) * dl - d)
+			if k % 2 == 0 then
+				add(p[1] + (q[1] - p[1]) * a / l, p[2] + (q[2] - p[2]) * a / l,
+						p[1] + (q[1] - p[1]) * b / l, p[2] + (q[2] - p[2]) * b / l, col)
+			end
+			a = b
+		end
+		d = d + l
+	end
+end
+
+-- **The layer's lines made again on a zoom, not the layer**
+-- ([FP_EL_2D_PERF]; the user: a zoom step ~1 FPS on a phone, a drag of a
+-- box worse): build_lines keeps its lines as segments in plan mm, and
+-- twins' runs as a "lane" entry (their lanes are pixels apart); this
+-- makes them into the line list at 1 px, else quads as wide as line_px,
+-- in the order they were drawn, from plan_paths' lanes at this zoom.
+local lines_segs = {}
+local function emit_lines(y)
+	local _, _, drawn = plan_paths()
+	local s = sym_unit()
+	local out, tris = {}, {}
+	-- A line: of the line list at 1 px; thicker, a quad of two triangles
+	-- (WebGL draws no lines wider than 1 px), square ends half its width
+	-- past each end so that a symbol's segments meet
+	local hw = line_px() / 2 * mm_per_px()
+	local thin = hw <= 0.5 * mm_per_px()
+	-- (a colour's components read once: each read is a call into the
+	-- engine, a third of the time)
+	local rgbs = {}
+	local r, g, b
+	local function rgb(c)
+		local v = rgbs[c]
+		if not v then
+			v = {c.r, c.g, c.b}
+			rgbs[c] = v
+		end
+		r, g, b = v[1], v[2], v[3]
+	end
+	local n = 0
+	local function vert(x, z)
+		tris[n + 1], tris[n + 2], tris[n + 3] = W(x), y, W(z)
+		tris[n + 4], tris[n + 5], tris[n + 6] = 0, 1, 0
+		tris[n + 7], tris[n + 8], tris[n + 9], tris[n + 10] = r, g, b, 1
+		tris[n + 11], tris[n + 12] = 0, 0
+		n = n + 12
+	end
+	local function add(ax, az, bx, bz, c)
+		rgb(c)
+		if thin then
+			local m = #out
+			out[m + 1], out[m + 2], out[m + 3] = W(ax), y, W(az)
+			out[m + 4], out[m + 5], out[m + 6], out[m + 7] = r, g, b, 1
+			out[m + 8], out[m + 9], out[m + 10] = W(bx), y, W(bz)
+			out[m + 11], out[m + 12], out[m + 13], out[m + 14] = r, g, b, 1
+			return
+		end
+		local l = geom.len(bx - ax, bz - az)
+		if l == 0 then
+			return
+		end
+		local ux, uz = (bx - ax) / l * hw, (bz - az) / l * hw
+		-- (wound to face up, as the dim's quad: its corners 1 3 2, 1 4 3)
+		local x1, z1, x3, z3 = ax - ux - uz, az - uz + ux, bx + ux + uz, bz + uz - ux
+		vert(x1, z1)
+		vert(x3, z3)
+		vert(ax - ux + uz, az - uz - ux)
+		vert(x1, z1)
+		vert(bx + ux - uz, bz + uz + ux)
+		vert(x3, z3)
+	end
+	local sg = lines_segs
+	for k = 1, #sg, 5 do
+		if sg[k] == "lane" then
+			local pts, col = drawn[sg[k + 1]], sg[k + 2]
+			if sg[k + 3] then
+				dashes(pts, col, s, add)
+			else
+				for j = 2, #pts do
+					add(pts[j - 1][1], pts[j - 1][2], pts[j][1], pts[j][2], col)
+				end
+			end
+		else
+			add(sg[k], sg[k + 1], sg[k + 2], sg[k + 3], sg[k + 4])
+		end
+	end
+	lines_n, thick_n = #out, #tris
+	if lines_n > 0 then
+		buildat.set_line_geometry(lines_node, out)
+		lines_node:GetComponent("CustomGeometry"):SetMaterial(0, flat_material)
+	end
+	if thick_n > 0 then
+		buildat.set_triangle_geometry(thick_node, tris)
+		thick_node:GetComponent("CustomGeometry"):SetMaterial(0, flat_material)
+	end
+end
+
 local function build_lines(y)
 	local d = doc()
 	local der = E.elec_derived()
@@ -2523,59 +2632,11 @@ local function build_lines(y)
 	local function on(bit)
 		return el.bit(lb, bit)
 	end
-	local out, tris = {}, {}
-	-- A line: of the line list at 1 px; thicker, a quad of two triangles
-	-- (WebGL draws no lines wider than 1 px), square ends half its width
-	-- past each end so that a symbol's segments meet
-	local hw = line_px() / 2 * mm_per_px()
+	-- The lines, in plan mm, for emit_lines
+	local segs = {}
 	local function add(ax, az, bx, bz, c)
-		if hw <= 0.5 * mm_per_px() then
-			local n = #out
-			out[n + 1], out[n + 2], out[n + 3] = W(ax), y, W(az)
-			out[n + 4], out[n + 5], out[n + 6], out[n + 7] = c.r, c.g, c.b, 1
-			out[n + 8], out[n + 9], out[n + 10] = W(bx), y, W(bz)
-			out[n + 11], out[n + 12], out[n + 13], out[n + 14] = c.r, c.g, c.b, 1
-			return
-		end
-		local l = geom.len(bx - ax, bz - az)
-		if l == 0 then
-			return
-		end
-		local ux, uz = (bx - ax) / l * hw, (bz - az) / l * hw
-		local p1 = {ax - ux - uz, az - uz + ux}
-		local p2 = {ax - ux + uz, az - uz - ux}
-		local p3 = {bx + ux + uz, bz + uz - ux}
-		local p4 = {bx + ux - uz, bz + uz + ux}
-		-- (wound to face up, as the dim's quad)
-		local n = #tris
-		for _, p in ipairs({p1, p3, p2, p1, p4, p3}) do
-			tris[n + 1], tris[n + 2], tris[n + 3] = W(p[1]), y, W(p[2])
-			tris[n + 4], tris[n + 5], tris[n + 6] = 0, 1, 0
-			tris[n + 7], tris[n + 8], tris[n + 9], tris[n + 10] = c.r, c.g, c.b, 1
-			tris[n + 11], tris[n + 12] = 0, 0
-			n = n + 12
-		end
-	end
-	-- A line dashed along its length: every other of its n equal pieces
-	local function dashes(pts, col)
-		local _, _, _, _, total = middle(pts)
-		local n = math.max(1, math.floor(total / (s * 5 / 16)))
-		local dl, d = total / n, 0
-		for j = 2, #pts do
-			local p, q = pts[j - 1], pts[j]
-			local l = geom.len(q[1] - p[1], q[2] - p[2])
-			local a = 0
-			while a < l do
-				local k = math.floor((d + a) / dl + 1e-6)
-				local b = math.min(l, (k + 1) * dl - d)
-				if k % 2 == 0 then
-					add(p[1] + (q[1] - p[1]) * a / l, p[2] + (q[2] - p[2]) * a / l,
-							p[1] + (q[1] - p[1]) * b / l, p[2] + (q[2] - p[2]) * b / l, col)
-				end
-				a = b
-			end
-			d = d + l
-		end
+		local n = #segs
+		segs[n + 1], segs[n + 2], segs[n + 3], segs[n + 4], segs[n + 5] = ax, az, bx, bz, c
 	end
 	labels_node:Remove()
 	labels_node = scene:CreateChild("ElecLabels")
@@ -2769,8 +2830,11 @@ local function build_lines(y)
 	-- as the labels' own (the user: a label nearer another run was taken
 	-- for its)
 	local clr = 0.8 * s + 0.15 * tm
+	-- (twins' along their shared curve, not their lanes: the labels the
+	-- same on any zoom)
 	for id, p in pairs(drawn) do
 		local own = twins[id] and twins[id].ids[1] or id
+		p = twins[id] and twins[id].pts or p
 		for j = 1, #p - 1, 4 do
 			local a, q = p[j], p[math.min(j + 4, #p)]
 			local l = geom.len(q[1] - a[1], q[2] - a[2])
@@ -2831,8 +2895,12 @@ local function build_lines(y)
 		if col == EXIST then
 			count("exist_run")
 		end
-		if e.ints.route >= 3 then
-			dashes(pts, col)
+		if twins[id] then
+			local n = #segs
+			segs[n + 1], segs[n + 2], segs[n + 3], segs[n + 4], segs[n + 5] =
+					"lane", id, col, e.ints.route >= 3, 0
+		elseif e.ints.route >= 3 then
+			dashes(pts, col, s, add)
 		else
 			for j = 2, #pts do
 				add(pts[j - 1][1], pts[j - 1][2], pts[j][1], pts[j][2], col)
@@ -3145,7 +3213,7 @@ local function build_lines(y)
 				add(x - 2 * lu, zz, x + 2 * lu, zz, TEXT)
 			end)
 			line("a run on a surface", nil, function(x, zz)
-				dashes({{x - 2 * lu, zz}, {x + 2 * lu, zz}}, TEXT)
+				dashes({{x - 2 * lu, zz}, {x + 2 * lu, zz}}, TEXT, s, add)
 			end)
 			line("ticks across a run: its conductors")
 			if on(1) then
@@ -3179,16 +3247,7 @@ local function build_lines(y)
 			end
 		end
 	end
-	label_counts = counts
-	lines_n, thick_n = #out, #tris
-	if lines_n > 0 then
-		buildat.set_line_geometry(lines_node, out)
-		lines_node:GetComponent("CustomGeometry"):SetMaterial(0, flat_material)
-	end
-	if thick_n > 0 then
-		buildat.set_triangle_geometry(thick_node, tris)
-		thick_node:GetComponent("CustomGeometry"):SetMaterial(0, flat_material)
-	end
+	label_counts, lines_segs = counts, segs
 end
 
 -- A tooltip's text: the name, a wall box's height, a run's length up a
@@ -3455,17 +3514,21 @@ function E.elec_overlay(line, dashed)
 		g:SetMaterial(0, dim_material)
 	end
 	local der = E.elec_derived()
-	-- (the zoom only while the symbols are the screen's size)
-	-- (and while the lines are thicker than a pixel: their width is the
-	-- screen's)
-	local key = gen .. ":" .. (st.el_sym > 0 and line_px() == 1 and not lines_twins and
-			"" or mm_per_px()) .. ":" ..
+	-- (the zoom only while the symbols are the screen's size; else only
+	-- the lines again, emit_lines, while they are thicker than a pixel or
+	-- there are twins: their width and lanes are the screen's)
+	local key = gen .. ":" .. (st.el_sym > 0 and "" or mm_per_px()) .. ":" ..
 			tostring(S.layout) .. ":" .. cut .. ":" .. st.el_sym .. ":" ..
 			st.el_text .. ":" .. st.el_labels .. ":" .. st.el_warn .. ":" ..
 			st.el_circuit .. ":" .. st.el_exist .. ":" .. tostring(avoid) .. ":" .. hidden_n
 	if key ~= lines_key then
-		lines_key = key
+		lines_key, lines_zoom = key, nil
 		build_lines(y)
+	end
+	local zoom = (line_px() == 1 and not lines_twins) and "" or mm_per_px()
+	if zoom ~= lines_zoom then
+		lines_zoom = zoom
+		emit_lines(y)
 	end
 	lines_node.enabled = lines_n > 0
 	thick_node.enabled = thick_n > 0
@@ -4331,7 +4394,75 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		build_case(WARN_BOXES, WARN_CONTROLS, WARN_CIRCUITS, WARN_RUNS, WARN_SETS)
 	elseif cmd == "closecase" then
 		build_case(CLOSE_BOXES, {}, CLOSE_CIRCUITS, CLOSE_RUNS, {}, "closecase")
+	elseif cmd == "bigcase" then
+		-- [FP_EL_2D_PERF] A plan's worth on the current floor's walls, for a
+		-- frame time check: a board, then on each wall a junction box from
+		-- the board, an outlet and a switch from it, every third outlet's
+		-- run a twin on the next circuit; six circuits
+		local walls, ops, ph = {}, {}, {}
+		for _, w in ipairs(doc().of_type("wall")) do
+			if doc().ents[w.ints.a].ints.layout == S.layout and
+					el.wall_line(doc().ents, w.id, geom) then
+				walls[#walls + 1] = w.id
+			end
+		end
+		local function box(role, wid, f, h, ints)
+			local id = doc().placeholder()
+			local i = {layout = S.layout, role = role, wall = wid, side = 0, height = h,
+				along = math.floor(f * el.wall_line(doc().ents, wid, geom).len)}
+			for k, v in pairs(ints or {}) do
+				i[k] = v
+			end
+			ops[#ops + 1] = {op = "create", ent = {id = id, type = "ebox", ints = i}}
+			return id
+		end
+		local board = box(R.board, walls[1], 0.5, 1500, {surface = 1})
+		for n = 1, 6 do
+			ph[n] = doc().placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = ph[n], type = "circuit",
+					ints = {board = board, number = n}, strs = {name = "C" .. n}}}
+		end
+		local function run(c, a, b)
+			ops[#ops + 1] = {op = "create", ent = {id = doc().placeholder(), type = "erun",
+					ints = {circuit = ph[(c - 1) % 6 + 1], a = a, b = b, route = 2}}}
+		end
+		for k = 2, #walls do
+			local j = box(R.junction, walls[k], 0.3, 2200)
+			local o = box(R.outlet, walls[k], 0.6, 300, {count = 2})
+			local s = box(R.switch, walls[k], 0.85, 1050)
+			run(k, board, j)
+			run(k, j, o)
+			run(k, j, s)
+			if k % 3 == 0 then
+				run(k + 1, j, o)
+			end
+		end
+		send(ops, done("bigcase " .. #walls .. " walls"))
 	elseif ctl_command(cmd, arg) then
+	elseif cmd == "perfpick" then
+		-- "perfpick n": the n-th outlet box on a wall selected, the plan view
+		-- centred on its symbol, and its drags' frames measured
+		-- (editor.lua's M.probe_frame)
+		local k = 0
+		for _, b in ipairs(boxes_here()) do
+			if b.wall and b.e.ints.role == R.outlet then
+				k = k + 1
+				if k == tonumber(arg) then
+					S.cx, S.cz = b.x, b.z
+					select("ebox", b.id)
+					M.probe_what = "ebox"
+					log:info(string.format("fp elec perfpick: %d at %d %d", b.id, b.x, b.z))
+					break
+				end
+			end
+		end
+	elseif cmd == "zoomed" then
+		-- The frames that drew a wheel's zoom since the last, as the drags'
+		local f = M.probe_zooms
+		table.sort(f)
+		log:info(string.format("fp move: zoom frames p50 %.1f p95 %.1f ms (%d frames)",
+				f[math.ceil(#f * 0.5)] or -1, f[math.ceil(#f * 0.95)] or -1, #f))
+		M.probe_zooms = {}
 	elseif cmd == "avoid" then
 		-- The labels' collision avoidance on (1) or off (0, as before it)
 		avoid, lines_key = arg == "1", nil
