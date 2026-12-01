@@ -332,7 +332,7 @@ E.tools.profile = {
 			table.remove(pts, h.point)
 			send_points(def, pts, "a point taken away")
 		elseif h and h.point then
-			E.doc.notice("An outline has 3 points at least")
+			E.doc.notice("An outline has 3 points at least", "error")
 		end
 	end,
 	-- A finger held still on a point takes it away, and while drawing the

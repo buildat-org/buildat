@@ -328,10 +328,6 @@ return function(doc)
 	end
 	-- For apps/floorplanner/test/tutorial_text.lua
 	T.text_of, T.steps = text_of, #STEPS
-	-- The window, if shown (shell.lua's edit line keeps off it)
-	function T.window()
-		return win
-	end
 
 	-- **The window** (user, a phone): small, in a corner, folded to its
 	-- title by a tap on it, and under the panels and menus until it is

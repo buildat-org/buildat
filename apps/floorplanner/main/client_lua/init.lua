@@ -191,14 +191,14 @@ function doc.send(ops, done, kind, apply)
 		wire[i] = {op = OP_CODES[op.op], ent = {id = e.id, type = e.type or "",
 				ints = ints, strs = e.strs or {}, lists = e.lists or {}}}
 	end
-	doc.pending[seq] = {kind = kind, merge = doc.merge_tag,
+	doc.pending[seq] = {kind = kind, merge = doc.merge_tag, say = doc.say,
 			sent = buildat.get_time_us(), before = apply and doc.apply_sets(ops),
 			done = done or function(err)
 		if err ~= "" then
-			doc.notice("Refused: " .. err)
+			doc.notice("Refused: " .. err, "error")
 		end
 	end}
-	doc.merge_tag = nil
+	doc.merge_tag, doc.say = nil, nil
 	buildat.send_packet("fp:batch",
 			cereal.binary_output({seq = seq, ops = wire}, BATCH))
 end
@@ -421,7 +421,7 @@ end
 local function step(from, kind)
 	local ops = table.remove(from)
 	if not ops then
-		doc.notice("Nothing to " .. kind)
+		doc.notice("Nothing to " .. kind, "error")
 		return
 	end
 	local h = kind == "undo" and #from + 1
@@ -437,7 +437,8 @@ local function step(from, kind)
 			end
 		end
 		if skipped > 0 then
-			doc.notice(skipped .. " voxels were changed by someone else and left as they are")
+			doc.notice(skipped .. " voxels were changed by someone else and left as they are",
+					"warn")
 		end
 		if next(sets) then
 			doc.set_voxels(ops.def, sets, kind, h)
@@ -448,7 +449,7 @@ local function step(from, kind)
 	end
 	local left, skipped = still_applies(ops)
 	if skipped > 0 then
-		doc.notice(skipped .. " were changed by someone else and left as they are")
+		doc.notice(skipped .. " were changed by someone else and left as they are", "warn")
 	end
 	if #left > 0 then
 		-- (an undo named while what it deletes is still there; a name that
@@ -476,6 +477,8 @@ end
 buildat.sub_packet("fp:changes", function(data)
 	local c = cereal.binary_input(data, CHANGES)
 	local own = c.seq >= 0 and doc.pending[c.seq]
+	-- (for the listeners: this user's change or another's)
+	doc.own_change = own and true or false
 	if own then
 		own.inverse = inverse_of(c, own.before)
 		-- [FP_MOVE_FAST] The round trip, for a check's measures
@@ -499,6 +502,7 @@ buildat.sub_packet("fp:changes", function(data)
 	if #changed > 0 or #c.deleted > 0 then
 		notify(changed, c.deleted)
 	end
+	doc.own_change = false
 end)
 
 buildat.sub_packet("fp:batch_result", function(data)
@@ -535,6 +539,8 @@ buildat.sub_packet("fp:batch_result", function(data)
 				edit_pushed()
 			end
 			p.inverse.merge = not p.kind and p.merge or nil
+			-- (doc.say's, the edit's name: "Split Kitchen in two")
+			p.inverse.said = not p.kind and p.say or nil
 			stack[#stack + 1] = p.inverse
 		end
 		trim(stack)
@@ -702,7 +708,7 @@ buildat.sub_packet("fp:voxels_result", function(data)
 		return
 	end
 	if r.error ~= "" then
-		doc.notice("Refused: " .. r.error)
+		doc.notice("Refused: " .. r.error, "error")
 		if p.height then
 			undo_dropped(p.height)
 		end
@@ -816,7 +822,8 @@ buildat.sub_packet("fp:gone", function(data)
 end)
 
 --
--- Messages: the chat, and the notices the client gives itself
+-- Messages: the chat's lines, and the notices the client gives itself
+-- while the editor is not up (its own are toasts, notices.lua)
 --
 local MSG_LINES = 8
 local MSG_SECONDS = 20
@@ -859,9 +866,12 @@ local function show_message(text)
 	redraw_messages()
 end
 
-function doc.notice(text)
+-- kind ([FP_NOTICES]): "error" (refused, failed), "warn" or nil
+function doc.notice(text, kind)
 	log:info(text)
-	show_message(text)
+	if not (doc.toast and doc.toast(text, kind)) then
+		show_message(text)
+	end
 	-- The chat console's too ([CHAT_CONSOLE]), which the pause menu opens
 	accounts.chat_add(text, "plan")
 end
@@ -891,7 +901,10 @@ accounts.chat_send = function(text, key)
 end
 
 buildat.sub_packet("fp:chat", function(data)
-	doc.notice(cereal.binary_input(data, TEXT).text)
+	local text = cereal.binary_input(data, TEXT).text
+	log:info(text)
+	show_message(text)
+	accounts.chat_add(text, "plan")
 end)
 
 buildat.sub_packet("fp:group_chat", function(data)
@@ -1728,12 +1741,12 @@ buildat.sub_packet("fp:export_data", function(data)
 	local r = cereal.binary_input(data, {"object", {"error", "string"},
 			{"name", "string"}, {"file", "string"}})
 	if r.error ~= "" then
-		doc.notice("Not exported: " .. r.error)
+		doc.notice("Not exported: " .. r.error, "error")
 		return
 	end
 	local path, why = buildat.save_file(r.name .. ".fpplan", r.file)
 	if not path then
-		doc.notice("Not exported: " .. why)
+		doc.notice("Not exported: " .. why, "error")
 	elseif path == "" then
 		doc.notice("Exported " .. r.name .. ".fpplan (" ..
 				math.floor(#r.file / 1024 + 0.5) .. " KiB): see your downloads")
@@ -1793,7 +1806,7 @@ buildat.sub_packet("fp:open_result", function(data)
 	if importing then
 		import_as(importing[1], importing[2], err)
 	elseif doc.in_plan then
-		doc.notice(err)
+		doc.notice(err, "error")
 	else
 		show_plans(err)
 	end

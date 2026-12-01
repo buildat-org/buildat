@@ -1293,7 +1293,7 @@ do
 				S.real[ph] = id
 			end
 			if err ~= "" then
-				doc.notice("Refused: " .. err)
+				doc.notice("Refused: " .. err, "error")
 			end
 			if done then
 				done(err)
@@ -1457,7 +1457,7 @@ do
 	add_wall = function(from, x, z, ref)
 		local fe, te = from.ref and from.ref.edge, ref and ref.edge
 		if fe and te and fe.u == te.u and fe.v == te.v then
-			doc.notice("Both ends on one edge: nothing to draw")
+			doc.notice("Both ends on one edge: nothing to draw", "error")
 			return false
 		end
 		if from.ref and ref and from.ref.node and from.ref.node == ref.node then
@@ -1489,7 +1489,7 @@ do
 		for i, c in ipairs(corners) do
 			ids[i] = node_for(b, c.x, c.z, c.ref)
 			if not ids[i] then
-				doc.notice("Two corners on one wall: split it first")
+				doc.notice("Two corners on one wall: split it first", "error")
 				return
 			end
 		end
@@ -1661,7 +1661,7 @@ do
 		local room = doc.ents[id]
 		local l1, l2 = M.split_lists(room, a, b)
 		if not l1 then
-			doc.notice(l2)
+			doc.notice(l2, "error")
 			return
 		end
 		-- The bigger keeps the room; the other is a copy of its settings
@@ -1682,11 +1682,8 @@ do
 			local ea, eb = doc.ents[a].ints, doc.ents[b].ints
 			wall_op(bt, a, ea.x, ea.z, b, eb.x, eb.z)
 		end
-		send(bt.ops, function(err)
-			if err == "" then
-				doc.notice("Split " .. room.strs.name .. " in two")
-			end
-		end)
+		doc.say = "Split " .. room.strs.name .. " in two"
+		send(bt.ops)
 	end
 
 	-- Rooms ra and rb joined through the edge from a to b that they share:
@@ -1729,7 +1726,7 @@ do
 		local ra, rb = doc.ents[ida], doc.ents[idb]
 		local list, why = M.combine_list(ra, rb, a, b)
 		if not list then
-			doc.notice(why)
+			doc.notice(why, "error")
 			return
 		end
 		-- The bigger's settings and name
@@ -1740,8 +1737,8 @@ do
 		local bt = new_batch()
 		add_op(bt, "set", {id = ida, lists = {nodes = list}})
 		add_op(bt, "delete", {id = idb})
+		doc.say = "Joined " .. rb.strs.name .. " into " .. ra.strs.name
 		send(bt.ops, select_placed(ida, "room"))
-		doc.notice("Joined " .. rb.strs.name .. " into " .. ra.strs.name)
 	end
 
 	-- What two selected corners can do to the rooms: {{text, fn}, ...}
@@ -1958,7 +1955,7 @@ do
 	local MAX_BOX = 100000
 	function M.voxel_box(mode, id, a, b)
 		if not doc.can("edit") then
-			doc.notice("Viewing only: no edit privilege")
+			doc.notice("Viewing only: no edit privilege", "error")
 			return
 		end
 		local def = doc.ents[id].ints.def
@@ -1966,7 +1963,7 @@ do
 		local lo = {math.min(a[1], b[1]), math.min(a[2], b[2]), math.min(a[3], b[3])}
 		local hi = {math.max(a[1], b[1]), math.max(a[2], b[2]), math.max(a[3], b[3])}
 		if (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1) * (hi[3] - lo[3] + 1) > MAX_BOX then
-			doc.notice("The box has over " .. MAX_BOX .. " voxels: make it smaller")
+			doc.notice("The box has over " .. MAX_BOX .. " voxels: make it smaller", "error")
 			return
 		end
 		local mat = default_material()
@@ -1992,7 +1989,7 @@ do
 
 	voxel_edit = function(dig, paint)
 		if not doc.can("edit") then
-			doc.notice("Viewing only: no edit privilege")
+			doc.notice("Viewing only: no edit privilege", "error")
 			return
 		end
 		local id = voxel_target()
@@ -2016,7 +2013,7 @@ do
 			if x and not dig and not paint then
 				add_volume(x, z, offset)
 			else
-				doc.notice("Select a voxel volume, or place one on the floor")
+				doc.notice("Select a voxel volume, or place one on the floor", "error")
 			end
 			return
 		end
@@ -2133,7 +2130,7 @@ do
 			end
 		end
 		if #ops == 0 then
-			doc.notice("Only objects can be copied: select one")
+			doc.notice("Only objects can be copied: select one", "error")
 			return
 		end
 		-- A group copied whole is a group of the copies ([FP_OBJ_GROUPS])
@@ -2274,7 +2271,7 @@ do
 		if n.walls + n.objects + n.rooms == 0 then
 			doc.notice(next(S.sel) and "Nothing to copy: walls, rooms and " ..
 					"objects are copied, a door or window with its wall" or
-					"Select something to copy")
+					"Select something to copy", "error")
 			return
 		end
 		clip = c
@@ -2287,12 +2284,12 @@ do
 	end
 	function M.clip_paste()
 		if not clip then
-			doc.notice("Nothing copied: Ctrl+C copies the selection")
+			doc.notice("Nothing copied: Ctrl+C copies the selection", "error")
 			return
 		elseif not doc.can("edit") then
 			doc.notice(doc.can("can_edit") and
 					"Viewing: switch to Editing in the menu to paste" or
-					"Viewing only: no edit privilege")
+					"Viewing only: no edit privilege", "error")
 			return
 		end
 		local c = clip
@@ -2659,7 +2656,7 @@ do
 		end
 		if faceless > 0 then
 			doc.notice(faceless .. " walls were selected with a box, not by a face: "
-					.. "click a wall's face to paint it")
+					.. "click a wall's face to paint it", "warn")
 		end
 		if #ops > 0 then
 			send(ops)
@@ -2987,7 +2984,7 @@ local function set_tool(t, toggle)
 	if t ~= "select" and not (tl and tl.viewer_ok) and not doc.can("edit") then
 		doc.notice(doc.can("can_edit") and
 				"Viewing: switch to Editing in the menu to use that tool" or
-				"Viewing only: no edit privilege")
+				"Viewing only: no edit privilege", "error")
 		return
 	end
 	-- A placing tool starts with nothing selected, so its panel is the
@@ -4563,7 +4560,7 @@ place.build_window = function()
 				end
 			end
 			if #lamps == 0 then
-				doc.notice(layout and "No lamps on this floor" or "No lamps")
+				doc.notice(layout and "No lamps on this floor" or "No lamps", "error")
 				return
 			end
 			M.flip_lamps(lamps)
@@ -4667,6 +4664,11 @@ load("shell.lua")({S = S, E = E, M = M, magic = magic, log = log,
 	wins = function()
 		return {tools = toolbar, props = props, palette = palette_win,
 			layouts = place.win, dialog = picker_win, circuits = E.elec_win}
+	end})
+-- [FP_NOTICES] The toasts: M.notices
+load("notices.lua")({S = S, E = E, M = M, magic = magic, log = log,
+	panel = panel, wins = function()
+		return {tools = toolbar, layouts = place.win, circuits = E.elec_win}
 	end})
 -- (and its field entry mode: M.fe)
 load("field_entry.lua")({S = S, E = E, M = M, magic = magic, log = log,
@@ -4996,7 +4998,7 @@ do
 				S.press = nil
 				S.dirty = true
 			end
-			doc.notice(why)
+			doc.notice(why, "error")
 		end)
 	end
 
@@ -5335,11 +5337,12 @@ do
 				if not found then
 					l[#l + 1] = t.id
 				end
+				doc.say = found and "Unlinked a lamp from the switch" or
+						"Linked a lamp to the switch"
 				send({{op = "set", ent = {id = S.linking, lists = {lamps = l}}}})
-				doc.notice(found and "Unlinked" or "Linked")
 			elseif t then
 				doc.notice("That is not a lamp: a lamp is a box or voxels of a " ..
-						"lamp material")
+						"lamp material", "error")
 			end
 			return
 		end
@@ -5403,7 +5406,7 @@ do
 			end
 		elseif S.tool == "box" then
 			if not doc.can("edit") then
-				doc.notice("Viewing only: no edit privilege")
+				doc.notice("Viewing only: no edit privilege", "error")
 				return
 			end
 			local x, z = snapped_point(nil)
@@ -5438,7 +5441,7 @@ do
 			voxel_edit(S.ctrl, S.shift)
 		elseif S.tool == "wall" or S.tool == "room" then
 			if not doc.can("edit") then
-				doc.notice("Viewing only: no edit privilege")
+				doc.notice("Viewing only: no edit privilege", "error")
 				return
 			end
 			local from = S.tool == "wall" and S.draw or
@@ -6188,7 +6191,7 @@ do
 			end
 		end
 		if #peers == 0 then
-			doc.notice("Nobody else is here")
+			doc.notice("Nobody else is here", "error")
 			return
 		end
 		table.sort(peers)
@@ -6249,7 +6252,7 @@ do
 				table.concat(lamps, " "))
 		if #lamps == 0 then
 			doc.notice("This switch controls no lamps: in Electrical, link it " ..
-					"to ceiling boxes and lamps to them")
+					"to ceiling boxes and lamps to them", "error")
 			return
 		end
 		M.flip_lamps(lamps)
@@ -7975,6 +7978,7 @@ function M.update(dt)
 	-- (off under the plans page too: the viewport the whole window)
 	M.sh.tick()
 	M.fe.tick()
+	M.notices.tick()
 	if S.suspended then
 		return
 	end
@@ -8172,13 +8176,16 @@ function M.start(d)
 		S.dirty = true
 		refresh_panels()
 	end
-	-- [FP_TOUCH_EDIT] Each edit, undo and redo of the user's in the edit line
+	-- [FP_TOUCH_EDIT] Each edit, undo and redo of the user's a toast
+	-- ([FP_NOTICES]), with the electrical warnings it brought
 	doc.describe = M.edit_text
 	doc.on_edit = function(entry, kind)
 		local t = entry.said or M.edit_text(entry)
-		M.sh.edit_line(kind == "undo" and "Undone: " .. t or
-				kind == "redo" and "Redone: " .. t or t, kind ~= "undo")
+		t = kind == "undo" and "Undone: " .. t or kind == "redo" and "Redone: " .. t or t
+		log:info("fp edit line: " .. t)
+		M.notices.edit(t, kind ~= "undo", entry.merge, E.elec_new_warnings())
 	end
+	doc.toast = M.notices.notice
 	doc.on_round_trip = function(ms)
 		if M.probe_what then
 			M.probe_add("rtt", ms)

@@ -60,9 +60,8 @@
 --     alone (Undo, 2D | 3D | Walk, Electrical), the world the rest, and
 --     back to the last dragged split. Undo carries the count of the
 --     user's edits since editing began (init.lua's doc.edit_count).
---   - The edit line ([FP_TOUCH_EDIT], desktop too): each edit, undo and
---     redo of the user's named for EDIT_SECONDS with an Undo, at the
---     world's top left (the desktop's top middle, under the toolbar).
+--   - The notices (notices.lua, [FP_NOTICES]): toasts at the world's top
+--     left, the first beside the corner button; edits' with Undo.
 -- simplified: the chat's lines at the world's lower left are as wide as on
 -- the desktop (a long one runs over the UI half); a viewport's hidden menus
 -- are as on the desktop; the colour sheet is wider than a phone's pane (it clips); a
@@ -637,90 +636,10 @@ local function corner_tick()
 	end
 end
 
--- [FP_TOUCH_EDIT] **The edit line**: the last edit's text and Undo, for
--- EDIT_SECONDS (stage 2's notices to take it over)
-local EDIT_SECONDS = 6
-function SH.edit_line(text, can_undo)
-	if SH.line_w then
-		SH.line_w:Remove()
-	end
-	local w = panel.window(magic.HA_LEFT, magic.VA_TOP, 0, 0, true)
-	w:SetName("fp: edit line")
-	w:SetVar("FollowsRoot", "1")
-	w.priority = 40
-	w.visible = false
-	-- (a click on it is what is under it's, but on its Undo)
-	w.enabled = false
-	SH.line_t = panel.label(w, text)
-	SH.line_t.verticalAlignment = magic.VA_CENTER
-	SH.line_b = can_undo and panel.button(w, "Undo", function()
-		E.doc.undo()
-	end) or nil
-	if SH.line_b then
-		SH.line_b:SetName("edit line undo")
-	end
-	SH.line_w, SH.line_text = w, text
-	SH.line_until = buildat.get_time_us() + EDIT_SECONDS * 1000000
-	SH.line_at = nil
-	log:info("fp edit line: " .. text)
-end
-local function line_tick()
-	local w = SH.line_w
-	if not w then
-		return
-	end
-	if buildat.get_time_us() > SH.line_until or not E.doc or S.suspended or
-			not E.doc.can("edit") then
-		w:Remove()
-		SH.line_w = nil
-		return
-	end
-	-- The world's top left, the corner's room kept; the desktop's bottom
-	-- middle, over the hint lines (four at most, editor.lua's hud) as the
-	-- tutorial's window is, under no panel, left of that window when it is
-	-- shown (tutorial.lua: at the lower right, 4 px in)
-	local r, x, y, most = SH.world, nil, nil, nil
-	if r then
-		local cw = r[2] == 0 and r[1] + r[3] >= magic.ui.root.width and
-				SH.corner and SH.corner.visible and SH.corner_w() + 4 or 0
-		x, y, most = r[1] + PAD, r[2] + PAD, r[3] - 2 * PAD - cw
-	else
-		local tw = E.doc.tutorial and E.doc.tutorial.window()
-		local right = magic.ui.root.width - (tw and tw.visible and
-				tw.width + 12 or 0)
-		most = right - 16 - (SH.corner and SH.corner.visible and
-				SH.corner_w() + 8 or 0)
-		x, y = math.floor((right - math.min(most, w.width)) / 2),
-				magic.ui.root.height - 12 - 4 * 20 - 8 - w.height
-	end
-	local at = x .. " " .. y .. " " .. most
-	if SH.line_at == at and w.visible then
-		return
-	end
-	-- (a touchscreen's Undo at the touch size, once the text size's scaling
-	-- is done: tick)
-	if S.touch and SH.line_b and not SH.line_at then
-		SH.line_b.minHeight, SH.line_b.minWidth = SH.TOUCH, SH.TOUCH + 24
-	end
-	SH.line_at = at
-	-- (cut to fit: the room the borders and Undo leave; the window then
-	-- shrunk to its layout's least, which a layout never does itself)
-	local t, n = SH.line_text, #SH.line_text
-	local room = most - 12 - (SH.line_b and SH.line_b.minWidth + 4 or 0)
-	SH.line_t.text = t
-	while SH.line_t.minWidth > room and n > 8 do
-		n = n - 4
-		SH.line_t.text = t:sub(1, n) .. ".."
-	end
-	w.width = 1
-	w:SetPosition(x, y)
-	w.visible = true
-end
-
--- Whether a point (UI units) is on the corner button or the edit line's
--- Undo, which are over the world
+-- Whether a point (UI units) is on the corner button or a toast's button
+-- (notices.lua), which are over the world
 function SH.over(x, y)
-	return panel.over({SH.corner, SH.line_w and SH.line_b}, x, y)
+	return panel.over({SH.corner}, x, y) or M.notices.over(x, y)
 end
 
 -- The divider dragged by the header: by as much as the pointer moved since
@@ -1068,7 +987,6 @@ function SH.tick()
 	E.world_rect = wr
 	A.apply_viewport()
 	corner_tick()
-	line_tick()
 	if not on or not SH.win then
 		SH.pane_rect = nil
 		return

@@ -106,10 +106,10 @@ function M.group_selected()
 	local ids = free_selected()
 	if #ids < 2 then
 		doc().notice("Select two objects or more to group (doors and windows " ..
-				"are not grouped)")
+				"are not grouped)", "error")
 		return
 	elseif sel_group() then
-		doc().notice("That is a group already")
+		doc().notice("That is a group already", "error")
 		return
 	end
 	local new, ops = {}, {}
@@ -134,9 +134,9 @@ function M.group_selected()
 	end
 	ops[#ops + 1] = {op = "create", ent = {id = doc().placeholder(),
 			type = "objgroup", lists = {members = ids}}}
+	doc().say = "Grouped " .. #ids .. " objects"
 	E.send(ops, function(err)
 		if err == "" then
-			doc().notice("Grouped " .. #ids .. " objects")
 			E.log:info("fp objgroup: grouped " .. #ids)
 			M.refresh_panels()
 		end
@@ -154,12 +154,12 @@ function M.ungroup_selected()
 		end
 	end
 	if #ops == 0 then
-		doc().notice("No group selected")
+		doc().notice("No group selected", "error")
 		return
 	end
+	doc().say = "Ungrouped"
 	E.send(ops, function(err)
 		if err == "" then
-			doc().notice("Ungrouped")
 			E.log:info("fp objgroup: ungrouped " .. #ops)
 			M.refresh_panels()
 		end

@@ -47,17 +47,108 @@ end
 
 -- What the document says, derived again after each change to it
 local gen, hooked, derived, derived_gen = 0, nil, nil, -1
-function E.elec_derived()
+local seen_now
+local function hook()
 	local d = doc()
 	if hooked ~= d then
 		hooked = d
-		table.insert(d.listeners, 1, function() gen = gen + 1 end)
+		table.insert(d.listeners, 1, function()
+			gen = gen + 1
+			seen_now()
+		end)
 		gen = gen + 1
 	end
+	return d
+end
+function E.elec_derived()
+	local d = hook()
 	if derived_gen ~= gen then
 		derived, derived_gen = el.derive(d.ents, geom), gen
 	end
 	return derived
+end
+
+-- [FP_NOTICES] **Not now** (a warning's, in the Warnings list or its
+-- toast): hidden, its marker and the warnings count too, until the thing
+-- it is about changes (its fields then differ from those kept here); this
+-- client's
+-- simplified: for the session (not kept over a reload)
+local hidden, hidden_n = {}, 0
+local function warn_key(wn)
+	return wn.kind .. ":" .. wn.id
+end
+local function fields_of(e)
+	local t = {}
+	for _, part in ipairs({"ints", "strs", "lists"}) do
+		for k, v in pairs(e and e[part] or {}) do
+			t[#t + 1] = part .. "." .. k .. "=" .. (type(v) == "table" and
+					table.concat(v, ",") or tostring(v))
+		end
+	end
+	table.sort(t)
+	return table.concat(t, ";")
+end
+function E.elec_hide(list, on)
+	for _, wn in ipairs(list) do
+		hidden[warn_key(wn)] = on ~= false and fields_of(doc().ents[wn.id]) or nil
+		log:info("fp elec: " .. (on ~= false and "not now: " or "shown again: ") .. wn.text)
+	end
+	hidden_n = hidden_n + 1
+	S.dirty = true
+	refresh_panels()
+end
+function E.elec_hidden(wn)
+	return hidden[warn_key(wn)] ~= nil
+end
+-- The warnings not hidden
+local shown_key, shown_list
+function E.elec_shown_warnings()
+	local der = E.elec_derived()
+	local key = gen .. ":" .. M.build_gen .. ":" .. hidden_n
+	if key ~= shown_key then
+		shown_key, shown_list = key, {}
+		for _, wn in ipairs(der.warnings) do
+			local k = warn_key(wn)
+			if hidden[k] and hidden[k] ~= fields_of(doc().ents[wn.id]) then
+				hidden[k] = nil
+			end
+			if not hidden[k] then
+				shown_list[#shown_list + 1] = wn
+			end
+		end
+	end
+	return shown_list
+end
+-- **The warnings an edit of the user's brought** (its toast's): those not
+-- there before it, nor hidden. seen: the warnings after each change, made
+-- again at another's (the listener) and at the user's edit (here), not at
+-- the user's own change, before its edit is told (init.lua's own_change)
+-- simplified: the first edit after the view was loaded tells none
+local seen
+seen_now = function()
+	local d = doc()
+	if d.own_change then
+		return
+	end
+	seen = {}
+	if #d.of_type("ebox") > 0 then
+		for _, wn in ipairs(E.elec_derived().warnings) do
+			seen[warn_key(wn)] = true
+		end
+	end
+end
+function E.elec_new_warnings()
+	local before = seen
+	hook()
+	local out = {}
+	for _, wn in ipairs(before and #doc().of_type("ebox") > 0 and
+			E.elec_shown_warnings() or {}) do
+		if not before[warn_key(wn)] then
+			out[#out + 1] = wn
+		end
+	end
+	seen_now()
+	return #out > 0 and out or nil
 end
 
 local function boards()
@@ -943,12 +1034,12 @@ local function add_box(fields, at_wall_only, onto)
 		ints.height = free_height(st, height_for(ints.role, S.layout, wp.x, wp.z))
 		ints.place = nil
 	elseif at_wall_only then
-		doc().notice("A board goes on a wall: click one")
+		doc().notice("A board goes on a wall: click one", "error")
 		return
 	elseif WALL_ONLY[fields.role] then
 		-- (a click beside the wall put one on the ceiling: the user)
 		doc().notice((fields.role == R.cabinet and "An " or "A ") ..
-				el.ROLE_NAMES[fields.role]:lower() .. " goes on a wall: click one")
+				el.ROLE_NAMES[fields.role]:lower() .. " goes on a wall: click one", "error")
 		return
 	else
 		local x, z = cursor_floor()
@@ -1065,7 +1156,7 @@ E.tools.erun = {
 				return
 			end
 			if not current_circuit() then
-				doc().notice("No circuit to draw for: add one in Circuits")
+				doc().notice("No circuit to draw for: add one in Circuits", "error")
 				return
 			end
 			S.elec.draw = {a = b.id, layout = S.layout, pts = {}}
@@ -1123,7 +1214,7 @@ E.tools.erun = {
 			S.elec.draw = nil
 		elseif not b and x then
 			if S.layout ~= dr.layout then
-				doc().notice("A riser: click a box on this floor to end it")
+				doc().notice("A riser: click a box on this floor to end it", "error")
 				return
 			end
 			local px = S.ctrl and x or geom.snap(x, grid_step())
@@ -1176,12 +1267,12 @@ E.tools.elink = {
 			return select("ebox", b.id)
 		end
 		if not sw then
-			doc().notice("Click a switch box, a thermostat or a cabinet first")
+			doc().notice("Click a switch box, a thermostat or a cabinet first", "error")
 			return
 		end
 		if not el.is_load(b.e) then
 			doc().notice("An output controls loads: outlets, devices, " ..
-					"ceiling and equipment boxes")
+					"ceiling and equipment boxes", "error")
 			return
 		end
 		local field = "controls" .. S.elec.gang
@@ -1779,7 +1870,8 @@ function E.elec_export()
 	log:info("fp elec: listing " .. (path and "exported to " .. path or
 			"not exported: " .. why))
 	d.notice(not path and "Not exported: " .. why or path == "" and
-			"Exported " .. name .. ": see your downloads" or "Exported to " .. path)
+			"Exported " .. name .. ": see your downloads" or "Exported to " .. path,
+			not path and "error" or nil)
 end
 
 -- A warning's thing shown: a circuit's page opened; a box or a run
@@ -1819,11 +1911,23 @@ function E.elec_show(id)
 	select(e.type, id)
 end
 
+-- The Warnings list opened (the warnings count's, [FP_NOTICES])
+function E.elec_open_warnings()
+	S.elec.page = "warnings"
+	if M.sh.on() then
+		M.sh.show("circuits")
+	else
+		S.circuits_open, S.layouts_open = true, false
+	end
+	refresh_panels()
+end
+
 -- A text in lines as wide as a touch mode's pane
 -- simplified: by an average character's width at the text size; a text of
 -- wide letters may still run a little past
-local function pane_lines(text)
-	local n = math.floor((M.sh.pane_w() - 48) / (9 * panel.share()))
+-- (less, UI units: what is beside it)
+local function pane_lines(text, less)
+	local n = math.floor((M.sh.pane_w() - 48 - (less or 0)) / (9 * panel.share()))
 	local lines, line = {}, ""
 	for word in text:gmatch("%S+") do
 		if line ~= "" and #line + 1 + #word > n then
@@ -1872,17 +1976,29 @@ function E.elec_window()
 	if S.elec.page == "warnings" then
 		-- A line a warning, as the derivation sorts them; a click selects
 		-- its box or run, the plan moved to it if it is off the screen, or
-		-- opens its circuit's page
+		-- opens its circuit's page. Beside it Not now ([FP_NOTICES]), or
+		-- Show for one hidden (grey)
 		if #warnings == 0 then
 			panel.label(w, "No warnings")
 		end
+		E.elec_shown_warnings()
 		for _, wn in ipairs(warnings) do
+			local row = panel.row(w)
+			local hid = E.elec_hidden(wn)
 			panel.keep(function()
-				local b = panel.button(w, pane and pane_lines(wn.text) or wn.text,
+				local b = panel.button(row, pane and pane_lines(wn.text, 90) or wn.text,
 						function() E.elec_show(wn.id) end)
 				local t = b:GetChild(0)
-				t:SetColor(magic.Color(1, 0.6, 0.4))
+				t:SetColor(hid and magic.Color(0.6, 0.6, 0.6) or magic.Color(1, 0.6, 0.4))
 				b.minHeight = math.max(b.minHeight, t.height + 8)
+				return b
+			end)
+			panel.keep(function()
+				local b = panel.button(row, hid and "Show again" or "Not now", function()
+					E.elec_hide({wn}, not hid)
+				end)
+				b:SetName((hid and "show " or "not now ") .. wn.text)
+				b.maxWidth = b.minWidth
 				return b
 			end)
 		end
@@ -2877,7 +2993,7 @@ local function build_lines(y)
 	-- triangle with a "!" for each box or run a warning is about, a box's
 	-- beside its symbol on the side its labels are not, a run's on its
 	-- curve past the ticks where its labels are; none for what the filter
-	-- hides or makes faint
+	-- hides or makes faint, nor for a warning hidden by Not now
 	if st.el_warn == 1 then
 		local here, seen = {}, {}
 		for _, b in ipairs(here_boxes) do
@@ -2890,7 +3006,7 @@ local function build_lines(y)
 			end
 			count("warning")
 		end
-		for _, wn in ipairs(der.warnings) do
+		for _, wn in ipairs(E.elec_shown_warnings()) do
 			local b, l = here[wn.id], label_at[wn.id]
 			if not seen[wn.id] and (b or l) then
 				seen[wn.id] = true
@@ -3304,7 +3420,7 @@ function E.elec_overlay(line, dashed)
 			"" or mm_per_px()) .. ":" ..
 			tostring(S.layout) .. ":" .. cut .. ":" .. st.el_sym .. ":" ..
 			st.el_text .. ":" .. st.el_labels .. ":" .. st.el_warn .. ":" ..
-			st.el_circuit .. ":" .. st.el_exist .. ":" .. tostring(avoid)
+			st.el_circuit .. ":" .. st.el_exist .. ":" .. tostring(avoid) .. ":" .. hidden_n
 	if key ~= lines_key then
 		lines_key = key
 		build_lines(y)
@@ -3959,8 +4075,8 @@ local function ctl_command(cmd, arg)
 		send({{op = "set", ent = {id = S.layout, ints = {cavity_floor = 1}}}})
 		build_case(CRAWL_BOXES, {}, CRAWL_CIRCUITS, CRAWL_RUNS, {}, "crawlcase")
 	elseif cmd == "boxset" then
-		-- A box's field by its name: "boxset Crawl place 2"
-		local n, k, v = arg:match("^(%S+) (%S+) (%-?%d+)$")
+		-- A box's field by its name: "boxset Crawl place 2", "boxset SW X height 1100"
+		local n, k, v = arg:match("^(.+) (%S+) (%-?%d+)$")
 		send({{op = "set", ent = {id = by_name(n).id, ints = {[k] = tonumber(v)}}}},
 				done("boxset " .. arg))
 	elseif cmd == "crawl" then
