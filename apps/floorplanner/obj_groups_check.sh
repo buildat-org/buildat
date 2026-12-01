@@ -5,7 +5,8 @@
 # [FP_OBJ_GROUPS]: a local plan og, editing: two boxes and a voxel volume
 # (a drive event, all three selected), Ctrl+G groups them. In the plan
 # view, 10 mm a pixel round (0, 0): a click off them selects nothing, one
-# on the first box all three; Alt+click the second box alone; a click and
+# on the first box all three; Alt+click the second box alone (its panel's
+# Ungroup ungroups, Ctrl+Z groups them again); a click and
 # a double click on the first box it alone; a box selection over part of
 # the group all of it. Then a drag of the first box 1000 mm, the Right key
 # a grid step, Z a 15 degree turn and a drag in 3D move or turn all three
@@ -63,6 +64,9 @@ C
 	echo "delay 500"; click_at 550 400; dump click
 	echo "screenshot $t/group.png"
 	echo "delay 500"; echo "keydown alt"; click_at 700 400; echo "keyup alt"; dump alt
+	# The member alone's panel ungroups too; undone
+	echo 'click Button "Ungroup (Ctrl+Shift+G)"'; dump memberungrouped
+	ctrl Z; dump memberregrouped
 	echo "delay 500"; click_at 550 400; click_at 550 400; dump double
 	echo "delay 500"; click_at 550 700; drag 680 330 760 470; dump box
 	echo "delay 500"; drag 550 400 650 400; dump drag
@@ -117,9 +121,12 @@ a, b, v = ids  # the boxes, then the volume (made in that order)
 assert d["none"]["sel"] == [], d["none"]
 assert d["click"]["sel"] == ids, ("a click on a member", d["click"])
 assert d["alt"]["sel"] == [b], ("Alt+click", d["alt"])
+assert d["memberungrouped"]["groups"] == [] and d["memberregrouped"]["groups"] == [ids], (
+    d["memberungrouped"], d["memberregrouped"])
 assert d["double"]["sel"] == [a], ("a double click", d["double"])
 assert d["box"]["sel"] == ids, ("a box over the second box", d["box"])
-print("ok: a click selects the group, Alt+click and a double click one member, a box all")
+print("ok: a click selects the group, Alt+click and a double click one member, a box all;")
+print("ok: a member's own panel ungroups")
 def moved(f, t):
     return {i: (d[t]["pos"][i][0] - d[f]["pos"][i][0], d[t]["pos"][i][1] - d[f]["pos"][i][1]) for i in ids}
 for f, t, want in (("box", "drag", (1000, 0)), ("drag", "key", (100, 0))):

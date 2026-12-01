@@ -10,6 +10,10 @@
 # room takes 0.2 m2 (15.80); one 1000 long in the second hung with its
 # bottom at 1700 takes nothing, at 1500 its 0.1 m2 (15.70). The buttons
 # are clicked by their labels, which is the assertion.
+# [FP_SHIFT_CLASH]: then the Wall tool's Justify custom, its Offset typed
+# 300 (Shift+Home selects the old text), a wall drawn by two clicks: its
+# panel (a wall's: "The palette entry on both faces") has Offset 300 (the
+# Shift key's state took it before, and the wall was not made).
 # simplified: one layout; another's sum is the same code over its rooms
 # (rebuild() builds every layout)
 #   apps/floorplanner/floor_area_check.sh
@@ -52,10 +56,47 @@ sync 5000
 frames 3
 click Button "Building: Ground floor (15.70 m2)"
 delay 500
+click Button "Close"
+frames 3
+keypress B
+frames 3
+click DropDownList "*" 995 203
+wait_log 3000 dropdown_
+frames 3
+click Text "custom"
+frames 3
+mouse_pos 1023 241
+frames 3
+mouse_down left
+frames 2
+mouse_up left
+frames 3
+keypress End
+keydown shift
+keypress Home
+keyup shift
+text 300
+keypress Return
+frames 3
+mouse_pos 400 800
+frames 3
+mouse_down left
+frames 2
+mouse_up left
+frames 3
+mouse_pos 700 800
+frames 3
+mouse_down left
+frames 2
+mouse_up left
+sync 5000
+frames 5
+click LineEdit "300" 1011 311
+click Button "The palette entry on both faces"
 quit
 C
 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=area timeout 240 "$here/Build/bin/buildat" \
 	-o launch_ui=launch_menu -w 1100x1000 -u 1 -l 3 -o sound_mute=1 \
 	-C "$t/c" -D "$t/u" -a app/floorplanner/play -c @"$t/cmds" > "$t/f.log" 2>&1 ||
 	fail "the drive ($t/f.log: $(grep -a "Command sequence failed" "$t/f.log" | tail -1))"
-echo "PASS: a layout's button says its rooms' net area, and follows a change"
+echo "PASS: a layout's button says its rooms' net area, and follows a change; a custom wall offset kept"

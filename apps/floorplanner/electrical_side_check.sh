@@ -9,8 +9,11 @@
 # away from the other), next to the run (not shoved off), meeting no
 # other label or symbol. Two stacks 600 mm apart on a wall, a run within
 # each: A's labels, crowded by B's boxes' labels, along its run in one
-# line; B's, with room, level as before; neither meeting anything. Shots
-# of the curves and of the stacks (KEEP_TMP=1 keeps them).
+# line; B's, with room, level as before; neither meeting anything. W1
+# and W2 400 mm apart on the south wall (100 mm, centred on z 0), a run
+# between them: both its labels on the room's side of the wall (the wall
+# an obstacle), next to the run. Shots of the curves, of the stacks and
+# of the wall's run (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_side_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -45,6 +48,9 @@ screenshot $t/curves.png
 event fp_elec view 4350 3600 1200 select
 frames 10
 screenshot $t/stacks.png
+event fp_elec view 2600 200 1200 select
+frames 10
+screenshot $t/wall.png
 quit
 C
 } > "$t/cmds"
@@ -63,7 +69,7 @@ for m in re.finditer(r"fp elec sides crowded: ([^:\n]+): at ([^;]*); (\w+); ([^\
 for k, (at, clear, bl) in sorted(runs.items()):
 	print("%s: at %.0f %.0f, %s, %d blocks: %s" % (k, at[0], at[1], clear, len(bl),
 		", ".join("%.0f %.0f" % (b[0], b[1]) for b in bl)))
-assert len(runs) == 8, sorted(runs)
+assert len(runs) == 9, sorted(runs)
 # Every run's labels meet no other label and no symbol
 assert all(r[1] == "clear" for r in runs.values()), [k for k, r in runs.items() if r[1] != "clear"]
 # Across the curve at the label point: + its left (north for these two,
@@ -89,6 +95,14 @@ assert 4500 < bl[0][0] < 4800 and abs(bl[0][3] - 30) < 0.1, bl
 at, _, bl = runs["B low-B high"]
 assert len(bl) == 1 and abs(bl[0][4] - 1) < 0.01 and bl[0][0] < 4200, bl
 print("stack A's labels along its run, B's level")
+# W1-W2: each block's south edge north of the wall's face (z 50), the
+# nearer g off the curve
+at, _, bl = runs["W1-W2"]
+assert len(bl) == 2, bl
+assert all(b[1] - (abs(b[5]) * b[2] + abs(b[4]) * b[3]) > 50 - 0.5 for b in bl), ("past the wall", bl)
+near = min(abs(across(at, b)) - b[3] for b in bl)
+assert abs(near - g) < 2, ("W1-W2", near, g)
+print("W1-W2's labels on the room's side of its wall, next to the run")
 PY
-echo "PASS: run labels on their open side next to the run; a crowded stack run's labels along it"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/curves.png $t/stacks.png"; fi
+echo "PASS: run labels on their open side next to the run, off the walls; a crowded stack run's labels along it"
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/curves.png $t/stacks.png $t/wall.png"; fi
