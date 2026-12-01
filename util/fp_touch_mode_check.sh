@@ -22,7 +22,8 @@
 #   - the room made (the server's log), and the tap in it selected it and
 #     showed the Properties pane;
 #   - the "..." menu shown only once placed, whole on the screen under the
-#     header.
+#     header; Walk in the header on a tall screen, on a wide one there or
+#     in the "..." menu.
 # And a mouse at 1600x900 (no TOUCH, the same fp_ui_mode=0): the desktop's
 # layout (no shell, the toolbar at the top left with Menu (Esc)), a room
 # drawn by clicks.
@@ -192,7 +193,8 @@ for l in page[on:]:
                 f"the {k} window {r} over the world {geo['world']} ({m[2]})"
 assert seen["targets"] >= 4 and seen["windows"] >= 4, f"too few dumps: {seen}"
 hd = [l for l in page if "fp shell: the header: " in l]
-# (Walk in "..." where the header is short: a landscape phone's UI half)
+# (Walk in "..." where the header is short: a landscape phone's UI half,
+# below)
 assert hd and all("2D | 3D" in l for l in hd), f"the header's views: {hd[:2]}"
 lits = " ".join(re.search(r", lit (\w+)$", l)[1] for l in hd)
 assert re.search(r"2D( \S+)* 3D( \S+)* 2D", lits), f"lit in turn: {lits}"
@@ -200,7 +202,18 @@ for l in page:
     m = re.search(r"fp shell: touch targets \((\w+)\): (.*)", l)
     if m:
         got = set(re.findall(r'Button "(2D|3D|Walk|\.\.\.)"', m[2]))
-        assert got - {"Walk"} == {"2D", "3D", "..."}, f"the header's buttons in {m[1]}: {got}"
+        want = {"2D", "3D", "Walk", "..."} if H > W else {"2D", "3D", "..."}
+        assert got - {"Walk"} == want - {"Walk"} and want <= got, \
+            f"the header's buttons in {m[1]}: {got}"
+# Walk once: in the header, or in "..." where the header is short of room
+# (a landscape phone's UI half, but for some titles)
+hl = None
+for l in page:
+    if "fp shell: the header: " in l:
+        hl = l
+    elif "fp shell: the ... menu: " in l:
+        inh = re.search(r"\| Walk\b", hl or "") is not None
+        assert inh != bool(re.search(r"menu: Walk\b", l)), f"Walk not once: {hl} / {l}"
 mk = next(i for i, l in enumerate(page) if "touch targets (mark)" in l)
 sel = next((i for i in range(mk, len(page)) if re.search(r"fp shell: selected \d+ \(room\)", page[i])), None)
 assert sel is not None, "the room not selected by the tap"

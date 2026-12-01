@@ -81,9 +81,11 @@ local function cursor_ray()
 end
 
 -- [FP_TOUCH_VIEWING] The view moved so what shows at the window's pixel
--- (x, y) shows at (tx, ty): the plan view panned; a 3D view moved across
--- its own plane as far as the floor under (x, y) needs (no floor there, or
--- walking: turned, as far as the rays' angles differ)
+-- (x, y) shows at (tx, ty): the plan view panned; a 3D view looking down
+-- (30 degrees or more) moved across its own plane as far as the floor under
+-- (x, y) needs, not down to a metre over the floor; one looking along it (a
+-- move there would take the camera under the floor) or at no floor turned,
+-- as far as the rays' angles differ
 -- simplified: by the floor's depth, so a thing high above it lands off by
 -- its height over the camera's; the thing's own point would be exact
 function E.view_move(x, y, tx, ty)
@@ -101,8 +103,9 @@ function E.view_move(x, y, tx, ty)
 	S.mx, S.my = tx, ty
 	local _, d1 = cursor_ray()
 	S.mx, S.my = mx, my
-	if t and S.view ~= "walk" then
-		S.pos = {x = o.x + (d0.x - d1.x) * t, y = o.y + (d0.y - d1.y) * t,
+	if t and S.pitch >= 30 then
+		local y = o.y + (d0.y - d1.y) * t
+		S.pos = {x = o.x + (d0.x - d1.x) * t, y = math.max(y, math.min(o.y, 1)),
 			z = o.z + (d0.z - d1.z) * t}
 	else
 		local tan = math.tan(math.rad(cam3d.fov) / 2)
@@ -112,9 +115,8 @@ function E.view_move(x, y, tx, ty)
 		local function ang(v, n)
 			return math.deg(math.atan((2 * v / n - 1) * tan * n / h))
 		end
-		local most = S.view == "walk" and 80 or 89
 		S.yaw = S.yaw + ang(x, w) - ang(tx, w)
-		S.pitch = math.max(-most, math.min(most, S.pitch + ang(y, h) - ang(ty, h)))
+		S.pitch = math.max(-89, math.min(89, S.pitch + ang(y, h) - ang(ty, h)))
 	end
 	S.dirty = true
 end

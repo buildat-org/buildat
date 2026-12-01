@@ -381,7 +381,7 @@ function SH.more()
 	end
 	local e = {}
 	if SH.walk_more then
-		e[1] = {"Walk", function() M.pick_view("walk") end}
+		e[1] = {"Walk", function() M.pick_view("walk") end, S.view == "walk"}
 	end
 	for _, p in ipairs(SH.viewing() and SHEETS or PANES) do
 		if available(p) then
@@ -403,8 +403,8 @@ function SH.more()
 		panel.button(w, en[1], function()
 			drop_more()
 			en[2]()
-		end):SetName("menu " .. en[1])
-		names[i] = en[1]
+		end, en[3]):SetName("menu " .. en[1])
+		names[i] = en[1] .. (en[3] and " (on)" or "")
 	end
 	SH.more_w = w
 	log:info("fp shell: the ... menu: " .. table.concat(names, ", "))
@@ -1196,9 +1196,11 @@ end
 -- touch size in from its edges; nothing when it is there already
 -- simplified: by the selecting tap's pixel, not the thing's own place: a
 -- selection made otherwise, or the view moved since, is not followed
+-- simplified: not while walking (S.pos is made again from the walker's
+-- feet each frame); a turn (E.view_move's 3D one) would do there if wanted
 local function pan_to_free(free)
 	local a, T, sc = SH.sel_at, SH.TOUCH, magic.ui.scale
-	if not (a and a[4] == S.primary and a[3] == cam_key()) then
+	if S.view == "walk" or not (a and a[4] == S.primary and a[3] == cam_key()) then
 		return
 	end
 	local function into(v, lo, n)
@@ -1400,6 +1402,15 @@ function SH.tick()
 		S.cz = S.cz - (wr[2] + wr[4] / 2 - o[2] - o[4] / 2) * k
 	end
 	SH.kb_was, SH.root_was = kb, root
+	-- (the tap that left a selection: where it is on the screen, the view it
+	-- was made in; a selection made otherwise has none)
+	local tap = E.tap_px
+	E.tap_px = nil
+	if tap and S.primary then
+		SH.sel_at = {tap[1], tap[2], cam_key(), S.primary}
+	elseif S.primary ~= SH.was_primary then
+		SH.sel_at = nil
+	end
 	SH.world = shell and world or nil
 	E.world_rect = wr
 	A.apply_viewport()
@@ -1438,12 +1449,7 @@ function SH.tick()
 			cur() == "circuits" and not S.circuits_open then
 		SH.back()
 	end
-	-- (the tap that made a selection: where it is on the screen, the view
-	-- it was made in)
-	local tap = E.tap_px
-	E.tap_px = nil
 	if S.primary ~= SH.was_primary and S.primary ~= nil then
-		SH.sel_at = tap and {tap[1], tap[2], cam_key(), S.primary}
 		local e = E.doc.ents[S.primary]
 		log:info("fp shell: selected " .. S.primary .. " (" ..
 				tostring(e and e.type) .. ")")
@@ -1452,6 +1458,9 @@ function SH.tick()
 		end
 	elseif S.primary == nil and SH.sheet == "props" then
 		SH.close("nothing selected")
+	elseif SH.sheet and not available(SH.sheet) then
+		-- (View, Electrical's, gone with it)
+		SH.close("no longer offered")
 	end
 	SH.was_primary = S.primary
 	local tool = S.tool or false
@@ -1598,6 +1607,9 @@ function SH.tick()
 			lit_n = lit and e.t.text or lit_n
 		end
 		SH.bar_elec:GetChild(0):SetColor(S.electrical and LIT or WHITE)
+		-- (walking with Walk in "...": "..." lit)
+		local wm = SH.walk_more and S.view == "walk"
+		SH.more_b:GetChild(0):SetColor(wm and LIT or WHITE)
 		if SH.bar and on or vw then
 			if not vw then
 				table.insert(names, 1, SH.bar_undo:GetChild(0).text)

@@ -3894,7 +3894,7 @@ local function build_props()
 	end
 	if not doc.can("edit") then
 		-- (the touch layout's is the corner button)
-		panel.label(props, doc.can("can_edit") and (M.sh.viewing() and
+		panel.label(props, doc.can("can_edit") and ((S.touch or M.sh.viewing()) and
 				"Viewing: Start editing is at the top right" or
 				"Viewing: Editing is in the menu") or
 				"Viewing only: no edit privilege", magic.Color(1, 0.6, 0.4))

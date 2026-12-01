@@ -27,8 +27,10 @@
 #     (a dropdown) power, Use the plan's, Legend three times; the sheet kept
 #     over a rotation and a height's change; another plan's and back: the
 #     plan's again;
+#   - J1 dragged back under where the sheet comes and tapped again (kept):
+#     Details move the view again; Electrical off closes the View sheet;
 #   - 3D: a wall under the Details sheet: the view moved, the wall where it
-#     says.
+#     says; looking along the floor (pitch 5): turned, the camera kept.
 # Shots (KEEP_TMP=1 keeps them): <run>/bar.png chip.png details.png
 # details_scrolled.png view.png view_legend.png view_turned.png filter.png
 # layouts.png circuits.png tools.png more.png details_3d.png.
@@ -146,6 +148,14 @@ def no_edit(p, what):
     q = text()[p:]
     check("Refused" not in q and "fp notice: error" not in q and "An edit by" not in q,
           what)
+def wdrag(x0, y0, x1, y1, steps=20):
+    # (the world's: a finger and the mouse SDL makes of it)
+    send("mouse_pos %d %d" % (x0, y0), "finger_down 1 %d %d" % (x0, y0),
+         "mouse_down left", "frames 2")
+    for i in range(1, steps + 1):
+        x, y = x0 + (x1 - x0) * i // steps, y0 + (y1 - y0) * i // steps
+        send("finger_move 1 %d %d" % (x, y), "mouse_pos %d %d" % (x, y), "frames 1")
+    send("frames 3", "mouse_up left", "finger_up 1", "frames 5")
 def corner(to, after):
     send('tap Button "shell corner"')
     return wait_log("fp shell: the corner: to " + to, 10, after)
@@ -254,6 +264,32 @@ send("frames 5")
 q = text()[p:mark()]
 check("fp shell: selected" not in q and "fp shell: the chip hidden" not in q,
       "a tap on the world closed the sheet and changed no selection")
+# The view dragged so J1 is where a sheet comes, J1 tapped again (kept):
+# Details move the view again
+ex, ey = screen((2000, 4700), "vr")
+j = screen(w0["J1"], "vr1")
+p = mark()
+wdrag(ex, ey, ex + (0 if tall else d[0] + 60 - j[0]), ey + (d[1] + 60 - j[1] if tall else 0))
+wait_log("fp editor: the view dragged", 10, p)
+jr = screen(w0["J1"], "vr2")
+check(jr[1] > d[1] if tall else jr[0] > d[0], "J1 dragged to %s, where the sheet comes" % (jr,))
+p = mark()
+mouse_tap(*jr)
+send("frames 5")
+q = text()[p:mark()]
+check("fp shell: selected" not in q and "the chip hidden" not in q, "J1 tapped again at %s: kept" % (jr,))
+p = mark()
+send('tap Button "shell details"', "frames 10")
+d = sheet("Details", p)
+mark()
+moved = last(r"fp shell: the view moved for the sheet: ([^\n]*)", p)
+jd = screen(w0["J1"], "vr3")
+print("J1 dragged to", jr, "tapped again, Details: moved", moved and moved[1], "to", jd)
+check(moved and (jd[1] <= d[1] - 40 if tall else jd[0] <= d[0] - 40),
+      "the view moved for the re-tapped J1")
+p = mark()
+send('tap Button "sheet close"')
+wait_log(r"fp shell: the sheet closed \(X\)", 10, p)
 
 # View: viewing's own, change after change; the plan's again
 own, plan = settings("v0")
@@ -311,14 +347,13 @@ print("the View sheet turned %s, 80 px shorter %s, back %s" % (r, r2, r3))
 check(r[1] + r[3] <= W and r2[1] + r2[3] <= H - 80 and r2[1] + r2[3] >= H - 92 and
       r3[1] + r3[3] >= H - 12 and "the sheet closed" not in text()[p0:],
       "the sheet kept over a rotation and a height's change, placed again")
-p = mark()
-send('tap Button "sheet close"')
-wait_log(r"fp shell: the sheet closed \(X\)", 10, p)
-
-# Filter: Walls off, a wall's tap selects nothing; on, it selects the wall
+# Electrical off: the View sheet (Electrical's) closes with it
 p = mark()
 send('tap Button "shell bar electrical"', "frames 10")
 wait_log(r"fp shell: the header: [^\n]*lit 2D\n", 10, p)
+wait_log(r"fp shell: the sheet closed \(no longer offered\)", 10, p)
+
+# Filter: Walls off, a wall's tap selects nothing; on, it selects the wall
 wx, wy = screen((3000, 4000), "vw")
 def filter_walls(state):
     more("Filter", "filter")
@@ -471,6 +506,42 @@ send("frames 5")
 q = text()[p:mark()]
 check("fp shell: selected" not in q and "the chip hidden" not in q,
       "3D: the wall where the view moved it")
+
+# 3D looking along the floor (pitch 5, the eye 1.6 m up): the wall low under
+# the sheet; the view turned, the camera where it was (not under the floor)
+def cam3(tag):
+    send("frames 2", "event fp_view " + tag)
+    m = wait_log(r"fp_view \(%s\): 3d: the camera at (-?[\d.]+), (-?[\d.]+), (-?[\d.]+) m, "
+                 r"yaw (-?[\d.]+), pitch (-?[\d.]+)" % tag)
+    return [float(v) for v in m.groups()]
+send("event fp_elec cam3d 3000 1600 -3000 0 5", "frames 10")
+c0 = cam3("lo0")
+lx, ly = (W // 2, H * 6 // 10) if tall else (W * 62 // 100, H * 55 // 100)
+p = mark()
+mouse_tap(lx, ly)
+send("frames 5", "screenshot %s/3d_low.png" % out)
+q = text()[p:mark()]
+check("fp shell: the chip hidden" not in q, "3D low: the wall tapped at %d %d" % (lx, ly))
+p = mark()
+send('tap Button "shell details"', "frames 10")
+d = sheet("Details", p)
+mark()
+m = last(r"fp shell: the view moved for the sheet: (\d+) (\d+) to (\d+) (\d+)", p)
+c1 = cam3("lo1")
+print("3D low: the camera", c0, "->", c1, "; moved:", m and m.groups())
+check(m and c1[:3] == c0[:3] and (c1[4] > c0[4] if tall else c1[3] != c0[3]),
+      "3D low: the view turned (down, aside), the camera kept above the floor")
+send("frames 5", "screenshot %s/details_3d_low.png" % out)
+tx, ty = int(m[3]), int(m[4])
+p = mark()
+send('tap Button "sheet close"')
+wait_log(r"fp shell: the sheet closed \(X\)", 10, p)
+p = mark()
+mouse_tap(tx, ty)
+send("frames 5")
+q = text()[p:mark()]
+check("fp shell: selected" not in q and "the chip hidden" not in q,
+      "3D low: the wall where the view turned it")
 send("quit")
 PY
 	wait
