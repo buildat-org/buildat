@@ -288,7 +288,9 @@ assert labels("clicked")["conductors"] == 15 and labels("clicked")["cable"] == 0
 ex = re.search(r"fp elec settings exported: ([^\n]*)", log).group(1)
 im = re.search(r"fp elec settings imported: ([^\n]*)", log)
 assert ex == "el_sym=50 el_text=50 el_objects=0 el_walls=0 el_outline=0 el_labels=127 el_circuit=3", ex
-assert im and im.group(1) == ex, (ex, im and im.group(1))
+# (a viewer's line adds " plan: " and the plan's own, the same here)
+assert im and im.group(1).split(" plan: ")[0] == ex, (ex, im and im.group(1))
+assert all(p == ex for p in im.group(1).split(" plan: ")[1:]), (ex, im.group(1))
 # **The circuit filter**: runs drawn, faint boxes (17: 6 on circuit 1, 2
 # data), the labels of the shown only, the legend's circuits and groups
 def place(tag):
