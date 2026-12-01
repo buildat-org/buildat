@@ -161,6 +161,8 @@ frames 60
 screenshot $t/cave_sky.png
 EOF
 	# Its season set (its own), then inherited again by the inspector's button
+	# (the Inherit rows under Apply, past a 700 px window's foot: scrolled
+	# to, as a user would)
 	edit '{"op": "set", "id": 7, "comp": 0, "param": "season", "value": "summer"}'
 	echo "wait_log_any 10000 kit: season summer: own registry again"
 	n=$((n + 1))
@@ -168,6 +170,9 @@ EOF
 event kit_select 7
 wait_log_any 5000 kit editor: selected 7
 frames 8
+event kit_inspector_show kit apply
+wait_log_any 5000 kit editor: the inspector shows kit apply
+frames 3
 screenshot $t/inspector.png
 click Button "Inherit season"
 wait_log 5000 kit editor: 7/1 season inherited
