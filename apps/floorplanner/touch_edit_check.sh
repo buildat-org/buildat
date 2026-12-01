@@ -1,0 +1,304 @@
+#!/bin/bash
+# tier: full
+# cost: ~2 min (2026-12-01)
+# covers: apps/floorplanner/main/client_lua/shell.lua apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/init.lua
+# [FP_TOUCH_EDIT] Editing on a touchscreen (BUILDAT_TOUCH=1, fingers and
+# the mouse SDL makes of the first), native, on electrical_exist_check's
+# case in 2D, a phone in portrait (p412x900) and in landscape (l900x412):
+#   - the corner button: "Start editing" viewing and "Stop editing"
+#     editing at the screen's top right, the same right edge and top; in
+#     landscape the header's "..." left of it;
+#   - the divider dragged by the header's empty part: its frame times
+#     (logged; printed), no layout line logged during it, and the plan's
+#     scale (mm a pixel) the same after it;
+#   - a tap on the grip: the bar (the world all but the header's row),
+#     again: the split as dragged;
+#   - leaving editing: "N edits made", N the shell's count;
+# portrait only:
+#   - Start editing opens on what was looked at: J1 selected with its
+#     properties folded, the bar; with Properties open, the Properties
+#     pane; Stop editing from it: viewing without the properties;
+#   - a drag begun on the Lamp (not selected) moves the view, not it; one
+#     on J1 (selected) moves J1; the edit line "Moved Junction box J1 by
+#     N mm", its Undo puts it back; a box placed by a tap with the Box
+#     tool: "Placed Junction box N", its Undo takes it away; Undo's count
+#     up by one and down again each time;
+#   - a swipe begun on a check box in Properties toggles nothing; a tap
+#     on it does (an edit line), undone.
+# Shots (KEEP_TMP=1 keeps them): <run>/viewing.png, editing.png, bar.png.
+#   apps/floorplanner/touch_edit_check.sh [p412x900 l900x412]
+set -u
+. "$(dirname "$0")/../../util/check_lib.sh"
+here=$(cd "$(dirname "$0")/../.." && pwd)
+[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
+check_tmp fp_touch_edit; t=$CHECK_TMP
+for r in ${*:-p412x900 l900x412}; do
+	mkdir -p "$t/$r"
+	mkfifo "$t/$r/fifo"
+	BUILDAT_TOUCH=1 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=touchedit timeout 300 \
+		"$here/Build/bin/buildat" -o launch_ui=launch_menu -w "${r#?}" -u 1 -l 3 \
+		-o sound_mute=1 -C "$t/$r/c" -D "$t/$r/u" -a app/floorplanner/play -c - \
+		> "$t/$r/f.log" 2>&1 < "$t/$r/fifo" &
+	CHECK_PIDS+=($!)
+	python3 -I - "$t/$r/f.log" "$t/$r/fifo" "$t/$r" "$r" <<'PY' || fail "$r ($t/$r/f.log)"
+import re, sys, time
+log, fifo, out, run = sys.argv[1:5]
+tall = run.startswith("p")
+w = open(fifo, "w")
+def send(*c):
+    w.write("\n".join(c) + "\n")
+    w.flush()
+def text():
+    return open(log, errors="replace").read()
+def fail(why):
+    print("FAIL: " + why, flush=True)
+    send("quit")
+    sys.exit(1)
+def wait_log(pat, secs=20, after=0):
+    t0 = time.time()
+    while time.time() - t0 < secs:
+        t = text()
+        e = re.search(r"\d\d:\d\d:\d\d\.\d+ E [^\n]*(\n\t[^\n]*)*", t)
+        if e:
+            fail("an error: " + e[0])
+        m = list(re.finditer(pat, t[after:]))
+        if m:
+            return m[-1]
+        time.sleep(0.1)
+    fail("no /%s/ in %d s" % (pat, secs))
+def last(pat, after=0):
+    m = list(re.finditer(pat, text()[after:]))
+    return m[-1] if m else None
+n_ev = 0
+def mark():
+    # A point in the log: what comes after it is what the next steps did
+    global n_ev
+    n_ev += 1
+    send("frames 3", "event fp_view m%d" % n_ev)
+    return wait_log(r"fp_view \(m%d\): ([^\n]*)" % n_ev).end()
+def check(ok, what):
+    print(("ok: " if ok else "FAILED: ") + what, flush=True)
+    if not ok:
+        fail(what)
+def corner(after):
+    m = wait_log(r'fp shell: the corner "([^"]+)" at (\d+) (\d+) (\d+) (\d+)', 10, after)
+    return m[1], [int(v) for v in m.groups()[1:]]
+def world():
+    mark()
+    m = last(r"fp shell: pixels: the world (\d+) (\d+) (\d+) (\d+)")
+    return [int(v) for v in m.groups()]
+def header(after=0):
+    m = wait_log(r"fp shell: the header: [^\n]*the empty part (-?\d+) to (-?\d+) at (\d+)",
+                 10, after)
+    return int(m[1]), int(m[2]), int(m[3])
+def count():
+    return int(last(r"fp shell: edits since editing began: (\d+)")[1])
+def mouse_tap(x, y):
+    send("mouse_pos %d %d" % (x, y), "finger_down 1 %d %d" % (x, y), "mouse_down left",
+         "frames 2", "mouse_up left", "finger_up 1", "frames 5")
+def drag(x0, y0, x1, y1, steps=20):
+    send("mouse_pos %d %d" % (x0, y0), "finger_down 1 %d %d" % (x0, y0),
+         "mouse_down left", "frames 2")
+    for i in range(1, steps + 1):
+        x, y = x0 + (x1 - x0) * i // steps, y0 + (y1 - y0) * i // steps
+        send("finger_move 1 %d %d" % (x, y), "mouse_pos %d %d" % (x, y), "frames 1")
+    send("frames 3", "mouse_up left", "finger_up 1", "frames 5")
+def grip_tap():
+    a, b, y = header()
+    p = mark()
+    mouse_tap((a + b) // 2, y)
+    return wait_log(r"fp shell: the grip tapped: (the bar|the split)", 10, p)[1]
+def targets(tag):
+    send("frames 3", "event fp_touch_targets " + tag)
+    m = wait_log(r"fp shell: touch targets \(" + tag + r"\): ([^\n]*)", 10)
+    return [(k, l, int(x), int(y), int(a), int(b)) for k, l, x, y, a, b in
+            re.findall(r'(\w+) "([^"]*)" (-?\d+) (-?\d+) (\d+) (\d+)', m[1])]
+def where(tag):
+    send("event fp_elec where " + tag)
+    wait_log(r"fp elec where %s: box SW3" % tag, 10)
+    return {n: (int(x), int(z)) for n, x, z in re.findall(
+        r"fp elec where %s: box ([^:\n]+): at (-?\d+) (-?\d+)" % tag, text())}
+def view(tag):
+    send("frames 2", "event fp_view " + tag)
+    m = wait_log(r"fp_view \(%s\): 2d: the plan at (-?[\d.]+), (-?[\d.]+), ([\d.]+) mm" % tag)
+    return [float(v) for v in m.groups()]
+def screen(p, tag):
+    # A plan point (mm) on the screen (pixels): the world's middle is the
+    # view's, its height the span, +z up
+    cx, cz, span = view(tag)
+    wx, wy, ww, wh = world()
+    k = span / wh
+    return round(wx + ww / 2 + (p[0] - cx) / k), round(wy + wh / 2 - (p[1] - cz) / k)
+
+send("wait_log 60000 Entered the plan", "frames 5")
+wait_log(": Entered the plan", 120)
+# Viewing: the corner button, then editing with nothing selected (the split)
+send("frames 5")
+c0 = corner(0)
+send("screenshot %s/viewing.png" % out)
+p = mark()
+send('tap Button "shell corner"')
+wait_log("fp shell: the corner: to editing, split", 10, p)
+wait_log("fp shell on", 20, p)
+c1 = corner(p)
+print("the corner viewing", c0, "editing", c1)
+check(c0[0] == "Start editing" and c1[0] == "Stop editing", "the corner's labels")
+check(c0[1][0] + c0[1][2] == c1[1][0] + c1[1][2] and c0[1][1] == c1[1][1] and
+      c1[1][0] + c1[1][2] >= int(run[1:].split("x")[0]) - 12, "the corner at the same top right")
+for wl in ("0 0 6000 0", "0 0 0 4000", "6000 0 6000 4000", "0 4000 6000 4000"):
+    send("event fp_wall " + wl, "sync 5000")
+send("event fp_elec existcase")
+wait_log("fp elec: existcase", 20)
+send("sync 5000", "event fp_elec view 3000 2250 6000 select", "frames 10")
+send("screenshot %s/editing.png" % out)
+if not tall:
+    more = [e for e in targets("land") if e[0] == "Button" and e[1] == "..."]
+    print("the header's ...", more)
+    check(more and more[0][2] + more[0][4] <= c1[1][0], "... left of the corner")
+
+# The divider dragged: its frame times, nothing laid out meanwhile, the
+# plan's scale kept
+a, b, y = header()
+w0 = world()
+s0 = view("d0")[2] / w0[3]
+x0 = (a + b) // 2
+p = mark()
+if tall:
+    drag(x0, y, x0, y - 150, 40)
+else:
+    drag(x0, y, x0 - 150, y, 40)
+m = wait_log(r"fp shell: the divider dragged: frames p50 ([\d.]+) p95 ([\d.]+) ms \((\d+)", 10, p)
+print("the divider drag's frames: p50 %s p95 %s ms, %s frames" % m.groups())
+q = text()[p:p + m.start()]
+check("fp shell: pixels" not in q and "fp shell: the header" not in q,
+      "nothing laid out and logged during the drag")
+send("frames 5")
+w1 = world()
+s1 = view("d1")[2] / w1[3]
+print("the world", w0, "->", w1, "; mm a pixel %.3f -> %.3f" % (s0, s1))
+check(w1 != w0 and abs(s1 - s0) < s0 * 0.01, "the drag resized the world and kept the scale")
+# The grip: the bar and back
+check(grip_tap() == "the bar", "the grip's tap: the bar")
+send("frames 5", "screenshot %s/bar.png" % out)
+wb = world()
+print("the bar's world", wb)
+check(wb[2] == int(run[1:].split("x")[0]) and wb[3] == int(run[1:].split("x")[1]) - 60,
+      "the bar: the world all but the header's row")
+check(grip_tap() == "the split", "the grip's tap again: the split")
+send("frames 5")
+check(world() == w1, "the split as dragged: %s" % world())
+
+if tall:
+    # Moves: the Lamp (not selected) dragged moves the view; J1 (selected) moves
+    w0 = where("w0")
+    send("event fp_elec view 3000 2250 6000 select", "event fp_elec pick J1", "frames 10")
+    lx, ly = screen(w0["Lamp"], "v0")
+    p = mark()
+    drag(lx, ly, lx + 80, ly + 40)
+    wait_log("fp editor: the view dragged", 10, p)
+    w1 = where("w1")
+    check(w1["Lamp"] == w0["Lamp"] and w1["J1"] == w0["J1"],
+          "a drag on the Lamp moved the view, not it: %s" % (w1["Lamp"],))
+    send("event fp_elec view 3000 2250 6000 select", "event fp_elec pick J1", "frames 10")
+    n0 = count()
+    jx, jy = screen(w0["J1"], "v1")
+    p = mark()
+    drag(jx, jy, jx + 70, jy)
+    m = wait_log(r"fp edit line: (Moved Junction box J1 by \d+ mm)", 10, p)
+    send("sync 5000", "frames 5")
+    w2 = where("w2")
+    print("J1", w0["J1"], "->", w2["J1"], ";", m[1], "; edits", n0, "->", count())
+    check(w2["J1"][0] > w0["J1"][0] + 500, "the drag on J1 moved it")
+    check(count() == n0 + 1, "the move counted")
+    p = mark()
+    send('tap Button "edit line undo"', "sync 5000")
+    wait_log(r"fp edit line: Undone: Moved Junction box J1", 10, p)
+    send("frames 5")
+    check(where("w3")["J1"] == w0["J1"] and count() == n0, "the edit line's Undo put J1 back")
+    # A box placed by a tap with the Box tool, and its Undo
+    send("event fp_elec view 3000 2250 6000 ebox 0 1", "frames 10")
+    bx, by = screen((3000, 1000), "v2")
+    p = mark()
+    mouse_tap(bx, by)
+    m = wait_log(r"fp edit line: (Placed Junction box \S+)", 10, p)
+    send("sync 5000", "frames 5")
+    nb = len(where("w4"))
+    print(m[1], "; boxes", len(w0), "->", nb, "; edits", count())
+    check(nb == len(w0) + 1 and count() == n0 + 1, "the tap placed a box, counted")
+    p = mark()
+    send('tap Button "edit line undo"', "sync 5000")
+    wait_log(r"fp edit line: Undone: Placed Junction box", 10, p)
+    send("frames 5")
+    check(len(where("w5")) == len(w0) and count() == n0, "its Undo took it away")
+    # A swipe begun on a check box in J1's Properties toggles nothing; a tap does
+    send("event fp_elec view 3000 2250 6000 select", "event fp_elec pick J1", "frames 10")
+    pr = [int(v) for v in last(r"fp shell: pixels: [^\n]*the pane (\d+) (\d+) (\d+) (\d+)").groups()]
+    # (panel.check's: a Button with no text of its own, the pane's width)
+    boxes = [e for e in targets("checks") if e[0] == "Button" and e[1] == "" and
+             e[4] > 200 and pr[1] + 60 < e[3] and e[3] + e[5] < pr[1] + pr[3]]
+    check(boxes, "a check box in J1's Properties: %s" % boxes)
+    cb = min(boxes, key=lambda e: e[3])
+    cx, cy = cb[2] + cb[4] // 2, cb[3] + cb[5] // 2
+    # (the tap first: the swipe scrolls the pane)
+    p = mark()
+    send("tap %d %d" % (cx, cy), "frames 5")
+    m = wait_log(r"fp edit line: (Junction box J1: \w+ \d+ -> \d+)", 10, p)
+    print("the tap on the check box at", cb[2:], ":", m[1])
+    p = mark()
+    send('tap Button "edit line undo"', "sync 5000")
+    wait_log(r"fp edit line: Undone: Junction box J1", 10, p)
+    send("frames 5")
+    p = mark()
+    send("finger_down 1 %d %d" % (cx, cy), "frames 2")
+    for i in range(1, 11):
+        send("finger_move 1 %d %d" % (cx, cy - 15 * i), "frames 2")
+    send("frames 3", "finger_up 1", "frames 10", "sync 5000")
+    p2 = mark()
+    q = text()[p:p2]
+    check("fp shell: a swipe from a button" in q, "the swipe began on the check box")
+    check("fp edit line" not in q, "the swipe toggled nothing")
+
+# Leaving editing: the count said
+n = count()
+p = mark()
+send('tap Button "shell corner"')
+m = wait_log(r"(\d+) edits? made", 20, p)
+print("left editing:", m[0], "; the count", n)
+check(int(m[1]) == n and n > 0, "the edits made, as counted")
+wait_log("fp shell off", 20, p)
+
+if tall:
+    # Start editing on what is looked at: J1 selected, its properties folded:
+    # the bar; with Properties open: the Properties pane, and Stop editing
+    # from it leaves them folded
+    send("event fp_elec pick J1", "frames 10")
+    p = mark()
+    send('tap Button "shell corner"')
+    wait_log("fp shell: the corner: to editing, bar", 10, p)
+    wait_log(r"fp shell: pixels: [^\n]*, the bar", 20, p)
+    send("frames 5", "screenshot %s/opened_bar.png" % out)
+    p = mark()
+    send('tap Button "shell corner"')
+    wait_log("fp shell off", 20, p)
+    send("frames 10", 'tap Button "Properties"', "frames 10", "event fp_elec pick J1",
+         "frames 10")
+    p = mark()
+    send('tap Button "shell corner"')
+    wait_log("fp shell: the corner: to editing, props", 10, p)
+    m = wait_log(r'fp shell: pixels: [^\n]*', 20, p)
+    hd = wait_log(r'fp shell: the header: "([^"]*)"', 10, p)
+    check(", the bar" not in m[0] and "Properties" in hd[1],
+          "opened on Properties: %s" % hd[1])
+    p = mark()
+    send('tap Button "shell corner"')
+    wait_log("fp shell off", 20, p)
+    send("frames 10", "event fp_touch_targets folded")
+    wins = wait_log(r"fp shell: the windows at ([^\n]*) \(folded\)", 10, p)[1]
+    print("viewing after Properties:", wins)
+    check("props" not in wins, "Stop editing from Properties: viewing without them")
+send("quit")
+PY
+	wait
+done
+echo "PASS: the corner button in place, the divider's drag cheap and the grip's bar, Start editing on what is looked at, drags on the selection only, the edit line and its Undo, the count, a swipe on a check box"
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/*/viewing.png editing.png bar.png"; fi

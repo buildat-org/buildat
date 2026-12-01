@@ -144,6 +144,16 @@ local function exist_text(r)
 			r.conduit_exist and " (existing conduit)" or ""
 end
 
+-- A box or run (an entity, maybe one deleted) in a line ([FP_TOUCH_EDIT]'s
+-- edit line): "Outlet box O1", "Run 31"
+function E.elec_short(e)
+	if e.type == "erun" then
+		return "Run " .. e.id
+	end
+	return (el.ROLE_NAMES[e.ints.role] or "Box") .. " " ..
+			(e.strs.name ~= "" and e.strs.name or e.id)
+end
+
 -- A box's name as the tooltip and the panel say it: the standard name of
 -- its symbol, what it holds, its own name
 function E.elec_name(id)

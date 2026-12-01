@@ -42,7 +42,22 @@
 --     (left a finger, a right drag two fingers', the middle a pinch, the
 --     wheel zooming in 2D and 3D, not in Walk; Walk's mouse the desktop's).
 --     A pane's field takes the focus on a tap, and a drag from it scrolls
---     the pane ([FP_TOUCH_PANE_TAPS]).
+--     the pane ([FP_TOUCH_PANE_TAPS]); a swipe begun on a button or a
+--     check box in it presses nothing ([FP_TOUCH_EDIT]).
+--   - [FP_TOUCH_EDIT] On a touchscreen, viewing too, Start/Stop editing is
+--     the corner button at the screen's top right: over the world in the
+--     tall split, at the header's right end where the header is there
+--     ("..." left of it). Start editing opens on what was being looked
+--     at: Properties for a selection with its properties shown, the bar
+--     for one without (a drag moves it), else the split as it was; Stop
+--     editing from Properties folds them away in viewing. A tap on the
+--     header's empty part (the grip) toggles the bar: the header's row
+--     alone (Undo, 2D | 3D | Walk, Electrical), the world the rest, and
+--     back to the last dragged split. Undo carries the count of the
+--     user's edits since editing began (init.lua's doc.edit_count).
+--   - The edit line ([FP_TOUCH_EDIT], desktop too): each edit, undo and
+--     redo of the user's named for EDIT_SECONDS with an Undo, at the
+--     world's top left (the desktop's top middle, under the toolbar).
 -- simplified: the chat's lines at the world's lower left are as wide as on
 -- the desktop (a long one runs over the UI half); a viewport's hidden menus
 -- are as on the desktop; the colour sheet is wider than a phone's pane (it clips); a
@@ -50,7 +65,7 @@
 -- nothing is the whole screen)
 return function(A)
 local S, E, M, magic, log, panel = A.S, A.E, A.M, A.magic, A.log, A.panel
-local SH = {pane = "tools", stack = {}, views = {}, placed = {}}
+local SH = {pane = "tools", stack = {}, views = {}, placed = {}, bar = false}
 M.sh = SH
 
 -- A target's least side, UI pixels (the user's 48, as Kit's)
@@ -103,10 +118,18 @@ local function available(p)
 end
 
 -- The world's and the UI half's rects ({x, y, w, h}, UI units), whether the
--- screen is tall, the keyboard's height taken
+-- screen is tall, the keyboard's height taken. The bar: the header's row at
+-- the foot of a tall screen, at the top of a wide one
 function SH.layout()
 	local r = magic.ui.root
 	local rw, rh = r.width, r.height
+	if SH.bar then
+		local bh = SH.TOUCH + 2 * PAD
+		if rh >= rw then
+			return {0, 0, rw, rh - bh}, {0, rh - bh, rw, bh}, true, 0
+		end
+		return {0, bh, rw, rh - bh}, {0, 0, rw, bh}, false, 0
+	end
 	if rh >= rw then
 		local wh = math.floor(rh * SH.split.tall + 0.5)
 		local world, ui = {0, 0, rw, wh}, {0, wh, rw, rh - wh}
@@ -128,8 +151,12 @@ function SH.layout()
 end
 
 -- The width a pane's window has (UI units)
+-- (the split's, the bar's too: the panes are made for when it is gone)
 function SH.pane_w()
+	local bar = SH.bar
+	SH.bar = false
 	local _, ui = SH.layout()
+	SH.bar = bar
 	return ui[3] - 2 * PAD
 end
 
@@ -307,7 +334,7 @@ function SH.build()
 	SH.back_b:SetName("shell back")
 	SH.label = panel.label(w, "")
 	magic.SubscribeToEvent(SH.back_b, "Pressed", function()
-		SH.drag, SH.divider_moved = true, nil
+		SH.drag, SH.divider_moved = "back", nil
 	end)
 	SH.views_b = {}
 	for _, v in ipairs({{"2d", "2D"}, {"3d", "3D"}, {"walk", "Walk"}}) do
@@ -315,9 +342,14 @@ function SH.build()
 		b:SetName("shell view " .. v[1])
 		SH.views_b[#SH.views_b + 1] = {v = v[1], b = b, t = b:GetChild(0)}
 	end
-	SH.header_said = nil
+	SH.header_said, SH.title_set = nil, nil
 	SH.more_b = panel.button(w, "...", SH.more)
 	SH.more_b:SetName("shell more")
+	-- The bar's own: Undo first, Electrical after the views
+	SH.bar_undo = panel.button(w, "Undo", function() E.doc.undo() end)
+	SH.bar_undo:SetName("shell bar undo")
+	SH.bar_elec = panel.button(w, "Electrical", function() E.elec_toggle() end)
+	SH.bar_elec:SetName("shell bar electrical")
 	SH.empty = panel.label(w, "")
 	-- The foot: the touch bar's (editor.lua's build_toolbar off the shell)
 	SH.acts = {}
@@ -345,16 +377,17 @@ local function place_shell()
 	local u, w, T = SH.ui, SH.win, SH.TOUCH
 	w:SetPosition(u[1], u[2])
 	w:SetFixedSize(u[3], u[4])
-	SH.title_set = nil
 	local sy = u[4] - PAD - SH.status.height
 	SH.status:SetPosition(PAD, sy)
+	-- (the bar: the header alone)
+	SH.status.visible, SH.empty.visible = not SH.bar, not SH.bar
 	-- The buttons in rows as they fit (each its label's width, at least the
 	-- touch size), each row stretched across; Use and Sit in Walk only
 	local room, rows = u[3] - 2 * PAD, {{used = -4}}
 	for _, a in ipairs(SH.acts) do
 		local b = a.b
 		local bw, r = math.max(T, a.t.width + 16), rows[#rows]
-		b.visible = not a.use or S.view == "walk"
+		b.visible = not SH.bar and (not a.use or S.view == "walk")
 		if not b.visible then
 			bw = nil
 		elseif #r > 0 and r.used + 4 + bw > room then
@@ -382,19 +415,49 @@ end
 -- The header: "< <title>" at the left, as wide as its text, the title cut
 -- to leave the rest their room; the row's empty part (gap) after it;
 -- 2D | 3D | Walk and "..." at the right
--- simplified: a UI half under about 290 UI px across has the view buttons
+-- simplified: a header under about 340 UI px across (the corner button
+-- not counted; the back button and the grip keep a touch size) has the view buttons
 -- narrower than the touch size, not in a second row (Kit's)
+-- [FP_TOUCH_EDIT] The corner button's room at its right end, where the
+-- header reaches the screen's top right. The bar: Undo, the views and
+-- Electrical from the left, the rest of the row its empty part
 local function place_header(t)
 	local u, T = SH.ui, SH.TOUCH
-	local x = u[3] - PAD - T
+	local right = u[3] - PAD - (SH.corner_in_header() and SH.corner_w() + 4 or 0)
+	local x = right - T
 	SH.more_b:SetFixedSize(T, T)
 	SH.more_b:SetPosition(x, PAD)
+	local bar = SH.bar
+	SH.more_b.visible, SH.bar_undo.visible, SH.bar_elec.visible = not bar, bar,
+			bar
+	if bar then
+		SH.back_b.visible, SH.label.visible = false, false
+		SH.shown_title = ""
+		-- (narrowed as the views are, to leave the grip a touch target)
+		local bs, ws, need = {SH.bar_undo, SH.views_b[1].b, SH.views_b[2].b,
+			SH.views_b[3].b, SH.bar_elec}, {}, 0
+		for i, b in ipairs(bs) do
+			ws[i] = math.max(T, b:GetChild(0).width + 16)
+			need = need + ws[i] + 4
+		end
+		local k = math.min(1, (right - 2 * PAD - T) / need)
+		x = PAD
+		for i, b in ipairs(bs) do
+			local bw = math.floor(ws[i] * k)
+			b:SetFixedSize(bw, T)
+			b:SetPosition(x, PAD)
+			x = x + bw + 4
+		end
+		SH.gap = {x - 4, right}
+		return
+	end
 	local vw, need = {}, 0
 	for i, e in ipairs(SH.views_b) do
 		vw[i] = math.max(T, e.t.width + 16)
 		need = need + vw[i] + 4
 	end
-	local room = x - 2 * PAD - T - 4
+	-- (the back button's room and the grip's, [FP_TOUCH_EDIT])
+	local room = x - 2 * PAD - 2 * T - 8
 	local k = need > room and room / need or 1
 	for i = #SH.views_b, 1, -1 do
 		local bw = math.floor(vw[i] * k)
@@ -402,7 +465,8 @@ local function place_header(t)
 		SH.views_b[i].b:SetFixedSize(bw, T)
 		SH.views_b[i].b:SetPosition(x, PAD)
 	end
-	local most, n = x - 4 - PAD, #t
+	-- (the title cut to leave the grip a touch target, [FP_TOUCH_EDIT])
+	local most, n = x - 4 - PAD - T, #t
 	local can = SH.back_to() ~= nil
 	local tx, pre = can and SH.title or SH.label, can and "< " or ""
 	tx.text = pre .. t
@@ -486,27 +550,218 @@ local function status_text()
 	return (d.plan_name or "") .. " · Editing · " .. n .. " here"
 end
 
+-- [FP_TOUCH_EDIT] **The corner button** (see the top): a button of the
+-- root's, out of the UI fit, over the panes
+local function corner()
+	local b = SH.corner
+	if not b then
+		b = panel.button(magic.ui.root, "Start editing", function()
+			SH.corner_tap()
+		end)
+		b:SetName("shell corner")
+		b:SetVar("FollowsRoot", "1")
+		b:SetAlignment(magic.HA_LEFT, magic.VA_TOP)
+		b.priority = 50
+		b.visible = false
+		SH.corner = b
+	end
+	return b
+end
+local function corner_text()
+	return E.doc and E.doc.can("edit") and "Stop editing" or "Start editing"
+end
+-- Its width (UI units), the label it has now
+function SH.corner_w()
+	local t, s = corner():GetChild(0), corner_text()
+	if t.text ~= s then
+		t.text = s
+	end
+	return math.max(SH.TOUCH, t.width + 24)
+end
+-- Whether it is at the header's right end: the UI half's top right is the
+-- screen's
+function SH.corner_in_header()
+	local u = SH.ui
+	return SH.on() and u ~= nil and u[2] == 0 and
+			u[1] + u[3] >= magic.ui.root.width
+end
+function SH.corner_tap()
+	local d = E.doc
+	if d.can("edit") then
+		-- Done with the properties: viewing shows the selection without them
+		if SH.on() and not SH.bar and SH.pane == "props" then
+			panel.folds.props = true
+		end
+		log:info("fp shell: the corner: to viewing")
+		d.set_editing(false)
+		return
+	end
+	-- What the view shows is what editing opens on
+	local p = A.wins().props
+	local shown = p and panel.top(p).visible and not panel.folded("props")
+	SH.want = S.primary and (shown and "props" or "bar") or "split"
+	log:info("fp shell: the corner: to editing, " .. SH.want)
+	d.set_editing(true)
+end
+-- Each frame: shown on a touchscreen whenever the plan's mode can change,
+-- at the top right
+local function corner_tick()
+	local d = E.doc
+	local up = S.touch and d ~= nil and not S.suspended and not S.paused and
+			not d.ui_hidden and M.fe.s == nil and
+			(d.can("edit") or d.can("can_edit"))
+	local b = (up or SH.corner) and corner()
+	if not b then
+		return
+	end
+	if b.visible ~= up then
+		b.visible = up
+	end
+	if not up then
+		return
+	end
+	local w = SH.corner_w()
+	local x = magic.ui.root.width - PAD - w
+	if b.width ~= w or b.position.x ~= x or b.position.y ~= PAD then
+		b:SetFixedSize(w, SH.TOUCH)
+		b:SetPosition(x, PAD)
+		local sc = magic.ui.scale
+		log:info(string.format("fp shell: the corner \"%s\" at %d %d %d %d",
+				b:GetChild(0).text, x * sc, PAD * sc, w * sc, SH.TOUCH * sc))
+	end
+end
+
+-- [FP_TOUCH_EDIT] **The edit line**: the last edit's text and Undo, for
+-- EDIT_SECONDS (stage 2's notices to take it over)
+local EDIT_SECONDS = 6
+function SH.edit_line(text, can_undo)
+	if SH.line_w then
+		SH.line_w:Remove()
+	end
+	local w = panel.window(magic.HA_LEFT, magic.VA_TOP, 0, 0, true)
+	w:SetName("fp: edit line")
+	w:SetVar("FollowsRoot", "1")
+	w.priority = 40
+	w.visible = false
+	SH.line_t = panel.label(w, text)
+	SH.line_t.verticalAlignment = magic.VA_CENTER
+	SH.line_b = can_undo and panel.button(w, "Undo", function()
+		E.doc.undo()
+	end) or nil
+	if SH.line_b then
+		SH.line_b:SetName("edit line undo")
+	end
+	SH.line_w, SH.line_text = w, text
+	SH.line_until = buildat.get_time_us() + EDIT_SECONDS * 1000000
+	SH.line_at = nil
+	log:info("fp edit line: " .. text)
+end
+local function line_tick()
+	local w = SH.line_w
+	if not w then
+		return
+	end
+	if buildat.get_time_us() > SH.line_until or not E.doc or S.suspended or
+			not E.doc.can("edit") then
+		w:Remove()
+		SH.line_w = nil
+		return
+	end
+	-- The world's top left, the corner's room kept; the desktop's top middle
+	local r, x, y, most = SH.world, nil, nil, nil
+	if r then
+		local cw = r[2] == 0 and r[1] + r[3] >= magic.ui.root.width and
+				SH.corner and SH.corner.visible and SH.corner_w() + 4 or 0
+		x, y, most = r[1] + PAD, r[2] + PAD, r[3] - 2 * PAD - cw
+	else
+		most = magic.ui.root.width - 16 - (SH.corner and SH.corner.visible and
+				SH.corner_w() + 8 or 0)
+		x, y = math.floor((magic.ui.root.width - math.min(most, w.width)) / 2),
+				S.panel_y or 60
+	end
+	local at = x .. " " .. y .. " " .. most
+	if SH.line_at == at and w.visible then
+		return
+	end
+	-- (a touchscreen's Undo at the touch size, once the text size's scaling
+	-- is done: tick)
+	if S.touch and SH.line_b and not SH.line_at then
+		SH.line_b.minHeight, SH.line_b.minWidth = SH.TOUCH, SH.TOUCH + 24
+	end
+	SH.line_at = at
+	-- (cut to fit: the room the borders and Undo leave; the window then
+	-- shrunk to its layout's least, which a layout never does itself)
+	local t, n = SH.line_text, #SH.line_text
+	local room = most - 12 - (SH.line_b and SH.line_b.minWidth + 4 or 0)
+	SH.line_t.text = t
+	while SH.line_t.minWidth > room and n > 8 do
+		n = n - 4
+		SH.line_t.text = t:sub(1, n) .. ".."
+	end
+	w.width = 1
+	w:SetPosition(x, y)
+	w.visible = true
+end
+
+-- Whether a point (UI units) is on the corner button or the edit line,
+-- which are over the world
+function SH.over(x, y)
+	return panel.over({SH.corner, SH.line_w}, x, y)
+end
+
 -- The divider dragged by the header: by as much as the pointer moved since
 -- it was pressed (a finger is the left button too), once that is a quarter
--- of the touch size; let go, kept
+-- of the touch size; let go, kept. A press on the empty part let go without
+-- a drag (the grip's tap) toggles the bar; a drag from the bar starts at
+-- the bar's height on a tall screen, at the split's on a wide one.
+-- [FP_TOUCH_EDIT] A step is cheap: the world's rect and the shell's parts
+-- move, the pane only moves (made again for its width once let go, as
+-- before), nothing is logged until let go, and the plan keeps its scale
+-- (tick)
 local function drag_divider()
 	local input = magic.input
 	local p = input:GetMousePosition()
 	local d = SH.drag
+	local r, sc = magic.ui.root, magic.ui.scale
 	if type(d) ~= "table" then
-		d = {x = p.x, y = p.y, tall = SH.split.tall, wide = SH.split.wide}
+		d = {x = p.x, y = p.y, tall = SH.split.tall, wide = SH.split.wide,
+			grip = d == true}
 		SH.drag = d
 	end
-	local r, sc = magic.ui.root, magic.ui.scale
 	if not SH.divider_moved and math.abs(p.x - d.x) + math.abs(p.y - d.y) >
 			SH.TOUCH / 4 * sc then
 		SH.divider_moved = true
+		if SH.bar then
+			SH.bar = false
+			if SH.tall then
+				d.tall = 1 - (SH.TOUCH + 2 * PAD) / r.height
+			end
+		end
 	end
+	-- (each frame's time while it moves, logged let go: a check's measure)
+	local now = buildat.get_time_us()
+	if SH.divider_moved and d.t then
+		d.frames = d.frames or {}
+		d.frames[#d.frames + 1] = (now - d.t) / 1000
+	end
+	d.t = now
 	if not input:GetMouseButtonDown(magic.MOUSEB_LEFT) then
 		SH.drag = nil
+		-- (laid out and logged as it is now)
+		SH.laid, SH.title_set = nil, nil
 		if not SH.divider_moved then
+			if d.grip then
+				SH.bar = not SH.bar
+				log:info("fp shell: the grip tapped: " .. (SH.bar and "the bar" or
+						"the split"))
+			end
 			return
 		end
+		local f = d.frames or {0}
+		table.sort(f)
+		log:info(string.format("fp shell: the divider dragged: frames p50 %.1f " ..
+				"p95 %.1f ms (%d frames)", f[math.ceil(#f * 0.5)],
+				f[math.ceil(#f * 0.95)], #f))
 		if buildat.set_app_preference then
 			buildat.set_app_preference("fp_ui_split", string.format("%.3f %.3f",
 					SH.split.tall, SH.split.wide))
@@ -640,6 +895,25 @@ local function holding(d)
 	end
 	return held and d:GetInt("TouchID") == held.id and held
 end
+-- [FP_TOUCH_EDIT] **A button acts on a tap only**: a check box, a dropdown
+-- or a button a swipe began on is disabled once it has moved SLOP, so the
+-- UI's end of the touch (before this file's) presses nothing; enabled
+-- again at the end
+local function button_at(el, x, y, depth)
+	for i = 0, el:GetNumChildren() - 1 do
+		local c = el:GetChild(i)
+		if c.visible and depth < 20 then
+			local b = button_at(c, x, y, depth + 1)
+			if b then
+				return b
+			end
+			if c:GetTypeName() == "Button" and c.enabled and panel.over({c}, x, y) then
+				return c
+			end
+		end
+	end
+	return nil
+end
 magic.SubscribeToEvent("TouchBegin", function(_, d)
 	local rec = S.touch and pane_view()
 	local x, y = touch_xy(d)
@@ -652,6 +926,10 @@ magic.SubscribeToEvent("TouchBegin", function(_, d)
 		held = {id = d:GetInt("TouchID"), f = f, view = rec.view, x = x, y = y,
 			vy = rec.view.viewPosition.y, sel = f.textSelectable}
 		f.textSelectable = false
+	elseif not f then
+		local b = button_at(rec.view.contentElement, x, y, 0)
+		held = b and {id = d:GetInt("TouchID"), b = b, view = rec.view, x = x,
+			y = y}
 	end
 end)
 magic.SubscribeToEvent("TouchMove", function(_, d)
@@ -661,7 +939,12 @@ magic.SubscribeToEvent("TouchMove", function(_, d)
 	end
 	local x, y = touch_xy(d)
 	h.moved = h.moved or math.abs(x - h.x) + math.abs(y - h.y) > SLOP
-	if h.moved then
+	if h.b then
+		if h.moved and h.b.enabled then
+			h.b.enabled = false
+			log:info("fp shell: a swipe from a button")
+		end
+	elseif h.moved then
 		local v = h.view
 		local top = math.max(0, v.contentElement.height + 4 - v.height)
 		v.viewPosition = magic.IntVector2(0, math.max(0, math.min(top,
@@ -674,6 +957,12 @@ magic.SubscribeToEvent("TouchEnd", function(_, d)
 		return
 	end
 	held = nil
+	if h.b then
+		if h.moved then
+			h.b.enabled = true
+		end
+		return
+	end
 	h.f.textSelectable = h.sel
 	if not h.moved then
 		h.f:SetFocusMode(magic.FM_FOCUSABLE_DEFOCUSABLE)
@@ -729,6 +1018,16 @@ end
 function SH.tick()
 	field_tick()
 	local on = SH.on()
+	-- Editing begun by the corner button: on what was being looked at
+	if on and SH.want then
+		if SH.want == "bar" then
+			SH.bar = true
+		elseif SH.want == "props" then
+			SH.bar = false
+			SH.show("props")
+		end
+		SH.want = nil
+	end
 	local world, ui, tall, kb = SH.layout()
 	SH.tall = tall
 	local key = tostring(on) .. " " .. SH.mode() .. " " .. tostring(tall)
@@ -746,9 +1045,24 @@ function SH.tick()
 			A.refresh()
 		end
 	end
+	-- [FP_TOUCH_EDIT] The world resized by the divider or the bar: the plan
+	-- keeps its scale and stays where it was on the screen (its drawings
+	-- are made for a scale, and a drag's step made them again)
+	local wr, o = on and world_px(world) or nil, E.world_rect
+	local root = magic.ui.root.width .. " " .. magic.ui.root.height
+	if wr and o and S.view == "2d" and kb == 0 and SH.kb_was == 0 and
+			SH.root_was == root and table.concat(wr, " ") ~= table.concat(o, " ") then
+		local k = S.span / o[4]
+		S.span = k * wr[4]
+		S.cx = S.cx + (wr[1] + wr[3] / 2 - o[1] - o[3] / 2) * k
+		S.cz = S.cz - (wr[2] + wr[4] / 2 - o[2] - o[4] / 2) * k
+	end
+	SH.kb_was, SH.root_was = kb, root
 	SH.world = on and world or nil
-	E.world_rect = on and world_px(world) or nil
+	E.world_rect = wr
 	A.apply_viewport()
+	corner_tick()
+	line_tick()
 	if not on or not SH.win then
 		SH.pane_rect = nil
 		return
@@ -756,9 +1070,10 @@ function SH.tick()
 	if SH.drag then
 		drag_divider()
 	end
+	local moving = SH.drag and SH.divider_moved
 	-- The rows are laid out for the pane's width (UI units): built again
 	-- when it changes, by the scale or the divider (once let go)
-	local pw = math.floor(ui[3])
+	local pw = math.floor(SH.pane_w())
 	if pw ~= SH.built_w and not SH.drag then
 		if SH.built_w then
 			A.refresh()
@@ -770,6 +1085,7 @@ function SH.tick()
 	-- it), a selection made, a tool taken
 	local dlg = available("dialog")
 	if dlg and not SH.was_dlg then
+		SH.bar = false
 		SH.show("dialog")
 	elseif not dlg and SH.pane == "dialog" then
 		SH.back()
@@ -836,10 +1152,20 @@ function SH.tick()
 		SH.more_w:SetVar("FpTouch", "1")
 		touch_size(SH.more_w, 0)
 	end
+	-- (the bar's: none)
 	for p, w in pairs(tops) do
-		if p ~= SH.pane and p ~= "shell" and w.visible then
+		if (p ~= SH.pane or SH.bar) and p ~= "shell" and w.visible then
 			w.visible = false
 		end
+	end
+	-- Undo's count of the user's edits since editing began
+	local n = E.doc.edit_count()
+	local undo = "Undo" .. (n > 0 and " (" .. n .. ")" or "")
+	if SH.acts[1].t.text ~= undo then
+		SH.acts[1].t.text = undo
+		SH.bar_undo:GetChild(0).text = undo
+		SH.laid = nil
+		log:info("fp shell: edits since editing began: " .. n)
 	end
 	local lk = table.concat(ui, " ") .. " " .. SH.win.width .. " " ..
 			tostring(S.view == "walk") .. " " .. angle_label()
@@ -847,21 +1173,31 @@ function SH.tick()
 		SH.laid = lk
 		SH.acts[4].t.text = angle_label()
 		place_shell()
-		SH.placed = {}
-		log:info("fp shell: pixels: the world " .. px_rect(world) ..
-				", the UI " .. px_rect(ui) .. ", the pane " .. px_rect(SH.pane_rect) ..
-				", the keyboard " .. math.floor(kb * magic.ui.scale) ..
-				", the touch size " .. math.floor(SH.TOUCH * magic.ui.scale))
+		if moving and SH.placed.w then
+			-- (a drag's step: the pane moved, made for its width once let go)
+			SH.placed.w:SetPosition(SH.pane_rect[1], SH.pane_rect[2])
+			SH.placed.w.maxHeight = SH.pane_rect[4]
+		else
+			SH.placed = {}
+		end
+		if not moving then
+			log:info("fp shell: pixels: the world " .. px_rect(world) ..
+					", the UI " .. px_rect(ui) .. ", the pane " ..
+					px_rect(SH.pane_rect) .. ", the keyboard " ..
+					math.floor(kb * magic.ui.scale) .. ", the touch size " ..
+					math.floor(SH.TOUCH * magic.ui.scale) ..
+					(SH.bar and ", the bar" or ""))
+		end
 	end
 	if not SH.win.visible then
 		SH.win.visible = true
 	end
 	local pr = SH.pane_rect
-	local pw = tops[SH.pane]
+	local pw = not SH.bar and tops[SH.pane]
 	if pw and (pw:GetVar("FpTouch") ~= "1" or pw:GetVar("FpShown") ~= "1") then
 		pw = nil
 	elseif pw and SH.placed.w ~= pw then
-		SH.placed.w = pw
+		SH.placed.w, SH.placed.width = pw, pr[3]
 		pw:SetAlignment(magic.HA_LEFT, magic.VA_TOP)
 		pw:SetPosition(pr[1], pr[2])
 		pw:SetFixedWidth(pr[3])
@@ -875,29 +1211,37 @@ function SH.tick()
 	end
 	local view = pw and SH.views[pw]
 	if view then
-		fit_view(view, pr, tall)
+		fit_view(view, {pr[1], pr[2], SH.placed.width or pr[3], pr[4]}, tall)
 	end
 	-- The header: its title and the view on lit (a drive's line as either
 	-- changes)
 	local t = SH.title_of(SH.pane) or ""
 	local hk = t .. "\0" .. tostring(S.view) .. "\0" .. ui[3] .. "\0" ..
-			tostring(SH.back_to())
+			tostring(SH.back_to()) .. "\0" .. tostring(SH.bar) .. "\0" ..
+			tostring(SH.corner_in_header()) .. "\0" .. undo .. "\0" ..
+			tostring(S.electrical) .. "\0" .. (moving and "" or table.concat(ui, " "))
 	if SH.title_set ~= hk then
 		SH.title_set = hk
 		place_header(t)
 		local names, lit_n = {}, "none"
+		local LIT, WHITE = magic.Color(1.0, 0.85, 0.3), magic.Color(1, 1, 1)
 		for _, e in ipairs(SH.views_b) do
 			local lit = S.view == e.v
-			e.t:SetColor(lit and magic.Color(1.0, 0.85, 0.3) or magic.Color(1, 1, 1))
+			e.t:SetColor(lit and LIT or WHITE)
 			names[#names + 1] = e.t.text
 			lit_n = lit and e.t.text or lit_n
+		end
+		SH.bar_elec:GetChild(0):SetColor(S.electrical and LIT or WHITE)
+		if SH.bar then
+			table.insert(names, 1, SH.bar_undo:GetChild(0).text)
+			names[#names + 1] = "Electrical"
 		end
 		local sc = magic.ui.scale
 		local hl = string.format("fp shell: the header: \"%s\", %s, the empty " ..
 				"part %d to %d at %d, lit %s", SH.shown_title,
 				table.concat(names, " | "), (ui[1] + SH.gap[1]) * sc,
 				(ui[1] + SH.gap[2]) * sc, (ui[2] + PAD + SH.TOUCH / 2) * sc, lit_n)
-		if hl ~= SH.header_said then
+		if hl ~= SH.header_said and not moving then
 			SH.header_said = hl
 			log:info(hl)
 		end

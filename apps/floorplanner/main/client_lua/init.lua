@@ -70,6 +70,31 @@ local doc = {
 }
 local UNDO_DEPTH = 200
 
+-- [FP_TOUCH_EDIT] **The user's edits since editing began**: the undo
+-- history grown since then, for the shell's count and the "N edits made"
+-- said when editing ends. on_edit(entry, kind), the editor's: an edit
+-- (kind nil), a redo or an undo is done; entry is what undoes the edit
+-- (for an undo, what it undid, its text in said from describe(entry), the
+-- editor's, taken before it was sent)
+doc.edit_base = 0
+function doc.edit_count()
+	return math.max(0, #doc.undo_stack - doc.edit_base)
+end
+-- A stack past UNDO_DEPTH loses its oldest
+local function trim(stack)
+	if #stack > UNDO_DEPTH then
+		table.remove(stack, 1)
+		if stack == doc.undo_stack and doc.edit_base > 0 then
+			doc.edit_base = doc.edit_base - 1
+		end
+	end
+end
+local function edited(entry, kind)
+	if doc.on_edit then
+		doc.on_edit(entry, kind)
+	end
+end
+
 function doc.can(priv)
 	return doc.privs[priv] == true
 end
@@ -366,6 +391,7 @@ local function step(from, kind)
 		doc.notice("Nothing to " .. kind)
 		return
 	end
+	doc.edit_base = math.min(doc.edit_base, #doc.undo_stack)
 	if ops.voxels then
 		-- Voxels set back, but not where somebody has set them since
 		local sets, skipped = {}, 0
@@ -390,7 +416,12 @@ local function step(from, kind)
 		doc.notice(skipped .. " were changed by someone else and left as they are")
 	end
 	if #left > 0 then
+		-- (an undo named while what it deletes is still there)
+		if kind == "undo" and doc.describe then
+			ops.said = doc.describe(ops)
+		end
 		doc.send(left, nil, kind)
+		doc.pending[doc.next_seq - 1].undid = ops
 	end
 end
 
@@ -462,14 +493,16 @@ buildat.sub_packet("fp:batch_result", function(data)
 			p.inverse.merge = not p.kind and p.merge or nil
 			stack[#stack + 1] = p.inverse
 		end
-		if #stack > UNDO_DEPTH then
-			table.remove(stack, 1)
-		end
+		trim(stack)
 		if not p.kind then
 			doc.redo_stack = {}
 		end
+		p.edited = p.kind == "undo" and p.undid or stack[#stack]
 	end
 	p.done(r.error, r.placeholders)
+	if p.edited then
+		edited(p.edited, p.kind)
+	end
 end)
 
 -- The pictures the server has to trace over, by file name
@@ -528,12 +561,19 @@ buildat.sub_packet("fp:admin_result", function(data)
 end)
 
 buildat.sub_packet("fp:privs", function(data)
+	local was = doc.privs.edit
 	doc.privs = {}
 	local list = cereal.binary_input(data, {"array", "string"})
 	for _, p in ipairs(list) do
 		doc.privs[p] = true
 	end
 	log:info("Privileges: " .. table.concat(list, " "))
+	if doc.privs.edit and not was then
+		doc.edit_base = #doc.undo_stack
+	elseif was and not doc.privs.edit and doc.edit_count() > 0 then
+		local n = doc.edit_count()
+		doc.notice(n .. (n == 1 and " edit" or " edits") .. " made")
+	end
 	-- A check's edit, once: editing on, then one palette entry made
 	-- ([FP_ABUSE]'s check)
 	if buildat.get_env("BUILDAT_FP_EDIT") and not doc.edit_script_done then
@@ -622,12 +662,11 @@ buildat.sub_packet("fp:voxels_result", function(data)
 	end
 	local stack = p.kind == "undo" and doc.redo_stack or doc.undo_stack
 	stack[#stack + 1] = p.undo
-	if #stack > UNDO_DEPTH then
-		table.remove(stack, 1)
-	end
+	trim(stack)
 	if not p.kind then
 		doc.redo_stack = {}
 	end
+	edited(p.undo, p.kind)
 end)
 
 --
