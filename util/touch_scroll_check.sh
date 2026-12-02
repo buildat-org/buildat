@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: quick
 # ci
-# cost: ~25 s (2026-12-02)
+# cost: ~30 s (2026-12-02)
 # covers: 3rdparty/Urho3D/Source/Urho3D/UI/ScrollView.cpp extensions/launch_menu/preferences.lua
 # drives: extensions/launch_menu/preferences.lua
 # [TOUCH_SCROLL_ON_BUTTONS]: a finger's drag in a ScrollView scrolls it
@@ -12,7 +12,7 @@
 # nothing, a tap on a button presses it, a drag on the slider moves the
 # slider and not the view, and a drag begun between two buttons scrolls.
 # A tap on the view while it still glides after a flick stops it and
-# presses nothing ([TOUCH_STOP_FLICK]).
+# presses nothing, a drag during the glide scrolls ([TOUCH_STOP_FLICK]).
 # P logs where the fifth button is and the slider's value.
 #   util/touch_scroll_check.sh
 set -u
@@ -127,4 +127,15 @@ read -r _ f0 _ < <(sed -n 1p "$t/flick.out")
 read -r _ f1 _ < <(sed -n 2p "$t/flick.out")
 [ "$f1" -lt $((f0 - 50)) ] || fail "the flick did not scroll ($f0, then $f1)"
 echo "ok: a tap on a view gliding from a flick presses nothing ($f0 to $f1), the next presses"
-echo "PASS: a drag in a ScrollView scrolls it from wherever it began, a tap still presses, one stopping a flick does not"
+# A flick, and at once a drag up from where it began: the view follows the
+# second finger and glides after it (a drag during a glide froze 5 px in,
+# the view its own drag element)
+run reflick "$(drag 375 450 375 250 | sed -n '/finger_up/q;p')
+finger_up 1
+$(drag 375 450 375 250)"
+read -r _ r0 _ < <(sed -n 1p "$t/reflick.out")
+read -r _ r1 _ < <(sed -n 2p "$t/reflick.out")
+[ -n "$r1" ] && [ "$r1" -lt $((r0 - 300)) ] || fail "a drag during a glide: the view at $r0, then $r1"
+grep -q pressed "$t/reflick.out" && fail "a drag during a glide pressed: $(grep pressed "$t/reflick.out")"
+echo "ok: a drag during a glide scrolls and glides on ($r0 to $r1)"
+echo "PASS: a drag in a ScrollView scrolls it from wherever it began, a tap still presses, one stopping a flick does not, one during a glide scrolls"

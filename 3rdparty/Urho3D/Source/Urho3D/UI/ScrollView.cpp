@@ -142,7 +142,9 @@ void ScrollView::Update(float timeStep)
             if (dragButtons != MOUSEB_LEFT)
                 continue;
 
-            UIElement* dragParent = dragElement->GetParent();
+            // buildat [TOUCH_STOP_FLICK]: or the view itself, which a touch
+            // on it while its children are disabled for a glide drags
+            UIElement* dragParent = dragElement;
             bool dragElementIsChild = false;
 
             while (dragParent)
@@ -160,6 +162,8 @@ void ScrollView::Update(float timeStep)
             {
                 touchScrollSpeed_ = Vector2::ZERO;
                 touchScrollSpeedMax_ = Vector2::ZERO;
+                if (scrollChildrenDisable_ && !scrollTouchDown_)
+                    ReleaseChildren();
                 return;
             }
         }
