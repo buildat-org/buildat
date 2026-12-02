@@ -1147,8 +1147,9 @@ E.tools.ebox = {
 
 E.tools.erun = {
 	label = "Run",
+	-- (Unchecked too: on only for runs drawn before the tool is left)
 	clear = function()
-		S.elec.draw = nil
+		S.elec.draw, S.elec.unchecked = nil, 0
 	end,
 	escape = function()
 		if S.elec.draw then
@@ -1770,8 +1771,10 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		end
 		del()
 		panel.button(props, "Add another like this", function()
-			S.elec.circuit, S.elec.route, S.elec.unchecked = i.circuit, i.route, i.unchecked
+			S.elec.circuit, S.elec.route = i.circuit, i.route
 			use_tool("erun")
+			S.elec.unchecked = i.unchecked
+			refresh_panels()
 		end)
 		return true
 	elseif sel or not IS_ELEC_TOOL[S.tool] then
@@ -4091,6 +4094,9 @@ local function try(what)
 	elseif what == "unchecked_power" then
 		-- [FP_EL_UNCHECKED] Off the board, through the floor's closed cavity
 		run(3, "R1", "R2", 1, nil, 1)
+	elseif what == "unchecked_apart" then
+		-- On data circuit 1, apart from its chain
+		run(1, "R2", "R4", 2, nil, 1)
 	elseif what == "data_ends" then
 		run(1, "R2", "R4", 2)
 	elseif what == "data_group" then

@@ -14,7 +14,9 @@
 # refused, and the group is still on the server (an edit of it accepted).
 # [FP_EL_UNCHECKED] The Run tool's JA-JC on circuit 1 (a branch at JA)
 # refused, then with Unchecked ticked drawn: no warning changes, setting
-# it checked refused. An unchecked power run R1-R2 through the floor's
+# it checked by its panel's checkbox refused. An unchecked R2-R4 on
+# circuit 1, apart from its chain: no warning (not "in 2 pieces"). An
+# unchecked power run R1-R2 through the floor's
 # closed cavity: accepted, no warnings; checked refused, rerouted on the
 # ceiling it is accepted and warns (off the board, data outlets on
 # power), unchecked again it does not. JA unchecked: its warnings gone,
@@ -84,8 +86,14 @@ sync 5000
 frames 5
 screenshot $t/run.png
 event fp_elec warnings tooled
-event fp_elec runset unchecked 0
-wait_log 5000 fp elec: runset unchecked 0
+click Button "Unchecked*"
+frames 2
+sync 5000
+frames 3
+event fp_elec try unchecked_apart
+wait_log 5000 fp elec: try unchecked_apart
+sync 5000
+event fp_elec warnings apart
 event fp_elec try unchecked_power
 wait_log 5000 fp elec: try unchecked_power
 sync 5000
@@ -164,10 +172,14 @@ branch = ": A data circuit is one cable: no branches"
 drawn = re.findall(r" floorpla: fp elec: run drawn([^\n]*)", log)
 assert drawn == [branch, " done"], drawn
 before = warnings("before")
-for tag in ("tooled", "upower", "upower1"):
+for tag in ("tooled", "apart", "upower", "upower1"):
 	assert warnings(tag) == before, (tag, warnings(tag), before)
+# The branch refused: try data_branch's, the tool's, the run panel's click
+got = re.findall(r" floorpla: fp notice: error: Refused" + branch, log)
+assert len(got) == 3, got
+assert " floorpla: fp elec: try unchecked_apart done" in log
 sets = re.findall(r" floorpla: fp elec: runset (\w+ \d)([^\n]*)", log)
-assert sets == [("unchecked 0", branch), ("unchecked 0", ": The floor has no "
+assert sets == [("unchecked 0", ": The floor has no "
 	"installable cavity along the run: route it on the surface"), ("route 2", " done"),
 	("unchecked 0", " done"), ("unchecked 1", " done")], sets
 got = sorted(set(warnings("upower0")) - set(before))

@@ -935,10 +935,13 @@ function M.derive(ents, geom)
 		local c = ents[cid]
 		if c.ints.kind == 1 then
 			local wires = c.strs.wires ~= "" and c.strs.wires or "data"
-			local at, boxes = {}, 0
+			-- (of its checked runs, as the server's rules: [FP_EL_UNCHECKED])
+			local at, boxes, n = {}, 0, 0
 			for _, r in ipairs(by_circuit[cid]) do
 				out.runs[r.id].items = {{name = wires, n = 1}}
-				for _, x in ipairs({r.ints.a, r.ints.b}) do
+				local ends = r.ints.unchecked ~= 1 and {r.ints.a, r.ints.b} or {}
+				n = n + (#ends > 0 and 1 or 0)
+				for _, x in ipairs(ends) do
 					boxes = boxes + (at[x] and 0 or 1)
 					at[x] = (at[x] or 0) + 1
 				end
@@ -954,20 +957,14 @@ function M.derive(ents, geom)
 						cid)
 				table.insert(out.circuits[cid].warn, text)
 			end
-			-- (an end at an unchecked run's not)
-			for _, r in ipairs(by_circuit[cid]) do
-				for _, x in ipairs({r.ints.a, r.ints.b}) do
-					if at[x] == 1 and ents[x].ints.role == M.ROLE.junction and
-							r.ints.unchecked ~= 1 then
-						open(x, "the cable ends at " .. M.box_name(ents, x) ..
-								", not at an RJ45 outlet")
-					end
+			for x, k in pairs(at) do
+				if k == 1 and ents[x].ints.role == M.ROLE.junction then
+					open(x, "the cable ends at " .. M.box_name(ents, x) ..
+							", not at an RJ45 outlet")
 				end
 			end
-			-- simplified: an unchecked run's loop makes it count a piece
-			-- fewer; components counted would be exact
-			if boxes - #by_circuit[cid] > 1 then
-				open(cid, "the cable in " .. boxes - #by_circuit[cid] .. " pieces")
+			if boxes - n > 1 then
+				open(cid, "the cable in " .. boxes - n .. " pieces")
 			end
 		else
 			reach[#reach + 1] = {c = c, depth = power_circuit(ents, c, by_circuit[cid],
