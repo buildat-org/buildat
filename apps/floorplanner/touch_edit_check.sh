@@ -26,9 +26,10 @@
 #     up by one and down again each time;
 #   - a swipe begun on a check box in Properties toggles nothing; a tap
 #     on it does (an edit line), undone; a swipe on it that a second finger
-#     interrupts leaves it working (a tap toggles it); a dropdown opened by
-#     a tap and closed by another (ui_utils' lines), then a swipe begun on
-#     it opens nothing;
+#     interrupts leaves it working (a tap toggles it); a tap at once after
+#     a swipe, the pane still gliding, presses nothing; a dropdown opened
+#     by a tap and closed by another (ui_utils' lines), then a swipe begun
+#     on it opens nothing;
 #   - in the bar, Electrical off: two voxel volumes 100 mm apart, the one
 #     selected; a drag begun on the other within the selection's leeway
 #     (24 px; 19 here) moves the view, not the selection (on dev it moved
@@ -285,19 +286,36 @@ if tall:
     send('tap Button "edit line undo"', "sync 5000")
     wait_log(r"fp edit line: Undone: Junction box J1", 10, p)
     print("after a second finger: the check box toggled by a tap")
-    # A swipe up from the check box (it scrolls the pane)
+    # A swipe up from the check box (it scrolls the pane), let go moving, and
+    # at once a tap on the pane: it still glides, so the tap stops it and
+    # presses nothing ([TOUCH_STOP_FLICK]: it pressed what the glide brought
+    # there, once Delete)
     send("event fp_elec view 3000 2250 6000 select", "event fp_elec pick J1", "frames 10")
     p = mark()
     send("finger_down 1 %d %d" % (cx, cy), "frames 2")
     for i in range(1, 11):
         send("finger_move 1 %d %d" % (cx, cy - 15 * i), "frames 2")
-    send("frames 3", "finger_up 1", "frames 10", "sync 5000")
+    # (the tap where the swipe's 150 px and a frame's glide bring the check
+    # boxes' middle: without the stop it toggles one)
+    ty = (min(e[3] for e in boxes) + max(e[3] + e[5] for e in boxes)) // 2 - 158
+    send("frames 3", "finger_up 1", "tap %d %d" % (cx, ty), "frames 10", "sync 5000")
     p2 = mark()
     q = text()[p:p2]
-    check("fp edit line" not in q, "the swipe toggled nothing")
+    check("fp edit line" not in q and "ui_utils: dropdown" not in q,
+          "the swipe and a tap stopping its glide pressed nothing")
 
-    # A swipe up begun on a dropdown opens nothing
-    dd = [e for e in targets("dd") if e[0] == "DropDownList" and
+    # A swipe up begun on a dropdown opens nothing. The targets read with the
+    # pane at rest: the same in two reads (a glide moved a dropdown read
+    # mid-glide from under the tap)
+    pr = [int(v) for v in last(r"fp shell: pixels: [^\n]*the pane (\d+) (\d+) (\d+) (\d+)").groups()]
+    t0, t1 = None, targets("dd0")
+    for i in range(1, 10):
+        if t1 == t0:
+            break
+        send("frames 5")
+        t0, t1 = t1, targets("dd%d" % i)
+    check(t1 == t0, "the pane at rest")
+    dd = [e for e in t1 if e[0] == "DropDownList" and
           pr[1] + 60 < e[3] and e[3] + e[5] < pr[1] + pr[3]]
     check(dd, "a dropdown in J1's Properties: %s" % dd)
     d0 = dd[0]
