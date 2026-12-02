@@ -294,7 +294,9 @@ finger_up <id>
     commands then make fingers): a left drag is one finger, a right drag
     two 80 UI pixels apart moving together, the wheel a pinch about the
     pointer (up spreads it; lifted 150 ms after the last notch), and the
-    middle button nothing. A dot is drawn on each finger.
+    middle button nothing; each gesture's first finger is also the left
+    button, as a touchscreen's is. A dot is drawn on each finger. The
+    checks unset BUILDAT_TOUCH_MOUSE (check_lib.sh).
 
 look <yaw> <pitch>
 look_dir <x> <y> <z>

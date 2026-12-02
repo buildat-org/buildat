@@ -40,6 +40,10 @@ export BUILDAT_TEST_EDITOR_FONT="${BUILDAT_TEST_EDITOR_FONT:-100}"
 # clicks were measured. A native client only; util/web_drive.js asks the
 # page for the same.
 export BUILDAT_TEST_KIT_UI_MODE="${BUILDAT_TEST_KIT_UI_MODE:-1}"
+# [TOUCH_MOUSE_FINGERS] A shell that exported it for trying the touch UI by
+# hand would make every BUILDAT_TOUCH=1 check's mouse_* and clicks fingers;
+# touch_mouse_check.sh sets it on its own command line
+unset BUILDAT_TOUCH_MOUSE
 # The ci mode ([CI_TIER] 3): under BUILDAT_CI a client draws unlit unless
 # the runner names a mode -- a third to a quarter of pbr's cost on
 # llvmpipe (the item's table). Without the variable nothing changes.

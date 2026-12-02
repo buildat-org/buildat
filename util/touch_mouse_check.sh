@@ -9,7 +9,10 @@
 # reads) makes them: a left drag one finger; a right drag two, 80 UI px
 # apart about the pointer, moved together and lifted together; the wheel a
 # pinch about the pointer, up spreading and down closing, lifted when the
-# wheel rests; the middle button and a wheel under a held button nothing.
+# wheel rests, each notch at least 12 UI px a finger; the middle button
+# and a wheel under a held button nothing. Each gesture's first finger is
+# also the left button, as SDL makes of a real touch (MouseButtonDown and
+# Up once a gesture), and a left drag moves the mouse (MouseMove).
 # A screenshot with the right drag's two dots: <tmp>/dots.png.
 #   util/touch_mouse_check.sh
 set -u
@@ -33,14 +36,22 @@ for _, e in ipairs({"TouchBegin", "TouchMove", "TouchEnd"}) do
 				d:GetInt("X") .. " " .. d:GetInt("Y"))
 	end)
 end
+for _, e in ipairs({"MouseButtonDown", "MouseButtonUp", "MouseMove"}) do
+	magic.SubscribeToEvent(e, function(_, d)
+		log:info("tmouse: " .. e .. " " .. (e == "MouseMove" and 0 or d:GetInt("Button")) .. " " ..
+				(magic.input:GetMouseButtonDown(magic.MOUSEB_LEFT) and "1" or "0"))
+	end)
+end
 magic.SubscribeToEvent("command_seq:mark", function(_, d)
 	log:info("tmouse: mark " .. d:GetString("Param"))
 end)
 L
 # Each gesture ends on its last finger's TouchEnd; the 50 ms delays are
-# the mouse's own steps
+# the mouse's own steps (the left drag two: Urho3D drops the first motion
+# after a change of the mouse, so one step would send no MouseMove)
 printf '%s\n' "wait_log_any 30000 tmouse: ready" "delay 500" \
-	"mouse_pos 400 300" "mouse_down left" "delay 50" "mouse_pos 450 300" \
+	"mouse_pos 400 300" "mouse_down left" "delay 50" "mouse_pos 430 300" \
+	"delay 50" "mouse_pos 450 300" \
 	"delay 50" "mouse_wheel 1" "delay 50" "mouse_up left" \
 	"wait_log 5000 tmouse: TouchEnd" "event mark left" \
 	"mouse_pos 400 300" "mouse_down right" "delay 50" "mouse_pos 400 350" \
@@ -66,25 +77,33 @@ for l in lines:
     m = re.search(r"tmouse: (Touch\w+) (\d+) (-?\d+) (-?\d+)", l)
     if m and "wait_log" not in l and "absent" not in l:
         cur.append((m[1], int(m[2]), int(m[3]), int(m[4])))
+    m = re.search(r"tmouse: (Mouse\w+) (\d+) ([01])", l)
+    if m and "wait_log" not in l:
+        cur.append((m[1], int(m[2]), int(m[3])))
     m = re.search(r"tmouse: mark (\w+)", l)
     if m:
         parts[m[1]], cur = cur, []
 def kind(p, k): return [e for e in p if e[0] == k]
+def buttons(p):  # the left button's downs and ups
+    return [e[0] for e in p if e[0] in ("MouseButtonDown", "MouseButtonUp") and e[1] == 1]
 def last_x(p):  # each finger's last position
     out = {}
     for e in p:
-        if e[0] != "TouchEnd": out[e[1]] = (e[2], e[3])
+        if e[0] in ("TouchBegin", "TouchMove"): out[e[1]] = (e[2], e[3])
     return sorted(out.values())
 ok = []
 p = parts["left"]
 assert len(kind(p, "TouchBegin")) == 1 and len(kind(p, "TouchEnd")) == 1, f"left: not one finger: {p}"
 assert kind(p, "TouchBegin")[0][2:] == (400, 300) and last_x(p) == [(450, 300)], f"left: {p}"
-ok.append("a left drag one finger, the wheel under it nothing")
+assert buttons(p) == ["MouseButtonDown", "MouseButtonUp"], f"left: the button {p}"
+assert kind(p, "MouseMove"), f"left: no MouseMove: {p}"
+ok.append("a left drag one finger and the button, the wheel under it nothing")
 p = parts["right"]
 assert len(kind(p, "TouchBegin")) == 2 and len(kind(p, "TouchEnd")) == 2, f"right: not two fingers: {p}"
 assert sorted(e[2:] for e in kind(p, "TouchBegin")) == [(400 - d, 300), (400 + d, 300)], f"right: down {p}"
 assert last_x(p) == [(400 - d, 350), (400 + d, 350)], f"right: not moved together: {p}"
-ok.append(f"a right drag two fingers {2 * d} px apart, moved together")
+assert buttons(p) == ["MouseButtonDown", "MouseButtonUp"], f"right: the button not once: {p}"
+ok.append(f"a right drag two fingers {2 * d} px apart, moved together, the button once")
 assert parts["middle"] == [], f"middle: {parts['middle']}"
 ok.append("the middle nothing")
 for name, wider in [("up", True), ("down", False)]:
@@ -93,7 +112,9 @@ for name, wider in [("up", True), ("down", False)]:
     assert sorted(e[2:] for e in kind(p, "TouchBegin")) == [(400 - d, 300), (400 + d, 300)], f"wheel {name}: down {p}"
     (x0, y0), (x1, y1) = last_x(p)
     assert y0 == y1 == 300 and x0 + x1 == 800, f"wheel {name}: not about the pointer: {p}"
-    assert (x1 - x0 > 2 * d) if wider else (x1 - x0 < 2 * d), f"wheel {name}: {x1 - x0} apart from {2 * d}"
+    # (two notches, each at least 12 UI px a finger)
+    assert ((x1 - x0) - 2 * d if wider else 2 * d - (x1 - x0)) >= 4 * 12 * scale - 4, f"wheel {name}: {x1 - x0} apart from {2 * d}"
+    assert buttons(p) == ["MouseButtonDown", "MouseButtonUp"], f"wheel {name}: the button not once: {p}"
     ok.append(f"wheel {name}: {2 * d} to {x1 - x0} px apart")
 print("ok: " + "; ".join(ok))
 PY

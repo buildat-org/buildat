@@ -58,6 +58,13 @@ extern "C" int SDL_AddTouch(SDL_TouchID touchID, const char* name);
 namespace Urho3D
 {
 
+// buildat [TOUCH_MOUSE_FINGERS]: the mouse's made fingers' SDL ids (+0
+// left, +1 and +2 right, +3 and +4 the wheel's), apart from a real
+// finger's and finger_*'s, which touchIDMap_ keys on alike
+static const int EMU_FINGER = 0x7fffff0;
+// The mouse moves under emulation only as SDL's made of a held first finger
+#define EMU_MOUSE_MOVES (emuButtons_ && emuMouseFinger_ >= 0 && evt.motion.which != SDL_TOUCH_MOUSEID)
+
 const int SCREEN_JOYSTICK_START_ID = 0x40000000;
 const StringHash VAR_BUTTON_KEY_BINDING("VAR_BUTTON_KEY_BINDING");
 const StringHash VAR_BUTTON_MOUSE_BUTTON_BINDING("VAR_BUTTON_MOUSE_BUTTON_BINDING");
@@ -1614,10 +1621,27 @@ void Input::ResetTouches()
     // buildat [TOUCH_MOUSE_FINGERS]: the made fingers went with them
     emuButtons_ = 0;
     emuPinch_ = 0.0f;
+    if (emuMouseFinger_ >= 0)
+    {
+        emuMouseFinger_ = -1;
+        touchMouseEvent_ = true;
+        SetMouseButton(MOUSEB_LEFT, false);
+        touchMouseEvent_ = false;
+    }
 }
 
 void Input::EmulateFinger(unsigned type, int id, const IntVector2& position, const IntVector2& delta)
 {
+    // The left button too, as SDL makes of a real touch: the first finger
+    // down while no other is the mouse's, its up the button's (the UI
+    // skips such a button, IsTouchMouseEvent(); apps' press paths read it)
+    if (type != SDL_FINGERMOTION && (type == SDL_FINGERDOWN ? emuMouseFinger_ < 0 : emuMouseFinger_ == id))
+    {
+        emuMouseFinger_ = type == SDL_FINGERDOWN ? id : -1;
+        touchMouseEvent_ = true;
+        SetMouseButton(MOUSEB_LEFT, type == SDL_FINGERDOWN);
+        touchMouseEvent_ = false;
+    }
     const float w = (float)graphics_->GetWidth(), h = (float)graphics_->GetHeight();
     SDL_Event event;
     SDL_zero(event);
@@ -1634,16 +1658,19 @@ void Input::EmulateFinger(unsigned type, int id, const IntVector2& position, con
 
 void Input::EmulatePinch(int notches)
 {
-    // Fingers 3 and 4, 80 UI pixels apart at first, each notch 15 % wider
-    // or narrower; begun again where that would take them past 4 times or
-    // a quarter of that, so the zoom goes on
-    const float d0 = 40.0f * GetSubsystem<UI>()->GetScale();
-    if (emuPinch_ > 0.0f && (!notches || emuPinch_ * powf(1.15f, (float)notches) > d0 * 4.0f ||
-                             emuPinch_ * powf(1.15f, (float)notches) < d0 * 0.25f))
+    // Two fingers 80 UI pixels apart at first, each notch 15 % wider or
+    // narrower but at least 12 UI pixels a finger (a floor planner's drag
+    // is 8: less read as two taps in Walk); begun again where that would
+    // take them past 4 times or a quarter of that, so the zoom goes on
+    const float scale = GetSubsystem<UI>()->GetScale();
+    const float d0 = 40.0f * scale;
+    const float k = powf(1.15f, (float)notches), m = 12.0f * scale * notches;
+    const float next = notches > 0 ? Max(emuPinch_ * k, emuPinch_ + m) : Min(emuPinch_ * k, emuPinch_ + m);
+    if (emuPinch_ > 0.0f && (!notches || next > d0 * 4.0f || next < d0 * 0.25f))
     {
         const int d = (int)emuPinch_;
-        EmulateFinger(SDL_FINGERUP, 3, emuPinchAt_ - IntVector2(d, 0), IntVector2::ZERO);
-        EmulateFinger(SDL_FINGERUP, 4, emuPinchAt_ + IntVector2(d, 0), IntVector2::ZERO);
+        EmulateFinger(SDL_FINGERUP, EMU_FINGER + 3, emuPinchAt_ - IntVector2(d, 0), IntVector2::ZERO);
+        EmulateFinger(SDL_FINGERUP, EMU_FINGER + 4, emuPinchAt_ + IntVector2(d, 0), IntVector2::ZERO);
         emuPinch_ = 0.0f;
     }
     if (!notches)
@@ -1653,14 +1680,14 @@ void Input::EmulatePinch(int notches)
         emuPinch_ = d0;
         emuPinchAt_ = GetMousePosition();
         const int d = (int)d0;
-        EmulateFinger(SDL_FINGERDOWN, 3, emuPinchAt_ - IntVector2(d, 0), IntVector2::ZERO);
-        EmulateFinger(SDL_FINGERDOWN, 4, emuPinchAt_ + IntVector2(d, 0), IntVector2::ZERO);
+        EmulateFinger(SDL_FINGERDOWN, EMU_FINGER + 3, emuPinchAt_ - IntVector2(d, 0), IntVector2::ZERO);
+        EmulateFinger(SDL_FINGERDOWN, EMU_FINGER + 4, emuPinchAt_ + IntVector2(d, 0), IntVector2::ZERO);
     }
     const int d1 = (int)emuPinch_;
-    emuPinch_ *= powf(1.15f, (float)notches);
+    emuPinch_ = notches > 0 ? Max(emuPinch_ * k, emuPinch_ + m) : Min(emuPinch_ * k, emuPinch_ + m);
     const int d2 = (int)emuPinch_;
-    EmulateFinger(SDL_FINGERMOTION, 3, emuPinchAt_ - IntVector2(d2, 0), IntVector2(d1 - d2, 0));
-    EmulateFinger(SDL_FINGERMOTION, 4, emuPinchAt_ + IntVector2(d2, 0), IntVector2(d2 - d1, 0));
+    EmulateFinger(SDL_FINGERMOTION, EMU_FINGER + 3, emuPinchAt_ - IntVector2(d2, 0), IntVector2(d1 - d2, 0));
+    EmulateFinger(SDL_FINGERMOTION, EMU_FINGER + 4, emuPinchAt_ + IntVector2(d2, 0), IntVector2(d2 - d1, 0));
     emuPinchTimer_.Reset();
 }
 
@@ -1999,12 +2026,12 @@ void Input::HandleSDLEvent(void* sdlEvent)
             const unsigned type = down ? SDL_FINGERDOWN : SDL_FINGERUP;
             const IntVector2 p = GetMousePosition();
             if (bit == MOUSEB_LEFT)
-                EmulateFinger(type, 0, p, IntVector2::ZERO);
+                EmulateFinger(type, EMU_FINGER, p, IntVector2::ZERO);
             else
             {
                 const int d = (int)(40.0f * GetSubsystem<UI>()->GetScale());
-                EmulateFinger(type, 1, p - IntVector2(d, 0), IntVector2::ZERO);
-                EmulateFinger(type, 2, p + IntVector2(d, 0), IntVector2::ZERO);
+                EmulateFinger(type, EMU_FINGER + 1, p - IntVector2(d, 0), IntVector2::ZERO);
+                EmulateFinger(type, EMU_FINGER + 2, p + IntVector2(d, 0), IntVector2::ZERO);
             }
         }
         break;
@@ -2018,9 +2045,9 @@ void Input::HandleSDLEvent(void* sdlEvent)
         // display, a client started behind another window -- left the
         // scripted look moving nothing while the mouse was hidden.
         if ((sdlMouseRelative_ || mouseVisible_ || mouseMode_ == MM_FREE ||
-             evt.motion.which == 0x42554944u) && !touchEmulation_)
+             evt.motion.which == 0x42554944u) && (!touchEmulation_ || EMU_MOUSE_MOVES))
 #else
-        if ((mouseVisible_ || emscriptenPointerLock_ || mouseMode_ == MM_FREE) && !touchEmulation_)
+        if ((mouseVisible_ || emscriptenPointerLock_ || mouseMode_ == MM_FREE) && (!touchEmulation_ || EMU_MOUSE_MOVES))
 #endif
         {
 #ifdef __EMSCRIPTEN__
@@ -2051,18 +2078,19 @@ void Input::HandleSDLEvent(void* sdlEvent)
                 SendEvent(E_MOUSEMOVE, eventData);
             }
         }
-        // buildat [TOUCH_MOUSE_FINGERS]: the held buttons' fingers move with the mouse
-        else if (touchEmulation_ && emuButtons_ && evt.motion.which != SDL_TOUCH_MOUSEID)
+        // buildat [TOUCH_MOUSE_FINGERS]: the held buttons' fingers move with
+        // the mouse (after its move, as SDL orders a real finger's)
+        if (touchEmulation_ && emuButtons_ && evt.motion.which != SDL_TOUCH_MOUSEID)
         {
             const IntVector2 p = GetMousePosition();
             const IntVector2 delta((int)(evt.motion.xrel * inputScale_.x_), (int)(evt.motion.yrel * inputScale_.y_));
             if (emuButtons_ & MOUSEB_LEFT)
-                EmulateFinger(SDL_FINGERMOTION, 0, p, delta);
+                EmulateFinger(SDL_FINGERMOTION, EMU_FINGER, p, delta);
             if (emuButtons_ & MOUSEB_RIGHT)
             {
                 const int d = (int)(40.0f * GetSubsystem<UI>()->GetScale());
-                EmulateFinger(SDL_FINGERMOTION, 1, p - IntVector2(d, 0), delta);
-                EmulateFinger(SDL_FINGERMOTION, 2, p + IntVector2(d, 0), delta);
+                EmulateFinger(SDL_FINGERMOTION, EMU_FINGER + 1, p - IntVector2(d, 0), delta);
+                EmulateFinger(SDL_FINGERMOTION, EMU_FINGER + 2, p + IntVector2(d, 0), delta);
             }
         }
         break;

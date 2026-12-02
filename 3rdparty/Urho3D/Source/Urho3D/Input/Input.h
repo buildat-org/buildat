@@ -487,6 +487,8 @@ private:
     bool touchMouseEvent_ = false;
     /// buildat [TOUCH_MOUSE_FINGERS]: the buttons holding made fingers (left 1, right 4).
     unsigned emuButtons_ = 0;
+    /// buildat [TOUCH_MOUSE_FINGERS]: the made finger holding the left button, as SDL's first finger does (-1: none).
+    int emuMouseFinger_ = -1;
     /// buildat [TOUCH_MOUSE_FINGERS]: the wheel's pinch: half its spread in pixels (0: none), its middle, since its last notch.
     float emuPinch_ = 0.0f;
     IntVector2 emuPinchAt_;

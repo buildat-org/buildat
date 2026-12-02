@@ -578,12 +578,16 @@ BUILDAT_TOUCH=1 BUILDAT_TOUCH_MOUSE=1) made each button a finger at the
 pointer, only the left one moving, and dropped the wheel. Now the left
 button is one finger, the right two 80 UI pixels apart about the pointer
 moving together, the middle none, and the wheel a pinch about the pointer
-(fingers 3 and 4, 15 % wider a notch up, narrower down, begun again past
-4x or 1/4 of the start; lifted 150 ms after the last notch, not begun
-while a button holds fingers). Positions are GetMousePosition()'s, so a
-scripted run's virtual mouse makes them too. SDL's mouse made of a real
-touch (SDL_TOUCH_MOUSEID) makes none. Made fingers go to HandleSDLEvent
-at once, not through SDL's queue. While emulation is on, a 10 UI px dot
+(15 % wider a notch up, narrower down, at least 12 UI px a finger; begun
+again past 4x or 1/4 of the start; lifted 150 ms after the last notch,
+not begun while a button holds fingers). As SDL does for a real touch,
+the first finger down while no other holds it is also the left button
+(sent with IsTouchMouseEvent(), which the UI skips), and while a button's
+finger holds it the mouse's motion is a MouseMove. Made fingers' SDL ids
+are 0x7fffff0 and up, apart from real ones in touchIDMap_. Positions are
+GetMousePosition()'s, so a scripted run's virtual mouse makes them too.
+SDL's mouse made of a real touch (SDL_TOUCH_MOUSEID) makes none. Made
+fingers go to HandleSDLEvent at once, not through SDL's queue. While emulation is on, a 10 UI px dot
 (a BorderImage at the UI root, priority M_MAX_INT, not enabled) is drawn
 on every touch. The members are appended at the class's end.
 util/touch_mouse_check.sh.
