@@ -76,8 +76,10 @@ end
 -- client's
 -- simplified: for the session (not kept over a reload)
 local hidden, hidden_n = {}, 0
+-- (the circuit too, of a box's warning about one: one box's of two
+-- circuits are two)
 local function warn_key(wn)
-	return wn.kind .. ":" .. wn.id
+	return wn.kind .. ":" .. wn.id .. ":" .. (wn.circuit or "")
 end
 local function fields_of(e)
 	local t = {}
@@ -4064,6 +4066,8 @@ local function try(what)
 		run(4, "Data 2", "Data 1", 3)
 	elseif what == "data_branch" then
 		run(1, "JB", "R4", 2)
+	elseif what == "data_ends" then
+		run(1, "R2", "R4", 2)
 	elseif what == "data_role" then
 		-- JA, which both data circuits pass through, made an RJ45 outlet
 		send({{op = "set", ent = {id = by_name("JA").id, ints = {role = R.outlet,

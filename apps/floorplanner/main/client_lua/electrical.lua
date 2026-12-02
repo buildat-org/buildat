@@ -370,8 +370,10 @@ end
 M.WARN_KINDS = {"circuit_runs", "circuit_board", "box_circuit", "data_power",
 	"data_open", "data_mixed", "gang_nothing", "switch_circuit", "switch_other",
 	"pole", "run_board", "section", "exist_stale", "exist_cable"}
-local function warn(out, kind, id, text)
-	out.warnings[#out.warnings + 1] = {text = text, id = id, kind = kind}
+-- (circuit: of a box's warning about one, so that each is hidden alone)
+local function warn(out, kind, id, text, circuit)
+	out.warnings[#out.warnings + 1] = {text = text, id = id, kind = kind,
+			circuit = circuit}
 end
 -- The largest fuse each cross section is behind (SFS 6000 in practice: 1.5
 -- mm2 10 A, 2.5 mm2 16 A in cavities)
@@ -533,7 +535,7 @@ local function power_circuit(ents, c, runs, groups, out)
 			if i.role == M.ROLE.outlet and i.outlet == 1 and not data[x] then
 				data[x] = true
 				warn(out, "data_power", x, M.box_name(ents, x) ..
-						": a data outlet on power circuit " .. c.ints.number)
+						": a data outlet on power circuit " .. c.ints.number, c.id)
 			end
 		end
 	end
@@ -940,7 +942,8 @@ function M.derive(ents, geom)
 			-- drawn: an end at a junction box (the marker there), or pieces
 			-- (no loops: boxes - runs of them)
 			local function open(id, text)
-				warn(out, "data_open", id, "Circuit " .. c.ints.number .. ": " .. text)
+				warn(out, "data_open", id, "Circuit " .. c.ints.number .. ": " .. text,
+						cid)
 				table.insert(out.circuits[cid].warn, text)
 			end
 			for _, r in ipairs(by_circuit[cid]) do
@@ -1255,14 +1258,19 @@ function M.listing(ents, geom, der)
 				add("Cable", part, mm, "m", cs)
 			end
 		end
-		-- Runs of the same two boxes and length one conduit, the widest
-		-- (twins, [FP_DATA_THROUGH]: data cables through two junction boxes)
-		-- simplified: the same length taken for the same path; no fill
-		-- check of the diameter (CAT5E about 6 mm, a 20 mm conduit takes a few)
+		-- Runs of the same two boxes, route and points one new conduit, the
+		-- widest (twins, [FP_DATA_THROUGH]: data cables through two junction
+		-- boxes); one in an existing conduit is not bought
+		-- simplified: no fill check of the diameter (CAT5E about 6 mm, a
+		-- 20 mm conduit takes a few)
 		if r.conduit and not r.conduit_exist then
-			local e = ents[id].ints
+			local e, p = ents[id].ints, {}
+			for i, v in ipairs(r.pts) do
+				p[e.a > e.b and #r.pts + 1 - i or i] = string.format("%.0f %.0f",
+						v[1], v[2])
+			end
 			local k = math.min(e.a, e.b) .. ":" .. math.max(e.a, e.b) .. ":" ..
-					math.floor(r.len + 0.5)
+					e.route .. ":" .. table.concat(p, " ")
 			local t = tubes[k] or {d = 0, len = r.len, cs = {}}
 			tubes[k], t.d, t.cs[c.ints.number] = t, math.max(t.d, r.conduit_d), true
 		end

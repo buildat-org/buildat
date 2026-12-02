@@ -1481,6 +1481,25 @@ struct Plan
 			if(!err.empty())
 				return rollback(err);
 		}
+		// A box's role or outlet kind changed: its runs' circuits (a data
+		// circuit's junction box made an outlet); other edits leave them be
+		for(int32_t id : to_check){
+			const Entity &e = m_ents[id], &old = journal[id].second;
+			if(e.type != "ebox" || !journal[id].first ||
+					(old.ints.at("role") == e.ints.at("role") &&
+					old.ints.at("outlet") == e.ints.at("outlet")))
+				continue;
+			m_check_work += m_ents.size();
+			for(auto &pair : m_ents){
+				const Entity &r = pair.second;
+				ss_ err = r.type == "erun" && (r.ints.at("a") == id ||
+						r.ints.at("b") == id) ? check_circuit(r.ints.at("circuit")) : "";
+				if(m_check_work > MAX_CHECK_WORK)
+					return rollback(too_much);
+				if(!err.empty())
+					return rollback(err);
+			}
+		}
 		forget_checks();
 		if(only)
 			for(const set_<int32_t> *s : {&changed, &deleted})
@@ -1944,16 +1963,13 @@ struct Plan
 							"and equipment boxes";
 			}
 		}
-		// Moved, its runs' routes as a run's own edit checks them; its role
-		// changed, their circuits (a data circuit's junction box an outlet)
+		// Moved, its runs' routes as a run's own edit checks them
 		m_check_work += m_ents.size();
 		for(auto &pair : m_ents){
 			const Entity &r = pair.second;
 			if(r.type == "erun" && (r.ints.at("a") == e.id ||
 					r.ints.at("b") == e.id)){
 				ss_ err = check_route(r);
-				if(err.empty())
-					err = check_circuit(r.ints.at("circuit"));
 				if(!err.empty())
 					return err;
 			}

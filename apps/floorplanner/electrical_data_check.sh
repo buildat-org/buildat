@@ -1,13 +1,14 @@
 #!/bin/bash
 # tier: full
 # cost: ~30 s (2026-12-02)
-# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/electrical.lua
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/electrical.lua apps/floorplanner/main/client_lua/tool_electrical.lua
 # [FP_DATA_THROUGH] Data circuits through junction boxes: two, each RJ45 ->
 # JA -> JB -> RJ45, sharing JA-JB in conduit, and a power run to JA.
 # Asserted: accepted; JA-JB drawn as twins; the listing's conduit counts
 # JA-JB once, its CAT5E every run; JA warned of power and data in one
-# box, nothing else; refused: a branch at JB, JA made an RJ45 outlet (a
-# middle box not a junction box); with circuit 1's JB-R3 and circuit 2's
+# box, nothing else; refused: a branch at JB, a run R2-R4 on circuit 1
+# (four RJ45 ends), JA made an RJ45 outlet (a middle box not a junction
+# box); with circuit 1's JB-R3 and circuit 2's
 # JA-JB taken away, warned: the open ends and circuit 2 in two pieces.
 # Shots of the plan view before and after (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_data_check.sh
@@ -41,6 +42,8 @@ event fp_elec list
 wait_log_any 5000 fp elec: listing
 event fp_elec try data_branch
 wait_log 5000 fp elec: try data_branch
+event fp_elec try data_ends
+wait_log 5000 fp elec: try data_ends
 event fp_elec try data_role
 wait_log 5000 fp elec: try data_role
 event fp_elec try data_open
@@ -77,6 +80,7 @@ def warnings(tag):
 got = warnings("case")
 assert got == ["data_mixed: JA: power and data in one box"], got
 for what, why in (("data_branch", "A data circuit is one cable: no branches"),
+		("data_ends", "A data circuit is one cable: two RJ45 ends at most"),
 		("data_role", "A data circuit passes only through junction boxes")):
 	m = re.search(r"fp elec: try %s: ([^\n]*)" % what, log)
 	assert m and m.group(1) == why, (what, m and m.group(1))

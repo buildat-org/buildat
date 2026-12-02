@@ -9,8 +9,8 @@
 # unswitched outlet, a data circuit between two RJ45 boxes. Asserted:
 # every run's derived conductors, cable and length against a hand count,
 # the switch boxes' inserts; the server refusing a loop in a circuit, a
-# data run to a Schuko box, a second data run (a loop), a floor cavity route where
-# the floor has none, a flush box (placed by the Box tool's click) on the
+# data run to a Schuko box, a second data run (a loop), a floor cavity
+# route where the floor has none, a flush box (placed by the Box tool's click) on the
 # kitchen's outer wall, which has no cavity, a wall cavity run to the
 # surface box put there instead and one passing along that wall; a run
 # drawn to that box by the Run tool's clicks, the box linked to a switch
