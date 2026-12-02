@@ -3484,6 +3484,10 @@ for b = 1, BAYS do
 		t.horizontalAlignment = magic.HA_LEFT
 		t.verticalAlignment = magic.VA_TOP
 		t.priority = 30
+		-- Placed by the world, out of the client's UI fit: one near the
+		-- middle of a narrow screen scaled the UI down, which moved it
+		-- ([FP_TOUCH_NOTICE_FIT]'s labels)
+		t:SetVar("FollowsRoot", "1")
 		-- simplified: a name past eighteen letters is cut, so the
 		-- columns stay columns; the browsed one's full name is the big
 		-- label over it
