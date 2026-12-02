@@ -45,9 +45,9 @@
 #   - landscape (915x412): kit/button's hold (a number) typed with the
 #     stand-in keyboard up: 99 refused in place, the mode kept, 2.5 applied
 #     (the server's log); typed again and Cancelled (not sent); Next and
-#     Prev through own_look (a yes/no list), sound_press (a choice list) and
-#     back past hold to color_down; color (text) applied; sound_press picked
-#     from its list, no keyboard; the inspector's + stepper and Apply; a
+#     Prev through merge_parts and own_look (yes/no lists), sound_press (a
+#     choice list) and back past hold to color_down; color (text) applied;
+#     sound_press picked from its list, no keyboard; the inspector's + stepper and Apply; a
 #     kit/door placed: mirror Yes applied; a size past the world refused by
 #     the server, in place, and Cancelled; the door's position x typed in
 #     the mode (the sweep of 2026-11-12: a wide screen's keyboard covered
@@ -340,12 +340,14 @@ elif mode == "0":
     a("selall"); fr(2); a("type", "7"); fr(2)
     a("tap", "Button", "entry cancel"); a("waitlog", "field entry: closed, cancelled", 10); fr(5)
     # Next and Prev: hold's neighbours (by name: color, color_down, hold,
-    # own_look, sound_press, use)
+    # merge_parts, own_look, sound_press, use)
     tapf("LineEdit", "field hold"); fr(3); entry("hold", "number")
+    a("tap", "Button", "entry next"); entry("merge_parts", "bool")
     a("tap", "Button", "entry next"); entry("own_look", "bool")
     a("tap", "Button", "entry next"); entry("sound_press", "choice")
     a("shot", "${OUT}/08_entry_choice_next.png")
     a("tap", "Button", "entry prev"); entry("own_look", "bool")
+    a("tap", "Button", "entry prev"); entry("merge_parts", "bool")
     a("tap", "Button", "entry prev"); entry("hold", "number")
     a("tap", "Button", "entry prev"); entry("color_down", "text")
     a("tap", "Button", "entry cancel"); a("waitlog", "field entry: closed, cancelled", 10); fr(5)
@@ -538,7 +540,7 @@ if W > H and touch and mode == "0":
             nxt = next((m for m in ev[i + 1:] if "closed" in m or "applied, waiting" in m), "")
             assert "closed" not in nxt or "cancelled" in nxt, f"closed by a refusal: {l} / {nxt}"
     order = re.findall(r"field entry: \d+/\d+ (\w+) \(", t)
-    assert "hold own_look sound_press own_look hold color_down" in " ".join(order), f"Prev/Next: {order}"
+    assert "hold merge_parts own_look sound_press own_look merge_parts hold color_down" in " ".join(order), f"Prev/Next: {order}"
     # The typed field and the buttons above the stand-in keyboard
     for l in ev:
         m = re.search(r"laid out (\d+)x(\d+), the field (\d+) to (\d+), the buttons (\d+) to (\d+), the keyboard (\d+)", l)

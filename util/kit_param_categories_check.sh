@@ -301,22 +301,22 @@ def of(i):
 	return [l for l in par if l.startswith(i + "/1 ")]
 # 2. The chips and their filter
 assert of(flag)[0].split(", ")[0].endswith("chips All Behaviour HUD Look Advanced"), of(flag)[0]
-assert ", showing all, 41 of 41:" in of(flag)[0], of(flag)[0]
+assert ", showing all, 42 of 42:" in of(flag)[0], of(flag)[0]
 assert any("no chips, 4 of 4" in l for l in of(timer)), of(timer)
 look = next(l for l in of(flag) if "showing look" in l)
-assert look.endswith(": color lift marker_color marker_label marker_lift marker_style own_look"), look
+assert look.endswith(": color lift marker_color marker_label marker_lift marker_style merge_parts own_look"), look
 # Kept: Look on the flag, All on the rules (no Look there), Look on the flag
 order = [l for l in par if ("showing look" in l and l.startswith(flag)) or l.startswith(rules)]
-assert " kit/game_rules: chips All Behaviour HUD, showing all, 43 of 43" in order[1], order[:3]
+assert " kit/game_rules: chips All Behaviour HUD, showing all, 48 of 48" in order[1], order[:3]
 assert "showing look" in order[2], order[:3]
 # 4. The bar's click over the kept Look; the own ones; All; HUD
 assert any("chips All Behaviour HUD, showing hud" in l for l in of(bar)), of(bar)
 hb = [l for l in of(rules) if "chips [hotbar]" in l]
-assert hb and "showing hotbar_*, 3 of 43: hotbar_anchor hotbar_x hotbar_y" in hb[0], hb
+assert hb and "showing hotbar_*, 3 of 48: hotbar_anchor hotbar_x hotbar_y" in hb[0], hb
 hl = [l for l in of(rules) if "chips [health]" in l]
-assert hl and re.search(r"showing health_\*, 16 of 43: health_anchor", hl[0]), hl
+assert hl and re.search(r"showing health_\*, 16 of 48: health_anchor", hl[0]), hl
 i = par.index(hb[0])
-assert "chips All Behaviour HUD, showing all, 43 of 43" in par[i + 1], par[i + 1]
+assert "chips All Behaviour HUD, showing all, 48 of 48" in par[i + 1], par[i + 1]
 assert "showing hud" in par[i + 2], par[i + 2]
 # [KIT_LOBBY] The tool panel at the right, the frame the room left of it;
 # its parameters the selected element's (Kit's own too)
