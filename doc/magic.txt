@@ -580,9 +580,11 @@ button is one finger, the right two 80 UI pixels apart about the pointer
 moving together, the middle none, and the wheel a pinch about the pointer
 (15 % wider a notch up, narrower down, at least 12 UI px a finger; begun
 again past 4x or 1/4 of the start; lifted 150 ms after the last notch,
-not begun while a button holds fingers). As SDL does for a real touch,
-the first finger down while no other holds it is also the left button
-(sent with IsTouchMouseEvent(), which the UI skips), and while a button's
+not begun while a button holds fingers; a spin's notches one at a time).
+As SDL does for a real touch, a left or right drag's first finger down
+while no other holds it is also the left button (sent, before the
+finger, with IsTouchMouseEvent(), which the UI skips; not the pinch's,
+a gesture), and while a button's
 finger holds it the mouse's motion is a MouseMove. Made fingers' SDL ids
 are 0x7fffff0 and up, apart from real ones in touchIDMap_. Positions are
 GetMousePosition()'s, so a scripted run's virtual mouse makes them too.

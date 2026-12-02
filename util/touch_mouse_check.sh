@@ -10,9 +10,12 @@
 # apart about the pointer, moved together and lifted together; the wheel a
 # pinch about the pointer, up spreading and down closing, lifted when the
 # wheel rests, each notch at least 12 UI px a finger; the middle button
-# and a wheel under a held button nothing. Each gesture's first finger is
-# also the left button, as SDL makes of a real touch (MouseButtonDown and
-# Up once a gesture), and a left drag moves the mouse (MouseMove).
+# and a wheel under a held button nothing; four notches in one event (a
+# fast spin) closing a fresh pinch: begun again, never crossed, lifted,
+# and a left drag after it one finger. A left or right drag's first
+# finger is also the left button, as SDL makes of a real touch
+# (MouseButtonDown and Up once), and a left drag moves the mouse
+# (MouseMove); the wheel's pinch, a gesture, presses no button.
 # A screenshot with the right drag's two dots: <tmp>/dots.png.
 #   util/touch_mouse_check.sh
 set -u
@@ -62,7 +65,10 @@ printf '%s\n' "wait_log_any 30000 tmouse: ready" "delay 500" \
 	"mouse_wheel 1" "delay 50" "mouse_wheel 1" "wait_log 5000 tmouse: TouchEnd" \
 	"delay 100" "event mark up" \
 	"mouse_wheel -1" "delay 50" "mouse_wheel -1" "wait_log 5000 tmouse: TouchEnd" \
-	"delay 100" "event mark down" "quit" > "$t/drive.cmds"
+	"delay 100" "event mark down" \
+	"mouse_wheel -4" "wait_log 5000 tmouse: TouchEnd" "delay 400" "event mark four" \
+	"mouse_down left" "delay 50" "mouse_pos 420 300" "delay 50" "mouse_up left" \
+	"wait_log 5000 tmouse: TouchEnd" "event mark after" "quit" > "$t/drive.cmds"
 (cd "$here/Build" && BUILDAT_TOUCH=1 BUILDAT_TOUCH_MOUSE=1 timeout 60 bin/buildat \
 	-o launch_ui=launch_menu -w 800x600 -u 2 -l 3 -o sound_mute=1 -C "$t/c" \
 	-D "$t/u" -a dev/tmouse/play -c @"$t/drive.cmds") > "$t/drive.log" 2>&1 ||
@@ -114,8 +120,17 @@ for name, wider in [("up", True), ("down", False)]:
     assert y0 == y1 == 300 and x0 + x1 == 800, f"wheel {name}: not about the pointer: {p}"
     # (two notches, each at least 12 UI px a finger)
     assert ((x1 - x0) - 2 * d if wider else 2 * d - (x1 - x0)) >= 4 * 12 * scale - 4, f"wheel {name}: {x1 - x0} apart from {2 * d}"
-    assert buttons(p) == ["MouseButtonDown", "MouseButtonUp"], f"wheel {name}: the button not once: {p}"
+    assert buttons(p) == [], f"wheel {name}: a button: {p}"
     ok.append(f"wheel {name}: {2 * d} to {x1 - x0} px apart")
+p = parts["four"]
+nb = len(kind(p, "TouchBegin"))
+assert nb >= 2 and nb == len(kind(p, "TouchEnd")) and buttons(p) == [], f"wheel -4: not lifted, or a button: {p}"
+(x0, _), (x1, _) = last_x(p)
+assert x0 < 400 < x1 and x0 + x1 == 800, f"wheel -4: crossed: {p}"
+p = parts["after"]
+assert len(kind(p, "TouchBegin")) == 1 and len(kind(p, "TouchEnd")) == 1, f"after: not one finger: {p}"
+assert buttons(p) == ["MouseButtonDown", "MouseButtonUp"], f"after: the button {p}"
+ok.append(f"wheel -4 at once: {nb // 2} pinches, ended {x1 - x0} px apart, lifted; a left drag after it")
 print("ok: " + "; ".join(ok))
 PY
 echo "PASS: the mouse makes fingers under BUILDAT_TOUCH_MOUSE=1 ($t/dots.png)"

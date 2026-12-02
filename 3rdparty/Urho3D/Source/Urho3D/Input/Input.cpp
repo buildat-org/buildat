@@ -1599,6 +1599,18 @@ void Input::ResetState()
 
 void Input::ResetTouches()
 {
+    // buildat [TOUCH_MOUSE_FINGERS]: the made fingers go with them, the
+    // button first, as SDL orders a real finger's up
+    emuButtons_ = 0;
+    emuPinch_ = 0.0f;
+    if (emuMouseFinger_ >= 0)
+    {
+        emuMouseFinger_ = -1;
+        touchMouseEvent_ = true;
+        SetMouseButton(MOUSEB_LEFT, false);
+        touchMouseEvent_ = false;
+    }
+
     for (HashMap<int, TouchState>::Iterator i = touches_.Begin(); i != touches_.End(); ++i)
     {
         TouchState& state = i->second_;
@@ -1617,25 +1629,17 @@ void Input::ResetTouches()
     availableTouchIDs_.Clear();
     for (int i = 0; i < TOUCHID_MAX; i++)
         availableTouchIDs_.Push(i);
-
-    // buildat [TOUCH_MOUSE_FINGERS]: the made fingers went with them
-    emuButtons_ = 0;
-    emuPinch_ = 0.0f;
-    if (emuMouseFinger_ >= 0)
-    {
-        emuMouseFinger_ = -1;
-        touchMouseEvent_ = true;
-        SetMouseButton(MOUSEB_LEFT, false);
-        touchMouseEvent_ = false;
-    }
 }
 
 void Input::EmulateFinger(unsigned type, int id, const IntVector2& position, const IntVector2& delta)
 {
     // The left button too, as SDL makes of a real touch: the first finger
     // down while no other is the mouse's, its up the button's (the UI
-    // skips such a button, IsTouchMouseEvent(); apps' press paths read it)
-    if (type != SDL_FINGERMOTION && (type == SDL_FINGERDOWN ? emuMouseFinger_ < 0 : emuMouseFinger_ == id))
+    // skips such a button, IsTouchMouseEvent(); apps' press paths read
+    // it). Not the wheel's pinch: a gesture, whose press a floor planner
+    // acted on before its second finger came (a voxel placed a notch)
+    if (type != SDL_FINGERMOTION && id < EMU_FINGER + 3 &&
+        (type == SDL_FINGERDOWN ? emuMouseFinger_ < 0 : emuMouseFinger_ == id))
     {
         emuMouseFinger_ = type == SDL_FINGERDOWN ? id : -1;
         touchMouseEvent_ = true;
@@ -1660,41 +1664,47 @@ void Input::EmulatePinch(int notches)
 {
     // Two fingers 80 UI pixels apart at first, each notch 15 % wider or
     // narrower but at least 12 UI pixels a finger (a floor planner's drag
-    // is 8: less read as two taps in Walk); begun again where that would
-    // take them past 4 times or a quarter of that, so the zoom goes on
+    // is 8: less read as two taps in Walk); begun again where a notch
+    // would take them past 4 times or a quarter of that, so the zoom goes
+    // on. A notch at a time: SDL folds a fast spin into one event
     const float scale = GetSubsystem<UI>()->GetScale();
     const float d0 = 40.0f * scale;
-    const float k = powf(1.15f, (float)notches), m = 12.0f * scale * notches;
-    const float next = notches > 0 ? Max(emuPinch_ * k, emuPinch_ + m) : Min(emuPinch_ * k, emuPinch_ + m);
-    if (emuPinch_ > 0.0f && (!notches || next > d0 * 4.0f || next < d0 * 0.25f))
-    {
+    const auto step = [&](float d) {
+        return notches > 0 ? Max(d * 1.15f, d + 12.0f * scale) : Min(d / 1.15f, d - 12.0f * scale);
+    };
+    const auto lift = [&]() {
         const int d = (int)emuPinch_;
         EmulateFinger(SDL_FINGERUP, EMU_FINGER + 3, emuPinchAt_ - IntVector2(d, 0), IntVector2::ZERO);
         EmulateFinger(SDL_FINGERUP, EMU_FINGER + 4, emuPinchAt_ + IntVector2(d, 0), IntVector2::ZERO);
         emuPinch_ = 0.0f;
-    }
-    if (!notches)
-        return;
-    if (emuPinch_ == 0.0f)
+    };
+    if (!notches && emuPinch_ != 0.0f)
+        lift();
+    for (int i = 0; i < Abs(notches); ++i)
     {
-        emuPinch_ = d0;
-        emuPinchAt_ = GetMousePosition();
-        const int d = (int)d0;
-        EmulateFinger(SDL_FINGERDOWN, EMU_FINGER + 3, emuPinchAt_ - IntVector2(d, 0), IntVector2::ZERO);
-        EmulateFinger(SDL_FINGERDOWN, EMU_FINGER + 4, emuPinchAt_ + IntVector2(d, 0), IntVector2::ZERO);
+        if (emuPinch_ != 0.0f && (step(emuPinch_) > d0 * 4.0f || step(emuPinch_) < d0 * 0.25f))
+            lift();
+        if (emuPinch_ == 0.0f)
+        {
+            emuPinch_ = d0;
+            emuPinchAt_ = GetMousePosition();
+            const int d = (int)d0;
+            EmulateFinger(SDL_FINGERDOWN, EMU_FINGER + 3, emuPinchAt_ - IntVector2(d, 0), IntVector2::ZERO);
+            EmulateFinger(SDL_FINGERDOWN, EMU_FINGER + 4, emuPinchAt_ + IntVector2(d, 0), IntVector2::ZERO);
+        }
+        const int d1 = (int)emuPinch_;
+        emuPinch_ = step(emuPinch_);
+        const int d2 = (int)emuPinch_;
+        EmulateFinger(SDL_FINGERMOTION, EMU_FINGER + 3, emuPinchAt_ - IntVector2(d2, 0), IntVector2(d1 - d2, 0));
+        EmulateFinger(SDL_FINGERMOTION, EMU_FINGER + 4, emuPinchAt_ + IntVector2(d2, 0), IntVector2(d2 - d1, 0));
     }
-    const int d1 = (int)emuPinch_;
-    emuPinch_ = notches > 0 ? Max(emuPinch_ * k, emuPinch_ + m) : Min(emuPinch_ * k, emuPinch_ + m);
-    const int d2 = (int)emuPinch_;
-    EmulateFinger(SDL_FINGERMOTION, EMU_FINGER + 3, emuPinchAt_ - IntVector2(d2, 0), IntVector2(d1 - d2, 0));
-    EmulateFinger(SDL_FINGERMOTION, EMU_FINGER + 4, emuPinchAt_ + IntVector2(d2, 0), IntVector2(d2 - d1, 0));
     emuPinchTimer_.Reset();
 }
 
 void Input::UpdateMadeFingers()
 {
     // The pinch lifted once the wheel has rested for 150 ms
-    if (emuPinch_ > 0.0f && emuPinchTimer_.GetMSec(false) > 150)
+    if (emuPinch_ != 0.0f && emuPinchTimer_.GetMSec(false) > 150)
         EmulatePinch(0);
     // A dot on each finger while the mouse makes them (a real one's too):
     // 10 UI pixels, over everything but a modal window, taking no input.
