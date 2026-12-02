@@ -451,6 +451,8 @@ static const sv_<TypeSchema> SCHEMA = {
 	// none). exist 1: already there (a renovation's), off the listing. A
 	// ceiling box's `lamps`: the lamp objects at it, which walking's use key
 	// on a switch controlling it turns ([FP_LIGHTS_ELEC]), circuits or not.
+	// unchecked 1 ([FP_EL_UNCHECKED]): out of its own rules (a flush box's
+	// cavity) and its circuits' rules about their boxes, warning of nothing.
 	{"ebox", {
 		{"layout", 1, INT32_MAX, 0, "layout", OnDelete::Restrict},
 		{"wall", 0, INT32_MAX, 0, "wall", OnDelete::Cascade, true},
@@ -475,6 +477,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"exist", 0, 1, 0},
 		// Off the walls: 0 on the ceiling, 1 in the attic, 2 in the crawl space
 		{"place", 0, 2, 0},
+		{"unchecked", 0, 1, 0},
 	}, {
 		{"name", ""},              // a board's, an equipment box's label
 	}, []{
@@ -516,6 +519,9 @@ static const sv_<TypeSchema> SCHEMA = {
 	// one, and may go where no cavity is installable: the building's own
 	// in a floor that cannot be opened); `exist` its conductors, by their
 	// names in electrical.lua's notation between commas ("PE,N,L1").
+	// unchecked 1 ([FP_EL_UNCHECKED]): out of the route and circuit rules
+	// (its circuit checked as if it were not there), warning of nothing;
+	// what a run is stays checked (two boxes, its points, references).
 	{"erun", {
 		{"circuit", 1, INT32_MAX, 0, "circuit", OnDelete::Cascade},
 		{"a", 1, INT32_MAX, 0, "ebox", OnDelete::Cascade},
@@ -527,6 +533,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"section", 0, 4, 0},
 		{"elev", 0, 20000, 0},
 		{"exist_conduit", 0, 1, 0},
+		{"unchecked", 0, 1, 0},
 	}, {
 		{"exist", ""},
 	}, {
@@ -1481,15 +1488,17 @@ struct Plan
 			if(!err.empty())
 				return rollback(err);
 		}
-		// A box's role or outlet kind changed: its runs' circuits (a data
-		// circuit's junction box made an outlet); other edits leave them be
+		// A box's role, outlet kind or unchecked changed: its runs' circuits
+		// (a data circuit's junction box made an outlet); other edits leave
+		// them be
 		for(int32_t id : to_check){
 			// (to_check holds objgroups the journal has not: find, not [])
 			const Entity &e = m_ents[id];
 			auto old = journal.find(id);
 			if(e.type != "ebox" || old == journal.end() || !old->second.first ||
 					(old->second.second.ints.at("role") == e.ints.at("role") &&
-					old->second.second.ints.at("outlet") == e.ints.at("outlet")))
+					old->second.second.ints.at("outlet") == e.ints.at("outlet") &&
+					old->second.second.ints.at("unchecked") == e.ints.at("unchecked")))
 				continue;
 			m_check_work += m_ents.size();
 			for(auto &pair : m_ents){
@@ -1923,7 +1932,8 @@ struct Plan
 		if(wall && e.ints.at("place") != 0)
 			return "A box in the attic or the crawl space is off the walls";
 		// (an existing one is where it is, cavity or not)
-		if(e.ints.at("surface") == 0 && e.ints.at("exist") == 0){
+		if(e.ints.at("surface") == 0 && e.ints.at("exist") == 0 &&
+				e.ints.at("unchecked") == 0){
 			if(wall && m_ents[wall].ints.at("cavity") != 1)
 				return "A flush box needs an installable cavity, and wall "+
 						itos(wall)+" has none: make it a surface box";
@@ -1986,7 +1996,8 @@ struct Plan
 	ss_ check_route(const Entity &e)
 	{
 		const int32_t route = e.ints.at("route");
-		if(route > 2 || e.ints.at("exist_conduit") == 1)
+		if(route > 2 || e.ints.at("exist_conduit") == 1 ||
+				e.ints.at("unchecked") == 1)
 			return "";
 		const Entity &a = m_ents[e.ints.at("a")];
 		const Entity &b = m_ents[e.ints.at("b")];
@@ -2106,10 +2117,15 @@ struct Plan
 				return v;
 			return it->second = root(it->second);
 		};
+		// ([FP_EL_UNCHECKED] an unchecked run as if it were not there, an
+		// unchecked box out of the rules about the boxes)
 		for(const Entity *r : runs){
+			if(r->ints.at("unchecked") == 1)
+				continue;
 			for(const char *end : {"a", "b"}){
 				const Entity &x = m_ents[r->ints.at(end)];
-				if(x.ints.at("role") == EB_BOARD && x.id != c.ints.at("board"))
+				if(x.ints.at("role") == EB_BOARD && x.id != c.ints.at("board") &&
+						x.ints.at("unchecked") == 0)
 					return "A run of a circuit goes to its own board only";
 			}
 			runs_at[r->ints.at("a")]++;
@@ -2126,6 +2142,8 @@ struct Plan
 		int rj45 = 0;
 		for(auto &pair : runs_at){
 			const Entity &x = m_ents[pair.first];
+			if(x.ints.at("unchecked") == 1)
+				continue;
 			bool junction = x.ints.at("role") == EB_JUNCTION,
 					rj = x.ints.at("role") == EB_OUTLET && x.ints.at("outlet") == 1;
 			if(pair.second > 2)
@@ -5461,12 +5479,14 @@ struct Module: public interface::Module
 				"6 board, 7 thermostat, 8 cabinet; lists.controls1..24: the "
 				"loads each switch gang controls; a ceiling box's lists.lamps: "
 				"its lamp instances, which a switch box controlling it turns on "
-				"and off in walking mode, with or without circuits and runs), "
+				"and off in walking mode, with or without circuits and runs; "
+				"unchecked 1: out of the cavity and circuit rules and warnings), "
 				"circuit (of a board: number, "
 				"kind 0 power 1 data, cond bits PE 1 N 2 L1 4 L2 8 L3 16, fuse A, "
 				"section 1 1.5 mm2 2 2.5 3 6.0 4 CAT5E), erun (a run of a circuit "
 				"from box a to box b through lists.pts x, z pairs; route 0 wall "
-				"cavity, 1 floor, 2 ceiling, 3 on a wall, 4 on the ceiling), "
+				"cavity, 1 floor, 2 ceiling, 3 on a wall, 4 on the ceiling; "
+				"unchecked 1: out of the route and circuit rules and warnings), "
 				"image (a traced picture), viewport (a saved camera), objgroup "
 				"(objects that move as one in the editor: lists.members, two or "
 				"more instances not in a wall, of one layout, each in one group "
