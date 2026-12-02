@@ -1822,7 +1822,7 @@ local function build_layout(seen_voxels, wells)
 		elseif def.kind == KIND.profile then
 			-- [FP_PROFILE] Its outline extruded about its origin; the plan
 			-- view's cap and lines its outline when it lies flat, else its
-			-- box, which it is walked as
+			-- box; walked as its outline ([FP_PROFILE_WALK])
 			local g, node = geometry(e.align == 1 and P.overhead or P.walls)
 			node.position = magic.Vector3(W(it.ox), W(it.oy), W(it.oz))
 			node.rotation = magic.Quaternion(it.pitch, it.yaw, it.roll)
@@ -1830,13 +1830,15 @@ local function build_layout(seen_voxels, wells)
 			if S.alone and S.alone.id == id then
 				M.tri_occ = 0
 			end
-			E.profile_mesh(g, E.profile_points(it.def), def.d, row(def.mat),
-					M.tech_tint(), it.def)
+			local pts = E.profile_points(it.def)
+			E.profile_mesh(g, pts, def.d, row(def.mat), M.tech_tint(), it.def)
 			commit(g, lit_material)
 			local rgb = M.cap_rgb(def.mat)
 			cap(it.plan or it.foot, it.y0, it.y1, rgb_color(rgb, 0.7),
 					rgb_color(rgb, 0.9))
-			E.solids[#E.solids + 1] = {pts = it.foot, y0 = it.y0, y1 = it.y1}
+			for _, sd in ipairs(E.profile_solids(it, pts, def.d)) do
+				E.solids[#E.solids + 1] = sd
+			end
 		end
 	end
 	M.geo_owner, M.tri_sides = nil, nil

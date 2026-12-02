@@ -109,6 +109,74 @@ function E.profile_plan(it, pts)
 	return out
 end
 
+-- [FP_PROFILE_WALK] The solids it is walked as, {pts (counter-clockwise),
+-- y0, y1}: lying flat, its plan outline over its depth; upright (its
+-- outline's y vertical), its outline's vertical strips, cut at each point's
+-- x, each as high as the outline over it (exact at the strip's ends, the
+-- edges being straight between points; a C's gap within a strip is filled)
+-- simplified: turned any other way, its box
+function E.profile_solids(it, pts, d)
+	local function ccw(p)
+		if geom.is_ccw(p) then
+			return p
+		end
+		local r = {}
+		for k = #p, 1, -1 do
+			r[#r + 1] = p[k]
+		end
+		return r
+	end
+	if it.plan then
+		return {{pts = ccw(it.plan), y0 = it.y0, y1 = it.y1}}
+	end
+	if #pts < 3 or it.pitch % 180 ~= 0 or it.roll % 180 ~= 0 then
+		return {{pts = it.foot, y0 = it.y0, y1 = it.y1}}
+	end
+	local xs, seen = {}, {}
+	for _, p in ipairs(pts) do
+		if not seen[p[1]] then
+			seen[p[1]], xs[#xs + 1] = true, p[1]
+		end
+	end
+	table.sort(xs)
+	-- {xa, xb, ymin, ymax}, the neighbours as high merged
+	local strips = {}
+	for k = 1, #xs - 1 do
+		local xa, xb = xs[k], xs[k + 1]
+		local lo, hi = math.huge, -math.huge
+		for i = 1, #pts do
+			local p, q = pts[i], pts[i % #pts + 1]
+			-- An edge crossing the strip spans it whole, no point being within
+			if math.min(p[1], q[1]) <= xa and math.max(p[1], q[1]) >= xb then
+				for _, x in ipairs({xa, xb}) do
+					local y = p[2] + (q[2] - p[2]) * (x - p[1]) / (q[1] - p[1])
+					lo, hi = math.min(lo, y), math.max(hi, y)
+				end
+			end
+		end
+		local s = strips[#strips]
+		if s and s[2] == xa and s[3] == lo and s[4] == hi then
+			s[2] = xb
+		elseif lo < hi then
+			strips[#strips + 1] = {xa, xb, lo, hi}
+		end
+	end
+	local out = {}
+	for _, s in ipairs(strips) do
+		local foot = {}
+		for k, c in ipairs({{s[1], -d / 2}, {s[2], -d / 2}, {s[2], d / 2},
+				{s[1], d / 2}}) do
+			local x, _, z = geom.rot(c[1], 0, c[2], it.pitch, it.yaw, it.roll)
+			foot[k] = {it.ox + x, it.oz + z}
+		end
+		local _, ya = geom.rot(0, s[3], 0, it.pitch, 0, it.roll)
+		local _, yb = geom.rot(0, s[4], 0, it.pitch, 0, it.roll)
+		out[#out + 1] = {pts = ccw(foot), y0 = it.oy + math.min(ya, yb),
+				y1 = it.oy + math.max(ya, yb)}
+	end
+	return out
+end
+
 --
 -- The outline's tool
 --
@@ -568,11 +636,13 @@ magic.SubscribeToEvent("command_seq:fp_profile", function(_, ev)
 		local sx, sy = screen(it, def, p[1], p[2])
 		last = round(sx + r[1]) .. "," .. round(sy + r[2])
 	end
+	local ii = E.inst_data[e.id]
 	log:info(string.format("fp_profile: %d def %d pts %s; w %d h %d d %d; tool %s; "
-			.. "%s; drawn %d; last %s; screen %s", e.id, def.id,
+			.. "%s; drawn %d; last %s; solids %d; screen %s", e.id, def.id,
 			table.concat(def.lists.pts, " "), def.ints.w, def.ints.h, def.ints.d,
 			tostring(S.tool), S.alone and "alone" or "plan",
-			P.draw and #P.draw or 0, last, table.concat(scr, " ")))
+			P.draw and #P.draw or 0, last, ii and #E.profile_solids(ii,
+			E.profile_points(def.id), def.ints.d) or 0, table.concat(scr, " ")))
 end)
 end
 -- vim: set noet ts=4 sw=4:
