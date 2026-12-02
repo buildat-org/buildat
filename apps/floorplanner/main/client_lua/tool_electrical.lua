@@ -3888,6 +3888,25 @@ local TWIN_RUNS = {{1, "Main board", "J1", 2}, {2, "Main board", "J1", 2},
 	{3, "Main board", "J1", 2}, {1, "J1", "J2", 2}, {2, "J2", "J1", 2},
 	{1, "J2", "Lamp A", 2}, {2, "J2", "Lamp B", 2}, {3, "J1", "Lamp C", 2}}
 
+-- Data through junction boxes (electrical_data_check): two data circuits
+-- in conduit from RJ45 outlets on the west wall through JA and JB to the
+-- east wall's, sharing JA-JB (circuit 2's drawn from JB); a power run to
+-- JA
+local DATA_BOXES = {
+	{"Main board", R.board, 3000, 0, 3000, 1000, 1500, {surface = 1, fuse = 25}},
+	{"R1", R.outlet, 0, 1000, 1000, 1000, 300, {outlet = 1}},
+	{"R2", R.outlet, 0, 3000, 1000, 3000, 300, {outlet = 1}},
+	{"R3", R.outlet, 6000, 1000, 5000, 1000, 300, {outlet = 1}},
+	{"R4", R.outlet, 6000, 3000, 5000, 3000, 300, {outlet = 1}},
+	{"JA", R.junction, 1500, 2000},
+	{"JB", R.junction, 4500, 2000},
+}
+local DATA_CIRCUITS = {{1, "Data A", {kind = 1, section = 4, cond = 0, conduit = 1}},
+	{2, "Data B", {kind = 1, section = 4, cond = 0, conduit = 1}}, {3, "Light", {}}}
+local DATA_RUNS = {{1, "R1", "JA", 2}, {1, "JA", "JB", 2}, {1, "JB", "R3", 2},
+	{2, "R2", "JA", 2}, {2, "JB", "JA", 2}, {2, "JB", "R4", 2},
+	{3, "Main board", "JA", 2}}
+
 -- Crowded labels' case (electrical_side_check): J1-Lamp 2 pulled north
 -- by a point, J3-Lamp 4 the same curve 120 mm inside it; on the north
 -- wall two stacks 600 mm apart, a run within each; W1-W2 close on the
@@ -4043,6 +4062,23 @@ local function try(what)
 		end
 	elseif what == "data_two" then
 		run(4, "Data 2", "Data 1", 3)
+	elseif what == "data_branch" then
+		run(1, "JB", "R4", 2)
+	elseif what == "data_role" then
+		-- JA, which both data circuits pass through, made an RJ45 outlet
+		send({{op = "set", ent = {id = by_name("JA").id, ints = {role = R.outlet,
+				outlet = 1}}}}, done("try " .. what))
+	elseif what == "data_open" then
+		-- Circuit 1's JB-R3 and circuit 2's JB-JA taken away
+		local ops = {}
+		for _, r in ipairs(d.of_type("erun")) do
+			local n = d.ents[r.ints.circuit].ints.number .. " " ..
+					el.box_name(d.ents, r.ints.a) .. "-" .. el.box_name(d.ents, r.ints.b)
+			if n == "1 JB-R3" or n == "2 JB-JA" then
+				ops[#ops + 1] = {op = "delete", ent = {id = r.id}}
+			end
+		end
+		send(ops, done("try " .. what))
 	elseif what == "floor_route" then
 		run(3, "Outlet S", "Desk 2", 1)
 	elseif what == "wall_route" then
@@ -4251,6 +4287,8 @@ local function ctl_command(cmd, arg)
 		end
 	elseif cmd == "twincase" then
 		build_case(TWIN_BOXES, {}, TWIN_CIRCUITS, TWIN_RUNS, {}, "twincase")
+	elseif cmd == "datacase" then
+		build_case(DATA_BOXES, {}, DATA_CIRCUITS, DATA_RUNS, {}, "datacase")
 	elseif cmd == "sidecase" then
 		build_case(SIDE_BOXES, {}, SIDE_CIRCUITS, SIDE_RUNS, {}, "sidecase")
 	elseif cmd == "sides" then

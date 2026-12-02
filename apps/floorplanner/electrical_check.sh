@@ -9,7 +9,7 @@
 # unswitched outlet, a data circuit between two RJ45 boxes. Asserted:
 # every run's derived conductors, cable and length against a hand count,
 # the switch boxes' inserts; the server refusing a loop in a circuit, a
-# data run to a Schuko box, a second data run, a floor cavity route where
+# data run to a Schuko box, a second data run (a loop), a floor cavity route where
 # the floor has none, a flush box (placed by the Box tool's click) on the
 # kitchen's outer wall, which has no cavity, a wall cavity run to the
 # surface box put there instead and one passing along that wall; a run
@@ -370,8 +370,8 @@ assert dump("imported") == drawn, ("import", dump("imported"))
 # The refusals: the server's log lines, these and no others, in order,
 # and each edit the client tried answered with its own
 tries = [("loop", "would make a loop: a circuit's runs are a tree"),
-		("data_schuko", "A data circuit runs between two RJ45 boxes"),
-		("data_two", "A data circuit is one run, point to point"),
+		("data_schuko", "A data circuit's ends are RJ45 outlets"),
+		("data_two", "A data circuit is one cable: no loops"),
 		("floor_route", "The floor has no installable cavity along the run"),
 		("flush", "A flush box needs an installable cavity, and wall "),
 		("wall_route", "has no installable cavity for the run: route it on the surface"),

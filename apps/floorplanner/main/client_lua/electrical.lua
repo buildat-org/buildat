@@ -368,8 +368,8 @@ end
 -- says, the box, run or circuit it is about, its kind. The kinds, in the
 -- order the list has them:
 M.WARN_KINDS = {"circuit_runs", "circuit_board", "box_circuit", "data_power",
-	"gang_nothing", "switch_circuit", "switch_other", "pole", "run_board",
-	"section", "exist_stale", "exist_cable"}
+	"data_open", "data_mixed", "gang_nothing", "switch_circuit", "switch_other",
+	"pole", "run_board", "section", "exist_stale", "exist_cable"}
 local function warn(out, kind, id, text)
 	out.warnings[#out.warnings + 1] = {text = text, id = id, kind = kind}
 end
@@ -925,11 +925,34 @@ function M.derive(ents, geom)
 		local c = ents[cid]
 		if c.ints.kind == 1 then
 			local wires = c.strs.wires ~= "" and c.strs.wires or "data"
+			local at, boxes = {}, 0
 			for _, r in ipairs(by_circuit[cid]) do
 				out.runs[r.id].items = {{name = wires, n = 1}}
+				for _, x in ipairs({r.ints.a, r.ints.b}) do
+					boxes = boxes + (at[x] and 0 or 1)
+					at[x] = (at[x] or 0) + 1
+				end
 			end
 			if #by_circuit[cid] == 0 then
 				warn(out, "circuit_runs", cid, "Circuit " .. c.ints.number .. ": no runs")
+			end
+			-- [FP_DATA_THROUGH] A chain the server lets stand while it is
+			-- drawn: an end at a junction box (the marker there), or pieces
+			-- (no loops: boxes - runs of them)
+			local function open(id, text)
+				warn(out, "data_open", id, "Circuit " .. c.ints.number .. ": " .. text)
+				table.insert(out.circuits[cid].warn, text)
+			end
+			for _, r in ipairs(by_circuit[cid]) do
+				for _, x in ipairs({r.ints.a, r.ints.b}) do
+					if at[x] == 1 and ents[x].ints.role == M.ROLE.junction then
+						open(x, "the cable ends at " .. M.box_name(ents, x) ..
+								", not at an RJ45 outlet")
+					end
+				end
+			end
+			if boxes - #by_circuit[cid] > 1 then
+				open(cid, "the cable in " .. boxes - #by_circuit[cid] .. " pieces")
 			end
 		else
 			reach[#reach + 1] = {c = c, depth = power_circuit(ents, c, by_circuit[cid],
@@ -1080,14 +1103,23 @@ function M.derive(ents, geom)
 	end
 	-- The boxes and switches the warnings are about: a box with no run, a
 	-- gang with no load, a switch off its loads' circuit (on another one's
-	-- or on none)
+	-- or on none), a junction box of power and data both (kept apart)
 	local ran = {}
 	for id in pairs(out.runs) do
-		ran[ents[id].ints.a], ran[ents[id].ints.b] = true, true
+		local r = ents[id].ints
+		for _, x in ipairs({r.a, r.b}) do
+			ran[x] = ran[x] or {}
+			ran[x][ents[r.circuit].ints.kind] = true
+		end
 	end
 	for id, e in pairs(ents) do
 		if e.type == "ebox" and e.ints.role ~= M.ROLE.board and not ran[id] then
 			warn(out, "box_circuit", id, M.box_name(ents, id) .. ": on no circuit")
+		end
+		if e.type == "ebox" and e.ints.role == M.ROLE.junction and ran[id] and
+				ran[id][0] and ran[id][1] then
+			warn(out, "data_mixed", id, M.box_name(ents, id) ..
+					": power and data in one box")
 		end
 		local k = e.type == "ebox" and M.CONTROLLERS[e.ints.role]
 		for g = 1, k and not k.spares and M.outputs(e) or 0 do
@@ -1204,6 +1236,7 @@ function M.listing(ents, geom, der)
 			end
 		end
 	end
+	local tubes = {}
 	for id, r in pairs(der.runs) do
 		local c = ents[ents[id].ints.circuit]
 		local cs = {[c.ints.number] = true}
@@ -1222,9 +1255,20 @@ function M.listing(ents, geom, der)
 				add("Cable", part, mm, "m", cs)
 			end
 		end
+		-- Runs of the same two boxes and length one conduit, the widest
+		-- (twins, [FP_DATA_THROUGH]: data cables through two junction boxes)
+		-- simplified: the same length taken for the same path; no fill
+		-- check of the diameter (CAT5E about 6 mm, a 20 mm conduit takes a few)
 		if r.conduit and not r.conduit_exist then
-			add("Conduit", r.conduit_d .. " mm", r.len * (1 + waste), "m", cs)
+			local e = ents[id].ints
+			local k = math.min(e.a, e.b) .. ":" .. math.max(e.a, e.b) .. ":" ..
+					math.floor(r.len + 0.5)
+			local t = tubes[k] or {d = 0, len = r.len, cs = {}}
+			tubes[k], t.d, t.cs[c.ints.number] = t, math.max(t.d, r.conduit_d), true
 		end
+	end
+	for _, t in pairs(tubes) do
+		add("Conduit", t.d .. " mm", t.len * (1 + waste), "m", t.cs)
 	end
 	local rank = {}
 	for k, v in ipairs(KINDS) do
