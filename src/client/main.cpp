@@ -355,7 +355,10 @@ int main(int argc, char *argv[])
 			"  BUILDAT_USER_PATH    As -D, where -D is not given\n"
 			"  BUILDAT_CACHE_PATH   As -C, where -C is not given\n"
 			"  BUILDAT_TOUCH=1      Touch mode, as on a phone: the touch\n"
-			"                       controls, and the mouse as a finger\n"
+			"                       controls\n"
+			"  BUILDAT_TOUCH_MOUSE=1  With BUILDAT_TOUCH=1, the mouse makes\n"
+			"                       fingers: left drag one, right drag two,\n"
+			"                       the wheel a pinch\n"
 			"  BUILDAT_LOG_CAP_BYTES  Bytes at which the log file is moved to\n"
 			"                       <file>_1 and begun again (512 MB)\n"
 			;

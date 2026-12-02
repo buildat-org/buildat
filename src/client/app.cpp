@@ -3068,15 +3068,19 @@ struct CApp: public App, public magic::Application
 		// Urho3D's 10, a game's own call on how a slow machine plays
 		if(m_command_seq_active)
 			GetSubsystem<magic::Engine>()->SetMinFps(2);
-		// The mouse as a finger under BUILDAT_TOUCH=1, for a person trying
-		// the touch UI by hand; a scripted run keeps its mouse and has
-		// finger_* for touches ([HEARTH_USABILITY]). Not on the web: its
-		// fingers are real, and SDL's mouse made from each one became a
-		// second finger ([TOUCH_PARITY])
+		// **The mouse as fingers** under BUILDAT_TOUCH=1 and
+		// BUILDAT_TOUCH_MOUSE=1 ([TOUCH_MOUSE_FINGERS]), for trying the touch
+		// UI with no touchscreen: Input.cpp's touch emulation, a left drag
+		// one finger, a right drag two, the wheel a pinch. Its own variable:
+		// BUILDAT_TOUCH=1 alone is a touchscreen's, whose touches SDL also
+		// makes a mouse of. A scripted run gets it only when it asks (a
+		// check of it); others drive finger_*. Not on the web: its fingers
+		// are real ([TOUCH_PARITY])
 #ifndef __EMSCRIPTEN__
 		{
 			const char *touch = getenv("BUILDAT_TOUCH");
-			if(touch && touch[0] == '1' && !m_command_seq_active)
+			const char *mouse = getenv("BUILDAT_TOUCH_MOUSE");
+			if(touch && touch[0] == '1' && mouse && mouse[0] == '1')
 				GetSubsystem<magic::Input>()->SetTouchEmulation(true);
 		}
 #endif

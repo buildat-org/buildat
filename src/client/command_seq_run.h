@@ -540,7 +540,10 @@
 			// its launch among them -- saw nothing at all. The up waits
 			// for the frame that reads the down, bounded so a button
 			// that never arrives ends the run instead of hanging it.
-			if(client::command_seq::button_held_unseen(c.x)){
+			// (Not when the mouse makes fingers: no button is ever down,
+			// [TOUCH_MOUSE_FINGERS])
+			if(!input->GetTouchEmulation() &&
+					client::command_seq::button_held_unseen(c.x)){
 				if(++m_mouse_up_frames < 600)
 					return false;
 				log_w(MODULE, "mouse_up: the button was never read as "

@@ -288,8 +288,13 @@ finger_up <id>
 
     BUILDAT_TOUCH=1 natively is a touch mode: the touch controls, and the
     UI scaled as on a phone (one UI pixel to a CSS pixel at least, half
-    again for a finger, 400 UI pixels across the short side at most). Run
-    by hand (no -c), the mouse is a finger.
+    again for a finger, 400 UI pixels across the short side at most).
+    BUILDAT_TOUCH_MOUSE=1 with it makes the mouse fingers, for trying the
+    touch controls with no touchscreen (scripted runs too, whose mouse_*
+    commands then make fingers): a left drag is one finger, a right drag
+    two 80 UI pixels apart moving together, the wheel a pinch about the
+    pointer (up spreads it; lifted 150 ms after the last notch), and the
+    middle button nothing. A dot is drawn on each finger.
 
 look <yaw> <pitch>
 look_dir <x> <y> <z>
