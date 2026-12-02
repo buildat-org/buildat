@@ -1836,7 +1836,7 @@ local function build_layout(seen_voxels, wells)
 			local rgb = M.cap_rgb(def.mat)
 			cap(it.plan or it.foot, it.y0, it.y1, rgb_color(rgb, 0.7),
 					rgb_color(rgb, 0.9))
-			for _, sd in ipairs(E.profile_solids(it, pts, def.d)) do
+			for _, sd in ipairs(E.profile_solids(it, pts, def.d, it.def)) do
 				E.solids[#E.solids + 1] = sd
 			end
 		end
