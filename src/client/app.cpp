@@ -1810,6 +1810,9 @@ struct CApp: public App, public magic::Application
 	// The root's size before the fit last changed the scale: what a
 	// root-sized element still is for a frame after it ([LUANTI_NO_WORLD])
 	magic::IntVector2 m_fit_prev_root;
+	// The size of what the fit was last made for (-1 for none): an element
+	// of that size is not the root's own on one side (see update_ui_fit())
+	magic::IntVector2 m_fit_by_size{-1, -1};
 	// When a button, a finger or a key was last down: the scale is not
 	// changed under a press or a gesture, nor for FIT_QUIET_US after one
 	int64_t m_input_busy_us = 0;
@@ -2901,11 +2904,28 @@ struct CApp: public App, public magic::Application
 				// root (a loading panel, a HUD) is resized after it, and
 				// counted at its old size it moved the fit, which moved the
 				// root, and the scale flipped between two values for good
-				// ([LUANTI_NO_WORLD], x0.5 and x0.658 twice a second)
-				const bool fill_w = std::abs(sz.x_ - rs.x_) <= 1 ||
+				// ([LUANTI_NO_WORLD], x0.5 and x0.658 twice a second).
+				// Not one of the size the fit was made for, which was not
+				// the root's then, unless it is the root's both ways:
+				// Workbench's world menu, 801 high, made the floor's root
+				// 800 high, read as the root's own after it, and the fit
+				// went back up with the menu's foot off the screen
+				// (kit_touch_panes' landscape run, 2026-12-02). By size, not
+				// the element: a HUD that follows the root a frame late
+				// can make a fit as the window shrinks, and resized to the
+				// root it is the root's again; a menu drawn again at the
+				// same size keeps the fit.
+				// simplified: a menu drawn again at another size within a
+				// pixel of the root still reads as the root's (the world
+				// menu drawn again at the floor is 798 high, measured);
+				// the upgrade is a size that does not follow the root
+				// marked so by its screen, as FollowsRoot marks the opposite
+				bool fill_w = std::abs(sz.x_ - rs.x_) <= 1 ||
 						std::abs(sz.x_ - m_fit_prev_root.x_) <= 1;
-				const bool fill_h = std::abs(sz.y_ - rs.y_) <= 1 ||
+				bool fill_h = std::abs(sz.y_ - rs.y_) <= 1 ||
 						std::abs(sz.y_ - m_fit_prev_root.y_) <= 1;
+				if(sz == m_fit_by_size && !(fill_w && fill_h))
+					fill_w = fill_h = false;
 				if(fill_w && fill_h){
 					if(depth < 4)
 						scan(c, depth + 1);
@@ -2952,6 +2972,7 @@ struct CApp: public App, public magic::Application
 		if(std::fabs(f - m_fit_factor) > 0.02f){
 			m_fit_factor = f;
 			m_fit_prev_root = rs;
+			m_fit_by_size = by ? by->GetSize() : magic::IntVector2(-1, -1);
 			if(by)
 				log_i(MODULE, "UI scale fitted to the screen: x%g, by %s"
 						" \"%s\" %ix%i at %i,%i in a root of %ix%i", f,

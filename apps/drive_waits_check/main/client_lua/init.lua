@@ -31,5 +31,32 @@ end)
 magic.SubscribeToEvent("command_seq:mark", function(event_type, event_data)
 	log:info("dwc: mark: frame " .. frames)
 end)
+-- `event fit_box`: a box one pixel taller than the root is at the UI fit's
+-- floor (half the scale), which the fit has to keep at the floor and not
+-- read as the root's own (src/client/app.cpp's update_ui_fit())
+magic.SubscribeToEvent("command_seq:fit_box", function(event_type, event_data)
+	local s = magic.ui:GetScale()
+	local h = math.floor(magic.graphics.height / (s * 0.5) + 0.5) + 1
+	local box = magic.ui.root:CreateChild("UIElement")
+	box:SetName("fit_box")
+	box:SetFixedSize(100, h)
+	log:info("dwc: fit_box " .. h .. " high at scale " .. s)
+end)
+-- `event fit_follow`: a box sized as the root two frames late, a HUD that
+-- follows it in its Update: a window shrunk makes a fit by it, which goes
+-- back to x1 once it is the root's size again
+magic.SubscribeToEvent("command_seq:fit_follow", function(event_type, event_data)
+	local box = magic.ui.root:CreateChild("UIElement")
+	box:SetName("fit_follow")
+	local sizes = {}
+	magic.SubscribeToEvent("Update", function()
+		table.insert(sizes, {magic.ui.root.width, magic.ui.root.height})
+		if #sizes > 3 then
+			table.remove(sizes, 1)
+		end
+		box:SetFixedSize(sizes[1][1], sizes[1][2])
+	end)
+	log:info("dwc: fit_follow")
+end)
 buildat.send_packet("main:act", "")
 log:info("dwc: started")

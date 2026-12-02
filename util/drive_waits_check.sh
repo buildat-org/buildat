@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: quick
 # cost: ~1 min (2026-10-29)
-# covers: src/client/command_seq.cpp src/client/command_seq_run.h src/client/state.cpp builtin/network/network.cpp builtin/network/network_web.cpp src/server/state.cpp client/api.lua util/web_drive.js apps/drive_waits_check/**
+# covers: src/client/command_seq.cpp src/client/command_seq_run.h src/client/state.cpp builtin/network/network.cpp builtin/network/network_web.cpp src/server/state.cpp client/api.lua util/web_drive.js apps/drive_waits_check/** src/client/app.cpp
 # [DRIVE_WAITS]: a drive's frames, idle and sync against
 # apps/drive_waits_check, whose client asks the server to act (answered
 # half a second later, in the module's own thread) and drains a queue of
@@ -11,7 +11,8 @@
 # passes with the queue empty. Then in headless Chrome (web_drive.js's
 # steps; skipped without web/ or Chrome): the answer in after sync, 30
 # frames about as many of the page's animation frames, idle failing and
-# passing the same.
+# passing the same; and the UI fit held at its floor by a box (`event
+# fit_box`) one pixel taller than the floor's root.
 #   util/drive_waits_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -87,4 +88,42 @@ WEB_DRIVE_URL="http://127.0.0.1:$SERVER_PORT/" "$here/util/web_drive.sh" chrome 
 	fail "web: idle 100 passed with the queue full ($t/web2.log)"
 grep -aq "idle: not in 100 ms: .*dwc queue [0-9]" "$t/web2.log" ||
 	fail "web: idle failed without naming the queue ($t/web2.log)"
-echo "PASS: sync, frames and idle, native and web ($(grep -ao "eval: [0-9]*" "$t/web.log" | tail -1 | sed 's/eval:/page frames for 30:/'))"
+# The UI fit: a box a pixel taller than the floor's root keeps the fit at
+# the floor (kit_touch_panes' world menu, 2026-12-02: read as the root's
+# own after the fit, the scale went back up with its foot off the screen)
+cat > "$t/steps3.json" <<'J'
+[
+	["nav", "${URL}"],
+	["waitlog", "dwc: started", 120],
+	["event", "fit_box"],
+	["waitlog", "UI scale fitted to the screen: x0.5, by UIElement \"fit_box\"", 10],
+	["frames", 30],
+	["event", "mark"],
+	["waitlog", "dwc: mark", 10]
+]
+J
+WEB_DRIVE_URL="http://127.0.0.1:$SERVER_PORT/" "$here/util/web_drive.sh" chrome \
+	drive_waits_check "$t/steps3.json" "$t/web3" > "$t/web3.log" 2>&1 ||
+	fail "web: the fit_box drive ($t/web3.log)"
+awk '/UI scale fitted.*fit_box/ { s = 1; next } s && /UI scale fitted/ { bad = 1 }
+	END { exit !s || bad }' "$t/web3/page.log" ||
+	fail "web: the fit left the floor with the box up ($t/web3/page.log)"
+# ... and a box that follows the root two frames late (a HUD in its
+# Update) makes a fit as the page shrinks, and once it is the root's size
+# again the fit goes back to x1
+cat > "$t/steps4.json" <<'J'
+[
+	["nav", "${URL}"],
+	["waitlog", "dwc: started", 120],
+	["event", "fit_follow"],
+	["waitlog", "dwc: fit_follow", 10],
+	["frames", 5],
+	["viewport", 1000, 700],
+	["waitlog", "UI scale fitted to the screen: x0\\.[0-9]*, by UIElement \"fit_follow\"", 10],
+	["waitlog", "UI scale fitted to the screen: x1$", 10]
+]
+J
+WEB_DRIVE_URL="http://127.0.0.1:$SERVER_PORT/" "$here/util/web_drive.sh" chrome \
+	drive_waits_check "$t/steps4.json" "$t/web4" > "$t/web4.log" 2>&1 ||
+	fail "web: the fit by a box following the root did not go back to x1 ($t/web4.log)"
+echo "PASS: sync, frames and idle, native and web; the UI fit kept at its floor ($(grep -ao "eval: [0-9]*" "$t/web.log" | tail -1 | sed 's/eval:/page frames for 30:/'))"
