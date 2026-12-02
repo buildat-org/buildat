@@ -25,6 +25,7 @@
 #include "../Container/HashSet.h"
 #include "../Core/Mutex.h"
 #include "../Core/Object.h"
+#include "../Core/Timer.h"
 #include "../Container/List.h"
 #include "../Input/InputEvents.h"
 #include "../UI/Cursor.h"
@@ -372,6 +373,12 @@ private:
     void HandleScreenJoystickTouch(StringHash eventType, VariantMap& eventData);
     /// Handle SDL event.
     void HandleSDLEvent(void* sdlEvent);
+    /// buildat [TOUCH_MOUSE_FINGERS]: a made finger's down, move or up, handled at once.
+    void EmulateFinger(unsigned type, int id, const IntVector2& position, const IntVector2& delta);
+    /// buildat [TOUCH_MOUSE_FINGERS]: the wheel's pinch spread (notches > 0) or closed; 0 lifts it.
+    void EmulatePinch(int notches);
+    /// buildat [TOUCH_MOUSE_FINGERS]: the pinch lifted when the wheel rests, a dot on each finger.
+    void UpdateMadeFingers();
 
 #ifndef __EMSCRIPTEN__
     /// Set SDL mouse mode relative.
@@ -478,6 +485,16 @@ private:
 #endif
     /// buildat [TOUCH_DROPDOWNS]: the mouse button event being sent is one SDL made of a touch
     bool touchMouseEvent_ = false;
+    /// buildat [TOUCH_MOUSE_FINGERS]: the buttons holding made fingers (left 1, right 4).
+    unsigned emuButtons_ = 0;
+    /// buildat [TOUCH_MOUSE_FINGERS]: the made finger holding the left button, as SDL's first finger does (-1: none).
+    int emuMouseFinger_ = -1;
+    /// buildat [TOUCH_MOUSE_FINGERS]: the wheel's pinch: half its spread in pixels (0: none), its middle, since its last notch.
+    float emuPinch_ = 0.0f;
+    IntVector2 emuPinchAt_;
+    Timer emuPinchTimer_;
+    /// buildat [TOUCH_MOUSE_FINGERS]: the dots drawn on the fingers.
+    Vector<SharedPtr<BorderImage> > emuDots_;
 };
 
 }

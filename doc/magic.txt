@@ -568,3 +568,28 @@ Text::AddBoldRange(start, length), in characters: the glyphs of a range
 are drawn in full white and twice, 1 UI unit apart (the effect passes,
 shadow or stroke, are doubled in their own colour). SetText clears them.
 GlyphLocation carries the flag. Hearth draws a message's <strong> with it.
+
+The mouse as fingers ([TOUCH_MOUSE_FINGERS])
+--------------------------------------------
+Input/Input.{cpp,h}
+
+Touch emulation (SetTouchEmulation, which buildat turns on under
+BUILDAT_TOUCH=1 BUILDAT_TOUCH_MOUSE=1) made each button a finger at the
+pointer, only the left one moving, and dropped the wheel. Now the left
+button is one finger, the right two 80 UI pixels apart about the pointer
+moving together, the middle none, and the wheel a pinch about the pointer
+(15 % wider a notch up, narrower down, at least 12 UI px a finger; begun
+again past 4x or 1/4 of the start; lifted 150 ms after the last notch,
+not begun while a button holds fingers; a spin's notches one at a time).
+As SDL does for a real touch, a left or right drag's first finger down
+while no other holds it is also the left button (sent, before the
+finger, with IsTouchMouseEvent(), which the UI skips; not the pinch's,
+a gesture), and while a button's
+finger holds it the mouse's motion is a MouseMove. Made fingers' SDL ids
+are 0x7fffff0 and up, apart from real ones in touchIDMap_. Positions are
+GetMousePosition()'s, so a scripted run's virtual mouse makes them too.
+SDL's mouse made of a real touch (SDL_TOUCH_MOUSEID) makes none. Made
+fingers go to HandleSDLEvent at once, not through SDL's queue. While emulation is on, a 10 UI px dot
+(a BorderImage at the UI root, priority M_MAX_INT, not enabled) is drawn
+on every touch. The members are appended at the class's end.
+util/touch_mouse_check.sh.
