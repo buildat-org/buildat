@@ -590,8 +590,10 @@ local function power_circuit(ents, c, runs, groups, out)
 				if depth[s.box] then
 					sw[#sw + 1] = s
 				else
-					cr.warn[#cr.warn + 1] = "group '" .. g.name .. "': " ..
-							M.box_name(ents, s.box) .. " is not on this circuit's runs"
+					-- ([FP_EL_UNCHECKED] an unchecked box's not)
+					cr.warn[#cr.warn + 1] = ents[s.box].ints.unchecked ~= 1 and
+							"group '" .. g.name .. "': " .. M.box_name(ents, s.box) ..
+							" is not on this circuit's runs" or nil
 					-- (listed once every circuit's tree is known)
 					out.off[#out.off + 1] = {box = s.box, name = table.concat(names, " + "),
 							c = c}
@@ -958,7 +960,8 @@ function M.derive(ents, geom)
 				table.insert(out.circuits[cid].warn, text)
 			end
 			for x, k in pairs(at) do
-				if k == 1 and ents[x].ints.role == M.ROLE.junction then
+				if k == 1 and ents[x].ints.role == M.ROLE.junction and
+						ents[x].ints.unchecked ~= 1 then
 					open(x, "the cable ends at " .. M.box_name(ents, x) ..
 							", not at an RJ45 outlet")
 				end
