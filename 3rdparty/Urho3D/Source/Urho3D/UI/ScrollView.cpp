@@ -125,6 +125,8 @@ void ScrollView::Update(float timeStep)
     {
         touchScrollSpeed_ = Vector2::ZERO;
         touchScrollSpeedMax_ = Vector2::ZERO;
+        if (scrollChildrenDisable_ && !scrollTouchDown_)
+            ReleaseChildren();
         return;
     }
 
@@ -140,7 +142,9 @@ void ScrollView::Update(float timeStep)
             if (dragButtons != MOUSEB_LEFT)
                 continue;
 
-            UIElement* dragParent = dragElement->GetParent();
+            // buildat [TOUCH_STOP_FLICK]: or the view itself, which a touch
+            // on it while its children are disabled for a glide drags
+            UIElement* dragParent = dragElement;
             bool dragElementIsChild = false;
 
             while (dragParent)
@@ -158,6 +162,8 @@ void ScrollView::Update(float timeStep)
             {
                 touchScrollSpeed_ = Vector2::ZERO;
                 touchScrollSpeedMax_ = Vector2::ZERO;
+                if (scrollChildrenDisable_ && !scrollTouchDown_)
+                    ReleaseChildren();
                 return;
             }
         }
@@ -167,10 +173,23 @@ void ScrollView::Update(float timeStep)
     IntVector2 newPosition = viewPosition_;
     newPosition.x_ += (int)touchScrollSpeed_.x_;
     newPosition.y_ += (int)touchScrollSpeed_.y_;
+    IntVector2 oldPosition = viewPosition_;
     SetViewPosition(newPosition);
+    // buildat [TOUCH_STOP_FLICK]: an axis the view did not move along is at
+    // its range's end, and the glide along it over (the bars' float test of
+    // the end missed it on a long list: the view stood, its children
+    // disabled)
+    if (viewPosition_.x_ == oldPosition.x_)
+        touchScrollSpeed_.x_ = 0;
+    if (viewPosition_.y_ == oldPosition.y_)
+        touchScrollSpeed_.y_ = 0;
 
     // Smooth deceleration
     ScrollSmooth(timeStep);
+
+    // buildat [TOUCH_STOP_FLICK]: the glide over, its children work again
+    if (scrollChildrenDisable_ && !scrollTouchDown_ && touchScrollSpeed_ == Vector2::ZERO)
+        ReleaseChildren();
 }
 
 void ScrollView::ApplyAttributes()
@@ -604,14 +623,6 @@ void ScrollView::HandleTouchMove(StringHash eventType, VariantMap& eventData)
     else if (eventType == E_TOUCHEND)
     {
         // 'Flick' action
-        // Release any auto disabled children
-        if (scrollChildrenDisable_)
-        {
-            touchDistanceSum_ = 0.0f;
-            scrollChildrenDisable_ = false;
-            scrollPanel_->ResetDeepEnabled();
-        }
-
         barScrolling_ = false;
         scrollTouchDown_ = false;
         if (Abs(touchScrollSpeedMax_.x_) > scrollSnapEpsilon_)
@@ -624,7 +635,31 @@ void ScrollView::HandleTouchMove(StringHash eventType, VariantMap& eventData)
         else
             touchScrollSpeed_.y_ = 0;
         touchScrollSpeedMax_ = Vector2::ZERO;
+
+        // Release any auto disabled children
+        // buildat [TOUCH_STOP_FLICK]: not while the flick glides: they stay
+        // disabled until it stops (Update), so a touch that stops it presses,
+        // focuses or selects nothing (the UI passes over disabled elements);
+        // what is under the finger is what the glide brought there (a
+        // phone's tap meant for a field pressed the Delete below it).
+        // simplified: a view taken out of the UI mid-glide keeps them
+        // disabled (no Update) until it is back and the glide ends
+        touchDistanceSum_ = 0.0f;
+        bool glide = touchOwned_ && touchScrollSpeed_ != Vector2::ZERO;
+        if (autoDisableChildren_ && glide && !scrollChildrenDisable_)
+        {
+            scrollChildrenDisable_ = true;
+            scrollPanel_->SetDeepEnabled(false);
+        }
+        else if (!glide && scrollChildrenDisable_)
+            ReleaseChildren();
     }
+}
+
+void ScrollView::ReleaseChildren()
+{
+    scrollChildrenDisable_ = false;
+    scrollPanel_->ResetDeepEnabled();
 }
 
 void ScrollView::ScrollSmooth(float timeStep)
