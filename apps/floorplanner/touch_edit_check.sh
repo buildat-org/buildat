@@ -295,8 +295,9 @@ if tall:
     send("finger_down 1 %d %d" % (cx, cy), "frames 2")
     for i in range(1, 11):
         send("finger_move 1 %d %d" % (cx, cy - 15 * i), "frames 2")
-    # (the tap where the swipe's 150 px and a frame's glide bring the check
-    # boxes' middle: without the stop it toggles one)
+    # (the tap where the swipe's 150 px and 0-2 frames' glide, 13 px each,
+    # bring the check boxes' middle (the 2nd's, 24 px either way): without
+    # the stop it toggles one)
     ty = (min(e[3] for e in boxes) + max(e[3] + e[5] for e in boxes)) // 2 - 158
     send("frames 3", "finger_up 1", "tap %d %d" % (cx, ty), "frames 10", "sync 5000")
     p2 = mark()

@@ -195,6 +195,9 @@ private:
     bool touchOwned_ = false;
     /// Where it began, in UI coordinates
     IntVector2 touchStart_;
+    /// buildat [TOUCH_STOP_FLICK]: the children enabled again after a drag
+    /// or a flick's glide
+    void ReleaseChildren();
 };
 
 }
