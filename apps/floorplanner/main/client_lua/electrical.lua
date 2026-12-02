@@ -330,7 +330,7 @@ end
 function M.loop_path(ents, circuit, a, b)
 	local adj = {}
 	for id, e in pairs(ents) do
-		if e.type == "erun" and e.ints.circuit == circuit then
+		if e.type == "erun" and e.ints.circuit == circuit and e.ints.unchecked ~= 1 then
 			for _, p in ipairs({{e.ints.a, e.ints.b}, {e.ints.b, e.ints.a}}) do
 				adj[p[1]] = adj[p[1]] or {}
 				table.insert(adj[p[1]], {from = p[1], to = p[2], run = id})
@@ -370,6 +370,9 @@ end
 M.WARN_KINDS = {"circuit_runs", "circuit_board", "box_circuit", "data_power",
 	"data_open", "data_mixed", "gang_nothing", "switch_circuit", "switch_other",
 	"pole", "run_board", "section", "exist_stale", "exist_cable"}
+-- [FP_EL_UNCHECKED] A run's or a box's checkbox (and the Run tool's): none
+-- of the server's route and circuit rules, none of these warnings
+M.UNCHECKED = "Unchecked (no rules, no warnings)"
 -- (circuit: of a box's warning about one, so that each is hidden alone)
 local function warn(out, kind, id, text, circuit)
 	out.warnings[#out.warnings + 1] = {text = text, id = id, kind = kind,
@@ -515,22 +518,27 @@ local function power_circuit(ents, c, runs, groups, out)
 		end
 	end
 	local cr = out.circuits[c.id]
+	-- ([FP_EL_UNCHECKED] unchecked runs only: none of their warnings)
+	local checked = false
+	for _, r in ipairs(runs) do
+		checked = checked or r.ints.unchecked ~= 1
+	end
 	if #runs == 0 then
 		warn(out, "circuit_runs", c.id, "Circuit " .. c.ints.number .. ": no runs")
-	elseif qi == 2 then
+	elseif qi == 2 and checked then
 		warn(out, "circuit_board", c.id, "Circuit " .. c.ints.number ..
 				": no run reaches the board")
 	end
 	local data = {}
 	for _, r in ipairs(runs) do
-		if depth[r.ints.a] == nil then
+		if depth[r.ints.a] == nil and r.ints.unchecked ~= 1 then
 			out.runs[r.id].warn = "not connected to the board"
 			warn(out, "run_board", r.id, run_name(ents, r, c) ..
 					": not connected to the board")
 		end
 		-- Its end b toward the board
 		out.runs[r.id].rev = par_run[r.ints.a] == r.id
-		for _, x in ipairs({r.ints.a, r.ints.b}) do
+		for _, x in ipairs(r.ints.unchecked ~= 1 and {r.ints.a, r.ints.b} or {}) do
 			local i = ents[x].ints
 			if i.role == M.ROLE.outlet and i.outlet == 1 and not data[x] then
 				data[x] = true
@@ -582,8 +590,10 @@ local function power_circuit(ents, c, runs, groups, out)
 				if depth[s.box] then
 					sw[#sw + 1] = s
 				else
-					cr.warn[#cr.warn + 1] = "group '" .. g.name .. "': " ..
-							M.box_name(ents, s.box) .. " is not on this circuit's runs"
+					-- ([FP_EL_UNCHECKED] an unchecked box's not)
+					cr.warn[#cr.warn + 1] = ents[s.box].ints.unchecked ~= 1 and
+							"group '" .. g.name .. "': " .. M.box_name(ents, s.box) ..
+							" is not on this circuit's runs" or nil
 					-- (listed once every circuit's tree is known)
 					out.off[#out.off + 1] = {box = s.box, name = table.concat(names, " + "),
 							c = c}
@@ -927,10 +937,13 @@ function M.derive(ents, geom)
 		local c = ents[cid]
 		if c.ints.kind == 1 then
 			local wires = c.strs.wires ~= "" and c.strs.wires or "data"
-			local at, boxes = {}, 0
+			-- (of its checked runs, as the server's rules: [FP_EL_UNCHECKED])
+			local at, boxes, n = {}, 0, 0
 			for _, r in ipairs(by_circuit[cid]) do
 				out.runs[r.id].items = {{name = wires, n = 1}}
-				for _, x in ipairs({r.ints.a, r.ints.b}) do
+				local ends = r.ints.unchecked ~= 1 and {r.ints.a, r.ints.b} or {}
+				n = n + (#ends > 0 and 1 or 0)
+				for _, x in ipairs(ends) do
 					boxes = boxes + (at[x] and 0 or 1)
 					at[x] = (at[x] or 0) + 1
 				end
@@ -946,16 +959,15 @@ function M.derive(ents, geom)
 						cid)
 				table.insert(out.circuits[cid].warn, text)
 			end
-			for _, r in ipairs(by_circuit[cid]) do
-				for _, x in ipairs({r.ints.a, r.ints.b}) do
-					if at[x] == 1 and ents[x].ints.role == M.ROLE.junction then
-						open(x, "the cable ends at " .. M.box_name(ents, x) ..
-								", not at an RJ45 outlet")
-					end
+			for x, k in pairs(at) do
+				if k == 1 and ents[x].ints.role == M.ROLE.junction and
+						ents[x].ints.unchecked ~= 1 then
+					open(x, "the cable ends at " .. M.box_name(ents, x) ..
+							", not at an RJ45 outlet")
 				end
 			end
-			if boxes - #by_circuit[cid] > 1 then
-				open(cid, "the cable in " .. boxes - #by_circuit[cid] .. " pieces")
+			if boxes - n > 1 then
+				open(cid, "the cable in " .. boxes - n .. " pieces")
 			end
 		else
 			reach[#reach + 1] = {c = c, depth = power_circuit(ents, c, by_circuit[cid],
@@ -1110,9 +1122,11 @@ function M.derive(ents, geom)
 	local ran = {}
 	for id in pairs(out.runs) do
 		local r = ents[id].ints
+		-- (an unchecked run's kind not, for data_mixed)
+		local k = ents[r.circuit].ints.kind
 		for _, x in ipairs({r.a, r.b}) do
 			ran[x] = ran[x] or {}
-			ran[x][ents[r.circuit].ints.kind] = true
+			ran[x][k] = ran[x][k] or r.unchecked ~= 1
 		end
 	end
 	for id, e in pairs(ents) do
@@ -1149,6 +1163,13 @@ function M.derive(ents, geom)
 				", which its loads (" .. o.name .. ") are on"))
 	end
 	out.off = nil
+	-- [FP_EL_UNCHECKED] Nothing of an unchecked run's or box's
+	for k = #out.warnings, 1, -1 do
+		local e = ents[out.warnings[k].id]
+		if e and (e.type == "erun" or e.type == "ebox") and e.ints.unchecked == 1 then
+			table.remove(out.warnings, k)
+		end
+	end
 	local rank = {}
 	for k, v in ipairs(M.WARN_KINDS) do
 		rank[v] = k

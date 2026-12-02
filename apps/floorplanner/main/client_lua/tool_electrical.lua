@@ -34,6 +34,7 @@ S.electrical = false
 -- draws for, the run being drawn, the switch and gang being linked
 S.elec = {role = R.outlet, surface = 0, outlet = 0, count = 1, gangs = 1, place = 0,
 	size_w = 0, size_h = 0, size_d = 0, mat = 0, route = 2, circuit = nil, draw = nil, link = nil, gang = 1,
+	unchecked = 0,
 	-- **Keep adding** (the user): the Run and Box tools' checkboxes, this
 	-- client's: a thing placed keeps the tool, runs chained
 	keep_run = buildat.storage_read("elec_keep_run") == "1",
@@ -1146,8 +1147,9 @@ E.tools.ebox = {
 
 E.tools.erun = {
 	label = "Run",
+	-- (Unchecked too: on only for runs drawn before the tool is left)
 	clear = function()
-		S.elec.draw = nil
+		S.elec.draw, S.elec.unchecked = nil, 0
 	end,
 	escape = function()
 		if S.elec.draw then
@@ -1190,7 +1192,7 @@ E.tools.erun = {
 				local ops = del and {{op = "delete", ent = {id = del}}} or {}
 				ops[#ops + 1] = {op = "create", ent = {id = ph, type = "erun",
 						ints = {circuit = c.id, a = dr.a, b = b.id,
-						route = route}, lists = {pts = pts}}}
+						route = route, unchecked = S.elec.unchecked}, lists = {pts = pts}}}
 				send(ops, keep and done("run drawn") or placed("run drawn", "erun", ph))
 			end
 			-- [FP_ELEC_LOOP_ASK] A loop in a power circuit (main.cpp refuses
@@ -1198,7 +1200,8 @@ E.tools.erun = {
 			-- Enter's too
 			-- simplified: the first 6 from the new run's end; a longer loop's
 			-- others deleted by hand first
-			local loop = c.ints.kind == 0 and el.loop_path(doc().ents, c.id, dr.a, b.id)
+			local loop = c.ints.kind == 0 and S.elec.unchecked == 0 and
+					el.loop_path(doc().ents, c.id, dr.a, b.id)
 			if loop then
 				local ents, one, buttons = doc().ents, #loop == 1, {}
 				local function name(id)
@@ -1548,6 +1551,9 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		panel.check(props, "Exists (not bought)", i.exist == 1, function()
 			set(sel.id, {ints = {exist = 1 - i.exist}})
 		end)
+		panel.check(props, el.UNCHECKED, i.unchecked == 1, function()
+			set(sel.id, {ints = {unchecked = 1 - i.unchecked}})
+		end)
 		if i.wall ~= 0 then
 			int_field(sel.id, "Along mm", "along", i.along)
 			int_field(sel.id, "Height mm", "height", i.height)
@@ -1700,6 +1706,9 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				i.exist_conduit == 1, function()
 			set(sel.id, {ints = {exist_conduit = 1 - i.exist_conduit}})
 		end)
+		panel.check(props, el.UNCHECKED, i.unchecked == 1, function()
+			set(sel.id, {ints = {unchecked = 1 - i.unchecked}})
+		end)
 		local cables = {}
 		for k = 0, 4 do
 			cables[#cables + 1] = {el.CABLES[k], k}
@@ -1764,6 +1773,8 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		panel.button(props, "Add another like this", function()
 			S.elec.circuit, S.elec.route = i.circuit, i.route
 			use_tool("erun")
+			S.elec.unchecked = i.unchecked
+			refresh_panels()
 		end)
 		return true
 	elseif sel or not IS_ELEC_TOOL[S.tool] then
@@ -1841,6 +1852,10 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			end
 			dropdown(props, "Route", routes, S.elec.route, function(v)
 				S.elec.route = v
+				refresh_panels()
+			end)
+			panel.check(props, el.UNCHECKED, S.elec.unchecked == 1, function()
+				S.elec.unchecked = 1 - S.elec.unchecked
 				refresh_panels()
 			end)
 			keep_check(props, "keep_run", "Keep adding, chained")
@@ -2760,6 +2775,9 @@ local function build_lines(y)
 			lines[#lines + 1] = "h " .. i.height
 			count("height")
 		end
+		if shown[b.id] and i.unchecked == 1 then
+			lines[#lines + 1] = "unchecked"
+		end
 		-- First beside the symbol along the wall, up or right on the screen,
 		-- off the runs that leave the box into the room; then the other
 		-- side, into the room past the symbol, and each a step further. A
@@ -2954,6 +2972,13 @@ local function build_lines(y)
 				local t, same = joined(function(m) return string.format("%.1f m", m.len / 1000) end)
 				num[#num + 1] = same and t[1] or table.concat(t, " + ")
 				count("length")
+			end
+			-- [FP_EL_UNCHECKED] said whatever the labels shown
+			for _, m in ipairs(group) do
+				if d.ents[m].ints.unchecked == 1 then
+					num[#num + 1] = "unchecked"
+					break
+				end
 			end
 			if #num > 0 then
 				over[#over + 1] = table.concat(num, "  ")
@@ -4042,15 +4067,15 @@ end
 -- Edits the server is to refuse, each logged with the reason
 local function try(what)
 	local d = doc()
-	local function run(c, a, b, route, pts)
+	local function run(c, a, b, route, pts, unchecked)
 		local ca, ba, bb = circuit_no(c), by_name(a) or a, by_name(b) or b
 		if not (ca and ba and bb) then
 			log:info("fp elec try " .. what .. ": missing parts")
 			return
 		end
 		send({{op = "create", ent = {id = d.placeholder(), type = "erun",
-				ints = {circuit = ca.id, a = ba.id, b = bb.id, route = route},
-				lists = {pts = pts or {}}}}}, done("try " .. what))
+				ints = {circuit = ca.id, a = ba.id, b = bb.id, route = route,
+				unchecked = unchecked}, lists = {pts = pts or {}}}}}, done("try " .. what))
 	end
 	if what == "loop" then
 		run(1, "SW E", "SW W", 2)
@@ -4066,6 +4091,12 @@ local function try(what)
 		run(4, "Data 2", "Data 1", 3)
 	elseif what == "data_branch" then
 		run(1, "JB", "R4", 2)
+	elseif what == "unchecked_power" then
+		-- [FP_EL_UNCHECKED] Off the board, through the floor's closed cavity
+		run(3, "R1", "R2", 1, nil, 1)
+	elseif what == "unchecked_apart" then
+		-- On data circuit 1, apart from its chain
+		run(1, "R2", "R4", 2, nil, 1)
 	elseif what == "data_ends" then
 		run(1, "R2", "R4", 2)
 	elseif what == "data_group" then

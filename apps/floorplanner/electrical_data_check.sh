@@ -12,7 +12,17 @@
 # the open ends and circuit 2 in two pieces. Last, one edit moving a
 # grouped object and making a data circuit's end box a ceiling box is
 # refused, and the group is still on the server (an edit of it accepted).
-# Shots of the plan view before and after (KEEP_TMP=1 keeps them).
+# [FP_EL_UNCHECKED] The Run tool's JA-JC on circuit 1 (a branch at JA)
+# refused, then with Unchecked ticked drawn: no warning changes, setting
+# it checked by its panel's checkbox refused. An unchecked R2-R4 on
+# circuit 1, apart from its chain: no warning (not "in 2 pieces"). An
+# unchecked power run R1-R2 through the floor's
+# closed cavity: accepted, no warnings; checked refused, rerouted on the
+# ceiling it is accepted and warns (off the board, data outlets on
+# power), unchecked again it does not. JA unchecked: its warnings gone,
+# made an RJ45 outlet accepted, checked again refused.
+# Shots of the plan view before and after, the Run tool's options, the
+# run's panel, JA's (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_data_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -20,6 +30,10 @@ here=$(cd "$(dirname "$0")/../.." && pwd)
 [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
 check_tmp fp_elec_data; t=$CHECK_TMP
 trap check_cleanup EXIT
+click_at() {
+	echo "mouse_pos $1 $2"; echo "frames 3"; echo "mouse_down left"
+	echo "frames 2"; echo "mouse_up left"; echo "frames 3"
+}
 {
 	cat <<C
 wait_log 60000 Entered the plan
@@ -56,6 +70,58 @@ event fp_elec warnings open
 screenshot $t/open.png
 event fp_elec try data_group
 wait_log 5000 fp elec: try data_group after
+sync 5000
+event fp_elec warnings before
+event fp_elec view 3000 2000 4500 erun 1
+frames 5
+C
+	# [FP_EL_UNCHECKED] The Run tool, circuit 1: JA (500 450) to JC (800
+	# 650), a branch at JA: refused; ticked Unchecked, drawn
+	# (any: the answer may come before the wait starts)
+	click_at 500 450; click_at 800 650; echo "wait_log_any 5000 fp elec: run drawn"
+	echo 'click Button "Unchecked*"'; echo "frames 3"; echo "screenshot $t/tool.png"
+	click_at 500 450; click_at 800 650; echo "wait_log_any 5000 fp elec: run drawn done"
+	cat <<C
+sync 5000
+frames 5
+screenshot $t/run.png
+event fp_elec warnings tooled
+click Button "Unchecked*"
+frames 2
+sync 5000
+frames 3
+event fp_elec try unchecked_apart
+wait_log 5000 fp elec: try unchecked_apart
+sync 5000
+event fp_elec warnings apart
+event fp_elec try unchecked_power
+wait_log 5000 fp elec: try unchecked_power
+sync 5000
+event fp_elec warnings upower
+event fp_elec pickrun R1 R2
+event fp_elec runset unchecked 0
+wait_log 5000 fp elec: runset unchecked 0
+event fp_elec runset route 2
+wait_log 5000 fp elec: runset route 2
+event fp_elec runset unchecked 0
+wait_log 5000 fp elec: runset unchecked 0
+sync 5000
+event fp_elec warnings upower0
+event fp_elec runset unchecked 1
+wait_log 5000 fp elec: runset unchecked 1
+sync 5000
+event fp_elec warnings upower1
+event fp_elec boxset JA unchecked 1
+wait_log 5000 fp elec: boxset JA unchecked 1
+sync 5000
+event fp_elec warnings ubox
+event fp_elec try data_role
+wait_log 5000 fp elec: try data_role
+event fp_elec boxset JA unchecked 0
+wait_log 5000 fp elec: boxset JA unchecked 0
+event fp_elec pick JA
+frames 5
+screenshot $t/box.png
 quit
 C
 } > "$t/cmds"
@@ -100,7 +166,35 @@ assert got == want, got
 m = re.search(r"fp elec: try data_group: ([^\n]*)", log)
 assert m and m.group(1) == "A data circuit's ends are RJ45 outlets", m and m.group(1)
 assert "fp elec: try data_group after done" in log, re.findall(r"fp elec: try data_group after.*", log)
+# [FP_EL_UNCHECKED]
+# (the app's lines, not the drive's waits for them)
+branch = ": A data circuit is one cable: no branches"
+drawn = re.findall(r" floorpla: fp elec: run drawn([^\n]*)", log)
+assert drawn == [branch, " done"], drawn
+before = warnings("before")
+for tag in ("tooled", "apart", "upower", "upower1"):
+	assert warnings(tag) == before, (tag, warnings(tag), before)
+# The branch refused: try data_branch's, the tool's, the run panel's click
+got = re.findall(r" floorpla: fp notice: error: Refused" + branch, log)
+assert len(got) == 3, got
+assert " floorpla: fp elec: try unchecked_apart done" in log
+sets = re.findall(r" floorpla: fp elec: runset (\w+ \d)([^\n]*)", log)
+assert sets == [("unchecked 0", ": The floor has no "
+	"installable cavity along the run: route it on the surface"), ("route 2", " done"),
+	("unchecked 0", " done"), ("unchecked 1", " done")], sets
+got = sorted(set(warnings("upower0")) - set(before))
+assert got == ["data_power: R1: a data outlet on power circuit 3",
+	"data_power: R2: a data outlet on power circuit 3",
+	"run_board: Run R1 - R2 (circuit 3): not connected to the board"], got
+got = sorted(set(before) - set(warnings("ubox")))
+assert got == ["data_mixed: JA: power and data in one box",
+	"data_open: Circuit 2: the cable ends at JA, not at an RJ45 outlet"], got
+role = ": A data circuit passes only through junction boxes"
+got = re.findall(r" floorpla: fp elec: try data_role([^\n]*)", log)
+assert got == [role, " done"], got
+got = re.findall(r" floorpla: fp elec: boxset JA unchecked (\d[^\n]*)", log)
+assert got == ["1 done", "0" + role], got
 print("CAT5E %d m, conduit %d m (JA-JB once); refusals and warnings as listed" % (cable, tube))
 PY
-echo "PASS: data circuits through junction boxes: chained, a shared conduit, refusals, open ends warned"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/plan.png $t/open.png"; fi
+echo "PASS: data circuits through junction boxes: chained, a shared conduit, refusals, open ends warned; unchecked runs and boxes"
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/plan.png $t/open.png $t/tool.png $t/run.png $t/box.png"; fi
