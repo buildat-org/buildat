@@ -42,5 +42,21 @@ magic.SubscribeToEvent("command_seq:fit_box", function(event_type, event_data)
 	box:SetFixedSize(100, h)
 	log:info("dwc: fit_box " .. h .. " high at scale " .. s)
 end)
+-- `event fit_follow`: a box sized as the root two frames late, a HUD that
+-- follows it in its Update: a window shrunk makes a fit by it, which goes
+-- back to x1 once it is the root's size again
+magic.SubscribeToEvent("command_seq:fit_follow", function(event_type, event_data)
+	local box = magic.ui.root:CreateChild("UIElement")
+	box:SetName("fit_follow")
+	local sizes = {}
+	magic.SubscribeToEvent("Update", function()
+		table.insert(sizes, {magic.ui.root.width, magic.ui.root.height})
+		if #sizes > 3 then
+			table.remove(sizes, 1)
+		end
+		box:SetFixedSize(sizes[1][1], sizes[1][2])
+	end)
+	log:info("dwc: fit_follow")
+end)
 buildat.send_packet("main:act", "")
 log:info("dwc: started")

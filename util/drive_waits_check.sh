@@ -108,4 +108,22 @@ WEB_DRIVE_URL="http://127.0.0.1:$SERVER_PORT/" "$here/util/web_drive.sh" chrome 
 awk '/UI scale fitted.*fit_box/ { s = 1; next } s && /UI scale fitted/ { bad = 1 }
 	END { exit !s || bad }' "$t/web3/page.log" ||
 	fail "web: the fit left the floor with the box up ($t/web3/page.log)"
+# ... and a box that follows the root two frames late (a HUD in its
+# Update) makes a fit as the page shrinks, and once it is the root's size
+# again the fit goes back to x1
+cat > "$t/steps4.json" <<'J'
+[
+	["nav", "${URL}"],
+	["waitlog", "dwc: started", 120],
+	["event", "fit_follow"],
+	["waitlog", "dwc: fit_follow", 10],
+	["frames", 5],
+	["viewport", 1000, 700],
+	["waitlog", "UI scale fitted to the screen: x0\\.[0-9]*, by UIElement \"fit_follow\"", 10],
+	["waitlog", "UI scale fitted to the screen: x1$", 10]
+]
+J
+WEB_DRIVE_URL="http://127.0.0.1:$SERVER_PORT/" "$here/util/web_drive.sh" chrome \
+	drive_waits_check "$t/steps4.json" "$t/web4" > "$t/web4.log" 2>&1 ||
+	fail "web: the fit by a box following the root did not go back to x1 ($t/web4.log)"
 echo "PASS: sync, frames and idle, native and web; the UI fit kept at its floor ($(grep -ao "eval: [0-9]*" "$t/web.log" | tail -1 | sed 's/eval:/page frames for 30:/'))"
