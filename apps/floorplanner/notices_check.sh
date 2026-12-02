@@ -24,14 +24,20 @@
 #   7. the count opens the Warnings list; Not now on "SW X: on no circuit":
 #      one left, the newest toast dim (a panel's control pressed: an
 #      action); another client's edit of SW X brings it back, no toast;
+#      a click on the newest toast takes it away ([FP_TOUCH_NOTICE_FIT]);
 # Touch (BUILDAT_TOUCH=1, 412x900):
 #   8. an edit's toast in the world's rect, off the corner button (the
-#      count's row beside it); its Undo tapped: "Undone: ..."; the count tapped:
-#      the Circuits pane on Warnings; back in viewing with the View sheet
-#      up ([FP_TOUCH_VIEWING]): Ctrl+G's refusal under the bar, over the
-#      sheet.
+#      count's row beside it); its Undo tapped: "Undone: ...", the toast
+#      gone; [FP_TOUCH_NOTICE_FIT]: three edits, two toasts shown, a line
+#      each; a tap on the newest's text: gone, nothing undone; a drag on
+#      the world: the other gone in ~1.5 s (hurried); the warnings' case
+#      again: its toast one line, the warning first, cut; Stop editing takes an
+#      edit's toast away; the count tapped: the Circuits pane on Warnings;
+#      back in viewing with the View sheet up ([FP_TOUCH_VIEWING]): Ctrl+G's
+#      refusal under the bar, over the sheet, a line.
 # Shots (KEEP_TMP=1 keeps them): flash.png (the warning's toast as it
-# came), desktop.png (refusal, dim toasts), list.png, touch.png, touch_viewing.png.
+# came), desktop.png (refusal, dim toasts), list.png, touch.png,
+# touch_two.png, touch_warn.png, touch_viewing.png.
 #   apps/floorplanner/notices_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -70,16 +76,17 @@ def step(regex, *lines, secs=10):
     cmd(*lines)
     return until(lambda: re.search(regex, log()[m:]), regex, secs)
 n_q = 0
-def toasts():
+def toasts(hidden_too=True):
     # The count and the toasts, newest first: (kind, state, undo, age ms,
-    # rect, text)
+    # rect, text); hidden_too=False: those shown
     global n_q
     n_q += 1
     r = step(r"fp notices \(q%d\): count (\d+), (\d+)(: [^\n]*)?\n" % n_q, "frames 2",
         "event fp_notices q%d" % n_q).group(0)
     count = int(re.search(r"count (\d+)", r).group(1))
-    out = [(k, s, bool(u), int(a), [int(v) for v in rect.split()], x) for k, s, u, a, rect, x in
-        re.findall(r'(\w+) (full|dim)( undo)?(?: hidden)? (\d+) ms at ([-\d ]+) "([^"]*)"', r)]
+    out = [(k, s, bool(u), int(a), [int(v) for v in rect.split()], x) for k, s, u, hid, a, rect, x
+        in re.findall(r'(\w+) (full|dim)( undo)?( hidden)? (\d+) ms at ([-\d ]+) "([^"]*)"', r)
+        if not (hidden_too is False and hid)]
     return count, out
 def shot(name):
     cmd("frames 2", "screenshot %s/%s" % (t, name))
@@ -169,10 +176,57 @@ if phase == "touch":
     assert x + w <= corner[0] or y >= corner[1] + corner[3], (corner, ts[0])
     ok("touch: the edit's toast in the world, off the corner button, with Undo")
     shot("touch.png")
-    step(r"fp edit line: Undone: Switch box SW Y", 'tap Button "edit line undo"')
+    step(r"fp notice gone \(tapped\): Switch box SW Y: height 1050 -> 1150",
+        'tap Button "edit line undo"')
     c, ts = toasts()
-    assert ts[0][0] == "edit" and ts[0][1] == "full" and not ts[0][2] and ts[1][1] == "dim", ts
-    ok("touch: its Undo: \"%s\", the toast before it dim" % ts[0][5])
+    assert ts[0][0] == "edit" and ts[0][1] == "full" and not ts[0][2] and \
+        ts[0][5].startswith("Undone: Switch box SW Y") and \
+        len(ts) == 1, ts
+    ok("touch: its Undo: \"%s\", the toast tapped gone" % ts[0][5])
+    # [FP_TOUCH_NOTICE_FIT] Three edits: two shown, one line each; a tap on
+    # the newest's text takes it away and undoes nothing
+    for hgt in (1160, 1170, 1180):
+        step(r"fp edit line: Switch box SW Y: height \d+ -> %d" % hgt,
+            "event fp_elec boxset SW Y height %d" % hgt)
+    c, ts = toasts(False)
+    print("touch: three edits: %s" % ts)
+    assert len(ts) == 2 and ts[0][5].endswith("-> 1180"), ts
+    for k, st, u, a, (x, y, w, h), text in ts:
+        assert h <= 56, ts
+    ok("touch: three edits, two shown, one line each (%d and %d px)" % (ts[0][4][3], ts[1][4][3]))
+    shot("touch_two.png")
+    x, y, w, h = ts[0][4]
+    m = len(log())
+    step(r"fp notice gone \(tapped\): Switch box SW Y: height 1170 -> 1180",
+        "tap %d %d" % (x + 10, y + h // 2), "frames 3")
+    c, ts = toasts(False)
+    assert "Undone" not in log()[m:] and ts and ts[0][5].endswith("-> 1170"), ts
+    ok("touch: a tap on a toast takes it away, nothing undone")
+    # A drag on the world: the toasts left go in 1.5 s, not N.seconds (20)
+    world = [int(v) for v in re.findall(r"fp shell: pixels: the world (\d+) (\d+) (\d+) (\d+)",
+        log())[-1]]
+    x0, y0 = world[0] + world[2] // 2, world[1] + world[3] * 3 // 4
+    cmd("mouse_pos %d %d" % (x0, y0), "finger_down 1 %d %d" % (x0, y0), "mouse_down left",
+        "frames 2")
+    for i in range(1, 11):
+        cmd("finger_move 1 %d %d" % (x0 + 6 * i, y0), "mouse_pos %d %d" % (x0 + 6 * i, y0),
+            "frames 1")
+    m = len(log())
+    step(r"fp notices: \d+ hurried", "frames 3", "mouse_up left", "finger_up 1")
+    t0 = time.time()
+    until(lambda: re.search(r"fp notice gone \(hurried\): Switch box SW Y: height 1160 -> 1170",
+        log()[m:]), "the toast gone, hurried", 5)
+    ok("touch: a drag on the world: the toast gone %.1f s after it" % (time.time() - t0))
+    # An edit with a warning: its line the warning first, cut
+    step(r"fp notice: warn: Placed Junction box Lone", "event fp_elec warncase", secs=20)
+    shot("touch_warn.png")
+    r = step(r"fp notices \(qw\): [^\n]*\n", "frames 2", "event fp_notices qw").group(0)
+    m = re.search(r'warn full undo \d+ ms at -?\d+ -?\d+ \d+ (\d+) "[^"]*" shown "([^"]*)"', r)
+    assert m and int(m[1]) <= 56 and m[2].startswith("Warning: ") and m[2].endswith("..."), r
+    ok("touch: a warning's toast a line, \"%s\"" % m[2])
+    # (one more for the end of editing to take away)
+    step(r"fp edit line: Switch box SW Y: height \d+ -> 1190",
+        "event fp_elec boxset SW Y height 1190")
     assert c > 0, c
     step(r"fp shell: the circuits pane", 'tap Button "notices warnings"')
     m = step(r"fp elec warnings w: (\d+), markers \d+, page (\w+)", "event fp_elec warnings w")
@@ -181,6 +235,9 @@ if phase == "touch":
     # ([FP_TOUCH_VIEWING]) Viewing with a sheet up: the toasts under the bar,
     # over the sheet's head
     step("fp shell viewing", 'tap Button "shell corner"', secs=20)
+    until(lambda: re.search(r"fp notice gone \(context\): Switch box SW Y: height 1180 -> 1190",
+        log()), "the edit's toast gone with editing", 5)
+    ok("touch: Stop editing takes the edit's toast away")
     step(r"fp shell: the \.\.\. menu: ", 'tap Button "shell more"', "frames 5")
     m = step(r'fp shell: the sheet "View" at (\d+) (\d+) (\d+) (\d+)', 'tap Button "menu View"')
     sheet = [int(v) for v in m.groups()]
@@ -191,8 +248,8 @@ if phase == "touch":
     print("touch, viewing: world %s, the View sheet %s, toasts %s" % (world, sheet, ts))
     assert ts and world[1] > 0, (world, ts)
     for k, st, u, a, (x, y, w, h), text in ts:
-        assert y >= world[1] and y + h <= sheet[1] - 48, (world, sheet, ts)
-    ok("touch, viewing: the toasts under the bar, over the sheet")
+        assert y >= world[1] and y + h <= sheet[1] - 48 and h <= 40, (world, sheet, ts)
+    ok("touch, viewing: the toasts under the bar, over the sheet, the refusal a line")
     shot("touch_viewing.png")
     sys.exit(0)
 
@@ -267,6 +324,10 @@ c2, ts2 = toasts()
 assert ts[0][1] == "dim", ts
 assert [x[5] for x in ts2] == [x[5] for x in ts] and ts2[0][1] == "dim", (ts, ts2)
 ok("the list's Not now: 1 left, the newest toast dim; another client's change to SW X: 2, no toast")
+k, s, u, a, (x, y, w, h), text = ts2[0]
+step(r"fp notice gone \(tapped\): " + re.escape(text), "mouse_pos %d %d" % (x + 10, y + h // 2),
+    "frames 2", "mouse_click left")
+ok("a click on the newest toast takes it away")
 cmd("quit")
 PY
 
@@ -292,4 +353,4 @@ python3 -I "$t/p.py" touch "http://127.0.0.1:$SERVER_PORT" "$t" "$t/touch.log" 3
 	fail "the touch steps ($t/touch.log)"
 printf 'quit\n' >&3
 echo "PASS: the notices: kinds, freshness (actions, time, others' edits), the warnings' toast, count and Not now; desktop and touch"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/flash.png $t/desktop.png $t/list.png $t/touch.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/flash.png $t/desktop.png $t/list.png $t/touch.png $t/touch_two.png $t/touch_warn.png $t/touch_viewing.png"; fi

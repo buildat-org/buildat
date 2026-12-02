@@ -22,8 +22,11 @@
 --   N.action(e)  a press on a panel's control e, an action of the user's
 --       unless e is a toast's (panel.lua's M.used); a tool or selection
 --       change is seen here
---   N.over(x, y)  whether a point (UI units) is on a toast's button
+--   N.over(x, y)  whether a point (UI units) is on a toast or the count
 --   N.clear()  all gone (the editor suspended)
+--   N.hurry(all, since)  the user's touch on the world or a drag anywhere:
+--       the toasts up from before since (the touch's begin, default now) go
+--       in HURRY_US at most (all: a refusal at full strength too, a tap's)
 -- **Freshness** (the user: "During fast editing, 20s is about the same as
 -- never disappearing. But also you might need 20s to actually read and
 -- understand them"): the user's actions are an edit, a tool change, a
@@ -39,6 +42,18 @@
 -- orange, names the first, with Not now (E.elec_hide). In Electrical,
 -- "n warnings" (those not hidden by Not now) heads the toasts and opens the
 -- Warnings list; in words, as Overpass, the UI's font, has no U+26A0.
+-- [FP_TOUCH_NOTICE_FIT] **Out of the way** (the user, on a phone: "The edit
+-- notifications ... tend to cover too much of the view"): a press on a
+-- toast (a tap, a swipe; on its Undo too, which still undoes) takes it
+-- away as it lets go, desktop too (a click on one no longer goes through).
+-- On a touchscreen: a touch on the world (a tap, a drag, a pinch), a drag
+-- anywhere (a pane's scroll) or a field's entry leaves the toasts up
+-- HURRY_US (N.hurry, editor.lua's fingers); a sheet opened, a field
+-- focused (the keyboard), the tool, the view, Electrical or editing
+-- changed takes those not refusals away (but one made in the GRACE_US
+-- before: its own, "n edits made"); a toast is a line (its last line
+-- first, cut with "..."), at SMALL text, with a translucent background and
+-- a lower Undo.
 return function(A)
 local S, E, M, magic, log, panel = A.S, A.E, A.M, A.magic, A.log, A.panel
 local N = {list = {}, acts = 0, seconds = 20, last = 0}
@@ -50,12 +65,20 @@ local WARN_US = 250000
 -- user's is that one's: a press on Split, its edit, the room selected)
 local GRACE_US = 300000
 local TOUCH_MOST = 2
+local HURRY_US = 1500000
+-- (a touchscreen's toast: its text size, its background's alpha, its
+-- buttons' height in UI units)
+local SMALL, BG_ALPHA, BUTTON_H = 12, 0.72, 40
 local MIN_GAP = 200
 local COLORS = {error = {1, 0.45, 0.45}, warn = {1, 0.6, 0.3},
 	edit = {0.6, 0.85, 1}, info = {1, 1, 1}, agent = {1, 1, 1}}
 -- (the window's background tinted, back to white over FLASH_US)
 local TINTS = {error = {1, 0.3, 0.3}, warn = {1, 0.55, 0.15},
 	edit = {0.35, 0.65, 1}, info = {1, 0.9, 0.45}, agent = {1, 0.9, 0.45}}
+
+local function bg(r, g, b)
+	return magic.Color(r, g, b, S.touch and BG_ALPHA or 1)
+end
 
 local function gone(n, why)
 	n.w:Remove()
@@ -85,7 +108,7 @@ local function act(now)
 				if n.kind == "error" then
 					n.t = now
 				end
-				n.w.color = magic.Color(1, 1, 1)
+				n.w.color = bg(1, 1, 1)
 				n.flashed = true
 				paint(n)
 			end
@@ -100,6 +123,29 @@ local MINE = {["edit line undo"] = true, ["notice not now"] = true,
 function N.action(e)
 	if #N.list > 0 and not MINE[e:GetName()] then
 		act(buildat.get_time_us())
+		if e:GetTypeName() == "LineEdit" then
+			N.hurry(true)
+		end
+	end
+end
+
+function N.hurry(all, since)
+	if not S.touch then
+		return
+	end
+	local now, cut = buildat.get_time_us(), 0
+	local t = now + HURRY_US
+	-- (not what the touch itself brought: a tap's click is before its
+	-- TouchEnd)
+	since = since or now
+	for _, n in ipairs(N.list) do
+		if (all or not (n.kind == "error" and n.act == N.acts)) and
+				n.t0 < since and (n.cut or math.huge) > t then
+			n.cut, cut = t, cut + 1
+		end
+	end
+	if cut > 0 then
+		log:info("fp notices: " .. cut .. " hurried")
 	end
 end
 
@@ -113,18 +159,35 @@ end
 local function button(w, text, name, f)
 	local b = panel.button(w, text, f)
 	b:SetName(name)
+	if S.touch then
+		local t = b:GetChild(0)
+		t:SetFontSize(SMALL)
+		b.minWidth = t.width + 16
+	end
 	return b
 end
 
--- Its lines and kind: a label a line
+-- Its lines and kind: a label a line (a touchscreen's: one, the last
+-- line, which the kind is of, first)
 local function set_lines(n, lines, kind)
 	n.lines, n.kind, n.text = lines, kind, table.concat(lines, " / ")
-	for i = #n.labels, #lines + 1, -1 do
+	n.shown = lines
+	if S.touch then
+		local r = {}
+		for i = #lines, 1, -1 do
+			r[#r + 1] = lines[i]
+		end
+		n.shown = {table.concat(r, " / ")}
+	end
+	for i = #n.labels, #n.shown + 1, -1 do
 		n.labels[i]:Remove()
 		n.labels[i] = nil
 	end
-	for i = #n.labels + 1, #lines do
+	for i = #n.labels + 1, #n.shown do
 		n.labels[i] = panel.label(n.col, "")
+		if S.touch then
+			n.labels[i]:SetFontSize(SMALL)
+		end
 	end
 	paint(n)
 	N.at = nil
@@ -165,8 +228,7 @@ local function add(lines, kind, merge, passive)
 	w.priority = 40
 	w.visible = false
 	w.opacity = 1
-	-- (a click on it is what is under it's, but on its buttons)
-	w.enabled = false
+	w.color = bg(1, 1, 1)
 	local col = panel.column(w)
 	col.verticalAlignment = magic.VA_CENTER
 	local n = {w = w, col = col, labels = {}, act = N.acts, t = now, t0 = now,
@@ -261,12 +323,33 @@ local function count_tick()
 	return n
 end
 
--- A line as wide as it is, or wrapped at room (UI units)
+-- A line as wide as it is, or wrapped at room (UI units); a
+-- touchscreen's cut at room, "..." after the most of it that fits (at a
+-- UTF-8 character's start)
 local function fit(label, text, room)
 	label:SetWordwrap(false)
 	label.minWidth, label.maxWidth = 0, 100000
 	label.text = text
-	if label.minWidth > room then
+	if label.minWidth > room and S.touch then
+		local function cut(k)
+			while k > 0 and k < #text and text:byte(k + 1) >= 0x80 and
+					text:byte(k + 1) < 0xC0 do
+				k = k - 1
+			end
+			return text:sub(1, k):gsub("%s+$", "") .. "..."
+		end
+		local lo, hi = 0, #text
+		while lo < hi do
+			local mid = math.floor((lo + hi + 1) / 2)
+			label.text = cut(mid)
+			if label.minWidth <= room then
+				lo = mid
+			else
+				hi = mid - 1
+			end
+		end
+		label.text = cut(lo)
+	elseif label.minWidth > room then
 		-- (the width first: a Text's height follows its rows only when
 		-- its text is laid out, not on a resize)
 		label:SetFixedWidth(room)
@@ -357,6 +440,13 @@ function N.tick()
 			warned(due.n, warns)
 		end
 	end
+	-- (what a touchscreen's toasts are taken away by a change of)
+	local fe = magic.ui.focusElement
+	local ctx = table.concat({tostring(S.tool), tostring(S.view),
+		tostring(S.electrical), tostring(d and d.can("edit")), tostring(M.sh.sheet),
+		tostring(fe ~= nil and fe:GetTypeName() == "LineEdit")}, " ")
+	local changed = S.touch and N.ctx ~= nil and ctx ~= N.ctx
+	N.ctx = ctx
 	local nc = count_tick()
 	if #N.list == 0 and nc == 0 then
 		if N.count and N.count.visible then
@@ -366,16 +456,20 @@ function N.tick()
 	end
 	for i = #N.list, 1, -1 do
 		local n = N.list[i]
-		if now - n.t > N.seconds * 1000000 and not (n.kind == "error" and n.act == N.acts) then
+		local why = n.tapped and "tapped" or n.cut and now > n.cut and "hurried" or
+				changed and n.kind ~= "error" and now - n.t0 > GRACE_US and "context" or
+				now - n.t > N.seconds * 1000000 and
+				not (n.kind == "error" and n.act == N.acts) and "time"
+		if why then
 			table.remove(N.list, i)
-			gone(n, "time")
+			gone(n, why)
 		end
 	end
 	local top = N.list[1]
 	if top and not top.flashed then
 		local k = math.min(1, (now - top.t0) / FLASH_US)
 		local c = TINTS[top.kind]
-		top.w.color = magic.Color(c[1] + (1 - c[1]) * k, c[2] + (1 - c[2]) * k,
+		top.w.color = bg(c[1] + (1 - c[1]) * k, c[2] + (1 - c[2]) * k,
 				c[3] + (1 - c[3]) * k)
 		top.flashed = k >= 1
 	end
@@ -417,11 +511,11 @@ function N.tick()
 		end
 		i = i + 1
 		local room = most - (i == 1 and first or 0)
-		-- (a touchscreen's buttons at the touch size, the text size's
-		-- scaling done)
+		-- (a touchscreen's buttons at BUTTON_H, the text size's scaling
+		-- done)
 		for _, b in ipairs(buttons) do
-			if S.touch and b.minHeight < sh.TOUCH then
-				b.minHeight, b.minWidth = sh.TOUCH, math.max(b.minWidth, sh.TOUCH + 24)
+			if S.touch and b.minHeight < BUTTON_H then
+				b.minHeight, b.minWidth = BUTTON_H, math.max(b.minWidth, BUTTON_H + 16)
 			end
 			room = room - (b.visible and b.minWidth + 4 or 0)
 		end
@@ -459,26 +553,69 @@ function N.tick()
 		local room = put(n.w, {n.undo or n.not_now, n.undo and n.not_now or nil})
 		if room then
 			for j, lb in ipairs(n.labels) do
-				fit(lb, n.lines[j], room - 12)
+				fit(lb, n.shown[j], room - 12)
 			end
 			set(n.w, true)
 		end
 	end
 end
 
--- Whether a point (UI units) is on a toast's button or the count
-function N.over(x, y)
-	local l = {N.count and N.count.visible and N.count_b}
-	for _, n in ipairs(N.list) do
-		l[#l + 1] = n.w.visible and n.undo or nil
-		l[#l + 1] = n.w.visible and n.not_now or nil
+-- The toast at a point (pixels), if one is there and nothing over it
+local function toast_at(x, y)
+	if S.paused or panel.popup_open() then
+		return nil
 	end
-	return panel.over(l, x, y)
+	local sc = magic.ui.scale
+	for _, n in ipairs(N.list) do
+		if panel.over({n.w}, x / sc, y / sc) then
+			return n
+		end
+	end
+	return nil
 end
+
+-- Whether a point (UI units) is on a toast or the count
+function N.over(x, y)
+	local sc = magic.ui.scale
+	return panel.over({N.count and N.count.visible and N.count_b}, x, y) or
+			toast_at(x * sc, y * sc) ~= nil
+end
+
+-- A press on a toast takes it away as it lets go (in N.tick: its button's
+-- Released first); pressed: the mouse's and each finger's toast
+local pressed = {}
+local function press(k, x, y)
+	pressed[k] = toast_at(x, y)
+end
+local function let_go(k)
+	local n = pressed[k]
+	pressed[k] = nil
+	if n then
+		n.tapped = true
+	end
+end
+magic.SubscribeToEvent("MouseButtonDown", function(_, ev)
+	if ev:GetInt("Button") == magic.MOUSEB_LEFT then
+		local p = magic.input:GetMousePosition()
+		press("mouse", p.x, p.y)
+	end
+end)
+magic.SubscribeToEvent("MouseButtonUp", function(_, ev)
+	if ev:GetInt("Button") == magic.MOUSEB_LEFT then
+		let_go("mouse")
+	end
+end)
+magic.SubscribeToEvent("TouchBegin", function(_, ev)
+	press(ev:GetInt("TouchID"), ev:GetInt("X"), ev:GetInt("Y"))
+end)
+magic.SubscribeToEvent("TouchEnd", function(_, ev)
+	let_go(ev:GetInt("TouchID"))
+end)
 
 -- For a check: "event fp_notices <tag>" logs the warnings count shown and
 -- each toast, newest first: its kind, full or dim, its Undo, its age (ms),
--- its rect (pixels), its text; "event fp_notices seconds <s>" sets the time
+-- its rect (pixels), its text (a touchscreen's: and its line as shown);
+-- "event fp_notices seconds <s>" sets the time
 -- a toast stays
 magic.SubscribeToEvent("command_seq:fp_notices", function(_, ev)
 	local a = ev:GetString("Param")
@@ -494,7 +631,8 @@ magic.SubscribeToEvent("command_seq:fp_notices", function(_, ev)
 		out[#out + 1] = string.format("%s %s%s%s %d ms at %d %d %d %d \"%s\"", n.kind,
 				n.act == N.acts and "full" or "dim", n.undo and n.undo.visible and
 				" undo" or "", n.w.visible and "" or " hidden", (now - n.t0) / 1000,
-				p.x * sc, p.y * sc, n.w.width * sc, n.w.height * sc, n.text)
+				p.x * sc, p.y * sc, n.w.width * sc, n.w.height * sc, n.text) ..
+				(S.touch and " shown \"" .. n.labels[1].text .. "\"" or "")
 	end
 	log:info("fp notices (" .. a .. "): count " .. (N.count and N.count.visible and
 			N.count_n or 0) .. ", " .. #out .. (#out > 0 and ": " ..

@@ -6069,6 +6069,8 @@ do
 		if on_ui or S.paused then
 			return
 		end
+		-- ([FP_TOUCH_NOTICE_FIT] the world touched: the toasts not long)
+		M.notices.hurry()
 		local w, h = screen_size()
 		if S.view == "walk" then
 			local wx, wy = E.world_xy(x, y)
@@ -6106,6 +6108,15 @@ do
 
 	function M.touch_move(id, x, y, dx, dy)
 		local f = S.fingers[id]
+		-- (a drag, a pane's scroll too, but one on a toast: the toasts not
+		-- long)
+		local sc = magic.ui.scale
+		if f and not f.hurried and geom.len(x - f.x0, y - f.y0) > M.px(DRAG_PX) then
+			f.hurried = true
+			if not M.notices.over(f.x0 / sc, f.y0 / sc) then
+				M.notices.hurry(false, f.t0)
+			end
+		end
 		if not f or f.ui then
 			return
 		end
@@ -6203,6 +6214,10 @@ do
 		S.fingers[id] = nil
 		if f and f.stick then
 			S.stick = nil
+		end
+		-- (a tap on the world: a refusal's toast not long either)
+		if f and not f.ui and not f.moved then
+			M.notices.hurry(true, f.t0)
 		end
 		-- Walking, a tap is the left click at the finger, as the guide says
 		-- ([FP_CEILING_MATERIAL]: Select and Material did nothing): with no
