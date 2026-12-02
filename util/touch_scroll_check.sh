@@ -11,6 +11,8 @@
 # and by finger: a drag begun on a button scrolls the view and presses
 # nothing, a tap on a button presses it, a drag on the slider moves the
 # slider and not the view, and a drag begun between two buttons scrolls.
+# A tap on the view while it still glides after a flick stops it and
+# presses nothing ([TOUCH_STOP_FLICK]).
 # P logs where the fifth button is and the slider's value.
 #   util/touch_scroll_check.sh
 set -u
@@ -107,4 +109,22 @@ read -r _ y3 _ _ < <(sed -n 5p "$t/rest.out")
 	fail "the slider: value $s0 to $s2, the view at $y0 to $y2"
 [ "$y3" -lt $((y2 - 50)) ] || fail "a drag between buttons did not scroll ($y2, then $y3)"
 echo "ok: a tap presses, a slider's drag is the slider's ($s0 to $s2), a drag between buttons scrolls"
-echo "PASS: a drag in a ScrollView scrolls it from wherever it began, a tap still presses"
+# [TOUCH_STOP_FLICK] The drag on Row 3 again, let go moving, and at once a
+# tap where Row 3 was: the view is still gliding, so the tap stops it and
+# presses nothing (it pressed the row the glide brought there); the next
+# tap presses
+run flick "$(drag 375 450 375 250 | sed -n '/finger_up/q;p')
+finger_up 1
+tap 375 450
+delay 1000
+keypress P
+wait_log 5000 tsdrag: at 
+tap 375 450
+wait_log 5000 tsdrag: pressed"
+sed -n 2p "$t/flick.out" | grep -q "^at " && sed -n 3p "$t/flick.out" | grep -q "^pressed " ||
+	fail "a tap on a gliding view: $(tr '\n' ';' < "$t/flick.out")"
+read -r _ f0 _ < <(sed -n 1p "$t/flick.out")
+read -r _ f1 _ < <(sed -n 2p "$t/flick.out")
+[ "$f1" -lt $((f0 - 50)) ] || fail "the flick did not scroll ($f0, then $f1)"
+echo "ok: a tap on a view gliding from a flick presses nothing ($f0 to $f1), the next presses"
+echo "PASS: a drag in a ScrollView scrolls it from wherever it began, a tap still presses, one stopping a flick does not"

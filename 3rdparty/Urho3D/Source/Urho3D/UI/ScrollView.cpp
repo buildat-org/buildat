@@ -597,6 +597,20 @@ void ScrollView::HandleTouchMove(StringHash eventType, VariantMap& eventData)
         }
         barScrolling_ = !touchOwned_;
 
+        // buildat [TOUCH_STOP_FLICK]: a touch on a view still gliding from a
+        // flick stops it and presses nothing: what is under the finger is
+        // what the glide brought there (a phone's tap meant for a field
+        // pressed the Delete below it). As a drag's, until the touch's end.
+        // simplified: what acts at a touch's begin (a text field's focus, a
+        // raw CheckBox) still does, the UI's begin handled before this; a
+        // Button and a Menu act at the end. Stopping those too needs the UI
+        // to ask the view before its click begin.
+        if (touchOwned_ && touchScrollSpeed_ != Vector2::ZERO && autoDisableChildren_ && !scrollChildrenDisable_)
+        {
+            scrollChildrenDisable_ = true;
+            scrollPanel_->SetDeepEnabled(false);
+        }
+
         // Stop the smooth scrolling
         touchScrollSpeed_ = Vector2::ZERO;
         touchScrollSpeedMax_ = Vector2::ZERO;
