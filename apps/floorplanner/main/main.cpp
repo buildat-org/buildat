@@ -1481,6 +1481,27 @@ struct Plan
 			if(!err.empty())
 				return rollback(err);
 		}
+		// A box's role or outlet kind changed: its runs' circuits (a data
+		// circuit's junction box made an outlet); other edits leave them be
+		for(int32_t id : to_check){
+			// (to_check holds objgroups the journal has not: find, not [])
+			const Entity &e = m_ents[id];
+			auto old = journal.find(id);
+			if(e.type != "ebox" || old == journal.end() || !old->second.first ||
+					(old->second.second.ints.at("role") == e.ints.at("role") &&
+					old->second.second.ints.at("outlet") == e.ints.at("outlet")))
+				continue;
+			m_check_work += m_ents.size();
+			for(auto &pair : m_ents){
+				const Entity &r = pair.second;
+				ss_ err = r.type == "erun" && (r.ints.at("a") == id ||
+						r.ints.at("b") == id) ? check_circuit(r.ints.at("circuit")) : "";
+				if(m_check_work > MAX_CHECK_WORK)
+					return rollback(too_much);
+				if(!err.empty())
+					return rollback(err);
+			}
+		}
 		forget_checks();
 		if(only)
 			for(const set_<int32_t> *s : {&changed, &deleted})
@@ -2054,8 +2075,11 @@ struct Plan
 	}
 
 	// A circuit's runs: a power circuit's a tree (no loop) from its own
-	// board, which no other board's run reaches; a data circuit's one run
-	// between two RJ45 boxes
+	// board, which no other board's run reaches. A data circuit's one cable
+	// ([FP_DATA_THROUGH]): its runs a chain from an RJ45 outlet to another
+	// through junction boxes. Drawn a run at a time, a chain may stand
+	// open (an end at a junction box, or in pieces), which the client
+	// warns of; refused is what no later run can make right.
 	ss_ check_circuit(int32_t id)
 	{
 		auto done = m_circuits_checked.find(id);
@@ -2074,18 +2098,8 @@ struct Plan
 	}
 	ss_ circuit_error(const Entity &c, const sv_<const Entity*> &runs)
 	{
-		if(c.ints.at("kind") == 1){
-			if(runs.size() > 1)
-				return "A data circuit is one run, point to point";
-			for(const Entity *r : runs)
-				for(const char *end : {"a", "b"}){
-					const Entity &x = m_ents[r->ints.at(end)];
-					if(x.ints.at("role") != EB_OUTLET || x.ints.at("outlet") != 1)
-						return "A data circuit runs between two RJ45 boxes";
-				}
-			return "";
-		}
-		std::map<int32_t, int32_t> up;
+		bool data = c.ints.at("kind") == 1;
+		std::map<int32_t, int32_t> up, runs_at;
 		std::function<int32_t(int32_t)> root = [&](int32_t v){
 			auto it = up.find(v);
 			if(it == up.end() || it->second == v)
@@ -2098,13 +2112,31 @@ struct Plan
 				if(x.ints.at("role") == EB_BOARD && x.id != c.ints.at("board"))
 					return "A run of a circuit goes to its own board only";
 			}
+			runs_at[r->ints.at("a")]++;
+			runs_at[r->ints.at("b")]++;
 			int32_t a = root(r->ints.at("a")), b = root(r->ints.at("b"));
 			if(a == b)
-				return "The runs of circuit "+itos(c.ints.at("number"))+
+				return data ? "A data circuit is one cable: no loops" :
+						"The runs of circuit "+itos(c.ints.at("number"))+
 						" would make a loop: a circuit's runs are a tree";
 			up[a] = b;
 		}
-		return "";
+		if(!data)
+			return "";
+		int rj45 = 0;
+		for(auto &pair : runs_at){
+			const Entity &x = m_ents[pair.first];
+			bool junction = x.ints.at("role") == EB_JUNCTION,
+					rj = x.ints.at("role") == EB_OUTLET && x.ints.at("outlet") == 1;
+			if(pair.second > 2)
+				return "A data circuit is one cable: no branches";
+			if(pair.second == 2 && !junction)
+				return "A data circuit passes only through junction boxes";
+			if(!junction && !rj)
+				return "A data circuit's ends are RJ45 outlets";
+			rj45 += rj;
+		}
+		return rj45 > 2 ? "A data circuit is one cable: two RJ45 ends at most" : "";
 	}
 };
 
