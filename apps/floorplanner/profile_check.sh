@@ -16,7 +16,11 @@
 #      by edit; a crossing outline refused with the server's text;
 #   3. the alone view's and the plan's shots (the flat one's outline drawn
 #      in the plan; look at them for the slant);
-#   4. the server restarted: get_plan has both outlines as they were;
+#   3b. [FP_PROFILE_WALK] an upright L by MCP hung from the ceiling, a 2 m
+#      bar 200 high on top and a leg 1.5 m down at its far end: walked as 2
+#      strips (fp_profile's solids); in Walk mode the walker goes along
+#      under the bar (its x logged past the bar's start) and the leg stops it;
+#   4. the server restarted: get_plan has the outlines as they were;
 #   5. a phone (BUILDAT_TOUCH=1): the bracket's outline edited, a finger
 #      held on a point takes it away (touch.png).
 #   apps/floorplanner/profile_check.sh
@@ -57,6 +61,8 @@ MCP = B + "/api/v1/mcp"
 # 45 degrees up 200 x 200, 300 up; back on the inside
 BRACKET = [0, 0, 300, 0, 500, 200, 500, 500, 480, 500, 480, 208, 292, 20, 0, 20]
 CROSSING = [0, 0, 200, 100, 200, 0, 0, 200]
+# The L: a bar 0..2000 x 0..200, a leg 1800..2000 down to -1300
+L = [0, 0, 1800, 0, 1800, -1300, 2000, -1300, 2000, 200, 0, 200]
 def ok(what):
     print("ok:", what, flush=True)
 def until(f, what, secs=10):
@@ -184,8 +190,8 @@ if phase == "after":
     defs, insts = profiles()
     got = sorted((rel(defs[i["ints"]["def"]]["lists"]["pts"]), i["ints"]["pitch"])
         for i in insts)
-    assert got == [(BRACKET, 0), (BRACKET, 1)], got
-    ok("after the restart: both profiles' outlines and pitches as they were")
+    assert got == sorted([(BRACKET, 0), (BRACKET, 1), (L, 0)]), got
+    ok("after the restart: the profiles' outlines and pitches as they were")
     sys.exit(0)
 
 # 1. by the UI
@@ -273,6 +279,34 @@ cmd("keypress F1", "delay 500", "mouse_pos 560 450", "mouse_wheel 3", "delay 300
     "mouse_wheel 3", "delay 800", "screenshot %s/plan.png" % t)
 until(lambda: os.path.exists(t + "/plan.png"), "the plan shot")
 ok("shots: %s/alone.png %s/plan.png" % (t, t))
+
+# 3b. the L hung from the ceiling, walked under
+x0, z0 = ints["x"], ints["z"] + 3000
+r = json.loads(call("edit", {"plan": "p1", "ops": [
+    {"op": "create", "ent": {"id": -1, "type": "definition",
+        "ints": dict(dints, d=600), "lists": {"pts": L}}},
+    {"op": "create", "ent": {"id": -2, "type": "instance", "ints": dict(ints,
+        x=x0, z=z0, yaw=0, pitch=0, roll=0, align=1, offset=0, **{"def": -1})}}]}))
+lid = r["ids"]["-2"]
+until(lambda: "fp_select: no" not in step(r"fp_select: [^\n]*\n",
+    "event fp_select %d" % lid).group(0), "the L in the client")
+m = step(r"fp_profile: [^\n]*solids (\d+)", "frames 3", "event fp_profile")
+assert m.group(1) == "2", m.group(0)
+def at(label):
+    m = step(r"fp_view \(%s\): walk: the camera at ([-\d.]+), [-\d.]+, ([-\d.]+) m" %
+        label, "event fp_view " + label)
+    return float(m.group(1)) * 1000, float(m.group(2)) * 1000
+cmd("event fp_elec cam3d %d 1600 %d 90 0" % (x0 - 1000, z0), "frames 3",
+    "keypress F3", "frames 3")
+sx, sz = at("start")
+# A middle drag up, 10 px (100 mm walked) a step, along +x under the bar
+cmd("mouse_pos 550 400", "mouse_down middle", "frames 2",
+    *["mouse_pos 550 %d\nframes 1" % (400 - i) for i in range(10, 290, 10)],
+    "mouse_up middle", "frames 3")
+wx, wz = at("walked")
+assert x0 + 500 < wx < x0 + 1800 - 200 and abs(wz - z0) < 50, (x0, sx, wx, wz)
+ok("the L walked as 2 strips: the walker went from x %d under its bar to %d, "
+    "the leg at %d stopped it" % (sx - x0, wx - x0, 1800))
 PY
 python3 -I "$t/p.py" before "http://127.0.0.1:$SERVER_PORT" "$t" "$CL" 3>&3 ||
 	fail "the profile's steps ($CL, $SL)"

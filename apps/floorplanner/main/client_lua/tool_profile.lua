@@ -53,6 +53,14 @@ end
 -- def id -> {key = its points as text, tris}
 local tris_of = {}
 
+local function points_key(pts)
+	local key = {}
+	for k, p in ipairs(pts) do
+		key[k] = p[1] .. "," .. p[2]
+	end
+	return table.concat(key, " ")
+end
+
 -- The outline extruded from -d/2 to d/2 along z, about the node's origin;
 -- def, the definition's id, keeps its triangles for the next time
 function E.profile_mesh(g, pts, d, col, tint, def)
@@ -63,11 +71,7 @@ function E.profile_mesh(g, pts, d, col, tint, def)
 	local function v(p, z)
 		return E.V3(W(p[1]), W(p[2]), z)
 	end
-	local key = {}
-	for k, p in ipairs(pts) do
-		key[k] = p[1] .. "," .. p[2]
-	end
-	key = table.concat(key, " ")
+	local key = points_key(pts)
 	local c = tris_of[def]
 	if not (c and c.key == key) then
 		c = {key = key, tris = geom.triangulate(pts)}
@@ -105,6 +109,91 @@ function E.profile_plan(it, pts)
 	for k, p in ipairs(pts) do
 		local x, _, z = geom.rot(p[1], p[2], 0, it.pitch, it.yaw, it.roll)
 		out[k] = {it.ox + x, it.oz + z}
+	end
+	return out
+end
+
+-- [FP_PROFILE_WALK] An upright outline's vertical strips, {xa, xb, ymin,
+-- ymax}: cut at each point's x, each the box of the outline's edges over it
+-- at both its ends (an edge spans a strip whole, no point being within it),
+-- so a slanted edge's strip is its box and a C's gap within one is filled;
+-- the neighbours as high merged
+local function strips(pts)
+	local xs, seen = {}, {}
+	for _, p in ipairs(pts) do
+		if not seen[p[1]] then
+			seen[p[1]], xs[#xs + 1] = true, p[1]
+		end
+	end
+	table.sort(xs)
+	local out = {}
+	for k = 1, #xs - 1 do
+		local xa, xb = xs[k], xs[k + 1]
+		local lo, hi = math.huge, -math.huge
+		for i = 1, #pts do
+			local p, q = pts[i], pts[i % #pts + 1]
+			if math.min(p[1], q[1]) <= xa and math.max(p[1], q[1]) >= xb then
+				local t = (q[2] - p[2]) / (q[1] - p[1])
+				local ya, yb = p[2] + t * (xa - p[1]), p[2] + t * (xb - p[1])
+				lo, hi = math.min(lo, ya, yb), math.max(hi, ya, yb)
+			end
+		end
+		local s = out[#out]
+		if s and s[2] == xa and s[3] == lo and s[4] == hi then
+			s[2] = xb
+		elseif lo < hi then
+			out[#out + 1] = {xa, xb, lo, hi}
+		end
+	end
+	return out
+end
+
+-- Made once for all of a definition's instances, as its triangles:
+-- def id -> {key, strips}
+local strips_of = {}
+
+-- The solids it is walked as, {pts (counter-clockwise), y0, y1}: lying
+-- flat, its plan outline over its depth; upright (its outline's y
+-- vertical), its strips over its depth. def keeps the strips.
+-- simplified: turned any other way, its box; the upgrade is slicing along
+-- whichever local axis is vertical
+function E.profile_solids(it, pts, d, def)
+	local function ccw(p)
+		if geom.is_ccw(p) then
+			return p
+		end
+		local r = {}
+		for k = #p, 1, -1 do
+			r[#r + 1] = p[k]
+		end
+		return r
+	end
+	if it.plan then
+		return {{pts = ccw(it.plan), y0 = it.y0, y1 = it.y1}}
+	end
+	if #pts < 3 or it.pitch % 180 ~= 0 or it.roll % 180 ~= 0 then
+		return {{pts = it.foot, y0 = it.y0, y1 = it.y1}}
+	end
+	local key = points_key(pts)
+	local c = strips_of[def]
+	if not (c and c.key == key) then
+		c = {key = key, strips = strips(pts)}
+		if def then
+			strips_of[def] = c
+		end
+	end
+	local out = {}
+	for _, s in ipairs(c.strips) do
+		local foot = {}
+		for k, q in ipairs({{s[1], -d / 2}, {s[2], -d / 2}, {s[2], d / 2},
+				{s[1], d / 2}}) do
+			local x, _, z = geom.rot(q[1], 0, q[2], it.pitch, it.yaw, it.roll)
+			foot[k] = {it.ox + x, it.oz + z}
+		end
+		local _, ya = geom.rot(0, s[3], 0, it.pitch, 0, it.roll)
+		local _, yb = geom.rot(0, s[4], 0, it.pitch, 0, it.roll)
+		out[#out + 1] = {pts = ccw(foot), y0 = it.oy + math.min(ya, yb),
+				y1 = it.oy + math.max(ya, yb)}
 	end
 	return out
 end
@@ -568,11 +657,13 @@ magic.SubscribeToEvent("command_seq:fp_profile", function(_, ev)
 		local sx, sy = screen(it, def, p[1], p[2])
 		last = round(sx + r[1]) .. "," .. round(sy + r[2])
 	end
+	local ii = E.inst_data[e.id]
 	log:info(string.format("fp_profile: %d def %d pts %s; w %d h %d d %d; tool %s; "
-			.. "%s; drawn %d; last %s; screen %s", e.id, def.id,
+			.. "%s; drawn %d; last %s; solids %d; screen %s", e.id, def.id,
 			table.concat(def.lists.pts, " "), def.ints.w, def.ints.h, def.ints.d,
 			tostring(S.tool), S.alone and "alone" or "plan",
-			P.draw and #P.draw or 0, last, table.concat(scr, " ")))
+			P.draw and #P.draw or 0, last, ii and #E.profile_solids(ii,
+			E.profile_points(def.id), def.ints.d, def.id) or 0, table.concat(scr, " ")))
 end)
 end
 -- vim: set noet ts=4 sw=4:
