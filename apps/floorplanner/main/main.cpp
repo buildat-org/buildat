@@ -1484,10 +1484,12 @@ struct Plan
 		// A box's role or outlet kind changed: its runs' circuits (a data
 		// circuit's junction box made an outlet); other edits leave them be
 		for(int32_t id : to_check){
-			const Entity &e = m_ents[id], &old = journal[id].second;
-			if(e.type != "ebox" || !journal[id].first ||
-					(old.ints.at("role") == e.ints.at("role") &&
-					old.ints.at("outlet") == e.ints.at("outlet")))
+			// (to_check holds objgroups the journal has not: find, not [])
+			const Entity &e = m_ents[id];
+			auto old = journal.find(id);
+			if(e.type != "ebox" || old == journal.end() || !old->second.first ||
+					(old->second.second.ints.at("role") == e.ints.at("role") &&
+					old->second.second.ints.at("outlet") == e.ints.at("outlet")))
 				continue;
 			m_check_work += m_ents.size();
 			for(auto &pair : m_ents){

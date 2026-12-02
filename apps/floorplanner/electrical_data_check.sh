@@ -6,10 +6,12 @@
 # JA -> JB -> RJ45, sharing JA-JB in conduit, and a power run to JA.
 # Asserted: accepted; JA-JB drawn as twins; the listing's conduit counts
 # JA-JB once, its CAT5E every run; JA warned of power and data in one
-# box, nothing else; refused: a branch at JB, a run R2-R4 on circuit 1
+# box, nothing else. Refused: a branch at JB, a run R2-R4 on circuit 1
 # (four RJ45 ends), JA made an RJ45 outlet (a middle box not a junction
-# box); with circuit 1's JB-R3 and circuit 2's
-# JA-JB taken away, warned: the open ends and circuit 2 in two pieces.
+# box). With circuit 1's JB-R3 and circuit 2's JA-JB taken away, warned:
+# the open ends and circuit 2 in two pieces. Last, one edit moving a
+# grouped object and making a data circuit's end box a ceiling box is
+# refused, and the group is still on the server (an edit of it accepted).
 # Shots of the plan view before and after (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_data_check.sh
 set -u
@@ -52,6 +54,8 @@ sync 5000
 frames 5
 event fp_elec warnings open
 screenshot $t/open.png
+event fp_elec try data_group
+wait_log 5000 fp elec: try data_group after
 quit
 C
 } > "$t/cmds"
@@ -93,6 +97,9 @@ want = ["box_circuit: R3: on no circuit",
 	"data_open: Circuit 2: the cable in 2 pieces",
 	"data_mixed: JA: power and data in one box"]
 assert got == want, got
+m = re.search(r"fp elec: try data_group: ([^\n]*)", log)
+assert m and m.group(1) == "A data circuit's ends are RJ45 outlets", m and m.group(1)
+assert "fp elec: try data_group after done" in log, re.findall(r"fp elec: try data_group after.*", log)
 print("CAT5E %d m, conduit %d m (JA-JB once); refusals and warnings as listed" % (cable, tube))
 PY
 echo "PASS: data circuits through junction boxes: chained, a shared conduit, refusals, open ends warned"

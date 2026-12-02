@@ -4068,6 +4068,42 @@ local function try(what)
 		run(1, "JB", "R4", 2)
 	elseif what == "data_ends" then
 		run(1, "R2", "R4", 2)
+	elseif what == "data_group" then
+		-- Two grouped boxes, then a data circuit 4 R1-JC made after the
+		-- group; one edit moving a grouped box and making JC a ceiling box
+		-- (refused) leaves the group on the server: setting it is accepted
+		local ph = {}
+		for _, n in ipairs({"def", "i1", "i2", "g", "jc", "c4"}) do
+			ph[n] = d.placeholder()
+		end
+		send({{op = "create", ent = {id = ph.def, type = "definition",
+				ints = {kind = E.KIND.box, w = 300, h = 300, d = 300}}},
+			{op = "create", ent = {id = ph.i1, type = "instance",
+				ints = {def = ph.def, x = 3000, z = 3200}}},
+			{op = "create", ent = {id = ph.i2, type = "instance",
+				ints = {def = ph.def, x = 3600, z = 3200}}},
+			{op = "create", ent = {id = ph.g, type = "objgroup",
+				lists = {members = {ph.i1, ph.i2}}}},
+			{op = "create", ent = {id = ph.jc, type = "ebox", strs = {name = "JC"},
+				ints = {layout = S.layout, role = R.junction, x = 3000, z = 1000}}},
+			{op = "create", ent = {id = ph.c4, type = "circuit", strs = {name = "Data C"},
+				ints = {board = by_name("Main board").id, number = 4, kind = 1,
+					section = 4, cond = 0}}},
+			{op = "create", ent = {id = d.placeholder(), type = "erun",
+				ints = {circuit = ph.c4, a = by_name("R1").id, b = ph.jc, route = 2},
+				lists = {pts = {}}}}}, function(err)
+			if err ~= "" then
+				return done("try " .. what)(err)
+			end
+			local i1, g = E.real_id(ph.i1), E.real_id(ph.g)
+			send({{op = "set", ent = {id = i1, ints = {x = 3100}}},
+				{op = "set", ent = {id = E.real_id(ph.jc), ints = {role = R.ceiling}}}},
+				function(err2)
+					done("try " .. what)(err2)
+					send({{op = "set", ent = {id = g, lists = {members = {i1,
+							E.real_id(ph.i2)}}}}}, done("try " .. what .. " after"))
+				end)
+		end)
 	elseif what == "data_role" then
 		-- JA, which both data circuits pass through, made an RJ45 outlet
 		send({{op = "set", ent = {id = by_name("JA").id, ints = {role = R.outlet,
