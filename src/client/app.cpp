@@ -1810,6 +1810,9 @@ struct CApp: public App, public magic::Application
 	// The root's size before the fit last changed the scale: what a
 	// root-sized element still is for a frame after it ([LUANTI_NO_WORLD])
 	magic::IntVector2 m_fit_prev_root;
+	// What the fit was last made for: never the root's own after it (see
+	// update_ui_fit())
+	magic::WeakPtr<magic::UIElement> m_fit_by;
 	// When a button, a finger or a key was last down: the scale is not
 	// changed under a press or a gesture, nor for FIT_QUIET_US after one
 	int64_t m_input_busy_us = 0;
@@ -2901,11 +2904,19 @@ struct CApp: public App, public magic::Application
 				// root (a loading panel, a HUD) is resized after it, and
 				// counted at its old size it moved the fit, which moved the
 				// root, and the scale flipped between two values for good
-				// ([LUANTI_NO_WORLD], x0.5 and x0.658 twice a second)
-				const bool fill_w = std::abs(sz.x_ - rs.x_) <= 1 ||
-						std::abs(sz.x_ - m_fit_prev_root.x_) <= 1;
-				const bool fill_h = std::abs(sz.y_ - rs.y_) <= 1 ||
-						std::abs(sz.y_ - m_fit_prev_root.y_) <= 1;
+				// ([LUANTI_NO_WORLD], x0.5 and x0.658 twice a second).
+				// Never the one the fit was made for, which was not the
+				// root's size then: Workbench's world menu, 801 high, made
+				// the floor's root 800 high, read as the root's own after
+				// it, and the fit went back up with the menu's foot off
+				// the screen (kit_touch_panes' landscape run, 2026-12-02).
+				// simplified: one sized as the root by chance while another
+				// holds the fit still reads as the root's
+				const bool root_ok = c != m_fit_by.Get();
+				const bool fill_w = root_ok && (std::abs(sz.x_ - rs.x_) <= 1 ||
+						std::abs(sz.x_ - m_fit_prev_root.x_) <= 1);
+				const bool fill_h = root_ok && (std::abs(sz.y_ - rs.y_) <= 1 ||
+						std::abs(sz.y_ - m_fit_prev_root.y_) <= 1);
 				if(fill_w && fill_h){
 					if(depth < 4)
 						scan(c, depth + 1);
@@ -2952,6 +2963,7 @@ struct CApp: public App, public magic::Application
 		if(std::fabs(f - m_fit_factor) > 0.02f){
 			m_fit_factor = f;
 			m_fit_prev_root = rs;
+			m_fit_by = by;
 			if(by)
 				log_i(MODULE, "UI scale fitted to the screen: x%g, by %s"
 						" \"%s\" %ix%i at %i,%i in a root of %ix%i", f,
