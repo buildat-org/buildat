@@ -22,7 +22,8 @@
 --   N.action(e)  a press on a panel's control e, an action of the user's
 --       unless e is a toast's (panel.lua's M.used); a tool or selection
 --       change is seen here
---   N.over(x, y)  whether a point (UI units) is on a toast or the count
+--   N.over(x, y)  whether a point (UI units) is on a toast's button or the
+--       count (a touchscreen's: on a toast)
 --   N.clear()  all gone (the editor suspended)
 --   N.hurry(all, since)  the user's touch on the world or a drag anywhere:
 --       the toasts up from before since (the touch's begin, default now) go
@@ -43,17 +44,16 @@
 -- "n warnings" (those not hidden by Not now) heads the toasts and opens the
 -- Warnings list; in words, as Overpass, the UI's font, has no U+26A0.
 -- [FP_TOUCH_NOTICE_FIT] **Out of the way** (the user, on a phone: "The edit
--- notifications ... tend to cover too much of the view"): a press on a
--- toast (a tap, a swipe; on its Undo too, which still undoes) takes it
--- away as it lets go, desktop too (a click on one no longer goes through).
--- On a touchscreen: a touch on the world (a tap, a drag, a pinch), a drag
--- anywhere (a pane's scroll) or a field's entry leaves the toasts up
--- HURRY_US (N.hurry, editor.lua's fingers); a sheet opened, a field
--- focused (the keyboard), the tool, the view, Electrical or editing
--- changed takes those not refusals away (but one made in the GRACE_US
--- before: its own, "n edits made"); a toast is a line (its last line
--- first, cut with "..."), at SMALL text, with a translucent background and
--- a lower Undo.
+-- notifications ... tend to cover too much of the view"), on a
+-- touchscreen: a press on a toast (a tap, a swipe; on its Undo too, which
+-- still undoes) takes it away as it lets go; a touch on the world (a tap,
+-- a drag, a pinch), a drag anywhere (a pane's scroll) or a field's entry
+-- leaves the toasts up HURRY_US (N.hurry, editor.lua's fingers); a sheet
+-- opened, a field focused (the keyboard), the tool, the view, Electrical
+-- or editing changed takes those not refusals away (but one made in the
+-- GRACE_US before: its own, "n edits made"); a toast is a line (its last
+-- line first, cut with "..."), at SMALL text, with a translucent
+-- background. The desktop's toasts are as before.
 return function(A)
 local S, E, M, magic, log, panel = A.S, A.E, A.M, A.magic, A.log, A.panel
 local N = {list = {}, acts = 0, seconds = 20, last = 0}
@@ -66,9 +66,8 @@ local WARN_US = 250000
 local GRACE_US = 300000
 local TOUCH_MOST = 2
 local HURRY_US = 1500000
--- (a touchscreen's toast: its text size, its background's alpha, its
--- buttons' height in UI units)
-local SMALL, BG_ALPHA, BUTTON_H = 12, 0.72, 40
+-- (a touchscreen's toast: its text size, its background's alpha)
+local SMALL, BG_ALPHA = 12, 0.72
 local MIN_GAP = 200
 local COLORS = {error = {1, 0.45, 0.45}, warn = {1, 0.6, 0.3},
 	edit = {0.6, 0.85, 1}, info = {1, 1, 1}, agent = {1, 1, 1}}
@@ -212,7 +211,7 @@ local function add(lines, kind, merge, passive)
 			text = table.concat(lines, " / ")
 		end
 		set_lines(top, lines, kind)
-		top.t, top.t0, top.flashed = now, now, nil
+		top.t, top.t0, top.flashed, top.cut = now, now, nil, nil
 		log:info("fp notice: " .. kind .. ": " .. text)
 		return top
 	end
@@ -229,6 +228,9 @@ local function add(lines, kind, merge, passive)
 	w.visible = false
 	w.opacity = 1
 	w.color = bg(1, 1, 1)
+	-- (a click on it is what is under it's, but on its buttons; a
+	-- touchscreen's press on it is its own: toast_at)
+	w.enabled = false
 	local col = panel.column(w)
 	col.verticalAlignment = magic.VA_CENTER
 	local n = {w = w, col = col, labels = {}, act = N.acts, t = now, t0 = now,
@@ -276,7 +278,7 @@ local function warned(n, warns)
 			" (and " .. (#warns - 1) .. " more)" or "")
 	set_lines(n, lines, "warn")
 	if n.act == N.acts then
-		n.t0, n.flashed = buildat.get_time_us(), nil
+		n.t0, n.flashed, n.cut = buildat.get_time_us(), nil, nil
 	end
 	log:info("fp notice: warn: " .. n.text)
 	n.not_now = n.not_now or button(n.w, "Not now", "notice not now", function()
@@ -511,11 +513,11 @@ function N.tick()
 		end
 		i = i + 1
 		local room = most - (i == 1 and first or 0)
-		-- (a touchscreen's buttons at BUTTON_H, the text size's scaling
-		-- done)
+		-- (a touchscreen's buttons at the touch size, the text size's
+		-- scaling done)
 		for _, b in ipairs(buttons) do
-			if S.touch and b.minHeight < BUTTON_H then
-				b.minHeight, b.minWidth = BUTTON_H, math.max(b.minWidth, BUTTON_H + 16)
+			if S.touch and b.minHeight < sh.TOUCH then
+				b.minHeight, b.minWidth = sh.TOUCH, math.max(b.minWidth, sh.TOUCH + 24)
 			end
 			room = room - (b.visible and b.minWidth + 4 or 0)
 		end
@@ -560,29 +562,45 @@ function N.tick()
 	end
 end
 
--- The toast at a point (pixels), if one is there and nothing over it
+-- A touchscreen's toast at a point (pixels), if it is the topmost there:
+-- no window of a higher priority over it
 local function toast_at(x, y)
-	if S.paused or panel.popup_open() then
+	if not S.touch or S.paused or panel.popup_open() then
 		return nil
 	end
-	local sc = magic.ui.scale
+	local sc, root = magic.ui.scale, magic.ui.root
+	x, y = x / sc, y / sc
 	for _, n in ipairs(N.list) do
-		if panel.over({n.w}, x / sc, y / sc) then
+		if panel.over({n.w}, x, y) then
+			for i = 0, root:GetNumChildren() - 1 do
+				local c = root:GetChild(i)
+				-- (one not the app's is nil)
+				if c and c.enabled and c.priority > n.w.priority and
+						panel.over({c}, x, y) then
+					return nil
+				end
+			end
 			return n
 		end
 	end
 	return nil
 end
 
--- Whether a point (UI units) is on a toast or the count
+-- Whether a point (UI units) is on a toast's button or the count (a
+-- touchscreen's: anywhere on a toast)
 function N.over(x, y)
+	local l = {N.count and N.count.visible and N.count_b}
+	for _, n in ipairs(N.list) do
+		l[#l + 1] = n.w.visible and n.undo or nil
+		l[#l + 1] = n.w.visible and n.not_now or nil
+	end
 	local sc = magic.ui.scale
-	return panel.over({N.count and N.count.visible and N.count_b}, x, y) or
-			toast_at(x * sc, y * sc) ~= nil
+	return panel.over(l, x, y) or toast_at(x * sc, y * sc) ~= nil
 end
 
--- A press on a toast takes it away as it lets go (in N.tick: its button's
--- Released first); pressed: the mouse's and each finger's toast
+-- A touchscreen's press on a toast takes it away as it lets go (in
+-- N.tick: its button's Released first); pressed: the mouse's (the first
+-- finger's) and each finger's toast
 local pressed = {}
 local function press(k, x, y)
 	pressed[k] = toast_at(x, y)

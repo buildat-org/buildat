@@ -24,7 +24,6 @@
 #   7. the count opens the Warnings list; Not now on "SW X: on no circuit":
 #      one left, the newest toast dim (a panel's control pressed: an
 #      action); another client's edit of SW X brings it back, no toast;
-#      a click on the newest toast takes it away ([FP_TOUCH_NOTICE_FIT]);
 # Touch (BUILDAT_TOUCH=1, 412x900):
 #   8. an edit's toast in the world's rect, off the corner button (the
 #      count's row beside it); its Undo tapped: "Undone: ...", the toast
@@ -192,7 +191,7 @@ if phase == "touch":
     print("touch: three edits: %s" % ts)
     assert len(ts) == 2 and ts[0][5].endswith("-> 1180"), ts
     for k, st, u, a, (x, y, w, h), text in ts:
-        assert h <= 56, ts
+        assert h <= 64, ts
     ok("touch: three edits, two shown, one line each (%d and %d px)" % (ts[0][4][3], ts[1][4][3]))
     shot("touch_two.png")
     x, y, w, h = ts[0][4]
@@ -206,13 +205,14 @@ if phase == "touch":
     world = [int(v) for v in re.findall(r"fp shell: pixels: the world (\d+) (\d+) (\d+) (\d+)",
         log())[-1]]
     x0, y0 = world[0] + world[2] // 2, world[1] + world[3] * 3 // 4
+    m = len(log())
     cmd("mouse_pos %d %d" % (x0, y0), "finger_down 1 %d %d" % (x0, y0), "mouse_down left",
         "frames 2")
     for i in range(1, 11):
         cmd("finger_move 1 %d %d" % (x0 + 6 * i, y0), "mouse_pos %d %d" % (x0 + 6 * i, y0),
             "frames 1")
-    m = len(log())
-    step(r"fp notices: \d+ hurried", "frames 3", "mouse_up left", "finger_up 1")
+    cmd("frames 3", "mouse_up left", "finger_up 1")
+    until(lambda: re.search(r"fp notices: \d+ hurried", log()[m:]), "hurried")
     t0 = time.time()
     until(lambda: re.search(r"fp notice gone \(hurried\): Switch box SW Y: height 1160 -> 1170",
         log()[m:]), "the toast gone, hurried", 5)
@@ -222,7 +222,7 @@ if phase == "touch":
     shot("touch_warn.png")
     r = step(r"fp notices \(qw\): [^\n]*\n", "frames 2", "event fp_notices qw").group(0)
     m = re.search(r'warn full undo \d+ ms at -?\d+ -?\d+ \d+ (\d+) "[^"]*" shown "([^"]*)"', r)
-    assert m and int(m[1]) <= 56 and m[2].startswith("Warning: ") and m[2].endswith("..."), r
+    assert m and int(m[1]) <= 64 and m[2].startswith("Warning: ") and m[2].endswith("..."), r
     ok("touch: a warning's toast a line, \"%s\"" % m[2])
     # (one more for the end of editing to take away)
     step(r"fp edit line: Switch box SW Y: height \d+ -> 1190",
@@ -251,6 +251,7 @@ if phase == "touch":
         assert y >= world[1] and y + h <= sheet[1] - 48 and h <= 40, (world, sheet, ts)
     ok("touch, viewing: the toasts under the bar, over the sheet, the refusal a line")
     shot("touch_viewing.png")
+    assert "Failed to run function" not in log(), "a Lua error in the client"
     sys.exit(0)
 
 until(lambda: "Entered the plan p1" in log(), "the plan", 120)
@@ -324,10 +325,7 @@ c2, ts2 = toasts()
 assert ts[0][1] == "dim", ts
 assert [x[5] for x in ts2] == [x[5] for x in ts] and ts2[0][1] == "dim", (ts, ts2)
 ok("the list's Not now: 1 left, the newest toast dim; another client's change to SW X: 2, no toast")
-k, s, u, a, (x, y, w, h), text = ts2[0]
-step(r"fp notice gone \(tapped\): " + re.escape(text), "mouse_pos %d %d" % (x + 10, y + h // 2),
-    "frames 2", "mouse_click left")
-ok("a click on the newest toast takes it away")
+assert "Failed to run function" not in log(), "a Lua error in the client"
 cmd("quit")
 PY
 
