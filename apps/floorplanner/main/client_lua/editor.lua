@@ -6819,6 +6819,10 @@ local function world_label(x_mm, y_mm, z_mm, text)
 		t:SetTextEffect(magic.TE_SHADOW)
 		-- Of the scene: under every panel and menu, whenever it was made
 		t.priority = -10
+		-- ([FP_TOUCH_NOTICE_FIT]) Placed from the root's size, so out of the
+		-- client's UI fit: a long tip near a phone's middle scaled the UI
+		-- down, which moved it, and the scale flapped
+		t:SetVar("FollowsRoot", "1")
 		label_nodes[label_i] = t
 	end
 	local cam = S.view == "2d" and cam2d or cam3d
