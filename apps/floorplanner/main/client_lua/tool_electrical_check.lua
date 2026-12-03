@@ -1,0 +1,1337 @@
+-- Buildat: apps/floorplanner/main/client_lua/tool_electrical_check.lua
+-- http://www.apache.org/licenses/LICENSE-2.0
+-- Copyright 2026 Perttu Ahola <celeron55@gmail.com>
+--
+-- [FP_ELECTRICAL] The check driver of tool_electrical.lua, which runs this
+-- file where this code stood ([FILE_SPLITS_1203]: moved out as it was).
+-- Each L.x is that file's local x; the ones its drawing replaces as it is
+-- rebuilt come as getters, x(), and the ones written here as setters.
+return function(E, L)
+local M, R, S, W, boxes_here =
+		L.M, L.R, L.S, L.W, L.boxes_here
+local build3d, camera_frame, circuit_color, circuits, dim_alphas =
+		L.build3d, L.camera_frame, L.circuit_color, L.circuits, L.dim_alphas
+local dim_node, dim_objects_node, doc, done, el =
+		L.dim_node, L.dim_objects_node, L.doc, L.done, L.el
+local geom, inserts_short, label_lines, line_px, log =
+		L.geom, L.inserts_short, L.label_lines, L.line_px, L.log
+local magic, mm_per_px, overlap, plan_paths, refresh_panels =
+		L.magic, L.mm_per_px, L.overlap, L.plan_paths, L.refresh_panels
+local run_at, select, send, settings, sym_unit =
+		L.run_at, L.select, L.send, L.settings, L.sym_unit
+local symbol =
+		L.symbol
+local boxes3d_at, boxes3d_counts, boxes3d_tip, label_at, label_counts =
+		L.boxes3d_at, L.boxes3d_counts, L.boxes3d_tip, L.label_at, L.label_counts
+local label_text, labels_node, lines_n, placed_blocks, placed_syms =
+		L.label_text, L.labels_node, L.lines_n, L.placed_blocks, L.placed_syms
+local thick_n =
+		L.thick_n
+local set_avoid, set_boxes3d_key = L.set_avoid, L.set_boxes3d_key
+--
+-- For a check ([FP_ELECTRICAL]'s): "event fp_elec <command> <args>"
+--
+-- The case, by box names; a wall is found by a point on its line
+local function wall_near(x, z)
+	local d = doc()
+	for _, w in ipairs(d.of_type("wall")) do
+		local f = el.wall_line(d.ents, w.id, geom)
+		local na = d.ents[w.ints.a]
+		if f and na.ints.layout == S.layout then
+			local t = (x - f.ax) * f.ux + (z - f.az) * f.uz
+			local px, pz = f.ax + f.ux * t, f.az + f.uz * t
+			if t >= 0 and t <= f.len and geom.len(px - x, pz - z) < 1 then
+				return w.id, f, t
+			end
+		end
+	end
+end
+
+local function by_name(name)
+	for _, b in ipairs(doc().of_type("ebox")) do
+		if b.strs.name == name then
+			return b
+		end
+	end
+end
+
+local function circuit_no(n)
+	for _, c in ipairs(circuits()) do
+		if c.ints.number == n then
+			return c
+		end
+	end
+end
+
+-- The user's case (the check's): a board, three rooms' boxes, four
+-- circuits and their runs. Boxes: {name, role, x, z, into x, into z,
+-- height (nil on the ceiling), fields}.
+local CASE_BOXES = {
+	{"Main board", R.board, 1000, 0, 1000, 1000, 1500, {surface = 1, fuse = 25}},
+	{"J1", R.junction, 1000, 2000},
+	{"SW W", R.switch, 0, 2000, 1000, 2000, 1050, {gangs = 2}},
+	{"SW E", R.switch, 6000, 2000, 5000, 2000, 1050, {gangs = 2}},
+	{"Living A", R.ceiling, 2000, 2000},
+	{"Living B", R.ceiling, 4000, 2000},
+	{"KJ", R.junction, 7500, 2000},
+	{"Kitchen 1", R.ceiling, 7500, 1000},
+	{"Kitchen 2", R.ceiling, 7500, 3000},
+	{"SW K", R.switch, 6000, 3500, 7000, 3500, 1050},
+	{"SJ", R.junction, 3000, 5500},
+	{"SW S", R.switch, 0, 5500, 1000, 5500, 1050},
+	{"Desk 1", R.outlet, 2000, 7000, 2000, 6000, 300, {count = 2}},
+	{"Desk 2", R.outlet, 4000, 7000, 4000, 6000, 300, {count = 2}},
+	{"Outlet S", R.outlet, 6000, 5500, 5000, 5500, 300},
+	{"Data 1", R.outlet, 5000, 7000, 5000, 6000, 300, {outlet = 1}},
+	{"Data 2", R.outlet, 5000, 4000, 5000, 5000, 300, {outlet = 1}},
+}
+local CASE_CONTROLS = {
+	{"SW W", 1, {"Living A"}}, {"SW W", 2, {"Living B"}},
+	{"SW E", 1, {"Living A"}}, {"SW E", 2, {"Living B"}},
+	{"SW K", 1, {"Kitchen 1", "Kitchen 2"}},
+	{"SW S", 1, {"Desk 1", "Desk 2"}},
+}
+local CASE_CIRCUITS = {
+	{1, "Living lights", {}},
+	{2, "Kitchen lights", {}},
+	{3, "Study outlets", {fuse = 16, section = 2, conduit = 1}},
+	{4, "Data", {kind = 1, section = 4, cond = 0}, "data 1"},
+}
+-- {circuit, a, b, route, fields}
+local CASE_RUNS = {
+	{1, "Main board", "J1", 2, {section = 2}},
+	{1, "J1", "SW W", 2}, {1, "J1", "Living A", 2}, {1, "Living A", "Living B", 2},
+	{1, "Living B", "SW E", 2},
+	{2, "Main board", "KJ", 2}, {2, "KJ", "Kitchen 1", 2}, {2, "KJ", "Kitchen 2", 2},
+	{2, "KJ", "SW K", 2},
+	{3, "Main board", "SJ", 2}, {3, "SJ", "SW S", 2}, {3, "SJ", "Desk 1", 2},
+	{3, "Desk 1", "Desk 2", 0}, {3, "SJ", "Outlet S", 2},
+	{4, "Data 1", "Data 2", 3},
+}
+
+-- One of each warning on top of the case (electrical_warn_check): a box
+-- with no run, a circuit with none, one off the board, a gang controlling
+-- nothing, Outlet S linked from a switch with no runs and from one on
+-- circuit 2, a 1.5 mm2 run behind 16 A, an RJ45 box on a power circuit
+local WARN_BOXES = {
+	{"Lone", R.junction, 1500, 4800},
+	{"Iso A", R.junction, 6800, 600},
+	{"Iso B", R.junction, 8200, 600},
+	{"SW X", R.switch, 0, 5000, 1000, 5000, 1050},
+	{"SW Y", R.switch, 6000, 1000, 7000, 1000, 1050},
+	{"Data 3", R.outlet, 2000, 4000, 2000, 5000, 300, {outlet = 1}},
+}
+local WARN_CONTROLS = {{"SW X", 1, {"Outlet S"}}, {"SW Y", 1, {"Outlet S"}}}
+local WARN_CIRCUITS = {{5, "Spare", {}}, {6, "Island", {}}}
+local WARN_RUNS = {{6, "Iso A", "Iso B", 2}, {2, "KJ", "SW Y", 2},
+	{3, "SJ", "Data 3", 2}}
+-- {box, fields} or {a, b, fields} for the run between them
+local WARN_SETS = {{"SW K", {gangs = 2}}, {"SJ", "Outlet S", {section = 1}}}
+
+-- Boxes 200 mm apart on the living room's south wall (the view check's
+-- label placement), one unnamed; a Schuko and an RJ45 box on no circuit
+-- (the filter's power and data)
+local CLOSE_BOXES = {
+	{"Close 1", R.outlet, 2000, 0, 2000, 1000, 300, {count = 2}},
+	{"Close 2", R.outlet, 2200, 0, 2200, 1000, 300},
+	{"Close 3", R.device, 2400, 0, 2400, 1000, 1050},
+	{"", R.outlet, 2600, 0, 2600, 1000, 300},
+	{"Lone P", R.outlet, 3000, 4000, 3000, 3000, 300},
+	{"Lone D", R.outlet, 4000, 4000, 4000, 3000, 300, {outlet = 1}},
+}
+local CLOSE_CIRCUITS = {{7, "Close", {fuse = 16, section = 2}}}
+local CLOSE_RUNS = {{7, "Main board", "Close 1", 2}, {7, "Close 1", "Close 2", 2},
+	{7, "Close 2", "Close 3", 2}, {7, "Close 3", "", 2}}
+
+-- The controls' case (electrical_ctl_check, a tester's building): two wall
+-- heaters (device boxes) on two circuits, a thermostat by each, a
+-- cabinet of two contactors on both circuits; in a room of its own
+local CTL_BOXES = {
+	{"Main board", R.board, 1000, 0, 1000, 1000, 1500, {surface = 1, fuse = 25}},
+	{"J1", R.junction, 1000, 2000},
+	{"J2", R.junction, 5000, 2000},
+	{"H1", R.device, 0, 2000, 1000, 2000, 300},
+	{"H2", R.device, 6000, 2000, 5000, 2000, 300},
+	{"T1", R.thermostat, 1000, 4000, 1000, 3000, 1050},
+	{"T2", R.thermostat, 5000, 4000, 5000, 3000, 1050},
+	{"K", R.cabinet, 3000, 0, 3000, 1000, 1500, {surface = 1, gangs = 2}},
+}
+local CTL_CIRCUITS = {{1, "Heaters A", {}}, {2, "Heaters B", {}}}
+local CTL_RUNS = {{1, "Main board", "J1", 2}, {1, "J1", "H1", 2}, {1, "J1", "T1", 2},
+	{1, "J1", "K", 2}, {2, "Main board", "J2", 2}, {2, "J2", "H2", 2},
+	{2, "J2", "T2", 2}, {2, "J2", "K", 2}}
+-- Each stage's lists, by box (the loads by name): T1 over both heaters,
+-- contactor 1 in parallel (a); a heater a thermostat, a contactor in
+-- parallel with each (b); T1 and contactor 1 in series (c)
+local CTL_STAGES = {
+	a = {{"T1", {controls1 = {"H1", "H2"}}}, {"K", {controls1 = {"H1", "H2"}}}},
+	b = {{"T1", {controls1 = {"H1"}}}, {"T2", {controls1 = {"H2"}}},
+		{"K", {controls1 = {"H1"}, controls2 = {"H2"}}}},
+	c = {{"T1", {mode = {3}}}, {"K", {mode = {3, 0}}}},
+}
+
+-- The renovation's case (electrical_exist_check): circuit 1 in conduit,
+-- its board run's conduit and N, L1 there already, O1-O2 in an existing
+-- conduit through the floor (no cavity), SW1 to be linked to O2 later;
+-- circuit 2 an MMJ with N and L1 there (a new cable); circuit 3 a lamp
+-- and its switch, both runs all there. {.., fields, exist}
+local EXIST_BOXES = {
+	{"Main board", R.board, 1000, 0, 1000, 1000, 1500, {surface = 1, fuse = 25}},
+	{"J1", R.junction, 1000, 2000},
+	{"O1", R.outlet, 0, 2000, 1000, 2000, 300},
+	{"O2", R.outlet, 1000, 4000, 1000, 3000, 300},
+	{"SW1", R.switch, 2000, 0, 2000, 1000, 1050},
+	{"O3", R.outlet, 6000, 2000, 5000, 2000, 300},
+	{"SW3", R.switch, 5000, 0, 5000, 1000, 1050},
+	{"Lamp", R.ceiling, 5000, 2500},
+}
+local EXIST_CIRCUITS = {{1, "Conduit", {conduit = 1}}, {2, "Cable", {}},
+	{3, "Light", {}}}
+local EXIST_RUNS = {
+	{1, "Main board", "J1", 2, {exist_conduit = 1}, "N,L1"}, {1, "J1", "O1", 2},
+	{1, "O1", "O2", 1, {exist_conduit = 1}}, {1, "J1", "SW1", 2},
+	{2, "Main board", "O3", 2, {}, "N,L1"},
+	{3, "Main board", "SW3", 2, {}, "PE,N,L1"}, {3, "SW3", "Lamp", 2, {}, "PE,N,S(A)"},
+}
+
+-- Twins' case (electrical_twin_check): three circuits' runs from the
+-- board to J1, two from J1 to J2, one of them drawn from J2, and a lamp
+-- for each circuit
+local TWIN_BOXES = {
+	{"Main board", R.board, 1000, 0, 1000, 1000, 1500, {surface = 1, fuse = 25}},
+	{"J1", R.junction, 1000, 2000},
+	{"J2", R.junction, 4000, 2000},
+	{"Lamp A", R.ceiling, 4600, 3000},
+	{"Lamp B", R.ceiling, 3400, 3000},
+	{"Lamp C", R.ceiling, 1000, 3400},
+}
+local TWIN_CIRCUITS = {{1, "A", {}}, {2, "B", {}}, {3, "C", {}}}
+local TWIN_RUNS = {{1, "Main board", "J1", 2}, {2, "Main board", "J1", 2},
+	{3, "Main board", "J1", 2}, {1, "J1", "J2", 2}, {2, "J2", "J1", 2},
+	{1, "J2", "Lamp A", 2}, {2, "J2", "Lamp B", 2}, {3, "J1", "Lamp C", 2}}
+
+-- Data through junction boxes (electrical_data_check): two data circuits
+-- in conduit from RJ45 outlets on the west wall through JA and JB to the
+-- east wall's, sharing JA-JB (circuit 2's drawn from JB); a power run to
+-- JA
+local DATA_BOXES = {
+	{"Main board", R.board, 3000, 0, 3000, 1000, 1500, {surface = 1, fuse = 25}},
+	{"R1", R.outlet, 0, 1000, 1000, 1000, 300, {outlet = 1}},
+	{"R2", R.outlet, 0, 3000, 1000, 3000, 300, {outlet = 1}},
+	{"R3", R.outlet, 6000, 1000, 5000, 1000, 300, {outlet = 1}},
+	{"R4", R.outlet, 6000, 3000, 5000, 3000, 300, {outlet = 1}},
+	{"JA", R.junction, 1500, 2000},
+	{"JB", R.junction, 4500, 2000},
+}
+local DATA_CIRCUITS = {{1, "Data A", {kind = 1, section = 4, cond = 0, conduit = 1}},
+	{2, "Data B", {kind = 1, section = 4, cond = 0, conduit = 1}}, {3, "Light", {}}}
+local DATA_RUNS = {{1, "R1", "JA", 2}, {1, "JA", "JB", 2}, {1, "JB", "R3", 2},
+	{2, "R2", "JA", 2}, {2, "JB", "JA", 2}, {2, "JB", "R4", 2},
+	{3, "Main board", "JA", 2}}
+
+-- Crowded labels' case (electrical_side_check): J1-Lamp 2 pulled north
+-- by a point, J3-Lamp 4 the same curve 120 mm inside it; on the north
+-- wall two stacks 600 mm apart, a run within each; W1-W2 close on the
+-- south wall (the wall in the way of its labels)
+local SIDE_BOXES = {
+	{"Main board", R.board, 500, 4000, 500, 3000, 1500, {surface = 1, fuse = 25}},
+	{"J1", R.junction, 1000, 1500}, {"Lamp 2", R.ceiling, 5000, 1500},
+	{"J3", R.junction, 1000, 1380}, {"Lamp 4", R.ceiling, 5000, 1380},
+	{"A low", R.outlet, 4800, 4000, 4800, 3000, 300},
+	{"A high", R.outlet, 4800, 4000, 4800, 3000, 1050},
+	{"B low", R.outlet, 4200, 4000, 4200, 3000, 300},
+	{"B high", R.outlet, 4200, 4000, 4200, 3000, 1050},
+	{"W1", R.outlet, 2400, 0, 2400, 1000, 300}, {"W2", R.outlet, 2800, 0, 2800, 1000, 300},
+}
+local SIDE_CIRCUITS = {{1, "Outer", {}}, {2, "Inner", {}}}
+local SIDE_RUNS = {{1, "Main board", "J1", 2}, {1, "J1", "Lamp 2", 2, {}, nil, {3000, 2800}},
+	{2, "Main board", "J3", 2}, {2, "J3", "Lamp 4", 2, {}, nil, {3000, 2680}},
+	{1, "Lamp 2", "A low", 2}, {1, "A low", "A high", 2},
+	{2, "Lamp 4", "B low", 2}, {2, "B low", "B high", 2}, {2, "W1", "W2", 2}}
+
+-- The attic's and the crawl space's case (electrical_crawl_check): on to
+-- a lamp through a ceiling box (Attic), on to an outlet through a ceiling
+-- junction (Crawl) by the floor's cavity, one circuit in conduit
+local CRAWL_BOXES = {
+	{"Main board", R.board, 1000, 0, 1000, 1000, 1500, {surface = 1, fuse = 25}},
+	{"Attic", R.ceiling, 2000, 2000},
+	{"Lamp", R.ceiling, 4000, 2000},
+	{"O1", R.outlet, 6000, 2000, 5000, 2000, 300},
+	{"Crawl", R.junction, 4000, 5000},
+	{"O2", R.outlet, 0, 5000, 1000, 5000, 300},
+}
+local CRAWL_CIRCUITS = {{1, "Mixed", {conduit = 1}}}
+local CRAWL_RUNS = {{1, "Main board", "Attic", 2}, {1, "Attic", "Lamp", 2},
+	{1, "Main board", "O1", 2}, {1, "O1", "Crawl", 1}, {1, "Crawl", "O2", 1}}
+
+local function build_case(boxes, controls, cs, runs, sets, tag)
+	local ops, ph = {}, {}
+	local function box(n)
+		return ph[n] or by_name(n).id
+	end
+	for _, b in ipairs(boxes) do
+		local id = doc().placeholder()
+		ph[b[1]] = id
+		local ints = {layout = S.layout, role = b[2]}
+		for k, v in pairs(b[8] or {}) do
+			ints[k] = v
+		end
+		if b[7] then
+			local wid, f, t = wall_near(b[3], b[4])
+			if not wid then
+				log:info("fp elec case: no wall at " .. b[3] .. " " .. b[4])
+				return
+			end
+			ints.wall, ints.along, ints.height = wid, math.floor(t + 0.5), b[7]
+			ints.side = ((b[5] - f.ax) * -f.uz + (b[6] - f.az) * f.ux) >= 0 and 0 or 1
+		else
+			ints.x, ints.z = b[3], b[4]
+		end
+		ops[#ops + 1] = {op = "create", ent = {id = id, type = "ebox", ints = ints,
+				strs = {name = b[1]}}}
+	end
+	for _, c in ipairs(controls) do
+		local l = {}
+		for k, n in ipairs(c[3]) do
+			l[k] = box(n)
+		end
+		ops[#ops + 1] = {op = "set", ent = {id = box(c[1]),
+				lists = {["controls" .. c[2]] = l}}}
+	end
+	for _, c in ipairs(cs) do
+		local id = doc().placeholder()
+		ph["c" .. c[1]] = id
+		local ints = {board = box("Main board"), number = c[1]}
+		for k, v in pairs(c[3]) do
+			ints[k] = v
+		end
+		ops[#ops + 1] = {op = "create", ent = {id = id, type = "circuit",
+				ints = ints, strs = {name = c[2], wires = c[4] or ""}}}
+	end
+	for _, r in ipairs(runs) do
+		local ints = {circuit = ph["c" .. r[1]] or circuit_no(r[1]).id, a = box(r[2]),
+				b = box(r[3]), route = r[4]}
+		for k, v in pairs(r[5] or {}) do
+			ints[k] = v
+		end
+		ops[#ops + 1] = {op = "create", ent = {id = doc().placeholder(),
+				type = "erun", ints = ints, strs = {exist = r[6]}, lists = {pts = r[7] or {}}}}
+	end
+	for _, st in ipairs(sets or {}) do
+		local id = not st[3] and box(st[1])
+		for _, r in ipairs(st[3] and doc().of_type("erun") or {}) do
+			if r.ints.a == box(st[1]) and r.ints.b == box(st[2]) then
+				id = r.id
+			end
+		end
+		ops[#ops + 1] = {op = "set", ent = {id = id, ints = st[3] or st[2]}}
+	end
+	if not sets then
+		-- The kitchen's outer wall a framed one with no cavity to cut into
+		local w = wall_near(9000, 2000)
+		if w then
+			ops[#ops + 1] = {op = "set", ent = {id = w, ints = {cavity = 0}}}
+		end
+	end
+	send(ops, done(tag or sets and "warncase" or "case"))
+end
+
+-- Every run's derivation, by its boxes' names, and every switch box's
+-- inserts, in the log
+local function dump(tag)
+	local d = doc()
+	local der = E.elec_derived()
+	local lines = {}
+	for id, r in pairs(der.runs) do
+		local e = d.ents[id]
+		lines[#lines + 1] = string.format("fp elec %s: run %s-%s: %s | %s | %s | %d mm",
+				tag, el.box_name(d.ents, e.ints.a), el.box_name(d.ents, e.ints.b),
+				r.text, r.cable, r.section, math.floor(r.len + 0.5))
+	end
+	for id, b in pairs(der.boxes) do
+		lines[#lines + 1] = "fp elec " .. tag .. ": box " ..
+				el.box_name(d.ents, id) .. ": " .. b.inserts
+	end
+	table.sort(lines)
+	for _, l in ipairs(lines) do
+		log:info(l)
+	end
+	log:info("fp elec " .. tag .. ": " .. #lines .. " lines")
+end
+
+-- Edits the server is to refuse, each logged with the reason
+local function try(what)
+	local d = doc()
+	local function run(c, a, b, route, pts, unchecked)
+		local ca, ba, bb = circuit_no(c), by_name(a) or a, by_name(b) or b
+		if not (ca and ba and bb) then
+			log:info("fp elec try " .. what .. ": missing parts")
+			return
+		end
+		send({{op = "create", ent = {id = d.placeholder(), type = "erun",
+				ints = {circuit = ca.id, a = ba.id, b = bb.id, route = route,
+				unchecked = unchecked}, lists = {pts = pts or {}}}}}, done("try " .. what))
+	end
+	if what == "loop" then
+		run(1, "SW E", "SW W", 2)
+	elseif what == "data_schuko" then
+		-- The data run moved to end at a Schuko box
+		for _, r in ipairs(d.of_type("erun")) do
+			if r.ints.circuit == circuit_no(4).id then
+				send({{op = "set", ent = {id = r.id, ints = {b = by_name("Desk 2").id}}}},
+						done("try " .. what))
+			end
+		end
+	elseif what == "data_two" then
+		run(4, "Data 2", "Data 1", 3)
+	elseif what == "data_branch" then
+		run(1, "JB", "R4", 2)
+	elseif what == "unchecked_power" then
+		-- [FP_EL_UNCHECKED] Off the board, through the floor's closed cavity
+		run(3, "R1", "R2", 1, nil, 1)
+	elseif what == "unchecked_apart" then
+		-- On data circuit 1, apart from its chain
+		run(1, "R2", "R4", 2, nil, 1)
+	elseif what == "data_ends" then
+		run(1, "R2", "R4", 2)
+	elseif what == "data_group" then
+		-- Two grouped boxes, then a data circuit 4 R1-JC made after the
+		-- group; one edit moving a grouped box and making JC a ceiling box
+		-- (refused) leaves the group on the server: setting it is accepted
+		local ph = {}
+		for _, n in ipairs({"def", "i1", "i2", "g", "jc", "c4"}) do
+			ph[n] = d.placeholder()
+		end
+		send({{op = "create", ent = {id = ph.def, type = "definition",
+				ints = {kind = E.KIND.box, w = 300, h = 300, d = 300}}},
+			{op = "create", ent = {id = ph.i1, type = "instance",
+				ints = {def = ph.def, x = 3000, z = 3200}}},
+			{op = "create", ent = {id = ph.i2, type = "instance",
+				ints = {def = ph.def, x = 3600, z = 3200}}},
+			{op = "create", ent = {id = ph.g, type = "objgroup",
+				lists = {members = {ph.i1, ph.i2}}}},
+			{op = "create", ent = {id = ph.jc, type = "ebox", strs = {name = "JC"},
+				ints = {layout = S.layout, role = R.junction, x = 3000, z = 1000}}},
+			{op = "create", ent = {id = ph.c4, type = "circuit", strs = {name = "Data C"},
+				ints = {board = by_name("Main board").id, number = 4, kind = 1,
+					section = 4, cond = 0}}},
+			{op = "create", ent = {id = d.placeholder(), type = "erun",
+				ints = {circuit = ph.c4, a = by_name("R1").id, b = ph.jc, route = 2},
+				lists = {pts = {}}}}}, function(err)
+			if err ~= "" then
+				return done("try " .. what)(err)
+			end
+			local i1, g = E.real_id(ph.i1), E.real_id(ph.g)
+			send({{op = "set", ent = {id = i1, ints = {x = 3100}}},
+				{op = "set", ent = {id = E.real_id(ph.jc), ints = {role = R.ceiling}}}},
+				function(err2)
+					done("try " .. what)(err2)
+					send({{op = "set", ent = {id = g, lists = {members = {i1,
+							E.real_id(ph.i2)}}}}}, done("try " .. what .. " after"))
+				end)
+		end)
+	elseif what == "data_role" then
+		-- JA, which both data circuits pass through, made an RJ45 outlet
+		send({{op = "set", ent = {id = by_name("JA").id, ints = {role = R.outlet,
+				outlet = 1}}}}, done("try " .. what))
+	elseif what == "data_open" then
+		-- Circuit 1's JB-R3 and circuit 2's JB-JA taken away
+		local ops = {}
+		for _, r in ipairs(d.of_type("erun")) do
+			local n = d.ents[r.ints.circuit].ints.number .. " " ..
+					el.box_name(d.ents, r.ints.a) .. "-" .. el.box_name(d.ents, r.ints.b)
+			if n == "1 JB-R3" or n == "2 JB-JA" then
+				ops[#ops + 1] = {op = "delete", ent = {id = r.id}}
+			end
+		end
+		send(ops, done("try " .. what))
+	elseif what == "floor_route" then
+		run(3, "Outlet S", "Desk 2", 1)
+	elseif what == "wall_route" then
+		-- To the box the check put on the kitchen's outer wall
+		local w = wall_near(9000, 2000)
+		local onto
+		for _, b in ipairs(d.of_type("ebox")) do
+			if b.ints.wall == w then
+				onto = b
+			end
+		end
+		run(2, "KJ", onto, 0)
+	elseif what == "wall_along" then
+		-- In the walls' cavities from SW K east, then 2500 mm along the
+		-- kitchen's outer wall, 50 mm off its line, to a ceiling box
+		run(2, "SW K", "Kitchen 1", 0, {8950, 3500, 8950, 1000})
+	elseif what == "exist_floor" then
+		-- The renovation's O1-O2 through the floor, its conduit not there
+		run(1, "O1", "O2", 1)
+	elseif what == "lone_run" then
+		-- The warnings' lone box put on circuit 1
+		run(1, "J1", "Lone", 2)
+	elseif what == "ceiling_switch" then
+		-- A switch box on the ceiling 300 mm off the living room's west
+		-- wall, as a click beside a wall used to put one, run to J1
+		send({{op = "create", ent = {id = d.placeholder(), type = "ebox",
+				ints = {layout = S.layout, role = R.switch, gangs = 1, x = 300,
+					z = 3000}, strs = {name = "SW C"}}}}, function(err)
+			if err == "" then
+				run(1, "J1", "SW C", 2)
+			end
+		end)
+	end
+end
+
+-- [FP_LIGHTS_ELEC] The lights check's commands; a box is "sw<n>" or
+-- "c<n>", the nth switch or ceiling box by id. "lights <tag>": every box
+-- (place, gangs, controls, lamps), every lamp's state, what is left of the
+-- Switch kind, the control groups and the warnings; "lightface <box>
+-- <gang>": the walker 700 mm out from the box's face, looking at its
+-- middle or, of two gangs, that gang's half; "lightset <switch> <gangs>
+-- <boxes>,... <boxes>,...": its gangs' controls; "lightpick <box>":
+-- selected
+local function lights_command(cmd, arg)
+	local d = doc()
+	local function box(ref)
+		local role, n = ref:match("^(%a+)(%d+)$")
+		local ids = {}
+		for _, b in ipairs(d.of_type("ebox")) do
+			if b.ints.role == (role == "sw" and R.switch or R.ceiling) then
+				ids[#ids + 1] = b.id
+			end
+		end
+		table.sort(ids)
+		return d.ents[ids[tonumber(n)] or 0]
+	end
+	if cmd == "lights" then
+		local lines = {}
+		for _, b in ipairs(d.of_type("ebox")) do
+			local i, l = b.ints, b.lists
+			lines[#lines + 1] = string.format("box %d role %d wall %d along %d side %d " ..
+					"height %d x %d z %d surface %d gangs %d c1 %s c2 %s lamps %s", b.id,
+					i.role, i.wall, i.along, i.side, i.height, i.x, i.z, i.surface, i.gangs,
+					table.concat(l.controls1, ","), table.concat(l.controls2, ","),
+					table.concat(l.lamps, ","))
+		end
+		local old = 0
+		for _, e in ipairs(d.of_type("definition")) do
+			old = old + (e.ints.kind == 5 and 1 or 0)
+		end
+		for _, e in ipairs(d.of_type("instance")) do
+			if E.is_lamp(e.id) then
+				lines[#lines + 1] = string.format("lamp %d on %d lit %s at %d %d", e.id,
+						e.ints.on, tostring(E.lamp_on(e.id)), e.ints.x, e.ints.z)
+			end
+		end
+		lines[#lines + 1] = "switch definitions " .. old
+		local der = E.elec_derived()
+		for _, g in ipairs(der.control) do
+			lines[#lines + 1] = "group " .. g.key .. ": " .. #g.gangs .. " " .. el.MODES[g.mode]
+		end
+		for _, wn in ipairs(der.warnings) do
+			lines[#lines + 1] = "warning " .. wn.kind .. " " .. tostring(wn.id)
+		end
+		table.sort(lines)
+		for _, ln in ipairs(lines) do
+			log:info("fp lights " .. arg .. ": " .. ln)
+		end
+	elseif cmd == "lightface" then
+		local ref, gang = arg:match("^(%S+) (%d+)$")
+		local b = box(ref)
+		local s = el.box_solid(d.ents, b, geom)
+		local ex, ez = s.fx + s.nx * 700, s.fz + s.nz * 700
+		local tx, tz = s.fx, s.fz
+		if b.ints.gangs > 1 then
+			-- Right, seen looking at it: (-nz, nx)
+			local k = (gang == "2" and 1 or -1) * s.fw / 4
+			tx, tz = tx - s.nz * k, tz + s.nx * k
+		end
+		M.pick_view("walk")
+		S.walk.x, S.walk.z, S.walk.feet, S.walk.placed = ex, ez, 0, true
+		local dx, dy, dz = tx - ex, s.fy - S.eye, tz - ez
+		S.yaw = math.deg(math.atan2(dx, dz))
+		S.pitch = math.deg(math.atan2(-dy, math.sqrt(dx * dx + dz * dz)))
+		S.walk.yaw, S.walk.pitch = S.yaw, S.pitch
+		S.dirty = true
+		log:info(string.format("fp lights lightface %s: box %d gang %s", arg, b.id, gang))
+	elseif cmd == "lightset" then
+		local ref, g, c1, c2 = arg:match("^(%S+) (%d) (%S*) ?(%S*)$")
+		local function ids(t)
+			local out = {}
+			for r in t:gmatch("[^,]+") do
+				out[#out + 1] = box(r).id
+			end
+			return out
+		end
+		send({{op = "set", ent = {id = box(ref).id, ints = {gangs = tonumber(g)},
+				lists = {controls1 = ids(c1), controls2 = ids(c2)}}}}, done("lightset " .. arg))
+	elseif cmd == "lightpick" then
+		select("ebox", box(arg).id)
+		log:info("fp lights lightpick " .. arg)
+	else
+		return false
+	end
+	return true
+end
+
+-- The controls' check's commands, out of the handler (Lua's 60
+-- upvalues a function); false for another
+local function ctl_command(cmd, arg)
+	if cmd == "ctlcase" then
+		build_case(CTL_BOXES, {}, CTL_CIRCUITS, CTL_RUNS, {}, "ctlcase")
+	elseif cmd == "crawlcase" then
+		-- (the floor's cavity open, for the runs through it)
+		send({{op = "set", ent = {id = S.layout, ints = {cavity_floor = 1}}}})
+		build_case(CRAWL_BOXES, {}, CRAWL_CIRCUITS, CRAWL_RUNS, {}, "crawlcase")
+	elseif cmd == "boxset" then
+		-- A box's field by its name: "boxset Crawl place 2", "boxset SW X height 1100"
+		local n, k, v = arg:match("^(.+) (%S+) (%-?%d+)$")
+		send({{op = "set", ent = {id = by_name(n).id, ints = {[k] = tonumber(v)}}}},
+				done("boxset " .. arg))
+	elseif cmd == "crawl" then
+		-- Each run's length, each line to buy, each box off the walls'
+		-- place, height and cuboid's bottom and top
+		local d, der, lines = doc(), E.elec_derived(), {}
+		for id, r in pairs(der.runs) do
+			local e = d.ents[id]
+			lines[#lines + 1] = string.format("run %s-%s: %d mm", el.box_name(d.ents, e.ints.a),
+					el.box_name(d.ents, e.ints.b), math.floor(r.len + 0.5))
+		end
+		for _, r in ipairs(el.listing(d.ents, geom, der)) do
+			lines[#lines + 1] = "buy " .. r.kind .. " " .. r.item .. ": " .. r.qty .. " " .. r.unit
+		end
+		for _, b in ipairs(d.of_type("ebox")) do
+			if b.ints.wall == 0 then
+				local s = el.box_solid(d.ents, b, geom)
+				lines[#lines + 1] = string.format("box %s: role %d place %d, height %d, cuboid %d %d",
+						el.box_name(d.ents, b.id), b.ints.role, b.ints.place,
+						el.box_height(d.ents, b, geom), math.floor(s.y - s.hy + 0.5),
+						math.floor(s.y + s.hy + 0.5))
+			end
+		end
+		table.sort(lines)
+		for _, l in ipairs(lines) do
+			log:info("fp elec crawl " .. arg .. ": " .. l)
+		end
+	elseif cmd == "ctl" then
+		-- A stage's controls, as the Controls tool and panel set them
+		local ops = {}
+		for _, st in ipairs(CTL_STAGES[arg]) do
+			local lists = {}
+			for k, l in pairs(st[2]) do
+				lists[k] = {}
+				for j, v in ipairs(l) do
+					lists[k][j] = type(v) == "string" and by_name(v).id or v
+				end
+			end
+			ops[#ops + 1] = {op = "set", ent = {id = by_name(st[1]).id, lists = lists}}
+		end
+		send(ops, done("ctl " .. arg))
+	elseif cmd == "ctldump" then
+		-- Every run's circuit, conductors, label, cable and length; every
+		-- controller's inserts; the warnings
+		local d, der, lines = doc(), E.elec_derived(), {}
+		for id, r in pairs(der.runs) do
+			local e = d.ents[id]
+			lines[#lines + 1] = string.format("run %d %s-%s: %s | %s | %s | %d mm",
+					d.ents[e.ints.circuit].ints.number, el.box_name(d.ents, e.ints.a),
+					el.box_name(d.ents, e.ints.b), r.text, el.items_short(r.items, der),
+					r.cable, math.floor(r.len + 0.5))
+		end
+		for id, b in pairs(der.boxes) do
+			lines[#lines + 1] = "box " .. el.box_name(d.ents, id) .. ": " .. b.inserts ..
+					" | " .. inserts_short(der, d.ents[id])
+		end
+		for _, g in ipairs(der.groups) do
+			lines[#lines + 1] = "group " .. g.letter .. " " .. d.ents[g.circuit].ints.number ..
+					": " .. g.name .. ", " .. el.MODES[g.mode]
+		end
+		for _, wn in ipairs(der.warnings) do
+			lines[#lines + 1] = "warning " .. wn.kind .. ": " .. wn.text
+		end
+		table.sort(lines)
+		for _, l in ipairs(lines) do
+			log:info("fp elec ctl " .. arg .. ": " .. l)
+		end
+	elseif cmd == "twincase" then
+		build_case(TWIN_BOXES, {}, TWIN_CIRCUITS, TWIN_RUNS, {}, "twincase")
+	elseif cmd == "datacase" then
+		build_case(DATA_BOXES, {}, DATA_CIRCUITS, DATA_RUNS, {}, "datacase")
+	elseif cmd == "sidecase" then
+		build_case(SIDE_BOXES, {}, SIDE_CIRCUITS, SIDE_RUNS, {}, "sidecase")
+	elseif cmd == "sides" then
+		-- Each run's labels: its label point and the curve's direction
+		-- there, its blocks (middle, half sizes, text direction) and whether
+		-- they meet another block or a symbol
+		E.elec_overlay(function() end, function() end)
+		local d, lines = doc(), {}
+		for id, lt in pairs(label_text()) do
+			local e, l, t, clear = d.ents[id], label_at()[id], {}, true
+			for _, r in ipairs(lt.blocks) do
+				t[#t + 1] = string.format("%.1f %.1f %.1f %.1f %.3f %.3f", r.cx, r.cz,
+						r.hw, r.hh, r.ux, r.uz)
+				for _, q in ipairs(placed_syms()) do
+					clear = clear and not overlap(r, q)
+				end
+				for _, q in ipairs(placed_blocks()) do
+					clear = clear and (q == r or not overlap(r, q))
+				end
+			end
+			lines[#lines + 1] = string.format("fp elec sides %s: %s-%s: at %.1f %.1f %.4f %.4f; %s; %s",
+					arg, el.box_name(d.ents, e.ints.a), el.box_name(d.ents, e.ints.b),
+					l[1], l[2], l[3], l[4], clear and "clear" or "meets", table.concat(t, "; "))
+		end
+		table.sort(lines)
+		for _, l in ipairs(lines) do
+			log:info(l)
+		end
+	elseif cmd == "twins" or cmd == "twinpick" then
+		-- twins: each run drawn, by its boxes' names and circuit: its twins,
+		-- the labels and ticks drawn for it (a twin's for the first only),
+		-- a point of its line a quarter along it and its colour; twinpick
+		-- "a b": a click at the labels' point of the runs between boxes a
+		-- and b, as Select's (run_at), the run selected named
+		E.elec_overlay(function() end, function() end)
+		local d, der = doc(), E.elec_derived()
+		local _, _, drawn, _, _, twins = plan_paths()
+		local function name(id)
+			local e = d.ents[id]
+			return el.box_name(d.ents, e.ints.a) .. "-" .. el.box_name(d.ents, e.ints.b) ..
+					" c" .. d.ents[e.ints.circuit].ints.number
+		end
+		if cmd == "twinpick" then
+			local a, b = arg:match("^(.-) %- (.+)$")
+			for id in pairs(drawn) do
+				local e = d.ents[id]
+				local n = {el.box_name(d.ents, e.ints.a), el.box_name(d.ents, e.ints.b)}
+				if (n[1] == a and n[2] == b or n[1] == b and n[2] == a) and label_at()[id] then
+					local r = run_at(label_at()[id][1], label_at()[id][2])
+					if r then
+						select("erun", r)
+					end
+					log:info("fp elec twinpick " .. arg .. ": " .. (r and name(r) or "none"))
+					return true
+				end
+			end
+			log:info("fp elec twinpick " .. arg .. ": no run")
+			return true
+		end
+		local lines = {}
+		for id, pts in pairs(drawn) do
+			local tw, lt = twins[id], label_text()[id] or {}
+			local p = pts[math.max(1, math.floor(#pts / 4))]
+			local col = circuit_color(d.ents[d.ents[id].ints.circuit])
+			local t = {}
+			for _, m in ipairs(tw and tw.ids or {}) do
+				t[#t + 1] = name(m)
+			end
+			lines[#lines + 1] = string.format("%s | twins %s | ticks %s | over '%s' | " ..
+					"cond '%s' | own %d '%s' '%s' | at %.1f %.1f | rgb %d %d %d", name(id),
+					table.concat(t, ", "), tostring(lt.ticks), (lt.over or ""):gsub("\n", " / "),
+					lt.cond or "", math.min(der.runs[id].count or 0, 8),
+					el.items_short(der.runs[id].items, der), der.runs[id].cable, p[1], p[2],
+					math.floor(col.r * 255 + 0.5), math.floor(col.g * 255 + 0.5),
+					math.floor(col.b * 255 + 0.5))
+		end
+		table.sort(lines)
+		for _, l in ipairs(lines) do
+			log:info("fp elec twins " .. arg .. ": " .. l)
+		end
+	elseif cmd == "pick" then
+		-- A box selected by name, as a click with Select does
+		select("ebox", by_name(arg).id)
+		log:info("fp elec pick " .. arg)
+	elseif cmd == "existcase" then
+		build_case(EXIST_BOXES, {{"SW3", 1, {"Lamp"}}}, EXIST_CIRCUITS, EXIST_RUNS, {},
+				"existcase")
+	elseif cmd == "existlink" then
+		-- The control change: SW1 linked to O2, which takes letter A
+		send({{op = "set", ent = {id = by_name("SW1").id,
+				lists = {controls1 = {by_name("O2").id}}}}}, done("existlink"))
+	elseif cmd == "pickrun" then
+		-- A run selected by its boxes' names, "pickrun SW3 Lamp"
+		local a, b = arg:match("^(%S+) (%S+)$")
+		for _, r in ipairs(doc().of_type("erun")) do
+			if r.ints.a == by_name(a).id and r.ints.b == by_name(b).id then
+				select("erun", r.id)
+			end
+		end
+		log:info("fp elec pickrun " .. arg)
+	elseif cmd == "exists" then
+		-- What is marked there already, every run's label, the warnings; the
+		-- View panel's existing parts drawn: boxes and runs, grey ones, the
+		-- labels with a "+"
+		E.elec_overlay(function() end, function() end)
+		local d, der, lines = doc(), E.elec_derived(), {}
+		for _, e in ipairs(d.of_type("erun")) do
+			lines[#lines + 1] = string.format("run %s-%s: exist '%s' conduit %d | %s%s",
+					el.box_name(d.ents, e.ints.a), el.box_name(d.ents, e.ints.b), e.strs.exist,
+					e.ints.exist_conduit, el.items_short(der.runs[e.id].items, der),
+					der.runs[e.id].exist and " | existing" or "")
+		end
+		for _, b in ipairs(d.of_type("ebox")) do
+			lines[#lines + 1] = b.ints.exist == 1 and "box " .. b.strs.name .. ": existing" or nil
+		end
+		for _, wn in ipairs(der.warnings) do
+			lines[#lines + 1] = "warning " .. wn.kind .. ": " .. wn.text
+		end
+		table.sort(lines)
+		local plus = 0
+		for c = 0, labels_node():GetNumChildren() - 1 do
+			plus = plus + (labels_node():GetChild(c):GetComponent("Text3D").text:find(" %+") and 1 or 0)
+		end
+		local n = label_counts()
+		lines[#lines + 1] = string.format("drawn %d: boxes %d grey %d, runs %d grey %d, labels with + %d",
+				settings().el_exist, n.box or 0, n.exist_box or 0, n.run or 0, n.exist_run or 0, plus)
+		for _, l in ipairs(lines) do
+			log:info("fp elec exists " .. arg .. ": " .. l)
+		end
+	else
+		return lights_command(cmd, arg)
+	end
+	return true
+end
+
+magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
+	local cmd, arg = ev:GetString("Param"):match("^(%S+) ?(.*)$")
+	if cmd == "case" then
+		build_case(CASE_BOXES, CASE_CONTROLS, CASE_CIRCUITS, CASE_RUNS)
+	elseif cmd == "warncase" then
+		build_case(WARN_BOXES, WARN_CONTROLS, WARN_CIRCUITS, WARN_RUNS, WARN_SETS)
+	elseif cmd == "closecase" then
+		build_case(CLOSE_BOXES, {}, CLOSE_CIRCUITS, CLOSE_RUNS, {}, "closecase")
+	elseif cmd == "bigcase" then
+		-- [FP_EL_2D_PERF] A plan's worth on the current floor's walls, for a
+		-- frame time check: a board, then on each wall a junction box from
+		-- the board, an outlet and a switch from it, every third outlet's
+		-- run a twin on the next circuit; six circuits
+		local walls, ops, ph = {}, {}, {}
+		for _, w in ipairs(doc().of_type("wall")) do
+			if doc().ents[w.ints.a].ints.layout == S.layout and
+					el.wall_line(doc().ents, w.id, geom) then
+				walls[#walls + 1] = w.id
+			end
+		end
+		local function box(role, wid, f, h, ints)
+			local id = doc().placeholder()
+			local i = {layout = S.layout, role = role, wall = wid, side = 0, height = h,
+				along = math.floor(f * el.wall_line(doc().ents, wid, geom).len)}
+			for k, v in pairs(ints or {}) do
+				i[k] = v
+			end
+			ops[#ops + 1] = {op = "create", ent = {id = id, type = "ebox", ints = i}}
+			return id
+		end
+		local board = box(R.board, walls[1], 0.5, 1500, {surface = 1})
+		for n = 1, 6 do
+			ph[n] = doc().placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = ph[n], type = "circuit",
+					ints = {board = board, number = n}, strs = {name = "C" .. n}}}
+		end
+		local function run(c, a, b)
+			ops[#ops + 1] = {op = "create", ent = {id = doc().placeholder(), type = "erun",
+					ints = {circuit = ph[(c - 1) % 6 + 1], a = a, b = b, route = 2}}}
+		end
+		for k = 2, #walls do
+			local j = box(R.junction, walls[k], 0.3, 2200)
+			local o = box(R.outlet, walls[k], 0.6, 300, {count = 2})
+			local s = box(R.switch, walls[k], 0.85, 1050)
+			run(k, board, j)
+			run(k, j, o)
+			run(k, j, s)
+			if k % 3 == 0 then
+				run(k + 1, j, o)
+			end
+		end
+		send(ops, done("bigcase " .. #walls .. " walls"))
+	elseif ctl_command(cmd, arg) then
+	elseif cmd == "perfpick" then
+		-- "perfpick n": the n-th outlet box on a wall selected, the plan view
+		-- centred on its symbol, and its drags' frames measured
+		-- (editor.lua's M.probe_frame)
+		local k = 0
+		for _, b in ipairs(boxes_here()) do
+			if b.wall and b.e.ints.role == R.outlet then
+				k = k + 1
+				if k == tonumber(arg) then
+					S.cx, S.cz = b.x, b.z
+					select("ebox", b.id)
+					M.probe_what = "ebox"
+					log:info(string.format("fp elec perfpick: %d at %d %d", b.id, b.x, b.z))
+					break
+				end
+			end
+		end
+	elseif cmd == "zoomed" then
+		-- The frames that drew a wheel's zoom since the last, as the drags'
+		local f = M.probe_zooms
+		table.sort(f)
+		log:info(string.format("fp move: zoom frames p50 %.1f p95 %.1f ms (%d frames)",
+				f[math.ceil(#f * 0.5)] or -1, f[math.ceil(#f * 0.95)] or -1, #f))
+		M.probe_zooms = {}
+	elseif cmd == "avoid" then
+		-- The labels' collision avoidance on (1) or off (0, as before it)
+		set_avoid(arg == "1")
+		log:info("fp elec avoid " .. arg)
+	elseif cmd == "segs" then
+		-- A junction box's symbol's lines, on a wall and on the ceiling
+		for _, w in ipairs({1, 0}) do
+			local n = 0
+			symbol(function() n = n + 1 end, {id = "j", ints = {role = R.junction,
+					wall = w}}, {})
+			log:info("fp elec segs: junction wall " .. w .. ": " .. n)
+		end
+	elseif cmd == "warnings" then
+		-- The warnings, the markers drawn, the window's page and circuit, the
+		-- plan's middle
+		E.elec_overlay(function() end, function() end)
+		for _, wn in ipairs(E.elec_derived().warnings) do
+			log:info("fp elec warnings " .. arg .. ": " .. wn.kind .. ": " .. wn.text)
+		end
+		local c = S.elec.circuit and doc().ents[S.elec.circuit]
+		log:info(string.format("fp elec warnings %s: %d, markers %d, page %s, circuit %s, at %d %d",
+				arg, #E.elec_derived().warnings, label_counts().warning or 0,
+				tostring(S.elec.page), c and c.ints.number or "none",
+				math.floor(S.cx + 0.5), math.floor(S.cz + 0.5)))
+	elseif cmd == "dump" then
+		dump(arg)
+	elseif cmd == "try" then
+		try(arg)
+	elseif cmd == "delete" then
+		local b = by_name(arg)
+		if b then
+			send({{op = "delete", ent = {id = b.id}}}, done("delete " .. arg))
+		end
+	elseif cmd == "undo" then
+		doc().undo()
+	elseif cmd == "view" then
+		-- The plan view at x z, span mm tall, the layer on, a tool:
+		-- "view x z span tool [role surface | circuit number]"
+		local v = {}
+		for w in arg:gmatch("%S+") do
+			v[#v + 1] = w
+		end
+		M.pick_view("2d")
+		S.cx, S.cz, S.span = tonumber(v[1]), tonumber(v[2]), tonumber(v[3])
+		if not S.electrical then
+			E.elec_toggle()
+		end
+		S.sel, S.sel_face, S.primary = {}, {}, nil
+		E.set_tool(v[4] or "select")
+		if v[4] == "erun" and v[5] then
+			S.elec.circuit = circuit_no(tonumber(v[5])).id
+		elseif v[5] then
+			S.elec.role, S.elec.surface = tonumber(v[5]), tonumber(v[6] or 0)
+		end
+		S.dirty = true
+		refresh_panels()
+		log:info("fp elec view: " .. arg)
+	elseif cmd == "export" then
+		doc().export_plan()
+	elseif cmd == "list" then
+		E.elec_export()
+	elseif cmd == "where" then
+		-- Every box's place and every run's points, by name
+		local d, lines = doc(), {}
+		for _, b in ipairs(d.of_type("ebox")) do
+			local i = b.ints
+			local f = i.wall ~= 0 and el.wall_line(d.ents, i.wall, geom)
+			local x, z = el.box_xz(d.ents, b, geom)
+			lines[#lines + 1] = string.format("box %s: at %d %d, wall %s side %d",
+					el.box_name(d.ents, b.id), math.floor(x + 0.5), math.floor(z + 0.5),
+					f and string.format("%d,%d+%d", f.ax, f.az, f.len) or "none", i.side)
+		end
+		for _, r in ipairs(d.of_type("erun")) do
+			lines[#lines + 1] = "run " .. el.box_name(d.ents, r.ints.a) .. "-" ..
+					el.box_name(d.ents, r.ints.b) .. ": pts " ..
+					(#r.lists.pts > 0 and table.concat(r.lists.pts, " ") or "none")
+		end
+		table.sort(lines)
+		for _, l in ipairs(lines) do
+			log:info("fp elec where " .. arg .. ": " .. l)
+		end
+	elseif cmd == "sel" then
+		-- What is selected: its name and height
+		local e = S.primary and doc().ents[S.primary]
+		log:info("fp elec sel " .. arg .. ": " .. (e and e.type == "ebox" and
+				el.box_name(doc().ents, e.id) .. " height " .. e.ints.height or
+				e and e.type == "erun" and "run " .. el.box_name(doc().ents, e.ints.a) ..
+				"-" .. el.box_name(doc().ents, e.ints.b) or "none"))
+	elseif cmd == "runset" then
+		-- A field of the selected run, as its properties set it
+		local k, v = arg:match("^(%S+) (%-?%d+)$")
+		local e = S.primary and doc().ents[S.primary]
+		if e and e.type == "erun" then
+			send({{op = "set", ent = {id = e.id, ints = {[k] = tonumber(v)}}}},
+					done("runset " .. arg))
+		end
+	elseif cmd == "stack" then
+		-- Each stack in the plan, its column from the wall out: the boxes,
+		-- their heights and their symbols' distances from the wall's point
+		local seen, n = {}, 0
+		for _, b in ipairs(boxes_here()) do
+			if b.stack and not seen[b.stack] then
+				seen[b.stack], n = true, n + 1
+				local t = {}
+				for k, m in ipairs(b.stack) do
+					t[k] = string.format("%s h %d out %d", el.box_name(doc().ents, m.id),
+							m.e.ints.height, math.floor(geom.len(m.x - m.wx, m.z - m.wz) + 0.5))
+				end
+				log:info("fp elec stack " .. arg .. ": " .. table.concat(t, ", "))
+			end
+		end
+		log:info("fp elec stack " .. arg .. ": " .. n .. " stacks")
+	elseif cmd == "cam3d" then
+		-- The 3D view from x y z mm, turned yaw and pitch degrees
+		local v = {}
+		for w in arg:gmatch("%S+") do
+			v[#v + 1] = tonumber(w)
+		end
+		M.pick_view("3d")
+		S.pos = {x = W(v[1]), y = W(v[2]), z = W(v[3])}
+		S.yaw, S.pitch = v[4], v[5]
+		S.dirty = true
+		refresh_panels()
+		log:info("fp elec cam3d: " .. arg)
+	elseif cmd == "probe3d" then
+		-- The 3D symbols by kind; each wall box's middle, its floor's and
+		-- its ceiling's on the screen, in pixels
+		local w, h = magic.graphics.width, magic.graphics.height
+		local function px(x, y, z)
+			local p = E.cam3d:WorldToScreenPoint(magic.Vector3(W(x), W(y), W(z)))
+			return string.format("%d %d", math.floor(p.x * w + 0.5), math.floor(p.y * h + 0.5))
+		end
+		local kinds = {}
+		for k, c in pairs(boxes3d_counts()) do
+			kinds[#kinds + 1] = k .. " " .. c
+		end
+		table.sort(kinds)
+		log:info("fp elec probe3d " .. arg .. ": " .. tostring(S.electrical and
+				S.view ~= "2d") .. ", symbols " .. table.concat(kinds, ", "))
+		-- The cuboids by kind, and how many of them are enabled
+		local cub, on = {}, 0
+		for _, c in ipairs(E.ebox_nodes or {}) do
+			local k = el.ROLE_NAMES[c.role]
+			cub[k] = (cub[k] or 0) + 1
+			on = on + (c.node.enabled and 1 or 0)
+		end
+		kinds = {}
+		for k, c in pairs(cub) do
+			kinds[#kinds + 1] = k .. " " .. c
+		end
+		table.sort(kinds)
+		log:info("fp elec probe3d " .. arg .. ": cuboids " .. table.concat(kinds, ", ") ..
+				"; " .. on .. " enabled")
+		-- Each wall box: its face's middle, its floor's and ceiling's
+		-- under it; its size, its label's colour, and the label's extent
+		-- as this frame draws it, all in pixels
+		local d = doc()
+		local r, u, eye = camera_frame()
+		set_boxes3d_key(nil)
+		build3d()
+		for _, a in ipairs(boxes3d_at()) do
+			local b = d.ents[a.id]
+			if b.ints.wall ~= 0 and b.ints.layout == S.layout then
+				local f = a.f
+				local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
+				for _, p in ipairs(label_lines(a, r, u, eye) or {}) do
+					local q = E.cam3d:WorldToScreenPoint(magic.Vector3(W(p.x), W(p.y), W(p.z)))
+					x0, x1 = math.min(x0, q.x * w), math.max(x1, q.x * w)
+					y0, y1 = math.min(y0, q.y * h), math.max(y1, q.y * h)
+				end
+				local sw, sh, sd = el.box_size(b)
+				log:info(string.format("fp elec probe3d %s: %s h %d at %s, floor %s, ceiling %s; size %dx%dx%d mat %d %s label %s",
+						arg, el.box_name(d.ents, a.id), b.ints.height, px(f.x, f.y, f.z),
+						px(f.x, 0, f.z), px(f.x, el.ceiling_at(d.ents, S.layout, f.x, f.z,
+						geom), f.z), sw, sh, sd, b.ints.mat, a.dark and "white" or "black",
+						x0 < math.huge and string.format("%.0f %.0f %.0f %.0f", x0, y0, x1, y1)
+						or "none"))
+			end
+		end
+	elseif cmd == "riser" then
+		-- A floor above, a ceiling box on it 1 m east of J1 and a run of
+		-- circuit 1 up to it; then that floor's plan, logging whether it
+		-- draws the run
+		local d = doc()
+		local pl, pb, pr = d.placeholder(), d.placeholder(), d.placeholder()
+		send({{op = "create", ent = {id = pl, type = "layout",
+				ints = {y = settings().floor_step}, strs = {name = "Upper"}}},
+				{op = "create", ent = {id = pb, type = "ebox", ints = {layout = pl,
+				role = R.ceiling, x = 2000, z = 2000}, strs = {name = "Up"}}},
+				{op = "create", ent = {id = pr, type = "erun", ints = {
+				circuit = circuit_no(1).id, a = by_name("J1").id, b = pb, route = 2},
+				lists = {pts = {}}}}}, function(err)
+			if err ~= "" then
+				return log:info("fp elec riser: " .. err)
+			end
+			E.place.switch(E.real_id(pl))
+			refresh_panels()
+			local r = E.elec_derived().runs[E.real_id(pr)]
+			log:info("fp elec riser: drawn on the upper floor: " ..
+					tostring(r and r.on[S.layout] ~= nil) .. ", " ..
+					(r and math.floor(r.len + 0.5) or "no") .. " mm")
+		end)
+	elseif cmd == "viewset" then
+		-- A View panel setting, as its control sends it: "viewset el_sym 100"
+		local k, v = arg:match("^(%S+) (%-?%d+)$")
+		send({{op = "set", ent = {id = doc().settings().id,
+				ints = {[k] = tonumber(v)}}}}, done("viewset " .. arg))
+	elseif cmd == "object" then
+		-- A box object, "object x z w d h", for the dimming
+		local v = {}
+		for w in arg:gmatch("%S+") do
+			v[#v + 1] = tonumber(w)
+		end
+		local d = doc()
+		local def = d.placeholder()
+		send({{op = "create", ent = {id = def, type = "definition",
+				ints = {w = v[3], d = v[4], h = v[5]}}},
+				{op = "create", ent = {id = d.placeholder(), type = "instance",
+				ints = {def = def, layout = S.layout, x = v[1], z = v[2]}}}},
+				done("object"))
+	elseif cmd == "probe" then
+		-- What the view draws now: the labels by kind, a symbol unit's and
+		-- the text's pixels, the dims, each object's middle; drawn first
+		E.elec_overlay(function() end, function() end)
+		local st, k = settings(), mm_per_px()
+		local kinds = {}
+		for _, l in ipairs({"conductors", "cable", "circuit", "length", "height",
+				"name", "inserts", "legend"}) do
+			kinds[#kinds + 1] = l .. " " .. (label_counts()[l] or 0)
+		end
+		log:info("fp elec probe " .. arg .. ": labels " .. table.concat(kinds, ", "))
+		local aw, ao = dim_alphas()
+		log:info(string.format("fp elec probe %s: unit %.2f px, text %.2f px, " ..
+				"walls dim %.2f %s, objects dim %.2f %s, outline %d", arg,
+				sym_unit() / k, st.el_text / k, aw,
+				tostring(dim_node.enabled), ao, tostring(dim_objects_node.enabled),
+				st.el_outline))
+		for _, it in pairs(E.inst_data) do
+			if it.foot and not it.hosted then
+				local cx, cz = geom.centroid(it.foot)
+				log:info(string.format("fp elec probe %s: object at %d %d", arg,
+						math.floor(cx + 0.5), math.floor(cz + 0.5)))
+			end
+		end
+		-- The filter's runs and faint boxes; the label blocks that overlap
+		-- one another and that overlap a symbol (not their own box's), in
+		-- the plan and those with one in the view
+		local hw = S.span / 2 * magic.graphics.width / magic.graphics.height
+		local function seen(r)
+			return math.abs(r.cx - S.cx) <= hw and math.abs(r.cz - S.cz) <= S.span / 2
+		end
+		local n = {0, 0, 0, 0}
+		for i, a in ipairs(placed_blocks()) do
+			for j = i + 1, #placed_blocks() do
+				local q = placed_blocks()[j]
+				if overlap(a, q) then
+					n[1], n[3] = n[1] + 1, n[3] + ((seen(a) or seen(q)) and 1 or 0)
+				end
+			end
+			for _, q in ipairs(placed_syms()) do
+				if overlap(a, q) and not (a.own == q.id) then
+					n[2], n[4] = n[2] + 1, n[4] + (seen(a) and 1 or 0)
+				end
+			end
+		end
+		-- and the plan's labels that say a box's role ("outlet box")
+		local roles = 0
+		for c = 0, labels_node():GetNumChildren() - 1 do
+			local t = labels_node():GetChild(c):GetComponent("Text3D").text
+			for _, r in pairs(el.ROLE_NAMES) do
+				roles = roles + (r:find(" box") and t:find(r:lower(), 1, true) and 1 or 0)
+			end
+		end
+		log:info(string.format("fp elec probe %s: filter %d, runs %d, faint %d, " ..
+				"blocks %d, overlaps %d %d, in view %d %d, role texts %d", arg,
+				st.el_circuit, label_counts().run or 0, label_counts().faint or 0,
+				#placed_blocks(), n[1], n[2], n[3], n[4], roles))
+	elseif cmd == "curves" then
+		-- Each run as this floor's plan draws it, by its boxes' names: its
+		-- labels' point and direction, the drawn line's points
+		E.elec_overlay(function() end, function() end)
+		local d, lines = doc(), {}
+		local _, _, drawn = plan_paths()
+		for id, pts in pairs(drawn) do
+			local e, l, t = d.ents[id], label_at()[id] or {0, 0, 0, 0}, {}
+			for _, p in ipairs(pts) do
+				t[#t + 1] = string.format("%.1f %.1f", p[1], p[2])
+			end
+			lines[#lines + 1] = string.format("fp elec curves %s: %s-%s: label %.1f %.1f %.4f %.4f; pts %s",
+					arg, el.box_name(d.ents, e.ints.a), el.box_name(d.ents, e.ints.b),
+					l[1], l[2], l[3], l[4], table.concat(t, " "))
+		end
+		table.sort(lines)
+		for _, l in ipairs(lines) do
+			log:info(l)
+		end
+	elseif cmd == "settings" then
+		-- The View panel's settings, for a round trip
+		-- (viewing: and the plan's own after "plan:", a viewer's own over them)
+		local function line(st)
+			local t = {}
+			for _, f in ipairs({"el_sym", "el_text", "el_objects", "el_walls",
+					"el_outline", "el_labels", "el_circuit"}) do
+				t[#t + 1] = f .. "=" .. tostring(st[f])
+			end
+			return table.concat(t, " ")
+		end
+		log:info("fp elec settings " .. arg .. ": " .. line(settings()) ..
+				(doc().can("edit") and "" or " plan: " .. line(doc().settings().ints)))
+	elseif cmd == "notation" then
+		-- Every run's label of its conductors, by its boxes' names
+		local d, der, lines = doc(), E.elec_derived(), {}
+		for id, r in pairs(der.runs) do
+			local e = d.ents[id]
+			lines[#lines + 1] = "fp elec notation: " .. el.box_name(d.ents, e.ints.a) ..
+					"-" .. el.box_name(d.ents, e.ints.b) .. ": " .. el.items_short(r.items, der)
+		end
+		for _, g in ipairs(der.groups) do
+			lines[#lines + 1] = "fp elec notation: group " .. g.letter .. ": " .. g.name
+		end
+		table.sort(lines)
+		for _, l in ipairs(lines) do
+			log:info(l)
+		end
+	elseif cmd == "tool" then
+		-- The tool, the selection, the tools' settings and which of the
+		-- panels' texts are up
+		local d, e, up = doc(), S.primary and doc().ents[S.primary], {}
+		local marks = {{"New boxes:", "box tool"}, {"Click a box, the points", "run tool"},
+			{"Click a wall to put the board", "board tool"},
+			{"Click a switch box", "link tool"}, {"Add another like this", "add another"}}
+		local function walk(u)
+			-- (the sandbox hands back nil for a child of a type it has not)
+			if not (u and u.visible) then
+				return
+			end
+			for _, m in ipairs(marks) do
+				if u:GetTypeName() == "Text" and u.text:find(m[1], 1, true) then
+					up[#up + 1] = m[2]
+				end
+			end
+			for k = 0, u:GetNumChildren() - 1 do
+				walk(u:GetChild(k))
+			end
+		end
+		walk(magic.ui.root)
+		table.sort(up)
+		-- A box or the tool's new ones: role surface outlet count gangs; a
+		-- run or the tool's: circuit (its number) and route
+		local function box(i)
+			return string.format("%d %d %d %d %d", i.role, i.surface, i.outlet,
+					i.count, i.gangs)
+		end
+		local function run(circuit, route)
+			local c = d.ents[circuit or 0]
+			return (c and c.ints.number or "-") .. " " .. route
+		end
+		local sel = "none"
+		if e and e.type == "erun" then
+			sel = "run " .. el.box_name(d.ents, e.ints.a) .. "-" ..
+					el.box_name(d.ents, e.ints.b) .. " [" .. run(e.ints.circuit,
+					e.ints.route) .. "]"
+		elseif e then
+			sel = el.box_name(d.ents, e.id) .. " [" .. box(e.ints) .. "]"
+		end
+		log:info(string.format("fp elec tool %s: %s, sel %s; panel %s; new box [%s] run [%s]",
+				arg, tostring(S.tool), sel, table.concat(up, ", "), box(S.elec),
+				run(S.elec.circuit, S.elec.route)))
+		-- The run being drawn, from which box; the keep checkboxes
+		local dr = S.elec.draw
+		log:info(string.format("fp elec draw %s: %s, keep run %s box %s", arg,
+				dr and (dr.chain and "chain from " or "from ") .. el.box_name(d.ents, dr.a) or "none",
+				tostring(S.elec.keep_run), tostring(S.elec.keep_box)))
+	elseif cmd == "texts" then
+		-- The layer's line width and its line and triangle vertices; each
+		-- label's text, a line's breaks as " / "
+		E.elec_overlay(function() end, function() end)
+		log:info(string.format("fp elec texts %s: lines %d px, %d line vertices, %d triangle vertices",
+				arg, line_px(), lines_n() / 7, thick_n() / 12))
+		local t = {}
+		for c = 0, labels_node():GetNumChildren() - 1 do
+			t[#t + 1] = labels_node():GetChild(c):GetComponent("Text3D").text:gsub("\n", " / ")
+		end
+		table.sort(t)
+		for _, l in ipairs(t) do
+			log:info("fp elec texts " .. arg .. ": " .. l)
+		end
+	elseif cmd == "labels" then
+		-- The plan's label nodes, and how many of them are enabled
+		local n, on = labels_node():GetNumChildren(), 0
+		for k = 0, n - 1 do
+			on = on + (labels_node():GetChild(k).enabled and 1 or 0)
+		end
+		log:info("fp elec labels " .. arg .. ": " .. on .. " of " .. n .. " enabled")
+	elseif cmd == "wallset" then
+		-- A field of the wall through x z: "wallset x z justify 1"
+		local x, z, k, v = arg:match("^(%-?%d+) (%-?%d+) (%S+) (%-?%d+)$")
+		local w = wall_near(tonumber(x), tonumber(z))
+		if w then
+			send({{op = "set", ent = {id = w, ints = {[k] = tonumber(v)}}}},
+					done("wallset " .. arg))
+		end
+	elseif cmd == "palette" then
+		-- A palette entry of a colour: "palette 202020 Dark"; with x z, on
+		-- both faces of the wall through there too
+		local rgb, name, x, z = arg:match("^(%x+) (%S+) ?(%-?%d*) ?(%-?%d*)$")
+		local ph = doc().placeholder()
+		local ops = {{op = "create", ent = {id = ph, type = "palette",
+				ints = {base = tonumber(rgb, 16)}, strs = {name = name}}}}
+		local w = x ~= "" and wall_near(tonumber(x), tonumber(z))
+		if w then
+			ops[2] = {op = "set", ent = {id = w, ints = {mat_left = ph, mat_right = ph}}}
+		end
+		send(ops, done("palette " .. name))
+	elseif cmd == "boxint" then
+		-- "boxint <box> <field>": a box's int field, by its name
+		local name, f = arg:match("^(%S+) (%S+)$")
+		for _, b in ipairs(doc().of_type("ebox")) do
+			if b.strs.name == name then
+				log:info("fp elec boxint " .. arg .. ": " .. tostring(b.ints[f]))
+			end
+		end
+	elseif cmd == "boxes" then
+		-- Every box's size and material fields and its drawn size, by name;
+		-- what the 3D tooltip names
+		local d, lines = doc(), {}
+		for _, b in ipairs(d.of_type("ebox")) do
+			local i, m = b.ints, d.ents[b.ints.mat]
+			local w, h, dd = el.box_size(b)
+			lines[#lines + 1] = string.format("%s h %d: size %d %d %d (%dx%dx%d), mat %s",
+					el.box_name(d.ents, b.id), i.height, i.size_w, i.size_h, i.size_d,
+					w, h, dd, m and m.strs.name or tostring(i.mat))
+		end
+		table.sort(lines)
+		for _, l in ipairs(lines) do
+			log:info("fp elec boxes " .. arg .. ": " .. l)
+		end
+		log:info("fp elec boxes " .. arg .. ": tooltip " .. tostring(boxes3d_tip()))
+	elseif cmd == "electrical" then
+		-- The view on (1) or off (0), as its toolbar button does
+		if S.electrical ~= (arg == "1") then
+			E.elec_toggle()
+		end
+		log:info("fp elec electrical " .. arg)
+	elseif cmd == "shown" then
+		-- How many shown texts of the UI have this in them: "shown tag text"
+		local tag, text = arg:match("^(%S+) (.*)$")
+		local n = 0
+		local function walk(u)
+			if not (u and u.visible) then
+				return
+			end
+			if u:GetTypeName() == "Text" and u.text:find(text, 1, true) then
+				n = n + 1
+			end
+			for k = 0, u:GetNumChildren() - 1 do
+				walk(u:GetChild(k))
+			end
+		end
+		walk(magic.ui.root)
+		log:info("fp elec shown " .. tag .. ": " .. text .. " = " .. n)
+	elseif cmd == "windows" then
+		log:info("fp elec windows: layouts " .. tostring(E.place.win ~= nil) ..
+				", circuits " .. tostring(E.elec_win ~= nil))
+	end
+end)
+end
+-- vim: set noet ts=4 sw=4:

@@ -160,8 +160,9 @@ Luanti with buildat bolted to the side.
     lua/modloader.lua   Finding the game's mods and running them.
     lua/stubs.lua       The stub list; lua/mapgen.lua what a mapgen is
                         told, lua/dig.lua the digging, lua/sky_hud.lua a
-                        player's sky and HUD; entity.lua, craft.lua and the
-                        rest one subject each.
+                        player's sky and HUD, lua/inventory_action.lua an
+                        inventory move or craft; entity.lua, craft.lua and
+                        the rest one subject each.
     client_lua/         The client half: module.lua, and bodies.lua (the
                         objects' bodies).
     lua/test.lua        The parts that are arithmetic rather than

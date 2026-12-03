@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~2 min (2026-10-15)
-# covers: builtin/luanti/lua/entity.lua
+# covers: builtin/luanti/lua/entity.lua builtin/luanti/lua/inventory_action.lua
 # [VANILLA_ON_PLACE]: a place calls the wielded item's on_place, as
 # Luanti's server does. Vanilla on VoxeLibre (survival), the player
 # floating, aimed by the fixture at each step's node, one right click a
