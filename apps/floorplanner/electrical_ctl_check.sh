@@ -68,7 +68,10 @@ event fp_elec ctldump d
 quit
 C
 } > "$t/cmds"
-BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=ctl timeout 240 "$here/Build/bin/buildat" \
+# (a window as a person's: the cabinet's panel is taller than 900 px since
+# its Unchecked row, and the client's fit scales the UI down for it, which
+# a drive's logical mode leaves off, "Up" then below the window)
+BUILDAT_TEST_REAL_WINDOW=1 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=ctl timeout 240 "$here/Build/bin/buildat" \
 	-o launch_ui=launch_menu -w 1600x900 -u 1 -l 3 -o sound_mute=1 \
 	-C "$t/c" -D "$t/u" -a app/floorplanner/play -c @"$t/cmds" > "$t/f.log" 2>&1 ||
 	fail "the drive ($t/f.log: $(grep -a "Command sequence failed" "$t/f.log" | tail -1))"
