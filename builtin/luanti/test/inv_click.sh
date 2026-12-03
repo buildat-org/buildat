@@ -40,9 +40,17 @@ local function stacks(inv, list)
 	return table.concat(out, " ")
 end
 -- The player inventory each time it changes: the clicks come from the
--- client, and the server answers them with this line
-local last, wait = nil, 0
+-- client, and the server answers them with this line. Numbered and told
+-- to the client a step later, after the step that logged it has sent the
+-- inventory out: the drive clicks on only once its click has an answer
+-- (a server busy making the map answered one 4.5 s late, two clicks
+-- then landed in one line and a state was missing)
+local last, wait, n, tell = nil, 0, 0, nil
 core.register_globalstep(function(dtime)
+	if tell then
+		core.chat_send_player(tell[1], tell[2])
+		tell = nil
+	end
 	wait = wait - dtime
 	if wait > 0 then return end
 	wait = 0.2
@@ -52,7 +60,9 @@ core.register_globalstep(function(dtime)
 				" | " .. stacks(inv, "craftresult")
 		if now ~= last then
 			last = now
+			n = n + 1
 			core.log("action", "inv_click state: " .. now)
+			tell = {player:get_player_name(), "inv_click: state " .. n .. "."}
 		end
 	end
 end)
@@ -72,26 +82,27 @@ end})'
 # The slots' centres at 1280x720, the same in both clients (vl_inv.sh)
 main1="400 579"; main10="400 389"; main11="460 389"; main12="520 389"
 main13="580 389"; craft1="700 164"; preview="880 194"
-# step: name, then "button x y" clicks separated by ";"
+# step: name, then "button x y" clicks separated by ";"; a name ending in
+# "*" is a step whose last click the server answers (a pick changes
+# nothing there)
 steps=(
 	"pick:left $main1"
-	"put:left $main10"
+	"put*:left $main10"
 	"half:right $main10"
-	"one:right $main11"
-	"rest:left $main12"
-	"grid:left $main10;left $craft1"
-	"craft:left $preview"
-	"more:left $preview"
-	"place:left $main13"
-	"held:left $preview"
+	"one*:right $main11"
+	"rest*:left $main12"
+	"grid*:left $main10;left $craft1"
+	"craft*:left $preview"
+	"more*:left $preview"
+	"place*:left $main13"
+	"held*:left $preview"
 )
 # The world in (the lines given), the inventory asked for and drawn in the
-# frames after its line. A click is hovered a few frames first.
-# simplified: each click's answer, and VoxeLibre's to the Escape, is
-# waited for by time: the server's inventory is logged on its side only,
-# and a pick changes nothing there to answer with
+# frames after its line. A click is hovered a few frames first. An
+# answered click, and the Escape, wait for the fixture's numbered state
+# (the join's is 1)
 cmds(){ # out-dir ready-wait-lines...
-	local s n cs c i=0 o=$1
+	local s n cs c i=0 k=1 o=$1
 	shift
 	printf '%s\n' "$@"
 	echo "keypress T"; echo "wait_log 5000 chat: the line opened"
@@ -104,19 +115,22 @@ cmds(){ # out-dir ready-wait-lines...
 		for c in "${cs[@]}"; do
 			# the click's frames: the slot hovered a few frames first
 			echo "mouse_pos ${c#* }"; echo "delay 300"
-			# simplified: the form takes the click (its line), then a
-			# second for the server's answer, which no client line says
+			# the form takes the click (its line)
 			echo "mouse_click ${c%% *}"
-			echo "wait_log 5000 form: a ${c%% *} click"; echo "delay 1000"
+			echo "wait_log 5000 form: a ${c%% *} click"
 		done
+		# the server's answer (any: it may come before the wait starts)
+		if [ "${n%\*}" != "$n" ]; then
+			k=$((k + 1)); n=${n%\*}
+			echo "wait_log_any 60000 inv_click: state $k."
+		fi
 		# Off the slots, so the shot sees the hand and not a tooltip
 		echo "mouse_pos 1000 600"; echo "delay 600"
 		echo "screenshot $o/s${i}_$n.png"
 		echo "event scan"
 	done
-	# simplified: VoxeLibre's answer to the Escape (the grid moved into the
-	# inventory) on the server before the quit; no client line says it
-	echo "keypress Escape"; echo "delay 2000"
+	# VoxeLibre's answer to the Escape (the grid moved into the inventory)
+	echo "keypress Escape"; echo "wait_log_any 60000 inv_click: state $((k + 1))."
 	echo quit
 }
 # What the server holds, in order, after the steps that change it:
