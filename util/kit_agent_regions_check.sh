@@ -3,7 +3,7 @@
 # tier: full
 # cost: ~2.5 min (2026-11-17; about 1 min of it the token's 120 calls a
 # minute waited out)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_agents.cpp builtin/kit/client_lua/editor_input.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_agents.cpp builtin/kit/kit_agents_rec.h builtin/kit/kit_agents_view.h builtin/kit/kit_agents_checkpoints.h builtin/kit/client_lua/editor_input.lua
 # [KIT_AGENT_NEXT_2] An agent's bulk edits, marker and sounds through MCP on
 # Workbench. kitboss (the admin) makes a builder token on a headless
 # weston's Xwayland of the check's own and stays, in edit mode:

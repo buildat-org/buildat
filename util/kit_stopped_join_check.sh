@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~40 s (2026-11-07)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h
 # [KIT_TEMPLATE_ROUGH_EDGES] In Workbench's world project, Stopped: a
 # kit/spawner of players 3 at 8, 1, 8 and a kit/part 4 wearing a voxel no
 # scene has (kit/nonsense):

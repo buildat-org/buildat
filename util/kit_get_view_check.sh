@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1 min (2026-11-16)
-# covers: extensions/weave/** builtin/voxelworld/client_lua/module.lua builtin/kit/kit.cpp builtin/kit/client_lua/module.lua builtin/kit/types/parallax.lua builtin/kit/client_lua/editor.lua builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua src/client/main.cpp src/client/state.cpp src/lua_bindings/misc_urho3d.cpp client/core/urho3d/init.lua 3rdparty/Urho3D/Source/Urho3D/Graphics/OpenGL/OGLTexture2D.cpp 3rdparty/Urho3D/Source/ThirdParty/SDL/src/video/offscreen/** 3rdparty/Urho3D/Source/ThirdParty/GLEW/glew.c
+# covers: extensions/weave/** builtin/voxelworld/client_lua/module.lua builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/client_lua/module.lua builtin/kit/types/parallax.lua builtin/kit/client_lua/editor.lua builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua src/client/main.cpp src/client/state.cpp src/lua_bindings/misc_urho3d.cpp client/core/urho3d/init.lua 3rdparty/Urho3D/Source/Urho3D/Graphics/OpenGL/OGLTexture2D.cpp 3rdparty/Urho3D/Source/ThirdParty/SDL/src/video/offscreen/** 3rdparty/Urho3D/Source/ThirdParty/GLEW/glew.c
 # [KIT_AGENT_VISUALS] An agent's picture (Kit's get_view) and a client logged
 # in by an agent token. One Workbench server; kitboss (the admin) and kitbob
 # (made a builder by kitboss's admin token) on a headless weston's Xwayland

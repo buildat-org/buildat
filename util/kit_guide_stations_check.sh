@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~4 min (2026-11-09)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/box/box.c builtin/kit/types/bot.lua builtin/kit/types/bot.client.lua builtin/kit/types/goal.lua builtin/kit/types/turret.lua builtin/kit/types/sea_vessel.lua builtin/kit/client_lua/move.lua builtin/kit/client_lua/controls.lua builtin/kit/client_lua/module.lua apps/workbench/templates/ship/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/box/box.c builtin/kit/types/bot.lua builtin/kit/types/bot.client.lua builtin/kit/types/goal.lua builtin/kit/types/turret.lua builtin/kit/types/sea_vessel.lua builtin/kit/client_lua/move.lua builtin/kit/client_lua/controls.lua builtin/kit/client_lua/module.lua apps/workbench/templates/ship/**
 # [KIT_GUIDE_STATIONS] (kit_plan 4z7b) bots at a ship's stations, and the
 # gunner's impact marker, on a fresh Workbench project from the Ship template:
 #   1. The marker: kitboss at the cannon's seat sets three elevations and

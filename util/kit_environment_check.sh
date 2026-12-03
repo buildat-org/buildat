@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1 min (2026-11-02)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/terrain.h builtin/kit/materials.json builtin/kit/types/environment.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/environment.lua builtin/kit/client_lua/editor.lua builtin/voxelworld/client_lua/** apps/workbench/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/terrain.h builtin/kit/materials.json builtin/kit/types/environment.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/environment.lua builtin/kit/client_lua/editor.lua builtin/voxelworld/client_lua/** apps/workbench/**
 # [KIT_ENVIRONMENT] (kit_plan 4k) kit/environment. A fresh save on
 # Workbench, the admin Ended, a World on the main scene (no trees):
 #   - an environment placed goes on the root; the client is told it (the

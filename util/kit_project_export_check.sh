@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~5 min (2026-11-15)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_build.cpp extensions/weave/init.lua builtin/kit/client_lua/editor.lua builtin/kit/client_lua/editor_input.lua builtin/world_menu/** apps/workbench/main/main.cpp apps/workbench/main/client_lua/init.lua src/impl/aitta.cpp src/client/web/index.html util/web_drive.js
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_build.cpp builtin/kit/kit_build_packages.h builtin/kit/kit_build_prefabs.h builtin/kit/kit_build_edit.h extensions/weave/init.lua builtin/kit/client_lua/editor.lua builtin/kit/client_lua/editor_input.lua builtin/world_menu/** apps/workbench/main/main.cpp apps/workbench/main/client_lua/init.lua src/impl/aitta.cpp src/client/web/index.html util/web_drive.js
 # [KIT_PROJECT_EXPORT] A Workbench project exported as a template and made
 # a project again, copied and renamed. One server, kitboss (the admin) on a
 # headless weston's Xwayland of the check's own (its clipboard carries the

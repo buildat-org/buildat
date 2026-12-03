@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-04)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/api.h builtin/kit/types/inventory.lua builtin/kit/types/equipment.lua builtin/kit/types/game_rules.lua builtin/kit/types/arena.lua builtin/kit/types/pickup.lua builtin/kit/types/chest.lua builtin/kit/types/starting_kit.lua builtin/kit/types/player_state.lua builtin/kit/types/health.client.lua builtin/kit/client_lua/inventory.lua builtin/kit/client_lua/hands.lua builtin/kit/client_lua/input.lua builtin/kit/client_lua/module.lua apps/workbench/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/api.h builtin/kit/types/inventory.lua builtin/kit/types/equipment.lua builtin/kit/types/game_rules.lua builtin/kit/types/arena.lua builtin/kit/types/pickup.lua builtin/kit/types/chest.lua builtin/kit/types/starting_kit.lua builtin/kit/types/player_state.lua builtin/kit/types/health.client.lua builtin/kit/client_lua/inventory.lua builtin/kit/client_lua/hands.lua builtin/kit/client_lua/input.lua builtin/kit/client_lua/module.lua apps/workbench/**
 # [KIT_INVENTORY_PLAY] [KIT_HUD] Inventory play on a fresh Workbench
 # save. The admin (kitboss), Stopped, in edit mode: the item type
 # kitboss/blade (the sword's, damage 20, no knockback); kit/game_rules

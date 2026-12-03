@@ -13,6 +13,8 @@
 # compile, side by side with the memory (on 4 cores or more), linked into
 # the one .so, the objects gone after; a unit that does not compile fails
 # the start, named in the log and in the module's .compile.log.
+# [FILE_SPLITS_1203] Each unit's estimate counts the module's headers it
+# includes only: a 64 KiB header in test1.cpp's, not in extra.cpp's.
 #   util/compile_memory_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -27,10 +29,13 @@ cp -r "$here/apps/sample_module_calls" "$t/app"
 echo 'extern const char test1_extra_mark[] __attribute__((used)) = "test1 extra unit";' \
 	> "$t/app/test1/extra.cpp"
 sed -i 's/^{/{\n\t"sources": ["extra.cpp"],/' "$t/app/test1/meta.json"
+# [FILE_SPLITS_1203] A 64 KiB header test1.cpp includes and extra.cpp not
+yes '//' | head -n 22000 > "$t/app/test1/big.h"
+sed -i '1i #include "test1/big.h"' "$t/app/test1/test1.cpp"
 cd "$here/Build" || fail "no Build/"
 run(){ # <MiB> <log> [build dir] [app]
 	BUILDAT_COMPILE_MEMORY_MB=$1 BUILDAT_COMPILE_RESERVE_MB=0 BUILDAT_UNCONFINED=1 \
-		timeout 300 "$b" --compile-only -m "${4:-$t/app}" \
+		timeout 300 "$b" -l 5 --compile-only -m "${4:-$t/app}" \
 		-D "$t/user" -C "$t/cache" -r "${3:-$t/build}" > "$2" 2>&1
 }
 run 64 "$t/small.log" || fail "the start on 64 MiB failed: $(tail -3 "$t/small.log")"
@@ -45,6 +50,10 @@ grep -aq "W.*test1: its compile's estimated peak, [0-9]* MiB, is past the 64 MiB
 grep -aq "W.*test1:extra.cpp: its compile's estimated peak, [0-9]* MiB, is past the 64 MiB" \
 	"$t/small.log" || fail "no warning for test1's second unit: $(grep -a "W " "$t/small.log" | head -3)"
 n=$(grep -ac "is past the 64 MiB available" "$t/small.log")
+kib(){ sed -n "s/.* $1: \([0-9]*\) KiB of its own sources.*/\1/p" "$t/small.log" | head -1; }
+main_kib=$(kib test1); extra_kib=$(kib test1:extra.cpp)
+[ "${main_kib:-0}" -ge 64 ] && [ -n "$extra_kib" ] && [ "$extra_kib" -lt 64 ] ||
+	fail "test1.cpp should count big.h (>= 64 KiB) and extra.cpp not: $(grep -a "KiB of its own" "$t/small.log" | grep -a test1)"
 grep -aq "test1 extra unit" "$t/build/"*test1.so || fail "test1's .so lacks its second unit"
 ls "$t/build/"*.o 2>/dev/null && fail "objects left in the build cache"
 grep -aq "^== .*/test1/extra.cpp ==" "$t/build/"*test1.so.compile.log &&
@@ -79,4 +88,4 @@ grep -aq "W.*test1:extra.cpp: .*/test1/extra.cpp did not compile" "$t/bad.log" &
 grep -aA3 "^== .*/test1/extra.cpp ==" "$t/build3/"*test1.so.compile.log | grep -aq "error" ||
 	fail "test1's .compile.log lacks the unit's error"
 ls "$t/build3/"*.o 2>/dev/null && fail "objects left after the failure"
-echo "PASS: on 64 MiB the params, one at a time, $n warned of and built; the same builds current with memory to spare; $par, linked; a broken unit named"
+echo "PASS: test1.cpp counts $main_kib KiB, extra.cpp $extra_kib; on 64 MiB the params, one at a time, $n warned of and built; the same builds current with memory to spare; $par, linked; a broken unit named"

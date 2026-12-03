@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-15)
-# covers: builtin/kit/types/lobby.lua builtin/kit/types/ui_scene_list.lua builtin/kit/types/scene_info.lua builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/types/ui_chat.lua builtin/kit/types/ui_view.lua builtin/kit/types/ui_panel.lua builtin/kit/client_lua/ui.lua builtin/kit/client_lua/editor.lua builtin/kit/client_lua/players.lua builtin/kit/client_lua/input.lua
+# covers: builtin/kit/types/lobby.lua builtin/kit/types/ui_scene_list.lua builtin/kit/types/scene_info.lua builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/types/ui_chat.lua builtin/kit/types/ui_view.lua builtin/kit/types/ui_panel.lua builtin/kit/client_lua/ui.lua builtin/kit/client_lua/editor.lua builtin/kit/client_lua/players.lua builtin/kit/client_lua/input.lua
 # [KIT_LOBBY] A lobby on Workbench. kitboss (the admin) places 3 kit/lobby,
 # its lobby screen 4 (a kit/ui_panel, screen full, to the player: 5 a
 # kit/ui_chat, 6 Play -> 3 play, 7 a kit/ui_view following 3's entered and

@@ -290,6 +290,14 @@ def kit_read(p):
     return read(os.path.join(root, p))
 
 
+def kit_read_parts(p):
+    """[FILE_SPLITS_1203] A Kit source with its part headers (kit/kit_*.h,
+    kit/module_*.h) read in where it includes them, as the compiler does"""
+    return re.sub(r'^\t*#include "kit/((?:kit|module)_\w+\.h)"\n',
+            lambda m: kit_read_parts(KIT + "/" + m.group(1)), kit_read(p),
+            flags=re.M)
+
+
 def lua_lit(v):
     if v is None:
         return "nil"
@@ -385,7 +393,7 @@ def kit_surface():
     add = lambda k, v="": out.append((k, v))
     # [KIT_CPP_SPLIT] kit.cpp, its other units (meta.json's "sources") and
     # its header: the bodies (Module::f) first, the declarations last
-    kc = "\n".join(kit_read(KIT + "/" + f) for f in ["kit.cpp"] +
+    kc = "\n".join(kit_read_parts(KIT + "/" + f) for f in ["kit.cpp"] +
             json.loads(kit_read(KIT + "/meta.json")).get("sources", []) +
             ["module.h"])
     pre = kit_prelude(kit_read(KIT + "/box/box.c"))

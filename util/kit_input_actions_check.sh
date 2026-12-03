@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1.5 min (2026-11-02)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/api.h builtin/kit/types/action.lua builtin/kit/client_lua/** apps/workbench/main/client_lua/init.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/api.h builtin/kit/types/action.lua builtin/kit/client_lua/** apps/workbench/main/client_lua/init.lua
 # [KIT_INPUT_ACTIONS] Kit's keys as named actions on Workbench. kitboss's
 # key store has the shared name move.forward bound to I before the start:
 #   1. play: W walks nowhere, I walks forward;

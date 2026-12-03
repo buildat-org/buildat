@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2.5 min (2026-11-18)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_agents.cpp builtin/kit/box/box.c builtin/kit/types/ui_button.lua builtin/kit/types/ui_scene_list.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_agents.cpp builtin/kit/kit_agents_rec.h builtin/kit/kit_agents_view.h builtin/kit/kit_agents_checkpoints.h builtin/kit/box/box.c builtin/kit/types/ui_button.lua builtin/kit/types/ui_scene_list.lua
 # [KIT_AGENT_FEEDBACK_1117] An agent's tools as a claude.ai agent asked for
 # them on testbench, through MCP on Workbench. kitboss (the admin) makes three
 # builder tokens and an admin token on a headless weston's Xwayland of the

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-02)
-# covers: apps/workbench/main/client_lua/init.lua builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/api.h builtin/kit/types/ui_*.lua builtin/kit/types/scoreboard.lua builtin/kit/client_lua/ui.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/controls.lua builtin/kit/client_lua/editor.lua builtin/kit/client_lua/editor_input.lua builtin/kit/client_lua/signals.lua
+# covers: apps/workbench/main/client_lua/init.lua builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/api.h builtin/kit/types/ui_*.lua builtin/kit/types/scoreboard.lua builtin/kit/client_lua/ui.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/controls.lua builtin/kit/client_lua/editor.lua builtin/kit/client_lua/editor_input.lua builtin/kit/client_lua/signals.lua
 # [KIT_UI_COMPONENTS] UI as screen-space components (stage 4m) on
 # Workbench. kitboss (the admin, 1024x700) places by the editor's packets
 #   3 kit/ui_text "Presses: {value}" (top), 4 kit/ui_button "Press me"

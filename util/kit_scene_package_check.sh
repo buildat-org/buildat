@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~35 s (2026-11-16)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_build.cpp builtin/kit/client_lua/editor.lua builtin/kit/client_lua/editor_input.lua client/core/aitta/** src/impl/aitta.cpp
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_build.cpp builtin/kit/kit_build_packages.h builtin/kit/kit_build_prefabs.h builtin/kit/kit_build_edit.h builtin/kit/client_lua/editor.lua builtin/kit/client_lua/editor_input.lua client/core/aitta/** src/impl/aitta.cpp
 # [KIT_SCENE_PACKAGES] A scene exported from one Workbench project and
 # added to another, from the file and through a local Aitta. kitboss, the
 # admin of two Workbench servers one after the other (each its blank

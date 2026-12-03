@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1 min (2026-11-20)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/types/walker.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/types/walker.lua
 # [KIT_CROWD_CHECK] (kit_plan 4z37o, 4z37m's G8) One Workbench server
 # holding a crowd of walking players: for each count in CROWD_COUNTS (20 by
 # default; CROWD_COUNTS="20 35 50" for the curve), CROWD_CLIENTS real

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1 min (2026-11-07)
-# covers: builtin/kit/kit.cpp builtin/kit/symmetry.h builtin/kit/types/symmetry.lua builtin/kit/types/door.lua builtin/kit/types/teleporter.lua builtin/kit/types/part.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/symmetry.h builtin/kit/types/symmetry.lua builtin/kit/types/door.lua builtin/kit/types/teleporter.lua builtin/kit/types/part.lua
 # [KIT_SYMMETRY] (kit_plan 7c stage 1) kit/symmetry's entity copies, in
 # Workbench's world project (its World, 3, finite 64 x 64); kitboss edits
 # in Kit's editor:

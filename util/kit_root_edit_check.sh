@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-17)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_build.cpp builtin/kit/client_lua/editor.lua builtin/kit/client_lua/editor_input.lua builtin/kit/types/lobby.lua builtin/kit/types/ui_scene_list.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_build.cpp builtin/kit/kit_build_packages.h builtin/kit/kit_build_prefabs.h builtin/kit/kit_build_edit.h builtin/kit/client_lua/editor.lua builtin/kit/client_lua/editor_input.lua builtin/kit/types/lobby.lua builtin/kit/types/ui_scene_list.lua
 # [KIT_ROOT_EDIT] The app root by MCP and in the editor, through MCP on
 # Workbench. kitboss (the admin) makes a builder token on a headless
 # weston's Xwayland of the check's own and stays, in edit mode; the

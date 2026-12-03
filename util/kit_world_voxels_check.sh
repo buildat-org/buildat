@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-24)
-# covers: builtin/kit/terrain.h builtin/kit/kit.cpp builtin/kit/kit_build.cpp builtin/kit/box/box.c src/server/wasm_module.cpp builtin/kit/materials.json builtin/kit/types/terrain.lua
+# covers: builtin/kit/terrain.h builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_build.cpp builtin/kit/kit_build_packages.h builtin/kit/kit_build_prefabs.h builtin/kit/kit_build_edit.h builtin/kit/box/box.c src/server/wasm_module.cpp builtin/kit/materials.json builtin/kit/types/terrain.lua
 # [KIT_RTS] (kit_plan 4z37zzo) The underground generator and the world voxel
 # API (c:voxel_at, c:voxels_at, c:set_voxels_at) on a Workbench save of the
 # check's own: a World "underground" (64x64, level 0, height 24, caves,

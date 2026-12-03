@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~30 s (2026-11-07)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_build.cpp
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_build.cpp builtin/kit/kit_build_packages.h builtin/kit/kit_build_prefabs.h builtin/kit/kit_build_edit.h
 # [KIT_REGEN_ANSWER_LOST] Two World edits at once in Workbench's world
 # project: the biome (its sections generated again) and right after it
 # decorations (none generated again while the first's are under way). The

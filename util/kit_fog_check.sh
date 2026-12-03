@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-24)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/replicate/replicate.cpp builtin/kit/client_lua/rts.lua builtin/kit/client_lua/module.lua builtin/kit/client_data/KitVoxel.glsl builtin/kit/types/unit.lua builtin/kit/types/game_rules.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/replicate/replicate.cpp builtin/kit/client_lua/rts.lua builtin/kit/client_lua/module.lua builtin/kit/client_data/KitVoxel.glsl builtin/kit/types/unit.lua builtin/kit/types/game_rules.lua
 # [KIT_RTS] (kit_plan 4z37zzo) Fog of war on a Workbench save of the check's
 # own: kit/game_rules' fog on, 30 Blue units (sight 8) at x -16..-6 and 30
 # Red at x 6..16 (kit/part, kit/unit_walker, kit/unit), a kit/part under

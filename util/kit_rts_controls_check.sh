@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-24)
-# covers: builtin/kit/client_lua/rts.lua builtin/kit/client_lua/controls.lua builtin/kit/types/unit.lua builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/client_data/KitVoxel.glsl builtin/kit/client_lua/environment.lua
+# covers: builtin/kit/client_lua/rts.lua builtin/kit/client_lua/controls.lua builtin/kit/types/unit.lua builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/client_data/KitVoxel.glsl builtin/kit/client_lua/environment.lua
 # [KIT_RTS] (kit_plan 4z37zzn) kit/controls' rts camera on a Workbench save of
 # the check's own: 30 Blue and 30 Red native units (kit/part, kit/unit_walker,
 # kit/unit with kit/bow, kit/health), a stone hut with a roof, no sun nor

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-03)
-# covers: builtin/kit/kit.cpp builtin/kit/client_lua/hands.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/client_lua/hands.lua
 # [KIT_BROADCAST_SESSION] What is the whole server's (item types, voxel
 # types, textures, packages, prefabs) reaches every session's players, not
 # only the sender's session's. A fresh save on Workbench: the admin

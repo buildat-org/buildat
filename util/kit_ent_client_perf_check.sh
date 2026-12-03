@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-24)
-# covers: builtin/kit/client_lua/controls.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/move.lua builtin/kit/client_lua/merge.lua builtin/kit/kit.cpp
+# covers: builtin/kit/client_lua/controls.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/move.lua builtin/kit/client_lua/merge.lua builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h
 # [KIT_ENT_PERF] (kit_plan 4z37zzl) A client drawing 100 moving units of 5 parts
 # each (a unit's root and 4 kit/parts under it): 2 groups, each a unit steered
 # round a circle of 1.5 m by a check type (a steered movement: the client draws

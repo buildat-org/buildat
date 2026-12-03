@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~40 s, ~1 min with web (2026-11-07)
-# covers: builtin/kit/client_lua/editor.lua builtin/kit/client_lua/editor_input.lua builtin/kit/client_lua/prefabs.lua builtin/kit/kit.cpp builtin/kit/symmetry.h
+# covers: builtin/kit/client_lua/editor.lua builtin/kit/client_lua/editor_input.lua builtin/kit/client_lua/prefabs.lua builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/symmetry.h
 # [KIT_SYMMETRY] (kit_plan 7c stage 3) The editor's view of kit/symmetry, in
 # Workbench's world project (64 x 64): kit/symmetry 4 at the middle,
 # quadrants straight rotational, authored +x+z; under it a kit/part 6 and

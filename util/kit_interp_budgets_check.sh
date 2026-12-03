@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-20)
-# covers: builtin/kit/kit.cpp builtin/kit/box/box.c src/wasm/engine.cpp apps/workbench/templates/brimstone_speedway/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/box/box.c src/wasm/engine.cpp apps/workbench/templates/brimstone_speedway/**
 # [KIT_INTERP_BUDGETS] Kit's box in the wasm interpreter
 # (BUILDAT_CHECK_WASM_INTERPRETER=1: a cold cache while the box compiles,
 # a server with no compiler): Brimstone Speedway from its template on

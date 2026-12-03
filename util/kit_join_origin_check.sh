@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1 min (2026-11-08)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/types/trigger_zone.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/types/trigger_zone.lua
 # [KIT_JOIN_ORIGIN_POSITION] A player joining is nowhere until the spawn puts
 # them: on a fresh Workbench project (flat stone) a kit/trigger_zone over the
 # origin's ground and a spawner away from it. kitboss, Running, walks into the

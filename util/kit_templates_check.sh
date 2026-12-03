@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min, ~5 min with web (2026-11-07)
-# covers: apps/workbench/** builtin/world_menu/** builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/kit_build.cpp builtin/kit/types/player_state.lua builtin/kit/types/walker.lua builtin/kit/types/spawn_rule.lua builtin/kit/types/arena.lua builtin/kit/types/team.lua builtin/kit/types/goal.lua builtin/kit/types/sign.lua builtin/kit/types/button.lua builtin/kit/types/flag.lua builtin/kit/types/symmetry.lua src/impl/aitta.cpp client/core/aitta/init.lua util/pack_templates.sh util/kit_ctf_warp.lua
+# covers: apps/workbench/** builtin/world_menu/** builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/kit_build.cpp builtin/kit/kit_build_packages.h builtin/kit/kit_build_prefabs.h builtin/kit/kit_build_edit.h builtin/kit/types/player_state.lua builtin/kit/types/walker.lua builtin/kit/types/spawn_rule.lua builtin/kit/types/arena.lua builtin/kit/types/team.lua builtin/kit/types/goal.lua builtin/kit/types/sign.lua builtin/kit/types/button.lua builtin/kit/types/flag.lua builtin/kit/types/symmetry.lua src/impl/aitta.cpp client/core/aitta/init.lua util/pack_templates.sh util/kit_ctf_warp.lua
 # [KIT_TEMPLATES] (kit_plan stage 7b, Workbench templates) Each template through
 # New, opened in edit mode and played to its end by real clients. A check's
 # default Aitta is a closed port, so all this but part 3 is the offline case.

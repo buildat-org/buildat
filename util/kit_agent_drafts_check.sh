@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-17)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_agents.cpp builtin/kit/types/bot.lua builtin/kit/types/goal.lua builtin/kit/types/spawner.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_agents.cpp builtin/kit/kit_agents_rec.h builtin/kit/kit_agents_view.h builtin/kit/kit_agents_checkpoints.h builtin/kit/types/bot.lua builtin/kit/types/goal.lua builtin/kit/types/spawner.lua
 # [KIT_AGENT_NEXT_1] 2, 3b: an agent's sandbox and playtests, through MCP.
 # One Workbench server, its camera on a headless weston's Xwayland of the
 # check's own; kitboss (the admin) makes a builder token and leaves. The

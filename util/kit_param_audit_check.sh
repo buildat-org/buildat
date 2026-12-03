@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-21)
-# covers: apps/workbench/templates/brimstone_speedway/** builtin/kit/client_lua/controls.lua builtin/kit/types/controls.lua builtin/kit/types/environment.lua builtin/kit/client_lua/environment.lua builtin/kit/types/terrain.lua builtin/kit/kit.cpp builtin/kit/terrain.h
+# covers: apps/workbench/templates/brimstone_speedway/** builtin/kit/client_lua/controls.lua builtin/kit/types/controls.lua builtin/kit/types/environment.lua builtin/kit/client_lua/environment.lua builtin/kit/types/terrain.lua builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/terrain.h
 # [KIT_PARAM_AUDIT] (doc/kit_param_audit.txt) A builder's simple changes to
 # Brimstone Speedway (new from its template on Workbench, one server,
 # kitboss on a headless weston's Xwayland of the check's own) do what he

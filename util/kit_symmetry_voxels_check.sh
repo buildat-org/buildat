@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~20 s (2026-11-07)
-# covers: builtin/kit/kit.cpp builtin/kit/symmetry.h
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/symmetry.h
 # [KIT_SYMMETRY] (kit_plan 7c stage 2) kit/symmetry's voxels and terrain, in
 # Workbench's world project (its World, 3, finite 64 x 64, made a noise
 # grassland);

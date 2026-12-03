@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-23)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/types/game_rules.lua builtin/kit/client_lua/editor_input.lua builtin/kit/client_lua/controls.lua extensions/pause_menu/init.lua extensions/launch_menu/preferences.lua client/api.lua src/client/app.cpp src/client/preferences.h src/client/app_lua.h src/client/app_lua_aitta.h apps/workbench/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/types/game_rules.lua builtin/kit/client_lua/editor_input.lua builtin/kit/client_lua/controls.lua extensions/pause_menu/init.lua extensions/launch_menu/preferences.lua client/api.lua src/client/app.cpp src/client/preferences.h src/client/app_lua.h src/client/app_lua_aitta.h apps/workbench/**
 # [KIT_PAUSE_ALONE] The pause menu pauses a scene played alone, on a fresh
 # Workbench project (flat stone): kitboss (the admin) places a probe (a
 # timer every second logging c.now) and a wandering creature in "world", a

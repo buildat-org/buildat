@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-03)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/api.h builtin/kit/types/equipment.lua builtin/kit/types/inventory.lua builtin/kit/types/item_box.lua builtin/kit/types/team.lua builtin/kit/types/*.item.json builtin/kit/types/paintball_look.prefab.json builtin/kit/client_lua/hands.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/controls.lua builtin/kit/client_lua/input.lua apps/workbench/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/api.h builtin/kit/types/equipment.lua builtin/kit/types/inventory.lua builtin/kit/types/item_box.lua builtin/kit/types/team.lua builtin/kit/types/*.item.json builtin/kit/types/paintball_look.prefab.json builtin/kit/client_lua/hands.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/controls.lua builtin/kit/client_lua/input.lua apps/workbench/**
 # [KIT_TOOLS_2] (kit_plan stage 7c, its second part) Ranged items,
 # loading, item instances and the held item in first person, on a fresh
 # Workbench save. The admin (kitboss), Stopped, in edit mode, makes the

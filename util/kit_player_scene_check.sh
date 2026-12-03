@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~40 s (2026-11-17)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/box/box.c builtin/kit/api.h builtin/kit/client_lua/module.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/box/box.c builtin/kit/api.h builtin/kit/client_lua/module.lua
 # [KIT_AGENT_FEEDBACK_1117] (4), (6): a type's Lua reading its players and
 # its per-player state. On Workbench, kitboss (the admin, on a headless
 # weston's Xwayland of the check's own) places a probe (reads_players = true, a

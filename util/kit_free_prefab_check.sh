@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2.5 min, ~4.5 min with web (2026-11-07)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_build.cpp builtin/kit/box/box.c builtin/kit/client_lua/module.lua builtin/kit/client_lua/move.lua builtin/kit/client_lua/controls.lua builtin/kit/client_lua/prefabs.lua builtin/kit/client_lua/editor.lua builtin/kit/client_lua/editor_input.lua builtin/kit/types/prefab_copy.lua builtin/kit/types/region.lua builtin/kit/types/trigger_zone.lua builtin/voxel_objects/** apps/workbench/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_build.cpp builtin/kit/kit_build_packages.h builtin/kit/kit_build_prefabs.h builtin/kit/kit_build_edit.h builtin/kit/box/box.c builtin/kit/client_lua/module.lua builtin/kit/client_lua/move.lua builtin/kit/client_lua/controls.lua builtin/kit/client_lua/prefabs.lua builtin/kit/client_lua/editor.lua builtin/kit/client_lua/editor_input.lua builtin/kit/types/prefab_copy.lua builtin/kit/types/region.lua builtin/kit/types/trigger_zone.lua builtin/voxel_objects/** apps/workbench/**
 # [KIT_FREE_PREFAB] A voxel prefab as a free object: kit/prefab_copy's mode. A
 # fresh save on Workbench, a flat World, a walker and controls; prefab
 # kitboss/wall: a wall 6x2x1 of stone and a gate before it. The turned wall goes
