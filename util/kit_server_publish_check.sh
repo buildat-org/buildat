@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~4 min (2026-11-16)
-# covers: builtin/kit/kit.cpp builtin/kit/client_lua/editor.lua builtin/kit/client_lua/module.lua builtin/kit/types/ui_scene_list.lua builtin/accounts/accounts.cpp apps/workbench/main/main.cpp apps/workbench/main/client_lua/init.lua apps/workbench/templates/crag_trial/** src/impl/aitta.cpp src/boot/autodetect.cpp
+# covers: builtin/kit/kit.cpp builtin/kit/client_lua/editor.lua builtin/kit/client_lua/module.lua builtin/kit/types/ui_scene_list.lua builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h apps/workbench/main/main.cpp apps/workbench/main/client_lua/init.lua apps/workbench/templates/crag_trial/** src/impl/aitta.cpp src/boot/autodetect.cpp
 # [KIT_SERVER_PUBLISH] A Workbench server publishing to a local Aitta as
 # itself, and installing through it; [KIT_SCENE_ADD_LIVE] a scene added
 # while Running; 4z20's integration: Crag Trial's The Loop published from a

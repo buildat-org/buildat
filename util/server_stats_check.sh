@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~70 s (2026-10-10)
-# covers: builtin/accounts/accounts.cpp builtin/accounts/client_lua/accounts.lua
+# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua
 # [SERVER_STATS]: an Aitta (its admin by first_admin) with a moderator and
 # a helper.
 #   1. The admin's stats: the hour in progress has max 1, the admin's

@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~3 min (2026-10-11)
-# covers: builtin/accounts/client_lua/accounts.lua src/client/web/index.html
+# covers: builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua src/client/web/index.html
 # [CHAT_FIELD_TOUCH]: the chat is a console over the screen's top half. In
 # vanilla's world (the minimal game), the chat page logs where it is and
 # where its field row is, and ui_utils's keyboard_page line marks the

@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: 6min (2026-11-16)
-# covers: util/serve_latest_release.sh builtin/network/network.cpp src/client/state.cpp src/client/app.cpp client/api.lua client/packet.lua extensions/launch_menu/screens.lua src/client/web/index.html builtin/starport_announce/starport_announce.cpp apps/starport/main/main.cpp builtin/accounts/accounts.cpp builtin/accounts/client_lua/accounts.lua
+# covers: util/serve_latest_release.sh builtin/network/network.cpp src/client/state.cpp src/client/app.cpp src/client/preferences.h client/api.lua client/packet.lua extensions/launch_menu/screens.lua src/client/web/index.html builtin/starport_announce/starport_announce.cpp apps/starport/main/main.cpp builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua
 # [SERVE_UPDATE_SMOOTH]: util/serve_latest_release.sh with floorplanner and
 # vanilla, fed "releases" made from this tree (its binaries, each with an
 # apps/ of its own) from a local list in place of GitHub's. A user

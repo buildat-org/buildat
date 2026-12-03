@@ -1,6 +1,5 @@
 // http://www.apache.org/licenses/LICENSE-2.0
-// Copyright 2026 Perttu Ahola <celeron55@gmail.com>
-// SPDX-License-Identifier: Apache-2.0 OR MIT
+// Copyright 2014 Perttu Ahola <celeron55@gmail.com>
 //
 // The preferences: -o and settings.json parsed, loaded, resolved and
 // saved, with their self-checks, the default window size, the cache

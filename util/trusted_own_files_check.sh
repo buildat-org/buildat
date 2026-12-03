@@ -2,7 +2,7 @@
 # tier: full
 # needs: pixels
 # cost: ~20 s (2026-10-27)
-# covers: src/client/app.cpp extensions/ui_utils/res/style.xml extensions/launch_menu/preferences.lua extensions/ui_utils/init.lua
+# covers: src/client/app.cpp src/client/preferences.h extensions/ui_utils/res/style.xml extensions/launch_menu/preferences.lua extensions/ui_utils/init.lua
 # [TRUSTED_SCREENS_OWN_FILES]: a server's module named ui_utils serves
 # ui_utils/res/style.png, solid magenta. The game draws that name itself
 # at the top left (the served file is in effect) and opens its settings

@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~3 min (2026-10-11)
-# covers: builtin/accounts/accounts.cpp builtin/accounts/client_lua/accounts.lua
+# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua
 # [ID_CLAIM_ACCOUNT]: "That's my account" links a Starport ID to the account
 # that has its name here, by one login with the account's password. Hearth
 # listed on two Starports (a Starport is its host and a port other than

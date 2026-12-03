@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: 60s (2026-10-04)
-# covers: builtin/starport_announce/** builtin/accounts/accounts.cpp apps/starport/main/main.cpp
+# covers: builtin/starport_announce/** builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h apps/starport/main/main.cpp
 # [STARPORT_DEFAULT_URL]: a fresh Hearth whose IDs stay off announces
 # nothing; its admin turning IDs on ("anyone", with the https address the
 # admin reached it by, as the users page sends it) announces it, unlisted,

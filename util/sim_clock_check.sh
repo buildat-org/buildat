@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~5 min (2026-10-07)
-# covers: src/server/main.cpp src/impl/linux/os.cpp builtin/starport_announce/** builtin/accounts/accounts.cpp apps/starport/main/main.cpp apps/hearth/main/main.cpp apps/aitta/main/main.cpp
+# covers: src/server/main.cpp src/impl/linux/os.cpp builtin/starport_announce/** builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h apps/starport/main/main.cpp apps/hearth/main/main.cpp apps/aitta/main/main.cpp
 # [SIM_CLOCK]: a Starport, a Hearth listed on it and an Aitta, run with
 # --sim-clock and moved together through 183 days and then 5 years. What
 # runs on the calendar, and a few scripted attacks:

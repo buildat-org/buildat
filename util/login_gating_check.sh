@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~180s (2026-10-04)
-# covers: builtin/accounts/accounts.cpp on_login's non-local wiring and is_local
+# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h on_login's non-local wiring and is_local
 # [SECURITY_RUN_2]: the login rate limit end-to-end over a real network, the
 # residual that accounts.cpp's rate_limit_self_check() leaves (the self-check
 # drives note_failure/failure_wait with its own clock; this drives on_login

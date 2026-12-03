@@ -23,7 +23,7 @@
 #
 #   builtin/luanti/test/leave_world.sh
 #
-# covers: extensions/launch_menu/init.lua src/client/app.cpp
+# covers: extensions/launch_menu/init.lua src/client/app.cpp src/client/preferences.h
 set -u
 . "$(dirname "$0")/../../../util/check_lib.sh"
 check_user

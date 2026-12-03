@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~2 min (2026-10-29)
-# covers: builtin/accounts/client_lua/accounts.lua apps/skeldat/main/client_lua/pause.lua apps/hillclimb/main/client_lua/init.lua apps/vanilla/main/client_lua/pause.lua
+# covers: builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua apps/skeldat/main/client_lua/pause.lua apps/hillclimb/main/client_lua/init.lua apps/vanilla/main/client_lua/pause.lua
 # [SKELDAT_STARPORT_SETTINGS]: on a public skeldat and hillclimb server
 # (starport_announce loaded), the admin made by the setup code opens the
 # pause menu's Settings..., then Server...: the Server window's sidebar has

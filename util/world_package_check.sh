@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~2.5 min (2026-10-29)
-# covers: src/impl/aitta.cpp src/interface/aitta.h src/client/app_lua.h client/core/aitta/init.lua client/core/aitta/publish.lua client/launch_grid.lua client/api.lua apps/aitta/main/main.cpp apps/vanilla/main/game_start.h apps/vanilla/main/game_settings.h apps/vanilla/launcher/init.lua
+# covers: src/impl/aitta.cpp src/interface/aitta.h src/client/app_lua.h src/client/app_lua_aitta.h client/core/aitta/init.lua client/core/aitta/publish.lua client/launch_grid.lua client/api.lua apps/aitta/main/main.cpp apps/vanilla/main/game_start.h apps/vanilla/main/game_settings.h apps/vanilla/launcher/init.lua
 # [WORLD_PACKAGES]: a world published from one client and played on
 # another, through a local Aitta, native. The minimal game's save wp has a
 # marker node the fixture placed, a world mod, world.mt naming an admin and

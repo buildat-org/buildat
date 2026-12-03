@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~3 min (2026-11-21)
-# covers: apps/vanilla/main/client_lua/pause.lua builtin/accounts/client_lua/accounts.lua apps/hearth/main/client_lua/init.lua
+# covers: apps/vanilla/main/client_lua/pause.lua builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua apps/hearth/main/client_lua/init.lua
 # [SERVER_WINDOW_CLICK]: the Server window opened from vanilla's Settings
 # stays open for a click inside it. Vanilla on the minimal game, natively,
 # at UI size automatic and 150 %: pause menu, Settings..., scrolled,

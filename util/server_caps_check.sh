@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~2 min (2026-10-10)
-# covers: builtin/accounts/accounts.cpp builtin/voxelworld/voxelworld.cpp src/server/main.cpp
+# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/voxelworld/voxelworld.cpp src/server/main.cpp
 # [SERVER_CAPS]:
 #   1. vanilla on the minimal game, 4 sections generated out, a client:
 #      the save over 1 MB at shutdown, the range asked for over 40.

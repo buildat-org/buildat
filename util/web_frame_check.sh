@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: long
 # cost: ~4 min (2026-10-21)
-# covers: src/impl/thread_pool.cpp src/impl/mesh.cpp src/lua_bindings/mesh.cpp builtin/voxelworld/client_lua/module.lua src/client/app.cpp
+# covers: src/impl/thread_pool.cpp src/impl/mesh.cpp src/lua_bindings/mesh.cpp builtin/voxelworld/client_lua/module.lua src/client/app.cpp src/client/preferences.h
 # [WEB_MAIN_THREAD]: the web client's hitches no worse than the native
 # client's. hillclimb driven ~60 s (W held), natively and in Firefox
 # (util/web_drive.sh, the web client from web/), both with the frame split

@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~2 min (2026-10-29)
-# covers: src/impl/aitta.cpp src/interface/aitta.h src/client/app_lua.h client/core/aitta/init.lua client/core/aitta/publish.lua client/launch_grid.lua client/api.lua extensions/ui_utils/init.lua builtin/client_data/client_data.cpp apps/aitta/main/main.cpp apps/demo_board_game/meta.json apps/demo_board_game/main/main.cpp apps/demo_board_game/main/client_lua/init.lua
+# covers: src/impl/aitta.cpp src/interface/aitta.h src/client/app_lua.h src/client/app_lua_aitta.h client/core/aitta/init.lua client/core/aitta/publish.lua client/launch_grid.lua client/api.lua extensions/ui_utils/init.lua builtin/client_data/client_data.cpp apps/aitta/main/main.cpp apps/demo_board_game/meta.json apps/demo_board_game/main/main.cpp apps/demo_board_game/main/client_lua/init.lua
 # [APP_REMIX]: an app's settings, "Make my own version", and the version
 # published, installed with its base and played, through a local Aitta,
 # native. The base is demo_board_game (its settings in its meta.json) as a

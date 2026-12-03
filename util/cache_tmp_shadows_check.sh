@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~30 s (2026-10-27)
-# covers: src/client/app.cpp
+# covers: src/client/app.cpp src/client/preferences.h
 # [CACHE_TMP_SHADOWS]: a game writes PNGs with compose_image under the
 # cache, at <cache>/tmp/launch_menu/res/icon_local.png and
 # <cache>/server_icons/launch_menu/res/icon_network.png, 3x5 both. A

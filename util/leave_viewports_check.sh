@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~2 min (2026-10-12)
-# covers: src/client/app_lua.h
+# covers: src/client/app_lua.h src/client/app_lua_aitta.h
 # [LEAVE_VIEWPORTS]: a game that leaves its viewports set when it is left.
 #   1. A dev app drawing a red field through set_preferred_viewports(),
 #      left by its Escape: the launch menu comes up with no red behind it

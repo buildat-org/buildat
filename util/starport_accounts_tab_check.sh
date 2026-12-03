@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~30s (2026-10-04)
-# covers: apps/starport/main/client_lua/init.lua builtin/accounts/client_lua/accounts.lua
+# covers: apps/starport/main/client_lua/init.lua builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua
 # [STARPORT_ACCOUNTS_TAB]: the Starport app's Accounts tab (the accounts
 # module's page, opened through its own window) must open every time, from
 # every tab. It used to open only once: a Starport-native page's open()

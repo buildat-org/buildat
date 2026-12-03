@@ -215,7 +215,7 @@ namespace accounts
 		// app, on the Accounts page (Tokens...), in builder scope: Hearth's
 		// POST /api/v1/post takes it.
 		// [KIT_AGENTS_OAUTH] Or one a tool
-		// got by signing in (OAuth, accounts.cpp): its access token
+		// got by signing in (OAuth, agents.h): its access token
 		// ("bao_"), an hour's, of a grant stored as agent/<grant id>,
 		// labelled by the tool's name and listed and revoked the same way.
 		struct AgentToken

@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~2 min (2026-10-13)
-# covers: builtin/accounts/accounts.cpp
+# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h
 # [SEC_ACCOUNT_UNREADABLE]: an auth/ record that does not decode is not a
 # free name. Floor planner, a public server: the admin "boss" made with the
 # setup code, then its record overwritten with a byte that does not

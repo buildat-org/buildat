@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: 40s (2026-10-04)
-# covers: src/client/app.cpp src/client/main.cpp
+# covers: src/client/app.cpp src/client/preferences.h src/client/main.cpp
 # [SERVER_ADOPTED]: a client stops only a local server it started, or one
 # whose client is gone; a scripted client keeps out of the default cache.
 #   1. Client A plays demo_digger (-a app/demo_digger/play) on a local server, with a cache given by -C

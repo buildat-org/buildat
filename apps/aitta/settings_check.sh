@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~1 min (2026-10-12)
-# covers: apps/aitta/main/client_lua/init.lua apps/aitta/main/main.cpp builtin/accounts/client_lua/accounts.lua
+# covers: apps/aitta/main/client_lua/init.lua apps/aitta/main/main.cpp builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua
 # [AITTA_SETTINGS_PAGE]: a local Aitta and a serverless release on it.
 #   1. The admin's client: "Admin" > "Settings" lists every setting with
 #      its line; a bad JSON in anon_weight is refused and said; play_url

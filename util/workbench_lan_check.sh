@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min, more with a cold module cache (2026-11-03)
-# covers: apps/workbench/main/** builtin/accounts/client_lua/accounts.lua builtin/world_menu/**
+# covers: apps/workbench/main/** builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua builtin/world_menu/**
 # [WB_LAN] Workbench opened to the LAN from its pause menu:
 #   1. The launcher starts Workbench (-a app/workbench/new); its own user
 #      is logged in without a dialog (as "lanowner", the launcher's

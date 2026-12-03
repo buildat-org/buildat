@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~90 s (2026-10-11)
-# covers: builtin/accounts/accounts.cpp src/server/main.cpp
+# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h src/server/main.cpp
 # [FIRST_ADMIN]: a server's first admin named in <user>/first_admin, on an
 # Aitta (its set_settings is the admin's).
 #   1. "name admin <password>": left by a --compile-only run

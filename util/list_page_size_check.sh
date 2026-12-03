@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~1 min (2026-10-30)
-# covers: extensions/ui_utils/init.lua extensions/launch_menu/preferences.lua src/client/app.cpp src/client/app_lua.h
+# covers: extensions/ui_utils/init.lua extensions/launch_menu/preferences.lua src/client/app.cpp src/client/preferences.h src/client/app_lua.h src/client/app_lua_aitta.h
 # [LIST_PAGE_SIZE]: Page Up and Down move at most what is in sight and at
 # most page_size items. A game of its own (made here) shows 60 rows in a
 # list_view 300 px high, eight in sight:

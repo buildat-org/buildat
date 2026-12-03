@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~1 min (2026-10-30)
-# covers: builtin/accounts/client_lua/accounts.lua extensions/ui_utils/init.lua
+# covers: builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua extensions/ui_utils/init.lua
 # [WEB_LOCKED_CLICKS_ACCOUNTS]: a window that wants clicks frees the
 # pointer lock. skeldat on the desktop web (Chrome at 1200x800, a flat
 # world, a server no launcher started, so its admin is asked about ntfy

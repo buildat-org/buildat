@@ -107,7 +107,7 @@ step, an unticked box "Also allow the Host's actions (games: list, copy,
 rename...)": the grant is Admin with it ticked and Builder without,
 whatever the tool asked for, and connecting the tool again asks again.
 The tool gets an agent token of the account, listed and revoked like the
-others ([KIT_AGENTS_OAUTH] in builtin/accounts/accounts.cpp;
+others ([KIT_AGENTS_OAUTH] in builtin/accounts/agents.h;
 util/kit_agents_oauth_check.sh). Behind a proxy on the same machine
 (web_trusted_proxies), the sign-in answers only under a loopback name, an
 IP address or the server's Public address (Starport settings;

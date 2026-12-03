@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-29)
-# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/agent.lua builtin/accounts/mcp.h builtin/accounts/accounts.cpp
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/agent.lua builtin/accounts/mcp.h builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h
 # [FP_MCP] An agent on the floor planner through MCP (POST /api/v1/mcp on
 # the server's port), from Python's stdlib as a web agent's tool would.
 # alice (the first admin, by first_admin) on a headless weston's Xwayland

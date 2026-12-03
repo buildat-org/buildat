@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~1 min (2026-10-06)
-# covers: src/client/app.cpp extensions/launch_menu/screens.lua apps/vanilla/main/main.cpp
+# covers: src/client/app.cpp src/client/preferences.h extensions/launch_menu/screens.lua apps/vanilla/main/main.cpp
 # [SERVER_REUSE]: a vanilla server that holds no world stays when its menu is
 # left, and the next launch of vanilla connects to it (launch:reusable) with
 # that launch's params (launch:untrusted: devtest's world list, as -u would

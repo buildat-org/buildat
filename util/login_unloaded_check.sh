@@ -3,7 +3,7 @@
 # broken: back to full; no "Login refused: TOTP: enter"; the same on dev
 #   (local/runs/dev_baseline)
 # cost: ~3 min (2026-10-11)
-# covers: builtin/accounts/accounts.cpp builtin/accounts/client_lua/accounts.lua src/client/web/index.html
+# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua src/client/web/index.html
 # [LOGIN_UNLOADED]: a web login outlives the page being reloaded, as a
 # phone's browser does to a tab while its user is in a password manager or
 # an authenticator app. On a public floorplanner server, an account with

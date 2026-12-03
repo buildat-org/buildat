@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~3 min (2026-10-12)
-# covers: apps/vanilla/main/client_lua/menu.lua apps/vanilla/main/client_lua/pause.lua apps/vanilla/main/main.cpp client/api.lua src/client/app_lua.h
+# covers: apps/vanilla/main/client_lua/menu.lua apps/vanilla/main/client_lua/pause.lua apps/vanilla/main/main.cpp client/api.lua src/client/app_lua.h src/client/app_lua_aitta.h
 # [WORLDS_SELECTED] [PAUSE_WORLDS_LOCAL]: vanilla's worlds screen, saves
 # alpha and bravo of the minimal game.
 #   1. A launcher=1 server with no world: the right column only its head
