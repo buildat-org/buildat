@@ -90,7 +90,7 @@
 	}
 
 	// A stack picked up in one slot and put down in another. The strings are
-	// what the move is; lua/entity.lua says what they mean.
+	// what the move is; lua/inventory_action.lua says what they mean.
 	void on_inv_action(const network::Packet &packet)
 	{
 		auto who = m_players.m_peer_players.find(packet.sender);
