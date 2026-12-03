@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~5 min (2026-10-08)
-# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/init.lua builtin/accounts/accounts.cpp
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/init.lua builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h
 # [FP_ABUSE]: floorplanner with open registration, on a --sim-clock server
 # moved a day at a time ([SIM_CLOCK]):
 #   1. trust: c, in the admin's group, edits on three days and is trusted

@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~2 min (2026-10-30)
-# covers: builtin/chat/client_lua/module.lua builtin/accounts/client_lua/accounts.lua apps/hillclimb/main/client_lua/init.lua
+# covers: builtin/chat/client_lua/module.lua builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua apps/hillclimb/main/client_lua/init.lua
 # [CHAT_PEOPLE_BUTTON]: builtin/chat's people page from the chat console's
 # People..., in hillclimb, which has no code of its own for it. Natively,
 # on a public server: an admin (the setup code's) and a guest; the guest

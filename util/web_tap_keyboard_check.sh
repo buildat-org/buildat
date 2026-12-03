@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~2 min (2026-10-20)
-# covers: src/client/web/index.html src/client/app.cpp 3rdparty/Urho3D/Source/ThirdParty/SDL/src/video/emscripten/SDL_emscriptenevents.c
+# covers: src/client/web/index.html src/client/app.cpp src/client/preferences.h 3rdparty/Urho3D/Source/ThirdParty/SDL/src/video/emscripten/SDL_emscriptenevents.c
 # [WEB_TAP_KEYBOARD]: a tap on a field focuses its stand-in input inside
 # the tap's own touchend, which is when a phone's browser opens its
 # on-screen keyboard. On a floorplanner server with an account, in Chrome

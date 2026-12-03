@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: quick
 # cost: ~1 min (2026-10-11)
-# covers: src/client/app.cpp 3rdparty/Urho3D/Source/ThirdParty/SDL/src/video/x11/SDL_x11clipboard.c
+# covers: src/client/app.cpp src/client/preferences.h 3rdparty/Urho3D/Source/ThirdParty/SDL/src/video/x11/SDL_x11clipboard.c
 # [OS_CLIPBOARD]: a text field's Ctrl+V reads the OS clipboard and its
 # Ctrl+C writes it. On a headless weston of its own (the user's clipboard
 # is not touched), through its Xwayland: xclip puts "A1" on the

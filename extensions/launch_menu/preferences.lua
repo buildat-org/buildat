@@ -39,9 +39,9 @@ local HA_CENTER, KEY_ESCAPE, LM_VERTICAL, LM_HORIZONTAL =
 local M = {}
 
 -- The values each preference offers, and how one is written out. The ranges
--- are the parser's own -- see parse_preference_options() in src/client/app.cpp
--- -- so nothing here can be refused; what is offered is the useful subset of
--- what is allowed.
+-- are the parser's own -- see parse_preference_options() in
+-- src/client/preferences.h -- so nothing here can be refused; what is
+-- offered is the useful subset of what is allowed.
 local function percent(v)
 	return string.format("%d%%", math.floor(v * 100 + 0.5))
 end

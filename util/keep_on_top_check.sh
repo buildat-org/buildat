@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~1 min (2026-10-11)
-# covers: builtin/accounts/client_lua/accounts.lua
+# covers: builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua
 # [KEEP_ON_TOP]: "Keep me logged in" is the login window's first item and
 # is kept when toggled. A public vanilla server, a native client through
 # the launcher's connect screen: the page's items (the keyboard's order,

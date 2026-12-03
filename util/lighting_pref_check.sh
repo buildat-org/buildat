@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~30 s (2026-11-03)
-# covers: src/client/app.cpp src/client/app_lua.h client/api.lua client/core/uistack/init.lua extensions/launch_menu/preferences.lua
+# covers: src/client/app.cpp src/client/preferences.h src/client/app_lua.h src/client/app_lua_aitta.h client/api.lua client/core/uistack/init.lua extensions/launch_menu/preferences.lua
 # drives: extensions/launch_menu/preferences.lua
 # [LIGHTING_PREF_LABELS]: the `lighting` preference's values, top first
 # "Automatic" (unset), "Don't override" (game), "Cartoon (lightweight)".

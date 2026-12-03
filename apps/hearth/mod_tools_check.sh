@@ -3,7 +3,7 @@
 # broken: back to full; the deleted message's place (dev); a click on no
 #   visible row (the branch) (local/runs/dev_baseline)
 # cost: ~2 min (2026-10-09)
-# covers: apps/hearth/main/** builtin/accounts/accounts.cpp
+# covers: apps/hearth/main/** builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h
 # [HEARTH_MOD_TOOLS]: on a local Hearth, a moderator (mia), a helper (hal),
 # a member (mem) and a new account (neo) with an image in thread 1.
 #   1. The message's action row ("hearth: action" lines): the member sees

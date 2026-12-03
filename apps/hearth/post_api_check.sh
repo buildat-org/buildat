@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: quick
 # cost: ~60 s (2026-11-29)
-# covers: apps/hearth/main/main.cpp builtin/accounts/accounts.cpp builtin/accounts/client_lua/accounts.lua
+# covers: apps/hearth/main/main.cpp builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua
 # [HEARTH_POST_API]: a topic only a moderator starts threads in. The admin
 # (on a headless weston's Xwayland of the check's own, whose clipboard
 # xclip reads) adds "Claude", a moderator, and "mem", a member, by the

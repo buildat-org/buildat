@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~3 min (2026-10-27)
-# covers: builtin/accounts/accounts.cpp apps/vanilla/main/main.cpp apps/vanilla/main/client_lua/join.lua
+# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h apps/vanilla/main/main.cpp apps/vanilla/main/client_lua/join.lua
 # [GUEST_NAME_REUSE]: a game keeps its saves by player name, so a name
 # given out again after a restart hands someone the earlier player's.
 #   - vanilla on the launcher's server: its own client plays as its

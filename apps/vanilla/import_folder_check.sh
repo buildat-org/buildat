@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~2 min (2026-10-10)
-# covers: apps/vanilla/main/main.cpp apps/vanilla/main/client_lua/menu.lua src/client/app_lua.h
+# covers: apps/vanilla/main/main.cpp apps/vanilla/main/client_lua/menu.lua src/client/app_lua.h src/client/app_lua_aitta.h
 # [LUANTI_IMPORT_FOLDER]: the Luanti imports read <user>/shared/vanilla/
 # import, with the local server sandboxed as it is by default. In it: a
 # game (minetest_game, a game.conf alone) and three worlds -- "oldmtg"

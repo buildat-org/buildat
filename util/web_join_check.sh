@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~55s (2026-10-21)
-# covers: client/api.lua src/client/app_lua.h src/client/web/index.html builtin/accounts/client_lua/accounts.lua apps/hillclimb/main/client_lua/init.lua
+# covers: client/api.lua src/client/app_lua.h src/client/app_lua_aitta.h src/client/web/index.html builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua apps/hillclimb/main/client_lua/init.lua
 # [WEB_JOIN_054]: the web client's join to a public game reaches the login
 # page, and past it the game's own player. hillclimb in Firefox
 # (util/web_drive.sh, the web client from web/): the login page after the

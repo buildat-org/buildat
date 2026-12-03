@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: 110s (2026-10-04)
-# covers: src/client/app.cpp src/client/web/index.html
+# covers: src/client/app.cpp src/client/preferences.h src/client/web/index.html
 # [WEB_IDLE_FPS]: the web client draws at web_idle_fps (5) while the page is
 # unfocused or has had no input for a minute, and at full rate on input.
 # Headless Chrome, floorplanner's login screen; web_idle.json counts the

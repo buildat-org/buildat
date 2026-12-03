@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: 90s (2026-10-04)
-# covers: builtin/network/network.cpp builtin/starport_announce/starport_announce.cpp apps/floorplanner/main/main.cpp src/client/app.cpp
+# covers: builtin/network/network.cpp builtin/starport_announce/starport_announce.cpp apps/floorplanner/main/main.cpp src/client/app.cpp src/client/preferences.h
 # [PAGE_TITLE]: the web client's page is titled "<name> | Buildat" -- the
 # admin's name from starport.json (IDs off, nothing announced), else the
 # app's ("Floor planner"), else "Buildat" -- and the tab keeps it once the

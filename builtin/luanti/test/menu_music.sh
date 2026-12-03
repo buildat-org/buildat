@@ -4,7 +4,7 @@
 # broken: back to full; the fixture never started its loop (dev); no "the
 #   server put the player" (the branch) (local/runs/dev_baseline)
 # cost: 60s
-# covers: src/client/app.cpp builtin/luanti/client_lua/module.lua
+# covers: src/client/app.cpp src/client/preferences.h builtin/luanti/client_lua/module.lua
 # [MENU_MUSIC]: **does a game's music stop when the player leaves to the
 # launch menu**. The launcher's own path (-a, the client starting the
 # server), devtest with menu_music.lua looping one sound at the player and

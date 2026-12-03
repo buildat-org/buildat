@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~4 min (2026-10-11)
-# covers: builtin/accounts/accounts.cpp builtin/accounts/client_lua/accounts.lua builtin/moderation/moderation.cpp apps/hearth/main/main.cpp
+# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua builtin/moderation/moderation.cpp apps/hearth/main/main.cpp
 # [ADMIN_NOTIFY]: reports pushed to a moderator's ntfy topic. A local
 # HTTPS stand-in for ntfy (the check's own CA) records each POST.
 # Hearth, its pushes' window 20 s:

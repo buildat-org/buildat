@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: quick
 # cost: ~10 s (2026-10-28)
-# covers: src/impl/http.cpp builtin/storage/storage.cpp builtin/accounts/accounts.cpp builtin/starport_announce/starport_announce.cpp apps/hearth/main/main.cpp apps/play/main/main.cpp
+# covers: src/impl/http.cpp builtin/storage/storage.cpp builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/starport_announce/starport_announce.cpp apps/hearth/main/main.cpp apps/play/main/main.cpp
 # [STARPORT_SHUTDOWN_WAL]: a Starport SIGTERMed while its verifier waits on
 # a listed server that accepts and never answers (http_get's two minutes)
 # exits within 5 s, its saves closed: no -wal/-shm beside them, and no

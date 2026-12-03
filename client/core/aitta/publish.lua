@@ -9,7 +9,7 @@
 -- to its page, and one button that packs, signs and uploads. Two pages,
 -- so that each fits 800x600: the package and its manifest, then the key,
 -- the Aitta and the publish. The file work is __buildat_aitta_dev's
--- (src/client/app.cpp); this side is the dialogs and the upload.
+-- (src/client/app_lua_aitta.h); this side is the dialogs and the upload.
 --
 -- Picks named in the plan: a dev app's tile has the badge "Dev" and its
 -- saves under its name, as a bundled app's; "New..." writes the few files

@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: quick
 # cost: ~30 s (2026-11-03)
-# covers: src/impl/linux/fs.cpp src/client/state.cpp src/client/app.cpp extensions/launch_menu/preferences.lua
+# covers: src/impl/linux/fs.cpp src/client/state.cpp src/client/app.cpp src/client/preferences.h extensions/launch_menu/preferences.lua
 # [CACHE_GC]: the client's start sweeps what went unused longer than
 # cache_keep from the cache's own directories, and keeps the rest; a cache
 # hit marks a file used; remote/ is one store for every server.

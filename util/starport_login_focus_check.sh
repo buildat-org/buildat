@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: 60s (2026-10-08)
-# covers: builtin/accounts/client_lua/accounts.lua
+# covers: builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua
 # [STARPORT_LOGIN_FOCUS]: a server's login dialog, on a server that takes
 # Starport IDs. With the client signed in to the Starport, Return alone
 # presses "Sign in with your Starport ID" (which asks the user whether

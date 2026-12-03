@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~1 min (2026-10-11)
-# covers: builtin/network/network.cpp builtin/accounts/accounts.cpp
+# covers: builtin/network/network.cpp builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h
 # [HEALTH_ADMIN]: /health's JSON says whether any account has the admin
 # priv. A public vanilla server (no launcher param):
 #   1. started with no admin: "admin": false;

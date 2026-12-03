@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~30s (2026-10-04)
-# covers: builtin/accounts/accounts.cpp builtin/accounts/client_lua/accounts.lua
+# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua
 # [ACCOUNT_CREATE]: making an account is its own action, not a side effect of
 # a mistyped name at login. This drives the server end of it over a real
 # network:

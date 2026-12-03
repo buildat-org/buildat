@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: 60s (2026-10-07)
-# covers: apps/starport/main/main.cpp apps/hearth/main/main.cpp builtin/starport_announce/starport_announce.cpp builtin/network/network.cpp extensions/launch_menu/screens.lua src/client/app.cpp
+# covers: apps/starport/main/main.cpp apps/hearth/main/main.cpp builtin/starport_announce/starport_announce.cpp builtin/network/network.cpp extensions/launch_menu/screens.lua src/client/app.cpp src/client/preferences.h
 # [PLAY_LINKS]: a Starport with a play_url hands it out in /api/v1/list and
 # in its answer to an announce; the listed server then lets that page's
 # WebSocket in, and no other page's. A client given BUILDAT_JOIN (the

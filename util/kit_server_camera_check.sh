@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-17)
-# covers: src/server/confine.cpp src/client/command_seq.cpp src/client/app.cpp client/core/urho3d/init.lua 3rdparty/Urho3D/Source/Urho3D/UI/UI.cpp src/server/main.cpp builtin/kit/kit.cpp builtin/kit/client_lua/module.lua builtin/accounts/accounts.cpp builtin/network/network.cpp apps/workbench/main/main.cpp builtin/voxelworld/client_lua/module.lua client/api.lua extensions/weave/init.lua
+# covers: src/server/confine.cpp src/client/command_seq.cpp src/client/app.cpp src/client/preferences.h client/core/urho3d/init.lua 3rdparty/Urho3D/Source/Urho3D/UI/UI.cpp src/server/main.cpp builtin/kit/kit.cpp builtin/kit/client_lua/module.lua builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/network/network.cpp apps/workbench/main/main.cpp builtin/voxelworld/client_lua/module.lua client/api.lua extensions/weave/init.lua
 # [KIT_AGENT_NEXT_1] The server's camera: a headless client of the
 # server's own draws an agent's get_view when no client of its account is
 # there, and plays a body for it (play_join, play_input, play_leave). One

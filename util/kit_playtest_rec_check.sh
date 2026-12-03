@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1.5 min (2026-11-23)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_agents.cpp builtin/kit/client_lua/rec.lua builtin/kit/client_lua/ui.lua src/client/app_lua.h builtin/kit/client_lua/input.lua builtin/kit/client_lua/editor_input.lua builtin/kit/client_lua/module.lua extensions/pause_menu/init.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_agents.cpp builtin/kit/client_lua/rec.lua builtin/kit/client_lua/ui.lua src/client/app_lua.h src/client/app_lua_aitta.h builtin/kit/client_lua/input.lua builtin/kit/client_lua/editor_input.lua builtin/kit/client_lua/module.lua extensions/pause_menu/init.lua
 # [KIT_PLAYTEST_REC] (kit_plan 4z37zzf) A builder's playtest recorded for
 # the game's agent. Workbench's server of Puzzle room (a project made of
 # the template's zip); kitboss (the admin) on a headless weston's

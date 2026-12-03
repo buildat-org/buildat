@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-18)
-# covers: builtin/accounts/accounts.cpp builtin/accounts/client_lua/accounts.lua
+# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua
 # [ACC_ALREADY_HERE] A login of an account that is here on another client
 # already, on a fresh Workbench save (guests off). The admin (kitboss),
 # kept logged in, places a spawner of players, a giver of kit/pickaxe,

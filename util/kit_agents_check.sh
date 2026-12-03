@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-14)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_agents.cpp builtin/accounts/accounts.cpp builtin/accounts/client_lua/accounts.lua builtin/network/network.cpp
+# covers: builtin/kit/kit.cpp builtin/kit/kit_agents.cpp builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua builtin/network/network.cpp
 # [KIT_AGENTS] A builder's agent on Workbench, through MCP (POST /api/v1/mcp
 # on the server's port). kitboss (the admin) on a headless weston's Xwayland
 # of the check's own (the user's clipboard is not touched):

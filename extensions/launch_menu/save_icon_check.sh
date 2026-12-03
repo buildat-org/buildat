@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: quick
 # cost: ~30 s (2026-10-15)
-# covers: src/client/app_lua.h client/launch_grid.lua client/api.lua extensions/launch_menu/init.lua apps/vanilla/launcher/init.lua
+# covers: src/client/app_lua.h src/client/app_lua_aitta.h client/launch_grid.lua client/api.lua extensions/launch_menu/init.lua apps/vanilla/launcher/init.lua
 # [SAVE_ICON]: each save shows its own game's picture. A user dir with
 # three Luanti games installed for vanilla, each its own icon, and five
 # saves: one of each game, one of a game not installed and one with no

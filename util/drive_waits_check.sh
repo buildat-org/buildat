@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: quick
 # cost: ~1 min (2026-10-29)
-# covers: src/client/command_seq.cpp src/client/command_seq_run.h src/client/state.cpp builtin/network/network.cpp builtin/network/network_web.cpp src/server/state.cpp client/api.lua util/web_drive.js apps/drive_waits_check/** src/client/app.cpp
+# covers: src/client/command_seq.cpp src/client/command_seq_run.h src/client/state.cpp builtin/network/network.cpp builtin/network/network_web.cpp src/server/state.cpp client/api.lua util/web_drive.js apps/drive_waits_check/** src/client/app.cpp src/client/preferences.h
 # [DRIVE_WAITS]: a drive's frames, idle and sync against
 # apps/drive_waits_check, whose client asks the server to act (answered
 # half a second later, in the module's own thread) and drains a queue of

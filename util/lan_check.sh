@@ -2,7 +2,7 @@
 # tier: full
 # needs: network
 # cost: 90s (2026-10-04)
-# covers: builtin/network/network.cpp src/impl/tcpsocket.cpp src/client/app.cpp
+# covers: builtin/network/network.cpp src/impl/tcpsocket.cpp src/client/app.cpp src/client/preferences.h
 # [LAN_DISCOVERY]: a server announces itself on the LAN's group only when
 # told to, and a client's list holds a flood of false ones to 32.
 #   1. demo_digger with --lan-announce: an announcement with its name and port

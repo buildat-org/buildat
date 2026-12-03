@@ -3,7 +3,7 @@
 # broken: back to full; the exit dialog opened 0 times, not 2; the same on
 #   the branch (local/runs/dev_baseline)
 # cost: ~1.5 min (2026-10-10)
-# covers: apps/starport/main/client_lua/init.lua apps/aitta/main/client_lua/init.lua builtin/accounts/client_lua/accounts.lua
+# covers: apps/starport/main/client_lua/init.lua apps/aitta/main/client_lua/init.lua builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua
 # [STARPORT_CLOSE]: a Starport and an Aitta joined from the launcher.
 #   1. Starport, at the top: Escape opens "Exit to launcher?" with Exit
 #      selected; Escape closes it; Up and Enter (Cancel) closes it; the ×

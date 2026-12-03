@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: 2min (2026-10-09)
-# covers: builtin/accounts/accounts.cpp builtin/accounts/client_lua/accounts.lua apps/vanilla/main/client_lua/pause.lua
+# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua apps/vanilla/main/client_lua/pause.lua
 # [ACCOUNTS_LAN]: "Open to LAN" is builtin/accounts' Server window's.
 #   1. Floor planner launched from the launcher: its owner opens the Server
 #      window, Mine > Open to LAN, and its button; the server listens at
