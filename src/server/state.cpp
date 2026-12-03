@@ -1161,8 +1161,9 @@ struct CState: public State, public interface::Server
 		files_to_hash.insert(
 				files_to_hash.begin(), includes.begin(), includes.end());
 		// The compile units, the module's own .cpp last (the link order
-		// of the one command line they were once on)
+		// of the one command line they were once on), and what each includes
 		sv_<ss_> units;
+		sm_<ss_, sv_<ss_>> unit_includes = {{init_cpp_path, includes}};
 		sv_<ss_> include_dirs = m_compiler->include_directories;
 		include_dirs.push_back(m_modules_path);
 
@@ -1197,7 +1198,8 @@ struct CState: public State, public interface::Server
 			for(const ss_ &p : sources){
 				units.push_back(p);
 				files_to_hash.push_back(p);
-				for(const ss_ &i : list_includes(p, include_dirs))
+				unit_includes[p] = list_includes(p, include_dirs);
+				for(const ss_ &i : unit_includes[p])
 					files_to_hash.push_back(i);
 			}
 		}
@@ -1206,37 +1208,30 @@ struct CState: public State, public interface::Server
 		for(const ss_ &p : module_sources(info)){
 			units.push_back(p);
 			files_to_hash.push_back(p);
-			for(const ss_ &i : list_includes(p, include_dirs))
+			unit_includes[p] = list_includes(p, include_dirs);
+			for(const ss_ &i : unit_includes[p])
 				files_to_hash.push_back(i);
 		}
 		units.push_back(init_cpp_path);
 		// [MODULE_COMPILE_MEMORY] The compile's peak from the size of the
 		// module's own sources, those under its directory; the engine's
 		// headers are about the same for every module, the floor. Each
-		// unit's: its size and the module's own headers.
+		// unit's: its size and the module's own headers it includes
+		// ([FILE_SPLITS_1203]: Kit's part headers, each included by one
+		// unit, count in that unit only).
 		// simplified: two constants fitted at -O1 -g1 with GCC 15.2
 		// (2026-11-29, /usr/bin/time's peak of sample_kit's 16 modules):
 		// kit 2057 KiB 2472 MiB, voxelworld 247 KiB 497 MiB, accounts
 		// 208 KiB 464 MiB, network 116 KiB 367 MiB, the ones under 50 KiB
 		// 145-312 MiB. Within ~10 % from 100 KiB up, the small ones' floor
 		// above theirs. Refit them, or keep each module's measured peak
-		// as compile_times.txt keeps its time, if they misjudge. Every
-		// header is counted in each unit, as if each included them all.
-		int64_t header_bytes = 0;
-		sm_<ss_, int64_t> unit_bytes;
-		for(const ss_ &p : std::set<ss_>(files_to_hash.begin(),
-				files_to_hash.end())){
+		// as compile_times.txt keeps its time, if they misjudge.
+		auto own_size = [&](const ss_ &p) -> int64_t {
 			if(p.compare(0, info.path.size() + 1, info.path+"/") != 0)
-				continue;
+				return 0;
 			std::ifstream f(p, std::ios::binary | std::ios::ate);
-			if(!f.good())
-				continue;
-			const int64_t n = (int64_t)f.tellg();
-			if(std::count(units.begin(), units.end(), p))
-				unit_bytes[p] = n;
-			else
-				header_bytes += n;
-		}
+			return f.good() ? (int64_t)f.tellg() : 0;
+		};
 		sv_<BuildJob::Unit> job_units;
 		int64_t peak = 0;
 		for(const ss_ &p : units){
@@ -1246,7 +1241,9 @@ struct CState: public State, public interface::Server
 					info.name+":"+p.substr(info.path.size() + 1);
 			// compile_times.txt's "<key> <seconds>"
 			std::replace(u.key.begin(), u.key.end(), ' ', '_');
-			const int64_t own_bytes = header_bytes + unit_bytes[p];
+			int64_t own_bytes = own_size(p);
+			for(const ss_ &i : unit_includes[p])
+				own_bytes += own_size(i);
 			u.peak = 250LL * 1024 * 1024 + own_bytes * 1150;
 			peak = std::max(peak, u.peak);
 			log_d(MODULE, "%s: %lld KiB of its own sources, its compile's "
