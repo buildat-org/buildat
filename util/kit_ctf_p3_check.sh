@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-04)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/api.h builtin/kit/terrain.h builtin/kit/materials.json builtin/kit/types/arena.lua builtin/kit/types/team.lua builtin/kit/types/timer.lua builtin/kit/types/game_rules.lua apps/workbench/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/api.h builtin/kit/terrain.h builtin/kit/materials.json builtin/kit/types/arena.lua builtin/kit/types/team.lua builtin/kit/types/timer.lua builtin/kit/types/game_rules.lua apps/workbench/**
 # [KIT_CTF] (kit_plan 7b; the capture-the-flag work's rounds and digging)
 # On a fresh Workbench save the admin (kitboss) builds a lobby in the
 # scene "world" (kit/game_rules with hand_level 0, a spawner, a region to

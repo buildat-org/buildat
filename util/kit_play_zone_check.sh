@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~30 s (2026-11-09)
-# covers: builtin/kit/kit.cpp builtin/kit/types/arena.lua builtin/kit/types/spawner.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/types/arena.lua builtin/kit/types/spawner.lua
 # [KIT_TEMPLATE_ROUGH_EDGES] One standing in an arena's zone at Play whom a
 # spawner puts elsewhere never enters it: kitboss (Workbench's admin)
 # Ends the round, places a kit/arena 4 (a 20 m zone round him, 1 player)

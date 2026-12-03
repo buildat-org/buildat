@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~7 min (2026-11-24)
-# covers: apps/workbench/templates/deepcore/** builtin/kit/client_lua/rts.lua builtin/kit/types/unit.lua builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/box/box.c
+# covers: apps/workbench/templates/deepcore/** builtin/kit/client_lua/rts.lua builtin/kit/types/unit.lua builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/box/box.c
 # [KIT_RTS] (kit_plan 4z37zzo) The Deepcore template (an underground RTS) on
 # Workbench; one server, kitboss on a headless weston's Xwayland:
 #   1. New from it: its types local/rts_*; in the editor a check type's vault

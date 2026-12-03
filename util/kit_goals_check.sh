@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1 min, ~2 min with web (2026-11-07)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/api.h builtin/kit/types/goal.lua builtin/kit/types/quest.prefab.json builtin/kit/client_lua/ui.lua builtin/kit/client_lua/editor.lua builtin/kit/client_lua/editor_input.lua apps/workbench/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/api.h builtin/kit/types/goal.lua builtin/kit/types/quest.prefab.json builtin/kit/client_lua/ui.lua builtin/kit/client_lua/editor.lua builtin/kit/client_lua/editor_input.lua apps/workbench/**
 # [KIT_GOALS] (kit_plan stage 7b) kit/goal: a quest of goals with a branch,
 # composed on a fresh Workbench save by the editor's ops and played through.
 # The chain (bands across the way the body walks, +z from the spawn):

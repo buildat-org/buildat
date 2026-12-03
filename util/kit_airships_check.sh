@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min, ~4 min with web (2026-11-08)
-# covers: apps/workbench/templates/airships/** builtin/kit/types/airship*.json builtin/kit/types/hull.lua builtin/kit/types/wallet.lua builtin/kit/types/wallet.client.lua builtin/kit/types/shop.lua builtin/kit/types/airship.lua builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/client_lua/controls.lua builtin/kit/client_lua/move.lua builtin/kit/client_lua/module.lua apps/workbench/main/client_lua/init.lua builtin/kit/types/pause_menu_action.lua builtin/kit/types/terrain_region.lua builtin/kit/client_lua/ui.lua
+# covers: apps/workbench/templates/airships/** builtin/kit/types/airship*.json builtin/kit/types/hull.lua builtin/kit/types/wallet.lua builtin/kit/types/wallet.client.lua builtin/kit/types/shop.lua builtin/kit/types/airship.lua builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/client_lua/controls.lua builtin/kit/client_lua/move.lua builtin/kit/client_lua/module.lua apps/workbench/main/client_lua/init.lua builtin/kit/types/pause_menu_action.lua builtin/kit/types/terrain_region.lua builtin/kit/client_lua/ui.lua
 # [KIT_AIRSHIPS] (kit_plan 4s, stages 1 and 2) The airships template played:
 # kitboss joins Red (on Red's island, a kit/terrain_region's voxels), buys a
 # skiff and a core at Red's shop, free out of a round ([KIT_AIRSHIPS_2]: his

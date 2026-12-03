@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1 min (2026-11-20)
-# covers: builtin/kit/kit.cpp builtin/kit/box/box.c src/interface/aitta.h util/kit_api1_alpha47.json builtin/kit/types/effect.lua builtin/kit/types/symmetry.lua builtin/kit/types/spawn_rule.lua builtin/kit/types/voxel_replace.lua builtin/kit/types/voxel_states.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/box/box.c src/interface/aitta.h util/kit_api1_alpha47.json builtin/kit/types/effect.lua builtin/kit/types/symmetry.lua builtin/kit/types/spawn_rule.lua builtin/kit/types/voxel_replace.lua builtin/kit/types/voxel_states.lua
 # [KIT_API_1] Kit's formats and levels, on Workbench's server alone (no
 # client): save rows written by the check, the server started on them, the
 # rows it saves read back.

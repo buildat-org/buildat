@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-22)
-# covers: apps/workbench/main/main.cpp builtin/kit/kit.cpp builtin/storage/storage.cpp builtin/world_menu/client_lua/module.lua src/impl/aitta.cpp
+# covers: apps/workbench/main/main.cpp builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/storage/storage.cpp builtin/world_menu/client_lua/module.lua src/impl/aitta.cpp
 # [KIT_GAME_NOT_HOSTED] A game Kit does not load leaves Workbench's server
 # up with no game, on a server no launcher started (kitboss its admin by
 # first_admin). "good" made by a first start (BUILDAT_WORKBENCH_PROJECT),

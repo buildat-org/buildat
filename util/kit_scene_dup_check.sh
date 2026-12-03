@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-20)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_build.cpp builtin/kit/client_lua/editor.lua builtin/kit/client_lua/editor_input.lua builtin/kit/types/arena.lua builtin/kit/types/ui_scene_list.lua builtin/kit/types/scene_info.lua apps/workbench/templates/brimstone_speedway/** apps/workbench/templates/arena/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_build.cpp builtin/kit/kit_build_packages.h builtin/kit/kit_build_prefabs.h builtin/kit/kit_build_edit.h builtin/kit/client_lua/editor.lua builtin/kit/client_lua/editor_input.lua builtin/kit/types/arena.lua builtin/kit/types/ui_scene_list.lua builtin/kit/types/scene_info.lua apps/workbench/templates/brimstone_speedway/** apps/workbench/templates/arena/**
 # [KIT_SCENE_DUPLICATE] (kit_plan 4z37u) A scene duplicated, its start moved
 # and a part added in the copy, in two templates. Workbench servers one
 # after the other on one user dir, each a project made of a template

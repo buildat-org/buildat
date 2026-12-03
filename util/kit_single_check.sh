@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1 min (2026-11-21)
-# covers: builtin/kit/kit.cpp builtin/kit/client_lua/editor_input.lua builtin/kit/types/environment.lua builtin/kit/types/controls.lua builtin/kit/types/game_rules.lua 3rdparty/Urho3D/Source/Urho3D/UI/Window.cpp extensions/pause_menu/init.lua builtin/world_menu/client_lua/module.lua extensions/launch_menu/screens.lua client/core/uistack/init.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/client_lua/editor_input.lua builtin/kit/types/environment.lua builtin/kit/types/controls.lua builtin/kit/types/game_rules.lua 3rdparty/Urho3D/Source/Urho3D/UI/Window.cpp extensions/pause_menu/init.lua builtin/world_menu/client_lua/module.lua extensions/launch_menu/screens.lua client/core/uistack/init.lua
 # [KIT_SINGLE] (kit_plan 4z37z) A type with single = true, one a holder
 # (the app root, a scene), on Workbench's server of Brimstone Speedway
 # (scenes world and trial; kit/game_rules 3 and kit/controls 4 on the

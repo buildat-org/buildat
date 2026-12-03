@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-15)
-# covers: builtin/kit/kit.cpp builtin/kit/box/box.c builtin/kit/client_lua/editor.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/field_entry.lua src/impl/aitta.cpp apps/workbench/main/main.cpp 3rdparty/Urho3D/Source/Urho3D/UI/LineEdit.h
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/box/box.c builtin/kit/client_lua/editor.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/field_entry.lua src/impl/aitta.cpp apps/workbench/main/main.cpp 3rdparty/Urho3D/Source/Urho3D/UI/LineEdit.h
 # [KIT_CUSTOM_TYPES] A project's own types, local/<name>, on Workbench; one
 # server, kitboss (the admin) and kitbob on a headless weston's Xwayland of the check's
 # own (its clipboard carries the agent token):

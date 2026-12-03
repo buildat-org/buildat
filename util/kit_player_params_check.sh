@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~30 s, ~2 min with a cold module cache (2026-11-22)
-# covers: builtin/kit/types/param_set.lua builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/box/box.c builtin/kit/client_lua/ui.lua builtin/kit/client_lua/controls.lua
+# covers: builtin/kit/types/param_set.lua builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/box/box.c builtin/kit/client_lua/ui.lua builtin/kit/client_lua/controls.lua
 # [KIT_PLAYER_PARAMS] c:set_param(..., {player = by}) and kit/param_set, on a
 # fresh Workbench project (flat stone): kitboss (the admin) places kit/controls
 # 3, kit/walker 4, a kit/ui_bar 5, a type of the check's own 6 (local/pp: its

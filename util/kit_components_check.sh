@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min, ~3 min with web (2026-11-07)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_build.cpp builtin/kit/client_lua/editor.lua builtin/kit/client_lua/controls.lua builtin/kit/types/car.lua builtin/kit/types/car.prefab.json builtin/kit/types/seat.lua builtin/kit/types/wave.lua builtin/kit/types/prefab_copy.lua apps/workbench/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_build.cpp builtin/kit/kit_build_packages.h builtin/kit/kit_build_prefabs.h builtin/kit/kit_build_edit.h builtin/kit/client_lua/editor.lua builtin/kit/client_lua/controls.lua builtin/kit/types/car.lua builtin/kit/types/car.prefab.json builtin/kit/types/seat.lua builtin/kit/types/wave.lua builtin/kit/types/prefab_copy.lua apps/workbench/**
 # [KIT_COMPONENTS] Components on one entity, on a fresh Workbench save:
 #   - A kit/part hull at the place today's car was measured at, the inspector's Add
 #     component and Remove clicked: kit/timer on and off, kit/seat (its hint), kit/car.

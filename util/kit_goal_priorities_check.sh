@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1 min (2026-11-16)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/box/box.c builtin/kit/types/bot.lua builtin/kit/types/bot.client.lua builtin/kit/types/goal.lua builtin/kit/types/pickup.lua builtin/kit/types/placer.lua builtin/kit/types/explosive.lua builtin/kit/types/*.item.json builtin/kit/types/bomb.prefab.json builtin/kit/client_lua/ui.lua builtin/kit/client_lua/hands.lua apps/workbench/templates/ctf/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/box/box.c builtin/kit/types/bot.lua builtin/kit/types/bot.client.lua builtin/kit/types/goal.lua builtin/kit/types/pickup.lua builtin/kit/types/placer.lua builtin/kit/types/explosive.lua builtin/kit/types/*.item.json builtin/kit/types/bomb.prefab.json builtin/kit/client_lua/ui.lua builtin/kit/client_lua/hands.lua apps/workbench/templates/ctf/**
 # [KIT_GOAL_PRIORITIES] (kit_plan 4z7c) goals as a priority list: capture the
 # flag with kitboss and three bots, two against two, on a fresh Workbench
 # project from the template, set by edit ops (prep 8 s: the bots arm first; a point every

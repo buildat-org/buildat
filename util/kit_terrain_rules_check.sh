@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1 min (2026-11-09)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_build.cpp builtin/kit/types/terrain.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/editor_input.lua apps/workbench/main/main.cpp
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_build.cpp builtin/kit/kit_build_packages.h builtin/kit/kit_build_prefabs.h builtin/kit/kit_build_edit.h builtin/kit/types/terrain.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/editor_input.lua apps/workbench/main/main.cpp
 # [KIT_TERRAIN_PLAY_RULES] kit/terrain's dig and place outside every
 # kit/region, on a fresh Workbench save: the admin (kitboss), Stopped,
 # places an infinite flat World (3), a spawner of players at (3000, 1,

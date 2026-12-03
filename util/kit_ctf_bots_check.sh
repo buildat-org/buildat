@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-09)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/box/box.c builtin/kit/types/bot.lua builtin/kit/types/bot.client.lua builtin/kit/types/goal.lua builtin/kit/types/arena.lua builtin/kit/types/team.lua builtin/kit/types/flag.lua builtin/kit/types/spawner.lua builtin/kit/types/pause_menu_action.lua apps/workbench/templates/ctf/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/box/box.c builtin/kit/types/bot.lua builtin/kit/types/bot.client.lua builtin/kit/types/goal.lua builtin/kit/types/arena.lua builtin/kit/types/team.lua builtin/kit/types/flag.lua builtin/kit/types/spawner.lua builtin/kit/types/pause_menu_action.lua apps/workbench/templates/ctf/**
 # [KIT_GUIDE_BOTS_2] (kit_plan 4z7a) bots are players: capture the flag played
 # by four bots, two against two, on a fresh Workbench project from the
 # template, shortened by edit ops (prep 3 s, a point every 4 s, 2 to win, 4 a round):

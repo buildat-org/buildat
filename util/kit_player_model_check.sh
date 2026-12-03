@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~25 s (2026-11-06)
-# covers: builtin/kit/client_lua/players.lua builtin/kit/client_data/player_model.json builtin/kit/client_lua/controls.lua builtin/kit/kit.cpp builtin/kit/kit_play.cpp
+# covers: builtin/kit/client_lua/players.lua builtin/kit/client_data/player_model.json builtin/kit/client_lua/controls.lua builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h
 # [KIT_PLAYER_MODEL] Players see each other: Workbench's stone floor, a
 # fresh save. kitboss places a World and a kit/team (4, "#3060ff") and
 # plays; kitbob joins and watches. kitboss joins the team (the editor's

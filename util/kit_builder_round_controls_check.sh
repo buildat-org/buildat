@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1.5 min (2026-11-10)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/client_lua/editor_input.lua apps/workbench/templates/ctf/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/client_lua/editor_input.lua apps/workbench/templates/ctf/**
 # [KIT_BUILDER_ROUND_CONTROLS] a builder ends the rounds and removes the bots
 # from edit mode, whatever the template wires. A fresh Workbench project
 # from the CTF template (the arena's countdown 1 s):

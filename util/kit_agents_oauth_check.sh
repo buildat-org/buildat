@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-15)
-# covers: builtin/accounts/accounts.cpp builtin/accounts/oauth.h builtin/accounts/client_lua/accounts.lua builtin/network/network.cpp builtin/network/api.h builtin/kit/kit.cpp builtin/kit/kit_agents.cpp builtin/starport_announce/**
+# covers: builtin/accounts/accounts.cpp builtin/accounts/oauth.h builtin/accounts/client_lua/accounts.lua builtin/network/network.cpp builtin/network/api.h builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_agents.cpp builtin/kit/kit_agents_rec.h builtin/kit/kit_agents_view.h builtin/kit/kit_agents_checkpoints.h builtin/starport_announce/**
 # [KIT_AGENTS_OAUTH] A tool that signs in by OAuth (claude.ai's connectors)
 # reaches Kit's MCP endpoint by its URL alone. A local Starport and a
 # Workbench listed on it (IDs taken), boss its admin by first_admin; reader,

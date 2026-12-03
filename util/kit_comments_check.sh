@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-16)
-# covers: builtin/kit/kit.cpp builtin/kit/client_lua/editor.lua builtin/kit/client_lua/field_entry.lua src/client/state.cpp
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/client_lua/editor.lua builtin/kit/client_lua/field_entry.lua src/client/state.cpp
 # drives: builtin/kit/client_lua/editor.lua builtin/kit/client_lua/field_entry.lua
 # [KIT_AGENT_VISUALS] An entity's comments, the builders' notes on it, on
 # Workbench: kitboss (the admin, by the setup code) on a headless weston's

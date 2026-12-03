@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-09)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_play.cpp builtin/kit/creatures.h builtin/kit/box/box.c builtin/kit/types/creature_walker.lua builtin/kit/types/senses.lua builtin/kit/types/wander.lua builtin/kit/types/follow.lua builtin/kit/types/attack.lua builtin/kit/types/flee.lua builtin/kit/types/creature.prefab.json builtin/kit/types/spawner.lua apps/workbench/**
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/creatures.h builtin/kit/box/box.c builtin/kit/types/creature_walker.lua builtin/kit/types/senses.lua builtin/kit/types/wander.lua builtin/kit/types/follow.lua builtin/kit/types/attack.lua builtin/kit/types/flee.lua builtin/kit/types/creature.prefab.json builtin/kit/types/spawner.lua apps/workbench/**
 # [KIT_CREATURES_8A] (kit_plan stage 8, slice 8a) one creature end to end, on a
 # fresh Workbench save composed by the editor's ops, an infinite flat World:
 #   1. The prefab kit/creature placed 260 m out (its senses off) wanders: a way
