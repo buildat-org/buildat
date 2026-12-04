@@ -1903,13 +1903,8 @@ local function build_layout(seen_voxels, wells)
 			node.rotation = magic.Quaternion(it.pitch, it.yaw, it.roll)
 			local c = it.curtain
 			M.curtain_mesh(g, c, row(def.mat), M.tech_tint())
-			-- (for a check: its triangles, and its vertices' nearest to its
-			-- middle line across, mm: an open one's gap)
-			local list = TRI_LISTS[g]
-			it.tris, it.gap = #list / 36, #list > 0 and math.huge or -1
-			for k = 1, #list, 12 do
-				it.gap = math.min(it.gap, math.abs(list[k]) * 1000)
-			end
+			-- (for a check: its triangles)
+			it.tris = #TRI_LISTS[g] / 36
 			local m = E.doc.ents[def.mat]
 			commit(g, m and m.ints.kind == 5 and glass_material or lit_material)
 			-- **Closed it is in the way, as a wall it stands in for; open,

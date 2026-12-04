@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~1 min (2026-12-04)
+# cost: ~25 s (2026-12-05)
 # covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/agents.h apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/overlay.lua apps/floorplanner/main/client_lua/geom.lua apps/floorplanner/main/client_lua/pick.lua
 # [FP_CURTAIN] Curtains. alice (first_admin) on her server's p1:
 #   1. the Object tool's Shape "curtain", a line dragged in the plan a
@@ -11,12 +11,16 @@
 #      (glass) and a lamp entry by MCP;
 #   2. its states: slid open by its panel's State dropdown, tied back as
 #      the panel does (event fp_curtain), each seen by get_plan (through
-#      the server), in the client its cloth's triangles and its gap (the
-#      mesh's nearest point to its middle line: 0 closed, 35 % of the
-#      width slid open), shot in 3D and in the plan; Ctrl+Z back to slid;
+#      the server), in the client its cloth's triangles and its gap (its
+#      inner edge at its top from its middle line, by geom: 0 closed, 35 %
+#      of the width slid open), shot in 3D and in the plan; Ctrl+Z back to
+#      slid;
 #      in 3D through its gap a right click (the use key's) turns off a
 #      lamp behind it, one on its cloth ties it back; walking: closed it
 #      stops the walker, slid open the walker goes through its middle;
+#      tied back, a right click through its opening under the tie turns
+#      the lamp on; in the plan a click on its middle selects a box under
+#      it slid open, the curtain closed;
 #   3. by MCP a sheer one tied back (stack 300, tie 900) made, its shot;
 #      a wave of 5 and a drape of 3 refused; Ctrl+C, Ctrl+V: the copy's
 #      fields and state the curtain's, undone; a linked clone by MCP slid
@@ -28,7 +32,7 @@
 #   6. a phone (BUILDAT_TOUCH=1): the curtain selected, its panel's State
 #      dropdown tapped to closed (touch.png).
 # The shots: <t>/closed.png, slid.png, tied.png (3D), plan_*.png (the
-# plan's lines), sheer.png.
+# plan's lines), under_tie.png (the lamp under the tie), sheer.png.
 #   apps/floorplanner/curtain_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -345,10 +349,37 @@ for v, label in ((0, "closed"), (1, "slid")):
         if v == 0 else "walked through its middle slid open: %d mm past" % got)
 cmd("event fp_curtain %d 2" % cid)
 drape_is(cid, 2)
-
-# 3. by MCP: a sheer one, refusals; a copy pasted
+# Tied back, from 0.5 m before it 0.3 m up looking up at the lamp (3 m off,
+# 1 m up): the ray crosses it 0.47 m up, under its tie (1 m: 0.2 + 0.8)
+cmd("event fp_elec cam3d %d 300 %d 0 -18.43" % (x, z - 500), "frames 5",
+    "mouse_pos 550 400", "frames 3")
+shot("under_tie")
+m = step(r"fp_view \(use_tie\): [^\n]*right click: ([^\n]*)\n", "event fp_view use_tie")
+assert m.group(1).startswith("turn ") and m.group(1).endswith(" on"), m.group(0)
+cmd("mouse_down right", "delay 100", "mouse_up right")
+until(lambda: lamp_on() == 1, "the lamp behind turned on")
+ok("tied back, under its tie a right click: " + m.group(1))
+# In the plan, a box under its middle: slid open a click there selects the
+# box through its gap, closed the curtain
 pal = {e["strs"]["name"]: e["id"] for e in json.loads(call("get_plan", {"plan": "p1",
     "types": ["palette"]}))["entities"]}
+r = edit([{"op": "create", "ent": {"id": -1, "type": "definition", "ints": {"kind": 0,
+    "w": 400, "h": 400, "d": 400, "mat": pal["Fabric"]}}},
+    {"op": "create", "ent": {"id": -2, "type": "instance", "ints": {"def": -1,
+    "layout": lay, "x": x, "z": z}}}])
+box = r["ids"]["-2"]
+for v, want in ((1, box), (0, cid)):
+    cmd("event fp_curtain %d %d" % (cid, v))
+    drape_is(cid, v)
+    step("fp_select: ", "event fp_select %d 2d" % cid)
+    m = step(r"fp_where: (\d+) ", "frames 3", "mouse_pos 550 400", "frames 2",
+        "mouse_down left", "frames 2", "mouse_up left", "frames 3", "event fp_where")
+    assert int(m.group(1)) == want, (v, m.group(0), box, cid)
+ok("in the plan a click on its middle: slid open the box under it, closed the curtain")
+cmd("event fp_curtain %d 2" % cid)
+drape_is(cid, 2)
+
+# 3. by MCP: a sheer one, refusals; a copy pasted
 r = edit([{"op": "create", "ent": {"id": -1, "type": "definition", "ints": {"kind": 8,
     "w": 2400, "h": 2500, "d": 120, "wave": 200, "stack": 300, "tie": 900,
     "mat": pal["Sheer"]}}}, {"op": "create", "ent": {"id": -2, "type": "instance",
@@ -429,5 +460,5 @@ python3 -I "$t/p.py" touch "http://127.0.0.1:$SERVER_PORT" "$t" "$CL" 3>&3 ||
 	fail "the touch steps ($CL)"
 grep -aq "stack traceback" "$CL" && fail "$(grep -a -m1 -A5 "stack traceback" "$CL")"
 printf 'quit\n' >&3
-echo "shots: $t/closed.png $t/slid.png $t/tied.png $t/plan_closed.png $t/plan_slid.png $t/plan_tied.png $t/sheer.png $t/touch.png"
+echo "shots: $t/closed.png $t/slid.png $t/tied.png $t/plan_closed.png $t/plan_slid.png $t/plan_tied.png $t/under_tie.png $t/sheer.png $t/touch.png"
 echo "PASS: fp_curtain"

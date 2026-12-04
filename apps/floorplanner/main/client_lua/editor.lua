@@ -1395,7 +1395,9 @@ do
 	end
 
 	default_material = function()
-		if S.material and doc.ents[S.material] then
+		-- (the picked one's id from another plan can be anything here)
+		local m = S.material and doc.ents[S.material]
+		if m and m.type == "palette" then
 			return S.material
 		end
 		local p = of_type("palette")[1]
@@ -5105,8 +5107,7 @@ do
 			-- being drawn is; under a grid step it stays a click
 			local curtain = S.shape == "curtain"
 			local x, z = snapped_point(curtain and {x = d.x0, z = d.z0} or nil)
-			local cx, cz = cursor_floor()
-			if curtain and cx and geom.len(cx - d.x0, cz - d.z0) < grid_step() then
+			if curtain and x and geom.len(x - d.x0, z - d.z0) < grid_step() then
 				x, z = d.x0, d.z0
 			end
 			if x then
@@ -8483,7 +8484,8 @@ function M.start(d)
 						.. "lines %d %d; tris %d gap %d", e.id, e.ints.drape,
 						M.drape_of(e.id), p.w, p.h, p.d, p.wave, p.stack, p.tie, p.mat,
 						m and m.ints.kind or -1, e.ints.yaw, #it.lines[1], #it.lines[2],
-						it.tris or -1, it.gap or -1))
+						it.tris or -1, math.floor(it.curtain.w / 2 *
+						(1 - geom.curtain_k(it.curtain, it.curtain.h)) + 0.5)))
 			end
 		end
 		log:info("fp_curtain: end")
