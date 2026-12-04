@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~25 s (2026-12-05)
+# cost: ~30 s (2026-12-05)
 # covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/agents.h apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/overlay.lua apps/floorplanner/main/client_lua/geom.lua apps/floorplanner/main/client_lua/pick.lua
 # [FP_CURTAIN] Curtains. alice (first_admin) on her server's p1:
 #   1. the Object tool's Shape "curtain", a line dragged in the plan a
@@ -20,7 +20,8 @@
 #      stops the walker, slid open the walker goes through its middle;
 #      tied back, a right click through its opening under the tie turns
 #      the lamp on; in the plan a click on its middle selects a box under
-#      it slid open, the curtain closed;
+#      it slid open, the curtain closed; a rail drawn to a wall ends at
+#      its face (the snap's on its centreline);
 #   3. by MCP a sheer one tied back (stack 300, tie 900) made, its shot;
 #      a wave of 5 and a drape of 3 refused; Ctrl+C, Ctrl+V: the copy's
 #      fields and state the curtain's, undone; a linked clone by MCP slid
@@ -32,7 +33,8 @@
 #   6. a phone (BUILDAT_TOUCH=1): the curtain selected, its panel's State
 #      dropdown tapped to closed (touch.png).
 # The shots: <t>/closed.png, slid.png, tied.png (3D), plan_*.png (the
-# plan's lines), under_tie.png (the lamp under the tie), sheer.png.
+# plan's lines), under_tie.png (the lamp under the tie), rail_wall.png
+# (the plan, a rail drawn to a wall), sheer.png.
 #   apps/floorplanner/curtain_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -376,6 +378,32 @@ for v, want in ((1, box), (0, cid)):
         "mouse_down left", "frames 2", "mouse_up left", "frames 3", "event fp_where")
     assert int(m.group(1)) == want, (v, m.group(0), box, cid)
 ok("in the plan a click on its middle: slid open the box under it, closed the curtain")
+# A rail drawn to a wall (200 thick, 1.5 m before it along x) ends at its
+# face, 100 from its centreline where the snap puts the cursor; undone
+r = edit([{"op": "create", "ent": {"id": -1, "type": "node", "ints": {"layout": lay,
+    "x": x - 1000, "z": z - 1500}}}, {"op": "create", "ent": {"id": -2, "type": "node",
+    "ints": {"layout": lay, "x": x + 1000, "z": z - 1500}}}, {"op": "create", "ent": {
+    "id": -3, "type": "wall", "ints": {"a": -1, "b": -2, "thickness": 200}}}])
+m = step(r"fp_view \(rail\): 2d: the plan at (-?\d+), (-?\d+), (\d+) mm across",
+    "event fp_select %d 2d" % cid, "frames 3", "event fp_view rail")
+cx, cz, span = (int(v) for v in m.groups())
+def px(wx, wz):  # (a 1100 x 800 window)
+    return round(550 + (wx - cx) * 800 / span), round(400 - (wz - cz) * 800 / span)
+sx, sy = px(x - 500, z - 500)
+ex, ey = px(x - 500, z - 1500)
+# (the Object tool lets go of the selection)
+cmd("keypress O", "frames 3", "mouse_pos %d %d" % (sx, sy), "delay 200", "mouse_down left", "delay 100",
+    "mouse_pos %d %d" % (sx, sy + 5), "delay 100", "mouse_pos %d %d" % (ex, ey),
+    "delay 200", "mouse_up left", "delay 300")
+cs = until(lambda: (lambda q: len(q) == 2 and q)(curtains()), "a curtain to the wall")
+nc = cs[[k for k in cs if k != cid][0]]
+end = nc["z"] - nc["fields"][0] / 2
+assert nc["yaw"] == 90000 and abs(end - (z - 1400)) <= 3, (nc, z)
+shot("rail_wall")
+cmd("keydown ctrl", "frames 2", "keypress Z", "frames 2", "keyup ctrl")
+until(lambda: len(curtains()) == 1, "the curtain to the wall undone")
+edit([{"op": "delete", "ent": {"id": r["ids"][k]}} for k in ("-3", "-1", "-2")])
+ok("a rail drawn to a wall: its end %.0f mm from the wall's face" % (end - (z - 1400)))
 cmd("event fp_curtain %d 2" % cid)
 drape_is(cid, 2)
 
@@ -460,5 +488,5 @@ python3 -I "$t/p.py" touch "http://127.0.0.1:$SERVER_PORT" "$t" "$CL" 3>&3 ||
 	fail "the touch steps ($CL)"
 grep -aq "stack traceback" "$CL" && fail "$(grep -a -m1 -A5 "stack traceback" "$CL")"
 printf 'quit\n' >&3
-echo "shots: $t/closed.png $t/slid.png $t/tied.png $t/plan_closed.png $t/plan_slid.png $t/plan_tied.png $t/under_tie.png $t/sheer.png $t/touch.png"
+echo "shots: $t/closed.png $t/slid.png $t/tied.png $t/plan_closed.png $t/plan_slid.png $t/plan_tied.png $t/under_tie.png $t/rail_wall.png $t/sheer.png $t/touch.png"
 echo "PASS: fp_curtain"

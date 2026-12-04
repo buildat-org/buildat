@@ -545,6 +545,53 @@ function M.curtain_line(c, y, side)
 	return out
 end
 
+-- [FP_CURTAIN] **A curtain's rail off the walls** (user, 2026-12-05: to a
+-- wall's surface; a wall's snap is its centreline): an end in a wall's
+-- outline (polys, {{x, z}, ...} each) moves along the rail to where it
+-- leaves the wall toward the other end; a rail in one wall all along moves
+-- out to its face on side s (1 left of 0 to 1, -1 right) and half the
+-- cloth's depth d further, so the cloth is out of the wall.
+-- simplified: a rail running past a wall's end along it stays in it
+function M.rail_off_walls(x0, z0, x1, z1, polys, s, d)
+	-- Where the ray from p along v first leaves the outlines p is in, in
+	-- v's lengths (the furthest of them); nil in none
+	local function exit(px, pz, vx, vz)
+		local best
+		for _, pts in ipairs(polys) do
+			if M.point_in_polygon(px, pz, pts) then
+				local t = math.huge
+				for i = 1, #pts do
+					local a, b = pts[i], pts[i % #pts + 1]
+					local ex, ez = b[1] - a[1], b[2] - a[2]
+					local den = vx * ez - vz * ex
+					if math.abs(den) > 1e-9 then
+						local tv = ((a[1] - px) * ez - (a[2] - pz) * ex) / den
+						local u = ((a[1] - px) * vz - (a[2] - pz) * vx) / den
+						if tv > 1e-9 and u >= 0 and u <= 1 then
+							t = math.min(t, tv)
+						end
+					end
+				end
+				best = math.max(best or 0, t)
+			end
+		end
+		return best
+	end
+	local dx, dz = x1 - x0, z1 - z0
+	local l = len(dx, dz)
+	if l < 1 then
+		return x0, z0, x1, z1
+	end
+	local t0, t1 = exit(x0, z0, dx, dz), exit(x1, z1, -dx, -dz)
+	if t0 and t0 >= 1 then
+		local nx, nz = -dz / l * s, dx / l * s
+		local o = (exit((x0 + x1) / 2, (z0 + z1) / 2, nx, nz) or 0) + d / 2
+		return x0 + nx * o, z0 + nz * o, x1 + nx * o, z1 + nz * o
+	end
+	t0, t1 = t0 or 0, t1 or 0
+	return x0 + dx * t0, z0 + dz * t0, x1 - dx * t1, z1 - dz * t1
+end
+
 -- A polygon less the convex holes over it (all counter-clockwise), as the
 -- polygons that are left: for each hole, the part outside each of its edges
 -- that is inside the edges before it
@@ -947,6 +994,22 @@ do
 			not M.curtain_cloth_at(M.curtain(ints, 2), 0, 2400.001), "tied at its top")
 	ints.w, ints.wave = 100000, 20
 	assert(M.curtain(ints, 0).cols == M.CURTAIN_COLS, "a long one's points capped")
+	-- Its rail off a wall 100 thick along x at z 0: drawn to it, its end at
+	-- the face it came from; along it, out of the face on its side by half
+	-- the cloth's 150
+	local wall = {{{0, -50}, {4000, -50}, {4000, 50}, {0, 50}}}
+	local function rail(want, ...)
+		local got = {M.rail_off_walls(...)}
+		for k = 1, 4 do
+			near(got[k], want[k], "a rail off a wall")
+		end
+	end
+	rail({1000, 1000, 1000, 50}, 1000, 1000, 1000, 0, wall, 1, 150)
+	rail({1000, 50, 1000, 1000}, 1000, 0, 1000, 1000, wall, 1, 150)
+	rail({1000, -50, 1000, -1000}, 1000, 0, 1000, -1000, wall, 1, 150)
+	rail({500, 125, 3500, 125}, 500, 0, 3500, 0, wall, 1, 150)
+	rail({500, -125, 3500, -125}, 500, 0, 3500, 0, wall, -1, 150)
+	rail({500, 300, 3500, 300}, 500, 300, 3500, 300, wall, 1, 150)
 end
 
 -- A corner given twice (two walls' outlines meeting at a room corner) or a

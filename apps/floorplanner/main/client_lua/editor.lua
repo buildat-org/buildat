@@ -5113,6 +5113,18 @@ do
 			if x then
 				d.x1, d.z1 = x, z
 			end
+			-- Its ends on the walls' faces, not their centrelines; along one,
+			-- on the cursor's side of it (geom.rail_off_walls)
+			if curtain then
+				local polys, cx, cz = {}, cursor_floor()
+				for _, o in pairs(E.outlines) do
+					polys[#polys + 1] = o.pts
+				end
+				local s = cx and (d.x1 - d.x0) * (cz - d.z0) -
+						(d.z1 - d.z0) * (cx - d.x0) < 0 and -1 or 1
+				d.rail = {geom.rail_off_walls(d.x0, d.z0, d.x1, d.z1, polys, s,
+						S.curtain.d)}
+			end
 			return
 		end
 		if d.kind == "node" then
@@ -5303,11 +5315,13 @@ do
 			elseif S.shape == "curtain" then
 				-- [FP_CURTAIN] Along the rail, or a click's (local x is
 				-- (cos yaw, -sin yaw) in the plan, geom.rot)
-				local l = geom.len(d.x1 - d.x0, d.z1 - d.z0)
-				local yaw = math.floor(-math.deg(math.atan2(d.z1 - d.z0,
-						d.x1 - d.x0)) * 1000 + 0.5) % 360000
-				add_box((d.x0 + d.x1) / 2, (d.z0 + d.z1) / 2,
-						l >= 1 and l or S.curtain.w, nil, l >= 1 and yaw or 0)
+				local r = d.rail or {d.x0, d.z0, d.x1, d.z1}
+				local x0, z0, x1, z1 = r[1], r[2], r[3], r[4]
+				local l = geom.len(x1 - x0, z1 - z0)
+				local yaw = math.floor(-math.deg(math.atan2(z1 - z0, x1 - x0)) *
+						1000 + 0.5) % 360000
+				add_box((x0 + x1) / 2, (z0 + z1) / 2, l >= 1 and l or S.curtain.w,
+						nil, l >= 1 and yaw or 0)
 			elseif w >= 1 and dd >= 1 then
 				add_box((d.x0 + d.x1) / 2, (d.z0 + d.z1) / 2, w, dd)
 			end
