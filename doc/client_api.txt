@@ -2019,8 +2019,11 @@ physical_sky.new_dome(scene, sun_dir, defaults, log) -> dome
   set_indoors(), set_outside() and the rest set the shader's parameters.
 physical_sky.new_cube(sky_material) -> cube
 - The sky rendered into a small cube map for the world to reflect
-  ([SKY_REFLECTIONS]): cube.texture goes into zone.zoneTexture and
-  cube:update() re-renders the six faces when the sky has moved.
+  ([SKY_REFLECTIONS]): cube.texture goes into zone.zoneTexture; the six
+  faces are drawn on the next frame. cube:update() when the sky has moved
+  only marks the six due and cube:tick(), called every frame, draws one
+  that is due; cube:update_now() draws all six on the next frame (after a
+  ScreenMode event, whose new GL context leaves the cube undrawn).
 physical_sky.PHYS, sky_radiance(), dome(), outside(), fog(), sun_disc(),
 cloud_lit(), overcast(), middle_grey(), flash_radiance(), dawn_glow(),
 dusk_tint() and their constants
