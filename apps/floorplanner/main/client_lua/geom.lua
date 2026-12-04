@@ -546,50 +546,112 @@ function M.curtain_line(c, y, side)
 end
 
 -- [FP_CURTAIN] **A curtain's rail off the walls** (user, 2026-12-05: to a
--- wall's surface; a wall's snap is its centreline): an end in a wall's
--- outline (polys, {{x, z}, ...} each) moves along the rail to where it
--- leaves the wall toward the other end; a rail in one wall all along moves
--- out to its face on side s (1 left of 0 to 1, -1 right) and half the
--- cloth's depth d further, so the cloth is out of the wall.
--- simplified: a rail running past a wall's end along it stays in it
+-- wall's surface; a wall's snap is its centreline): the rail is cut where
+-- it crosses the walls' outlines' (polys, {{x, z}, ...} each) edges, each
+-- piece in the walls, on a face or out. An end in the walls moves along
+-- the rail to where it leaves them (outlines meeting at a mitre are one);
+-- a rail in or on the walls all along moves out of them on side s (1 left
+-- of 0 to 1, -1 right) and half the cloth's depth d further, so the cloth
+-- is out of the walls, and then its ends off any wall they are in.
+-- simplified: a rail along a face and past the wall's end stays half in it
 function M.rail_off_walls(x0, z0, x1, z1, polys, s, d)
-	-- Where the ray from p along v first leaves the outlines p is in, in
-	-- v's lengths (the furthest of them); nil in none
-	local function exit(px, pz, vx, vz)
-		local best
+	-- 2 in an outline, 1 on an edge (half a mm), 0 out
+	local function at(x, z)
+		local on = 0
 		for _, pts in ipairs(polys) do
-			if M.point_in_polygon(px, pz, pts) then
-				local t = math.huge
-				for i = 1, #pts do
-					local a, b = pts[i], pts[i % #pts + 1]
-					local ex, ez = b[1] - a[1], b[2] - a[2]
-					local den = vx * ez - vz * ex
-					if math.abs(den) > 1e-9 then
-						local tv = ((a[1] - px) * ez - (a[2] - pz) * ex) / den
-						local u = ((a[1] - px) * vz - (a[2] - pz) * vx) / den
-						if tv > 1e-9 and u >= 0 and u <= 1 then
-							t = math.min(t, tv)
-						end
-					end
+			for i = 1, #pts do
+				local a, b = pts[i], pts[i % #pts + 1]
+				local _, _, _, dist = M.nearest_on_segment(x, z, a[1], a[2], b[1], b[2])
+				if dist < 0.5 then
+					on = 1
 				end
-				best = math.max(best or 0, t)
+			end
+			if on == 0 and M.point_in_polygon(x, z, pts) then
+				return 2
 			end
 		end
-		return best
+		return on
+	end
+	-- The ray from p along v cut where it crosses an edge (crossings within
+	-- 0.01 mm of its ends or each other one), up to tmax (v's lengths; nil:
+	-- 100 mm past the last edge): its pieces' starts ts, ends ts[i + 1], and
+	-- what each is in, at(its middle)
+	local function pieces(px, pz, vx, vz, tmax)
+		local l, cut = len(vx, vz), {}
+		for _, pts in ipairs(polys) do
+			for i = 1, #pts do
+				local a, b = pts[i], pts[i % #pts + 1]
+				local ex, ez = b[1] - a[1], b[2] - a[2]
+				local den = vx * ez - vz * ex
+				if math.abs(den) > 1e-9 * l * len(ex, ez) then
+					local t = ((a[1] - px) * ez - (a[2] - pz) * ex) / den
+					local u = ((a[1] - px) * vz - (a[2] - pz) * vx) / den
+					if u >= 0 and u <= 1 and t * l > 0.01 and
+							(not tmax or (tmax - t) * l > 0.01) then
+						cut[#cut + 1] = t
+					end
+				end
+			end
+		end
+		table.sort(cut)
+		local ts, k = {0}, {}
+		for _, t in ipairs(cut) do
+			if (t - ts[#ts]) * l > 0.01 then
+				ts[#ts + 1] = t
+			end
+		end
+		ts[#ts + 1] = tmax or ts[#ts] + 100 / l
+		for i = 1, #ts - 1 do
+			local t = (ts[i] + ts[i + 1]) / 2
+			k[i] = at(px + vx * t, pz + vz * t)
+		end
+		return ts, k
+	end
+	-- Its ends off the walls they are in; nil if it is in or on them all
+	-- along
+	local function trim(x0, z0, x1, z1)
+		local dx, dz = x1 - x0, z1 - z0
+		local ts, k = pieces(x0, z0, dx, dz, 1)
+		local i, j = 1, #k
+		while k[i] == 2 do
+			i = i + 1
+		end
+		while k[j] == 2 do
+			j = j - 1
+		end
+		for m = i, j do
+			if k[m] == 0 then
+				local a, b = ts[i], ts[j + 1]
+				return {x0 + dx * a, z0 + dz * a, x0 + dx * b, z0 + dz * b}
+			end
+		end
 	end
 	local dx, dz = x1 - x0, z1 - z0
 	local l = len(dx, dz)
-	if l < 1 then
+	if not (l >= 1) then
 		return x0, z0, x1, z1
 	end
-	local t0, t1 = exit(x0, z0, dx, dz), exit(x1, z1, -dx, -dz)
-	if t0 and t0 >= 1 then
+	local r = trim(x0, z0, x1, z1)
+	if not r then
 		local nx, nz = -dz / l * s, dx / l * s
-		local o = (exit((x0 + x1) / 2, (z0 + z1) / 2, nx, nz) or 0) + d / 2
-		return x0 + nx * o, z0 + nz * o, x1 + nx * o, z1 + nz * o
+		local ts, k = pieces((x0 + x1) / 2, (z0 + z1) / 2, nx, nz)
+		local o = d / 2
+		for i = 1, #k do
+			if k[i] < 2 then
+				o = ts[i] + d / 2
+				break
+			end
+		end
+		local a, b, c, e = x0 + nx * o, z0 + nz * o, x1 + nx * o, z1 + nz * o
+		r = trim(a, b, c, e) or {a, b, c, e}
 	end
-	t0, t1 = t0 or 0, t1 or 0
-	return x0 + dx * t0, z0 + dz * t0, x1 - dx * t1, z1 - dz * t1
+	-- Never an inf or NaN out: the rail unmoved
+	for k = 1, 4 do
+		if not (math.abs(r[k]) < 1e9) then
+			return x0, z0, x1, z1
+		end
+	end
+	return r[1], r[2], r[3], r[4]
 end
 
 -- A polygon less the convex holes over it (all counter-clockwise), as the
@@ -1010,6 +1072,40 @@ do
 	rail({500, 125, 3500, 125}, 500, 0, 3500, 0, wall, 1, 150)
 	rail({500, -125, 3500, -125}, 500, 0, 3500, 0, wall, -1, 150)
 	rail({500, 300, 3500, 300}, 500, 300, 3500, 300, wall, 1, 150)
+	-- (near fails on an inf or NaN.) Either face alike, along it; an end on
+	-- one heading away as it is
+	rail({500, -125, 3500, -125}, 500, -50, 3500, -50, wall, -1, 150)
+	rail({500, 125, 3500, 125}, 500, 50, 3500, 50, wall, 1, 150)
+	rail({1000, -50, 1000, -1000}, 1000, -50, 1000, -1000, wall, 1, 150)
+	-- Walls as wall_outlines gives them
+	local function outlines(...)
+		local walls, polys = {}, {}
+		for i, w in ipairs({...}) do
+			walls[i] = {ax = w[1], az = w[2], bx = w[3], bz = w[4],
+					a_node = w[5], b_node = w[6], justify = w[7], thickness = w[8]}
+		end
+		for _, o in pairs(M.wall_outlines(walls)) do
+			polys[#polys + 1] = o.pts
+		end
+		return polys
+	end
+	-- An L of two centred walls: from the room to its corner node, the end
+	-- where it meets the walls; along one to it, out of it and off the other
+	local L = outlines({0, 0, 4000, 0, 1, 2, 0, 100},
+			{4000, 0, 4000, 3000, 2, 3, 0, 100})
+	rail({1000, 1500, 3900, 50}, 1000, 1500, 4000, 0, L, 1, 150)
+	rail({1000, 125, 3950, 125}, 1000, 0, 4000, 0, L, 1, 150)
+	-- Along a justified wall's line (a face), the cursor either side
+	local J = outlines({0, 0, 4000, 0, 1, 2, 1, 200})
+	rail({500, 275, 3500, 275}, 500, 0, 3500, 0, J, 1, 150)
+	rail({500, -75, 3500, -75}, 500, 0, 3500, 0, J, -1, 150)
+	rail({1000, -1000, 1000, 0}, 1000, -1000, 1000, 0, J, 1, 150)
+	-- A 30° wall's centreline to its end node: out of it, not to a point
+	local D = outlines({0, 0, 3464, 2000, 1, 2, 0, 100})
+	local x0, z0, x1, z1 = M.rail_off_walls(1732, 1000, 3464, 2000, D, 1, 150)
+	near(len(x1 - x0, z1 - z0), len(1732, 1000), "a 30° rail's length")
+	local off = cross(1732, 1000, x0 - 1732, z0 - 1000) / len(1732, 1000)
+	assert(math.abs(off - 125) < 1, "a 30° rail out of its wall: " .. off)
 end
 
 -- A corner given twice (two walls' outlines meeting at a room corner) or a

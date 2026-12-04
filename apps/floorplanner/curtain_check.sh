@@ -21,7 +21,8 @@
 #      tied back, a right click through its opening under the tie turns
 #      the lamp on; in the plan a click on its middle selects a box under
 #      it slid open, the curtain closed; a rail drawn to a wall ends at
-#      its face (the snap's on its centreline);
+#      its face (the snap's on its centreline), one to an L's corner node
+#      where it meets the walls;
 #   3. by MCP a sheer one tied back (stack 300, tie 900) made, its shot;
 #      a wave of 5 and a drape of 3 refused; Ctrl+C, Ctrl+V: the copy's
 #      fields and state the curtain's, undone; a linked clone by MCP slid
@@ -34,7 +35,8 @@
 #      dropdown tapped to closed (touch.png).
 # The shots: <t>/closed.png, slid.png, tied.png (3D), plan_*.png (the
 # plan's lines), under_tie.png (the lamp under the tie), rail_wall.png
-# (the plan, a rail drawn to a wall), sheer.png.
+# (the plan, a rail drawn to a wall), rail_corner.png (to an L's corner),
+# sheer.png.
 #   apps/floorplanner/curtain_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -379,11 +381,15 @@ for v, want in ((1, box), (0, cid)):
     assert int(m.group(1)) == want, (v, m.group(0), box, cid)
 ok("in the plan a click on its middle: slid open the box under it, closed the curtain")
 # A rail drawn to a wall (200 thick, 1.5 m before it along x) ends at its
-# face, 100 from its centreline where the snap puts the cursor; undone
+# face, 100 from its centreline where the snap puts the cursor; undone. The
+# wall's right end an L's corner, its other wall on to -z
 r = edit([{"op": "create", "ent": {"id": -1, "type": "node", "ints": {"layout": lay,
     "x": x - 1000, "z": z - 1500}}}, {"op": "create", "ent": {"id": -2, "type": "node",
     "ints": {"layout": lay, "x": x + 1000, "z": z - 1500}}}, {"op": "create", "ent": {
-    "id": -3, "type": "wall", "ints": {"a": -1, "b": -2, "thickness": 200}}}])
+    "id": -3, "type": "wall", "ints": {"a": -1, "b": -2, "thickness": 200}}},
+    {"op": "create", "ent": {"id": -4, "type": "node", "ints": {"layout": lay,
+    "x": x + 1000, "z": z - 3500}}}, {"op": "create", "ent": {"id": -5, "type": "wall",
+    "ints": {"a": -2, "b": -4, "thickness": 200}}}])
 m = step(r"fp_view \(rail\): 2d: the plan at (-?\d+), (-?\d+), (\d+) mm across",
     "event fp_select %d 2d" % cid, "frames 3", "event fp_view rail")
 cx, cz, span = (int(v) for v in m.groups())
@@ -402,8 +408,30 @@ assert nc["yaw"] == 90000 and abs(end - (z - 1400)) <= 3, (nc, z)
 shot("rail_wall")
 cmd("keydown ctrl", "frames 2", "keypress Z", "frames 2", "keyup ctrl")
 until(lambda: len(curtains()) == 1, "the curtain to the wall undone")
-edit([{"op": "delete", "ent": {"id": r["ids"][k]}} for k in ("-3", "-1", "-2")])
 ok("a rail drawn to a wall: its end %.0f mm from the wall's face" % (end - (z - 1400)))
+# One from inside the L to its corner node (the snap's) ends where it meets
+# the first wall's face, 800, 400 along (it went to infinity: a node on an
+# outline's edge read as in it)
+m = step(r"fp_view \(rail2\): 2d: the plan at (-?\d+), (-?\d+), (\d+) mm across",
+    "frames 3", "event fp_view rail2")
+cx, cz, span = (int(v) for v in m.groups())
+sx, sy = px(x, z - 2000)
+ex, ey = px(x + 1000, z - 1500)
+# (a drag starts where the cursor is 5 px from the press: pressed 5 px
+# above its start)
+cmd("frames 3", "mouse_pos %d %d" % (sx, sy - 5), "delay 200", "mouse_down left",
+    "delay 100", "mouse_pos %d %d" % (sx, sy), "delay 100", "mouse_pos %d %d" % (ex, ey),
+    "delay 200", "mouse_up left", "delay 300")
+cs = until(lambda: (lambda q: len(q) == 2 and q)(curtains()), "a curtain to the corner")
+nc = cs[[k for k in cs if k != cid][0]]
+assert abs(nc["x"] - (x + 400)) <= 3 and abs(nc["z"] - (z - 1800)) <= 3 and \
+    abs(nc["fields"][0] - 894) <= 3, (nc, x, z, m.group(0))
+shot("rail_corner")
+cmd("keydown ctrl", "frames 2", "keypress Z", "frames 2", "keyup ctrl")
+until(lambda: len(curtains()) == 1, "the curtain to the corner undone")
+edit([{"op": "delete", "ent": {"id": r["ids"][k]}} for k in ("-3", "-5", "-1", "-2", "-4")])
+ok("a rail drawn to an L's corner node: %d wide about %d, %d" % (nc["fields"][0],
+    nc["x"] - x, nc["z"] - z))
 cmd("event fp_curtain %d 2" % cid)
 drape_is(cid, 2)
 
@@ -488,5 +516,5 @@ python3 -I "$t/p.py" touch "http://127.0.0.1:$SERVER_PORT" "$t" "$CL" 3>&3 ||
 	fail "the touch steps ($CL)"
 grep -aq "stack traceback" "$CL" && fail "$(grep -a -m1 -A5 "stack traceback" "$CL")"
 printf 'quit\n' >&3
-echo "shots: $t/closed.png $t/slid.png $t/tied.png $t/plan_closed.png $t/plan_slid.png $t/plan_tied.png $t/under_tie.png $t/rail_wall.png $t/sheer.png $t/touch.png"
+echo "shots: $t/closed.png $t/slid.png $t/tied.png $t/plan_closed.png $t/plan_slid.png $t/plan_tied.png $t/under_tie.png $t/rail_wall.png $t/rail_corner.png $t/sheer.png $t/touch.png"
 echo "PASS: fp_curtain"

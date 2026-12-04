@@ -213,8 +213,9 @@
 					for(unsigned j = 0; j < l.size(); j++){
 						if(!l.at(j).is_number())
 							return at+".ent.lists."+it.key()+": a list of numbers";
+						// (a NaN out too: its cast is undefined)
 						const double d = l.at(j).as_number();
-						if(d < INT32_MIN || d > INT32_MAX)
+						if(!(d >= INT32_MIN && d <= INT32_MAX))
 							return at+".ent.lists."+it.key()+" out of range";
 						out.push_back((int32_t)d);
 					}
