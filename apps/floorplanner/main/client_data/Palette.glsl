@@ -601,8 +601,12 @@ vec3 RoomAmbient(vec3 p, vec3 n)
 vec3 Environment(vec3 r)
 {
     #if !defined(GL_ES) || __VERSION__ >= 300
-        if (cPbr > 0.5)
-            return textureCube(sZoneCubeMap, r).rgb * (1.0 - SkyOcc());
+        if (cPbr > 0.5) {
+            // A NaN black, not the frame's: one in a face never drawn
+            // whitened the view through the meter; an Inf kept, a glint
+            vec3 c = textureCube(sZoneCubeMap, r).rgb;
+            return (c == c ? min(c, vec3(65504.0)) : vec3(0.0)) * (1.0 - SkyOcc());
+        }
     #endif
     return mix(vec3(0.35, 0.33, 0.30), vec3(0.75, 0.82, 0.92), smoothstep(-0.2, 0.3, r.y));
 }
