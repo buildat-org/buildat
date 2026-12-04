@@ -235,9 +235,10 @@ struct TypeSchema {
 
 // What a definition is. A voxel volume comes with [FP_VOXELS]. DK_SWITCH
 // is retired: migrate_switches() makes old ones electrical boxes. A profile
-// is an outline extruded ([FP_PROFILE]).
+// is an outline extruded ([FP_PROFILE]); a curtain a waved cloth hung
+// across its width ([FP_CURTAIN]).
 enum DefKind { DK_BOX, DK_VOXEL, DK_OPENING, DK_DOOR, DK_WINDOW, DK_SWITCH,
-	DK_STAIRS, DK_PROFILE, DK_COUNT };
+	DK_STAIRS, DK_PROFILE, DK_CURTAIN, DK_COUNT };
 // A profile's outline: at most this many points
 static const size_t MAX_PROFILE_POINTS = 200;
 
@@ -404,6 +405,13 @@ static const sv_<TypeSchema> SCHEMA = {
 		// Stairs: w wide, rising h over their depth d along +Z in this
 		// many equal steps
 		{"steps", 1, 200, 15},
+		// [FP_CURTAIN] A curtain: w across, h down, d its folds' depth
+		// peak to peak; the folds' wave length, each side's stack when
+		// open (0: 15 % of w) and the tie-back's height from its bottom
+		// (0: a third of h)
+		{"wave", 20, 10000, 250},
+		{"stack", 0, 100000, 0},
+		{"tie", 0, 20000, 0},
 		{"mat", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_leaf", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_glass", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
@@ -438,6 +446,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"open", 0, 1889, 0},
 		{"on", 0, 1, 1},          // a lamp's
 		{"blinds", 0, 1000, 0},   // a window's blind, thousandths down
+		{"drape", 0, 2, 0},       // a curtain's: closed, slid open, tied back
 	}, {}, {}},
 	// **The electrical design** ([FP_ELECTRICAL]). A box: on a wall, `along`
 	// it from its a end on its left (side 0) or right face, `height` over

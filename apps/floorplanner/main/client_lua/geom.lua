@@ -477,6 +477,200 @@ function M.stair_steps(w, h, d, n)
 	return out
 end
 
+-- [FP_CURTAIN] **A curtain's cloth**, from its definition's fields and its
+-- drape (0 closed, 1 slid open, 2 tied back), in its own frame: x across
+-- -w/2..w/2, y up from its bottom 0..h, z its depth. Each half is a wave
+-- along the cloth from its side, d/2 either way, so it stays in its box.
+-- simplified: at most CURTAIN_COLS points a half (8 a wave), and 8 rows
+-- over a tied-back curtain's drape; the upgrade is more where it is seen
+-- from near
+M.CURTAIN_COLS = 128
+function M.curtain(ints, drape)
+	local w, h = ints.w, ints.h
+	return {w = w, h = h, d = ints.d, wave = ints.wave, drape = drape,
+		-- each side's width open, and the tie's height
+		stack = math.min(ints.stack > 0 and ints.stack or 0.15 * w, w / 2),
+		tie = math.min(ints.tie > 0 and ints.tie or h / 3, h),
+		cols = math.max(2, math.min(M.CURTAIN_COLS,
+				math.ceil(w / 2 / ints.wave * 8)))}
+end
+-- The heights its rows are at: its bottom and top, and a tied-back one's
+-- tie and drape
+function M.curtain_heights(c)
+	local ys = {0}
+	local function add(y)
+		if y > ys[#ys] then
+			ys[#ys + 1] = y
+		end
+	end
+	if c.drape == 2 then
+		for r = 0, 7 do
+			add(c.tie + (c.h - c.tie) * r / 8)
+		end
+	end
+	add(c.h)
+	return ys
+end
+-- One half's (side -1 left, 1 right) line across at height y, from its
+-- side in: {{x, z}, ...}. Open, the half is pressed into its stack; tied
+-- back it spreads again above the tie, its inner edge falling from the
+-- top's middle and sweeping out to the tie
+-- How much of a half's width its cloth spans at height y (1 closed); its
+-- widest at its top (y over it its top's: a pick's point a hair above it)
+function M.curtain_k(c, y)
+	y = math.min(y, c.h)
+	local k = 1
+	if c.drape ~= 0 then
+		k = c.stack / (c.w / 2)
+		if c.drape == 2 and y > c.tie then
+			local t = (y - c.tie) / (c.h - c.tie)
+			k = k + (1 - k) * (1 - (1 - t) ^ 2)
+		end
+	end
+	return k
+end
+-- Whether the cloth is at x across (about its middle) and y up from its
+-- bottom: not in an open one's gap
+function M.curtain_cloth_at(c, x, y)
+	return math.abs(x) >= c.w / 2 * (1 - M.curtain_k(c, y))
+end
+function M.curtain_line(c, y, side)
+	local k = M.curtain_k(c, y)
+	local out = {}
+	for j = 0, c.cols do
+		local s = j / c.cols * c.w / 2
+		out[j + 1] = {side * (c.w / 2 - s * k),
+				c.d / 2 * math.sin(2 * math.pi * s / c.wave)}
+	end
+	return out
+end
+
+-- [FP_CURTAIN] **A curtain's rail off the walls** (user, 2026-12-05: to a
+-- wall's surface; a wall's snap is its centreline): the rail is cut where
+-- it crosses the walls' outlines' (polys, {{x, z}, ...} each) edges, each
+-- piece in the walls, on a face or out. An end in the walls moves along
+-- the rail to where it leaves them (outlines meeting at a mitre are one);
+-- a rail in or on the walls all along moves out of them on side s (1 left
+-- of 0 to 1, -1 right) into the first gap the cloth's depth d fits in, d/2
+-- past its wall, and then its ends off any wall they are in.
+-- simplified: a rail along a face and past the wall's end stays half in
+-- it; the way out is looked for from the rail's middle only, so one along
+-- a wall with a T's stem at its middle on side s moves past the stem's end
+-- (the upgrade: the nearest face along the whole rail)
+function M.rail_off_walls(x0, z0, x1, z1, polys, s, d)
+	local function in_any(x, z)
+		for _, pts in ipairs(polys) do
+			if M.point_in_polygon(x, z, pts) then
+				return true
+			end
+		end
+	end
+	-- 2 in an outline, 1 on an edge (half a mm), 0 out. An edge with wall
+	-- a mm to both sides of it (outlines meeting at a mitre, a T or a split)
+	-- is in
+	local function at(x, z)
+		local on, seam = false, false
+		for _, pts in ipairs(polys) do
+			for i = 1, #pts do
+				local a, b = pts[i], pts[i % #pts + 1]
+				local _, _, _, dist = M.nearest_on_segment(x, z, a[1], a[2], b[1], b[2])
+				if dist < 0.5 then
+					local ex, ez = b[1] - a[1], b[2] - a[2]
+					local l = len(ex, ez)
+					if l > 0 and in_any(x - ez / l, z + ex / l) and
+							in_any(x + ez / l, z - ex / l) then
+						seam = true
+					else
+						on = true
+					end
+				end
+			end
+		end
+		return on and 1 or (seam or in_any(x, z)) and 2 or 0
+	end
+	-- The ray from p along v cut where it crosses an edge (crossings within
+	-- 0.01 mm of its ends or each other one), up to tmax (v's lengths; nil:
+	-- 100 mm past the last edge): its pieces' starts ts, ends ts[i + 1], and
+	-- what each is in, at(its middle)
+	local function pieces(px, pz, vx, vz, tmax)
+		local l, cut = len(vx, vz), {}
+		for _, pts in ipairs(polys) do
+			for i = 1, #pts do
+				local a, b = pts[i], pts[i % #pts + 1]
+				local ex, ez = b[1] - a[1], b[2] - a[2]
+				local den = vx * ez - vz * ex
+				if math.abs(den) > 1e-9 * l * len(ex, ez) then
+					local t = ((a[1] - px) * ez - (a[2] - pz) * ex) / den
+					local u = ((a[1] - px) * vz - (a[2] - pz) * vx) / den
+					if u >= 0 and u <= 1 and t * l > 0.01 and
+							(not tmax or (tmax - t) * l > 0.01) then
+						cut[#cut + 1] = t
+					end
+				end
+			end
+		end
+		table.sort(cut)
+		local ts, k = {0}, {}
+		for _, t in ipairs(cut) do
+			if (t - ts[#ts]) * l > 0.01 then
+				ts[#ts + 1] = t
+			end
+		end
+		ts[#ts + 1] = tmax or ts[#ts] + 100 / l
+		for i = 1, #ts - 1 do
+			local t = (ts[i] + ts[i + 1]) / 2
+			k[i] = at(px + vx * t, pz + vz * t)
+		end
+		return ts, k
+	end
+	-- Its ends off the walls they are in; nil if it is in or on them all
+	-- along
+	local function trim(x0, z0, x1, z1)
+		local dx, dz = x1 - x0, z1 - z0
+		local ts, k = pieces(x0, z0, dx, dz, 1)
+		local i, j = 1, #k
+		while k[i] == 2 do
+			i = i + 1
+		end
+		while k[j] == 2 do
+			j = j - 1
+		end
+		for m = i, j do
+			if k[m] == 0 then
+				local a, b = ts[i], ts[j + 1]
+				return {x0 + dx * a, z0 + dz * a, x0 + dx * b, z0 + dz * b}
+			end
+		end
+	end
+	local dx, dz = x1 - x0, z1 - z0
+	local l = len(dx, dz)
+	if not (l >= 1) then
+		return x0, z0, x1, z1
+	end
+	local r = trim(x0, z0, x1, z1)
+	if not r then
+		local nx, nz = -dz / l * s, dx / l * s
+		local ts, k = pieces((x0 + x1) / 2, (z0 + z1) / 2, nx, nz)
+		local o = d / 2
+		-- the first gap the cloth fits in (the last piece is past them all)
+		for i = 1, #k do
+			if k[i] < 2 and (i == #k or ts[i + 1] - ts[i] >= d) then
+				o = ts[i] + d / 2
+				break
+			end
+		end
+		local a, b, c, e = x0 + nx * o, z0 + nz * o, x1 + nx * o, z1 + nz * o
+		r = trim(a, b, c, e) or {a, b, c, e}
+	end
+	-- Never an inf or NaN out: the rail unmoved
+	for k = 1, 4 do
+		if not (math.abs(r[k]) < 1e9) then
+			return x0, z0, x1, z1
+		end
+	end
+	return r[1], r[2], r[3], r[4]
+end
+
 -- A polygon less the convex holes over it (all counter-clockwise), as the
 -- polygons that are left: for each hole, the part outside each of its edges
 -- that is inside the edges before it
@@ -834,6 +1028,115 @@ do
 	local cw = {{1950, 500}, {1950, 2500}, {2000, 1500}, {2050, 2500},
 			{2050, 500}}
 	near(M.net_area(room, {cw}), 12e6 - 0.2e6, "a hull")
+end
+
+-- [FP_CURTAIN] A curtain stays in its box in every drape; closed its halves
+-- meet in the middle; open each is its stack wide; tied back its top is
+-- the closed one's and below the tie it is its stack wide; a long one's
+-- points capped
+do
+	local ints = {w = 3000, h = 2400, d = 150, wave = 250, stack = 0, tie = 0}
+	for drape = 0, 2 do
+		local c = M.curtain(ints, drape)
+		for _, y in ipairs(M.curtain_heights(c)) do
+			for _, side in ipairs({-1, 1}) do
+				for _, p in ipairs(M.curtain_line(c, y, side)) do
+					assert(math.abs(p[1]) <= 1500 + 1e-6 and math.abs(p[2]) <= 75 + 1e-6,
+							"a curtain out of its box")
+				end
+			end
+		end
+	end
+	local function inner(drape, y)
+		local l = M.curtain_line(M.curtain(ints, drape), y, -1)
+		return l[#l]
+	end
+	near(inner(0, 0)[1], 0, "closed: the halves meet")
+	near(M.curtain_line(M.curtain(ints, 0), 0, 1)[1 + M.curtain(ints, 0).cols][2],
+			inner(0, 0)[2], "closed: the halves meet in depth")
+	near(inner(1, 1000)[1], -1500 + 450, "open: 15 % of the width a side")
+	near(inner(2, 2400)[1], 0, "tied back: the top across")
+	near(inner(2, 500)[1], -1050, "tied back: its stack under the tie")
+	assert(#M.curtain_heights(M.curtain(ints, 2)) == 10, "tied back: 10 rows")
+	assert(#M.curtain_heights(M.curtain(ints, 0)) == 2, "closed: 2 rows")
+	-- its cloth where it is, its gap open
+	local c0, c1, c2 = M.curtain(ints, 0), M.curtain(ints, 1), M.curtain(ints, 2)
+	assert(M.curtain_cloth_at(c0, 0, 1000) and M.curtain_cloth_at(c1, 1200, 1000)
+			and not M.curtain_cloth_at(c1, 0, 1000) and
+			not M.curtain_cloth_at(c1, -1000, 2300), "slid open: its gap")
+	assert(not M.curtain_cloth_at(c2, 500, 500) and M.curtain_cloth_at(c2, -1200, 500)
+			and M.curtain_cloth_at(c2, 0, 2400), "tied back: its gap under its drape")
+	ints.tie = 2400
+	assert(#M.curtain_heights(M.curtain(ints, 2)) == 2, "tied at its top: 2 rows")
+	-- (a pick's point a hair over its top, tied there: its stack, no 0/0)
+	assert(M.curtain_cloth_at(M.curtain(ints, 2), -1200, 2400.001) and
+			not M.curtain_cloth_at(M.curtain(ints, 2), 0, 2400.001), "tied at its top")
+	ints.w, ints.wave = 100000, 20
+	assert(M.curtain(ints, 0).cols == M.CURTAIN_COLS, "a long one's points capped")
+	-- Its rail off a wall 100 thick along x at z 0: drawn to it, its end at
+	-- the face it came from; along it, out of the face on its side by half
+	-- the cloth's 150
+	local wall = {{{0, -50}, {4000, -50}, {4000, 50}, {0, 50}}}
+	local function rail(want, ...)
+		local got = {M.rail_off_walls(...)}
+		for k = 1, 4 do
+			near(got[k], want[k], "a rail off a wall")
+		end
+	end
+	rail({1000, 1000, 1000, 50}, 1000, 1000, 1000, 0, wall, 1, 150)
+	rail({1000, 50, 1000, 1000}, 1000, 0, 1000, 1000, wall, 1, 150)
+	rail({1000, -50, 1000, -1000}, 1000, 0, 1000, -1000, wall, 1, 150)
+	rail({500, 125, 3500, 125}, 500, 0, 3500, 0, wall, 1, 150)
+	rail({500, -125, 3500, -125}, 500, 0, 3500, 0, wall, -1, 150)
+	rail({500, 300, 3500, 300}, 500, 300, 3500, 300, wall, 1, 150)
+	-- (near fails on an inf or NaN.) Either face alike, along it; an end on
+	-- one heading away as it is
+	rail({500, -125, 3500, -125}, 500, -50, 3500, -50, wall, -1, 150)
+	rail({500, 125, 3500, 125}, 500, 50, 3500, 50, wall, 1, 150)
+	rail({1000, -50, 1000, -1000}, 1000, -50, 1000, -1000, wall, 1, 150)
+	-- Walls as wall_outlines gives them
+	local function outlines(...)
+		local walls, polys = {}, {}
+		for i, w in ipairs({...}) do
+			walls[i] = {ax = w[1], az = w[2], bx = w[3], bz = w[4],
+					a_node = w[5], b_node = w[6], justify = w[7], thickness = w[8]}
+		end
+		for _, o in pairs(M.wall_outlines(walls)) do
+			polys[#polys + 1] = o.pts
+		end
+		return polys
+	end
+	-- An L of two centred walls: from the room to its corner node, the end
+	-- where it meets the walls; along one to it, out of it and off the other
+	local L = outlines({0, 0, 4000, 0, 1, 2, 0, 100},
+			{4000, 0, 4000, 3000, 2, 3, 0, 100})
+	rail({1000, 1500, 3900, 50}, 1000, 1500, 4000, 0, L, 1, 150)
+	rail({1000, 125, 3950, 125}, 1000, 0, 4000, 0, L, 1, 150)
+	-- Along a justified wall's line (a face), the cursor either side
+	local J = outlines({0, 0, 4000, 0, 1, 2, 1, 200})
+	rail({500, 275, 3500, 275}, 500, 0, 3500, 0, J, 1, 150)
+	rail({500, -75, 3500, -75}, 500, 0, 3500, 0, J, -1, 150)
+	rail({1000, -1000, 1000, 0}, 1000, -1000, 1000, 0, J, 1, 150)
+	-- A 30° wall's centreline to its end node: out of it, not to a point
+	local D = outlines({0, 0, 3464, 2000, 1, 2, 0, 100})
+	local x0, z0, x1, z1 = M.rail_off_walls(1732, 1000, 3464, 2000, D, 1, 150)
+	near(len(x1 - x0, z1 - z0), len(1732, 1000), "a 30° rail's length")
+	local off = cross(1732, 1000, x0 - 1732, z0 - 1000) / len(1732, 1000)
+	assert(math.abs(off - 125) < 1, "a 30° rail out of its wall: " .. off)
+	-- Where outlines meet (a split, a T, a mitre) is in the wall: to the
+	-- split's node, at the face; along across it, out by the whole 125
+	local I = outlines({0, 0, 2000, 0, 1, 2, 0, 100}, {2000, 0, 4000, 0, 2, 3, 0, 100})
+	rail({2000, 1000, 2000, 50}, 2000, 1000, 2000, 0, I, 1, 150)
+	rail({500, 125, 3500, 125}, 500, 0, 3500, 0, I, 1, 150)
+	local T = outlines({0, 0, 2000, 0, 1, 2, 0, 100}, {2000, 0, 4000, 0, 2, 3, 0, 100},
+			{2000, 0, 2000, 2000, 2, 4, 0, 100})
+	rail({2000, -1000, 2000, -50}, 2000, -1000, 2000, 0, T, 1, 150)
+	-- at 45° to the L's corner node, along its mitre: at its inner corner
+	rail({2000, 2000, 3950, 50}, 2000, 2000, 4000, 0, L, 1, 150)
+	-- Parallel walls 40 apart: along one toward the gap, past the other,
+	-- as the cloth does not fit in the gap
+	local P = outlines({0, 0, 4000, 0, 1, 2, 0, 100}, {0, 140, 4000, 140, 3, 4, 0, 100})
+	rail({500, 265, 3500, 265}, 500, 0, 3500, 0, P, 1, 150)
 end
 
 -- A corner given twice (two walls' outlines meeting at a room corner) or a

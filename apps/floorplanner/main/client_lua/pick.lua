@@ -344,6 +344,18 @@ function M.ray_instance_box(it, o, d, id)
 			return nil
 		end
 	end
+	-- [FP_CURTAIN] An open curtain is only its cloth: where the ray crosses
+	-- its middle plane (the entry seen along it). Its gap lets the use key
+	-- and a click through to what is behind
+	local c = it.curtain
+	if c and c.drape ~= 0 then
+		local tm = math.abs(dz) > 1e-12 and math.max(tmin, math.min(tmax,
+				-oz / dz)) or tmin
+		if not geom.curtain_cloth_at(c, (ox + dx * tm) * 1000,
+				(oy + dy * tm) * 1000 + c.h / 2) then
+			return nil
+		end
+	end
 	return tmin
 end
 
@@ -363,7 +375,12 @@ local function pick_surface(whole, accept)
 		-- The topmost instance under the cursor, as seen from above
 		local best, top = nil, -math.huge
 		for id, it in pairs(E.inst_data) do
+			-- (an open curtain its cloth at the plan's cut, as drawn;
+			-- simplified: by its yaw alone, a tipped one's gap off)
+			local c = it.curtain
 			if it.y1 > top and geom.point_in_polygon(x, z, it.foot) and
+					not (c and c.drape ~= 0 and not geom.curtain_cloth_at(c,
+					geom.unrot(x - it.x, 0, z - it.z, 0, it.yaw, 0), it.cut_y)) and
 					ok("instance", id) then
 				best, top = id, it.y1
 			end
@@ -510,7 +527,7 @@ function M.sel_category(kind, id)
 			return "stairs"
 		elseif k == KIND.voxel then
 			return "voxels"
-		elseif k and k ~= KIND.box and k ~= KIND.profile then
+		elseif k and k ~= KIND.box and k ~= KIND.profile and k ~= KIND.curtain then
 			return "wall_items"
 		end
 		return is_lamp(id) and "lamps" or "objects"
