@@ -2345,7 +2345,13 @@ function M.apply_daylight()
 		end
 		return
 	end
-	M.sky = M.sky or M.daylight.new_sky(scene)
+	if not M.sky then
+		-- Its cube drawn on the next frame, by the treeline set below
+		M.sky = M.daylight.new_sky(scene)
+		M.sky.treeline = st.treeline
+		M.sky.material:SetShaderParameter("TreeGround", ground_node.position.y)
+		log:info("fp sky cube: drawn")
+	end
 	M.sky:show(true)
 	zone.zoneTexture = M.sky.texture
 	local tx, h, tz = M.daylight.sun_toward(st.latitude, st.north, day, minute)

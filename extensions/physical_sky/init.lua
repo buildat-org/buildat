@@ -839,10 +839,11 @@ local Cube = {}
 -- [LC_SKY_SHARED]): the sky rendered into a small cube for the world to
 -- reflect -- sun, moon and dawn where they are.
 --
---   local cube = physical_sky.new_cube(dome.material)
+--   local cube = physical_sky.new_cube(dome.material) -- all six on the next frame
 --   zone.zoneTexture = cube.texture
---   cube:update()   -- when the sky has moved enough to show
---   cube:tick()     -- every frame
+--   cube:update()   -- when the sky has moved enough to show: marks the six due
+--   cube:tick()     -- every frame: draws one face that is due
+--   cube:update_now() -- all six on the next frame (a new GL context)
 --
 -- The cube is a scene of its own holding one Skybox that shares the sky's
 -- material, so whatever the client sets on the material -- the hour's
@@ -893,7 +894,10 @@ function M.new_cube(material)
 		surface.updateMode = magic.SURFACE_MANUALUPDATE
 		self.surfaces[i] = surface
 	end
-	self:update()
+	-- All six at once, not marked due: a face never drawn holds whatever
+	-- the GPU's memory had, a NaN at times, and a caller that never
+	-- ticks reflected that (floorplanner, 2026-12-05: the 3D view white)
+	self:update_now()
 	return self
 end
 
@@ -924,9 +928,10 @@ function Cube:tick()
 	end
 end
 
--- Everything at once, for the first build of the cube: a world whose
--- reflections are a sixth of a sky for the first frames looks wrong in a
--- way a moving sky does not
+-- Everything at once, on the next frame: new_cube's first build (a world
+-- whose reflections are a sixth of a sky for the first frames looks wrong
+-- in a way a moving sky does not), and after a new GL context, which gives
+-- the cube a new texture with nothing drawn in it
 function Cube:update_now()
 	self.due = 0
 	for _, surface in ipairs(self.surfaces) do

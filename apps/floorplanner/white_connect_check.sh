@@ -16,6 +16,19 @@
 # resource generated/" and no Lua error in a client's log, and each
 # settled shot's mean within 12 of the connects' median (a white one
 # read 200 and over).
+# First, on a local plan: the 3D view lit when a box was placed in 2D
+# before the plan was ever seen in 3D. A palette entry 100 % reflective,
+# a box of it put with the Object tool in 2D, then 3D looking down at it:
+# the sky's reflection cube was never drawn (daylight.lua's flush() did
+# not tick it), its texels were the GPU's leftovers, and one such frame
+# read 175 against 76 lit. Then a new GL context (Antialiasing 2x in the
+# client's settings, as F11 does), whose cube and the lighting's other
+# textures written from Lua are new with nothing in them (white, 181,
+# with only the cube drawn again). Asserted: "fp sky cube: drawn" once,
+# for the first 3D view, and "redrawn" for the new context -- a driver
+# that zeroes new
+# memory (llvmpipe, WebGL) reflects black and passes the shots -- and
+# each 3D shot's mean under 140.
 #   apps/floorplanner/white_connect_check.sh [connects]
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -25,6 +38,79 @@ n=${1:-20}
 check_tmp fp_white; t=$CHECK_TMP
 trap check_cleanup EXIT
 cd "$here/Build"
+cat > "$t/refl.cmds" <<C
+wait_log 60000 Entered the plan
+frames 3
+click Button "Start editing"
+sync 5000
+frames 3
+click Button "New entry"
+sync 5000
+frames 5
+click LineEdit "0" 200 366
+frames 3
+keypress End
+keydown shift
+keypress Home
+keyup shift
+text 100
+keypress Return
+sync 5000
+frames 5
+keypress o
+mouse_pos 600 400
+frames 3
+mouse_click left
+sync 5000
+frames 10
+event fp_elec cam3d 700 2500 -1200 0 55
+frames 60
+screenshot $t/refl.png
+keypress Escape
+frames 3
+keypress Escape
+wait_log 5000 Pause menu shown
+click Button "Client settings..."
+wait_log 5000 Game settings shown
+delay 500
+mouse_pos 550 400
+$(for _ in $(seq 25); do echo "mouse_wheel -1"; done)
+delay 500
+click DropDownList "dropdown_multisampling"
+wait_log 3000 dropdown_multisampling open
+frames 3
+click Text "2x"
+wait_log 10000 screen mode changed
+keypress Escape
+wait_log 5000 Pause menu shown
+keypress Escape
+frames 3
+event fp_elec cam3d 700 2500 -1200 0 55
+frames 60
+screenshot $t/reset.png
+quit
+C
+BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=refl timeout 240 bin/buildat -o launch_ui=launch_menu \
+	-w 1100x800 -u 1 -l 3 -o sound_mute=1 -C "$t/rc" -D "$t/ru" -a app/floorplanner/play \
+	-c @"$t/refl.cmds" > "$t/refl.log" 2>&1 ||
+	fail "the reflective box's drive ($t/refl.log: $(grep -a "Command sequence failed" "$t/refl.log" | tail -1))"
+grep -aq "Palette [0-9]*: reflect 0 -> 1000" "$t/refl.log" && grep -aq "Placed Box" "$t/refl.log" ||
+	fail "no reflective entry or no box placed ($t/refl.log)"
+# Redrawn on every ScreenMode, which a window manager's resize sends too:
+# at least once after the multisampling change
+grep -av "command: \|wait_log" "$t/refl.log" > "$t/refl.out"
+drawn=$(grep -ac "fp sky cube: drawn" "$t/refl.out")
+redrawn=$(sed -n '/dropdown_multisampling open/,$p' "$t/refl.out" | grep -ac "fp sky cube: redrawn")
+[ "$drawn" = 1 ] && [ "$redrawn" -ge 1 ] ||
+	fail "the sky's cube drawn $drawn times (want 1), redrawn $redrawn after the new GL context (want 1 or more) ($t/refl.log)"
+python3 -I - "$t/refl.png" "$t/reset.png" <<'PY' || fail "the 3D view white after a box placed in 2D or a new GL context ($t)"
+import sys
+from PIL import Image, ImageStat
+for p in sys.argv[1:]:
+    m = sum(ImageStat.Stat(Image.open(p).convert("RGB")).mean) / 3
+    print("a reflective box placed in 2D, then 3D: %s mean %.0f" % (p.split("/")[-1], m))
+    assert m < 140, p
+PY
 start_server "$t/srv.log" "STATUS Listening" 90 auto bin/buildat_server -m ../apps/floorplanner \
 	-D "$t/srv" -l 3 || fail "the server ($t/srv.log)"
 CHECK_PIDS+=($SERVER_PID)

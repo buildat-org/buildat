@@ -282,13 +282,19 @@ function M.new_sky(scene)
 		self:flush()
 	end
 	-- The cube's render, when it is due; called each frame too, so the
-	-- last move of a time-lapse is drawn once it stops
+	-- last move of a time-lapse is drawn once it stops; and the faces go
+	-- out from here, one a frame (cube:tick()). Without it none ever did
+	-- after new_cube's first six. The first set() asks for none: new_cube
+	-- has all six drawn on that frame already.
 	function self:flush()
 		local now = buildat.get_time_us()
 		if self.want ~= last and now - (self.cube_t or 0) > 250000 then
+			if last then
+				cube:update()
+			end
 			last, self.cube_t = self.want, now
-			cube:update()
 		end
+		cube:tick()
 	end
 	function self:show(on)
 		node.enabled = on

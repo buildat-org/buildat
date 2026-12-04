@@ -78,8 +78,16 @@ void PS()
     #ifdef ADAPTLUMINANCE
     float adaptedLum = texture2D(sDiffMap, vTexCoord).r;
     float lum = texture2D(sNormalMap, vTexCoord).r;
-    lum = lum == lum ? clamp(lum, cAutoExposureLumRange.x, cAutoExposureLumRange.y) :
-            cAutoExposureLumRange.x;
+    // **A mean that is not a number, or is infinite, is not looked at**:
+    // one NaN texel anywhere in the frame makes the mean NaN, and taken
+    // as the range's floor it exposed the frame some sixty times over --
+    // white (floorplanner, 2026-12-05: a reflection cube never drawn).
+    // The eye stays where it was; with nothing before it, the floor.
+    // A half float is at most 65504, so past it is an Inf, and a NaN fails
+    // every comparison.
+    bool lost = !(abs(lum) <= 65504.0);
+    lum = lost ? cAutoExposureLumRange.x :
+            clamp(lum, cAutoExposureLumRange.x, cAutoExposureLumRange.y);
     // **Adapted from the start, not from what the target held**: it is
     // made with each viewport and nothing writes it first, and what is in
     // it is anything -- a frame metered to black, the eye taking seconds
@@ -92,7 +100,7 @@ void PS()
     // right or not; exp(-30) is "at once" already. (Put in for
     // [BOX_MINIMAP_GREY] on a reading that turned out to compare two
     // worlds; kept as a guard.)
-    gl_FragColor.r = adaptedLum + (lum - adaptedLum) *
+    gl_FragColor.r = lost ? adaptedLum : adaptedLum + (lum - adaptedLum) *
             (1.0 - exp(-min(cDeltaTimePS * cAutoExposureAdaptRate, 30.0)));
     #endif
 
