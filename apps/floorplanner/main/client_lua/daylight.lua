@@ -282,13 +282,23 @@ function M.new_sky(scene)
 		self:flush()
 	end
 	-- The cube's render, when it is due; called each frame too, so the
-	-- last move of a time-lapse is drawn once it stops
+	-- last move of a time-lapse is drawn once it stops; and the faces go
+	-- out from here, one a frame (cube:tick()). Without it none ever did:
+	-- the cube held what the GPU's memory had, at times a NaN, which a
+	-- reflection (even of nothing: 0 x Inf) put in the frame, the meter
+	-- took for black and the 3D view stayed white. The first build is all
+	-- six at once, so that no frame reflects a face not yet drawn.
 	function self:flush()
 		local now = buildat.get_time_us()
 		if self.want ~= last and now - (self.cube_t or 0) > 250000 then
+			if last then
+				cube:update()
+			else
+				cube:update_now()
+			end
 			last, self.cube_t = self.want, now
-			cube:update()
 		end
+		cube:tick()
 	end
 	function self:show(on)
 		node.enabled = on
