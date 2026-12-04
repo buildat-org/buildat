@@ -515,7 +515,8 @@ end
 -- side in: {{x, z}, ...}. Open, the half is pressed into its stack; tied
 -- back it spreads again above the tie, its inner edge falling from the
 -- top's middle and sweeping out to the tie
-function M.curtain_line(c, y, side)
+-- How much of a half's width its cloth spans at height y (1 closed)
+local function curtain_k(c, y)
 	local k = 1
 	if c.drape ~= 0 then
 		k = c.stack / (c.w / 2)
@@ -524,6 +525,15 @@ function M.curtain_line(c, y, side)
 			k = k + (1 - k) * (1 - (1 - t) ^ 2)
 		end
 	end
+	return k
+end
+-- Whether the cloth is at x across (about its middle) and y up from its
+-- bottom: not in an open one's gap
+function M.curtain_cloth_at(c, x, y)
+	return math.abs(x) >= c.w / 2 * (1 - curtain_k(c, y))
+end
+function M.curtain_line(c, y, side)
+	local k = curtain_k(c, y)
 	local out = {}
 	for j = 0, c.cols do
 		local s = j / c.cols * c.w / 2
@@ -921,6 +931,13 @@ do
 	near(inner(2, 500)[1], -1050, "tied back: its stack under the tie")
 	assert(#M.curtain_heights(M.curtain(ints, 2)) == 10, "tied back: 10 rows")
 	assert(#M.curtain_heights(M.curtain(ints, 0)) == 2, "closed: 2 rows")
+	-- its cloth where it is, its gap open
+	local c0, c1, c2 = M.curtain(ints, 0), M.curtain(ints, 1), M.curtain(ints, 2)
+	assert(M.curtain_cloth_at(c0, 0, 1000) and M.curtain_cloth_at(c1, 1200, 1000)
+			and not M.curtain_cloth_at(c1, 0, 1000) and
+			not M.curtain_cloth_at(c1, -1000, 2300), "slid open: its gap")
+	assert(not M.curtain_cloth_at(c2, 500, 500) and M.curtain_cloth_at(c2, -1200, 500)
+			and M.curtain_cloth_at(c2, 0, 2400), "tied back: its gap under its drape")
 	ints.tie = 2400
 	assert(#M.curtain_heights(M.curtain(ints, 2)) == 2, "tied at its top: 2 rows")
 	ints.w, ints.wave = 100000, 20

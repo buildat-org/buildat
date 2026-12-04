@@ -4,17 +4,24 @@
 # cost: ~1 min (2026-12-04)
 # covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/agents.h apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/overlay.lua apps/floorplanner/main/client_lua/geom.lua apps/floorplanner/main/client_lua/pick.lua
 # [FP_CURTAIN] Curtains. alice (first_admin) on her server's p1:
-#   1. a fabric and a sheer (glass) entry by MCP; the Object tool's Shape
-#      "curtain", a line dragged in the plan: a curtain 150 deep (the
-#      panel's) of the fabric, closed;
-#   2. its states set as its panel does (event fp_curtain): slid open,
-#      tied back, each seen by get_plan (through the server) and shot in
-#      3D and in the plan; Ctrl+Z back to slid; a right click on it in 3D
-#      (the use key's) on to tied back; walking: closed it stops the
-#      walker, slid open the walker goes through its middle;
+#   1. the Object tool's Shape "curtain", a line dragged in the plan a
+#      little off square, in a fresh plan (white drywall its only entry):
+#      a curtain along the drag (yaw 0), 150 deep (the panel's, not the
+#      drag's other side), of a new "Fabric" entry, closed; a sheer
+#      (glass) and a lamp entry by MCP;
+#   2. its states: slid open by its panel's State dropdown, tied back as
+#      the panel does (event fp_curtain), each seen by get_plan (through
+#      the server), in the client its cloth's triangles and its gap (the
+#      mesh's nearest point to its middle line: 0 closed, 35 % of the
+#      width slid open), shot in 3D and in the plan; Ctrl+Z back to slid;
+#      in 3D through its gap a right click (the use key's) turns off a
+#      lamp behind it, one on its cloth ties it back; walking: closed it
+#      stops the walker, slid open the walker goes through its middle;
 #   3. by MCP a sheer one tied back (stack 300, tie 900) made, its shot;
 #      a wave of 5 and a drape of 3 refused; Ctrl+C, Ctrl+V: the copy's
-#      fields and state the curtain's, undone;
+#      fields and state the curtain's, undone; a linked clone by MCP slid
+#      open beside it tied back, its wave changed: both take it, each
+#      keeps its state;
 #   4. exported (Menu, Export this plan), imported as p2: get_plan of p2
 #      has both curtains, their fields and states;
 #   5. the server restarted: p1's and p2's curtains as they were;
@@ -87,7 +94,8 @@ def shot(name):
     cmd("frames 10", "screenshot " + p)
     until(lambda: "Wrote screenshot " + p in log()[m:], "the shot " + name)
     return p
-# The client's curtains: id -> (drape, shown, fields, mat kind, lines)
+# The client's curtains: id -> (drape, shown, fields, mat kind, lines,
+# triangles, gap)
 def seen():
     m = len(log())
     cmd("frames 2", "event fp_curtain")
@@ -95,10 +103,10 @@ def seen():
     out = {}
     for r in re.findall(r"fp_curtain: (\d+) drape (\d) shown (\d); w (\d+) h (\d+) "
             r"d (\d+) wave (\d+) stack (\d+) tie (\d+); mat \d+ kind (-?\d+); yaw \d+; "
-            r"lines (\d+) (\d+)", log()[m:]):
+            r"lines (\d+) (\d+); tris (-?\d+) gap (-?\d+)", log()[m:]):
         v = [int(x) for x in r]
         out[v[0]] = {"drape": v[1], "shown": v[2], "fields": tuple(v[3:9]),
-            "kind": v[9], "lines": (v[10], v[11])}
+            "kind": v[9], "lines": (v[10], v[11]), "tris": v[12], "gap": v[13]}
     return out
 
 # MCP, signed in as a web agent's tool does
@@ -165,7 +173,7 @@ def edit(ops, plan="p1", error=False):
     r = call("edit", {"plan": plan, "ops": ops}, error)
     return r if error else json.loads(r)
 # The plan's curtains, by the server: instance id -> (drape, fields, mat
-# kind, x, z); its palette by name
+# name and kind, x, z, yaw, def)
 def curtains(plan="p1"):
     es = json.loads(call("get_plan", {"plan": plan,
         "types": ["definition", "instance", "palette"]}))["entities"]
@@ -176,7 +184,8 @@ def curtains(plan="p1"):
         if d and d["ints"]["kind"] == 8:
             out[e["id"]] = {"drape": e["ints"]["drape"], "fields": tuple(
                 d["ints"][f] for f in FIELDS), "mat": ents[d["ints"]["mat"]]["strs"]["name"],
-                "x": e["ints"]["x"], "z": e["ints"]["z"]}
+                "kind": ents[d["ints"]["mat"]]["ints"]["kind"], "x": e["ints"]["x"],
+                "z": e["ints"]["z"], "yaw": e["ints"]["yaw"], "def": d["id"]}
     return out
 def drape_is(cid, v, plan="p1"):
     until(lambda: curtains(plan)[cid]["drape"] == v, "curtain %d drape %d on the "
@@ -199,7 +208,7 @@ if phase == "touch":
     want = json.load(open(state_file()))
     until(lambda: "Entered the plan p1" in log(), "the plan", 120)
     step("fp shell on", "frames 3", 'tap Button "Start editing"', secs=20)
-    cid = min(c for c in curtains() if curtains()[c]["mat"] == "Curtain red")
+    cid = min(c for c in curtains() if curtains()[c]["mat"] == "Fabric")
     step("fp_select: ", "event fp_select %d" % cid)
     m = len(log())
     cmd("frames 5", "event fp_touch_targets cur")
@@ -217,14 +226,10 @@ if phase == "touch":
     ok("touch: the State dropdown tapped to closed")
     sys.exit(0)
 
-# 1. the entries by MCP, the curtain by the UI
+# 1. the curtain by the UI in a fresh plan, the entries by MCP
 until(lambda: "Entered the plan p1" in log(), "the plan", 120)
 step("server window: closed", "wait_log_any 30000 server window: the page ntfy",
     "frames 3", "click Button \"Don't add\"", secs=40)
-edit([{"op": "create", "ent": {"id": -1, "type": "palette", "strs": {"name":
-    "Curtain red"}, "ints": {"kind": 8, "base": 0x9a3030}}},
-    {"op": "create", "ent": {"id": -2, "type": "palette", "strs": {"name": "Sheer"},
-    "ints": {"kind": 5, "base": 0xf4f2ea, "opacity": 350}}}])
 # The 3D view once before anything is placed: an object placed in 2D
 # through the UI before the client's first 3D view leaves that view white
 # for good (dev at ad34f139b too, a box as well)
@@ -232,20 +237,38 @@ cmd("frames 3", "event fp_elec cam3d 0 1400 -3500 0 5", "frames 10", "keypress F
 cmd("frames 3", 'click Button "Start editing"', "delay 500", "keypress O",
     "delay 300")
 step("dropdown_", 'click DropDownList "▼" 980 99', "wait_log 3000 dropdown_")
+# (40 px off square: a box's footprint would be ~250 x 40)
 cmd("frames 3", 'click Text "curtain"', "frames 3", "mouse_pos 400 450",
-    "delay 200", "mouse_down left", "delay 100", "mouse_pos 450 452", "delay 100",
-    "mouse_pos 650 452", "delay 200", "mouse_up left", "delay 800")
+    "delay 200", "mouse_down left", "delay 100", "mouse_pos 450 455", "delay 100",
+    "mouse_pos 650 490", "delay 200", "mouse_up left", "delay 800")
 cs = until(curtains, "a curtain made")
 assert len(cs) == 1, cs
 cid, c = list(cs.items())[0]
-assert c["drape"] == 0 and c["mat"] == "Curtain red" and c["fields"][2] == 150 and \
-    c["fields"][1] == 2400 and c["fields"][0] > 1000, c
+assert c["drape"] == 0 and c["mat"] == "Fabric" and c["kind"] == 8 and \
+    c["fields"][2] == 150 and c["fields"][1] == 2400 and c["fields"][0] > 1000 and \
+    c["yaw"] == 0, c
 s = until(lambda: seen().get(cid), "the curtain in the client")
 assert s["kind"] == 8 and s["lines"][0] > 2, s
-ok("the Object tool's curtain: %s, closed, of the fabric; its plan lines %s points" %
-    (c["fields"], s["lines"]))
-x, z = c["x"], c["z"]
+ok("the Object tool's curtain in a fresh plan: %s along the drag (yaw 0), closed, "
+    "of a new Fabric entry; its plan lines %s points" % (c["fields"], s["lines"]))
+x, z, w = c["x"], c["z"], c["fields"][0]
 cam = "event fp_elec cam3d %d 1400 %d 0 5" % (x, z - 3500)
+lay = json.loads(call("get_plan", {"plan": "p1", "types": ["layout"]}))["entities"][0]["id"]
+# A sheer entry, and a lamp 2.5 m behind the curtain at the walker's eye
+# (1.1 to 1.5 m up)
+r = edit([{"op": "create", "ent": {"id": -2, "type": "palette", "strs": {"name": "Sheer"},
+    "ints": {"kind": 5, "base": 0xf4f2ea, "opacity": 350}}},
+    {"op": "create", "ent": {"id": -3, "type": "palette", "strs": {"name": "Lamp"},
+    "ints": {"kind": 4, "base": 0xffffff}}},
+    {"op": "create", "ent": {"id": -4, "type": "definition", "ints": {"kind": 0,
+    "w": 400, "h": 400, "d": 400, "mat": -3}}},
+    {"op": "create", "ent": {"id": -5, "type": "instance", "ints": {"def": -4,
+    "layout": lay, "x": x, "z": z + 2500, "offset": 1100}}}])
+lamp = r["ids"]["-5"]
+def lamp_on():
+    return [e for e in json.loads(call("get_plan", {"plan": "p1", "types": ["instance"]}))[
+        "entities"] if e["id"] == lamp][0]["ints"]["on"]
+assert lamp_on() == 1
 
 # 2. its states, the shots
 def shots(name):
@@ -254,21 +277,55 @@ def shots(name):
     cmd("keypress F1", "frames 3")
     shot("plan_" + name)
 shots("closed")
-for v, name in ((1, "slid"), (2, "tied")):
-    cmd("event fp_curtain %d %d" % (cid, v))
-    drape_is(cid, v)
-    shots(name)
-ok("slid open and tied back: through the server, shot")
+mesh = {0: until(lambda: seen().get(cid), "closed")}
+# Slid open by its panel's State dropdown
+step("fp_select: ", "event fp_select %d" % cid)
+m = len(log())
+cmd("frames 5", "event fp_touch_targets cur")
+r = until(lambda: re.search(r"fp shell: touch targets \(cur\): ([^\n]*)", log()[m:]),
+    "the targets")
+# (the properties' only one, right of 700 px: the toolbar's and the
+# palette's are left)
+dd = [d for d in (tuple(int(v) for v in e) for e in re.findall(
+    r'DropDownList "[^"]*" (-?\d+) (-?\d+) (\d+) (\d+)', r.group(1))) if d[0] > 700]
+assert len(dd) == 1, r.group(1)
+dx, dy, dw, dh = dd[0]
+step("dropdown_", 'click DropDownList "*" %d %d' % (dx + dw // 2, dy + dh // 2),
+    "wait_log 3000 dropdown_")
+cmd("frames 5", 'click Text "slid open"')
+drape_is(cid, 1)
+mesh[1] = seen()[cid]
+shots("slid")
+cmd("event fp_curtain %d 2" % cid)
+drape_is(cid, 2)
+mesh[2] = seen()[cid]
+shots("tied")
+# (the sides' rows: closed and slid alike; tied back more above its tie)
+t0, t1, t2 = (mesh[v]["tris"] for v in (0, 1, 2))
+g0, g1, g2 = (mesh[v]["gap"] for v in (0, 1, 2))
+assert t0 > 0 and t1 > 0 and t2 > t0, mesh
+assert g0 <= 1 and abs(g1 - 0.35 * w) <= 2 and g2 <= 1, (w, mesh)
+ok("slid open by its State dropdown, tied back: through the server, shot; its "
+    "cloth %d, %d, %d triangles, its gap %d, %d, %d mm" % (t0, t1, t2, g0, g1, g2))
 cmd("keydown ctrl", "frames 2", "keypress Z", "frames 2", "keyup ctrl")
 drape_is(cid, 1)
 ok("Ctrl+Z: slid open again")
+# In 3D 3 m before it at 1.3 m up, level (60 degrees high, 800 px: 692.8 px
+# a radian): its middle is its gap, the lamp behind it; its left stack
+# 0.4 w left of its middle (its stack 0.35 to 0.5 w; the palette from 232 px)
 cmd("event fp_elec cam3d %d 1300 %d 0 0" % (x, z - 3000), "frames 5",
-    "mouse_pos 550 300", "frames 3")
+    "mouse_pos 550 400", "frames 3")
+m = step(r"fp_view \(use\): [^\n]*right click: ([^\n]*)\n", "event fp_view use")
+assert m.group(1).startswith("turn ") and m.group(1).endswith(" off"), m.group(0)
+cmd("mouse_down right", "delay 100", "mouse_up right")
+until(lambda: lamp_on() == 0, "the lamp behind turned off")
+ok("through its gap a right click: " + m.group(1))
+cmd("mouse_pos %d 400" % round(550 - 0.4 * w * 692.8 / 3000), "frames 3")
 m = step(r"fp_view \(use\): [^\n]*right click: ([^\n]*)\n", "event fp_view use")
 assert m.group(1) == "tie back curtain %d" % cid, m.group(0)
 cmd("mouse_down right", "delay 100", "mouse_up right")
 drape_is(cid, 2)
-ok("a right click on it: " + m.group(1))
+ok("a right click on its cloth: " + m.group(1))
 # Walking at it, 3 m from 1.5 m before it (100 mm a 10 px step of a middle drag)
 def walk(label):
     cmd("event fp_elec cam3d %d 1600 %d 0 0" % (x, z - 1500), "frames 3",
@@ -317,6 +374,23 @@ assert (cs[new]["drape"], cs[new]["fields"], cs[new]["mat"]) == \
 cmd("keydown ctrl", "frames 2", "keypress Z", "frames 2", "keyup ctrl")
 until(lambda: len(curtains()) == 2, "the paste undone")
 ok("Ctrl+C, Ctrl+V: the copy's fields and state the curtain's; undone")
+
+# A linked clone (its definition shared) slid open beside it tied back; the
+# shared wave changed: both take it, each keeps its state
+r = edit([{"op": "create", "ent": {"id": -1, "type": "instance", "ints": {"def":
+    c["def"], "layout": lay, "x": x - 3500, "z": z, "drape": 1, "align": 1}}}])
+clone = r["ids"]["-1"]
+edit([{"op": "set", "ent": {"id": c["def"], "ints": {"wave": 400}}}])
+def linked():
+    q = seen()
+    return clone in q and q[cid]["fields"][3] == q[clone]["fields"][3] == 400 and q
+q = until(linked, "the clone and the wave in the client")
+assert (q[cid]["shown"], q[clone]["shown"]) == (2, 1) and q[clone]["gap"] > 100 and \
+    q[cid]["gap"] <= 1 and q[cid]["fields"] == q[clone]["fields"], q
+cs = curtains()
+assert (cs[cid]["drape"], cs[clone]["drape"]) == (2, 1), cs
+ok("a linked clone: the wave shared (%s), the states each's (tied back, slid open)" %
+    (q[cid]["fields"],))
 
 # 4. exported, imported as p2
 want = sorted((c["drape"], c["fields"], c["mat"]) for c in curtains().values())

@@ -638,6 +638,10 @@ local function draw_overlay()
 		local ax, az = pz(E.world_xy(S.press.mx, S.press.my))
 		local bx, bz = pz(E.world_xy(S.mx, S.my))
 		outline({{ax, az}, {bx, az}, {bx, bz}, {ax, bz}}, accent)
+	elseif d and d.kind == "footprint" and S.shape == "curtain" then
+		-- [FP_CURTAIN] its rail
+		line(d.x0, d.z0, d.x1, d.z1, accent)
+		world_label(d.x1, 0, d.z1, mm_text(geom.len(d.x1 - d.x0, d.z1 - d.z0)))
 	elseif d and d.kind == "footprint" then
 		outline({{d.x0, d.z0}, {d.x1, d.z0}, {d.x1, d.z1}, {d.x0, d.z1}},
 				accent)

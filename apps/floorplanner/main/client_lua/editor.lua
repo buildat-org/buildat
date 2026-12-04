@@ -1824,8 +1824,10 @@ do
 	end
 
 	-- A box drawn: a definition of that size and an instance of it. Stairs
-	-- the same, given their depth or taking it from their steps (d nil).
-	add_box = function(x, z, w, d)
+	-- the same, given their depth or taking it from their steps (d nil). A
+	-- curtain w wide along its rail at yaw (millidegrees), its depth the
+	-- panel's (d unused).
+	add_box = function(x, z, w, d, yaw)
 		local def = doc.placeholder()
 		local inst = doc.placeholder()
 		local ints = {kind = KIND.box, w = w, h = S.box.h, d = d,
@@ -1837,28 +1839,33 @@ do
 			ints.kind, ints.h, ints.steps = KIND.stairs, h, n
 			ints.d = d or n * st.tread
 		end
-		local lists, yaw = nil, 0
+		local lists, ops = nil, {}
 		local align, offset = S.box.align, S.box.offset
 		if S.shape == "curtain" then
-			-- [FP_CURTAIN] Across the footprint's longer side, as deep as
-			-- its shorter one or, a line drawn, as the panel's; of the
-			-- picked entry when it is a fabric or a glass one, else the
-			-- palette's first fabric
+			-- [FP_CURTAIN] Of the picked entry when it is a fabric or a
+			-- glass one, else the palette's first fabric, else a new
+			-- "Fabric" entry (as a lamp's "Lamp")
 			local c = S.curtain
-			if d > w then
-				w, d, yaw = d, w, 90000
-			end
 			local mat = doc.ents[ints.mat] and doc.ents[ints.mat].ints.kind
 			if mat ~= 8 and mat ~= 5 then
+				ints.mat = nil
 				for _, p in ipairs(of_type("palette")) do
 					if p.ints.kind == 8 then
 						ints.mat = p.id
 						break
 					end
 				end
+				if not ints.mat then
+					ints.mat = doc.placeholder()
+					local k = KIND_DEFAULTS[8]
+					ops[1] = {op = "create", ent = {id = ints.mat, type = "palette",
+							ints = {kind = 8, base = k.base, color2 = k.color2,
+							scale = k.scale, roughness = k.roughness,
+							specular = k.specular}, strs = {name = "Fabric"}}}
+				end
 			end
 			ints.kind, ints.w, ints.h = KIND.curtain, math.floor(w + 0.5), c.h
-			ints.d = d >= 20 and math.floor(d + 0.5) or c.d
+			ints.d = c.d
 			align, offset = c.align, c.offset
 		end
 		if S.shape == "profile" then
@@ -1868,7 +1875,6 @@ do
 			ints.kind = KIND.profile
 			lists = {pts = {-a, 0, b, 0, b, S.box.h, -a, S.box.h}}
 		end
-		local ops = {}
 		if S.shape == "lamp" then
 			M.plafond_ops(ops, x, z)
 			send(ops, select_placed(ops[#ops].ent.id, "instance"))
@@ -1878,7 +1884,7 @@ do
 				ints = ints, lists = lists}}
 		ops[#ops + 1] = {op = "create", ent = {id = inst, type = "instance",
 				ints = {def = def, x = math.floor(x + 0.5),
-				z = math.floor(z + 0.5), yaw = yaw, align = align,
+				z = math.floor(z + 0.5), yaw = yaw or 0, align = align,
 				offset = offset}}}
 		send(ops, select_placed(inst, "instance"))
 	end
@@ -3622,6 +3628,7 @@ local function build_props()
 			int_field(i.def, "Open stack mm", "stack", p.stack)
 			int_field(i.def, "Tie height mm", "tie", p.tie)
 			panel.label(props, "(0: 15 % of the width a side, a third up)")
+			panel.label(props, "Material: a Fabric entry, or a Glass one for a sheer")
 		end
 		if p.kind == KIND.stairs then
 			-- The riser sets the steps, the height staying; the tread sets
@@ -5094,7 +5101,14 @@ do
 			return
 		end
 		if d.kind == "footprint" then
-			local x, z = snapped_point(nil)
+			-- [FP_CURTAIN] A curtain's is its rail, snapped as a wall
+			-- being drawn is; under a grid step it stays a click
+			local curtain = S.shape == "curtain"
+			local x, z = snapped_point(curtain and {x = d.x0, z = d.z0} or nil)
+			local cx, cz = cursor_floor()
+			if curtain and cx and geom.len(cx - d.x0, cz - d.z0) < grid_step() then
+				x, z = d.x0, d.z0
+			end
 			if x then
 				d.x1, d.z1 = x, z
 			end
@@ -5284,9 +5298,16 @@ do
 			E.elec_drag_end(d)
 		elseif d.kind == "footprint" then
 			local w, dd = math.abs(d.x1 - d.x0), math.abs(d.z1 - d.z0)
-			-- (a curtain from a line too)
-			if (w >= 1 and dd >= 1 or S.shape == "curtain" and w + dd >= 1) and
-					doc.can("edit") then
+			if not doc.can("edit") then
+			elseif S.shape == "curtain" then
+				-- [FP_CURTAIN] Along the rail, or a click's (local x is
+				-- (cos yaw, -sin yaw) in the plan, geom.rot)
+				local l = geom.len(d.x1 - d.x0, d.z1 - d.z0)
+				local yaw = math.floor(-math.deg(math.atan2(d.z1 - d.z0,
+						d.x1 - d.x0)) * 1000 + 0.5) % 360000
+				add_box((d.x0 + d.x1) / 2, (d.z0 + d.z1) / 2,
+						l >= 1 and l or S.curtain.w, nil, l >= 1 and yaw or 0)
+			elseif w >= 1 and dd >= 1 then
 				add_box((d.x0 + d.x1) / 2, (d.z0 + d.z1) / 2, w, dd)
 			end
 		elseif d.kind == "node" then
@@ -8453,13 +8474,16 @@ function M.start(d)
 		for _, e in ipairs(of_type("instance")) do
 			local p = doc.ents[e.ints.def].ints
 			local it = E.inst_data[e.id]
-			if p.kind == KIND.curtain and it then
+			-- (a hosted one, its definition made a curtain after, has no
+			-- cloth)
+			if p.kind == KIND.curtain and it and it.lines then
 				local m = doc.ents[p.mat]
 				log:info(string.format("fp_curtain: %d drape %d shown %d; w %d h %d "
 						.. "d %d wave %d stack %d tie %d; mat %d kind %d; yaw %d; "
-						.. "lines %d %d", e.id, e.ints.drape, M.drape_of(e.id), p.w,
-						p.h, p.d, p.wave, p.stack, p.tie, p.mat, m and m.ints.kind or -1,
-						e.ints.yaw, #it.lines[1], #it.lines[2]))
+						.. "lines %d %d; tris %d gap %d", e.id, e.ints.drape,
+						M.drape_of(e.id), p.w, p.h, p.d, p.wave, p.stack, p.tie, p.mat,
+						m and m.ints.kind or -1, e.ints.yaw, #it.lines[1], #it.lines[2],
+						it.tris or -1, it.gap or -1))
 			end
 		end
 		log:info("fp_curtain: end")
