@@ -572,6 +572,38 @@ buildat.sub_packet("fp:images", function(data)
 	end
 end)
 
+-- [FP_IMAGE_MATERIAL] The plan's image materials' pictures, file -> bytes,
+-- as the server sends them at the join and after each upload (the editor
+-- decodes each once, editor.lua's image_materials), and an upload's:
+-- doc.upload_image(bytes, done), done(error, file, w, h, avg), answered in
+-- order
+doc.image_bytes = {}
+local image_uploads = {}
+buildat.sub_packet("fp:image_data", function(data)
+	local r = cereal.binary_input(data, {"object", {"file", "string"},
+			{"data", "string"}})
+	doc.image_bytes[r.file] = r.data
+	if doc.image_in then
+		doc.image_in(r.file)
+	end
+end)
+function doc.upload_image(bytes, done)
+	image_uploads[#image_uploads + 1] = done
+	buildat.send_packet("fp:image", bytes)
+end
+buildat.sub_packet("fp:image_result", function(data)
+	local r = cereal.binary_input(data, {"object", {"error", "string"},
+			{"file", "string"}, {"w", "int32_t"}, {"h", "int32_t"},
+			{"avg", "int32_t"}})
+	local done = table.remove(image_uploads, 1)
+	if r.error ~= "" then
+		doc.notice("Image refused: " .. r.error, "error")
+	end
+	if done then
+		done(r.error, r.file, r.w, r.h, r.avg)
+	end
+end)
+
 -- The admin's menus and the password change ([FP_ACCESS] 4): the
 -- accounts, the open invites and the access settings, which the server
 -- sends an admin at the join and after every change; what a request came to
@@ -1827,6 +1859,7 @@ end)
 
 buildat.sub_packet("fp:entered", function(data)
 	importing = nil
+	doc.image_bytes = {}
 	doc.plan_name = cereal.binary_input(data, TEXT).text
 	doc.in_plan = true
 	doc.view_restored = false

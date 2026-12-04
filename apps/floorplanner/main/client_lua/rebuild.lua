@@ -214,14 +214,29 @@ local FACES = {
 -- the web, user 2026-09-30)
 -- simplified: a quad per exposed face; the upgrade is a greedy mesher,
 -- which the same call can do inside
+-- [FP_IMAGE_MATERIAL] An image entry's cells are a child node of their own
+-- under its material (M.image_rows).
+-- simplified: each part's faces are by its own cells only, so a face
+-- between an image cell and another is drawn twice, inside the solid; the
+-- upgrade is set_cell_geometry taking a material a row
 local function voxel_geometry(node, def, sz, tint, occ)
-	local cells = {}
+	local parts = {[lit_material] = {}}
 	for key, mat in pairs(E.doc.voxels[def] or {}) do
+		local r = row(mat)
+		local m = M.image_rows[r] or lit_material
+		local cells = parts[m] or {}
+		parts[m] = cells
 		cells[#cells + 1] = key
-		cells[#cells + 1] = row(mat)
+		cells[#cells + 1] = r
 	end
 	local c = tint or WHITE
-	buildat.set_cell_geometry(node, cells, W(sz), c.r, c.g, c.b, c.a, occ or 0)
+	for m, cells in pairs(parts) do
+		local n = m == lit_material and node or node:CreateChild("image")
+		buildat.set_cell_geometry(n, cells, W(sz), c.r, c.g, c.b, c.a, occ or 0)
+		local g = n:GetComponent("CustomGeometry")
+		g:SetMaterial(0, m)
+		g.castShadows = true
+	end
 end
 
 local function update_voxel_meshes(seen)
@@ -236,7 +251,7 @@ local function update_voxel_meshes(seen)
 			local occ = (S.alone and S.alone.id == id) and 0 or M.inst_occlusion(it)
 			local key = (E.doc.voxel_version[def] or 0) .. ":" .. E.palette_gen ..
 					":" .. it.size .. ":" .. def .. ":" .. e.align .. ":" ..
-					tostring(on) .. ":" .. occ
+					tostring(on) .. ":" .. occ .. ":" .. M.image_key
 			local m = voxel_meshes[id]
 			if not m or m.key ~= key then
 				if m then
@@ -245,9 +260,6 @@ local function update_voxel_meshes(seen)
 				local parent = e.align == 1 and P.overhead or P.walls
 				local node = parent:CreateChild("voxels")
 				voxel_geometry(node, def, it.size, not on and UNLIT or nil, occ)
-				local g = node:GetComponent("CustomGeometry")
-				g:SetMaterial(0, lit_material)
-				g.castShadows = true
 				m = {node = node, key = key}
 				voxel_meshes[id] = m
 			end
@@ -1119,7 +1131,7 @@ function M.room_bounce(tx, h, tz, light)
 	-- ([CHECK_TIMING_LIMITS]); a later bounce sets it again
 	if not texture:SetData(image) then return end
 	texture.filterMode = magic.FILTER_NEAREST
-	for _, m in ipairs({lit_material, glass_material}) do
+	for _, m in ipairs(M.palette_mats()) do
 		m:SetTexture(magic.TU_SPECULAR, texture)
 	end
 	M.cpu_cubes(tx, h, tz, light)
@@ -1413,7 +1425,7 @@ local function probes_init()
 			"the rooms' grid in the cache")
 	local _, gvp, gsurface = view(grid, "main/fp_grid.xml", 90)
 	p.grid, p.grid_vp, p.grid_surface = grid, gvp, gsurface
-	for _, m in ipairs({lit_material, glass_material}) do
+	for _, m in ipairs(M.palette_mats()) do
 		m:SetTexture(magic.TU_NORMAL, atlas)
 		m:SetTexture(magic.TU_EMISSIVE, grid)
 	end
@@ -1430,7 +1442,7 @@ function M.probes_tick()
 	if mode ~= M.cube_mode then
 		M.cube_mode = mode
 		local p = mode > 0 and probes_init()
-		for _, m in ipairs({lit_material, glass_material}) do
+		for _, m in ipairs(M.palette_mats()) do
 			m:SetShaderParameter("RoomCubes", mode)
 		end
 		if p then
@@ -1579,10 +1591,36 @@ local function build_layout(seen_voxels, wells)
 			end
 		end
 		M.lap_tris = M.lap_tris + #list / 36
-		buildat.set_triangle_geometry(g.node, list)
+		-- [FP_IMAGE_MATERIAL] An image entry's triangles a geometry of their
+		-- own under its material (M.image_rows, by the palette row each
+		-- vertex carries)
+		local lists, mats = {list}, {material}
+		if material == lit_material and next(M.image_rows) then
+			local rest, of = {}, {}
+			for k = 0, #list - 36, 36 do
+				local m = M.image_rows[list[k + 11]]
+				local out = rest
+				if m then
+					out = of[m]
+					if not out then
+						out = {}
+						of[m] = out
+						lists[#lists + 1], mats[#mats + 1] = out, m
+					end
+				end
+				local n = #out
+				for i = 1, 36 do
+					out[n + i] = list[k + i]
+				end
+			end
+			lists[1] = rest
+		end
+		buildat.set_triangle_geometry(g.node, #lists > 1 and lists or list)
 		TRI_LISTS[g] = nil
 		local cg = g.node:GetComponent("CustomGeometry")
-		cg:SetMaterial(0, material)
+		for i, m in ipairs(mats) do
+			cg:SetMaterial(i - 1, m)
+		end
 		-- Everything in the sun's way casts its shadow but the glass, which
 		-- is how daylight comes in ([FP_DAYLIGHT])
 		cg.castShadows = material ~= glass_material
@@ -1895,6 +1933,7 @@ rebuild = function()
 	M.lap_t, M.laps, M.lap_tris = buildat.get_time_us(), {}, 0
 	local t0 = M.lap_t
 	palette_texture()
+	M.image_materials()
 	M.build_ground()
 	M.lap("ground")
 	for _, n in ipairs(E.built) do
@@ -2206,7 +2245,7 @@ function M.apply_daylight()
 	if pbr and M.probe_what then
 		log:info("fp daylight: computed in " .. S.view)
 	end
-	for _, m in ipairs({lit_material, glass_material}) do
+	for _, m in ipairs(M.palette_mats()) do
 		m:SetShaderParameter("Pbr", pbr and 1 or 0)
 	end
 	if not pbr then
@@ -2251,7 +2290,7 @@ function M.apply_daylight()
 		M.sky.treeline = st.treeline
 		M.sky.cube:update()
 	end
-	for _, m in ipairs({lit_material, glass_material}) do
+	for _, m in ipairs(M.palette_mats()) do
 		m:SetShaderParameter("SunToward", magic.Vector3(tx, h, tz))
 	end
 end

@@ -9,6 +9,7 @@
 		{"module": "client_data"},
 		{"module": "storage"},
 		{"module": "accounts"},
+		{"module": "main_context"},
 		{"module": "starport_announce"}
 	]
 }
