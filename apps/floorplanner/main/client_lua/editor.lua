@@ -52,11 +52,11 @@ local JUSTIFY_CHOICES = {{"centered", 0}, {"left", 1}, {"right", 2},
 -- What a definition is, as main.cpp's DefKind
 -- (5 was the Switch, retired: switch boxes, [FP_LIGHTS_ELEC])
 local KIND = {box = 0, voxel = 1, opening = 2, door = 3, window = 4,
-	stairs = 6, profile = 7}
+	stairs = 6, profile = 7, curtain = 8}
 -- A door's or a window's parts, by the field each keeps its material in
 local DOOR_PARTS = {mat = true, mat_leaf = true, mat_glass = true}
 local KIND_NAMES = {[0] = "Box", [2] = "Opening", [3] = "Door",
-	[4] = "Window", [6] = "Stairs", [7] = "Profile"}
+	[4] = "Window", [6] = "Stairs", [7] = "Profile", [8] = "Curtain"}
 -- A new opening, door and window
 local HOSTED = {
 	[2] = {w = 900, h = 2100, sill = 0},
@@ -102,6 +102,8 @@ local S = {
 	-- plan's floor to floor) in risers of about this much, each this deep
 	shape = "box",
 	stairs = {w = 1000, h = 0, riser = 200, tread = 250},
+	-- and curtains ([FP_CURTAIN]): hung from the ceiling, by default
+	curtain = {w = 2000, h = 2400, d = 150, align = 1, offset = 0},
 	hosted = 3,     -- what the wall items tool puts in a wall
 	voxel_size = 150, -- a new voxel volume's, mm (user, 2026-10-01: was 50)
 	-- Doors and windows a viewer has opened, and lamps they have switched,
@@ -109,6 +111,7 @@ local S = {
 	local_open = {},
 	local_on = {},
 	local_blinds = {},
+	local_drape = {}, -- and curtains drawn ([FP_CURTAIN])
 	-- Viewing's own View options (settings())
 	view_set = {},
 	linking = nil,  -- the ceiling box whose lamps clicks add and remove
@@ -1834,7 +1837,30 @@ do
 			ints.kind, ints.h, ints.steps = KIND.stairs, h, n
 			ints.d = d or n * st.tread
 		end
-		local lists
+		local lists, yaw = nil, 0
+		local align, offset = S.box.align, S.box.offset
+		if S.shape == "curtain" then
+			-- [FP_CURTAIN] Across the footprint's longer side, as deep as
+			-- its shorter one or, a line drawn, as the panel's; of the
+			-- picked entry when it is a fabric or a glass one, else the
+			-- palette's first fabric
+			local c = S.curtain
+			if d > w then
+				w, d, yaw = d, w, 90000
+			end
+			local mat = doc.ents[ints.mat] and doc.ents[ints.mat].ints.kind
+			if mat ~= 8 and mat ~= 5 then
+				for _, p in ipairs(of_type("palette")) do
+					if p.ints.kind == 8 then
+						ints.mat = p.id
+						break
+					end
+				end
+			end
+			ints.kind, ints.w, ints.h = KIND.curtain, math.floor(w + 0.5), c.h
+			ints.d = d >= 20 and math.floor(d + 0.5) or c.d
+			align, offset = c.align, c.offset
+		end
 		if S.shape == "profile" then
 			-- [FP_PROFILE] A new one is a rectangle standing on its origin
 			local a = math.floor(w / 2 + 0.5)
@@ -1843,7 +1869,6 @@ do
 			lists = {pts = {-a, 0, b, 0, b, S.box.h, -a, S.box.h}}
 		end
 		local ops = {}
-		local align, offset = S.box.align, S.box.offset
 		if S.shape == "lamp" then
 			M.plafond_ops(ops, x, z)
 			send(ops, select_placed(ops[#ops].ent.id, "instance"))
@@ -1853,7 +1878,8 @@ do
 				ints = ints, lists = lists}}
 		ops[#ops + 1] = {op = "create", ent = {id = inst, type = "instance",
 				ints = {def = def, x = math.floor(x + 0.5),
-				z = math.floor(z + 0.5), align = align, offset = offset}}}
+				z = math.floor(z + 0.5), yaw = yaw, align = align,
+				offset = offset}}}
 		send(ops, select_placed(inst, "instance"))
 	end
 
@@ -3586,6 +3612,17 @@ local function build_props()
 			int_field(i.def, "Height mm", "h", p.h)
 		end
 		int_field(i.def, "Depth mm", "d", p.d)
+		if p.kind == KIND.curtain then
+			-- [FP_CURTAIN] How it hangs, everybody's as a door's open is
+			panel.dropdown(props, "State", M.DRAPES, M.drape_of(sel.id),
+					function(v)
+				M.set_drape(sel.id, v)
+			end)
+			int_field(i.def, "Wave mm", "wave", p.wave)
+			int_field(i.def, "Open stack mm", "stack", p.stack)
+			int_field(i.def, "Tie height mm", "tie", p.tie)
+			panel.label(props, "(0: 15 % of the width a side, a third up)")
+		end
 		if p.kind == KIND.stairs then
 			-- The riser sets the steps, the height staying; the tread sets
 			-- the depth
@@ -3818,16 +3855,20 @@ local function build_props()
 	elseif S.tool == "box" then
 		local stairs = S.shape == "stairs"
 		panel.dropdown(props, "Shape", {{"box", "box"}, {"stairs", "stairs"},
-				{"plafond lamp", "lamp"}, {"profile", "profile"}}, S.shape or "box",
+				{"plafond lamp", "lamp"}, {"profile", "profile"},
+				{"curtain", "curtain"}}, S.shape or "box",
 				function(v)
 			S.shape = v
 			refresh_panels()
 		end)
 		local lamp = S.shape == "lamp"
+		local B = S.shape == "curtain" and S.curtain or S.box
 		panel.label(props, lamp and "New lamps: click where one goes; on the ceiling, lit" or
 				stairs and "New stairs: click, or drag the footprint" or
 				S.shape == "profile" and "New profiles: drag the footprint; its " ..
-				"outline then by Edit outline" or "New boxes: drag the footprint")
+				"outline then by Edit outline" or S.shape == "curtain" and
+				"New curtains: click, or drag along the rail" or
+				"New boxes: drag the footprint")
 		if lamp then
 		elseif stairs then
 			local st = S.stairs
@@ -3847,14 +3888,14 @@ local function build_props()
 		for _, f in ipairs(lamp and {} or stairs and {{"Offset mm", "offset"}} or
 				{{"Width mm", "w"}, {"Height mm", "h"}, {"Depth mm", "d"},
 				{"Offset mm", "offset"}}) do
-			panel.field(props, f[1], S.box[f[2]], function(t)
+			panel.field(props, f[1], B[f[2]], function(t)
 				local v = num(t)
-				if v and (v > 0 or f[2] == "offset") then S.box[f[2]] = v end
+				if v and (v > 0 or f[2] == "offset") then B[f[2]] = v end
 			end)
 		end
 		if not lamp then
-			panel.check(props, "From the ceiling down", S.box.align == 1, function()
-				S.box.align = 1 - S.box.align
+			panel.check(props, "From the ceiling down", B.align == 1, function()
+				B.align = 1 - B.align
 				refresh_panels()
 			end)
 		end
@@ -5243,7 +5284,9 @@ do
 			E.elec_drag_end(d)
 		elseif d.kind == "footprint" then
 			local w, dd = math.abs(d.x1 - d.x0), math.abs(d.z1 - d.z0)
-			if w >= 1 and dd >= 1 and doc.can("edit") then
+			-- (a curtain from a line too)
+			if (w >= 1 and dd >= 1 or S.shape == "curtain" and w + dd >= 1) and
+					doc.can("edit") then
 				add_box((d.x0 + d.x1) / 2, (d.z0 + d.z1) / 2, w, dd)
 			end
 		elseif d.kind == "node" then
@@ -5451,6 +5494,8 @@ do
 					add_box(x, z, S.stairs.w, nil)
 				elseif S.shape == "lamp" then
 					add_box(x, z, 250, 250)
+				elseif S.shape == "curtain" then
+					add_box(x, z, S.curtain.w, S.curtain.d)
 				else
 					add_box(x, z, S.box.w, S.box.d)
 				end
@@ -6338,7 +6383,7 @@ do
 			return nil
 		end
 		local kind = doc.ents[e.ints.def].ints.kind
-		if kind == KIND.door or kind == KIND.window then
+		if kind == KIND.door or kind == KIND.window or kind == KIND.curtain then
 			return s.id, kind
 		end
 		-- A lamp on its own (user: as a door or a switch)
@@ -6368,6 +6413,8 @@ do
 			M.flip_lamps({id})
 		elseif kind == KIND.window then
 			M.toggle_blinds(id)
+		elseif kind == KIND.curtain then
+			M.set_drape(id, (M.drape_of(id) + 1) % 3)
 		else
 			M.toggle_open(id)
 		end
@@ -6400,6 +6447,20 @@ do
 			send({{op = "set", ent = {id = id, ints = {blinds = down}}}})
 		else
 			S.local_blinds[id] = down
+			S.dirty = true
+		end
+	end
+
+	-- [FP_CURTAIN] A curtain's state, by the panel or the use key
+	-- (closed, slid open, tied back, round): the plan's for an editor, the
+	-- viewer's own otherwise
+	M.DRAPES = {{"closed", 0}, {"slid open", 1}, {"tied back", 2}}
+	function M.set_drape(id, v)
+		if doc.can("edit") then
+			S.local_drape[id] = nil
+			send({{op = "set", ent = {id = id, ints = {drape = v}}}})
+		else
+			S.local_drape[id] = v
 			S.dirty = true
 		end
 	end
@@ -7091,6 +7152,9 @@ do
 		elseif kind == KIND.window then
 			return (M.blinds_amount(id) > 0 and "raise " or "lower ") ..
 					name_of(id) .. "'s blind"
+		elseif kind == KIND.curtain then
+			return ({"slide open ", "tie back ", "close "})[M.drape_of(id) + 1] ..
+					name_of(id)
 		end
 		return (open_amount(id) > 0 and "close " or "open ") .. name_of(id)
 	end
@@ -7098,8 +7162,8 @@ do
 		-- simplified: a switch box's ("gang<n>") outlines nothing, being no
 		-- instance; the guide's text names it and the gang. The upgrade: an
 		-- ebox kind in the highlights, from box_solid
-		return {kind = type(kind) == "string" and "instance" or
-				"leaves", id = id, col = RIGHT}
+		return {kind = (type(kind) == "string" or kind == KIND.curtain) and
+				"instance" or "leaves", id = id, col = RIGHT}
 	end
 
 	local function mat_text(m)
@@ -7257,6 +7321,8 @@ do
 						S.shape == "stairs" and "put stairs here, " ..
 						S.stairs.w .. " mm wide, of " .. mat_text(cur) ..
 						"; drag: draw their footprint" or
+						S.shape == "curtain" and "put a curtain here, " ..
+						S.curtain.w .. " mm wide; drag: along its rail" or
 						"put a " .. (S.shape == "profile" and "profile" or "box") ..
 						" here, " .. S.box.w .. " x " .. S.box.d ..
 						" mm, of " .. mat_text(cur) .. "; drag: draw its footprint"
@@ -8375,6 +8441,28 @@ function M.start(d)
 		local uid, ukind = M.use_pointed()
 		log:info("fp_view (" .. d:GetString("Param") .. "): " .. M.view_text() ..
 				(uid and "; right click: " .. M.use_text(uid, ukind) or ""))
+	end)
+	-- [FP_CURTAIN] For a check: "event fp_curtain", each curtain's state
+	-- (the plan's and as shown), fields and plan lines' points; "event
+	-- fp_curtain <id> <state>" sets one's as its panel does
+	magic.SubscribeToEvent("command_seq:fp_curtain", function(_, d)
+		local id, v = d:GetString("Param"):match("^(%d+) (%d)$")
+		if id then
+			M.set_drape(tonumber(id), tonumber(v))
+		end
+		for _, e in ipairs(of_type("instance")) do
+			local p = doc.ents[e.ints.def].ints
+			local it = E.inst_data[e.id]
+			if p.kind == KIND.curtain and it then
+				local m = doc.ents[p.mat]
+				log:info(string.format("fp_curtain: %d drape %d shown %d; w %d h %d "
+						.. "d %d wave %d stack %d tie %d; mat %d kind %d; yaw %d; "
+						.. "lines %d %d", e.id, e.ints.drape, M.drape_of(e.id), p.w,
+						p.h, p.d, p.wave, p.stack, p.tie, p.mat, m and m.ints.kind or -1,
+						e.ints.yaw, #it.lines[1], #it.lines[2]))
+			end
+		end
+		log:info("fp_curtain: end")
 	end)
 	magic.SubscribeToEvent("command_seq:fp_where", function()
 		local e = doc.ents[probe_id() or 0]

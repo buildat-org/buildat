@@ -273,14 +273,23 @@ local function draw_overlay()
 					plan_symbol(id, it, ln)
 				elseif no_objects then
 					-- (hidden)
-				elseif it.y0 >= cut then
-					dashed(it.plan or it.foot, ol, ln)
 				else
-					-- (a profile lying flat its outline, [FP_PROFILE])
-					local f = it.plan or it.foot
-					for i = 1, #f do
-						local p, q = f[i], f[i % #f + 1]
-						ln(p[1], p[2], q[1], q[2], ol)
+					-- (a profile lying flat its outline, [FP_PROFILE]; a
+					-- curtain its cloth's lines, [FP_CURTAIN])
+					for _, f in ipairs(it.lines or {it.plan or it.foot}) do
+						if it.lines then
+							-- (open, every other segment above the cut)
+							for i = 1, #f - 1, it.y0 >= cut and 2 or 1 do
+								ln(f[i][1], f[i][2], f[i + 1][1], f[i + 1][2], ol)
+							end
+						elseif it.y0 >= cut then
+							dashed(f, ol, ln)
+						else
+							for i = 1, #f do
+								local p, q = f[i], f[i % #f + 1]
+								ln(p[1], p[2], q[1], q[2], ol)
+							end
+						end
 					end
 				end
 			end

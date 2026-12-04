@@ -141,6 +141,23 @@ local function build_inst_data()
 					roll = roll, ex = ex, ey = ey, ez = ez,
 					-- The box's own half sizes, before its rotation
 					hx = p.w / 2, hy = p.h / 2, hz = p.d / 2}
+			if p.kind == KIND.curtain then
+				-- [FP_CURTAIN] Its cloth, and its lines in the plan: a half
+				-- each, cut at the plan's cut height (its nearest row above
+				-- or below it)
+				local c = geom.curtain(p, M.drape_of(e.id))
+				local cy = math.max(0, math.min(c.h, settings().cut - y + c.h / 2))
+				it.curtain, it.lines = c, {}
+				for _, side in ipairs({-1, 1}) do
+					local l = {}
+					for k, q in ipairs(geom.curtain_line(c, cy, side)) do
+						local px, _, pz = geom.rot(q[1], cy - c.h / 2, q[2], pitch,
+								it.yaw, roll)
+						l[k] = {x + px, z + pz}
+					end
+					it.lines[#it.lines + 1] = l
+				end
+			end
 		end
 		if it then
 			it.hx = it.hx or it.ex / 2
@@ -265,6 +282,11 @@ end
 -- How far down a window's blind is, in thousandths: a viewer's own wins
 function M.blinds_amount(id)
 	return S.local_blinds[id] or E.doc.ents[id].ints.blinds or 0
+end
+-- [FP_CURTAIN] How a curtain hangs: 0 closed, 1 slid open, 2 tied back;
+-- a viewer's own wins
+function M.drape_of(id)
+	return S.local_drape[id] or E.doc.ents[id].ints.drape or 0
 end
 -- What a blind lets through, down that far: an almost shut venetian
 -- blind's tenth or so where it is down
@@ -1519,6 +1541,40 @@ function M.own_node(node)
 		E.inst_nodes[id] = l
 	end
 end
+-- [FP_CURTAIN] A curtain's cloth (geom.curtain) about its middle, both
+-- sides of it: a quad between each two rows' neighbouring points
+-- simplified: a flat normal a quad
+function M.curtain_mesh(g, c, col, tint)
+	local ys = geom.curtain_heights(c)
+	local function v(p, y)
+		return V3(W(p[1]), W(y - c.h / 2), W(p[2]))
+	end
+	for _, side in ipairs({-1, 1}) do
+		local low = geom.curtain_line(c, ys[1], side)
+		for r = 2, #ys do
+			local high = geom.curtain_line(c, ys[r], side)
+			for j = 1, c.cols do
+				local a, b = v(low[j], ys[r - 1]), v(low[j + 1], ys[r - 1])
+				local d, e = v(high[j + 1], ys[r]), v(high[j], ys[r])
+				-- across (a to d) by up (a to e and b to d)
+				local ux, uz = d.x - a.x + b.x - e.x, d.z - a.z + b.z - e.z
+				local vx, vy, vz = e.x - a.x + d.x - b.x, e.y - a.y + d.y - b.y,
+						e.z - a.z + d.z - b.z
+				local nx, ny, nz = -uz * vy, uz * vx - ux * vz, ux * vy
+				local l = math.sqrt(nx * nx + ny * ny + nz * nz)
+				if l > 0 then
+					for _, s in ipairs({1, -1}) do
+						local n = V3(s * nx / l, s * ny / l, s * nz / l)
+						tri(g, a, b, d, n, col, tint)
+						tri(g, a, d, e, n, col, tint)
+					end
+				end
+			end
+			low = high
+		end
+	end
+end
+
 local function build_layout(seen_voxels, wells)
 	E.solids = {}
 	E.wall_data = {}
@@ -1758,7 +1814,7 @@ local function build_layout(seen_voxels, wells)
 		local def = E.doc.ents[it.def].ints
 		local e = E.doc.ents[id].ints
 		M.geo_owner = (def.kind == KIND.box or def.kind == KIND.stairs or
-				def.kind == KIND.profile) and id or nil
+				def.kind == KIND.profile or def.kind == KIND.curtain) and id or nil
 		local occ, a, b = M.inst_occlusion(it)
 		M.tri_occ = occ
 		-- A door's or a window's faces each their own room (commit):
@@ -1838,6 +1894,37 @@ local function build_layout(seen_voxels, wells)
 					rgb_color(rgb, 0.9))
 			for _, sd in ipairs(E.profile_solids(it, pts, def.d, it.def)) do
 				E.solids[#E.solids + 1] = sd
+			end
+		elseif def.kind == KIND.curtain then
+			-- [FP_CURTAIN] Its cloth about its middle, a glass entry's
+			-- see-through; drawn in the plan as its line (it.lines), no cap
+			local g, node = geometry(e.align == 1 and P.overhead or P.walls)
+			node.position = magic.Vector3(W(it.x), W(it.y), W(it.z))
+			node.rotation = magic.Quaternion(it.pitch, it.yaw, it.roll)
+			local c = it.curtain
+			M.curtain_mesh(g, c, row(def.mat), M.tech_tint())
+			local m = E.doc.ents[def.mat]
+			commit(g, m and m.ints.kind == 5 and glass_material or lit_material)
+			-- **Closed it is in the way, as a wall it stands in for; open,
+			-- its stacks are**
+			-- simplified: a tied-back one's drape over the way through is
+			-- walked under
+			if c.drape == 0 then
+				E.solids[#E.solids + 1] = {pts = it.foot, y0 = it.y0, y1 = it.y1}
+			else
+				for _, side in ipairs({-1, 1}) do
+					local pts = {}
+					for k, q in ipairs({{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}) do
+						local px, _, pz = geom.rot(side * (c.w - c.stack) / 2 +
+								q[1] * c.stack / 2, 0, q[2] * c.d / 2, it.pitch,
+								it.yaw, it.roll)
+						pts[k] = {it.x + px, it.z + pz}
+					end
+					if not geom.is_ccw(pts) then
+						pts = {pts[4], pts[3], pts[2], pts[1]}
+					end
+					E.solids[#E.solids + 1] = {pts = pts, y0 = it.y0, y1 = it.y1}
+				end
 			end
 		end
 	end
@@ -2054,7 +2141,7 @@ function M.drag_is_light(d)
 		local it = E.inst_data[id]
 		local kind = it and E.doc.ents[it.def].ints.kind
 		if not it or not (it.hosted or kind == KIND.box or kind == KIND.stairs or
-				kind == KIND.voxel or kind == KIND.profile) then
+				kind == KIND.voxel or kind == KIND.profile or kind == KIND.curtain) then
 			return false
 		end
 		hosted = hosted or it.hosted

@@ -477,6 +477,62 @@ function M.stair_steps(w, h, d, n)
 	return out
 end
 
+-- [FP_CURTAIN] **A curtain's cloth**, from its definition's fields and its
+-- drape (0 closed, 1 slid open, 2 tied back), in its own frame: x across
+-- -w/2..w/2, y up from its bottom 0..h, z its depth. Each half is a wave
+-- along the cloth from its side, d/2 either way, so it stays in its box.
+-- simplified: at most CURTAIN_COLS points a half (8 a wave), and 8 rows
+-- over a tied-back curtain's drape; the upgrade is more where it is seen
+-- from near
+M.CURTAIN_COLS = 128
+function M.curtain(ints, drape)
+	local w, h = ints.w, ints.h
+	return {w = w, h = h, d = ints.d, wave = ints.wave, drape = drape,
+		-- each side's width open, and the tie's height
+		stack = math.min(ints.stack > 0 and ints.stack or 0.15 * w, w / 2),
+		tie = math.min(ints.tie > 0 and ints.tie or h / 3, h),
+		cols = math.max(2, math.min(M.CURTAIN_COLS,
+				math.ceil(w / 2 / ints.wave * 8)))}
+end
+-- The heights its rows are at: its bottom and top, and a tied-back one's
+-- tie and drape
+function M.curtain_heights(c)
+	local ys = {0}
+	local function add(y)
+		if y > ys[#ys] then
+			ys[#ys + 1] = y
+		end
+	end
+	if c.drape == 2 then
+		for r = 0, 7 do
+			add(c.tie + (c.h - c.tie) * r / 8)
+		end
+	end
+	add(c.h)
+	return ys
+end
+-- One half's (side -1 left, 1 right) line across at height y, from its
+-- side in: {{x, z}, ...}. Open, the half is pressed into its stack; tied
+-- back it spreads again above the tie, its inner edge falling from the
+-- top's middle and sweeping out to the tie
+function M.curtain_line(c, y, side)
+	local k = 1
+	if c.drape ~= 0 then
+		k = c.stack / (c.w / 2)
+		if c.drape == 2 and y > c.tie then
+			local t = (y - c.tie) / (c.h - c.tie)
+			k = k + (1 - k) * (1 - (1 - t) ^ 2)
+		end
+	end
+	local out = {}
+	for j = 0, c.cols do
+		local s = j / c.cols * c.w / 2
+		out[j + 1] = {side * (c.w / 2 - s * k),
+				c.d / 2 * math.sin(2 * math.pi * s / c.wave)}
+	end
+	return out
+end
+
 -- A polygon less the convex holes over it (all counter-clockwise), as the
 -- polygons that are left: for each hole, the part outside each of its edges
 -- that is inside the edges before it
@@ -834,6 +890,41 @@ do
 	local cw = {{1950, 500}, {1950, 2500}, {2000, 1500}, {2050, 2500},
 			{2050, 500}}
 	near(M.net_area(room, {cw}), 12e6 - 0.2e6, "a hull")
+end
+
+-- [FP_CURTAIN] A curtain stays in its box in every drape; closed its halves
+-- meet in the middle; open each is its stack wide; tied back its top is
+-- the closed one's and below the tie it is its stack wide; a long one's
+-- points capped
+do
+	local ints = {w = 3000, h = 2400, d = 150, wave = 250, stack = 0, tie = 0}
+	for drape = 0, 2 do
+		local c = M.curtain(ints, drape)
+		for _, y in ipairs(M.curtain_heights(c)) do
+			for _, side in ipairs({-1, 1}) do
+				for _, p in ipairs(M.curtain_line(c, y, side)) do
+					assert(math.abs(p[1]) <= 1500 + 1e-6 and math.abs(p[2]) <= 75 + 1e-6,
+							"a curtain out of its box")
+				end
+			end
+		end
+	end
+	local function inner(drape, y)
+		local l = M.curtain_line(M.curtain(ints, drape), y, -1)
+		return l[#l]
+	end
+	near(inner(0, 0)[1], 0, "closed: the halves meet")
+	near(M.curtain_line(M.curtain(ints, 0), 0, 1)[1 + M.curtain(ints, 0).cols][2],
+			inner(0, 0)[2], "closed: the halves meet in depth")
+	near(inner(1, 1000)[1], -1500 + 450, "open: 15 % of the width a side")
+	near(inner(2, 2400)[1], 0, "tied back: the top across")
+	near(inner(2, 500)[1], -1050, "tied back: its stack under the tie")
+	assert(#M.curtain_heights(M.curtain(ints, 2)) == 10, "tied back: 10 rows")
+	assert(#M.curtain_heights(M.curtain(ints, 0)) == 2, "closed: 2 rows")
+	ints.tie = 2400
+	assert(#M.curtain_heights(M.curtain(ints, 2)) == 2, "tied at its top: 2 rows")
+	ints.w, ints.wave = 100000, 20
+	assert(M.curtain(ints, 0).cols == M.CURTAIN_COLS, "a long one's points capped")
 end
 
 -- A corner given twice (two walls' outlines meeting at a room corner) or a
