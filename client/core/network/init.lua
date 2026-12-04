@@ -470,7 +470,7 @@ end
 -- in the client's own window rather than the system's dialog, which is a
 -- window of its own. Beside the network dialog for its guard. cb(name,
 -- data), or cb(nil, why); accept is the end of a file's name (".fpplan"),
--- "" for any.
+-- or several with commas (".png,.jpg"), "" for any.
 -- parts: cb(name, reader) instead, reader.size and reader.read(offset,
 -- len) over the file ([WORLD_TRIM_MOVE]: one larger than a string holds).
 -- simplified: at most MAX_ROWS rows a folder, in name order; a folder of
@@ -587,9 +587,14 @@ function M.pick_export(accept, cb, dir, back, parts)
 		end
 		return x:lower() < y:lower()
 	end)
+	-- (as an input element's accept: endings with commas between, any case)
 	local rows = {}
 	for _, f in ipairs(entries) do
-		if f:sub(-1) == "/" or accept == "" or f:sub(-#accept) == accept then
+		local ok = f:sub(-1) == "/" or accept == ""
+		for a in accept:lower():gmatch("[^,%s]+") do
+			ok = ok or f:lower():sub(-#a) == a
+		end
+		if ok then
 			rows[#rows + 1] = f
 		end
 	end

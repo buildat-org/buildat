@@ -64,7 +64,8 @@ struct Plan
 	// What is being dragged, and by whom: nobody else's batch may touch it
 	std::map<int32_t, network::PeerId> m_locks;
 	// The save's images/ as files for the clients: the pictures a plan can
-	// be traced over. Put there by hand; a name is one file name.
+	// be traced over. Put there by hand; a name is one file name. And the
+	// image materials' pictures ([FP_IMAGE_MATERIAL]), not served as files.
 	sv_<ss_> m_images;
 	uint64_t m_images_bytes = 0;
 	// Seconds with nobody in it
@@ -168,6 +169,8 @@ struct Plan
 			}
 			m_images.push_back(n.name);
 			m_images_bytes += fs::file_size(dir+"/"+n.name);
+			if(material_image_name(n.name))
+				continue;
 			client_file::access(m_server, [&](client_file::Interface *i){
 				i->add_file_path("main/images/"+m_name+"/"+n.name, dir+"/"+n.name);
 			});
@@ -818,6 +821,22 @@ struct Plan
 					"link lamps";
 		if(e.type == "ebox")
 			return check_ebox(e);
+		// [FP_IMAGE_MATERIAL] An entry's picture is none or one "fp:image"
+		// names (kept by any type, for a switch back), and a plan has
+		// MAX_IMAGE_MATERIALS image entries at most
+		if(e.type == "palette" && !e.strs.at("image").empty() &&
+				!material_image_name(e.strs.at("image")))
+			return "Not a picture an image material can have";
+		if(e.type == "palette" && e.ints.at("kind") == MK_IMAGE){
+			m_check_work += m_ents.size();
+			size_t n = 0;
+			for(auto &pair : m_ents)
+				n += pair.second.type == "palette" &&
+						pair.second.ints.at("kind") == MK_IMAGE;
+			if(n > MAX_IMAGE_MATERIALS)
+				return "A plan has at most "+itos((int)MAX_IMAGE_MATERIALS)+
+						" image materials";
+		}
 		// Checked when the group changes and when one of its objects does
 		if(e.type == "objgroup"){
 			const sv_<int32_t> &mem = e.lists.at("members");

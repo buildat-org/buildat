@@ -1,0 +1,10 @@
+<!-- An image entry's surfaces ([FP_IMAGE_MATERIAL]): palette_tech.xml's
+     passes with the entry's picture sampled; see Palette.glsl's IMAGE -->
+<technique vs="main/Palette" ps="main/Palette" psdefines="IMAGE">
+	<pass name="base" />
+	<pass name="litbase" psdefines="AMBIENT" />
+	<pass name="light" depthtest="equal" depthwrite="false" blend="add" />
+	<pass name="deferred" psdefines="DEFERRED" />
+	<pass name="depth" vs="Depth" ps="Depth" />
+	<pass name="shadow" vs="Shadow" ps="Shadow" />
+</technique>

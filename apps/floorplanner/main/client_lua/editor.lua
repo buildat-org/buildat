@@ -752,7 +752,10 @@ end
 -- The palette's rows: 0 is what has no material, 1 the glass a window has
 -- when it was given none, and the entries follow in id order
 local MATERIAL_KINDS = {[0] = "Drywall", "Wood", "Stone", "Wallpaper", "Lamp",
-	"Glass", "Metal", "Tile", "Fabric", "Plaster", "Paneling"}
+	"Glass", "Metal", "Tile", "Fabric", "Plaster", "Paneling", "Image"}
+-- [FP_IMAGE_MATERIAL] An entry of a picture, tiled (main.cpp's MK_IMAGE)
+local MK_IMAGE = 11
+M.MK_IMAGE = MK_IMAGE
 -- What a type looks like when an entry is switched to it
 local KIND_DEFAULTS = {
 	[0] = {base = 0xe8e4dc, color2 = 0x404040, scale = 200, roughness = 800,
@@ -778,13 +781,18 @@ local KIND_DEFAULTS = {
 	-- Paneling: scale is a board's width
 	{base = 0xd8b07a, color2 = 0x404040, scale = 120, roughness = 600,
 			specular = 250},
+	-- Image: scale is a tile's width; its own colour, the picture's average
+	-- once one is chosen, is what the plan view and the preview show
+	{base = 0x9aa4b0, color2 = 0x404040, scale = 1000, roughness = 800,
+			specular = 100},
 }
 -- A type as its preview shows it: its defaults over every other field's
 local function kind_preview(k)
 	local p = {color = 0xffffff, finish = 0, opacity = 500, reflect = 0,
 		seed = 0, axis = 0, stagger = 0, grout = 3, temperature = 2700,
 		brightness = 1000, speckle = 300, angle = 0, contrast = 1000, polish = 500,
-		gap_depth = 15, gap_width = 60, handmade = 0, kind = k}
+		gap_depth = 15, gap_width = 60, handmade = 0, offset_x = 0, offset_y = 0,
+		kind = k}
 	for f, v in pairs(KIND_DEFAULTS[k]) do
 		p[f] = v
 	end
@@ -892,9 +900,9 @@ local function palette_texture()
 	local plastic = kind_preview(0)
 	plastic.base, plastic.roughness, plastic.specular = M.PLASTIC_RGB, 300, 400
 	put_row(M.plastic_row, plastic)
-	-- The ground: the shader's own type 11, grass or snow in its own
+	-- The ground: the shader's own type 12, grass or snow in its own
 	-- colour; the knob is green 0, dry 0.5, snow 1
-	put(0, M.ground_row, ground, 11 * 20 / 255)
+	put(0, M.ground_row, ground, 12 * 20 / 255)
 	put(1, M.ground_row, 0xffffff, 0)
 	put(2, M.ground_row, 0x404040, 1)
 	px(3, M.ground_row, 1, 0, 0, 0)
@@ -909,11 +917,81 @@ local function palette_texture()
 	-- The one that is on the materials, for a new GL context to be given
 	-- again (the ScreenMode handler below)
 	M.palette_upload = {texture = texture, image = image}
-	for _, m in ipairs({lit_material, glass_material, preview_material}) do
+	local mats = M.palette_mats()
+	mats[#mats + 1] = preview_material
+	for _, m in ipairs(mats) do
 		m:SetTexture(magic.TU_DIFFUSE, texture)
 		m:SetShaderParameter("PaletteRows", n)
 	end
 	E.palette_gen = E.palette_gen + 1
+end
+
+-- **Image materials** ([FP_IMAGE_MATERIAL]): the plan's pictures as the
+-- server sends them (doc.image_bytes, by file), each decoded once by
+-- image_load_data (util/fuzz/image_data_fuzz.cpp) at most 2048 a side into
+-- a texture (mipmapped, wrapping); and each image entry's own material,
+-- palette.xml's cloned under the IMAGE technique with its picture in
+-- TU_ENVIRONMENT, so that its faces are a batch of their own as glass's
+-- are (commit() in rebuild.lua). M.image_rows: a palette row -> its
+-- entry's material, for the entries whose picture is in; M.image_key
+-- changes with it. Rebuilt with the palette, an entry's knobs on its
+-- material.
+M.image_tex, M.image_mats, M.image_rows, M.image_key = {}, {}, {}, ""
+local image_tech = magic.cache:GetResource("Technique",
+		"main/palette_image_tech.xml")
+-- What the palette's shader parameters and textures go on
+function M.palette_mats()
+	local l = {lit_material, glass_material}
+	for _, m in pairs(M.image_mats) do
+		l[#l + 1] = m
+	end
+	return l
+end
+local function image_texture(file)
+	local t = M.image_tex[file]
+	if t == nil then
+		local img = magic.Image:new()
+		if magic.image_load_data(img, doc.image_bytes[file], 2048) then
+			t = magic.Texture2D:new()
+			t:SetData(img)
+		else
+			log:warning("fp image " .. file .. ": does not decode")
+			t = false
+		end
+		M.image_tex[file] = t
+	end
+	return t
+end
+function M.image_materials()
+	-- (a plan left: its pictures go)
+	for f in pairs(M.image_tex) do
+		if not doc.image_bytes[f] then
+			M.image_tex[f] = nil
+		end
+	end
+	local mats, rows, key = {}, {}, {}
+	for _, e in ipairs(of_type("palette")) do
+		local p, file = e.ints, e.strs.image or ""
+		local tex = p.kind == MK_IMAGE and doc.image_bytes[file] and
+				image_texture(file)
+		if tex then
+			local mat = M.image_mats[e.id]
+			if not mat then
+				mat = lit_material:Clone()
+				mat:SetTechnique(0, image_tech)
+			end
+			mat:SetTexture(magic.TU_ENVIRONMENT, tex)
+			local w = W(p.scale)
+			mat:SetShaderParameter("ImageTile", magic.Vector2(w,
+					w * tex.height / tex.width))
+			mat:SetShaderParameter("ImageOffset", magic.Vector2(W(p.offset_x),
+					W(p.offset_y)))
+			mats[e.id] = mat
+			rows[row(e.id)] = mat
+			key[#key + 1] = row(e.id) .. file
+		end
+	end
+	M.image_mats, M.image_rows, M.image_key = mats, rows, table.concat(key, ",")
 end
 
 -- The types' previews ([FP_TYPES]): a quad of each, a metre square, side
@@ -969,6 +1047,9 @@ magic.SubscribeToEvent("ScreenMode", function()
 	if pu then
 		pu.texture:SetData(pu.image)
 	end
+	-- (the pictures decoded again from their bytes, at the next rebuild)
+	M.image_tex = {}
+	S.dirty = true
 	M.previews = nil
 	log:info("screen mode changed: the palette texture goes back on")
 end)
@@ -2263,13 +2344,16 @@ do
 		return true
 	end
 	function M.clip_copy()
-		local c = {plan = doc.plan_name, mats = {}, nodes = {}, walls = {},
+		local c = {plan = doc.plan_name, mats = {}, images = {}, nodes = {}, walls = {},
 				defs = {}, pts = {}, voxels = {}, insts = {}, rooms = {}}
 		local function mats_of(ints)
 			for k, v in pairs(ints) do
 				local p = k:match("^mat") and doc.ents[v]
 				if p and p.type == "palette" then
 					c.mats[v] = {ints = copy_fields(p.ints), strs = copy_fields(p.strs)}
+					-- [FP_IMAGE_MATERIAL] and an image's picture
+					local f = p.strs.image or ""
+					c.images[f] = f ~= "" and doc.image_bytes[f] or nil
 				end
 			end
 		end
@@ -2370,6 +2454,15 @@ do
 				end
 			end
 			return i
+		end
+		-- [FP_IMAGE_MATERIAL] The pictures this plan has not got go first,
+		-- the server storing each before the edit naming it comes
+		-- simplified: one refused (this plan's storage full) leaves its
+		-- entry drawn in its own colour; the notice says why
+		for f, bytes in pairs(c.images) do
+			if not doc.image_bytes[f] then
+				doc.upload_image(bytes)
+			end
 		end
 		local palette = of_type("palette")
 		for old, m in pairs(c.mats) do
@@ -2817,8 +2910,9 @@ local function set_view(v)
 		S.shown_look = flat
 		S.dirty = true
 	end
-	lit_material:SetShaderParameter("PlanLook", flat)
-	glass_material:SetShaderParameter("PlanLook", flat)
+	for _, m in ipairs(M.palette_mats()) do
+		m:SetShaderParameter("PlanLook", flat)
+	end
 	caps_node.enabled = v == "2d"
 	pieces_node.enabled = v ~= "2d"
 	refresh_panels()
@@ -2908,7 +3002,8 @@ function M.apply_alone()
 	end
 	local m = E.voxel_meshes[a.id] or {node = E.profile_nodes[a.id]}
 	if m.node then
-		m.node.enabled = true
+		-- (with its image entries' cells, child nodes)
+		m.node:SetDeepEnabled(true)
 	end
 	if not a.dist then
 		a.dist = M.alone_clamp(W(M.alone_extent()) * 2)
@@ -3973,6 +4068,8 @@ do
 		-- Paneling's polish stands for its roughness, specular and reflect
 		{"scale", "seed", "angle", "contrast", "polish", "gap_depth",
 			"gap_width", "handmade"},
+		-- Image: scale is a tile's width
+		{"reflect", "specular", "scale", "offset_x", "offset_y"},
 	}
 	local KNOB_LABELS = {roughness = "Roughness", specular = "Specular",
 		reflect = "Reflective", scale = "Scale mm", seed = "Seed",
@@ -3980,7 +4077,8 @@ do
 		grout = "Grout mm", speckle = "Speckle", angle = "Angle deg",
 		contrast = "Grain contrast", polish = "Polish",
 		gap_depth = "Gap depth mm", gap_width = "Gap width mm",
-		handmade = "Hand made"}
+		handmade = "Hand made", offset_x = "Offset X mm",
+		offset_y = "Offset Y mm"}
 	-- Knobs in thousandths shown as percent
 	local PERCENT = {roughness = true, specular = true, reflect = true,
 		brightness = true, opacity = true, speckle = true, contrast = true,
@@ -4431,6 +4529,22 @@ build_palette = function()
 				build_picker()
 			end)
 		end
+		-- [FP_IMAGE_MATERIAL] The picture: a PNG or a JPEG picked, sent to
+		-- the server, which checks and keeps it (main.cpp's on_image), then
+		-- the entry set to it, its own colour the picture's average (what
+		-- the plan view shows)
+		if p.kind == MK_IMAGE then
+			local f = e.strs.image or ""
+			panel.label(palette_win, f == "" and "No picture yet" or
+					("Picture: " .. p.img_w .. " x " .. p.img_h .. " px" ..
+					(doc.image_bytes[f] and "" or " (loading)")))
+			if not panel.view_only then
+				panel.button(palette_win, "Choose an image...", function()
+					S.image_pick = {ent = cur}
+					buildat.pick_file(".png,.jpg,.jpeg")
+				end)
+			end
+		end
 		if p.kind ~= 4 then
 			colour("Own colour", "base")
 			colour("Paint", "color")
@@ -4472,7 +4586,8 @@ build_palette = function()
 				local tenth = PERCENT[k] or TENTHS[k]
 				local shown = tenth and p[k] / 10 or p[k]
 				panel.field(palette_win, (k == "scale" and p.kind == 10 and
-						"Board mm" or KNOB_LABELS[k]) .. (PERCENT[k] and " %"
+						"Board mm" or k == "scale" and p.kind == MK_IMAGE and
+						"Tile width mm" or KNOB_LABELS[k]) .. (PERCENT[k] and " %"
 						or ""), shown, function(t)
 					local v = tonumber(t)
 					if v then
@@ -4488,7 +4603,8 @@ build_palette = function()
 		local ints = e and copy_fields(e.ints) or {}
 		send({{op = "create", ent = {id = ph, type = "palette", ints = ints,
 				strs = {name = "material " .. (#entries + 1),
-				samples = e and e.strs.samples or nil}}}}, function(err)
+				samples = e and e.strs.samples or nil,
+				image = e and e.strs.image or nil}}}}, function(err)
 			if err == "" then
 				S.material = S.real[ph]
 				refresh_panels()
@@ -8162,6 +8278,25 @@ function M.update(dt)
 	if S.suspended then
 		return
 	end
+	-- [FP_IMAGE_MATERIAL] The picture "Choose an image..." picked, to the
+	-- server and then on its entry
+	if S.image_pick then
+		local name, data = buildat.picked_file()
+		if name or data then
+			local id = S.image_pick.ent
+			S.image_pick = nil
+			if name then
+				doc.upload_image(data, function(err, file, w, h, avg)
+					if err == "" and doc.ents[id] then
+						log:info(string.format("fp image: %s on %d, %d x %d", file,
+								id, w, h))
+						send({{op = "set", ent = {id = id, strs = {image = file},
+								ints = {img_w = w, img_h = h, base = avg}}}})
+					end
+				end)
+			end
+		end
+	end
 	if M.probe_what then
 		M.probe_frame()
 	end
@@ -8317,6 +8452,11 @@ function M.start(d)
 	doc.members_changed = M.members_changed
 	doc.backups_changed = M.backups_changed
 	doc.ghost_changed = M.ghost_changed
+	-- [FP_IMAGE_MATERIAL] a picture in: the next frame's rebuild has it
+	doc.image_in = function()
+		S.dirty = true
+		refresh_panels()
+	end
 	S.material = nil
 	doc.listeners[#doc.listeners + 1] = function(changed, deleted)
 		if S.suspended then
@@ -8611,6 +8751,141 @@ function M.start(d)
 		log:info("fp_sel: " .. table.concat(out, "; "))
 		log:info(string.format("fp_palette: %d entries, %d Paste red, %d walls",
 				#of_type("palette"), reds, #of_type("wall")))
+	end)
+	-- [FP_IMAGE_MATERIAL] For a check: "event fp_image make", two image
+	-- entries "Img png" and "Img jpg" (500 mm tiles), a room whose walls'
+	-- faces are 2500 x 5000 mm inside (nodes -50 to 2550 and -50 to 5050,
+	-- 100 mm walls, none on the south) in "Img png", its floor "Img jpg", a
+	-- volume of 2 x 2 x 2 cells of 250 mm in "Img png"; "event fp_image
+	-- png|jpg" that entry the palette's, "paint" with the Material tool;
+	-- "unlit|pbr" the 3D lighting (the palette folded, out of the shot's
+	-- way); "selall" the walls and
+	-- rooms selected; "cap": 15 image entries in one edit, then 14;
+	-- "dump": the Img entries logged; "two": only the two entries; "pick":
+	-- the file picker for the palette's
+	-- entry, as "Choose an image..." but also when viewing; "px x y z ...":
+	-- those points (mm) in the 3D view's pixels
+	magic.SubscribeToEvent("command_seq:fp_image", function(_, d)
+		local what = d:GetString("Param")
+		local function entry(name)
+			for _, p in ipairs(of_type("palette")) do
+				if p.strs.name == name then
+					return p
+				end
+			end
+		end
+		local function img(id, name)
+			return {op = "create", ent = {id = id, type = "palette", ints = {
+					kind = MK_IMAGE, base = 0x9aa4b0, scale = 500}, strs = {name = name}}}
+		end
+		if what == "two" then
+			send({img(doc.placeholder(), "Img png"), img(doc.placeholder(), "Img jpg")},
+					function(err)
+				log:info("fp_image: two " .. err)
+			end)
+		elseif what == "pick" then
+			S.image_pick = {ent = S.material}
+			buildat.pick_file(".png,.jpg,.jpeg")
+		elseif what:sub(1, 3) == "px " then
+			local v, out = {}, {}
+			for w in what:sub(4):gmatch("%S+") do
+				v[#v + 1] = tonumber(w)
+			end
+			local gw, gh = magic.graphics.width, magic.graphics.height
+			for i = 1, #v - 2, 3 do
+				local p = cam3d:WorldToScreenPoint(magic.Vector3(W(v[i]), W(v[i + 1]),
+						W(v[i + 2])))
+				out[#out + 1] = string.format("%d %d", math.floor(p.x * gw),
+						math.floor(p.y * gh))
+			end
+			log:info("fp_image px: " .. table.concat(out, "; "))
+		elseif what == "make" then
+			local png, jpg, n = doc.placeholder(), doc.placeholder(), {}
+			local ops = {img(png, "Img png"), img(jpg, "Img jpg")}
+			for k, p in ipairs({{-50, -50}, {2550, -50}, {2550, 5050}, {-50, 5050}}) do
+				n[k] = doc.placeholder()
+				ops[#ops + 1] = {op = "create", ent = {id = n[k], type = "node",
+						ints = {x = p[1], z = p[2]}}}
+			end
+			-- (the south side open, to the daylight)
+			for _, k in ipairs({1, 2, 4}) do
+				ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(),
+						type = "wall", ints = {a = n[k], b = n[k % 4 + 1], thickness = 100,
+						mat_left = png, mat_right = png}}}
+			end
+			ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(),
+					type = "room", ints = {mat_floor = jpg}, strs = {name = "Img room"},
+					lists = {nodes = n}}}
+			local vdef = doc.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = vdef, type = "definition",
+					ints = {kind = KIND.voxel, voxel_size = 250}}}
+			ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(),
+					type = "instance", ints = {def = vdef, x = 1250, z = 2500}}}
+			send(ops, function(err)
+				if err ~= "" then
+					return
+				end
+				local cells = {}
+				for k = 0, 7 do
+					cells[doc.voxel_key(k % 2, math.floor(k / 2) % 2,
+							math.floor(k / 4))] = S.real[png]
+				end
+				doc.set_voxels(S.real[vdef], cells)
+				S.material = S.real[png]
+				set_tool("select")
+				refresh_panels()
+				log:info("fp_image: made")
+			end)
+		elseif what == "png" or what == "jpg" or what == "paint" then
+			S.material = entry(what == "jpg" and "Img jpg" or "Img png").id
+			if what == "paint" then
+				set_tool("paint")
+			end
+			refresh_panels()
+			log:info("fp_image: " .. what .. " " .. S.material)
+		elseif what == "unlit" or what == "pbr" then
+			S.lighting = what
+			S.palette_collapsed = true
+			set_view(S.view)
+			log:info("fp_image: " .. what)
+		elseif what == "selall" then
+			set_tool("select")
+			S.sel = {}
+			for _, t in ipairs({"wall", "room"}) do
+				for _, e in ipairs(of_type(t)) do
+					S.sel[e.id], S.primary = t, e.id
+				end
+			end
+			refresh_panels()
+			log:info("fp_image: selall")
+		elseif what == "cap" then
+			local function make(k, done)
+				local ops = {}
+				for i = 1, k do
+					ops[i] = img(doc.placeholder(), "Cap " .. i)
+				end
+				send(ops, done)
+			end
+			make(15, function(err1)
+				make(14, function(err2)
+					log:info("fp_image: cap 15: " .. err1 .. "; 14: " ..
+							(err2 == "" and "ok" or err2))
+				end)
+			end)
+		elseif what == "dump" then
+			local out, n = {}, 0
+			for _, p in ipairs(of_type("palette")) do
+				n = n + (p.ints.kind == MK_IMAGE and 1 or 0)
+				if p.strs.name:sub(1, 4) == "Img " then
+					out[#out + 1] = string.format("%s %s %dx%d %06x %s", p.strs.name,
+							p.strs.image, p.ints.img_w, p.ints.img_h, p.ints.base,
+							M.image_rows[row(p.id)] and "ready" or "plain")
+				end
+			end
+			table.sort(out)
+			log:info("fp_image dump: " .. table.concat(out, "; ") .. "; " .. n ..
+					" image entries")
+		end
 	end)
 	magic.SubscribeToEvent("command_seq:fp_bad_move", function()
 		local e = doc.ents[probe_id() or 0]

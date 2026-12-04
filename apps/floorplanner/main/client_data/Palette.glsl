@@ -55,6 +55,14 @@ varying vec4 vColor;
     // in sNormalMap, their averages in sEmissiveMap -- once the room
     // table's alpha says the room's is drawn
     uniform float cRoomCubes;
+    #ifdef IMAGE
+        // **An image entry's picture** ([FP_IMAGE_MATERIAL], the IMAGE
+        // technique on the entry's own material): in TU_ENVIRONMENT, sEnvMap
+        // (a unit every platform has; the palette uses no environment
+        // map), a tile's width and height and the offset, in metres
+        uniform vec2 cImageTile;
+        uniform vec2 cImageOffset;
+    #endif
 #endif
 
 void VS()
@@ -296,7 +304,24 @@ void Surface(vec3 p, inout vec3 n, out vec3 albedo, out float spec, out float po
         // Plaster: a soft mottle and fine speckle
         nat = base * (0.93 + 0.07 * Fbm(q * 8.0));
         nat += vec3(0.08) * step(0.975, Hash3(floor(p * 300.0))) * param;
-    } else if (kind > 10.5) {
+    } else if (kind > 10.5 && kind < 11.5) {
+        // Image: the picture tiled on Plane()'s two axes, its top up a wall
+        // and north on a floor, never mirrored as seen from the face's side;
+        // drawn plain (its own colour, the picture's average) where the
+        // material has no picture bound yet
+        #ifdef IMAGE
+            vec3 a = abs(n);
+            vec2 w;
+            if (a.y >= a.x && a.y >= a.z)
+                w = vec2(-p.x * sign(n.y), -p.z);
+            else if (a.x >= a.z)
+                w = vec2(p.z * sign(n.x), p.y);
+            else
+                w = vec2(-p.x * sign(n.z), p.y);
+            w -= cImageOffset;
+            nat = texture2D(sEnvMap, vec2(w.x, -w.y) / cImageTile).rgb;
+        #endif
+    } else if (kind > 11.5) {
         // The ground (user: grass that looks like grass): patches of
         // metres, clumps of decimetres, and blades a few millimetres
         // apart that tilt the surface, each its average where it is finer

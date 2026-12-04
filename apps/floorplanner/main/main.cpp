@@ -22,6 +22,16 @@
 #include "accounts/api.h"
 #include "accounts/mcp.h"
 #include "core/log.h"
+// [FP_IMAGE_MATERIAL] An image material's picture decoded here, off the
+// engine's lock: the engine's stb_image (the fuzzed one, as a client's
+// image_load_data decodes), static, as Hearth's
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_STATIC
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_NO_STDIO
+#define STBI_MAX_DIMENSIONS 8192
+#include <STB/stb_image.h>
 #include <cereal/archives/portable_binary.hpp>
 #include <cereal/types/map.hpp>
 #include <cereal/types/vector.hpp>
@@ -143,6 +153,19 @@ static ss_ backup_label(int64_t id, int64_t now)
 }
 // A background image a client is sent at most
 static const uint64_t MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+// [FP_IMAGE_MATERIAL] An image material's picture: a side at most (the
+// clients decode it with image_load_data at this max_side, which also caps
+// the file at its square in bytes), and image entries a plan, the
+// pictures kept for them (the unused ones go when an upload is over and
+// that makes it fit), and their pixels together: a client's textures, 4
+// bytes a pixel and a third more for the mipmaps (85 MB here, 16
+// pictures of 2048 x 2048 were 360 MB)
+// simplified: picks; the user's storage (USER_BYTES) is the tighter limit
+static const uint32_t MAX_MAT_IMAGE_SIDE = 2048;
+static const size_t MAX_MAT_IMAGE_BYTES = 4 * 1024 * 1024;
+static const size_t MAX_IMAGE_MATERIALS = 16;
+static const size_t MAX_MAT_IMAGE_FILES = 2 * MAX_IMAGE_MATERIALS;
+static const uint64_t MAX_MAT_IMAGE_PIXELS = 16 * 1024 * 1024;
 // A plan as a file ([FP_EXPORT]): what an import may be, at most
 static const size_t MAX_IMPORT_BYTES = 64 * 1024 * 1024;
 static const size_t MAX_IMPORT_IMAGES = 64;
@@ -262,7 +285,8 @@ static const sv_<ss_> EB_CONTROLS = []{
 // Material types, as the palette's `kind` field holds them. The shader and
 // the client's palette editor use the same numbers.
 enum MaterialKind { MK_DRYWALL, MK_WOOD, MK_STONE, MK_WALLPAPER, MK_LAMP,
-	MK_GLASS, MK_METAL, MK_TILE, MK_FABRIC, MK_PLASTER, MK_PANEL, MK_COUNT };
+	MK_GLASS, MK_METAL, MK_TILE, MK_FABRIC, MK_PLASTER, MK_PANEL, MK_IMAGE,
+	MK_COUNT };
 
 static const sv_<TypeSchema> SCHEMA = {
 	{"settings", {
@@ -618,10 +642,21 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"gap_depth", 0, 3000, 15},
 		{"gap_width", 0, 6000, 60},
 		{"handmade", 0, 1000, 0},
+		// [FP_IMAGE_MATERIAL] An image's: the tile's width is `scale` mm
+		// (its height by the picture's aspect), moved right and up by the
+		// offset in mm; the picture's size in pixels as its upload said
+		// (for reading only: it is drawn by its own)
+		{"offset_x", -100000, 100000, 0},
+		{"offset_y", -100000, 100000, 0},
+		{"img_w", 0, (int32_t)MAX_MAT_IMAGE_SIDE, 0},
+		{"img_h", 0, (int32_t)MAX_MAT_IMAGE_SIDE, 0},
 	}, {
 		{"name", "material"},
 		// [FP_SAMPLE_FIT]'s samples: "rrggbb name" each, ';' between
 		{"samples", ""},
+		// [FP_IMAGE_MATERIAL] An image's picture: one of the plan's images/
+		// by material_image_name(), as "fp:image" stored it
+		{"image", ""},
 	}, {}},
 };
 
@@ -782,6 +817,187 @@ static bool image_matches_name(const ss_ &name, const ss_ &data)
 			(unsigned char)data[1] == 0xd8 && (unsigned char)data[2] == 0xff;
 }
 
+// [FP_IMAGE_MATERIAL] An image material's picture in images/: "m_", 16 hex
+// digits of its bytes' hash and .png or .jpg. Not a picture to trace over,
+// and not served to every client as those are: only to those in its plan
+// (Module::send_material_images)
+static bool material_image_name(const ss_ &name)
+{
+	if(name.size() != 22 || name.compare(0, 2, "m_") != 0 ||
+			(name.compare(18, 4, ".png") != 0 && name.compare(18, 4, ".jpg") != 0))
+		return false;
+	for(size_t i = 2; i < 18; i++)
+		if(!isdigit((unsigned char)name[i]) && (name[i] < 'a' || name[i] > 'f'))
+			return false;
+	return true;
+}
+
+// A PNG's or a JPEG's size as its header says, read before anything decodes
+// it: a PNG's IHDR (first, where stb_image reads it), a JPEG's first frame
+// header of the kinds stb_image reads (SOF0-2) after the markers before it
+static bool image_header_size(const ss_ &d, uint32_t &w, uint32_t &h)
+{
+	auto u = [&](size_t i){ return (uint32_t)(uint8_t)d[i]; };
+	if(d.size() >= 24 && d.compare(0, 8, "\x89PNG\r\n\x1a\n", 8) == 0 &&
+			d.compare(12, 4, "IHDR") == 0){
+		w = u(16) << 24 | u(17) << 16 | u(18) << 8 | u(19);
+		h = u(20) << 24 | u(21) << 16 | u(22) << 8 | u(23);
+		return true;
+	}
+	if(d.size() < 4 || u(0) != 0xff || u(1) != 0xd8)
+		return false;
+	for(size_t i = 2; i + 4 <= d.size();){
+		if(u(i) != 0xff)
+			return false;
+		const uint32_t m = u(i + 1);
+		if(m == 0xff){ // fill
+			i++;
+			continue;
+		}
+		if(m >= 0xc0 && m <= 0xc2){
+			if(i + 9 > d.size())
+				return false;
+			h = u(i + 5) << 8 | u(i + 6);
+			w = u(i + 7) << 8 | u(i + 8);
+			return true;
+		}
+		const uint32_t len = u(i + 2) << 8 | u(i + 3);
+		if(len < 2)
+			return false;
+		i += 2 + len;
+	}
+	return false;
+}
+
+// A PNG or a JPEG with only what draws it: a PNG's IHDR, PLTE, tRNS, IDAT
+// and IEND chunks, a JPEG's segments but APP0-13, APP15 and COM (Adobe's
+// APP14 says how its colours are stored). What a camera or an editor put
+// in beside the picture (EXIF's place and time, text, profiles,
+// thumbnails) is not passed on to a plan's members and its exports. ""
+// when the chunks or segments do not hold together; a JPEG cut short
+// gets its end marker.
+// simplified: kept as sent but for these; re-encoding would make a JPEG
+// lose a little each time a plan is imported or pasted, and its name with it
+static ss_ image_stripped(const ss_ &d)
+{
+	auto u = [&](size_t i){ return (uint32_t)(uint8_t)d[i]; };
+	ss_ out;
+	if(d.compare(0, 8, "\x89PNG\r\n\x1a\n", 8) == 0){
+		out = d.substr(0, 8);
+		for(size_t i = 8; i + 12 <= d.size();){
+			const uint32_t len = u(i) << 24 | u(i + 1) << 16 | u(i + 2) << 8 | u(i + 3);
+			if(len > d.size() - i - 12)
+				return "";
+			const ss_ type = d.substr(i + 4, 4);
+			if(type == "IHDR" || type == "PLTE" || type == "tRNS" ||
+					type == "IDAT" || type == "IEND")
+				out += d.substr(i, 12 + len);
+			if(type == "IEND")
+				return out;
+			i += 12 + len;
+		}
+		return "";
+	}
+	if(d.size() < 4 || u(0) != 0xff || u(1) != 0xd8)
+		return "";
+	out = d.substr(0, 2);
+	for(size_t i = 2; i + 2 <= d.size();){
+		const uint32_t m = u(i + 1);
+		if(u(i) != 0xff)
+			return "";
+		if(m == 0xff){ // fill
+			i++;
+			continue;
+		}
+		if(m == 0xd9)
+			return out+"\xff\xd9";
+		if(i + 4 > d.size())
+			break;
+		const size_t len = u(i + 2) << 8 | u(i + 3);
+		if(len < 2 || i + 2 + len > d.size())
+			return "";
+		size_t end = i + 2 + len;
+		// A scan's data runs to the next marker but a restart (FFD0-7);
+		// FF00 is a byte of it
+		if(m == 0xda){
+			while(end < d.size() && !(u(end) == 0xff && end + 1 < d.size() &&
+					u(end + 1) != 0 && (u(end + 1) < 0xd0 || u(end + 1) > 0xd7)))
+				end++;
+			// cut short after an FF: dropped, or a second strip would read
+			// it with the end marker's as a fill and drop it then
+			if(end == d.size() && end > i + 2 + len && u(end - 1) == 0xff)
+				end--;
+		}
+		if(!((m >= 0xe0 && m <= 0xef && m != 0xee) || m == 0xfe))
+			out += d.substr(i, end - i);
+		i = end;
+	}
+	return out+"\xff\xd9";
+}
+
+// An image material's picture's refusal ([FP_IMAGE_MATERIAL]), at the
+// trust boundary: a PNG or a JPEG of MAX_MAT_IMAGE_BYTES at most, its
+// sides by its header MAX_MAT_IMAGE_SIDE at most before anything decodes
+// it, then decoded whole by stb_image (as a client's image_load_data reads
+// it, util/fuzz/image_data_fuzz.cpp) to the same size. "" with its size
+// and average colour (0xrrggbb, of 64 x 64 points over it), or why not.
+static ss_ image_refusal(const ss_ &d, int32_t &w, int32_t &h, int32_t &avg)
+{
+	uint32_t hw = 0, hh = 0;
+	if(d.size() > MAX_MAT_IMAGE_BYTES)
+		return "The picture is over "+itos((int)(MAX_MAT_IMAGE_BYTES >> 20))+
+				" MiB";
+	if(!image_header_size(d, hw, hh))
+		return "Not a PNG or a JPEG picture";
+	if(hw < 1 || hh < 1 || hw > MAX_MAT_IMAGE_SIDE || hh > MAX_MAT_IMAGE_SIDE)
+		return "The picture is "+itos((int)hw)+" x "+itos((int)hh)+
+				" pixels; "+itos((int)MAX_MAT_IMAGE_SIDE)+" a side at most";
+	int x = 0, y = 0, n = 0;
+	stbi_uc *p = stbi_load_from_memory((const stbi_uc*)d.data(), (int)d.size(),
+			&x, &y, &n, 0);
+	if(!p || x != (int)hw || y != (int)hh){
+		stbi_image_free(p);
+		return "The picture does not decode";
+	}
+	double c[3] = {0, 0, 0};
+	const int N = 64;
+	for(int j = 0; j < N; j++)
+		for(int i = 0; i < N; i++){
+			const stbi_uc *q = p + ((size_t)(j * y / N) * x + i * x / N) * n;
+			for(int k = 0; k < 3; k++)
+				c[k] += q[n < 3 ? 0 : k];
+		}
+	stbi_image_free(p);
+	avg = 0;
+	for(int k = 0; k < 3; k++)
+		avg = avg * 256 + std::min(255, (int)(c[k] / (N * N) + 0.5));
+	w = (int32_t)hw;
+	h = (int32_t)hh;
+	return "";
+}
+
+// Its name in images/ (material_image_name()), by its bytes
+static ss_ material_image_file(const ss_ &d)
+{
+	return "m_"+interface::sha256::hex(interface::sha256::calculate(d))
+			.substr(0, 16)+(d.compare(0, 4, "\x89PNG") == 0 ? ".png" : ".jpg");
+}
+
+// A file's bytes, "" when it does not read; its first `max` with `max`
+static ss_ read_bytes(const ss_ &path, size_t max = 0)
+{
+	std::ifstream is(path, std::ios::binary);
+	if(max){
+		ss_ d(max, '\0');
+		is.read(&d[0], max);
+		d.resize(is.gcount());
+		return d;
+	}
+	std::ostringstream data;
+	data<<is.rdbuf();
+	return is.good() || is.eof() ? data.str() : "";
+}
+
 struct Op
 {
 	// 0 create, 1 set, 2 delete, 3 restore: create again under the id it
@@ -824,6 +1040,10 @@ struct Peer
 	// make -- presence, previews, chat, an export -- which had none
 	// ([SECURITY_RUN_1]). Taken by spend_msg().
 	double msg_budget = 0;
+	// [FP_IMAGE_MATERIAL] The pictures uploaded since the last batch, which
+	// the next may name: kept when an upload takes the unused ones away
+	// simplified: any batch ends it, not only the one naming them
+	set_<ss_> pics_pending;
 };
 
 static const double OPS_PER_SECOND = 400;
@@ -1052,7 +1272,7 @@ struct Module: public interface::Module
 				"fp:preview", "fp:presence", "fp:export", "fp:import",
 				"fp:backups", "fp:open_backup", "fp:restore_backup",
 				"fp:set_editing", "fp:group", "fp:group_chat",
-				"fp:branch_point", "fp:agent", "fp:favourite"})
+				"fp:branch_point", "fp:agent", "fp:favourite", "fp:image"})
 			m_server->sub_event(this,
 					Event::t(ss_("network:packet_received/")+name));
 	}
@@ -1100,6 +1320,8 @@ struct Module: public interface::Module
 		EVENT_TYPEN("network:packet_received/fp:group", on_group,
 				network::Packet)
 		EVENT_TYPEN("network:packet_received/fp:batch", on_batch,
+				network::Packet)
+		EVENT_TYPEN("network:packet_received/fp:image", on_image,
 				network::Packet)
 		EVENT_TYPEN("network:packet_received/fp:chat", on_chat,
 				network::Packet)
@@ -1727,11 +1949,17 @@ struct Module: public interface::Module
 					(uint8_t)(restore ? 1 : 0))));
 		}
 		send_privs(peer_id);
+		// (before the entities, so that their first build has them)
+		send_material_images(*plan, peer_id);
 		sv_<Entity> all;
 		for(auto &pair : plan->m_ents)
 			all.push_back(pair.second);
 		send(peer_id, "fp:snapshot", pack(all));
-		send(peer_id, "fp:images", pack(plan->m_images));
+		sv_<ss_> traced;
+		for(const ss_ &name : plan->m_images)
+			if(!material_image_name(name))
+				traced.push_back(name);
+		send(peer_id, "fp:images", pack(traced));
 		send_ghost(plan, peer_id);
 		for(auto &pair : plan->m_voxels){
 			if(!plan->m_ents.count(pair.first))
@@ -2277,6 +2505,10 @@ struct Module: public interface::Module
 			auto file = pair.second.strs.find("file");
 			if(pair.second.type == "image" && file != pair.second.strs.end())
 				used.insert(file->second);
+			// [FP_IMAGE_MATERIAL] and the image materials' pictures
+			auto pic = pair.second.strs.find("image");
+			if(pair.second.type == "palette" && pic != pair.second.strs.end())
+				used.insert(pic->second);
 		}
 		for(auto &pair : plan->m_voxels)
 			if(plan->m_ents.count(pair.first) && !pair.second.empty())
@@ -2355,13 +2587,29 @@ struct Module: public interface::Module
 			return refuse("The file has over "+itos(MAX_IMPORT_IMAGES)+
 					" pictures");
 		set_<ss_> image_names;
+		uint64_t pixels = 0;
+		size_t mat_files = 0;
 		for(const ExportImage &im : f.images){
 			if(!valid_image_name(im.name) || !image_names.insert(im.name).second
 					|| im.data.size() > MAX_IMAGE_BYTES ||
 					!image_matches_name(im.name, im.data))
 				return refuse("The file has a picture that a plan cannot "
 						"use");
+			// [FP_IMAGE_MATERIAL] An image material's checked as an upload
+			// is, stripped as one is and named by its bytes as one is, and
+			// all of them within what uploads may make
+			int32_t w = 0, h = 0, avg;
+			if(material_image_name(im.name) && (image_stripped(im.data) != im.data
+					|| !image_refusal(im.data, w, h, avg).empty() ||
+					material_image_file(im.data) != im.name))
+				return refuse("The file has an image material's picture that "
+						"a plan cannot use");
+			pixels += (uint64_t)w * h;
+			mat_files += material_image_name(im.name);
 		}
+		if(pixels > MAX_MAT_IMAGE_PIXELS || mat_files > MAX_MAT_IMAGE_FILES)
+			return refuse("The file's image materials' pictures are over what "
+					"a plan may have");
 
 		// [FP_LIGHTS_ELEC] An old file's switches, as load() migrates them,
 		// and its instances' `lamps` lists dropped (empty but on every one).
@@ -2721,6 +2969,20 @@ struct Module: public interface::Module
 			m_usage.plans[user]--;
 		m_usage.bytes[user] -= std::min(m_usage.bytes[user], bytes);
 		m_usage.total -= std::min(m_usage.total, bytes);
+	}
+
+	// A plan's bytes changed outside an edit ([FP_IMAGE_MATERIAL]'s pictures
+	// stored or gone), in the cache at once: a quota checked right after
+	// counted the old bytes
+	void usage_change(const ss_ &user, int64_t delta)
+	{
+		if(user.empty())
+			return;
+		uint64_t &b = m_usage.bytes[user];
+		const uint64_t d = (uint64_t)std::abs(delta);
+		b = delta < 0 ? b - std::min(b, d) : b + d;
+		m_usage.total = delta < 0 ? m_usage.total - std::min(m_usage.total, d) :
+				m_usage.total + d;
 	}
 
 	uint64_t usage(const ss_ &user)
@@ -3794,12 +4056,173 @@ struct Module: public interface::Module
 		}
 	};
 
+	// The plan's image materials' pictures to a peer in it, each as
+	// "fp:image_data" {file, data}, or only `only`
+	// simplified: each join is sent all of them (MAX_MAT_IMAGE_FILES at
+	// most, within the owner's storage), used or not
+	struct ImageData
+	{
+		ss_ file;
+		ss_ data;
+		template<class Archive>
+		void serialize(Archive &archive){
+			archive(file, data);
+		}
+	};
+	void send_material_images(Plan &plan, network::PeerId peer,
+			const ss_ &only = "")
+	{
+		for(const ss_ &name : plan.m_images){
+			if(!material_image_name(name) || (!only.empty() && name != only))
+				continue;
+			const ss_ data = read_bytes(plan.m_save->path()+"/images/"+name);
+			if(!data.empty())
+				send(peer, "fp:image_data", pack(ImageData{name, data}));
+		}
+	}
+
+	// **"fp:image"**: a picture's bytes for an image material, from an editor
+	// of the plan (the editor's "Choose an image...", a paste's), checked by
+	// image_refusal() as image_stripped() leaves it, stored as
+	// images/<material_image_file()> against the owner's storage and sent to
+	// everyone in the plan; one the plan has already is answered alone.
+	// Answered with "fp:image_result" {error, file, w, h, avg}; the editor
+	// then sets an entry's `image` to the file, an edit as any. Over a limit
+	// (files, pixels, the owner's storage), the pictures no entry uses go
+	// if that makes it fit, but those an editor's next edit may name (its
+	// uploads since its last batch: Peer::pics_pending); if not, it is
+	// refused with them kept.
+	// simplified: an undo of an entry, or a backup restored, past an upload
+	// that took its picture away has the entry drawn plain
+	struct ImageResult
+	{
+		ss_ error;
+		ss_ file;
+		int32_t w = 0, h = 0, avg = 0;
+		template<class Archive>
+		void serialize(Archive &archive){
+			archive(error, file, w, h, avg);
+		}
+	};
+	void on_image(const network::Packet &packet)
+	{
+		Plan *plan = plan_of(packet.sender);
+		const ss_ user = plan ? m_peers[packet.sender].name : ss_();
+		ImageResult r;
+		auto answer = [&](const ss_ &why){
+			r.error = why;
+			if(!why.empty())
+				log_i(MODULE, "A picture from %s refused: %s", cs(user), cs(why));
+			send(packet.sender, "fp:image_result", pack(r));
+		};
+		if(!plan)
+			return answer("Not in a plan");
+		// (as a chat line: five a second, ten at once, as a paste sends; a
+		// viewer's refused ones too)
+		if(!spend_msg(packet.sender, 20))
+			return answer("Too many pictures; slow down");
+		if(!can_edit(packet.sender))
+			return answer(edit_refusal(packet.sender));
+		// (what stripping takes away has a little room: a camera's EXIF, a
+		// profile)
+		if(packet.data.size() > MAX_MAT_IMAGE_BYTES + (1 << 20))
+			return answer("The picture is over "+
+					itos((int)(MAX_MAT_IMAGE_BYTES >> 20))+" MiB");
+		const ss_ data = image_stripped(packet.data);
+		const ss_ why = image_refusal(data, r.w, r.h, r.avg);
+		if(!why.empty())
+			return answer(why);
+		namespace fs = interface::fs;
+		r.file = material_image_file(data);
+		m_peers[packet.sender].pics_pending.insert(r.file);
+		if(std::find(plan->m_images.begin(), plan->m_images.end(), r.file) !=
+				plan->m_images.end()){
+			log_i(MODULE, "%s chose the picture %s, which %s has", cs(user),
+					cs(r.file), cs(plan->m_name));
+			return answer("");
+		}
+		const ss_ dir = plan->m_save->path()+"/images";
+		set_<ss_> keep;
+		for(auto &pair : plan->m_ents)
+			if(pair.second.type == "palette")
+				keep.insert(pair.second.strs["image"]);
+		for(auto &pair : m_peers)
+			if(pair.second.plan == plan->m_name)
+				keep.insert(pair.second.pics_pending.begin(),
+						pair.second.pics_pending.end());
+		struct Pic { ss_ path; uint64_t pixels, size; bool kept; };
+		sv_<Pic> pics;
+		for(const ss_ &name : plan->m_images){
+			if(!material_image_name(name))
+				continue;
+			const ss_ path = dir+"/"+name;
+			// (the header's bytes; a JPEG's frame header past them, whole)
+			uint32_t w = 0, h = 0;
+			if(!image_header_size(read_bytes(path, 64 * 1024), w, h))
+				image_header_size(read_bytes(path), w, h);
+			pics.push_back({path, (uint64_t)w * h, fs::file_size(path),
+					keep.count(name) > 0});
+		}
+		// The limits with the pictures there, and if over one, again
+		// without the unused ones, which go only if that makes it fit (kept
+		// till then: an undo of a change of picture draws the old one)
+		ss_ owner, no;
+		plan->m_store->get("meta/owner", owner);
+		uint64_t freed = 0;
+		int drop = 0;
+		for(; drop < 2 && (drop == 0 || !no.empty()); drop++){
+			uint64_t pixels = (uint64_t)r.w * r.h, unused = 0;
+			size_t files = 0;
+			for(const Pic &p : pics){
+				if(drop && !p.kept){
+					unused += p.size;
+					continue;
+				}
+				pixels += p.pixels;
+				files++;
+			}
+			usage_change(owner, -(int64_t)unused);
+			const ss_ full = owner.empty() ? "" : over_limit(owner, data.size());
+			usage_change(owner, unused);
+			no = files >= MAX_MAT_IMAGE_FILES ?
+					"The plan has "+itos((int)files)+" pictures in use" :
+					pixels > MAX_MAT_IMAGE_PIXELS ? "The plan's pictures would be "+
+					itos((int)(pixels >> 20))+" M pixels; "+
+					itos((int)(MAX_MAT_IMAGE_PIXELS >> 20))+" M at most" :
+					!full.empty() ? "Not stored in "+owner+"'s plan: "+full : "";
+		}
+		if(drop == 2 && no.empty()){
+			for(const Pic &p : pics)
+				if(!p.kept && fs::remove_all(p.path))
+					freed += p.size;
+			usage_change(owner, -(int64_t)freed);
+		}
+		// (whole or not at all)
+		if(no.empty() && (!fs::create_directories(dir) ||
+				!fs::write_file(dir+"/"+r.file, data)))
+			no = "Could not store the picture";
+		// (once: it hashes the pictures to trace over again)
+		if(freed || no.empty())
+			plan->find_images();
+		if(!no.empty())
+			return answer(no);
+		usage_change(owner, data.size());
+		log_i(MODULE, "%s stored the picture %s in %s (%i x %i, %zu bytes of "
+				"%zu sent)", cs(user), cs(r.file), cs(plan->m_name), r.w, r.h,
+				data.size(), packet.data.size());
+		for(auto &pair : m_peers)
+			if(!pair.second.name.empty() && pair.second.plan == plan->m_name)
+				send_material_images(*plan, pair.first, r.file);
+		answer("");
+	}
+
 	void on_batch(const network::Packet &packet)
 	{
 		Plan *plan = plan_of(packet.sender);
 		if(!plan)
 			return;
 		Peer &peer = m_peers[packet.sender];
+		peer.pics_pending.clear();
 		Batch batch;
 		BatchResult result;
 		if(!unpack(packet.data, batch)){
