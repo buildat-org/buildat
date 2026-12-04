@@ -421,7 +421,13 @@ pixel); the rest of Data's materials still name DDS files and do not load.
 stb_image.h is upstream's v2.30 (2024-05-31; was 1.7.1's v2.12, whose
 JPEG decoder read past its Huffman table on a crafted file), and a side
 is 8192 at most (STBI_MAX_DIMENSIONS; stb's own 2^24 let 25 bytes of TGA
-ask for gigabytes). util/fuzz/fuzz.sh image fuzzes what is left.
+ask for gigabytes). Two local patches ([FP_IMAGE_MATERIAL]): a PNG's
+IDAT inflates into a buffer of the size its header needs (each interlace
+pass's rows with their filter bytes); and a JPEG has at most 64 scans
+(each walks every block). Every decode goes through them: Image::Load
+(textures, image_load_data, Kit's texture uploads), the web client, and
+the modules that compile the header in (the floor planner's pictures,
+Hearth's uploads). util/fuzz/fuzz.sh image fuzzes what is left.
 
 What a server replicates to the client ([SECURITY_RUN_1])
 ---------------------------------------------------------

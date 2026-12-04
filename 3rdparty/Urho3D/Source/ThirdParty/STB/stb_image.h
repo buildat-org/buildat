@@ -3411,7 +3411,7 @@ static stbi_uc stbi__skip_jpeg_junk_at_end(stbi__jpeg *j)
 // decode image to YCbCr format
 static int stbi__decode_jpeg_image(stbi__jpeg *j)
 {
-   int m;
+   int m, scans = 0;
    for (m = 0; m < 4; m++) {
       j->img_comp[m].raw_data = NULL;
       j->img_comp[m].raw_coeff = NULL;
@@ -3421,6 +3421,10 @@ static int stbi__decode_jpeg_image(stbi__jpeg *j)
    m = stbi__get_marker(j);
    while (!stbi__EOI(m)) {
       if (stbi__SOS(m)) {
+         // buildat: each scan walks every block of the image; real files
+         // have up to 4 (baseline) or around 10 (progressive).
+         // simplified: a pick
+         if (++scans > 64) return stbi__err("too many scans","Corrupt JPEG");
          if (!stbi__process_scan_header(j)) return 0;
          if (!stbi__parse_entropy_coded_data(j)) return 0;
          if (j->marker == STBI__MARKER_none ) {
@@ -5197,15 +5201,30 @@ static int stbi__parse_png_file(stbi__png *z, int scan, int req_comp)
          }
 
          case STBI__PNG_TYPE('I','E','N','D'): {
-            stbi__uint32 raw_len, bpl;
+            stbi__uint32 raw_len;
             if (first) return stbi__err("first not IHDR", "Corrupt PNG");
             if (scan != STBI__SCAN_load) return 1;
             if (z->idata == NULL) return stbi__err("no IDAT","Corrupt PNG");
-            // initial guess for decoded data size to avoid unnecessary reallocs
-            bpl = (s->img_x * z->depth + 7) / 8; // bytes per line, per component
-            raw_len = bpl * s->img_y * s->img_n /* pixels */ + s->img_y /* filter mode per row */;
-            z->expanded = (stbi_uc *) stbi_zlib_decode_malloc_guesssize_headerflag((char *) z->idata, ioff, raw_len, (int *) &raw_len, !is_iphone);
-            if (z->expanded == NULL) return 0; // zlib should set error
+            // buildat: IDAT inflates into a buffer of the size the header
+            // needs (each interlace pass's rows with their filter bytes)
+            // instead of a growing one
+            {
+               static const int xo[7] = { 0,4,0,2,0,1,0 }, yo[7] = { 0,0,4,0,2,0,1 };
+               static const int xs[7] = { 8,8,4,4,2,2,1 }, ys[7] = { 8,8,8,4,4,2,2 };
+               stbi__zbuf zb;
+               raw_len = 0;
+               for (i = 0; i < (interlace ? 7u : 1u); ++i) {
+                  stbi__uint32 px = interlace ? (s->img_x - xo[i] + xs[i]-1) / xs[i] : s->img_x;
+                  stbi__uint32 py = interlace ? (s->img_y - yo[i] + ys[i]-1) / ys[i] : s->img_y;
+                  if (px && py) raw_len += (((s->img_n * px * z->depth) + 7) >> 3) * py + py;
+               }
+               z->expanded = (stbi_uc *) stbi__malloc(raw_len);
+               if (z->expanded == NULL) return stbi__err("outofmem", "Out of memory");
+               zb.zbuffer = z->idata;
+               zb.zbuffer_end = z->idata + ioff;
+               if (!stbi__do_zlib(&zb, (char *) z->expanded, raw_len, 0, !is_iphone)) return 0; // zlib should set error
+               raw_len = (stbi__uint32) (zb.zout - zb.zout_start);
+            }
             STBI_FREE(z->idata); z->idata = NULL;
             if ((req_comp == s->img_n+1 && req_comp != 3 && !pal_img_n) || has_trans)
                s->img_out_n = s->img_n+1;
