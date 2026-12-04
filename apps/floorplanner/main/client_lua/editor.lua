@@ -8628,8 +8628,8 @@ function M.start(d)
 	-- "unlit|pbr" the 3D lighting (the palette folded, out of the shot's
 	-- way); "selall" the walls and
 	-- rooms selected; "cap": 15 image entries in one edit, then 14;
-	-- "dump": the Img entries logged; "two": only the two entries; "del
-	-- png": "Img png" deleted; "pick": the file picker for the palette's
+	-- "dump": the Img entries logged; "two": only the two entries; "pick":
+	-- the file picker for the palette's
 	-- entry, as "Choose an image..." but also when viewing; "px x y z ...":
 	-- those points (mm) in the 3D view's pixels
 	magic.SubscribeToEvent("command_seq:fp_image", function(_, d)
@@ -8649,10 +8649,6 @@ function M.start(d)
 			send({img(doc.placeholder(), "Img png"), img(doc.placeholder(), "Img jpg")},
 					function(err)
 				log:info("fp_image: two " .. err)
-			end)
-		elseif what == "del png" then
-			send({{op = "delete", ent = {id = entry("Img png").id}}}, function(err)
-				log:info("fp_image: del " .. err)
 			end)
 		elseif what == "pick" then
 			S.image_pick = {ent = S.material}

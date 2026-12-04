@@ -156,9 +156,10 @@ static const uint64_t MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 // [FP_IMAGE_MATERIAL] An image material's picture: a side at most (the
 // clients decode it with image_load_data at this max_side, which also caps
 // the file at its square in bytes), and image entries a plan, the
-// pictures kept for them (the unused ones go when an upload is over), and their
-// pixels together: a client's textures, 4 bytes a pixel and a third more
-// for the mipmaps (85 MB here, 16 pictures of 2048 x 2048 were 360 MB)
+// pictures kept for them (the unused ones go when an upload is over and
+// that makes it fit), and their pixels together: a client's textures, 4
+// bytes a pixel and a third more for the mipmaps (85 MB here, 16
+// pictures of 2048 x 2048 were 360 MB)
 // simplified: picks; the user's storage (USER_BYTES) is the tighter limit
 static const uint32_t MAX_MAT_IMAGE_SIDE = 2048;
 static const size_t MAX_MAT_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -913,6 +914,10 @@ static ss_ image_stripped(const ss_ &d)
 			while(end < d.size() && !(u(end) == 0xff && end + 1 < d.size() &&
 					u(end + 1) != 0 && (u(end + 1) < 0xd0 || u(end + 1) > 0xd7)))
 				end++;
+			// cut short after an FF: dropped, or a second strip would read
+			// it with the end marker's as a fill and drop it then
+			if(end == d.size() && end > i + 2 + len && u(end - 1) == 0xff)
+				end--;
 		}
 		if(!((m >= 0xe0 && m <= 0xef && m != 0xee) || m == 0xfe))
 			out += d.substr(i, end - i);
@@ -969,10 +974,16 @@ static ss_ material_image_file(const ss_ &d)
 			.substr(0, 16)+(d.compare(0, 4, "\x89PNG") == 0 ? ".png" : ".jpg");
 }
 
-// A file's bytes, "" when it does not read
-static ss_ read_bytes(const ss_ &path)
+// A file's bytes, "" when it does not read; its first `max` with `max`
+static ss_ read_bytes(const ss_ &path, size_t max = 0)
 {
 	std::ifstream is(path, std::ios::binary);
+	if(max){
+		ss_ d(max, '\0');
+		is.read(&d[0], max);
+		d.resize(is.gcount());
+		return d;
+	}
 	std::ostringstream data;
 	data<<is.rdbuf();
 	return is.good() || is.eof() ? data.str() : "";
@@ -4069,8 +4080,9 @@ struct Module: public interface::Module
 	// Answered with "fp:image_result" {error, file, w, h, avg}; the editor
 	// then sets an entry's `image` to the file, an edit as any. Over a limit
 	// (files, pixels, the owner's storage), the pictures no entry uses go
-	// before it is refused, but those an editor's next edit may name (its
-	// uploads since its last batch: Peer::pics_pending).
+	// if that makes it fit, but those an editor's next edit may name (its
+	// uploads since its last batch: Peer::pics_pending); if not, it is
+	// refused with them kept.
 	// simplified: an undo of an entry, or a backup restored, past an upload
 	// that took its picture away has the entry drawn plain
 	struct ImageResult
@@ -4096,11 +4108,17 @@ struct Module: public interface::Module
 		};
 		if(!plan)
 			return answer("Not in a plan");
-		if(!can_edit(packet.sender))
-			return answer(edit_refusal(packet.sender));
-		// (as a chat line: five a second, ten at once, as a paste sends)
+		// (as a chat line: five a second, ten at once, as a paste sends; a
+		// viewer's refused ones too)
 		if(!spend_msg(packet.sender, 20))
 			return answer("Too many pictures; slow down");
+		if(!can_edit(packet.sender))
+			return answer(edit_refusal(packet.sender));
+		// (what stripping takes away has a little room: a camera's EXIF, a
+		// profile)
+		if(packet.data.size() > MAX_MAT_IMAGE_BYTES + (1 << 20))
+			return answer("The picture is over "+
+					itos((int)(MAX_MAT_IMAGE_BYTES >> 20))+" MiB");
 		const ss_ data = image_stripped(packet.data);
 		const ss_ why = image_refusal(data, r.w, r.h, r.avg);
 		if(!why.empty())
@@ -4129,36 +4147,46 @@ struct Module: public interface::Module
 			if(!material_image_name(name))
 				continue;
 			const ss_ path = dir+"/"+name;
+			// (the header's bytes; a JPEG's frame header past them, whole)
 			uint32_t w = 0, h = 0;
-			image_header_size(read_bytes(path), w, h);
+			if(!image_header_size(read_bytes(path, 64 * 1024), w, h))
+				image_header_size(read_bytes(path), w, h);
 			pics.push_back({path, (uint64_t)w * h, fs::file_size(path),
 					keep.count(name) > 0});
 		}
-		// The limits with the pictures there, and if over one, again with
-		// the unused ones gone (kept till then: an undo of a change of
-		// picture draws the old one)
+		// The limits with the pictures there, and if over one, again
+		// without the unused ones, which go only if that makes it fit (kept
+		// till then: an undo of a change of picture draws the old one)
 		ss_ owner, no;
 		plan->m_store->get("meta/owner", owner);
 		uint64_t freed = 0;
-		for(int drop = 0; drop < 2 && (drop == 0 || !no.empty()); drop++){
-			uint64_t pixels = (uint64_t)r.w * r.h;
+		int drop = 0;
+		for(; drop < 2 && (drop == 0 || !no.empty()); drop++){
+			uint64_t pixels = (uint64_t)r.w * r.h, unused = 0;
 			size_t files = 0;
 			for(const Pic &p : pics){
-				if(drop && !p.kept && fs::remove_all(p.path)){
-					freed += p.size;
+				if(drop && !p.kept){
+					unused += p.size;
 					continue;
 				}
 				pixels += p.pixels;
 				files++;
 			}
-			usage_change(owner, -(int64_t)freed);
+			usage_change(owner, -(int64_t)unused);
 			const ss_ full = owner.empty() ? "" : over_limit(owner, data.size());
+			usage_change(owner, unused);
 			no = files >= MAX_MAT_IMAGE_FILES ?
 					"The plan has "+itos((int)files)+" pictures in use" :
 					pixels > MAX_MAT_IMAGE_PIXELS ? "The plan's pictures would be "+
 					itos((int)(pixels >> 20))+" M pixels; "+
 					itos((int)(MAX_MAT_IMAGE_PIXELS >> 20))+" M at most" :
 					!full.empty() ? "Not stored in "+owner+"'s plan: "+full : "";
+		}
+		if(drop == 2 && no.empty()){
+			for(const Pic &p : pics)
+				if(!p.kept && fs::remove_all(p.path))
+					freed += p.size;
+			usage_change(owner, -(int64_t)freed);
 		}
 		// (whole or not at all)
 		if(no.empty() && (!fs::create_directories(dir) ||
