@@ -4926,8 +4926,13 @@ do
 			return
 		end
 		if S.tool == "box" and not t then
-			-- A lamp is placed with a click, its size its own
+			-- A lamp is placed with a click, its size its own. The footprint
+			-- starts where it was pressed, which a quick drag is already far
+			-- from (as E.elec_tool_drag)
+			local mx, my = S.mx, S.my
+			S.mx, S.my = S.press.mx, S.press.my
 			local x, z = snapped_point(nil)
+			S.mx, S.my = mx, my
 			if x and S.shape ~= "lamp" then
 				S.drag = {kind = "footprint", x0 = x, z0 = z, x1 = x, z1 = z}
 			end

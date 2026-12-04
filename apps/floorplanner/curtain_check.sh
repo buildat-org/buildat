@@ -6,7 +6,8 @@
 # [FP_CURTAIN] Curtains. alice (first_admin) on her server's p1:
 #   1. the Object tool's Shape "curtain", a line dragged in the plan a
 #      little off square, in a fresh plan (white drywall its only entry):
-#      a curtain along the drag (yaw 0), 150 deep (the panel's, not the
+#      a curtain along the drag (yaw 0) from where it was pressed (each
+#      drag's start is checked), 150 deep (the panel's, not the
 #      drag's other side), of a new "Fabric" entry, closed; a sheer
 #      (glass) and a lamp entry by MCP;
 #   2. its states: slid open by its panel's State dropdown, tied back as
@@ -72,7 +73,7 @@ client "$CL" "$t/alice.cmd" 1100x800
 exec 3> "$t/alice.cmd"
 
 cat > "$t/p.py" <<'PY'
-import base64, hashlib, json, os, re, secrets, shutil, sys, time
+import base64, hashlib, json, math, os, re, secrets, shutil, sys, time
 import urllib.error, urllib.parse, urllib.request
 phase, B, t, CL = sys.argv[1:5]
 MCP = B + "/api/v1/mcp"
@@ -245,8 +246,27 @@ cmd("frames 3", "event fp_elec cam3d 0 1400 -3500 0 5", "frames 10", "keypress F
 cmd("frames 3", 'click Button "Start editing"', "delay 500", "keypress O",
     "delay 300")
 step("dropdown_", 'click DropDownList "▼" 980 99', "wait_log 3000 dropdown_")
-# (40 px off square: a box's footprint would be ~250 x 40)
-cmd("frames 3", 'click Text "curtain"', "frames 3", "mouse_pos 400 450",
+cmd("frames 3", 'click Text "curtain"')
+def view(label):
+    m = step(r"fp_view \(%s\): 2d: the plan at (-?\d+), (-?\d+), (\d+) mm across" %
+        label, "frames 3", "event fp_view " + label)
+    return [int(v) for v in m.groups()]
+def px(wx, wz):  # (a 1100 x 800 window)
+    return round(550 + (wx - cx) * 800 / span), round(400 - (wz - cz) * 800 / span)
+# A curtain's rail's start: local x is (cos yaw, -sin yaw) in the plan
+def start_of(c):
+    a, w = math.radians(c["yaw"] / 1000), c["fields"][0]
+    return c["x"] - math.cos(a) * w / 2, c["z"] + math.sin(a) * w / 2
+# Its start where the drag was pressed (snapped to the grid), not where the
+# cursor first moved past the drag's few px (it was)
+def starts_at(c, wx, wz, tol=55):
+    sx, sz = start_of(c)
+    assert abs(sx - wx) <= tol and abs(sz - wz) <= tol, ("the drag's start", sx, sz,
+        wx, wz, c)
+cx, cz, span = view("first")
+# (40 px off square: a box's footprint would be ~250 x 40; 50 px right
+# before the drag starts)
+cmd("frames 3", "mouse_pos 400 450",
     "delay 200", "mouse_down left", "delay 100", "mouse_pos 450 455", "delay 100",
     "mouse_pos 650 490", "delay 200", "mouse_up left", "delay 800")
 cs = until(curtains, "a curtain made")
@@ -255,6 +275,7 @@ cid, c = list(cs.items())[0]
 assert c["drape"] == 0 and c["mat"] == "Fabric" and c["kind"] == 8 and \
     c["fields"][2] == 150 and c["fields"][1] == 2400 and c["fields"][0] > 1000 and \
     c["yaw"] == 0, c
+starts_at(c, cx + (400 - 550) * span / 800, cz - (450 - 400) * span / 800)
 s = until(lambda: seen().get(cid), "the curtain in the client")
 assert s["kind"] == 8 and s["lines"][0] > 2, s
 ok("the Object tool's curtain in a fresh plan: %s along the drag (yaw 0), closed, "
@@ -382,21 +403,20 @@ for v, want in ((1, box), (0, cid)):
 ok("in the plan a click on its middle: slid open the box under it, closed the curtain")
 # A rail drawn to a wall (200 thick, 1.5 m before it along x) ends at its
 # face, 100 from its centreline where the snap puts the cursor; undone. The
-# wall's right end an L's corner, its other wall on to -z
+# wall's right end an L's corner, its other wall on to -z. All on the grid
+# (100) about gx, as the drags' starts snap to it
+gx = round(x / 100) * 100
 r = edit([{"op": "create", "ent": {"id": -1, "type": "node", "ints": {"layout": lay,
-    "x": x - 1000, "z": z - 1500}}}, {"op": "create", "ent": {"id": -2, "type": "node",
-    "ints": {"layout": lay, "x": x + 1000, "z": z - 1500}}}, {"op": "create", "ent": {
+    "x": gx - 1000, "z": z - 1500}}}, {"op": "create", "ent": {"id": -2, "type": "node",
+    "ints": {"layout": lay, "x": gx + 1000, "z": z - 1500}}}, {"op": "create", "ent": {
     "id": -3, "type": "wall", "ints": {"a": -1, "b": -2, "thickness": 200}}},
     {"op": "create", "ent": {"id": -4, "type": "node", "ints": {"layout": lay,
-    "x": x + 1000, "z": z - 3500}}}, {"op": "create", "ent": {"id": -5, "type": "wall",
+    "x": gx + 1000, "z": z - 3500}}}, {"op": "create", "ent": {"id": -5, "type": "wall",
     "ints": {"a": -2, "b": -4, "thickness": 200}}}])
-m = step(r"fp_view \(rail\): 2d: the plan at (-?\d+), (-?\d+), (\d+) mm across",
-    "event fp_select %d 2d" % cid, "frames 3", "event fp_view rail")
-cx, cz, span = (int(v) for v in m.groups())
-def px(wx, wz):  # (a 1100 x 800 window)
-    return round(550 + (wx - cx) * 800 / span), round(400 - (wz - cz) * 800 / span)
-sx, sy = px(x - 500, z - 500)
-ex, ey = px(x - 500, z - 1500)
+step("fp_select: ", "event fp_select %d 2d" % cid)
+cx, cz, span = view("rail")
+sx, sy = px(gx - 500, z - 500)
+ex, ey = px(gx - 500, z - 1500)
 # (the Object tool lets go of the selection)
 cmd("keypress O", "frames 3", "mouse_pos %d %d" % (sx, sy), "delay 200", "mouse_down left", "delay 100",
     "mouse_pos %d %d" % (sx, sy + 5), "delay 100", "mouse_pos %d %d" % (ex, ey),
@@ -405,6 +425,7 @@ cs = until(lambda: (lambda q: len(q) == 2 and q)(curtains()), "a curtain to the 
 nc = cs[[k for k in cs if k != cid][0]]
 end = nc["z"] - nc["fields"][0] / 2
 assert nc["yaw"] == 90000 and abs(end - (z - 1400)) <= 3, (nc, z)
+starts_at(nc, gx - 500, z - 500, 3)
 shot("rail_wall")
 cmd("keydown ctrl", "frames 2", "keypress Z", "frames 2", "keyup ctrl")
 until(lambda: len(curtains()) == 1, "the curtain to the wall undone")
@@ -412,26 +433,23 @@ ok("a rail drawn to a wall: its end %.0f mm from the wall's face" % (end - (z - 
 # One from inside the L to its corner node (the snap's) ends where it meets
 # the first wall's face, 800, 400 along (it went to infinity: a node on an
 # outline's edge read as in it)
-m = step(r"fp_view \(rail2\): 2d: the plan at (-?\d+), (-?\d+), (\d+) mm across",
-    "frames 3", "event fp_view rail2")
-cx, cz, span = (int(v) for v in m.groups())
-sx, sy = px(x, z - 2000)
-ex, ey = px(x + 1000, z - 1500)
-# (a drag starts where the cursor is 5 px from the press: pressed 5 px
-# above its start)
-cmd("frames 3", "mouse_pos %d %d" % (sx, sy - 5), "delay 200", "mouse_down left",
-    "delay 100", "mouse_pos %d %d" % (sx, sy), "delay 100", "mouse_pos %d %d" % (ex, ey),
-    "delay 200", "mouse_up left", "delay 300")
+cx, cz, span = view("rail2")
+sx, sy = px(gx, z - 2000)
+ex, ey = px(gx + 1000, z - 1500)
+cmd("frames 3", "mouse_pos %d %d" % (sx, sy), "delay 200", "mouse_down left",
+    "delay 100", "mouse_pos %d %d" % (sx + 5, sy - 5), "delay 100",
+    "mouse_pos %d %d" % (ex, ey), "delay 200", "mouse_up left", "delay 300")
 cs = until(lambda: (lambda q: len(q) == 2 and q)(curtains()), "a curtain to the corner")
 nc = cs[[k for k in cs if k != cid][0]]
-assert abs(nc["x"] - (x + 400)) <= 3 and abs(nc["z"] - (z - 1800)) <= 3 and \
-    abs(nc["fields"][0] - 894) <= 3, (nc, x, z, m.group(0))
+starts_at(nc, gx, z - 2000, 3)
+assert abs(nc["x"] - (gx + 400)) <= 3 and abs(nc["z"] - (z - 1800)) <= 3 and \
+    abs(nc["fields"][0] - 894) <= 3, (nc, gx, z, cx, cz, span)
 shot("rail_corner")
 cmd("keydown ctrl", "frames 2", "keypress Z", "frames 2", "keyup ctrl")
 until(lambda: len(curtains()) == 1, "the curtain to the corner undone")
 edit([{"op": "delete", "ent": {"id": r["ids"][k]}} for k in ("-3", "-5", "-1", "-2", "-4")])
 ok("a rail drawn to an L's corner node: %d wide about %d, %d" % (nc["fields"][0],
-    nc["x"] - x, nc["z"] - z))
+    nc["x"] - gx, nc["z"] - z))
 cmd("event fp_curtain %d 2" % cid)
 drape_is(cid, 2)
 
