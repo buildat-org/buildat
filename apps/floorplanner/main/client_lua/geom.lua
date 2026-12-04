@@ -551,26 +551,42 @@ end
 -- piece in the walls, on a face or out. An end in the walls moves along
 -- the rail to where it leaves them (outlines meeting at a mitre are one);
 -- a rail in or on the walls all along moves out of them on side s (1 left
--- of 0 to 1, -1 right) and half the cloth's depth d further, so the cloth
--- is out of the walls, and then its ends off any wall they are in.
--- simplified: a rail along a face and past the wall's end stays half in it
+-- of 0 to 1, -1 right) into the first gap the cloth's depth d fits in, d/2
+-- past its wall, and then its ends off any wall they are in.
+-- simplified: a rail along a face and past the wall's end stays half in
+-- it; the way out is looked for from the rail's middle only, so one along
+-- a wall with a T's stem at its middle on side s moves past the stem's end
+-- (the upgrade: the nearest face along the whole rail)
 function M.rail_off_walls(x0, z0, x1, z1, polys, s, d)
-	-- 2 in an outline, 1 on an edge (half a mm), 0 out
+	local function in_any(x, z)
+		for _, pts in ipairs(polys) do
+			if M.point_in_polygon(x, z, pts) then
+				return true
+			end
+		end
+	end
+	-- 2 in an outline, 1 on an edge (half a mm), 0 out. An edge with wall
+	-- a mm to both sides of it (outlines meeting at a mitre, a T or a split)
+	-- is in
 	local function at(x, z)
-		local on = 0
+		local on, seam = false, false
 		for _, pts in ipairs(polys) do
 			for i = 1, #pts do
 				local a, b = pts[i], pts[i % #pts + 1]
 				local _, _, _, dist = M.nearest_on_segment(x, z, a[1], a[2], b[1], b[2])
 				if dist < 0.5 then
-					on = 1
+					local ex, ez = b[1] - a[1], b[2] - a[2]
+					local l = len(ex, ez)
+					if l > 0 and in_any(x - ez / l, z + ex / l) and
+							in_any(x + ez / l, z - ex / l) then
+						seam = true
+					else
+						on = true
+					end
 				end
 			end
-			if on == 0 and M.point_in_polygon(x, z, pts) then
-				return 2
-			end
 		end
-		return on
+		return on and 1 or (seam or in_any(x, z)) and 2 or 0
 	end
 	-- The ray from p along v cut where it crosses an edge (crossings within
 	-- 0.01 mm of its ends or each other one), up to tmax (v's lengths; nil:
@@ -636,8 +652,9 @@ function M.rail_off_walls(x0, z0, x1, z1, polys, s, d)
 		local nx, nz = -dz / l * s, dx / l * s
 		local ts, k = pieces((x0 + x1) / 2, (z0 + z1) / 2, nx, nz)
 		local o = d / 2
+		-- the first gap the cloth fits in (the last piece is past them all)
 		for i = 1, #k do
-			if k[i] < 2 then
+			if k[i] < 2 and (i == #k or ts[i + 1] - ts[i] >= d) then
 				o = ts[i] + d / 2
 				break
 			end
@@ -1106,6 +1123,20 @@ do
 	near(len(x1 - x0, z1 - z0), len(1732, 1000), "a 30° rail's length")
 	local off = cross(1732, 1000, x0 - 1732, z0 - 1000) / len(1732, 1000)
 	assert(math.abs(off - 125) < 1, "a 30° rail out of its wall: " .. off)
+	-- Where outlines meet (a split, a T, a mitre) is in the wall: to the
+	-- split's node, at the face; along across it, out by the whole 125
+	local I = outlines({0, 0, 2000, 0, 1, 2, 0, 100}, {2000, 0, 4000, 0, 2, 3, 0, 100})
+	rail({2000, 1000, 2000, 50}, 2000, 1000, 2000, 0, I, 1, 150)
+	rail({500, 125, 3500, 125}, 500, 0, 3500, 0, I, 1, 150)
+	local T = outlines({0, 0, 2000, 0, 1, 2, 0, 100}, {2000, 0, 4000, 0, 2, 3, 0, 100},
+			{2000, 0, 2000, 2000, 2, 4, 0, 100})
+	rail({2000, -1000, 2000, -50}, 2000, -1000, 2000, 0, T, 1, 150)
+	-- at 45° to the L's corner node, along its mitre: at its inner corner
+	rail({2000, 2000, 3950, 50}, 2000, 2000, 4000, 0, L, 1, 150)
+	-- Parallel walls 40 apart: along one toward the gap, past the other,
+	-- as the cloth does not fit in the gap
+	local P = outlines({0, 0, 4000, 0, 1, 2, 0, 100}, {0, 140, 4000, 140, 3, 4, 0, 100})
+	rail({500, 265, 3500, 265}, 500, 0, 3500, 0, P, 1, 150)
 end
 
 -- A corner given twice (two walls' outlines meeting at a room corner) or a
