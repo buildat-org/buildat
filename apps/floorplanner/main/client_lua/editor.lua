@@ -965,8 +965,12 @@ end
 -- worked out cells and the grid from them (apply_daylight, its key
 -- forgotten), and the white (M.wb_tick). Left as the new context had
 -- them, the 3D view was white (a NaN in any of them, through the meter).
--- The drawn probes go round every frame and come back by themselves.
--- extensions/launch_world's handler is the model.
+-- The drawn probes go round every frame, but until a room's six faces are
+-- drawn again its atlas rows, ambient cubes and grid are the new
+-- context's: none is ready, as at the start, and the round starts at a
+-- row's first face, so the room is lit without them until then. The colour
+-- picker's wheel and sheet, written from Lua, are drawn again by building
+-- its window again. extensions/launch_world's handler is the model.
 magic.SubscribeToEvent("ScreenMode", function()
 	local pu = M.palette_upload
 	if pu then
@@ -975,12 +979,17 @@ magic.SubscribeToEvent("ScreenMode", function()
 	M.previews = nil
 	if M.sky then
 		M.sky.cube:update_now()
-		log:info("fp sky cube: drawn")
+		log:info("fp sky cube: redrawn")
+	end
+	M.probe_ready = {}
+	if M.probe then
+		M.probe.i = 0
 	end
 	S.daylight_key = nil
 	if M.wb then
 		M.wb.key = nil
 	end
+	M.rebuild_picker()
 	log:info("screen mode changed: the palette texture goes back on")
 end)
 
@@ -4193,6 +4202,14 @@ build_picker = function()
 			build_picker()
 		end,
 		on_close = close_picker})
+end
+-- For the ScreenMode handler: the wheel's and the sheet's textures, as the
+-- palette's, are blank in a new GL context (F11; white_connect_check's
+-- multisampling change kept them on the Intel driver here)
+function M.rebuild_picker()
+	if picker_win then
+		build_picker()
+	end
 end
 
 -- Which named colours fit a field of an entry: a wood's own colour is a

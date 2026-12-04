@@ -24,8 +24,9 @@
 # read 175 against 76 lit. Then a new GL context (Antialiasing 2x in the
 # client's settings, as F11 does), whose cube and the lighting's other
 # textures written from Lua are new with nothing in them (white, 181,
-# with only the cube drawn again). Asserted: "fp sky cube: drawn" once for the first
-# 3D view and once more for the new context -- a driver that zeroes new
+# with only the cube drawn again). Asserted: "fp sky cube: drawn" once,
+# for the first 3D view, and "redrawn" for the new context -- a driver
+# that zeroes new
 # memory (llvmpipe, WebGL) reflects black and passes the shots -- and
 # each 3D shot's mean under 140.
 #   apps/floorplanner/white_connect_check.sh [connects]
@@ -95,8 +96,13 @@ BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=refl timeout 240 bin/buildat -o launch_ui=
 	fail "the reflective box's drive ($t/refl.log: $(grep -a "Command sequence failed" "$t/refl.log" | tail -1))"
 grep -aq "Palette [0-9]*: reflect 0 -> 1000" "$t/refl.log" && grep -aq "Placed Box" "$t/refl.log" ||
 	fail "no reflective entry or no box placed ($t/refl.log)"
-drawn=$(grep -av "command: \|wait_log" "$t/refl.log" | grep -ac "fp sky cube: drawn")
-[ "$drawn" = 2 ] || fail "the sky's cube drawn $drawn times, not on the first 3D view and the new GL context ($t/refl.log)"
+# Redrawn on every ScreenMode, which a window manager's resize sends too:
+# at least once after the multisampling change
+grep -av "command: \|wait_log" "$t/refl.log" > "$t/refl.out"
+drawn=$(grep -ac "fp sky cube: drawn" "$t/refl.out")
+redrawn=$(sed -n '/dropdown_multisampling open/,$p' "$t/refl.out" | grep -ac "fp sky cube: redrawn")
+[ "$drawn" = 1 ] && [ "$redrawn" -ge 1 ] ||
+	fail "the sky's cube drawn $drawn times (want 1), redrawn $redrawn after the new GL context (want 1 or more) ($t/refl.log)"
 python3 -I - "$t/refl.png" "$t/reset.png" <<'PY' || fail "the 3D view white after a box placed in 2D or a new GL context ($t)"
 import sys
 from PIL import Image, ImageStat

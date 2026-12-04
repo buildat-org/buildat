@@ -2221,6 +2221,7 @@ function M.apply_daylight()
 		-- Its cube drawn on the next frame, by the treeline set below
 		M.sky = M.daylight.new_sky(scene)
 		M.sky.treeline = st.treeline
+		M.sky.material:SetShaderParameter("TreeGround", ground_node.position.y)
 		log:info("fp sky cube: drawn")
 	end
 	M.sky:show(true)
