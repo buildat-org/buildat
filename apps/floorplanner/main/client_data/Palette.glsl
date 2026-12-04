@@ -313,7 +313,7 @@ void Surface(vec3 p, inout vec3 n, out vec3 albedo, out float spec, out float po
             vec3 a = abs(n);
             vec2 w;
             if (a.y >= a.x && a.y >= a.z)
-                w = vec2(p.x * sign(n.y), p.z);
+                w = vec2(-p.x * sign(n.y), -p.z);
             else if (a.x >= a.z)
                 w = vec2(p.z * sign(n.x), p.y);
             else

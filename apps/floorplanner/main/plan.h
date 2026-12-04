@@ -821,12 +821,13 @@ struct Plan
 					"link lamps";
 		if(e.type == "ebox")
 			return check_ebox(e);
-		// [FP_IMAGE_MATERIAL] An image's picture is one "fp:image" names, and
-		// a plan has MAX_IMAGE_MATERIALS of them at most
+		// [FP_IMAGE_MATERIAL] An entry's picture is none or one "fp:image"
+		// names (kept by any type, for a switch back), and a plan has
+		// MAX_IMAGE_MATERIALS image entries at most
+		if(e.type == "palette" && !e.strs.at("image").empty() &&
+				!material_image_name(e.strs.at("image")))
+			return "Not a picture an image material can have";
 		if(e.type == "palette" && e.ints.at("kind") == MK_IMAGE){
-			const ss_ &f = e.strs.at("image");
-			if(!f.empty() && !material_image_name(f))
-				return "Not a picture an image material can have";
 			m_check_work += m_ents.size();
 			size_t n = 0;
 			for(auto &pair : m_ents)

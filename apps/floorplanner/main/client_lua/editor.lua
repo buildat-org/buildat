@@ -2968,7 +2968,8 @@ function M.apply_alone()
 	end
 	local m = E.voxel_meshes[a.id] or {node = E.profile_nodes[a.id]}
 	if m.node then
-		m.node.enabled = true
+		-- (with its image entries' cells, child nodes)
+		m.node:SetDeepEnabled(true)
 	end
 	if not a.dist then
 		a.dist = M.alone_clamp(W(M.alone_extent()) * 2)
@@ -8627,7 +8628,10 @@ function M.start(d)
 	-- "unlit|pbr" the 3D lighting (the palette folded, out of the shot's
 	-- way); "selall" the walls and
 	-- rooms selected; "cap": 15 image entries in one edit, then 14;
-	-- "dump": the Img entries logged
+	-- "dump": the Img entries logged; "two": only the two entries; "del
+	-- png": "Img png" deleted; "pick": the file picker for the palette's
+	-- entry, as "Choose an image..." but also when viewing; "px x y z ...":
+	-- those points (mm) in the 3D view's pixels
 	magic.SubscribeToEvent("command_seq:fp_image", function(_, d)
 		local what = d:GetString("Param")
 		local function entry(name)
@@ -8641,7 +8645,32 @@ function M.start(d)
 			return {op = "create", ent = {id = id, type = "palette", ints = {
 					kind = MK_IMAGE, base = 0x9aa4b0, scale = 500}, strs = {name = name}}}
 		end
-		if what == "make" then
+		if what == "two" then
+			send({img(doc.placeholder(), "Img png"), img(doc.placeholder(), "Img jpg")},
+					function(err)
+				log:info("fp_image: two " .. err)
+			end)
+		elseif what == "del png" then
+			send({{op = "delete", ent = {id = entry("Img png").id}}}, function(err)
+				log:info("fp_image: del " .. err)
+			end)
+		elseif what == "pick" then
+			S.image_pick = {ent = S.material}
+			buildat.pick_file(".png,.jpg,.jpeg")
+		elseif what:sub(1, 3) == "px " then
+			local v, out = {}, {}
+			for w in what:sub(4):gmatch("%S+") do
+				v[#v + 1] = tonumber(w)
+			end
+			local gw, gh = magic.graphics.width, magic.graphics.height
+			for i = 1, #v - 2, 3 do
+				local p = cam3d:WorldToScreenPoint(magic.Vector3(W(v[i]), W(v[i + 1]),
+						W(v[i + 2])))
+				out[#out + 1] = string.format("%d %d", math.floor(p.x * gw),
+						math.floor(p.y * gh))
+			end
+			log:info("fp_image px: " .. table.concat(out, "; "))
+		elseif what == "make" then
 			local png, jpg, n = doc.placeholder(), doc.placeholder(), {}
 			local ops = {img(png, "Img png"), img(jpg, "Img jpg")}
 			for k, p in ipairs({{-50, -50}, {2550, -50}, {2550, 5050}, {-50, 5050}}) do

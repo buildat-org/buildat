@@ -588,7 +588,8 @@ buildat.sub_packet("fp:image_data", function(data)
 	end
 end)
 function doc.upload_image(bytes, done)
-	image_uploads[#image_uploads + 1] = done
+	-- (false for none: a nil would leave a hole the next answer skips)
+	image_uploads[#image_uploads + 1] = done or false
 	buildat.send_packet("fp:image", bytes)
 end
 buildat.sub_packet("fp:image_result", function(data)
