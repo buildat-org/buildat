@@ -107,17 +107,17 @@ wait_log 5000 kit editor: item section Ranged open
 frames 3
 screenshot @T@/sheet.png
 EOF
-	# 2. Copy as new, Save, Delete; a new one
+	# 2. Copy as new, Save, Delete; a new one. Copy and Delete wait for the
+	# list's line alone: it came in the frame of their own, before a
+	# second wait_log began, and was missed
 	cat <<'EOF'
 click Button "copy kit/sword"
-wait_log 5000 kit editor: item kit/sword copied as kitboss/sword
 wait_log 10000 kit editor: items (9): Tools kit/bomb, Tools kit/pickaxe, Weapons kitboss/sword,
 frames 3
 click Button "Save"
 wait_log 5000 kit editor: item kitboss/sword saved
 wait_log 10000 kit: 9 item types
 click Button "delete kitboss/sword"
-wait_log 5000 kit editor: item kitboss/sword deleted
 wait_log 10000 kit editor: items (8):
 click Button "New item type..."
 wait_log 5000 kit editor: a new item type

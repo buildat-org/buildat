@@ -7,7 +7,7 @@
 #   1. Vanilla on a fixture game (the minimal game and a 1.2 MB loading
 #      picture of noise, made here) over a 300 KB/s link (util/netsim.py):
 #      "load: last flight luanti:loading_picture" lines, its bytes growing over
-#      its ~4 s, and lines of what is whole again after them.
+#      its ~4 s, and after them what is whole again or the world in.
 #   2. The minimal game, joined directly: no flight line.
 # simplified: native only; the web's socket feeds the same buffer
 # (state.cpp's read_socket()).
@@ -62,8 +62,10 @@ grep -aq "loading picture: background.png of 1 " "$t/fl.srv.log" ||
 grep -a "vanilla : load: last" "$t/fl.log" | sed 's/.*load: last //' | uniq -c | cut -c1-120 | head -20
 python3 - "$t/fl.log" <<'PY' || fail "the packet in flight ($t/fl.log)"
 import re, sys
-lines = [l.split("load: last ", 1)[1].strip()
-         for l in open(sys.argv[1], errors="replace") if "vanilla : load: last " in l]
+# And the world in, which can come before the next half second's line
+lines = [l.split("vanilla : load: ", 1)[1].strip().replace("last ", "", 1)
+         for l in open(sys.argv[1], errors="replace")
+         if "vanilla : load: last " in l or "vanilla : load: the world is in" in l]
 fl = [(i, m.group(1), float(m.group(2))) for i, l in enumerate(lines)
       for m in [re.match(r"flight (\S+)  ([0-9.]+) of", l)] if m]
 assert fl, "no flight line"
@@ -74,7 +76,7 @@ assert len(one) >= 2, "%d lines of %s, of %s" % (len(one), name,
                                                  sorted(set(n for _, n, _ in fl)))
 mb = [v for _, v in one]
 assert mb == sorted(mb) and mb[-1] > mb[0], "not growing: %s" % mb
-assert any(not l.startswith("flight") for l in lines[one[-1][0] + 1:]), "nothing whole after it"
+assert any(not l.startswith("flight") for l in lines[one[-1][0] + 1:]), "nothing whole after it, nor the world in"
 print("ok: %s in flight on %d lines, %.2f to %.2f MB" % (name, len(mb), mb[0], mb[-1]))
 PY
 
