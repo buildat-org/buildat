@@ -11,15 +11,18 @@
 # named M1 by typing in its gang's field; the living room's groups M10
 # and M2 by SW W's two fields, each written to SW E's gang too (one
 # batch); the legend sorted A*, C, M1, M2, M10 (numbers in numeric order),
-# "*" on the automatic one and its "*:" line; M1 and M10 warned of (S(M10)
-# could be M1's output 0). Living C kept as A2 by an agent: every group
+# "*" on the automatic one and its "*:" line; M1 and M10 not warned of
+# (no label shared). By an agent's edits Living A named M and made
+# parallel: warned of beside M1 and M2 (S(M1) its output 1 or the desks'),
+# then put back. Living C kept as A2 by an agent: every group
 # kept, no "*:" line. M1 released by clearing the field: the desks
 # automatic again, B (A2 keeps A off). By an agent's edits the kitchen
 # given M2 too and SW E's second gang's name taken away: the warnings (a
 # name kept twice, a group's outputs disagreeing, naming SW E) and the
 # legend's "-- name used twice"; SW E's panel shows "M2 (the group's)".
 # The server refusing a parenthesis, a name past 8 characters, more names
-# than gangs, a "*" and a space. Living C renamed "Kitchen 1" as the
+# than gangs, a "*" and a space; accepting Ä1 and eight Ä (16 bytes),
+# then M2 again. Living C renamed "Kitchen 1" as the
 # kitchen's lamp is: each group's wires keep its own name. SW W down to one
 # gang: its second name dropped; back to two and a name kept on the gang
 # that controls nothing: shown "(controls nothing)", cleared by its field.
@@ -119,6 +122,14 @@ frames 5
 screenshot $t/legend.png
 event fp_elec sigdump named
 C
+	agent sigmode "SW W=2"
+	agent sigset "SW W=M,M2"
+	agent sigset "SW E=M,M2"
+	echo "sync 5000"; echo "event fp_elec sigdump collide"
+	agent sigset "SW W=M10,M2"
+	agent sigset "SW E=M10,M2"
+	agent sigmode "SW W=0"
+	echo "sync 5000"
 	agent sigset "SW N=A2"
 	cat <<C
 sync 5000
@@ -145,6 +156,7 @@ frames 5
 screenshot $t/group.png
 C
 	for v in "A(1" ABCDEFGHI "M2,K3" "A*1" "A 1"; do agent sigset "SW K=$v" :; done
+	for v in Ä1 ÄÄÄÄÄÄÄÄ M2; do agent sigset "SW K=$v"; done
 	agent signame "Living C=Kitchen 1"
 	cat <<C
 sync 5000
@@ -283,7 +295,8 @@ PY
 	fail "get_derived ($SL)"
 python3 -I - "$t/f.log" "$t/f2.log" "$t/derived.json" <<'PY' || fail "the names ($t/f.log)"
 import sys, re, json
-log = open(sys.argv[1], errors="replace").read() + open(sys.argv[2], errors="replace").read()
+log = open(sys.argv[1], encoding="utf-8", errors="replace").read() + open(sys.argv[2],
+	encoding="utf-8", errors="replace").read()
 def dump(tag):
 	got = re.findall(r"fp elec sig " + tag + r": ([^\n]*)", log)
 	assert got and got[-1] == "end", (tag, got)
@@ -312,15 +325,18 @@ has("moved", "group C kept: Kitchen 1", "run KJ-SW K: L1 S(C)",
 	"group D auto: Living C", "run Living C-SW N: L1 S(D)", "group E auto: Desk 1 + Desk 2")
 assert not [l for l in dump("moved") if re.match(r"run KJ-.*\(D\)", l)], dump("moved")
 # Typed names: SW S's M1; SW W's fields M10 and M2, written to SW E's
-# gangs too; the legend by name, numbers in numeric order; M1 and M10
-# warned of
+# gangs too; the legend by name, numbers in numeric order; M1 and M10 not
+# warned of (no wire of one has a label of the other)
 has("named", "signals SW S: 'M1'", "signals SW W: 'M10,M2'", "signals SW E: 'M10,M2'",
 	"run SJ-SW S: L1 S(M1)", "run Living B-SW E: 2T(M10) 2T(M2) S(M10) S(M2)")
 assert legend("named") == ["A*: Living C (SW N)", "C: Kitchen 1 (SW K)",
 	"M1: Desk 1 + Desk 2 (SW S)", "M2: Living B (SW W, SW E)",
 	"M10: Living A (SW W, SW E)", AUTO], legend("named")
-assert warnings("named") == ["warning Names M1 and M10: S(M10) may mean either"], \
-	warnings("named")
+assert warnings("named") == [], warnings("named")
+# Living A kept as M and parallel (its 2 outputs S(M1), S(M2)): the desks'
+# M1 and Living B's M2 share a label with it
+assert warnings("collide") == ["warning Names M and M1: S(M1) may mean either",
+	"warning Names M and M2: S(M2) may mean either"], warnings("collide")
 # Every group kept: no "*" and no "*:" line
 assert legend("allkept") == ["A2: Living C (SW N)", "C: Kitchen 1 (SW K)",
 	"M1: Desk 1 + Desk 2 (SW S)", "M2: Living B (SW W, SW E)",
@@ -343,6 +359,9 @@ WHY = "A signal name is up to 8 characters, no parentheses, \"*\" or spaces"
 for v, why in (("A(1", WHY), ("ABCDEFGHI", WHY), ("A*1", WHY), ("A 1", WHY),
 		("M2,K3", "A box has one signal name an output at most")):
 	assert re.search(r"fp elec: sigset SW K=" + re.escape(v) + ": " + re.escape(why), log), v
+# Multi-byte names counted by characters: 8 of them (16 bytes) accepted
+for v in ("Ä1", "ÄÄÄÄÄÄÄÄ"):
+	assert "fp elec: sigset SW K=" + v + " done" in log, v
 # Two groups' loads of one name: each group's wires its own name
 has("same", "group A2 kept: Kitchen 1", "group M2 kept: Kitchen 1",
 	"run Kitchen 1-SW N: L1 S(A2)", "run KJ-SW K: L1 S(M2)", "run KJ-Kitchen 1: PE N S(M2)")

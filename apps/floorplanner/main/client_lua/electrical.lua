@@ -1086,12 +1086,13 @@ function M.derive(ents, geom)
 	-- (auto false); the automatic ones skip every name kept on any output,
 	-- so that a group in flux never takes a kept one, and every one a kept
 	-- name is followed by digits (a kept A2 keeps A off: A's parallel
-	-- output 2 is S(A2) too); ignoring case
-	local used = {}
+	-- output 2 is S(A2) too), and every one whose stem (no digits at its
+	-- end) is a kept name (a kept A keeps A2 off); ignoring case
+	local used, kept = {}, {}
 	for _, e in pairs(ents) do
 		for _, w in ipairs(e.type == "ebox" and M.signals(e) or {}) do
 			w = w:upper()
-			used[w] = true
+			used[w], kept[w] = true, true
 			while w:find("%d$") do
 				w = w:sub(1, -2)
 				used[w] = true
@@ -1105,16 +1106,19 @@ function M.derive(ents, geom)
 			n = n + 1
 			l = string.char(65 + (n - 1) % 26) ..
 					(n > 26 and tostring(math.floor((n - 1) / 26) + 1) or "")
-			l = not used[l] and l or nil
+			l = not used[l] and not kept[l:match("^%a+")] and l or nil
 		end
 		letters[g.key] = l
 		g.letter, g.auto = l, not g.signal
 	end
 	-- Never renamed silently: a name two groups keep, a group whose
 	-- outputs keep different names (or some none: a split, a merge, an
-	-- output added; the boxes not keeping the one used named), one name
-	-- another's and digits (S(M1): M's parallel output 1, or M1's)
-	local keepers, names = {}, {}
+	-- output added; the boxes not keeping the one used named), two
+	-- groups' wires with one label (S(M1): M's parallel output 1 and M1's
+	-- switched live; X(M11): M's series link 11 and M1's link 1)
+	-- simplified: a group's outputs counted over all its circuits; one
+	-- split over two may be warned of with no label shared
+	local keepers, labels, said = {}, {}, {}
 	for _, g in ipairs(groups) do
 		if g.signal then
 			local k = g.signal:upper()
@@ -1136,21 +1140,25 @@ function M.derive(ents, geom)
 					"': its outputs keep different signal names (" .. table.concat(t, ", ") ..
 					"), " .. g.signal .. " used, missing on " .. table.concat(lack, ", "))
 		end
-		names[#names + 1] = letters[g.key] and {l = letters[g.key], box = g.gangs[1].box}
+		local l, n = letters[g.key] or "", #g.gangs
+		local t = {"S(" .. l .. ")"}
+		for k = 1, g.mode == 2 and n > 1 and n or g.mode == 3 and n - 1 or 0 do
+			t[k + 1] = (g.mode == 2 and "S(" or "X(") .. l .. k .. ")"
+		end
+		for _, s in ipairs(l ~= "" and t or {}) do
+			local o = labels[s:upper()]
+			if o and o:upper() ~= l:upper() and not said[o .. " " .. l] then
+				said[o .. " " .. l] = true
+				warn(out, "signal_name", g.gangs[1].box, "Names " .. o .. " and " .. l ..
+						": " .. s .. " may mean either")
+			end
+			labels[s:upper()] = o or l
+		end
 	end
 	for _, l in pairs(keepers) do
 		if #l > 1 then
 			warn(out, "signal_name", l.box, "Signal name " .. l.name .. " kept by groups " ..
 					table.concat(l, ", "))
-		end
-	end
-	for _, a in ipairs(names) do
-		for _, b in ipairs(names) do
-			local x, y = a.l:upper(), b.l:upper()
-			if #y > #x and y:sub(1, #x) == x and y:sub(#x + 1):find("^%d+$") then
-				warn(out, "signal_name", b.box, "Names " .. a.l .. " and " .. b.l ..
-						": S(" .. b.l .. ") may mean either")
-			end
 		end
 	end
 	-- **What of a run is there already** (a renovation's): its conductors

@@ -586,12 +586,21 @@ local SIG_RUNS = {{1, "Living A", "Living C", 2}, {1, "Living C", "SW N", 2}}
 local function sig_command(cmd, arg)
 	if cmd == "sigadd" then
 		build_case(SIG_BOXES, SIG_CONTROLS, {}, SIG_RUNS, {}, "sigadd")
-	elseif cmd == "sigset" or cmd == "signame" then
-		-- A box's signals, or its name, by its name, as an agent's edit:
-		-- "sigset SW K=M2,", "signame Living C=Kitchen 1"
+	elseif cmd == "sigset" or cmd == "signame" or cmd == "sigmode" then
+		-- A box's signals, its name or its outputs' modes, by its name, as
+		-- an agent's edit: "sigset SW K=M2,", "signame Living C=Kitchen 1",
+		-- "sigmode SW W=2,0"
 		local n, v = arg:match("^(.-)=(.*)$")
-		send({{op = "set", ent = {id = by_name(n).id, strs = {[cmd == "sigset" and
-				"signals" or "name"] = v}}}}, done(cmd .. " " .. arg))
+		local ent, modes = {id = by_name(n).id}, {}
+		for m in v:gmatch("%d+") do
+			modes[#modes + 1] = tonumber(m)
+		end
+		if cmd == "sigmode" then
+			ent.lists = {mode = modes}
+		else
+			ent.strs = {[cmd == "sigset" and "signals" or "name"] = v}
+		end
+		send({{op = "set", ent = ent}}, done(cmd .. " " .. arg))
 	elseif cmd == "sigdump" then
 		-- Every group's letter, every run's label, every controller's
 		-- signals, the signal warnings; the legend's lines as drawn, in order
