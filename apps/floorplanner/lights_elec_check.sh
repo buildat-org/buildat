@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
-# cost: ~1 min (2026-11-30)
-# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/tool_electrical_check.lua apps/floorplanner/main/plan.h
+# cost: ~1 min (2026-12-05)
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/objgroup.lua apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/tool_electrical_check.lua apps/floorplanner/main/plan.h
 # [FP_LIGHTS_ELEC] The old Switch objects into the electrical model. A
 # plan of a 6 x 4 m room is made, quit, and old-style lamps and switches
 # written into its save as an older build left them (and into an export
@@ -17,8 +17,11 @@
 # and logs no Lua error. Shots, at night: walking at S3 with every lamp
 # off and with L3 on; the Electrical view with a ceiling box selected.
 # [FP_LAMP_BOXES] Then lamps linked by clicks to a device box, an outlet
-# and (a group's, by its frame) a ceiling box, switched (step 5);
-# device_panel.png the device box's panel.
+# and (a group's, by its frame) a ceiling box, switched; one lamp of the
+# group alone by Alt+click; lamps dropped by a role change and by the
+# Outlets dropdown (undone), refused by the server at a data outlet
+# (step 5); device_panel.png the device box's panel, outlet_panel.png
+# the outlet's.
 #   apps/floorplanner/lights_elec_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -223,7 +226,11 @@ run "$t/u2" "$t/3.cmds" "$t/3.log"
 # centred there), with the box's panel's Link lamps; the group's frame
 # clicked links its two lamps, again unlinks them, a third time links;
 # the two-gang switch walked to, E on each half; a right click on the
-# frame turns both of its lamps on
+# frame turns both of its lamps on (the hint naming the frame and its
+# group's 2 lamps before). Then an Alt+click links G1 alone to the device
+# box, whose role made a switch box's drops its lamps and ends the
+# linking; the server refuses an outlet with lamps turned data, which
+# the Outlets dropdown does with its lamps cleared, and Ctrl+Z undoes
 link() { # <x> <z> <box>
 	echo "event fp_elec view $1 $2 3000 select"; echo "event fp_elec lightpick $3"
 	echo "frames 5"; echo 'click Button "Link lamps: click them"'; echo "frames 3"
@@ -231,6 +238,10 @@ link() { # <x> <z> <box>
 at_mid() { # <button>
 	echo "mouse_pos 800 450"; echo "frames 3"; echo "mouse_down $1"; echo "frames 2"
 	echo "mouse_up $1"; echo "sync 5000"; echo "frames 3"
+}
+pick() { # <x> <y> <item>: the panel's dropdown nearest x y, its item
+	echo "click DropDownList \"*\" $1 $2"; echo "wait_log 3000 dropdown_"
+	echo "frames 5"; echo "click Text \"$3\""; echo "sync 5000"; echo "frames 5"
 }
 {
 	cat <<C
@@ -246,15 +257,32 @@ sync 5000
 C
 	link 400 1000 LBdev; at_mid left; echo "screenshot $t/device_panel.png"
 	link 5400 3000 LBout; at_mid left
-	link 1500 3000 LBceil; at_mid left
-	echo "event fp_elec lampstate linked"
-	at_mid left; echo "event fp_elec lampstate unlinked"
-	at_mid left; echo 'click Button "Done linking"'; echo "frames 3"
+	link 1500 3000 LBceil; echo "mouse_pos 800 450"; echo "frames 3"
+	echo "event fp_elec lampstate frame"
+	at_mid left; echo "event fp_elec lampstate linked"
+	# (apart, not a double click on the frame)
+	echo "delay 500"; at_mid left; echo "event fp_elec lampstate unlinked"
+	echo "delay 500"; at_mid left; echo 'click Button "Done linking"'; echo "frames 3"
 	face LBsw 1; face LBsw 2
 	echo "event fp_elec lampstate switched"
 	echo "event fp_elec view 1500 3000 3000 select"
 	echo "event fp_elec electrical 0"; echo "frames 3"
 	at_mid right; echo "event fp_elec lampstate used"
+	# Alt+click: G1 alone to the device box; then its role to a switch
+	# box, linking still on: its lamps dropped, the linking ended
+	echo "event fp_elec electrical 1"; link 900 3000 LBdev
+	echo "keydown alt"; echo "mouse_pos 800 450"; echo "frames 3"
+	echo "event fp_elec lampstate althover"; at_mid left; echo "keyup alt"
+	echo "event fp_elec lampstate alt"
+	pick 1400 204 "Switch box"; echo "event fp_elec lampstate role"
+	# The server refuses a data outlet with lamps; the Outlets dropdown
+	# to RJ45 clears them, Ctrl+Z brings them back
+	echo "event fp_elec lampraw LBout"; echo "wait_log 5000 fp elec: lampraw LBout:"
+	echo "event fp_elec lightpick LBout"; echo "frames 5"
+	echo "screenshot $t/outlet_panel.png"
+	pick 1400 630 RJ45; echo "event fp_elec lampstate data"
+	printf 'keydown ctrl\nframes 2\nkeypress Z\nframes 2\nkeyup ctrl\nsync 5000\nframes 3\n'
+	echo "event fp_elec lampstate undone"
 	echo "quit"
 } > "$t/5.cmds"
 run "$t/u" "$t/5.cmds" "$t/5.log" lights
@@ -266,10 +294,23 @@ got = dict(re.findall(r"fp lights lampstate (\w+): (.*)", log))
 want = {"linked": "LBdev=WL LBout=FL LBsw= LBceil=G1,G2 on=",
 	"unlinked": "LBdev=WL LBout=FL LBsw= LBceil= on=",
 	"switched": "LBdev=WL LBout=FL LBsw= LBceil=G1,G2 on=FL,WL",
-	"used": "LBdev=WL LBout=FL LBsw= LBceil=G1,G2 on=FL,G1,G2,WL"}
+	"used": "LBdev=WL LBout=FL LBsw= LBceil=G1,G2 on=FL,G1,G2,WL",
+	"alt": "LBdev=G1,WL LBout=FL LBsw= LBceil=G1,G2 on=FL,G1,G2,WL",
+	"role": "LBdev= LBout=FL LBsw= LBceil=G1,G2 on=FL,G1,G2,WL",
+	"data": "LBdev= LBout= LBsw= LBceil=G1,G2 on=FL,G1,G2,WL",
+	"undone": "LBdev= LBout=FL LBsw= LBceil=G1,G2 on=FL,G1,G2,WL"}
 for k, v in want.items():
 	if got.get(k) != v:
 		bad.append("%s: %s, not %s" % (k, got.get(k), v))
+# The hints: the frame pointed at, its group's two lamps; with Alt, G1
+# alone; linking ended by the role change
+hint = dict(re.findall(r"fp lights lamphint (\w+): (.*)", log))
+for k, v in (("frame", "linking=LBceil left=link the 2 lamps of box F's group to "),
+		("althover", "linking=LBdev left=link box G1 to "), ("role", "linking= left=")):
+	if not hint.get(k, "").startswith(v):
+		bad.append("hint %s: %s, not %s..." % (k, hint.get(k), v))
+if not re.search(r"fp elec: lampraw LBout: .*lamps", log):
+	bad.append("the data outlet with lamps not refused")
 presses = re.findall(r"fp switch \d+ gang (\d): lamps (\d*)", log)
 if len(presses) != 2 or [p[0] for p in presses] != ["1", "2"] or not all(p[1] for p in presses):
 	bad.append("presses %s" % presses)

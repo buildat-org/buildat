@@ -115,6 +115,7 @@ local S = {
 	-- Viewing's own View options (settings())
 	view_set = {},
 	linking = nil,  -- the box whose lamps clicks add and remove
+	link_before = nil, -- {id, lamps}: its lamps before the last click, on id
 	material = nil, -- the palette entry picked
 	-- The cursor, in window pixels
 	mx = 0, my = 0,
@@ -1385,6 +1386,7 @@ local rebuild, instances_of, voxel_meshes, open_amount = E.rebuild,
 E.ANGLE_STEPS, E.FRAME_W, E.KIND, E.M = ANGLE_STEPS, FRAME_W, KIND, M
 E.S, E.SNAP_PX, E.W, E.cam3d, E.cam2d = S, SNAP_PX, W, cam3d, cam2d
 E.geom, E.grid_step, E.is_lamp, E.magic = geom, grid_step, is_lamp, magic
+E.lamps_of = lamps_of
 E.node_pos, E.of_type, E.open_amount, E.room_at = node_pos, of_type, open_amount, room_at
 E.room_ceiling, E.wall_between, E.wall_span = room_ceiling, wall_between, wall_span
 load("pick.lua")(E)
@@ -5616,20 +5618,34 @@ do
 		end
 		if S.linking then
 			-- A lamp clicked joins the box's lamps, or leaves them; a
-			-- group's lamps all at once, leaving if all of them were in
+			-- group's lamps all at once, leaving if all of them were in; a
+			-- double or Alt click the lamp alone, as Select takes a member
+			-- (a double's first click undone)
 			local sw = doc.ents[S.linking]
-			local lamps = t and t.kind == "instance" and sw and lamps_of(t.id) or {}
+			local alone = t and M.click_alone(t)
+			local lamps = t and t.kind == "instance" and sw and (alone and
+					(is_lamp(t.id) and {t.id} or {}) or lamps_of(t.id)) or {}
 			if #lamps > 0 then
-				local l, these = {}, {}
+				local base = sw.lists.lamps
+				if alone == "double" and S.link_before and S.link_before.id == t.id then
+					base = S.link_before.lamps
+				end
+				S.link_before = {id = t.id, lamps = base}
+				local l, these, was = {}, {}, {}
 				for _, v in ipairs(lamps) do
 					these[v] = true
 				end
-				for _, v in ipairs(sw.lists.lamps) do
+				for _, v in ipairs(base) do
+					was[v] = true
 					if not these[v] then
 						l[#l + 1] = v
 					end
 				end
-				local found = #sw.lists.lamps - #l == #lamps
+				-- (by ids, not counts: an agent's list may name one twice)
+				local found = true
+				for _, v in ipairs(lamps) do
+					found = found and was[v] == true
+				end
 				if not found then
 					for _, v in ipairs(lamps) do
 						l[#l + 1] = v
@@ -5640,8 +5656,9 @@ do
 						(found and " from the box" or " to the box")
 				send({{op = "set", ent = {id = S.linking, lists = {lamps = l}}}})
 			elseif t then
-				doc.notice("That is not a lamp, nor in a group with one: a lamp " ..
-						"is a box or voxels of a lamp material", "error")
+				doc.notice("That is not a lamp" .. (alone and "" or
+						", nor in a group with one") .. ": a lamp is a box or " ..
+						"voxels of a lamp material", "error")
 			end
 			return
 		end
@@ -7466,21 +7483,31 @@ do
 			return g
 		end
 		if S.linking then
-			local s = pick_surface()
-			local lamps = s and s.kind == "instance" and lamps_of(s.id) or {}
+			-- (sw: the box, nil only if this ran before the frame's check
+			-- ending a linking without it)
+			local s, sw = pick_surface(), doc.ents[S.linking]
+			local alt = magic.input:GetKeyDown(magic.KEY_LALT) or
+					magic.input:GetKeyDown(magic.KEY_RALT)
+			local lamps = s and s.kind == "instance" and sw and (alt and
+					(is_lamp(s.id) and {s.id} or {}) or lamps_of(s.id)) or {}
 			if #lamps > 0 then
 				-- simplified: the member pointed at is outlined, not every lamp
 				-- of its group; the upgrade: an hl a group's lamps
 				hl({kind = "instance", id = s.id})
-				local n = 0
-				for _, l in ipairs(doc.ents[S.linking].lists.lamps) do
-					for _, x in ipairs(lamps) do
-						n = n + (l == x and 1 or 0)
-					end
+				local was = {}
+				for _, l in ipairs(sw.lists.lamps) do
+					was[l] = true
 				end
-				local linked = n == #lamps
-				g.left = (linked and "unlink " or "link ") .. name_of(s.id) ..
-						(linked and " from " or " to ") .. name_of(S.linking)
+				local linked = true
+				for _, x in ipairs(lamps) do
+					linked = linked and was[x] == true
+				end
+				local group = #lamps > 1 or lamps[1] ~= s.id
+				g.left = (linked and "unlink " or "link ") .. (group and "the " ..
+						#lamps .. " lamps of " .. name_of(s.id) .. "'s group" or
+						name_of(s.id)) .. (linked and " from " or " to ") ..
+						name_of(S.linking) .. (group and is_lamp(s.id) and
+						" (Alt: it alone)" or "")
 			end
 			g.note = "Linking lamps: point at a lamp; Esc: done"
 			return g
@@ -8461,6 +8488,13 @@ function M.update(dt)
 		M.refresh_props()
 	end
 	label_i = 0
+	-- Linking ends with a box gone or taking lamps no more: deleted, undone,
+	-- its role or outlet changed, here or by another editor
+	local lb = S.linking and doc.ents[S.linking]
+	if S.linking and not (lb and E.electrical.is_load(lb)) then
+		S.linking = nil
+		refresh_panels()
+	end
 	-- No hints and no highlights while a viewport is shown clean
 	S.guide = not doc.ui_hidden and compute_guide() or nil
 	-- [FP_TOUCH] 4: a finger held still is the right button

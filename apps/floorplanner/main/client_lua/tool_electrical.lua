@@ -1113,13 +1113,18 @@ E.tools.ebox = {
 				size_h = e.size_h, size_d = e.size_d, mat = e.mat, place = e.place}, false, b)
 		if ints then
 			-- [FP_LIGHTS_ELEC] A ceiling box put under a lamp links it, and
-			-- goes to its middle
-			local lamps, cx, cz = {}, cursor_floor()
+			-- goes to its middle; a group's lamps all ([FP_LAMP_BOXES])
+			local lamps, seen, cx, cz = {}, {}, cursor_floor()
 			for id, it in pairs(ints.role == R.ceiling and not ints.wall and
 					E.inst_data or {}) do
 				if E.is_lamp(id) and doc().ents[id].ints.layout == ints.layout and
 						geom.point_in_polygon(cx, cz, it.foot) then
-					lamps[#lamps + 1] = id
+					for _, l in ipairs(E.lamps_of(id)) do
+						if not seen[l] then
+							seen[l] = true
+							lamps[#lamps + 1] = l
+						end
+					end
 					ints.x, ints.z = math.floor(it.x + 0.5), math.floor(it.z + 0.5)
 				end
 			end
@@ -1635,9 +1640,9 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		end)
 		if i.role == R.outlet then
 			dropdown(props, "Outlets", OUTLET_CHOICES, i.outlet, function(v)
-				-- (a data outlet's lamps go)
+				-- (its lamps go unless a power outlet, el.is_load's 0)
 				send({{op = "set", ent = {id = sel.id, ints = {outlet = v},
-						lists = v == 1 and {lamps = {}} or nil}}})
+						lists = v ~= 0 and {lamps = {}} or nil}}})
 			end)
 			int_field(sel.id, "Count", "count", i.count)
 		elseif el.CONTROLLERS[i.role] then

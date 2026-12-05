@@ -817,8 +817,8 @@ struct Plan
 		// [FP_LIGHTS_ELEC] Retired: a switch is a switch box now
 		if(e.type == "definition" && e.ints.at("kind") == DK_SWITCH)
 			return "There are no Switch objects any more: a light switch is "
-					"a switch box (Electrical), controlling ceiling or device boxes "
-					"that link lamps";
+					"a switch box (Electrical), controlling the boxes that link "
+					"lamps (ceiling, device, equipment, power outlet)";
 		if(e.type == "ebox")
 			return check_ebox(e);
 		// [FP_IMAGE_MATERIAL] An entry's picture is none or one "fp:image"

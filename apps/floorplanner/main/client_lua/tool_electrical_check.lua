@@ -490,7 +490,9 @@ end
 -- selected. [FP_LAMP_BOXES] A box is also a name (LAMP_BOXES');
 -- "lampobjs": the lamps of LAMP_OBJS, off, and a group of the frame and
 -- G1, G2; "lampcase": LAMP_BOXES; "lampstate <tag>": the named boxes'
--- lamps and the lamps on, by LAMP_OBJS' names
+-- lamps and the lamps on, by LAMP_OBJS' names, and the box linking
+-- lamps and the hint's left line, ids by those names; "lampraw <box>":
+-- set to a data outlet, its lamps kept (the server refuses it)
 local LAMP_OBJS = {{"WL", 400, 1000}, {"FL", 5400, 3000}, {"F", 1500, 3000},
 	{"G1", 900, 3000}, {"G2", 2100, 3000}}
 local lamp_ids = {}
@@ -630,6 +632,15 @@ local function lights_command(cmd, arg)
 		end
 		log:info("fp lights lampstate " .. arg .. ": " .. table.concat(out, " ") ..
 				" on=" .. list(on))
+		local left = (S.guide and S.guide.left or ""):gsub("%d+", function(n)
+			return names[tonumber(n)]
+		end)
+		local lb = S.linking and d.ents[S.linking]
+		log:info("fp lights lamphint " .. arg .. ": linking=" ..
+				(lb and lb.strs.name or "") .. " left=" .. left)
+	elseif cmd == "lampraw" then
+		send({{op = "set", ent = {id = by_name(arg).id, ints = {outlet = 1}}}},
+				done("lampraw " .. arg))
 	else
 		return false
 	end
