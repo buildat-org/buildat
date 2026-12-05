@@ -114,7 +114,7 @@ local S = {
 	local_drape = {}, -- and curtains drawn ([FP_CURTAIN])
 	-- Viewing's own View options (settings())
 	view_set = {},
-	linking = nil,  -- the ceiling box whose lamps clicks add and remove
+	linking = nil,  -- the box whose lamps clicks add and remove
 	material = nil, -- the palette entry picked
 	-- The cursor, in window pixels
 	mx = 0, my = 0,
@@ -747,6 +747,28 @@ local function is_lamp(id)
 		return false
 	end
 	return def.kind == KIND.box and is_lamp_entry(def.mat)
+end
+
+-- [FP_LAMP_BOXES] The lamps an instance stands for: its group's lamp
+-- members if it is in a group with any (a chandelier's frame too, all
+-- switched as one), else itself if it is a lamp, else none
+local function lamps_of(id)
+	for _, g in ipairs(doc.of_type("objgroup")) do
+		for _, m in ipairs(g.lists.members) do
+			if m == id then
+				local l = {}
+				for _, x in ipairs(g.lists.members) do
+					if is_lamp(x) then
+						l[#l + 1] = x
+					end
+				end
+				if #l > 0 then
+					return l
+				end
+			end
+		end
+	end
+	return is_lamp(id) and {id} or {}
 end
 
 -- The palette's rows: 0 is what has no material, 1 the glass a window has
@@ -5593,26 +5615,33 @@ do
 			return
 		end
 		if S.linking then
-			-- A lamp clicked joins the ceiling box's lamps, or leaves them
+			-- A lamp clicked joins the box's lamps, or leaves them; a
+			-- group's lamps all at once, leaving if all of them were in
 			local sw = doc.ents[S.linking]
-			if t and t.kind == "instance" and sw and is_lamp(t.id) then
-				local l, found = {}, false
+			local lamps = t and t.kind == "instance" and sw and lamps_of(t.id) or {}
+			if #lamps > 0 then
+				local l, these = {}, {}
+				for _, v in ipairs(lamps) do
+					these[v] = true
+				end
 				for _, v in ipairs(sw.lists.lamps) do
-					if v == t.id then
-						found = true
-					else
+					if not these[v] then
 						l[#l + 1] = v
 					end
 				end
+				local found = #sw.lists.lamps - #l == #lamps
 				if not found then
-					l[#l + 1] = t.id
+					for _, v in ipairs(lamps) do
+						l[#l + 1] = v
+					end
 				end
-				doc.say = found and "Unlinked a lamp from the switch" or
-						"Linked a lamp to the switch"
+				doc.say = (found and "Unlinked " or "Linked ") ..
+						(#lamps > 1 and #lamps .. " lamps" or "a lamp") ..
+						(found and " from the box" or " to the box")
 				send({{op = "set", ent = {id = S.linking, lists = {lamps = l}}}})
 			elseif t then
-				doc.notice("That is not a lamp: a lamp is a box or voxels of a " ..
-						"lamp material", "error")
+				doc.notice("That is not a lamp, nor in a group with one: a lamp " ..
+						"is a box or voxels of a lamp material", "error")
 			end
 			return
 		end
@@ -6527,7 +6556,7 @@ do
 	end
 
 	-- [FP_LIGHTS_ELEC] **A switch box's gang's lamps**: those of the
-	-- ceiling boxes it controls, as every output of its control group
+	-- boxes it controls, as every output of its control group
 	-- does (a group is the outputs of one list); circuits and runs or not
 	function M.switch_lamps(id, gang)
 		local lamps, seen = {}, {}
@@ -6547,7 +6576,8 @@ do
 				table.concat(lamps, " "))
 		if #lamps == 0 then
 			doc.notice("This switch controls no lamps: in Electrical, link it " ..
-					"to ceiling boxes and lamps to them", "error")
+					"to the lamps' boxes (ceiling, device, outlet) and lamps to them",
+					"error")
 			return
 		end
 		M.flip_lamps(lamps)
@@ -6577,8 +6607,9 @@ do
 		if kind == KIND.door or kind == KIND.window or kind == KIND.curtain then
 			return s.id, kind
 		end
-		-- A lamp on its own (user: as a door or a switch)
-		if is_lamp(s.id) then
+		-- A lamp on its own (user: as a door or a switch), or any member
+		-- of a group with lamps ([FP_LAMP_BOXES])
+		if #lamps_of(s.id) > 0 then
 			return s.id, "lamp"
 		end
 		return nil
@@ -6601,7 +6632,7 @@ do
 		if gang then
 			flip_switch(id, gang)
 		elseif kind == "lamp" then
-			M.flip_lamps({id})
+			M.flip_lamps(lamps_of(id))
 		elseif kind == KIND.window then
 			M.toggle_blinds(id)
 		elseif kind == KIND.curtain then
@@ -7339,7 +7370,11 @@ do
 			return "turn " .. name_of(id) .. (doc.ents[id].ints.gangs > 1 and
 					" gang " .. gang or "") .. "'s lamps " .. (any and "off" or "on")
 		elseif kind == "lamp" then
-			return "turn " .. name_of(id) .. (lamp_on(id) and " off" or " on")
+			local any = false
+			for _, l in ipairs(lamps_of(id)) do
+				any = any or lamp_on(l)
+			end
+			return "turn " .. name_of(id) .. (any and " off" or " on")
 		elseif kind == KIND.window then
 			return (M.blinds_amount(id) > 0 and "raise " or "lower ") ..
 					name_of(id) .. "'s blind"
@@ -7432,12 +7467,18 @@ do
 		end
 		if S.linking then
 			local s = pick_surface()
-			if s and s.kind == "instance" and is_lamp(s.id) then
+			local lamps = s and s.kind == "instance" and lamps_of(s.id) or {}
+			if #lamps > 0 then
+				-- simplified: the member pointed at is outlined, not every lamp
+				-- of its group; the upgrade: an hl a group's lamps
 				hl({kind = "instance", id = s.id})
-				local linked = false
+				local n = 0
 				for _, l in ipairs(doc.ents[S.linking].lists.lamps) do
-					linked = linked or l == s.id
+					for _, x in ipairs(lamps) do
+						n = n + (l == x and 1 or 0)
+					end
 				end
+				local linked = n == #lamps
 				g.left = (linked and "unlink " or "link ") .. name_of(s.id) ..
 						(linked and " from " or " to ") .. name_of(S.linking)
 			end

@@ -1584,8 +1584,9 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				-- Its outputs past the new role's go, with their links
 				local k = el.CONTROLLERS[v]
 				local ints = {role = v, gangs = math.min(i.gangs, k and k.max or 1)}
-				-- (lamps only at a ceiling box)
-				local lists = {lamps = v == R.ceiling and sel.lists.lamps or {}}
+				-- (lamps only at a load's box: [FP_LAMP_BOXES])
+				local lists = {lamps = el.is_load({ints = {role = v, outlet = i.outlet}})
+						and sel.lists.lamps or {}}
 				for g = el.outputs({ints = ints}) + 1, el.outputs(sel) do
 					lists["controls" .. g] = {}
 				end
@@ -1634,19 +1635,11 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		end)
 		if i.role == R.outlet then
 			dropdown(props, "Outlets", OUTLET_CHOICES, i.outlet, function(v)
-				set(sel.id, {ints = {outlet = v}})
+				-- (a data outlet's lamps go)
+				send({{op = "set", ent = {id = sel.id, ints = {outlet = v},
+						lists = v == 1 and {lamps = {}} or nil}}})
 			end)
 			int_field(sel.id, "Count", "count", i.count)
-		elseif i.role == R.ceiling then
-			-- [FP_LIGHTS_ELEC] Its lamps, which a switch controlling it turns
-			-- on and off when walking (E), circuits or not
-			panel.label(props, #(sel.lists.lamps or {}) ..
-					" lamps (a switch linked to this box turns them)")
-			panel.button(props, S.linking == sel.id and "Done linking" or
-					"Link lamps: click them", function()
-				S.linking = S.linking ~= sel.id and sel.id or nil
-				refresh_panels()
-			end, S.linking == sel.id)
 		elseif el.CONTROLLERS[i.role] then
 			-- A controller's outputs: a switch's gangs, a cabinet's
 			-- contactors, a thermostat's one; fewer, the links of those gone
@@ -1702,6 +1695,16 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		end
 		-- What controls it
 		if el.is_load(sel) then
+			-- [FP_LIGHTS_ELEC] Its lamps, which a switch controlling it turns
+			-- on and off when walking (E), circuits or not; any load's box,
+			-- a wall lamp's or a plugged-in one's ([FP_LAMP_BOXES])
+			panel.label(props, #(sel.lists.lamps or {}) ..
+					" lamps (a switch linked to this box turns them)")
+			panel.button(props, S.linking == sel.id and "Done linking" or
+					"Link lamps: click them", function()
+				S.linking = S.linking ~= sel.id and sel.id or nil
+				refresh_panels()
+			end, S.linking == sel.id)
 			for _, gr in ipairs(E.elec_derived().groups) do
 				for _, l in ipairs(gr.loads) do
 					if l == sel.id then

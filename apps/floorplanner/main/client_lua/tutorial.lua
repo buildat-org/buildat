@@ -52,7 +52,7 @@ return function(doc)
 		end
 		return doc.ents[id] and doc.ents[id].ints.on == 1
 	end
-	-- The first switch box's lamps: those of the ceiling boxes its gangs
+	-- The first switch box's lamps: those of the boxes its gangs
 	-- control
 	local function first_switch_lamps()
 		for _, b in ipairs(of("ebox")) do

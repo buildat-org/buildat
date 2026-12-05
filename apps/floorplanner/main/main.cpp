@@ -482,8 +482,10 @@ static const sv_<TypeSchema> SCHEMA = {
 	// loads it shares with others (`mode` by output: 0 the default, 1
 	// 2-way, 2 parallel, 3 series) and its place in a series (`order`, 0
 	// none). exist 1: already there (a renovation's), off the listing. A
-	// ceiling box's `lamps`: the lamp objects at it, which walking's use key
-	// on a switch controlling it turns ([FP_LIGHTS_ELEC]), circuits or not.
+	// load's box's `lamps` (ceiling, device, equipment, power outlet): the
+	// lamp objects it feeds, which walking's use key on a switch
+	// controlling it turns ([FP_LIGHTS_ELEC], [FP_LAMP_BOXES]), circuits or
+	// not.
 	// unchecked 1 ([FP_EL_UNCHECKED]): out of its own rules (a flush box's
 	// cavity) and its circuits' rules about their boxes, warning of nothing.
 	{"ebox", {

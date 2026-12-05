@@ -434,7 +434,7 @@ local function draw_overlay()
 			end
 		end
 	end
-	-- A ceiling box's lamps, joined to it by dashed lines
+	-- A box's lamps, joined to it by dashed lines
 	local cb = S.primary and E.doc.ents[S.primary]
 	if cb and cb.type == "ebox" and #(cb.lists.lamps or {}) > 0 then
 		local ax, az = E.electrical.box_xz(E.doc.ents, cb, geom)

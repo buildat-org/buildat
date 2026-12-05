@@ -487,10 +487,25 @@ end
 -- <gang>": the walker 700 mm out from the box's face, looking at its
 -- middle or, of two gangs, that gang's half; "lightset <switch> <gangs>
 -- <boxes>,... <boxes>,...": its gangs' controls; "lightpick <box>":
--- selected
+-- selected. [FP_LAMP_BOXES] A box is also a name (LAMP_BOXES');
+-- "lampobjs": the lamps of LAMP_OBJS, off, and a group of the frame and
+-- G1, G2; "lampcase": LAMP_BOXES; "lampstate <tag>": the named boxes'
+-- lamps and the lamps on, by LAMP_OBJS' names
+local LAMP_OBJS = {{"WL", 400, 1000}, {"FL", 5400, 3000}, {"F", 1500, 3000},
+	{"G1", 900, 3000}, {"G2", 2100, 3000}}
+local lamp_ids = {}
+local LAMP_BOXES = {
+	{"LBdev", R.device, 0, 1000, 500, 1000, 1800, {surface = 1}},
+	{"LBout", R.outlet, 6000, 3000, 5500, 3000, 300, {surface = 1}},
+	{"LBsw", R.switch, 4000, 0, 4000, 500, 1050, {surface = 1, gangs = 2}},
+	{"LBceil", R.ceiling, 3000, 3500, nil, nil, nil, {surface = 1}},
+}
 local function lights_command(cmd, arg)
 	local d = doc()
 	local function box(ref)
+		if by_name(ref) then
+			return by_name(ref)
+		end
 		local role, n = ref:match("^(%a+)(%d+)$")
 		local ids = {}
 		for _, b in ipairs(d.of_type("ebox")) do
@@ -566,6 +581,55 @@ local function lights_command(cmd, arg)
 	elseif cmd == "lightpick" then
 		select("ebox", box(arg).id)
 		log:info("fp lights lightpick " .. arg)
+	elseif cmd == "lampobjs" then
+		local lampdef
+		for _, e in ipairs(d.of_type("instance")) do
+			lampdef = lampdef or E.is_lamp(e.id) and e.ints.def
+		end
+		local frame, ph, ops = d.placeholder(), {}, {}
+		ops[1] = {op = "create", ent = {id = frame, type = "definition",
+				ints = {kind = E.KIND.box, w = 600, h = 100, d = 600}}}
+		for _, o in ipairs(LAMP_OBJS) do
+			ph[o[1]] = d.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = ph[o[1]], type = "instance",
+					ints = {def = o[1] == "F" and frame or lampdef, layout = S.layout,
+					x = o[2], z = o[3], align = o[1] == "F" and 0 or 1, on = 0}}}
+		end
+		ops[#ops + 1] = {op = "create", ent = {id = d.placeholder(), type = "objgroup",
+				lists = {members = {ph.F, ph.G1, ph.G2}}}}
+		send(ops, function(err)
+			for n, p in pairs(ph) do
+				lamp_ids[n] = S.real[p]
+			end
+			done("lampobjs")(err)
+		end)
+	elseif cmd == "lampcase" then
+		build_case(LAMP_BOXES, {{"LBsw", 1, {"LBdev"}}, {"LBsw", 2, {"LBout"}}},
+				{}, {}, {}, "lampcase")
+	elseif cmd == "lampstate" then
+		local names, out = {}, {}
+		for n, id in pairs(lamp_ids) do
+			names[id] = n
+		end
+		local function list(ids)
+			local t = {}
+			for _, id in ipairs(ids) do
+				t[#t + 1] = names[id] or tostring(id)
+			end
+			table.sort(t)
+			return table.concat(t, ",")
+		end
+		for _, b in ipairs(LAMP_BOXES) do
+			out[#out + 1] = b[1] .. "=" .. list(by_name(b[1]).lists.lamps)
+		end
+		local on = {}
+		for _, o in ipairs(LAMP_OBJS) do
+			if E.lamp_on(lamp_ids[o[1]]) then
+				on[#on + 1] = lamp_ids[o[1]]
+			end
+		end
+		log:info("fp lights lampstate " .. arg .. ": " .. table.concat(out, " ") ..
+				" on=" .. list(on))
 	else
 		return false
 	end

@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~1 min (2026-11-30)
-# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/tool_electrical.lua
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/tool_electrical_check.lua apps/floorplanner/main/plan.h
 # [FP_LIGHTS_ELEC] The old Switch objects into the electrical model. A
 # plan of a 6 x 4 m room is made, quit, and old-style lamps and switches
 # written into its save as an older build left them (and into an export
@@ -16,6 +16,9 @@
 # half its own lamp. The Electrical view warns of the boxes on no circuit
 # and logs no Lua error. Shots, at night: walking at S3 with every lamp
 # off and with L3 on; the Electrical view with a ceiling box selected.
+# [FP_LAMP_BOXES] Then lamps linked by clicks to a device box, an outlet
+# and (a group's, by its frame) a ceiling box, switched (step 5);
+# device_panel.png the device box's panel.
 #   apps/floorplanner/lights_elec_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -215,6 +218,66 @@ event fp_elec lights imported
 quit
 C
 run "$t/u2" "$t/3.cmds" "$t/3.log"
+# 5. [FP_LAMP_BOXES] Lamps at a device box and an outlet, and a group as
+# one lamp: each linked by a click in the plan's middle on it (the view
+# centred there), with the box's panel's Link lamps; the group's frame
+# clicked links its two lamps, again unlinks them, a third time links;
+# the two-gang switch walked to, E on each half; a right click on the
+# frame turns both of its lamps on
+link() { # <x> <z> <box>
+	echo "event fp_elec view $1 $2 3000 select"; echo "event fp_elec lightpick $3"
+	echo "frames 5"; echo 'click Button "Link lamps: click them"'; echo "frames 3"
+}
+at_mid() { # <button>
+	echo "mouse_pos 800 450"; echo "frames 3"; echo "mouse_down $1"; echo "frames 2"
+	echo "mouse_up $1"; echo "sync 5000"; echo "frames 3"
+}
+{
+	cat <<C
+wait_log 60000 Entered the plan
+frames 3
+click Button "Start editing"
+sync 5000
+event fp_elec lampobjs
+wait_log 5000 fp elec: lampobjs
+event fp_elec lampcase
+wait_log 5000 fp elec: lampcase
+sync 5000
+C
+	link 400 1000 LBdev; at_mid left; echo "screenshot $t/device_panel.png"
+	link 5400 3000 LBout; at_mid left
+	link 1500 3000 LBceil; at_mid left
+	echo "event fp_elec lampstate linked"
+	at_mid left; echo "event fp_elec lampstate unlinked"
+	at_mid left; echo 'click Button "Done linking"'; echo "frames 3"
+	face LBsw 1; face LBsw 2
+	echo "event fp_elec lampstate switched"
+	echo "event fp_elec view 1500 3000 3000 select"
+	echo "event fp_elec electrical 0"; echo "frames 3"
+	at_mid right; echo "event fp_elec lampstate used"
+	echo "quit"
+} > "$t/5.cmds"
+run "$t/u" "$t/5.cmds" "$t/5.log" lights
+python3 -I - "$t/5.log" <<'PY' || fail "lamps at device boxes, outlets and groups ($t/5.log)"
+import sys, re
+log = open(sys.argv[1], errors="replace").read()
+bad = [m.group(0)[:200] for m in re.finditer(r".*(stack traceback|attempt to |Lua error|\.lua:\d+:).*", log)]
+got = dict(re.findall(r"fp lights lampstate (\w+): (.*)", log))
+want = {"linked": "LBdev=WL LBout=FL LBsw= LBceil=G1,G2 on=",
+	"unlinked": "LBdev=WL LBout=FL LBsw= LBceil= on=",
+	"switched": "LBdev=WL LBout=FL LBsw= LBceil=G1,G2 on=FL,WL",
+	"used": "LBdev=WL LBout=FL LBsw= LBceil=G1,G2 on=FL,G1,G2,WL"}
+for k, v in want.items():
+	if got.get(k) != v:
+		bad.append("%s: %s, not %s" % (k, got.get(k), v))
+presses = re.findall(r"fp switch \d+ gang (\d): lamps (\d*)", log)
+if len(presses) != 2 or [p[0] for p in presses] != ["1", "2"] or not all(p[1] for p in presses):
+	bad.append("presses %s" % presses)
+if bad:
+	print("\n".join(bad))
+	sys.exit(1)
+print("ok: lamps at a device box, an outlet and a group")
+PY
 python3 -I - "$t/2.log" "$t/3.log" <<'PY' || fail "the migration or the switching ($t/2.log, $t/3.log)"
 import sys, re
 logs = [open(p, errors="replace").read() for p in sys.argv[1:]]
@@ -304,4 +367,4 @@ if bad:
 	sys.exit(1)
 print("ok: %d presses, %d warnings" % (len(presses), len(warn)))
 PY
-echo "ok: old switches migrated at load and import; walking E switches the boxes' lamps"
+echo "ok: old switches migrated at load and import; walking E switches the boxes' lamps; lamps at device boxes, outlets and groups"
