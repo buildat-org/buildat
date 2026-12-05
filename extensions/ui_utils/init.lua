@@ -356,8 +356,15 @@ local function button_menu_nav(root, options)
 
 	-- **After the wheel a hover is the mouse's only once it moves**
 	-- ([SETTINGS_KEYS_PAGE]): a list the wheel scrolls passes its rows
-	-- under a still mouse, and that walked the selection
-	local wheeled_at = nil
+	-- under a still mouse, and that walked the selection. **So is a menu
+	-- drawn under a still mouse**: its rows came to the mouse, which did not
+	-- go to them. A search in Apps drawn again under the pointer had the
+	-- second row's hover take the first's selection, the panel growing then
+	-- moved the row off the pointer, and Return pressed nothing.
+	-- simplified: a hover that began while still is not taken up when the
+	-- mouse then moves within that row; the next row it enters selects
+	local p0 = magic.input:GetMousePosition()
+	local wheeled_at = {x = p0.x, y = p0.y}
 	local function mouse_moved()
 		if not wheeled_at then
 			return true

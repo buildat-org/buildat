@@ -125,8 +125,9 @@ fi
 # screen to every launch UI, and the room had it first). A search for it
 # leaves its row the only one and selected; Return opens it and Escape
 # hands the menu back.
-# **The pointer goes to a corner first**: a row under the mouse takes the
-# selection as the menu appears (HoverBegin).
+# **The pointer goes to a corner first**: a row under the mouse once took
+# the selection as the menu appeared (HoverBegin); ui_utils now leaves a
+# still mouse's hover alone, and the corner keeps this from leaning on it.
 # The 300 ms are the hover let go in the frames after the move.
 { echo "wait_log_any 20000 rows in"; echo "mouse_pos 2 2"
 	echo "delay 300"; echo "text developer c"

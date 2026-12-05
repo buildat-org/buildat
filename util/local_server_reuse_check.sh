@@ -7,9 +7,18 @@
 # that launch's params (launch:untrusted: devtest's world list, as -u would
 # have given). A world opened there makes leaving stop the server again.
 # Needs the devtest game in the checks' user path (util/check_lib.sh).
+# A user path of its own (check_user), with devtest its only game: the
+# Voxel physics sample's tile is then on devtest too, so "devt" finds two
+# rows. The second search is drawn with the pointer resting over its second
+# row, where Home's Apps was once Continue holds devtest, and Return still
+# runs the first (ui_utils: a menu drawn under a still mouse is not
+# selected by it).
 #   util/local_server_reuse_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
+check_user
+find "$BUILDAT_USER_PATH/shared/vanilla/games" -mindepth 1 -maxdepth 1 \
+	! -name devtest -exec rm -rf {} +
 here=$(cd "$(dirname "$0")/.." && pwd)
 cd "$here"
 [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
@@ -67,6 +76,7 @@ timeout 240 Build/bin/buildat -o launch_ui=launch_menu -w 800x600 -l 4 \
 	fail "the drive: $(grep -a "Command sequence failed\|an error the drive" "$t/log" | tail -1)"
 n(){ grep -ac "$1" "$t/log"; }
 [ "$(n 'Starting local server')" = 1 ] || fail "$(n 'Starting local server') starts, not 1"
+[ "$(n 'app, 2 rows for "devt"')" = 2 ] || fail "\"devt\" did not find two rows twice"
 [ "$(n 'Reusing the local server')" = 1 ] || fail "the second launch did not reuse it"
 [ "$(n 'Local server kept')" = 1 ] || fail "$(n 'Local server kept') keeps, not 1"
 # main:menu comes only from the launch param, so the second one is the
