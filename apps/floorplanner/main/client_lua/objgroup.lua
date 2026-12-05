@@ -23,17 +23,23 @@ local function groups()
 	return doc().of_type("objgroup")
 end
 
--- The ids a click on target t selects: its group's members Select's
--- filter takes, or t alone on a double click on it or with Alt held
+-- How a click on t takes it alone, not its group: "double" (a second
+-- click on it soon), "alt" or nil (a lamp's linking's too, [FP_LAMP_BOXES])
 local last_click
-function M.group_click(t)
+function M.click_alone(t)
 	local now = buildat.get_time_us()
 	local double = last_click and last_click.id == t.id and
 			now - last_click.t < 400000
 	last_click = {id = t.id, t = now}
-	local alt = magic.input:GetKeyDown(magic.KEY_LALT) or
-			magic.input:GetKeyDown(magic.KEY_RALT)
-	if t.kind ~= "instance" or double or alt then
+	return double and "double" or (magic.input:GetKeyDown(magic.KEY_LALT) or
+			magic.input:GetKeyDown(magic.KEY_RALT)) and "alt" or nil
+end
+
+-- The ids a click on target t selects: its group's members Select's
+-- filter takes, or t alone on a double click on it or with Alt held
+function M.group_click(t)
+	local alone = M.click_alone(t)
+	if t.kind ~= "instance" or alone then
 		return {t.id}
 	end
 	for _, g in ipairs(groups()) do

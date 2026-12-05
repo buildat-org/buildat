@@ -1113,13 +1113,18 @@ E.tools.ebox = {
 				size_h = e.size_h, size_d = e.size_d, mat = e.mat, place = e.place}, false, b)
 		if ints then
 			-- [FP_LIGHTS_ELEC] A ceiling box put under a lamp links it, and
-			-- goes to its middle
-			local lamps, cx, cz = {}, cursor_floor()
+			-- goes to its middle; a group's lamps all ([FP_LAMP_BOXES])
+			local lamps, seen, cx, cz = {}, {}, cursor_floor()
 			for id, it in pairs(ints.role == R.ceiling and not ints.wall and
 					E.inst_data or {}) do
 				if E.is_lamp(id) and doc().ents[id].ints.layout == ints.layout and
 						geom.point_in_polygon(cx, cz, it.foot) then
-					lamps[#lamps + 1] = id
+					for _, l in ipairs(E.lamps_of(id)) do
+						if not seen[l] then
+							seen[l] = true
+							lamps[#lamps + 1] = l
+						end
+					end
 					ints.x, ints.z = math.floor(it.x + 0.5), math.floor(it.z + 0.5)
 				end
 			end
@@ -1584,8 +1589,9 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				-- Its outputs past the new role's go, with their links
 				local k = el.CONTROLLERS[v]
 				local ints = {role = v, gangs = math.min(i.gangs, k and k.max or 1)}
-				-- (lamps only at a ceiling box)
-				local lists = {lamps = v == R.ceiling and sel.lists.lamps or {}}
+				-- (lamps only at a load's box: [FP_LAMP_BOXES])
+				local lists = {lamps = el.is_load({ints = {role = v, outlet = i.outlet}})
+						and sel.lists.lamps or {}}
 				for g = el.outputs({ints = ints}) + 1, el.outputs(sel) do
 					lists["controls" .. g] = {}
 				end
@@ -1634,19 +1640,11 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		end)
 		if i.role == R.outlet then
 			dropdown(props, "Outlets", OUTLET_CHOICES, i.outlet, function(v)
-				set(sel.id, {ints = {outlet = v}})
+				-- (its lamps go unless a power outlet, el.is_load's 0)
+				send({{op = "set", ent = {id = sel.id, ints = {outlet = v},
+						lists = v ~= 0 and {lamps = {}} or nil}}})
 			end)
 			int_field(sel.id, "Count", "count", i.count)
-		elseif i.role == R.ceiling then
-			-- [FP_LIGHTS_ELEC] Its lamps, which a switch controlling it turns
-			-- on and off when walking (E), circuits or not
-			panel.label(props, #(sel.lists.lamps or {}) ..
-					" lamps (a switch linked to this box turns them)")
-			panel.button(props, S.linking == sel.id and "Done linking" or
-					"Link lamps: click them", function()
-				S.linking = S.linking ~= sel.id and sel.id or nil
-				refresh_panels()
-			end, S.linking == sel.id)
 		elseif el.CONTROLLERS[i.role] then
 			-- A controller's outputs: a switch's gangs, a cabinet's
 			-- contactors, a thermostat's one; fewer, the links of those gone
@@ -1702,6 +1700,16 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		end
 		-- What controls it
 		if el.is_load(sel) then
+			-- [FP_LIGHTS_ELEC] Its lamps, which a switch controlling it turns
+			-- on and off when walking (E), circuits or not; any load's box,
+			-- a wall lamp's or a plugged-in one's ([FP_LAMP_BOXES])
+			panel.label(props, #(sel.lists.lamps or {}) ..
+					" lamps (a switch linked to this box turns them)")
+			panel.button(props, S.linking == sel.id and "Done linking" or
+					"Link lamps: click them", function()
+				S.linking = S.linking ~= sel.id and sel.id or nil
+				refresh_panels()
+			end, S.linking == sel.id)
 			for _, gr in ipairs(E.elec_derived().groups) do
 				for _, l in ipairs(gr.loads) do
 					if l == sel.id then

@@ -817,8 +817,8 @@ struct Plan
 		// [FP_LIGHTS_ELEC] Retired: a switch is a switch box now
 		if(e.type == "definition" && e.ints.at("kind") == DK_SWITCH)
 			return "There are no Switch objects any more: a light switch is "
-					"a switch box (Electrical), controlling ceiling boxes that "
-					"link lamps";
+					"a switch box (Electrical), controlling the boxes that link "
+					"lamps (ceiling, device, equipment, power outlet)";
 		if(e.type == "ebox")
 			return check_ebox(e);
 		// [FP_IMAGE_MATERIAL] An entry's picture is none or one "fp:image"
@@ -1091,8 +1091,12 @@ struct Plan
 		}
 		// A controller's outputs, as electrical.lua's CONTROLLERS has them
 		const int32_t role = e.ints.at("role");
-		if(!e.lists.at("lamps").empty() && role != EB_CEILING)
-			return "Only a ceiling box links lamps";
+		// [FP_LAMP_BOXES] A load's box, as electrical.lua's is_load
+		if(!e.lists.at("lamps").empty() && role != EB_CEILING &&
+				role != EB_DEVICE && role != EB_EQUIPMENT &&
+				!(role == EB_OUTLET && e.ints.at("outlet") == 0))
+			return "Only a ceiling box, a device box, an equipment "
+					"connection or a power outlet links lamps";
 		const int32_t outputs = role == EB_SWITCH || role == EB_CABINET ?
 				e.ints.at("gangs") : role == EB_THERMOSTAT ? 1 : 0;
 		if(role == EB_SWITCH && outputs > 2)
