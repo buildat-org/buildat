@@ -44,6 +44,8 @@ dump() { printf 'sync 5000\nframes 3\nevent fp_skirt dump\n'; }
 # The plan view's points: the south skirting's middle line either side of
 # where it is blue, the north-east half's red one
 px2d="event fp_image px 1000 100 60 1200 100 60 2200 100 2940 2400 100 2940"
+# (the pixel shots with no toast left over a sample point: a 0.2 s toast
+# outlived "frames 10" at a high frame rate)
 {
 	cat <<C
 wait_log 60000 Plans:
@@ -88,7 +90,7 @@ sync 5000
 event fp_skirt size 100 20 80 40
 C
 	dump
-	printf 'event fp_image unlit\n%s\nframes 10\n%s\nscreenshot %s\n' "$cam" "$px" "$t/room.png"
+	printf 'event fp_image unlit\n%s\nframes 10\nevent fp_notices seconds 0\nframes 3\nevent fp_notices seconds 0.2\n%s\nscreenshot %s\n' "$cam" "$px" "$t/room.png"
 	echo "event fp_skirt face WALL1 left skirt 2 Skirt_blue"
 	# (the east face's by its panel: the props' Skirting dropdown, the
 	# second last right of 700 px, Moulding the last)
@@ -98,7 +100,7 @@ C
 	echo "event fp_skirt select"
 	dump
 	# (the palette folded again: the wall panel unfolded it)
-	printf 'event fp_image unlit\n%s\nframes 10\n%s\nscreenshot %s\n' "$cam" "$px" "$t/faces.png"
+	printf 'event fp_image unlit\n%s\nframes 10\nevent fp_notices seconds 0\nframes 3\nevent fp_notices seconds 0.2\n%s\nscreenshot %s\n' "$cam" "$px" "$t/faces.png"
 	echo "event fp_skirt size 150 20 80 40"
 	dump
 	printf 'keydown ctrl\nframes 2\nkeypress Z\nframes 2\nkeyup ctrl\n'
@@ -109,7 +111,7 @@ C
 	printf 'event fp_elec cam3d -2000 5000 -2000 49 43\nframes 10\nscreenshot %s\n' "$t/above.png"
 	printf 'event fp_skirt walk 1200 1400 140 25\nframes 10\nscreenshot %s\n' "$t/walk.png"
 	printf 'event fp_skirt walk 1200 1400 120 -30\nframes 10\nscreenshot %s\n' "$t/walk_up.png"
-	printf 'event fp_skirt plan\nframes 10\n%s\nscreenshot %s\n' "$px2d" "$t/plan.png"
+	printf 'event fp_skirt plan\nframes 10\nevent fp_notices seconds 0\nframes 3\nevent fp_notices seconds 0.2\n%s\nscreenshot %s\n' "$px2d" "$t/plan.png"
 	echo quit
 } > "$t/cmds.in"
 # The walls' ids are the fixture's: the drive is fed as the log names them
