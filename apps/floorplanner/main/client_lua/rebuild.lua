@@ -1537,7 +1537,7 @@ end
 local foundation = nil
 
 -- The time since the last lap into M.laps[name], in ms, over a rebuild
-M.lap_order = {"ground", "data", "walls", "rooms", "openings", "objects",
+M.lap_order = {"ground", "data", "walls", "rooms", "skirting", "openings", "objects",
 		"voxels", "lamps", "images", "rest"}
 function M.lap(name)
 	local t = buildat.get_time_us()
@@ -1854,6 +1854,98 @@ local function build_layout(seen_voxels, wells)
 	end
 
 	M.lap("rooms")
+	-- [FP_SKIRTING] Each room's skirting on the floor and moulding under
+	-- its ceiling along its walls' faces: its net outline's edge with a
+	-- wall less the outline inset by the depth, so two meet mitred and
+	-- one ends square at a face with none. The skirting stops at an
+	-- opening that comes down into it, at its trim; the moulding runs on.
+	-- E.skirting: room -> {kind, wall, side, pieces, len, mat} a face.
+	-- simplified: a wall counts only between two of the room's corners in
+	-- turn (wall_between, as the net floor has it); one standing in the
+	-- room or along part of an edge has none
+	local gaps = {}
+	for id, it in pairs(E.inst_data) do
+		if it.hosted then
+			local e, p = E.doc.ents[id].ints, E.doc.ents[it.def].ints
+			local t = p.kind ~= KIND.opening and p.trim_depth > 0 and p.trim or 0
+			gaps[e.host] = gaps[e.host] or {}
+			table.insert(gaps[e.host], {it.along - p.w / 2 - t,
+					it.along + p.w / 2 + t, e.sill})
+		end
+	end
+	for _, list in pairs(gaps) do
+		table.sort(list, function(a, b) return a[1] < b[1] end)
+	end
+	E.skirting = {}
+	for id, r in pairs(E.room_data) do
+		local e = E.doc.ents[id].ints
+		local c0 = room_ceiling(E.doc.ents[id])
+		local n, faces = #r.ids, {}
+		E.skirting[id] = faces
+		for _, kind in ipairs({"skirt", "mould"}) do
+			local h = e[kind .. "_h"]
+			local y0, y1 = 0, h
+			if kind == "mould" then
+				y0, y1 = c0 - h, c0
+			end
+			local offs, on = {}, {}
+			for i = 1, h > 0 and n or 0 do
+				local wid, forward = wall_between(r.ids[i], r.ids[i % n + 1])
+				local w = wid and E.doc.ents[wid].ints
+				local side = forward and "left" or "right"
+				offs[i] = 0
+				if w and wall_frame(wid) then
+					local wy0, wy1 = wall_span(w)
+					local m = w["mat_" .. kind .. "_" .. side]
+					if math.floor(w[kind .. "_none"] / (forward and 1 or 2)) % 2 == 0
+							and (kind == "skirt" and wy0 <= 0 or kind == "mould" and
+							wy1 >= c0) then
+						offs[i] = e[kind .. "_d"]
+						on[i] = {kind = kind, wall = wid, side = side, pieces = 0, len = 0,
+								mat = m ~= 0 and m or e["mat_" .. kind]}
+					end
+				end
+			end
+			local back = geom.inset(r.inner, offs)
+			local g
+			for i, face in pairs(on) do
+				local f = wall_frame(face.wall)
+				local d0 = f.ax * f.ux + f.az * f.uz
+				local j = i % n + 1
+				local rest = {r.inner[i], r.inner[j], back[j], back[i]}
+				local labels = {"core", "core", "core", "core"}
+				local pieces = {}
+				for _, gp in ipairs(kind == "skirt" and gaps[face.wall] or {}) do
+					if gp[3] < h then
+						pieces[#pieces + 1] = {geom.clip(rest, labels, f.ux, f.uz,
+								d0 + gp[1], "core")}
+						rest, labels = geom.clip(rest, labels, -f.ux, -f.uz,
+								-(d0 + gp[2]), "core")
+					end
+				end
+				pieces[#pieces + 1] = {rest, labels}
+				for _, pc in ipairs(pieces) do
+					local a0, a1 = math.huge, -math.huge
+					for _, p in ipairs(pc[1]) do
+						local a = p[1] * f.ux + p[2] * f.uz
+						a0, a1 = math.min(a0, a), math.max(a1, a)
+					end
+					if #pc[1] >= 3 and a1 - a0 > 0.5 then
+						-- (not in the plan view: pieces is 3D's only)
+						g = g or geometry(kind == "skirt" and P.pieces or P.overhead)
+						extrude(g, pc[1], pc[2], y0, y1, {core = row(face.mat)},
+								kind == "mould")
+						face.pieces, face.len = face.pieces + 1, face.len + a1 - a0
+					end
+				end
+				faces[#faces + 1] = face
+			end
+			if g then
+				commit(g, lit_material)
+			end
+		end
+	end
+	M.lap("skirting")
 	local occ_fn = M.tri_occ_fn
 	M.tri_occ_fn = nil
 	local kind

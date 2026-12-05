@@ -399,6 +399,15 @@ static const sv_<TypeSchema> SCHEMA = {
 		// [FP_ELECTRICAL] An installable cavity: flush boxes and runs may
 		// go in it (a framed wall one may not cut into has none)
 		{"cavity", 0, 1, 1},
+		// [FP_SKIRTING] Each face's skirting and moulding as its room's
+		// but none (bit 1 the left face, 2 the right) or in its own
+		// material (0: the room's)
+		{"skirt_none", 0, 3, 0},
+		{"mould_none", 0, 3, 0},
+		{"mat_skirt_left", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
+		{"mat_skirt_right", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
+		{"mat_mould_left", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
+		{"mat_mould_right", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 	}, {}, {}},
 	{"room", {
 		{"mat_floor", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
@@ -407,6 +416,15 @@ static const sv_<TypeSchema> SCHEMA = {
 		// [FP_ELECTRICAL] 0 the layout's cavity, 1 one, 2 none
 		{"cavity_floor", 0, 2, 0},
 		{"cavity_ceiling", 0, 2, 0},
+		// [FP_SKIRTING] A skirting board along its walls' faces on the
+		// floor and a moulding under the ceiling, h high and d deep (h 0:
+		// none); the faces may say otherwise (the wall's skirt_none...)
+		{"skirt_h", 0, 1000, 0},
+		{"skirt_d", 1, 200, 15},
+		{"mat_skirt", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
+		{"mould_h", 0, 1000, 0},
+		{"mould_d", 1, 300, 30},
+		{"mat_mould", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 	}, {
 		{"name", "room"},
 	}, {
