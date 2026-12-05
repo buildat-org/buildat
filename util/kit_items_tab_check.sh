@@ -12,7 +12,11 @@
 #      its Delete takes it away; "New item type..." and Make: kitboss/my_item
 #   3. kit/pickaxe's row dragged into the 3D view places a kit/pickup of it
 #   4. an item_giver's item picked from the same list (the inspector's
-#      dropdown) and applied
+#      dropdown) and applied; Home in the popup first, which opens
+#      scrolled to the choice (item_giver's default, the list's last).
+#      simplified: kit/pistol must be in the popup's first screenful
+#      after Home; past that, Down presses to it (the popup has no type
+#      to select)
 #   5. Running: Give to me puts a kit/arrow into a slot
 #   6. a region (use: owners, capture by team) over a button: kitboss's
 #      use refused; kitboss joins a team, the region's set_owner by them
@@ -103,17 +107,17 @@ wait_log 5000 kit editor: item section Ranged open
 frames 3
 screenshot @T@/sheet.png
 EOF
-	# 2. Copy as new, Save, Delete; a new one
+	# 2. Copy as new, Save, Delete; a new one. Copy and Delete wait for the
+	# list's line alone: it came in the frame of their own, before a
+	# second wait_log began, and was missed
 	cat <<'EOF'
 click Button "copy kit/sword"
-wait_log 5000 kit editor: item kit/sword copied as kitboss/sword
 wait_log 10000 kit editor: items (9): Tools kit/bomb, Tools kit/pickaxe, Weapons kitboss/sword,
 frames 3
 click Button "Save"
 wait_log 5000 kit editor: item kitboss/sword saved
 wait_log 10000 kit: 9 item types
 click Button "delete kitboss/sword"
-wait_log 5000 kit editor: item kitboss/sword deleted
 wait_log 10000 kit editor: items (8):
 click Button "New item type..."
 wait_log 5000 kit editor: a new item type
@@ -151,6 +155,8 @@ wait_log 5000 kit editor: selected 4
 frames 5
 click DropDownList "▼" ${PICK_X:-965} ${PICK_Y:-220}
 delay 500
+frames 3
+keypress Home
 frames 3
 screenshot @T@/picker.png
 click Text "kit/pistol"

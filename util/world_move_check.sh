@@ -261,6 +261,11 @@ PY
 echo "ok: the build in wt_2, the player's item and position; no privilege or password"
 
 # 3
+# A server folder of its own with the three worlds: steps 0-2's has the
+# launcher's User as its admin, and a first_admin there is ignored
+mkdir -p "$t/s3/apps/vanilla/saves"
+cp -a "$saves/wt" "$saves/wt_2" "$saves/lw" "$t/s3/apps/vanilla/saves/" || fail "the worlds for step 3"
+d=$t/s3 saves=$t/s3/apps/vanilla/saves
 head -c 10000000 /dev/urandom > "$t/blob"
 (cd "$t" && python3 -c 'import zipfile; z = zipfile.ZipFile("nu/exports/big.zip", "w"); z.write("blob", "big/blob")')
 # boss the first admin; boss's admin script makes boss2 another

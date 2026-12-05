@@ -937,14 +937,18 @@ end
 -- is what the dialog's field suggests (anything else raised in ask_user,
 -- past its asking[] entry, and every later request there queued with no
 -- dialog)
-local function consented(server, uri, start, cb, options)
+local function consented_fresh(server, uri)
 	local entry = load_store()[key(server, uri)]
-	if entry and entry.accepted and
-			os.time() - entry.last_attempt < ACCEPTANCE_VALID_S then
+	return entry ~= nil and entry.accepted and
+			os.time() - entry.last_attempt < ACCEPTANCE_VALID_S
+end
+local function consented(server, uri, start, cb, options)
+	if consented_fresh(server, uri) then
 		touch_entry(server, uri)
 		start()
 		return
 	end
+	local entry = load_store()[key(server, uri)]
 	log:info("Asking the user about "..uri.." for \""..server.."\"")
 	ask_user(server, uri, entry, function(accepted, description, not_now)
 		if not not_now then
@@ -1103,6 +1107,18 @@ function M.safe.http_get(url, cb, options)
 end
 function M.http_get(url, cb, options)
 	http_get("", url, cb, options, true)
+end
+
+-- consented_fresh(uri): whether a request to uri ("scheme://host:port")
+-- goes ahead with no dialog, the user's yes on file within
+-- ACCEPTANCE_VALID_S, for the server asking (http_get's row). For a
+-- fetch that waits for the user's leave rather than asking
+-- ([TWO_AUDIENCES]: serverlist's and Starport's at boot)
+function M.safe.consented_fresh(uri)
+	return consented_fresh(asking_server(), uri)
+end
+function M.consented_fresh(uri)
+	return consented_fresh("", uri)
 end
 
 -- http_post(url, body, cb[, options]): http_get's, a POST of the JSON

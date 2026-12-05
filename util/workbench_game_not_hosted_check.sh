@@ -8,7 +8,8 @@
 # first_admin). "good" made by a first start (BUILDAT_WORKBENCH_PROJECT),
 # copied as "old" and "newer", each given a kit/ui_text with a parameter
 # zz_gone that no Kit has, old's save last opened by 0.8.0-alpha.9 and
-# newer's by 0.8.0-alpha.100 (both past a string compare's order):
+# newer's by a version newer by number and older by a string compare
+# (0.8.18: 0.8.100; with none, as at 1.0.0, patch + 100):
 #   1. kitboss in good (the server reopens the game that ran last): Games...,
 #      old's Play: the switch, old does not load, the server stays up.
 #   2. kitboss again: Manage, old's "made with an older Buildat
@@ -34,6 +35,17 @@ export BUILDAT_JOIN_PASSWORD=checkpass12 BUILDAT_JOIN_CREATE=1
 mkdir -p "$t/user"
 echo "name kitboss checkpass12" > "$t/user/first_admin"
 saves=$t/user/apps/workbench/saves
+# The version and how a string compare orders it (bash's [[ < ]] is the
+# locale's collation, which may skip the dots)
+read -r NEWER_BY by_string < <(python3 - "$here/VERSION" <<'PY'
+import sys
+v = [int(x) for x in open(sys.argv[1]).read().strip().split("-")[0].split(".")]
+j = lambda x: ".".join(map(str, x))
+c = [v[:i] + [v[i] + k] + [0] * (2 - i) for i in (2, 1, 0) for k in range(1, 1000)]
+n = next((x for x in c if j(x) < j(v)), v[:2] + [v[2] + 100])
+print(j(n), "older" if j(n) < j(v) else "newer")
+PY
+)
 server() # <log> [env...]: up, its pid SERVER_PID
 {
 	local log=$1
@@ -53,9 +65,9 @@ for g in old newer; do
 	mkdir -p "$saves/$g"
 	cp "$saves/good/save.sqlite" "$saves/$g/" || fail "no good save ($saves)"
 done
-python3 - "$saves" <<'PY' || fail "the rows"
+python3 - "$saves" "$NEWER_BY" <<'PY' || fail "the rows"
 import json, sqlite3, sys
-for g, by in (("old", "0.8.0-alpha.9"), ("newer", "0.8.0-alpha.100")):
+for g, by in (("old", "0.8.0-alpha.9"), ("newer", sys.argv[2])):
     db = sqlite3.connect(sys.argv[1] + "/" + g + "/save.sqlite")
     authored = {"next_id": 4, "entities": [
         {"id": 2, "name": "world", "kind": "scene"},
@@ -68,7 +80,7 @@ for g, by in (("old", "0.8.0-alpha.9"), ("newer", "0.8.0-alpha.100")):
     db.execute("DELETE FROM store WHERE store = '__save' AND key = 'was'")
     db.commit()
 PY
-echo "ok: good made; old (0.8.0-alpha.9's) and newer (0.8.0-alpha.100's) with kit/ui_text's zz_gone"
+echo "ok: good made; old (0.8.0-alpha.9's) and newer ($NEWER_BY's, $by_string by a string compare) with kit/ui_text's zz_gone"
 
 s=$t/srv1.log
 server "$s"
@@ -87,7 +99,7 @@ up(){ kill -0 "$SERVER_PID" 2>/dev/null || fail "the server stopped ($s)"; }
 JOINED='wait_log_any 60000 player physics enabled
 wait_log_any 30000 kit editor: edit rights:'
 OLD='This game was made with an older Buildat (0.8.0-alpha.9): kit/ui_text'"'"'s zz_gone is gone in this one'
-NEWER='This game was made with a newer Buildat (kit/ui_text'"'"'s zz_gone, Buildat 0.8.0-alpha.100). This Buildat has no such parameter.'
+NEWER="This game was made with a newer Buildat (kit/ui_text's zz_gone, Buildat $NEWER_BY). This Buildat has no such parameter."
 
 # 1.
 cat > "$t/boss1.cmds" <<EOF
@@ -256,5 +268,5 @@ client boss5 BUILDAT_JOIN_NAME=kitboss || fail "good after the restart ($t/boss5
 grep -aq 'workbench: the project "good" opens' "$s" || fail "good not opened ($s)"
 up
 stop
-echo "PASS: a game Kit does not load left Workbench's server up with no game: old (0.8.0-alpha.9's) said to be an older Buildat's, newer (0.8.0-alpha.100's) a newer one's, over the admin's Manage; \"No game is loaded\" to a player and to an agent's MCP; a restart with newer last came to no game again; good opened from it"
+echo "PASS: a game Kit does not load left Workbench's server up with no game: old (0.8.0-alpha.9's) said to be an older Buildat's, newer ($NEWER_BY's) a newer one's, over the admin's Manage; \"No game is loaded\" to a player and to an agent's MCP; a restart with newer last came to no game again; good opened from it"
 # vim: set noet ts=4 sw=4:
