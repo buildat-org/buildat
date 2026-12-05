@@ -202,8 +202,9 @@ function M.mark(b, mark)
 	return b
 end
 
+-- name: its, for a drive (ui_utils' dropdown_<n> when nil)
 function M.dropdown(parent, label, choices, current, on_choose, min_width,
-		on_dismiss)
+		on_dismiss, name)
 	if M.view_only then
 		local shown = "?"
 		for _, c in ipairs(choices) do
@@ -215,7 +216,7 @@ function M.dropdown(parent, label, choices, current, on_choose, min_width,
 	end
 	local drop, row = ui_utils.dropdown(parent, choices, current, on_choose,
 			{label = label, min_width = min_width, height = 24,
-			on_dismiss = on_dismiss, fill = true})
+			on_dismiss = on_dismiss, fill = true, name = name})
 	return row or drop
 end
 

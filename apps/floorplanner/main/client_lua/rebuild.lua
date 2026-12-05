@@ -330,6 +330,12 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	end
 	local frame_col = row(def.mat)
 	local leaf_col = row(def.mat_leaf ~= 0 and def.mat_leaf or def.mat)
+	-- [FP_DOOR_SIDES] The leaf's and the trim's back: the face away from
+	-- the swing, which is to +Z, or -Z when the swing is flipped
+	local sign = math.floor(e.flip / 2) % 2 == 1 and -1 or 1
+	local leaf_back = def.mat_leaf_back ~= 0 and row(def.mat_leaf_back) or leaf_col
+	local trim_cols = {[sign] = row(def.mat_trim ~= 0 and def.mat_trim or def.mat),
+			[-sign] = row(def.mat_trim_back ~= 0 and def.mat_trim_back or def.mat)}
 	-- simplified: only a window's glass is drawn see-through; a glass
 	-- entry on a wall or a box is drawn opaque in its tint
 	local glass_col = def.mat_glass ~= 0 and row(def.mat_glass) or 1
@@ -340,14 +346,14 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	-- The trim on both faces
 	local g = part()
 	if t > 0 and td > 0 then
-		for _, face in ipairs({{f.lo, f.lo + td}, {-f.ro - td, -f.ro}}) do
-			local z0, z1 = face[1], face[2]
+		for _, face in ipairs({{f.lo, f.lo + td, 1}, {-f.ro - td, -f.ro, -1}}) do
+			local z0, z1, col = face[1], face[2], trim_cols[face[3]]
 			local b = window and y0 - t or y0
-			B(g, -hw - t, b, z0, -hw, y1 + t, z1, frame_col)
-			B(g, hw, b, z0, hw + t, y1 + t, z1, frame_col)
-			B(g, -hw, y1, z0, hw, y1 + t, z1, frame_col)
+			B(g, -hw - t, b, z0, -hw, y1 + t, z1, col)
+			B(g, hw, b, z0, hw + t, y1 + t, z1, col)
+			B(g, -hw, y1, z0, hw, y1 + t, z1, col)
 			if window then
-				B(g, -hw, y0 - t, z0, hw, y0, z1, frame_col)
+				B(g, -hw, y0 - t, z0, hw, y0, z1, col)
 			end
 		end
 	end
@@ -396,7 +402,6 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	-- is: towards +Z, or -Z when the swing is flipped
 	local angle = open_amount(id) / 1000 * 90
 	local right = e.flip % 2 == 1
-	local sign = math.floor(e.flip / 2) % 2 == 1 and -1 or 1
 	local leaves = {}
 	if window and def.leaf == 2 then
 		-- Double casement (user): two sashes meeting in the middle
@@ -454,12 +459,25 @@ local function build_hosted(id, it, def, e, geometry, commit)
 			local st, top, bot = 120, 150, 900
 			local ly1 = y1 - LEAF_GAP
 			local lt = LEAF_T / 2
+			-- A piece of it, its front half and back half each its side's
+			local function LB(xa, ya, xb, yb)
+				if leaf_back == leaf_col then
+					B(lg, xa, ya, -lt, xb, yb, lt, leaf_col)
+				else
+					local plus, minus = leaf_col, leaf_back
+					if sign < 0 then
+						plus, minus = minus, plus
+					end
+					B(lg, xa, ya, 0, xb, yb, lt, plus)
+					B(lg, xa, ya, -lt, xb, yb, 0, minus)
+				end
+			end
 			if def.glazed == 1 and x1 - x0 > 2 * st + 100 and
 					ly1 - y0 > top + bot + 200 then
-				B(lg, x0, y0, -lt, x0 + st, ly1, lt, leaf_col)
-				B(lg, x1 - st, y0, -lt, x1, ly1, lt, leaf_col)
-				B(lg, x0 + st, y0, -lt, x1 - st, y0 + bot, lt, leaf_col)
-				B(lg, x0 + st, ly1 - top, -lt, x1 - st, ly1, lt, leaf_col)
+				LB(x0, y0, x0 + st, ly1)
+				LB(x1 - st, y0, x1, ly1)
+				LB(x0 + st, y0, x1 - st, y0 + bot)
+				LB(x0 + st, ly1 - top, x1 - st, ly1)
 				commit(lg, lit_material)
 				local gg, gnode = part()
 				gnode.position = node.position
@@ -467,7 +485,7 @@ local function build_hosted(id, it, def, e, geometry, commit)
 				B(gg, x0 + st, y0 + bot, -4, x1 - st, ly1 - top, 4, glass_col)
 				commit(gg, glass_material)
 			else
-				B(lg, x0, y0, -lt, x1, ly1, lt, leaf_col)
+				LB(x0, y0, x1, ly1)
 				commit(lg, lit_material)
 			end
 		end
@@ -576,11 +594,19 @@ local function build_decals()
 		elseif it.hosted and (def.kind == KIND.door or def.kind == KIND.window) then
 			local f = it.frame
 			local e = E.doc.ents[id].ints
-			-- Seen from the wall's left, its far end along it is on the left
-			local a = it.along + def.w / 2 + def.trim
-			decal({f.ax + f.ux * a + f.nx * (f.lo + def.trim_depth),
-					e.sill + def.h + def.trim, f.az + f.uz * a + f.nz *
-					(f.lo + def.trim_depth)}, {f.nx, 0, f.nz}, {0, 1, 0}, def.mat)
+			-- Its trim on each face: seen from the wall's left its far end
+			-- along it is on the left, from its right its near end. The left
+			-- face's is the front unless the swing is flipped
+			local flipped = math.floor(e.flip / 2) % 2 == 1
+			for _, s in ipairs({{1, f.lo, flipped and def.mat_trim_back or
+					def.mat_trim}, {-1, f.ro, flipped and def.mat_trim or
+					def.mat_trim_back}}) do
+				local a = it.along + s[1] * (def.w / 2 + def.trim)
+				local off = s[1] * (s[2] + def.trim_depth)
+				decal({f.ax + f.ux * a + f.nx * off, e.sill + def.h + def.trim,
+						f.az + f.uz * a + f.nz * off}, {s[1] * f.nx, 0, s[1] * f.nz},
+						{0, 1, 0}, s[3] ~= 0 and s[3] or def.mat)
+			end
 		end
 	end
 end

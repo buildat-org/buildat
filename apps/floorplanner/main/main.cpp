@@ -439,6 +439,12 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"mat", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_leaf", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_glass", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
+		// [FP_DOOR_SIDES] A door's leaf's back (0: as its front, mat_leaf),
+		// a door's and a window's trim on its front and its back (0: the
+		// frame's, mat). The front is the face the leaf swings to.
+		{"mat_leaf_back", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
+		{"mat_trim", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
+		{"mat_trim_back", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 	}, {}, {
 		// [FP_PROFILE] A profile's outline: x, y pairs in mm in its own
 		// frame (x across, y up, its instance's origin at 0, 0), closed,
