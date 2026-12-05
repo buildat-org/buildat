@@ -97,6 +97,9 @@ grep -a "launch_menu: [0-9]* rows in" "$t/log" | head -1 | grep -q "devtest.png"
 # before its icon's), all in window pixels. The band is 2 px: without
 # hold() the sample's panel moves the rows up by about 2 px, and a pointer
 # higher in the row would stay on it and test nothing
+# simplified: a tripwire; a layout change of a pixel or two on Home or in
+# Apps fails it, and the fix is re-aiming the drive (the seeded history,
+# the window size), not the launcher
 y=$(awk '/command: click Button "Apps"/ { f = 1 }
 	f && /click: Button at [0-9]*,[0-9]*$/ { sub(/.* at [0-9]*,/, ""); print; exit }' "$t/log")
 r=$(awk '/^scan lsr: ui +Button at/ { b = $0 }
