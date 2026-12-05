@@ -12,7 +12,8 @@
 #      its Delete takes it away; "New item type..." and Make: kitboss/my_item
 #   3. kit/pickaxe's row dragged into the 3D view places a kit/pickup of it
 #   4. an item_giver's item picked from the same list (the inspector's
-#      dropdown) and applied
+#      dropdown) and applied; Home in the popup first, which opens
+#      scrolled to the choice (item_giver's default, the list's last)
 #   5. Running: Give to me puts a kit/arrow into a slot
 #   6. a region (use: owners, capture by team) over a button: kitboss's
 #      use refused; kitboss joins a team, the region's set_owner by them
@@ -151,6 +152,8 @@ wait_log 5000 kit editor: selected 4
 frames 5
 click DropDownList "▼" ${PICK_X:-965} ${PICK_Y:-220}
 delay 500
+frames 3
+keypress Home
 frames 3
 screenshot @T@/picker.png
 click Text "kit/pistol"
