@@ -164,6 +164,8 @@ local function build_inst_data()
 			it.hy = it.hy or it.ey / 2
 			it.hz = it.hz or it.ez / 2
 			it.y0, it.y1, it.def = it.y - it.ey / 2, it.y + it.ey / 2, i.def
+			-- (the offset y0 is of, for one set since: objgroup.lua)
+			it.offset = i.offset
 			local foot = {}
 			for k, c in ipairs({{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}) do
 				local fx, _, fz = geom.rot(c[1] * it.ex / 2, 0, c[2] * it.ez / 2,

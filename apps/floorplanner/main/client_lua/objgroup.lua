@@ -222,26 +222,32 @@ function M.group_buttons(win)
 	end
 end
 
+-- Group g's box round its members' footprints, x0, z0, x1, z1; nil
+-- unless every member is selected and built
+local function box_of(g)
+	local x0, z0, x1, z1 = math.huge, math.huge, -math.huge, -math.huge
+	for _, m in ipairs(g.lists.members) do
+		local it = S.sel[m] and E.inst_data[m]
+		if not it then
+			return nil
+		end
+		for _, p in ipairs(it.foot) do
+			x0, z0 = math.min(x0, p[1]), math.min(z0, p[2])
+			x1, z1 = math.max(x1, p[1]), math.max(z1, p[2])
+		end
+	end
+	return x0, z0, x1, z1
+end
+
 -- **A group selected whole is outlined round all of it** (the overlay):
--- each such group's box round its members' footprints, a little out
+-- each such group's box, a little out
 function M.group_boxes()
 	local out = {}
 	if not next(S.sel) then
 		return out
 	end
 	for _, g in ipairs(groups()) do
-		local x0, z0, x1, z1 = math.huge, math.huge, -math.huge, -math.huge
-		for _, m in ipairs(g.lists.members) do
-			local it = S.sel[m] and E.inst_data[m]
-			if not it then
-				x0 = nil
-				break
-			end
-			for _, p in ipairs(it.foot) do
-				x0, z0 = math.min(x0, p[1]), math.min(z0, p[2])
-				x1, z1 = math.max(x1, p[1]), math.max(z1, p[2])
-			end
-		end
+		local x0, z0, x1, z1 = box_of(g)
 		if x0 then
 			local d = 6 * E.mm_per_px()
 			x0, z0, x1, z1 = x0 - d, z0 - d, x1 + d, z1 + d
@@ -251,14 +257,117 @@ function M.group_boxes()
 	return out
 end
 
+-- **A group's place typed in its panel** ([FP_GROUP_MOVE], user): X and Z
+-- its box's middle, Offset its lowest bottom over the floor, the gaps from
+-- its box to the walls (as a single object's, E.wall_gaps). A value moves
+-- every member by the difference, one batch and one undo, refused whole as
+-- a move by key is (M.move_selection, M.send_shown). Turning stays the
+-- Turn buttons (a group has no yaw of its own).
+function M.group_fields(win)
+	local g = sel_group()
+	local x0, z0, x1, z1
+	if g then
+		x0, z0, x1, z1 = box_of(g)
+	end
+	if not x0 then
+		return
+	end
+	-- Each field moves by the value typed less the one it would show now,
+	-- both whole mm (an untouched one moves nothing): its base is read
+	-- again when the value comes, as the panel is not built again while a
+	-- field is typed in, and a nudge, a Tab on or another's edit moved the
+	-- group since
+	local function r(v)
+		return math.floor(v + 0.5)
+	end
+	local function field(label, value, on_value)
+		E.panel.field(win, label, r(value), function(t)
+			local v = tonumber(t)
+			-- (inf, nan and past the plan's coordinates, main.cpp's
+			-- MAX_COORD, would reach the server's integers undefined)
+			if v and v == v and math.abs(v) < 1e8 then
+				on_value(r(v))
+			end
+		end)
+	end
+	-- The group's box now, as E.wall_gaps takes one; nil when no longer
+	-- selected whole
+	local function box()
+		local a, b, c, d = box_of(g)
+		return a and {x = (a + c) / 2, z = (b + d) / 2, ex = c - a, ez = d - b, yaw = 0}
+	end
+	local function move(dx, dz)
+		if dx ~= 0 or dz ~= 0 then
+			M.move_selection(dx, dz, true)
+		end
+	end
+	field("X mm", (x0 + x1) / 2, function(v)
+		local b = box()
+		if b then move(v - r(b.x), 0) end
+	end)
+	field("Z mm", (z0 + z1) / 2, function(v)
+		local b = box()
+		if b then move(0, v - r(b.z)) end
+	end)
+	-- The lowest bottom now: inst_data's, which is built again next frame,
+	-- each member's offset set since then (the replica's at once) added;
+	-- a member hung from the ceiling counts its offset down from it.
+	-- simplified: one hung or set down since the build reads off by its
+	-- ceiling for that frame; inst_data built at once would be the fix
+	local function low()
+		local l = math.huge
+		for _, m in ipairs(g.lists.members) do
+			local it, i = E.inst_data[m], doc().ents[m]
+			if not (it and i) then
+				return nil
+			end
+			l = math.min(l, it.y0 + (i.ints.align == 1 and -1 or 1) *
+					(i.ints.offset - it.offset))
+		end
+		return l
+	end
+	field("Offset mm", low(), function(v)
+		local l = low()
+		local dy = l and v - r(l) or 0
+		if dy == 0 then
+			return
+		end
+		local ops = {}
+		for _, m in ipairs(g.lists.members) do
+			local i = doc().ents[m].ints
+			ops[#ops + 1] = {op = "set", ent = {id = m, ints = {
+					offset = i.offset + (i.align == 1 and -dy or dy)}}}
+		end
+		doc().say = "Moved " .. #ops .. " things " .. (dy > 0 and "up" or "down") ..
+				" by " .. math.abs(dy) .. " mm"
+		M.send_shown(ops)
+	end)
+	-- simplified: as an object's, each gap is a ray from the box's middle,
+	-- so a wall beside the box that misses that line is not met; casting
+	-- from the box's whole edge would be the fix for both
+	for k, gap in ipairs(E.wall_gaps(box())) do
+		if gap.gap then
+			field("Gap " .. ({"+X", "-X", "+Z", "-Z"})[k] .. " mm", gap.gap,
+					function(v)
+				local b = box()
+				local now = b and E.wall_gaps(b)[k].gap
+				if now then
+					move(gap.dir[1] * (r(now) - v), gap.dir[2] * (r(now) - v))
+				end
+			end)
+		end
+	end
+end
+
 -- For obj_groups_check.sh: "event fp_objgroup fixture", two 600 mm boxes
 -- at (0, 0) and (1500, 0) and a volume of two 150 mm voxels at (0, 1500),
--- all three selected, the plan view on (0, 0) 8000 mm tall; "event
+-- all three selected, the plan view on (0, 0) 8000 mm tall ("fp_objgroup:
+-- fixture done <box> <box> <volume>", their ids); "event
 -- fp_objgroup view3d", the 3D camera 6 m over the primary looking down;
 -- "event fp_objgroup select", the first group selected as by a click;
 -- "event fp_objgroup dump <label>": the selection, the groups and every
 -- free object's place on the floor edited, "fp_objgroup <label>: sel
--- <ids> groups <ids,..> ... pos <id> <x> <z> <yaw> ..."
+-- <ids> groups <ids,..> ... pos <id> <x> <z> <yaw> <offset> ..."
 magic.SubscribeToEvent("command_seq:fp_objgroup", function(_, ev)
 	local cmd, arg = ev:GetString("Param"):match("^(%S+) ?(.*)$")
 	local d = doc()
@@ -295,7 +404,8 @@ magic.SubscribeToEvent("command_seq:fp_objgroup", function(_, ev)
 			S.primary = S.real[insts[1]]
 			S.dirty = true
 			M.refresh_panels()
-			E.log:info("fp_objgroup: fixture done")
+			E.log:info("fp_objgroup: fixture done " .. S.real[insts[1]] .. " " ..
+					S.real[insts[2]] .. " " .. S.real[insts[3]])
 		end)
 	elseif cmd == "view3d" then
 		local it = E.inst_data[S.primary or 0]
@@ -305,8 +415,9 @@ magic.SubscribeToEvent("command_seq:fp_objgroup", function(_, ev)
 		S.dirty = true
 		E.log:info("fp_objgroup: view3d")
 	elseif cmd == "select" then
-		-- As a click on the first group's first member
+		-- As a click on the first group's first member (not a double one)
 		local g = groups()[1]
+		last_click = nil
 		S.sel, S.sel_face = {}, {}
 		for _, id in ipairs(g and M.group_click({kind = "instance",
 				id = g.lists.members[1]}) or {}) do
@@ -314,6 +425,57 @@ magic.SubscribeToEvent("command_seq:fp_objgroup", function(_, ev)
 			S.primary = id
 		end
 		M.refresh_panels()
+	elseif cmd == "walls" then
+		-- [FP_GROUP_MOVE] Four walls 2000 mm out from the first group's box
+		-- (no room: a click off the objects still selects nothing)
+		local x0, z0, x1, z1 = box_of(groups()[1])
+		local ops, n = {}, {}
+		for k, p in ipairs({{x0, z0}, {x1, z0}, {x1, z1}, {x0, z1}}) do
+			n[k] = d.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = n[k], type = "node", ints = {
+					x = math.floor(p[1] + ((k == 1 or k == 4) and -2000 or 2000)),
+					z = math.floor(p[2] + (k <= 2 and -2000 or 2000))}}}
+		end
+		for k = 1, 4 do
+			ops[#ops + 1] = {op = "create", ent = {id = d.placeholder(), type = "wall",
+					ints = {a = n[k], b = n[k % 4 + 1], thickness = 100}}}
+		end
+		E.send(ops, function(err)
+			E.log:info("fp_objgroup walls: " .. err)
+		end)
+	elseif cmd == "ceiling" then
+		-- The first group's last member hung from the ceiling, where it is:
+		-- "fp_objgroup hung <id>: <the answer>"
+		local m = groups()[1].lists.members
+		local id = m[#m]
+		local it = E.inst_data[id]
+		E.send({{op = "set", ent = {id = id, ints = {align = 1,
+				offset = math.floor(M.ceiling_at(d.ents[id].ints.x,
+				d.ents[id].ints.z) - it.y1 + 0.5)}}}}, function(err)
+			E.log:info("fp_objgroup hung " .. id .. ": " .. err)
+		end)
+	elseif cmd == "field" then
+		-- The panel's field labelled arg focused, for the drive to type
+		-- into: "fp_objgroup field <arg>: <its text>"
+		local function walk(el)
+			for i = 0, el:GetNumChildren() - 1 do
+				local c = el:GetChild(i)
+				local e = c and c:GetTypeName() == "Text" and c.text == arg and
+						el:GetChild(i + 1)
+				if e and e:GetTypeName() == "LineEdit" then
+					return e
+				end
+				e = c and walk(c)
+				if e then
+					return e
+				end
+			end
+		end
+		local e = walk(magic.ui.root)
+		if e then
+			magic.ui:SetFocusElement(e)
+		end
+		E.log:info("fp_objgroup field " .. arg .. ": " .. (e and e:GetText() or "none"))
 	elseif cmd == "tofloor" then
 		-- The first group's first member set on another layout, alone
 		-- (import_rules_check.sh): "fp_objgroup tofloor: <the answer>"
@@ -345,7 +507,7 @@ magic.SubscribeToEvent("command_seq:fp_objgroup", function(_, ev)
 		for _, e in ipairs(d.of_type("instance")) do
 			if e.ints.host == 0 and (e.ints.layout or 0) == (d.layout or 0) then
 				pos[#pos + 1] = e.id .. " " .. e.ints.x .. " " .. e.ints.z .. " " ..
-						e.ints.yaw
+						e.ints.yaw .. " " .. e.ints.offset
 			end
 		end
 		E.log:info("fp_objgroup " .. arg .. ": sel " .. table.concat(sel, " ") ..

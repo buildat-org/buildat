@@ -918,8 +918,9 @@ function M.opening_gaps(id)
 	return out
 end
 
+-- (id an instance's, or a box {x, z, ex, ez, yaw}: a group's, objgroup.lua)
 local function wall_gaps(id)
-	local it = E.inst_data[id]
+	local it = type(id) == "table" and id or E.inst_data[id]
 	local out = {}
 	for k, a in ipairs({{1, 0, it.ex}, {-1, 0, it.ex}, {0, 1, it.ez},
 			{0, -1, it.ez}}) do
