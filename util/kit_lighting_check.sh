@@ -612,12 +612,14 @@ print(' '.join('%.0f' % (sum(c[i] for c in r) / len(r)) for i in range(3)))"
 }
 # [KIT_PHYS_WATER_LOOK] the shallow water shows its sand bed (the plain
 # alpha, as skeldat's), the deep water past it blue: row 5, columns 11-14
-# [KIT_SPOTS] the set's glints by kind and name (kit/core no ore)
+# [KIT_SPOTS] the set's glints by kind and name (ore's still facets as
+# surface.lua's); a material that glints anew goes in this list
 gl=$(grep -ah "Kit's materials' glints: " "$t"/srv*.log | head -1)
-for g in "kit/leaves 0.03/0.00" "kit/sand 0.00/0.04" "kit/snow 0.00/0.06" "kit/water 0.05/0.00"; do
+want=("kit/leaves 0.03/0.00" "kit/ore 0.00/0.05" "kit/sand 0.00/0.04" "kit/snow 0.00/0.06" "kit/water 0.05/0.00")
+for g in "${want[@]}"; do
 	[[ $gl == *"$g"* ]] || fail "Kit's materials' glints: no $g ($gl)"
 done
-[ "$(grep -o 'kit/' <<<"${gl#*glints: }" | wc -l)" = 4 ] ||
+[ "$(grep -o 'kit/' <<<"${gl#*glints: }" | wc -l)" = ${#want[@]} ] ||
 	fail "Kit's materials' glints on others too ($gl)"
 # [KIT_NORMALS] the set's relief by kind and name: water flat, sand,
 # leaves and snow less, stone (not listed) full
