@@ -24,8 +24,8 @@ local uistack = require("buildat/core/uistack")
 uistack = uistack.main and uistack or uistack.safe
 local ui_utils = require("buildat/extension/ui_utils")
 ui_utils = ui_utils.bind_button_menu and ui_utils or ui_utils.safe
-local HA_LEFT, VA_CENTER, LM_VERTICAL, LM_HORIZONTAL =
-		magic.HA_LEFT, magic.VA_CENTER, magic.LM_VERTICAL,
+local HA_LEFT, VA_TOP, LM_VERTICAL, LM_HORIZONTAL =
+		magic.HA_LEFT, magic.VA_TOP, magic.LM_VERTICAL,
 		magic.LM_HORIZONTAL
 local KEY_ESCAPE, KEY_BACKSPACE = magic.KEY_ESCAPE, magic.KEY_BACKSPACE
 local KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_TAB =
@@ -432,7 +432,16 @@ local function text(parent, s, size, c)
 end
 
 -- A screen: a window on a stack root, a version line, and the line that
--- says what is typed. The caller adds the rest.
+-- says what is typed. The caller adds the rest, then hold(root).
+-- **The window grows downward** (2026-12-05): the stack root is centred and
+-- grows with the window, so a selection's longer description (Apps' panel,
+-- Home's line) moved the rows up under a still mouse; the row slid off the
+-- pointer, its HoverEnd took the focus, and Return pressed nothing.
+-- hold(root) fixes the root's height once the screen is built, and the
+-- window, at the root's top, overruns it downward instead.
+local function hold(root)
+	root:SetFixedHeight(root.height)
+end
 local function screen(desc, width, heading, query)
 	local root = uistack.main:push({desc = desc})
 	root.defaultStyle = magic.cache:GetResource("XMLFile",
@@ -440,7 +449,7 @@ local function screen(desc, width, heading, query)
 	local window = root:CreateChild("Window")
 	window:SetStyleAuto()
 	window:SetLayout(LM_VERTICAL, 8, magic.IntRect(16, 12, 16, 12))
-	window:SetAlignment(HA_LEFT, VA_CENTER)
+	window:SetAlignment(HA_LEFT, VA_TOP)
 	window:SetFixedWidth(width)
 	local version, hash = api.version()
 	text(window, "Buildat " .. version .. " " .. hash, 11, "dim")
@@ -746,6 +755,7 @@ local function home(query)
 	end)
 	on_typed(root, query, home)
 	save_menus(root, items)
+	hold(root)
 	nav:on_change(function(button, selected, index, by_mouse)
 		local item = index and items[index]
 		if not (selected and item) then return end
@@ -806,9 +816,10 @@ browse = function(kind, query, by)
 	local panel = body:CreateChild("UIElement")
 	panel:SetLayout(LM_VERTICAL, 6, magic.IntRect(0, 0, 0, 0))
 	panel:SetFixedWidth(narrow and width - 32 or PANEL_WIDTH)
-	-- A height that holds any entry's panel, so the window, which is
-	-- centred, does not move the rows under the mouse as the panel changes
-	-- simplified: a description longer than five lines still grows it
+	-- A height that holds most entries' panels, so that hold() keeps the
+	-- window about centred; a longer one runs on below it.
+	-- simplified: one taller than the room under the window runs off the
+	-- screen; a panel of a fixed height that scrolls would lift that
 	panel.minHeight = math.min(room, 220)
 
 	local shown = search(of_kind, #query < SEARCH_MIN and "" or query,
@@ -966,6 +977,7 @@ browse = function(kind, query, by)
 	end)
 	on_typed(root, query, function(q) browse(kind, q, by) end)
 	save_menus(root, items)
+	hold(root)
 	nav:on_change(function(button, selected, index, by_mouse)
 		local item = index and items[index]
 		if not (selected and item) or item == current then return end
@@ -1091,6 +1103,7 @@ settings = function()
 			desc.text = item.entry.description or ""
 		end
 	end)
+	hold(root)
 	-- What a check waits for
 	log:info("launch_menu: settings, " .. #items .. " rows")
 end

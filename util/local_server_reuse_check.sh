@@ -1,24 +1,32 @@
 #!/bin/bash
 # tier: full
 # cost: ~1 min (2026-10-06)
-# covers: src/client/app.cpp src/client/preferences.h extensions/launch_menu/screens.lua apps/vanilla/main/main.cpp
+# covers: src/client/app.cpp src/client/preferences.h extensions/launch_menu/screens.lua extensions/launch_menu/init.lua apps/vanilla/main/main.cpp
 # [SERVER_REUSE]: a vanilla server that holds no world stays when its menu is
 # left, and the next launch of vanilla connects to it (launch:reusable) with
 # that launch's params (launch:untrusted: devtest's world list, as -u would
 # have given). A world opened there makes leaving stop the server again.
 # Needs the devtest game in the checks' user path (util/check_lib.sh).
-# A user path of its own (check_user), with devtest its only game: the
-# Voxel physics sample's tile is then on devtest too, so "devt" finds two
-# rows. The second search is drawn with the pointer resting over its second
-# row, where Home's Apps was once Continue holds devtest, and Return still
-# runs the first (ui_utils: a menu drawn under a still mouse is not
-# selected by it).
+# And a still pointer's row is not moved off it by the panel
+# (launch_menu's hold()): the Apps window, centred, grew by a few pixels
+# for a taller panel and moved its rows up, and the row the pointer rested
+# on (by its lowest lines) lost the hover. A user path of its own
+# (check_user), with devtest its only game: the Voxel physics sample's tile
+# is then on devtest too, so "devt" finds two rows. The sample is in the
+# launch history, so Home has a Continue row, and the Apps click leaves the
+# pointer over the search's second row, devtest, under the sample (recent
+# first). Return runs devtest by the hover alone; without hold() the
+# sample's panel moved the rows and Return ran the sample. The second time
+# Home has two Continue rows, the pointer is below the list, and Return
+# runs the first row, devtest again.
 #   util/local_server_reuse_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
 check_user
 find "$BUILDAT_USER_PATH/shared/vanilla/games" -mindepth 1 -maxdepth 1 \
 	! -name devtest -exec rm -rf {} +
+echo "$(($(date +%s) - 60)) app/sample_vanilla_falling_blocks/voxel_physics" \
+	> "$BUILDAT_USER_PATH/launch_history.csv"
 here=$(cd "$(dirname "$0")/.." && pwd)
 cd "$here"
 [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
@@ -77,6 +85,9 @@ timeout 240 Build/bin/buildat -o launch_ui=launch_menu -w 800x600 -l 4 \
 n(){ grep -ac "$1" "$t/log"; }
 [ "$(n 'Starting local server')" = 1 ] || fail "$(n 'Starting local server') starts, not 1"
 [ "$(n 'app, 2 rows for "devt"')" = 2 ] || fail "\"devt\" did not find two rows twice"
+first=$(grep -ao "launch_menu: app [A-Za-z ]*$" "$t/log" | head -1)
+[ "$first" = "launch_menu: app devtest" ] ||
+	fail "the first Return ran \"${first#launch_menu: app }\", not the hovered devtest"
 [ "$(n 'Reusing the local server')" = 1 ] || fail "the second launch did not reuse it"
 [ "$(n 'Local server kept')" = 1 ] || fail "$(n 'Local server kept') keeps, not 1"
 # main:menu comes only from the launch param, so the second one is the
