@@ -6,7 +6,7 @@
 # arriving when nothing has been whole for half a second.
 #   1. Vanilla on a fixture game (the minimal game and a 1.2 MB loading
 #      picture of noise, made here) over a 300 KB/s link (util/netsim.py):
-#      "load: last flight <packet>" lines, the picture's bytes growing over
+#      "load: last flight luanti:loading_picture" lines, its bytes growing over
 #      its ~4 s, and lines of what is whole again after them.
 #   2. The minimal game, joined directly: no flight line.
 # simplified: native only; the web's socket feeds the same buffer
@@ -67,9 +67,11 @@ lines = [l.split("load: last ", 1)[1].strip()
 fl = [(i, m.group(1), float(m.group(2))) for i, l in enumerate(lines)
       for m in [re.match(r"flight (\S+)  ([0-9.]+) of", l)] if m]
 assert fl, "no flight line"
-name = fl[0][1]
+# The picture's packet (main.cpp's send_loading_picture), not any that grew
+name = "luanti:loading_picture"
 one = [(i, v) for i, n, v in fl if n == name]
-assert len(one) >= 2, "%d lines of %s" % (len(one), name)
+assert len(one) >= 2, "%d lines of %s, of %s" % (len(one), name,
+                                                 sorted(set(n for _, n, _ in fl)))
 mb = [v for _, v in one]
 assert mb == sorted(mb) and mb[-1] > mb[0], "not growing: %s" % mb
 assert any(not l.startswith("flight") for l in lines[one[-1][0] + 1:]), "nothing whole after it"

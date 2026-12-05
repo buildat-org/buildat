@@ -8,8 +8,8 @@
 # first_admin). "good" made by a first start (BUILDAT_WORKBENCH_PROJECT),
 # copied as "old" and "newer", each given a kit/ui_text with a parameter
 # zz_gone that no Kit has, old's save last opened by 0.8.0-alpha.9 and
-# newer's by this one's patch + 100 (0.8.18: 0.8.118; newer by number,
-# older by a string compare):
+# newer's by a version newer by number and older by a string compare
+# (0.8.18: 0.8.100; with none, as at 1.0.0, patch + 100):
 #   1. kitboss in good (the server reopens the game that ran last): Games...,
 #      old's Play: the switch, old does not load, the server stays up.
 #   2. kitboss again: Manage, old's "made with an older Buildat
@@ -35,7 +35,17 @@ export BUILDAT_JOIN_PASSWORD=checkpass12 BUILDAT_JOIN_CREATE=1
 mkdir -p "$t/user"
 echo "name kitboss checkpass12" > "$t/user/first_admin"
 saves=$t/user/apps/workbench/saves
-NEWER_BY=$(awk -F'[.-]' '{print $1"."$2"."$3+100; exit}' "$here/VERSION")
+# The version and how a string compare orders it (bash's [[ < ]] is the
+# locale's collation, which may skip the dots)
+read -r NEWER_BY by_string < <(python3 - "$here/VERSION" <<'PY'
+import sys
+v = [int(x) for x in open(sys.argv[1]).read().strip().split("-")[0].split(".")]
+j = lambda x: ".".join(map(str, x))
+c = [v[:i] + [v[i] + k] + [0] * (2 - i) for i in (2, 1, 0) for k in range(1, 1000)]
+n = next((x for x in c if j(x) < j(v)), v[:2] + [v[2] + 100])
+print(j(n), "older" if j(n) < j(v) else "newer")
+PY
+)
 server() # <log> [env...]: up, its pid SERVER_PID
 {
 	local log=$1
@@ -70,7 +80,7 @@ for g, by in (("old", "0.8.0-alpha.9"), ("newer", sys.argv[2])):
     db.execute("DELETE FROM store WHERE store = '__save' AND key = 'was'")
     db.commit()
 PY
-echo "ok: good made; old (0.8.0-alpha.9's) and newer ($NEWER_BY's) with kit/ui_text's zz_gone"
+echo "ok: good made; old (0.8.0-alpha.9's) and newer ($NEWER_BY's, $by_string by a string compare) with kit/ui_text's zz_gone"
 
 s=$t/srv1.log
 server "$s"

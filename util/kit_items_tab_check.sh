@@ -13,7 +13,10 @@
 #   3. kit/pickaxe's row dragged into the 3D view places a kit/pickup of it
 #   4. an item_giver's item picked from the same list (the inspector's
 #      dropdown) and applied; Home in the popup first, which opens
-#      scrolled to the choice (item_giver's default, the list's last)
+#      scrolled to the choice (item_giver's default, the list's last).
+#      simplified: kit/pistol must be in the popup's first screenful
+#      after Home; past that, Down presses to it (the popup has no type
+#      to select)
 #   5. Running: Give to me puts a kit/arrow into a slot
 #   6. a region (use: owners, capture by team) over a button: kitboss's
 #      use refused; kitboss joins a team, the region's set_owner by them
