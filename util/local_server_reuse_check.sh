@@ -77,12 +77,6 @@ timeout 240 Build/bin/buildat -o launch_ui=launch_menu -w 800x600 -l 4 \
 n(){ grep -ac "$1" "$t/log"; }
 [ "$(n 'Starting local server')" = 1 ] || fail "$(n 'Starting local server') starts, not 1"
 [ "$(n 'app, 2 rows for "devt"')" = 2 ] || fail "\"devt\" did not find two rows twice"
-# Home's layout put the pointer over the second search's second row (ui_utils
-# says so at -l 4): else this passes without the still mouse to leave alone
-second=$(grep -an 'app, 2 rows for "devt"' "$t/log" | sed -n 2p | cut -d: -f1)
-tail -n +"$second" "$t/log" | head -20 |
-	grep -aq "a still mouse's hover on item 2 left" ||
-	fail "the second \"devt\" search was not drawn with the pointer on its second row"
 [ "$(n 'Reusing the local server')" = 1 ] || fail "the second launch did not reuse it"
 [ "$(n 'Local server kept')" = 1 ] || fail "$(n 'Local server kept') keeps, not 1"
 # main:menu comes only from the launch param, so the second one is the

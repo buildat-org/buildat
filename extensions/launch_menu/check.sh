@@ -125,9 +125,8 @@ fi
 # screen to every launch UI, and the room had it first). A search for it
 # leaves its row the only one and selected; Return opens it and Escape
 # hands the menu back.
-# **The pointer goes to a corner first**: a row under the mouse once took
-# the selection as the menu appeared (HoverBegin); ui_utils now leaves a
-# still mouse's hover alone, and the corner keeps this from leaning on it.
+# **The pointer goes to a corner first**: a row under the mouse takes the
+# selection as the menu appears (HoverBegin).
 # The 300 ms are the hover let go in the frames after the move.
 { echo "wait_log_any 20000 rows in"; echo "mouse_pos 2 2"
 	echo "delay 300"; echo "text developer c"
@@ -147,61 +146,6 @@ if [ "$copened" -lt 1 ] || [ "$cclosed" -lt 1 ]; then
 	echo "FAIL: the menu cannot open the developer console"
 	grep -a "launch_menu: \|console:" "$out/console.log" | tail -3
 	exit 1
-fi
-
-# **A highlight is what a click would press** (ui_utils, 2026-10-06), for
-# a menu drawn under a still mouse: the row under it is left alone until
-# the mouse moves, and selected by that move, even one inside the row.
-# Servers is hovered, Up and Return open the row above it, and Escape
-# shows Home again under the pointer with that row selected; a move to
-# Servers' own label (inside its row) selects Servers, and Return opens
-# it. Without the move's selection Return opened the row above.
-{ echo "wait_log_any 20000 rows in"; echo "delay 500"
-	echo "mouse_pos Button \"Servers\""; echo "delay 300"
-	echo "keypress Up"; echo "keypress Return"; echo "wait_log 10000 rows, by"
-	echo "delay 300"; echo "keypress Escape"
-	echo "wait_log 5000 a still mouse's hover on item"; echo "delay 300"
-	echo "mouse_pos Text \"Servers\""; echo "delay 300"
-	echo "keypress Return"; echo "wait_log 5000 launch_menu: browse"
-	echo "delay 300"; echo "quit"; } > "$out/cmds_still.txt"
-rm -f "$out/still.log"
-timeout 60 bin/buildat -m launch_menu -w 1024x640 -l 4 \
-	-L "$out/still.log" -c @"$out/cmds_still.txt" > /dev/null 2>&1 ||
-	fail "the still mouse's drive ($out/still.log):" \
-		"$(grep -a 'Command sequence failed' "$out/still.log" | head -1)"
-went=$(grep -ao "launch_menu: browse [A-Za-z ]*$" "$out/still.log" | tail -1 |
-	sed 's/.*browse //')
-echo "a move inside the row under a still mouse, then Return: $went"
-[ "$went" = Servers ] ||
-	fail "Return pressed $went, not the row the mouse moved in ($out/still.log)"
-# **And a layout move under a hovered row keeps it** (the original
-# symptom): devtest's two rows in Apps at 800x600, the mouse on the
-# second's lowest pixel line. Its panel is taller than the window had
-# room for, the centred window moves up 2 px and the row off the mouse
-# with no move of its; that HoverEnd gave the focus to the root, and
-# Return pressed nothing. The line said for it is asserted, so a layout
-# that no longer moves the row fails here instead of passing untested.
-if [ -d "$BUILDAT_USER_PATH/shared/vanilla/games/devtest" ]; then
-	{ echo "wait_log_any 20000 rows in"; echo "delay 500"
-		echo "click Button \"Apps\""; echo "wait_log 10000 rows, by"
-		echo "mouse_pos 2 2"; echo "delay 300"; echo "text devt"
-		echo "wait_log 10000 rows for \"devt\", by"; echo "delay 500"
-		echo "mouse_pos 300 295"; echo "delay 500"; echo "event scan 8 kept"
-		echo "quit"; } > "$out/cmds_layout.txt"
-	rm -f "$out/layout.log"
-	timeout 60 bin/buildat -m launch_menu -w 800x600 -l 4 \
-		-L "$out/layout.log" -c @"$out/cmds_layout.txt" > /dev/null 2>&1 ||
-		fail "the layout move's drive ($out/layout.log):" \
-			"$(grep -a 'Command sequence failed' "$out/layout.log" | head -1)"
-	focus=$(grep -ao "scan kept: focus [A-Za-z]* at [0-9,]*" "$out/layout.log")
-	echo "the hovered row moved off a still mouse: ${focus#scan kept: }"
-	grep -aq "item 2's hover ended under a still mouse, kept" "$out/layout.log" ||
-		fail "no layout HoverEnd on devtest's second row: this no longer" \
-			"drives it, or it took the focus ($out/layout.log)"
-	case $focus in *"focus Button"*) ;; *)
-		fail "the second row lost the focus to a layout move";; esac
-else
-	echo "skip: no devtest for the layout move"
 fi
 
 if [ "$bad" -gt 0 ]; then

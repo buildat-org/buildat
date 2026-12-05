@@ -356,24 +356,8 @@ local function button_menu_nav(root, options)
 
 	-- **After the wheel a hover is the mouse's only once it moves**
 	-- ([SETTINGS_KEYS_PAGE]): a list the wheel scrolls passes its rows
-	-- under a still mouse, and that walked the selection. **So is a menu
-	-- drawn under a still mouse**: its rows came to the mouse, which did not
-	-- go to them. A search in Apps drawn again under the pointer had the
-	-- second row's hover take the first's selection, the panel growing then
-	-- moved the row off the pointer, and Return pressed nothing. The row a
-	-- still mouse rests on (held, by its HoverBegin and HoverEnd) is
-	-- selected on the first frame the mouse moves, in the row or out of
-	-- it: a highlight is what a click would press (2026-10-06).
-	-- **A hover's selection is a still point too**: a HoverEnd or HoverBegin
-	-- with no move since is the layout's (the Apps panel grown past its
-	-- height moved the centred window), and gave the focus to the root.
-	-- simplified: a row selected by the first move inside it is no still
-	-- point (that move's own HoverEnd, when it leaves the row, must count):
-	-- a layout move right after lets it go. A per-frame "moved this frame"
-	-- in Update would close that
-	local p0 = magic.input:GetMousePosition()
-	local wheeled_at = {x = p0.x, y = p0.y}
-	local held = nil
+	-- under a still mouse, and that walked the selection
+	local wheeled_at = nil
 	local function mouse_moved()
 		if not wheeled_at then
 			return true
@@ -408,43 +392,26 @@ local function button_menu_nav(root, options)
 		end)
 		magic.SubscribeToEvent(button, "HoverBegin",
 		function(self, event_type, event_data)
-			if typing() then
-				return
+			if not typing() and mouse_moved() then
+				-- Before the selection: on_change is told it is a hover's
+				by_mouse = true
+				select_i(i)
 			end
-			if not mouse_moved() then
-				held = i
-				log:verbose("menu: a still mouse's hover on item " .. i ..
-						" left for its first move")
-				return
-			end
-			-- Before the selection: on_change is told it is a hover's
-			by_mouse = true
-			select_i(i)
-			local p = magic.input:GetMousePosition()
-			wheeled_at = {x = p.x, y = p.y}
 		end)
 		magic.SubscribeToEvent(button, "HoverEnd",
 		function(self, event_type, event_data)
-			if held == i then
-				held = nil
-			end
 			-- Not under a screen pushed over this one: the focus is that
 			-- screen's (a click that opened it ends the hover too)
-			if not by_mouse or gone(root) or not root.visible then
+			if not by_mouse or gone(root) or not root.visible or
+					not mouse_moved() then
 				return
 			end
 			sync()
-			if selected ~= i then
-				return
+			if selected == i then
+				anchor = i
+				root:SetFocus(true)
+				sync()
 			end
-			if not mouse_moved() then
-				log:verbose("menu: item " .. i .. "'s hover ended under a" ..
-						" still mouse, kept")
-				return
-			end
-			anchor = i
-			root:SetFocus(true)
-			sync()
 		end)
 		apply()
 		return button
@@ -589,16 +556,6 @@ local function button_menu_nav(root, options)
 	local checked = false
 	root:SubscribeToStackEvent("Update", function()
 		if checked then
-			-- Before the UI's hover events this frame: a move out of the
-			-- row selects it here and its HoverEnd then lets it go
-			if held and not typing() and mouse_moved() then
-				local i = held
-				held = nil
-				if not gone(items[i].button) then
-					by_mouse = true
-					select_i(i)
-				end
-			end
 			sync()
 			return
 		end
