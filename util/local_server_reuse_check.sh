@@ -90,16 +90,21 @@ n(){ grep -ac "$1" "$t/log"; }
 grep -a "launch_menu: [0-9]* rows in" "$t/log" | head -1 |
 	grep -q "first Voxel physics sample (" ||
 	fail "Home's first row is not the seeded sample's Continue row (renamed?)"
+# The guard below finds devtest's row by its icon: the sample's own tile
+grep -a "launch_menu: [0-9]* rows in" "$t/log" | head -1 | grep -q "devtest.png" &&
+	fail "the sample's tile shows devtest's icon; the row guard would measure the wrong row"
 # The Apps click's y, and the first scan's devtest row (the Button line
-# before its icon's), all in window pixels
-y=$(grep -a -A1 'command: click Button "Apps"' "$t/log" | head -2 |
-	sed -n 's/.*click: Button at [0-9]*,\([0-9]*\)$/\1/p')
+# before its icon's), all in window pixels. The band is 2 px: without
+# hold() the sample's panel moves the rows up by about 2 px, and a pointer
+# higher in the row would stay on it and test nothing
+y=$(awk '/command: click Button "Apps"/ { f = 1 }
+	f && /click: Button at [0-9]*,[0-9]*$/ { sub(/.* at [0-9]*,/, ""); print; exit }' "$t/log")
 r=$(awk '/^scan lsr: ui +Button at/ { b = $0 }
 	/^scan lsr: .*vanilla\/devtest.png/ { print b; exit }' "$t/log" |
 	sed -n 's/.* at [0-9]*,\([0-9]*\) size [0-9]*x\([0-9]*\).*/\1 \2/p')
 set -- $r
 [ -n "$y" ] && [ -n "${2:-}" ] && [ "$y" -lt $(($1 + $2)) ] &&
-	[ "$y" -ge $(($1 + $2 - 4)) ] ||
+	[ "$y" -ge $(($1 + $2 - 2)) ] ||
 	fail "the pointer (y ${y:-?}) is not on devtest's row's lowest pixels (${r:-no row})"
 [ "$(n 'Starting local server')" = 1 ] || fail "$(n 'Starting local server') starts, not 1"
 [ "$(n 'app, 2 rows for "devt"')" = 2 ] || fail "\"devt\" did not find two rows twice"
