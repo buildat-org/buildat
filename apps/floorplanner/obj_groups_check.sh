@@ -141,6 +141,8 @@ made=$(grep -a "fp_objgroup: fixture done [0-9]" "$t/f1.log" | head -1 | sed 's/
 hung=$(grep -a "fp_objgroup hung [0-9]*:" "$t/f1.log" | head -1 | sed 's/.*fp_objgroup hung \([0-9]*\):.*/\1/')
 cat "$t/dumps" "$t/fields"
 echo "made: $made hung: $hung"
+# The unmoved Offset below is the server's refusal, not a field that sent nothing
+grep -aq "instance.offset out of range" "$t/f1.log" || fail "the Offset 5000 not refused by the server ($t/f1.log)"
 python3 -I - "$t/dumps" "$t/fields" "$made" "$hung" <<'PY' || fail "the groups ($t/f1.log, $t/f2.log)"
 import sys, math, re
 d = {}
