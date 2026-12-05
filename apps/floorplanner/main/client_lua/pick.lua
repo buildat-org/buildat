@@ -306,20 +306,30 @@ local function ray_instance(it, o, d, id)
 		leaf_t, leaf_z = M.ray_leaves(it, o, d)
 	end
 	local t = M.ray_instance_box(it, o, d, id)
+	local def = t and it.hosted and E.doc.ents[it.def].ints
+	local lx, _, lz = 0, 0, 0
+	if def then
+		lx, _, lz = geom.unrot(o.x + d.x * t - W(it.x), 0,
+				o.z + d.z * t - W(it.z), 0, it.yaw, 0)
+	end
+	local trims = def and def.kind ~= KIND.opening and def.trim > 0 and
+			def.trim_depth > 0
+	-- simplified: a trim's sides are picked, not its top (outside the box,
+	-- which is the hole's height). An open leaf behind it is hidden by it
+	if trims and math.abs(lx) * 1000 > def.w / 2 and
+			not (leaf_t and leaf_t < t) then
+		return t, "trim", lz
+	end
 	-- A shut leaf is inside the frame's box, a little behind where the
 	-- ray enters it: a leaf hit within a wall's depth of that is the leaf
 	if leaf_t and (not t or leaf_t <= t + 0.4) then
 		return leaf_t, "leaf", leaf_z
 	end
-	-- simplified: a trim's sides are picked, not its top (outside the box,
-	-- which is the hole's height)
-	local def = t and it.hosted and E.doc.ents[it.def].ints
-	if def and def.kind ~= KIND.opening and def.trim_depth > 0 then
-		local lx, _, lz = geom.unrot(o.x + d.x * t - W(it.x), 0,
-				o.z + d.z * t - W(it.z), 0, it.yaw, 0)
-		if math.abs(lx) * 1000 > def.w / 2 then
-			return t, "trim", lz
-		end
+	-- A door draws only its leaf and trims: the rest of its box (an open
+	-- one's hole's edge, the gap over its leaf) is the trim on the side
+	-- the ray comes from
+	if def and def.kind == KIND.door then
+		return t, trims and "trim" or "leaf", lz
 	end
 	return t
 end
@@ -430,13 +440,15 @@ local function pick_surface(whole, accept)
 		if t and t < best_t and ok("instance", id) then
 			-- A leaf is the door's leaf part, which a click selects; a door's
 			-- leaf's and a trim's back ([FP_DOOR_SIDES]) is the face away from
-			-- the swing (a window's sashes are its frame, one part)
+			-- the swing. A window's sashes are drawn in its frame's entry
+			-- (old plans' mat_leaf is the entry it was made with), so they
+			-- are its frame
 			local e = E.doc.ents[id].ints
 			local back = part and z * (math.floor(e.flip / 2) % 2 == 1 and -1 or 1) < 0
 			local door = part and E.doc.ents[e.def].ints.kind == KIND.door
 			best, best_t = {kind = "instance", id = id, side = part == "trim" and
 					(back and "mat_trim_back" or "mat_trim") or part == "leaf" and
-					(back and door and "mat_leaf_back" or "mat_leaf") or nil}, t
+					door and (back and "mat_leaf_back" or "mat_leaf") or nil}, t
 		end
 	end
 	for id, ol in pairs(E.outlines) do

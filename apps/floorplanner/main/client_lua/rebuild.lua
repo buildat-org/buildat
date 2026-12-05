@@ -594,15 +594,19 @@ local function build_decals()
 		elseif it.hosted and (def.kind == KIND.door or def.kind == KIND.window) then
 			local f = it.frame
 			local e = E.doc.ents[id].ints
-			-- Seen from the wall's left, its far end along it is on the left
-			local a = it.along + def.w / 2 + def.trim
-			-- (the trim on that face: its front unless the swing is flipped)
-			local tm = math.floor(e.flip / 2) % 2 == 1 and def.mat_trim_back or
-					def.mat_trim
-			decal({f.ax + f.ux * a + f.nx * (f.lo + def.trim_depth),
-					e.sill + def.h + def.trim, f.az + f.uz * a + f.nz *
-					(f.lo + def.trim_depth)}, {f.nx, 0, f.nz}, {0, 1, 0},
-					tm ~= 0 and tm or def.mat)
+			-- Its trim on each face: seen from the wall's left its far end
+			-- along it is on the left, from its right its near end. The left
+			-- face's is the front unless the swing is flipped
+			local flipped = math.floor(e.flip / 2) % 2 == 1
+			for _, s in ipairs({{1, f.lo, flipped and def.mat_trim_back or
+					def.mat_trim}, {-1, f.ro, flipped and def.mat_trim or
+					def.mat_trim_back}}) do
+				local a = it.along + s[1] * (def.w / 2 + def.trim)
+				local off = s[1] * (s[2] + def.trim_depth)
+				decal({f.ax + f.ux * a + f.nx * off, e.sill + def.h + def.trim,
+						f.az + f.uz * a + f.nz * off}, {s[1] * f.nx, 0, s[1] * f.nz},
+						{0, 1, 0}, s[3] ~= 0 and s[3] or def.mat)
+			end
 		end
 	end
 end

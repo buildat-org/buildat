@@ -3652,10 +3652,11 @@ local function build_props()
 			panel.label(props, "Part to paint (double click in the palette):")
 			local part = DOOR_PARTS[S.sel_face[sel.id]] and S.sel_face[sel.id] or
 					"mat"
-			local slots = {{"Frame", "mat"}, {"Leaf", "mat_leaf"}}
+			local slots = {{"Frame", "mat"}}
 			-- [FP_DOOR_SIDES] Front and back: the faces the leaf swings to
-			-- and from
+			-- and from. A window's sashes are its frame (pick.lua)
 			if p.kind == KIND.door then
+				slots[#slots + 1] = {"Leaf", "mat_leaf"}
 				slots[#slots + 1] = {"Leaf, other side", "mat_leaf_back"}
 			end
 			slots[#slots + 1] = {"Trim", "mat_trim"}
@@ -3673,7 +3674,7 @@ local function build_props()
 					S.material = m
 				end
 				refresh_panels()
-			end) end)
+			end, nil, nil, "fp_part") end)
 		end
 		panel.button(props, "Copy (Ctrl+D)", function() copy_selected(false) end)
 		panel.button(props, "Linked clone (Ctrl+L)", function()
@@ -3919,7 +3920,7 @@ local function build_props()
 				S.material = m
 			end
 			refresh_panels()
-		end) end)
+		end, nil, nil, "fp_part") end)
 		if face then
 			panel.button(props, "The palette entry on that face (double click)",
 					function() apply_material() end)
@@ -5827,8 +5828,10 @@ do
 					end
 					return
 				elseif s.kind == "instance" then
+					-- The part clicked: a door's leaf or a trim, a side of it
 					send({{op = "set", ent = {id = doc.ents[s.id].ints.def,
-							ints = {mat = default_material()}}}})
+							ints = {[DOOR_PARTS[s.side] and s.side or "mat"] =
+							default_material()}}}})
 					return
 				end
 				local f = s.kind == "floor" and "mat_floor" or
@@ -7713,7 +7716,8 @@ do
 					end
 				elseif s.kind == "instance" then
 					hl({kind = "instance", id = s.id})
-					old = doc.ents[doc.ents[s.id].ints.def].ints.mat
+					old = part_mat(doc.ents[doc.ents[s.id].ints.def].ints,
+							DOOR_PARTS[s.side] and s.side or "mat")
 					g.left = "make " .. name_of(s.id) .. " " .. mat_text(cur) ..
 							" (now " .. mat_text(old) .. ")"
 				elseif s.kind == "wall" then
@@ -8793,10 +8797,11 @@ function M.start(d)
 		log:info("fp_curtain: end")
 	end)
 	-- [FP_DOOR_SIDES] For a check: "event fp_door make", entries Grey, Red,
-	-- Blue, Green and Yellow, a 100 mm wall from 0,0 to 4000,0 with a door
-	-- (900 x 2100) at 1000 and a window (1000 x 1000, sill 900) at 3000,
-	-- both Grey and made as an old plan's (no leaf, sides or trims of their
-	-- own); "event fp_door dump", their materials by name, the wall's, the
+	-- Blue, Green and Yellow, a 100 mm wall from 0,0 to 6000,0 with a door
+	-- (900 x 2100) at 1000, a window (1000 x 1000, sill 900) at 3000 and a
+	-- linked clone of the door swinging to the wall's right (flip 2) at
+	-- 5000, Grey and made as an old plan's (no leaf, sides or trims of
+	-- their own); "event fp_door dump", their materials by name, the wall's, the
 	-- entries, the selection's part and the ceiling's height; "event
 	-- fp_door unlit", the 3D view unlit
 	magic.SubscribeToEvent("command_seq:fp_door", function(_, d)
@@ -8817,7 +8822,7 @@ function M.start(d)
 			local dd, wd = doc.placeholder(), doc.placeholder()
 			for _, op in ipairs({
 				{id = a, type = "node", ints = {x = 0, z = 0}},
-				{id = b, type = "node", ints = {x = 4000, z = 0}},
+				{id = b, type = "node", ints = {x = 6000, z = 0}},
 				{id = w, type = "wall", ints = {a = a, b = b, thickness = 100,
 						mat_left = ent[1], mat_right = ent[1]}},
 				{id = dd, type = "definition", ints = {kind = KIND.door, w = 900,
@@ -8828,6 +8833,8 @@ function M.start(d)
 						h = 1000, mat = ent[1]}},
 				{id = doc.placeholder(), type = "instance", ints = {def = wd,
 						host = w, along = 3000, sill = 900}},
+				{id = doc.placeholder(), type = "instance", ints = {def = dd,
+						host = w, along = 5000, flip = 2}},
 			}) do
 				ops[#ops + 1] = {op = "create", ent = op}
 			end
