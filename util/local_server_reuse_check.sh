@@ -18,7 +18,10 @@
 # first). Return runs devtest by the hover alone; without hold() the
 # sample's panel moved the rows and Return ran the sample. The second time
 # Home has two Continue rows, the pointer is below the list, and Return
-# runs the first row, devtest again.
+# runs the first row, devtest again. Guarded: Home's first row is the
+# sample's Continue row, and the first Apps click (its "click: ... at"
+# line) is on the second row's lowest pixels in the scan after "devt" --
+# a layout change that moves the pointer off them tests nothing.
 #   util/local_server_reuse_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -51,6 +54,7 @@ delay 300
 text devt
 wait_log 10000 rows for "devt", by
 delay 300
+event scan 8 lsr
 keypress Return
 wait_log 60000 handle_packet(): main:menu
 delay 2000'
@@ -83,6 +87,20 @@ timeout 240 Build/bin/buildat -o launch_ui=launch_menu -w 800x600 -l 4 \
 	-o sound_mute=1 -c @"$t/cmds" > "$t/log" 2>&1 ||
 	fail "the drive: $(grep -a "Command sequence failed\|an error the drive" "$t/log" | tail -1)"
 n(){ grep -ac "$1" "$t/log"; }
+grep -a "launch_menu: [0-9]* rows in" "$t/log" | head -1 |
+	grep -q "first Voxel physics sample (" ||
+	fail "Home's first row is not the seeded sample's Continue row (renamed?)"
+# The Apps click's y, and the first scan's devtest row (the Button line
+# before its icon's), all in window pixels
+y=$(grep -a -A1 'command: click Button "Apps"' "$t/log" | head -2 |
+	sed -n 's/.*click: Button at [0-9]*,\([0-9]*\)$/\1/p')
+r=$(awk '/^scan lsr: ui +Button at/ { b = $0 }
+	/^scan lsr: .*vanilla\/devtest.png/ { print b; exit }' "$t/log" |
+	sed -n 's/.* at [0-9]*,\([0-9]*\) size [0-9]*x\([0-9]*\).*/\1 \2/p')
+set -- $r
+[ -n "$y" ] && [ -n "${2:-}" ] && [ "$y" -lt $(($1 + $2)) ] &&
+	[ "$y" -ge $(($1 + $2 - 4)) ] ||
+	fail "the pointer (y ${y:-?}) is not on devtest's row's lowest pixels (${r:-no row})"
 [ "$(n 'Starting local server')" = 1 ] || fail "$(n 'Starting local server') starts, not 1"
 [ "$(n 'app, 2 rows for "devt"')" = 2 ] || fail "\"devt\" did not find two rows twice"
 first=$(grep -ao "launch_menu: app [A-Za-z ]*$" "$t/log" | head -1)
