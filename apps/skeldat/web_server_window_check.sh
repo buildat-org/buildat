@@ -33,8 +33,8 @@ stub="(function(){ var held = null, refuse = false;
  return 'stub'; })()"
 stub=$(echo "$stub" | tr "\n" " ")
 lock='["eval", "'"'"'lock '"'"' + !!document.pointerLockElement"]'
-# The window's buttons at 1200x800: Later 667,217, Don't add 891,217; the
-# how-to-play's Close 600,756 (web_lock_check's)
+# The buttons by their labels (the client finds them, web_drive's click by
+# label); the how-to-play's Close the one nearest 600,756 (web_lock_check's)
 cat > "$t/steps.json" <<J
 [
  ["nav", "\${URL}"], ["eval", "$stub"],
@@ -48,8 +48,8 @@ cat > "$t/steps.json" <<J
  ["key", "Enter"], ["waitlog", "Joined as webboss", 30],
  ["waitlog", "server window: the page ntfy", 30],
  ["waitlog_any", "pause: how to play shown", 60], ["wait", 1500],
- ["click", 667, 217], ["waitlog", "server window: closed", 10], ["wait", 500],
- ["click", 600, 756], ["waitlog", "pause: the menu closed", 10], ["wait", 1500],
+ ["click", "Button", "Later"], ["waitlog", "server window: closed", 10], ["wait", 500],
+ ["click", "Button", "Close", 600, 756], ["waitlog", "pause: the menu closed", 10], ["wait", 1500],
  ["nav", "\${URL}"], ["eval", "$stub"],
  ["waitlog", "accounts: the login page shown", 120], ["wait", 1000],
  ["selall"], ["frames", 2], ["type", "webboss"], ["frames", 2], ["key", "Tab"], ["frames", 2],
@@ -57,7 +57,7 @@ cat > "$t/steps.json" <<J
  ["waitlog", "Joined as webboss", 30], ["waitlog", "server window: the page ntfy", 30],
  ["waitlog", "mouse mode 1 ", 30], ["waitlog", "mouse mode 0 .the Server window.", 10],
  ["wait", 1500], $lock,
- ["click", 891, 217], ["waitlog", "server window: closed", 10],
+ ["click", "Button", "Don't add"], ["waitlog", "server window: closed", 10],
  ["waitlog", "mouse mode 1 ", 10], ["wait", 1500], $lock
 ]
 J
