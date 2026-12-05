@@ -408,4 +408,4 @@ if bad:
 	sys.exit(1)
 print("ok: %d presses, %d warnings" % (len(presses), len(warn)))
 PY
-echo "ok: old switches migrated at load and import; walking E switches the boxes' lamps; lamps at device boxes, outlets and groups"
+echo "PASS: old switches migrated at load and import; walking E switches the boxes' lamps; lamps at device boxes, outlets and groups"
