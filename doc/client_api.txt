@@ -1756,6 +1756,11 @@ set_address_name(uri, name)
   connect screen ([BOX_PLAYTEST_2] 4). The user's address book: launch UIs
   and the client's own extensions have these two, and the network table
   that a server's chunks require does not.
+consented_fresh(uri) -> bool
+- Whether a request to uri ("scheme://host:port") goes ahead with no
+  dialog: the user's yes on file for it, within the week an answer lasts.
+  For a fetch that waits for the user rather than asking (serverlist's at
+  boot). Withheld from a server's chunks like known_addresses.
 unseen_counts(cb)
 - cb(address, count) for each Buildat server joined (tcp) that this
   client keeps a login for and that answers POST /unseen with that login

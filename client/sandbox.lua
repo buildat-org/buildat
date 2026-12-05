@@ -570,7 +570,7 @@ __buildat_served_globals = served_globals
 do
 	local real_require = __buildat_sandbox_environment.require
 	local withheld = {known_addresses = true, set_address_name = true,
-		unseen_counts = true}
+		unseen_counts = true, consented_fresh = true}
 	local network_for_servers
 	served_globals.require = function(name)
 		local m = real_require(name)

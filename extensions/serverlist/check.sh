@@ -57,11 +57,12 @@ printf 'accepted,address,description,created,last_attempt,name,icon,server\n"tru
 	echo "quit"; } > "$out/cmds_quiet.txt"
 # **Nor one whose yes is older than its week** (network's
 # ACCEPTANCE_VALID_S): the fetch would ask again, a dialog over the
-# launcher's first screen
+# launcher's first screen. **Nor another server's fresh yes** to the same
+# host: the fetch is the client's own, asked on its own row
 old=$((now - 8 * 24 * 3600))
-printf 'accepted,address,description,created,last_attempt,name,icon,server\n"true","http://localhost:%s","a check'"'"'s own server list","%s","%s","","",""\n' \
-	"$port" "$old" "$old" > "$out/olduser/network_addresses.csv"
-# quiet: no answer on file; old: an 8-day-old yes
+printf 'accepted,address,description,created,last_attempt,name,icon,server\n"true","http://localhost:%s","a check'"'"'s own server list","%s","%s","","",""\n"true","http://localhost:%s","","%s","%s","","","local:sample_ui"\n' \
+	"$port" "$old" "$old" "$port" "$now" "$now" > "$out/olduser/network_addresses.csv"
+# quiet: no answer on file; old: an 8-day-old yes, and a fresh one not its own
 for u in quiet old; do
 	BUILDAT_SERVERLIST_URL=http://localhost:$port \
 		timeout 60 bin/buildat -m launch_world -D "$out/${u}user" -w 640x360 \

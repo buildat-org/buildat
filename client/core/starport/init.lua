@@ -515,21 +515,11 @@ local function poll_receipts()
 	end
 end
 
--- Whether the network extension has the user's yes for a url's host
--- `fresh`: and not asked again at the next request (network's
--- ACCEPTANCE_VALID_S, a week)
-local function accepted(url, fresh)
-	if network.is_default_host(url) then
-		return true
-	end
-	local origin = url:match("^(https?://[^/]+)")
-	for _, a in ipairs(network.known_addresses()) do
-		if a.uri == origin and a.accepted and (not fresh or
-				os.time() - a.last_attempt < 7 * 24 * 3600) then
-			return true
-		end
-	end
-	return false
+-- Whether the network extension has the user's yes for a url's host, and
+-- does not ask again at the next request
+local function accepted(url)
+	return network.is_default_host(url) or
+			network.consented_fresh(url:match("^(https?://[^/]+)") or "")
 end
 
 -- **A listing's icon** ([SERVER_ICONS]): its hash in the list, the PNG
@@ -606,7 +596,7 @@ function M.safe.fetch(cb, ask, extra)
 	end
 	local urls, unasked = {}, 0
 	for _, url in ipairs(starports) do
-		if ask or accepted(url, true) then
+		if ask or accepted(url) then
 			urls[#urls + 1] = url
 		else
 			unasked = unasked + 1
@@ -625,7 +615,7 @@ function M.safe.fetch(cb, ask, extra)
 	end
 	-- One not asked yet shows what it said last time
 	for _, url in ipairs(starports) do
-		if not (ask or accepted(url, true)) then
+		if not (ask or accepted(url)) then
 			use_kept(url)
 		end
 	end
@@ -1043,7 +1033,7 @@ function M.offer_aittas()
 	if not refreshed then
 		refreshed = true
 		for url in pairs(s.ids) do
-			if accepted(url, true) then
+			if accepted(url) then
 				id_refresh(url, function() end)
 			end
 		end
@@ -1450,7 +1440,7 @@ function M.safe.hearth_feed(cb, ask)
 		error("hearth_feed(cb: function[, ask])")
 	end
 	local url = effective().hearth
-	if not url or not (ask or accepted(url, true)) then
+	if not url or not (ask or accepted(url)) then
 		return cb(nil)
 	end
 	if feed and feed.url == url then
