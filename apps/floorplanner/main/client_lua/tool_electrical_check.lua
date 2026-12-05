@@ -572,6 +572,72 @@ local function lights_command(cmd, arg)
 	return true
 end
 
+-- [FP_EL_SIGNAL_NAMES] On top of the case (electrical_signal_check): a
+-- third living room lamp switched alone, on circuit 1 (a group derived
+-- before the kitchen's), and the kitchen's switch down to one lamp
+local SIG_BOXES = {
+	{"Living C", R.ceiling, 3000, 3000},
+	{"SW N", R.switch, 3000, 4000, 3000, 3000, 1050},
+}
+local SIG_CONTROLS = {{"SW N", 1, {"Living C"}}, {"SW K", 1, {"Kitchen 1"}}}
+local SIG_RUNS = {{1, "Living A", "Living C", 2}, {1, "Living C", "SW N", 2}}
+
+-- The signal names' check's commands; false for another
+local function sig_command(cmd, arg)
+	if cmd == "sigadd" then
+		build_case(SIG_BOXES, SIG_CONTROLS, {}, SIG_RUNS, {}, "sigadd")
+	elseif cmd == "sigset" or cmd == "signame" or cmd == "sigmode" then
+		-- A box's signals, its name or its outputs' modes, by its name, as
+		-- an agent's edit: "sigset SW K=M2,", "signame Living C=Kitchen 1",
+		-- "sigmode SW W=2,0"
+		local n, v = arg:match("^(.-)=(.*)$")
+		local ent, modes = {id = by_name(n).id}, {}
+		for m in v:gmatch("%d+") do
+			modes[#modes + 1] = tonumber(m)
+		end
+		if cmd == "sigmode" then
+			ent.lists = {mode = modes}
+		else
+			ent.strs = {[cmd == "sigset" and "signals" or "name"] = v}
+		end
+		send({{op = "set", ent = ent}}, done(cmd .. " " .. arg))
+	elseif cmd == "sigdump" then
+		-- Every group's letter, every run's label, every controller's
+		-- signals, the signal warnings; the legend's lines as drawn, in order
+		E.elec_overlay(function() end, function() end)
+		local d, der, lines = doc(), E.elec_derived(), {}
+		for _, g in ipairs(der.groups) do
+			lines[#lines + 1] = "group " .. g.letter .. (g.auto and " auto" or " kept") ..
+					": " .. g.name
+		end
+		for id, r in pairs(der.runs) do
+			local e = d.ents[id]
+			lines[#lines + 1] = "run " .. el.box_name(d.ents, e.ints.a) .. "-" ..
+					el.box_name(d.ents, e.ints.b) .. ": " .. el.items_short(r.items, der)
+		end
+		for _, b in ipairs(d.of_type("ebox")) do
+			lines[#lines + 1] = el.CONTROLLERS[b.ints.role] and
+					"signals " .. b.strs.name .. ": '" .. b.strs.signals .. "'" or nil
+		end
+		for _, wn in ipairs(der.warnings) do
+			lines[#lines + 1] = wn.kind == "signal_name" and "warning " .. wn.text or nil
+		end
+		table.sort(lines)
+		for c = 0, labels_node():GetNumChildren() - 1 do
+			local t = labels_node():GetChild(c):GetComponent("Text3D").text
+			lines[#lines + 1] = (t:find("^%S+: .* %(.*%)") or t:find("^%*:")) and
+					"legend " .. t or nil
+		end
+		for _, l in ipairs(lines) do
+			log:info("fp elec sig " .. arg .. ": " .. l)
+		end
+		log:info("fp elec sig " .. arg .. ": end")
+	else
+		return false
+	end
+	return true
+end
+
 -- The controls' check's commands, out of the handler (Lua's 60
 -- upvalues a function); false for another
 local function ctl_command(cmd, arg)
@@ -785,7 +851,7 @@ local function ctl_command(cmd, arg)
 			log:info("fp elec exists " .. arg .. ": " .. l)
 		end
 	else
-		return lights_command(cmd, arg)
+		return lights_command(cmd, arg) or sig_command(cmd, arg)
 	end
 	return true
 end

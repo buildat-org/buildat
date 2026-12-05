@@ -1499,6 +1499,57 @@ local function notation_more(der)
 	return t
 end
 
+-- [FP_EL_SIGNAL_NAMES] **An output's signal name**, kept for labeling the
+-- wires on site: typed, or the automatic one (greyed) kept as it is by
+-- Keep; cleared, automatic again. Written to every output of its group.
+-- On an output that controls nothing, a name kept still shown, to clear.
+local function signal_field(props, sel, g)
+	local d, der = doc(), E.elec_derived()
+	local gr, letter
+	for _, x in ipairs(der.control) do
+		for _, s in ipairs(x.gangs) do
+			gr = s.box == sel.id and s.gang == g and x or gr
+		end
+	end
+	for _, x in ipairs(gr and der.groups or {}) do
+		letter = x.key == gr.key and x or letter
+	end
+	local function write(name)
+		name = name:match("^%s*(.-)%s*$")
+		-- (the server's rules, and the comma that would name the next
+		-- output's)
+		if name:find("[,()*%s]") or #name:gsub("[\128-\191]", "") > 8 then
+			doc().notice("Signal name " .. name .. " not kept: up to 8 characters, " ..
+					"no commas, parentheses, \"*\" or spaces", "error")
+			refresh_panels()
+			return
+		end
+		local by, ops = {}, {}
+		for _, s in ipairs(gr and gr.gangs or {{box = sel.id, gang = g}}) do
+			if not by[s.box] then
+				by[s.box] = el.signals(d.ents[s.box])
+				ops[#ops + 1] = {op = "set", ent = {id = s.box, strs = {}}}
+			end
+			by[s.box][s.gang] = name
+		end
+		for _, op in ipairs(ops) do
+			op.ent.strs.signals = el.signals_text(by[op.ent.id], el.outputs(d.ents[op.ent.id]))
+		end
+		send(ops, done(name == "" and "signal name released" or
+				"signal name " .. name .. " kept"))
+	end
+	local own = el.signals(sel)[g] or ""
+	local _, row = panel.field(props, "Signal name", own, write, 60, true)
+	if not gr then
+		panel.label(row, "(controls nothing)")
+	elseif own == "" and letter then
+		-- (an automatic letter, or a name another output of the group keeps)
+		panel.label(row, letter.letter .. (letter.auto and " (automatic)" or
+				" (the group's)"), magic.Color(0.6, 0.6, 0.6))
+		panel.button(row, "Keep", function() write(letter.letter) end)
+	end
+end
+
 -- The properties panel's part: a box, a run, or a tool's settings; true
 -- when it took the panel
 -- A tool's "keep adding" checkbox, S.elec[k], remembered by this client;
@@ -1538,7 +1589,9 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				for g = el.outputs({ints = ints}) + 1, el.outputs(sel) do
 					lists["controls" .. g] = {}
 				end
-				send({{op = "set", ent = {id = sel.id, ints = ints, lists = lists}}})
+				-- (and their signal names: [FP_EL_SIGNAL_NAMES])
+				send({{op = "set", ent = {id = sel.id, ints = ints, lists = lists,
+						strs = {signals = el.signals_text(el.signals(sel), el.outputs({ints = ints}))}}}})
 			end)
 		else
 			int_field(sel.id, "Main fuse A", "fuse", i.fuse)
@@ -1604,7 +1657,8 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				for g = v + 1, n do
 					lists["controls" .. g] = {}
 				end
-				send({{op = "set", ent = {id = sel.id, ints = {gangs = v}, lists = lists}}})
+				send({{op = "set", ent = {id = sel.id, ints = {gangs = v}, lists = lists,
+						strs = {signals = el.signals_text(el.signals(sel), v)}}}})
 			end
 			if i.role == R.switch then
 				dropdown(props, "Gangs", {{"one switch", 1}, {"two (two-gang)", 2}},
@@ -1628,6 +1682,9 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 						": " .. (#names > 0 and "" or "controls nothing"))
 				if #names > 0 then
 					wrapped(props, table.concat(names, ", "))
+				end
+				if #names > 0 or (el.signals(sel)[g] or "") ~= "" then
+					signal_field(props, sel, g)
 				end
 				panel.button(props, "Link " .. what:lower() .. ": click its loads",
 						function()
@@ -3252,18 +3309,10 @@ local function build_lines(y)
 				for _, t in ipairs(notation_more(der)) do
 					line(t)
 				end
-				local said = {}
-				for _, g in ipairs(der.groups) do
-					local sw = {}
-					for j, ch in ipairs(g.chain) do
-						sw[j] = el.box_name(d.ents, tonumber(ch:match("^(%d+)")))
-					end
-					-- (a group over two circuits once)
-					if circuit_shown(d.ents[g.circuit]) and not said[g.letter] then
-						said[g.letter] = true
-						line(g.letter .. ": " .. g.name .. " (" .. table.concat(sw, ", ") ..
-								(g.mode == 1 and "" or "; " .. el.MODES[g.mode]) .. ")")
-					end
+				for _, t in ipairs(el.group_legend(d.ents, der, function(c)
+					return circuit_shown(d.ents[c])
+				end)) do
+					line(t)
 				end
 			end
 			-- (the shown circuits only)

@@ -369,7 +369,7 @@ end
 -- order the list has them:
 M.WARN_KINDS = {"circuit_runs", "circuit_board", "box_circuit", "data_power",
 	"data_open", "data_mixed", "gang_nothing", "switch_circuit", "switch_other",
-	"pole", "run_board", "section", "exist_stale", "exist_cable"}
+	"pole", "run_board", "section", "exist_stale", "exist_cable", "signal_name"}
 -- [FP_EL_UNCHECKED] A run's or a box's checkbox (and the Run tool's): none
 -- of the server's route and circuit rules, none of these warnings
 M.UNCHECKED = "Unchecked (no rules, no warnings)"
@@ -384,12 +384,34 @@ end
 -- and installation method
 M.SECTION_FUSE = {10, 16, 25}
 
+-- [FP_EL_SIGNAL_NAMES] A controller's kept signal names, one an output
+-- ("" automatic), from its `signals`; and back, for its n outputs
+function M.signals(b)
+	local t = {}
+	for w in ((b.strs.signals or "") .. ","):gmatch("([^,]*),") do
+		t[#t + 1] = w:match("^%s*(.-)%s*$")
+	end
+	return t
+end
+function M.signals_text(t, n)
+	local l = {}
+	for g = 1, n do
+		l[g] = t[g] or ""
+	end
+	return (table.concat(l, ","):gsub(",+$", ""))
+end
+
 -- The outputs that control the same loads, by that list: {key, loads
 -- (ids, sorted), name, mode (M.MODES' index), gangs = {{box, gang, kind
--- (its CONTROLLERS entry), mode, pos}, ...} in the group's order}. The
+-- (its CONTROLLERS entry), mode, pos, signal}, ...} in the group's order,
+-- signal, names, twice}. The
 -- mode is the first output's that has one (in box order), else 2-way for
 -- switches only and parallel with any other; 2-way with another, parallel.
 -- The order: by place (`order`; none last), then box and output.
+-- [FP_EL_SIGNAL_NAMES] signal: its kept name, the first output's in its
+-- order that has one (nil: automatic); names: its outputs' names, each
+-- once ("" none), more than one when they disagree; twice: another group
+-- keeps the same name.
 -- simplified: outputs that disagree on the mode take the first's
 local function control_groups(ents)
 	local groups, list = {}, {}
@@ -402,6 +424,7 @@ local function control_groups(ents)
 	table.sort(ids)
 	for _, id in ipairs(ids) do
 		local e = ents[id]
+		local sig = M.signals(e)
 		for g = 1, M.outputs(e) do
 			local loads = {}
 			for _, l in ipairs(e.lists["controls" .. g] or {}) do
@@ -425,7 +448,7 @@ local function control_groups(ents)
 				end
 				gr.gangs[#gr.gangs + 1] = {box = id, gang = g,
 						kind = M.CONTROLLERS[e.ints.role], mode = (e.lists.mode or {})[g] or 0,
-						pos = (e.lists.order or {})[g] or 0}
+						pos = (e.lists.order or {})[g] or 0, signal = sig[g] or ""}
 			end
 		end
 	end
@@ -445,6 +468,24 @@ local function control_groups(ents)
 			end
 			return x.box * 100 + x.gang < y.box * 100 + y.gang
 		end)
+		local seen = {}
+		gr.names = {}
+		for _, s in ipairs(gr.gangs) do
+			gr.signal = gr.signal or s.signal ~= "" and s.signal or nil
+			if not seen[s.signal] then
+				seen[s.signal] = true
+				gr.names[#gr.names + 1] = s.signal
+			end
+		end
+	end
+	-- (names compared ignoring case: "a" and "A" are one on site)
+	local kept = {}
+	for _, gr in ipairs(list) do
+		local k = (gr.signal or ""):upper()
+		kept[k] = (kept[k] or 0) + 1
+	end
+	for _, gr in ipairs(list) do
+		gr.twice = gr.signal and kept[gr.signal:upper()] > 1
 	end
 	table.sort(list, function(x, y) return x.key < y.key end)
 	return list
@@ -736,7 +777,8 @@ local function power_circuit(ents, c, runs, groups, out)
 		end
 		out.groups[#out.groups + 1] = {name = m.g.name, circuit = c.id,
 				chain = chain, loads = m.loads, feed = best[1].box,
-				last = best[#best].box, key = m.g.key, mode = m.g.mode}
+				last = best[#best].box, key = m.g.key, mode = m.g.mode,
+				signal = m.g.signal, twice = m.g.twice}
 	end
 	-- Each run's conductors
 	local cond = c.ints.cond
@@ -757,8 +799,11 @@ local function power_circuit(ents, c, runs, groups, out)
 	end
 	for _, r in ipairs(runs) do
 		local items = {}
-		local function item(name, n, group)
-			items[#items + 1] = {name = name, n = n or 1, group = group}
+		-- (group: its control group's key, gname its name: [FP_EL_SIGNAL_NAMES]
+		-- two groups' loads may have one name)
+		local function item(name, n, g)
+			items[#items + 1] = {name = name, n = n or 1, group = g and g.key,
+					gname = g and g.name}
 		end
 		if pe[r.id] then
 			if bit(cond, 1) then item("PE") end
@@ -771,18 +816,18 @@ local function power_circuit(ents, c, runs, groups, out)
 		end
 		for _, m in ipairs(mine) do
 			if trav[m][r.id] then
-				item(lname .. " travellers", trav[m][r.id], m.g.name)
+				item(lname .. " travellers", trav[m][r.id], m.g)
 			end
 		end
 		for _, m in ipairs(mine) do
 			for _, i in ipairs(link[m][r.id] or {}) do
-				item(lname .. " link " .. i, 1, m.g.name)
+				item(lname .. " link " .. i, 1, m.g)
 			end
 		end
 		for _, m in ipairs(mine) do
 			local i = sl[m][r.id]
 			if i then
-				item(lname .. " switched" .. (i > 0 and " " .. i or ""), 1, m.g.name)
+				item(lname .. " switched" .. (i > 0 and " " .. i or ""), 1, m.g)
 			end
 		end
 		for _, w in ipairs(wires) do
@@ -828,7 +873,7 @@ function M.items_text(items)
 	local t = {}
 	for i, it in ipairs(items or {}) do
 		t[i] = it.name .. (it.n > 1 and " x" .. it.n or "") ..
-				(it.group and " (group '" .. it.group .. "')" or "")
+				(it.gname and " (group '" .. it.gname .. "')" or "")
 	end
 	return #t > 0 and table.concat(t, ", ") or "nothing (no load past it)"
 end
@@ -836,7 +881,7 @@ end
 local function group_letters(der)
 	local letter = {}
 	for _, g in ipairs(der.groups) do
-		letter[g.name] = g.letter
+		letter[g.key] = g.letter
 	end
 	return letter
 end
@@ -880,6 +925,40 @@ function M.items_short(items, der)
 	end
 	local t = #old > 0 and old or new
 	return #t > 0 and table.concat(t, " ") or "-"
+end
+
+-- [FP_EL_SIGNAL_NAMES] **The legend's group lines**, "A: its loads (its
+-- switches; its mode)", a group over two circuits once, sorted by name
+-- (numbers in numeric order: M2 before M10); printouts are often
+-- greyscale, so text marks: "*" on an automatic name and a line saying
+-- what it means, "-- name used twice" on a duplicate's. shown(circuit
+-- id): of the circuits shown (nil every one).
+function M.group_legend(ents, der, shown)
+	local rows, said, auto = {}, {}, false
+	for _, g in ipairs(der.groups) do
+		if (not shown or shown(g.circuit)) and not said[g.key] then
+			said[g.key] = true
+			local sw = {}
+			for j, ch in ipairs(g.chain) do
+				sw[j] = M.box_name(ents, tonumber(ch:match("^(%d+)")))
+			end
+			auto = auto or g.auto
+			rows[#rows + 1] = {sort = g.letter:gsub("%d+", function(d)
+				return ("0"):rep(12 - #d) .. d
+			end), text = g.letter .. (g.auto and "*" or "") .. ": " .. g.name .. " (" ..
+					table.concat(sw, ", ") .. (g.mode == 1 and "" or "; " .. M.MODES[g.mode]) ..
+					")" .. (g.twice and " -- name used twice" or "")}
+		end
+	end
+	table.sort(rows, function(a, b)
+		return a.sort ~= b.sort and a.sort < b.sort or a.sort == b.sort and a.text < b.text
+	end)
+	local t = {}
+	for k, r in ipairs(rows) do
+		t[k] = r.text
+	end
+	t[#t + 1] = auto and "*: not kept, may change" or nil
+	return t
 end
 
 -- Everything derived: runs[id] = {pts, on, len, horiz, vert, elev, items,
@@ -1003,15 +1082,85 @@ function M.derive(ents, geom)
 		end
 	end
 	-- The groups' letters, A to Z, then A2 on; a group over several
-	-- circuits one letter
+	-- circuits one letter. [FP_EL_SIGNAL_NAMES] A kept name for the letter
+	-- (auto false); the automatic ones skip every name kept on any output,
+	-- so that a group in flux never takes a kept one, and every one a kept
+	-- name is followed by digits (a kept A2 keeps A off: A's parallel
+	-- output 2 is S(A2) too); ignoring case. (A kept A does not keep the
+	-- automatic A2 off: past Z every letter has a stem, so with A..Z all
+	-- kept nothing would be left; a real clash is warned of below.)
+	local used = {}
+	for _, e in pairs(ents) do
+		for _, w in ipairs(e.type == "ebox" and M.signals(e) or {}) do
+			w = w:upper()
+			used[w] = true
+			while w:find("%d$") do
+				w = w:sub(1, -2)
+				used[w] = true
+			end
+		end
+	end
 	local letters, n = {}, 0
 	for _, g in ipairs(out.groups) do
-		if not letters[g.key] then
+		local l = letters[g.key] or g.signal
+		while not l do
 			n = n + 1
-			letters[g.key] = string.char(65 + (n - 1) % 26) ..
+			l = string.char(65 + (n - 1) % 26) ..
 					(n > 26 and tostring(math.floor((n - 1) / 26) + 1) or "")
+			l = not used[l] and l or nil
 		end
-		g.letter = letters[g.key]
+		letters[g.key] = l
+		g.letter, g.auto = l, not g.signal
+	end
+	-- Never renamed silently: a name two groups keep, a group whose
+	-- outputs keep different names (or some none: a split, a merge, an
+	-- output added; the boxes not keeping the one used named), two
+	-- groups' wires with one label (S(M1): M's parallel output 1 and M1's
+	-- switched live; X(M11): M's series link 11 and M1's link 1)
+	-- simplified: a group's outputs counted over all its circuits; one
+	-- split over two may be warned of with no label shared
+	local keepers, labels, said = {}, {}, {}
+	for _, g in ipairs(groups) do
+		if g.signal then
+			local k = g.signal:upper()
+			keepers[k] = keepers[k] or {box = g.gangs[1].box, name = g.signal}
+			table.insert(keepers[k], "'" .. g.name .. "'")
+		end
+		if #g.names > 1 then
+			local t, lack, said = {}, {}, {}
+			for k, w in ipairs(g.names) do
+				t[k] = w ~= "" and w or "none"
+			end
+			for _, s in ipairs(g.gangs) do
+				if s.signal ~= g.signal and not said[s.box] then
+					said[s.box] = true
+					lack[#lack + 1] = M.box_name(ents, s.box)
+				end
+			end
+			warn(out, "signal_name", g.gangs[1].box, "Group '" .. g.name ..
+					"': its outputs keep different signal names (" .. table.concat(t, ", ") ..
+					"), " .. g.signal .. " used, missing on " .. table.concat(lack, ", "))
+		end
+		local l, n = letters[g.key] or "", #g.gangs
+		local t = {"S(" .. l .. ")"}
+		for k = 1, g.mode == 2 and n > 1 and n or g.mode == 3 and n - 1 or 0 do
+			t[k + 1] = (g.mode == 2 and "S(" or "X(") .. l .. k .. ")"
+		end
+		for _, s in ipairs(l ~= "" and t or {}) do
+			local o = labels[s:upper()]
+			if o and o:upper() ~= l:upper() and not said[o .. " " .. l] then
+				said[o .. " " .. l] = true
+				warn(out, "signal_name", g.gangs[1].box, "Names " .. o .. " and " .. l ..
+						": " .. s .. " may mean either")
+			end
+			labels[s:upper()] = o or l
+		end
+	end
+	for _, l in pairs(keepers) do
+		if #l > 1 then
+			warn(out, "signal_name", l.box, "Signal name " .. l.name .. " kept by groups " ..
+					table.concat(l, ", "))
+		end
 	end
 	-- **What of a run is there already** (a renovation's): its conductors
 	-- marked by their names (`exist`; an item's key and exist), its conduit

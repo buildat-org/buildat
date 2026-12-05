@@ -76,8 +76,11 @@ local function derived()
 	for _, g in ipairs(der.groups) do
 		local c = d.ents[g.circuit]
 		o.groups[#o.groups + 1] = {name = g.name, letter = g.letter,
-				circuit = c and c.ints.number, chain = g.chain, loads = g.loads}
+				kept = not g.auto, circuit = c and c.ints.number, chain = g.chain,
+				loads = g.loads}
 	end
+	-- [FP_EL_SIGNAL_NAMES] The legend's group lines, as it draws them
+	o.group_legend = el.group_legend(d.ents, der)
 	for _, w in ipairs(der.warnings) do
 		o.warnings[#o.warnings + 1] = {kind = w.kind, id = w.id, text = w.text}
 	end
