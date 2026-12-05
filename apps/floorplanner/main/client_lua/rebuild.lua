@@ -1591,6 +1591,7 @@ local function build_layout(seen_voxels, wells)
 	E.solids = {}
 	E.wall_data = {}
 	E.inst_nodes = {}
+	E.inst_caps = {}
 	E.profile_nodes = {}
 	for _, e in ipairs(of_type("wall")) do
 		local w = e.ints
@@ -1686,6 +1687,16 @@ local function build_layout(seen_voxels, wells)
 	local function cap(pts, y0, y1, cut_col, low_col)
 		if y0 < cut then
 			local cg = geometry(P.caps)
+			-- Only in the plan view, from the frame it is made in: the
+			-- per-frame pass (editor.lua, the floors shown) comes before a
+			-- rebuild in a frame, and a drag rebuilds each frame
+			cg.node.enabled = S.view == "2d"
+			-- (an instance's, for a check)
+			local id = M.geo_owner
+			if id then
+				E.inst_caps[id] = E.inst_caps[id] or {}
+				table.insert(E.inst_caps[id], cg.node)
+			end
 			flat_polygon(cg, pts, math.min(y1, cut) - 3, M.UP3, y1 >= cut and
 					cut_col or low_col)
 			commit(cg, flat_material)
@@ -1904,7 +1915,7 @@ local function build_layout(seen_voxels, wells)
 					E.solids[#E.solids + 1] = {pts = pts, y0 = it.y + b[2],
 							y1 = it.y + b[5]}
 					-- A cap a step, inside it: one over the whole footprint
-					-- floated over the low steps, the caps being drawn in 3D too
+					-- floated over the low steps
 					cap(pts, it.y + b[2], it.y + b[5], rgb_color(rgb, 0.7),
 							rgb_color(rgb, 0.9))
 				end

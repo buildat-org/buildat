@@ -18,8 +18,10 @@
 #      in the plan; look at them for the slant);
 #   3b. [FP_PROFILE_WALK] an upright L by MCP hung from the ceiling, a 2 m
 #      bar 200 high on top and a leg 1.5 m down at its far end: walked as 2
-#      strips (fp_profile's solids); in Walk mode the walker goes along
-#      under the bar (its x logged past the bar's start) and the leg stops it;
+#      strips (fp_profile's solids); its plan cap not drawn in 3D (its box
+#      at the cut stood out of it as a flat rectangle), drawn in the plan
+#      view; in Walk mode the walker goes along under the bar (its x logged
+#      past the bar's start) and the leg stops it;
 #   4. the server restarted: get_plan has the outlines as they were;
 #   5. a phone (BUILDAT_TOUCH=1): the bracket's outline edited, a finger
 #      held on a point takes it away (touch.png).
@@ -292,6 +294,13 @@ until(lambda: "fp_select: no" not in step(r"fp_select: [^\n]*\n",
     "event fp_select %d" % lid).group(0), "the L in the client")
 m = step(r"fp_profile: [^\n]*solids (\d+)", "frames 3", "event fp_profile")
 assert m.group(1) == "2", m.group(0)
+# Its plan view cap only in the plan view: in 3D, its box at the cut stood
+# out of its outline as a flat rectangle
+for view, want in (("3d", lambda n: n == 0), ("2d", lambda n: n == 1)):
+    m = step(r"fp_profile: [^\n]*caps drawn (\d+)", "event fp_select %d %s" % (lid, view),
+        "frames 3", "event fp_profile")
+    assert want(int(m.group(1))), (view, m.group(0))
+ok("the L's plan cap not drawn in 3D, drawn in the plan view")
 def at(label):
     m = step(r"fp_view \(%s\): walk: the camera at ([-\d.]+), [-\d.]+, ([-\d.]+) m" %
         label, "event fp_view " + label)

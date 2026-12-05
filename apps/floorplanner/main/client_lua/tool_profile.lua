@@ -658,12 +658,18 @@ magic.SubscribeToEvent("command_seq:fp_profile", function(_, ev)
 		last = round(sx + r[1]) .. "," .. round(sy + r[2])
 	end
 	local ii = E.inst_data[e.id]
+	-- Its plan view caps drawn now, which in 3D must be none: its box at
+	-- the cut stood out of its outline
+	local caps = 0
+	for _, n in ipairs(E.inst_caps and E.inst_caps[e.id] or {}) do
+		caps = caps + (n.enabled and 1 or 0)
+	end
 	log:info(string.format("fp_profile: %d def %d pts %s; w %d h %d d %d; tool %s; "
-			.. "%s; drawn %d; last %s; solids %d; screen %s", e.id, def.id,
+			.. "%s; drawn %d; last %s; solids %d; caps drawn %d; screen %s", e.id, def.id,
 			table.concat(def.lists.pts, " "), def.ints.w, def.ints.h, def.ints.d,
 			tostring(S.tool), S.alone and "alone" or "plan",
 			P.draw and #P.draw or 0, last, ii and #E.profile_solids(ii,
-			E.profile_points(def.id), def.ints.d, def.id) or 0, table.concat(scr, " ")))
+			E.profile_points(def.id), def.ints.d, def.id) or 0, caps, table.concat(scr, " ")))
 end)
 end
 -- vim: set noet ts=4 sw=4:

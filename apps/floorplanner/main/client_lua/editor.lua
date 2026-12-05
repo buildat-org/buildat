@@ -2990,7 +2990,7 @@ function M.leave_alone()
 	end
 	S.alone = nil
 	for _, n in ipairs(M.alone_roots()) do
-		n:SetDeepEnabled(true)
+		n:SetDeepEnabled(n ~= caps_node or a.prev.view == "2d")
 	end
 	place.shown = {}
 	if S.view ~= a.prev.view then
@@ -8339,15 +8339,22 @@ function M.update(dt)
 	cam3d.fov = M.fov_for(S.view == "walk" and S.walk_fov or 60)
 	-- The floors above hidden in 3D, when the layouts menu says so, and
 	-- every layout but a volume on its own ([FP_VOXEL_ALONE]). Deep: a
-	-- layout's nodes hold its walls and objects as children.
+	-- layout's nodes hold its walls and objects as children. The caps only
+	-- in the plan view: caps_node's own enabled does not reach them, and a
+	-- profile's, its box at the cut, stood out of it in 3D (user,
+	-- 2026-12-05: "extra horizontal rectangles which aren't in the model")
+	local flat = S.view == "2d"
+	if place.shown_flat ~= flat then
+		place.shown_flat, place.shown = flat, {}
+	end
 	place.shown = place.shown or {}
 	for id, parts in pairs(place.parts) do
 		local shown = not S.alone and not (S.hide_above and S.view == "3d" and
 				place.above and place.above[id])
 		if place.shown[id] ~= shown then
 			place.shown[id] = shown
-			for _, n in pairs(parts) do
-				n:SetDeepEnabled(shown)
+			for k, n in pairs(parts) do
+				n:SetDeepEnabled(shown and (k ~= "caps" or flat))
 			end
 		end
 	end
