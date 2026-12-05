@@ -513,6 +513,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"unchecked", 0, 1, 0},
 	}, {
 		{"name", ""},              // a board's, an equipment box's label
+		// [FP_EL_SIGNAL_NAMES] A controller's kept signal names, one an
+		// output between commas as a circuit's `wires`; empty automatic
+		{"signals", ""},
 	}, []{
 		sv_<ListField> l;
 		for(const ss_ &n : EB_CONTROLS)
