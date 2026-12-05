@@ -14,7 +14,11 @@
 # middle. Ctrl+D copies them as a second group, Delete takes the copies
 # and their group, Ctrl+Z gives them back, and twice more (the copy's
 # voxels a step of their own) takes them away again. Ctrl+Shift+G
-# ungroups, Ctrl+Z groups again; Ctrl+C, Ctrl+V pastes them as a group. A
+# ungroups, Ctrl+Z groups again. [FP_GROUP_MOVE]: the volume hung from
+# the ceiling, the group's panel's X mm, Z mm and Offset mm typed, four
+# walls round it, then its Gap +X, -X, +Z and -Z mm: each moves every
+# member alike (the hung one's offset the other way), and Ctrl+Z twice
+# takes back the last two, one each. Ctrl+C, Ctrl+V pastes them as a group. A
 # second run on the same files finds the groups as they were. A
 # screenshot of the group selected as group.png, in 3D group3d.png
 # (KEEP_TMP=1 keeps them).
@@ -37,6 +41,11 @@ drag() {
 		echo "frames 2"
 	done
 	echo "mouse_up left"
+}
+# The group panel's field labelled $1 typed $2
+field() {
+	printf 'event fp_objgroup field %s\nframes 2\nkeypress End\nkeydown shift\n' "$1"
+	printf 'keypress Home\nkeyup shift\ntext %s\nkeypress Return\n' "$2"
 }
 dump() { printf 'sync 5000\nframes 3\nevent fp_objgroup dump %s\n' "$1"; }
 start() {
@@ -85,6 +94,20 @@ C
 	echo "wait_log_any 5000 fp objgroup: ungrouped 1"
 	dump ungrouped
 	ctrl Z; dump regrouped
+	echo "event fp_objgroup ceiling"; echo "wait_log_any 5000 fp_objgroup ceiling:"
+	echo "event fp_objgroup select"; dump fbase
+	field "X mm" 3000; dump fx
+	field "Z mm" 2000; dump fz
+	field "Offset mm" 200; dump foff
+	echo "event fp_objgroup walls"; echo "wait_log_any 5000 fp_objgroup walls:"
+	echo "event fp_objgroup select"; dump fwalls
+	echo "screenshot $t/fields.png"
+	field "Gap +X mm" 1000; dump fgxp
+	field "Gap -X mm" 500; dump fgxn
+	field "Gap +Z mm" 800; dump fgzp
+	field "Gap -Z mm" 300; dump fgzn
+	ctrl Z; dump fundo1
+	ctrl Z; dump fundo2
 	ctrl C; ctrl V; echo "wait_log_any 5000 Pasted:"; dump pasted
 	echo "quit"
 } > "$t/cmds"
@@ -101,8 +124,9 @@ for run in 1 2; do
 done
 cat "$t/f1.log" "$t/f2.log" | grep -a "fp_objgroup [a-z0-9]*: sel" | grep -av "cmdseq" |
 	sed 's/.*fp_objgroup //' > "$t/dumps"
-cat "$t/dumps"
-python3 -I - "$t/dumps" <<'PY' || fail "the groups ($t/f1.log, $t/f2.log)"
+grep -a "fp_objgroup field .*: " "$t/f1.log" | sed 's/.*fp_objgroup field //' > "$t/fields"
+cat "$t/dumps" "$t/fields"
+python3 -I - "$t/dumps" "$t/fields" <<'PY' || fail "the groups ($t/f1.log, $t/f2.log)"
 import sys, math, re
 d = {}
 for l in open(sys.argv[1]):
@@ -111,7 +135,7 @@ for l in open(sys.argv[1]):
     p = pos.split()
     d[label] = dict(sel=sorted(int(v) for v in sel.split()),
         groups=[sorted(int(v) for v in g.split(",")) for g in groups.split()],
-        pos={int(p[i]): tuple(int(v) for v in p[i + 1:i + 4]) for i in range(0, len(p), 4)},
+        pos={int(p[i]): tuple(int(v) for v in p[i + 1:i + 5]) for i in range(0, len(p), 5)},
         title=title)
 g = d["grouped"]
 ids = sorted(g["pos"])
@@ -161,11 +185,40 @@ assert d["ungrouped"]["groups"] == [] and d["regrouped"]["groups"] == [ids], (d[
 pa = d["pasted"]
 new = sorted(set(pa["pos"]) - set(ids))
 assert len(new) == 3 and pa["sel"] == new and sorted(pa["groups"]) == sorted([ids, new]), pa
-assert sorted(pa["pos"][i][:2] for i in new) == sorted((x + 500, z - 500) for x, z, _ in (pa["pos"][i] for i in ids)), pa
+assert sorted(pa["pos"][i][:2] for i in new) == sorted((x + 500, z - 500) for x, z, *_ in (pa["pos"][i] for i in ids)), pa
 print("ok: ungrouped, grouped again by undo; Ctrl+C, Ctrl+V pastes a group")
+# [FP_GROUP_MOVE] What each field read before it was typed
+fv = {}
+for l in open(sys.argv[2]):
+    k, val = l.strip().rsplit(": ", 1)
+    fv[k] = val
+assert all(fv.get(k, "none") != "none" for k in ("X mm", "Z mm", "Offset mm", "Gap +X mm", "Gap -X mm", "Gap +Z mm", "Gap -Z mm")), fv
+def step(f, t):
+    return {i: tuple(d[t]["pos"][i][j] - d[f]["pos"][i][j] for j in (0, 1, 3)) for i in ids}
+def alike(f, t, want, off=0):
+    m = step(f, t)
+    assert all(m[i][:2] == m[a][:2] for i in ids), ("not alike", t, m)
+    assert abs(m[a][0] - want[0]) <= 1 and abs(m[a][1] - want[1]) <= 1 and (m[a][0], m[a][1]) != (0, 0), (t, want, m)
+    for i in ids:
+        assert m[i][2] == (-off if i == v else off), ("offset", t, m)
+    return m[a][:2]
+r = [alike("fbase", "fx", (3000 - int(fv["X mm"]), 0)),
+     alike("fx", "fz", (0, 2000 - int(fv["Z mm"])))]
+m = step("fz", "foff")
+want = 200 - int(fv["Offset mm"])
+assert want != 0 and all(m[i] == (0, 0, -want if i == v else want) for i in ids), ("offset", want, m)
+assert d["fwalls"]["pos"] == d["foff"]["pos"], ("the walls moved something", d["fwalls"], d["foff"])
+r += [alike("fwalls", "fgxp", (int(fv["Gap +X mm"]) - 1000, 0)),
+      alike("fgxp", "fgxn", (500 - int(fv["Gap -X mm"]), 0)),
+      alike("fgxn", "fgzp", (0, int(fv["Gap +Z mm"]) - 800)),
+      alike("fgzp", "fgzn", (0, 300 - int(fv["Gap -Z mm"])))]
+assert d["fundo1"]["pos"] == d["fgzp"]["pos"] and d["fundo2"]["pos"] == d["fgxn"]["pos"], (
+    "one undo a field", d["fundo1"], d["fundo2"])
+print("ok: the group's X, Z, Offset (the hung member's the other way) and gaps typed move all alike:", r, want)
+print("ok: Ctrl+Z takes back one field's move at a time")
 r = d["reloaded"]
 assert r["groups"] == pa["groups"] and r["pos"] == pa["pos"], (r, pa)
 print("ok: the groups as they were after a restart")
 PY
-[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/group.png $t/group3d.png"
+[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/group.png $t/group3d.png $t/fields.png"
 echo "PASS: objects grouped move, turn, copy, delete and undo as one"

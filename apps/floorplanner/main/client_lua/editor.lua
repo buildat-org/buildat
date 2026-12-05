@@ -3498,6 +3498,7 @@ local function build_props()
 		end
 	elseif count > 1 then
 		heading(M.group_title(count) or (count .. " selected"))
+		M.group_fields(props)
 		-- Two corners: a room split or two combined there
 		if count == 2 then
 			local a = next(S.sel)
@@ -5529,8 +5530,9 @@ do
 
 	-- **The movement keys move the selection** in the plan view (a
 	-- playtest, 2026-10-06): by (dx, dz) as a drag would, one undo step.
-	-- False when nothing selected moves.
-	function M.move_selection(dx, dz)
+	-- False when nothing selected moves. `alone`: an undo step of its own
+	-- (a group's typed place, objgroup.lua), not merged with the keys'.
+	function M.move_selection(dx, dz, alone)
 		if S.drag then
 			return true
 		end
@@ -5559,7 +5561,7 @@ do
 			M.probe_start(next(inst) or next(nodes))
 		end
 		-- One undo step for the selection's moves by the keys (user)
-		doc.merge_tag = "keys " .. M.sel_gen
+		doc.merge_tag = not alone and "keys " .. M.sel_gen or nil
 		end_drag()
 		doc.merge_tag = nil
 		return true
