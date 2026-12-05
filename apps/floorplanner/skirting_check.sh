@@ -1,0 +1,222 @@
+#!/bin/bash
+# tier: full
+# cost: ~1 min (2026-12-06)
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/rebuild.lua
+# [FP_SKIRTING] Skirting boards and ceiling mouldings. A local plan,
+# editing: the large plan (apps/floorplanner/test/large_plan.fpplan, saved
+# before them) imported has none drawn. A plan sk: a 4 x 3 m room with
+# 100 mm walls, the north one split in two at a node in line, and a 900
+# wide door in the south one (event fp_skirt fixture) has none; its
+# panel's buttons put "Skirt red" on its skirting and moulding, skirting
+# 100 x 20 and moulding 80 x 40 set: each wall's room face has both, the
+# skirting in two pieces round the door (its trim's outer edges, 1040 mm
+# out), the moulding whole, the north halves' pieces mitred at the east
+# corner and square where they meet (their areas). Shot from the room's
+# north-west corner in 3D unlit (room.png): red at the south and east
+# walls' floor line and at their ceiling line, white wall between, no red
+# in the door. The south face's skirting then its own "Skirt blue", the
+# east face's none by the wall panel's Skirting dropdown, clicked, and
+# the north-west half's none: blue at the south floor line, white at the
+# east one, the mouldings as they were (faces.png); the north-east half's
+# skirting a square-ended 1950 x 20 (no wedge at the split). The skirting
+# 150 high, then undone (Ctrl+Z): 100 again. The south wall's panel
+# (wall.png), 3D from above (above.png) and walking at the door
+# (walk.png, walk_up.png) are for looking at; the plan view (plan.png)
+# has no skirting colour where the south and north ones are.
+#   apps/floorplanner/skirting_check.sh
+set -u
+. "$(dirname "$0")/../../util/check_lib.sh"
+here=$(cd "$(dirname "$0")/../.." && pwd)
+[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
+plan=large_plan.fpplan
+check_tmp fp_skirt; t=$CHECK_TMP
+trap check_cleanup EXIT
+mkdir -p "$t/u/exports"
+cp "$here/apps/floorplanner/test/$plan" "$t/u/exports/"
+# The camera at the north-west corner looking at the door, the south-east
+# corner to its left (under no notice or panel); the points: the south
+# wall's skirting, the wall over it, its moulding, the wall under that,
+# the door at the skirting's height; the east wall's skirting and moulding
+cam="event fp_elec cam3d 200 1300 2800 146 0"
+px="event fp_image px 3000 50 69 3000 600 51 3000 2560 89 3000 2200 51 2000 50 69 3929 50 500 3909 2560 500"
+# (the event logs at once: no wait after it)
+dump() { printf 'sync 5000\nframes 3\nevent fp_skirt dump\n'; }
+# The plan view's points: the south skirting's middle line either side of
+# where it is blue, the north-east half's red one
+px2d="event fp_image px 1000 100 60 1200 100 60 2200 100 2940 2400 100 2940"
+{
+	cat <<C
+wait_log 60000 Plans:
+delay 1000
+click Button "Import a plan..."
+delay 500
+click Button "Choose a file..."
+wait_log 5000 The file picker at
+delay 500
+click Button "$plan"
+delay 1000
+click Button "Import"
+wait_log 60000 Entered the plan
+frames 10
+C
+	dump
+	cat <<C
+keypress escape
+wait_log 5000 Pause menu shown
+frames 2
+click Button "Other plan..."
+wait_log 10000 Plan picker:
+frames 2
+text sk
+keypress return
+wait_log 20000 Entered the plan sk
+frames 3
+click Button "Start editing"
+wait_log 5000 Privileges:
+frames 3
+event fp_notices seconds 0.2
+event fp_skirt fixture
+wait_log 5000 fp_skirt: fixture
+C
+	dump
+	cat <<C
+click Button "Skirting: the palette entry (#0)"
+sync 5000
+frames 3
+click Button "Moulding: the palette entry (#0)"
+sync 5000
+event fp_skirt size 100 20 80 40
+C
+	dump
+	printf 'event fp_image unlit\n%s\nframes 10\n%s\nscreenshot %s\n' "$cam" "$px" "$t/room.png"
+	echo "event fp_skirt face WALL1 left skirt 2 Skirt_blue"
+	# (the east face's by its panel: the props' Skirting dropdown, the
+	# second last right of 700 px, Moulding the last)
+	printf 'event fp_skirt select WALL2 left\nframes 5\nevent fp_touch_targets sk\n'
+	printf 'click DropDownList "*" DDSKIRT\nframes 5\nclick Text "none"\n'
+	echo "event fp_skirt face WALL5 left skirt 1"
+	echo "event fp_skirt select"
+	dump
+	# (the palette folded again: the wall panel unfolded it)
+	printf 'event fp_image unlit\n%s\nframes 10\n%s\nscreenshot %s\n' "$cam" "$px" "$t/faces.png"
+	echo "event fp_skirt size 150 20 80 40"
+	dump
+	printf 'keydown ctrl\nframes 2\nkeypress Z\nframes 2\nkeyup ctrl\n'
+	echo "wait_log_any 5000 fp edit line: Undone"
+	dump
+	# (the south wall clicked on its room face: its panel)
+	printf 'mouse_pos 450 400\nframes 3\nmouse_down left\nframes 2\nmouse_up left\nframes 5\nscreenshot %s\n' "$t/wall.png"
+	printf 'event fp_elec cam3d -2000 5000 -2000 49 43\nframes 10\nscreenshot %s\n' "$t/above.png"
+	printf 'event fp_skirt walk 1200 1400 140 25\nframes 10\nscreenshot %s\n' "$t/walk.png"
+	printf 'event fp_skirt walk 1200 1400 120 -30\nframes 10\nscreenshot %s\n' "$t/walk_up.png"
+	printf 'event fp_skirt plan\nframes 10\n%s\nscreenshot %s\n' "$px2d" "$t/plan.png"
+	echo quit
+} > "$t/cmds.in"
+# The walls' ids are the fixture's: the drive is fed as the log names them
+mkfifo "$t/cmds"
+BUILDAT_FP_NAME=owner timeout 240 "$here/Build/bin/buildat" \
+	-o launch_ui=launch_menu -w 1100x800 -u 1 -l 3 -o sound_mute=1 \
+	-C "$t/c" -D "$t/u" -a app/floorplanner/play -c - < "$t/cmds" > "$t/f.log" 2>&1 &
+pid=$!
+CHECK_PIDS+=($pid)
+python3 -I - "$t" <<'PY' > "$t/cmds" || fail "feeding the drive ($t/f.log)"
+import re, sys, time
+t = sys.argv[1]
+def until(regex):
+    for i in range(600):
+        m = re.search(regex, open(t + "/f.log", errors="replace").read())
+        if m:
+            return m
+        time.sleep(0.1)
+    sys.exit("no " + regex)
+for line in open(t + "/cmds.in"):
+    if "WALL" in line:
+        m = until(r"fp_skirt: fixture  walls (\d+) (\d+) (\d+) (\d+) (\d+)")
+        line = re.sub(r"WALL(\d)", lambda w: m.group(int(w.group(1))), line)
+    if "DDSKIRT" in line:
+        m = until(r"fp shell: touch targets \(sk\): ([^\n]*)")
+        dd = [d for d in (tuple(int(v) for v in e) for e in re.findall(
+            r'DropDownList "[^"]*" (-?\d+) (-?\d+) (\d+) (\d+)', m.group(1)))
+            if d[0] > 700]
+        x, y, w, h = dd[-2]
+        line = line.replace("DDSKIRT", "%d %d" % (x + w // 2, y + h // 2))
+    sys.stdout.write(line)
+    sys.stdout.flush()
+PY
+wait $pid || fail "the drive ($t/f.log: $(grep -a "Command sequence failed" "$t/f.log" | tail -1))"
+python3 -I - "$t" <<'PY' || fail "the skirting ($t/f.log)"
+import re, sys
+from PIL import Image
+t = sys.argv[1]
+log = open(t + "/f.log", errors="replace").read()
+walls = re.search(r"fp_skirt: fixture  walls (\d+) (\d+) (\d+) (\d+) (\d+)", log).groups()
+dumps = log.split("command: event fp_skirt dump")[1:]
+assert len(dumps) == 6, len(dumps)
+def faces(d, with_h=False):
+    d = d.split("fp_skirt: end")[0]
+    out, area = {}, {}
+    for r in re.findall(r"fp_skirt: \d+ (\w+) wall (\d+) (\w+) pieces (\d+) len (\d+) "
+            r"area (\d+) h (\d+) mat ([^\n]*)", d):
+        k = (r[0], walls.index(r[1]) + 1, r[2])
+        out[k] = (int(r[3]), int(r[4]), r[7].strip()) + ((int(r[6]),) if with_h else ())
+        area[k] = int(r[5])
+    return out, area
+(old, _), (plain, _), (on, on_a), (over, over_a) = [faces(d) for d in dumps[:4]]
+assert old == {}, ("the old plan has some", old)
+assert plain == {}, ("a room at the defaults has some", plain)
+print("ok: none in an old plan or a room at the defaults")
+red = "Skirt red"
+want = {("skirt", 1, "left"): (2, 3900 - 1040, red), ("skirt", 2, "left"): (1, 2900, red),
+        ("skirt", 3, "left"): (1, 1950, red), ("skirt", 4, "left"): (1, 2900, red),
+        ("skirt", 5, "left"): (1, 1950, red)}
+for k in range(1, 6):
+    want[("mould", k, "left")] = (1, (3900, 2900, 1950, 2900, 1950)[k - 1], red)
+assert on == want, ("set", on, want)
+# The north halves: mitred at their corner, square where they meet
+for k, d in (("skirt", 20), ("mould", 40)):
+    for w in (3, 5):
+        a = (1950 + 1950 - d) / 2 * d
+        assert abs(on_a[(k, w, "left")] - a) <= 1, ("north half", k, w, on_a, a)
+print("ok: skirting on each face, in two round the door; moulding whole; the "
+      "split north wall's halves mitred at the corners, square where they meet")
+want[("skirt", 1, "left")] = (2, 3900 - 1040, "Skirt blue")
+del want[("skirt", 2, "left")]
+del want[("skirt", 5, "left")]
+assert over == want, ("overridden", over, want)
+print("ok: a face's own entry, and a face with none by its dropdown")
+# The north-east half beside none on both ends: square, 1950 x 20 (a
+# mitre with the none half in line was a wedge of half that)
+assert abs(over_a[("skirt", 3, "left")] - 1950 * 20) <= 1, ("collinear", over_a)
+print("ok: a half beside a split's half with none ends square, 1950 x 20")
+higher, undone = [faces(d, True)[0] for d in dumps[4:]]
+assert {k: v[3] for k, v in higher.items() if k[0] == "skirt"} == \
+        {k: 150 for k in want if k[0] == "skirt"}, ("150 high", higher)
+assert {k: v[:3] for k, v in undone.items()} == want and \
+        {k: v[3] for k, v in undone.items() if k[0] == "skirt"} == \
+        {k: 100 for k in want if k[0] == "skirt"}, ("undone", undone)
+print("ok: the skirting's height set and undone")
+px = re.findall(r"fp_image px: ([^\n]*)", log)
+assert len(px) == 3, px
+def rgb(shot, pts):
+    im = Image.open(t + "/" + shot).convert("RGB")
+    return [im.getpixel(tuple(int(v) for v in p.split())) for p in pts.split("; ")]
+isred = lambda c: c[0] > c[1] + 80 and c[0] > c[2] + 80
+isblue = lambda c: c[2] > c[0] + 60 and c[2] > c[1] + 40
+light = lambda c: min(c) > 120 and not isred(c) and not isblue(c)
+a = rgb("room.png", px[0])
+assert isred(a[0]) and light(a[1]) and isred(a[2]) and light(a[3]), ("south wall", a)
+assert not isred(a[4]), ("red in the door", a)
+assert isred(a[5]) and isred(a[6]), ("east wall", a)
+print("ok: room.png red at the floor and ceiling lines, white between, none in the door")
+b = rgb("faces.png", px[1])
+assert isblue(b[0]) and isred(b[2]), ("south wall", b)
+assert light(b[5]) and isred(b[6]), ("east wall", b)
+print("ok: faces.png the south skirting blue, the east one gone, the mouldings red")
+im = Image.open(t + "/plan.png").convert("RGB")
+for p in px[2].split("; "):
+    x, y = (int(v) for v in p.split())
+    for c in (im.getpixel((x + dx, y + dy)) for dx in (-1, 0, 1) for dy in (-1, 0, 1)):
+        assert not isred(c) and not isblue(c), ("skirting in plan.png", p, c)
+print("ok: plan.png no skirting colour where the skirting is")
+PY
+echo "PASS: skirting and mouldings by room, per face overrides, none in old plans or the plan view"

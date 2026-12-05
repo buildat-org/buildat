@@ -1469,7 +1469,11 @@ do
 		return {thickness = w.thickness, justify = w.justify, shift = w.shift,
 				height = w.height,
 				hang = w.hang, mat_left = w.mat_left, mat_right = w.mat_right,
-				mat_core = w.mat_core, cavity = w.cavity}
+				mat_core = w.mat_core, cavity = w.cavity,
+				skirt_none_left = w.skirt_none_left, skirt_none_right = w.skirt_none_right,
+				mould_none_left = w.mould_none_left, mould_none_right = w.mould_none_right,
+				mat_skirt_left = w.mat_skirt_left, mat_skirt_right = w.mat_skirt_right,
+				mat_mould_left = w.mat_mould_left, mat_mould_right = w.mat_mould_right}
 	end
 
 	-- The ops that give a point a node: an existing one, a new one on an edge,
@@ -3023,7 +3027,8 @@ function M.leave_alone()
 	end
 	S.alone = nil
 	for _, n in ipairs(M.alone_roots()) do
-		n:SetDeepEnabled(n ~= caps_node or a.prev.view == "2d")
+		n:SetDeepEnabled((n ~= caps_node or a.prev.view == "2d") and
+				(n ~= pieces_node or a.prev.view ~= "2d"))
 	end
 	place.shown = {}
 	if S.view ~= a.prev.view then
@@ -3421,6 +3426,22 @@ function M.voxel_alone_dropdown(id)
 		end
 		refresh_panels()
 	end) end)
+end
+
+-- [FP_SKIRTING] A wall face's skirting or moulding (kind "skirt" or
+-- "mould"): 0 as its room's, 1 none, 2 its own entry (the palette entry
+-- picked when it has none); the choice now, and the ints that make it v.
+-- None keeps its own entry, for going back to it.
+function M.face_trim(w, face, kind, v)
+	local none, mat = kind .. "_none_" .. face, "mat_" .. kind .. "_" .. face
+	if not v then
+		return w[none] == 1 and 1 or w[mat] ~= 0 and 2 or 0
+	end
+	if v == 1 then
+		return {[none] = 1}
+	end
+	return {[none] = 0, [mat] = v == 2 and (w[mat] ~= 0 and w[mat] or
+			default_material()) or 0}
 end
 
 local function build_props()
@@ -3925,6 +3946,24 @@ local function build_props()
 			panel.button(props, "The palette entry on that face (double click)",
 					function() apply_material() end)
 		end
+		-- [FP_SKIRTING] That face's skirting and moulding, as its room's
+		-- or not
+		if face == "left" or face == "right" then
+			for _, k in ipairs({{"Skirting", "skirt"}, {"Moulding", "mould"}}) do
+				local mat = "mat_" .. k[2] .. "_" .. face
+				local now = M.face_trim(w, face, k[2])
+				panel.dropdown(props, k[1], {{"as the room", 0}, {"none", 1},
+						{w[mat] ~= 0 and "own, #" .. w[mat] or "own: the palette entry", 2}},
+						now, function(v)
+					set(sel.id, {ints = M.face_trim(w, face, k[2], v)})
+				end)
+				if now == 2 then
+					panel.button(props, k[1] .. ": the palette entry", function()
+						set(sel.id, {ints = {[mat] = default_material()}})
+					end)
+				end
+			end
+		end
 		panel.button(props, "The palette entry on both faces", function()
 			apply_material(true)
 		end)
@@ -3986,6 +4025,16 @@ local function build_props()
 			panel.dropdown(props, c[1], {{"the layout's", 0}, {"installable", 1},
 					{"none", 2}}, sel.ints[c[2]], function(v)
 				set(sel.id, {ints = {[c[2]] = v}})
+			end)
+		end
+		-- [FP_SKIRTING] Along its walls' faces, which may say otherwise
+		panel.label(props, "Skirting and moulding (H 0: none)")
+		for _, k in ipairs({{"Skirting", "skirt"}, {"Moulding", "mould"}}) do
+			int_field(sel.id, k[1] .. " H mm", k[2] .. "_h", sel.ints[k[2] .. "_h"])
+			int_field(sel.id, k[1] .. " D mm", k[2] .. "_d", sel.ints[k[2] .. "_d"])
+			panel.button(props, k[1] .. ": the palette entry (#" ..
+					sel.ints["mat_" .. k[2]] .. ")", function()
+				set(sel.id, {ints = {["mat_" .. k[2]] = default_material()}})
 			end)
 		end
 		if r then
@@ -8444,7 +8493,9 @@ function M.update(dt)
 	-- layout's nodes hold its walls and objects as children. The caps only
 	-- in the plan view: caps_node's own enabled does not reach them, and a
 	-- profile's, its box at the cut, stood out of it in 3D (user,
-	-- 2026-12-05: "extra horizontal rectangles which aren't in the model")
+	-- 2026-12-05: "extra horizontal rectangles which aren't in the model").
+	-- The pieces (a door's, a window's parts, a skirting) only in 3D, the
+	-- same way ([FP_PIECES_IN_2D])
 	local flat = S.view == "2d"
 	if place.shown_flat ~= flat then
 		place.shown_flat, place.shown = flat, {}
@@ -8456,7 +8507,8 @@ function M.update(dt)
 		if place.shown[id] ~= shown then
 			place.shown[id] = shown
 			for k, n in pairs(parts) do
-				n:SetDeepEnabled(shown and (k ~= "caps" or flat))
+				n:SetDeepEnabled(shown and (k ~= "caps" or flat) and
+						(k ~= "pieces" or not flat))
 			end
 		end
 	end
@@ -8985,7 +9037,7 @@ function M.start(d)
 	-- "dump": the Img entries logged; "two": only the two entries; "pick":
 	-- the file picker for the palette's
 	-- entry, as "Choose an image..." but also when viewing; "px x y z ...":
-	-- those points (mm) in the 3D view's pixels
+	-- those points (mm) in the view's pixels (the plan's in the plan view)
 	magic.SubscribeToEvent("command_seq:fp_image", function(_, d)
 		local what = d:GetString("Param")
 		local function entry(name)
@@ -9014,7 +9066,8 @@ function M.start(d)
 			end
 			local gw, gh = magic.graphics.width, magic.graphics.height
 			for i = 1, #v - 2, 3 do
-				local p = cam3d:WorldToScreenPoint(magic.Vector3(W(v[i]), W(v[i + 1]),
+				local p = (S.view == "2d" and cam2d or cam3d):WorldToScreenPoint(
+						magic.Vector3(W(v[i]), W(v[i + 1]),
 						W(v[i + 2])))
 				out[#out + 1] = string.format("%d %d", math.floor(p.x * gw),
 						math.floor(p.y * gh))
@@ -9106,6 +9159,110 @@ function M.start(d)
 			table.sort(out)
 			log:info("fp_image dump: " .. table.concat(out, "; ") .. "; " .. n ..
 					" image entries")
+		end
+	end)
+	-- [FP_SKIRTING] For a check: "event fp_skirt fixture", a 4 x 3 m room
+	-- with 100 mm walls (white drywall) a->b counter-clockwise round it,
+	-- the north one split in two at x 2000 (the fifth), a 900 wide door
+	-- in the first at 2000, and the entries "Skirt red" and "Skirt blue",
+	-- the room selected and red picked; "size sh sd mh md", the room's
+	-- skirting and moulding; "face <wall> <side> <kind> <0-2> [entry]", a
+	-- face's as its panel sets it, the entry picked first; "select <wall>
+	-- <side>", that face selected (none without); "plan", nothing selected and the plan
+	-- view on the room, 4 m high; "dump", each face drawn: "fp_skirt:
+	-- <room> <kind> wall <id> <side> pieces <n> len <mm> area <mm2> h <mm>
+	-- mat <entry name>", then "fp_skirt: end"; "walk x z yaw pitch",
+	-- walking there
+	magic.SubscribeToEvent("command_seq:fp_skirt", function(_, d)
+		local a = {}
+		for w in d:GetString("Param"):gmatch("%S+") do
+			a[#a + 1] = w
+		end
+		local function entry(name)
+			for _, p in ipairs(of_type("palette")) do
+				if p.strs.name == name then
+					return p.id
+				end
+			end
+		end
+		local room = of_type("room")[1]
+		if a[1] == "fixture" then
+			local white, n, walls, ops = of_type("palette")[1].id, {}, {}, {}
+			for _, c in ipairs({{"Skirt red", 0xc03030}, {"Skirt blue", 0x3050c0}}) do
+				ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(),
+						type = "palette", ints = {kind = 0, base = c[2]}, strs = {name = c[1]}}}
+			end
+			for k, p in ipairs({{0, 0}, {4000, 0}, {4000, 3000}, {2000, 3000},
+					{0, 3000}}) do
+				n[k] = doc.placeholder()
+				ops[#ops + 1] = {op = "create", ent = {id = n[k], type = "node",
+						ints = {x = p[1], z = p[2]}}}
+			end
+			-- (the north halves third and fifth, as the walls ran before)
+			for k, ab in ipairs({{1, 2}, {2, 3}, {3, 4}, {5, 1}, {4, 5}}) do
+				walls[k] = doc.placeholder()
+				ops[#ops + 1] = {op = "create", ent = {id = walls[k], type = "wall",
+						ints = {a = n[ab[1]], b = n[ab[2]], thickness = 100,
+						mat_left = white, mat_right = white}}}
+			end
+			local def, rm = doc.placeholder(), doc.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = def, type = "definition",
+					ints = {kind = KIND.door, w = 900, h = 2100, mat = white}}}
+			ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(),
+					type = "instance", ints = {def = def, host = walls[1], along = 2000}}}
+			ops[#ops + 1] = {op = "create", ent = {id = rm, type = "room",
+					ints = {mat_floor = white, mat_ceiling = white},
+					strs = {name = "Skirted"}, lists = {nodes = n}}}
+			send(ops, function(err)
+				set_tool("select")
+				S.sel, S.sel_face, S.primary = {[S.real[rm]] = "room"}, {}, S.real[rm]
+				S.material = entry("Skirt red")
+				refresh_panels()
+				for k = 1, 5 do
+					walls[k] = S.real[walls[k]]
+				end
+				log:info("fp_skirt: fixture " .. err .. " walls " ..
+						table.concat(walls, " "))
+			end)
+		elseif a[1] == "size" then
+			send({{op = "set", ent = {id = room.id, ints = {skirt_h = tonumber(a[2]),
+					skirt_d = tonumber(a[3]), mould_h = tonumber(a[4]),
+					mould_d = tonumber(a[5])}}}})
+		elseif a[1] == "face" then
+			S.material = a[6] and entry(a[6]:gsub("_", " ")) or S.material
+			local id = tonumber(a[2])
+			send({{op = "set", ent = {id = id, ints = M.face_trim(doc.ents[id].ints,
+					a[3], a[4], tonumber(a[5]))}}})
+		elseif a[1] == "select" then
+			local id = tonumber(a[2])
+			S.sel, S.sel_face, S.primary = {}, {}, id
+			if id then
+				S.sel[id], S.sel_face[id] = "wall", a[3]
+			end
+			refresh_panels()
+		elseif a[1] == "plan" then
+			S.sel, S.sel_face, S.primary = {}, {}, nil
+			M.pick_view("2d")
+			S.cx, S.cz, S.span, S.dirty = 2000, 1500, 4000, true
+			refresh_panels()
+		elseif a[1] == "dump" then
+			for rid, faces in pairs(E.skirting or {}) do
+				for _, f in ipairs(faces) do
+					local m = doc.ents[f.mat]
+					log:info(string.format("fp_skirt: %d %s wall %d %s pieces %d len %d "
+							.. "area %d h %d mat %s", rid, f.kind, f.wall, f.side, f.pieces,
+							math.floor(f.len + 0.5), math.floor(f.area + 0.5), f.h,
+							m and m.strs.name or "-"))
+				end
+			end
+			log:info("fp_skirt: end")
+		elseif a[1] == "walk" then
+			M.pick_view("walk")
+			S.walk.x, S.walk.z, S.walk.feet, S.walk.placed = tonumber(a[2]),
+					tonumber(a[3]), 0, true
+			S.yaw, S.pitch = tonumber(a[4]), tonumber(a[5])
+			S.walk.yaw, S.walk.pitch = S.yaw, S.pitch
+			S.dirty = true
 		end
 	end)
 	magic.SubscribeToEvent("command_seq:fp_bad_move", function()
