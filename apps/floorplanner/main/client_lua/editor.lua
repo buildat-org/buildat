@@ -3451,7 +3451,8 @@ local function build_props()
 	end
 	local function num(text)
 		local v = tonumber(text)
-		return v and math.floor(v + 0.5)
+		-- (not inf, nan or past main.cpp's MAX_COORD: undefined as its ints)
+		return v and v == v and math.abs(v) < 1e8 and math.floor(v + 0.5) or nil
 	end
 	local function int_field(id, label, name, value)
 		panel.field(props, label, value, function(t)

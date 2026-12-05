@@ -272,30 +272,63 @@ function M.group_fields(win)
 	if not x0 then
 		return
 	end
-	local cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
+	-- Each field moves by the value typed less the one it would show now,
+	-- both whole mm (an untouched one moves nothing): its base is read
+	-- again when the value comes, as the panel is not built again while a
+	-- field is typed in, and a nudge, a Tab on or another's edit moved the
+	-- group since
+	local function r(v)
+		return math.floor(v + 0.5)
+	end
 	local function field(label, value, on_value)
-		E.panel.field(win, label, math.floor(value + 0.5), function(t)
+		E.panel.field(win, label, r(value), function(t)
 			local v = tonumber(t)
-			if v then
-				on_value(v)
+			-- (inf, nan and past the plan's coordinates, main.cpp's
+			-- MAX_COORD, would reach the server's integers undefined)
+			if v and v == v and math.abs(v) < 1e8 then
+				on_value(r(v))
 			end
 		end)
 	end
+	-- The group's box now, as E.wall_gaps takes one; nil when no longer
+	-- selected whole
+	local function box()
+		local a, b, c, d = box_of(g)
+		return a and {x = (a + c) / 2, z = (b + d) / 2, ex = c - a, ez = d - b, yaw = 0}
+	end
 	local function move(dx, dz)
-		dx, dz = math.floor(dx + 0.5), math.floor(dz + 0.5)
 		if dx ~= 0 or dz ~= 0 then
 			M.move_selection(dx, dz, true)
 		end
 	end
-	field("X mm", cx, function(v) move(v - cx, 0) end)
-	field("Z mm", cz, function(v) move(0, v - cz) end)
-	local low = math.huge
-	for _, m in ipairs(g.lists.members) do
-		low = math.min(low, E.inst_data[m].y0)
+	field("X mm", (x0 + x1) / 2, function(v)
+		local b = box()
+		if b then move(v - r(b.x), 0) end
+	end)
+	field("Z mm", (z0 + z1) / 2, function(v)
+		local b = box()
+		if b then move(0, v - r(b.z)) end
+	end)
+	-- The lowest bottom now: inst_data's, which is built again next frame,
+	-- each member's offset set since then (the replica's at once) added;
+	-- a member hung from the ceiling counts its offset down from it.
+	-- simplified: one hung or set down since the build reads off by its
+	-- ceiling for that frame; inst_data built at once would be the fix
+	local function low()
+		local l = math.huge
+		for _, m in ipairs(g.lists.members) do
+			local it, i = E.inst_data[m], doc().ents[m]
+			if not (it and i) then
+				return nil
+			end
+			l = math.min(l, it.y0 + (i.ints.align == 1 and -1 or 1) *
+					(i.ints.offset - it.offset))
+		end
+		return l
 	end
-	-- A member hung from the ceiling counts its offset down from it
-	field("Offset mm", low, function(v)
-		local dy = math.floor(v - low + 0.5)
+	field("Offset mm", low(), function(v)
+		local l = low()
+		local dy = l and v - r(l) or 0
 		if dy == 0 then
 			return
 		end
@@ -312,12 +345,15 @@ function M.group_fields(win)
 	-- simplified: as an object's, each gap is a ray from the box's middle,
 	-- so a wall beside the box that misses that line is not met; casting
 	-- from the box's whole edge would be the fix for both
-	local box = {x = cx, z = cz, ex = x1 - x0, ez = z1 - z0, yaw = 0}
-	for k, gap in ipairs(E.wall_gaps(box)) do
+	for k, gap in ipairs(E.wall_gaps(box())) do
 		if gap.gap then
 			field("Gap " .. ({"+X", "-X", "+Z", "-Z"})[k] .. " mm", gap.gap,
 					function(v)
-				move(gap.dir[1] * (gap.gap - v), gap.dir[2] * (gap.gap - v))
+				local b = box()
+				local now = b and E.wall_gaps(b)[k].gap
+				if now then
+					move(gap.dir[1] * (r(now) - v), gap.dir[2] * (r(now) - v))
+				end
 			end)
 		end
 	end
@@ -325,7 +361,8 @@ end
 
 -- For obj_groups_check.sh: "event fp_objgroup fixture", two 600 mm boxes
 -- at (0, 0) and (1500, 0) and a volume of two 150 mm voxels at (0, 1500),
--- all three selected, the plan view on (0, 0) 8000 mm tall; "event
+-- all three selected, the plan view on (0, 0) 8000 mm tall ("fp_objgroup:
+-- fixture done <box> <box> <volume>", their ids); "event
 -- fp_objgroup view3d", the 3D camera 6 m over the primary looking down;
 -- "event fp_objgroup select", the first group selected as by a click;
 -- "event fp_objgroup dump <label>": the selection, the groups and every
@@ -367,7 +404,8 @@ magic.SubscribeToEvent("command_seq:fp_objgroup", function(_, ev)
 			S.primary = S.real[insts[1]]
 			S.dirty = true
 			M.refresh_panels()
-			E.log:info("fp_objgroup: fixture done")
+			E.log:info("fp_objgroup: fixture done " .. S.real[insts[1]] .. " " ..
+					S.real[insts[2]] .. " " .. S.real[insts[3]])
 		end)
 	elseif cmd == "view3d" then
 		local it = E.inst_data[S.primary or 0]
@@ -406,14 +444,15 @@ magic.SubscribeToEvent("command_seq:fp_objgroup", function(_, ev)
 			E.log:info("fp_objgroup walls: " .. err)
 		end)
 	elseif cmd == "ceiling" then
-		-- The first group's last member hung from the ceiling, where it is
+		-- The first group's last member hung from the ceiling, where it is:
+		-- "fp_objgroup hung <id>: <the answer>"
 		local m = groups()[1].lists.members
 		local id = m[#m]
 		local it = E.inst_data[id]
 		E.send({{op = "set", ent = {id = id, ints = {align = 1,
 				offset = math.floor(M.ceiling_at(d.ents[id].ints.x,
 				d.ents[id].ints.z) - it.y1 + 0.5)}}}}, function(err)
-			E.log:info("fp_objgroup ceiling: " .. err)
+			E.log:info("fp_objgroup hung " .. id .. ": " .. err)
 		end)
 	elseif cmd == "field" then
 		-- The panel's field labelled arg focused, for the drive to type

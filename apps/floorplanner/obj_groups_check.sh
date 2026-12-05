@@ -15,10 +15,12 @@
 # and their group, Ctrl+Z gives them back, and twice more (the copy's
 # voxels a step of their own) takes them away again. Ctrl+Shift+G
 # ungroups, Ctrl+Z groups again. [FP_GROUP_MOVE]: the volume hung from
-# the ceiling, the group's panel's X mm, Z mm and Offset mm typed, four
-# walls round it, then its Gap +X, -X, +Z and -Z mm: each moves every
-# member alike (the hung one's offset the other way), and Ctrl+Z twice
-# takes back the last two, one each. Ctrl+C, Ctrl+V pastes them as a group. A
+# the ceiling, the group's panel's X mm (its footprints' middle), Up twice
+# in it (two steps), Z mm and Offset mm typed (an Offset that would take
+# the hung one below 0 moves none), four walls round it, then its Gap +X
+# (Tab on to -X, which acts on the gap +X left), +Z and -Z mm: each moves
+# every member alike (the hung one's offset the other way), and Ctrl+Z
+# twice takes back the last two, one each. Ctrl+C, Ctrl+V pastes them as a group. A
 # second run on the same files finds the groups as they were. A
 # screenshot of the group selected as group.png, in 3D group3d.png
 # (KEEP_TMP=1 keeps them).
@@ -42,11 +44,13 @@ drag() {
 	done
 	echo "mouse_up left"
 }
-# The group panel's field labelled $1 typed $2
-field() {
-	printf 'event fp_objgroup field %s\nframes 2\nkeypress End\nkeydown shift\n' "$1"
-	printf 'keypress Home\nkeyup shift\ntext %s\nkeypress Return\n' "$2"
+# The focused field typed $1, then the key $2 (Return)
+typed() {
+	printf 'frames 2\nkeypress End\nkeydown shift\nkeypress Home\nkeyup shift\n'
+	printf 'text %s\nkeypress %s\n' "$1" "${2:-Return}"
 }
+# The group panel's field labelled $1 typed $2, then the key $3 (Return)
+field() { printf 'event fp_objgroup field %s\n' "$1"; typed "$2" "${3:-}"; }
 dump() { printf 'sync 5000\nframes 3\nevent fp_objgroup dump %s\n' "$1"; }
 start() {
 	cat <<C
@@ -94,16 +98,24 @@ C
 	echo "wait_log_any 5000 fp objgroup: ungrouped 1"
 	dump ungrouped
 	ctrl Z; dump regrouped
-	echo "event fp_objgroup ceiling"; echo "wait_log_any 5000 fp_objgroup ceiling:"
+	echo "event fp_objgroup ceiling"; echo "wait_log_any 5000 fp_objgroup hung"
 	echo "event fp_objgroup select"; dump fbase
 	field "X mm" 3000; dump fx
+	# Up twice in the field: two steps, each from where the last left it
+	printf 'event fp_objgroup field X mm\nframes 2\nkeypress Up\nframes 3\n'
+	printf 'keypress Up\nframes 3\nkeypress Return\n'; dump fnudge
 	field "Z mm" 2000; dump fz
 	field "Offset mm" 200; dump foff
+	# The hung one's offset below 0: refused whole
+	field "Offset mm" 5000; dump frefused
 	echo "event fp_objgroup walls"; echo "wait_log_any 5000 fp_objgroup walls:"
 	echo "event fp_objgroup select"; dump fwalls
 	echo "screenshot $t/fields.png"
-	field "Gap +X mm" 1000; dump fgxp
-	field "Gap -X mm" 500; dump fgxn
+	# -X read, then +X typed and Tab on to -X, which the panel shows as it
+	# was: its value acts on the gap the +X move left
+	echo "event fp_objgroup field Gap -X mm"
+	field "Gap +X mm" 1000 Tab; dump fgxp
+	typed 500; dump fgxn
 	field "Gap +Z mm" 800; dump fgzp
 	field "Gap -Z mm" 300; dump fgzn
 	ctrl Z; dump fundo1
@@ -125,8 +137,11 @@ done
 cat "$t/f1.log" "$t/f2.log" | grep -a "fp_objgroup [a-z0-9]*: sel" | grep -av "cmdseq" |
 	sed 's/.*fp_objgroup //' > "$t/dumps"
 grep -a "fp_objgroup field .*: " "$t/f1.log" | sed 's/.*fp_objgroup field //' > "$t/fields"
+made=$(grep -a "fp_objgroup: fixture done [0-9]" "$t/f1.log" | head -1 | sed 's/.*fixture done //')
+hung=$(grep -a "fp_objgroup hung [0-9]*:" "$t/f1.log" | head -1 | sed 's/.*fp_objgroup hung \([0-9]*\):.*/\1/')
 cat "$t/dumps" "$t/fields"
-python3 -I - "$t/dumps" "$t/fields" <<'PY' || fail "the groups ($t/f1.log, $t/f2.log)"
+echo "made: $made hung: $hung"
+python3 -I - "$t/dumps" "$t/fields" "$made" "$hung" <<'PY' || fail "the groups ($t/f1.log, $t/f2.log)"
 import sys, math, re
 d = {}
 for l in open(sys.argv[1]):
@@ -141,7 +156,8 @@ g = d["grouped"]
 ids = sorted(g["pos"])
 assert len(ids) == 3 and g["groups"] == [ids] and g["sel"] == ids, g
 assert g["title"] == "Group of 3 objects", g["title"]
-a, b, v = ids  # the boxes, then the volume (made in that order)
+a, b, v = (int(x) for x in sys.argv[3].split())  # the boxes, the volume
+assert sorted([a, b, v]) == ids, (sys.argv[3], ids)
 assert d["none"]["sel"] == [], d["none"]
 assert d["click"]["sel"] == ids, ("a click on a member", d["click"])
 assert d["alt"]["sel"] == [b], ("Alt+click", d["alt"])
@@ -188,11 +204,14 @@ assert len(new) == 3 and pa["sel"] == new and sorted(pa["groups"]) == sorted([id
 assert sorted(pa["pos"][i][:2] for i in new) == sorted((x + 500, z - 500) for x, z, *_ in (pa["pos"][i] for i in ids)), pa
 print("ok: ungrouped, grouped again by undo; Ctrl+C, Ctrl+V pastes a group")
 # [FP_GROUP_MOVE] What each field read before it was typed
+# (a label's values in the order read)
 fv = {}
 for l in open(sys.argv[2]):
     k, val = l.strip().rsplit(": ", 1)
-    fv[k] = val
-assert all(fv.get(k, "none") != "none" for k in ("X mm", "Z mm", "Offset mm", "Gap +X mm", "Gap -X mm", "Gap +Z mm", "Gap -Z mm")), fv
+    fv.setdefault(k, []).append(val)
+assert all("none" not in fv.get(k, ["none"]) for k in ("X mm", "Z mm", "Offset mm", "Gap +X mm", "Gap -X mm", "Gap +Z mm", "Gap -Z mm")), fv
+h = int(sys.argv[4])  # the member hung from the ceiling
+assert h in ids, (h, ids)
 def step(f, t):
     return {i: tuple(d[t]["pos"][i][j] - d[f]["pos"][i][j] for j in (0, 1, 3)) for i in ids}
 def alike(f, t, want, off=0):
@@ -200,21 +219,46 @@ def alike(f, t, want, off=0):
     assert all(m[i][:2] == m[a][:2] for i in ids), ("not alike", t, m)
     assert abs(m[a][0] - want[0]) <= 1 and abs(m[a][1] - want[1]) <= 1 and (m[a][0], m[a][1]) != (0, 0), (t, want, m)
     for i in ids:
-        assert m[i][2] == (-off if i == v else off), ("offset", t, m)
+        assert m[i][2] == (-off if i == h else off), ("offset", t, m)
     return m[a][:2]
-r = [alike("fbase", "fx", (3000 - int(fv["X mm"]), 0)),
-     alike("fx", "fz", (0, 2000 - int(fv["Z mm"])))]
+# The middle of the members' footprints: the boxes 600 mm square about
+# their x, z, the volume 300 x 150 from its x, z (its two voxels along x)
+def middle(t):
+    xs, zs = [], []
+    for i in ids:
+        x, z, yaw = d[t]["pos"][i][:3]
+        c, s = math.cos(math.radians(yaw / 1000)), math.sin(math.radians(yaw / 1000))
+        rot = lambda lx, lz: (x + lx * c + lz * s, z - lx * s + lz * c)
+        for lx, lz in ([(0, 0), (300, 0), (300, 150), (0, 150)] if i == v else
+                [(-300, -300), (300, -300), (300, 300), (-300, 300)]):
+            px, pz = rot(lx, lz)
+            xs.append(px); zs.append(pz)
+    return (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2
+assert abs(middle("fbase")[0] - int(fv["X mm"][0])) <= 0.5 and abs(middle("fnudge")[1] - int(fv["Z mm"][0])) <= 0.5, (
+    "the fields' X, Z", middle("fbase"), middle("fnudge"), fv)
+r = [alike("fbase", "fx", (3000 - int(fv["X mm"][0]), 0))]
+assert abs(middle("fx")[0] - 3000) <= 0.5, ("X typed", middle("fx"))
+m = step("fx", "fnudge")
+assert all(m[i] == (20, 0, 0) for i in ids) and abs(middle("fnudge")[0] - 3020) <= 0.5, ("Up twice", m, middle("fnudge"))
+print("ok: Up twice in the X field moves the group two steps,", m[a])
+r += [alike("fnudge", "fz", (0, 2000 - int(fv["Z mm"][0])))]
+assert abs(middle("fz")[1] - 2000) <= 0.5, ("Z typed", middle("fz"))
 m = step("fz", "foff")
-want = 200 - int(fv["Offset mm"])
-assert want != 0 and all(m[i] == (0, 0, -want if i == v else want) for i in ids), ("offset", want, m)
+want = 200 - int(fv["Offset mm"][0])
+assert want != 0 and all(m[i] == (0, 0, -want if i == h else want) for i in ids), ("offset", want, m)
+assert d["foff"]["pos"][h][3] - (5000 - 200) < 0 and d["frefused"]["pos"] == d["foff"]["pos"], (
+    "refused whole", d["foff"], d["frefused"])
+print("ok: an Offset below 0 for the hung member moves none")
 assert d["fwalls"]["pos"] == d["foff"]["pos"], ("the walls moved something", d["fwalls"], d["foff"])
-r += [alike("fwalls", "fgxp", (int(fv["Gap +X mm"]) - 1000, 0)),
-      alike("fgxp", "fgxn", (500 - int(fv["Gap -X mm"]), 0)),
-      alike("fgxn", "fgzp", (0, int(fv["Gap +Z mm"]) - 800)),
-      alike("fgzp", "fgzn", (0, 300 - int(fv["Gap -Z mm"])))]
+r += [alike("fwalls", "fgxp", (int(fv["Gap +X mm"][0]) - 1000, 0))]
+# -X typed after the Tab: from the gap the +X move left, not the one shown
+r += [alike("fgxp", "fgxn", (500 - int(fv["Gap -X mm"][0]) - r[-1][0], 0)),
+      alike("fgxn", "fgzp", (0, int(fv["Gap +Z mm"][0]) - 800)),
+      alike("fgzp", "fgzn", (0, 300 - int(fv["Gap -Z mm"][0])))]
 assert d["fundo1"]["pos"] == d["fgzp"]["pos"] and d["fundo2"]["pos"] == d["fgxn"]["pos"], (
     "one undo a field", d["fundo1"], d["fundo2"])
-print("ok: the group's X, Z, Offset (the hung member's the other way) and gaps typed move all alike:", r, want)
+print("ok: the group's X, Z (its footprints' middle), Offset (the hung member's the other way) and gaps typed move all alike:", r, want)
+print("ok: Tab on from +X to -X: -X acts on the gap +X left")
 print("ok: Ctrl+Z takes back one field's move at a time")
 r = d["reloaded"]
 assert r["groups"] == pa["groups"] and r["pos"] == pa["pos"], (r, pa)
