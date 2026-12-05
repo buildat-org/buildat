@@ -83,12 +83,15 @@ end
 -- posed ([TWO_AUDIENCES]: the room's first frame is the point of it).
 -- So a boot fetches only where the answer is already on file, and
 -- asking is what the list's own launch action is for.
+-- **A yes older than its week is not on file** (network's
+-- ACCEPTANCE_VALID_S): an address unused that long is asked about again,
+-- and a boot fetch then put that dialog over Home's buttons.
 local function accepted(url)
 	-- The host and the port, which is what network's consent is keyed on
 	local uri = url:match("^(https?://[^/?#]+)")
 	for _, a in ipairs(network.known_addresses()) do
 		if a.uri == uri then
-			return a.accepted
+			return a.accepted and os.time() - a.last_attempt < 7 * 24 * 3600
 		end
 	end
 	return false
@@ -101,7 +104,7 @@ local function fetch(ask, cb)
 	local url = list_url()
 	if not ask and not accepted(url) then
 		log:info("not fetching " .. url .. " until asked to: this client" ..
-				" has not said yes to it")
+				" has not said yes to it in the last week")
 		if cb then cb(M.safe.servers(), nil, url:match("^%a+://([^/]+)")) end
 		return
 	end

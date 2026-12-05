@@ -22,8 +22,8 @@ set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
 here=$(cd "$(dirname "$0")/../.." && pwd)
 out="$here/local/serverlist_check"; mkdir -p "$out"
-rm -rf "$out/user" "$out/list" "$out/quietuser"
-mkdir -p "$out/user" "$out/list" "$out/quietuser"
+rm -rf "$out/user" "$out/list" "$out/quietuser" "$out/olduser"
+mkdir -p "$out/user" "$out/list" "$out/quietuser" "$out/olduser"
 port=30778
 # The list servers this starts, stopped however it ends
 trap 'kill ${mirror:-} ${r1:-} ${r2:-} 2>/dev/null' EXIT
@@ -55,17 +55,26 @@ printf 'accepted,address,description,created,last_attempt,name,icon,server\n"tru
 # with the fetch, which is before that word
 { echo "wait_log_any 30000 until asked to"; echo "wait_log_any 30000 the room hums"
 	echo "quit"; } > "$out/cmds_quiet.txt"
-BUILDAT_SERVERLIST_URL=http://localhost:$port \
-	timeout 60 bin/buildat -m launch_world -D "$out/quietuser" -w 640x360 \
-	-l 3 -L "$out/quiet.log" -c @"$out/cmds_quiet.txt" > /dev/null 2>&1
-quiet=$(grep -ac "serverli.*not fetching .* until asked to" "$out/quiet.log")
-asked=$(grep -ac "Asking the user about" "$out/quiet.log")
-echo "a client with no answer on file: $quiet held off, $asked dialogs"
-if [ "$quiet" -lt 1 ] || [ "$asked" -gt 0 ]; then
-	echo "FAIL: the serverlist asks a first-time user about the network" \
-			"before anyone asked it for a list"
-	exit 1
-fi
+# **Nor one whose yes is older than its week** (network's
+# ACCEPTANCE_VALID_S): the fetch would ask again, a dialog over the
+# launcher's first screen
+old=$((now - 8 * 24 * 3600))
+printf 'accepted,address,description,created,last_attempt,name,icon,server\n"true","http://localhost:%s","a check'"'"'s own server list","%s","%s","","",""\n' \
+	"$port" "$old" "$old" > "$out/olduser/network_addresses.csv"
+# quiet: no answer on file; old: an 8-day-old yes
+for u in quiet old; do
+	BUILDAT_SERVERLIST_URL=http://localhost:$port \
+		timeout 60 bin/buildat -m launch_world -D "$out/${u}user" -w 640x360 \
+		-l 3 -L "$out/$u.log" -c @"$out/cmds_quiet.txt" > /dev/null 2>&1
+	quiet=$(grep -ac "serverli.*not fetching .* until asked to" "$out/$u.log")
+	asked=$(grep -ac "Asking the user about" "$out/$u.log")
+	echo "${u}user at boot: $quiet held off, $asked dialogs"
+	if [ "$quiet" -lt 1 ] || [ "$asked" -gt 0 ]; then
+		echo "FAIL: the serverlist asks about the network (${u}user)" \
+				"before anyone asked it for a list"
+		exit 1
+	fi
+done
 pkill -f "http.server $port" 2>/dev/null || true
 (cd "$out/list" && exec python3 -m http.server $port > "$out/http.log" 2>&1) &
 mirror=$!
