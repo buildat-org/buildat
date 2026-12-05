@@ -1106,7 +1106,8 @@ struct Plan
 				return "A box's "+ss_(f)+" is a small number an output";
 		}
 		// [FP_EL_SIGNAL_NAMES] One name an output at most, each of up to 8
-		// characters and none of the notation's commas and parentheses
+		// characters and none of the notation's commas and parentheses, the
+		// legend's "*" (automatic) or spaces (a wire marker has none)
 		{
 			const ss_ &sig = e.strs.at("signals");
 			int32_t n = sig.empty() ? 0 : 1, len = 0;
@@ -1117,8 +1118,9 @@ struct Plan
 				}
 				// (a UTF-8 character's continuation bytes not counted)
 				len += (c & 0xc0) != 0x80;
-				if(c == '(' || c == ')' || len > 8)
-					return "A signal name is up to 8 characters, no parentheses";
+				if(c == '(' || c == ')' || c == '*' || c <= ' ' || len > 8)
+					return "A signal name is up to 8 characters, no parentheses, "
+							"\"*\" or spaces";
 			}
 			if(n > outputs)
 				return "A box has one signal name an output at most";
