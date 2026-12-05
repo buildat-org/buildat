@@ -1086,13 +1086,14 @@ function M.derive(ents, geom)
 	-- (auto false); the automatic ones skip every name kept on any output,
 	-- so that a group in flux never takes a kept one, and every one a kept
 	-- name is followed by digits (a kept A2 keeps A off: A's parallel
-	-- output 2 is S(A2) too), and every one whose stem (no digits at its
-	-- end) is a kept name (a kept A keeps A2 off); ignoring case
-	local used, kept = {}, {}
+	-- output 2 is S(A2) too); ignoring case. (A kept A does not keep the
+	-- automatic A2 off: past Z every letter has a stem, so with A..Z all
+	-- kept nothing would be left; a real clash is warned of below.)
+	local used = {}
 	for _, e in pairs(ents) do
 		for _, w in ipairs(e.type == "ebox" and M.signals(e) or {}) do
 			w = w:upper()
-			used[w], kept[w] = true, true
+			used[w] = true
 			while w:find("%d$") do
 				w = w:sub(1, -2)
 				used[w] = true
@@ -1106,7 +1107,7 @@ function M.derive(ents, geom)
 			n = n + 1
 			l = string.char(65 + (n - 1) % 26) ..
 					(n > 26 and tostring(math.floor((n - 1) / 26) + 1) or "")
-			l = not used[l] and not kept[l:match("^%a+")] and l or nil
+			l = not used[l] and l or nil
 		end
 		letters[g.key] = l
 		g.letter, g.auto = l, not g.signal
