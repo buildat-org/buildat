@@ -227,9 +227,10 @@ assert labels("default") == dict(conductors=0, cable=0, circuit=15, length=0, he
 assert sizes("default")[2:] == ("0.75", "true", "0.60", "true", "1"), sizes("default")
 # Everything on: 15 runs, 17 boxes (10 on walls, 4 switches), the legend:
 # a title, 7 symbols (board, junction, two outlets, 1-way and 2-way
-# switches, lamp), 2 colours, 2 lines, ticks, 2 notation rows, 4 groups,
-# 4 circuits
-assert labels("all") == dict(conductors=15, cable=15, circuit=15, length=15, height=10, name=17, inserts=4, legend=23), labels("all")
+# switches, lamp), 2 colours, 2 lines, ticks, 2 notation rows, 4 groups
+# and the line saying what an automatic signal name's "*" means
+# ([FP_EL_SIGNAL_NAMES]), 4 circuits
+assert labels("all") == dict(conductors=15, cable=15, circuit=15, length=15, height=10, name=17, inserts=4, legend=24), labels("all")
 # The notation by hand (electrical_check's derivation): A, B the living
 # room's lamps, C the desks, D the kitchen's lamps (groups by their loads' ids)
 nota = dict(re.findall(r"fp elec notation: ([^:\n]+): ([^\n]*)", log))
@@ -293,15 +294,16 @@ assert im and im.group(1).split(" plan: ")[0] == ex, (ex, im and im.group(1))
 assert all(p == ex for p in im.group(1).split(" plan: ")[1:]), (ex, im.group(1))
 # **The circuit filter**: runs drawn, faint boxes (17: 6 on circuit 1, 2
 # data), the labels of the shown only, the legend's circuits and groups
+# (and the "*" line where a shown group's name is automatic)
 def place(tag):
 	m = re.search(r"fp elec probe " + tag + r": filter (-?\d+), runs (\d+), faint (\d+), blocks (\d+), overlaps (\d+) (\d+), in view (\d+) (\d+), role texts (\d+)", log)
 	assert m, ("no place", tag)
 	return [int(v) for v in m.groups()]
 for tag, f, runs, faint, lab in [
-		("f_all", 0, 15, 0, dict(conductors=15, cable=15, circuit=15, length=15, height=10, name=17, inserts=4, legend=23)),
-		("f_power", -1, 14, 2, dict(conductors=14, cable=14, circuit=14, length=14, height=8, name=15, inserts=4, legend=21)),
+		("f_all", 0, 15, 0, dict(conductors=15, cable=15, circuit=15, length=15, height=10, name=17, inserts=4, legend=24)),
+		("f_power", -1, 14, 2, dict(conductors=14, cable=14, circuit=14, length=14, height=8, name=15, inserts=4, legend=22)),
 		("f_data", -2, 1, 15, dict(conductors=1, cable=1, circuit=1, length=1, height=2, name=2, inserts=0, legend=10)),
-		("f_c1", 1, 5, 11, dict(conductors=5, cable=5, circuit=5, length=5, height=3, name=6, inserts=2, legend=15))]:
+		("f_c1", 1, 5, 11, dict(conductors=5, cable=5, circuit=5, length=5, height=3, name=6, inserts=2, legend=16))]:
 	p = place(tag)
 	print("filter %s: %d runs, %d faint, labels %s" % (tag, p[1], p[2], labels(tag)))
 	assert p[:3] == [f, runs, faint], (tag, p)
