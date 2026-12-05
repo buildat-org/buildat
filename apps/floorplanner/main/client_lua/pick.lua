@@ -281,29 +281,45 @@ function M.ray_box(ox, oy, oz, dx, dy, dz, lo, hi)
 	return tmin
 end
 
--- Where the ray meets one of a door's or a window's leaves first, or nil
+-- Where the ray meets one of a door's or a window's leaves first, or nil;
+-- and which of its faces, its own z there (+ the wall's left when shut)
 function M.ray_leaves(it, o, d)
-	local best = nil
+	local best, bz = nil, 0
 	for _, lf in ipairs(it.leaves or {}) do
 		local ox, oy, oz = geom.unrot(o.x - lf.x, o.y, o.z - lf.z, 0, lf.yaw, 0)
 		local dx, dy, dz = geom.unrot(d.x, d.y, d.z, 0, lf.yaw, 0)
 		local t = M.ray_box(ox, oy, oz, dx, dy, dz, lf.lo, lf.hi)
 		if t and (not best or t < best) then
-			best = t
+			best, bz = t, oz + dz * t
 		end
 	end
-	return best
+	return best, bz
 end
 
 -- The ray against an instance: where it enters, and "leaf" when that is a
--- door's or a window's leaf, which is outside the box once it swings
+-- door's or a window's leaf, which is outside the box once it swings, or
+-- "trim" ([FP_DOOR_SIDES]) when it is beside the hole, with the side hit
+-- (+ the wall's left)
 local function ray_instance(it, o, d, id)
-	local leaf_t = it.hosted and M.ray_leaves(it, o, d)
+	local leaf_t, leaf_z = false, 0
+	if it.hosted then
+		leaf_t, leaf_z = M.ray_leaves(it, o, d)
+	end
 	local t = M.ray_instance_box(it, o, d, id)
 	-- A shut leaf is inside the frame's box, a little behind where the
 	-- ray enters it: a leaf hit within a wall's depth of that is the leaf
 	if leaf_t and (not t or leaf_t <= t + 0.4) then
-		return leaf_t, "leaf"
+		return leaf_t, "leaf", leaf_z
+	end
+	-- simplified: a trim's sides are picked, not its top (outside the box,
+	-- which is the hole's height)
+	local def = t and it.hosted and E.doc.ents[it.def].ints
+	if def and def.kind ~= KIND.opening and def.trim_depth > 0 then
+		local lx, _, lz = geom.unrot(o.x + d.x * t - W(it.x), 0,
+				o.z + d.z * t - W(it.z), 0, it.yaw, 0)
+		if math.abs(lx) * 1000 > def.w / 2 then
+			return t, "trim", lz
+		end
 	end
 	return t
 end
@@ -410,11 +426,17 @@ local function pick_surface(whole, accept)
 	-- What hangs from the ceiling is drawn from above too, so it is
 	-- picked from above too
 	for id, it in pairs(E.inst_data) do
-		local t, part = ray_instance(it, o, d, not whole and id or nil)
+		local t, part, z = ray_instance(it, o, d, not whole and id or nil)
 		if t and t < best_t and ok("instance", id) then
-			-- A leaf is the door's leaf part, which a click selects
-			best, best_t = {kind = "instance", id = id,
-					side = part == "leaf" and "mat_leaf" or nil}, t
+			-- A leaf is the door's leaf part, which a click selects; a door's
+			-- leaf's and a trim's back ([FP_DOOR_SIDES]) is the face away from
+			-- the swing (a window's sashes are its frame, one part)
+			local e = E.doc.ents[id].ints
+			local back = part and z * (math.floor(e.flip / 2) % 2 == 1 and -1 or 1) < 0
+			local door = part and E.doc.ents[e.def].ints.kind == KIND.door
+			best, best_t = {kind = "instance", id = id, side = part == "trim" and
+					(back and "mat_trim_back" or "mat_trim") or part == "leaf" and
+					(back and door and "mat_leaf_back" or "mat_leaf") or nil}, t
 		end
 	end
 	for id, ol in pairs(E.outlines) do

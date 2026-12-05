@@ -53,8 +53,17 @@ local JUSTIFY_CHOICES = {{"centered", 0}, {"left", 1}, {"right", 2},
 -- (5 was the Switch, retired: switch boxes, [FP_LIGHTS_ELEC])
 local KIND = {box = 0, voxel = 1, opening = 2, door = 3, window = 4,
 	stairs = 6, profile = 7, curtain = 8}
--- A door's or a window's parts, by the field each keeps its material in
-local DOOR_PARTS = {mat = true, mat_leaf = true, mat_glass = true}
+-- A door's or a window's parts, by the field each keeps its material in,
+-- and the part whose entry one with none of its own shows ([FP_DOOR_SIDES])
+local DOOR_PARTS = {mat = "mat", mat_leaf = "mat", mat_glass = "mat",
+	mat_leaf_back = "mat_leaf", mat_trim = "mat", mat_trim_back = "mat"}
+-- The palette entry a door's or a window's part shows (definition ints)
+local function part_mat(def, part)
+	while (def[part] or 0) == 0 and part ~= "mat" do
+		part = DOOR_PARTS[part] or "mat"
+	end
+	return def[part]
+end
 local KIND_NAMES = {[0] = "Box", [2] = "Opening", [3] = "Door",
 	[4] = "Window", [6] = "Stairs", [7] = "Profile", [8] = "Curtain"}
 -- A new opening, door and window
@@ -3490,7 +3499,8 @@ local function build_props()
 		return panel.label(props, t, magic.Color(1.0, 0.75, 0.3))
 	end
 	local PART_NAMES = {mat = "the frame", mat_leaf = "the leaf",
-			mat_glass = "the glass"}
+			mat_glass = "the glass", mat_leaf_back = "the leaf's other side",
+			mat_trim = "the trim", mat_trim_back = "the trim's other side"}
 	local count = sel_count()
 	-- A box's or a run's, or an electrical tool's ([FP_ELECTRICAL])
 	if S.tool ~= "node" and count <= 1 and
@@ -3643,15 +3653,22 @@ local function build_props()
 			local part = DOOR_PARTS[S.sel_face[sel.id]] and S.sel_face[sel.id] or
 					"mat"
 			local slots = {{"Frame", "mat"}, {"Leaf", "mat_leaf"}}
+			-- [FP_DOOR_SIDES] Front and back: the faces the leaf swings to
+			-- and from
+			if p.kind == KIND.door then
+				slots[#slots + 1] = {"Leaf, other side", "mat_leaf_back"}
+			end
+			slots[#slots + 1] = {"Trim", "mat_trim"}
+			slots[#slots + 1] = {"Trim, other side", "mat_trim_back"}
 			if p.kind == KIND.window or p.glazed == 1 then
-				slots[3] = {"Glass", "mat_glass"}
+				slots[#slots + 1] = {"Glass", "mat_glass"}
 			end
 			-- Which part's palette entry shows: not an edit
 			panel.keep(function() return panel.dropdown(props, "Part", slots,
 					part, function(v)
 				S.sel_face[sel.id] = v
 				editing_selection()
-				local m = p[v] ~= 0 and p[v] or p.mat
+				local m = part_mat(p, v)
 				if doc.ents[m] then
 					S.material = m
 				end
@@ -3863,7 +3880,7 @@ local function build_props()
 		local l = geom.len(bx - ax, bz - az)
 		local face = S.sel_face[sel.id]
 		heading("Wall " .. sel.id .. (face and ", the " .. (face == "core" and
-				"top" or face .. " face") or ""))
+				"top and ends" or face .. " face") or ""))
 		panel.field(props, "Length mm", math.floor(l + 0.5), function(t)
 			local v = num(t)
 			if v and v > 0 and l > 0 then
@@ -3888,11 +3905,21 @@ local function build_props()
 				function()
 			set(sel.id, {ints = {cavity = 1 - w.cavity}})
 		end)
-		local face_mat = face == "left" and w.mat_left or face == "right" and
-				w.mat_right or face == "core" and w.mat_core or nil
-		panel.label(props, face and ("Selected by its " .. (face == "core" and
-				"top" or face .. " face") .. ", #" .. tostring(face_mat)) or
-				"Click the wall on a face to pick it")
+		-- [FP_DOOR_SIDES] The face a palette double click goes on, as a
+		-- door's part: picked here or by a click on it
+		panel.label(props, "Part to paint (double click in the palette):")
+		panel.keep(function() return panel.dropdown(props, "Part",
+				{{"Left face", "left"}, {"Right face", "right"},
+				{"Top and ends", "core"}}, face, function(v)
+			S.sel_face[sel.id] = v
+			editing_selection()
+			local m = v == "left" and w.mat_left or v == "right" and w.mat_right or
+					(w.mat_core ~= 0 and w.mat_core or w.mat_left)
+			if doc.ents[m] then
+				S.material = m
+			end
+			refresh_panels()
+		end) end)
 		if face then
 			panel.button(props, "The palette entry on that face (double click)",
 					function() apply_material() end)
@@ -5050,8 +5077,8 @@ do
 			return t.side == "ceiling" and e.ints.mat_ceiling or e.ints.mat_floor
 		elseif t.kind == "instance" then
 			local def = doc.ents[e.ints.def].ints
-			local m = DOOR_PARTS[t.side] and def[t.side] or 0
-			return def.kind ~= KIND.voxel and (m ~= 0 and m or def.mat) or nil
+			return def.kind ~= KIND.voxel and part_mat(def,
+					DOOR_PARTS[t.side] and t.side or "mat") or nil
 		end
 		return nil
 	end
@@ -7528,7 +7555,7 @@ do
 							(edit and "; drag: move the selection" or "")
 				else
 					g.left = "select " .. name .. (t.kind == "wall" and t.side and
-							(" by its " .. (t.side == "core" and "top" or
+							(" by its " .. (t.side == "core" and "top and ends" or
 							t.side .. " face")) or t.kind == "room" and t.side and
 							(" by its " .. t.side) or "") .. "; drag: select by a box"
 				end
@@ -8764,6 +8791,77 @@ function M.start(d)
 			end
 		end
 		log:info("fp_curtain: end")
+	end)
+	-- [FP_DOOR_SIDES] For a check: "event fp_door make", entries Grey, Red,
+	-- Blue, Green and Yellow, a 100 mm wall from 0,0 to 4000,0 with a door
+	-- (900 x 2100) at 1000 and a window (1000 x 1000, sill 900) at 3000,
+	-- both Grey and made as an old plan's (no leaf, sides or trims of their
+	-- own); "event fp_door dump", their materials by name, the wall's, the
+	-- entries, the selection's part and the ceiling's height; "event
+	-- fp_door unlit", the 3D view unlit
+	magic.SubscribeToEvent("command_seq:fp_door", function(_, d)
+		local what = d:GetString("Param")
+		local function name(id)
+			local p = doc.ents[id or 0]
+			return p and p.strs.name or "-"
+		end
+		if what == "make" then
+			local ops, ent = {}, {}
+			for k, c in ipairs({{"Grey", 0x808080}, {"Red", 0xc03030},
+					{"Blue", 0x3050d0}, {"Green", 0x30b040}, {"Yellow", 0xe0d030}}) do
+				ent[k] = doc.placeholder()
+				ops[k] = {op = "create", ent = {id = ent[k], type = "palette",
+						ints = {kind = 0, base = c[2]}, strs = {name = c[1]}}}
+			end
+			local a, b, w = doc.placeholder(), doc.placeholder(), doc.placeholder()
+			local dd, wd = doc.placeholder(), doc.placeholder()
+			for _, op in ipairs({
+				{id = a, type = "node", ints = {x = 0, z = 0}},
+				{id = b, type = "node", ints = {x = 4000, z = 0}},
+				{id = w, type = "wall", ints = {a = a, b = b, thickness = 100,
+						mat_left = ent[1], mat_right = ent[1]}},
+				{id = dd, type = "definition", ints = {kind = KIND.door, w = 900,
+						h = 2100, mat = ent[1]}},
+				{id = doc.placeholder(), type = "instance", ints = {def = dd,
+						host = w, along = 1000}},
+				{id = wd, type = "definition", ints = {kind = KIND.window, w = 1000,
+						h = 1000, mat = ent[1]}},
+				{id = doc.placeholder(), type = "instance", ints = {def = wd,
+						host = w, along = 3000, sill = 900}},
+			}) do
+				ops[#ops + 1] = {op = "create", ent = op}
+			end
+			send(ops, function(err)
+				set_tool("select")
+				log:info("fp_door: made " .. err)
+			end)
+		elseif what == "unlit" then
+			S.lighting = "unlit"
+			set_view(S.view)
+			log:info("fp_door: unlit")
+		elseif what == "dump" then
+			local out = {}
+			for _, e in ipairs(of_type("instance")) do
+				local p = doc.ents[e.ints.def].ints
+				if p.kind == KIND.door or p.kind == KIND.window then
+					out[#out + 1] = string.format("%s %d mat %s leaf %s leaf_back %s "
+							.. "trim %s trim_back %s", p.kind == KIND.door and "door" or
+							"window", e.id, name(p.mat), name(p.mat_leaf),
+							name(p.mat_leaf_back), name(p.mat_trim), name(p.mat_trim_back))
+				end
+			end
+			for _, e in ipairs(of_type("wall")) do
+				out[#out + 1] = string.format("wall %d left %s right %s core %s", e.id,
+						name(e.ints.mat_left), name(e.ints.mat_right), name(e.ints.mat_core))
+			end
+			for _, p in ipairs(of_type("palette")) do
+				out[#out + 1] = string.format("entry %d %s", p.id, p.strs.name)
+			end
+			local id = S.primary
+			out[#out + 1] = string.format("sel %s part %s; ceiling %d", tostring(id),
+					tostring(id and S.sel[id] and S.sel_face[id]), settings().ceiling)
+			log:info("fp_door: " .. table.concat(out, "; "))
+		end
 	end)
 	magic.SubscribeToEvent("command_seq:fp_where", function()
 		local e = doc.ents[probe_id() or 0]
