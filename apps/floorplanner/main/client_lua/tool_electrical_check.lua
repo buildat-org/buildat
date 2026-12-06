@@ -678,6 +678,23 @@ local function sig_command(cmd, arg)
 					"name"] = v}
 		end
 		send({{op = "set", ent = ent}}, done(cmd .. " " .. arg))
+	elseif cmd == "labelwarn" then
+		-- [FP_BOX_LABEL] Each label warning, shown or hidden (Not now);
+		-- "labelwarn <tag> hide" hides them first, as Not now does
+		local der = E.elec_derived()
+		local list = {}
+		for _, wn in ipairs(der.warnings) do
+			list[#list + 1] = wn.kind == "box_label" and wn or nil
+		end
+		if arg:find(" hide$") then
+			E.elec_hide(list)
+		end
+		E.elec_shown_warnings()
+		for _, wn in ipairs(list) do
+			log:info("fp elec labelwarn " .. arg:match("^%S+") .. ": " ..
+					(E.elec_hidden(wn) and "hidden " or "shown ") .. wn.text)
+		end
+		log:info("fp elec labelwarn " .. arg:match("^%S+") .. ": " .. #list)
 	elseif cmd == "sigdump" then
 		-- Every group's letter, every run's label, every controller's
 		-- signals, the signal warnings; the legend's lines as drawn, in order

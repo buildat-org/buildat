@@ -541,7 +541,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"place", 0, 2, 0},
 		{"unchecked", 0, 1, 0},
 	}, {
-		{"name", ""},              // a board's, an equipment box's
+		{"name", ""},              // a board's, an equipment box's name
 		// [FP_BOX_LABEL] What is written in it (K1), the electrical view's
 		// "<circuits>-<label>"
 		{"label", ""},

@@ -1297,7 +1297,8 @@ function M.derive(ents, geom)
 	-- The boxes and switches the warnings are about: a box with no run, a
 	-- gang with no load, a switch off its loads' circuit (on another one's
 	-- or on none), a junction box of power and data both (kept apart)
-	-- [FP_BOX_LABEL] and a label two boxes of a circuit have
+	-- [FP_BOX_LABEL] and a label two boxes of a circuit have (checked
+	-- boxes on checked runs only)
 	local ran, labelled = {}, {}
 	for id in pairs(out.runs) do
 		local r = ents[id].ints
@@ -1307,7 +1308,7 @@ function M.derive(ents, geom)
 			ran[x] = ran[x] or {}
 			ran[x][k] = ran[x][k] or r.unchecked ~= 1
 			local l = ents[x].strs.label or ""
-			if l ~= "" then
+			if l ~= "" and r.unchecked ~= 1 and ents[x].ints.unchecked ~= 1 then
 				local key = r.circuit .. " " .. l
 				labelled[key] = labelled[key] or {}
 				labelled[key][x] = true
@@ -1326,9 +1327,10 @@ function M.derive(ents, geom)
 				names[j] = M.box_name(ents, x)
 			end
 			local cid, l = key:match("^(%d+) (.*)$")
-			warn(out, "box_label", ids[2], "Label " .. l .. " on " .. #ids ..
+			-- (at the first box; hidden until the boxes clashing change too)
+			warn(out, "box_label", ids[1], "Label " .. l .. " on " .. #ids ..
 					" boxes of circuit " .. ents[tonumber(cid)].ints.number .. ": " ..
-					table.concat(names, ", "), tonumber(cid))
+					table.concat(names, ", "), cid .. ":" .. table.concat(ids, ","))
 		end
 	end
 	for id, e in pairs(ents) do

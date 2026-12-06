@@ -13,7 +13,12 @@
 # too: "1-K1 J1", "2-K Kitchen 1", "D1" (no generated name after a
 # label), the unlabelled boxes' names. A run's panel line and a box's
 # panel line (el.box_name, E.elec_name) with the labels; one warning, the
-# kitchen's K (Desk 1's on another circuit). The labels in the save.
+# kitchen's K (Desk 1's on another circuit). Unchecked boxes out of it:
+# SW K (circuit 2) unchecked and labelled K, the kitchen's warning as
+# before, not naming it; Desk 2 unchecked and labelled K beside Desk 1,
+# none. The kitchen's warning hidden (Not now), then SW K checked again:
+# a warning of three boxes, shown (its hide key the boxes' too). The
+# labels in the save.
 # Shots (KEEP_TMP=1 keeps them): both views and the panel.
 #   apps/floorplanner/box_label_check.sh
 set -u
@@ -86,6 +91,17 @@ frames 5
 event fp_elec texts both
 screenshot $t/both.png
 event fp_elec warnings lbl
+event fp_elec boxset SW K unchecked 1
+wait_log 5000 fp elec: boxset SW K unchecked 1 done
+event fp_elec boxset Desk 2 unchecked 1
+wait_log 5000 fp elec: boxset Desk 2 unchecked 1 done
+C
+	lab "SW K=K"; lab "Desk 2=K"
+	cat <<C
+event fp_elec labelwarn unchecked hide
+event fp_elec boxset SW K unchecked 0
+wait_log 5000 fp elec: boxset SW K unchecked 0 done
+event fp_elec labelwarn joined
 event fp_elec pickrun KJ|Kitchen 1
 frames 5
 event fp_elec shown run 2-J1 KJ - 2-K Kitchen 1
@@ -168,12 +184,18 @@ assert shown == {"2-J1 KJ - 2-K Kitchen 1": "1", "junction box '1-K1 J1'": "1"},
 # One warning of a label: the kitchen's K, not Desk 1's
 w = [l for l in lines("warnings", "lbl") if l.startswith("box_label")]
 assert w == ["box_label: Label K on 2 boxes of circuit 2: 2-K Kitchen 1, 2-K Kitchen 2"], w
+# Unchecked boxes neither named in a clash nor making one; hidden, and
+# shown again when a third box joins
+lw = lambda tag: lines("labelwarn", tag)
+k2 = "Label K on 2 boxes of circuit 2: 2-K Kitchen 1, 2-K Kitchen 2"
+assert lw("unchecked") == ["hidden " + k2, "1"], lw("unchecked")
+assert lw("joined") == ["shown Label K on 3 boxes of circuit 2: 2-K Kitchen 1, 2-K Kitchen 2, 2-K SW K", "1"], lw("joined")
 # Saved
 db = sqlite3.connect(sys.argv[2])
 blob = b"".join(v for _, v in db.execute("select key, value from store where store = 'main' and key like 'e/%'"))
 for l in ["K1", "J1", "B", "K", "D1"]:
 	assert b"\x05\x00\x00\x00\x00\x00\x00\x00label" + bytes([len(l)]) + b"\x00" * 7 + l.encode() in blob, l
-print("ok: an old plan as before; the labels typed and set, drawn alone and with names, in the lists, warned of twice on a circuit, saved")
+print("ok: an old plan as before; the labels typed and set, drawn alone and with names, in the lists, warned of twice on a circuit (unchecked boxes not), saved")
 PY
 echo "PASS: a box's label: an old plan unchanged, the view's two formats, the lists, the warning, the save"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/panel.png $t/label.png $t/both.png"; fi

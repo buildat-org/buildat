@@ -1583,9 +1583,10 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		heading(el.ROLE_NAMES[i.role] .. " " .. sel.id)
 		panel.label(props, E.elec_name(sel.id))
 		-- [FP_BOX_LABEL] Its label beside its name, on one line (a tall
-		-- switch box panel no taller); a phone's under it
+		-- switch box panel no taller); under it in the touch shell's pane
+		-- (it scrolls, and may be ~250 px wide) and on a narrow screen
 		local nl = props
-		if not panel.narrow() then
+		if not (M.sh.shell() or panel.narrow()) then
 			nl = props:CreateChild("UIElement")
 			nl:SetLayout(magic.LM_HORIZONTAL, 4, magic.IntRect(0, 0, 0, 0))
 		end
