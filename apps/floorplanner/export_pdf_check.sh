@@ -56,12 +56,17 @@
 # A wall box's label ending in its height, as the box table's, ceiling
 # boxes' none; a name too wide dropped first, then the height (Data 1's
 # and Data 2's made wider than any page for the last export). The tables
-# sorted, the boxes by page and cell, the runs by circuit; every other
-# list row (page 1's rooms too) on a light grey band under its texts, a
-# rule under the tables' column heads, repeated on a page a table goes
-# on to, the bands every other row across it; within a circuit the runs
-# by their From box's page and cell. A 5 x 5 grid of ceiling boxes 100 mm
-# apart in the hall: labels crowded past 8 mm, joined by lines.
+# sorted ([FP_PDF_TABLE_GROUPS]): the boxes under a subheading a room page
+# ("room 4 (3/4), p.12") in page order, by label within (set ones first,
+# numbers by value: G11..G13 labelled O30, O4, O100), the run table under
+# a subheading a circuit as the legend writes it, in number order, its
+# From cell and To cell the box table's page and cell; every other list
+# row (page 1's rooms too) on a light grey band under its texts, the
+# bands restarting under each subheading; a rule under the tables' column
+# heads, repeated on a page a table goes on to, then the group's
+# subheading "(continued)"; within a circuit the runs by their From box's
+# page and cell. A 5 x 5 grid of ceiling boxes 100 mm apart in the hall:
+# labels crowded past 8 mm, joined by lines.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -119,6 +124,11 @@ C
 	for b in "Hall outlet 1" "Hall outlet 2" "Hall outlet 3" "Hall outlet 4" "SW H"; do
 		echo "event fp_elec boxlabel $b=$b"
 		echo "wait_log 5000 fp elec: boxlabel $b=$b done"
+	done
+	# ([FP_PDF_TABLE_GROUPS] labels in natural order: O4, O30, O100)
+	for b in G11=O30 G12=O4 G13=O100; do
+		echo "event fp_elec boxlabel $b"
+		echo "wait_log 5000 fp elec: boxlabel $b done"
 	done
 	cat <<C
 event fp_elec ids
@@ -278,6 +288,28 @@ def text_ops(st):
 			float(m[8]), m[9]) for m in re.finditer(r"BT /F\d (-?[\d.]+) Tf (-?[\d.]+) "
 			r"(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) Tm (-?[\d.]+) Tz "
 			r"\((.*?)\) Tj ET", st)]
+# [FP_PDF_TABLE_GROUPS] The tables' text (their pages' in order): each
+# table's groups [subheading, its rows' fields], a "(continued)" one apart
+def table_groups(tab):
+	out, cur = {}, None
+	for ln in tab.split("\n"):
+		f = re.split(r"\s{2,}", ln.strip())
+		if f[0] in ("Boxes, by page and label", "Runs, by circuit"):
+			cur = out.setdefault(f[0].split(",")[0], [])
+		elif cur is None or f[0] in ("", "Label", "From", "Boxes and runs") or \
+				f[0].startswith("pdf, "):
+			continue
+		elif len(f) == 1:
+			cur.append([f[0], []])
+		else:
+			cur[-1][1].append(f)
+	return out
+# (a box's page and cell from its group, "p.7 G4", by its label; "-" on
+# no page)
+def box_places(groups):
+	pg = lambda g: re.search(r", (p\.\d+)(?: \(continued\))?$", g)
+	return {f[0]: "%s %s" % (pg(g)[1], f[-1]) if pg(g) else "-"
+			for g, rows in groups["Boxes"] for f in rows}
 # A plan point's grid cell on a room page (as export_pdf.lua's cell())
 def cell_of(r, px, pz):
 	x = (r["d"][0] + r["d"][2]) / 2 + (px - r["cx"]) / r["sc"]
@@ -501,7 +533,7 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	base = lambda s: re.sub(r" h\d+$", "", s)
 	for l in bl:
 		a = re.match(r"\*(\d+)( .*)?$", base(l[5]))
-		assert a and (not a[2] or a[2] == " " + byid[a[1]]) or re.match(r"[\d,]+-\w+$|([\d,]+-)?(Hall outlet [1-4]|SW H)$", base(l[5])), l
+		assert a and (not a[2] or a[2] == " " + byid[a[1]]) or re.match(r"[\d,]+-\w+$|([\d,]+-)?(Hall outlet [1-4]|SW H|O\d+)$", base(l[5])), l
 	assert any(re.match(r"\*\d+ \w", l[5]) for l in bl), bl
 	for i, a in enumerate(bl):
 		for b in bl[i + 1:]:
@@ -576,9 +608,11 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		assert n == (1 if r is kitchen else 0), (r["no"], n)
 	# The tables' pages: KJ's row, the board-KJ run's row
 	tab = "".join(text(path, int(no)) for no in re.findall(r"fp pdf: page (\d+) / \d+ table", run))
-	box = re.search(r"\n\s*2-J1\s+KJ\s+ceiling\s+(\d+)\s+(\w+)", tab)
-	assert box and int(box[1]) == k["no"] and box[2] == marker.split()[1], tab
-	run_row = re.search(r"\n\s*[\d,]+-B\s+2-J1\s+(.+?)\s+([\d.]+) m\n", tab)
+	groups = table_groups(tab)
+	place = box_places(groups)
+	box = re.search(r"\n\s*2-J1\s+KJ\s+ceiling\s+(\w+)\n", tab)
+	assert box and place["2-J1"] == " ".join(marker.split()[:2]), (marker, tab)
+	run_row = re.search(r"\n\s*[\d,]+-B\s+p\.\d+ \w+\s+2-J1\s+p\.\d+ \w+\s+(.+?)\s+([\d.]+) m\n", tab)
 	assert run_row, tab
 	print("  box row %r, run row %r" % (box[0].strip(), run_row[0].strip()))
 	# [FP_PDF_SIGNALS] A wall box's label ends in its height, the box
@@ -598,51 +632,94 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		kinds.setdefault(kind, []).append(l[5])
 	print("  box labels' heights: %s" % kinds)
 	assert kinds.get("full") and kinds.get("ceiling"), kinds
-	# [FP_PDF_SIGNALS] The tables sorted, their titles saying so: the boxes
-	# by page, then cell (row, then column), those on no page last; the
-	# runs by circuit (none last)
-	assert "Boxes, by page and cell" in tab and "Runs, by circuit" in tab, tab
-	bt, rt = tab.split("Runs, by circuit")[0], tab.split("Runs, by circuit")[1]
-	bk = [(int(m[1]), int(m[3]), m[2]) for m in re.finditer(r"\s(\d+)\s+([A-Z]+)(\d+)[ \t]*\n", bt)]
-	assert len(bk) > 20 and bk == sorted(bk), bk
-	rk = [99999 if m[1] == "-" else int(m[1]) for m in
-			re.finditer(r"\S\s{2,}(\d+|-)\s{2,}\S[^\n]*?\s[\d.]+ m[ \t]*\n", rt)]
-	assert len(rk) > 20 and rk == sorted(rk), rk
-	# (within a circuit by the From box's page and cell: the box table's)
-	at = {}
-	for ln in bt.split("\n"):
-		f = re.split(r"\s{2,}", ln.strip())
-		m = len(f) >= 5 and re.fullmatch(r"([A-Z]+)(\d+)", f[-1])
-		if m and f[-2].isdigit():
-			at[f[0]] = (int(f[-2]), int(m[2]), m[1])
-	rs = []
-	for ln in rt.split("\n"):
-		f = re.split(r"\s{2,}", ln.strip())
-		if len(f) == 5 and f[4].endswith(" m"):
-			rs.append((99999 if f[2] == "-" else int(f[2]), at[f[0].split()[0] if
-					f[0].startswith("*") else f[0]]))
-	assert len(rs) == len(rk) and rs == sorted(rs), rs
+	# [FP_PDF_SIGNALS] [FP_PDF_TABLE_GROUPS] The tables sorted, their titles
+	# saying so, no Page nor Circuit column, the runs' From cell and To cell
+	assert "Boxes, by page and label" in tab and "Runs, by circuit" in tab, tab
+	heads = [re.split(r"\s{2,}", ln.strip()) for ln in tab.split("\n") if
+			re.match(r"\s*(Label|From)\s", ln)]
+	assert ["Label", "Name", "Height", "Switch inserts", "Cell"] in heads and \
+			["From", "From cell", "To", "To cell", "Cable or wires", "Length"] in heads and \
+			all(h in (heads[0], heads[-1]) for h in heads), heads
+	# (a "(continued)" group the one before it going on: merged)
+	merged = {}
+	for name, gs in groups.items():
+		merged[name] = []
+		for g, rows in gs:
+			if g.endswith(" (continued)"):
+				assert merged[name][-1][0] == g[:-len(" (continued)")], (g, merged[name][-1][0])
+				merged[name][-1][1] += rows
+			else:
+				merged[name].append([g, list(rows)])
+	cont = [g for gs in groups.values() for g, _ in gs if g.endswith(" (continued)")]
+	assert cont, groups
+	# The boxes: a subheading a room page, its title and number, in page
+	# order; in it by label, set ones first, numbers by value
+	bg = merged["Boxes"]
+	pnos = []
+	for g, rows in bg:
+		m = re.fullmatch(r"(.+), p\.(\d+)", g)
+		assert m and rooms[m[1]]["no"] == int(m[2]) and rows, (g, rows)
+		pnos.append(int(m[2]))
+	assert len(bg) > 5 and pnos == sorted(set(pnos)), [g for g, _ in bg]
+	nat = lambda l: (l.startswith("*"), re.sub(r"\d+", lambda n: n[0].zfill(10), l))
+	for g, rows in bg:
+		labs = [f[0] for f in rows]
+		assert labs == sorted(labs, key=nat), (g, labs)
+	g3 = [f[0] for g, rows in bg if g.startswith(hall[2]) for f in rows]
+	assert g3.index("O4") < g3.index("O30") < g3.index("O100"), g3
+	# The runs: a subheading a circuit as the legend writes it, in number
+	# order ("No circuit" last: none here, the server keeps every run on a
+	# circuit); From cell and To cell the box table's page and cell
+	rg = merged["Runs"]
+	nos = [int(re.match(r"(\d+): ", g)[1]) if g != "No circuit" else 99999 for g, _ in rg]
+	assert len(rg) > 5 and nos == sorted(nos), [g for g, _ in rg]
+	lg = re.sub(r"\s+", " ", idx + "".join(text(path, int(no)) for no in
+			re.findall(r"fp pdf: page (\d+) / \d+ legend", run)))
+	assert all(g in lg for g, _ in rg if g != "No circuit"), ([g for g, _ in rg], lg)
+	lab = lambda s: s.split()[0] if s.startswith("*") else s
+	key = lambda p: (int(p.split()[0][2:]), int(p.split()[1][1:]), p.split()[1][0]) if p != "-" \
+			else (99999,)
+	nrun = 0
+	for g, rows in rg:
+		for f in rows:
+			assert len(f) == 6 and f[1] == place[lab(f[0])] and f[3] == place[lab(f[2])], (g, f)
+		# (within a circuit by the From box's page and cell, then the To's)
+		ks = [(key(f[1]), key(f[3])) for f in rows]
+		assert ks == sorted(ks), (g, ks)
+		nrun += len(rows)
 	# (a table page past the first starting with its column heads or a
-	# title)
-	for no in re.findall(r"fp pdf: page (\d+) / \d+ table", run):
-		first = text(path, int(no)).strip().split("\n")[0].split()
-		assert first[0] in ("Boxes,", "Runs,", "Label", "From"), (no, first)
-	# Every other row of the lists (page 1's rooms, the tables) on a light
-	# grey band (0.92), each band round a row's texts, drawn before them,
-	# one row apart at least; a rule under each table's column heads
-	tnos = [1] + [int(no) for no in re.findall(r"fp pdf: page (\d+) / \d+ table", run)]
-	nb = 0
+	# title; after the heads a subheading, "(continued)" one the last
+	# group of the page before)
+	tnos = [int(no) for no in re.findall(r"fp pdf: page (\d+) / \d+ table", run)]
+	allsubs = [g for gs in groups.values() for g, _ in gs]
+	last = None
 	for no in tnos:
+		ls = [ln.strip() for ln in text(path, no).split("\n") if ln.strip()]
+		if last:
+			assert ls[0].split()[0] in ("Boxes,", "Runs,", "Label", "From"), (no, ls[0])
+			assert ls[0].split()[0] not in ("Label", "From") or ls[1] in allsubs and \
+					ls[1] in (last + " (continued)", re.sub(r" \(continued\)$", "", ls[1])), (no, ls[1], last)
+		last = re.sub(r" \(continued\)$", "", [ln for ln in ls if ln in allsubs][-1])
+		# (no page ending on a title, column heads or a subheading)
+		end = ls[ls.index("Boxes and runs") - 1]
+		assert end not in allsubs and end.split()[0] not in ("Boxes,", "Runs,", "Label", "From"), \
+				(no, end)
+	# Every other row of the lists (page 1's rooms, the tables' groups) on
+	# a light grey band (0.92), each band round a row's texts, drawn before
+	# them, one row apart at least; a rule under each table's column heads
+	nb, banded = 0, []
+	for no in [1] + tnos:
 		st = sts[no - 1]
 		bands = [(m.start(), [float(v) for v in re.findall(r"[\d.]+", m[1])]) for m in
 				re.finditer(r"0\.92 0\.92 0\.92 rg\n((?:[\d.]+ [\d.]+ [ml] ?)+)h f", st)]
-		ts = [(m.start(), float(m[1]), float(m[2])) for m in re.finditer(r"BT /F\d [\d.]+ Tf "
-				r"[-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ ([-\d.]+) ([-\d.]+) Tm", st)]
+		ts = [(m.start(), float(m[1]), float(m[2]), m[3]) for m in re.finditer(r"BT /F\d [\d.]+ Tf "
+				r"[-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ ([-\d.]+) ([-\d.]+) Tm [\d.]+ Tz \((.*?)\) Tj", st)]
 		ys = []
 		for pos, v in bands:
 			x0, y0, x1, y1 = min(v[0::2]), min(v[1::2]), max(v[0::2]), max(v[1::2])
-			mine = [p for p, x, y in ts if x0 < x < x1 and y0 < y < y1]
-			assert mine and min(mine) > pos, (no, v, mine, pos)
+			mine = [(p, s) for p, x, y, s in ts if x0 < x < x1 and y0 < y < y1]
+			assert mine and min(mine)[0] > pos, (no, v, mine, pos)
+			banded.append(re.sub(r"\\(.)", r"\1", min(mine)[1]))
 			ys.append((y0, y1 - y0))
 		ys.sort()
 		# (two band heights apart: a row's, page 1's shrunk with its rows)
@@ -651,10 +728,13 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		if no != 1:
 			rules = [s for s in segs(st) if abs(s[1] - s[3]) < 0.01 and abs(s[2] - s[0]) > 170]
 			assert rules, no
-	# (the bands every other row of each table across its pages, and of
-	# page 1's five rooms)
-	assert nb == len(bk) // 2 + len(rs) // 2 + 5 // 2, (nb, len(bk), len(rs))
-	print("  tables sorted: %d box rows, %d run rows; %d banded rows" % (len(bk), len(rk), nb))
+	# (the bands on each group's second, fourth.. row, across pages, and
+	# on page 1's second and fourth room)
+	want = ["room 2", "room 4"] + [f[0] for gs in merged.values() for _, rows in gs for f in rows[1::2]]
+	assert sorted(banded) == sorted(want), (sorted(banded), sorted(want))
+	nbox = sum(len(rows) for _, rows in bg)
+	print("  tables grouped: %d box rows in %d page groups, %d run rows in %d circuits, "
+			"continued %s; %d banded rows" % (nbox, len(bg), nrun, len(rg), cont, nb))
 	# [FP_PDF_ROOM_SPLIT] The hall's parts: Hall B (7000, 11500) on part 2,
 	# its page and cell there in part 1's marker of the run Hall A - Hall
 	# B (and in its box table row, its Label "*<id>"), Hall A's in part
@@ -669,8 +749,7 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	assert ("fp pdf: marker page %d: %s\n" % (h[1]["no"], ha)) in run, ha
 	assert not re.search(r"fp pdf: marker page %d: [^\n]*(\*%s|SW H)\n" % (h[2]["no"], ids["SW H"]),
 			run)
-	row = re.search(r"\n\s*\*%s\s+Hall B\s+ceiling\s+(\d+)\s+(\w+)" % ids["Hall B"], tab)
-	assert row and "p.%s %s *%s" % (row[1], row[2], ids["Hall B"]) == hb, (hb, tab)
+	assert "%s *%s" % (place["*" + ids["Hall B"]], ids["Hall B"]) == hb, (hb, place)
 	drawn = lambda no: [m[2] for m in marks if m[0] == no]
 	assert hb + " Hall B" in drawn(h[0]["no"]) and hb in drawn(living["no"]), (drawn(h[0]["no"]),
 			drawn(living["no"]))
@@ -724,8 +803,8 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	bad = [s for v in ops.values() for s in v if s not in ctl and
 			re.search(r"(^| )(PE|N|L\d|-)( |$)", s)]
 	assert not bad, bad
-	k_ins = re.search(r"\n\s*\S+\s+SW K\s+\d+\s+(.+?)\s{2,}\d+\s", tab)
-	w_ins = re.findall(r"\n\s*\S+\s+SW [WE]\s+\d+\s+(.+?)\s{2,}\d+\s", tab)
+	k_ins = re.search(r"\n\s*\S+\s+SW K\s+\d+\s+(.+?)\s{2,}[A-Z]+\d+\n", tab)
+	w_ins = re.findall(r"\n\s*\S+\s+SW [WE]\s+\d+\s+(.+?)\s{2,}[A-Z]+\d+\n", tab)
 	# (SW W's and SW E's gang 1 Living A's, gang 2 Living B's)
 	ab = (let["Living A"], let["Living B"])
 	assert k_ins and k_ins[1] == "1-way (%s)" % let["Kitchen 1 + Kitchen 2"] and \
@@ -739,18 +818,26 @@ living_no = int(re.search(r"fp pdf: page (\d+) / \d+ room room 1 \(1/2\)", runs[
 kitchen_no = int(re.search(r"fp pdf: page (\d+) / \d+ room room 2 ", runs[2])[1])
 tab = "".join(text(path, int(no)) for no in re.findall(r"fp pdf: page (\d+) / \d+ table", runs[2]))
 tx = text(path, living_no)
-assert not re.search(r"\n\s*2-J1\s+KJ", tab) and re.search(r"\n\s*[\d,]+-B\s+2-J1", tab), tab
+assert not re.search(r"\n\s*2-J1\s+KJ", tab) and re.search(r"\n\s*[\d,]+-B\s+p\.\d+ \w+\s+2-J1\s+-\s", tab), tab
 assert not re.search(r"p\.\d+ \w+ 2-J1", tx) and "fp pdf: marker page %d: 2-J1\n" % living_no in runs[2], tx
 # (on the kitchen's page its runs' markers alone: no box label)
 km = runs[2].count("fp pdf: marker page %d: 2-J1\n" % kitchen_no)
 assert streams(path)[kitchen_no - 1].count("(2-J1) Tj") == km, km
 # [FP_PDF_SIGNALS] (SW K two gangs now, the second controlling nothing)
-k_ins = re.search(r"\n\s*\S+\s+SW K\s+\d+\s+(.+?)\s{2,}\d+\s", tab)
+k_ins = re.search(r"\n\s*\S+\s+SW K\s+\d+\s+(.+?)\s{2,}[A-Z]+\d+\n", tab)
 assert k_ins and k_ins[1] == "2×1-way (%s, -)" % let["Kitchen 1 + Kitchen 2"], (k_ins, tab)
 print("  KJ hidden: %s pages, no box row, marker '2-J1'; SW K's inserts %r" % (n, k_ins[1]))
+# [FP_PDF_TABLE_GROUPS] (KJ on no page and in no box row: its runs'
+# cell "-", the rest the box table's; the rows a long name runs into its
+# cell left out)
+hg = table_groups(tab)
+hp = box_places(hg)
+hr = [f for _, rows in hg["Runs"] for f in rows if len(f) == 6]
+assert any(f[1] == "-" for f in hr) and all(f[k + 1] == ("-" if f[k] == "2-J1" else hp[lab(f[k])])
+		for f in hr for k in (0, 2)), hr
 # (Living A's and B's groups parallel now, SW W's outputs 1, SW E's 2:
 # the inserts by output as the runs' tokens, S(A1) on one)
-w_ins = re.findall(r"\n\s*\S+\s+SW ([WE])\s+\d+\s+(.+?)\s{2,}\d+\s", tab)
+w_ins = re.findall(r"\n\s*\S+\s+SW ([WE])\s+\d+\s+(.+?)\s{2,}[A-Z]+\d+\n", tab)
 want = [("E", "2×1-way (%s2, %s2)" % ab), ("W", "2×1-way (%s1, %s1)" % ab)]
 assert sorted(w_ins) == want, (w_ins, want)
 assert any(("S\\(%s1\\)" % ab[0]) in st for st in streams(path)), "no S(%s1)" % ab[0]
@@ -791,7 +878,7 @@ for no, o in lops:
 	assert o[0] * abs(a * d - b * c) ** 0.5 >= 1.995, (no, o)
 print("  legend: SW S's group line in %d lines, every word in the frame" % len(parts))
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart and far ones joined, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables sorted and banded"
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart and far ones joined, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
 	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png"
