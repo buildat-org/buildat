@@ -8909,18 +8909,32 @@ function M.start(d)
 		end
 	end
 	-- For a check: "event fp_room x0 z0 x1 z1" (mm), a room on those
-	-- corners in the current layout, no walls ([FP_FLOOR_AREA]'s check)
+	-- corners in the current layout, no walls ([FP_FLOOR_AREA]'s check);
+	-- more points "x z x z x z ...", a room on them (an L's)
 	magic.SubscribeToEvent("command_seq:fp_room", function(_, d)
-		local x0, z0, x1, z1 = d:GetString("Param"):match(
-				"^(%S+) (%S+) (%S+) (%S+)$")
-		x0, z0, x1, z1 = tonumber(x0), tonumber(z0), tonumber(x1), tonumber(z1)
-		if not z1 then
+		local v = {}
+		for w in d:GetString("Param"):gmatch("%S+") do
+			v[#v + 1] = tonumber(w) or 0 / 0
+		end
+		for _, n in ipairs(v) do
+			if n ~= n then
+				return
+			end
+		end
+		local pts = {}
+		if #v == 4 then
+			pts = {{x = v[1], z = v[2]}, {x = v[3], z = v[2]}, {x = v[3], z = v[4]},
+				{x = v[1], z = v[4]}}
+		elseif #v >= 6 and #v % 2 == 0 then
+			for k = 1, #v, 2 do
+				pts[#pts + 1] = {x = v[k], z = v[k + 1]}
+			end
+		else
 			return
 		end
 		local walls = S.room_walls
 		S.room_walls = false
-		add_room({{x = x0, z = z0}, {x = x1, z = z0}, {x = x1, z = z1},
-				{x = x0, z = z1}})
+		add_room(pts)
 		S.room_walls = walls
 		log:info("A room made by the drive")
 	end)

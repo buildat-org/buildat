@@ -297,6 +297,11 @@ local function elec_at(n)
 		-- cable and circuit (E.elec_collect has them as a PDF's), the legend
 		over.el_circuit, over.el_warn, over.el_labels = 0, 0, 2 + 4 + 128
 		over.el_text, over.el_sym, over.el_text_min = TEXT_MM * n, SYM_MM * n, MIN_MM * n
+		-- (a line's width as block() squeezes it at most: its labels placed
+		-- at the PDF's size)
+		over.el_least_w = function(s)
+			return P.width(P.winansi(s)) * MIN_MM * n
+		end
 		local L = E.elec_collect(over, PX_MM * n)
 		-- (each owner's first line's colour: a run's marker's)
 		L.colors = {}
@@ -358,7 +363,8 @@ end
 -- overlapping by OVERLAP, top row first, each a page "name (k/n)" round
 -- its window. A part's cut (its window less the overlap's half; none at
 -- the room's outer edges) holds its boxes, and its poly (the room in its
--- cut) is where its runs' markers go
+-- cut) is where its runs' markers go; a part with none of the room (an L's
+-- corner) no page, the rest numbered k/n
 local function room_parts(rm, x0, z0, x1, z1)
 	local pts = E.room_data[rm.id].pts
 	local pg = {kind = "room", room = rm.id, title = rm.name, poly = pts}
@@ -386,11 +392,15 @@ local function room_parts(rm, x0, z0, x1, z1)
 			local cut = {i == 0 and -math.huge or wx + ov / 2,
 				j == r - 1 and -math.huge or wz - ph + ov / 2,
 				i == c - 1 and math.huge or wx + pw - ov / 2, j == 0 and math.huge or wz - ov / 2}
-			local p = {kind = "room", room = rm.id, cut = cut, poly = clip(pts, cut),
-				title = rm.name .. " (" .. #parts + 1 .. "/" .. c * r .. ")"}
-			frame(p, best.land, n, wx + pw / 2, wz - ph / 2)
-			parts[#parts + 1] = p
+			local p = {kind = "room", room = rm.id, cut = cut, poly = clip(pts, cut)}
+			if #p.poly >= 3 and geom.area(p.poly) > 1 then
+				frame(p, best.land, n, wx + pw / 2, wz - ph / 2)
+				parts[#parts + 1] = p
+			end
 		end
+	end
+	for k, p in ipairs(parts) do
+		p.title = rm.name .. " (" .. k .. "/" .. #parts .. ")"
 	end
 	return parts
 end

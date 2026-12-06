@@ -2519,8 +2519,9 @@ end
 -- plan's x, aligned to its point as ha, va say; under parent, else the
 -- labels' node
 -- ([FP_PDF_EXPORT] E.elec_collect's: the texts and lines kept, by the box,
--- run, "legend" or "warn" they were drawn for, owner)
-local text_sink, seg_owners, owner
+-- run, "legend" or "warn" they were drawn for, owner; least_w, a line's
+-- width in the PDF at its narrowest, the plan's mm)
+local text_sink, seg_owners, owner, least_w
 local function text3d(x, y, z, text, mm, col, yaw, ha, va, parent)
 	if text_sink and not parent then
 		return text_sink(x, z, text, mm, col, yaw, ha, va)
@@ -2564,15 +2565,17 @@ end
 -- the point its text is aligned to
 -- simplified: the size estimated, not read from the Text3D: half an em a
 -- character (the sans font's are about 0.45) and 1.5 em a line, as
--- measured on a shot
+-- measured on a shot ([FP_PDF_ROOM_SPLIT] a PDF's line as wide as the
+-- PDF squeezes it at most, least_w)
 local HX = {[magic.HA_LEFT] = 1, [magic.HA_CENTER] = 0, [magic.HA_RIGHT] = -1}
 local VZ = {[magic.VA_BOTTOM] = 1, [magic.VA_CENTER] = 0, [magic.VA_TOP] = -1}
 local function block(x, z, ux, uz, text, mm, ha, va)
-	local n, l = 0, 0
+	local n, l, w = 0, 0, 0
 	for line in (text .. "\n"):gmatch("([^\n]*)\n") do
 		n, l = math.max(n, #line:gsub("[\128-\191]", "")), l + 1
+		w = least_w and math.max(w, least_w(line)) or 0
 	end
-	local hw, hh = n * 0.25 * mm, (l * 1.5 - 0.3) * mm / 2
+	local hw, hh = math.max(n * 0.25 * mm, w / 2), (l * 1.5 - 0.3) * mm / 2
 	local a, b = HX[ha] * hw, VZ[va] * hh
 	return {cx = x + ux * a - uz * b, cz = z + uz * a + ux * b, ux = ux, uz = uz,
 		hw = hw, hh = hh}
@@ -3062,15 +3065,20 @@ local function build_lines(y)
 			-- A label as wide as the curve between its boxes' symbols at
 			-- most (a character half its em), the text smaller to fit
 			-- simplified: shrunk, to half the text at least ([FP_PDF_ROOM_SPLIT]
-			-- a PDF's to el_text_min, 2 mm on paper; short: not fitting so)
+			-- a PDF's to el_text_min, 2 mm on paper; short: not fitting so,
+			-- nor at the width the PDF squeezes it to at most, least_w)
 			local least, short = st.el_text_min or 0.5 * tm, false
 			local function fit(lines)
-				local n = 0
+				local n, w = 0, 0
 				for _, l in ipairs(lines) do
 					n = math.max(n, #l)
+					w = least_w and math.max(w, least_w(l)) or 0
+				end
+				if n == 0 then
+					return tm
 				end
 				local f = (long - 3 * s) / (0.5 * n)
-				short = short or f < least
+				short = short or f < least or w > long - 3 * s
 				return math.max(least, math.min(tm, f))
 			end
 			local num, over = {}, {}
@@ -3161,7 +3169,7 @@ local function build_lines(y)
 			else
 				local over_t, fo = #over > 0 and table.concat(over, "\n"), fit(over)
 				local fc = cond and fit({cond})
-				short = short and st.el_text_min
+				short = short and st.el_text_min and (over_t or cond)
 				-- A block g off the curve at p (on the text's up side if g > 0)
 				local function at(px, pz, lx, lz, text, size, g)
 					local va = g > 0 and magic.VA_BOTTOM or magic.VA_TOP
@@ -3204,21 +3212,33 @@ local function build_lines(y)
 				end
 				if short then
 					-- A PDF's label too long for its run at the least text: level,
-					-- in one block at the text's size beside the run's middle, on
-					-- its free side
-					mx, mz, ux, uz = middle(pts)
+					-- in one block at the text's size beside the run, the first
+					-- free of its middle's sides and then further along; else the
+					-- first off the walls; else beside the middle
 					local text = over_t and cond and over_t .. "\n" .. cond or over_t or cond
-					local c
-					for _, k in ipairs({1, -1}) do
-						local vx, vz = -uz * k, ux * k
-						local g = 0.8 * s + 0.15 * tm
-						local ha, va = align(vx, vz)
-						local x, z = mx + vx * g, mz + vz * g
-						local r = block(x, z, 1, 0, text, tm, ha, va)
-						if not c or avoid and not c.ok and free(r, nil, id) then
-							c = {x, z, ha, va, r, ok = free(r, nil, id)}
+					local c, wall, first
+					for _, f in ipairs(avoid and {0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8} or {0.5}) do
+						local px, pz, dx, dz = middle(pts, f)
+						for _, k in ipairs({1, -1}) do
+							local vx, vz = -dz * k, dx * k
+							local g = 0.8 * s + 0.15 * tm
+							local ha, va = align(vx, vz)
+							local x, z = px + vx * g, pz + vz * g
+							local r = block(x, z, 1, 0, text, tm, ha, va)
+							local k2 = {x, z, ha, va, r, px, pz, dx, dz}
+							first = first or k2
+							if avoid and free(r, nil, id) then
+								c = k2
+								break
+							end
+							wall = wall or avoid and off_walls(r) and k2
+						end
+						if c then
+							break
 						end
 					end
+					c = c or wall or first
+					mx, mz, ux, uz = c[6], c[7], c[8], c[9]
 					blocks[#blocks + 1], bl[1] = c[5], c[5]
 					text3d(c[1], y, c[2], text, tm, col, 0, c[3], c[4])
 				else
@@ -3909,7 +3929,7 @@ function E.elec_collect(over, mm_px)
 	text_sink = function(x, z, text, mm, col, yaw, ha, va)
 		texts[#texts + 1] = {x, z, text, mm, col, yaw or 0, ha, va, owner}
 	end
-	seg_owners = {}
+	seg_owners, least_w = {}, over.el_least_w
 	local boxes, drawn
 	-- (the screen's state back whatever happens)
 	local ok2, why = pcall(function()
@@ -3938,7 +3958,7 @@ function E.elec_collect(over, mm_px)
 			end
 		end
 	end)
-	text_sink, seg_owners, owner = nil, nil, nil
+	text_sink, seg_owners, owner, least_w = nil, nil, nil, nil
 	E.settings_over, E.capture_size, S.span = was[1], was[2], was[3]
 	here_key, lines_key = nil, nil
 	if not ok2 then

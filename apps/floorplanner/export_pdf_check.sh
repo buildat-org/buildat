@@ -31,12 +31,14 @@
 # living room in two parts and the hall in a 2 x 2 grid, titled "room 4
 # (1/4)".., on pages in a row, page 1's list "9-12"; Hall B's page and
 # cell on part 2 in part 1's marker and its box table row, part 2's
-# marker to Hall A, no marker between HJ and SW H (one part); that short
+# marker to Hall A, no marker between HJ and SW H (one part); an L room
+# east of it (room 5) in three parts, its grid's fourth none of it; that short
 # run's labels level beside it; the legend (46 spare circuits) on page 1
 # and a page of its own. No text under 2 mm on any page (its em, and its
 # width squeezed: defined at the test). The boxes' labels: none over
-# another, some moved off a text or a symbol, the one far from its box
-# (crowded outlets on the hall's wall) with a line to it.
+# another, some moved off a text or a symbol (and then off every line
+# and word), the one far from its box (crowded outlets on the hall's
+# wall) with a line to it.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -55,10 +57,13 @@ sync 5000
 C
 	for w in "0 0 9000 0" "0 0 0 7000" "6000 0 6000 7000" "9000 0 9000 4000" \
 			"0 7000 6000 7000" "0 4000 9000 4000" "6000 7000 9000 7000" "0 7000 0 13000" \
-			"9000 7000 9000 13000" "0 13000 9000 13000"; do
+			"9000 7000 9000 13000" "0 13000 9000 13000" "9000 7000 18000 7000" \
+			"18000 7000 18000 9500" "13000 9500 18000 9500" "13000 9500 13000 13000" \
+			"9000 13000 13000 13000"; do
 		echo "event fp_wall $w"; echo "sync 5000"
 	done
-	for r in "0 0 6000 4000" "6000 0 9000 4000" "0 4000 6000 7000" "0 7000 9000 13000"; do
+	for r in "0 0 6000 4000" "6000 0 9000 4000" "0 4000 6000 7000" "0 7000 9000 13000" \
+			"9000 7000 18000 7000 18000 9500 13000 9500 13000 13000 9000 13000"; do
 		echo "event fp_room $r"; echo "sync 5000"
 	done
 	cat <<C
@@ -251,15 +256,19 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	# (3 x 4 m) at 1:20, the rest 1:25; the 9 x 6 m hall (room 4) in a 2 x
 	# 2 grid of parts, the 6 x 4 m living room (room 1) in two side by side
 	# (4.6 m is 184 mm at 1:25, a landscape page's drawing 176 mm high),
-	# the parts' pages in a row; page 1's list the rooms' pages and ranges
+	# the parts' pages in a row; page 1's list the rooms' pages and ranges.
+	# Room 5, an L east of the hall as big, with no boxes (so in the plan's
+	# alone): its grid's north east part (x from 13500, z from 10000) has
+	# none of it and no page, the other three theirs, numbered of three
 	hall = ["room 4 (%d/4)" % k for k in range(1, 5)]
-	want = ["room 1 (1/2)", "room 1 (2/2)", "room 2", "room 3"] + hall
+	want = ["room 1 (1/2)", "room 1 (2/2)", "room 2", "room 3"] + hall + \
+			([] if elec else ["room 5 (%d/3)" % k for k in range(1, 4)])
 	assert sorted(rooms, key=lambda r: rooms[r]["no"]) == want, sorted(rooms)
 	nos = [rooms[r]["no"] for r in want]
 	assert nos == list(range(nos[0], nos[0] + len(want))), nos
 	assert all(r["sc"] == (20 if r["name"] == "room 2" else 25) for r in rooms.values()), rooms
 	idx = text(path, 1)
-	for base in ("room 1", "room 2", "room 3", "room 4"):
+	for base in ("room 1", "room 2", "room 3", "room 4") + (() if elec else ("room 5",)):
 		ns = [r["no"] for r in rooms.values() if r["base"] == base]
 		pg = str(min(ns)) if len(ns) == 1 else "%d-%d" % (min(ns), max(ns))
 		assert re.search(re.escape(base) + r"\s+[\d.]+ m2\s+%s\b" % pg, idx), (base, pg, idx)
@@ -323,7 +332,8 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			re.finditer(r"fp pdf: marker box page (\d+): (-?[\d.]+) (-?[\d.]+) "
 			r"(-?[\d.]+) (-?[\d.]+) ([^\n]*)", run)]
 	rect_of = {"room 1": (0, 0, 6000, 4000), "room 2": (6000, 0, 9000, 4000),
-			"room 3": (0, 4000, 6000, 7000), "room 4": (0, 7000, 9000, 13000)}
+			"room 3": (0, 4000, 6000, 7000), "room 4": (0, 7000, 9000, 13000),
+			"room 5": (9000, 7000, 18000, 13000)}
 	def paper(pg, x, z):
 		return ((pg["d"][0] + pg["d"][2]) / 2 + (x - pg["cx"]) / pg["sc"],
 				(pg["d"][1] + pg["d"][3]) / 2 + (z - pg["cz"]) / pg["sc"])
@@ -332,7 +342,7 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		assert "m2) Tj" not in st, r["no"]
 		ss = segs(st)
 		mine = [l for l in labels if l[0] == r["no"]]
-		assert len(mine) == 4 and mine[0][1] == r["base"] and not mine[0][3], mine
+		assert len(mine) == 5 and mine[0][1] == r["base"] and not mine[0][3], mine
 		for no, nm, b, cen in mine:
 			if not cen:
 				q = rect_of[nm]
