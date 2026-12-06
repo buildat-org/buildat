@@ -1411,6 +1411,12 @@ local COLOURS = {PE = "yellow-green", N = "blue", L1 = "brown", L2 = "black",
 local KINDS = {"Board", "Box", "Outlet", "Switch", "Control", "Equipment",
 	"Cable", "ML wire", "Conduit"}
 
+-- An outlet box's insert, its kind and count: "Schuko x2" (and the PDF's
+-- box table's)
+function M.outlet_text(i)
+	return (i.outlet == 1 and "RJ45" or "Schuko") .. " x" .. i.count
+end
+
 function M.listing(ents, geom, der)
 	der = der or M.derive(ents, geom)
 	local st = settings(ents)
@@ -1455,8 +1461,7 @@ function M.listing(ents, geom, der)
 			add("Box", M.ROLE_NAMES[i.role] .. (i.surface == 1 and ", surface" or
 					", flush"), 1, "pcs", cs)
 			if i.role == M.ROLE.outlet then
-				add("Outlet", (i.outlet == 1 and "RJ45" or "Schuko") .. " x" .. i.count,
-						1, "pcs", cs)
+				add("Outlet", M.outlet_text(i), 1, "pcs", cs)
 			elseif i.role == M.ROLE.switch then
 				local k = {}
 				for g = 1, i.gangs do

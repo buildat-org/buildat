@@ -74,6 +74,10 @@
 # crossing's markers out along their run, some with no line, the
 # arrowhead's tip on a line stroked in its colour out of the page's room
 # part.
+# [FP_PDF_TABLE_EXISTING] The box table's Inserts an outlet's kind and
+# count ("Schuko x2"); its Existing "existing" for G55 (marked), "new"
+# for the rest; the run table's "existing" for a run all there, its
+# parts for one partly ("conduit, N L1"), "new" for the rest.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -315,7 +319,7 @@ def table_groups(tab):
 # no page)
 def box_places(groups):
 	pg = lambda g: re.search(r", (p\.\d+)(?: \(continued\))?$", g)
-	return {f[0]: "%s %s" % (pg(g)[1], f[-1]) if pg(g) else "-"
+	return {f[0]: "%s %s" % (pg(g)[1], f[-2]) if pg(g) else "-"
 			for g, rows in groups["Boxes"] for f in rows}
 # A plan point's grid cell on a room page (as export_pdf.lua's cell())
 def cell_of(r, px, pz):
@@ -707,9 +711,9 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	tab = "".join(text(path, int(no)) for no in re.findall(r"fp pdf: page (\d+) / \d+ table", run))
 	groups = table_groups(tab)
 	place = box_places(groups)
-	box = re.search(r"\n\s*2-J1\s+KJ\s+ceiling\s+(\w+)\n", tab)
+	box = re.search(r"\n\s*2-J1\s+KJ\s+ceiling\s+(\w+)\s+new\n", tab)
 	assert box and place["2-J1"] == " ".join(marker.split()[:2]), (marker, tab)
-	run_row = re.search(r"\n\s*[\d,]+-B\s+p\.\d+ \w+\s+2-J1\s+p\.\d+ \w+\s+(.+?)\s+([\d.]+) m\n", tab)
+	run_row = re.search(r"\n\s*[\d,]+-B\s+p\.\d+ \w+\s+2-J1\s+p\.\d+ \w+\s+(.+?)\s+([\d.]+) m\s+new\n", tab)
 	assert run_row, tab
 	print("  box row %r, run row %r" % (box[0].strip(), run_row[0].strip()))
 	# [FP_PDF_SIGNALS] A wall box's label ends in its height, the box
@@ -734,8 +738,8 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	assert "Boxes, by page and label" in tab and "Runs, by circuit" in tab, tab
 	heads = [re.split(r"\s{2,}", ln.strip()) for ln in tab.split("\n") if
 			re.match(r"\s*(Label|From)\s", ln)]
-	assert ["Label", "Name", "Height", "Switch inserts", "Cell"] in heads and \
-			["From", "From cell", "To", "To cell", "Cable or wires", "Length"] in heads and \
+	assert ["Label", "Name", "Height", "Inserts", "Cell", "Existing"] in heads and \
+			["From", "From cell", "To", "To cell", "Cable or wires", "Length", "Existing"] in heads and \
 			all(h in (heads[0], heads[-1]) for h in heads), heads
 	# (a "(continued)" group the one before it going on: merged)
 	merged = {}
@@ -779,7 +783,7 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	nrun = 0
 	for g, rows in rg:
 		for f in rows:
-			assert len(f) == 6 and f[1] == place[lab(f[0])] and f[3] == place[lab(f[2])], (g, f)
+			assert len(f) == 7 and f[1] == place[lab(f[0])] and f[3] == place[lab(f[2])], (g, f)
 		# (within a circuit by the From box's page and cell, then the To's)
 		ks = [(key(f[1]), key(f[3])) for f in rows]
 		assert ks == sorted(ks), (g, ks)
@@ -900,14 +904,29 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	bad = [s for v in ops.values() for s in v if s not in ctl and
 			re.search(r"(^| )(PE|N|L\d|-)( |$)", s)]
 	assert not bad, bad
-	k_ins = re.search(r"\n\s*\S+\s+SW K\s+\d+\s+(.+?)\s{2,}[A-Z]+\d+\n", tab)
-	w_ins = re.findall(r"\n\s*\S+\s+SW [WE]\s+\d+\s+(.+?)\s{2,}[A-Z]+\d+\n", tab)
+	k_ins = re.search(r"\n\s*\S+\s+SW K\s+\d+\s+(.+?)\s{2,}[A-Z]+\d+\s+new\n", tab)
+	w_ins = re.findall(r"\n\s*\S+\s+SW [WE]\s+\d+\s+(.+?)\s{2,}[A-Z]+\d+\s+new\n", tab)
 	# (SW W's and SW E's gang 1 Living A's, gang 2 Living B's)
 	ab = (let["Living A"], let["Living B"])
 	assert k_ins and k_ins[1] == "1-way (%s)" % let["Kitchen 1 + Kitchen 2"] and \
 			w_ins == ["2×vaihto (%s, %s)" % ab] * 2, (k_ins, w_ins, tab)
 	print("  signals: %d control token labels, %r on the kitchen's runs; inserts %r, %r" % (
 			len(ctl), sc, k_ins[1], w_ins[0]))
+	# [FP_PDF_TABLE_EXISTING] An outlet's kind and count in its Inserts;
+	# Existing: G55 "existing", every other box "new"; the run Hall B -
+	# Hall outlet 1 "existing", J1-HJ its marked parts "conduit, N L1",
+	# every other run "new"
+	brow = {f[1]: f for _, rows in merged["Boxes"] for f in rows}
+	assert brow["Desk 1"][3] == "Schuko x2" and brow["Data 1"][3] == "RJ45 x1", (brow["Desk 1"],
+			brow["Data 1"])
+	assert {n for n, f in brow.items() if f[-1] != "new"} == {"G55"} and \
+			brow["G55"][-1] == "existing", brow
+	end = lambda s, n: re.search(r"(^|[ -])%s$" % n, s)
+	rex = {(f[0], f[2]): f[-1] for _, rows in merged["Runs"] for f in rows if f[-1] != "new"}
+	assert len(rex) == 2 and \
+			any(end(a, "Hall B") and end(b, "Hall outlet 1") and v == "existing" for (a, b), v in rex.items()) and \
+			any(end(a, "J1") and end(b, "HJ") and v == "conduit, N L1" for (a, b), v in rex.items()), rex
+	print("  existing: G55's box row, runs %s" % sorted(rex.values()))
 # KJ existing and the View panel's existing hidden: not drawn, not in the
 # box table; the living room's marker naming it with no page
 path, n = hidden
@@ -921,7 +940,7 @@ assert not re.search(r"p\.\d+ \w+ 2-J1", tx) and "fp pdf: marker page %d: 2-J1\n
 km = runs[2].count("fp pdf: marker page %d: 2-J1\n" % kitchen_no)
 assert streams(path)[kitchen_no - 1].count("(2-J1) Tj") == km, km
 # [FP_PDF_SIGNALS] (SW K two gangs now, the second controlling nothing)
-k_ins = re.search(r"\n\s*\S+\s+SW K\s+\d+\s+(.+?)\s{2,}[A-Z]+\d+\n", tab)
+k_ins = re.search(r"\n\s*\S+\s+SW K\s+\d+\s+(.+?)\s{2,}[A-Z]+\d+\s+new\n", tab)
 assert k_ins and k_ins[1] == "2×1-way (%s, -)" % let["Kitchen 1 + Kitchen 2"], (k_ins, tab)
 print("  KJ hidden: %s pages, no box row, marker '2-J1'; SW K's inserts %r" % (n, k_ins[1]))
 # [FP_PDF_TABLE_GROUPS] (KJ on no page and in no box row: its runs'
@@ -929,12 +948,12 @@ print("  KJ hidden: %s pages, no box row, marker '2-J1'; SW K's inserts %r" % (n
 # cell left out)
 hg = table_groups(tab)
 hp = box_places(hg)
-hr = [f for _, rows in hg["Runs"] for f in rows if len(f) == 6]
+hr = [f for _, rows in hg["Runs"] for f in rows if len(f) == 7]
 assert any(f[1] == "-" for f in hr) and all(f[k + 1] == ("-" if f[k] == "2-J1" else hp[lab(f[k])])
 		for f in hr for k in (0, 2)), hr
 # (Living A's and B's groups parallel now, SW W's outputs 1, SW E's 2:
 # the inserts by output as the runs' tokens, S(A1) on one)
-w_ins = re.findall(r"\n\s*\S+\s+SW ([WE])\s+\d+\s+(.+?)\s{2,}[A-Z]+\d+\n", tab)
+w_ins = re.findall(r"\n\s*\S+\s+SW ([WE])\s+\d+\s+(.+?)\s{2,}[A-Z]+\d+\s+new\n", tab)
 want = [("E", "2×1-way (%s2, %s2)" % ab), ("W", "2×1-way (%s1, %s1)" % ab)]
 assert sorted(w_ins) == want, (w_ins, want)
 assert any(("S\\(%s1\\)" % ab[0]) in st for st in streams(path)), "no S(%s1)" % ab[0]

@@ -1403,10 +1403,19 @@ end
 
 -- The box and run tables, over pages: their rows, each {texts, bold}
 -- simplified: a fixed row height, a long name squeezed into its column
-local BOX_COLS = {{MARGIN + 5, 30}, {MARGIN + 35, 57}, {MARGIN + 92, 18},
-	{MARGIN + 110, 60}, {MARGIN + 170, 15}}
-local RUN_COLS = {{MARGIN + 5, 38}, {MARGIN + 43, 17}, {MARGIN + 60, 38},
-	{MARGIN + 98, 17}, {MARGIN + 115, 50}, {MARGIN + 165, 20}}
+-- (columns {head, width}, side by side over the page's 180 mm: their
+-- {x, width}s and heads)
+local function columns(list)
+	local cols, heads, x = {}, {}, MARGIN + 5
+	for i, c in ipairs(list) do
+		cols[i], heads[i], x = {x, c[2]}, c[1], x + c[2]
+	end
+	return cols, heads
+end
+local BOX_COLS, BOX_HEADS = columns({{"Label", 30}, {"Name", 45}, {"Height", 17},
+	{"Inserts", 60}, {"Cell", 15}, {"Existing", 13}})
+local RUN_COLS, RUN_HEADS = columns({{"From", 30}, {"From cell", 17}, {"To", 30},
+	{"To cell", 17}, {"Cable or wires", 43}, {"Length", 13}, {"Existing", 30}})
 local SUB_COLS = {{MARGIN + 5, 180}}
 -- The runs the run table lists: those drawn on this floor with a box on
 -- it (a riser's passing a floor between none)
@@ -1461,8 +1470,7 @@ local function table_rows()
 	-- on none last; in a page by label, set ones first, then auto ones,
 	-- then by name)
 	rows[#rows + 1] = {cols = BOX_COLS, bold = true, head = "Boxes, by page and label"}
-	rows[#rows + 1] = {cols = BOX_COLS, bold = true, t = {"Label", "Name",
-		"Height", "Switch inserts", "Cell"}}
+	rows[#rows + 1] = {cols = BOX_COLS, bold = true, t = BOX_HEADS}
 	heads = rows[#rows]
 	local list = {}
 	for id, b in pairs(job.boxes) do
@@ -1480,17 +1488,21 @@ local function table_rows()
 			last = x.k[1]
 			group(at and job.pages[at.page].title .. ", p." .. at.page or "Not on a room page")
 		end
+		-- ([FP_PDF_TABLE_EXISTING] the inserts: a controller's as listed, an
+		-- outlet's kind and count as the bill of materials', equipment's
+		-- connection)
 		row(BOX_COLS, {x.label, x.name, i.wall ~= 0 and tostring(i.height) or
 			({[0] = "ceiling", "attic", "crawl space"})[i.place or 0] or "ceiling",
-			ins[x.id] or "", at and at.cell or ""})
+			ins[x.id] or i.role == el.ROLE.outlet and el.outlet_text(i) or
+			i.role == el.ROLE.equipment and "connection" or "", at and at.cell or "",
+			i.exist == 1 and "existing" or "new"})
 	end
 	rows[#rows + 1] = {gap = true}
 	-- ([FP_PDF_SIGNALS] by circuit, none last, a subheading each (two of
 	-- a number apart, by id); then the From box's place, then the To box's)
 	-- simplified: a run is on its one circuit (twins are runs of their own)
 	rows[#rows + 1] = {cols = RUN_COLS, bold = true, head = "Runs, by circuit"}
-	rows[#rows + 1] = {cols = RUN_COLS, bold = true, t = {"From", "From cell", "To",
-		"To cell", "Cable or wires", "Length"}}
+	rows[#rows + 1] = {cols = RUN_COLS, bold = true, t = RUN_HEADS}
 	heads = rows[#rows]
 	local der, runs = E.elec_derived(), {}
 	for _, id in ipairs(floor_runs()) do
@@ -1508,6 +1520,21 @@ local function table_rows()
 		local at = job.box_at[id]
 		return at and "p." .. at.page .. " " .. at.cell or "-"
 	end
+	-- ([FP_PDF_TABLE_EXISTING] what of a run is there already: all of it
+	-- "existing", none "new", else its parts, "conduit, N L1" as its label's
+	-- tokens)
+	local function exist_text(o)
+		if o.exist then
+			return "existing"
+		end
+		local t = {}
+		for _, it in ipairs(o.items) do
+			t[#t + 1] = it.exist and it.key or nil
+		end
+		local s = table.concat(t, " ")
+		return o.conduit_exist and (s ~= "" and "conduit, " .. s or "conduit") or
+				s ~= "" and s or "new"
+	end
 	last = nil
 	for _, r in ipairs(runs) do
 		if r.k[2] ~= last then
@@ -1516,7 +1543,7 @@ local function table_rows()
 		end
 		local a, b = r.e.ints.a, r.e.ints.b
 		row(RUN_COLS, {box_text(a, true), at_text(a), box_text(b, true), at_text(b),
-			r.r.cable or "", string.format("%.1f m", r.r.len / 1000)})
+			r.r.cable or "", string.format("%.1f m", r.r.len / 1000), exist_text(r.r)})
 	end
 	return rows
 end
