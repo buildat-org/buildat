@@ -3372,7 +3372,7 @@ local function build_toolbar()
 			end)
 		end
 		if S.view == "walk" then
-			panel.button(b, "Use", function() M.use() end)
+			panel.button(b, "Use", function() M.use_button() end)
 			panel.button(b, "Sit", function() M.sit() end)
 		end
 		panel.button(b, "Cancel", function() M.escape() end)
@@ -5021,8 +5021,6 @@ local function over_ui()
 end
 
 local press_target, plan_facing, plan_aligned, stream_drag, use, use_target, walk
--- For the touch bar, built before use is
-M.use = function() use() end
 do
 	--
 	-- Input
@@ -6017,7 +6015,8 @@ do
 			-- drag
 			if not over_ui() then
 				local id, kind = M.use_pointed()
-				S.right_click = {moved = 0, use = id, kind = kind}
+				S.right_click = {moved = 0, use = id, kind = kind,
+						t0 = buildat.get_time_us()}
 			end
 			-- ([KIT_PHONE_EDITING] the touch mode's: two fingers', the plan
 			-- pans, mouse_move)
@@ -6098,11 +6097,22 @@ do
 		if button == magic.MOUSEB_RIGHT and S.right_click then
 			local rc = S.right_click
 			S.right_click = nil
+			-- A click, not a drag: turning and orbiting are in the relative
+			-- mouse mode, whose moves are raw counts, and a high-DPI mouse's
+			-- click jitters more than 5 of them ([FP_WALK_USE]): there up to
+			-- 15 in a quick one (under 0.3 s), so a slow small turn is a
+			-- turn. The plan view's are pixels.
+			local us = buildat.get_time_us() - rc.t0
+			local still = rc.moved < 5 or (S.looking or S.orbit) and
+					rc.moved < 15 and us < 300000
+			-- (for a check: what it was taken as)
+			log:info(string.format("fp editor: right release: moved %d in %d ms, %s",
+					rc.moved, math.floor(us / 1000), still and "a click" or "a drag"))
 			-- (the touch mode's: a right drag moved the view, for a check)
-			if rc.moved >= 5 and M.sh.on() then
+			if not still and M.sh.on() then
 				log:info("fp editor: the right drag let go: " .. M.view_text())
 			end
-			if rc.use and rc.moved < 5 and doc.ents[rc.use] then
+			if rc.use and still and doc.ents[rc.use] then
 				S.orbit, S.pan3d = nil, nil
 				if S.looking then
 					S.looking = false
@@ -6112,13 +6122,13 @@ do
 				return
 			end
 			local tl = S.tool and E.tools[S.tool]
-			if rc.moved < 5 and tl and tl.right_click then
+			if still and tl and tl.right_click then
 				tl.right_click()
 			end
 			-- **A right click on what has no right click action clears the
 			-- selection** (user), and folds the palette: the view cleared
 			-- of its panels. The drag it may have started ends below.
-			if rc.moved < 5 and S.tool == "select" then
+			if still and S.tool == "select" then
 				S.sel, S.primary = {}, nil
 				S.palette_collapsed = true
 				S.dirty = true
@@ -6557,6 +6567,7 @@ do
 	-- with it -- a wall or a room being drawn ends, and a door or a switch
 	-- is used; a tool's long_press() first, true when it took it
 	function M.long_press()
+		log:info("fp editor: long press")
 		S.press = nil
 		S.swallow_up = true
 		local tl = S.tool and E.tools[S.tool]
@@ -6695,33 +6706,40 @@ do
 				return sw, "gang" .. gang
 			end
 		end
-		local e = s and s.kind == "instance" and doc.ents[s.id]
-		if not e then
+		return M.usable(s and s.kind == "instance" and s.id)
+	end
+	-- An instance's id and kind to use, or nil
+	function M.usable(id)
+		local e = id and doc.ents[id]
+		if not (e and e.type == "instance") then
 			return nil
 		end
 		local kind = doc.ents[e.ints.def].ints.kind
 		if kind == KIND.door or kind == KIND.window or kind == KIND.curtain then
-			return s.id, kind
+			return id, kind
 		end
 		-- A lamp on its own (user: as a door or a switch), or any member
 		-- of a group with lamps ([FP_LAMP_BOXES])
-		if #lamps_of(s.id) > 0 then
-			return s.id, "lamp"
+		if #lamps_of(id) > 0 then
+			return id, "lamp"
 		end
 		return nil
 	end
 	-- And for the use key, with nothing under the pointer, the switch
 	-- selected: one being linked to its lamps is tried without pointing
-	use_target = function()
-		local id, kind = M.use_pointed()
-		if id then
-			return id, kind
-		end
+	local function selected_switch()
 		local p = S.primary and doc.ents[S.primary]
 		if p and p.type == "ebox" and p.ints.role == E.electrical.ROLE.switch then
 			return S.primary, "gang1"
 		end
 		return nil
+	end
+	use_target = function()
+		local id, kind = M.use_pointed()
+		if id then
+			return id, kind
+		end
+		return selected_switch()
 	end
 	function M.use_id(id, kind)
 		local gang = type(kind) == "string" and tonumber(kind:match("^gang(%d+)$"))
@@ -6741,6 +6759,27 @@ do
 		local id, kind = use_target()
 		if id then
 			M.use_id(id, kind)
+		end
+	end
+	-- [FP_WALK_USE] The Use button: the pointer is on the button, so the
+	-- selection first (a door, a window, a curtain, a lamp, a switch box),
+	-- else what is pointed at
+	function M.use_button()
+		local id, kind = M.usable(S.primary)
+		if not id then
+			-- (a two-gang one's half pointed at, if it is pointed at)
+			id, kind = selected_switch()
+			if id then
+				local pid, pkind = M.use_pointed()
+				if pid == id then
+					kind = pkind
+				end
+			end
+		end
+		if id then
+			M.use_id(id, kind)
+		else
+			use()
 		end
 	end
 
@@ -8589,6 +8628,9 @@ function M.update(dt)
 		if n == 1 and not only.ui and not only.stick and not only.moved and
 				not only.held and buildat.get_time_us() - only.t0 > 500000 then
 			only.held = true
+			-- [FP_WALK_USE] at the finger: walking sets no pointer, and a
+			-- tap on a button since moved it there
+			S.mx, S.my = only.x, only.y
 			M.long_press()
 		end
 		-- The guide wraps to the screen, over the touch bar

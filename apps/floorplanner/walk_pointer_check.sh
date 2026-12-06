@@ -9,6 +9,10 @@
 # pointer); the mouse moved after it does not turn the view (no capture);
 # a right drag turns it; the wall items tool puts a door in at the
 # pointer; back in Select, a right click on the door opens it.
+# [FP_WALK_USE] A right drag of 40 px there turns and does not use the
+# door; a quick right click jittering 12 px (5 or more, as the editor's
+# "right release" line says) closes it (turning, a click is under 15
+# counts if under 0.3 s; skipped when a slow frame rate made it longer).
 #   apps/floorplanner/walk_pointer_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -69,6 +73,25 @@ mouse_click right
 sync 5000
 frames 3
 event fp_view opened
+mouse_down right
+frames 2
+$(drag 40)
+mouse_up right
+frames 3
+mouse_pos 800 450
+frames 3
+event fp_view nudged
+mouse_down right
+mouse_pos 804 450
+mouse_pos 800 450
+mouse_pos 804 450
+frames 1
+mouse_up right
+sync 5000
+frames 3
+mouse_pos 800 450
+frames 3
+event fp_view jittered
 quit
 C
 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=wp timeout 240 "$here/Build/bin/buildat" \
@@ -87,4 +110,19 @@ grep -aq "fp_view (door): .*right click: open " "$t/f.log" ||
 	fail "no door to open at the pointer ($t/f.log)"
 grep -aq "fp_view (opened): .*right click: close " "$t/f.log" ||
 	fail "a right click did not open the door ($t/f.log)"
+grep -aq "fp_view (nudged): .*right click: close " "$t/f.log" ||
+	fail "a short right drag (40 px) on the door used it ($t/f.log)"
+# (the jittered click's release, the last; a slow frame rate can make the
+# press last over 0.3 s, and then it is rightly a drag: skipped)
+rel=$(grep -ao "fp editor: right release: moved [0-9]* in [0-9]* ms" "$t/f.log" | tail -1)
+echo "the jittered right click: ${rel#fp editor: right release: }"
+set -- $rel
+if [ "${8:-0}" -ge 300 ]; then
+	echo "skipped: the jittered right click lasted ${8} ms, over 0.3 s"
+else
+	[ "${6:-0}" -ge 5 ] ||
+		fail "the jittered right click moved ${6:-?}, under 5: not the 15 limit's case ($t/f.log)"
+	grep -aq "fp_view (jittered): .*right click: open " "$t/f.log" ||
+		fail "a quick right click jittering 8-12 px did not close the door ($t/f.log)"
+fi
 echo "PASS: walking at the pointer: a left click picks and holds nothing, a right drag turns, a right click opens a door"
