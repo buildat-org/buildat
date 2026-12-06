@@ -137,14 +137,19 @@ assert "fp elec: datacase done" in log, re.findall(r"fp elec: datacase.*", log)
 twins = re.findall(r"fp elec twins case: (\S+ c\d) \| twins ([^|]*)\|", log)
 assert ("JA-JB c1", "JA-JB c1, JB-JA c2 ") in twins, twins
 # The listing: CAT5E every run's length and both slacks; one conduit JA-JB
+# ([FP_CONDUIT_AUTO_SIZE]: its two 6 mm cables over 35 % of a 20 mm one's
+# inner area, 25 mm), one cable alone 16 mm
 lens = {m[0]: int(m[1]) for m in re.findall(r"fp elec case: run (\S+): data \| CAT5E \| [^|]*\| (\d+) mm", log)}
 assert sorted(lens) == ["JA-JB", "JB-JA", "JB-R3", "JB-R4", "R1-JA", "R2-JA"], lens
 rows = {(r["kind"], r["item"]): r for r in csv.DictReader(open(sys.argv[2]))}
 cable = math.ceil(sum(l + 600 for l in lens.values()) * 1.1 / 1000)
-tube = math.ceil((sum(lens.values()) - lens["JB-JA"]) * 1.1 / 1000)
+tube = math.ceil((sum(lens.values()) - lens["JB-JA"] - lens["JA-JB"]) * 1.1 / 1000)
 assert rows[("Cable", "CAT5E")]["quantity"] == str(cable), (rows[("Cable", "CAT5E")], cable)
-assert rows[("Conduit", "20 mm")]["quantity"] == str(tube), (rows[("Conduit", "20 mm")], tube)
-assert rows[("Conduit", "20 mm")]["notes"] == "circuits 1, 2", rows[("Conduit", "20 mm")]
+assert rows[("Conduit", "16 mm")]["quantity"] == str(tube), (rows[("Conduit", "16 mm")], tube)
+assert rows[("Conduit", "16 mm")]["notes"] == "circuits 1, 2", rows[("Conduit", "16 mm")]
+tube = math.ceil(lens["JA-JB"] * 1.1 / 1000)
+assert rows[("Conduit", "25 mm")]["quantity"] == str(tube), (rows[("Conduit", "25 mm")], tube)
+assert rows[("Conduit", "25 mm")]["notes"] == "circuits 1, 2", rows[("Conduit", "25 mm")]
 def warnings(tag):
 	return re.findall(r"fp elec warnings " + tag + r": (\w+: [^\n]*)", log)
 got = warnings("case")
@@ -194,7 +199,7 @@ got = re.findall(r" floorpla: fp elec: try data_role([^\n]*)", log)
 assert got == [role, " done"], got
 got = re.findall(r" floorpla: fp elec: boxset JA unchecked (\d[^\n]*)", log)
 assert got == ["1 done", "0" + role], got
-print("CAT5E %d m, conduit %d m (JA-JB once); refusals and warnings as listed" % (cable, tube))
+print("CAT5E %d m, JA-JB conduit 25 mm %d m; refusals and warnings as listed" % (cable, tube))
 PY
 echo "PASS: data circuits through junction boxes: chained, a shared conduit, refusals, open ends warned; unchecked runs and boxes"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/plan.png $t/open.png $t/tool.png $t/run.png $t/box.png"; fi

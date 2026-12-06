@@ -1780,8 +1780,9 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			set(sel.id, {ints = {conduit = v}})
 		end)
 		if r and r.conduit then
-			int_field(sel.id, "Conduit mm (0: " .. settings().el_conduit_d .. ")",
-					"conduit_d", i.conduit_d)
+			-- (the explanation a line of its own: too wide beside the field)
+			int_field(sel.id, "Conduit mm", "conduit_d", i.conduit_d)
+			panel.label(props, "(0: auto, at least " .. settings().el_conduit_d .. ")")
 		end
 		-- (the building's own, in a floor that cannot be opened)
 		panel.check(props, "Conduit exists (may cross a closed cavity)",

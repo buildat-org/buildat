@@ -116,7 +116,8 @@ for tag, w in (("before", want(2600, 2600)), ("after", want(2900, -300))):
 	print(tag, got)
 	assert got == w, (tag, got, w)
 # To buy: each wire (PE, N, L1 the same runs) (length + 2 x 300 slack) x
-# 1.1, the conduit length x 1.1, summed, rounded up to metres
+# 1.1, the conduit length x 1.1, summed, rounded up to metres; the conduit
+# 16 mm, three 1.5 mm2 wires fitting the plan's smallest
 for tag in ("before", "after"):
 	r = runs(tag).values()
 	wire = math.ceil(sum((l + 600) * 1.1 for l in r) / 1000 - 1e-6)
@@ -125,10 +126,10 @@ for tag in ("before", "after"):
 	print(tag, "wires %d m each, conduit %d m" % (wire, conduit), b)
 	for k in ("ML wire ML 1.5 mm2 yellow-green", "ML wire ML 1.5 mm2 blue", "ML wire ML 1.5 mm2 brown"):
 		assert b[k] == "%d m" % wire, (tag, k, b[k], wire)
-	assert b["Conduit 20 mm"] == "%d m" % conduit, (tag, b)
+	assert b["Conduit 16 mm"] == "%d m" % conduit, (tag, b)
 # The totals moved: 300 mm more on each of Attic's two runs, 2600 + 300
 # less on each of Crawl's
-assert buy("before")["Conduit 20 mm"] != buy("after")["Conduit 20 mm"]
+assert buy("before")["Conduit 16 mm"] != buy("after")["Conduit 16 mm"]
 # Attic a junction box in the attic, its runs kept; Crawl in the crawl
 # space; the cuboids: the attic's on the ceiling's top, facing up, the
 # crawl space's under the floor's

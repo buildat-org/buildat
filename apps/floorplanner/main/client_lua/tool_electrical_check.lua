@@ -811,6 +811,32 @@ local function ctl_command(cmd, arg)
 		for _, l in ipairs(lines) do
 			log:info("fp elec ctl " .. arg .. ": " .. l)
 		end
+	elseif cmd == "conduits" then
+		-- [FP_CONDUIT_AUTO_SIZE] The pick for cables (kind, PE, conductors,
+		-- section) over a smallest size; each run's conduit; the listing's
+		local lines = {}
+		for _, c in ipairs({{1, 0, 4, 1, 16}, {1, 0, 5, 1, 16}, {1, 0, 3, 2, 16},
+				{1, 0, 4, 2, 16}, {2, 1, 3, 1, 16}, {1, 0, 1, 1, 20}, {1, 0, 60, 2, 16}}) do
+			local name, ods = el.cables(c[1], c[2], c[3], c[4])
+			local d, fits = el.conduit_size(ods, c[5])
+			lines[#lines + 1] = "pick " .. name .. " min " .. c[5] .. ": " .. d ..
+					(fits and "" or " full")
+		end
+		local d, der = doc(), E.elec_derived()
+		for id, r in pairs(der.runs) do
+			local e = d.ents[id]
+			lines[#lines + 1] = r.conduit and "run " .. el.box_name(d.ents, e.ints.a) ..
+					"-" .. el.box_name(d.ents, e.ints.b) .. ": " .. r.conduit_d or nil
+		end
+		for _, r in ipairs(el.listing(d.ents, geom, der)) do
+			lines[#lines + 1] = r.kind == "Conduit" and "buy " .. r.item .. ": " .. r.qty ..
+					" " .. r.unit .. ", " .. r.notes or nil
+		end
+		table.sort(lines)
+		for _, l in ipairs(lines) do
+			log:info("fp elec conduits " .. arg .. ": " .. l)
+		end
+		log:info("fp elec conduits " .. arg .. ": end")
 	elseif cmd == "twincase" then
 		build_case(TWIN_BOXES, {}, TWIN_CIRCUITS, TWIN_RUNS, {}, "twincase")
 	elseif cmd == "datacase" then
