@@ -3372,7 +3372,7 @@ local function build_toolbar()
 			end)
 		end
 		if S.view == "walk" then
-			panel.button(b, "Use", function() M.use() end)
+			panel.button(b, "Use", function() M.use_button() end)
 			panel.button(b, "Sit", function() M.sit() end)
 		end
 		panel.button(b, "Cancel", function() M.escape() end)
@@ -5021,8 +5021,6 @@ local function over_ui()
 end
 
 local press_target, plan_facing, plan_aligned, stream_drag, use, use_target, walk
--- For the touch bar, built before use is
-M.use = function() use() end
 do
 	--
 	-- Input
@@ -6695,33 +6693,40 @@ do
 				return sw, "gang" .. gang
 			end
 		end
-		local e = s and s.kind == "instance" and doc.ents[s.id]
-		if not e then
+		return M.usable(s and s.kind == "instance" and s.id)
+	end
+	-- An instance's id and kind to use, or nil
+	function M.usable(id)
+		local e = id and doc.ents[id]
+		if not (e and e.type == "instance") then
 			return nil
 		end
 		local kind = doc.ents[e.ints.def].ints.kind
 		if kind == KIND.door or kind == KIND.window or kind == KIND.curtain then
-			return s.id, kind
+			return id, kind
 		end
 		-- A lamp on its own (user: as a door or a switch), or any member
 		-- of a group with lamps ([FP_LAMP_BOXES])
-		if #lamps_of(s.id) > 0 then
-			return s.id, "lamp"
+		if #lamps_of(id) > 0 then
+			return id, "lamp"
 		end
 		return nil
 	end
 	-- And for the use key, with nothing under the pointer, the switch
 	-- selected: one being linked to its lamps is tried without pointing
-	use_target = function()
-		local id, kind = M.use_pointed()
-		if id then
-			return id, kind
-		end
+	local function selected_switch()
 		local p = S.primary and doc.ents[S.primary]
 		if p and p.type == "ebox" and p.ints.role == E.electrical.ROLE.switch then
 			return S.primary, "gang1"
 		end
 		return nil
+	end
+	use_target = function()
+		local id, kind = M.use_pointed()
+		if id then
+			return id, kind
+		end
+		return selected_switch()
 	end
 	function M.use_id(id, kind)
 		local gang = type(kind) == "string" and tonumber(kind:match("^gang(%d+)$"))
@@ -6741,6 +6746,20 @@ do
 		local id, kind = use_target()
 		if id then
 			M.use_id(id, kind)
+		end
+	end
+	-- [FP_WALK_USE] The Use button: the pointer is on the button, so the
+	-- selection first (a door, a window, a curtain, a lamp, a switch box),
+	-- else what is pointed at
+	function M.use_button()
+		local id, kind = M.usable(S.primary)
+		if not id then
+			id, kind = selected_switch()
+		end
+		if id then
+			M.use_id(id, kind)
+		else
+			use()
 		end
 	end
 
@@ -8589,6 +8608,9 @@ function M.update(dt)
 		if n == 1 and not only.ui and not only.stick and not only.moved and
 				not only.held and buildat.get_time_us() - only.t0 > 500000 then
 			only.held = true
+			-- [FP_WALK_USE] at the finger: walking sets no pointer, and a
+			-- tap on a button since moved it there
+			S.mx, S.my = only.x, only.y
 			M.long_press()
 		end
 		-- The guide wraps to the screen, over the touch bar

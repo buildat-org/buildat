@@ -492,7 +492,7 @@ function SH.build()
 			{"angle", angle_label(), function()
 				S.touch_angle = not S.touch_angle
 			end},
-			{"use", "Use", function() M.use() end},
+			{"use", "Use", function() M.use_button() end},
 			{"sit", "Sit", function() M.sit() end},
 			{"cancel", "Cancel", function() M.escape() end}}) do
 		local b = panel.button(w, a[2], a[3])
