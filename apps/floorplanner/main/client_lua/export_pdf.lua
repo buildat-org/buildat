@@ -69,7 +69,62 @@ local function block(text, em, bold)
 	return lines, wide, (#lines - 1) * 1.25 * em + P.CAP * em
 end
 
--- Whether a segment {ax, ay, bx, by} crosses a box {x0, y0, x1, y1}
+-- [FP_PDF_ROOM_SPLIT] A turned text's box: its bounding box {x0, y0, x1,
+-- y1} and r, the rectangle itself {middle x, y, its x axis (a unit
+-- vector) x, y, half its width, half its height}; a level box none
+local function rot_box(cx, cy, ux, uy, hw, hh)
+	local ex, ey = math.abs(ux) * hw + math.abs(uy) * hh, math.abs(uy) * hw + math.abs(ux) * hh
+	return {cx - ex, cy - ey, cx + ex, cy + ey, r = {cx, cy, ux, uy, hw, hh}}
+end
+
+-- A box's rectangle as r has it
+local function rect_of(b)
+	return b.r or {(b[1] + b[3]) / 2, (b[2] + b[4]) / 2, 1, 0, (b[3] - b[1]) / 2,
+		(b[4] - b[2]) / 2}
+end
+
+-- A box moved by ox, oy and grown by g each way
+local function moved(b, ox, oy, g)
+	local r = b.r
+	if r then
+		return rot_box(r[1] + ox, r[2] + oy, r[3], r[4], r[5] + g, r[6] + g)
+	end
+	return {b[1] + ox - g, b[2] + oy - g, b[3] + ox + g, b[4] + oy + g}
+end
+
+-- A box's point nearest x, y
+local function nearest(b, x, y)
+	local r = rect_of(b)
+	local dx, dy = x - r[1], y - r[2]
+	local u = math.max(-r[5], math.min(r[5], dx * r[3] + dy * r[4]))
+	local v = math.max(-r[6], math.min(r[6], dy * r[3] - dx * r[4]))
+	return r[1] + u * r[3] - v * r[4], r[2] + u * r[4] + v * r[3]
+end
+
+-- Whether two boxes overlap (more than touch): their bounding boxes, then
+-- where either is turned no axis of either separating them
+local function meet(a, b)
+	if not (a[1] < b[3] and a[3] > b[1] and a[2] < b[4] and a[4] > b[2]) then
+		return false
+	end
+	if not (a.r or b.r) then
+		return true
+	end
+	local p, q = rect_of(a), rect_of(b)
+	local dx, dy = q[1] - p[1], q[2] - p[2]
+	for _, ax in ipairs({{p[3], p[4]}, {-p[4], p[3]}, {q[3], q[4]}, {-q[4], q[3]}}) do
+		local ex, ey = ax[1], ax[2]
+		local rp = math.abs(p[3] * ex + p[4] * ey) * p[5] + math.abs(p[3] * ey - p[4] * ex) * p[6]
+		local rq = math.abs(q[3] * ex + q[4] * ey) * q[5] + math.abs(q[3] * ey - q[4] * ex) * q[6]
+		if math.abs(dx * ex + dy * ey) >= rp + rq - 1e-9 then
+			return false
+		end
+	end
+	return true
+end
+
+-- Whether a segment {ax, ay, bx, by} crosses a box {x0, y0, x1, y1} (a
+-- turned one's in its rectangle's frame)
 -- (Liang-Barsky; a miss: t0 > t1 from then on)
 local function clip(p, q, t0, t1)
 	if p == 0 then
@@ -88,12 +143,36 @@ local function seg_in_box(s, b)
 			math.max(s[2], s[4]) < b[2] or math.min(s[2], s[4]) > b[4] then
 		return false
 	end
-	local dx, dy = s[3] - s[1], s[4] - s[2]
-	local t0, t1 = clip(-dx, s[1] - b[1], 0, 1)
-	t0, t1 = clip(dx, b[3] - s[1], t0, t1)
-	t0, t1 = clip(-dy, s[2] - b[2], t0, t1)
-	t0, t1 = clip(dy, b[4] - s[2], t0, t1)
+	local ax, ay, bx, by, x0, y0, x1, y1 = s[1], s[2], s[3], s[4], b[1], b[2], b[3], b[4]
+	local r = b.r
+	if r then
+		local px, py, qx, qy = ax - r[1], ay - r[2], bx - r[1], by - r[2]
+		ax, ay = px * r[3] + py * r[4], py * r[3] - px * r[4]
+		bx, by = qx * r[3] + qy * r[4], qy * r[3] - qx * r[4]
+		x0, y0, x1, y1 = -r[5], -r[6], r[5], r[6]
+	end
+	local dx, dy = bx - ax, by - ay
+	local t0, t1 = clip(-dx, ax - x0, 0, 1)
+	t0, t1 = clip(dx, x1 - ax, t0, t1)
+	t0, t1 = clip(-dy, ay - y0, t0, t1)
+	t0, t1 = clip(dy, y1 - ay, t0, t1)
 	return t0 <= t1
+end
+
+-- Self-checks: a 20 x 2 box turned 45 degrees at 0, 0 (its bounding box
+-- +-7.78) against what is in its bounding box's corners and what is on it
+do
+	local h = math.sqrt(0.5)
+	local r = rot_box(0, 0, h, h, 10, 1)
+	assert(math.abs(r[3] - 11 * h) < 1e-9, "rot_box's bounding box")
+	assert(not meet(r, {6, -7, 7, -6}) and meet(r, {5, 5, 6, 6}), "turned and level")
+	assert(not meet(r, rot_box(-2.2 * h, 2.2 * h, h, h, 10, 1)) and
+			meet(r, rot_box(-1.5 * h, 1.5 * h, h, h, 10, 1)), "turned and turned")
+	assert(not seg_in_box({6, -7, 7, -6}, r) and seg_in_box({-1, 1, 1, -1}, r), "a segment")
+	local nx, ny = nearest(r, 0, 10)
+	assert(math.abs(nx - (5 - h)) < 1e-9 and math.abs(ny - (5 + h)) < 1e-9, "nearest")
+	nx, ny = nearest(moved(r, 1, 0, 0.5), 1, 10)
+	assert(math.abs(nx - (6 - 1.5 * h)) < 1e-9 and math.abs(ny - (5 + 1.5 * h)) < 1e-9, "moved")
 end
 
 -- A paper span's 5 mm cells (round the paper: the edge's)
@@ -103,17 +182,22 @@ local function cells_of(a, b)
 end
 
 -- A text block (block()) aligned to x, y by ha, va (magic's), turned
--- deg: its box (the corners' turned, cap to descender), its lines, width,
--- left and top, and the turn's cos and sin
+-- deg: its box (cap to descender; turned off the axes, rot_box's), its
+-- lines, width, left and top, and the turn's cos and sin
 local function layout(x, y, text, em, deg, ha, va, bold)
 	local lines, wide, h = block(text, em, bold)
 	local bx = ha == HA_L and 0 or ha == HA_R and -wide or -wide / 2
 	local top = va == VA_T and 0 or va == VA_B and h + P.DESC * em or h / 2
 	local a = math.rad(deg or 0)
 	local ca, sa = math.cos(a), math.sin(a)
+	local th = h + P.DESC * em
+	if math.abs(ca * sa) > 1e-9 then
+		local mx, my = bx + wide / 2, top - th / 2
+		return rot_box(x + mx * ca - my * sa, y + mx * sa + my * ca, ca, sa, wide / 2, th / 2),
+				lines, wide, bx, top, ca, sa
+	end
 	local b = {math.huge, math.huge, -math.huge, -math.huge}
-	for _, p in ipairs({{bx, top}, {bx + wide, top}, {bx, top - h - P.DESC * em},
-			{bx + wide, top - h - P.DESC * em}}) do
+	for _, p in ipairs({{bx, top}, {bx + wide, top}, {bx, top - th}, {bx + wide, top - th}}) do
 		local qx, qy = x + p[1] * ca - p[2] * sa, y + p[1] * sa + p[2] * ca
 		b = {math.min(b[1], qx), math.min(b[2], qy), math.max(b[3], qx),
 			math.max(b[4], qy)}
@@ -122,8 +206,9 @@ local function layout(x, y, text, em, deg, ha, va, bold)
 end
 
 -- A page's content: paper mm, y up; its lines' segments and its texts'
--- boxes kept ({x0, y0, x1, y1}), in 5 mm cells too: c.free and c.seg_free
--- (the markers and the room labels placed off them)
+-- boxes kept ({x0, y0, x1, y1}; a turned text's rectangle too, rot_box),
+-- in 5 mm cells too (by the bounding box): c.free and c.seg_free (the
+-- markers and the labels placed off them; a turned text by its rectangle)
 local function canvas()
 	local out, cur, fill, stroke, width = {}, nil, nil, nil, nil
 	local c = {segs = {}, boxes = {}}
@@ -174,7 +259,7 @@ local function canvas()
 								return true
 							end
 						elseif o.box then
-							if o[1] < b[3] and o[3] > b[1] and o[2] < b[4] and o[4] > b[2] then
+							if meet(o, b) then
 								return true
 							end
 						elseif lines and seg_in_box(o, b) then
@@ -692,8 +777,8 @@ local function box_label(c, pg, t, syms, sx, sy)
 	local x, y = px(pg, t[1], t[2])
 	local b = layout(x, y, t[3], em, deg, t[7], t[8])
 	-- (the line from a box b: its ends and length; whether it may be drawn)
-	local function lead(x0, y0, x1, y1)
-		local nx, ny = math.max(x0, math.min(x1, sx)), math.max(y0, math.min(y1, sy))
+	local function lead(bb)
+		local nx, ny = nearest(bb, sx, sy)
 		local l = geom.len(nx - sx, ny - sy)
 		local r = 1.3 * SYM_MM / math.max(l, 1e-6)
 		return {nx, ny, sx + (nx - sx) * r, sy + (ny - sy) * r}, l
@@ -701,7 +786,7 @@ local function box_label(c, pg, t, syms, sx, sy)
 	local function ok(sg, l)
 		return l <= 8 or l <= LEAD_NEAR and c.seg_free(sg)
 	end
-	local hit = not c.free(b, false) or not ok(lead(b[1], b[2], b[3], b[4]))
+	local hit = not c.free(b, false) or not ok(lead(b))
 	for _, sg in ipairs(syms) do
 		hit = hit or seg_in_box(sg, b)
 	end
@@ -709,16 +794,14 @@ local function box_label(c, pg, t, syms, sx, sy)
 	if hit then
 		-- (past a spot this far no line is short enough: the label's
 		-- diagonal and its distance out)
-		local _, l0 = lead(b[1], b[2], b[3], b[4])
+		local _, l0 = lead(b)
 		local reach = LEAD_NEAR + l0 + geom.len(b[3] - b[1], b[4] - b[2])
-		local q = {0, 0, 0, 0}
 		for _, o in ipairs(OFFSETS) do
 			if geom.len(o[1], o[2]) > reach then
 				break
 			end
-			q[1], q[2], q[3], q[4] = b[1] + o[1] - 0.3, b[2] + o[2] - 0.3, b[3] + o[1] + 0.3,
-					b[4] + o[2] + 0.3
-			local sg, l = lead(b[1] + o[1], b[2] + o[2], b[3] + o[1], b[4] + o[2])
+			local q = moved(b, o[1], o[2], 0.3)
+			local sg, l = lead(moved(b, o[1], o[2], 0))
 			if l <= LEAD_NEAR and q[1] >= d[1] and q[2] >= d[2] and q[3] <= d[3] and q[4] <= d[4] and
 					c.free(q, true) and ok(sg, l) then
 				ox, oy = o[1], o[2]
@@ -727,8 +810,8 @@ local function box_label(c, pg, t, syms, sx, sy)
 		end
 	end
 	-- (its line tested before its text is in the way)
-	b = {b[1] + ox, b[2] + oy, b[3] + ox, b[4] + oy}
-	local sg, far = lead(b[1], b[2], b[3], b[4])
+	b = moved(b, ox, oy, 0)
+	local sg, far = lead(b)
 	local line = far > 8 and ok(sg, far)
 	c.text(x + ox, y + oy, t[3], em, rgb(t[5]), deg, t[7], t[8])
 	if line then

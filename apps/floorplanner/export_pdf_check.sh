@@ -439,8 +439,8 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			assert any(all(abs(u - v) < 0.03 for u, v in zip(sg, want_l))
 					for sg in segs(sts[no - 1])), (txt, want_l)
 	# (Hall outlet 3's line from where the screen put it, told apart from
-	# a moved label's in the log; the switches' moved within 8 mm)
-	assert lead.get("Hall outlet 3") == "screen", lead
+	# a moved label's in the log: SW H's, by the board's runs past it)
+	assert lead.get("Hall outlet 3") == "screen" and "moved" in lead.values(), lead
 	print("  box labels: %d apart, moved %s, unplaced %s, with a line %s" % (len(bl),
 			[l[5] for l in bl if "moved" in l[4]], [l[5] for l in bl if "unplaced" in l[4]], lead))
 	kitchen = rooms["room 2"]
