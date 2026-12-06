@@ -316,14 +316,24 @@ end
 -- [FP_BOX_LABEL] A box's label as written in it: "<circuits>-<label>", the
 -- numbers of the circuits whose runs reach it sorted ("5,7-J1"); the label
 -- alone with no run; "" with no label ([FP_AUTO_BOX_LABEL] auto: its auto
--- label "*257", its id, no circuits: not a label the user set)
--- simplified: a scan of the plan a labelled box, unlabelled ones free; a
+-- label, [FP_PDF_TABLE_EXISTING] its circuits and "*" its id, "4-*257",
+-- "*257" with no run or on a board or a cabinet: the "*" says the user
+-- set none)
+-- simplified: a scan of the plan a labelled box (an auto one's too); a
 -- box-to-circuits map kept by the document's generation if a big plan's
 -- lists get slow
 function M.box_label(ents, id, auto)
 	local l = ents[id] and ents[id].strs.label or ""
 	if l == "" then
-		return auto and ents[id] and "*" .. id or ""
+		if not (auto and ents[id]) then
+			return ""
+		end
+		-- (a board's and a cabinet's alone: on most circuits, a long list)
+		local r = ents[id].ints.role
+		l = "*" .. id
+		if r == M.ROLE.board or r == M.ROLE.cabinet then
+			return l
+		end
 	end
 	local seen, nums = {}, {}
 	for _, e in pairs(ents) do
@@ -1411,6 +1421,12 @@ local COLOURS = {PE = "yellow-green", N = "blue", L1 = "brown", L2 = "black",
 local KINDS = {"Board", "Box", "Outlet", "Switch", "Control", "Equipment",
 	"Cable", "ML wire", "Conduit"}
 
+-- An outlet box's insert, its kind and count: "Schuko x2" (and the PDF's
+-- box table's)
+function M.outlet_text(i)
+	return (i.outlet == 1 and "RJ45" or "Schuko") .. " x" .. i.count
+end
+
 function M.listing(ents, geom, der)
 	der = der or M.derive(ents, geom)
 	local st = settings(ents)
@@ -1455,8 +1471,7 @@ function M.listing(ents, geom, der)
 			add("Box", M.ROLE_NAMES[i.role] .. (i.surface == 1 and ", surface" or
 					", flush"), 1, "pcs", cs)
 			if i.role == M.ROLE.outlet then
-				add("Outlet", (i.outlet == 1 and "RJ45" or "Schuko") .. " x" .. i.count,
-						1, "pcs", cs)
+				add("Outlet", M.outlet_text(i), 1, "pcs", cs)
 			elseif i.role == M.ROLE.switch then
 				local k = {}
 				for g = 1, i.gangs do
