@@ -3568,10 +3568,11 @@ function E.elec_overlay(line, dashed)
 	labels_node:SetDeepEnabled(on)
 	dim_objects_node.enabled = on and ao > 0
 	-- [FP_EL_OBJECTS_HIDDEN] Objects hidden: their own nodes (meshes, caps,
-	-- a volume's) off, again after a rebuild or the layouts' pass made them
-	-- anew (place.shown); back on by that pass, made to run again
+	-- a volume's) off, again after a rebuild made them or the layouts' pass
+	-- (editor.lua, before this in a frame) enabled them (place.shown_n);
+	-- back on by that pass, made to run again
 	local hide = on and settings().el_objects == 3
-	local hkey = hide and M.build_gen .. ":" .. tostring(E.place.shown)
+	local hkey = hide and M.build_gen .. ":" .. tostring(E.place.shown_n)
 	if hkey ~= hide_key then
 		if hide then
 			for id, it in pairs(E.inst_data) do
@@ -3581,7 +3582,8 @@ function E.elec_overlay(line, dashed)
 					end
 					local vm = E.voxel_meshes[id]
 					if vm then
-						vm.node.enabled = false
+						-- (deep: its image cells are its children)
+						vm.node:SetDeepEnabled(false)
 					end
 				end
 			end

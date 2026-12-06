@@ -90,6 +90,15 @@ sync 5000
 frames 5
 event fp_elec probe hidden
 screenshot $t/obj_hidden.png
+event fp_elec view 3000 3200 3000 select
+frames 10
+event fp_elec probe hidden2
+screenshot $t/obj_hidden2.png
+event fp_elec cam3d 3000 6000 -3000 0 -40
+frames 5
+event fp_elec probe left3d
+event fp_elec view 3000 3200 3000 select
+frames 10
 event fp_elec viewset el_objects 0
 sync 5000
 event fp_elec viewset el_walls 0
@@ -284,20 +293,39 @@ def at(png):
 hid, dim, nor = at(t + "/obj_hidden.png"), at(t + "/obj_dim.png"), at(t + "/obj_normal.png")
 print("the object's middle: dim %s, hidden %s, normal %s" % (dim, hid, nor))
 assert sum(nor) < sum(dim), (dim, nor)
-# [FP_EL_OBJECTS_HIDDEN] Hidden: the floor's colour 30 px out from its
-# right edge on its middle and across its right and bottom edges (no
-# outline, no fill; within 10: the floor's grid lines are 8 darker, its
-# 1 m line on the right edge); dim: not
+# [FP_EL_OBJECTS_HIDDEN] Hidden: the floor's colour (the median of 21
+# pixels 20..40 px out from its right edge: a 100 mm grid line at most
+# among them): its middle's median within 3 (no fill: one shown again
+# was 7 lighter), across its right and bottom edges within 10 (no
+# outline: the floor's grid lines are 8 darker, its 1 m line on the
+# right edge); still after a rebuild (the view again: S.dirty); dim and
+# back to normal: not. Its nodes: none on hidden, the mesh not the cap
+# in 3D, both back in the plan view.
 def off_floor(png):
 	im = Image.open(png).convert("RGB")
 	x, y = int(px), int(py)
-	ref = im.getpixel((x + 330, y))
-	pts = [(x, y)] + [(x + 300 + d, y) for d in range(-5, 6)] + \
+	def median(pts):
+		cs = [im.getpixel(p) for p in pts]
+		return [sorted(c[i] for c in cs)[len(cs) // 2] for i in range(3)]
+	ref = median([(x + 320 + d, y) for d in range(21)])
+	mid = median([(x - 10 + d, y) for d in range(21)])
+	pts = [(x + 300 + d, y) for d in range(-5, 6)] + \
 			[(x, y + 135 + d) for d in range(-5, 6)]
-	return max(abs(a - b) for p in pts for a, b in zip(im.getpixel(p), ref))
-oh, od = off_floor(t + "/obj_hidden.png"), off_floor(t + "/obj_dim.png")
-print("off the floor's colour on the object: hidden %d, dim %d" % (oh, od))
-assert oh <= 10 and od > 10, (oh, od)
+	edges = max(abs(a - b) for p in pts for a, b in zip(im.getpixel(p), ref))
+	return max(abs(a - b) for a, b in zip(mid, ref)), edges
+oh, oh2, od, on = [off_floor(t + "/obj_%s.png" % s)
+		for s in ("hidden", "hidden2", "dim", "normal")]
+print("off the floor's colour on the object (middle, edges): hidden %s, after a rebuild %s, dim %s, normal %s" %
+		(oh, oh2, od, on))
+assert all(m <= 3 and e <= 10 for m, e in (oh, oh2)), (oh, oh2)
+assert all(m > 3 and e > 10 for m, e in (od, on)), (od, on)
+def nodes(tag):
+	m = re.search(r"fp elec probe " + tag + r": object nodes on (\d+) of (\d+)", log)
+	return m and (int(m.group(1)), int(m.group(2)))
+print("object nodes on: hidden %s, after a rebuild %s, in 3D %s, normal %s" %
+		(nodes("hidden"), nodes("hidden2"), nodes("left3d"), nodes("normal")))
+assert nodes("hidden") == (0, 2) and nodes("hidden2") == (0, 2), (nodes("hidden"), nodes("hidden2"))
+assert nodes("left3d") == (1, 2) and nodes("normal") == (2, 2), (nodes("left3d"), nodes("normal"))
 # The panel's toggle: Conductors on, by the click; folded and opened
 assert labels("clicked")["conductors"] == 15 and labels("clicked")["cable"] == 0, labels("clicked")
 # The settings, exported and imported
