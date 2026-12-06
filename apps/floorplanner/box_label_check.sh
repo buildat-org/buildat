@@ -10,9 +10,9 @@
 # run gone, D1 and its own name taken away. The View panel's "Box label"
 # alone: "1-K1", "2-J1", "1,2,3-B Main board" (a board's name always),
 # "D1", "2-K" twice, "3-K", [FP_AUTO_BOX_LABEL] the unlabelled boxes'
-# auto labels "*<id>"; with "Box name" too: "1-K1 J1", "2-K Kitchen 1",
-# "D1" (no generated name after a label), the unlabelled boxes' "*<id>
-# <name>", SW W's, its name taken away, "*<id>" alone (not "switch box
+# auto labels "<circuit>-*<id>"; with "Box name" too: "1-K1 J1", "2-K Kitchen 1",
+# "D1" (no generated name after a label), the unlabelled boxes' "1-*<id>
+# <name>", SW W's, its name taken away, "1-*<id>" alone (not "switch box
 # <id>"). A run's panel line and a box's
 # panel line (el.box_name, E.elec_name) with the labels; one warning, the
 # kitchen's K (Desk 1's on another circuit; none of the auto labels).
@@ -176,16 +176,19 @@ def lines(cmd, tag):
 before, old = lines("where", "before"), lines("where", "old")
 assert len(before) == 32 and old == before, (before, old)
 # Box label alone; with Box name. The texts' "/" a line break. The
-# unlabelled boxes' auto labels: "*" and their ids
+# unlabelled boxes' auto labels: their circuits, "*" and their ids
 ids = dict(re.findall(r"fp elec ids: ([^\n]*) = (\d+)", log))
-names = ["Desk 2", "Living A", "Living B", "Outlet S", "SJ", "SW E", "SW K", "SW S", "SW W"]
+# ([FP_PDF_TABLE_EXISTING] after their circuits, "1-*<id>")
+names = {"Desk 2": 3, "Living A": 1, "Living B": 1, "Outlet S": 3, "SJ": 3, "SW E": 1,
+	"SW K": 2, "SW S": 3, "SW W": 1}
+auto = lambda n: "%d-*%s" % (names[n], ids[n])
 want = sorted(["1,2,3-B Main board", "1-K1", "2-J1", "2-K", "2-K", "3-K", "D1"] +
-	["*" + ids[n] for n in names])
+	[auto(n) for n in names])
 got = sorted(l for l in lines("texts", "label") if not l.startswith("lines "))
 assert got == want, got
 want = sorted(["1,2,3-B Main board", "1-K1 J1", "2-J1 KJ", "2-K Kitchen 1",
-	"2-K Kitchen 2", "3-K Desk 1", "D1", "*" + ids["SW W"]] +
-	["*%s %s" % (ids[n], n) for n in names if n != "SW W"])
+	"2-K Kitchen 2", "3-K Desk 1", "D1", auto("SW W")] +
+	["%s %s" % (auto(n), n) for n in names if n != "SW W"])
 got = sorted(l for l in lines("texts", "both") if not l.startswith("lines "))
 assert got == want, got
 # The lists' and the panel's names

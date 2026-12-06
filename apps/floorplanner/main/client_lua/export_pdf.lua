@@ -428,7 +428,7 @@ local function elec_at(n)
 end
 
 -- A box's name in the PDF: its label, else [FP_AUTO_BOX_LABEL] its auto
--- label "*257" (long: and its own name where it has one, "*257 Hall")
+-- label "4-*257" (long: and its own name where it has one, "4-*257 Hall")
 local function box_text(id, long)
 	local d = E.doc
 	local l = el.box_label(d.ents, id)
@@ -827,10 +827,10 @@ end
 -- its symbol (at sx, sy), a thin dark grey line to it from the text's
 -- nearest edge, to 1.3 symbol units off its middle (stack_ends' circle),
 -- as the markers' lines: LEAD_NEAR at most, crossing no text (none else).
--- [FP_AUTO_BOX_LABEL] A named unlabelled box's ("*257 Hall", the
--- collect's) so where it needs no line, else its short text ("*257").
--- [FP_PDF_SIGNALS] texts: the ones to try, longest first ("*257 Hall
--- h1480", "*257 h1480", "*257"): each where it needs no line, the last
+-- [FP_AUTO_BOX_LABEL] A named unlabelled box's ("4-*257 Hall", the
+-- collect's) so where it needs no line, else its short text ("4-*257").
+-- [FP_PDF_SIGNALS] texts: the ones to try, longest first ("4-*257 Hall
+-- h1480", "4-*257 h1480", "4-*257"): each where it needs no line, the last
 -- anywhere its line reaches
 local function box_label(c, pg, t, syms, sx, sy, texts)
 	local d = pg.d
@@ -1351,7 +1351,8 @@ local function legend_note(c, col)
 	c.text(col.x, col.y - math.max(0, col.top - col.bottom) * job.legend.f - 4,
 			"p.5 C3 2-K1: the run goes on to box 2-K1,\n" ..
 			"on page 5 in grid cell C3 (arrowhead: its way)" ..
-			(job.auto and "\n*257: no label set, the box's number in the plan" or ""),
+			(job.auto and "\n4-*257: no label set, its circuit and\nthe box's number in the plan" or
+			""),
 			TEXT_MM, BLACK, 0, HA_L, VA_T)
 end
 
@@ -1478,7 +1479,7 @@ local function table_rows()
 		local label, name = el.box_label(d.ents, id, true), el.box_name(d.ents, id, true)
 		local at = job.box_at[id]
 		list[#list + 1] = {id = id, label = label, name = name, b = b, k = {at and at.page or
-			math.huge, label == "*" .. id and 1 or 0, natural(label), name}}
+			math.huge, (d.ents[id].strs.label or "") == "" and 1 or 0, natural(label), name}}
 	end
 	table.sort(list, by_key)
 	local ins = elec_at(job.legend_n).inserts

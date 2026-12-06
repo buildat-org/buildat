@@ -316,14 +316,18 @@ end
 -- [FP_BOX_LABEL] A box's label as written in it: "<circuits>-<label>", the
 -- numbers of the circuits whose runs reach it sorted ("5,7-J1"); the label
 -- alone with no run; "" with no label ([FP_AUTO_BOX_LABEL] auto: its auto
--- label "*257", its id, no circuits: not a label the user set)
--- simplified: a scan of the plan a labelled box, unlabelled ones free; a
+-- label, [FP_PDF_TABLE_EXISTING] its circuits and "*" its id, "4-*257",
+-- "*257" with no run: the "*" says the user set none)
+-- simplified: a scan of the plan a labelled box (an auto one's too); a
 -- box-to-circuits map kept by the document's generation if a big plan's
 -- lists get slow
 function M.box_label(ents, id, auto)
 	local l = ents[id] and ents[id].strs.label or ""
 	if l == "" then
-		return auto and ents[id] and "*" .. id or ""
+		if not (auto and ents[id]) then
+			return ""
+		end
+		l = "*" .. id
 	end
 	local seen, nums = {}, {}
 	for _, e in pairs(ents) do
