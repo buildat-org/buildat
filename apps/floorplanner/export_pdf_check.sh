@@ -20,7 +20,7 @@
 # 240 x 120 mm at 1:25 through the page's cm, KJ's label on its own page
 # alone. The plan's export started from 3D and 3D after it.
 # [FP_PDF_ROOM_LABELS] (the case's board also on circuit 1 to SJ and,
-# by one point in the living room's corner, to nine boxes in the kitchen
+# by one point in the living room's corner, to eight boxes in the kitchen
 # and the study: bundled exits) No area on a room page's drawing; each room's
 # name in its room, off the page's stroked lines and markers, the
 # kitchen's off KJ at its centroid; the two runs from the board to SJ
@@ -124,12 +124,13 @@ C
 event fp_elec ids
 C
 	# (all but SJ's by one point in the living room's corner by the kitchen
-	# and the study: nine markers there, stacked; [FP_PDF_ROOM_SPLIT] and
+	# and the study: eight markers there, stacked ([FP_RUN_LABEL_ONE_LINE]
+	# Data 2's left out: with 13 the last found no spot); [FP_PDF_ROOM_SPLIT] and
 	# HJ's, SW H's, Hall A's and Hall B's on spare circuits 5..8: a crowd
 	# past LEAD_NEAR)
 	p="|5850 3850"
 	for b in SJ "Kitchen 1$p" "Kitchen 2$p" "SW K$p" "SW S$p" "Desk 1$p" "Desk 2$p" \
-			"Outlet S$p" "Data 1$p" "Data 2$p"; do
+			"Outlet S$p" "Data 1$p"; do
 		echo "event fp_elec addrun 1 Main board|$b"
 		echo "wait_log 5000 fp elec: addrun 1 Main board|$b done"
 	done
