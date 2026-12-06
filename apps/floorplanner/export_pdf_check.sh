@@ -9,23 +9,31 @@
 # after the plan, the floor and the mode; it parses (pdfinfo, no errors)
 # and has page 1 and a page a room (Electrical: the box and run tables'
 # page between); each room page "Page N / M", its scale and the scale
-# bar's metres, its rooms' scales the largest that fit. Electrical: on
-# the living room's page the marker of the run to KJ, "p.N C3 2-J1", its
-# page the kitchen's and its cell where KJ is on that page's grid (worked
+# bar's metres. Electrical: on the living room's (its first part's) page
+# the marker of the run to KJ, "p.N C3 2-J1", its page the kitchen's and its cell where KJ is on that page's grid (worked
 # out here from the page's logged frame); KJ's box table row and the
 # board-KJ run's run table row; on every page the export's local date
 # and time, the Info's CreationDate; the screen's layer (labels, lines) as
 # before the export. From the streams (inflated here): every room page's
 # floors and wall faces filled, Electrical's runs stroked, every text its
-# own Tz (and the strip's "Scale" Helvetica's width), the living room's
-# floor 120 x 80 mm at 1:50 through the page's cm, KJ's label on its own
-# page alone. The plan's export started from 3D and 3D after it.
+# own Tz (and the strip's "Scale" Helvetica's width), the study's floor
+# 240 x 120 mm at 1:25 through the page's cm, KJ's label on its own page
+# alone. The plan's export started from 3D and 3D after it.
 # [FP_PDF_ROOM_LABELS] (the case's board also on circuit 1 to SJ, the
 # kitchen's lamps and switch and the study's boxes: crowded exits) No
 # area on a room page's drawing; each room's name off the page's
 # stroked lines and markers, the kitchen's off KJ at its centroid; the
 # two runs from the board to SJ one marker; no two markers' texts over
 # each other.
+# [FP_PDF_ROOM_SPLIT] (a 9 x 6 m hall, room 4, north of the case:
+# pdfcase) Every room page at 1:20 or 1:25 (the kitchen 1:20); the
+# living room in two parts and the hall in a 2 x 2 grid, titled "room 4
+# (1/4)".., on pages in a row, page 1's list "9-12"; Hall B's page and
+# cell on part 2 in part 1's marker and its box table row, part 2's
+# marker to Hall A, no marker between HJ and SW H (one part); that short
+# run's labels level beside it; the legend (46 spare circuits) on page 1
+# and a page of its own. No text under 2 mm on any page (its em, and its
+# width squeezed: defined at the test).
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -43,15 +51,19 @@ click Button "Start editing"
 sync 5000
 C
 	for w in "0 0 9000 0" "0 0 0 7000" "6000 0 6000 7000" "9000 0 9000 4000" \
-			"0 7000 6000 7000" "0 4000 9000 4000"; do
+			"0 7000 6000 7000" "0 4000 9000 4000" "6000 7000 9000 7000" "0 7000 0 13000" \
+			"9000 7000 9000 13000" "0 13000 9000 13000"; do
 		echo "event fp_wall $w"; echo "sync 5000"
 	done
-	for r in "0 0 6000 4000" "6000 0 9000 4000" "0 4000 6000 7000"; do
+	for r in "0 0 6000 4000" "6000 0 9000 4000" "0 4000 6000 7000" "0 7000 9000 13000"; do
 		echo "event fp_room $r"; echo "sync 5000"
 	done
 	cat <<C
 event fp_elec case
 wait_log 10000 fp elec: case
+sync 5000
+event fp_elec pdfcase
+wait_log 10000 fp elec: pdfcase done
 sync 5000
 event fp_elec boxlabel KJ=J1
 wait_log 5000 fp elec: boxlabel KJ=J1 done
@@ -182,15 +194,29 @@ def overlap(a, b):
 def text(path, n):
 	return subprocess.run(["pdftotext", "-layout", "-f", str(n), "-l", str(n), path, "-"],
 			capture_output=True, text=True, check=True).stdout
+# Every text op: its Tf size, its Tm's a b c d, x, y, its Tz, its string
+def text_ops(st):
+	return [(float(m[1]), [float(m[k]) for k in range(2, 6)], float(m[6]), float(m[7]),
+			float(m[8]), m[9]) for m in re.finditer(r"BT /F\d (-?[\d.]+) Tf (-?[\d.]+) "
+			r"(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) Tm (-?[\d.]+) Tz "
+			r"\((.*?)\) Tj ET", st)]
+# A plan point's grid cell on a room page (as export_pdf.lua's cell())
+def cell_of(r, px, pz):
+	x = (r["d"][0] + r["d"][2]) / 2 + (px - r["cx"]) / r["sc"]
+	y = (r["d"][1] + r["d"][3]) / 2 + (pz - r["cz"]) / r["sc"]
+	col = int((x - r["d"][0]) / ((r["d"][2] - r["d"][0]) / r["cols"]))
+	row = int((r["d"][3] - y) / ((r["d"][3] - r["d"][1]) / r["rows"]))
+	return "%s%d" % (chr(65 + col), row + 1), x, y
 hidden = paths.pop()
-for (path, n), run, name, want in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
-		"pdf-Ground_floor-electrical.pdf"), (4, 5)):
+for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
+		"pdf-Ground_floor-electrical.pdf")):
+	elec = name.endswith("electrical.pdf")
 	assert os.path.basename(path) == name and path.startswith(t + "/u/exports/"), path
 	info = subprocess.run(["pdfinfo", path], capture_output=True, text=True)
 	assert info.returncode == 0 and info.stderr == "", info.stderr
 	pages = int(re.search(r"Pages:\s+(\d+)", info.stdout).group(1))
 	print("%s: %d pages" % (name, pages))
-	assert pages == int(n) == want, (pages, n, want)
+	assert pages == int(n), (pages, n)
 	# The export's date and time on every page's strip, local, now; the
 	# Info's CreationDate the same
 	for no in range(1, pages + 1):
@@ -200,20 +226,37 @@ for (path, n), run, name, want in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 				"%Y-%m-%d %H:%M")).total_seconds())
 		assert age < 300, (when[1], age)
 	assert re.search(r"CreationDate:\s+\S", info.stdout), info.stdout
-	# Each room's page: its number, its scale, the scale bar's metres
+	# Each room page (by its title: a split room's parts "room 4 (1/4)"):
+	# its number, its scale, the scale bar's metres
 	rooms = {}
 	for m in re.finditer(r"fp pdf: page (\d+) / (\d+) room (.+?) 1:(\d+) (\w+) centre "
 			r"(-?\d+) (-?\d+) draw ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) grid (\d+) (\d+)", run):
 		no, of, room, sc, orient = int(m[1]), int(m[2]), m[3], int(m[4]), m[5]
-		rooms[room] = dict(name=room, no=no, sc=sc, cx=int(m[6]), cz=int(m[7]),
-				d=[float(m[k]) for k in range(8, 12)], cols=int(m[12]), rows=int(m[13]))
+		rooms[room] = dict(name=room, base=re.sub(r" \(\d+/\d+\)$", "", room), no=no, sc=sc,
+				cx=int(m[6]), cz=int(m[7]), d=[float(m[k]) for k in range(8, 12)],
+				cols=int(m[12]), rows=int(m[13]))
 		tx = text(path, no)
 		assert ("Page %d / %d" % (no, pages)) in tx, (no, tx)
 		assert ("Scale 1:%d" % sc) in tx, (no, sc, tx)
-		bar = {20: "1 m", 25: "1 m", 50: "2 m", 100: "5 m"}[sc]
-		assert re.search(bar.replace(" ", " ?"), tx), (no, bar, tx)
+		assert re.search("1 ?m", tx), (no, tx)
 		print("  page %d: %s 1:%d %s" % (no, room, sc, orient))
-	assert len(rooms) == 3, rooms
+	# [FP_PDF_ROOM_SPLIT] Every room page at 1:20 or 1:25: the kitchen
+	# (3 x 4 m) at 1:20, the rest 1:25; the 9 x 6 m hall (room 4) in a 2 x
+	# 2 grid of parts, the 6 x 4 m living room (room 1) in two side by side
+	# (4.6 m is 184 mm at 1:25, a landscape page's drawing 176 mm high),
+	# the parts' pages in a row; page 1's list the rooms' pages and ranges
+	hall = ["room 4 (%d/4)" % k for k in range(1, 5)]
+	want = ["room 1 (1/2)", "room 1 (2/2)", "room 2", "room 3"] + hall
+	assert sorted(rooms, key=lambda r: rooms[r]["no"]) == want, sorted(rooms)
+	nos = [rooms[r]["no"] for r in want]
+	assert nos == list(range(nos[0], nos[0] + len(want))), nos
+	assert all(r["sc"] == (20 if r["name"] == "room 2" else 25) for r in rooms.values()), rooms
+	idx = text(path, 1)
+	for base in ("room 1", "room 2", "room 3", "room 4"):
+		ns = [r["no"] for r in rooms.values() if r["base"] == base]
+		pg = str(min(ns)) if len(ns) == 1 else "%d-%d" % (min(ns), max(ns))
+		assert re.search(re.escape(base) + r"\s+[\d.]+ m2\s+%s\b" % pg, idx), (base, pg, idx)
+	print("  index: room 4 on %d-%d" % (rooms[hall[0]]["no"], rooms[hall[3]]["no"]))
 	# Every text with its own Tz (a squeeze not carried to the next); the
 	# strip's "Scale" after the drawing's squeezed labels as wide as
 	# Helvetica has it (S c a l e: 2.501 em at 3 mm)
@@ -223,27 +266,42 @@ for (path, n), run, name, want in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		for bt in re.findall(r"BT (.*?) ET", st):
 			assert " Tz " in bt, (no, bt)
 	for r in rooms.values():
-		w, want = width_pt(path, r["no"], "Scale"), 2.501 * 3 * 72 / 25.4
-		assert abs(w - want) / want < 0.02, (r["no"], w, want)
-	# The scale: the living room's floor (6 x 4 m) 120 x 80 mm on the paper
-	# at 1:50, in points through the page's cm, within 0.05 %
-	living = [r for r in rooms.values() if r["cz"] == 2000 and r["cx"] == 3000][0]
-	st = sts[living["no"] - 1]
+		w, want_w = width_pt(path, r["no"], "Scale"), 2.501 * 3 * 72 / 25.4
+		assert abs(w - want_w) / want_w < 0.02, (r["no"], w, want_w)
+	# [FP_PDF_ROOM_SPLIT] No text under 2 mm on any page. A text's em on
+	# the paper: its Tf size (the page's cm makes a unit a mm) times its
+	# Tm's scale (sqrt |ad - bc|: 1 when only turned); its width: that em
+	# times its Tz / 100, the squeeze. Both 2 mm at least: no text smaller
+	# or narrower than unsqueezed 2 mm Helvetica (to the content's
+	# rounding: Tm to 4 decimals, Tz to 2)
+	least = 99
+	for no, st in enumerate(sts, 1):
+		ops = text_ops(st)
+		assert len(ops) == st.count("BT /"), (no, len(ops), st.count("BT /"))
+		for o in ops:
+			a, b, c, d = o[1]
+			em = o[0] * abs(a * d - b * c) ** 0.5
+			least = min(least, em, em * o[4] / 100)
+			assert em >= 1.995 and em * o[4] / 100 >= 1.995, (no, o, em)
+	print("  smallest text: %.3f mm (em or squeezed width)" % least)
+	# The scale: the study's floor (6 x 3 m) 240 x 120 mm on the paper at
+	# 1:25, in points through the page's cm, within 0.05 %
+	st = sts[rooms["room 3"]["no"] - 1]
 	k = float(re.match(r"([\d.]+) 0 0 ([\d.]+) 0 0 cm", st)[1])
-	floor = [p for p in polys(st) if abs((p[2] - p[0]) - 120) < 1 and abs((p[3] - p[1]) - 80) < 1]
+	floor = [p for p in polys(st) if abs((p[2] - p[0]) - 240) < 1 and abs((p[3] - p[1]) - 120) < 1]
 	assert floor, polys(st)[:10]
-	for want, got in ((120, floor[0][2] - floor[0][0]), (80, floor[0][3] - floor[0][1])):
-		assert abs(got * k - want * 72 / 25.4) / (want * 72 / 25.4) < 0.0005, (got, k, want)
+	for want_mm, got in ((240, floor[0][2] - floor[0][0]), (120, floor[0][3] - floor[0][1])):
+		assert abs(got * k - want_mm * 72 / 25.4) / (want_mm * 72 / 25.4) < 0.0005, (got, k, want_mm)
 	# Each room's page: the floors and the walls' cut faces filled (the
 	# walls' dark grey, under the layer as dimmed); in Electrical its runs
 	# stroked in their circuits' colours
-	elec = name.endswith("electrical.pdf")
 	wall = [c + (1 - c) * (0.75 if elec else 0) for c in (0.16, 0.16, 0.18)]
 	def near(col):
 		return col and all(abs(float(a) - b) < 0.011 for a, b in zip(col.split(), wall))
 	for r in rooms.values():
 		ps = polys(sts[r["no"] - 1])
-		assert len(ps) >= 6 and any(near(p[4]) for p in ps), (r["no"], wall, set(p[4] for p in ps))
+		assert len(ps) >= 3 and any(near(p[4]) for p in ps), (r["no"], wall, set(p[4] for p in ps))
+	living = rooms["room 1 (1/2)"]
 	if elec:
 		assert "0.85 0.2 0.1 RG" in sts[living["no"] - 1], "circuit 1's runs"
 	# [FP_PDF_ROOM_LABELS] The room pages' drawings with no areas (page 1's
@@ -262,7 +320,7 @@ for (path, n), run, name, want in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		assert "m2) Tj" not in st, r["no"]
 		ss = segs(st)
 		mine = [l for l in labels if l[0] == r["no"]]
-		assert len(mine) == 3 and mine[0][1] == r["name"] and not mine[0][3], mine
+		assert len(mine) == 4 and mine[0][1] == r["base"] and not mine[0][3], mine
 		for no, nm, b, cen in mine:
 			if not cen:
 				bad = [s for s in ss if hits(s, b)]
@@ -274,25 +332,15 @@ for (path, n), run, name, want in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			assert a[0] != b[0] or not overlap(a[1], b[1]), (a, b)
 	print("  room labels %d off the lines, %d markers apart" % (len([l for l in labels
 			if not l[3]]), len(marks)))
-	idx = text(path, 1)
-	for r in rooms:
-		assert re.search(re.escape(r) + r"\s+[\d.]+ m2\s+%d" % rooms[r]["no"], idx), (r, idx)
-	# The largest scales that fit: the 6 x 4 m rooms at 1:50, the kitchen
-	# (3 x 4 m) at 1:25
-	by_area = sorted(rooms.values(), key=lambda r: r["sc"])
-	assert [r["sc"] for r in by_area] == [25, 50, 50], by_area
-	if name.endswith("plan.pdf"):
+	if not elec:
 		continue
-	kitchen = by_area[0]
-	living = [r for r in by_area[1:] if r["cz"] == 2000][0]
+	kitchen = rooms["room 2"]
 	# KJ's cell on the kitchen's page: its plan point (7500, 2000) on the
-	# paper, in the grid's columns (A..) and rows (1.. down)
+	# paper, in the grid's columns (A..) and rows (1.. down); its marker on
+	# the page of the living room's part with the board
 	k = kitchen
-	x = (k["d"][0] + k["d"][2]) / 2 + (7500 - k["cx"]) / k["sc"]
-	y = (k["d"][1] + k["d"][3]) / 2 + (2000 - k["cz"]) / k["sc"]
-	col = int((x - k["d"][0]) / ((k["d"][2] - k["d"][0]) / k["cols"]))
-	row = int((k["d"][3] - y) / ((k["d"][3] - k["d"][1]) / k["rows"]))
-	marker = "p.%d %s%d 2-J1" % (k["no"], chr(65 + col), row + 1)
+	kc, x, y = cell_of(k, 7500, 2000)
+	marker = "p.%d %s 2-J1" % (k["no"], kc)
 	tx = text(path, living["no"])
 	# The kitchen's name off KJ's symbol at its centroid; the two runs from
 	# the board to SJ (circuits 1 and 3) one marker on the living room's page
@@ -310,24 +358,58 @@ for (path, n), run, name, want in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		n = sts[r["no"] - 1].count("(2-J1) Tj")
 		assert n == (1 if r is kitchen else 0), (r["no"], n)
 	# The tables' page: KJ's row, the board-KJ run's row
-	tab = text(path, 2)
+	table_no = int(re.search(r"fp pdf: page (\d+) / \d+ table", run)[1])
+	tab = text(path, table_no)
 	box = re.search(r"\n\s*2-J1\s+KJ\s+ceiling\s+(\d+)\s+(\w+)", tab)
 	assert box and int(box[1]) == k["no"] and box[2] == marker.split()[1], tab
 	run_row = re.search(r"\n\s*1,2,3-B\s+2-J1\s+(.+?)\s+([\d.]+) m\n", tab)
 	assert run_row, tab
 	print("  box row %r, run row %r" % (box[0].strip(), run_row[0].strip()))
+	# [FP_PDF_ROOM_SPLIT] The hall's parts: Hall B (7000, 11500) on part 2,
+	# its page and cell there in part 1's marker of the run Hall A - Hall
+	# B (and in its box table row), Hall A's in part 2's; the run HJ - SW
+	# H on part 3 alone none
+	h = [rooms[r] for r in hall]
+	hb = "p.%d %s Hall B" % (h[1]["no"], cell_of(h[1], 7000, 11500)[0])
+	ha = "p.%d %s Hall A" % (h[0]["no"], cell_of(h[0], 2000, 11500)[0])
+	assert hb in text(path, h[0]["no"]), (hb, text(path, h[0]["no"]))
+	assert ("fp pdf: marker page %d: %s\n" % (h[0]["no"], hb)) in run, hb
+	assert ("fp pdf: marker page %d: %s\n" % (h[1]["no"], ha)) in run, ha
+	assert not re.search(r"fp pdf: marker page %d: [^\n]*SW H\n" % h[2]["no"], run)
+	row = re.search(r"\n\s*Hall B\s+ceiling\s+(\d+)\s+(\w+)", tab)
+	assert row and "p.%s %s Hall B" % (row[1], row[2]) == hb, (hb, tab)
+	print("  hall: part 1's marker %r, part 2's %r" % (hb, ha))
+	# The run HJ (1000, 7300) - SW H (on the wall at z 7000): too short
+	# for its label at 2 mm along it, so beside it, level: the texts near
+	# its middle on part 3's page (but the boxes' labels) level
+	_, mx, my = cell_of(h[2], 1000, 7150)
+	near_t = [o for o in text_ops(sts[h[2]["no"] - 1]) if abs(o[2] - mx) < 15 and
+			abs(o[3] - my) < 15 and o[5] not in ("HJ", "SW H") and not o[5].startswith("p.")]
+	assert near_t and all(abs(o[1][1]) < 1e-3 and o[1][0] > 0 for o in near_t), near_t
+	print("  short run's labels beside it: %s" % [o[5] for o in near_t])
+	# The legend over page 1 and a page of its own (46 spare circuits), the
+	# markers' note after its last line
+	leg = [int(m) for m in re.findall(r"fp pdf: page (\d+) / \d+ legend", run)]
+	assert leg == [2], leg
+	assert "Legend" in idx and "p.5 C3 2-K1" not in idx, idx
+	lt = text(path, leg[-1])
+	assert "Spare 50" in lt and "p.5 C3 2-K1: the run" in lt, lt
+	print("  legend continued on page %d" % leg[-1])
 # KJ existing and the View panel's existing hidden: not drawn, not in the
 # box table; the living room's marker naming it with no page
 path, n = hidden
-tab, tx = text(path, 2), text(path, living["no"])
+living_no = int(re.search(r"fp pdf: page (\d+) / \d+ room room 1 \(1/2\)", runs[2])[1])
+kitchen_no = int(re.search(r"fp pdf: page (\d+) / \d+ room room 2 ", runs[2])[1])
+tab = text(path, int(re.search(r"fp pdf: page (\d+) / \d+ table", runs[2])[1]))
+tx = text(path, living_no)
 assert not re.search(r"\n\s*2-J1\s+KJ", tab) and re.search(r"\n\s*1,2,3-B\s+2-J1", tab), tab
-assert "p.4 D5 2-J1" not in tx and "fp pdf: marker page %d: 2-J1\n" % living["no"] in runs[2], tx
+assert not re.search(r"p\.\d+ \w+ 2-J1", tx) and "fp pdf: marker page %d: 2-J1\n" % living_no in runs[2], tx
 # (on the kitchen's page its runs' markers alone: no box label)
-km = runs[2].count("fp pdf: marker page %d: 2-J1\n" % kitchen["no"])
-assert streams(path)[kitchen["no"] - 1].count("(2-J1) Tj") == km, km
+km = runs[2].count("fp pdf: marker page %d: 2-J1\n" % kitchen_no)
+assert streams(path)[kitchen_no - 1].count("(2-J1) Tj") == km, km
 print("  KJ hidden: %s pages, no box row, marker '2-J1'" % n)
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart"
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
 	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png"

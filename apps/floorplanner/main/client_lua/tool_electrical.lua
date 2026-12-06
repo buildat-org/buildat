@@ -3061,13 +3061,17 @@ local function build_lines(y)
 			local _, _, _, _, long = middle(pts)
 			-- A label as wide as the curve between its boxes' symbols at
 			-- most (a character half its em), the text smaller to fit
-			-- simplified: shrunk, to half the text at least
+			-- simplified: shrunk, to half the text at least ([FP_PDF_ROOM_SPLIT]
+			-- a PDF's to el_text_min, 2 mm on paper; short: not fitting so)
+			local least, short = st.el_text_min or 0.5 * tm, false
 			local function fit(lines)
 				local n = 0
 				for _, l in ipairs(lines) do
 					n = math.max(n, #l)
 				end
-				return math.max(0.5 * tm, math.min(tm, (long - 3 * s) / (0.5 * n)))
+				local f = (long - 3 * s) / (0.5 * n)
+				short = short or f < least
+				return math.max(least, math.min(tm, f))
 			end
 			local num, over = {}, {}
 			if on(2) then
@@ -3157,6 +3161,7 @@ local function build_lines(y)
 			else
 				local over_t, fo = #over > 0 and table.concat(over, "\n"), fit(over)
 				local fc = cond and fit({cond})
+				short = short and st.el_text_min
 				-- A block g off the curve at p (on the text's up side if g > 0)
 				local function at(px, pz, lx, lz, text, size, g)
 					local va = g > 0 and magic.VA_BOTTOM or magic.VA_TOP
@@ -3197,20 +3202,41 @@ local function build_lines(y)
 						end
 					end
 				end
-				-- (meeting something, then on the run's side of the walls:
-				-- in its room)
-				local cd = avoid and (place(free) or place(off_walls)) or
-						arrange(0.5, 0.8 * s + 0.15 * tm, 1, -1)
-				mx, mz, ux, uz = cd[1], cd[2], cd[3], cd[4]
-				local lx, lz = label_u(ux, uz)
-				-- Up on the text: the run's left as it reads
-				local vx, vz = -lz, lx
-				local yaw = math.deg(math.atan2(-lz, lx))
-				for _, k in ipairs({{cd.o, over_t, fo}, {cd.u, cond, fc}}) do
-					if k[1] then
-						blocks[#blocks + 1], bl[#bl + 1] = k[1].r, k[1].r
-						text3d(mx + vx * k[1].g, y, mz + vz * k[1].g, k[2], k[3], col, yaw,
-								magic.HA_CENTER, k[1].va)
+				if short then
+					-- A PDF's label too long for its run at the least text: level,
+					-- in one block at the text's size beside the run's middle, on
+					-- its free side
+					mx, mz, ux, uz = middle(pts)
+					local text = over_t and cond and over_t .. "\n" .. cond or over_t or cond
+					local c
+					for _, k in ipairs({1, -1}) do
+						local vx, vz = -uz * k, ux * k
+						local g = 0.8 * s + 0.15 * tm
+						local ha, va = align(vx, vz)
+						local x, z = mx + vx * g, mz + vz * g
+						local r = block(x, z, 1, 0, text, tm, ha, va)
+						if not c or avoid and not c.ok and free(r, nil, id) then
+							c = {x, z, ha, va, r, ok = free(r, nil, id)}
+						end
+					end
+					blocks[#blocks + 1], bl[1] = c[5], c[5]
+					text3d(c[1], y, c[2], text, tm, col, 0, c[3], c[4])
+				else
+					-- (meeting something, then on the run's side of the walls:
+					-- in its room)
+					local cd = avoid and (place(free) or place(off_walls)) or
+							arrange(0.5, 0.8 * s + 0.15 * tm, 1, -1)
+					mx, mz, ux, uz = cd[1], cd[2], cd[3], cd[4]
+					local lx, lz = label_u(ux, uz)
+					-- Up on the text: the run's left as it reads
+					local vx, vz = -lz, lx
+					local yaw = math.deg(math.atan2(-lz, lx))
+					for _, k in ipairs({{cd.o, over_t, fo}, {cd.u, cond, fc}}) do
+						if k[1] then
+							blocks[#blocks + 1], bl[#bl + 1] = k[1].r, k[1].r
+							text3d(mx + vx * k[1].g, y, mz + vz * k[1].g, k[2], k[3], col, yaw,
+									magic.HA_CENTER, k[1].va)
+						end
 					end
 				end
 			end

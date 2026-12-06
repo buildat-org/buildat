@@ -9,10 +9,11 @@
 -- destination page, row, col numbers. in non-electrical mode with a scale
 -- indicator per page"). A4; page 1 the rooms (net area, page), in
 -- Electrical also the symbol legend, then the box and run tables; a page
--- a room by name, each at the largest of 1:20/1:25/1:50/1:100 its room
--- fits (1:200 when none does), portrait or landscape, the floor's
--- architecture clipped to the page (room floors, cut faces, the plan's
--- lines; the room names, placed off the page's lines and texts).
+-- a room by name, at 1:20 where its room fits, else 1:25, portrait or
+-- landscape ([FP_PDF_ROOM_SPLIT]: a room too big for that in parts, a
+-- page each), the floor's architecture clipped to the page (room floors,
+-- cut faces, the plan's lines; the room names, placed off the page's
+-- lines and texts). No text under 2 mm (its em, and its width squeezed).
 -- Electrical: on a room's page its boxes (by where they are: the wall
 -- point 10 mm into the room, a ceiling box's own) and the runs with an
 -- end there, as the plan view draws them
@@ -24,7 +25,7 @@
 -- simplified: the current floor only (a riser's marker names the floor
 -- and the box), no options, no materials legend, no runs only passing
 -- through, no reference images or textures, no text halo; the page 1
--- room list in one column (its rows smaller to fit)
+-- room list in one column (its rows closer to fit)
 return function(E)
 local S, M, magic, log, geom = E.S, E.M, E.magic, E.log, E.geom
 local el = E.electrical
@@ -32,11 +33,13 @@ local ok, err, P = buildat.run_script_file("main/pdf.lua")
 assert(ok and type(P) == "table", "floorplanner: pdf.lua: " .. tostring(err))
 
 local A4W, A4H, MARGIN, STRIP, BAND, CELL = 210, 297, 10, 14, 5, 30
-local ROOM_SCALES = {20, 25, 50, 100, 200}
+local ROOM_SCALES = {20, 25}
 local ALL_SCALES = {20, 25, 50, 100, 200, 500, 1000}
--- Plan mm round a room on its page; paper mm: text, a symbol's unit, the
--- lines, a pixel for the layer's pixel-sized things (a twin's lanes)
-local PAD, TEXT_MM, SYM_MM, PX_MM = 600, 2.5, 1.9, 0.25
+-- Plan mm round a room on its page and a split room's parts' overlap;
+-- paper mm: text, the least text (its em, and its width squeezed), a
+-- symbol's unit, the lines, a pixel for the layer's pixel-sized things (a
+-- twin's lanes)
+local PAD, OVERLAP, TEXT_MM, MIN_MM, SYM_MM, PX_MM = 300, 200, 2.5, 2, 1.9, 0.25
 local ROW = 5
 local BLACK, GREY = {0.1, 0.1, 0.12}, {0.45, 0.45, 0.48}
 local HA_L, HA_R, VA_T, VA_B = magic.HA_LEFT, magic.HA_RIGHT, magic.VA_TOP,
@@ -46,13 +49,14 @@ local job
 
 -- **A text block as Text3D lays one out** (tool_electrical.lua's block()
 -- estimates it: half an em a character, so each line is squeezed to that
--- at most): its lines (WinAnsi), width and height (the first line's cap
--- to the last's baseline)
+-- at most, and to MIN_MM wide at most): its lines (WinAnsi), width and
+-- height (the first line's cap to the last's baseline)
 local function block(text, em, bold)
 	local lines, wide = {}, 0
 	for l in (text .. "\n"):gmatch("([^\n]*)\n") do
 		local s = P.winansi(l)
-		local w, most = P.width(s, bold) * em, #s * 0.5 * em
+		local w = P.width(s, bold) * em
+		local most = math.max(#s * 0.5 * em, w * MIN_MM / em)
 		local tz = w > most and most > 0 and 100 * most / w or nil
 		lines[#lines + 1] = {s = s, w = tz and most or w, tz = tz}
 		wide = math.max(wide, tz and most or w)
@@ -185,7 +189,7 @@ local function elec_at(n)
 		-- All circuits, no warnings; on the drawing a box's label and a run's
 		-- cable and circuit (E.elec_collect has them as a PDF's), the legend
 		over.el_circuit, over.el_warn, over.el_labels = 0, 0, 2 + 4 + 128
-		over.el_text, over.el_sym = TEXT_MM * n, SYM_MM * n
+		over.el_text, over.el_sym, over.el_text_min = TEXT_MM * n, SYM_MM * n, MIN_MM * n
 		local L = E.elec_collect(over, PX_MM * n)
 		-- (each owner's first line's colour: a run's marker's)
 		L.colors = {}
@@ -225,11 +229,63 @@ local function fit(pg, x0, z0, x1, z1, scales)
 		for _, land in ipairs(order) do
 			frame(pg, land, n, cx, cz)
 			if bw / n <= pg.d[3] - pg.d[1] and bh / n <= pg.d[4] - pg.d[2] then
-				return
+				return true
 			end
 		end
 	end
 	frame(pg, order[1], scales[#scales], cx, cz)
+end
+
+-- A polygon clipped to a box {x0, z0, x1, z1} (an edge at +-math.huge
+-- none)
+local function clip(pts, b)
+	for _, e in ipairs({{-1, 0, -b[1]}, {0, -1, -b[2]}, {1, 0, b[3]}, {0, 1, b[4]}}) do
+		pts = geom.clip(pts, {}, e[1], e[2], e[3])
+	end
+	return pts
+end
+
+-- [FP_PDF_ROOM_SPLIT] **A room's pages**: one at 1:20 where it fits
+-- (either way), else at 1:25; too big for that, the fewest parts of a
+-- grid at 1:25, the room's extent and PAD cut into equal windows
+-- overlapping by OVERLAP, top row first, each a page "name (k/n)" round
+-- its window. A part's cut (its window less the overlap's half; none at
+-- the room's outer edges) holds its boxes, and its poly (the room in its
+-- cut) is where its runs' markers go
+local function room_parts(rm, x0, z0, x1, z1)
+	local pts = E.room_data[rm.id].pts
+	local pg = {kind = "room", room = rm.id, title = rm.name, poly = pts}
+	if fit(pg, x0, z0, x1, z1, ROOM_SCALES) then
+		return {pg}
+	end
+	local bw, bh, n = x1 - x0 + 2 * PAD, z1 - z0 + 2 * PAD, ROOM_SCALES[#ROOM_SCALES]
+	local best
+	for _, land in ipairs({true, false}) do
+		frame(pg, land, n, 0, 0)
+		local c = math.ceil((bw - OVERLAP) / ((pg.d[3] - pg.d[1]) * n - OVERLAP))
+		local r = math.ceil((bh - OVERLAP) / ((pg.d[4] - pg.d[2]) * n - OVERLAP))
+		-- (of as many, the room's longer side cut)
+		if not best or c * r < best.c * best.r or c * r == best.c * best.r and
+				(bw > bh and c > best.c or bw <= bh and r > best.r) then
+			best = {land = land, c = c, r = r}
+		end
+	end
+	local c, r, ov = best.c, best.r, OVERLAP
+	local pw, ph = (bw + (c - 1) * ov) / c, (bh + (r - 1) * ov) / r
+	local parts = {}
+	for j = 0, r - 1 do
+		for i = 0, c - 1 do
+			local wx, wz = x0 - PAD + i * (pw - ov), z1 + PAD - j * (ph - ov)
+			local cut = {i == 0 and -math.huge or wx + ov / 2,
+				j == r - 1 and -math.huge or wz - ph + ov / 2,
+				i == c - 1 and math.huge or wx + pw - ov / 2, j == 0 and math.huge or wz - ov / 2}
+			local p = {kind = "room", room = rm.id, cut = cut, poly = clip(pts, cut),
+				title = rm.name .. " (" .. #parts + 1 .. "/" .. c * r .. ")"}
+			frame(p, best.land, n, wx + pw / 2, wz - ph / 2)
+			parts[#parts + 1] = p
+		end
+	end
+	return parts
 end
 
 -- Plan mm to the page's paper mm
@@ -418,7 +474,8 @@ local function room_labels(c, pg)
 			rx0, ry0, rx1, ry1 = math.min(rx0, x), math.min(ry0, y), math.max(rx1, x),
 					math.max(ry1, y)
 		end
-		local cx, cy = px(pg, geom.centroid(r.pts))
+		-- (a part's room from the middle of its part)
+		local cx, cy = px(pg, geom.centroid(id == pg.room and #pg.poly > 0 and pg.poly or r.pts))
 		local _, w, h = block(name, 3)
 		-- its box round a point: cap to descender, 1 mm round
 		local l, rt, dn, up = w / 2 + 1, w / 2 + 1, h / 2 + P.DESC * 3 + 1, h / 2 + 1
@@ -459,17 +516,17 @@ local function room_labels(c, pg)
 			end
 			return true
 		end
-		local x, y = cx, cy
+		local x, y, found = cx, cy, false
 		for _, o in ipairs(OFFSETS) do
 			if free(cx + o[1], cy + o[2]) then
-				x, y = cx + o[1], cy + o[2]
+				x, y, found = cx + o[1], cy + o[2], true
 				break
 			end
 		end
 		c.text(x, y, name, 3, lc, 0, magic.HA_CENTER, magic.VA_CENTER, true)
 		local b = c.boxes[#c.boxes]
 		log:info(string.format("fp pdf: room label page %d: %s %.2f %.2f %.2f %.2f%s",
-				pg.no, name, b[1], b[2], b[3], b[4], x == cx and y == cy and " centroid" or ""))
+				pg.no, name, b[1], b[2], b[3], b[4], not found and " centroid" or ""))
 	end
 end
 
@@ -579,8 +636,7 @@ local function electrical(c, pg)
 		local own = pg.boxes[e.ints.a] and e.ints.a or e.ints.b
 		local other = own == e.ints.a and e.ints.b or e.ints.a
 		local ob = d.ents[other]
-		local poly = pg.room and E.room_data[pg.room].pts or
-				job.box_room[other] and E.room_data[job.box_room[other]].pts
+		local poly = pg.poly or job.box_room[other] and E.room_data[job.box_room[other]].pts
 		if pts and #pts >= 2 and ob and not pg.boxes[other] and
 				(poly or ob.ints.layout ~= S.layout) then
 			local b = byid[own]
@@ -644,8 +700,7 @@ end
 -- the first free of the spots a row up or down from it, the run's way
 -- out first (near markers stacked in a column), with a line to the tip;
 -- else there ([FP_PDF_ROOM_LABELS])
--- simplified: 12 rows each way at most; a crowded room (a big room at
--- 1:50) not split across pages
+-- simplified: 12 rows each way at most
 local function draw_markers(c, pg, marks)
 	local d = pg.d
 	for _, m in ipairs(marks) do
@@ -653,8 +708,7 @@ local function draw_markers(c, pg, marks)
 		local tri = {{tx, ty}, {tx - ux * 2.2 - uz * 0.9, ty - uz * 2.2 + ux * 0.9},
 			{tx - ux * 2.2 + uz * 0.9, ty - uz * 2.2 - ux * 0.9}}
 		c.poly(tri, col)
-		local s = P.winansi(text)
-		local w = math.min(P.width(s), #s * 0.5) * TEXT_MM
+		local _, w = block(text, TEXT_MM)
 		local h = P.CAP * TEXT_MM
 		-- its left and bottom edges past the tip, by the way the run goes
 		local x = ux > 0.38 and tx + 1.2 or ux < -0.38 and tx - 1.2 - w or tx - w / 2
@@ -706,31 +760,146 @@ local function draw_markers(c, pg, marks)
 	end
 end
 
--- A table's row: texts in columns {x, width}, each squeezed to its width
+-- A table's row: texts in columns {x, width}, each squeezed to its width,
+-- to MIN_MM wide at most
+-- simplified: past that cut short ("..."), not wrapped
 local function row_text(c, y, cols, texts, bold)
+	local function w(s)
+		return P.width(s, bold) * TEXT_MM
+	end
 	for i, t in ipairs(texts) do
 		local s = P.winansi(t)
-		local w = P.width(s, bold) * 2.5
 		local x, wd = cols[i][1], cols[i][2] - 1.5
-		c.put(P.text(x, y, 2.5, s, 0, w > wd and 100 * wd / w or nil, bold))
+		if w(s) * MIN_MM / TEXT_MM > wd then
+			repeat
+				s = s:sub(1, -2)
+			until #s <= 1 or w(s .. "...") * MIN_MM / TEXT_MM <= wd
+			s = s .. "..."
+		end
+		c.put(P.text(x, y, TEXT_MM, s, 0, w(s) > wd and 100 * wd / w(s) or nil, bold))
+	end
+end
+
+-- **The layer's legend**, as the plan view draws it, scaled (its text at
+-- its size where page 1's right column is wide enough, MIN_MM at least)
+-- and cut between its rows into columns: page 1's right one, then two a
+-- page on pages of their own ([FP_PDF_ROOM_SPLIT]); each column {x, y on
+-- its paper, the plan z of its top and bottom, its page (0: page 1)}
+-- simplified: a line too long for its column at MIN_MM runs past it
+local LEGEND_TOP = A4H - MARGIN - 18
+local function legend_layout()
+	local L = elec_at(job.legend_n)
+	local lg = {lx0 = math.huge, lz0 = math.huge, lz1 = -math.huge, cols = {}}
+	local zs = {}
+	for _, t in ipairs(L.texts) do
+		if t[9] == "legend" then
+			lg.lx0, lg.lz0, lg.lz1 = math.min(lg.lx0, t[1]), math.min(lg.lz0, t[2] - t[4]),
+					math.max(lg.lz1, t[2] + t[4])
+			zs[#zs + 1] = t[2]
+		end
+	end
+	for _, l in ipairs(L.lines) do
+		if l[6] == "legend" then
+			lg.lx0 = math.min(lg.lx0, l[1], l[3])
+		end
+	end
+	-- (its width as block() estimates a text's: half an em a character)
+	local lx1 = lg.lx0
+	for _, t in ipairs(L.texts) do
+		if t[9] == "legend" then
+			lx1 = math.max(lx1, t[1] + #P.winansi(t[3]) * 0.5 * t[4])
+		end
+	end
+	local gx = A4W / 2 + 5
+	local wide, n = A4W - MARGIN - 3 - gx, job.legend_n
+	lg.f = math.max(MIN_MM / (TEXT_MM * n), math.min(1 / n, lx1 > lg.lx0 and
+			wide / (lx1 - lg.lx0) or math.huge))
+	-- The columns: rows down to the first that does not fit (room kept
+	-- under each for the markers' note)
+	table.sort(zs, function(a, b) return a > b end)
+	local cont_top = A4H - MARGIN - 8
+	local function column(top)
+		local k = #lg.cols - 1
+		local c = k < 0 and {x = gx, y = LEGEND_TOP + 3, page = 0, h = LEGEND_TOP -
+				MARGIN - STRIP - 30} or {x = k % 2 == 0 and MARGIN + 5 or gx, y = cont_top,
+				page = math.floor(k / 2) + 1, h = cont_top - MARGIN - STRIP - 15}
+		c.top = top
+		lg.cols[#lg.cols + 1] = c
+		return c
+	end
+	local col, last = column(lg.lz1), nil
+	for i, z in ipairs(zs) do
+		local b = zs[i + 1] and (z + zs[i + 1]) / 2 or lg.lz0
+		if last and (col.top - b) * lg.f > col.h then
+			col.bottom = last
+			col = column(last)
+		end
+		last = b
+	end
+	col.bottom = lg.lz0
+	lg.pages = col.page
+	job.legend = lg
+end
+
+-- A legend column's lines (by their middle) and texts
+local function draw_legend(c, col)
+	local L, lg = elec_at(job.legend_n), job.legend
+	local f = lg.f
+	local function at(x, z)
+		return col.x + (x - lg.lx0) * f, col.y + (z - col.top) * f
+	end
+	local function mine(z)
+		return z <= col.top and (z > col.bottom or col.bottom == lg.lz0)
+	end
+	for _, l in ipairs(L.lines) do
+		if l[6] == "legend" and mine((l[2] + l[4]) / 2) then
+			local a1, a2 = at(l[1], l[2])
+			local b1, b2 = at(l[3], l[4])
+			c.line(a1, a2, b1, b2, rgb(l[5]), 0.25)
+		end
+	end
+	for _, t in ipairs(L.texts) do
+		if t[9] == "legend" and mine(t[2]) then
+			local x, y = at(t[1], t[2])
+			c.text(x, y, t[3], t[4] * f, rgb(t[5]), -t[6], t[7], t[8])
+		end
+	end
+end
+
+-- The markers' note, under the legend's last column
+local function legend_note(c, col)
+	c.text(col.x, col.y - math.max(0, col.top - col.bottom) * job.legend.f - 4,
+			"p.5 C3 2-K1: the run goes on to box 2-K1,\n" ..
+			"on page 5 in grid cell C3 (arrowhead: its way)", TEXT_MM, BLACK, 0, HA_L, VA_T)
+end
+
+-- A page of the legend's columns past page 1's
+local function legend_page(c, pg)
+	local cols = job.legend.cols
+	for i, col in ipairs(cols) do
+		if col.page == pg.k then
+			draw_legend(c, col)
+			if i == #cols then
+				legend_note(c, col)
+			end
+		end
 	end
 end
 
 -- **Page 1**: the rooms, in Electrical the symbol legend beside them
 local function index_page(c, pg)
-	local d = E.doc
 	c.fill_rgb(BLACK)
 	c.text(MARGIN + 5, pg.h - MARGIN - 5, job.subtitle, 5, BLACK, 0, HA_L, VA_T,
 			false, true)
-	local top = pg.h - MARGIN - 18
+	local top = LEGEND_TOP
 	local n = #job.rooms + 2
 	local step = math.min(ROW, (top - MARGIN - STRIP - 5) / n)
 	local cols = {{MARGIN + 5, 50}, {MARGIN + 55, 25}, {MARGIN + 80, 15}}
 	row_text(c, top, cols, {"Room", "Net area", "Page"}, true)
 	local total = 0
 	for i, rm in ipairs(job.rooms) do
-		row_text(c, top - i * step, cols, {rm.name, E.m2(rm.net),
-				rm.page and tostring(rm.page) or "-"})
+		row_text(c, top - i * step, cols, {rm.name, E.m2(rm.net), not rm.first and "-" or
+				rm.first == rm.last and tostring(rm.first) or rm.first .. "-" .. rm.last})
 		total = total + rm.net
 	end
 	row_text(c, top - (#job.rooms + 1) * step, cols, {"Total", E.m2(total), ""},
@@ -738,54 +907,11 @@ local function index_page(c, pg)
 	if not job.elec_mode then
 		return
 	end
-	-- The layer's legend, as the plan view draws it, scaled into the right
-	-- column (at its text size where it fits)
-	local L = elec_at(job.legend_n)
-	local lx0, lz0, lz1 = math.huge, math.huge, -math.huge
-	for _, t in ipairs(L.texts) do
-		if t[9] == "legend" then
-			lx0, lz0, lz1 = math.min(lx0, t[1]), math.min(lz0, t[2] - t[4]),
-					math.max(lz1, t[2] + t[4])
-		end
+	local col = job.legend.cols[1]
+	draw_legend(c, col)
+	if #job.legend.cols == 1 then
+		legend_note(c, col)
 	end
-	for _, l in ipairs(L.lines) do
-		if l[6] == "legend" then
-			lx0 = math.min(lx0, l[1], l[3])
-		end
-	end
-	-- (its width as block() estimates a text's: half an em a character)
-	local lx1 = lx0
-	for _, t in ipairs(L.texts) do
-		if t[9] == "legend" then
-			lx1 = math.max(lx1, t[1] + #P.winansi(t[3]) * 0.5 * t[4])
-		end
-	end
-	local gx, gy = A4W / 2 + 5, top + 3
-	local avail, wide = top - MARGIN - STRIP - 30, A4W - MARGIN - 3 - gx
-	if lz1 > lz0 then
-		local f = math.min(1 / job.legend_n, avail / (lz1 - lz0),
-				lx1 > lx0 and wide / (lx1 - lx0) or math.huge)
-		local function at(x, z)
-			return gx + (x - lx0) * f, gy + (z - lz1) * f
-		end
-		for _, l in ipairs(L.lines) do
-			if l[6] == "legend" then
-				local a1, a2 = at(l[1], l[2])
-				local b1, b2 = at(l[3], l[4])
-				c.line(a1, a2, b1, b2, rgb(l[5]), 0.25)
-			end
-		end
-		for _, t in ipairs(L.texts) do
-			if t[9] == "legend" then
-				local x, y = at(t[1], t[2])
-				c.text(x, y, t[3], t[4] * f, rgb(t[5]), -t[6], t[7], t[8])
-			end
-		end
-		gy = gy - (lz1 - lz0) * f
-	end
-	c.text(gx, gy - 4, "p.5 C3 2-K1: the run goes on to box 2-K1,\n" ..
-			"on page 5 in grid cell C3 (arrowhead: its way)", TEXT_MM, BLACK, 0,
-			HA_L, VA_T)
 end
 
 -- The box and run tables, over pages: their rows, each {texts, bold}
@@ -871,6 +997,9 @@ local function draw_page(pg)
 	if pg.kind == "index" then
 		index_page(c, pg)
 		strip(c, pg, "Rooms" .. (job.elec_mode and " and legend" or ""))
+	elseif pg.kind == "legend" then
+		legend_page(c, pg)
+		strip(c, pg, "Legend, continued")
 	elseif pg.kind == "table" then
 		table_page(c, pg)
 		strip(c, pg, "Boxes and runs")
@@ -935,10 +1064,9 @@ local function plan_pages()
 	local room_pages = {}
 	for _, rm in ipairs(rooms) do
 		if not job.elec_mode or has[rm.id] then
-			local pg = {kind = "room", room = rm.id, title = rm.name}
-			local x0, z0, x1, z1 = extent_of(E.room_data[rm.id].pts)
-			fit(pg, x0, z0, x1, z1, ROOM_SCALES)
-			room_pages[#room_pages + 1] = pg
+			for _, pg in ipairs(room_parts(rm, extent_of(E.room_data[rm.id].pts))) do
+				room_pages[#room_pages + 1] = pg
+			end
 		end
 	end
 	if loose or #room_pages == 0 then
@@ -962,6 +1090,12 @@ local function plan_pages()
 		return nil
 	end
 	job.legend_n = room_pages[1].n
+	if job.elec_mode then
+		legend_layout()
+		for k = 1, job.legend.pages do
+			pages[#pages + 1] = {kind = "legend", k = k, w = A4W, h = A4H}
+		end
+	end
 	-- The tables after page 1, as many pages as their rows take
 	local per = math.floor((TABLE_TOP - TABLE_BOTTOM) / ROW) + 1
 	-- (as table_rows makes them)
@@ -989,12 +1123,14 @@ local function plan_pages()
 	for _, pg in ipairs(room_pages) do
 		pg.boxes, pg.runs = {}, {}
 		for id in pairs(job.boxes) do
+			local b, k = nil, pg.cut
 			if job.box_room[id] == pg.room then
-				pg.boxes[id] = true
-				local b = nil
 				for _, q in ipairs(elec_at(pg.n).boxes) do
 					b = q.id == id and q or b
 				end
+			end
+			if b and (not k or b.x >= k[1] and b.x < k[3] and b.z >= k[2] and b.z < k[4]) then
+				pg.boxes[id] = true
 				local x, y = px(pg, b.x, b.z)
 				job.box_at[id] = {page = pg.no, cell = cell(pg, x, y)}
 			end
@@ -1010,13 +1146,15 @@ local function plan_pages()
 	end
 	for _, rm in ipairs(rooms) do
 		for _, pg in ipairs(room_pages) do
-			rm.page = pg.room == rm.id and pg.no or rm.page
+			if pg.room == rm.id then
+				rm.first, rm.last = rm.first or pg.no, pg.no
+			end
 		end
 	end
 	if ntab > 0 then
 		local rows = table_rows()
 		for k = 1, ntab do
-			local pg = pages[1 + k]
+			local pg = pages[#pages - #room_pages - ntab + k]
 			pg.rows_list = {}
 			for i = (k - 1) * per + 1, math.min(#rows, k * per) do
 				pg.rows_list[#pg.rows_list + 1] = rows[i]
