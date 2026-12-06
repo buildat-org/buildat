@@ -125,7 +125,8 @@ event fp_elec ids
 C
 	# (all but SJ's by one point in the living room's corner by the kitchen
 	# and the study: eight markers there, stacked ([FP_RUN_LABEL_ONE_LINE]
-	# Data 2's left out: with 13 the last found no spot); [FP_PDF_ROOM_SPLIT] and
+	# Data 2's left out: with nine boxes bundled, the one-line run labels
+	# left Hall B's marker no spot); [FP_PDF_ROOM_SPLIT] and
 	# HJ's, SW H's, Hall A's and Hall B's on spare circuits 5..8: a crowd
 	# past LEAD_NEAR)
 	p="|5850 3850"

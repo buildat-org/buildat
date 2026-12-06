@@ -2956,7 +2956,8 @@ local function build_lines(y)
 	-- in one line; a tick to each symbol. Twins
 	-- (plan_paths) each in its lane, their labels and ticks once along
 	-- the shared curve, at the first's turn: each label's values joined
-	-- by " + " in circuit order ("1 + 2", "N L2 + N L3"; one length if
+	-- by " + " in circuit order ("1: MMJ 3x1.5S + 2: MMJ 3x1.5S", "1 + 2"
+	-- with the cable off, "N L2 + N L3"; one length if
 	-- they are the same), in the text's colour; each one's ticks in its
 	-- colour.
 	local _, away, drawn, _, _, twins = plan_paths()
