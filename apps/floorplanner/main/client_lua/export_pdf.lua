@@ -814,8 +814,11 @@ end
 -- nearest edge, to 1.3 symbol units off its middle (stack_ends' circle),
 -- as the markers' lines: LEAD_NEAR at most, crossing no text (none else).
 -- [FP_AUTO_BOX_LABEL] A named unlabelled box's ("*257 Hall", the
--- collect's) so where it needs no line, else its short text ("*257")
-local function box_label(c, pg, t, syms, sx, sy, short)
+-- collect's) so where it needs no line, else its short text ("*257").
+-- [FP_PDF_SIGNALS] texts: the ones to try, longest first ("*257 Hall
+-- h1480", "*257 h1480", "*257"): each where it needs no line, the last
+-- anywhere its line reaches
+local function box_label(c, pg, t, syms, sx, sy, texts)
 	local d = pg.d
 	local em, deg = t[4] / pg.n, -t[6]
 	local x, y = px(pg, t[1], t[2])
@@ -834,7 +837,9 @@ local function box_label(c, pg, t, syms, sx, sy, short)
 	local function place(text, most)
 		local b = layout(x, y, text, em, deg, t[7], t[8])
 		local sg0, l0 = lead(b)
-		local hit = not c.free(b, false) or not ok(sg0, l0, most)
+		-- ([FP_PDF_SIGNALS] off the drawing too: a longer text cut there)
+		local hit = not c.free(b, false) or not ok(sg0, l0, most) or b[1] < d[1] or
+				b[2] < d[2] or b[3] > d[3] or b[4] > d[4]
 		for _, sg in ipairs(syms) do
 			hit = hit or seg_in_box(sg, b)
 		end
@@ -857,11 +862,17 @@ local function box_label(c, pg, t, syms, sx, sy, short)
 		end
 		return b, 0, 0, true, false
 	end
-	local text = t[3]
-	local b, ox, oy, hit, found = place(text, short ~= text and 8 or LEAD_NEAR)
-	if not found and short ~= text then
-		text = short
-		b, ox, oy, hit, found = place(text, LEAD_NEAR)
+	local u = {}
+	for _, s in ipairs(texts) do
+		u[#u + 1] = s ~= u[#u] and s or nil
+	end
+	local text, b, ox, oy, hit, found
+	for i, s in ipairs(u) do
+		text = s
+		b, ox, oy, hit, found = place(s, i < #u and 8 or LEAD_NEAR)
+		if found then
+			break
+		end
 	end
 	-- (its line tested before its text is in the way)
 	b = moved(b, ox, oy, 0)
@@ -912,7 +923,10 @@ local function electrical(c, pg)
 		if pg.boxes[t[9]] then
 			local q = at[t[9]]
 			local sx, sy = px(pg, q.x, q.z)
-			box_label(c, pg, t, syms, sx, sy, box_text(t[9]))
+			-- ([FP_PDF_SIGNALS] a wall box's height after its name: "h1480")
+			local i, short = E.doc.ents[t[9]].ints, box_text(t[9])
+			local h = i.wall ~= 0 and " h" .. i.height or ""
+			box_label(c, pg, t, syms, sx, sy, {t[3] .. h, short .. h, short})
 		end
 	end
 	-- The markers, drawn after the drawing's clip (draw_markers); a box's
