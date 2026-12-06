@@ -88,6 +88,14 @@ event fp_elec boxlabel KJ=J1
 wait_log 5000 fp elec: boxlabel KJ=J1 done
 event fp_elec boxlabel Main board=B
 wait_log 5000 fp elec: boxlabel Main board=B done
+C
+	# (the hall's outlets and SW H labelled their names: box labels with
+	# lines, below)
+	for b in "Hall outlet 1" "Hall outlet 2" "Hall outlet 3" "Hall outlet 4" "SW H"; do
+		echo "event fp_elec boxlabel $b=$b"
+		echo "wait_log 5000 fp elec: boxlabel $b=$b done"
+	done
+	cat <<C
 event fp_elec ids
 C
 	# (all but SJ's by one point in the living room's corner by the kitchen
@@ -332,17 +340,17 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		assert abs(got * k - want_mm * 72 / 25.4) / (want_mm * 72 / 25.4) < 0.0005, (got, k, want_mm)
 	# [FP_PDF_OBJECTS_FAINT] Exported in the lit materials look (set before,
 	# the same after): the plan's floor its material's colour; Electrical's
-	# the technical look's grey (0x9a9a9a, paler by 0.45, the view's dim
-	# 0.75: as the walls' below), not the material's so dimmed
+	# the technical look's grey (its shader's 0.92, the view's dim 0.75: as
+	# the walls' below), not the material's so dimmed (to the content's 2
+	# decimals)
 	floors[elec] = [float(v) for v in floor[0][4].split()]
 	if elec:
 		looks = re.findall(r"fp elec look (\w+): (\d+)", log)
 		assert looks == [("before", "0"), ("after", "0")], looks
-		tech = 0.604 + 0.396 * 0.45
-		tech += (1 - tech) * 0.75
-		mat = [c + (1 - c) * 0.75 for c in floors[False]]
-		assert all(abs(c - tech) < 0.011 for c in floors[True]), (floors, tech)
-		assert any(abs(c - tech) > 0.011 for c in mat), (floors, mat, tech)
+		tech = 0.92 + 0.08 * 0.75
+		mat = [round(c + (1 - c) * 0.75, 2) for c in floors[False]]
+		assert all(abs(c - tech) < 0.006 for c in floors[True]), (floors, tech)
+		assert mat != floors[True], (floors, mat, tech)
 		print("  floors: plan %s, Electrical %s (technical, not %s); look %s" % (floors[False],
 				floors[True], [round(c, 3) for c in mat], looks))
 	# Each room's page: the floors and the walls' cut faces filled (the
@@ -454,7 +462,7 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	byid = {v: k for k, v in ids.items()}
 	for l in bl:
 		a = re.match(r"\*(\d+)( .*)?$", l[5])
-		assert a and (not a[2] or a[2] == " " + byid[a[1]]) or re.match(r"[\d,]+-\w+$", l[5]), l
+		assert a and (not a[2] or a[2] == " " + byid[a[1]]) or re.match(r"[\d,]+-\w+$|([\d,]+-)?(Hall outlet [1-4]|SW H)$", l[5]), l
 	assert any(re.match(r"\*\d+ \w", l[5]) for l in bl), bl
 	for i, a in enumerate(bl):
 		for b in bl[i + 1:]:
@@ -469,6 +477,9 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 				r'xMax="([\d.]+)" yMax="([\d.]+)">([^<]*)</word>', x)]
 	lead = {}
 	for no, b, sx, sy, how, txt in bl:
+		# simplified: the nearest point of the label's bounding box, a turned
+		# label's too (its leader ends on the turned rectangle: a few tenths
+		# off); test against the rectangle once turned labels are logged so
 		nx, ny = min(max(sx, b[0]), b[2]), min(max(sy, b[1]), b[3])
 		dist = ((nx - sx) ** 2 + (ny - sy) ** 2) ** 0.5
 		assert ("leader" not in how or 8 < dist <= 25) and ("moved" not in how or dist <= 25) and \
@@ -493,6 +504,12 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			want_l = (nx, ny, sx + (nx - sx) * f, sy + (ny - sy) * f)
 			assert any(all(abs(u - v) < 0.03 for u, v in zip(sg, want_l))
 					for sg in segs(sts[no - 1])), (txt, want_l)
+	# (Hall outlet 3's line from where the screen put it, past its crowded
+	# neighbours on the hall's north wall, told apart from a moved label's
+	# in the log: SW H's, by the board's runs past it; both labels set, as
+	# an auto label's text with its name takes no line)
+	assert [v for k, v in lead.items() if k.endswith("Hall outlet 3")] == ["screen"] and \
+			"moved" in lead.values(), lead
 	print("  box labels: %d apart, moved %s, unplaced %s, with a line %s" % (len(bl),
 			[l[5] for l in bl if "moved" in l[4]], [l[5] for l in bl if "unplaced" in l[4]], lead))
 	kitchen = rooms["room 2"]

@@ -583,7 +583,9 @@ local function draw_architecture(c, pg)
 	end
 	for id, r in pairs(E.room_data) do
 		local e = d.ents[id]
-		local col = whiter(whiter(rgb(M.cap_rgb(e.ints.mat_floor)), 0.45), aw)
+		-- (the technical look's as its shader has it: 0.92 grey)
+		local col = whiter(S.plan_look == 2 and {0.92, 0.92, 0.92} or
+				whiter(rgb(M.cap_rgb(e.ints.mat_floor)), 0.45), aw)
 		for _, pts in ipairs(r.floor or {r.pts}) do
 			poly(pts, col)
 		end
@@ -633,17 +635,12 @@ end
 -- [FP_PDF_OBJECTS_FAINT] Electrical's in the technical look whatever the
 -- view's (S.plan_look 2 while it is drawn: the floors' colours, cap_rgb,
 -- and the doors' and windows' lines read it), the plan's in the view's;
--- the look back whatever happens
+-- the look back after it (and after an error: step()'s pcall)
 local function architecture(c, pg)
 	local look = S.plan_look
-	if job.elec_mode then
-		S.plan_look = 2
-	end
-	local ok, err = pcall(draw_architecture, c, pg)
+	S.plan_look = job.elec_mode and 2 or look
+	draw_architecture(c, pg)
 	S.plan_look = look
-	if not ok then
-		error(err, 0)
-	end
 end
 
 -- Paper offsets from a point outward, nearest first, 1.5 mm apart, 45 mm
@@ -1047,16 +1044,23 @@ local function draw_markers(c, pg, marks)
 				cols[#cols + 1] = tx + 1.2 + j * (w + 1)
 				cols[#cols + 1] = tx - 1.2 - w - j * (w + 1)
 			end
+			-- (a spot clamped to the page's edge tried once)
+			local tried = {}
 			for k = 0, 2 * math.ceil(reach / step) do
 				local yy = clamp(y + sgn * step * (k % 2 == 0 and -k / 2 or (k + 1) / 2),
 						d[2] + 0.5, d[4] - 0.5 - h)
+				local row = tried[yy] or {}
+				tried[yy] = row
 				for _, xx in ipairs(cols) do
 					xx = clamp(xx, d[1] + 0.5, d[3] - 0.5 - w)
 					b[1], b[2], b[3], b[4] = xx - 0.3, yy - 0.3, xx + w + 0.3, yy + th + 0.3
 					local q = {tx, ty, clamp(tx, xx, xx + w), clamp(ty, yy, yy + th)}
 					local ql = geom.len(q[3] - tx, q[4] - ty)
 					local far = ql > 3.5
-					if ql <= reach and c.free(b, lines) and (not far or c.seg_free(q)) then
+					local again = row[xx]
+					row[xx] = true
+					if not again and ql <= reach and c.free(b, lines) and
+							(not far or c.seg_free(q)) then
 						bx, by, rows, lead, over = xx, yy, math.floor((k + 1) / 2), far and q,
 								not lines
 						farl = reach > LEAD_NEAR and ql
@@ -1639,11 +1643,11 @@ local function step()
 	end
 	local pg = job.pages[#job.streams + 1]
 	if pg then
-		local was = {E.picturing, E.capture_size, S.span}
+		local was = {E.picturing, E.capture_size, S.span, S.plan_look}
 		E.picturing, E.capture_size = true, {1000, 1000}
 		S.span = 1000 * PX_MM * (pg.n or 50)
 		local ok2, s = pcall(draw_page, pg)
-		E.picturing, E.capture_size, S.span = was[1], was[2], was[3]
+		E.picturing, E.capture_size, S.span, S.plan_look = was[1], was[2], was[3], was[4]
 		if not ok2 then
 			error(s, 0)
 		end
