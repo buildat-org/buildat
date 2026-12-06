@@ -1620,6 +1620,9 @@ local function build_layout(seen_voxels, wells)
 	E.wall_data = {}
 	E.inst_nodes = {}
 	E.inst_caps = {}
+	-- ([FP_PDF_EXPORT] the cut faces as cap() makes them, for a PDF:
+	-- {pts, h, col, object}; the current layout's, built last)
+	E.plan_caps = {}
 	E.profile_nodes = {}
 	for _, e in ipairs(of_type("wall")) do
 		local w = e.ints
@@ -1731,6 +1734,8 @@ local function build_layout(seen_voxels, wells)
 			flat_polygon(cg, pts, math.min(y1, cut) - 3, M.UP3, y1 >= cut and
 					cut_col or low_col)
 			commit(cg, flat_material)
+			table.insert(E.plan_caps, {pts = pts, h = math.min(y1, cut) - 3,
+					col = y1 >= cut and cut_col or low_col, object = id ~= nil})
 		end
 	end
 

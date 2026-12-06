@@ -76,7 +76,7 @@ local function draw_overlay()
 			local n = math.max(1, math.floor(l / (6 * mm_per_px())))
 			-- (the edge's t in the window, 0..1 at most: Liang-Barsky)
 			local t0, t1 = 0, 1
-			if dw then
+			if dw and not E.picturing then
 				for _, c in ipairs({{p[1] - q[1], p[1] - dw.x0}, {q[1] - p[1], dw.x1 - p[1]},
 						{p[2] - q[2], p[2] - dw.z0}, {q[2] - p[2], dw.z1 - p[2]}}) do
 					if c[1] == 0 then
@@ -294,6 +294,8 @@ local function draw_overlay()
 				end
 			end
 		end
+		-- ([FP_PDF_EXPORT] for a PDF's pages, export_pdf.lua)
+		M.plan_lines = plan_lines
 		if not (S.drag and S.drag.kind ~= "box" and S.drag.kind ~= "elec") then
 			local key = M.build_gen .. ":" .. (dw and dw.n or "") .. ":" ..
 					mm_per_px() .. ":" .. cut ..

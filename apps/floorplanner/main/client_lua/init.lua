@@ -1861,7 +1861,12 @@ end)
 buildat.sub_packet("fp:entered", function(data)
 	importing = nil
 	doc.image_bytes = {}
-	doc.plan_name = cereal.binary_input(data, TEXT).text
+	local entered = cereal.binary_input(data, {"object", {"text", "string"},
+			{"now", "double"}})
+	doc.plan_name = entered.text
+	-- The server's clock then, Unix seconds, and ours ([FP_PDF_EXPORT]'s
+	-- date: the sandbox has no year)
+	doc.server_time = {entered.now, buildat.get_time_us()}
 	doc.in_plan = true
 	doc.view_restored = false
 	doc.backup = nil

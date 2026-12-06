@@ -1,0 +1,1018 @@
+-- Buildat: apps/floorplanner/main/client_lua/export_pdf.lua
+-- http://www.apache.org/licenses/LICENSE-2.0
+-- Copyright 2026 Perttu Ahola <celeron55@gmail.com>
+--
+-- [FP_PDF_EXPORT] **The current floor as a multi-page vector PDF** (the
+-- user: "a multi-page PDF with the legend on one page, and each room on a
+-- separate page. in electrical mode with page numbers and row and column
+-- numbering per page, and each run leaving the room marked with the
+-- destination page, row, col numbers. in non-electrical mode with a scale
+-- indicator per page"). A4; page 1 the rooms (net area, page), in
+-- Electrical also the symbol legend, then the box and run tables; a page
+-- a room by name, each at the largest of 1:20/1:25/1:50/1:100 its room
+-- fits (1:200 when none does), portrait or landscape, the floor's
+-- architecture clipped to the page (room floors, cut faces, the plan's
+-- lines, room labels). Electrical: on a room's page its boxes (by where
+-- they are: the wall point 10 mm into the room, a ceiling box's own) and
+-- the runs with an end there, as the plan view draws them
+-- (E.elec_collect) at paper sizes, with a grid of ~30 mm cells, and where
+-- a run's curve leaves the room an arrowhead and "p.5 C3 2-K1": the other
+-- box's page, cell and label (else its name). Boxes in no room: an
+-- overview page of the floor. Made a page a frame, then saved
+-- (buildat.save_file) with a notice.
+-- simplified: the current floor only (a riser's marker names the floor
+-- and the box), no options, no materials legend, no runs only passing
+-- through, no reference images or textures, no text halo; the page 1
+-- room list in one column (its rows smaller to fit)
+return function(E)
+local S, M, magic, log, geom = E.S, E.M, E.magic, E.log, E.geom
+local el = E.electrical
+local ok, err, P = buildat.run_script_file("main/pdf.lua")
+assert(ok and type(P) == "table", "floorplanner: pdf.lua: " .. tostring(err))
+
+local A4W, A4H, MARGIN, STRIP, BAND, CELL = 210, 297, 10, 14, 5, 30
+local ROOM_SCALES = {20, 25, 50, 100, 200}
+local ALL_SCALES = {20, 25, 50, 100, 200, 500, 1000}
+-- Plan mm round a room on its page; paper mm: text, a symbol's unit, the
+-- lines, a pixel for the layer's pixel-sized things (a twin's lanes)
+local PAD, TEXT_MM, SYM_MM, PX_MM = 600, 2.5, 1.9, 0.25
+local ROW = 5
+local BLACK, GREY = {0.1, 0.1, 0.12}, {0.45, 0.45, 0.48}
+local HA_L, HA_R, VA_T, VA_B = magic.HA_LEFT, magic.HA_RIGHT, magic.VA_TOP,
+		magic.VA_BOTTOM
+
+local job
+
+-- A page's content: paper mm, y up
+local function canvas()
+	local out, cur, fill, stroke, width = {}, nil, nil, nil, nil
+	local c = {}
+	local function flush()
+		if cur then
+			out[#out + 1] = "S\n"
+			cur = nil
+		end
+	end
+	function c.put(s)
+		flush()
+		out[#out + 1] = s
+	end
+	function c.fill_rgb(col)
+		local s = P.rgb(col)
+		if s ~= fill then
+			c.put(s .. "\n")
+			fill = s
+		end
+	end
+	function c.stroke_rgb(col, w)
+		local s = P.rgb(col, true)
+		if s ~= stroke or w ~= width then
+			c.put(s .. " " .. P.n(w) .. " w\n")
+			stroke, width = s, w
+		end
+	end
+	-- A line, joined to the last where it starts at its end
+	function c.line(ax, ay, bx, by, col, w)
+		c.stroke_rgb(col, w)
+		local a, b = P.n(ax) .. " " .. P.n(ay), P.n(bx) .. " " .. P.n(by)
+		if cur ~= a then
+			flush()
+			out[#out + 1] = a .. " m "
+		end
+		out[#out + 1] = b .. " l "
+		cur = b
+	end
+	function c.poly(pts, col)
+		c.fill_rgb(col)
+		local t = {}
+		for i, p in ipairs(pts) do
+			t[i] = P.n(p[1]) .. " " .. P.n(p[2]) .. (i == 1 and " m" or " l")
+		end
+		c.put(table.concat(t, " ") .. " h f\n")
+	end
+	function c.rect(x0, y0, x1, y1, col, w)
+		c.stroke_rgb(col, w)
+		c.put(P.n(x0) .. " " .. P.n(y0) .. " " .. P.n(x1 - x0) .. " " ..
+				P.n(y1 - y0) .. " re S\n")
+	end
+	-- **A text block as Text3D lays one out** (tool_electrical.lua's
+	-- block() estimates it: half an em a character, so each line is
+	-- squeezed to that at most): its lines left aligned (centred: centre),
+	-- the block aligned to x, y by ha, va (magic's), turned deg
+	function c.text(x, y, text, em, col, deg, ha, va, centre, bold)
+		c.fill_rgb(col)
+		local lines, wide = {}, 0
+		for l in (text .. "\n"):gmatch("([^\n]*)\n") do
+			local s = P.winansi(l)
+			local w, most = P.width(s, bold) * em, #s * 0.5 * em
+			local tz = w > most and most > 0 and 100 * most / w or nil
+			lines[#lines + 1] = {s = s, w = tz and most or w, tz = tz}
+			wide = math.max(wide, tz and most or w)
+		end
+		local pitch = 1.25 * em
+		local h = (#lines - 1) * pitch + P.CAP * em
+		local bx = ha == HA_L and 0 or ha == HA_R and -wide or -wide / 2
+		local top = va == VA_T and 0 or va == VA_B and h + P.DESC * em or h / 2
+		local a = math.rad(deg or 0)
+		local ca, sa = math.cos(a), math.sin(a)
+		for i, l in ipairs(lines) do
+			local lx = bx + (centre and (wide - l.w) / 2 or 0)
+			local ly = top - P.CAP * em - (i - 1) * pitch
+			c.put(P.text(x + lx * ca - ly * sa, y + lx * sa + ly * ca, em, l.s, deg,
+					l.tz, bold))
+		end
+	end
+	-- The graphics state back (the clip's Q): its colours and width too
+	function c.restore()
+		c.put("Q\n")
+		fill, stroke, width = nil, nil, nil
+	end
+	function c.done()
+		flush()
+		return table.concat(out)
+	end
+	return c
+end
+
+-- A colour's {r, g, b}: an int 0xrrggbb or a magic.Color (read once:
+-- each read is a call into the engine)
+local function rgb(v)
+	if type(v) == "number" then
+		return {math.floor(v / 65536) % 256 / 255, math.floor(v / 256) % 256 / 255,
+				v % 256 / 255}
+	end
+	local cc = job.colors
+	if not cc[v] then
+		cc[v] = {v.r, v.g, v.b}
+	end
+	return cc[v]
+end
+
+local function whiter(c, a)
+	return {c[1] + (1 - c[1]) * a, c[2] + (1 - c[2]) * a, c[3] + (1 - c[3]) * a}
+end
+
+-- The plan's settings for the layer at 1:n, and its collection, once a
+-- scale
+local function elec_at(n)
+	if not job.elec[n] then
+		local over = {}
+		for k, v in pairs(E.settings()) do
+			over[k] = v
+		end
+		-- All circuits, no warnings; on the drawing a box's label and a run's
+		-- cable and circuit (E.elec_collect has them as a PDF's), the legend
+		over.el_circuit, over.el_warn, over.el_labels = 0, 0, 2 + 4 + 128
+		over.el_text, over.el_sym = TEXT_MM * n, SYM_MM * n
+		local L = E.elec_collect(over, PX_MM * n)
+		-- (each owner's first line's colour: a run's marker's)
+		L.colors = {}
+		for _, l in ipairs(L.lines) do
+			L.colors[l[6]] = L.colors[l[6]] or rgb(l[5])
+		end
+		job.elec[n] = L
+	end
+	return job.elec[n]
+end
+
+-- A box's name in the PDF: its label, else its name
+local function box_text(id)
+	local d = E.doc
+	local l = el.box_label(d.ents, id)
+	return l ~= "" and l or el.box_name(d.ents, id, true)
+end
+
+-- **A page's frame at 1:n** round plan x0..x1, z0..z1: the paper, its
+-- drawing's rectangle, the plan's middle at its middle
+local function frame(pg, land, n, cx, cz)
+	local w, h = land and A4H or A4W, land and A4W or A4H
+	local d = {MARGIN, MARGIN + STRIP, w - MARGIN, h - MARGIN}
+	if job.elec_mode then
+		d = {d[1] + BAND, d[2] + BAND, d[3] - BAND, d[4] - BAND}
+	end
+	pg.w, pg.h, pg.d, pg.n, pg.land, pg.cx, pg.cz = w, h, d, n, land, cx, cz
+	pg.cols = math.max(1, math.floor((d[3] - d[1]) / CELL + 0.5))
+	pg.rows = math.max(1, math.floor((d[4] - d[2]) / CELL + 0.5))
+end
+
+local function fit(pg, x0, z0, x1, z1, scales)
+	local bw, bh = x1 - x0 + 2 * PAD, z1 - z0 + 2 * PAD
+	local cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
+	local order = bw > bh and {true, false} or {false, true}
+	for _, n in ipairs(scales) do
+		for _, land in ipairs(order) do
+			frame(pg, land, n, cx, cz)
+			if bw / n <= pg.d[3] - pg.d[1] and bh / n <= pg.d[4] - pg.d[2] then
+				return
+			end
+		end
+	end
+	frame(pg, order[1], scales[#scales], cx, cz)
+end
+
+-- Plan mm to the page's paper mm
+local function px(pg, x, z)
+	return (pg.d[1] + pg.d[3]) / 2 + (x - pg.cx) / pg.n,
+			(pg.d[2] + pg.d[4]) / 2 + (z - pg.cz) / pg.n
+end
+
+-- The grid cell of a paper point, "C3": letters left to right, numbers
+-- top down
+local function cell(pg, x, y)
+	local d = pg.d
+	local c = math.max(1, math.min(pg.cols, math.floor((x - d[1]) /
+			((d[3] - d[1]) / pg.cols)) + 1))
+	local r = math.max(1, math.min(pg.rows, math.floor((d[4] - y) /
+			((d[4] - d[2]) / pg.rows)) + 1))
+	return string.char(64 + c) .. r
+end
+
+-- Where a polyline first crosses a polygon's edges (after its first mm):
+-- the point and the direction there
+-- (leaving: a curve that goes out of it from its first point, as a run
+-- straight out through its box's wall does, crosses there; not leaving,
+-- one that goes in from there)
+local function crossing(pts, poly, leaving)
+	local l1 = geom.len(pts[2][1] - pts[1][1], pts[2][2] - pts[1][2])
+	if l1 > 0 then
+		local f = math.min(1, 2 / l1)
+		local ux, uz = (pts[2][1] - pts[1][1]) / l1, (pts[2][2] - pts[1][2]) / l1
+		local inside = geom.point_in_polygon(pts[1][1] + ux * l1 * f,
+				pts[1][2] + uz * l1 * f, poly)
+		if inside ~= leaving and geom.point_in_polygon(pts[1][1] - ux,
+				pts[1][2] - uz, poly) == leaving then
+			return pts[1][1], pts[1][2], ux, uz
+		end
+	end
+	for j = 2, #pts do
+		local p, q = pts[j - 1], pts[j]
+		local rx, rz = q[1] - p[1], q[2] - p[2]
+		local best
+		for i = 1, #poly do
+			local a, b = poly[i], poly[i % #poly + 1]
+			local sx, sz = b[1] - a[1], b[2] - a[2]
+			local den = rx * sz - rz * sx
+			if den ~= 0 then
+				local ax, az = a[1] - p[1], a[2] - p[2]
+				local t, u = (ax * sz - az * sx) / den, (ax * rz - az * rx) / den
+				if t >= 0 and t <= 1 and u >= 0 and u <= 1 and (j > 2 or
+						t * geom.len(rx, rz) > 1) and (not best or t < best) then
+					best = t
+				end
+			end
+		end
+		local l = geom.len(rx, rz)
+		if best and l > 0 then
+			return p[1] + rx * best, p[2] + rz * best, rx / l, rz / l
+		end
+	end
+end
+
+-- The architecture of the floor on a page: the room floors, the cut faces
+-- (lowest first), the plan's lines and the room labels; dimmed under the
+-- layer as the plan view dims it
+local function architecture(c, pg)
+	local d = E.doc
+	local aw, ao = 0, 0
+	if job.elec_mode then
+		aw, ao = E.elec_dim_alphas()
+	end
+	-- (none off the page, as the lines)
+	local function poly(pts, col)
+		local t, x0, y0, x1, y1 = {}, math.huge, math.huge, -math.huge, -math.huge
+		for i, p in ipairs(pts) do
+			local x, y = px(pg, p[1], p[2])
+			t[i] = {x, y}
+			x0, y0, x1, y1 = math.min(x0, x), math.min(y0, y), math.max(x1, x),
+					math.max(y1, y)
+		end
+		if #t >= 3 and x1 >= pg.d[1] and x0 <= pg.d[3] and y1 >= pg.d[2] and
+				y0 <= pg.d[4] then
+			c.poly(t, col)
+		end
+	end
+	for id, r in pairs(E.room_data) do
+		local e = d.ents[id]
+		local col = whiter(whiter(rgb(M.cap_rgb(e.ints.mat_floor)), 0.45), aw)
+		for _, pts in ipairs(r.floor or {r.pts}) do
+			poly(pts, col)
+		end
+	end
+	local caps = {}
+	for i, cp in ipairs(E.plan_caps or {}) do
+		caps[i] = cp
+	end
+	table.sort(caps, function(a, b) return a.h < b.h end)
+	-- (objects hidden in the Electrical view not drawn, as there)
+	local hidden = job.elec_mode and E.settings().el_objects == 3
+	for _, cp in ipairs(caps) do
+		local col = whiter(rgb(cp.col), aw)
+		if not (cp.object and hidden) then
+			poly(cp.pts, cp.object and whiter(col, ao) or col)
+		end
+	end
+	-- (the dashes as a picture's, at the paper's pixel: overlay.lua)
+	if M.plan_lines then
+		local x0, y0, x1, y1 = pg.d[1], pg.d[2], pg.d[3], pg.d[4]
+		M.plan_lines(function(ax, az, bx, bz, col)
+			local a1, a2 = px(pg, ax, az)
+			local b1, b2 = px(pg, bx, bz)
+			if not (a1 < x0 and b1 < x0 or a1 > x1 and b1 > x1 or a2 < y0 and
+					b2 < y0 or a2 > y1 and b2 > y1) then
+				c.line(a1, a2, b1, b2, rgb(col), 0.18)
+			end
+		end)
+	end
+	-- (paler under the layer: a ceiling box is often where the label is)
+	local lc = job.elec_mode and {0.7, 0.7, 0.72} or GREY
+	for id, r in pairs(E.room_data) do
+		local x, y = px(pg, geom.centroid(r.pts))
+		c.text(x, y, d.ents[id].strs.name .. "\n" .. E.m2(r.net), 3, lc, 0,
+				magic.HA_CENTER, magic.VA_CENTER, true)
+	end
+end
+
+-- The scale bar: a round number of metres, 60 mm at most, in four
+local function scale_bar(c, x, y, n)
+	local m = 0.5
+	for _, v in ipairs({1, 2, 5, 10, 20, 50}) do
+		if v * 1000 / n <= 60 then
+			m = v
+		end
+	end
+	local l = m * 1000 / n
+	for k = 0, 3 do
+		local a, b = x + l * k / 4, x + l * (k + 1) / 4
+		if k % 2 == 0 then
+			c.poly({{a, y}, {b, y}, {b, y + 1.5}, {a, y + 1.5}}, BLACK)
+		end
+	end
+	c.rect(x, y, x + l, y + 1.5, BLACK, 0.2)
+	c.text(x, y - 1, "0", 2.5, BLACK, 0, magic.HA_CENTER, VA_T)
+	c.text(x + l, y - 1, (m < 1 and "0.5" or tostring(m)) .. " m", 2.5, BLACK, 0,
+			magic.HA_CENTER, VA_T)
+end
+
+-- The frame, the title strip (the page's name; the plan and the floor;
+-- the scale bar and the scale; "Page N / M") and the grid's letters and
+-- numbers round the drawing
+local function strip(c, pg, title)
+	local w, h = pg.w, pg.h
+	c.rect(MARGIN, MARGIN, w - MARGIN, h - MARGIN, BLACK, 0.35)
+	c.line(MARGIN, MARGIN + STRIP, w - MARGIN, MARGIN + STRIP, BLACK, 0.35)
+	c.text(MARGIN + 3, MARGIN + 8, title, 4, BLACK, 0, HA_L, magic.VA_BOTTOM, false,
+			true)
+	c.text(MARGIN + 3, MARGIN + 3, job.subtitle, 2.5, BLACK, 0, HA_L, VA_B)
+	local right = (pg.n and "Scale 1:" .. pg.n .. "\n" or "") .. "Page " .. pg.no ..
+			" / " .. #job.pages
+	c.text(w - MARGIN - 3, MARGIN + 3, right, 3, BLACK, 0, HA_R, VA_B)
+	if pg.n then
+		scale_bar(c, w / 2 - 15, MARGIN + 7, pg.n)
+	end
+	if pg.n and job.elec_mode then
+		local d = pg.d
+		c.rect(d[1] - BAND, d[2] - BAND, d[3] + BAND, d[4] + BAND, BLACK, 0.25)
+		c.rect(d[1], d[2], d[3], d[4], BLACK, 0.25)
+		local cw, ch = (d[3] - d[1]) / pg.cols, (d[4] - d[2]) / pg.rows
+		for k = 0, pg.cols - 1 do
+			local x = d[1] + cw * k
+			if k > 0 then
+				c.line(x, d[2] - BAND, x, d[2], BLACK, 0.25)
+				c.line(x, d[4], x, d[4] + BAND, BLACK, 0.25)
+			end
+			for _, y in ipairs({d[2] - BAND / 2, d[4] + BAND / 2}) do
+				c.text(x + cw / 2, y, string.char(65 + k), 3, BLACK, 0, magic.HA_CENTER,
+						magic.VA_CENTER)
+			end
+		end
+		for k = 0, pg.rows - 1 do
+			local y = d[4] - ch * k
+			if k > 0 then
+				c.line(d[1] - BAND, y, d[1], y, BLACK, 0.25)
+				c.line(d[3], y, d[3] + BAND, y, BLACK, 0.25)
+			end
+			for _, x in ipairs({d[1] - BAND / 2, d[3] + BAND / 2}) do
+				c.text(x, y - ch / 2, tostring(k + 1), 3, BLACK, 0, magic.HA_CENTER,
+						magic.VA_CENTER)
+			end
+		end
+	end
+end
+
+-- **The layer on a page**: the lines and texts of the boxes and runs it
+-- has (pg.boxes, pg.runs), then the markers of the runs leaving it
+local function electrical(c, pg)
+	local L = elec_at(pg.n)
+	local x0, y0, x1, y1 = pg.d[1], pg.d[2], pg.d[3], pg.d[4]
+	local function mine(o)
+		return pg.boxes[o] or pg.runs[o]
+	end
+	for _, l in ipairs(L.lines) do
+		if mine(l[6]) then
+			local a1, a2 = px(pg, l[1], l[2])
+			local b1, b2 = px(pg, l[3], l[4])
+			if not (a1 < x0 and b1 < x0 or a1 > x1 and b1 > x1 or a2 < y0 and
+					b2 < y0 or a2 > y1 and b2 > y1) then
+				c.line(a1, a2, b1, b2, rgb(l[5]), 0.25)
+			end
+		end
+	end
+	for _, t in ipairs(L.texts) do
+		if mine(t[9]) then
+			local x, y = px(pg, t[1], t[2])
+			c.text(x, y, t[3], t[4] / pg.n, rgb(t[5]), -t[6], t[7], t[8])
+		end
+	end
+	-- The markers, drawn after the drawing's clip (draw_markers); a twin's
+	-- once (the same text at the same place)
+	local d = E.doc
+	local byid = job.boxes
+	local marks, seen = {}, {}
+	local ids = {}
+	for id in pairs(pg.runs) do
+		ids[#ids + 1] = id
+	end
+	table.sort(ids)
+	for _, id in ipairs(ids) do
+		local e, pts = d.ents[id], L.drawn[id]
+		local own = pg.boxes[e.ints.a] and e.ints.a or e.ints.b
+		local other = own == e.ints.a and e.ints.b or e.ints.a
+		local ob = d.ents[other]
+		local poly = pg.room and E.room_data[pg.room].pts or
+				job.box_room[other] and E.room_data[job.box_room[other]].pts
+		if pts and #pts >= 2 and ob and not pg.boxes[other] and
+				(poly or ob.ints.layout ~= S.layout) then
+			local b = byid[own]
+			if geom.len(pts[#pts][1] - b.x, pts[#pts][2] - b.z) <
+					geom.len(pts[1][1] - b.x, pts[1][2] - b.z) then
+				local r = {}
+				for k = #pts, 1, -1 do
+					r[#r + 1] = pts[k]
+				end
+				pts = r
+			end
+			local mx, mz, ux, uz
+			if poly then
+				mx, mz, ux, uz = crossing(pts, poly, pg.room ~= nil)
+			end
+			if not mx then
+				-- (where it leaves the page, else its end)
+				local p, q = pts[#pts - 1], pts[#pts]
+				for k = 2, #pts do
+					local a1, a2 = px(pg, pts[k][1], pts[k][2])
+					if a1 < x0 or a1 > x1 or a2 < y0 or a2 > y1 then
+						p, q = pts[k - 1], pts[k]
+						break
+					end
+				end
+				local l = math.max(1e-6, geom.len(q[1] - p[1], q[2] - p[2]))
+				mx, mz, ux, uz = q[1], q[2], (q[1] - p[1]) / l, (q[2] - p[2]) / l
+			end
+			local text
+			local to = job.box_at[other]
+			if ob.ints.layout ~= S.layout then
+				local lay = d.ents[ob.ints.layout]
+				text = (lay and lay.strs.name or "floor") .. ": " .. box_text(other)
+			elseif to then
+				text = "p." .. to.page .. " " .. to.cell .. " " .. box_text(other)
+			else
+				-- (on no page)
+				text = box_text(other)
+			end
+			local tx, ty = px(pg, mx, mz)
+			-- (the tip on the drawing)
+			tx, ty = math.max(x0, math.min(x1, tx)), math.max(y0, math.min(y1, ty))
+			local key = text .. string.format(" %.0f %.0f", tx, ty)
+			if not seen[key] then
+				seen[key] = true
+				marks[#marks + 1] = {tx, ty, ux, uz, text, L.colors[id] or BLACK}
+				log:info("fp pdf: marker page " .. pg.no .. ": " .. text)
+			end
+		end
+	end
+	return marks
+end
+
+-- **The markers**: an arrowhead, its tip where the run leaves, and the
+-- text past it, turned back inward where it would leave the drawing
+local function draw_markers(c, pg, marks)
+	local d = pg.d
+	for _, m in ipairs(marks) do
+		local tx, ty, ux, uz, text, col = m[1], m[2], m[3], m[4], m[5], m[6]
+		c.poly({{tx, ty}, {tx - ux * 2.2 - uz * 0.9, ty - uz * 2.2 + ux * 0.9},
+				{tx - ux * 2.2 + uz * 0.9, ty - uz * 2.2 - ux * 0.9}}, col)
+		local s = P.winansi(text)
+		local w = math.min(P.width(s), #s * 0.5) * TEXT_MM
+		local h = P.CAP * TEXT_MM
+		-- its left and bottom edges past the tip, by the way the run goes
+		local x = ux > 0.38 and tx + 1.2 or ux < -0.38 and tx - 1.2 - w or tx - w / 2
+		local y = uz > 0.38 and ty + 1.2 or uz < -0.38 and ty - 1.2 - h or ty - h / 2
+		if x + w > d[3] and ux > 0.38 then
+			x = tx - 3.4 - w
+		elseif x < d[1] and ux < -0.38 then
+			x = tx + 3.4
+		end
+		if y + h > d[4] and uz > 0.38 then
+			y = ty - 3.4 - h
+		elseif y < d[2] and uz < -0.38 then
+			y = ty + 3.4
+		end
+		x, y = math.max(d[1] + 0.5, math.min(d[3] - 0.5 - w, x)),
+				math.max(d[2] + 0.5, math.min(d[4] - 0.5 - h, y))
+		c.text(x, y, text, TEXT_MM, col, 0, HA_L, VA_B)
+	end
+end
+
+-- A table's row: texts in columns {x, width}, each squeezed to its width
+local function row_text(c, y, cols, texts, bold)
+	for i, t in ipairs(texts) do
+		local s = P.winansi(t)
+		local w = P.width(s, bold) * 2.5
+		local x, wd = cols[i][1], cols[i][2] - 1.5
+		c.put(P.text(x, y, 2.5, s, 0, w > wd and 100 * wd / w or nil, bold))
+	end
+end
+
+-- **Page 1**: the rooms, in Electrical the symbol legend beside them
+local function index_page(c, pg)
+	local d = E.doc
+	c.fill_rgb(BLACK)
+	c.text(MARGIN + 5, pg.h - MARGIN - 5, job.subtitle, 5, BLACK, 0, HA_L, VA_T,
+			false, true)
+	local top = pg.h - MARGIN - 18
+	local n = #job.rooms + 2
+	local step = math.min(ROW, (top - MARGIN - STRIP - 5) / n)
+	local cols = {{MARGIN + 5, 50}, {MARGIN + 55, 25}, {MARGIN + 80, 15}}
+	row_text(c, top, cols, {"Room", "Net area", "Page"}, true)
+	local total = 0
+	for i, rm in ipairs(job.rooms) do
+		row_text(c, top - i * step, cols, {rm.name, E.m2(rm.net),
+				rm.page and tostring(rm.page) or "-"})
+		total = total + rm.net
+	end
+	row_text(c, top - (#job.rooms + 1) * step, cols, {"Total", E.m2(total), ""},
+			true)
+	if not job.elec_mode then
+		return
+	end
+	-- The layer's legend, as the plan view draws it, scaled into the right
+	-- column (at its text size where it fits)
+	local L = elec_at(job.legend_n)
+	local lx0, lz0, lz1 = math.huge, math.huge, -math.huge
+	for _, t in ipairs(L.texts) do
+		if t[9] == "legend" then
+			lx0, lz0, lz1 = math.min(lx0, t[1]), math.min(lz0, t[2] - t[4]),
+					math.max(lz1, t[2] + t[4])
+		end
+	end
+	for _, l in ipairs(L.lines) do
+		if l[6] == "legend" then
+			lx0 = math.min(lx0, l[1], l[3])
+		end
+	end
+	-- (its width as block() estimates a text's: half an em a character)
+	local lx1 = lx0
+	for _, t in ipairs(L.texts) do
+		if t[9] == "legend" then
+			lx1 = math.max(lx1, t[1] + #P.winansi(t[3]) * 0.5 * t[4])
+		end
+	end
+	local gx, gy = A4W / 2 + 5, top + 3
+	local avail, wide = top - MARGIN - STRIP - 30, A4W - MARGIN - 3 - gx
+	if lz1 > lz0 then
+		local f = math.min(1 / job.legend_n, avail / (lz1 - lz0),
+				lx1 > lx0 and wide / (lx1 - lx0) or math.huge)
+		local function at(x, z)
+			return gx + (x - lx0) * f, gy + (z - lz1) * f
+		end
+		for _, l in ipairs(L.lines) do
+			if l[6] == "legend" then
+				local a1, a2 = at(l[1], l[2])
+				local b1, b2 = at(l[3], l[4])
+				c.line(a1, a2, b1, b2, rgb(l[5]), 0.25)
+			end
+		end
+		for _, t in ipairs(L.texts) do
+			if t[9] == "legend" then
+				local x, y = at(t[1], t[2])
+				c.text(x, y, t[3], t[4] * f, rgb(t[5]), -t[6], t[7], t[8])
+			end
+		end
+		gy = gy - (lz1 - lz0) * f
+	end
+	c.text(gx, gy - 4, "p.5 C3 2-K1: the run goes on to box 2-K1,\n" ..
+			"on page 5 in grid cell C3 (arrowhead: its way)", TEXT_MM, BLACK, 0,
+			HA_L, VA_T)
+end
+
+-- The box and run tables, over pages: their rows, each {texts, bold}
+-- simplified: a fixed row height, a long name squeezed into its column
+local BOX_COLS = {{MARGIN + 5, 28}, {MARGIN + 33, 52}, {MARGIN + 85, 18},
+	{MARGIN + 103, 52}, {MARGIN + 155, 15}, {MARGIN + 170, 15}}
+local RUN_COLS = {{MARGIN + 5, 50}, {MARGIN + 55, 50}, {MARGIN + 105, 60},
+	{MARGIN + 165, 20}}
+-- The runs the run table lists: those drawn on this floor with a box on
+-- it (a riser's passing a floor between none)
+local function floor_runs()
+	local d, out = E.doc, {}
+	for id in pairs(elec_at(job.legend_n).drawn) do
+		local e = d.ents[id]
+		local a, b = d.ents[e.ints.a], d.ents[e.ints.b]
+		if a and a.ints.layout == S.layout or b and b.ints.layout == S.layout then
+			out[#out + 1] = id
+		end
+	end
+	return out
+end
+local function table_rows()
+	local d, rows = E.doc, {}
+	rows[#rows + 1] = {cols = BOX_COLS, bold = true, head = "Boxes"}
+	rows[#rows + 1] = {cols = BOX_COLS, bold = true, t = {"Label", "Name",
+		"Height", "Switch inserts", "Page", "Cell"}}
+	local list = {}
+	for id, b in pairs(job.boxes) do
+		list[#list + 1] = {id = id, label = el.box_label(d.ents, id),
+			name = el.box_name(d.ents, id, true), b = b}
+	end
+	table.sort(list, function(a, b)
+		if (a.label == "") ~= (b.label == "") then
+			return a.label ~= ""
+		end
+		return a.label ~= b.label and a.label < b.label or a.label == b.label and
+				(a.name ~= b.name and a.name < b.name or a.name == b.name and a.id < b.id)
+	end)
+	local ins = elec_at(job.legend_n).inserts
+	for _, x in ipairs(list) do
+		local i, at = x.b.e.ints, job.box_at[x.id]
+		rows[#rows + 1] = {cols = BOX_COLS, t = {x.label, x.name,
+			i.wall ~= 0 and tostring(i.height) or "ceiling", ins[x.id] or "",
+			at and tostring(at.page) or "-", at and at.cell or ""}}
+	end
+	rows[#rows + 1] = {gap = true}
+	rows[#rows + 1] = {cols = RUN_COLS, bold = true, head = "Runs"}
+	rows[#rows + 1] = {cols = RUN_COLS, bold = true, t = {"From", "To",
+		"Cable or wires", "Length"}}
+	local der, runs = E.elec_derived(), {}
+	for _, id in ipairs(floor_runs()) do
+		local e = d.ents[id]
+		runs[#runs + 1] = {id = id, a = box_text(e.ints.a), b = box_text(e.ints.b),
+			r = der.runs[id]}
+	end
+	table.sort(runs, function(a, b)
+		return a.a ~= b.a and a.a < b.a or a.a == b.a and (a.b ~= b.b and a.b < b.b or
+				a.b == b.b and a.id < b.id)
+	end)
+	for _, r in ipairs(runs) do
+		rows[#rows + 1] = {cols = RUN_COLS, t = {r.a, r.b, r.r.cable or "",
+			string.format("%.1f m", r.r.len / 1000)}}
+	end
+	return rows
+end
+local TABLE_TOP, TABLE_BOTTOM = A4H - MARGIN - 10, MARGIN + STRIP + 5
+local function table_page(c, pg)
+	local y = TABLE_TOP
+	for _, r in ipairs(pg.rows_list) do
+		if r.head then
+			c.fill_rgb(BLACK)
+			c.put(P.text(MARGIN + 5, y, 4, r.head, 0, nil, true))
+		elseif r.t then
+			c.fill_rgb(BLACK)
+			row_text(c, y, r.cols, r.t, r.bold)
+		end
+		y = y - ROW
+	end
+end
+
+local function draw_page(pg)
+	local c = canvas()
+	if pg.kind == "index" then
+		index_page(c, pg)
+		strip(c, pg, "Rooms" .. (job.elec_mode and " and legend" or ""))
+	elseif pg.kind == "table" then
+		table_page(c, pg)
+		strip(c, pg, "Boxes and runs")
+	else
+		local d = pg.d
+		c.put("q " .. P.n(d[1]) .. " " .. P.n(d[2]) .. " " .. P.n(d[3] - d[1]) .. " " ..
+				P.n(d[4] - d[2]) .. " re W n\n")
+		architecture(c, pg)
+		local marks = job.elec_mode and electrical(c, pg)
+		c.restore()
+		if marks then
+			draw_markers(c, pg, marks)
+		end
+		strip(c, pg, pg.title)
+	end
+	return c.done()
+end
+
+-- **Which page is which** (before any is drawn: the markers and the box
+-- table name pages): the rooms and boxes, the scales, the cells
+local function plan_pages()
+	local d = E.doc
+	local rooms = {}
+	for id, r in pairs(E.room_data) do
+		rooms[#rooms + 1] = {id = id, name = d.ents[id].strs.name, net = r.net}
+	end
+	table.sort(rooms, function(a, b)
+		local x, y = a.name:lower(), b.name:lower()
+		return x ~= y and x < y or x == y and a.id < b.id
+	end)
+	job.rooms = rooms
+	-- The boxes' rooms, as the plan view places them (any scale's)
+	job.boxes, job.box_room = {}, {}
+	local has, loose = {}, false
+	if job.elec_mode then
+		for _, b in ipairs(elec_at(50).boxes) do
+			local x, z = b.x, b.z
+			if b.wall then
+				x, z = b.wx + b.vx * 10, b.wz + b.vz * 10
+			end
+			local r = E.room_at(x, z)
+			job.boxes[b.id], job.box_room[b.id] = b, r
+			if r then
+				has[r] = true
+			else
+				loose = true
+			end
+		end
+	end
+	local pages = {{kind = "index", w = A4W, h = A4H}}
+	local function extent_of(pts, x0, z0, x1, z1)
+		for _, p in ipairs(pts) do
+			x0, z0 = math.min(x0 or p[1], p[1]), math.min(z0 or p[2], p[2])
+			x1, z1 = math.max(x1 or p[1], p[1]), math.max(z1 or p[2], p[2])
+		end
+		return x0, z0, x1, z1
+	end
+	local room_pages = {}
+	for _, rm in ipairs(rooms) do
+		if not job.elec_mode or has[rm.id] then
+			local pg = {kind = "room", room = rm.id, title = rm.name}
+			local x0, z0, x1, z1 = extent_of(E.room_data[rm.id].pts)
+			fit(pg, x0, z0, x1, z1, ROOM_SCALES)
+			room_pages[#room_pages + 1] = pg
+		end
+	end
+	if loose or #room_pages == 0 then
+		local x0, z0, x1, z1
+		for _, o in pairs(E.outlines or {}) do
+			x0, z0, x1, z1 = extent_of(o.pts, x0, z0, x1, z1)
+		end
+		for _, r in pairs(E.room_data) do
+			x0, z0, x1, z1 = extent_of(r.pts, x0, z0, x1, z1)
+		end
+		for _, b in pairs(job.boxes) do
+			x0, z0, x1, z1 = extent_of({{b.x, b.z}}, x0, z0, x1, z1)
+		end
+		if x0 then
+			local pg = {kind = "overview", title = "Floor overview"}
+			fit(pg, x0, z0, x1, z1, ALL_SCALES)
+			room_pages[#room_pages + 1] = pg
+		end
+	end
+	if #room_pages == 0 then
+		return nil
+	end
+	job.legend_n = room_pages[1].n
+	-- The tables after page 1, as many pages as their rows take
+	local per = math.floor((TABLE_TOP - TABLE_BOTTOM) / ROW) + 1
+	-- (as table_rows makes them)
+	local trows = 0
+	if job.elec_mode then
+		trows = 5
+		for _ in pairs(job.boxes) do
+			trows = trows + 1
+		end
+		trows = trows + #floor_runs()
+	end
+	local ntab = math.ceil(trows / per)
+	for k = 1, ntab do
+		pages[#pages + 1] = {kind = "table", k = k, w = A4W, h = A4H}
+	end
+	for _, pg in ipairs(room_pages) do
+		pages[#pages + 1] = pg
+	end
+	for i, pg in ipairs(pages) do
+		pg.no = i
+	end
+	job.pages = pages
+	-- Each page's boxes and runs; each box's page and cell
+	job.box_at = {}
+	for _, pg in ipairs(room_pages) do
+		pg.boxes, pg.runs = {}, {}
+		for id in pairs(job.boxes) do
+			if job.box_room[id] == pg.room then
+				pg.boxes[id] = true
+				local b = nil
+				for _, q in ipairs(elec_at(pg.n).boxes) do
+					b = q.id == id and q or b
+				end
+				local x, y = px(pg, b.x, b.z)
+				job.box_at[id] = {page = pg.no, cell = cell(pg, x, y)}
+			end
+		end
+		if job.elec_mode then
+			for id in pairs(elec_at(pg.n).drawn) do
+				local e = d.ents[id]
+				if pg.boxes[e.ints.a] or pg.boxes[e.ints.b] then
+					pg.runs[id] = true
+				end
+			end
+		end
+	end
+	for _, rm in ipairs(rooms) do
+		for _, pg in ipairs(room_pages) do
+			rm.page = pg.room == rm.id and pg.no or rm.page
+		end
+	end
+	if ntab > 0 then
+		local rows = table_rows()
+		for k = 1, ntab do
+			local pg = pages[1 + k]
+			pg.rows_list = {}
+			for i = (k - 1) * per + 1, math.min(#rows, k * per) do
+				pg.rows_list[#pg.rows_list + 1] = rows[i]
+			end
+		end
+	end
+	return pages
+end
+
+-- Days since 1970-01-01 of a calendar date, and back (H. Hinnant's
+-- civil calendar algorithms)
+local function days_from_civil(y, m, d)
+	y = m <= 2 and y - 1 or y
+	local era = math.floor(y / 400)
+	local yoe = y - era * 400
+	local doy = math.floor((153 * (m > 2 and m - 3 or m + 9) + 2) / 5) + d - 1
+	return era * 146097 + yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) +
+			doy - 719468
+end
+local function civil(days)
+	local z = days + 719468
+	local era = math.floor(z / 146097)
+	local doe = z - era * 146097
+	local yoe = math.floor((doe - math.floor(doe / 1460) + math.floor(doe / 36524) -
+			math.floor(doe / 146096)) / 365)
+	local doy = doe - (365 * yoe + math.floor(yoe / 4) - math.floor(yoe / 100))
+	local mp = math.floor((5 * doy + 2) / 153)
+	local d = doy - math.floor((153 * mp + 2) / 5) + 1
+	local m = mp < 10 and mp + 3 or mp - 9
+	return yoe + era * 400 + (m <= 2 and 1 or 0), m, d
+end
+
+-- **The export's date and time** ("2026-12-06 21:14", and the PDF's
+-- "D:20261206211400+02'00'"): the server's clock (fp:entered, the sandbox
+-- has no year) moved on by ours, in the user's zone: its offset from
+-- buildat.get_local_time()'s day of the year and time, to 15 minutes;
+-- UTC when the server sent none
+local function stamp()
+	local st = E.doc.server_time
+	local now = st and st[1] and st[1] + (buildat.get_time_us() - st[2]) / 1e6
+	if not now then
+		return "", nil
+	end
+	now = math.floor(now)
+	local days = math.floor(now / 86400)
+	local y = civil(days)
+	local utc_doy = days - days_from_civil(y, 1, 1) + 1
+	local ld, lh, lm = buildat.get_local_time()
+	local off = 0
+	if ld then
+		local u = now % 86400
+		off = (ld - utc_doy) * 1440 + lh * 60 + lm - math.floor(u / 60)
+		-- (across the new year)
+		if off > 2 * 1440 then
+			off = off - (days_from_civil(y, 1, 1) - days_from_civil(y - 1, 1, 1)) * 1440
+		elseif off < -2 * 1440 then
+			off = off + (days_from_civil(y + 1, 1, 1) - days_from_civil(y, 1, 1)) * 1440
+		end
+		off = math.floor(off / 15 + 0.5) * 15
+	end
+	local t = now + off * 60
+	local yy, mm, dd = civil(math.floor(t / 86400))
+	local s = t % 86400
+	local h, mi, se = math.floor(s / 3600), math.floor(s / 60) % 60, s % 60
+	local a = math.abs(off)
+	return string.format("%04d-%02d-%02d %02d:%02d%s", yy, mm, dd, h, mi,
+			ld and "" or " UTC"), string.format("D:%04d%02d%02d%02d%02d%02d%s%02d'%02d'",
+			yy, mm, dd, h, mi, se, off < 0 and "-" or "+", math.floor(a / 60), a % 60)
+end
+
+-- **The export**: from the plan view (a frame of it first, for its lines:
+-- overlay.lua's M.plan_lines), a step a frame: the pages planned, then
+-- each drawn, then the file saved; the view back as it was
+function E.export_pdf()
+	local d = E.doc
+	if job then
+		return d.notice("A PDF is being made", "error")
+	end
+	local lay = d.ents[S.layout]
+	local base = (d.plan_name ~= "" and d.plan_name or "plan") .. "-" ..
+			(lay and lay.strs.name ~= "" and lay.strs.name or "floor")
+	local when, created = stamp()
+	job = {frames = 0, colors = {}, elec = {}, elec_mode = S.electrical and true,
+		subtitle = (d.plan_name ~= "" and d.plan_name or "plan") .. ", " ..
+				(lay and lay.strs.name ~= "" and lay.strs.name or "floor") ..
+				(when ~= "" and ", " .. when or ""),
+		name = base .. "-" .. (S.electrical and "electrical" or "plan") .. ".pdf",
+		streams = {}, created = created, plan = d.plan_name, layout = S.layout}
+	if S.view ~= "2d" then
+		job.was = {view = S.view, vp = S.vp, pos = S.pos, yaw = S.yaw,
+			pitch = S.pitch, no_plan_return = S.no_plan_return}
+		-- (out of a viewport and back without leaving it: agent.lua's)
+		S.vp = nil
+		E.set_view("2d")
+	end
+	if not d.pdf_listening then
+		d.pdf_listening = true
+		d.listeners[#d.listeners + 1] = function()
+			if job then
+				job.edited = true
+			end
+		end
+	end
+	log:info("fp pdf: started, " .. (job.elec_mode and "electrical" or "plan"))
+end
+
+-- (the view back only in the plan it was in)
+local function finish(text, kind, gone)
+	local w = job.was
+	job = nil
+	if w and not gone then
+		E.set_view(w.view)
+		S.vp, S.no_plan_return = w.vp, w.no_plan_return
+		S.pos, S.yaw, S.pitch = w.pos, w.yaw, w.pitch
+		S.dirty = true
+	end
+	log:info("fp pdf: " .. text)
+	E.doc.notice(text, kind)
+end
+
+-- A step: the pages planned, a page drawn, or the file saved; then the
+-- notice's text (and true when it is no error). A page with the plan
+-- view's pixel at the paper's 0.25 mm (the dashes' length) and its dash
+-- window off (E.picturing)
+local function step()
+	if not job.pages then
+		if not plan_pages() then
+			return "Nothing on this floor to export"
+		end
+		return
+	end
+	local pg = job.pages[#job.streams + 1]
+	if pg then
+		local was = {E.picturing, E.capture_size, S.span}
+		E.picturing, E.capture_size = true, {1000, 1000}
+		S.span = 1000 * PX_MM * (pg.n or 50)
+		local ok2, s = pcall(draw_page, pg)
+		E.picturing, E.capture_size, S.span = was[1], was[2], was[3]
+		if not ok2 then
+			error(s, 0)
+		end
+		job.streams[#job.streams + 1] = {w = pg.w or A4W, h = pg.h or A4H, content = s}
+		log:info(string.format("fp pdf: page %d / %d %s %s%s", pg.no, #job.pages,
+				pg.kind, pg.title or "", pg.n and string.format(" 1:%d %s centre %d %d " ..
+				"draw %.2f %.2f %.2f %.2f grid %d %d", pg.n, pg.land and "landscape" or
+				"portrait", pg.cx, pg.cz, pg.d[1], pg.d[2], pg.d[3], pg.d[4], pg.cols,
+				pg.rows) or ""))
+		return
+	end
+	local path, why = buildat.save_file(job.name, P.document(job.streams, false, job.created))
+	local n = #job.pages
+	if not path then
+		return "Not exported: " .. tostring(why)
+	end
+	return path == "" and "Exported " .. job.name .. " (" .. n ..
+			" pages): see your downloads" or "Exported to " .. path .. " (" .. n ..
+			" pages)", true
+end
+
+magic.SubscribeToEvent("Update", function()
+	if not job then
+		return
+	end
+	job.frames = job.frames + 1
+	-- **Cancelled** when the plan is left or another opened, the floor
+	-- changes, or the plan's content changes (an edit, this user's or
+	-- another's: the doc's listeners; not a preview or a picture)
+	local d = E.doc
+	local gone = not d.in_plan or d.plan_name ~= job.plan
+	if gone or S.layout ~= job.layout or job.edited then
+		return finish("Export cancelled", "error", gone)
+	end
+	-- (the plan view drawn first, for its lines)
+	if job.frames < 3 then
+		return
+	end
+	local ok2, text, done = pcall(step)
+	if not ok2 then
+		log:warning("fp pdf: " .. tostring(text))
+		finish("Not exported: " .. tostring(text):gsub("^.-:%d+: ", ""), "error")
+	elseif text then
+		finish(text, not done and "error" or nil)
+	end
+end)
+end
+-- vim: set noet ts=4 sw=4:
