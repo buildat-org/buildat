@@ -4475,6 +4475,28 @@ local function colour_groups(p, field)
 	return p.kind == 7 and {"grout"} or p.kind == 2 and {"stone"} or {"paint"}
 end
 
+-- Where a view showing the palette's rows, h high over content ch high,
+-- scrolled to y, its top at screen y vy, goes to for show ({el = the
+-- picked entry's row, a child of the content; at = the screen y it is to
+-- stay at, else the entry not wholly in view is brought to the top, its
+-- row and as much of its block as fits; foot = its block's last element,
+-- id = its entry}); also the touch shell's pane's. Sizes in one unit: the
+-- text size is on the rows before this.
+function M.palette_show(y, h, ch, vy, show)
+	if show then
+		-- Shown when done, not when made: a pane made while hidden (the
+		-- touch shell's) is done when it is shown
+		M.palette_scrolled_to = show.id
+		local top = show.el.position.y
+		if show.at then
+			y = top - (show.at - vy)
+		elseif top < y or show.foot.position.y + show.foot.height > y + h then
+			y = top
+		end
+	end
+	return math.max(0, math.min(y, ch - h))
+end
+
 build_palette = function()
 	if palette_win then
 		-- Where its list was scrolled to, for the one made in its place
@@ -4507,9 +4529,12 @@ build_palette = function()
 	end
 	S.palette_sel, S.palette_tool = sel_now, S.tool
 	local cur = default_material()
+	-- (the touch shell's pane: its header says Palette, and a pane folded
+	-- to one button is of no use: no title row, never folded)
+	local shell = panel.outer[palette_win] ~= nil
 	if S.replacing then
 		panel.label(palette_win, "Pick the entry to use instead:")
-	else
+	elseif not shell then
 		local ce = doc.ents[cur]
 		panel.keep(function() return panel.mark(panel.button(palette_win,
 				S.palette_collapsed and ce and
@@ -4527,84 +4552,6 @@ build_palette = function()
 		end
 	end
 	local entries = of_type("palette")
-	-- **Over PALETTE_ROWS entries, a list that scrolls** (user: a plan of
-	-- twenty materials made a column taller than the screen): the rows in a
-	-- column of their own in a ScrollView of that many rows, the wheel and
-	-- its bar scrolling it; where it was scrolled to is kept over the
-	-- panel's rebuilds, and an entry newly picked is scrolled into view
-	local PALETTE_ROWS = 8
-	local ROW = 30 + 4
-	local list, view = palette_win, nil
-	if #entries > PALETTE_ROWS then
-		-- Made first, so that it is where the entries were; the column it
-		-- is given is made in it, not in the panel: the panel's layout grew
-		-- to all the entries while they were its, and a layout does not
-		-- shrink, so the panel stayed that tall and spread its rows out
-		-- (user, 2026-10-02)
-		view = palette_win:CreateChild("ScrollView")
-		list = view:CreateChild("UIElement")
-		list:SetLayout(magic.LM_VERTICAL, 4, magic.IntRect(0, 0, 0, 0))
-	end
-	local cur_index, widest = nil, 0
-	for i, p in ipairs(entries) do
-		if p.id == cur then
-			cur_index = i
-		end
-		local row = panel.swatch_row(list, palette_rgb(p.id), "#" .. p.id .. "  " ..
-				p.strs.name .. "  (" .. MATERIAL_KINDS[p.ints.kind] .. ")",
-				function()
-			-- A second click on the same entry soon after is a double click:
-			-- the entry goes on what is selected, as Apply does
-			local now = buildat.get_time_us()
-			local double = S.last_swatch == p.id and
-					now - (S.last_swatch_us or 0) < 400000
-			S.last_swatch, S.last_swatch_us = p.id, now
-			if double and not S.replacing and next(S.sel) then
-				S.material = p.id
-				apply_material()
-				refresh_panels()
-				return
-			end
-			if S.replacing then
-				if p.id ~= S.replacing then
-					replace_entry(S.replacing, p.id)
-				end
-				S.replacing = nil
-			end
-			S.material = p.id
-			refresh_panels()
-		end, p.id == cur, p.id == cur and magic.Color(1.0, 0.85, 0.3) or nil)
-		widest = math.max(widest, row.minWidth)
-		if view then
-			-- One height for all, which the scrolling counts in
-			row:SetFixedHeight(30)
-		end
-	end
-	if view then
-		view:SetStyleAuto()
-		-- Out of Tab's way, as the fields are what the keyboard is for
-		view:SetFocusMode(magic.FM_NOTFOCUSABLE)
-		view:SetScrollBarsVisible(false, true)
-		view.scrollBarsAutoVisible = false
-		view:SetFixedHeight(PALETTE_ROWS * ROW - 4)
-		view:SetFixedWidth(widest + 20)
-		list:SetFixedWidth(widest)
-		view.contentElement = list
-		-- At the panel's top left: it keeps where the window's layout had
-		-- put it before it moved, which is below what the view shows
-		list:SetPosition(0, 0)
-		local y = M.palette_scroll or 0
-		if cur_index and cur ~= M.palette_scrolled_to then
-			local top = (cur_index - 1) * ROW
-			local h = PALETTE_ROWS * ROW - 4
-			if top < y or top + ROW > y + h then
-				y = math.max(0, top - math.floor(h / 2))
-			end
-		end
-		M.palette_scrolled_to = cur
-		view.viewPosition = magic.IntVector2(0, y)
-		M.palette_view = view
-	end
 	local e = doc.ents[cur]
 	if S.picker and S.picker.ent ~= cur then
 		close_picker()
@@ -4613,17 +4560,17 @@ build_palette = function()
 	local function set(ints, strs)
 		send({{op = "set", ent = {id = cur, ints = ints, strs = strs}}})
 	end
-	if e then
+	local function params(into)
 		local p = e.ints
-		panel.field(palette_win, "Name", e.strs.name, function(t)
+		panel.field(into, "Name", e.strs.name, function(t)
 			set(nil, {name = t})
 		end, 120, true)
 		-- The types as a grid of their previews, opened under the button
 		-- ([FP_TYPES]); Esc or the button again closes it
 		if panel.view_only then
-			panel.label(palette_win, "Type: " .. MATERIAL_KINDS[p.kind])
+			panel.label(into, "Type: " .. MATERIAL_KINDS[p.kind])
 		else
-			panel.mark(panel.button(palette_win, "Type: " .. MATERIAL_KINDS[p.kind],
+			panel.mark(panel.button(into, "Type: " .. MATERIAL_KINDS[p.kind],
 					function()
 				S.type_open = not S.type_open
 				refresh_panels()
@@ -4634,7 +4581,7 @@ build_palette = function()
 			local r
 			for k = 0, #MATERIAL_KINDS do
 				if k % 4 == 0 then
-					r = panel.row(palette_win)
+					r = panel.row(into)
 				end
 				panel.preview_button(r, tex, magic.IntRect(k * PREVIEW_PX, 0,
 						(k + 1) * PREVIEW_PX, PREVIEW_PX), MATERIAL_KINDS[k],
@@ -4652,7 +4599,7 @@ build_palette = function()
 			end
 		end
 		local function colour(label, name)
-			local _, r = panel.field(palette_win, label,
+			local _, r = panel.field(into, label,
 					string.format("%06x", p[name]), function(t)
 				local v = tonumber(t, 16)
 				if v and v >= 0 and v <= 0xffffff then set({[name] = v}) end
@@ -4669,11 +4616,11 @@ build_palette = function()
 		-- the plan view shows)
 		if p.kind == MK_IMAGE then
 			local f = e.strs.image or ""
-			panel.label(palette_win, f == "" and "No picture yet" or
+			panel.label(into, f == "" and "No picture yet" or
 					("Picture: " .. p.img_w .. " x " .. p.img_h .. " px" ..
 					(doc.image_bytes[f] and "" or " (loading)")))
 			if not panel.view_only then
-				panel.button(palette_win, "Choose an image...", function()
+				panel.button(into, "Choose an image...", function()
 					S.image_pick = {ent = cur}
 					buildat.pick_file(".png,.jpg,.jpeg")
 				end)
@@ -4682,22 +4629,22 @@ build_palette = function()
 		if p.kind ~= 4 then
 			colour("Own colour", "base")
 			colour("Paint", "color")
-			panel.dropdown(palette_win, "Finish", {{FINISHES[0], 0},
+			panel.dropdown(into, "Finish", {{FINISHES[0], 0},
 					{FINISHES[1], 1}, {FINISHES[2], 2}}, p.finish, function(v)
 				set({finish = v})
 			end)
 			if p.finish == 2 and p.kind ~= 5 then
-				panel.field(palette_win, "Stain %", p.opacity / 10, function(t)
+				panel.field(into, "Stain %", p.opacity / 10, function(t)
 					local v = tonumber(t)
 					if v then set({opacity = math.floor(v * 10 + 0.5)}) end
 				end, 120)
 			end
 			local kept = fit.parse(e.strs.samples)
 			if #kept > 0 then
-				panel.label(palette_win, "Fitted to " .. #kept .. " samples")
+				panel.label(into, "Fitted to " .. #kept .. " samples")
 			end
 			if not panel.view_only then
-				panel.button(palette_win, "Fit to samples...", function()
+				panel.button(into, "Fit to samples...", function()
 					S.picker = {ent = cur, fit = {samples = kept}}
 					build_picker()
 				end)
@@ -4708,18 +4655,18 @@ build_palette = function()
 				colour(p.kind == 7 and "Grout colour" or p.kind == 3 and
 						"Pattern" or "Veins", "color2")
 			elseif k == "axis" then
-				panel.dropdown(palette_win, "Grain", {{"along X", 0},
+				panel.dropdown(into, "Grain", {{"along X", 0},
 						{"along Y", 1}, {"along Z", 2}}, p.axis, function(v)
 					set({axis = v})
 				end)
 			elseif k == "stagger" then
-				panel.check(palette_win, "Staggered", p.stagger == 1, function()
+				panel.check(into, "Staggered", p.stagger == 1, function()
 					set({stagger = 1 - p.stagger})
 				end)
 			else
 				local tenth = PERCENT[k] or TENTHS[k]
 				local shown = tenth and p[k] / 10 or p[k]
-				panel.field(palette_win, (k == "scale" and p.kind == 10 and
+				panel.field(into, (k == "scale" and p.kind == 10 and
 						"Board mm" or k == "scale" and p.kind == MK_IMAGE and
 						"Tile width mm" or KNOB_LABELS[k]) .. (PERCENT[k] and " %"
 						or ""), shown, function(t)
@@ -4729,6 +4676,119 @@ build_palette = function()
 					end
 				end, 120, nil, TENTHS[k] and 1)
 			end
+		end
+	end
+	-- **The picked entry's parameters unfold under its row**
+	-- ([FP_PALETTE_TOUCH], user: after a long list they were far away): its
+	-- arrow folds them (S.palette_folded, that entry's id), another entry
+	-- picked opens its own. On the desktop the rows and the open block are
+	-- in a ScrollView as tall as the screen has room for (user, 2026-10-02:
+	-- twenty entries made a column taller than the screen); in the touch
+	-- shell they are straight in the pane, whose scroll is the only one.
+	-- Where it was scrolled to is kept over the rebuilds; a row clicked
+	-- stays where it was on the screen where the scroll allows (an open
+	-- block above it folded moves it), an entry picked otherwise is
+	-- scrolled into view (show)
+	local list, view, cur_el, foot_el = palette_win, nil, nil, nil
+	if not shell then
+		-- Made first, so that it is where the entries were; the column it
+		-- is given is made in it, not in the panel: a layout does not
+		-- shrink, and the panel kept the height of a column once its
+		-- (user, 2026-10-02)
+		view = palette_win:CreateChild("ScrollView")
+		-- (before the text size is put on it below: what a style sets after
+		-- that stays as the style has it)
+		view:SetStyleAuto()
+		list = view:CreateChild("UIElement")
+		list:SetLayout(magic.LM_VERTICAL, 4, magic.IntRect(0, 0, 0, 0))
+	end
+	for i, p in ipairs(entries) do
+		local here = p.id == cur and e ~= nil
+		local open = here and S.palette_folded ~= cur
+		local into = list
+		if here then
+			-- (the row and its arrow; not panel.row's, which the touch
+			-- shell spreads across the pane)
+			into = list:CreateChild("UIElement")
+			into:SetLayout(magic.LM_HORIZONTAL, 4, magic.IntRect(0, 0, 0, 0))
+			cur_el = into
+		end
+		local row
+		row = panel.swatch_row(into, palette_rgb(p.id), "#" .. p.id .. "  " ..
+				p.strs.name .. "  (" .. MATERIAL_KINDS[p.ints.kind] .. ")",
+				function()
+			S.palette_at = {p.id, row.screenPosition.y}
+			-- A second click soon after on the same entry, or where the
+			-- first was (an open block above it folded and the rows moved),
+			-- is a double click: the first's entry goes on what is selected,
+			-- as Apply does
+			local now, mp = buildat.get_time_us(), magic.input:GetMousePosition()
+			local was = S.last_swatch
+			local double = was and now - was.us < 400000 and (was.id == p.id or
+					math.abs(mp.x - was.x) + math.abs(mp.y - was.y) < 6)
+			S.last_swatch = {id = p.id, us = now, x = mp.x, y = mp.y}
+			if double and not S.replacing and next(S.sel) then
+				S.material = was.id
+				apply_material()
+				refresh_panels()
+				return
+			end
+			if S.replacing then
+				if p.id ~= S.replacing then
+					replace_entry(S.replacing, p.id)
+				end
+				S.replacing = nil
+			end
+			-- (the current one's folded fields unfolded too)
+			S.palette_folded = nil
+			S.material = p.id
+			refresh_panels()
+		end, p.id == cur, p.id == cur and magic.Color(1.0, 0.85, 0.3) or nil)
+		-- (for a drive)
+		row:SetName("palette " .. i)
+		-- On the desktop one height for all, its text's and border's: the
+		-- row's layout asks for that, over the 30 px panel.swatch_row caps
+		-- it at, and the column placed rows by one or the other as it had
+		-- room (the touch shell's touch size is over both)
+		local rh = view and math.max(30, row:GetChild(1).height + 6)
+		if rh then
+			row:SetFixedHeight(rh)
+		end
+		if here then
+			local b = panel.keep(function() return panel.button(into,
+					open and "▲" or "▼", function()
+				S.palette_folded = open and cur or nil
+				refresh_panels()
+			end) end)
+			b:SetName("palette fold")
+			b.maxWidth = b.minWidth
+			if rh then
+				b:SetFixedHeight(rh)
+				into:SetFixedHeight(rh)
+			end
+		end
+		if open then
+			params(list)
+		end
+		if here then
+			-- (its block's foot, for M.palette_show)
+			foot_el = list:GetChild(list:GetNumChildren() - 1)
+		end
+	end
+	-- What to scroll to: the row clicked to where it was, an entry not yet
+	-- shown picked into view (M.palette_show), else nothing
+	local at = S.palette_at
+	S.palette_at = nil
+	local show = cur_el and (at and at[1] == cur or
+			cur ~= M.palette_scrolled_to) and
+			{el = cur_el, id = cur, foot = foot_el, at = at and at[1] == cur and
+			at[2] or nil} or nil
+	if not view and show then
+		-- (the pane's view does it once laid out and shown: shell.lua's
+		-- fit_view)
+		local rec = M.sh.views[panel.top(palette_win)]
+		if rec then
+			rec.show = show
 		end
 	end
 	local r = panel.row(palette_win)
@@ -4751,6 +4811,59 @@ build_palette = function()
 			refresh_panels()
 		end)
 	end
+	if not view then
+		return
+	end
+	-- Out of Tab's way, as the fields are what the keyboard is for
+	view:SetFocusMode(magic.FM_NOTFOCUSABLE)
+	view.scrollBarsAutoVisible = false
+	-- The column fixed at what is in it, its rows spaced sp apart: it grew
+	-- to its rows as they were made (a button taller than when done), and
+	-- a layout does not shrink
+	local function fix(sp)
+		local ch = 0
+		for i = 0, list:GetNumChildren() - 1 do
+			local c = list:GetChild(i)
+			ch = ch + (c.visible and c.height + sp or 0)
+		end
+		list:SetFixedSize(list.width, math.max(0, ch - sp))
+	end
+	fix(4)
+	-- The window scaled to the editor's text size now, as the frame would
+	-- (panel.scale), so that what is measured and set below is in the
+	-- screen's units and not scaled again; the column fixed again at its
+	-- rows as scaled (a size rounded can leave it a pixel off)
+	-- (the spacings of 4 and the window's border of 6 as scaled: the
+	-- sandbox does not read them)
+	local k = magic.ui_text_scale and panel.share() or 1
+	local function s(v) return math.max(1, math.floor(v * k + 0.5)) end
+	if magic.ui_text_scale then
+		magic.ui_text_scale(palette_win, k)
+		fix(s(4))
+	end
+	local w, ch = list.width, list.height
+	-- The view as tall as the column and its border (4, as shell.lua's
+	-- fit_view), or the room under it less the New entry row, the window's
+	-- spacing and border and a margin of 8 (its left one): its foot never
+	-- past the root's, which would scale the UI down to fit it
+	-- (update_ui_fit); sized from the root it is left out of that fit
+	-- (FollowsRoot), as Kit's Signals view is
+	-- simplified: the room as when made; a window resized keeps it till
+	-- the panel is made again (anything picked or edited)
+	ch = ch + 4
+	local room = magic.ui.root.height - 8 - view.screenPosition.y -
+			r.height - s(4) - s(6)
+	local h = math.min(ch, math.max(s(100), room))
+	palette_win:SetVar("FollowsRoot", "1")
+	view:SetScrollBarsVisible(false, h < ch)
+	view:SetFixedSize(w + (h < ch and view.verticalScrollBar.width or 0), h)
+	view.contentElement = list
+	-- At the panel's top left: it keeps where the window's layout had put
+	-- it before it moved, which is below what the view shows
+	list:SetPosition(0, 0)
+	view.viewPosition = magic.IntVector2(0, M.palette_show(
+			M.palette_scroll or 0, h, ch, view.screenPosition.y, show))
+	M.palette_view = view
 end
 
 end
@@ -6336,8 +6449,30 @@ do
 	function M.mouse_wheel(wheel)
 		if over_ui() then
 			local sc = magic.ui.scale
-			panel.nudge_at({toolbar, props, palette_win, E.pause_win, picker_win},
-					S.mx / sc, S.my / sc, wheel > 0 and 1 or -1, S.shift)
+			-- The UI has scrolled the palette's list by this notch already
+			-- (it handles the event first: subscribed first): taken back for
+			-- the field under the pointer, and kept back if it was one. A
+			-- notch within half a second of one that scrolled it scrolls on:
+			-- a field slid under the still pointer is not edited.
+			local v, now = M.palette_view, buildat.get_time_us()
+			if v and now - (M.palette_wheeled or 0) < 500000 then
+				M.palette_wheeled = now
+				return
+			end
+			local scrolled = v and v.viewPosition.y
+			local was = v and M.palette_wheel_view == v and M.palette_wheel_y or
+					scrolled
+			if v then
+				v.viewPosition = magic.IntVector2(0, was)
+			end
+			if not panel.nudge_at({toolbar, props, palette_win, E.pause_win,
+					picker_win}, S.mx / sc, S.my / sc, wheel > 0 and 1 or -1,
+					S.shift) and v and M.palette_view == v then
+				v.viewPosition = magic.IntVector2(0, scrolled)
+				if scrolled ~= was then
+					M.palette_wheeled = now
+				end
+			end
 			return
 		end
 		-- **A notch is a share of the distance** (user): 0.8 of it in and
@@ -8493,6 +8628,10 @@ function M.update(dt)
 	E.frame = (E.frame or 0) + 1
 	panel.flush()
 	panel.scale()
+	-- (where the palette's list was before a wheel, and which list:
+	-- M.mouse_wheel)
+	M.palette_wheel_view = M.palette_view
+	M.palette_wheel_y = M.palette_view and M.palette_view.viewPosition.y
 	-- (off under the plans page too: the viewport the whole window)
 	M.sh.tick()
 	M.fe.tick()

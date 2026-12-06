@@ -140,15 +140,6 @@ shots() {
 	fi
 	[ -z "${3:-}" ] || printf 'event fp_image pbr\nevent fp_elec cam3d 7000 1300 2500 270 0\nframes 60\nscreenshot %s\n' "$t/$3.png"
 }
-# A finger from x y0 to y1 in steps, held still before it is lifted (no fling)
-swipe() {
-	echo "frames 10"; echo "finger_down 1 $1 $2"; echo "frames 2"
-	local y
-	for y in $(seq "$2" -75 "$3") "$3" "$3"; do
-		echo "finger_move 1 $1 $y"; echo "frames 2"
-	done
-	echo "finger_up 1"; echo "frames 10"
-}
 import() { # file, then what to wait for
 	cat <<C
 click Button "Import a plan..."
@@ -254,7 +245,8 @@ sync 5000
 event fp_image paint
 frames 10
 C
-	swipe 206 740 480
+	# (the picked entry brought to the pane's top, its Choose an image... in
+	# sight)
 	cat <<C
 event fp_touch_targets palette
 screenshot $t/touch.png
