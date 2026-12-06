@@ -6102,8 +6102,12 @@ do
 			-- click jitters more than 5 of them ([FP_WALK_USE]): there up to
 			-- 15 in a quick one (under 0.3 s), so a slow small turn is a
 			-- turn. The plan view's are pixels.
+			local us = buildat.get_time_us() - rc.t0
 			local still = rc.moved < 5 or (S.looking or S.orbit) and
-					rc.moved < 15 and buildat.get_time_us() - rc.t0 < 300000
+					rc.moved < 15 and us < 300000
+			-- (for a check: what it was taken as)
+			log:info(string.format("fp editor: right release: moved %d in %d ms, %s",
+					rc.moved, math.floor(us / 1000), still and "a click" or "a drag"))
 			-- (the touch mode's: a right drag moved the view, for a check)
 			if not still and M.sh.on() then
 				log:info("fp editor: the right drag let go: " .. M.view_text())
