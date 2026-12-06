@@ -3884,31 +3884,40 @@ function E.elec_collect(over, mm_px)
 		texts[#texts + 1] = {x, z, text, mm, col, yaw or 0, ha, va, owner}
 	end
 	seg_owners = {}
-	build_lines(0)
-	local boxes, s = boxes_here(), sym_unit()
-	local _, _, drawn = plan_paths()
-	local sg = lines_segs
-	for k = 1, #sg, 5 do
-		local o = seg_owners[(k - 1) / 5 + 1]
-		local function add(ax, az, bx, bz, c)
-			lines[#lines + 1] = {ax, az, bx, bz, c, o}
-		end
-		if sg[k] == "lane" then
-			local pts = drawn[sg[k + 1]]
-			if sg[k + 3] then
-				dashes(pts, sg[k + 2], s, add)
-			else
-				for j = 2, #pts do
-					add(pts[j - 1][1], pts[j - 1][2], pts[j][1], pts[j][2], sg[k + 2])
-				end
+	local boxes, drawn
+	-- (the screen's state back whatever happens)
+	local ok2, why = pcall(function()
+		build_lines(0)
+		boxes = boxes_here()
+		local s = sym_unit()
+		local _, _, d3 = plan_paths()
+		drawn = d3
+		local sg = lines_segs
+		for k = 1, #sg, 5 do
+			local o = seg_owners[(k - 1) / 5 + 1]
+			local function add(ax, az, bx, bz, c)
+				lines[#lines + 1] = {ax, az, bx, bz, c, o}
 			end
-		else
-			add(sg[k], sg[k + 1], sg[k + 2], sg[k + 3], sg[k + 4])
+			if sg[k] == "lane" then
+				local pts = drawn[sg[k + 1]]
+				if sg[k + 3] then
+					dashes(pts, sg[k + 2], s, add)
+				else
+					for j = 2, #pts do
+						add(pts[j - 1][1], pts[j - 1][2], pts[j][1], pts[j][2], sg[k + 2])
+					end
+				end
+			else
+				add(sg[k], sg[k + 1], sg[k + 2], sg[k + 3], sg[k + 4])
+			end
 		end
-	end
+	end)
 	text_sink, seg_owners, owner = nil, nil, nil
 	E.settings_over, E.capture_size, S.span = was[1], was[2], was[3]
 	here_key, lines_key = nil, nil
+	if not ok2 then
+		error(why, 0)
+	end
 	local inserts = {}
 	for _, b in ipairs(boxes) do
 		inserts[b.id] = el.CONTROLLERS[b.e.ints.role] and

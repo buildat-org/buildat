@@ -84,8 +84,8 @@ function P.text(x, y, size, s, deg, tz, bold)
 	local a = math.rad(deg or 0)
 	local c, sn = math.cos(a), math.sin(a)
 	return "BT /" .. (bold and "F2 " or "F1 ") .. P.n(size) .. " Tf " ..
-			P.n(c) .. " " .. P.n(sn) .. " " .. P.n(-sn) .. " " .. P.n(c) .. " " ..
-			P.n(x) .. " " .. P.n(y) .. " Tm " .. (tz and tz < 99.5 and P.n(tz) .. " Tz " or "") ..
+			string.format("%.4f %.4f %.4f %.4f ", c, sn, -sn, c) ..
+			P.n(x) .. " " .. P.n(y) .. " Tm " .. P.n(tz or 100) .. " Tz " ..
 			"(" .. s:gsub("[\\()]", "\\%0") .. ") Tj ET\n"
 end
 
@@ -116,7 +116,8 @@ function P.document(pages, raw, created)
 			"/Encoding /WinAnsiEncoding >>")
 	local k = 72 / 25.4
 	for i, pg in ipairs(pages) do
-		local s = P.n(k) .. " 0 0 " .. P.n(k) .. " 0 0 cm\n" .. pg.content
+		local f = string.format("%.6f", k)
+		local s = f .. " 0 0 " .. f .. " 0 0 cm\n" .. pg.content
 		local filter = ""
 		if not raw then
 			s, filter = buildat.compress(s, "zlib"), " /Filter /FlateDecode"
