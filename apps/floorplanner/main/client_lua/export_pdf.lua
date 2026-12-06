@@ -1127,6 +1127,13 @@ local function draw_markers(c, pg, marks)
 	end
 end
 
+-- [FP_PDF_SIGNALS] A list's row's light grey band (every other row's,
+-- under its texts; prints in greyscale) round a text line at y, h high
+local SHADE = {0.92, 0.92, 0.92}
+local function band(c, x0, x1, y, h)
+	c.poly({{x0, y - 1.9}, {x1, y - 1.9}, {x1, y - 1.9 + h}, {x0, y - 1.9 + h}}, SHADE)
+end
+
 -- A table's row: texts in columns {x, width}, each squeezed to its width,
 -- to MIN_MM wide at most
 -- simplified: past that cut short ("..."), not wrapped
@@ -1267,8 +1274,13 @@ local function index_page(c, pg)
 	local step = math.min(ROW, (top - MARGIN - STRIP - 5) / n)
 	local cols = {{MARGIN + 5, 50}, {MARGIN + 55, 25}, {MARGIN + 80, 15}}
 	row_text(c, top, cols, {"Room", "Net area", "Page"}, true)
+	c.line(MARGIN + 4, top - 1.9, MARGIN + 96, top - 1.9, BLACK, 0.2)
 	local total = 0
 	for i, rm in ipairs(job.rooms) do
+		if i % 2 == 0 then
+			band(c, MARGIN + 4, MARGIN + 96, top - i * step, step)
+			c.fill_rgb(BLACK)
+		end
 		row_text(c, top - i * step, cols, {rm.name, E.m2(rm.net), not rm.first and "-" or
 				rm.first == rm.last and tostring(rm.first) or rm.first .. "-" .. rm.last})
 		total = total + rm.net
@@ -1289,8 +1301,8 @@ end
 -- simplified: a fixed row height, a long name squeezed into its column
 local BOX_COLS = {{MARGIN + 5, 28}, {MARGIN + 33, 52}, {MARGIN + 85, 18},
 	{MARGIN + 103, 52}, {MARGIN + 155, 15}, {MARGIN + 170, 15}}
-local RUN_COLS = {{MARGIN + 5, 50}, {MARGIN + 55, 50}, {MARGIN + 105, 60},
-	{MARGIN + 165, 20}}
+local RUN_COLS = {{MARGIN + 5, 45}, {MARGIN + 50, 45}, {MARGIN + 95, 15},
+	{MARGIN + 110, 55}, {MARGIN + 165, 20}}
 -- The runs the run table lists: those drawn on this floor with a box on
 -- it (a riser's passing a floor between none)
 local function floor_runs()
@@ -1304,26 +1316,36 @@ local function floor_runs()
 	end
 	return out
 end
+-- [FP_PDF_SIGNALS] A box's place in drawing order: its page, its cell's
+-- row (top down) and column (left to right); on no page last
+local function place_key(id)
+	local at = job.box_at[id]
+	local col, row = (at and at.cell or ""):match("^(%a+)(%d+)$")
+	return at and at.page or math.huge, tonumber(row) or 0, col or ""
+end
+-- (rows of keys k, then id)
+local function by_key(a, b)
+	for i = 1, #a.k do
+		if a.k[i] ~= b.k[i] then
+			return a.k[i] < b.k[i]
+		end
+	end
+	return a.id < b.id
+end
 local function table_rows()
 	local d, rows = E.doc, {}
-	rows[#rows + 1] = {cols = BOX_COLS, bold = true, head = "Boxes"}
+	-- ([FP_PDF_SIGNALS] in drawing order, then by label and name)
+	rows[#rows + 1] = {cols = BOX_COLS, bold = true, head = "Boxes, by page and cell"}
 	rows[#rows + 1] = {cols = BOX_COLS, bold = true, t = {"Label", "Name",
 		"Height", "Switch inserts", "Page", "Cell"}}
 	local list = {}
-	-- ([FP_AUTO_BOX_LABEL] an unlabelled box's auto label "*257", after the
-	-- set ones, by name)
 	for id, b in pairs(job.boxes) do
-		local set = el.box_label(d.ents, id)
-		list[#list + 1] = {id = id, set = set, label = el.box_label(d.ents, id, true),
-			name = el.box_name(d.ents, id, true), b = b}
+		local label, name = el.box_label(d.ents, id, true), el.box_name(d.ents, id, true)
+		local pg, row, col = place_key(id)
+		list[#list + 1] = {id = id, label = label, name = name, b = b,
+			k = {pg, row, col, label, name}}
 	end
-	table.sort(list, function(a, b)
-		if (a.set == "") ~= (b.set == "") then
-			return a.set ~= ""
-		end
-		return a.set ~= b.set and a.set < b.set or a.set == b.set and
-				(a.name ~= b.name and a.name < b.name or a.name == b.name and a.id < b.id)
-	end)
+	table.sort(list, by_key)
 	local ins = elec_at(job.legend_n).inserts
 	for _, x in ipairs(list) do
 		local i, at = x.b.e.ints, job.box_at[x.id]
@@ -1332,33 +1354,49 @@ local function table_rows()
 			at and tostring(at.page) or "-", at and at.cell or ""}}
 	end
 	rows[#rows + 1] = {gap = true}
-	rows[#rows + 1] = {cols = RUN_COLS, bold = true, head = "Runs"}
-	rows[#rows + 1] = {cols = RUN_COLS, bold = true, t = {"From", "To",
+	-- ([FP_PDF_SIGNALS] by circuit, none last; then the From box's place,
+	-- then the To box's)
+	-- simplified: a run is on its one circuit (twins are runs of their own)
+	rows[#rows + 1] = {cols = RUN_COLS, bold = true, head = "Runs, by circuit"}
+	rows[#rows + 1] = {cols = RUN_COLS, bold = true, t = {"From", "To", "Circuit",
 		"Cable or wires", "Length"}}
 	local der, runs = E.elec_derived(), {}
 	for _, id in ipairs(floor_runs()) do
 		local e = d.ents[id]
+		local c = d.ents[e.ints.circuit]
+		local n = c and c.ints.number
+		local p1, r1, c1 = place_key(e.ints.a)
+		local p2, r2, c2 = place_key(e.ints.b)
 		runs[#runs + 1] = {id = id, a = box_text(e.ints.a, true), b = box_text(e.ints.b, true),
-			r = der.runs[id]}
+			r = der.runs[id], n = n, k = {n or math.huge, p1, r1, c1, p2, r2, c2}}
 	end
-	table.sort(runs, function(a, b)
-		return a.a ~= b.a and a.a < b.a or a.a == b.a and (a.b ~= b.b and a.b < b.b or
-				a.b == b.b and a.id < b.id)
-	end)
+	table.sort(runs, by_key)
 	for _, r in ipairs(runs) do
-		rows[#rows + 1] = {cols = RUN_COLS, t = {r.a, r.b, r.r.cable or "",
-			string.format("%.1f m", r.r.len / 1000)}}
+		rows[#rows + 1] = {cols = RUN_COLS, t = {r.a, r.b, r.n and tostring(r.n) or "-",
+			r.r.cable or "", string.format("%.1f m", r.r.len / 1000)}}
 	end
 	return rows
 end
 local TABLE_TOP, TABLE_BOTTOM = A4H - MARGIN - 10, MARGIN + STRIP + 5
 local function table_page(c, pg)
-	local y = TABLE_TOP
+	local y, k = TABLE_TOP, 0
+	local x0, x1 = MARGIN + 4, A4W - MARGIN - 4
 	for _, r in ipairs(pg.rows_list) do
 		if r.head then
 			c.fill_rgb(BLACK)
 			c.put(P.text(MARGIN + 5, y, 4, r.head, 0, nil, true))
 		elseif r.t then
+			-- (every other row banded, a rule under the column heads: a row
+			-- read across)
+			if r.bold then
+				c.line(x0, y - 1.9, x1, y - 1.9, BLACK, 0.2)
+				k = 0
+			else
+				k = k + 1
+				if k % 2 == 0 then
+					band(c, x0, x1, y, ROW)
+				end
+			end
 			c.fill_rgb(BLACK)
 			row_text(c, y, r.cols, r.t, r.bold)
 		end

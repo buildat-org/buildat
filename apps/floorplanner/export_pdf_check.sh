@@ -52,6 +52,12 @@
 # its group's line), the rest indented, none past the page's drawing
 # frame nor under 2 mm. Living A's and B's groups parallel for the
 # last export: the inserts "(A1, B1)" by output as the runs' S(A1).
+# A wall box's label ending in its height, as the box table's, ceiling
+# boxes' none; a name too wide dropped first, then the height (Data 1's
+# and Data 2's made wider than any page for the last export). The tables
+# sorted, the boxes by page and cell, the runs by circuit; every other
+# list row (page 1's rooms too) on a light grey band under its texts, a
+# rule under the tables' column heads.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -573,7 +579,8 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	# [FP_PDF_SIGNALS] A wall box's label ends in its height, the box
 	# table's, "*111 SW W h1050"; where that does not fit the name dropped
 	# first ("*111 h1050"), then the height ("*111"); a ceiling box's none
-	heights = {m[1]: m[2] for m in re.finditer(r"\n\s*(\S+(?: \S+)*)\s{2,}.+?\s{2,}(\d+|ceiling)\s{2,}", tab)}
+	heights = {m[1]: m[2] for m in re.finditer(r"\n[ \t]*(\S+(?: \S+)*)[ \t]{2,}.+?[ \t]{2,}"
+			r"(\d+|ceiling)[ \t]{2,}", tab.split("Runs")[0])}
 	kinds = {}
 	for l in bl:
 		m = re.match(r"(.*?)(?: h(\d+))?$", l[5])
@@ -586,6 +593,41 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		kinds.setdefault(kind, []).append(l[5])
 	print("  box labels' heights: %s" % kinds)
 	assert kinds.get("full") and kinds.get("ceiling"), kinds
+	# [FP_PDF_SIGNALS] The tables sorted, their titles saying so: the boxes
+	# by page, then cell (row, then column), those on no page last; the
+	# runs by circuit (none last)
+	assert "Boxes, by page and cell" in tab and "Runs, by circuit" in tab, tab
+	bt, rt = tab.split("Runs, by circuit")[0], tab.split("Runs, by circuit")[1]
+	bk = [(int(m[1]), int(m[3]), m[2]) for m in re.finditer(r"\s(\d+)\s+([A-Z]+)(\d+)[ \t]*\n", bt)]
+	assert len(bk) > 20 and bk == sorted(bk), bk
+	rk = [99999 if m[1] == "-" else int(m[1]) for m in
+			re.finditer(r"\S\s{2,}(\d+|-)\s{2,}\S[^\n]*?\s[\d.]+ m[ \t]*\n", rt)]
+	assert len(rk) > 20 and rk == sorted(rk), rk
+	# Every other row of the lists (page 1's rooms, the tables) on a light
+	# grey band (0.92), each band round a row's texts, drawn before them,
+	# one row apart at least; a rule under each table's column heads
+	tnos = [1] + [int(no) for no in re.findall(r"fp pdf: page (\d+) / \d+ table", run)]
+	nb = 0
+	for no in tnos:
+		st = sts[no - 1]
+		bands = [(m.start(), [float(v) for v in re.findall(r"[\d.]+", m[1])]) for m in
+				re.finditer(r"0\.92 0\.92 0\.92 rg\n((?:[\d.]+ [\d.]+ [ml] ?)+)h f", st)]
+		ts = [(m.start(), float(m[1]), float(m[2])) for m in re.finditer(r"BT /F\d [\d.]+ Tf "
+				r"[-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ ([-\d.]+) ([-\d.]+) Tm", st)]
+		ys = []
+		for pos, v in bands:
+			x0, y0, x1, y1 = min(v[0::2]), min(v[1::2]), max(v[0::2]), max(v[1::2])
+			mine = [p for p, x, y in ts if x0 < x < x1 and y0 < y < y1]
+			assert mine and min(mine) > pos, (no, v, mine, pos)
+			ys.append(y0)
+		ys.sort()
+		assert bands and all(b - a > 9.9 for a, b in zip(ys, ys[1:])), (no, ys)
+		nb += len(bands)
+		if no != 1:
+			rules = [s for s in segs(st) if abs(s[1] - s[3]) < 0.01 and abs(s[2] - s[0]) > 170]
+			assert rules, no
+	assert nb > 20, nb
+	print("  tables sorted: %d box rows, %d run rows; %d banded rows" % (len(bk), len(rk), nb))
 	# [FP_PDF_ROOM_SPLIT] The hall's parts: Hall B (7000, 11500) on part 2,
 	# its page and cell there in part 1's marker of the run Hall A - Hall
 	# B (and in its box table row, its Label "*<id>"), Hall A's in part
@@ -718,7 +760,7 @@ for no, o in lops:
 	assert o[0] * abs(a * d - b * c) ** 0.5 >= 1.995, (no, o)
 print("  legend: SW S's group line in %d lines, every word in the frame" % len(parts))
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart and far ones joined, the runs' control tokens, the legend's signal lines and the inserts' group letters"
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart and far ones joined, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables sorted and banded"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
 	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png"
