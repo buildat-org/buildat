@@ -97,6 +97,25 @@ local function cells_of(a, b)
 			math.floor(math.max(-60, math.min(360, b)) / 5)
 end
 
+-- A text block (block()) aligned to x, y by ha, va (magic's), turned
+-- deg: its box (the corners' turned, cap to descender), its lines, width,
+-- left and top, and the turn's cos and sin
+local function layout(x, y, text, em, deg, ha, va, bold)
+	local lines, wide, h = block(text, em, bold)
+	local bx = ha == HA_L and 0 or ha == HA_R and -wide or -wide / 2
+	local top = va == VA_T and 0 or va == VA_B and h + P.DESC * em or h / 2
+	local a = math.rad(deg or 0)
+	local ca, sa = math.cos(a), math.sin(a)
+	local b = {math.huge, math.huge, -math.huge, -math.huge}
+	for _, p in ipairs({{bx, top}, {bx + wide, top}, {bx, top - h - P.DESC * em},
+			{bx + wide, top - h - P.DESC * em}}) do
+		local qx, qy = x + p[1] * ca - p[2] * sa, y + p[1] * sa + p[2] * ca
+		b = {math.min(b[1], qx), math.min(b[2], qy), math.max(b[3], qx),
+			math.max(b[4], qy)}
+	end
+	return b, lines, wide, bx, top, ca, sa
+end
+
 -- A page's content: paper mm, y up; its lines' segments and its texts'
 -- boxes kept ({x0, y0, x1, y1}), in 5 mm cells too: c.free and c.seg_free
 -- (the markers and the room labels placed off them)
@@ -222,20 +241,8 @@ local function canvas()
 	-- the block aligned to x, y by ha, va (magic's), turned deg
 	function c.text(x, y, text, em, col, deg, ha, va, centre, bold)
 		c.fill_rgb(col)
-		local lines, wide, h = block(text, em, bold)
+		local b, lines, wide, bx, top, ca, sa = layout(x, y, text, em, deg, ha, va, bold)
 		local pitch = 1.25 * em
-		local bx = ha == HA_L and 0 or ha == HA_R and -wide or -wide / 2
-		local top = va == VA_T and 0 or va == VA_B and h + P.DESC * em or h / 2
-		local a = math.rad(deg or 0)
-		local ca, sa = math.cos(a), math.sin(a)
-		-- (its box: the corners' turned, cap to descender)
-		local b = {math.huge, math.huge, -math.huge, -math.huge}
-		for _, p in ipairs({{bx, top}, {bx + wide, top}, {bx, top - h - P.DESC * em},
-				{bx + wide, top - h - P.DESC * em}}) do
-			local qx, qy = x + p[1] * ca - p[2] * sa, y + p[1] * sa + p[2] * ca
-			b = {math.min(b[1], qx), math.min(b[2], qy), math.max(b[3], qx),
-				math.max(b[4], qy)}
-		end
 		c.add_box(b)
 		for i, l in ipairs(lines) do
 			local lx = bx + (centre and (wide - l.w) / 2 or 0)
@@ -652,14 +659,58 @@ local function strip(c, pg, title)
 	end
 end
 
+-- [FP_PDF_ROOM_SPLIT] **A box's label on a page**, after the runs'
+-- texts and the labels before it: where the screen put it, unless it
+-- meets a text drawn or a box's symbol (syms: paper segments); then at
+-- the nearest spot (OFFSETS) on the drawing off the page's lines and
+-- texts, else where it was. Ending more than 8 mm from its symbol (at sx,
+-- sy), a thin line to it from the text's nearest edge, to 1.3 symbol
+-- units off its middle (stack_ends' circle)
+local function box_label(c, pg, t, syms, sx, sy)
+	local d = pg.d
+	local em, deg = t[4] / pg.n, -t[6]
+	local x, y = px(pg, t[1], t[2])
+	local b = layout(x, y, t[3], em, deg, t[7], t[8])
+	local hit = not c.free(b, false)
+	for _, sg in ipairs(syms) do
+		hit = hit or seg_in_box(sg, b)
+	end
+	local ox, oy = 0, 0
+	if hit then
+		local q = {0, 0, 0, 0}
+		for _, o in ipairs(OFFSETS) do
+			q[1], q[2], q[3], q[4] = b[1] + o[1] - 0.3, b[2] + o[2] - 0.3, b[3] + o[1] + 0.3,
+					b[4] + o[2] + 0.3
+			if q[1] >= d[1] and q[2] >= d[2] and q[3] <= d[3] and q[4] <= d[4] and
+					c.free(q, true) then
+				ox, oy = o[1], o[2]
+				break
+			end
+		end
+	end
+	c.text(x + ox, y + oy, t[3], em, rgb(t[5]), deg, t[7], t[8])
+	b = c.boxes[#c.boxes]
+	local nx, ny = math.max(b[1], math.min(b[3], sx)), math.max(b[2], math.min(b[4], sy))
+	local far = geom.len(nx - sx, ny - sy)
+	if far > 8 then
+		local r = 1.3 * SYM_MM / far
+		c.line(nx, ny, sx + (nx - sx) * r, sy + (ny - sy) * r, rgb(t[5]), 0.15)
+	end
+	log:info(string.format("fp pdf: box label page %d: %.2f %.2f %.2f %.2f %.2f %.2f%s%s: %s",
+			pg.no, b[1], b[2], b[3], b[4], sx, sy, hit and " moved" or "",
+			far > 8 and " leader" or "", t[3]))
+end
+
 -- **The layer on a page**: the lines and texts of the boxes and runs it
--- has (pg.boxes, pg.runs), then the markers of the runs leaving it
+-- has (pg.boxes, pg.runs), the boxes' labels last (box_label), then the
+-- markers of the runs leaving it
 local function electrical(c, pg)
 	local L = elec_at(pg.n)
 	local x0, y0, x1, y1 = pg.d[1], pg.d[2], pg.d[3], pg.d[4]
 	local function mine(o)
 		return pg.boxes[o] or pg.runs[o]
 	end
+	local syms = {}
 	for _, l in ipairs(L.lines) do
 		if mine(l[6]) then
 			local a1, a2 = px(pg, l[1], l[2])
@@ -667,13 +718,24 @@ local function electrical(c, pg)
 			if not (a1 < x0 and b1 < x0 or a1 > x1 and b1 > x1 or a2 < y0 and
 					b2 < y0 or a2 > y1 and b2 > y1) then
 				c.line(a1, a2, b1, b2, rgb(l[5]), 0.25)
+				syms[#syms + 1] = pg.boxes[l[6]] and {a1, a2, b1, b2} or nil
 			end
 		end
 	end
 	for _, t in ipairs(L.texts) do
-		if mine(t[9]) then
+		if pg.runs[t[9]] then
 			local x, y = px(pg, t[1], t[2])
 			c.text(x, y, t[3], t[4] / pg.n, rgb(t[5]), -t[6], t[7], t[8])
+		end
+	end
+	local at = {}
+	for _, q in ipairs(L.boxes) do
+		at[q.id] = q
+	end
+	for _, t in ipairs(L.texts) do
+		if pg.boxes[t[9]] then
+			local q = at[t[9]]
+			box_label(c, pg, t, syms, px(pg, q.x, q.z))
 		end
 	end
 	-- The markers, drawn after the drawing's clip (draw_markers); a box's

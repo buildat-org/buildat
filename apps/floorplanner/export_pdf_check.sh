@@ -34,7 +34,9 @@
 # marker to Hall A, no marker between HJ and SW H (one part); that short
 # run's labels level beside it; the legend (46 spare circuits) on page 1
 # and a page of its own. No text under 2 mm on any page (its em, and its
-# width squeezed: defined at the test).
+# width squeezed: defined at the test). The boxes' labels: none over
+# another, some moved off a text or a symbol, the one far from its box
+# (crowded outlets on the hall's wall) with a line to it.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -362,6 +364,32 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			len([l for l in labels if not l[3]]), len(marks), max(ms)))
 	if not elec:
 		continue
+	# [FP_PDF_ROOM_SPLIT] The boxes' labels: no two on a page over each
+	# other; some moved off a text or a symbol (the switches by their
+	# walls); each more than 8 mm from its symbol (Hall outlet 3's, put
+	# past its crowded neighbours on the hall's north wall) and none else
+	# with a thin line stroked from its edge to 1.3 symbol units (2.47 mm)
+	# off the symbol's middle
+	bl = [(int(m[1]), [float(m[k]) for k in range(2, 6)], float(m[6]), float(m[7]), m[8],
+			m[9]) for m in re.finditer(r"fp pdf: box label page (\d+): (-?[\d.]+) (-?[\d.]+) "
+			r"(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)((?: moved)?(?: leader)?): ([^\n]*)", run)]
+	assert any("moved" in l[4] for l in bl), bl
+	for i, a in enumerate(bl):
+		for b in bl[i + 1:]:
+			assert a[0] != b[0] or not overlap(a[1], b[1]), (a, b)
+	for no, b, sx, sy, how, txt in bl:
+		nx, ny = min(max(sx, b[0]), b[2]), min(max(sy, b[1]), b[3])
+		dist = ((nx - sx) ** 2 + (ny - sy) ** 2) ** 0.5
+		assert (dist > 8) == ("leader" in how), (no, txt, b, sx, sy, how)
+		if dist > 8:
+			f = 1.3 * 1.9 / dist
+			want_l = (nx, ny, sx + (nx - sx) * f, sy + (ny - sy) * f)
+			assert any(all(abs(u - v) < 0.03 for u, v in zip(sg, want_l))
+					for sg in segs(sts[no - 1])), (txt, want_l)
+	far = [l[5] for l in bl if "leader" in l[4]]
+	assert "Hall outlet 3" in far, far
+	print("  box labels: %d apart, moved %s, with a line %s" % (len(bl),
+			[l[5] for l in bl if "moved" in l[4]], far))
 	kitchen = rooms["room 2"]
 	# KJ's cell on the kitchen's page: its plan point (7500, 2000) on the
 	# paper, in the grid's columns (A..) and rows (1.. down); its marker on
@@ -437,7 +465,7 @@ km = runs[2].count("fp pdf: marker page %d: 2-J1\n" % kitchen_no)
 assert streams(path)[kitchen_no - 1].count("(2-J1) Tj") == km, km
 print("  KJ hidden: %s pages, no box row, marker '2-J1'" % n)
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued"
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart and far ones joined"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
 	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png"
