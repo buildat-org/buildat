@@ -104,9 +104,12 @@ C
 	click_at 776 375; echo "frames 3"; click_at 776 300; placed "run drawn"; probe run_drawn
 	# (500, 2000) at the middle, 3000 mm tall, 0.3 px a mm: SW W's face
 	# (50, 2000) at 665 450, its symbol's middle a unit east at 681; the
-	# west wall at 635 to 665, z 3000 at y 150
+	# west wall at 635 to 665, z 3000 at y 150. SW W's panel is taller than
+	# the window (its signal name rows): the client's fit scales the UI
+	# down for it, as a person's does, its foot then on the screen
 	echo "event fp_elec view 500 2000 3000 select"; echo "frames 5"
-	click_at 681 450; probe sw_sel
+	# (the wait first: on slow frames the fit can log before the probe ends)
+	click_at 681 450; echo "wait_log 3000 UI scale fitted"; echo "frames 3"; probe sw_sel
 	echo 'click Button "Add another like this"'; probe sw_another
 	click_at 655 150; placed "box placed"; probe sw_placed
 	echo "event fp_elec where sw"
@@ -150,7 +153,9 @@ event fp_elec labels off
 quit
 C
 } > "$t/cmds"
-BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=elec SDL_VIDEO_X11_XRANDR=0 timeout 240 \
+# (a window as a person's, the UI fit on, which a drive's logical mode
+# leaves off)
+BUILDAT_TEST_REAL_WINDOW=1 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=elec SDL_VIDEO_X11_XRANDR=0 timeout 240 \
 	"$here/Build/bin/buildat" -o launch_ui=launch_menu -w 1600x900 -u 1 -l 3 \
 	-o sound_mute=1 -C "$t/c" -D "$t/u" -a app/floorplanner/play -c @"$t/cmds" > "$t/f.log" 2>&1 ||
 	fail "the drive ($t/f.log: $(grep -a "Command sequence failed" "$t/f.log" | tail -1))"
