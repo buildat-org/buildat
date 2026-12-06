@@ -128,12 +128,14 @@ echo "ok: a tap in the world under a scrolled Properties pane selects; a drag fr
 # arrow; in the shell no ScrollView in the pane but its own, the last entry
 # reached by dragging the pane; on the desktop the rows in a ScrollView,
 # its window's foot at the room's (8 px over the window's) at the default
-# text size, a deep row clicked staying under the pointer, and at a text
+# text size, a deep row clicked staying under the pointer, the wheel on a
+# number field nudging it and not scrolling, a field the wheel's scroll
+# slides under the pointer not edited by it, and at a text
 # size of 125 % (d125) no UI fit made by the palette.
 # Shots: p_*.png, d_*.png, d125_*.png.
 for run in p d d125; do
 	# n entries (n - 1 New entry): on the desktop past the room
-	font=80 n=14
+	font=80 n=20
 	case $run in
 	p) size=412x900 touch=1 tap=tap n=10;;
 	d) size=1280x720 touch=0 tap=click;;
@@ -168,6 +170,15 @@ C
 			echo "event fp_touch_targets wheel"
 			# (the list wheeled to its top for the first entry)
 			echo "mouse_pos Button \"palette $((n - 1))\""
+			for i in $(seq 40); do echo "mouse_wheel 1"; echo "frames 1"; done
+			echo "frames 10"; echo "event fp_touch_targets top"
+			# Wheeled down over a row low in it (at 250 632, where the field
+			# comes to rest: asserted below), past its end: the open
+			# entry's Reflective % (2) comes to rest under the pointer and
+			# the notches after it still scroll (edit nothing)
+			echo "mouse_pos 250 632"; echo "frames 2"
+			for i in $(seq 40); do echo "mouse_wheel -1"; echo "frames 1"; done
+			echo "sync 5000"; echo "frames 10"; echo "event fp_touch_targets down"
 			for i in $(seq 40); do echo "mouse_wheel 1"; echo "frames 1"; done
 			echo "frames 10"
 		fi
@@ -243,6 +254,15 @@ if run == "d":
 	print("after the wheel over Reflective %:", wheel, rect("wheel", "LineEdit", "0"))
 	check(wheel and abs(wheel[1] - now[1]) <= 1, "the wheel on a field scrolled the list: %s to %s" % (now, wheel))
 	check(not rect("wheel", "LineEdit", "0"), "the wheel on a field: not nudged")
+	# Wheeled down at 250 632, over a row then: the field slid under the
+	# pointer unchanged
+	x, y = 250, 632
+	def at(tag):
+		return [r[0] for r in re.findall(r'(\w+ "[^"]*") (\d+) (\d+) (\d+) (\d+)', targets(tag))
+			if int(r[1]) <= x < int(r[1]) + int(r[3]) and int(r[2]) <= y < int(r[2]) + int(r[4])]
+	print("under the pointer: at the start", at("top"), "after the wheel down", at("down"))
+	check(at("top") == ['Button "palette %d"' % (n - 4)], "the wheel down began over %s" % at("top"))
+	check(at("down") == ['LineEdit "2"'], "the wheel down: Reflective %% (2) not under the pointer: %s" % at("down"))
 under("first", 1, "white drywall")
 if run == "p":
 	pane = [int(v) for v in re.findall(r"fp shell: pixels: .*, the pane (\d+) (\d+) (\d+) (\d+)", log)[-1]]
@@ -260,5 +280,5 @@ check(rect("folded", "Button", "▼") and not rect("folded", "LineEdit", folded)
 sys.exit(1 if bad else 0)
 PY
 done
-echo "PASS: a tap in the world under a scrolled Properties pane selects; a drag from a pane's field scrolls and focuses nothing; a tap focuses it; the palette's picked entry's fields under its row, folded by its arrow, one scroll in the touch shell; on the desktop its list to the room's foot at 80 % and 125 % with no UI fit, a deep row clicked staying put, the wheel on a number field not scrolling it"
+echo "PASS: a tap in the world under a scrolled Properties pane selects; a drag from a pane's field scrolls and focuses nothing; a tap focuses it; the palette's picked entry's fields under its row, folded by its arrow, one scroll in the touch shell; on the desktop its list to the room's foot at 80 % and 125 % with no UI fit, a deep row clicked staying put, the wheel on a number field not scrolling it, a field the wheel slid under the pointer not edited"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/*.png"; fi

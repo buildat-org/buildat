@@ -4854,9 +4854,7 @@ build_palette = function()
 	local room = magic.ui.root.height - 8 - view.screenPosition.y -
 			r.height - s(4) - s(6)
 	local h = math.min(ch, math.max(s(100), room))
-	if h < ch then
-		palette_win:SetVar("FollowsRoot", "1")
-	end
+	palette_win:SetVar("FollowsRoot", "1")
 	view:SetScrollBarsVisible(false, h < ch)
 	view:SetFixedSize(w + (h < ch and view.verticalScrollBar.width or 0), h)
 	view.contentElement = list
@@ -6443,16 +6441,27 @@ do
 			local sc = magic.ui.scale
 			-- The UI has scrolled the palette's list by this notch already
 			-- (it handles the event first: subscribed first): taken back for
-			-- the field under the pointer, and kept back if it was one
-			local v = M.palette_view
+			-- the field under the pointer, and kept back if it was one. A
+			-- notch within half a second of one that scrolled it scrolls on:
+			-- a field slid under the still pointer is not edited.
+			local v, now = M.palette_view, buildat.get_time_us()
+			if v and now - (M.palette_wheeled or 0) < 500000 then
+				M.palette_wheeled = now
+				return
+			end
 			local scrolled = v and v.viewPosition.y
+			local was = v and M.palette_wheel_view == v and M.palette_wheel_y or
+					scrolled
 			if v then
-				v.viewPosition = magic.IntVector2(0, M.palette_wheel_y or scrolled)
+				v.viewPosition = magic.IntVector2(0, was)
 			end
 			if not panel.nudge_at({toolbar, props, palette_win, E.pause_win,
 					picker_win}, S.mx / sc, S.my / sc, wheel > 0 and 1 or -1,
 					S.shift) and v and M.palette_view == v then
 				v.viewPosition = magic.IntVector2(0, scrolled)
+				if scrolled ~= was then
+					M.palette_wheeled = now
+				end
 			end
 			return
 		end
@@ -8579,7 +8588,9 @@ function M.update(dt)
 	E.frame = (E.frame or 0) + 1
 	panel.flush()
 	panel.scale()
-	-- (where the palette's list was before a wheel: M.mouse_wheel)
+	-- (where the palette's list was before a wheel, and which list:
+	-- M.mouse_wheel)
+	M.palette_wheel_view = M.palette_view
 	M.palette_wheel_y = M.palette_view and M.palette_view.viewPosition.y
 	-- (off under the plans page too: the viewport the whole window)
 	M.sh.tick()
