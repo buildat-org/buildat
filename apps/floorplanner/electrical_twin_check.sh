@@ -152,4 +152,4 @@ if bad:
 print("ok: %s" % {k: (a[k]["ticks"], a[k]["over"], a[k]["cond"]) for k in
 		("Main board-J1 c1", "J1-J2 c1")})
 PY
-echo "ok: twins in lanes, ticks summed, labels joined, picked in turn; L and Electrical kept"
+echo "PASS: twins in lanes, ticks summed, labels joined, picked in turn; L and Electrical kept"
