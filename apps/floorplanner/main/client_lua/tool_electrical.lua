@@ -231,6 +231,8 @@ local function circuit_text(c)
 			(c.ints.kind == 1 and "" or c.ints.fuse .. " A, ") ..
 			el.SECTIONS[c.ints.section] .. ")"
 end
+-- ([FP_PDF_TABLE_GROUPS] the PDF run table's subheadings)
+E.circuit_text = circuit_text
 
 -- What of a run is there already, as its name says it: " (existing)",
 -- " (existing, +PE)" its new conductors, " (existing conduit)"
