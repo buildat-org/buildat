@@ -3358,18 +3358,36 @@ local function build_lines(y)
 		if x1 > -math.huge then
 			local lu, row = 0.5 * tm, 1.8 * tm
 			local x0, z = x1 + 3 * tm, z1
+			-- ([FP_PDF_SIGNALS] a PDF's, el_legend_w, wrapped at its words to
+			-- that width from x0 at the text's size, least_w's measure; the
+			-- lines past the first indented)
+			local wl = st.el_legend_w
 			local function line(text, col, draw)
-				z = z - row
-				if draw then
-					draw(x0 + 2.5 * lu, z)
+				local parts = {text}
+				if wl then
+					parts = {}
+					for w in text:gmatch("%S+") do
+						local p = parts[#parts]
+						if p and least_w(p .. " " .. w) * tm / st.el_text_min <= wl - 8 * lu then
+							parts[#parts] = p .. " " .. w
+						else
+							parts[#parts + 1] = w
+						end
+					end
 				end
-				text3d(x0 + 6 * lu, y, z, text, tm, col or TEXT, 0, magic.HA_LEFT,
-						magic.VA_CENTER)
+				for i, p in ipairs(parts) do
+					z = z - row
+					if draw and i == 1 then
+						draw(x0 + 2.5 * lu, z)
+					end
+					local tx = x0 + (i == 1 and 6 or 8) * lu
+					text3d(tx, y, z, p, tm, col or TEXT, 0, magic.HA_LEFT, magic.VA_CENTER)
+					local lg = E.elec_legend or {x = x0, z = z}
+					lg.x = math.max(lg.x, tx + #p:gsub("[\128-\191]", "") * 0.5 * tm)
+					lg.z = z - tm
+					E.elec_legend = lg
+				end
 				count("legend")
-				local lg = E.elec_legend or {x = x0, z = z}
-				lg.x = math.max(lg.x, x0 + 6 * lu + #text:gsub("[\128-\191]", "") * 0.5 * tm)
-				lg.z = z - tm
-				E.elec_legend = lg
 			end
 			line("Legend")
 			-- The symbols the floor shows, a role's variants each once

@@ -47,7 +47,10 @@
 # line under the circuit number, no conductors text; the legend's
 # notation and group lines; the box table's inserts with their gangs'
 # group letters, "2×vaihto (A, B)", "-" for a gang controlling nothing
-# (SW K's second, added for the last export).
+# (SW K's second, added for the last export). Legend lines wrapped to
+# their column at their words (SW S renamed long for the last export:
+# its group's line), the rest indented, none past the page's drawing
+# frame nor under 2 mm.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -56,6 +59,9 @@ here=$(cd "$(dirname "$0")/../.." && pwd)
 [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
 command -v pdftotext >/dev/null && command -v pdfinfo >/dev/null || skip "no poppler-utils"
 check_tmp fp_export_pdf; t=$CHECK_TMP
+# (SW S's name for the last export: its group's legend line wrapped)
+LONG="Study desk lamps switch by the window, beside the bookshelf door, under the shelf"
+export LONG
 trap check_cleanup EXIT
 {
 	cat <<C
@@ -149,6 +155,8 @@ event fp_elec boxset KJ exist 1
 wait_log 5000 fp elec: boxset KJ exist 1 done
 event fp_elec boxset SW K gangs 2
 wait_log 5000 fp elec: boxset SW K gangs 2 done
+event fp_elec signame SW S=$LONG
+wait_log 5000 fp elec: signame SW S=$LONG done
 event fp_elec viewset el_exist 2
 wait_log 5000 fp elec: viewset el_exist 2
 sync 5000
@@ -635,6 +643,31 @@ assert streams(path)[kitchen_no - 1].count("(2-J1) Tj") == km, km
 k_ins = re.search(r"\n\s*\S+\s+SW K\s+\d+\s+(.+?)\s{2,}\d+\s", tab)
 assert k_ins and k_ins[1] == "2×1-way (%s, -)" % let["Kitchen 1 + Kitchen 2"], (k_ins, tab)
 print("  KJ hidden: %s pages, no box row, marker '2-J1'; SW K's inserts %r" % (n, k_ins[1]))
+# [FP_PDF_SIGNALS] The legend's lines wrapped: SW S's group's over two
+# lines or more, the rest indented, the words in order; every legend
+# word inside the drawing frame (A4 less the 10 mm margins), no text
+# under 2 mm
+leg = [1] + [int(m) for m in re.findall(r"fp pdf: page (\d+) / \d+ legend", runs[2])]
+sts = streams(path)
+lops = [(no, o[:5] + (re.sub(r"\\(.)", r"\1", o[5]),)) for no in leg for o in text_ops(sts[no - 1])]
+g = [i for i, (no, o) in enumerate(lops) if re.match(r"[A-Z]\d*\*?: Desk 1 \+ Desk 2 \(", o[5])]
+assert len(g) == 1, [o[5] for _, o in lops]
+i = g[0]
+parts = [lops[i][1]]
+while i + 1 < len(lops) and lops[i + 1][1][2] > lops[g[0]][1][2] + 0.5 and \
+		lops[i + 1][1][3] < parts[-1][3]:
+	i += 1
+	parts.append(lops[i][1])
+joined = " ".join(o[5] for o in parts)
+long = os.environ["LONG"]
+assert len(parts) >= 2 and joined.endswith("(" + long + ")"), [o[5] for o in parts]
+for no in leg:
+	for w in words(no):
+		assert 10 - 0.01 <= w[0] and w[2] <= 200 + 0.01, (no, w)
+for no, o in lops:
+	a, b, c, d = o[1]
+	assert o[0] * abs(a * d - b * c) ** 0.5 >= 1.995, (no, o)
+print("  legend: SW S's group line in %d lines, every word in the frame" % len(parts))
 PY
 echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart and far ones joined, the runs' control tokens, the legend's signal lines and the inserts' group letters"
 if [ -n "${KEEP_TMP:-}" ]; then

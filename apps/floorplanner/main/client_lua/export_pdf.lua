@@ -41,6 +41,9 @@ local ALL_SCALES = {20, 25, 50, 100, 200, 500, 1000}
 -- twin's lanes)
 local PAD, OVERLAP, TEXT_MM, MIN_MM, SYM_MM, PX_MM = 300, 200, 2.5, 2, 1.9, 0.25
 local ROW = 5
+-- The legend's columns' left edge on page 1 and their width (paper mm)
+local LEGEND_X = A4W / 2 + 5
+local LEGEND_W = A4W - MARGIN - 3 - LEGEND_X
 -- [FP_PDF_ROOM_SPLIT] Paper mm: a marker's or a box label's line to its
 -- text this long at most; a marker finding no spot so, this long (a
 -- crowd's)
@@ -391,6 +394,8 @@ local function elec_at(n)
 		-- circuit, the legend's notation and group lines
 		over.el_circuit, over.el_warn, over.el_labels = 0, 0, 2 + 4 + 128
 		over.el_signals = true
+		-- (its lines wrapped to a column's width at the text's size)
+		over.el_legend_w = LEGEND_W * n
 		over.el_text, over.el_sym, over.el_text_min = TEXT_MM * n, SYM_MM * n, MIN_MM * n
 		-- (a line's width as block() squeezes it at most: its labels placed
 		-- at the PDF's size)
@@ -1133,7 +1138,9 @@ end
 -- and cut between its rows into columns: page 1's right one, then two a
 -- page on pages of their own ([FP_PDF_ROOM_SPLIT]); each column {x, y on
 -- its paper, the plan z of its top and bottom, its page (0: page 1)}
--- simplified: a line too long for its column at MIN_MM runs past it
+-- simplified: a line wrapped to the column at TEXT_MM ([FP_PDF_SIGNALS]:
+-- build_lines, el_legend_w) still too long (a word, the symbols left of
+-- x0) shrinks the whole legend, to MIN_MM at least; past that it runs over
 local LEGEND_TOP = A4H - MARGIN - 18
 local function legend_layout()
 	local L = elec_at(job.legend_n)
@@ -1151,15 +1158,14 @@ local function legend_layout()
 			lg.lx0 = math.min(lg.lx0, l[1], l[3])
 		end
 	end
-	-- (its width as block() estimates a text's: half an em a character)
+	-- (its width as Helvetica has it)
 	local lx1 = lg.lx0
 	for _, t in ipairs(L.texts) do
 		if t[9] == "legend" then
-			lx1 = math.max(lx1, t[1] + #P.winansi(t[3]) * 0.5 * t[4])
+			lx1 = math.max(lx1, t[1] + P.width(P.winansi(t[3])) * t[4])
 		end
 	end
-	local gx = A4W / 2 + 5
-	local wide, n = A4W - MARGIN - 3 - gx, job.legend_n
+	local gx, wide, n = LEGEND_X, LEGEND_W, job.legend_n
 	lg.f = math.max(MIN_MM / (TEXT_MM * n), math.min(1 / n, lx1 > lg.lx0 and
 			wide / (lx1 - lg.lx0) or math.huge))
 	-- The columns: rows down to the first that does not fit (room kept
