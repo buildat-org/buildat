@@ -2855,10 +2855,11 @@ local function build_lines(y)
 		-- an unnamed box's what the panels call it, "switch box 42", so
 		-- that it is found from the runs' and controls' lists: the user)
 		-- [FP_BOX_LABEL] Its label first on the line, "5-K1 Living room";
-		-- after a label no generated name
+		-- after a label no generated name ([FP_AUTO_BOX_LABEL] an unlabelled
+		-- box's auto label "*257")
 		local named = on(32) or b.e.strs.name ~= "" and (i.role == R.board or
 				i.role == R.equipment)
-		local lab = shown[b.id] and on(256) and el.box_label(d.ents, b.id) or ""
+		local lab = shown[b.id] and on(256) and el.box_label(d.ents, b.id, true) or ""
 		if lab ~= "" then
 			lines[#lines + 1] = named and b.e.strs.name ~= "" and lab .. " " ..
 					b.e.strs.name or lab
@@ -2883,11 +2884,14 @@ local function build_lines(y)
 		if shown[b.id] and i.unchecked == 1 then
 			lines[#lines + 1] = "unchecked"
 		end
-		-- ([FP_PDF_EXPORT] a PDF's page: its label alone, else its name;
-		-- the rest in the PDF's box table)
+		-- ([FP_PDF_EXPORT] a PDF's page: its label alone, else
+		-- [FP_AUTO_BOX_LABEL] its auto label and its own name, "*257 Hall",
+		-- the PDF shortening it to "*257" where that does not fit; the rest
+		-- in the PDF's box table)
 		if seg_owners then
 			local l = el.box_label(d.ents, b.id)
-			lines = {l ~= "" and l or el.box_name(d.ents, b.id, true)}
+			lines = {l ~= "" and l or el.box_label(d.ents, b.id, true) ..
+					(b.e.strs.name ~= "" and " " .. b.e.strs.name or "")}
 		end
 		-- First beside the symbol along the wall, up or right on the screen,
 		-- off the runs that leave the box into the room; then the other

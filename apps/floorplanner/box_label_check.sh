@@ -9,11 +9,13 @@
 # both kitchen lamps K (circuit 2) and Desk 1 K (circuit 3); Data 1, its
 # run gone, D1 and its own name taken away. The View panel's "Box label"
 # alone: "1-K1", "2-J1", "1,2,3-B Main board" (a board's name always),
-# "D1", "2-K" twice, "3-K", nothing for the unlabelled; with "Box name"
-# too: "1-K1 J1", "2-K Kitchen 1", "D1" (no generated name after a
-# label), the unlabelled boxes' names. A run's panel line and a box's
+# "D1", "2-K" twice, "3-K", [FP_AUTO_BOX_LABEL] the unlabelled boxes'
+# auto labels "*<id>"; with "Box name" too: "1-K1 J1", "2-K Kitchen 1",
+# "D1" (no generated name after a label), the unlabelled boxes' "*<id>
+# <name>". A run's panel line and a box's
 # panel line (el.box_name, E.elec_name) with the labels; one warning, the
-# kitchen's K (Desk 1's on another circuit). Unchecked boxes out of it:
+# kitchen's K (Desk 1's on another circuit; none of the auto labels).
+# Unchecked boxes out of it:
 # SW K (circuit 2) unchecked and labelled K, the kitchen's warning as
 # before, not naming it; Desk 2 unchecked and labelled K beside Desk 1,
 # none. The kitchen's warning hidden (Not now), then SW K checked again:
@@ -76,6 +78,7 @@ C
 	cat <<C
 event fp_elec signame Data 1=
 wait_log 5000 fp elec: signame Data 1= done
+event fp_elec ids
 event fp_elec viewset el_labels 256
 wait_log 5000 fp elec: viewset el_labels 256
 event fp_elec viewset el_text 100
@@ -169,13 +172,16 @@ def lines(cmd, tag):
 # An old plan's boxes as before
 before, old = lines("where", "before"), lines("where", "old")
 assert len(before) == 32 and old == before, (before, old)
-# Box label alone; with Box name. The texts' "/" a line break.
-want = ["1,2,3-B Main board", "1-K1", "2-J1", "2-K", "2-K", "3-K", "D1"]
+# Box label alone; with Box name. The texts' "/" a line break. The
+# unlabelled boxes' auto labels: "*" and their ids
+ids = dict(re.findall(r"fp elec ids: ([^\n]*) = (\d+)", log))
+names = ["Desk 2", "Living A", "Living B", "Outlet S", "SJ", "SW E", "SW K", "SW S", "SW W"]
+want = sorted(["1,2,3-B Main board", "1-K1", "2-J1", "2-K", "2-K", "3-K", "D1"] +
+	["*" + ids[n] for n in names])
 got = sorted(l for l in lines("texts", "label") if not l.startswith("lines "))
 assert got == want, got
-names = ["Desk 2", "Living A", "Living B", "Outlet S", "SJ", "SW E", "SW K", "SW S", "SW W"]
 want = sorted(["1,2,3-B Main board", "1-K1 J1", "2-J1 KJ", "2-K Kitchen 1",
-	"2-K Kitchen 2", "3-K Desk 1", "D1"] + names)
+	"2-K Kitchen 2", "3-K Desk 1", "D1"] + ["*%s %s" % (ids[n], n) for n in names])
 got = sorted(l for l in lines("texts", "both") if not l.startswith("lines "))
 assert got == want, got
 # The lists' and the panel's names
@@ -195,7 +201,7 @@ db = sqlite3.connect(sys.argv[2])
 blob = b"".join(v for _, v in db.execute("select key, value from store where store = 'main' and key like 'e/%'"))
 for l in ["K1", "J1", "B", "K", "D1"]:
 	assert b"\x05\x00\x00\x00\x00\x00\x00\x00label" + bytes([len(l)]) + b"\x00" * 7 + l.encode() in blob, l
-print("ok: an old plan as before; the labels typed and set, drawn alone and with names, in the lists, warned of twice on a circuit (unchecked boxes not), saved")
+print("ok: an old plan as before; the labels typed and set, drawn alone and with names (the unlabelled boxes' auto labels), in the lists, warned of twice on a circuit (unchecked boxes not), saved")
 PY
-echo "PASS: a box's label: an old plan unchanged, the view's two formats, the lists, the warning, the save"
+echo "PASS: a box's label: an old plan unchanged, the view's two formats (auto labels too), the lists, the warning, the save"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/panel.png $t/label.png $t/both.png"; fi

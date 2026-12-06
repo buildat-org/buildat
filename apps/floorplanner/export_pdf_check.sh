@@ -38,7 +38,12 @@
 # width squeezed: defined at the test). The boxes' labels: none over
 # another, some moved off a text or a symbol (and then off every line
 # and word), the one far from its box (crowded outlets on the hall's
-# wall) with a line to it.
+# wall) with a line to it. [FP_AUTO_BOX_LABEL] The unlabelled boxes'
+# labels "*<id> <name>" or, where that did not fit, "*<id>"; their
+# markers' "p.N C5 *<id>" with the name where it fits (Hall B's on the
+# hall's part 1) and without in a crowd (Hall B's in the living room's
+# corner); the box table's Label column "*<id>"; the legend's note on
+# them.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -77,10 +82,12 @@ event fp_elec boxlabel KJ=J1
 wait_log 5000 fp elec: boxlabel KJ=J1 done
 event fp_elec boxlabel Main board=B
 wait_log 5000 fp elec: boxlabel Main board=B done
+event fp_elec ids
 C
 	# (all but SJ's by one point in the living room's corner by the kitchen
 	# and the study: nine markers there, stacked; [FP_PDF_ROOM_SPLIT] and
-	# HJ's and SW H's on spare circuits 5 and 6: a crowd past LEAD_NEAR)
+	# HJ's, SW H's, Hall A's and Hall B's on spare circuits 5..8: a crowd
+	# past LEAD_NEAR)
 	p="|5850 3850"
 	for b in SJ "Kitchen 1$p" "Kitchen 2$p" "SW K$p" "SW S$p" "Desk 1$p" "Desk 2$p" \
 			"Outlet S$p" "Data 1$p" "Data 2$p"; do
@@ -88,7 +95,7 @@ C
 		echo "wait_log 5000 fp elec: addrun 1 Main board|$b done"
 	done
 	k=5
-	for b in HJ "SW H"; do
+	for b in HJ "SW H" "Hall A" "Hall B"; do
 		echo "event fp_elec addrun $k Main board|$b$p"
 		echo "wait_log 5000 fp elec: addrun $k Main board|$b$p done"
 		k=$((k + 1))
@@ -392,15 +399,22 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	# a moved one over no line stroked on its page (the symbols' too; its
 	# own line ends on its edge: the box 0.1 mm in) and no other text
 	# (pdftotext's words; one in it of its own text its own); a line from
-	# each more than 8 mm from its symbol (Hall outlet 3's, put past its
-	# crowded neighbours on the hall's north wall), 25 mm at most, unless
-	# unplaced: thin, dark grey, from its edge to 1.3 symbol units (2.47
-	# mm) off the symbol's middle
+	# each more than 8 mm from its symbol, 25 mm at most, unless unplaced
+	# (one placed so by the screen and one moved told apart in the log):
+	# thin, dark grey, from its edge to 1.3 symbol units (2.47 mm) off the
+	# symbol's middle. [FP_AUTO_BOX_LABEL] An unlabelled box's "*<id>
+	# <name>" (some) or "*<id>"
 	bl = [(int(m[1]), [float(m[k]) for k in range(2, 6)], float(m[6]), float(m[7]), m[8],
 			m[9]) for m in re.finditer(r"fp pdf: box label page (\d+): (-?[\d.]+) (-?[\d.]+) "
 			r"(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)((?: moved| unplaced)?(?: leader)?): "
 			r"([^\n]*)", run)]
 	assert any("moved" in l[4] for l in bl), bl
+	ids = dict(re.findall(r"fp elec ids: ([^\n]*) = (\d+)", log))
+	byid = {v: k for k, v in ids.items()}
+	for l in bl:
+		a = re.match(r"\*(\d+)( .*)?$", l[5])
+		assert a and (not a[2] or a[2] == " " + byid[a[1]]) or re.match(r"[\d,]+-\w+$", l[5]), l
+	assert any(re.match(r"\*\d+ \w", l[5]) for l in bl), bl
 	for i, a in enumerate(bl):
 		for b in bl[i + 1:]:
 			assert a[0] != b[0] or not overlap(a[1], b[1]), (a, b)
@@ -438,9 +452,6 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			want_l = (nx, ny, sx + (nx - sx) * f, sy + (ny - sy) * f)
 			assert any(all(abs(u - v) < 0.03 for u, v in zip(sg, want_l))
 					for sg in segs(sts[no - 1])), (txt, want_l)
-	# (Hall outlet 3's line from where the screen put it, told apart from
-	# a moved label's in the log: SW H's, by the board's runs past it)
-	assert lead.get("Hall outlet 3") == "screen" and "moved" in lead.values(), lead
 	print("  box labels: %d apart, moved %s, unplaced %s, with a line %s" % (len(bl),
 			[l[5] for l in bl if "moved" in l[4]], [l[5] for l in bl if "unplaced" in l[4]], lead))
 	kitchen = rooms["room 2"]
@@ -456,7 +467,7 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	kl = [l for l in labels if l[0] == k["no"] and l[1] == k["name"]][0]
 	b = [kl[2][0] - 1, kl[2][1] - 1, kl[2][2] + 1, kl[2][3] + 1]
 	assert not kl[3] and not (b[0] < x < b[2] and b[1] < y < b[3]), (kl, x, y)
-	sj = re.findall(r"fp pdf: marker page %d: (p\.\d+ \w+ SJ)\n" % living["no"], run)
+	sj = re.findall(r"fp pdf: marker page %d: (p\.\d+ \w+ \*%s)\n" % (living["no"], ids["SJ"]), run)
 	assert len(sj) == 1, sj
 	print("  living room page: marker %r %s" % (marker, marker in tx))
 	assert marker in tx, (marker, tx)
@@ -470,29 +481,34 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	tab = "".join(text(path, int(no)) for no in re.findall(r"fp pdf: page (\d+) / \d+ table", run))
 	box = re.search(r"\n\s*2-J1\s+KJ\s+ceiling\s+(\d+)\s+(\w+)", tab)
 	assert box and int(box[1]) == k["no"] and box[2] == marker.split()[1], tab
-	run_row = re.search(r"\n\s*1,2,3,5,6-B\s+2-J1\s+(.+?)\s+([\d.]+) m\n", tab)
+	run_row = re.search(r"\n\s*[\d,]+-B\s+2-J1\s+(.+?)\s+([\d.]+) m\n", tab)
 	assert run_row, tab
 	print("  box row %r, run row %r" % (box[0].strip(), run_row[0].strip()))
 	# [FP_PDF_ROOM_SPLIT] The hall's parts: Hall B (7000, 11500) on part 2,
 	# its page and cell there in part 1's marker of the run Hall A - Hall
-	# B (and in its box table row), Hall A's in part 2's; the run HJ - SW
-	# H on part 3 alone none
+	# B (and in its box table row, its Label "*<id>"), Hall A's in part
+	# 2's; the run HJ - SW H on part 3 alone none. [FP_AUTO_BOX_LABEL]
+	# Hall B's marker with its name on part 1 (room there), without in the
+	# living room's crowded corner
 	h = [rooms[r] for r in hall]
-	hb = "p.%d %s Hall B" % (h[1]["no"], cell_of(h[1], 7000, 11500)[0])
-	ha = "p.%d %s Hall A" % (h[0]["no"], cell_of(h[0], 2000, 11500)[0])
+	hb = "p.%d %s *%s" % (h[1]["no"], cell_of(h[1], 7000, 11500)[0], ids["Hall B"])
+	ha = "p.%d %s *%s" % (h[0]["no"], cell_of(h[0], 2000, 11500)[0], ids["Hall A"])
 	assert hb in text(path, h[0]["no"]), (hb, text(path, h[0]["no"]))
 	assert ("fp pdf: marker page %d: %s\n" % (h[0]["no"], hb)) in run, hb
 	assert ("fp pdf: marker page %d: %s\n" % (h[1]["no"], ha)) in run, ha
-	assert not re.search(r"fp pdf: marker page %d: [^\n]*SW H\n" % h[2]["no"], run)
-	row = re.search(r"\n\s*Hall B\s+ceiling\s+(\d+)\s+(\w+)", tab)
-	assert row and "p.%s %s Hall B" % (row[1], row[2]) == hb, (hb, tab)
-	print("  hall: part 1's marker %r, part 2's %r" % (hb, ha))
+	assert not re.search(r"fp pdf: marker page %d: [^\n]*\*%s\n" % (h[2]["no"], ids["SW H"]), run)
+	row = re.search(r"\n\s*\*%s\s+Hall B\s+ceiling\s+(\d+)\s+(\w+)" % ids["Hall B"], tab)
+	assert row and "p.%s %s *%s" % (row[1], row[2], ids["Hall B"]) == hb, (hb, tab)
+	drawn = lambda no: [m[2] for m in marks if m[0] == no]
+	assert hb + " Hall B" in drawn(h[0]["no"]) and hb in drawn(living["no"]), (drawn(h[0]["no"]),
+			drawn(living["no"]))
+	print("  hall: part 1's marker %r, part 2's %r; Hall B's name dropped in the corner" % (hb, ha))
 	# The run HJ (1000, 7300) - SW H (on the wall at z 7000): too short
 	# for its label at 2 mm along it, so beside it, level: the texts near
 	# its middle on part 3's page (but the boxes' labels) level
 	_, mx, my = cell_of(h[2], 1000, 7150)
 	near_t = [o for o in text_ops(sts[h[2]["no"] - 1]) if abs(o[2] - mx) < 15 and
-			abs(o[3] - my) < 15 and o[5] not in ("HJ", "SW H") and not o[5].startswith("p.")]
+			abs(o[3] - my) < 15 and not o[5].startswith("*") and not o[5].startswith("p.")]
 	assert near_t and all(abs(o[1][1]) < 1e-3 and o[1][0] > 0 for o in near_t), near_t
 	print("  short run's labels beside it: %s" % [o[5] for o in near_t])
 	# The legend over page 1 and a page of its own (46 spare circuits), the
@@ -502,6 +518,7 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	assert "Legend" in idx and "p.5 C3 2-K1" not in idx, idx
 	lt = text(path, leg[-1])
 	assert "Spare 50" in lt and "p.5 C3 2-K1: the run" in lt, lt
+	assert "*257: no label set, the box's number in the plan" in lt, lt
 	print("  legend continued on page %d" % leg[-1])
 # KJ existing and the View panel's existing hidden: not drawn, not in the
 # box table; the living room's marker naming it with no page
@@ -510,7 +527,7 @@ living_no = int(re.search(r"fp pdf: page (\d+) / \d+ room room 1 \(1/2\)", runs[
 kitchen_no = int(re.search(r"fp pdf: page (\d+) / \d+ room room 2 ", runs[2])[1])
 tab = "".join(text(path, int(no)) for no in re.findall(r"fp pdf: page (\d+) / \d+ table", runs[2]))
 tx = text(path, living_no)
-assert not re.search(r"\n\s*2-J1\s+KJ", tab) and re.search(r"\n\s*1,2,3,5,6-B\s+2-J1", tab), tab
+assert not re.search(r"\n\s*2-J1\s+KJ", tab) and re.search(r"\n\s*[\d,]+-B\s+2-J1", tab), tab
 assert not re.search(r"p\.\d+ \w+ 2-J1", tx) and "fp pdf: marker page %d: 2-J1\n" % living_no in runs[2], tx
 # (on the kitchen's page its runs' markers alone: no box label)
 km = runs[2].count("fp pdf: marker page %d: 2-J1\n" % kitchen_no)

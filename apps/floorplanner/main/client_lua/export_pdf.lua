@@ -402,11 +402,14 @@ local function elec_at(n)
 	return job.elec[n]
 end
 
--- A box's name in the PDF: its label, else its name
-local function box_text(id)
+-- A box's name in the PDF: its label, else [FP_AUTO_BOX_LABEL] its auto
+-- label "*257" (long: and its own name where it has one, "*257 Hall")
+local function box_text(id, long)
 	local d = E.doc
 	local l = el.box_label(d.ents, id)
-	return l ~= "" and l or el.box_name(d.ents, id, true)
+	local name = d.ents[id] and d.ents[id].strs.name or ""
+	return l ~= "" and l or el.box_label(d.ents, id, true) ..
+			(long and name ~= "" and " " .. name or "")
 end
 
 -- **A page's frame at 1:n** round plan x0..x1, z0..z1: the paper, its
@@ -770,12 +773,13 @@ end
 -- drawable, else where it was ("unplaced"). Ending more than 8 mm from
 -- its symbol (at sx, sy), a thin dark grey line to it from the text's
 -- nearest edge, to 1.3 symbol units off its middle (stack_ends' circle),
--- as the markers' lines: LEAD_NEAR at most, crossing no text (none else)
-local function box_label(c, pg, t, syms, sx, sy)
+-- as the markers' lines: LEAD_NEAR at most, crossing no text (none else).
+-- [FP_AUTO_BOX_LABEL] A named unlabelled box's ("*257 Hall", the
+-- collect's) so where it needs no line, else its short text ("*257")
+local function box_label(c, pg, t, syms, sx, sy, short)
 	local d = pg.d
 	local em, deg = t[4] / pg.n, -t[6]
 	local x, y = px(pg, t[1], t[2])
-	local b = layout(x, y, t[3], em, deg, t[7], t[8])
 	-- (the line from a box b: its ends and length; whether it may be drawn)
 	local function lead(bb)
 		local nx, ny = nearest(bb, sx, sy)
@@ -783,44 +787,55 @@ local function box_label(c, pg, t, syms, sx, sy)
 		local r = 1.3 * SYM_MM / math.max(l, 1e-6)
 		return {nx, ny, sx + (nx - sx) * r, sy + (ny - sy) * r}, l
 	end
-	local function ok(sg, l)
-		return l <= 8 or l <= LEAD_NEAR and c.seg_free(sg)
+	local function ok(sg, l, most)
+		return l <= 8 or l <= most and c.seg_free(sg)
 	end
-	local hit = not c.free(b, false) or not ok(lead(b))
-	for _, sg in ipairs(syms) do
-		hit = hit or seg_in_box(sg, b)
-	end
-	local ox, oy = 0, 0
-	if hit then
+	-- A text's box, its spot's offset, whether it had to move, whether it
+	-- found a spot: its line most long at most
+	local function place(text, most)
+		local b = layout(x, y, text, em, deg, t[7], t[8])
+		local sg0, l0 = lead(b)
+		local hit = not c.free(b, false) or not ok(sg0, l0, most)
+		for _, sg in ipairs(syms) do
+			hit = hit or seg_in_box(sg, b)
+		end
+		if not hit then
+			return b, 0, 0, false, true
+		end
 		-- (past a spot this far no line is short enough: the label's
 		-- diagonal and its distance out)
-		local _, l0 = lead(b)
-		local reach = LEAD_NEAR + l0 + geom.len(b[3] - b[1], b[4] - b[2])
+		local reach = most + l0 + geom.len(b[3] - b[1], b[4] - b[2])
 		for _, o in ipairs(OFFSETS) do
 			if geom.len(o[1], o[2]) > reach then
 				break
 			end
 			local q = moved(b, o[1], o[2], 0.3)
 			local sg, l = lead(moved(b, o[1], o[2], 0))
-			if l <= LEAD_NEAR and q[1] >= d[1] and q[2] >= d[2] and q[3] <= d[3] and q[4] <= d[4] and
-					c.free(q, true) and ok(sg, l) then
-				ox, oy = o[1], o[2]
-				break
+			if l <= most and q[1] >= d[1] and q[2] >= d[2] and q[3] <= d[3] and q[4] <= d[4] and
+					c.free(q, true) and ok(sg, l, most) then
+				return b, o[1], o[2], true, true
 			end
 		end
+		return b, 0, 0, true, false
+	end
+	local text = t[3]
+	local b, ox, oy, hit, found = place(text, short ~= text and 8 or LEAD_NEAR)
+	if not found and short ~= text then
+		text = short
+		b, ox, oy, hit, found = place(text, LEAD_NEAR)
 	end
 	-- (its line tested before its text is in the way)
 	b = moved(b, ox, oy, 0)
 	local sg, far = lead(b)
-	local line = far > 8 and ok(sg, far)
-	c.text(x + ox, y + oy, t[3], em, rgb(t[5]), deg, t[7], t[8])
+	local line = far > 8 and ok(sg, far, LEAD_NEAR)
+	c.text(x + ox, y + oy, text, em, rgb(t[5]), deg, t[7], t[8])
 	if line then
 		c.line(sg[1], sg[2], sg[3], sg[4], LEAD, 0.15)
 	end
 	local moved = ox ~= 0 or oy ~= 0
 	log:info(string.format("fp pdf: box label page %d: %.2f %.2f %.2f %.2f %.2f %.2f%s%s: %s",
 			pg.no, b[1], b[2], b[3], b[4], sx, sy, moved and " moved" or hit and " unplaced" or "",
-			line and " leader" or "", t[3]))
+			line and " leader" or "", text))
 end
 
 -- **The layer on a page**: the lines and texts of the boxes and runs it
@@ -857,7 +872,8 @@ local function electrical(c, pg)
 	for _, t in ipairs(L.texts) do
 		if pg.boxes[t[9]] then
 			local q = at[t[9]]
-			box_label(c, pg, t, syms, px(pg, q.x, q.z))
+			local sx, sy = px(pg, q.x, q.z)
+			box_label(c, pg, t, syms, sx, sy, box_text(t[9]))
 		end
 	end
 	-- The markers, drawn after the drawing's clip (draw_markers); a box's
@@ -904,17 +920,16 @@ local function electrical(c, pg)
 				local l = math.max(1e-6, geom.len(q[1] - p[1], q[2] - p[2]))
 				mx, mz, ux, uz = q[1], q[2], (q[1] - p[1]) / l, (q[2] - p[2]) / l
 			end
-			local text
+			local pre = ""
 			local to = job.box_at[other]
 			if ob.ints.layout ~= S.layout then
 				local lay = d.ents[ob.ints.layout]
-				text = (lay and lay.strs.name or "floor") .. ": " .. box_text(other)
+				pre = (lay and lay.strs.name or "floor") .. ": "
 			elseif to then
-				text = "p." .. to.page .. " " .. to.cell .. " " .. box_text(other)
-			else
-				-- (on no page)
-				text = box_text(other)
+				pre = "p." .. to.page .. " " .. to.cell .. " "
 			end
+			-- (on no page none)
+			local text, long = pre .. box_text(other), pre .. box_text(other, true)
 			local tx, ty = px(pg, mx, mz)
 			-- (the tip on the drawing)
 			tx, ty = math.max(x0, math.min(x1, tx)), math.max(y0, math.min(y1, ty))
@@ -925,7 +940,8 @@ local function electrical(c, pg)
 				dup = dup or m[5] == text and geom.len(m[1] - tx, m[2] - ty) < 20
 			end
 			if not dup then
-				marks[#marks + 1] = {tx, ty, ux, uz, text, L.colors[id] or BLACK}
+				marks[#marks + 1] = {tx, ty, ux, uz, text, L.colors[id] or BLACK,
+					long ~= text and long or nil}
 				log:info("fp pdf: marker page " .. pg.no .. ": " .. text)
 			end
 		end
@@ -955,32 +971,45 @@ local function draw_markers(c, pg, marks)
 		local tri = {{tx, ty}, {tx - ux * 2.2 - uz * 0.9, ty - uz * 2.2 + ux * 0.9},
 			{tx - ux * 2.2 + uz * 0.9, ty - uz * 2.2 - ux * 0.9}}
 		c.poly(tri, col)
-		local _, w = block(text, TEXT_MM)
 		local h, th = P.CAP * TEXT_MM, (P.CAP + P.DESC) * TEXT_MM
-		-- its left and bottom edges past the tip, by the way the run goes
-		local x = ux > 0.38 and tx + 1.2 or ux < -0.38 and tx - 1.2 - w or tx - w / 2
-		local y = uz > 0.38 and ty + 1.2 or uz < -0.38 and ty - 1.2 - h or ty - h / 2
-		if x + w > d[3] and ux > 0.38 then
-			x = tx - 3.4 - w
-		elseif x < d[1] and ux < -0.38 then
-			x = tx + 3.4
+		-- A text's width, its left and bottom edges past the tip, by the way
+		-- the run goes, and its spots' left edges
+		local function start(s)
+			local _, w = block(s, TEXT_MM)
+			local x = ux > 0.38 and tx + 1.2 or ux < -0.38 and tx - 1.2 - w or tx - w / 2
+			local y = uz > 0.38 and ty + 1.2 or uz < -0.38 and ty - 1.2 - h or ty - h / 2
+			if x + w > d[3] and ux > 0.38 then
+				x = tx - 3.4 - w
+			elseif x < d[1] and ux < -0.38 then
+				x = tx + 3.4
+			end
+			if y + h > d[4] and uz > 0.38 then
+				y = ty - 3.4 - h
+			elseif y < d[2] and uz < -0.38 then
+				y = ty + 3.4
+			end
+			return w, x, y, {x, tx + 1.2, tx - 1.2 - w, tx - w / 2, tx + 2.2 + w, tx - 2.2 - 2 * w}
 		end
-		if y + h > d[4] and uz > 0.38 then
-			y = ty - 3.4 - h
-		elseif y < d[2] and uz < -0.38 then
-			y = ty + 3.4
-		end
-		local xs = {x, tx + 1.2, tx - 1.2 - w, tx - w / 2, tx + 2.2 + w, tx - 2.2 - 2 * w}
 		local step, sgn = th + 0.6, uz < -0.38 and -1 or 1
 		local b = {0, 0, 0, 0}
-		local bx, by, rows, lead, over, long
-		-- (near; then, none free, out to LEAD_FAR; then off the texts alone)
-		for pass, reach in ipairs({LEAD_NEAR, LEAD_FAR, LEAD_FAR}) do
+		local bx, by, rows, lead, over, farl
+		-- (near; then, none free, out to LEAD_FAR; then off the texts alone;
+		-- [FP_AUTO_BOX_LABEL] a named unlabelled box's text with its name,
+		-- m[7], near first)
+		local passes = {{text, LEAD_NEAR, true}, {text, LEAD_FAR, true}, {text, LEAD_FAR, false}}
+		if m[7] then
+			table.insert(passes, 1, {m[7], LEAD_NEAR, true})
+		end
+		local w, x, y
+		for _, pass in ipairs(passes) do
+			local s, reach, lines = pass[1], pass[2], pass[3]
+			local xs
+			w, x, y, xs = start(s)
 			local cols = {}
 			for i, xx in ipairs(xs) do
 				cols[i] = xx
 			end
-			for j = 1, pass > 1 and math.ceil(reach / (w + 1)) or 0 do
+			for j = 1, reach > LEAD_NEAR and math.ceil(reach / (w + 1)) or 0 do
 				cols[#cols + 1] = tx + 1.2 + j * (w + 1)
 				cols[#cols + 1] = tx - 1.2 - w - j * (w + 1)
 			end
@@ -993,10 +1022,11 @@ local function draw_markers(c, pg, marks)
 					local q = {tx, ty, clamp(tx, xx, xx + w), clamp(ty, yy, yy + th)}
 					local ql = geom.len(q[3] - tx, q[4] - ty)
 					local far = ql > 3.5
-					if ql <= reach and c.free(b, pass < 3) and (not far or c.seg_free(q)) then
+					if ql <= reach and c.free(b, lines) and (not far or c.seg_free(q)) then
 						bx, by, rows, lead, over = xx, yy, math.floor((k + 1) / 2), far and q,
-								pass == 3
-						long = pass > 1 and ql
+								not lines
+						farl = reach > LEAD_NEAR and ql
+						text = s
 						break
 					end
 				end
@@ -1019,8 +1049,8 @@ local function draw_markers(c, pg, marks)
 			log:info(string.format("fp pdf: marker moved page %d: %d rows%s: %s", pg.no,
 					rows, lead and ", a line" or "", text))
 		end
-		if long then
-			log:info(string.format("fp pdf: marker far page %d: %.1f mm: %s", pg.no, long, text))
+		if farl then
+			log:info(string.format("fp pdf: marker far page %d: %.1f mm: %s", pg.no, farl, text))
 		end
 		if over or unplaced then
 			log:info(string.format("fp pdf: marker %s page %d: %s", over and "over lines" or
@@ -1143,11 +1173,14 @@ local function draw_legend(c, col)
 	end
 end
 
--- The markers' note, under the legend's last column
+-- The markers' note, under the legend's last column ([FP_AUTO_BOX_LABEL]
+-- and with a box unlabelled the auto labels')
 local function legend_note(c, col)
 	c.text(col.x, col.y - math.max(0, col.top - col.bottom) * job.legend.f - 4,
 			"p.5 C3 2-K1: the run goes on to box 2-K1,\n" ..
-			"on page 5 in grid cell C3 (arrowhead: its way)", TEXT_MM, BLACK, 0, HA_L, VA_T)
+			"on page 5 in grid cell C3 (arrowhead: its way)" ..
+			(job.auto and "\n*257: no label set, the box's number in the plan" or ""),
+			TEXT_MM, BLACK, 0, HA_L, VA_T)
 end
 
 -- A page of the legend's columns past page 1's
@@ -1216,15 +1249,18 @@ local function table_rows()
 	rows[#rows + 1] = {cols = BOX_COLS, bold = true, t = {"Label", "Name",
 		"Height", "Switch inserts", "Page", "Cell"}}
 	local list = {}
+	-- ([FP_AUTO_BOX_LABEL] an unlabelled box's auto label "*257", after the
+	-- set ones, by name)
 	for id, b in pairs(job.boxes) do
-		list[#list + 1] = {id = id, label = el.box_label(d.ents, id),
+		local set = el.box_label(d.ents, id)
+		list[#list + 1] = {id = id, set = set, label = el.box_label(d.ents, id, true),
 			name = el.box_name(d.ents, id, true), b = b}
 	end
 	table.sort(list, function(a, b)
-		if (a.label == "") ~= (b.label == "") then
-			return a.label ~= ""
+		if (a.set == "") ~= (b.set == "") then
+			return a.set ~= ""
 		end
-		return a.label ~= b.label and a.label < b.label or a.label == b.label and
+		return a.set ~= b.set and a.set < b.set or a.set == b.set and
 				(a.name ~= b.name and a.name < b.name or a.name == b.name and a.id < b.id)
 	end)
 	local ins = elec_at(job.legend_n).inserts
@@ -1241,7 +1277,7 @@ local function table_rows()
 	local der, runs = E.elec_derived(), {}
 	for _, id in ipairs(floor_runs()) do
 		local e = d.ents[id]
-		runs[#runs + 1] = {id = id, a = box_text(e.ints.a), b = box_text(e.ints.b),
+		runs[#runs + 1] = {id = id, a = box_text(e.ints.a, true), b = box_text(e.ints.b, true),
 			r = der.runs[id]}
 	end
 	table.sort(runs, function(a, b)
@@ -1326,6 +1362,7 @@ local function plan_pages()
 			end
 			local r = E.room_at(x, z)
 			job.boxes[b.id], job.box_room[b.id] = b, r
+			job.auto = job.auto or el.box_label(d.ents, b.id) == ""
 			if r then
 				has[r] = true
 			else

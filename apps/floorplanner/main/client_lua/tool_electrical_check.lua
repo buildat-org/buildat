@@ -1142,6 +1142,13 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		for _, l in ipairs(lines) do
 			log:info("fp elec where " .. arg .. ": " .. l)
 		end
+	elseif cmd == "ids" then
+		-- [FP_AUTO_BOX_LABEL] Every box's own name (generated where it has
+		-- none) and id
+		local d = doc()
+		for _, b in ipairs(d.of_type("ebox")) do
+			log:info("fp elec ids: " .. el.box_name(d.ents, b.id, true) .. " = " .. b.id)
+		end
 	elseif cmd == "sel" then
 		-- What is selected: its name and height
 		local e = S.primary and doc().ents[S.primary]
