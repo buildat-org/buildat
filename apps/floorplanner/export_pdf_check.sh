@@ -50,7 +50,8 @@
 # (SW K's second, added for the last export). Legend lines wrapped to
 # their column at their words (SW S renamed long for the last export:
 # its group's line), the rest indented, none past the page's drawing
-# frame nor under 2 mm.
+# frame nor under 2 mm. Living A's and B's groups parallel for the
+# last export: the inserts "(A1, B1)" by output as the runs' S(A1).
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -157,6 +158,8 @@ event fp_elec boxset SW K gangs 2
 wait_log 5000 fp elec: boxset SW K gangs 2 done
 event fp_elec signame SW S=$LONG
 wait_log 5000 fp elec: signame SW S=$LONG done
+event fp_elec sigmode SW W=2,2
+wait_log 5000 fp elec: sigmode SW W=2,2 done
 event fp_elec viewset el_exist 2
 wait_log 5000 fp elec: viewset el_exist 2
 sync 5000
@@ -613,18 +616,20 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			for r in rooms.values()}
 	tok = r"\+?\d*[STX]\(\w+\)"
 	ctl = [s for v in ops.values() for s in v if re.search(tok, s)]
-	assert ctl and all(re.fullmatch(r"%s( (\+ )?%s)*" % (tok, tok), s) for s in ctl), ctl
+	# (a twin with none "-" beside one with some)
+	assert ctl and all(re.fullmatch(r"(%s|-)( (\+ )?(%s|-))*" % (tok, tok), s) for s in ctl), ctl
 	kops, sc = ops["room 2"], "S(%s)" % let["Kitchen 1 + Kitchen 2"]
 	at = [i for i, s in enumerate(kops) if s == sc]
 	assert len(at) >= 3 and all(re.fullmatch(r"\d+", kops[i - 1]) for i in at), (sc, kops)
-	bad = [s for v in ops.values() for s in v if re.search(r"(^| )(PE|N|L\d|-)( |$)", s)]
+	bad = [s for v in ops.values() for s in v if s not in ctl and
+			re.search(r"(^| )(PE|N|L\d|-)( |$)", s)]
 	assert not bad, bad
 	k_ins = re.search(r"\n\s*\S+\s+SW K\s+\d+\s+(.+?)\s{2,}\d+\s", tab)
 	w_ins = re.findall(r"\n\s*\S+\s+SW [WE]\s+\d+\s+(.+?)\s{2,}\d+\s", tab)
-	ab = sorted((let["Living A"], let["Living B"]))
-	assert k_ins and k_ins[1] == "1-way (%s)" % let["Kitchen 1 + Kitchen 2"] and len(w_ins) == 2 and \
-			all(re.fullmatch(r"2×vaihto \(\w+, \w+\)", w) and sorted(re.findall(r"\w+",
-			w[w.index("("):])) == ab for w in w_ins), (k_ins, w_ins, tab)
+	# (SW W's and SW E's gang 1 Living A's, gang 2 Living B's)
+	ab = (let["Living A"], let["Living B"])
+	assert k_ins and k_ins[1] == "1-way (%s)" % let["Kitchen 1 + Kitchen 2"] and \
+			w_ins == ["2×vaihto (%s, %s)" % ab] * 2, (k_ins, w_ins, tab)
 	print("  signals: %d control token labels, %r on the kitchen's runs; inserts %r, %r" % (
 			len(ctl), sc, k_ins[1], w_ins[0]))
 # KJ existing and the View panel's existing hidden: not drawn, not in the
@@ -643,6 +648,13 @@ assert streams(path)[kitchen_no - 1].count("(2-J1) Tj") == km, km
 k_ins = re.search(r"\n\s*\S+\s+SW K\s+\d+\s+(.+?)\s{2,}\d+\s", tab)
 assert k_ins and k_ins[1] == "2×1-way (%s, -)" % let["Kitchen 1 + Kitchen 2"], (k_ins, tab)
 print("  KJ hidden: %s pages, no box row, marker '2-J1'; SW K's inserts %r" % (n, k_ins[1]))
+# (Living A's and B's groups parallel now, SW W's outputs 1, SW E's 2:
+# the inserts by output as the runs' tokens, S(A1) on one)
+w_ins = re.findall(r"\n\s*\S+\s+SW ([WE])\s+\d+\s+(.+?)\s{2,}\d+\s", tab)
+want = [("E", "2×1-way (%s2, %s2)" % ab), ("W", "2×1-way (%s1, %s1)" % ab)]
+assert sorted(w_ins) == want, (w_ins, want)
+assert any(("S\\(%s1\\)" % ab[0]) in st for st in streams(path)), "no S(%s1)" % ab[0]
+print("  parallel: inserts %s" % w_ins)
 # [FP_PDF_SIGNALS] The legend's lines wrapped: SW S's group's over two
 # lines or more, the rest indented, the words in order; every legend
 # word inside the drawing frame (A4 less the 10 mm margins), no text

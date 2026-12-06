@@ -3120,18 +3120,21 @@ local function build_lines(y)
 			end
 			-- ([FP_PDF_SIGNALS] a PDF's, el_signals with Conductors off: the
 			-- control tokens alone, on the line under the circuit number; none
-			-- on a run with none)
-			local cond = false
+			-- on a run with none, a twin with none "-" beside one with some)
+			local cond, sig_line = false, false
 			if on(1) or st.el_signals then
-				local t = {}
-				for _, c in ipairs((joined(function(m)
+				local t, any = joined(function(m)
 					return el.items_short(m.items, der, not on(1))
-				end))) do
-					t[#t + 1] = c ~= "" and c or nil
+				end), false
+				for _, c in ipairs(t) do
+					any = any or c ~= ""
 				end
-				cond = #t > 0 and table.concat(t, " + ")
+				for i, c in ipairs(t) do
+					t[i] = c ~= "" and c or "-"
+				end
+				cond = any and table.concat(t, " + ")
 				if cond and not on(1) then
-					over[#over + 1], cond = cond, false
+					over[#over + 1], cond, sig_line = cond, false, true
 				end
 			end
 			local mx, mz, ux, uz
@@ -3165,7 +3168,10 @@ local function build_lines(y)
 					local ha2 = lx * ox + lz * oz > 0 and magic.HA_LEFT or magic.HA_RIGHT
 					local va2 = -lz * aw[1] + lx * aw[2] > 0 and magic.VA_BOTTOM or magic.VA_TOP
 					local bx, bz = p0[1] + aw[1] * 0.8 * s, p0[2] + aw[2] * 0.8 * s
-					for _, tt in ipairs({text, table.concat(t, "  ")}) do
+					-- (in one line, but a PDF's control tokens on their own)
+					local n1 = #t - (sig_line and #t > 1 and 1 or 0)
+					local one = table.concat(t, "  ", 1, n1) .. (n1 < #t and "\n" .. t[#t] or "")
+					for _, tt in ipairs({text, one}) do
 						cands[#cands + 1] = {bx, bz, ha2, va2, block(bx, bz, lx, lz, tt, tm, ha2, va2),
 							yaw = math.deg(math.atan2(-lz, lx)), text = tt}
 					end
@@ -4000,11 +4006,14 @@ function E.elec_collect(over, mm_px)
 		error(why, 0)
 	end
 	-- ([FP_PDF_SIGNALS] with its gangs' groups' letters, "2×vaihto (A, B)",
-	-- "-" a gang controlling nothing)
+	-- a parallel or series group's by output as its runs' tokens say them,
+	-- "(A1, A2)"; "-" a gang controlling nothing)
+	-- simplified: a big cabinet's cell is cut with "..." in the PDF's 52 mm
+	-- column; wrap the table's cells once that matters
 	local der, letter, inserts = E.elec_derived(), {}, {}
 	for _, g in ipairs(der.groups) do
-		for _, ch in ipairs(g.chain) do
-			letter[ch] = g.letter
+		for i, ch in ipairs(g.chain) do
+			letter[ch] = g.letter .. (g.mode ~= 1 and #g.chain > 1 and i or "")
 		end
 	end
 	for _, b in ipairs(boxes) do
