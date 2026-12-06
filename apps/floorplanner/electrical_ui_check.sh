@@ -108,7 +108,8 @@ C
 	# the window (its signal name rows): the client's fit scales the UI
 	# down for it, as a person's does, its foot then on the screen
 	echo "event fp_elec view 500 2000 3000 select"; echo "frames 5"
-	click_at 681 450; probe sw_sel; echo "wait_log 3000 UI scale fitted"; echo "frames 3"
+	# (the wait first: on slow frames the fit can log before the probe ends)
+	click_at 681 450; echo "wait_log 3000 UI scale fitted"; echo "frames 3"; probe sw_sel
 	echo 'click Button "Add another like this"'; probe sw_another
 	click_at 655 150; placed "box placed"; probe sw_placed
 	echo "event fp_elec where sw"
