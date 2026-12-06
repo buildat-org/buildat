@@ -554,7 +554,8 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	assert hb in text(path, h[0]["no"]), (hb, text(path, h[0]["no"]))
 	assert ("fp pdf: marker page %d: %s\n" % (h[0]["no"], hb)) in run, hb
 	assert ("fp pdf: marker page %d: %s\n" % (h[1]["no"], ha)) in run, ha
-	assert not re.search(r"fp pdf: marker page %d: [^\n]*\*%s\n" % (h[2]["no"], ids["SW H"]), run)
+	assert not re.search(r"fp pdf: marker page %d: [^\n]*(\*%s|SW H)\n" % (h[2]["no"], ids["SW H"]),
+			run)
 	row = re.search(r"\n\s*\*%s\s+Hall B\s+ceiling\s+(\d+)\s+(\w+)" % ids["Hall B"], tab)
 	assert row and "p.%s %s *%s" % (row[1], row[2], ids["Hall B"]) == hb, (hb, tab)
 	drawn = lambda no: [m[2] for m in marks if m[0] == no]
@@ -563,11 +564,15 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	print("  hall: part 1's marker %r, part 2's %r; Hall B's name dropped in the corner" % (hb, ha))
 	# The run HJ (1000, 7300) - SW H (on the wall at z 7000): too short
 	# for its label at 2 mm along it, so beside it, level: the texts near
-	# its middle on part 3's page (but the boxes' labels) level
+	# its middle on part 3's page (but the boxes' labels, as logged, and
+	# the markers) level, its cable's among them
 	_, mx, my = cell_of(h[2], 1000, 7150)
+	own = {l[5] for l in bl if l[0] == h[2]["no"]}
 	near_t = [o for o in text_ops(sts[h[2]["no"] - 1]) if abs(o[2] - mx) < 15 and
-			abs(o[3] - my) < 15 and not o[5].startswith("*") and not o[5].startswith("p.")]
-	assert near_t and all(abs(o[1][1]) < 1e-3 and o[1][0] > 0 for o in near_t), near_t
+			abs(o[3] - my) < 15 and o[5] not in own and not o[5].startswith("*") and
+			not o[5].startswith("p.")]
+	assert any(re.search(r"\d+x[\d.]+", o[5]) for o in near_t) and \
+			all(abs(o[1][1]) < 1e-3 and o[1][0] > 0 for o in near_t), near_t
 	print("  short run's labels beside it: %s" % [o[5] for o in near_t])
 	# The legend over page 1 and a page of its own (46 spare circuits), the
 	# markers' note after its last line
