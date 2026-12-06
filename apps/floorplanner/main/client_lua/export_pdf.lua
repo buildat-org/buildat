@@ -41,6 +41,10 @@ local ALL_SCALES = {20, 25, 50, 100, 200, 500, 1000}
 -- twin's lanes)
 local PAD, OVERLAP, TEXT_MM, MIN_MM, SYM_MM, PX_MM = 300, 200, 2.5, 2, 1.9, 0.25
 local ROW = 5
+-- [FP_PDF_ROOM_SPLIT] Paper mm: a marker's or a box label's line to its
+-- text this long at most; a marker finding no spot so, this long (a
+-- crowd's)
+local LEAD_NEAR, LEAD_FAR = 25, 60
 -- (and the leaders' dark grey)
 local BLACK, GREY, LEAD = {0.1, 0.1, 0.12}, {0.45, 0.45, 0.48}, {0.3, 0.3, 0.32}
 local HA_L, HA_R, VA_T, VA_B = magic.HA_LEFT, magic.HA_RIGHT, magic.VA_TOP,
@@ -681,7 +685,7 @@ end
 -- drawable, else where it was ("unplaced"). Ending more than 8 mm from
 -- its symbol (at sx, sy), a thin dark grey line to it from the text's
 -- nearest edge, to 1.3 symbol units off its middle (stack_ends' circle),
--- as the markers' lines: 25 mm at most, crossing no text (none else)
+-- as the markers' lines: LEAD_NEAR at most, crossing no text (none else)
 local function box_label(c, pg, t, syms, sx, sy)
 	local d = pg.d
 	local em, deg = t[4] / pg.n, -t[6]
@@ -695,7 +699,7 @@ local function box_label(c, pg, t, syms, sx, sy)
 		return {nx, ny, sx + (nx - sx) * r, sy + (ny - sy) * r}, l
 	end
 	local function ok(sg, l)
-		return l <= 8 or l <= 25 and c.seg_free(sg)
+		return l <= 8 or l <= LEAD_NEAR and c.seg_free(sg)
 	end
 	local hit = not c.free(b, false) or not ok(lead(b[1], b[2], b[3], b[4]))
 	for _, sg in ipairs(syms) do
@@ -706,7 +710,7 @@ local function box_label(c, pg, t, syms, sx, sy)
 		-- (past a spot this far no line is short enough: the label's
 		-- diagonal and its distance out)
 		local _, l0 = lead(b[1], b[2], b[3], b[4])
-		local reach = 25 + l0 + geom.len(b[3] - b[1], b[4] - b[2])
+		local reach = LEAD_NEAR + l0 + geom.len(b[3] - b[1], b[4] - b[2])
 		local q = {0, 0, 0, 0}
 		for _, o in ipairs(OFFSETS) do
 			if geom.len(o[1], o[2]) > reach then
@@ -715,7 +719,7 @@ local function box_label(c, pg, t, syms, sx, sy)
 			q[1], q[2], q[3], q[4] = b[1] + o[1] - 0.3, b[2] + o[2] - 0.3, b[3] + o[1] + 0.3,
 					b[4] + o[2] + 0.3
 			local sg, l = lead(b[1] + o[1], b[2] + o[2], b[3] + o[1], b[4] + o[2])
-			if l <= 25 and q[1] >= d[1] and q[2] >= d[2] and q[3] <= d[3] and q[4] <= d[4] and
+			if l <= LEAD_NEAR and q[1] >= d[1] and q[2] >= d[2] and q[3] <= d[3] and q[4] <= d[4] and
 					c.free(q, true) and ok(sg, l) then
 				ox, oy = o[1], o[2]
 				break
@@ -853,9 +857,11 @@ end
 -- either side of it, centred on it; then a text's width further either
 -- side) a row at a time up or down, the
 -- run's way out first (near markers stacked in a column); a text off its
--- tip with a thin dark grey line from it to the text's nearest edge, 25
--- mm at most, one crossing no text; none free, the first spot off the
--- texts alone (the line as before); else there ([FP_PDF_ROOM_LABELS])
+-- tip with a thin dark grey line from it to the text's nearest edge,
+-- LEAD_NEAR at most, one crossing no text; none free, so out to LEAD_FAR
+-- (more columns either side too: a crowd's); none free, the first spot
+-- off the texts alone within LEAD_FAR (the line as before); else there
+-- ([FP_PDF_ROOM_LABELS])
 local function draw_markers(c, pg, marks)
 	local d = pg.d
 	local function clamp(v, a, b)
@@ -884,21 +890,30 @@ local function draw_markers(c, pg, marks)
 		local xs = {x, tx + 1.2, tx - 1.2 - w, tx - w / 2, tx + 2.2 + w, tx - 2.2 - 2 * w}
 		local step, sgn = th + 0.6, uz < -0.38 and -1 or 1
 		local b = {0, 0, 0, 0}
-		local bx, by, rows, lead, over
-		-- (then, none free, off the texts alone)
-		for pass = 1, 2 do
-			for k = 0, 2 * math.ceil(25 / step) do
+		local bx, by, rows, lead, over, long
+		-- (near; then, none free, out to LEAD_FAR; then off the texts alone)
+		for pass, reach in ipairs({LEAD_NEAR, LEAD_FAR, LEAD_FAR}) do
+			local cols = {}
+			for i, xx in ipairs(xs) do
+				cols[i] = xx
+			end
+			for j = 1, pass > 1 and math.ceil(reach / (w + 1)) or 0 do
+				cols[#cols + 1] = tx + 1.2 + j * (w + 1)
+				cols[#cols + 1] = tx - 1.2 - w - j * (w + 1)
+			end
+			for k = 0, 2 * math.ceil(reach / step) do
 				local yy = clamp(y + sgn * step * (k % 2 == 0 and -k / 2 or (k + 1) / 2),
 						d[2] + 0.5, d[4] - 0.5 - h)
-				for _, xx in ipairs(xs) do
+				for _, xx in ipairs(cols) do
 					xx = clamp(xx, d[1] + 0.5, d[3] - 0.5 - w)
 					b[1], b[2], b[3], b[4] = xx - 0.3, yy - 0.3, xx + w + 0.3, yy + th + 0.3
 					local q = {tx, ty, clamp(tx, xx, xx + w), clamp(ty, yy, yy + th)}
 					local ql = geom.len(q[3] - tx, q[4] - ty)
 					local far = ql > 3.5
-					if ql <= 25 and c.free(b, pass == 1) and (not far or c.seg_free(q)) then
+					if ql <= reach and c.free(b, pass < 3) and (not far or c.seg_free(q)) then
 						bx, by, rows, lead, over = xx, yy, math.floor((k + 1) / 2), far and q,
-								pass == 2
+								pass == 3
+						long = pass > 1 and ql
 						break
 					end
 				end
@@ -920,6 +935,9 @@ local function draw_markers(c, pg, marks)
 		if rows and rows > 0 then
 			log:info(string.format("fp pdf: marker moved page %d: %d rows%s: %s", pg.no,
 					rows, lead and ", a line" or "", text))
+		end
+		if long then
+			log:info(string.format("fp pdf: marker far page %d: %.1f mm: %s", pg.no, long, text))
 		end
 		if over or unplaced then
 			log:info(string.format("fp pdf: marker %s page %d: %s", over and "over lines" or

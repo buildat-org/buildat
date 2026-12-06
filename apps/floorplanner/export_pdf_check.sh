@@ -79,12 +79,19 @@ event fp_elec boxlabel Main board=B
 wait_log 5000 fp elec: boxlabel Main board=B done
 C
 	# (all but SJ's by one point in the living room's corner by the kitchen
-	# and the study: nine markers there, stacked)
+	# and the study: nine markers there, stacked; [FP_PDF_ROOM_SPLIT] and
+	# HJ's and SW H's on spare circuits 5 and 6: a crowd past LEAD_NEAR)
 	p="|5850 3850"
 	for b in SJ "Kitchen 1$p" "Kitchen 2$p" "SW K$p" "SW S$p" "Desk 1$p" "Desk 2$p" \
 			"Outlet S$p" "Data 1$p" "Data 2$p"; do
 		echo "event fp_elec addrun 1 Main board|$b"
 		echo "wait_log 5000 fp elec: addrun 1 Main board|$b done"
+	done
+	k=5
+	for b in HJ "SW H"; do
+		echo "event fp_elec addrun $k Main board|$b$p"
+		echo "wait_log 5000 fp elec: addrun $k Main board|$b$p done"
+		k=$((k + 1))
 	done
 	cat <<C
 sync 5000
@@ -364,7 +371,12 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		moved = re.findall(r"fp pdf: marker moved page \d+: (\d+) rows(, a line)?: ", run)
 		assert marks and any(ln for _, ln in moved), (marks, moved)
 		assert "fp pdf: marker unplaced" not in run
-		print("  markers moved: %s; over lines: %s" % (moved, over))
+		# [FP_PDF_ROOM_SPLIT] (the board's runs to HJ and SW H by the corner
+		# too: some found no spot within LEAD_NEAR, 25 mm, and were placed
+		# within LEAD_FAR, 60 mm)
+		far = [float(v) for v in re.findall(r"fp pdf: marker far page \d+: ([\d.]+) mm: ", run)]
+		assert far and max(far) <= 60, far
+		print("  markers moved: %s; over lines: %s; far: %s" % (moved, over, far))
 	for i, a in enumerate(marks):
 		for b in marks[i + 1:]:
 			assert a[0] != b[0] or not overlap(a[1], b[1]), (a, b)
@@ -454,12 +466,11 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	for r in rooms.values():
 		n = sts[r["no"] - 1].count("(2-J1) Tj")
 		assert n == (1 if r is kitchen else 0), (r["no"], n)
-	# The tables' page: KJ's row, the board-KJ run's row
-	table_no = int(re.search(r"fp pdf: page (\d+) / \d+ table", run)[1])
-	tab = text(path, table_no)
+	# The tables' pages: KJ's row, the board-KJ run's row
+	tab = "".join(text(path, int(no)) for no in re.findall(r"fp pdf: page (\d+) / \d+ table", run))
 	box = re.search(r"\n\s*2-J1\s+KJ\s+ceiling\s+(\d+)\s+(\w+)", tab)
 	assert box and int(box[1]) == k["no"] and box[2] == marker.split()[1], tab
-	run_row = re.search(r"\n\s*1,2,3-B\s+2-J1\s+(.+?)\s+([\d.]+) m\n", tab)
+	run_row = re.search(r"\n\s*1,2,3,5,6-B\s+2-J1\s+(.+?)\s+([\d.]+) m\n", tab)
 	assert run_row, tab
 	print("  box row %r, run row %r" % (box[0].strip(), run_row[0].strip()))
 	# [FP_PDF_ROOM_SPLIT] The hall's parts: Hall B (7000, 11500) on part 2,
@@ -497,9 +508,9 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 path, n = hidden
 living_no = int(re.search(r"fp pdf: page (\d+) / \d+ room room 1 \(1/2\)", runs[2])[1])
 kitchen_no = int(re.search(r"fp pdf: page (\d+) / \d+ room room 2 ", runs[2])[1])
-tab = text(path, int(re.search(r"fp pdf: page (\d+) / \d+ table", runs[2])[1]))
+tab = "".join(text(path, int(no)) for no in re.findall(r"fp pdf: page (\d+) / \d+ table", runs[2]))
 tx = text(path, living_no)
-assert not re.search(r"\n\s*2-J1\s+KJ", tab) and re.search(r"\n\s*1,2,3-B\s+2-J1", tab), tab
+assert not re.search(r"\n\s*2-J1\s+KJ", tab) and re.search(r"\n\s*1,2,3,5,6-B\s+2-J1", tab), tab
 assert not re.search(r"p\.\d+ \w+ 2-J1", tx) and "fp pdf: marker page %d: 2-J1\n" % living_no in runs[2], tx
 # (on the kitchen's page its runs' markers alone: no box label)
 km = runs[2].count("fp pdf: marker page %d: 2-J1\n" % kitchen_no)
