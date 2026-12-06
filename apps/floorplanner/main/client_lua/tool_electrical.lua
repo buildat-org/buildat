@@ -2852,11 +2852,12 @@ local function build_lines(y)
 		owner = b.id
 		local lines = {}
 		-- (a board's and an equipment box's given name always, as before;
-		-- an unnamed box's what the panels call it, "switch box 42", so
-		-- that it is found from the runs' and controls' lists: the user)
-		-- [FP_BOX_LABEL] Its label first on the line, "5-K1 Living room";
-		-- after a label no generated name ([FP_AUTO_BOX_LABEL] an unlabelled
-		-- box's auto label "*257")
+		-- with Box label off an unnamed box's what the panels call it,
+		-- "switch box 42", so that it is found from the runs' and controls'
+		-- lists: the user) [FP_BOX_LABEL] Its label first on the line, "5-K1
+		-- Living room"; after a label no generated name: [FP_AUTO_BOX_LABEL]
+		-- an unlabelled box's auto label "*257" with its given name, an
+		-- unnamed one's "*257" alone (the user)
 		local named = on(32) or b.e.strs.name ~= "" and (i.role == R.board or
 				i.role == R.equipment)
 		local lab = shown[b.id] and on(256) and el.box_label(d.ents, b.id, true) or ""

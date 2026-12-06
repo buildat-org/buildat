@@ -12,7 +12,8 @@
 # "D1", "2-K" twice, "3-K", [FP_AUTO_BOX_LABEL] the unlabelled boxes'
 # auto labels "*<id>"; with "Box name" too: "1-K1 J1", "2-K Kitchen 1",
 # "D1" (no generated name after a label), the unlabelled boxes' "*<id>
-# <name>". A run's panel line and a box's
+# <name>", SW W's, its name taken away, "*<id>" alone (not "switch box
+# <id>"). A run's panel line and a box's
 # panel line (el.box_name, E.elec_name) with the labels; one warning, the
 # kitchen's K (Desk 1's on another circuit; none of the auto labels).
 # Unchecked boxes out of it:
@@ -79,6 +80,8 @@ C
 event fp_elec signame Data 1=
 wait_log 5000 fp elec: signame Data 1= done
 event fp_elec ids
+event fp_elec signame SW W=
+wait_log 5000 fp elec: signame SW W= done
 event fp_elec viewset el_labels 256
 wait_log 5000 fp elec: viewset el_labels 256
 event fp_elec viewset el_text 100
@@ -181,7 +184,8 @@ want = sorted(["1,2,3-B Main board", "1-K1", "2-J1", "2-K", "2-K", "3-K", "D1"] 
 got = sorted(l for l in lines("texts", "label") if not l.startswith("lines "))
 assert got == want, got
 want = sorted(["1,2,3-B Main board", "1-K1 J1", "2-J1 KJ", "2-K Kitchen 1",
-	"2-K Kitchen 2", "3-K Desk 1", "D1"] + ["*%s %s" % (ids[n], n) for n in names])
+	"2-K Kitchen 2", "3-K Desk 1", "D1", "*" + ids["SW W"]] +
+	["*%s %s" % (ids[n], n) for n in names if n != "SW W"])
 got = sorted(l for l in lines("texts", "both") if not l.startswith("lines "))
 assert got == want, got
 # The lists' and the panel's names
