@@ -57,7 +57,10 @@
 # and Data 2's made wider than any page for the last export). The tables
 # sorted, the boxes by page and cell, the runs by circuit; every other
 # list row (page 1's rooms too) on a light grey band under its texts, a
-# rule under the tables' column heads.
+# rule under the tables' column heads, repeated on a page a table goes
+# on to, the bands every other row across it; within a circuit the runs
+# by their From box's page and cell. A 5 x 5 grid of ceiling boxes 100 mm
+# apart in the hall: labels crowded past 8 mm, joined by lines.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -537,13 +540,12 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			want_l = (nx, ny, sx + (nx - sx) * f, sy + (ny - sy) * f)
 			assert any(all(abs(u - v) < 0.03 for u, v in zip(sg, want_l))
 					for sg in segs(sts[no - 1])), (txt, want_l)
-	# (any line as above; [FP_PDF_SIGNALS] none in this case since the
-	# heights: a set label with its height is tried near its box before
-	# the label alone anywhere its line reaches, and Hall outlet 3's and
-	# SW H's, lined before, find a spot near now)
-	# simplified: the lines' existence no longer asserted; a case crowded
-	# past 8 mm round a box (tighter outlets did not do it) would
-	assert "moved" in [l[4].strip() for l in bl], bl
+	# (any line as above; [FP_PDF_SIGNALS] since the heights a set label
+	# with its height is tried near its box first, so Hall outlet 3's and
+	# SW H's find a spot near now: lines from the hall's 5 x 5 grid of
+	# ceiling boxes 100 mm apart, G11..G55, crowded past 8 mm)
+	assert "moved" in [l[4].strip() for l in bl] and \
+			any(byid[re.match(r"\*(\d+)", k)[1]].startswith("G") for k in lead if k.startswith("*")), lead
 	print("  box labels: %d apart, moved %s, unplaced %s, with a line %s" % (len(bl),
 			[l[5] for l in bl if "moved" in l[4]], [l[5] for l in bl if "unplaced" in l[4]], lead))
 	kitchen = rooms["room 2"]
@@ -603,6 +605,25 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	rk = [99999 if m[1] == "-" else int(m[1]) for m in
 			re.finditer(r"\S\s{2,}(\d+|-)\s{2,}\S[^\n]*?\s[\d.]+ m[ \t]*\n", rt)]
 	assert len(rk) > 20 and rk == sorted(rk), rk
+	# (within a circuit by the From box's page and cell: the box table's)
+	at = {}
+	for ln in bt.split("\n"):
+		f = re.split(r"\s{2,}", ln.strip())
+		m = len(f) >= 5 and re.fullmatch(r"([A-Z]+)(\d+)", f[-1])
+		if m and f[-2].isdigit():
+			at[f[0]] = (int(f[-2]), int(m[2]), m[1])
+	rs = []
+	for ln in rt.split("\n"):
+		f = re.split(r"\s{2,}", ln.strip())
+		if len(f) == 5 and f[4].endswith(" m"):
+			rs.append((99999 if f[2] == "-" else int(f[2]), at[f[0].split()[0] if
+					f[0].startswith("*") else f[0]]))
+	assert len(rs) == len(rk) and rs == sorted(rs), rs
+	# (a table page past the first starting with its column heads or a
+	# title)
+	for no in re.findall(r"fp pdf: page (\d+) / \d+ table", run):
+		first = text(path, int(no)).strip().split("\n")[0].split()
+		assert first[0] in ("Boxes,", "Runs,", "Label", "From"), (no, first)
 	# Every other row of the lists (page 1's rooms, the tables) on a light
 	# grey band (0.92), each band round a row's texts, drawn before them,
 	# one row apart at least; a rule under each table's column heads
@@ -619,14 +640,17 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			x0, y0, x1, y1 = min(v[0::2]), min(v[1::2]), max(v[0::2]), max(v[1::2])
 			mine = [p for p, x, y in ts if x0 < x < x1 and y0 < y < y1]
 			assert mine and min(mine) > pos, (no, v, mine, pos)
-			ys.append(y0)
+			ys.append((y0, y1 - y0))
 		ys.sort()
-		assert bands and all(b - a > 9.9 for a, b in zip(ys, ys[1:])), (no, ys)
+		# (two band heights apart: a row's, page 1's shrunk with its rows)
+		assert all(b[0] - a[0] > 2 * a[1] - 0.01 for a, b in zip(ys, ys[1:])), (no, ys)
 		nb += len(bands)
 		if no != 1:
 			rules = [s for s in segs(st) if abs(s[1] - s[3]) < 0.01 and abs(s[2] - s[0]) > 170]
 			assert rules, no
-	assert nb > 20, nb
+	# (the bands every other row of each table across its pages, and of
+	# page 1's five rooms)
+	assert nb == len(bk) // 2 + len(rs) // 2 + 5 // 2, (nb, len(bk), len(rs))
 	print("  tables sorted: %d box rows, %d run rows; %d banded rows" % (len(bk), len(rk), nb))
 	# [FP_PDF_ROOM_SPLIT] The hall's parts: Hall B (7000, 11500) on part 2,
 	# its page and cell there in part 1's marker of the run Hall A - Hall

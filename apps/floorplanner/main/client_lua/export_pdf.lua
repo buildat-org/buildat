@@ -1128,10 +1128,12 @@ local function draw_markers(c, pg, marks)
 end
 
 -- [FP_PDF_SIGNALS] A list's row's light grey band (every other row's,
--- under its texts; prints in greyscale) round a text line at y, h high
+-- under its texts; prints in greyscale), h high round a TEXT_MM line at
+-- y (centred on its descent to cap height: y - 0.55 to y + 1.8)
 local SHADE = {0.92, 0.92, 0.92}
 local function band(c, x0, x1, y, h)
-	c.poly({{x0, y - 1.9}, {x1, y - 1.9}, {x1, y - 1.9 + h}, {x0, y - 1.9 + h}}, SHADE)
+	local m = y + 0.6
+	c.poly({{x0, m - h / 2}, {x1, m - h / 2}, {x1, m + h / 2}, {x0, m + h / 2}}, SHADE)
 end
 
 -- A table's row: texts in columns {x, width}, each squeezed to its width,
@@ -1347,9 +1349,12 @@ local function table_rows()
 	end
 	table.sort(list, by_key)
 	local ins = elec_at(job.legend_n).inserts
-	for _, x in ipairs(list) do
+	-- (each data row its column heads, repeated on a page it starts, and
+	-- its number under them: the bands every other one across pages)
+	local heads = rows[#rows]
+	for k, x in ipairs(list) do
 		local i, at = x.b.e.ints, job.box_at[x.id]
-		rows[#rows + 1] = {cols = BOX_COLS, t = {x.label, x.name,
+		rows[#rows + 1] = {cols = BOX_COLS, sec = heads, i = k, t = {x.label, x.name,
 			i.wall ~= 0 and tostring(i.height) or "ceiling", ins[x.id] or "",
 			at and tostring(at.page) or "-", at and at.cell or ""}}
 	end
@@ -1371,17 +1376,23 @@ local function table_rows()
 			r = der.runs[id], n = n, k = {n or math.huge, p1, r1, c1, p2, r2, c2}}
 	end
 	table.sort(runs, by_key)
-	for _, r in ipairs(runs) do
-		rows[#rows + 1] = {cols = RUN_COLS, t = {r.a, r.b, r.n and tostring(r.n) or "-",
+	heads = rows[#rows]
+	for k, r in ipairs(runs) do
+		rows[#rows + 1] = {cols = RUN_COLS, sec = heads, i = k, t = {r.a, r.b,
+			r.n and tostring(r.n) or "-",
 			r.r.cable or "", string.format("%.1f m", r.r.len / 1000)}}
 	end
 	return rows
 end
 local TABLE_TOP, TABLE_BOTTOM = A4H - MARGIN - 10, MARGIN + STRIP + 5
 local function table_page(c, pg)
-	local y, k = TABLE_TOP, 0
+	local y = TABLE_TOP
 	local x0, x1 = MARGIN + 4, A4W - MARGIN - 4
+	local list = {pg.rows_list[1] and pg.rows_list[1].sec or nil}
 	for _, r in ipairs(pg.rows_list) do
+		list[#list + 1] = r
+	end
+	for _, r in ipairs(list) do
 		if r.head then
 			c.fill_rgb(BLACK)
 			c.put(P.text(MARGIN + 5, y, 4, r.head, 0, nil, true))
@@ -1390,12 +1401,8 @@ local function table_page(c, pg)
 			-- read across)
 			if r.bold then
 				c.line(x0, y - 1.9, x1, y - 1.9, BLACK, 0.2)
-				k = 0
-			else
-				k = k + 1
-				if k % 2 == 0 then
-					band(c, x0, x1, y, ROW)
-				end
+			elseif r.i % 2 == 0 then
+				band(c, x0, x1, y, ROW)
 			end
 			c.fill_rgb(BLACK)
 			row_text(c, y, r.cols, r.t, r.bold)
@@ -1514,6 +1521,8 @@ local function plan_pages()
 	end
 	-- The tables after page 1, as many pages as their rows take
 	local per = math.floor((TABLE_TOP - TABLE_BOTTOM) / ROW) + 1
+	-- ([FP_PDF_SIGNALS] a page after the first a row less: its column
+	-- heads repeated)
 	-- (as table_rows makes them)
 	local trows = 0
 	if job.elec_mode then
@@ -1523,7 +1532,7 @@ local function plan_pages()
 		end
 		trows = trows + #floor_runs()
 	end
-	local ntab = math.ceil(trows / per)
+	local ntab = trows > 0 and 1 + math.ceil(math.max(0, trows - per) / (per - 1)) or 0
 	for k = 1, ntab do
 		pages[#pages + 1] = {kind = "table", k = k, w = A4W, h = A4H}
 	end
@@ -1572,7 +1581,8 @@ local function plan_pages()
 		for k = 1, ntab do
 			local pg = pages[#pages - #room_pages - ntab + k]
 			pg.rows_list = {}
-			for i = (k - 1) * per + 1, math.min(#rows, k * per) do
+			for i = k == 1 and 1 or per + (k - 2) * (per - 1) + 1, math.min(#rows,
+					per + (k - 1) * (per - 1)) do
 				pg.rows_list[#pg.rows_list + 1] = rows[i]
 			end
 		end
