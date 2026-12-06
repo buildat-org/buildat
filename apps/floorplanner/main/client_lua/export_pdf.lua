@@ -1415,9 +1415,9 @@ local function columns(list)
 end
 local BOX_COLS, BOX_HEADS = columns({{"Label", 30}, {"Name", 45}, {"Height", 17},
 	{"Mount", 12}, {"Inserts", 48}, {"Cell", 15}, {"Existing", 13}})
-local RUN_COLS, RUN_HEADS = columns({{"From", 26}, {"From cell", 15}, {"To", 26},
-	{"To cell", 15}, {"Cable or wires", 34}, {"Conductors", 28}, {"Length", 12},
-	{"Existing", 24}})
+local RUN_COLS, RUN_HEADS = columns({{"From", 26}, {"From cell", 14}, {"To", 26},
+	{"To cell", 14}, {"Cable or wires", 34}, {"Conductors", 28}, {"Length", 12},
+	{"Conduit", 12}, {"Existing", 14}})
 local SUB_COLS = {{MARGIN + 5, 180}}
 -- The runs the run table lists: those drawn on this floor with a box on
 -- it (a riser's passing a floor between none)
@@ -1525,6 +1525,8 @@ local function table_rows()
 		local at = job.box_at[id]
 		return at and "p." .. at.page .. " " .. at.cell or "-"
 	end
+	-- ([FP_CONDUIT_AUTO_SIZE] its conduit's size, " set" its own; none
+	-- empty)
 	-- ([FP_PDF_TABLE_EXISTING] what of a run is there already: all of it
 	-- "existing", none "new", else its parts, "conduit, N L1" as its label's
 	-- tokens; a cable's conductors none, as derive buys it whole)
@@ -1549,7 +1551,8 @@ local function table_rows()
 		local a, b = r.e.ints.a, r.e.ints.b
 		row(RUN_COLS, {box_text(a, true), at_text(a), box_text(b, true), at_text(b),
 			r.r.cable or "", el.items_short(r.r.items, der),
-			string.format("%.1f m", r.r.len / 1000), exist_text(r.r)})
+			string.format("%.1f m", r.r.len / 1000), r.r.conduit and r.r.conduit_d ..
+			(r.e.ints.conduit_d > 0 and " set" or "") or "", exist_text(r.r)})
 	end
 	return rows
 end

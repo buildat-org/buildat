@@ -85,6 +85,8 @@
 # equipment's Inserts "connection"; the run table's Conductors as the
 # drawing's labels write them ("N L1 +PE", "S(C)"); the box table's
 # Mount "surface" for the board, "flush" for the rest.
+# [FP_CONDUIT_AUTO_SIZE] The run table's Conduit: a size, "25 set" for a
+# run's own, empty for none.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -756,7 +758,8 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	heads = [re.split(r"\s{2,}", ln.strip()) for ln in tab.split("\n") if
 			re.match(r"\s*(Label|From)\s", ln)]
 	assert ["Label", "Name", "Height", "Mount", "Inserts", "Cell", "Existing"] in heads and \
-			["From", "From cell", "To", "To cell", "Cable or wires", "Conductors", "Length", "Existing"] in heads and \
+			["From", "From cell", "To", "To cell", "Cable or wires", "Conductors", "Length", "Conduit",
+			"Existing"] in heads and \
 			all(h in (heads[0], heads[-1]) for h in heads), heads
 	# (a "(continued)" group the one before it going on: merged)
 	merged = {}
@@ -800,7 +803,7 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	nrun = 0
 	for g, rows in rg:
 		for f in rows:
-			assert len(f) == 8 and f[1] == place[lab(f[0])] and f[3] == place[lab(f[2])], (g, f)
+			assert len(f) in (8, 9) and f[1] == place[lab(f[0])] and f[3] == place[lab(f[2])], (g, f)
 		# (within a circuit by the From box's page and cell, then the To's)
 		ks = [(key(f[1]), key(f[3])) for f in rows]
 		assert ks == sorted(ks), (g, ks)
@@ -967,6 +970,14 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	assert has(cond, "J1", "HJ", "N L1 +PE") and any(a == "2-J1" and end(b, "SW K") and
 			sc in v.split() for (a, b), v in cond.items()), cond
 	print("  conductors: %s" % sorted(set(cond.values())))
+	# [FP_CONDUIT_AUTO_SIZE] Conduit: J1-HJ's own "25 set", HJ-Hall A's
+	# (existing, sized as any) and the study's circuit 3 runs' "16" (ML
+	# 2.5 mm2 x3 and x2), empty for the rest (no field)
+	cdt = {(f[0], f[2]): f[7] if len(f) == 9 else "" for _, rows in merged["Runs"] for f in rows}
+	assert has(cdt, "J1", "HJ", "25 set") and has(cdt, "HJ", "Hall A", "16") and \
+			sorted(set(cdt.values())) == ["", "16", "25 set"] and \
+			len([v for v in cdt.values() if v == "16"]) == 6, cdt
+	print("  conduits: %s" % sorted((v, a, b) for (a, b), v in cdt.items() if v))
 # KJ existing and the View panel's existing hidden: not drawn, not in the
 # box table; the living room's marker naming it with no page
 path, n = hidden
@@ -992,10 +1003,11 @@ assert k_ins and k_ins[1] == "2×1-way (%s, -)" % let["Kitchen 1 + Kitchen 2"], 
 print("  KJ hidden: %s pages, no box row, marker '2-J1'; SW K's inserts %r" % (n, k_ins[1]))
 # [FP_PDF_TABLE_GROUPS] (KJ on no page and in no box row: its runs'
 # cell "-", the rest the box table's; the rows a long name runs into its
-# cell left out)
+# cell left out; a run in conduit a field more, [FP_CONDUIT_AUTO_SIZE])
 hg = table_groups(tab)
 hp = box_places(hg)
-hr = [f for _, rows in hg["Runs"] for f in rows if len(f) == 8]
+hr = [f for _, rows in hg["Runs"] for f in rows if
+		len(f) - bool(re.fullmatch(r"\d+( set)?", f[-2])) == 8]
 assert any(f[1] == "-" for f in hr) and all(f[k + 1] == ("-" if f[k] == "2-J1" else hp[lab(f[k])])
 		for f in hr for k in (0, 2)), hr
 # (Living A's and B's groups parallel now, SW W's outputs 1, SW E's 2:
