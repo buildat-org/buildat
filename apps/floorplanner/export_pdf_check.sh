@@ -77,7 +77,9 @@
 # [FP_PDF_TABLE_EXISTING] The box table's Inserts an outlet's kind and
 # count ("Schuko x2"); its Existing "existing" for G55 (marked), "new"
 # for the rest; the run table's "existing" for a run all there, its
-# parts for one partly ("conduit, N L1"), "new" for the rest.
+# parts for one partly ("conduit, N L1"; "conduit" alone; a cable's
+# conductors never, as it is bought whole), "new" for the rest;
+# equipment's Inserts "connection".
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -912,18 +914,22 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			w_ins == ["2×vaihto (%s, %s)" % ab] * 2, (k_ins, w_ins, tab)
 	print("  signals: %d control token labels, %r on the kitchen's runs; inserts %r, %r" % (
 			len(ctl), sc, k_ins[1], w_ins[0]))
-	# [FP_PDF_TABLE_EXISTING] An outlet's kind and count in its Inserts;
-	# Existing: G55 "existing", every other box "new"; the run Hall B -
-	# Hall outlet 1 "existing", J1-HJ its marked parts "conduit, N L1",
-	# every other run "new"
+	# [FP_PDF_TABLE_EXISTING] An outlet's kind and count in its Inserts,
+	# equipment's (G54) "connection"; Existing: G55 "existing", every other
+	# box "new"; the run Hall B - Hall outlet 1 "existing", J1-HJ (ML) its
+	# marked parts "conduit, N L1", HJ-Hall A its conduit alone, every
+	# other run "new" (Hall A-Hall B's cable too, its PE marked: bought
+	# whole)
 	brow = {f[1]: f for _, rows in merged["Boxes"] for f in rows}
 	assert brow["Desk 1"][3] == "Schuko x2" and brow["Data 1"][3] == "RJ45 x1", (brow["Desk 1"],
 			brow["Data 1"])
+	assert brow["G54"][3] == "connection", brow["G54"]
 	assert {n for n, f in brow.items() if f[-1] != "new"} == {"G55"} and \
 			brow["G55"][-1] == "existing", brow
 	end = lambda s, n: re.search(r"(^|[ -])%s$" % n, s)
 	rex = {(f[0], f[2]): f[-1] for _, rows in merged["Runs"] for f in rows if f[-1] != "new"}
-	assert len(rex) == 2 and \
+	assert len(rex) == 3 and \
+			any(end(a, "HJ") and end(b, "Hall A") and v == "conduit" for (a, b), v in rex.items()) and \
 			any(end(a, "Hall B") and end(b, "Hall outlet 1") and v == "existing" for (a, b), v in rex.items()) and \
 			any(end(a, "J1") and end(b, "HJ") and v == "conduit, N L1" for (a, b), v in rex.items()), rex
 	print("  existing: G55's box row, runs %s" % sorted(rex.values()))

@@ -1522,13 +1522,13 @@ local function table_rows()
 	end
 	-- ([FP_PDF_TABLE_EXISTING] what of a run is there already: all of it
 	-- "existing", none "new", else its parts, "conduit, N L1" as its label's
-	-- tokens)
+	-- tokens; a cable's conductors none, as derive buys it whole)
 	local function exist_text(o)
 		if o.exist then
 			return "existing"
 		end
 		local t = {}
-		for _, it in ipairs(o.items) do
+		for _, it in ipairs(o.kind == 1 and o.items or {}) do
 			t[#t + 1] = it.exist and it.key or nil
 		end
 		local s = table.concat(t, " ")

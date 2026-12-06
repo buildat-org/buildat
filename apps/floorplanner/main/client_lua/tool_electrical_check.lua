@@ -981,16 +981,18 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		}
 		for i = 1, 5 do
 			for j = 1, 5 do
-				boxes[#boxes + 1] = {"G" .. i .. j, R.ceiling, 2900 + 100 * i, 8900 + 100 * j,
-					nil, nil, nil, {exist = i * j == 25 and 1 or 0}}
+				boxes[#boxes + 1] = {"G" .. i .. j, i * j == 20 and R.equipment or R.ceiling,
+					2900 + 100 * i, 8900 + 100 * j, nil, nil, nil, {exist = i * j == 25 and 1 or 0}}
 			end
 		end
-		-- ([FP_PDF_TABLE_EXISTING] G55 existing; J1-HJ's conduit, N and L1
-		-- there, Hall B-Hall outlet 1 all of it)
+		-- ([FP_PDF_TABLE_EXISTING] G54 equipment, G55 existing; J1-HJ's
+		-- conduit, N and L1 there, HJ-Hall A's conduit alone, Hall A-Hall
+		-- B's cable's PE (a cable: bought whole), Hall B-Hall outlet 1 all
+		-- of it)
 		build_case(boxes, {{"SW H", 1, {"Hall A", "Hall B"}}}, cs, {{1, "J1", "HJ", 2,
-			{conduit = 1, exist_conduit = 1}, "N,L1"}, {1, "HJ", "SW H", 2}, {1, "HJ", "Hall A", 2},
-			{1, "Hall A", "Hall B", 2}, {1, "Hall B", "Hall outlet 1", 2, nil, "PE,N,L1"}}, {},
-			"pdfcase")
+			{conduit = 1, exist_conduit = 1}, "N,L1"}, {1, "HJ", "SW H", 2},
+			{1, "HJ", "Hall A", 2, {exist_conduit = 1}}, {1, "Hall A", "Hall B", 2, nil, "PE"},
+			{1, "Hall B", "Hall outlet 1", 2, nil, "PE,N,L1"}}, {}, "pdfcase")
 	elseif cmd == "warncase" then
 		build_case(WARN_BOXES, WARN_CONTROLS, WARN_CIRCUITS, WARN_RUNS, WARN_SETS)
 	elseif cmd == "closecase" then
