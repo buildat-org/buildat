@@ -297,7 +297,9 @@ function E.elec_name(id)
 	else
 		t = "junction box"
 	end
-	return t .. (e.strs.name ~= "" and " '" .. e.strs.name .. "'" or "") ..
+	-- (and its label: [FP_BOX_LABEL])
+	local own = (e.strs.label or "") ~= "" and el.box_name(d.ents, id) or e.strs.name
+	return t .. (own ~= "" and " '" .. own .. "'" or "") ..
 			(i.surface == 1 and ", surface" or ", flush") ..
 			(i.wall == 0 and (i.place or 0) ~= 0 and ", " .. el.PLACES[i.place]:lower() or "") ..
 			(i.exist == 1 and ", existing" or "")
@@ -1580,10 +1582,23 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		local i = sel.ints
 		heading(el.ROLE_NAMES[i.role] .. " " .. sel.id)
 		panel.label(props, E.elec_name(sel.id))
-		panel.field(props, i.role == R.equipment and "Label" or "Name",
-				sel.strs.name, function(t)
+		-- [FP_BOX_LABEL] Its label beside its name, on one line (a tall
+		-- switch box panel no taller); under it in the touch shell's pane
+		-- (it scrolls, and may be ~250 px wide) and on a narrow screen
+		local nl = props
+		if not (M.sh.shell() or panel.narrow()) then
+			nl = props:CreateChild("UIElement")
+			nl:SetLayout(magic.LM_HORIZONTAL, 4, magic.IntRect(0, 0, 0, 0))
+		end
+		panel.field(nl, "Name", sel.strs.name, function(t)
 			set(sel.id, {strs = {name = t}})
 		end, 120, true)
+		local _, lr = panel.field(nl, "Label", sel.strs.label or "", function(t)
+			set(sel.id, {strs = {label = t}})
+		end, 60, true)
+		if nl ~= props then
+			lr:GetChild(0).minWidth = 0
+		end
 		if i.role ~= R.board then
 			dropdown(props, "Role", ROLE_CHOICES, i.role, function(v)
 				-- Its outputs past the new role's go, with their links
@@ -2242,7 +2257,7 @@ end
 -- are their own ([FP_TOUCH_VIEWING]: S.view_set over the plan's, editor.lua's
 -- settings()), until "Use the plan's" or another plan
 local LABELS = {{1, "Conductors"}, {2, "Cable or wires"}, {4, "Circuit number"},
-	{8, "Run length"}, {16, "Box height"}, {32, "Box name"},
+	{8, "Run length"}, {16, "Box height"}, {32, "Box name"}, {256, "Box label"},
 	{64, "Switch inserts"}, {128, "Legend"}}
 E.ELEC_LABELS = LABELS
 -- (down to 10 mm: the user's plan wanted under 50)
@@ -2822,9 +2837,17 @@ local function build_lines(y)
 		-- (a board's and an equipment box's given name always, as before;
 		-- an unnamed box's what the panels call it, "switch box 42", so
 		-- that it is found from the runs' and controls' lists: the user)
-		if shown[b.id] and (on(32) or b.e.strs.name ~= "" and (i.role == R.board or
-				i.role == R.equipment)) then
-			lines[#lines + 1] = el.box_name(d.ents, b.id)
+		-- [FP_BOX_LABEL] Its label first on the line, "5-K1 Living room";
+		-- after a label no generated name
+		local named = on(32) or b.e.strs.name ~= "" and (i.role == R.board or
+				i.role == R.equipment)
+		local lab = shown[b.id] and on(256) and el.box_label(d.ents, b.id) or ""
+		if lab ~= "" then
+			lines[#lines + 1] = named and b.e.strs.name ~= "" and lab .. " " ..
+					b.e.strs.name or lab
+			count("label")
+		elseif shown[b.id] and named then
+			lines[#lines + 1] = el.box_name(d.ents, b.id, true)
 			count("name")
 			if b.e.strs.name == "" then
 				count("unnamed")

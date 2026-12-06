@@ -313,15 +313,43 @@ function M.run_path(ents, r, geom, c)
 	return pts, horiz, math.abs(ha - e) + math.abs(hb - e), e
 end
 
-function M.box_name(ents, id)
+-- [FP_BOX_LABEL] A box's label as written in it: "<circuits>-<label>", the
+-- numbers of the circuits whose runs reach it sorted ("5,7-J1"); the label
+-- alone with no run; "" with no label
+-- simplified: a scan of the plan a labelled box, unlabelled ones free; a
+-- box-to-circuits map kept by the document's generation if a big plan's
+-- lists get slow
+function M.box_label(ents, id)
+	local l = ents[id] and ents[id].strs.label or ""
+	if l == "" then
+		return ""
+	end
+	local seen, nums = {}, {}
+	for _, e in pairs(ents) do
+		local c = e.type == "erun" and (e.ints.a == id or e.ints.b == id) and
+				ents[e.ints.circuit]
+		if c and not seen[c.ints.number] then
+			seen[c.ints.number] = true
+			nums[#nums + 1] = c.ints.number
+		end
+	end
+	table.sort(nums)
+	return #nums > 0 and table.concat(nums, ",") .. "-" .. l or l
+end
+
+-- A box's name in the lists: its label and its own name ("5-K1 Living
+-- room"), the label alone, the name alone, else its role's and id
+-- (plain: without the label, the view's "Box name" alone)
+function M.box_name(ents, id, plain)
 	local b = ents[id]
 	if not b then
 		return "box " .. tostring(id)
 	end
+	local l = not plain and M.box_label(ents, id) or ""
 	if b.strs.name ~= "" then
-		return b.strs.name
+		return l ~= "" and l .. " " .. b.strs.name or b.strs.name
 	end
-	return M.ROLE_NAMES[b.ints.role]:lower() .. " " .. id
+	return l ~= "" and l or M.ROLE_NAMES[b.ints.role]:lower() .. " " .. id
 end
 
 -- [FP_ELEC_LOOP_ASK] The runs of the circuit on its tree path from box a
@@ -369,7 +397,8 @@ end
 -- order the list has them:
 M.WARN_KINDS = {"circuit_runs", "circuit_board", "box_circuit", "data_power",
 	"data_open", "data_mixed", "gang_nothing", "switch_circuit", "switch_other",
-	"pole", "run_board", "section", "exist_stale", "exist_cable", "signal_name"}
+	"pole", "run_board", "section", "exist_stale", "exist_cable", "signal_name",
+	"box_label"}
 -- [FP_EL_UNCHECKED] A run's or a box's checkbox (and the Run tool's): none
 -- of the server's route and circuit rules, none of these warnings
 M.UNCHECKED = "Unchecked (no rules, no warnings)"
@@ -1268,7 +1297,9 @@ function M.derive(ents, geom)
 	-- The boxes and switches the warnings are about: a box with no run, a
 	-- gang with no load, a switch off its loads' circuit (on another one's
 	-- or on none), a junction box of power and data both (kept apart)
-	local ran = {}
+	-- [FP_BOX_LABEL] and a label two boxes of a circuit have (checked
+	-- boxes on checked runs only)
+	local ran, labelled = {}, {}
 	for id in pairs(out.runs) do
 		local r = ents[id].ints
 		-- (an unchecked run's kind not, for data_mixed)
@@ -1276,6 +1307,30 @@ function M.derive(ents, geom)
 		for _, x in ipairs({r.a, r.b}) do
 			ran[x] = ran[x] or {}
 			ran[x][k] = ran[x][k] or r.unchecked ~= 1
+			local l = ents[x].strs.label or ""
+			if l ~= "" and r.unchecked ~= 1 and ents[x].ints.unchecked ~= 1 then
+				local key = r.circuit .. " " .. l
+				labelled[key] = labelled[key] or {}
+				labelled[key][x] = true
+			end
+		end
+	end
+	for key, set in pairs(labelled) do
+		local ids = {}
+		for x in pairs(set) do
+			ids[#ids + 1] = x
+		end
+		if #ids > 1 then
+			table.sort(ids)
+			local names = {}
+			for j, x in ipairs(ids) do
+				names[j] = M.box_name(ents, x)
+			end
+			local cid, l = key:match("^(%d+) (.*)$")
+			-- (at the first box; hidden until the boxes clashing change too)
+			warn(out, "box_label", ids[1], "Label " .. l .. " on " .. #ids ..
+					" boxes of circuit " .. ents[tonumber(cid)].ints.number .. ": " ..
+					table.concat(names, ", "), cid .. ":" .. table.concat(ids, ","))
 		end
 	end
 	for id, e in pairs(ents) do

@@ -661,10 +661,11 @@ local SIG_RUNS = {{1, "Living A", "Living C", 2}, {1, "Living C", "SW N", 2}}
 local function sig_command(cmd, arg)
 	if cmd == "sigadd" then
 		build_case(SIG_BOXES, SIG_CONTROLS, {}, SIG_RUNS, {}, "sigadd")
-	elseif cmd == "sigset" or cmd == "signame" or cmd == "sigmode" then
-		-- A box's signals, its name or its outputs' modes, by its name, as
-		-- an agent's edit: "sigset SW K=M2,", "signame Living C=Kitchen 1",
-		-- "sigmode SW W=2,0"
+	elseif cmd == "sigset" or cmd == "signame" or cmd == "sigmode" or cmd == "boxlabel" then
+		-- A box's signals, its name, its outputs' modes or its label
+		-- ([FP_BOX_LABEL]), by its name, as an agent's edit: "sigset SW
+		-- K=M2,", "signame Living C=Kitchen 1", "sigmode SW W=2,0",
+		-- "boxlabel KJ=J1"
 		local n, v = arg:match("^(.-)=(.*)$")
 		local ent, modes = {id = by_name(n).id}, {}
 		for m in v:gmatch("%d+") do
@@ -673,9 +674,27 @@ local function sig_command(cmd, arg)
 		if cmd == "sigmode" then
 			ent.lists = {mode = modes}
 		else
-			ent.strs = {[cmd == "sigset" and "signals" or "name"] = v}
+			ent.strs = {[cmd == "sigset" and "signals" or cmd == "boxlabel" and "label" or
+					"name"] = v}
 		end
 		send({{op = "set", ent = ent}}, done(cmd .. " " .. arg))
+	elseif cmd == "labelwarn" then
+		-- [FP_BOX_LABEL] Each label warning, shown or hidden (Not now);
+		-- "labelwarn <tag> hide" hides them first, as Not now does
+		local der = E.elec_derived()
+		local list = {}
+		for _, wn in ipairs(der.warnings) do
+			list[#list + 1] = wn.kind == "box_label" and wn or nil
+		end
+		if arg:find(" hide$") then
+			E.elec_hide(list)
+		end
+		E.elec_shown_warnings()
+		for _, wn in ipairs(list) do
+			log:info("fp elec labelwarn " .. arg:match("^%S+") .. ": " ..
+					(E.elec_hidden(wn) and "hidden " or "shown ") .. wn.text)
+		end
+		log:info("fp elec labelwarn " .. arg:match("^%S+") .. ": " .. #list)
 	elseif cmd == "sigdump" then
 		-- Every group's letter, every run's label, every controller's
 		-- signals, the signal warnings; the legend's lines as drawn, in order
@@ -888,8 +907,12 @@ local function ctl_command(cmd, arg)
 		send({{op = "set", ent = {id = by_name("SW1").id,
 				lists = {controls1 = {by_name("O2").id}}}}}, done("existlink"))
 	elseif cmd == "pickrun" then
-		-- A run selected by its boxes' names, "pickrun SW3 Lamp"
-		local a, b = arg:match("^(%S+) (%S+)$")
+		-- A run selected by its boxes' names, "pickrun SW3 Lamp", "pickrun
+		-- KJ|Kitchen 1"
+		local a, b = arg:match("^(.-)|(.*)$")
+		if not a then
+			a, b = arg:match("^(%S+) (%S+)$")
+		end
 		for _, r in ipairs(doc().of_type("erun")) do
 			if r.ints.a == by_name(a).id and r.ints.b == by_name(b).id then
 				select("erun", r.id)
