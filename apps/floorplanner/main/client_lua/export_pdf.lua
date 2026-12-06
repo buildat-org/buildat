@@ -1480,7 +1480,8 @@ local function table_rows()
 			last = x.k[1]
 			group(at and job.pages[at.page].title .. ", p." .. at.page or "Not on a room page")
 		end
-		row(BOX_COLS, {x.label, x.name, i.wall ~= 0 and tostring(i.height) or "ceiling",
+		row(BOX_COLS, {x.label, x.name, i.wall ~= 0 and tostring(i.height) or
+			({[0] = "ceiling", "attic", "crawl space"})[i.place or 0] or "ceiling",
 			ins[x.id] or "", at and at.cell or ""})
 	end
 	rows[#rows + 1] = {gap = true}
