@@ -12,9 +12,10 @@
 -- a room by name, each at the largest of 1:20/1:25/1:50/1:100 its room
 -- fits (1:200 when none does), portrait or landscape, the floor's
 -- architecture clipped to the page (room floors, cut faces, the plan's
--- lines, room labels). Electrical: on a room's page its boxes (by where
--- they are: the wall point 10 mm into the room, a ceiling box's own) and
--- the runs with an end there, as the plan view draws them
+-- lines; the room names, placed off the page's lines and texts).
+-- Electrical: on a room's page its boxes (by where they are: the wall
+-- point 10 mm into the room, a ceiling box's own) and the runs with an
+-- end there, as the plan view draws them
 -- (E.elec_collect) at paper sizes, with a grid of ~30 mm cells, and where
 -- a run's curve leaves the room an arrowhead and "p.5 C3 2-K1": the other
 -- box's page, cell and label (else its name). Boxes in no room: an
@@ -43,10 +44,27 @@ local HA_L, HA_R, VA_T, VA_B = magic.HA_LEFT, magic.HA_RIGHT, magic.VA_TOP,
 
 local job
 
--- A page's content: paper mm, y up
+-- **A text block as Text3D lays one out** (tool_electrical.lua's block()
+-- estimates it: half an em a character, so each line is squeezed to that
+-- at most): its lines (WinAnsi), width and height (the first line's cap
+-- to the last's baseline)
+local function block(text, em, bold)
+	local lines, wide = {}, 0
+	for l in (text .. "\n"):gmatch("([^\n]*)\n") do
+		local s = P.winansi(l)
+		local w, most = P.width(s, bold) * em, #s * 0.5 * em
+		local tz = w > most and most > 0 and 100 * most / w or nil
+		lines[#lines + 1] = {s = s, w = tz and most or w, tz = tz}
+		wide = math.max(wide, tz and most or w)
+	end
+	return lines, wide, (#lines - 1) * 1.25 * em + P.CAP * em
+end
+
+-- A page's content: paper mm, y up; its lines' segments and its texts'
+-- boxes kept ({x0, y0, x1, y1}: the room labels placed off them)
 local function canvas()
 	local out, cur, fill, stroke, width = {}, nil, nil, nil, nil
-	local c = {}
+	local c = {segs = {}, boxes = {}}
 	local function flush()
 		if cur then
 			out[#out + 1] = "S\n"
@@ -73,6 +91,7 @@ local function canvas()
 	end
 	-- A line, joined to the last where it starts at its end
 	function c.line(ax, ay, bx, by, col, w)
+		c.segs[#c.segs + 1] = {ax, ay, bx, by}
 		c.stroke_rgb(col, w)
 		local a, b = P.n(ax) .. " " .. P.n(ay), P.n(bx) .. " " .. P.n(by)
 		if cur ~= a then
@@ -91,30 +110,33 @@ local function canvas()
 		c.put(table.concat(t, " ") .. " h f\n")
 	end
 	function c.rect(x0, y0, x1, y1, col, w)
+		for _, s in ipairs({{x0, y0, x1, y0}, {x1, y0, x1, y1}, {x1, y1, x0, y1},
+				{x0, y1, x0, y0}}) do
+			c.segs[#c.segs + 1] = s
+		end
 		c.stroke_rgb(col, w)
 		c.put(P.n(x0) .. " " .. P.n(y0) .. " " .. P.n(x1 - x0) .. " " ..
 				P.n(y1 - y0) .. " re S\n")
 	end
-	-- **A text block as Text3D lays one out** (tool_electrical.lua's
-	-- block() estimates it: half an em a character, so each line is
-	-- squeezed to that at most): its lines left aligned (centred: centre),
+	-- A text block (block()): its lines left aligned (centred: centre),
 	-- the block aligned to x, y by ha, va (magic's), turned deg
 	function c.text(x, y, text, em, col, deg, ha, va, centre, bold)
 		c.fill_rgb(col)
-		local lines, wide = {}, 0
-		for l in (text .. "\n"):gmatch("([^\n]*)\n") do
-			local s = P.winansi(l)
-			local w, most = P.width(s, bold) * em, #s * 0.5 * em
-			local tz = w > most and most > 0 and 100 * most / w or nil
-			lines[#lines + 1] = {s = s, w = tz and most or w, tz = tz}
-			wide = math.max(wide, tz and most or w)
-		end
+		local lines, wide, h = block(text, em, bold)
 		local pitch = 1.25 * em
-		local h = (#lines - 1) * pitch + P.CAP * em
 		local bx = ha == HA_L and 0 or ha == HA_R and -wide or -wide / 2
 		local top = va == VA_T and 0 or va == VA_B and h + P.DESC * em or h / 2
 		local a = math.rad(deg or 0)
 		local ca, sa = math.cos(a), math.sin(a)
+		-- (its box: the corners' turned, cap to descender)
+		local b = {math.huge, math.huge, -math.huge, -math.huge}
+		for _, p in ipairs({{bx, top}, {bx + wide, top}, {bx, top - h - P.DESC * em},
+				{bx + wide, top - h - P.DESC * em}}) do
+			local qx, qy = x + p[1] * ca - p[2] * sa, y + p[1] * sa + p[2] * ca
+			b = {math.min(b[1], qx), math.min(b[2], qy), math.max(b[3], qx),
+				math.max(b[4], qy)}
+		end
+		c.boxes[#c.boxes + 1] = b
 		for i, l in ipairs(lines) do
 			local lx = bx + (centre and (wide - l.w) / 2 or 0)
 			local ly = top - P.CAP * em - (i - 1) * pitch
@@ -269,8 +291,8 @@ local function crossing(pts, poly, leaving)
 end
 
 -- The architecture of the floor on a page: the room floors, the cut faces
--- (lowest first), the plan's lines and the room labels; dimmed under the
--- layer as the plan view dims it
+-- (lowest first) and the plan's lines (the room labels last:
+-- room_labels); dimmed under the layer as the plan view dims it
 local function architecture(c, pg)
 	local d = E.doc
 	local aw, ao = 0, 0
@@ -323,12 +345,131 @@ local function architecture(c, pg)
 			end
 		end)
 	end
-	-- (paler under the layer: a ceiling box is often where the label is)
+end
+
+-- Whether a segment {ax, ay, bx, by} crosses a box {x0, y0, x1, y1}
+-- (Liang-Barsky)
+local function seg_in_box(s, b)
+	if math.max(s[1], s[3]) < b[1] or math.min(s[1], s[3]) > b[3] or
+			math.max(s[2], s[4]) < b[2] or math.min(s[2], s[4]) > b[4] then
+		return false
+	end
+	local dx, dy, t0, t1 = s[3] - s[1], s[4] - s[2], 0, 1
+	for _, pq in ipairs({{-dx, s[1] - b[1]}, {dx, b[3] - s[1]}, {-dy, s[2] - b[2]},
+			{dy, b[4] - s[2]}}) do
+		local p, q = pq[1], pq[2]
+		if p == 0 then
+			if q < 0 then
+				return false
+			end
+		elseif p < 0 then
+			t0 = math.max(t0, q / p)
+		else
+			t1 = math.min(t1, q / p)
+		end
+		if t0 > t1 then
+			return false
+		end
+	end
+	return true
+end
+
+-- Paper offsets from a point outward, nearest first, 1.5 mm apart, 45 mm
+-- out at most
+local OFFSETS = {}
+for i = -30, 30 do
+	for j = -30, 30 do
+		OFFSETS[#OFFSETS + 1] = {i * 1.5, j * 1.5}
+	end
+end
+table.sort(OFFSETS, function(a, b)
+	local p, q = a[1] ^ 2 + a[2] ^ 2, b[1] ^ 2 + b[2] ^ 2
+	return p ~= q and p < q or p == q and (a[2] ~= b[2] and a[2] > b[2] or
+			a[2] == b[2] and a[1] < b[1])
+end)
+
+-- [FP_PDF_ROOM_LABELS] **The room labels**, last (against all else on the page; the page's
+-- room first), the name alone (the area is page 1's): at the first point
+-- from its centroid outward where its box is in its room and on the
+-- drawing and crosses no line or text drawn (a dashed line's gaps, under
+-- 3 mm, narrower than the box); else at the centroid
+-- simplified: the filled faces (a wall's cut, an object's) not tested,
+-- their outlines and the room's edge are
+local function room_labels(c, pg)
+	local d = E.doc
+	-- (paler under the layer)
 	local lc = job.elec_mode and {0.7, 0.7, 0.72} or GREY
-	for id, r in pairs(E.room_data) do
-		local x, y = px(pg, geom.centroid(r.pts))
-		c.text(x, y, d.ents[id].strs.name .. "\n" .. E.m2(r.net), 3, lc, 0,
-				magic.HA_CENTER, magic.VA_CENTER, true)
+	local ids = {}
+	for id in pairs(E.room_data) do
+		ids[#ids + 1] = id
+	end
+	table.sort(ids, function(a, b)
+		if (a == pg.room) ~= (b == pg.room) then
+			return a == pg.room
+		end
+		return a < b
+	end)
+	for _, id in ipairs(ids) do
+		local r, name = E.room_data[id], d.ents[id].strs.name
+		local poly, rx0, ry0, rx1, ry1 = {}, math.huge, math.huge, -math.huge, -math.huge
+		for i, p in ipairs(r.pts) do
+			local x, y = px(pg, p[1], p[2])
+			poly[i] = {x, y}
+			rx0, ry0, rx1, ry1 = math.min(rx0, x), math.min(ry0, y), math.max(rx1, x),
+					math.max(ry1, y)
+		end
+		local cx, cy = px(pg, geom.centroid(r.pts))
+		local _, w, h = block(name, 3)
+		-- its box round a point: cap to descender, 1 mm round
+		local l, rt, dn, up = w / 2 + 1, w / 2 + 1, h / 2 + P.DESC * 3 + 1, h / 2 + 1
+		-- (the lines and texts that may meet it: in its room's extent)
+		local near = {x0 = rx0 - l, y0 = ry0 - dn, x1 = rx1 + rt, y1 = ry1 + up}
+		local segs, boxes = {}, {}
+		for _, s in ipairs(c.segs) do
+			if math.max(s[1], s[3]) >= near.x0 and math.min(s[1], s[3]) <= near.x1 and
+					math.max(s[2], s[4]) >= near.y0 and math.min(s[2], s[4]) <= near.y1 then
+				segs[#segs + 1] = s
+			end
+		end
+		for _, b in ipairs(c.boxes) do
+			if b[3] >= near.x0 and b[1] <= near.x1 and b[4] >= near.y0 and
+					b[2] <= near.y1 then
+				boxes[#boxes + 1] = b
+			end
+		end
+		local function free(x, y)
+			local b = {x - l, y - dn, x + rt, y + up}
+			if b[1] < pg.d[1] or b[2] < pg.d[2] or b[3] > pg.d[3] or b[4] > pg.d[4] then
+				return false
+			end
+			for _, p in ipairs({{b[1], b[2]}, {b[3], b[2]}, {b[1], b[4]}, {b[3], b[4]}}) do
+				if not geom.point_in_polygon(p[1], p[2], poly) then
+					return false
+				end
+			end
+			for _, o in ipairs(boxes) do
+				if o[1] < b[3] and o[3] > b[1] and o[2] < b[4] and o[4] > b[2] then
+					return false
+				end
+			end
+			for _, s in ipairs(segs) do
+				if seg_in_box(s, b) then
+					return false
+				end
+			end
+			return true
+		end
+		local x, y = cx, cy
+		for _, o in ipairs(OFFSETS) do
+			if free(cx + o[1], cy + o[2]) then
+				x, y = cx + o[1], cy + o[2]
+				break
+			end
+		end
+		c.text(x, y, name, 3, lc, 0, magic.HA_CENTER, magic.VA_CENTER, true)
+		local b = c.boxes[#c.boxes]
+		log:info(string.format("fp pdf: room label page %d: %s %.2f %.2f %.2f %.2f%s",
+				pg.no, name, b[1], b[2], b[3], b[4], x == cx and y == cy and " centroid" or ""))
 	end
 end
 
@@ -423,11 +564,11 @@ local function electrical(c, pg)
 			c.text(x, y, t[3], t[4] / pg.n, rgb(t[5]), -t[6], t[7], t[8])
 		end
 	end
-	-- The markers, drawn after the drawing's clip (draw_markers); a twin's
-	-- once (the same text at the same place)
+	-- The markers, drawn after the drawing's clip (draw_markers); a box's
+	-- once where its runs leave within 20 mm of each other
 	local d = E.doc
 	local byid = job.boxes
-	local marks, seen = {}, {}
+	local marks = {}
 	local ids = {}
 	for id in pairs(pg.runs) do
 		ids[#ids + 1] = id
@@ -482,9 +623,13 @@ local function electrical(c, pg)
 			local tx, ty = px(pg, mx, mz)
 			-- (the tip on the drawing)
 			tx, ty = math.max(x0, math.min(x1, tx)), math.max(y0, math.min(y1, ty))
-			local key = text .. string.format(" %.0f %.0f", tx, ty)
-			if not seen[key] then
-				seen[key] = true
+			-- (one a box where its runs leave near each other: twins, runs on
+			-- other circuits)
+			local dup = false
+			for _, m in ipairs(marks) do
+				dup = dup or m[5] == text and geom.len(m[1] - tx, m[2] - ty) < 20
+			end
+			if not dup then
 				marks[#marks + 1] = {tx, ty, ux, uz, text, L.colors[id] or BLACK}
 				log:info("fp pdf: marker page " .. pg.no .. ": " .. text)
 			end
@@ -494,13 +639,20 @@ local function electrical(c, pg)
 end
 
 -- **The markers**: an arrowhead, its tip where the run leaves, and the
--- text past it, turned back inward where it would leave the drawing
+-- text past it, turned back inward where it would leave the drawing;
+-- where that meets a text drawn (a label, a marker's) or an arrowhead,
+-- the first free of the spots a row up or down from it, the run's way
+-- out first (near markers stacked in a column), with a line to the tip;
+-- else there ([FP_PDF_ROOM_LABELS])
+-- simplified: 12 rows each way at most; a crowded room (a big room at
+-- 1:50) not split across pages
 local function draw_markers(c, pg, marks)
 	local d = pg.d
 	for _, m in ipairs(marks) do
 		local tx, ty, ux, uz, text, col = m[1], m[2], m[3], m[4], m[5], m[6]
-		c.poly({{tx, ty}, {tx - ux * 2.2 - uz * 0.9, ty - uz * 2.2 + ux * 0.9},
-				{tx - ux * 2.2 + uz * 0.9, ty - uz * 2.2 - ux * 0.9}}, col)
+		local tri = {{tx, ty}, {tx - ux * 2.2 - uz * 0.9, ty - uz * 2.2 + ux * 0.9},
+			{tx - ux * 2.2 + uz * 0.9, ty - uz * 2.2 - ux * 0.9}}
+		c.poly(tri, col)
 		local s = P.winansi(text)
 		local w = math.min(P.width(s), #s * 0.5) * TEXT_MM
 		local h = P.CAP * TEXT_MM
@@ -517,9 +669,40 @@ local function draw_markers(c, pg, marks)
 		elseif y < d[2] and uz < -0.38 then
 			y = ty + 3.4
 		end
-		x, y = math.max(d[1] + 0.5, math.min(d[3] - 0.5 - w, x)),
-				math.max(d[2] + 0.5, math.min(d[4] - 0.5 - h, y))
-		c.text(x, y, text, TEXT_MM, col, 0, HA_L, VA_B)
+		x = math.max(d[1] + 0.5, math.min(d[3] - 0.5 - w, x))
+		local function at(dy)
+			return math.max(d[2] + 0.5, math.min(d[4] - 0.5 - h, y + dy))
+		end
+		local function free(yy)
+			local b = {x - 0.3, yy - 0.3, x + w + 0.3, yy + h + P.DESC * TEXT_MM + 0.3}
+			for _, o in ipairs(c.boxes) do
+				if o[1] < b[3] and o[3] > b[1] and o[2] < b[4] and o[4] > b[2] then
+					return false
+				end
+			end
+			return true
+		end
+		local step, sgn = (P.CAP + P.DESC) * TEXT_MM + 0.6, uz < -0.38 and -1 or 1
+		local yy = at(0)
+		for k = 0, 24 do
+			local v = at(sgn * step * (k % 2 == 0 and -k / 2 or (k + 1) / 2))
+			if free(v) then
+				yy = v
+				break
+			end
+		end
+		if yy ~= at(0) then
+			c.line(tx, ty, math.max(x, math.min(x + w, tx)), math.max(yy,
+					math.min(yy + h, ty)), col, 0.15)
+		end
+		c.text(x, yy, text, TEXT_MM, col, 0, HA_L, VA_B)
+		local b = c.boxes[#c.boxes]
+		log:info(string.format("fp pdf: marker box page %d: %.2f %.2f %.2f %.2f %s",
+				pg.no, b[1], b[2], b[3], b[4], text))
+		-- (the arrowhead's box: the next markers and the room labels off it)
+		c.boxes[#c.boxes + 1] = {math.min(tri[1][1], tri[2][1], tri[3][1]),
+			math.min(tri[1][2], tri[2][2], tri[3][2]), math.max(tri[1][1], tri[2][1],
+			tri[3][1]), math.max(tri[1][2], tri[2][2], tri[3][2])}
 	end
 end
 
@@ -693,14 +876,18 @@ local function draw_page(pg)
 		strip(c, pg, "Boxes and runs")
 	else
 		local d = pg.d
-		c.put("q " .. P.n(d[1]) .. " " .. P.n(d[2]) .. " " .. P.n(d[3] - d[1]) .. " " ..
-				P.n(d[4] - d[2]) .. " re W n\n")
+		local clip = "q " .. P.n(d[1]) .. " " .. P.n(d[2]) .. " " .. P.n(d[3] - d[1]) ..
+				" " .. P.n(d[4] - d[2]) .. " re W n\n"
+		c.put(clip)
 		architecture(c, pg)
 		local marks = job.elec_mode and electrical(c, pg)
 		c.restore()
 		if marks then
 			draw_markers(c, pg, marks)
 		end
+		c.put(clip)
+		room_labels(c, pg)
+		c.restore()
 		strip(c, pg, pg.title)
 	end
 	return c.done()
