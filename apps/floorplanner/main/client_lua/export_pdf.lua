@@ -1382,8 +1382,8 @@ local function table_rows()
 			ins[x.id] or "", at and at.cell or ""})
 	end
 	rows[#rows + 1] = {gap = true}
-	-- ([FP_PDF_SIGNALS] by circuit, none last, a subheading each; then the
-	-- From box's place, then the To box's)
+	-- ([FP_PDF_SIGNALS] by circuit, none last, a subheading each (two of
+	-- a number apart, by id); then the From box's place, then the To box's)
 	-- simplified: a run is on its one circuit (twins are runs of their own)
 	rows[#rows + 1] = {cols = RUN_COLS, bold = true, head = "Runs, by circuit"}
 	rows[#rows + 1] = {cols = RUN_COLS, bold = true, t = {"From", "From cell", "To",
@@ -1396,7 +1396,8 @@ local function table_rows()
 		local p1, r1, c1 = place_key(e.ints.a)
 		local p2, r2, c2 = place_key(e.ints.b)
 		runs[#runs + 1] = {e = e, c = c, r = der.runs[id], id = id,
-			k = {c and c.ints.number or math.huge, p1, r1, c1, p2, r2, c2}}
+			k = {c and c.ints.number or math.huge, c and c.id or math.huge, p1, r1, c1, p2,
+			r2, c2}}
 	end
 	table.sort(runs, by_key)
 	-- (a box's page and cell, "p.7 G4": a run crosses pages)
@@ -1406,8 +1407,8 @@ local function table_rows()
 	end
 	last = nil
 	for _, r in ipairs(runs) do
-		if r.k[1] ~= last then
-			last = r.k[1]
+		if r.k[2] ~= last then
+			last = r.k[2]
 			group(r.c and E.circuit_text(r.c) or "No circuit")
 		end
 		local a, b = r.e.ints.a, r.e.ints.b

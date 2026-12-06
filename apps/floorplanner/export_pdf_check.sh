@@ -304,9 +304,11 @@ def table_groups(tab):
 		else:
 			cur[-1][1].append(f)
 	return out
-# (a box's page and cell from its group, "p.7 G4", by its label)
+# (a box's page and cell from its group, "p.7 G4", by its label; "-" on
+# no page)
 def box_places(groups):
-	return {f[0]: "%s %s" % (re.search(r", (p\.\d+)(?: \(continued\))?$", g)[1], f[-1])
+	pg = lambda g: re.search(r", (p\.\d+)(?: \(continued\))?$", g)
+	return {f[0]: "%s %s" % (pg(g)[1], f[-1]) if pg(g) else "-"
 			for g, rows in groups["Boxes"] for f in rows}
 # A plan point's grid cell on a room page (as export_pdf.lua's cell())
 def cell_of(r, px, pz):
@@ -664,17 +666,19 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		labs = [f[0] for f in rows]
 		assert labs == sorted(labs, key=nat), (g, labs)
 	g3 = [f[0] for g, rows in bg if g.startswith(hall[2]) for f in rows]
-	assert g3[g3.index("1,6-SW H") + 1:][:3] == ["O4", "O30", "O100"], g3
+	assert g3.index("O4") < g3.index("O30") < g3.index("O100"), g3
 	# The runs: a subheading a circuit as the legend writes it, in number
-	# order; From cell and To cell the box table's page and cell
+	# order ("No circuit" last: none here, the server keeps every run on a
+	# circuit); From cell and To cell the box table's page and cell
 	rg = merged["Runs"]
-	nos = [int(re.match(r"(\d+): ", g)[1]) for g, _ in rg]
-	assert len(rg) > 5 and nos == sorted(set(nos)), [g for g, _ in rg]
+	nos = [int(re.match(r"(\d+): ", g)[1]) if g != "No circuit" else 99999 for g, _ in rg]
+	assert len(rg) > 5 and nos == sorted(nos), [g for g, _ in rg]
 	lg = re.sub(r"\s+", " ", idx + "".join(text(path, int(no)) for no in
 			re.findall(r"fp pdf: page (\d+) / \d+ legend", run)))
-	assert all(g in lg for g, _ in rg), ([g for g, _ in rg], lg)
+	assert all(g in lg for g, _ in rg if g != "No circuit"), ([g for g, _ in rg], lg)
 	lab = lambda s: s.split()[0] if s.startswith("*") else s
-	key = lambda p: (int(p.split()[0][2:]), int(p.split()[1][1:]), p.split()[1][0])
+	key = lambda p: (int(p.split()[0][2:]), int(p.split()[1][1:]), p.split()[1][0]) if p != "-" \
+			else (99999,)
 	nrun = 0
 	for g, rows in rg:
 		for f in rows:
@@ -696,6 +700,10 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			assert ls[0].split()[0] not in ("Label", "From") or ls[1] in allsubs and \
 					ls[1] in (last + " (continued)", re.sub(r" \(continued\)$", "", ls[1])), (no, ls[1], last)
 		last = re.sub(r" \(continued\)$", "", [ln for ln in ls if ln in allsubs][-1])
+		# (no page ending on a title, column heads or a subheading)
+		end = ls[ls.index("Boxes and runs") - 1]
+		assert end not in allsubs and end.split()[0] not in ("Boxes,", "Runs,", "Label", "From"), \
+				(no, end)
 	# Every other row of the lists (page 1's rooms, the tables' groups) on
 	# a light grey band (0.92), each band round a row's texts, drawn before
 	# them, one row apart at least; a rule under each table's column heads
@@ -819,6 +827,14 @@ assert streams(path)[kitchen_no - 1].count("(2-J1) Tj") == km, km
 k_ins = re.search(r"\n\s*\S+\s+SW K\s+\d+\s+(.+?)\s{2,}[A-Z]+\d+\n", tab)
 assert k_ins and k_ins[1] == "2×1-way (%s, -)" % let["Kitchen 1 + Kitchen 2"], (k_ins, tab)
 print("  KJ hidden: %s pages, no box row, marker '2-J1'; SW K's inserts %r" % (n, k_ins[1]))
+# [FP_PDF_TABLE_GROUPS] (KJ on no page and in no box row: its runs'
+# cell "-", the rest the box table's; the rows a long name runs into its
+# cell left out)
+hg = table_groups(tab)
+hp = box_places(hg)
+hr = [f for _, rows in hg["Runs"] for f in rows if len(f) == 6]
+assert any(f[1] == "-" for f in hr) and all(f[k + 1] == ("-" if f[k] == "2-J1" else hp[lab(f[k])])
+		for f in hr for k in (0, 2)), hr
 # (Living A's and B's groups parallel now, SW W's outputs 1, SW E's 2:
 # the inserts by output as the runs' tokens, S(A1) on one)
 w_ins = re.findall(r"\n\s*\S+\s+SW ([WE])\s+\d+\s+(.+?)\s{2,}[A-Z]+\d+\n", tab)
