@@ -147,8 +147,8 @@ local function canvas()
 		index(b, b[1], b[2], b[3], b[4])
 	end
 	-- Whether a box b meets a text's box (lines: or a line), or a segment
-	-- sg a text's box (not an arrowhead's): each in the cells of x0..x1,
-	-- y0..y1 once
+	-- sg a text's box (not an arrowhead's within 3 mm of its start): each
+	-- in the cells of x0..x1, y0..y1 once
 	local function hit(x0, y0, x1, y1, b, lines, sg)
 		stamp = stamp + 1
 		local i0, i1 = cells_of(math.min(x0, x1), math.max(x0, x1))
@@ -161,8 +161,11 @@ local function canvas()
 					if o.k ~= stamp then
 						o.k = stamp
 						if sg then
-							-- (not an arrowhead's: bundled runs' tips side by side)
-							if o.box and not o.arrow and seg_in_box(sg, o) then
+							-- (not an arrowhead's by its start: bundled runs' tips side
+							-- by side)
+							if o.box and seg_in_box(sg, o) and not (o.arrow and
+									geom.len(math.max(o[1] - sg[1], 0, sg[1] - o[3]),
+									math.max(o[2] - sg[2], 0, sg[2] - o[4])) < 3) then
 								return true
 							end
 						elseif o.box then
@@ -815,11 +818,12 @@ end
 -- text past it, turned back inward where it would leave the drawing;
 -- where that meets a line or a text drawn (a label, a marker's) or an
 -- arrowhead, the first free of the spots beside the run (past the tip,
--- either side of it, centred on it) a row at a time up or down, the
+-- either side of it, centred on it; then a text's width further either
+-- side) a row at a time up or down, the
 -- run's way out first (near markers stacked in a column); a text off its
--- tip with a line from it to the text's nearest edge, one crossing no
--- text; 60 rows each way at most; none free, the first spot off the
--- texts alone; else there ([FP_PDF_ROOM_LABELS])
+-- tip with a thin dark grey line from it to the text's nearest edge, 25
+-- mm at most, one crossing no text; none free, the first spot off the
+-- texts alone (the line as before); else there ([FP_PDF_ROOM_LABELS])
 local function draw_markers(c, pg, marks)
 	local d = pg.d
 	local function clamp(v, a, b)
@@ -845,21 +849,22 @@ local function draw_markers(c, pg, marks)
 		elseif y < d[2] and uz < -0.38 then
 			y = ty + 3.4
 		end
-		local xs = {x, tx + 1.2, tx - 1.2 - w, tx - w / 2}
+		local xs = {x, tx + 1.2, tx - 1.2 - w, tx - w / 2, tx + 2.2 + w, tx - 2.2 - 2 * w}
 		local step, sgn = th + 0.6, uz < -0.38 and -1 or 1
 		local b = {0, 0, 0, 0}
 		local bx, by, rows, lead, over
-		-- (then, none free, off the texts alone, the line as it goes)
+		-- (then, none free, off the texts alone)
 		for pass = 1, 2 do
-			for k = 0, 120 do
+			for k = 0, 2 * math.ceil(25 / step) do
 				local yy = clamp(y + sgn * step * (k % 2 == 0 and -k / 2 or (k + 1) / 2),
 						d[2] + 0.5, d[4] - 0.5 - h)
 				for _, xx in ipairs(xs) do
 					xx = clamp(xx, d[1] + 0.5, d[3] - 0.5 - w)
 					b[1], b[2], b[3], b[4] = xx - 0.3, yy - 0.3, xx + w + 0.3, yy + th + 0.3
 					local q = {tx, ty, clamp(tx, xx, xx + w), clamp(ty, yy, yy + th)}
-					local far = geom.len(q[3] - tx, q[4] - ty) > 3.5
-					if c.free(b, pass == 1) and (not far or pass == 2 or c.seg_free(q)) then
+					local ql = geom.len(q[3] - tx, q[4] - ty)
+					local far = ql > 3.5
+					if ql <= 25 and c.free(b, pass == 1) and (not far or c.seg_free(q)) then
 						bx, by, rows, lead, over = xx, yy, math.floor((k + 1) / 2), far and q,
 								pass == 2
 						break
@@ -878,7 +883,7 @@ local function draw_markers(c, pg, marks)
 			bx, by = clamp(x, d[1] + 0.5, d[3] - 0.5 - w), clamp(y, d[2] + 0.5, d[4] - 0.5 - h)
 		end
 		if lead then
-			c.line(lead[1], lead[2], lead[3], lead[4], col, 0.15)
+			c.line(lead[1], lead[2], lead[3], lead[4], {0.3, 0.3, 0.32}, 0.15)
 		end
 		if rows and rows > 0 then
 			log:info(string.format("fp pdf: marker moved page %d: %d rows%s: %s", pg.no,
