@@ -6015,7 +6015,8 @@ do
 			-- drag
 			if not over_ui() then
 				local id, kind = M.use_pointed()
-				S.right_click = {moved = 0, use = id, kind = kind}
+				S.right_click = {moved = 0, use = id, kind = kind,
+						t0 = buildat.get_time_us()}
 			end
 			-- ([KIT_PHONE_EDITING] the touch mode's: two fingers', the plan
 			-- pans, mouse_move)
@@ -6096,15 +6097,17 @@ do
 		if button == magic.MOUSEB_RIGHT and S.right_click then
 			local rc = S.right_click
 			S.right_click = nil
-			-- (the touch mode's: a right drag moved the view, for a check)
-			if rc.moved >= 5 and M.sh.on() then
-				log:info("fp editor: the right drag let go: " .. M.view_text())
-			end
 			-- A click, not a drag: turning and orbiting are in the relative
 			-- mouse mode, whose moves are raw counts, and a high-DPI mouse's
-			-- click jitters more than 5 of them ([FP_WALK_USE]); the plan
-			-- view's are pixels
-			local still = rc.moved < ((S.looking or S.orbit) and 15 or 5)
+			-- click jitters more than 5 of them ([FP_WALK_USE]): there up to
+			-- 15 in a quick one (under 0.3 s), so a slow small turn is a
+			-- turn. The plan view's are pixels.
+			local still = rc.moved < 5 or (S.looking or S.orbit) and
+					rc.moved < 15 and buildat.get_time_us() - rc.t0 < 300000
+			-- (the touch mode's: a right drag moved the view, for a check)
+			if not still and M.sh.on() then
+				log:info("fp editor: the right drag let go: " .. M.view_text())
+			end
 			if rc.use and still and doc.ents[rc.use] then
 				S.orbit, S.pan3d = nil, nil
 				if S.looking then
@@ -6560,6 +6563,7 @@ do
 	-- with it -- a wall or a room being drawn ends, and a door or a switch
 	-- is used; a tool's long_press() first, true when it took it
 	function M.long_press()
+		log:info("fp editor: long press")
 		S.press = nil
 		S.swallow_up = true
 		local tl = S.tool and E.tools[S.tool]
@@ -6759,7 +6763,14 @@ do
 	function M.use_button()
 		local id, kind = M.usable(S.primary)
 		if not id then
+			-- (a two-gang one's half pointed at, if it is pointed at)
 			id, kind = selected_switch()
+			if id then
+				local pid, pkind = M.use_pointed()
+				if pid == id then
+					kind = pkind
+				end
+			end
 		end
 		if id then
 			M.use_id(id, kind)

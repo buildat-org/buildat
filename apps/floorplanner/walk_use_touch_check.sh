@@ -43,7 +43,7 @@ $(state start)
 tap 650 100
 frames 5
 finger_down 1 400 450
-delay 700
+wait_log 5000 fp editor: long press
 finger_up 1
 sync 5000
 frames 3
