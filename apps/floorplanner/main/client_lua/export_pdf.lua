@@ -428,7 +428,7 @@ local function elec_at(n)
 end
 
 -- A box's name in the PDF: its label, else [FP_AUTO_BOX_LABEL] its auto
--- label "*257" (long: and its own name where it has one, "*257 Hall")
+-- label "4-*257" (long: and its own name where it has one, "4-*257 Hall")
 local function box_text(id, long)
 	local d = E.doc
 	local l = el.box_label(d.ents, id)
@@ -827,10 +827,10 @@ end
 -- its symbol (at sx, sy), a thin dark grey line to it from the text's
 -- nearest edge, to 1.3 symbol units off its middle (stack_ends' circle),
 -- as the markers' lines: LEAD_NEAR at most, crossing no text (none else).
--- [FP_AUTO_BOX_LABEL] A named unlabelled box's ("*257 Hall", the
--- collect's) so where it needs no line, else its short text ("*257").
--- [FP_PDF_SIGNALS] texts: the ones to try, longest first ("*257 Hall
--- h1480", "*257 h1480", "*257"): each where it needs no line, the last
+-- [FP_AUTO_BOX_LABEL] A named unlabelled box's ("4-*257 Hall", the
+-- collect's) so where it needs no line, else its short text ("4-*257").
+-- [FP_PDF_SIGNALS] texts: the ones to try, longest first ("4-*257 Hall
+-- h1480", "4-*257 h1480", "4-*257"): each where it needs no line, the last
 -- anywhere its line reaches
 local function box_label(c, pg, t, syms, sx, sy, texts)
 	local d = pg.d
@@ -1294,14 +1294,14 @@ local function legend_layout()
 	lg.f = math.max(MIN_MM / (TEXT_MM * n), math.min(1 / n, lx1 > lg.lx0 and
 			wide / (lx1 - lg.lx0) or math.huge))
 	-- The columns: rows down to the first that does not fit (room kept
-	-- under each for the markers' note)
+	-- under each for the markers' note, its four lines)
 	table.sort(zs, function(a, b) return a > b end)
 	local cont_top = A4H - MARGIN - 8
 	local function column(top)
 		local k = #lg.cols - 1
 		local c = k < 0 and {x = gx, y = LEGEND_TOP + 3, page = 0, h = LEGEND_TOP -
 				MARGIN - STRIP - 30} or {x = k % 2 == 0 and MARGIN + 5 or gx, y = cont_top,
-				page = math.floor(k / 2) + 1, h = cont_top - MARGIN - STRIP - 15}
+				page = math.floor(k / 2) + 1, h = cont_top - MARGIN - STRIP - 18}
 		c.top = top
 		lg.cols[#lg.cols + 1] = c
 		return c
@@ -1351,7 +1351,8 @@ local function legend_note(c, col)
 	c.text(col.x, col.y - math.max(0, col.top - col.bottom) * job.legend.f - 4,
 			"p.5 C3 2-K1: the run goes on to box 2-K1,\n" ..
 			"on page 5 in grid cell C3 (arrowhead: its way)" ..
-			(job.auto and "\n*257: no label set, the box's number in the plan" or ""),
+			(job.auto and "\n4-*257: no label set, its circuit and\nthe box's number in the plan" or
+			""),
 			TEXT_MM, BLACK, 0, HA_L, VA_T)
 end
 
@@ -1403,10 +1404,20 @@ end
 
 -- The box and run tables, over pages: their rows, each {texts, bold}
 -- simplified: a fixed row height, a long name squeezed into its column
-local BOX_COLS = {{MARGIN + 5, 30}, {MARGIN + 35, 57}, {MARGIN + 92, 18},
-	{MARGIN + 110, 60}, {MARGIN + 170, 15}}
-local RUN_COLS = {{MARGIN + 5, 38}, {MARGIN + 43, 17}, {MARGIN + 60, 38},
-	{MARGIN + 98, 17}, {MARGIN + 115, 50}, {MARGIN + 165, 20}}
+-- (columns {head, width}, side by side over the page's 180 mm: their
+-- {x, width}s and heads)
+local function columns(list)
+	local cols, heads, x = {}, {}, MARGIN + 5
+	for i, c in ipairs(list) do
+		cols[i], heads[i], x = {x, c[2]}, c[1], x + c[2]
+	end
+	return cols, heads
+end
+local BOX_COLS, BOX_HEADS = columns({{"Label", 30}, {"Name", 45}, {"Height", 17},
+	{"Mount", 12}, {"Inserts", 48}, {"Cell", 15}, {"Existing", 13}})
+local RUN_COLS, RUN_HEADS = columns({{"From", 26}, {"From cell", 15}, {"To", 26},
+	{"To cell", 15}, {"Cable or wires", 34}, {"Conductors", 28}, {"Length", 12},
+	{"Existing", 24}})
 local SUB_COLS = {{MARGIN + 5, 180}}
 -- The runs the run table lists: those drawn on this floor with a box on
 -- it (a riser's passing a floor between none)
@@ -1461,15 +1472,14 @@ local function table_rows()
 	-- on none last; in a page by label, set ones first, then auto ones,
 	-- then by name)
 	rows[#rows + 1] = {cols = BOX_COLS, bold = true, head = "Boxes, by page and label"}
-	rows[#rows + 1] = {cols = BOX_COLS, bold = true, t = {"Label", "Name",
-		"Height", "Switch inserts", "Cell"}}
+	rows[#rows + 1] = {cols = BOX_COLS, bold = true, t = BOX_HEADS}
 	heads = rows[#rows]
 	local list = {}
 	for id, b in pairs(job.boxes) do
 		local label, name = el.box_label(d.ents, id, true), el.box_name(d.ents, id, true)
 		local at = job.box_at[id]
 		list[#list + 1] = {id = id, label = label, name = name, b = b, k = {at and at.page or
-			math.huge, label == "*" .. id and 1 or 0, natural(label), name}}
+			math.huge, (d.ents[id].strs.label or "") == "" and 1 or 0, natural(label), name}}
 	end
 	table.sort(list, by_key)
 	local ins = elec_at(job.legend_n).inserts
@@ -1480,17 +1490,24 @@ local function table_rows()
 			last = x.k[1]
 			group(at and job.pages[at.page].title .. ", p." .. at.page or "Not on a room page")
 		end
+		-- ([FP_PDF_TABLE_EXISTING] the inserts: a controller's as listed, an
+		-- outlet's kind and count as the bill of materials', equipment's
+		-- connection)
 		row(BOX_COLS, {x.label, x.name, i.wall ~= 0 and tostring(i.height) or
 			({[0] = "ceiling", "attic", "crawl space"})[i.place or 0] or "ceiling",
-			ins[x.id] or "", at and at.cell or ""})
+			i.surface == 1 and "surface" or "flush",
+			ins[x.id] or i.role == el.ROLE.outlet and el.outlet_text(i) or
+			i.role == el.ROLE.equipment and "connection" or "", at and at.cell or "",
+			i.exist == 1 and "existing" or "new"})
 	end
 	rows[#rows + 1] = {gap = true}
 	-- ([FP_PDF_SIGNALS] by circuit, none last, a subheading each (two of
 	-- a number apart, by id); then the From box's place, then the To box's)
-	-- simplified: a run is on its one circuit (twins are runs of their own)
+	-- simplified: a run is on its one circuit (twins are runs of their own,
+	-- each its own cable and conductors, "PE N L1 S(A)" as the drawing's
+	-- label says them, not joined as there)
 	rows[#rows + 1] = {cols = RUN_COLS, bold = true, head = "Runs, by circuit"}
-	rows[#rows + 1] = {cols = RUN_COLS, bold = true, t = {"From", "From cell", "To",
-		"To cell", "Cable or wires", "Length"}}
+	rows[#rows + 1] = {cols = RUN_COLS, bold = true, t = RUN_HEADS}
 	heads = rows[#rows]
 	local der, runs = E.elec_derived(), {}
 	for _, id in ipairs(floor_runs()) do
@@ -1508,6 +1525,21 @@ local function table_rows()
 		local at = job.box_at[id]
 		return at and "p." .. at.page .. " " .. at.cell or "-"
 	end
+	-- ([FP_PDF_TABLE_EXISTING] what of a run is there already: all of it
+	-- "existing", none "new", else its parts, "conduit, N L1" as its label's
+	-- tokens; a cable's conductors none, as derive buys it whole)
+	local function exist_text(o)
+		if o.exist then
+			return "existing"
+		end
+		local t = {}
+		for _, it in ipairs(o.kind == 1 and o.items or {}) do
+			t[#t + 1] = it.exist and it.key or nil
+		end
+		local s = table.concat(t, " ")
+		return o.conduit_exist and (s ~= "" and "conduit, " .. s or "conduit") or
+				s ~= "" and s or "new"
+	end
 	last = nil
 	for _, r in ipairs(runs) do
 		if r.k[2] ~= last then
@@ -1516,7 +1548,8 @@ local function table_rows()
 		end
 		local a, b = r.e.ints.a, r.e.ints.b
 		row(RUN_COLS, {box_text(a, true), at_text(a), box_text(b, true), at_text(b),
-			r.r.cable or "", string.format("%.1f m", r.r.len / 1000)})
+			r.r.cable or "", el.items_short(r.r.items, der),
+			string.format("%.1f m", r.r.len / 1000), exist_text(r.r)})
 	end
 	return rows
 end
