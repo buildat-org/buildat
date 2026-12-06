@@ -1973,7 +1973,9 @@ struct Module: public interface::Module
 		peer.plan = plan->m_name;
 		peer.has_presence = false;
 		plan->m_idle = 0;
-		send(peer_id, "fp:entered", pack(plan->m_name));
+		// (and the server's clock, Unix seconds: the client's sandbox has
+		// no year, [FP_PDF_EXPORT]'s date)
+		send(peer_id, "fp:entered", pack(plan->m_name, (double)time(nullptr)));
 		if(!plan->m_backup_of.empty()){
 			// Of, when, and whether this user may restore it
 			const bool restore = role_edits(role_in(plan_meta(plan->m_backup_of),

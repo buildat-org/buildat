@@ -2153,6 +2153,8 @@ function E.elec_window()
 				E.elec_export) end)
 		panel.keep(function() return panel.button(row, "Export picture (PNG)",
 				E.export_picture) end)
+		panel.keep(function() return panel.button(row, "Export PDF",
+				E.export_pdf) end)
 		-- The pieces' kinds and the rest's, side by side; shorter than the
 		-- CSV's: what the item says already, a switch's kinds in English
 		local c1, c2 = w, w
@@ -2515,7 +2517,13 @@ end
 -- A text in the plan at its scale: mm its em, turned yaw degrees from the
 -- plan's x, aligned to its point as ha, va say; under parent, else the
 -- labels' node
+-- ([FP_PDF_EXPORT] E.elec_collect's: the texts and lines kept, by the box,
+-- run, "legend" or "warn" they were drawn for, owner)
+local text_sink, seg_owners, owner
 local function text3d(x, y, z, text, mm, col, yaw, ha, va, parent)
+	if text_sink and not parent then
+		return text_sink(x, z, text, mm, col, yaw, ha, va)
+	end
 	local n = (parent or labels_node):CreateChild("label")
 	n.position = magic.Vector3(W(x), y, W(z))
 	-- As the plan's camera looks, turned about the vertical
@@ -2734,6 +2742,9 @@ local function build_lines(y)
 	local function add(ax, az, bx, bz, c)
 		local n = #segs
 		segs[n + 1], segs[n + 2], segs[n + 3], segs[n + 4], segs[n + 5] = ax, az, bx, bz, c
+		if seg_owners then
+			seg_owners[n / 5 + 1] = owner
+		end
 	end
 	labels_node:Remove()
 	labels_node = scene:CreateChild("ElecLabels")
@@ -2803,6 +2814,7 @@ local function build_lines(y)
 	local here_boxes = boxes_here()
 	for _, b in ipairs(here_boxes) do
 		local i = b.e.ints
+		owner = b.id
 		local ux, uz, vx, vz = b.ux, b.uz, b.vx, b.vz
 		local col = not shown[b.id] and FAINT or grey and i.exist == 1 and EXIST or
 				i.surface == 1 and SURFACE or DARK
@@ -2833,6 +2845,7 @@ local function build_lines(y)
 	-- Their labels: the name, the inserts, the height
 	for _, b in ipairs(here_boxes) do
 		local i = b.e.ints
+		owner = b.id
 		local lines = {}
 		-- (a board's and an equipment box's given name always, as before;
 		-- an unnamed box's what the panels call it, "switch box 42", so
@@ -2865,6 +2878,12 @@ local function build_lines(y)
 		end
 		if shown[b.id] and i.unchecked == 1 then
 			lines[#lines + 1] = "unchecked"
+		end
+		-- ([FP_PDF_EXPORT] a PDF's page: its label alone, else its name;
+		-- the rest in the PDF's box table)
+		if seg_owners then
+			local l = el.box_label(d.ents, b.id)
+			lines = {l ~= "" and l or el.box_name(d.ents, b.id, true)}
 		end
 		-- First beside the symbol along the wall, up or right on the screen,
 		-- off the runs that leave the box into the room; then the other
@@ -2995,6 +3014,7 @@ local function build_lines(y)
 	table.sort(ids)
 	for _, id in ipairs(ids) do
 		local r, e = der.runs[id], d.ents[id]
+		owner = id
 		local pts = drawn[id]
 		local aw = away[id]
 		local c = d.ents[e.ints.circuit]
@@ -3007,6 +3027,9 @@ local function build_lines(y)
 			local n = #segs
 			segs[n + 1], segs[n + 2], segs[n + 3], segs[n + 4], segs[n + 5] =
 					"lane", id, col, e.ints.route >= 3, 0
+			if seg_owners then
+				seg_owners[n / 5 + 1] = id
+			end
 		elseif e.ints.route >= 3 then
 			dashes(pts, col, s, add)
 		else
@@ -3050,7 +3073,10 @@ local function build_lines(y)
 				over[#over + 1] = table.concat(joined(function(m) return m.cable end), " + ")
 				count("cable")
 			end
-			if on(4) then
+			-- ([FP_PDF_EXPORT] a PDF's page: none between two labelled
+			-- boxes, whose labels say it)
+			if on(4) and not (seg_owners and el.box_label(d.ents, e.ints.a) ~= "" and
+					el.box_label(d.ents, e.ints.b) ~= "") then
 				num[#num + 1] = table.concat(joined(function(_, mc)
 					return tostring(mc and mc.ints.number or "?")
 				end), " + ")
@@ -3219,6 +3245,7 @@ local function build_lines(y)
 	-- beside its symbol on the side its labels are not, a run's on its
 	-- curve past the ticks where its labels are; none for what the filter
 	-- hides or makes faint, nor for a warning hidden by Not now
+	owner = "warn"
 	if st.el_warn == 1 then
 		local here, seen = {}, {}
 		for _, b in ipairs(here_boxes) do
@@ -3253,6 +3280,7 @@ local function build_lines(y)
 	-- right and bottom edges kept for an exported picture (agent.lua),
 	-- its text's width estimated as block()'s
 	E.elec_legend = nil
+	owner = "legend"
 	if on(128) then
 		local x1, z1 = -math.huge, -math.huge
 		for _, n in ipairs(d.of_type("node")) do
@@ -3812,6 +3840,59 @@ function E.elec_overlay(line, dashed)
 		end
 	end
 end
+
+-- [FP_PDF_EXPORT] **The layer as the plan view would draw it, as data**,
+-- for a PDF page (export_pdf.lua): build_lines with the settings over and
+-- mm_px millimetres a pixel. Its lines {ax, az, bx, bz, col, owner} (a
+-- twin's lane made lines), its texts {x, z, text, mm, col, yaw, ha, va,
+-- owner}, boxes_here's boxes, plan_paths' drawn curves and each switch
+-- box's inserts; the screen's made again on the next frame. (A box's
+-- label then its label alone, else its name, and a run's no circuit
+-- number between two labelled boxes: build_lines.)
+function E.elec_collect(over, mm_px)
+	local was = {E.settings_over, E.capture_size, S.span}
+	E.settings_over, E.capture_size, S.span = over, {1000, 1000}, 1000 * mm_px
+	here_key = nil
+	local texts, lines = {}, {}
+	text_sink = function(x, z, text, mm, col, yaw, ha, va)
+		texts[#texts + 1] = {x, z, text, mm, col, yaw or 0, ha, va, owner}
+	end
+	seg_owners = {}
+	build_lines(0)
+	local boxes, s = boxes_here(), sym_unit()
+	local _, _, drawn = plan_paths()
+	local sg = lines_segs
+	for k = 1, #sg, 5 do
+		local o = seg_owners[(k - 1) / 5 + 1]
+		local function add(ax, az, bx, bz, c)
+			lines[#lines + 1] = {ax, az, bx, bz, c, o}
+		end
+		if sg[k] == "lane" then
+			local pts = drawn[sg[k + 1]]
+			if sg[k + 3] then
+				dashes(pts, sg[k + 2], s, add)
+			else
+				for j = 2, #pts do
+					add(pts[j - 1][1], pts[j - 1][2], pts[j][1], pts[j][2], sg[k + 2])
+				end
+			end
+		else
+			add(sg[k], sg[k + 1], sg[k + 2], sg[k + 3], sg[k + 4])
+		end
+	end
+	text_sink, seg_owners, owner = nil, nil, nil
+	E.settings_over, E.capture_size, S.span = was[1], was[2], was[3]
+	here_key, lines_key = nil, nil
+	local inserts = {}
+	for _, b in ipairs(boxes) do
+		inserts[b.id] = el.CONTROLLERS[b.e.ints.role] and
+				inserts_short(E.elec_derived(), b.e) or nil
+	end
+	return {lines = lines, texts = texts, boxes = boxes, drawn = drawn,
+		inserts = inserts}
+end
+-- (and how much the plan under the layer is dimmed, by walls and objects)
+E.elec_dim_alphas = dim_alphas
 
 --
 -- For a check ([FP_ELECTRICAL]'s): "event fp_elec <command> <args>",

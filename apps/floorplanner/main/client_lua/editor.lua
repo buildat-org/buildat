@@ -8024,6 +8024,7 @@ load("tool_measure.lua")(E)
 load("tool_profile.lua")(E)
 load("tool_electrical.lua")(E)
 load("agent.lua")(E)
+load("export_pdf.lua")(E)
 load("objgroup.lua")(E)
 
 -- This user's presence, for the others, every PRESENCE_SECONDS
