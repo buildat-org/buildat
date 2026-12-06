@@ -124,7 +124,8 @@ local function canvas()
 		index(b, b[1], b[2], b[3], b[4])
 	end
 	-- Whether a box b meets a text's box (lines: or a line), or a segment
-	-- sg a text's box: each in the cells of x0..x1, y0..y1 once
+	-- sg a text's box (not an arrowhead's): each in the cells of x0..x1,
+	-- y0..y1 once
 	local function hit(x0, y0, x1, y1, b, lines, sg)
 		stamp = stamp + 1
 		local i0, i1 = cells_of(math.min(x0, x1), math.max(x0, x1))
@@ -137,7 +138,8 @@ local function canvas()
 					if o.k ~= stamp then
 						o.k = stamp
 						if sg then
-							if o.box and seg_in_box(sg, o) then
+							-- (not an arrowhead's: bundled runs' tips side by side)
+							if o.box and not o.arrow and seg_in_box(sg, o) then
 								return true
 							end
 						elseif o.box then
@@ -698,9 +700,9 @@ end
 -- either side of it, centred on it) a row at a time up or down, the
 -- run's way out first (near markers stacked in a column); a text off its
 -- tip with a line from it to the text's nearest edge, one crossing no
--- text; else there ([FP_PDF_ROOM_LABELS])
--- simplified: 12 rows each way at most; a crowded room (a big room at
--- 1:50) not split across pages
+-- text; 60 rows each way at most; none free, the first spot off the
+-- texts alone; else there ([FP_PDF_ROOM_LABELS])
+-- simplified: a crowded room (a big room at 1:50) not split across pages
 local function draw_markers(c, pg, marks)
 	local d = pg.d
 	local function clamp(v, a, b)
@@ -730,17 +732,24 @@ local function draw_markers(c, pg, marks)
 		local xs = {x, tx + 1.2, tx - 1.2 - w, tx - w / 2}
 		local step, sgn = th + 0.6, uz < -0.38 and -1 or 1
 		local b = {0, 0, 0, 0}
-		local bx, by, rows, lead
-		for k = 0, 24 do
-			local yy = clamp(y + sgn * step * (k % 2 == 0 and -k / 2 or (k + 1) / 2),
-					d[2] + 0.5, d[4] - 0.5 - h)
-			for _, xx in ipairs(xs) do
-				xx = clamp(xx, d[1] + 0.5, d[3] - 0.5 - w)
-				b[1], b[2], b[3], b[4] = xx - 0.3, yy - 0.3, xx + w + 0.3, yy + th + 0.3
-				local q = {tx, ty, clamp(tx, xx, xx + w), clamp(ty, yy, yy + th)}
-				local far = geom.len(q[3] - tx, q[4] - ty) > 3.5
-				if c.free(b, true) and (not far or c.seg_free(q)) then
-					bx, by, rows, lead = xx, yy, math.floor((k + 1) / 2), far and q
+		local bx, by, rows, lead, over
+		-- (then, none free, off the texts alone, the line as it goes)
+		for pass = 1, 2 do
+			for k = 0, 120 do
+				local yy = clamp(y + sgn * step * (k % 2 == 0 and -k / 2 or (k + 1) / 2),
+						d[2] + 0.5, d[4] - 0.5 - h)
+				for _, xx in ipairs(xs) do
+					xx = clamp(xx, d[1] + 0.5, d[3] - 0.5 - w)
+					b[1], b[2], b[3], b[4] = xx - 0.3, yy - 0.3, xx + w + 0.3, yy + th + 0.3
+					local q = {tx, ty, clamp(tx, xx, xx + w), clamp(ty, yy, yy + th)}
+					local far = geom.len(q[3] - tx, q[4] - ty) > 3.5
+					if c.free(b, pass == 1) and (not far or pass == 2 or c.seg_free(q)) then
+						bx, by, rows, lead, over = xx, yy, math.floor((k + 1) / 2), far and q,
+								pass == 2
+						break
+					end
+				end
+				if bx then
 					break
 				end
 			end
@@ -748,7 +757,8 @@ local function draw_markers(c, pg, marks)
 				break
 			end
 		end
-		if not bx then
+		local unplaced = not bx
+		if unplaced then
 			bx, by = clamp(x, d[1] + 0.5, d[3] - 0.5 - w), clamp(y, d[2] + 0.5, d[4] - 0.5 - h)
 		end
 		if lead then
@@ -758,6 +768,10 @@ local function draw_markers(c, pg, marks)
 			log:info(string.format("fp pdf: marker moved page %d: %d rows%s: %s", pg.no,
 					rows, lead and ", a line" or "", text))
 		end
+		if over or unplaced then
+			log:info(string.format("fp pdf: marker %s page %d: %s", over and "over lines" or
+					"unplaced", pg.no, text))
+		end
 		c.text(bx, by, text, TEXT_MM, col, 0, HA_L, VA_B)
 		local tb = c.boxes[#c.boxes]
 		log:info(string.format("fp pdf: marker box page %d: %.2f %.2f %.2f %.2f %s",
@@ -765,7 +779,7 @@ local function draw_markers(c, pg, marks)
 		-- (the arrowhead's box: the next markers and the room labels off it)
 		c.add_box({math.min(tri[1][1], tri[2][1], tri[3][1]),
 			math.min(tri[1][2], tri[2][2], tri[3][2]), math.max(tri[1][1], tri[2][1],
-			tri[3][1]), math.max(tri[1][2], tri[2][2], tri[3][2])})
+			tri[3][1]), math.max(tri[1][2], tri[2][2], tri[3][2]), arrow = true})
 	end
 end
 
