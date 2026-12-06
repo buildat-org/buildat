@@ -1413,7 +1413,7 @@ local function columns(list)
 	return cols, heads
 end
 local BOX_COLS, BOX_HEADS = columns({{"Label", 30}, {"Name", 45}, {"Height", 17},
-	{"Inserts", 60}, {"Cell", 15}, {"Existing", 13}})
+	{"Mount", 12}, {"Inserts", 48}, {"Cell", 15}, {"Existing", 13}})
 local RUN_COLS, RUN_HEADS = columns({{"From", 30}, {"From cell", 17}, {"To", 30},
 	{"To cell", 17}, {"Cable or wires", 43}, {"Length", 13}, {"Existing", 30}})
 local SUB_COLS = {{MARGIN + 5, 180}}
@@ -1493,7 +1493,7 @@ local function table_rows()
 		-- connection)
 		row(BOX_COLS, {x.label, x.name, i.wall ~= 0 and tostring(i.height) or
 			({[0] = "ceiling", "attic", "crawl space"})[i.place or 0] or "ceiling",
-			ins[x.id] or i.role == el.ROLE.outlet and el.outlet_text(i) or
+			i.surface == 1 and "surface" or "flush", ins[x.id] or i.role == el.ROLE.outlet and el.outlet_text(i) or
 			i.role == el.ROLE.equipment and "connection" or "", at and at.cell or "",
 			i.exist == 1 and "existing" or "new"})
 	end
