@@ -79,7 +79,8 @@
 # for the rest; the run table's "existing" for a run all there, its
 # parts for one partly ("conduit, N L1"; "conduit" alone; a cable's
 # conductors never, as it is bought whole), "new" for the rest;
-# equipment's Inserts "connection"; the box table's Mount "surface" for
+# equipment's Inserts "connection"; the run table's Conductors as the
+# drawing's labels write them ("N L1 +PE", "S(C)"); the box table's Mount "surface" for
 # the board, "flush" for the rest.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
@@ -742,7 +743,7 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	heads = [re.split(r"\s{2,}", ln.strip()) for ln in tab.split("\n") if
 			re.match(r"\s*(Label|From)\s", ln)]
 	assert ["Label", "Name", "Height", "Mount", "Inserts", "Cell", "Existing"] in heads and \
-			["From", "From cell", "To", "To cell", "Cable or wires", "Length", "Existing"] in heads and \
+			["From", "From cell", "To", "To cell", "Cable or wires", "Conductors", "Length", "Existing"] in heads and \
 			all(h in (heads[0], heads[-1]) for h in heads), heads
 	# (a "(continued)" group the one before it going on: merged)
 	merged = {}
@@ -786,7 +787,7 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	nrun = 0
 	for g, rows in rg:
 		for f in rows:
-			assert len(f) == 7 and f[1] == place[lab(f[0])] and f[3] == place[lab(f[2])], (g, f)
+			assert len(f) == 8 and f[1] == place[lab(f[0])] and f[3] == place[lab(f[2])], (g, f)
 		# (within a circuit by the From box's page and cell, then the To's)
 		ks = [(key(f[1]), key(f[3])) for f in rows]
 		assert ks == sorted(ks), (g, ks)
@@ -937,6 +938,13 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			any(end(a, "Hall B") and end(b, "Hall outlet 1") and v == "existing" for (a, b), v in rex.items()) and \
 			any(end(a, "J1") and end(b, "HJ") and v == "conduit, N L1" for (a, b), v in rex.items()), rex
 	print("  existing: G55's box row, runs %s" % sorted(rex.values()))
+	# Conductors: the drawing's notation, control tokens too: J1-HJ's
+	# "N L1 +PE" (N and L1 there), KJ-SW K's switched live
+	cond = {(f[0], f[2]): f[5] for _, rows in merged["Runs"] for f in rows}
+	assert any(end(a, "J1") and end(b, "HJ") and v == "N L1 +PE" for (a, b), v in cond.items()) and \
+			any(a == "2-J1" and end(b, "SW K") and ("S(%s)" % let["Kitchen 1 + Kitchen 2"]) in v.split()
+			for (a, b), v in cond.items()), cond
+	print("  conductors: %s" % sorted(set(cond.values())))
 # KJ existing and the View panel's existing hidden: not drawn, not in the
 # box table; the living room's marker naming it with no page
 path, n = hidden
@@ -958,7 +966,7 @@ print("  KJ hidden: %s pages, no box row, marker '2-J1'; SW K's inserts %r" % (n
 # cell left out)
 hg = table_groups(tab)
 hp = box_places(hg)
-hr = [f for _, rows in hg["Runs"] for f in rows if len(f) == 7]
+hr = [f for _, rows in hg["Runs"] for f in rows if len(f) == 8]
 assert any(f[1] == "-" for f in hr) and all(f[k + 1] == ("-" if f[k] == "2-J1" else hp[lab(f[k])])
 		for f in hr for k in (0, 2)), hr
 # (Living A's and B's groups parallel now, SW W's outputs 1, SW E's 2:

@@ -1414,8 +1414,9 @@ local function columns(list)
 end
 local BOX_COLS, BOX_HEADS = columns({{"Label", 30}, {"Name", 45}, {"Height", 17},
 	{"Mount", 12}, {"Inserts", 48}, {"Cell", 15}, {"Existing", 13}})
-local RUN_COLS, RUN_HEADS = columns({{"From", 30}, {"From cell", 17}, {"To", 30},
-	{"To cell", 17}, {"Cable or wires", 43}, {"Length", 13}, {"Existing", 30}})
+local RUN_COLS, RUN_HEADS = columns({{"From", 26}, {"From cell", 15}, {"To", 26},
+	{"To cell", 15}, {"Cable or wires", 36}, {"Conductors", 28}, {"Length", 12},
+	{"Existing", 22}})
 local SUB_COLS = {{MARGIN + 5, 180}}
 -- The runs the run table lists: those drawn on this floor with a box on
 -- it (a riser's passing a floor between none)
@@ -1500,7 +1501,9 @@ local function table_rows()
 	rows[#rows + 1] = {gap = true}
 	-- ([FP_PDF_SIGNALS] by circuit, none last, a subheading each (two of
 	-- a number apart, by id); then the From box's place, then the To box's)
-	-- simplified: a run is on its one circuit (twins are runs of their own)
+	-- simplified: a run is on its one circuit (twins are runs of their own,
+	-- each its own cable and conductors, "PE N L1 S(A)" as the drawing's
+	-- label says them, not joined as there)
 	rows[#rows + 1] = {cols = RUN_COLS, bold = true, head = "Runs, by circuit"}
 	rows[#rows + 1] = {cols = RUN_COLS, bold = true, t = RUN_HEADS}
 	heads = rows[#rows]
@@ -1543,7 +1546,8 @@ local function table_rows()
 		end
 		local a, b = r.e.ints.a, r.e.ints.b
 		row(RUN_COLS, {box_text(a, true), at_text(a), box_text(b, true), at_text(b),
-			r.r.cable or "", string.format("%.1f m", r.r.len / 1000), exist_text(r.r)})
+			r.r.cable or "", el.items_short(r.r.items, der),
+			string.format("%.1f m", r.r.len / 1000), exist_text(r.r)})
 	end
 	return rows
 end
