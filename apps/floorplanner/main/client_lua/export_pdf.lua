@@ -247,9 +247,10 @@ local function canvas()
 	end
 	-- Whether a box b meets a text's box (lines: or a line), or a segment
 	-- sg a text's box (not an arrowhead's within 3 mm of its start): each
-	-- in the cells of x0..x1, y0..y1 once
-	local function hit(x0, y0, x1, y1, b, lines, sg)
+	-- in the cells of x0..x1, y0..y1 once (count: how many boxes sg crosses)
+	local function hit(x0, y0, x1, y1, b, lines, sg, count)
 		stamp = stamp + 1
+		local n = 0
 		local i0, i1 = cells_of(math.min(x0, x1), math.max(x0, x1))
 		local j0, j1 = cells_of(math.min(y0, y1), math.max(y0, y1))
 		for i = i0, i1 do
@@ -265,7 +266,10 @@ local function canvas()
 							if o.box and seg_in_box(sg, o) and not (o.arrow and
 									geom.len(math.max(o[1] - sg[1], 0, sg[1] - o[3]),
 									math.max(o[2] - sg[2], 0, sg[2] - o[4])) < 3) then
-								return true
+								if not count then
+									return true
+								end
+								n = n + 1
 							end
 						elseif o.box then
 							if meet(o, b) then
@@ -278,13 +282,17 @@ local function canvas()
 				end
 			end
 		end
-		return false
+		return count and n or false
 	end
 	function c.free(b, lines)
 		return not hit(b[1], b[2], b[3], b[4], b, lines)
 	end
 	function c.seg_free(sg)
 		return not hit(sg[1], sg[2], sg[3], sg[4], nil, false, sg)
+	end
+	-- ([FP_PDF_RUN_LABEL_FRAME] how many texts' boxes sg crosses)
+	function c.seg_count(sg)
+		return hit(sg[1], sg[2], sg[3], sg[4], nil, false, sg, true)
 	end
 	local function flush()
 		if cur then
@@ -1065,10 +1073,12 @@ end
 -- LEAD_NEAR at most, one crossing no text; none free, so out to LEAD_FAR
 -- (more columns either side too: a crowd's); none free, the first spot
 -- off the texts alone within LEAD_FAR (the line as before);
--- ([FP_PDF_RUN_LABEL_FRAME]) none, so with the line across texts; else
--- there ([FP_PDF_ROOM_LABELS]). [FP_PDF_RUN_LABEL_FRAME] (the user's) Before
--- LEAD_FAR, near at the spots out along the run (m.out) where the
--- arrowhead meets no text nor arrowhead: the arrowhead there
+-- ([FP_PDF_RUN_LABEL_FRAME]) none, so with the line across texts, the
+-- spot whose line crosses the fewest, then the nearest; else there
+-- ([FP_PDF_ROOM_LABELS]). [FP_PDF_RUN_LABEL_FRAME] (the user's) Before
+-- any line, a spot needing none at the crossing, then at each spot out
+-- along the run (m.out) whose arrowhead meets no text nor arrowhead: the
+-- arrowhead there
 local function draw_markers(c, pg, marks)
 	local d = pg.d
 	local function clamp(v, a, b)
@@ -1099,19 +1109,23 @@ local function draw_markers(c, pg, marks)
 		local step = th + 0.6
 		local b = {0, 0, 0, 0}
 		local bx, by, rows, lead, over, farl, tip, across
-		-- (near, at the crossing and then out along the run; then, none
-		-- free, out to LEAD_FAR; then off the texts alone; then so with the
-		-- line across texts; [FP_AUTO_BOX_LABEL] a named unlabelled box's
-		-- text with its name, m[7], near first)
+		-- (with no line at the crossing, then out along the run; then near
+		-- with a line; then, none free, out to LEAD_FAR; then off the texts
+		-- alone; then so with the line across texts; [FP_AUTO_BOX_LABEL] a
+		-- named unlabelled box's text with its name, m[7], first at each)
 		local here = {m[1], m[2], m[3], m[4]}
 		local passes = {}
 		for i = 0, #m.out do
 			local q = m.out[i] or here
 			if m[7] then
-				passes[#passes + 1] = {m[7], LEAD_NEAR, true, q}
+				passes[#passes + 1] = {m[7], 3.5, true, q}
 			end
-			passes[#passes + 1] = {text, LEAD_NEAR, true, q}
+			passes[#passes + 1] = {text, 3.5, true, q}
 		end
+		if m[7] then
+			passes[#passes + 1] = {m[7], LEAD_NEAR, true, here}
+		end
+		passes[#passes + 1] = {text, LEAD_NEAR, true, here}
 		passes[#passes + 1] = {text, LEAD_FAR, true, here}
 		passes[#passes + 1] = {text, LEAD_FAR, false, here}
 		passes[#passes + 1] = {text, LEAD_FAR, false, here, true}
@@ -1133,8 +1147,9 @@ local function draw_markers(c, pg, marks)
 				cols[#cols + 1] = tx + 1.2 + j * (w + 1)
 				cols[#cols + 1] = tx - 1.2 - w - j * (w + 1)
 			end
-			-- (a spot clamped to the page's edge tried once)
-			local tried = {}
+			-- (a spot clamped to the page's edge tried once; across texts the
+			-- best kept: its line's texts, its length, its spot)
+			local tried, best = {}, nil
 			for k = 0, reach > 0 and 2 * math.ceil(reach / step) or -1 do
 				local yy = clamp(y + sgn * step * (k % 2 == 0 and -k / 2 or (k + 1) / 2),
 						d[2] + 0.5, d[4] - 0.5 - h)
@@ -1148,11 +1163,15 @@ local function draw_markers(c, pg, marks)
 					local far = ql > 3.5
 					local again = row[xx]
 					row[xx] = true
-					if not again and ql <= reach and c.free(b, lines) and
-							(not far or cross or c.seg_free(q)) then
+					if cross and not again and ql <= reach and c.free(b, lines) then
+						local n = far and c.seg_count(q) or 0
+						if not best or n < best[1] or n == best[1] and ql < best[2] then
+							best = {n, ql, xx, yy, k, far and q}
+						end
+					elseif not again and ql <= reach and c.free(b, lines) and
+							(not far or c.seg_free(q)) then
 						bx, by, rows, lead, over = xx, yy, math.floor((k + 1) / 2), far and q,
 								not lines
-						across = cross
 						farl = reach > LEAD_NEAR and ql
 						text = s
 						break
@@ -1161,6 +1180,10 @@ local function draw_markers(c, pg, marks)
 				if bx then
 					break
 				end
+			end
+			if best then
+				bx, by, rows, lead, over = best[3], best[4], math.floor((best[5] + 1) / 2), best[6], true
+				farl, across, text = best[2], true, s
 			end
 			if bx then
 				tip = q
@@ -1176,9 +1199,12 @@ local function draw_markers(c, pg, marks)
 		c.poly(tri, col)
 		if tip ~= here then
 			c.add_box(ab)
-			log:info(string.format("fp pdf: marker out page %d: %.2f %.2f %.2f %.2f: %s", pg.no,
-					here[1], here[2], tip[1], tip[2], text))
+			log:info(string.format("fp pdf: marker out page %d: %.2f %.2f %.2f %.2f [%s]%s: %s",
+					pg.no, here[1], here[2], tip[1], tip[2], P.rgb(col, true), lead and " leader" or "",
+					text))
 		end
+		log:info(string.format("fp pdf: arrowhead page %d: %.2f %.2f %.2f %.2f", pg.no, ab[1],
+				ab[2], ab[3], ab[4]))
 		if lead then
 			c.line(lead[1], lead[2], lead[3], lead[4], {0.3, 0.3, 0.32}, 0.15)
 		end
@@ -1693,6 +1719,9 @@ local function plan_pages()
 				f[id] = f[id] or {}
 				table.insert(f[id], {pg.cx - hw, pg.cz - hh, pg.cx + hw, pg.cz + hh})
 			end
+		end
+		for n in pairs(job.drawings) do
+			elec_at(n)
 		end
 	end
 	-- [FP_PDF_TABLE_GROUPS] The tables after page 1 (and the legend's), as

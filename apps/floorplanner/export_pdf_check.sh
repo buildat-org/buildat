@@ -70,8 +70,10 @@
 # [FP_PDF_RUN_LABEL_FRAME] Every run label inside its page's drawing or
 # wholly off it (runs reach the edges: some near one), none over a
 # marker's text; no marker with no spot (a crowded one's line across
-# texts). Some of a crowded crossing's markers out along their run, the
-# arrowhead's tip on a stroked line out of the page's room part.
+# texts, the fewest); box labels off the arrowheads. Some of a crowded
+# crossing's markers out along their run, some with no line, the
+# arrowhead's tip on a line stroked in its colour out of the page's room
+# part.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -517,9 +519,9 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	if not elec:
 		continue
 	# [FP_PDF_RUN_LABEL_FRAME] Each run label's rectangle (middle, x axis,
-	# half width and height) inside its page's drawing or wholly off it,
-	# none across its edge (runs reach the edge: some labels near it), and
-	# over no marker's text
+	# half width and height) inside its page's drawing (its corners) or
+	# meeting none of it, none across its edge (runs reach the edge: some
+	# labels near it), and over no marker's text
 	def corners(r):
 		cx, cy, ux, uy, hw, hh = r
 		return [(cx + a * ux * hw - b * uy * hh, cy + a * uy * hw + b * ux * hh)
@@ -539,7 +541,8 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	for no, r, s in rls:
 		d = frames[no]
 		inside = [d[0] <= x <= d[2] and d[1] <= y <= d[3] for x, y in corners(r)]
-		assert all(inside) or not any(inside), (no, s, r, d)
+		fr = ((d[0] + d[2]) / 2, (d[1] + d[3]) / 2, 1, 0, (d[2] - d[0]) / 2, (d[3] - d[1]) / 2)
+		assert all(inside) or not meets(r, fr), (no, s, r, d)
 		edge += all(inside) and min(min(abs(x - d[0]), abs(x - d[2]), abs(y - d[1]),
 				abs(y - d[3])) for x, y in corners(r)) < 5
 		for mno, b, ms in marks:
@@ -550,18 +553,41 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			len(rls), edge))
 	# [FP_PDF_RUN_LABEL_FRAME] (the user's) Some markers of the crowded
 	# crossing (the living room's part 1's cut, where the corner's bundle
-	# leaves it) out along their run: the arrowhead's tip on a line stroked
-	# on the page, on the drawing, off the crossing and out of the page's
-	# room part (out of the room, or in x or z nearer another part's middle:
-	# the cuts lie half way between the parts' windows)
+	# leaves it) out along their run, some of them with no line: the
+	# arrowhead's tip on a line stroked on the page in the marker's colour
+	# (its run's; the bundle's runs share their path), on the drawing, off
+	# the crossing and out of the page's room part (out of the room, or in
+	# x or z nearer another part's middle: the cuts lie half way between
+	# the parts' windows)
 	def seg_dist(px, py, s):
 		dx, dy = s[2] - s[0], s[3] - s[1]
 		t = max(0, min(1, ((px - s[0]) * dx + (py - s[1]) * dy) / max(dx * dx + dy * dy, 1e-12)))
 		return ((px - s[0] - t * dx) ** 2 + (py - s[1] - t * dy) ** 2) ** 0.5
-	outs = [(int(m[1]), float(m[2]), float(m[3]), float(m[4]), float(m[5]), m[6]) for m in
-			re.finditer(r"fp pdf: marker out page (\d+): (\S+) (\S+) (\S+) (\S+): ([^\n]*)", run)]
-	assert outs, "no marker out along its run"
-	for no, hx, hy, x, y, s in outs:
+	# (a page's stroked segments by their colour, segs' way)
+	def segs_rg(st):
+		out, path, cur, nums, rg = [], [], None, [], None
+		for tok in re.sub(r"BT .*? ET", " ", st).split():
+			if re.match(r"-?[\d.]+$", tok):
+				nums.append(float(tok))
+				continue
+			if tok == "RG":
+				rg = " ".join("%g" % v for v in nums[-3:])
+			elif tok == "m":
+				cur = nums[-2:]
+			elif tok == "l":
+				path.append((cur[0], cur[1], nums[-2], nums[-1], rg))
+				cur = nums[-2:]
+			elif tok == "S":
+				out += path
+			if tok in ("S", "f", "n"):
+				path = []
+			nums = []
+		return out
+	outs = [(int(m[1]), float(m[2]), float(m[3]), float(m[4]), float(m[5]),
+			" ".join("%g" % float(v) for v in m[6].split()[:3]), m[7], m[8]) for m in re.finditer(
+			r"fp pdf: marker out page (\d+): (\S+) (\S+) (\S+) (\S+) \[([^\]]*)\]( leader)?: ([^\n]*)", run)]
+	assert outs and any(not o[6] for o in outs), outs
+	for no, hx, hy, x, y, rg, ld, s in outs:
 		r = [r for r in rooms.values() if r["no"] == no][0]
 		q, d = rect_of[r["base"]], r["d"]
 		wx = r["cx"] + (x - (d[0] + d[2]) / 2) * r["sc"]
@@ -571,9 +597,10 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		assert not (q[0] < wx < q[2] and q[1] < wz < q[3] and part), (no, s, x, y)
 		assert d[0] <= x <= d[2] and d[1] <= y <= d[3], (no, s, x, y, d)
 		assert ((x - hx) ** 2 + (y - hy) ** 2) ** 0.5 >= 3.9, (no, s, x, y, hx, hy)
-		near = min(seg_dist(x, y, sg) for sg in segs(sts[no - 1]))
-		assert near < 0.05, (no, s, x, y, near)
-	print("  markers out along their runs: %s" % [o[5] for o in outs])
+		near = min([seg_dist(x, y, sg) for sg in segs_rg(sts[no - 1]) if sg[4] == rg] or [99])
+		assert near < 0.05, (no, s, x, y, rg, near)
+	print("  markers out along their runs: %s, %d with no line" % ([o[7] for o in outs],
+			len([o for o in outs if not o[6]])))
 	# [FP_PDF_ROOM_SPLIT] The boxes' labels: no two on a page over each
 	# other; some moved off a text or a symbol (the switches by their
 	# walls; "moved" only when it did, "unplaced" when it found no spot);
@@ -601,6 +628,13 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	for i, a in enumerate(bl):
 		for b in bl[i + 1:]:
 			assert a[0] != b[0] or not overlap(a[1], b[1]), (a, b)
+	# ([FP_PDF_RUN_LABEL_FRAME] and off the markers' arrowheads' boxes)
+	heads = [(int(m[1]), [float(m[k]) for k in range(2, 6)]) for m in re.finditer(
+			r"fp pdf: arrowhead page (\d+): (\S+) (\S+) (\S+) (\S+)\n", run)]
+	assert len(heads) == len(marks), (len(heads), len(marks))
+	for a in bl:
+		for no, h in heads:
+			assert a[0] != no or not overlap(a[1], h), (a, h)
 	def words(no):
 		x = subprocess.run(["pdftotext", "-bbox", "-f", str(no), "-l", str(no), path, "-"],
 				capture_output=True, text=True, check=True).stdout
