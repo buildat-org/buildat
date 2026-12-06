@@ -64,7 +64,7 @@ C
 			"0 7000 6000 7000" "0 4000 9000 4000" "6000 7000 9000 7000" "0 7000 0 13000" \
 			"9000 7000 9000 13000" "0 13000 9000 13000" "9000 7000 18000 7000" \
 			"18000 7000 18000 9500" "13000 9500 18000 9500" "13000 9500 13000 13000" \
-			"9000 13000 13000 13000"; do
+			"9000 13000 13000 13000" "14000 7500 17000 7500 2000"; do
 		echo "event fp_wall $w"; echo "sync 5000"
 	done
 	for r in "0 0 6000 4000" "6000 0 9000 4000" "0 4000 6000 7000" "0 7000 9000 13000" \
@@ -72,6 +72,9 @@ C
 		echo "event fp_room $r"; echo "sync 5000"
 	done
 	cat <<C
+event fp_objgroup fixture 11000 7800
+wait_log 5000 fp_objgroup: fixture done
+event fp_elec look before 0
 event fp_elec case
 wait_log 10000 fp elec: case
 sync 5000
@@ -125,6 +128,7 @@ click Button "Export PDF"
 wait_log 20000 fp pdf: Exported
 frames 3
 event fp_elec texts post
+event fp_elec look after
 screenshot $t/elec_after.png
 event fp_elec boxset KJ exist 1
 wait_log 5000 fp elec: boxset KJ exist 1 done
@@ -234,6 +238,7 @@ def cell_of(r, px, pz):
 	row = int((r["d"][3] - y) / ((r["d"][3] - r["d"][1]) / r["rows"]))
 	return "%s%d" % (chr(65 + col), row + 1), x, y
 hidden = paths.pop()
+floors = {}
 for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		"pdf-Ground_floor-electrical.pdf")):
 	elec = name.endswith("electrical.pdf")
@@ -322,6 +327,21 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	assert floor, polys(st)[:10]
 	for want_mm, got in ((240, floor[0][2] - floor[0][0]), (120, floor[0][3] - floor[0][1])):
 		assert abs(got * k - want_mm * 72 / 25.4) / (want_mm * 72 / 25.4) < 0.0005, (got, k, want_mm)
+	# [FP_PDF_OBJECTS_FAINT] Exported in the lit materials look (set before,
+	# the same after): the plan's floor its material's colour; Electrical's
+	# the technical look's grey (0x9a9a9a, paler by 0.45, the view's dim
+	# 0.75: as the walls' below), not the material's so dimmed
+	floors[elec] = [float(v) for v in floor[0][4].split()]
+	if elec:
+		looks = re.findall(r"fp elec look (\w+): (\d+)", log)
+		assert looks == [("before", "0"), ("after", "0")], looks
+		tech = 0.604 + 0.396 * 0.45
+		tech += (1 - tech) * 0.75
+		mat = [c + (1 - c) * 0.75 for c in floors[False]]
+		assert all(abs(c - tech) < 0.011 for c in floors[True]), (floors, tech)
+		assert any(abs(c - tech) > 0.011 for c in mat), (floors, mat, tech)
+		print("  floors: plan %s, Electrical %s (technical, not %s); look %s" % (floors[False],
+				floors[True], [round(c, 3) for c in mat], looks))
 	# Each room's page: the floors and the walls' cut faces filled (the
 	# walls' dark grey, under the layer as dimmed); in Electrical its runs
 	# stroked in their circuits' colours
@@ -331,6 +351,18 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	for r in rooms.values():
 		ps = polys(sts[r["no"] - 1])
 		assert len(ps) >= 3 and any(near(p[4]) for p in ps), (r["no"], wall, set(p[4] for p in ps))
+	# [FP_PDF_OBJECTS_FAINT] Room 5's objects (fp_objgroup's fixture: two
+	# boxes and a volume) outlined thinner and lighter than its hung wall's
+	# dashes (above the cut), on its parts' pages
+	if not elec:
+		st5 = "".join(sts[rooms["room 5 (%d/3)" % k]["no"] - 1] for k in range(1, 4))
+		ws = [(tuple(float(v) for v in m.groups()[:3]), float(m[4])) for m in
+				re.finditer(r"([\d.]+) ([\d.]+) ([\d.]+) RG ([\d.]+) w", st5)]
+		obj = [w for w in ws if w == ((0.7, 0.7, 0.72), 0.1)]
+		wall_s = [w for w in ws if w[1] == 0.18]
+		assert obj and wall_s and all(min(o[0]) > max(w[0]) and o[1] < w[1] for o in obj
+				for w in wall_s), ws
+		print("  objects' outlines %s, the walls' dashes %s" % (obj[0], sorted(set(wall_s))))
 	living = rooms["room 1 (1/2)"]
 	if elec:
 		assert "0.85 0.2 0.1 RG" in sts[living["no"] - 1], "circuit 1's runs"

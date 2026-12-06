@@ -1142,6 +1142,15 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		for _, l in ipairs(lines) do
 			log:info("fp elec where " .. arg .. ": " .. l)
 		end
+	elseif cmd == "look" then
+		-- [FP_PDF_OBJECTS_FAINT] "look <tag> [n]": the plan's look set to n
+		-- as the pause menu sets it (not stored), then logged
+		local tag, n = arg:match("^(%S+) ?(%d*)$")
+		if n ~= "" then
+			S.plan_look = tonumber(n)
+			E.set_view(S.view)
+		end
+		log:info("fp elec look " .. tostring(tag) .. ": " .. S.plan_look)
 	elseif cmd == "ids" then
 		-- [FP_AUTO_BOX_LABEL] Every box's own name (generated where it has
 		-- none) and id

@@ -47,6 +47,9 @@ local ROW = 5
 local LEAD_NEAR, LEAD_FAR = 25, 60
 -- (and the leaders' dark grey)
 local BLACK, GREY, LEAD = {0.1, 0.1, 0.12}, {0.45, 0.45, 0.48}, {0.3, 0.3, 0.32}
+-- [FP_PDF_OBJECTS_FAINT] The objects' outlines' light grey; their fills
+-- this much nearer white (after the Electrical view's dim)
+local OBJ_LINE, OBJ_FILL = {0.7, 0.7, 0.72}, 0.6
 local HA_L, HA_R, VA_T, VA_B = magic.HA_LEFT, magic.HA_RIGHT, magic.VA_TOP,
 		magic.VA_BOTTOM
 
@@ -558,7 +561,7 @@ end
 -- The architecture of the floor on a page: the room floors, the cut faces
 -- (lowest first) and the plan's lines (the room labels last:
 -- room_labels); dimmed under the layer as the plan view dims it
-local function architecture(c, pg)
+local function draw_architecture(c, pg)
 	local d = E.doc
 	local aw, ao = 0, 0
 	if job.elec_mode then
@@ -593,22 +596,49 @@ local function architecture(c, pg)
 	-- (objects hidden in the Electrical view not drawn, as there)
 	local hidden = job.elec_mode and E.settings().el_objects == 3
 	for _, cp in ipairs(caps) do
-		local col = whiter(rgb(cp.col), aw)
+		-- (an object's in the technical look as rebuild.lua's cap() has it
+		-- there: cap_rgb's grey, darker through the cut)
+		local f = cp.cut and 0.7 or 0.9
+		local col = whiter(cp.object and job.elec_mode and {0.604 * f, 0.604 * f, 0.604 * f} or
+				rgb(cp.col), aw)
 		if not (cp.object and hidden) then
-			poly(cp.pts, cp.object and whiter(col, ao) or col)
+			-- ([FP_PDF_OBJECTS_FAINT] an object's much nearer white: a pale
+			-- shape, the walls' cut faces as before)
+			poly(cp.pts, cp.object and whiter(whiter(col, ao), OBJ_FILL) or col)
 		end
 	end
-	-- (the dashes as a picture's, at the paper's pixel: overlay.lua)
+	-- (the dashes as a picture's, at the paper's pixel: overlay.lua; an
+	-- object's outline thin and light grey)
 	if M.plan_lines then
 		local x0, y0, x1, y1 = pg.d[1], pg.d[2], pg.d[3], pg.d[4]
-		M.plan_lines(function(ax, az, bx, bz, col)
+		M.plan_lines(function(ax, az, bx, bz, col, object)
 			local a1, a2 = px(pg, ax, az)
 			local b1, b2 = px(pg, bx, bz)
 			if not (a1 < x0 and b1 < x0 or a1 > x1 and b1 > x1 or a2 < y0 and
 					b2 < y0 or a2 > y1 and b2 > y1) then
-				c.line(a1, a2, b1, b2, rgb(col), 0.18)
+				if object then
+					c.line(a1, a2, b1, b2, OBJ_LINE, 0.1)
+				else
+					c.line(a1, a2, b1, b2, rgb(col), 0.18)
+				end
 			end
 		end)
+	end
+end
+
+-- [FP_PDF_OBJECTS_FAINT] Electrical's in the technical look whatever the
+-- view's (S.plan_look 2 while it is drawn: the floors' colours, cap_rgb,
+-- and the doors' and windows' lines read it), the plan's in the view's;
+-- the look back whatever happens
+local function architecture(c, pg)
+	local look = S.plan_look
+	if job.elec_mode then
+		S.plan_look = 2
+	end
+	local ok, err = pcall(draw_architecture, c, pg)
+	S.plan_look = look
+	if not ok then
+		error(err, 0)
 	end
 end
 
