@@ -365,8 +365,9 @@ function M.group_fields(win)
 	end
 end
 
--- For obj_groups_check.sh: "event fp_objgroup fixture", two 600 mm boxes
--- at (0, 0) and (1500, 0) and a volume of two 150 mm voxels at (0, 1500),
+-- For obj_groups_check.sh: "event fp_objgroup fixture [x z]", two 600 mm
+-- boxes at (0, 0) and (1500, 0) and a volume of two 150 mm voxels at (0,
+-- 1500), each moved by x, z (export_pdf_check.sh's),
 -- all three selected, the plan view on (0, 0) 8000 mm tall ("fp_objgroup:
 -- fixture done <box> <box> <volume>", their ids); "event
 -- fp_objgroup view3d", the 3D camera 6 m over the primary looking down;
@@ -379,19 +380,21 @@ magic.SubscribeToEvent("command_seq:fp_objgroup", function(_, ev)
 	local d = doc()
 	if cmd == "fixture" then
 		local ops, insts = {}, {}
+		local ox, oz = arg:match("^(%-?%d+) (%-?%d+)$")
+		ox, oz = tonumber(ox) or 0, tonumber(oz) or 0
 		for _, p in ipairs({{0, 0}, {1500, 0}}) do
 			local def, inst = d.placeholder(), d.placeholder()
 			ops[#ops + 1] = {op = "create", ent = {id = def, type = "definition",
 					ints = {kind = E.KIND.box, w = 600, h = 750, d = 600}}}
 			ops[#ops + 1] = {op = "create", ent = {id = inst, type = "instance",
-					ints = {def = def, x = p[1], z = p[2]}}}
+					ints = {def = def, x = p[1] + ox, z = p[2] + oz}}}
 			insts[#insts + 1] = inst
 		end
 		local vdef, vol = d.placeholder(), d.placeholder()
 		ops[#ops + 1] = {op = "create", ent = {id = vdef, type = "definition",
 				ints = {kind = E.KIND.voxel, voxel_size = 150}}}
 		ops[#ops + 1] = {op = "create", ent = {id = vol, type = "instance",
-				ints = {def = vdef, x = 0, z = 1500}}}
+				ints = {def = vdef, x = ox, z = 1500 + oz}}}
 		insts[#insts + 1] = vol
 		E.send(ops, function(err)
 			if err ~= "" then

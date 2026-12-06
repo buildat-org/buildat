@@ -2519,8 +2519,9 @@ end
 -- plan's x, aligned to its point as ha, va say; under parent, else the
 -- labels' node
 -- ([FP_PDF_EXPORT] E.elec_collect's: the texts and lines kept, by the box,
--- run, "legend" or "warn" they were drawn for, owner)
-local text_sink, seg_owners, owner
+-- run, "legend" or "warn" they were drawn for, owner; least_w, a line's
+-- width in the PDF at its narrowest, the plan's mm)
+local text_sink, seg_owners, owner, least_w
 local function text3d(x, y, z, text, mm, col, yaw, ha, va, parent)
 	if text_sink and not parent then
 		return text_sink(x, z, text, mm, col, yaw, ha, va)
@@ -2564,15 +2565,17 @@ end
 -- the point its text is aligned to
 -- simplified: the size estimated, not read from the Text3D: half an em a
 -- character (the sans font's are about 0.45) and 1.5 em a line, as
--- measured on a shot
+-- measured on a shot ([FP_PDF_ROOM_SPLIT] a PDF's line as wide as the
+-- PDF squeezes it at most, least_w)
 local HX = {[magic.HA_LEFT] = 1, [magic.HA_CENTER] = 0, [magic.HA_RIGHT] = -1}
 local VZ = {[magic.VA_BOTTOM] = 1, [magic.VA_CENTER] = 0, [magic.VA_TOP] = -1}
 local function block(x, z, ux, uz, text, mm, ha, va)
-	local n, l = 0, 0
+	local n, l, w = 0, 0, 0
 	for line in (text .. "\n"):gmatch("([^\n]*)\n") do
 		n, l = math.max(n, #line:gsub("[\128-\191]", "")), l + 1
+		w = least_w and math.max(w, least_w(line)) or 0
 	end
-	local hw, hh = n * 0.25 * mm, (l * 1.5 - 0.3) * mm / 2
+	local hw, hh = math.max(n * 0.25 * mm, w / 2), (l * 1.5 - 0.3) * mm / 2
 	local a, b = HX[ha] * hw, VZ[va] * hh
 	return {cx = x + ux * a - uz * b, cz = z + uz * a + ux * b, ux = ux, uz = uz,
 		hw = hw, hh = hh}
@@ -2849,13 +2852,15 @@ local function build_lines(y)
 		owner = b.id
 		local lines = {}
 		-- (a board's and an equipment box's given name always, as before;
-		-- an unnamed box's what the panels call it, "switch box 42", so
-		-- that it is found from the runs' and controls' lists: the user)
-		-- [FP_BOX_LABEL] Its label first on the line, "5-K1 Living room";
-		-- after a label no generated name
+		-- with Box label off an unnamed box's what the panels call it,
+		-- "switch box 42", so that it is found from the runs' and controls'
+		-- lists: the user) [FP_BOX_LABEL] Its label first on the line, "5-K1
+		-- Living room"; after a label no generated name: [FP_AUTO_BOX_LABEL]
+		-- an unlabelled box's auto label "*257" with its given name, an
+		-- unnamed one's "*257" alone (the user)
 		local named = on(32) or b.e.strs.name ~= "" and (i.role == R.board or
 				i.role == R.equipment)
-		local lab = shown[b.id] and on(256) and el.box_label(d.ents, b.id) or ""
+		local lab = shown[b.id] and on(256) and el.box_label(d.ents, b.id, true) or ""
 		if lab ~= "" then
 			lines[#lines + 1] = named and b.e.strs.name ~= "" and lab .. " " ..
 					b.e.strs.name or lab
@@ -2880,11 +2885,14 @@ local function build_lines(y)
 		if shown[b.id] and i.unchecked == 1 then
 			lines[#lines + 1] = "unchecked"
 		end
-		-- ([FP_PDF_EXPORT] a PDF's page: its label alone, else its name;
-		-- the rest in the PDF's box table)
+		-- ([FP_PDF_EXPORT] a PDF's page: its label alone, else
+		-- [FP_AUTO_BOX_LABEL] its auto label and its own name, "*257 Hall",
+		-- the PDF shortening it to "*257" where that does not fit; the rest
+		-- in the PDF's box table)
 		if seg_owners then
 			local l = el.box_label(d.ents, b.id)
-			lines = {l ~= "" and l or el.box_name(d.ents, b.id, true)}
+			lines = {l ~= "" and l or el.box_label(d.ents, b.id, true) ..
+					(b.e.strs.name ~= "" and " " .. b.e.strs.name or "")}
 		end
 		-- First beside the symbol along the wall, up or right on the screen,
 		-- off the runs that leave the box into the room; then the other
@@ -3061,13 +3069,22 @@ local function build_lines(y)
 			local _, _, _, _, long = middle(pts)
 			-- A label as wide as the curve between its boxes' symbols at
 			-- most (a character half its em), the text smaller to fit
-			-- simplified: shrunk, to half the text at least
+			-- simplified: shrunk, to half the text at least ([FP_PDF_ROOM_SPLIT]
+			-- a PDF's to el_text_min, 2 mm on paper; short: not fitting so,
+			-- nor at the width the PDF squeezes it to at most, least_w)
+			local least, short = st.el_text_min or 0.5 * tm, false
 			local function fit(lines)
-				local n = 0
+				local n, w = 0, 0
 				for _, l in ipairs(lines) do
 					n = math.max(n, #l)
+					w = least_w and math.max(w, least_w(l)) or 0
 				end
-				return math.max(0.5 * tm, math.min(tm, (long - 3 * s) / (0.5 * n)))
+				if n == 0 then
+					return tm
+				end
+				local f = (long - 3 * s) / (0.5 * n)
+				short = short or f < least or w > long - 3 * s
+				return math.max(least, math.min(tm, f))
 			end
 			local num, over = {}, {}
 			if on(2) then
@@ -3157,6 +3174,7 @@ local function build_lines(y)
 			else
 				local over_t, fo = #over > 0 and table.concat(over, "\n"), fit(over)
 				local fc = cond and fit({cond})
+				short = short and st.el_text_min and (over_t or cond)
 				-- A block g off the curve at p (on the text's up side if g > 0)
 				local function at(px, pz, lx, lz, text, size, g)
 					local va = g > 0 and magic.VA_BOTTOM or magic.VA_TOP
@@ -3197,20 +3215,53 @@ local function build_lines(y)
 						end
 					end
 				end
-				-- (meeting something, then on the run's side of the walls:
-				-- in its room)
-				local cd = avoid and (place(free) or place(off_walls)) or
-						arrange(0.5, 0.8 * s + 0.15 * tm, 1, -1)
-				mx, mz, ux, uz = cd[1], cd[2], cd[3], cd[4]
-				local lx, lz = label_u(ux, uz)
-				-- Up on the text: the run's left as it reads
-				local vx, vz = -lz, lx
-				local yaw = math.deg(math.atan2(-lz, lx))
-				for _, k in ipairs({{cd.o, over_t, fo}, {cd.u, cond, fc}}) do
-					if k[1] then
-						blocks[#blocks + 1], bl[#bl + 1] = k[1].r, k[1].r
-						text3d(mx + vx * k[1].g, y, mz + vz * k[1].g, k[2], k[3], col, yaw,
-								magic.HA_CENTER, k[1].va)
+				if short then
+					-- A PDF's label too long for its run at the least text: level,
+					-- in one block at the text's size beside the run, the first
+					-- free of its middle's sides and then further along; else the
+					-- first off the walls; else beside the middle
+					local text = over_t and cond and over_t .. "\n" .. cond or over_t or cond
+					local c, wall, first
+					for _, f in ipairs(avoid and {0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8} or {0.5}) do
+						local px, pz, dx, dz = middle(pts, f)
+						for _, k in ipairs({1, -1}) do
+							local vx, vz = -dz * k, dx * k
+							local g = 0.8 * s + 0.15 * tm
+							local ha, va = align(vx, vz)
+							local x, z = px + vx * g, pz + vz * g
+							local r = block(x, z, 1, 0, text, tm, ha, va)
+							local k2 = {x, z, ha, va, r, px, pz, dx, dz}
+							first = first or k2
+							if avoid and free(r, nil, id) then
+								c = k2
+								break
+							end
+							wall = wall or avoid and off_walls(r) and k2
+						end
+						if c then
+							break
+						end
+					end
+					c = c or wall or first
+					mx, mz, ux, uz = c[6], c[7], c[8], c[9]
+					blocks[#blocks + 1], bl[1] = c[5], c[5]
+					text3d(c[1], y, c[2], text, tm, col, 0, c[3], c[4])
+				else
+					-- (meeting something, then on the run's side of the walls:
+					-- in its room)
+					local cd = avoid and (place(free) or place(off_walls)) or
+							arrange(0.5, 0.8 * s + 0.15 * tm, 1, -1)
+					mx, mz, ux, uz = cd[1], cd[2], cd[3], cd[4]
+					local lx, lz = label_u(ux, uz)
+					-- Up on the text: the run's left as it reads
+					local vx, vz = -lz, lx
+					local yaw = math.deg(math.atan2(-lz, lx))
+					for _, k in ipairs({{cd.o, over_t, fo}, {cd.u, cond, fc}}) do
+						if k[1] then
+							blocks[#blocks + 1], bl[#bl + 1] = k[1].r, k[1].r
+							text3d(mx + vx * k[1].g, y, mz + vz * k[1].g, k[2], k[3], col, yaw,
+									magic.HA_CENTER, k[1].va)
+						end
 					end
 				end
 			end
@@ -3883,7 +3934,7 @@ function E.elec_collect(over, mm_px)
 	text_sink = function(x, z, text, mm, col, yaw, ha, va)
 		texts[#texts + 1] = {x, z, text, mm, col, yaw or 0, ha, va, owner}
 	end
-	seg_owners = {}
+	seg_owners, least_w = {}, over.el_least_w
 	local boxes, drawn
 	-- (the screen's state back whatever happens)
 	local ok2, why = pcall(function()
@@ -3912,7 +3963,7 @@ function E.elec_collect(over, mm_px)
 			end
 		end
 	end)
-	text_sink, seg_owners, owner = nil, nil, nil
+	text_sink, seg_owners, owner, least_w = nil, nil, nil, nil
 	E.settings_over, E.capture_size, S.span = was[1], was[2], was[3]
 	here_key, lines_key = nil, nil
 	if not ok2 then

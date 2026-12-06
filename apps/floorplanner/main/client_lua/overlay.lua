@@ -259,9 +259,14 @@ local function draw_overlay()
 		local ol = S.electrical and magic.Color(0.55, 0.55, 0.58) or dark
 		local no_lines = S.electrical and st.el_outline == 0
 		local no_objects = S.electrical and st.el_objects == 3
+		-- (ln's sixth argument true on an object's lines, "symbol" on a door's
+		-- or window's: [FP_PDF_OBJECTS_FAINT] the PDF's fainter, and grey)
 		local function plan_lines(ln)
 			if no_lines then
 				return
+			end
+			local function oln(ax, az, bx, bz, c)
+				ln(ax, az, bx, bz, c, true)
 			end
 			for id, o in pairs(E.outlines) do
 				if wall_span(E.doc.ents[id].ints) >= cut then
@@ -270,7 +275,9 @@ local function draw_overlay()
 			end
 			for id, it in pairs(E.inst_data) do
 				if it.hosted then
-					plan_symbol(id, it, ln)
+					plan_symbol(id, it, function(ax, az, bx, bz, c)
+						ln(ax, az, bx, bz, c, "symbol")
+					end)
 				elseif no_objects then
 					-- (hidden)
 				else
@@ -280,14 +287,14 @@ local function draw_overlay()
 						if it.lines then
 							-- (open, every other segment above the cut)
 							for i = 1, #f - 1, it.y0 >= cut and 2 or 1 do
-								ln(f[i][1], f[i][2], f[i + 1][1], f[i + 1][2], ol)
+								oln(f[i][1], f[i][2], f[i + 1][1], f[i + 1][2], ol)
 							end
 						elseif it.y0 >= cut then
-							dashed(f, ol, ln)
+							dashed(f, ol, oln)
 						else
 							for i = 1, #f do
 								local p, q = f[i], f[i % #f + 1]
-								ln(p[1], p[2], q[1], q[2], ol)
+								oln(p[1], p[2], q[1], q[2], ol)
 							end
 						end
 					end

@@ -1734,8 +1734,10 @@ local function build_layout(seen_voxels, wells)
 			flat_polygon(cg, pts, math.min(y1, cut) - 3, M.UP3, y1 >= cut and
 					cut_col or low_col)
 			commit(cg, flat_material)
+			-- (cut: through the cut, [FP_PDF_OBJECTS_FAINT] an Electrical
+			-- PDF's object its technical colour by it)
 			table.insert(E.plan_caps, {pts = pts, h = math.min(y1, cut) - 3,
-					col = y1 >= cut and cut_col or low_col, object = id ~= nil})
+					col = y1 >= cut and cut_col or low_col, object = id ~= nil, cut = y1 >= cut})
 		end
 	end
 

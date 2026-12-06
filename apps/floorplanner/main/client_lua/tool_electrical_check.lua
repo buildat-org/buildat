@@ -958,6 +958,26 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 	local cmd, arg = ev:GetString("Param"):match("^(%S+) ?(.*)$")
 	if cmd == "case" then
 		build_case(CASE_BOXES, CASE_CONTROLS, CASE_CIRCUITS, CASE_RUNS)
+	elseif cmd == "pdfcase" then
+		-- [FP_PDF_ROOM_SPLIT] (export_pdf_check, on the case and a 9 x 6 m
+		-- hall north of it) the hall's boxes on circuit 1, its lamps'
+		-- switch 250 mm from its junction box, outlets crowded on the north
+		-- wall; 46 spare circuits (a legend over a page)
+		local cs = {}
+		for n = 5, 50 do
+			cs[#cs + 1] = {n, "Spare " .. n, {}}
+		end
+		build_case({
+			{"HJ", R.junction, 1000, 7300},
+			{"SW H", R.switch, 1000, 7000, 1000, 8000, 1050},
+			{"Hall A", R.ceiling, 2000, 11500},
+			{"Hall B", R.ceiling, 7000, 11500},
+			{"Hall outlet 1", R.outlet, 6000, 13000, 6000, 12000, 300},
+			{"Hall outlet 2", R.outlet, 6250, 13000, 6250, 12000, 300},
+			{"Hall outlet 3", R.outlet, 6500, 13000, 6500, 12000, 300},
+			{"Hall outlet 4", R.outlet, 6750, 13000, 6750, 12000, 300},
+		}, {{"SW H", 1, {"Hall A", "Hall B"}}}, cs, {{1, "J1", "HJ", 2}, {1, "HJ", "SW H", 2}, {1, "HJ", "Hall A", 2},
+			{1, "Hall A", "Hall B", 2}, {1, "Hall B", "Hall outlet 1", 2}}, {}, "pdfcase")
 	elseif cmd == "warncase" then
 		build_case(WARN_BOXES, WARN_CONTROLS, WARN_CIRCUITS, WARN_RUNS, WARN_SETS)
 	elseif cmd == "closecase" then
@@ -1121,6 +1141,22 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		table.sort(lines)
 		for _, l in ipairs(lines) do
 			log:info("fp elec where " .. arg .. ": " .. l)
+		end
+	elseif cmd == "look" then
+		-- [FP_PDF_OBJECTS_FAINT] "look <tag> [n]": the plan's look set to n
+		-- as the pause menu sets it (not stored), then logged
+		local tag, n = arg:match("^(%S+) ?(%d*)$")
+		if n ~= "" then
+			S.plan_look = tonumber(n)
+			E.set_view(S.view)
+		end
+		log:info("fp elec look " .. tostring(tag) .. ": " .. S.plan_look)
+	elseif cmd == "ids" then
+		-- [FP_AUTO_BOX_LABEL] Every box's own name (generated where it has
+		-- none) and id
+		local d = doc()
+		for _, b in ipairs(d.of_type("ebox")) do
+			log:info("fp elec ids: " .. el.box_name(d.ents, b.id, true) .. " = " .. b.id)
 		end
 	elseif cmd == "sel" then
 		-- What is selected: its name and height
