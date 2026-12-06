@@ -981,7 +981,7 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		}
 		for i = 1, 5 do
 			for j = 1, 5 do
-				boxes[#boxes + 1] = {"G" .. i .. j, i * j == 20 and R.equipment or R.ceiling,
+				boxes[#boxes + 1] = {"G" .. i .. j, i == 5 and j == 4 and R.equipment or R.ceiling,
 					2900 + 100 * i, 8900 + 100 * j, nil, nil, nil, {exist = i * j == 25 and 1 or 0}}
 			end
 		end
