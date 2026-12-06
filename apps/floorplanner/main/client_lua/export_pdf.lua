@@ -402,6 +402,9 @@ local function elec_at(n)
 		over.el_least_w = function(s)
 			return P.width(P.winansi(s)) * MIN_MM * n
 		end
+		-- ([FP_PDF_RUN_LABEL_FRAME] once the pages are known, each run's
+		-- labels inside its pages' drawings: plan_pages)
+		over.el_frames = job.drawings and job.drawings[n]
 		local L = E.elec_collect(over, PX_MM * n)
 		-- (each owner's first line's colour: a run's marker's)
 		L.colors = {}
@@ -888,9 +891,19 @@ local function box_label(c, pg, t, syms, sx, sy, texts)
 			line and " leader" or "", text))
 end
 
+-- A marker's arrowhead, its tip at tx, ty pointing ux, uy: its triangle
+-- and the triangle's box
+local function arrowhead(tx, ty, ux, uy)
+	local tri = {{tx, ty}, {tx - ux * 2.2 - uy * 0.9, ty - uy * 2.2 + ux * 0.9},
+		{tx - ux * 2.2 + uy * 0.9, ty - uy * 2.2 - ux * 0.9}}
+	return tri, {math.min(tri[1][1], tri[2][1], tri[3][1]), math.min(tri[1][2], tri[2][2],
+		tri[3][2]), math.max(tri[1][1], tri[2][1], tri[3][1]), math.max(tri[1][2],
+		tri[2][2], tri[3][2]), arrow = true}
+end
+
 -- **The layer on a page**: the lines and texts of the boxes and runs it
--- has (pg.boxes, pg.runs), the boxes' labels last (box_label), then the
--- markers of the runs leaving it
+-- has (pg.boxes, pg.runs), the markers of the runs leaving it (their
+-- arrowheads' boxes), the boxes' labels last (box_label)
 local function electrical(c, pg)
 	local L = elec_at(pg.n)
 	local x0, y0, x1, y1 = pg.d[1], pg.d[2], pg.d[3], pg.d[4]
@@ -913,20 +926,10 @@ local function electrical(c, pg)
 		if pg.runs[t[9]] then
 			local x, y = px(pg, t[1], t[2])
 			c.text(x, y, t[3], t[4] / pg.n, rgb(t[5]), -t[6], t[7], t[8])
-		end
-	end
-	local at = {}
-	for _, q in ipairs(L.boxes) do
-		at[q.id] = q
-	end
-	for _, t in ipairs(L.texts) do
-		if pg.boxes[t[9]] then
-			local q = at[t[9]]
-			local sx, sy = px(pg, q.x, q.z)
-			-- ([FP_PDF_SIGNALS] a wall box's height after its name: "h1480")
-			local i, short = E.doc.ents[t[9]].ints, box_text(t[9])
-			local h = i.wall ~= 0 and " h" .. i.height or ""
-			box_label(c, pg, t, syms, sx, sy, {t[3] .. h, short .. h, short})
+			-- (its rectangle: middle, x axis, half width and height)
+			local r = rect_of(c.boxes[#c.boxes])
+			log:info(string.format("fp pdf: run label page %d: %.2f %.2f %.4f %.4f %.2f %.2f: %s",
+					pg.no, r[1], r[2], r[3], r[4], r[5], r[6], t[3]:gsub("\n", "|")))
 		end
 	end
 	-- The markers, drawn after the drawing's clip (draw_markers); a box's
@@ -999,6 +1002,26 @@ local function electrical(c, pg)
 			end
 		end
 	end
+	-- [FP_PDF_RUN_LABEL_FRAME] The markers' arrowheads' boxes before the
+	-- boxes' labels and the markers' texts: those off them all
+	for _, m in ipairs(marks) do
+		local _, ab = arrowhead(m[1], m[2], m[3], m[4])
+		c.add_box(ab)
+	end
+	local at = {}
+	for _, q in ipairs(L.boxes) do
+		at[q.id] = q
+	end
+	for _, t in ipairs(L.texts) do
+		if pg.boxes[t[9]] then
+			local q = at[t[9]]
+			local sx, sy = px(pg, q.x, q.z)
+			-- ([FP_PDF_SIGNALS] a wall box's height after its name: "h1480")
+			local i, short = E.doc.ents[t[9]].ints, box_text(t[9])
+			local h = i.wall ~= 0 and " h" .. i.height or ""
+			box_label(c, pg, t, syms, sx, sy, {t[3] .. h, short .. h, short})
+		end
+	end
 	return marks
 end
 
@@ -1012,8 +1035,9 @@ end
 -- tip with a thin dark grey line from it to the text's nearest edge,
 -- LEAD_NEAR at most, one crossing no text; none free, so out to LEAD_FAR
 -- (more columns either side too: a crowd's); none free, the first spot
--- off the texts alone within LEAD_FAR (the line as before); else there
--- ([FP_PDF_ROOM_LABELS])
+-- off the texts alone within LEAD_FAR (the line as before);
+-- ([FP_PDF_RUN_LABEL_FRAME]) none, so with the line across texts; else
+-- there ([FP_PDF_ROOM_LABELS])
 local function draw_markers(c, pg, marks)
 	local d = pg.d
 	local function clamp(v, a, b)
@@ -1021,8 +1045,7 @@ local function draw_markers(c, pg, marks)
 	end
 	for _, m in ipairs(marks) do
 		local tx, ty, ux, uz, text, col = m[1], m[2], m[3], m[4], m[5], m[6]
-		local tri = {{tx, ty}, {tx - ux * 2.2 - uz * 0.9, ty - uz * 2.2 + ux * 0.9},
-			{tx - ux * 2.2 + uz * 0.9, ty - uz * 2.2 - ux * 0.9}}
+		local tri = arrowhead(tx, ty, ux, uz)
 		c.poly(tri, col)
 		local h, th = P.CAP * TEXT_MM, (P.CAP + P.DESC) * TEXT_MM
 		-- A text's width, its left and bottom edges past the tip, by the way
@@ -1045,17 +1068,18 @@ local function draw_markers(c, pg, marks)
 		end
 		local step, sgn = th + 0.6, uz < -0.38 and -1 or 1
 		local b = {0, 0, 0, 0}
-		local bx, by, rows, lead, over, farl
+		local bx, by, rows, lead, over, farl, across
 		-- (near; then, none free, out to LEAD_FAR; then off the texts alone;
-		-- [FP_AUTO_BOX_LABEL] a named unlabelled box's text with its name,
-		-- m[7], near first)
-		local passes = {{text, LEAD_NEAR, true}, {text, LEAD_FAR, true}, {text, LEAD_FAR, false}}
+		-- then so with the line across texts; [FP_AUTO_BOX_LABEL] a named
+		-- unlabelled box's text with its name, m[7], near first)
+		local passes = {{text, LEAD_NEAR, true}, {text, LEAD_FAR, true}, {text, LEAD_FAR, false},
+			{text, LEAD_FAR, false, true}}
 		if m[7] then
 			table.insert(passes, 1, {m[7], LEAD_NEAR, true})
 		end
 		local w, x, y
 		for _, pass in ipairs(passes) do
-			local s, reach, lines = pass[1], pass[2], pass[3]
+			local s, reach, lines, cross = pass[1], pass[2], pass[3], pass[4]
 			local xs
 			w, x, y, xs = start(s)
 			local cols = {}
@@ -1082,9 +1106,10 @@ local function draw_markers(c, pg, marks)
 					local again = row[xx]
 					row[xx] = true
 					if not again and ql <= reach and c.free(b, lines) and
-							(not far or c.seg_free(q)) then
+							(not far or cross or c.seg_free(q)) then
 						bx, by, rows, lead, over = xx, yy, math.floor((k + 1) / 2), far and q,
 								not lines
+						across = cross
 						farl = reach > LEAD_NEAR and ql
 						text = s
 						break
@@ -1112,6 +1137,9 @@ local function draw_markers(c, pg, marks)
 		if farl then
 			log:info(string.format("fp pdf: marker far page %d: %.1f mm: %s", pg.no, farl, text))
 		end
+		if across then
+			log:info(string.format("fp pdf: marker line across texts page %d: %s", pg.no, text))
+		end
 		if over or unplaced then
 			log:info(string.format("fp pdf: marker %s page %d: %s", over and "over lines" or
 					"unplaced", pg.no, text))
@@ -1120,10 +1148,6 @@ local function draw_markers(c, pg, marks)
 		local tb = c.boxes[#c.boxes]
 		log:info(string.format("fp pdf: marker box page %d: %.2f %.2f %.2f %.2f %s",
 				pg.no, tb[1], tb[2], tb[3], tb[4], text))
-		-- (the arrowhead's box: the next markers and the room labels off it)
-		c.add_box({math.min(tri[1][1], tri[2][1], tri[3][1]),
-			math.min(tri[1][2], tri[2][2], tri[3][2]), math.max(tri[1][1], tri[2][1],
-			tri[3][1]), math.max(tri[1][2], tri[2][2], tri[3][2]), arrow = true})
 	end
 end
 
@@ -1566,6 +1590,20 @@ local function plan_pages()
 				if pg.boxes[e.ints.a] or pg.boxes[e.ints.b] then
 					pg.runs[id] = true
 				end
+			end
+		end
+	end
+	-- [FP_PDF_RUN_LABEL_FRAME] Each run's pages' drawings at a scale, plan
+	-- mm, and the layer collected again with them (the runs' labels inside)
+	if job.elec_mode then
+		job.drawings = {}
+		for _, pg in ipairs(room_pages) do
+			local f = job.drawings[pg.n] or {}
+			job.drawings[pg.n], job.elec[pg.n] = f, nil
+			local hw, hh = (pg.d[3] - pg.d[1]) / 2 * pg.n, (pg.d[4] - pg.d[2]) / 2 * pg.n
+			for id in pairs(pg.runs) do
+				f[id] = f[id] or {}
+				table.insert(f[id], {pg.cx - hw, pg.cz - hh, pg.cx + hw, pg.cz + hh})
 			end
 		end
 	end
