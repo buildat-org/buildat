@@ -1042,7 +1042,7 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		-- conduit, N and L1 there, HJ-Hall A's conduit alone, Hall A-Hall
 		-- B's cable's PE (a cable: bought whole), Hall B-Hall outlet 1 all
 		-- of it)
-		-- ([FP_CONDUIT_AUTO_SIZE] J1-HJ's conduit 25 mm, its own)
+		-- ([FP_CONDUIT_AUTO_SIZE] J1-HJ's existing conduit 25 mm, its own)
 		build_case(boxes, {{"SW H", 1, {"Hall A", "Hall B"}}}, cs, {{1, "J1", "HJ", 2,
 			{conduit = 1, exist_conduit = 1, conduit_d = 25}, "N,L1"}, {1, "HJ", "SW H", 2},
 			{1, "HJ", "Hall A", 2, {exist_conduit = 1}}, {1, "Hall A", "Hall B", 2, nil, "PE"},

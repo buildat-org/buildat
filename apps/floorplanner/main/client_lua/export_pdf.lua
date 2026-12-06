@@ -1415,9 +1415,9 @@ local function columns(list)
 end
 local BOX_COLS, BOX_HEADS = columns({{"Label", 30}, {"Name", 45}, {"Height", 17},
 	{"Mount", 12}, {"Inserts", 48}, {"Cell", 15}, {"Existing", 13}})
-local RUN_COLS, RUN_HEADS = columns({{"From", 26}, {"From cell", 14}, {"To", 26},
-	{"To cell", 14}, {"Cable or wires", 34}, {"Conductors", 28}, {"Length", 12},
-	{"Conduit", 12}, {"Existing", 14}})
+local RUN_COLS, RUN_HEADS = columns({{"From", 26}, {"From cell", 13}, {"To", 26},
+	{"To cell", 13}, {"Cable or wires", 32}, {"Conductors", 28}, {"Length", 11},
+	{"Conduit", 11}, {"Existing", 20}})
 local SUB_COLS = {{MARGIN + 5, 180}}
 -- The runs the run table lists: those drawn on this floor with a box on
 -- it (a riser's passing a floor between none)
@@ -1525,11 +1525,16 @@ local function table_rows()
 		local at = job.box_at[id]
 		return at and "p." .. at.page .. " " .. at.cell or "-"
 	end
-	-- ([FP_CONDUIT_AUTO_SIZE] its conduit's size, " set" its own; none
-	-- empty)
-	-- ([FP_PDF_TABLE_EXISTING] what of a run is there already: all of it
-	-- "existing", none "new", else its parts, "conduit, N L1" as its label's
-	-- tokens; a cable's conductors none, as derive buys it whole)
+	-- ([FP_CONDUIT_AUTO_SIZE] its conduit: the size, " set" its own; one
+	-- there already "ex", its size unknown unless its own; none empty)
+	local function conduit_text(o, own)
+		return not o.conduit and "" or o.conduit_exist and
+				(own > 0 and own .. " ex" or "ex") or o.conduit_d .. (own > 0 and " set" or "")
+	end
+	-- ([FP_PDF_TABLE_EXISTING] what of a run's conductors is there
+	-- already: all of the run (its conduit too) "existing", none "new",
+	-- else its label's tokens, "N L1"; a cable's none, as derive buys it
+	-- whole)
 	local function exist_text(o)
 		if o.exist then
 			return "existing"
@@ -1538,9 +1543,7 @@ local function table_rows()
 		for _, it in ipairs(o.kind == 1 and o.items or {}) do
 			t[#t + 1] = it.exist and it.key or nil
 		end
-		local s = table.concat(t, " ")
-		return o.conduit_exist and (s ~= "" and "conduit, " .. s or "conduit") or
-				s ~= "" and s or "new"
+		return #t > 0 and table.concat(t, " ") or "new"
 	end
 	last = nil
 	for _, r in ipairs(runs) do
@@ -1551,8 +1554,8 @@ local function table_rows()
 		local a, b = r.e.ints.a, r.e.ints.b
 		row(RUN_COLS, {box_text(a, true), at_text(a), box_text(b, true), at_text(b),
 			r.r.cable or "", el.items_short(r.r.items, der),
-			string.format("%.1f m", r.r.len / 1000), r.r.conduit and r.r.conduit_d ..
-			(r.e.ints.conduit_d > 0 and " set" or "") or "", exist_text(r.r)})
+			string.format("%.1f m", r.r.len / 1000), conduit_text(r.r, r.e.ints.conduit_d),
+			exist_text(r.r)})
 	end
 	return rows
 end

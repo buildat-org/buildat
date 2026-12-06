@@ -80,13 +80,14 @@
 # [FP_PDF_TABLE_EXISTING] The box table's Inserts an outlet's kind and
 # count ("Schuko x2"); its Existing "existing" for G55 (marked), "new"
 # for the rest; the run table's "existing" for a run all there, its
-# parts for one partly ("conduit, N L1"; "conduit" alone; a cable's
-# conductors never, as it is bought whole), "new" for the rest;
+# conductors there for one partly ("N L1"; a cable's never, as it is
+# bought whole), "new" for the rest (one whose conduit alone is there);
 # equipment's Inserts "connection"; the run table's Conductors as the
 # drawing's labels write them ("N L1 +PE", "S(C)"); the box table's
 # Mount "surface" for the board, "flush" for the rest.
 # [FP_CONDUIT_AUTO_SIZE] The run table's Conduit: a size, "25 set" for a
-# run's own, empty for none.
+# run's own, "ex" for one there already ("25 ex" its own size), empty for
+# none. The tables read by their words' places, not pdftotext's spacing.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -310,6 +311,35 @@ def overlap(a, b):
 def text(path, n):
 	return subprocess.run(["pdftotext", "-layout", "-f", str(n), "-l", str(n), path, "-"],
 			capture_output=True, text=True, check=True).stdout
+# [FP_CONDUIT_AUTO_SIZE] The tables' pages as text by their words'
+# places, not pdftotext's spacing (a squeezed cell runs into the next
+# there): a row a line, its cells 3 spaces apart; a word a cell's first
+# past a gap over 0.45 of its height (a space about 0.28; export_pdf.lua's
+# cells 1.5 mm apart at least, 0.6 of its 2.5 mm text)
+def table_text(path, nos):
+	out = [""]
+	for no in nos:
+		bb = subprocess.run(["pdftotext", "-bbox", "-f", str(no), "-l", str(no), path, "-"],
+				capture_output=True, text=True, check=True).stdout
+		lines = []
+		for m in re.finditer(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">(.*?)</word>', bb):
+			x0, y0, x1, y = (float(m[k]) for k in range(1, 5))
+			l = next((l for l in lines if abs(l[0] - y) < 2), None)
+			if not l:
+				l = [y, []]
+				lines.append(l)
+			l[1].append((x0, x1, y - y0, html.unescape(m[5])))
+		for _, ws in sorted(lines):
+			ws.sort()
+			cells, end = [], None
+			for x0, x1, h, w in ws:
+				if end is None or x0 - end > 0.45 * h:
+					cells.append(w)
+				else:
+					cells[-1] += " " + w
+				end = x1
+			out.append("   ".join(cells))
+	return "\n".join(out) + "\n"
 # Every text op: its Tf size, its Tm's a b c d, x, y, its Tz, its string
 def text_ops(st):
 	return [(float(m[1]), [float(m[k]) for k in range(2, 6)], float(m[6]), float(m[7]),
@@ -726,7 +756,7 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		n = sts[r["no"] - 1].count("(2-J1) Tj")
 		assert n == (1 if r is kitchen else 0), (r["no"], n)
 	# The tables' pages: KJ's row, the board-KJ run's row
-	tab = "".join(text(path, int(no)) for no in re.findall(r"fp pdf: page (\d+) / \d+ table", run))
+	tab = table_text(path, re.findall(r"fp pdf: page (\d+) / \d+ table", run))
 	groups = table_groups(tab)
 	place = box_places(groups)
 	box = re.search(r"\n\s*2-J1\s+KJ\s+ceiling\s+flush\s+(\w+)\s+new\n", tab)
@@ -945,8 +975,8 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	# [FP_PDF_TABLE_EXISTING] An outlet's kind and count in its Inserts,
 	# equipment's (G54) "connection"; Mount; Existing: G55 "existing", every other
 	# box "new"; the run Hall B - Hall outlet 1 "existing", J1-HJ (ML) its
-	# marked parts "conduit, N L1", HJ-Hall A its conduit alone, every
-	# other run "new" (Hall A-Hall B's cable too, its PE marked: bought
+	# marked conductors "N L1", every other run "new" (HJ-Hall A, its
+	# conduit alone there; Hall A-Hall B's cable, its PE marked: bought
 	# whole)
 	brow = {f[1]: f for _, rows in merged["Boxes"] for f in rows}
 	assert brow["Desk 1"][4] == "Schuko x2" and brow["Data 1"][4] == "RJ45 x1", (brow["Desk 1"],
@@ -960,9 +990,8 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	end = lambda s, n: re.search(r"(^|[ -])%s$" % n, s)
 	rex = {(f[0], f[2]): f[-1] for _, rows in merged["Runs"] for f in rows if f[-1] != "new"}
 	has = lambda d, a0, b0, v0: any(end(a, a0) and end(b, b0) and v == v0 for (a, b), v in d.items())
-	assert len(rex) == 3 and has(rex, "HJ", "Hall A", "conduit") and \
-			has(rex, "Hall B", "Hall outlet 1", "existing") and \
-			has(rex, "J1", "HJ", "conduit, N L1"), rex
+	assert len(rex) == 2 and has(rex, "Hall B", "Hall outlet 1", "existing") and \
+			has(rex, "J1", "HJ", "N L1"), rex
 	print("  existing: G55's box row, runs %s" % sorted(rex.values()))
 	# Conductors: the drawing's notation, control tokens too: J1-HJ's
 	# "N L1 +PE" (N and L1 there), KJ-SW K's switched live
@@ -970,20 +999,21 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	assert has(cond, "J1", "HJ", "N L1 +PE") and any(a == "2-J1" and end(b, "SW K") and
 			sc in v.split() for (a, b), v in cond.items()), cond
 	print("  conductors: %s" % sorted(set(cond.values())))
-	# [FP_CONDUIT_AUTO_SIZE] Conduit: J1-HJ's own "25 set", HJ-Hall A's
-	# (existing, sized as any) and the study's circuit 3 runs' "16" (ML
-	# 2.5 mm2 x3 and x2), empty for the rest (no field)
+	# [FP_CONDUIT_AUTO_SIZE] Conduit: J1-HJ's existing one of its own size
+	# "25 ex", HJ-Hall A's (existing, its size unknown) "ex", the study's
+	# circuit 3 runs' "16" (ML 2.5 mm2 x3 and x2), empty for the rest (no
+	# field)
 	cdt = {(f[0], f[2]): f[7] if len(f) == 9 else "" for _, rows in merged["Runs"] for f in rows}
-	assert has(cdt, "J1", "HJ", "25 set") and has(cdt, "HJ", "Hall A", "16") and \
-			sorted(set(cdt.values())) == ["", "16", "25 set"] and \
-			len([v for v in cdt.values() if v == "16"]) == 6, cdt
+	assert has(cdt, "J1", "HJ", "25 ex") and has(cdt, "HJ", "Hall A", "ex") and \
+			sorted(set(cdt.values())) == ["", "16", "25 ex", "ex"] and \
+			len([v for v in cdt.values() if v == "16"]) == 5, cdt
 	print("  conduits: %s" % sorted((v, a, b) for (a, b), v in cdt.items() if v))
 # KJ existing and the View panel's existing hidden: not drawn, not in the
 # box table; the living room's marker naming it with no page
 path, n = hidden
 living_no = int(re.search(r"fp pdf: page (\d+) / \d+ room room 1 \(1/2\)", runs[2])[1])
 kitchen_no = int(re.search(r"fp pdf: page (\d+) / \d+ room room 2 ", runs[2])[1])
-tab = "".join(text(path, int(no)) for no in re.findall(r"fp pdf: page (\d+) / \d+ table", runs[2]))
+tab = table_text(path, re.findall(r"fp pdf: page (\d+) / \d+ table", runs[2]))
 tx = text(path, living_no)
 # ([FP_PDF_TABLE_EXISTING] the board unlabelled now: its auto label
 # "*<id>" alone, no circuits, in its row, its runs' and its markers)
@@ -1002,12 +1032,11 @@ k_ins = re.search(r"\n\s*\S+\s+SW K\s+\d+\s+flush\s+(.+?)\s{2,}[A-Z]+\d+\s+new\n
 assert k_ins and k_ins[1] == "2×1-way (%s, -)" % let["Kitchen 1 + Kitchen 2"], (k_ins, tab)
 print("  KJ hidden: %s pages, no box row, marker '2-J1'; SW K's inserts %r" % (n, k_ins[1]))
 # [FP_PDF_TABLE_GROUPS] (KJ on no page and in no box row: its runs'
-# cell "-", the rest the box table's; the rows a long name runs into its
-# cell left out; a run in conduit a field more, [FP_CONDUIT_AUTO_SIZE])
+# cell "-", the rest the box table's; a row with a label cut short, the
+# Data boxes' long names, left out)
 hg = table_groups(tab)
 hp = box_places(hg)
-hr = [f for _, rows in hg["Runs"] for f in rows if
-		len(f) - bool(re.fullmatch(r"\d+( set)?", f[-2])) == 8]
+hr = [f for _, rows in hg["Runs"] for f in rows if "..." not in f[0] + f[2]]
 assert any(f[1] == "-" for f in hr) and all(f[k + 1] == ("-" if f[k] == "2-J1" else hp[lab(f[k])])
 		for f in hr for k in (0, 2)), hr
 # (Living A's and B's groups parallel now, SW W's outputs 1, SW E's 2:
