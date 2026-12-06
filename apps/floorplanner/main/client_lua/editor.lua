@@ -4478,13 +4478,21 @@ end
 -- Where a view showing the palette's rows, h high over content ch high,
 -- scrolled to y, its top at screen y vy, goes to for show ({el = the
 -- picked entry's row, a child of the content; at = the screen y it is to
--- stay at, else it is brought into view}); also the touch shell's pane's
+-- stay at, else the entry not wholly in view is brought to the top, its
+-- row and as much of its block as fits; foot = its block's last element,
+-- id = its entry}); also the touch shell's pane's. Sizes in one unit: the
+-- text size is on the rows before this.
 function M.palette_show(y, h, ch, vy, show)
-	local top = show and show.el.position.y
-	if show and show.at then
-		y = top - (show.at - vy)
-	elseif show and (top < y or top + show.el.height > y + h) then
-		y = top - math.floor(h / 2)
+	if show then
+		-- Shown when done, not when made: a pane made while hidden (the
+		-- touch shell's) is done when it is shown
+		M.palette_scrolled_to = show.id
+		local top = show.el.position.y
+		if show.at then
+			y = top - (show.at - vy)
+		elseif top < y or show.foot.position.y + show.foot.height > y + h then
+			y = top
+		end
 	end
 	return math.max(0, math.min(y, ch - h))
 end
@@ -4681,13 +4689,16 @@ build_palette = function()
 	-- stays where it was on the screen where the scroll allows (an open
 	-- block above it folded moves it), an entry picked otherwise is
 	-- scrolled into view (show)
-	local list, view, cur_el = palette_win, nil, nil
+	local list, view, cur_el, foot_el = palette_win, nil, nil, nil
 	if not shell then
 		-- Made first, so that it is where the entries were; the column it
 		-- is given is made in it, not in the panel: a layout does not
 		-- shrink, and the panel kept the height of a column once its
 		-- (user, 2026-10-02)
 		view = palette_win:CreateChild("ScrollView")
+		-- (before the text size is put on it below: what a style sets after
+		-- that stays as the style has it)
+		view:SetStyleAuto()
 		list = view:CreateChild("UIElement")
 		list:SetLayout(magic.LM_VERTICAL, 4, magic.IntRect(0, 0, 0, 0))
 	end
@@ -4728,9 +4739,8 @@ build_palette = function()
 				end
 				S.replacing = nil
 			end
-			if p.id ~= cur then
-				S.palette_folded = nil
-			end
+			-- (the current one's folded fields unfolded too)
+			S.palette_folded = nil
 			S.material = p.id
 			refresh_panels()
 		end, p.id == cur, p.id == cur and magic.Color(1.0, 0.85, 0.3) or nil)
@@ -4760,47 +4770,22 @@ build_palette = function()
 		if open then
 			params(list)
 		end
+		if here then
+			-- (its block's foot, for M.palette_show)
+			foot_el = list:GetChild(list:GetNumChildren() - 1)
+		end
 	end
-	-- What to scroll to: the row clicked to where it was, an entry newly
-	-- picked into view, else nothing
+	-- What to scroll to: the row clicked to where it was, an entry not yet
+	-- shown picked into view (M.palette_show), else nothing
 	local at = S.palette_at
 	S.palette_at = nil
-	local show = cur_el and (at and at[1] == cur and {el = cur_el, at = at[2]} or
-			cur ~= M.palette_scrolled_to and {el = cur_el}) or nil
-	M.palette_scrolled_to = cur
-	if view then
-		view:SetStyleAuto()
-		-- Out of Tab's way, as the fields are what the keyboard is for
-		view:SetFocusMode(magic.FM_NOTFOCUSABLE)
-		view.scrollBarsAutoVisible = false
-		-- The column fixed at what is in it: it grew to its rows as they
-		-- were made (a button taller than when done), and a layout does not
-		-- shrink
-		local w, ch = list.width, -4
-		for k = 0, list:GetNumChildren() - 1 do
-			local c = list:GetChild(k)
-			ch = ch + (c.visible and c.height + 4 or 0)
-		end
-		list:SetFixedSize(w, ch)
-		-- The view as tall as the column and its border (as shell.lua's
-		-- fit_view), or the room under it less the New entry row, the
-		-- window's border and a margin
-		-- simplified: the room as when made; a window resized keeps it
-		-- till the panel is made again (anything picked or edited)
-		ch = ch + 4
-		local h = math.min(ch, math.max(100,
-				magic.ui.root.height - view.screenPosition.y - 52))
-		view:SetScrollBarsVisible(false, h < ch)
-		view:SetFixedSize(w + (h < ch and 20 or 0), h)
-		view.contentElement = list
-		-- At the panel's top left: it keeps where the window's layout had
-		-- put it before it moved, which is below what the view shows
-		list:SetPosition(0, 0)
-		view.viewPosition = magic.IntVector2(0, M.palette_show(
-				M.palette_scroll or 0, h, ch, view.screenPosition.y, show))
-		M.palette_view = view
-	elseif show then
-		-- (the pane's view does it once laid out: shell.lua's fit_view)
+	local show = cur_el and (at and at[1] == cur or
+			cur ~= M.palette_scrolled_to) and
+			{el = cur_el, id = cur, foot = foot_el, at = at and at[1] == cur and
+			at[2] or nil} or nil
+	if not view and show then
+		-- (the pane's view does it once laid out and shown: shell.lua's
+		-- fit_view)
 		local rec = M.sh.views[panel.top(palette_win)]
 		if rec then
 			rec.show = show
@@ -4826,6 +4811,61 @@ build_palette = function()
 			refresh_panels()
 		end)
 	end
+	if not view then
+		return
+	end
+	-- Out of Tab's way, as the fields are what the keyboard is for
+	view:SetFocusMode(magic.FM_NOTFOCUSABLE)
+	view.scrollBarsAutoVisible = false
+	-- The column fixed at what is in it, its rows spaced sp apart: it grew
+	-- to its rows as they were made (a button taller than when done), and
+	-- a layout does not shrink
+	local function fix(sp)
+		local ch = 0
+		for i = 0, list:GetNumChildren() - 1 do
+			local c = list:GetChild(i)
+			ch = ch + (c.visible and c.height + sp or 0)
+		end
+		list:SetFixedSize(list.width, math.max(0, ch - sp))
+	end
+	fix(4)
+	-- The window scaled to the editor's text size now, as the frame would
+	-- (panel.scale), so that what is measured and set below is in the
+	-- screen's units and not scaled again; the column fixed again at its
+	-- rows as scaled (a size rounded can leave it a pixel off)
+	-- (the spacings of 4 and the window's border of 6 as scaled: the
+	-- sandbox does not read them)
+	local k = magic.ui_text_scale and panel.share() or 1
+	local function s(v) return math.max(1, math.floor(v * k + 0.5)) end
+	if magic.ui_text_scale then
+		magic.ui_text_scale(palette_win, k)
+		fix(s(4))
+	end
+	local w, ch = list.width, list.height
+	-- The view as tall as the column and its border (4, as shell.lua's
+	-- fit_view), or the room under it less the New entry row, the window's
+	-- spacing and border and a margin of 8 (its left one): its foot never
+	-- past the root's, which would scale the UI down to fit it
+	-- (update_ui_fit); sized from the root it is left out of that fit
+	-- (FollowsRoot), as Kit's Signals view is
+	-- simplified: the room as when made; a window resized keeps it till
+	-- the panel is made again (anything picked or edited)
+	ch = ch + 4
+	local room = magic.ui.root.height - 8 - view.screenPosition.y -
+			r.height - s(4) - s(6)
+	local h = math.min(ch, math.max(s(100), room))
+	if h < ch then
+		palette_win:SetVar("FollowsRoot", "1")
+	end
+	view:SetScrollBarsVisible(false, h < ch)
+	view:SetFixedSize(w + (h < ch and view.verticalScrollBar.width or 0), h)
+	view.contentElement = list
+	-- At the panel's top left: it keeps where the window's layout had put
+	-- it before it moved, which is below what the view shows
+	list:SetPosition(0, 0)
+	view.viewPosition = magic.IntVector2(0, M.palette_show(
+			M.palette_scroll or 0, h, ch, view.screenPosition.y, show))
+	M.palette_view = view
 end
 
 end
@@ -6401,8 +6441,19 @@ do
 	function M.mouse_wheel(wheel)
 		if over_ui() then
 			local sc = magic.ui.scale
-			panel.nudge_at({toolbar, props, palette_win, E.pause_win, picker_win},
-					S.mx / sc, S.my / sc, wheel > 0 and 1 or -1, S.shift)
+			-- The UI has scrolled the palette's list by this notch already
+			-- (it handles the event first: subscribed first): taken back for
+			-- the field under the pointer, and kept back if it was one
+			local v = M.palette_view
+			local scrolled = v and v.viewPosition.y
+			if v then
+				v.viewPosition = magic.IntVector2(0, M.palette_wheel_y or scrolled)
+			end
+			if not panel.nudge_at({toolbar, props, palette_win, E.pause_win,
+					picker_win}, S.mx / sc, S.my / sc, wheel > 0 and 1 or -1,
+					S.shift) and v and M.palette_view == v then
+				v.viewPosition = magic.IntVector2(0, scrolled)
+			end
 			return
 		end
 		-- **A notch is a share of the distance** (user): 0.8 of it in and
@@ -8528,6 +8579,8 @@ function M.update(dt)
 	E.frame = (E.frame or 0) + 1
 	panel.flush()
 	panel.scale()
+	-- (where the palette's list was before a wheel: M.mouse_wheel)
+	M.palette_wheel_y = M.palette_view and M.palette_view.viewPosition.y
 	-- (off under the plans page too: the viewport the whole window)
 	M.sh.tick()
 	M.fe.tick()

@@ -126,10 +126,19 @@ echo "ok: a tap in the world under a scrolled Properties pane selects; a drag fr
 # touch shell (p, 412x900, fingers) and on the desktop (d, 1280x720, the
 # mouse): the picked entry's fields right under its row, folded away by its
 # arrow; in the shell no ScrollView in the pane but its own, the last entry
-# reached by dragging the pane; on the desktop the rows in a ScrollView.
-# Shots: p_*.png, d_*.png.
-for run in p d; do
-	if [ $run = p ]; then size=412x900 touch=1 tap=tap; else size=1280x720 touch=0 tap=click; fi
+# reached by dragging the pane; on the desktop the rows in a ScrollView,
+# its window's foot at the room's (8 px over the window's) at the default
+# text size, a deep row clicked staying under the pointer, and at a text
+# size of 125 % (d125) no UI fit made by the palette.
+# Shots: p_*.png, d_*.png, d125_*.png.
+for run in p d d125; do
+	# n entries (n - 1 New entry): on the desktop past the room
+	font=80 n=14
+	case $run in
+	p) size=412x900 touch=1 tap=tap n=10;;
+	d) size=1280x720 touch=0 tap=click;;
+	d125) size=1280x720 touch=0 tap=click font=125;;
+	esac
 	{
 		cat <<C
 wait_log 60000 Entered the plan
@@ -142,32 +151,51 @@ C
 			echo "$tap Button \"shell more\""; echo "frames 10"
 			echo "$tap Button \"menu Palette\""; echo "wait_log 5000 fp shell: the palette pane"
 		fi
-		for i in 1 2 3 4 5 6 7 8 9; do
+		for i in $(seq 2 $n); do
 			# (New entry under the fields: the pane dragged to its end)
 			if [ $run = p ]; then swipe 300 740 470; swipe 300 740 470; swipe 300 740 470; fi
 			echo "$tap Button \"New entry\""; echo "sync 5000"; echo "frames 10"
 		done
+		# (still for a UI fit to come: it waits for half a second of no input)
+		echo "frames 60"; echo "frames 60"
 		echo "event fp_touch_targets made"; echo "screenshot $t/${run}_made.png"
+		if [ $run = d ]; then
+			echo "$tap Button \"palette $((n - 1))\""; echo "frames 10"
+			echo "event fp_touch_targets deep"; echo "screenshot $t/${run}_deep.png"
+			# The wheel over its Reflective % (0): nudged, the list not scrolled
+			echo "mouse_pos LineEdit \"0\""; echo "frames 5"
+			echo "mouse_wheel 1"; echo "frames 5"; echo "mouse_wheel 1"; echo "sync 5000"; echo "frames 10"
+			echo "event fp_touch_targets wheel"
+			# (the list wheeled to its top for the first entry)
+			echo "mouse_pos Button \"palette $((n - 1))\""
+			for i in $(seq 40); do echo "mouse_wheel 1"; echo "frames 1"; done
+			echo "frames 10"
+		fi
 		if [ $run = p ]; then for i in 1 2 3 4 5 6 7 8; do swipe 300 470 740; done; fi
-		echo "$tap Button \"palette 1\""; echo "frames 10"
-		echo "event fp_touch_targets first"; echo "screenshot $t/${run}_first.png"
+		if [ $run != d125 ]; then
+			echo "$tap Button \"palette 1\""; echo "frames 10"
+			echo "event fp_touch_targets first"; echo "screenshot $t/${run}_first.png"
+		fi
 		if [ $run = p ]; then
 			for i in 1 2 3 4 5 6 7 8; do swipe 300 740 470; done
 			echo "event fp_touch_targets end"
 			echo "$tap Button \"palette 10\""; echo "frames 10"
 			echo "event fp_touch_targets last"; echo "screenshot $t/${run}_last.png"
 		fi
-		echo "$tap Button \"palette fold\""; echo "frames 10"
-		echo "event fp_touch_targets folded"; echo "screenshot $t/${run}_folded.png"
+		if [ $run != d125 ]; then
+			echo "$tap Button \"palette fold\""; echo "frames 10"
+			echo "event fp_touch_targets folded"; echo "screenshot $t/${run}_folded.png"
+		fi
 		echo "quit"
 	} > "$t/$run.cmds"
 	BUILDAT_TOUCH=$touch BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=palette timeout 240 \
 		"$here/Build/bin/buildat" -o launch_ui=launch_menu -w $size -u 1 -l 3 -o sound_mute=1 \
+		-o floorplanner_font=$font \
 		-C "$t/c" -D "$t/u_$run" -a app/floorplanner/play -c @"$t/$run.cmds" > "$t/$run.log" 2>&1 ||
 		fail "the palette drive $run ($t/$run.log: $(grep -a "Command sequence failed" "$t/$run.log" | tail -1))"
-	python3 -I - "$t/$run.log" $run <<'PY' || fail "the palette $run ($t/$run.log)"
+	python3 -I - "$t/$run.log" $run $n <<'PY' || fail "the palette $run ($t/$run.log)"
 import re, sys
-log, run = open(sys.argv[1], errors="replace").read(), sys.argv[2]
+log, run, n = open(sys.argv[1], errors="replace").read(), sys.argv[2], int(sys.argv[3])
 def targets(tag):
 	return re.search(r"fp shell: touch targets \(" + tag + r"\): ([^\n]*)", log)[1]
 def rect(tag, kind, label):
@@ -190,7 +218,31 @@ views = dict(re.findall(r"(\w+) (\d+)", re.search(r"fp shell: the scroll views \
 print("scroll views:", views)
 # The shell: the pane's own view only; the desktop: the rows' view
 check(views.get("palette") == "1", "ScrollViews in the palette: %s" % views)
-under("made", 10, "material 10")
+under("made", n, "material %d" % n)
+if run != "p":
+	# The list as tall as the room: the window's foot 8 px over the screen's
+	# (720 px, the UI unscaled), never past it
+	win = [int(v) for v in re.search(r"fp shell: the windows at [^\n]*palette (\d+) (\d+) (\d+) (\d+)[^\n]*\(made\)", log).groups()]
+	print("the palette's window", win, "its foot", win[1] + win[3])
+	check(abs(720 - 8 - (win[1] + win[3])) <= 3, "the palette's foot not at the room's: %s" % win)
+	# No UI fit by it (a window at x 8 under the toolbar)
+	fits = re.findall(r"UI scale fitted[^\n]*", log)
+	print("UI fits:", fits)
+	check(not [f for f in fits if re.search(r' at 8,(\d+) ', f) and
+		int(re.search(r' at 8,(\d+) ', f)[1]) > 30], "a UI fit by the palette: %s" % fits)
+if run == "d125":
+	sys.exit(1 if bad else 0)
+if run == "d":
+	# A deep row clicked (the list scrolled to its end): where it was
+	was, now = rect("made", "Button", "palette %d" % (n - 1)), rect("deep", "Button", "palette %d" % (n - 1))
+	print("the row clicked at", was, "then", now)
+	check(was and now and abs(now[1] - was[1]) <= 3, "the row clicked moved: %s to %s" % (was, now))
+	under("deep", n - 1, "material %d" % (n - 1))
+	# The wheel over a number field: the field nudged, the list where it was
+	wheel = rect("wheel", "Button", "palette %d" % (n - 1))
+	print("after the wheel over Reflective %:", wheel, rect("wheel", "LineEdit", "0"))
+	check(wheel and abs(wheel[1] - now[1]) <= 1, "the wheel on a field scrolled the list: %s to %s" % (now, wheel))
+	check(not rect("wheel", "LineEdit", "0"), "the wheel on a field: not nudged")
 under("first", 1, "white drywall")
 if run == "p":
 	pane = [int(v) for v in re.findall(r"fp shell: pixels: .*, the pane (\d+) (\d+) (\d+) (\d+)", log)[-1]]
@@ -208,5 +260,5 @@ check(rect("folded", "Button", "▼") and not rect("folded", "LineEdit", folded)
 sys.exit(1 if bad else 0)
 PY
 done
-echo "PASS: a tap in the world under a scrolled Properties pane selects; a drag from a pane's field scrolls and focuses nothing; a tap focuses it; the palette's picked entry's fields under its row, folded by its arrow, one scroll in the touch shell"
+echo "PASS: a tap in the world under a scrolled Properties pane selects; a drag from a pane's field scrolls and focuses nothing; a tap focuses it; the palette's picked entry's fields under its row, folded by its arrow, one scroll in the touch shell; on the desktop its list to the room's foot at 80 % and 125 % with no UI fit, a deep row clicked staying put, the wheel on a number field not scrolling it"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/*.png"; fi
