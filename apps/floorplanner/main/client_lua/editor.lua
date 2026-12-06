@@ -6100,7 +6100,12 @@ do
 			if rc.moved >= 5 and M.sh.on() then
 				log:info("fp editor: the right drag let go: " .. M.view_text())
 			end
-			if rc.use and rc.moved < 5 and doc.ents[rc.use] then
+			-- A click, not a drag: turning and orbiting are in the relative
+			-- mouse mode, whose moves are raw counts, and a high-DPI mouse's
+			-- click jitters more than 5 of them ([FP_WALK_USE]); the plan
+			-- view's are pixels
+			local still = rc.moved < ((S.looking or S.orbit) and 15 or 5)
+			if rc.use and still and doc.ents[rc.use] then
 				S.orbit, S.pan3d = nil, nil
 				if S.looking then
 					S.looking = false
@@ -6110,13 +6115,13 @@ do
 				return
 			end
 			local tl = S.tool and E.tools[S.tool]
-			if rc.moved < 5 and tl and tl.right_click then
+			if still and tl and tl.right_click then
 				tl.right_click()
 			end
 			-- **A right click on what has no right click action clears the
 			-- selection** (user), and folds the palette: the view cleared
 			-- of its panels. The drag it may have started ends below.
-			if rc.moved < 5 and S.tool == "select" then
+			if still and S.tool == "select" then
 				S.sel, S.primary = {}, nil
 				S.palette_collapsed = true
 				S.dirty = true

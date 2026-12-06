@@ -9,6 +9,8 @@
 # pointer); the mouse moved after it does not turn the view (no capture);
 # a right drag turns it; the wall items tool puts a door in at the
 # pointer; back in Select, a right click on the door opens it.
+# [FP_WALK_USE] A right drag of 40 px there turns and does not use the
+# door (a click's limit is 15 counts turning).
 #   apps/floorplanner/walk_pointer_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -69,6 +71,14 @@ mouse_click right
 sync 5000
 frames 3
 event fp_view opened
+mouse_down right
+frames 2
+$(drag 40)
+mouse_up right
+frames 3
+mouse_pos 800 450
+frames 3
+event fp_view nudged
 quit
 C
 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=wp timeout 240 "$here/Build/bin/buildat" \
@@ -87,4 +97,6 @@ grep -aq "fp_view (door): .*right click: open " "$t/f.log" ||
 	fail "no door to open at the pointer ($t/f.log)"
 grep -aq "fp_view (opened): .*right click: close " "$t/f.log" ||
 	fail "a right click did not open the door ($t/f.log)"
+grep -aq "fp_view (nudged): .*right click: close " "$t/f.log" ||
+	fail "a short right drag (40 px) on the door used it ($t/f.log)"
 echo "PASS: walking at the pointer: a left click picks and holds nothing, a right drag turns, a right click opens a door"
