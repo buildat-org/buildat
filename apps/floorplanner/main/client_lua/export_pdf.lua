@@ -608,7 +608,9 @@ local function draw_architecture(c, pg)
 		end
 	end
 	-- (the dashes as a picture's, at the paper's pixel: overlay.lua; an
-	-- object's outline thin and light grey)
+	-- object's outline thin and light grey; in Electrical a door's or
+	-- window's symbol the other looks' grey, not the technical look's blue:
+	-- blue there is a circuit's and a flush box's)
 	if M.plan_lines then
 		local x0, y0, x1, y1 = pg.d[1], pg.d[2], pg.d[3], pg.d[4]
 		M.plan_lines(function(ax, az, bx, bz, col, object)
@@ -616,8 +618,10 @@ local function draw_architecture(c, pg)
 			local b1, b2 = px(pg, bx, bz)
 			if not (a1 < x0 and b1 < x0 or a1 > x1 and b1 > x1 or a2 < y0 and
 					b2 < y0 or a2 > y1 and b2 > y1) then
-				if object then
+				if object == true then
 					c.line(a1, a2, b1, b2, OBJ_LINE, 0.1)
+				elseif object == "symbol" and job.elec_mode then
+					c.line(a1, a2, b1, b2, {0.2, 0.2, 0.25}, 0.18)
 				else
 					c.line(a1, a2, b1, b2, rgb(col), 0.18)
 				end

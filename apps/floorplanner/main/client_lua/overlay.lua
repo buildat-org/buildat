@@ -259,8 +259,8 @@ local function draw_overlay()
 		local ol = S.electrical and magic.Color(0.55, 0.55, 0.58) or dark
 		local no_lines = S.electrical and st.el_outline == 0
 		local no_objects = S.electrical and st.el_objects == 3
-		-- (ln's sixth argument true on an object's lines: [FP_PDF_OBJECTS_FAINT]
-		-- the PDF's fainter)
+		-- (ln's sixth argument true on an object's lines, "symbol" on a door's
+		-- or window's: [FP_PDF_OBJECTS_FAINT] the PDF's fainter, and grey)
 		local function plan_lines(ln)
 			if no_lines then
 				return
@@ -275,7 +275,9 @@ local function draw_overlay()
 			end
 			for id, it in pairs(E.inst_data) do
 				if it.hosted then
-					plan_symbol(id, it, ln)
+					plan_symbol(id, it, function(ax, az, bx, bz, c)
+						ln(ax, az, bx, bz, c, "symbol")
+					end)
 				elseif no_objects then
 					-- (hidden)
 				else

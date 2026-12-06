@@ -74,6 +74,9 @@ C
 	cat <<C
 event fp_objgroup fixture 11000 7800
 wait_log 5000 fp_objgroup: fixture done
+event fp_door make 1500 9500
+wait_log 5000 fp_door: made
+sync 5000
 event fp_elec look before 0
 event fp_elec case
 wait_log 10000 fp elec: case
@@ -363,6 +366,12 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		assert obj and wall_s and all(min(o[0]) > max(w[0]) and o[1] < w[1] for o in obj
 				for w in wall_s), ws
 		print("  objects' outlines %s, the walls' dashes %s" % (obj[0], sorted(set(wall_s))))
+	# The hall's door and window (fp_door's) in Electrical's technical
+	# look in the other looks' dark grey as thin as the walls' lines, not
+	# the screen's blue (a circuit's and a flush box's colour there)
+	if elec:
+		assert not any("0.1 0.4 0.9 RG" in st for st in sts), "a blue door or window"
+		assert any("0.2 0.2 0.25 RG 0.18 w" in st for st in sts), "no door or window"
 	living = rooms["room 1 (1/2)"]
 	if elec:
 		assert "0.85 0.2 0.1 RG" in sts[living["no"] - 1], "circuit 1's runs"

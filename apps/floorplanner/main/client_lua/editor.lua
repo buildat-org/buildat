@@ -9052,11 +9052,17 @@ function M.start(d)
 	-- (900 x 2100) at 1000, a window (1000 x 1000, sill 900) at 3000 and a
 	-- linked clone of the door swinging to the wall's right (flip 2) at
 	-- 5000, Grey and made as an old plan's (no leaf, sides or trims of
-	-- their own); "event fp_door dump", their materials by name, the wall's, the
+	-- their own) (or "make x z": the wall from x,z to x + 6000,z); "event
+	-- fp_door dump", their materials by name, the wall's, the
 	-- entries, the selection's part and the ceiling's height; "event
 	-- fp_door unlit", the 3D view unlit
 	magic.SubscribeToEvent("command_seq:fp_door", function(_, d)
 		local what = d:GetString("Param")
+		local ox, oz = what:match("^make (%-?%d+) (%-?%d+)$")
+		if ox then
+			what = "make"
+		end
+		ox, oz = tonumber(ox) or 0, tonumber(oz) or 0
 		local function name(id)
 			local p = doc.ents[id or 0]
 			return p and p.strs.name or "-"
@@ -9072,8 +9078,8 @@ function M.start(d)
 			local a, b, w = doc.placeholder(), doc.placeholder(), doc.placeholder()
 			local dd, wd = doc.placeholder(), doc.placeholder()
 			for _, op in ipairs({
-				{id = a, type = "node", ints = {x = 0, z = 0}},
-				{id = b, type = "node", ints = {x = 6000, z = 0}},
+				{id = a, type = "node", ints = {x = ox, z = oz}},
+				{id = b, type = "node", ints = {x = ox + 6000, z = oz}},
 				{id = w, type = "wall", ints = {a = a, b = b, thickness = 100,
 						mat_left = ent[1], mat_right = ent[1]}},
 				{id = dd, type = "definition", ints = {kind = KIND.door, w = 900,
