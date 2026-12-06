@@ -2956,7 +2956,8 @@ local function build_lines(y)
 	-- in one line; a tick to each symbol. Twins
 	-- (plan_paths) each in its lane, their labels and ticks once along
 	-- the shared curve, at the first's turn: each label's values joined
-	-- by " + " in circuit order ("1 + 2", "N L2 + N L3"; one length if
+	-- by " + " in circuit order ("1: MMJ 3x1.5S + 2: MMJ 3x1.5S", "1 + 2"
+	-- with the cable off, "N L2 + N L3"; one length if
 	-- they are the same), in the text's colour; each one's ticks in its
 	-- colour.
 	local _, away, drawn, _, _, twins = plan_paths()
@@ -3087,17 +3088,25 @@ local function build_lines(y)
 				return math.max(least, math.min(tm, f))
 			end
 			local num, over = {}, {}
+			-- ([FP_PDF_EXPORT] a PDF's page: no circuit number between two
+			-- labelled boxes, whose labels say it)
+			local nr = on(4) and not (seg_owners and el.box_label(d.ents, e.ints.a) ~= "" and
+					el.box_label(d.ents, e.ints.b) ~= "")
+			local function number(mc)
+				return tostring(mc and mc.ints.number or "?")
+			end
+			-- ([FP_RUN_LABEL_ONE_LINE] with the cable, each circuit's number
+			-- before its own: "1: ML 1.5 mm2 x3 + 2: ...")
 			if on(2) then
-				over[#over + 1] = table.concat(joined(function(m) return m.cable end), " + ")
+				over[#over + 1] = table.concat(joined(function(m, mc)
+					return (nr and number(mc) .. ": " or "") .. m.cable
+				end), " + ")
 				count("cable")
 			end
-			-- ([FP_PDF_EXPORT] a PDF's page: none between two labelled
-			-- boxes, whose labels say it)
-			if on(4) and not (seg_owners and el.box_label(d.ents, e.ints.a) ~= "" and
-					el.box_label(d.ents, e.ints.b) ~= "") then
-				num[#num + 1] = table.concat(joined(function(_, mc)
-					return tostring(mc and mc.ints.number or "?")
-				end), " + ")
+			if nr then
+				if not on(2) then
+					num[#num + 1] = table.concat(joined(function(_, mc) return number(mc) end), " + ")
+				end
 				count("circuit")
 			end
 			if on(8) then
@@ -3119,7 +3128,7 @@ local function build_lines(y)
 				count("conductors")
 			end
 			-- ([FP_PDF_SIGNALS] a PDF's, el_signals with Conductors off: the
-			-- control tokens alone, on the line under the circuit number; none
+			-- control tokens alone, on a line under the cable's; none
 			-- on a run with none, a twin with none "-" beside one with some)
 			local cond, sig_line = false, false
 			if on(1) or st.el_signals then

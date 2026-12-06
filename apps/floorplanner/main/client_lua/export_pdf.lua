@@ -389,9 +389,9 @@ local function elec_at(n)
 			over[k] = v
 		end
 		-- All circuits, no warnings; on the drawing a box's label and a run's
-		-- cable and circuit (E.elec_collect has them as a PDF's), the legend;
-		-- [FP_PDF_SIGNALS] a run's control tokens "S(A) 2T(B)" under its
-		-- circuit, the legend's notation and group lines
+		-- circuit and cable, "1: ML 1.5 mm2 x3" (E.elec_collect has them as
+		-- a PDF's), the legend; [FP_PDF_SIGNALS] a run's control tokens
+		-- "S(A) 2T(B)" under them, the legend's notation and group lines
 		over.el_circuit, over.el_warn, over.el_labels = 0, 0, 2 + 4 + 128
 		over.el_signals = true
 		-- (its lines wrapped to a column's width at the text's size)
