@@ -939,6 +939,13 @@ local function fit_view(rec, pr, tall)
 				view.viewPosition.y .. " (was " .. rec.keep .. ")")
 		rec.keep = nil
 	end
+	-- (the palette's picked entry where its row was clicked, or in view:
+	-- editor.lua's build_palette)
+	if rec.show then
+		view.viewPosition = magic.IntVector2(0, M.palette_show(
+				view.viewPosition.y, h, bh, vy, rec.show))
+		rec.show = nil
+	end
 	SH.scrolled[rec.pane] = {key = rec.key, y = view.viewPosition.y}
 	if kb == 0 then
 		return
@@ -1706,6 +1713,10 @@ magic.SubscribeToEvent("command_seq:fp_touch_targets", function(_, data)
 						c:GetChild(0)
 				if l and (l:GetTypeName() == "Text" or t == "LineEdit") then
 					label = tostring(l.text):gsub("[\n\"]", " "):sub(1, 24)
+				elseif t == "Button" then
+					-- (a button not led by its text by its name: a palette
+					-- row, "palette <n>")
+					label = c:GetName()
 				end
 				out[#out + 1] = string.format("%s \"%s\" %d %d %d %d", t, label,
 						p.x * sc, p.y * sc, c.width * sc, c.height * sc)
@@ -1720,7 +1731,14 @@ magic.SubscribeToEvent("command_seq:fp_touch_targets", function(_, data)
 			table.concat(out, "; "))
 	local ws = A.wins()
 	ws.more = SH.more_w
-	local up = {}
+	local up, views = {}, {}
+	local function count(el)
+		local n = el:GetTypeName() == "ScrollView" and 1 or 0
+		for i = 0, el:GetNumChildren() - 1 do
+			n = n + count(el:GetChild(i))
+		end
+		return n
+	end
 	for _, p in ipairs({"tools", "palette", "props", "layouts", "circuits", "dialog",
 			"more"}) do
 		local w = ws[p] and panel.top(ws[p])
@@ -1728,10 +1746,14 @@ magic.SubscribeToEvent("command_seq:fp_touch_targets", function(_, data)
 			local q = w.screenPosition
 			up[#up + 1] = string.format("%s %d %d %d %d", p, q.x * sc, q.y * sc,
 					w.width * sc, w.height * sc)
+			views[#views + 1] = p .. " " .. count(w)
 		end
 	end
 	log:info("fp shell: the windows at " .. table.concat(up, ", ") .. " (" ..
 			what .. ")")
+	-- (the ScrollViews in each: [FP_PALETTE_TOUCH]'s one scroll)
+	log:info("fp shell: the scroll views (" .. what .. "): " ..
+			table.concat(views, ", "))
 	local f = magic.ui.focusElement
 	log:info("fp shell: the focus (" .. what .. "): " .. (f and f:GetTypeName() ..
 			(f:GetTypeName() == "LineEdit" and " \"" .. f.text .. "\"" or "") or "none"))

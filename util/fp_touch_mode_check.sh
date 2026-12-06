@@ -137,7 +137,8 @@ def overlap(a, b):
 if not touch:
     # (the targets' event's lines, logged on a desktop too)
     assert not any("fp shell" in l and "fp shell: touch targets" not in l and
-        "fp shell: the windows at" not in l and "fp shell: the focus (" not in l
+        "fp shell: the windows at" not in l and "fp shell: the focus (" not in l and
+        "fp shell: the scroll views (" not in l
         for l in page), "a touch shell on a desktop"
     w = next(l for l in page if "(desktop)" in l and "the windows at" in l)
     tb = re.search(r"tools (\d+) (\d+) (\d+) (\d+)", w)

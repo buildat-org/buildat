@@ -341,7 +341,8 @@ drape_is(cid, 1)
 ok("Ctrl+Z: slid open again")
 # In 3D 3 m before it at 1.3 m up, level (60 degrees high, 800 px: 692.8 px
 # a radian): its middle is its gap, the lamp behind it; its left stack
-# 0.4 w left of its middle (its stack 0.35 to 0.5 w; the palette from 232 px)
+# 0.4 w left of its middle (its stack 0.35 to 0.5 w), 40 px under the
+# middle (the palette's foot at 400 px with its fields open)
 cmd("event fp_elec cam3d %d 1300 %d 0 0" % (x, z - 3000), "frames 5",
     "mouse_pos 550 400", "frames 3")
 m = step(r"fp_view \(use\): [^\n]*right click: ([^\n]*)\n", "event fp_view use")
@@ -349,7 +350,7 @@ assert m.group(1).startswith("turn ") and m.group(1).endswith(" off"), m.group(0
 cmd("mouse_down right", "delay 100", "mouse_up right")
 until(lambda: lamp_on() == 0, "the lamp behind turned off")
 ok("through its gap a right click: " + m.group(1))
-cmd("mouse_pos %d 400" % round(550 - 0.4 * w * 692.8 / 3000), "frames 3")
+cmd("mouse_pos %d 440" % round(550 - 0.4 * w * 692.8 / 3000), "frames 3")
 m = step(r"fp_view \(use\): [^\n]*right click: ([^\n]*)\n", "event fp_view use")
 assert m.group(1) == "tie back curtain %d" % cid, m.group(0)
 cmd("mouse_down right", "delay 100", "mouse_up right")

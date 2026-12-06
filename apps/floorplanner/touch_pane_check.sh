@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
-# cost: ~1 min (2026-12-01)
-# covers: apps/floorplanner/main/client_lua/shell.lua apps/floorplanner/main/client_lua/panel.lua
+# cost: ~2 min (2026-12-06)
+# covers: apps/floorplanner/main/client_lua/shell.lua apps/floorplanner/main/client_lua/panel.lua apps/floorplanner/main/client_lua/editor.lua
 # [FP_TOUCH_PANE_TAPS] Fields and taps in a touch pane, on a phone in
 # portrait (BUILDAT_TOUCH=1, fingers, 412x900), on
 # electrical_exist_check.sh's case in 2D:
@@ -12,6 +12,7 @@
 #   - J1's Properties: a tap on its Name field focuses it; let go, a drag
 #     begun on it scrolls the pane and focuses nothing (no keyboard).
 # Shots (KEEP_TMP=1 keeps them): scrolled.png, tapped.png, swiped.png.
+# And [FP_PALETTE_TOUCH]'s palette, below.
 #   apps/floorplanner/touch_pane_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -22,7 +23,7 @@ check_tmp fp_touch_pane; t=$CHECK_TMP
 swipe() {
 	echo "frames 10"; echo "finger_down 1 $1 $2"; echo "frames 2"
 	local y
-	for y in $(seq "$2" -75 "$3") "$3" "$3"; do
+	for y in $(seq "$2" $([ "$2" -gt "$3" ] && echo -75 || echo 75) "$3") "$3" "$3"; do
 		echo "finger_move 1 $1 $y"; echo "frames 2"
 	done
 	echo "finger_up 1"; echo "frames 10"
@@ -119,5 +120,93 @@ check(not focus("swiped").startswith("LineEdit"), "the drag from a field focused
 		focus("swiped"))
 sys.exit(1 if bad else 0)
 PY
-echo "PASS: a tap in the world under a scrolled Properties pane selects; a drag from a pane's field scrolls and focuses nothing; a tap focuses it"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/scrolled.png $t/tapped.png $t/swiped.png"; fi
+echo "ok: a tap in the world under a scrolled Properties pane selects; a drag from a pane's field scrolls and focuses nothing; a tap focuses it"
+
+# [FP_PALETTE_TOUCH] The palette of ten entries (nine New entry), in the
+# touch shell (p, 412x900, fingers) and on the desktop (d, 1280x720, the
+# mouse): the picked entry's fields right under its row, folded away by its
+# arrow; in the shell no ScrollView in the pane but its own, the last entry
+# reached by dragging the pane; on the desktop the rows in a ScrollView.
+# Shots: p_*.png, d_*.png.
+for run in p d; do
+	if [ $run = p ]; then size=412x900 touch=1 tap=tap; else size=1280x720 touch=0 tap=click; fi
+	{
+		cat <<C
+wait_log 60000 Entered the plan
+frames 3
+$tap Button "Start editing"
+sync 5000
+frames 10
+C
+		if [ $run = p ]; then
+			echo "$tap Button \"shell more\""; echo "frames 10"
+			echo "$tap Button \"menu Palette\""; echo "wait_log 5000 fp shell: the palette pane"
+		fi
+		for i in 1 2 3 4 5 6 7 8 9; do
+			# (New entry under the fields: the pane dragged to its end)
+			if [ $run = p ]; then swipe 300 740 470; swipe 300 740 470; swipe 300 740 470; fi
+			echo "$tap Button \"New entry\""; echo "sync 5000"; echo "frames 10"
+		done
+		echo "event fp_touch_targets made"; echo "screenshot $t/${run}_made.png"
+		if [ $run = p ]; then for i in 1 2 3 4 5 6 7 8; do swipe 300 470 740; done; fi
+		echo "$tap Button \"palette 1\""; echo "frames 10"
+		echo "event fp_touch_targets first"; echo "screenshot $t/${run}_first.png"
+		if [ $run = p ]; then
+			for i in 1 2 3 4 5 6 7 8; do swipe 300 740 470; done
+			echo "event fp_touch_targets end"
+			echo "$tap Button \"palette 10\""; echo "frames 10"
+			echo "event fp_touch_targets last"; echo "screenshot $t/${run}_last.png"
+		fi
+		echo "$tap Button \"palette fold\""; echo "frames 10"
+		echo "event fp_touch_targets folded"; echo "screenshot $t/${run}_folded.png"
+		echo "quit"
+	} > "$t/$run.cmds"
+	BUILDAT_TOUCH=$touch BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=palette timeout 240 \
+		"$here/Build/bin/buildat" -o launch_ui=launch_menu -w $size -u 1 -l 3 -o sound_mute=1 \
+		-C "$t/c" -D "$t/u_$run" -a app/floorplanner/play -c @"$t/$run.cmds" > "$t/$run.log" 2>&1 ||
+		fail "the palette drive $run ($t/$run.log: $(grep -a "Command sequence failed" "$t/$run.log" | tail -1))"
+	python3 -I - "$t/$run.log" $run <<'PY' || fail "the palette $run ($t/$run.log)"
+import re, sys
+log, run = open(sys.argv[1], errors="replace").read(), sys.argv[2]
+def targets(tag):
+	return re.search(r"fp shell: touch targets \(" + tag + r"\): ([^\n]*)", log)[1]
+def rect(tag, kind, label):
+	m = re.search(kind + r' "' + label + r'" (-?\d+) (-?\d+) (\d+) (\d+)', targets(tag))
+	return m and [int(v) for v in m.groups()]
+bad = []
+def check(ok, what):
+	if not ok:
+		bad.append(what)
+		print("FAILED:", what)
+def under(tag, n, name):
+	# the entry's Name field the next thing under its row (the row's
+	# spacing, 4 px, apart)
+	row, f = rect(tag, "Button", "palette %d" % n), rect(tag, "LineEdit", name)
+	print(tag + ": the row", row, "its Name", f)
+	check(row and f and 0 <= f[1] - (row[1] + row[3]) <= 8,
+		"%s: entry %d's fields not under its row: %s %s" % (tag, n, row, f))
+	return row
+views = dict(re.findall(r"(\w+) (\d+)", re.search(r"fp shell: the scroll views \(made\): ([^\n]*)", log)[1]))
+print("scroll views:", views)
+# The shell: the pane's own view only; the desktop: the rows' view
+check(views.get("palette") == "1", "ScrollViews in the palette: %s" % views)
+under("made", 10, "material 10")
+under("first", 1, "white drywall")
+if run == "p":
+	pane = [int(v) for v in re.findall(r"fp shell: pixels: .*, the pane (\d+) (\d+) (\d+) (\d+)", log)[-1]]
+	end = rect("end", "Button", "palette 10")
+	print("the pane", pane, "; the last entry dragged to", end)
+	check(end and pane[1] <= end[1] and end[1] + end[3] <= pane[1] + pane[3],
+		"the last entry not reached in the pane %s: %s" % (pane, end))
+	under("last", 10, "material 10")
+	folded = "material 10"
+else:
+	folded = "white drywall"
+print("folded:", rect("folded", "Button", "▼"), rect("folded", "LineEdit", folded))
+check(rect("folded", "Button", "▼") and not rect("folded", "LineEdit", folded),
+	"folded: its fields still shown")
+sys.exit(1 if bad else 0)
+PY
+done
+echo "PASS: a tap in the world under a scrolled Properties pane selects; a drag from a pane's field scrolls and focuses nothing; a tap focuses it; the palette's picked entry's fields under its row, folded by its arrow, one scroll in the touch shell"
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/*.png"; fi
