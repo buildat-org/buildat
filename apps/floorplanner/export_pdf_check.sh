@@ -65,7 +65,8 @@
 # [FP_PDF_RUN_LABEL_FRAME] Every run label inside its page's drawing or
 # wholly off it (runs reach the edges: some near one), none over a
 # marker's text; no marker with no spot (a crowded one's line across
-# texts).
+# texts). Some of a crowded crossing's markers out along their run, the
+# arrowhead's tip on a stroked line out of the page's room part.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -515,6 +516,32 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	assert len(rls) > 30 and edge > 0, (len(rls), edge)
 	print("  run labels: %d inside or off the drawings (%d within 5 mm of an edge), off the markers" % (
 			len(rls), edge))
+	# [FP_PDF_RUN_LABEL_FRAME] (the user's) Some markers of the crowded
+	# crossing (the living room's part 1's cut, where the corner's bundle
+	# leaves it) out along their run: the arrowhead's tip on a line stroked
+	# on the page, on the drawing, off the crossing and out of the page's
+	# room part (out of the room, or in x or z nearer another part's middle:
+	# the cuts lie half way between the parts' windows)
+	def seg_dist(px, py, s):
+		dx, dy = s[2] - s[0], s[3] - s[1]
+		t = max(0, min(1, ((px - s[0]) * dx + (py - s[1]) * dy) / max(dx * dx + dy * dy, 1e-12)))
+		return ((px - s[0] - t * dx) ** 2 + (py - s[1] - t * dy) ** 2) ** 0.5
+	outs = [(int(m[1]), float(m[2]), float(m[3]), float(m[4]), float(m[5]), m[6]) for m in
+			re.finditer(r"fp pdf: marker out page (\d+): (\S+) (\S+) (\S+) (\S+): ([^\n]*)", run)]
+	assert outs, "no marker out along its run"
+	for no, hx, hy, x, y, s in outs:
+		r = [r for r in rooms.values() if r["no"] == no][0]
+		q, d = rect_of[r["base"]], r["d"]
+		wx = r["cx"] + (x - (d[0] + d[2]) / 2) * r["sc"]
+		wz = r["cz"] + (y - (d[1] + d[3]) / 2) * r["sc"]
+		part = all(abs(wx - r["cx"]) <= abs(wx - p["cx"]) and abs(wz - r["cz"]) <=
+				abs(wz - p["cz"]) for p in rooms.values() if p["base"] == r["base"])
+		assert not (q[0] < wx < q[2] and q[1] < wz < q[3] and part), (no, s, x, y)
+		assert d[0] <= x <= d[2] and d[1] <= y <= d[3], (no, s, x, y, d)
+		assert ((x - hx) ** 2 + (y - hy) ** 2) ** 0.5 >= 3.9, (no, s, x, y, hx, hy)
+		near = min(seg_dist(x, y, sg) for sg in segs(sts[no - 1]))
+		assert near < 0.05, (no, s, x, y, near)
+	print("  markers out along their runs: %s" % [o[5] for o in outs])
 	# [FP_PDF_ROOM_SPLIT] The boxes' labels: no two on a page over each
 	# other; some moved off a text or a symbol (the switches by their
 	# walls; "moved" only when it did, "unplaced" when it found no spot);
@@ -827,7 +854,7 @@ for no, o in lops:
 	assert o[0] * abs(a * d - b * c) ** 0.5 >= 1.995, (no, o)
 print("  legend: SW S's group line in %d lines, every word in the frame" % len(parts))
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart and far ones joined, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables sorted and banded, run labels inside the drawings and off the markers"
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart and far ones joined, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables sorted and banded, run labels inside the drawings and off the markers, markers out along their runs"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
 	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png"

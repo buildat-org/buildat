@@ -48,6 +48,9 @@ local LEGEND_W = A4W - MARGIN - 3 - LEGEND_X
 -- text this long at most; a marker finding no spot so, this long (a
 -- crowd's)
 local LEAD_NEAR, LEAD_FAR = 25, 60
+-- ([FP_PDF_RUN_LABEL_FRAME] a marker's spots along its run past the
+-- wall, this far apart)
+local OUT_STEP = 4
 -- (and the leaders' dark grey)
 local BLACK, GREY, LEAD = {0.1, 0.1, 0.12}, {0.45, 0.45, 0.48}, {0.3, 0.3, 0.32}
 -- [FP_PDF_OBJECTS_FAINT] The objects' outlines' light grey; their fills
@@ -529,7 +532,7 @@ local function cell(pg, x, y)
 end
 
 -- Where a polyline first crosses a polygon's edges (after its first mm):
--- the point and the direction there
+-- the point and the direction there, and the index of the point after it
 -- (leaving: a curve that goes out of it from its first point, as a run
 -- straight out through its box's wall does, crosses there; not leaving,
 -- one that goes in from there)
@@ -542,7 +545,7 @@ local function crossing(pts, poly, leaving)
 				pts[1][2] + uz * l1 * f, poly)
 		if inside ~= leaving and geom.point_in_polygon(pts[1][1] - ux,
 				pts[1][2] - uz, poly) == leaving then
-			return pts[1][1], pts[1][2], ux, uz
+			return pts[1][1], pts[1][2], ux, uz, 2
 		end
 	end
 	for j = 2, #pts do
@@ -564,7 +567,7 @@ local function crossing(pts, poly, leaving)
 		end
 		local l = geom.len(rx, rz)
 		if best and l > 0 then
-			return p[1] + rx * best, p[2] + rz * best, rx / l, rz / l
+			return p[1] + rx * best, p[2] + rz * best, rx / l, rz / l, j
 		end
 	end
 end
@@ -959,9 +962,34 @@ local function electrical(c, pg)
 				end
 				pts = r
 			end
-			local mx, mz, ux, uz
+			local mx, mz, ux, uz, j
 			if poly then
-				mx, mz, ux, uz = crossing(pts, poly, pg.room ~= nil)
+				mx, mz, ux, uz, j = crossing(pts, poly, pg.room ~= nil)
+			end
+			-- [FP_PDF_RUN_LABEL_FRAME] (the user's) on a room's page the spots
+			-- further out along the run past its crossing, every OUT_STEP mm on
+			-- the paper, out of its room (part) and on the drawing: a crowded
+			-- crossing's marker there (draw_markers)
+			local out = {}
+			if mx and pg.room then
+				local ax, ay = px(pg, mx, mz)
+				local t, done = OUT_STEP, false
+				for k = j, #pts do
+					local bx, by = px(pg, pts[k][1], pts[k][2])
+					local l = geom.len(bx - ax, by - ay)
+					while t <= l and not done do
+						local qx, qy = ax + (bx - ax) * t / l, ay + (by - ay) * t / l
+						done = qx < x0 or qx > x1 or qy < y0 or qy > y1 or
+								geom.point_in_polygon(pg.cx + (qx - (x0 + x1) / 2) * pg.n,
+								pg.cz + (qy - (y0 + y1) / 2) * pg.n, poly)
+						out[#out + 1] = not done and {qx, qy, (bx - ax) / l, (by - ay) / l} or nil
+						t = t + OUT_STEP
+					end
+					if done then
+						break
+					end
+					t, ax, ay = t - l, bx, by
+				end
 			end
 			if not mx then
 				-- (where it leaves the page, else its end)
@@ -997,13 +1025,14 @@ local function electrical(c, pg)
 			end
 			if not dup then
 				marks[#marks + 1] = {tx, ty, ux, uz, text, L.colors[id] or BLACK,
-					long ~= text and long or nil}
+					long ~= text and long or nil, out = out}
 				log:info("fp pdf: marker page " .. pg.no .. ": " .. text)
 			end
 		end
 	end
-	-- [FP_PDF_RUN_LABEL_FRAME] The markers' arrowheads' boxes before the
-	-- boxes' labels and the markers' texts: those off them all
+	-- [FP_PDF_RUN_LABEL_FRAME] The markers' arrowheads' boxes at their
+	-- crossings before the boxes' labels and the markers' texts: those off
+	-- them all (kept where a marker goes further out along its run)
 	for _, m in ipairs(marks) do
 		local _, ab = arrowhead(m[1], m[2], m[3], m[4])
 		c.add_box(ab)
@@ -1037,16 +1066,17 @@ end
 -- (more columns either side too: a crowd's); none free, the first spot
 -- off the texts alone within LEAD_FAR (the line as before);
 -- ([FP_PDF_RUN_LABEL_FRAME]) none, so with the line across texts; else
--- there ([FP_PDF_ROOM_LABELS])
+-- there ([FP_PDF_ROOM_LABELS]). [FP_PDF_RUN_LABEL_FRAME] (the user's) Before
+-- LEAD_FAR, near at the spots out along the run (m.out) where the
+-- arrowhead meets no text nor arrowhead: the arrowhead there
 local function draw_markers(c, pg, marks)
 	local d = pg.d
 	local function clamp(v, a, b)
 		return math.max(a, math.min(b, v))
 	end
 	for _, m in ipairs(marks) do
-		local tx, ty, ux, uz, text, col = m[1], m[2], m[3], m[4], m[5], m[6]
-		local tri = arrowhead(tx, ty, ux, uz)
-		c.poly(tri, col)
+		local text, col = m[5], m[6]
+		local tx, ty, ux, uz
 		local h, th = P.CAP * TEXT_MM, (P.CAP + P.DESC) * TEXT_MM
 		-- A text's width, its left and bottom edges past the tip, by the way
 		-- the run goes, and its spots' left edges
@@ -1066,21 +1096,34 @@ local function draw_markers(c, pg, marks)
 			end
 			return w, x, y, {x, tx + 1.2, tx - 1.2 - w, tx - w / 2, tx + 2.2 + w, tx - 2.2 - 2 * w}
 		end
-		local step, sgn = th + 0.6, uz < -0.38 and -1 or 1
+		local step = th + 0.6
 		local b = {0, 0, 0, 0}
-		local bx, by, rows, lead, over, farl, across
-		-- (near; then, none free, out to LEAD_FAR; then off the texts alone;
-		-- then so with the line across texts; [FP_AUTO_BOX_LABEL] a named
-		-- unlabelled box's text with its name, m[7], near first)
-		local passes = {{text, LEAD_NEAR, true}, {text, LEAD_FAR, true}, {text, LEAD_FAR, false},
-			{text, LEAD_FAR, false, true}}
-		if m[7] then
-			table.insert(passes, 1, {m[7], LEAD_NEAR, true})
+		local bx, by, rows, lead, over, farl, tip, across
+		-- (near, at the crossing and then out along the run; then, none
+		-- free, out to LEAD_FAR; then off the texts alone; then so with the
+		-- line across texts; [FP_AUTO_BOX_LABEL] a named unlabelled box's
+		-- text with its name, m[7], near first)
+		local here = {m[1], m[2], m[3], m[4]}
+		local passes = {}
+		for i = 0, #m.out do
+			local q = m.out[i] or here
+			if m[7] then
+				passes[#passes + 1] = {m[7], LEAD_NEAR, true, q}
+			end
+			passes[#passes + 1] = {text, LEAD_NEAR, true, q}
 		end
+		passes[#passes + 1] = {text, LEAD_FAR, true, here}
+		passes[#passes + 1] = {text, LEAD_FAR, false, here}
+		passes[#passes + 1] = {text, LEAD_FAR, false, here, true}
 		local w, x, y
 		for _, pass in ipairs(passes) do
-			local s, reach, lines, cross = pass[1], pass[2], pass[3], pass[4]
-			local xs
+			local s, reach, lines, q, cross = pass[1], pass[2], pass[3], pass[4], pass[5]
+			tx, ty, ux, uz = q[1], q[2], q[3], q[4]
+			local _, ab = arrowhead(tx, ty, ux, uz)
+			if q ~= here and not c.free(ab, false) then
+				reach = 0
+			end
+			local sgn, xs = uz < -0.38 and -1 or 1, nil
 			w, x, y, xs = start(s)
 			local cols = {}
 			for i, xx in ipairs(xs) do
@@ -1092,7 +1135,7 @@ local function draw_markers(c, pg, marks)
 			end
 			-- (a spot clamped to the page's edge tried once)
 			local tried = {}
-			for k = 0, 2 * math.ceil(reach / step) do
+			for k = 0, reach > 0 and 2 * math.ceil(reach / step) or -1 do
 				local yy = clamp(y + sgn * step * (k % 2 == 0 and -k / 2 or (k + 1) / 2),
 						d[2] + 0.5, d[4] - 0.5 - h)
 				local row = tried[yy] or {}
@@ -1120,12 +1163,21 @@ local function draw_markers(c, pg, marks)
 				end
 			end
 			if bx then
+				tip = q
 				break
 			end
 		end
 		local unplaced = not bx
 		if unplaced then
 			bx, by = clamp(x, d[1] + 0.5, d[3] - 0.5 - w), clamp(y, d[2] + 0.5, d[4] - 0.5 - h)
+			tip = here
+		end
+		local tri, ab = arrowhead(tip[1], tip[2], tip[3], tip[4])
+		c.poly(tri, col)
+		if tip ~= here then
+			c.add_box(ab)
+			log:info(string.format("fp pdf: marker out page %d: %.2f %.2f %.2f %.2f: %s", pg.no,
+					here[1], here[2], tip[1], tip[2], text))
 		end
 		if lead then
 			c.line(lead[1], lead[2], lead[3], lead[4], {0.3, 0.3, 0.32}, 0.15)
