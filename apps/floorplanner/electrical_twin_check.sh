@@ -93,6 +93,8 @@ def runs(tag):
 a = runs("all")
 assert len(a) == 8, sorted(a)
 bad = []
+def own_label(m):
+	return "%s: %s" % (m.rsplit(" c", 1)[1], a[m]["cable"])
 def bundle(lead, members):
 	l = a[lead]
 	if l["twins"] != members:
@@ -100,10 +102,11 @@ def bundle(lead, members):
 	want = sum(a[m]["own"] for m in members)
 	if l["ticks"] != str(want) or want == 0:
 		bad.append("%s: %s ticks, not %d" % (lead, l["ticks"], want))
-	cables = " + ".join(a[m]["cable"] for m in members)
-	nums = " + ".join(m.rsplit(" c", 1)[1] for m in members)
-	if not l["over"].startswith(cables + " / " + nums + "  "):
-		bad.append("%s: over '%s', not '%s / %s ...'" % (lead, l["over"], cables, nums))
+	# ([FP_RUN_LABEL_ONE_LINE] each circuit's number before its own cable,
+	# "1: MMJ 4x1.5S + 2: MMJ 3x1.5S", the length on the next line)
+	want = " + ".join(own_label(m) for m in members) + " / "
+	if not l["over"].startswith(want):
+		bad.append("%s: over '%s', not '%s...'" % (lead, l["over"], want))
 	wc = " + ".join(a[m]["self"] for m in members)
 	if l["cond"] != wc:
 		bad.append("%s: cond '%s', not '%s'" % (lead, l["cond"], wc))
@@ -126,7 +129,8 @@ def bundle(lead, members):
 bundle("Main board-J1 c1", ["Main board-J1 c1", "Main board-J1 c2", "Main board-J1 c3"])
 bundle("J1-J2 c1", ["J1-J2 c1", "J2-J1 c2"])
 for m in ("J1-Lamp C c3", "J2-Lamp A c1", "J2-Lamp B c2"):
-	if a[m]["twins"] or a[m]["ticks"] != str(a[m]["own"]):
+	if a[m]["twins"] or a[m]["ticks"] != str(a[m]["own"]) or \
+			not a[m]["over"].startswith(own_label(m) + " / "):
 		bad.append("%s alone: %s" % (m, a[m]))
 # Clicks at J1-J2 go round its two runs
 picks = re.findall(r"fp elec twinpick J1 - J2: (.*)", log)
@@ -138,7 +142,8 @@ if sorted(c) != ["J2-J1 c2", "J2-Lamp B c2", "Main board-J1 c2"]:
 	bad.append("filtered: %s" % sorted(c))
 else:
 	j = c["J2-J1 c2"]
-	if j["twins"] or j["ticks"] != str(j["own"]) or " / 2  " not in j["over"] or \
+	if j["twins"] or j["ticks"] != str(j["own"]) or \
+			not j["over"].startswith("2: %s / " % j["cable"]) or \
 			j["cond"] != j["self"]:
 		bad.append("filtered J2-J1: %s" % j)
 if bad:

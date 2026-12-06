@@ -44,7 +44,8 @@
 # hall's part 1) and without in a crowd (Hall B's in the living room's
 # corner); the box table's Label column "*<id>"; the legend's note on
 # them. [FP_PDF_SIGNALS] The runs' control tokens alone ("S(C)") on the
-# line under the circuit number, no conductors text; the legend's
+# line under the circuit and cable's ("2: MMJ 3x1.5S",
+# [FP_RUN_LABEL_ONE_LINE]), no conductors text; the legend's
 # notation and group lines; the box table's inserts with their gangs'
 # group letters, "2×vaihto (A, B)", "-" for a gang controlling nothing
 # (SW K's second, added for the last export). Legend lines wrapped to
@@ -695,9 +696,9 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	print("  legend continued on page %d" % leg[-1])
 	# [FP_PDF_SIGNALS] The legend's notation and group lines (the groups'
 	# letters read there); on the room pages a run's control tokens alone
-	# on the line under its circuit number (the kitchen's three runs to
-	# its lamps and its switch "S(C)" under circuit 2, and circuit 1's
-# there), no conductors text
+	# on the line under its circuit and cable (the kitchen's three runs to
+	# its lamps and its switch "S(C)" under "2: MMJ 3x1.5S", and circuit
+	# 1's under "1: MMJ 3x1.5S"), no conductors text
 	# anywhere, so none on a plain power run; the box table's switch
 	# inserts with their gangs' group letters
 	lg = idx + lt
@@ -713,7 +714,11 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	assert ctl and all(re.fullmatch(r"(%s|-)( (\+ )?(%s|-))*" % (tok, tok), s) for s in ctl), ctl
 	kops, sc = ops["room 2"], "S(%s)" % let["Kitchen 1 + Kitchen 2"]
 	at = [i for i, s in enumerate(kops) if s == sc]
-	assert len(at) >= 3 and all(re.fullmatch(r"\d+", kops[i - 1]) for i in at), (sc, kops)
+	assert len(at) >= 3 and all(re.fullmatch(r"\d+: MMJ 3x1\.5S", kops[i - 1]) for i in at), (sc, kops)
+	# [FP_RUN_LABEL_ONE_LINE] (twins: each circuit's number before its own
+	# cable, the board-J1 runs of circuits 1 and 3)
+	tw = [s for v in ops.values() for s in v if s.startswith("1: none")]
+	assert "1: none + 3: ML 2.5 mm2 x3" in tw, tw
 	bad = [s for v in ops.values() for s in v if s not in ctl and
 			re.search(r"(^| )(PE|N|L\d|-)( |$)", s)]
 	assert not bad, bad
