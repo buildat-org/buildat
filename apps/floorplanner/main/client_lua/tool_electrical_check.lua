@@ -1085,11 +1085,15 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			send({{op = "delete", ent = {id = b.id}}}, done("delete " .. arg))
 		end
 	elseif cmd == "addrun" then
-		-- A run on circuit n from box a to box b: "n a|b"
-		local n, a, b = arg:match("^(%d+) (.-)|(.+)$")
+		-- A run on circuit n from box a to box b, by a point x z if given:
+		-- "n a|b" or "n a|b|x z"
+		local n, a, b = arg:match("^(%d+) ([^|]+)|([^|]+)")
+		local x, z = arg:match("|(%-?%d+) (%-?%d+)$")
 		send({{op = "create", ent = {id = doc().placeholder(), type = "erun",
 				ints = {circuit = circuit_no(tonumber(n)).id, a = by_name(a).id,
-				b = by_name(b).id, route = 2}}}}, done("addrun " .. arg))
+				b = by_name(b).id, route = 2},
+				lists = {pts = x and {tonumber(x), tonumber(z)} or {}}}}},
+				done("addrun " .. arg))
 	elseif cmd == "undo" then
 		doc().undo()
 	elseif cmd == "view" then
