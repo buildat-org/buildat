@@ -408,8 +408,8 @@ end
 -- order the list has them:
 M.WARN_KINDS = {"circuit_runs", "circuit_board", "box_circuit", "data_power",
 	"data_open", "data_mixed", "gang_nothing", "switch_circuit", "switch_other",
-	"pole", "run_board", "section", "exist_stale", "exist_cable", "signal_name",
-	"box_label"}
+	"pole", "run_board", "section", "conduit_full", "exist_stale", "exist_cable",
+	"signal_name", "box_label"}
 -- [FP_EL_UNCHECKED] A run's or a box's checkbox (and the Run tool's): none
 -- of the server's route and circuit rules, none of these warnings
 M.UNCHECKED = "Unchecked (no rules, no warnings)"
@@ -884,29 +884,80 @@ end
 -- simplified: an MMJ's green-yellow core is never a live one, so a run
 -- with no PE still takes a core for it; past five cores (MCMK four and
 -- its concentric earth) the conductors are shared out over the fewest
--- cables
+-- cables. Second, their outer diameters, mm ([FP_CONDUIT_AUTO_SIZE]):
+-- a sheathed cable's by its cores and section, the nearest larger entry
+-- (an MCMK's concentric earth a core), the largest if none; a data cable
+-- (CAT5E/CAT6 U/UTP) 5.5 mm
+-- simplified: one product line's sizes (H07V-U/R wires, MMJ cables, an
+-- MCMK taken as the MMJ of its cores); another's differ by a millimetre
+-- or so; the upgrade a per-plan table
+local WIRE_OD = {["1.5"] = 3.0, ["2.5"] = 3.6, ["4"] = 4.2, ["6"] = 4.8,
+	["10"] = 6.0}
+-- (the largest last)
+local CABLE_OD = {{3, 1.5, 9}, {4, 1.5, 9.8}, {5, 1.5, 10.5}, {3, 2.5, 10},
+	{5, 2.5, 11.5}, {3, 6, 13}, {5, 6, 15.5}}
+local function cable_od(cores, mm)
+	local best = CABLE_OD[#CABLE_OD][3]
+	for _, c in ipairs(CABLE_OD) do
+		if c[1] >= cores and c[2] >= tonumber(mm) and c[3] < best then
+			best = c[3]
+		end
+	end
+	return best
+end
 local function cables(kind, n_pe, n, section)
 	local mm = SECTION_MM[section] or "1.5"
 	if n == 0 then
-		return "none"
+		return "none", {}
 	end
 	if kind == 4 then
-		return "CAT5E"
+		return "CAT5E", {5.5}
 	elseif kind == 1 then
-		return "ML " .. mm .. " mm2 x" .. n
+		local d = {}
+		for i = 1, n do
+			d[i] = WIRE_OD[mm]
+		end
+		return "ML " .. mm .. " mm2 x" .. n, d
 	end
 	local live = n - n_pe
 	local k = math.max(1, math.ceil(live / 4))
-	local out = {}
+	local out, d = {}, {}
 	for i = 1, k do
 		local q = math.floor(live / k) + (i <= live % k and 1 or 0)
 		if kind == 3 then
 			out[i] = "MCMK " .. math.max(2, q) .. "x" .. mm .. "/" .. mm
+			d[i] = cable_od(math.max(2, q) + 1, mm)
 		else
 			out[i] = "MMJ " .. math.max(3, q + 1) .. "x" .. mm .. "S"
+			d[i] = cable_od(math.max(3, q + 1), mm)
 		end
 	end
-	return table.concat(out, " + ")
+	return table.concat(out, " + "), d
+end
+M.cables = cables
+
+-- [FP_CONDUIT_AUTO_SIZE] The smallest standard conduit, not under min,
+-- that cables and wires of these outer diameters fit: one alone at most
+-- 75 % of its inner diameter, several at most 35 % of its inner area
+-- (4 x 1.5 mm2 wires 16 mm, 5 x 20 mm). Second, false when they fit none:
+-- the largest. Inner diameters of flexible PVC conduit (EN 61386-22,
+-- light).
+-- simplified: a min over the largest is used as is, unchecked (its inner
+-- diameter unknown)
+local CONDUITS = {{16, 10.7}, {20, 14.1}, {25, 18.3}, {32, 24.3}, {40, 31.2},
+	{50, 39.6}}
+function M.conduit_size(ods, min)
+	local a = 0
+	for _, d in ipairs(ods) do
+		a = a + d * d
+	end
+	for _, c in ipairs(CONDUITS) do
+		if c[1] >= min and (#ods == 1 and ods[1] <= 0.75 * c[2] or
+				#ods ~= 1 and a <= 0.35 * c[2] * c[2]) then
+			return c[1], true
+		end
+	end
+	return math.max(min, CONDUITS[#CONDUITS][1]), min > CONDUITS[#CONDUITS][1]
 end
 
 function M.items_text(items)
@@ -1007,9 +1058,10 @@ function M.group_legend(ents, der, shown)
 end
 
 -- Everything derived: runs[id] = {pts, on, len, horiz, vert, elev, items,
--- count, text, cable, section, conduit, conduit_d, warn, stack (within
--- one), rev (b toward the board), conduit_exist, exist, partial, buy,
--- buy_cable}; gangs["box:gang"]
+-- count, text, cable, ods (its cables' outer diameters), section, conduit,
+-- conduit_d, tube (its conduit's key), warn, stack (within one), rev (b
+-- toward the board), conduit_exist, exist, partial, buy, buy_cable};
+-- gangs["box:gang"]
 -- = the insert's kind; boxes[id] = {inserts}; groups = {{name, circuit,
 -- chain, loads, feed, last, key, mode, letter}} a group's on each circuit;
 -- control = the control groups (control_groups); circuits[id] = {warn = {...}};
@@ -1109,8 +1161,7 @@ function M.derive(ents, geom)
 			-- (an existing conduit is one)
 			o.conduit = i.conduit == 1 or i.conduit == 0 and c.ints.conduit == 1 or
 					i.exist_conduit == 1
-			o.conduit_d = o.conduit and (i.conduit_d > 0 and i.conduit_d or
-					st.el_conduit_d or 20) or 0
+			o.conduit_d = 0
 			local sec = c.ints.kind == 1 and 4 or i.section > 0 and i.section or
 					c.ints.section
 			o.section = M.SECTIONS[sec]
@@ -1122,8 +1173,56 @@ function M.derive(ents, geom)
 			end
 			local kind = i.cable > 0 and i.cable or c.ints.kind == 1 and 4 or
 					o.conduit and 1 or 2
-			o.cable = cables(kind, n_pe, n, sec)
+			o.cable, o.ods = cables(kind, n_pe, n, sec)
 			o.kind, o.sec = kind, sec
+		end
+	end
+	-- [FP_CONDUIT_AUTO_SIZE] **A conduit's size**: runs of the same two
+	-- boxes, route and points, new or existing, one conduit (twins,
+	-- [FP_DATA_THROUGH]: data cables through two junction boxes), the
+	-- largest size a run of it sets (used as is, "sized up for the
+	-- future"), else sized by all their cables and wires together, not
+	-- under the plan's size
+	local tubes, tids = {}, {}
+	for _, id in ipairs(rids) do
+		local o, i = out.runs[id], ents[id].ints
+		if o.conduit then
+			local p = {}
+			for k, v in ipairs(o.pts) do
+				p[i.a > i.b and #o.pts + 1 - k or k] = string.format("%.0f %.0f",
+						v[1], v[2])
+			end
+			o.tube = math.min(i.a, i.b) .. ":" .. math.max(i.a, i.b) .. ":" .. i.route ..
+					":" .. i.exist_conduit .. ":" .. table.concat(p, " ")
+			if not tubes[o.tube] then
+				tubes[o.tube], tids[#tids + 1] = {}, o.tube
+			end
+			table.insert(tubes[o.tube], id)
+		end
+	end
+	for _, k in ipairs(tids) do
+		local ods, own = {}, 0
+		for _, id in ipairs(tubes[k]) do
+			own = math.max(own, ents[id].ints.conduit_d)
+			for _, d in ipairs(out.runs[id].ods) do
+				ods[#ods + 1] = d
+			end
+		end
+		local d, fits = M.conduit_size(ods, st.el_conduit_d or 16)
+		-- (on a checked run of it: an unchecked one's warnings are dropped)
+		local r = ents[tubes[k][1]]
+		for _, id in ipairs(tubes[k]) do
+			if ents[id].ints.unchecked ~= 1 then
+				r = ents[id]
+				break
+			end
+		end
+		if own == 0 and not fits then
+			warn(out, "conduit_full", r.id, run_name(ents, r, ents[r.ints.circuit]) ..
+					": too full for a " .. d .. " mm conduit")
+		end
+		for _, id in ipairs(tubes[k]) do
+			out.runs[id].conduit_d = own > 0 and own or d
 		end
 	end
 	-- The groups' letters, A to Z, then A2 on; a group over several
@@ -1504,21 +1603,10 @@ function M.listing(ents, geom, der)
 				add("Cable", part, mm, "m", cs)
 			end
 		end
-		-- Runs of the same two boxes, route and points one new conduit, the
-		-- widest (twins, [FP_DATA_THROUGH]: data cables through two junction
-		-- boxes); one in an existing conduit is not bought
-		-- simplified: no fill check of the diameter (CAT5E about 6 mm, a
-		-- 20 mm conduit takes a few)
+		-- Each conduit (derive's tube) once; one there already is not bought
 		if r.conduit and not r.conduit_exist then
-			local e, p = ents[id].ints, {}
-			for i, v in ipairs(r.pts) do
-				p[e.a > e.b and #r.pts + 1 - i or i] = string.format("%.0f %.0f",
-						v[1], v[2])
-			end
-			local k = math.min(e.a, e.b) .. ":" .. math.max(e.a, e.b) .. ":" ..
-					e.route .. ":" .. table.concat(p, " ")
-			local t = tubes[k] or {d = 0, len = r.len, cs = {}}
-			tubes[k], t.d, t.cs[c.ints.number] = t, math.max(t.d, r.conduit_d), true
+			local t = tubes[r.tube] or {d = r.conduit_d, len = r.len, cs = {}}
+			tubes[r.tube], t.cs[c.ints.number] = t, true
 		end
 	end
 	for _, t in pairs(tubes) do

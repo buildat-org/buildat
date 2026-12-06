@@ -25,6 +25,8 @@
 # its height, a box picked by its symbol, a switch clicked off a wall
 # refused, the Box tool's drags moving boxes (along a wall, from the
 # ceiling onto one and off it); then a riser to a floor above, drawn on it too.
+# Conduit sizes ([FP_CONDUIT_AUTO_SIZE]): the pick's cases, the runs' and
+# the listing's, sized by their wires and with one run's own size.
 # Shots of the Electrical view, of it off, of a run's handles, of the
 # Circuits window's To buy page and of the riser (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_check.sh
@@ -214,6 +216,15 @@ frames 10
 screenshot $t/plain.png
 event fp_elec export
 wait_log 10000 Exported to
+event fp_elec conduits auto
+event fp_elec view 4500 3500 9000 select
+event fp_elec pickrun SJ|SW S
+event fp_elec runset conduit_d 25
+wait_log 5000 fp elec: runset conduit_d 25
+sync 5000
+frames 10
+screenshot $t/conduit.png
+event fp_elec conduits own
 C
 	ceiling_switch
 	cat <<C
@@ -283,7 +294,8 @@ cat "$t/f.log" "$t/f2.log" > "$t/all.log"
 #   yellow-green and blue: 8255.93 + 5127.53 + 2860 + 6435 = 22678.46 -> 23
 #   brown: 8255.93 + 5610 + 6435 = 20300.93 -> 21
 #   grey: 5610 + 5127.53 + 2860 = 13597.53 -> 14
-#   conduit 20 mm: (6905.39 + 4500 + 4061.39 + 2000 + 5250) x 1.1 =
+#   conduit 16 mm (sized by its wires, 3 x 2.5 mm2 fit 16 mm, the
+#   plan's smallest): (6905.39 + 4500 + 4061.39 + 2000 + 5250) x 1.1 =
 #   24988.46 -> 25 m
 # Circuit 4: Data 1-Data 2 2900: 3850, CAT5E -> 4 m
 # Boxes: the board; J1, KJ, SJ junction; four lamps' ceiling boxes; four
@@ -310,7 +322,7 @@ ML wire,ML 2.5 mm2 blue,23,m,circuit 3
 ML wire,ML 2.5 mm2 brown,21,m,circuit 3
 ML wire,ML 2.5 mm2 grey,14,m,circuit 3
 ML wire,ML 2.5 mm2 yellow-green,23,m,circuit 3
-Conduit,20 mm,25,m,circuit 3
+Conduit,16 mm,25,m,circuit 3
 CSV
 diff "$t/want.csv" "$t/u/exports/elec-electrical.csv" ||
 	fail "the listing: the export (+) against the hand count (-)"
@@ -432,8 +444,31 @@ assert where("tool_off") == w, where("tool_off")
 # A riser from J1 to a ceiling box 1000 mm east on the floor above, after
 # the export: drawn there too; 1000 along, 3000 up a floor
 assert "fp elec riser: drawn on the upper floor: true, 4000 mm" in log
+# [FP_CONDUIT_AUTO_SIZE] The pick: 35 % of the inner area for several
+# (4 x 1.5 mm2 16 mm, 5 x 20), 75 % of the diameter for one (an MMJ 3x1.5
+# at 9 mm 20, where the area would give 25; an MMJ 3x6 at 13 mm 25), the
+# plan's size the smallest, too many the largest. Too full: the data run
+# unchecked and 40 copies of it on circuits of their own, one conduit of
+# 41 5.5 mm cables, warned once, on a checked copy. Circuit 3's ML 2.5
+# mm2 x3 and x2 fit 16 mm; SJ-SW S's own 25 used as is, the rest's 16 mm (6905.39 + 4061.39 +
+# 2000 + 5250) x 1.1 = 20038.46 -> 21 m, 4500 x 1.1 -> 5 m of 25
+def conduits(tag):
+	return re.findall(r"fp elec conduits " + tag + r": ([^\n]*)", log)
+picks = ["pick ML 1.5 mm2 x1 min 20: 20", "pick ML 1.5 mm2 x4 min 16: 16",
+	"pick ML 1.5 mm2 x5 min 16: 20", "pick ML 2.5 mm2 x3 min 16: 16",
+	"pick ML 2.5 mm2 x4 min 16: 20", "pick ML 2.5 mm2 x60 min 16: 50 full",
+	"pick MMJ 3x1.5S min 16: 20", "pick MMJ 3x6S min 16: 25"]
+runs3 = ["Desk 1-Desk 2", "Main board-SJ", "SJ-Desk 1", "SJ-Outlet S", "SJ-SW S"]
+got = conduits("auto")
+full = [l for l in got if l.startswith("full ")]
+assert len(full) == 1 and full[0].endswith(": too full for a 50 mm conduit (on a checked run)"), full
+got = [l for l in got if not l.startswith("full ")]
+assert got == ["buy 16 mm: 25 m, circuit 3"] + picks + ["run %s: 16" % r for r in runs3] + ["end"], got
+got = [l for l in conduits("own") if not l.startswith("full ")]
+assert got == ["buy 16 mm: 21 m, circuit 3", "buy 25 mm: 5 m, circuit 3"] + picks + \
+		["run %s: %d" % (r, 25 if r == "SJ-SW S" else 16) for r in runs3] + ["end"], got
 print("%d runs and %d switch boxes as counted by hand; the refusals' reasons; undo and import the same; a box and a run's point dragged, undone and refused" %
 		(len(want), len(boxes)))
 PY
 echo "PASS: the electrical case derived and listed as counted by hand, the refusals, the drags, undo, export and import"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/electrical.png, $t/plain.png, $t/handles.png, $t/circuits.png, $t/riser.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/electrical.png, $t/plain.png, $t/handles.png, $t/circuits.png, $t/riser.png, $t/conduit.png"; fi

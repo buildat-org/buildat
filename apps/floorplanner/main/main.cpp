@@ -316,8 +316,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		// The branch point drawn as a ghost in 2D ([FP_GHOST])
 		{"ghost", 0, 1, 0},
 		// [FP_ELECTRICAL] A new box's mounting height by its role, mm over
-		// the floor; a junction box's below the ceiling; a conduit's
-		// diameter where a run gives none
+		// the floor; a junction box's below the ceiling; the smallest
+		// conduit a run's is sized to where it sets none
+		// ([FP_CONDUIT_AUTO_SIZE])
 		// simplified: picks (switch and outlet as Finnish practice, the
 		// rest guesses), each the user's to change in Plan settings
 		{"el_h_switch", 0, 10000, 1050},
@@ -326,7 +327,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"el_h_equipment", 0, 10000, 600},
 		{"el_h_board", 0, 10000, 1500},
 		{"el_h_junction", 0, 5000, 150},
-		{"el_conduit_d", 5, 200, 20},
+		{"el_conduit_d", 5, 200, 16},
 		// The listing's cable: a slack at each box end and a waste on the
 		// whole length ([FP_ELECTRICAL] stage 2)
 		// simplified: picks, the user's to change in Plan settings
@@ -579,8 +580,8 @@ static const sv_<TypeSchema> SCHEMA = {
 	// `pts` (x, z pairs in a's layout) drawn by hand. Its route: 0 in a
 	// wall's cavity, 1 the floor's, 2 the ceiling's, 3 on a wall's surface,
 	// 4 on the ceiling's. conduit 0 the circuit's, 1 in one, 2 not, of
-	// conduit_d mm (0 the settings'); cable 0 by its conductors, 1 ML, 2
-	// MMJ, 3 MCMK, 4 CAT5E; section 0 the circuit's, else as its; elev the
+	// conduit_d mm (0 sized by its contents); cable 0 by its conductors, 1
+	// ML, 2 MMJ, 3 MCMK, 4 CAT5E; section 0 the circuit's, else as its; elev the
 	// height over the floor a wall route runs at, 0 the higher box's. b in
 	// another layout: a riser between the floors. What of it is already
 	// there (a renovation's): exist_conduit 1 its conduit (it is then in

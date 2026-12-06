@@ -1780,8 +1780,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			set(sel.id, {ints = {conduit = v}})
 		end)
 		if r and r.conduit then
-			int_field(sel.id, "Conduit mm (0: " .. settings().el_conduit_d .. ")",
-					"conduit_d", i.conduit_d)
+			int_field(sel.id, "Conduit mm (0: auto)", "conduit_d", i.conduit_d)
 		end
 		-- (the building's own, in a floor that cannot be opened)
 		panel.check(props, "Conduit exists (may cross a closed cavity)",
@@ -1832,8 +1831,11 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				panel.button(row, "None", function() save(function() return false end) end)
 			end
 			panel.label(props, "Cable: " .. r.cable .. ", " .. r.section)
-			panel.label(props, r.conduit and "In a " .. r.conduit_d ..
-					" mm conduit" .. (r.conduit_exist and ", existing" or "") or "No conduit")
+			-- (an existing conduit's size unknown unless its own)
+			panel.label(props, not r.conduit and "No conduit" or r.conduit_exist and
+					"In an existing " .. (i.conduit_d > 0 and i.conduit_d .. " mm " or "") ..
+					"conduit" or "In a " .. r.conduit_d .. " mm conduit (" ..
+					(i.conduit_d > 0 and "set" or "auto") .. ")")
 			local t = {}
 			for k, it in ipairs(r.kind == 1 and r.buy or {}) do
 				t[k] = it.key

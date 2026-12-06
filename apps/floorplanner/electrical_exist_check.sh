@@ -144,8 +144,9 @@ def got(tag):
 #   PE alone (3650 x 1.1 = 4015), J1-O1 and O1-O2 all three (4235 and
 #   3706.01 each): yellow-green 11956.01 -> 12, blue and brown 7941.01
 #   -> 8.
-#   Conduit 20 mm: J1-O1 3575 and J1-SW1 4115.61 (an empty run's, as
-#   before) = 7690.61 -> 8; Main board-J1's and O1-O2's there already.
+#   Conduit 16 mm (3 x 1.5 mm2 and none fit the plan's smallest): J1-O1
+#   3575 and J1-SW1 4115.61 (an empty run's, as before) = 7690.61 -> 8;
+#   Main board-J1's and O1-O2's there already.
 #   Circuit 2: PE missing from an MMJ: a new one whole, 9320.24 x 1.1 =
 #   10252.27 -> 11 m. Circuit 3: all there: nothing.
 #   Boxes: J1, O1-O3, SW1 and the lamp's; SW3 there already: no box and
@@ -162,7 +163,7 @@ Cable,MMJ 3x1.5S,11,m,circuit 2
 ML wire,ML 1.5 mm2 blue,8,m,circuit 1
 ML wire,ML 1.5 mm2 brown,8,m,circuit 1
 ML wire,ML 1.5 mm2 yellow-green,12,m,circuit 1
-Conduit,20 mm,8,m,circuit 1""".splitlines()
+Conduit,16 mm,8,m,circuit 1""".splitlines()
 for a, b in zip(csv + [""] * len(want_csv), want_csv + [""] * len(csv)):
 	if a != b:
 		print("csv got:  " + a + "\ncsv want: " + b)
