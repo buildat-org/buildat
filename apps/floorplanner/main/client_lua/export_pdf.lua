@@ -665,53 +665,65 @@ end
 
 -- [FP_PDF_ROOM_SPLIT] **A box's label on a page**, after the runs'
 -- texts and the labels before it: where the screen put it, unless it
--- meets a text drawn or a box's symbol (syms: paper segments); then at
--- the nearest spot (OFFSETS) on the drawing off the page's lines and
--- texts whose line (below) is 25 mm at most and crosses no text, else
--- where it was. Ending more than 8 mm from its symbol (at sx, sy), a
--- thin dark grey line to it from the text's nearest edge, to 1.3 symbol
--- units off its middle (stack_ends' circle), as the markers' lines
+-- meets a text drawn or a box's symbol (syms: paper segments), or ends
+-- where its line (below) could not be drawn; then at the nearest spot
+-- (OFFSETS) on the drawing off the page's lines and texts whose line is
+-- drawable, else where it was ("unplaced"). Ending more than 8 mm from
+-- its symbol (at sx, sy), a thin dark grey line to it from the text's
+-- nearest edge, to 1.3 symbol units off its middle (stack_ends' circle),
+-- as the markers' lines: 25 mm at most, crossing no text (none else)
 local function box_label(c, pg, t, syms, sx, sy)
 	local d = pg.d
 	local em, deg = t[4] / pg.n, -t[6]
 	local x, y = px(pg, t[1], t[2])
 	local b = layout(x, y, t[3], em, deg, t[7], t[8])
-	-- (the line from a box b: its ends and length)
+	-- (the line from a box b: its ends and length; whether it may be drawn)
 	local function lead(x0, y0, x1, y1)
 		local nx, ny = math.max(x0, math.min(x1, sx)), math.max(y0, math.min(y1, sy))
 		local l = geom.len(nx - sx, ny - sy)
 		local r = 1.3 * SYM_MM / math.max(l, 1e-6)
 		return {nx, ny, sx + (nx - sx) * r, sy + (ny - sy) * r}, l
 	end
-	local hit = not c.free(b, false)
+	local function ok(sg, l)
+		return l <= 8 or l <= 25 and c.seg_free(sg)
+	end
+	local hit = not c.free(b, false) or not ok(lead(b[1], b[2], b[3], b[4]))
 	for _, sg in ipairs(syms) do
 		hit = hit or seg_in_box(sg, b)
 	end
 	local ox, oy = 0, 0
 	if hit then
+		-- (past a spot this far no line is short enough: the label's
+		-- diagonal and its distance out)
+		local _, l0 = lead(b[1], b[2], b[3], b[4])
+		local reach = 25 + l0 + geom.len(b[3] - b[1], b[4] - b[2])
 		local q = {0, 0, 0, 0}
 		for _, o in ipairs(OFFSETS) do
+			if geom.len(o[1], o[2]) > reach then
+				break
+			end
 			q[1], q[2], q[3], q[4] = b[1] + o[1] - 0.3, b[2] + o[2] - 0.3, b[3] + o[1] + 0.3,
 					b[4] + o[2] + 0.3
-			if q[1] >= d[1] and q[2] >= d[2] and q[3] <= d[3] and q[4] <= d[4] and
-					c.free(q, true) then
-				local sg, l = lead(b[1] + o[1], b[2] + o[2], b[3] + o[1], b[4] + o[2])
-				if l <= 8 or l <= 25 and c.seg_free(sg) then
-					ox, oy = o[1], o[2]
-					break
-				end
+			local sg, l = lead(b[1] + o[1], b[2] + o[2], b[3] + o[1], b[4] + o[2])
+			if l <= 25 and q[1] >= d[1] and q[2] >= d[2] and q[3] <= d[3] and q[4] <= d[4] and
+					c.free(q, true) and ok(sg, l) then
+				ox, oy = o[1], o[2]
+				break
 			end
 		end
 	end
-	c.text(x + ox, y + oy, t[3], em, rgb(t[5]), deg, t[7], t[8])
-	b = c.boxes[#c.boxes]
+	-- (its line tested before its text is in the way)
+	b = {b[1] + ox, b[2] + oy, b[3] + ox, b[4] + oy}
 	local sg, far = lead(b[1], b[2], b[3], b[4])
-	if far > 8 then
+	local line = far > 8 and ok(sg, far)
+	c.text(x + ox, y + oy, t[3], em, rgb(t[5]), deg, t[7], t[8])
+	if line then
 		c.line(sg[1], sg[2], sg[3], sg[4], LEAD, 0.15)
 	end
+	local moved = ox ~= 0 or oy ~= 0
 	log:info(string.format("fp pdf: box label page %d: %.2f %.2f %.2f %.2f %.2f %.2f%s%s: %s",
-			pg.no, b[1], b[2], b[3], b[4], sx, sy, hit and " moved" or "",
-			far > 8 and " leader" or "", t[3]))
+			pg.no, b[1], b[2], b[3], b[4], sx, sy, moved and " moved" or hit and " unplaced" or "",
+			line and " leader" or "", t[3]))
 end
 
 -- **The layer on a page**: the lines and texts of the boxes and runs it
@@ -1163,9 +1175,9 @@ local function draw_page(pg)
 				" " .. P.n(d[4] - d[2]) .. " re W n\n"
 		c.put(clip)
 		architecture(c, pg)
+		local t0 = buildat.get_time_us()
 		local marks = job.elec_mode and electrical(c, pg)
 		c.restore()
-		local t0 = buildat.get_time_us()
 		if marks then
 			draw_markers(c, pg, marks)
 		end

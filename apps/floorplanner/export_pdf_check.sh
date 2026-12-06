@@ -124,7 +124,7 @@ BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=pdf timeout 240 "$here/Build/bin/buildat" 
 	-C "$t/c" -D "$t/u" -a app/floorplanner/play -c @"$t/cmds" > "$t/f.log" 2>&1 ||
 	fail "the drive ($t/f.log: $(grep -a "Command sequence failed" "$t/f.log" | tail -1))"
 python3 -I - "$t/f.log" "$t" <<'PY' || fail "the PDFs ($t/f.log)"
-import sys, re, os, subprocess, datetime, zlib
+import sys, re, os, subprocess, datetime, zlib, html
 log, t = open(sys.argv[1], errors="replace").read(), sys.argv[2]
 # The plan's export started from 3D: the plan view for it, then 3D as it was
 views = dict(re.findall(r"fp_view \((\w+)\): ([^\n]*)", log))
@@ -366,32 +366,61 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		continue
 	# [FP_PDF_ROOM_SPLIT] The boxes' labels: no two on a page over each
 	# other; some moved off a text or a symbol (the switches by their
-	# walls); each more than 8 mm from its symbol (Hall outlet 3's, put
-	# past its crowded neighbours on the hall's north wall) and none else
-	# with a thin dark grey line stroked from its edge to 1.3 symbol units
-	# (2.47 mm) off the symbol's middle, a moved one's 25 mm at most
+	# walls; "moved" only when it did, "unplaced" when it found no spot);
+	# a moved one over no line stroked on its page (the symbols' too; its
+	# own line ends on its edge: the box 0.1 mm in) and no other text
+	# (pdftotext's words; one in it of its own text its own); a line from
+	# each more than 8 mm from its symbol (Hall outlet 3's, put past its
+	# crowded neighbours on the hall's north wall), 25 mm at most, unless
+	# unplaced: thin, dark grey, from its edge to 1.3 symbol units (2.47
+	# mm) off the symbol's middle
 	bl = [(int(m[1]), [float(m[k]) for k in range(2, 6)], float(m[6]), float(m[7]), m[8],
 			m[9]) for m in re.finditer(r"fp pdf: box label page (\d+): (-?[\d.]+) (-?[\d.]+) "
-			r"(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)((?: moved)?(?: leader)?): ([^\n]*)", run)]
+			r"(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)((?: moved| unplaced)?(?: leader)?): "
+			r"([^\n]*)", run)]
 	assert any("moved" in l[4] for l in bl), bl
 	for i, a in enumerate(bl):
 		for b in bl[i + 1:]:
 			assert a[0] != b[0] or not overlap(a[1], b[1]), (a, b)
+	def words(no):
+		x = subprocess.run(["pdftotext", "-bbox", "-f", str(no), "-l", str(no), path, "-"],
+				capture_output=True, text=True, check=True).stdout
+		h = float(re.search(r'<page width="[\d.]+" height="([\d.]+)"', x)[1])
+		k = 25.4 / 72
+		return [(float(m[1]) * k, (h - float(m[4])) * k, float(m[3]) * k, (h - float(m[2])) * k,
+				html.unescape(m[5])) for m in re.finditer(r'<word xMin="([\d.]+)" yMin="([\d.]+)" '
+				r'xMax="([\d.]+)" yMax="([\d.]+)">([^<]*)</word>', x)]
+	lead = {}
 	for no, b, sx, sy, how, txt in bl:
 		nx, ny = min(max(sx, b[0]), b[2]), min(max(sy, b[1]), b[3])
 		dist = ((nx - sx) ** 2 + (ny - sy) ** 2) ** 0.5
-		assert (dist > 8) == ("leader" in how), (no, txt, b, sx, sy, how)
-		assert "moved" not in how or dist <= 25, (no, txt, dist)
-		if dist > 8:
+		assert ("leader" not in how or 8 < dist <= 25) and ("moved" not in how or dist <= 25) and \
+				("leader" in how or dist <= 8 or "unplaced" in how), (no, txt, b, sx, sy, how, dist)
+		if "moved" in how:
+			inner = [b[0] + 0.1, b[1] + 0.1, b[2] - 0.1, b[3] - 0.1]
+			bad = [s for s in segs(sts[no - 1]) if hits(s, inner)]
+			assert not bad, (no, txt, b, bad[:3])
+			own = txt.split()
+			for w in words(no):
+				if w[4] in own and b[0] - 0.5 <= w[0] and b[1] - 1 <= w[1] and \
+						w[2] <= b[2] + 0.5 and w[3] <= b[3] + 1:
+					continue
+				# (pdftotext's word boxes ascent to descent: a third in)
+				q = (w[3] - w[1]) / 3
+				assert not overlap(inner, (w[0] + q, w[1] + q, w[2] - q, w[3] - q)), (no, txt, b, w)
+		if "leader" in how:
+			lead[txt] = "moved" if "moved" in how else "screen"
+		if "leader" in how:
 			assert "0.3 0.3 0.32 RG 0.15 w" in sts[no - 1], no
 			f = 1.3 * 1.9 / dist
 			want_l = (nx, ny, sx + (nx - sx) * f, sy + (ny - sy) * f)
 			assert any(all(abs(u - v) < 0.03 for u, v in zip(sg, want_l))
 					for sg in segs(sts[no - 1])), (txt, want_l)
-	far = [l[5] for l in bl if "leader" in l[4]]
-	assert "Hall outlet 3" in far, far
-	print("  box labels: %d apart, moved %s, with a line %s" % (len(bl),
-			[l[5] for l in bl if "moved" in l[4]], far))
+	# (Hall outlet 3's line from where the screen put it, told apart from
+	# a moved label's in the log; the switches' moved within 8 mm)
+	assert lead.get("Hall outlet 3") == "screen", lead
+	print("  box labels: %d apart, moved %s, unplaced %s, with a line %s" % (len(bl),
+			[l[5] for l in bl if "moved" in l[4]], [l[5] for l in bl if "unplaced" in l[4]], lead))
 	kitchen = rooms["room 2"]
 	# KJ's cell on the kitchen's page: its plan point (7500, 2000) on the
 	# paper, in the grid's columns (A..) and rows (1.. down); its marker on
