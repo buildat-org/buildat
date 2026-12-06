@@ -10,10 +10,11 @@
 # run gone, D1 and its own name taken away. The View panel's "Box label"
 # alone: "1-K1", "2-J1", "1,2,3-B Main board" (a board's name always),
 # "D1", "2-K" twice, "3-K", [FP_AUTO_BOX_LABEL] the unlabelled boxes'
-# auto labels "<circuit>-*<id>"; with "Box name" too: "1-K1 J1", "2-K Kitchen 1",
-# "D1" (no generated name after a label), the unlabelled boxes' "1-*<id>
-# <name>", SW W's, its name taken away, "1-*<id>" alone (not "switch box
-# <id>"). A run's panel line and a box's
+# auto labels "<circuit>-*<id>" ("1-*<id>", "3-*<id>"); with "Box name"
+# too: "1-K1 J1", "2-K Kitchen 1", "D1" (no generated name after a
+# label), the unlabelled boxes' "<circuit>-*<id> <name>", SW W's, its
+# name taken away, "1-*<id>" alone (not "switch box <id>"). A run's
+# panel line and a box's
 # panel line (el.box_name, E.elec_name) with the labels; one warning, the
 # kitchen's K (Desk 1's on another circuit; none of the auto labels).
 # Unchecked boxes out of it:

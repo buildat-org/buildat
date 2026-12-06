@@ -42,10 +42,13 @@
 # labels "1-*<id> <name>" (after their circuits, "*<id>" with none) or,
 # where that did not fit, "1-*<id>"; their markers' "p.N C5 1,8-*<id>"
 # with the name where it fits (SJ's) and without in a crowd (Hall B's in
-# the living room's corner); the box table's
-# Label column "1-*<id>" (after the set ones); the legend's note on them. [FP_PDF_SIGNALS] The runs' control tokens alone ("S(C)") on the
-# line under the circuit and cable's ("2: MMJ 3x1.5S",
-# [FP_RUN_LABEL_ONE_LINE]), no conductors text; the legend's
+# the living room's corner); the box table's Label column "1-*<id>"
+# (after the set ones); the legend's note on them; a board's "*<id>"
+# alone (unlabelled for the last export). [FP_PDF_SIGNALS] The runs'
+# control tokens alone ("S(C)") on the line under the circuit and
+# cable's ("2: MMJ 3x1.5S", [FP_RUN_LABEL_ONE_LINE]; two with no number,
+# Kitchen 1's from KJ and the board: both ends labelled), no conductors
+# text; the legend's
 # notation and group lines; the box table's inserts with their gangs'
 # group letters, "2×vaihto (A, B)", "-" for a gang controlling nothing
 # (SW K's second, added for the last export). Legend lines wrapped to
@@ -80,8 +83,8 @@
 # parts for one partly ("conduit, N L1"; "conduit" alone; a cable's
 # conductors never, as it is bought whole), "new" for the rest;
 # equipment's Inserts "connection"; the run table's Conductors as the
-# drawing's labels write them ("N L1 +PE", "S(C)"); the box table's Mount "surface" for
-# the board, "flush" for the rest.
+# drawing's labels write them ("N L1 +PE", "S(C)"); the box table's
+# Mount "surface" for the board, "flush" for the rest.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -210,6 +213,8 @@ event fp_elec sigmode SW W=2,2
 wait_log 5000 fp elec: sigmode SW W=2,2 done
 event fp_elec viewset el_exist 2
 wait_log 5000 fp elec: viewset el_exist 2
+event fp_elec boxlabel Main board=
+wait_log 5000 fp elec: boxlabel Main board= done
 sync 5000
 frames 3
 click Button "Export PDF"
@@ -915,9 +920,10 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	assert ctl and all(re.fullmatch(r"(%s|-)( (\+ )?(%s|-))*" % (tok, tok), s) for s in ctl), ctl
 	kops, sc = ops["room 2"], "S(%s)" % let["Kitchen 1 + Kitchen 2"]
 	at = [i for i, s in enumerate(kops) if s == sc]
-	# (KJ-Kitchen 1's, both labelled, without its circuit's number)
-	assert len([i for i in at if re.fullmatch(r"\d+: MMJ 3x1\.5S", kops[i - 1])]) >= 3 and \
-			all(re.fullmatch(r"(\d+: )?MMJ 3x1\.5S", kops[i - 1]) for i in at), (sc, kops)
+	# (two without their circuit's number, both ends labelled: Kitchen 1's
+	# (K) from KJ (J1) and from the board (B))
+	assert len(at) >= 3 and all(re.fullmatch(r"(\d+: )?MMJ 3x1\.5S", kops[i - 1]) for i in at) and \
+			[kops[i - 1] for i in at].count("MMJ 3x1.5S") == 2, (sc, kops)
 	# [FP_RUN_LABEL_ONE_LINE] (twins: each circuit's number before its own
 	# cable, the board-J1 runs of circuits 1 and 3)
 	tw = [s for v in ops.values() for s in v if s.startswith("1: none")]
@@ -950,17 +956,16 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			brow["G55"][-1] == "existing", brow
 	end = lambda s, n: re.search(r"(^|[ -])%s$" % n, s)
 	rex = {(f[0], f[2]): f[-1] for _, rows in merged["Runs"] for f in rows if f[-1] != "new"}
-	assert len(rex) == 3 and \
-			any(end(a, "HJ") and end(b, "Hall A") and v == "conduit" for (a, b), v in rex.items()) and \
-			any(end(a, "Hall B") and end(b, "Hall outlet 1") and v == "existing" for (a, b), v in rex.items()) and \
-			any(end(a, "J1") and end(b, "HJ") and v == "conduit, N L1" for (a, b), v in rex.items()), rex
+	has = lambda d, a0, b0, v0: any(end(a, a0) and end(b, b0) and v == v0 for (a, b), v in d.items())
+	assert len(rex) == 3 and has(rex, "HJ", "Hall A", "conduit") and \
+			has(rex, "Hall B", "Hall outlet 1", "existing") and \
+			has(rex, "J1", "HJ", "conduit, N L1"), rex
 	print("  existing: G55's box row, runs %s" % sorted(rex.values()))
 	# Conductors: the drawing's notation, control tokens too: J1-HJ's
 	# "N L1 +PE" (N and L1 there), KJ-SW K's switched live
 	cond = {(f[0], f[2]): f[5] for _, rows in merged["Runs"] for f in rows}
-	assert any(end(a, "J1") and end(b, "HJ") and v == "N L1 +PE" for (a, b), v in cond.items()) and \
-			any(a == "2-J1" and end(b, "SW K") and ("S(%s)" % let["Kitchen 1 + Kitchen 2"]) in v.split()
-			for (a, b), v in cond.items()), cond
+	assert has(cond, "J1", "HJ", "N L1 +PE") and any(a == "2-J1" and end(b, "SW K") and
+			sc in v.split() for (a, b), v in cond.items()), cond
 	print("  conductors: %s" % sorted(set(cond.values())))
 # KJ existing and the View panel's existing hidden: not drawn, not in the
 # box table; the living room's marker naming it with no page
@@ -969,7 +974,14 @@ living_no = int(re.search(r"fp pdf: page (\d+) / \d+ room room 1 \(1/2\)", runs[
 kitchen_no = int(re.search(r"fp pdf: page (\d+) / \d+ room room 2 ", runs[2])[1])
 tab = "".join(text(path, int(no)) for no in re.findall(r"fp pdf: page (\d+) / \d+ table", runs[2]))
 tx = text(path, living_no)
-assert not re.search(r"\n\s*2-J1\s+KJ", tab) and re.search(r"\n\s*[\d,]+-B\s+p\.\d+ \w+\s+2-J1\s+-\s", tab), tab
+# ([FP_PDF_TABLE_EXISTING] the board unlabelled now: its auto label
+# "*<id>" alone, no circuits, in its row, its runs' and its markers)
+mb = "*" + ids["Main board"]
+assert not re.search(r"\n\s*2-J1\s+KJ", tab) and \
+		re.search(r"\n\s*\%s Main board\s+p\.\d+ \w+\s+2-J1\s+-\s" % mb, tab), tab
+assert re.search(r"\n\s*\%s\s+Main board\s+1500\s+surface\s" % mb, tab), tab
+bm = re.findall(r"fp pdf: marker page \d+: (p\.\d+ \w+ [^\n]*\*%s\b[^\n]*)\n" % mb[1:], runs[2])
+assert bm and all(re.fullmatch(r"p\.\d+ \w+ \%s( Main board)?" % mb, m) for m in bm), bm
 assert not re.search(r"p\.\d+ \w+ 2-J1", tx) and "fp pdf: marker page %d: 2-J1\n" % living_no in runs[2], tx
 # (on the kitchen's page its runs' markers alone: no box label)
 km = runs[2].count("fp pdf: marker page %d: 2-J1\n" % kitchen_no)

@@ -1294,14 +1294,14 @@ local function legend_layout()
 	lg.f = math.max(MIN_MM / (TEXT_MM * n), math.min(1 / n, lx1 > lg.lx0 and
 			wide / (lx1 - lg.lx0) or math.huge))
 	-- The columns: rows down to the first that does not fit (room kept
-	-- under each for the markers' note)
+	-- under each for the markers' note, its four lines)
 	table.sort(zs, function(a, b) return a > b end)
 	local cont_top = A4H - MARGIN - 8
 	local function column(top)
 		local k = #lg.cols - 1
 		local c = k < 0 and {x = gx, y = LEGEND_TOP + 3, page = 0, h = LEGEND_TOP -
 				MARGIN - STRIP - 30} or {x = k % 2 == 0 and MARGIN + 5 or gx, y = cont_top,
-				page = math.floor(k / 2) + 1, h = cont_top - MARGIN - STRIP - 15}
+				page = math.floor(k / 2) + 1, h = cont_top - MARGIN - STRIP - 18}
 		c.top = top
 		lg.cols[#lg.cols + 1] = c
 		return c
@@ -1416,8 +1416,8 @@ end
 local BOX_COLS, BOX_HEADS = columns({{"Label", 30}, {"Name", 45}, {"Height", 17},
 	{"Mount", 12}, {"Inserts", 48}, {"Cell", 15}, {"Existing", 13}})
 local RUN_COLS, RUN_HEADS = columns({{"From", 26}, {"From cell", 15}, {"To", 26},
-	{"To cell", 15}, {"Cable or wires", 36}, {"Conductors", 28}, {"Length", 12},
-	{"Existing", 22}})
+	{"To cell", 15}, {"Cable or wires", 34}, {"Conductors", 28}, {"Length", 12},
+	{"Existing", 24}})
 local SUB_COLS = {{MARGIN + 5, 180}}
 -- The runs the run table lists: those drawn on this floor with a box on
 -- it (a riser's passing a floor between none)
@@ -1495,7 +1495,8 @@ local function table_rows()
 		-- connection)
 		row(BOX_COLS, {x.label, x.name, i.wall ~= 0 and tostring(i.height) or
 			({[0] = "ceiling", "attic", "crawl space"})[i.place or 0] or "ceiling",
-			i.surface == 1 and "surface" or "flush", ins[x.id] or i.role == el.ROLE.outlet and el.outlet_text(i) or
+			i.surface == 1 and "surface" or "flush",
+			ins[x.id] or i.role == el.ROLE.outlet and el.outlet_text(i) or
 			i.role == el.ROLE.equipment and "connection" or "", at and at.cell or "",
 			i.exist == 1 and "existing" or "new"})
 	end

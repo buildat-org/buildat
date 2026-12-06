@@ -317,7 +317,8 @@ end
 -- numbers of the circuits whose runs reach it sorted ("5,7-J1"); the label
 -- alone with no run; "" with no label ([FP_AUTO_BOX_LABEL] auto: its auto
 -- label, [FP_PDF_TABLE_EXISTING] its circuits and "*" its id, "4-*257",
--- "*257" with no run: the "*" says the user set none)
+-- "*257" with no run or on a board or a cabinet: the "*" says the user
+-- set none)
 -- simplified: a scan of the plan a labelled box (an auto one's too); a
 -- box-to-circuits map kept by the document's generation if a big plan's
 -- lists get slow
@@ -327,7 +328,12 @@ function M.box_label(ents, id, auto)
 		if not (auto and ents[id]) then
 			return ""
 		end
+		-- (a board's and a cabinet's alone: on most circuits, a long list)
+		local r = ents[id].ints.role
 		l = "*" .. id
+		if r == M.ROLE.board or r == M.ROLE.cabinet then
+			return l
+		end
 	end
 	local seen, nums = {}, {}
 	for _, e in pairs(ents) do
