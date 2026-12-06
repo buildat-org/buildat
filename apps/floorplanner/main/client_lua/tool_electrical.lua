@@ -2769,13 +2769,41 @@ local function build_lines(y)
 	-- the runs' labels only (wires), and so the walls (the ones near the
 	-- run placed)
 	local syms, blocks, wires, near = {}, {}, {}, {}
-	local function off_walls(r)
+	-- [FP_PDF_RUN_LABEL_FRAME] A PDF's (el_frames: each run's pages'
+	-- drawings {x0, z0, x1, z1}, plan mm): a run's label inside one of its
+	-- pages' drawings and across the edge of none (wholly off one: there
+	-- the run leaves the page; uncut: off them all will do); none given,
+	-- anywhere
+	-- simplified: by the label's bounding box: a turned label just off a
+	-- drawing's corner counts as across it
+	local frames = st.el_frames
+	local function framed(r, _, run, off)
+		local fs = frames and frames[run]
+		if not fs then
+			return true
+		end
+		local ex, ez = reach_xz(r)
+		local x0, z0, x1, z1 = r.cx - ex, r.cz - ez, r.cx + ex, r.cz + ez
+		local inside = false
+		for _, f in ipairs(fs) do
+			local within = x0 >= f[1] and z0 >= f[2] and x1 <= f[3] and z1 <= f[4]
+			if not within and x1 > f[1] and x0 < f[3] and z1 > f[2] and z0 < f[4] then
+				return false
+			end
+			inside = inside or within
+		end
+		return inside or off
+	end
+	local function uncut(r, _, run)
+		return framed(r, nil, run, true)
+	end
+	local function off_walls(r, _, run)
 		for _, q in ipairs(near) do
 			if overlap(r, q) then
 				return false
 			end
 		end
-		return true
+		return framed(r, nil, run)
 	end
 	local function free(r, own, run)
 		for _, q in ipairs(syms) do
@@ -2793,7 +2821,7 @@ local function build_lines(y)
 				return false
 			end
 		end
-		return not run or off_walls(r)
+		return not run or off_walls(r, nil, run)
 	end
 	-- The first free of the candidates {x, z, ha, va, rects...}, else the
 	-- first; its rectangles placed
@@ -3186,14 +3214,24 @@ local function build_lines(y)
 						cands[#cands + 1] = {bx, bz, ha2, va2, block(bx, bz, lx, lz, tt, tm, ha2, va2),
 							yaw = math.deg(math.atan2(-lz, lx)), text = tt}
 					end
-					-- (the first free, else the smallest)
+					-- (the first free, else the smallest; [FP_PDF_RUN_LABEL_FRAME]
+					-- a PDF's none free, the smallest inside one of its pages'
+					-- drawings, else across no drawing's edge)
 					local c = cands[1]
 					if avoid then
 						c = cands[#cands]
+						local found = false
 						for _, k in ipairs(cands) do
 							if free(k[5], nil, id) then
-								c = k
+								c, found = k, true
 								break
+							end
+						end
+						for _, ok in ipairs(frames and not found and {framed, uncut} or {}) do
+							for i = #cands, 1, -1 do
+								if not found and ok(cands[i][5], nil, id) then
+									c, found = cands[i], true
+								end
 							end
 						end
 					end
@@ -3244,13 +3282,16 @@ local function build_lines(y)
 						end
 					end
 				end
-				if short then
-					-- A PDF's label too long for its run at the least text: level,
-					-- in one block at the text's size beside the run, the first
-					-- free of its middle's sides and then further along; else the
-					-- first off the walls; else beside the middle
+				-- A PDF's label too long for its run at the least text: level,
+				-- in one block at the text's size beside the run, the first
+				-- free of its middle's sides and then further along; else the
+				-- first off the walls; else ([FP_PDF_RUN_LABEL_FRAME]) the first
+				-- inside one of its pages' drawings; else beside the middle. Its
+				-- text, that spot (a PDF's none: nil), the first across no
+				-- drawing's edge, the first
+				local function level()
 					local text = over_t and cond and over_t .. "\n" .. cond or over_t or cond
-					local c, wall, first
+					local c, wall, inside, off, first
 					for _, f in ipairs(avoid and {0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8} or {0.5}) do
 						local px, pz, dx, dz = middle(pts, f)
 						for _, k in ipairs({1, -1}) do
@@ -3265,31 +3306,52 @@ local function build_lines(y)
 								c = k2
 								break
 							end
-							wall = wall or avoid and off_walls(r) and k2
+							wall = wall or avoid and off_walls(r, nil, id) and k2
+							inside = inside or avoid and frames and framed(r, nil, id) and k2
+							off = off or avoid and frames and uncut(r, nil, id) and k2
 						end
 						if c then
 							break
 						end
 					end
-					c = c or wall or first
+					return text, c or wall or inside or (not frames and first or nil), off, first
+				end
+				local function draw_level(text, c)
 					mx, mz, ux, uz = c[6], c[7], c[8], c[9]
 					blocks[#blocks + 1], bl[1] = c[5], c[5]
 					text3d(c[1], y, c[2], text, tm, col, 0, c[3], c[4])
+				end
+				if short then
+					local text, c, off, first = level()
+					draw_level(text, c or off or first)
 				else
 					-- (meeting something, then on the run's side of the walls:
-					-- in its room)
-					local cd = avoid and (place(free) or place(off_walls)) or
-							arrange(0.5, 0.8 * s + 0.15 * tm, 1, -1)
-					mx, mz, ux, uz = cd[1], cd[2], cd[3], cd[4]
-					local lx, lz = label_u(ux, uz)
-					-- Up on the text: the run's left as it reads
-					local vx, vz = -lz, lx
-					local yaw = math.deg(math.atan2(-lz, lx))
-					for _, k in ipairs({{cd.o, over_t, fo}, {cd.u, cond, fc}}) do
-						if k[1] then
-							blocks[#blocks + 1], bl[#bl + 1] = k[1].r, k[1].r
-							text3d(mx + vx * k[1].g, y, mz + vz * k[1].g, k[2], k[3], col, yaw,
-									magic.HA_CENTER, k[1].va)
+					-- in its room; [FP_PDF_RUN_LABEL_FRAME] then a PDF's inside
+					-- one of its pages' drawings; none, level if that is; else
+					-- across no drawing's edge, along the run, else level; else
+					-- as before)
+					local cd = avoid and (place(free) or place(off_walls) or frames and place(framed))
+					local text, lc, off
+					if avoid and frames and not cd then
+						text, lc, off = level()
+						cd = not lc and place(uncut)
+						lc = lc or not cd and off
+					end
+					if lc then
+						draw_level(text, lc)
+					else
+						cd = cd or arrange(0.5, 0.8 * s + 0.15 * tm, 1, -1)
+						mx, mz, ux, uz = cd[1], cd[2], cd[3], cd[4]
+						local lx, lz = label_u(ux, uz)
+						-- Up on the text: the run's left as it reads
+						local vx, vz = -lz, lx
+						local yaw = math.deg(math.atan2(-lz, lx))
+						for _, k in ipairs({{cd.o, over_t, fo}, {cd.u, cond, fc}}) do
+							if k[1] then
+								blocks[#blocks + 1], bl[#bl + 1] = k[1].r, k[1].r
+								text3d(mx + vx * k[1].g, y, mz + vz * k[1].g, k[2], k[3], col, yaw,
+										magic.HA_CENTER, k[1].va)
+							end
 						end
 					end
 				end
