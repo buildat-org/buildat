@@ -368,8 +368,8 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	# other; some moved off a text or a symbol (the switches by their
 	# walls); each more than 8 mm from its symbol (Hall outlet 3's, put
 	# past its crowded neighbours on the hall's north wall) and none else
-	# with a thin line stroked from its edge to 1.3 symbol units (2.47 mm)
-	# off the symbol's middle
+	# with a thin dark grey line stroked from its edge to 1.3 symbol units
+	# (2.47 mm) off the symbol's middle, a moved one's 25 mm at most
 	bl = [(int(m[1]), [float(m[k]) for k in range(2, 6)], float(m[6]), float(m[7]), m[8],
 			m[9]) for m in re.finditer(r"fp pdf: box label page (\d+): (-?[\d.]+) (-?[\d.]+) "
 			r"(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)((?: moved)?(?: leader)?): ([^\n]*)", run)]
@@ -381,7 +381,9 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		nx, ny = min(max(sx, b[0]), b[2]), min(max(sy, b[1]), b[3])
 		dist = ((nx - sx) ** 2 + (ny - sy) ** 2) ** 0.5
 		assert (dist > 8) == ("leader" in how), (no, txt, b, sx, sy, how)
+		assert "moved" not in how or dist <= 25, (no, txt, dist)
 		if dist > 8:
+			assert "0.3 0.3 0.32 RG 0.15 w" in sts[no - 1], no
 			f = 1.3 * 1.9 / dist
 			want_l = (nx, ny, sx + (nx - sx) * f, sy + (ny - sy) * f)
 			assert any(all(abs(u - v) < 0.03 for u, v in zip(sg, want_l))

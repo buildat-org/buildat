@@ -41,7 +41,8 @@ local ALL_SCALES = {20, 25, 50, 100, 200, 500, 1000}
 -- twin's lanes)
 local PAD, OVERLAP, TEXT_MM, MIN_MM, SYM_MM, PX_MM = 300, 200, 2.5, 2, 1.9, 0.25
 local ROW = 5
-local BLACK, GREY = {0.1, 0.1, 0.12}, {0.45, 0.45, 0.48}
+-- (and the leaders' dark grey)
+local BLACK, GREY, LEAD = {0.1, 0.1, 0.12}, {0.45, 0.45, 0.48}, {0.3, 0.3, 0.32}
 local HA_L, HA_R, VA_T, VA_B = magic.HA_LEFT, magic.HA_RIGHT, magic.VA_TOP,
 		magic.VA_BOTTOM
 
@@ -666,14 +667,22 @@ end
 -- texts and the labels before it: where the screen put it, unless it
 -- meets a text drawn or a box's symbol (syms: paper segments); then at
 -- the nearest spot (OFFSETS) on the drawing off the page's lines and
--- texts, else where it was. Ending more than 8 mm from its symbol (at sx,
--- sy), a thin line to it from the text's nearest edge, to 1.3 symbol
--- units off its middle (stack_ends' circle)
+-- texts whose line (below) is 25 mm at most and crosses no text, else
+-- where it was. Ending more than 8 mm from its symbol (at sx, sy), a
+-- thin dark grey line to it from the text's nearest edge, to 1.3 symbol
+-- units off its middle (stack_ends' circle), as the markers' lines
 local function box_label(c, pg, t, syms, sx, sy)
 	local d = pg.d
 	local em, deg = t[4] / pg.n, -t[6]
 	local x, y = px(pg, t[1], t[2])
 	local b = layout(x, y, t[3], em, deg, t[7], t[8])
+	-- (the line from a box b: its ends and length)
+	local function lead(x0, y0, x1, y1)
+		local nx, ny = math.max(x0, math.min(x1, sx)), math.max(y0, math.min(y1, sy))
+		local l = geom.len(nx - sx, ny - sy)
+		local r = 1.3 * SYM_MM / math.max(l, 1e-6)
+		return {nx, ny, sx + (nx - sx) * r, sy + (ny - sy) * r}, l
+	end
 	local hit = not c.free(b, false)
 	for _, sg in ipairs(syms) do
 		hit = hit or seg_in_box(sg, b)
@@ -686,18 +695,19 @@ local function box_label(c, pg, t, syms, sx, sy)
 					b[4] + o[2] + 0.3
 			if q[1] >= d[1] and q[2] >= d[2] and q[3] <= d[3] and q[4] <= d[4] and
 					c.free(q, true) then
-				ox, oy = o[1], o[2]
-				break
+				local sg, l = lead(b[1] + o[1], b[2] + o[2], b[3] + o[1], b[4] + o[2])
+				if l <= 8 or l <= 25 and c.seg_free(sg) then
+					ox, oy = o[1], o[2]
+					break
+				end
 			end
 		end
 	end
 	c.text(x + ox, y + oy, t[3], em, rgb(t[5]), deg, t[7], t[8])
 	b = c.boxes[#c.boxes]
-	local nx, ny = math.max(b[1], math.min(b[3], sx)), math.max(b[2], math.min(b[4], sy))
-	local far = geom.len(nx - sx, ny - sy)
+	local sg, far = lead(b[1], b[2], b[3], b[4])
 	if far > 8 then
-		local r = 1.3 * SYM_MM / far
-		c.line(nx, ny, sx + (nx - sx) * r, sy + (ny - sy) * r, rgb(t[5]), 0.15)
+		c.line(sg[1], sg[2], sg[3], sg[4], LEAD, 0.15)
 	end
 	log:info(string.format("fp pdf: box label page %d: %.2f %.2f %.2f %.2f %.2f %.2f%s%s: %s",
 			pg.no, b[1], b[2], b[3], b[4], sx, sy, hit and " moved" or "",
