@@ -41,6 +41,9 @@ local ALL_SCALES = {20, 25, 50, 100, 200, 500, 1000}
 -- twin's lanes)
 local PAD, OVERLAP, TEXT_MM, MIN_MM, SYM_MM, PX_MM = 300, 200, 2.5, 2, 1.9, 0.25
 local ROW = 5
+-- The legend's columns' left edge on page 1 and their width (paper mm)
+local LEGEND_X = A4W / 2 + 5
+local LEGEND_W = A4W - MARGIN - 3 - LEGEND_X
 -- [FP_PDF_ROOM_SPLIT] Paper mm: a marker's or a box label's line to its
 -- text this long at most; a marker finding no spot so, this long (a
 -- crowd's)
@@ -386,8 +389,13 @@ local function elec_at(n)
 			over[k] = v
 		end
 		-- All circuits, no warnings; on the drawing a box's label and a run's
-		-- cable and circuit (E.elec_collect has them as a PDF's), the legend
+		-- cable and circuit (E.elec_collect has them as a PDF's), the legend;
+		-- [FP_PDF_SIGNALS] a run's control tokens "S(A) 2T(B)" under its
+		-- circuit, the legend's notation and group lines
 		over.el_circuit, over.el_warn, over.el_labels = 0, 0, 2 + 4 + 128
+		over.el_signals = true
+		-- (its lines wrapped to a column's width at the text's size)
+		over.el_legend_w = LEGEND_W * n
 		over.el_text, over.el_sym, over.el_text_min = TEXT_MM * n, SYM_MM * n, MIN_MM * n
 		-- (a line's width as block() squeezes it at most: its labels placed
 		-- at the PDF's size)
@@ -806,8 +814,11 @@ end
 -- nearest edge, to 1.3 symbol units off its middle (stack_ends' circle),
 -- as the markers' lines: LEAD_NEAR at most, crossing no text (none else).
 -- [FP_AUTO_BOX_LABEL] A named unlabelled box's ("*257 Hall", the
--- collect's) so where it needs no line, else its short text ("*257")
-local function box_label(c, pg, t, syms, sx, sy, short)
+-- collect's) so where it needs no line, else its short text ("*257").
+-- [FP_PDF_SIGNALS] texts: the ones to try, longest first ("*257 Hall
+-- h1480", "*257 h1480", "*257"): each where it needs no line, the last
+-- anywhere its line reaches
+local function box_label(c, pg, t, syms, sx, sy, texts)
 	local d = pg.d
 	local em, deg = t[4] / pg.n, -t[6]
 	local x, y = px(pg, t[1], t[2])
@@ -826,7 +837,9 @@ local function box_label(c, pg, t, syms, sx, sy, short)
 	local function place(text, most)
 		local b = layout(x, y, text, em, deg, t[7], t[8])
 		local sg0, l0 = lead(b)
-		local hit = not c.free(b, false) or not ok(sg0, l0, most)
+		-- ([FP_PDF_SIGNALS] off the drawing too: a longer text cut there)
+		local hit = not c.free(b, false) or not ok(sg0, l0, most) or b[1] < d[1] or
+				b[2] < d[2] or b[3] > d[3] or b[4] > d[4]
 		for _, sg in ipairs(syms) do
 			hit = hit or seg_in_box(sg, b)
 		end
@@ -849,11 +862,17 @@ local function box_label(c, pg, t, syms, sx, sy, short)
 		end
 		return b, 0, 0, true, false
 	end
-	local text = t[3]
-	local b, ox, oy, hit, found = place(text, short ~= text and 8 or LEAD_NEAR)
-	if not found and short ~= text then
-		text = short
-		b, ox, oy, hit, found = place(text, LEAD_NEAR)
+	local u = {}
+	for _, s in ipairs(texts) do
+		u[#u + 1] = s ~= u[#u] and s or nil
+	end
+	local text, b, ox, oy, hit, found
+	for i, s in ipairs(u) do
+		text = s
+		b, ox, oy, hit, found = place(s, i < #u and 8 or LEAD_NEAR)
+		if found then
+			break
+		end
 	end
 	-- (its line tested before its text is in the way)
 	b = moved(b, ox, oy, 0)
@@ -904,7 +923,10 @@ local function electrical(c, pg)
 		if pg.boxes[t[9]] then
 			local q = at[t[9]]
 			local sx, sy = px(pg, q.x, q.z)
-			box_label(c, pg, t, syms, sx, sy, box_text(t[9]))
+			-- ([FP_PDF_SIGNALS] a wall box's height after its name: "h1480")
+			local i, short = E.doc.ents[t[9]].ints, box_text(t[9])
+			local h = i.wall ~= 0 and " h" .. i.height or ""
+			box_label(c, pg, t, syms, sx, sy, {t[3] .. h, short .. h, short})
 		end
 	end
 	-- The markers, drawn after the drawing's clip (draw_markers); a box's
@@ -1105,6 +1127,15 @@ local function draw_markers(c, pg, marks)
 	end
 end
 
+-- [FP_PDF_SIGNALS] A list's row's light grey band (every other row's,
+-- under its texts; prints in greyscale), h high round a TEXT_MM line at
+-- y (centred on its descent to cap height: y - 0.55 to y + 1.8)
+local SHADE = {0.92, 0.92, 0.92}
+local function band(c, x0, x1, y, h)
+	local m = y + 0.6
+	c.poly({{x0, m - h / 2}, {x1, m - h / 2}, {x1, m + h / 2}, {x0, m + h / 2}}, SHADE)
+end
+
 -- A table's row: texts in columns {x, width}, each squeezed to its width,
 -- to MIN_MM wide at most
 -- simplified: past that cut short ("..."), not wrapped
@@ -1130,7 +1161,9 @@ end
 -- and cut between its rows into columns: page 1's right one, then two a
 -- page on pages of their own ([FP_PDF_ROOM_SPLIT]); each column {x, y on
 -- its paper, the plan z of its top and bottom, its page (0: page 1)}
--- simplified: a line too long for its column at MIN_MM runs past it
+-- simplified: a line wrapped to the column at TEXT_MM ([FP_PDF_SIGNALS]:
+-- build_lines, el_legend_w) still too long (a word, the symbols left of
+-- x0) shrinks the whole legend, to MIN_MM at least; past that it runs over
 local LEGEND_TOP = A4H - MARGIN - 18
 local function legend_layout()
 	local L = elec_at(job.legend_n)
@@ -1148,15 +1181,14 @@ local function legend_layout()
 			lg.lx0 = math.min(lg.lx0, l[1], l[3])
 		end
 	end
-	-- (its width as block() estimates a text's: half an em a character)
+	-- (its width as Helvetica has it)
 	local lx1 = lg.lx0
 	for _, t in ipairs(L.texts) do
 		if t[9] == "legend" then
-			lx1 = math.max(lx1, t[1] + #P.winansi(t[3]) * 0.5 * t[4])
+			lx1 = math.max(lx1, t[1] + P.width(P.winansi(t[3])) * t[4])
 		end
 	end
-	local gx = A4W / 2 + 5
-	local wide, n = A4W - MARGIN - 3 - gx, job.legend_n
+	local gx, wide, n = LEGEND_X, LEGEND_W, job.legend_n
 	lg.f = math.max(MIN_MM / (TEXT_MM * n), math.min(1 / n, lx1 > lg.lx0 and
 			wide / (lx1 - lg.lx0) or math.huge))
 	-- The columns: rows down to the first that does not fit (room kept
@@ -1244,8 +1276,13 @@ local function index_page(c, pg)
 	local step = math.min(ROW, (top - MARGIN - STRIP - 5) / n)
 	local cols = {{MARGIN + 5, 50}, {MARGIN + 55, 25}, {MARGIN + 80, 15}}
 	row_text(c, top, cols, {"Room", "Net area", "Page"}, true)
+	c.line(MARGIN + 4, top - 1.9, MARGIN + 96, top - 1.9, BLACK, 0.2)
 	local total = 0
 	for i, rm in ipairs(job.rooms) do
+		if i % 2 == 0 then
+			band(c, MARGIN + 4, MARGIN + 96, top - i * step, step)
+			c.fill_rgb(BLACK)
+		end
 		row_text(c, top - i * step, cols, {rm.name, E.m2(rm.net), not rm.first and "-" or
 				rm.first == rm.last and tostring(rm.first) or rm.first .. "-" .. rm.last})
 		total = total + rm.net
@@ -1266,8 +1303,8 @@ end
 -- simplified: a fixed row height, a long name squeezed into its column
 local BOX_COLS = {{MARGIN + 5, 28}, {MARGIN + 33, 52}, {MARGIN + 85, 18},
 	{MARGIN + 103, 52}, {MARGIN + 155, 15}, {MARGIN + 170, 15}}
-local RUN_COLS = {{MARGIN + 5, 50}, {MARGIN + 55, 50}, {MARGIN + 105, 60},
-	{MARGIN + 165, 20}}
+local RUN_COLS = {{MARGIN + 5, 45}, {MARGIN + 50, 45}, {MARGIN + 95, 15},
+	{MARGIN + 110, 55}, {MARGIN + 165, 20}}
 -- The runs the run table lists: those drawn on this floor with a box on
 -- it (a riser's passing a floor between none)
 local function floor_runs()
@@ -1281,61 +1318,92 @@ local function floor_runs()
 	end
 	return out
 end
+-- [FP_PDF_SIGNALS] A box's place in drawing order: its page, its cell's
+-- row (top down) and column (left to right); on no page last
+local function place_key(id)
+	local at = job.box_at[id]
+	local col, row = (at and at.cell or ""):match("^(%a+)(%d+)$")
+	return at and at.page or math.huge, tonumber(row) or 0, col or ""
+end
+-- (rows of keys k, then id)
+local function by_key(a, b)
+	for i = 1, #a.k do
+		if a.k[i] ~= b.k[i] then
+			return a.k[i] < b.k[i]
+		end
+	end
+	return a.id < b.id
+end
 local function table_rows()
 	local d, rows = E.doc, {}
-	rows[#rows + 1] = {cols = BOX_COLS, bold = true, head = "Boxes"}
+	-- ([FP_PDF_SIGNALS] in drawing order, then by label and name)
+	rows[#rows + 1] = {cols = BOX_COLS, bold = true, head = "Boxes, by page and cell"}
 	rows[#rows + 1] = {cols = BOX_COLS, bold = true, t = {"Label", "Name",
 		"Height", "Switch inserts", "Page", "Cell"}}
 	local list = {}
-	-- ([FP_AUTO_BOX_LABEL] an unlabelled box's auto label "*257", after the
-	-- set ones, by name)
 	for id, b in pairs(job.boxes) do
-		local set = el.box_label(d.ents, id)
-		list[#list + 1] = {id = id, set = set, label = el.box_label(d.ents, id, true),
-			name = el.box_name(d.ents, id, true), b = b}
+		local label, name = el.box_label(d.ents, id, true), el.box_name(d.ents, id, true)
+		local pg, row, col = place_key(id)
+		list[#list + 1] = {id = id, label = label, name = name, b = b,
+			k = {pg, row, col, label, name}}
 	end
-	table.sort(list, function(a, b)
-		if (a.set == "") ~= (b.set == "") then
-			return a.set ~= ""
-		end
-		return a.set ~= b.set and a.set < b.set or a.set == b.set and
-				(a.name ~= b.name and a.name < b.name or a.name == b.name and a.id < b.id)
-	end)
+	table.sort(list, by_key)
 	local ins = elec_at(job.legend_n).inserts
-	for _, x in ipairs(list) do
+	-- (each data row its column heads, repeated on a page it starts, and
+	-- its number under them: the bands every other one across pages)
+	local heads = rows[#rows]
+	for k, x in ipairs(list) do
 		local i, at = x.b.e.ints, job.box_at[x.id]
-		rows[#rows + 1] = {cols = BOX_COLS, t = {x.label, x.name,
+		rows[#rows + 1] = {cols = BOX_COLS, sec = heads, i = k, t = {x.label, x.name,
 			i.wall ~= 0 and tostring(i.height) or "ceiling", ins[x.id] or "",
 			at and tostring(at.page) or "-", at and at.cell or ""}}
 	end
 	rows[#rows + 1] = {gap = true}
-	rows[#rows + 1] = {cols = RUN_COLS, bold = true, head = "Runs"}
-	rows[#rows + 1] = {cols = RUN_COLS, bold = true, t = {"From", "To",
+	-- ([FP_PDF_SIGNALS] by circuit, none last; then the From box's place,
+	-- then the To box's)
+	-- simplified: a run is on its one circuit (twins are runs of their own)
+	rows[#rows + 1] = {cols = RUN_COLS, bold = true, head = "Runs, by circuit"}
+	rows[#rows + 1] = {cols = RUN_COLS, bold = true, t = {"From", "To", "Circuit",
 		"Cable or wires", "Length"}}
 	local der, runs = E.elec_derived(), {}
 	for _, id in ipairs(floor_runs()) do
 		local e = d.ents[id]
+		local c = d.ents[e.ints.circuit]
+		local n = c and c.ints.number
+		local p1, r1, c1 = place_key(e.ints.a)
+		local p2, r2, c2 = place_key(e.ints.b)
 		runs[#runs + 1] = {id = id, a = box_text(e.ints.a, true), b = box_text(e.ints.b, true),
-			r = der.runs[id]}
+			r = der.runs[id], n = n, k = {n or math.huge, p1, r1, c1, p2, r2, c2}}
 	end
-	table.sort(runs, function(a, b)
-		return a.a ~= b.a and a.a < b.a or a.a == b.a and (a.b ~= b.b and a.b < b.b or
-				a.b == b.b and a.id < b.id)
-	end)
-	for _, r in ipairs(runs) do
-		rows[#rows + 1] = {cols = RUN_COLS, t = {r.a, r.b, r.r.cable or "",
-			string.format("%.1f m", r.r.len / 1000)}}
+	table.sort(runs, by_key)
+	heads = rows[#rows]
+	for k, r in ipairs(runs) do
+		rows[#rows + 1] = {cols = RUN_COLS, sec = heads, i = k, t = {r.a, r.b,
+			r.n and tostring(r.n) or "-",
+			r.r.cable or "", string.format("%.1f m", r.r.len / 1000)}}
 	end
 	return rows
 end
 local TABLE_TOP, TABLE_BOTTOM = A4H - MARGIN - 10, MARGIN + STRIP + 5
 local function table_page(c, pg)
 	local y = TABLE_TOP
+	local x0, x1 = MARGIN + 4, A4W - MARGIN - 4
+	local list = {pg.rows_list[1] and pg.rows_list[1].sec or nil}
 	for _, r in ipairs(pg.rows_list) do
+		list[#list + 1] = r
+	end
+	for _, r in ipairs(list) do
 		if r.head then
 			c.fill_rgb(BLACK)
 			c.put(P.text(MARGIN + 5, y, 4, r.head, 0, nil, true))
 		elseif r.t then
+			-- (every other row banded, a rule under the column heads: a row
+			-- read across)
+			if r.bold then
+				c.line(x0, y - 1.9, x1, y - 1.9, BLACK, 0.2)
+			elseif r.i % 2 == 0 then
+				band(c, x0, x1, y, ROW)
+			end
 			c.fill_rgb(BLACK)
 			row_text(c, y, r.cols, r.t, r.bold)
 		end
@@ -1453,6 +1521,8 @@ local function plan_pages()
 	end
 	-- The tables after page 1, as many pages as their rows take
 	local per = math.floor((TABLE_TOP - TABLE_BOTTOM) / ROW) + 1
+	-- ([FP_PDF_SIGNALS] a page after the first a row less: its column
+	-- heads repeated)
 	-- (as table_rows makes them)
 	local trows = 0
 	if job.elec_mode then
@@ -1462,7 +1532,7 @@ local function plan_pages()
 		end
 		trows = trows + #floor_runs()
 	end
-	local ntab = math.ceil(trows / per)
+	local ntab = trows > 0 and 1 + math.ceil(math.max(0, trows - per) / (per - 1)) or 0
 	for k = 1, ntab do
 		pages[#pages + 1] = {kind = "table", k = k, w = A4W, h = A4H}
 	end
@@ -1511,7 +1581,8 @@ local function plan_pages()
 		for k = 1, ntab do
 			local pg = pages[#pages - #room_pages - ntab + k]
 			pg.rows_list = {}
-			for i = (k - 1) * per + 1, math.min(#rows, k * per) do
+			for i = k == 1 and 1 or per + (k - 2) * (per - 1) + 1, math.min(#rows,
+					per + (k - 1) * (per - 1)) do
 				pg.rows_list[#pg.rows_list + 1] = rows[i]
 			end
 		end

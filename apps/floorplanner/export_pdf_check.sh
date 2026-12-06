@@ -43,7 +43,24 @@
 # markers' "p.N C5 *<id>" with the name where it fits (Hall B's on the
 # hall's part 1) and without in a crowd (Hall B's in the living room's
 # corner); the box table's Label column "*<id>"; the legend's note on
-# them.
+# them. [FP_PDF_SIGNALS] The runs' control tokens alone ("S(C)") on the
+# line under the circuit number, no conductors text; the legend's
+# notation and group lines; the box table's inserts with their gangs'
+# group letters, "2×vaihto (A, B)", "-" for a gang controlling nothing
+# (SW K's second, added for the last export). Legend lines wrapped to
+# their column at their words (SW S renamed long for the last export:
+# its group's line), the rest indented, none past the page's drawing
+# frame nor under 2 mm. Living A's and B's groups parallel for the
+# last export: the inserts "(A1, B1)" by output as the runs' S(A1).
+# A wall box's label ending in its height, as the box table's, ceiling
+# boxes' none; a name too wide dropped first, then the height (Data 1's
+# and Data 2's made wider than any page for the last export). The tables
+# sorted, the boxes by page and cell, the runs by circuit; every other
+# list row (page 1's rooms too) on a light grey band under its texts, a
+# rule under the tables' column heads, repeated on a page a table goes
+# on to, the bands every other row across it; within a circuit the runs
+# by their From box's page and cell. A 5 x 5 grid of ceiling boxes 100 mm
+# apart in the hall: labels crowded past 8 mm, joined by lines.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -52,6 +69,13 @@ here=$(cd "$(dirname "$0")/../.." && pwd)
 [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
 command -v pdftotext >/dev/null && command -v pdfinfo >/dev/null || skip "no poppler-utils"
 check_tmp fp_export_pdf; t=$CHECK_TMP
+# (SW S's name for the last export: its group's legend line wrapped)
+LONG="Study desk lamps switch by the window, beside the bookshelf door, under the shelf"
+# (and Data 1's name and Data 2's label wider than any page: Data 1's
+# label without its name, Data 2's without its height)
+# (190 wide letters, some 420 mm at 2.5 mm: a text is 200 bytes at most)
+WIDE=$(printf 'MW%.0s' $(seq 95))
+export LONG WIDE
 trap check_cleanup EXIT
 {
 	cat <<C
@@ -143,6 +167,16 @@ event fp_elec look after
 screenshot $t/elec_after.png
 event fp_elec boxset KJ exist 1
 wait_log 5000 fp elec: boxset KJ exist 1 done
+event fp_elec boxset SW K gangs 2
+wait_log 5000 fp elec: boxset SW K gangs 2 done
+event fp_elec signame SW S=$LONG
+wait_log 5000 fp elec: signame SW S=$LONG done
+event fp_elec signame Data 1=$WIDE
+wait_log 5000 fp elec: signame Data 1=$WIDE done
+event fp_elec boxlabel Data 2=$WIDE
+wait_log 5000 fp elec: boxlabel Data 2=$WIDE done
+event fp_elec sigmode SW W=2,2
+wait_log 5000 fp elec: sigmode SW W=2,2 done
 event fp_elec viewset el_exist 2
 wait_log 5000 fp elec: viewset el_exist 2
 sync 5000
@@ -460,9 +494,11 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	assert any("moved" in l[4] for l in bl), bl
 	ids = dict(re.findall(r"fp elec ids: ([^\n]*) = (\d+)", log))
 	byid = {v: k for k, v in ids.items()}
+	# ([FP_PDF_SIGNALS] a wall box's height after it, " h1050": below)
+	base = lambda s: re.sub(r" h\d+$", "", s)
 	for l in bl:
-		a = re.match(r"\*(\d+)( .*)?$", l[5])
-		assert a and (not a[2] or a[2] == " " + byid[a[1]]) or re.match(r"[\d,]+-\w+$|([\d,]+-)?(Hall outlet [1-4]|SW H)$", l[5]), l
+		a = re.match(r"\*(\d+)( .*)?$", base(l[5]))
+		assert a and (not a[2] or a[2] == " " + byid[a[1]]) or re.match(r"[\d,]+-\w+$|([\d,]+-)?(Hall outlet [1-4]|SW H)$", base(l[5])), l
 	assert any(re.match(r"\*\d+ \w", l[5]) for l in bl), bl
 	for i, a in enumerate(bl):
 		for b in bl[i + 1:]:
@@ -504,12 +540,12 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			want_l = (nx, ny, sx + (nx - sx) * f, sy + (ny - sy) * f)
 			assert any(all(abs(u - v) < 0.03 for u, v in zip(sg, want_l))
 					for sg in segs(sts[no - 1])), (txt, want_l)
-	# (Hall outlet 3's line from where the screen put it, past its crowded
-	# neighbours on the hall's north wall, told apart from a moved label's
-	# in the log: SW H's, by the board's runs past it; both labels set, as
-	# an auto label's text with its name takes no line)
-	assert [v for k, v in lead.items() if k.endswith("Hall outlet 3")] == ["screen"] and \
-			"moved" in lead.values(), lead
+	# (any line as above; [FP_PDF_SIGNALS] since the heights a set label
+	# with its height is tried near its box first, so Hall outlet 3's and
+	# SW H's find a spot near now: lines from the hall's 5 x 5 grid of
+	# ceiling boxes 100 mm apart, G11..G55, crowded past 8 mm)
+	assert "moved" in [l[4].strip() for l in bl] and \
+			any(byid[re.match(r"\*(\d+)", k)[1]].startswith("G") for k in lead if k.startswith("*")), lead
 	print("  box labels: %d apart, moved %s, unplaced %s, with a line %s" % (len(bl),
 			[l[5] for l in bl if "moved" in l[4]], [l[5] for l in bl if "unplaced" in l[4]], lead))
 	kitchen = rooms["room 2"]
@@ -542,6 +578,80 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	run_row = re.search(r"\n\s*[\d,]+-B\s+2-J1\s+(.+?)\s+([\d.]+) m\n", tab)
 	assert run_row, tab
 	print("  box row %r, run row %r" % (box[0].strip(), run_row[0].strip()))
+	# [FP_PDF_SIGNALS] A wall box's label ends in its height, the box
+	# table's, "*111 SW W h1050"; where that does not fit the name dropped
+	# first ("*111 h1050"), then the height ("*111"); a ceiling box's none
+	heights = {m[1]: m[2] for m in re.finditer(r"\n[ \t]*(\S+(?: \S+)*)[ \t]{2,}.+?[ \t]{2,}"
+			r"(\d+|ceiling)[ \t]{2,}", tab.split("Runs")[0])}
+	kinds = {}
+	for l in bl:
+		m = re.match(r"(.*?)(?: h(\d+))?$", l[5])
+		lab = m[1].split()[0] if m[1].startswith("*") else m[1]
+		hh = heights[lab]
+		assert (m[2] or "ceiling") == hh or hh != "ceiling" and not m[2], (l[5], hh)
+		named = m[1].startswith("*") and byid.get(lab[1:], "") != ""
+		kind = "ceiling" if hh == "ceiling" else "full" if m[2] and (" " in m[1] or not named) \
+				else "no name" if m[2] else "no height"
+		kinds.setdefault(kind, []).append(l[5])
+	print("  box labels' heights: %s" % kinds)
+	assert kinds.get("full") and kinds.get("ceiling"), kinds
+	# [FP_PDF_SIGNALS] The tables sorted, their titles saying so: the boxes
+	# by page, then cell (row, then column), those on no page last; the
+	# runs by circuit (none last)
+	assert "Boxes, by page and cell" in tab and "Runs, by circuit" in tab, tab
+	bt, rt = tab.split("Runs, by circuit")[0], tab.split("Runs, by circuit")[1]
+	bk = [(int(m[1]), int(m[3]), m[2]) for m in re.finditer(r"\s(\d+)\s+([A-Z]+)(\d+)[ \t]*\n", bt)]
+	assert len(bk) > 20 and bk == sorted(bk), bk
+	rk = [99999 if m[1] == "-" else int(m[1]) for m in
+			re.finditer(r"\S\s{2,}(\d+|-)\s{2,}\S[^\n]*?\s[\d.]+ m[ \t]*\n", rt)]
+	assert len(rk) > 20 and rk == sorted(rk), rk
+	# (within a circuit by the From box's page and cell: the box table's)
+	at = {}
+	for ln in bt.split("\n"):
+		f = re.split(r"\s{2,}", ln.strip())
+		m = len(f) >= 5 and re.fullmatch(r"([A-Z]+)(\d+)", f[-1])
+		if m and f[-2].isdigit():
+			at[f[0]] = (int(f[-2]), int(m[2]), m[1])
+	rs = []
+	for ln in rt.split("\n"):
+		f = re.split(r"\s{2,}", ln.strip())
+		if len(f) == 5 and f[4].endswith(" m"):
+			rs.append((99999 if f[2] == "-" else int(f[2]), at[f[0].split()[0] if
+					f[0].startswith("*") else f[0]]))
+	assert len(rs) == len(rk) and rs == sorted(rs), rs
+	# (a table page past the first starting with its column heads or a
+	# title)
+	for no in re.findall(r"fp pdf: page (\d+) / \d+ table", run):
+		first = text(path, int(no)).strip().split("\n")[0].split()
+		assert first[0] in ("Boxes,", "Runs,", "Label", "From"), (no, first)
+	# Every other row of the lists (page 1's rooms, the tables) on a light
+	# grey band (0.92), each band round a row's texts, drawn before them,
+	# one row apart at least; a rule under each table's column heads
+	tnos = [1] + [int(no) for no in re.findall(r"fp pdf: page (\d+) / \d+ table", run)]
+	nb = 0
+	for no in tnos:
+		st = sts[no - 1]
+		bands = [(m.start(), [float(v) for v in re.findall(r"[\d.]+", m[1])]) for m in
+				re.finditer(r"0\.92 0\.92 0\.92 rg\n((?:[\d.]+ [\d.]+ [ml] ?)+)h f", st)]
+		ts = [(m.start(), float(m[1]), float(m[2])) for m in re.finditer(r"BT /F\d [\d.]+ Tf "
+				r"[-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ ([-\d.]+) ([-\d.]+) Tm", st)]
+		ys = []
+		for pos, v in bands:
+			x0, y0, x1, y1 = min(v[0::2]), min(v[1::2]), max(v[0::2]), max(v[1::2])
+			mine = [p for p, x, y in ts if x0 < x < x1 and y0 < y < y1]
+			assert mine and min(mine) > pos, (no, v, mine, pos)
+			ys.append((y0, y1 - y0))
+		ys.sort()
+		# (two band heights apart: a row's, page 1's shrunk with its rows)
+		assert all(b[0] - a[0] > 2 * a[1] - 0.01 for a, b in zip(ys, ys[1:])), (no, ys)
+		nb += len(bands)
+		if no != 1:
+			rules = [s for s in segs(st) if abs(s[1] - s[3]) < 0.01 and abs(s[2] - s[0]) > 170]
+			assert rules, no
+	# (the bands every other row of each table across its pages, and of
+	# page 1's five rooms)
+	assert nb == len(bk) // 2 + len(rs) // 2 + 5 // 2, (nb, len(bk), len(rs))
+	print("  tables sorted: %d box rows, %d run rows; %d banded rows" % (len(bk), len(rk), nb))
 	# [FP_PDF_ROOM_SPLIT] The hall's parts: Hall B (7000, 11500) on part 2,
 	# its page and cell there in part 1's marker of the run Hall A - Hall
 	# B (and in its box table row, its Label "*<id>"), Hall A's in part
@@ -583,6 +693,38 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	assert "Spare 50" in lt and "p.5 C3 2-K1: the run" in lt, lt
 	assert "*257: no label set, the box's number in the plan" in lt, lt
 	print("  legend continued on page %d" % leg[-1])
+	# [FP_PDF_SIGNALS] The legend's notation and group lines (the groups'
+	# letters read there); on the room pages a run's control tokens alone
+	# on the line under its circuit number (the kitchen's three runs to
+	# its lamps and its switch "S(C)" under circuit 2, and circuit 1's
+# there), no conductors text
+	# anywhere, so none on a plain power run; the box table's switch
+	# inserts with their gangs' group letters
+	lg = idx + lt
+	assert "nT(A): n travellers of group A" in lg and "S(A): group A's switched live" in lg, lg
+	let = {m[2]: m[1] for m in re.finditer(r"\b([A-Z]\d*)\*?: (Kitchen 1 \+ Kitchen 2|Living A|"
+			r"Living B) \(", lg)}
+	assert len(let) == 3, (let, lg)
+	ops = {r["name"]: [re.sub(r"\\(.)", r"\1", o[5]) for o in text_ops(sts[r["no"] - 1])]
+			for r in rooms.values()}
+	tok = r"\+?\d*[STX]\(\w+\)"
+	ctl = [s for v in ops.values() for s in v if re.search(tok, s)]
+	# (a twin with none "-" beside one with some)
+	assert ctl and all(re.fullmatch(r"(%s|-)( (\+ )?(%s|-))*" % (tok, tok), s) for s in ctl), ctl
+	kops, sc = ops["room 2"], "S(%s)" % let["Kitchen 1 + Kitchen 2"]
+	at = [i for i, s in enumerate(kops) if s == sc]
+	assert len(at) >= 3 and all(re.fullmatch(r"\d+", kops[i - 1]) for i in at), (sc, kops)
+	bad = [s for v in ops.values() for s in v if s not in ctl and
+			re.search(r"(^| )(PE|N|L\d|-)( |$)", s)]
+	assert not bad, bad
+	k_ins = re.search(r"\n\s*\S+\s+SW K\s+\d+\s+(.+?)\s{2,}\d+\s", tab)
+	w_ins = re.findall(r"\n\s*\S+\s+SW [WE]\s+\d+\s+(.+?)\s{2,}\d+\s", tab)
+	# (SW W's and SW E's gang 1 Living A's, gang 2 Living B's)
+	ab = (let["Living A"], let["Living B"])
+	assert k_ins and k_ins[1] == "1-way (%s)" % let["Kitchen 1 + Kitchen 2"] and \
+			w_ins == ["2×vaihto (%s, %s)" % ab] * 2, (k_ins, w_ins, tab)
+	print("  signals: %d control token labels, %r on the kitchen's runs; inserts %r, %r" % (
+			len(ctl), sc, k_ins[1], w_ins[0]))
 # KJ existing and the View panel's existing hidden: not drawn, not in the
 # box table; the living room's marker naming it with no page
 path, n = hidden
@@ -595,9 +737,54 @@ assert not re.search(r"p\.\d+ \w+ 2-J1", tx) and "fp pdf: marker page %d: 2-J1\n
 # (on the kitchen's page its runs' markers alone: no box label)
 km = runs[2].count("fp pdf: marker page %d: 2-J1\n" % kitchen_no)
 assert streams(path)[kitchen_no - 1].count("(2-J1) Tj") == km, km
-print("  KJ hidden: %s pages, no box row, marker '2-J1'" % n)
+# [FP_PDF_SIGNALS] (SW K two gangs now, the second controlling nothing)
+k_ins = re.search(r"\n\s*\S+\s+SW K\s+\d+\s+(.+?)\s{2,}\d+\s", tab)
+assert k_ins and k_ins[1] == "2×1-way (%s, -)" % let["Kitchen 1 + Kitchen 2"], (k_ins, tab)
+print("  KJ hidden: %s pages, no box row, marker '2-J1'; SW K's inserts %r" % (n, k_ins[1]))
+# (Living A's and B's groups parallel now, SW W's outputs 1, SW E's 2:
+# the inserts by output as the runs' tokens, S(A1) on one)
+w_ins = re.findall(r"\n\s*\S+\s+SW ([WE])\s+\d+\s+(.+?)\s{2,}\d+\s", tab)
+want = [("E", "2×1-way (%s2, %s2)" % ab), ("W", "2×1-way (%s1, %s1)" % ab)]
+assert sorted(w_ins) == want, (w_ins, want)
+assert any(("S\\(%s1\\)" % ab[0]) in st for st in streams(path)), "no S(%s1)" % ab[0]
+print("  parallel: inserts %s" % w_ins)
+# [FP_PDF_SIGNALS] (Data 1's name and Data 2's label wider than any page)
+# Data 1's label "*<id> h300", its name dropped and its height kept;
+# Data 2's its label alone, its height dropped
+wide = os.environ["WIDE"].strip()
+got = re.findall(r"fp pdf: box label page \d+: [-\d. ]+(?: moved| unplaced)?(?: leader)?: ([^\n]*)", runs[2])
+d1 = "*%s h300" % ids["Data 1"]
+d2 = [g for g in got if wide in g]
+assert d1 in got and d2 and all(g.endswith(wide) for g in d2) and \
+		not [g for g in got if g.startswith("*%s " % ids["Data 1"]) and g != d1], got
+print("  crowded out: %r; Data 2's label alone" % d1)
+# [FP_PDF_SIGNALS] The legend's lines wrapped: SW S's group's over two
+# lines or more, the rest indented, the words in order; every legend
+# word inside the drawing frame (A4 less the 10 mm margins), no text
+# under 2 mm
+leg = [1] + [int(m) for m in re.findall(r"fp pdf: page (\d+) / \d+ legend", runs[2])]
+sts = streams(path)
+lops = [(no, o[:5] + (re.sub(r"\\(.)", r"\1", o[5]),)) for no in leg for o in text_ops(sts[no - 1])]
+g = [i for i, (no, o) in enumerate(lops) if re.match(r"[A-Z]\d*\*?: Desk 1 \+ Desk 2 \(", o[5])]
+assert len(g) == 1, [o[5] for _, o in lops]
+i = g[0]
+parts = [lops[i][1]]
+while i + 1 < len(lops) and lops[i + 1][1][2] > lops[g[0]][1][2] + 0.5 and \
+		lops[i + 1][1][3] < parts[-1][3]:
+	i += 1
+	parts.append(lops[i][1])
+joined = " ".join(o[5] for o in parts)
+long = os.environ["LONG"]
+assert len(parts) >= 2 and joined.endswith("(" + long + ")"), [o[5] for o in parts]
+for no in leg:
+	for w in words(no):
+		assert 10 - 0.01 <= w[0] and w[2] <= 200 + 0.01, (no, w)
+for no, o in lops:
+	a, b, c, d = o[1]
+	assert o[0] * abs(a * d - b * c) ** 0.5 >= 1.995, (no, o)
+print("  legend: SW S's group line in %d lines, every word in the frame" % len(parts))
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart and far ones joined"
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart and far ones joined, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables sorted and banded"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
 	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png"

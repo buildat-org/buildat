@@ -3118,10 +3118,25 @@ local function build_lines(y)
 			if on(1) then
 				count("conductors")
 			end
-			local cond = on(1) and table.concat(joined(function(m)
-				return el.items_short(m.items, der)
-			end), " + ")
-			cond = cond ~= "" and cond
+			-- ([FP_PDF_SIGNALS] a PDF's, el_signals with Conductors off: the
+			-- control tokens alone, on the line under the circuit number; none
+			-- on a run with none, a twin with none "-" beside one with some)
+			local cond, sig_line = false, false
+			if on(1) or st.el_signals then
+				local t, any = joined(function(m)
+					return el.items_short(m.items, der, not on(1))
+				end), false
+				for _, c in ipairs(t) do
+					any = any or c ~= ""
+				end
+				for i, c in ipairs(t) do
+					t[i] = c ~= "" and c or "-"
+				end
+				cond = any and table.concat(t, " + ")
+				if cond and not on(1) then
+					over[#over + 1], cond, sig_line = cond, false, true
+				end
+			end
 			local mx, mz, ux, uz
 			local bl = {}
 			if aw then
@@ -3153,7 +3168,10 @@ local function build_lines(y)
 					local ha2 = lx * ox + lz * oz > 0 and magic.HA_LEFT or magic.HA_RIGHT
 					local va2 = -lz * aw[1] + lx * aw[2] > 0 and magic.VA_BOTTOM or magic.VA_TOP
 					local bx, bz = p0[1] + aw[1] * 0.8 * s, p0[2] + aw[2] * 0.8 * s
-					for _, tt in ipairs({text, table.concat(t, "  ")}) do
+					-- (in one line, but a PDF's control tokens on their own)
+					local n1 = #t - (sig_line and #t > 1 and 1 or 0)
+					local one = table.concat(t, "  ", 1, n1) .. (n1 < #t and "\n" .. t[#t] or "")
+					for _, tt in ipairs({text, one}) do
 						cands[#cands + 1] = {bx, bz, ha2, va2, block(bx, bz, lx, lz, tt, tm, ha2, va2),
 							yaw = math.deg(math.atan2(-lz, lx)), text = tt}
 					end
@@ -3346,18 +3364,36 @@ local function build_lines(y)
 		if x1 > -math.huge then
 			local lu, row = 0.5 * tm, 1.8 * tm
 			local x0, z = x1 + 3 * tm, z1
+			-- ([FP_PDF_SIGNALS] a PDF's, el_legend_w, wrapped at its words to
+			-- that width from x0 at the text's size, least_w's measure; the
+			-- lines past the first indented)
+			local wl = st.el_legend_w
 			local function line(text, col, draw)
-				z = z - row
-				if draw then
-					draw(x0 + 2.5 * lu, z)
+				local parts = {text}
+				if wl then
+					parts = {}
+					for w in text:gmatch("%S+") do
+						local p = parts[#parts]
+						if p and least_w(p .. " " .. w) * tm / st.el_text_min <= wl - 8 * lu then
+							parts[#parts] = p .. " " .. w
+						else
+							parts[#parts + 1] = w
+						end
+					end
 				end
-				text3d(x0 + 6 * lu, y, z, text, tm, col or TEXT, 0, magic.HA_LEFT,
-						magic.VA_CENTER)
+				for i, p in ipairs(parts) do
+					z = z - row
+					if draw and i == 1 then
+						draw(x0 + 2.5 * lu, z)
+					end
+					local tx = x0 + (i == 1 and 6 or 8) * lu
+					text3d(tx, y, z, p, tm, col or TEXT, 0, magic.HA_LEFT, magic.VA_CENTER)
+					local lg = E.elec_legend or {x = x0, z = z}
+					lg.x = math.max(lg.x, tx + #p:gsub("[\128-\191]", "") * 0.5 * tm)
+					lg.z = z - tm
+					E.elec_legend = lg
+				end
 				count("legend")
-				local lg = E.elec_legend or {x = x0, z = z}
-				lg.x = math.max(lg.x, x0 + 6 * lu + #text:gsub("[\128-\191]", "") * 0.5 * tm)
-				lg.z = z - tm
-				E.elec_legend = lg
 			end
 			line("Legend")
 			-- The symbols the floor shows, a role's variants each once
@@ -3411,7 +3447,7 @@ local function build_lines(y)
 				dashes({{x - 2 * lu, zz}, {x + 2 * lu, zz}}, TEXT, s, add)
 			end)
 			line("ticks across a run: its conductors")
-			if on(1) then
+			if on(1) or st.el_signals then
 				line("nT(A): n travellers of group A")
 				line("S(A): group A's switched live")
 				if der.any_partial then
@@ -3969,10 +4005,25 @@ function E.elec_collect(over, mm_px)
 	if not ok2 then
 		error(why, 0)
 	end
-	local inserts = {}
+	-- ([FP_PDF_SIGNALS] with its gangs' groups' letters, "2×vaihto (A, B)",
+	-- a parallel or series group's by output as its runs' tokens say them,
+	-- "(A1, A2)"; "-" a gang controlling nothing)
+	-- simplified: a big cabinet's cell is cut with "..." in the PDF's 52 mm
+	-- column; wrap the table's cells once that matters
+	local der, letter, inserts = E.elec_derived(), {}, {}
+	for _, g in ipairs(der.groups) do
+		for i, ch in ipairs(g.chain) do
+			letter[ch] = g.letter .. (g.mode ~= 1 and #g.chain > 1 and i or "")
+		end
+	end
 	for _, b in ipairs(boxes) do
-		inserts[b.id] = el.CONTROLLERS[b.e.ints.role] and
-				inserts_short(E.elec_derived(), b.e) or nil
+		if el.CONTROLLERS[b.e.ints.role] then
+			local l = {}
+			for g = 1, el.outputs(b.e) do
+				l[g] = letter[b.id .. "/" .. g] or "-"
+			end
+			inserts[b.id] = inserts_short(der, b.e) .. " (" .. table.concat(l, ", ") .. ")"
+		end
 	end
 	return {lines = lines, texts = texts, boxes = boxes, drawn = drawn,
 		inserts = inserts}

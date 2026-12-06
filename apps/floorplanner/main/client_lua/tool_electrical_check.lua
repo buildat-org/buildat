@@ -967,7 +967,9 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		for n = 5, 50 do
 			cs[#cs + 1] = {n, "Spare " .. n, {}}
 		end
-		build_case({
+		-- ([FP_PDF_SIGNALS] and a 5 x 5 grid of ceiling boxes 100 mm apart
+		-- in the hall, G11..G55: labels crowded past 8 mm, some lined)
+		local boxes = {
 			{"HJ", R.junction, 1000, 7300},
 			{"SW H", R.switch, 1000, 7000, 1000, 8000, 1050},
 			{"Hall A", R.ceiling, 2000, 11500},
@@ -976,7 +978,13 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			{"Hall outlet 2", R.outlet, 6250, 13000, 6250, 12000, 300},
 			{"Hall outlet 3", R.outlet, 6500, 13000, 6500, 12000, 300},
 			{"Hall outlet 4", R.outlet, 6750, 13000, 6750, 12000, 300},
-		}, {{"SW H", 1, {"Hall A", "Hall B"}}}, cs, {{1, "J1", "HJ", 2}, {1, "HJ", "SW H", 2}, {1, "HJ", "Hall A", 2},
+		}
+		for i = 1, 5 do
+			for j = 1, 5 do
+				boxes[#boxes + 1] = {"G" .. i .. j, R.ceiling, 2900 + 100 * i, 8900 + 100 * j}
+			end
+		end
+		build_case(boxes, {{"SW H", 1, {"Hall A", "Hall B"}}}, cs, {{1, "J1", "HJ", 2}, {1, "HJ", "SW H", 2}, {1, "HJ", "Hall A", 2},
 			{1, "Hall A", "Hall B", 2}, {1, "Hall B", "Hall outlet 1", 2}}, {}, "pdfcase")
 	elseif cmd == "warncase" then
 		build_case(WARN_BOXES, WARN_CONTROLS, WARN_CIRCUITS, WARN_RUNS, WARN_SETS)
