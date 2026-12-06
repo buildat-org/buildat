@@ -816,7 +816,8 @@ local function ctl_command(cmd, arg)
 		-- section) over a smallest size; each run's conduit; the listing's
 		local lines = {}
 		for _, c in ipairs({{1, 0, 4, 1, 16}, {1, 0, 5, 1, 16}, {1, 0, 3, 2, 16},
-				{1, 0, 4, 2, 16}, {2, 1, 3, 1, 16}, {1, 0, 1, 1, 20}, {1, 0, 60, 2, 16}}) do
+				{1, 0, 4, 2, 16}, {2, 1, 3, 1, 16}, {2, 1, 3, 3, 16}, {1, 0, 1, 1, 20},
+				{1, 0, 60, 2, 16}}) do
 			local name, ods = el.cables(c[1], c[2], c[3], c[4])
 			local d, fits = el.conduit_size(ods, c[5])
 			lines[#lines + 1] = "pick " .. name .. " min " .. c[5] .. ": " .. d ..
@@ -831,6 +832,32 @@ local function ctl_command(cmd, arg)
 		for _, r in ipairs(el.listing(d.ents, geom, der)) do
 			lines[#lines + 1] = r.kind == "Conduit" and "buy " .. r.item .. ": " .. r.qty ..
 					" " .. r.unit .. ", " .. r.notes or nil
+		end
+		-- Too full: the data run (circuit 4's) unchecked in a conduit with
+		-- 40 copies of it on circuits of their own; the warning on a copy
+		local ents, run = {}, nil
+		for id, e in pairs(d.ents) do
+			ents[id] = e
+			run = e.type == "erun" and d.ents[e.ints.circuit].ints.kind == 1 and e or run
+		end
+		local function copy(e, id, ints)
+			local t = {id = id, type = e.type, strs = e.strs, lists = e.lists, ints = {}}
+			for k, v in pairs(e.ints) do
+				t.ints[k] = v
+			end
+			for k, v in pairs(ints) do
+				t.ints[k] = v
+			end
+			ents[id] = t
+		end
+		copy(run, run.id, {conduit = 1, unchecked = 1})
+		for k = 1, 40 do
+			copy(d.ents[run.ints.circuit], 1000000 + k, {number = 1000 + k})
+			copy(run, 2000000 + k, {circuit = 1000000 + k, conduit = 1, unchecked = 0})
+		end
+		for _, w in ipairs(el.derive(ents, geom).warnings) do
+			lines[#lines + 1] = w.kind == "conduit_full" and "full " .. w.text ..
+					(w.id > 2000000 and " (on a checked run)" or "") or nil
 		end
 		table.sort(lines)
 		for _, l in ipairs(lines) do

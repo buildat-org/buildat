@@ -446,20 +446,25 @@ assert where("tool_off") == w, where("tool_off")
 assert "fp elec riser: drawn on the upper floor: true, 4000 mm" in log
 # [FP_CONDUIT_AUTO_SIZE] The pick: 35 % of the inner area for several
 # (4 x 1.5 mm2 16 mm, 5 x 20), 75 % of the diameter for one (an MMJ 3x1.5
-# at 9 mm 20, where the area would give 25), the plan's size the smallest,
-# too many the largest. Circuit 3's ML 2.5 mm2 x3 and x2 fit 16 mm;
-# SJ-SW S's own 25 used as is, the rest's 16 mm (6905.39 + 4061.39 +
+# at 9 mm 20, where the area would give 25; an MMJ 3x6 at 13 mm 25), the
+# plan's size the smallest, too many the largest. Too full: the data run
+# unchecked and 40 copies of it on circuits of their own, one conduit of
+# 41 5.5 mm cables, warned once, on a checked copy. Circuit 3's ML 2.5
+# mm2 x3 and x2 fit 16 mm; SJ-SW S's own 25 used as is, the rest's 16 mm (6905.39 + 4061.39 +
 # 2000 + 5250) x 1.1 = 20038.46 -> 21 m, 4500 x 1.1 -> 5 m of 25
 def conduits(tag):
 	return re.findall(r"fp elec conduits " + tag + r": ([^\n]*)", log)
 picks = ["pick ML 1.5 mm2 x1 min 20: 20", "pick ML 1.5 mm2 x4 min 16: 16",
 	"pick ML 1.5 mm2 x5 min 16: 20", "pick ML 2.5 mm2 x3 min 16: 16",
 	"pick ML 2.5 mm2 x4 min 16: 20", "pick ML 2.5 mm2 x60 min 16: 50 full",
-	"pick MMJ 3x1.5S min 16: 20"]
+	"pick MMJ 3x1.5S min 16: 20", "pick MMJ 3x6S min 16: 25"]
 runs3 = ["Desk 1-Desk 2", "Main board-SJ", "SJ-Desk 1", "SJ-Outlet S", "SJ-SW S"]
 got = conduits("auto")
+full = [l for l in got if l.startswith("full ")]
+assert len(full) == 1 and full[0].endswith(": too full for a 50 mm conduit (on a checked run)"), full
+got = [l for l in got if not l.startswith("full ")]
 assert got == ["buy 16 mm: 25 m, circuit 3"] + picks + ["run %s: 16" % r for r in runs3] + ["end"], got
-got = conduits("own")
+got = [l for l in conduits("own") if not l.startswith("full ")]
 assert got == ["buy 16 mm: 21 m, circuit 3", "buy 25 mm: 5 m, circuit 3"] + picks + \
 		["run %s: %d" % (r, 25 if r == "SJ-SW S" else 16) for r in runs3] + ["end"], got
 print("%d runs and %d switch boxes as counted by hand; the refusals' reasons; undo and import the same; a box and a run's point dragged, undone and refused" %

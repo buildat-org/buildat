@@ -887,13 +887,15 @@ end
 -- cables. Second, their outer diameters, mm ([FP_CONDUIT_AUTO_SIZE]):
 -- a sheathed cable's by its cores and section, the nearest larger entry
 -- (an MCMK's concentric earth a core), the largest if none; a data cable
--- 6 mm
--- simplified: one product line's sizes (H07V-U/R wires, MMJ cables);
--- another's differ by a millimetre or so; the upgrade a per-plan table
+-- (CAT5E/CAT6 U/UTP) 5.5 mm
+-- simplified: one product line's sizes (H07V-U/R wires, MMJ cables, an
+-- MCMK taken as the MMJ of its cores); another's differ by a millimetre
+-- or so; the upgrade a per-plan table
 local WIRE_OD = {["1.5"] = 3.0, ["2.5"] = 3.6, ["4"] = 4.2, ["6"] = 4.8,
 	["10"] = 6.0}
+-- (the largest last)
 local CABLE_OD = {{3, 1.5, 9}, {4, 1.5, 9.8}, {5, 1.5, 10.5}, {3, 2.5, 10},
-	{5, 2.5, 11.5}}
+	{5, 2.5, 11.5}, {3, 6, 13}, {5, 6, 15.5}}
 local function cable_od(cores, mm)
 	local best = CABLE_OD[#CABLE_OD][3]
 	for _, c in ipairs(CABLE_OD) do
@@ -909,7 +911,7 @@ local function cables(kind, n_pe, n, section)
 		return "none", {}
 	end
 	if kind == 4 then
-		return "CAT5E", {6}
+		return "CAT5E", {5.5}
 	elseif kind == 1 then
 		local d = {}
 		for i = 1, n do
@@ -1207,7 +1209,14 @@ function M.derive(ents, geom)
 			end
 		end
 		local d, fits = M.conduit_size(ods, st.el_conduit_d or 16)
+		-- (on a checked run of it: an unchecked one's warnings are dropped)
 		local r = ents[tubes[k][1]]
+		for _, id in ipairs(tubes[k]) do
+			if ents[id].ints.unchecked ~= 1 then
+				r = ents[id]
+				break
+			end
+		end
 		if own == 0 and not fits then
 			warn(out, "conduit_full", r.id, run_name(ents, r, ents[r.ints.circuit]) ..
 					": too full for a " .. d .. " mm conduit")
