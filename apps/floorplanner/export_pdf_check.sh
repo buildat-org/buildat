@@ -21,11 +21,12 @@
 # floor 120 x 80 mm at 1:50 through the page's cm, KJ's label on its own
 # page alone. The plan's export started from 3D and 3D after it.
 # [FP_PDF_ROOM_LABELS] (the case's board also on circuit 1 to SJ, the
-# kitchen's lamps and switch and the study's boxes: crowded exits) No
-# area on a room page's drawing; each room's name off the page's
-# stroked lines and markers, the kitchen's off KJ at its centroid; the
-# two runs from the board to SJ one marker; no two markers' texts over
-# each other.
+# kitchen's lamps and switch by one point near its wall and the study's
+# boxes: crowded exits) No area on a room page's drawing; each room's
+# name in its room, off the page's stroked lines and markers, the
+# kitchen's off KJ at its centroid; the two runs from the board to SJ
+# one marker; the markers' texts off the lines and each other, one
+# stacked with a line to its arrowhead; the placing under 100 ms a page.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -58,7 +59,9 @@ wait_log 5000 fp elec: boxlabel KJ=J1 done
 event fp_elec boxlabel Main board=B
 wait_log 5000 fp elec: boxlabel Main board=B done
 C
-	for b in SJ "Kitchen 1" "Kitchen 2" "SW K" "SW S" "Desk 1" "Desk 2" "Outlet S"; do
+	# (the kitchen's three by one point by its wall: their markers stacked)
+	for b in SJ "Kitchen 1|5700 2600" "Kitchen 2|5700 2600" "SW K|5700 2600" "SW S" \
+			"Desk 1" "Desk 2" "Outlet S"; do
 		echo "event fp_elec addrun 1 Main board|$b"
 		echo "wait_log 5000 fp elec: addrun 1 Main board|$b done"
 	done
@@ -247,16 +250,23 @@ for (path, n), run, name, want in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	if elec:
 		assert "0.85 0.2 0.1 RG" in sts[living["no"] - 1], "circuit 1's runs"
 	# [FP_PDF_ROOM_LABELS] The room pages' drawings with no areas (page 1's
-	# list has them); each room's name, the page's room's first, off every
-	# line stroked on the page and every marker's text and in its room (not
-	# at its centroid) where it found a spot; no two markers' texts over
-	# each other on any page
+	# list has them); each room's name that found a spot (the page's room's
+	# always: it is first) in its room (the case's rooms, by their pages'
+	# centres) and off every line stroked on the page and every marker's
+	# text; each marker's text off the lines and the other markers' texts
+	# (Electrical: some, one of them moved); the placing quick
 	labels = [(int(m[1]), m[2], [float(m[k]) for k in range(3, 7)], m[7]) for m in
 			re.finditer(r"fp pdf: room label page (\d+): (.+?) (-?[\d.]+) (-?[\d.]+) "
 			r"(-?[\d.]+) (-?[\d.]+)( centroid)?\n", run)]
 	marks = [(int(m[1]), [float(m[k]) for k in range(2, 6)], m[6]) for m in
 			re.finditer(r"fp pdf: marker box page (\d+): (-?[\d.]+) (-?[\d.]+) "
 			r"(-?[\d.]+) (-?[\d.]+) ([^\n]*)", run)]
+	rects = [(0, 0, 6000, 4000), (6000, 0, 9000, 4000), (0, 4000, 6000, 7000)]
+	rect_of = {r["name"]: [q for q in rects if ((q[0] + q[2]) / 2, (q[1] + q[3]) / 2) ==
+			(r["cx"], r["cz"])][0] for r in rooms.values()}
+	def paper(pg, x, z):
+		return ((pg["d"][0] + pg["d"][2]) / 2 + (x - pg["cx"]) / pg["sc"],
+				(pg["d"][1] + pg["d"][3]) / 2 + (z - pg["cz"]) / pg["sc"])
 	for r in rooms.values():
 		st = sts[r["no"] - 1]
 		assert "m2) Tj" not in st, r["no"]
@@ -265,15 +275,30 @@ for (path, n), run, name, want in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		assert len(mine) == 3 and mine[0][1] == r["name"] and not mine[0][3], mine
 		for no, nm, b, cen in mine:
 			if not cen:
+				q = rect_of[nm]
+				(ax, ay), (bx, by) = paper(r, q[0], q[1]), paper(r, q[2], q[3])
+				assert ax <= b[0] and ay <= b[1] and b[2] <= bx and b[3] <= by, (no, nm, b, ax, ay, bx, by)
 				bad = [s for s in ss if hits(s, b)]
 				assert not bad, (no, nm, b, bad[:3])
 				bad = [m for m in marks if m[0] == no and overlap(b, m[1])]
 				assert not bad, (no, nm, b, bad)
+		# (a leader line ends on its text's edge: the box 0.1 mm in)
+		for m in marks:
+			if m[0] == r["no"]:
+				b = [m[1][0] + 0.1, m[1][1] + 0.1, m[1][2] - 0.1, m[1][3] - 0.1]
+				bad = [s for s in ss if hits(s, b)]
+				assert not bad, (m, bad[:3])
+	if elec:
+		moved = re.findall(r"fp pdf: marker moved page \d+: (\d+) rows(, a line)?: ", run)
+		assert marks and any(ln for _, ln in moved), (marks, moved)
+		print("  markers moved: %s" % moved)
 	for i, a in enumerate(marks):
 		for b in marks[i + 1:]:
 			assert a[0] != b[0] or not overlap(a[1], b[1]), (a, b)
-	print("  room labels %d off the lines, %d markers apart" % (len([l for l in labels
-			if not l[3]]), len(marks)))
+	ms = [float(v) for v in re.findall(r"fp pdf: placed page \d+ in ([\d.]+) ms", run)]
+	assert len(ms) == len(rooms) and max(ms) < 100, ms
+	print("  room labels %d off the lines, %d markers apart, placing %.1f ms at most" % (
+			len([l for l in labels if not l[3]]), len(marks), max(ms)))
 	idx = text(path, 1)
 	for r in rooms:
 		assert re.search(re.escape(r) + r"\s+[\d.]+ m2\s+%d" % rooms[r]["no"], idx), (r, idx)
