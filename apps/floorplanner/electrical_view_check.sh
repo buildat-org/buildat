@@ -8,8 +8,9 @@
 # inserts, the legend's rows); each run's conductors in the labels'
 # notation against a hand count; a symbol unit in plan mm measured on two
 # shots, twice the pixels at twice the zoom, and the screen's 16 px the
-# same at both; an object hidden (white where it was) and back; the
-# panel's own controls clicked (a label toggle, the fold); the settings
+# same at both; an object hidden (the floor's colour where it was, its
+# edges too: [FP_EL_OBJECTS_HIDDEN]) and back; the panel's own controls
+# clicked (a label toggle, the fold); the settings
 # exported with the plan and imported the same. The circuit filter (all,
 # power, data, one circuit): the runs and labels drawn, the faint boxes,
 # the legend, a box on no circuit, the setting's round trip. A 20 mm
@@ -268,9 +269,9 @@ def lamp(png):
 p1, p2 = lamp(t + "/z1.png"), lamp(t + "/z2.png")
 print("the lamp %d px across at 6000 mm, %d at 3000 (%.2f)" % (p1, p2, p2 / p1))
 assert 34 <= p1 <= 40 and 1.85 <= p2 / p1 <= 2.15, (p1, p2)
-# Objects: dim (the walls' 0.75, then 0.6), hidden (white, no node lines
-# over it), normal (no dims at all, no outlines)
-assert sizes("hidden")[2:] == ("0.75", "true", "1.00", "true", "1"), sizes("hidden")
+# Objects: dim (the walls' 0.75, then 0.6), hidden (not drawn: no dim of
+# their own), normal (no dims at all, no outlines)
+assert sizes("hidden")[2:] == ("0.75", "true", "0.00", "false", "1"), sizes("hidden")
 assert sizes("normal")[2:] == ("0.00", "false", "0.00", "false", "0"), sizes("normal")
 obj = re.search(r"fp elec probe hidden: object at (-?\d+) (-?\d+)", log)
 assert obj and abs(int(obj.group(1)) - 3000) < 1100 and abs(int(obj.group(2)) - 3200) < 1100, obj
@@ -282,7 +283,21 @@ def at(png):
 	return Image.open(png).convert("RGB").getpixel((int(px), int(py)))
 hid, dim, nor = at(t + "/obj_hidden.png"), at(t + "/obj_dim.png"), at(t + "/obj_normal.png")
 print("the object's middle: dim %s, hidden %s, normal %s" % (dim, hid, nor))
-assert min(hid) >= 253 and min(dim) < min(hid) and sum(nor) < sum(dim), (dim, hid, nor)
+assert sum(nor) < sum(dim), (dim, nor)
+# [FP_EL_OBJECTS_HIDDEN] Hidden: the floor's colour 30 px out from its
+# right edge on its middle and across its right and bottom edges (no
+# outline, no fill; within 10: the floor's grid lines are 8 darker, its
+# 1 m line on the right edge); dim: not
+def off_floor(png):
+	im = Image.open(png).convert("RGB")
+	x, y = int(px), int(py)
+	ref = im.getpixel((x + 330, y))
+	pts = [(x, y)] + [(x + 300 + d, y) for d in range(-5, 6)] + \
+			[(x, y + 135 + d) for d in range(-5, 6)]
+	return max(abs(a - b) for p in pts for a, b in zip(im.getpixel(p), ref))
+oh, od = off_floor(t + "/obj_hidden.png"), off_floor(t + "/obj_dim.png")
+print("off the floor's colour on the object: hidden %d, dim %d" % (oh, od))
+assert oh <= 10 and od > 10, (oh, od)
 # The panel's toggle: Conductors on, by the click; folded and opened
 assert labels("clicked")["conductors"] == 15 and labels("clicked")["cable"] == 0, labels("clicked")
 # The settings, exported and imported

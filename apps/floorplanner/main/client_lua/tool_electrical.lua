@@ -2371,13 +2371,14 @@ local hl_node, hl_key = scene:CreateChild("ElecHighlight"), nil
 -- objects much)
 local dim_objects_node = scene:CreateChild("ElecDimObjects")
 local dim_objects_material = magic.cache:GetResource("Material", "main/fp_dim_objects.xml")
-local dim_key, lines_key, lines_zoom, lines_n, dim_objects_key, alpha_key
+local dim_key, lines_key, lines_zoom, lines_n, dim_objects_key, alpha_key, hide_key
 -- How much of white each dim is, by the View panel's walls and objects:
 -- the walls' over all of the plan, the objects' (what they end at) over
 -- them; objects never brighter than the walls
 -- simplified: picks; dim as the user's (3) left it
+-- (hidden: none of their own, the objects not drawn: elec_overlay)
 local WALL_A = {[0] = 0, 0.75, 0.9}
-local OBJECT_A = {[0] = 0, 0.9, 0.97, 1}
+local OBJECT_A = {[0] = 0, 0.9, 0.97, 0}
 local function dim_alphas()
 	local st = settings()
 	local aw = WALL_A[st.el_walls] or 0.75
@@ -3566,6 +3567,29 @@ function E.elec_overlay(line, dashed)
 	-- its children (they showed in 3D and with Electrical off: a tester)
 	labels_node:SetDeepEnabled(on)
 	dim_objects_node.enabled = on and ao > 0
+	-- [FP_EL_OBJECTS_HIDDEN] Objects hidden: their own nodes (meshes, caps,
+	-- a volume's) off, again after a rebuild or the layouts' pass made them
+	-- anew (place.shown); back on by that pass, made to run again
+	local hide = on and settings().el_objects == 3
+	local hkey = hide and M.build_gen .. ":" .. tostring(E.place.shown)
+	if hkey ~= hide_key then
+		if hide then
+			for id, it in pairs(E.inst_data) do
+				if not it.hosted then
+					for _, n in ipairs(E.inst_nodes[id] or {}) do
+						n.enabled = false
+					end
+					local vm = E.voxel_meshes[id]
+					if vm then
+						vm.node.enabled = false
+					end
+				end
+			end
+		elseif hide_key then
+			E.place.shown = {}
+		end
+		hide_key = hkey
+	end
 	if not on then
 		return
 	end
