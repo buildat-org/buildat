@@ -337,7 +337,8 @@ static const sv_<TypeSchema> SCHEMA = {
 		// screen), the labels' text in mm, objects 0 normal 1 dim 2 faint
 		// 3 hidden, walls 0-2 the same, outlines 1 grey 0 off, and the
 		// labels drawn: bits 1 conductors, 2 cable, 4 circuit, 8 length,
-		// 16 box height, 32 box name, 64 switch inserts, 128 the legend;
+		// 16 box height, 32 box name, 64 switch inserts, 128 the legend, 256
+		// the box label ([FP_BOX_LABEL]);
 		// the warnings' markers 1 on, 0 off (for a printout); the circuits
 		// shown: 0 all, -1 power, -2 data, n the circuit numbered n (a
 		// printout a circuit)
@@ -349,7 +350,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"el_objects", 0, 3, 1},
 		{"el_walls", 0, 2, 1},
 		{"el_outline", 0, 1, 1},
-		{"el_labels", 0, 255, 4},
+		{"el_labels", 0, 511, 4},
 		{"el_warn", 0, 1, 1},
 		{"el_circuit", -2, 999, 0},
 		// Existing parts (a renovation's): 0 drawn as the rest, 1 grey, 2
@@ -540,7 +541,10 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"place", 0, 2, 0},
 		{"unchecked", 0, 1, 0},
 	}, {
-		{"name", ""},              // a board's, an equipment box's label
+		{"name", ""},              // a board's, an equipment box's
+		// [FP_BOX_LABEL] What is written in it (K1), the electrical view's
+		// "<circuits>-<label>"
+		{"label", ""},
 		// [FP_EL_SIGNAL_NAMES] A controller's kept signal names, one an
 		// output between commas as a circuit's `wires`; empty automatic
 		{"signals", ""},
