@@ -76,6 +76,15 @@ wait_log 20000 fp pdf: Exported
 frames 3
 event fp_elec texts post
 screenshot $t/elec_after.png
+event fp_elec boxset KJ exist 1
+wait_log 5000 fp elec: boxset KJ exist 1 done
+event fp_elec viewset el_exist 2
+wait_log 5000 fp elec: viewset el_exist 2
+sync 5000
+frames 3
+click Button "Export PDF"
+wait_log 20000 fp pdf: Exported
+frames 3
 quit
 C
 } > "$t/cmds"
@@ -90,9 +99,9 @@ log, t = open(sys.argv[1], errors="replace").read(), sys.argv[2]
 views = dict(re.findall(r"fp_view \((\w+)\): ([^\n]*)", log))
 assert views["v3d_before"].startswith("3d:") and views["v3d_before"] == views["v3d_after"], views
 paths = re.findall(r"fp pdf: Exported to (\S+) \((\d+) pages\)", log)
-assert len(paths) == 2, (paths, re.findall(r"fp pdf: [^\n]*", log)[-5:])
+assert len(paths) == 3, (paths, re.findall(r"fp pdf: [^\n]*", log)[-5:])
 runs = log.split("fp pdf: started, ")[1:]
-assert [r.split("\n")[0] for r in runs] == ["plan", "electrical"], runs
+assert [r.split("\n")[0] for r in runs] == ["plan", "electrical", "electrical"], runs
 # The screen's layer as before the export (its labels, its lines)
 texts = {k: re.findall(r"fp elec texts %s: ([^\n]*)" % k, log) for k in ("pre", "post")}
 assert len(texts["pre"]) > 10 and texts["pre"] == texts["post"], texts
@@ -121,6 +130,7 @@ def width_pt(path, n, word):
 def text(path, n):
 	return subprocess.run(["pdftotext", "-layout", "-f", str(n), "-l", str(n), path, "-"],
 			capture_output=True, text=True, check=True).stdout
+hidden = paths.pop()
 for (path, n), run, name, want in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		"pdf-Ground_floor-electrical.pdf"), (4, 5)):
 	assert os.path.basename(path) == name and path.startswith(t + "/u/exports/"), path
@@ -219,8 +229,18 @@ for (path, n), run, name, want in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	run_row = re.search(r"\n\s*1,2,3-B\s+2-J1\s+(.+?)\s+([\d.]+) m\n", tab)
 	assert run_row, tab
 	print("  box row %r, run row %r" % (box[0].strip(), run_row[0].strip()))
+# KJ existing and the View panel's existing hidden: not drawn, not in the
+# box table; the living room's marker naming it with no page
+path, n = hidden
+tab, tx = text(path, 2), text(path, living["no"])
+assert not re.search(r"\n\s*2-J1\s+KJ", tab) and re.search(r"\n\s*1,2,3-B\s+2-J1", tab), tab
+assert "p.4 D5 2-J1" not in tx and "fp pdf: marker page %d: 2-J1\n" % living["no"] in runs[2], tx
+# (on the kitchen's page its runs' markers alone: no box label)
+km = runs[2].count("fp pdf: marker page %d: 2-J1\n" % kitchen["no"])
+assert streams(path)[kitchen["no"] - 1].count("(2-J1) Tj") == km, km
+print("  KJ hidden: %s pages, no box row, marker '2-J1'" % n)
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept"
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
 	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png"

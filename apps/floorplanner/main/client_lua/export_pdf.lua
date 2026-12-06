@@ -164,9 +164,6 @@ local function elec_at(n)
 		-- cable and circuit (E.elec_collect has them as a PDF's), the legend
 		over.el_circuit, over.el_warn, over.el_labels = 0, 0, 2 + 4 + 128
 		over.el_text, over.el_sym = TEXT_MM * n, SYM_MM * n
-		-- (an existing box shown, grey if the user has them hidden: a run
-		-- to it needs its page)
-		over.el_exist = over.el_exist == 2 and 1 or over.el_exist
 		local L = E.elec_collect(over, PX_MM * n)
 		-- (each owner's first line's colour: a run's marker's)
 		L.colors = {}
@@ -928,6 +925,14 @@ function E.export_pdf()
 		S.vp = nil
 		E.set_view("2d")
 	end
+	if not d.pdf_listening then
+		d.pdf_listening = true
+		d.listeners[#d.listeners + 1] = function()
+			if job then
+				job.edited = true
+			end
+		end
+	end
 	log:info("fp pdf: started, " .. (job.elec_mode and "electrical" or "plan"))
 end
 
@@ -954,8 +959,6 @@ local function step()
 		if not plan_pages() then
 			return "Nothing on this floor to export"
 		end
-		-- (an edit from now on cancels it: Update)
-		job.gen = M.build_gen
 		return
 	end
 	local pg = job.pages[#job.streams + 1]
@@ -992,10 +995,11 @@ magic.SubscribeToEvent("Update", function()
 	end
 	job.frames = job.frames + 1
 	-- **Cancelled** when the plan is left or another opened, the floor
-	-- changes, or the plan is rebuilt (an edit) after the pages were planned
+	-- changes, or the plan's content changes (an edit, this user's or
+	-- another's: the doc's listeners; not a preview or a picture)
 	local d = E.doc
 	local gone = not d.in_plan or d.plan_name ~= job.plan
-	if gone or S.layout ~= job.layout or job.gen and job.gen ~= M.build_gen then
+	if gone or S.layout ~= job.layout or job.edited then
 		return finish("Export cancelled", "error", gone)
 	end
 	-- (the plan view drawn first, for its lines)
