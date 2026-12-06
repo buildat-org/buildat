@@ -3118,10 +3118,22 @@ local function build_lines(y)
 			if on(1) then
 				count("conductors")
 			end
-			local cond = on(1) and table.concat(joined(function(m)
-				return el.items_short(m.items, der)
-			end), " + ")
-			cond = cond ~= "" and cond
+			-- ([FP_PDF_SIGNALS] a PDF's, el_signals with Conductors off: the
+			-- control tokens alone, on the line under the circuit number; none
+			-- on a run with none)
+			local cond = false
+			if on(1) or st.el_signals then
+				local t = {}
+				for _, c in ipairs((joined(function(m)
+					return el.items_short(m.items, der, not on(1))
+				end))) do
+					t[#t + 1] = c ~= "" and c or nil
+				end
+				cond = #t > 0 and table.concat(t, " + ")
+				if cond and not on(1) then
+					over[#over + 1], cond = cond, false
+				end
+			end
 			local mx, mz, ux, uz
 			local bl = {}
 			if aw then
@@ -3411,7 +3423,7 @@ local function build_lines(y)
 				dashes({{x - 2 * lu, zz}, {x + 2 * lu, zz}}, TEXT, s, add)
 			end)
 			line("ticks across a run: its conductors")
-			if on(1) then
+			if on(1) or st.el_signals then
 				line("nT(A): n travellers of group A")
 				line("S(A): group A's switched live")
 				if der.any_partial then
@@ -3969,10 +3981,22 @@ function E.elec_collect(over, mm_px)
 	if not ok2 then
 		error(why, 0)
 	end
-	local inserts = {}
+	-- ([FP_PDF_SIGNALS] with its gangs' groups' letters, "2×vaihto (A, B)",
+	-- "-" a gang controlling nothing)
+	local der, letter, inserts = E.elec_derived(), {}, {}
+	for _, g in ipairs(der.groups) do
+		for _, ch in ipairs(g.chain) do
+			letter[ch] = g.letter
+		end
+	end
 	for _, b in ipairs(boxes) do
-		inserts[b.id] = el.CONTROLLERS[b.e.ints.role] and
-				inserts_short(E.elec_derived(), b.e) or nil
+		if el.CONTROLLERS[b.e.ints.role] then
+			local l = {}
+			for g = 1, el.outputs(b.e) do
+				l[g] = letter[b.id .. "/" .. g] or "-"
+			end
+			inserts[b.id] = inserts_short(der, b.e) .. " (" .. table.concat(l, ", ") .. ")"
+		end
 	end
 	return {lines = lines, texts = texts, boxes = boxes, drawn = drawn,
 		inserts = inserts}

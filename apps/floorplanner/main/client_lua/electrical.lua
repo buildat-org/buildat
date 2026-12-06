@@ -942,19 +942,24 @@ end
 -- there already (a renovation's), the existing ones first, then each new
 -- one with a "+": "N L1 +PE"; all there or all new, as before.
 -- simplified: a traveller's or a switched live's phase is not said: the
--- first phase is the only one the derivation switches
-function M.items_short(items, der)
+-- first phase is the only one the derivation switches.
+-- [FP_PDF_SIGNALS] ctl: the control tokens alone (nT, S, X; a PDF's run
+-- label), "" for none
+function M.items_short(items, der, ctl)
 	local letter = group_letters(der)
-	local old, new = {}, {}
+	local old, new, part = {}, {}, false
 	for _, it in ipairs(items or {}) do
-		local l = it.exist and old or new
-		l[#l + 1] = token(it, letter, #items > 1)
+		part = part or it.exist
+		if not ctl or it.group then
+			local l = it.exist and old or new
+			l[#l + 1] = token(it, letter, #items > 1)
+		end
 	end
-	for _, t in ipairs(#old > 0 and new or {}) do
+	for _, t in ipairs(part and new or {}) do
 		old[#old + 1] = "+" .. t
 	end
-	local t = #old > 0 and old or new
-	return #t > 0 and table.concat(t, " ") or "-"
+	local t = part and old or new
+	return #t > 0 and table.concat(t, " ") or ctl and "" or "-"
 end
 
 -- [FP_EL_SIGNAL_NAMES] **The legend's group lines**, "A: its loads (its

@@ -43,7 +43,11 @@
 # markers' "p.N C5 *<id>" with the name where it fits (Hall B's on the
 # hall's part 1) and without in a crowd (Hall B's in the living room's
 # corner); the box table's Label column "*<id>"; the legend's note on
-# them.
+# them. [FP_PDF_SIGNALS] The runs' control tokens alone ("S(C)") on the
+# line under the circuit number, no conductors text; the legend's
+# notation and group lines; the box table's inserts with their gangs'
+# group letters, "2×vaihto (A, B)", "-" for a gang controlling nothing
+# (SW K's second, added for the last export).
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -143,6 +147,8 @@ event fp_elec look after
 screenshot $t/elec_after.png
 event fp_elec boxset KJ exist 1
 wait_log 5000 fp elec: boxset KJ exist 1 done
+event fp_elec boxset SW K gangs 2
+wait_log 5000 fp elec: boxset SW K gangs 2 done
 event fp_elec viewset el_exist 2
 wait_log 5000 fp elec: viewset el_exist 2
 sync 5000
@@ -583,6 +589,36 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	assert "Spare 50" in lt and "p.5 C3 2-K1: the run" in lt, lt
 	assert "*257: no label set, the box's number in the plan" in lt, lt
 	print("  legend continued on page %d" % leg[-1])
+	# [FP_PDF_SIGNALS] The legend's notation and group lines (the groups'
+	# letters read there); on the room pages a run's control tokens alone
+	# on the line under its circuit number (the kitchen's three runs to
+	# its lamps and its switch "S(C)" under circuit 2, and circuit 1's
+# there), no conductors text
+	# anywhere, so none on a plain power run; the box table's switch
+	# inserts with their gangs' group letters
+	lg = idx + lt
+	assert "nT(A): n travellers of group A" in lg and "S(A): group A's switched live" in lg, lg
+	let = {m[2]: m[1] for m in re.finditer(r"\b([A-Z]\d*)\*?: (Kitchen 1 \+ Kitchen 2|Living A|"
+			r"Living B) \(", lg)}
+	assert len(let) == 3, (let, lg)
+	ops = {r["name"]: [re.sub(r"\\(.)", r"\1", o[5]) for o in text_ops(sts[r["no"] - 1])]
+			for r in rooms.values()}
+	tok = r"\+?\d*[STX]\(\w+\)"
+	ctl = [s for v in ops.values() for s in v if re.search(tok, s)]
+	assert ctl and all(re.fullmatch(r"%s( (\+ )?%s)*" % (tok, tok), s) for s in ctl), ctl
+	kops, sc = ops["room 2"], "S(%s)" % let["Kitchen 1 + Kitchen 2"]
+	at = [i for i, s in enumerate(kops) if s == sc]
+	assert len(at) >= 3 and all(re.fullmatch(r"\d+", kops[i - 1]) for i in at), (sc, kops)
+	bad = [s for v in ops.values() for s in v if re.search(r"(^| )(PE|N|L\d|-)( |$)", s)]
+	assert not bad, bad
+	k_ins = re.search(r"\n\s*\S+\s+SW K\s+\d+\s+(.+?)\s{2,}\d+\s", tab)
+	w_ins = re.findall(r"\n\s*\S+\s+SW [WE]\s+\d+\s+(.+?)\s{2,}\d+\s", tab)
+	ab = sorted((let["Living A"], let["Living B"]))
+	assert k_ins and k_ins[1] == "1-way (%s)" % let["Kitchen 1 + Kitchen 2"] and len(w_ins) == 2 and \
+			all(re.fullmatch(r"2×vaihto \(\w+, \w+\)", w) and sorted(re.findall(r"\w+",
+			w[w.index("("):])) == ab for w in w_ins), (k_ins, w_ins, tab)
+	print("  signals: %d control token labels, %r on the kitchen's runs; inserts %r, %r" % (
+			len(ctl), sc, k_ins[1], w_ins[0]))
 # KJ existing and the View panel's existing hidden: not drawn, not in the
 # box table; the living room's marker naming it with no page
 path, n = hidden
@@ -595,9 +631,12 @@ assert not re.search(r"p\.\d+ \w+ 2-J1", tx) and "fp pdf: marker page %d: 2-J1\n
 # (on the kitchen's page its runs' markers alone: no box label)
 km = runs[2].count("fp pdf: marker page %d: 2-J1\n" % kitchen_no)
 assert streams(path)[kitchen_no - 1].count("(2-J1) Tj") == km, km
-print("  KJ hidden: %s pages, no box row, marker '2-J1'" % n)
+# [FP_PDF_SIGNALS] (SW K two gangs now, the second controlling nothing)
+k_ins = re.search(r"\n\s*\S+\s+SW K\s+\d+\s+(.+?)\s{2,}\d+\s", tab)
+assert k_ins and k_ins[1] == "2×1-way (%s, -)" % let["Kitchen 1 + Kitchen 2"], (k_ins, tab)
+print("  KJ hidden: %s pages, no box row, marker '2-J1'; SW K's inserts %r" % (n, k_ins[1]))
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart and far ones joined"
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart and far ones joined, the runs' control tokens, the legend's signal lines and the inserts' group letters"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
 	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png"

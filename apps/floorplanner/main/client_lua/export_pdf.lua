@@ -386,8 +386,11 @@ local function elec_at(n)
 			over[k] = v
 		end
 		-- All circuits, no warnings; on the drawing a box's label and a run's
-		-- cable and circuit (E.elec_collect has them as a PDF's), the legend
+		-- cable and circuit (E.elec_collect has them as a PDF's), the legend;
+		-- [FP_PDF_SIGNALS] a run's control tokens "S(A) 2T(B)" under its
+		-- circuit, the legend's notation and group lines
 		over.el_circuit, over.el_warn, over.el_labels = 0, 0, 2 + 4 + 128
+		over.el_signals = true
 		over.el_text, over.el_sym, over.el_text_min = TEXT_MM * n, SYM_MM * n, MIN_MM * n
 		-- (a line's width as block() squeezes it at most: its labels placed
 		-- at the PDF's size)
