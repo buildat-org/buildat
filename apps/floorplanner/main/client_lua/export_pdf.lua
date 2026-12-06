@@ -1301,10 +1301,11 @@ end
 
 -- The box and run tables, over pages: their rows, each {texts, bold}
 -- simplified: a fixed row height, a long name squeezed into its column
-local BOX_COLS = {{MARGIN + 5, 28}, {MARGIN + 33, 52}, {MARGIN + 85, 18},
-	{MARGIN + 103, 52}, {MARGIN + 155, 15}, {MARGIN + 170, 15}}
-local RUN_COLS = {{MARGIN + 5, 45}, {MARGIN + 50, 45}, {MARGIN + 95, 15},
-	{MARGIN + 110, 55}, {MARGIN + 165, 20}}
+local BOX_COLS = {{MARGIN + 5, 30}, {MARGIN + 35, 57}, {MARGIN + 92, 18},
+	{MARGIN + 110, 60}, {MARGIN + 170, 15}}
+local RUN_COLS = {{MARGIN + 5, 38}, {MARGIN + 43, 17}, {MARGIN + 60, 38},
+	{MARGIN + 98, 17}, {MARGIN + 115, 50}, {MARGIN + 165, 20}}
+local SUB_COLS = {{MARGIN + 5, 180}}
 -- The runs the run table lists: those drawn on this floor with a box on
 -- it (a riser's passing a floor between none)
 local function floor_runs()
@@ -1334,74 +1335,125 @@ local function by_key(a, b)
 	end
 	return a.id < b.id
 end
+-- [FP_PDF_TABLE_GROUPS] A label's natural order key: its numbers by value
+-- ("1-O2", "1-O30", "2-O10"; "12,13-O33" by its 12)
+local function natural(s)
+	return (s:gsub("%d+", function(n) return ("0"):rep(10 - #n) .. n end))
+end
 local function table_rows()
 	local d, rows = E.doc, {}
-	-- ([FP_PDF_SIGNALS] in drawing order, then by label and name)
-	rows[#rows + 1] = {cols = BOX_COLS, bold = true, head = "Boxes, by page and cell"}
+	-- (each data row its column heads and its group's subheading, repeated
+	-- on a page it starts, and its number in its group: the bands every
+	-- other one, restarting after each subheading)
+	local heads, sub, k
+	local function group(text)
+		sub = {cols = SUB_COLS, bold = true, sub = true, sec = heads, t = {text},
+			cont = {cols = SUB_COLS, bold = true, sub = true, t = {text .. " (continued)"}}}
+		rows[#rows + 1], k = sub, 0
+	end
+	local function row(cols, t)
+		k = k + 1
+		rows[#rows + 1] = {cols = cols, sec = heads, grp = sub, i = k, t = t}
+	end
+	-- ([FP_PDF_TABLE_GROUPS] by page in drawing order, a subheading each,
+	-- on none last; in a page by label, set ones first, then auto ones,
+	-- then by name)
+	rows[#rows + 1] = {cols = BOX_COLS, bold = true, head = "Boxes, by page and label"}
 	rows[#rows + 1] = {cols = BOX_COLS, bold = true, t = {"Label", "Name",
-		"Height", "Switch inserts", "Page", "Cell"}}
+		"Height", "Switch inserts", "Cell"}}
+	heads = rows[#rows]
 	local list = {}
 	for id, b in pairs(job.boxes) do
 		local label, name = el.box_label(d.ents, id, true), el.box_name(d.ents, id, true)
-		local pg, row, col = place_key(id)
-		list[#list + 1] = {id = id, label = label, name = name, b = b,
-			k = {pg, row, col, label, name}}
+		local at = job.box_at[id]
+		list[#list + 1] = {id = id, label = label, name = name, b = b, k = {at and at.page or
+			math.huge, label == "*" .. id and 1 or 0, natural(label), name}}
 	end
 	table.sort(list, by_key)
 	local ins = elec_at(job.legend_n).inserts
-	-- (each data row its column heads, repeated on a page it starts, and
-	-- its number under them: the bands every other one across pages)
-	local heads = rows[#rows]
-	for k, x in ipairs(list) do
+	local last
+	for _, x in ipairs(list) do
 		local i, at = x.b.e.ints, job.box_at[x.id]
-		rows[#rows + 1] = {cols = BOX_COLS, sec = heads, i = k, t = {x.label, x.name,
-			i.wall ~= 0 and tostring(i.height) or "ceiling", ins[x.id] or "",
-			at and tostring(at.page) or "-", at and at.cell or ""}}
+		if x.k[1] ~= last then
+			last = x.k[1]
+			group(at and job.pages[at.page].title .. ", p." .. at.page or "Not on a room page")
+		end
+		row(BOX_COLS, {x.label, x.name, i.wall ~= 0 and tostring(i.height) or "ceiling",
+			ins[x.id] or "", at and at.cell or ""})
 	end
 	rows[#rows + 1] = {gap = true}
-	-- ([FP_PDF_SIGNALS] by circuit, none last; then the From box's place,
-	-- then the To box's)
+	-- ([FP_PDF_SIGNALS] by circuit, none last, a subheading each; then the
+	-- From box's place, then the To box's)
 	-- simplified: a run is on its one circuit (twins are runs of their own)
 	rows[#rows + 1] = {cols = RUN_COLS, bold = true, head = "Runs, by circuit"}
-	rows[#rows + 1] = {cols = RUN_COLS, bold = true, t = {"From", "To", "Circuit",
-		"Cable or wires", "Length"}}
+	rows[#rows + 1] = {cols = RUN_COLS, bold = true, t = {"From", "From cell", "To",
+		"To cell", "Cable or wires", "Length"}}
+	heads = rows[#rows]
 	local der, runs = E.elec_derived(), {}
 	for _, id in ipairs(floor_runs()) do
 		local e = d.ents[id]
 		local c = d.ents[e.ints.circuit]
-		local n = c and c.ints.number
 		local p1, r1, c1 = place_key(e.ints.a)
 		local p2, r2, c2 = place_key(e.ints.b)
-		runs[#runs + 1] = {id = id, a = box_text(e.ints.a, true), b = box_text(e.ints.b, true),
-			r = der.runs[id], n = n, k = {n or math.huge, p1, r1, c1, p2, r2, c2}}
+		runs[#runs + 1] = {e = e, c = c, r = der.runs[id], id = id,
+			k = {c and c.ints.number or math.huge, p1, r1, c1, p2, r2, c2}}
 	end
 	table.sort(runs, by_key)
-	heads = rows[#rows]
-	for k, r in ipairs(runs) do
-		rows[#rows + 1] = {cols = RUN_COLS, sec = heads, i = k, t = {r.a, r.b,
-			r.n and tostring(r.n) or "-",
-			r.r.cable or "", string.format("%.1f m", r.r.len / 1000)}}
+	-- (a box's page and cell, "p.7 G4": a run crosses pages)
+	local function at_text(id)
+		local at = job.box_at[id]
+		return at and "p." .. at.page .. " " .. at.cell or "-"
+	end
+	last = nil
+	for _, r in ipairs(runs) do
+		if r.k[1] ~= last then
+			last = r.k[1]
+			group(r.c and E.circuit_text(r.c) or "No circuit")
+		end
+		local a, b = r.e.ints.a, r.e.ints.b
+		row(RUN_COLS, {box_text(a, true), at_text(a), box_text(b, true), at_text(b),
+			r.r.cable or "", string.format("%.1f m", r.r.len / 1000)})
 	end
 	return rows
 end
+-- [FP_PDF_TABLE_GROUPS] The tables' rows over pages, per rows a page at
+-- most: a page starting inside a table its column heads again, inside a
+-- group then its subheading "(continued)"; a title, column heads or a
+-- subheading never a page's last row, a gap never its first
 local TABLE_TOP, TABLE_BOTTOM = A4H - MARGIN - 10, MARGIN + STRIP + 5
+local function paginate(rows, per)
+	local out, i = {}, 1
+	while i <= #rows do
+		local list = {}
+		if #out > 0 then
+			i = rows[i].gap and i + 1 or i
+			list[1] = rows[i].sec
+			list[#list + 1] = rows[i].grp and rows[i].grp.cont
+		end
+		local first = i
+		while i <= #rows and #list < per do
+			list[#list + 1], i = rows[i], i + 1
+		end
+		while i <= #rows and i > first + 1 and list[#list].bold do
+			list[#list], i = nil, i - 1
+		end
+		out[#out + 1] = list
+	end
+	return out
+end
 local function table_page(c, pg)
 	local y = TABLE_TOP
 	local x0, x1 = MARGIN + 4, A4W - MARGIN - 4
-	local list = {pg.rows_list[1] and pg.rows_list[1].sec or nil}
 	for _, r in ipairs(pg.rows_list) do
-		list[#list + 1] = r
-	end
-	for _, r in ipairs(list) do
 		if r.head then
 			c.fill_rgb(BLACK)
 			c.put(P.text(MARGIN + 5, y, 4, r.head, 0, nil, true))
 		elseif r.t then
 			-- (every other row banded, a rule under the column heads: a row
-			-- read across)
-			if r.bold then
+			-- read across; a subheading neither)
+			if r.bold and not r.sub then
 				c.line(x0, y - 1.9, x1, y - 1.9, BLACK, 0.2)
-			elseif r.i % 2 == 0 then
+			elseif r.i and r.i % 2 == 0 then
 				band(c, x0, x1, y, ROW)
 			end
 			c.fill_rgb(BLACK)
@@ -1519,23 +1571,6 @@ local function plan_pages()
 			pages[#pages + 1] = {kind = "legend", k = k, w = A4W, h = A4H}
 		end
 	end
-	-- The tables after page 1, as many pages as their rows take
-	local per = math.floor((TABLE_TOP - TABLE_BOTTOM) / ROW) + 1
-	-- ([FP_PDF_SIGNALS] a page after the first a row less: its column
-	-- heads repeated)
-	-- (as table_rows makes them)
-	local trows = 0
-	if job.elec_mode then
-		trows = 5
-		for _ in pairs(job.boxes) do
-			trows = trows + 1
-		end
-		trows = trows + #floor_runs()
-	end
-	local ntab = trows > 0 and 1 + math.ceil(math.max(0, trows - per) / (per - 1)) or 0
-	for k = 1, ntab do
-		pages[#pages + 1] = {kind = "table", k = k, w = A4W, h = A4H}
-	end
 	for _, pg in ipairs(room_pages) do
 		pages[#pages + 1] = pg
 	end
@@ -1569,21 +1604,30 @@ local function plan_pages()
 			end
 		end
 	end
+	-- [FP_PDF_TABLE_GROUPS] The tables after page 1 (and the legend's), as
+	-- many pages as their rows take: paginated as numbered without them
+	-- (the groups and their order do not change as the room pages move on),
+	-- then again with the boxes' pages moved on past them
+	if job.elec_mode then
+		local per = math.floor((TABLE_TOP - TABLE_BOTTOM) / ROW) + 1
+		local n, at0 = #paginate(table_rows(), per), #pages - #room_pages
+		for k = 1, n do
+			table.insert(pages, at0 + k, {kind = "table", k = k, w = A4W, h = A4H})
+		end
+		for i, pg in ipairs(pages) do
+			pg.no = i
+		end
+		for _, at in pairs(job.box_at) do
+			at.page = at.page + n
+		end
+		for k, list in ipairs(paginate(table_rows(), per)) do
+			pages[at0 + k].rows_list = list
+		end
+	end
 	for _, rm in ipairs(rooms) do
 		for _, pg in ipairs(room_pages) do
 			if pg.room == rm.id then
 				rm.first, rm.last = rm.first or pg.no, pg.no
-			end
-		end
-	end
-	if ntab > 0 then
-		local rows = table_rows()
-		for k = 1, ntab do
-			local pg = pages[#pages - #room_pages - ntab + k]
-			pg.rows_list = {}
-			for i = k == 1 and 1 or per + (k - 2) * (per - 1) + 1, math.min(#rows,
-					per + (k - 1) * (per - 1)) do
-				pg.rows_list[#pg.rows_list + 1] = rows[i]
 			end
 		end
 	end
