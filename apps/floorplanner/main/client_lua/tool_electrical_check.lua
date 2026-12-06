@@ -1275,6 +1275,17 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 						math.floor(cx + 0.5), math.floor(cz + 0.5)))
 			end
 		end
+		-- [FP_EL_OBJECTS_HIDDEN] The objects' own nodes enabled, of all
+		local nodes_on, nodes = 0, 0
+		for id, it in pairs(E.inst_data) do
+			if not it.hosted then
+				for _, n in ipairs(E.inst_nodes[id] or {}) do
+					nodes, nodes_on = nodes + 1, nodes_on + (n.enabled and 1 or 0)
+				end
+			end
+		end
+		log:info(string.format("fp elec probe %s: object nodes on %d of %d", arg,
+				nodes_on, nodes))
 		-- The filter's runs and faint boxes; the label blocks that overlap
 		-- one another and that overlap a symbol (not their own box's), in
 		-- the plan and those with one in the view

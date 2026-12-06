@@ -8546,6 +8546,9 @@ function M.update(dt)
 				place.above and place.above[id])
 		if place.shown[id] ~= shown then
 			place.shown[id] = shown
+			-- (counted: the Electrical view's hidden objects are hidden
+			-- again after it, [FP_EL_OBJECTS_HIDDEN])
+			place.shown_n = (place.shown_n or 0) + 1
 			for k, n in pairs(parts) do
 				n:SetDeepEnabled(shown and (k ~= "caps" or flat) and
 						(k ~= "pieces" or not flat))

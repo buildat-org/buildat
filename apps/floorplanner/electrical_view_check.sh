@@ -8,8 +8,9 @@
 # inserts, the legend's rows); each run's conductors in the labels'
 # notation against a hand count; a symbol unit in plan mm measured on two
 # shots, twice the pixels at twice the zoom, and the screen's 16 px the
-# same at both; an object hidden (white where it was) and back; the
-# panel's own controls clicked (a label toggle, the fold); the settings
+# same at both; an object hidden (the floor's colour where it was, its
+# edges too: [FP_EL_OBJECTS_HIDDEN]) and back; the panel's own controls
+# clicked (a label toggle, the fold); the settings
 # exported with the plan and imported the same. The circuit filter (all,
 # power, data, one circuit): the runs and labels drawn, the faint boxes,
 # the legend, a box on no circuit, the setting's round trip. A 20 mm
@@ -89,6 +90,15 @@ sync 5000
 frames 5
 event fp_elec probe hidden
 screenshot $t/obj_hidden.png
+event fp_elec view 3000 3200 3000 select
+frames 10
+event fp_elec probe hidden2
+screenshot $t/obj_hidden2.png
+event fp_elec cam3d 3000 6000 -3000 0 -40
+frames 5
+event fp_elec probe left3d
+event fp_elec view 3000 3200 3000 select
+frames 10
 event fp_elec viewset el_objects 0
 sync 5000
 event fp_elec viewset el_walls 0
@@ -268,9 +278,9 @@ def lamp(png):
 p1, p2 = lamp(t + "/z1.png"), lamp(t + "/z2.png")
 print("the lamp %d px across at 6000 mm, %d at 3000 (%.2f)" % (p1, p2, p2 / p1))
 assert 34 <= p1 <= 40 and 1.85 <= p2 / p1 <= 2.15, (p1, p2)
-# Objects: dim (the walls' 0.75, then 0.6), hidden (white, no node lines
-# over it), normal (no dims at all, no outlines)
-assert sizes("hidden")[2:] == ("0.75", "true", "1.00", "true", "1"), sizes("hidden")
+# Objects: dim (the walls' 0.75, then 0.6), hidden (not drawn: no dim of
+# their own), normal (no dims at all, no outlines)
+assert sizes("hidden")[2:] == ("0.75", "true", "0.00", "false", "1"), sizes("hidden")
 assert sizes("normal")[2:] == ("0.00", "false", "0.00", "false", "0"), sizes("normal")
 obj = re.search(r"fp elec probe hidden: object at (-?\d+) (-?\d+)", log)
 assert obj and abs(int(obj.group(1)) - 3000) < 1100 and abs(int(obj.group(2)) - 3200) < 1100, obj
@@ -282,7 +292,40 @@ def at(png):
 	return Image.open(png).convert("RGB").getpixel((int(px), int(py)))
 hid, dim, nor = at(t + "/obj_hidden.png"), at(t + "/obj_dim.png"), at(t + "/obj_normal.png")
 print("the object's middle: dim %s, hidden %s, normal %s" % (dim, hid, nor))
-assert min(hid) >= 253 and min(dim) < min(hid) and sum(nor) < sum(dim), (dim, hid, nor)
+assert sum(nor) < sum(dim), (dim, nor)
+# [FP_EL_OBJECTS_HIDDEN] Hidden: the floor's colour (the median of 21
+# pixels 20..40 px out from its right edge: a 100 mm grid line at most
+# among them): its middle's median within 3 (no fill: one shown again
+# was 7 lighter), across its right and bottom edges within 10 (no
+# outline: the floor's grid lines are 8 darker, its 1 m line on the
+# right edge); still after a rebuild (the view again: S.dirty); dim and
+# back to normal: not. Its nodes: none on hidden, the mesh not the cap
+# in 3D, both back in the plan view.
+def off_floor(png):
+	im = Image.open(png).convert("RGB")
+	x, y = int(px), int(py)
+	def median(pts):
+		cs = [im.getpixel(p) for p in pts]
+		return [sorted(c[i] for c in cs)[len(cs) // 2] for i in range(3)]
+	ref = median([(x + 320 + d, y) for d in range(21)])
+	mid = median([(x - 10 + d, y) for d in range(21)])
+	pts = [(x + 300 + d, y) for d in range(-5, 6)] + \
+			[(x, y + 135 + d) for d in range(-5, 6)]
+	edges = max(abs(a - b) for p in pts for a, b in zip(im.getpixel(p), ref))
+	return max(abs(a - b) for a, b in zip(mid, ref)), edges
+oh, oh2, od, on = [off_floor(t + "/obj_%s.png" % s)
+		for s in ("hidden", "hidden2", "dim", "normal")]
+print("off the floor's colour on the object (middle, edges): hidden %s, after a rebuild %s, dim %s, normal %s" %
+		(oh, oh2, od, on))
+assert all(m <= 3 and e <= 10 for m, e in (oh, oh2)), (oh, oh2)
+assert all(m > 3 and e > 10 for m, e in (od, on)), (od, on)
+def nodes(tag):
+	m = re.search(r"fp elec probe " + tag + r": object nodes on (\d+) of (\d+)", log)
+	return m and (int(m.group(1)), int(m.group(2)))
+print("object nodes on: hidden %s, after a rebuild %s, in 3D %s, normal %s" %
+		(nodes("hidden"), nodes("hidden2"), nodes("left3d"), nodes("normal")))
+assert nodes("hidden") == (0, 2) and nodes("hidden2") == (0, 2), (nodes("hidden"), nodes("hidden2"))
+assert nodes("left3d") == (1, 2) and nodes("normal") == (2, 2), (nodes("left3d"), nodes("normal"))
 # The panel's toggle: Conductors on, by the click; folded and opened
 assert labels("clicked")["conductors"] == 15 and labels("clicked")["cable"] == 0, labels("clicked")
 # The settings, exported and imported
