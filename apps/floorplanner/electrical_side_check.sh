@@ -13,21 +13,28 @@
 # and W2 400 mm apart on the south wall (100 mm, centred on z 0), a run
 # between them: both its labels on the room's side of the wall (the wall
 # an obstacle), next to the run. [FP_RUN_LABEL_LISTS] East of the room
-# six lamps fanned out from a junction box, the last also a twin of three
+# six lamps fanned out from a junction box, the third also a twin of three
 # circuits: the runs whose labels meet something with listings off
 # exactly the ones listed with them on, every other label where it was;
 # fewer run labels meeting something; the entries off the symbols, labels
 # and ticks and their own runs' lines, each one's leader and ticks drawn,
-# the leaders not crossing, the twin's entry wrapped a circuit a line,
-# indented ([FP_TICK_N_PE] each run's N and PE marks at the end on its
-# label's side, a listing's leader's). Entries made of given values
-# wrapped at two spaces and at spaces, the indent counted. [FP_BOX_LABEL_LISTS] Six switches 70 mm
+# the leaders not crossing, the twin's entry wrapped a
+# circuit a line, indented ([FP_TICK_N_PE] each run's N and PE marks at
+# the end on its label's side, a listing's leader's). Entries made of
+# given values wrapped at two spaces and at spaces, the indent counted.
+# [FP_BOX_LABEL_LISTS] Six switches 70 mm
 # apart inside the east wall and a junction box in front of each, their
 # labels crowding (names, inserts and heights on): box labels meeting a
 # symbol or a label with listings off, none with them on, those listed
-# each with its leader ending on its own symbol. Shots of the curves, of
-# the stacks, of the wall's run, of the fan and of the switches without
-# and with listings (KEEP_TMP=1 keeps them).
+# each with its leader ending on its own symbol. [FP_LABEL_NEAR_OWN] With
+# three parallel runs 150 mm apart too: every box label placed nearer its
+# own symbol than another's, every run label nearer its own run's line
+# than another's going its way or another's ticks, some not so with
+# listings off; a short run crossed at right angles by another: its label
+# across that one, on its run, the other's ticks off it. Shots of the
+# curves, of the stacks, of the wall's run, of the fan, of the switches
+# without and with listings, of the parallel runs and of the crossing
+# (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_side_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -82,10 +89,17 @@ event fp_elec listing on
 frames 10
 event fp_elec lists after
 event fp_elec twins lists
+event fp_elec sides near
 screenshot $t/boxes.png
 event fp_elec view 8000 2000 2200 select
 frames 10
 screenshot $t/lists.png
+event fp_elec view 7500 600 1400 select
+frames 10
+screenshot $t/parallel.png
+event fp_elec view 7000 1450 900 select
+frames 10
+screenshot $t/crossing.png
 event fp_elec wraps
 quit
 C
@@ -196,6 +210,45 @@ b, a = boxes("before"), boxes("after")
 assert b[0] == 0 and b[3] > 0 and a[0] >= 2 and a[1:] == [0, 0, 0], (b, a)
 print("box labels overlapping before: %d; after: %d, %d listed: %s" % (b[3], a[3], a[0],
 		[e for e in entries if e.startswith("Desk")]))
+# [FP_LABEL_NEAR_OWN] Every placed box label nearer its own symbol than
+# another's, every placed run label nearer its own run's line than
+# another's going its way or ticks drawn before its; with listings off
+# (each where it went) some of either nearer another's: the case tries it
+for tag in ("before", "after"):
+	m = re.search(r"fp elec lists %s screen near: box labels (\d+), nearer another (\d+); "
+			r"run labels (\d+), nearer another (\d+)" % tag, log)
+	assert m, ("no near", tag)
+	n = [int(v) for v in m.groups()]
+	print("%s: %d box labels, %d nearer another symbol; %d run labels, %d nearer another run" %
+			(tag, *n))
+	for f in re.findall(r"fp elec lists %s screen near: (\w[^\n]*nearer [^\n]*)" % tag, log):
+		print("  " + f)
+	assert n[0] > 0 and n[2] > 0, (tag, n)
+	assert n[1] > 0 and n[3] > 0 if tag == "before" else n[1] == n[3] == 0, (tag, n)
+# X1a-X1b's label across X2a-X2b (at right angles through its middle,
+# x 7000) on its run (z 1250; two blocks, a listing's entry one)
+m = re.search(r"fp elec sides near: X1a-X1b: at [^;]*; \w+; ([^\n]*)", log)
+assert m, "no X1a-X1b"
+bl = [[float(v) for v in b.split()] for b in m.group(1).split("; ") if b]
+assert len(bl) == 2 and all(abs(b[1] - 1250) < 300 for b in bl) and \
+		any(abs(b[0] - 7000) < b[2] for b in bl), bl
+print("X1a-X1b's label across X2a-X2b: %s" % bl)
+# and X2a-X2b's ticks (three, marked: 52.5 by 41 mm about its label point)
+# off X1a-X1b's label, which lies across it
+m = re.search(r"fp elec sides near: X2a-X2b: at ([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+);", log)
+assert m, "no X2a-X2b"
+x, z, ux, uz = map(float, m.groups())
+tk = [x, z, 52.5, 41, ux, uz]
+def meet(p, q):
+	for r in (p, q):
+		for ax, az in ((r[4], r[5]), (-r[5], r[4])):
+			reach = sum(abs(t[4] * ax + t[5] * az) * t[2] + abs(-t[5] * ax + t[4] * az) * t[3]
+					for t in (p, q))
+			if abs((q[0] - p[0]) * ax + (q[1] - p[1]) * az) >= reach:
+				return False
+	return True
+assert not any(meet(tk, b) for b in bl), (tk, bl)
+print("X2a-X2b's ticks at %.0f %.0f off it" % (x, z))
 PY
 echo "PASS: run labels on their open side next to the run, off the walls; a crowded stack run's labels along it; those with no free spot in listings with leaders, box labels too"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/curves.png $t/stacks.png $t/wall.png $t/lists_before.png $t/lists.png $t/boxes_before.png $t/boxes.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/curves.png $t/stacks.png $t/wall.png $t/lists_before.png $t/lists.png $t/boxes_before.png $t/boxes.png $t/parallel.png $t/crossing.png"; fi
