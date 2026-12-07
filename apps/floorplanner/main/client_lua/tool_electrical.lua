@@ -3305,6 +3305,22 @@ local function build_lines(y)
 		end
 		gridded, tgridded = #blocks, #ticked
 	end
+	-- [FP_LABEL_NEAR_OWN] Whether n ticks at mx mz going ux uz land on no
+	-- label placed before (one may lie across this run, crossings allowed)
+	-- simplified: as if marked, the most a bar or ball reaches
+	local function ticks_free(n, mx, mz, ux, uz)
+		if n == 0 then
+			return true
+		end
+		sync()
+		local r = {cx = mx, cz = mz, ux = ux, uz = uz, hw = (n - 1) * 0.25 * s + 0.55 * s, hh = 0.82 * s}
+		for _, q in ipairs(around(block_cells, r, 0)) do
+			if overlap(r, q) then
+				return false
+			end
+		end
+		return true
+	end
 	local function free(r, own, run)
 		for _, q in ipairs(around(sym_cells, r, 0)) do
 			if q.id ~= own and overlap(r, q) then
@@ -3748,6 +3764,11 @@ local function build_lines(y)
 				return t, same
 			end
 			local _, _, _, _, long = middle(pts)
+			-- (how many ticks it will have, to eight a run: ticks_free's)
+			local tn = 0
+			for _, m in ipairs(long > 0 and group or {}) do
+				tn = tn + math.min(der.runs[m].count or 0, 8)
+			end
 			-- A label as wide as the curve between its boxes' symbols at
 			-- most (a character half its em), the text smaller to fit
 			-- simplified: shrunk, to half the text at least ([FP_PDF_ROOM_SPLIT]
@@ -3943,7 +3964,8 @@ local function build_lines(y)
 									local c = arrange(f, (0.8 + e) * s + 0.15 * tm, k[1], k[2])
 									if (not c.o or ok(c.o.r, nil, id)) and
 											(not c.u or ok(c.u.r, nil, id)) and
-											off_heads(nil, id, c[1], c[2], c[3], c[4]) then
+											off_heads(nil, id, c[1], c[2], c[3], c[4]) and
+										(ok ~= free or ticks_free(tn, c[1], c[2], c[3], c[4])) then
 										return c
 									end
 								end
@@ -3970,7 +3992,8 @@ local function build_lines(y)
 								local r = block(x, z, 1, 0, text, tm, ha, va)
 								local k2 = {x, z, ha, va, r, px, pz, dx, dz}
 								first = first or k2
-								if avoid and free(r, nil, id) and off_heads(r, id, px, pz, dx, dz) then
+								if avoid and free(r, nil, id) and off_heads(r, id, px, pz, dx, dz) and
+										ticks_free(tn, px, pz, dx, dz) then
 									c = k2
 									break
 								end

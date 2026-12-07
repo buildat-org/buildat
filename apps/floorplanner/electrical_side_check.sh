@@ -31,9 +31,10 @@
 # own symbol than another's, every run label nearer its own run's line
 # than another's going its way or another's ticks, some not so with
 # listings off; a short run crossed at right angles by another: its label
-# across that one, on its run. Shots of the curves, of the stacks, of the
-# wall's run, of the fan, of the switches without and with listings, of
-# the parallel runs and of the crossing (KEEP_TMP=1 keeps them).
+# across that one, on its run, the other's ticks off it. Shots of the
+# curves, of the stacks, of the wall's run, of the fan, of the switches
+# without and with listings, of the parallel runs and of the crossing
+# (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_side_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -232,6 +233,22 @@ bl = [[float(v) for v in b.split()] for b in m.group(1).split("; ") if b]
 assert len(bl) == 2 and all(abs(b[1] - 1250) < 300 for b in bl) and \
 		any(abs(b[0] - 7000) < b[2] for b in bl), bl
 print("X1a-X1b's label across X2a-X2b: %s" % bl)
+# and X2a-X2b's ticks (three, marked: 52.5 by 41 mm about its label point)
+# off X1a-X1b's label, which lies across it
+m = re.search(r"fp elec sides near: X2a-X2b: at ([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+);", log)
+assert m, "no X2a-X2b"
+x, z, ux, uz = map(float, m.groups())
+tk = [x, z, 52.5, 41, ux, uz]
+def meet(p, q):
+	for r in (p, q):
+		for ax, az in ((r[4], r[5]), (-r[5], r[4])):
+			reach = sum(abs(t[4] * ax + t[5] * az) * t[2] + abs(-t[5] * ax + t[4] * az) * t[3]
+					for t in (p, q))
+			if abs((q[0] - p[0]) * ax + (q[1] - p[1]) * az) >= reach:
+				return False
+	return True
+assert not any(meet(tk, b) for b in bl), (tk, bl)
+print("X2a-X2b's ticks at %.0f %.0f off it" % (x, z))
 PY
 echo "PASS: run labels on their open side next to the run, off the walls; a crowded stack run's labels along it; those with no free spot in listings with leaders, box labels too"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/curves.png $t/stacks.png $t/wall.png $t/lists_before.png $t/lists.png $t/boxes_before.png $t/boxes.png $t/parallel.png $t/crossing.png"; fi
