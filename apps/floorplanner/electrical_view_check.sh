@@ -14,7 +14,10 @@
 # exported with the plan and imported the same. The circuit filter (all,
 # power, data, one circuit): the runs and labels drawn, the faint boxes,
 # the legend, a box on no circuit, the setting's round trip. A 20 mm
-# symbol unit on a shot. The junction box's empty circle. Boxes 200 mm
+# symbol unit on a shot. The junction box's empty circle. An outlet's
+# symbol by count, one symbol with a stroke a socket, as wide as a single;
+# a two-gang switch box's one symbol as wide as a single
+# ([FP_MULTI_OUTLET_SYMBOLS]). Boxes 200 mm
 # apart on one wall, every label on: the label blocks overlapping one
 # another or a symbol, without and with the avoidance; the unnamed box's
 # name what the panels call it, one role text ([FP_ELEC_UX]). The
@@ -236,11 +239,12 @@ def sizes(tag):
 assert labels("default") == dict(conductors=0, cable=0, circuit=15, length=0, height=0, name=1, inserts=0, legend=0), labels("default")
 assert sizes("default")[2:] == ("0.75", "true", "0.60", "true", "1"), sizes("default")
 # Everything on: 15 runs, 17 boxes (10 on walls, 4 switches), the legend:
-# a title, 7 symbols (board, junction, two outlets, 1-way and 2-way
-# switches, lamp), 2 colours, 2 lines, ticks, 2 notation rows, 4 groups
+# a title, 8 symbols (board, junction, three outlets (Schuko x2 its
+# own), 1-way and 2-way switches, lamp), 2 colours, 2 lines, ticks, 2
+# notation rows, 4 groups
 # and the line saying what an automatic signal name's "*" means
 # ([FP_EL_SIGNAL_NAMES]), 4 circuits
-assert labels("all") == dict(conductors=15, cable=15, circuit=15, length=15, height=10, name=17, inserts=4, legend=24), labels("all")
+assert labels("all") == dict(conductors=15, cable=15, circuit=15, length=15, height=10, name=17, inserts=4, legend=25), labels("all")
 # The notation by hand (electrical_check's derivation): A, B the living
 # room's lamps, C the desks, D the kitchen's lamps (groups by their loads' ids)
 nota = dict(re.findall(r"fp elec notation: ([^:\n]+): ([^\n]*)", log))
@@ -343,8 +347,8 @@ def place(tag):
 	assert m, ("no place", tag)
 	return [int(v) for v in m.groups()]
 for tag, f, runs, faint, lab in [
-		("f_all", 0, 15, 0, dict(conductors=15, cable=15, circuit=15, length=15, height=10, name=17, inserts=4, legend=24)),
-		("f_power", -1, 14, 2, dict(conductors=14, cable=14, circuit=14, length=14, height=8, name=15, inserts=4, legend=22)),
+		("f_all", 0, 15, 0, dict(conductors=15, cable=15, circuit=15, length=15, height=10, name=17, inserts=4, legend=25)),
+		("f_power", -1, 14, 2, dict(conductors=14, cable=14, circuit=14, length=14, height=8, name=15, inserts=4, legend=23)),
 		("f_data", -2, 1, 15, dict(conductors=1, cable=1, circuit=1, length=1, height=2, name=2, inserts=0, legend=10)),
 		("f_c1", 1, 5, 11, dict(conductors=5, cable=5, circuit=5, length=5, height=3, name=6, inserts=2, legend=16))]:
 	p = place(tag)
@@ -362,6 +366,23 @@ assert abs(float(sizes("u20")[0]) - 20) < 0.01 and 44 <= p20 <= 52, (p20, sizes(
 # **The junction box an empty circle**: its 12 lines, no inner circle (6)
 segs = re.findall(r"fp elec segs: junction wall (\d): (\d+)", log)
 assert segs == [("1", "12"), ("0", "12")], segs
+# **An outlet one symbol whatever its count** ([FP_MULTI_OUTLET_SYMBOLS]):
+# a stroke (Schuko) or stub (data) a socket on the one half circle
+# (rectangle), each kind's frame the same at every count (from the wall,
+# 0). A two-gang switch box one symbol as wide and deep as a single
+# 2-way (series: one lever more, two slashes a 2-way gang); with an
+# intermediate gang two symbols
+fr = dict((m[0], (int(m[1]), m[2], m[3])) for m in
+	re.findall(r"fp elec segs: ([^:]+): (\d+), ([\d.]+) ([\d.]+)", log))
+print("symbol frames (lines, width, depth):", fr)
+for o, base, w, d in (("0", 10, "2.60", "1.60"), ("1", 4, "2.00", "1.60")):
+	for c in range(1, 5):
+		assert fr["outlet %s x%d" % (o, c)] == (base + c, w, d), (o, c, fr)
+one, two = fr["switch 1-way"], fr["switch 2-way (vaihto)"]
+assert fr["switch 1-way+1-way"] == (one[0] + 2, one[1], two[2]), fr
+assert fr["switch 2-way (vaihto)+1-way"] == (two[0] + 2,) + two[1:], fr
+assert fr["switch 2-way (vaihto)+2-way (vaihto)"] == (two[0] + 4,) + two[1:], fr
+assert float(fr["switch 1-way+intermediate (risti)"][1]) > float(two[1]) + 1, fr
 # **Close boxes**: the overlapping label blocks (pairs, and blocks over
 # another's symbol) as before the avoidance and with it; the unnamed
 # box's label its panel name, "outlet box N", the one role text (legend
