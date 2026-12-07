@@ -29,6 +29,10 @@ local thick_n =
 		L.thick_n
 local set_avoid, set_boxes3d_key = L.set_avoid, L.set_boxes3d_key
 local crosses, placed_lists, set_listing = L.crosses, L.placed_lists, L.set_listing
+local entry_text = L.entry_text
+-- ([FP_RUN_LABEL_LISTS] the screen's run labels at the last "lists":
+-- which had no free spot, where each other's blocks were)
+local last_runs
 --
 -- For a check ([FP_ELECTRICAL]'s): "event fp_elec <command> <args>"
 --
@@ -899,15 +903,24 @@ local function ctl_command(cmd, arg)
 	elseif cmd == "lists" then
 		-- [FP_RUN_LABEL_LISTS] "lists <tag>": the last screen's build's
 		-- listings and a PDF's at each text size ("pdf 50"): how many and
-		-- their entries, the labels left as
-		-- before; the entries meeting a symbol, a label or ticks placed
-		-- before them; leaders not ending on their run, two of a listing
-		-- crossing; entries wrapped, their lines after the first indented,
-		-- the longest line; the screen's run labels meeting a symbol or
-		-- another label; each entry's text
+		-- their entries, the labels left where they went; the entries
+		-- meeting a symbol, a label or ticks placed before them; entries
+		-- with no leader from the listing to their land in the lines, or
+		-- not all their ticks there; two leaders of a listing crossing; a
+		-- listing over one of its entries' runs; a PDF's listing and a land
+		-- of it on no one drawing of the run's pages; entries wrapped, their
+		-- lines after the first indented, the longest line; the screen's
+		-- run labels meeting a symbol or another label; each entry's text.
+		-- The screen's runs with no free spot (each's label and what it
+		-- meets) and, against the last "lists": those that had none then
+		-- and are not listed now or the other way round, and the others'
+		-- labels not where they were.
 		E.elec_overlay(function() end, function() end)
 		local over = 0
-		for _, lt in pairs(label_text()) do
+		local runs = {fell = {}, at = {}}
+		local ids = {}
+		for id, lt in pairs(label_text()) do
+			local at = {}
 			for _, r in ipairs(lt.blocks) do
 				local hit = false
 				for _, q in ipairs(placed_syms()) do
@@ -917,8 +930,29 @@ local function ctl_command(cmd, arg)
 					hit = hit or q ~= r and overlap(r, q)
 				end
 				over = over + (hit and 1 or 0)
+				at[#at + 1] = string.format("%.3f,%.3f", r.cx, r.cz)
+			end
+			runs.fell[id], runs.at[id] = lt.fell, table.concat(at, ";")
+			ids[#ids + 1] = id
+		end
+		table.sort(ids)
+		local nfell, differ, moved = 0, 0, 0
+		for _, id in ipairs(ids) do
+			if runs.fell[id] then
+				nfell = nfell + 1
+				log:info(string.format("fp elec lists %s fell %d %s: %s", arg, id,
+						label_text()[id].over:gsub("\n", "|"), tostring(runs.fell[id])))
+			end
+			if last_runs then
+				differ = differ + ((runs.fell[id] ~= nil) ~= (last_runs.fell[id] ~= nil) and 1 or 0)
+				moved = moved + (not runs.fell[id] and not last_runs.fell[id] and
+						runs.at[id] ~= last_runs.at[id] and 1 or 0)
 			end
 		end
+		last_runs = runs
+		log:info(string.format("fp elec lists %s runs: fell %d, differ %d, moved %d", arg, nfell,
+				differ, moved))
+		local der = E.elec_derived()
 		local kinds = {}
 		for k in pairs(placed_lists()) do
 			kinds[#kinds + 1] = k
@@ -926,8 +960,34 @@ local function ctl_command(cmd, arg)
 		table.sort(kinds)
 		for _, kind in ipairs(kinds) do
 			local ls = placed_lists()[kind]
-			local n, meets, off, cross, wrapped, ind, longest = 0, 0, 0, 0, 0, 0, 0
-			for _, es in ipairs(ls or {}) do
+			local n, meets, nolead, noticks, cross, own, split, wrapped, ind, longest =
+					0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+			-- (a line in ls.segs from a to b; its middle at x, z)
+			local sg = ls.segs
+			local function seg(a, b)
+				for k = 1, #sg, 5 do
+					if sg[k] == a[1] and sg[k + 1] == a[2] and sg[k + 2] == b[1] and sg[k + 3] == b[2] then
+						return true
+					end
+				end
+				return false
+			end
+			local function mid(x, z)
+				for k = 1, #sg, 5 do
+					if type(sg[k]) == "number" and math.abs((sg[k] + sg[k + 2]) / 2 - x) < 1e-3 and
+							math.abs((sg[k + 1] + sg[k + 3]) / 2 - z) < 1e-3 then
+						return true
+					end
+				end
+				return false
+			end
+			local function inside(r, f)
+				local ex, ez = math.abs(r.ux) * r.hw + math.abs(r.uz) * r.hh,
+						math.abs(r.uz) * r.hw + math.abs(r.ux) * r.hh
+				return r.cx - ex >= f[1] and r.cz - ez >= f[2] and r.cx + ex <= f[3] and
+						r.cz + ez <= f[4]
+			end
+			for _, es in ipairs(ls) do
 				for i, e in ipairs(es) do
 					n = n + 1
 					local hit = false
@@ -941,24 +1001,43 @@ local function ctl_command(cmd, arg)
 						hit = hit or overlap(e.r, ls.ticks[k])
 					end
 					meets = meets + (hit and 1 or 0)
-					local dd = math.huge
-					for j = 2, #e.pts do
-						local _, _, _, l = geom.nearest_on_segment(e.to[1], e.to[2], e.pts[j - 1][1],
-								e.pts[j - 1][2], e.pts[j][1], e.pts[j][2])
-						dd = math.min(dd, l)
+					nolead = nolead + (seg(e.from, e.to) and 0 or 1)
+					local nt = 0
+					for _, m in ipairs(e.group) do
+						nt = nt + math.min(der.runs[m].count or 0, 8)
 					end
-					off = off + (dd > 0.5 and 1 or 0)
+					local all = true
+					for t = 1, nt do
+						local o = (t - (nt + 1) / 2) * 0.5 * ls.s
+						all = all and mid(e.to[1] + e.to[3] * o, e.to[2] + e.to[4] * o)
+					end
+					noticks = noticks + (all and 0 or 1)
 					for j = i + 1, #es do
 						cross = cross + (crosses(e.from, e.to, es[j].from, es[j].to) and 1 or 0)
 					end
+					local on = false
+					for j = 2, #e.pts do
+						local p, q = e.pts[j - 1], e.pts[j]
+						local l = geom.len(q[1] - p[1], q[2] - p[2])
+						on = on or l > 0 and overlap(es.box, {cx = (p[1] + q[1]) / 2, cz = (p[2] + q[2]) / 2,
+							ux = (q[1] - p[1]) / l, uz = (q[2] - p[2]) / l, hw = l / 2, hh = 0})
+					end
+					own = own + (on and 1 or 0)
+					local fs = ls.frames and ls.frames[e.id]
+					local same = not fs
+					for _, f in ipairs(fs or {}) do
+						same = same or inside(es.box, f) and e.to[1] >= f[1] and e.to[1] <= f[3] and
+								e.to[2] >= f[2] and e.to[2] <= f[4]
+					end
+					split = split + (same and 0 or 1)
 					local text = e.m.text
 					if text:find("\n") then
 						wrapped = wrapped + 1
-						local all = true
+						local ok = true
 						for l in text:gmatch("\n([^\n]*)") do
-							all = all and l:sub(1, 2) == "  "
+							ok = ok and l:sub(1, 2) == "  "
 						end
-						ind = ind + (all and 1 or 0)
+						ind = ind + (ok and 1 or 0)
 					end
 					for l in (text .. "\n"):gmatch("([^\n]*)\n") do
 						longest = math.max(longest, #l)
@@ -968,9 +1047,24 @@ local function ctl_command(cmd, arg)
 				end
 			end
 			log:info(string.format("fp elec lists %s %s: listings %d, entries %d, fallback %d, " ..
-					"meets %d, ends off %d, crossings %d, wrapped %d, indented %d, longest %d, " ..
-					"overlapping run labels %d", arg, kind, ls and #ls or 0, n, ls and ls.fallback or 0,
-					meets, off, cross, wrapped, ind, longest, over))
+					"meets %d, no leader %d, no ticks %d, crossings %d, on own line %d, split %d, " ..
+					"wrapped %d, indented %d, longest %d, overlapping run labels %d", arg, kind, #ls, n,
+					ls.fallback or 0, meets, nolead, noticks, cross, own, split, wrapped, ind, longest,
+					over))
+		end
+	elseif cmd == "wraps" then
+		-- [FP_RUN_LABEL_LISTS] listing entries' texts made of given values,
+		-- "|" a new line: wrapped at two spaces, at spaces, the indent
+		-- counted; a twin's empty part left out; a number with the cable off
+		for i, c in ipairs({
+			{1, {"1: MMJ 3x1.5S"}, true, {"0.6 m"}, true, false, {"PE N L1 L2 L3 S(A)"}},
+			{1, {}, true, nil, true, false, {"PE N L1 L2 L3 2T(A) S(B) S(C) S(D) S(E)"}},
+			{2, {"1: MMJ 3x1.5S", "2: MMJ 3x1.5S"}, true, nil, true, false, {"-", "PE N L1 S(AB)"}},
+			{2, {}, false, {"0.6 m", "0.6 m"}, true, false, nil},
+			{1, {"1"}, false, {"0.6 m"}, true, false, nil},
+			{2, {"1", "2"}, false, {"0.6 m", "0.6 m"}, true, true, {"PE N L1", "PE N L2"}}}) do
+			log:info(string.format("fp elec wrap %d: %s", i,
+					entry_text(c[1], c[2], c[3], c[4], c[5], c[6], c[7]):gsub("\n", "|")))
 		end
 	elseif cmd == "sides" then
 		-- Each run's labels: its label point and the curve's direction

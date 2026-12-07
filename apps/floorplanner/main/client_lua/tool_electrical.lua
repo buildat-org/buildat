@@ -2526,9 +2526,6 @@ end
 -- run, "legend" or "warn" they were drawn for, owner; least_w, a line's
 -- width in the PDF at its narrowest, the plan's mm)
 local text_sink, seg_owners, owner, least_w
--- ([FP_RUN_LABEL_LISTS] and which of them are a listing's leaders, by
--- their place, a PDF's: thinner there)
-local seg_leads
 local function text3d(x, y, z, text, mm, col, yaw, ha, va, parent)
 	if text_sink and not parent then
 		return text_sink(x, z, text, mm, col, yaw, ha, va)
@@ -2634,9 +2631,9 @@ local placed_blocks, placed_syms, avoid = {}, {}, true
 local placed_lists, listing = {}, true
 
 -- [FP_RUN_LABEL_LISTS] A listing entry's text, a twin's parts joined by
--- " + ", wrapped to LIST_W characters: first between the parts (the
--- next line "+ 2: ..."), then between a part's values (two spaces), then
--- at spaces; the lines after the first indented two
+-- " + ", wrapped to LIST_W characters, the indent counted: first between
+-- the parts (the next line "+ 2: ..."), then between a part's values (two
+-- spaces), then at spaces; the lines after the first indented two
 -- simplified: characters counted (as block()), not measured
 local LIST_W = 30
 local function wrap(parts)
@@ -2644,9 +2641,14 @@ local function wrap(parts)
 		return #v:gsub("[\128-\191]", "")
 	end
 	local out = {}
+	-- (the room on the next line out: the first's all, the rest's less
+	-- the indent)
+	local function room()
+		return #out == 0 and LIST_W or LIST_W - 2
+	end
 	local function go(t, k)
 		local sep = ({" + ", "  ", " "})[k]
-		if not sep or len(t) <= LIST_W then
+		if not sep or len(t) <= room() then
 			out[#out + 1] = t
 			return
 		end
@@ -2659,7 +2661,7 @@ local function wrap(parts)
 		end
 		local line
 		for _, v in ipairs(segs) do
-			if line and len(line .. sep .. v) <= LIST_W then
+			if line and len(line .. sep .. v) <= room() then
 				line = line .. sep .. v
 			else
 				if line then
@@ -2675,6 +2677,28 @@ local function wrap(parts)
 		out[i] = "  " .. out[i]
 	end
 	return table.concat(out, "\n")
+end
+
+-- Its text from a run's n circuits' values (build_lines'): each's cable
+-- ("1: MMJ 3x1.5S"; the cable off, its number, "1:"), length (the first's
+-- alone if the same), "unchecked" (the first's) and conductors; a part
+-- with none left out ("0.6 m", not "0.6 m + ")
+local function entry_text(n, cab, cable, lens, same_len, unchk, conds)
+	local parts = {}
+	for i = 1, n do
+		local p = {}
+		for _, v in ipairs({lens and (i == 1 or not same_len) and lens[i] or "",
+				i == 1 and unchk and "unchecked" or "", conds and conds[i] or ""}) do
+			p[#p + 1] = v ~= "" and v or nil
+		end
+		local rest, c = table.concat(p, "  "), cab[i] or ""
+		if c ~= "" and not cable then
+			rest, c = c .. ":" .. (rest ~= "" and " " .. rest or ""), ""
+		end
+		local t = c .. (c ~= "" and rest ~= "" and "  " or "") .. rest
+		parts[#parts + 1] = t ~= "" and t or nil
+	end
+	return wrap(parts)
 end
 
 -- Whether segments a-b and c-d cross ({x, z} each; touching: no)
@@ -2714,7 +2738,9 @@ end
 -- twins' runs as a "lane" entry (their lanes are pixels apart); this
 -- makes them into the line list at 1 px, else quads as wide as line_px,
 -- in the order they were drawn, from plan_paths' lanes at this zoom.
-local lines_segs = {}
+-- ([FP_RUN_LABEL_LISTS] lines_leads: which of them, by their place, are
+-- a listing's leaders: 1 px always, a PDF's thinner)
+local lines_segs, lines_leads = {}, {}
 local function emit_lines(y)
 	local _, _, drawn = plan_paths()
 	local s = sym_unit()
@@ -2744,9 +2770,9 @@ local function emit_lines(y)
 		tris[n + 11], tris[n + 12] = 0, 0
 		n = n + 12
 	end
-	local function add(ax, az, bx, bz, c)
+	local function add(ax, az, bx, bz, c, one)
 		rgb(c)
-		if thin then
+		if thin or one then
 			local m = #out
 			out[m + 1], out[m + 2], out[m + 3] = W(ax), y, W(az)
 			out[m + 4], out[m + 5], out[m + 6], out[m + 7] = r, g, b, 1
@@ -2780,7 +2806,7 @@ local function emit_lines(y)
 				end
 			end
 		else
-			add(sg[k], sg[k + 1], sg[k + 2], sg[k + 3], sg[k + 4])
+			add(sg[k], sg[k + 1], sg[k + 2], sg[k + 3], sg[k + 4], lines_leads[(k - 1) / 5 + 1])
 		end
 	end
 	lines_n, thick_n = #out, #tris
@@ -2883,6 +2909,58 @@ local function build_lines(y)
 			end
 		end
 		return not run or off_walls(r, nil, run)
+	end
+	-- ([FP_RUN_LABEL_LISTS] what run's rectangles rs meet, as free() sees
+	-- it, "label, line": a label with no free spot's, for a check)
+	local function met(rs, run)
+		local t = {}
+		for _, r in ipairs(rs) do
+			for _, q in ipairs(syms) do
+				t.symbol = t.symbol or overlap(r, q)
+			end
+			for _, q in ipairs(blocks) do
+				local mine = false
+				for _, o in ipairs(rs) do
+					mine = mine or o == q
+				end
+				t.label = t.label or not mine and overlap(r, q)
+			end
+			for _, q in ipairs(wires) do
+				if overlap(r, q.run == run and q or q.wide) then
+					t[q.run == run and "own line" or "line"] = true
+				end
+			end
+			for _, q in ipairs(near) do
+				t.wall = t.wall or overlap(r, q)
+			end
+			t.frame = t.frame or not framed(r, nil, run)
+		end
+		local out = {}
+		for _, k in ipairs({"symbol", "label", "own line", "line", "wall", "frame"}) do
+			out[#out + 1] = t[k] and k or nil
+		end
+		return table.concat(out, ", ")
+	end
+	-- ([FP_RUN_LABEL_LISTS] whether rectangles all lie inside one of run's
+	-- pages' drawings, a PDF's: a listing, a leader and its land on the
+	-- same page)
+	local function together(run, ...)
+		local fs = frames and frames[run]
+		if not fs then
+			return true
+		end
+		for _, f in ipairs(fs) do
+			local all = true
+			for _, r in ipairs({...}) do
+				local ex, ez = reach_xz(r)
+				all = all and r.cx - ex >= f[1] and r.cz - ez >= f[2] and r.cx + ex <= f[3] and
+						r.cz + ez <= f[4]
+			end
+			if all then
+				return true
+			end
+		end
+		return false
 	end
 	-- The first free of the candidates {x, z, ha, va, rects...}, else the
 	-- first; its rectangles placed
@@ -3246,9 +3324,15 @@ local function build_lines(y)
 			end
 			local mx, mz, ux, uz
 			local bl = {}
-			-- ([FP_RUN_LABEL_LISTS] placed if free, else last: as before;
-			-- false: none free, nothing placed)
-			local function label(last)
+			-- ([FP_RUN_LABEL_LISTS] placed as before, its blocks in blocks; its
+			-- texts said once it stays (a label with no free spot: after the
+			-- listings, if none takes it); whether it found a free spot)
+			local said = {}
+			local function say(x, z, text, mm, yaw, ha, va)
+				said[#said + 1] = {x, z, text, mm, yaw, ha, va}
+			end
+			local function label()
+				local ok = not avoid
 				if aw then
 					-- A stack's run: its labels in one block away from the column,
 					-- at the text's size: level at the run's middle; along the run
@@ -3298,19 +3382,19 @@ local function build_lines(y)
 									break
 								end
 							end
-							if not found and not last then
-								return false
-							end
-							for _, ok in ipairs(frames and not found and {framed, uncut} or {}) do
+							ok = found
+							for _, fit_ok in ipairs(frames and not found and {framed, uncut} or {}) do
 								for i = #cands, 1, -1 do
-									if not found and ok(cands[i][5], nil, id) then
+									if not found and fit_ok(cands[i][5], nil, id) then
 										c, found = cands[i], true
 									end
 								end
 							end
 						end
 						blocks[#blocks + 1], bl[1] = c[5], c[5]
-						text3d(c[1], y, c[2], c.text, tm, col, c.yaw, c[3], c[4])
+						say(c[1], c[2], c.text, tm, c.yaw, c[3], c[4])
+					else
+						ok = true
 					end
 				else
 					local over_t, fo = #over > 0 and table.concat(over, "\n"), fit(over)
@@ -3393,13 +3477,11 @@ local function build_lines(y)
 					local function draw_level(text, c)
 						mx, mz, ux, uz = c[6], c[7], c[8], c[9]
 						blocks[#blocks + 1], bl[1] = c[5], c[5]
-						text3d(c[1], y, c[2], text, tm, col, 0, c[3], c[4])
+						say(c[1], c[2], text, tm, 0, c[3], c[4])
 					end
 					if short then
-						local text, c, off, first, ok = level()
-						if not ok and avoid and not last then
-							return false
-						end
+						local text, c, off, first, free_c = level()
+						ok = ok or free_c and true
 						draw_level(text, c or off or first)
 					else
 						-- (meeting something, then on the run's side of the walls:
@@ -3408,9 +3490,7 @@ local function build_lines(y)
 						-- across no drawing's edge, along the run, else level; else
 						-- as before)
 						local cd = avoid and place(free)
-						if not cd and avoid and not last then
-							return false
-						end
+						ok = ok or cd and true
 						cd = cd or avoid and (place(off_walls) or frames and place(framed))
 						local text, lc, off
 						if avoid and frames and not cd then
@@ -3430,14 +3510,19 @@ local function build_lines(y)
 							for _, k in ipairs({{cd.o, over_t, fo}, {cd.u, cond, fc}}) do
 								if k[1] then
 									blocks[#blocks + 1], bl[#bl + 1] = k[1].r, k[1].r
-									text3d(mx + vx * k[1].g, y, mz + vz * k[1].g, k[2], k[3], col, yaw,
+									say(mx + vx * k[1].g, mz + vz * k[1].g, k[2], k[3], yaw,
 											magic.HA_CENTER, k[1].va)
 								end
 							end
 						end
 					end
 				end
-				return true
+				return ok
+			end
+			local function flush()
+				for _, t in ipairs(said) do
+					text3d(t[1], y, t[2], t[3], t[4], col, t[5], t[6], t[7])
+				end
 			end
 			local function ticks()
 				-- (the ticks: each run's, to eight, in its colour)
@@ -3468,352 +3553,41 @@ local function build_lines(y)
 						hw = (n - 1) * 0.25 * s + 0.35 * s, hh = 0.7 * s} or nil
 				end
 			end
-			-- [FP_RUN_LABEL_LISTS] None free: a listing's entry after the runs,
-			-- its text each circuit's values on one line ("1: MMJ 3x1.5S  0.6 m
-			-- PE N L1 + 2: MMJ 3x1.5S  PE N L2"), wrapped; its ticks where its
-			-- leader ends (at, the run's direction there)
-			if label(not avoid or not listing) then
+			-- [FP_RUN_LABEL_LISTS] None free: a listing's entry after the runs
+			-- (its blocks where it went kept till then, so that every label
+			-- after it goes where it went before), its text each circuit's
+			-- values on one line ("1: MMJ 3x1.5S  0.6 m  PE N L1 + 2: MMJ
+			-- 3x1.5S  PE N L2"), wrapped; its ticks where its leader ends (at,
+			-- the run's direction there); else as before. (fell, a check's:
+			-- true, or with listing off what its spot meets)
+			local ok = label()
+			local fell = not ok and (listing or met(bl, id)) or nil
+			if ok or not listing then
+				flush()
 				ticks()
+				label_text[id].fell = fell
 			else
-				local parts = {}
-				for i in ipairs(group) do
-					local p = {}
-					for _, v in ipairs({cab[i] or "", lens and (i == 1 or not same_len) and lens[i] or "",
-							i == 1 and unchk and "unchecked" or "", conds and conds[i] or ""}) do
-						p[#p + 1] = v ~= "" and v or nil
-					end
-					parts[i] = table.concat(p, "  ")
-				end
-				local wn = near
-				left[#left + 1] = {id = id, pts = pts, col = col, group = group,
-					text = wrap(parts),
+				left[#left + 1] = {id = id, pts = pts, col = col, group = group, bl = bl,
+					text = entry_text(#group, cab, on(2), lens, same_len, unchk, conds),
 					last = function()
-						near, owner = wn, id
-						label(true)
+						owner = id
+						for _, r in ipairs(bl) do
+							blocks[#blocks + 1] = r
+						end
+						flush()
 						ticks()
+						label_text[id].fell = fell
 					end,
 					take = function(at, r)
 						mx, mz, ux, uz, bl = at[1], at[2], at[3], at[4], {r}
 						ticks()
+						label_text[id].fell = fell
 					end}
 			end
 		end
 	end
-	-- [FP_RUN_LABEL_LISTS] **The labels with no free spot along their runs
-	-- in listings** (the user's): level blocks of entries, each with a thin
-	-- leader in its text's colour from the listing's side to its run, the
-	-- run's ticks there; off the symbols, the labels placed and the ticks
-	-- (a PDF's inside its runs' pages' drawings), over lines and walls as
-	-- may be, no fill. Spots round each leftover's points along its run, 8
-	-- ways, some units off; a spot's entries the leftovers within reach,
-	-- the nearest first, each taken while the listing's rectangle with it
-	-- meets nothing. The spot taking the most first (then the shortest
-	-- leaders), then the next, until none takes one; then so with a longer
-	-- reach and further spots; the rest as before. A listing's entries in
-	-- the order their leaders land along its side, two whose leaders cross
-	-- swapped.
-	-- simplified: greedy over a fixed few spots a leftover (3 points × 8
-	-- ways × 2, then 4 distances), so a listing may miss a free place
-	-- between them; ~60 leftovers of a crowded plan take some 100 ms, a
-	-- plan of hundreds would want fewer spots or a time cap; a listing's
-	-- rectangle as wide as its widest entry
-	local lists = {blocks = blocks, syms = syms, ticks = ticked}
-	if #left > 0 then
-		local gap = 0.4 * tm
-		for _, lo in ipairs(left) do
-			-- (its points for reach, the first three for spots; for its
-			-- leader's end, every tenth; their ticks' half length)
-			lo.at, lo.lands, lo.bx = {}, {}, {math.huge, math.huge, -math.huge, -math.huge}
-			for k, f in ipairs({0.5, 0.3, 0.7, 0.15, 0.85}) do
-				local p = {middle(lo.pts, f)}
-				lo.at[k], lo.bx = p, {math.min(lo.bx[1], p[1]), math.min(lo.bx[2], p[2]),
-					math.max(lo.bx[3], p[1]), math.max(lo.bx[4], p[2])}
-			end
-			for k = 1, 9 do
-				lo.lands[k] = {middle(lo.pts, k / 10)}
-			end
-			local n = 0
-			for _, m in ipairs(lo.group) do
-				n = n + math.min(der.runs[m].count or 0, 8)
-			end
-			lo.tw = math.max(n - 1, 0) * 0.25 * s + 0.35 * s
-			local r = block(0, 0, 1, 0, lo.text, tm, magic.HA_LEFT, magic.VA_TOP)
-			lo.w, lo.h = 2 * r.hw, 2 * r.hh
-		end
-		-- {reach, spots' distances} in units
-		local PASSES = {{12, {4, 8}}, {24, {4, 8, 14, 20}}}
-		-- (the obstacles in a grid of cells about a label's size, by the
-		-- cells their rectangles' reach covers)
-		local G, grid = 4 * tm + s, {}
-		local function span(r)
-			local ex, ez = reach_xz(r)
-			return math.floor((r.cx - ex) / G), math.floor((r.cx + ex) / G),
-					math.floor((r.cz - ez) / G), math.floor((r.cz + ez) / G)
-		end
-		local function obstacle(q)
-			local i0, i1, j0, j1 = span(q)
-			for i = i0, i1 do
-				grid[i] = grid[i] or {}
-				for j = j0, j1 do
-					grid[i][j] = grid[i][j] or {}
-					table.insert(grid[i][j], q)
-				end
-			end
-		end
-		local function meets(r)
-			local i0, i1, j0, j1 = span(r)
-			for i = i0, i1 do
-				for j = grid[i] and j0 or 1, grid[i] and j1 or 0 do
-					for _, q in ipairs(grid[i][j] or {}) do
-						if overlap(r, q) then
-							return true
-						end
-					end
-				end
-			end
-			return false
-		end
-		for _, t in ipairs({syms, blocks, ticked}) do
-			for _, q in ipairs(t) do
-				obstacle(q)
-			end
-		end
-		-- (each leftover's neighbours: those a spot round its run may reach)
-		local far = (PASSES[2][1] + PASSES[2][2][4]) * s
-		for _, lo in ipairs(left) do
-			lo.nb = {}
-			for _, m in ipairs(left) do
-				local near_m = false
-				for _, p in ipairs(lo.at) do
-					for _, q in ipairs(m.at) do
-						near_m = near_m or geom.len(p[1] - q[1], p[2] - q[2]) <= far
-					end
-				end
-				lo.nb[#lo.nb + 1] = near_m and m or nil
-			end
-		end
-		-- The nearest of a leftover's points to x, z, how far
-		local function nearest(lo, x, z)
-			local best, bd = nil, math.huge
-			for _, p in ipairs(lo.at) do
-				local dx, dz = p[1] - x, p[2] - z
-				local dd = dx * dx + dz * dz
-				if dd < bd then
-					best, bd = p, dd
-				end
-			end
-			return best, math.sqrt(bd)
-		end
-		-- A listing at ax, az going sx, sz from it: the leftovers it takes,
-		-- their distances' sum
-		local function spot(lo, ax, az, sx, sz, reach)
-			-- (none where its corner at the spot meets something: every
-			-- rectangle of it has that corner)
-			local cand = {}
-			if meets({cx = ax + sx * gap / 2, cz = az + sz * 0.3 * tm, ux = 1, uz = 0,
-					hw = gap / 2, hh = 0.3 * tm}) then
-				return cand, 0
-			end
-			for _, m in ipairs(lo.nb) do
-				local b, dd = m.bx, nil
-				if not m.done and ax > b[1] - reach and az > b[2] - reach and
-						ax < b[3] + reach and az < b[4] + reach then
-					_, dd = nearest(m, ax, az)
-				end
-				if dd and dd <= reach then
-					cand[#cand + 1] = {m = m, d = dd}
-				end
-			end
-			table.sort(cand, function(a, b)
-				return a.d < b.d or a.d == b.d and a.m.id < b.m.id
-			end)
-			-- (the nearest ten at most)
-			local w, h, took, sum = 0, 0, {}, 0
-			for i, c in ipairs(cand) do
-				if i > 10 then
-					break
-				end
-				local nw, nh = math.max(w, c.m.w + gap), h + c.m.h + (h > 0 and gap or 0)
-				local r = {cx = ax + sx * nw / 2, cz = az + sz * nh / 2, ux = 1, uz = 0,
-					hw = nw / 2, hh = nh / 2}
-				local ok = framed(r, nil, c.m.id) and not meets(r)
-				for _, m in ipairs(took) do
-					ok = ok and framed(r, nil, m.id)
-				end
-				if ok then
-					w, h, sum = nw, nh, sum + c.d
-					took[#took + 1] = c.m
-				end
-			end
-			return took, sum, w, h
-		end
-		-- The listing drawn: its entries' rows, leaders, ticks
-		local function put(b)
-			local es = {}
-			for _, m in ipairs(b.took) do
-				m.done = true
-				es[#es + 1] = {m = m, to = (nearest(m, b.ax, b.az))}
-			end
-			table.sort(es, function(p, q)
-				return p.to[2] * b.sz < q.to[2] * b.sz
-			end)
-			-- (a leader to the nearest of its run's points where its ticks
-			-- meet nothing: not the listing, nor another's ticks; a PDF's
-			-- inside a drawing of the run's pages)
-			local box = {cx = b.ax + b.sx * b.w / 2, cz = b.az + b.sz * b.h / 2, ux = 1,
-				uz = 0, hw = b.w / 2, hh = b.h / 2}
-			local function rows()
-				local z, taken = b.az, {box}
-				for _, e in ipairs(es) do
-					e.top = b.sz < 0 and z or z + e.m.h
-					e.from = {b.ax, e.top - 0.6 * tm}
-					z = z + b.sz * (e.m.h + gap)
-					local bd, tr = math.huge, nil
-					e.to = nearest(e.m, e.from[1], e.from[2])
-					for _, p in ipairs(e.m.lands) do
-						local dd = geom.len(p[1] - e.from[1], p[2] - e.from[2])
-						local r = {cx = p[1], cz = p[2], ux = p[3], uz = p[4], hw = e.m.tw,
-							hh = 0.7 * s}
-						local ok = dd < bd and framed(r, nil, e.m.id) and not meets(r)
-						for _, q in ipairs(ok and taken or {}) do
-							ok = ok and not overlap(r, q)
-						end
-						if ok then
-							bd, e.to, tr = dd, p, r
-						end
-					end
-					taken[#taken + 1] = tr
-				end
-			end
-			rows()
-			for _ = 1, #es * #es do
-				local si, sj
-				for i = 1, #es do
-					for j = i + 1, #es do
-						if not si and crosses(es[i].from, es[i].to, es[j].from, es[j].to) then
-							si, sj = i, j
-						end
-					end
-				end
-				if not si then
-					break
-				end
-				es[si], es[sj] = es[sj], es[si]
-				rows()
-			end
-			local n0 = #ticked
-			-- (each entry next to the leaders' side, its lines left aligned)
-			for _, e in ipairs(es) do
-				local x = b.sx > 0 and b.ax + gap or b.ax - gap - e.m.w
-				owner = e.m.id
-				e.r = block(x, e.top, 1, 0, e.m.text, tm, magic.HA_LEFT, magic.VA_TOP)
-				blocks[#blocks + 1] = e.r
-				obstacle(e.r)
-				text3d(x, y, e.top, e.m.text, tm, e.m.col, 0, magic.HA_LEFT, magic.VA_TOP)
-				add(e.from[1], e.from[2], e.to[1], e.to[2], e.m.col)
-				if seg_leads then
-					seg_leads[#segs / 5] = true
-				end
-				e.m.take(e.to, e.r)
-				e.id, e.pts = e.m.id, e.m.pts
-			end
-			for k = n0 + 1, #ticked do
-				obstacle(ticked[k])
-			end
-			lists[#lists + 1] = es
-		end
-		-- The best of the spots round a leftover's run (nil: none takes one)
-		local function better(a, b)
-			return a and (not b or #a.took > #b.took or #a.took == #b.took and a.sum < b.sum)
-		end
-		local function best_of(lo, pass)
-			local best
-			for i = 1, 3 do
-				local p = lo.at[i]
-				for a = 0, 7 do
-					local dx, dz = math.cos(a * math.pi / 4), math.sin(a * math.pi / 4)
-					local sx, sz = dx < -0.1 and -1 or 1, dz > 0.1 and 1 or -1
-					for _, k in ipairs(pass[2]) do
-						local ax, az = p[1] + dx * k * s, p[2] + dz * k * s
-						local took, sum, w, h = spot(lo, ax, az, sx, sz, pass[1] * s)
-						local c = #took > 0 and {took = took, sum = sum, w = w, h = h, ax = ax,
-							az = az, sx = sx, sz = sz}
-						best = better(c, best) and c or best
-					end
-				end
-			end
-			return best
-		end
-		-- (each leftover's best kept; the best of those made again before
-		-- it is drawn, and drawn if still the best: a spot only loses
-		-- leftovers and room as listings are drawn)
-		-- simplified: it may gain some (a leftover taken elsewhere leaves
-		-- room for two smaller), then not the very best
-		for _, pass in ipairs(PASSES) do
-			for _, lo in ipairs(left) do
-				lo.best = not lo.done and best_of(lo, pass) or nil
-			end
-			while true do
-				local top
-				for _, lo in ipairs(left) do
-					top = not lo.done and better(lo.best, top and top.best) and lo or top
-				end
-				if not top then
-					break
-				end
-				local was = top.best
-				top.best = best_of(top, pass)
-				if top.best and #top.best.took == #was.took and top.best.sum <= was.sum + 1e-6 then
-					put(top.best)
-					top.best = not top.done and best_of(top, pass) or nil
-				end
-			end
-		end
-		-- (where the rest's begin, for a check)
-		lists.nb, lists.nt = #blocks, #ticked
-		for _, lo in ipairs(left) do
-			if not lo.done then
-				lo.last()
-				lists.fallback = (lists.fallback or 0) + 1
-			end
-		end
-	end
-	placed_lists[seg_owners and "pdf " .. tm or "screen"] = lists
-	placed_blocks, placed_syms = blocks, syms
-	-- **The warnings' markers** (the View panel's Warnings): an orange
-	-- triangle with a "!" for each box or run a warning is about, a box's
-	-- beside its symbol on the side its labels are not, a run's on its
-	-- curve past the ticks where its labels are; none for what the filter
-	-- hides or makes faint, nor for a warning hidden by Not now
-	owner = "warn"
-	if st.el_warn == 1 then
-		local here, seen = {}, {}
-		for _, b in ipairs(here_boxes) do
-			here[b.id] = shown[b.id] and b or nil
-		end
-		local function marker(cx, cz)
-			for _, sg in ipairs({{0, 0.7, -0.8, -0.6}, {-0.8, -0.6, 0.8, -0.6},
-					{0.8, -0.6, 0, 0.7}, {0, 0.35, 0, -0.15}, {0, -0.3, 0, -0.4}}) do
-				add(cx + sg[1] * s, cz + sg[2] * s, cx + sg[3] * s, cz + sg[4] * s, WARN)
-			end
-			count("warning")
-		end
-		for _, wn in ipairs(E.elec_shown_warnings()) do
-			local b, l = here[wn.id], label_at[wn.id]
-			if not seen[wn.id] and (b or l) then
-				seen[wn.id] = true
-				if l then
-					local o = (0.25 * l[5] + 1.6) * s
-					marker(l[1] + l[3] * o, l[2] + l[4] * o)
-				elseif b.wall then
-					local ux, uz = label_u(b.ux, b.uz)
-					marker(b.x - ux * 2.2 * s + b.vx * s, b.z - uz * 2.2 * s + b.vz * s)
-				else
-					marker(b.x - 1.8 * s, b.z + 1.4 * s)
-				end
-			end
-		end
-	end
+	-- ([FP_RUN_LABEL_LISTS] before the listings: an obstacle to them)
+	local legend_r
 	-- **The legend**, right of the floor's walls and boxes, so that a
 	-- printout explains itself: each symbol drawn, the boxes' colours, the
 	-- runs' lines, the conductors' notation and groups, the circuits. Its
@@ -3938,9 +3712,386 @@ local function build_lines(y)
 					line(circuit_text(c), circuit_color(c))
 				end
 			end
+			-- ([FP_RUN_LABEL_LISTS] where it is, a listing's obstacle)
+			local lg = E.elec_legend
+			legend_r = {cx = (x0 + lg.x) / 2, cz = (z1 + lg.z) / 2, ux = 1, uz = 0,
+				hw = (lg.x - x0) / 2, hh = (z1 - lg.z) / 2}
 		end
 	end
-	label_counts, lines_segs = counts, segs
+	-- [FP_RUN_LABEL_LISTS] **The labels with no free spot along their runs
+	-- in listings** (the user's): level blocks of entries, each with a thin
+	-- leader in its text's colour from the listing's side to its run, the
+	-- run's ticks there; off the symbols, the labels placed, the ticks, the
+	-- legend and its own entries' runs' lines (a PDF's inside its runs'
+	-- pages' drawings, the leaders' and their ticks' in the same one), over
+	-- other lines and walls as may be, no fill. Spots round each leftover's
+	-- points along its run, 8 ways, some units off; a spot's entries the
+	-- leftovers within reach, the nearest first, each taken while the
+	-- listing's rectangle with it meets nothing and a point of its run is
+	-- free for its ticks. The spot taking the most first (then the
+	-- shortest leaders), then the next, until none takes one; then so with
+	-- a longer reach and further spots; the rest where they went. A
+	-- listing's entries in the order their leaders land along its side,
+	-- two whose leaders cross swapped.
+	-- simplified: greedy over a fixed few spots a leftover (its middle × 8
+	-- ways × 2 distances, then 3 points × 8 × 4), so a listing may miss a
+	-- free place between them; a listing's rectangle as wide as its widest
+	-- entry. It runs in build_lines, on each change to the plan and, with
+	-- the symbols the screen's size (el_sym 0, old plans'), on each zoom
+	-- step: on electrical_perf_check's plan so (~20 leftovers) some 15 ms
+	-- of a zoom frame's 200 (build_lines' other work 160; 2026-12-07); a
+	-- plan of hundreds of leftovers would want fewer spots or a time cap
+	local lists = {syms = syms, ticks = ticked, segs = segs, frames = frames, s = s}
+	local leads = {}
+	if #left > 0 then
+		-- (their kept blocks out of the obstacles)
+		local kept = {}
+		for _, lo in ipairs(left) do
+			for _, r in ipairs(lo.bl) do
+				kept[r] = true
+			end
+		end
+		local n = 0
+		for k = 1, #blocks do
+			local r = blocks[k]
+			blocks[k] = nil
+			if not kept[r] then
+				n = n + 1
+				blocks[n] = r
+			end
+		end
+		local gap = 0.4 * tm
+		for _, lo in ipairs(left) do
+			-- (its points for reach, the first three for spots; for its
+			-- leader's end, every tenth, its ticks' rectangles there, a PDF's
+			-- inside a drawing)
+			lo.at, lo.lands = {}, {}
+			for k, f in ipairs({0.5, 0.3, 0.7, 0.15, 0.85}) do
+				lo.at[k] = {middle(lo.pts, f)}
+			end
+			local nt = 0
+			for _, m in ipairs(lo.group) do
+				nt = nt + math.min(der.runs[m].count or 0, 8)
+			end
+			local tw = math.max(nt - 1, 0) * 0.25 * s + 0.35 * s
+			for k = 1, 9 do
+				local p = {middle(lo.pts, k / 10)}
+				local r = {cx = p[1], cz = p[2], ux = p[3], uz = p[4], hw = tw, hh = 0.7 * s}
+				lo.lands[#lo.lands + 1] = framed(r, nil, lo.id) and {p = p, r = r} or nil
+			end
+			local r = block(0, 0, 1, 0, lo.text, tm, magic.HA_LEFT, magic.VA_TOP)
+			lo.w, lo.h = 2 * r.hw, 2 * r.hh
+		end
+		-- {reach, spots' distances} in units, round how many of its points
+		local PASSES = {{12, {4, 8}, 1}, {24, {4, 8, 14, 20}, 3}}
+		-- (the obstacles in a grid of cells about a label's size, by the
+		-- cells their rectangles' reach covers; the runs' lines, as wide
+		-- as a gap, in another, each its own listing's)
+		local G, grid, runs_grid = 4 * tm + s, {}, {}
+		local function span(r)
+			local ex, ez = reach_xz(r)
+			return math.floor((r.cx - ex) / G), math.floor((r.cx + ex) / G),
+					math.floor((r.cz - ez) / G), math.floor((r.cz + ez) / G)
+		end
+		local function obstacle(q, g)
+			g = g or grid
+			local i0, i1, j0, j1 = span(q)
+			for i = i0, i1 do
+				g[i] = g[i] or {}
+				for j = j0, j1 do
+					g[i][j] = g[i][j] or {}
+					table.insert(g[i][j], q)
+				end
+			end
+		end
+		-- (of g, only the runs in mine)
+		local function meets(r, g, mine)
+			g = g or grid
+			local i0, i1, j0, j1 = span(r)
+			for i = i0, i1 do
+				for j = g[i] and j0 or 1, g[i] and j1 or 0 do
+					for _, q in ipairs(g[i][j] or {}) do
+						if (not mine or mine[q.run]) and overlap(r, q) then
+							return true
+						end
+					end
+				end
+			end
+			return false
+		end
+		for _, t in ipairs({syms, blocks, ticked, {legend_r}}) do
+			for _, q in ipairs(t) do
+				obstacle(q)
+			end
+		end
+		for _, w in ipairs(wires) do
+			obstacle({cx = w.cx, cz = w.cz, ux = w.ux, uz = w.uz, hw = w.hw, hh = gap / 2,
+				run = w.run}, runs_grid)
+		end
+		-- (each leftover's neighbours: those a spot round its run may reach,
+		-- by their middles, each run within half its length of its own)
+		local far = (PASSES[2][1] + PASSES[2][2][4]) * s
+		for _, lo in ipairs(left) do
+			lo.nb = {}
+			local p = lo.at[1]
+			for _, m in ipairs(left) do
+				local q = m.at[1]
+				lo.nb[#lo.nb + 1] = geom.len(p[1] - q[1], p[2] - q[2]) <= far + (p[5] + q[5]) / 2 and
+						m or nil
+			end
+		end
+		-- The nearest of a leftover's points to x, z, how far
+		local function nearest(lo, x, z)
+			local best, bd = nil, math.huge
+			for _, p in ipairs(lo.at) do
+				local dx, dz = p[1] - x, p[2] - z
+				local dd = dx * dx + dz * dz
+				if dd < bd then
+					best, bd = p, dd
+				end
+			end
+			return best, math.sqrt(bd)
+		end
+		-- A listing at ax, az going sx, sz from it: the leftovers it takes,
+		-- their distances' sum
+		local function spot(lo, ax, az, sx, sz, reach)
+			-- (none where its corner at the spot meets something: every
+			-- rectangle of it has that corner)
+			local cand = {}
+			if meets({cx = ax + sx * gap / 2, cz = az + sz * 0.3 * tm, ux = 1, uz = 0,
+					hw = gap / 2, hh = 0.3 * tm}) then
+				return cand, 0
+			end
+			for _, m in ipairs(lo.nb) do
+				if not m.done then
+					local _, dd = nearest(m, ax, az)
+					if dd <= reach then
+						cand[#cand + 1] = {m = m, d = dd}
+					end
+				end
+			end
+			table.sort(cand, function(a, b)
+				return a.d < b.d or a.d == b.d and a.m.id < b.m.id
+			end)
+			-- (the nearest ten at most)
+			local w, h, took, sum, mine = 0, 0, {}, 0, {}
+			for i, c in ipairs(cand) do
+				if i > 10 then
+					break
+				end
+				local nw, nh = math.max(w, c.m.w + gap), h + c.m.h + (h > 0 and gap or 0)
+				local r = {cx = ax + sx * nw / 2, cz = az + sz * nh / 2, ux = 1, uz = 0,
+					hw = nw / 2, hh = nh / 2}
+				mine[c.m.id] = true
+				local ok = framed(r, nil, c.m.id) and not meets(r) and not meets(r, runs_grid, mine)
+				for _, m in ipairs(took) do
+					ok = ok and framed(r, nil, m.id)
+				end
+				mine[c.m.id] = nil
+				-- (a land off it, a PDF's on the same page)
+				local land = false
+				for _, l in ipairs(ok and c.m.lands or {}) do
+					land = land or not overlap(l.r, r) and together(c.m.id, r, l.r)
+				end
+				if land then
+					w, h, sum = nw, nh, sum + c.d
+					took[#took + 1], mine[c.m.id] = c.m, true
+				end
+			end
+			return took, sum, w, h
+		end
+		-- The listing drawn: its entries' rows, leaders, ticks
+		local function put(b)
+			local es = {}
+			for _, m in ipairs(b.took) do
+				m.done = true
+				es[#es + 1] = {m = m, to = (nearest(m, b.ax, b.az))}
+			end
+			table.sort(es, function(p, q)
+				return p.to[2] * b.sz < q.to[2] * b.sz
+			end)
+			-- (a leader to the nearest of its run's lands: one off the
+			-- listing and the others' ticks, then one meeting nothing else
+			-- first; a PDF's with the listing and the leader on the same
+			-- page; none so, the nearest of its points)
+			local box = {cx = b.ax + b.sx * b.w / 2, cz = b.az + b.sz * b.h / 2, ux = 1,
+				uz = 0, hw = b.w / 2, hh = b.h / 2}
+			for _, e in ipairs(es) do
+				for _, l in ipairs(e.m.lands) do
+					l.meets = meets(l.r)
+				end
+			end
+			local function rows()
+				local z, taken = b.az, {box}
+				for _, e in ipairs(es) do
+					e.top = b.sz < 0 and z or z + e.m.h
+					e.from = {b.ax, e.top - 0.6 * tm}
+					z = z + b.sz * (e.m.h + gap)
+					local best
+					e.to = nearest(e.m, e.from[1], e.from[2])
+					for _, l in ipairs(e.m.lands) do
+						local p, r = l.p, l.r
+						local dd = geom.len(p[1] - e.from[1], p[2] - e.from[2])
+						local lead = {cx = (p[1] + e.from[1]) / 2, cz = (p[2] + e.from[2]) / 2, ux = 1,
+							uz = 0, hw = math.abs(p[1] - e.from[1]) / 2, hh = math.abs(p[2] - e.from[2]) / 2}
+						if framed(lead, nil, e.m.id) and together(e.m.id, box, r, lead) then
+							local k = l.meets and 1 or 0
+							for _, q in ipairs(taken) do
+								k = overlap(r, q) and 2 or k
+							end
+							if not best or k < best.k or k == best.k and dd < best.dd then
+								best = {k = k, dd = dd, l = l}
+							end
+						end
+					end
+					e.to = best and best.l.p or e.to
+					taken[#taken + 1] = best and best.l.r
+				end
+			end
+			-- (a swap an entry at most, the order with the fewest crossings
+			-- kept: swaps may go round where a leader must cross another)
+			local least, order = math.huge, nil
+			for _ = 0, #es do
+				rows()
+				local n, si, sj = 0, nil, nil
+				for i = 1, #es do
+					for j = i + 1, #es do
+						if crosses(es[i].from, es[i].to, es[j].from, es[j].to) then
+							n, si, sj = n + 1, si or i, sj or j
+						end
+					end
+				end
+				if n < least then
+					least, order = n, {}
+					for i, e in ipairs(es) do
+						order[i] = e
+					end
+				end
+				if n == 0 then
+					break
+				end
+				es[si], es[sj] = es[sj], es[si]
+			end
+			if least > 0 then
+				for i, e in ipairs(order) do
+					es[i] = e
+				end
+				rows()
+			end
+			local n0 = #ticked
+			-- (each entry next to the leaders' side, its lines left aligned)
+			for _, e in ipairs(es) do
+				local x = b.sx > 0 and b.ax + gap or b.ax - gap - e.m.w
+				owner = e.m.id
+				e.r = block(x, e.top, 1, 0, e.m.text, tm, magic.HA_LEFT, magic.VA_TOP)
+				blocks[#blocks + 1] = e.r
+				obstacle(e.r)
+				text3d(x, y, e.top, e.m.text, tm, e.m.col, 0, magic.HA_LEFT, magic.VA_TOP)
+				add(e.from[1], e.from[2], e.to[1], e.to[2], e.m.col)
+				leads[#segs / 5] = true
+				e.m.take(e.to, e.r)
+				e.id, e.pts, e.group = e.m.id, e.m.pts, e.m.group
+			end
+			for k = n0 + 1, #ticked do
+				obstacle(ticked[k])
+			end
+			es.box = box
+			lists[#lists + 1] = es
+		end
+		-- The best of the spots round a leftover's run (nil: none takes one)
+		local function better(a, b)
+			return a and (not b or #a.took > #b.took or #a.took == #b.took and a.sum < b.sum)
+		end
+		local function best_of(lo, pass)
+			local best
+			for i = 1, pass[3] do
+				local p = lo.at[i]
+				for a = 0, 7 do
+					local dx, dz = math.cos(a * math.pi / 4), math.sin(a * math.pi / 4)
+					local sx, sz = dx < -0.1 and -1 or 1, dz > 0.1 and 1 or -1
+					for _, k in ipairs(pass[2]) do
+						local ax, az = p[1] + dx * k * s, p[2] + dz * k * s
+						local took, sum, w, h = spot(lo, ax, az, sx, sz, pass[1] * s)
+						local c = #took > 0 and {took = took, sum = sum, w = w, h = h, ax = ax,
+							az = az, sx = sx, sz = sz}
+						best = better(c, best) and c or best
+					end
+				end
+			end
+			return best
+		end
+		-- (each leftover's best kept; the best of those made again before
+		-- it is drawn, and drawn if still the best: a spot only loses
+		-- leftovers and room as listings are drawn)
+		-- simplified: it may gain some (a leftover taken elsewhere leaves
+		-- room for two smaller), then not the very best
+		for _, pass in ipairs(PASSES) do
+			for _, lo in ipairs(left) do
+				lo.best = not lo.done and best_of(lo, pass) or nil
+			end
+			while true do
+				local top
+				for _, lo in ipairs(left) do
+					top = not lo.done and better(lo.best, top and top.best) and lo or top
+				end
+				if not top then
+					break
+				end
+				local was = top.best
+				top.best = best_of(top, pass)
+				if top.best and #top.best.took == #was.took and top.best.sum <= was.sum + 1e-6 then
+					put(top.best)
+					top.best = not top.done and best_of(top, pass) or nil
+				end
+			end
+		end
+		-- (where the rest's begin, for a check; the rest where they went)
+		lists.nb, lists.nt = #blocks, #ticked
+		for _, lo in ipairs(left) do
+			if not lo.done then
+				lo.last()
+				lists.fallback = (lists.fallback or 0) + 1
+			end
+		end
+	end
+	lists.blocks, lists.nb, lists.nt = blocks, lists.nb or #blocks, lists.nt or #ticked
+	placed_lists[seg_owners and "pdf " .. tm or "screen"] = lists
+	placed_blocks, placed_syms = blocks, syms
+	-- **The warnings' markers** (the View panel's Warnings): an orange
+	-- triangle with a "!" for each box or run a warning is about, a box's
+	-- beside its symbol on the side its labels are not, a run's on its
+	-- curve past the ticks where its labels are; none for what the filter
+	-- hides or makes faint, nor for a warning hidden by Not now
+	owner = "warn"
+	if st.el_warn == 1 then
+		local here, seen = {}, {}
+		for _, b in ipairs(here_boxes) do
+			here[b.id] = shown[b.id] and b or nil
+		end
+		local function marker(cx, cz)
+			for _, sg in ipairs({{0, 0.7, -0.8, -0.6}, {-0.8, -0.6, 0.8, -0.6},
+					{0.8, -0.6, 0, 0.7}, {0, 0.35, 0, -0.15}, {0, -0.3, 0, -0.4}}) do
+				add(cx + sg[1] * s, cz + sg[2] * s, cx + sg[3] * s, cz + sg[4] * s, WARN)
+			end
+			count("warning")
+		end
+		for _, wn in ipairs(E.elec_shown_warnings()) do
+			local b, l = here[wn.id], label_at[wn.id]
+			if not seen[wn.id] and (b or l) then
+				seen[wn.id] = true
+				if l then
+					local o = (0.25 * l[5] + 1.6) * s
+					marker(l[1] + l[3] * o, l[2] + l[4] * o)
+				elseif b.wall then
+					local ux, uz = label_u(b.ux, b.uz)
+					marker(b.x - ux * 2.2 * s + b.vx * s, b.z - uz * 2.2 * s + b.vz * s)
+				else
+					marker(b.x - 1.8 * s, b.z + 1.4 * s)
+				end
+			end
+		end
+	end
+	label_counts, lines_segs, lines_leads = counts, segs, leads
 end
 
 -- A tooltip's text: the name, a wall box's height, a run's length up a
@@ -4440,7 +4591,7 @@ function E.elec_collect(over, mm_px)
 	text_sink = function(x, z, text, mm, col, yaw, ha, va)
 		texts[#texts + 1] = {x, z, text, mm, col, yaw or 0, ha, va, owner}
 	end
-	seg_owners, seg_leads, least_w = {}, {}, over.el_least_w
+	seg_owners, least_w = {}, over.el_least_w
 	local boxes, drawn
 	-- (the screen's state back whatever happens)
 	local ok2, why = pcall(function()
@@ -4451,7 +4602,7 @@ function E.elec_collect(over, mm_px)
 		drawn = d3
 		local sg = lines_segs
 		for k = 1, #sg, 5 do
-			local o, lead = seg_owners[(k - 1) / 5 + 1], seg_leads[(k - 1) / 5 + 1]
+			local o, lead = seg_owners[(k - 1) / 5 + 1], lines_leads[(k - 1) / 5 + 1]
 			local function add(ax, az, bx, bz, c)
 				lines[#lines + 1] = {ax, az, bx, bz, c, o, lead}
 			end
@@ -4469,7 +4620,7 @@ function E.elec_collect(over, mm_px)
 			end
 		end
 	end)
-	text_sink, seg_owners, seg_leads, owner, least_w = nil, nil, nil, nil, nil
+	text_sink, seg_owners, owner, least_w = nil, nil, nil, nil
 	E.settings_over, E.capture_size, S.span = was[1], was[2], was[3]
 	here_key, lines_key = nil, nil
 	if not ok2 then
@@ -4533,6 +4684,7 @@ do
 		set_avoid = function(v) avoid, lines_key = v, nil end,
 		set_listing = function(v) listing, lines_key = v, nil end,
 		placed_lists = function() return placed_lists end, crosses = crosses,
+		entry_text = entry_text,
 		set_boxes3d_key = function(v) boxes3d_key = v end})
 end
 end
