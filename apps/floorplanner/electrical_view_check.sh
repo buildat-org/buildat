@@ -407,6 +407,16 @@ assert min(min(l[1], l[3]) for l in arc) == 0 and all(l[1] < bar[1] for l in lev
 s2 = ln["outlet 0 x2"]
 ends = sorted(x for l in s2 for x, z in ((l[0], l[1]), (l[2], l[3])) if abs(z - 1.6) < 0.01)
 assert len(ends) == 2 and ends[0] < -0.5 and ends[1] > 0.5, ends
+# (the strokes' angles off the wall's normal: a double's V 34°, half the
+# old 67°, the user's; the 3- and 4-gang fans as wide, the middle
+# straight)
+def stroke_angles(c):
+	return sorted(math.degrees(math.atan2(l[2] - l[0], l[3] - l[1]))
+		for l in ln["outlet 0 x%d" % c] if max(l[1], l[3]) > 1.59)
+fan = {c: stroke_angles(c) for c in range(1, 5)}
+v2 = fan[2][1] - fan[2][0]
+assert fan[1] == [0] and 32 < v2 < 36 and abs(fan[2][0] + fan[2][1]) < 0.01, fan
+assert all(len(fan[c]) == c and abs(fan[c][-1] - fan[c][0] - v2) < 0.01 for c in (3, 4)) and abs(fan[3][1]) < 0.01, fan
 assert all(abs(math.hypot(l[0], l[1]) - 1) < 0.01 for l in s2 if max(l[1], l[3]) > 1.59), s2
 dt = ln["outlet 1 x2"]
 body = [l for l in dt if max(l[1], l[3]) <= 1]

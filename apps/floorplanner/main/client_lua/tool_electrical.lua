@@ -2510,11 +2510,12 @@ local function symbol(seg, b, kinds)
 				n = 0
 			end
 			-- Each stroke at t across (-1 to 1): from the half circle at
-			-- t × 45° off the wall's normal into the room, 1.6 out, at 1.3 t
+			-- t × 22.5° off the wall's normal, t × 17° off it into the room to
+			-- 1.6 out (a double's V 34°, the user's half of the old 67°)
 			for k = 1, n do
 				local t = n == 1 and 0 or -1 + 2 * (k - 1) / (n - 1)
-				local a = t * math.pi / 4
-				seg(math.sin(a), math.cos(a), 1.3 * t, 1.6)
+				local a, d = t * math.pi / 8, t * math.rad(17)
+				seg(math.sin(a), math.cos(a), math.sin(a) + (1.6 - math.cos(a)) * math.tan(d), 1.6)
 			end
 		end
 	elseif role == R.switch then
