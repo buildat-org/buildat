@@ -3037,13 +3037,14 @@ local function build_lines(y)
 		end
 		return framed(r, nil, run)
 	end
-	-- [FP_PDF_EXITS_MARGIN] Off a PDF's markers' arrowheads (r a label's
-	-- rectangle; with a run's middle mx mz ux uz, its ticks' too)
+	-- [FP_PDF_EXITS_MARGIN] Off a PDF's markers' arrowheads on the pages
+	-- drawing id (q.on; none given, all) (r a label's rectangle; with a
+	-- run's middle mx mz ux uz, its ticks' too)
 	-- simplified: the ticks' as eight's, the most
-	local function off_heads(r, mx, mz, ux, uz)
+	local function off_heads(r, id, mx, mz, ux, uz)
 		for _, q in ipairs(st.el_heads or {}) do
-			if r and overlap(r, q) or mx and overlap({cx = mx, cz = mz, ux = ux, uz = uz,
-					hw = 2.3 * s, hh = 0.82 * s}, q) then
+			if (not id or q.on[id]) and (r and overlap(r, q) or mx and overlap({cx = mx, cz = mz,
+					ux = ux, uz = uz, hw = 2.3 * s, hh = 0.82 * s}, q)) then
 				return false
 			end
 		end
@@ -3060,7 +3061,7 @@ local function build_lines(y)
 				return false
 			end
 		end
-		if not off_heads(r) then
+		if not off_heads(r, run or own) then
 			return false
 		end
 		for _, q in ipairs(wires) do
@@ -3637,7 +3638,7 @@ local function build_lines(y)
 									local c = arrange(f, (0.8 + e) * s + 0.15 * tm, k[1], k[2])
 									if (not c.o or ok(c.o.r, nil, id)) and
 											(not c.u or ok(c.u.r, nil, id)) and
-											off_heads(nil, c[1], c[2], c[3], c[4]) then
+											off_heads(nil, id, c[1], c[2], c[3], c[4]) then
 										return c
 									end
 								end
@@ -3664,7 +3665,7 @@ local function build_lines(y)
 								local r = block(x, z, 1, 0, text, tm, ha, va)
 								local k2 = {x, z, ha, va, r, px, pz, dx, dz}
 								first = first or k2
-								if avoid and free(r, nil, id) and off_heads(r, px, pz, dx, dz) then
+								if avoid and free(r, nil, id) and off_heads(r, id, px, pz, dx, dz) then
 									c = k2
 									break
 								end
@@ -3794,11 +3795,12 @@ local function build_lines(y)
 					end
 					lt.marks = table.concat(marks)
 					-- ([FP_RUN_LABEL_LISTS] where they are, a listing's obstacle;
-					-- the marks' reach: a bar's 0.55 along, a ball's 0.82 out)
+					-- the marks' reach: a bar's 0.55 along, a ball's 0.82 out;
+					-- [FP_PDF_EXITS_MARGIN] its runs, a PDF page's by them)
 					local marked = lt.marks:find("[oT]")
 					ticked[#ticked + 1] = n > 0 and {cx = mx, cz = mz, ux = ux, uz = uz,
 						hw = (n - 1) * 0.25 * s + (marked and 0.55 or 0.35) * s,
-						hh = (marked and 0.82 or 0.7) * s} or nil
+						hh = (marked and 0.82 or 0.7) * s, runs = group} or nil
 				end
 			end
 			-- [FP_RUN_LABEL_LISTS] None free: a listing's entry after the runs

@@ -723,7 +723,7 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	print("  arrowheads: %d in the margin, %d at the crossing, %d stacked; placing %.1f ms at most" % (
 			len([h for h in heads if h[8] == "margin"]), len([h for h in heads if h[8] == "crossing"]),
 			len(heads) - len({h[:1] + h[3:5] for h in heads}),
-			max(float(v) for v in re.findall(r"fp pdf: heads page \d+ in ([\d.]+) ms", run))))
+			max(float(v) for v in re.findall(r"fp pdf: heads [^\n]+ in ([\d.]+) ms", run))))
 	# (Living B's run to SW K, ending at the living room's wall: its
 	# arrowhead at the crossing, the only one)
 	swk = re.search(r"fp elec ids: SW K = (\d+)", log)[1]
@@ -1038,9 +1038,10 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	# The run HJ (1000, 7300) - SW H (on the wall at z 7000): too short
 	# for its label at 2 mm along it, so beside it, level: the texts near
 	# its middle on part 3's page (but the boxes' labels, as logged, and
-	# the markers) level, its cable's among them ([FP_PDF_EXITS_MARGIN] the
-	# markers' arrowheads by HJ take its spots beside it: in a listing left
-	# of it, its start within 30 mm)
+	# the markers) level, its cable's among them ([FP_PDF_EXITS_MARGIN] in a
+	# listing: no spot beside it free of HJ's and SW H's symbols and labels
+	# and HJ's other runs; the arrowheads on its page right of it, the
+	# listing left of it, its start within 30 mm)
 	_, mx, my = cell_of(h[2], 1000, 7150)
 	own = {l[5] for l in bl if l[0] == h[2]["no"]}
 	near_t = [o for o in text_ops(sts[h[2]["no"] - 1]) if abs(o[2] - mx) < 30 and

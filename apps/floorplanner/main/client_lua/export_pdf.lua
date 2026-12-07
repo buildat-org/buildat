@@ -1001,13 +1001,31 @@ local function exits(pg, L)
 	return out
 end
 
+-- [FP_PDF_EXITS_MARGIN] The ticks drawn on a page (L's, build_lines'
+-- of the scale's every run: those of its runs meeting its drawing), the
+-- boxes of their rectangles on the paper
+local function page_ticks(pg, L)
+	local d, out = pg.d, {}
+	for _, t in ipairs(L.ticks or {}) do
+		local mine = false
+		for _, id in ipairs(t.runs) do
+			mine = mine or pg.runs[id]
+		end
+		local cx, cy = px(pg, t.cx, t.cz)
+		local b = rot_box(cx, cy, t.ux, t.uz, t.hw / pg.n, t.hh / pg.n)
+		out[#out + 1] = mine and b[1] < d[3] and b[3] > d[1] and b[2] < d[4] and b[4] > d[2] and
+				b or nil
+	end
+	return out
+end
+
 -- [FP_PDF_EXITS_MARGIN] **The arrowheads of the runs leaving a page**,
 -- placed before anything else is (the user's: "Move the room exit arrows
 -- onto the part of the run going between the room (or the portion of the
 -- room being displayed) and the page edge, i.e in the margin"): one a box
 -- where its runs leave within 20 mm of each other (twins, runs on other
 -- circuits), at the first of its spots out along its run (exits' out)
--- whose arrowhead, 0.3 mm round, meets no symbol on the page, no run's
+-- whose arrowhead, 0.3 mm round, meets no symbol on the page, no page's
 -- ticks (L's, the first collect's: the second's labels and ticks then
 -- keep off the arrowheads, el_heads) and no arrowhead before it, off the
 -- walls' cut faces, else in one; none such (a bundle of more runs than
@@ -1022,17 +1040,13 @@ local function place_heads(pg, L)
 	local t0 = buildat.get_time_us()
 	local x0, y0, x1, y1 = pg.d[1], pg.d[2], pg.d[3], pg.d[4]
 	local mx, my = (x0 + x1) / 2, (y0 + y1) / 2
-	local syms, ticks = {}, {}
+	local syms, ticks = {}, page_ticks(pg, L)
 	for _, l in ipairs(L.lines) do
 		if pg.boxes[l[6]] then
 			local a1, a2 = px(pg, l[1], l[2])
 			local b1, b2 = px(pg, l[3], l[4])
 			syms[#syms + 1] = {a1, a2, b1, b2}
 		end
-	end
-	for _, t in ipairs(L.ticks or {}) do
-		local cx, cy = px(pg, t.cx, t.cz)
-		ticks[#ticks + 1] = rot_box(cx, cy, t.ux, t.uz, t.hw / pg.n, t.hh / pg.n)
 	end
 	-- (the walls' cut faces on the drawing, plan mm)
 	local walls = {}
@@ -1115,7 +1129,8 @@ local function place_heads(pg, L)
 		end
 	end
 	pg.exits, pg.heads_us = kept, buildat.get_time_us() - t0
-	log:info(string.format("fp pdf: heads page %d in %.1f ms", pg.no, pg.heads_us / 1000))
+	-- (by its title: its page's number comes later)
+	log:info(string.format("fp pdf: heads %s in %.1f ms", pg.title, pg.heads_us / 1000))
 end
 
 -- **The layer on a page**: the lines and texts of the boxes and runs it
@@ -1181,9 +1196,8 @@ local function electrical(c, pg)
 	for _, r in pairs(sb) do
 		marks.syms[#marks.syms + 1] = r
 	end
-	for _, t in ipairs(L.ticks or {}) do
-		local cx, cy = px(pg, t.cx, t.cz)
-		marks.syms[#marks.syms + 1] = rot_box(cx, cy, t.ux, t.uz, t.hw / pg.n, t.hh / pg.n)
+	for _, b in ipairs(page_ticks(pg, L)) do
+		marks.syms[#marks.syms + 1] = b
 	end
 	for _, b in ipairs(marks.syms) do
 		local r = rect_of(b)
@@ -2074,7 +2088,8 @@ local function plan_pages()
 	-- mm, and the layer collected again with them (the runs' labels inside;
 	-- [FP_BOX_LABEL_LISTS] each box's page's, its listing entry there)
 	-- ([FP_BOX_LABEL_LISTS] and its markers' arrowheads' boxes,
-	-- [FP_PDF_EXITS_MARGIN] placed first, plan mm: the listings off them)
+	-- [FP_PDF_EXITS_MARGIN] placed first, plan mm: the listings off them,
+	-- and the labels of what their pages draw)
 	-- simplified: a page's on every page at its scale; on a page it is not
 	-- on, a listing kept off a bit of a run needlessly
 	if job.elec_mode then
@@ -2084,11 +2099,19 @@ local function plan_pages()
 			job.heads[pg.n] = hs
 			local mx, my = (pg.d[1] + pg.d[3]) / 2, (pg.d[2] + pg.d[4]) / 2
 			place_heads(pg, elec_at(pg.n))
+			-- (with the runs and boxes its page draws: a label keeps off the
+			-- arrowheads on its own pages alone)
+			local on = {}
+			for _, ids in ipairs({pg.runs, pg.boxes}) do
+				for id in pairs(ids) do
+					on[id] = true
+				end
+			end
 			for _, x in ipairs(pg.exits) do
 				local ab = x.ab
 				hs[#hs + 1] = {cx = pg.cx + ((ab[1] + ab[3]) / 2 - mx) * pg.n,
 					cz = pg.cz + ((ab[2] + ab[4]) / 2 - my) * pg.n, ux = 1, uz = 0,
-					hw = (ab[3] - ab[1]) / 2 * pg.n, hh = (ab[4] - ab[2]) / 2 * pg.n}
+					hw = (ab[3] - ab[1]) / 2 * pg.n, hh = (ab[4] - ab[2]) / 2 * pg.n, on = on}
 			end
 		end
 		job.drawings = {}
