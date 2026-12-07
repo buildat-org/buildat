@@ -3381,6 +3381,9 @@ local function build_lines(y)
 	local s = sym_unit()
 	local tm, lb = st.el_text, st.el_labels
 	local grey = st.el_exist == 1
+	-- ([FP_RUN_LABEL_CONDUIT] the plan's smallest conduit as auto sizing
+	-- takes it: a standard size at or over the setting)
+	local least_d = el.conduit_size({}, 0, st.el_conduit_d or 16, st.el_conduit_max or 50)
 	local function on(bit)
 		return el.bit(lb, bit)
 	end
@@ -4078,16 +4081,17 @@ local function build_lines(y)
 					return (nr and number(mc) .. ": " or "") .. m.cable
 				end)
 				-- [FP_RUN_LABEL_CONDUIT] a conduit over the plan's smallest
-				-- after the wires, " in 20 mm"; once at the end when all the
-				-- same (runs sharing a conduit)
-				local tube, one = joined(function(m)
-					return (m.conduit_d or 0) > (st.el_conduit_d or 16) and
-							" in " .. m.conduit_d .. " mm" or ""
+				-- after the wires, " in 20 mm"; once at the end for runs in
+				-- one conduit (one tube), a listing's entry each its own
+				local tube = joined(function(m)
+					return (m.conduit_d or 0) > least_d and " in " .. m.conduit_d .. " mm" or ""
 				end)
-				for i = one and #cab or 1, #cab do
-					cab[i] = cab[i] .. tube[i]
+				local _, one = joined(function(m) return m.tube or "" end)
+				local t = {}
+				for i, c in ipairs(cab) do
+					t[i], cab[i] = c .. (one and "" or tube[i]), c .. tube[i]
 				end
-				over[#over + 1] = table.concat(cab, " + ")
+				over[#over + 1] = table.concat(t, " + ") .. (one and tube[1] or "")
 				count("cable")
 			end
 			if nr then
