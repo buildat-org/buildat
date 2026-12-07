@@ -94,7 +94,9 @@
 # symbol, a label or ticks, each with its leader and ticks drawn, none of
 # a listing crossing or over its own run's line, a listing and its lands
 # on one drawing; an entry's line its number, cable and length and its
-# control tokens.
+# control tokens. [FP_LABEL_NEAR_OWN] At each scale no box label nearer
+# another box's symbol than its own, no run label nearer another run's
+# line going its way or another's ticks than its own run's line.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -942,7 +944,9 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	# the markers) level, its cable's among them
 	_, mx, my = cell_of(h[2], 1000, 7150)
 	own = {l[5] for l in bl if l[0] == h[2]["no"]}
-	near_t = [o for o in text_ops(sts[h[2]["no"] - 1]) if abs(o[2] - mx) < 15 and
+	# ([FP_LABEL_NEAR_OWN] its label left of it now, off SW H's other runs'
+	# lines: a text's start its width further)
+	near_t = [o for o in text_ops(sts[h[2]["no"] - 1]) if abs(o[2] - mx) < 25 and
 			abs(o[3] - my) < 15 and o[5] not in own and not re.match(AUTO, o[5]) and
 			not o[5].startswith("p.")]
 	assert any(re.search(r"\d+x[\d.]+", o[5]) for o in near_t) and \
@@ -1134,8 +1138,17 @@ pb = re.findall(r"fp elec lists pdf (pdf [\d.]+) boxes: entries (\d+), fallback 
 		r"off own symbol (\d+), overlapping box labels (\d+)", log)
 assert pb and sum(int(m[1]) for m in pb) > 0 and all(m[2:] == ("0",) * 3 for m in pb), pb
 print("  box labels listed: %s" % ", ".join("%s: %s" % (m[0], m[1]) for m in pb))
+# [FP_LABEL_NEAR_OWN] and at each scale no box label nearer another box's
+# symbol than its own, no run label nearer another run's line going its
+# way or ticks drawn before its than its own run's line
+pn = re.findall(r"fp elec lists pdf (pdf [\d.]+) near: box labels (\d+), nearer another (\d+); "
+		r"run labels (\d+), nearer another (\d+)", log)
+assert pn and all(int(m[1]) > 0 and int(m[3]) > 0 and m[2] == m[4] == "0" for m in pn), \
+		(pn, re.findall(r"fp elec lists pdf pdf [\d.]+ near: \w[^\n]*nearer [^\n]*", log))
+print("  labels nearer their own: %s" % ", ".join("%s: %s boxes', %s runs'" % (m[0], m[1], m[3])
+		for m in pn))
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, markers out along their runs"
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, markers out along their runs, labels nearer their own box or run than another's"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
 	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png"

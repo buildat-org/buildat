@@ -275,7 +275,7 @@ local SIDE_RUNS = {{1, "Main board", "J1", 2}, {1, "J1", "Lamp 2", 2, {}, nil, {
 
 -- [FP_RUN_LABEL_LISTS] (electrical_side_check, east of the side case's
 -- room) six lamps 150 mm apart, each run from one junction box: their
--- labels crowd; to the last also on circuits 4 and 5, a twin of three
+-- labels crowd; to the third also on circuits 4 and 5, a twin of three
 -- (a long entry); the board to the junction box on all three
 local LIST_BOXES = {{"LJ", R.junction, 7500, 2000}}
 local LIST_RUNS = {}
@@ -294,8 +294,8 @@ for k = 1, 6 do
 	LIST_BOXES[#LIST_BOXES + 1] = {"Desk switch " .. k, R.switch, 6000, z, 5000, z, 1050}
 	LIST_BOXES[#LIST_BOXES + 1] = {"Desk box " .. k, R.junction, 5850, z}
 end
-LIST_RUNS[#LIST_RUNS + 1] = {4, "LJ", "L6", 2}
-LIST_RUNS[#LIST_RUNS + 1] = {5, "LJ", "L6", 2}
+LIST_RUNS[#LIST_RUNS + 1] = {4, "LJ", "L3", 2}
+LIST_RUNS[#LIST_RUNS + 1] = {5, "LJ", "L3", 2}
 -- [FP_LABEL_NEAR_OWN] and three parallel runs 150 mm apart south of the
 -- lamps, the middle one labelled first: its labels' spots between them
 -- taken by the others' lines, the next ones further off nearer another's
@@ -304,6 +304,14 @@ for k, z in ipairs({600, 750, 450}) do
 	LIST_BOXES[#LIST_BOXES + 1] = {"P" .. k .. "b", R.junction, 8400, z}
 	LIST_RUNS[#LIST_RUNS + 1] = {3, "P" .. k .. "a", "P" .. k .. "b", 2}
 end
+-- (and a short run crossed in its middle by another at right angles: its
+-- label across that one, on its run)
+LIST_BOXES[#LIST_BOXES + 1] = {"X1a", R.junction, 6750, 1250}
+LIST_BOXES[#LIST_BOXES + 1] = {"X1b", R.junction, 7250, 1250}
+LIST_BOXES[#LIST_BOXES + 1] = {"X2a", R.junction, 7000, 1000}
+LIST_BOXES[#LIST_BOXES + 1] = {"X2b", R.junction, 7000, 1600}
+LIST_RUNS[#LIST_RUNS + 1] = {3, "X1a", "X1b", 2}
+LIST_RUNS[#LIST_RUNS + 1] = {3, "X2a", "X2b", 2}
 local LIST_CIRCUITS = {{3, "List A", {}}, {4, "List B", {}}, {5, "List C", {}}}
 
 -- The attic's and the crawl space's case (electrical_crawl_check): on to
@@ -1007,78 +1015,57 @@ local function ctl_command(cmd, arg)
 		last_runs = runs
 		log:info(string.format("fp elec lists %s runs: fell %d, differ %d, moved %d", arg, nfell,
 				differ, moved))
-		-- [FP_LABEL_NEAR_OWN] The screen's box labels whose nearest symbol is
-		-- another box's; its run labels nearer another run's line going
-		-- their way (within 30°) or another run's ticks than their own run's
-		-- line (a twin's lanes and shared curve its own), each named
-		local nb, ab, nr, ar = 0, 0, 0, 0
-		for _, r in ipairs(placed_blocks()) do
-			if r.own then
-				local own, by = math.huge, nil
-				for _, q in ipairs(placed_syms()) do
-					own = q.id == r.own and apart(r, q, own) or own
-				end
-				for _, q in ipairs(placed_syms()) do
-					by = by or q.id ~= r.own and apart(r, q, own) < own - 0.01 and q.id or nil
-				end
-				nb, ab = nb + 1, ab + (by and 1 or 0)
-				if by then
-					log:info(string.format("fp elec lists %s near: box %d's label nearer %s", arg,
-							r.own, tostring(by)))
-				end
-			end
-		end
-		local _, _, drawn, _, _, twins = plan_paths()
-		local function lines_of(id)
-			local out = {}
-			for _, m in ipairs(twins[id] and twins[id].ids or {id}) do
-				for _, p in ipairs({drawn[m], twins[m] and twins[m].pts}) do
-					for j = 2, #p do
-						local a, q = p[j - 1], p[j]
-						local l = geom.len(q[1] - a[1], q[2] - a[2])
-						out[#out + 1] = l > 0 and {cx = (a[1] + q[1]) / 2, cz = (a[2] + q[2]) / 2,
-							ux = (q[1] - a[1]) / l, uz = (q[2] - a[2]) / l, hw = l / 2, hh = 0} or nil
+		-- [FP_LABEL_NEAR_OWN] A build's box labels nearer another box's
+		-- symbol than their own; its run labels (a PDF's those of boxes and
+		-- runs on a page at its scale) nearer another run's line going their way
+		-- (within 30°), or ticks drawn before theirs, than their own run's
+		-- line (to its "near" at most): as the placement measures them, its
+		-- lines (each curve's fourth points joined, a twin's shared curve)
+		-- and ticks, each named; a label with no free spot and listings on
+		-- not counted (a listing's entry), with them off where it went
+		local function near_counts(kind, ls)
+			local nb, ab, nr, ar = 0, 0, 0, 0
+			for _, r in ipairs(ls.blocks) do
+				if r.own and (not ls.frames or ls.frames[r.own]) then
+					local own, by = math.huge, nil
+					for _, q in ipairs(ls.syms) do
+						own = q.id == r.own and apart(r, q, own) or own
+					end
+					for _, q in ipairs(ls.syms) do
+						by = by or q.id ~= r.own and apart(r, q, own) < own - 0.01 and q.id or nil
+					end
+					nb, ab = nb + 1, ab + (by and 1 or 0)
+					if by then
+						log:info(string.format("fp elec lists %s %s near: box %d's label nearer %s",
+								arg, kind, r.own, tostring(by)))
 					end
 				end
 			end
-			return out
-		end
-		local ticks = placed_lists().screen and placed_lists().screen.ticks or {}
-		for _, id in ipairs(ids) do
-			local mine = {}
-			for _, m in ipairs(twins[id] and twins[id].ids or {id}) do
-				mine[m] = true
-			end
-			-- (those with no free spot and listings on: a listing's entry;
-			-- with them off where they went, counted)
-			for _, r in ipairs(runs.fell[id] ~= true and label_text()[id].blocks or {}) do
-				local own = math.huge
-				for _, q in ipairs(lines_of(id)) do
-					own = apart(r, q, own)
-				end
-				local by
-				for o in pairs(drawn) do
-					for _, q in ipairs(not mine[o] and lines_of(o) or {}) do
-						by = by or math.abs(q.ux * r.ux + q.uz * r.uz) > 0.866 and
-								apart(r, q, own) < own - 0.01 and "line of " .. o or nil
+			for id, lt in pairs(ls.labels) do
+				for _, r in ipairs(lt.fell ~= true and (not ls.frames or ls.frames[id]) and lt.blocks or {}) do
+					local own, by = ls.near, nil
+					for _, q in ipairs(ls.wires) do
+						own = q.run == id and apart(r, q, own) or own
+					end
+					for _, q in ipairs(ls.wires) do
+						by = by or q.run ~= id and math.abs(q.ux * r.ux + q.uz * r.uz) > 0.866 and
+								apart(r, q, own) < own - 0.01 and "line of " .. q.run or nil
+					end
+					for k = 1, lt.before or 0 do
+						local q = ls.ticks[k]
+						by = by or apart(r, q, own) < own - 0.01 and
+								string.format("ticks at %.0f %.0f", q.cx, q.cz) or nil
+					end
+					nr, ar = nr + 1, ar + (by and 1 or 0)
+					if by then
+						log:info(string.format("fp elec lists %s %s near: run %d's label nearer the %s",
+								arg, kind, id, by))
 					end
 				end
-				-- (its own ticks those at its label point)
-				local at = label_at()[id]
-				for _, q in ipairs(ticks) do
-					by = by or not (at and q.cx == at[1] and q.cz == at[2]) and
-							apart(r, q, own) < own - 0.01 and "ticks at " ..
-							string.format("%.0f %.0f", q.cx, q.cz) or nil
-				end
-				nr, ar = nr + 1, ar + (by and 1 or 0)
-				if by then
-					log:info(string.format("fp elec lists %s near: run %d's label nearer the %s", arg,
-							id, by))
-				end
 			end
+			log:info(string.format("fp elec lists %s %s near: box labels %d, nearer another %d; " ..
+					"run labels %d, nearer another %d", arg, kind, nb, ab, nr, ar))
 		end
-		log:info(string.format("fp elec lists %s near: box labels %d, nearer another %d; " ..
-				"run labels %d, nearer another %d", arg, nb, ab, nr, ar))
 		local der = E.elec_derived()
 		local kinds = {}
 		for k in pairs(placed_lists()) do
@@ -1087,6 +1074,7 @@ local function ctl_command(cmd, arg)
 		table.sort(kinds)
 		for _, kind in ipairs(kinds) do
 			local ls = placed_lists()[kind]
+			near_counts(kind, ls)
 			local n, meets, nolead, noticks, cross, own, split, wrapped, ind, longest =
 					0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 			local nbox, offsym, boxover = 0, 0, 0
