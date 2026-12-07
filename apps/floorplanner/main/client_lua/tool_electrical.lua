@@ -813,13 +813,27 @@ local function drag_pts(dg)
 	return out
 end
 
--- That path as drawn: a stacked box's end at its symbol (stack_ends)
+-- That path as drawn: a stacked box's end at its symbol (stack_ends);
+-- its end boxes (boxes_here's)
 local function drag_drawn(dg)
 	local e, here = doc().ents[dg.run], {}
 	for _, h in ipairs(boxes_here()) do
 		here[h.id] = h
 	end
-	return stack_ends(drag_pts(dg), here[e.ints.a], here[e.ints.b])
+	local ha, hb = here[e.ints.a], here[e.ints.b]
+	return stack_ends(drag_pts(dg), ha, hb), ha, hb
+end
+
+-- How far x, z is from point j of such a path q: from a stacked end
+-- anywhere in its symbol's circle, 0 (stack_ends puts the end at the
+-- middle from within it: a drop there missed it)
+local function drop_off(q, ha, hb, j, x, z)
+	local h = j == 1 and ha or j == #q and hb
+	if h and h.stack then
+		local s = sym_unit()
+		return math.max(0, geom.len(x - h.x - h.vx * s, z - h.z - h.vz * s) - 1.3 * s)
+	end
+	return geom.len(x - q[j][1], z - q[j][2])
 end
 
 -- What a click of Select takes in the Electrical view: the selected run's
@@ -1013,13 +1027,14 @@ function E.elec_drag_update(dg)
 		-- chord as drawn: a stacked box's end at its symbol (stack_ends).
 		-- simplified: that end turned toward the cursor, not the point
 		-- projected (a few mm on a 1.3 unit circle)
-		local p = E.elec_derived().runs[dg.run].pts
-		local q = dg.x and drag_drawn(dg) or p
+		if not (dg.x and #E.elec_derived().runs[dg.run].pts == (dg.ins and 2 or 3)) then
+			return
+		end
+		local q, ha, hb = drag_drawn(dg)
 		local a, b = q[1], q[#q]
 		local dx, dz = b[1] - a[1], b[2] - a[2]
-		if dg.x and #p == (dg.ins and 2 or 3) and (dx ~= 0 or dz ~= 0) and
-				math.min(geom.len(dg.x - a[1], dg.z - a[2]),
-					geom.len(dg.x - b[1], dg.z - b[2])) >= snap_radius() then
+		if (dx ~= 0 or dz ~= 0) and math.min(drop_off(q, ha, hb, 1, dg.x, dg.z),
+				drop_off(q, ha, hb, #q, dg.x, dg.z)) >= snap_radius() then
 			local f = ((dg.x - (a[1] + b[1]) / 2) * dx + (dg.z - (a[2] + b[2]) / 2) * dz) /
 					(dx * dx + dz * dz)
 			dg.x, dg.z = math.floor(dg.x - dx * f + 0.5), math.floor(dg.z - dz * f + 0.5)
@@ -1091,10 +1106,11 @@ function E.elec_drag_end(dg)
 	end
 	-- A point dropped on its neighbour goes; one added there is none (an
 	-- end at a stacked box's symbol, as drawn: elec_drag_update's)
-	local pts, q = drag_pts(dg), drag_drawn(dg)
+	local pts = drag_pts(dg)
+	local q, ha, hb = drag_drawn(dg)
 	local k = dg.ins and dg.ins + 1 or dg.pt + 1
-	for _, n in ipairs({q[k - 1], q[k + 1]}) do
-		if geom.len(n[1] - dg.x, n[2] - dg.z) < snap_radius() then
+	for _, j in ipairs({k - 1, k + 1}) do
+		if drop_off(q, ha, hb, j, dg.x, dg.z) < snap_radius() then
 			if dg.ins then
 				return
 			end
