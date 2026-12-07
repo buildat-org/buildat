@@ -25,8 +25,10 @@
 # its height, a box picked by its symbol, a switch clicked off a wall
 # refused, the Box tool's drags moving boxes (along a wall, from the
 # ceiling onto one and off it); then a riser to a floor above, drawn on it too.
-# Conduit sizes ([FP_CONDUIT_AUTO_SIZE]): the pick's cases, the runs' and
-# the listing's, sized by their wires and with one run's own size.
+# Conduit sizes ([FP_CONDUIT_AUTO_SIZE]): the pick's cases (within a
+# smallest and a largest, own sizes too small warned, [FP_CONDUIT_RANGE]),
+# the runs' and the listing's, sized by their wires and with one run's own
+# size.
 # Shots of the Electrical view, of it off, of a run's handles, of the
 # Circuits window's To buy page and of the riser (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_check.sh
@@ -454,14 +456,28 @@ assert "fp elec riser: drawn on the upper floor: true, 4000 mm" in log
 # 2000 + 5250) x 1.1 = 20038.46 -> 21 m, 4500 x 1.1 -> 5 m of 25
 def conduits(tag):
 	return re.findall(r"fp elec conduits " + tag + r": ([^\n]*)", log)
-picks = ["pick ML 1.5 mm2 x1 min 20: 20", "pick ML 1.5 mm2 x4 min 16: 16",
-	"pick ML 1.5 mm2 x5 min 16: 20", "pick ML 2.5 mm2 x3 min 16: 16",
-	"pick ML 2.5 mm2 x4 min 16: 20", "pick ML 2.5 mm2 x60 min 16: 50 full",
-	"pick MMJ 3x1.5S min 16: 20", "pick MMJ 3x6S min 16: 25"]
+# [FP_CONDUIT_RANGE] Within the plan's smallest and largest: 7 x 2.5 mm2
+# (needs 25) in 16..20 20 and warned; its own 32 over the largest as is;
+# an own 16 for 6 x 1.5 mm2 (needs 20) warned; a largest under the
+# smallest counts as the smallest
+picks = sorted(["pick ML 1.5 mm2 x1 own 0 min 20 max 50: 20",
+	"pick ML 1.5 mm2 x4 own 0 min 16 max 50: 16", "pick ML 1.5 mm2 x5 own 0 min 16 max 50: 20",
+	"pick ML 2.5 mm2 x3 own 0 min 16 max 50: 16", "pick ML 2.5 mm2 x4 own 0 min 16 max 50: 20",
+	"pick ML 2.5 mm2 x60 own 0 min 16 max 50: 50 (too full for a 50 mm conduit)",
+	"pick MMJ 3x1.5S own 0 min 16 max 50: 20", "pick MMJ 3x6S own 0 min 16 max 50: 25",
+	"pick ML 2.5 mm2 x7 own 0 min 16 max 20: 20 (too full for a 20 mm conduit)",
+	"pick ML 2.5 mm2 x7 own 32 min 16 max 20: 32",
+	"pick ML 1.5 mm2 x6 own 16 min 16 max 50: 16 (set 16 mm, needs 20 mm)",
+	"pick ML 1.5 mm2 x3 own 0 min 25 max 16: 25"])
 runs3 = ["Desk 1-Desk 2", "Main board-SJ", "SJ-Desk 1", "SJ-Outlet S", "SJ-SW S"]
 got = conduits("auto")
-full = [l for l in got if l.startswith("full ")]
-assert len(full) == 1 and full[0].endswith(": too full for a 50 mm conduit (on a checked run)"), full
+# The derived ones: 41 data cables; 3 (need 25 mm) under a plan's largest
+# 20, in an own 20 and an existing 20; 2 in an own 20, none
+full = sorted(l for l in got if l.startswith("full "))
+wfull = [("40", "too full for a 50 mm conduit"), ("exist", "existing 20 mm, needs 25 mm"),
+	("max", "too full for a 20 mm conduit"), ("own", "set 20 mm, needs 25 mm")]
+assert len(full) == len(wfull) and all(l.startswith("full %s " % t) and
+	l.endswith(": %s (on a checked run)" % w) for l, (t, w) in zip(full, wfull)), full
 got = [l for l in got if not l.startswith("full ")]
 assert got == ["buy 16 mm: 25 m, circuit 3"] + picks + ["run %s: 16" % r for r in runs3] + ["end"], got
 got = [l for l in conduits("own") if not l.startswith("full ")]

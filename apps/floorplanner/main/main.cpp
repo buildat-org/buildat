@@ -318,7 +318,8 @@ static const sv_<TypeSchema> SCHEMA = {
 		// [FP_ELECTRICAL] A new box's mounting height by its role, mm over
 		// the floor; a junction box's below the ceiling; the smallest
 		// conduit a run's is sized to where it sets none
-		// ([FP_CONDUIT_AUTO_SIZE])
+		// ([FP_CONDUIT_AUTO_SIZE]) and the largest, a run needing more warned
+		// ([FP_CONDUIT_RANGE], 50 the largest standard one)
 		// simplified: picks (switch and outlet as Finnish practice, the
 		// rest guesses), each the user's to change in Plan settings
 		{"el_h_switch", 0, 10000, 1050},
@@ -328,6 +329,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"el_h_board", 0, 10000, 1500},
 		{"el_h_junction", 0, 5000, 150},
 		{"el_conduit_d", 5, 200, 16},
+		{"el_conduit_max", 5, 200, 50},
 		// The listing's cable: a slack at each box end and a waste on the
 		// whole length ([FP_ELECTRICAL] stage 2)
 		// simplified: picks, the user's to change in Plan settings

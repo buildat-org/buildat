@@ -813,15 +813,18 @@ local function ctl_command(cmd, arg)
 		end
 	elseif cmd == "conduits" then
 		-- [FP_CONDUIT_AUTO_SIZE] The pick for cables (kind, PE, conductors,
-		-- section) over a smallest size; each run's conduit; the listing's
+		-- section), a run's own size, the plan's smallest and largest
+		-- ([FP_CONDUIT_RANGE]); each run's conduit; the listing's
 		local lines = {}
-		for _, c in ipairs({{1, 0, 4, 1, 16}, {1, 0, 5, 1, 16}, {1, 0, 3, 2, 16},
-				{1, 0, 4, 2, 16}, {2, 1, 3, 1, 16}, {2, 1, 3, 3, 16}, {1, 0, 1, 1, 20},
-				{1, 0, 60, 2, 16}}) do
+		for _, c in ipairs({{1, 0, 4, 1, 0, 16, 50}, {1, 0, 5, 1, 0, 16, 50},
+				{1, 0, 3, 2, 0, 16, 50}, {1, 0, 4, 2, 0, 16, 50}, {2, 1, 3, 1, 0, 16, 50},
+				{2, 1, 3, 3, 0, 16, 50}, {1, 0, 1, 1, 0, 20, 50}, {1, 0, 60, 2, 0, 16, 50},
+				{1, 0, 7, 2, 0, 16, 20}, {1, 0, 7, 2, 32, 16, 20}, {1, 0, 6, 1, 16, 16, 50},
+				{1, 0, 3, 1, 0, 25, 16}}) do
 			local name, ods = el.cables(c[1], c[2], c[3], c[4])
-			local d, fits = el.conduit_size(ods, c[5])
-			lines[#lines + 1] = "pick " .. name .. " min " .. c[5] .. ": " .. d ..
-					(fits and "" or " full")
+			local d, w = el.conduit_size(ods, c[5], c[6], c[7])
+			lines[#lines + 1] = "pick " .. name .. " own " .. c[5] .. " min " .. c[6] ..
+					" max " .. c[7] .. ": " .. d .. (w and " (" .. w .. ")" or "")
 		end
 		local d, der = doc(), E.elec_derived()
 		for id, r in pairs(der.runs) do
@@ -834,31 +837,42 @@ local function ctl_command(cmd, arg)
 					" " .. r.unit .. ", " .. r.notes or nil
 		end
 		-- Too full: the data run (circuit 4's) unchecked in a conduit with
-		-- 40 copies of it on circuits of their own; the warning on a copy
-		local ents, run = {}, nil
-		for id, e in pairs(d.ents) do
-			ents[id] = e
-			run = e.type == "erun" and d.ents[e.ints.circuit].ints.kind == 1 and e or run
-		end
-		local function copy(e, id, ints)
-			local t = {id = id, type = e.type, strs = e.strs, lists = e.lists, ints = {}}
-			for k, v in pairs(e.ints) do
-				t.ints[k] = v
+		-- n copies of it on circuits of their own; the warning on a copy.
+		-- The runs' ints and the plan's settings changed by ints and sets
+		-- ([FP_CONDUIT_RANGE]: 3 x 5.5 mm need 25 mm)
+		local function full(tag, n, ints, sets)
+			local ents, run = {}, nil
+			local function copy(e, id, a, b)
+				local t = {id = id, type = e.type, strs = e.strs, lists = e.lists, ints = {}}
+				for _, s in ipairs({e.ints, a, b or {}}) do
+					for k, v in pairs(s) do
+						t.ints[k] = v
+					end
+				end
+				ents[id] = t
 			end
-			for k, v in pairs(ints) do
-				t.ints[k] = v
+			for id, e in pairs(d.ents) do
+				ents[id] = e
+				run = e.type == "erun" and d.ents[e.ints.circuit].ints.kind == 1 and e or run
+				if e.type == "settings" then
+					copy(e, id, sets)
+				end
 			end
-			ents[id] = t
+			copy(run, run.id, {conduit = 1, unchecked = 1}, ints)
+			for k = 1, n do
+				copy(d.ents[run.ints.circuit], 1000000 + k, {number = 1000 + k})
+				copy(run, 2000000 + k, {circuit = 1000000 + k, conduit = 1, unchecked = 0}, ints)
+			end
+			for _, w in ipairs(el.derive(ents, geom).warnings) do
+				lines[#lines + 1] = w.kind == "conduit_full" and "full " .. tag .. " " ..
+						w.text .. (w.id > 2000000 and " (on a checked run)" or "") or nil
+			end
 		end
-		copy(run, run.id, {conduit = 1, unchecked = 1})
-		for k = 1, 40 do
-			copy(d.ents[run.ints.circuit], 1000000 + k, {number = 1000 + k})
-			copy(run, 2000000 + k, {circuit = 1000000 + k, conduit = 1, unchecked = 0})
-		end
-		for _, w in ipairs(el.derive(ents, geom).warnings) do
-			lines[#lines + 1] = w.kind == "conduit_full" and "full " .. w.text ..
-					(w.id > 2000000 and " (on a checked run)" or "") or nil
-		end
+		full("40", 40, {}, {})
+		full("max", 2, {}, {el_conduit_max = 20})
+		full("own", 2, {conduit_d = 20}, {})
+		full("exist", 2, {conduit_d = 20, exist_conduit = 1}, {})
+		full("fits", 1, {conduit_d = 20}, {el_conduit_max = 20})
 		table.sort(lines)
 		for _, l in ipairs(lines) do
 			log:info("fp elec conduits " .. arg .. ": " .. l)
