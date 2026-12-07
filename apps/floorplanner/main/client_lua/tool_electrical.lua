@@ -4077,6 +4077,16 @@ local function build_lines(y)
 				cab = joined(function(m, mc)
 					return (nr and number(mc) .. ": " or "") .. m.cable
 				end)
+				-- [FP_RUN_LABEL_CONDUIT] a conduit over the plan's smallest
+				-- after the wires, " in 20 mm"; once at the end when all the
+				-- same (runs sharing a conduit)
+				local tube, one = joined(function(m)
+					return (m.conduit_d or 0) > (st.el_conduit_d or 16) and
+							" in " .. m.conduit_d .. " mm" or ""
+				end)
+				for i = one and #cab or 1, #cab do
+					cab[i] = cab[i] .. tube[i]
+				end
 				over[#over + 1] = table.concat(cab, " + ")
 				count("cable")
 			end

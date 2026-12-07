@@ -896,10 +896,14 @@ local function ctl_command(cmd, arg)
 					" max " .. c[7] .. ": " .. d .. (w and " (" .. w .. ")" or "")
 		end
 		local d, der = doc(), E.elec_derived()
+		-- ([FP_RUN_LABEL_CONDUIT] and its label's first line, as built now)
+		E.elec_overlay(function() end, function() end)
 		for id, r in pairs(der.runs) do
-			local e = d.ents[id]
-			lines[#lines + 1] = r.conduit and "run " .. el.box_name(d.ents, e.ints.a) ..
-					"-" .. el.box_name(d.ents, e.ints.b) .. ": " .. r.conduit_d or nil
+			local e, lt = d.ents[id], label_text()[id]
+			local name = el.box_name(d.ents, e.ints.a) .. "-" .. el.box_name(d.ents, e.ints.b)
+			lines[#lines + 1] = r.conduit and "run " .. name .. ": " .. r.conduit_d or nil
+			lines[#lines + 1] = r.conduit and lt and "label " .. name .. ": " ..
+					lt.over:match("[^\n]*") or nil
 		end
 		for _, r in ipairs(el.listing(d.ents, geom, der)) do
 			lines[#lines + 1] = r.kind == "Conduit" and "buy " .. r.item .. ": " .. r.qty ..
