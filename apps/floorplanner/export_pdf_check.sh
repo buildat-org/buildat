@@ -1023,23 +1023,29 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 				not any(n == no and all(abs(a - b) < 0.01 for a, b in zip(sg[:4], l))
 				for n, l in lead)]
 		assert not bad, (no, s, "stroked past the leg's start", bad[:3])
-	# (ticks left out on a page: nothing in their runs' colours left in
-	# their box with both ends off the runs' curves, a slash, bar or dot)
-	for m in re.finditer(r"fp pdf: gone page (\d+): ticks ([-\d. ]+) \[([^\]]*)\]: ([^\n]*)", run):
-		b = [float(v) for v in m[2].split()]
-		rgs = {" ".join("%g" % float(v) for v in r.split()[:3]) for r in m[3].split("|")}
-		cvs = [[float(v) for v in c.split()] for c in m[4].split(";") if c.strip()]
-		cvs = [list(zip(c[::2], c[1::2])) for c in cvs]
-		inb = lambda x, y: b[0] - 0.01 < x < b[2] + 0.01 and b[1] - 0.01 < y < b[3] + 0.01
-		bad = [sg for sg in segs_rg(sts[int(m[1]) - 1]) if sg[4] in rgs and inb(*sg[:2]) and
-				inb(*sg[2:4]) and all(onto(p, c)[0] > 0.05 for p in (sg[:2], sg[2:4]) for c in cvs)]
-		assert not bad, (m[1], "a gone tick drawn", m[2], bad[:3])
 		for p in zip(tk[::2], tk[1::2]):
 			dd, at = onto(p, pts)
 			assert dd > 0.6 or at < 0.3, (no, s, "ticks past the leg's start", p, dd, at)
 		for p in zip(lb[::2], lb[1::2]):
 			dd, at = onto(p, pts)
 			assert dd > 4 or at < 0.5, (no, s, "a label past the leg's start", p, dd, at)
+	# (ticks left out on a page: nothing in their runs' colours left in
+	# their box off the runs' curves: a stroke with both ends off (a slash
+	# or bar), a fill with its middle off (a dot; an arrowhead's or a
+	# symbol's on))
+	for m in re.finditer(r"fp pdf: gone page (\d+): ticks ([-\d. ]+) \[([^\]]*)\]: ([^\n]*)", run):
+		b = [float(v) for v in m[2].split()]
+		rgs = {" ".join("%g" % float(v) for v in r.split()[:3]) for r in m[3].split("|")}
+		cvs = [[float(v) for v in c.split()] for c in m[4].split(";") if c.strip()]
+		cvs = [list(zip(c[::2], c[1::2])) for c in cvs]
+		inb = lambda x, y: b[0] - 0.01 < x < b[2] + 0.01 and b[1] - 0.01 < y < b[3] + 0.01
+		off = lambda *ps: all(onto(p, c)[0] > 0.05 for p in ps for c in cvs)
+		st = sts[int(m[1]) - 1]
+		bad = [sg for sg in segs_rg(st) if sg[4] in rgs and inb(*sg[:2]) and inb(*sg[2:4]) and
+				off(sg[:2], sg[2:4])]
+		bad += [f for f in polys(st) if f[4] and " ".join("%g" % float(v) for v in f[4].split()) in rgs
+				and inb(*f[:2]) and inb(*f[2:4]) and off(((f[0] + f[2]) / 2, (f[1] + f[3]) / 2))]
+		assert not bad, (m[1], "a gone tick drawn", m[2], bad[:3])
 	top = [h for h in heads if h[0] == living["no"] and h[10] == "top" and h[8] == "margin"]
 	tl = [h for h in top if any(e[0] == h[0] and e[4] == h[9] for e in ents)]
 	assert len(top) >= 4 and tl, (top, tl)

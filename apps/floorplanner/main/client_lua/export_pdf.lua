@@ -1566,26 +1566,28 @@ local function electrical(c, pg)
 	-- 4 mm of its curve between s0 and s_out, as cut_seg cuts) where
 	-- another page at the scale draws them, in its drawing and short of
 	-- its own cut: not drawn here (gone); ticks on several runs, past
-	-- every one's; the pages not drawn yet cut at their legs' starts as
-	-- columns placed them, at s_in: their s0 only goes on out, so what
-	-- they draw now they draw then)
+	-- every one's, a page drawing them by the run owning their strokes;
+	-- the pages not drawn yet cut at their legs' starts as columns placed
+	-- them, at s_in: their s0 only goes on out, so what they draw now
+	-- they draw then)
 	-- simplified: drawn nowhere else, drawn here as before
-	local function past(p, id, x, z)
-		local cr = p.cuts and p.cuts[id]
-		if cr then
-			local at, dd = along(cr.q, cr.s, px(p, x, z))
-			return dd < 4 and at > cr.s0 and at < cr.s_out
-		end
-	end
-	local function gone(ids, x, z)
+	local function past(p, ids, x, z)
 		for _, id in ipairs(ids) do
-			if not past(pg, id, x, z) then
-				return nil
+			local cr = p.cuts and p.cuts[id]
+			if not cr then
+				return false
+			end
+			local at, dd = along(cr.q, cr.s, px(p, x, z))
+			if not (dd < 4 and at > cr.s0 and at < cr.s_out) then
+				return false
 			end
 		end
-		for _, id in ipairs(ids) do
+		return true
+	end
+	local function gone(ids, owner, x, z)
+		if past(pg, ids, x, z) then
 			for _, p in ipairs(job.pages) do
-				if p ~= pg and p.n == pg.n and p.runs and p.runs[id] and not past(p, id, x, z) then
+				if p ~= pg and p.n == pg.n and p.runs and p.runs[owner] and not past(p, ids, x, z) then
 					local qx, qy = px(p, x, z)
 					if qx > p.d[1] and qx < p.d[3] and qy > p.d[2] and qy < p.d[4] then
 						return true
@@ -1596,7 +1598,7 @@ local function electrical(c, pg)
 	end
 	local gt = {}
 	for _, t in ipairs(L.ticks or {}) do
-		if #t.runs > 0 and gone(t.runs, t.cx, t.cz) then
+		if #t.runs > 0 and gone(t.runs, t.owner, t.cx, t.cz) then
 			local runs, rg, cv = {}, {}, {}
 			for _, id in ipairs(t.runs) do
 				local cr = pg.cuts[id]
@@ -1691,7 +1693,7 @@ local function electrical(c, pg)
 	-- the boxes listed and labelled, for a check)
 	local listed, labelled = {}, {}
 	for _, t in ipairs(L.texts) do
-		gt[t] = pg.runs[t[9]] and not t[10] and gone({t[9]}, t[1], t[2]) or nil
+		gt[t] = pg.runs[t[9]] and not t[10] and gone({t[9]}, t[9], t[1], t[2]) or nil
 		if gt[t] then
 			log:info(string.format("fp pdf: gone page %d: label %s", pg.no, t[3]:gsub("\n", "|")))
 		elseif pg.runs[t[9]] or t[10] and pg.boxes[t[9]] then
