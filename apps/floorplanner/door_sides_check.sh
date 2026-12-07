@@ -123,7 +123,8 @@ def classify(c):
     return "?%02x%02x%02x" % c
 
 step("Entered the plan pd", "wait_log 60000 Entered the plan pd", secs=120)
-step("Privileges:", "frames 3", 'click Button "Start editing"', "wait_log 5000 Privileges:")
+step("Privileges:", "frames 3", 'click DropDownList "fp_mode"', "wait_log 3000 fp_mode open", "frames 3",
+    'click Text "fp_mode: Editing"', "wait_log 5000 Privileges:")
 if step(r"fp_door: made (\S*)", "event fp_door make").group(1):
     fail("the fixture: " + text()[-300:])
 step("fp_door: unlit", "sync 5000", "event fp_door unlit")

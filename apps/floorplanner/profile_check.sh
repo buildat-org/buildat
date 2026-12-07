@@ -200,7 +200,8 @@ if phase == "after":
 until(lambda: "Entered the plan p1" in log(), "the plan", 120)
 step("server window: closed", "wait_log_any 30000 server window: the page ntfy",
     "frames 3", "click Button \"Don't add\"", secs=40)
-cmd("frames 3", 'click Button "Start editing"', "delay 500", "keypress O",
+cmd("frames 3", 'click DropDownList "fp_mode"', "wait_log 3000 fp_mode open", "frames 3",
+    'click Text "fp_mode: Editing"', "delay 500", "keypress O",
     "delay 300")
 step("dropdown_", 'click DropDownList "▼" 980 99', "wait_log 3000 dropdown_")
 cmd("frames 3", 'click Text "profile"', "frames 3", "mouse_pos 500 450",

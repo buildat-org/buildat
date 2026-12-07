@@ -39,7 +39,7 @@ frames 5
 click Button "Import"
 wait_log 60000 Entered the plan
 frames 10
-click Button "Start editing"
+$(fp_mode)
 sync 5000
 event fp_elec view 0 0 20000 select
 frames 5

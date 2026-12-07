@@ -392,6 +392,12 @@ pal_find_web(){
 	local c=${2:-click}
 	echo "[\"$c\", \"Button\", \"palette filter clear\"], [\"frames\", 2], [\"$c\", \"LineEdit\", \"palette filter\"], [\"frames\", 2], [\"type\", \"$1\"], [\"frames\", 3],"
 }
+# [FP_TOOLBAR_MODE] A floorplanner's toolbar Mode dropdown set to Viewing or
+# Editing (default), a native drive's lines; its rows are named
+# "fp_mode: <label>"
+fp_mode(){
+	printf 'click DropDownList "fp_mode"\nwait_log 3000 fp_mode open\nframes 3\nclick Text "fp_mode: %s"\n' "${1:-Editing}"
+}
 fail(){ echo "FAIL: $*"; exit 1; }
 skip() { echo "SKIP: $*"; exit $SKIP; }
 

@@ -141,7 +141,7 @@ C
 	cat <<C
 wait_log 60000 Entered the plan
 frames 3
-click Button "Start editing"
+$(fp_mode)
 sync 5000
 event fp_elec viewset el_sym 0
 wait_log 5000 fp elec: viewset el_sym 0

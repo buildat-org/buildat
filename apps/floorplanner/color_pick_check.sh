@@ -64,7 +64,8 @@ def wait_value(pred, what):
                 return int(e[1], 16)
     fail("no field came to read " + what)
 
-send("wait_log 60000 Entered the plan pc", "frames 3", 'click Button "Start editing"',
+send("wait_log 60000 Entered the plan pc", "frames 3", 'click DropDownList "fp_mode"',
+     "wait_log 3000 fp_mode open", "frames 3", 'click Text "fp_mode: Editing"',
      "wait_log 5000 Privileges:", "frames 5")
 wait_log("Privileges:", 120)
 # The Paint chip: the square button right of the palette's second colour

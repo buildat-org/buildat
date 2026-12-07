@@ -26,7 +26,7 @@ trap check_cleanup EXIT
 cat > "$t/cmds" <<C
 wait_log 60000 Entered the plan
 frames 3
-click Button "Start editing"
+$(fp_mode)
 delay 1000
 event fp_room 0 0 4000 3000
 sync 5000

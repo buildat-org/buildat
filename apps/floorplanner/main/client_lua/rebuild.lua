@@ -3,7 +3,7 @@
 -- Copyright 2026 Perttu Ahola <celeron55@gmail.com>
 --
 -- The scene built from the replica: the instances, voxels, openings,
--- decals, pictures and lamps, the layouts' nodes, the room table and
+-- pictures and lamps, the layouts' nodes, the room table and
 -- probes the light reads, and the daylight ([FP_EDITOR_MODULES]: out
 -- of editor.lua, over its E). Puts rebuild, instances_of, voxel_meshes
 -- and open_amount in E.
@@ -12,7 +12,7 @@ local FRAME_W, IMAGE_MATERIALS, KIND, LEAF_GAP = E.FRAME_W, E.IMAGE_MATERIALS, E
 local LEAF_T, M, S, TRI_LISTS = E.LEAF_T, E.M, E.S, E.TRI_LISTS
 local UNLIT, UP, V3, W = E.UNLIT, E.UP, E.V3, E.W
 local WHITE, box_geometry, build_room_data, caps_node = E.WHITE, E.box_geometry, E.build_room_data, E.caps_node
-local copy_fields, decals_node, fill, flat_material = E.copy_fields, E.decals_node, E.fill, E.flat_material
+local copy_fields, fill, flat_material = E.copy_fields, E.fill, E.flat_material
 local flat_polygon, geom, glass_material, grid_step = E.flat_polygon, E.geom, E.glass_material, E.grid_step
 local ground_node, images_node, is_lamp_entry, kelvin_rgb = E.ground_node, E.images_node, E.is_lamp_entry, E.kelvin_rgb
 local lamp_on, lamps_node, lit_material, log = E.lamp_on, E.lamps_node, E.lit_material, E.log
@@ -494,123 +494,6 @@ end
 
 -- The pictures: a quad each over the floors, its size its pixels times
 -- its scale, drawn in the plan view and, if asked, in 3D
--- A surface's material id, written on it: corner is the surface's upper
--- left corner as seen from in front, n the way it faces and up the way
--- that is up on it, all in mm and world axes
-local DECAL_MARGIN = 40
-local function decal(corner, n, up, entry)
-	if not entry or entry == 0 or not S.show_ids then
-		return
-	end
-	-- The viewer looks along -n; to their right is up x -n
-	local fx, fy, fz = -n[1], -n[2], -n[3]
-	local rx = up[2] * fz - up[3] * fy
-	local ry = up[3] * fx - up[1] * fz
-	local rz = up[1] * fy - up[2] * fx
-	local m = DECAL_MARGIN
-	local x = corner[1] + rx * m - up[1] * m + n[1] * 2
-	local y = corner[2] + ry * m - up[2] * m + n[2] * 2
-	local z = corner[3] + rz * m - up[3] * m + n[3] * 2
-	local node = P.decals:CreateChild("decal")
-	E.built[#E.built + 1] = node
-	node.position = magic.Vector3(W(x), W(y), W(z))
-	-- Text3D faces its node's -Z: the node looks into the surface
-	node:LookAt(magic.Vector3(W(x + fx), W(y + fy), W(z + fz)),
-			magic.Vector3(up[1], up[2], up[3]))
-	node.scale = magic.Vector3(1.5, 1.5, 1.5)
-	local t = node:CreateComponent("Text3D")
-	t:SetFont(magic.cache:GetResource("Font", buildat.font_sans), 14)
-	t.text = tostring(entry)
-	t:SetAlignment(magic.HA_LEFT, magic.VA_TOP)
-	t:SetColor(magic.Color(0.1, 0.1, 0.12))
-	t.textEffect = magic.TE_STROKE
-	t.effectColor = magic.Color(1, 1, 1, 0.8)
-end
-
--- The decals of everything: a wall's two faces at their longest stretch
--- and its top, floors, ceilings, a box's six faces, a door's and a
--- window's frame
-local function build_decals()
-	for id, o in pairs(E.outlines) do
-		local w = E.doc.ents[id].ints
-		local y0, y1 = wall_span(w)
-		for _, side in ipairs({"left", "right"}) do
-			local best, bl = nil, 0
-			for i = 1, #o.pts do
-				if o.sides[i] == side then
-					local p, q = o.pts[i], o.pts[i % #o.pts + 1]
-					local l = geom.len(q[1] - p[1], q[2] - p[2])
-					if l > bl then
-						best, bl = i, l
-					end
-				end
-			end
-			if best and bl > 2 * DECAL_MARGIN then
-				local p, q = o.pts[best], o.pts[best % #o.pts + 1]
-				local nx, nz = (q[2] - p[2]) / bl, -(q[1] - p[1]) / bl
-				-- Seen from outside, the edge runs left to right
-				decal({p[1], y1, p[2]}, {nx, 0, nz}, {0, 1, 0},
-						side == "left" and w.mat_left or w.mat_right)
-			end
-		end
-		-- The top only when it is not the left face's, which says it already
-		if w.mat_core ~= 0 and w.mat_core ~= w.mat_left then
-			decal({o.pts[1][1], y1, o.pts[1][2]}, {0, 1, 0}, {0, 0, 1}, w.mat_core)
-		end
-	end
-	for id, r in pairs(E.room_data) do
-		local e = E.doc.ents[id].ints
-		local x0, z1 = math.huge, -math.huge
-		for _, p in ipairs(r.inner) do
-			x0, z1 = math.min(x0, p[1]), math.max(z1, p[2])
-		end
-		decal({x0, 2, z1}, {0, 1, 0}, {0, 0, 1}, e.mat_floor)
-		decal({x0, room_ceiling(E.doc.ents[id]), z1 - 2 * DECAL_MARGIN},
-				{0, -1, 0}, {0, 0, -1}, e.mat_ceiling)
-	end
-	for id, it in pairs(E.inst_data) do
-		local def = E.doc.ents[it.def].ints
-		if not it.hosted and not it.voxel then
-			-- Each face: its normal and its up, in the box's own axes
-			for _, f in ipairs({{{0, 0, -1}, {0, 1, 0}}, {{0, 0, 1}, {0, 1, 0}},
-					{{-1, 0, 0}, {0, 1, 0}}, {{1, 0, 0}, {0, 1, 0}},
-					{{0, 1, 0}, {0, 0, 1}}, {{0, -1, 0}, {0, 0, -1}}}) do
-				local n, up = f[1], f[2]
-				local rx = up[2] * -n[3] - up[3] * -n[2]
-				local ry = up[3] * -n[1] - up[1] * -n[3]
-				local rz = up[1] * -n[2] - up[2] * -n[1]
-				local h = {it.hx, it.hy, it.hz}
-				local c = {}
-				for a = 1, 3 do
-					c[a] = (n[a] + up[a] - ({rx, ry, rz})[a]) * h[a]
-				end
-				local cx, cy, cz = geom.rot(c[1], c[2], c[3], it.pitch, it.yaw,
-						it.roll)
-				local wn = {geom.rot(n[1], n[2], n[3], it.pitch, it.yaw, it.roll)}
-				local wu = {geom.rot(up[1], up[2], up[3], it.pitch, it.yaw,
-						it.roll)}
-				decal({it.x + cx, it.y + cy, it.z + cz}, wn, wu, def.mat)
-			end
-		elseif it.hosted and (def.kind == KIND.door or def.kind == KIND.window) then
-			local f = it.frame
-			local e = E.doc.ents[id].ints
-			-- Its trim on each face: seen from the wall's left its far end
-			-- along it is on the left, from its right its near end. The left
-			-- face's is the front unless the swing is flipped
-			local flipped = math.floor(e.flip / 2) % 2 == 1
-			for _, s in ipairs({{1, f.lo, flipped and def.mat_trim_back or
-					def.mat_trim}, {-1, f.ro, flipped and def.mat_trim or
-					def.mat_trim_back}}) do
-				local a = it.along + s[1] * (def.w / 2 + def.trim)
-				local off = s[1] * (s[2] + def.trim_depth)
-				decal({f.ax + f.ux * a + f.nx * off, e.sill + def.h + def.trim,
-						f.az + f.uz * a + f.nz * off}, {s[1] * f.nx, 0, s[1] * f.nz},
-						{0, 1, 0}, s[3] ~= 0 and s[3] or def.mat)
-			end
-		end
-	end
-end
-
 local function build_images()
 	E.image_data = {}
 	local d = S.drag
@@ -2165,12 +2048,11 @@ local function build_layout(seen_voxels, wells)
 	M.lap("voxels")
 	build_lamps(geometry)
 	M.lap("lamps")
-	-- The pictures traced over and the material ids are the current
-	-- layout's; seen from above another's are clutter
+	-- The pictures traced over are the current layout's; seen from above
+	-- another's are clutter
 	E.image_data = {}
 	if S.view_layout == S.layout then
 		build_images()
-		build_decals()
 	end
 	M.lap("images")
 end
@@ -2226,8 +2108,7 @@ rebuild = function()
 			parts = {}
 			for k, n in pairs({walls = walls_node, caps = caps_node,
 					overhead = overhead_node, pieces = pieces_node,
-					images = images_node, decals = decals_node,
-					lamps = lamps_node}) do
+					images = images_node, lamps = lamps_node}) do
 				parts[k] = n:CreateChild("layout")
 			end
 			place.parts[l.id] = parts

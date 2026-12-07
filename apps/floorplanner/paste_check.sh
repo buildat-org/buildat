@@ -23,7 +23,7 @@ ctrl() { printf 'keydown ctrl\nframes 2\nkeypress %s\nframes 2\nkeyup ctrl\n' "$
 	cat <<C
 wait_log 60000 Entered the plan pa
 frames 3
-click Button "Start editing"
+$(fp_mode)
 wait_log 5000 Privileges:
 frames 3
 event fp_paste_fixture
@@ -52,7 +52,7 @@ C
 	ctrl V
 	cat <<C
 wait_log_any 3000 Viewing: switch to Editing in the menu to paste
-click Button "Start editing"
+$(fp_mode)
 wait_log 5000 Privileges:
 frames 3
 C

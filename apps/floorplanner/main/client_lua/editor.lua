@@ -88,7 +88,6 @@ local S = {
 	-- client starts pbr. The viewer's own, kept on the client.
 	lighting = buildat.storage_read("lighting") or "pbr",
 	view = "2d",
-	show_ids = false, -- the material id decals
 	-- the plan view's look (L): 0 lit, 1 flat, 2 technical; kept on the
 	-- client ([FP_VIEW_REMEMBER])
 	plan_look = math.floor(math.max(0, math.min(2,
@@ -417,8 +416,6 @@ local overhead_node = scene:CreateChild("Overhead")
 local pieces_node = scene:CreateChild("Pieces")
 -- The pictures traced over
 local images_node = scene:CreateChild("Images")
--- Each surface's material id, on the surface
-local decals_node = scene:CreateChild("Decals")
 -- simplified: a material per picture file, and one made in Lua is freed
 -- under the geometry using it, so there are eight of them in files and
 -- eight pictures at most; the upgrade is the engine keeping what Lua made
@@ -1376,7 +1373,7 @@ E.FRAME_W, E.IMAGE_MATERIALS, E.KIND, E.LEAF_GAP = FRAME_W, IMAGE_MATERIALS, KIN
 E.LEAF_T, E.M, E.S, E.TRI_LISTS = LEAF_T, M, S, TRI_LISTS
 E.UNLIT, E.UP, E.V3, E.W = UNLIT, UP, V3, W
 E.WHITE, E.box_geometry, E.build_room_data, E.caps_node = WHITE, box_geometry, build_room_data, caps_node
-E.copy_fields, E.decals_node, E.fill, E.flat_material = copy_fields, decals_node, fill, flat_material
+E.copy_fields, E.fill, E.flat_material = copy_fields, fill, flat_material
 E.flat_polygon, E.geom, E.glass_material, E.grid_step = flat_polygon, geom, glass_material, grid_step
 E.ground_node, E.images_node, E.is_lamp_entry, E.kelvin_rgb = ground_node, images_node, is_lamp_entry, kelvin_rgb
 E.lamp_on, E.lamps_node, E.lit_material, E.log = lamp_on, lamps_node, lit_material, log
@@ -3046,7 +3043,7 @@ function M.leave_alone()
 end
 function M.alone_roots()
 	return {walls_node, caps_node, overhead_node, pieces_node, images_node,
-			decals_node, lamps_node}
+			lamps_node}
 end
 -- After a rebuild and each frame: everything of the plan hidden (once a
 -- rebuild) but the volume's mesh
@@ -3337,15 +3334,15 @@ local function build_toolbar()
 			end, not panel.folded(p[1]))
 		end
 	end
-	add("IDs", nil, function()
-		S.show_ids = not S.show_ids
-		S.dirty = true
-		refresh_panels()
-	end, S.show_ids)
-	-- Viewing with a role that edits: the way to editing, last (user),
-	-- where the tools were (a touchscreen's is the shell's corner button)
-	if not doc.can("edit") and doc.can("can_edit") and not S.touch and not sh then
-		add("Start editing", nil, function() doc.set_editing(true) end)
+	-- [FP_TOOLBAR_MODE] Viewing or editing, last (user), as the pause
+	-- menu's; a viewer-only role has nothing to pick, and the touch mode's
+	-- Tools pane has the shell's corner button
+	if doc.can("can_edit") and not sh then
+		place(function(parent)
+			return panel.dropdown(parent, nil, {{"Viewing", false},
+					{"Editing", true}}, doc.can("edit"), doc.set_editing, nil, nil,
+					"fp_mode")
+		end)
 	end
 	-- The panels start under it
 	S.panel_y = 8 + toolbar.height + 8
@@ -4167,7 +4164,7 @@ local function build_props()
 		-- (the touch layout's is the corner button)
 		panel.label(props, doc.can("can_edit") and ((S.touch or M.sh.viewing()) and
 				"Viewing: Start editing is at the top right" or
-				"Viewing: Editing is in the menu") or
+				"Viewing: Editing is in the toolbar's dropdown") or
 				"Viewing only: no edit privilege", magic.Color(1, 0.6, 0.4))
 	end
 end
@@ -8194,7 +8191,7 @@ end
 -- The plan closed for another ([FP_OTHER_PLAN]): the editor waits, drawing
 -- and showing nothing, until the next plan's snapshot resumes it
 local SCENE_PARTS = {walls_node, caps_node, overhead_node, pieces_node,
-	images_node, decals_node, lamps_node}
+	images_node, lamps_node}
 function M.suspend()
 	close_pause()
 	S.suspended = true
@@ -8344,7 +8341,6 @@ function M.resume()
 	S.suspended = false
 	walls_node.enabled = true
 	images_node.enabled = true
-	decals_node.enabled = true
 	lamps_node.enabled = true
 	for _, w in ipairs({toolbar, props, palette_win, S.touch_bar}) do
 		if w then

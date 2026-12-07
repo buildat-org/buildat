@@ -26,7 +26,7 @@ section="Run SJ - Outlet S (circuit 3): 1.5 mm2 is too small for a 16 A fuse (10
 	cat <<C
 wait_log 60000 Entered the plan
 frames 3
-click Button "Start editing"
+$(fp_mode)
 sync 5000
 C
 	for w in "0 0 9000 0" "0 0 0 7000" "6000 0 6000 7000" "9000 0 9000 4000" \

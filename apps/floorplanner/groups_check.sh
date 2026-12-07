@@ -108,9 +108,37 @@ client a a3.log "Plans: "
 last a3.log "Plans:" | grep -q "pb" && fail "a sees b's copy: $(last a3.log Plans:)"
 echo "ok: b reads a's plan, cannot edit it, and b's copy is b's alone"
 
+# [FP_TOOLBAR_MODE] The toolbar's Mode dropdown: a, pa's owner, goes from
+# viewing to editing and back by it (shot in each); b, pa's viewer, has
+# none; no IDs button for either
+{
+	printf '%s\n' "wait_log_any 30000 Entered the plan pa" \
+		"frames 5" "event fp_touch_targets viewing" "screenshot $tmp/viewing.png"
+	fp_mode
+	printf '%s\n' "wait_log 10000 Privileges: can_edit edit" "frames 5" \
+		"event fp_touch_targets editing" "screenshot $tmp/editing.png"
+	fp_mode Viewing
+	printf '%s\n' "wait_log 10000 Privileges:" "frames 5" "event fp_touch_targets back" quit
+} > "$tmp/ca6"
+CMDS="$tmp/ca6" client a a6.log "" BUILDAT_FP_PLAN=pa
+printf '%s\n' "wait_log_any 30000 Entered the plan pa" \
+	"frames 5" "event fp_touch_targets viewer" quit > "$tmp/cb6"
+CMDS="$tmp/cb6" client b b6.log "" BUILDAT_FP_PLAN=pa
+targets() { last "$1" "touch targets ($2)"; }
+for w in viewing editing back; do
+	targets a6.log $w | grep -q 'DropDownList "fp_mode"' || fail "a's toolbar, $w: no Mode dropdown ($tmp/a6.log)"
+done
+last a6.log "Privileges:" | grep -qw edit && fail "a not back to viewing ($tmp/a6.log)"
+targets b6.log viewer | grep -q '"fp_mode"' && fail "b, a viewer, has the Mode dropdown ($tmp/b6.log)"
+grep -a "touch targets" "$tmp/a6.log" "$tmp/b6.log" | grep -q 'Button "IDs"' && fail "an IDs button"
+echo "ok: the toolbar's Mode dropdown views and edits, none for a viewer, no IDs"
+
 # Editable: b edits; then removed, b is out of the plan and the group
 # The 1 s after the privileges' line: the editor's buttons laid out
-printf 'wait_log 40000 Privileges: can_edit\ndelay 1000\nclick Button "Start editing"\nwait_log 20000 no longer have access to\nquit\n' > "$tmp/cb3"
+{
+	printf 'wait_log 40000 Privileges: can_edit\ndelay 1000\n'; fp_mode
+	printf 'wait_log 20000 no longer have access to\nquit\n'
+} > "$tmp/cb3"
 CMDS="$tmp/cb3" client b b3.log "" BUILDAT_FP_PLAN=pa &
 cb=$!
 until_in "$tmp/b3.log" "Entered the plan pa" $cb

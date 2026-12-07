@@ -163,7 +163,7 @@ frames 3
 click Button "a.png"
 wait_log 10000 Image refused:
 frames 3
-click Button "Start editing"
+$(fp_mode)
 wait_log 5000 Privileges:
 frames 3
 event fp_image make
@@ -214,7 +214,7 @@ text pb
 keypress return
 wait_log 20000 Entered the plan pb
 frames 3
-click Button "Start editing"
+$(fp_mode)
 wait_log 5000 Privileges:
 frames 3
 C
@@ -262,7 +262,7 @@ C
 	cat <<C
 wait_log 60000 Entered the plan pq
 frames 3
-click Button "Start editing"
+$(fp_mode)
 wait_log 5000 Privileges:
 frames 3
 event fp_image two

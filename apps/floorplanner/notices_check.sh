@@ -257,7 +257,8 @@ if phase == "touch":
 until(lambda: "Entered the plan p1" in log(), "the plan", 120)
 step("server window: closed", "wait_log_any 30000 server window: the page ntfy",
     "frames 3", "click Button \"Don't add\"", secs=40)
-cmd("frames 3", 'click Button "Start editing"', "sync 5000")
+cmd("frames 3", 'click DropDownList "fp_mode"', "wait_log 3000 fp_mode open", "frames 3",
+    'click Text "fp_mode: Editing"', "sync 5000")
 for w in ["0 0 9000 0", "0 0 0 7000", "6000 0 6000 7000", "9000 0 9000 4000",
         "0 7000 6000 7000", "0 4000 9000 4000"]:
     cmd("event fp_wall " + w, "sync 5000")

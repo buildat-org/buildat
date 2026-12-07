@@ -139,8 +139,9 @@ return function(doc)
 				"- Press \"New plan\"",
 				function() return doc.in_plan end},
 		{function() return "A plan opens for viewing, so nothing changes by " ..
-				"accident.\n- Press \"Start editing\" " .. (S().touch and
-				"at the top right" or "at the end of the toolbar") end,
+				"accident.\n- " .. (S().touch and
+				"Press \"Start editing\" at the top right" or
+				"Pick \"Editing\" in the dropdown at the end of the toolbar") end,
 				function() return doc.can("edit") end},
 		{function() return "Go to the plan view:\n- Choose \"2D\"" .. kk("view_2d") ..
 				" in the view dropdown at the left of the toolbar" end,

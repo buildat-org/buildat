@@ -243,7 +243,8 @@ step("server window: closed", "wait_log_any 30000 server window: the page ntfy",
 # through the UI before the client's first 3D view leaves that view white
 # for good (dev at ad34f139b too, a box as well)
 cmd("frames 3", "event fp_elec cam3d 0 1400 -3500 0 5", "frames 10", "keypress F1")
-cmd("frames 3", 'click Button "Start editing"', "delay 500", "keypress O",
+cmd("frames 3", 'click DropDownList "fp_mode"', "wait_log 3000 fp_mode open", "frames 3",
+    'click Text "fp_mode: Editing"', "delay 500", "keypress O",
     "delay 300")
 step("dropdown_", 'click DropDownList "▼" 980 99', "wait_log 3000 dropdown_")
 cmd("frames 3", 'click Text "curtain"')
