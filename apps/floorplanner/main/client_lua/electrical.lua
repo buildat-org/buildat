@@ -1502,6 +1502,14 @@ function M.derive(ents, geom)
 			local n = 0
 			for _, l in ipairs(e.lists["controls" .. g] or {}) do
 				n = n + (ents[l] and is_load(ents[l]) and 1 or 0)
+				-- [FP_SYMBOLS_LAMPS_3PH] simplified: a switched 3-phase outlet
+				-- derives one switched live, as a 1-phase load's; a contactor's
+				-- three when asked for
+				local x = ents[l] and ents[l].ints
+				if x and x.role == M.ROLE.outlet and x.outlet == 2 then
+					warn(out, "phase3", id, M.box_name(ents, id) .. ": switches 3-phase outlet " ..
+							M.box_name(ents, l) .. ", one switched live only")
+				end
 			end
 			if n == 0 then
 				warn(out, "gang_nothing", id, M.box_name(ents, id) .. ": " ..

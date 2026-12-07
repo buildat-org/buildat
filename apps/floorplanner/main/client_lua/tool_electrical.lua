@@ -1117,24 +1117,42 @@ E.tools.ebox = {
 		end
 		local e = S.elec
 		local ints = add_box({role = e.role, surface = e.surface,
-				outlet = e.outlet, count = e.count, gangs = math.min(e.gangs,
+				outlet = e.outlet, count = e.outlet == 2 and 1 or e.count, gangs = math.min(e.gangs,
 				el.CONTROLLERS[e.role] and el.CONTROLLERS[e.role].max or e.gangs), size_w = e.size_w,
 				size_h = e.size_h, size_d = e.size_d, mat = e.mat, place = e.place}, false, b)
 		if ints then
 			-- [FP_LIGHTS_ELEC] A ceiling box put under a lamp links it, and
-			-- goes to its middle; a group's lamps all ([FP_LAMP_BOXES])
+			-- goes to its middle; a group's lamps all ([FP_LAMP_BOXES]); a
+			-- wall lamp box put at a lamp's foot (the click 150 mm of it, the
+			-- wall's face in its way) links it, staying put
+			-- ([FP_SYMBOLS_LAMPS_3PH])
+			local wl = ints.role == R.wall_lamp
 			local lamps, seen, cx, cz = {}, {}, cursor_floor()
-			for id, it in pairs(ints.role == R.ceiling and not ints.wall and
+			local function at(foot)
+				if geom.point_in_polygon(cx, cz, foot) then
+					return true
+				end
+				for k = 1, wl and #foot or 0 do
+					local p, q = foot[k], foot[k % #foot + 1]
+					local _, _, _, dist = geom.nearest_on_segment(cx, cz, p[1], p[2], q[1], q[2])
+					if dist <= 150 then
+						return true
+					end
+				end
+				return false
+			end
+			for id, it in pairs((ints.role == R.ceiling and not ints.wall or wl) and
 					E.inst_data or {}) do
-				if E.is_lamp(id) and doc().ents[id].ints.layout == ints.layout and
-						geom.point_in_polygon(cx, cz, it.foot) then
+				if E.is_lamp(id) and doc().ents[id].ints.layout == ints.layout and at(it.foot) then
 					for _, l in ipairs(E.lamps_of(id)) do
 						if not seen[l] then
 							seen[l] = true
 							lamps[#lamps + 1] = l
 						end
 					end
-					ints.x, ints.z = math.floor(it.x + 0.5), math.floor(it.z + 0.5)
+					if not wl then
+						ints.x, ints.z = math.floor(it.x + 0.5), math.floor(it.z + 0.5)
+					end
 				end
 			end
 			local ph = doc().placeholder()
@@ -1669,11 +1687,14 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		end
 		if i.role == R.outlet then
 			dropdown(props, "Outlets", OUTLET_CHOICES, i.outlet, function(v)
-				-- (its lamps go unless a power outlet, el.is_load's)
-				send({{op = "set", ent = {id = sel.id, ints = {outlet = v},
-						lists = v == 1 and {lamps = {}} or nil}}})
+				-- (its lamps go unless a power outlet, el.is_load's; a 3-phase
+				-- outlet one socket, the server's)
+				send({{op = "set", ent = {id = sel.id, ints = {outlet = v,
+						count = v == 2 and 1 or nil}, lists = v == 1 and {lamps = {}} or nil}}})
 			end)
-			int_field(sel.id, "Count", "count", i.count)
+			if i.outlet ~= 2 then
+				int_field(sel.id, "Count", "count", i.count)
+			end
 		elseif el.CONTROLLERS[i.role] then
 			-- A controller's outputs: a switch's gangs, a cabinet's
 			-- contactors, a thermostat's one; fewer, the links of those gone
@@ -1900,10 +1921,12 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 					e.outlet = v
 					refresh_panels()
 				end)
-				panel.field(props, "Count", e.count, function(t)
-					local v = tonumber(t)
-					if v and v >= 1 and v <= 8 then e.count = math.floor(v) end
-				end)
+				if e.outlet ~= 2 then
+					panel.field(props, "Count", e.count, function(t)
+						local v = tonumber(t)
+						if v and v >= 1 and v <= 8 then e.count = math.floor(v) end
+					end)
+				end
 			elseif e.role == R.switch then
 				dropdown(props, "Gangs", {{"one switch", 1}, {"two (two-gang)", 2}},
 						e.gangs, function(v)
@@ -2452,6 +2475,9 @@ end
 -- into the room (a ceiling box: the plan's axes); s the symbol's size in
 -- mm. seg(ax, az, bx, bz, thick) in that frame's units of s; thick, a
 -- stroke drawn 2.5 times as wide ([FP_SYMBOLS_LAMPS_3PH] a lamp point's).
+-- A thick stroke's half width at 1 px lines, symbol units (past 1 px,
+-- 2.5 line widths' half, less than this)
+local THICK_HW = 0.06
 local function symbol(seg, b, kinds)
 	local i = b.ints
 	local function circle(cx, cz, r, n, thick)
@@ -2844,7 +2870,8 @@ end
 -- in the order they were drawn, from plan_paths' lanes at this zoom.
 -- ([FP_RUN_LABEL_LISTS] lines_leads: which of them, by their place, are
 -- a listing's leaders: 1 px always, a PDF's thinner; [FP_SYMBOLS_LAMPS_3PH]
--- lines_thick: a symbol's thick strokes, 2.5 times as wide (a PDF 2.4))
+-- lines_thick: a symbol's thick strokes, 2.5 times as wide, at 1 px
+-- THICK_HW symbol units each side of their line (a PDF 2.4 times))
 local lines_segs, lines_leads, lines_thick = {}, {}, {}
 local function emit_lines(y)
 	local _, _, drawn = plan_paths()
@@ -2877,19 +2904,24 @@ local function emit_lines(y)
 	end
 	local function add(ax, az, bx, bz, c, one, wide)
 		rgb(c)
-		if (thin or one) and not wide then
+		-- (a thick stroke's too: its quad under a pixel zoomed out)
+		if thin or one then
 			local m = #out
 			out[m + 1], out[m + 2], out[m + 3] = W(ax), y, W(az)
 			out[m + 4], out[m + 5], out[m + 6], out[m + 7] = r, g, b, 1
 			out[m + 8], out[m + 9], out[m + 10] = W(bx), y, W(bz)
 			out[m + 11], out[m + 12], out[m + 13], out[m + 14] = r, g, b, 1
-			return
+			if not wide then
+				return
+			end
 		end
 		local l = geom.len(bx - ax, bz - az)
 		if l == 0 then
 			return
 		end
-		local h = wide and 2.5 * math.max(hw, 0.5 * mm_per_px()) or hw
+		-- (a thick stroke at 1 px lines THICK_HW symbol units wide each
+		-- side, plan mm: no zoom step makes it again)
+		local h = wide and (thin and THICK_HW * s or 2.5 * hw) or hw
 		local ux, uz = (bx - ax) / l * h, (bz - az) / l * h
 		-- (wound to face up, as the dim's quad: its corners 1 3 2, 1 4 3)
 		local x1, z1, x3, z3 = ax - ux - uz, az - uz + ux, bx + ux + uz, bz + uz - ux
@@ -3106,19 +3138,23 @@ local function build_lines(y)
 		-- listing's leader ends on one)
 		local strokes = {}
 		local tx = symbol(function(ax, az, bx, bz, wide)
-			x0, x1 = math.min(x0, ax, bx), math.max(x1, ax, bx)
-			z0, z1 = math.min(z0, az, bz), math.max(z1, az, bz)
+			-- (a thick stroke's half width past its line, THICK_HW or less)
+			local m = wide and THICK_HW or 0
+			x0, x1 = math.min(x0, ax - m, bx - m), math.max(x1, ax + m, bx + m)
+			z0, z1 = math.min(z0, az - m, bz - m), math.max(z1, az + m, bz + m)
 			local k = {b.x + (ux * ax + vx * az) * s, b.z + (uz * ax + vz * az) * s,
 				b.x + (ux * bx + vx * bz) * s, b.z + (uz * bx + vz * bz) * s}
 			strokes[#strokes + 1] = k
 			add(k[1], k[2], k[3], k[4], col, wide)
 		end, b.e, der.gangs)
-		-- [FP_EQUIP_CODE] Its code in it, level ("in <id>" its owner: a PDF
-		-- draws it where it is, not as the box's label)
+		-- [FP_EQUIP_CODE] Its code in it along the wall, read from below or
+		-- the right as a run's label ("in <id>" its owner: a PDF draws it
+		-- where it is, not as the box's label)
 		if tx then
 			owner = "in " .. b.id
+			local lx, lz = label_u(ux, uz)
 			text3d(b.x + (ux * tx.u + vx * tx.v) * s, y, b.z + (uz * tx.u + vz * tx.v) * s,
-					tx.text, tx.em * s, col, 0)
+					tx.text, tx.em * s, col, math.deg(math.atan2(-lz, lx)))
 			owner = b.id
 			count("code")
 		end
@@ -3814,8 +3850,9 @@ local function build_lines(y)
 					codes[code][b.e.strs.name ~= "" and b.e.strs.name or "equipment"] = true
 				end
 				-- ([FP_MULTI_OUTLET_SYMBOLS] an outlet's each count, a two-gang
-				-- switch box drawn as one its own)
-				local variants = i.role and {{outlet = i.role == R.outlet and i.outlet or 0,
+				-- switch box drawn as one its own; an equipment box with a code
+				-- none, its code's line for it)
+				local variants = i.role and code == "" and {{outlet = i.role == R.outlet and i.outlet or 0,
 					count = i.role == R.outlet and i.count or 1}} or {}
 				if i.role == R.switch then
 					local combined, k1, k2 = switch_combined(b.e, der.gangs)
@@ -4383,13 +4420,15 @@ local function build3d()
 			if b.ints.layout == l.id then
 				local s = el.box_solid(d.ents, b, geom, ceil)
 				-- The symbol's lines in mm about its middle, a right, b up
+				-- (simplified: no code, an equipment box's dash for it ([FP_EQUIP_CODE]);
+				-- a Text3D on the face when one is asked for)
 				local segs, x0, z0, x1, z1 = {}, math.huge, math.huge, -math.huge,
 						-math.huge
 				symbol(function(ax, az, bx, bz)
 					segs[#segs + 1] = {ax, az, bx, bz}
 					x0, x1 = math.min(x0, ax, bx), math.max(x1, ax, bx)
 					z0, z1 = math.min(z0, az, bz), math.max(z1, az, bz)
-				end, b, der.gangs)
+				end, {id = b.id, ints = b.ints}, der.gangs)
 				local k = LABEL_FIT * math.min(s.fw, s.fh) / math.max(x1 - x0, z1 - z0)
 				local cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
 				for _, sg in ipairs(segs) do
@@ -4640,8 +4679,7 @@ function E.elec_overlay(line, dashed)
 		lines_key, lines_zoom = key, nil
 		build_lines(y)
 	end
-	-- ([FP_SYMBOLS_LAMPS_3PH] and thick strokes: their width the screen's)
-	local zoom = (line_px() == 1 and not lines_twins and not next(lines_thick)) and "" or
+	local zoom = (line_px() == 1 and not lines_twins) and "" or
 			mm_per_px()
 	if zoom ~= lines_zoom then
 		lines_zoom = zoom

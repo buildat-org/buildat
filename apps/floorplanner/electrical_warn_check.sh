@@ -9,8 +9,10 @@
 # moving the plan to it, on a run's selecting it, on a circuit's opening
 # its page; the run's section and a run to the lone box fixing theirs; the
 # View panel's Warnings off drawing no markers. A 3-phase outlet's
-# conductors and cable on a 3-phase circuit, its warning on a 1-phase one
-# ([FP_SYMBOLS_LAMPS_3PH]). Shots of the markers and
+# conductors and cable on a 3-phase circuit, its warning on a 1-phase one,
+# a switch's on it; a wall lamp box's conductors; a 3-phase box one
+# socket (the server's); the listing's rows, the tooltips and the legend
+# of them ([FP_SYMBOLS_LAMPS_3PH]). Shots of the markers and
 # of the page (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_warn_check.sh
 set -u
@@ -85,6 +87,13 @@ wait_log 10000 fp elec: phase3case
 sync 5000
 event fp_elec dump phase3
 event fp_elec warnings phase3
+event fp_elec boxset Power 1 count 3
+wait_log 5000 fp elec: boxset Power 1 count 3
+event fp_elec boxset Desk 2 outlet 2
+wait_log 5000 fp elec: boxset Desk 2 outlet 2
+event fp_elec viewset el_labels 255
+wait_log 5000 fp elec: viewset el_labels 255
+event fp_elec lampinfo phase3
 quit
 C
 } > "$t/cmds"
@@ -145,14 +154,32 @@ assert s[:3] == ("8", "0", "circuits"), s
 print("%d warnings as listed by hand; the button's count; the lines' clicks; fixed ones gone; no markers with the toggle off" % len(want))
 # [FP_SYMBOLS_LAMPS_3PH] A 3-phase outlet on a 3-phase 2.5 mm2 circuit
 # from the board: its five conductors, one MMJ 5x2.5; on 1-phase circuit
-# 3 (PE N L1) its warning, after the data outlet's, no other new one
+# 3 (PE N L1) its warning, after the data outlet's, and SW S's, which
+# switches it; no other new one
 runs = dict(re.findall(r"fp elec phase3: run ([^:]+): ([^\n]*)", log))
 r = runs["Main board-Power 1"].split(" | ")
 assert r[0] == "PE, N, L1, L2, L3" and r[1] == "MMJ 5x2.5S" and r[2] == "2.5 mm2", r
 got = warnings("phase3")[0]
 assert got == [w for w in want if "Lone" not in w and section not in w][:4] + [
-	"phase3: Power 2: a 3-phase outlet on circuit 3, which has no L2, L3"] + [
+	"phase3: Power 2: a 3-phase outlet on circuit 3, which has no L2, L3",
+	"phase3: SW S: switches 3-phase outlet Power 2, one switched live only"] + [
 	w for w in want if "Lone" not in w and section not in w][4:], got
+# The wall lamp box: switched by SW S on circuit 3, as a lamp's ceiling
+# box; one socket a 3-phase box (a Schuko x2 made one refused)
+r = runs["SJ-Wall L"].split(" | ")
+assert r[:2] == ["PE, N, L1 switched (group 'Desk 1 + Desk 2 + Power 2 + Wall L')",
+	"ML 2.5 mm2 x3"], r
+for a in ("Power 1 count 3", "Desk 2 outlet 2"):
+	assert re.search(r"fp elec: boxset %s: A 3-phase outlet box has one socket" % a, log), a
+lamp = re.findall(r"fp elec lamp phase3: ([^\n]*)", log)
+print("\n".join(lamp))
+for w in ("buy Box: Wall lamp box, flush: 1 pcs", "buy Outlet: 3-phase x1: 2 pcs",
+		"tip Wall L: lamp at a wall box 'Wall L', flush",
+		"legend lamp point (kruunuvalopiste)", "legend wall lamp point (seinävalopiste)",
+		"legend 3-phase outlet (5-pin)"):
+	assert w in lamp, (w, lamp)
+assert any(l.startswith("tip Power 1: 3-phase outlet (5-pin)") for l in lamp), lamp
+assert lamp[-1] == "end" and not any("3-phase outlet (5-pin) x" in l for l in lamp), lamp
 PY
-echo "PASS: the electrical warnings: the list, the count, the page's clicks, the markers and their toggle, a 3-phase outlet's"
+echo "PASS: the electrical warnings: the list, the count, the page's clicks, the markers and their toggle, a 3-phase outlet's, a wall lamp box's"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/markers.png $t/page.png $t/off.png"; fi

@@ -322,8 +322,9 @@ p = pts[-2]
 assert (p[0] - end[0]) * (end[0] - mid[0]) + (p[1] - end[1]) * (end[1] - mid[1]) > 0, (p, end)
 # **Line widths**: 1 px to a 120 px symbol, then its width over 80, 4 at
 # most; the shots' blue strokes as thick (the commonest run of blue
-# pixels along a row); at 1 px the triangles the case's four lamp
-# points' thick strokes alone, 3 each, 6 vertices a stroke
+# pixels along a row); at 1 px the triangles the floor's lamp points'
+# and 3-phase outlets' thick strokes alone (a ceiling box's 3, a wall
+# lamp's 2, a 3-phase outlet's 24), 6 vertices a stroke
 # ([FP_SYMBOLS_LAMPS_3PH])
 def strokes(f):
 	im = Image.open(t + "/" + f).convert("RGB")
@@ -345,7 +346,9 @@ for z, lw in ((4500, 1), (2250, 1), (1125, 3), (562, 4)):
 	s = strokes("z%d.png" % z)
 	print("a 2.4 unit symbol %d px wide: lines %s px (%s line, %s triangle vertices), the shot's strokes %d px" % (2.4 * 100 * 900 / z, m.group(1), m.group(2), m.group(3), s))
 	tri = int(m.group(3))
-	assert int(m.group(1)) == lw and (tri == 72 if lw == 1 else tri > 72) and abs(s - lw) <= 1, (z, m.groups(), s)
+	c, w, p = map(int, re.search(r"fp elec thick boxes z%d: ceiling (\d+), wall lamp (\d+), 3-phase (\d+)" % z, log).groups())
+	thick = 6 * (3 * c + 2 * w + 24 * p)
+	assert int(m.group(1)) == lw and thick > 0 and (tri == thick if lw == 1 else tri > thick) and abs(s - lw) <= 1, (z, m.groups(), s, thick)
 # **Keep adding**: the Box tool kept, four boxes placed; the Run tool
 # kept, nothing selected, chained from the last run's end box; Esc and
 # a click on empty space end the chain, the tool kept; remembered

@@ -97,7 +97,10 @@
 # control tokens.
 # [FP_EQUIP_CODE] Equipment G54's code "PK" for the last export (a
 # three-letter one refused): inside its symbol on the screen's layer and
-# on its PDF pages, at least 2 mm.
+# on its PDF pages, at least 2 mm. After it: "ÄÖ" taken, "ÄÖÅ" and
+# invalid UTF-8 refused; Outlet S, on a north-south wall, made equipment
+# "MW": its code along the wall, inside its symbol; G54's "Add another
+# like this" giving the Box tool its code.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -239,6 +242,23 @@ click Button "Export PDF"
 wait_log 20000 fp pdf: Exported
 frames 3
 event fp_elec lists pdf
+event fp_elec boxcode G54=ÄÖÅ
+wait_log 5000 fp elec: boxcode G54=ÄÖÅ
+event fp_elec boxcode G54=\\xffA
+wait_log 5000 fp elec: boxcode G54=\\xffA
+event fp_elec boxcode G54=ÄÖ
+wait_log 5000 fp elec: boxcode G54=ÄÖ done
+event fp_elec boxset Outlet S role 5
+wait_log 5000 fp elec: boxset Outlet S role 5 done
+event fp_elec boxcode Outlet S=MW
+wait_log 5000 fp elec: boxcode Outlet S=MW done
+sync 5000
+event fp_elec codes after
+event fp_elec pick G54
+frames 3
+click Button "Add another like this"
+frames 3
+event fp_elec tool another
 quit
 C
 } > "$t/cmds"
@@ -1148,7 +1168,14 @@ print("  box labels listed: %s" % ", ".join("%s: %s" % (m[0], m[1]) for m in pb)
 # symbol's lines' extent, the word on the page; no code before
 assert re.search(r"fp elec: boxcode G54=ABC: A box's code is up to 2 characters", log)
 assert re.findall(r"fp elec code last: ([^\n]*)", log) == [
-	"G54 'PK' em 1.10 units, inside true", "drawn 1"], re.findall(r"fp elec code last: ([^\n]*)", log)
+	"G54 'PK' em 1.10 units, along the wall true, inside true", "drawn 1"], re.findall(r"fp elec code last: ([^\n]*)", log)
+for a in ("G54=ÄÖÅ", "G54=\\xffA"):
+	assert re.search(r"fp elec: boxcode %s: A box's code is up to 2 characters" % re.escape(a), log), a
+assert sorted(re.findall(r"fp elec code after: ([^\n]*)", log)) == [
+	"G54 'ÄÖ' em 1.10 units, along the wall true, inside true",
+	"Outlet S 'MW' em 1.10 units, along the wall true, inside true", "drawn 2"], re.findall(r"fp elec code after: ([^\n]*)", log)
+another = re.search(r"fp elec tool another: ([^\n]*)", log).group(1)
+assert "new box [5 " in another and another.endswith("code 'ÄÖ'"), another
 assert "fp pdf: code page" not in "".join(runs[:2])
 cl = re.findall(r"fp pdf: code page (\d+): (\S+) ([\d.]+) mm, ([-\d. ]+) in ([-\d. ]+)", runs[2])
 assert cl, re.findall(r"fp pdf: code[^\n]*", log)
