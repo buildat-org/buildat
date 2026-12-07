@@ -369,9 +369,10 @@ assert segs == [("1", "12"), ("0", "12")], segs
 # **An outlet one symbol whatever its count** ([FP_MULTI_OUTLET_SYMBOLS]):
 # a stroke (Schuko) or stub (data) a socket on the one half circle
 # (rectangle), each kind's frame the same at every count (from the wall,
-# 0). A two-gang switch box one symbol as wide and deep as a single
-# 2-way (series: one lever more, two slashes a 2-way gang); with an
-# intermediate gang two symbols
+# 0). A two-gang switch box one symbol as wide as a single 2-way: the
+# series switch a 1-way's lever more, as deep as a 1-way; with a 2-way
+# gang the 2-way's frame, two slashes a 2-way gang; with an intermediate
+# gang two symbols
 fr = dict((m[0], (int(m[1]), m[2], m[3])) for m in
 	re.findall(r"fp elec segs: ([^:]+): (\d+), ([\d.]+) ([\d.]+)", log))
 print("symbol frames (lines, width, depth):", fr)
