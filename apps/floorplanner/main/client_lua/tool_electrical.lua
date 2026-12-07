@@ -1238,7 +1238,16 @@ E.tools.eboard = {
 		end
 	end,
 	guide = function(g, hl)
+		local b = box_at(cursor_floor())
+		if b then
+			hl({kind = "ebox", id = b.id})
+			g.left = "select " .. E.elec_name(b.id)
+			return
+		end
 		local wp = wall_point()
+		if wp then
+			hl({kind = "point", x = wp.x, z = wp.z, col = E.PLACE})
+		end
 		g.left = wp and ((boards()[1] and "move the board to wall " or
 				"put the board on wall ") .. wp.wall .. ", " .. wp.along ..
 				" mm along it") or "click a wall to put the board on"
@@ -1314,13 +1323,24 @@ E.tools.ebox = {
 		end
 	end,
 	guide = function(g, hl)
-		local b = box_at(cursor_floor())
+		local x, z = cursor_floor()
+		local b = box_at(x, z)
 		if b and not b.wall then
+			hl({kind = "ebox", id = b.id})
 			g.left = "select " .. E.elec_name(b.id)
 			return
 		end
 		local wp = b and {wall = b.e.ints.wall, along = b.e.ints.along,
 				side = b.e.ints.side} or wall_point()
+		-- (add_box's: into the stack, on the wall, else on the ceiling)
+		if b then
+			hl({kind = "ebox", id = b.id, col = E.PLACE})
+		elseif wp then
+			hl({kind = "point", x = wp.x, z = wp.z, col = E.PLACE})
+		elseif x and not WALL_ONLY[S.elec.role] then
+			hl({kind = "point", x = geom.snap(x, grid_step()), z = geom.snap(z, grid_step()),
+					col = E.PLACE})
+		end
 		local what = el.ROLE_NAMES[S.elec.role]:lower() ..
 				(S.elec.surface == 1 and ", surface" or ", flush")
 		g.left = wp and "put a " .. what .. (stack_at(S.layout, wp.wall, wp.side,
@@ -1432,7 +1452,15 @@ E.tools.erun = {
 		local b = run_box_at(x, z)
 		local dr = S.elec.draw
 		local c = current_circuit()
-		if not dr then
+		local r = not dr and not b and run_at(x, z)
+		if b and b.id ~= (dr and dr.a) then
+			hl({kind = "ebox", id = b.id, col = E.PLACE})
+		elseif r then
+			hl({kind = "erun", id = r})
+		end
+		if r then
+			g.left = "select " .. E.elec_name(r)
+		elseif not dr then
 			g.left = b and "start a run of circuit " .. (c and c.ints.number or
 					"(none)") .. " at " .. E.elec_name(b.id) or
 					"click a box or the board to start a run"
@@ -1441,8 +1469,13 @@ E.tools.erun = {
 					"the chain is at " .. E.elec_name(b.id)) or "click: end the chain"
 			g.note = "Esc: end the chain"
 		else
+			local px, pz = snapped_cursor()
+			if not b and px and S.layout == dr.layout then
+				hl({kind = "point", x = px, z = pz, col = E.PLACE})
+			end
 			g.left = b and (b.id ~= dr.a and "end the run at " .. E.elec_name(b.id) or
-					"the run starts at " .. E.elec_name(b.id)) or "a point of the run here"
+					"click another box to end the run") or S.layout ~= dr.layout and
+					"click a box on this floor to end the riser" or "a point of the run here"
 			g.note = "Esc: give the run up; another floor: a riser"
 		end
 	end,
@@ -1500,6 +1533,12 @@ E.tools.elink = {
 		local sw = S.elec.link
 		local k = sw and doc().ents[sw] and el.CONTROLLERS[doc().ents[sw].ints.role]
 		local out = k and k.output .. " " .. S.elec.gang
+		-- (press's: a controller selected, a load linked)
+		if b and el.CONTROLLERS[b.e.ints.role] and b.id ~= sw then
+			hl({kind = "ebox", id = b.id})
+		elseif b and k and el.is_load(b.e) then
+			hl({kind = "ebox", id = b.id, col = E.PLACE})
+		end
 		if not k then
 			g.left = "click a switch box, a thermostat or a cabinet to link what it controls"
 		elseif b and el.is_load(b.e) then
@@ -5250,15 +5289,16 @@ function E.elec_overlay(line, dashed)
 	end
 	-- A line as thick as the layer's (line_px), by lines side by side
 	local lw, k = line_px(), mm_per_px()
-	local function wide(ax, az, bx, bz, col)
+	local function wide(ax, az, bx, bz, col, w)
 		local dx, dz = bx - ax, bz - az
 		local l = geom.len(dx, dz)
-		if lw <= 1 or l == 0 then
+		w = w or lw
+		if w <= 1 or l == 0 then
 			return seg(ax, az, bx, bz, col)
 		end
 		local nx, nz = -dz / l * k, dx / l * k
-		for t = 0, lw - 1 do
-			local o = t - (lw - 1) / 2
+		for t = 0, w - 1 do
+			local o = t - (w - 1) / 2
 			seg(ax + nx * o, az + nz * o, bx + nx * o, bz + nz * o, col)
 		end
 	end
@@ -5271,29 +5311,45 @@ function E.elec_overlay(line, dashed)
 		here[b.id] = b
 	end
 	-- A box's ring: a stacked box's at its symbol; a dragged one's where it
-	-- goes; none for one on another floor (a riser's other end)
+	-- goes; none for one on another floor (a riser's other end). The
+	-- selection's 1.75 units round, a hover's (col) 2.1, outside it
 	local ringed = {}
-	local function ring(id)
+	local function ring(id, col)
 		local x, z
 		if dg and dg.box == id then
 			x, z = el.box_xz(d.ents, {ints = dg.ints}, geom)
 		elseif here[id] then
 			x, z = here[id].x, here[id].z
 		end
-		if not x or ringed[id] then
+		if not x or ringed[id .. tostring(col)] then
 			return
 		end
-		ringed[id] = true
-		local s = 1.75 * sym_unit()
+		ringed[id .. tostring(col)] = true
+		local s = (col and 2.1 or 1.75) * sym_unit()
 		for t = 0, 15 do
 			local a0, a1 = t / 16 * 2 * math.pi, (t + 1) / 16 * 2 * math.pi
 			wide(x + s * math.cos(a0), z + s * math.sin(a0), x + s * math.cos(a1),
-					z + s * math.sin(a1), accent)
+					z + s * math.sin(a1), col or accent)
 		end
 	end
-	local function run_line(pts)
+	-- (the selection 2 px wider than the run: a circuit's orange is near the
+	-- accent; a hover the run's width, the selection's edges past it)
+	local function run_line(pts, col, w)
 		for j = 2, #pts do
-			wide(pts[j - 1][1], pts[j - 1][2], pts[j][1], pts[j][2], accent)
+			wide(pts[j - 1][1], pts[j - 1][2], pts[j][1], pts[j][2], col or accent, w or lw + 2)
+		end
+	end
+	-- A run's handle: a point's square, a segment's middle's +; h its half
+	-- size
+	local function handle(hd, col, h)
+		if hd.pt then
+			for _, s in ipairs({{-h, -h, h, -h}, {h, -h, h, h}, {h, h, -h, h},
+					{-h, h, -h, -h}}) do
+				seg(hd.x + s[1], hd.z + s[2], hd.x + s[3], hd.z + s[4], col)
+			end
+		else
+			seg(hd.x - h, hd.z, hd.x + h, hd.z, col)
+			seg(hd.x, hd.z - h, hd.x, hd.z + h, col)
 		end
 	end
 	-- **What goes with the selection, highlighted as it is** (the user): a
@@ -5331,15 +5387,7 @@ function E.elec_overlay(line, dashed)
 			ring(e.ints.b)
 			for _, hd in ipairs(paths[id] == r.pts and not dg and
 					handles(r, ends[id], revs[id]) or {}) do
-				if hd.pt then
-					for _, s in ipairs({{-h, -h, h, -h}, {h, -h, h, h}, {h, h, -h, h},
-							{-h, h, -h, -h}}) do
-						seg(hd.x + s[1], hd.z + s[2], hd.x + s[3], hd.z + s[4], accent)
-					end
-				else
-					seg(hd.x - h, hd.z, hd.x + h, hd.z, accent)
-					seg(hd.x, hd.z - h, hd.x, hd.z + h, accent)
-				end
+				handle(hd, accent, h)
 			end
 		elseif kind == "ebox" and e then
 			ring(id)
@@ -5387,7 +5435,8 @@ function E.elec_overlay(line, dashed)
 				pts[#pts + 1] = p
 			end
 			if x then
-				pts[#pts + 1] = {x, z}
+				-- (where a click puts the point)
+				pts[#pts + 1] = {snapped_cursor()}
 			end
 			if dr.layout == S.layout then
 				run_line(stack_ends(pts, here[dr.a]))
@@ -5401,10 +5450,26 @@ function E.elec_overlay(line, dashed)
 		if b or r then
 			world_label(x, 0, z - 24 * mm_per_px(), tip(b and b.id or r))
 		end
-		-- (a run pointed at: its boxes)
-		if r then
-			ring(d.ents[r].ints.a)
-			ring(d.ents[r].ints.b)
+	end
+	-- [FP_HOVER_CONSISTENT] **What a click acts on, in the guide's colour**
+	-- (cyan: it selects; green: it does more): a box ringed, a run's line
+	-- and its end boxes, a selected run's handle
+	for _, h in ipairs(S.guide and S.guide.hl or {}) do
+		local col, e = h.col or E.HOVER, d.ents[h.id or 0]
+		local r = h.kind == "erun" and e and der.runs[h.id]
+		if h.kind == "ebox" then
+			ring(h.id, col)
+		elseif r and (h.pt or h.ins) then
+			for _, hd in ipairs(paths[h.id] == r.pts and handles(r, ends[h.id],
+					revs[h.id]) or {}) do
+				if hd.pt == h.pt and hd.ins == h.ins then
+					handle(hd, col, 9 * k)
+				end
+			end
+		elseif r and drawn[h.id] then
+			run_line(drawn[h.id], col, lw)
+			ring(e.ints.a, col)
+			ring(e.ints.b, col)
 		end
 	end
 end
