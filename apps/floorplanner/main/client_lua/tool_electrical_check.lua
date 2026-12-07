@@ -28,6 +28,7 @@ local label_text, labels_node, lines_n, placed_blocks, placed_syms =
 local thick_n =
 		L.thick_n
 local set_avoid, set_boxes3d_key = L.set_avoid, L.set_boxes3d_key
+local crosses, placed_lists, set_listing = L.crosses, L.placed_lists, L.set_listing
 --
 -- For a check ([FP_ELECTRICAL]'s): "event fp_elec <command> <args>"
 --
@@ -248,6 +249,23 @@ local SIDE_RUNS = {{1, "Main board", "J1", 2}, {1, "J1", "Lamp 2", 2, {}, nil, {
 	{2, "Main board", "J3", 2}, {2, "J3", "Lamp 4", 2, {}, nil, {3000, 2680}},
 	{1, "Lamp 2", "A low", 2}, {1, "A low", "A high", 2},
 	{2, "Lamp 4", "B low", 2}, {2, "B low", "B high", 2}, {2, "W1", "W2", 2}}
+
+-- [FP_RUN_LABEL_LISTS] (electrical_side_check, east of the side case's
+-- room) six lamps 150 mm apart, each run from one junction box: their
+-- labels crowd; to the last also on circuits 4 and 5, a twin of three
+-- (a long entry); the board to the junction box on all three
+local LIST_BOXES = {{"LJ", R.junction, 7500, 2000}}
+local LIST_RUNS = {}
+for k = 1, 6 do
+	LIST_BOXES[k + 1] = {"L" .. k, R.ceiling, 8300, 1625 + 150 * (k - 1)}
+	LIST_RUNS[k] = {3, "LJ", "L" .. k, 2}
+end
+for c = 3, 5 do
+	LIST_RUNS[#LIST_RUNS + 1] = {c, "Main board", "LJ", 2}
+end
+LIST_RUNS[#LIST_RUNS + 1] = {4, "LJ", "L6", 2}
+LIST_RUNS[#LIST_RUNS + 1] = {5, "LJ", "L6", 2}
+local LIST_CIRCUITS = {{3, "List A", {}}, {4, "List B", {}}, {5, "List C", {}}}
 
 -- The attic's and the crawl space's case (electrical_crawl_check): on to
 -- a lamp through a ceiling box (Attic), on to an outlet through a ceiling
@@ -870,6 +888,90 @@ local function ctl_command(cmd, arg)
 		build_case(DATA_BOXES, {}, DATA_CIRCUITS, DATA_RUNS, {}, "datacase")
 	elseif cmd == "sidecase" then
 		build_case(SIDE_BOXES, {}, SIDE_CIRCUITS, SIDE_RUNS, {}, "sidecase")
+	elseif cmd == "listcase" then
+		build_case(LIST_BOXES, {}, LIST_CIRCUITS, LIST_RUNS, {}, "listcase")
+	elseif cmd == "listing" then
+		-- [FP_RUN_LABEL_LISTS] "listing on|off": off, the labels with no
+		-- free spot where they went before
+		set_listing(arg == "on")
+		E.elec_overlay(function() end, function() end)
+		log:info("fp elec listing " .. arg)
+	elseif cmd == "lists" then
+		-- [FP_RUN_LABEL_LISTS] "lists <tag>": the last screen's build's
+		-- listings and a PDF's at each text size ("pdf 50"): how many and
+		-- their entries, the labels left as
+		-- before; the entries meeting a symbol, a label or ticks placed
+		-- before them; leaders not ending on their run, two of a listing
+		-- crossing; entries wrapped, their lines after the first indented,
+		-- the longest line; the screen's run labels meeting a symbol or
+		-- another label; each entry's text
+		E.elec_overlay(function() end, function() end)
+		local over = 0
+		for _, lt in pairs(label_text()) do
+			for _, r in ipairs(lt.blocks) do
+				local hit = false
+				for _, q in ipairs(placed_syms()) do
+					hit = hit or overlap(r, q)
+				end
+				for _, q in ipairs(placed_blocks()) do
+					hit = hit or q ~= r and overlap(r, q)
+				end
+				over = over + (hit and 1 or 0)
+			end
+		end
+		local kinds = {}
+		for k in pairs(placed_lists()) do
+			kinds[#kinds + 1] = k
+		end
+		table.sort(kinds)
+		for _, kind in ipairs(kinds) do
+			local ls = placed_lists()[kind]
+			local n, meets, off, cross, wrapped, ind, longest = 0, 0, 0, 0, 0, 0, 0
+			for _, es in ipairs(ls or {}) do
+				for i, e in ipairs(es) do
+					n = n + 1
+					local hit = false
+					for _, q in ipairs(ls.syms) do
+						hit = hit or overlap(e.r, q)
+					end
+					for k = 1, ls.nb do
+						hit = hit or ls.blocks[k] ~= e.r and overlap(e.r, ls.blocks[k])
+					end
+					for k = 1, ls.nt do
+						hit = hit or overlap(e.r, ls.ticks[k])
+					end
+					meets = meets + (hit and 1 or 0)
+					local dd = math.huge
+					for j = 2, #e.pts do
+						local _, _, _, l = geom.nearest_on_segment(e.to[1], e.to[2], e.pts[j - 1][1],
+								e.pts[j - 1][2], e.pts[j][1], e.pts[j][2])
+						dd = math.min(dd, l)
+					end
+					off = off + (dd > 0.5 and 1 or 0)
+					for j = i + 1, #es do
+						cross = cross + (crosses(e.from, e.to, es[j].from, es[j].to) and 1 or 0)
+					end
+					local text = e.m.text
+					if text:find("\n") then
+						wrapped = wrapped + 1
+						local all = true
+						for l in text:gmatch("\n([^\n]*)") do
+							all = all and l:sub(1, 2) == "  "
+						end
+						ind = ind + (all and 1 or 0)
+					end
+					for l in (text .. "\n"):gmatch("([^\n]*)\n") do
+						longest = math.max(longest, #l)
+					end
+					log:info(string.format("fp elec lists %s %s entry: %s", arg, kind,
+							text:gsub("\n", "|")))
+				end
+			end
+			log:info(string.format("fp elec lists %s %s: listings %d, entries %d, fallback %d, " ..
+					"meets %d, ends off %d, crossings %d, wrapped %d, indented %d, longest %d, " ..
+					"overlapping run labels %d", arg, kind, ls and #ls or 0, n, ls and ls.fallback or 0,
+					meets, off, cross, wrapped, ind, longest, over))
+		end
 	elseif cmd == "sides" then
 		-- Each run's labels: its label point and the curve's direction
 		-- there, its blocks (middle, half sizes, text direction) and whether

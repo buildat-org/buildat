@@ -88,6 +88,10 @@
 # [FP_CONDUIT_AUTO_SIZE] The run table's Conduit: a size, "25 set" for a
 # run's own, "ex" for one there already ("25 ex" its own size), empty for
 # none. The tables read by their words' places, not pdftotext's spacing.
+# [FP_RUN_LABEL_LISTS] The run labels with no free spot along their runs
+# in listings at each scale of the last export: some, none meeting a
+# symbol, a label or ticks, every leader ending on its run, none of a
+# listing crossing; an entry's line its cable and its control tokens.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -223,6 +227,7 @@ frames 3
 click Button "Export PDF"
 wait_log 20000 fp pdf: Exported
 frames 3
+event fp_elec lists pdf
 quit
 C
 } > "$t/cmds"
@@ -949,8 +954,11 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			for r in rooms.values()}
 	tok = r"\+?\d*[STX]\(\w+\)"
 	ctl = [s for v in ops.values() for s in v if re.search(tok, s)]
-	# (a twin with none "-" beside one with some)
-	assert ctl and all(re.fullmatch(r"(%s|-)( (\+ )?(%s|-))*" % (tok, tok), s) for s in ctl), ctl
+	# (a twin with none "-" beside one with some; [FP_RUN_LABEL_LISTS] a
+	# listing entry's line its cable and then them, "1: MMJ 3x1.5S  S(C)",
+	# "  + 2: ...")
+	assert ctl and all(re.fullmatch(r"\s*(\+ )?(\S.*?  )?(%s|-)( (\+ )?(%s|-))*" % (tok, tok), s)
+			for s in ctl), ctl
 	kops, sc = ops["room 2"], "S(%s)" % let["Kitchen 1 + Kitchen 2"]
 	at = [i for i, s in enumerate(kops) if s == sc]
 	# (two without their circuit's number, both ends labelled: Kitchen 1's
@@ -1081,6 +1089,16 @@ for no, o in lops:
 	a, b, c, d = o[1]
 	assert o[0] * abs(a * d - b * c) ** 0.5 >= 1.995, (no, o)
 print("  legend: SW S's group line in %d lines, every word in the frame" % len(parts))
+# [FP_RUN_LABEL_LISTS] The last export's run labels with no free spot
+# along their runs in listings, at each scale: some; none meeting a
+# symbol, a label or ticks placed before it, every leader ending on its
+# run, none of a listing's crossing
+pl = re.findall(r"fp elec lists pdf (pdf [\d.]+): listings (\d+), entries (\d+), fallback (\d+), "
+		r"meets (\d+), ends off (\d+), crossings (\d+)", log)
+assert pl and sum(int(m[2]) for m in pl) > 0, pl
+assert all(m[4:] == ("0", "0", "0") for m in pl), pl
+print("  listings: %s" % ", ".join("%s: %s with %s entries, %s left as before" % (m[0], m[1], m[2], m[3])
+		for m in pl))
 PY
 echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart and far ones joined, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, markers out along their runs"
 if [ -n "${KEEP_TMP:-}" ]; then
