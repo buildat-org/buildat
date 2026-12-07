@@ -268,6 +268,13 @@ event fp_elec view 7600 5500 3000 select
 frames 10
 event fp_elec fills
 screenshot $t/fills.png
+mouse_pos 558 705
+frames 3
+mouse_down left
+frames 2
+mouse_up left
+frames 3
+event fp_elec tool dotclick
 quit
 C
 } > "$t/cmds"
@@ -688,9 +695,11 @@ assert [fl[b]["rgb"] for b in ("LJ", "FL1", "SL1", "FL0", "SL0", "N1", "N2", "T9
 x, y = spot("TWO", 0.2, 0.1)
 assert fl["TWO"]["fills"] == 1 and near(im.getpixel((int(x), int(y))), BLACK), im.getpixel((int(x), int(y)))
 # **A lamp's dot on its run's side** (between the cross's legs, on a
-# lamp's circle, 1.5 units out, a lamp point's at its X's end, 0.85; r
-# 0.3): FL1 fed from LJ west (its run north to N1 made first), SL1 and FL0
-# from the west, SL0 from N2 north. On that side, flush: the dot's middle
+# lamp's circle: flush over its line, 1.35 units out, surface tangent
+# outside it, 1.5; a lamp point's at its X's end, 0.85; r 0.3): FL1 fed
+# from LJ west, its run drawn from FL1 (rev: the board past LJ), its run
+# north to N1 made first and drawn to FL1 (N1 past it: rev too); SL1 and
+# FL0 from the west, SL0 from N2 north. On that side, flush: the dot's middle
 # (within 0.2 units) its colour; surface: not, its circle round it (the
 # outer half of 0.2 to 0.4 units round it); on the other sides neither
 # (a run's line may cross the spot)
@@ -711,20 +720,29 @@ def dot(b, d, side):
 			elif r <= 0.4 * u and (x - cx) * ux + (y - cy) * uy >= 0.1 * u:
 				ring += 1
 	return inner, ring
+revs = dict(re.findall(r"fp elec fill run (.+?): rev (\w+)", log))
+assert revs["FL1-LJ"] == "true" and revs["N1-FL1"] == "true" and revs["Main board-LJ"] == "false", revs
 SIDES = {"west": (-1, 0), "east": (1, 0), "north": (0, 1), "south": (0, -1)}
 dots = {}
-for b, d, flush, side in (("FL1", 1.5, True, "west"), ("SL1", 1.5, False, "west"),
+for b, d, flush, side in (("FL1", 1.35, True, "west"), ("SL1", 1.5, False, "west"),
 		("FL0", 0.85, True, "west"), ("SL0", 0.85, False, "north")):
 	assert fl[b]["fills"] == (1 if flush else 0), (b, fl[b])
 	for k, sd in SIDES.items():
 		dots[b, k] = n = dot(b, d, sd)
 print("lamp dots (inner, outer ring px): %s" % dots)
-for b, d, flush, side in (("FL1", 1.5, True, "west"), ("SL1", 1.5, False, "west"),
+for b, d, flush, side in (("FL1", 1.35, True, "west"), ("SL1", 1.5, False, "west"),
 		("FL0", 0.85, True, "west"), ("SL0", 0.85, False, "north")):
 	for k in SIDES:
 		n = dots[b, k]
 		ok = (n[0] >= 45 if flush else n[0] <= 15 and n[1] >= 12) if k == side else n[0] <= 15 and n[1] <= 7
 		assert ok, (b, k, side, n)
+# A click on FL1's dot (558, 705: 1.35 units of 80 mm west of its point)
+# selects FL1, not the run under it
+x, y = spot("FL1", -1.35, 0)
+assert abs(x - 558) < 2 and abs(y - 705) < 2, (x, y)
+sel = re.search(r"fp elec tool dotclick: [^\n]*", log)[0]
+assert ", sel FL1 [" in sel, sel
+print("FL1's dot clicked: %s" % sel)
 print("labels counted by kind; the notation as by hand; a symbol twice the pixels at twice the zoom; objects hidden; the settings round trip")
 PY
 echo "PASS: the Electrical view's View panel: labels, notation, sizes, dims, the layer over an object at the cut, the panel's clicks, the circuit filter, label placement, export and import"

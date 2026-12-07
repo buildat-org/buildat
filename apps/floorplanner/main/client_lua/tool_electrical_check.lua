@@ -804,10 +804,12 @@ end
 -- [FP_EL_FILL_MOUNTING] (electrical_view_check, on the case, north-east
 -- of the building, ceiling boxes) Each filled kind flush ("F..") at z
 -- 5800 and surface ("S..") at z 5350, 350 mm apart, on no circuit;
--- lamps at z 4650 on circuit 8: LJ feeding FL1 (a lamp, flush) from the
--- west, FL1 feeding SL1 (surface), it FL0 (a lamp point), N2 feeding SL0
--- (a lamp point, surface) from the north; FL1's run north to N1 made
--- before its feeding one; TWO on circuits 8 and 9
+-- lamps at z 4650 on circuit 8, from the board to LJ: LJ feeding FL1 (a
+-- lamp, flush) from the west, FL1 feeding SL1 (surface), it FL0 (a lamp
+-- point), N2 feeding SL0 (a lamp point, surface, apart from the board)
+-- from the north; FL1's two runs drawn from their far ends' other way
+-- (FL1-LJ, the derived rev; N1-FL1, N1 past it), N1's made first; TWO on
+-- circuits 8 and 9
 local FILL_KINDS = {{"O", R.outlet}, {"D", R.outlet, {outlet = 1}}, {"3", R.outlet, {outlet = 2}},
 	{"S", R.switch}, {"J", R.junction}, {"V", R.device}, {"T", R.thermostat}, {"C", R.cabinet},
 	{"E", R.equipment}}
@@ -831,9 +833,9 @@ local function fill_command(cmd, arg)
 		for _, b in ipairs({{"N1", 6900}, {"TWO", 7900}, {"T9", 8500}, {"N2", 9300}}) do
 			boxes[#boxes + 1] = {b[1], R.junction, b[2], 5000}
 		end
-		build_case(boxes, {}, {{8, "Fills", {}}, {9, "Fills 2", {}}}, {{8, "FL1", "N1", 2},
-			{8, "LJ", "FL1", 2}, {8, "FL1", "SL1", 2}, {8, "SL1", "FL0", 2}, {8, "N2", "SL0", 2},
-			{8, "TWO", "N1", 2}, {9, "TWO", "T9", 2}}, {}, "fillcase")
+		build_case(boxes, {}, {{8, "Fills", {}}, {9, "Fills 2", {}}}, {{8, "N1", "FL1", 2},
+			{8, "FL1", "LJ", 2}, {8, "FL1", "SL1", 2}, {8, "SL1", "FL0", 2}, {8, "N2", "SL0", 2},
+			{8, "TWO", "N1", 2}, {9, "TWO", "T9", 2}, {8, "Main board", "LJ", 2}}, {}, "fillcase")
 	elseif cmd == "fills" then
 		-- Each box's symbol frame (origin x z, u, v, unit mm), its colour
 		-- (its first line's) and how many fills it has, as collected
@@ -850,6 +852,12 @@ local function fill_command(cmd, arg)
 						b.e.strs.name, b.x, b.z, b.ux, b.uz, b.vx, b.vz, sym_unit(), c.r * 255 + 0.5,
 						c.g * 255 + 0.5, c.b * 255 + 0.5, fills[b.id]))
 			end
+		end
+		-- (and each run's rev, the derived "b toward the board")
+		local d = doc()
+		for id, r in pairs(E.elec_derived().runs) do
+			log:info(string.format("fp elec fill run %s-%s: rev %s", el.box_name(d.ents, d.ents[id].ints.a),
+					el.box_name(d.ents, d.ents[id].ints.b), tostring(r.rev and true or false)))
 		end
 	else
 		return false
