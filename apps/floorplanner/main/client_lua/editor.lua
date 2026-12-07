@@ -235,10 +235,11 @@ local flat_material = magic.cache:GetResource("Material", "main/flat_vcol.xml")
 -- [FP_EL_LAYERS_ON_TOP] The Electrical view's layers in the plan view, over
 -- the scene by draw order, not by depth (fp_top_tech.xml): an object's top
 -- just under the cut covered them. The dims 100 and 101 (fp_dim*.xml),
--- then the plan's lines, the runs and symbols, the labels (104,
--- fp_top_text.xml), the highlights, the selection's outlines
+-- then the plan's lines, the runs and symbols, the flush boxes' fills over
+-- the runs ([FP_EL_FILL_MOUNTING]), the labels (105, fp_top_text.xml), the
+-- highlights, the selection's outlines
 local top_materials = {}
-for k, order in pairs({plan = 102, lines = 103, hl = 105, sel = 106}) do
+for k, order in pairs({plan = 102, lines = 103, fill = 104, hl = 106, sel = 107}) do
 	top_materials[k] = magic.cache:GetResource("Material", "main/fp_top.xml"):Clone()
 	top_materials[k].renderOrder = order
 end

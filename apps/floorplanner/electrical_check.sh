@@ -31,7 +31,8 @@
 # Conduit sizes ([FP_CONDUIT_AUTO_SIZE]): the pick's cases (within a
 # smallest and a largest, own sizes too small warned, [FP_CONDUIT_RANGE]),
 # the runs' and the listing's, sized by their wires and with one run's own
-# size.
+# size; the run labels saying the size over the plan's smallest
+# ([FP_RUN_LABEL_CONDUIT]; a smallest of 18 is 20 mm's).
 # Shots of the Electrical view, of it off, of a run's handles, of the
 # Circuits window's To buy page and of the riser (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_check.sh
@@ -250,8 +251,12 @@ frames 10
 screenshot $t/plain.png
 event fp_elec export
 wait_log 10000 Exported to
-event fp_elec conduits auto
+event fp_elec viewset el_labels 6
+wait_log 5000 fp elec: viewset el_labels 6
 event fp_elec view 4500 3500 9000 select
+sync 5000
+frames 3
+event fp_elec conduits auto
 event fp_elec pickrun SJ|SW S
 event fp_elec runset conduit_d 25
 wait_log 5000 fp elec: runset conduit_d 25
@@ -259,6 +264,16 @@ sync 5000
 frames 10
 screenshot $t/conduit.png
 event fp_elec conduits own
+event fp_elec viewset el_conduit_d 18
+wait_log 5000 fp elec: viewset el_conduit_d 18
+sync 5000
+frames 3
+event fp_elec conduits min18
+event fp_elec viewset el_conduit_d 16
+wait_log 5000 fp elec: viewset el_conduit_d 16
+event fp_elec viewset el_labels 4
+wait_log 5000 fp elec: viewset el_labels 4
+sync 5000
 C
 	ceiling_switch
 	cat <<C
@@ -526,9 +541,24 @@ wfull = [("40", "too full for a 50 mm conduit"), ("exist", "existing 20 mm, need
 	("max", "too full for a 20 mm conduit"), ("own", "set 20 mm, needs 25 mm")]
 assert len(full) == len(wfull) and all(l.startswith("full %s " % t) and
 	l.endswith(": %s (on a checked run)" % w) for l, (t, w) in zip(full, wfull)), full
-got = [l for l in got if not l.startswith("full ")]
+# [FP_RUN_LABEL_CONDUIT] The cable labels (on from here): no size in a
+# 16 mm plan's 16 mm runs, SJ-SW S's own 25 after its wires
+def labels(got):
+	return dict(l[len("label "):].split(": ", 1) for l in got if l.startswith("label "))
+lab = labels(got)
+assert sorted(lab) == runs3 and all(re.fullmatch(r"3: ML 2\.5 mm2 x[23]", v)
+	for v in lab.values()), lab
+got = [l for l in got if not l.startswith("full ") and not l.startswith("label ")]
 assert got == ["buy 16 mm: 25 m, circuit 3"] + picks + ["run %s: 16" % r for r in runs3] + ["end"], got
-got = [l for l in conduits("own") if not l.startswith("full ")]
+# (a smallest of 18: the auto runs' 20 the plan's smallest standard
+# size, no size said)
+for tag, auto in (("own", 16), ("min18", 20)):
+	lab = labels(conduits(tag))
+	assert lab.pop("SJ-SW S") == "3: ML 2.5 mm2 x2 in 25 mm" and sorted(lab) == runs3[:4] and \
+			all(v == "3: ML 2.5 mm2 x3" for v in lab.values()), (tag, lab)
+	got = [l for l in conduits(tag) if l.startswith("run ")]
+	assert got == ["run %s: %d" % (r, 25 if r == "SJ-SW S" else auto) for r in runs3], (tag, got)
+got = [l for l in conduits("own") if not l.startswith("full ") and not l.startswith("label ")]
 assert got == ["buy 16 mm: 21 m, circuit 3", "buy 25 mm: 5 m, circuit 3"] + picks + \
 		["run %s: %d" % (r, 25 if r == "SJ-SW S" else 16) for r in runs3] + ["end"], got
 print("%d runs and %d switch boxes as counted by hand; the refusals' reasons; undo and import the same; a box and a run's point dragged, undone and refused" %

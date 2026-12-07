@@ -321,11 +321,13 @@ assert pts[0] == (1000.0, 2000.0) and abs(d - 1.3 * u) < 1 and end[1] > 100, (pt
 p = pts[-2]
 assert (p[0] - end[0]) * (end[0] - mid[0]) + (p[1] - end[1]) * (end[1] - mid[1]) > 0, (p, end)
 # **Line widths**: 1 px to a 120 px symbol, then its width over 80, 4 at
-# most; the shots' blue strokes as thick (the commonest run of blue
-# pixels along a row); at 1 px the triangles the floor's lamp points'
+# most; the shots' strokes in circuit 1's red as thick (the commonest
+# run of red pixels along a row; the boxes in their circuit's colour:
+# [FP_EL_FILL_MOUNTING]); at 1 px the triangles the floor's lamp points'
 # and 3-phase outlets' thick strokes alone (a ceiling box's 3, a wall
 # lamp's 2, a 3-phase outlet's 24), 6 vertices a stroke
-# ([FP_SYMBOLS_LAMPS_3PH])
+# ([FP_SYMBOLS_LAMPS_3PH]), and the flush boxes' fills (a fan each) and
+# the white strokes over them (6 vertices each) ([FP_EL_FILL_MOUNTING])
 def strokes(f):
 	im = Image.open(t + "/" + f).convert("RGB")
 	w, h = im.size
@@ -335,7 +337,7 @@ def strokes(f):
 		n = 0
 		for x in range(320, 1440):
 			p = px[x, y]
-			if p[2] > 140 and p[0] < 90 and p[1] < 120:
+			if p[0] > 160 and p[1] < 110 and p[2] < 90:
 				n += 1
 			elif n:
 				runs[n] = runs.get(n, 0) + 1
@@ -346,8 +348,8 @@ for z, lw in ((4500, 1), (2250, 1), (1125, 3), (562, 4)):
 	s = strokes("z%d.png" % z)
 	print("a 2.4 unit symbol %d px wide: lines %s px (%s line, %s triangle vertices), the shot's strokes %d px" % (2.4 * 100 * 900 / z, m.group(1), m.group(2), m.group(3), s))
 	tri = int(m.group(3))
-	c, w, p = map(int, re.search(r"fp elec thick boxes z%d: ceiling (\d+), wall lamp (\d+), 3-phase (\d+)" % z, log).groups())
-	thick = 6 * (3 * c + 2 * w + 24 * p)
+	c, w, p, f = map(int, re.search(r"fp elec thick boxes z%d: ceiling (\d+), wall lamp (\d+), 3-phase (\d+), fill vertices (\d+)" % z, log).groups())
+	thick = 6 * (3 * c + 2 * w + 24 * p) + f
 	assert int(m.group(1)) == lw and thick > 0 and (tri == thick if lw == 1 else tri > thick) and abs(s - lw) <= 1, (z, m.groups(), s, thick)
 # **Keep adding**: the Box tool kept, four boxes placed; the Run tool
 # kept, nothing selected, chained from the last run's end box; Esc and

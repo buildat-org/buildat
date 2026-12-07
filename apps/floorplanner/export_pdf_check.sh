@@ -112,7 +112,10 @@
 # bought whole), "new" for the rest (one whose conduit alone is there);
 # equipment's Inserts "connection"; the run table's Conductors as the
 # drawing's labels write them ("N L1 +PE", "S(C)"); the box table's
-# Mount "surface" for the board, "flush" for the rest.
+# Mount "surface" for the board (and Living B), "flush" for the rest.
+# [FP_EL_FILL_MOUNTING] (Living B made surface) A flush junction box's
+# circle filled in its circuit's colour, a lamp point's dot filled on its
+# feeding run's side, black on several circuits; no fill at Living B.
 # [FP_CONDUIT_AUTO_SIZE] The run table's Conduit: a size, "25 set" for a
 # run's own, "ex" for one there already ("25 ex" its own size), empty for
 # none. The tables read by their words' places, not pdftotext's spacing.
@@ -181,6 +184,8 @@ event fp_elec boxlabel KJ=J1
 wait_log 5000 fp elec: boxlabel KJ=J1 done
 event fp_elec boxlabel Main board=B
 wait_log 5000 fp elec: boxlabel Main board=B done
+event fp_elec boxset Living B surface 1
+wait_log 5000 fp elec: boxset Living B surface 1 done
 C
 	# (the hall's outlets and SW H labelled their names: box labels with
 	# lines, below)
@@ -641,7 +646,7 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		print("  objects' outlines %s, the walls' dashes %s" % (obj[0], sorted(set(wall_s))))
 	# The hall's door and window (fp_door's) in Electrical's technical
 	# look in the other looks' dark grey as thin as the walls' lines, not
-	# the screen's blue (a circuit's and a flush box's colour there)
+	# the screen's blue (a circuit's colour there)
 	if elec:
 		assert not any("0.1 0.4 0.9 RG" in st for st in sts), "a blue door or window"
 		assert any("0.2 0.2 0.25 RG 0.18 w" in st for st in sts), "no door or window"
@@ -665,6 +670,32 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	def paper(pg, x, z):
 		return ((pg["d"][0] + pg["d"][2]) / 2 + (x - pg["cx"]) / pg["sc"],
 				(pg["d"][1] + pg["d"][3]) / 2 + (z - pg["cz"]) / pg["sc"])
+	# [FP_EL_FILL_MOUNTING] A flush box's body filled in its colour (the
+	# fills under 3 mm across within 4 mm of a box's point): KJ's circle,
+	# circuit 2's green (its only circuit), round its point; Living A's
+	# lamp point's dot west of its point, the side its feeding run from J1
+	# comes in (its runs east and north made too), black (on circuits 1
+	# and 14..18); Living B, made surface, none on any page it is on
+	if elec:
+		def fills_near(r, x, z):
+			cx, cy = paper(r, x, z)
+			return cx, cy, [((p[0] + p[2]) / 2 - cx, (p[1] + p[3]) / 2 - cy, p[4])
+					for p in polys(sts[r["no"] - 1]) if p[2] - p[0] < 3 and p[3] - p[1] < 3 and
+					abs((p[0] + p[2]) / 2 - cx) < 4 and abs((p[1] + p[3]) / 2 - cy) < 4]
+		_, _, kj = fills_near(rooms["room 2"], 7500, 2000)
+		_, _, la = fills_near(living, 2000, 2000)
+		assert len(kj) == 1 and abs(kj[0][0]) < 0.1 and abs(kj[0][1]) < 0.1 and \
+				kj[0][2] == "0.1 0.55 0.15", kj
+		assert len(la) == 1 and la[0][0] < -0.5 and abs(la[0][1]) < 0.2 * -la[0][0] and \
+				la[0][2] == "0.1 0.1 0.12", la
+		lb = []
+		for r in rooms.values():
+			cx, cy, f = fills_near(r, 4000, 2000)
+			if r["base"] == "room 1" and r["d"][0] < cx < r["d"][2] and r["d"][1] < cy < r["d"][3]:
+				lb.append((r["no"], f))
+		assert lb and all(not f for _, f in lb), lb
+		print("  fills: KJ's %s, Living A's dot %s, Living B (surface) on pages %s none" % (kj, la,
+				[no for no, _ in lb]))
 	for r in rooms.values():
 		st = sts[r["no"] - 1]
 		assert "m2) Tj" not in st, r["no"]
@@ -1407,8 +1438,8 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	assert brow["Desk 1"][4] == "Schuko x2" and brow["Data 1"][4] == "RJ45 x1", (brow["Desk 1"],
 			brow["Data 1"])
 	assert brow["G54"][4] == "connection", brow["G54"]
-	# (Mount: the board "surface", the rest "flush")
-	assert {n for n, f in brow.items() if f[3] != "flush"} == {"Main board"} and \
+	# (Mount: the board and Living B "surface", the rest "flush")
+	assert {n for n, f in brow.items() if f[3] != "flush"} == {"Main board", "Living B"} and \
 			brow["Main board"][3] == "surface", brow
 	assert {n for n, f in brow.items() if f[-1] != "new"} == {"G55"} and \
 			brow["G55"][-1] == "existing", brow

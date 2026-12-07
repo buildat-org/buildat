@@ -10,7 +10,8 @@
 # at the label's end; a run of nine its plain ones capped at eight;
 # [FP_TICK_READ_ORDER] in that order as the label reads, a run drawn
 # right to left too),
-# one label each joining their values by " + " in circuit order. With
+# one label each joining their values by " + " in circuit order, a
+# shared conduit's size once ([FP_RUN_LABEL_CONDUIT]). With
 # the filter at one circuit a run is alone again, as before. Clicks at
 # a bundle go round its runs.
 # [FP_VIEW_REMEMBER] Electrical and the plan's look (L) as left: a second
@@ -54,6 +55,23 @@ frames 5
 event fp_elec twins c2
 event fp_elec viewset el_circuit 0
 sync 5000
+event fp_elec pickrun J1|J2
+event fp_elec runset conduit 1
+wait_log 5000 fp elec: runset conduit 1
+event fp_elec runset conduit_d 25
+wait_log 5000 fp elec: runset conduit_d 25
+event fp_elec pickrun J2|J1
+event fp_elec runset conduit 1
+sync 5000
+event fp_elec runset conduit_d 25
+sync 5000
+frames 5
+event fp_elec twins tube
+event fp_elec runset exist_conduit 1
+wait_log 5000 fp elec: runset exist_conduit 1
+sync 5000
+frames 5
+event fp_elec twins tubes
 event fp_elec tickcase
 wait_log 10000 fp elec: tickcase
 sync 5000
@@ -186,6 +204,16 @@ for m, l in tk.items():
 		if l["marks"] != marks([m], tk):
 			bad.append("%s: marks %s, not %s" % (m, l["marks"], marks([m], tk)))
 		sided(m, l)
+# [FP_RUN_LABEL_CONDUIT] J1-J2's two runs in one 25 mm conduit: the size
+# once at the end; one of them in an existing one: each its own
+for tag, want in (("tube", "1: %s + 2: %s in 25 mm / "),
+		("tubes", "1: %s in 25 mm + 2: %s in 25 mm / ")):
+	tb = runs(tag)
+	l, c1, c2 = tb.get("J1-J2 c1", {}), tb.get("J1-J2 c1", {}).get("cable", ""), \
+			tb.get("J2-J1 c2", {}).get("cable", "")
+	if l.get("twins") != ["J1-J2 c1", "J2-J1 c2"] or not c1.startswith("ML ") or \
+			not l.get("over", "").startswith(want % (c1, c2)):
+		bad.append("%s: %s, not '%s...'" % (tag, l, want % (c1, c2)))
 # Clicks at J1-J2 go round its two runs
 picks = re.findall(r"fp elec twinpick J1 - J2: (.*)", log)
 if len(picks) != 3 or picks[0] == picks[1] or picks[0] != picks[2]:

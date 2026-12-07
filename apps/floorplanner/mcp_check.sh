@@ -235,7 +235,7 @@ assert [(p["name"], p["role"], p["here"]) for p in pl] == [("p1", "owner", 1)], 
 # [FP_PLAN_LIST] its edit time (the save's, a minute at most ago) and no star
 assert abs(pl[0]["edited"] - time.time()) < 120 and pl[0]["favourite"] is False, pl
 p = plan(schema=True)
-assert p["can_edit"] and p["schema"]["ebox"]["ints"]["role"][:2] == [0, 8], p["schema"]["ebox"]
+assert p["can_edit"] and p["schema"]["ebox"]["ints"]["role"][:2] == [0, 9], p["schema"]["ebox"]
 lay = [e["id"] for e in p["entities"] if e["type"] == "layout"][0]
 before = len(p["entities"])
 ok("initialize, the seven tools, list_plans, get_plan with the schema")
@@ -253,11 +253,12 @@ d = json.loads(call("edit", {"plan": "p1", "ops": [N(-1, 0, 0), N(-2, 4000, 0),
 ids = {int(k): v for k, v in d["ids"].items()}
 assert len(ids) == 9 and len(d["changed"]) == 9, d
 w1, w2, room = ids[-5], ids[-6], ids[-9]
-B_ = lambda i, w, role, h, name="": {"op": "create", "ent": {"id": i,
+B_ = lambda i, w, role, h, name="", surface=0: {"op": "create", "ent": {"id": i,
     "type": "ebox", "ints": {"layout": lay, "wall": w, "along": 1000,
-    "height": h, "role": role}, "strs": {"name": name}}}
+    "height": h, "role": role, "surface": surface}, "strs": {"name": name}}}
+# (the outlet surface: its symbol hollow, its lines alone to measure)
 d = json.loads(call("edit", {"plan": "p1", "ops": [B_(-1, w1, 6, 1500, "Board"),
-    B_(-2, w2, 2, 300), {"op": "create", "ent": {"id": -3, "type": "circuit",
+    B_(-2, w2, 2, 300, surface=1), {"op": "create", "ent": {"id": -3, "type": "circuit",
     "ints": {"board": -1, "number": 1, "fuse": 10, "section": 1}}},
     {"op": "create", "ent": {"id": -4, "type": "erun", "ints": {"circuit": -3,
     "a": -1, "b": -2, "route": 0}}}]}))
@@ -350,7 +351,8 @@ diff = sum(abs(lum(x, y) - lum2(x, y)) > 30 for x in range(0, 640, 4)
 assert diff > 50, ("the Electrical layer drew nothing", diff)
 # [FP_ELEC_UX] its lines as thick as a client's at that size: a 300 mm
 # symbol unit, 1400 mm over 480 px, a symbol 2.5 units 257 px wide, its
-# lines 3 px (the commonest run of the symbols' blue along a row)
+# lines 3 px (the commonest run of circuit 1's red along a row: the
+# boxes in their circuit's colour, [FP_EL_FILL_MOUNTING])
 r = call("get_view", {"plan": "p1", "view": "2d", "w": 640, "h": 480, "cx": 3700,
     "cz": 1000, "span": 1400, "electrical": True,
     "settings": {"el_sym": 300, "el_labels": 0}}, raw=True)
@@ -361,7 +363,7 @@ for y in range(h):
     n = 0
     for x in range(w + 1):
         p = png.rgb(x, y) if x < w else (255, 255, 255)
-        if p[2] > 140 and p[0] < 90 and p[1] < 120:
+        if p[0] > 160 and p[1] < 110 and p[2] < 90:
             n += 1
         elif n:
             strokes[n], n = strokes.get(n, 0) + 1, 0
