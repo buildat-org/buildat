@@ -3042,17 +3042,22 @@ local function build_lines(y)
 		local col = not shown[b.id] and FAINT or grey and i.exist == 1 and EXIST or
 				i.surface == 1 and SURFACE or DARK
 		local x0, z0, x1, z1 = math.huge, math.huge, -math.huge, -math.huge
+		-- ([FP_BOX_LABEL_LISTS] its strokes kept, {ax, az, bx, bz} each: a
+		-- listing's leader ends on one)
+		local strokes = {}
 		symbol(function(ax, az, bx, bz)
 			x0, x1 = math.min(x0, ax, bx), math.max(x1, ax, bx)
 			z0, z1 = math.min(z0, az, bz), math.max(z1, az, bz)
-			add(b.x + (ux * ax + vx * az) * s, b.z + (uz * ax + vz * az) * s,
-					b.x + (ux * bx + vx * bz) * s, b.z + (uz * bx + vz * bz) * s, col)
+			local k = {b.x + (ux * ax + vx * az) * s, b.z + (uz * ax + vz * az) * s,
+				b.x + (ux * bx + vx * bz) * s, b.z + (uz * bx + vz * bz) * s}
+			strokes[#strokes + 1] = k
+			add(k[1], k[2], k[3], k[4], col)
 		end, b.e, der.gangs)
 		b.x0, b.z0, b.x1, b.z1 = x0, z0, x1, z1
 		local cu, cv = (x0 + x1) / 2 * s, (z0 + z1) / 2 * s
 		syms[#syms + 1] = {id = b.id, cx = b.x + ux * cu + vx * cv,
 			cz = b.z + uz * cu + vz * cv, ux = ux, uz = uz, hw = (x1 - x0) / 2 * s,
-			hh = (z1 - z0) / 2 * s}
+			hh = (z1 - z0) / 2 * s, strokes = strokes}
 		b.sym = syms[#syms]
 		-- A stack's leader, from the wall's point to its column
 		if b.slot == 1 then
@@ -3160,26 +3165,29 @@ local function build_lines(y)
 				owner = b.id
 				text3d(c[1], y, c[2], text, tm, TEXT, 0, c[3], c[4])
 			end
-			if ok or not listing then
+			-- (a PDF's box on none of its pages at this scale: where it went,
+			-- it is not drawn)
+			if ok or not listing or frames and not frames[b.id] then
 				last()
 			else
 				-- [FP_BOX_LABEL_LISTS] None free: a listing's entry as a run's
 				-- below (its blocks where it went kept till then), its text the
 				-- label's lines on one line (a PDF's with the height its page
 				-- adds, "4-*257 Hall h1050"), wrapped; its leader to the nearest
-				-- of its symbol's sides' middles (a lamp's circle's edge)
-				-- simplified: those four points, not the nearest on its edge
+				-- of its symbol's strokes' ends and middles; no run, no ticks
+				-- simplified: those points, not the nearest point of a stroke
 				local q, lands, bl = b.sym, {}, {}
-				for _, k in ipairs({{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do
-					local x = q.cx + q.ux * k[1] * q.hw - q.uz * k[2] * q.hh
-					local z = q.cz + q.uz * k[1] * q.hw + q.ux * k[2] * q.hh
-					lands[#lands + 1] = {p = {x, z}, r = {cx = x, cz = z, ux = 1, uz = 0, hw = 0, hh = 0}}
+				for _, k in ipairs(q.strokes) do
+					for _, f in ipairs({0, 0.5, 1}) do
+						local x, z = k[1] + (k[3] - k[1]) * f, k[2] + (k[4] - k[2]) * f
+						lands[#lands + 1] = {p = {x, z}, r = {cx = x, cz = z, ux = 1, uz = 0, hw = 0, hh = 0}}
+					end
 				end
 				for j = 5, #c do
 					bl[#bl + 1] = c[j]
 				end
 				local h = seg_owners and i.wall ~= 0 and " h" .. i.height or ""
-				left[#left + 1] = {id = b.id, pts = {}, group = {}, col = TEXT, bl = bl,
+				left[#left + 1] = {id = b.id, box = true, pts = {}, group = {}, col = TEXT, bl = bl,
 					at = {{q.cx, q.cz, 1, 0, 0}}, lands = lands,
 					text = wrap({table.concat(lines, "  ") .. h}),
 					last = function()
@@ -3187,8 +3195,7 @@ local function build_lines(y)
 							blocks[#blocks + 1] = r
 						end
 						last()
-					end,
-					take = function() end}
+					end}
 			end
 		end
 	end
@@ -3931,7 +3938,8 @@ local function build_lines(y)
 			end
 			return false
 		end
-		for _, t in ipairs({syms, blocks, ticked, {legend_r}}) do
+		-- ([FP_BOX_LABEL_LISTS] and a PDF's markers' arrowheads, el_heads)
+		for _, t in ipairs({syms, blocks, ticked, {legend_r}, st.el_heads or {}}) do
 			for _, q in ipairs(t) do
 				obstacle(q)
 			end
@@ -4041,17 +4049,16 @@ local function build_lines(y)
 				m.done = true
 				es[#es + 1] = {m = m, to = (nearest(m, b.ax, b.az))}
 			end
-			-- ([FP_BOX_LABEL_LISTS] by the angle their ends make at the far
-			-- end of the listing's side, the least next to its corner, so that
-			-- the leaders fan out uncrossed, a box grid's too; ends in a row
-			-- along the side about by their height, as before)
+			-- (by where their ends are along the listing's side, the nearest
+			-- its corner first; [FP_BOX_LABEL_LISTS] else by the angle they
+			-- make at the far end of its side, the least first, so that the
+			-- leaders fan out, a box grid's too: below, the one with fewer
+			-- crossings)
 			local fx, fz = b.ax, b.az + b.sz * b.h
 			for _, e in ipairs(es) do
-				e.key = math.atan2(math.abs(e.to[1] - fx), (fz - e.to[2]) * b.sz)
+				e.along = e.to[2] * b.sz
+				e.angle = math.atan2(math.abs(e.to[1] - fx), (fz - e.to[2]) * b.sz)
 			end
-			table.sort(es, function(p, q)
-				return p.key < q.key
-			end)
 			-- (a leader to the nearest of its run's lands that fit, one off
 			-- the others' ticks, then one meeting nothing else first)
 			local box = {cx = b.ax + b.sx * b.w / 2, cz = b.az + b.sz * b.h / 2, ux = 1,
@@ -4084,29 +4091,38 @@ local function build_lines(y)
 					taken[#taken + 1] = best.l.r
 				end
 			end
-			-- (a swap an entry at most, the order with the fewest crossings
-			-- kept: swaps may go round where a leader must cross another)
+			-- (from each order a swap an entry at most, the order with the
+			-- fewest crossings kept: swaps may go round where a leader must
+			-- cross another)
 			local least, order = math.huge, nil
-			for _ = 0, #es do
-				rows()
-				local n, si, sj = 0, nil, nil
-				for i = 1, #es do
-					for j = i + 1, #es do
-						if crosses(es[i].from, es[i].to, es[j].from, es[j].to) then
-							n, si, sj = n + 1, si or i, sj or j
+			for _, key in ipairs({"along", "angle"}) do
+				table.sort(es, function(p, q)
+					return p[key] < q[key]
+				end)
+				for _ = 0, #es do
+					rows()
+					local n, si, sj = 0, nil, nil
+					for i = 1, #es do
+						for j = i + 1, #es do
+							if crosses(es[i].from, es[i].to, es[j].from, es[j].to) then
+								n, si, sj = n + 1, si or i, sj or j
+							end
 						end
 					end
-				end
-				if n < least then
-					least, order = n, {}
-					for i, e in ipairs(es) do
-						order[i] = e
+					if n < least then
+						least, order = n, {}
+						for i, e in ipairs(es) do
+							order[i] = e
+						end
 					end
+					if n == 0 then
+						break
+					end
+					es[si], es[sj] = es[sj], es[si]
 				end
-				if n == 0 then
+				if least == 0 then
 					break
 				end
-				es[si], es[sj] = es[sj], es[si]
 			end
 			if least > 0 then
 				for i, e in ipairs(order) do
@@ -4127,7 +4143,9 @@ local function build_lines(y)
 				listed = nil
 				add(e.from[1], e.from[2], e.to[1], e.to[2], e.m.col)
 				leads[#segs / 5] = true
-				e.m.take(e.to, e.r)
+				if not e.m.box then
+					e.m.take(e.to, e.r)
+				end
 				e.id, e.pts, e.group = e.m.id, e.m.pts, e.m.group
 			end
 			for k = n0 + 1, #ticked do
@@ -4187,7 +4205,7 @@ local function build_lines(y)
 		for _, lo in ipairs(left) do
 			if not lo.done then
 				lo.last()
-				local k = lo.group[1] and "fallback" or "box_fallback"
+				local k = lo.box and "box_fallback" or "fallback"
 				lists[k] = (lists[k] or 0) + 1
 			end
 		end
