@@ -941,14 +941,14 @@ M.cables = cables
 -- standard one in [min, max] they fit: one alone at most 75 % of its
 -- inner diameter, several at most 35 % of its inner area (4 x 1.5 mm2
 -- wires 16 mm, 5 x 20 mm); none, max ([FP_CONDUIT_RANGE], a max under
--- min counts as min). Second, a warning: an own size too small for them,
--- or none in the range big enough. Inner diameters of flexible PVC
--- conduit (EN 61386-22, light).
+-- min counts as min). Second, a warning: an own size too small for them
+-- (exist: an existing conduit's, said so), or none in the range big
+-- enough. Inner diameters of flexible PVC conduit (EN 61386-22, light).
 -- simplified: a size over the largest standard one is taken to fit
 -- anything, unchecked (its inner diameter unknown)
 local CONDUITS = {{16, 10.7}, {20, 14.1}, {25, 18.3}, {32, 24.3}, {40, 31.2},
 	{50, 39.6}}
-function M.conduit_size(ods, own, min, max)
+function M.conduit_size(ods, own, min, max, exist)
 	local a, big = 0, CONDUITS[#CONDUITS][1]
 	for _, d in ipairs(ods) do
 		a = a + d * d
@@ -966,7 +966,7 @@ function M.conduit_size(ods, own, min, max)
 		if own > big or need and own >= need then
 			return own
 		end
-		return own, "set " .. own .. " mm, needs " ..
+		return own, (exist and "existing " or "set ") .. own .. " mm, needs " ..
 				(need and need .. " mm" or "over " .. big .. " mm")
 	end
 	max = math.max(min, max)
@@ -1231,7 +1231,7 @@ function M.derive(ents, geom)
 			end
 		end
 		local d, w = M.conduit_size(ods, own, st.el_conduit_d or 16,
-				st.el_conduit_max or 50)
+				st.el_conduit_max or 50, ents[tubes[k][1]].ints.exist_conduit == 1)
 		-- (on a checked run of it: an unchecked one's warnings are dropped)
 		local r = ents[tubes[k][1]]
 		for _, id in ipairs(tubes[k]) do
