@@ -1129,6 +1129,14 @@ struct Plan
 			if(n > outputs)
 				return "A box has one signal name an output at most";
 		}
+		// [FP_EQUIP_CODE] Its code up to 2 characters (UTF-8's counted as one)
+		{
+			int32_t len = 0;
+			for(unsigned char c : e.strs.at("code"))
+				len += (c & 0xc0) != 0x80;
+			if(len > 2)
+				return "A box's code is up to 2 characters";
+		}
 		for(int32_t g = 1; g <= EB_OUTPUTS; g++){
 			const sv_<int32_t> &l = e.lists.at(EB_CONTROLS[g - 1]);
 			if(l.empty())

@@ -554,6 +554,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		// [FP_EL_SIGNAL_NAMES] A controller's kept signal names, one an
 		// output between commas as a circuit's `wires`; empty automatic
 		{"signals", ""},
+		// [FP_EQUIP_CODE] An equipment box's letter code drawn in its
+		// symbol ("PK" a washing machine), up to 2 characters
+		{"code", ""},
 	}, []{
 		sv_<ListField> l;
 		for(const ss_ &n : EB_CONTROLS)

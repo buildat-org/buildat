@@ -944,6 +944,26 @@ local function electrical(c, pg)
 			log:info(string.format("fp pdf: run label page %d: %.2f %.2f %.4f %.4f %.2f %.2f: %s",
 					pg.no, r[1], r[2], r[3], r[4], r[5], r[6], t[3]:gsub("\n", "|")))
 		end
+		-- [FP_EQUIP_CODE] A box's code in its symbol where it is (and its
+		-- rectangle and the symbol's lines' extent, paper mm)
+		local inb = type(t[9]) == "string" and tonumber(t[9]:match("^in (%d+)$"))
+		if inb and pg.boxes[inb] then
+			local x, y = px(pg, t[1], t[2])
+			c.text(x, y, t[3], t[4] / pg.n, rgb(t[5]), -t[6], t[7], t[8])
+			local r = rect_of(c.boxes[#c.boxes])
+			local e = {math.huge, math.huge, -math.huge, -math.huge}
+			for _, l in ipairs(L.lines) do
+				if l[6] == inb then
+					for _, p in ipairs({{px(pg, l[1], l[2])}, {px(pg, l[3], l[4])}}) do
+						e = {math.min(e[1], p[1]), math.min(e[2], p[2]), math.max(e[3], p[1]),
+							math.max(e[4], p[2])}
+					end
+				end
+			end
+			log:info(string.format("fp pdf: code page %d: %s %.2f mm, %.2f %.2f %.2f %.2f in %.2f %.2f %.2f %.2f",
+					pg.no, t[3], t[4] / pg.n, r[1] - r[5], r[2] - r[6], r[1] + r[5], r[2] + r[6],
+					e[1], e[2], e[3], e[4]))
+		end
 	end
 	-- The markers, drawn after the drawing's clip (draw_markers); a box's
 	-- once where its runs leave within 20 mm of each other

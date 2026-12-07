@@ -94,6 +94,9 @@
 # a listing crossing or over its own run's line, a listing and its lands
 # on one drawing; an entry's line its number, cable and length and its
 # control tokens.
+# [FP_EQUIP_CODE] Equipment G54's code "PK" for the last export (a
+# three-letter one refused): inside its symbol on the screen's layer and
+# on its PDF pages, at least 2 mm.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -224,7 +227,12 @@ event fp_elec viewset el_exist 2
 wait_log 5000 fp elec: viewset el_exist 2
 event fp_elec boxlabel Main board=
 wait_log 5000 fp elec: boxlabel Main board= done
+event fp_elec boxcode G54=ABC
+wait_log 5000 fp elec: boxcode G54=ABC
+event fp_elec boxcode G54=PK
+wait_log 5000 fp elec: boxcode G54=PK done
 sync 5000
+event fp_elec codes last
 frames 3
 click Button "Export PDF"
 wait_log 20000 fp pdf: Exported
@@ -1107,8 +1115,24 @@ assert pl and sum(int(m[2]) for m in pl) > 0, pl
 assert all(m[4:] == ("0",) * 6 for m in pl), pl
 print("  listings: %s" % ", ".join("%s: %s with %s entries, %s left as before" % (m[0], m[1], m[2], m[3])
 		for m in pl))
+# [FP_EQUIP_CODE] G54's code "PK" for the last export (three letters
+# refused): in its symbol as the screen's layer has it, drawn once; on
+# each page G54 is on, at least 2 mm, its text's rectangle inside the
+# symbol's lines' extent, the word on the page; no code before
+assert re.search(r"fp elec: boxcode G54=ABC: A box's code is up to 2 characters", log)
+assert re.findall(r"fp elec code last: ([^\n]*)", log) == [
+	"G54 'PK' em 1.10 units, inside true", "drawn 1"], re.findall(r"fp elec code last: ([^\n]*)", log)
+assert "fp pdf: code page" not in "".join(runs[:2])
+cl = re.findall(r"fp pdf: code page (\d+): (\S+) ([\d.]+) mm, ([-\d. ]+) in ([-\d. ]+)", runs[2])
+assert cl, re.findall(r"fp pdf: code[^\n]*", log)
+for no, word, em, r, e in cl:
+	r, e = list(map(float, r.split())), list(map(float, e.split()))
+	assert word == "PK" and float(em) >= 2 - 0.005, (no, word, em)
+	assert e[0] <= r[0] and e[1] <= r[1] and r[2] <= e[2] and r[3] <= e[3], (no, r, e)
+	assert "PK" in text(hidden[0], int(no)).split(), no
+print("  G54's code on pages %s" % ", ".join(c[0] for c in cl))
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart and far ones joined, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, markers out along their runs"
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart and far ones joined, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, markers out along their runs, an equipment box's code in its symbol"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
 	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png"

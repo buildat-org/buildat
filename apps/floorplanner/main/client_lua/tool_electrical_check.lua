@@ -683,11 +683,12 @@ local SIG_RUNS = {{1, "Living A", "Living C", 2}, {1, "Living C", "SW N", 2}}
 local function sig_command(cmd, arg)
 	if cmd == "sigadd" then
 		build_case(SIG_BOXES, SIG_CONTROLS, {}, SIG_RUNS, {}, "sigadd")
-	elseif cmd == "sigset" or cmd == "signame" or cmd == "sigmode" or cmd == "boxlabel" then
-		-- A box's signals, its name, its outputs' modes or its label
-		-- ([FP_BOX_LABEL]), by its name, as an agent's edit: "sigset SW
-		-- K=M2,", "signame Living C=Kitchen 1", "sigmode SW W=2,0",
-		-- "boxlabel KJ=J1"
+	elseif cmd == "sigset" or cmd == "signame" or cmd == "sigmode" or cmd == "boxlabel" or
+			cmd == "boxcode" then
+		-- A box's signals, its name, its outputs' modes, its label
+		-- ([FP_BOX_LABEL]) or its code ([FP_EQUIP_CODE]), by its name, as an
+		-- agent's edit: "sigset SW K=M2,", "signame Living C=Kitchen 1",
+		-- "sigmode SW W=2,0", "boxlabel KJ=J1", "boxcode G54=PK"
 		local n, v = arg:match("^(.-)=(.*)$")
 		local ent, modes = {id = by_name(n).id}, {}
 		for m in v:gmatch("%d+") do
@@ -697,7 +698,7 @@ local function sig_command(cmd, arg)
 			ent.lists = {mode = modes}
 		else
 			ent.strs = {[cmd == "sigset" and "signals" or cmd == "boxlabel" and "label" or
-					"name"] = v}
+					cmd == "boxcode" and "code" or "name"] = v}
 		end
 		send({{op = "set", ent = ent}}, done(cmd .. " " .. arg))
 	elseif cmd == "labelwarn" then
@@ -1385,6 +1386,31 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			frame("switch " .. table.concat(k, "+"), {role = R.switch, gangs = #k, wall = 1},
 					{["o:1"] = k[1], ["o:2"] = k[2]})
 		end
+	elseif cmd == "codes" then
+		-- [FP_EQUIP_CODE] Each box's code as the screen draws it (the layer
+		-- collected at the screen's settings and pixel), its em, and whether
+		-- it is inside its symbol's frame (the text's width estimated at 0.7
+		-- em a letter, its height an em); the screen's count of them
+		local d = doc()
+		local L = E.elec_collect(settings(), mm_per_px())
+		local syms = {}
+		for _, q in ipairs(placed_syms()) do
+			syms[q.id] = q
+		end
+		for _, t in ipairs(L.texts) do
+			local id = type(t[9]) == "string" and tonumber(t[9]:match("^in (%d+)$"))
+			local q = id and syms[id]
+			if q then
+				local du = (t[1] - q.cx) * q.ux + (t[2] - q.cz) * q.uz
+				local dv = (t[1] - q.cx) * -q.uz + (t[2] - q.cz) * q.ux
+				local hw, hh = #t[3] * 0.35 * t[4], 0.5 * t[4]
+				log:info(string.format("fp elec code %s: %s '%s' em %.2f units, inside %s", arg,
+						el.box_name(d.ents, id, true), t[3], t[4] / sym_unit(),
+						tostring(math.abs(du) + hw <= q.hw and math.abs(dv) + hh <= q.hh)))
+			end
+		end
+		E.elec_overlay(function() end, function() end)
+		log:info("fp elec code " .. arg .. ": drawn " .. (label_counts().code or 0))
 	elseif cmd == "warnings" then
 		-- The warnings, the markers drawn, the window's page and circuit, the
 		-- plan's middle

@@ -32,7 +32,7 @@ local WALL_ONLY = {[R.switch] = true, [R.outlet] = true, [R.board] = true,
 S.electrical = false
 -- What the Box tool puts in, the route the Run tool draws, the circuit it
 -- draws for, the run being drawn, the switch and gang being linked
-S.elec = {role = R.outlet, surface = 0, outlet = 0, count = 1, gangs = 1, place = 0,
+S.elec = {role = R.outlet, surface = 0, outlet = 0, count = 1, gangs = 1, place = 0, code = "",
 	size_w = 0, size_h = 0, size_d = 0, mat = 0, route = 2, circuit = nil, draw = nil, link = nil, gang = 1,
 	unchecked = 0,
 	-- **Keep adding** (the user): the Run and Box tools' checkboxes, this
@@ -298,7 +298,7 @@ function E.elec_name(id)
 	elseif i.role == R.board then
 		t = "board, main fuse " .. i.fuse .. " A"
 	elseif i.role == R.equipment then
-		t = "equipment connection"
+		t = "equipment connection" .. ((e.strs.code or "") ~= "" and " " .. e.strs.code or "")
 	elseif i.role == R.device then
 		t = "device box"
 	else
@@ -1139,6 +1139,7 @@ E.tools.ebox = {
 			end
 			local ph = doc().placeholder()
 			send({{op = "create", ent = {id = ph, type = "ebox", ints = ints,
+					strs = {code = e.role == R.equipment and e.code or ""},
 					lists = {lamps = lamps}}}},
 					e.keep_box and done("box placed") or placed("box placed", "ebox", ph))
 		end
@@ -1660,6 +1661,12 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		dropdown(props, "Material", materials(), i.mat, function(v)
 			set(sel.id, {ints = {mat = v}})
 		end)
+		if i.role == R.equipment then
+			-- [FP_EQUIP_CODE] (the server refuses more than 2 characters)
+			panel.field(props, "Code (2 letters)", sel.strs.code or "", function(t)
+				set(sel.id, {strs = {code = t}})
+			end, 40)
+		end
 		if i.role == R.outlet then
 			dropdown(props, "Outlets", OUTLET_CHOICES, i.outlet, function(v)
 				-- (its lamps go unless a power outlet, el.is_load's)
@@ -1750,6 +1757,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				e.role, e.surface, e.outlet, e.count, e.gangs = i.role, i.surface,
 						i.outlet, i.count, i.gangs
 				e.size_w, e.size_h, e.size_d, e.mat = i.size_w, i.size_h, i.size_d, i.mat
+				e.code = sel.strs.code or ""
 				e.place = i.wall == 0 and i.place or e.place
 				use_tool("ebox")
 			end)
@@ -1902,6 +1910,11 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 					e.gangs = v
 					refresh_panels()
 				end)
+			elseif e.role == R.equipment then
+				-- [FP_EQUIP_CODE] (Add another like this copies a box's)
+				panel.field(props, "Code (2 letters)", e.code, function(t)
+					e.code = t
+				end, 40)
 			elseif e.role == R.cabinet then
 				panel.field(props, "Contactors", e.gangs, function(t)
 					local v = tonumber(t)
@@ -2578,9 +2591,16 @@ local function symbol(seg, b, kinds)
 			seg(-2 + 4 * t, 0, 2, 1.6 * (1 - t))
 		end
 	elseif role == R.equipment then
-		-- A fixed connection: a box with its outlet's stroke
+		-- A fixed connection: a box with its outlet's stroke; [FP_EQUIP_CODE]
+		-- its letter code (the national sheet's "JK", "PK") in the box for
+		-- the dash: returned, the caller's to draw, its middle and its em
+		-- (two letters fit; a PDF's at least its 2 mm, SYM_MM's 1.1)
 		rect(-1.2, 0.3, 1.2, 2.1)
 		seg(0, 0, 0, 0.3)
+		local code = b.strs and b.strs.code or ""
+		if code ~= "" then
+			return {text = code, u = 0, v = 1.2, em = 1.1}
+		end
 		seg(-0.6, 1.2, 0.6, 1.2)
 	elseif role == R.device then
 		rect(-0.8, 0.2, 0.8, 1.8)
@@ -3081,12 +3101,21 @@ local function build_lines(y)
 		local col = not shown[b.id] and FAINT or grey and i.exist == 1 and EXIST or
 				i.surface == 1 and SURFACE or DARK
 		local x0, z0, x1, z1 = math.huge, math.huge, -math.huge, -math.huge
-		symbol(function(ax, az, bx, bz, wide)
+		local tx = symbol(function(ax, az, bx, bz, wide)
 			x0, x1 = math.min(x0, ax, bx), math.max(x1, ax, bx)
 			z0, z1 = math.min(z0, az, bz), math.max(z1, az, bz)
 			add(b.x + (ux * ax + vx * az) * s, b.z + (uz * ax + vz * az) * s,
 					b.x + (ux * bx + vx * bz) * s, b.z + (uz * bx + vz * bz) * s, col, wide)
 		end, b.e, der.gangs)
+		-- [FP_EQUIP_CODE] Its code in it, level ("in <id>" its owner: a PDF
+		-- draws it where it is, not as the box's label)
+		if tx then
+			owner = "in " .. b.id
+			text3d(b.x + (ux * tx.u + vx * tx.v) * s, y, b.z + (uz * tx.u + vz * tx.v) * s,
+					tx.text, tx.em * s, col, 0)
+			owner = b.id
+			count("code")
+		end
 		b.x0, b.z0, b.x1, b.z1 = x0, z0, x1, z1
 		local cu, cv = (x0 + x1) / 2 * s, (z0 + z1) / 2 * s
 		syms[#syms + 1] = {id = b.id, cx = b.x + ux * cu + vx * cv,
@@ -3731,9 +3760,15 @@ local function build_lines(y)
 			end
 			line("Legend")
 			-- The symbols the floor shows, a role's variants each once
-			local seen, rows = {}, {}
+			-- ([FP_EQUIP_CODE] each code drawn with its boxes' names, after them)
+			local seen, rows, codes = {}, {}, {}
 			for _, b in ipairs(here_boxes) do
 				local i = shown[b.id] and b.e.ints or {}
+				local code = i.role == R.equipment and b.e.strs.code or ""
+				if code ~= "" then
+					codes[code] = codes[code] or {}
+					codes[code][b.e.strs.name ~= "" and b.e.strs.name or "equipment"] = true
+				end
 				-- ([FP_MULTI_OUTLET_SYMBOLS] an outlet's each count, a two-gang
 				-- switch box drawn as one its own)
 				local variants = i.role and {{outlet = i.role == R.outlet and i.outlet or 0,
@@ -3780,6 +3815,19 @@ local function build_lines(y)
 								DARK, wide)
 					end, fake, {["legend:1"] = k[1], ["legend:2"] = k[2]})
 				end)
+			end
+			local cl = {}
+			for c, names in pairs(codes) do
+				local n = {}
+				for name in pairs(names) do
+					n[#n + 1] = name
+				end
+				table.sort(n)
+				cl[#cl + 1] = c .. ": " .. table.concat(n, ", ")
+			end
+			table.sort(cl)
+			for _, c in ipairs(cl) do
+				line(c)
 			end
 			line("blue: a flush box", DARK)
 			line("purple: a surface box", SURFACE)
