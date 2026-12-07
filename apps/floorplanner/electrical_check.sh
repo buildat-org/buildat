@@ -77,14 +77,15 @@ C
 	echo "event fp_elec where box_refused"
 	# SJ-Outlet S selected on its curve at x 3700 (bowed north 213 mm
 	# there); a point added from the curve's middle (4475, 5795: the bow,
-	# 10 % of 2950) dragged to z 6500, moved to x 5000, undone, and dropped
-	# on SJ
+	# 10 % of 2950) dragged to z 6500, moved to z 7000 (and x 5000, which
+	# a lone point does not take: [FP_RUN_HANDLE_SHAPES]), undone, and
+	# dropped on SJ
 	click_at 455 343; echo "frames 5"
 	drag 571 331 571 225
 	echo "sync 5000"
 	echo "event fp_elec where pt_added"; echo "frames 3"
 	echo "screenshot $t/handles.png"
-	drag 575 225 650 225
+	drag 571 225 650 150
 	echo "sync 5000"
 	echo "event fp_elec where pt_moved"
 	echo "event fp_elec undo"; echo "sync 5000"
@@ -452,11 +453,12 @@ changed("box_moved", "box Outlet S", "at 5950 5000, wall 6000,0+7000 side 0")
 assert where("box_undone") == before and where("box_refused") == before
 moved = re.findall(r"fp elec: box moved(: [^\n]*| done)", log)
 assert moved == [" done", ": " + server[-1]] + [" done"] * 4 and tries[-1][1] in moved[1], moved
-# SJ-Outlet S: a point from its middle at (4500, 6500) (4473 to the 100 mm
-# grid), moved to x 5000, undone, dropped on SJ: none again
-changed("pt_added", "run SJ-Outlet S", "pts 4500 6500")
-changed("pt_moved", "run SJ-Outlet S", "pts 5000 6500")
-changed("pt_undone", "run SJ-Outlet S", "pts 4500 6500")
+# SJ-Outlet S: a point from its middle at (4475, 6500) (4473, 6500 to the
+# 100 mm grid, onto the chord's bisector), moved to (4475, 7000), undone,
+# dropped on SJ: none again
+changed("pt_added", "run SJ-Outlet S", "pts 4475 6500")
+changed("pt_moved", "run SJ-Outlet S", "pts 4475 7000")
+changed("pt_undone", "run SJ-Outlet S", "pts 4475 6500")
 assert where("pt_deleted") == before and where("imported") == before
 # [FP_BEND_REMOVE] Right clicked, Delete in its drag and right after its
 # press: none, the run kept; each undone. Unchanged: a right press on the +
@@ -464,7 +466,7 @@ assert where("pt_deleted") == before and where("imported") == before
 for tag in ("pt_rclick", "pt_del", "pt_press_del"):
 	assert where(tag) == before, (tag, where(tag))
 for tag in ("pt_rclick_undone", "pt_del_undone", "pt_press_undone"):
-	changed(tag, "run SJ-Outlet S", "pts 4500 6500")
+	changed(tag, "run SJ-Outlet S", "pts 4475 6500")
 assert re.search(r"fp_view \(plus\): 3d:", log), "a right press on a + handle"
 assert "fp elec sel run_again: run SJ-Outlet S\n" in log, "the run selected again"
 assert where("run_deleted") == {k: v for k, v in before.items() if k != "run SJ-Outlet S"}, where("run_deleted")
