@@ -232,6 +232,16 @@ lit_material.shadowCullMode = magic.CULL_NONE
 local preview_material = magic.cache:GetResource("Material",
 		"main/palette_preview.xml")
 local flat_material = magic.cache:GetResource("Material", "main/flat_vcol.xml")
+-- [FP_EL_LAYERS_ON_TOP] The Electrical view's layers in the plan view, over
+-- the scene by draw order, not by depth (fp_top_tech.xml): an object's top
+-- just under the cut covered them. The dims 100 and 101 (fp_dim*.xml),
+-- then the plan's lines, the runs and symbols, the labels (104,
+-- fp_top_text.xml), the highlights, the selection's outlines
+local top_materials = {}
+for k, order in pairs({plan = 102, lines = 103, hl = 105, sel = 106}) do
+	top_materials[k] = magic.cache:GetResource("Material", "main/fp_top.xml"):Clone()
+	top_materials[k].renderOrder = order
+end
 M.shadow_material = magic.cache:GetResource("Material", "main/shadow_only.xml")
 local glass_material = magic.cache:GetResource("Material",
 		"main/palette_glass.xml")
@@ -1374,6 +1384,7 @@ E.LEAF_T, E.M, E.S, E.TRI_LISTS = LEAF_T, M, S, TRI_LISTS
 E.UNLIT, E.UP, E.V3, E.W = UNLIT, UP, V3, W
 E.WHITE, E.box_geometry, E.build_room_data, E.caps_node = WHITE, box_geometry, build_room_data, caps_node
 E.copy_fields, E.fill, E.flat_material = copy_fields, fill, flat_material
+E.top_materials = top_materials
 E.flat_polygon, E.geom, E.glass_material, E.grid_step = flat_polygon, geom, glass_material, grid_step
 E.ground_node, E.images_node, E.is_lamp_entry, E.kelvin_rgb = ground_node, images_node, is_lamp_entry, kelvin_rgb
 E.lamp_on, E.lamps_node, E.lit_material, E.log = lamp_on, lamps_node, lit_material, log

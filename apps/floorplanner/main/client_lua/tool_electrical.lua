@@ -17,7 +17,7 @@ local send, refresh_panels, pick_surface, cursor_floor = E.send, E.refresh_panel
 		E.pick_surface, E.cursor_floor
 local snap_radius, grid_step, mm_per_px, world_label = E.snap_radius, E.grid_step,
 		E.mm_per_px, E.world_label
-local settings, scene, flat_material, log, W = E.settings, E.scene, E.flat_material,
+local settings, scene, top_materials, log, W = E.settings, E.scene, E.top_materials,
 		E.log, E.W
 local ok, err, el = buildat.run_script_file("main/electrical.lua")
 if not ok or type(el) ~= "table" then
@@ -2576,8 +2576,9 @@ end
 --
 -- The view
 --
--- The building dimmed under the layer, over the plan's cut faces (3 mm
--- under the cut) and under its lines (1 mm)
+-- The building dimmed under the layer, over all of the scene, then the
+-- plan's lines and the layer over it, by their materials' render order
+-- ([FP_EL_LAYERS_ON_TOP], editor.lua top_materials)
 local dim_node = scene:CreateChild("ElecDim")
 local dim_material = magic.cache:GetResource("Material", "main/fp_dim.xml")
 local lines_node = scene:CreateChild("ElecLines")
@@ -2608,6 +2609,11 @@ end
 -- with the lines
 local labels_node = scene:CreateChild("ElecLabels")
 local label_font = magic.cache:GetResource("Font", buildat.font_sans)
+-- simplified: the labels' own material (over the scene, [FP_EL_LAYERS_ON_TOP])
+-- assumes a TrueType font_sans (ALPHAMAP set by hand in
+-- fp_top_text_tech.xml; Text3D sets defines only on its default); an SDF
+-- font would need SIGNED_DISTANCE_FIELD and its effect's defines there
+local label_material = magic.cache:GetResource("Material", "main/fp_top_text.xml")
 -- A Text3D's em at scale 1 in world units: its size in points at 96 DPI,
 -- a pixel 1/128 (Urho3D's Text3D)
 local FONT_PT = 40
@@ -2873,6 +2879,7 @@ local function text3d(x, y, z, text, mm, col, yaw, ha, va, parent)
 	n.scale = magic.Vector3(sc, sc, sc)
 	local t = n:CreateComponent("Text3D")
 	t:SetFont(label_font, FONT_PT)
+	t.material = label_material
 	t.text = text
 	t:SetAlignment(ha or magic.HA_CENTER, va or magic.VA_CENTER)
 	t:SetColor(col)
@@ -3293,11 +3300,11 @@ local function emit_lines(y)
 	lines_n, thick_n = #out, #tris
 	if lines_n > 0 then
 		buildat.set_line_geometry(lines_node, out)
-		lines_node:GetComponent("CustomGeometry"):SetMaterial(0, flat_material)
+		lines_node:GetComponent("CustomGeometry"):SetMaterial(0, top_materials.lines)
 	end
 	if thick_n > 0 then
 		buildat.set_triangle_geometry(thick_node, tris)
-		thick_node:GetComponent("CustomGeometry"):SetMaterial(0, flat_material)
+		thick_node:GetComponent("CustomGeometry"):SetMaterial(0, top_materials.lines)
 	end
 end
 
@@ -5349,7 +5356,7 @@ function E.elec_overlay(line, dashed)
 	sink = nil
 	if hl_out then
 		buildat.set_line_geometry(hl_node, hl_out)
-		hl_node:GetComponent("CustomGeometry"):SetMaterial(0, flat_material)
+		hl_node:GetComponent("CustomGeometry"):SetMaterial(0, top_materials.hl)
 	end
 	-- What a controller controls, dashed to each load, while it is selected or
 	-- being linked

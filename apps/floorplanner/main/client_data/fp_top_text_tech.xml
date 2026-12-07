@@ -1,0 +1,6 @@
+<!-- The same for the labels (Text3D): its default technique's shaders,
+     ALPHAMAP for a TrueType font's one-channel texture (Text3D sets that
+     only on its own default material) -->
+<technique vs="Text" ps="Text" psdefines="ALPHAMAP">
+	<pass name="postalpha" depthtest="always" depthwrite="false" blend="alpha" />
+</technique>
