@@ -91,8 +91,12 @@
 # at one x pointing to the edge, a whole number of listing lines apart,
 # each text beyond its arrowhead, no line of its colour past it, each
 # leg from the end of its run's drawn line to its arrowhead's base, no
-# two legs crossing; the top edge's exits (four or more) listed with
-# leaders.
+# two legs crossing, none through its page's room part, and its run's
+# curve past the leg's start (to the drawing's edge) not stroked in its
+# colour, its ticks and labels before the start; a leg not clear logged
+# (circuit 18's to Kitchen 2, north out of the living room and then east past the
+# right edge: through the room), its arrowhead as before; the top edge's
+# exits (four or more) listed with leaders.
 # [FP_PDF_TABLE_EXISTING] The box table's Inserts an outlet's kind and
 # count ("Schuko x2"); its Existing "existing" for G55 (marked), "new"
 # for the rest; the run table's "existing" for a run all there, its
@@ -226,6 +230,12 @@ C
 		echo "event fp_elec addrun $k Living A|$p"
 		echo "wait_log 5000 fp elec: addrun $k Living A|$p done"
 	done
+	# (and to Kitchen 2 on 18 (its marker's text short) north out
+	# of the living room through its top wall, then east past its page's
+	# right edge: its leg would cross the room)
+	p="Kitchen 2|2200 2400|2200 4600|5500 4600"
+	echo "event fp_elec addrun 18 Living A|$p"
+	echo "wait_log 5000 fp elec: addrun 18 Living A|$p done"
 	# ([FP_PDF_EXITS_MARGIN] and Living B's to SW K on spare circuit 9,
 	# straight to the wall: no room out of the living room, its arrowhead
 	# at the crossing)
@@ -657,9 +667,15 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 				re.finditer(r"fp pdf: marker line page %d: ([-\d. ]+): " % r["no"], run)]
 		# ([FP_PDF_EXIT_LEGS] a column's text, as a listing's, over lines as
 		# may be: below)
-		colt = re.findall(r"fp pdf: marker head page %d: [^\n]*\] column \w+: ([^\n]*)" % r["no"], run)
+		# may be: below; by its place, beyond a column's tip, level with it)
+		colt = [(float(m[1]), float(m[2]), float(m[3])) for m in re.finditer(
+				r"fp pdf: marker head page %d: \S+ \S+ (\S+) (\S+) (\S+) \S+ \[[^\]]*\] column" %
+				r["no"], run)]
+		def in_col(b):
+			return any(b[1] < y < b[3] and 0 <= (b[0] - x if ux > 0 else x - b[2]) <= 2
+					for x, y, ux in colt)
 		for m in marks:
-			if m[0] == r["no"] and (str(m[0]), m[2]) not in over and m[2] not in colt and \
+			if m[0] == r["no"] and (str(m[0]), m[2]) not in over and not in_col(m[1]) and \
 					(m[0], m[1], m[2]) not in [(e[0], e[1], e[4]) for e in ents]:
 				b = [m[1][0] + 0.1, m[1][1] + 0.1, m[1][2] - 0.1, m[1][3] - 0.1]
 				bad = [s for s in ss if hits(s, b) and not any(all(abs(u - v) < 0.01 for u, v in
@@ -781,17 +797,20 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	for h in heads:
 		col_of.setdefault((h[0], h[9]), set()).add(h[7])
 	assert len([h for h in heads if h[8] != "crossing"]) > 20, heads
-	for i, (no, hx, hy, x, y, ux, uy, rg, how, s, _) in enumerate(heads):
+	# (whether a paper point is in page no's room part)
+	def in_part(no, px, py):
 		r = [r for r in rooms.values() if r["no"] == no][0]
-		q, d = poly_of[r["base"]], r["d"]
+		d = r["d"]
+		wx = r["cx"] + (px - (d[0] + d[2]) / 2) * r["sc"]
+		wz = r["cz"] + (py - (d[1] + d[3]) / 2) * r["sc"]
+		return pip(wx, wz, poly_of[r["base"]]) and all(abs(wx - r["cx"]) <= abs(wx - p["cx"]) and
+				abs(wz - r["cz"]) <= abs(wz - p["cz"]) for p in rooms.values() if p["base"] == r["base"])
+	for i, (no, hx, hy, x, y, ux, uy, rg, how, s, _) in enumerate(heads):
+		d = frames[no]
 		t = tri(x, y, ux, uy)
 		# (its tip and its base's corners)
 		for px, py in t:
-			wx = r["cx"] + (px - (d[0] + d[2]) / 2) * r["sc"]
-			wz = r["cz"] + (py - (d[1] + d[3]) / 2) * r["sc"]
-			part = all(abs(wx - r["cx"]) <= abs(wx - p["cx"]) and abs(wz - r["cz"]) <=
-					abs(wz - p["cz"]) for p in rooms.values() if p["base"] == r["base"])
-			assert how == "crossing" or not (pip(wx, wz, q) and part), (no, s, x, y, px, py)
+			assert how == "crossing" or not in_part(no, px, py), (no, s, x, y, px, py)
 		assert d[0] <= x <= d[2] and d[1] <= y <= d[3], (no, s, x, y, d)
 		# ([FP_PDF_EXIT_LEGS] a column's leg ends at its base)
 		lx, ly = (x - ux * 2.2, y - uy * 2.2) if how == "column" else (x, y)
@@ -891,12 +910,51 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	for i, a in enumerate(legs):
 		for b in legs[i + 1:]:
 			assert a[0] != b[0] or not cross(a[1], b[1]), (a, b)
+	# (each leg out of its page's room part; its run's curve past the leg's
+	# start to the drawing's edge (logged) not stroked in its colour, its
+	# ticks and labels before the start)
+	for no, l, s in legs:
+		bad = [k for k in range(1, 21) if in_part(no, l[0] + (l[2] - l[0]) * k / 20,
+				l[1] + (l[3] - l[1]) * k / 20)]
+		assert not bad, (no, s, l, "through the room")
+	cuts = [(int(m[1]), [float(v) for v in m[2].split()], [float(v) for v in m[3].split()],
+			[float(v) for v in m[4].split()], m[5]) for m in re.finditer(
+			r"fp pdf: marker cut page (\d+): ([-\d. ]*); ([-\d. ]*); ([-\d. ]*): ([^\n]*)", run)]
+	assert len(cuts) == len(legs), (len(cuts), len(legs))
+	def onto(p, pts):
+		best, at, acc = 99, 0, 0
+		for a, b in zip(pts, pts[1:]):
+			ln = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
+			t = max(0, min(1, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) /
+					max(ln * ln, 1e-12)))
+			dd = seg_dist(p[0], p[1], (a[0], a[1], b[0], b[1]))
+			if dd < best:
+				best, at = dd, acc + t * ln
+			acc += ln
+		return best, at
+	for no, c, tk, lb, s in cuts:
+		pts = list(zip(c[::2], c[1::2]))
+		rg = [h[7] for h in heads if h[0] == no and h[9] == s and h[8] == "column"][0]
+		bad = [sg for sg in segs_rg(sts[no - 1]) if sg[4] == rg and abs(sg[0] - sg[2]) +
+				abs(sg[1] - sg[3]) > 0.1 and all(onto(p, pts)[0] < 0.05 for p in (sg[:2], sg[2:4],
+				((sg[0] + sg[2]) / 2, (sg[1] + sg[3]) / 2)))]
+		assert not bad, (no, s, "stroked past the leg's start", bad[:3])
+		for p in zip(tk[::2], tk[1::2]):
+			dd, at = onto(p, pts)
+			assert dd > 0.6 or at < 0.3, (no, s, "ticks past the leg's start", p, dd, at)
+		for p in zip(lb[::2], lb[1::2]):
+			dd, at = onto(p, pts)
+			assert dd > 4 or at < 0.5, (no, s, "a label past the leg's start", p, dd, at)
 	top = [h for h in heads if h[0] == living["no"] and h[10] == "top" and h[8] == "margin"]
 	tl = [h for h in top if any(e[0] == h[0] and e[4] == h[9] for e in ents)]
 	assert len(top) >= 4 and tl, (top, tl)
-	print("  columns: %s; %d legs, none crossing; the top edge's %d, %d listed" % (", ".join(
+	# (some leg not clear: circuit 18's through the room, its arrowhead as
+	# before)
+	nc = re.findall(r"fp pdf: column leg not clear: ([^\n]*)", run)
+	assert nc, nc
+	print("  columns: %s; %d legs, none crossing, none through a room, past their starts nothing of their runs; %d not clear; the top edge's %d, %d listed" % (", ".join(
 			"page %d %s %d" % (no, "right" if ux > 0 else "left", len(v)) for (no, ux), v in
-			sorted(cols.items())), len(legs), len(top), len(tl)))
+			sorted(cols.items())), len(legs), len(nc), len(top), len(tl)))
 	# [FP_PDF_ROOM_SPLIT] The boxes' labels: no two on a page over each
 	# other; some moved off a text or a symbol (the switches by their
 	# walls; "moved" only when it did, "unplaced" when it found no spot);

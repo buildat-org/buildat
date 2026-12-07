@@ -4269,9 +4269,12 @@ local function build_lines(y)
 									c = k2
 									break
 								end
-								wall = wall or avoid and off_walls(r, nil, id) and k2
-								inside = inside or avoid and frames and framed(r, nil, id) and k2
-								off = off or avoid and frames and uncut(r, nil, id) and k2
+								-- ([FP_PDF_EXIT_LEGS] the fallbacks off the arrowheads too: a
+								-- leg's curve)
+								local oh = avoid and off_heads(r, id, px, pz, dx, dz)
+								wall = wall or oh and off_walls(r, nil, id) and k2
+								inside = inside or oh and frames and framed(r, nil, id) and k2
+								off = off or oh and frames and uncut(r, nil, id) and k2
 							end
 							if c then
 								break
@@ -4679,7 +4682,9 @@ local function build_lines(y)
 				for k = 1, 9 do
 					local p = {middle(lo.pts, k / 10)}
 					local r = {cx = p[1], cz = p[2], ux = p[3], uz = p[4], hw = tw, hh = 0.7 * s}
-					lo.lands[#lo.lands + 1] = framed(r, nil, lo.id) and {p = p, r = r} or nil
+					-- ([FP_PDF_EXIT_LEGS] and off the arrowheads: a leg's curve)
+					lo.lands[#lo.lands + 1] = framed(r, nil, lo.id) and off_heads(r, lo.id) and
+							{p = p, r = r} or nil
 				end
 			end
 			local r = block(0, 0, 1, 0, lo.text, tm, magic.HA_LEFT, magic.VA_TOP)
