@@ -4604,11 +4604,13 @@ local function build_lines(y)
 					lt.marks = table.concat(marks)
 					-- ([FP_RUN_LABEL_LISTS] where they are, a listing's obstacle;
 					-- the marks' reach: a bar's 0.55 along, a ball's 0.82 out;
-					-- [FP_PDF_EXITS_MARGIN] its runs, a PDF page's by them)
+					-- [FP_PDF_EXITS_MARGIN] its runs, a PDF page's by them;
+					-- [FP_PDF_EXIT_LEGS] the run owning its strokes, a page drawing
+					-- them by it)
 					local marked = lt.marks:find("[oT]")
 					ticked[#ticked + 1] = n > 0 and {cx = mx, cz = mz, ux = ux, uz = uz,
 						hw = (n - 1) * 0.25 * s + (marked and 0.55 or 0.35) * s,
-						hh = (marked and 0.82 or 0.7) * s, runs = group} or nil
+						hh = (marked and 0.82 or 0.7) * s, runs = group, owner = id} or nil
 				end
 			end
 			-- [FP_RUN_LABEL_LISTS] None free: a listing's entry after the runs
@@ -4955,10 +4957,13 @@ local function build_lines(y)
 			end
 			return false
 		end
-		-- ([FP_BOX_LABEL_LISTS] and a PDF's markers' arrowheads, el_heads)
+		-- ([FP_BOX_LABEL_LISTS] and a PDF's markers' arrowheads, el_heads;
+		-- [FP_PDF_EXIT_LEGS] not a run's cut curve, there for its own labels)
 		for _, t in ipairs({syms, blocks, ticked, {legend_r}, st.el_heads or {}}) do
 			for _, q in ipairs(t) do
-				obstacle(q)
+				if not q.cut then
+					obstacle(q)
+				end
 			end
 		end
 		for _, w in ipairs(wires) do
