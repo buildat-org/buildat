@@ -442,6 +442,10 @@ def cell_of(r, px, pz):
 	col = int((x - r["d"][0]) / ((r["d"][2] - r["d"][0]) / r["cols"]))
 	row = int((r["d"][3] - y) / ((r["d"][3] - r["d"][1]) / r["rows"]))
 	return "%s%d" % (chr(65 + col), row + 1), x, y
+# (the third export's file the hidden box's and the codes' (hidden), the
+# fourth's, listings off, read through runs[3] only: four files, none
+# written over)
+assert len({p for p, _ in paths}) == 4, paths
 nolist = paths.pop()
 hidden = paths.pop()
 floors = {}
