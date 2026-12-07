@@ -726,12 +726,16 @@ local SIG_RUNS = {{1, "Living A", "Living C", 2}, {1, "Living C", "SW N", 2}}
 local function sig_command(cmd, arg)
 	if cmd == "sigadd" then
 		build_case(SIG_BOXES, SIG_CONTROLS, {}, SIG_RUNS, {}, "sigadd")
-	elseif cmd == "sigset" or cmd == "signame" or cmd == "sigmode" or cmd == "boxlabel" then
-		-- A box's signals, its name, its outputs' modes or its label
-		-- ([FP_BOX_LABEL]), by its name, as an agent's edit: "sigset SW
-		-- K=M2,", "signame Living C=Kitchen 1", "sigmode SW W=2,0",
-		-- "boxlabel KJ=J1"
+	elseif cmd == "sigset" or cmd == "signame" or cmd == "sigmode" or cmd == "boxlabel" or
+			cmd == "boxcode" then
+		-- A box's signals, its name, its outputs' modes, its label
+		-- ([FP_BOX_LABEL]) or its code ([FP_EQUIP_CODE]), by its name, as an
+		-- agent's edit: "sigset SW K=M2,", "signame Living C=Kitchen 1",
+		-- "sigmode SW W=2,0", "boxlabel KJ=J1", "boxcode G54=PK" (a byte
+		-- as a backslash, x and two hex digits, for UTF-8 the server is to
+		-- refuse)
 		local n, v = arg:match("^(.-)=(.*)$")
+		v = v:gsub("\\x(%x%x)", function(h) return string.char(tonumber(h, 16)) end)
 		local ent, modes = {id = by_name(n).id}, {}
 		for m in v:gmatch("%d+") do
 			modes[#modes + 1] = tonumber(m)
@@ -740,7 +744,7 @@ local function sig_command(cmd, arg)
 			ent.lists = {mode = modes}
 		else
 			ent.strs = {[cmd == "sigset" and "signals" or cmd == "boxlabel" and "label" or
-					"name"] = v}
+					cmd == "boxcode" and "code" or "name"] = v}
 		end
 		send({{op = "set", ent = ent}}, done(cmd .. " " .. arg))
 	elseif cmd == "labelwarn" then
@@ -1419,13 +1423,26 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			{1, "Hall B", "Hall outlet 1", 2, nil, "PE,N,L1"}}, {}, "pdfcase")
 	elseif cmd == "warncase" then
 		build_case(WARN_BOXES, WARN_CONTROLS, WARN_CIRCUITS, WARN_RUNS, WARN_SETS)
+	elseif cmd == "phase3case" then
+		-- [FP_SYMBOLS_LAMPS_3PH] (electrical_warn_check, on the warnings'
+		-- case) a 3-phase outlet on a 3-phase circuit from the board, and
+		-- one on the study's 1-phase circuit 3, switched by SW S, as is a
+		-- wall lamp box there
+		build_case({{"Power 1", R.outlet, 3000, 7000, 3000, 6000, 300, {outlet = 2}},
+			{"Power 2", R.outlet, 1000, 7000, 1000, 6000, 300, {outlet = 2}},
+			{"Wall L", R.wall_lamp, 2500, 7000, 2500, 6000, 1800}},
+			{{"SW S", 1, {"Desk 1", "Desk 2", "Power 2", "Wall L"}}},
+			{{7, "Stove", {cond = 31, section = 2, fuse = 16}}},
+			{{7, "Main board", "Power 1", 2}, {3, "SJ", "Power 2", 2}, {3, "SJ", "Wall L", 2}},
+			{}, "phase3case")
 	elseif cmd == "closecase" then
 		build_case(CLOSE_BOXES, {}, CLOSE_CIRCUITS, CLOSE_RUNS, {}, "closecase")
 	elseif cmd == "bigcase" then
 		-- [FP_EL_2D_PERF] A plan's worth on the current floor's walls, for a
 		-- frame time check: a board, then on each wall a junction box from
 		-- the board, an outlet and a switch from it, every third outlet's
-		-- run a twin on the next circuit; six circuits
+		-- run a twin on the next circuit; six circuits ([FP_SYMBOLS_LAMPS_3PH]
+		-- and a wall lamp box from it: thick strokes on the layer)
 		local walls, ops, ph = {}, {}, {}
 		for _, w in ipairs(doc().of_type("wall")) do
 			if doc().ents[w.ints.a].ints.layout == S.layout and
@@ -1460,6 +1477,7 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			run(k, board, j)
 			run(k, j, o)
 			run(k, j, s)
+			run(k, j, box(R.wall_lamp, walls[k], 0.12, 1800))
 			if k % 3 == 0 then
 				run(k + 1, j, o)
 			end
@@ -1506,29 +1524,96 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		-- kinds: its lines and its frame across the wall and out of it
 		-- ([FP_MULTI_OUTLET_SYMBOLS])
 		-- (and every line of each, for where its parts are)
+		-- ([FP_SYMBOLS_LAMPS_3PH] the thick ones a "t" after theirs, and
+		-- their count)
 		local function frame(what, ints, kinds)
 			local n, x0, x1, z0, z1 = 0, math.huge, -math.huge, math.huge, -math.huge
-			local lines = {}
-			symbol(function(ax, az, bx, bz)
+			local lines, thick = {}, 0
+			symbol(function(ax, az, bx, bz, wide)
 				n, x0, x1 = n + 1, math.min(x0, ax, bx), math.max(x1, ax, bx)
 				z0, z1 = math.min(z0, az, bz), math.max(z1, az, bz)
-				lines[n] = string.format("%.3f,%.3f,%.3f,%.3f", ax, az, bx, bz)
+				lines[n] = string.format("%.3f,%.3f,%.3f,%.3f", ax, az, bx, bz) ..
+						(wide and "t" or "")
+				thick = thick + (wide and 1 or 0)
 			end, {id = "o", ints = ints}, kinds)
-			log:info(string.format("fp elec segs: %s: %d, %.2f %.2f", what, n, x1 - x0, z1 - z0))
+			log:info(string.format("fp elec segs: %s: %d, %.2f %.2f, thick %d", what, n,
+					x1 - x0, z1 - z0, thick))
 			log:info("fp elec lines: " .. what .. ": " .. table.concat(lines, " "))
 		end
-		for o = 0, 1 do
+		for o = 0, 2 do
 			for c = 1, 4 do
 				frame("outlet " .. o .. " x" .. c, {role = R.outlet, outlet = o, count = c,
 						wall = 1}, {})
 			end
 		end
+		frame("ceiling", {role = R.ceiling, wall = 0}, {})
+		frame("wall lamp", {role = R.wall_lamp, wall = 1}, {})
 		for _, k in ipairs({{"1-way"}, {"2-way (vaihto)"}, {"1-way", "1-way"},
 				{"2-way (vaihto)", "1-way"}, {"2-way (vaihto)", "2-way (vaihto)"},
 				{"1-way", "intermediate (risti)"}}) do
 			frame("switch " .. table.concat(k, "+"), {role = R.switch, gangs = #k, wall = 1},
 					{["o:1"] = k[1], ["o:2"] = k[2]})
 		end
+	elseif cmd == "lampinfo" then
+		-- [FP_SYMBOLS_LAMPS_3PH] "lampinfo <tag>": the listing's rows of the
+		-- new kinds, the boxes' tooltips and the legend's lines
+		local d, der = doc(), E.elec_derived()
+		local lines = {}
+		for _, r in ipairs(el.listing(d.ents, geom, der)) do
+			lines[#lines + 1] = (r.item:find("3%-phase") or r.item:lower():find("wall lamp")) and
+					"buy " .. r.kind .. ": " .. r.item .. ": " .. r.qty .. " " .. r.unit or nil
+		end
+		for _, b in ipairs(d.of_type("ebox")) do
+			lines[#lines + 1] = (b.ints.role == R.wall_lamp or b.ints.role == R.outlet and
+					b.ints.outlet == 2 or b.ints.role == R.equipment) and
+					"tip " .. b.strs.name .. ": " .. E.elec_name(b.id) or nil
+		end
+		table.sort(lines)
+		local L = E.elec_collect(settings(), mm_per_px())
+		for _, t in ipairs(L.texts) do
+			lines[#lines + 1] = t[9] == "legend" and "legend " .. t[3] or nil
+		end
+		for _, l in ipairs(lines) do
+			log:info("fp elec lamp " .. arg .. ": " .. l)
+		end
+		log:info("fp elec lamp " .. arg .. ": end")
+	elseif cmd == "codes" then
+		-- [FP_EQUIP_CODE] Each box's code as the screen draws it (the layer
+		-- collected at the screen's settings and pixel), its em, and whether
+		-- it is inside its symbol's frame (the text's width estimated at 0.7
+		-- em a letter, its height an em); the screen's count of them
+		local d = doc()
+		local L = E.elec_collect(settings(), mm_per_px())
+		local syms = {}
+		for _, q in ipairs(placed_syms()) do
+			syms[q.id] = q
+		end
+		for _, t in ipairs(L.texts) do
+			local id = type(t[9]) == "string" and tonumber(t[9]:match("^in (%d+)$"))
+			local q = id and syms[id]
+			if q then
+				local du = (t[1] - q.cx) * q.ux + (t[2] - q.cz) * q.uz
+				local dv = (t[1] - q.cx) * -q.uz + (t[2] - q.cz) * q.ux
+				-- (its characters: UTF-8's lead bytes)
+				-- (the sandbox's gsub hands back no count)
+				local nc = 0
+				for _ in t[3]:gmatch("[^\128-\191]") do
+					nc = nc + 1
+				end
+				local hw, hh = nc * 0.35 * t[4], 0.5 * t[4]
+				-- (the text turned by its yaw: its reach along the box's axes)
+				local a = math.rad(t[6] or 0)
+				local ax, az = math.cos(a), -math.sin(a)
+				local ru = math.abs(ax * q.ux + az * q.uz) * hw + math.abs(-az * q.ux + ax * q.uz) * hh
+				local rv = math.abs(-ax * q.uz + az * q.ux) * hw + math.abs(az * q.uz + ax * q.ux) * hh
+				log:info(string.format("fp elec code %s: %s '%s' em %.2f units, along the wall %s, inside %s",
+						arg, el.box_name(d.ents, id, true), t[3], t[4] / sym_unit(),
+						tostring(math.abs(ax * q.ux + az * q.uz) > 0.99),
+						tostring(math.abs(du) + ru <= q.hw and math.abs(dv) + rv <= q.hh)))
+			end
+		end
+		E.elec_overlay(function() end, function() end)
+		log:info("fp elec code " .. arg .. ": drawn " .. (label_counts().code or 0))
 	elseif cmd == "warnings" then
 		-- The warnings, the markers drawn, the window's page and circuit, the
 		-- plan's middle
@@ -1919,9 +2004,9 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		elseif e then
 			sel = el.box_name(d.ents, e.id) .. " [" .. box(e.ints) .. "]"
 		end
-		log:info(string.format("fp elec tool %s: %s, sel %s; panel %s; new box [%s] run [%s]",
+		log:info(string.format("fp elec tool %s: %s, sel %s; panel %s; new box [%s] run [%s] code '%s'",
 				arg, tostring(S.tool), sel, table.concat(up, ", "), box(S.elec),
-				run(S.elec.circuit, S.elec.route)))
+				run(S.elec.circuit, S.elec.route), S.elec.code or ""))
 		-- The run being drawn, from which box; the keep checkboxes
 		local dr = S.elec.draw
 		log:info(string.format("fp elec draw %s: %s, keep run %s box %s", arg,
@@ -1933,6 +2018,16 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		E.elec_overlay(function() end, function() end)
 		log:info(string.format("fp elec texts %s: lines %d px, %d line vertices, %d triangle vertices",
 				arg, line_px(), lines_n() / 7, thick_n() / 12))
+		-- ([FP_SYMBOLS_LAMPS_3PH] the floor's boxes with thick strokes)
+		local n = {0, 0, 0}
+		for _, b in ipairs(boxes_here()) do
+			local i = b.e.ints
+			local k = i.role == R.ceiling and 1 or i.role == R.wall_lamp and 2 or
+					i.role == R.outlet and i.outlet == 2 and 3
+			n[k or 4] = (n[k or 4] or 0) + 1
+		end
+		log:info(string.format("fp elec thick boxes %s: ceiling %d, wall lamp %d, 3-phase %d", arg,
+				n[1], n[2], n[3]))
 		local t = {}
 		for c = 0, labels_node():GetNumChildren() - 1 do
 			t[#t + 1] = labels_node():GetChild(c):GetComponent("Text3D").text:gsub("\n", " / ")

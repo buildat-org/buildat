@@ -106,6 +106,7 @@ do
 		for _, f in ipairs({{"Switch box mm", "el_h_switch"},
 				{"Outlet box mm", "el_h_outlet"}, {"Device box mm", "el_h_device"},
 				{"Equipment box mm", "el_h_equipment"}, {"Board mm", "el_h_board"},
+				{"Wall lamp box mm", "el_h_wall_lamp"},
 				{"Junction box under the ceiling mm", "el_h_junction"},
 				{"Smallest conduit mm", "el_conduit_d"},
 				{"Largest conduit mm", "el_conduit_max"},
