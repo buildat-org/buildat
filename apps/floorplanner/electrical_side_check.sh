@@ -18,15 +18,18 @@
 # exactly the ones listed with them on, every other label where it was;
 # fewer run labels meeting something; the entries off the symbols, labels
 # and ticks and their own runs' lines, each one's leader and ticks drawn,
-# the leaders not crossing, the twin's entry wrapped a circuit a line,
-# indented. Entries made of given values wrapped at two spaces and at
+# the leaders not crossing, the twin's entry (where listed) wrapped a
+# circuit a line, indented. Entries made of given values wrapped at two spaces and at
 # spaces, the indent counted. [FP_BOX_LABEL_LISTS] Six switches 70 mm
 # apart inside the east wall and a junction box in front of each, their
 # labels crowding (names, inserts and heights on): box labels meeting a
 # symbol or a label with listings off, none with them on, those listed
-# each with its leader ending on its own symbol. Shots of the curves, of
-# the stacks, of the wall's run, of the fan and of the switches without
-# and with listings (KEEP_TMP=1 keeps them).
+# each with its leader ending on its own symbol. [FP_LABEL_NEAR_OWN] With
+# three parallel runs 150 mm apart too: every box label placed nearer its
+# own symbol than another's, every run label nearer its own run's line
+# than another's going its way or another's ticks. Shots of the curves,
+# of the stacks, of the wall's run, of the fan, of the switches without
+# and with listings and of the parallel runs (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_side_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -84,6 +87,9 @@ screenshot $t/boxes.png
 event fp_elec view 8000 2000 2200 select
 frames 10
 screenshot $t/lists.png
+event fp_elec view 7500 600 1400 select
+frames 10
+screenshot $t/parallel.png
 event fp_elec wraps
 quit
 C
@@ -162,10 +168,12 @@ for f in re.findall(r"fp elec lists before fell ([^\n]*)", log):
 assert bf[0] >= 3 and af == [bf[0], 0, 0] and a[1] + a[2] == bf[0], (bf, af, a)
 assert b[12] > a[12] == 0 and b[1] == 0, (b, a)
 assert a[0] >= 1 and a[1] >= 3 and a[3:9] == [0] * 6, a
-assert a[9] >= 1 and a[10] == a[9] and a[11] <= 30, a
+# ([FP_LABEL_NEAR_OWN] the twin's label found a spot since the switches'
+# labels went to listings: its entry wrapped only where listed)
+assert a[10] == a[9] and a[11] <= 30, a
 entries = re.findall(r"fp elec lists after screen entry: ([^\n]*)", log)
-assert any(re.fullmatch(r"3: MMJ \S+  [\d.]+ m  \S.*\|  \+ 4: MMJ \S+  \S.*\|  \+ 5: MMJ \S+  \S.*", e)
-		for e in entries), entries
+assert all(re.fullmatch(r"3: MMJ \S+  [\d.]+ m  \S.*\|  \+ 4: MMJ \S+  \S.*\|  \+ 5: MMJ \S+  \S.*", e)
+		for e in entries if "+ 4:" in e), entries
 print("%d run labels in %d listings, the twin's entry wrapped: %s" % (a[1], a[0],
 		[e for e in entries if "|" in e]))
 wraps = re.findall(r"fp elec wrap \d+: ([^\n]*)", log)
@@ -187,6 +195,19 @@ b, a = boxes("before"), boxes("after")
 assert b[0] == 0 and b[3] > 0 and a[0] >= 2 and a[1:] == [0, 0, 0], (b, a)
 print("box labels overlapping before: %d; after: %d, %d listed: %s" % (b[3], a[3], a[0],
 		[e for e in entries if e.startswith("Desk")]))
+# [FP_LABEL_NEAR_OWN] Every placed box label's nearest symbol its own, every
+# placed run label nearer its own run's line than another's going its way
+# or another's ticks (the side case's parallel curves, the switches)
+for tag in ("before", "after"):
+	m = re.search(r"fp elec lists %s near: box labels (\d+), nearer another (\d+); "
+			r"run labels (\d+), nearer another (\d+)" % tag, log)
+	assert m, ("no near", tag)
+	n = [int(v) for v in m.groups()]
+	print("%s: %d box labels, %d nearer another symbol; %d run labels, %d nearer another run" %
+			(tag, *n))
+	for f in re.findall(r"fp elec lists %s near: (\w[^\n]*nearer [^\n]*)" % tag, log):
+		print("  " + f)
+	assert n[0] > 0 and n[2] > 0 and (tag == "before" or n[1] == n[3] == 0), (tag, n)
 PY
 echo "PASS: run labels on their open side next to the run, off the walls; a crowded stack run's labels along it; those with no free spot in listings with leaders, box labels too"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/curves.png $t/stacks.png $t/wall.png $t/lists_before.png $t/lists.png $t/boxes_before.png $t/boxes.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/curves.png $t/stacks.png $t/wall.png $t/lists_before.png $t/lists.png $t/boxes_before.png $t/boxes.png $t/parallel.png"; fi

@@ -2665,6 +2665,37 @@ local function overlap(p, q)
 	return true
 end
 
+-- [FP_LABEL_NEAR_OWN] How far such rectangles are apart (0 where they
+-- meet): the least of each one's corners' distances to the other's edges;
+-- lim where their reach in x and z already says lim or more
+local function corners(r)
+	local ax, az, bx, bz = r.ux * r.hw, r.uz * r.hw, -r.uz * r.hh, r.ux * r.hh
+	return {{r.cx + ax + bx, r.cz + az + bz}, {r.cx - ax + bx, r.cz - az + bz},
+		{r.cx - ax - bx, r.cz - az - bz}, {r.cx + ax - bx, r.cz + az - bz}}
+end
+local function apart(p, q, lim)
+	local px, pz = reach_xz(p)
+	local qx, qz = reach_xz(q)
+	if math.max(math.abs(q.cx - p.cx) - px - qx, math.abs(q.cz - p.cz) - pz - qz) >= lim then
+		return lim
+	end
+	if overlap(p, q) then
+		return 0
+	end
+	local d = lim
+	for _, o in ipairs({{p, q}, {q, p}}) do
+		local es = corners(o[2])
+		for _, c in ipairs(corners(o[1])) do
+			for k = 1, 4 do
+				local a, b = es[k], es[k % 4 + 1]
+				local _, _, _, dd = geom.nearest_on_segment(c[1], c[2], a[1], a[2], b[1], b[2])
+				d = math.min(d, dd)
+			end
+		end
+	end
+	return d
+end
+
 -- A text's alignment to its point for the block to go dx, dz of it
 local function align(dx, dz)
 	return dx > 0.38 and magic.HA_LEFT or dx < -0.38 and magic.HA_RIGHT or
@@ -2906,6 +2937,41 @@ local function build_lines(y)
 	-- the runs' labels only (wires), and so the walls (the ones near the
 	-- run placed)
 	local syms, blocks, wires, near = {}, {}, {}, {}
+	-- ([FP_RUN_LABEL_LISTS] the ticks drawn)
+	local ticked = {}
+	-- [FP_LABEL_NEAR_OWN] The symbols and the runs' lines (by run, mine)
+	-- in the cells of a grid, G mm, each in those its reach covers (a
+	-- line's with its clearance, by); around: those in the cells within
+	-- pad of a rectangle's reach, each once (free() and the nearness
+	-- tests: a few each, not all; the listings' blocks taken out after)
+	local G, sym_cells, wire_cells, mine, stamp = 4 * s + 4 * tm, {}, {}, {}, 0
+	-- (the blocks as placed: those since the last free() added at the next)
+	local block_cells, gridded = {}, 0
+	local function cell_add(cells, q, by)
+		local c = by or q
+		local ex, ez = reach_xz(c)
+		for i = math.floor((c.cx - ex) / G), math.floor((c.cx + ex) / G) do
+			cells[i] = cells[i] or {}
+			for j = math.floor((c.cz - ez) / G), math.floor((c.cz + ez) / G) do
+				local l = cells[i][j] or {}
+				cells[i][j], l[#l + 1] = l, q
+			end
+		end
+	end
+	local function around(cells, r, pad)
+		stamp = stamp + 1
+		local out, ex, ez = {}, reach_xz(r)
+		for i = math.floor((r.cx - ex - pad) / G), math.floor((r.cx + ex + pad) / G) do
+			for j = math.floor((r.cz - ez - pad) / G), math.floor((r.cz + ez + pad) / G) do
+				for _, q in ipairs(cells[i] and cells[i][j] or {}) do
+					if q.stamp ~= stamp then
+						q.stamp, out[#out + 1] = stamp, q
+					end
+				end
+			end
+		end
+		return out
+	end
 	-- [FP_PDF_RUN_LABEL_FRAME] A PDF's (el_frames: each run's pages'
 	-- drawings {x0, z0, x1, z1}, plan mm): a run's label inside one of its
 	-- pages' drawings and across the edge of none (wholly off one: there
@@ -2942,26 +3008,70 @@ local function build_lines(y)
 		end
 		return framed(r, nil, run)
 	end
-	local function free(r, own, run)
+	-- [FP_LABEL_NEAR_OWN] (the user's: a label nearer another run was
+	-- taken for its) whether run's label block r lies no nearer another
+	-- run's line going its way (within 30°: one crossing it steeper reads
+	-- apart) and no nearer another run's ticks than its own run's line;
+	-- whether box own's no nearer another box's symbol than its own
+	-- simplified: the ticks of the runs labelled before it only (its own
+	-- not yet drawn)
+	local function near_run(r, run)
+		local d = math.huge
+		for _, q in ipairs(mine[run] or {}) do
+			d = apart(r, q, d)
+		end
+		if d == math.huge then
+			return true
+		end
+		for _, q in ipairs(around(wire_cells, r, d)) do
+			if q.run ~= run and math.abs(q.ux * r.ux + q.uz * r.uz) > 0.866 and apart(r, q, d) < d then
+				return false
+			end
+		end
+		for _, q in ipairs(ticked) do
+			if apart(r, q, d) < d then
+				return false
+			end
+		end
+		return true
+	end
+	local function near_box(r, own)
+		local d = math.huge
 		for _, q in ipairs(syms) do
+			d = q.id == own and apart(r, q, d) or d
+		end
+		for _, q in ipairs(around(sym_cells, r, d)) do
+			if q.id ~= own and apart(r, q, d) < d then
+				return false
+			end
+		end
+		return true
+	end
+	local function free(r, own, run)
+		for _, q in ipairs(around(sym_cells, r, 0)) do
 			if q.id ~= own and overlap(r, q) then
 				return false
 			end
 		end
-		for _, q in ipairs(blocks) do
+		for k = gridded + 1, #blocks do
+			cell_add(block_cells, blocks[k])
+		end
+		gridded = #blocks
+		for _, q in ipairs(around(block_cells, r, 0)) do
 			if overlap(r, q) then
 				return false
 			end
 		end
-		for _, q in ipairs(wires) do
+		for _, q in ipairs(around(wire_cells, r, 0)) do
 			if overlap(r, q.run == run and q or q.wide) then
 				return false
 			end
 		end
-		return not run or off_walls(r, nil, run)
+		return not run or off_walls(r, nil, run) and near_run(r, run)
 	end
 	-- ([FP_RUN_LABEL_LISTS] what run's rectangles rs meet, as free() sees
-	-- it, "label, line": a label with no free spot's, for a check)
+	-- it, "label, line": a label with no free spot's, for a check;
+	-- [FP_LABEL_NEAR_OWN] "other run" nearer another run than its own)
 	local function met(rs, run)
 		local t = {}
 		for _, r in ipairs(rs) do
@@ -2984,9 +3094,10 @@ local function build_lines(y)
 				t.wall = t.wall or overlap(r, q)
 			end
 			t.frame = t.frame or not framed(r, nil, run)
+			t["other run"] = t["other run"] or not near_run(r, run)
 		end
 		local out = {}
-		for _, k in ipairs({"symbol", "label", "own line", "line", "wall", "frame"}) do
+		for _, k in ipairs({"symbol", "label", "own line", "line", "wall", "frame", "other run"}) do
 			out[#out + 1] = t[k] and k or nil
 		end
 		return table.concat(out, ", ")
@@ -3026,6 +3137,29 @@ local function build_lines(y)
 				break
 			end
 		end
+		-- [FP_LABEL_NEAR_OWN] (the user's) that one nearer another box's
+		-- symbol than its own: the candidates by how far the other symbols
+		-- are (to 2 units and 2 em; the farthest side first), the first free
+		-- one nearer its own; none, not free (a listing's entry, else where
+		-- it went)
+		if found and avoid and not near_box(c[5], own) then
+			local by, lim = {}, 2 * s + 2 * tm
+			for k, cd in ipairs(cands) do
+				local far = lim
+				for _, q in ipairs(syms) do
+					far = q.id ~= own and apart(cd[5], q, far) or far
+				end
+				by[k] = {cd, far, k}
+			end
+			table.sort(by, function(a, b) return a[2] > b[2] or a[2] == b[2] and a[3] < b[3] end)
+			found = false
+			for _, o in ipairs(by) do
+				if free(o[1][5], own) and near_box(o[1][5], own) then
+					c, found = o[1], true
+					break
+				end
+			end
+		end
 		for j = 5, #c do
 			c[j].own = own
 			blocks[#blocks + 1] = c[j]
@@ -3059,6 +3193,7 @@ local function build_lines(y)
 			cz = b.z + uz * cu + vz * cv, ux = ux, uz = uz, hw = (x1 - x0) / 2 * s,
 			hh = (z1 - z0) / 2 * s, strokes = strokes}
 		b.sym = syms[#syms]
+		cell_add(sym_cells, b.sym)
 		-- A stack's leader, from the wall's point to its column
 		if b.slot == 1 then
 			add(b.wx, b.wz, b.x, b.z, col)
@@ -3224,8 +3359,6 @@ local function build_lines(y)
 	-- colour.
 	local _, away, drawn, _, _, twins = plan_paths()
 	label_at, label_text, lines_twins = {}, {}, next(twins) ~= nil
-	-- ([FP_RUN_LABEL_LISTS] the ticks drawn)
-	local ticked = {}
 	-- The runs' lines as the labels' obstacles: each curve's fourth points
 	-- joined (a run's twins one run); wide, another run's line as far off
 	-- as the labels' own (the user: a label nearer another run was taken
@@ -3244,6 +3377,9 @@ local function build_lines(y)
 					ux = (q[1] - a[1]) / l, uz = (q[2] - a[2]) / l, hw = l / 2, hh = 0, run = own}
 				w.wide = {cx = w.cx, cz = w.cz, ux = w.ux, uz = w.uz, hw = w.hw + clr, hh = clr}
 				wires[#wires + 1] = w
+				cell_add(wire_cells, w, w.wide)
+				mine[own] = mine[own] or {}
+				table.insert(mine[own], w)
 			end
 		end
 	end
@@ -4840,7 +4976,7 @@ do
 		set_avoid = function(v) avoid, lines_key = v, nil end,
 		set_listing = function(v) listing, lines_key = v, nil end,
 		placed_lists = function() return placed_lists end, crosses = crosses,
-		entry_text = entry_text,
+		entry_text = entry_text, apart = apart,
 		set_boxes3d_key = function(v) boxes3d_key = v end})
 end
 end
