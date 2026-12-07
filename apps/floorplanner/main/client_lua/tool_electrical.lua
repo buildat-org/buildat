@@ -430,18 +430,17 @@ local function label_u(ux, uz)
 	return ux, uz
 end
 
--- The box whose symbol is at x, z, but skip's
-local function box_at(x, z, skip)
+-- The box whose symbol is at x, z (or reach mm off it), but skip's
+local function box_at(x, z, skip, reach)
 	if not x then
 		return nil
 	end
 	-- Anywhere on its symbol: a wall box's reaches about 2 units into
 	-- the room, a ceiling box's is round its point (a click on a switch's
-	-- lever missed it, the room under it taken: the user); with the Run
-	-- tool 100 mm off it too ([FP_RUN_HANDLE_SHAPES]; the user: "too easy
-	-- to accidentally add a handle very close to the target box")
+	-- lever missed it, the room under it taken: the user)
 	local best, bd, s = nil, math.huge, sym_unit()
-	local snap, reach = snap_radius() * 1.5, S.tool == "erun" and 100 or 0
+	local snap = snap_radius() * 1.5
+	reach = reach or 0
 	for _, b in ipairs(boxes_here()) do
 		local o = b.wall and s or 0
 		local dd = geom.len(b.x + b.vx * o - x, b.z + b.vz * o - z)
@@ -488,17 +487,21 @@ end
 -- with some rounding (about 50 radius or so) at the handles"). No points:
 -- one arc BOW of its chord deep, to the left as seen from the run's end
 -- toward the board (rev: its b). One point: one arc as deep as the point
--- is off the chord, on its side. More: straight through them, each
--- corner a CORNER mm arc (smaller where a segment is too short for two
--- turns). Drawn and picked only: the length is the points' path's (one
--- point dragged onto its arc's middle, elec_drag_update: short of the
--- arc's by 1 % at a 20 % deep arc, 10 % at a half circle; one placed off
--- the bisector by the Run tool's click: its path's). The second table: each segment's piece's middle on the
--- line, where a point is added from; the third: each point's handle (its
--- arc's middle, else the point).
--- simplified: a bow 10 % of the chord, 600 mm at most, a corner 50 mm, the
+-- is off the chord, on its side, a half circle at most (a point far off
+-- a short chord drew nearly a full circle). More: straight through
+-- them, each corner a CORNER mm arc (smaller where a segment is too
+-- short for two turns, or where its middle would be over CORNER_GAP off
+-- the point). Drawn and picked only: the length is the points' path's
+-- (one point dragged onto its arc's middle, elec_drag_update: short of
+-- the arc's by 1 % at a 20 % deep arc, 10 % at a half circle; one off the
+-- bisector, by the Run tool's click, or deeper than a half circle: its
+-- path's, longer). The second table: each segment's piece's middle on
+-- the line, where a point is added from; the third: each point's handle
+-- (its arc's middle, else the point).
+-- simplified: a bow 10 % of the chord, 600 mm at most, a corner 50 mm (its
+-- middle 21 mm off the point at most: a right angle's 20.7), the
 -- same at any zoom; 16 lines an arc, 32 an arc through a point, 6 a corner
-local BOW, BOW_MAX, BOW_N, CORNER, CORNER_N = 0.1, 600, 16, 50, 6
+local BOW, BOW_MAX, BOW_N, CORNER, CORNER_N, CORNER_GAP = 0.1, 600, 16, 50, 6, 21
 local function bowed(pts, rev)
 	local n, a, b = #pts, pts[1], pts[#pts]
 	local out, mids, at = {a}, {}, {}
@@ -511,7 +514,8 @@ local function bowed(pts, rev)
 	elseif n == 3 then
 		local dx, dz, p = b[1] - a[1], b[2] - a[2], pts[2]
 		local l = geom.len(dx, dz)
-		arc(out, a, b, l > 0 and ((p[2] - a[2]) * dx - (p[1] - a[1]) * dz) / l or 0, 2 * BOW_N)
+		local h = l > 0 and ((p[2] - a[2]) * dx - (p[1] - a[1]) * dz) / l or 0
+		arc(out, a, b, math.max(-l / 2, math.min(l / 2, h)), 2 * BOW_N)
 		mids[1], at[2], mids[2] = out[1 + BOW_N / 2], out[1 + BOW_N], out[1 + 3 * BOW_N / 2]
 	else
 		for k = 2, n - 1 do
@@ -522,8 +526,10 @@ local function bowed(pts, rev)
 			local turn = cr and math.atan2(math.abs(cr), ax * bx + az * bz)
 			if turn and turn > 1e-3 then
 				-- (from where the turn starts, s, round its centre o)
+				-- (its middle at most CORNER_GAP off the point, t tan(turn / 4):
+				-- a sharp turn's rounding missed the point by 500 mm)
 				local tn = math.tan(turn / 2)
-				local t = math.min(CORNER * tn, la / 2, lb / 2)
+				local t = math.min(CORNER * tn, la / 2, lb / 2, CORNER_GAP / math.tan(turn / 4))
 				local r, g, ux, uz = t / tn, cr > 0 and 1 or -1, ax / la, az / la
 				local sx, sz = c[1] - ux * t, c[2] - uz * t
 				local ox, oz = sx - uz * g * r, sz + ux * g * r
@@ -742,6 +748,20 @@ local function run_at(x, z)
 		end
 	end
 	return best
+end
+
+-- [FP_RUN_HANDLE_SHAPES] **The box a Run tool click takes**: on its
+-- symbol, else within 100 mm of it (the user: "too easy to accidentally
+-- add a handle very close to the target box"), but not the run's start
+-- box that far, nor any box that far from a click on a run's line while
+-- no run is drawn (it selects the run)
+local function run_box_at(x, z)
+	local dr = S.elec.draw
+	local b = box_at(x, z)
+	if b or not dr and run_at(x, z) then
+		return b
+	end
+	return box_at(x, z, dr and dr.a, 100)
 end
 
 -- A run's handles: its points (pt, its index; a lone one on its arc's
@@ -980,9 +1000,17 @@ function E.elec_drag_update(dg)
 		dg.x, dg.z = snapped_cursor()
 		-- [FP_RUN_HANDLE_SHAPES] A run's lone point onto its chord's
 		-- bisector, its arc's middle: the arc's depth all a drag changes;
-		-- not at an end, where a drop takes it away (elec_drag_end)
+		-- not at an end, where a drop takes it away (elec_drag_end). The
+		-- chord as drawn: a stacked box's end at its symbol (stack_ends).
+		-- simplified: that end turned toward the cursor, not the point
+		-- projected (a few mm on a 1.3 unit circle)
 		local p = E.elec_derived().runs[dg.run].pts
-		local a, b = p[1], p[#p]
+		local e, here = doc().ents[dg.run], {}
+		for _, h in ipairs(boxes_here()) do
+			here[h.id] = h
+		end
+		local q = dg.x and stack_ends(drag_pts(dg), here[e.ints.a], here[e.ints.b]) or p
+		local a, b = q[1], q[#q]
 		local dx, dz = b[1] - a[1], b[2] - a[2]
 		if dg.x and #p == (dg.ins and 2 or 3) and (dx ~= 0 or dz ~= 0) and
 				math.min(geom.len(dg.x - a[1], dg.z - a[2]),
@@ -1293,7 +1321,7 @@ E.tools.erun = {
 	end,
 	press = function()
 		local x, z = cursor_floor()
-		local b = box_at(x, z)
+		local b = run_box_at(x, z)
 		local dr = S.elec.draw
 		if not dr then
 			if not b then
@@ -1358,6 +1386,10 @@ E.tools.erun = {
 			end
 			-- Kept, chained: the next from the box this one ends at
 			S.elec.draw = keep and {a = b.id, layout = S.layout, pts = {}, chain = true} or nil
+		elseif b then
+			-- (its start box's symbol: said, not silently nothing)
+			doc().notice("The run starts at " .. E.elec_name(b.id) ..
+					": click another box, or off its symbol for a point", "error")
 		elseif not b and x and dr.chain then
 			-- (the chain's end, the tool kept)
 			S.elec.draw = nil
@@ -1373,7 +1405,7 @@ E.tools.erun = {
 	end,
 	guide = function(g, hl)
 		local x, z = cursor_floor()
-		local b = box_at(x, z)
+		local b = run_box_at(x, z)
 		local dr = S.elec.draw
 		local c = current_circuit()
 		if not dr then
@@ -1381,12 +1413,12 @@ E.tools.erun = {
 					"(none)") .. " at " .. E.elec_name(b.id) or
 					"click a box or the board to start a run"
 		elseif dr.chain then
-			g.left = b and b.id ~= dr.a and "run on to " .. E.elec_name(b.id) or
-					"click: end the chain"
+			g.left = b and (b.id ~= dr.a and "run on to " .. E.elec_name(b.id) or
+					"the chain is at " .. E.elec_name(b.id)) or "click: end the chain"
 			g.note = "Esc: end the chain"
 		else
-			g.left = b and b.id ~= dr.a and "end the run at " .. E.elec_name(b.id) or
-					"a point of the run here"
+			g.left = b and (b.id ~= dr.a and "end the run at " .. E.elec_name(b.id) or
+					"the run starts at " .. E.elec_name(b.id)) or "a point of the run here"
 			g.note = "Esc: give the run up; another floor: a riser"
 		end
 	end,
@@ -5333,7 +5365,7 @@ function E.elec_overlay(line, dashed)
 	end
 	-- **The tooltip**: what the pointer is on, named
 	if x and not E.over_ui() then
-		local b = box_at(x, z)
+		local b = S.tool == "erun" and run_box_at(x, z) or box_at(x, z)
 		local r = not b and run_at(x, z)
 		if b or r then
 			world_label(x, 0, z - 24 * mm_per_px(), tip(b and b.id or r))

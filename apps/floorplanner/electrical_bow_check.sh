@@ -16,7 +16,9 @@
 # flipped with the point dragged across the chord; a second point added
 # from the arc's quarter, the run straight through both, the corners
 # rounded 50 mm; the Run tool's click 151 mm off a box's reach a point,
-# one 81 mm off the run's end at the box. Shots of the living room and
+# one 81 mm off the run's end at the box, and with no run drawn a click
+# on a run's line near a box the run; a sharp turn's rounding within 21
+# mm of its point. Shots of the living room and
 # the kitchen with labels on, of the run with its point, flipped and with
 # two, and of the Run tool's point by KJ (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_bow_check.sh
@@ -94,6 +96,11 @@ C
 	drag 621 581 500 630; echo "sync 5000"
 	echo "event fp_elec where two"; echo "event fp_elec curves two"
 	echo "frames 3"; echo "screenshot $t/two.png"
+	# The first point (4000, 1400) dragged to (6100, 1900): turns of 153
+	# and 173 degrees
+	drag 500 630 1130 480; echo "sync 5000"
+	echo "event fp_elec where sharp"; echo "event fp_elec curves sharp"
+	echo "frames 3"; echo "screenshot $t/sharp.png"
 	# The Run tool (symbols 30 mm, a ceiling box's reach 1.3 of them, 39 mm):
 	# from a new ceiling box at (6600, 3600) a click 151 mm west off KJ's
 	# reach, at (7310, 2000), a point (7300 to the grid); one 81 mm off, at
@@ -105,6 +112,10 @@ event fp_elec view 7500 3000 3000 ebox 4 0
 frames 5
 C
 	click_at 530 270; echo "wait_log 5000 fp elec: box placed"; echo "sync 5000"
+	echo "event fp_elec view 7500 3000 3000 erun 2"; echo "frames 5"
+	# (no run drawn: a click on KJ-Kitchen 2's line 127 mm off KJ, at
+	# (7457, 2120), takes the run, not KJ, with Select)
+	click_at 787 714; echo "frames 3"; echo "event fp_elec sel runreach"
 	echo "event fp_elec view 7500 3000 3000 erun 2"; echo "frames 5"
 	click_at 530 270; echo "frames 3"; click_at 743 750; echo "frames 3"
 	echo "screenshot $t/reach.png"; click_at 764 750
@@ -211,7 +222,17 @@ for k, c in enumerate(corner):
 	ends = max(to_line(turn[0], line), to_line(turn[6], line))
 	print("the corner at %s: radius %.1f, its ends %.2f mm off the points' lines" % (c, r, ends))
 	assert abs(r - 50) < (1 if k == 0 else 3) and ends < 0.2, (c, r, ends)
-# The Run tool: a click 151 mm off KJ's reach a point, one 81 mm off KJ
+# A sharp turn's rounding within 21 mm of its point: the first point
+# moved to (6100, 1900), turns of 153 and 173 degrees
+assert re.search(r"fp elec where sharp: run Living B-SW E: pts 6100 1900 4975 1400\n", log), \
+	re.findall(r"fp elec where sharp: run Living B-[^\n]*", log)
+sharp = curves("sharp")["Living B-SW E"][1]
+gaps = [to_line(c, sharp) for c in ((6100, 1900), (4975, 1400))]
+print("sharp turns: the line %.1f and %.1f mm off their points" % tuple(gaps))
+assert all(g < 21.2 for g in gaps), gaps
+# The Run tool: no run drawn, a click on a run's line near a box takes the
+# run; drawing, a click 151 mm off KJ's reach a point, one 81 mm off KJ
+assert "fp elec sel runreach: run KJ-Kitchen 2\n" in log, re.findall(r"fp elec sel runreach: [^\n]*", log)
 assert re.search(r"fp elec where reach: run ceiling box \d+-KJ: pts 7300 2000\n", log), \
 	re.findall(r"fp elec where reach: run ceiling box [^\n]*", log)
 worst = 0
@@ -250,4 +271,4 @@ print("each run's labels along its curve, half way but %s" % (", ".join(sorted(m
 assert len(moved) <= 4, moved
 PY
 echo "PASS: runs bowed by their side from the board, picked on the curve, one point an arc flipping with it, two straight with rounded corners, labelled along it (half way, else off other labels), the Run tool's box reach"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/point.png $t/living.png $t/kitchen.png $t/flip.png $t/two.png $t/reach.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/point.png $t/living.png $t/kitchen.png $t/flip.png $t/two.png $t/sharp.png $t/reach.png"; fi
