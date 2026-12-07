@@ -141,11 +141,14 @@ for run in p d d125; do
 	d) size=1280x720 touch=0 tap=click;;
 	d125) size=1280x720 touch=0 tap=click font=125;;
 	esac
+	# Editing: the shell's corner on a phone, the toolbar's Mode dropdown
+	# on a desktop
+	if [ $touch = 1 ]; then edit='tap Button "Start editing"'; else edit=$(fp_mode); fi
 	{
 		cat <<C
 wait_log 60000 Entered the plan
 frames 3
-$tap Button "Start editing"
+$edit
 sync 5000
 frames 10
 C

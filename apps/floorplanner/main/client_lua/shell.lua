@@ -1713,9 +1713,9 @@ magic.SubscribeToEvent("command_seq:fp_touch_targets", function(_, data)
 						c:GetChild(0)
 				if l and (l:GetTypeName() == "Text" or t == "LineEdit") then
 					label = tostring(l.text):gsub("[\n\"]", " "):sub(1, 24)
-				elseif t == "Button" then
+				elseif t == "Button" or t == "DropDownList" then
 					-- (a button not led by its text by its name: a palette
-					-- row, "palette <n>")
+					-- row, "palette <n>"; a dropdown's, "fp_mode")
 					label = c:GetName()
 				end
 				out[#out + 1] = string.format("%s \"%s\" %d %d %d %d", t, label,

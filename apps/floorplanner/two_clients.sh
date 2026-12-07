@@ -58,10 +58,10 @@ client BUILDAT_FP adm adminpass12 "$code" "$out/adm.txt" "$out/adm.log" \
 	{ echo "FAIL: the admin's client ($out/adm.log)"; exit 1; }
 grep -a "admin result" "$out/adm.log" | sed 's/.*accounts: /admin: /'
 
-# 1 and 2. "Start editing" is clicked by its text. A and B read
+# 1 and 2. Editing picked in the toolbar's Mode dropdown. A and B read
 # their drives from fifos, fed as the other gets on: B joins while A
 # edits, and edits once A is gone
-edit='click Button "Start editing"'
+edit=$(fp_mode)
 mkfifo "$out/a.fifo" "$out/b.fifo"
 client BUILDAT_FP pl plpass1234 "" - "$out/a.log" BUILDAT_FP_PLAN=p1 < "$out/a.fifo" &
 ca=$!

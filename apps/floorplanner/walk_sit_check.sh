@@ -23,7 +23,7 @@ fwd() { # <px>: a middle drag up, 10 px (100 mm walked) a step
 cat > "$t/cmds" <<C
 wait_log 60000 Entered the plan
 frames 3
-click Button "Start editing"
+$(fp_mode)
 sync 5000
 event fp_elec cam3d 3000 1600 1000 0 0
 frames 3

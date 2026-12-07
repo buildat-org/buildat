@@ -40,7 +40,7 @@ run() { # <user dir> <cmds> <log> [plan]
 	cat <<C
 wait_log 60000 Entered the plan
 frames 3
-click Button "Start editing"
+$(fp_mode)
 sync 5000
 C
 	for w in "0 0 6000 0" "6000 0 6000 4000" "6000 4000 0 4000" "0 4000 0 0"; do
@@ -172,7 +172,7 @@ face() { look "$1" "$2"; press; }
 	cat <<C
 wait_log 60000 Entered the plan
 frames 3
-click Button "Start editing"
+$(fp_mode)
 sync 5000
 event fp_elec lights loaded
 event fp_elec viewset minute 1380
@@ -247,7 +247,7 @@ pick() { # <x> <y> <item>: the panel's dropdown nearest x y, its item
 	cat <<C
 wait_log 60000 Entered the plan
 frames 3
-click Button "Start editing"
+$(fp_mode)
 sync 5000
 event fp_elec lampobjs
 wait_log 5000 fp elec: lampobjs

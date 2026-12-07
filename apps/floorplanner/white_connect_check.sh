@@ -41,7 +41,7 @@ cd "$here/Build"
 cat > "$t/refl.cmds" <<C
 wait_log 60000 Entered the plan
 frames 3
-click Button "Start editing"
+$(fp_mode)
 sync 5000
 frames 3
 click Button "New entry"

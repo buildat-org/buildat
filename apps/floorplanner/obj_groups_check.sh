@@ -56,7 +56,7 @@ start() {
 	cat <<C
 wait_log 60000 Entered the plan og
 frames 3
-click Button "Start editing"
+$(fp_mode)
 wait_log 5000 Privileges:
 frames 3
 C

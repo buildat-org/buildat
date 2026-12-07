@@ -47,7 +47,7 @@ delay 1000
 click Button "Import"
 wait_log 60000 Entered the plan
 delay 3000
-click Button "Start editing"
+$(fp_mode)
 delay 2000
 C
 	for what in furniture door node; do

@@ -399,11 +399,6 @@ do
 			set_view(S.view)
 			again()
 		end)
-		panel.check(w, "Material ids shown", S.show_ids, function()
-			S.show_ids = not S.show_ids
-			S.dirty = true
-			again()
-		end)
 		panel.field(w, "Eye mm", S.eye, function(t)
 			local v = tonumber(t)
 			if v and v > 0 then

@@ -155,7 +155,7 @@ frames 3
 click Button "Import"
 wait_log 20000 Entered the plan old
 frames 3
-click Button "Start editing"
+$(fp_mode)
 wait_log 5000 Privileges:
 frames 3
 event fp_objgroup tofloor

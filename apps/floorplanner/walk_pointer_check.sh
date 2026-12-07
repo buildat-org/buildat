@@ -26,7 +26,7 @@ drag() { # <dx>: the mouse from the window's middle, then back to it
 cat > "$t/cmds" <<C
 wait_log 60000 Entered the plan
 frames 3
-click Button "Start editing"
+$(fp_mode)
 sync 5000
 event fp_wall 0 4000 6000 4000
 sync 5000

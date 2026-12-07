@@ -73,7 +73,7 @@ text sk
 keypress return
 wait_log 20000 Entered the plan sk
 frames 3
-click Button "Start editing"
+$(fp_mode)
 wait_log 5000 Privileges:
 frames 3
 event fp_notices seconds 0.2
