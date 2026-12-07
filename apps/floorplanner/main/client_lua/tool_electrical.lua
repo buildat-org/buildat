@@ -2471,51 +2471,50 @@ local function symbol(seg, b, kinds)
 	local role = i.role
 	if role == R.outlet then
 		-- A socket outlet, one symbol for all its sockets, as the national
-		-- sheets draw them ([FP_MULTI_OUTLET_SYMBOLS]). Earthed (Schuko): a
-		-- closed half circle, its round side to the wall, the earth bar
-		-- across the round side, a stroke a socket from it to the wall: 1
-		-- straight, 2 a V, 3 the V and the straight one, 4 fanned (more:
-		-- fanned closer). Data: a rectangle along the wall (telerasia), a
-		-- stub a socket from it to the wall. As wide as a single whatever
-		-- the count
+		-- sheets draw them ([FP_MULTI_OUTLET_SYMBOLS]), the body at the wall
+		-- and the strokes into the room ([FP_OUTLET_FLIP]). Earthed
+		-- (Schuko): a closed half circle, its flat side on the wall, the
+		-- earth bar across the round side, a stroke a socket from it into
+		-- the room: 1 straight, 2 a V, 3 the V and the straight one, 4
+		-- fanned (more: fanned closer). Data: a rectangle along the wall
+		-- (telerasia), a stub a socket from it into the room. As wide as a
+		-- single whatever the count
 		local n = i.count
 		if i.outlet == 1 then
-			rect(-1, 0.6, 1, 1.6)
+			rect(-1, 0, 1, 1)
 			for k = 1, n do
 				local o = (k - (n + 1) / 2) * 2 / n
-				seg(o, 0, o, 0.6)
+				seg(o, 1, o, 1.6)
 			end
 		else
-			-- ([FP_SYMBOLS_LAMPS_3PH] 3-phase, 5-pin, the sheet's
-			-- "3-vaihepistorasia, viisikoskettiminen": the half circle and
-			-- the bar a unit further out on one stem, three slashes across
-			-- it (L1 L2 L3) and a dot on a stub off it (N); one symbol
-			-- whatever the count)
-			local o = i.outlet == 2 and 1 or 0
 			for a = 0, 7 do
-				local a0, a1 = math.pi + a / 8 * math.pi, math.pi + (a + 1) / 8 * math.pi
-				seg(math.cos(a0), o + 1.6 + math.sin(a0), math.cos(a1), o + 1.6 + math.sin(a1))
+				local a0, a1 = a / 8 * math.pi, (a + 1) / 8 * math.pi
+				seg(math.cos(a0), math.sin(a0), math.cos(a1), math.sin(a1))
 			end
-			seg(-1, o + 1.6, 1, o + 1.6)
-			seg(-1.3, o + 0.6, 1.3, o + 0.6)
-			if o > 0 then
-				seg(0, 0, 0, 1.6)
-				for k = 0, 2 do
-					seg(-0.35, 0.1 + 0.3 * k, 0.35, 0.5 + 0.3 * k)
+			seg(-1, 0, 1, 0)
+			seg(-1.3, 1, 1.3, 1)
+			if i.outlet == 2 then
+				-- ([FP_SYMBOLS_LAMPS_3PH] 3-phase, 5-pin, the sheet's pm-02
+				-- "3-vaihepistorasia, viisikoskettiminen": a stem from the bar,
+				-- four slashes across it, the one nearest the body (N) past it
+				-- to a filled dot; one symbol whatever the count)
+				seg(0, 1, 0, 2.6)
+				for k = 0, 3 do
+					local c = 1.65 + 0.25 * k
+					seg(0.35, c + 0.2, k == 0 and -0.7 or -0.35, k == 0 and c - 0.4 or c - 0.2)
 				end
-				seg(0, 1.3, 0.55, 1.3)
 				-- (filled: thick rings in one another)
 				for _, r in ipairs({0.15, 0.1, 0.05}) do
-					circle(0.7, 1.3, r, 8, true)
+					circle(-0.7, 1.25, r, 8, true)
 				end
 				n = 0
 			end
 			-- Each stroke at t across (-1 to 1): from the half circle at
-			-- t × 45° off the wall's normal to the wall at 1.3 t
+			-- t × 45° off the wall's normal into the room, 1.6 out, at 1.3 t
 			for k = 1, n do
 				local t = n == 1 and 0 or -1 + 2 * (k - 1) / (n - 1)
 				local a = t * math.pi / 4
-				seg(math.sin(a), 1.6 - math.cos(a), 1.3 * t, 0)
+				seg(math.sin(a), math.cos(a), 1.3 * t, 1.6)
 			end
 		end
 	elseif role == R.switch then

@@ -19,7 +19,8 @@
 # a two-gang switch box's one symbol as wide as a single
 # ([FP_MULTI_OUTLET_SYMBOLS]). The lamp points' thick X, the ceiling's
 # tick and the wall's bar, the 3-phase outlet's slashes and N dot
-# ([FP_SYMBOLS_LAMPS_3PH]). Boxes 200 mm
+# ([FP_SYMBOLS_LAMPS_3PH]). The outlets' bodies at the wall, their
+# strokes into the room ([FP_OUTLET_FLIP]). Boxes 200 mm
 # apart on one wall, every label on: the label blocks overlapping one
 # another or a symbol, without and with the avoidance; the unnamed box's
 # name what the panels call it, one role text ([FP_ELEC_UX]). The
@@ -388,21 +389,29 @@ assert fr["switch 1-way+1-way"] == (one[0] + 2, two[1], one[2]), fr
 assert fr["switch 2-way (vaihto)+1-way"] == (two[0] + 2,) + two[1:], fr
 assert fr["switch 2-way (vaihto)+2-way (vaihto)"] == (two[0] + 4,) + two[1:], fr
 assert float(fr["switch 1-way+intermediate (risti)"][1]) > float(two[1]) + 1, fr
-# Where the parts are (v from the wall's face): a Schuko's earth bar,
-# its widest level line, at the half circle's wall side and nearer the
-# wall than its flat side; a double's two strokes at the wall apart, one
-# each side; a 1-way + 2-way box's two slashes (0.6 long) on the room
-# side's lever (past the circle's middle, v 1)
+# Where the parts are (v from the wall's face): a Schuko's flat side on
+# the wall, its earth bar, its widest level line, at the half circle's
+# room side, farther out than its other level lines; a double's two
+# strokes apart at the symbol's room edge, one each side, from the half
+# circle ([FP_OUTLET_FLIP]); a data outlet's rectangle on the wall, its
+# stubs from it into the room; a 1-way + 2-way box's two slashes (0.6
+# long) on the room side's lever (past the circle's middle, v 1)
 ln = dict((m[0], [tuple(map(float, l.rstrip("t").split(","))) + (l.endswith("t"),)
 	for l in m[1].split()]) for m in re.findall(r"fp elec lines: ([^:]+): ([^\n]*)", log))
 s1 = ln["outlet 0 x1"]
 level = [l for l in s1 if l[1] == l[3]]
 bar = max(level, key=lambda l: abs(l[2] - l[0]))
-arc = [l for l in s1 if l[1] != l[3] and min(l[1], l[3]) > 0]
-assert abs(bar[1] - min(min(l[1], l[3]) for l in arc)) < 0.01, (bar, s1)
-assert all(l[1] > bar[1] for l in level if l != bar), (bar, s1)
-ends = sorted(x for l in ln["outlet 0 x2"] for x, z in ((l[0], l[1]), (l[2], l[3])) if z == 0)
+arc = [l for l in s1 if l[1] != l[3] and max(l[1], l[3]) < 1.59]
+assert abs(bar[1] - max(max(l[1], l[3]) for l in arc)) < 0.01, (bar, s1)
+assert min(min(l[1], l[3]) for l in arc) == 0 and all(l[1] < bar[1] for l in level if l != bar), (bar, s1)
+s2 = ln["outlet 0 x2"]
+ends = sorted(x for l in s2 for x, z in ((l[0], l[1]), (l[2], l[3])) if abs(z - 1.6) < 0.01)
 assert len(ends) == 2 and ends[0] < -0.5 and ends[1] > 0.5, ends
+assert all(abs(math.hypot(l[0], l[1]) - 1) < 0.01 for l in s2 if max(l[1], l[3]) > 1.59), s2
+dt = ln["outlet 1 x2"]
+body = [l for l in dt if max(l[1], l[3]) <= 1]
+assert len(body) == 4 and min(min(l[1], l[3]) for l in body) == 0, dt
+assert all(min(l[1], l[3]) == 1 and max(l[1], l[3]) == 1.6 for l in dt if l not in body), dt
 sl = [l for l in ln["switch 2-way (vaihto)+1-way"] if 0.57 < math.hypot(l[2] - l[0], l[3] - l[1]) < 0.63]
 assert len(sl) == 2 and all((l[1] + l[3]) / 2 > 1 for l in sl), sl
 # **Lamp points, a 3-phase outlet** ([FP_SYMBOLS_LAMPS_3PH]): a ceiling
@@ -410,8 +419,10 @@ assert len(sl) == 2 and all((l[1] + l[3]) / 2 > 1 for l in sl), sl
 # across one leg near its end; a wall lamp box's seinävalopiste the X on
 # a thin bar along the wall, longer than the X is wide, the X's wall side
 # ends on it; a 3-phase outlet one symbol at every count, the Schuko's a
-# unit deeper: its stem from the wall to the earth bar, three slashes
-# across the stem, the N dot (thick rings) off it beside the bar
+# unit deeper, the sheet's pm-02 turned ([FP_OUTLET_FLIP]): its stem
+# from the earth bar into the room to the symbol's edge, four slashes
+# across the stem, the one nearest the bar past it to the N dot (thick
+# rings, around that slash's end)
 th = dict(re.findall(r"fp elec segs: ([^:]+): \d+, [\d.]+ [\d.]+, thick (\d+)", log))
 def length(l):
 	return math.hypot(l[2] - l[0], l[3] - l[1])
@@ -437,13 +448,17 @@ assert fr["outlet 2 x1"][1] == fr["outlet 0 x1"][1], fr
 assert abs(float(fr["outlet 2 x1"][2]) - float(fr["outlet 0 x1"][2]) - 1) < 0.01, fr
 s3 = ln["outlet 2 x1"]
 bar = max((l for l in s3 if l[1] == l[3]), key=lambda l: abs(l[2] - l[0]))
+depth = float(fr["outlet 2 x1"][2])
 stem = [l for l in s3 if l[0] == l[2] == 0]
-assert len(stem) == 1 and min(stem[0][1], stem[0][3]) == 0 and max(stem[0][1], stem[0][3]) == bar[1], (stem, bar)
-cross = sorted(l[1] - l[0] * (l[3] - l[1]) / (l[2] - l[0]) for l in s3
-	if l[0] < 0 < l[2] and l[1] != l[3] and l[1] < bar[1] and l[3] < bar[1])
-assert len(cross) == 3 and 0 < cross[0] and cross[2] < bar[1], (cross, s3)
+assert len(stem) == 1 and min(stem[0][1], stem[0][3]) == bar[1] and max(stem[0][1], stem[0][3]) == depth, (stem, bar)
+sl = [l for l in s3 if l[0] * l[2] < 0 and l[1] != l[3] and not l[4]]
+cross = sorted((l[1] - l[0] * (l[3] - l[1]) / (l[2] - l[0]), l) for l in sl)
+assert len(cross) == 4 and bar[1] < cross[0][0] and cross[3][0] < depth, (cross, s3)
+n = cross[0][1]
+tip = min(((n[0], n[1]), (n[2], n[3])), key=lambda p: p[0])
+assert all(length(l) < length(n) - 0.3 for c, l in cross[1:]), cross
 dot = [l for l in s3 if l[4]]
-assert th["outlet 2 x1"] == "24" and all(min(l[0], l[2]) > 0.3 and cross[2] < l[1] < bar[1] for l in dot), dot
+assert th["outlet 2 x1"] == "24" and all(math.hypot(l[0] - tip[0], l[1] - tip[1]) < 0.16 for l in dot), (dot, tip)
 # **Close boxes**: the overlapping label blocks (pairs, and blocks over
 # another's symbol) as before the avoidance and with it; the unnamed
 # box's label its panel name, "outlet box N", the one role text (legend
