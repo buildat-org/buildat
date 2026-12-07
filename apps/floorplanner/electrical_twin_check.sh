@@ -6,9 +6,10 @@
 # from the board to J1, two between J1 and J2 (one drawn from J2). Each
 # drawn in its lane beside the shared curve in its own circuit's colour
 # (lanes a line width and a pixel apart, seen on a shot), one set of ticks counting
-# all their conductors, one label each joining their values by " + " in
-# circuit order. With the filter at one circuit a run is alone again, as
-# before. Clicks at a bundle go round its runs.
+# all their conductors ([FP_TICK_N_PE] N's with a ball, PE's with a bar),
+# one label each joining their values by " + " in circuit order. With
+# the filter at one circuit a run is alone again, as before. Clicks at
+# a bundle go round its runs.
 # [FP_VIEW_REMEMBER] Electrical and the plan's look (L) as left: a second
 # client run with the same storage comes back with both.
 #   apps/floorplanner/electrical_twin_check.sh
@@ -83,20 +84,31 @@ def runs(tag):
 	out = {}
 	for m in re.finditer(r"fp elec twins %s: (.+?) \| twins ([^|]*)\| "
 			r"ticks (\S+) \| over '([^']*)' \| cond '([^']*)' \| own (\d+) '([^']*)' '([^']*)' \| "
-			r"at (\S+) (\S+) \| rgb (\d+) (\d+) (\d+)" % tag, log):
+			r"at (\S+) (\S+) \| rgb (\d+) (\d+) (\d+) \| marks (\S*)" % tag, log):
 		g = m.groups()
 		out[g[0]] = {"twins": [x for x in g[1].strip().split(", ") if x],
 			"ticks": g[2], "over": g[3], "cond": g[4], "own": int(g[5]), "self": g[6],
 			"cable": g[7], "at": (float(g[8]), float(g[9])),
-			"rgb": tuple(int(x) for x in g[10:13])}
+			"rgb": tuple(int(x) for x in g[10:13]), "marks": g[13]}
 	return out
 a = runs("all")
 assert len(a) == 8, sorted(a)
 bad = []
 def own_label(m):
 	return "%s: %s" % (m.rsplit(" c", 1)[1], a[m]["cable"])
+# [FP_TICK_N_PE] Each tick's segs: a phase's 1, N's 9 (a ball), PE's 2
+# (a bar), each run's phases first, then N, then PE
+def marks(members):
+	out = []
+	for m in members:
+		t = [x.lstrip("+") for x in a[m]["self"].split()]
+		nn, npe = t.count("N"), t.count("PE")
+		out += ["1"] * (a[m]["own"] - nn - npe) + ["9"] * nn + ["2"] * npe
+	return ",".join(out)
 def bundle(lead, members):
 	l = a[lead]
+	if l["marks"] != marks(members):
+		bad.append("%s: marks %s, not %s" % (lead, l["marks"], marks(members)))
 	if l["twins"] != members:
 		bad.append("%s: twins %s" % (lead, l["twins"]))
 	want = sum(a[m]["own"] for m in members)
@@ -130,8 +142,10 @@ bundle("Main board-J1 c1", ["Main board-J1 c1", "Main board-J1 c2", "Main board-
 bundle("J1-J2 c1", ["J1-J2 c1", "J2-J1 c2"])
 for m in ("J1-Lamp C c3", "J2-Lamp A c1", "J2-Lamp B c2"):
 	if a[m]["twins"] or a[m]["ticks"] != str(a[m]["own"]) or \
-			not a[m]["over"].startswith(own_label(m) + " / "):
+			not a[m]["over"].startswith(own_label(m) + " / ") or a[m]["marks"] != marks([m]):
 		bad.append("%s alone: %s" % (m, a[m]))
+if a["J2-Lamp A c1"]["self"] != "PE N L1" or a["J2-Lamp A c1"]["marks"] != "1,9,2":
+	bad.append("J2-Lamp A: %s" % a["J2-Lamp A c1"])
 # Clicks at J1-J2 go round its two runs
 picks = re.findall(r"fp elec twinpick J1 - J2: (.*)", log)
 if len(picks) != 3 or picks[0] == picks[1] or picks[0] != picks[2]:
@@ -152,4 +166,4 @@ if bad:
 print("ok: %s" % {k: (a[k]["ticks"], a[k]["over"], a[k]["cond"]) for k in
 		("Main board-J1 c1", "J1-J2 c1")})
 PY
-echo "PASS: twins in lanes, ticks summed, labels joined, picked in turn; L and Electrical kept"
+echo "PASS: twins in lanes, ticks summed and marked N and PE, labels joined, picked in turn; L and Electrical kept"

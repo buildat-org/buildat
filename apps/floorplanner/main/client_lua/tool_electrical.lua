@@ -3574,13 +3574,25 @@ local function build_lines(y)
 				end
 			end
 			local function ticks()
-				-- (the ticks: each run's, to eight, in its colour)
-				local tick_cols = {}
+				-- (the ticks: each run's, to eight, in its colour;
+				-- [FP_TICK_N_PE] as the national sheet marks them: its phases
+				-- and others plain, then N with a ball, then PE with a bar
+				-- across, both at the end on the label's side; over eight,
+				-- the others capped. marks: each tick's segs, for a check)
+				local tick_cols, tick_kinds = {}, {}
 				for _, m in ipairs(group) do
 					local mc = grey and der.runs[m].exist and EXIST or
 							circuit_color(d.ents[d.ents[m].ints.circuit])
-					for _ = 1, math.min(der.runs[m].count or 0, 8) do
-						tick_cols[#tick_cols + 1] = mc
+					local k = {N = 0, PE = 0, other = 0}
+					for _, it in ipairs(der.runs[m].items or {}) do
+						local c = (it.name == "N" or it.name == "PE") and it.name or "other"
+						k[c] = k[c] + it.n
+					end
+					k.other = math.min(k.other, 8 - k.N - k.PE)
+					for _, c in ipairs({"other", "N", "PE"}) do
+						for _ = 1, k[c] do
+							tick_cols[#tick_cols + 1], tick_kinds[#tick_kinds + 1] = mc, c
+						end
 					end
 				end
 				local n = #tick_cols
@@ -3588,14 +3600,39 @@ local function build_lines(y)
 					label_at[m] = {mx, mz, ux, uz, n}
 				end
 				label_text[id] = {over = over[1] and table.concat(over, "\n") or "",
-					cond = cond or "", ticks = long > 0 and n or 0, blocks = bl}
+					cond = cond or "", ticks = long > 0 and n or 0, blocks = bl, marks = {}}
 				if long > 0 then
+					-- (the label's side: most of its blocks', else the text's up)
+					local lx, lz = label_u(ux, uz)
+					local wx, wz = (uz + ux * 0.5) * s * 0.7, -(ux - uz * 0.5) * s * 0.7
+					local side = 0
+					for _, r in ipairs(bl) do
+						local dd = (r.cx - mx) * wx + (r.cz - mz) * wz
+						side = side + (dd > 0 and 1 or dd < 0 and -1 or 0)
+					end
+					local up = side > 0 and 1 or side < 0 and -1 or
+							wx * -lz + wz * lx < 0 and -1 or 1
 					for t = 1, n do
 						local o = (t - (n + 1) / 2) * 0.5 * s
 						local tx, tz = mx + ux * o, mz + uz * o
-						add(tx - (uz + ux * 0.5) * s * 0.7, tz + (ux - uz * 0.5) * s * 0.7,
-								tx + (uz + ux * 0.5) * s * 0.7, tz - (ux - uz * 0.5) * s * 0.7,
-								tick_cols[t])
+						local c, n0 = tick_cols[t], #segs
+						add(tx - wx, tz - wz, tx + wx, tz + wz, c)
+						local ex, ez = tx + wx * up, tz + wz * up
+						if tick_kinds[t] == "PE" then
+							add(ex - ux * 0.2 * s, ez - uz * 0.2 * s, ex + ux * 0.2 * s,
+									ez + uz * 0.2 * s, c)
+						elseif tick_kinds[t] == "N" then
+							-- (filled by 8 chords along the run: lines are as thick
+							-- as about 0.03 units, on screen and paper)
+							local r = 0.12 * s
+							for j = 1, 8 do
+								local q = r * ((2 * j - 1) / 8 - 1)
+								local h = math.sqrt(r * r - q * q)
+								local cx, cz = ex - uz * q, ez + ux * q
+								add(cx - ux * h, cz - uz * h, cx + ux * h, cz + uz * h, c)
+							end
+						end
+						label_text[id].marks[t] = (#segs - n0) / 5
 					end
 					-- ([FP_RUN_LABEL_LISTS] where they are, a listing's obstacle)
 					ticked[#ticked + 1] = n > 0 and {cx = mx, cz = mz, ux = ux, uz = uz,
@@ -3750,7 +3787,7 @@ local function build_lines(y)
 			line("a run on a surface", nil, function(x, zz)
 				dashes({{x - 2 * lu, zz}, {x + 2 * lu, zz}}, TEXT, s, add)
 			end)
-			line("ticks across a run: its conductors")
+			line("ticks across a run: a conductor each; ball N, bar PE")
 			if on(1) or st.el_signals then
 				line("nT(A): n travellers of group A")
 				line("S(A): group A's switched live")

@@ -1148,12 +1148,12 @@ local function ctl_command(cmd, arg)
 				t[#t + 1] = name(m)
 			end
 			lines[#lines + 1] = string.format("%s | twins %s | ticks %s | over '%s' | " ..
-					"cond '%s' | own %d '%s' '%s' | at %.1f %.1f | rgb %d %d %d", name(id),
+					"cond '%s' | own %d '%s' '%s' | at %.1f %.1f | rgb %d %d %d | marks %s", name(id),
 					table.concat(t, ", "), tostring(lt.ticks), (lt.over or ""):gsub("\n", " / "),
 					lt.cond or "", math.min(der.runs[id].count or 0, 8),
 					el.items_short(der.runs[id].items, der), der.runs[id].cable, p[1], p[2],
 					math.floor(col.r * 255 + 0.5), math.floor(col.g * 255 + 0.5),
-					math.floor(col.b * 255 + 0.5))
+					math.floor(col.b * 255 + 0.5), table.concat(lt.marks or {}, ","))
 		end
 		table.sort(lines)
 		for _, l in ipairs(lines) do
