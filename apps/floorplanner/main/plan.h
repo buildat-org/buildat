@@ -1093,10 +1093,10 @@ struct Plan
 		const int32_t role = e.ints.at("role");
 		// [FP_LAMP_BOXES] A load's box, as electrical.lua's is_load
 		if(!e.lists.at("lamps").empty() && role != EB_CEILING &&
-				role != EB_DEVICE && role != EB_EQUIPMENT &&
-				!(role == EB_OUTLET && e.ints.at("outlet") == 0))
-			return "Only a ceiling box, a device box, an equipment "
-					"connection or a power outlet links lamps";
+				role != EB_WALL_LAMP && role != EB_DEVICE && role != EB_EQUIPMENT &&
+				!(role == EB_OUTLET && e.ints.at("outlet") != 1))
+			return "Only a ceiling or wall lamp box, a device box, an "
+					"equipment connection or a power outlet links lamps";
 		const int32_t outputs = role == EB_SWITCH || role == EB_CABINET ?
 				e.ints.at("gangs") : role == EB_THERMOSTAT ? 1 : 0;
 		if(role == EB_SWITCH && outputs > 2)
@@ -1139,8 +1139,8 @@ struct Plan
 			for(int32_t id : l){
 				int32_t r = m_ents[id].ints.at("role");
 				if(r != EB_OUTLET && r != EB_DEVICE && r != EB_CEILING &&
-						r != EB_EQUIPMENT)
-					return "An output controls loads: outlets, devices, ceiling "
+						r != EB_WALL_LAMP && r != EB_EQUIPMENT)
+					return "An output controls loads: outlets, devices, lamp "
 							"and equipment boxes";
 			}
 		}

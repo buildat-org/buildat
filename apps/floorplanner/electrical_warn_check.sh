@@ -8,7 +8,9 @@
 # markers drawn in the plan; a click on a box's line selecting it and
 # moving the plan to it, on a run's selecting it, on a circuit's opening
 # its page; the run's section and a run to the lone box fixing theirs; the
-# View panel's Warnings off drawing no markers. Shots of the markers and
+# View panel's Warnings off drawing no markers. A 3-phase outlet's
+# conductors and cable on a 3-phase circuit, its warning on a 1-phase one
+# ([FP_SYMBOLS_LAMPS_3PH]). Shots of the markers and
 # of the page (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_warn_check.sh
 set -u
@@ -78,6 +80,11 @@ sync 5000
 frames 5
 event fp_elec warnings off
 screenshot $t/off.png
+event fp_elec phase3case
+wait_log 10000 fp elec: phase3case
+sync 5000
+event fp_elec dump phase3
+event fp_elec warnings phase3
 quit
 C
 } > "$t/cmds"
@@ -136,6 +143,16 @@ assert s[:4] == ("8", "5", "circuits", "5"), s
 s = warnings("off")[1]
 assert s[:3] == ("8", "0", "circuits"), s
 print("%d warnings as listed by hand; the button's count; the lines' clicks; fixed ones gone; no markers with the toggle off" % len(want))
+# [FP_SYMBOLS_LAMPS_3PH] A 3-phase outlet on a 3-phase 2.5 mm2 circuit
+# from the board: its five conductors, one MMJ 5x2.5; on 1-phase circuit
+# 3 (PE N L1) its warning, after the data outlet's, no other new one
+runs = dict(re.findall(r"fp elec phase3: run ([^:]+): ([^\n]*)", log))
+r = runs["Main board-Power 1"].split(" | ")
+assert r[0] == "PE, N, L1, L2, L3" and r[1] == "MMJ 5x2.5S" and r[2] == "2.5 mm2", r
+got = warnings("phase3")[0]
+assert got == [w for w in want if "Lone" not in w and section not in w][:4] + [
+	"phase3: Power 2: a 3-phase outlet on circuit 3, which has no L2, L3"] + [
+	w for w in want if "Lone" not in w and section not in w][4:], got
 PY
-echo "PASS: the electrical warnings: the list, the count, the page's clicks, the markers and their toggle"
+echo "PASS: the electrical warnings: the list, the count, the page's clicks, the markers and their toggle, a 3-phase outlet's"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/markers.png $t/page.png $t/off.png"; fi

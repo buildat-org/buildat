@@ -17,7 +17,9 @@
 # symbol unit on a shot. The junction box's empty circle. An outlet's
 # symbol by count, one symbol with a stroke a socket, as wide as a single;
 # a two-gang switch box's one symbol as wide as a single
-# ([FP_MULTI_OUTLET_SYMBOLS]). Boxes 200 mm
+# ([FP_MULTI_OUTLET_SYMBOLS]). The lamp points' thick X, the ceiling's
+# tick and the wall's bar, the 3-phase outlet's slashes and N dot
+# ([FP_SYMBOLS_LAMPS_3PH]). Boxes 200 mm
 # apart on one wall, every label on: the label blocks overlapping one
 # another or a symbol, without and with the avoidance; the unnamed box's
 # name what the panels call it, one role text ([FP_ELEC_UX]). The
@@ -266,8 +268,10 @@ u1, u2 = float(sizes("z1")[0]), float(sizes("z2")[0])
 assert abs(u1 - 15) < 0.01 and abs(u2 - 30) < 0.01, (u1, u2)
 assert float(sizes("s1")[0]) == 16 and float(sizes("s2")[0]) == 16, (sizes("s1"), sizes("s2"))
 # On the shots: Living A's lamp at (2000, 2000), the view's middle; its
-# circle's pixels' extent in the flush boxes' blue (25, 63, 191; circuit
-# 3's run passes by in 25, 89, 216), 2.4 units across
+# symbol's pixels' extent in the flush boxes' blue (25, 63, 191; circuit
+# 3's run passes by in 25, 89, 216), 1.78 units across (the
+# kruunuvalopiste's X and its tick, [FP_SYMBOLS_LAMPS_3PH]) and its thick
+# strokes' ends
 def lamp(png):
 	im = Image.open(png).convert("RGB")
 	w, h = im.size
@@ -281,7 +285,7 @@ def lamp(png):
 	return max(xs) - min(xs) + 1
 p1, p2 = lamp(t + "/z1.png"), lamp(t + "/z2.png")
 print("the lamp %d px across at 6000 mm, %d at 3000 (%.2f)" % (p1, p2, p2 / p1))
-assert 34 <= p1 <= 40 and 1.85 <= p2 / p1 <= 2.15, (p1, p2)
+assert 26 <= p1 <= 32 and 1.85 <= p2 / p1 <= 2.15, (p1, p2)
 # Objects: dim (the walls' 0.75, then 0.6), hidden (not drawn: no dim of
 # their own), normal (no dims at all, no outlines)
 assert sizes("hidden")[2:] == ("0.75", "true", "0.00", "false", "1"), sizes("hidden")
@@ -359,10 +363,10 @@ for tag, f, runs, faint, lab in [
 # circuit power (Lone P), an RJ45 one data (Lone D); circuit 3's 6 boxes
 for tag, want in [("g_power", [-1, 18, 3]), ("g_data", [-2, 1, 20]), ("f_c3", [3, 5, 17])]:
 	assert place(tag)[:3] == want, (tag, place(tag))
-# A 20 mm unit: the lamp 2.4 units across, 48 px at 1 mm a pixel
+# A 20 mm unit: the lamp 1.78 units across, 36 px at 1 mm a pixel
 p20 = lamp(t + "/u20.png")
-print("a 20 mm unit: the lamp %d px across (48 wanted), the probe's unit %s px" % (p20, sizes("u20")[0]))
-assert abs(float(sizes("u20")[0]) - 20) < 0.01 and 44 <= p20 <= 52, (p20, sizes("u20"))
+print("a 20 mm unit: the lamp %d px across (36 wanted), the probe's unit %s px" % (p20, sizes("u20")[0]))
+assert abs(float(sizes("u20")[0]) - 20) < 0.01 and 33 <= p20 <= 41, (p20, sizes("u20"))
 # **The junction box an empty circle**: its 12 lines, no inner circle (6)
 segs = re.findall(r"fp elec segs: junction wall (\d): (\d+)", log)
 assert segs == [("1", "12"), ("0", "12")], segs
@@ -389,8 +393,8 @@ assert float(fr["switch 1-way+intermediate (risti)"][1]) > float(two[1]) + 1, fr
 # wall than its flat side; a double's two strokes at the wall apart, one
 # each side; a 1-way + 2-way box's two slashes (0.6 long) on the room
 # side's lever (past the circle's middle, v 1)
-ln = dict((m[0], [tuple(map(float, l.split(","))) for l in m[1].split()]) for m in
-	re.findall(r"fp elec lines: ([^:]+): ([^\n]*)", log))
+ln = dict((m[0], [tuple(map(float, l.rstrip("t").split(","))) + (l.endswith("t"),)
+	for l in m[1].split()]) for m in re.findall(r"fp elec lines: ([^:]+): ([^\n]*)", log))
 s1 = ln["outlet 0 x1"]
 level = [l for l in s1 if l[1] == l[3]]
 bar = max(level, key=lambda l: abs(l[2] - l[0]))
@@ -401,6 +405,45 @@ ends = sorted(x for l in ln["outlet 0 x2"] for x, z in ((l[0], l[1]), (l[2], l[3
 assert len(ends) == 2 and ends[0] < -0.5 and ends[1] > 0.5, ends
 sl = [l for l in ln["switch 2-way (vaihto)+1-way"] if 0.57 < math.hypot(l[2] - l[0], l[3] - l[1]) < 0.63]
 assert len(sl) == 2 and all((l[1] + l[3]) / 2 > 1 for l in sl), sl
+# **Lamp points, a 3-phase outlet** ([FP_SYMBOLS_LAMPS_3PH]): a ceiling
+# box's kruunuvalopiste an X of thick strokes, no circle, a thick tick
+# across one leg near its end; a wall lamp box's seinävalopiste the X on
+# a thin bar along the wall, longer than the X is wide, the X's wall side
+# ends on it; a 3-phase outlet one symbol at every count, the Schuko's a
+# unit deeper: its stem from the wall to the earth bar, three slashes
+# across the stem, the N dot (thick rings) off it beside the bar
+th = dict(re.findall(r"fp elec segs: ([^:]+): \d+, [\d.]+ [\d.]+, thick (\d+)", log))
+def length(l):
+	return math.hypot(l[2] - l[0], l[3] - l[1])
+ce = ln["ceiling"]
+legs = [l for l in ce if length(l) > 2]
+assert len(ce) == 3 and len(legs) == 2 and th["ceiling"] == "3", (ce, th)
+t = [l for l in ce if l not in legs][0]
+mx, mz = (t[0] + t[2]) / 2, (t[1] + t[3]) / 2
+leg = [l for l in legs if abs((l[2] - l[0]) * (t[2] - t[0]) + (l[3] - l[1]) * (t[3] - t[1])) < 1e-3]
+assert len(leg) == 1 and abs(mx) > 0.5 and abs(abs(mx) - abs(mz)) < 0.01, (t, legs)
+l = leg[0]
+assert abs((l[2] - l[0]) * (mz - l[1]) - (l[3] - l[1]) * (mx - l[0])) < 1e-3, (t, l)
+wl = ln["wall lamp"]
+x = [l for l in wl if l[4]]
+bar = [l for l in wl if not l[4]]
+assert len(wl) == 3 and th["wall lamp"] == "2" and len(bar) == 1, (wl, th)
+bar = bar[0]
+assert bar[1] == bar[3] and abs(bar[2] - bar[0]) > max(abs(l[2] - l[0]) for l in x), wl
+assert abs(min(min(l[1], l[3]) for l in x) - bar[1]) < 0.01 and bar[1] > 0, wl
+for c in range(1, 5):
+	assert fr["outlet 2 x%d" % c] == fr["outlet 2 x1"], fr
+assert fr["outlet 2 x1"][1] == fr["outlet 0 x1"][1], fr
+assert abs(float(fr["outlet 2 x1"][2]) - float(fr["outlet 0 x1"][2]) - 1) < 0.01, fr
+s3 = ln["outlet 2 x1"]
+bar = max((l for l in s3 if l[1] == l[3]), key=lambda l: abs(l[2] - l[0]))
+stem = [l for l in s3 if l[0] == l[2] == 0]
+assert len(stem) == 1 and min(stem[0][1], stem[0][3]) == 0 and max(stem[0][1], stem[0][3]) == bar[1], (stem, bar)
+cross = sorted(l[1] - l[0] * (l[3] - l[1]) / (l[2] - l[0]) for l in s3
+	if l[0] < 0 < l[2] and l[1] != l[3] and l[1] < bar[1] and l[3] < bar[1])
+assert len(cross) == 3 and 0 < cross[0] and cross[2] < bar[1], (cross, s3)
+dot = [l for l in s3 if l[4]]
+assert th["outlet 2 x1"] == "24" and all(min(l[0], l[2]) > 0.3 and cross[2] < l[1] < bar[1] for l in dot), dot
 # **Close boxes**: the overlapping label blocks (pairs, and blocks over
 # another's symbol) as before the avoidance and with it; the unnamed
 # box's label its panel name, "outlet box N", the one role text (legend

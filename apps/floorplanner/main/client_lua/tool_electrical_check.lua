@@ -1260,6 +1260,14 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			{1, "Hall B", "Hall outlet 1", 2, nil, "PE,N,L1"}}, {}, "pdfcase")
 	elseif cmd == "warncase" then
 		build_case(WARN_BOXES, WARN_CONTROLS, WARN_CIRCUITS, WARN_RUNS, WARN_SETS)
+	elseif cmd == "phase3case" then
+		-- [FP_SYMBOLS_LAMPS_3PH] (electrical_warn_check, on the warnings'
+		-- case) a 3-phase outlet on a 3-phase circuit from the board, and
+		-- one on the study's 1-phase circuit 3
+		build_case({{"Power 1", R.outlet, 3000, 7000, 3000, 6000, 300, {outlet = 2}},
+			{"Power 2", R.outlet, 1000, 7000, 1000, 6000, 300, {outlet = 2}}}, {},
+			{{7, "Stove", {cond = 31, section = 2, fuse = 16}}},
+			{{7, "Main board", "Power 1", 2}, {3, "SJ", "Power 2", 2}}, {}, "phase3case")
 	elseif cmd == "closecase" then
 		build_case(CLOSE_BOXES, {}, CLOSE_CIRCUITS, CLOSE_RUNS, {}, "closecase")
 	elseif cmd == "bigcase" then
@@ -1347,23 +1355,30 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		-- kinds: its lines and its frame across the wall and out of it
 		-- ([FP_MULTI_OUTLET_SYMBOLS])
 		-- (and every line of each, for where its parts are)
+		-- ([FP_SYMBOLS_LAMPS_3PH] the thick ones a "t" after theirs, and
+		-- their count)
 		local function frame(what, ints, kinds)
 			local n, x0, x1, z0, z1 = 0, math.huge, -math.huge, math.huge, -math.huge
-			local lines = {}
-			symbol(function(ax, az, bx, bz)
+			local lines, thick = {}, 0
+			symbol(function(ax, az, bx, bz, wide)
 				n, x0, x1 = n + 1, math.min(x0, ax, bx), math.max(x1, ax, bx)
 				z0, z1 = math.min(z0, az, bz), math.max(z1, az, bz)
-				lines[n] = string.format("%.3f,%.3f,%.3f,%.3f", ax, az, bx, bz)
+				lines[n] = string.format("%.3f,%.3f,%.3f,%.3f", ax, az, bx, bz) ..
+						(wide and "t" or "")
+				thick = thick + (wide and 1 or 0)
 			end, {id = "o", ints = ints}, kinds)
-			log:info(string.format("fp elec segs: %s: %d, %.2f %.2f", what, n, x1 - x0, z1 - z0))
+			log:info(string.format("fp elec segs: %s: %d, %.2f %.2f, thick %d", what, n,
+					x1 - x0, z1 - z0, thick))
 			log:info("fp elec lines: " .. what .. ": " .. table.concat(lines, " "))
 		end
-		for o = 0, 1 do
+		for o = 0, 2 do
 			for c = 1, 4 do
 				frame("outlet " .. o .. " x" .. c, {role = R.outlet, outlet = o, count = c,
 						wall = 1}, {})
 			end
 		end
+		frame("ceiling", {role = R.ceiling, wall = 0}, {})
+		frame("wall lamp", {role = R.wall_lamp, wall = 1}, {})
 		for _, k in ipairs({{"1-way"}, {"2-way (vaihto)"}, {"1-way", "1-way"},
 				{"2-way (vaihto)", "1-way"}, {"2-way (vaihto)", "2-way (vaihto)"},
 				{"1-way", "intermediate (risti)"}}) do

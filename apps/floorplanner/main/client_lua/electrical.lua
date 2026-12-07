@@ -9,8 +9,8 @@
 -- inspector, the plan view's symbols and a check's log alike.
 --
 -- A power circuit's runs are a tree from its board (main.cpp refuses a
--- loop). Its loads are the outlet (Schuko), device, ceiling and equipment
--- boxes on it. A controller's output (a switch's gang, a thermostat, a
+-- loop). Its loads are the power outlet (Schuko, 3-phase), device,
+-- ceiling, wall lamp and equipment boxes on it. A controller's output (a switch's gang, a thermostat, a
 -- cabinet's contactor: CONTROLLERS) controls a list of loads; the outputs
 -- that control the same list are a control group, combined 2-way (below),
 -- in parallel or in series (power_circuit). A group of switches is 2-way
@@ -28,11 +28,14 @@
 -- order) is the one of least conductor length.
 local M = {}
 
+-- (a wall lamp box a ceiling box on a wall: [FP_SYMBOLS_LAMPS_3PH])
 M.ROLE = {junction = 0, switch = 1, outlet = 2, device = 3, ceiling = 4,
-	equipment = 5, board = 6, thermostat = 7, cabinet = 8}
+	equipment = 5, board = 6, thermostat = 7, cabinet = 8, wall_lamp = 9}
 M.ROLE_NAMES = {[0] = "Junction box", "Switch box", "Outlet box",
 	"Device box", "Ceiling box", "Equipment", "Board", "Thermostat box",
-	"Automation cabinet"}
+	"Automation cabinet", "Wall lamp box"}
+-- An outlet box's kinds (its `outlet`): a 3-phase one's 5 pins L1 L2 L3 N PE
+M.OUTLETS = {[0] = "Schuko", "RJ45", "3-phase"}
 
 -- **The controllers**: the roles whose outputs switch loads, an output's
 -- loads its list controls<n>. outputs, their count (nil: the box's gangs,
@@ -89,7 +92,7 @@ end
 local function is_load(b)
 	local r = b.ints.role
 	return r == M.ROLE.device or r == M.ROLE.ceiling or r == M.ROLE.equipment or
-			r == M.ROLE.outlet and b.ints.outlet == 0
+			r == M.ROLE.wall_lamp or r == M.ROLE.outlet and b.ints.outlet ~= 1
 end
 M.is_load = is_load
 
@@ -407,7 +410,7 @@ end
 -- says, the box, run or circuit it is about, its kind. The kinds, in the
 -- order the list has them:
 M.WARN_KINDS = {"circuit_runs", "circuit_board", "box_circuit", "data_power",
-	"data_open", "data_mixed", "gang_nothing", "switch_circuit", "switch_other",
+	"phase3", "data_open", "data_mixed", "gang_nothing", "switch_circuit", "switch_other",
 	"pole", "run_board", "section", "conduit_full", "exist_stale", "exist_cable",
 	"signal_name", "box_label"}
 -- [FP_EL_UNCHECKED] A run's or a box's checkbox (and the Run tool's): none
@@ -625,6 +628,20 @@ local function power_circuit(ents, c, runs, groups, out)
 				data[x] = true
 				warn(out, "data_power", x, M.box_name(ents, x) ..
 						": a data outlet on power circuit " .. c.ints.number, c.id)
+			end
+			-- [FP_SYMBOLS_LAMPS_3PH] A 3-phase outlet's L1 L2 L3 N PE
+			if i.role == M.ROLE.outlet and i.outlet == 2 and not data[x] then
+				data[x] = true
+				local miss = {}
+				for _, p in ipairs(M.CONDUCTORS) do
+					if not bit(c.ints.cond, p[1]) then
+						miss[#miss + 1] = p[2]
+					end
+				end
+				if #miss > 0 then
+					warn(out, "phase3", x, M.box_name(ents, x) .. ": a 3-phase outlet on circuit " ..
+							c.ints.number .. ", which has no " .. table.concat(miss, ", "), c.id)
+				end
 			end
 		end
 	end
@@ -1546,7 +1563,7 @@ local KINDS = {"Board", "Box", "Outlet", "Switch", "Control", "Equipment",
 -- An outlet box's insert, its kind and count: "Schuko x2" (and the PDF's
 -- box table's)
 function M.outlet_text(i)
-	return (i.outlet == 1 and "RJ45" or "Schuko") .. " x" .. i.count
+	return M.OUTLETS[i.outlet] .. " x" .. i.count
 end
 
 function M.listing(ents, geom, der)

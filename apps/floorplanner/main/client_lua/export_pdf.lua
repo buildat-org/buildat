@@ -928,8 +928,9 @@ local function electrical(c, pg)
 			local b1, b2 = px(pg, l[3], l[4])
 			if not (a1 < x0 and b1 < x0 or a1 > x1 and b1 > x1 or a2 < y0 and
 					b2 < y0 or a2 > y1 and b2 > y1) then
-				-- ([FP_RUN_LABEL_LISTS] a listing's leaders as thin as the markers')
-				c.line(a1, a2, b1, b2, rgb(l[5]), l[7] and 0.15 or 0.25)
+				-- ([FP_RUN_LABEL_LISTS] a listing's leaders as thin as the markers';
+				-- [FP_SYMBOLS_LAMPS_3PH] a symbol's thick strokes 2.4 times as wide)
+				c.line(a1, a2, b1, b2, rgb(l[5]), l[7] and 0.15 or l[8] and 0.6 or 0.25)
 				syms[#syms + 1] = pg.boxes[l[6]] and {a1, a2, b1, b2} or nil
 			end
 		end
@@ -1335,7 +1336,7 @@ local function draw_legend(c, col)
 		if l[6] == "legend" and mine((l[2] + l[4]) / 2) then
 			local a1, a2 = at(l[1], l[2])
 			local b1, b2 = at(l[3], l[4])
-			c.line(a1, a2, b1, b2, rgb(l[5]), 0.25)
+			c.line(a1, a2, b1, b2, rgb(l[5]), l[8] and 0.6 or 0.25)
 		end
 	end
 	for _, t in ipairs(L.texts) do
