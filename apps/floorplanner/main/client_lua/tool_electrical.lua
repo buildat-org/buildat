@@ -1068,12 +1068,31 @@ function E.elec_drag_end(dg)
 			break
 		end
 	end
+	E.elec_send_pts(dg.run, pts)
+end
+
+function E.elec_send_pts(id, pts)
 	local l = {}
 	for j = 2, #pts - 1 do
 		l[#l + 1] = math.floor(pts[j][1] + 0.5)
 		l[#l + 1] = math.floor(pts[j][2] + 0.5)
 	end
-	send({{op = "set", ent = {id = dg.run, lists = {pts = l}}}}, done("run points"))
+	send({{op = "set", ent = {id = id, lists = {pts = l}}}}, done("run points"))
+end
+
+-- [FP_BEND_REMOVE] **A run's bend point removed** (user): the one a drag
+-- (dg) has, a + handle's none; else the selected run's the pointer is on
+-- (a right click). True when there was one.
+function E.elec_bend_remove(dg)
+	local t = dg or E.elec_target() or {}
+	local r = t.pt and E.elec_derived().runs[t.run or t.id]
+	if not r then
+		return false
+	end
+	local pts = {unpack(r.pts)}
+	table.remove(pts, t.pt + 1)
+	E.elec_send_pts(t.run or t.id, pts)
+	return true
 end
 
 -- **The movement keys move the selected boxes** (a tester), as they move
@@ -1882,8 +1901,8 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		heading("Run " .. sel.id)
 		panel.label(props, el.box_name(d.ents, i.a) .. " - " ..
 				el.box_name(d.ents, i.b) .. exist_text(r))
-		panel.label(props, "Drag a point, or a + to add one;")
-		panel.label(props, "a point dropped on the next goes")
+		panel.label(props, "Drag a point, or a + to add one. Remove:")
+		panel.label(props, "right click, Delete in drag, drop on next")
 		local cs = {}
 		for _, c in ipairs(circuits()) do
 			cs[#cs + 1] = {circuit_text(c), c.id}
