@@ -934,14 +934,16 @@ local function electrical(c, pg)
 			end
 		end
 	end
+	-- ([FP_BOX_LABEL_LISTS] and a box's listing entry, t[10], as it is)
 	for _, t in ipairs(L.texts) do
-		if pg.runs[t[9]] then
+		if pg.runs[t[9]] or t[10] and pg.boxes[t[9]] then
 			local x, y = px(pg, t[1], t[2])
 			c.text(x, y, t[3], t[4] / pg.n, rgb(t[5]), -t[6], t[7], t[8])
 			-- (its rectangle: middle, x axis, half width and height)
 			local r = rect_of(c.boxes[#c.boxes])
-			log:info(string.format("fp pdf: run label page %d: %.2f %.2f %.4f %.4f %.2f %.2f: %s",
-					pg.no, r[1], r[2], r[3], r[4], r[5], r[6], t[3]:gsub("\n", "|")))
+			log:info(string.format("fp pdf: %s page %d: %.2f %.2f %.4f %.4f %.2f %.2f: %s",
+					pg.runs[t[9]] and "run label" or "box entry", pg.no, r[1], r[2], r[3], r[4],
+					r[5], r[6], t[3]:gsub("\n", "|")))
 		end
 	end
 	-- The markers, drawn after the drawing's clip (draw_markers); a box's
@@ -1051,7 +1053,7 @@ local function electrical(c, pg)
 		at[q.id] = q
 	end
 	for _, t in ipairs(L.texts) do
-		if pg.boxes[t[9]] then
+		if pg.boxes[t[9]] and not t[10] then
 			local q = at[t[9]]
 			local sx, sy = px(pg, q.x, q.z)
 			-- ([FP_PDF_SIGNALS] a wall box's height after its name: "h1480")
@@ -1749,16 +1751,19 @@ local function plan_pages()
 		end
 	end
 	-- [FP_PDF_RUN_LABEL_FRAME] Each run's pages' drawings at a scale, plan
-	-- mm, and the layer collected again with them (the runs' labels inside)
+	-- mm, and the layer collected again with them (the runs' labels inside;
+	-- [FP_BOX_LABEL_LISTS] each box's page's, its listing entry there)
 	if job.elec_mode then
 		job.drawings = {}
 		for _, pg in ipairs(room_pages) do
 			local f = job.drawings[pg.n] or {}
 			job.drawings[pg.n], job.elec[pg.n] = f, nil
 			local hw, hh = (pg.d[3] - pg.d[1]) / 2 * pg.n, (pg.d[4] - pg.d[2]) / 2 * pg.n
-			for id in pairs(pg.runs) do
-				f[id] = f[id] or {}
-				table.insert(f[id], {pg.cx - hw, pg.cz - hh, pg.cx + hw, pg.cz + hh})
+			for _, ids in ipairs({pg.runs, pg.boxes}) do
+				for id in pairs(ids) do
+					f[id] = f[id] or {}
+					table.insert(f[id], {pg.cx - hw, pg.cz - hh, pg.cx + hw, pg.cz + hh})
+				end
 			end
 		end
 		for n in pairs(job.drawings) do

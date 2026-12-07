@@ -267,6 +267,14 @@ end
 for c = 3, 5 do
 	LIST_RUNS[#LIST_RUNS + 1] = {c, "Main board", "LJ", 2}
 end
+-- [FP_BOX_LABEL_LISTS] and six switches 70 mm apart inside the room's
+-- east wall (two 3-gang frames), a junction box 150 mm in front of each:
+-- their labels crowd
+for k = 1, 6 do
+	local z = 2300 + 70 * (k - 1)
+	LIST_BOXES[#LIST_BOXES + 1] = {"Desk switch " .. k, R.switch, 6000, z, 5000, z, 1050}
+	LIST_BOXES[#LIST_BOXES + 1] = {"Desk box " .. k, R.junction, 5850, z}
+end
 LIST_RUNS[#LIST_RUNS + 1] = {4, "LJ", "L6", 2}
 LIST_RUNS[#LIST_RUNS + 1] = {5, "LJ", "L6", 2}
 local LIST_CIRCUITS = {{3, "List A", {}}, {4, "List B", {}}, {5, "List C", {}}}
@@ -928,7 +936,10 @@ local function ctl_command(cmd, arg)
 		-- The screen's runs with no free spot (each's label and what it
 		-- meets) and, against the last "lists": those that had none then
 		-- and are not listed now or the other way round, and the others'
-		-- labels not where they were.
+		-- labels not where they were. [FP_BOX_LABEL_LISTS] The boxes' entries
+		-- apart, as many and those where they went; their leaders not ending
+		-- on their symbol's edge; box labels meeting a symbol (but their
+		-- own) or another label.
 		E.elec_overlay(function() end, function() end)
 		local over = 0
 		local runs = {fell = {}, at = {}}
@@ -976,6 +987,17 @@ local function ctl_command(cmd, arg)
 			local ls = placed_lists()[kind]
 			local n, meets, nolead, noticks, cross, own, split, wrapped, ind, longest =
 					0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+			local nbox, offsym, boxover = 0, 0, 0
+			for _, r in ipairs(ls.blocks) do
+				local hit = false
+				for _, q in ipairs(r.own and ls.syms or {}) do
+					hit = hit or q.id ~= r.own and overlap(r, q)
+				end
+				for _, q in ipairs(r.own and ls.blocks or {}) do
+					hit = hit or q ~= r and overlap(r, q)
+				end
+				boxover = boxover + (hit and 1 or 0)
+			end
 			-- (a line in ls.segs from a to b; its middle at x, z)
 			local sg = ls.segs
 			local function seg(a, b)
@@ -1003,7 +1025,21 @@ local function ctl_command(cmd, arg)
 			end
 			for _, es in ipairs(ls) do
 				for i, e in ipairs(es) do
-					n = n + 1
+					if e.group[1] then
+						n = n + 1
+					else
+						-- (a box's: its leader's end on its symbol's edge)
+						nbox = nbox + 1
+						local on = false
+						for _, q in ipairs(ls.syms) do
+							local dx, dz = e.to[1] - q.cx, e.to[2] - q.cz
+							local u = math.abs(dx * q.ux + dz * q.uz)
+							local v = math.abs(-dx * q.uz + dz * q.ux)
+							on = on or q.id == e.id and u <= q.hw + 1e-3 and v <= q.hh + 1e-3 and
+									(u >= q.hw - 1e-3 or v >= q.hh - 1e-3)
+						end
+						offsym = offsym + (on and 0 or 1)
+					end
 					local hit = false
 					for _, q in ipairs(ls.syms) do
 						hit = hit or overlap(e.r, q)
@@ -1065,6 +1101,9 @@ local function ctl_command(cmd, arg)
 					"wrapped %d, indented %d, longest %d, overlapping run labels %d", arg, kind, #ls, n,
 					ls.fallback or 0, meets, nolead, noticks, cross, own, split, wrapped, ind, longest,
 					over))
+			log:info(string.format("fp elec lists %s %s boxes: entries %d, fallback %d, " ..
+					"off own symbol %d, overlapping box labels %d", arg, kind, nbox, ls.box_fallback or 0,
+					offsym, boxover))
 		end
 	elseif cmd == "wraps" then
 		-- [FP_RUN_LABEL_LISTS] listing entries' texts made of given values,

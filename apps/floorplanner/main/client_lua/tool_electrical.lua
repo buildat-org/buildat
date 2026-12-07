@@ -2524,8 +2524,9 @@ end
 -- labels' node
 -- ([FP_PDF_EXPORT] E.elec_collect's: the texts and lines kept, by the box,
 -- run, "legend" or "warn" they were drawn for, owner; least_w, a line's
--- width in the PDF at its narrowest, the plan's mm)
-local text_sink, seg_owners, owner, least_w
+-- width in the PDF at its narrowest, the plan's mm; [FP_BOX_LABEL_LISTS]
+-- listed, the texts a listing's entries, drawn as they are)
+local text_sink, seg_owners, owner, least_w, listed
 local function text3d(x, y, z, text, mm, col, yaw, ha, va, parent)
 	if text_sink and not parent then
 		return text_sink(x, z, text, mm, col, yaw, ha, va)
@@ -2963,16 +2964,16 @@ local function build_lines(y)
 		return false
 	end
 	-- The first free of the candidates {x, z, ha, va, rects...}, else the
-	-- first; its rectangles placed
+	-- first; its rectangles placed; whether it was free (avoid off: yes)
 	local function pick(cands, own)
-		local c = cands[1]
-		for k = 1, avoid and #cands or 1 do
+		local c, found = cands[1], not avoid
+		for k = 1, avoid and #cands or 0 do
 			local ok = true
 			for j = 5, #cands[k] do
 				ok = ok and free(cands[k][j], own)
 			end
 			if ok then
-				c = cands[k]
+				c, found = cands[k], true
 				break
 			end
 		end
@@ -2980,7 +2981,7 @@ local function build_lines(y)
 			c[j].own = own
 			blocks[#blocks + 1] = c[j]
 		end
-		return c
+		return c, found
 	end
 	-- The boxes: a box on no circuit the filter shows faint, unlabelled
 	local shown = boxes_shown()
@@ -3003,6 +3004,7 @@ local function build_lines(y)
 		syms[#syms + 1] = {id = b.id, cx = b.x + ux * cu + vx * cv,
 			cz = b.z + uz * cu + vz * cv, ux = ux, uz = uz, hw = (x1 - x0) / 2 * s,
 			hh = (z1 - z0) / 2 * s}
+		b.sym = syms[#syms]
 		-- A stack's leader, from the wall's point to its column
 		if b.slot == 1 then
 			add(b.wx, b.wz, b.x, b.z, col)
@@ -3015,6 +3017,8 @@ local function build_lines(y)
 			count("faint")
 		end
 	end
+	-- ([FP_RUN_LABEL_LISTS] the labels with no free spot, the boxes' first)
+	local left = {}
 	-- Their labels: the name, the inserts, the height
 	for _, b in ipairs(here_boxes) do
 		local i = b.e.ints
@@ -3102,8 +3106,41 @@ local function build_lines(y)
 							align(ux * c[3] + vx * c[4], uz * c[3] + vz * c[4]))
 				end
 			end
-			local c = pick(cands, b.id)
-			text3d(c[1], y, c[2], text, tm, TEXT, 0, c[3], c[4])
+			local c, ok = pick(cands, b.id)
+			local function last()
+				owner = b.id
+				text3d(c[1], y, c[2], text, tm, TEXT, 0, c[3], c[4])
+			end
+			if ok or not listing then
+				last()
+			else
+				-- [FP_BOX_LABEL_LISTS] None free: a listing's entry as a run's
+				-- below (its blocks where it went kept till then), its text the
+				-- label's lines on one line (a PDF's with the height its page
+				-- adds, "4-*257 Hall h1050"), wrapped; its leader to the nearest
+				-- of its symbol's sides' middles (a lamp's circle's edge)
+				-- simplified: those four points, not the nearest on its edge
+				local q, lands, bl = b.sym, {}, {}
+				for _, k in ipairs({{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do
+					local x = q.cx + q.ux * k[1] * q.hw - q.uz * k[2] * q.hh
+					local z = q.cz + q.uz * k[1] * q.hw + q.ux * k[2] * q.hh
+					lands[#lands + 1] = {p = {x, z}, r = {cx = x, cz = z, ux = 1, uz = 0, hw = 0, hh = 0}}
+				end
+				for j = 5, #c do
+					bl[#bl + 1] = c[j]
+				end
+				local h = seg_owners and i.wall ~= 0 and " h" .. i.height or ""
+				left[#left + 1] = {id = b.id, pts = {}, group = {}, col = TEXT, bl = bl,
+					at = {{q.cx, q.cz, 1, 0, 0}}, lands = lands,
+					text = wrap({table.concat(lines, "  ") .. h}),
+					last = function()
+						for _, r in ipairs(bl) do
+							blocks[#blocks + 1] = r
+						end
+						last()
+					end,
+					take = function() end}
+			end
 		end
 	end
 	-- The runs, bowed (plan_paths): solid in a cavity, dashed on a
@@ -3131,8 +3168,8 @@ local function build_lines(y)
 	-- colour.
 	local _, away, drawn, _, _, twins = plan_paths()
 	label_at, label_text, lines_twins = {}, {}, next(twins) ~= nil
-	-- ([FP_RUN_LABEL_LISTS] the labels with no free spot, the ticks drawn)
-	local left, ticked = {}, {}
+	-- ([FP_RUN_LABEL_LISTS] the ticks drawn)
+	local ticked = {}
 	-- The runs' lines as the labels' obstacles: each curve's fourth points
 	-- joined (a run's twins one run); wide, another run's line as far off
 	-- as the labels' own (the user: a label nearer another run was taken
@@ -3720,9 +3757,11 @@ local function build_lines(y)
 		end
 	end
 	-- [FP_RUN_LABEL_LISTS] **The labels with no free spot along their runs
-	-- in listings** (the user's): level blocks of entries, each with a thin
-	-- leader in its text's colour from the listing's side to its run, the
-	-- run's ticks there; off the symbols, the labels placed (those with no
+	-- in listings** (the user's; [FP_BOX_LABEL_LISTS] and round their
+	-- boxes: a box's spots round its symbol's middle, its leader to the
+	-- symbol, no ticks): level blocks of entries, each with a thin leader
+	-- in its text's colour from the listing's side to its run, the run's
+	-- ticks there; off the symbols, the labels placed (those with no
 	-- free spot where they went, but its own entries'), the ticks, the
 	-- legend and its own entries' runs' lines (a PDF's inside its runs'
 	-- pages' drawings, the leaders' and their ticks' in the same one), over
@@ -3766,20 +3805,22 @@ local function build_lines(y)
 		for _, lo in ipairs(left) do
 			-- (its points for reach, the first three for spots; for its
 			-- leader's end, every tenth, its ticks' rectangles there, a PDF's
-			-- inside a drawing)
-			lo.at, lo.lands = {}, {}
-			for k, f in ipairs({0.5, 0.3, 0.7, 0.15, 0.85}) do
-				lo.at[k] = {middle(lo.pts, f)}
-			end
+			-- inside a drawing; [FP_BOX_LABEL_LISTS] a box's given)
 			local nt = 0
 			for _, m in ipairs(lo.group) do
 				nt = nt + math.min(der.runs[m].count or 0, 8)
 			end
 			local tw = math.max(nt - 1, 0) * 0.25 * s + 0.35 * s
-			for k = 1, 9 do
-				local p = {middle(lo.pts, k / 10)}
-				local r = {cx = p[1], cz = p[2], ux = p[3], uz = p[4], hw = tw, hh = 0.7 * s}
-				lo.lands[#lo.lands + 1] = framed(r, nil, lo.id) and {p = p, r = r} or nil
+			if not lo.at then
+				lo.at, lo.lands = {}, {}
+				for k, f in ipairs({0.5, 0.3, 0.7, 0.15, 0.85}) do
+					lo.at[k] = {middle(lo.pts, f)}
+				end
+				for k = 1, 9 do
+					local p = {middle(lo.pts, k / 10)}
+					local r = {cx = p[1], cz = p[2], ux = p[3], uz = p[4], hw = tw, hh = 0.7 * s}
+					lo.lands[#lo.lands + 1] = framed(r, nil, lo.id) and {p = p, r = r} or nil
+				end
 			end
 			local r = block(0, 0, 1, 0, lo.text, tm, magic.HA_LEFT, magic.VA_TOP)
 			lo.w, lo.h = 2 * r.hw, 2 * r.hh
@@ -3941,8 +3982,16 @@ local function build_lines(y)
 				m.done = true
 				es[#es + 1] = {m = m, to = (nearest(m, b.ax, b.az))}
 			end
+			-- ([FP_BOX_LABEL_LISTS] by the angle their ends make at the far
+			-- end of the listing's side, the least next to its corner, so that
+			-- the leaders fan out uncrossed, a box grid's too; ends in a row
+			-- along the side about by their height, as before)
+			local fx, fz = b.ax, b.az + b.sz * b.h
+			for _, e in ipairs(es) do
+				e.key = math.atan2(math.abs(e.to[1] - fx), (fz - e.to[2]) * b.sz)
+			end
 			table.sort(es, function(p, q)
-				return p.to[2] * b.sz < q.to[2] * b.sz
+				return p.key < q.key
 			end)
 			-- (a leader to the nearest of its run's lands that fit, one off
 			-- the others' ticks, then one meeting nothing else first)
@@ -4014,7 +4063,9 @@ local function build_lines(y)
 				e.r = block(x, e.top, 1, 0, e.m.text, tm, magic.HA_LEFT, magic.VA_TOP)
 				blocks[#blocks + 1] = e.r
 				obstacle(e.r)
+				listed = true
 				text3d(x, y, e.top, e.m.text, tm, e.m.col, 0, magic.HA_LEFT, magic.VA_TOP)
+				listed = nil
 				add(e.from[1], e.from[2], e.to[1], e.to[2], e.m.col)
 				leads[#segs / 5] = true
 				e.m.take(e.to, e.r)
@@ -4032,7 +4083,7 @@ local function build_lines(y)
 		end
 		local function best_of(lo, pass)
 			local best
-			for i = 1, pass[3] do
+			for i = 1, math.min(pass[3], #lo.at) do
 				local p = lo.at[i]
 				for a = 0, 7 do
 					local dx, dz = math.cos(a * math.pi / 4), math.sin(a * math.pi / 4)
@@ -4077,7 +4128,8 @@ local function build_lines(y)
 		for _, lo in ipairs(left) do
 			if not lo.done then
 				lo.last()
-				lists.fallback = (lists.fallback or 0) + 1
+				local k = lo.group[1] and "fallback" or "box_fallback"
+				lists[k] = (lists[k] or 0) + 1
 			end
 		end
 	end
@@ -4606,8 +4658,8 @@ end
 -- for a PDF page (export_pdf.lua): build_lines with the settings over and
 -- mm_px millimetres a pixel. Its lines {ax, az, bx, bz, col, owner} (a
 -- twin's lane made lines), its texts {x, z, text, mm, col, yaw, ha, va,
--- owner}, boxes_here's boxes, plan_paths' drawn curves and each switch
--- box's inserts; the screen's made again on the next frame. (A box's
+-- owner, listed}, boxes_here's boxes, plan_paths' drawn curves and each
+-- switch box's inserts; the screen's made again on the next frame. (A box's
 -- label then its label alone, else its name, and a run's no circuit
 -- number between two labelled boxes: build_lines.)
 function E.elec_collect(over, mm_px)
@@ -4616,7 +4668,7 @@ function E.elec_collect(over, mm_px)
 	here_key = nil
 	local texts, lines = {}, {}
 	text_sink = function(x, z, text, mm, col, yaw, ha, va)
-		texts[#texts + 1] = {x, z, text, mm, col, yaw or 0, ha, va, owner}
+		texts[#texts + 1] = {x, z, text, mm, col, yaw or 0, ha, va, owner, listed}
 	end
 	seg_owners, least_w = {}, over.el_least_w
 	local boxes, drawn
