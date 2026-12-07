@@ -18,8 +18,11 @@
 # with it) and undone, the same as before. Stage 2: the listing exported
 # as CSV, line by line as counted by hand; with Select, a box dragged
 # along its wall and undone, dragged onto the outer wall and refused, a
-# run's point added from a segment's middle, dragged, undone and dropped
-# on its neighbour to go; the Circuits window opened in the Layouts
+# run's point added from a segment's middle, dragged, undone, removed by a
+# right click (no orbit), by Delete in its drag and right after its press,
+# each undone, and dropped on its neighbour to go (a right press on the +
+# handle still orbits, Delete with no handle pressed deletes the run, which
+# is undone); the Circuits window opened in the Layouts
 # window's place. The plan exported, imported into another user directory
 # and the same again; a switch box on the ceiling dragged onto a wall at
 # its height, a box picked by its symbol, a switch clicked off a wall
@@ -86,9 +89,37 @@ C
 	echo "event fp_elec where pt_moved"
 	echo "event fp_elec undo"; echo "sync 5000"
 	echo "event fp_elec where pt_undone"
+	# [FP_BEND_REMOVE] The point right clicked: gone, no orbit (the view
+	# still the plan while pressed), the run still selected; undone. Then
+	# Delete held in its drag (its repeat not deleting the run), and Delete
+	# right after the press (before the drag's threshold): gone, the run
+	# kept; each undone.
+	echo "mouse_pos 575 225"; echo "frames 3"; echo "mouse_down right"; echo "frames 2"
+	echo "event fp_view rclick"; echo "mouse_up right"; echo "sync 5000"
+	echo "event fp_elec where pt_rclick"; echo "event fp_elec sel rclick"
+	echo "event fp_elec undo"; echo "sync 5000"; echo "event fp_elec where pt_rclick_undone"
+	echo "mouse_pos 575 225"; echo "frames 3"; echo "mouse_down left"; echo "frames 2"
+	# (Delete held: a second keydown while down is Urho's key repeat)
+	echo "mouse_pos 620 250"; echo "frames 3"; echo "keydown Delete"; echo "frames 3"
+	echo "keydown Delete"; echo "frames 2"; echo "keyup Delete"; echo "frames 2"
+	echo "mouse_up left"; echo "sync 5000"
+	echo "event fp_elec where pt_del"
+	echo "event fp_elec undo"; echo "sync 5000"; echo "event fp_elec where pt_del_undone"
+	echo "mouse_pos 575 225"; echo "frames 3"; echo "mouse_down left"; echo "frames 2"
+	echo "keypress Delete"; echo "frames 2"; echo "mouse_up left"; echo "sync 5000"
+	echo "event fp_elec where pt_press_del"
+	echo "event fp_elec undo"; echo "sync 5000"; echo "event fp_elec where pt_press_undone"
 	drag 575 225 350 375
 	echo "sync 5000"
 	echo "event fp_elec where pt_deleted"
+	# Unchanged: a right press on the + handle (its middle, 571 331) goes
+	# into 3D; Delete with no handle pressed deletes the run, undone
+	echo "mouse_pos 571 331"; echo "frames 3"; echo "mouse_down right"; echo "frames 2"
+	echo "event fp_view plus"; echo "mouse_up right"; echo "frames 3"
+	echo "event fp_elec view 6000 5000 6000 select"; echo "frames 5"
+	click_at 455 343; echo "frames 5"; echo "event fp_elec sel run_again"
+	echo "keypress Delete"; echo "sync 5000"; echo "event fp_elec where run_deleted"
+	echo "event fp_elec undo"; echo "sync 5000"; echo "event fp_elec where run_undone"
 	# The Layouts window, closed by opening the Circuits window in its
 	# place; its To buy page
 	cat <<C
@@ -331,6 +362,10 @@ diff "$t/want.csv" "$t/u/exports/elec-electrical.csv" ||
 python3 -I - "$t/all.log" <<'PY' || fail "the derivation or the refusals ($t/f.log, $t/f2.log)"
 import sys, re
 log = open(sys.argv[1], errors="replace").read()
+# [FP_BEND_REMOVE] A right click on a run's bend point: no orbit, the run
+# kept selected (its point gone: the drags below)
+assert re.search(r"fp_view \(rclick\): 2d:", log), "the right click orbited"
+assert "fp elec sel rclick: run SJ-Outlet S\n" in log, "the right click deselected"
 # An unnamed box by its role, not its id, which an import renumbers
 def dump(tag):
 	return sorted(re.sub(r"(outlet box) \d+", r"\1 N", m.group(1))
@@ -423,7 +458,18 @@ changed("pt_added", "run SJ-Outlet S", "pts 4500 6500")
 changed("pt_moved", "run SJ-Outlet S", "pts 5000 6500")
 changed("pt_undone", "run SJ-Outlet S", "pts 4500 6500")
 assert where("pt_deleted") == before and where("imported") == before
-assert re.findall(r"fp elec: run points(: [^\n]*| done)", log) == [" done"] * 3
+# [FP_BEND_REMOVE] Right clicked, Delete in its drag and right after its
+# press: none, the run kept; each undone. Unchanged: a right press on the +
+# handle orbits, Delete with no handle pressed deletes the run
+for tag in ("pt_rclick", "pt_del", "pt_press_del"):
+	assert where(tag) == before, (tag, where(tag))
+for tag in ("pt_rclick_undone", "pt_del_undone", "pt_press_undone"):
+	changed(tag, "run SJ-Outlet S", "pts 4500 6500")
+assert re.search(r"fp_view \(plus\): 3d:", log), "a right press on a + handle"
+assert "fp elec sel run_again: run SJ-Outlet S\n" in log, "the run selected again"
+assert where("run_deleted") == {k: v for k, v in before.items() if k != "run SJ-Outlet S"}, where("run_deleted")
+assert where("run_undone") == before, where("run_undone")
+assert re.findall(r"fp elec: run points(: [^\n]*| done)", log) == [" done"] * 6
 # The Circuits window opened in the Layouts window's place
 assert "fp elec windows: layouts false, circuits true" in log
 # The ceiling switch: SW W picked by its symbol; SW C dragged onto the west
