@@ -267,6 +267,14 @@ end
 for c = 3, 5 do
 	LIST_RUNS[#LIST_RUNS + 1] = {c, "Main board", "LJ", 2}
 end
+-- [FP_BOX_LABEL_LISTS] and six switches 70 mm apart inside the room's
+-- east wall (two 3-gang frames), a junction box 150 mm in front of each:
+-- their labels crowd
+for k = 1, 6 do
+	local z = 2300 + 70 * (k - 1)
+	LIST_BOXES[#LIST_BOXES + 1] = {"Desk switch " .. k, R.switch, 6000, z, 5000, z, 1050}
+	LIST_BOXES[#LIST_BOXES + 1] = {"Desk box " .. k, R.junction, 5850, z}
+end
 LIST_RUNS[#LIST_RUNS + 1] = {4, "LJ", "L6", 2}
 LIST_RUNS[#LIST_RUNS + 1] = {5, "LJ", "L6", 2}
 local LIST_CIRCUITS = {{3, "List A", {}}, {4, "List B", {}}, {5, "List C", {}}}
@@ -929,7 +937,10 @@ local function ctl_command(cmd, arg)
 		-- The screen's runs with no free spot (each's label and what it
 		-- meets) and, against the last "lists": those that had none then
 		-- and are not listed now or the other way round, and the others'
-		-- labels not where they were.
+		-- labels not where they were. [FP_BOX_LABEL_LISTS] The boxes' entries
+		-- apart, as many and those where they went; their leaders not ending
+		-- on one of their symbol's strokes; box labels meeting a symbol (but their
+		-- own) or another label.
 		E.elec_overlay(function() end, function() end)
 		local over = 0
 		local runs = {fell = {}, at = {}}
@@ -977,6 +988,19 @@ local function ctl_command(cmd, arg)
 			local ls = placed_lists()[kind]
 			local n, meets, nolead, noticks, cross, own, split, wrapped, ind, longest =
 					0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+			local nbox, offsym, boxover = 0, 0, 0
+			-- (a PDF's boxes on a page at its scale: the rest not drawn)
+			for _, r in ipairs(ls.blocks) do
+				local hit = false
+				local own = r.own and (not ls.frames or ls.frames[r.own]) and r.own
+				for _, q in ipairs(own and ls.syms or {}) do
+					hit = hit or q.id ~= r.own and overlap(r, q)
+				end
+				for _, q in ipairs(own and ls.blocks or {}) do
+					hit = hit or q ~= r and overlap(r, q)
+				end
+				boxover = boxover + (hit and 1 or 0)
+			end
 			-- (a line in ls.segs from a to b; its middle at x, z)
 			local sg = ls.segs
 			local function seg(a, b)
@@ -1004,7 +1028,23 @@ local function ctl_command(cmd, arg)
 			end
 			for _, es in ipairs(ls) do
 				for i, e in ipairs(es) do
-					n = n + 1
+					if not e.m.box then
+						n = n + 1
+					else
+						-- (a box's: its leader's end on a stroke of its symbol, its
+						-- nearest within 0.01 mm)
+						nbox = nbox + 1
+						local near = math.huge
+						for _, q in ipairs(ls.syms) do
+							for _, k in ipairs(q.id == e.id and q.strokes or {}) do
+								local dx, dz = k[3] - k[1], k[4] - k[2]
+								local t = math.max(0, math.min(1, ((e.to[1] - k[1]) * dx +
+										(e.to[2] - k[2]) * dz) / math.max(dx * dx + dz * dz, 1e-12)))
+								near = math.min(near, geom.len(k[1] + dx * t - e.to[1], k[2] + dz * t - e.to[2]))
+							end
+						end
+						offsym = offsym + (near < 0.01 and 0 or 1)
+					end
 					local hit = false
 					for _, q in ipairs(ls.syms) do
 						hit = hit or overlap(e.r, q)
@@ -1066,6 +1106,9 @@ local function ctl_command(cmd, arg)
 					"wrapped %d, indented %d, longest %d, overlapping run labels %d", arg, kind, #ls, n,
 					ls.fallback or 0, meets, nolead, noticks, cross, own, split, wrapped, ind, longest,
 					over))
+			log:info(string.format("fp elec lists %s %s boxes: entries %d, fallback %d, " ..
+					"off own symbol %d, overlapping box labels %d", arg, kind, nbox, ls.box_fallback or 0,
+					offsym, boxover))
 		end
 	elseif cmd == "wraps" then
 		-- [FP_RUN_LABEL_LISTS] listing entries' texts made of given values,
@@ -1249,6 +1292,14 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 				boxes[#boxes + 1] = {"G" .. i .. j, i == 5 and j == 4 and R.equipment or R.ceiling,
 					2900 + 100 * i, 8900 + 100 * j, nil, nil, nil, {exist = i * j == 25 and 1 or 0}}
 			end
+		end
+		-- ([FP_BOX_LABEL_LISTS] four switches 70 mm apart on the hall's north
+		-- wall, a junction box 150 mm in front of each: wall boxes' labels
+		-- crowded, some in listings)
+		for k = 1, 4 do
+			local x = 4500 + 70 * (k - 1)
+			boxes[#boxes + 1] = {"Hall SW " .. k, R.switch, x, 13000, x, 12000, 1050}
+			boxes[#boxes + 1] = {"Hall J " .. k, R.junction, x, 12850}
 		end
 		-- ([FP_PDF_TABLE_EXISTING] G54 equipment, G55 existing; J1-HJ's
 		-- conduit, N and L1 there, HJ-Hall A's conduit alone, Hall A-Hall

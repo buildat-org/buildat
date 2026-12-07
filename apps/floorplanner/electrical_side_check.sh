@@ -20,9 +20,13 @@
 # and ticks and their own runs' lines, each one's leader and ticks drawn,
 # the leaders not crossing, the twin's entry wrapped a circuit a line,
 # indented. Entries made of given values wrapped at two spaces and at
-# spaces, the indent counted. Shots of the curves, of the stacks, of the
-# wall's run and of the fan without and with listings (KEEP_TMP=1 keeps
-# them).
+# spaces, the indent counted. [FP_BOX_LABEL_LISTS] Six switches 70 mm
+# apart inside the east wall and a junction box in front of each, their
+# labels crowding (names, inserts and heights on): box labels meeting a
+# symbol or a label with listings off, none with them on, those listed
+# each with its leader ending on its own symbol. Shots of the curves, of
+# the stacks, of the wall's run, of the fan and of the switches without
+# and with listings (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_side_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -63,16 +67,22 @@ screenshot $t/wall.png
 event fp_elec listcase
 wait_log 10000 fp elec: listcase
 sync 5000
-event fp_elec viewset el_labels 47
+event fp_elec viewset el_labels 127
 sync 5000
 event fp_elec view 8000 2000 2200 select
 event fp_elec listing off
 frames 10
 event fp_elec lists before
 screenshot $t/lists_before.png
+event fp_elec view 5400 3000 2000 select
+frames 10
+screenshot $t/boxes_before.png
 event fp_elec listing on
 frames 10
 event fp_elec lists after
+screenshot $t/boxes.png
+event fp_elec view 8000 2000 2200 select
+frames 10
 screenshot $t/lists.png
 event fp_elec wraps
 quit
@@ -164,6 +174,19 @@ assert wraps == ["1: MMJ 3x1.5S  0.6 m|  PE N L1 L2 L3 S(A)",
 		"1: MMJ 3x1.5S  -|  + 2: MMJ 3x1.5S|  PE N L1 S(AB)",
 		"0.6 m", "1: 0.6 m", "1: 0.6 m  unchecked  PE N L1|  + 2: PE N L2", "1 + 2"], wraps
 print("entries of given values: %s" % wraps)
+# [FP_BOX_LABEL_LISTS] The switches' and boxes' labels: with listings
+# off some meeting a symbol or a label, none listed; on, none, at least
+# two listed (none where they went), each leader ending on its own
+# symbol's edge (the entries off the rest and uncrossed: above)
+def boxes(tag):
+	m = re.search(r"fp elec lists %s screen boxes: entries (\d+), fallback (\d+), "
+			r"off own symbol (\d+), overlapping box labels (\d+)" % tag, log)
+	assert m, ("no boxes", tag)
+	return [int(v) for v in m.groups()]
+b, a = boxes("before"), boxes("after")
+assert b[0] == 0 and b[3] > 0 and a[0] >= 2 and a[1:] == [0, 0, 0], (b, a)
+print("box labels overlapping before: %d; after: %d, %d listed: %s" % (b[3], a[3], a[0],
+		[e for e in entries if e.startswith("Desk")]))
 PY
-echo "PASS: run labels on their open side next to the run, off the walls; a crowded stack run's labels along it; those with no free spot in listings with leaders"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/curves.png $t/stacks.png $t/wall.png $t/lists_before.png $t/lists.png"; fi
+echo "PASS: run labels on their open side next to the run, off the walls; a crowded stack run's labels along it; those with no free spot in listings with leaders, box labels too"
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/curves.png $t/stacks.png $t/wall.png $t/lists_before.png $t/lists.png $t/boxes_before.png $t/boxes.png"; fi

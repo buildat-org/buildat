@@ -69,7 +69,8 @@
 # heads, repeated on a page a table goes on to, then the group's
 # subheading "(continued)"; within a circuit the runs by their From box's
 # page and cell. A 5 x 5 grid of ceiling boxes 100 mm apart in the hall:
-# labels crowded past 8 mm, joined by lines.
+# labels crowded ([FP_BOX_LABEL_LISTS] those with no free spot in
+# listings, each one's leader ending on its own symbol).
 # [FP_PDF_RUN_LABEL_FRAME] Every run label inside its page's drawing or
 # wholly off it (runs reach the edges: some near one), none over a
 # marker's text; no marker with no spot (a crowded one's line across
@@ -587,7 +588,8 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	# [FP_PDF_RUN_LABEL_FRAME] Each run label's rectangle (middle, x axis,
 	# half width and height) inside its page's drawing (its corners) or
 	# meeting none of it, none across its edge (runs reach the edge: some
-	# labels near it), and over no marker's text
+	# labels near it), and over no marker's text ([FP_BOX_LABEL_LISTS] and
+	# each listing entry's, a run's or a box's)
 	def corners(r):
 		cx, cy, ux, uy, hw, hh = r
 		return [(cx + a * ux * hw - b * uy * hh, cy + a * uy * hw + b * ux * hh)
@@ -601,10 +603,11 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 					return False
 		return True
 	frames = {r["no"]: r["d"] for r in rooms.values()}
-	rls = [(int(m[1]), [float(m[k]) for k in range(2, 8)], m[8]) for m in re.finditer(
-			r"fp pdf: run label page (\d+): (\S+) (\S+) (\S+) (\S+) (\S+) (\S+): ([^\n]*)", run)]
+	rls = [(int(m[2]), [float(m[k]) for k in range(3, 9)], m[9], m[1]) for m in re.finditer(
+			r"fp pdf: (run label|run entry|box entry) page (\d+): (\S+) (\S+) (\S+) (\S+) (\S+) "
+			r"(\S+): ([^\n]*)", run)]
 	edge = 0
-	for no, r, s in rls:
+	for no, r, s, _ in rls:
 		d = frames[no]
 		inside = [d[0] <= x <= d[2] and d[1] <= y <= d[3] for x, y in corners(r)]
 		fr = ((d[0] + d[2]) / 2, (d[1] + d[3]) / 2, 1, 0, (d[2] - d[0]) / 2, (d[3] - d[1]) / 2)
@@ -702,6 +705,15 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	for a in bl:
 		for no, h in heads:
 			assert a[0] != no or not overlap(a[1], h), (a, h)
+	# ([FP_BOX_LABEL_LISTS] the listing entries too, drawn before the
+	# arrowheads: the listings kept off them)
+	for no, r, s, kind in rls:
+		for hno, h in heads:
+			q = ((h[0] + h[2]) / 2, (h[1] + h[3]) / 2, 1, 0, (h[2] - h[0]) / 2, (h[3] - h[1]) / 2)
+			assert kind == "run label" or hno != no or not meets(r, q), (no, s, h)
+	# ([FP_BOX_LABEL_LISTS] no box both labelled and listed on a page)
+	for no, a, b in re.findall(r"fp pdf: box ids page (\d+): labelled ([^;]*); listed ([^\n]*)", run):
+		assert not set(a.split()) & set(b.split()), (no, a, b)
 	def words(no):
 		x = subprocess.run(["pdftotext", "-bbox", "-f", str(no), "-l", str(no), path, "-"],
 				capture_output=True, text=True, check=True).stdout
@@ -741,10 +753,17 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 					for sg in segs(sts[no - 1])), (txt, want_l)
 	# (any line as above; [FP_PDF_SIGNALS] since the heights a set label
 	# with its height is tried near its box first, so Hall outlet 3's and
-	# SW H's find a spot near now: lines from the hall's 5 x 5 grid of
-	# ceiling boxes 100 mm apart, G11..G55, crowded past 8 mm)
+	# SW H's find a spot near now; [FP_BOX_LABEL_LISTS] the hall's 5 x 5
+	# grid of ceiling boxes 100 mm apart, G11..G55, crowded: some in
+	# listings, drawn as they are; so no box label in this case has a
+	# line of its own now, the test of one above unused)
+	ents = re.findall(r"fp pdf: box entry page \d+: [-\d. ]+: ([^\n]*)", run)
 	assert "moved" in [l[4].strip() for l in bl] and \
-			any(byid[re.match(AUTO, k)[1]].startswith("G") for k in lead if re.match(AUTO, k)), lead
+			any(byid[re.match(AUTO, k)[1]].startswith("G") for k in ents if re.match(AUTO, k)), ents
+	# ([FP_BOX_LABEL_LISTS] and the hall's crowded switches on its north
+	# wall: one at least, its height after it as on its label, "*<id> Hall
+	# SW 2 h1050")
+	assert any(re.fullmatch(r"\*\d+ Hall SW \d h1050", k) for k in ents), ents
 	print("  box labels: %d apart, moved %s, unplaced %s, with a line %s" % (len(bl),
 			[l[5] for l in bl if "moved" in l[4]], [l[5] for l in bl if "unplaced" in l[4]], lead))
 	kitchen = rooms["room 2"]
@@ -1115,6 +1134,14 @@ assert pl and sum(int(m[2]) for m in pl) > 0, pl
 assert all(m[4:] == ("0",) * 6 for m in pl), pl
 print("  listings: %s" % ", ".join("%s: %s with %s entries, %s left as before" % (m[0], m[1], m[2], m[3])
 		for m in pl))
+# [FP_BOX_LABEL_LISTS] and the box labels with no free spot round their
+# symbols (the hall's grid's): some, each leader ending on its own
+# symbol, none left where it went, no box label meeting a symbol or
+# another label
+pb = re.findall(r"fp elec lists pdf (pdf [\d.]+) boxes: entries (\d+), fallback (\d+), "
+		r"off own symbol (\d+), overlapping box labels (\d+)", log)
+assert pb and sum(int(m[1]) for m in pb) > 0 and all(m[2:] == ("0",) * 3 for m in pb), pb
+print("  box labels listed: %s" % ", ".join("%s: %s" % (m[0], m[1]) for m in pb))
 # [FP_EQUIP_CODE] G54's code "PK" for the last export (three letters
 # refused): in its symbol as the screen's layer has it, drawn once; on
 # each page G54 is on, at least 2 mm, its text's rectangle inside the
@@ -1132,7 +1159,7 @@ for no, word, em, r, e in cl:
 	assert "PK" in text(hidden[0], int(no)).split(), no
 print("  G54's code on pages %s" % ", ".join(c[0] for c in cl))
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart and far ones joined, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, markers out along their runs, an equipment box's code in its symbol"
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, markers out along their runs, an equipment box's code in its symbol"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
 	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png"
