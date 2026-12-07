@@ -5347,8 +5347,9 @@ do
 		end
 		S.primary = t.id
 		if t.kind == "ebox" or t.kind == "erun" then
-			-- A box, or a run's point ([FP_ELECTRICAL]); a run itself not
-			S.drag = E.elec_drag(t)
+			-- A box, or a run's point ([FP_ELECTRICAL]); a run itself not, nor
+			-- a box by its label ([FP_LABEL_CLICK_OWNER]: it went to the pointer)
+			S.drag = not t.label and E.elec_drag(t) or nil
 		elseif t.kind == "node" and sel_count() == 1 then
 			S.drag = {kind = "node", id = t.id, moved = true,
 					x = doc.ents[t.id].ints.x, z = doc.ents[t.id].ints.z}
@@ -7779,7 +7780,7 @@ do
 			if #lamps > 0 then
 				-- simplified: the member pointed at is outlined, not every lamp
 				-- of its group; the upgrade: an hl a group's lamps
-				hl({kind = "instance", id = s.id})
+				hl({kind = "instance", id = s.id, col = PLACE})
 				local was = {}
 				for _, l in ipairs(sw.lists.lamps) do
 					was[l] = true
@@ -7806,9 +7807,10 @@ do
 				g.right = "click: remove this point"
 			end
 			if t then
-				-- (a selected run's handle: its point moved, a point added)
+				-- (a selected run's handle, when editing: its point moved, a point added)
 				hl({kind = t.kind == "room" and t.side == "ceiling" and "ceiling" or
-						t.kind, id = t.id, pt = t.pt, ins = t.ins, col = t.ins and PLACE})
+						t.kind, id = t.id, pt = edit and t.pt, ins = edit and t.ins,
+						col = edit and t.ins and PLACE or nil})
 				local name = name_of(t.id)
 				if (t.pt or t.ins) and edit then
 					g.left = t.pt and "drag: move this point" or "drag: add a point here"
@@ -7818,7 +7820,7 @@ do
 				elseif S.sel[t.id] or S.nodes[t.id] then
 					g.left = (S.sel[t.id] and panel.folded("props") and
 							"its properties" or "keep " .. name .. " selected") ..
-							(edit and "; drag: move the selection" or "")
+							(edit and not t.label and "; drag: move the selection" or "")
 				else
 					g.left = "select " .. name .. (t.kind == "wall" and t.side and
 							(" by its " .. (t.side == "core" and "top and ends" or

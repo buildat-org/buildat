@@ -100,8 +100,11 @@ C
 	# [FP_LABEL_CLICK_OWNER] A click on the board's label "Main board" (at
 	# 1072 59, left aligned) at (1200, 60), 200 mm right of its box; on
 	# Living A-Living B's label (its bottom at 2230) over the run's apex
-	# (3000, 2200), 70 mm over it, 42 px
+	# (3000, 2200), 70 mm over it, 42 px. The board, selected, dragged 40 px
+	# by its label: not moved (it went to the pointer)
 	hover 620 654 labelbox; click_at 620 654; echo "frames 3"; echo "event fp_elec sel labelbox"
+	echo "event fp_elec where lb0"; drag 620 654 660 654; echo "sync 5000"
+	echo "event fp_elec where lb1"
 	echo "event fp_elec view 3000 2200 1500 select"; echo "frames 5"
 	hover 800 408 labelrun; click_at 800 408; echo "frames 3"; echo "event fp_elec sel labelrun"
 	cat <<C
@@ -332,6 +335,9 @@ bad = [(k, hover(k)) for k, f in want.items() if not (hover(k) and f(hover(k)))]
 for k, w in (("labelbox", "Main board height"), ("labelrun", "run Living A-Living B")):
 	if not re.search(r"fp elec sel %s: %s" % (k, w), log):
 		bad.append(("sel " + k, re.findall(r"fp elec sel %s: [^\n]*" % k, log)))
+board = [re.findall(r"fp elec where %s: (box Main board: [^\n]*)" % k, log) for k in ("lb0", "lb1")]
+if not board[0] or board[0] != board[1]:
+	bad.append(("label drag", board))
 assert not bad, bad
 print("hover: %d highlights as their clicks would act, 2 label clicks their owners" % len(want))
 PY

@@ -1453,7 +1453,7 @@ E.tools.erun = {
 		local dr = S.elec.draw
 		local c = current_circuit()
 		local r = not dr and not b and run_at(x, z)
-		if b and b.id ~= (dr and dr.a) then
+		if b and b.id ~= (dr and dr.a) and (dr or c) then
 			hl({kind = "ebox", id = b.id, col = E.PLACE})
 		elseif r then
 			hl({kind = "erun", id = r})
@@ -2906,15 +2906,17 @@ end
 -- width in the PDF at its narrowest, the plan's mm; [FP_BOX_LABEL_LISTS]
 -- listed, the texts a listing's entries, drawn as they are)
 local text_sink, seg_owners, owner, least_w, listed
--- ([FP_LABEL_CLICK_OWNER] the screen's labels and their owners, for a
--- click: E.elec_label_at)
+-- ([FP_LABEL_CLICK_OWNER] the screen's labels of a box or run, with it,
+-- for a click: E.elec_label_at)
 local label_hits = {}
 local function text3d(x, y, z, text, mm, col, yaw, ha, va, parent)
 	if text_sink and not parent then
 		return text_sink(x, z, text, mm, col, yaw, ha, va)
 	end
-	if not parent then
-		label_hits[#label_hits + 1] = {x, z, text, mm, yaw or 0, ha, va, owner}
+	-- (a box's code in its symbol "in <id>"; the legend's and warnings' none)
+	local id = not parent and tonumber(tostring(owner):match("^i?n? ?(%d+)$"))
+	if id then
+		label_hits[#label_hits + 1] = {x, z, text, mm, yaw or 0, ha, va, id}
 	end
 	local n = (parent or labels_node):CreateChild("label")
 	n.position = magic.Vector3(W(x), y, W(z))
@@ -2974,18 +2976,19 @@ end
 
 -- [FP_LABEL_CLICK_OWNER] **The box or run whose label is at x, z** (a
 -- listing's entry, a code in a symbol too), as a pick: the last drawn
+-- (label: a press on it drags nothing, the box not put at the pointer)
 function E.elec_label_at(x, z)
 	for i = #label_hits, 1, -1 do
 		local t = label_hits[i]
 		local ux, uz = math.cos(math.rad(t[5])), -math.sin(math.rad(t[5]))
-		local r = block(t[1], t[2], ux, uz, t[3], t[4], t[6] or magic.HA_CENTER,
+		-- (its rectangle once a build)
+		t.r = t.r or block(t[1], t[2], ux, uz, t[3], t[4], t[6] or magic.HA_CENTER,
 				t[7] or magic.VA_CENTER)
-		local dx, dz = x - r.cx, z - r.cz
-		local id = tonumber(tostring(t[8]):match("^i?n? ?(%d+)$"))
-		local e = id and doc().ents[id]
+		local dx, dz = x - t.r.cx, z - t.r.cz
+		local e = doc().ents[t[8]]
 		if e and (e.type == "ebox" or e.type == "erun") and
-				math.abs(dx * ux + dz * uz) <= r.hw and math.abs(dz * ux - dx * uz) <= r.hh then
-			return {kind = e.type, id = id}
+				math.abs(dx * ux + dz * uz) <= t.r.hw and math.abs(dz * ux - dx * uz) <= t.r.hh then
+			return {kind = e.type, id = t[8], label = true}
 		end
 	end
 end
@@ -5450,7 +5453,8 @@ function E.elec_overlay(line, dashed)
 	-- The run being drawn, to the pointer
 	local dr = S.elec.draw
 	local x, z = cursor_floor()
-	if dr and S.tool == "erun" then
+	-- (a chain's only onto a box: elsewhere a click ends the chain)
+	if dr and S.tool == "erun" and not (dr.chain and not run_box_at(x, z)) then
 		local a = d.ents[dr.a]
 		if a then
 			local ax, az = el.box_xz(d.ents, a, geom)
@@ -5463,7 +5467,7 @@ function E.elec_overlay(line, dashed)
 				pts[#pts + 1] = {snapped_cursor()}
 			end
 			if dr.layout == S.layout then
-				run_line(stack_ends(pts, here[dr.a]))
+				run_line(stack_ends(pts, here[dr.a]), nil, lw)
 			end
 		end
 	end
@@ -5478,7 +5482,9 @@ function E.elec_overlay(line, dashed)
 	-- [FP_HOVER_CONSISTENT] **What a click acts on, in the guide's colour**
 	-- (cyan: it selects; green: it does more): a box ringed, a run's line
 	-- and its end boxes, a selected run's handle
-	for _, h in ipairs(S.guide and S.guide.hl or {}) do
+	-- (none in a drag, where the press's pick is stale, nor by touch: no
+	-- hover, the last tap's stays)
+	for _, h in ipairs(not (S.drag or S.touch) and S.guide and S.guide.hl or {}) do
 		local col, e = h.col or E.HOVER, d.ents[h.id or 0]
 		local r = h.kind == "erun" and e and der.runs[h.id]
 		if h.kind == "ebox" then
