@@ -27,12 +27,12 @@ E.electrical = el
 local R = el.ROLE
 -- The roles that go on a wall, never the ceiling
 local WALL_ONLY = {[R.switch] = true, [R.outlet] = true, [R.board] = true,
-	[R.thermostat] = true, [R.cabinet] = true}
+	[R.thermostat] = true, [R.cabinet] = true, [R.wall_lamp] = true}
 
 S.electrical = false
 -- What the Box tool puts in, the route the Run tool draws, the circuit it
 -- draws for, the run being drawn, the switch and gang being linked
-S.elec = {role = R.outlet, surface = 0, outlet = 0, count = 1, gangs = 1, place = 0,
+S.elec = {role = R.outlet, surface = 0, outlet = 0, count = 1, gangs = 1, place = 0, code = "",
 	size_w = 0, size_h = 0, size_d = 0, mat = 0, route = 2, circuit = nil, draw = nil, link = nil, gang = 1,
 	unchecked = 0,
 	-- **Keep adding** (the user): the Run and Box tools' checkboxes, this
@@ -260,6 +260,10 @@ function E.elec_short(e)
 			(e.strs.name ~= "" and e.strs.name or e.id)
 end
 
+-- An outlet box's kind as its tooltip and the legend say it
+local OUTLET_NAMES = {[0] = "earthed outlet (Schuko)", "data outlet (RJ45)",
+	"3-phase outlet (5-pin)"}
+
 -- A box's name as the tooltip and the panel say it: the standard name of
 -- its symbol, what it holds, its own name
 function E.elec_name(id)
@@ -279,8 +283,7 @@ function E.elec_name(id)
 	local i = e.ints
 	local t
 	if i.role == R.outlet then
-		t = (i.outlet == 1 and "data outlet (RJ45)" or "earthed outlet (Schuko)") ..
-				(i.count > 1 and " x" .. i.count or "")
+		t = OUTLET_NAMES[i.outlet] .. (i.count > 1 and " x" .. i.count or "")
 	elseif i.role == R.switch then
 		local b = E.elec_derived().boxes[id]
 		t = "switch box, " .. (b and b.inserts or "")
@@ -290,10 +293,12 @@ function E.elec_name(id)
 		t = "automation cabinet, " .. i.gangs .. " contactor" .. (i.gangs > 1 and "s" or "")
 	elseif i.role == R.ceiling then
 		t = "lamp at a ceiling box"
+	elseif i.role == R.wall_lamp then
+		t = "lamp at a wall box"
 	elseif i.role == R.board then
 		t = "board, main fuse " .. i.fuse .. " A"
 	elseif i.role == R.equipment then
-		t = "equipment connection"
+		t = "equipment connection" .. ((e.strs.code or "") ~= "" and " " .. e.strs.code or "")
 	elseif i.role == R.device then
 		t = "device box"
 	else
@@ -798,7 +803,7 @@ local function height_for(role, layout, x, z)
 	local st = settings()
 	local h = ({[R.switch] = st.el_h_switch, [R.outlet] = st.el_h_outlet,
 		[R.device] = st.el_h_device, [R.equipment] = st.el_h_equipment,
-		[R.board] = st.el_h_board,
+		[R.board] = st.el_h_board, [R.wall_lamp] = st.el_h_wall_lamp,
 		-- simplified: a thermostat at a switch's height, a cabinet at the
 		-- board's
 		[R.thermostat] = st.el_h_switch, [R.cabinet] = st.el_h_board})[role]
@@ -1112,28 +1117,58 @@ E.tools.ebox = {
 		end
 		local e = S.elec
 		local ints = add_box({role = e.role, surface = e.surface,
-				outlet = e.outlet, count = e.count, gangs = math.min(e.gangs,
+				outlet = e.outlet, count = e.outlet == 2 and 1 or e.count, gangs = math.min(e.gangs,
 				el.CONTROLLERS[e.role] and el.CONTROLLERS[e.role].max or e.gangs), size_w = e.size_w,
 				size_h = e.size_h, size_d = e.size_d, mat = e.mat, place = e.place}, false, b)
 		if ints then
 			-- [FP_LIGHTS_ELEC] A ceiling box put under a lamp links it, and
-			-- goes to its middle; a group's lamps all ([FP_LAMP_BOXES])
+			-- goes to its middle; a group's lamps all ([FP_LAMP_BOXES]); a
+			-- wall lamp box put at a lamp's foot links it, staying put
+			-- ([FP_SYMBOLS_LAMPS_3PH]): the foot on the box's side of its wall,
+			-- 150 mm or nearer to a point 100 mm out from the box's face (a
+			-- lamp on a partition's other face 200 mm or more from it)
+			local wl = ints.role == R.wall_lamp
 			local lamps, seen, cx, cz = {}, {}, cursor_floor()
-			for id, it in pairs(ints.role == R.ceiling and not ints.wall and
+			local nx, nz, fx, fz = 0, 0, cx, cz
+			local f = wl and el.wall_line(doc().ents, ints.wall, geom)
+			if f then
+				fx, fz = el.box_xz(doc().ents, {ints = ints}, geom)
+				nx, nz = ints.side == 0 and -f.uz or f.uz, ints.side == 0 and f.ux or -f.ux
+				cx, cz = fx + nx * 100, fz + nz * 100
+			end
+			local function at(foot, it)
+				if wl and (it.x - fx) * nx + (it.z - fz) * nz <= 0 then
+					return false
+				end
+				if geom.point_in_polygon(cx, cz, foot) then
+					return true
+				end
+				for k = 1, wl and #foot or 0 do
+					local p, q = foot[k], foot[k % #foot + 1]
+					local _, _, _, dist = geom.nearest_on_segment(cx, cz, p[1], p[2], q[1], q[2])
+					if dist <= 150 then
+						return true
+					end
+				end
+				return false
+			end
+			for id, it in pairs((ints.role == R.ceiling and not ints.wall or wl) and
 					E.inst_data or {}) do
-				if E.is_lamp(id) and doc().ents[id].ints.layout == ints.layout and
-						geom.point_in_polygon(cx, cz, it.foot) then
+				if E.is_lamp(id) and doc().ents[id].ints.layout == ints.layout and at(it.foot, it) then
 					for _, l in ipairs(E.lamps_of(id)) do
 						if not seen[l] then
 							seen[l] = true
 							lamps[#lamps + 1] = l
 						end
 					end
-					ints.x, ints.z = math.floor(it.x + 0.5), math.floor(it.z + 0.5)
+					if not wl then
+						ints.x, ints.z = math.floor(it.x + 0.5), math.floor(it.z + 0.5)
+					end
 				end
 			end
 			local ph = doc().placeholder()
 			send({{op = "create", ent = {id = ph, type = "ebox", ints = ints,
+					strs = {code = e.role == R.equipment and e.code or ""},
 					lists = {lamps = lamps}}}},
 					e.keep_box and done("box placed") or placed("box placed", "ebox", ph))
 		end
@@ -1296,7 +1331,7 @@ E.tools.elink = {
 		end
 		if not el.is_load(b.e) then
 			doc().notice("An output controls loads: outlets, devices, " ..
-					"ceiling and equipment boxes", "error")
+					"lamp and equipment boxes", "error")
 			return
 		end
 		local field = "controls" .. S.elec.gang
@@ -1412,7 +1447,7 @@ for i = 0, #el.ROLE_NAMES do
 		ROLE_CHOICES[#ROLE_CHOICES + 1] = {el.ROLE_NAMES[i], i}
 	end
 end
-local OUTLET_CHOICES = {{"Schuko", 0}, {"RJ45", 1}}
+local OUTLET_CHOICES = {{"Schuko", 0}, {"RJ45", 1}, {"3-phase (5-pin)", 2}}
 local PLACE_CHOICES = {{el.PLACES[0], 0}, {el.PLACES[1], 1}, {el.PLACES[2], 2}}
 
 -- Lines of a long text, split at its commas to the panel's width
@@ -1655,13 +1690,22 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		dropdown(props, "Material", materials(), i.mat, function(v)
 			set(sel.id, {ints = {mat = v}})
 		end)
+		if i.role == R.equipment then
+			-- [FP_EQUIP_CODE] (the server refuses more than 2 characters)
+			panel.field(props, "Code (2 letters)", sel.strs.code or "", function(t)
+				set(sel.id, {strs = {code = t}})
+			end, 40)
+		end
 		if i.role == R.outlet then
 			dropdown(props, "Outlets", OUTLET_CHOICES, i.outlet, function(v)
-				-- (its lamps go unless a power outlet, el.is_load's 0)
-				send({{op = "set", ent = {id = sel.id, ints = {outlet = v},
-						lists = v ~= 0 and {lamps = {}} or nil}}})
+				-- (its lamps go unless a power outlet, el.is_load's; a 3-phase
+				-- outlet one socket, the server's)
+				send({{op = "set", ent = {id = sel.id, ints = {outlet = v,
+						count = v == 2 and 1 or nil}, lists = v == 1 and {lamps = {}} or nil}}})
 			end)
-			int_field(sel.id, "Count", "count", i.count)
+			if i.outlet ~= 2 then
+				int_field(sel.id, "Count", "count", i.count)
+			end
 		elseif el.CONTROLLERS[i.role] then
 			-- A controller's outputs: a switch's gangs, a cabinet's
 			-- contactors, a thermostat's one; fewer, the links of those gone
@@ -1745,6 +1789,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				e.role, e.surface, e.outlet, e.count, e.gangs = i.role, i.surface,
 						i.outlet, i.count, i.gangs
 				e.size_w, e.size_h, e.size_d, e.mat = i.size_w, i.size_h, i.size_d, i.mat
+				e.code = sel.strs.code or ""
 				e.place = i.wall == 0 and i.place or e.place
 				use_tool("ebox")
 			end)
@@ -1887,16 +1932,23 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 					e.outlet = v
 					refresh_panels()
 				end)
-				panel.field(props, "Count", e.count, function(t)
-					local v = tonumber(t)
-					if v and v >= 1 and v <= 8 then e.count = math.floor(v) end
-				end)
+				if e.outlet ~= 2 then
+					panel.field(props, "Count", e.count, function(t)
+						local v = tonumber(t)
+						if v and v >= 1 and v <= 8 then e.count = math.floor(v) end
+					end)
+				end
 			elseif e.role == R.switch then
 				dropdown(props, "Gangs", {{"one switch", 1}, {"two (two-gang)", 2}},
 						e.gangs, function(v)
 					e.gangs = v
 					refresh_panels()
 				end)
+			elseif e.role == R.equipment then
+				-- [FP_EQUIP_CODE] (Add another like this copies a box's)
+				panel.field(props, "Code (2 letters)", e.code, function(t)
+					e.code = t
+				end, 40)
 			elseif e.role == R.cabinet then
 				panel.field(props, "Contactors", e.gangs, function(t)
 					local v = tonumber(t)
@@ -2432,15 +2484,19 @@ end
 
 -- A box's symbol, in its frame: p on the wall's face, u along the wall, v
 -- into the room (a ceiling box: the plan's axes); s the symbol's size in
--- mm. seg(ax, az, bx, bz) in that frame's units of s.
+-- mm. seg(ax, az, bx, bz, thick) in that frame's units of s; thick, a
+-- stroke drawn 2.5 times as wide ([FP_SYMBOLS_LAMPS_3PH] a lamp point's).
+-- A thick stroke's half width at 1 px lines, symbol units (past 1 px,
+-- 2.5 line widths' half, less than this)
+local THICK_HW = 0.06
 local function symbol(seg, b, kinds)
 	local i = b.ints
-	local function circle(cx, cz, r, n)
+	local function circle(cx, cz, r, n, thick)
 		n = n or 16
 		for k = 0, n - 1 do
 			local a0, a1 = k / n * 2 * math.pi, (k + 1) / n * 2 * math.pi
 			seg(cx + r * math.cos(a0), cz + r * math.sin(a0),
-					cx + r * math.cos(a1), cz + r * math.sin(a1))
+					cx + r * math.cos(a1), cz + r * math.sin(a1), thick)
 		end
 	end
 	local function rect(x0, z0, x1, z1)
@@ -2452,33 +2508,52 @@ local function symbol(seg, b, kinds)
 	local role = i.role
 	if role == R.outlet then
 		-- A socket outlet, one symbol for all its sockets, as the national
-		-- sheets draw them ([FP_MULTI_OUTLET_SYMBOLS]). Earthed (Schuko): a
-		-- closed half circle, its round side to the wall, the earth bar
-		-- across the round side, a stroke a socket from it to the wall: 1
-		-- straight, 2 a V, 3 the V and the straight one, 4 fanned (more:
-		-- fanned closer). Data: a rectangle along the wall (telerasia), a
-		-- stub a socket from it to the wall. As wide as a single whatever
-		-- the count
+		-- sheets draw them ([FP_MULTI_OUTLET_SYMBOLS]), the body at the wall
+		-- and the strokes into the room ([FP_OUTLET_FLIP]). Earthed
+		-- (Schuko): a closed half circle, its flat side on the wall, the
+		-- earth bar across the round side, a stroke a socket from it into
+		-- the room: 1 straight, 2 a V, 3 the V and the straight one, 4
+		-- fanned (more: fanned closer). Data: a rectangle along the wall
+		-- (telerasia), a stub a socket from it into the room. As wide as a
+		-- single whatever the count
 		local n = i.count
 		if i.outlet == 1 then
-			rect(-1, 0.6, 1, 1.6)
+			rect(-1, 0, 1, 1)
 			for k = 1, n do
 				local o = (k - (n + 1) / 2) * 2 / n
-				seg(o, 0, o, 0.6)
+				seg(o, 1, o, 1.6)
 			end
 		else
 			for a = 0, 7 do
-				local a0, a1 = math.pi + a / 8 * math.pi, math.pi + (a + 1) / 8 * math.pi
-				seg(math.cos(a0), 1.6 + math.sin(a0), math.cos(a1), 1.6 + math.sin(a1))
+				local a0, a1 = a / 8 * math.pi, (a + 1) / 8 * math.pi
+				seg(math.cos(a0), math.sin(a0), math.cos(a1), math.sin(a1))
 			end
-			seg(-1, 1.6, 1, 1.6)
-			seg(-1.3, 0.6, 1.3, 0.6)
+			seg(-1, 0, 1, 0)
+			seg(-1.3, 1, 1.3, 1)
+			if i.outlet == 2 then
+				-- ([FP_SYMBOLS_LAMPS_3PH] 3-phase, 5-pin, the sheet's pm-02
+				-- "3-vaihepistorasia, viisikoskettiminen": a stem from the bar,
+				-- four slashes across it, their far ends leaning away from the
+				-- body, the one nearest it (N) past the stem to a filled dot at
+				-- its far end; one symbol whatever the count)
+				seg(0, 1, 0, 2.6)
+				for k = 0, 3 do
+					local c = 1.65 + 0.25 * k
+					seg(0.35, c - 0.2, k == 0 and -0.7 or -0.35, k == 0 and c + 0.4 or c + 0.2)
+				end
+				-- (filled: thick rings in one another, at the N slash's far end)
+				for _, r in ipairs({0.15, 0.1, 0.05}) do
+					circle(-0.7, 2.05, r, 8, true)
+				end
+				n = 0
+			end
 			-- Each stroke at t across (-1 to 1): from the half circle at
-			-- t × 45° off the wall's normal to the wall at 1.3 t
+			-- t × 22.5° off the wall's normal, t × 17° off it into the room to
+			-- 1.6 out (a double's V 34°, the user's half of the old 67°)
 			for k = 1, n do
 				local t = n == 1 and 0 or -1 + 2 * (k - 1) / (n - 1)
-				local a = t * math.pi / 4
-				seg(math.sin(a), 1.6 - math.cos(a), 1.3 * t, 0)
+				local a, d = t * math.pi / 8, t * math.rad(17)
+				seg(math.sin(a), math.cos(a), math.sin(a) + (1.6 - math.cos(a)) * math.tan(d), 1.6)
 			end
 		end
 	elseif role == R.switch then
@@ -2529,12 +2604,22 @@ local function symbol(seg, b, kinds)
 				end
 			end
 		end
-	elseif role == R.ceiling then
-		-- A lamp: a circle with a cross in it
-		circle(0, 0, 1.2)
-		local c = 1.2 * 0.7071
-		seg(-c, -c, c, c)
-		seg(-c, c, c, -c)
+	elseif role == R.ceiling or role == R.wall_lamp then
+		-- [FP_SYMBOLS_LAMPS_3PH] A lamp point (valopiste: a socket and a hook
+		-- for a lamp), the national sheet's: an X of thick strokes; on the
+		-- ceiling a tick across one leg's end (kruunuvalopiste), on a wall
+		-- a bar along the wall at its wall side (seinävalopiste)
+		local c = 0.85
+		local oz = role == R.wall_lamp and 0.2 + c or 0
+		seg(-c, oz - c, c, oz + c, true)
+		seg(-c, oz + c, c, oz - c, true)
+		if role == R.wall_lamp then
+			seg(-1.1, 0.2, 1.1, 0.2)
+		else
+			-- (across the leg to (c, -c), near its end)
+			local t = 0.8 * c
+			seg(t - 0.25, -t - 0.25, t + 0.25, -t + 0.25, true)
+		end
 	elseif role == R.board then
 		-- A board: a box, its one half filled
 		rect(-2, 0, 2, 1.6)
@@ -2544,9 +2629,16 @@ local function symbol(seg, b, kinds)
 			seg(-2 + 4 * t, 0, 2, 1.6 * (1 - t))
 		end
 	elseif role == R.equipment then
-		-- A fixed connection: a box with its outlet's stroke
+		-- A fixed connection: a box with its outlet's stroke; [FP_EQUIP_CODE]
+		-- its letter code (the national sheet's "JK", "PK") in the box for
+		-- the dash: returned, the caller's to draw, its middle and its em
+		-- (two letters fit; a PDF's at least its 2 mm, SYM_MM's 1.1)
 		rect(-1.2, 0.3, 1.2, 2.1)
 		seg(0, 0, 0, 0.3)
+		local code = b.strs and b.strs.code or ""
+		if code ~= "" then
+			return {text = code, u = 0, v = 1.2, em = 1.1}
+		end
 		seg(-0.6, 1.2, 0.6, 1.2)
 	elseif role == R.device then
 		rect(-0.8, 0.2, 0.8, 1.8)
@@ -2873,8 +2965,10 @@ end
 -- makes them into the line list at 1 px, else quads as wide as line_px,
 -- in the order they were drawn, from plan_paths' lanes at this zoom.
 -- ([FP_RUN_LABEL_LISTS] lines_leads: which of them, by their place, are
--- a listing's leaders: 1 px always, a PDF's thinner)
-local lines_segs, lines_leads = {}, {}
+-- a listing's leaders: 1 px always, a PDF's thinner; [FP_SYMBOLS_LAMPS_3PH]
+-- lines_thick: a symbol's thick strokes, 2.5 times as wide, at 1 px
+-- THICK_HW symbol units each side of their line (a PDF 2.4 times))
+local lines_segs, lines_leads, lines_thick = {}, {}, {}
 local function emit_lines(y)
 	local _, _, drawn = plan_paths()
 	local s = sym_unit()
@@ -2904,21 +2998,27 @@ local function emit_lines(y)
 		tris[n + 11], tris[n + 12] = 0, 0
 		n = n + 12
 	end
-	local function add(ax, az, bx, bz, c, one)
+	local function add(ax, az, bx, bz, c, one, wide)
 		rgb(c)
+		-- (a thick stroke's too: its quad under a pixel zoomed out)
 		if thin or one then
 			local m = #out
 			out[m + 1], out[m + 2], out[m + 3] = W(ax), y, W(az)
 			out[m + 4], out[m + 5], out[m + 6], out[m + 7] = r, g, b, 1
 			out[m + 8], out[m + 9], out[m + 10] = W(bx), y, W(bz)
 			out[m + 11], out[m + 12], out[m + 13], out[m + 14] = r, g, b, 1
-			return
+			if not wide then
+				return
+			end
 		end
 		local l = geom.len(bx - ax, bz - az)
 		if l == 0 then
 			return
 		end
-		local ux, uz = (bx - ax) / l * hw, (bz - az) / l * hw
+		-- (a thick stroke at 1 px lines THICK_HW symbol units wide each
+		-- side, plan mm: no zoom step makes it again)
+		local h = wide and (thin and THICK_HW * s or 2.5 * hw) or hw
+		local ux, uz = (bx - ax) / l * h, (bz - az) / l * h
 		-- (wound to face up, as the dim's quad: its corners 1 3 2, 1 4 3)
 		local x1, z1, x3, z3 = ax - ux - uz, az - uz + ux, bx + ux + uz, bz + uz - ux
 		vert(x1, z1)
@@ -2951,7 +3051,8 @@ local function emit_lines(y)
 				add(cx - h, cz + q, cx + h, cz + q, sg[k + 4])
 			end
 		else
-			add(sg[k], sg[k + 1], sg[k + 2], sg[k + 3], sg[k + 4], lines_leads[(k - 1) / 5 + 1])
+			add(sg[k], sg[k + 1], sg[k + 2], sg[k + 3], sg[k + 4], lines_leads[(k - 1) / 5 + 1],
+					lines_thick[(k - 1) / 5 + 1])
 		end
 	end
 	lines_n, thick_n = #out, #tris
@@ -2975,14 +3076,17 @@ local function build_lines(y)
 	local function on(bit)
 		return el.bit(lb, bit)
 	end
-	-- The lines, in plan mm, for emit_lines
+	-- The lines, in plan mm, for emit_lines (wide: a symbol's thick stroke)
 	local segs = {}
-	local function add(ax, az, bx, bz, c)
+	local thick = {}
+	lines_thick = thick
+	local function add(ax, az, bx, bz, c, wide)
 		local n = #segs
 		segs[n + 1], segs[n + 2], segs[n + 3], segs[n + 4], segs[n + 5] = ax, az, bx, bz, c
 		if seg_owners then
 			seg_owners[n / 5 + 1] = owner
 		end
+		thick[n / 5 + 1] = wide
 	end
 	labels_node:Remove()
 	labels_node = scene:CreateChild("ElecLabels")
@@ -3156,14 +3260,27 @@ local function build_lines(y)
 		-- ([FP_BOX_LABEL_LISTS] its strokes kept, {ax, az, bx, bz} each: a
 		-- listing's leader ends on one)
 		local strokes = {}
-		symbol(function(ax, az, bx, bz)
-			x0, x1 = math.min(x0, ax, bx), math.max(x1, ax, bx)
-			z0, z1 = math.min(z0, az, bz), math.max(z1, az, bz)
+		local tx = symbol(function(ax, az, bx, bz, wide)
+			-- (a thick stroke's half width past its line, THICK_HW or less)
+			local m = wide and THICK_HW or 0
+			x0, x1 = math.min(x0, ax - m, bx - m), math.max(x1, ax + m, bx + m)
+			z0, z1 = math.min(z0, az - m, bz - m), math.max(z1, az + m, bz + m)
 			local k = {b.x + (ux * ax + vx * az) * s, b.z + (uz * ax + vz * az) * s,
 				b.x + (ux * bx + vx * bz) * s, b.z + (uz * bx + vz * bz) * s}
 			strokes[#strokes + 1] = k
-			add(k[1], k[2], k[3], k[4], col)
+			add(k[1], k[2], k[3], k[4], col, wide)
 		end, b.e, der.gangs)
+		-- [FP_EQUIP_CODE] Its code in it along the wall, read from below or
+		-- the right as a run's label ("in <id>" its owner: a PDF draws it
+		-- where it is, not as the box's label)
+		if tx then
+			owner = "in " .. b.id
+			local lx, lz = label_u(ux, uz)
+			text3d(b.x + (ux * tx.u + vx * tx.v) * s, y, b.z + (uz * tx.u + vz * tx.v) * s,
+					tx.text, tx.em * s, col, math.deg(math.atan2(-lz, lx)))
+			owner = b.id
+			count("code")
+		end
 		b.x0, b.z0, b.x1, b.z1 = x0, z0, x1, z1
 		local cu, cv = (x0 + x1) / 2 * s, (z0 + z1) / 2 * s
 		syms[#syms + 1] = {id = b.id, cx = b.x + ux * cu + vx * cv,
@@ -3897,12 +4014,19 @@ local function build_lines(y)
 			end
 			line("Legend")
 			-- The symbols the floor shows, a role's variants each once
-			local seen, rows = {}, {}
+			-- ([FP_EQUIP_CODE] each code drawn with its boxes' names, after them)
+			local seen, rows, codes = {}, {}, {}
 			for _, b in ipairs(here_boxes) do
 				local i = shown[b.id] and b.e.ints or {}
+				local code = i.role == R.equipment and b.e.strs.code or ""
+				if code ~= "" then
+					codes[code] = codes[code] or {}
+					codes[code][b.e.strs.name ~= "" and b.e.strs.name or "equipment"] = true
+				end
 				-- ([FP_MULTI_OUTLET_SYMBOLS] an outlet's each count, a two-gang
-				-- switch box drawn as one its own)
-				local variants = i.role and {{outlet = i.role == R.outlet and i.outlet or 0,
+				-- switch box drawn as one its own; an equipment box with a code
+				-- none, its code's line for it)
+				local variants = i.role and code == "" and {{outlet = i.role == R.outlet and i.outlet or 0,
 					count = i.role == R.outlet and i.count or 1}} or {}
 				if i.role == R.switch then
 					local combined, k1, k2 = switch_combined(b.e, der.gangs)
@@ -3924,13 +4048,13 @@ local function build_lines(y)
 			end
 			table.sort(rows, function(a, b) return a.key < b.key end)
 			local NAMES = {[R.junction] = "junction box", [R.device] = "device box",
-				[R.ceiling] = "lamp, at a ceiling box",
+				[R.ceiling] = "lamp point (kruunuvalopiste)",
+				[R.wall_lamp] = "wall lamp point (seinävalopiste)",
 				[R.equipment] = "equipment connection", [R.board] = "board",
 				[R.thermostat] = "thermostat", [R.cabinet] = "automation cabinet"}
 			for _, rw in ipairs(rows) do
 				local k = rw.kinds or {}
-				local name = NAMES[rw.role] or rw.role == R.outlet and (rw.outlet == 1 and
-						"data outlet (RJ45)" or "earthed outlet (Schuko)") ..
+				local name = NAMES[rw.role] or rw.role == R.outlet and OUTLET_NAMES[rw.outlet] ..
 						(rw.count > 1 and " x" .. rw.count or "") or
 						"switch, " .. (k[2] == "1-way" and "2 × 1-way (sarja)" or
 						k[1] == k[2] and "2 × " .. k[1] or table.concat(k, " + "))
@@ -3938,12 +4062,27 @@ local function build_lines(y)
 				line(name, nil, function(x, zz)
 					local fake = {id = "legend", ints = {role = rw.role, outlet = rw.outlet,
 							count = rw.count, gangs = #k, wall = ceiling and 0 or 1}}
-					local oz = ceiling and 0 or -1.05
-					symbol(function(ax, az, bx, bz)
+					-- (a 3-phase outlet's, a unit deeper, centred too)
+					local oz = ceiling and 0 or rw.role == R.outlet and rw.outlet == 2 and -1.3 or
+							-1.05
+					symbol(function(ax, az, bx, bz, wide)
 						add(x + ax * lu, zz + (az + oz) * lu, x + bx * lu, zz + (bz + oz) * lu,
-								DARK)
+								DARK, wide)
 					end, fake, {["legend:1"] = k[1], ["legend:2"] = k[2]})
 				end)
+			end
+			local cl = {}
+			for c, names in pairs(codes) do
+				local n = {}
+				for name in pairs(names) do
+					n[#n + 1] = name
+				end
+				table.sort(n)
+				cl[#cl + 1] = c .. ": " .. table.concat(n, ", ")
+			end
+			table.sort(cl)
+			for _, c in ipairs(cl) do
+				line(c)
 			end
 			line("blue: a flush box", DARK)
 			line("purple: a surface box", SURFACE)
@@ -4390,13 +4529,15 @@ local function build3d()
 			if b.ints.layout == l.id then
 				local s = el.box_solid(d.ents, b, geom, ceil)
 				-- The symbol's lines in mm about its middle, a right, b up
+				-- (simplified: no code, an equipment box's dash for it ([FP_EQUIP_CODE]);
+				-- a Text3D on the face when one is asked for)
 				local segs, x0, z0, x1, z1 = {}, math.huge, math.huge, -math.huge,
 						-math.huge
 				symbol(function(ax, az, bx, bz)
 					segs[#segs + 1] = {ax, az, bx, bz}
 					x0, x1 = math.min(x0, ax, bx), math.max(x1, ax, bx)
 					z0, z1 = math.min(z0, az, bz), math.max(z1, az, bz)
-				end, b, der.gangs)
+				end, {id = b.id, ints = b.ints}, der.gangs)
 				local k = LABEL_FIT * math.min(s.fw, s.fh) / math.max(x1 - x0, z1 - z0)
 				local cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
 				for _, sg in ipairs(segs) do
@@ -4647,7 +4788,8 @@ function E.elec_overlay(line, dashed)
 		lines_key, lines_zoom = key, nil
 		build_lines(y)
 	end
-	local zoom = (line_px() == 1 and not lines_twins) and "" or mm_per_px()
+	local zoom = (line_px() == 1 and not lines_twins) and "" or
+			mm_per_px()
 	if zoom ~= lines_zoom then
 		lines_zoom = zoom
 		emit_lines(y)
@@ -4830,7 +4972,8 @@ end
 
 -- [FP_PDF_EXPORT] **The layer as the plan view would draw it, as data**,
 -- for a PDF page (export_pdf.lua): build_lines with the settings over and
--- mm_px millimetres a pixel. Its lines {ax, az, bx, bz, col, owner} (a
+-- mm_px millimetres a pixel. Its lines {ax, az, bx, bz, col, owner, a
+-- leader, a thick stroke} (a
 -- twin's lane made lines), its texts {x, z, text, mm, col, yaw, ha, va,
 -- owner, listed}, boxes_here's boxes, plan_paths' drawn curves and each
 -- switch box's inserts; the screen's made again on the next frame. (A box's
@@ -4856,13 +4999,15 @@ function E.elec_collect(over, mm_px)
 		local sg = lines_segs
 		for k = 1, #sg, 5 do
 			local o, lead = seg_owners[(k - 1) / 5 + 1], lines_leads[(k - 1) / 5 + 1]
+			local wide = lines_thick[(k - 1) / 5 + 1]
 			local function add(ax, az, bx, bz, c)
-				lines[#lines + 1] = {ax, az, bx, bz, c, o, lead}
+				lines[#lines + 1] = {ax, az, bx, bz, c, o, lead, wide}
 			end
 			if sg[k] == "dot" then
-				-- ([FP_TICK_N_PE] a filled dot: its radius the 8th)
+				-- ([FP_TICK_N_PE] a filled dot: its radius the 9th, the 8th
+				-- being a thick stroke's flag)
 				lines[#lines + 1] = {sg[k + 1], sg[k + 2], sg[k + 1], sg[k + 2], sg[k + 4], o,
-					lead, sg[k + 3]}
+					lead, false, sg[k + 3]}
 			elseif sg[k] == "lane" then
 				local pts = drawn[sg[k + 1]]
 				if sg[k + 3] then

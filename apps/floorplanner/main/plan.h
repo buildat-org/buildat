@@ -818,7 +818,7 @@ struct Plan
 		if(e.type == "definition" && e.ints.at("kind") == DK_SWITCH)
 			return "There are no Switch objects any more: a light switch is "
 					"a switch box (Electrical), controlling the boxes that link "
-					"lamps (ceiling, device, equipment, power outlet)";
+					"lamps (ceiling, wall lamp, device, equipment, power outlet)";
 		if(e.type == "ebox")
 			return check_ebox(e);
 		// [FP_IMAGE_MATERIAL] An entry's picture is none or one "fp:image"
@@ -1093,10 +1093,13 @@ struct Plan
 		const int32_t role = e.ints.at("role");
 		// [FP_LAMP_BOXES] A load's box, as electrical.lua's is_load
 		if(!e.lists.at("lamps").empty() && role != EB_CEILING &&
-				role != EB_DEVICE && role != EB_EQUIPMENT &&
-				!(role == EB_OUTLET && e.ints.at("outlet") == 0))
-			return "Only a ceiling box, a device box, an equipment "
-					"connection or a power outlet links lamps";
+				role != EB_WALL_LAMP && role != EB_DEVICE && role != EB_EQUIPMENT &&
+				!(role == EB_OUTLET && e.ints.at("outlet") != 1))
+			return "Only a ceiling or wall lamp box, a device box, an "
+					"equipment connection or a power outlet links lamps";
+		// [FP_SYMBOLS_LAMPS_3PH] A 3-phase outlet one socket (a box of one)
+		if(role == EB_OUTLET && e.ints.at("outlet") == 2 && e.ints.at("count") != 1)
+			return "A 3-phase outlet box has one socket";
 		const int32_t outputs = role == EB_SWITCH || role == EB_CABINET ?
 				e.ints.at("gangs") : role == EB_THERMOSTAT ? 1 : 0;
 		if(role == EB_SWITCH && outputs > 2)
@@ -1129,6 +1132,30 @@ struct Plan
 			if(n > outputs)
 				return "A box has one signal name an output at most";
 		}
+		// [FP_EQUIP_CODE] Its code up to 2 characters: valid UTF-8 (no
+		// overlong form, surrogate or past U+10FFFF), its code points counted
+		{
+			static const uint32_t MIN_CP[] = {0, 0x80, 0x800, 0x10000};
+			const ss_ &c = e.strs.at("code");
+			int32_t n = 0;
+			bool bad = false;
+			for(size_t i = 0; i < c.size() && !bad; n++){
+				unsigned char b = c[i];
+				int k = b < 0x80 ? 0 : (b & 0xe0) == 0xc0 ? 1 : (b & 0xf0) == 0xe0 ? 2 :
+						(b & 0xf8) == 0xf0 ? 3 : -1;
+				bad = k < 0 || i + k >= c.size();
+				uint32_t cp = bad ? 0 : b & (k ? 0x3f >> k : 0x7f);
+				for(int j = 1; !bad && j <= k; j++){
+					unsigned char x = c[i + j];
+					bad = (x & 0xc0) != 0x80;
+					cp = cp << 6 | (x & 0x3f);
+				}
+				bad = bad || cp < MIN_CP[k] || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff);
+				i += k + 1;
+			}
+			if(bad || n > 2)
+				return "A box's code is up to 2 characters of UTF-8 text";
+		}
 		for(int32_t g = 1; g <= EB_OUTPUTS; g++){
 			const sv_<int32_t> &l = e.lists.at(EB_CONTROLS[g - 1]);
 			if(l.empty())
@@ -1139,8 +1166,8 @@ struct Plan
 			for(int32_t id : l){
 				int32_t r = m_ents[id].ints.at("role");
 				if(r != EB_OUTLET && r != EB_DEVICE && r != EB_CEILING &&
-						r != EB_EQUIPMENT)
-					return "An output controls loads: outlets, devices, ceiling "
+						r != EB_WALL_LAMP && r != EB_EQUIPMENT)
+					return "An output controls loads: outlets, devices, lamp "
 							"and equipment boxes";
 			}
 		}

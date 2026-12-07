@@ -267,8 +267,9 @@ static const size_t MAX_PROFILE_POINTS = 200;
 
 // [FP_ELECTRICAL] What a box is for. Every box is a junction too.
 // electrical.lua's ROLE has the same numbers.
+// A wall lamp box ([FP_SYMBOLS_LAMPS_3PH]) a ceiling box on a wall.
 enum EBoxRole { EB_JUNCTION, EB_SWITCH, EB_OUTLET, EB_DEVICE, EB_CEILING,
-	EB_EQUIPMENT, EB_BOARD, EB_THERMOSTAT, EB_CABINET, EB_COUNT };
+	EB_EQUIPMENT, EB_BOARD, EB_THERMOSTAT, EB_CABINET, EB_WALL_LAMP, EB_COUNT };
 // A controller's outputs (a switch's gangs, a thermostat's one, an
 // automation cabinet's contactors), each a list `controls<n>` of the loads
 // it switches
@@ -327,6 +328,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"el_h_device", 0, 10000, 1050},
 		{"el_h_equipment", 0, 10000, 600},
 		{"el_h_board", 0, 10000, 1500},
+		{"el_h_wall_lamp", 0, 10000, 1800},
 		{"el_h_junction", 0, 5000, 150},
 		{"el_conduit_d", 5, 200, 16},
 		{"el_conduit_max", 5, 200, 50},
@@ -528,7 +530,8 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"z", -MAX_COORD, MAX_COORD, 0},
 		{"surface", 0, 1, 0},
 		{"role", 0, EB_COUNT - 1, EB_JUNCTION},
-		{"outlet", 0, 1, 0},       // 0 Schuko, 1 RJ45
+		// 0 Schuko, 1 RJ45, 2 3-phase (5-pin: L1 L2 L3 N PE)
+		{"outlet", 0, 2, 0},
 		{"count", 1, 8, 1},
 		{"gangs", 1, EB_OUTPUTS, 1},
 		{"fuse", 1, 1000, 25},     // a board's main fuse, A
@@ -551,6 +554,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		// [FP_EL_SIGNAL_NAMES] A controller's kept signal names, one an
 		// output between commas as a circuit's `wires`; empty automatic
 		{"signals", ""},
+		// [FP_EQUIP_CODE] An equipment box's letter code drawn in its
+		// symbol ("PK" a washing machine), up to 2 characters
+		{"code", ""},
 	}, []{
 		sv_<ListField> l;
 		for(const ss_ &n : EB_CONTROLS)

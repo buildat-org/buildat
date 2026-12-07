@@ -1045,7 +1045,7 @@ local function place_heads(pg, L)
 		if pg.boxes[l[6]] then
 			local a1, a2 = px(pg, l[1], l[2])
 			local b1, b2 = px(pg, l[3], l[4])
-			syms[#syms + 1] = {a1, a2, b1, b2}
+			syms[#syms + 1] = {a1, a2, b1, b2, l[8]}
 		end
 	end
 	-- (the walls' cut faces on the drawing, plan mm)
@@ -1071,8 +1071,11 @@ local function place_heads(pg, L)
 		return false
 	end
 	local function off_syms(g)
+		-- ([FP_SYMBOLS_LAMPS_3PH] a thick stroke, 0.6 mm, by its edge: the
+		-- box grown 0.3 mm; simplified: a thin one by its centre line)
+		local gw = moved(g, 0, 0, 0.3)
 		for _, s in ipairs(syms) do
-			if seg_in_box(s, g) then
+			if seg_in_box(s, s[5] and gw or g) then
 				return false
 			end
 		end
@@ -1151,23 +1154,27 @@ local function electrical(c, pg)
 			if not (a1 < x0 and b1 < x0 or a1 > x1 and b1 > x1 or a2 < y0 and
 					b2 < y0 or a2 > y1 and b2 > y1) then
 				-- ([FP_RUN_LABEL_LISTS] a listing's leaders as thin as the markers';
-				-- [FP_TICK_N_PE] a dot filled)
-				if l[8] then
-					local e1, e2 = px(pg, l[1] + l[8], l[2])
+				-- [FP_TICK_N_PE] a dot, its radius the 9th, filled;
+				-- [FP_SYMBOLS_LAMPS_3PH] a symbol's thick strokes, the 8th, 2.4
+				-- times as wide)
+				if l[9] then
+					local e1, e2 = px(pg, l[1] + l[9], l[2])
 					local r, pts = math.sqrt((e1 - a1) ^ 2 + (e2 - a2) ^ 2), {}
 					for k = 1, 16 do
 						pts[k] = {a1 + r * math.cos(k * math.pi / 8), a2 + r * math.sin(k * math.pi / 8)}
 					end
 					c.poly(pts, rgb(l[5]))
 				else
-					c.line(a1, a2, b1, b2, rgb(l[5]), l[7] and 0.15 or 0.25)
+					c.line(a1, a2, b1, b2, rgb(l[5]), l[7] and 0.15 or l[8] and 0.6 or 0.25)
 				end
 				syms[#syms + 1] = pg.boxes[l[6]] and {a1, a2, b1, b2} or nil
 				if pg.boxes[l[6]] and not l[7] then
-					local r = sb[l[6]] or {math.huge, math.huge, -math.huge, -math.huge}
+					-- ([FP_SYMBOLS_LAMPS_3PH] a thick stroke's edge, 0.3 mm out)
+					local r, m = sb[l[6]] or {math.huge, math.huge, -math.huge, -math.huge},
+							l[8] and 0.3 or 0
 					sb[l[6]] = r
-					r[1], r[2] = math.min(r[1], a1, b1), math.min(r[2], a2, b2)
-					r[3], r[4] = math.max(r[3], a1, b1), math.max(r[4], a2, b2)
+					r[1], r[2] = math.min(r[1], a1 - m, b1 - m), math.min(r[2], a2 - m, b2 - m)
+					r[3], r[4] = math.max(r[3], a1 + m, b1 + m), math.max(r[4], a2 + m, b2 + m)
 				end
 			end
 		end
@@ -1185,6 +1192,30 @@ local function electrical(c, pg)
 					t[10] and (pg.runs[t[9]] and "run entry" or "box entry") or "run label", pg.no, r[1],
 					r[2], r[3], r[4], r[5], r[6], t[3]:gsub("\n", "|")))
 			listed[#listed + 1] = not pg.runs[t[9]] and t[9] or nil
+		end
+		-- [FP_EQUIP_CODE] A box's code in its symbol where it is (and its
+		-- rectangle and the symbol's lines' extent, paper mm)
+		local inb = type(t[9]) == "string" and tonumber(t[9]:match("^in (%d+)$"))
+		if inb and pg.boxes[inb] then
+			local x, y = px(pg, t[1], t[2])
+			c.text(x, y, t[3], t[4] / pg.n, rgb(t[5]), -t[6], t[7], t[8])
+			local r = rect_of(c.boxes[#c.boxes])
+			local e = {math.huge, math.huge, -math.huge, -math.huge}
+			for _, l in ipairs(L.lines) do
+				if l[6] == inb then
+					for _, p in ipairs({{px(pg, l[1], l[2])}, {px(pg, l[3], l[4])}}) do
+						e = {math.min(e[1], p[1]), math.min(e[2], p[2]), math.max(e[3], p[1]),
+							math.max(e[4], p[2])}
+					end
+				end
+			end
+			-- (the rectangle's extent, turned by its x axis r[3], r[4] if a box
+			-- keeps one; turned: by the text's yaw)
+			local ex = math.abs(r[3]) * r[5] + math.abs(r[4]) * r[6]
+			local ey = math.abs(r[4]) * r[5] + math.abs(r[3]) * r[6]
+			log:info(string.format("fp pdf: code page %d: %s %.2f mm, turned %s, %.2f %.2f %.2f %.2f in %.2f %.2f %.2f %.2f",
+					pg.no, t[3], t[4] / pg.n, tostring(math.abs(math.sin(math.rad(t[6] or 0))) > 0.5), r[1] - ex, r[2] - ey,
+					r[1] + ex, r[2] + ey, e[1], e[2], e[3], e[4]))
 		end
 	end
 	-- The markers, drawn after the drawing's clip (draw_markers), at the
@@ -1670,7 +1701,7 @@ local function draw_legend(c, col)
 		if l[6] == "legend" and mine((l[2] + l[4]) / 2) then
 			local a1, a2 = at(l[1], l[2])
 			local b1, b2 = at(l[3], l[4])
-			c.line(a1, a2, b1, b2, rgb(l[5]), 0.25)
+			c.line(a1, a2, b1, b2, rgb(l[5]), l[8] and 0.6 or 0.25)
 		end
 	end
 	for _, t in ipairs(L.texts) do

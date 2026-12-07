@@ -102,6 +102,12 @@
 # a listing crossing or over its own run's line, a listing and its lands
 # on one drawing; an entry's line its number, cable and length and its
 # control tokens.
+# [FP_EQUIP_CODE] Equipment G54's code "PK" for the last export (a
+# three-letter one refused), and Outlet S, on a north-south wall, made
+# equipment "MW": inside their symbols on the screen's layer and on
+# their PDF pages (MW turned along its wall), at least 2 mm. After it:
+# "ÄÖ" taken, "ÄÖÅ" and invalid UTF-8 refused; G54's "Add another like
+# this" giving the Box tool its code.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -237,7 +243,16 @@ event fp_elec viewset el_exist 2
 wait_log 5000 fp elec: viewset el_exist 2
 event fp_elec boxlabel Main board=
 wait_log 5000 fp elec: boxlabel Main board= done
+event fp_elec boxcode G54=ABC
+wait_log 5000 fp elec: boxcode G54=ABC
+event fp_elec boxcode G54=PK
+wait_log 5000 fp elec: boxcode G54=PK done
+event fp_elec boxset Outlet S role 5
+wait_log 5000 fp elec: boxset Outlet S role 5 done
+event fp_elec boxcode Outlet S=MW
+wait_log 5000 fp elec: boxcode Outlet S=MW done
 sync 5000
+event fp_elec codes last
 frames 3
 click Button "Export PDF"
 wait_log 20000 fp pdf: Exported
@@ -248,6 +263,19 @@ frames 2
 click Button "Export PDF"
 wait_log 20000 fp pdf: Exported
 frames 3
+event fp_elec boxcode G54=ÄÖÅ
+wait_log 5000 fp elec: boxcode G54=ÄÖÅ
+event fp_elec boxcode G54=\\xffA
+wait_log 5000 fp elec: boxcode G54=\\xffA
+event fp_elec boxcode G54=ÄÖ
+wait_log 5000 fp elec: boxcode G54=ÄÖ done
+sync 5000
+event fp_elec codes after
+event fp_elec pick G54
+frames 3
+click Button "Add another like this"
+frames 3
+event fp_elec tool another
 quit
 C
 } > "$t/cmds"
@@ -1237,6 +1265,32 @@ pb = re.findall(r"fp elec lists pdf (pdf [\d.]+) boxes: entries (\d+), fallback 
 		r"off own symbol (\d+), overlapping box labels (\d+)", log)
 assert pb and sum(int(m[1]) for m in pb) > 0 and all(m[2:] == ("0",) * 3 for m in pb), pb
 print("  box labels listed: %s" % ", ".join("%s: %s" % (m[0], m[1]) for m in pb))
+# [FP_EQUIP_CODE] G54's code "PK" and Outlet S's "MW" for the last
+# export (three letters refused): in their symbols as the screen's layer
+# has them, along their walls; on each page each is on, at least 2 mm,
+# the text's turned rectangle's extent inside the symbol's lines', the
+# word on the page, MW turned; no code before
+assert re.search(r"fp elec: boxcode G54=ABC: A box's code is up to 2 characters", log)
+assert sorted(re.findall(r"fp elec code last: ([^\n]*)", log)) == [
+	"G54 'PK' em 1.10 units, along the wall true, inside true",
+	"Outlet S 'MW' em 1.10 units, along the wall true, inside true", "drawn 2"], re.findall(r"fp elec code last: ([^\n]*)", log)
+for a in ("G54=ÄÖÅ", "G54=\\xffA"):
+	assert re.search(r"fp elec: boxcode %s: A box's code is up to 2 characters" % re.escape(a), log), a
+assert sorted(re.findall(r"fp elec code after: ([^\n]*)", log)) == [
+	"G54 'ÄÖ' em 1.10 units, along the wall true, inside true",
+	"Outlet S 'MW' em 1.10 units, along the wall true, inside true", "drawn 2"], re.findall(r"fp elec code after: ([^\n]*)", log)
+another = re.search(r"fp elec tool another: ([^\n]*)", log).group(1)
+assert "new box [5 " in another and another.endswith("code 'ÄÖ'"), another
+assert "fp pdf: code page" not in "".join(runs[:2])
+cl = re.findall(r"fp pdf: code page (\d+): (\S+) ([\d.]+) mm, turned (\S+), ([-\d. ]+) in ([-\d. ]+)", runs[2])
+assert set(c[1] for c in cl) == {"PK", "MW"}, re.findall(r"fp pdf: code[^\n]*", log)
+for no, word, em, turned, r, e in cl:
+	r, e = list(map(float, r.split())), list(map(float, e.split()))
+	assert float(em) >= 2 - 0.005 and turned == ("true" if word == "MW" else "false"), (no, word, em, turned)
+	assert e[0] <= r[0] and e[1] <= r[1] and r[2] <= e[2] and r[3] <= e[3], (no, word, r, e)
+	assert (r[3] - r[1] > r[2] - r[0]) == (turned == "true"), (no, word, r)
+	assert word in text(hidden[0], int(no)).split(), (no, word)
+print("  the codes on pages %s" % ", ".join(c[1] + " " + c[0] for c in cl))
 # [FP_PDF_EXITS_MARGIN] With listings off (a fourth export, its PDF not
 # read) the markers whose text found no spot beside its arrowhead off it
 # with a line: some moved with one, some past LEAD_NEAR (25 mm) within
@@ -1249,7 +1303,7 @@ assert "fp pdf: marker unplaced" not in nl and "fp pdf: marker entry" not in nl
 print("  listings off: markers moved with a line %d, far %s" % (len([1 for _, ln in moved if ln]),
 		far))
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines"
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, an equipment box's code in its symbol"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
 	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png"
