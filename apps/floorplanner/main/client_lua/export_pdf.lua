@@ -966,8 +966,13 @@ local function exits(pg, L)
 			-- [FP_PDF_RUN_LABEL_FRAME] (the user's) on a room's page its spots
 			-- further out along it past its crossing, every OUT_STEP mm on the
 			-- paper, out of its room (part) and on the drawing, {x, y, ux, uy}
+			-- ([FP_PDF_EXITS_MARGIN] its arrowhead's base's corners out too)
 			local spots = {}
 			if j and pg.room then
+				local function inside(qx, qy)
+					return geom.point_in_polygon(pg.cx + (qx - (x0 + x1) / 2) * pg.n,
+							pg.cz + (qy - (y0 + y1) / 2) * pg.n, poly)
+				end
 				local ax, ay = tx, ty
 				local t, done = OUT_STEP, false
 				for k = j, #pts do
@@ -975,10 +980,11 @@ local function exits(pg, L)
 					local l = geom.len(bx - ax, by - ay)
 					while t <= l and not done do
 						local qx, qy = ax + (bx - ax) * t / l, ay + (by - ay) * t / l
-						done = qx < x0 or qx > x1 or qy < y0 or qy > y1 or
-								geom.point_in_polygon(pg.cx + (qx - (x0 + x1) / 2) * pg.n,
-								pg.cz + (qy - (y0 + y1) / 2) * pg.n, poly)
-						spots[#spots + 1] = not done and {qx, qy, (bx - ax) / l, (by - ay) / l} or nil
+						local ux, uy = (bx - ax) / l, (by - ay) / l
+						done = qx < x0 or qx > x1 or qy < y0 or qy > y1 or inside(qx, qy)
+						spots[#spots + 1] = not done and not inside(qx - ux * 2.2 - uy * 0.9,
+								qy - uy * 2.2 + ux * 0.9) and not inside(qx - ux * 2.2 + uy * 0.9,
+								qy - uy * 2.2 - ux * 0.9) and {qx, qy, ux, uy} or nil
 						t = t + OUT_STEP
 					end
 					if done then
@@ -1001,17 +1007,22 @@ end
 -- room being displayed) and the page edge, i.e in the margin"): one a box
 -- where its runs leave within 20 mm of each other (twins, runs on other
 -- circuits), at the first of its spots out along its run (exits' out)
--- off the walls' cut faces whose arrowhead, 0.3 mm round, meets no symbol
--- on the page and no arrowhead before it; none such, the first in a wall
--- so; none (a bundle of more runs than its spots), of those off the walls
--- the one with the fewest arrowheads on it already, else the first; none,
+-- whose arrowhead, 0.3 mm round, meets no symbol on the page, no run's
+-- ticks (L's, the first collect's: the second's labels and ticks then
+-- keep off the arrowheads, el_heads) and no arrowhead before it, off the
+-- walls' cut faces, else in one; none such (a bundle of more runs than
+-- its spots), on an arrowhead within 1 mm of one of its spots off the
+-- symbols, the one with the fewest on it already (stacked: converging
+-- runs'); none, its first spot off the symbols, else its first; no spot,
 -- the crossing (no room outside: it reaches the frame at the room's
--- edge). The page's exits so
--- kept, pg.exits, each its tip {x, y, ux, uy} and its arrowhead's box ab
+-- edge). The page's exits so kept, pg.exits, each its tip {x, y, ux, uy}
+-- and its arrowhead's box ab; how long it took, pg.heads_us
 -- simplified: a wall by its spot's tip and its arrowhead's base's middle
 local function place_heads(pg, L)
+	local t0 = buildat.get_time_us()
 	local x0, y0, x1, y1 = pg.d[1], pg.d[2], pg.d[3], pg.d[4]
-	local syms = {}
+	local mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+	local syms, ticks = {}, {}
 	for _, l in ipairs(L.lines) do
 		if pg.boxes[l[6]] then
 			local a1, a2 = px(pg, l[1], l[2])
@@ -1019,8 +1030,12 @@ local function place_heads(pg, L)
 			syms[#syms + 1] = {a1, a2, b1, b2}
 		end
 	end
+	for _, t in ipairs(L.ticks or {}) do
+		local cx, cy = px(pg, t.cx, t.cz)
+		ticks[#ticks + 1] = rot_box(cx, cy, t.ux, t.uz, t.hw / pg.n, t.hh / pg.n)
+	end
 	-- (the walls' cut faces on the drawing, plan mm)
-	local walls, mx, my = {}, (x0 + x1) / 2, (y0 + y1) / 2
+	local walls = {}
 	local w0, w1 = pg.cx + (x0 - mx) * pg.n, pg.cx + (x1 - mx) * pg.n
 	local v0, v1 = pg.cz + (y0 - my) * pg.n, pg.cz + (y1 - my) * pg.n
 	for _, cp in ipairs(not pg.room and {} or E.plan_caps or {}) do
@@ -1041,58 +1056,66 @@ local function place_heads(pg, L)
 		end
 		return false
 	end
-	-- (how many arrowheads at a spot, by where it is)
-	local heads, kept, on = {}, {}, {}
-	local function key(q)
-		return string.format("%.2f %.2f", q[1], q[2])
+	local function off_syms(g)
+		for _, s in ipairs(syms) do
+			if seg_in_box(s, g) then
+				return false
+			end
+		end
+		for _, t in ipairs(ticks) do
+			if meet(g, t) then
+				return false
+			end
+		end
+		return true
 	end
+	-- (the arrowheads so far: each its tip, its rectangle, how many on it)
+	local heads, kept = {}, {}
 	for _, x in ipairs(exits(pg, L)) do
 		local dup = false
 		for _, y in ipairs(kept) do
 			dup = dup or y.other == x.other and geom.len(y.tx - x.tx, y.ty - x.ty) < 20
 		end
 		if not dup then
-			-- (the spots off the walls first, then those in one)
-			local off, inw = {}, {}
+			-- (the walls tested last: only a spot free otherwise)
+			local tip, walled, on, first
 			for _, q in ipairs(x.out) do
-				local t = (in_wall(q[1], q[2]) or in_wall(q[1] - q[3] * 2.2, q[2] - q[4] * 2.2)) and
-						inw or off
-				t[#t + 1] = q
-			end
-			local nw = #off
-			x.off = nw
-			for _, q in ipairs(inw) do
-				off[#off + 1] = q
-			end
-			-- (an arrowhead's turned rectangle, 0.3 mm round; none free, of
-			-- those off the walls the one an arrowhead is on already, the
-			-- fewest, so that a bundle's are stacked, not overlapping askew)
-			local tip, least = nil, math.huge
-			for i, q in ipairs(off) do
 				local g = rot_box(q[1] - q[3] * 1.1, q[2] - q[4] * 1.1, q[3], q[4], 1.4, 1.2)
-				local ok, n = true, on[key(q)] or 0
-				for _, h in ipairs(heads) do
-					ok = ok and not meet(g, h)
+				if off_syms(g) then
+					first = first or q
+					local hit = false
+					for _, h in ipairs(heads) do
+						if meet(g, h.g) then
+							hit = true
+							if geom.len(h.tip[1] - q[1], h.tip[2] - q[2]) < 1 and
+									(not on or h.n < on.n) then
+								on = h
+							end
+						end
+					end
+					if not hit and not (in_wall(q[1], q[2]) or
+							in_wall(q[1] - q[3] * 2.2, q[2] - q[4] * 2.2)) then
+						tip = q
+						break
+					end
+					walled = walled or not hit and q or nil
 				end
-				for _, s in ipairs(syms) do
-					ok = ok and not seg_in_box(s, g)
-				end
-				if ok then
-					tip = q
-					break
-				elseif i <= nw and (n > 0 or not tip) and n < least then
-					tip, least = q, n > 0 and n or math.huge
-				end
+			end
+			tip = tip or walled
+			if not tip and on then
+				on.n, tip = on.n + 1, on.tip
+			else
+				tip = tip or first or x.out[1]
+				heads[#heads + 1] = tip and {tip = tip, n = 1, g = rot_box(tip[1] - tip[3] * 1.1,
+					tip[2] - tip[4] * 1.1, tip[3], tip[4], 1.1, 0.9)} or nil
 			end
 			x.margin, tip = tip ~= nil, tip or {x.tx, x.ty, x.ux, x.uz}
-			on[key(tip)] = (on[key(tip)] or 0) + 1
 			local _, ab = arrowhead(tip[1], tip[2], tip[3], tip[4])
-			heads[#heads + 1] = rot_box(tip[1] - tip[3] * 1.1, tip[2] - tip[4] * 1.1, tip[3], tip[4],
-					1.1, 0.9)
 			x.tip, x.ab, kept[#kept + 1] = tip, ab, x
 		end
 	end
-	pg.exits = kept
+	pg.exits, pg.heads_us = kept, buildat.get_time_us() - t0
+	log:info(string.format("fp pdf: heads page %d in %.1f ms", pg.no, pg.heads_us / 1000))
 end
 
 -- **The layer on a page**: the lines and texts of the boxes and runs it
@@ -1152,9 +1175,20 @@ local function electrical(c, pg)
 	-- The markers, drawn after the drawing's clip (draw_markers), at the
 	-- arrowheads placed first (place_heads)
 	local d = E.doc
+	-- ([FP_PDF_EXITS_MARGIN] the symbols' boxes and the runs' ticks': the
+	-- listings off them; for a check)
 	local marks = {syms = {}}
 	for _, r in pairs(sb) do
 		marks.syms[#marks.syms + 1] = r
+	end
+	for _, t in ipairs(L.ticks or {}) do
+		local cx, cy = px(pg, t.cx, t.cz)
+		marks.syms[#marks.syms + 1] = rot_box(cx, cy, t.ux, t.uz, t.hw / pg.n, t.hh / pg.n)
+	end
+	for _, b in ipairs(marks.syms) do
+		local r = rect_of(b)
+		log:info(string.format("fp pdf: symbol page %d: %.3f %.3f %.4f %.4f %.3f %.3f", pg.no,
+				r[1], r[2], r[3], r[4], r[5], r[6]))
 	end
 	for _, x in ipairs(pg.exits) do
 		local other, ob = x.other, x.ob
@@ -1170,13 +1204,14 @@ local function electrical(c, pg)
 		local text, long = pre .. box_text(other), pre .. box_text(other, true)
 		local q = x.tip
 		marks[#marks + 1] = {q[1], q[2], q[3], q[4], text, L.colors[x.id] or BLACK,
-			long ~= text and long or nil, ab = x.ab}
+			long ~= text and long or nil, ab = x.ab, tri = (arrowhead(q[1], q[2], q[3], q[4]))}
 		log:info("fp pdf: marker page " .. pg.no .. ": " .. text)
-		-- (where it crossed, where its tip is, whether in the margin, its
-		-- spots off the walls; for a check)
-		log:info(string.format("fp pdf: marker head page %d: %.2f %.2f %.2f %.2f [%s] %s %d: %s",
-				pg.no, x.tx, x.ty, q[1], q[2], P.rgb(marks[#marks][6], true),
-				x.margin and "margin" or "crossing", x.off, text))
+		-- (where it crossed, where its tip is and its way, whether in the
+		-- margin; for a check)
+		log:info(string.format(
+				"fp pdf: marker head page %d: %.2f %.2f %.2f %.2f %.4f %.4f [%s] %s: %s",
+				pg.no, x.tx, x.ty, q[1], q[2], q[3], q[4], P.rgb(marks[#marks][6], true),
+				x.margin and "margin" or "crossing", text))
 	end
 	-- [FP_PDF_RUN_LABEL_FRAME] The markers' arrowheads' boxes before the
 	-- boxes' labels and the markers' texts: those off them all
@@ -1203,12 +1238,20 @@ local function electrical(c, pg)
 	return marks
 end
 
--- Whether segments a-b and p-q cross (points {x, y})
-local function crosses(a, b, p, q)
-	local function side(o, u, v)
-		return (u[1] - o[1]) * (v[2] - o[2]) - (u[2] - o[2]) * (v[1] - o[1])
+-- A triangle's point nearest x, y (x, y outside it)
+local function near_tri(tri, x, y)
+	local bx, by, bd
+	for i = 1, 3 do
+		local a, b = tri[i], tri[i % 3 + 1]
+		local dx, dy = b[1] - a[1], b[2] - a[2]
+		local t = math.max(0, math.min(1, ((x - a[1]) * dx + (y - a[2]) * dy) / (dx * dx + dy * dy)))
+		local qx, qy = a[1] + dx * t, a[2] + dy * t
+		local dd = geom.len(qx - x, qy - y)
+		if not bd or dd < bd then
+			bx, by, bd = qx, qy, dd
+		end
 	end
-	return side(a, b, p) * side(a, b, q) < 0 and side(p, q, a) * side(p, q, b) < 0
+	return bx, by
 end
 
 -- [FP_PDF_EXITS_MARGIN] **The markers whose text found no spot beside
@@ -1218,9 +1261,9 @@ end
 -- scale's, all its pages' things in one plan: a page's margin is where
 -- the rooms beside its own have theirs, not drawn on it): level blocks
 -- of their texts inside the drawing, off every text and arrowhead drawn
--- and the page's symbols (syms: their boxes), over other lines as may
--- be, no fill; each entry with a thin leader (0.15 mm) in its colour from
--- the block's side to the nearest point of its arrowhead's box. Spots
+-- and the page's symbols and runs' ticks (syms: their boxes), over other
+-- lines as may be, no fill; each entry with a thin leader (0.15 mm) in its
+-- colour from the block's side to the nearest point of its arrowhead. Spots
 -- round each leftover's tip, 8 ways (straight up and down the block
 -- either way), SPOTS mm out; a spot's entries the
 -- leftovers whose tips are within reach on its leaders' side, the
@@ -1228,12 +1271,12 @@ end
 -- taking the most first (then the shortest leaders), then the next,
 -- until none takes one: first blocks off the page's room (part) alone
 -- (the user's: "preferably in the margin") and off the lines too, then
--- over lines, then anywhere, then so to LEAD_FAR. A listing's entries in the order their tips go along its
--- side or by their angle from its far end, whichever crosses less, two
--- whose leaders cross swapped. The rest left for draw_markers' passes
--- simplified: greedy over fixed spots, each leftover's best kept and made
--- again only when it is the best (build_lines' way); the room tested at a
--- block's corners and middle
+-- over lines, then anywhere, then so to LEAD_FAR. A listing's entries in
+-- the order their tips go along its side or by their angle from its far
+-- end, whichever crosses less, two whose leaders cross swapped. The rest
+-- left for draw_markers' passes. The search build_lines' (E.list_greedy,
+-- E.list_order), its spots and blocks here
+-- simplified: the room tested at a block's corners and middle
 local SPOTS = {3, 7, 12, 20}
 local function list_markers(c, pg, left, syms)
 	local d, th, gap = pg.d, (P.CAP + P.DESC) * TEXT_MM, 0.8
@@ -1269,7 +1312,7 @@ local function list_markers(c, pg, left, syms)
 		local cand = {}
 		for _, m in ipairs(left) do
 			local dd = geom.len(m[1] - ax, m[2] - ay)
-			if not m.listed and dd <= reach and (m[1] - ax) * sx <= 0.01 then
+			if not m.done and dd <= reach and (m[1] - ax) * sx <= 0.01 then
 				cand[#cand + 1] = {m = m, d = dd}
 			end
 		end
@@ -1287,9 +1330,6 @@ local function list_markers(c, pg, left, syms)
 		end
 		return took, sum, w, h
 	end
-	local function better(a, b)
-		return a and (not b or #a.took > #b.took or #a.took == #b.took and a.sum < b.sum)
-	end
 	local function best_of(m, pass)
 		local best
 		for a = 0, 7 do
@@ -1302,7 +1342,7 @@ local function list_markers(c, pg, left, syms)
 					local took, sum, w, h = spot(ax, ay, sx, sy, pass[1], pass[2], pass[3])
 					local b = #took > 0 and {took = took, sum = sum, w = w, h = h, ax = ax, ay = ay,
 						sx = sx, sy = sy}
-					best = better(b, best) and b or best
+					best = E.list_better(b, best) and b or best
 				end
 			end
 		end
@@ -1314,7 +1354,7 @@ local function list_markers(c, pg, left, syms)
 		local es = {}
 		local fx, fy = b.ax, b.ay + b.sy * b.h
 		for _, m in ipairs(b.took) do
-			m.listed = true
+			m.done = true
 			es[#es + 1] = {m = m, along = m[2] * b.sy,
 				angle = math.atan2(math.abs(m[1] - fx), (fy - m[2]) * b.sy)}
 		end
@@ -1324,78 +1364,26 @@ local function list_markers(c, pg, left, syms)
 				e.y = b.sy > 0 and y or y - th
 				y = y + b.sy * (th + gap)
 				e.from = {b.ax, e.y + th / 2}
-				e.to = {nearest(e.m.ab, b.ax, e.y + th / 2)}
+				e.to = {near_tri(e.m.tri, b.ax, e.y + th / 2)}
 			end
 		end
-		local least, order = math.huge, nil
-		for _, key in ipairs({"along", "angle"}) do
-			table.sort(es, function(p, q)
-				return p[key] < q[key]
-			end)
-			for _ = 0, #es do
-				rows()
-				local n, si, sj = 0, nil, nil
-				for i = 1, #es do
-					for j = i + 1, #es do
-						if crosses(es[i].from, es[i].to, es[j].from, es[j].to) then
-							n, si, sj = n + 1, si or i, sj or j
-						end
-					end
-				end
-				if n < least then
-					least, order = n, {}
-					for i, e in ipairs(es) do
-						order[i] = e
-					end
-				end
-				if n == 0 then
-					break
-				end
-				es[si], es[sj] = es[sj], es[si]
-			end
-			if least == 0 then
-				break
-			end
-		end
-		for i, e in ipairs(order) do
-			es[i] = e
-		end
-		rows()
+		local least = E.list_order(es, {"along", "angle"}, rows)
 		for _, e in ipairs(es) do
 			local m = e.m
 			c.text(b.sx > 0 and b.ax + gap or b.ax - gap - m.w, e.y, m[5], TEXT_MM, m[6], 0, HA_L,
 					VA_B)
 			local tb = c.boxes[#c.boxes]
 			c.line(e.from[1], e.from[2], e.to[1], e.to[2], m[6], 0.15)
-			local ab = m.ab
 			log:info(string.format("fp pdf: marker box page %d: %.2f %.2f %.2f %.2f %s",
 					pg.no, tb[1], tb[2], tb[3], tb[4], m[5]))
 			log:info(string.format("fp pdf: marker entry page %d: %.2f %.2f %.2f %.2f; " ..
-					"%.3f %.3f %.3f %.3f; %.2f %.2f %.2f %.2f; %d crossings: %s", pg.no, tb[1], tb[2],
-					tb[3], tb[4], e.from[1], e.from[2], e.to[1], e.to[2], ab[1], ab[2], ab[3], ab[4],
+					"%.3f %.3f %.3f %.3f; %.2f %.2f %.4f %.4f; %d crossings: %s", pg.no, tb[1], tb[2],
+					tb[3], tb[4], e.from[1], e.from[2], e.to[1], e.to[2], m[1], m[2], m[3], m[4],
 					least, m[5]))
 		end
 	end
-	for _, pass in ipairs({{LEAD_NEAR, true, true}, {LEAD_NEAR, true}, {LEAD_NEAR}, {LEAD_FAR}}) do
-		for _, m in ipairs(left) do
-			m.best = not m.listed and best_of(m, pass) or nil
-		end
-		while true do
-			local top
-			for _, m in ipairs(left) do
-				top = not m.listed and better(m.best, top and top.best) and m or top
-			end
-			if not top then
-				break
-			end
-			local was = top.best
-			top.best = best_of(top, pass)
-			if top.best and #top.best.took == #was.took and top.best.sum <= was.sum + 1e-6 then
-				put(top.best)
-				top.best = not top.listed and best_of(top, pass) or nil
-			end
-		end
-	end
+	E.list_greedy(left, {{LEAD_NEAR, true, true}, {LEAD_NEAR, true}, {LEAD_NEAR}, {LEAD_FAR}},
+			best_of, put)
 end
 
 -- **The markers**: an arrowhead at its tip (place_heads), and the text
@@ -1551,9 +1539,12 @@ local function draw_markers(c, pg, marks)
 			left[#left + 1] = m
 		end
 	end
-	list_markers(c, pg, left, marks.syms)
+	-- (none with listings off: a check's)
+	if E.list_on() then
+		list_markers(c, pg, left, marks.syms)
+	end
 	for _, m in ipairs(left) do
-		if not m.listed then
+		if not m.done then
 			draw(m, place(m, passes(m, {{nil, LEAD_NEAR, true}, {nil, LEAD_FAR, true},
 				{nil, LEAD_FAR, false}, {nil, LEAD_FAR, false, true}})))
 		end
@@ -1963,8 +1954,9 @@ local function draw_page(pg)
 		c.put(clip)
 		room_labels(c, pg)
 		c.restore()
+		-- ([FP_PDF_EXITS_MARGIN] the arrowheads' placing, before, too)
 		log:info(string.format("fp pdf: placed page %d in %.1f ms", pg.no,
-				(buildat.get_time_us() - t0) / 1000))
+				(buildat.get_time_us() - t0 + (pg.heads_us or 0)) / 1000))
 		strip(c, pg, pg.title)
 	end
 	return c.done()
