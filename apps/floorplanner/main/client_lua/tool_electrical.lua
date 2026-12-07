@@ -2759,6 +2759,90 @@ local function crosses(a, b, c, d)
 	return side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
 end
 
+-- [FP_PDF_EXITS_MARGIN] **The listings' search**, build_lines' and the
+-- PDF markers' (export_pdf.lua's list_markers): of two spots {took, sum}
+-- (a spot's leftovers, their distances' sum) the better, the one taking
+-- more, then the nearer
+local function list_better(a, b)
+	return a and (not b or #a.took > #b.took or #a.took == #b.took and a.sum < b.sum)
+end
+-- [FP_RUN_LABEL_LISTS] For each pass in turn: each leftover's best spot
+-- (best_of(lo, pass), nil: none takes one) kept; the best of those made
+-- again before it is drawn (put), and drawn if still the best (a spot
+-- only loses leftovers and room as listings are drawn), until none is
+-- left (lo.done: listed)
+-- simplified: a spot may gain some (a leftover taken elsewhere leaves
+-- room for two smaller), then not the very best
+local function list_greedy(left, passes, best_of, put)
+	for _, pass in ipairs(passes) do
+		for _, lo in ipairs(left) do
+			lo.best = not lo.done and best_of(lo, pass) or nil
+		end
+		while true do
+			local top
+			for _, lo in ipairs(left) do
+				top = not lo.done and list_better(lo.best, top and top.best) and lo or top
+			end
+			if not top then
+				break
+			end
+			local was = top.best
+			top.best = best_of(top, pass)
+			if top.best and #top.best.took == #was.took and top.best.sum <= was.sum + 1e-6 then
+				put(top.best)
+				top.best = not top.done and best_of(top, pass) or nil
+			end
+		end
+	end
+end
+-- A listing's entries es in the order whose leaders cross the fewest
+-- times (rows(): each one's leader {from, to} by its place in es): by
+-- each of keys, from each order a swap of an entry at most (swaps may go
+-- round where a leader must cross another); rows() made for the order
+-- kept; how many crossings
+local function list_order(es, keys, rows)
+	local least, order = math.huge, nil
+	for _, key in ipairs(keys) do
+		table.sort(es, function(p, q)
+			return p[key] < q[key]
+		end)
+		for _ = 0, #es do
+			rows()
+			local n, si, sj = 0, nil, nil
+			for i = 1, #es do
+				for j = i + 1, #es do
+					if crosses(es[i].from, es[i].to, es[j].from, es[j].to) then
+						n, si, sj = n + 1, si or i, sj or j
+					end
+				end
+			end
+			if n < least then
+				least, order = n, {}
+				for i, e in ipairs(es) do
+					order[i] = e
+				end
+			end
+			if n == 0 then
+				break
+			end
+			es[si], es[sj] = es[sj], es[si]
+		end
+		if least == 0 then
+			break
+		end
+	end
+	for i, e in ipairs(order) do
+		es[i] = e
+	end
+	rows()
+	return least
+end
+E.list_better, E.list_greedy, E.list_order = list_better, list_greedy, list_order
+-- (whether listings are on: a check turns them off, set_listing)
+function E.list_on()
+	return listing
+end
+
 -- A line dashed along its length: every other of its n equal pieces of
 -- about s * 5 / 16, by add
 local function dashes(pts, col, s, add)
@@ -2953,6 +3037,19 @@ local function build_lines(y)
 		end
 		return framed(r, nil, run)
 	end
+	-- [FP_PDF_EXITS_MARGIN] Off a PDF's markers' arrowheads on the pages
+	-- drawing id (q.on; none given, all) (r a label's rectangle; with a
+	-- run's middle mx mz ux uz, its ticks' too)
+	-- simplified: the ticks' as eight's, the most
+	local function off_heads(r, id, mx, mz, ux, uz)
+		for _, q in ipairs(st.el_heads or {}) do
+			if (not id or q.on[id]) and (r and overlap(r, q) or mx and overlap({cx = mx, cz = mz,
+					ux = ux, uz = uz, hw = 2.3 * s, hh = 0.82 * s}, q)) then
+				return false
+			end
+		end
+		return true
+	end
 	local function free(r, own, run)
 		for _, q in ipairs(syms) do
 			if q.id ~= own and overlap(r, q) then
@@ -2963,6 +3060,9 @@ local function build_lines(y)
 			if overlap(r, q) then
 				return false
 			end
+		end
+		if not off_heads(r, run or own) then
+			return false
 		end
 		for _, q in ipairs(wires) do
 			if overlap(r, q.run == run and q or q.wide) then
@@ -3537,7 +3637,8 @@ local function build_lines(y)
 								for _, k in ipairs({{1, -1}, {1, 1}, {-1, -1}}) do
 									local c = arrange(f, (0.8 + e) * s + 0.15 * tm, k[1], k[2])
 									if (not c.o or ok(c.o.r, nil, id)) and
-											(not c.u or ok(c.u.r, nil, id)) then
+											(not c.u or ok(c.u.r, nil, id)) and
+											off_heads(nil, id, c[1], c[2], c[3], c[4]) then
 										return c
 									end
 								end
@@ -3564,7 +3665,7 @@ local function build_lines(y)
 								local r = block(x, z, 1, 0, text, tm, ha, va)
 								local k2 = {x, z, ha, va, r, px, pz, dx, dz}
 								first = first or k2
-								if avoid and free(r, nil, id) then
+								if avoid and free(r, nil, id) and off_heads(r, id, px, pz, dx, dz) then
 									c = k2
 									break
 								end
@@ -3699,11 +3800,12 @@ local function build_lines(y)
 					end
 					lt.marks = table.concat(marks)
 					-- ([FP_RUN_LABEL_LISTS] where they are, a listing's obstacle;
-					-- the marks' reach: a bar's 0.55 along, a ball's 0.82 out)
+					-- the marks' reach: a bar's 0.55 along, a ball's 0.82 out;
+					-- [FP_PDF_EXITS_MARGIN] its runs, a PDF page's by them)
 					local marked = lt.marks:find("[oT]")
 					ticked[#ticked + 1] = n > 0 and {cx = mx, cz = mz, ux = ux, uz = uz,
 						hw = (n - 1) * 0.25 * s + (marked and 0.55 or 0.35) * s,
-						hh = (marked and 0.82 or 0.7) * s} or nil
+						hh = (marked and 0.82 or 0.7) * s, runs = group} or nil
 				end
 			end
 			-- [FP_RUN_LABEL_LISTS] None free: a listing's entry after the runs
@@ -4151,45 +4253,7 @@ local function build_lines(y)
 					taken[#taken + 1] = best.l.r
 				end
 			end
-			-- (from each order a swap an entry at most, the order with the
-			-- fewest crossings kept: swaps may go round where a leader must
-			-- cross another)
-			local least, order = math.huge, nil
-			for _, key in ipairs({"along", "angle"}) do
-				table.sort(es, function(p, q)
-					return p[key] < q[key]
-				end)
-				for _ = 0, #es do
-					rows()
-					local n, si, sj = 0, nil, nil
-					for i = 1, #es do
-						for j = i + 1, #es do
-							if crosses(es[i].from, es[i].to, es[j].from, es[j].to) then
-								n, si, sj = n + 1, si or i, sj or j
-							end
-						end
-					end
-					if n < least then
-						least, order = n, {}
-						for i, e in ipairs(es) do
-							order[i] = e
-						end
-					end
-					if n == 0 then
-						break
-					end
-					es[si], es[sj] = es[sj], es[si]
-				end
-				if least == 0 then
-					break
-				end
-			end
-			if least > 0 then
-				for i, e in ipairs(order) do
-					es[i] = e
-				end
-				rows()
-			end
+			list_order(es, {"along", "angle"}, rows)
 			local n0 = #ticked
 			-- (each entry next to the leaders' side, its lines left aligned)
 			for _, e in ipairs(es) do
@@ -4215,9 +4279,6 @@ local function build_lines(y)
 			lists[#lists + 1] = es
 		end
 		-- The best of the spots round a leftover's run (nil: none takes one)
-		local function better(a, b)
-			return a and (not b or #a.took > #b.took or #a.took == #b.took and a.sum < b.sum)
-		end
 		local function best_of(lo, pass)
 			local best
 			for i = 1, math.min(pass[3], #lo.at) do
@@ -4230,37 +4291,13 @@ local function build_lines(y)
 						local took, sum, w, h = spot(lo, ax, az, sx, sz, pass[1] * s)
 						local c = #took > 0 and {took = took, sum = sum, w = w, h = h, ax = ax,
 							az = az, sx = sx, sz = sz}
-						best = better(c, best) and c or best
+						best = list_better(c, best) and c or best
 					end
 				end
 			end
 			return best
 		end
-		-- (each leftover's best kept; the best of those made again before
-		-- it is drawn, and drawn if still the best: a spot only loses
-		-- leftovers and room as listings are drawn)
-		-- simplified: it may gain some (a leftover taken elsewhere leaves
-		-- room for two smaller), then not the very best
-		for _, pass in ipairs(PASSES) do
-			for _, lo in ipairs(left) do
-				lo.best = not lo.done and best_of(lo, pass) or nil
-			end
-			while true do
-				local top
-				for _, lo in ipairs(left) do
-					top = not lo.done and better(lo.best, top and top.best) and lo or top
-				end
-				if not top then
-					break
-				end
-				local was = top.best
-				top.best = best_of(top, pass)
-				if top.best and #top.best.took == #was.took and top.best.sum <= was.sum + 1e-6 then
-					put(top.best)
-					top.best = not top.done and best_of(top, pass) or nil
-				end
-			end
-		end
+		list_greedy(left, PASSES, best_of, put)
 		-- (the rest where they went)
 		for _, lo in ipairs(left) do
 			if not lo.done then
@@ -4866,8 +4903,9 @@ function E.elec_collect(over, mm_px)
 			inserts[b.id] = inserts_short(der, b.e) .. " (" .. table.concat(l, ", ") .. ")"
 		end
 	end
+	-- ([FP_PDF_EXITS_MARGIN] and the runs' ticks' rectangles)
 	return {lines = lines, texts = texts, boxes = boxes, drawn = drawn,
-		inserts = inserts}
+		inserts = inserts, ticks = placed_lists["pdf " .. over.el_text].ticks}
 end
 -- (and how much the plan under the layer is dimmed, by walls and objects)
 E.elec_dim_alphas = dim_alphas
