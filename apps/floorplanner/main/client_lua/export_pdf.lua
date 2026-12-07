@@ -416,6 +416,7 @@ local function elec_at(n)
 		-- ([FP_PDF_RUN_LABEL_FRAME] once the pages are known, each run's
 		-- labels inside its pages' drawings: plan_pages)
 		over.el_frames = job.drawings and job.drawings[n]
+		over.el_heads = job.heads and job.heads[n]
 		local L = E.elec_collect(over, PX_MM * n)
 		-- (each owner's first line's colour: a run's marker's)
 		L.colors = {}
@@ -912,44 +913,16 @@ local function arrowhead(tx, ty, ux, uy)
 		tri[2][2], tri[3][2]), arrow = true}
 end
 
--- **The layer on a page**: the lines and texts of the boxes and runs it
--- has (pg.boxes, pg.runs), the markers of the runs leaving it (their
--- arrowheads' boxes), the boxes' labels last (box_label)
-local function electrical(c, pg)
-	local L = elec_at(pg.n)
+-- **The runs leaving a page** (to a box not on it), by id: each one's
+-- box it goes to and that box, its curve from the page's box, its other
+-- box's room's outline (poly); where it leaves, mx, mz going ux, uz: its
+-- crossing out of the page's room (part), j the point after it, else
+-- where it leaves the page, else its end; there on the paper, tx, ty, on
+-- the drawing: a marker's arrowhead's tip
+local function exits(pg, L)
+	local d, byid = E.doc, job.boxes
 	local x0, y0, x1, y1 = pg.d[1], pg.d[2], pg.d[3], pg.d[4]
-	local function mine(o)
-		return pg.boxes[o] or pg.runs[o]
-	end
-	local syms = {}
-	for _, l in ipairs(L.lines) do
-		if mine(l[6]) then
-			local a1, a2 = px(pg, l[1], l[2])
-			local b1, b2 = px(pg, l[3], l[4])
-			if not (a1 < x0 and b1 < x0 or a1 > x1 and b1 > x1 or a2 < y0 and
-					b2 < y0 or a2 > y1 and b2 > y1) then
-				-- ([FP_RUN_LABEL_LISTS] a listing's leaders as thin as the markers')
-				c.line(a1, a2, b1, b2, rgb(l[5]), l[7] and 0.15 or 0.25)
-				syms[#syms + 1] = pg.boxes[l[6]] and {a1, a2, b1, b2} or nil
-			end
-		end
-	end
-	for _, t in ipairs(L.texts) do
-		if pg.runs[t[9]] then
-			local x, y = px(pg, t[1], t[2])
-			c.text(x, y, t[3], t[4] / pg.n, rgb(t[5]), -t[6], t[7], t[8])
-			-- (its rectangle: middle, x axis, half width and height)
-			local r = rect_of(c.boxes[#c.boxes])
-			log:info(string.format("fp pdf: run label page %d: %.2f %.2f %.4f %.4f %.2f %.2f: %s",
-					pg.no, r[1], r[2], r[3], r[4], r[5], r[6], t[3]:gsub("\n", "|")))
-		end
-	end
-	-- The markers, drawn after the drawing's clip (draw_markers); a box's
-	-- once where its runs leave within 20 mm of each other
-	local d = E.doc
-	local byid = job.boxes
-	local marks = {}
-	local ids = {}
+	local out, ids = {}, {}
 	for id in pairs(pg.runs) do
 		ids[#ids + 1] = id
 	end
@@ -975,31 +948,6 @@ local function electrical(c, pg)
 			if poly then
 				mx, mz, ux, uz, j = crossing(pts, poly, pg.room ~= nil)
 			end
-			-- [FP_PDF_RUN_LABEL_FRAME] (the user's) on a room's page the spots
-			-- further out along the run past its crossing, every OUT_STEP mm on
-			-- the paper, out of its room (part) and on the drawing: a crowded
-			-- crossing's marker there (draw_markers)
-			local out = {}
-			if mx and pg.room then
-				local ax, ay = px(pg, mx, mz)
-				local t, done = OUT_STEP, false
-				for k = j, #pts do
-					local bx, by = px(pg, pts[k][1], pts[k][2])
-					local l = geom.len(bx - ax, by - ay)
-					while t <= l and not done do
-						local qx, qy = ax + (bx - ax) * t / l, ay + (by - ay) * t / l
-						done = qx < x0 or qx > x1 or qy < y0 or qy > y1 or
-								geom.point_in_polygon(pg.cx + (qx - (x0 + x1) / 2) * pg.n,
-								pg.cz + (qy - (y0 + y1) / 2) * pg.n, poly)
-						out[#out + 1] = not done and {qx, qy, (bx - ax) / l, (by - ay) / l} or nil
-						t = t + OUT_STEP
-					end
-					if done then
-						break
-					end
-					t, ax, ay = t - l, bx, by
-				end
-			end
 			if not mx then
 				-- (where it leaves the page, else its end)
 				local p, q = pts[#pts - 1], pts[#pts]
@@ -1013,30 +961,104 @@ local function electrical(c, pg)
 				local l = math.max(1e-6, geom.len(q[1] - p[1], q[2] - p[2]))
 				mx, mz, ux, uz = q[1], q[2], (q[1] - p[1]) / l, (q[2] - p[2]) / l
 			end
-			local pre = ""
-			local to = job.box_at[other]
-			if ob.ints.layout ~= S.layout then
-				local lay = d.ents[ob.ints.layout]
-				pre = (lay and lay.strs.name or "floor") .. ": "
-			elseif to then
-				pre = "p." .. to.page .. " " .. to.cell .. " "
-			end
-			-- (on no page none)
-			local text, long = pre .. box_text(other), pre .. box_text(other, true)
 			local tx, ty = px(pg, mx, mz)
-			-- (the tip on the drawing)
-			tx, ty = math.max(x0, math.min(x1, tx)), math.max(y0, math.min(y1, ty))
-			-- (one a box where its runs leave near each other: twins, runs on
-			-- other circuits)
-			local dup = false
-			for _, m in ipairs(marks) do
-				dup = dup or m[5] == text and geom.len(m[1] - tx, m[2] - ty) < 20
+			out[#out + 1] = {id = id, other = other, ob = ob, pts = pts, poly = poly, mx = mx,
+				mz = mz, ux = ux, uz = uz, j = j, tx = math.max(x0, math.min(x1, tx)),
+				ty = math.max(y0, math.min(y1, ty))}
+		end
+	end
+	return out
+end
+
+-- **The layer on a page**: the lines and texts of the boxes and runs it
+-- has (pg.boxes, pg.runs), the markers of the runs leaving it (their
+-- arrowheads' boxes), the boxes' labels last (box_label)
+local function electrical(c, pg)
+	local L = elec_at(pg.n)
+	local x0, y0, x1, y1 = pg.d[1], pg.d[2], pg.d[3], pg.d[4]
+	local function mine(o)
+		return pg.boxes[o] or pg.runs[o]
+	end
+	local syms = {}
+	for _, l in ipairs(L.lines) do
+		if mine(l[6]) then
+			local a1, a2 = px(pg, l[1], l[2])
+			local b1, b2 = px(pg, l[3], l[4])
+			if not (a1 < x0 and b1 < x0 or a1 > x1 and b1 > x1 or a2 < y0 and
+					b2 < y0 or a2 > y1 and b2 > y1) then
+				-- ([FP_RUN_LABEL_LISTS] a listing's leaders as thin as the markers')
+				c.line(a1, a2, b1, b2, rgb(l[5]), l[7] and 0.15 or 0.25)
+				syms[#syms + 1] = pg.boxes[l[6]] and {a1, a2, b1, b2} or nil
 			end
-			if not dup then
-				marks[#marks + 1] = {tx, ty, ux, uz, text, L.colors[id] or BLACK,
-					long ~= text and long or nil, out = out}
-				log:info("fp pdf: marker page " .. pg.no .. ": " .. text)
+		end
+	end
+	-- ([FP_BOX_LABEL_LISTS] and a box's listing entry, t[10], as it is;
+	-- the boxes listed and labelled, for a check)
+	local listed, labelled = {}, {}
+	for _, t in ipairs(L.texts) do
+		if pg.runs[t[9]] or t[10] and pg.boxes[t[9]] then
+			local x, y = px(pg, t[1], t[2])
+			c.text(x, y, t[3], t[4] / pg.n, rgb(t[5]), -t[6], t[7], t[8])
+			-- (its rectangle: middle, x axis, half width and height)
+			local r = rect_of(c.boxes[#c.boxes])
+			log:info(string.format("fp pdf: %s page %d: %.2f %.2f %.4f %.4f %.2f %.2f: %s",
+					t[10] and (pg.runs[t[9]] and "run entry" or "box entry") or "run label", pg.no, r[1],
+					r[2], r[3], r[4], r[5], r[6], t[3]:gsub("\n", "|")))
+			listed[#listed + 1] = not pg.runs[t[9]] and t[9] or nil
+		end
+	end
+	-- The markers, drawn after the drawing's clip (draw_markers); a box's
+	-- once where its runs leave within 20 mm of each other
+	local d = E.doc
+	local marks = {}
+	for _, x in ipairs(exits(pg, L)) do
+		local pts, poly, other, ob = x.pts, x.poly, x.other, x.ob
+		-- [FP_PDF_RUN_LABEL_FRAME] (the user's) on a room's page the spots
+		-- further out along the run past its crossing, every OUT_STEP mm on
+		-- the paper, out of its room (part) and on the drawing: a crowded
+		-- crossing's marker there (draw_markers)
+		local out = {}
+		if x.j and pg.room then
+			local ax, ay = px(pg, x.mx, x.mz)
+			local t, done = OUT_STEP, false
+			for k = x.j, #pts do
+				local bx, by = px(pg, pts[k][1], pts[k][2])
+				local l = geom.len(bx - ax, by - ay)
+				while t <= l and not done do
+					local qx, qy = ax + (bx - ax) * t / l, ay + (by - ay) * t / l
+					done = qx < x0 or qx > x1 or qy < y0 or qy > y1 or
+							geom.point_in_polygon(pg.cx + (qx - (x0 + x1) / 2) * pg.n,
+							pg.cz + (qy - (y0 + y1) / 2) * pg.n, poly)
+					out[#out + 1] = not done and {qx, qy, (bx - ax) / l, (by - ay) / l} or nil
+					t = t + OUT_STEP
+				end
+				if done then
+					break
+				end
+				t, ax, ay = t - l, bx, by
 			end
+		end
+		local pre = ""
+		local to = job.box_at[other]
+		if ob.ints.layout ~= S.layout then
+			local lay = d.ents[ob.ints.layout]
+			pre = (lay and lay.strs.name or "floor") .. ": "
+		elseif to then
+			pre = "p." .. to.page .. " " .. to.cell .. " "
+		end
+		-- (on no page none)
+		local text, long = pre .. box_text(other), pre .. box_text(other, true)
+		local tx, ty = x.tx, x.ty
+		-- (one a box where its runs leave near each other: twins, runs on
+		-- other circuits)
+		local dup = false
+		for _, m in ipairs(marks) do
+			dup = dup or m[5] == text and geom.len(m[1] - tx, m[2] - ty) < 20
+		end
+		if not dup then
+			marks[#marks + 1] = {tx, ty, x.ux, x.uz, text, L.colors[x.id] or BLACK,
+				long ~= text and long or nil, out = out}
+			log:info("fp pdf: marker page " .. pg.no .. ": " .. text)
 		end
 	end
 	-- [FP_PDF_RUN_LABEL_FRAME] The markers' arrowheads' boxes at their
@@ -1051,15 +1073,18 @@ local function electrical(c, pg)
 		at[q.id] = q
 	end
 	for _, t in ipairs(L.texts) do
-		if pg.boxes[t[9]] then
+		if pg.boxes[t[9]] and not t[10] then
 			local q = at[t[9]]
 			local sx, sy = px(pg, q.x, q.z)
 			-- ([FP_PDF_SIGNALS] a wall box's height after its name: "h1480")
 			local i, short = E.doc.ents[t[9]].ints, box_text(t[9])
 			local h = i.wall ~= 0 and " h" .. i.height or ""
 			box_label(c, pg, t, syms, sx, sy, {t[3] .. h, short .. h, short})
+			labelled[#labelled + 1] = t[9]
 		end
 	end
+	log:info(string.format("fp pdf: box ids page %d: labelled %s; listed %s", pg.no,
+			table.concat(labelled, " "), table.concat(listed, " ")))
 	return marks
 end
 
@@ -1749,16 +1774,35 @@ local function plan_pages()
 		end
 	end
 	-- [FP_PDF_RUN_LABEL_FRAME] Each run's pages' drawings at a scale, plan
-	-- mm, and the layer collected again with them (the runs' labels inside)
+	-- mm, and the layer collected again with them (the runs' labels inside;
+	-- [FP_BOX_LABEL_LISTS] each box's page's, its listing entry there)
+	-- ([FP_BOX_LABEL_LISTS] and its markers' arrowheads' boxes at their
+	-- crossings, plan mm: the listings off them)
+	-- simplified: a page's on every page at its scale; on a page it is not
+	-- on, a listing kept off a bit of a run needlessly
 	if job.elec_mode then
+		job.heads = {}
+		for _, pg in ipairs(room_pages) do
+			local hs = job.heads[pg.n] or {}
+			job.heads[pg.n] = hs
+			local mx, my = (pg.d[1] + pg.d[3]) / 2, (pg.d[2] + pg.d[4]) / 2
+			for _, x in ipairs(exits(pg, elec_at(pg.n))) do
+				local _, ab = arrowhead(x.tx, x.ty, x.ux, x.uz)
+				hs[#hs + 1] = {cx = pg.cx + ((ab[1] + ab[3]) / 2 - mx) * pg.n,
+					cz = pg.cz + ((ab[2] + ab[4]) / 2 - my) * pg.n, ux = 1, uz = 0,
+					hw = (ab[3] - ab[1]) / 2 * pg.n, hh = (ab[4] - ab[2]) / 2 * pg.n}
+			end
+		end
 		job.drawings = {}
 		for _, pg in ipairs(room_pages) do
 			local f = job.drawings[pg.n] or {}
 			job.drawings[pg.n], job.elec[pg.n] = f, nil
 			local hw, hh = (pg.d[3] - pg.d[1]) / 2 * pg.n, (pg.d[4] - pg.d[2]) / 2 * pg.n
-			for id in pairs(pg.runs) do
-				f[id] = f[id] or {}
-				table.insert(f[id], {pg.cx - hw, pg.cz - hh, pg.cx + hw, pg.cz + hh})
+			for _, ids in ipairs({pg.runs, pg.boxes}) do
+				for id in pairs(ids) do
+					f[id] = f[id] or {}
+					table.insert(f[id], {pg.cx - hw, pg.cz - hh, pg.cx + hw, pg.cz + hh})
+				end
 			end
 		end
 		for n in pairs(job.drawings) do
