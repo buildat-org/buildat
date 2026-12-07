@@ -431,8 +431,9 @@ assert len(sl) == 2 and all((l[1] + l[3]) / 2 > 1 for l in sl), sl
 # ends on it; a 3-phase outlet one symbol at every count, the Schuko's a
 # unit deeper, the sheet's pm-02 turned ([FP_OUTLET_FLIP]): its stem
 # from the earth bar into the room to the symbol's edge, four slashes
-# across the stem, the one nearest the bar past it to the N dot (thick
-# rings, around that slash's end)
+# across the stem, their far (-u) ends leaning away from the body, the
+# one nearest the bar past the stem to the N dot (thick rings, around
+# that slash's far end, clear of the bar)
 th = dict(re.findall(r"fp elec segs: ([^:]+): \d+, [\d.]+ [\d.]+, thick (\d+)", log))
 def length(l):
 	return math.hypot(l[2] - l[0], l[3] - l[1])
@@ -465,10 +466,12 @@ sl = [l for l in s3 if l[0] * l[2] < 0 and l[1] != l[3] and not l[4]]
 cross = sorted((l[1] - l[0] * (l[3] - l[1]) / (l[2] - l[0]), l) for l in sl)
 assert len(cross) == 4 and bar[1] < cross[0][0] and cross[3][0] < depth, (cross, s3)
 n = cross[0][1]
-tip = min(((n[0], n[1]), (n[2], n[3])), key=lambda p: p[0])
+tip, other = sorted(((n[0], n[1]), (n[2], n[3])))
 assert all(length(l) < length(n) - 0.3 for c, l in cross[1:]), cross
+assert all(min((l[0], l[1]), (l[2], l[3]))[1] > max((l[0], l[1]), (l[2], l[3]))[1] for c, l in cross), cross
 dot = [l for l in s3 if l[4]]
 assert th["outlet 2 x1"] == "24" and all(math.hypot(l[0] - tip[0], l[1] - tip[1]) < 0.16 for l in dot), (dot, tip)
+assert tip[1] > other[1] and all(min(l[1], l[3]) > bar[1] + 0.3 for l in dot), (tip, other, bar)
 # **Close boxes**: the overlapping label blocks (pairs, and blocks over
 # another's symbol) as before the avoidance and with it; the unnamed
 # box's label its panel name, "outlet box N", the one role text (legend

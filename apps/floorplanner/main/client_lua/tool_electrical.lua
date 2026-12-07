@@ -1123,12 +1123,23 @@ E.tools.ebox = {
 		if ints then
 			-- [FP_LIGHTS_ELEC] A ceiling box put under a lamp links it, and
 			-- goes to its middle; a group's lamps all ([FP_LAMP_BOXES]); a
-			-- wall lamp box put at a lamp's foot (the click 150 mm of it, the
-			-- wall's face in its way) links it, staying put
-			-- ([FP_SYMBOLS_LAMPS_3PH])
+			-- wall lamp box put at a lamp's foot links it, staying put
+			-- ([FP_SYMBOLS_LAMPS_3PH]): the foot on the box's side of its wall,
+			-- 150 mm or nearer to a point 100 mm out from the box's face (a
+			-- lamp on a partition's other face 200 mm or more from it)
 			local wl = ints.role == R.wall_lamp
 			local lamps, seen, cx, cz = {}, {}, cursor_floor()
-			local function at(foot)
+			local nx, nz, fx, fz = 0, 0, cx, cz
+			local f = wl and el.wall_line(doc().ents, ints.wall, geom)
+			if f then
+				fx, fz = el.box_xz(doc().ents, {ints = ints}, geom)
+				nx, nz = ints.side == 0 and -f.uz or f.uz, ints.side == 0 and f.ux or -f.ux
+				cx, cz = fx + nx * 100, fz + nz * 100
+			end
+			local function at(foot, it)
+				if wl and (it.x - fx) * nx + (it.z - fz) * nz <= 0 then
+					return false
+				end
 				if geom.point_in_polygon(cx, cz, foot) then
 					return true
 				end
@@ -1143,7 +1154,7 @@ E.tools.ebox = {
 			end
 			for id, it in pairs((ints.role == R.ceiling and not ints.wall or wl) and
 					E.inst_data or {}) do
-				if E.is_lamp(id) and doc().ents[id].ints.layout == ints.layout and at(it.foot) then
+				if E.is_lamp(id) and doc().ents[id].ints.layout == ints.layout and at(it.foot, it) then
 					for _, l in ipairs(E.lamps_of(id)) do
 						if not seen[l] then
 							seen[l] = true
@@ -2522,16 +2533,17 @@ local function symbol(seg, b, kinds)
 			if i.outlet == 2 then
 				-- ([FP_SYMBOLS_LAMPS_3PH] 3-phase, 5-pin, the sheet's pm-02
 				-- "3-vaihepistorasia, viisikoskettiminen": a stem from the bar,
-				-- four slashes across it, the one nearest the body (N) past it
-				-- to a filled dot; one symbol whatever the count)
+				-- four slashes across it, their far ends leaning away from the
+				-- body, the one nearest it (N) past the stem to a filled dot at
+				-- its far end; one symbol whatever the count)
 				seg(0, 1, 0, 2.6)
 				for k = 0, 3 do
 					local c = 1.65 + 0.25 * k
-					seg(0.35, c + 0.2, k == 0 and -0.7 or -0.35, k == 0 and c - 0.4 or c - 0.2)
+					seg(0.35, c - 0.2, k == 0 and -0.7 or -0.35, k == 0 and c + 0.4 or c + 0.2)
 				end
-				-- (filled: thick rings in one another)
+				-- (filled: thick rings in one another, at the N slash's far end)
 				for _, r in ipairs({0.15, 0.1, 0.05}) do
-					circle(-0.7, 1.25, r, 8, true)
+					circle(-0.7, 2.05, r, 8, true)
 				end
 				n = 0
 			end

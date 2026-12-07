@@ -1023,9 +1023,13 @@ local function electrical(c, pg)
 					end
 				end
 			end
-			log:info(string.format("fp pdf: code page %d: %s %.2f mm, %.2f %.2f %.2f %.2f in %.2f %.2f %.2f %.2f",
-					pg.no, t[3], t[4] / pg.n, r[1] - r[5], r[2] - r[6], r[1] + r[5], r[2] + r[6],
-					e[1], e[2], e[3], e[4]))
+			-- (the rectangle's extent, turned by its x axis r[3], r[4] if a box
+			-- keeps one; turned: by the text's yaw)
+			local ex = math.abs(r[3]) * r[5] + math.abs(r[4]) * r[6]
+			local ey = math.abs(r[4]) * r[5] + math.abs(r[3]) * r[6]
+			log:info(string.format("fp pdf: code page %d: %s %.2f mm, turned %s, %.2f %.2f %.2f %.2f in %.2f %.2f %.2f %.2f",
+					pg.no, t[3], t[4] / pg.n, tostring(math.abs(math.sin(math.rad(t[6] or 0))) > 0.5), r[1] - ex, r[2] - ey,
+					r[1] + ex, r[2] + ey, e[1], e[2], e[3], e[4]))
 		end
 	end
 	-- The markers, drawn after the drawing's clip (draw_markers); a box's
