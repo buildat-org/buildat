@@ -936,28 +936,49 @@ local function cables(kind, n_pe, n, section)
 end
 M.cables = cables
 
--- [FP_CONDUIT_AUTO_SIZE] The smallest standard conduit, not under min,
--- that cables and wires of these outer diameters fit: one alone at most
--- 75 % of its inner diameter, several at most 35 % of its inner area
--- (4 x 1.5 mm2 wires 16 mm, 5 x 20 mm). Second, false when they fit none:
--- the largest. Inner diameters of flexible PVC conduit (EN 61386-22,
--- light).
--- simplified: a min over the largest is used as is, unchecked (its inner
--- diameter unknown)
+-- [FP_CONDUIT_AUTO_SIZE] A conduit's size for cables and wires of these
+-- outer diameters: a run's own size (own > 0) as is, else the smallest
+-- standard one in [min, max] they fit: one alone at most 75 % of its
+-- inner diameter, several at most 35 % of its inner area (4 x 1.5 mm2
+-- wires 16 mm, 5 x 20 mm); none, max ([FP_CONDUIT_RANGE], a max under
+-- min counts as min). Second, a warning: an own size too small for them,
+-- or none in the range big enough. Inner diameters of flexible PVC
+-- conduit (EN 61386-22, light).
+-- simplified: a size over the largest standard one is taken to fit
+-- anything, unchecked (its inner diameter unknown)
 local CONDUITS = {{16, 10.7}, {20, 14.1}, {25, 18.3}, {32, 24.3}, {40, 31.2},
 	{50, 39.6}}
-function M.conduit_size(ods, min)
-	local a = 0
+function M.conduit_size(ods, own, min, max)
+	local a, big = 0, CONDUITS[#CONDUITS][1]
 	for _, d in ipairs(ods) do
 		a = a + d * d
 	end
-	for _, c in ipairs(CONDUITS) do
-		if c[1] >= min and (#ods == 1 and ods[1] <= 0.75 * c[2] or
-				#ods ~= 1 and a <= 0.35 * c[2] * c[2]) then
-			return c[1], true
+	local function pick(lo)
+		for _, c in ipairs(CONDUITS) do
+			if c[1] >= lo and (#ods == 1 and ods[1] <= 0.75 * c[2] or
+					#ods ~= 1 and a <= 0.35 * c[2] * c[2]) then
+				return c[1]
+			end
 		end
 	end
-	return math.max(min, CONDUITS[#CONDUITS][1]), min > CONDUITS[#CONDUITS][1]
+	local need = pick(0)
+	if own > 0 then
+		if own > big or need and own >= need then
+			return own
+		end
+		return own, "set " .. own .. " mm, needs " ..
+				(need and need .. " mm" or "over " .. big .. " mm")
+	end
+	max = math.max(min, max)
+	local d = min > big and min or pick(min)
+	if d and d <= max then
+		return d
+	end
+	-- (a min between standard sizes and a max under the one it rounds to)
+	if max > big or need and need <= max then
+		return max
+	end
+	return max, "too full for a " .. max .. " mm conduit"
 end
 
 function M.items_text(items)
@@ -1181,8 +1202,9 @@ function M.derive(ents, geom)
 	-- boxes, route and points, new or existing, one conduit (twins,
 	-- [FP_DATA_THROUGH]: data cables through two junction boxes), the
 	-- largest size a run of it sets (used as is, "sized up for the
-	-- future"), else sized by all their cables and wires together, not
-	-- under the plan's size
+	-- future"; [FP_CONDUIT_RANGE] warned when too small), else sized by
+	-- all their cables and wires together within the plan's smallest and
+	-- largest
 	local tubes, tids = {}, {}
 	for _, id in ipairs(rids) do
 		local o, i = out.runs[id], ents[id].ints
@@ -1208,7 +1230,8 @@ function M.derive(ents, geom)
 				ods[#ods + 1] = d
 			end
 		end
-		local d, fits = M.conduit_size(ods, st.el_conduit_d or 16)
+		local d, w = M.conduit_size(ods, own, st.el_conduit_d or 16,
+				st.el_conduit_max or 50)
 		-- (on a checked run of it: an unchecked one's warnings are dropped)
 		local r = ents[tubes[k][1]]
 		for _, id in ipairs(tubes[k]) do
@@ -1217,12 +1240,12 @@ function M.derive(ents, geom)
 				break
 			end
 		end
-		if own == 0 and not fits then
+		if w then
 			warn(out, "conduit_full", r.id, run_name(ents, r, ents[r.ints.circuit]) ..
-					": too full for a " .. d .. " mm conduit")
+					": " .. w)
 		end
 		for _, id in ipairs(tubes[k]) do
-			out.runs[id].conduit_d = own > 0 and own or d
+			out.runs[id].conduit_d = d
 		end
 	end
 	-- The groups' letters, A to Z, then A2 on; a group over several

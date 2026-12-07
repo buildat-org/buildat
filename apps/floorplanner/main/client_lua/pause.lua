@@ -108,6 +108,7 @@ do
 				{"Equipment box mm", "el_h_equipment"}, {"Board mm", "el_h_board"},
 				{"Junction box under the ceiling mm", "el_h_junction"},
 				{"Smallest conduit mm", "el_conduit_d"},
+				{"Largest conduit mm", "el_conduit_max"},
 				{"Cable slack a box end mm", "el_slack"}, {"Cable waste %", "el_waste"}}) do
 			plan_int(f[1], f[2])
 		end
