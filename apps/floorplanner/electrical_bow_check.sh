@@ -11,9 +11,14 @@
 # arc's middle by Select's drag, the curve through it rounded (no corner
 # over 20 degrees between its drawn lines); each run's labels half way
 # along its drawn line, or a fifth or more off where they would meet
-# another label, along it there. Shots of the living room and the
-# kitchen with labels on, and of the run with its point (KEEP_TMP=1 keeps
-# them).
+# another label, along it there. [FP_RUN_HANDLE_SHAPES]: that run's one
+# point on its chord's bisector, the run one arc through it (one centre),
+# flipped with the point dragged across the chord; a second point added
+# from the arc's quarter, the run straight through both, the corners
+# rounded 50 mm; the Run tool's click 151 mm off a box's reach a point,
+# one 81 mm off the run's end at the box. Shots of the living room and
+# the kitchen with labels on, of the run with its point, flipped and with
+# two, and of the Run tool's point by KJ (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_bow_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -76,8 +81,36 @@ event fp_elec view 7500 2000 4500 select
 frames 10
 screenshot $t/kitchen.png
 event fp_elec curves labelled
-quit
+event fp_elec view 5000 2000 3000 select
+frames 5
 C
+	# [FP_RUN_HANDLE_SHAPES] The point's handle, on its arc's middle (4975,
+	# 2800), dragged south of the chord to (5000, 1400); the flipped arc's
+	# first quarter (4403, 1562)'s + dragged to (4000, 1400): two points
+	click_at 792 210; echo "frames 3"
+	drag 792 210 800 630; echo "sync 5000"
+	echo "event fp_elec where flip"; echo "event fp_elec curves flip"
+	echo "frames 3"; echo "screenshot $t/flip.png"
+	drag 621 581 500 630; echo "sync 5000"
+	echo "event fp_elec where two"; echo "event fp_elec curves two"
+	echo "frames 3"; echo "screenshot $t/two.png"
+	# The Run tool (symbols 30 mm, a ceiling box's reach 1.3 of them, 39 mm):
+	# from a new ceiling box at (6600, 3600) a click 151 mm west off KJ's
+	# reach, at (7310, 2000), a point (7300 to the grid); one 81 mm off, at
+	# (7380, 2000), the run's end at KJ
+	cat <<C
+event fp_elec viewset el_sym 30
+wait_log 5000 fp elec: viewset el_sym 30
+event fp_elec view 7500 3000 3000 ebox 4 0
+frames 5
+C
+	click_at 530 270; echo "wait_log 5000 fp elec: box placed"; echo "sync 5000"
+	echo "event fp_elec view 7500 3000 3000 erun 2"; echo "frames 5"
+	click_at 530 270; echo "frames 3"; click_at 743 750; echo "frames 3"
+	echo "screenshot $t/reach.png"; click_at 764 750
+	echo "wait_log 5000 fp elec: run drawn"; echo "sync 5000"
+	echo "event fp_elec where reach"
+	echo "quit"
 } > "$t/cmds"
 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=elec timeout 240 "$here/Build/bin/buildat" \
 	-o launch_ui=launch_menu -w 1600x900 -u 1 -l 3 -o sound_mute=1 \
@@ -138,12 +171,49 @@ assert gap > 25 and far > 150, (gap, far)
 # Picks: the chord's middle took no run, the apex Living B-SW E
 assert re.search(r"fp elec sel chord: none\n", log), re.findall(r"fp elec sel chord: [^\n]*", log)
 assert re.search(r"fp elec sel apex: run Living B-SW E\n", log), re.findall(r"fp elec sel apex: [^\n]*", log)
-# The point from the arc's middle at (5000, 2800) (4975 to the grid); the
-# curve near it, rounded: no turn over 20 degrees between its lines
-assert re.search(r"fp elec where pt: run Living B-SW E: pts 5000 2800\n", log)
-lab, pts = cv["Living B-SW E"]
-assert len(pts) == 1 + 3 * 16, len(pts)
-near = min(dist(p, (5000, 2800)) for p in pts)
+# [FP_RUN_HANDLE_SHAPES] The point from the arc's middle dragged to (5000,
+# 2800) (4973 to the grid), onto the chord's bisector: (4975, 2800). One
+# arc through both ends, its middle on the point: every drawn point as far
+# from one centre (the circle through its ends and middle); north of the
+# chord, then south of it where the point was dragged to (5000, 1400);
+# no turn over 20 degrees between its lines
+def circle(a, b, c):
+	ax, az, bx, bz, cx, cz = a + b + c
+	d = 2 * (ax * (bz - cz) + bx * (cz - az) + cx * (az - bz))
+	ux = ((ax * ax + az * az) * (bz - cz) + (bx * bx + bz * bz) * (cz - az) + (cx * cx + cz * cz) * (az - bz)) / d
+	uz = ((ax * ax + az * az) * (cx - bx) + (bx * bx + bz * bz) * (ax - cx) + (cx * cx + cz * cz) * (bx - ax)) / d
+	return (ux, uz), dist(a, (ux, uz))
+def one_arc(where, tag, mid):
+	assert re.search(r"fp elec where %s: run Living B-SW E: pts %d %d\n" % ((where,) + mid), log), \
+		re.findall(r"fp elec where %s: run Living B-[^\n]*" % where, log)
+	pts = curves(tag)["Living B-SW E"][1]
+	assert len(pts) == 33 and dist(pts[16], mid) < 0.2, (tag, len(pts), pts[16])
+	o, r = circle(pts[0], pts[16], pts[-1])
+	off = max(abs(dist(p, o) - r) for p in pts)
+	print("%s: one arc of radius %.0f through the ends and %s, its points within %.2f mm of it" % (tag, r, mid, off))
+	assert off < 0.2, (tag, off)
+	return pts
+one_arc("pt", "bowed", (4975, 2800))
+assert one_arc("flip", "flip", (4975, 1400))[8][1] < 2000
+# Two points: the flipped arc's first quarter's + dragged to (4000, 1400);
+# straight through them, the corners rounded: 50 mm round at the right
+# angle, about that at the other (the drawn points to 0.1 mm), each
+# turn's ends on the points' lines
+assert re.search(r"fp elec where two: run Living B-SW E: pts 4000 1400 4975 1400\n", log), \
+	re.findall(r"fp elec where two: run Living B-[^\n]*", log)
+two = curves("two")["Living B-SW E"][1]
+corner = [(4000, 1400), (4975, 1400)]
+line = [(4000, 2000)] + corner + [(5950, 2000)]
+assert len(two) == 2 + 2 * 7, len(two)
+for k, c in enumerate(corner):
+	turn = two[1 + 7 * k:8 + 7 * k]
+	_, r = circle(turn[0], turn[3], turn[6])
+	ends = max(to_line(turn[0], line), to_line(turn[6], line))
+	print("the corner at %s: radius %.1f, its ends %.2f mm off the points' lines" % (c, r, ends))
+	assert abs(r - 50) < (1 if k == 0 else 3) and ends < 0.2, (c, r, ends)
+# The Run tool: a click 151 mm off KJ's reach a point, one 81 mm off KJ
+assert re.search(r"fp elec where reach: run ceiling box \d+-KJ: pts 7300 2000\n", log), \
+	re.findall(r"fp elec where reach: run ceiling box [^\n]*", log)
 worst = 0
 for name, (_, p) in cv.items():
 	for a, b, c in zip(p, p[1:], p[2:]):
@@ -151,8 +221,8 @@ for name, (_, p) in cv.items():
 		if math.hypot(*u) > 0 and math.hypot(*v) > 0:
 			ang = math.degrees(abs(math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1])))
 			worst = max(worst, ang)
-print("the point's curve %.0f mm from it at the nearest; the sharpest turn of any run %.1f degrees" % (near, worst))
-assert near < 400 and worst < 20, (near, worst)
+print("the sharpest turn of any run %.1f degrees" % worst)
+assert worst < 20, worst
 # The labels half way along each drawn line, along its direction there;
 # or, where they would meet another label or a symbol, at two fifths,
 # three fifths and so on (tool_electrical.lua's placement)
@@ -179,5 +249,5 @@ for name, (lab, p) in curves("labelled").items():
 print("each run's labels along its curve, half way but %s" % (", ".join(sorted(moved)) or "none"))
 assert len(moved) <= 4, moved
 PY
-echo "PASS: runs bowed by their side from the board, picked on the curve, rounded at a point, labelled along it (half way, else off other labels)"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/point.png $t/living.png $t/kitchen.png"; fi
+echo "PASS: runs bowed by their side from the board, picked on the curve, one point an arc flipping with it, two straight with rounded corners, labelled along it (half way, else off other labels), the Run tool's box reach"
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/point.png $t/living.png $t/kitchen.png $t/flip.png $t/two.png $t/reach.png"; fi

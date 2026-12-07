@@ -437,13 +437,15 @@ local function box_at(x, z, skip)
 	end
 	-- Anywhere on its symbol: a wall box's reaches about 2 units into
 	-- the room, a ceiling box's is round its point (a click on a switch's
-	-- lever missed it, the room under it taken: the user)
+	-- lever missed it, the room under it taken: the user); with the Run
+	-- tool 100 mm off it too ([FP_RUN_HANDLE_SHAPES]; the user: "too easy
+	-- to accidentally add a handle very close to the target box")
 	local best, bd, s = nil, math.huge, sym_unit()
-	local snap = snap_radius() * 1.5
+	local snap, reach = snap_radius() * 1.5, S.tool == "erun" and 100 or 0
 	for _, b in ipairs(boxes_here()) do
 		local o = b.wall and s or 0
 		local dd = geom.len(b.x + b.vx * o - x, b.z + b.vz * o - z)
-		if b.id ~= skip and dd <= math.max(snap, (b.wall and 2 or 1.3) * s) and
+		if b.id ~= skip and dd <= math.max(snap, (b.wall and 2 or 1.3) * s + reach) and
 				dd < bd then
 			best, bd = b, dd
 		end
@@ -451,44 +453,96 @@ local function box_at(x, z, skip)
 	return best
 end
 
--- **A run bowed, as the plan draws it** (the user: "each run has a bend
+-- An arc from a to b h deep at its middle (h > 0: to the left of a to b;
+-- straight under 1 mm), n lines appended to out (a not, b last)
+local function arc(out, a, b, h, n)
+	local dx, dz = b[1] - a[1], b[2] - a[2]
+	local l, ah = geom.len(dx, dz), math.abs(h)
+	if ah < 1 or l == 0 then
+		for i = 1, n - 1 do
+			out[#out + 1] = {a[1] + dx * i / n, a[2] + dz * i / n}
+		end
+		out[#out + 1] = b
+		return
+	end
+	-- (from the middle m: r (cos t - 1) toward the centre's other side
+	-- and r sin t along the chord, t from -al to al)
+	local ux, uz, s = dx / l, dz / l, h > 0 and 1 or -1
+	local nx, nz = -uz * s, ux * s
+	local r, al = (l * l / 4 + h * h) / (2 * ah), 2 * math.atan(ah / (l / 2))
+	local mx, mz = (a[1] + b[1]) / 2 + nx * ah, (a[2] + b[2]) / 2 + nz * ah
+	for i = 1, n - 1 do
+		local t = (2 * i / n - 1) * al
+		local c, sn = r * (math.cos(t) - 1), r * math.sin(t)
+		out[#out + 1] = {mx + nx * c + ux * sn, mz + nz * c + uz * sn}
+	end
+	out[#out + 1] = b
+end
+
+-- **A run's shape, as the plan draws it** (the user: "each run has a bend
 -- to it automatically when represented, which makes it easy to follow
--- where its ends are going", off another run, a wall line; "a rounded turn
--- at the bend"): a control point off each segment's middle by twice its
--- bow, to the left as seen from the run's end toward the board (rev: its
--- b), the run's points between; the quadratic B-spline of those, end to
--- end. A run with no points is one arc that deep at its middle; one with
--- points is rounded at each, passing near it. Drawn and picked only: the
--- length is the points' path's. The second table: each segment's piece's
--- middle on the curve, where a point is added from.
--- simplified: a bow 10 % of the segment, 600 mm at most, the same at any
--- zoom; 16 lines a piece
-local BOW, BOW_MAX, BOW_N = 0.1, 600, 16
+-- where its ends are going", off another run, a wall line; then
+-- [FP_RUN_HANDLE_SHAPES]: "a single handle ... should only alter the
+-- run's arc radius and flip the arc on the other side", "two or more
+-- handles, don't apply any arc, just run it straight through them, but
+-- with some rounding (about 50 radius or so) at the handles"). No points:
+-- one arc BOW of its chord deep, to the left as seen from the run's end
+-- toward the board (rev: its b). One point: one arc as deep as the point
+-- is off the chord, on its side. More: straight through them, each
+-- corner a CORNER mm arc (smaller where a segment is too short for two
+-- turns). Drawn and picked only: the length is the points' path's (one
+-- point dragged onto its arc's middle, elec_drag_update: short of the
+-- arc's by 1 % at a 20 % deep arc, 10 % at a half circle; one placed off
+-- the bisector by the Run tool's click: its path's). The second table: each segment's piece's middle on the
+-- line, where a point is added from; the third: each point's handle (its
+-- arc's middle, else the point).
+-- simplified: a bow 10 % of the chord, 600 mm at most, a corner 50 mm, the
+-- same at any zoom; 16 lines an arc, 32 an arc through a point, 6 a corner
+local BOW, BOW_MAX, BOW_N, CORNER, CORNER_N = 0.1, 600, 16, 50, 6
 local function bowed(pts, rev)
-	local q = {pts[1]}
-	for j = 2, #pts do
-		local p, n = pts[j - 1], pts[j]
-		local dx, dz = n[1] - p[1], n[2] - p[2]
+	local n, a, b = #pts, pts[1], pts[#pts]
+	local out, mids, at = {a}, {}, {}
+	if n < 2 then
+		return out, mids, at
+	elseif n == 2 then
+		local h = math.min(BOW * geom.len(b[1] - a[1], b[2] - a[2]), BOW_MAX)
+		arc(out, a, b, rev and -h or h, BOW_N)
+		mids[1] = out[1 + BOW_N / 2]
+	elseif n == 3 then
+		local dx, dz, p = b[1] - a[1], b[2] - a[2], pts[2]
 		local l = geom.len(dx, dz)
-		local k = l > 0 and 2 * math.min(BOW * l, BOW_MAX) / l * (rev and -1 or 1) or 0
-		q[#q + 1] = {(p[1] + n[1]) / 2 - dz * k, (p[2] + n[2]) / 2 + dx * k}
-		q[#q + 1] = n
-	end
-	local out, mids = {pts[1]}, {}
-	for i = 2, #q - 1 do
-		local c = q[i]
-		local a = i == 2 and q[1] or {(q[i - 1][1] + c[1]) / 2, (q[i - 1][2] + c[2]) / 2}
-		local b = i == #q - 1 and q[#q] or {(c[1] + q[i + 1][1]) / 2, (c[2] + q[i + 1][2]) / 2}
-		for t = 1, BOW_N do
-			local u = t / BOW_N
-			local w0, w1, w2 = (1 - u) * (1 - u), 2 * u * (1 - u), u * u
-			out[#out + 1] = {w0 * a[1] + w1 * c[1] + w2 * b[1], w0 * a[2] + w1 * c[2] + w2 * b[2]}
+		arc(out, a, b, l > 0 and ((p[2] - a[2]) * dx - (p[1] - a[1]) * dz) / l or 0, 2 * BOW_N)
+		mids[1], at[2], mids[2] = out[1 + BOW_N / 2], out[1 + BOW_N], out[1 + 3 * BOW_N / 2]
+	else
+		for k = 2, n - 1 do
+			local p, c, q = pts[k - 1], pts[k], pts[k + 1]
+			local ax, az, bx, bz = c[1] - p[1], c[2] - p[2], q[1] - c[1], q[2] - c[2]
+			local la, lb = geom.len(ax, az), geom.len(bx, bz)
+			local cr = la > 0 and lb > 0 and ax * bz - az * bx
+			local turn = cr and math.atan2(math.abs(cr), ax * bx + az * bz)
+			if turn and turn > 1e-3 then
+				-- (from where the turn starts, s, round its centre o)
+				local tn = math.tan(turn / 2)
+				local t = math.min(CORNER * tn, la / 2, lb / 2)
+				local r, g, ux, uz = t / tn, cr > 0 and 1 or -1, ax / la, az / la
+				local sx, sz = c[1] - ux * t, c[2] - uz * t
+				local ox, oz = sx - uz * g * r, sz + ux * g * r
+				local vx, vz = sx - ox, sz - oz
+				for i = 0, CORNER_N do
+					local th = g * turn * i / CORNER_N
+					local co, si = math.cos(th), math.sin(th)
+					out[#out + 1] = {ox + vx * co - vz * si, oz + vx * si + vz * co}
+				end
+			else
+				out[#out + 1] = c
+			end
+			mids[k - 1], at[k] = {(p[1] + c[1]) / 2, (p[2] + c[2]) / 2}, c
 		end
-		if i % 2 == 0 then
-			mids[i / 2] = out[#out - BOW_N / 2]
-		end
+		local p = pts[n - 1]
+		mids[n - 1] = {(p[1] + b[1]) / 2, (p[2] + b[2]) / 2}
+		out[#out + 1] = b
 	end
-	return out, mids
+	return out, mids, at
 end
 
 -- Half way along a line (or f of the way): the point, the direction
@@ -690,17 +744,17 @@ local function run_at(x, z)
 	return best
 end
 
--- A run's handles: its points (pt, its index), and the middle of each
--- segment's piece of the curve (ins, the index a point added there takes);
--- pts its path as the plan draws it (plan_paths' fourth), bowed rev's way
--- (the fifth)
+-- A run's handles: its points (pt, its index; a lone one on its arc's
+-- middle), and the middle of each segment's piece of the curve (ins, the
+-- index a point added there takes); pts its path as the plan draws it
+-- (plan_paths' fourth), bowed rev's way (the fifth)
 -- simplified: on the floor it was drawn on only, not a riser's other
 local function handles(r, pts, rev)
 	local out = {}
+	local _, mids, at = bowed(pts or r.pts, rev)
 	for k = 2, #r.pts - 1 do
-		out[#out + 1] = {pt = k - 1, x = r.pts[k][1], z = r.pts[k][2]}
+		out[#out + 1] = {pt = k - 1, x = at[k][1], z = at[k][2]}
 	end
-	local _, mids = bowed(pts or r.pts, rev)
 	for j = 1, #r.pts - 1 do
 		out[#out + 1] = {ins = j, x = mids[j][1], z = mids[j][2]}
 	end
@@ -924,6 +978,19 @@ end
 function E.elec_drag_update(dg)
 	if dg.run then
 		dg.x, dg.z = snapped_cursor()
+		-- [FP_RUN_HANDLE_SHAPES] A run's lone point onto its chord's
+		-- bisector, its arc's middle: the arc's depth all a drag changes;
+		-- not at an end, where a drop takes it away (elec_drag_end)
+		local p = E.elec_derived().runs[dg.run].pts
+		local a, b = p[1], p[#p]
+		local dx, dz = b[1] - a[1], b[2] - a[2]
+		if dg.x and #p == (dg.ins and 2 or 3) and (dx ~= 0 or dz ~= 0) and
+				math.min(geom.len(dg.x - a[1], dg.z - a[2]),
+					geom.len(dg.x - b[1], dg.z - b[2])) >= snap_radius() then
+			local f = ((dg.x - (a[1] + b[1]) / 2) * dx + (dg.z - (a[2] + b[2]) / 2) * dz) /
+					(dx * dx + dz * dz)
+			dg.x, dg.z = math.floor(dg.x - dx * f + 0.5), math.floor(dg.z - dz * f + 0.5)
+		end
 		return
 	end
 	local i = dg.ints
