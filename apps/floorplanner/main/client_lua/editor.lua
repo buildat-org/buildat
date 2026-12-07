@@ -6123,8 +6123,10 @@ do
 				return
 			end
 			-- [FP_BEND_REMOVE] On a bend point of the selected run: it goes,
-			-- no orbit
-			if not S.drag and not over_ui() and doc.can("edit") and E.elec_bend_remove() then
+			-- no orbit (not while the left is down on one: its press would
+			-- drag a shifted index)
+			if S.tool == "select" and not (S.press or S.drag) and not over_ui() and
+					doc.can("edit") and E.elec_bend_remove() then
 				S.swallow_up = true
 				return
 			end
@@ -7123,6 +7125,7 @@ do
 				end
 			end
 		end
+		local held = S.drag or S.press and S.press.target
 		if key == magic.KEY_ESCAPE then
 			M.escape()
 		elseif S.paused then
@@ -7176,11 +7179,14 @@ do
 		elseif is("angle") then
 			S.angle = S.angle % #ANGLE_STEPS + 1
 			refresh_panels()
-		elseif is("delete") and S.drag and S.drag.kind == "elec" and S.drag.run then
-			-- [FP_BEND_REMOVE] A run's point dragged goes (a + handle's
-			-- adds none), the drag with it; the run stays
-			E.elec_bend_remove(S.drag)
-			M.escape()
+		elseif is("delete") and held and (held.run or held.kind == "erun" and
+				(held.pt or held.ins)) then
+			-- [FP_BEND_REMOVE] A run's point dragged, or pressed (before the
+			-- drag's threshold), goes (a + handle's adds none), the drag
+			-- with it; the run stays
+			E.elec_bend_remove(held)
+			S.drag, S.press, S.swallow_up, S.dirty = nil, nil, true, true
+			refresh_panels()
 		elseif is("delete") then
 			delete_selected()
 		end
@@ -7699,11 +7705,6 @@ do
 		if S.view == "2d" then
 			g.middle = "drag: pan the plan"
 			g.right = "drag: into 3D, orbiting round the pointer"
-			-- [FP_BEND_REMOVE] (mouse_down)
-			local et = E.elec_target()
-			if et and et.pt and doc.can("edit") then
-				g.right = "click: remove this point"
-			end
 		elseif S.orbit and plan_facing() and not S.no_plan_return then
 			g.right = plan_aligned() and "let go: back to the plan view" or
 					"turn it north-up to let go into the plan view"
@@ -7784,6 +7785,10 @@ do
 		local tool = S.place_copy and "place_copy" or S.tool
 		if tool == "select" or tool == "node" then
 			local t = press_target()
+			-- [FP_BEND_REMOVE] (mouse_down's)
+			if tool == "select" and t and t.pt and edit and not (S.press or S.drag) then
+				g.right = "click: remove this point"
+			end
 			if t then
 				hl({kind = t.kind == "room" and t.side == "ceiling" and "ceiling" or
 						t.kind, id = t.id})
