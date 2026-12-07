@@ -6122,6 +6122,12 @@ do
 				S.typed = ""
 				return
 			end
+			-- [FP_BEND_REMOVE] On a bend point of the selected run: it goes,
+			-- no orbit
+			if not S.drag and not over_ui() and doc.can("edit") and E.elec_bend_remove() then
+				S.swallow_up = true
+				return
+			end
 			-- **A right click uses what it is on** (user), as the use key
 			-- does (M.use_pointed): in 3D and walking, a right press that the
 			-- mouse then hardly moves -- orbiting and turning are the right
@@ -7170,6 +7176,11 @@ do
 		elseif is("angle") then
 			S.angle = S.angle % #ANGLE_STEPS + 1
 			refresh_panels()
+		elseif is("delete") and S.drag and S.drag.kind == "elec" and S.drag.run then
+			-- [FP_BEND_REMOVE] A run's point dragged goes (a + handle's
+			-- adds none), the drag with it; the run stays
+			E.elec_bend_remove(S.drag)
+			M.escape()
 		elseif is("delete") then
 			delete_selected()
 		end
@@ -7688,6 +7699,11 @@ do
 		if S.view == "2d" then
 			g.middle = "drag: pan the plan"
 			g.right = "drag: into 3D, orbiting round the pointer"
+			-- [FP_BEND_REMOVE] (mouse_down)
+			local et = E.elec_target()
+			if et and et.pt and doc.can("edit") then
+				g.right = "click: remove this point"
+			end
 		elseif S.orbit and plan_facing() and not S.no_plan_return then
 			g.right = plan_aligned() and "let go: back to the plan view" or
 					"turn it north-up to let go into the plan view"
