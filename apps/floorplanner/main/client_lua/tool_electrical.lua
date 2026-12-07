@@ -2420,6 +2420,16 @@ local function circuit_color(c)
 	return CIRCUIT_COLORS[((c and c.ints.number or 1) - 1) % #CIRCUIT_COLORS + 1]
 end
 
+-- A two-gang switch box drawn as one symbol: neither gang intermediate;
+-- its gangs' kinds, a 1-way first
+local function switch_combined(b, kinds)
+	local k1, k2 = kinds[b.id .. ":1"] or "1-way", kinds[b.id .. ":2"] or "1-way"
+	if k1 > k2 then
+		k1, k2 = k2, k1
+	end
+	return b.ints.gangs == 2 and not (k1 .. k2):find("intermediate"), k1, k2
+end
+
 -- A box's symbol, in its frame: p on the wall's face, u along the wall, v
 -- into the room (a ceiling box: the plan's axes); s the symbol's size in
 -- mm. seg(ax, az, bx, bz) in that frame's units of s.
@@ -2441,43 +2451,82 @@ local function symbol(seg, b, kinds)
 	end
 	local role = i.role
 	if role == R.outlet then
-		-- A socket outlet: a half circle open away from the wall on a stem;
-		-- earthed (Schuko): the line across it; data: a triangle, TP
-		local n = math.min(i.count, 4)
-		for k = 1, n do
-			local o = (k - (n + 1) / 2) * 2.4
-			if i.outlet == 1 then
-				seg(o - 1, 0.3, o + 1, 0.3)
-				seg(o + 1, 0.3, o, 2.0)
-				seg(o, 2.0, o - 1, 0.3)
-			else
+		-- A socket outlet, one symbol for all its sockets, as the national
+		-- sheets draw them ([FP_MULTI_OUTLET_SYMBOLS]). Earthed (Schuko): a
+		-- closed half circle, its round side to the wall, the earth bar
+		-- across the round side, a stroke a socket from it to the wall: 1
+		-- straight, 2 a V, 3 the V and the straight one, 4 fanned (more:
+		-- fanned closer). Data: a rectangle along the wall (telerasia), a
+		-- stub a socket from it to the wall. As wide as a single whatever
+		-- the count
+		local n = i.count
+		if i.outlet == 1 then
+			rect(-1, 0.6, 1, 1.6)
+			for k = 1, n do
+				local o = (k - (n + 1) / 2) * 2 / n
 				seg(o, 0, o, 0.6)
-				for a = 0, 7 do
-					local a0, a1 = math.pi + a / 8 * math.pi, math.pi + (a + 1) / 8 * math.pi
-					seg(o + math.cos(a0), 1.6 + math.sin(a0), o + math.cos(a1),
-							1.6 + math.sin(a1))
-				end
-				seg(o - 1.3, 1.6, o + 1.3, 1.6)
+			end
+		else
+			for a = 0, 7 do
+				local a0, a1 = math.pi + a / 8 * math.pi, math.pi + (a + 1) / 8 * math.pi
+				seg(math.cos(a0), 1.6 + math.sin(a0), math.cos(a1), 1.6 + math.sin(a1))
+			end
+			seg(-1, 1.6, 1, 1.6)
+			seg(-1.3, 0.6, 1.3, 0.6)
+			-- Each stroke at t across (-1 to 1): from the half circle at
+			-- t × 45° off the wall's normal to the wall at 1.3 t
+			for k = 1, n do
+				local t = n == 1 and 0 or -1 + 2 * (k - 1) / (n - 1)
+				local a = t * math.pi / 4
+				seg(math.sin(a), 1.6 - math.cos(a), 1.3 * t, 0)
 			end
 		end
 	elseif role == R.switch then
-		-- A switch: a small circle and a lever with a tick; two-way, a
-		-- lever each way; intermediate, a bar across too; a gang each
-		for g = 1, i.gangs do
-			local o = i.gangs == 2 and (g == 1 and -1.4 or 1.4) or 0
-			local kind = kinds[b.id .. ":" .. g] or "1-way"
-			circle(o, 1.0, 0.3, 8)
-			local function lever(sx)
-				local ex, ez = o + sx * 0.9, 1.0 + sx * 1.5
-				seg(o + sx * 0.18, 1.0 + sx * 0.25, ex, ez)
-				seg(ex, ez, ex + sx * 0.45, ez - sx * 0.27)
+		-- A switch: a small circle and a lever with a hook; two-way, a
+		-- lever each way; intermediate, a bar across too; a gang each.
+		-- Two gangs, neither intermediate, one symbol as the national sheet
+		-- has it ([FP_MULTI_OUTLET_SYMBOLS]): two 1-way the series switch
+		-- (sarjakytkin), \o/, its second lever the first's mirror across
+		-- the wall's normal; with a 2-way the two-way's levers, two slashes
+		-- across each 2-way's (one 2-way: the room side's)
+		local function lever(o, su, sv, slashes)
+			local x0, z0 = o + su * 0.18, 1.0 + sv * 0.25
+			local ex, ez = o + su * 0.9, 1.0 + sv * 1.5
+			seg(x0, z0, ex, ez)
+			seg(ex, ez, ex + su * 0.45, ez - sv * 0.27)
+			if slashes then
+				-- across the shaft at 35° to it (the sheet's), the steeper way
+				local du, dv = (ex - x0) / 1.44, (ez - z0) / 1.44
+				local cu, cv = (du * 0.819 - dv * 0.574) * 0.3, (du * 0.574 + dv * 0.819) * 0.3
+				for _, t in ipairs({0.4, 0.6}) do
+					local mu, mv = x0 + (ex - x0) * t, z0 + (ez - z0) * t
+					seg(mu - cu, mv - cv, mu + cu, mv + cv)
+				end
 			end
-			lever(1)
-			if kind:find("2%-way") or kind:find("intermediate") then
-				lever(-1)
+		end
+		local combined, k1, k2 = switch_combined(b, kinds)
+		if combined then
+			circle(0, 1.0, 0.3, 8)
+			-- (k2 a 2-way if either is)
+			local w1, w2 = k1:find("2%-way") ~= nil, k2:find("2%-way") ~= nil
+			lever(0, 1, 1, w2)
+			if w2 then
+				lever(0, -1, -1, w1)
+			else
+				lever(0, -1, 1)
 			end
-			if kind:find("intermediate") then
-				seg(o - 0.9, 1.6, o + 0.9, 0.4)
+		else
+			for g = 1, i.gangs do
+				local o = i.gangs == 2 and (g == 1 and -1.4 or 1.4) or 0
+				local kind = kinds[b.id .. ":" .. g] or "1-way"
+				circle(o, 1.0, 0.3, 8)
+				lever(o, 1, 1)
+				if kind:find("2%-way") or kind:find("intermediate") then
+					lever(o, -1, -1)
+				end
+				if kind:find("intermediate") then
+					seg(o - 0.9, 1.6, o + 0.9, 0.4)
+				end
 			end
 		end
 	elseif role == R.ceiling then
@@ -3682,18 +3731,25 @@ local function build_lines(y)
 			local seen, rows = {}, {}
 			for _, b in ipairs(here_boxes) do
 				local i = shown[b.id] and b.e.ints or {}
-				local variants = i.role and {{i.role == R.outlet and i.outlet or 0, nil}} or {}
+				-- ([FP_MULTI_OUTLET_SYMBOLS] an outlet's each count, a two-gang
+				-- switch box drawn as one its own)
+				local variants = i.role and {{outlet = i.role == R.outlet and i.outlet or 0,
+					count = i.role == R.outlet and i.count or 1}} or {}
 				if i.role == R.switch then
+					local combined, k1, k2 = switch_combined(b.e, der.gangs)
 					variants = {}
-					for g = 1, i.gangs do
-						variants[g] = {0, der.gangs[b.id .. ":" .. g] or "1-way"}
+					for g = 1, combined and 1 or i.gangs do
+						variants[g] = {outlet = 0, count = 1, kinds = combined and {k1, k2} or
+							{der.gangs[b.id .. ":" .. g] or "1-way"}}
 					end
 				end
 				for _, v in ipairs(variants) do
-					local key = i.role .. ":" .. v[1] .. ":" .. tostring(v[2])
-					if not seen[key] then
-						seen[key] = true
-						rows[#rows + 1] = {key = key, role = i.role, outlet = v[1], kind = v[2]}
+					v.key = i.role .. ":" .. v.outlet .. ":" .. table.concat(v.kinds or {}, "+") ..
+							":" .. v.count
+					if not seen[v.key] then
+						seen[v.key] = true
+						v.role = i.role
+						rows[#rows + 1] = v
 					end
 				end
 			end
@@ -3703,18 +3759,21 @@ local function build_lines(y)
 				[R.equipment] = "equipment connection", [R.board] = "board",
 				[R.thermostat] = "thermostat", [R.cabinet] = "automation cabinet"}
 			for _, rw in ipairs(rows) do
+				local k = rw.kinds or {}
 				local name = NAMES[rw.role] or rw.role == R.outlet and (rw.outlet == 1 and
-						"data outlet (RJ45)" or "earthed outlet (Schuko)") or
-						"switch, " .. rw.kind
+						"data outlet (RJ45)" or "earthed outlet (Schuko)") ..
+						(rw.count > 1 and " x" .. rw.count or "") or
+						"switch, " .. (k[2] == "1-way" and "2 × 1-way (sarja)" or
+						k[1] == k[2] and "2 × " .. k[1] or table.concat(k, " + "))
 				local ceiling = rw.role == R.ceiling
 				line(name, nil, function(x, zz)
-					local fake = {id = "legend", ints = {role = rw.role,
-							outlet = rw.outlet, count = 1, gangs = 1, wall = ceiling and 0 or 1}}
+					local fake = {id = "legend", ints = {role = rw.role, outlet = rw.outlet,
+							count = rw.count, gangs = #k, wall = ceiling and 0 or 1}}
 					local oz = ceiling and 0 or -1.05
 					symbol(function(ax, az, bx, bz)
 						add(x + ax * lu, zz + (az + oz) * lu, x + bx * lu, zz + (bz + oz) * lu,
 								DARK)
-					end, fake, {["legend:1"] = rw.kind})
+					end, fake, {["legend:1"] = k[1], ["legend:2"] = k[2]})
 				end)
 			end
 			line("blue: a flush box", DARK)
