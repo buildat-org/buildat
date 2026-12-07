@@ -2855,9 +2855,11 @@ local function emit_lines(y)
 				end
 			end
 		elseif sg[k] == "dot" then
-			-- ([FP_TICK_N_PE] a filled dot: chords a line's width apart)
+			-- ([FP_TICK_N_PE] a filled dot: chords a line's width apart; 1 px
+			-- lines at least 12, as a zoom with them does not come here
+			-- again and their symbols stay under 48 px, a dot 5.8 px across)
 			local cx, cz, r = sg[k + 1], sg[k + 2], sg[k + 3]
-			local m = math.max(1, math.min(64, math.ceil(r / hw)))
+			local m = math.max(thin and 12 or 1, math.min(64, math.ceil(r / hw)))
 			for j = 1, m do
 				local q = r * ((2 * j - 1) / m - 1)
 				local h = math.sqrt(r * r - q * q)
