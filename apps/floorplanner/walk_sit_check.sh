@@ -7,7 +7,8 @@
 # pointer. A middle drag of 3 m forward stops at the box; P sits: the eye
 # 1200 mm above the floor, noclip on, and the same drag goes on into the
 # box; P stands: the standing eye, noclip off, pushed out of the box; P
-# sits again at 1200 mm, and Space raises the eye.
+# sits again at 1200 mm, and Space raises the eye. [FP_HOVER_CONSISTENT]
+# The Object tool's guide: the place green, the placed box (selected) cyan.
 #   apps/floorplanner/walk_sit_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -32,10 +33,12 @@ frames 3
 keypress o
 mouse_pos 800 750
 frames 3
+event fp_elec hover objput
 mouse_click left
 sync 5000
 frames 3
 event fp_where
+event fp_elec hover objsel
 $(fwd 300)
 event fp_view stopped
 keypress p
@@ -81,4 +84,10 @@ awk -v z="$(z stood)" -v b="$bz" 'BEGIN { d = z - b; exit !(d >= 0.549 || d <= -
 	fail "sitting again: not at 1.20 m: $(view sat_again) ($t/f.log)"
 awk -v y="$(y raised)" 'BEGIN { exit !(y > 1.21) }' ||
 	fail "Space did not raise the sitting eye: $(view raised) ($t/f.log)"
-echo "PASS: sitting at 1.2 m with noclip goes into a box, standing pushes out of it, Space raises the eye"
+# [FP_HOVER_CONSISTENT] The Object tool: where the box goes in green; with
+# the box placed and selected, a click there keeps it (cyan), no green
+grep -aq "fp elec hover objput: hl \[point place\]" "$t/f.log" ||
+	fail "the Object tool's place not green: $(grep -ao "fp elec hover objput: .*" "$t/f.log") ($t/f.log)"
+grep -aqE "fp elec hover objsel: hl \[instance hover\] .*; left keep box [0-9]+ selected; drag: move it$" "$t/f.log" ||
+	fail "the Object tool on its selected box: $(grep -ao "fp elec hover objsel: .*" "$t/f.log") ($t/f.log)"
+echo "PASS: sitting at 1.2 m with noclip goes into a box, standing pushes out of it, Space raises the eye; the Object tool's hover green where it puts a box, cyan on the selected one"

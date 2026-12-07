@@ -665,7 +665,7 @@ local function draw_overlay()
 		local x, z, ref = snapped_point(from)
 		if x then
 			local col = ref.node and magic.Color(0.1, 0.8, 0.2) or ref.edge and
-					magic.Color(0.9, 0.3, 0.9) or accent
+					magic.Color(0.9, 0.3, 0.9) or E.PLACE
 			local size = S.view == "2d" and W(8 * mm_per_px()) or 0.12
 			debug:AddCross(P(x, z), size, col, false)
 			if S.corners then

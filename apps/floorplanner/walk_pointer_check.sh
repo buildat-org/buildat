@@ -13,6 +13,8 @@
 # door; a quick right click jittering 12 px (5 or more, as the editor's
 # "right release" line says) closes it (turning, a click is under 15
 # counts if under 0.3 s; skipped when a slow frame rate made it longer).
+# [FP_HOVER_CONSISTENT] The wall items tool's guide: the wall green, the
+# door put in (its click selects it) cyan.
 #   apps/floorplanner/walk_pointer_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -62,9 +64,11 @@ frames 3
 mouse_pos 800 450
 keypress i
 frames 3
+event fp_elec hover wall
 mouse_click left
 sync 5000
 frames 3
+event fp_elec hover door
 keypress Escape
 frames 3
 event fp_view door
@@ -125,4 +129,11 @@ else
 	grep -aq "fp_view (jittered): .*right click: open " "$t/f.log" ||
 		fail "a quick right click jittering 8-12 px did not close the door ($t/f.log)"
 fi
-echo "PASS: walking at the pointer: a left click picks and holds nothing, a right drag turns, a right click opens a door"
+# [FP_HOVER_CONSISTENT] The wall items tool: the wall a door goes into in
+# green; on the door put in, its click selects it: cyan (after the right
+# button's use, its leaves)
+grep -aq "fp elec hover wall: hl \[wall place, opening" "$t/f.log" ||
+	fail "the wall items tool's wall not green: $(grep -ao "fp elec hover wall: .*" "$t/f.log") ($t/f.log)"
+grep -aqE "fp elec hover door: hl \[(leaves other, )?instance hover\] .*; left select door [0-9]+$" "$t/f.log" ||
+	fail "the wall items tool on a door: $(grep -ao "fp elec hover door: .*" "$t/f.log") ($t/f.log)"
+echo "PASS: walking at the pointer: a left click picks and holds nothing, a right drag turns, a right click opens a door; the wall items tool's hover green on a wall, cyan on a door"

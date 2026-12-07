@@ -7519,6 +7519,9 @@ do
 	-- What a right click does something to (user): a door's leaf to open
 	-- or shut
 	local RIGHT = magic.Color(1.0, 0.55, 0.1)
+	-- ([FP_HOVER_CONSISTENT] HOVER what a click selects, PLACE what it
+	-- does otherwise: the Electrical layer's and the tools' too)
+	E.HOVER, E.PLACE = HOVER, PLACE
 
 	local function name_of(id)
 		local e = doc.ents[id]
@@ -7759,7 +7762,7 @@ do
 		if S.calib then
 			local x, z = cursor_floor()
 			if x and not S.calib.measured then
-				hl({kind = "point", x = x, z = z})
+				hl({kind = "point", x = x, z = z, col = PLACE})
 				g.left = "calibration point " .. (#S.calib.pts + 1) .. " of 2 here"
 			end
 			g.note = "Esc: stop calibrating"
@@ -7803,10 +7806,13 @@ do
 				g.right = "click: remove this point"
 			end
 			if t then
+				-- (a selected run's handle: its point moved, a point added)
 				hl({kind = t.kind == "room" and t.side == "ceiling" and "ceiling" or
-						t.kind, id = t.id})
+						t.kind, id = t.id, pt = t.pt, ins = t.ins, col = t.ins and PLACE})
 				local name = name_of(t.id)
-				if S.shift then
+				if (t.pt or t.ins) and edit then
+					g.left = t.pt and "drag: move this point" or "drag: add a point here"
+				elseif S.shift then
 					g.left = (S.sel[t.id] and "take " .. name .. " out of" or
 							"add " .. name .. " to") .. " the selection"
 				elseif S.sel[t.id] or S.nodes[t.id] then
@@ -7835,10 +7841,9 @@ do
 				local at = ref.node and " at node " .. ref.node or ref.edge and
 						(ref.edge.wall and ", splitting wall " .. ref.edge.wall or
 						" on a room's edge") or ""
-				if ref.node then
-					hl({kind = "node", id = ref.node})
-				elseif ref.edge then
-					hl({kind = "edge", u = ref.edge.u, v = ref.edge.v})
+				-- (a node: the overlay's green cross)
+				if ref.edge then
+					hl({kind = "edge", u = ref.edge.u, v = ref.edge.v, col = PLACE})
 				end
 				if tool == "wall" then
 					g.left = (S.draw and "end the wall here" or "start a wall here") .. at
@@ -7859,10 +7864,21 @@ do
 			end
 		elseif E.tools[tool] and E.tools[tool].guide then
 			E.tools[tool].guide(g, hl)
+		elseif tool == "box" and sel_count() > 0 then
+			-- (mouse_up's: the selected object kept, a drag moving it; a click
+			-- elsewhere lets go of it)
+			local t = press_target()
+			if t then
+				hl({kind = "instance", id = t.id})
+				g.left = "keep " .. name_of(t.id) .. " selected" ..
+						(edit and "; drag: move it" or "")
+			else
+				g.left = "let go of the selection"
+			end
 		elseif tool == "box" then
 			local x, z = snapped_point(nil)
 			if x and edit then
-				hl({kind = "point", x = x, z = z})
+				hl({kind = "point", x = x, z = z, col = PLACE})
 				g.left = S.shape == "lamp" and "put a plafond lamp on the ceiling here" or
 						S.shape == "stairs" and "put stairs here, " ..
 						S.stairs.w .. " mm wide, of " .. mat_text(cur) ..
@@ -7884,7 +7900,7 @@ do
 				local along = geom.snap((s.x - f.ax) * f.ux + (s.z - f.az) * f.uz,
 						grid_step())
 				along = math.max(d.w / 2, math.min(f.len - d.w / 2, along))
-				hl({kind = "wall", id = s.id})
+				hl({kind = "wall", id = s.id, col = PLACE})
 				hl({kind = "opening", frame = f, along = along, w = d.w,
 						sill = src.ints.sill, h = d.h})
 				g.left = "put the " .. (S.place_copy.linked and "linked clone" or
@@ -7894,12 +7910,17 @@ do
 		elseif tool == "hosted" then
 			local s = pick_surface()
 			local f = s and s.kind == "wall" and wall_frame(s.id)
-			if f and edit then
+			local e = s and s.kind == "instance" and doc.ents[s.id]
+			if e and e.ints.host ~= 0 then
+				-- (mouse_up's: one put in before is selected)
+				hl({kind = "instance", id = s.id})
+				g.left = "select " .. name_of(s.id)
+			elseif f and edit then
 				local d = HOSTED[S.hosted]
 				local along = geom.snap((s.x - f.ax) * f.ux + (s.z - f.az) * f.uz,
 						grid_step())
 				along = math.max(d.w / 2, math.min(f.len - d.w / 2, along))
-				hl({kind = "wall", id = s.id})
+				hl({kind = "wall", id = s.id, col = PLACE})
 				hl({kind = "opening", frame = f, along = along, w = d.w,
 						sill = d.sill, h = d.h})
 				g.left = "put " .. KIND_NAMES[S.hosted]:lower() .. " into wall " ..
@@ -7911,7 +7932,7 @@ do
 			elseif not id then
 				local x, z = snapped_point(nil)
 				if x then
-					hl({kind = "point", x = x, z = z})
+					hl({kind = "point", x = x, z = z, col = PLACE})
 					g.left = "start a voxel volume here, of " .. mat_text(cur)
 				end
 			elseif S.view == "2d" then
@@ -7967,19 +7988,19 @@ do
 				if s.kind == "instance" and E.inst_data[s.id].voxel then
 					local hit = voxel_ray(s.id)
 					if hit then
-						hl({kind = "cell", id = s.id, c = hit})
+						hl({kind = "cell", id = s.id, c = hit, col = PLACE})
 						g.left = "make this voxel " .. mat_text(cur) .. " (now " ..
 								mat_text(cell_of(s.id, hit)) .. ")"
 					end
 				elseif s.kind == "instance" then
-					hl({kind = "instance", id = s.id})
+					hl({kind = "instance", id = s.id, col = PLACE})
 					old = part_mat(doc.ents[doc.ents[s.id].ints.def].ints,
 							DOOR_PARTS[s.side] and s.side or "mat")
 					g.left = "make " .. name_of(s.id) .. " " .. mat_text(cur) ..
 							" (now " .. mat_text(old) .. ")"
 				elseif s.kind == "wall" then
 					local w = doc.ents[s.id].ints
-					hl({kind = "face", id = s.id, side = s.side})
+					hl({kind = "face", id = s.id, side = s.side, col = PLACE})
 					old = s.side == "left" and w.mat_left or s.side == "right" and
 							w.mat_right or (w.mat_core ~= 0 and w.mat_core or w.mat_left)
 					g.left = "make wall " .. s.id .. "'s " .. (s.side == "core" and
@@ -7987,7 +8008,7 @@ do
 							" (now " .. mat_text(old) .. ")"
 				elseif s.kind == "floor" or s.kind == "ceiling" then
 					local r = doc.ents[s.id]
-					hl({kind = s.kind, id = s.id})
+					hl({kind = s.kind, id = s.id, col = PLACE})
 					old = s.kind == "floor" and r.ints.mat_floor or r.ints.mat_ceiling
 					g.left = "make " .. name_of(s.id) .. "'s " .. s.kind .. " " ..
 							mat_text(cur) .. " (now " .. mat_text(old) .. ")"
