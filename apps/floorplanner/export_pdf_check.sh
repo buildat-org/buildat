@@ -951,7 +951,8 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	# (some leg not clear: circuit 18's through the room, its arrowhead as
 	# before)
 	nc = re.findall(r"fp pdf: column leg not clear: ([^\n]*)", run)
-	assert nc, nc
+	k2 = re.search(r"fp elec ids: Kitchen 2 = (\d+)", log)[1]
+	assert nc and all(re.fullmatch(r"p\.\d+ \w+ [\d,]*\b18-\*%s" % k2, t) for t in nc), (nc, k2)
 	print("  columns: %s; %d legs, none crossing, none through a room, past their starts nothing of their runs; %d not clear; the top edge's %d, %d listed" % (", ".join(
 			"page %d %s %d" % (no, "right" if ux > 0 else "left", len(v)) for (no, ux), v in
 			sorted(cols.items())), len(legs), len(nc), len(top), len(tl)))

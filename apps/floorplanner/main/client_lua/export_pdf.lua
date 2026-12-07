@@ -1124,7 +1124,7 @@ end
 -- run's line ends at its leg's start (pg.cuts, electrical). Not so (the
 -- top or the bottom edge, the curve back in the room before the edge, no
 -- room between the room and the column, too few places, a leg not
--- clear; electrical: the start moved to the column): its arrowhead as
+-- clear; electrical: a start of the side's moved): its arrowhead as
 -- before
 -- simplified: the room tested at a slot's corners and long edges'
 -- middles
@@ -1241,19 +1241,21 @@ local function columns(pg, L, kept, heads, clear)
 		-- (until every leg is clear: one whose leg is not, its arrowhead as
 		-- before, the slots found again)
 		while #es > 0 do
-			local my, mine, segs = 0, {}, {}
+			local my, mine, segs, near = 0, {}, {}, {}
 			for _, e in ipairs(es) do
 				my, e.x.col_of = my + e.x.leg.p0[2], g
 				for _, y in ipairs(e.x.runs) do
 					mine[y.id] = true
 				end
 			end
-			-- (the other runs' lines)
+			-- (the other runs' lines; near: those by the column, for the slots)
 			for _, l in ipairs(L.lines) do
 				if pg.runs[l[6]] and not mine[l[6]] and not l[7] and not l[9] then
 					local a1, a2 = px(pg, l[1], l[2])
 					local b1, b2 = px(pg, l[3], l[4])
 					segs[#segs + 1] = {a1, a2, b1, b2}
+					near[#near + 1] = math.max(a1, b1) >= x0 - 0.2 and math.min(a1, b1) <= x1 + 0.2 and
+							segs[#segs] or nil
 				end
 			end
 			local function free(y)
@@ -1266,7 +1268,7 @@ local function columns(pg, L, kept, heads, clear)
 						return false
 					end
 				end
-				for _, sg in ipairs(segs) do
+				for _, sg in ipairs(near) do
 					if seg_in_box(sg, b) then
 						return false
 					end
@@ -1480,14 +1482,19 @@ local function electrical(c, pg)
 	for _, leg in pairs(pg.cuts or {}) do
 		leg_start(pg, L, leg)
 	end
-	-- (a leg whose start moved to its arrowhead's base or past: its
-	-- arrowhead back as before, its run uncut)
+	-- (a leg whose start moved at all (its ticks past where it leaves the
+	-- room): its side's column's arrowheads back as before, their runs
+	-- uncut; its line or arrowhead would cross the column's)
+	-- simplified: the labels were kept off the column, not off those
+	-- arrowheads
+	local back = {}
 	for _, x in ipairs(pg.exits or {}) do
-		local back = false
 		for _, r in ipairs(x.column and x.runs or {}) do
-			back = back or x.tip[3] * (r.leg.to[1] - r.leg.p0[1]) <= 1
+			back[x.tip[3]] = back[x.tip[3]] or r.leg.s0 > r.leg.s_in
 		end
-		if back then
+	end
+	for _, x in ipairs(pg.exits or {}) do
+		if x.column and back[x.tip[3]] then
 			x.tip, x.margin, x.ab = x.was[1], x.was[2], x.was[3]
 			x.column, x.tb = nil, nil
 			for _, r in ipairs(x.runs) do
