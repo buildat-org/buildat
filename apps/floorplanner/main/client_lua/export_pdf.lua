@@ -246,9 +246,11 @@ local function canvas()
 		c.boxes[#c.boxes + 1] = b
 		index(b, b[1], b[2], b[3], b[4])
 	end
-	-- Whether a box b meets a text's box (lines: or a line), or a segment
-	-- sg a text's box (not an arrowhead's within 3 mm of its start): each
-	-- in the cells of x0..x1, y0..y1 once (count: how many boxes sg crosses)
+	-- Whether a box b meets a text's box (lines: or a line; "steep": or a
+	-- line but a run's crossing it at 45 degrees or more, b level), or a
+	-- segment sg a text's box (not an arrowhead's within 3 mm of its
+	-- start): each in the cells of x0..x1, y0..y1 once (count: how many
+	-- boxes sg crosses)
 	local function hit(x0, y0, x1, y1, b, lines, sg, count)
 		stamp = stamp + 1
 		local n = 0
@@ -276,7 +278,8 @@ local function canvas()
 							if meet(o, b) then
 								return true
 							end
-						elseif lines and seg_in_box(o, b) then
+						elseif lines and not (lines == "steep" and o.run and
+								math.abs(o[4] - o[2]) >= math.abs(o[3] - o[1])) and seg_in_box(o, b) then
 							return true
 						end
 					end
@@ -1019,6 +1022,333 @@ local function page_ticks(pg, L)
 	return out
 end
 
+-- A marker's text: the other box's page and cell and its name, "p.5 C3
+-- 2-K1" (another floor's "Floor 2: 2-K1"; on no page its name alone),
+-- and the long one, with the box's own name too ([FP_AUTO_BOX_LABEL])
+local function marker_text(x)
+	local d, ob, pre = E.doc, x.ob, ""
+	local to = job.box_at[x.other]
+	if ob.ints.layout ~= S.layout then
+		local lay = d.ents[ob.ints.layout]
+		pre = (lay and lay.strs.name or "floor") .. ": "
+	elseif to then
+		pre = "p." .. to.page .. " " .. to.cell .. " "
+	end
+	return pre .. box_text(x.other), pre .. box_text(x.other, true)
+end
+
+-- A paper curve q (s: the length along it to each point): the length
+-- along it to its point nearest x, y and how far that is; its point at
+-- length v
+local function along(q, s, x, y)
+	local best, bd = 0, math.huge
+	for k = 2, #q do
+		local ax, ay = q[k - 1][1], q[k - 1][2]
+		local dx, dy = q[k][1] - ax, q[k][2] - ay
+		local l2 = dx * dx + dy * dy
+		local t = l2 > 0 and math.max(0, math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) or 0
+		local dd = geom.len(ax + dx * t - x, ay + dy * t - y)
+		if dd < bd then
+			best, bd = s[k - 1] + t * (s[k] - s[k - 1]), dd
+		end
+	end
+	return best, bd
+end
+-- Whether two segments {ax, ay, bx, by} cross (more than touch)
+local function cross(a, b)
+	local function side(p, x, y)
+		return (p[3] - p[1]) * (y - p[2]) - (p[4] - p[2]) * (x - p[1])
+	end
+	return side(a, b[1], b[2]) * side(a, b[3], b[4]) < 0 and
+			side(b, a[1], a[2]) * side(b, a[3], a[4]) < 0
+end
+local function point_at(q, s, v)
+	for k = 2, #q do
+		if s[k] >= v or k == #q then
+			local f = s[k] > s[k - 1] and (v - s[k - 1]) / (s[k] - s[k - 1]) or 0
+			return q[k - 1][1] + (q[k][1] - q[k - 1][1]) * f, q[k - 1][2] + (q[k][2] - q[k - 1][2]) * f
+		end
+	end
+end
+
+-- Its points from length a to b
+local function stretch(q, s, a, b)
+	local ps = {{point_at(q, s, a)}}
+	for k, p in ipairs(q) do
+		ps[#ps + 1] = s[k] > a and s[k] < b and p or nil
+	end
+	ps[#ps + 1] = {point_at(q, s, b)}
+	return ps
+end
+
+-- [FP_PDF_EXIT_LEGS] Where a run's leg starts (leg: its curve on the
+-- paper q, s; s_in, s_out, where it leaves its page's room (part) and
+-- the drawing): right past its ticks where they are out there (L's,
+-- build_lines'), else where it leaves the room, s_in; its s0 and p0
+local function leg_start(pg, L, leg)
+	leg.s0 = leg.s_in
+	for _, t in ipairs(L.ticks or {}) do
+		for _, id in ipairs(t.runs) do
+			if id == leg.id then
+				local tx, ty = px(pg, t.cx, t.cz)
+				local at, dd = along(leg.q, leg.s, tx, ty)
+				local hw = t.hw / pg.n
+				if dd < 2 and at + hw > leg.s_in and at - hw < leg.s_out then
+					leg.s0 = math.max(leg.s0, at + hw + 0.5)
+				end
+			end
+		end
+	end
+	leg.p0 = {point_at(leg.q, leg.s, leg.s0)}
+end
+
+-- [FP_PDF_EXIT_LEGS] **The exits on a side in a column at the frame**
+-- (the user's: "for any runs going off sheet, set their end point
+-- somewhere at the margin at the list spacing, put the arrowhead there,
+-- and add the labels beyond the arrowheads, where there's space then"):
+-- on a room's page, a run leaving its room (part) whose curve goes on to
+-- the drawing's left or right edge follows it to its leg's start, from
+-- there a straight leg to its slot: the start where it leaves the room,
+-- its labels and ticks kept before there (plan_pages gives build_lines'
+-- second collect its curve past there as arrowheads' boxes for its own
+-- labels), then right past its ticks as drawn (leg_start). The slots
+-- a column beside that edge, its arrowheads pointing to the edge, the
+-- texts beyond them: of the places a listing line apart round the legs'
+-- starts' middle, the nearest free ones (in the drawing, out of the room,
+-- off the symbols and the ticks (place_heads' clear), the other runs'
+-- lines and the other arrowheads), taken in the order of the legs' starts
+-- (E.list_order: no legs crossing). A bundle's other runs (dups) a leg
+-- each to its slot. Each leg then through no room, across no other run's
+-- line or other entry's leg (twins' too) and off the other arrowheads,
+-- else the first failing one's run out and the slots found again. Each
+-- run's line ends at its leg's start (pg.cuts, electrical). Not so (the
+-- top or the bottom edge, the curve back in the room before the edge, no
+-- room between the room and the column, too few places, a leg not
+-- clear; electrical: a start of the side's moved): its arrowhead as
+-- before
+-- simplified: the room tested at a slot's corners and long edges'
+-- middles
+local function columns(pg, L, kept, heads, clear)
+	pg.cuts = {}
+	if not pg.room then
+		return
+	end
+	local d, em = pg.d, TEXT_MM
+	local h, low = P.CAP * em, P.DESC * em
+	local pitch = h + low + 0.8
+	local room = {}
+	for i, p in ipairs(pg.poly) do
+		room[i] = {px(pg, p[1], p[2])}
+	end
+	-- (whether a segment goes through the room: across its outline past
+	-- 0.05 mm from its start, or its middle in it)
+	local function through(ax, ay, bx, by)
+		local l = geom.len(bx - ax, by - ay)
+		if l < 0.1 then
+			return false
+		end
+		ax, ay = ax + (bx - ax) / l * 0.05, ay + (by - ay) / l * 0.05
+		for i, p in ipairs(room) do
+			local q = room[i % #room + 1]
+			if cross({ax, ay, bx, by}, {p[1], p[2], q[1], q[2]}) then
+				return true
+			end
+		end
+		return geom.point_in_polygon((ax + bx) / 2, (ay + by) / 2, room)
+	end
+	-- A run's leg (leg_start's, side: the drawing's edge its curve goes on
+	-- to, -1 left, 1 right); none, nil
+	local function leg_of(x)
+		local cx, cy = px(pg, x.mx, x.mz)
+		if not x.j or cx < d[1] or cx > d[3] or cy < d[2] or cy > d[4] then
+			return nil
+		end
+		local q, s = {}, {0}
+		for k, p in ipairs(x.pts) do
+			q[k] = {px(pg, p[1], p[2])}
+			s[k] = k > 1 and s[k - 1] + geom.len(q[k][1] - q[k - 1][1], q[k][2] - q[k - 1][2]) or 0
+		end
+		local s_in = s[x.j - 1] + geom.len(cx - q[x.j - 1][1], cy - q[x.j - 1][2])
+		local ax, ay, sa, s_out, side = cx, cy, s_in, nil, nil
+		for k = x.j, #q do
+			local bx, by = q[k][1], q[k][2]
+			for _, e in ipairs({{bx < d[1], (d[1] - ax) / (bx - ax), "left"},
+					{bx > d[3], (d[3] - ax) / (bx - ax), "right"},
+					{by < d[2], (d[2] - ay) / (by - ay), "bottom"},
+					{by > d[4], (d[4] - ay) / (by - ay), "top"}}) do
+				if e[1] and (not s_out or sa + e[2] * geom.len(bx - ax, by - ay) < s_out) then
+					s_out, side = sa + e[2] * geom.len(bx - ax, by - ay), e[3]
+				end
+			end
+			if s_out then
+				break
+			end
+			ax, ay, sa = bx, by, s[k]
+		end
+		-- (and the edge on the exit, for a check)
+		x.side = side
+		if side ~= "left" and side ~= "right" then
+			return nil
+		end
+		-- (none where it comes back into the room before the edge: its line
+		-- there stays)
+		for k = x.j, #q do
+			local a, b = math.max(s[k - 1], s_in), math.min(s[k], s_out)
+			if b > a then
+				local ax, ay = point_at(q, s, a)
+				local bx, by = point_at(q, s, b)
+				if through(ax, ay, bx, by) then
+					return nil
+				end
+			end
+		end
+		return {q = q, s = s, s_in = s_in, s_out = s_out, s0 = s_in, p0 = {cx, cy},
+			side = side == "right" and 1 or -1, id = x.id}
+	end
+	local sides = {[-1] = {}, [1] = {}}
+	for _, x in ipairs(kept) do
+		local leg = leg_of(x)
+		x.runs = {x}
+		for _, y in ipairs(x.dups) do
+			x.runs[#x.runs + 1] = y
+		end
+		for _, y in ipairs(x.runs) do
+			y.leg = leg and (y == x and leg or leg_of(y))
+			leg = leg and y.leg and y.leg.side == leg.side and leg
+		end
+		if leg then
+			x.tw = select(2, block((marker_text(x)), em))
+			table.insert(sides[leg.side], x)
+		end
+	end
+	for sgn, g in pairs(sides) do
+		local w = 0
+		for _, x in ipairs(g) do
+			w = math.max(w, x.tw)
+		end
+		local tip = sgn > 0 and d[3] - 0.5 - w - 1.2 or d[1] + 0.5 + w + 1.2
+		local base = tip - sgn * 2.2
+		local x0, x1 = math.min(base, tip + sgn * (1.2 + w)), math.max(base, tip + sgn * (1.2 + w))
+		-- (its legs going out to it)
+		local es = {}
+		for _, x in ipairs(g) do
+			local out = true
+			for _, y in ipairs(x.runs) do
+				out = out and sgn * (base - y.leg.p0[1]) > 1
+			end
+			es[#es + 1] = out and {x = x, along = -x.leg.p0[2]} or nil
+		end
+		-- (until every leg is clear: one whose leg is not, its arrowhead as
+		-- before, the slots found again)
+		while #es > 0 do
+			local my, mine, segs, near = 0, {}, {}, {}
+			for _, e in ipairs(es) do
+				my, e.x.col_of = my + e.x.leg.p0[2], g
+				for _, y in ipairs(e.x.runs) do
+					mine[y.id] = true
+				end
+			end
+			-- (the other runs' lines; near: those by the column, for the slots)
+			for _, l in ipairs(L.lines) do
+				if pg.runs[l[6]] and not mine[l[6]] and not l[7] and not l[9] then
+					local a1, a2 = px(pg, l[1], l[2])
+					local b1, b2 = px(pg, l[3], l[4])
+					segs[#segs + 1] = {a1, a2, b1, b2}
+					near[#near + 1] = math.max(a1, b1) >= x0 - 0.2 and math.min(a1, b1) <= x1 + 0.2 and
+							segs[#segs] or nil
+				end
+			end
+			local function free(y)
+				local b = {x0 - 0.2, y - h / 2 - low - 0.2, x1 + 0.2, y + h / 2 + 0.2}
+				if b[2] < d[2] + 0.3 or b[4] > d[4] - 0.3 or not clear(b) then
+					return false
+				end
+				for _, hd in ipairs(heads) do
+					if hd.x.col_of ~= g and not hd.x.column and meet(hd.g, b) then
+						return false
+					end
+				end
+				for _, sg in ipairs(near) do
+					if seg_in_box(sg, b) then
+						return false
+					end
+				end
+				for _, p in ipairs({{b[1], b[2]}, {b[3], b[2]}, {b[1], b[4]}, {b[3], b[4]},
+						{(b[1] + b[3]) / 2, b[2]}, {(b[1] + b[3]) / 2, b[4]}}) do
+					if geom.point_in_polygon(p[1], p[2], room) then
+						return false
+					end
+				end
+				return true
+			end
+			local n, ys = #es, {}
+			for k = 0, 2 * math.ceil((d[4] - d[2]) / pitch) do
+				local y = my / n + pitch * (k % 2 == 0 and -k / 2 or (k + 1) / 2)
+				ys[#ys + 1] = #ys < n and free(y) and y or nil
+			end
+			table.sort(ys, function(a, b)
+				return a > b
+			end)
+			if #ys < n then
+				for _, e in ipairs(es) do
+					e.x.col_of = nil
+				end
+				break
+			end
+			E.list_order(es, {"along"}, function()
+				for i, e in ipairs(es) do
+					e.y, e.from = ys[i], e.x.leg.p0
+					e.to = {base, e.y}
+				end
+			end)
+			-- (each leg, a bundle's twins' too: through no room, across no
+			-- other run's line or entry's leg, off the other arrowheads; the
+			-- first failing)
+			local bad
+			for i, e in ipairs(es) do
+				for _, r in ipairs(e.x.runs) do
+					local p = r.leg.p0
+					local lg = {p[1], p[2], base, e.y}
+					local ok = not through(p[1], p[2], base, e.y)
+					for _, sg in ipairs(segs) do
+						ok = ok and not cross(lg, sg)
+					end
+					for _, hd in ipairs(heads) do
+						ok = ok and (hd.x.col_of == g or hd.x.column or not seg_in_box(lg, hd.g))
+					end
+					for j = 1, i - 1 do
+						for _, t in ipairs(es[j].x.runs) do
+							ok = ok and not cross(lg, {t.leg.p0[1], t.leg.p0[2], base, es[j].y})
+						end
+					end
+					bad = bad or not ok and i
+				end
+			end
+			for _, e in ipairs(es) do
+				e.x.col_of = nil
+			end
+			if bad then
+				log:info(string.format("fp pdf: column leg not clear: %s", (marker_text(es[bad].x))))
+				table.remove(es, bad)
+			else
+				for _, e in ipairs(es) do
+					local x, y = e.x, e.y
+					x.was = {x.tip, x.margin, x.ab}
+					x.tip, x.margin, x.column = {tip, y, sgn, 0}, true, true
+					x.ab = select(2, arrowhead(tip, y, sgn, 0))
+					x.tb = {sgn > 0 and tip + 1.2 or tip - 1.2 - x.tw, y - h / 2 - low,
+						sgn > 0 and tip + 1.2 + x.tw or tip - 1.2, y + h / 2}
+					for _, r in ipairs(x.runs) do
+						r.leg.to, r.leg.x = {base, y}, x
+						pg.cuts[r.id] = r.leg
+					end
+				end
+				break
+			end
+		end
+	end
+end
+
 -- [FP_PDF_EXITS_MARGIN] **The arrowheads of the runs leaving a page**,
 -- placed before anything else is (the user's: "Move the room exit arrows
 -- onto the part of the run going between the room (or the portion of the
@@ -1091,9 +1421,12 @@ local function place_heads(pg, L)
 	for _, x in ipairs(exits(pg, L)) do
 		local dup = false
 		for _, y in ipairs(kept) do
-			dup = dup or y.other == x.other and geom.len(y.tx - x.tx, y.ty - x.ty) < 20
+			dup = dup or y.other == x.other and geom.len(y.tx - x.tx, y.ty - x.ty) < 20 and y
 		end
-		if not dup then
+		if dup then
+			dup.dups[#dup.dups + 1] = x
+		else
+			x.dups = {}
 			-- (the walls tested last: only a spot free otherwise)
 			local tip, walled, on, first
 			for _, q in ipairs(x.out) do
@@ -1124,13 +1457,14 @@ local function place_heads(pg, L)
 			else
 				tip = tip or first or x.out[1]
 				heads[#heads + 1] = tip and {tip = tip, n = 1, g = rot_box(tip[1] - tip[3] * 1.1,
-					tip[2] - tip[4] * 1.1, tip[3], tip[4], 1.1, 0.9)} or nil
+					tip[2] - tip[4] * 1.1, tip[3], tip[4], 1.1, 0.9), x = x} or nil
 			end
 			x.margin, tip = tip ~= nil, tip or {x.tx, x.ty, x.ux, x.uz}
 			local _, ab = arrowhead(tip[1], tip[2], tip[3], tip[4])
 			x.tip, x.ab, kept[#kept + 1] = tip, ab, x
 		end
 	end
+	columns(pg, L, kept, heads, off_syms)
 	pg.exits, pg.heads_us = kept, buildat.get_time_us() - t0
 	-- (by its title: its page's number comes later)
 	log:info(string.format("fp pdf: heads %s in %.1f ms", pg.title, pg.heads_us / 1000))
@@ -1142,6 +1476,33 @@ end
 local function electrical(c, pg)
 	local L = elec_at(pg.n)
 	local x0, y0, x1, y1 = pg.d[1], pg.d[2], pg.d[3], pg.d[4]
+	-- ([FP_PDF_EXIT_LEGS] the legs' starts past the ticks as drawn: the
+	-- labels placed again after the columns may move them)
+	-- simplified: a leg's slot as placed for the first ticks' start
+	for _, leg in pairs(pg.cuts or {}) do
+		leg_start(pg, L, leg)
+	end
+	-- (a leg whose start moved at all (its ticks past where it leaves the
+	-- room): its side's column's arrowheads back as before, their runs
+	-- uncut; its line or arrowhead would cross the column's)
+	-- simplified: the labels were kept off the column, not off those
+	-- arrowheads
+	local back = {}
+	for _, x in ipairs(pg.exits or {}) do
+		for _, r in ipairs(x.column and x.runs or {}) do
+			back[x.tip[3]] = back[x.tip[3]] or r.leg.s0 > r.leg.s_in
+		end
+	end
+	for _, x in ipairs(pg.exits or {}) do
+		if x.column and back[x.tip[3]] then
+			x.tip, x.margin, x.ab = x.was[1], x.was[2], x.was[3]
+			x.column, x.tb = nil, nil
+			for _, r in ipairs(x.runs) do
+				pg.cuts[r.id] = nil
+			end
+			log:info(string.format("fp pdf: marker back page %d: %s", pg.no, (marker_text(x))))
+		end
+	end
 	local function mine(o)
 		return pg.boxes[o] or pg.runs[o]
 	end
@@ -1151,7 +1512,24 @@ local function electrical(c, pg)
 		if mine(l[6]) then
 			local a1, a2 = px(pg, l[1], l[2])
 			local b1, b2 = px(pg, l[3], l[4])
-			if not (a1 < x0 and b1 < x0 or a1 > x1 and b1 > x1 or a2 < y0 and
+			-- ([FP_PDF_EXIT_LEGS] a run's line on its curve up to its leg's
+			-- start, columns'; past where it leaves the drawing, as before: it
+			-- may come back)
+			local cut, gone = not l[7] and not l[9] and pg.cuts and pg.cuts[l[6]], false
+			local sa, sz = cut and along(cut.q, cut.s, a1, a2), cut and along(cut.q, cut.s, b1, b2)
+			if cut and math.min(sa, sz) < cut.s_out then
+				gone = sa > cut.s0 and sz > cut.s0
+				if not gone and (sa > cut.s0 or sz > cut.s0) then
+					local f = (cut.s0 - sa) / (sz - sa)
+					local cx, cy = a1 + (b1 - a1) * f, a2 + (b2 - a2) * f
+					if sa > cut.s0 then
+						a1, a2 = cx, cy
+					else
+						b1, b2 = cx, cy
+					end
+				end
+			end
+			if not gone and not (a1 < x0 and b1 < x0 or a1 > x1 and b1 > x1 or a2 < y0 and
 					b2 < y0 or a2 > y1 and b2 > y1) then
 				-- ([FP_RUN_LABEL_LISTS] a listing's leaders as thin as the markers';
 				-- [FP_TICK_N_PE] a dot, its radius the 9th, filled;
@@ -1166,6 +1544,9 @@ local function electrical(c, pg)
 					c.poly(pts, rgb(l[5]))
 				else
 					c.line(a1, a2, b1, b2, rgb(l[5]), l[7] and 0.15 or l[8] and 0.6 or 0.25)
+					-- ([FP_PDF_EXIT_LEGS] a run's: a listing may sit over it where it
+					-- is steep)
+					c.segs[#c.segs].run = pg.runs[l[6]] and not l[7]
 				end
 				syms[#syms + 1] = pg.boxes[l[6]] and {a1, a2, b1, b2} or nil
 				if pg.boxes[l[6]] and not l[7] then
@@ -1236,32 +1617,54 @@ local function electrical(c, pg)
 				r[1], r[2], r[3], r[4], r[5], r[6]))
 	end
 	for _, x in ipairs(pg.exits) do
-		local other, ob = x.other, x.ob
-		local pre = ""
-		local to = job.box_at[other]
-		if ob.ints.layout ~= S.layout then
-			local lay = d.ents[ob.ints.layout]
-			pre = (lay and lay.strs.name or "floor") .. ": "
-		elseif to then
-			pre = "p." .. to.page .. " " .. to.cell .. " "
-		end
-		-- (on no page none)
-		local text, long = pre .. box_text(other), pre .. box_text(other, true)
+		local text, long = marker_text(x)
 		local q = x.tip
+		-- ([FP_PDF_EXIT_LEGS] a column's: its text's place, its legs drawn)
 		marks[#marks + 1] = {q[1], q[2], q[3], q[4], text, L.colors[x.id] or BLACK,
-			long ~= text and long or nil, ab = x.ab, tri = (arrowhead(q[1], q[2], q[3], q[4]))}
+			long ~= text and long or nil, ab = x.ab, tri = (arrowhead(q[1], q[2], q[3], q[4])),
+			tb = x.tb}
 		log:info("fp pdf: marker page " .. pg.no .. ": " .. text)
 		-- (where it crossed, where its tip is and its way, whether in the
-		-- margin; for a check)
+		-- margin or a column, the drawing's edge its run goes on to; for a
+		-- check)
 		log:info(string.format(
-				"fp pdf: marker head page %d: %.2f %.2f %.2f %.2f %.4f %.4f [%s] %s: %s",
+				"fp pdf: marker head page %d: %.2f %.2f %.2f %.2f %.4f %.4f [%s] %s %s: %s",
 				pg.no, x.tx, x.ty, q[1], q[2], q[3], q[4], P.rgb(marks[#marks][6], true),
-				x.margin and "margin" or "crossing", text))
+				x.column and "column" or x.margin and "margin" or "crossing", x.side or "none", text))
+		for _, r in ipairs(x.column and x.runs or {}) do
+			local a, b = r.leg.p0, r.leg.to
+			c.line(a[1], a[2], b[1], b[2], L.colors[r.id] or BLACK, 0.25)
+			c.segs[#c.segs].run = true
+			log:info(string.format("fp pdf: marker leg page %d: %.3f %.3f %.3f %.3f: %s", pg.no,
+					a[1], a[2], b[1], b[2], text))
+			-- (its curve past the leg's start to the drawing's edge, its ticks'
+			-- and labels' places; for a check)
+			local cut, tk, lb = stretch(r.leg.q, r.leg.s, r.leg.s0, r.leg.s_out), {}, {}
+			for _, t in ipairs(L.ticks or {}) do
+				for _, id in ipairs(t.runs) do
+					tk[#tk + 1] = id == r.id and {px(pg, t.cx, t.cz)} or nil
+				end
+			end
+			for _, t in ipairs(L.texts) do
+				lb[#lb + 1] = t[9] == r.id and not t[10] and {px(pg, t[1], t[2])} or nil
+			end
+			for _, ps in ipairs({cut, tk, lb}) do
+				for i, p in ipairs(ps) do
+					ps[i] = string.format("%.3f %.3f", p[1], p[2])
+				end
+			end
+			log:info(string.format("fp pdf: marker cut page %d: %s; %s; %s: %s", pg.no,
+					table.concat(cut, " "), table.concat(tk, " "), table.concat(lb, " "), text))
+		end
 	end
 	-- [FP_PDF_RUN_LABEL_FRAME] The markers' arrowheads' boxes before the
 	-- boxes' labels and the markers' texts: those off them all
+	-- ([FP_PDF_EXIT_LEGS] a column's texts too)
 	for _, m in ipairs(marks) do
 		c.add_box(m.ab)
+		if m.tb then
+			c.add_box(m.tb)
+		end
 	end
 	local at = {}
 	for _, q in ipairs(L.boxes) do
@@ -1315,7 +1718,8 @@ end
 -- nearest first, each taken while the block with it stays free. The spot
 -- taking the most first (then the shortest leaders), then the next,
 -- until none takes one: first blocks off the page's room (part) alone
--- (the user's: "preferably in the margin") and off the lines too, then
+-- (the user's: "preferably in the margin") and off the lines too (but
+-- [FP_PDF_EXIT_LEGS] runs crossing them at 45 degrees or more), then
 -- over lines, then anywhere, then so to LEAD_FAR. A listing's entries in
 -- the order their tips go along its side or by their angle from its far
 -- end, whichever crosses less, two whose leaders cross swapped. The rest
@@ -1427,7 +1831,9 @@ local function list_markers(c, pg, left, syms)
 					least, m[5]))
 		end
 	end
-	E.list_greedy(left, {{LEAD_NEAR, true, true}, {LEAD_NEAR, true}, {LEAD_NEAR}, {LEAD_FAR}},
+	-- ([FP_PDF_EXIT_LEGS] the first pass's blocks over runs crossing them at
+	-- 45 degrees or more, as run labels may be)
+	E.list_greedy(left, {{LEAD_NEAR, true, "steep"}, {LEAD_NEAR, true}, {LEAD_NEAR}, {LEAD_FAR}},
 			best_of, put)
 end
 
@@ -1577,7 +1983,11 @@ local function draw_markers(c, pg, marks)
 	end
 	local left = {}
 	for _, m in ipairs(marks) do
-		local p = place(m, passes(m, {{nil, 3.5, true}}))
+		-- ([FP_PDF_EXIT_LEGS] a column's beyond its arrowhead, its caps level
+		-- with it)
+		local _, w = block(m[5], TEXT_MM)
+		local p = m.tb and {m[3] > 0 and m.tb[1] or m.tb[3] - w, m[2] - h / 2 - P.DESC * TEXT_MM,
+			m[5]} or place(m, passes(m, {{nil, 3.5, true}}))
 		if p then
 			draw(m, p)
 		else
@@ -2115,52 +2525,6 @@ local function plan_pages()
 			end
 		end
 	end
-	-- [FP_PDF_RUN_LABEL_FRAME] Each run's pages' drawings at a scale, plan
-	-- mm, and the layer collected again with them (the runs' labels inside;
-	-- [FP_BOX_LABEL_LISTS] each box's page's, its listing entry there)
-	-- ([FP_BOX_LABEL_LISTS] and its markers' arrowheads' boxes,
-	-- [FP_PDF_EXITS_MARGIN] placed first, plan mm: the listings off them,
-	-- and the labels of what their pages draw)
-	-- simplified: a page's on every page at its scale; on a page it is not
-	-- on, a listing kept off a bit of a run needlessly
-	if job.elec_mode then
-		job.heads = {}
-		for _, pg in ipairs(room_pages) do
-			local hs = job.heads[pg.n] or {}
-			job.heads[pg.n] = hs
-			local mx, my = (pg.d[1] + pg.d[3]) / 2, (pg.d[2] + pg.d[4]) / 2
-			place_heads(pg, elec_at(pg.n))
-			-- (with the runs and boxes its page draws: a label keeps off the
-			-- arrowheads on its own pages alone)
-			local on = {}
-			for _, ids in ipairs({pg.runs, pg.boxes}) do
-				for id in pairs(ids) do
-					on[id] = true
-				end
-			end
-			for _, x in ipairs(pg.exits) do
-				local ab = x.ab
-				hs[#hs + 1] = {cx = pg.cx + ((ab[1] + ab[3]) / 2 - mx) * pg.n,
-					cz = pg.cz + ((ab[2] + ab[4]) / 2 - my) * pg.n, ux = 1, uz = 0,
-					hw = (ab[3] - ab[1]) / 2 * pg.n, hh = (ab[4] - ab[2]) / 2 * pg.n, on = on}
-			end
-		end
-		job.drawings = {}
-		for _, pg in ipairs(room_pages) do
-			local f = job.drawings[pg.n] or {}
-			job.drawings[pg.n], job.elec[pg.n] = f, nil
-			local hw, hh = (pg.d[3] - pg.d[1]) / 2 * pg.n, (pg.d[4] - pg.d[2]) / 2 * pg.n
-			for _, ids in ipairs({pg.runs, pg.boxes}) do
-				for id in pairs(ids) do
-					f[id] = f[id] or {}
-					table.insert(f[id], {pg.cx - hw, pg.cz - hh, pg.cx + hw, pg.cz + hh})
-				end
-			end
-		end
-		for n in pairs(job.drawings) do
-			elec_at(n)
-		end
-	end
 	-- [FP_PDF_TABLE_GROUPS] The tables after page 1 (and the legend's), as
 	-- many pages as their rows take: paginated as numbered without them
 	-- (the groups and their order do not change as the room pages move on),
@@ -2179,6 +2543,85 @@ local function plan_pages()
 		end
 		for k, list in ipairs(paginate(table_rows(), per)) do
 			pages[at0 + k].rows_list = list
+		end
+	end
+	-- [FP_PDF_RUN_LABEL_FRAME] Each run's pages' drawings at a scale, plan
+	-- mm, and the layer collected again with them (the runs' labels inside;
+	-- [FP_BOX_LABEL_LISTS] each box's page's, its listing entry there)
+	-- ([FP_BOX_LABEL_LISTS] and its markers' arrowheads' boxes,
+	-- [FP_PDF_EXITS_MARGIN] placed first, plan mm: the listings off them,
+	-- and the labels of what their pages draw; [FP_PDF_EXIT_LEGS] after
+	-- the tables: the markers' page numbers as drawn, a column's widths)
+	-- simplified: a page's on every page at its scale; on a page it is not
+	-- on, a listing kept off a bit of a run needlessly
+	if job.elec_mode then
+		job.heads = {}
+		for _, pg in ipairs(room_pages) do
+			local hs = job.heads[pg.n] or {}
+			job.heads[pg.n] = hs
+			local mx, my = (pg.d[1] + pg.d[3]) / 2, (pg.d[2] + pg.d[4]) / 2
+			place_heads(pg, elec_at(pg.n))
+			-- (with the runs and boxes its page draws: a label keeps off the
+			-- arrowheads on its own pages alone)
+			local on = {}
+			for _, ids in ipairs({pg.runs, pg.boxes}) do
+				for id in pairs(ids) do
+					on[id] = true
+				end
+			end
+			-- ([FP_PDF_EXIT_LEGS] a column's texts too)
+			for _, x in ipairs(pg.exits) do
+				for _, ab in ipairs({x.ab, x.tb}) do
+					hs[#hs + 1] = {cx = pg.cx + ((ab[1] + ab[3]) / 2 - mx) * pg.n,
+						cz = pg.cz + ((ab[2] + ab[4]) / 2 - my) * pg.n, ux = 1, uz = 0,
+						hw = (ab[3] - ab[1]) / 2 * pg.n, hh = (ab[4] - ab[2]) / 2 * pg.n, on = on}
+				end
+			end
+			-- ([FP_PDF_EXIT_LEGS] and a run with a leg on the page its curve
+			-- past the leg's start for its own labels and ticks (those on its
+			-- line drawn), a box a straight stretch (within 0.3 mm of the
+			-- chord), 0.5 mm round; each leg for every label on the page)
+			-- simplified: by scale, not page: on another page at the scale
+			-- over the drawing here, the run's labels off that bit of its
+			-- curve too; scoped by page would take el_heads a page each
+			local function add(ax, ay, bx, by, on1)
+				local l = geom.len(bx - ax, by - ay)
+				hs[#hs + 1] = l > 0 and {cx = pg.cx + ((ax + bx) / 2 - mx) * pg.n,
+					cz = pg.cz + ((ay + by) / 2 - my) * pg.n, ux = (bx - ax) / l, uz = (by - ay) / l,
+					hw = (l / 2 + 0.5) * pg.n, hh = 0.8 * pg.n, on = on1} or nil
+			end
+			for id, leg in pairs(pg.cuts) do
+				local ps = stretch(leg.q, leg.s, leg.s0, leg.s_out)
+				local a, own = 1, {[id] = true}
+				for b = 3, #ps do
+					local ax, ay, bx, by = ps[a][1], ps[a][2], ps[b][1], ps[b][2]
+					local l, ok = math.max(geom.len(bx - ax, by - ay), 1e-9), true
+					for k = a + 1, b - 1 do
+						ok = ok and math.abs((bx - ax) * (ps[k][2] - ay) - (by - ay) * (ps[k][1] - ax)) / l <= 0.3
+					end
+					if not ok then
+						add(ax, ay, ps[b - 1][1], ps[b - 1][2], own)
+						a = b - 1
+					end
+				end
+				add(ps[a][1], ps[a][2], ps[#ps][1], ps[#ps][2], own)
+				add(leg.p0[1], leg.p0[2], leg.to[1], leg.to[2], on)
+			end
+		end
+		job.drawings = {}
+		for _, pg in ipairs(room_pages) do
+			local f = job.drawings[pg.n] or {}
+			job.drawings[pg.n], job.elec[pg.n] = f, nil
+			local hw, hh = (pg.d[3] - pg.d[1]) / 2 * pg.n, (pg.d[4] - pg.d[2]) / 2 * pg.n
+			for _, ids in ipairs({pg.runs, pg.boxes}) do
+				for id in pairs(ids) do
+					f[id] = f[id] or {}
+					table.insert(f[id], {pg.cx - hw, pg.cz - hh, pg.cx + hw, pg.cz + hh})
+				end
+			end
+		end
+		for n in pairs(job.drawings) do
+			elec_at(n)
 		end
 	end
 	for _, rm in ipairs(rooms) do

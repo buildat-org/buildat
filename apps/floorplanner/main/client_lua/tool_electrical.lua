@@ -4253,7 +4253,7 @@ local function build_lines(y)
 					-- drawing's edge, the first
 					local function level()
 						local text = over_t and cond and over_t .. "\n" .. cond or over_t or cond
-						local c, wall, inside, off, first
+						local c, wall, inside, off, first, any
 						for _, f in ipairs(avoid and {0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8} or {0.5}) do
 							local px, pz, dx, dz = middle(pts, f)
 							for _, k in ipairs({1, -1}) do
@@ -4263,20 +4263,27 @@ local function build_lines(y)
 								local x, z = px + vx * g, pz + vz * g
 								local r = block(x, z, 1, 0, text, tm, ha, va)
 								local k2 = {x, z, ha, va, r, px, pz, dx, dz}
-								first = first or k2
+								-- ([FP_PDF_EXIT_LEGS] the first off the arrowheads: a leg's
+								-- curve; none, the very first)
+								first = first or off_heads(nil, id, px, pz, dx, dz) and k2
+								any = any or k2
 								if avoid and free(r, nil, id) and off_heads(r, id, px, pz, dx, dz) and
 										ticks_free(tn, px, pz, dx, dz) then
 									c = k2
 									break
 								end
-								wall = wall or avoid and off_walls(r, nil, id) and k2
-								inside = inside or avoid and frames and framed(r, nil, id) and k2
-								off = off or avoid and frames and uncut(r, nil, id) and k2
+								-- ([FP_PDF_EXIT_LEGS] the fallbacks off the arrowheads too: a
+								-- leg's curve)
+								local oh = avoid and off_heads(r, id, px, pz, dx, dz)
+								wall = wall or oh and off_walls(r, nil, id) and k2
+								inside = inside or oh and frames and framed(r, nil, id) and k2
+								off = off or oh and frames and uncut(r, nil, id) and k2
 							end
 							if c then
 								break
 							end
 						end
+						first = first or any
 						return text, c or wall or inside or (not frames and first or nil), off, first, c
 					end
 					local function draw_level(text, c)
@@ -4306,7 +4313,17 @@ local function build_lines(y)
 						if lc then
 							draw_level(text, lc)
 						else
-							cd = cd or arrange(0.5, 0.8 * s + 0.15 * tm, 1, -1)
+							-- ([FP_PDF_EXIT_LEGS] at the first middle off the arrowheads: a
+							-- leg's curve; none, the middle)
+							local f0 = 0.5
+							for _, f in ipairs(cd and {} or {0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8}) do
+								local m1, m2, m3, m4 = middle(pts, f)
+								if off_heads(nil, id, m1, m2, m3, m4) then
+									f0 = f
+									break
+								end
+							end
+							cd = cd or arrange(f0, 0.8 * s + 0.15 * tm, 1, -1)
 							mx, mz, ux, uz = cd[1], cd[2], cd[3], cd[4]
 							local lx, lz = label_u(ux, uz)
 							-- Up on the text: the run's left as it reads
@@ -4679,7 +4696,9 @@ local function build_lines(y)
 				for k = 1, 9 do
 					local p = {middle(lo.pts, k / 10)}
 					local r = {cx = p[1], cz = p[2], ux = p[3], uz = p[4], hw = tw, hh = 0.7 * s}
-					lo.lands[#lo.lands + 1] = framed(r, nil, lo.id) and {p = p, r = r} or nil
+					-- ([FP_PDF_EXIT_LEGS] and off the arrowheads: a leg's curve)
+					lo.lands[#lo.lands + 1] = framed(r, nil, lo.id) and off_heads(r, lo.id) and
+							{p = p, r = r} or nil
 				end
 			end
 			local r = block(0, 0, 1, 0, lo.text, tm, magic.HA_LEFT, magic.VA_TOP)
