@@ -1563,28 +1563,32 @@ local function electrical(c, pg)
 		end
 	end
 	-- (a run's labels and ticks, placed by scale, past its cut here (within
-	-- 4 mm of its curve past s0) where another page at the scale draws
-	-- them, in its drawing and short of its own cut: not drawn here (gone);
-	-- the pages not drawn yet cut at their legs' starts as columns placed
-	-- them, at s_in: their s0 only goes on out, so what they draw now they
-	-- draw then)
+	-- 4 mm of its curve between s0 and s_out, as cut_seg cuts) where
+	-- another page at the scale draws them, in its drawing and short of
+	-- its own cut: not drawn here (gone); ticks on several runs, past
+	-- every one's; the pages not drawn yet cut at their legs' starts as
+	-- columns placed them, at s_in: their s0 only goes on out, so what
+	-- they draw now they draw then)
 	-- simplified: drawn nowhere else, drawn here as before
 	local function past(p, id, x, z)
 		local cr = p.cuts and p.cuts[id]
 		if cr then
 			local at, dd = along(cr.q, cr.s, px(p, x, z))
-			return dd < 4 and at > cr.s0
+			return dd < 4 and at > cr.s0 and at < cr.s_out
 		end
 	end
 	local function gone(ids, x, z)
 		for _, id in ipairs(ids) do
-			if past(pg, id, x, z) then
-				for _, p in ipairs(job.pages) do
-					if p ~= pg and p.n == pg.n and p.runs and p.runs[id] and not past(p, id, x, z) then
-						local qx, qy = px(p, x, z)
-						if qx > p.d[1] and qx < p.d[3] and qy > p.d[2] and qy < p.d[4] then
-							return true
-						end
+			if not past(pg, id, x, z) then
+				return nil
+			end
+		end
+		for _, id in ipairs(ids) do
+			for _, p in ipairs(job.pages) do
+				if p ~= pg and p.n == pg.n and p.runs and p.runs[id] and not past(p, id, x, z) then
+					local qx, qy = px(p, x, z)
+					if qx > p.d[1] and qx < p.d[3] and qy > p.d[2] and qy < p.d[4] then
+						return true
 					end
 				end
 			end
@@ -1592,21 +1596,30 @@ local function electrical(c, pg)
 	end
 	local gt = {}
 	for _, t in ipairs(L.ticks or {}) do
-		if gone(t.runs, t.cx, t.cz) then
-			local runs = {}
+		if #t.runs > 0 and gone(t.runs, t.cx, t.cz) then
+			local runs, rg, cv = {}, {}, {}
 			for _, id in ipairs(t.runs) do
-				runs[id] = true
+				local cr = pg.cuts[id]
+				runs[id], rg[#rg + 1] = true, P.rgb(L.colors[id] or BLACK, true)
+				for _, p in ipairs(cr.q) do
+					cv[#cv + 1] = string.format("%.3f %.3f", p[1], p[2])
+				end
+				cv[#cv + 1] = ";"
 			end
 			local cx, cy = px(pg, t.cx, t.cz)
 			local b = rot_box(cx, cy, t.ux, t.uz, t.hw / pg.n + 0.1, t.hh / pg.n + 0.1)
 			gt[t], gt[#gt + 1] = true, {b = b, runs = runs}
-			log:info(string.format("fp pdf: gone page %d: ticks %.3f %.3f", pg.no, cx, cy))
+			-- (its box, its runs' colours and curves, for a check)
+			log:info(string.format("fp pdf: gone page %d: ticks %.3f %.3f %.3f %.3f [%s]: %s", pg.no,
+					b[1], b[2], b[3], b[4], table.concat(rg, "|"), table.concat(cv, " ")))
 		end
 	end
-	-- (a tick's strokes and dots: its runs' lines in its box off their curves)
+	-- (a tick's strokes and dots: its runs' lines in its box with both ends
+	-- off their curves (a line's piece has both on it), as cut_seg tells)
 	local function in_gone(o, a1, a2, b1, b2)
 		local cr = pg.cuts and pg.cuts[o]
-		if not cr or select(2, along(cr.q, cr.s, (a1 + b1) / 2, (a2 + b2) / 2)) > 0.05 then
+		if cr and select(2, along(cr.q, cr.s, a1, a2)) > 0.05 and
+				select(2, along(cr.q, cr.s, b1, b2)) > 0.05 then
 			for _, g in ipairs(gt) do
 				local b = g.b
 				if g.runs[o] and math.min(a1, b1) > b[1] and math.max(a1, b1) < b[3] and
