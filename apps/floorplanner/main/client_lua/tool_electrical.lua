@@ -4756,10 +4756,13 @@ local function build_lines(y)
 			end
 			return false
 		end
-		-- ([FP_BOX_LABEL_LISTS] and a PDF's markers' arrowheads, el_heads)
+		-- ([FP_BOX_LABEL_LISTS] and a PDF's markers' arrowheads, el_heads;
+		-- [FP_PDF_EXIT_LEGS] not a run's cut curve, there for its own labels)
 		for _, t in ipairs({syms, blocks, ticked, {legend_r}, st.el_heads or {}}) do
 			for _, q in ipairs(t) do
-				obstacle(q)
+				if not q.cut then
+					obstacle(q)
+				end
 			end
 		end
 		for _, w in ipairs(wires) do
