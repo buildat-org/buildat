@@ -2955,6 +2955,17 @@ local function emit_lines(y)
 					add(pts[j - 1][1], pts[j - 1][2], pts[j][1], pts[j][2], col)
 				end
 			end
+		elseif sg[k] == "dot" then
+			-- ([FP_TICK_N_PE] a filled dot: chords a line's width apart; 1 px
+			-- lines at least 12, as a zoom with them does not come here
+			-- again and their symbols stay under 48 px, a dot 5.8 px across)
+			local cx, cz, r = sg[k + 1], sg[k + 2], sg[k + 3]
+			local m = math.max(thin and 12 or 1, math.min(64, math.ceil(r / hw)))
+			for j = 1, m do
+				local q = r * ((2 * j - 1) / m - 1)
+				local h = math.sqrt(r * r - q * q)
+				add(cx - h, cz + q, cx + h, cz + q, sg[k + 4])
+			end
 		else
 			add(sg[k], sg[k + 1], sg[k + 2], sg[k + 3], sg[k + 4], lines_leads[(k - 1) / 5 + 1],
 					lines_thick[(k - 1) / 5 + 1])
@@ -3734,33 +3745,82 @@ local function build_lines(y)
 					text3d(t[1], y, t[2], t[3], t[4], col, t[5], t[6], t[7])
 				end
 			end
-			local function ticks()
-				-- (the ticks: each run's, to eight, in its colour)
-				local tick_cols = {}
+			local function ticks(from)
+				-- (the ticks: each run's, to eight, in its colour, "/" as the
+				-- text reads; [FP_TICK_N_PE] as the national sheet marks them:
+				-- its phases and others plain, then N with a ball, then PE with
+				-- a bar across, both at the end on the label's side (its first
+				-- block's, a listing's leader's start: from; none, the text's
+				-- up); over eight, the others capped; [FP_TICK_READ_ORDER] in
+				-- that order as the text reads, whichever way the run was
+				-- drawn. marks, ends: each tick's "/", "o" or "T" by its segs, in
+				-- the order they lie as the text reads, and its mark's end, for
+				-- a check)
+				local tick_cols, tick_kinds = {}, {}
 				for _, m in ipairs(group) do
 					local mc = grey and der.runs[m].exist and EXIST or
 							circuit_color(d.ents[d.ents[m].ints.circuit])
-					for _ = 1, math.min(der.runs[m].count or 0, 8) do
+					local nn, npe, no = 0, 0, 0
+					for _, it in ipairs(der.runs[m].items or {}) do
+						if it.name == "N" then
+							nn = nn + it.n
+						elseif it.name == "PE" then
+							npe = npe + it.n
+						else
+							no = no + it.n
+						end
+					end
+					no = math.min(no, 8 - nn - npe)
+					for t = 1, no + nn + npe do
 						tick_cols[#tick_cols + 1] = mc
+						tick_kinds[#tick_kinds + 1] = t > no + nn and "T" or t > no and "o" or "/"
 					end
 				end
 				local n = #tick_cols
 				for _, m in ipairs(group) do
 					label_at[m] = {mx, mz, ux, uz, n}
 				end
-				label_text[id] = {over = over[1] and table.concat(over, "\n") or "",
-					cond = cond or "", ticks = long > 0 and n or 0, blocks = bl}
+				local lt = {over = over[1] and table.concat(over, "\n") or "",
+					cond = cond or "", ticks = long > 0 and n or 0, blocks = bl, marks = "",
+					ends = {}, from = from}
+				label_text[id] = lt
 				if long > 0 then
+					local nx, nz = -uz, ux
+					local ref = from or bl[1] and {bl[1].cx, bl[1].cz}
+					local dd = ref and (ref[1] - mx) * nx + (ref[2] - mz) * nz or 0
+					local lx, lz = label_u(ux, uz)
+					local up = dd > 0 and 1 or dd < 0 and -1 or nx * -lz + nz * lx < 0 and -1 or 1
+					local wx, wz = (nx + ux * 0.5) * s * 0.7, (nz + uz * 0.5) * s * 0.7
+					local marks = {}
+					local rd = lx * ux + lz * uz < 0 and -1 or 1
 					for t = 1, n do
-						local o = (t - (n + 1) / 2) * 0.5 * s
+						local o = rd * (t - (n + 1) / 2) * 0.5 * s
 						local tx, tz = mx + ux * o, mz + uz * o
-						add(tx - (uz + ux * 0.5) * s * 0.7, tz + (ux - uz * 0.5) * s * 0.7,
-								tx + (uz + ux * 0.5) * s * 0.7, tz - (ux - uz * 0.5) * s * 0.7,
-								tick_cols[t])
+						local c, n0, k = tick_cols[t], #segs, tick_kinds[t]
+						add(tx - wx, tz - wz, tx + wx, tz + wz, c)
+						local ex, ez = tx + wx * up, tz + wz * up
+						if k == "T" then
+							add(ex - ux * 0.2 * s, ez - uz * 0.2 * s, ex + ux * 0.2 * s,
+									ez + uz * 0.2 * s, c)
+						elseif k == "o" then
+							-- (a filled dot: emit_lines', elec_collect's)
+							segs[n0 + 6], segs[n0 + 7], segs[n0 + 8], segs[n0 + 9], segs[n0 + 10] =
+									"dot", ex, ez, 0.12 * s, c
+							if seg_owners then
+								seg_owners[n0 / 5 + 2] = owner
+							end
+						end
+						marks[math.floor(((tx - mx) * lx + (tz - mz) * lz) / (0.5 * s) + (n + 1) / 2 + 0.5)] =
+								segs[n0 + 6] == "dot" and "o" or #segs - n0 == 10 and "T" or "/"
+						lt.ends[t] = k ~= "/" and {ex, ez} or false
 					end
-					-- ([FP_RUN_LABEL_LISTS] where they are, a listing's obstacle)
+					lt.marks = table.concat(marks)
+					-- ([FP_RUN_LABEL_LISTS] where they are, a listing's obstacle;
+					-- the marks' reach: a bar's 0.55 along, a ball's 0.82 out)
+					local marked = lt.marks:find("[oT]")
 					ticked[#ticked + 1] = n > 0 and {cx = mx, cz = mz, ux = ux, uz = uz,
-						hw = (n - 1) * 0.25 * s + 0.35 * s, hh = 0.7 * s} or nil
+						hw = (n - 1) * 0.25 * s + (marked and 0.55 or 0.35) * s,
+						hh = (marked and 0.82 or 0.7) * s} or nil
 				end
 			end
 			-- [FP_RUN_LABEL_LISTS] None free: a listing's entry after the runs
@@ -3789,9 +3849,9 @@ local function build_lines(y)
 						ticks()
 						label_text[id].fell = fell
 					end,
-					take = function(at, r)
+					take = function(at, r, from)
 						mx, mz, ux, uz, bl = at[1], at[2], at[3], at[4], {r}
-						ticks()
+						ticks(from)
 						label_text[id].fell = fell
 					end}
 			end
@@ -3933,7 +3993,7 @@ local function build_lines(y)
 			line("a run on a surface", nil, function(x, zz)
 				dashes({{x - 2 * lu, zz}, {x + 2 * lu, zz}}, TEXT, s, add)
 			end)
-			line("ticks across a run: its conductors")
+			line("ticks across a run: a conductor each; ball N, bar PE")
 			if on(1) or st.el_signals then
 				line("nT(A): n travellers of group A")
 				line("S(A): group A's switched live")
@@ -4283,7 +4343,7 @@ local function build_lines(y)
 				add(e.from[1], e.from[2], e.to[1], e.to[2], e.m.col)
 				leads[#segs / 5] = true
 				if not e.m.box then
-					e.m.take(e.to, e.r)
+					e.m.take(e.to, e.r, e.from)
 				end
 				e.id, e.pts, e.group = e.m.id, e.m.pts, e.m.group
 			end
@@ -4906,7 +4966,12 @@ function E.elec_collect(over, mm_px)
 			local function add(ax, az, bx, bz, c)
 				lines[#lines + 1] = {ax, az, bx, bz, c, o, lead, wide}
 			end
-			if sg[k] == "lane" then
+			if sg[k] == "dot" then
+				-- ([FP_TICK_N_PE] a filled dot: its radius the 9th, the 8th
+				-- being a thick stroke's flag)
+				lines[#lines + 1] = {sg[k + 1], sg[k + 2], sg[k + 1], sg[k + 2], sg[k + 4], o,
+					lead, false, sg[k + 3]}
+			elseif sg[k] == "lane" then
 				local pts = drawn[sg[k + 1]]
 				if sg[k + 3] then
 					dashes(pts, sg[k + 2], s, add)

@@ -987,8 +987,19 @@ local function electrical(c, pg)
 			if not (a1 < x0 and b1 < x0 or a1 > x1 and b1 > x1 or a2 < y0 and
 					b2 < y0 or a2 > y1 and b2 > y1) then
 				-- ([FP_RUN_LABEL_LISTS] a listing's leaders as thin as the markers';
-				-- [FP_SYMBOLS_LAMPS_3PH] a symbol's thick strokes 2.4 times as wide)
-				c.line(a1, a2, b1, b2, rgb(l[5]), l[7] and 0.15 or l[8] and 0.6 or 0.25)
+				-- [FP_TICK_N_PE] a dot, its radius the 9th, filled;
+				-- [FP_SYMBOLS_LAMPS_3PH] a symbol's thick strokes, the 8th, 2.4
+				-- times as wide)
+				if l[9] then
+					local e1, e2 = px(pg, l[1] + l[9], l[2])
+					local r, pts = math.sqrt((e1 - a1) ^ 2 + (e2 - a2) ^ 2), {}
+					for k = 1, 16 do
+						pts[k] = {a1 + r * math.cos(k * math.pi / 8), a2 + r * math.sin(k * math.pi / 8)}
+					end
+					c.poly(pts, rgb(l[5]))
+				else
+					c.line(a1, a2, b1, b2, rgb(l[5]), l[7] and 0.15 or l[8] and 0.6 or 0.25)
+				end
 				syms[#syms + 1] = pg.boxes[l[6]] and {a1, a2, b1, b2} or nil
 			end
 		end
