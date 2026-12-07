@@ -1548,6 +1548,9 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		end
 		frame("ceiling", {role = R.ceiling, wall = 0}, {})
 		frame("wall lamp", {role = R.wall_lamp, wall = 1}, {})
+		-- ([FP_LAMP_SYM_CHOICE] the lamp symbols)
+		frame("ceiling 1", {role = R.ceiling, wall = 0, lamp_sym = 1}, {})
+		frame("wall lamp 1", {role = R.wall_lamp, wall = 1, lamp_sym = 1}, {})
 		for _, k in ipairs({{"1-way"}, {"2-way (vaihto)"}, {"1-way", "1-way"},
 				{"2-way (vaihto)", "1-way"}, {"2-way (vaihto)", "2-way (vaihto)"},
 				{"1-way", "intermediate (risti)"}}) do
@@ -1577,6 +1580,39 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			log:info("fp elec lamp " .. arg .. ": " .. l)
 		end
 		log:info("fp elec lamp " .. arg .. ": end")
+	elseif cmd == "lampsym" then
+		-- [FP_LAMP_SYM_CHOICE] "lampsym <tag>": each lamp box's lamp_sym,
+		-- the lines the layer draws for it and the thick ones of them (no
+		-- labels but the legend), the legend's lamp lines
+		local d = doc()
+		local st = {}
+		for k, v in pairs(settings()) do
+			st[k] = v
+		end
+		st.el_labels, st.el_circuit = 128, 0
+		local L = E.elec_collect(st, mm_per_px())
+		local lines = {}
+		for _, b in ipairs(d.of_type("ebox")) do
+			if b.ints.role == R.ceiling or b.ints.role == R.wall_lamp then
+				local n, t = 0, 0
+				for _, l in ipairs(L.lines) do
+					n, t = n + (l[6] == b.id and 1 or 0), t + (l[6] == b.id and l[8] and 1 or 0)
+				end
+				lines[#lines + 1] = string.format("%s %s: lamp_sym %d, lines %d, thick %d",
+						b.ints.role == R.ceiling and "ceiling" or "wall lamp",
+						b.strs.name ~= "" and b.strs.name or "unnamed", b.ints.lamp_sym, n, t)
+			end
+		end
+		table.sort(lines)
+		for _, t in ipairs(L.texts) do
+			lines[#lines + 1] = t[9] == "legend" and t[3]:find("lamp") and "legend " .. t[3] or nil
+		end
+		-- (and the Box tool's: Add another like this's copy)
+		lines[#lines + 1] = string.format("tool %s, role %d, lamp_sym %d", tostring(S.tool),
+				S.elec.role, S.elec.lamp_sym)
+		for _, l in ipairs(lines) do
+			log:info("fp elec lampsym " .. arg .. ": " .. l)
+		end
 	elseif cmd == "codes" then
 		-- [FP_EQUIP_CODE] Each box's code as the screen draws it (the layer
 		-- collected at the screen's settings and pixel), its em, and whether

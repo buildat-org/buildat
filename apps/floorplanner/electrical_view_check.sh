@@ -19,7 +19,11 @@
 # a two-gang switch box's one symbol as wide as a single
 # ([FP_MULTI_OUTLET_SYMBOLS]). The lamp points' thick X, the ceiling's
 # tick and the wall's bar, the 3-phase outlet's slashes and N dot
-# ([FP_SYMBOLS_LAMPS_3PH]). The outlets' bodies at the wall, their
+# ([FP_SYMBOLS_LAMPS_3PH]); a lamp box's lamp_sym 1 the lamp's circle and
+# cross (on a wall the seinävalaisin's clipped circle and thick X), set
+# by the panel's dropdown, refused at 2, copied by Add another, the Box
+# tool's ceiling and wall lamp boxes, in the legend, saved and imported
+# ([FP_LAMP_SYM_CHOICE]). The outlets' bodies at the wall, their
 # strokes into the room ([FP_OUTLET_FLIP]). Boxes 200 mm
 # apart on one wall, every label on: the label blocks overlapping one
 # another or a symbol, without and with the avoidance; the unnamed box's
@@ -191,6 +195,38 @@ event fp_elec viewset el_circuit 3
 sync 5000
 frames 5
 event fp_elec probe f_c3
+event fp_elec boxset Living B lamp_sym 2
+wait_log 5000 fp elec: boxset Living B lamp_sym 2
+event fp_elec pick Living B
+frames 3
+click DropDownList "fp_lamp_sym"
+wait_log 3000 fp_lamp_sym open
+frames 5
+click Text "lamp"
+sync 5000
+frames 3
+click Button "Add another like this"
+frames 3
+event fp_elec lampsym another
+event fp_elec view 3000 1000 3000 ebox
+frames 5
+mouse_pos 796 450
+frames 3
+mouse_down left
+frames 2
+mouse_up left
+wait_log 5000 fp elec: box placed
+sync 5000
+event fp_elec view 1500 4000 3000 ebox 9 0
+frames 5
+mouse_pos 796 450
+frames 3
+mouse_down left
+frames 2
+mouse_up left
+wait_log 5000 fp elec: box placed
+sync 5000
+event fp_elec lampsym exported
 event fp_elec settings exported
 event fp_elec export
 wait_log 10000 Exported to
@@ -217,6 +253,7 @@ click Button "Import"
 wait_log 60000 Entered the plan
 sync 5000
 event fp_elec settings imported
+event fp_elec lampsym imported
 quit
 C
 BUILDAT_FP_NAME=owner timeout 240 "$here/Build/bin/buildat" \
@@ -453,6 +490,51 @@ assert len(wl) == 3 and th["wall lamp"] == "2" and len(bar) == 1, (wl, th)
 bar = bar[0]
 assert bar[1] == bar[3] and abs(bar[2] - bar[0]) > max(abs(l[2] - l[0]) for l in x), wl
 assert abs(min(min(l[1], l[3]) for l in x) - bar[1]) < 0.01 and bar[1] > 0, wl
+# **A lamp box's symbol chosen** ([FP_LAMP_SYM_CHOICE]): lamp_sym 1 the
+# lamp (valaisin). On the ceiling thin, as before: a circle (16 short
+# lines on it) with a cross in it, the cross's legs its diameters at 45°;
+# no circle for lamp_sym 0. On a wall the sheet's seinävalaisin (pm-04):
+# a bar along the wall as long as the circle is wide, a chord 0.75 r
+# from the circle's middle, the arc (14 lines) only in front of it, its
+# ends on the bar; the X's legs thick, from the bar through the middle
+# to the arc
+def ring(lines, cz):
+	return [l for l in lines if length(l) < 0.5 and
+		all(abs(math.hypot(x, z - cz) - 1.2) < 0.01 for x, z in ((l[0], l[1]), (l[2], l[3])))]
+def xlegs(lines, cz):
+	return [l for l in lines if abs(length(l) - 2.4) < 0.01 and abs(abs(l[2] - l[0]) - abs(l[3] - l[1])) < 0.01
+		and abs((l[1] + l[3]) / 2 - cz) < 0.01 and abs(l[0] + l[2]) < 0.01]
+cz = 0.2 + 0.75 * 1.2
+assert ring(ce, 0) == [] and ring(wl, cz) == [], (ce, wl)
+c1, w1 = ln["ceiling 1"], ln["wall lamp 1"]
+assert len(c1) == 18 and len(ring(c1, 0)) == 16 and len(xlegs(c1, 0)) == 2 and th["ceiling 1"] == "0", c1
+arc = ring(w1, cz)
+bar = [l for l in w1 if l[1] == l[3] and not l[4]]
+legs = [l for l in w1 if l[4]]
+assert len(w1) == 17 and len(arc) == 14 and len(bar) == 1 and len(legs) == 2 and th["wall lamp 1"] == "2", w1
+bar = bar[0]
+assert abs(bar[1] - 0.2) < 0.01 and abs(min(bar[0], bar[2]) + 1.2) < 0.01 and abs(max(bar[0], bar[2]) - 1.2) < 0.01, bar
+ends = [z for l in arc for z in (l[1], l[3])]
+assert min(ends) > 0.19 and sum(abs(z - 0.2) < 0.01 for z in ends) == 2, arc
+for l in legs:
+	(wx, wz), (rx, rz) = sorted(((l[0], l[1]), (l[2], l[3])), key=lambda p: p[1])
+	assert abs(wz - 0.2) < 0.01 and abs(wx) < 1.2 and abs(math.hypot(rx, rz - cz) - 1.2) < 0.01, l
+	assert abs((rx - wx) * (cz - wz) - (rz - wz) * (0 - wx)) < 5e-3, l
+# (in the plan: Living B set to 1 by its panel's Symbol dropdown, 2
+# refused; Add another like this the Box tool's ceiling box with 1, a
+# ceiling box put by it and a wall lamp box after it, both 1: drawn as
+# 18 thin lines and as 17 with 2 thick, Living A's lamp point 3 thick;
+# the legend a row a symbol in use; saved and imported the same)
+assert re.search(r"fp elec: boxset Living B lamp_sym 2: ebox.lamp_sym out of range", log)
+assert "tool ebox, role 4, lamp_sym 1" in re.findall(r"fp elec lampsym another: ([^\n]*)", log), log
+ls = {tag: [l for l in re.findall(r"fp elec lampsym %s: ([^\n]*)" % tag, log) if not l.startswith("tool ")]
+	for tag in ("exported", "imported")}
+print("\n".join(ls["exported"]))
+for w in ("ceiling Living A: lamp_sym 0, lines 3, thick 3", "ceiling Living B: lamp_sym 1, lines 18, thick 0",
+		"ceiling unnamed: lamp_sym 1, lines 18, thick 0", "wall lamp unnamed: lamp_sym 1, lines 17, thick 2",
+		"legend lamp point (kruunuvalopiste)", "legend lamp (valaisin)", "legend wall lamp (seinävalaisin)"):
+	assert w in ls["exported"], (w, ls)
+assert ls["imported"] == ls["exported"], ls
 for c in range(1, 5):
 	assert fr["outlet 2 x%d" % c] == fr["outlet 2 x1"], fr
 assert fr["outlet 2 x1"][1] == fr["outlet 0 x1"][1], fr

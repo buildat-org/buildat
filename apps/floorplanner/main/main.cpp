@@ -546,6 +546,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		// Off the walls: 0 on the ceiling, 1 in the attic, 2 in the crawl space
 		{"place", 0, 2, 0},
 		{"unchecked", 0, 1, 0},
+		// [FP_LAMP_SYM_CHOICE] A ceiling or wall lamp box's symbol: 0 the
+		// lamp point (kruunu-, seinävalopiste), 1 the lamp (valaisin)
+		{"lamp_sym", 0, 1, 0},
 	}, {
 		{"name", ""},              // a board's, an equipment box's name
 		// [FP_BOX_LABEL] What is written in it (K1), the electrical view's
