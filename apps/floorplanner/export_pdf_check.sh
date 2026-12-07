@@ -101,7 +101,9 @@
 # edge's), its ticks and labels before it; Living A's to Living B on 18
 # west past the left edge in a column there, its row across where J1's
 # to Living B on 18 (west out of the living room, then north past the
-# top edge) ran on past its arrowhead before.
+# top edge) ran on past its arrowhead before; Desk 2's to HJ on 3, its
+# ends each on the other's page at 1:25: its label past the study page's
+# tip left out there, the hall page drawing it.
 # [FP_PDF_TABLE_EXISTING] The box table's Inserts an outlet's kind and
 # count ("Schuko x2"); its Existing "existing" for G55 (marked), "new"
 # for the rest; the run table's "existing" for a run all there, its
@@ -247,8 +249,14 @@ C
 	# edge, a fallback by the left edge; Living A's west out of it 1600 mm
 	# further north, past the left edge, its column's row across the
 	# first's line north of its arrowhead; both on round page 1's drawing)
+	# (and Desk 2's to HJ on 3 (HJ's marker's text as wide as the column's
+	# widest), 200 mm north of the study's north wall: each end on the
+	# other's page at 1:25, the study page's curve past its tip all but the
+	# whole run, the hall's none (Desk 2 on its wall): its label not past
+	# the study's tip, the hall page drawing it)
 	for p in "18 J1|Living B|500 1000|-400 1000|-400 6000|4200 6000" \
-			"18 Living A|Living B|500 2600|-1200 2600|-1200 6200|4300 6200"; do
+			"18 Living A|Living B|500 2600|-1200 2600|-1200 6200|4300 6200" \
+			"3 Desk 2|HJ|4000 7200|1000 7200"; do
 		echo "event fp_elec addrun $p"
 		echo "wait_log 5000 fp elec: addrun $p done"
 	done
@@ -844,11 +852,13 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			len(heads) - len({h[:1] + h[3:5] for h in heads}),
 			max(float(v) for v in re.findall(r"fp pdf: heads [^\n]+ in ([\d.]+) ms", run))))
 	# (Living B's run to SW K, ending at the living room's wall: its
-	# arrowhead at the crossing, the only one)
+	# arrowhead at the crossing, the only one but HJ's to Desk 2 on the
+	# hall's)
 	swk = re.search(r"fp elec ids: SW K = (\d+)", log)[1]
+	d2 = re.search(r"fp elec ids: Desk 2 = (\d+)", log)[1]
 	cr = [h for h in heads if h[8] == "crossing"]
-	assert len(cr) == 1 and re.fullmatch(r"p\.%d \w+ [\d,]+-\*%s" % (rooms["room 2"]["no"], swk),
-			cr[0][9]), cr
+	assert len(cr) == 2 and re.fullmatch(r"p\.%d \w+ [\d,]+-\*%s" % (rooms["room 2"]["no"], swk),
+			cr[0][9]) and cr[1][0] == rooms["room 4 (3/4)"]["no"] and cr[1][9].endswith("-*" + d2), cr
 	# [FP_PDF_EXITS_MARGIN] The markers whose text found no spot beside its
 	# arrowhead in listings (the living room's part 1's bundle of twelve:
 	# some), each entry's leader from its listing's side at its row to the
@@ -954,12 +964,31 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	# run went on)
 	lead = [(e[0], e[2]) for e in ents] + [(int(m[1]), [float(v) for v in m[2].split()]) for m in
 			re.finditer(r"fp pdf: marker line page (\d+): ([-\d. ]+): ", run)] + [l[:2] for l in legs]
+	# (any bit of a stroke in its colour along the curve past the start: of
+	# its points 0.05 mm apart, two within 0.05 mm of it, 0.05 mm past the
+	# start, the stroke within 3 degrees of the curve's way there; one
+	# across it not)
+	def on_past(sg, pts):
+		xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+		if (max(sg[0], sg[2]) < min(xs) - 0.05 or min(sg[0], sg[2]) > max(xs) + 0.05 or
+				max(sg[1], sg[3]) < min(ys) - 0.05 or min(sg[1], sg[3]) > max(ys) + 0.05):
+			return False
+		ln = max(((sg[2] - sg[0]) ** 2 + (sg[3] - sg[1]) ** 2) ** 0.5, 1e-9)
+		n, on = max(2, int(ln / 0.05)), 0
+		for k in range(n + 1):
+			p = (sg[0] + (sg[2] - sg[0]) * k / n, sg[1] + (sg[3] - sg[1]) * k / n)
+			dd, at = onto(p, pts)
+			for a, b in zip(pts, pts[1:]):
+				lc = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
+				on += (dd < 0.05 and at > 0.05 and lc > 1e-9 and seg_dist(p[0], p[1],
+						(a[0], a[1], b[0], b[1])) < 0.05 and abs((sg[2] - sg[0]) * (b[1] - a[1]) -
+						(sg[3] - sg[1]) * (b[0] - a[0])) / ln / lc < 0.05)
+		return on > 1
 	for no, c, tk, lb, s, how, rg in cuts:
 		pts = list(zip(c[::2], c[1::2]))
-		bad = [sg for sg in segs_rg(sts[no - 1]) if sg[4] == rg and abs(sg[0] - sg[2]) +
-				abs(sg[1] - sg[3]) > 0.1 and all(onto(p, pts)[0] < 0.05 for p in (sg[:2], sg[2:4],
-				((sg[0] + sg[2]) / 2, (sg[1] + sg[3]) / 2))) and not any(n == no and
-				all(abs(a - b) < 0.01 for a, b in zip(sg[:4], l)) for n, l in lead)]
+		bad = [sg for sg in segs_rg(sts[no - 1]) if sg[4] == rg and on_past(sg, pts) and
+				not any(n == no and all(abs(a - b) < 0.01 for a, b in zip(sg[:4], l))
+				for n, l in lead)]
 		assert not bad, (no, s, "stroked past the leg's start", bad[:3])
 		for p in zip(tk[::2], tk[1::2]):
 			dd, at = onto(p, pts)
@@ -993,6 +1022,11 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	row = (frames[living["no"]][0], cl[0][4], cl[0][3] + 2.2, cl[0][4])
 	assert fc and any(cross(a + b, row) for a, b in zip(list(zip(fc[0][::2], fc[0][1::2])),
 			list(zip(fc[0][2::2], fc[0][3::2])))), (fc, row)
+	# (Desk 2's to HJ: its label past the study page's tip left out there
+	# (above: nothing past it), the hall's page drawing it)
+	gl = re.findall(r"fp pdf: gone page %d: label (3: [^\n]*)" % rooms["room 3"]["no"], run)
+	assert any(re.search(r"fp pdf: run label page %d: [-\d. ]+: %s\n" % (rooms["room 4 (3/4)"]["no"],
+			re.escape(t)), run) for t in gl), gl
 	print("  columns: %s; %d legs, none crossing, none through a room, past their starts nothing of their runs; %d not clear; %d margin runs cut at their tips; the top edge's %d, %d listed" % (", ".join(
 			"page %d %s %d" % (no, "right" if ux > 0 else "left", len(v)) for (no, ux), v in
 			sorted(cols.items())), len(legs), len(nc), len(cuts) - len(legs), len(top), len(tl)))
@@ -1376,12 +1410,12 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	print("  conductors: %s" % sorted(set(cond.values())))
 	# [FP_CONDUIT_AUTO_SIZE] Conduit: J1-HJ's existing one of its own size
 	# "25 ex", HJ-Hall A's (existing, its size unknown) "ex", the study's
-	# circuit 3 runs' "16" (ML 2.5 mm2 x3 and x2), empty for the rest (no
-	# field)
+	# circuit 3 runs' "16" (ML 2.5 mm2 x3 and x2; Desk 2-HJ's too), empty
+	# for the rest (no field)
 	cdt = {(f[0], f[2]): f[7] if len(f) == 9 else "" for _, rows in merged["Runs"] for f in rows}
 	assert has(cdt, "J1", "HJ", "25 ex") and has(cdt, "HJ", "Hall A", "ex") and \
 			sorted(set(cdt.values())) == ["", "16", "25 ex", "ex"] and \
-			len([v for v in cdt.values() if v == "16"]) == 5, cdt
+			len([v for v in cdt.values() if v == "16"]) == 6, cdt
 	print("  conduits: %s" % sorted((v, a, b) for (a, b), v in cdt.items() if v))
 # KJ existing and the View panel's existing hidden: not drawn, not in the
 # box table; the living room's marker naming it with no page
