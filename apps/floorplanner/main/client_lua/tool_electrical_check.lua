@@ -1135,13 +1135,17 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		-- An outlet's by kind and count, a switch box's by its gangs'
 		-- kinds: its lines and its frame across the wall and out of it
 		-- ([FP_MULTI_OUTLET_SYMBOLS])
+		-- (and every line of each, for where its parts are)
 		local function frame(what, ints, kinds)
 			local n, x0, x1, z0, z1 = 0, math.huge, -math.huge, math.huge, -math.huge
+			local lines = {}
 			symbol(function(ax, az, bx, bz)
 				n, x0, x1 = n + 1, math.min(x0, ax, bx), math.max(x1, ax, bx)
 				z0, z1 = math.min(z0, az, bz), math.max(z1, az, bz)
+				lines[n] = string.format("%.3f,%.3f,%.3f,%.3f", ax, az, bx, bz)
 			end, {id = "o", ints = ints}, kinds)
 			log:info(string.format("fp elec segs: %s: %d, %.2f %.2f", what, n, x1 - x0, z1 - z0))
+			log:info("fp elec lines: " .. what .. ": " .. table.concat(lines, " "))
 		end
 		for o = 0, 1 do
 			for c = 1, 4 do

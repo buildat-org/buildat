@@ -222,7 +222,7 @@ BUILDAT_FP_NAME=owner timeout 240 "$here/Build/bin/buildat" \
 	fail "the import ($t/f2.log: $(grep -a "Command sequence failed" "$t/f2.log" | tail -1))"
 cat "$t/f.log" "$t/f2.log" > "$t/all.log"
 python3 -I - "$t/all.log" "$t" <<'PY' || fail "the view's labels, sizes or dims ($t/f.log, $t/f2.log)"
-import sys, re
+import sys, re, math
 from PIL import Image
 log, t = open(sys.argv[1], errors="replace").read(), sys.argv[2]
 def probe(tag):
@@ -379,10 +379,27 @@ for o, base, w, d in (("0", 10, "2.60", "1.60"), ("1", 4, "2.00", "1.60")):
 	for c in range(1, 5):
 		assert fr["outlet %s x%d" % (o, c)] == (base + c, w, d), (o, c, fr)
 one, two = fr["switch 1-way"], fr["switch 2-way (vaihto)"]
-assert fr["switch 1-way+1-way"] == (one[0] + 2, one[1], two[2]), fr
+assert fr["switch 1-way+1-way"] == (one[0] + 2, two[1], one[2]), fr
 assert fr["switch 2-way (vaihto)+1-way"] == (two[0] + 2,) + two[1:], fr
 assert fr["switch 2-way (vaihto)+2-way (vaihto)"] == (two[0] + 4,) + two[1:], fr
 assert float(fr["switch 1-way+intermediate (risti)"][1]) > float(two[1]) + 1, fr
+# Where the parts are (v from the wall's face): a Schuko's earth bar,
+# its widest level line, at the half circle's wall side and nearer the
+# wall than its flat side; a double's two strokes at the wall apart, one
+# each side; a 1-way + 2-way box's two slashes (0.6 long) on the room
+# side's lever (past the circle's middle, v 1)
+ln = dict((m[0], [tuple(map(float, l.split(","))) for l in m[1].split()]) for m in
+	re.findall(r"fp elec lines: ([^:]+): ([^\n]*)", log))
+s1 = ln["outlet 0 x1"]
+level = [l for l in s1 if l[1] == l[3]]
+bar = max(level, key=lambda l: abs(l[2] - l[0]))
+arc = [l for l in s1 if l[1] != l[3] and min(l[1], l[3]) > 0]
+assert abs(bar[1] - min(min(l[1], l[3]) for l in arc)) < 0.01, (bar, s1)
+assert all(l[1] > bar[1] for l in level if l != bar), (bar, s1)
+ends = sorted(x for l in ln["outlet 0 x2"] for x, z in ((l[0], l[1]), (l[2], l[3])) if z == 0)
+assert len(ends) == 2 and ends[0] < -0.5 and ends[1] > 0.5, ends
+sl = [l for l in ln["switch 2-way (vaihto)+1-way"] if 0.57 < math.hypot(l[2] - l[0], l[3] - l[1]) < 0.63]
+assert len(sl) == 2 and all((l[1] + l[3]) / 2 > 1 for l in sl), sl
 # **Close boxes**: the overlapping label blocks (pairs, and blocks over
 # another's symbol) as before the avoidance and with it; the unnamed
 # box's label its panel name, "outlet box N", the one role text (legend

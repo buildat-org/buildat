@@ -2486,8 +2486,8 @@ local function symbol(seg, b, kinds)
 		-- lever each way; intermediate, a bar across too; a gang each.
 		-- Two gangs, neither intermediate, one symbol as the national sheet
 		-- has it ([FP_MULTI_OUTLET_SYMBOLS]): two 1-way the series switch
-		-- (sarjakytkin), its second lever the first's mirror across the
-		-- circle's u axis; with a 2-way the two-way's levers, two slashes
+		-- (sarjakytkin), \o/, its second lever the first's mirror across
+		-- the wall's normal; with a 2-way the two-way's levers, two slashes
 		-- across each 2-way's (one 2-way: the room side's)
 		local function lever(o, su, sv, slashes)
 			local x0, z0 = o + su * 0.18, 1.0 + sv * 0.25
@@ -2495,9 +2495,9 @@ local function symbol(seg, b, kinds)
 			seg(x0, z0, ex, ez)
 			seg(ex, ez, ex + su * 0.45, ez - sv * 0.27)
 			if slashes then
-				-- across the shaft at 45° to it, the steeper way
+				-- across the shaft at 35° to it (the sheet's), the steeper way
 				local du, dv = (ex - x0) / 1.44, (ez - z0) / 1.44
-				local cu, cv = (du - dv) * 0.7071 * 0.3, (du + dv) * 0.7071 * 0.3
+				local cu, cv = (du * 0.819 - dv * 0.574) * 0.3, (du * 0.574 + dv * 0.819) * 0.3
 				for _, t in ipairs({0.4, 0.6}) do
 					local mu, mv = x0 + (ex - x0) * t, z0 + (ez - z0) * t
 					seg(mu - cu, mv - cv, mu + cu, mv + cv)
@@ -2513,7 +2513,7 @@ local function symbol(seg, b, kinds)
 			if w2 then
 				lever(0, -1, -1, w1)
 			else
-				lever(0, 1, -1)
+				lever(0, -1, 1)
 			end
 		else
 			for g = 1, i.gangs do
