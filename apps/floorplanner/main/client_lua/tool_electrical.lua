@@ -3307,7 +3307,13 @@ local function build_lines(y)
 	end
 	-- [FP_LABEL_NEAR_OWN] Whether n ticks at mx mz going ux uz land on no
 	-- label placed before (one may lie across this run, crossings allowed)
-	-- simplified: as if marked, the most a bar or ball reaches
+	-- simplified: as if marked, the most a bar or ball reaches; tested only
+	-- for place()'s spots free() takes and level()'s free one: a stack
+	-- run's (aw), place()'s fallbacks (off_walls, framed, uncut), level()'s
+	-- wall, inside and off spots and a listing's lands may still have their
+	-- ticks on a label. To cover them: this test in those candidates'
+	-- checks too (a stack run's per candidate, a land's in the listings'
+	-- fits()), each falling back as now where none passes
 	local function ticks_free(n, mx, mz, ux, uz)
 		if n == 0 then
 			return true

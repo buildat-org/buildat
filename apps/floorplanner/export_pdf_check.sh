@@ -261,6 +261,18 @@ wait_log 20000 fp pdf: Exported
 frames 3
 event fp_elec lists pdf
 event fp_elec listing off
+C
+	# ([FP_LABEL_NEAR_OWN] for that export four more markers by the living
+	# room's corner, the hall's outlets' runs on spare circuits 10..13: a
+	# crowd past LEAD_NEAR, below)
+	k=10
+	for b in "Hall outlet 1" "Hall outlet 2" "Hall outlet 3" "Hall outlet 4"; do
+		echo "event fp_elec addrun $k Main board|$b$p"
+		echo "wait_log 5000 fp elec: addrun $k Main board|$b$p done"
+		k=$((k + 1))
+	done
+	cat <<C
+sync 5000
 frames 2
 click Button "Export PDF"
 wait_log 20000 fp pdf: Exported
@@ -1305,13 +1317,14 @@ for no, word, em, turned, r, e in cl:
 print("  the codes on pages %s" % ", ".join(c[1] + " " + c[0] for c in cl))
 # [FP_PDF_EXITS_MARGIN] With listings off (a fourth export, its PDF not
 # read) the markers whose text found no spot beside its arrowhead off it
-# with a line: some moved with one, none past LEAD_FAR (60 mm); none
-# unplaced, none listed ([FP_LABEL_NEAR_OWN] the labels placed apart, the
-# farthest, p.11's on page 6, 19 mm: none past LEAD_NEAR (25 mm) now)
+# with a line: some moved with one, some past LEAD_NEAR (25 mm) within
+# LEAD_FAR (60 mm); none unplaced, none listed ([FP_LABEL_NEAR_OWN] the
+# labels placed apart, a crowd of four more runs by the living room's
+# corner first: without them the farthest 19 mm)
 nl = runs[3]
 moved = re.findall(r"fp pdf: marker moved page \d+: (\d+) rows(, a line)?: ", nl)
 far = [float(v) for v in re.findall(r"fp pdf: marker far page \d+: ([\d.]+) mm: ", nl)]
-assert any(ln for _, ln in moved) and far and max(far) <= 60, (moved, far)
+assert any(ln for _, ln in moved) and far and 25 < max(far) <= 60, (moved, far)
 assert "fp pdf: marker unplaced" not in nl and "fp pdf: marker entry" not in nl
 print("  listings off: markers moved with a line %d, far %s" % (len([1 for _, ln in moved if ln]),
 		far))
