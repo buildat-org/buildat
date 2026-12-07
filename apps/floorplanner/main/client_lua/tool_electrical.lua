@@ -2683,6 +2683,12 @@ local function symbol(seg, b, kinds)
 			-- (across the leg to (c, -c), near its end)
 			local t = 0.8 * c
 			seg(t - 0.25, -t - 0.25, t + 0.25, -t + 0.25, true)
+			-- [FP_LAMP_POINT_DASHED] in a thin dashed circle, the lamp's: every
+			-- other chord of 24, a dash at each leg's end
+			for k = 1, 23, 2 do
+				local a0, a1 = (k - 0.5) / 24 * 2 * math.pi, (k + 0.5) / 24 * 2 * math.pi
+				seg(1.2 * math.cos(a0), 1.2 * math.sin(a0), 1.2 * math.cos(a1), 1.2 * math.sin(a1))
+			end
 		end
 	elseif role == R.board then
 		-- A board: a box, its one half filled
