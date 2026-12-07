@@ -19,7 +19,8 @@
 # a two-gang switch box's one symbol as wide as a single
 # ([FP_MULTI_OUTLET_SYMBOLS]). The lamp points' thick X, the ceiling's
 # tick and the wall's bar, the 3-phase outlet's slashes and N dot
-# ([FP_SYMBOLS_LAMPS_3PH]); a lamp box's lamp_sym 1 the lamp's circle and
+# ([FP_SYMBOLS_LAMPS_3PH]), the ceiling's in a dashed circle
+# ([FP_LAMP_POINT_DASHED]); a lamp box's lamp_sym 1 the lamp's circle and
 # cross (on a wall the seinävalaisin's clipped circle and thick X), set
 # by the panel's dropdown, refused at 2, copied by Add another, the Box
 # tool's ceiling and wall lamp boxes, in the legend, saved and imported
@@ -307,9 +308,9 @@ assert abs(u1 - 15) < 0.01 and abs(u2 - 30) < 0.01, (u1, u2)
 assert float(sizes("s1")[0]) == 16 and float(sizes("s2")[0]) == 16, (sizes("s1"), sizes("s2"))
 # On the shots: Living A's lamp at (2000, 2000), the view's middle; its
 # symbol's pixels' extent in the flush boxes' blue (25, 63, 191; circuit
-# 3's run passes by in 25, 89, 216), 1.78 units across (the
-# kruunuvalopiste's X and its tick, [FP_SYMBOLS_LAMPS_3PH]) and its thick
-# strokes' ends
+# 3's run passes by in 25, 89, 216), 2.4 units across (the
+# kruunuvalopiste's X and its tick, [FP_SYMBOLS_LAMPS_3PH], in its dashed
+# circle, [FP_LAMP_POINT_DASHED])
 def lamp(png):
 	im = Image.open(png).convert("RGB")
 	w, h = im.size
@@ -323,7 +324,7 @@ def lamp(png):
 	return max(xs) - min(xs) + 1
 p1, p2 = lamp(t + "/z1.png"), lamp(t + "/z2.png")
 print("the lamp %d px across at 6000 mm, %d at 3000 (%.2f)" % (p1, p2, p2 / p1))
-assert 26 <= p1 <= 32 and 1.85 <= p2 / p1 <= 2.15, (p1, p2)
+assert 35 <= p1 <= 40 and 1.85 <= p2 / p1 <= 2.15, (p1, p2)
 # Objects: dim (the walls' 0.75, then 0.6), hidden (not drawn: no dim of
 # their own), normal (no dims at all, no outlines)
 assert sizes("hidden")[2:] == ("0.75", "true", "0.00", "false", "1"), sizes("hidden")
@@ -401,10 +402,10 @@ for tag, f, runs, faint, lab in [
 # circuit power (Lone P), an RJ45 one data (Lone D); circuit 3's 6 boxes
 for tag, want in [("g_power", [-1, 18, 3]), ("g_data", [-2, 1, 20]), ("f_c3", [3, 5, 17])]:
 	assert place(tag)[:3] == want, (tag, place(tag))
-# A 20 mm unit: the lamp 1.78 units across, 36 px at 1 mm a pixel
+# A 20 mm unit: the lamp 2.4 units across, 48 px at 1 mm a pixel
 p20 = lamp(t + "/u20.png")
-print("a 20 mm unit: the lamp %d px across (36 wanted), the probe's unit %s px" % (p20, sizes("u20")[0]))
-assert abs(float(sizes("u20")[0]) - 20) < 0.01 and 33 <= p20 <= 41, (p20, sizes("u20"))
+print("a 20 mm unit: the lamp %d px across (48 wanted), the probe's unit %s px" % (p20, sizes("u20")[0]))
+assert abs(float(sizes("u20")[0]) - 20) < 0.01 and 45 <= p20 <= 53, (p20, sizes("u20"))
 # **The junction box an empty circle**: its 12 lines, no inner circle (6)
 segs = re.findall(r"fp elec segs: junction wall (\d): (\d+)", log)
 assert segs == [("1", "12"), ("0", "12")], segs
@@ -462,8 +463,10 @@ assert all(min(l[1], l[3]) == 1 and max(l[1], l[3]) == 1.6 for l in dt if l not 
 sl = [l for l in ln["switch 2-way (vaihto)+1-way"] if 0.57 < math.hypot(l[2] - l[0], l[3] - l[1]) < 0.63]
 assert len(sl) == 2 and all((l[1] + l[3]) / 2 > 1 for l in sl), sl
 # **Lamp points, a 3-phase outlet** ([FP_SYMBOLS_LAMPS_3PH]): a ceiling
-# box's kruunuvalopiste an X of thick strokes, no circle, a thick tick
-# across one leg near its end; a wall lamp box's seinävalopiste the X on
+# box's kruunuvalopiste an X of thick strokes, a thick tick across one
+# leg near its end, in a thin dashed circle the lamp's ([FP_LAMP_POINT_DASHED]:
+# 12 dashes on the lamp's radius 1.2, as long as the gaps, one at each
+# leg's end); a wall lamp box's seinävalopiste the X on
 # a thin bar along the wall, longer than the X is wide, the X's wall side
 # ends on it; a 3-phase outlet one symbol at every count, the Schuko's a
 # unit deeper, the sheet's pm-02 turned ([FP_OUTLET_FLIP]): its stem
@@ -476,8 +479,8 @@ def length(l):
 	return math.hypot(l[2] - l[0], l[3] - l[1])
 ce = ln["ceiling"]
 legs = [l for l in ce if length(l) > 2]
-assert len(ce) == 3 and len(legs) == 2 and th["ceiling"] == "3", (ce, th)
-t = [l for l in ce if l not in legs][0]
+assert len(ce) == 15 and len(legs) == 2 and th["ceiling"] == "3", (ce, th)
+t = [l for l in ce if l not in legs and l[4]][0]
 mx, mz = (t[0] + t[2]) / 2, (t[1] + t[3]) / 2
 leg = [l for l in legs if abs((l[2] - l[0]) * (t[2] - t[0]) + (l[3] - l[1]) * (t[3] - t[1])) < 1e-3]
 assert len(leg) == 1 and abs(mx) > 0.5 and abs(abs(mx) - abs(mz)) < 0.01, (t, legs)
@@ -493,7 +496,7 @@ assert abs(min(min(l[1], l[3]) for l in x) - bar[1]) < 0.01 and bar[1] > 0, wl
 # **A lamp box's symbol chosen** ([FP_LAMP_SYM_CHOICE]): lamp_sym 1 the
 # lamp (valaisin). On the ceiling thin, as before: a circle (16 short
 # lines on it) with a cross in it, the cross's legs its diameters at 45°;
-# no circle for lamp_sym 0. On a wall the sheet's seinävalaisin (pm-04):
+# the lamp point's circle dashed, none on a wall. On a wall the sheet's seinävalaisin (pm-04):
 # a bar along the wall as long as the circle is wide, a chord 0.75 r
 # from the circle's middle, the arc (14 lines) only in front of it, its
 # ends on the bar; the X's legs thick, from the bar through the middle
@@ -505,7 +508,14 @@ def xlegs(lines, cz):
 	return [l for l in lines if abs(length(l) - 2.4) < 0.01 and abs(abs(l[2] - l[0]) - abs(l[3] - l[1])) < 0.01
 		and abs((l[1] + l[3]) / 2 - cz) < 0.01 and abs(l[0] + l[2]) < 0.01]
 cz = 0.2 + 0.75 * 1.2
-assert ring(ce, 0) == [] and ring(wl, cz) == [], (ce, wl)
+dash = ring(ce, 0)
+assert len(dash) == 12 and not any(l[4] for l in dash) and ring(wl, cz) == [], (ce, wl)
+# (the dashes' middles 30° apart, one at each leg's end, the gaps as long)
+mids = sorted(math.degrees(math.atan2(l[1] + l[3], l[0] + l[2])) % 360 for l in dash)
+assert all(abs(m - (15 + 30 * k)) < 0.1 for k, m in enumerate(mids)), mids
+assert all(abs(math.degrees(2 * math.asin(length(l) / 2.4)) - 15) < 0.1 for l in dash), dash
+assert all(min(math.hypot((d[0] + d[2]) / 2 - x, (d[1] + d[3]) / 2 - z) for d in dash) < 0.02
+	for l in legs for x, z in ((l[0], l[1]), (l[2], l[3]))), (legs, dash)
 c1, w1 = ln["ceiling 1"], ln["wall lamp 1"]
 assert len(c1) == 18 and len(ring(c1, 0)) == 16 and len(xlegs(c1, 0)) == 2 and th["ceiling 1"] == "0", c1
 arc = ring(w1, cz)
@@ -523,14 +533,15 @@ for l in legs:
 # (in the plan: Living B set to 1 by its panel's Symbol dropdown, 2
 # refused; Add another like this the Box tool's ceiling box with 1, a
 # ceiling box put by it and a wall lamp box after it, both 1: drawn as
-# 18 thin lines and as 17 with 2 thick, Living A's lamp point 3 thick;
+# 18 thin lines and as 17 with 2 thick, Living A's lamp point 15 with 3
+# thick;
 # the legend a row a symbol in use; saved and imported the same)
 assert re.search(r"fp elec: boxset Living B lamp_sym 2: ebox.lamp_sym out of range", log)
 assert "tool ebox, role 4, lamp_sym 1" in re.findall(r"fp elec lampsym another: ([^\n]*)", log), log
 ls = {tag: [l for l in re.findall(r"fp elec lampsym %s: ([^\n]*)" % tag, log) if not l.startswith("tool ")]
 	for tag in ("exported", "imported")}
 print("\n".join(ls["exported"]))
-for w in ("ceiling Living A: lamp_sym 0, lines 3, thick 3", "ceiling Living B: lamp_sym 1, lines 18, thick 0",
+for w in ("ceiling Living A: lamp_sym 0, lines 15, thick 3", "ceiling Living B: lamp_sym 1, lines 18, thick 0",
 		"ceiling unnamed: lamp_sym 1, lines 18, thick 0", "wall lamp unnamed: lamp_sym 1, lines 17, thick 2",
 		"legend lamp point (kruunuvalopiste)", "legend lamp (valaisin)", "legend wall lamp (seinävalaisin)"):
 	assert w in ls["exported"], (w, ls)
