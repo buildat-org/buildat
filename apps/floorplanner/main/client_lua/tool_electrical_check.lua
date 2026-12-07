@@ -1598,14 +1598,18 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 				for _, l in ipairs(L.lines) do
 					n, t = n + (l[6] == b.id and 1 or 0), t + (l[6] == b.id and l[8] and 1 or 0)
 				end
-				lines[#lines + 1] = string.format("%s: lamp_sym %d, lines %d, thick %d",
-						b.strs.name, b.ints.lamp_sym, n, t)
+				lines[#lines + 1] = string.format("%s %s: lamp_sym %d, lines %d, thick %d",
+						b.ints.role == R.ceiling and "ceiling" or "wall lamp",
+						b.strs.name ~= "" and b.strs.name or "unnamed", b.ints.lamp_sym, n, t)
 			end
 		end
 		table.sort(lines)
 		for _, t in ipairs(L.texts) do
 			lines[#lines + 1] = t[9] == "legend" and t[3]:find("lamp") and "legend " .. t[3] or nil
 		end
+		-- (and the Box tool's: Add another like this's copy)
+		lines[#lines + 1] = string.format("tool %s, role %d, lamp_sym %d", tostring(S.tool),
+				S.elec.role, S.elec.lamp_sym)
 		for _, l in ipairs(lines) do
 			log:info("fp elec lampsym " .. arg .. ": " .. l)
 		end

@@ -1646,7 +1646,9 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			dropdown(props, "Role", ROLE_CHOICES, i.role, function(v)
 				-- Its outputs past the new role's go, with their links
 				local k = el.CONTROLLERS[v]
-				local ints = {role = v, gangs = math.min(i.gangs, k and k.max or 1)}
+				-- ([FP_LAMP_SYM_CHOICE] its symbol back to 0 off the lamp roles)
+				local ints = {role = v, gangs = math.min(i.gangs, k and k.max or 1),
+					lamp_sym = LAMP_ROLES[v] and i.lamp_sym or 0}
 				-- (lamps only at a load's box: [FP_LAMP_BOXES])
 				local lists = {lamps = el.is_load({ints = {role = v, outlet = i.outlet}})
 						and sel.lists.lamps or {}}
@@ -1703,9 +1705,10 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			end, 40)
 		end
 		if LAMP_ROLES[i.role] then
-			dropdown(props, "Symbol", LAMP_SYM_CHOICES, i.lamp_sym, function(v)
+			-- (named for a check's click)
+			panel.dropdown(props, "Symbol", LAMP_SYM_CHOICES, i.lamp_sym, function(v)
 				set(sel.id, {ints = {lamp_sym = v}})
-			end)
+			end, nil, nil, "fp_lamp_sym")
 		end
 		if i.role == R.outlet then
 			dropdown(props, "Outlets", OUTLET_CHOICES, i.outlet, function(v)
@@ -1800,7 +1803,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				e.role, e.surface, e.outlet, e.count, e.gangs = i.role, i.surface,
 						i.outlet, i.count, i.gangs
 				e.size_w, e.size_h, e.size_d, e.mat = i.size_w, i.size_h, i.size_d, i.mat
-				e.code, e.lamp_sym = sel.strs.code or "", i.lamp_sym
+				e.code, e.lamp_sym = sel.strs.code or "", LAMP_ROLES[i.role] and i.lamp_sym or 0
 				e.place = i.wall == 0 and i.place or e.place
 				use_tool("ebox")
 			end)
@@ -1926,6 +1929,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		panel.keep(function()
 			dropdown(props, "Role", ROLE_CHOICES, e.role, function(v)
 				e.role = v
+				e.lamp_sym = LAMP_ROLES[v] and e.lamp_sym or 0
 				refresh_panels()
 			end)
 			panel.check(props, "Surface box", e.surface == 1, function()
@@ -2620,17 +2624,30 @@ local function symbol(seg, b, kinds)
 			end
 		end
 	elseif (role == R.ceiling or role == R.wall_lamp) and i.lamp_sym == 1 then
-		-- [FP_LAMP_SYM_CHOICE] A lamp (valaisin): a circle with a cross in
-		-- it; on a wall the circle on a bar along the wall at its wall side
-		-- (seinävalaisin, the sheet's pm-04), the bar longer than it is wide
+		-- [FP_LAMP_SYM_CHOICE] A lamp (valaisin): on the ceiling a circle
+		-- with a thin cross in it, as before [FP_SYMBOLS_LAMPS_3PH]
 		local r = 1.2
-		local oz = role == R.wall_lamp and 0.2 + r or 0
-		circle(0, oz, r)
 		local c = r * 0.7071
-		seg(-c, oz - c, c, oz + c)
-		seg(-c, oz + c, c, oz - c)
-		if role == R.wall_lamp then
-			seg(-1.5, 0.2, 1.5, 0.2)
+		if role == R.ceiling then
+			circle(0, 0, r)
+			seg(-c, -c, c, c)
+			seg(-c, c, c, -c)
+		else
+			-- On a wall the sheet's seinävalaisin (pm-04, measured): a bar
+			-- along the wall as long as the circle is wide, a chord 0.75 r
+			-- from its middle, the arc behind it left out ("|X)"); the X's
+			-- legs thick, from the bar to the arc
+			local d = 0.75 * r
+			local oz = 0.2 + d
+			local a0 = -math.asin(d / r)
+			local a1 = math.pi - a0
+			for k = 0, 13 do
+				local p, q = a0 + (a1 - a0) * k / 14, a0 + (a1 - a0) * (k + 1) / 14
+				seg(r * math.cos(p), oz + r * math.sin(p), r * math.cos(q), oz + r * math.sin(q))
+			end
+			seg(-r, 0.2, r, 0.2)
+			seg(-d, 0.2, c, oz + c, true)
+			seg(d, 0.2, -c, oz + c, true)
 		end
 	elseif role == R.ceiling or role == R.wall_lamp then
 		-- [FP_SYMBOLS_LAMPS_3PH] A lamp point (valopiste: a socket and a hook
@@ -4275,7 +4292,8 @@ local function build_lines(y)
 				-- box's each symbol)
 				local variants = i.role and code == "" and {{outlet = i.role == R.outlet and i.outlet or 0,
 					count = i.role == R.outlet and i.count or 1,
-					sym = LAMP_ROLES[i.role] and i.lamp_sym or 0}} or {}
+					-- (not LAMP_ROLES: build_lines is at Lua's 60 upvalues)
+					sym = (i.role == R.ceiling or i.role == R.wall_lamp) and i.lamp_sym or 0}} or {}
 				if i.role == R.switch then
 					local combined, k1, k2 = switch_combined(b.e, der.gangs)
 					variants = {}
@@ -4314,9 +4332,9 @@ local function build_lines(y)
 					local fake = {id = "legend", ints = {role = rw.role, outlet = rw.outlet,
 							count = rw.count, gangs = #k, wall = ceiling and 0 or 1, lamp_sym = rw.sym}}
 					-- (a 3-phase outlet's, a unit deeper, centred too; a wall
-					-- lamp's circle on its bar, 0.2 to 2.6)
+					-- lamp's circle on its bar, 0.2 to 2.3)
 					local oz = ceiling and 0 or rw.role == R.outlet and rw.outlet == 2 and -1.3 or
-							rw.sym == 1 and -1.4 or -1.05
+							rw.sym == 1 and -1.25 or -1.05
 					symbol(function(ax, az, bx, bz, wide)
 						add(x + ax * lu, zz + (az + oz) * lu, x + bx * lu, zz + (bz + oz) * lu,
 								DARK, wide)
