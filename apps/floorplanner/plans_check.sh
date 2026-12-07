@@ -17,6 +17,7 @@
 #   3. and 4. Copy this plan... offers the next version's name, the first
 #      not taken (any case): _1e -> _1g past _1f, Haus_v2 -> Haus_v4 past
 #      haus_v3.
+#   5. a 40-character name's row takes two lines, the others one.
 # Screenshots of the list in local/plans_check.
 #   apps/floorplanner/plans_check.sh
 set -u
@@ -178,7 +179,29 @@ for p in "${T}1e ${T}1g" "Haus_v2 Haus_v4"; do
 		fail "Copy of $1 offered $(lines "copy_$1.log" "Copy offered as" | sed 's/.*as //'), not $2"
 	echo "ok: Copy of $1 offers $2"
 done
+
+# 5. [FP_PLAN_LIST_LONG_NAME]: a 40-character name's row two lines, its name
+# within the line; the short names' rows one
+long=Abcdefghij_abcdefghij_2026-12-07_1704_xy
+{
+	echo "wait_log_any 60000 Snapshot:"
+	leave
+	echo "text $long"
+	echo "keypress return"
+	echo "wait_log 20000 Snapshot:"
+	leave
+	echo 'wait_log_any 5000 Plan list (""): 31 of 31'
+	echo "frames 3"
+	echo "screenshot $out/long.png"
+	echo quit
+} > "$out/long.cmds"
+client a long.log "$out/long.cmds" BUILDAT_FP_PLAN=Haus_v2
+two=$(lines long.log "Plan row on two lines" | sed 's/.*Plan row on two lines: //' | sort -u)
+set -- $(echo "$two" | sed 's/.*its name \([0-9]*\) px, the line \([0-9]*\))/\1 \2/')
+[ "$(echo "$two" | sed 's/ (.*//')" = "$long" ] && [ $# = 2 ] && [ "$1" -le "$2" ] ||
+	fail "the rows on two lines: ${two:-none}, want only $long, its name within the line"
+echo "ok: $long's row on two lines (its name $1 px in $2), the rest one"
 if grep -aq "Crash: SIG\|stack traceback" "$out"/*.log; then
 	fail "$(grep -al "Crash: SIG\|stack traceback" "$out"/*.log | head -1)"
 fi
-echo "PASS: the plan list's order, stars, filter, scroll and Copy's name (screenshots in $out)"
+echo "PASS: the plan list's order, stars, filter, scroll, a long name and Copy's name (screenshots in $out)"
