@@ -7,7 +7,9 @@
 # drawn in its lane beside the shared curve in its own circuit's colour
 # (lanes a line width and a pixel apart, seen on a shot), one set of ticks counting
 # all their conductors ([FP_TICK_N_PE] N's with a dot, PE's with a bar,
-# at the label's end; a run of nine its plain ones capped at eight),
+# at the label's end; a run of nine its plain ones capped at eight;
+# [FP_TICK_READ_ORDER] in that order as the label reads, a run drawn
+# right to left too),
 # one label each joining their values by " + " in circuit order. With
 # the filter at one circuit a run is alone again, as before. Clicks at
 # a bundle go round its runs.
@@ -162,6 +164,10 @@ for m in ("J1-Lamp C c3", "J2-Lamp A c1", "J2-Lamp B c2"):
 	sided(m, a[m])
 if a["J2-Lamp A c1"]["self"] != "PE N L1" or a["J2-Lamp A c1"]["marks"] != "/oT":
 	bad.append("J2-Lamp A: %s" % a["J2-Lamp A c1"])
+# [FP_TICK_READ_ORDER] marks as they lie along the text: J2-Lamp B drawn
+# right to left (Lamp A's left to right) reads the same
+if a["J2-Lamp B c2"]["self"] != "PE N L1" or a["J2-Lamp B c2"]["marks"] != "/oT":
+	bad.append("J2-Lamp B (drawn right to left): %s" % a["J2-Lamp B c2"])
 # The tick case: TJ1-TJ2's nine conductors capped at eight, N and PE kept;
 # a lamp's switched live, N and PE; a switch drop's (no N, PE) plain
 tk = runs("ticks")

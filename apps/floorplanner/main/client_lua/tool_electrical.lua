@@ -3634,8 +3634,11 @@ local function build_lines(y)
 				-- its phases and others plain, then N with a ball, then PE with
 				-- a bar across, both at the end on the label's side (its first
 				-- block's, a listing's leader's start: from; none, the text's
-				-- up); over eight, the others capped. marks, ends: each tick's
-				-- "/", "o" or "T" by its segs and its mark's end, for a check)
+				-- up); over eight, the others capped; [FP_TICK_READ_ORDER] in
+				-- that order as the text reads, whichever way the run was
+				-- drawn. marks, ends: each tick's "/", "o" or "T" by its segs, in
+				-- the order they lie as the text reads, and its mark's end, for
+				-- a check)
 				local tick_cols, tick_kinds = {}, {}
 				for _, m in ipairs(group) do
 					local mc = grey and der.runs[m].exist and EXIST or
@@ -3672,8 +3675,9 @@ local function build_lines(y)
 					local up = dd > 0 and 1 or dd < 0 and -1 or nx * -lz + nz * lx < 0 and -1 or 1
 					local wx, wz = (nx + ux * 0.5) * s * 0.7, (nz + uz * 0.5) * s * 0.7
 					local marks = {}
+					local rd = lx * ux + lz * uz < 0 and -1 or 1
 					for t = 1, n do
-						local o = (t - (n + 1) / 2) * 0.5 * s
+						local o = rd * (t - (n + 1) / 2) * 0.5 * s
 						local tx, tz = mx + ux * o, mz + uz * o
 						local c, n0, k = tick_cols[t], #segs, tick_kinds[t]
 						add(tx - wx, tz - wz, tx + wx, tz + wz, c)
@@ -3689,7 +3693,8 @@ local function build_lines(y)
 								seg_owners[n0 / 5 + 2] = owner
 							end
 						end
-						marks[t] = segs[n0 + 6] == "dot" and "o" or #segs - n0 == 10 and "T" or "/"
+						marks[math.floor(((tx - mx) * lx + (tz - mz) * lz) / (0.5 * s) + (n + 1) / 2 + 0.5)] =
+								segs[n0 + 6] == "dot" and "o" or #segs - n0 == 10 and "T" or "/"
 						lt.ends[t] = k ~= "/" and {ex, ez} or false
 					end
 					lt.marks = table.concat(marks)
