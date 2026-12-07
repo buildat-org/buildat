@@ -1,0 +1,7 @@
+<!-- [FP_EL_LAYERS_ON_TOP] The Electrical view's layers in the plan view:
+     after the scene with no depth test, in their materials' render order
+     (editor.lua top_materials), so that no object's face between them and
+     the cut covers them. CoreData's Unlit, as flat_vcol.xml. -->
+<technique vs="Unlit" ps="Unlit" vsdefines="VERTEXCOLOR NOUV" psdefines="VERTEXCOLOR">
+	<pass name="postalpha" depthtest="always" depthwrite="false" blend="alpha" />
+</technique>

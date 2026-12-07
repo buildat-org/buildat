@@ -1,5 +1,5 @@
 <material>
-	<technique name="Techniques/NoTextureUnlitAlpha.xml" />
+	<technique name="main/fp_top_tech.xml" />
 	<parameter name="MatDiffColor" value="1 1 1 0.75" />
 	<renderorder value="100" />
 </material>

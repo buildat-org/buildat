@@ -330,7 +330,7 @@ local function draw_overlay()
 				end)
 				buildat.set_line_geometry(plan_lines_node, out)
 				plan_lines_node:GetComponent("CustomGeometry"):SetMaterial(0,
-						flat_material)
+						S.electrical and E.top_materials.plan or flat_material)
 			end
 			plan_lines_node.enabled = true
 		else
@@ -355,7 +355,7 @@ local function draw_overlay()
 		table.sort(ks)
 		-- (dw.n: a group's dashed box is clipped to the dash window)
 		local key = M.build_gen .. ":" .. (dw and dw.n or "") .. ":" ..
-				mm_per_px() .. ":" .. y .. ":" ..
+				mm_per_px() .. ":" .. y .. ":" .. tostring(S.electrical) .. ":" ..
 				tostring(S.layout) .. ":" .. table.concat(ks, " ")
 		sel_kept = key == M.sel_lines_key
 		if not sel_kept then
@@ -417,7 +417,7 @@ local function draw_overlay()
 	if sel_out then
 		buildat.set_line_geometry(M.sel_lines_node, sel_out)
 		M.sel_lines_node:GetComponent("CustomGeometry"):SetMaterial(0,
-				flat_material)
+				S.electrical and E.top_materials.sel or flat_material)
 	end
 	-- **The rooms on a dragged node, outlined** (a playtest, 2026-10-06)
 	local dg = S.drag
