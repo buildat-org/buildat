@@ -6125,8 +6125,8 @@ do
 			-- [FP_BEND_REMOVE] On a bend point of the selected run: it goes,
 			-- no orbit (not while the left is down on one: its press would
 			-- drag a shifted index)
-			if S.tool == "select" and not (S.press or S.drag) and not over_ui() and
-					doc.can("edit") and E.elec_bend_remove() then
+			if S.tool == "select" and not (S.press or S.drag or S.place_copy) and
+					not over_ui() and doc.can("edit") and E.elec_bend_remove() then
 				S.swallow_up = true
 				return
 			end
@@ -7179,6 +7179,9 @@ do
 		elseif is("angle") then
 			S.angle = S.angle % #ANGLE_STEPS + 1
 			refresh_panels()
+		elseif is("delete") and event_data and event_data:GetBool("Repeat") then
+			-- [FP_BEND_REMOVE] Held: once (a repeat after a point's removal
+			-- found nothing held and deleted the run)
 		elseif is("delete") and held and (held.run or held.kind == "erun" and
 				(held.pt or held.ins)) then
 			-- [FP_BEND_REMOVE] A run's point dragged, or pressed (before the

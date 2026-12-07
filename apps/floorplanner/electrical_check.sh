@@ -91,14 +91,17 @@ C
 	echo "event fp_elec where pt_undone"
 	# [FP_BEND_REMOVE] The point right clicked: gone, no orbit (the view
 	# still the plan while pressed), the run still selected; undone. Then
-	# Delete in its drag, and Delete right after the press (before the
-	# drag's threshold): gone, the run kept; each undone.
+	# Delete held in its drag (its repeat not deleting the run), and Delete
+	# right after the press (before the drag's threshold): gone, the run
+	# kept; each undone.
 	echo "mouse_pos 575 225"; echo "frames 3"; echo "mouse_down right"; echo "frames 2"
 	echo "event fp_view rclick"; echo "mouse_up right"; echo "sync 5000"
 	echo "event fp_elec where pt_rclick"; echo "event fp_elec sel rclick"
 	echo "event fp_elec undo"; echo "sync 5000"; echo "event fp_elec where pt_rclick_undone"
 	echo "mouse_pos 575 225"; echo "frames 3"; echo "mouse_down left"; echo "frames 2"
-	echo "mouse_pos 620 250"; echo "frames 3"; echo "keypress Delete"; echo "frames 2"
+	# (Delete held: a second keydown while down is Urho's key repeat)
+	echo "mouse_pos 620 250"; echo "frames 3"; echo "keydown Delete"; echo "frames 3"
+	echo "keydown Delete"; echo "frames 2"; echo "keyup Delete"; echo "frames 2"
 	echo "mouse_up left"; echo "sync 5000"
 	echo "event fp_elec where pt_del"
 	echo "event fp_elec undo"; echo "sync 5000"; echo "event fp_elec where pt_del_undone"
