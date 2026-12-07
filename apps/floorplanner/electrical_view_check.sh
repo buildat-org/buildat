@@ -19,7 +19,9 @@
 # a two-gang switch box's one symbol as wide as a single
 # ([FP_MULTI_OUTLET_SYMBOLS]). The lamp points' thick X, the ceiling's
 # tick and the wall's bar, the 3-phase outlet's slashes and N dot
-# ([FP_SYMBOLS_LAMPS_3PH]). The outlets' bodies at the wall, their
+# ([FP_SYMBOLS_LAMPS_3PH]); a lamp box's lamp_sym 1 the lamp's circle and
+# cross (on a wall on the bar), refused at 2, in the legend, saved and
+# imported ([FP_LAMP_SYM_CHOICE]). The outlets' bodies at the wall, their
 # strokes into the room ([FP_OUTLET_FLIP]). Boxes 200 mm
 # apart on one wall, every label on: the label blocks overlapping one
 # another or a symbol, without and with the avoidance; the unnamed box's
@@ -191,6 +193,12 @@ event fp_elec viewset el_circuit 3
 sync 5000
 frames 5
 event fp_elec probe f_c3
+event fp_elec boxset Living B lamp_sym 2
+wait_log 5000 fp elec: boxset Living B lamp_sym 2
+event fp_elec boxset Living B lamp_sym 1
+wait_log 5000 fp elec: boxset Living B lamp_sym 1 done
+sync 5000
+event fp_elec lampsym exported
 event fp_elec settings exported
 event fp_elec export
 wait_log 10000 Exported to
@@ -217,6 +225,7 @@ click Button "Import"
 wait_log 60000 Entered the plan
 sync 5000
 event fp_elec settings imported
+event fp_elec lampsym imported
 quit
 C
 BUILDAT_FP_NAME=owner timeout 240 "$here/Build/bin/buildat" \
@@ -453,6 +462,33 @@ assert len(wl) == 3 and th["wall lamp"] == "2" and len(bar) == 1, (wl, th)
 bar = bar[0]
 assert bar[1] == bar[3] and abs(bar[2] - bar[0]) > max(abs(l[2] - l[0]) for l in x), wl
 assert abs(min(min(l[1], l[3]) for l in x) - bar[1]) < 0.01 and bar[1] > 0, wl
+# **A lamp box's symbol chosen** ([FP_LAMP_SYM_CHOICE]): lamp_sym 1 the
+# lamp (valaisin), thin: a circle (16 short lines on it) with a cross in
+# it, the cross's legs its diameters at 45°; none for lamp_sym 0. On a
+# wall the circle on the bar along the wall (pm-04's seinävalaisin), the
+# bar longer than the circle is wide
+def ring(lines, cz):
+	return [l for l in lines if length(l) < 0.5 and
+		all(abs(math.hypot(x, z - cz) - 1.2) < 0.01 for x, z in ((l[0], l[1]), (l[2], l[3])))]
+def xlegs(lines, cz):
+	return [l for l in lines if abs(length(l) - 2.4) < 0.01 and abs(abs(l[2] - l[0]) - abs(l[3] - l[1])) < 0.01
+		and abs((l[1] + l[3]) / 2 - cz) < 0.01 and abs(l[0] + l[2]) < 0.01]
+assert ring(ce, 0) == [] and ring(wl, 1.4) == [], (ce, wl)
+c1, w1 = ln["ceiling 1"], ln["wall lamp 1"]
+assert len(c1) == 18 and len(ring(c1, 0)) == 16 and len(xlegs(c1, 0)) == 2 and th["ceiling 1"] == "0", c1
+bar = [l for l in w1 if l[1] == l[3] and abs(l[2] - l[0]) > 2.4]
+assert len(w1) == 19 and len(ring(w1, 1.4)) == 16 and len(xlegs(w1, 1.4)) == 2 and th["wall lamp 1"] == "0", w1
+assert len(bar) == 1 and abs(bar[0][1] - 0.2) < 0.01 and abs(min(min(l[1], l[3]) for l in ring(w1, 1.4)) - 0.2) < 0.01, w1
+# (a ceiling box of the case set to 1, as the layer draws it: 18 thin
+# lines, Living A's lamp point 3 thick; 2 refused; the legend a row a
+# symbol in use; saved and imported the same)
+assert re.search(r"fp elec: boxset Living B lamp_sym 2: ebox.lamp_sym out of range", log)
+ls = {tag: re.findall(r"fp elec lampsym %s: ([^\n]*)" % tag, log) for tag in ("exported", "imported")}
+print("\n".join(ls["exported"]))
+for w in ("Living A: lamp_sym 0, lines 3, thick 3", "Living B: lamp_sym 1, lines 18, thick 0",
+		"legend lamp point (kruunuvalopiste)", "legend lamp (valaisin)"):
+	assert w in ls["exported"], (w, ls)
+assert ls["imported"] == ls["exported"], ls
 for c in range(1, 5):
 	assert fr["outlet 2 x%d" % c] == fr["outlet 2 x1"], fr
 assert fr["outlet 2 x1"][1] == fr["outlet 0 x1"][1], fr
