@@ -19,8 +19,10 @@
 # fewer run labels meeting something; the entries off the symbols, labels
 # and ticks and their own runs' lines, each one's leader and ticks drawn,
 # the leaders not crossing, the twin's entry (where listed) wrapped a
-# circuit a line, indented. Entries made of given values wrapped at two spaces and at
-# spaces, the indent counted. [FP_BOX_LABEL_LISTS] Six switches 70 mm
+# circuit a line, indented ([FP_TICK_N_PE] each run's N and PE marks at
+# the end on its label's side, a listing's leader's). Entries made of
+# given values wrapped at two spaces and at spaces, the indent counted.
+# [FP_BOX_LABEL_LISTS] Six switches 70 mm
 # apart inside the east wall and a junction box in front of each, their
 # labels crowding (names, inserts and heights on): box labels meeting a
 # symbol or a label with listings off, none with them on, those listed
@@ -83,6 +85,7 @@ screenshot $t/boxes_before.png
 event fp_elec listing on
 frames 10
 event fp_elec lists after
+event fp_elec twins lists
 screenshot $t/boxes.png
 event fp_elec view 8000 2000 2200 select
 frames 10
@@ -182,6 +185,13 @@ assert wraps == ["1: MMJ 3x1.5S  0.6 m|  PE N L1 L2 L3 S(A)",
 		"1: MMJ 3x1.5S  -|  + 2: MMJ 3x1.5S|  PE N L1 S(AB)",
 		"0.6 m", "1: 0.6 m", "1: 0.6 m  unchecked  PE N L1|  + 2: PE N L2", "1 + 2"], wraps
 print("entries of given values: %s" % wraps)
+# [FP_TICK_N_PE] Every run's marks (a listing's ticks' too) at the end on
+# its label's side: a listing's its leader's start
+sides = re.findall(r"fp elec twins lists: (.+?) \|.*\| marks (\S*) \| side (\d+)/(\d+)(L?)", log)
+odd = [x for x in sides if x[2] != x[3] or int(x[3]) != len(x[1].replace("/", ""))]
+listed = [x for x in sides if x[4] and int(x[3]) > 0]
+assert sides and not odd and listed, (odd, listed, len(sides))
+print("marks on the label's side, %d listings' ticks marked: %s" % (len(listed), listed[0]))
 # [FP_BOX_LABEL_LISTS] The switches' and boxes' labels: with listings
 # off some meeting a symbol or a label, none listed; on, none, at least
 # two listed (none where they went), each leader ending on its own
