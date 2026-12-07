@@ -1031,8 +1031,9 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			assert dd > 4 or at < 0.5, (no, s, "a label past the leg's start", p, dd, at)
 	# (ticks left out on a page: nothing in their runs' colours left in
 	# their box off the runs' curves: a stroke with both ends off (a slash
-	# or bar), a fill with its middle off (a dot; an arrowhead's or a
-	# symbol's on))
+	# or bar), a fill with its middle off (a dot; no arrowhead is in one,
+	# the ticks being kept off the arrowheads, nor a box's symbol, too big
+	# for a tick's box))
 	for m in re.finditer(r"fp pdf: gone page (\d+): ticks ([-\d. ]+) \[([^\]]*)\]: ([^\n]*)", run):
 		b = [float(v) for v in m[2].split()]
 		rgs = {" ".join("%g" % float(v) for v in r.split()[:3]) for r in m[3].split("|")}
