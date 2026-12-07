@@ -928,7 +928,8 @@ local function electrical(c, pg)
 			local b1, b2 = px(pg, l[3], l[4])
 			if not (a1 < x0 and b1 < x0 or a1 > x1 and b1 > x1 or a2 < y0 and
 					b2 < y0 or a2 > y1 and b2 > y1) then
-				c.line(a1, a2, b1, b2, rgb(l[5]), 0.25)
+				-- ([FP_RUN_LABEL_LISTS] a listing's leaders as thin as the markers')
+				c.line(a1, a2, b1, b2, rgb(l[5]), l[7] and 0.15 or 0.25)
 				syms[#syms + 1] = pg.boxes[l[6]] and {a1, a2, b1, b2} or nil
 			end
 		end

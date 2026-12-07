@@ -12,8 +12,17 @@
 # line; B's, with room, level as before; neither meeting anything. W1
 # and W2 400 mm apart on the south wall (100 mm, centred on z 0), a run
 # between them: both its labels on the room's side of the wall (the wall
-# an obstacle), next to the run. Shots of the curves, of the stacks and
-# of the wall's run (KEEP_TMP=1 keeps them).
+# an obstacle), next to the run. [FP_RUN_LABEL_LISTS] East of the room
+# six lamps fanned out from a junction box, the last also a twin of three
+# circuits: the runs whose labels meet something with listings off
+# exactly the ones listed with them on, every other label where it was;
+# fewer run labels meeting something; the entries off the symbols, labels
+# and ticks and their own runs' lines, each one's leader and ticks drawn,
+# the leaders not crossing, the twin's entry wrapped a circuit a line,
+# indented. Entries made of given values wrapped at two spaces and at
+# spaces, the indent counted. Shots of the curves, of the stacks, of the
+# wall's run and of the fan without and with listings (KEEP_TMP=1 keeps
+# them).
 #   apps/floorplanner/electrical_side_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -51,6 +60,21 @@ screenshot $t/stacks.png
 event fp_elec view 2600 200 1200 select
 frames 10
 screenshot $t/wall.png
+event fp_elec listcase
+wait_log 10000 fp elec: listcase
+sync 5000
+event fp_elec viewset el_labels 47
+sync 5000
+event fp_elec view 8000 2000 2200 select
+event fp_elec listing off
+frames 10
+event fp_elec lists before
+screenshot $t/lists_before.png
+event fp_elec listing on
+frames 10
+event fp_elec lists after
+screenshot $t/lists.png
+event fp_elec wraps
 quit
 C
 } > "$t/cmds"
@@ -103,6 +127,43 @@ assert all(b[1] - (abs(b[5]) * b[2] + abs(b[4]) * b[3]) > 50 - 0.5 for b in bl),
 near = min(abs(across(at, b)) - b[3] for b in bl)
 assert abs(near - g) < 2, ("W1-W2", near, g)
 print("W1-W2's labels on the room's side of its wall, next to the run")
+# [FP_RUN_LABEL_LISTS] With the fan of runs from LJ (box names on): the
+# runs whose labels found no free spot with listings off (what each met
+# printed) exactly the ones listed with them on (in a listing or, none
+# taking it, where it went), every other run's label where it was; the
+# run labels meeting a symbol or another label fewer than before (and
+# none); no entry meeting a symbol, a label or ticks (those left where
+# they went too), each with its leader and ticks in the lines, none of a
+# listing crossing, none over its own run's line; the twin's entry each
+# circuit a line, the lines after the first indented, none over 30
+# characters with the indent
+def lists(tag):
+	m = re.search(r"fp elec lists %s screen: listings (\d+), entries (\d+), fallback (\d+), "
+			r"meets (\d+), no leader (\d+), no ticks (\d+), crossings (\d+), on own line (\d+), "
+			r"split (\d+), wrapped (\d+), indented (\d+), longest (\d+), "
+			r"overlapping run labels (\d+)" % tag, log)
+	r = re.search(r"fp elec lists %s runs: fell (\d+), differ (\d+), moved (\d+)" % tag, log)
+	assert m and r, ("no lists", tag)
+	return [int(v) for v in m.groups()], [int(v) for v in r.groups()]
+(b, bf), (a, af) = lists("before"), lists("after")
+print("lists before: %s; after: %s; runs with no free spot before %s, after %s" % (b, a, bf, af))
+for f in re.findall(r"fp elec lists before fell ([^\n]*)", log):
+	print("  no free spot: " + f)
+assert bf[0] >= 3 and af == [bf[0], 0, 0] and a[1] + a[2] == bf[0], (bf, af, a)
+assert b[12] > a[12] == 0 and b[1] == 0, (b, a)
+assert a[0] >= 1 and a[1] >= 3 and a[3:9] == [0] * 6, a
+assert a[9] >= 1 and a[10] == a[9] and a[11] <= 30, a
+entries = re.findall(r"fp elec lists after screen entry: ([^\n]*)", log)
+assert any(re.fullmatch(r"3: MMJ \S+  [\d.]+ m  \S.*\|  \+ 4: MMJ \S+  \S.*\|  \+ 5: MMJ \S+  \S.*", e)
+		for e in entries), entries
+print("%d run labels in %d listings, the twin's entry wrapped: %s" % (a[1], a[0],
+		[e for e in entries if "|" in e]))
+wraps = re.findall(r"fp elec wrap \d+: ([^\n]*)", log)
+assert wraps == ["1: MMJ 3x1.5S  0.6 m|  PE N L1 L2 L3 S(A)",
+		"PE N L1 L2 L3 2T(A) S(B) S(C)|  S(D) S(E)",
+		"1: MMJ 3x1.5S  -|  + 2: MMJ 3x1.5S|  PE N L1 S(AB)",
+		"0.6 m", "1: 0.6 m", "1: 0.6 m  unchecked  PE N L1|  + 2: PE N L2", "1 + 2"], wraps
+print("entries of given values: %s" % wraps)
 PY
-echo "PASS: run labels on their open side next to the run, off the walls; a crowded stack run's labels along it"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/curves.png $t/stacks.png $t/wall.png"; fi
+echo "PASS: run labels on their open side next to the run, off the walls; a crowded stack run's labels along it; those with no free spot in listings with leaders"
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/curves.png $t/stacks.png $t/wall.png $t/lists_before.png $t/lists.png"; fi
