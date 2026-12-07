@@ -24,8 +24,8 @@
 # and the study: bundled exits) No area on a room page's drawing; each room's
 # name in its room, off the page's stroked lines and markers, the
 # kitchen's off KJ at its centroid; the two runs from the board to SJ
-# one marker; the markers' texts off the lines and each other, one
-# stacked with a line to its arrowhead; the placing under 100 ms a page.
+# one marker; the markers' texts off the lines and each other; the
+# placing under 100 ms a page.
 # [FP_PDF_ROOM_SPLIT] (a 9 x 6 m hall, room 4, north of the case:
 # pdfcase) Every room page at 1:20 or 1:25 (the kitchen 1:20); the
 # living room in two parts and the hall in a 2 x 2 grid, titled "room 4
@@ -74,10 +74,14 @@
 # [FP_PDF_RUN_LABEL_FRAME] Every run label inside its page's drawing or
 # wholly off it (runs reach the edges: some near one), none over a
 # marker's text; no marker with no spot (a crowded one's line across
-# texts, the fewest); box labels off the arrowheads. Some of a crowded
-# crossing's markers out along their run, some with no line, the
-# arrowhead's tip on a line stroked in its colour out of the page's room
-# part.
+# texts, the fewest); box labels off the arrowheads.
+# [FP_PDF_EXITS_MARGIN] Every arrowhead out of its page's room part (in
+# the margin: its run had room there), its tip on a line stroked in its
+# marker's colour; box labels off the markers' texts; the markers whose
+# text found no spot beside the arrowhead (the living room's bundle of
+# twelve) in listings, each entry's leader from its listing's side to the
+# nearest point of its own arrowhead's box, stroked in its colour; a
+# listing's entries and leaders may be over lines.
 # [FP_PDF_TABLE_EXISTING] The box table's Inserts an outlet's kind and
 # count ("Schuko x2"); its Existing "existing" for G55 (marked), "new"
 # for the rest; the run table's "existing" for a run all there, its
@@ -551,23 +555,25 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 				bad = [m for m in marks if m[0] == no and overlap(b, m[1])]
 				assert not bad, (no, nm, b, bad)
 		# (a leader line ends on its text's edge: the box 0.1 mm in; a marker
-		# with no spot off the lines off the texts alone)
+		# with no spot off the lines off the texts alone; [FP_PDF_EXITS_MARGIN]
+		# a listing's entry over lines as may be, and the listings' leaders
+		# over anything)
 		over = re.findall(r"fp pdf: marker over lines page (\d+): ([^\n]*)", run)
+		ents = [(int(m[1]), [float(v) for v in m[2].split()], [float(v) for v in m[3].split()],
+				[float(v) for v in m[4].split()], m[5]) for m in re.finditer(
+				r"fp pdf: marker entry page (\d+): ([-\d. ]+); ([-\d. ]+); ([-\d. ]+); \d+ crossings: "
+				r"([^\n]*)", run)]
+		lds = [e[2] for e in ents if e[0] == r["no"]] + [[float(v) for v in m[1].split()] for m in
+				re.finditer(r"fp pdf: marker line page %d: ([-\d. ]+): " % r["no"], run)]
 		for m in marks:
-			if m[0] == r["no"] and (str(m[0]), m[2]) not in over:
+			if m[0] == r["no"] and (str(m[0]), m[2]) not in over and \
+					(m[0], m[1], m[2]) not in [(e[0], e[1], e[4]) for e in ents]:
 				b = [m[1][0] + 0.1, m[1][1] + 0.1, m[1][2] - 0.1, m[1][3] - 0.1]
-				bad = [s for s in ss if hits(s, b)]
+				bad = [s for s in ss if hits(s, b) and not any(all(abs(u - v) < 0.01 for u, v in
+						zip(s, l)) for l in lds)]
 				assert not bad, (m, bad[:3])
 	if elec:
-		moved = re.findall(r"fp pdf: marker moved page \d+: (\d+) rows(, a line)?: ", run)
-		assert marks and any(ln for _, ln in moved), (marks, moved)
 		assert "fp pdf: marker unplaced" not in run
-		# [FP_PDF_ROOM_SPLIT] (the board's runs to HJ and SW H by the corner
-		# too: some found no spot within LEAD_NEAR, 25 mm, and were placed
-		# within LEAD_FAR, 60 mm)
-		far = [float(v) for v in re.findall(r"fp pdf: marker far page \d+: ([\d.]+) mm: ", run)]
-		assert far and max(far) <= 60, far
-		print("  markers moved: %s; over lines: %s; far: %s" % (moved, over, far))
 	for i, a in enumerate(marks):
 		for b in marks[i + 1:]:
 			assert a[0] != b[0] or not overlap(a[1], b[1]), (a, b)
@@ -612,14 +618,13 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	assert len(rls) > 30 and edge > 0, (len(rls), edge)
 	print("  run labels: %d inside or off the drawings (%d within 5 mm of an edge), off the markers" % (
 			len(rls), edge))
-	# [FP_PDF_RUN_LABEL_FRAME] (the user's) Some markers of the crowded
-	# crossing (the living room's part 1's cut, where the corner's bundle
-	# leaves it) out along their run, some of them with no line: the
-	# arrowhead's tip on a line stroked on the page in the marker's colour
-	# (its run's; the bundle's runs share their path), on the drawing, off
-	# the crossing and out of the page's room part (out of the room, or in
-	# x or z nearer another part's middle: the cuts lie half way between
-	# the parts' windows)
+	# [FP_PDF_EXITS_MARGIN] (the user's) Every marker's arrowhead out of
+	# its page's room part, on the drawing, its tip on a line stroked on the
+	# page in the marker's colour (its run's; a bundle's runs share their
+	# path), unless its run had no spot out of the room but in a wall (at
+	# the crossing then): out of the room's outline, or in x or z nearer
+	# another part's middle (the cuts lie half way between the parts'
+	# windows)
 	def seg_dist(px, py, s):
 		dx, dy = s[2] - s[0], s[3] - s[1]
 		t = max(0, min(1, ((px - s[0]) * dx + (py - s[1]) * dy) / max(dx * dx + dy * dy, 1e-12)))
@@ -644,24 +649,58 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 				path = []
 			nums = []
 		return out
-	outs = [(int(m[1]), float(m[2]), float(m[3]), float(m[4]), float(m[5]),
-			" ".join("%g" % float(v) for v in m[6].split()[:3]), m[7], m[8]) for m in re.finditer(
-			r"fp pdf: marker out page (\d+): (\S+) (\S+) (\S+) (\S+) \[([^\]]*)\]( leader)?: ([^\n]*)", run)]
-	assert outs and any(not o[6] for o in outs), outs
-	for no, hx, hy, x, y, rg, ld, s in outs:
+	poly_of = {k: [(v[0], v[1]), (v[2], v[1]), (v[2], v[3]), (v[0], v[3])] for k, v in rect_of.items()}
+	poly_of["room 5"] = [(9000, 7000), (18000, 7000), (18000, 9500), (13000, 9500), (13000, 13000),
+			(9000, 13000)]
+	def pip(x, y, pts):
+		in_ = False
+		for i in range(len(pts)):
+			(ax, ay), (bx, by) = pts[i], pts[i - 1]
+			if (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / (by - ay):
+				in_ = not in_
+		return in_
+	heads = [(int(m[1]), float(m[2]), float(m[3]), float(m[4]), float(m[5]),
+			" ".join("%g" % float(v) for v in m[6].split()[:3]), m[7], int(m[8]), m[9]) for m in re.finditer(
+			r"fp pdf: marker head page (\d+): (\S+) (\S+) (\S+) (\S+) \[([^\]]*)\] (margin|crossing) (\d+): "
+			r"([^\n]*)", run)]
+	# (a text's colours on a page: one box's runs on circuits apart)
+	col_of = {}
+	for h in heads:
+		col_of.setdefault((h[0], h[8]), set()).add(h[5])
+	assert len([h for h in heads if h[6] == "margin"]) > 20, heads
+	for no, hx, hy, x, y, rg, how, n, s in heads:
 		r = [r for r in rooms.values() if r["no"] == no][0]
-		q, d = rect_of[r["base"]], r["d"]
+		q, d = poly_of[r["base"]], r["d"]
 		wx = r["cx"] + (x - (d[0] + d[2]) / 2) * r["sc"]
 		wz = r["cz"] + (y - (d[1] + d[3]) / 2) * r["sc"]
 		part = all(abs(wx - r["cx"]) <= abs(wx - p["cx"]) and abs(wz - r["cz"]) <=
 				abs(wz - p["cz"]) for p in rooms.values() if p["base"] == r["base"])
-		assert not (q[0] < wx < q[2] and q[1] < wz < q[3] and part), (no, s, x, y)
+		assert how == "margin" or n == 0, (no, s, how, n)
+		assert how == "crossing" or not (pip(wx, wz, q) and part), (no, s, x, y)
 		assert d[0] <= x <= d[2] and d[1] <= y <= d[3], (no, s, x, y, d)
-		assert ((x - hx) ** 2 + (y - hy) ** 2) ** 0.5 >= 3.9, (no, s, x, y, hx, hy)
 		near = min([seg_dist(x, y, sg) for sg in segs_rg(sts[no - 1]) if sg[4] == rg] or [99])
 		assert near < 0.05, (no, s, x, y, rg, near)
-	print("  markers out along their runs: %s, %d with no line" % ([o[7] for o in outs],
-			len([o for o in outs if not o[6]])))
+	print("  arrowheads: %d in the margin, %d at the crossing" % (len([h for h in heads if h[6] ==
+			"margin"]), len([h for h in heads if h[6] == "crossing"])))
+	# [FP_PDF_EXITS_MARGIN] The markers whose text found no spot beside its
+	# arrowhead in listings (the living room's part 1's bundle of twelve:
+	# some), each entry's leader from its listing's side at its row to the
+	# nearest point of its own arrowhead's box, stroked on the page in the
+	# marker's colour
+	heads_of = {}
+	for m in re.finditer(r"fp pdf: arrowhead page (\d+): (\S+) (\S+) (\S+) (\S+)\n", run):
+		heads_of.setdefault(int(m[1]), []).append([float(m[k]) for k in range(2, 6)])
+	assert len(ents) >= 4, ents
+	for no, b, ld, ab, s in ents:
+		fx, fy, tx, ty = ld
+		assert ab in heads_of[no], (no, s, ab)
+		nx, ny = min(max(fx, ab[0]), ab[2]), min(max(fy, ab[1]), ab[3])
+		assert abs(nx - tx) < 0.01 and abs(ny - ty) < 0.01, (no, s, ld, ab)
+		assert min(abs(fx - b[0]), abs(fx - b[2])) < 1 and b[1] <= fy <= b[3], (no, s, ld, b)
+		assert any(sg[4] in col_of[(no, s)] and all(abs(u - v) < 0.01 for u, v in zip(sg[:4], ld))
+				for sg in segs_rg(sts[no - 1])), (no, s, ld)
+	print("  markers listed: %d on pages %s; over lines: %d" % (len(ents), sorted(set(e[0] for e in
+			ents)), len(re.findall(r"fp pdf: marker over lines page", run))))
 	# [FP_PDF_ROOM_SPLIT] The boxes' labels: no two on a page over each
 	# other; some moved off a text or a symbol (the switches by their
 	# walls; "moved" only when it did, "unplaced" when it found no spot);
@@ -697,6 +736,9 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	for a in bl:
 		for no, h in heads:
 			assert a[0] != no or not overlap(a[1], h), (a, h)
+		# ([FP_PDF_EXITS_MARGIN] and off the markers' texts)
+		for no, b, s in marks:
+			assert a[0] != no or not overlap(a[1], b), (a, s)
 	# ([FP_BOX_LABEL_LISTS] the listing entries too, drawn before the
 	# arrowheads: the listings kept off them)
 	for no, r, s, kind in rls:
@@ -939,10 +981,11 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	# The run HJ (1000, 7300) - SW H (on the wall at z 7000): too short
 	# for its label at 2 mm along it, so beside it, level: the texts near
 	# its middle on part 3's page (but the boxes' labels, as logged, and
-	# the markers) level, its cable's among them
+	# the markers) level, its cable's among them ([FP_PDF_EXITS_MARGIN] a
+	# listing's left of it: its start within 30 mm)
 	_, mx, my = cell_of(h[2], 1000, 7150)
 	own = {l[5] for l in bl if l[0] == h[2]["no"]}
-	near_t = [o for o in text_ops(sts[h[2]["no"] - 1]) if abs(o[2] - mx) < 15 and
+	near_t = [o for o in text_ops(sts[h[2]["no"] - 1]) if abs(o[2] - mx) < 30 and
 			abs(o[3] - my) < 15 and o[5] not in own and not re.match(AUTO, o[5]) and
 			not o[5].startswith("p.")]
 	assert any(re.search(r"\d+x[\d.]+", o[5]) for o in near_t) and \
@@ -1135,7 +1178,7 @@ pb = re.findall(r"fp elec lists pdf (pdf [\d.]+) boxes: entries (\d+), fallback 
 assert pb and sum(int(m[1]) for m in pb) > 0 and all(m[2:] == ("0",) * 3 for m in pb), pb
 print("  box labels listed: %s" % ", ".join("%s: %s" % (m[0], m[1]) for m in pb))
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, markers out along their runs"
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin and the crowded markers listed"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
 	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png"
