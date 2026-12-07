@@ -184,16 +184,26 @@ C
 	# Data 2's left out: with nine boxes bundled, the one-line run labels
 	# left Hall B's marker no spot); [FP_PDF_ROOM_SPLIT] and
 	# HJ's, SW H's, Hall A's and Hall B's on spare circuits 5..8: a crowd
-	# past LEAD_NEAR) (the point twice: straight through it, where a lone
-	# point is an arc as deep, [FP_RUN_HANDLE_SHAPES])
-	p="|5850 3850|5850 3850"
-	for b in SJ "Kitchen 1$p" "Kitchen 2$p" "SW K$p" "SW S$p" "Desk 1$p" "Desk 2$p" \
-			"Outlet S$p" "Data 1$p"; do
-		echo "event fp_elec addrun 1 Main board|$b"
-		echo "wait_log 5000 fp elec: addrun 1 Main board|$b done"
+	# past LEAD_NEAR) ([FP_RUN_HANDLE_SHAPES] by two points each, a drawn
+	# bundle: straight from in front of the board (1500, 900) to the
+	# corner (5500, 3500), each run 60 mm aside, the first the furthest
+	# southeast, so that no two share a line)
+	n=0
+	pts() {
+		local o=$((60 * n - 450))
+		p="|$((1500 - 545 * o / 1000)) $((900 + 838 * o / 1000))|$((5500 - 545 * o / 1000)) $((3500 + 838 * o / 1000))"
+		n=$((n + 1))
+	}
+	echo "event fp_elec addrun 1 Main board|SJ"
+	echo "wait_log 5000 fp elec: addrun 1 Main board|SJ done"
+	for b in "Kitchen 1" "Kitchen 2" "SW K" "SW S" "Desk 1" "Desk 2" "Outlet S" "Data 1"; do
+		pts
+		echo "event fp_elec addrun 1 Main board|$b$p"
+		echo "wait_log 5000 fp elec: addrun 1 Main board|$b$p done"
 	done
 	k=5
 	for b in HJ "SW H" "Hall A" "Hall B"; do
+		pts
 		echo "event fp_elec addrun $k Main board|$b$p"
 		echo "wait_log 5000 fp elec: addrun $k Main board|$b$p done"
 		k=$((k + 1))
@@ -268,6 +278,7 @@ C
 	# crowd past LEAD_NEAR, below)
 	k=10
 	for b in "Hall outlet 1" "Hall outlet 2" "Hall outlet 3" "Hall outlet 4"; do
+		pts
 		echo "event fp_elec addrun $k Main board|$b$p"
 		echo "wait_log 5000 fp elec: addrun $k Main board|$b$p done"
 		k=$((k + 1))
@@ -1137,11 +1148,9 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	kops, sc = ops["room 2"], "S(%s)" % let["Kitchen 1 + Kitchen 2"]
 	at = [i for i, s in enumerate(kops) if s == sc]
 	# (two without their circuit's number, both ends labelled: Kitchen 1's
-	# (K) from KJ (J1) and from the board (B); [FP_RUN_HANDLE_SHAPES] the
-	# board's straight in from the living room's corner beside its run to
-	# Kitchen 2, its label maybe in a listing)
+	# (K) from KJ (J1) and from the board (B))
 	assert len(at) >= 3 and all(re.fullmatch(r"(\d+: )?MMJ 3x1\.5S", kops[i - 1]) for i in at) and \
-			[kops[i - 1] for i in at].count("MMJ 3x1.5S") + kops.count("MMJ 3x1.5S  " + sc) == 2, (sc, kops)
+			[kops[i - 1] for i in at].count("MMJ 3x1.5S") == 2, (sc, kops)
 	# [FP_RUN_LABEL_ONE_LINE] (twins: each circuit's number before its own
 	# cable, the board-J1 runs of circuits 1 and 3)
 	tw = [s for v in ops.values() for s in v if s.startswith("1: none")]
