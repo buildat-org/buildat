@@ -246,7 +246,22 @@ cmd("frames 3", "event fp_elec cam3d 0 1400 -3500 0 5", "frames 10", "keypress F
 cmd("frames 3", 'click DropDownList "fp_mode"', "wait_log 3000 fp_mode open", "frames 3",
     'click Text "fp_mode: Editing"', "delay 500", "keypress O",
     "delay 300")
-step("dropdown_", 'click DropDownList "▼" 980 99', "wait_log 3000 dropdown_")
+# The properties' dropdowns, top first, and the targets line: those right
+# of 700 px (the toolbar's views and the palette's are left), the
+# toolbar's Mode, "fp_mode", not one wherever the toolbar's rows put it
+def props_dropdowns(name):
+    m = len(log())
+    cmd("frames 5", "event fp_touch_targets " + name)
+    r = until(lambda: re.search(r"fp shell: touch targets \(%s\): ([^\n]*)" % name,
+        log()[m:]), "the targets")
+    return sorted((d for d in (tuple(int(v) for v in e) for e in re.findall(
+        r'DropDownList "(?!fp_mode")[^"]*" (-?\d+) (-?\d+) (\d+) (\d+)', r.group(1)))
+        if d[0] > 700), key=lambda d: d[1]), r.group(1)
+def click_dropdown(d):
+    step("dropdown_", 'click DropDownList "*" %d %d' % (d[0] + d[2] // 2, d[1] + d[3] // 2),
+        "wait_log 3000 dropdown_")
+# The Object tool's kind, its panel's first
+click_dropdown(props_dropdowns("kind")[0][0])
 cmd("frames 3", 'click Text "curtain"')
 def view(label):
     m = step(r"fp_view \(%s\): 2d: the plan at (-?\d+), (-?\d+), (\d+) mm across" %
@@ -310,18 +325,10 @@ shots("closed")
 mesh = {0: until(lambda: seen().get(cid), "closed")}
 # Slid open by its panel's State dropdown
 step("fp_select: ", "event fp_select %d" % cid)
-m = len(log())
-cmd("frames 5", "event fp_touch_targets cur")
-r = until(lambda: re.search(r"fp shell: touch targets \(cur\): ([^\n]*)", log()[m:]),
-    "the targets")
-# (the properties' only one, right of 700 px: the toolbar's and the
-# palette's are left)
-dd = [d for d in (tuple(int(v) for v in e) for e in re.findall(
-    r'DropDownList "[^"]*" (-?\d+) (-?\d+) (\d+) (\d+)', r.group(1))) if d[0] > 700]
-assert len(dd) == 1, r.group(1)
-dx, dy, dw, dh = dd[0]
-step("dropdown_", 'click DropDownList "*" %d %d' % (dx + dw // 2, dy + dh // 2),
-    "wait_log 3000 dropdown_")
+# (the properties' only one)
+dd, line = props_dropdowns("cur")
+assert len(dd) == 1, line
+click_dropdown(dd[0])
 cmd("frames 5", 'click Text "slid open"')
 drape_is(cid, 1)
 mesh[1] = seen()[cid]

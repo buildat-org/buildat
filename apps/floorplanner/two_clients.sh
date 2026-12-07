@@ -76,9 +76,7 @@ exec 4> "$out/b.fifo"
 log_wait "$out/b.log" "Entered the plan|Login refused" 40 $cb
 echo quit >&3; exec 3>&-
 wait $ca
-# (the same settle: a dropdown pressed in the editor's first frames did not
-# open)
-printf '%s\n' "delay 500" "$edit" "wait_log 10000 Privileges:" "quit" >&4; exec 4>&-
+printf '%s\n' "$edit" "wait_log 10000 Privileges:" "quit" >&4; exec 4>&-
 wait $cb
 grep -a "is editing" "$out/fp.log" | sed 's/.*main *: //'
 ids=$(grep -a "pl (.*) is editing p1" "$out/fp.log" | sed 's/.*(\([0-9]*\)).*/\1/' | sort -u | wc -l)

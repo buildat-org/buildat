@@ -2487,7 +2487,7 @@ do
 			return
 		elseif not doc.can("edit") then
 			doc.notice(doc.can("can_edit") and
-					"Viewing: switch to Editing in the menu to paste" or
+					"Viewing: switch to Editing in the toolbar to paste" or
 					"Viewing only: no edit privilege", "error")
 			return
 		end
@@ -3194,7 +3194,7 @@ local function set_tool(t, toggle)
 	local tl = E.tools[t]
 	if t ~= "select" and not (tl and tl.viewer_ok) and not doc.can("edit") then
 		doc.notice(doc.can("can_edit") and
-				"Viewing: switch to Editing in the menu to use that tool" or
+				"Viewing: switch to Editing in the toolbar to use that tool" or
 				"Viewing only: no edit privilege", "error")
 		return
 	end
@@ -5051,9 +5051,11 @@ refresh_panels = function()
 	if S.suspended then
 		return
 	end
-	-- A field being typed in is not pulled from under the typing; the
-	-- rebuild waits for the next change after it
-	if doc.typing() then
+	-- A field being typed in is not pulled from under the typing, nor an
+	-- open dropdown from under its pick (another's join, a packet: a
+	-- toolbar's Mode pressed in the plan's first frames did not open); the
+	-- rebuild waits until they are done
+	if doc.typing() or panel.popup_up() then
 		S.panels_stale = true
 		return
 	end
@@ -8767,7 +8769,7 @@ function M.update(dt)
 	end
 	panel.sweep()
 	E.fit_pause()
-	if S.panels_stale and not doc.typing() then
+	if S.panels_stale and not doc.typing() and not panel.popup_up() then
 		refresh_panels()
 	elseif S.props_stale and not doc.typing() then
 		M.refresh_props()

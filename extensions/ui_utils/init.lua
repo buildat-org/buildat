@@ -1727,7 +1727,8 @@ function M.safe.dropdown(parent, choices, current, on_choose, options)
 		if i ~= index and values[i] ~= nil then
 			index = i
 			picked = function()
-				local had = drop:HasFocus()
+				-- (removed since: a screen rebuilt once the popup closed)
+				local had = not gone(drop) and drop:HasFocus()
 				on_choose(values[i], i)
 				-- Moved on purpose (a page drawn again, a field to fill)
 				if gone(drop) or drop:HasFocus() ~= had then
@@ -1767,6 +1768,19 @@ end
 
 function M.safe.dropdown_open()
 	return drop_open or escape_taken
+end
+
+-- Whether a dropdown's popup is up at this moment: dropdown_open() is as
+-- of the last Update, and a press since has opened one already (a screen
+-- rebuilt from under it closes it)
+function M.safe.dropdown_up()
+	for _, d in ipairs(drops) do
+		local ok, up = pcall(drop_state, d)
+		if ok and up then
+			return true
+		end
+	end
+	return false
 end
 
 -- Every dropdown's popup closed, with no pick

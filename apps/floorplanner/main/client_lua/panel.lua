@@ -225,6 +225,11 @@ function M.popup_open()
 	return ui_utils.dropdown_open()
 end
 
+-- Whether one is up now, opened by a press this frame too
+function M.popup_up()
+	return ui_utils.dropdown_up()
+end
+
 function M.close_popup()
 	ui_utils.close_dropdowns()
 end

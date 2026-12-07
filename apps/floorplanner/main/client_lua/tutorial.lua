@@ -139,7 +139,7 @@ return function(doc)
 				"- Press \"New plan\"",
 				function() return doc.in_plan end},
 		{function() return "A plan opens for viewing, so nothing changes by " ..
-				"accident.\n- " .. (S().touch and
+				"accident.\n- " .. ((S().touch or ed() and ed().sh.viewing()) and
 				"Press \"Start editing\" at the top right" or
 				"Pick \"Editing\" in the dropdown at the end of the toolbar") end,
 				function() return doc.can("edit") end},

@@ -322,7 +322,7 @@ log = [open("%s/f%d.log" % (t, n), errors="replace").read() for n in (1, 2, 3, 4
 def lines(i, pat):
     return [m for m in re.findall(pat, log[i]) if "cmdseq" not in m]
 refused = lines(0, r"fp notice: error: Image refused: ([^\n]*)")
-want = ["You are viewing: switch to Editing in the menu",
+want = ["You are viewing: switch to Editing in the toolbar",
     "The picture is over 4 MiB", "The picture is 3000 x 8 pixels; 2048 a side at most",
     "Not a PNG or a JPEG picture", "The picture does not decode"]
 assert refused == want, refused

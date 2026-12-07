@@ -51,7 +51,7 @@ event fp_sel_dump
 C
 	ctrl V
 	cat <<C
-wait_log_any 3000 Viewing: switch to Editing in the menu to paste
+wait_log_any 3000 Viewing: switch to Editing in the toolbar to paste
 $(fp_mode)
 wait_log 5000 Privileges:
 frames 3

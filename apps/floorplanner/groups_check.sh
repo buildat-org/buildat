@@ -129,6 +129,7 @@ for w in viewing editing back; do
 	targets a6.log $w | grep -q 'DropDownList "fp_mode"' || fail "a's toolbar, $w: no Mode dropdown ($tmp/a6.log)"
 done
 last a6.log "Privileges:" | grep -qw edit && fail "a not back to viewing ($tmp/a6.log)"
+targets b6.log viewer | grep -q 'Button "Menu' || fail "no toolbar read for b ($tmp/b6.log)"
 targets b6.log viewer | grep -q '"fp_mode"' && fail "b, a viewer, has the Mode dropdown ($tmp/b6.log)"
 grep -a "touch targets" "$tmp/a6.log" "$tmp/b6.log" | grep -q 'Button "IDs"' && fail "an IDs button"
 echo "ok: the toolbar's Mode dropdown views and edits, none for a viewer, no IDs"

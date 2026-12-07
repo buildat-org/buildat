@@ -81,7 +81,13 @@ a(tap, "Button", "Don't add"); a("waitlog", "server window: closed", 10); fr(5)
 a(tap, "LineEdit", ""); fr(3)
 a("type", "phoneplan"); a("key", "Enter")
 a("waitlog", "Entered the plan phoneplan", 30)
-a(tap, "Button", "Start editing")
+# The shell's corner button on a touchscreen, the toolbar's Mode
+# dropdown on a desktop ([FP_TOOLBAR_MODE])
+if touch:
+    a(tap, "Button", "Start editing")
+else:
+    a("click", "DropDownList", "fp_mode"); a("waitlog", "fp_mode open", 5); fr(3)
+    a("click", "Text", "fp_mode: Editing")
 if touch:
     a("waitlog", "fp shell on", 20)
     a("waitlog", "fp shell: pixels", 10); fr(10)

@@ -1785,7 +1785,7 @@ struct Module: public interface::Module
 	ss_ edit_refusal(network::PeerId peer)
 	{
 		return role_edits(peer_role(peer)) ?
-				"You are viewing: switch to Editing in the menu" :
+				"You are viewing: switch to Editing in the toolbar" :
 				"You cannot edit this plan";
 	}
 
