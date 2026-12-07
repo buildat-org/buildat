@@ -1159,9 +1159,15 @@ local function plans_in_order()
 	return rows
 end
 
+-- A row's columns' room: its inside less the paddings and the star
+local function row_rest(width)
+	return width - 12 - (ROW_H + 6)
+end
+
 -- A row: a click opens the plan, one on its star (an account's, not a
 -- guest's) makes it a favourite or no longer. `width` the row's inside;
--- `wide` columns, else the name over the rest
+-- `wide` columns, else the name over the rest. Returns the row and its
+-- name's cell
 local function plan_row(list, p, width, wide)
 	local row = list:CreateChild("Button")
 	row:SetStyleAuto()
@@ -1184,9 +1190,10 @@ local function plan_row(list, p, width, wide)
 	local role = (ROLE_TEXT[p.role] or p.role) .. (p.owner ~= "" and
 			p.role ~= "owner" and ", " .. p.owner .. "'s" or "")
 	local here = p.here > 0 and p.here .. " here" or ""
-	local rest = width - 12 - (ROW_H + 6)
+	local rest = row_rest(width)
+	local name
 	if wide then
-		cell(row, p.name, math.floor(rest * 0.46))
+		name = cell(row, p.name, math.floor(rest * 0.46))
 		cell(row, role, math.floor(rest * 0.26), DIM)
 		cell(row, here, math.floor(rest * 0.1), DIM)
 		cell(row, age_text(p.age), math.floor(rest * 0.18) - 18, DIM)
@@ -1195,7 +1202,7 @@ local function plan_row(list, p, width, wide)
 		-- (each line a cell as high as a wide row's: in a lower one the
 		-- clip took an underscore's stroke)
 		col:SetLayout(magic.LM_VERTICAL, 0, magic.IntRect(0, 0, 0, 0))
-		cell(col, p.name, rest)
+		name = cell(col, p.name, rest)
 		local more = {role}
 		for _, s in ipairs({here, age_text(p.age)}) do
 			if s ~= "" then
@@ -1225,7 +1232,7 @@ local function plan_row(list, p, width, wide)
 	magic.SubscribeToEvent(row, "Released", function()
 		open_plan(p.name, false)
 	end)
-	return row
+	return row, name
 end
 
 local show_plans
@@ -1344,14 +1351,39 @@ show_plans = function(message)
 	local inner = w.width - 32 - list.verticalScrollBar.width - 8
 	local wide = inner >= 460
 	local rows = plans_in_order()
-	local function fill()
+	-- [FP_PLAN_LIST_LONG_NAME]: a row whose name is wider than the wide
+	-- row's name column takes the two lines; each row's height kept for
+	-- the list's. (The text's own width its minWidth: the page's layout
+	-- stretches its width)
+	local row_wide, heights = {}, {}
+	if wide then
+		local probe = w:CreateChild("Text")
+		probe:SetStyleAuto()
+		local name_w = math.floor(row_rest(inner) * 0.46)
+		for _, p in ipairs(rows) do
+			probe:SetText(p.name)
+			row_wide[p] = probe.minWidth <= name_w
+		end
+		probe:Remove()
+	end
+	for i, p in ipairs(rows) do
+		heights[i] = row_wide[p] and ROW_H or ROW_H * 2 - 4
+	end
+	-- (`first`: the rows built logged, for a check, not each typed letter's)
+	local function fill(first)
 		list:RemoveAllItems()
 		local want = plan_name(plan_filter):lower()
 		local shown = {}
 		for _, p in ipairs(rows) do
 			if p.name:lower():find(want, 1, true) then
 				shown[#shown + 1] = p
-				list:AddItem(plan_row(list, p, inner, wide))
+				local row, c = plan_row(list, p, inner, row_wide[p])
+				list:AddItem(row)
+				if first then
+					log:info("Plan row " .. p.name .. ": h " .. row.height ..
+							", its name " .. c:GetChild(0).minWidth .. " px in " ..
+							c.width)
+				end
 			end
 		end
 		-- What a check reads: the rows in order, a favourite starred
@@ -1363,7 +1395,7 @@ show_plans = function(message)
 				#rows .. ": " .. table.concat(names, ", "))
 		return #shown
 	end
-	local n = fill()
+	local n = fill(true)
 	list:SetFixedHeight(0)
 	local empty = page_text(w, #rows == 0 and "There are no plans yet" or
 			"No plan has that in its name")
@@ -1382,9 +1414,12 @@ show_plans = function(message)
 	-- page's other lines, three rows at least.
 	-- simplified: measured once; a window resized meanwhile keeps it
 	local room = magic.ui.root.height - (w.height - list.height) - 16
-	local h = wide and ROW_H or ROW_H * 2 - 4
-	list:SetFixedHeight(math.max(math.min(#rows, 3) * h + 8,
-			math.min(room, #rows * h + 8)))
+	local three, all = 0, 0
+	for i, h in ipairs(heights) do
+		all = all + h
+		three = i <= 3 and all or three
+	end
+	list:SetFixedHeight(math.max(three + 8, math.min(room, all + 8)))
 	list.visible = #rows > 0
 	if scrolled then
 		list.viewPosition = magic.IntVector2(0, scrolled)
