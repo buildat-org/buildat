@@ -2609,6 +2609,10 @@ end
 -- with the lines
 local labels_node = scene:CreateChild("ElecLabels")
 local label_font = magic.cache:GetResource("Font", buildat.font_sans)
+-- simplified: the labels' own material (over the scene, [FP_EL_LAYERS_ON_TOP])
+-- assumes a TrueType font_sans (ALPHAMAP set by hand in
+-- fp_top_text_tech.xml; Text3D sets defines only on its default); an SDF
+-- font would need SIGNED_DISTANCE_FIELD and its effect's defines there
 local label_material = magic.cache:GetResource("Material", "main/fp_top_text.xml")
 -- A Text3D's em at scale 1 in world units: its size in points at 96 DPI,
 -- a pixel 1/128 (Urho3D's Text3D)

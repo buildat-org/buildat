@@ -3,7 +3,7 @@
 # cost: ~1 min (2026-11-29)
 # covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/electrical.lua apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/overlay.lua apps/floorplanner/main/client_data/fp_dim.xml apps/floorplanner/main/client_data/fp_dim_objects.xml apps/floorplanner/main/client_data/fp_top.xml apps/floorplanner/main/client_data/fp_top_tech.xml apps/floorplanner/main/client_data/fp_top_text.xml apps/floorplanner/main/client_data/fp_top_text_tech.xml
 # [FP_ELECTRICAL] (6) The Electrical view's View panel, on
-# electrical_check.sh's case: an object whose top is 1 mm under the cut,
+# electrical_check.sh's case: an object whose top is 2 mm under the cut,
 # under a ceiling box and its runs: the layer drawn over it, the object
 # dimmed ([FP_EL_LAYERS_ON_TOP]); every label kind turned on and counted (a
 # run's conductors, cable, circuit and length, a box's height, name and
@@ -63,7 +63,7 @@ sync 5000
 event fp_elec view 2000 2000 3000 select
 frames 10
 screenshot $t/top_without.png
-event fp_elec object 2000 2000 1000 800 1199
+event fp_elec object 2000 2000 1000 800 1198
 wait_log 5000 fp elec: object
 sync 5000
 event fp_elec view 2000 2000 3000 select
@@ -388,25 +388,31 @@ print("object nodes on: hidden %s, after a rebuild %s, in 3D %s, normal %s" %
 assert nodes("hidden") == (0, 2) and nodes("hidden2") == (0, 2), (nodes("hidden"), nodes("hidden2"))
 assert nodes("left3d") == (1, 2) and nodes("normal") == (2, 2), (nodes("left3d"), nodes("normal"))
 # [FP_EL_LAYERS_ON_TOP] An object at Living A's lamp, 1000 x 800, its top
-# 1 mm under the cut (1199), under the lamp and its runs (the shot's
-# middle, 0.3 px a mm): in its rect the coloured pixels (the runs, the
-# lamp, a circuit number) as many as without it; its top the dims'
-# colour, as the 750 mm object's (a patch clear of the notices), not its
-# own grey (it drew over the layer, undimmed)
+# 2 mm under the cut (1198: between the dims at 2.5 mm and the camera's
+# near plane at 1 mm), under the lamp and its runs (the shot's middle,
+# 0.3 px a mm): the lamp symbol's blue pixels (its 40 px square) and the
+# runs' red ones (and their circuit number's) in the object's rect, each
+# as many as without it; its top the dims' colour, as the 750 mm
+# object's (a patch clear of the notices), not its own grey (it drew
+# over the layer, undimmed)
 def patch(png, x0, x1, y0, y1):
 	im = Image.open(png).convert("RGB")
 	return [im.getpixel((x, y)) for y in range(y0, y1) for x in range(x0, x1)]
-def coloured(png):
-	return sum(max(p) - min(p) > 60 for p in patch(png, 652, 948, 332, 568))
+def lamp_px(png):
+	return sum(p[2] - p[0] > 80 for p in patch(png, 780, 820, 430, 470))
+def run_px(png):
+	return sum(p[0] - p[2] > 80 for p in patch(png, 652, 948, 332, 568))
 def median(ps):
 	return [sorted(p[i] for p in ps)[len(ps) // 2] for i in range(3)]
-cw, ct = coloured(t + "/top_without.png"), coloured(t + "/top.png")
+lw, lt = lamp_px(t + "/top_without.png"), lamp_px(t + "/top.png")
+rw, rt = run_px(t + "/top_without.png"), run_px(t + "/top.png")
 top = median(patch(t + "/top.png", 670, 760, 490, 560))
 low = median(patch(t + "/top.png", 1250, 1390, 100, 200))
-print("an object 1 mm under the cut: coloured pixels over it %d (%d without it); its top %s, the low object's %s" %
-		(ct, cw, top, low))
-assert cw > 100 and ct >= 0.9 * cw, (cw, ct)
-assert max(abs(a - b) for a, b in zip(top, low)) <= 4, (top, low)
+print("an object 2 mm under the cut: the lamp's pixels over it %d (%d without it), the runs' %d (%d); its top %s, the low object's %s" %
+		(lt, lw, rt, rw, top, low))
+assert lw > 30 and lt >= 0.9 * lw, ("the lamp symbol", lw, lt)
+assert rw > 100 and rt >= 0.9 * rw, ("the runs", rw, rt)
+assert max(abs(a - b) for a, b in zip(top, low)) <= 4, ("the object's dim", top, low)
 # The panel's toggle: Conductors on, by the click; folded and opened
 assert labels("clicked")["conductors"] == 15 and labels("clicked")["cable"] == 0, labels("clicked")
 # The settings, exported and imported
