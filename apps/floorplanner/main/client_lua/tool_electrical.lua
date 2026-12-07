@@ -3569,7 +3569,7 @@ local function build_lines(y)
 			else
 				left[#left + 1] = {id = id, pts = pts, col = col, group = group, bl = bl,
 					fall = long > 0 and {mx, mz, ux, uz} or nil,
-					text =entry_text(#group, cab, on(2), lens, same_len, unchk, conds),
+					text = entry_text(#group, cab, on(2), lens, same_len, unchk, conds),
 					last = function()
 						owner = id
 						for _, r in ipairs(bl) do
@@ -3730,11 +3730,11 @@ local function build_lines(y)
 	-- points along its run, 8 ways, some units off; a spot's entries the
 	-- leftovers within reach, the nearest first, each taken while the
 	-- listing's rectangle with it meets nothing and a point of each of its
-	-- entries' runs is off it for their ticks. The spot taking the most first (then the
-	-- shortest leaders), then the next, until none takes one; then so with
-	-- a longer reach and further spots; the rest where they went. A
-	-- listing's entries in the order their leaders land along its side,
-	-- two whose leaders cross swapped.
+	-- entries' runs is off it for their ticks. The spot taking the most
+	-- first (then the shortest leaders), then the next, until none takes
+	-- one; then so with a longer reach and further spots; the rest where
+	-- they went. A listing's entries in the order their leaders land along
+	-- its side, two whose leaders cross swapped.
 	-- simplified: greedy over a fixed few spots a leftover (its middle × 8
 	-- ways × 2 distances, then 3 points × 8 × 4), so a listing may miss a
 	-- free place between them; a listing's rectangle as wide as its widest
@@ -3872,10 +3872,14 @@ local function build_lines(y)
 		end
 		-- (m's lands for a listing r whose leaders start at x: each off r,
 		-- a leader to it from anywhere on r's side inside a drawing with
-		-- them; spot's test and the leaders', so that an entry taken lands)
-		local function fits(m, r, x)
+		-- them; spot's test and the leaders', so that an entry taken lands;
+		-- any: the first alone)
+		local function fits(m, r, x, any)
 			local out = {}
 			for _, l in ipairs(m.lands) do
+				if any and out[1] then
+					break
+				end
 				local p = l.p
 				local z0, z1 = math.min(p[2], r.cz - r.hh), math.max(p[2], r.cz + r.hh)
 				local lead = {cx = (p[1] + x) / 2, cz = (z0 + z1) / 2, ux = 1, uz = 0,
@@ -3920,7 +3924,7 @@ local function build_lines(y)
 				local ok = not meets(r) and not meets(r, runs_grid, mine) and
 						not meets(r, kept_grid, nil, mine)
 				for _, m in ipairs(took) do
-					ok = ok and framed(r, nil, m.id) and fits(m, r, ax)[1] ~= nil
+					ok = ok and framed(r, nil, m.id) and fits(m, r, ax, true)[1] ~= nil
 				end
 				if ok then
 					w, h, sum = nw, nh, sum + c.d

@@ -134,8 +134,9 @@ print("W1-W2's labels on the room's side of its wall, next to the run")
 # run labels meeting a symbol or another label fewer than before (and
 # none); no entry meeting a symbol, a label or ticks (those left where
 # they went too), each with its leader and ticks in the lines, none of a
-# listing crossing, none over its own run's line; the twin's entry each circuit a line, the lines
-# after the first indented, none over 30 characters with the indent
+# listing crossing, none over its own run's line; the twin's entry each
+# circuit a line, the lines after the first indented, none over 30
+# characters with the indent
 def lists(tag):
 	m = re.search(r"fp elec lists %s screen: listings (\d+), entries (\d+), fallback (\d+), "
 			r"meets (\d+), no leader (\d+), no ticks (\d+), crossings (\d+), on own line (\d+), "
