@@ -181,7 +181,7 @@ for p in "${T}1e ${T}1g" "Haus_v2 Haus_v4"; do
 done
 
 # 5. [FP_PLAN_LIST_LONG_NAME]: a 40-character name's row two lines, its name
-# within the line; the short names' rows one
+# within its cell; a short name's row one
 long=Abcdefghij_abcdefghij_2026-12-07_1704_xy
 {
 	echo "wait_log_any 60000 Snapshot:"
@@ -196,11 +196,18 @@ long=Abcdefghij_abcdefghij_2026-12-07_1704_xy
 	echo quit
 } > "$out/long.cmds"
 client a long.log "$out/long.cmds" BUILDAT_FP_PLAN=Haus_v2
-two=$(lines long.log "Plan row on two lines" | sed 's/.*Plan row on two lines: //' | sort -u)
-set -- $(echo "$two" | sed 's/.*its name \([0-9]*\) px, the line \([0-9]*\))/\1 \2/')
-[ "$(echo "$two" | sed 's/ (.*//')" = "$long" ] && [ $# = 2 ] && [ "$1" -le "$2" ] ||
-	fail "the rows on two lines: ${two:-none}, want only $long, its name within the line"
-echo "ok: $long's row on two lines (its name $1 px in $2), the rest one"
+# The rows built: a two-line row 56 high, a one-line 30; each name within
+# its cell
+row() {
+	lines long.log "Plan row $1: " | tail -1 |
+		sed 's/.*: h \([0-9]*\), its name \([0-9]*\) px in \([0-9]*\)$/\1 \2 \3/'
+}
+for r in "$long 56" "p05 30"; do
+	set -- $r $(row "${r% *}")
+	[ $# = 5 ] && [ "$3" = "$2" ] && [ "$4" -le "$5" ] ||
+		fail "the row of $1: h ${3:-?}, its name ${4:-?} px in ${5:-?}; want h $2, the name within its cell"
+	echo "ok: $1's row h $3, its name $4 px in its cell's $5"
+done
 if grep -aq "Crash: SIG\|stack traceback" "$out"/*.log; then
 	fail "$(grep -al "Crash: SIG\|stack traceback" "$out"/*.log | head -1)"
 fi

@@ -1166,7 +1166,8 @@ end
 
 -- A row: a click opens the plan, one on its star (an account's, not a
 -- guest's) makes it a favourite or no longer. `width` the row's inside;
--- `wide` columns, else the name over the rest
+-- `wide` columns, else the name over the rest. Returns the row and its
+-- name's cell
 local function plan_row(list, p, width, wide)
 	local row = list:CreateChild("Button")
 	row:SetStyleAuto()
@@ -1190,8 +1191,9 @@ local function plan_row(list, p, width, wide)
 			p.role ~= "owner" and ", " .. p.owner .. "'s" or "")
 	local here = p.here > 0 and p.here .. " here" or ""
 	local rest = row_rest(width)
+	local name
 	if wide then
-		cell(row, p.name, math.floor(rest * 0.46))
+		name = cell(row, p.name, math.floor(rest * 0.46))
 		cell(row, role, math.floor(rest * 0.26), DIM)
 		cell(row, here, math.floor(rest * 0.1), DIM)
 		cell(row, age_text(p.age), math.floor(rest * 0.18) - 18, DIM)
@@ -1200,7 +1202,7 @@ local function plan_row(list, p, width, wide)
 		-- (each line a cell as high as a wide row's: in a lower one the
 		-- clip took an underscore's stroke)
 		col:SetLayout(magic.LM_VERTICAL, 0, magic.IntRect(0, 0, 0, 0))
-		cell(col, p.name, rest)
+		name = cell(col, p.name, rest)
 		local more = {role}
 		for _, s in ipairs({here, age_text(p.age)}) do
 			if s ~= "" then
@@ -1230,7 +1232,7 @@ local function plan_row(list, p, width, wide)
 	magic.SubscribeToEvent(row, "Released", function()
 		open_plan(p.name, false)
 	end)
-	return row
+	return row, name
 end
 
 local show_plans
@@ -1354,27 +1356,34 @@ show_plans = function(message)
 	-- the list's. (The text's own width its minWidth: the page's layout
 	-- stretches its width)
 	local row_wide, heights = {}, {}
-	local probe = w:CreateChild("Text")
-	probe:SetStyleAuto()
-	local name_w = math.floor(row_rest(inner) * 0.46)
-	for i, p in ipairs(rows) do
-		probe:SetText(p.name)
-		row_wide[p] = wide and probe.minWidth <= name_w
-		heights[i] = row_wide[p] and ROW_H or ROW_H * 2 - 4
-		if wide and not row_wide[p] then
-			log:info("Plan row on two lines: " .. p.name .. " (its name " ..
-					probe.minWidth .. " px, the line " .. row_rest(inner) .. ")")
+	if wide then
+		local probe = w:CreateChild("Text")
+		probe:SetStyleAuto()
+		local name_w = math.floor(row_rest(inner) * 0.46)
+		for _, p in ipairs(rows) do
+			probe:SetText(p.name)
+			row_wide[p] = probe.minWidth <= name_w
 		end
+		probe:Remove()
 	end
-	probe:Remove()
-	local function fill()
+	for i, p in ipairs(rows) do
+		heights[i] = row_wide[p] and ROW_H or ROW_H * 2 - 4
+	end
+	-- (`first`: the rows built logged, for a check, not each typed letter's)
+	local function fill(first)
 		list:RemoveAllItems()
 		local want = plan_name(plan_filter):lower()
 		local shown = {}
 		for _, p in ipairs(rows) do
 			if p.name:lower():find(want, 1, true) then
 				shown[#shown + 1] = p
-				list:AddItem(plan_row(list, p, inner, row_wide[p]))
+				local row, c = plan_row(list, p, inner, row_wide[p])
+				list:AddItem(row)
+				if first then
+					log:info("Plan row " .. p.name .. ": h " .. row.height ..
+							", its name " .. c:GetChild(0).minWidth .. " px in " ..
+							c.width)
+				end
 			end
 		end
 		-- What a check reads: the rows in order, a favourite starred
@@ -1386,7 +1395,7 @@ show_plans = function(message)
 				#rows .. ": " .. table.concat(names, ", "))
 		return #shown
 	end
-	local n = fill()
+	local n = fill(true)
 	list:SetFixedHeight(0)
 	local empty = page_text(w, #rows == 0 and "There are no plans yet" or
 			"No plan has that in its name")
