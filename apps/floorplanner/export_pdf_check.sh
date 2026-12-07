@@ -184,8 +184,9 @@ C
 	# Data 2's left out: with nine boxes bundled, the one-line run labels
 	# left Hall B's marker no spot); [FP_PDF_ROOM_SPLIT] and
 	# HJ's, SW H's, Hall A's and Hall B's on spare circuits 5..8: a crowd
-	# past LEAD_NEAR)
-	p="|5850 3850"
+	# past LEAD_NEAR) (the point twice: straight through it, where a lone
+	# point is an arc as deep, [FP_RUN_HANDLE_SHAPES])
+	p="|5850 3850|5850 3850"
 	for b in SJ "Kitchen 1$p" "Kitchen 2$p" "SW K$p" "SW S$p" "Desk 1$p" "Desk 2$p" \
 			"Outlet S$p" "Data 1$p"; do
 		echo "event fp_elec addrun 1 Main board|$b"
@@ -1136,9 +1137,11 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	kops, sc = ops["room 2"], "S(%s)" % let["Kitchen 1 + Kitchen 2"]
 	at = [i for i, s in enumerate(kops) if s == sc]
 	# (two without their circuit's number, both ends labelled: Kitchen 1's
-	# (K) from KJ (J1) and from the board (B))
+	# (K) from KJ (J1) and from the board (B); [FP_RUN_HANDLE_SHAPES] the
+	# board's straight in from the living room's corner beside its run to
+	# Kitchen 2, its label maybe in a listing)
 	assert len(at) >= 3 and all(re.fullmatch(r"(\d+: )?MMJ 3x1\.5S", kops[i - 1]) for i in at) and \
-			[kops[i - 1] for i in at].count("MMJ 3x1.5S") == 2, (sc, kops)
+			[kops[i - 1] for i in at].count("MMJ 3x1.5S") + kops.count("MMJ 3x1.5S  " + sc) == 2, (sc, kops)
 	# [FP_RUN_LABEL_ONE_LINE] (twins: each circuit's number before its own
 	# cable, the board-J1 runs of circuits 1 and 3)
 	tw = [s for v in ops.values() for s in v if s.startswith("1: none")]
