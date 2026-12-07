@@ -19,7 +19,8 @@
 # fewer run labels meeting something; the entries off the symbols, labels
 # and ticks and their own runs' lines, each one's leader and ticks drawn,
 # the leaders not crossing, the twin's entry wrapped a circuit a line,
-# indented. Entries made of given values wrapped at two spaces and at
+# indented ([FP_TICK_N_PE] each run's N and PE marks at the end on its
+# label's side, a listing's leader's). Entries made of given values wrapped at two spaces and at
 # spaces, the indent counted. Shots of the curves, of the stacks, of the
 # wall's run and of the fan without and with listings (KEEP_TMP=1 keeps
 # them).
@@ -73,6 +74,7 @@ screenshot $t/lists_before.png
 event fp_elec listing on
 frames 10
 event fp_elec lists after
+event fp_elec twins lists
 screenshot $t/lists.png
 event fp_elec wraps
 quit
@@ -164,6 +166,13 @@ assert wraps == ["1: MMJ 3x1.5S  0.6 m|  PE N L1 L2 L3 S(A)",
 		"1: MMJ 3x1.5S  -|  + 2: MMJ 3x1.5S|  PE N L1 S(AB)",
 		"0.6 m", "1: 0.6 m", "1: 0.6 m  unchecked  PE N L1|  + 2: PE N L2", "1 + 2"], wraps
 print("entries of given values: %s" % wraps)
+# [FP_TICK_N_PE] Every run's marks (a listing's ticks' too) at the end on
+# its label's side: a listing's its leader's start
+sides = re.findall(r"fp elec twins lists: (.+?) \|.*\| marks (\S*) \| side (\d+)/(\d+)(L?)", log)
+odd = [x for x in sides if x[2] != x[3] or int(x[3]) != len(x[1].replace("/", ""))]
+listed = [x for x in sides if x[4] and int(x[3]) > 0]
+assert sides and not odd and listed, (odd, listed, len(sides))
+print("marks on the label's side, %d listings' ticks marked: %s" % (len(listed), listed[0]))
 PY
 echo "PASS: run labels on their open side next to the run, off the walls; a crowded stack run's labels along it; those with no free spot in listings with leaders"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/curves.png $t/stacks.png $t/wall.png $t/lists_before.png $t/lists.png"; fi

@@ -136,10 +136,10 @@ assert "fp elec: datacase done" in log, re.findall(r"fp elec: datacase.*", log)
 # JA-JB the two circuits' twins
 twins = re.findall(r"fp elec twins case: (\S+ c\d) \| twins ([^|]*)\|", log)
 assert ("JA-JB c1", "JA-JB c1, JB-JA c2 ") in twins, twins
-# [FP_TICK_N_PE] A data cable's ticks plain (1 seg each, no ball or bar)
+# [FP_TICK_N_PE] A data cable's ticks plain ("/" each: no dot, no bar)
 marks = dict(re.findall(r"fp elec twins case: (.+?) \|.*\| marks (\S*)", log))
-assert marks["JA-JB c1"] == "1,1" and \
-	all(marks[k] == "1" for k in ("R1-JA c1", "JB-R3 c1", "R2-JA c2", "JB-R4 c2")), marks
+assert marks["JA-JB c1"] == "//" and \
+	all(marks[k] == "/" for k in ("R1-JA c1", "JB-R3 c1", "R2-JA c2", "JB-R4 c2")), marks
 # The listing: CAT5E every run's length and both slacks; one conduit JA-JB
 # ([FP_CONDUIT_AUTO_SIZE]: its two 5.5 mm cables 30 % of a 20 mm one's
 # inner area, over 35 % of a 16 mm one's: 20 mm), one cable alone 16 mm

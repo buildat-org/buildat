@@ -215,6 +215,25 @@ local TWIN_RUNS = {{1, "Main board", "J1", 2}, {2, "Main board", "J1", 2},
 	{3, "Main board", "J1", 2}, {1, "J1", "J2", 2}, {2, "J2", "J1", 2},
 	{1, "J2", "Lamp A", 2}, {2, "J2", "Lamp B", 2}, {3, "J1", "Lamp C", 2}}
 
+-- [FP_TICK_N_PE] (electrical_twin_check, south of the twin case) a
+-- three-phase circuit, two 2-gang switch boxes switching four lamps
+-- behind TJ2, an outlet there too: TJ1-TJ2 nine conductors (PE N L1 L2
+-- L3 and four switched lives), a lamp's run a switched live, N and PE
+local TICK_BOXES = {
+	{"TJ1", R.junction, 2500, 800}, {"TJ2", R.junction, 4500, 800},
+	{"TS1", R.switch, 2200, 0, 2200, 1000, 1050, {gangs = 2}},
+	{"TS2", R.switch, 2800, 0, 2800, 1000, 1050, {gangs = 2}},
+	{"TO", R.outlet, 6000, 800, 5000, 800, 300},
+}
+local TICK_CONTROLS = {{"TS1", 1, {"TL1"}}, {"TS1", 2, {"TL2"}}, {"TS2", 1, {"TL3"}},
+	{"TS2", 2, {"TL4"}}}
+local TICK_RUNS = {{7, "Main board", "TJ1", 2}, {7, "TJ1", "TS1", 2}, {7, "TJ1", "TS2", 2},
+	{7, "TJ1", "TJ2", 2}, {7, "TJ2", "TO", 2}}
+for k = 1, 4 do
+	TICK_BOXES[#TICK_BOXES + 1] = {"TL" .. k, R.ceiling, 3900 + 400 * k, 1500}
+	TICK_RUNS[#TICK_RUNS + 1] = {7, "TJ2", "TL" .. k, 2}
+end
+
 -- Data through junction boxes (electrical_data_check): two data circuits
 -- in conduit from RJ45 outlets on the west wall through JA and JB to the
 -- east wall's, sharing JA-JB (circuit 2's drawn from JB); a power run to
@@ -902,6 +921,9 @@ local function ctl_command(cmd, arg)
 		log:info("fp elec conduits " .. arg .. ": end")
 	elseif cmd == "twincase" then
 		build_case(TWIN_BOXES, {}, TWIN_CIRCUITS, TWIN_RUNS, {}, "twincase")
+	elseif cmd == "tickcase" then
+		build_case(TICK_BOXES, TICK_CONTROLS, {{7, "Ticks", {cond = 31}}}, TICK_RUNS, {},
+				"tickcase")
 	elseif cmd == "datacase" then
 		build_case(DATA_BOXES, {}, DATA_CIRCUITS, DATA_RUNS, {}, "datacase")
 	elseif cmd == "sidecase" then
@@ -1139,6 +1161,24 @@ local function ctl_command(cmd, arg)
 			return true
 		end
 		local lines = {}
+		-- ([FP_TICK_N_PE] side: of the marked ticks, how many have their
+		-- mark's end on the label's side of the run's line (its first
+		-- block's, a listing's leader's start), "L" a listing's)
+		local function side(id, lt)
+			local l = label_at()[id]
+			local ref = lt.from or lt.blocks and lt.blocks[1] and {lt.blocks[1].cx, lt.blocks[1].cz}
+			local k, m = 0, 0
+			for _, e in ipairs(lt.ends or {}) do
+				if e and ref and l then
+					local function n(x, z)
+						return (x - l[1]) * -l[4] + (z - l[2]) * l[3]
+					end
+					m = m + 1
+					k = k + (n(e[1], e[2]) * n(ref[1], ref[2]) > 0 and 1 or 0)
+				end
+			end
+			return k .. "/" .. m .. (lt.from and "L" or "")
+		end
 		for id, pts in pairs(drawn) do
 			local tw, lt = twins[id], label_text()[id] or {}
 			local p = pts[math.max(1, math.floor(#pts / 4))]
@@ -1148,12 +1188,12 @@ local function ctl_command(cmd, arg)
 				t[#t + 1] = name(m)
 			end
 			lines[#lines + 1] = string.format("%s | twins %s | ticks %s | over '%s' | " ..
-					"cond '%s' | own %d '%s' '%s' | at %.1f %.1f | rgb %d %d %d | marks %s", name(id),
+					"cond '%s' | own %d '%s' '%s' | at %.1f %.1f | rgb %d %d %d | marks %s | side %s", name(id),
 					table.concat(t, ", "), tostring(lt.ticks), (lt.over or ""):gsub("\n", " / "),
 					lt.cond or "", math.min(der.runs[id].count or 0, 8),
 					el.items_short(der.runs[id].items, der), der.runs[id].cable, p[1], p[2],
 					math.floor(col.r * 255 + 0.5), math.floor(col.g * 255 + 0.5),
-					math.floor(col.b * 255 + 0.5), table.concat(lt.marks or {}, ","))
+					math.floor(col.b * 255 + 0.5), lt.marks or "", side(id, lt))
 		end
 		table.sort(lines)
 		for _, l in ipairs(lines) do
