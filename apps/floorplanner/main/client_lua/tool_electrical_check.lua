@@ -801,6 +801,70 @@ local function sig_command(cmd, arg)
 	return true
 end
 
+-- [FP_EL_FILL_MOUNTING] (electrical_view_check, on the case, north-east
+-- of the building, ceiling boxes) Each filled kind flush ("F..") at z
+-- 5800 and surface ("S..") at z 5350, 350 mm apart, on no circuit;
+-- lamps at z 4650 on circuit 8, from the board to LJ: LJ feeding FL1 (a
+-- lamp, flush) from the west, FL1 feeding SL1 (surface), it FL0 (a lamp
+-- point), N2 feeding SL0 (a lamp point, surface, apart from the board)
+-- from the north; FL1's two runs drawn from their far ends' other way
+-- (FL1-LJ, the derived rev; N1-FL1, N1 past it), N1's made first; TWO on
+-- circuits 8 and 9
+local FILL_KINDS = {{"O", R.outlet}, {"D", R.outlet, {outlet = 1}}, {"3", R.outlet, {outlet = 2}},
+	{"S", R.switch}, {"J", R.junction}, {"V", R.device}, {"T", R.thermostat}, {"C", R.cabinet},
+	{"E", R.equipment}}
+local function fill_command(cmd, arg)
+	if cmd == "fillcase" then
+		local boxes = {}
+		for k, f in ipairs(FILL_KINDS) do
+			for _, m in ipairs({{"F", 0, 5800}, {"S", 1, 5350}}) do
+				local ints = {surface = m[2]}
+				for key, v in pairs(f[3] or {}) do
+					ints[key] = v
+				end
+				boxes[#boxes + 1] = {m[1] .. f[1], f[2], 6300 + 350 * (k - 1), m[3], nil, nil, nil, ints}
+			end
+		end
+		for _, b in ipairs({{"LJ", R.junction, 6300}, {"FL1", R.ceiling, 6900, {lamp_sym = 1}},
+				{"SL1", R.ceiling, 7700, {lamp_sym = 1, surface = 1}}, {"FL0", R.ceiling, 8500},
+				{"SL0", R.ceiling, 9300, {surface = 1}}}) do
+			boxes[#boxes + 1] = {b[1], b[2], b[3], 4650, nil, nil, nil, b[4]}
+		end
+		for _, b in ipairs({{"N1", 6900}, {"TWO", 7900}, {"T9", 8500}, {"N2", 9300}}) do
+			boxes[#boxes + 1] = {b[1], R.junction, b[2], 5000}
+		end
+		build_case(boxes, {}, {{8, "Fills", {}}, {9, "Fills 2", {}}}, {{8, "N1", "FL1", 2},
+			{8, "FL1", "LJ", 2}, {8, "FL1", "SL1", 2}, {8, "SL1", "FL0", 2}, {8, "N2", "SL0", 2},
+			{8, "TWO", "N1", 2}, {9, "TWO", "T9", 2}, {8, "Main board", "LJ", 2}}, {}, "fillcase")
+	elseif cmd == "fills" then
+		-- Each box's symbol frame (origin x z, u, v, unit mm), its colour
+		-- (its first line's) and how many fills it has, as collected
+		local L = E.elec_collect(settings(), mm_per_px())
+		local col, fills = {}, {}
+		for _, l in ipairs(L.lines) do
+			col[l[6]] = col[l[6]] or l[5]
+			fills[l[6]] = (fills[l[6]] or 0) + (type(l[9]) == "table" and 1 or 0)
+		end
+		for _, b in ipairs(boxes_here()) do
+			local c = col[b.id]
+			if c then
+				log:info(string.format("fp elec fill %s: %.1f %.1f %.4f %.4f %.4f %.4f %.3f rgb %d %d %d fills %d",
+						b.e.strs.name, b.x, b.z, b.ux, b.uz, b.vx, b.vz, sym_unit(), c.r * 255 + 0.5,
+						c.g * 255 + 0.5, c.b * 255 + 0.5, fills[b.id]))
+			end
+		end
+		-- (and each run's rev, the derived "b toward the board")
+		local d = doc()
+		for id, r in pairs(E.elec_derived().runs) do
+			log:info(string.format("fp elec fill run %s-%s: rev %s", el.box_name(d.ents, d.ents[id].ints.a),
+					el.box_name(d.ents, d.ents[id].ints.b), tostring(r.rev and true or false)))
+		end
+	else
+		return false
+	end
+	return true
+end
+
 -- The controls' check's commands, out of the handler (Lua's 60
 -- upvalues a function); false for another
 local function ctl_command(cmd, arg)
@@ -1488,6 +1552,7 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		end
 		send(ops, done("bigcase " .. #walls .. " walls"))
 	elseif ctl_command(cmd, arg) then
+	elseif fill_command(cmd, arg) then
 	elseif cmd == "perfpick" then
 		-- "perfpick n": the n-th outlet box on a wall selected, the plan view
 		-- centred on its symbol, and its drags' frames measured
@@ -1598,13 +1663,15 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		local lines = {}
 		for _, b in ipairs(d.of_type("ebox")) do
 			if b.ints.role == R.ceiling or b.ints.role == R.wall_lamp then
-				local n, t = 0, 0
+				-- ([FP_EL_FILL_MOUNTING] and its fills: a flush lamp's dot)
+				local n, t, f = 0, 0, 0
 				for _, l in ipairs(L.lines) do
 					n, t = n + (l[6] == b.id and 1 or 0), t + (l[6] == b.id and l[8] and 1 or 0)
+					f = f + (l[6] == b.id and type(l[9]) == "table" and 1 or 0)
 				end
-				lines[#lines + 1] = string.format("%s %s: lamp_sym %d, lines %d, thick %d",
+				lines[#lines + 1] = string.format("%s %s: lamp_sym %d, lines %d, thick %d, fills %d",
 						b.ints.role == R.ceiling and "ceiling" or "wall lamp",
-						b.strs.name ~= "" and b.strs.name or "unnamed", b.ints.lamp_sym, n, t)
+						b.strs.name ~= "" and b.strs.name or "unnamed", b.ints.lamp_sym, n, t, f)
 			end
 		end
 		table.sort(lines)
@@ -2098,8 +2165,6 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 					i.role == R.outlet and i.outlet == 2 and 3
 			n[k or 4] = (n[k or 4] or 0) + 1
 		end
-		log:info(string.format("fp elec thick boxes %s: ceiling %d, wall lamp %d, 3-phase %d", arg,
-				n[1], n[2], n[3]))
 		local t = {}
 		for c = 0, labels_node():GetNumChildren() - 1 do
 			t[#t + 1] = labels_node():GetChild(c):GetComponent("Text3D").text:gsub("\n", " / ")
@@ -2108,6 +2173,16 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		for _, l in ipairs(t) do
 			log:info("fp elec texts " .. arg .. ": " .. l)
 		end
+		-- ([FP_EL_FILL_MOUNTING] and the fills' triangle vertices, a fan
+		-- each, and the white strokes' over them, a quad each; collected
+		-- last: the screen's labels made again on the next frame)
+		local f = 0
+		for _, l in ipairs(E.elec_collect(settings(), mm_per_px()).lines) do
+			f = f + (type(l[9]) == "table" and 3 * (#l[9] - 2) or 0) +
+					(l[5].r == 1 and l[5].g == 1 and l[5].b == 1 and 6 or 0)
+		end
+		log:info(string.format("fp elec thick boxes %s: ceiling %d, wall lamp %d, 3-phase %d, fill vertices %d",
+				arg, n[1], n[2], n[3], f))
 	elseif cmd == "labels" then
 		-- The plan's label nodes, and how many of them are enabled
 		local n, on = labels_node():GetNumChildren(), 0

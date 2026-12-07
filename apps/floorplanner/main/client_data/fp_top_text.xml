@@ -1,5 +1,5 @@
 <material>
 	<technique name="main/fp_top_text_tech.xml" />
 	<cull value="none" />
-	<renderorder value="104" />
+	<renderorder value="105" />
 </material>

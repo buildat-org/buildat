@@ -33,9 +33,14 @@
 # another or a symbol, without and with the avoidance; the unnamed box's
 # name what the panels call it, one role text ([FP_ELEC_UX]). The
 # notation and control groups not in the View panel with Conductors on, on
-# the Circuits window's Signals page ([FP_ELEC_SIGNALS_TAB]). Shots zoomed
-# out, at one room, filtered, of the close boxes, of the Signals page and
-# of a ceiling lamp_sym 1 lamp (KEEP_TMP=1 keeps them).
+# the Circuits window's Signals page ([FP_ELEC_SIGNALS_TAB]).
+# [FP_EL_FILL_MOUNTING] Each filled kind flush and surface: its body
+# filled or not on the shot; a box in its circuit's colour, black on two
+# circuits or none; a lamp's and a lamp point's dot on the side its
+# feeding run comes in from (not its other run's, made first), filled
+# flush, a circle surface, none on the other sides. Shots zoomed
+# out, at one room, filtered, of the close boxes, of the Signals page,
+# of a ceiling lamp_sym 1 lamp and of the fills (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_view_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -248,6 +253,28 @@ event fp_elec lampsym exported
 event fp_elec settings exported
 event fp_elec export
 wait_log 10000 Exported to
+event fp_elec viewset el_circuit 0
+sync 5000
+event fp_elec viewset el_labels 0
+sync 5000
+event fp_elec viewset el_sym 80
+sync 5000
+event fp_elec viewset el_warn 0
+sync 5000
+event fp_elec fillcase
+wait_log 10000 fp elec: fillcase
+sync 5000
+event fp_elec view 7600 5500 3000 select
+frames 10
+event fp_elec fills
+screenshot $t/fills.png
+mouse_pos 558 705
+frames 3
+mouse_down left
+frames 2
+mouse_up left
+frames 3
+event fp_elec tool dotclick
 quit
 C
 } > "$t/cmds"
@@ -324,25 +351,26 @@ u1, u2 = float(sizes("z1")[0]), float(sizes("z2")[0])
 assert abs(u1 - 15) < 0.01 and abs(u2 - 30) < 0.01, (u1, u2)
 assert float(sizes("s1")[0]) == 16 and float(sizes("s2")[0]) == 16, (sizes("s1"), sizes("s2"))
 # On the shots: Living A's lamp at (2000, 2000), the view's middle; its
-# symbol's pixels' extent in the flush boxes' blue (25, 63, 191; circuit
-# 3's run passes by in 25, 89, 216), 2.38 units across (the
-# kruunuvalopiste's X and its tick, [FP_SYMBOLS_LAMPS_3PH], in its dashed
-# circle, [FP_LAMP_POINT_DASHED]: no dash at 0° or 180°, so 2 x 1.2 x
-# cos 7.5°; at least 31 px, past the X alone's 1.78 units, 27 px)
-def lamp(png):
+# symbol's pixels' extent in its circuit's red (217, 51, 26: its runs',
+# which leave it east and west at 25° at most, so in the rows 0.65
+# units or more off its middle, within 1.25 units of it), 1.9 units
+# across (the kruunuvalopiste's X and its tick, [FP_SYMBOLS_LAMPS_3PH],
+# in its dashed circle, [FP_LAMP_POINT_DASHED]: there the dashes from
+# 37.5° to 52.5°, so 2 x 1.2 x cos 37.5°; past the X alone's 1.78 units)
+def lamp(png, u):
 	im = Image.open(png).convert("RGB")
 	w, h = im.size
 	xs = []
-	for y in range(h // 2 - 60, h // 2 + 60):
-		for x in range(w // 2 - 60, w // 2 + 60):
+	for y in range(h // 2 - int(1.6 * u), h // 2 + int(1.6 * u) + 1):
+		for x in range(w // 2 - int(1.25 * u), w // 2 + int(1.25 * u) + 1):
 			r, g, b = im.getpixel((x, y))
-			if abs(r - 25) < 12 and abs(g - 63) < 12 and abs(b - 191) < 12:
+			if abs(y - h // 2) >= 0.65 * u and abs(r - 217) < 12 and abs(g - 51) < 12 and abs(b - 26) < 12:
 				xs.append(x)
 	assert xs, png
 	return max(xs) - min(xs) + 1
-p1, p2 = lamp(t + "/z1.png"), lamp(t + "/z2.png")
+p1, p2 = lamp(t + "/z1.png", 15), lamp(t + "/z2.png", 30)
 print("the lamp %d px across at 6000 mm, %d at 3000 (%.2f)" % (p1, p2, p2 / p1))
-assert 31 <= p1 <= 40 and 1.85 <= p2 / p1 <= 2.15, (p1, p2)
+assert 26 <= p1 <= 32 and 1.85 <= p2 / p1 <= 2.15, (p1, p2)
 # Objects: dim (the walls' 0.75, then 0.6), hidden (not drawn: no dim of
 # their own), normal (no dims at all, no outlines)
 assert sizes("hidden")[2:] == ("0.75", "true", "0.00", "false", "1"), sizes("hidden")
@@ -394,8 +422,9 @@ assert nodes("left3d") == (1, 2) and nodes("normal") == (2, 2), (nodes("left3d")
 # [FP_EL_LAYERS_ON_TOP] An object at Living A's lamp, 1000 x 800, its top
 # 2 mm under the cut (1198: between the dims at 2.5 mm and the camera's
 # near plane at 1 mm), under the lamp and its runs (the shot's middle,
-# 0.3 px a mm): the lamp symbol's blue pixels (its 40 px square) and the
-# runs' red ones (and their circuit number's) in the object's rect, each
+# 0.3 px a mm): the lamp symbol's red pixels (its 40 px square, its runs'
+# through it too) and the runs' red ones (and their circuit number's) in
+# the object's rect, each
 # as many as without it; its top the dims' colour, as the 750 mm
 # object's (a patch clear of the notices), not its own grey (it drew
 # over the layer, undimmed)
@@ -403,7 +432,7 @@ def patch(png, x0, x1, y0, y1):
 	im = Image.open(png).convert("RGB")
 	return [im.getpixel((x, y)) for y in range(y0, y1) for x in range(x0, x1)]
 def lamp_px(png):
-	return sum(p[2] - p[0] > 80 for p in patch(png, 780, 820, 430, 470))
+	return sum(p[0] - p[2] > 80 for p in patch(png, 780, 820, 430, 470))
 def run_px(png):
 	return sum(p[0] - p[2] > 80 for p in patch(png, 652, 948, 332, 568))
 def median(ps):
@@ -446,11 +475,11 @@ for tag, f, runs, faint, lab in [
 # circuit power (Lone P), an RJ45 one data (Lone D); circuit 3's 6 boxes
 for tag, want in [("g_power", [-1, 18, 3]), ("g_data", [-2, 1, 20]), ("f_c3", [3, 5, 17])]:
 	assert place(tag)[:3] == want, (tag, place(tag))
-# A 20 mm unit: the lamp 2.38 units across, 48 px at 1 mm a pixel (the X
-# alone 36)
-p20 = lamp(t + "/u20.png")
-print("a 20 mm unit: the lamp %d px across (48 wanted), the probe's unit %s px" % (p20, sizes("u20")[0]))
-assert abs(float(sizes("u20")[0]) - 20) < 0.01 and 42 <= p20 <= 53, (p20, sizes("u20"))
+# A 20 mm unit: the lamp 1.9 units across (as above), 38 px at 1 mm a
+# pixel
+p20 = lamp(t + "/u20.png", 20)
+print("a 20 mm unit: the lamp %d px across (38 wanted), the probe's unit %s px" % (p20, sizes("u20")[0]))
+assert abs(float(sizes("u20")[0]) - 20) < 0.01 and 36 <= p20 <= 42, (p20, sizes("u20"))
 # **The junction box an empty circle**: its 12 lines, no inner circle (6)
 segs = re.findall(r"fp elec segs: junction wall (\d): (\d+)", log)
 assert segs == [("1", "12"), ("0", "12")], segs
@@ -581,14 +610,18 @@ for l in legs:
 # refused; Add another like this the Box tool's ceiling box with 1, a
 # ceiling box put by it and a wall lamp box after it, both 1: drawn as
 # 18 lines with 2 thick and as 17 with 2 thick, Living A's lamp point 15 with 3
-# thick; the legend a row a symbol in use; saved and imported the same)
+# thick, each and its flush dot ([FP_EL_FILL_MOUNTING]: a fill and its 12
+# lines round it); the legend a row a symbol in use; saved and imported
+# the same)
 assert re.search(r"fp elec: boxset Living B lamp_sym 2: ebox.lamp_sym out of range", log)
 assert "tool ebox, role 4, lamp_sym 1" in re.findall(r"fp elec lampsym another: ([^\n]*)", log), log
 ls = {tag: [l for l in re.findall(r"fp elec lampsym %s: ([^\n]*)" % tag, log) if not l.startswith("tool ")]
 	for tag in ("exported", "imported")}
 print("\n".join(ls["exported"]))
-for w in ("ceiling Living A: lamp_sym 0, lines 15, thick 3", "ceiling Living B: lamp_sym 1, lines 18, thick 2",
-		"ceiling unnamed: lamp_sym 1, lines 18, thick 2", "wall lamp unnamed: lamp_sym 1, lines 17, thick 2",
+for w in ("ceiling Living A: lamp_sym 0, lines 28, thick 3, fills 1",
+		"ceiling Living B: lamp_sym 1, lines 31, thick 2, fills 1",
+		"ceiling unnamed: lamp_sym 1, lines 31, thick 2, fills 1",
+		"wall lamp unnamed: lamp_sym 1, lines 30, thick 2, fills 1",
 		"legend lamp point (kruunuvalopiste)", "legend lamp (valaisin)", "legend wall lamp (seinävalaisin)"):
 	assert w in ls["exported"], (w, ls)
 assert ls["imported"] == ls["exported"], ls
@@ -625,7 +658,92 @@ assert a[8] == 1 and b[8] == 1, (b, a)
 shown = dict(((m[0], m[1]), int(m[2])) for m in re.findall(r"fp elec shown (\w+): ([^\n]*) = (\d+)", log))
 assert shown == {("view", "S(A): group A"): 0, ("view", "C: Kitchen 1 + Kitchen 2"): 0,
 	("tab", "S(A): group A"): 1, ("tab", "C: Kitchen 1 + Kitchen 2"): 1}, shown
+# [FP_EL_FILL_MOUNTING] **Flush filled, surface hollow** (fillcase, 24 px
+# a unit, 0.3 px a mm round (7600, 5500), no warnings' markers; ceiling
+# boxes): each kind's body at a point in it clear of its strokes its
+# colour flush (3 x 3 pixels), far from it surface (the floor's grey);
+# collected, a fill flush, none surface. A box's
+# colour: on no circuit black (26 26 31), the lamps' circuit 8's green,
+# T9's circuit 9's blue, TWO's on both black
+fl = {}
+for m in re.finditer(r"fp elec fill (\S+): ((?:-?[\d.]+ ){7})rgb (\d+) (\d+) (\d+) fills (\d+)", log):
+	v = [float(x) for x in m[2].split()]
+	fl[m[1]] = dict(x=v[0], z=v[1], u=v[2:4], v=v[4:6], s=v[6], rgb=tuple(int(m[k]) for k in (3, 4, 5)), fills=int(m[6]))
+im = Image.open(sys.argv[2] + "/fills.png").convert("RGB")
+def spot(b, u, v):
+	q = fl[b]
+	x, z = q["x"] + (q["u"][0] * u + q["v"][0] * v) * q["s"], q["z"] + (q["u"][1] * u + q["v"][1] * v) * q["s"]
+	return 800 + (x - 7600) * 0.3, 450 - (z - 5500) * 0.3
+def near(p, rgb):
+	return sum(abs(a - b) for a, b in zip(p, rgb)) < 60
+BLACK, GREEN, BLUE = (26, 26, 31), (26, 140, 38), (26, 89, 217)
+BODY = {"O": (0, 0.45), "D": (0.5, 0.5), "3": (0.25, 0.45), "S": (-0.1, 0.95), "J": (0.2, 0.1),
+	"V": (0.3, 1.0), "T": (0.5, 1.0), "C": (1.1, 1.2), "E": (0.8, 0.8)}
+got = {}
+for k, (u, v) in BODY.items():
+	for b in ("F" + k, "S" + k):
+		x, y = spot(b, u, v)
+		ps = [im.getpixel((int(x) + dx, int(y) + dy)) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
+		got[b] = (fl[b]["fills"], fl[b]["rgb"], ps[4])
+		if b[0] == "F":
+			assert fl[b]["fills"] == 1 and fl[b]["rgb"] == BLACK and all(near(p, BLACK) for p in ps), (b, got[b], ps)
+		else:
+			assert fl[b]["fills"] == 0 and fl[b]["rgb"] == BLACK and all(min(p) > 120 for p in ps), (b, got[b], ps)
+print("bodies (fills, colour, pixel): %s" % got)
+assert [fl[b]["rgb"] for b in ("LJ", "FL1", "SL1", "FL0", "SL0", "N1", "N2", "T9", "TWO")] == \
+	[GREEN] * 7 + [BLUE, BLACK], fl
+x, y = spot("TWO", 0.2, 0.1)
+assert fl["TWO"]["fills"] == 1 and near(im.getpixel((int(x), int(y))), BLACK), im.getpixel((int(x), int(y)))
+# **A lamp's dot on its run's side** (between the cross's legs, on a
+# lamp's circle: flush over its line, 1.35 units out, surface tangent
+# outside it, 1.5; a lamp point's at its X's end, 0.85; r 0.3): FL1 fed
+# from LJ west, its run drawn from FL1 (rev: the board past LJ), its run
+# north to N1 made first and drawn to FL1 (N1 past it: rev too); SL1 and
+# FL0 from the west, SL0 from N2 north. On that side, flush: the dot's middle
+# (within 0.2 units) its colour; surface: not, its circle round it (the
+# outer half of 0.2 to 0.4 units round it); on the other sides neither
+# (a run's line may cross the spot)
+def dot(b, d, side):
+	q = fl[b]
+	u = q["s"] * 0.3
+	cx, cy = spot(b, side[0] * d, side[1] * d)
+	ox, oy = spot(b, side[0] * (d + 1), side[1] * (d + 1))
+	ux, uy = (ox - cx) / u, (oy - cy) / u
+	inner = ring = 0
+	for y in range(int(cy - u), int(cy + u) + 2):
+		for x in range(int(cx - u), int(cx + u) + 2):
+			r = math.hypot(x - cx, y - cy)
+			if not near(im.getpixel((x, y)), q["rgb"]):
+				continue
+			if r <= 0.2 * u:
+				inner += 1
+			elif r <= 0.4 * u and (x - cx) * ux + (y - cy) * uy >= 0.1 * u:
+				ring += 1
+	return inner, ring
+revs = dict(re.findall(r"fp elec fill run (.+?): rev (\w+)", log))
+assert revs["FL1-LJ"] == "true" and revs["N1-FL1"] == "true" and revs["Main board-LJ"] == "false", revs
+SIDES = {"west": (-1, 0), "east": (1, 0), "north": (0, 1), "south": (0, -1)}
+dots = {}
+for b, d, flush, side in (("FL1", 1.35, True, "west"), ("SL1", 1.5, False, "west"),
+		("FL0", 0.85, True, "west"), ("SL0", 0.85, False, "north")):
+	assert fl[b]["fills"] == (1 if flush else 0), (b, fl[b])
+	for k, sd in SIDES.items():
+		dots[b, k] = n = dot(b, d, sd)
+print("lamp dots (inner, outer ring px): %s" % dots)
+for b, d, flush, side in (("FL1", 1.35, True, "west"), ("SL1", 1.5, False, "west"),
+		("FL0", 0.85, True, "west"), ("SL0", 0.85, False, "north")):
+	for k in SIDES:
+		n = dots[b, k]
+		ok = (n[0] >= 45 if flush else n[0] <= 15 and n[1] >= 12) if k == side else n[0] <= 15 and n[1] <= 7
+		assert ok, (b, k, side, n)
+# A click on FL1's dot (558, 705: 1.35 units of 80 mm west of its point)
+# selects FL1, not the run under it
+x, y = spot("FL1", -1.35, 0)
+assert abs(x - 558) < 2 and abs(y - 705) < 2, (x, y)
+sel = re.search(r"fp elec tool dotclick: [^\n]*", log)[0]
+assert ", sel FL1 [" in sel, sel
+print("FL1's dot clicked: %s" % sel)
 print("labels counted by kind; the notation as by hand; a symbol twice the pixels at twice the zoom; objects hidden; the settings round trip")
 PY
 echo "PASS: the Electrical view's View panel: labels, notation, sizes, dims, the layer over an object at the cut, the panel's clicks, the circuit filter, label placement, export and import"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/top_without.png $t/top.png $t/default.png $t/all_out.png $t/room.png $t/study.png $t/z1.png $t/z2.png $t/obj_dim.png $t/obj_hidden.png $t/obj_normal.png $t/folded.png $t/filter_power.png $t/filter_data.png $t/filter_c1.png $t/u20.png $t/close_before.png $t/close_after.png $t/signals.png $t/lamp.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/top_without.png $t/top.png $t/default.png $t/all_out.png $t/room.png $t/study.png $t/z1.png $t/z2.png $t/obj_dim.png $t/obj_hidden.png $t/obj_normal.png $t/folded.png $t/filter_power.png $t/filter_data.png $t/filter_c1.png $t/u20.png $t/close_before.png $t/close_after.png $t/signals.png $t/lamp.png $t/fills.png"; fi

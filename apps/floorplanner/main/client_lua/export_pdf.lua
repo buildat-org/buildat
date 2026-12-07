@@ -639,7 +639,7 @@ local function draw_architecture(c, pg)
 	-- (the dashes as a picture's, at the paper's pixel: overlay.lua; an
 	-- object's outline thin and light grey; in Electrical a door's or
 	-- window's symbol the other looks' grey, not the technical look's blue:
-	-- blue there is a circuit's and a flush box's)
+	-- blue there is a circuit's)
 	if M.plan_lines then
 		local x0, y0, x1, y1 = pg.d[1], pg.d[2], pg.d[3], pg.d[4]
 		M.plan_lines(function(ax, az, bx, bz, col, object)
@@ -1535,7 +1535,14 @@ local function electrical(c, pg)
 				-- [FP_TICK_N_PE] a dot, its radius the 9th, filled;
 				-- [FP_SYMBOLS_LAMPS_3PH] a symbol's thick strokes, the 8th, 2.4
 				-- times as wide)
-				if l[9] then
+				if type(l[9]) == "table" then
+					-- ([FP_EL_FILL_MOUNTING] a flush box's filled body, its points)
+					local pts = {}
+					for k, q in ipairs(l[9]) do
+						pts[k] = {px(pg, q[1], q[2])}
+					end
+					c.poly(pts, rgb(l[5]))
+				elseif l[9] then
 					local e1, e2 = px(pg, l[1] + l[9], l[2])
 					local r, pts = math.sqrt((e1 - a1) ^ 2 + (e2 - a2) ^ 2), {}
 					for k = 1, 16 do
@@ -2111,7 +2118,16 @@ local function draw_legend(c, col)
 		if l[6] == "legend" and mine((l[2] + l[4]) / 2) then
 			local a1, a2 = at(l[1], l[2])
 			local b1, b2 = at(l[3], l[4])
-			c.line(a1, a2, b1, b2, rgb(l[5]), l[8] and 0.6 or 0.25)
+			if type(l[9]) == "table" then
+				-- ([FP_EL_FILL_MOUNTING] the flush sample's fill)
+				local pts = {}
+				for k, q in ipairs(l[9]) do
+					pts[k] = {at(q[1], q[2])}
+				end
+				c.poly(pts, rgb(l[5]))
+			else
+				c.line(a1, a2, b1, b2, rgb(l[5]), l[8] and 0.6 or 0.25)
+			end
 		end
 	end
 	for _, t in ipairs(L.texts) do

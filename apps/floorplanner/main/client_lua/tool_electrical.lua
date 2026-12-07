@@ -349,7 +349,8 @@ local STACK_LEAD, STACK_PITCH = 1, 3.5
 -- times, for plan_paths 4): the document (gen; build_gen for a move
 -- shown before the server has it), the layout, the View panel's filters,
 -- the symbols' and the pixels' size. A caller may add fields to its boxes
--- (build_lines), not change them.
+-- (build_lines), not change them. ([FP_EL_FILL_MOUNTING] circuit: the
+-- circuit of all its runs, nil on several or none)
 local here_key, here_cache, paths_cache
 local function boxes_here()
 	E.elec_derived()
@@ -363,6 +364,14 @@ local function boxes_here()
 	local d, out = doc(), {}
 	local walls = {}
 	local hide = settings().el_exist == 2
+	-- ([FP_EL_FILL_MOUNTING] each box's runs' circuit, false on several)
+	local circ = {}
+	for id in pairs(E.elec_derived().runs) do
+		local i = d.ents[id].ints
+		for _, b in ipairs({i.a, i.b}) do
+			circ[b] = (circ[b] == nil or circ[b] == i.circuit) and i.circuit
+		end
+	end
 	for _, b in ipairs(d.of_type("ebox")) do
 		local i = b.ints
 		if i.layout == S.layout and not (hide and i.exist == 1) then
@@ -376,7 +385,8 @@ local function boxes_here()
 				end
 			end
 			local h = {id = b.id, e = b, x = x, z = z, wx = x, wz = z, ux = ux,
-					uz = uz, vx = vx, vz = vz, wall = f and true}
+					uz = uz, vx = vx, vz = vz, wall = f and true,
+					circuit = circ[b.id] and d.ents[circ[b.id]]}
 			out[#out + 1] = h
 			if f then
 				local k = i.wall .. ":" .. i.side
@@ -437,14 +447,17 @@ local function box_at(x, z, skip, reach)
 	end
 	-- Anywhere on its symbol: a wall box's reaches about 2 units into
 	-- the room, a ceiling box's is round its point (a click on a switch's
-	-- lever missed it, the room under it taken: the user)
+	-- lever missed it, the room under it taken: the user), a ceiling
+	-- lamp's (lamp_sym 1) to its dot's far side ([FP_EL_FILL_MOUNTING])
 	local best, bd, s = nil, math.huge, sym_unit()
 	local snap = snap_radius() * 1.5
 	reach = reach or 0
 	for _, b in ipairs(boxes_here()) do
 		local o = b.wall and s or 0
 		local dd = geom.len(b.x + b.vx * o - x, b.z + b.vz * o - z)
-		if b.id ~= skip and dd <= math.max(snap, (b.wall and 2 or 1.3) * s + reach) and
+		local i = b.e.ints
+		local r = b.wall and 2 or i.role == R.ceiling and i.lamp_sym == 1 and 1.8 or 1.3
+		if b.id ~= skip and dd <= math.max(snap, r * s + reach) and
 				dd < bd then
 			best, bd = b, dd
 		end
@@ -2624,6 +2637,10 @@ local lines_node = scene:CreateChild("ElecLines")
 -- and those thicker than a pixel, as triangles (build_lines)
 local thick_node = scene:CreateChild("ElecThick")
 local thick_n = 0
+-- [FP_EL_FILL_MOUNTING] and the flush boxes' fills and the white strokes
+-- over them, over the runs (a material drawn after the lines'; a table,
+-- one local: the file's top at Lua's 200)
+local fill = {node = scene:CreateChild("ElecFill"), n = 0}
 -- The selection's highlights (elec_overlay)
 local hl_node, hl_key = scene:CreateChild("ElecHighlight"), nil
 -- The objects under the cut dimmed again, over the first (walls a little,
@@ -2663,17 +2680,18 @@ local TEXT = magic.Color(0.1, 0.1, 0.12)
 -- (and each label's texts and ticks, by the run they were drawn for; and
 -- whether any were twins', which a zoom redraws: plan_paths)
 local label_counts, label_at, label_text, lines_twins = {}, {}, {}, false
-local DARK = magic.Color(0.1, 0.25, 0.75)
 -- A box on no circuit the filter shows
 local FAINT = magic.Color(0.75, 0.75, 0.77)
 -- A box or a whole run there already (a renovation's), while the View
 -- panel greys those
 local EXIST = magic.Color(0.45, 0.45, 0.45)
-local SURFACE = magic.Color(0.65, 0.15, 0.65)
 local WARN = magic.Color(1.0, 0.5, 0.0)
+-- ([FP_EL_FILL_MOUNTING] a box's too; the 4th and 6th brown and magenta,
+-- not the orange and teal that read as the warnings' orange and the
+-- hover's cyan)
 local CIRCUIT_COLORS = {magic.Color(0.85, 0.2, 0.1), magic.Color(0.1, 0.55, 0.15),
-	magic.Color(0.1, 0.35, 0.85), magic.Color(0.75, 0.45, 0.0),
-	magic.Color(0.55, 0.1, 0.7), magic.Color(0.0, 0.55, 0.55)}
+	magic.Color(0.1, 0.35, 0.85), magic.Color(0.5, 0.3, 0.1),
+	magic.Color(0.55, 0.1, 0.7), magic.Color(0.85, 0.1, 0.55)}
 local function circuit_color(c)
 	return CIRCUIT_COLORS[((c and c.ints.number or 1) - 1) % #CIRCUIT_COLORS + 1]
 end
@@ -2695,8 +2713,62 @@ end
 -- A thick stroke's half width at 1 px lines, symbol units (past 1 px,
 -- 2.5 line widths' half, less than this)
 local THICK_HW = 0.06
-local function symbol(seg, b, kinds)
+-- [FP_EL_FILL_MOUNTING] **Which way a box's run comes in**, in its symbol's
+-- frame (u, v), h a boxes_here box: the run feeding it from the board's
+-- side (the derived rev), else its lowest drawn one; its drawn curve's
+-- first point past a lamp's circle from the box, else its far end. nil:
+-- no run of it drawn
+local function run_side(h)
+	local d, der = doc(), E.elec_derived()
+	local _, _, drawn = plan_paths()
+	local best, bk
+	for id, pts in pairs(drawn) do
+		local i, r = d.ents[id].ints, der.runs[id]
+		if i.a == h.id or i.b == h.id then
+			local k = ((r.rev and i.a or i.b) == h.id and 0 or 1e9) + id
+			if not bk or k < bk then
+				best, bk = pts, k
+			end
+		end
+	end
+	if not best then
+		return nil
+	end
+	local s, n = sym_unit(), #best
+	local back = geom.len(best[1][1] - h.x, best[1][2] - h.z) >
+			geom.len(best[n][1] - h.x, best[n][2] - h.z)
+	local dx, dz
+	for k = 1, n do
+		local p = best[back and n + 1 - k or k]
+		dx, dz = p[1] - h.x, p[2] - h.z
+		if geom.len(dx, dz) > 1.5 * s then
+			break
+		end
+	end
+	return dx * h.ux + dz * h.uz, dx * h.vx + dz * h.vz
+end
+-- [FP_EL_FILL_MOUNTING] With fill (fill(pts), a convex outline in the
+-- frame's units, drawn before its strokes) a flush box's body filled as
+-- the national sheet has it (an outlet's half circle, a switch's circle,
+-- a junction box's; device, thermostat, cabinet and equipment boxes'
+-- squares the same) and the strokes inside it white (seg's 6th); a
+-- surface box's hollow; a lamp's dot on its circle (a lamp point's at
+-- its X's end) between the cross's legs, toward its run (run_side, h
+-- boxes_here's box): filled flush, hollow surface.
+-- The board keeps its half's hatching (the sheet's "not to scale")
+local function symbol(seg, b, kinds, fill, h)
 	local i = b.ints
+	local flush = fill and i.surface ~= 1
+	-- (a stroke over a filled body white: an equipment box's code, a
+	-- thermostat's T; made here, the file's top at Lua's 200 locals)
+	local on = flush and magic.Color(1, 1, 1) or nil
+	local function pts_circle(cx, cz, r, n)
+		local p = {}
+		for k = 0, n - 1 do
+			p[k + 1] = {cx + r * math.cos(k / n * 2 * math.pi), cz + r * math.sin(k / n * 2 * math.pi)}
+		end
+		return p
+	end
 	local function circle(cx, cz, r, n, thick)
 		n = n or 16
 		for k = 0, n - 1 do
@@ -2705,12 +2777,53 @@ local function symbol(seg, b, kinds)
 					cx + r * math.cos(a1), cz + r * math.sin(a1), thick)
 		end
 	end
-	local function rect(x0, z0, x1, z1)
+	-- (a body: filled flush, then its outline)
+	local function disc(cx, cz, r, n)
+		if flush then
+			fill(pts_circle(cx, cz, r, n))
+		end
+		circle(cx, cz, r, n)
+	end
+	local function rect(x0, z0, x1, z1, body)
+		if body and flush then
+			fill({{x0, z0}, {x1, z0}, {x1, z1}, {x0, z1}})
+		end
 		seg(x0, z0, x1, z0)
 		seg(x1, z0, x1, z1)
 		seg(x1, z1, x0, z1)
 		seg(x0, z1, x0, z0)
 	end
+	-- A lamp's dot at dist from (0, oz) toward its run, among dirs
+	-- ({u, v} each, between the cross's legs), r 0.3; no run drawn, the
+	-- last of dirs. (On a circle r: filled over its line, r + 0.15, the
+	-- hollow one tangent outside it, r + 0.3, as the sheet's p-04)
+	-- simplified: a lamp whose runs the filter hides has its dot there too
+	local function dot(oz, dist, dirs)
+		if not fill then
+			return
+		end
+		local du, dv
+		if h then
+			du, dv = run_side(h)
+		end
+		if not du then
+			du, dv = dirs[#dirs][1], dirs[#dirs][2]
+		end
+		local best, bd = dirs[1], -math.huge
+		for _, c in ipairs(dirs) do
+			local dd = c[1] * du + c[2] * dv
+			if dd > bd + 1e-6 then
+				best, bd = c, dd
+			end
+		end
+		local cx, cz = best[1] * dist, oz + best[2] * dist
+		if flush then
+			fill(pts_circle(cx, cz, 0.3, 12))
+		end
+		circle(cx, cz, 0.3, 12)
+	end
+	local SIDES = {{-1, 0}, {1, 0}, {0, 1}, {0, -1}}
+	local WALL_SIDES = {{-1, 0}, {1, 0}, {0, 1}}
 	local role = i.role
 	if role == R.outlet then
 		-- A socket outlet, one symbol for all its sockets, as the national
@@ -2724,12 +2837,19 @@ local function symbol(seg, b, kinds)
 		-- single whatever the count
 		local n = i.count
 		if i.outlet == 1 then
-			rect(-1, 0, 1, 1)
+			rect(-1, 0, 1, 1, true)
 			for k = 1, n do
 				local o = (k - (n + 1) / 2) * 2 / n
 				seg(o, 1, o, 1.6)
 			end
 		else
+			if flush then
+				local p = {}
+				for a = 0, 8 do
+					p[a + 1] = {math.cos(a / 8 * math.pi), math.sin(a / 8 * math.pi)}
+				end
+				fill(p)
+			end
 			for a = 0, 7 do
 				local a0, a1 = a / 8 * math.pi, (a + 1) / 8 * math.pi
 				seg(math.cos(a0), math.sin(a0), math.cos(a1), math.sin(a1))
@@ -2787,7 +2907,7 @@ local function symbol(seg, b, kinds)
 		end
 		local combined, k1, k2 = switch_combined(b, kinds)
 		if combined then
-			circle(0, 1.0, 0.3, 8)
+			disc(0, 1.0, 0.3, 8)
 			-- (k2 a 2-way if either is)
 			local w1, w2 = k1:find("2%-way") ~= nil, k2:find("2%-way") ~= nil
 			lever(0, 1, 1, w2)
@@ -2800,7 +2920,7 @@ local function symbol(seg, b, kinds)
 			for g = 1, i.gangs do
 				local o = i.gangs == 2 and (g == 1 and -1.4 or 1.4) or 0
 				local kind = kinds[b.id .. ":" .. g] or "1-way"
-				circle(o, 1.0, 0.3, 8)
+				disc(o, 1.0, 0.3, 8)
 				lever(o, 1, 1)
 				if kind:find("2%-way") or kind:find("intermediate") then
 					lever(o, -1, -1)
@@ -2819,6 +2939,7 @@ local function symbol(seg, b, kinds)
 			circle(0, 0, r)
 			seg(-c, -c, c, c, true)
 			seg(-c, c, c, -c, true)
+			dot(0, r + (flush and 0.15 or 0.3), SIDES)
 		else
 			-- On a wall the sheet's seinävalaisin (pm-04, measured): a bar
 			-- along the wall as long as the circle is wide, a chord 0.75 r
@@ -2835,6 +2956,7 @@ local function symbol(seg, b, kinds)
 			seg(-r, 0.2, r, 0.2)
 			seg(-d, 0.2, c, oz + c, true)
 			seg(d, 0.2, -c, oz + c, true)
+			dot(oz, r + (flush and 0.15 or 0.3), WALL_SIDES)
 		end
 	elseif role == R.ceiling or role == R.wall_lamp then
 		-- [FP_SYMBOLS_LAMPS_3PH] A lamp point (valopiste: a socket and a hook
@@ -2845,6 +2967,7 @@ local function symbol(seg, b, kinds)
 		local oz = role == R.wall_lamp and 0.2 + c or 0
 		seg(-c, oz - c, c, oz + c, true)
 		seg(-c, oz + c, c, oz - c, true)
+		dot(oz, c, role == R.wall_lamp and WALL_SIDES or SIDES)
 		if role == R.wall_lamp then
 			seg(-1.1, 0.2, 1.1, 0.2)
 		else
@@ -2871,30 +2994,31 @@ local function symbol(seg, b, kinds)
 		-- its letter code (the national sheet's "JK", "PK") in the box for
 		-- the dash: returned, the caller's to draw, its middle and its em
 		-- (two letters fit; a PDF's at least its 2 mm, SYM_MM's 1.1)
-		rect(-1.2, 0.3, 1.2, 2.1)
+		-- (white on a fill: col)
+		rect(-1.2, 0.3, 1.2, 2.1, true)
 		seg(0, 0, 0, 0.3)
 		local code = b.strs and b.strs.code or ""
 		if code ~= "" then
-			return {text = code, u = 0, v = 1.2, em = 1.1}
+			return {text = code, u = 0, v = 1.2, em = 1.1, col = on}
 		end
-		seg(-0.6, 1.2, 0.6, 1.2)
+		seg(-0.6, 1.2, 0.6, 1.2, nil, on)
 	elseif role == R.device then
-		rect(-0.8, 0.2, 0.8, 1.8)
+		rect(-0.8, 0.2, 0.8, 1.8, true)
 	elseif role == R.thermostat then
 		-- A thermostat: a square with a T (a tester's)
-		rect(-1, 0.2, 1, 2.2)
-		seg(-0.6, 1.8, 0.6, 1.8)
-		seg(0, 1.8, 0, 0.6)
+		rect(-1, 0.2, 1, 2.2, true)
+		seg(-0.6, 1.8, 0.6, 1.8, nil, on)
+		seg(0, 1.8, 0, 0.6, nil, on)
 	elseif role == R.cabinet then
 		-- An automation cabinet: a box with a K, a contactor's letter
-		rect(-1.8, 0.2, 1.8, 2.2)
-		seg(-0.4, 0.6, -0.4, 1.8)
-		seg(-0.4, 1.2, 0.4, 1.8)
-		seg(-0.4, 1.2, 0.4, 0.6)
+		rect(-1.8, 0.2, 1.8, 2.2, true)
+		seg(-0.4, 0.6, -0.4, 1.8, nil, on)
+		seg(-0.4, 1.2, 0.4, 1.8, nil, on)
+		seg(-0.4, 1.2, 0.4, 0.6, nil, on)
 	else
-		-- A junction box: a small empty circle (the user: "instead of a
-		-- circle with something inside")
-		circle(0, i.wall ~= 0 and 0.8 or 0, 0.6, 12)
+		-- A junction box: a small circle (the user: "instead of a circle
+		-- with something inside")
+		disc(0, i.wall ~= 0 and 0.8 or 0, 0.6, 12)
 	end
 end
 
@@ -3280,7 +3404,7 @@ local lines_segs, lines_leads, lines_thick = {}, {}, {}
 local function emit_lines(y)
 	local _, _, drawn = plan_paths()
 	local s = sym_unit()
-	local out, tris = {}, {}
+	local out, tris, ftris = {}, {}, {}
 	-- A line: of the line list at 1 px; thicker, a quad of two triangles
 	-- (WebGL draws no lines wider than 1 px), square ends half its width
 	-- past each end so that a symbol's segments meet
@@ -3298,7 +3422,11 @@ local function emit_lines(y)
 		end
 		r, g, b = v[1], v[2], v[3]
 	end
-	local n = 0
+	local n, nf = 0, 0
+	-- (the fills' triangles made in ftris: vert's target swapped)
+	local function swap()
+		tris, ftris, n, nf = ftris, tris, nf, n
+	end
 	local function vert(x, z)
 		tris[n + 1], tris[n + 2], tris[n + 3] = W(x), y, W(z)
 		tris[n + 4], tris[n + 5], tris[n + 6] = 0, 1, 0
@@ -3308,8 +3436,12 @@ local function emit_lines(y)
 	end
 	local function add(ax, az, bx, bz, c, one, wide)
 		rgb(c)
-		-- (a thick stroke's too: its quad under a pixel zoomed out)
-		if thin or one then
+		-- (a thick stroke's too: its quad under a pixel zoomed out;
+		-- [FP_EL_FILL_MOUNTING] a stroke over a fill, wide 1, a quad a line
+		-- wide always: drawn after the fill)
+		if wide == 1 then
+			wide = nil
+		elseif thin or one then
 			local m = #out
 			out[m + 1], out[m + 2], out[m + 3] = W(ax), y, W(az)
 			out[m + 4], out[m + 5], out[m + 6], out[m + 7] = r, g, b, 1
@@ -3358,12 +3490,41 @@ local function emit_lines(y)
 				local h = math.sqrt(r * r - q * q)
 				add(cx - h, cz + q, cx + h, cz + q, sg[k + 4])
 			end
+		elseif sg[k] == "fill" then
+			-- [FP_EL_FILL_MOUNTING] a convex outline filled: a fan of
+			-- triangles, wound as the quads (clockwise in x, z) whichever way
+			-- its points go
+			local p = sg[k + 1]
+			local a = 0
+			for j = 1, #p do
+				local q = p[j % #p + 1]
+				a = a + p[j][1] * q[2] - q[1] * p[j][2]
+			end
+			local f = a > 0 and 1 or 0
+			rgb(sg[k + 4])
+			swap()
+			for j = 2, #p - 1 do
+				vert(p[1][1], p[1][2])
+				vert(p[j + f][1], p[j + f][2])
+				vert(p[j + 1 - f][1], p[j + 1 - f][2])
+			end
+			swap()
 		else
-			add(sg[k], sg[k + 1], sg[k + 2], sg[k + 3], sg[k + 4], lines_leads[(k - 1) / 5 + 1],
-					lines_thick[(k - 1) / 5 + 1])
+			local t = lines_thick[(k - 1) / 5 + 1]
+			if t == 1 then
+				swap()
+			end
+			add(sg[k], sg[k + 1], sg[k + 2], sg[k + 3], sg[k + 4], lines_leads[(k - 1) / 5 + 1], t)
+			if t == 1 then
+				swap()
+			end
 		end
 	end
-	lines_n, thick_n = #out, #tris
+	lines_n, thick_n, fill.n = #out, #tris, #ftris
+	if fill.n > 0 then
+		buildat.set_triangle_geometry(fill.node, ftris)
+		fill.node:GetComponent("CustomGeometry"):SetMaterial(0, top_materials.fill)
+	end
 	if lines_n > 0 then
 		buildat.set_line_geometry(lines_node, out)
 		lines_node:GetComponent("CustomGeometry"):SetMaterial(0, top_materials.lines)
@@ -3731,13 +3892,17 @@ local function build_lines(y)
 		local i = b.e.ints
 		owner = b.id
 		local ux, uz, vx, vz = b.ux, b.uz, b.vx, b.vz
+		-- ([FP_EL_FILL_MOUNTING] its circuit's colour; black on several or
+		-- none: boxes_here's circuit)
 		local col = not shown[b.id] and FAINT or grey and i.exist == 1 and EXIST or
-				i.surface == 1 and SURFACE or DARK
+				b.circuit and circuit_color(b.circuit) or TEXT
 		local x0, z0, x1, z1 = math.huge, math.huge, -math.huge, -math.huge
 		-- ([FP_BOX_LABEL_LISTS] its strokes kept, {ax, az, bx, bz} each: a
 		-- listing's leader ends on one)
 		local strokes = {}
-		local tx = symbol(function(ax, az, bx, bz, wide)
+		-- ([FP_EL_FILL_MOUNTING] a stroke over a fill white, as wide as a
+		-- line: wide 1, emit_lines; a fill "fill", its outline's points)
+		local tx = symbol(function(ax, az, bx, bz, wide, white)
 			-- (a thick stroke's half width past its line, THICK_HW or less)
 			local m = wide and THICK_HW or 0
 			x0, x1 = math.min(x0, ax - m, bx - m), math.max(x1, ax + m, bx + m)
@@ -3745,8 +3910,14 @@ local function build_lines(y)
 			local k = {b.x + (ux * ax + vx * az) * s, b.z + (uz * ax + vz * az) * s,
 				b.x + (ux * bx + vx * bz) * s, b.z + (uz * bx + vz * bz) * s}
 			strokes[#strokes + 1] = k
-			add(k[1], k[2], k[3], k[4], col, wide)
-		end, b.e, der.gangs)
+			add(k[1], k[2], k[3], k[4], white or col, wide or white and 1)
+		end, b.e, der.gangs, function(pts)
+			local q = {}
+			for j, p in ipairs(pts) do
+				q[j] = {b.x + (ux * p[1] + vx * p[2]) * s, b.z + (uz * p[1] + vz * p[2]) * s}
+			end
+			add("fill", q, 0, 0, col)
+		end, b)
 		-- [FP_EQUIP_CODE] Its code in it along the wall, read from below or
 		-- the right as a run's label ("in <id>" its owner: a PDF draws it
 		-- where it is, not as the box's label)
@@ -3754,7 +3925,7 @@ local function build_lines(y)
 			owner = "in " .. b.id
 			local lx, lz = label_u(ux, uz)
 			text3d(b.x + (ux * tx.u + vx * tx.v) * s, y, b.z + (uz * tx.u + vz * tx.v) * s,
-					tx.text, tx.em * s, col, math.deg(math.atan2(-lz, lx)))
+					tx.text, tx.em * s, tx.col or col, math.deg(math.atan2(-lz, lx)))
 			owner = b.id
 			count("code")
 		end
@@ -4589,7 +4760,7 @@ local function build_lines(y)
 							rw.sym == 1 and -1.25 or -1.05
 					symbol(function(ax, az, bx, bz, wide)
 						add(x + ax * lu, zz + (az + oz) * lu, x + bx * lu, zz + (bz + oz) * lu,
-								DARK, wide)
+								TEXT, wide)
 					end, fake, {["legend:1"] = k[1], ["legend:2"] = k[2]})
 				end)
 			end
@@ -4606,8 +4777,22 @@ local function build_lines(y)
 			for _, c in ipairs(cl) do
 				line(c)
 			end
-			line("blue: a flush box", DARK)
-			line("purple: a surface box", SURFACE)
+			-- ([FP_EL_FILL_MOUNTING] a junction box each)
+			for _, f in ipairs({{0, "filled: a flush box (a lamp's dot: its box)"},
+					{1, "hollow: a surface box"}}) do
+				line(f[2], nil, function(x, zz)
+					symbol(function(ax, az, bx, bz)
+						add(x + ax * lu, zz + az * lu, x + bx * lu, zz + bz * lu, TEXT)
+					end, {id = "legend", ints = {role = R.junction, wall = 0, surface = f[1]}}, {},
+							function(pts)
+						local q = {}
+						for j, p in ipairs(pts) do
+							q[j] = {x + p[1] * lu, zz + p[2] * lu}
+						end
+						add("fill", q, 0, 0, TEXT)
+					end)
+				end)
+			end
 			if der.any_exist and st.el_exist == 1 then
 				line("grey: there already (a box, a whole run)", EXIST)
 			end
@@ -5230,6 +5415,7 @@ function E.elec_overlay(line, dashed)
 	dim_node.enabled = on and aw > 0
 	lines_node.enabled = on
 	thick_node.enabled = on
+	fill.node.enabled = on
 	hl_node.enabled = false
 	-- The whole subtree: .enabled is the node's own, and the labels are
 	-- its children (they showed in 3D and with Electrical off: a tester)
@@ -5334,6 +5520,7 @@ function E.elec_overlay(line, dashed)
 	end
 	lines_node.enabled = lines_n > 0
 	thick_node.enabled = thick_n > 0
+	fill.node.enabled = fill.n > 0
 	-- (an exported picture: none of the selection, the pointer or a tool)
 	if E.picturing then
 		return
@@ -5372,7 +5559,8 @@ function E.elec_overlay(line, dashed)
 	end
 	-- A box's ring: a stacked box's at its symbol; a dragged one's where it
 	-- goes; none for one on another floor (a riser's other end). The
-	-- selection's 1.75 units round, a hover's (col) 2.1, outside it
+	-- selection's 2 units round (past a lamp's dot, 1.8:
+	-- [FP_EL_FILL_MOUNTING]), a hover's (col) 2.35, outside it
 	local ringed = {}
 	local function ring(id, col)
 		local x, z
@@ -5385,7 +5573,7 @@ function E.elec_overlay(line, dashed)
 			return
 		end
 		ringed[id .. tostring(col)] = true
-		local s = (col and 2.1 or 1.75) * sym_unit()
+		local s = (col and 2.35 or 2) * sym_unit()
 		for t = 0, 15 do
 			local a0, a1 = t / 16 * 2 * math.pi, (t + 1) / 16 * 2 * math.pi
 			wide(x + s * math.cos(a0), z + s * math.sin(a0), x + s * math.cos(a1),
@@ -5540,7 +5728,7 @@ end
 -- [FP_PDF_EXPORT] **The layer as the plan view would draw it, as data**,
 -- for a PDF page (export_pdf.lua): build_lines with the settings over and
 -- mm_px millimetres a pixel. Its lines {ax, az, bx, bz, col, owner, a
--- leader, a thick stroke} (a
+-- leader, a thick stroke, a dot's radius or a fill's points} (a
 -- twin's lane made lines), its texts {x, z, text, mm, col, yaw, ha, va,
 -- owner, listed}, boxes_here's boxes, plan_paths' drawn curves and each
 -- switch box's inserts; the screen's made again on the next frame. (A box's
@@ -5564,17 +5752,31 @@ function E.elec_collect(over, mm_px)
 		local _, _, d3 = plan_paths()
 		drawn = d3
 		local sg = lines_segs
+		-- ([FP_EL_FILL_MOUNTING] the fills and the strokes over them listed
+		-- last: drawn over the runs, as the view's fill_node)
+		local top = {}
 		for k = 1, #sg, 5 do
 			local o, lead = seg_owners[(k - 1) / 5 + 1], lines_leads[(k - 1) / 5 + 1]
-			local wide = lines_thick[(k - 1) / 5 + 1]
+			-- ([FP_EL_FILL_MOUNTING] a stroke over a fill, 1, as thin as any)
+			local t = lines_thick[(k - 1) / 5 + 1]
+			local wide, into = t == true, t == 1 and top or lines
 			local function add(ax, az, bx, bz, c)
-				lines[#lines + 1] = {ax, az, bx, bz, c, o, lead, wide}
+				into[#into + 1] = {ax, az, bx, bz, c, o, lead, wide}
 			end
 			if sg[k] == "dot" then
 				-- ([FP_TICK_N_PE] a filled dot: its radius the 9th, the 8th
 				-- being a thick stroke's flag)
 				lines[#lines + 1] = {sg[k + 1], sg[k + 2], sg[k + 1], sg[k + 2], sg[k + 4], o,
 					lead, false, sg[k + 3]}
+			elseif sg[k] == "fill" then
+				-- ([FP_EL_FILL_MOUNTING] a filled outline: its points {x, z} the
+				-- 9th, its extent the line)
+				local p, x0, z0, x1, z1 = sg[k + 1], math.huge, math.huge, -math.huge, -math.huge
+				for _, q in ipairs(p) do
+					x0, z0 = math.min(x0, q[1]), math.min(z0, q[2])
+					x1, z1 = math.max(x1, q[1]), math.max(z1, q[2])
+				end
+				top[#top + 1] = {x0, z0, x1, z1, sg[k + 4], o, lead, false, p}
 			elseif sg[k] == "lane" then
 				local pts = drawn[sg[k + 1]]
 				if sg[k + 3] then
@@ -5587,6 +5789,9 @@ function E.elec_collect(over, mm_px)
 			else
 				add(sg[k], sg[k + 1], sg[k + 2], sg[k + 3], sg[k + 4])
 			end
+		end
+		for _, l in ipairs(top) do
+			lines[#lines + 1] = l
 		end
 	end)
 	text_sink, seg_owners, owner, least_w = nil, nil, nil, nil
@@ -5650,7 +5855,7 @@ do
 		lines_n = function() return lines_n end,
 		placed_blocks = function() return placed_blocks end,
 		placed_syms = function() return placed_syms end,
-		thick_n = function() return thick_n end,
+		thick_n = function() return thick_n + fill.n end,
 		set_avoid = function(v) avoid, lines_key = v, nil end,
 		set_listing = function(v) listing, lines_key = v, nil end,
 		placed_lists = function() return placed_lists end, crosses = crosses,

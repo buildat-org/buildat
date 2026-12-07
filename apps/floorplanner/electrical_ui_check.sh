@@ -178,14 +178,15 @@ def tool(tag):
 two = ["outlet box N: at 2800 100, wall 0,0+9000 side 0", "outlet box N: at 3200 0, wall 0,0+9000 side 1"]
 side2d = [w for w in where("side2d") if w.startswith("outlet")]
 assert side2d == two, side2d
-# Each symbol on its side in the shot: the flush boxes' blue over the
-# wall (y < 390) at x 680, under it (y > 450) at x 920, none across
+# Each symbol on its side in the shot: the flush boxes' black (on no
+# circuit, filled: [FP_EL_FILL_MOUNTING]) over the wall (y < 390) at x
+# 680, under it (y > 450) at x 920, none across
 im = Image.open(t + "/side.png").convert("RGB")
 def blue(x0, x1, y0, y1):
 	return sum(1 for x in range(x0, x1) for y in range(y0, y1)
-			if (lambda p: abs(p[0] - 25) < 30 and abs(p[1] - 63) < 30 and abs(p[2] - 191) < 40)(im.getpixel((x, y))))
+			if (lambda p: max(p) < 60)(im.getpixel((x, y))))
 n = [blue(660, 700, 330, 388), blue(660, 700, 452, 510), blue(900, 940, 330, 388), blue(900, 940, 452, 510)]
-print("blue px: north box over the wall %d, under %d; south box over %d, under %d" % tuple(n))
+print("black px: north box over the wall %d, under %d; south box over %d, under %d" % tuple(n))
 assert n[0] > 20 and n[1] == 0 and n[2] == 0 and n[3] > 20, n
 # The keys: the south box 200 mm east (W across the wall nothing), one
 # undo back; J1 100 mm east and north, one undo back
