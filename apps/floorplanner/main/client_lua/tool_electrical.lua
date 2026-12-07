@@ -852,7 +852,7 @@ function E.elec_target()
 		return {kind = "ebox", id = b.id}
 	end
 	local r = run_at(x, z)
-	return r and {kind = "erun", id = r} or nil
+	return r and {kind = "erun", id = r} or x and E.elec_label_at(x, z)
 end
 
 -- [FP_LIGHTS_ELEC] **A light switch in 3D and walking**, as its cuboid is
@@ -2906,9 +2906,15 @@ end
 -- width in the PDF at its narrowest, the plan's mm; [FP_BOX_LABEL_LISTS]
 -- listed, the texts a listing's entries, drawn as they are)
 local text_sink, seg_owners, owner, least_w, listed
+-- ([FP_LABEL_CLICK_OWNER] the screen's labels and their owners, for a
+-- click: E.elec_label_at)
+local label_hits = {}
 local function text3d(x, y, z, text, mm, col, yaw, ha, va, parent)
 	if text_sink and not parent then
 		return text_sink(x, z, text, mm, col, yaw, ha, va)
+	end
+	if not parent then
+		label_hits[#label_hits + 1] = {x, z, text, mm, yaw or 0, ha, va, owner}
 	end
 	local n = (parent or labels_node):CreateChild("label")
 	n.position = magic.Vector3(W(x), y, W(z))
@@ -2964,6 +2970,24 @@ local function block(x, z, ux, uz, text, mm, ha, va)
 	local a, b = HX[ha] * hw, VZ[va] * hh
 	return {cx = x + ux * a - uz * b, cz = z + uz * a + ux * b, ux = ux, uz = uz,
 		hw = hw, hh = hh}
+end
+
+-- [FP_LABEL_CLICK_OWNER] **The box or run whose label is at x, z** (a
+-- listing's entry, a code in a symbol too), as a pick: the last drawn
+function E.elec_label_at(x, z)
+	for i = #label_hits, 1, -1 do
+		local t = label_hits[i]
+		local ux, uz = math.cos(math.rad(t[5])), -math.sin(math.rad(t[5]))
+		local r = block(t[1], t[2], ux, uz, t[3], t[4], t[6] or magic.HA_CENTER,
+				t[7] or magic.VA_CENTER)
+		local dx, dz = x - r.cx, z - r.cz
+		local id = tonumber(tostring(t[8]):match("^i?n? ?(%d+)$"))
+		local e = id and doc().ents[id]
+		if e and (e.type == "ebox" or e.type == "erun") and
+				math.abs(dx * ux + dz * uz) <= r.hw and math.abs(dz * ux - dx * uz) <= r.hh then
+			return {kind = e.type, id = id}
+		end
+	end
 end
 
 -- Whether two such rectangles overlap (more than touch): no axis of
@@ -5263,7 +5287,7 @@ function E.elec_overlay(line, dashed)
 			st.el_text .. ":" .. st.el_labels .. ":" .. st.el_warn .. ":" ..
 			st.el_circuit .. ":" .. st.el_exist .. ":" .. tostring(avoid) .. ":" .. hidden_n
 	if key ~= lines_key then
-		lines_key, lines_zoom = key, nil
+		lines_key, lines_zoom, label_hits = key, nil, {}
 		build_lines(y)
 	end
 	local zoom = (line_px() == 1 and not lines_twins) and "" or

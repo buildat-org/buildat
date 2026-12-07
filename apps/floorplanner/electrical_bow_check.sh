@@ -23,8 +23,9 @@
 # it selects (Select's box, run, a selected run's point; the Run tool's
 # run), green where it does more (a run's +, the Run tool's start and end
 # boxes and its next point, the Box tool's place), no accent end rings on
-# a run under the Box tool. Shots of the living room and the kitchen
-# with labels on, of the run with its
+# a run under the Box tool. [FP_LABEL_CLICK_OWNER] A click on the board's
+# label selects the board, on a run's label off its line the run. Shots
+# of the living room and the kitchen with labels on, of the run with its
 # point, flipped and with two, of the Run tool's point by KJ, Select's
 # hover on a box and the selected run (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_bow_check.sh
@@ -93,6 +94,17 @@ screenshot $t/point.png
 event fp_elec view 3000 2000 4500 select
 frames 10
 screenshot $t/living.png
+event fp_elec view 1500 400 1500 select
+frames 5
+C
+	# [FP_LABEL_CLICK_OWNER] A click on the board's label "Main board" (at
+	# 1072 59, left aligned) at (1200, 60), 200 mm right of its box; on
+	# Living A-Living B's label (its bottom at 2230) over the run's apex
+	# (3000, 2200), 70 mm over it, 42 px
+	hover 620 654 labelbox; click_at 620 654; echo "frames 3"; echo "event fp_elec sel labelbox"
+	echo "event fp_elec view 3000 2200 1500 select"; echo "frames 5"
+	hover 800 408 labelrun; click_at 800 408; echo "frames 3"; echo "event fp_elec sel labelrun"
+	cat <<C
 event fp_elec view 7500 2000 4500 select
 frames 10
 screenshot $t/kitchen.png
@@ -292,7 +304,8 @@ print("each run's labels along its curve, half way but %s" % (", ".join(sorted(m
 assert len(moved) <= 4, moved
 # [FP_HOVER_CONSISTENT] What a click acts on, highlighted in the guide's
 # colour: cyan (hover) where it selects, green (place) where it does more;
-# never in the selection's accent.
+# never in the selection's accent. [FP_LABEL_CLICK_OWNER] A label's click
+# selects its box or run.
 def hover(tag):
 	m = re.search(r"fp elec hover %s: hl \[([^\]]*)\] lines accent (\d+) hover (\d+) place (\d+); left ([^\n]*)" % tag, log)
 	return m and (m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4)), m.group(5))
@@ -312,10 +325,15 @@ want = {
 	"runfrom": lambda h: h[0] == "" and h[4] == "click another box to end the run",
 	"runpt": lambda h: h[0] == "point place" and h[4] == "a point of the run here",
 	"runend": lambda h: h[0] == "ebox KJ place" and h[3] >= 16,
+	"labelbox": lambda h: h[0] == "ebox Main board hover",
+	"labelrun": lambda h: h[0] == "erun Living A-Living B hover",
 }
 bad = [(k, hover(k)) for k, f in want.items() if not (hover(k) and f(hover(k)))]
+for k, w in (("labelbox", "Main board height"), ("labelrun", "run Living A-Living B")):
+	if not re.search(r"fp elec sel %s: %s" % (k, w), log):
+		bad.append(("sel " + k, re.findall(r"fp elec sel %s: [^\n]*" % k, log)))
 assert not bad, bad
-print("hover: %d highlights as their clicks would act" % len(want))
+print("hover: %d highlights as their clicks would act, 2 label clicks their owners" % len(want))
 PY
-echo "PASS: runs bowed by their side from the board, picked on the curve, one point an arc flipping with it, two straight with rounded corners, labelled along it (half way, else off other labels), the Run tool's box reach; hover highlights as their clicks act"
+echo "PASS: runs bowed by their side from the board, picked on the curve, one point an arc flipping with it, two straight with rounded corners, labelled along it (half way, else off other labels), the Run tool's box reach; hover highlights as their clicks act, a label click its box or run"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/hover_select.png $t/sel_run.png $t/point.png $t/living.png $t/kitchen.png $t/flip.png $t/two.png $t/sharp.png $t/reach.png"; fi
