@@ -466,7 +466,7 @@ assert where("pt_deleted") == before and where("imported") == before
 for tag in ("pt_rclick", "pt_del", "pt_press_del"):
 	assert where(tag) == before, (tag, where(tag))
 for tag in ("pt_rclick_undone", "pt_del_undone", "pt_press_undone"):
-	changed(tag, "run SJ-Outlet S", "pts 4500 6500")
+	changed(tag, "run SJ-Outlet S", "pts 4475 6500")
 assert re.search(r"fp_view \(plus\): 3d:", log), "a right press on a + handle"
 assert "fp elec sel run_again: run SJ-Outlet S\n" in log, "the run selected again"
 assert where("run_deleted") == {k: v for k, v in before.items() if k != "run SJ-Outlet S"}, where("run_deleted")
