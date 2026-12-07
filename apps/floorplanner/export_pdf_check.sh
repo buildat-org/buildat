@@ -101,7 +101,9 @@
 # symbol, a label or ticks, each with its leader and ticks drawn, none of
 # a listing crossing or over its own run's line, a listing and its lands
 # on one drawing; an entry's line its number, cable and length and its
-# control tokens.
+# control tokens. [FP_LABEL_NEAR_OWN] At each scale no box label nearer
+# another box's symbol than its own, no run label nearer another run's
+# line going its way or another's ticks than its own run's line.
 # [FP_EQUIP_CODE] Equipment G54's code "PK" for the last export (a
 # three-letter one refused), and Outlet S, on a north-south wall, made
 # equipment "MW": inside their symbols on the screen's layer and on
@@ -259,6 +261,18 @@ wait_log 20000 fp pdf: Exported
 frames 3
 event fp_elec lists pdf
 event fp_elec listing off
+C
+	# ([FP_LABEL_NEAR_OWN] for that export four more markers by the living
+	# room's corner, the hall's outlets' runs on spare circuits 10..13: a
+	# crowd past LEAD_NEAR, below)
+	k=10
+	for b in "Hall outlet 1" "Hall outlet 2" "Hall outlet 3" "Hall outlet 4"; do
+		echo "event fp_elec addrun $k Main board|$b$p"
+		echo "wait_log 5000 fp elec: addrun $k Main board|$b$p done"
+		k=$((k + 1))
+	done
+	cat <<C
+sync 5000
 frames 2
 click Button "Export PDF"
 wait_log 20000 fp pdf: Exported
@@ -428,6 +442,10 @@ def cell_of(r, px, pz):
 	col = int((x - r["d"][0]) / ((r["d"][2] - r["d"][0]) / r["cols"]))
 	row = int((r["d"][3] - y) / ((r["d"][3] - r["d"][1]) / r["rows"]))
 	return "%s%d" % (chr(65 + col), row + 1), x, y
+# (the third export's file the hidden box's and the codes' (hidden), the
+# fourth's, listings off, read through runs[3] only: four files, none
+# written over)
+assert len({p for p, _ in paths}) == 4, paths
 nolist = paths.pop()
 hidden = paths.pop()
 floors = {}
@@ -1069,15 +1087,16 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	# the markers) level, its cable's among them ([FP_PDF_EXITS_MARGIN] in a
 	# listing: no spot beside it free of HJ's and SW H's symbols and labels
 	# and HJ's other runs; the arrowheads on its page right of it, the
-	# listing left of it, its start within 30 mm)
+	# listing left of it, its start within 30 mm; [FP_LABEL_NEAR_OWN] its
+	# label now left of it beside it, crossing HJ's run to J1 at a steep
+	# angle, not listed)
 	_, mx, my = cell_of(h[2], 1000, 7150)
 	own = {l[5] for l in bl if l[0] == h[2]["no"]}
 	near_t = [o for o in text_ops(sts[h[2]["no"] - 1]) if abs(o[2] - mx) < 30 and
 			abs(o[3] - my) < 15 and o[5] not in own and not re.match(AUTO, o[5]) and
 			not o[5].startswith("p.")]
-	ent_rows = [u for r in rls if r[0] == h[2]["no"] and r[3] == "run entry" for u in r[2].split("|")]
-	assert any(re.search(r"\d+x[\d.]+", o[5]) and re.sub(r"\\(.)", r"\1", o[5]) in ent_rows
-			for o in near_t) and all(abs(o[1][1]) < 1e-3 and o[1][0] > 0 for o in near_t), near_t
+	assert any(re.search(r"\d+x[\d.]+", o[5]) for o in near_t) and \
+			all(abs(o[1][1]) < 1e-3 and o[1][0] > 0 for o in near_t), near_t
 	print("  short run's labels beside it: %s" % [o[5] for o in near_t])
 	# The legend over page 1 and a page of its own (46 spare circuits), the
 	# markers' note after its last line
@@ -1265,6 +1284,15 @@ pb = re.findall(r"fp elec lists pdf (pdf [\d.]+) boxes: entries (\d+), fallback 
 		r"off own symbol (\d+), overlapping box labels (\d+)", log)
 assert pb and sum(int(m[1]) for m in pb) > 0 and all(m[2:] == ("0",) * 3 for m in pb), pb
 print("  box labels listed: %s" % ", ".join("%s: %s" % (m[0], m[1]) for m in pb))
+# [FP_LABEL_NEAR_OWN] and at each scale no box label nearer another box's
+# symbol than its own, no run label nearer another run's line going its
+# way or ticks drawn before its than its own run's line
+pn = re.findall(r"fp elec lists pdf (pdf [\d.]+) near: box labels (\d+), nearer another (\d+); "
+		r"run labels (\d+), nearer another (\d+)", log)
+assert pn and all(int(m[1]) > 0 and int(m[3]) > 0 and m[2] == m[4] == "0" for m in pn), \
+		(pn, re.findall(r"fp elec lists pdf pdf [\d.]+ near: \w[^\n]*nearer [^\n]*", log))
+print("  labels nearer their own: %s" % ", ".join("%s: %s boxes', %s runs'" % (m[0], m[1], m[3])
+		for m in pn))
 # [FP_EQUIP_CODE] G54's code "PK" and Outlet S's "MW" for the last
 # export (three letters refused): in their symbols as the screen's layer
 # has them, along their walls; on each page each is on, at least 2 mm,
@@ -1294,7 +1322,9 @@ print("  the codes on pages %s" % ", ".join(c[1] + " " + c[0] for c in cl))
 # [FP_PDF_EXITS_MARGIN] With listings off (a fourth export, its PDF not
 # read) the markers whose text found no spot beside its arrowhead off it
 # with a line: some moved with one, some past LEAD_NEAR (25 mm) within
-# LEAD_FAR (60 mm); none unplaced, none listed
+# LEAD_FAR (60 mm); none unplaced, none listed ([FP_LABEL_NEAR_OWN] the
+# labels placed apart, a crowd of four more runs by the living room's
+# corner first: without them the farthest 19 mm)
 nl = runs[3]
 moved = re.findall(r"fp pdf: marker moved page \d+: (\d+) rows(, a line)?: ", nl)
 far = [float(v) for v in re.findall(r"fp pdf: marker far page \d+: ([\d.]+) mm: ", nl)]
@@ -1303,7 +1333,7 @@ assert "fp pdf: marker unplaced" not in nl and "fp pdf: marker entry" not in nl
 print("  listings off: markers moved with a line %d, far %s" % (len([1 for _, ln in moved if ln]),
 		far))
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, an equipment box's code in its symbol"
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, an equipment box's code in its symbol, labels nearer their own box or run than another's"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
 	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png"
