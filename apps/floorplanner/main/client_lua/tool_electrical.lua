@@ -2772,14 +2772,14 @@ local function symbol(seg, b, kinds)
 			end
 		end
 	elseif (role == R.ceiling or role == R.wall_lamp) and i.lamp_sym == 1 then
-		-- [FP_LAMP_SYM_CHOICE] A lamp (valaisin): on the ceiling a circle
-		-- with a thin cross in it, as before [FP_SYMBOLS_LAMPS_3PH]
+		-- [FP_LAMP_SYM_CHOICE] A lamp (valaisin): on the ceiling a thin
+		-- circle with a thick cross in it [FP_LAMP_X_THICK]
 		local r = 1.2
 		local c = r * 0.7071
 		if role == R.ceiling then
 			circle(0, 0, r)
-			seg(-c, -c, c, c)
-			seg(-c, c, c, -c)
+			seg(-c, -c, c, c, true)
+			seg(-c, c, c, -c, true)
 		else
 			-- On a wall the sheet's seinävalaisin (pm-04, measured): a bar
 			-- along the wall as long as the circle is wide, a chord 0.75 r
