@@ -665,9 +665,17 @@ local function draw_overlay()
 		local x, z, ref = snapped_point(from)
 		if x then
 			local col = ref.node and magic.Color(0.1, 0.8, 0.2) or ref.edge and
-					magic.Color(0.9, 0.3, 0.9) or accent
+					magic.Color(0.9, 0.3, 0.9) or E.PLACE
 			local size = S.view == "2d" and W(8 * mm_per_px()) or 0.12
 			debug:AddCross(P(x, z), size, col, false)
+			-- (a node's a square round it too: its green near the free point's)
+			if ref.node then
+				local h = S.view == "2d" and 6 * mm_per_px() or 60
+				for _, s in ipairs({{-h, -h, h, -h}, {h, -h, h, h}, {h, h, -h, h},
+						{-h, h, -h, -h}}) do
+					line(x + s[1], z + s[2], x + s[3], z + s[4], col)
+				end
+			end
 			if S.corners then
 				for i = 2, #S.corners do
 					line(S.corners[i - 1].x, S.corners[i - 1].z,

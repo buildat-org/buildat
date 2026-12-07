@@ -258,7 +258,7 @@ C
 	link 400 1000 LBdev; at_mid left; echo "screenshot $t/device_panel.png"
 	link 5400 3000 LBout; at_mid left
 	link 1500 3000 LBceil; echo "mouse_pos 800 450"; echo "frames 3"
-	echo "event fp_elec lampstate frame"
+	echo "event fp_elec lampstate frame"; echo "event fp_elec hover linkframe"
 	at_mid left; echo "event fp_elec lampstate linked"
 	# (apart, not a double click on the frame)
 	echo "delay 500"; at_mid left; echo "event fp_elec lampstate unlinked"
@@ -309,6 +309,9 @@ for k, v in (("frame", "linking=LBceil left=link the 2 lamps of box F's group to
 		("althover", "linking=LBdev left=link box G1 to "), ("role", "linking= left=")):
 	if not hint.get(k, "").startswith(v):
 		bad.append("hint %s: %s, not %s..." % (k, hint.get(k), v))
+# [FP_HOVER_CONSISTENT] the lamp a click links, green
+if not re.search(r"fp elec hover linkframe: hl \[[^\]]*instance place", log):
+	bad.append("linking hover: %s" % re.findall(r"fp elec hover linkframe: [^\n]*", log))
 if not re.search(r"fp elec: lampraw LBout: .*lamps", log):
 	bad.append("the data outlet with lamps not refused")
 presses = re.findall(r"fp switch \d+ gang (\d): lamps (\d*)", log)

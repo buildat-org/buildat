@@ -96,7 +96,7 @@ E.tools.measure = {
 		if not x then
 			return
 		end
-		hl({kind = "point", x = x, z = z})
+		hl({kind = "point", x = x, z = z, col = E.PLACE})
 		local last = m and not m.closed and m.pts[#m.pts]
 		if closes(m, x, z) then
 			g.left = "close it to get the area"

@@ -1754,6 +1754,36 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 				el.box_name(doc().ents, e.id) .. " height " .. e.ints.height or
 				e and e.type == "erun" and "run " .. el.box_name(doc().ents, e.ints.a) ..
 				"-" .. el.box_name(doc().ents, e.ints.b) or "none"))
+	elseif cmd == "hover" then
+		-- [FP_HOVER_CONSISTENT] What the pointer's guide highlights (kind,
+		-- what, colour) and the overlay's lines a frame by colour, but the
+		-- selection's kept ones
+		local d = doc()
+		local function cname(c)
+			for _, k in ipairs({{"hover", magic.Color(0.2, 0.9, 1.0)},
+					{"place", magic.Color(0.2, 1, 0.3)}, {"accent", magic.Color(1.0, 0.6, 0.1)}}) do
+				if math.abs(c.r - k[2].r) + math.abs(c.g - k[2].g) +
+						math.abs(c.b - k[2].b) < 0.01 then
+					return k[1]
+				end
+			end
+			return "other"
+		end
+		local hl, n = {}, {}
+		for _, h in ipairs(S.guide and S.guide.hl or {}) do
+			local e = d.ents[h.id or 0]
+			hl[#hl + 1] = h.kind .. (e and e.type == "ebox" and " " ..
+					el.box_name(d.ents, e.id) or e and e.type == "erun" and " " ..
+					el.box_name(d.ents, e.ints.a) .. "-" .. el.box_name(d.ents, e.ints.b) or
+					"") .. (h.pt and " pt" or h.ins and " ins" or "") .. " " ..
+					(h.col and cname(h.col) or "hover")
+		end
+		E.elec_overlay(function(_, _, _, _, c)
+			n[cname(c)] = (n[cname(c)] or 0) + 1
+		end, function() end)
+		log:info(string.format("fp elec hover %s: hl [%s] lines accent %d hover %d " ..
+				"place %d; left %s", arg, table.concat(hl, ", "), n.accent or 0,
+				n.hover or 0, n.place or 0, S.guide and S.guide.left or ""))
 	elseif cmd == "runset" then
 		-- A field of the selected run, as its properties set it
 		local k, v = arg:match("^(%S+) (%-?%d+)$")

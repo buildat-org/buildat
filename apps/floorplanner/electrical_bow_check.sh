@@ -18,9 +18,16 @@
 # rounded 50 mm; the Run tool's click 151 mm off a box's reach a point,
 # one 81 mm off the run's end at the box, and with no run drawn a click
 # on a run's line near a box the run; a sharp turn's rounding within 21
-# mm of its point. Shots of the living room and
-# the kitchen with labels on, of the run with its point, flipped and with
-# two, and of the Run tool's point by KJ (KEEP_TMP=1 keeps them).
+# mm of its point. [FP_HOVER_CONSISTENT] What a click would act on,
+# highlighted (the guide's hl, the overlay's lines by colour): cyan where
+# it selects (Select's box, run, a selected run's point; the Run tool's
+# run), green where it does more (a run's +, the Run tool's start and end
+# boxes and its next point, the Box tool's place), no accent end rings on
+# a run under the Box tool. [FP_LABEL_CLICK_OWNER] A click on the board's
+# label selects the board, on a run's label off its line the run. Shots
+# of the living room and the kitchen with labels on, of the run with its
+# point, flipped and with two, of the Run tool's point by KJ, Select's
+# hover on a box and the selected run (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_bow_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -31,6 +38,9 @@ trap check_cleanup EXIT
 click_at() {
 	echo "mouse_pos $1 $2"; echo "frames 3"; echo "mouse_down left"
 	echo "frames 2"; echo "mouse_up left"
+}
+hover() {
+	echo "mouse_pos $1 $2"; echo "frames 3"; echo "event fp_elec hover $3"
 }
 drag() {
 	echo "mouse_pos $1 $2"; echo "frames 3"; echo "mouse_down left"; echo "frames 2"
@@ -65,8 +75,13 @@ C
 	click_at 800 270; echo "frames 3"; click_at 800 750
 	echo "wait_log 5000 fp elec: run drawn"; echo "sync 5000"
 	echo "event fp_elec view 5000 2000 3000 select"; echo "frames 5"
+	# [FP_HOVER_CONSISTENT] Select's hover: Living B (4000, 2000), the run's
+	# apex; once it is selected its arc's middle's + handle
+	hover 500 450 selbox; echo "screenshot $t/hover_select.png"
+	hover 792 391 selrun
 	click_at 792 450; echo "frames 3"; echo "event fp_elec sel chord"
 	click_at 792 391; echo "frames 3"; echo "event fp_elec sel apex"
+	hover 792 391 selins
 	# The arc's middle (its + handle) dragged to (5000, 2800)
 	drag 792 391 800 210; echo "sync 5000"
 	echo "event fp_elec where pt"
@@ -79,6 +94,20 @@ screenshot $t/point.png
 event fp_elec view 3000 2000 4500 select
 frames 10
 screenshot $t/living.png
+event fp_elec view 1500 400 1500 select
+frames 5
+C
+	# [FP_LABEL_CLICK_OWNER] A click on the board's label "Main board" (at
+	# 1072 59, left aligned) at (1200, 60), 200 mm right of its box; on
+	# Living A-Living B's label (its bottom at 2230) over the run's apex
+	# (3000, 2200), 70 mm over it, 42 px. The board, selected, dragged 40 px
+	# by its label: not moved (it went to the pointer)
+	hover 620 654 labelbox; click_at 620 654; echo "frames 3"; echo "event fp_elec sel labelbox"
+	echo "event fp_elec where lb0"; drag 620 654 660 654; echo "sync 5000"
+	echo "event fp_elec where lb1"
+	echo "event fp_elec view 3000 2200 1500 select"; echo "frames 5"
+	hover 800 408 labelrun; click_at 800 408; echo "frames 3"; echo "event fp_elec sel labelrun"
+	cat <<C
 event fp_elec view 7500 2000 4500 select
 frames 10
 screenshot $t/kitchen.png
@@ -89,7 +118,8 @@ C
 	# [FP_RUN_HANDLE_SHAPES] The point's handle, on its arc's middle (4975,
 	# 2800), dragged south of the chord to (5000, 1400); the flipped arc's
 	# first quarter (4403, 1562)'s + dragged to (4000, 1400): two points
-	click_at 792 210; echo "frames 3"
+	click_at 792 210; echo "frames 3"; hover 792 210 selpt
+	echo "screenshot $t/sel_run.png"
 	drag 792 210 800 630; echo "sync 5000"
 	echo "event fp_elec where flip"; echo "event fp_elec curves flip"
 	echo "frames 3"; echo "screenshot $t/flip.png"
@@ -111,13 +141,19 @@ wait_log 5000 fp elec: viewset el_sym 30
 event fp_elec view 7500 3000 3000 ebox 4 0
 frames 5
 C
+	# (the Box tool on KJ-Kitchen 2's line: a ceiling box's point, the run's
+	# ends not ringed)
+	hover 787 714 boxrun
 	click_at 530 270; echo "wait_log 5000 fp elec: box placed"; echo "sync 5000"
 	echo "event fp_elec view 7500 3000 3000 erun 2"; echo "frames 5"
 	# (no run drawn: a click on KJ-Kitchen 2's line 127 mm off KJ, at
 	# (7457, 2120), takes the run, not KJ, with Select)
+	hover 787 714 runsel
 	click_at 787 714; echo "frames 3"; echo "event fp_elec sel runreach"
 	echo "event fp_elec view 7500 3000 3000 erun 2"; echo "frames 5"
-	click_at 530 270; echo "frames 3"; click_at 743 750; echo "frames 3"
+	hover 530 270 runstart
+	click_at 530 270; echo "frames 3"; hover 530 270 runfrom; hover 743 750 runpt
+	click_at 743 750; echo "frames 3"; hover 764 750 runend
 	echo "screenshot $t/reach.png"; click_at 764 750
 	echo "wait_log 5000 fp elec: run drawn"; echo "sync 5000"
 	echo "event fp_elec where reach"
@@ -269,6 +305,41 @@ for name, (lab, p) in curves("labelled").items():
 		moved.append("%s %.1f" % (name, found))
 print("each run's labels along its curve, half way but %s" % (", ".join(sorted(moved)) or "none"))
 assert len(moved) <= 4, moved
+# [FP_HOVER_CONSISTENT] What a click acts on, highlighted in the guide's
+# colour: cyan (hover) where it selects, green (place) where it does more;
+# never in the selection's accent. [FP_LABEL_CLICK_OWNER] A label's click
+# selects its box or run.
+def hover(tag):
+	m = re.search(r"fp elec hover %s: hl \[([^\]]*)\] lines accent (\d+) hover (\d+) place (\d+); left ([^\n]*)" % tag, log)
+	return m and (m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4)), m.group(5))
+want = {
+	# Select: a box ringed (16 pieces), a run's line and its end boxes, the
+	# selected run's + (a point added) and its point (moved)
+	"selbox": lambda h: h[0] == "ebox Living B hover" and h[2] >= 16 and h[1] == 0,
+	"selrun": lambda h: h[0] == "erun Living B-SW E hover" and h[2] > 32 and h[1] == 0,
+	"selins": lambda h: h[0] == "erun Living B-SW E ins place" and h[3] >= 2 and h[4] == "drag: add a point here",
+	"selpt": lambda h: h[0] == "erun Living B-SW E pt hover" and h[2] >= 4 and h[4] == "drag: move this point",
+	# The Box tool on a run: where the box goes, no rings round the run's ends
+	"boxrun": lambda h: h[0] == "point place" and h[1] == 0,
+	# The Run tool: a run selected, a box to start at, the start box (its
+	# click does nothing), the point a click adds, the box that ends it
+	"runsel": lambda h: h[0] == "erun KJ-Kitchen 2 hover" and h[2] > 32 and h[1] == 0,
+	"runstart": lambda h: re.match(r"ebox ceiling box \d+ place$", h[0]) and h[3] >= 16,
+	"runfrom": lambda h: h[0] == "" and h[4] == "click another box to end the run",
+	"runpt": lambda h: h[0] == "point place" and h[4] == "a point of the run here",
+	"runend": lambda h: h[0] == "ebox KJ place" and h[3] >= 16,
+	"labelbox": lambda h: h[0] == "ebox Main board hover",
+	"labelrun": lambda h: h[0] == "erun Living A-Living B hover",
+}
+bad = [(k, hover(k)) for k, f in want.items() if not (hover(k) and f(hover(k)))]
+for k, w in (("labelbox", "Main board height"), ("labelrun", "run Living A-Living B")):
+	if not re.search(r"fp elec sel %s: %s" % (k, w), log):
+		bad.append(("sel " + k, re.findall(r"fp elec sel %s: [^\n]*" % k, log)))
+board = [re.findall(r"fp elec where %s: (box Main board: [^\n]*)" % k, log) for k in ("lb0", "lb1")]
+if not board[0] or board[0] != board[1]:
+	bad.append(("label drag", board))
+assert not bad, bad
+print("hover: %d highlights as their clicks would act, 2 label clicks their owners" % len(want))
 PY
-echo "PASS: runs bowed by their side from the board, picked on the curve, one point an arc flipping with it, two straight with rounded corners, labelled along it (half way, else off other labels), the Run tool's box reach"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/point.png $t/living.png $t/kitchen.png $t/flip.png $t/two.png $t/sharp.png $t/reach.png"; fi
+echo "PASS: runs bowed by their side from the board, picked on the curve, one point an arc flipping with it, two straight with rounded corners, labelled along it (half way, else off other labels), the Run tool's box reach; hover highlights as their clicks act, a label click its box or run"
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/hover_select.png $t/sel_run.png $t/point.png $t/living.png $t/kitchen.png $t/flip.png $t/two.png $t/sharp.png $t/reach.png"; fi
