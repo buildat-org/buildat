@@ -23,7 +23,8 @@
 # tick and the wall's bar, the 3-phase outlet's slashes and N dot
 # ([FP_SYMBOLS_LAMPS_3PH]), the ceiling's in a dashed circle
 # ([FP_LAMP_POINT_DASHED]); a lamp box's lamp_sym 1 the lamp's circle and
-# cross (on a wall the seinävalaisin's clipped circle and thick X), set
+# thick cross ([FP_LAMP_X_THICK]; on a wall the seinävalaisin's clipped
+# circle and thick X), set
 # by the panel's dropdown, refused at 2, copied by Add another, the Box
 # tool's ceiling and wall lamp boxes, in the legend, saved and imported
 # ([FP_LAMP_SYM_CHOICE]). The outlets' bodies at the wall, their
@@ -33,8 +34,8 @@
 # name what the panels call it, one role text ([FP_ELEC_UX]). The
 # notation and control groups not in the View panel with Conductors on, on
 # the Circuits window's Signals page ([FP_ELEC_SIGNALS_TAB]). Shots zoomed
-# out, at one room, filtered, of the close boxes and of the Signals page
-# (KEEP_TMP=1 keeps them).
+# out, at one room, filtered, of the close boxes, of the Signals page and
+# of a ceiling lamp_sym 1 lamp (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_view_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -240,6 +241,9 @@ frames 2
 mouse_up left
 wait_log 5000 fp elec: box placed
 sync 5000
+event fp_elec view 3000 1000 600 select
+frames 5
+screenshot $t/lamp.png
 event fp_elec lampsym exported
 event fp_elec settings exported
 event fp_elec export
@@ -535,8 +539,9 @@ bar = bar[0]
 assert bar[1] == bar[3] and abs(bar[2] - bar[0]) > max(abs(l[2] - l[0]) for l in x), wl
 assert abs(min(min(l[1], l[3]) for l in x) - bar[1]) < 0.01 and bar[1] > 0, wl
 # **A lamp box's symbol chosen** ([FP_LAMP_SYM_CHOICE]): lamp_sym 1 the
-# lamp (valaisin). On the ceiling thin, as before: a circle (16 short
-# lines on it) with a cross in it, the cross's legs its diameters at 45°;
+# lamp (valaisin). On the ceiling a thin circle (16 short lines on it)
+# with a thick cross in it ([FP_LAMP_X_THICK]), the cross's legs its
+# diameters at 45°;
 # the lamp point's circle dashed, none on a wall. On a wall the sheet's
 # seinävalaisin (pm-04): a bar along the wall as long as the circle is
 # wide, a chord 0.75 r from the circle's middle, the arc (14 lines) only
@@ -558,7 +563,8 @@ assert all(abs(math.degrees(2 * math.asin(length(l) / 2.4)) - 15) < 0.1 for l in
 assert all(min(math.hypot((d[0] + d[2]) / 2 - x, (d[1] + d[3]) / 2 - z) for d in dash) < 0.02
 	for l in legs for x, z in ((l[0], l[1]), (l[2], l[3]))), (legs, dash)
 c1, w1 = ln["ceiling 1"], ln["wall lamp 1"]
-assert len(c1) == 18 and len(ring(c1, 0)) == 16 and len(xlegs(c1, 0)) == 2 and th["ceiling 1"] == "0", c1
+assert len(c1) == 18 and len(ring(c1, 0)) == 16 and len(xlegs(c1, 0)) == 2 and th["ceiling 1"] == "2", c1
+assert all(l[4] for l in xlegs(c1, 0)) and not any(l[4] for l in ring(c1, 0)), c1
 arc = ring(w1, cz)
 bar = [l for l in w1 if l[1] == l[3] and not l[4]]
 legs = [l for l in w1 if l[4]]
@@ -574,15 +580,15 @@ for l in legs:
 # (in the plan: Living B set to 1 by its panel's Symbol dropdown, 2
 # refused; Add another like this the Box tool's ceiling box with 1, a
 # ceiling box put by it and a wall lamp box after it, both 1: drawn as
-# 18 thin lines and as 17 with 2 thick, Living A's lamp point 15 with 3
+# 18 lines with 2 thick and as 17 with 2 thick, Living A's lamp point 15 with 3
 # thick; the legend a row a symbol in use; saved and imported the same)
 assert re.search(r"fp elec: boxset Living B lamp_sym 2: ebox.lamp_sym out of range", log)
 assert "tool ebox, role 4, lamp_sym 1" in re.findall(r"fp elec lampsym another: ([^\n]*)", log), log
 ls = {tag: [l for l in re.findall(r"fp elec lampsym %s: ([^\n]*)" % tag, log) if not l.startswith("tool ")]
 	for tag in ("exported", "imported")}
 print("\n".join(ls["exported"]))
-for w in ("ceiling Living A: lamp_sym 0, lines 15, thick 3", "ceiling Living B: lamp_sym 1, lines 18, thick 0",
-		"ceiling unnamed: lamp_sym 1, lines 18, thick 0", "wall lamp unnamed: lamp_sym 1, lines 17, thick 2",
+for w in ("ceiling Living A: lamp_sym 0, lines 15, thick 3", "ceiling Living B: lamp_sym 1, lines 18, thick 2",
+		"ceiling unnamed: lamp_sym 1, lines 18, thick 2", "wall lamp unnamed: lamp_sym 1, lines 17, thick 2",
 		"legend lamp point (kruunuvalopiste)", "legend lamp (valaisin)", "legend wall lamp (seinävalaisin)"):
 	assert w in ls["exported"], (w, ls)
 assert ls["imported"] == ls["exported"], ls
@@ -622,4 +628,4 @@ assert shown == {("view", "S(A): group A"): 0, ("view", "C: Kitchen 1 + Kitchen 
 print("labels counted by kind; the notation as by hand; a symbol twice the pixels at twice the zoom; objects hidden; the settings round trip")
 PY
 echo "PASS: the Electrical view's View panel: labels, notation, sizes, dims, the layer over an object at the cut, the panel's clicks, the circuit filter, label placement, export and import"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/top_without.png $t/top.png $t/default.png $t/all_out.png $t/room.png $t/study.png $t/z1.png $t/z2.png $t/obj_dim.png $t/obj_hidden.png $t/obj_normal.png $t/folded.png $t/filter_power.png $t/filter_data.png $t/filter_c1.png $t/u20.png $t/close_before.png $t/close_after.png $t/signals.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/top_without.png $t/top.png $t/default.png $t/all_out.png $t/room.png $t/study.png $t/z1.png $t/z2.png $t/obj_dim.png $t/obj_hidden.png $t/obj_normal.png $t/folded.png $t/filter_power.png $t/filter_data.png $t/filter_c1.png $t/u20.png $t/close_before.png $t/close_after.png $t/signals.png $t/lamp.png"; fi
