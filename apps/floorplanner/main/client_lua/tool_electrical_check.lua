@@ -994,10 +994,10 @@ local function ctl_command(cmd, arg)
 					for _, q in ipairs(ls.syms) do
 						hit = hit or overlap(e.r, q)
 					end
-					for k = 1, ls.nb do
+					for k = 1, #ls.blocks do
 						hit = hit or ls.blocks[k] ~= e.r and overlap(e.r, ls.blocks[k])
 					end
-					for k = 1, ls.nt do
+					for k = 1, #ls.ticks do
 						hit = hit or overlap(e.r, ls.ticks[k])
 					end
 					meets = meets + (hit and 1 or 0)
@@ -1062,7 +1062,8 @@ local function ctl_command(cmd, arg)
 			{2, {"1: MMJ 3x1.5S", "2: MMJ 3x1.5S"}, true, nil, true, false, {"-", "PE N L1 S(AB)"}},
 			{2, {}, false, {"0.6 m", "0.6 m"}, true, false, nil},
 			{1, {"1"}, false, {"0.6 m"}, true, false, nil},
-			{2, {"1", "2"}, false, {"0.6 m", "0.6 m"}, true, true, {"PE N L1", "PE N L2"}}}) do
+			{2, {"1", "2"}, false, {"0.6 m", "0.6 m"}, true, true, {"PE N L1", "PE N L2"}},
+			{2, {"1", "2"}, false, nil, true, false, nil}}) do
 			log:info(string.format("fp elec wrap %d: %s", i,
 					entry_text(c[1], c[2], c[3], c[4], c[5], c[6], c[7]):gsub("\n", "|")))
 		end

@@ -132,9 +132,9 @@ print("W1-W2's labels on the room's side of its wall, next to the run")
 # printed) exactly the ones listed with them on (in a listing or, none
 # taking it, where it went), every other run's label where it was; the
 # run labels meeting a symbol or another label fewer than before (and
-# none); no entry meeting a symbol, a label or ticks, each with its
-# leader and ticks in the lines, none of a listing crossing, none over
-# its own run's line; the twin's entry each circuit a line, the lines
+# none); no entry meeting a symbol, a label or ticks (those left where
+# they went too), each with its leader and ticks in the lines, none of a
+# listing crossing, none over its own run's line; the twin's entry each circuit a line, the lines
 # after the first indented, none over 30 characters with the indent
 def lists(tag):
 	m = re.search(r"fp elec lists %s screen: listings (\d+), entries (\d+), fallback (\d+), "
@@ -161,7 +161,7 @@ wraps = re.findall(r"fp elec wrap \d+: ([^\n]*)", log)
 assert wraps == ["1: MMJ 3x1.5S  0.6 m|  PE N L1 L2 L3 S(A)",
 		"PE N L1 L2 L3 2T(A) S(B) S(C)|  S(D) S(E)",
 		"1: MMJ 3x1.5S  -|  + 2: MMJ 3x1.5S|  PE N L1 S(AB)",
-		"0.6 m", "1: 0.6 m", "1: 0.6 m  unchecked  PE N L1|  + 2: PE N L2"], wraps
+		"0.6 m", "1: 0.6 m", "1: 0.6 m  unchecked  PE N L1|  + 2: PE N L2", "1 + 2"], wraps
 print("entries of given values: %s" % wraps)
 PY
 echo "PASS: run labels on their open side next to the run, off the walls; a crowded stack run's labels along it; those with no free spot in listings with leaders"

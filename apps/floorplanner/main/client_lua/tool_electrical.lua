@@ -2680,9 +2680,9 @@ local function wrap(parts)
 end
 
 -- Its text from a run's n circuits' values (build_lines'): each's cable
--- ("1: MMJ 3x1.5S"; the cable off, its number, "1:"), length (the first's
--- alone if the same), "unchecked" (the first's) and conductors; a part
--- with none left out ("0.6 m", not "0.6 m + ")
+-- ("1: MMJ 3x1.5S"; the cable off, its number, "1: 0.6 m", alone "1"),
+-- length (the first's alone if the same), "unchecked" (the first's) and
+-- conductors; a part with none left out ("0.6 m", not "0.6 m + ")
 local function entry_text(n, cab, cable, lens, same_len, unchk, conds)
 	local parts = {}
 	for i = 1, n do
@@ -2693,7 +2693,7 @@ local function entry_text(n, cab, cable, lens, same_len, unchk, conds)
 		end
 		local rest, c = table.concat(p, "  "), cab[i] or ""
 		if c ~= "" and not cable then
-			rest, c = c .. ":" .. (rest ~= "" and " " .. rest or ""), ""
+			rest, c = c .. (rest ~= "" and ": " .. rest or ""), ""
 		end
 		local t = c .. (c ~= "" and rest ~= "" and "  " or "") .. rest
 		parts[#parts + 1] = t ~= "" and t or nil
@@ -3568,7 +3568,8 @@ local function build_lines(y)
 				label_text[id].fell = fell
 			else
 				left[#left + 1] = {id = id, pts = pts, col = col, group = group, bl = bl,
-					text = entry_text(#group, cab, on(2), lens, same_len, unchk, conds),
+					fall = long > 0 and {mx, mz, ux, uz} or nil,
+					text =entry_text(#group, cab, on(2), lens, same_len, unchk, conds),
 					last = function()
 						owner = id
 						for _, r in ipairs(bl) do
@@ -3721,14 +3722,15 @@ local function build_lines(y)
 	-- [FP_RUN_LABEL_LISTS] **The labels with no free spot along their runs
 	-- in listings** (the user's): level blocks of entries, each with a thin
 	-- leader in its text's colour from the listing's side to its run, the
-	-- run's ticks there; off the symbols, the labels placed, the ticks, the
+	-- run's ticks there; off the symbols, the labels placed (those with no
+	-- free spot where they went, but its own entries'), the ticks, the
 	-- legend and its own entries' runs' lines (a PDF's inside its runs'
 	-- pages' drawings, the leaders' and their ticks' in the same one), over
 	-- other lines and walls as may be, no fill. Spots round each leftover's
 	-- points along its run, 8 ways, some units off; a spot's entries the
 	-- leftovers within reach, the nearest first, each taken while the
-	-- listing's rectangle with it meets nothing and a point of its run is
-	-- free for its ticks. The spot taking the most first (then the
+	-- listing's rectangle with it meets nothing and a point of each of its
+	-- entries' runs is off it for their ticks. The spot taking the most first (then the
 	-- shortest leaders), then the next, until none takes one; then so with
 	-- a longer reach and further spots; the rest where they went. A
 	-- listing's entries in the order their leaders land along its side,
@@ -3781,13 +3783,21 @@ local function build_lines(y)
 			end
 			local r = block(0, 0, 1, 0, lo.text, tm, magic.HA_LEFT, magic.VA_TOP)
 			lo.w, lo.h = 2 * r.hw, 2 * r.hh
+			-- (where it went, its blocks and ticks, kept from the others'
+			-- listings while no listing takes it)
+			local f = lo.fall
+			lo.kept = {f and nt > 0 and {cx = f[1], cz = f[2], ux = f[3], uz = f[4], hw = tw,
+				hh = 0.7 * s} or nil}
+			for _, q in ipairs(lo.bl) do
+				lo.kept[#lo.kept + 1] = q
+			end
 		end
 		-- {reach, spots' distances} in units, round how many of its points
 		local PASSES = {{12, {4, 8}, 1}, {24, {4, 8, 14, 20}, 3}}
 		-- (the obstacles in a grid of cells about a label's size, by the
 		-- cells their rectangles' reach covers; the runs' lines, as wide
 		-- as a gap, in another, each its own listing's)
-		local G, grid, runs_grid = 4 * tm + s, {}, {}
+		local G, grid, runs_grid, kept_grid = 4 * tm + s, {}, {}, {}
 		local function span(r)
 			local ex, ez = reach_xz(r)
 			return math.floor((r.cx - ex) / G), math.floor((r.cx + ex) / G),
@@ -3804,14 +3814,16 @@ local function build_lines(y)
 				end
 			end
 		end
-		-- (of g, only the runs in mine)
-		local function meets(r, g, mine)
+		-- (of g, only the runs in mine; of the kept, none of a leftover
+		-- listed nor in but)
+		local function meets(r, g, mine, but)
 			g = g or grid
 			local i0, i1, j0, j1 = span(r)
 			for i = i0, i1 do
 				for j = g[i] and j0 or 1, g[i] and j1 or 0 do
 					for _, q in ipairs(g[i][j] or {}) do
-						if (not mine or mine[q.run]) and overlap(r, q) then
+						if (not mine or mine[q.run]) and not (q.lo and (q.lo.done or but and but[q.lo.id])) and
+								overlap(r, q) then
 							return true
 						end
 					end
@@ -3827,6 +3839,12 @@ local function build_lines(y)
 		for _, w in ipairs(wires) do
 			obstacle({cx = w.cx, cz = w.cz, ux = w.ux, uz = w.uz, hw = w.hw, hh = gap / 2,
 				run = w.run}, runs_grid)
+		end
+		for _, lo in ipairs(left) do
+			for _, q in ipairs(lo.kept) do
+				obstacle({cx = q.cx, cz = q.cz, ux = q.ux, uz = q.uz, hw = q.hw, hh = q.hh, lo = lo},
+					kept_grid)
+			end
 		end
 		-- (each leftover's neighbours: those a spot round its run may reach,
 		-- by their middles, each run within half its length of its own)
@@ -3851,6 +3869,21 @@ local function build_lines(y)
 				end
 			end
 			return best, math.sqrt(bd)
+		end
+		-- (m's lands for a listing r whose leaders start at x: each off r,
+		-- a leader to it from anywhere on r's side inside a drawing with
+		-- them; spot's test and the leaders', so that an entry taken lands)
+		local function fits(m, r, x)
+			local out = {}
+			for _, l in ipairs(m.lands) do
+				local p = l.p
+				local z0, z1 = math.min(p[2], r.cz - r.hh), math.max(p[2], r.cz + r.hh)
+				local lead = {cx = (p[1] + x) / 2, cz = (z0 + z1) / 2, ux = 1, uz = 0,
+					hw = math.abs(p[1] - x) / 2, hh = (z1 - z0) / 2}
+				out[#out + 1] = not overlap(l.r, r) and framed(lead, nil, m.id) and
+						together(m.id, r, l.r, lead) and l or nil
+			end
+			return out
 		end
 		-- A listing at ax, az going sx, sz from it: the leftovers it takes,
 		-- their distances' sum
@@ -3882,20 +3915,17 @@ local function build_lines(y)
 				local nw, nh = math.max(w, c.m.w + gap), h + c.m.h + (h > 0 and gap or 0)
 				local r = {cx = ax + sx * nw / 2, cz = az + sz * nh / 2, ux = 1, uz = 0,
 					hw = nw / 2, hh = nh / 2}
-				mine[c.m.id] = true
-				local ok = framed(r, nil, c.m.id) and not meets(r) and not meets(r, runs_grid, mine)
+				-- (every entry's lands again: the listing grown may cover one)
+				mine[c.m.id], took[#took + 1] = true, c.m
+				local ok = not meets(r) and not meets(r, runs_grid, mine) and
+						not meets(r, kept_grid, nil, mine)
 				for _, m in ipairs(took) do
-					ok = ok and framed(r, nil, m.id)
+					ok = ok and framed(r, nil, m.id) and fits(m, r, ax)[1] ~= nil
 				end
-				mine[c.m.id] = nil
-				-- (a land off it, a PDF's on the same page)
-				local land = false
-				for _, l in ipairs(ok and c.m.lands or {}) do
-					land = land or not overlap(l.r, r) and together(c.m.id, r, l.r)
-				end
-				if land then
+				if ok then
 					w, h, sum = nw, nh, sum + c.d
-					took[#took + 1], mine[c.m.id] = c.m, true
+				else
+					mine[c.m.id], took[#took] = nil, nil
 				end
 			end
 			return took, sum, w, h
@@ -3910,42 +3940,36 @@ local function build_lines(y)
 			table.sort(es, function(p, q)
 				return p.to[2] * b.sz < q.to[2] * b.sz
 			end)
-			-- (a leader to the nearest of its run's lands: one off the
-			-- listing and the others' ticks, then one meeting nothing else
-			-- first; a PDF's with the listing and the leader on the same
-			-- page; none so, the nearest of its points)
+			-- (a leader to the nearest of its run's lands that fit, one off
+			-- the others' ticks, then one meeting nothing else first)
 			local box = {cx = b.ax + b.sx * b.w / 2, cz = b.az + b.sz * b.h / 2, ux = 1,
 				uz = 0, hw = b.w / 2, hh = b.h / 2}
 			for _, e in ipairs(es) do
-				for _, l in ipairs(e.m.lands) do
-					l.meets = meets(l.r)
+				e.fits = fits(e.m, box, b.ax)
+				for _, l in ipairs(e.fits) do
+					l.meets = meets(l.r) or meets(l.r, kept_grid)
 				end
 			end
 			local function rows()
-				local z, taken = b.az, {box}
+				local z, taken = b.az, {}
 				for _, e in ipairs(es) do
 					e.top = b.sz < 0 and z or z + e.m.h
 					e.from = {b.ax, e.top - 0.6 * tm}
 					z = z + b.sz * (e.m.h + gap)
 					local best
-					e.to = nearest(e.m, e.from[1], e.from[2])
-					for _, l in ipairs(e.m.lands) do
+					for _, l in ipairs(e.fits) do
 						local p, r = l.p, l.r
 						local dd = geom.len(p[1] - e.from[1], p[2] - e.from[2])
-						local lead = {cx = (p[1] + e.from[1]) / 2, cz = (p[2] + e.from[2]) / 2, ux = 1,
-							uz = 0, hw = math.abs(p[1] - e.from[1]) / 2, hh = math.abs(p[2] - e.from[2]) / 2}
-						if framed(lead, nil, e.m.id) and together(e.m.id, box, r, lead) then
-							local k = l.meets and 1 or 0
-							for _, q in ipairs(taken) do
-								k = overlap(r, q) and 2 or k
-							end
-							if not best or k < best.k or k == best.k and dd < best.dd then
-								best = {k = k, dd = dd, l = l}
-							end
+						local k = l.meets and 1 or 0
+						for _, q in ipairs(taken) do
+							k = overlap(r, q) and 2 or k
+						end
+						if not best or k < best.k or k == best.k and dd < best.dd then
+							best = {k = k, dd = dd, l = l}
 						end
 					end
-					e.to = best and best.l.p or e.to
-					taken[#taken + 1] = best and best.l.r
+					e.to = best.l.p
+					taken[#taken + 1] = best.l.r
 				end
 			end
 			-- (a swap an entry at most, the order with the fewest crossings
@@ -4045,8 +4069,7 @@ local function build_lines(y)
 				end
 			end
 		end
-		-- (where the rest's begin, for a check; the rest where they went)
-		lists.nb, lists.nt = #blocks, #ticked
+		-- (the rest where they went)
 		for _, lo in ipairs(left) do
 			if not lo.done then
 				lo.last()
@@ -4054,7 +4077,7 @@ local function build_lines(y)
 			end
 		end
 	end
-	lists.blocks, lists.nb, lists.nt = blocks, lists.nb or #blocks, lists.nt or #ticked
+	lists.blocks = blocks
 	placed_lists[seg_owners and "pdf " .. tm or "screen"] = lists
 	placed_blocks, placed_syms = blocks, syms
 	-- **The warnings' markers** (the View panel's Warnings): an orange
