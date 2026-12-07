@@ -813,6 +813,15 @@ local function drag_pts(dg)
 	return out
 end
 
+-- That path as drawn: a stacked box's end at its symbol (stack_ends)
+local function drag_drawn(dg)
+	local e, here = doc().ents[dg.run], {}
+	for _, h in ipairs(boxes_here()) do
+		here[h.id] = h
+	end
+	return stack_ends(drag_pts(dg), here[e.ints.a], here[e.ints.b])
+end
+
 -- What a click of Select takes in the Electrical view: the selected run's
 -- handle, a box, else a run
 function E.elec_target()
@@ -1005,11 +1014,7 @@ function E.elec_drag_update(dg)
 		-- simplified: that end turned toward the cursor, not the point
 		-- projected (a few mm on a 1.3 unit circle)
 		local p = E.elec_derived().runs[dg.run].pts
-		local e, here = doc().ents[dg.run], {}
-		for _, h in ipairs(boxes_here()) do
-			here[h.id] = h
-		end
-		local q = dg.x and stack_ends(drag_pts(dg), here[e.ints.a], here[e.ints.b]) or p
+		local q = dg.x and drag_drawn(dg) or p
 		local a, b = q[1], q[#q]
 		local dx, dz = b[1] - a[1], b[2] - a[2]
 		if dg.x and #p == (dg.ins and 2 or 3) and (dx ~= 0 or dz ~= 0) and
@@ -1084,10 +1089,11 @@ function E.elec_drag_end(dg)
 	if not (d.ents[dg.run] and E.elec_derived().runs[dg.run] and dg.x) then
 		return
 	end
-	-- A point dropped on its neighbour goes; one added there is none
-	local pts = drag_pts(dg)
+	-- A point dropped on its neighbour goes; one added there is none (an
+	-- end at a stacked box's symbol, as drawn: elec_drag_update's)
+	local pts, q = drag_pts(dg), drag_drawn(dg)
 	local k = dg.ins and dg.ins + 1 or dg.pt + 1
-	for _, n in ipairs({pts[k - 1], pts[k + 1]}) do
+	for _, n in ipairs({q[k - 1], q[k + 1]}) do
 		if geom.len(n[1] - dg.x, n[2] - dg.z) < snap_radius() then
 			if dg.ins then
 				return
@@ -1388,8 +1394,10 @@ E.tools.erun = {
 			S.elec.draw = keep and {a = b.id, layout = S.layout, pts = {}, chain = true} or nil
 		elseif b then
 			-- (its start box's symbol: said, not silently nothing)
-			doc().notice("The run starts at " .. E.elec_name(b.id) ..
-					": click another box, or off its symbol for a point", "error")
+			doc().notice((dr.chain and "The chain is at " or "The run starts at ") ..
+					E.elec_name(b.id) .. (dr.chain and ": click another box, or off " ..
+					"its symbol to end the chain" or ": click another box, or off its " ..
+					"symbol for a point"), "error")
 		elseif not b and x and dr.chain then
 			-- (the chain's end, the tool kept)
 			S.elec.draw = nil
@@ -5291,7 +5299,7 @@ function E.elec_overlay(line, dashed)
 		local r = kind == "erun" and der.runs[id]
 		local e = d.ents[id]
 		local pts = r and (dg and dg.run == id and dg.x and
-				bowed(stack_ends(drag_pts(dg), here[e.ints.a], here[e.ints.b]), r.rev) or
+				bowed(drag_drawn(dg), r.rev) or
 				drawn[id])
 		if pts then
 			local h = 6 * k
