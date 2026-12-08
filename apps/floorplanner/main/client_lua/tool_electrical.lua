@@ -3286,11 +3286,18 @@ E.text3d, E.TEXT3D_COLOR = text3d, TEXT
 -- half the leg, tighter to stay short of the target's x; nearer still,
 -- gone past and come back to); the listings' spots take such a land last
 E.LEG_TM, E.LEG_MIN = 8, 3
+-- (nearer than the floor and its bend: a stub of 0.6 of the way there,
+-- a text height if that fits; never past the target's x)
+function E.leg_max(from, to, dir, tm)
+	local dx = (to[1] - from[1]) * dir
+	return dx >= 1.5 * E.LEG_MIN * tm and dx / 1.5 or
+			math.max(0.6 * dx, math.min(tm, dx), 0.1 * tm)
+end
 function E.leg_len(from, to, dir, tm)
-	return math.max(E.LEG_MIN * tm, math.min(E.LEG_TM * tm, (to[1] - from[1]) * dir / 1.5))
+	return math.min(E.LEG_TM * tm, E.leg_max(from, to, dir, tm))
 end
 function E.leader_pts(from, to, dir, tm, leg)
-	leg = leg or E.leg_len(from, to, dir, tm)
+	leg = math.min(leg or math.huge, E.leg_len(from, to, dir, tm))
 	local r = math.max(0, math.min(leg / 2, (to[1] - from[1]) * dir - leg))
 	local cx, cz = from[1] + dir * (leg + r), from[2]
 	local dx, dz = to[1] - cx, to[2] - cz
@@ -3314,6 +3321,8 @@ do
 	assert(p[6][1] < -20 and p[6][2] < 0, "leader_pts bend")
 	p = E.leader_pts({0, 0}, {-15, 10}, -1, 2.5)
 	assert(p[2][1] == -10 and p[#p - 1][1] >= -15 - 1e-9, "leader_pts short")
+	p = E.leader_pts({0, 0}, {-5, -30}, -1, 2.5, 20)
+	assert(math.abs(p[2][1] + 3) < 1e-9 and p[#p - 1][1] >= -5 - 1e-9, "leader_pts stub")
 end
 
 -- A switch box's inserts, short: "2×vaihto", "1-way + risti"
@@ -5694,13 +5703,6 @@ local function build_lines(y)
 			end
 			if #es > 1 and vz > vx then
 				local down = (es[1].to[2] - es[1].from[2]) * b.sz < 0
-				for _, e in ipairs(es) do
-					e.dx = (e.from[1] - e.to[1]) * b.sx
-				end
-				table.sort(es, function(p, q)
-					return down and p.dx < q.dx or not down and p.dx > q.dx
-				end)
-				rows()
 				local near = down and es[1] or es[#es]
 				for _, e in ipairs(es) do
 					e.nest = math.min(E.LEG_TM * tm, E.LEG_MIN * tm + math.abs(e.from[2] - near.from[2]))
