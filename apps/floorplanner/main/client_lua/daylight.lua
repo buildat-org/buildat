@@ -303,7 +303,9 @@ function M.new_sky(scene)
 		cube:tick()
 	end
 	-- The cube's copy of mat as it is now, its cameras at the real one's
-	-- height (self.cam_y) so the treeline stands where the view's does
+	-- height (self.cam_y) so the treeline stands where the view's does.
+	-- A snapshot: a write to mat reaches the cube only by a flush() whose
+	-- want or extra differs (or the next one that does)
 	function self:sync()
 		local c = mat:Clone()
 		c:SetShaderParameter("TreeBodyDown", 0)

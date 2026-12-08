@@ -2560,11 +2560,12 @@ function M.set_tree_ground(mat)
 	mat:SetShaderParameter("TreeFoot0", magic.Color(f[1], f[2], f[3], f[4]))
 	mat:SetShaderParameter("TreeFoot1", magic.Color(f[5], f[6], f[7], f[8]))
 	mat:SetShaderParameter("TreeBodyDown", 1)
-	-- The cube again (daylight.lua's flush()) when these change: a new cell
+	-- The cube again (daylight.lua's flush()) when these change: a new
+	-- cell, or the camera's height by a metre (its cameras stand there)
 	if M.sky then
-		M.sky.cam_y = M.tree_cam_y
-		M.sky.extra = string.format("%s %.2f %.2f %s", tostring(M.sky.treeline),
-				M.tree_ground or 0, M.tree_cam_y or 0, table.concat(f, " "))
+		M.sky.cam_y = math.floor(S.pos.y + 0.5)
+		M.sky.extra = string.format("%s %.2f %d %s", tostring(M.sky.treeline),
+				M.tree_ground or 0, M.sky.cam_y, table.concat(f, " "))
 	end
 end
 function M.apply_daylight()

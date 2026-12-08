@@ -634,8 +634,6 @@ function M.build_ground()
 		feet[i + 1] = fy
 	end
 	M.tree_feet = feet
-	-- (the reflection cube's camera height, taken with them)
-	M.tree_cam_y = S.pos.y
 	local col = pbr and M.ground_row or tech and magic.Color(0.6, 0.6, 0.6) or
 			magic.Color(0.85, 0.85, 0.83)
 	M.ground_col_v = col

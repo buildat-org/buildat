@@ -295,25 +295,28 @@ if len(feet) != 8 or any(abs(a - b) > 20 for a, b in zip(feet, wf)):
 print("ok: the treeline's feet by direction %s (-X first, toward +Z): the ground's "
       "at the disc's edge" % feet, flush=True)
 from PIL import Image
-for name, yaw in (("uphill", 90), ("downhill", 270)):
+for name, yaw, i in (("uphill", 90, 4), ("downhill", 270, 0)):
     cam(CX, cy, CZ, yaw, 0)
     shot(name)
     im = Image.open("%s/%s.png" % (t, name)).convert("RGB")
     W_, H_ = im.size
-    # (columns clear of the panels) up from the bottom over the lawn, green;
-    # the three rows past it the trees': grey, not bluer than green as the
-    # sky and its haze are, and no brighter than the lawn under them
-    for x in (W_ // 2 - 100, W_ // 2, W_ // 2 + 100):
+    # The trees' colour: the forest's body 3 m over its foot, 200 m ahead
+    fx, fy = px((CX + (200000 if i == 4 else -200000), feet[i] + 3000, CZ))[0]
+    tree = im.getpixel((fx, fy))
+    def near(c):
+        return sum(abs(a - b) for a, b in zip(c, tree)) < 60
+    # (columns clear of the panels) up from the bottom over the green lawn
+    # to the first row near the trees' colour; the three rows past the
+    # lawn must be: a sky or haze row between fails
+    for x in (fx - 100, fx, fx + 100):
         col = [im.getpixel((x, y)) for y in range(H_)]
         y = H_ * 3 // 5  # (over the hints at the bottom)
-        while y > 0 and col[y][1] > max(col[y][0], col[y][2]) + 15:
+        while y > 0 and not near(col[y]) and col[y][1] > max(col[y][0], col[y][2]) + 15:
             y -= 1
-        lawn = sum(col[y + 1])
         for y2 in range(y - 2, y + 1):
-            c = col[y2]
-            if y < 150 or c[2] - c[1] >= 12 or sum(c) > lawn + 30:
-                fail("%s: row %d over the lawn (row %d %s) in column %d %s: "
-                     "not the trees" % (name, y2, y + 1, col[y + 1], x, c))
+            if y < 150 or not near(col[y2]):
+                fail("%s: row %d over the lawn in column %d %s, not the trees' %s"
+                     % (name, y2, x, col[y2], tree))
 print("ok: from 1.6 m up the slope and down it, no sky-coloured row between the "
       "lawn and the trees", flush=True)
 
