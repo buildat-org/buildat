@@ -33,10 +33,14 @@
 #      soffit, no slab vertex under the soffit; none when flat), the
 #      slab's faces by normal in mat / mat_side / mat_bottom (the shed's
 #      Brick sides, Paint bottom);
+#   1c. [FP_ROOF_WALL_FACE] a gable over walls justified out (south,
+#      west), in (east) and centred (north): the end infill on the outer
+#      faces, the slab the overhang past them; with no walls from the lines;
 #   4. exported and imported as ro2: the parts' fields and materials as before.
 # Shots (KEEP_TMP=1 keeps them): plan.png (2D, Exterior), t.png (the T
 # from the south-west, lit), shed.png (the shed from the east, lit),
-# handles.png (2D, the selected part's handles).
+# handles.png (2D, the selected part's handles), face.png (the offset
+# walls' south-west corner, lit).
 #   apps/floorplanner/roof_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -112,14 +116,17 @@ def dump():
                          r"rise (-?[\d.]+) eave_built (\d+) solid_y0 (-?\d+) "
                          r"infill_y0 (-?\d+) cut (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) "
                          r"cover (-?[\d.]+) (-?[\d.]+) y0 (-?[\d.]+) "
-                         r"mats ([^;\s]+) ([^;\s]+) ([^;\s]+)",
+                         r"mats ([^;\s]+) ([^;\s]+) ([^;\s]+) "
+                         r"ext (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) "
+                         r"gx (-?[\d.]+) (-?[\d.]+)",
                          r.group(1)):
         f = dict((k, int(v)) for k, v in (s.split("=") for s in m.group(1).split()))
         out[f["x0"]] = (f, m.group(2), tuple(int(m.group(i)) for i in range(3, 7)),
                         m.group(7), tuple(int(m.group(i)) for i in range(8, 11)),
                         float(m.group(11)), int(m.group(12)), int(m.group(13)),
                         int(m.group(14)), tuple(float(m.group(i)) for i in range(15, 21)),
-                        (m.group(21), m.group(22), m.group(23)))
+                        (m.group(21), m.group(22), m.group(23)),
+                        tuple(float(m.group(i)) for i in range(24, 30)))
     return out, int(r.group(3)), int(r.group(2))
 def mm(v):
     return int(math.floor(v + 0.5))
@@ -140,7 +147,7 @@ if step(r"fp_roof: made (\S*)", "event fp_roof make").group(1):
 # [FP_ROOF_EAVE_CUT] Floor mode draws no roof, nor walks it, and every
 # room keeps its shadow slab
 made, ceil, slabs = dump()
-if any(p[2] != (0, 0, 0, 0) or p[7] != -1 for p in made.values()) or len(made) != 7 \
+if any(p[2] != (0, 0, 0, 0) or p[7] != -1 for p in made.values()) or len(made) != 8 \
         or slabs <= 2:
     fail("Floor mode: %s, slabs %d" % (made, slabs))
 step("fp design mode: exterior", 'click DropDownList "fp_design_mode"',
@@ -152,20 +159,24 @@ print("ok: Floor mode: no roof faces, no walk solid, slabs %d" % slabs, flush=Tr
 t30, t15 = math.tan(math.radians(30)), math.tan(math.radians(15))
 d30, d15 = 250 / math.cos(math.radians(30)), 250 / math.cos(math.radians(15))
 want = {
-    0: ((2, 2, 12, 4), (None, mm(ceil + 3000 * t30 + d30), 3000), "Brick", ceil, ceil),
-    3500: ((2, 2, 12, 4), (5000, mm(ceil + 1500 * t30 + d30), None), "Brick", ceil, ceil),
-    20000: ((1, 1, 6, 6), (None, mm(ceil + 4500 * t15 + d15), 4500), "Brick", ceil, ceil),
+    # (the 200 mm centred walls' outer faces 100 out: the eaves there,
+    # the overhang from them, [FP_ROOF_WALL_FACE])
+    0: ((2, 2, 12, 4), (None, mm(ceil + 3100 * t30 + d30), 3000), "Brick", ceil, ceil),
+    3500: ((2, 2, 12, 4), (5000, mm(ceil + 1600 * t30 + d30), None), "Brick", ceil, ceil),
+    20000: ((1, 1, 6, 6), (None, mm(ceil + 4700 * t15 + d15), 4600), "Brick", ceil, ceil),
     # (its room's own ceiling, over the walls' tops: the band between
     # filled all round)
     30000: ((2, 2, 8, 8), (None, 2800 + 250, None), "Brick", 2800, ceil),
     # (the Garage: no facade, its walls' outside; its own eaves over the
     # walls' tops, the band between filled all round; high to -x)
-    40000: ((1, 1, 6, 14), (39500, mm(3000 + 4500 * t15 + d15), None), "Wood", 3000, ceil),
+    40000: ((1, 1, 6, 14), (39400, mm(3000 + 4700 * t15 + d15), None), "Wood", 3000, ceil),
     # (the lean-to: its high side against a banded wall, no strip there;
     # its ends' triangles)
-    50000: ((1, 1, 6, 4), (None, mm(ceil + 2500 * t15 + d15), 1500), "Brick", ceil, ceil),
+    50000: ((1, 1, 6, 4), (None, mm(ceil + 2700 * t15 + d15), 1400), "Brick", ceil, ceil),
     # (no overhang, over no walls: no cut, its infill in the facade)
     70000: ((2, 2, 8, 4), (None, mm(ceil + 2000 * t30 + d30), 2000), "Brick", ceil, ceil),
+    # (walls off their lines: faces at z -200 and 4100, the ridge between)
+    80000: ((2, 2, 12, 4), (None, mm(ceil + 2150 * t30 + d30), 1950), "Brick", ceil, ceil),
 }
 if sorted(made) != sorted(want):
     fail("the parts: %s" % (made,))
@@ -201,6 +212,16 @@ for x0, p in made.items():
         fail("no overhang at x0 %d: the slab's bottom %s over the eaves %d" % (x0, y0, p[6]))
     if p[10] != (("Tile", "Brick", "Paint") if x0 == 20000 else ("Tile",) * 3):
         fail("the slab's materials at x0 %d: %s" % (x0, p[10]))
+# [FP_ROOF_WALL_FACE] the outer faces: x 79800 (out), 84000 (in), z -200
+# (out), 4100 (centred); the end infill on them, the slab the overhang
+# (500) past them; a part over no walls from its lines
+for x0, want_ext, want_gx in ((80000, (79300, 84500, -700, 4600), (79800, 84000)),
+                              (70000, (70000, 74000, 0, 4000), (70000, 74000))):
+    e = made[x0][11]
+    if any(abs(a - b) > 1 for a, b in zip(e, want_ext + want_gx)):
+        fail("the faces at x0 %d: ext/gx %s, not %s %s" % (x0, e, want_ext, want_gx))
+print("ok: the infill on the walls' outer faces (out, in, centred), the overhang from them",
+      flush=True)
 print("ok: the eaves cut square, vertical and soffit equal; flat and no overhang none; "
       "the underside without holes; "
       "the shed's sides and bottom in their own materials", flush=True)
@@ -230,6 +251,8 @@ cam(38000, 2800, 9000, 135, 5)
 shot("garage")
 cam(51000, 3500, 9000, 180, 10)
 shot("leanto")
+cam(77000, ceil + 500, -3000, 45, 10)
+shot("face")
 
 # 3. the Roof tool, in 2D
 step("fp_roof: view", "event fp_roof view 12000 3000 30000")
