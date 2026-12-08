@@ -9625,7 +9625,23 @@ function M.start(d)
 	-- <name> out <left 1/0><right 1/0> own <left's own: name or 0>
 	-- <right's>") and each
 	-- layout's facade ("layout floor <y> facade <name>")
+	-- ("... band <y0>-<y1> or -": [FP_FACADE_BAND]'s strip as built; "slab
+	-- <room> floor <y> offs <mm past each edge>,...": its shadow slab).
+	-- "event fp_facade solo": the floors above the current one to a group
+	-- of their own, the current one's building single-floor
 	magic.SubscribeToEvent("command_seq:fp_facade", function(_, d)
+		if d:GetString("Param") == "solo" then
+			local cur, ops = doc.ents[S.layout], {}
+			for _, l in ipairs(doc.of_type("layout")) do
+				if l.strs.group == cur.strs.group and l.ints.y > cur.ints.y then
+					ops[#ops + 1] = {op = "set", ent = {id = l.id, strs = {group = "solo"}}}
+				end
+			end
+			send(ops, function(err)
+				log:info("fp_facade: solo " .. err)
+			end)
+			return
+		end
 		if d:GetString("Param") == "make" then
 			local cur = doc.ents[S.layout]
 			local ent, ops = {}, {}
@@ -9704,10 +9720,16 @@ function M.start(d)
 			local n = doc.ents[doc.ents[id].ints.a]
 			local w = doc.ents[id].ints
 			out[#out + 1] = string.format("wall %d floor %d left %s right %s out %d%d"
-					.. " own %s %s", id, doc.ents[n.ints.layout].ints.y, name(f.left),
+					.. " own %s %s band %s", id, doc.ents[n.ints.layout].ints.y, name(f.left),
 					name(f.right), f.out_left and 1 or 0, f.out_right and 1 or 0,
 					w.mat_left == 0 and "0" or name(w.mat_left),
-					w.mat_right == 0 and "0" or name(w.mat_right))
+					w.mat_right == 0 and "0" or name(w.mat_right),
+					f.band and f.band[1] .. "-" .. f.band[2] or "-")
+		end
+		for id, o in pairs(M.slab_offs) do
+			local n = doc.ents[doc.ents[id].lists.nodes[1]]
+			out[#out + 1] = string.format("slab %d floor %d offs %s", id,
+					doc.ents[n.ints.layout].ints.y, table.concat(o, ","))
 		end
 		for _, l in ipairs(doc.of_type("layout")) do
 			out[#out + 1] = string.format("layout floor %d facade %s", l.ints.y,
