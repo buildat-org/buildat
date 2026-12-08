@@ -86,6 +86,8 @@ function E.roof_context(i, facade)
 			return math.abs(a - c) < 5 and math.abs(b - c) < 5
 		end
 		local f = M.wall_faces[id]
+		-- (none: deleted since the last rebuild, the overlay's call)
+		local ent = E.doc.ents[id]
 		-- the faces' offsets left and right of a->b ([FP_ROOF_WALL_FACE]);
 		-- left is (-uz, ux)
 		local lo, ro = geom.offsets(w.thickness, w.justify, w.shift)
@@ -96,14 +98,15 @@ function E.roof_context(i, facade)
 				{"x1", w.ax, w.bx, x1, w.az, w.bz, z0, z1, w.az - w.bz}}) do
 			local a = math.max(math.min(sd[5], sd[6]), sd[7])
 			local b = math.min(math.max(sd[5], sd[6]), sd[8])
-			if f and on(sd[2], sd[3], sd[4]) and b > a and l > 0 then
-				local _, top = E.wall_span(E.doc.ents[id].ints)
+			if f and ent and on(sd[2], sd[3], sd[4]) and b > a and l > 0 then
+				local _, top = E.wall_span(ent.ints)
 				local m = M.face_mat(id, f.out_left and "left" or "right")
 				local s = ctx.sides[sd[1]] or {walls = {}, len = 0, face = -math.huge}
 				ctx.sides[sd[1]] = s
 				-- (sd[9]: left's outward part, times l)
-				s.face = math.max(s.face, sd[9] > 0 and lo or ro)
-				s.walls[#s.walls + 1] = {a = a, b = b, top = top, mat = m}
+				local wf = sd[9] > 0 and lo or ro
+				s.walls[#s.walls + 1] = {a = a, b = b, top = top, mat = m, face = wf}
+				s.face = math.max(s.face, wf)
 				s.banded = s.banded or f.band ~= nil
 				if b - a > s.len then
 					s.len, s.mat = b - a, m
@@ -170,25 +173,34 @@ function E.roof_faces(i, ctx)
 			face("gable", n, ...).mat = s.mat or ctx.mat
 		end
 	end
-	-- Each wall's top up to the eaves, where they are higher, along its
-	-- span (out to the corner at the rectangle's ends)
+	-- Each wall's top up to the underside, where it is higher, on the
+	-- wall's own face (one d inside the side's furthest: the eaves' slope
+	-- k d higher there), along its span (out to the corner at the
+	-- rectangle's ends)
 	-- simplified: eaves under the walls' tops leave the walls through
-	-- the roof
-	for _, sd in ipairs({{"u0", F.u0, "v"}, {"u1", F.u1, "v"},
-			{"v0", F.v0, "u"}, {"v1", F.v1, "u"}}) do
+	-- the roof; on an end (a gable's, a shed's high side) the band up to
+	-- the eaves only, the infill above it on the furthest face (a step
+	-- over a nearer wall)
+	local eaves = i.shape == 1 and {[i.high == 1 and "v0" or "v1"] = true} or
+			{v0 = true, v1 = true}
+	for _, sd in ipairs({{"u0", u0, "v", -1}, {"u1", u1, "v", 1},
+			{"v0", v0, "u", -1}, {"v1", v1, "u", 1}}) do
 		local s = side(sd[1])
+		local off = sd[4] * (F[sd[1]] - sd[2])
 		local lo, hi = sd[3] == "v" and v0 or u0, sd[3] == "v" and v1 or u1
 		local flo, fhi = sd[3] == "v" and F.v0 or F.u0, sd[3] == "v" and F.v1 or F.u1
 		for _, w in ipairs(s.banded and {} or s.walls) do
-			if w.top < e then
+			local h = eaves[sd[1]] and e + k * (off - w.face) or e
+			if w.top < h then
 				local a = w.a - lo < 5 and flo or w.a
 				local b = hi - w.b < 5 and fhi or w.b
+				local at = sd[2] + sd[4] * w.face
 				local function Q(t, y)
-					return sd[3] == "v" and P(sd[2], y, t) or P(t, y, sd[2])
+					return sd[3] == "v" and P(at, y, t) or P(t, y, at)
 				end
 				for _, s2 in ipairs({-1, 1}) do
 					local n = sd[3] == "v" and {s2, 0, 0} or {0, 0, s2}
-					face("gable", n, Q(a, w.top), Q(b, w.top), Q(b, e), Q(a, e)).mat = w.mat
+					face("gable", n, Q(a, w.top), Q(b, w.top), Q(b, h), Q(a, h)).mat = w.mat
 				end
 			end
 		end
@@ -266,14 +278,22 @@ function E.roof_faces(i, ctx)
 end
 
 -- The outer faces' rectangle (x0, z0, x1, z1): each side moved out by its
--- walls' face (E.roof_context's), a side with none on its line
+-- walls' face (E.roof_context's), a side with none on its line; faces
+-- far inside leaving under 100 mm a way: that way on the lines
 function E.roof_outer(i, ctx)
 	local x0, z0, x1, z1 = rect(i)
 	local function f(n)
 		local s = ctx.sides[n]
 		return s and s.face or 0
 	end
-	return x0 - f("x0"), z0 - f("z0"), x1 + f("x1"), z1 + f("z1")
+	local a0, a1, b0, b1 = x0 - f("x0"), x1 + f("x1"), z0 - f("z0"), z1 + f("z1")
+	if a1 - a0 < 100 then
+		a0, a1 = x0, x1
+	end
+	if b1 - b0 < 100 then
+		b0, b1 = z0, z1
+	end
+	return a0, b0, a1, b1
 end
 
 -- A rectangle under 100 mm a side (main.cpp refuses it too), noticed
@@ -761,6 +781,10 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 		-- (right), east in (left), north centred
 		loop({{80000, 0}, {84000, 0}, {84000, 4000}, {80000, 4000}}, nil, nil, nil,
 				{2, 1, 0, 2})
+		-- and drawn clockwise (b->a of the others): east and the south's
+		-- east half out (left), the south's west half centred
+		loop({{90000, 0}, {90000, 4000}, {94000, 4000}, {94000, 0}, {92000, 0}}, nil, nil,
+				nil, {0, 0, 1, 1, 0})
 		for _, r in ipairs({{0, 0, 10000, 6000, 0, 30, 0, 0},
 				{3500, 3000, 6500, 12000, 0, 30, 1, 0},
 				{20000, 0, 24000, 4000, 1, 15, 0, 1},
@@ -769,7 +793,8 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 				{50000, 2000, 52000, 4000, 1, 15, 0, 0},
 				-- (no overhang, no walls: no eave cut)
 				{70000, 0, 74000, 4000, 0, 30, 0, 0, nil, nil, 0},
-				{80000, 0, 84000, 4000, 0, 30, 0, 0}}) do
+				{80000, 0, 84000, 4000, 0, 30, 0, 0},
+				{90000, 0, 94000, 4000, 0, 30, 0, 0}}) do
 			ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(), type = "roof",
 					ints = {layout = r[9] or cur.id, x0 = r[1], z0 = r[2], x1 = r[3],
 					z1 = r[4], shape = r[5], pitch = r[6], axis = r[7], high = r[8],
@@ -886,8 +911,25 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 		local function v(x)
 			return math.abs(x) < math.huge and x or 0
 		end
-		return string.format(" ext %.1f %.1f %.1f %.1f gx %.1f %.1f", v(e[1]), v(e[2]),
-				v(e[3]), v(e[4]), v(g[1]), v(g[2]))
+		-- " zb <z>:<its highest y>,...": the infill and bands facing z, by z
+		local zb, zs = {}, {}
+		for _, fc in ipairs(faces) do
+			if fc.part == "gable" and fc.n[3] ~= 0 then
+				local z = math.floor(fc.pts[1][3] + 0.5)
+				if not zb[z] then
+					zs[#zs + 1] = z
+				end
+				for _, q in ipairs(fc.pts) do
+					zb[z] = math.max(zb[z] or -math.huge, q[2])
+				end
+			end
+		end
+		table.sort(zs)
+		for k, z in ipairs(zs) do
+			zs[k] = string.format("%d:%.1f", z, zb[z])
+		end
+		return string.format(" ext %.1f %.1f %.1f %.1f gx %.1f %.1f zb %s", v(e[1]), v(e[2]),
+				v(e[3]), v(e[4]), v(g[1]), v(g[2]), #zs > 0 and table.concat(zs, ",") or "-")
 	end
 	local function mats(faces)
 		local by = {{}, {}, {}}

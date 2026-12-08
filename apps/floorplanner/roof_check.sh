@@ -36,6 +36,8 @@
 #   1c. [FP_ROOF_WALL_FACE] a gable over walls justified out (south,
 #      west), in (east) and centred (north): the end infill on the outer
 #      faces, the slab the overhang past them; with no walls from the lines;
+#      walls drawn clockwise, a side half out half centred: the centred
+#      half's band up to the underside at its face;
 #   4. exported and imported as ro2: the parts' fields and materials as before.
 # Shots (KEEP_TMP=1 keeps them): plan.png (2D, Exterior), t.png (the T
 # from the south-west, lit), shed.png (the shed from the east, lit),
@@ -118,7 +120,7 @@ def dump():
                          r"cover (-?[\d.]+) (-?[\d.]+) y0 (-?[\d.]+) "
                          r"mats ([^;\s]+) ([^;\s]+) ([^;\s]+) "
                          r"ext (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) "
-                         r"gx (-?[\d.]+) (-?[\d.]+)",
+                         r"gx (-?[\d.]+) (-?[\d.]+) zb ([^;\s]+)",
                          r.group(1)):
         f = dict((k, int(v)) for k, v in (s.split("=") for s in m.group(1).split()))
         out[f["x0"]] = (f, m.group(2), tuple(int(m.group(i)) for i in range(3, 7)),
@@ -126,7 +128,9 @@ def dump():
                         float(m.group(11)), int(m.group(12)), int(m.group(13)),
                         int(m.group(14)), tuple(float(m.group(i)) for i in range(15, 21)),
                         (m.group(21), m.group(22), m.group(23)),
-                        tuple(float(m.group(i)) for i in range(24, 30)))
+                        tuple(float(m.group(i)) for i in range(24, 30)),
+                        dict((int(a), float(b)) for a, b in (q.split(":") for q in
+                             m.group(30).split(",") if q != "-")))
     return out, int(r.group(3)), int(r.group(2))
 def mm(v):
     return int(math.floor(v + 0.5))
@@ -147,7 +151,7 @@ if step(r"fp_roof: made (\S*)", "event fp_roof make").group(1):
 # [FP_ROOF_EAVE_CUT] Floor mode draws no roof, nor walks it, and every
 # room keeps its shadow slab
 made, ceil, slabs = dump()
-if any(p[2] != (0, 0, 0, 0) or p[7] != -1 for p in made.values()) or len(made) != 8 \
+if any(p[2] != (0, 0, 0, 0) or p[7] != -1 for p in made.values()) or len(made) != 9 \
         or slabs <= 2:
     fail("Floor mode: %s, slabs %d" % (made, slabs))
 step("fp design mode: exterior", 'click DropDownList "fp_design_mode"',
@@ -177,6 +181,9 @@ want = {
     70000: ((2, 2, 8, 4), (None, mm(ceil + 2000 * t30 + d30), 2000), "Brick", ceil, ceil),
     # (walls off their lines: faces at z -200 and 4100, the ridge between)
     80000: ((2, 2, 12, 4), (None, mm(ceil + 2150 * t30 + d30), 1950), "Brick", ceil, ceil),
+    # (drawn clockwise; the south side mixed: out and centred, the
+    # centred half's band up to the underside at its face)
+    90000: ((2, 2, 12, 6), (None, mm(ceil + 2150 * t30 + d30), 1950), "Brick", ceil, ceil),
 }
 if sorted(made) != sorted(want):
     fail("the parts: %s" % (made,))
@@ -216,11 +223,18 @@ for x0, p in made.items():
 # (out), 4100 (centred); the end infill on them, the slab the overhang
 # (500) past them; a part over no walls from its lines
 for x0, want_ext, want_gx in ((80000, (79300, 84500, -700, 4600), (79800, 84000)),
+                              (90000, (89400, 94700, -700, 4600), (89900, 94200)),
                               (70000, (70000, 74000, 0, 4000), (70000, 74000))):
     e = made[x0][11]
     if any(abs(a - b) > 1 for a, b in zip(e, want_ext + want_gx)):
         fail("the faces at x0 %d: ext/gx %s, not %s %s" % (x0, e, want_ext, want_gx))
-print("ok: the infill on the walls' outer faces (out, in, centred), the overhang from them",
+# the mixed side: the centred half's band on its face (z -100) up to the
+# underside there, 100 mm inside the outer face (no slit)
+zb = made[90000][12]
+if abs(zb.get(-100, -1) - (ceil + 100 * t30)) > 1:
+    fail("the mixed side's band: %s, not z -100 up to %.1f" % (zb, ceil + 100 * t30))
+print("ok: the infill on the walls' outer faces (out, in, centred, walls drawn either way), "
+      "the overhang from them; a mixed side's nearer wall banded up to the underside",
       flush=True)
 print("ok: the eaves cut square, vertical and soffit equal; flat and no overhang none; "
       "the underside without holes; "
