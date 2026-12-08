@@ -13,8 +13,9 @@
 #     begun on it scrolls the pane and focuses nothing (no keyboard);
 #   - [FP_TOUCH_NO_HOVER_GUIDE] a pan drag ending on a run, then a tap
 #     selecting it: no guide line of it ("Tap: ..."), no highlight; viewing
-#     with J1's Details sheet up: "Tap: close the sheet"; the Run tool's
-#     note "Tap a box or the board to start a run"; the desktop's
+#     with J1's Details sheet up: "Tap: close the sheet"; the Run tool
+#     tapped in Tools: its note "Tap a box or the board to start a run"
+#     (the finger on the UI); no electrical tooltip; the desktop's
 #     guide (run d below): its Left and Right lines.
 # Shots (KEEP_TMP=1 keeps them): scrolled.png, tapped.png, swiped.png,
 # panned.png, sheet.png.
@@ -111,8 +112,14 @@ finger_up 1
 frames 10
 event fp_elec sel runtap
 event fp_elec hover tapped
-event fp_elec view 1000 2000 4000 erun
+tap Button "shell more"
+wait_log 10000 fp shell: the ... menu
 frames 5
+tap Button "menu Tools"
+wait_log 10000 fp shell: the tools pane
+frames 10
+tap Button "Run"
+frames 10
 event fp_elec hover runtool
 event fp_elec view 1000 2000 4000 select
 frames 5
@@ -174,16 +181,22 @@ check(not focus("swiped").startswith("LineEdit"), "the drag from a field focused
 # up: its tap's line
 def hover(tag):
 	h = re.search(r"fp elec hover " + tag + r": hl \[([^\]]*)\][^\n]*; left ([^\n]*)", log)
-	return h[1], h[2], re.search(r"fp elec hover " + tag + r" text: ([^\n]*)", log)[1]
+	return h[1], h[2], re.search(r"fp elec hover " + tag + r" text: ([^\n]*)", log)[1], \
+		re.search(r"fp elec hover " + tag + r" tip: ([^\n]*)", log)[1]
 for tag in ("pan", "tapped"):
 	h = hover(tag)
-	print(tag + ": hl [%s], left %r, shown %r" % h)
-	check(h[0] == "" and "Tap:" not in h[2] and "Hold:" not in h[2], tag + ": a target's guide: %r" % (h,))
+	print(tag + ": hl [%s], left %r, shown %r, tooltip %r" % h)
+	check(h[0] == "" and "Tap:" not in h[2] and "Hold:" not in h[2] and h[3] == "nil",
+		tag + ": a target's guide or tooltip: %r" % (h,))
+# (the guide made, at the run: after the pan its pick, after the tap the
+# selected run's new point there)
 check("Main board - J1" in hover("pan")[1], "the pan not ended on the run: %r" % (hover("pan"),))
+check(hover("tapped")[1] == "drag: add a point here", "the tap not on the run: %r" % (hover("tapped"),))
 sel = re.search(r"fp elec sel runtap: ([^\n]*)", log)[1]
 check(sel == "run Main board-J1", "the tap selected " + sel)
 check(hover("sheet")[2] == "Tap: close the sheet", "the sheet's line: %r" % (hover("sheet"),))
-# (a tool's standing instruction, a note, by a finger's word)
+# (a tool's standing instruction, a note, by a finger's word: the finger
+# still on the tool's button)
 check(hover("runtool")[2] == "Tap a box or the board to start a run", "the Run tool's note: %r" % (hover("runtool"),))
 sys.exit(1 if bad else 0)
 PY

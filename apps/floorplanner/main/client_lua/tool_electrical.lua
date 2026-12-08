@@ -1251,6 +1251,9 @@ E.tools.eboard = {
 		end
 	end,
 	guide = function(g, hl)
+		-- ([FP_TOUCH_NO_HOVER_GUIDE] a touchscreen's standing instruction, its
+		-- pointer being where a finger last was)
+		g.note = S.touch and "Tap a wall to put the board on" or nil
 		local b = box_at(cursor_floor())
 		if b then
 			hl({kind = "ebox", id = b.id})
@@ -1261,11 +1264,9 @@ E.tools.eboard = {
 		if wp then
 			hl({kind = "point", x = wp.x, z = wp.z, col = E.PLACE})
 		end
-		g.left = wp and (boards()[1] and "move the board to wall " or
+		g.left = wp and ((boards()[1] and "move the board to wall " or
 				"put the board on wall ") .. wp.wall .. ", " .. wp.along ..
-				" mm along it"
-		-- ([FP_TOUCH_NO_HOVER_GUIDE] a standing instruction: a note)
-		g.note = "Click a wall to put the board on"
+				" mm along it") or "click a wall to put the board on"
 	end,
 }
 
@@ -1473,11 +1474,15 @@ E.tools.erun = {
 		elseif r then
 			hl({kind = "erun", id = r})
 		end
-		if not dr then
-			g.left = r and "select " .. E.elec_name(r) or b and "start a run of circuit " ..
-					(c and c.ints.number or "(none)") .. " at " .. E.elec_name(b.id) or nil
-			-- ([FP_TOUCH_NO_HOVER_GUIDE] standing instructions: notes)
-			g.note = "Click a box or the board to start a run"
+		-- ([FP_TOUCH_NO_HOVER_GUIDE] a touchscreen's standing instruction, its
+		-- pointer being where a finger last was)
+		g.note = S.touch and not dr and "Tap a box or the board to start a run" or nil
+		if r then
+			g.left = "select " .. E.elec_name(r)
+		elseif not dr then
+			g.left = b and "start a run of circuit " .. (c and c.ints.number or
+					"(none)") .. " at " .. E.elec_name(b.id) or
+					"click a box or the board to start a run"
 		elseif dr.chain then
 			g.left = b and (b.id ~= dr.a and "run on to " .. E.elec_name(b.id) or
 					"the chain is at " .. E.elec_name(b.id)) or "click: end the chain"
@@ -1488,10 +1493,10 @@ E.tools.erun = {
 				hl({kind = "point", x = px, z = pz, col = E.PLACE})
 			end
 			g.left = b and (b.id ~= dr.a and "end the run at " .. E.elec_name(b.id) or
-					"click another box to end the run") or S.layout == dr.layout and
-					"a point of the run here" or nil
-			g.note = (S.layout ~= dr.layout and
-					"Click a box on this floor to end the riser; " or "") ..
+					"click another box to end the run") or S.layout ~= dr.layout and
+					"click a box on this floor to end the riser" or "a point of the run here"
+			g.note = (S.touch and S.layout ~= dr.layout and
+					"Tap a box on this floor to end the riser; " or "") ..
 					"Esc: give the run up; another floor: a riser"
 		end
 	end,
@@ -1555,14 +1560,19 @@ E.tools.elink = {
 		elseif b and k and el.is_load(b.e) then
 			hl({kind = "ebox", id = b.id, col = E.PLACE})
 		end
-		if b and k and el.is_load(b.e) then
+		if not k then
+			g.left = "click a switch box, a thermostat or a cabinet to link what it controls"
+		elseif b and el.is_load(b.e) then
 			g.left = "link or unlink " .. E.elec_name(b.id) .. " to " .. out ..
 					" of " .. E.elec_name(sw)
+		else
+			g.left = "click the loads " .. out .. " controls"
 		end
-		-- ([FP_TOUCH_NO_HOVER_GUIDE] standing instructions: notes)
-		g.note = (k and "Click the loads " .. out .. " controls" or
-				"Click a switch box, a thermostat or a cabinet to link what it controls") ..
-				"; Esc: done linking"
+		-- ([FP_TOUCH_NO_HOVER_GUIDE] a touchscreen's standing instruction, its
+		-- pointer being where a finger last was)
+		g.note = (S.touch and (k and "Tap the loads " .. out .. " controls; " or
+				"Tap a switch box, a thermostat or a cabinet to link what it controls; ") or
+				"") .. "Esc: done linking"
 	end,
 }
 
@@ -5700,12 +5710,15 @@ function E.elec_overlay(line, dashed)
 		end
 	end
 	-- **The tooltip**: what the pointer is on, named (none at where a
-	-- finger last was: [FP_TOUCH_NO_HOVER_GUIDE])
+	-- finger last was: [FP_TOUCH_NO_HOVER_GUIDE]; E.elec_tip the text, for
+	-- a check)
+	E.elec_tip = nil
 	if x and not E.over_ui() and not S.touch then
 		local b = S.tool == "erun" and run_box_at(x, z) or box_at(x, z)
 		local r = not b and run_at(x, z)
 		if b or r then
-			world_label(x, 0, z - 24 * mm_per_px(), tip(b and b.id or r))
+			E.elec_tip = tip(b and b.id or r)
+			world_label(x, 0, z - 24 * mm_per_px(), E.elec_tip)
 		end
 	end
 	-- [FP_HOVER_CONSISTENT] **What a click acts on, in the guide's colour**

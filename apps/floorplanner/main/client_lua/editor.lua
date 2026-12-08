@@ -6889,6 +6889,7 @@ do
 		end
 		return nil
 	end
+	M.selected_switch = selected_switch
 	use_target = function()
 		local id, kind = M.use_pointed()
 		if id then
@@ -7712,7 +7713,10 @@ do
 	end
 
 	compute_guide = function()
-		if S.paused or over_ui() then
+		-- ([FP_TOUCH_NO_HOVER_GUIDE] on a touchscreen also over the UI, where
+		-- the finger picking a tool was: its note and the sheet's line, the
+		-- rest of it not shown there)
+		if S.paused or over_ui() and not S.touch then
 			return nil
 		end
 		local g = {hl = {}}
@@ -7753,7 +7757,13 @@ do
 		local cur = default_material()
 		local edit = doc.can("edit")
 		-- The use key
-		local uid, ukind = use_target()
+		-- (on a touchscreen the selected switch, not at the finger)
+		local uid, ukind
+		if S.touch then
+			uid, ukind = M.selected_switch()
+		else
+			uid, ukind = use_target()
+		end
 		if uid then
 			local what = M.use_text(uid, ukind)
 			g.use = what
@@ -7761,8 +7771,7 @@ do
 			-- the right button's colour (user, 2026-10-02: two boxes on a
 			-- door, one of them whatever Select's filter said): the
 			-- selected switch E works from anywhere
-			-- (not at the pointer: kept on a touchscreen)
-			if uid ~= M.use_pointed() then
+			if S.touch or uid ~= M.use_pointed() then
 				g.hl[#g.hl + 1] = {kind = "instance", id = uid, col = PLACE}
 			end
 		end
@@ -7901,9 +7910,12 @@ do
 			local src = doc.ents[S.place_copy.id]
 			local s = pick_surface()
 			local f = s and s.kind == "wall" and wall_frame(s.id)
-			-- ([FP_TOUCH_NO_HOVER_GUIDE] a standing instruction: a note)
-			g.note = "Click a wall to put the " .. (S.place_copy.linked and
-					"linked clone" or "copy") .. " in; Esc: no copy"
+			g.left = "click a wall to put the " .. (S.place_copy.linked and
+					"linked clone" or "copy") .. " in (Esc: no copy)"
+			-- ([FP_TOUCH_NO_HOVER_GUIDE] a touchscreen's standing instruction, its
+			-- pointer being where a finger last was)
+			g.note = S.touch and "Tap a wall to put the " .. (S.place_copy.linked and
+					"linked clone" or "copy") .. " in; Esc: no copy" or nil
 			if f and src then
 				local d = doc.ents[src.ints.def].ints
 				local along = geom.snap((s.x - f.ax) * f.ux + (s.z - f.az) * f.uz,
@@ -7914,7 +7926,7 @@ do
 						sill = src.ints.sill, h = d.h})
 				g.left = "put the " .. (S.place_copy.linked and "linked clone" or
 						"copy") .. " into wall " .. s.id .. ", " ..
-						math.floor(along + 0.5) .. " mm along it"
+						math.floor(along + 0.5) .. " mm along it (Esc: no copy)"
 			end
 		elseif tool == "hosted" then
 			local s = pick_surface()
@@ -7957,7 +7969,8 @@ do
 					end
 				end
 			elseif S.voxel_box and S.voxel_box.cancelled then
-				g.note = "Cancelled: let go of the buttons"
+				g.left = "cancelled: let go of the buttons"
+				g.note = S.touch and "Cancelled: lift the finger" or nil
 			elseif S.voxel_box and S.voxel_box.id == id then
 				-- The box a release here would make, from where it was pressed
 				local vb = S.voxel_box
@@ -8049,8 +8062,7 @@ do
 			end
 		end
 		if g.note then
-			-- (a tool's instructions say Click: a finger taps)
-			lines[#lines + 1] = S.touch and g.note:gsub("Click ", "Tap ") or g.note
+			lines[#lines + 1] = g.note
 		end
 		return table.concat(lines, "\n")
 	end
