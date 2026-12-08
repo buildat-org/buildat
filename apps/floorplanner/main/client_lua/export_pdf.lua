@@ -7,13 +7,14 @@
 -- separate page. in electrical mode with page numbers and row and column
 -- numbering per page, and each run leaving the room marked with the
 -- destination page, row, col numbers. in non-electrical mode with a scale
--- indicator per page"). A4; page 1 the rooms (net area, page), in
--- Electrical also the symbol legend, then the box and run tables; a page
--- a room by name, at 1:20 where its room fits, else 1:25, portrait or
--- landscape ([FP_PDF_ROOM_SPLIT]: a room too big for that in parts, a
--- page each), the floor's architecture clipped to the page (room floors,
--- cut faces, the plan's lines; the room names, placed off the page's
--- lines and texts). No text under 2 mm (its em, and its width squeezed).
+-- indicator per page"). A4 ([FP_PDF_PAGE_SETUP] or A3, A2); page 1 the
+-- rooms (net area, page), in Electrical also the symbol legend, then the
+-- box and run tables; a page a room by name, at 1:20 where its room fits,
+-- else 1:25 (by the fit: setup()), portrait or landscape
+-- ([FP_PDF_ROOM_SPLIT]: a room too big for that in parts, a page each;
+-- [FP_PDF_PAGE_SETUP] neighbours fitting one together a page), the
+-- floor's architecture clipped to the page (room floors, cut faces, the
+-- plan's lines; the room names, placed off the page's lines and texts). No text under 2 mm (its em, and its width squeezed).
 -- Electrical: on a room's page its boxes (by where they are: the wall
 -- point 10 mm into the room, a ceiling box's own) and the runs with an
 -- end there, as the plan view draws them
@@ -23,7 +24,7 @@
 -- overview page of the floor. Made a page a frame, then saved
 -- (buildat.save_file) with a notice.
 -- simplified: the current floor only (a riser's marker names the floor
--- and the box), no options, no materials legend, no runs only passing
+-- and the box), no materials legend, no runs only passing
 -- through, no reference images or textures, no text halo; the page 1
 -- room list in one column (its rows closer to fit)
 return function(E)
@@ -32,7 +33,8 @@ local el = E.electrical
 local ok, err, P = buildat.run_script_file("main/pdf.lua")
 assert(ok and type(P) == "table", "floorplanner: pdf.lua: " .. tostring(err))
 
-local A4W, A4H, MARGIN, STRIP, BAND, CELL = 210, 297, 10, 14, 5, 30
+-- (the paper's width and height, portrait: setup())
+local PW, PH, MARGIN, STRIP, BAND, CELL = 210, 297, 10, 14, 5, 30
 local ROOM_SCALES = {20, 25}
 local ALL_SCALES = {20, 25, 50, 100, 200, 500, 1000}
 -- Plan mm round a room on its page and a split room's parts' overlap;
@@ -41,9 +43,25 @@ local ALL_SCALES = {20, 25, 50, 100, 200, 500, 1000}
 -- twin's lanes)
 local PAD, OVERLAP, TEXT_MM, MIN_MM, SYM_MM, PX_MM = 300, 200, 2.5, 2, 1.9, 0.25
 local ROW = 5
--- The legend's columns' left edge on page 1 and their width (paper mm)
-local LEGEND_X = A4W / 2 + 5
-local LEGEND_W = A4W - MARGIN - 3 - LEGEND_X
+-- The legend's columns' left edge on page 1 and their width, its top;
+-- the tables' top (paper mm: setup())
+local LEGEND_X, LEGEND_W, LEGEND_TOP, TABLE_TOP
+-- [FP_PDF_PAGE_SETUP] **The export's page size and fit** (the user's
+-- dialog: pause.lua's E.pdf_dialog): every page on the size (mm,
+-- portrait); the fit the room sheets' scales (the first where a room
+-- fits, else the last, split) and the text's and symbols' size on paper
+-- by a factor (the least text never under 2 mm). Normal on A4 as before
+local SIZES = {A4 = {210, 297}, A3 = {297, 420}, A2 = {420, 594}}
+local FITS = {Tight = {{25, 50}, 0.84}, Normal = {{20, 25}, 1}, Sparse = {{10, 20}, 1.2}}
+local function setup(size, fit)
+	local s, f = SIZES[size] or SIZES.A4, FITS[fit] or FITS.Normal
+	PW, PH, ROOM_SCALES = s[1], s[2], f[1]
+	TEXT_MM, SYM_MM, MIN_MM = 2.5 * f[2], 1.9 * f[2], math.max(2, 2 * f[2])
+	LEGEND_X = PW / 2 + 5
+	LEGEND_W = PW - MARGIN - 3 - LEGEND_X
+	LEGEND_TOP, TABLE_TOP = PH - MARGIN - 18, PH - MARGIN - 10
+end
+setup()
 -- [FP_PDF_ROOM_SPLIT] Paper mm: a marker's or a box label's line to its
 -- text this long at most; a marker finding no spot so, this long (a
 -- crowd's)
@@ -445,7 +463,7 @@ end
 -- **A page's frame at 1:n** round plan x0..x1, z0..z1: the paper, its
 -- drawing's rectangle, the plan's middle at its middle
 local function frame(pg, land, n, cx, cz)
-	local w, h = land and A4H or A4W, land and A4W or A4H
+	local w, h = land and PH or PW, land and PW or PH
 	local d = {MARGIN, MARGIN + STRIP, w - MARGIN, h - MARGIN}
 	if job.elec_mode then
 		d = {d[1] + BAND, d[2] + BAND, d[3] - BAND, d[4] - BAND}
@@ -486,10 +504,11 @@ end
 -- its window. A part's cut (its window less the overlap's half; none at
 -- the room's outer edges) holds its boxes, and its poly (the room in its
 -- cut) is where its runs' markers go; a part with none of the room (an L's
--- corner) no page, the rest numbered k/n
+-- corner) no page, the rest numbered k/n. ([FP_PDF_PAGE_SETUP] a page's
+-- rooms' polys by id, polys: on a room page, several on a shared one)
 local function room_parts(rm, x0, z0, x1, z1)
 	local pts = E.room_data[rm.id].pts
-	local pg = {kind = "room", room = rm.id, title = rm.name, poly = pts}
+	local pg = {kind = "room", title = rm.name, polys = {[rm.id] = pts}}
 	if fit(pg, x0, z0, x1, z1, ROOM_SCALES) then
 		return {pg}
 	end
@@ -514,8 +533,9 @@ local function room_parts(rm, x0, z0, x1, z1)
 			local cut = {i == 0 and -math.huge or wx + ov / 2,
 				j == r - 1 and -math.huge or wz - ph + ov / 2,
 				i == c - 1 and math.huge or wx + pw - ov / 2, j == 0 and math.huge or wz - ov / 2}
-			local p = {kind = "room", room = rm.id, cut = cut, poly = clip(pts, cut)}
-			if #p.poly >= 3 and geom.area(p.poly) > 1 then
+			local poly = clip(pts, cut)
+			local p = {kind = "room", cut = cut, polys = {[rm.id] = poly}}
+			if #poly >= 3 and geom.area(poly) > 1 then
 				frame(p, best.land, n, wx + pw / 2, wz - ph / 2)
 				parts[#parts + 1] = p
 			end
@@ -531,6 +551,28 @@ end
 local function px(pg, x, z)
 	return (pg.d[1] + pg.d[3]) / 2 + (x - pg.cx) / pg.n,
 			(pg.d[2] + pg.d[4]) / 2 + (z - pg.cz) / pg.n
+end
+
+-- [FP_PDF_PAGE_SETUP] A page's rooms (parts) on the paper, a list (none
+-- on the overview); whether a paper point is in one of them
+local function paper_rooms(pg)
+	local out = {}
+	for _, poly in pairs(pg.polys or {}) do
+		local q = {}
+		for i, p in ipairs(poly) do
+			q[i] = {px(pg, p[1], p[2])}
+		end
+		out[#out + 1] = q
+	end
+	return out
+end
+local function in_rooms(rooms, x, y)
+	for _, q in ipairs(rooms) do
+		if geom.point_in_polygon(x, y, q) then
+			return true
+		end
+	end
+	return false
 end
 
 -- The grid cell of a paper point, "C3": letters left to right, numbers
@@ -685,7 +727,7 @@ table.sort(OFFSETS, function(a, b)
 end)
 
 -- [FP_PDF_ROOM_LABELS] **The room labels**, last (against all else on
--- the page; the page's room first), the name alone (the area is page
+-- the page; the page's rooms first), the name alone (the area is page
 -- 1's): at the first point from its centroid outward where its box is in
 -- its room and on the drawing and crosses no line or text drawn nor the
 -- room's edge (a dashed line's gaps, under 3 mm, narrower than the box);
@@ -696,13 +738,13 @@ local function room_labels(c, pg)
 	local d = E.doc
 	-- (paler under the layer)
 	local lc = job.elec_mode and {0.7, 0.7, 0.72} or GREY
-	local ids = {}
+	local ids, on = {}, pg.polys or {}
 	for id in pairs(E.room_data) do
 		ids[#ids + 1] = id
 	end
 	table.sort(ids, function(a, b)
-		if (a == pg.room) ~= (b == pg.room) then
-			return a == pg.room
+		if not on[a] ~= not on[b] then
+			return on[a] ~= nil
 		end
 		return a < b
 	end)
@@ -726,7 +768,7 @@ local function room_labels(c, pg)
 		x0, y0, x1, y1 = math.max(x0, rx0), math.max(y0, ry0), math.min(x1, rx1),
 				math.min(y1, ry1)
 		-- (a part's room from the middle of its part)
-		local cx, cy = px(pg, geom.centroid(id == pg.room and #pg.poly > 0 and pg.poly or r.pts))
+		local cx, cy = px(pg, geom.centroid(on[id] and #on[id] > 0 and on[id] or r.pts))
 		local _, w, h = block(name, 3)
 		-- its box round a point: cap to descender, 1 mm round
 		local l, dn, up = w / 2 + 1, h / 2 + P.DESC * 3 + 1, h / 2 + 1
@@ -784,7 +826,23 @@ local function strip(c, pg, title)
 	local w, h = pg.w, pg.h
 	c.rect(MARGIN, MARGIN, w - MARGIN, h - MARGIN, BLACK, 0.35)
 	c.line(MARGIN, MARGIN + STRIP, w - MARGIN, MARGIN + STRIP, BLACK, 0.35)
-	c.text(MARGIN + 3, MARGIN + 8, title, 4, BLACK, 0, HA_L, magic.VA_BOTTOM, false,
+	-- ([FP_PDF_PAGE_SETUP] a shared page's names: up to the scale bar as
+	-- drawn (block()'s squeeze), at 4 mm down to the subtitle's 2.5 by
+	-- 0.1, then cut by a character with "...")
+	local room, em = w / 2 - 17 - (MARGIN + 3) - 3, 4
+	local function wide(t)
+		return select(2, block(t, em, true))
+	end
+	while em > 2.55 and wide(title) > room do
+		em = em - 0.1
+	end
+	if wide(title) > room then
+		repeat
+			title = title:gsub("[%z\1-\127\194-\244][\128-\191]*$", "")
+		until title == "" or wide(title .. "...") <= room
+		title = title .. "..."
+	end
+	c.text(MARGIN + 3, MARGIN + 8, title, em, BLACK, 0, HA_L, magic.VA_BOTTOM, false,
 			true)
 	c.text(MARGIN + 3, MARGIN + 3, job.subtitle, 2.5, BLACK, 0, HA_L, VA_B)
 	local right = (pg.n and "Scale 1:" .. pg.n .. "\n" or "") .. "Page " .. pg.no ..
@@ -926,7 +984,7 @@ end
 local function exits(pg, L)
 	local d, byid = E.doc, job.boxes
 	local x0, y0, x1, y1 = pg.d[1], pg.d[2], pg.d[3], pg.d[4]
-	local out, ids = {}, {}
+	local out, ids, rooms = {}, {}, paper_rooms(pg)
 	for id in pairs(pg.runs) do
 		ids[#ids + 1] = id
 	end
@@ -936,7 +994,8 @@ local function exits(pg, L)
 		local own = pg.boxes[e.ints.a] and e.ints.a or e.ints.b
 		local other = own == e.ints.a and e.ints.b or e.ints.a
 		local ob = d.ents[other]
-		local poly = pg.poly or job.box_room[other] and E.room_data[job.box_room[other]].pts
+		local poly = pg.polys and pg.polys[job.box_room[own]] or job.box_room[other] and
+				E.room_data[job.box_room[other]].pts
 		if pts and #pts >= 2 and ob and not pg.boxes[other] and
 				(poly or ob.ints.layout ~= S.layout) then
 			local b = byid[own]
@@ -950,7 +1009,40 @@ local function exits(pg, L)
 			end
 			local mx, mz, ux, uz, j
 			if poly then
-				mx, mz, ux, uz, j = crossing(pts, poly, pg.room ~= nil)
+				mx, mz, ux, uz, j = crossing(pts, poly, pg.polys ~= nil)
+			end
+			-- ([FP_PDF_PAGE_SETUP] on a shared page on through the page's
+			-- other rooms it goes into after leaving one (the first it meets
+			-- along it; its other box is in none): its crossing out of the
+			-- last; j an index of pts still)
+			local left = {[poly or 0] = true}
+			while j and pg.polys do
+				local sub, at, nxt = {{mx, mz}}, {0}, nil
+				for k = j, #pts do
+					sub[#sub + 1] = pts[k]
+					at[#sub] = at[#sub - 1] + geom.len(pts[k][1] - sub[#sub - 1][1], pts[k][2] -
+							sub[#sub - 1][2])
+				end
+				for _, q in pairs(pg.polys) do
+					if not left[q] then
+						local ex, ez, _, _, ej = crossing(sub, q, false)
+						local d = ex and at[ej - 1] + geom.len(ex - sub[ej - 1][1], ez - sub[ej - 1][2])
+						nxt = d and (not nxt or d < nxt[5]) and {q, ex, ez, j + ej - 2, d} or nxt
+					end
+				end
+				if not nxt then
+					break
+				end
+				left[nxt[1]] = true
+				sub = {{nxt[2], nxt[3]}}
+				for k = nxt[4], #pts do
+					sub[#sub + 1] = pts[k]
+				end
+				local ox, oz, vx, vz, oj = crossing(sub, nxt[1], true)
+				if not ox then
+					break
+				end
+				mx, mz, ux, uz, j = ox, oz, vx, vz, nxt[4] + oj - 2
 			end
 			if not mx then
 				-- (where it leaves the page, else its end)
@@ -971,10 +1063,10 @@ local function exits(pg, L)
 			-- paper, out of its room (part) and on the drawing, {x, y, ux, uy}
 			-- ([FP_PDF_EXITS_MARGIN] its arrowhead's base's corners out too)
 			local spots = {}
-			if j and pg.room then
+			if j and pg.polys then
+				-- ([FP_PDF_PAGE_SETUP] out of every room on the page)
 				local function inside(qx, qy)
-					return geom.point_in_polygon(pg.cx + (qx - (x0 + x1) / 2) * pg.n,
-							pg.cz + (qy - (y0 + y1) / 2) * pg.n, poly)
+					return in_rooms(rooms, qx, qy)
 				end
 				local ax, ay = tx, ty
 				local t, done = OUT_STEP, false
@@ -1151,31 +1243,30 @@ end
 -- middles
 local function columns(pg, L, kept, heads, clear)
 	pg.cuts = {}
-	if not pg.room then
+	if not pg.polys then
 		return
 	end
 	local d, em = pg.d, TEXT_MM
 	local h, low = P.CAP * em, P.DESC * em
 	local pitch = h + low + 0.8
-	local room = {}
-	for i, p in ipairs(pg.poly) do
-		room[i] = {px(pg, p[1], p[2])}
-	end
-	-- (whether a segment goes through the room: across its outline past
-	-- 0.05 mm from its start, or its middle in it)
+	local rooms = paper_rooms(pg)
+	-- (whether a segment goes through a room of the page: across its
+	-- outline past 0.05 mm from its start, or its middle in it)
 	local function through(ax, ay, bx, by)
 		local l = geom.len(bx - ax, by - ay)
 		if l < 0.1 then
 			return false
 		end
 		ax, ay = ax + (bx - ax) / l * 0.05, ay + (by - ay) / l * 0.05
-		for i, p in ipairs(room) do
-			local q = room[i % #room + 1]
-			if cross({ax, ay, bx, by}, {p[1], p[2], q[1], q[2]}) then
-				return true
+		for _, room in ipairs(rooms) do
+			for i, p in ipairs(room) do
+				local q = room[i % #room + 1]
+				if cross({ax, ay, bx, by}, {p[1], p[2], q[1], q[2]}) then
+					return true
+				end
 			end
 		end
-		return geom.point_in_polygon((ax + bx) / 2, (ay + by) / 2, room)
+		return in_rooms(rooms, (ax + bx) / 2, (ay + by) / 2)
 	end
 	-- A run's curve out of the room (leg_start's leg, side: the drawing's
 	-- edge its curve goes on to, -1 left, 1 right, else 0; s_out where it
@@ -1323,7 +1414,7 @@ local function columns(pg, L, kept, heads, clear)
 				end
 				for _, p in ipairs({{b[1], b[2]}, {b[3], b[2]}, {b[1], b[4]}, {b[3], b[4]},
 						{(b[1] + b[3]) / 2, b[2]}, {(b[1] + b[3]) / 2, b[4]}}) do
-					if geom.point_in_polygon(p[1], p[2], room) then
+					if in_rooms(rooms, p[1], p[2]) then
 						return false
 					end
 				end
@@ -1439,7 +1530,7 @@ local function place_heads(pg, L)
 	local walls = {}
 	local w0, w1 = pg.cx + (x0 - mx) * pg.n, pg.cx + (x1 - mx) * pg.n
 	local v0, v1 = pg.cz + (y0 - my) * pg.n, pg.cz + (y1 - my) * pg.n
-	for _, cp in ipairs(not pg.room and {} or E.plan_caps or {}) do
+	for _, cp in ipairs(not pg.polys and {} or E.plan_caps or {}) do
 		local a0, b0, a1, b1 = math.huge, math.huge, -math.huge, -math.huge
 		for _, p in ipairs(cp.pts) do
 			a0, b0, a1, b1 = math.min(a0, p[1]), math.min(b0, p[2]), math.max(a1, p[1]),
@@ -1868,10 +1959,7 @@ end
 local SPOTS = {3, 7, 12, 20}
 local function list_markers(c, pg, left, syms)
 	local d, th, gap = pg.d, (P.CAP + P.DESC) * TEXT_MM, 0.8
-	local room = {}
-	for i, p in ipairs(pg.room and pg.poly or {}) do
-		room[i] = {px(pg, p[1], p[2])}
-	end
+	local rooms = paper_rooms(pg)
 	local function free(b, margin, lines)
 		if b[1] < d[1] + 0.5 or b[2] < d[2] + 0.5 or b[3] > d[3] - 0.5 or b[4] > d[4] - 0.5 or
 				not c.free(b, lines) then
@@ -1882,9 +1970,9 @@ local function list_markers(c, pg, left, syms)
 				return false
 			end
 		end
-		for _, p in ipairs(margin and #room >= 3 and {{b[1], b[2]}, {b[3], b[2]}, {b[1], b[4]},
+		for _, p in ipairs(margin and {{b[1], b[2]}, {b[3], b[2]}, {b[1], b[4]},
 				{b[3], b[4]}, {(b[1] + b[3]) / 2, (b[2] + b[4]) / 2}} or {}) do
-			if geom.point_in_polygon(p[1], p[2], room) then
+			if in_rooms(rooms, p[1], p[2]) then
 				return false
 			end
 		end
@@ -2161,13 +2249,16 @@ local function row_text(c, y, cols, texts, bold)
 	local function w(s)
 		return P.width(s, bold) * TEXT_MM
 	end
+	-- ([FP_PDF_PAGE_SETUP] squeezed to Normal's least, 2 mm, whatever the
+	-- fit: no fit cuts a cell where Normal does not)
+	local least = 2
 	for i, t in ipairs(texts) do
 		local s = P.winansi(t)
 		local x, wd = cols[i][1], cols[i][2] - 1.5
-		if w(s) * MIN_MM / TEXT_MM > wd then
+		if w(s) * least / TEXT_MM > wd then
 			repeat
 				s = s:sub(1, -2)
-			until #s <= 1 or w(s .. "...") * MIN_MM / TEXT_MM <= wd
+			until #s <= 1 or w(s .. "...") * least / TEXT_MM <= wd
 			s = s .. "..."
 		end
 		c.put(P.text(x, y, TEXT_MM, s, 0, w(s) > wd and 100 * wd / w(s) or nil, bold))
@@ -2182,7 +2273,6 @@ end
 -- simplified: a line wrapped to the column at TEXT_MM ([FP_PDF_SIGNALS]:
 -- build_lines, el_legend_w) still too long (a word, the symbols left of
 -- x0) shrinks the whole legend, to MIN_MM at least; past that it runs over
-local LEGEND_TOP = A4H - MARGIN - 18
 local function legend_layout()
 	local L = elec_at(job.legend_n)
 	local lg = {lx0 = math.huge, lz0 = math.huge, lz1 = -math.huge, cols = {}}
@@ -2212,7 +2302,7 @@ local function legend_layout()
 	-- The columns: rows down to the first that does not fit (room kept
 	-- under each for the markers' note, its four lines)
 	table.sort(zs, function(a, b) return a > b end)
-	local cont_top = A4H - MARGIN - 8
+	local cont_top = PH - MARGIN - 8
 	local function column(top)
 		local k = #lg.cols - 1
 		local c = k < 0 and {x = gx, y = LEGEND_TOP + 3, page = 0, h = LEGEND_TOP -
@@ -2488,7 +2578,7 @@ end
 -- most: a page starting inside a table its column heads again, inside a
 -- group then its subheading "(continued)"; a title, column heads or a
 -- subheading never a page's last row, a gap never its first
-local TABLE_TOP, TABLE_BOTTOM = A4H - MARGIN - 10, MARGIN + STRIP + 5
+local TABLE_BOTTOM = MARGIN + STRIP + 5
 local function paginate(rows, per)
 	local out, i = {}, 1
 	while i <= #rows do
@@ -2511,7 +2601,8 @@ local function paginate(rows, per)
 end
 local function table_page(c, pg)
 	local y = TABLE_TOP
-	local x0, x1 = MARGIN + 4, A4W - MARGIN - 4
+	-- (A4's width on a larger page too: the columns')
+	local x0, x1 = MARGIN + 4, MARGIN + 186
 	for _, r in ipairs(pg.rows_list) do
 		if r.head then
 			c.fill_rgb(BLACK)
@@ -2597,7 +2688,7 @@ local function plan_pages()
 			end
 		end
 	end
-	local pages = {{kind = "index", w = A4W, h = A4H}}
+	local pages = {{kind = "index", w = PW, h = PH}}
 	local function extent_of(pts, x0, z0, x1, z1)
 		for _, p in ipairs(pts) do
 			x0, z0 = math.min(x0 or p[1], p[1]), math.min(z0 or p[2], p[2])
@@ -2605,12 +2696,72 @@ local function plan_pages()
 		end
 		return x0, z0, x1, z1
 	end
-	local room_pages = {}
 	for _, rm in ipairs(rooms) do
 		if not job.elec_mode or has[rm.id] then
-			for _, pg in ipairs(room_parts(rm, extent_of(E.room_data[rm.id].pts))) do
-				room_pages[#room_pages + 1] = pg
+			rm.ext = {extent_of(E.room_data[rm.id].pts)}
+			rm.parts = room_parts(rm, unpack(rm.ext))
+		end
+	end
+	-- [FP_PDF_PAGE_SETUP] **Rooms sharing a page** (the user's: "capable
+	-- of automatically including more than one room per sheet when they
+	-- fit"; "two small neighbouring rooms"): a room on a page of its own,
+	-- in turn, takes its neighbours on one too (their outlines 500 mm
+	-- apart at most, about a wall, from one of the page's rooms), the
+	-- nearest first, each on a page of its own at the page's scale where
+	-- all of them fit it together at that scale; a room taken, or whose
+	-- turn has come, none's again. The page titled with their names, its
+	-- polys theirs, a run between them none's exit
+	-- (outlines apart: their corners' least distance to the other's edges,
+	-- exact for outlines that do not cross; rooms do not)
+	local function apart(a, b)
+		local best = math.huge
+		for _, ab in ipairs({{a, b}, {b, a}}) do
+			local q = ab[2]
+			for _, v in ipairs(ab[1]) do
+				for i, s in ipairs(q) do
+					local t = q[i % #q + 1]
+					best = math.min(best, select(4, geom.nearest_on_segment(v[1], v[2], s[1], s[2], t[1],
+						t[2])))
+				end
 			end
+		end
+		return best
+	end
+	local room_pages = {}
+	for _, rm in ipairs(rooms) do
+		local pg = rm.parts and not rm.taken and #rm.parts == 1 and rm.parts[1]
+		local on, names, tried, e = {rm}, {rm.name}, {}, rm.ext
+		rm.taken = rm.taken or rm.parts and "turn"
+		while pg do
+			local best, bd
+			for _, o in ipairs(rooms) do
+				if o.parts and #o.parts == 1 and not o.taken and not tried[o] and o.parts[1].n == pg.n then
+					for _, m in ipairs(on) do
+						local g = apart(E.room_data[m.id].pts, E.room_data[o.id].pts)
+						if g <= 500 and (not bd or g < bd) then
+							best, bd = o, g
+						end
+					end
+				end
+			end
+			if not best then
+				break
+			end
+			tried[best] = true
+			local b = best.ext
+			local u = {math.min(e[1], b[1]), math.min(e[2], b[2]), math.max(e[3], b[3]),
+				math.max(e[4], b[4])}
+			if fit({}, u[1], u[2], u[3], u[4], {pg.n}) then
+				fit(pg, u[1], u[2], u[3], u[4], {pg.n})
+				e, best.taken, pg.polys[best.id] = u, "shared", E.room_data[best.id].pts
+				on[#on + 1], names[#names + 1] = best, best.name
+			end
+		end
+		if pg then
+			pg.title = table.concat(names, ", ")
+		end
+		for _, p in ipairs(rm.taken ~= "shared" and rm.parts or {}) do
+			room_pages[#room_pages + 1] = p
 		end
 	end
 	if loose or #room_pages == 0 then
@@ -2637,7 +2788,7 @@ local function plan_pages()
 	if job.elec_mode then
 		legend_layout()
 		for k = 1, job.legend.pages do
-			pages[#pages + 1] = {kind = "legend", k = k, w = A4W, h = A4H}
+			pages[#pages + 1] = {kind = "legend", k = k, w = PW, h = PH}
 		end
 	end
 	for _, pg in ipairs(room_pages) do
@@ -2653,7 +2804,8 @@ local function plan_pages()
 		pg.boxes, pg.runs = {}, {}
 		for id in pairs(job.boxes) do
 			local b, k = nil, pg.cut
-			if job.box_room[id] == pg.room then
+			local r = job.box_room[id]
+			if pg.polys and pg.polys[r] or not (pg.polys or r) then
 				for _, q in ipairs(elec_at(pg.n).boxes) do
 					b = q.id == id and q or b
 				end
@@ -2681,7 +2833,7 @@ local function plan_pages()
 		local per = math.floor((TABLE_TOP - TABLE_BOTTOM) / ROW) + 1
 		local n, at0 = #paginate(table_rows(), per), #pages - #room_pages
 		for k = 1, n do
-			table.insert(pages, at0 + k, {kind = "table", k = k, w = A4W, h = A4H})
+			table.insert(pages, at0 + k, {kind = "table", k = k, w = PW, h = PH})
 		end
 		for i, pg in ipairs(pages) do
 			pg.no = i
@@ -2780,7 +2932,7 @@ local function plan_pages()
 	end
 	for _, rm in ipairs(rooms) do
 		for _, pg in ipairs(room_pages) do
-			if pg.room == rm.id then
+			if pg.polys and pg.polys[rm.id] then
 				rm.first, rm.last = rm.first or pg.no, pg.no
 			end
 		end
@@ -2851,12 +3003,15 @@ end
 
 -- **The export**: from the plan view (a frame of it first, for its lines:
 -- overlay.lua's M.plan_lines), a step a frame: the pages planned, then
--- each drawn, then the file saved; the view back as it was
-function E.export_pdf()
+-- each drawn, then the file saved; the view back as it was. On a page
+-- size, "A4" (nil), "A3", "A2", and a fit, "Tight", "Normal" (nil),
+-- "Sparse" ([FP_PDF_PAGE_SETUP])
+function E.export_pdf(size, fit)
 	local d = E.doc
 	if job then
 		return d.notice("A PDF is being made", "error")
 	end
+	setup(size, fit)
 	local lay = d.ents[S.layout]
 	local base = (d.plan_name ~= "" and d.plan_name or "plan") .. "-" ..
 			(lay and lay.strs.name ~= "" and lay.strs.name or "floor")
@@ -2882,7 +3037,8 @@ function E.export_pdf()
 			end
 		end
 	end
-	log:info("fp pdf: started, " .. (job.elec_mode and "electrical" or "plan"))
+	log:info("fp pdf: started, " .. (job.elec_mode and "electrical" or "plan") .. ", " ..
+			(SIZES[size] and size or "A4") .. " " .. (FITS[fit] and fit or "Normal"))
 end
 
 -- (the view back only in the plan it was in)
@@ -2920,7 +3076,7 @@ local function step()
 		if not ok2 then
 			error(s, 0)
 		end
-		job.streams[#job.streams + 1] = {w = pg.w or A4W, h = pg.h or A4H, content = s}
+		job.streams[#job.streams + 1] = {w = pg.w, h = pg.h, content = s}
 		log:info(string.format("fp pdf: page %d / %d %s %s%s", pg.no, #job.pages,
 				pg.kind, pg.title or "", pg.n and string.format(" 1:%d %s centre %d %d " ..
 				"draw %.2f %.2f %.2f %.2f grid %d %d", pg.n, pg.land and "landscape" or

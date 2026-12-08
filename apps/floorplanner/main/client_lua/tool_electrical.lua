@@ -2435,7 +2435,7 @@ function E.elec_window()
 		panel.keep(function() return panel.button(row, "Export picture (PNG)",
 				E.export_picture) end)
 		panel.keep(function() return panel.button(row, "Export PDF",
-				E.export_pdf) end)
+				E.pdf_dialog) end)
 		-- The pieces' kinds and the rest's, side by side; shorter than the
 		-- CSV's: what the item says already, a switch's kinds in English
 		local c1, c2 = w, w

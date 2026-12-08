@@ -6,23 +6,25 @@
 # builds the case; its save's boxes lose their label field (a plan from
 # before it) and run 2 opens it: every box's name as in run 1. Then J1
 # labelled K1 by typing in its panel's Label field, KJ J1, the board B,
-# both kitchen lamps K (circuit 2) and Desk 1 K (circuit 3); Data 1, its
+# both kitchen lamps K (circuit 2) and Desk 1 K1 (circuit 3); Data 1, its
 # run gone, D1 and its own name taken away. The View panel's "Box label"
 # alone: "1-K1", "2-J1", "1,2,3-B Main board" (a board's name always),
-# "D1", "2-K" twice, "3-K", [FP_AUTO_BOX_LABEL] the unlabelled boxes'
+# "D1", "2-K" twice, "3-K1", [FP_AUTO_BOX_LABEL] the unlabelled boxes'
 # auto labels "<circuit>-*<id>" ("1-*<id>", "3-*<id>"); with "Box name"
 # too: "1-K1 J1", "2-K Kitchen 1", "D1" (no generated name after a
 # label), the unlabelled boxes' "<circuit>-*<id> <name>", SW W's, its
 # name taken away, "1-*<id>" alone (not "switch box <id>"). A run's
 # panel line and a box's
-# panel line (el.box_name, E.elec_name) with the labels; one warning, the
-# kitchen's K (Desk 1's on another circuit; none of the auto labels).
-# Unchecked boxes out of it:
+# panel line (el.box_name, E.elec_name) with the labels; two warnings
+# ([FP_BOX_LABEL_UNIQUE] a label anywhere in the plan): the kitchen's K
+# (one circuit) and K1 of J1 and Desk 1 (circuits 1 and 3); none of the
+# auto labels. Unchecked boxes out of it:
 # SW K (circuit 2) unchecked and labelled K, the kitchen's warning as
-# before, not naming it; Desk 2 unchecked and labelled K beside Desk 1,
-# none. The kitchen's warning hidden (Not now), then SW K checked again:
-# a warning of three boxes, shown (its hide key the boxes' too). The
-# labels in the save.
+# before, not naming it; Desk 2 unchecked and labelled K, none of it.
+# Both warnings hidden (Not now), then SW K checked again: a warning of
+# three boxes, shown (its hide key the boxes' too), K1's still hidden.
+# Before those, Data 1 (on no run) labelled K a while: a third box of the
+# kitchen's. The labels in the save.
 # Shots (KEEP_TMP=1 keeps them): both views and the panel.
 #   apps/floorplanner/box_label_check.sh
 set -u
@@ -76,7 +78,9 @@ event fp_elec delete Data 2
 wait_log 5000 fp elec: delete Data 2 done
 C
 	lab "KJ=J1"; lab "Main board=B"; lab "Kitchen 1=K"; lab "Kitchen 2=K"
-	lab "Desk 1=K"; lab "Data 1=D1"
+	lab "Desk 1=K1"; lab "Data 1=K"
+	echo "event fp_elec labelwarn offrun"
+	lab "Data 1=D1"
 	cat <<C
 event fp_elec signame Data 1=
 wait_log 5000 fp elec: signame Data 1= done
@@ -183,33 +187,37 @@ ids = dict(re.findall(r"fp elec ids: ([^\n]*) = (\d+)", log))
 names = {"Desk 2": 3, "Living A": 1, "Living B": 1, "Outlet S": 3, "SJ": 3, "SW E": 1,
 	"SW K": 2, "SW S": 3, "SW W": 1}
 auto = lambda n: "%d-*%s" % (names[n], ids[n])
-want = sorted(["1,2,3-B Main board", "1-K1", "2-J1", "2-K", "2-K", "3-K", "D1"] +
+want = sorted(["1,2,3-B Main board", "1-K1", "2-J1", "2-K", "2-K", "3-K1", "D1"] +
 	[auto(n) for n in names])
 got = sorted(l for l in lines("texts", "label") if not l.startswith("lines "))
 assert got == want, got
 want = sorted(["1,2,3-B Main board", "1-K1 J1", "2-J1 KJ", "2-K Kitchen 1",
-	"2-K Kitchen 2", "3-K Desk 1", "D1", auto("SW W")] +
+	"2-K Kitchen 2", "3-K1 Desk 1", "D1", auto("SW W")] +
 	["%s %s" % (auto(n), n) for n in names if n != "SW W"])
 got = sorted(l for l in lines("texts", "both") if not l.startswith("lines "))
 assert got == want, got
 # The lists' and the panel's names
 shown = dict(re.findall(r"fp elec shown \w+: ([^\n]*) = (\d+)", log))
 assert shown == {"2-J1 KJ - 2-K Kitchen 1": "1", "junction box '1-K1 J1'": "1"}, shown
-# One warning of a label: the kitchen's K, not Desk 1's
-w = [l for l in lines("warnings", "lbl") if l.startswith("box_label")]
-assert w == ["box_label: Label K on 2 boxes of circuit 2: 2-K Kitchen 1, 2-K Kitchen 2"], w
+# The label warnings: the kitchen's K on one circuit, K1 over two
+k2 = "Label K on 2 boxes: 2-K Kitchen 1, 2-K Kitchen 2"
+k1 = "Label K1 on 2 boxes: 1-K1 J1, 3-K1 Desk 1"
+w = sorted(l for l in lines("warnings", "lbl") if l.startswith("box_label"))
+assert w == sorted(["box_label: " + k2, "box_label: " + k1]), w
 # Unchecked boxes neither named in a clash nor making one; hidden, and
-# shown again when a third box joins
-lw = lambda tag: lines("labelwarn", tag)
-k2 = "Label K on 2 boxes of circuit 2: 2-K Kitchen 1, 2-K Kitchen 2"
-assert lw("unchecked") == ["hidden " + k2, "1"], lw("unchecked")
-assert lw("joined") == ["shown Label K on 3 boxes of circuit 2: 2-K Kitchen 1, 2-K Kitchen 2, 2-K SW K", "1"], lw("joined")
+# shown again when a third box joins; a box on no run in one
+lw = lambda tag: sorted(lines("labelwarn", tag))
+assert lw("unchecked") == sorted(["2", "hidden " + k1, "hidden " + k2]), lw("unchecked")
+k3 = "Label K on 3 boxes: 2-K Kitchen 1, 2-K Kitchen 2, 2-K SW K"
+assert lw("joined") == sorted(["2", "hidden " + k1, "shown " + k3]), lw("joined")
+k4 = "Label K on 3 boxes: 2-K Kitchen 1, 2-K Kitchen 2, K Data 1"
+assert lw("offrun") == sorted(["2", "shown " + k1, "shown " + k4]), lw("offrun")
 # Saved
 db = sqlite3.connect(sys.argv[2])
 blob = b"".join(v for _, v in db.execute("select key, value from store where store = 'main' and key like 'e/%'"))
 for l in ["K1", "J1", "B", "K", "D1"]:
 	assert b"\x05\x00\x00\x00\x00\x00\x00\x00label" + bytes([len(l)]) + b"\x00" * 7 + l.encode() in blob, l
-print("ok: an old plan as before; the labels typed and set, drawn alone and with names (the unlabelled boxes' auto labels), in the lists, warned of twice on a circuit (unchecked boxes not), saved")
+print("ok: an old plan as before; the labels typed and set, drawn alone and with names (the unlabelled boxes' auto labels), in the lists, warned of twice in the plan (unchecked boxes not), saved")
 PY
 echo "PASS: a box's label: an old plan unchanged, the view's two formats (auto labels too), the lists, the warning, the save"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/panel.png $t/label.png $t/both.png"; fi

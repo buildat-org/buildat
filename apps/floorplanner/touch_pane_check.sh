@@ -9,6 +9,8 @@
 #     edge, then a tap on J1 in the world (a finger and the mouse SDL makes
 #     of it): J1 selected -- the pane's content scrolled out of sight above
 #     it took the tap before;
+#   - [FP_TOUCH_MENU_THROUGH] the "..." menu's Properties, over one of
+#     J1's editable fields, tapped: no field focused;
 #   - J1's Properties: a tap on its Name field focuses it; let go, a drag
 #     begun on it scrolls the pane and focuses nothing (no keyboard);
 #   - [FP_TOUCH_NO_HOVER_GUIDE] a pan drag ending on a run, then a tap
@@ -70,6 +72,13 @@ frames 10
 event fp_elec sel world tap
 event fp_elec pick J1
 frames 10
+tap Button "shell more"
+wait_log 5000 fp shell: the ... menu shown at
+frames 5
+event fp_touch_targets menu
+tap Button "menu Properties"
+frames 10
+event fp_touch_targets menutap
 event fp_touch_targets top
 tap LineEdit "J1"
 frames 5
@@ -164,6 +173,17 @@ check(o1[1] + o1[3] < 405, "Properties scrolled: O1's Name at %s" % o1)
 sel = re.search(r"fp elec sel world tap: ([^\n]*)", log)[1]
 print("after the world tap:", sel)
 check(sel.startswith("J1 "), "the world tap under the scrolled pane: selected " + sel)
+# [FP_TOUCH_MENU_THROUGH] (J1 picked:) the "..." menu's Properties tapped over
+# one of its editable fields: the menu's, no field focused
+mx, my, mw, mh = [int(v) for v in re.findall(r"fp shell: the \.\.\. menu shown at (\d+) (\d+) (\d+) (\d+)", log)[-1]]
+item = [(x + w // 2, y + h // 2) for x, y, w, h in ([int(v) for v in g] for g in
+	re.findall(r'Button "Properties" (-?\d+) (-?\d+) (\d+) (\d+)', targets("menu")))
+	if mx <= x and x + w <= mx + mw + 1 and my <= y and y + h <= my + mh + 1]
+under = [l for l, x, y, w, h in re.findall(r'LineEdit "([^"]*)" (-?\d+) (-?\d+) (\d+) (\d+)', targets("menu"))
+	if item and int(x) <= item[0][0] < int(x) + int(w) and int(y) <= item[0][1] < int(y) + int(h)]
+print("the menu's Properties at", item, "over the fields", under, "; the focus after its tap:", focus("menutap"))
+assert len(item) == 1 and under, "no field under the menu's Properties"
+check(not focus("menutap").startswith("LineEdit"), "the menu's tap focused " + focus("menutap"))
 # (J1 picked:) a tap on its Name field focuses it
 print("after the tap:", focus("tapped"))
 check(focus("tapped") == 'LineEdit "J1"', "the tap on a field: the focus " + focus("tapped"))
@@ -200,7 +220,7 @@ check(hover("sheet")[2] == "Tap: close the sheet", "the sheet's line: %r" % (hov
 check(hover("runtool")[2] == "Tap a box or the board to start a run", "the Run tool's note: %r" % (hover("runtool"),))
 sys.exit(1 if bad else 0)
 PY
-echo "ok: a tap in the world under a scrolled Properties pane selects; a drag from a pane's field scrolls and focuses nothing; a tap focuses it; no guide line or highlight of a run after a pan or a tap on it, the sheet's tap line"
+echo "ok: a tap in the world under a scrolled Properties pane selects; the ... menu's tap over a field focuses nothing; a drag from a pane's field scrolls and focuses nothing; a tap focuses it; no guide line, highlight or tooltip of a run after a pan or a tap on it, the sheet's tap line, the Run tool's note by touch"
 
 # [FP_PALETTE_TOUCH] The palette of ten entries (nine New entry), in the
 # touch shell (p, 412x900, fingers) and on the desktop (d, 1280x720, the
@@ -368,5 +388,5 @@ check(rect("folded", "Button", "▼") and not rect("folded", "LineEdit", folded)
 sys.exit(1 if bad else 0)
 PY
 done
-echo "PASS: a tap in the world under a scrolled Properties pane selects; a drag from a pane's field scrolls and focuses nothing; a tap focuses it; the palette's picked entry's fields under its row, folded by its arrow, one scroll in the touch shell; on the desktop its list to the room's foot at 80 % and 125 % with no UI fit, a deep row clicked staying put, the wheel on a number field not scrolling it, a field the wheel slid under the pointer not edited"
+echo "PASS: a tap in the world under a scrolled Properties pane selects; the ... menu's tap over a field focuses nothing; a drag from a pane's field scrolls and focuses nothing; a tap focuses it; the palette's picked entry's fields under its row, folded by its arrow, one scroll in the touch shell; on the desktop its list to the room's foot at 80 % and 125 % with no UI fit, a deep row clicked staying put, the wheel on a number field not scrolling it, a field the wheel slid under the pointer not edited"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/*.png"; fi
