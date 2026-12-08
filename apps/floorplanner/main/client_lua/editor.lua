@@ -3502,8 +3502,32 @@ local function set_tool(t, toggle)
 	S.draw = nil
 	S.corners = nil
 	S.typed = ""
+	-- [FP_TOOLBAR_BY_MODE] Exterior's Object and Voxels on the building's
+	-- ground floor (y 0): it becomes the current one.
+	-- simplified: no floor picked per side until a sloped site exists
+	local l = S.mode == "exterior" and (t == "box" or t == "voxel") and
+			doc.ents[S.layout]
+	for _, g in ipairs(l and doc.of_type("layout") or {}) do
+		if g.strs.group == l.strs.group and g.ints.y == 0 and g.id ~= S.layout then
+			place.switch(g.id)
+			log:info("Exterior: to the ground floor " .. g.strs.name)
+		end
+	end
 	refresh_panels()
 end
+
+-- [FP_TOOLBAR_BY_MODE] Each mode's row right of the mode dropdown: the
+-- tools it shares with another mode first, its own after ("layouts" the
+-- floor menu; Electrical's own from E.elec_toolbar); the built-in tools'
+-- labels
+local MODE_TOOLS = {
+	floor = {"layouts", "node", "wall", "room", "box", "voxel", "paint", "hosted"},
+	electrical = {"layouts", "wall", "room"},
+	exterior = {"box", "voxel", "paint", "facade"},
+	label = {select = "Select", node = "Nodes", wall = "Wall", room = "Room",
+		box = "Object", hosted = "Wall items", voxel = "Voxels",
+		paint = "Material", facade = "Facade"},
+}
 
 local function build_toolbar()
 	if toolbar then
@@ -3588,38 +3612,33 @@ local function build_toolbar()
 			end)
 		end)
 	end
-	-- The layout edited, and the window that picks another
-	local l = S.layout and doc.ents[S.layout]
-	add(l and l.strs.name or "Layouts", nil, function()
-		if sh then
-			M.sh.show("layouts")
-			return
-		end
-		S.layouts_open = not S.layouts_open
-		-- In the Circuits window's place ([FP_ELECTRICAL])
-		S.circuits_open = S.circuits_open and not S.layouts_open
-		log:info("Layouts menu " .. (S.layouts_open and "shown" or "closed"))
-		refresh_panels()
-	end, S.layouts_open)
-	-- Viewing ([FP_VIEW_EDIT]): the tools that only make and change
-	-- things are not there
-	for _, t in ipairs({{"select", "Select"}, {"node", "Nodes"},
-			{"wall", "Wall"}, {"room", "Room"}, {"box", "Object"},
-			{"hosted", "Wall items"}, {"voxel", "Voxels"}, {"paint", "Material"}}) do
-		if t[1] == "select" or doc.can("edit") then
-			add(t[2], keys.name(t[1]), function() set_tool(t[1], true) end,
-					S.tool == t[1])
+	-- [FP_TOOLBAR_MODE] Viewing or editing, among the common ones (user), as
+	-- the pause menu's; a viewer-only role has nothing to pick, and the touch
+	-- mode's Tools pane has the shell's corner button
+	if doc.can("can_edit") and not sh then
+		place(function(parent)
+			return panel.dropdown(parent, nil, {{"Viewing", false},
+					{"Editing", true}}, doc.can("edit"), doc.set_editing, nil, nil,
+					"fp_mode")
+		end)
+	end
+	-- A tool's button; Viewing ([FP_VIEW_EDIT]): the tools that only make
+	-- and change things are not there
+	local function tool(id)
+		local tl = E.tools[id]
+		if id == "select" or (tl and tl.viewer_ok) or doc.can("edit") then
+			add(MODE_TOOLS.label[id] or tl.label, keys.BIND[id] and keys.name(id),
+					function() set_tool(id, true) end, S.tool == id)
 		end
 	end
+	-- [FP_TOOLBAR_BY_MODE] Every mode's left of the mode dropdown (Measure
+	-- the one in tool_order); the mode's own row right of it
+	tool("select")
 	for _, id in ipairs(E.tool_order) do
-		local tl = E.tools[id]
-		if tl.viewer_ok or doc.can("edit") then
-			add(tl.label, keys.name(id), function() set_tool(id, true) end,
-					S.tool == id)
-		end
+		tool(id)
 	end
 	-- [FP_MODE_DROPDOWN] The mode (J's key on Floor and Electrical, which
-	-- it toggles), lit off Floor as a button down; its own tools after it
+	-- it toggles), lit off Floor as a button down
 	local modes, lit = {}, nil
 	for i, m in ipairs(E.MODES) do
 		local k = m[2] ~= "exterior" and not S.touch and " (" .. keys.name("electrical") .. ")"
@@ -3634,12 +3653,27 @@ local function build_toolbar()
 				name = "fp_design_mode"}) or panel.dropdown(parent, nil, modes,
 				S.mode, E.set_mode, nil, nil, "fp_design_mode"), lit, "toolbar")
 	end)
-	E.elec_toolbar(add)
-	-- Exterior's tools, as Electrical's above ([FP_ROOF_PARTS]'s to come)
-	if S.mode == "exterior" and doc.can("edit") then
-		add("Facade", nil, function() set_tool("facade", true) end,
-				S.tool == "facade")
+	for _, id in ipairs(MODE_TOOLS[S.mode]) do
+		if id == "layouts" then
+			-- The layout edited, and the window that picks another
+			local l = S.layout and doc.ents[S.layout]
+			add(l and l.strs.name or "Layouts", nil, function()
+				if sh then
+					M.sh.show("layouts")
+					return
+				end
+				S.layouts_open = not S.layouts_open
+				-- In the Circuits window's place ([FP_ELECTRICAL])
+				S.circuits_open = S.circuits_open and not S.layouts_open
+				log:info("Layouts menu " .. (S.layouts_open and "shown" or "closed"))
+				refresh_panels()
+			end, S.layouts_open)
+		else
+			tool(id)
+		end
 	end
+	-- Electrical's own (Box, Run, ..., Circuits)
+	E.elec_toolbar(add)
 	-- The panels folded away on a narrow screen, opened here
 	if panel.narrow() and not sh then
 		for _, p in ipairs({{"palette", "Palette"}, {"props", "Properties"}}) do
@@ -3648,16 +3682,6 @@ local function build_toolbar()
 				refresh_panels()
 			end, not panel.folded(p[1]))
 		end
-	end
-	-- [FP_TOOLBAR_MODE] Viewing or editing, last (user), as the pause
-	-- menu's; a viewer-only role has nothing to pick, and the touch mode's
-	-- Tools pane has the shell's corner button
-	if doc.can("can_edit") and not sh then
-		place(function(parent)
-			return panel.dropdown(parent, nil, {{"Viewing", false},
-					{"Editing", true}}, doc.can("edit"), doc.set_editing, nil, nil,
-					"fp_mode")
-		end)
 	end
 	-- The panels start under it
 	S.panel_y = 8 + toolbar.height + 8

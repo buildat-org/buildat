@@ -22,7 +22,9 @@
 #      a new wall joined to the house: its faces 0, a lone one not;
 #   3. undone (Ctrl+Z) as made, redone (Ctrl+Y) as in 2;
 #   4. exported and imported as fa2: as in 2; the Facade panel's None:
-#      no facade, the faces with none of their own drawn plain.
+#      no facade, the faces with none of their own drawn plain;
+#   5. [FP_TOOLBAR_BY_MODE] Floor 2 current: Object picked in Exterior, or
+#      Voxels picked in Floor and then Exterior: the ground floor current.
 # Shots (KEEP_TMP=1 keeps them): outside.png (lit, from the south-east),
 # east.png, south.png.
 #   apps/floorplanner/facade_check.sh
@@ -200,6 +202,23 @@ none = (sorted(w[:2] + (("-",) if w[5] == "0" else (w[2],)) + w[3:] for w in wan
 if got != none:
     fail("None: %s" % (got,))
 print("ok: None: no facade, the bare faces plain", flush=True)
+# [FP_TOOLBAR_BY_MODE] Floor 2 current in Floor, Object in Exterior: the
+# ground floor current; Voxels picked in Floor 2, then Exterior: the same
+def floor2():
+    step("fp design mode: floor", 'click DropDownList "fp_design_mode"',
+         "wait_log 3000 fp_design_mode open", "frames 3", 'click Text "fp_design_mode: Floor*"')
+    send('click Button "Ground floor"', "frames 3", 'click Button "Building: Floor 2*"',
+         "frames 3", 'click Button "Floor 2"', "frames 3")
+for pick in ((), ('click Button "Voxels (K)"', "frames 3")):
+    floor2()
+    send(*pick)
+    m = len(text())
+    send('click DropDownList "fp_design_mode"', "wait_log 3000 fp_design_mode open",
+         "frames 3", 'click Text "fp_design_mode: Exterior"',
+         "wait_log 5000 fp design mode: exterior", "frames 3",
+         *(() if pick else ('click Button "Object (O)"', "frames 3")))
+    wait_new("Exterior: to the ground floor Ground floor", m)
+print("ok: Exterior's Object and Voxels on the ground floor", flush=True)
 send("quit")
 PY
 wait "$cli" || fail "the client ($t/f.log)"

@@ -1701,6 +1701,12 @@ function E.set_mode(m)
 	-- (Exterior's own, [FP_FACADE])
 	if S.tool == "facade" and m ~= "exterior" then
 		E.set_tool("select")
+	elseif m == "exterior" then
+		-- (no floor menu in it; Object and Voxels to the ground floor)
+		S.layouts_open = false
+		if S.tool == "box" or S.tool == "voxel" then
+			E.set_tool(S.tool)
+		end
 	end
 	if not S.electrical then
 		S.circuits_open = false

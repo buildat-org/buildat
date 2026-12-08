@@ -15,6 +15,8 @@
 # after its popup is closed by a tap on the current mode.
 # Shots (KEEP_TMP=1 keeps them): floor.png, electrical.png, exterior.png,
 # exterior_closed.png, touch_*.png.
+# [FP_TOOLBAR_BY_MODE] Each mode's toolbar in order (desktop), and the
+# Tools pane's in Electrical (phone, editing): touch_tools_electrical.png.
 #   apps/floorplanner/mode_dropdown_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -62,6 +64,20 @@ for m in floor exterior; do
 	has f.log $m 'Button "Circuits' && fail "$m: Electrical's Circuits in its row"
 	has f.log $m 'Button "View"' && fail "$m: Electrical's View panel"
 done
+# [FP_TOOLBAR_BY_MODE] Each mode's toolbar in order (its rows above y 60 as listed,
+# the panels under): the common ones, the mode dropdown, the mode's row
+row() {
+	targets f.log "$1" | grep -o '\(Button\|DropDownList\) "[^"]*" [0-9]* [0-9]* ' |
+		awk '$(NF) < 60' | sed 's/" .*/"/; s/dropdown_[0-9]*/views/' | tr '\n' ' '
+}
+common='Button "Menu (Esc)" DropDownList "views" DropDownList "fp_mode" Button "Select (V)" Button "Measure (Q)" DropDownList "fp_design_mode" '
+for e in 'floor:Button "Ground floor" Button "Nodes (N)" Button "Wall (B)" Button "Room (R)" Button "Object (O)" Button "Voxels (K)" Button "Material (M)" Button "Wall items (I)" ' \
+	'electrical:Button "Ground floor" Button "Wall (B)" Button "Room (R)" Button "Board" Button "Box" Button "Run" Button "Controls" Button "Circuits" ' \
+	'exterior:Button "Object (O)" Button "Voxels (K)" Button "Material (M)" Button "Facade" '; do
+	got=$(row "${e%%:*}")
+	[ "$got" = "$common${e#*:}" ] || fail "${e%%:*}'s toolbar: $got"
+done
+echo "ok: each mode's toolbar in order"
 modes=$(grep -a ": fp design mode: " "$t/f.log" | sed 's/.*fp design mode: //' | tr '\n' ' ')
 [ "$modes" = "electrical exterior electrical floor exterior " ] ||
 	fail "the modes picked and J's: $modes"
@@ -215,6 +231,22 @@ mark()
 a, b = inside("touch_editing_bar.png", r), inside("touch_bar_closed.png", r)
 print("the bar's dropdown's inside, picked and after the popup closed:", a, b)
 check(max(abs(u - v) for u, v in zip(a, b)) < 6, "the bar's dropdown lit after its popup closed")
+# [FP_TOOLBAR_BY_MODE] The Tools pane in the toolbar's order (Electrical;
+# the grip's tap again the split, with its "..."; the grip at the foot)
+p = mark()
+m = list(re.finditer(r"fp shell: the header: [^\n]*the empty part (-?\d+) to (-?\d+) at (\d+)", text()))[-1]
+x, y = (int(m[1]) + int(m[2])) // 2, int(m[3])
+send("mouse_pos %d %d" % (x, y), "finger_down 1 %d %d" % (x, y), "mouse_down left",
+     "frames 2", "mouse_up left", "finger_up 1", "frames 5")
+wait_log(r"fp shell: the grip tapped: the split", 10, p)
+p, _ = menu(p)
+send('tap Button "menu Tools"')
+mark()  # (the pane logs nothing when it was the one up)
+send("frames 5", "screenshot %s/touch_tools_electrical.png" % out)
+want = ["Select", "Measure", "fp_design_mode", "Ground floor", "Wall", "Room",
+        "Board", "Box", "Run", "Controls", "Circuits"]
+got = [k for k in targets("tools2") if k in want]
+check(got == want, "the Tools pane in order: %s" % got)
 send("quit")
 PY
 wait "$client" || fail "the touch drive's client ($t/f3.log)"
