@@ -3188,6 +3188,11 @@ local function set_view(v)
 		end
 		S.yaw, S.pitch = S.walk.yaw, S.walk.pitch
 	end
+	if S.view ~= v and S.tool == "roof" then
+		-- (the Roof tool's Properties line differs in 2D: resizing)
+		S.view = v
+		refresh_panels()
+	end
 	S.view = v
 	-- Only when it changes: the walk and the free camera share a viewport.
 	-- The lighting's HDR frame is for the 3D one under PBR.
@@ -5309,13 +5314,6 @@ place.build_window = function()
 	end, nil, true)
 	int_field(id, "X mm", "x", c.x)
 	int_field(id, "Y mm", "y", c.y)
-	-- Under the building's lowest floor when it is above the ground
-	local fm = doc.ents[c.mat_foundation]
-	panel.label(w, "Foundation: " .. (fm and "'" .. fm.strs.name .. "' #" ..
-			c.mat_foundation or "plain grey"))
-	panel.button(w, "Foundation: the palette entry", function()
-		set(id, {ints = {mat_foundation = default_material()}})
-	end)
 	int_field(id, "Z mm", "z", c.z)
 	panel.field(w, "Yaw deg", c.yaw / 1000, function(t)
 		local v = tonumber(t)
