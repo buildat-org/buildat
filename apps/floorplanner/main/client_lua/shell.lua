@@ -1544,6 +1544,12 @@ function SH.tick()
 		SH.laid = nil
 		log:info("fp shell: edits since editing began: " .. n)
 	end
+	-- [FP_TOUCH_MENU_LABEL] Cancel: Menu where a press opens the menu
+	local esc = M.escape_pauses() and "Menu" or "Cancel"
+	if on and SH.acts[#SH.acts].t.text ~= esc then
+		SH.acts[#SH.acts].t.text = esc
+		SH.laid = nil
+	end
 	-- (viewing's bar is as wide as the screen, whatever its height: a
 	-- phone's address bar shown or hidden)
 	local lk = table.concat(ui, " ") .. " " .. SH.win.width .. " " ..

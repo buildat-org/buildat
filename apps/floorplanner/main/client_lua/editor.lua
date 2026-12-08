@@ -3362,7 +3362,7 @@ local function build_toolbar()
 	-- E and Esc do, at the lower right
 	if S.touch_bar then
 		S.touch_bar:Remove()
-		S.touch_bar = nil
+		S.touch_bar, S.touch_esc = nil, nil
 	end
 	-- (the touch mode's at its foot; viewing's beside the chip)
 	if S.touch and not M.sh.on() then
@@ -3384,7 +3384,9 @@ local function build_toolbar()
 			panel.button(b, "Use", function() M.use_button() end)
 			panel.button(b, "Sit", function() M.sit() end)
 		end
-		panel.button(b, "Cancel", function() M.escape() end)
+		-- (as wide as "Cancel"; M.update names it as M.escape_pauses says)
+		S.touch_esc = panel.button(b, "Cancel", function() M.escape() end):GetChild(0)
+		S.touch_esc.text = M.escape_pauses() and "Menu" or "Cancel"
 	end
 end
 
@@ -7013,11 +7015,24 @@ do
 		return panel.nudge_focused(key == magic.KEY_UP and 1 or -1, shift)
 	end
 
+	-- [FP_TOUCH_MENU_LABEL] Whether M.escape would open the pause menu:
+	-- none of its chain's states up (the touch bars' Cancel reads Menu then).
+	-- (A tool's own escape() needs its tool, which is not Select)
+	function M.escape_pauses()
+		return not (panel.popup_open() or S.paused or S.voxel_box or S.drag or
+				S.place_copy or S.alone or M.sh.sheet or S.picker or S.replace or
+				S.type_open or S.draw or S.corners or S.linking or S.calib or
+				S.tool and S.tool ~= "select")
+	end
+
 	-- Down one level ([FP_ESC]): the pause menu, what is in
 	-- progress; at the bottom of a view, the pause menu. Esc's, and the
 	-- touch bar's Cancel ([FP_TOUCH] 4).
 	function M.escape()
-		if panel.popup_open() or S.paused and S.pause_page == "client settings" then
+		if M.escape_pauses() then
+			-- (as the touch bars' Menu says)
+			open_pause()
+		elseif panel.popup_open() or S.paused and S.pause_page == "client settings" then
 			-- Its popup's, which Urho3D closed; the client's settings window's
 			return
 		elseif S.voxel_box then
@@ -8709,6 +8724,12 @@ function M.update(dt)
 	M.notices.tick()
 	if S.suspended then
 		return
+	end
+	-- [FP_TOUCH_MENU_LABEL] The touch bar's Cancel: Menu where a press opens
+	-- the menu (a sheet, a tool, a drag... change without a rebuild)
+	local esc = M.escape_pauses() and "Menu" or "Cancel"
+	if S.touch_esc and S.touch_esc.text ~= esc then
+		S.touch_esc.text = esc
 	end
 	-- [FP_IMAGE_MATERIAL] The picture "Choose an image..." picked, to the
 	-- server and then on its entry
