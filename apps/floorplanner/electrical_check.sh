@@ -17,7 +17,7 @@
 # by the Controls tool's and unlinked; a lamp box deleted (its runs go
 # with it) and undone, the same as before. Stage 2: the listing exported
 # as CSV, line by line as counted by hand; with Select, a box dragged
-# along its wall and undone, dragged onto the outer wall and refused, a
+# along its wall twice and both undone in one frame, dragged onto the outer wall and refused, a
 # run's point added from a segment's middle, dragged, undone, removed by a
 # right click (no orbit), by Delete in its drag and right after its press,
 # each undone, and dropped on its neighbour to go (a right press on the +
@@ -65,17 +65,29 @@ event fp_elec where before
 event fp_elec view 6000 5000 6000 select
 frames 5
 C
-	# Outlet S dragged 500 mm south along its wall, undone; dragged onto
-	# the kitchen's outer wall (9000, 3000), which has no cavity: refused
+	# Outlet S dragged 500 mm south along its wall and 500 more, both
+	# undone in one frame (the second sent while the first is in flight:
+	# the user's quick Ctrl+Z twice on the web); dragged onto the
+	# kitchen's outer wall (9000, 3000), which has no cavity: refused
 	click_at 793 375; echo "frames 5"
 	drag 793 375 793 450
 	echo "sync 5000"
 	echo "event fp_elec where box_moved"
-	echo "event fp_elec undo"; echo "sync 5000"
+	drag 793 450 793 525
+	echo "sync 5000"
+	echo "event fp_elec where box_moved2"
+	# (a sync for each: the second is sent as the first comes back)
+	echo "event fp_elec undo 2"; echo "sync 5000"; echo "sync 5000"
 	echo "event fp_elec where box_undone"
 	drag 793 375 1250 750
 	echo "sync 5000"
 	echo "event fp_elec where box_refused"
+	# Dragged again and undone at once, the drag's edit in flight: back
+	# (not the step before it taken back)
+	echo "mouse_pos 793 375"; echo "frames 3"; echo "mouse_down left"; echo "frames 2"
+	echo "mouse_pos 793 450"; echo "frames 3"; echo "mouse_up left"
+	echo "event fp_elec undo"; echo "sync 5000"; echo "sync 5000"
+	echo "event fp_elec where box_quick"
 	# SJ-Outlet S selected on its curve at x 3700 (bowed north 210 mm
 	# there); a point added from the curve's middle (4352, 5770: the bow,
 	# 10 % of 2705, the chord to Outlet S's end 2.3 units of 107 mm off its
@@ -488,9 +500,11 @@ def changed(tag, key, value):
 	assert w == dict(before, **{key: value}), (tag, {k: v for k, v in w.items() if before.get(k) != v})
 # Outlet S 500 mm south along its wall; undone; onto the outer wall, refused
 changed("box_moved", "box Outlet S", "at 5950 5000, wall 6000,0+7000 side 0")
+changed("box_moved2", "box Outlet S", "at 5950 4500, wall 6000,0+7000 side 0")
 assert where("box_undone") == before and where("box_refused") == before
+assert where("box_quick") == before, where("box_quick")
 moved = re.findall(r"fp elec: box moved(: [^\n]*| done)", log)
-assert moved == [" done", ": " + server[-1]] + [" done"] * 4 and tries[-1][1] in moved[1], moved
+assert moved == [" done"] * 2 + [": " + server[-1]] + [" done"] * 5 and tries[-1][1] in moved[2], moved
 # SJ-Outlet S: a point from its middle at (4337, 6498) ((4353, 6500), 4400
 # to the 100 mm grid, onto the drawn chord's bisector: Outlet S's end
 # turned toward it on its symbol's circle, [FP_RUN_END_AT_SYMBOL]), moved

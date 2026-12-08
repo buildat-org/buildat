@@ -174,6 +174,9 @@ end
 -- in it may refer to; done(error, placeholders) gets the real ids.
 local OP_CODES = {create = 0, set = 1, delete = 2, restore = 3}
 local LAYERED = {node = true, instance = true, image = true}
+-- Undos and redos waiting for the edits in flight (doc.undo), and the
+-- voxel edits in flight (doc.set_voxels)
+local queued, voxel_pending = {}, {}
 -- kind: nil for an edit, "undo" or "redo" for what undoes one. apply
 -- ([FP_MOVE_FAST]): its sets put into the replica at once, as the server
 -- will, so the change is shown without waiting for it (doc.apply_sets)
@@ -204,6 +207,9 @@ function doc.send(ops, done, kind, apply)
 		end
 	end}
 	doc.merge_tag, doc.say, doc.also = nil, nil, nil
+	if not kind then
+		queued = {}
+	end
 	buildat.send_packet("fp:batch",
 			cereal.binary_output({seq = seq, ops = wire}, BATCH))
 end
@@ -472,12 +478,27 @@ local function step(from, kind)
 	end
 end
 
+-- **An undo or redo waits for the user's edits in flight** (user, web,
+-- 2026-12-08: two quick drags, Ctrl+Z twice, the second did nothing): an
+-- edit's inverse is on the stack only when its result is back, and what
+-- an undo still changes is judged against the replica, which an undo
+-- sent but not back has not changed yet. Run as the last one comes back
+-- (the server answers every batch and voxel edit while in the plan;
+-- fp:closed drops what is in flight); a new edit drops the queue.
+local function drain()
+	while #queued > 0 and not next(doc.pending) and not next(voxel_pending) do
+		local kind = table.remove(queued, 1)
+		step(kind == "undo" and doc.undo_stack or doc.redo_stack, kind)
+	end
+end
 function doc.undo()
-	step(doc.undo_stack, "undo")
+	queued[#queued + 1] = "undo"
+	drain()
 end
 
 function doc.redo()
-	step(doc.redo_stack, "redo")
+	queued[#queued + 1] = "redo"
+	drain()
 end
 
 buildat.sub_packet("fp:changes", function(data)
@@ -557,6 +578,8 @@ buildat.sub_packet("fp:batch_result", function(data)
 	elseif p.height then
 		undo_dropped(p.height)
 	end
+	-- (before the callbacks: one that throws stalls no undo)
+	drain()
 	p.done(r.error, r.placeholders)
 	if p.edited then
 		edited(p.edited, p.kind, p.also)
@@ -706,7 +729,6 @@ end
 
 -- sets: cell key -> palette entry, 0 to empty the cell. Undone like a
 -- batch: what the cells held before, back. height: an undo's (step()).
-local voxel_pending = {}
 function doc.set_voxels(def, sets, kind, height)
 	local seq = doc.next_seq
 	doc.next_seq = seq + 1
@@ -715,6 +737,9 @@ function doc.set_voxels(def, sets, kind, height)
 	for key, v in pairs(sets) do
 		inverse[key] = cur[key] or 0
 		expect[key] = v
+	end
+	if not kind then
+		queued = {}
 	end
 	voxel_pending[seq] = {kind = kind, height = height, also = doc.also, undo = {voxels =
 			inverse, def = def, expect = expect}}
@@ -752,6 +777,7 @@ buildat.sub_packet("fp:voxels_result", function(data)
 		if p.height then
 			undo_dropped(p.height)
 		end
+		drain()
 		return
 	end
 	local stack = p.kind == "undo" and doc.redo_stack or doc.undo_stack
@@ -763,6 +789,7 @@ buildat.sub_packet("fp:voxels_result", function(data)
 	if not p.kind then
 		doc.redo_stack = {}
 	end
+	drain()
 	edited(p.undo, p.kind, p.also)
 end)
 
@@ -1942,7 +1969,9 @@ buildat.sub_packet("fp:closed", function(data)
 	doc.ents, doc.voxels, doc.voxel_version = {}, {}, {}
 	doc.others, doc.privs = {}, {}
 	doc.ghost_info, doc.ghost = "", nil
-	doc.undo_stack, doc.redo_stack = {}, {}
+	doc.undo_stack, doc.redo_stack, queued = {}, {}, {}
+	-- (the server answers nothing sent to a closed plan)
+	doc.pending, voxel_pending = {}, {}
 	doc.suspend_editor()
 	-- (the editor suspended first: among the chat's lines, over the plans page)
 	if made then
