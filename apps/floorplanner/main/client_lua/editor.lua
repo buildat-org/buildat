@@ -1349,6 +1349,10 @@ end
 -- bx, bz its ends; one ending on another's centre line (within 5 mm: a T
 -- the editor did not split, an imported plan's) joins it too. Returns
 -- id -> group key, and find for a node's ("n" .. node)
+-- simplified: a fence touching the house (a shared node, or a T within 5
+-- mm) is in the house's group, so the Facade tool's click sweeps it too
+-- where it is in the material swept. Upgrade: a per-wall "not the
+-- building" flag.
 function M.wall_groups(walls)
 	local up = {}
 	local function find(k)
@@ -1409,8 +1413,9 @@ end
 -- the face (M.room_past) is the caller's to rule out first.
 -- simplified: a courtyard closed all round (an atrium) is inside, and a
 -- deep narrow one may be too. Upgrade: a flood fill of the open ground.
--- simplified: every face's 9 rays test every wall, quadratic in walls (a
--- few hundred on a floor is fine; thousands would show in a rebuild).
+-- simplified: every face's 9 rays test every wall, quadratic in walls, as
+-- M.wall_groups' T-join pass is (a few hundred on a floor is fine;
+-- thousands would show in a rebuild).
 -- Upgrade: walls in a grid of cells, or sorted by x, the ray walking it.
 function M.face_outside(ax, az, bx, bz, sgn, list, grp_of, grp, skip)
 	local l = geom.len(bx - ax, bz - az)
