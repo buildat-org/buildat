@@ -88,7 +88,13 @@ tap 60 565
 frames 5
 event fp_touch_targets left
 C
-	swipe 290 560 440
+	# (from where J1's Name is, at its middle: the Select picks header
+	# above it moves it; 120 px up, as before the header, so that nothing
+	# of the pane scrolled out of sight is at the world's tap below --
+	# Urho3D gives a clipped button the tap)
+	echo "frames 10"; echo 'finger_down 1 LineEdit "J1"'; echo "frames 2"
+	for y in 590 550 497 497 497; do echo "finger_move 1 290 $y"; echo "frames 2"; done
+	echo "finger_up 1"; echo "frames 10"
 	cat <<C
 event fp_touch_targets swiped
 screenshot $t/swiped.png
@@ -193,7 +199,6 @@ check(focus("tapped") == 'LineEdit "J1"', "the tap on a field: the focus " + foc
 # focused
 top, swiped = field("top", "J1"), field("swiped", "J1")
 print("J1's Name at", top, "then", swiped, "; the focus", focus("swiped"))
-assert top[0] <= 290 < top[0] + top[2] and top[1] <= 560 < top[1] + top[3], top
 assert not focus("left").startswith("LineEdit"), focus("left")
 check(swiped[1] <= top[1] - 100, "the drag from a field scrolled: %s to %s" % (top, swiped))
 check(not focus("swiped").startswith("LineEdit"), "the drag from a field focused " +

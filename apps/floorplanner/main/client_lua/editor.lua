@@ -5152,7 +5152,7 @@ build_palette = function()
 			end
 		end
 		if rh and wraps then
-			wrapped[#wrapped + 1] = {row, fold, into}
+			wrapped[#wrapped + 1] = {row, fold, fold and into}
 		end
 		if open then
 			params(list)
@@ -5235,6 +5235,11 @@ build_palette = function()
 		fix(s(4))
 	end
 	local w, ch = list.width, list.height
+	-- (a wrapped row across the column as the others are: its text's
+	-- fixed width held it narrower)
+	for _, r in ipairs(wrapped) do
+		(r[3] or r[1]).minWidth = w
+	end
 	-- The view as tall as the column and its border (4, as shell.lua's
 	-- fit_view), or the room under it less the New entry row, the window's
 	-- spacing and border and a margin of 8 (its left one): its foot never
