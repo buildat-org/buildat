@@ -1817,8 +1817,14 @@ local function electrical(c, pg)
 	end
 	-- ([FP_PDF_EXITS_MARGIN] and each box's symbol's box, by id)
 	local syms, sb = {}, {}
+	-- ([FP_BOARD_RUN_CUT] for a check: each run's flagged lines drawn)
+	local cut_n = {}
 	for _, l in ipairs(L.lines) do
 		if mine(l[6]) and not cut_skip(l[10], l[6]) then
+			if l[10] then
+				local k = l[6] .. " " .. l[10] .. (type(l[9]) == "table" and "fill" or "")
+				cut_n[k] = (cut_n[k] or 0) + 1
+			end
 			local a1, a2 = px(pg, l[1], l[2])
 			local b1, b2 = px(pg, l[3], l[4])
 			-- ([FP_PDF_EXIT_LEGS] a run's line on its curve up to its leg's
@@ -1869,6 +1875,15 @@ local function electrical(c, pg)
 	end
 	-- ([FP_BOX_LABEL_LISTS] and a box's listing entry, t[10], as it is;
 	-- the boxes listed and labelled, for a check)
+	for k, n in pairs(cut_n) do
+		log:info(string.format("fp pdf: board cut page %d: run %s %d", pg.no, k, n))
+	end
+	-- (and the run labels drawn within 20 mm of a board on it)
+	local boards, crowd = {}, 0
+	for id in pairs(pg.boxes) do
+		local e, b = E.doc.ents[id], job.boxes[id]
+		boards[#boards + 1] = e and b and e.ints.role == el.ROLE.board and {px(pg, b.x, b.z)} or nil
+	end
 	local listed, labelled = {}, {}
 	for _, t in ipairs(L.texts) do
 		gt[t] = pg.runs[t[9]] and not t[10] and gone({t[9]}, t[9], t[1], t[2]) or nil
@@ -1879,6 +1894,9 @@ local function electrical(c, pg)
 		elseif pg.runs[t[9]] or t[10] and pg.boxes[t[9]] then
 			local x, y = px(pg, t[1], t[2])
 			c.text(x, y, t[3], t[4] / pg.n, rgb(t[5]), -t[6], t[7], t[8])
+			for _, b in ipairs(pg.runs[t[9]] and boards or {}) do
+				crowd = crowd + (geom.len(x - b[1], y - b[2]) < 20 and 1 or 0)
+			end
 			-- (its rectangle: middle, x axis, half width and height)
 			local r = rect_of(c.boxes[#c.boxes])
 			log:info(string.format("fp pdf: %s page %d: %.2f %.2f %.4f %.4f %.2f %.2f: %s",
@@ -1910,6 +1928,9 @@ local function electrical(c, pg)
 					pg.no, t[3], t[4] / pg.n, tostring(math.abs(math.sin(math.rad(t[6] or 0))) > 0.5), r[1] - ex, r[2] - ey,
 					r[1] + ex, r[2] + ey, e[1], e[2], e[3], e[4]))
 		end
+	end
+	if #boards > 0 then
+		log:info(string.format("fp pdf: board crowd page %d: %d", pg.no, crowd))
 	end
 	-- The markers, drawn after the drawing's clip (draw_markers), at the
 	-- arrowheads placed first (place_heads)

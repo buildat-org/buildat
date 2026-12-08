@@ -3573,7 +3573,7 @@ end
 -- (export_pdf.lua's arrowhead, 2.2 by 1.8 mm at 1.9 mm symbols); its
 -- circuit's number past the first and before the second; their segments
 -- from n and the texts marked "stub" for a PDF (cut_flags, text_flag)
-function E.board_cut_heads(cp, s, tm, col, y, add, n, c, text)
+function E.board_cut_heads(cp, s, tm, col, y, add, n, c, text, labelled)
 	local no = tostring(c and c.ints.number or "?")
 	E.text_flag = "stub"
 	for i, q in ipairs({cp[1], cp[3]}) do
@@ -3585,11 +3585,65 @@ function E.board_cut_heads(cp, s, tm, col, y, add, n, c, text)
 			{t[1] - ux * a + uz * w, t[2] - uz * a - ux * w}}, 0, 0, col)
 		local o = i == 1 and 0.4 * s + 0.6 * tm or -(0.4 * s + 0.6 * tm)
 		local m = i == 1 and t or q[1]
-		text(m[1] + ux * o, y, m[2] + uz * o, no, tm, col, 0)
+		-- (the board stub's none where the run's label says it)
+		if i == 2 or not labelled then
+			text(m[1] + ux * o, y, m[2] + uz * o, no, tm, col, 0)
+		end
 	end
 	E.text_flag = nil
 	-- (the two fills' places, a PDF's: on a page cutting the run alone)
 	E.cut_flags[n / 5 + 1], E.cut_flags[n / 5 + 2] = "stub", "stub"
+end
+
+-- [FP_BOARD_RUN_CUT] A run's cut pieces as drawn: whole while selected on
+-- the screen (collect: a PDF's, any)
+function E.board_cut_of(cuts, id, collect)
+	return (collect or not S.sel[id]) and cuts[id] or nil
+end
+
+-- (the selected runs, for the lines' key: a cut one drawn whole)
+function E.board_cut_sel()
+	local t = {}
+	for id, k in pairs(S.sel) do
+		t[#t + 1] = k == "erun" and id or nil
+	end
+	table.sort(t)
+	return table.concat(t, ",")
+end
+
+-- Whether x, z is nearer the hidden middle of cut pieces cp than its stubs
+function E.board_cut_mid(cp, x, z)
+	local function near(p)
+		local b = math.huge
+		for k = 2, #p do
+			local _, _, _, dd = geom.nearest_on_segment(x, z, p[k - 1][1], p[k - 1][2], p[k][1], p[k][2])
+			b = math.min(b, dd)
+		end
+		return b
+	end
+	return near(cp[2]) < math.min(near(cp[1]), near(cp[3]))
+end
+
+-- A label's texts said (x, z, text, mm, yaw, ha, va) at mx, mz along ux,
+-- uz moved to the board stub's middle, turned with it (lu: label_u);
+-- the texts and the new frame
+-- simplified: not placed against the other labels there
+function E.board_cut_move(cp, said, mx, mz, ux, uz, lu)
+	local q = cp[1]
+	local a, b = q[1], q[#q]
+	local l = math.max(1e-9, geom.len(b[1] - a[1], b[2] - a[2]))
+	local nx, nz = (a[1] + b[1]) / 2, (a[2] + b[2]) / 2
+	local nux, nuz = (b[1] - a[1]) / l, (b[2] - a[2]) / l
+	local lx, lz = lu(ux, uz)
+	local kx, kz = lu(nux, nuz)
+	local out = {}
+	for i, t in ipairs(said) do
+		local dx, dz = t[1] - mx, t[2] - mz
+		local u, v = dx * lx + dz * lz, dx * -lz + dz * lx
+		out[i] = {nx + u * kx - v * kz, nz + u * kz + v * kx, t[3], t[4],
+			math.deg(math.atan2(-kz, kx)), t[6], t[7]}
+	end
+	return out, nx, nz, nux, nuz
 end
 
 -- **The layer's lines made again on a zoom, not the layer**
@@ -3674,7 +3728,7 @@ local function emit_lines(y)
 	for k = 1, #sg, 5 do
 		if sg[k] == "lane" then
 			-- ([FP_BOARD_RUN_CUT] a cut run's stubs)
-			local cp, col = cuts[sg[k + 1]], sg[k + 2]
+			local cp, col = E.board_cut_of(cuts, sg[k + 1]), sg[k + 2]
 			for _, pts in ipairs(cp and {cp[1], cp[3]} or {drawn[sg[k + 1]]}) do
 				if sg[k + 3] then
 					dashes(pts, col, s, add)
@@ -4384,7 +4438,7 @@ local function build_lines(y)
 			count("exist_run")
 		end
 		-- ([FP_BOARD_RUN_CUT] a cut run's as a lane's: its pieces)
-		local cp = cuts[id]
+		local cp = E.board_cut_of(cuts, id, seg_owners)
 		if twins[id] or cp then
 			local n = #segs
 			segs[n + 1], segs[n + 2], segs[n + 3], segs[n + 4], segs[n + 5] =
@@ -4405,7 +4459,7 @@ local function build_lines(y)
 			end
 		end
 		if cp then
-			E.board_cut_heads(cp, s, tm, col, y, add, #segs, d.ents[e.ints.circuit], text3d)
+			E.board_cut_heads(cp, s, tm, col, y, add, #segs, d.ents[e.ints.circuit], text3d, on(4))
 		end
 		local tw = twins[id]
 		if not tw or tw.ids[1] == id then
@@ -4415,8 +4469,7 @@ local function build_lines(y)
 			end
 			-- ([FP_BOARD_RUN_CUT] the labels along the board's stub; twins'
 			-- along the first's)
-			local cq = cuts[tw and tw.ids[1] or id]
-			pts = cq and cq[1] or pts
+			local cq = E.board_cut_of(cuts, tw and tw.ids[1] or id, seg_owners)
 			near = near_walls(pts)
 			local function joined(f)
 				local t, same = {}, true
@@ -4443,7 +4496,7 @@ local function build_lines(y)
 			-- column; a twin's curve may run from b)
 			local ha, hb, p1, pn = byid[e.ints.a], byid[e.ints.b], pts[1], pts[#pts]
 			local function off(h, p)
-				return h and h.wall and not cq and geom.len(p[1] - h.x, p[2] - h.z) or 0
+				return h and h.wall and geom.len(p[1] - h.x, p[2] - h.z) or 0
 			end
 			local room = long - 3 * s + math.min(off(ha, p1) + off(hb, pn), off(ha, pn) + off(hb, p1))
 			local least, short = st.el_text_min or 0.5 * tm, false
@@ -4848,9 +4901,33 @@ local function build_lines(y)
 			-- true, or with listing off what its spot meets)
 			local ok = label()
 			local fell = not ok and (listing or met(bl, id)) or nil
-			if ok or not listing then
+			-- ([FP_BOARD_RUN_CUT] a label in a cut run's hidden middle at its
+			-- board stub, that one alone; a PDF's both, "mid" and "stub")
+			local function out()
+				if not (cq and E.board_cut_mid(cq, mx, mz)) then
+					flush()
+					return ticks()
+				end
+				local n0, f = #segs, E.cut_flags
+				if seg_owners then
+					E.text_flag = "mid"
+					flush()
+					ticks()
+					for j = n0 / 5 + 1, #segs / 5 do
+						f[j] = "mid"
+					end
+				end
+				said, mx, mz, ux, uz = E.board_cut_move(cq, said, mx, mz, ux, uz, label_u)
+				n0, E.text_flag = #segs, seg_owners and "stub"
 				flush()
 				ticks()
+				E.text_flag = nil
+				for j = n0 / 5 + 1, seg_owners and #segs / 5 or 0 do
+					f[j] = "stub"
+				end
+			end
+			if ok or not listing then
+				out()
 				label_text[id].fell = fell
 			else
 				left[#left + 1] = {id = id, pts = pts, col = col, group = group, bl = bl,
@@ -4861,8 +4938,7 @@ local function build_lines(y)
 						for _, r in ipairs(bl) do
 							blocks[#blocks + 1] = r
 						end
-						flush()
-						ticks()
+						out()
 						label_text[id].fell = fell
 					end,
 					take = function(at, r, from)
@@ -5739,7 +5815,7 @@ function E.elec_overlay(line, dashed)
 			tostring(S.layout) .. ":" .. cut .. ":" .. st.el_sym .. ":" ..
 			st.el_text .. ":" .. st.el_labels .. ":" .. st.el_warn .. ":" ..
 			st.el_circuit .. ":" .. st.el_exist .. ":" .. tostring(avoid) .. ":" .. hidden_n ..
-			":" .. tostring(st.el_cut)
+			":" .. tostring(st.el_cut) .. ":" .. E.board_cut_sel()
 	if key ~= lines_key then
 		lines_key, lines_zoom, label_hits = key, nil, {}
 		build_lines(y)
@@ -6023,6 +6099,8 @@ function E.elec_collect(over, mm_px)
 			local function add(ax, az, bx, bz, c)
 				into[#into + 1] = {ax, az, bx, bz, c, o, lead, wide}
 			end
+			-- ([FP_BOARD_RUN_CUT] its flag, cut_flags', on what it makes)
+			local n1, n2, fl = #lines, #top, E.cut_flags[(k - 1) / 5 + 1]
 			if sg[k] == "dot" then
 				-- ([FP_TICK_N_PE] a filled dot: its radius the 9th, the 8th
 				-- being a thick stroke's flag)
@@ -6036,8 +6114,7 @@ function E.elec_collect(over, mm_px)
 					x0, z0 = math.min(x0, q[1]), math.min(z0, q[2])
 					x1, z1 = math.max(x1, q[1]), math.max(z1, q[2])
 				end
-				top[#top + 1] = {x0, z0, x1, z1, sg[k + 4], o, lead, false, p,
-					E.cut_flags[(k - 1) / 5 + 1]}
+				top[#top + 1] = {x0, z0, x1, z1, sg[k + 4], o, lead, false, p}
 			elseif sg[k] == "lane" then
 				-- ([FP_BOARD_RUN_CUT] a cut run's middle its 10th "mid": drawn
 				-- on a page not cutting it, its arrowheads "stub" the other way)
@@ -6057,6 +6134,11 @@ function E.elec_collect(over, mm_px)
 				end
 			else
 				add(sg[k], sg[k + 1], sg[k + 2], sg[k + 3], sg[k + 4])
+			end
+			for _, m in ipairs(fl and {{lines, n1}, {top, n2}} or {}) do
+				for j = m[2] + 1, #m[1] do
+					m[1][j][10] = fl
+				end
 			end
 		end
 		for _, l in ipairs(top) do

@@ -212,7 +212,6 @@ wait_log 10000 fp elec: case
 # ([FP_BOARD_RUN_CUT] the board runs whole: the exits and their labels as before)
 event fp_elec viewset el_cut 0
 sync 5000
-sync 5000
 event fp_elec pdfcase
 wait_log 10000 fp elec: pdfcase done
 sync 5000
@@ -445,6 +444,10 @@ event fp_elec stepcase
 wait_log 10000 fp elec: stepcase done
 sync 5000
 $(pdf_export "pdf_fit: Tight")
+event fp_elec viewset el_cut 1
+wait_log 5000 viewset el_cut 1
+sync 5000
+$(pdf_export "pdf_fit: Tight")
 quit
 C
 } > "$t/cmds"
@@ -455,6 +458,8 @@ BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=pdf timeout 240 "$here/Build/bin/buildat" 
 python3 -I - "$t/f.log" "$t" <<'PY' || fail "the PDFs ($t/f.log)"
 import sys, re, os, subprocess, datetime, zlib, html
 log, t = open(sys.argv[1], errors="replace").read(), sys.argv[2]
+# ([FP_BOARD_RUN_CUT] the last export's, el_cut 1, checked below)
+log = log.split("viewset el_cut 1")[0]
 # [FP_AUTO_BOX_LABEL] An auto label, "4-*257" ([FP_PDF_TABLE_EXISTING]
 # after its circuits) or "*257" with none: its id
 AUTO = r"(?:[\d,]+-)?\*(\d+)"
@@ -1900,6 +1905,30 @@ for k, run in enumerate(runs[1:], 1):
 				len(leaving), len(leaving | stays), len(ends), lb("run label"), lb("run entry"),
 				lb("box entry"), lb("box label"), len(re.findall(r"fp pdf: box label page %d: "
 				r"[^:]* leader: " % ono, run))))
+PY
+# [FP_BOARD_RUN_CUT] The last export again with the board runs cut: on a
+# page with both of a board run's boxes no middle line drawn and its two
+# arrowheads; no more run labels within 20 mm of a board on any page
+# than with them whole but each cut run's own
+python3 -I - "$t/f.log" <<'PY' || fail "the board runs cut in the PDF ($t/f.log)"
+import sys, re
+log = open(sys.argv[1], errors="replace").read()
+whole, cut = log.split("fp pdf: started, ")[-2:]
+assert "viewset el_cut 1" in whole and cut.startswith("electrical, A4 Tight"), cut[:80]
+def flagged(r):
+	return {(p, i, k): int(n) for p, i, k, n in re.findall(r"fp pdf: board cut page (\d+): run (\d+) (\w+) (\d+)", r)}
+f = flagged(cut)
+stubs = [k for k in f if k[2] == "stubfill"]
+assert not any((k[0], k[1], "mid") in f for k in stubs), f
+assert stubs and all(f[k] == 2 for k in stubs), f
+assert not any(k[2].startswith("stub") for k in flagged(whole)), flagged(whole)
+def crowd(r):
+	return dict(re.findall(r"fp pdf: board crowd page (\d+): (\d+)", r))
+cw, cc = crowd(whole), crowd(cut)
+# (but each cut run's own label, moved from its hidden middle to its stub)
+assert cw and cw.keys() == cc.keys() and all(int(cc[p]) <= int(cw[p]) +
+	sum(k[0] == p for k in stubs) for p in cw), (cw, cc)
+print("board runs cut: %d cut on their pages; labels by the boards whole %s, cut %s" % (len(stubs), cw, cc))
 PY
 echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's, the page size and fit dialog, Tight's in-between scales, two rooms on a page, the overview page"
 if [ -n "${KEEP_TMP:-}" ]; then

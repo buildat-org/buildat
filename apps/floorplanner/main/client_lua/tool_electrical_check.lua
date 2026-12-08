@@ -1483,6 +1483,8 @@ function E.check_boardcut(arg)
 	E.elec_overlay(function() end, function() end)
 	local d, out = doc(), {}
 	local _, _, drawn, _, _, _, cuts = plan_paths()
+	-- (the screen's line vertices as drawn: a selected cut run whole)
+	log:info("fp elec boardcut " .. arg .. " lines " .. lines_n())
 	local L = E.elec_collect(settings(), mm_per_px())
 	local _, _, _, _, _, _, cuts2 = plan_paths()
 	for id, pts in pairs(drawn) do
@@ -1495,7 +1497,7 @@ function E.check_boardcut(arg)
 							geom.len(q[1] - pts[#pts][1], q[2] - pts[#pts][2]) > stub and 1 or 0)
 				end
 			end
-			heads = heads + (l[6] == id and l[10] == "stub" and 1 or 0)
+			heads = heads + (l[6] == id and l[10] == "stub" and type(l[9]) == "table" and 1 or 0)
 		end
 		local function mid(p)
 			local m = p[math.floor((#p + 1) / 2)]
