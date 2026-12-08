@@ -7,7 +7,9 @@
 # on the ground floor and the same on a floor above it in its group, 100
 # mm walls Paint both sides, the ground floor's south wall Wood outside;
 # on the ground floor also a partition in the room and a room-less annex
-# of four walls; the floor above split in two rooms by a wall.
+# of four walls, a 1 m fence round all, a detached U-shaped building with
+# a room (its courtyard's faces outside); the floor above split in two
+# rooms by a wall. Room-less wall groups (annex, fence) keep their own.
 #   1. as made: a face outside when rays out of it leave the building
 #      (the annex's outer faces too, its inner ones not; the partition
 #      and the wall between the rooms inside); no facade;
@@ -17,9 +19,10 @@
 #      kept, Paint inside; the facade on the ground floor's layout; in 3D,
 #      unlit, the east side Brick on both floors, the south side Wood
 #      below and Brick above;
-#      a new free-standing wall: its faces 0, undone;
+#      a new wall joined to the house: its faces 0, a lone one not;
 #   3. undone (Ctrl+Z) as made, redone (Ctrl+Y) as in 2;
-#   4. exported and imported as fa2: as in 2.
+#   4. exported and imported as fa2: as in 2; the Facade panel's None:
+#      no facade, the faces with none of their own drawn plain.
 # Shots (KEEP_TMP=1 keeps them): outside.png (lit, from the south-east),
 # east.png, south.png.
 #   apps/floorplanner/facade_check.sh
@@ -106,15 +109,19 @@ made = dump()
 P, B, W = "Paint", "Brick", "Wood"
 def plan(fac):
     out = (P, B, "01", P, "0") if fac else (P, P, "01", P, P)
+    keep = (P, P, "01", P, P)
     inside = (P, P, "00", P, P)
+    # the house (3 + Wood), the partition, the annex and the fence (no
+    # room: kept), the U (8), the floor above (6 + the wall between)
     return (sorted([(0, P, W, "01", P, W)] + [(0,) + out] * 3 + [(0,) + inside] +
-                   [(0,) + out] * 4 + [(F2,) + out] * 6 + [(F2,) + inside]),
+                   [(0,) + keep] * 8 + [(0,) + out] * 8 +
+                   [(F2,) + out] * 6 + [(F2,) + inside]),
             [(0, B if fac else "-"), (F2, "-")])
 want_made = plan(False)
 if made != want_made:
     fail("as made: %s" % (made,))
 print("ok: as made: outside the outer walls' right faces (the room-less annex's too); "
-      "the partition and the wall between two rooms inside; no facade", flush=True)
+      "the partition and the wall between two rooms inside; the U courtyard's faces outside, the fence not blocking; no facade", flush=True)
 
 # 2. the Facade tool
 step("fp design mode: exterior", 'click DropDownList "fp_design_mode"',
@@ -133,17 +140,19 @@ got = dump()
 if got != want:
     fail("the facade set: %s" % (got,))
 print("ok: one click: both floors' outside faces 0 and drawn Brick, the Wood one, the "
-      "insides and the annex's inside kept", flush=True)
-# A new free-standing wall well east (nothing in its faces' way, it in
-# none's): both faces outside, 0 (the facade), not the picked Brick
-step("A wall made by the drive", "event fp_wall 10000 0 12000 0")
-got = dump()
-if got != (sorted(want[0] + [(0, B, B, "11", "0", "0")]), want[1]):
-    fail("a new wall: %s" % (got,))
-ctrl("z")
-if dump() != want:
-    fail("the new wall undone: %s" % (dump(),))
-print("ok: a new wall's outside faces take the facade", flush=True)
+      "insides, the annex and the fence kept, the U in it too", flush=True)
+# New walls: a lone one past the fence keeps the picked Brick; one from
+# the house's corner (joined to it) takes the facade on both faces
+for cmd, new, what in (("11000 0 13000 0", (0, B, B, "11", B, B), "lone"),
+                       ("4000 0 6000 0", (0, B, B, "11", "0", "0"), "joined")):
+    step("A wall made by the drive", "event fp_wall " + cmd)
+    got = dump()
+    if got != (sorted(want[0] + [new]), want[1]):
+        fail("a new %s wall: %s" % (what, got))
+    ctrl("z")
+    if dump() != want:
+        fail("the new %s wall undone: %s" % (what, dump()))
+print("ok: a new wall joined to the house takes the facade, a lone one not", flush=True)
 # (no tool's highlight in the shots)
 send('click Button "Select (V)"', "frames 3")
 cam(9000, 4000, -6000, 315, 12)
@@ -179,6 +188,18 @@ got = dump()
 if got != want:
     fail("imported: %s" % (got,))
 print("ok: exported and imported as fa2", flush=True)
+# None: no facade, the bare faces plain
+step("Privileges:", "frames 3", 'click DropDownList "fp_mode"', "wait_log 3000 fp_mode open",
+     "frames 3", 'click Text "fp_mode: Editing"', "wait_log 5000 Privileges:")
+send('click DropDownList "fp_design_mode"', "wait_log 3000 fp_design_mode open", "frames 3",
+     'click Text "fp_design_mode: Exterior"', "frames 5", 'click Button "Facade"', "frames 5",
+     'click Button "None*"', "frames 5")
+got = dump()
+none = (sorted(w[:2] + (("-",) if w[5] == "0" else (w[2],)) + w[3:] for w in want[0]),
+        [(0, "-"), (F2, "-")])
+if got != none:
+    fail("None: %s" % (got,))
+print("ok: None: no facade, the bare faces plain", flush=True)
 send("quit")
 PY
 wait "$cli" || fail "the client ($t/f.log)"

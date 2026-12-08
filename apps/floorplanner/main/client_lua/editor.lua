@@ -1269,6 +1269,22 @@ function M.facade_of(group)
 	return best
 end
 
+-- [FP_FACADE] The layout holding a building's (group's) facade: its
+-- lowest floor with one, else its lowest (a floor added under keeps it
+-- where it is)
+function M.facade_of(group)
+	local best, bk
+	for _, l in ipairs(doc.of_type("layout")) do
+		if l.strs.group == group then
+			local k = (l.ints.mat_facade == 0 and 1e9 or 0) + l.ints.y
+			if not best or k < bk or k == bk and l.id < best.id then
+				best, bk = l, k
+			end
+		end
+	end
+	return best
+end
+
 -- [FP_FACADE] Whether a wall's face (sgn 1 its left of a->b, -1 its
 -- right) is outside the building: of rays straight out of it at a
 -- quarter, a half and three quarters along, two or more cross none of
@@ -1327,19 +1343,118 @@ function M.face_mat(id, side)
 	return m ~= 0 and m or f and f[side] or 0
 end
 
--- The edges of the layout's wall outlines (E.outlines) but skip's, as segs
-function M.outline_segs(skip)
-	local segs = {}
-	for id, o in pairs(E.outlines) do
-		if id ~= skip then
-			for i = 1, #o.pts do
-				local p, q = o.pts[i], o.pts[i % #o.pts + 1]
-				segs[#segs + 1] = {p[1], p[2], q[1], q[2]}
+-- [FP_FACADE] **Which faces are the building's outside.** Walls joined
+-- through their nodes are one wall group (a building's outline; a fence
+-- or a detached building another): walls = id -> {a, b} node ids; returns
+-- id -> group key, and find for a node's ("n" .. node)
+function M.wall_groups(walls)
+	local up = {}
+	local function find(k)
+		while up[k] do
+			k = up[k]
+		end
+		return k
+	end
+	for id, w in pairs(walls) do
+		for _, n in ipairs({w.a, w.b}) do
+			local x, y = find("w" .. id), find("n" .. n)
+			if x ~= y then
+				up[x] = y
 			end
 		end
 	end
-	return segs
+	local out = {}
+	for id in pairs(walls) do
+		out[id] = find("w" .. id)
+	end
+	return out, find
 end
+
+-- The blockers: one entry per wall, {id, x0, z0, x1, z1 (its box), segs}
+-- from outlines (id -> {pts}); built once per layout per rebuild
+function M.wall_segs(outlines)
+	local list = {}
+	for id, o in pairs(outlines) do
+		local e = {id = id, segs = {}, x0 = math.huge, z0 = math.huge,
+				x1 = -math.huge, z1 = -math.huge}
+		for i = 1, #o.pts do
+			local p, q = o.pts[i], o.pts[i % #o.pts + 1]
+			e.segs[#e.segs + 1] = {p[1], p[2], q[1], q[2]}
+			e.x0, e.z0 = math.min(e.x0, p[1]), math.min(e.z0, p[2])
+			e.x1, e.z1 = math.max(e.x1, p[1]), math.max(e.z1, p[2])
+		end
+		list[#list + 1] = e
+	end
+	return list
+end
+
+-- Whether a wall's face (sgn 1 its left of a->b, -1 its right) is
+-- outside: a ray of a fan (straight out and 45 degrees either way) from
+-- its quarter, half or three quarters along escapes the walls of its own
+-- wall group (grp_of[id] == grp; skip, its own, not). A room right past
+-- the face (M.room_past) is the caller's to rule out first.
+-- simplified: a courtyard closed all round (an atrium) is inside, and a
+-- deep narrow one may be too. Upgrade: a flood fill of the open ground.
+function M.face_outside(ax, az, bx, bz, sgn, list, grp_of, grp, skip)
+	local l = geom.len(bx - ax, bz - az)
+	if l <= 0 then
+		return false
+	end
+	local ux, uz = (bx - ax) / l, (bz - az) / l
+	local nx, nz = -uz * sgn, ux * sgn
+	local C = math.sqrt(0.5)
+	local function blocked(px, pz, dx, dz)
+		for _, e in ipairs(list) do
+			if e.id ~= skip and grp_of[e.id] == grp then
+				-- its box first
+				local t0, t1, ok = 0, math.huge, true
+				for _, k in ipairs({{px, dx, e.x0, e.x1}, {pz, dz, e.z0, e.z1}}) do
+					local p, d, lo, hi = k[1], k[2], k[3], k[4]
+					if d == 0 then
+						ok = ok and p >= lo and p <= hi
+					else
+						local a, b = (lo - p) / d, (hi - p) / d
+						t0, t1 = math.max(t0, math.min(a, b)), math.min(t1, math.max(a, b))
+					end
+				end
+				if ok and t0 <= t1 then
+					for _, g in ipairs(e.segs) do
+						local ex, ez = g[3] - g[1], g[4] - g[2]
+						local den = dx * ez - dz * ex
+						if den ~= 0 then
+							local wx, wz = g[1] - px, g[2] - pz
+							local u, v = (wx * ez - wz * ex) / den, (wx * dz - wz * dx) / den
+							if u > 1 and v >= 0 and v <= 1 then
+								return true
+							end
+						end
+					end
+				end
+			end
+		end
+		return false
+	end
+	for _, t in ipairs({0.25, 0.5, 0.75}) do
+		local px, pz = ax + (bx - ax) * t, az + (bz - az) * t
+		for _, r in ipairs({{0, 1}, {C, C}, {-C, C}}) do
+			if not blocked(px, pz, ux * r[1] + nx * r[2], uz * r[1] + nz * r[2]) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- A room right past a wall's face (sgn as above): the face is inside
+function M.room_past(ax, az, bx, bz, thickness, sgn)
+	local l = math.max(geom.len(bx - ax, bz - az), 1)
+	local d = (thickness + 20) * sgn / l
+	return room_at((ax + bx) / 2 - (bz - az) * d, (az + bz) / 2 + (bx - ax) * d) ~= nil
+end
+
+-- Each layout's blockers and wall groups over the last rebuild:
+-- layout -> {list, grp_of}
+M.segs = {}
 
 local function copy_fields(p)
 	local f = {}
@@ -1544,19 +1659,39 @@ do
 	end
 
 	local function finish_batch(b)
-		-- [FP_FACADE] A new wall's outside faces take the building's facade,
-		-- if it has one: by the layout's walls and the batch's new ones
+		-- [FP_FACADE] A new wall joined to a building (a wall group with a
+		-- room) takes its facade, if it has one, on its outside faces; a
+		-- lone wall or a fence keeps the picked material
 		local l = doc.ents[S.layout or 0]
-		if b.fresh and l and M.facade_of(l.strs.group).ints.mat_facade ~= 0 then
+		local data = M.segs[S.layout or 0]
+		if b.fresh and data and l and M.facade_of(l.strs.group).ints.mat_facade ~= 0 then
+			local walls, list = {}, {}
+			for id, w in pairs(E.wall_data) do
+				walls[id] = {a = w.a_node, b = w.b_node}
+			end
+			for _, e in ipairs(data.list) do
+				list[#list + 1] = e
+			end
 			for i, f in ipairs(b.fresh) do
-				local segs = M.outline_segs()
-				for j, g in ipairs(b.fresh) do
-					if j ~= i then
-						segs[#segs + 1] = {g[2], g[3], g[4], g[5]}
-					end
+				local id = "f" .. i
+				walls[id] = {a = f[1].a, b = f[1].b}
+				list[#list + 1] = {id = id, segs = {{f[2], f[3], f[4], f[5]}},
+						x0 = math.min(f[2], f[4]), x1 = math.max(f[2], f[4]),
+						z0 = math.min(f[3], f[5]), z1 = math.max(f[3], f[5])}
+			end
+			local grp_of, find = M.wall_groups(walls)
+			local house = {}
+			for _, r in pairs(E.room_data) do
+				for _, n in ipairs(r.ids) do
+					house[find("n" .. n)] = true
 				end
+			end
+			for i, f in ipairs(b.fresh) do
+				local g = grp_of["f" .. i]
 				for _, side in ipairs({{"mat_left", 1}, {"mat_right", -1}}) do
-					if M.face_outside(f[2], f[3], f[4], f[5], side[2], segs) then
+					if house[g] and not M.room_past(f[2], f[3], f[4], f[5], f[1].thickness,
+							side[2]) and M.face_outside(f[2], f[3], f[4], f[5], side[2], list,
+							grp_of, g, "f" .. i) then
 						f[1][side[1]] = 0
 					end
 				end
@@ -5136,7 +5271,10 @@ place.build_window = function()
 		set(id, {strs = {name = t}})
 	end, nil, true)
 	panel.field(w, "Group", e.strs.group, function(t)
-		set(id, {strs = {group = t}})
+		-- [FP_FACADE] Into a group with a facade: its own goes
+		local hold = M.facade_of(t)
+		set(id, {strs = {group = t}, ints = c.mat_facade ~= 0 and hold and
+				hold.id ~= id and hold.ints.mat_facade ~= 0 and {mat_facade = 0} or nil})
 	end, nil, true)
 	int_field(id, "X mm", "x", c.x)
 	int_field(id, "Y mm", "y", c.y)
@@ -6191,7 +6329,8 @@ do
 			for id, g in pairs(old and M.wall_faces or {}) do
 				local ints, w = {}, doc.ents[id] and doc.ents[id].ints or {}
 				for _, side in ipairs({"left", "right"}) do
-					if g.group == group and g["out_" .. side] and w["mat_" .. side] == old then
+					if g.group == group and g.house and g["out_" .. side] and
+							w["mat_" .. side] == old then
 						ints["mat_" .. side] = 0
 					end
 				end
@@ -9248,7 +9387,12 @@ function M.start(d)
 		S.thickness, S.justify, S.wall_shift = 100, 0, 0
 		S.height, S.hang = v[5] and settings().ceiling - v[5] or 0,
 				v[5] and 1 or 0
-		add_wall({x = v[1], z = v[2]}, v[3], v[4], nil)
+		-- (on a node already there, joined to it: [FP_FACADE]'s check)
+		local function ref(x, z)
+			local n = nearest_node(x, z, 1)
+			return n and {node = n} or nil
+		end
+		add_wall({x = v[1], z = v[2], ref = ref(v[1], v[2])}, v[3], v[4], ref(v[3], v[4]))
 		S.thickness, S.justify, S.wall_shift, S.height, S.hang =
 				keep[1], keep[2], keep[3], keep[4], keep[5]
 		S.draw = nil
@@ -9429,7 +9573,9 @@ function M.start(d)
 	-- clockwise round it, Paint both sides, but the first floor's south
 	-- wall Wood outside (its right); on the first also a partition in the
 	-- room (1000,1000 to 3000,1000) and an annex of four walls, no room
-	-- (6000,5000 to 8000,7000); the floor above split in two rooms by a wall
+	-- (6000,5000 to 8000,7000), a fence round all of it, 1 m high
+	-- (-2000,-2000 to 10000,16000), and a detached U-shaped building (0,10000
+	-- to 6000,14000, its courtyard 2000 wide from z 11500 open to +z); the floor above split in two rooms by a wall
 	-- at x 2000. "event fp_facade", each wall's faces as the last rebuild
 	-- drew them ("wall <id> floor <layout's y> left <entry name> right
 	-- <name> out <left 1/0><right 1/0> own <left's own: name or 0>
@@ -9451,7 +9597,7 @@ function M.start(d)
 					z = cur.ints.z}, strs = {name = "Floor 2", group = cur.strs.group}}}
 			-- A loop of nodes on a layout, walls a->b round it (the first's
 			-- right r1 if given), and rooms on lists of its node indices
-			local function loop(lay, pts, r1, rooms)
+			local function loop(lay, pts, r1, rooms, height)
 				local n = {}
 				for k, p in ipairs(pts) do
 					n[k] = doc.placeholder()
@@ -9461,6 +9607,7 @@ function M.start(d)
 				for k = 1, #n do
 					ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(),
 							type = "wall", ints = {a = n[k], b = n[k % #n + 1], thickness = 100,
+							height = height or 0,
 							mat_left = ent[1], mat_right = k == 1 and r1 or ent[1]}}}
 				end
 				for _, r in ipairs(rooms) do
@@ -9488,6 +9635,12 @@ function M.start(d)
 			loop(cur.id, {{0, 0}, {4000, 0}, {4000, 3000}, {0, 3000}}, ent[3], {{1, 2, 3, 4}})
 			wall(cur.id, {1000, 1000}, {3000, 1000})
 			loop(cur.id, {{6000, 5000}, {8000, 5000}, {8000, 7000}, {6000, 7000}}, nil, {})
+			-- a fence round them, 1 m high, and a U with its courtyard to +z
+			loop(cur.id, {{-2000, -2000}, {10000, -2000}, {10000, 16000}, {-2000, 16000}},
+					nil, {}, 1000)
+			loop(cur.id, {{0, 10000}, {6000, 10000}, {6000, 14000}, {4000, 14000},
+					{4000, 11500}, {2000, 11500}, {2000, 14000}, {0, 14000}}, nil,
+					{{1, 2, 3, 4, 5, 6, 7, 8}})
 			local n = loop(up, {{0, 0}, {2000, 0}, {4000, 0}, {4000, 3000}, {2000, 3000},
 					{0, 3000}}, nil, {{1, 2, 5, 6}, {2, 3, 4, 5}})
 			ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(), type = "wall",

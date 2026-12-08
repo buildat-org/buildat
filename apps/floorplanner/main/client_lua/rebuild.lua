@@ -1449,7 +1449,8 @@ end
 -- {h = its height in mm, mat = the palette entry}, else nil
 local foundation = nil
 -- [FP_FACADE] M.wall_faces: wall -> {left, right (the materials drawn),
--- out_left, out_right (M.face_outside), group}, over the last rebuild's
+-- out_left, out_right (M.face_outside), house (its wall group has a
+-- room), group}, over the last rebuild's
 -- layouts
 M.wall_faces = {}
 
@@ -1672,6 +1673,21 @@ local function build_layout(seen_voxels, wells)
 	-- A wall is cut along its length into slabs: whole ones between the
 	-- openings, and at each opening the part below its sill and the part
 	-- above its head. The faces the cuts make are the reveals.
+	-- [FP_FACADE] The wall groups (a building's, a fence's), which have a
+	-- room, and the blockers, for the faces' outside test
+	local walls = {}
+	for wid, wd in pairs(E.wall_data) do
+		walls[wid] = {a = wd.a_node, b = wd.b_node}
+	end
+	local grp_of, find = M.wall_groups(walls)
+	local house = {}
+	for _, r in pairs(E.room_data) do
+		for _, n in ipairs(r.ids) do
+			house[find("n" .. n)] = true
+		end
+	end
+	local seg_list = M.wall_segs(E.outlines)
+	M.segs[S.view_layout] = {list = seg_list, grp_of = grp_of}
 	for id, o in pairs(E.outlines) do
 		local w = E.doc.ents[id].ints
 		local y0, y1 = wall_span(w)
@@ -1682,10 +1698,14 @@ local function build_layout(seen_voxels, wells)
 			right = row(right),
 			core = row(w.mat_core ~= 0 and w.mat_core or left),
 		}
-		local wd, segs = E.wall_data[id], M.outline_segs(id)
-		M.wall_faces[id] = {left = left, right = right,
-				out_left = M.face_outside(wd.ax, wd.az, wd.bx, wd.bz, 1, segs),
-				out_right = M.face_outside(wd.ax, wd.az, wd.bx, wd.bz, -1, segs),
+		local wd = E.wall_data[id]
+		local function out(sgn)
+			return not M.room_past(wd.ax, wd.az, wd.bx, wd.bz, wd.thickness, sgn) and
+					M.face_outside(wd.ax, wd.az, wd.bx, wd.bz, sgn, seg_list, grp_of,
+					grp_of[id], id)
+		end
+		M.wall_faces[id] = {left = left, right = right, out_left = out(1),
+				out_right = out(-1), house = house[grp_of[id]],
 				group = E.doc.ents[S.view_layout].strs.group}
 		local f = wall_frame(id)
 		local list = holes[id] or {}
