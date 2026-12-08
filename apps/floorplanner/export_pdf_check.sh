@@ -106,7 +106,13 @@
 # top edge) ran on past its arrowhead before; Desk 2's to HJ on 3, its
 # ends each on the other's page at 1:25: its label and ticks past the
 # study page's tip left out there (the ticks' strokes all), the hall
-# page drawing them.
+# page drawing them. [FP_PDF_EXIT_COLUMN_SPLIT] (a ninth export, room 9
+# east of all: twelve runs east out of it) a column a group of starts:
+# six starts 3.9 pitches apart and a far one each a slot within 3
+# pitches of its start's level; a close four under one more, their
+# column pushed up by a run's line below them, merged with it, the five
+# slots one pitch apart; room 10's left column's places all taken by a
+# run's line, its groups short.
 # [FP_PDF_TABLE_EXISTING] The box table's Inserts an outlet's kind and
 # count ("Schuko x2"); its Existing "existing" for G55 (marked), "new"
 # for the rest; the run table's "existing" for a run all there, its
@@ -405,6 +411,14 @@ click Button "Export"
 wait_log 20000 fp pdf: Exported
 $(pdf_export "pdf_size: A4" "pdf_fit: Tight")
 $(pdf_export "pdf_fit: Sparse")
+event fp_room 40000 0 42000 4000
+sync 5000
+event fp_room 50000 0 52000 2000
+sync 5000
+event fp_elec splitcase
+wait_log 10000 fp elec: splitcase done
+sync 5000
+$(pdf_export "pdf_fit: Normal")
 quit
 C
 } > "$t/cmds"
@@ -422,10 +436,11 @@ AUTO = r"(?:[\d,]+-)?\*(\d+)"
 views = dict(re.findall(r"fp_view \((\w+)\): ([^\n]*)", log))
 assert views["v3d_before"].startswith("3d:") and views["v3d_before"] == views["v3d_after"], views
 paths = re.findall(r"fp pdf: Exported to (\S+) \((\d+) pages\)", log)
-assert len(paths) == 8, (paths, re.findall(r"fp pdf: [^\n]*", log)[-5:])
+assert len(paths) == 9, (paths, re.findall(r"fp pdf: [^\n]*", log)[-5:])
 runs = log.split("fp pdf: started, ")[1:]
 assert [r.split("\n")[0] for r in runs] == ["plan, A4 Normal"] + ["electrical, A4 Normal"] * 4 + \
-		["electrical, A3 Normal", "electrical, A4 Tight", "electrical, A4 Sparse"], runs
+		["electrical, A3 Normal", "electrical, A4 Tight", "electrical, A4 Sparse",
+		"electrical, A4 Normal"], runs
 # The screen's layer as before the export (its labels, its lines)
 texts = {k: re.findall(r"fp elec texts %s: ([^\n]*)" % k, log) for k in ("pre", "post")}
 assert len(texts["pre"]) > 10 and texts["pre"] == texts["post"], texts
@@ -561,7 +576,8 @@ def cell_of(r, px, pz):
 # (the third export's file the hidden box's and the codes' (hidden), the
 # fourth's, listings off, read through runs[3] only: four files, none
 # written over)
-assert len({p for p, _ in paths}) == 8, paths
+assert len({p for p, _ in paths}) == 9, paths
+split_path = paths.pop()
 setup = paths[4:]
 del paths[4:]
 nolist = paths.pop()
@@ -1691,7 +1707,7 @@ print("  listings off: markers moved with a line %d, far %s" % (len([1 for _, ln
 # Normal scale or coarser, some coarser, the tables' text 2.1 mm; Sparse
 # (eighth): at it or finer, some finer, 3 mm
 shown = re.findall(r"PDF setup shown: ([^\n]*)", log)
-assert shown == ["A4 Normal"] * 6 + ["A3 Normal", "A4 Tight"], shown
+assert shown == ["A4 Normal"] * 6 + ["A3 Normal", "A4 Tight", "A4 Sparse"], shown
 def room_pages(run):
 	return {m[1]: (int(m[0]), int(m[2])) for m in
 			re.findall(r"fp pdf: page (\d+) / \d+ room (.+?) 1:(\d+) ", run)}
@@ -1754,6 +1770,36 @@ for run, path, em, sign in ((r7, p7, 2.1, 1), (r8, p8, 3.0, -1)):
 	common = max(set(ems), key=ems.count)
 	assert abs(common - em) < 0.01, (common, em)
 	print("  %s: scales %s, the tables' text %.2f mm" % (run.split("\n")[0], sc, common))
+# [FP_PDF_EXIT_COLUMN_SPLIT] (a ninth export, splitcase's room 9: twelve
+# runs east out of it past its page's right edge) a column a group of
+# starts: the six 3.9 listing pitches apart at the top and the one at
+# the bottom each a slot within 3 pitches of its start's level; the
+# other five (one, four close 3.2 pitches under it, whose places below
+# them a run's line takes: the four's column grows up past the one's
+# slot, merged: logged) slots one pitch apart; at 1:20 (the pitches
+# above are its). Room 10's runs back west to room 9 by its left edge,
+# where a run's line takes every place: their groups short (logged), no
+# legs on its page
+r9 = runs[8]
+no, sc9 = room_pages(r9)["room 9"]
+no10 = room_pages(r9)["room 10"][0]
+assert sc9 == 20, sc9
+mg = re.findall(r"fp pdf: column groups merged page %d: ([^\n]*)" % no, r9)
+assert mg == ["1 and 4"], mg
+short = re.findall(r"fp pdf: column group short of places page %d: ([^\n]*)" % no10, r9)
+assert short and all(t.startswith("p.%d " % no) for t in short) and \
+		"fp pdf: marker leg page %d:" % no10 not in r9, (short, no10)
+pitch = (0.718 + 0.207) * 2.5 + 0.8
+legs = sorted(([float(v) for v in m.split()] for m in
+		re.findall(r"fp pdf: marker leg page %d: ([-\d. ]+): " % no, r9)), key=lambda l: -l[1])
+assert len(legs) == 12, (no, legs)
+dy = ["%.1f" % ((l[3] - l[1]) / pitch) for l in legs]
+ys = sorted(l[3] for l in legs[6:11])
+gaps = [(b - a) / pitch for a, b in zip(ys, ys[1:])]
+assert all(abs(l[3] - l[1]) < 3 * pitch for l in legs[:6] + legs[11:]) and \
+		all(abs(g - 1) < 0.01 for g in gaps), (no, legs, dy, gaps)
+print("  room 9 on page %d of %s: slots off their starts' levels by %s pitches; room 10's %d short" % (
+		no, split_path[0], ", ".join(dy), len(short)))
 PY
 echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's, the page size and fit dialog, two rooms on a page"
 if [ -n "${KEEP_TMP:-}" ]; then
