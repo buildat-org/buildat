@@ -441,6 +441,9 @@ local function elec_at(n)
 		-- labels inside its pages' drawings: plan_pages)
 		over.el_frames = job.drawings and job.drawings[n]
 		over.el_heads = job.heads and job.heads[n]
+		-- ([FP_PDF_OVERVIEW] the overview's scale's for its runs and boxes
+		-- alone)
+		over.el_only = job.only and job.only[n]
 		local L = E.elec_collect(over, PX_MM * n)
 		-- (each owner's first line's colour: a run's marker's)
 		L.colors = {}
@@ -2471,13 +2474,19 @@ local function index_page(c, pg)
 	c.text(MARGIN + 5, pg.h - MARGIN - 5, job.subtitle, 5, BLACK, 0, HA_L, VA_T,
 			false, true)
 	local top = LEGEND_TOP
-	local n = #job.rooms + 2
+	-- ([FP_PDF_OVERVIEW] the overview's row first)
+	local ov = job.overview and 1 or 0
+	local n = #job.rooms + 2 + ov
 	local step = math.min(ROW, (top - MARGIN - STRIP - 5) / n)
 	local cols = {{MARGIN + 5, 50}, {MARGIN + 55, 25}, {MARGIN + 80, 15}}
 	row_text(c, top, cols, {"Room", "Net area", "Page"}, true)
 	c.line(MARGIN + 4, top - 1.9, MARGIN + 96, top - 1.9, BLACK, 0.2)
 	local total = 0
+	if ov == 1 then
+		row_text(c, top - step, cols, {"Overview", "", tostring(job.overview.no)})
+	end
 	for i, rm in ipairs(job.rooms) do
+		i = i + ov
 		if i % 2 == 0 then
 			band(c, MARGIN + 4, MARGIN + 96, top - i * step, step)
 			c.fill_rgb(BLACK)
@@ -2486,7 +2495,7 @@ local function index_page(c, pg)
 				rm.first == rm.last and tostring(rm.first) or rm.first .. "-" .. rm.last})
 		total = total + rm.net
 	end
-	row_text(c, top - (#job.rooms + 1) * step, cols, {"Total", E.m2(total), ""},
+	row_text(c, top - (#job.rooms + 1 + ov) * step, cols, {"Total", E.m2(total), ""},
 			true)
 	if not job.elec_mode then
 		return
@@ -2866,21 +2875,20 @@ local function plan_pages()
 	-- [FP_PDF_OVERVIEW] **The overview** (the user's: "one extra page which
 	-- shows the full plan, with the inter-sheet runs"), Electrical's first
 	-- drawing page: the whole floor at the finest scale it fits of those no
-	-- room page has (its collect its own: its frames and arrowheads none of
-	-- theirs), its runs the ones leaving a page (exits()), its boxes their
-	-- ends; no exits
-	-- simplified: their labels placed among every run's and box's at the
-	-- scale, drawn or not
+	-- room page has (the floor overview's neither: its collect its own, of
+	-- its runs and boxes alone, el_only), its runs the ones leaving a page
+	-- (exits()), its boxes their ends; no exits; page 1's list its row
 	local ov
 	if job.elec_mode then
 		local used, scales = {}, {}
 		for _, p in ipairs(room_pages) do
-			used[p.n] = p.polys ~= nil
+			used[p.n] = true
 		end
 		for _, n in ipairs(ALL_SCALES) do
 			scales[#scales + 1] = not used[n] and n or nil
 		end
 		ov = {kind = "overview", title = "Overview", exits = {}}
+		job.overview = ov
 		fit(ov, x0, z0, x1, z1, scales)
 	end
 	job.legend_n = room_pages[1].n
@@ -3023,6 +3031,13 @@ local function plan_pages()
 			end
 		end
 		room_pages[#room_pages + 1] = ov
+		local only = {}
+		for _, ids in ipairs({ov.runs, ov.boxes}) do
+			for id in pairs(ids) do
+				only[id] = true
+			end
+		end
+		job.only = {[ov.n] = only}
 		job.drawings = {}
 		for _, pg in ipairs(room_pages) do
 			local f = job.drawings[pg.n] or {}

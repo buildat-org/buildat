@@ -151,7 +151,8 @@
 # smaller text, Sparse the other way. Its shot: dialog.png.
 # [FP_PDF_OVERVIEW] Every Electrical export: one overview page after the
 # tables, before the room pages, at a scale no room page has; on it
-# exactly the runs that leave a room page and their boxes, no marker.
+# exactly the runs that leave a room page and their boxes, no marker;
+# page 1's list its row first; its scale's listings as strict as any.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -1415,8 +1416,9 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			rules = [s for s in segs(st) if abs(s[1] - s[3]) < 0.01 and abs(s[2] - s[0]) > 170]
 			assert rules, no
 	# (the bands on each group's second, fourth.. row, across pages, and
-	# on page 1's second and fourth room)
-	want = ["room 2", "room 4"] + [f[0] for gs in merged.values() for _, rows in gs for f in rows[1::2]]
+	# on page 1's second, fourth and sixth row: [FP_PDF_OVERVIEW] the
+	# overview's first, room 1, room 3 and room 5)
+	want = ["room 1", "room 3", "room 5"] + [f[0] for gs in merged.values() for _, rows in gs for f in rows[1::2]]
 	assert sorted(banded) == sorted(want), (sorted(banded), sorted(want))
 	nbox = sum(len(rows) for _, rows in bg)
 	print("  tables grouped: %d box rows in %d page groups, %d run rows in %d circuits, "
@@ -1642,10 +1644,7 @@ pl = re.findall(r"fp elec lists pdf (pdf [\d.]+): listings (\d+), entries (\d+),
 		r"meets (\d+), no leader (\d+), no ticks (\d+), crossings (\d+), on own line (\d+), "
 		r"split (\d+)", log)
 assert pl and sum(int(m[2]) for m in pl) > 0, pl
-# ([FP_PDF_OVERVIEW] the overview's scale's leaders crossing let be: its
-# collect has every run's labels, crowded at 1:100, most not drawn there)
-ovs = {"pdf %g" % (2.5 * int(v)) for v in re.findall(r"overview Overview 1:(\d+) ", runs[2])}
-assert all(m[4:7] + m[8:] == ("0",) * 5 and (m[7] == "0" or m[0] in ovs) for m in pl), (pl, ovs)
+assert all(m[4:] == ("0",) * 6 for m in pl), pl
 print("  listings: %s" % ", ".join("%s: %s with %s entries, %s left as before" % (m[0], m[1], m[2], m[3])
 		for m in pl))
 # [FP_BOX_LABEL_LISTS] and the box labels with no free spot round their
@@ -1843,8 +1842,17 @@ for k, run in enumerate(runs[1:], 1):
 	if k == 1:
 		tx = text(paths[1][0], ono)
 		assert "Overview" in tx and "Scale 1:%d" % osc in tx, tx
-		print("  overview page %d at 1:%d: %d leaving runs of %d, %d boxes" % (ono, osc, len(leaving),
-				len(leaving | stays), len(ends)))
+		# (page 1's list its row, before the rooms')
+		idx = text(paths[1][0], 1)
+		assert re.search(r"\bOverview\s+%d\b" % ono, idx) and \
+				idx.index("Overview") < idx.index("room 1"), idx
+		# (its labels: on their runs, listed, a box's with a leader)
+		lb = lambda kind: len(re.findall(r"fp pdf: %s page %d: " % (kind, ono), run))
+		print("  overview page %d at 1:%d: %d leaving runs of %d, %d boxes; run labels %d, "
+				"run entries %d, box entries %d, box labels %d (%d with a leader)" % (ono, osc,
+				len(leaving), len(leaving | stays), len(ends), lb("run label"), lb("run entry"),
+				lb("box entry"), lb("box label"), len(re.findall(r"fp pdf: box label page %d: "
+				r"[^:]* leader: " % ono, run))))
 PY
 echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's, the page size and fit dialog, two rooms on a page, the overview page"
 if [ -n "${KEEP_TMP:-}" ]; then

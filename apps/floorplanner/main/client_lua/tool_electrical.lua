@@ -427,6 +427,16 @@ local function boxes_here()
 			i = j + 1
 		end
 	end
+	-- ([FP_PDF_OVERVIEW] a PDF's collect for ids alone, el_only: the others
+	-- neither drawn nor in the way; stacked as with them)
+	local only = st.el_only
+	if only then
+		local all = out
+		out = {}
+		for _, h in ipairs(all) do
+			out[#out + 1] = only[h.id] and h or nil
+		end
+	end
 	here_cache = out
 	return out
 end
@@ -697,9 +707,10 @@ local function plan_paths()
 		here[b.id] = b
 	end
 	local ids = {}
-	local hide = settings().el_exist == 2
+	local hide, only = settings().el_exist == 2, settings().el_only
 	for id, r in pairs(der.runs) do
-		if circuit_shown(d.ents[d.ents[id].ints.circuit]) and not (hide and r.exist) then
+		if circuit_shown(d.ents[d.ents[id].ints.circuit]) and not (hide and r.exist) and
+				(not only or only[id]) then
 			ids[#ids + 1] = id
 		end
 	end
