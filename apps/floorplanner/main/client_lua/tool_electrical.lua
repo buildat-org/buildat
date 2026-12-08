@@ -3617,7 +3617,7 @@ end
 
 -- [FP_BOARD_RUN_MARK] A mark's rectangles (cx, cz, ux, uz, hw, hh): the
 -- circle's, the arrowhead's, the label's (block(), build_lines'), the
--- boxes' labels' obstacles
+-- boxes' labels' obstacles; the runs' labels' the first two
 function E.board_mark_rects(cp, s, tm, label, block)
 	local m = E.board_mark_at(cp, s, tm)
 	local mx, mz = (m.base[1] + m.tip[1]) / 2, (m.base[2] + m.tip[2]) / 2
@@ -3626,6 +3626,11 @@ function E.board_mark_rects(cp, s, tm, label, block)
 			hh = 0.93 * m.r}}
 	out[3] = label ~= "" and block(mx + m.nx, mz + m.nz, m.lx, m.lz, label, tm, magic.HA_CENTER,
 			magic.VA_CENTER) or nil
+	-- (the label's the boxes' labels' alone: a run's label near it fell
+	-- far off)
+	if out[3] then
+		out[3].mark_label = true
+	end
 	return out
 end
 
@@ -4068,7 +4073,7 @@ local function build_lines(y)
 		end
 		sync()
 		for _, q in ipairs(around(block_cells, r, 0)) do
-			if overlap(r, q) then
+			if overlap(r, q) and not (run and q.mark_label) then
 				return false
 			end
 		end
@@ -4101,7 +4106,7 @@ local function build_lines(y)
 				for _, o in ipairs(rs) do
 					mine = mine or o == q
 				end
-				t.label = t.label or not mine and overlap(r, q)
+				t.label = t.label or not mine and not q.mark_label and overlap(r, q)
 			end
 			for _, q in ipairs(wires) do
 				if crossed(r, q, run) then

@@ -1485,6 +1485,9 @@ function E.check_boardcut(arg)
 			boxes[i], cs[i] = {"Fan " .. i, R.ceiling, p[1], p[2]}, {4 + i, "Fan " .. i, {}}
 			runs[i] = {4 + i, "Main board", "Fan " .. i, 2}
 		end
+		-- (and a run across Fan 1's mark)
+		boxes[8], boxes[9] = {"Pass A", R.ceiling, 2150, 400}, {"Pass B", R.ceiling, 2450, 1000}
+		cs[8], runs[8] = {12, "Pass", {}}, {12, "Pass A", "Pass B", 2}
 		return build_case(boxes, {}, cs, runs, {}, "boardfan")
 	end
 	-- Each run cut or whole: its lines and texts (a PDF's collect, the
@@ -1561,6 +1564,25 @@ function E.check_boardcut(arg)
 	local _, _, P = buildat.run_script_file("main/pdf.lua")
 	out[#out + 1] = id and string.format("fp elec boardcut %s circle %.1f number %.1f", arg,
 			2 * E.board_mark_at(cuts[id], s, settings().el_text).r, P.width("25") * settings().el_text)
+	-- (each non-board run's label texts' farthest from its curve, in
+	-- units)
+	for id, pts in pairs(drawn) do
+		local e, far = d.ents[id], 0
+		for _, t in ipairs(cuts2[id] and {} or L.texts) do
+			if t[9] == id then
+				local best = math.huge
+				for k = 2, #pts do
+					local _, _, _, dd = geom.nearest_on_segment(t[1], t[2], pts[k - 1][1], pts[k - 1][2],
+							pts[k][1], pts[k][2])
+					best = math.min(best, dd)
+				end
+				far = math.max(far, best / s)
+			end
+		end
+		out[#out + 1] = not cuts2[id] and string.format("fp elec boardcut %s label off %s-%s %.1f fell %s",
+				arg, el.box_name(d.ents, e.ints.a), el.box_name(d.ents, e.ints.b), far,
+				tostring((label_text()[id] or {}).fell)) or nil
+	end
 	-- (the boxes' labels, a block owned by a box, on a mark's circle)
 	local hit = 0
 	for _, q in ipairs(placed_blocks()) do

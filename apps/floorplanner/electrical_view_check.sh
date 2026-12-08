@@ -322,6 +322,11 @@ screenshot $t/fan_board.png
 event fp_elec view 3000 1000 1600 select
 frames 10
 screenshot $t/fan_far.png
+event fp_elec view 4500 3500 9000 select
+event fp_elec viewset el_cut 0
+sync 5000
+frames 5
+event fp_elec boardcut fan_off
 quit
 C
 } > "$t/cmds"
@@ -396,6 +401,18 @@ print("the fan's circle %s mm across, \"25\" %s mm wide" % cn.groups())
 for tag in ("on", "fan_on"):
 	hit = re.search(r"fp elec boardcut " + tag + r" box labels on circles (\d+)", log)
 	assert hit and hit[1] == "0", (tag, hit and hit[0])
+# (the other runs' labels by their own curves as with the board runs
+# whole: a mark's label no obstacle to them, its circle and arrowhead
+# may be; Pass A-Pass B across Fan 1's mark)
+def label_off(tag):
+	return {k: (float(v), f) for k, v, f in
+		re.findall(r"fp elec boardcut " + tag + r" label off (.+?) ([\d.]+) fell (\w+)", log)}
+lon, loff = label_off("fan_on"), label_off("fan_off")
+assert "Pass A-Pass B" in lon and lon["Pass A-Pass B"][0] < 4, lon
+fell_on = {k for k, v in lon.items() if v[1] != "nil"}
+assert fell_on <= {k for k, v in loff.items() if v[1] != "nil"}, (lon, loff)
+print("the other runs' labels fallen, the board runs cut: %s; whole: %s" % (sorted(fell_on),
+	sorted(k for k, v in loff.items() if v[1] != "nil")))
 off = boardcut("off")
 assert len(off) == len(boardcut("on")) and all(v[0] == "whole" and v[3] == 0 for v in off.values()), off
 assert all(v[6] == "1" for k, v in off.items() if k.startswith("Main board-")), off
