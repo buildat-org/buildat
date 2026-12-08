@@ -111,14 +111,15 @@ def dump():
                          r"edge (\d+) gable (\d+) gable_mat (\S+) top (-?\d+) (-?\d+) (-?\d+) "
                          r"rise (-?[\d.]+) eave_built (\d+) solid_y0 (-?\d+) "
                          r"infill_y0 (-?\d+) cut (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) "
+                         r"cover (-?[\d.]+) (-?[\d.]+) y0 (-?[\d.]+) "
                          r"mats ([^;\s]+) ([^;\s]+) ([^;\s]+)",
                          r.group(1)):
         f = dict((k, int(v)) for k, v in (s.split("=") for s in m.group(1).split()))
         out[f["x0"]] = (f, m.group(2), tuple(int(m.group(i)) for i in range(3, 7)),
                         m.group(7), tuple(int(m.group(i)) for i in range(8, 11)),
                         float(m.group(11)), int(m.group(12)), int(m.group(13)),
-                        int(m.group(14)), tuple(float(m.group(i)) for i in range(15, 18)),
-                        (m.group(18), m.group(19), m.group(20)))
+                        int(m.group(14)), tuple(float(m.group(i)) for i in range(15, 21)),
+                        (m.group(21), m.group(22), m.group(23)))
     return out, int(r.group(3)), int(r.group(2))
 def mm(v):
     return int(math.floor(v + 0.5))
@@ -139,7 +140,7 @@ if step(r"fp_roof: made (\S*)", "event fp_roof make").group(1):
 # [FP_ROOF_EAVE_CUT] Floor mode draws no roof, nor walks it, and every
 # room keeps its shadow slab
 made, ceil, slabs = dump()
-if any(p[2] != (0, 0, 0, 0) or p[7] != -1 for p in made.values()) or len(made) != 6 \
+if any(p[2] != (0, 0, 0, 0) or p[7] != -1 for p in made.values()) or len(made) != 7 \
         or slabs <= 2:
     fail("Floor mode: %s, slabs %d" % (made, slabs))
 step("fp design mode: exterior", 'click DropDownList "fp_design_mode"',
@@ -163,6 +164,8 @@ want = {
     # (the lean-to: its high side against a banded wall, no strip there;
     # its ends' triangles)
     50000: ((1, 1, 6, 4), (None, mm(ceil + 2500 * t15 + d15), 1500), "Brick", ceil, ceil),
+    # (no overhang, over no walls: no cut, its infill in the facade)
+    70000: ((2, 2, 8, 4), (None, mm(ceil + 2000 * t30 + d30), 2000), "Brick", ceil, ceil),
 }
 if sorted(made) != sorted(want):
     fail("the parts: %s" % (made,))
@@ -184,14 +187,22 @@ if slabs != 2:
 for x0, p in made.items():
     pitch = p[0]["pitch"]
     k = math.tan(math.radians(pitch))
-    c = 250 / math.cos(math.radians(pitch)) / (1 + k)
-    v, d, below = p[9]
-    if pitch == 0 and (v, d, below) != (-1, -1, 0) or pitch > 0 and \
+    c = min(250 / math.cos(math.radians(pitch)) / (1 + k), p[0]["overhang"]) \
+        if pitch > 0 else 0
+    v, d, below, cover, tops, y0 = p[9]
+    if c == 0 and (v, d, below) != (-1, -1, 0) or c > 0 and \
             (abs(v - c) > 1 or abs(d - c) > 1 or abs(v - d) > 1 or below > 0.5):
         fail("the eave cut at x0 %d: %s, not %.1f" % (x0, p[9], c))
+    # the underside and soffits reach across as far as the tops (no hole);
+    # without an overhang the slab's bottom at the wall line is the eaves
+    if abs(cover - tops) > 1 or tops <= 0:
+        fail("the underside at x0 %d: %s across, the tops %s" % (x0, cover, tops))
+    if p[0]["overhang"] == 0 and y0 > p[6] + 0.5:
+        fail("no overhang at x0 %d: the slab's bottom %s over the eaves %d" % (x0, y0, p[6]))
     if p[10] != (("Tile", "Brick", "Paint") if x0 == 20000 else ("Tile",) * 3):
         fail("the slab's materials at x0 %d: %s" % (x0, p[10]))
-print("ok: the eaves cut square, vertical and soffit equal; flat none; "
+print("ok: the eaves cut square, vertical and soffit equal; flat and no overhang none; "
+      "the underside without holes; "
       "the shed's sides and bottom in their own materials", flush=True)
 if not step(r"fp_roof: thin: ([^\n]*)", "event fp_roof thin").group(1):
     fail("a part 50 mm wide taken")
@@ -400,6 +411,8 @@ print("ok: the handles: a corner both ways on the grid, an edge one way, a corne
 
 # 4. exported, imported as ro2
 before = dump()[0]
+if before[0][2][0] == 0:
+    fail("exported in Exterior: no faces: %s" % (before,))
 m = step(r"fp notice: \w+: Exported to ([^\n]*\.fpplan)", 'click Button "Menu (Esc)"',
          "frames 3", 'click Button "Export this plan"')
 shutil.copy(m.group(1), os.path.dirname(m.group(1)) + "/ro2.fpplan")
@@ -409,6 +422,8 @@ step("Entered the plan ro2", 'click Button "Menu (Esc)"', "frames 3",
      "wait_log 5000 The file picker at", "frames 3", 'click Button "ro2.fpplan"',
      "frames 3", 'click Button "Import"', secs=30)
 got = dump()[0]
+if got[0][2][0] == 0:
+    fail("imported: not in Exterior (no faces): %s" % (got,))
 if got != before:
     fail("imported: %s, not %s" % (got, before))
 print("ok: exported and imported as ro2: the parts' fields as before", flush=True)
