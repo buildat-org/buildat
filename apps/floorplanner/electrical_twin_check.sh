@@ -16,6 +16,8 @@
 # a bundle go round its runs.
 # [FP_VIEW_REMEMBER] Electrical and the plan's look (L) as left: a second
 # client run with the same storage comes back with both.
+# [FP_RUN_END_AT_SYMBOL] Two straight runs between the wall switches TS1
+# and TS2, drawn either way: still one curve, twins.
 #   apps/floorplanner/electrical_twin_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -77,6 +79,13 @@ wait_log 10000 fp elec: tickcase
 sync 5000
 frames 5
 event fp_elec twins ticks
+event fp_elec addrun 1 TS1|TS2
+wait_log 5000 fp elec: addrun 1 TS1|TS2 done
+event fp_elec addrun 2 TS2|TS1
+wait_log 5000 fp elec: addrun 2 TS2|TS1 done
+sync 5000
+frames 5
+event fp_elec twins rev
 keypress l
 wait_log 5000 The plan's look: 2
 frames 3
@@ -174,6 +183,11 @@ def bundle(lead, members):
 				bad.append("%s: %.2f px from the lane before" % (m, g))
 bundle("Main board-J1 c1", ["Main board-J1 c1", "Main board-J1 c2", "Main board-J1 c3"])
 bundle("J1-J2 c1", ["J1-J2 c1", "J2-J1 c2"])
+# ([FP_RUN_END_AT_SYMBOL] between two wall boxes, their ends at their
+# symbols, either way the same)
+rv = runs("rev")
+if rv.get("TS1-TS2 c1", {}).get("twins") != ["TS1-TS2 c1", "TS2-TS1 c2"]:
+	bad.append("TS1-TS2 drawn either way: %s" % {k: v["twins"] for k, v in rv.items() if k.startswith("TS")})
 for m in ("J1-Lamp C c3", "J2-Lamp A c1", "J2-Lamp B c2"):
 	if a[m]["twins"] or a[m]["ticks"] != str(a[m]["own"]) or \
 			not a[m]["over"].startswith(own_label(m) + " / ") or \

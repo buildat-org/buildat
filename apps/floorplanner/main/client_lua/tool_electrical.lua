@@ -585,45 +585,61 @@ local function middle(pts, f)
 	return pts[1][1], pts[1][2], 1, 0, total
 end
 
+-- [FP_RUN_END_AT_SYMBOL] **Where a line from a wall box's symbol toward
+-- x, z leaves it**, h boxes_here's: from the symbol's middle to a board's
+-- or a cabinet's rectangle (its middle, half width and half depth off the
+-- wall in units: symbol's), else to a circle 1.3 units round it but not
+-- behind the wall's face; and whether x, z is in that shape
+-- simplified: the circle whatever the other symbols (a 2-gang switch's
+-- levers and a thermostat's corners reach past it)
+local function sym_edge(h, x, z)
+	local s, i = sym_unit(), h.e.ints
+	local rc = i.role == R.board and {0.8, 2, 0.8} or i.role == R.cabinet and {1.2, 1.8, 1}
+	local m = (rc and rc[1] or 1) * s
+	local cx, cz = h.x + h.vx * m, h.z + h.vz * m
+	local dx, dz = x - cx, z - cz
+	local l, t = geom.len(dx, dz), 1.3 * s
+	local back = -(dx * h.vx + dz * h.vz)
+	if rc then
+		local du = math.abs(dx * h.ux + dz * h.uz)
+		t = l * math.min(rc[2] * s / math.max(du, 1e-9), rc[3] * s / math.max(math.abs(back), 1e-9))
+	elseif back > 0 then
+		-- (toward the wall: to its face at most, the middle that far off it)
+		t = math.min(t, ((cx - h.wx) * h.vx + (cz - h.wz) * h.vz) * l / back)
+	end
+	local r = l > t and t / l or 0
+	return cx + dx * r, cz + dz * r, l <= t
+end
+
 -- **A run to a wall box ends at that box's symbol**, not at its wall
 -- point (the user: which run goes to which box in a stack did not show;
 -- [FP_RUN_END_AT_SYMBOL] a single wall box's too): the path p's end at a
--- (its first point) or b moved to round the symbol's middle, toward the
--- path's next point, but not behind the wall's face (a run straight out
--- through the wall from there, as before); a and b boxes_here's or nil.
--- p itself when neither is on a wall (a ceiling or floor box's symbol is
--- at its point). A board's on its rectangle (4 by 1.6 units off the
--- wall, symbol's) from its middle instead: a circle stopped short of it.
--- Drawing only: lengths are the wall points'.
--- simplified: a circle 1.3 units round the middle, whatever the other
--- symbols
+-- (its first point) or b where its line toward the path's next point
+-- leaves the symbol (sym_edge; both toward p's own points, so that a
+-- run drawn either way ends the same); a and b boxes_here's or nil. p
+-- itself when neither is on a wall (a ceiling or floor box's symbol is at
+-- its point), or when an end so falls in the other box's symbol (two
+-- boxes that close: between their wall points, as before). Drawing only:
+-- lengths are the wall points'.
 local function symbol_ends(p, a, b)
 	if not (p and p[2] and (a and a.wall or b and b.wall)) then
 		return p
 	end
-	local s, q = sym_unit(), {}
+	local q, n = {}, #p
 	for k, v in ipairs(p) do
 		q[k] = v
 	end
-	for _, e in ipairs({{a, 1, 2}, {b, #q, #q - 1}}) do
-		local h, k, n = e[1], e[2], e[3]
-		if h and h.wall then
-			local board = h.e.ints.role == R.board
-			local m = (board and 0.8 or 1) * s
-			local cx, cz = h.x + h.vx * m, h.z + h.vz * m
-			local dx, dz = q[n][1] - cx, q[n][2] - cz
-			local l, t = geom.len(dx, dz), 1.3 * s
-			-- (toward the wall: to its face at most, the middle that far off it)
-			local back = -(dx * h.vx + dz * h.vz)
-			if board then
-				local du = math.abs(dx * h.ux + dz * h.uz)
-				t = l * math.min(2 * s / math.max(du, 1e-9), m / math.max(math.abs(back), 1e-9))
-			elseif back > 0 then
-				t = math.min(t, ((cx - h.wx) * h.vx + (cz - h.wz) * h.vz) * l / back)
-			end
-			local r = l > t and t / l or 0
-			q[k] = {cx + dx * r, cz + dz * r}
-		end
+	if a and a.wall then
+		local x, z = sym_edge(a, p[2][1], p[2][2])
+		q[1] = {x, z}
+	end
+	if b and b.wall then
+		local x, z = sym_edge(b, p[n - 1][1], p[n - 1][2])
+		q[n] = {x, z}
+	end
+	if a and a.wall and b and b.wall and (select(3, sym_edge(b, q[1][1], q[1][2])) or
+			select(3, sym_edge(a, q[n][1], q[n][2]))) then
+		return p
 	end
 	return q
 end
@@ -854,13 +870,14 @@ local function drag_drawn(dg)
 end
 
 -- How far x, z is from point j of such a path q: from a wall box's end
--- anywhere in its symbol's circle, 0 (symbol_ends puts the end at the
--- middle from within it: a drop there missed it)
+-- anywhere in its symbol's shape (sym_edge's), 0 (symbol_ends puts the
+-- end at the middle from within it: a drop there missed it), else from
+-- where a line to it leaves the shape
 local function drop_off(q, ha, hb, j, x, z)
 	local h = j == 1 and ha or j == #q and hb
 	if h and h.wall then
-		local s = sym_unit()
-		return math.max(0, geom.len(x - h.x - h.vx * s, z - h.z - h.vz * s) - 1.3 * s)
+		local ex, ez, inside = sym_edge(h, x, z)
+		return inside and 0 or geom.len(x - ex, z - ez)
 	end
 	return geom.len(x - q[j][1], z - q[j][2])
 end
@@ -4249,13 +4266,18 @@ local function build_lines(y)
 			end
 			-- A label as wide as the curve between its boxes' symbols at
 			-- most (a character half its em), the text smaller to fit (1.5
-			-- units off each end; a wall box's end 1.3 of them in already:
-			-- symbol_ends)
+			-- units off each end's point; a wall box's end that far in
+			-- already: symbol_ends)
 			-- simplified: shrunk, to half the text at least ([FP_PDF_ROOM_SPLIT]
 			-- a PDF's to el_text_min, 2 mm on paper; short: not fitting so,
 			-- nor at the width the PDF squeezes it to at most, least_w)
-			local ba, bb = byid[e.ints.a], byid[e.ints.b]
-			local room = long - (3 - (ba and ba.wall and 1.3 or 0) - (bb and bb.wall and 1.3 or 0)) * s
+			local room = long - 3 * s
+			for _, h in ipairs({byid[e.ints.a] or false, byid[e.ints.b] or false}) do
+				if h and h.wall then
+					room = room + math.min(geom.len(pts[1][1] - h.wx, pts[1][2] - h.wz),
+							geom.len(pts[#pts][1] - h.wx, pts[#pts][2] - h.wz))
+				end
+			end
 			local least, short = st.el_text_min or 0.5 * tm, false
 			local function fit(lines)
 				local n, w = 0, 0

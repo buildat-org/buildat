@@ -211,6 +211,15 @@ event fp_elec avoid 1
 frames 5
 event fp_elec probe after
 screenshot $t/close_after.png
+event fp_elec curves close50
+event fp_elec viewset el_sym 100
+sync 5000
+frames 5
+event fp_elec curves close100
+screenshot $t/close_100.png
+event fp_elec viewset el_sym 50
+sync 5000
+frames 5
 event fp_elec viewset el_circuit 3
 sync 5000
 frames 5
@@ -652,8 +661,25 @@ b, a = place("before"), place("after")
 print("close boxes, overlaps before: %d blocks, %d symbols (in view %d, %d); after: %d, %d (%d, %d); %d blocks" % (b[4], b[5], b[6], b[7], a[4], a[5], a[6], a[7], a[3]))
 # (14 before, 5 pairs and 9 on symbols, on 2026-11-29) ([FP_RUN_END_AT_SYMBOL]
 # the runs between boxes 200 mm apart a circle shorter at each end: one
-# label falls back to a one-line block, no label lost; fewer blocks)
-assert a[3] <= b[3] and b[6] + b[7] >= 10 and a[4] + a[5] == 0, (b, a)
+# label falls back to a one-line block, no label lost; one block fewer at
+# most; 9 overlaps before, 5 pairs and 4 on symbols, 2026-12-08: the
+# runs' labels off the symbols' bases)
+assert b[3] - 1 <= a[3] <= b[3] and b[6] + b[7] >= 8 and a[4] + a[5] == 0, (b, a)
+# ([FP_RUN_END_AT_SYMBOL] Close 1-Close 2, their points (2000, 50) and
+# (2200, 50): at 50 mm a unit, 4 units apart, each end on its circle
+# toward the other's point, the same either way; at 100 mm, 2 units apart
+# (their circles meet), between the wall points)
+def curve(tag, name):
+	m = re.findall(r"fp elec curves %s: %s: label [^;]*; pts ([^\n]*)" % (tag, name), log)
+	assert len(m) == 1, (tag, name, m)
+	v = [float(x) for x in m[0].split()]
+	return list(zip(v[0::2], v[1::2]))
+c50, c100 = curve("close50", "Close 1-Close 2"), curve("close100", "Close 1-Close 2")
+print("Close 1-Close 2 at 50 mm from %s to %s; at 100 mm from %s to %s" % (c50[0], c50[-1], c100[0], c100[-1]))
+d = math.hypot(c50[0][0] - 2000, c50[0][1] - 100)
+assert abs(d - 65) < 0.2 and abs(c50[0][1] - c50[-1][1]) < 0.15 and \
+		abs(c50[0][0] + c50[-1][0] - 4200) < 0.15, (c50[0], c50[-1], d)
+assert c100[0] == (2000.0, 50.0) and c100[-1] == (2200.0, 50.0), (c100[0], c100[-1])
 assert a[8] == 1 and b[8] == 1, (b, a)
 # **The signals** ([FP_ELEC_SIGNALS_TAB]): with Conductors on, not in the
 # View panel; on the Circuits window's Signals page
@@ -748,4 +774,4 @@ print("FL1's dot clicked: %s" % sel)
 print("labels counted by kind; the notation as by hand; a symbol twice the pixels at twice the zoom; objects hidden; the settings round trip")
 PY
 echo "PASS: the Electrical view's View panel: labels, notation, sizes, dims, the layer over an object at the cut, the panel's clicks, the circuit filter, label placement, export and import"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/top_without.png $t/top.png $t/default.png $t/all_out.png $t/room.png $t/study.png $t/z1.png $t/z2.png $t/obj_dim.png $t/obj_hidden.png $t/obj_normal.png $t/folded.png $t/filter_power.png $t/filter_data.png $t/filter_c1.png $t/u20.png $t/close_before.png $t/close_after.png $t/signals.png $t/lamp.png $t/fills.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/top_without.png $t/top.png $t/default.png $t/all_out.png $t/room.png $t/study.png $t/z1.png $t/z2.png $t/obj_dim.png $t/obj_hidden.png $t/obj_normal.png $t/folded.png $t/filter_power.png $t/filter_data.png $t/filter_c1.png $t/u20.png $t/close_before.png $t/close_after.png $t/close_100.png $t/signals.png $t/lamp.png $t/fills.png"; fi
