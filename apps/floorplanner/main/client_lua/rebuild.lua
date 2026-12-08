@@ -1797,11 +1797,11 @@ local function build_layout(seen_voxels, wells)
 				offs[i] = -300
 			end
 			local slab_pts = geom.inset(r.pts, offs)
-			-- (none under roof parts: it stood through a slope near its eaves,
-			-- its shadow a dark line on the roof, [FP_ROOF_PARTS])
-			-- simplified: a layout with any part has none, a room left
-			-- out from under its parts too
-			if #slab_pts >= 3 and not of_type("roof")[1] then
+			-- (none under a roof part, [FP_ROOF_PARTS]: it stood through a
+			-- slope near the eaves, a dark line on it; the part shades the
+			-- seam instead, a flat one too, its slab on the walls' tops)
+			if #slab_pts >= 3 and not M.roof_covers(r.pts) then
+				M.shadow_slabs = M.shadow_slabs + 1
 				local sg = geometry(P.overhead)
 				local c0 = room_ceiling(e)
 				local labels = {}
@@ -2077,14 +2077,17 @@ local function build_layout(seen_voxels, wells)
 		end
 	end
 	-- [FP_ROOF_PARTS] The roof parts, lit as walls; a gable's end triangles
-	-- in the building's facade. M.roofs: id -> what was built of it, for
-	-- a check: {faces by part, the top's highest point, the gables' entry}
+	-- in the building's facade (E.roof_context). M.roofs: id -> what was
+	-- built of it, for a check: {n = faces by part, the top's highest
+	-- point, the infill's entry, the eaves' height, the faces}
 	M.tri_occ = 0
 	for _, e in ipairs(of_type("roof")) do
 		local g = geometry(P.walls)
-		local info = {n = {}, gable_mat = facade}
-		for _, f in ipairs(E.roof_faces(e.ints)) do
-			local col = row(f.part == "gable" and facade or e.ints.mat)
+		local ctx = E.roof_context(e.ints, facade)
+		local info = {n = {}, gable_mat = ctx.mat, eave = ctx.eave,
+				faces = E.roof_faces(e.ints, ctx)}
+		for _, f in ipairs(info.faces) do
+			local col = row(f.part == "gable" and ctx.mat or e.ints.mat)
 			local p = {}
 			for k, q in ipairs(f.pts) do
 				p[k] = V3(W(q[1]), W(q[2]), W(q[3]))
@@ -2101,6 +2104,21 @@ local function build_layout(seen_voxels, wells)
 		end
 		commit(g, lit_material)
 		M.roofs[e.id] = info
+		-- What the walker bumps into
+		-- simplified: the part's box, from the eaves' underside to the
+		-- ridge's top: walked under, not into the attic nor on the slope;
+		-- per-slope prisms when someone walks up there
+		local y0, y1, xs, zs = math.huge, -math.huge, {}, {}
+		for _, f in ipairs(info.faces) do
+			for _, q in ipairs(f.pts) do
+				y0, y1 = math.min(y0, q[2]), math.max(y1, q[2])
+				xs[#xs + 1], zs[#zs + 1] = q[1], q[3]
+			end
+		end
+		local ax, bx = math.min(unpack(xs)), math.max(unpack(xs))
+		local az, bz = math.min(unpack(zs)), math.max(unpack(zs))
+		E.solids[#E.solids + 1] = {pts = {{ax, az}, {bx, az}, {bx, bz}, {ax, bz}},
+				y0 = y0, y1 = y1}
 	end
 	M.tri_occ, M.tri_occ_fn = 0, occ_fn
 	-- A floor is something to stand on, when walking up to another layout
@@ -2140,7 +2158,8 @@ rebuild = function()
 		n:Remove()
 	end
 	E.built, E.ebox_nodes = {}, {}
-	M.wall_faces, M.roofs = {}, {}
+	-- (M.shadow_slabs: the rooms' shadow slabs built, for a check)
+	M.wall_faces, M.roofs, M.shadow_slabs = {}, {}, 0
 	local cur = place.current()
 	local order = {}
 	for _, l in ipairs(E.doc.of_type("layout")) do

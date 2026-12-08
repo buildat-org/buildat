@@ -3154,6 +3154,8 @@ do
 				ops[#ops + 1] = {op = "set", ent = {id = id, ints =
 						S.sel_face[id] == "ceiling" and {mat_ceiling = mat} or
 						{mat_floor = mat}}}
+			elseif e and kind == "roof" then
+				ops[#ops + 1] = {op = "set", ent = {id = id, ints = {mat = mat}}}
 			end
 		end
 		if faceless > 0 then

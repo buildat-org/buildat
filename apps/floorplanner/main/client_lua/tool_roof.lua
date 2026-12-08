@@ -26,9 +26,65 @@ local function rect(i)
 			math.max(i.z0, i.z1)
 end
 
--- The eaves' height: its own, or the plan's ceiling
-function E.roof_eave(i)
-	return i.eave > 0 and i.eave or settings().ceiling
+-- Whether a part's rectangle holds the point
+local function inside(i, x, z)
+	local a, b, c, d = rect(i)
+	return x >= a and x <= c and z >= b and z <= d
+end
+local function middle(pts)
+	local x, z = 0, 0
+	for _, p in ipairs(pts) do
+		x, z = x + p[1], z + p[2]
+	end
+	return x / #pts, z / #pts
+end
+-- Whether a room's outline is under a part of the layout being built (by
+-- its points' middle), for rebuild.lua's shadow slab
+function M.roof_covers(pts)
+	local x, z = middle(pts)
+	for _, r in ipairs(E.of_type("roof")) do
+		if inside(r.ints, x, z) then
+			return true
+		end
+	end
+	return false
+end
+
+-- What a part stands on in the layout being built (E.wall_data,
+-- E.room_data, M.wall_faces): {eave = its own, else the highest ceiling of
+-- the rooms under it, else the plan's; push = half the thickest wall along
+-- its rectangle's sides; mat = the infill's: the facade, else the outside
+-- face of the longest wall along an end (a gable's, a shed's), else 0}
+function E.roof_context(i, facade)
+	local x0, z0, x1, z1 = rect(i)
+	local eave = 0
+	for id, r in pairs(E.room_data) do
+		if #r.pts >= 3 and inside(i, middle(r.pts)) then
+			eave = math.max(eave, E.room_ceiling(E.doc.ents[id]))
+		end
+	end
+	local ctx = {eave = i.eave > 0 and i.eave or eave > 0 and eave or
+			settings().ceiling, push = 0, mat = facade}
+	local best = 0
+	for id, w in pairs(E.wall_data) do
+		local function on(a, b, c)
+			return math.abs(a - c) < 5 and math.abs(b - c) < 5
+		end
+		local along_x = on(w.az, w.bz, z0) or on(w.az, w.bz, z1)
+		local along_z = on(w.ax, w.bx, x0) or on(w.ax, w.bx, x1)
+		if along_x or along_z then
+			ctx.push = math.max(ctx.push, w.thickness / 2)
+			local l = geom.len(w.bx - w.ax, w.bz - w.az)
+			local f = M.wall_faces[id]
+			-- (an end: square to the ridge, or to a shed's slope)
+			if facade == 0 and f and l > best and (i.axis == 0 and along_z or
+					i.axis == 1 and along_x) then
+				best = l
+				ctx.mat = M.face_mat(id, f.out_left and "left" or "right")
+			end
+		end
+	end
+	return ctx
 end
 
 -- A part's faces in its layout's frame, mm: {pts = {{x, y, z}, ...} (3 or
@@ -36,7 +92,8 @@ end
 -- slab: its top, underside and four edges (the fascia at the eave, the
 -- verges at the gables); a gable's two end triangles from the eaves up to
 -- the ridge, in both directions.
-function E.roof_faces(i)
+-- ctx: E.roof_context's
+function E.roof_faces(i, ctx)
 	local x0, z0, x1, z1 = rect(i)
 	-- u along the ridge, v across it
 	local u0, u1, v0, v1 = x0, x1, z0, z1
@@ -49,7 +106,9 @@ function E.roof_faces(i)
 		end
 		return {u, y, v}
 	end
-	local o, k, e = i.overhang, math.tan(math.rad(i.pitch)), E.roof_eave(i)
+	local o, k, e = i.overhang, math.tan(math.rad(i.pitch)), ctx.eave
+	-- (the infill on the walls' outer faces)
+	local p = ctx.push
 	local dy = i.thickness / math.cos(math.rad(i.pitch))
 	local faces = {}
 	local function face(part, n, ...)
@@ -85,14 +144,16 @@ function E.roof_faces(i)
 		-- The walls' infill up to the underside, in the facade: the ends'
 		-- triangles and the high side's strip
 		local wl, wh = i.high == 1 and v0 or v1, i.high == 1 and v1 or v0
-		local top = e + (v1 - v0) * k
+		local top = e + (v1 - v0 + p) * k
 		if k > 0 then
+			local sh = wh > wl and 1 or -1
+			wl, wh = wl - sh * p, wh + sh * p
 			for _, s in ipairs({-1, 1}) do
-				for _, u in ipairs({u0, u1}) do
+				for _, u in ipairs({u0 - p, u1 + p}) do
 					face("gable", {s, 0, 0}, P(u, e, wl), P(u, e, wh), P(u, top, wh))
 				end
-				face("gable", {0, 0, s}, P(u0, e, wh), P(u1, e, wh), P(u1, top, wh),
-						P(u0, top, wh))
+				face("gable", {0, 0, s}, P(u0 - p, e, wh), P(u1 + p, e, wh),
+						P(u1 + p, top, wh), P(u0 - p, top, wh))
 			end
 		end
 	else
@@ -101,14 +162,22 @@ function E.roof_faces(i)
 		slab(v1 + o, c, e - o * k)
 		if k > 0 then
 			local top = e + (c - v0) * k
-			for _, u in ipairs({u0, u1}) do
+			for _, u in ipairs({u0 - p, u1 + p}) do
 				for _, s in ipairs({-1, 1}) do
-					face("gable", {s, 0, 0}, P(u, e, v0), P(u, e, v1), P(u, top, c))
+					face("gable", {s, 0, 0}, P(u, e, v0 - p), P(u, e, v1 + p), P(u, top, c))
 				end
 			end
 		end
 	end
 	return faces
+end
+
+-- A rectangle under 100 mm a side (main.cpp refuses it too), noticed
+local function small(i)
+	if math.abs(i.x1 - i.x0) < 100 or math.abs(i.z1 - i.z0) < 100 then
+		E.doc.notice("A roof part is 100 mm a side at least", "error")
+		return true
+	end
 end
 
 -- The part under x, z in the current layout, the selected one first
@@ -158,9 +227,9 @@ E.tools.roof = {
 		if not E.doc.can("edit") then
 			return nil
 		end
+		-- (the selected part moves; on another one a new part is drawn)
 		local r = part_at(S.press.x, S.press.z)
-		if r then
-			select(r.id)
+		if r and S.sel[r.id] then
 			return {kind = "roof_move", id = r.id, dx = 0, dz = 0, update = function(d)
 				local x, z = cursor_floor()
 				if x then
@@ -186,7 +255,7 @@ E.tools.roof = {
 				d.x1, d.z1 = px, pz
 			end
 		end, finish = function(d)
-			if d.x0 == d.x1 or d.z0 == d.z1 or not S.layout then
+			if not S.layout or small(d) then
 				return
 			end
 			local ph = E.doc.placeholder()
@@ -211,8 +280,10 @@ E.tools.roof = {
 	guide = function(g, hl)
 		local x, z = cursor_floor()
 		local r = part_at(x, z)
-		g.left = r and "select the roof part; drag: move it" or
-				"drag: a roof part's rectangle"
+		g.left = r and S.sel[r.id] and "drag: move the roof part" or r and
+				"select the roof part; drag: a new one" or "drag: a roof part's rectangle"
+		-- ([FP_TOUCH_NO_HOVER_GUIDE])
+		g.note = S.touch and "Drag a roof part's rectangle, tap one to select it" or nil
 		if x and not r then
 			local sx, sz = snapped_point(nil)
 			if sx then
@@ -281,7 +352,7 @@ function E.roof_props(props, sel, heading, set, int_field, delete_selected)
 		end)
 	end
 	pick("Shape", "shape", {{"gable", 0}, {"shed", 1}})
-	pick(i.shape == 1 and "Slope along" or "Ridge along", "axis", {{"X", 0}, {"Z", 1}})
+	pick(i.shape == 1 and "Ridge/eaves along" or "Ridge along", "axis", {{"X", 0}, {"Z", 1}})
 	if i.shape == 1 then
 		pick("High side", "high", i.axis == 0 and {{"-Z", 0}, {"+Z", 1}} or
 				{{"-X", 0}, {"+X", 1}})
@@ -292,7 +363,14 @@ function E.roof_props(props, sel, heading, set, int_field, delete_selected)
 	panel.label(props, "(pitch 0-60, flat at 0; eaves 0: the ceiling's)")
 	int_field(id, "Thickness mm", "thickness", i.thickness)
 	for _, k in ipairs({"x0", "z0", "x1", "z1"}) do
-		int_field(id, k:upper() .. " mm", k, i[k])
+		panel.field(props, k:upper() .. " mm", i[k], function(t)
+			local v = tonumber(t)
+			local c = {x0 = i.x0, z0 = i.z0, x1 = i.x1, z1 = i.z1}
+			c[k] = v and math.floor(v + 0.5)
+			if v and not small(c) then
+				set(id, {ints = {[k] = c[k]}})
+			end
+		end)
 	end
 	local m = E.doc.ents[i.mat]
 	panel.label(props, "Material: " .. (m and m.strs.name or "plain"))
@@ -309,11 +387,16 @@ end
 -- 0,0 to 10000,6000 and 3500,6000 to 6500,12000) under two gable parts of
 -- 30 deg in Tile (A along X over 0,0 to 10000,6000; B along Z over 3500,
 -- 3000 to 6500,12000), a 4 x 4 m box (20000,0) under a shed of 15 deg along
--- X, high to +z, and a flat (0 deg) gable at 30000,0 to 34000,4000.
+-- X, high to +z, a flat (0 deg) gable over a room of a 2800 mm ceiling
+-- (30000,0 to 34000,4000), a 2 x 2 m room under none (50000,0); and on a
+-- layout of a building "Garage" (no facade) a box at 40000,0 to 44000,4000,
+-- its walls Wood outside, under a shed along Z high to -x, eaves 3000.
+-- "event fp_roof thin": a part 50 mm wide sent ("fp_roof: thin: <error>").
 -- "event fp_roof", each part as the last rebuild built it, by x0: "roof
 -- <field>=<value> ... faces top <n> under <n> edge <n> gable <n> gable_mat
 -- <name> top <x> <y> <z> rise <mm>" (the top's highest vertex, rounded
--- to mm; how far its edge strips rise above its top surface, at most).
+-- to mm; how far its edge strips rise above its top surface, at most)
+-- eave_built <mm>", then "slabs <the rooms' shadow slabs built>".
 -- "event fp_roof view <x> <z> <span>": the plan view there.
 magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 	local doc = E.doc
@@ -332,6 +415,16 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 		log:info("fp_roof: view")
 		return
 	end
+	if p == "thin" then
+		-- (main.cpp's refusal of a part under 100 mm a side)
+		local cur = doc.ents[S.layout]
+		send({{op = "create", ent = {id = doc.placeholder(), type = "roof", ints = {
+				layout = cur.id, x0 = 60000, z0 = 0, x1 = 60050, z1 = 4000}}}},
+				function(err)
+			log:info("fp_roof: thin: " .. err)
+		end)
+		return
+	end
 	if p == "make" then
 		local cur = doc.ents[S.layout]
 		local ent, ops = {}, {}
@@ -342,32 +435,44 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 					ints = {kind = 0, base = c[2]}, strs = {name = c[1]}}}
 		end
 		ops[#ops + 1] = {op = "set", ent = {id = cur.id, ints = {mat_facade = ent[2]}}}
-		local function loop(pts)
+		local wood, garage = doc.placeholder(), doc.placeholder()
+		ops[#ops + 1] = {op = "create", ent = {id = wood, type = "palette",
+				ints = {kind = 0, base = 0xd0a040}, strs = {name = "Wood"}}}
+		ops[#ops + 1] = {op = "create", ent = {id = garage, type = "layout",
+				ints = {x = cur.ints.x, y = cur.ints.y, z = cur.ints.z},
+				strs = {name = "Garage", group = "Garage"}}}
+		local function loop(pts, lay, out, ceiling)
+			lay = lay or cur.id
 			local n = {}
 			for k, p in ipairs(pts) do
 				n[k] = doc.placeholder()
 				ops[#ops + 1] = {op = "create", ent = {id = n[k], type = "node",
-						ints = {layout = cur.id, x = p[1], z = p[2]}}}
+						ints = {layout = lay, x = p[1], z = p[2]}}}
 			end
 			for k = 1, #n do
 				ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(),
 						type = "wall", ints = {a = n[k], b = n[k % #n + 1], thickness = 200,
-						mat_left = ent[1], mat_right = 0}}}
+						mat_left = ent[1], mat_right = out or 0}}}
 			end
 			ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(), type = "room",
-					ints = {mat_floor = ent[1], mat_ceiling = ent[1]},
+					ints = {mat_floor = ent[1], mat_ceiling = ent[1], ceiling = ceiling or 0},
 					strs = {name = "Room"}, lists = {nodes = n}}}
 		end
 		loop({{0, 0}, {10000, 0}, {10000, 6000}, {6500, 6000}, {6500, 12000},
 				{3500, 12000}, {3500, 6000}, {0, 6000}})
 		loop({{20000, 0}, {24000, 0}, {24000, 4000}, {20000, 4000}})
+		loop({{30000, 0}, {34000, 0}, {34000, 4000}, {30000, 4000}}, nil, nil, 2800)
+		loop({{50000, 0}, {52000, 0}, {52000, 2000}, {50000, 2000}})
+		loop({{40000, 0}, {44000, 0}, {44000, 4000}, {40000, 4000}}, garage, wood)
 		for _, r in ipairs({{0, 0, 10000, 6000, 0, 30, 0, 0},
 				{3500, 3000, 6500, 12000, 0, 30, 1, 0},
 				{20000, 0, 24000, 4000, 1, 15, 0, 1},
-				{30000, 0, 34000, 4000, 0, 0, 0, 0}}) do
+				{30000, 0, 34000, 4000, 0, 0, 0, 0},
+				{40000, 0, 44000, 4000, 1, 15, 1, 0, garage, 3000}}) do
 			ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(), type = "roof",
-					ints = {layout = cur.id, x0 = r[1], z0 = r[2], x1 = r[3], z1 = r[4],
-					shape = r[5], pitch = r[6], axis = r[7], high = r[8], mat = ent[3]}}}
+					ints = {layout = r[9] or cur.id, x0 = r[1], z0 = r[2], x1 = r[3],
+					z1 = r[4], shape = r[5], pitch = r[6], axis = r[7], high = r[8],
+					eave = r[10] or 0, mat = ent[3]}}}
 		end
 		send(ops, function(err)
 			log:info("fp_roof: made " .. err)
@@ -404,17 +509,18 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 		end
 		local t = b.top or {0, 0, 0}
 		out[#out + 1] = {r.ints.x0, string.format("roof %s mat=%s faces top %d under %d"
-				.. " edge %d gable %d gable_mat %s top %d %d %d rise %.1f", table.concat(f, " "),
+				.. " edge %d gable %d gable_mat %s top %d %d %d rise %.1f eave_built %d", table.concat(f, " "),
 				name(r.ints.mat), b.n.top or 0, b.n.under or 0, b.n.edge or 0,
 				b.n.gable or 0, name(b.gable_mat), math.floor(t[1] + 0.5),
 				math.floor(t[2] + 0.5), math.floor(t[3] + 0.5),
-				edge_rise(E.roof_faces(r.ints)))}
+				edge_rise(b.faces or {}), b.eave or 0)}
 	end
 	table.sort(out, function(a, b) return a[1] < b[1] end)
 	for k, o in ipairs(out) do
 		out[k] = o[2]
 	end
-	log:info("fp_roof: " .. table.concat(out, "; ") .. " ceiling " .. settings().ceiling)
+	log:info("fp_roof: " .. table.concat(out, "; ") .. " slabs " .. M.shadow_slabs ..
+			" ceiling " .. settings().ceiling)
 end)
 end
 -- vim: set noet ts=4 sw=4:

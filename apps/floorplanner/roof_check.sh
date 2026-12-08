@@ -89,18 +89,18 @@ def tile(c):
 # Each part as built: {x0: (fields, mat, faces, gable_mat, top)}, and the
 # plan's ceiling
 def dump():
-    r = step(r"fp_roof: (roof[^\n]*?|) ?ceiling (\d+)", "sync 5000", "frames 5",
+    r = step(r"fp_roof: (roof[^\n]*?|) ?slabs (\d+) ceiling (\d+)", "sync 5000", "frames 5",
              "event fp_roof")
     out = {}
     for m in re.finditer(r"roof (x0=[^;]*?) mat=(\S+) faces top (\d+) under (\d+) "
                          r"edge (\d+) gable (\d+) gable_mat (\S+) top (-?\d+) (-?\d+) (-?\d+) "
-                         r"rise (-?[\d.]+)",
+                         r"rise (-?[\d.]+) eave_built (\d+)",
                          r.group(1)):
         f = dict((k, int(v)) for k, v in (s.split("=") for s in m.group(1).split()))
         out[f["x0"]] = (f, m.group(2), tuple(int(m.group(i)) for i in range(3, 7)),
                         m.group(7), tuple(int(m.group(i)) for i in range(8, 11)),
-                        float(m.group(11)))
-    return out, int(r.group(2))
+                        float(m.group(11)), int(m.group(12)))
+    return out, int(r.group(3)), int(r.group(2))
 def mm(v):
     return int(math.floor(v + 0.5))
 def drag(a, b):
@@ -117,27 +117,36 @@ step("Privileges:", "frames 3", 'click DropDownList "fp_mode"', "wait_log 3000 f
      "frames 3", 'click Text "fp_mode: Editing"', "wait_log 5000 Privileges:")
 if step(r"fp_roof: made (\S*)", "event fp_roof make").group(1):
     fail("the fixture: " + text()[-300:])
-made, ceil = dump()
+made, ceil, slabs = dump()
 
 # 1. the meshes (the top's highest point: None where the ends tie)
 t30, t15 = math.tan(math.radians(30)), math.tan(math.radians(15))
 d30, d15 = 250 / math.cos(math.radians(30)), 250 / math.cos(math.radians(15))
 want = {
-    0: ((2, 2, 8, 4), (None, mm(ceil + 3000 * t30 + d30), 3000)),
-    3500: ((2, 2, 8, 4), (5000, mm(ceil + 1500 * t30 + d30), None)),
-    20000: ((1, 1, 4, 6), (None, mm(ceil + 4500 * t15 + d15), 4500)),
-    30000: ((2, 2, 8, 0), (None, ceil + 250, None)),
+    0: ((2, 2, 8, 4), (None, mm(ceil + 3000 * t30 + d30), 3000), "Brick", ceil),
+    3500: ((2, 2, 8, 4), (5000, mm(ceil + 1500 * t30 + d30), None), "Brick", ceil),
+    20000: ((1, 1, 4, 6), (None, mm(ceil + 4500 * t15 + d15), 4500), "Brick", ceil),
+    # (its room's own ceiling)
+    30000: ((2, 2, 8, 0), (None, 2800 + 250, None), "Brick", 2800),
+    # (the Garage: no facade, its walls' outside; its own eaves; high to -x)
+    40000: ((1, 1, 4, 6), (39500, mm(3000 + 4500 * t15 + d15), None), "Wood", 3000),
 }
 if sorted(made) != sorted(want):
     fail("the parts: %s" % (made,))
-for x0, (faces, top) in want.items():
+for x0, (faces, top, infill, eave) in want.items():
     p = made[x0]
-    if p[1] != "Tile" or p[2] != faces or p[3] != "Brick" or \
+    if p[1] != "Tile" or p[2] != faces or p[3] != infill or \
             any(b is not None and abs(a - b) > 1 for a, b in zip(p[4], top)) or \
-            p[5] > 1:
-        fail("part at x0 %d: %s, not faces %s top %s" % (x0, p, faces, top))
+            p[5] > 1 or p[6] != eave:
+        fail("part at x0 %d: %s, not faces %s top %s infill %s eaves %s" % (
+             x0, p, faces, top, infill, eave))
+# the shadow slab: only the room under no part's
+if slabs != 1:
+    fail("the rooms' shadow slabs: %d, not 1" % slabs)
+if not step(r"fp_roof: thin: ([^\n]*)", "event fp_roof thin").group(1):
+    fail("a part 50 mm wide taken")
 print("ok: built: the T's two gables (ridges at z 3000 and x 5000, 4 gable "
-      "triangles each in the facade), the shed high on +z with its infill, the flat one level; no edge above a top", flush=True)
+      "triangles each in the facade), the shed high on +z with its infill, the flat one level on its room's ceiling, the Garage's shed in its walls' Wood at its own eaves; no edge above a top; the shadow slab only for the uncovered room; a 50 mm part refused", flush=True)
 
 # 2. in 3D, unlit: A's west gable end (above the wall, under the ridge)
 # and its south slope
@@ -154,6 +163,8 @@ cam(-9000, 9000, -9000, 45, 25)
 shot("t")
 cam(30000, 6000, 2000, 270, 25)
 shot("shed")
+cam(-2500, ceil + 300, -2000, 45, 10)
+shot("seam")
 
 # 3. the Roof tool, in 2D
 step("fp design mode: exterior", 'click DropDownList "fp_design_mode"',
@@ -166,7 +177,7 @@ drag(a, b)
 wait_new(r"fp roof: made \d+", m)
 got = dump()[0]
 new = got.get(12000)
-if len(got) != 5 or not new or (new[0]["z0"], new[0]["x1"], new[0]["z1"]) != \
+if len(got) != len(want) + 1 or not new or (new[0]["z0"], new[0]["x1"], new[0]["z1"]) != \
         (0, 16000, 3000) or new[2] != (2, 2, 8, 4) or new[3] != "Brick":
     fail("drawn by a drag: %s" % (got,))
 shot("plan")
@@ -192,6 +203,15 @@ wait_new("fp roof: none selected", m)
 m = len(text())
 click(px((14500, 0, 1500))[0])
 wait_new(r"fp roof: selected \d+", m)
+# a drag on a part not selected draws a new one there
+m = len(text())
+drag(*px((8000, 0, 1000), (9500, 0, 2500)))
+wait_new(r"fp roof: made \d+", m)
+if 8000 not in dump()[0]:
+    fail("drawn on a part: %s" % (dump()[0],))
+ctrl("z")
+if sorted(dump()[0]) != sorted(moved):
+    fail("drawn on a part, undone: %s" % (dump()[0],))
 print("ok: the Roof tool: a part drawn by a drag on the grid, moved, deleted, "
       "selected by a click; undo, redo", flush=True)
 
