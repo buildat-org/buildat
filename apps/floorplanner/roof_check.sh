@@ -24,7 +24,9 @@
 #      inside near a corner resizes from it, under
 #      100 mm refused, one undo each; the guide line over the selected
 #      part, a handle, an unselected one and none; a drag from an
-#      unselected part's corner draws a new part;
+#      unselected part's corner draws a new part; a drag from the middle
+#      moves it (a 1 m part's too, zoomed out); a side typed off the grid
+#      lands on it after a drag;
 #   4. exported and imported as ro2: the parts' fields as before.
 # Shots (KEEP_TMP=1 keeps them): plan.png (2D, Exterior), t.png (the T
 # from the south-west, lit), shed.png (the shed from the east, lit),
@@ -298,9 +300,42 @@ if not f or (f[0]["x1"], f[0]["z1"]) != (18000, 4000):
 ctrl("z")
 if dump()[0] != moved:
     fail("the corner resize undone: %s" % (dump()[0],))
+# the inner area moves it
+drag(*px((15000, 0, 1500), (16000, 0, 1500)))
+f = dump()[0].get(14000)
+if not f or (f[0]["x1"], f[0]["z1"]) != (18000, 3000):
+    fail("moved from the middle: %s" % (dump()[0],))
+ctrl("z")
+# a side typed off the grid lands on it after an edge drag
+send('click LineEdit "17000"', "frames 3", "keypress End", "keydown shift",
+     "keypress Home", "keyup shift", "text 17037", "keypress Return")
+if dump()[0][13000][0]["x1"] != 17037:
+    fail("typed off the grid: %s" % (dump()[0][13000][0],))
+drag(*px((17037, 0, 1500), (17537, 0, 1500)))
+if dump()[0][13000][0]["x1"] != 17500:
+    fail("an off-grid side dragged: %s" % (dump()[0][13000][0],))
+ctrl("z")
+ctrl("z")
+if dump()[0] != moved:
+    fail("the off-grid drag undone: %s" % (dump()[0],))
+# a 1 m part zoomed out still moves from its middle
+m = len(text())
+drag(*px((20000, 0, 6000), (21000, 0, 7000)))
+wait_new(r"fp roof: made \d+", m)
+step("fp_roof: view", "event fp_roof view 18000 3000 90000")
+drag(*px((20500, 0, 6500), (22500, 0, 6500)))
+f = dump()[0].get(22000)
+if not f or (f[0]["x1"], f[0]["z0"]) != (23000, 6000):
+    fail("a small part zoomed out, moved: %s" % (dump()[0],))
+ctrl("z")
+ctrl("z")
+if dump()[0] != moved:
+    fail("the small part undone: %s" % (dump()[0],))
+step("fp_roof: view", "event fp_roof view 18000 3000 30000")
 print("ok: the handles: a corner both ways on the grid, an edge one way, a corner from inside its zone, under "
       "100 mm refused, one undo each; the guide over a handle, the selected "
-      "part, another and none; a corner of an unselected part draws", flush=True)
+      "part, another and none; a corner of an unselected part draws; the middle "
+      "moves it, a 1 m part's too zoomed out; an off-grid side lands on the grid", flush=True)
 
 # 4. exported, imported as ro2
 before = dump()[0]

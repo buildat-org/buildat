@@ -285,6 +285,17 @@ end
 -- handles): the user, "rarely you're moving the whole roof part and more
 -- often a corner of it": a corner or an edge within 15% of the part's
 -- size (1 m at most) plus a handle's size; only the inner area moves it
+-- A handle's half size in mm and its stroke in pixels: 6 px squares with
+-- a pointer; by touch 20 CSS pixels across, a CSS pixel's stroke
+local function handle_size()
+	local k = E.mm_per_px()
+	if S.touch then
+		local u = buildat.display_density()
+		return 10 * u * k, math.max(1, math.floor(u + 0.5))
+	end
+	return 6 * k, 1
+end
+
 local function handle_at(x, z)
 	local e = S.view == "2d" and S.primary and S.sel[S.primary] == "roof" and
 			E.doc.ents[S.primary]
@@ -292,12 +303,17 @@ local function handle_at(x, z)
 		return nil
 	end
 	local a, b, c, d = rect(e.ints)
-	local r = E.snap_radius()
+	-- (outside the part only as far as a handle is drawn)
+	local r = handle_size()
 	if x < a - r or x > c + r or z < b - r or z > d + r then
 		return nil
 	end
 	local function side(v, lo, hi)
 		local zone = math.min(0.15 * (hi - lo), 1000) + r
+		-- (a middle left to move it by, small or zoomed out)
+		if 2 * zone >= hi - lo then
+			zone = (hi - lo) / 3
+		end
 		if v - lo < zone and v - lo <= hi - v then
 			return -1
 		end
@@ -329,10 +345,12 @@ E.tools.roof = {
 	label = "Roof",
 	press = function()
 		local x, z = cursor_floor()
-		if handle_at(x, z) then
+		-- (a click just outside the selected part, on a handle, keeps it;
+		-- one over another part selects that)
+		local r = part_at(x, z)
+		if not r and handle_at(x, z) then
 			return
 		end
-		local r = part_at(x, z)
 		select(r and r.id)
 		log:info("fp roof: " .. (r and "selected " .. r.id or "none selected"))
 	end,
@@ -346,25 +364,39 @@ E.tools.roof = {
 		if h then
 			local i = E.doc.ents[h.id].ints
 			local a, b, c, e = rect(i)
-			local qx, qz = press_point()
 			return {kind = "roof_size", id = h.id, x0 = a, z0 = b, x1 = c, z1 = e,
 					update = function(d)
-				-- (by the snapped pointer's move: from a corner itself, to
-				-- where it snaps)
-				local px, pz = snapped_point(nil)
-				if px and qx then
-					local dx, dz = px - qx, pz - qz
-					if h.sx < 0 then d.x0 = a + dx elseif h.sx > 0 then d.x1 = c + dx end
-					if h.sz < 0 then d.z0 = b + dz elseif h.sz > 0 then d.z1 = e + dz end
+				-- (the side by the pointer's move, snapped where it lands
+				-- as a room's corner: a node, a wall's corner, the grid)
+				local px, pz = cursor_floor()
+				if not px then
+					return
 				end
+				local ox = h.sx < 0 and a or h.sx > 0 and c or nil
+				local oz = h.sz < 0 and b or h.sz > 0 and e or nil
+				local tx = ox and ox + px - S.press.x or px
+				local tz = oz and oz + pz - S.press.z or pz
+				local r = E.snap_radius()
+				local n = E.nearest_node(tx, tz, r) or M.corner_node(tx, tz, r)
+				if n then
+					tx, tz = E.node_pos(n)
+				else
+					tx, tz = geom.snap(tx, grid_step()), geom.snap(tz, grid_step())
+				end
+				if h.sx < 0 then d.x0 = tx elseif h.sx > 0 then d.x1 = tx end
+				if h.sz < 0 then d.z0 = tz elseif h.sz > 0 then d.z1 = tz end
 			end, finish = function(d)
 				if not E.doc.ents[d.id] or small(d) then
 					return
 				end
 				local x0, z0, x1, z1 = rect(d)
-				send({{op = "set", ent = {id = d.id, ints = {x0 = math.floor(x0 + 0.5),
-						z0 = math.floor(z0 + 0.5), x1 = math.floor(x1 + 0.5),
-						z1 = math.floor(z1 + 0.5)}}}})
+				x0, z0 = math.floor(x0 + 0.5), math.floor(z0 + 0.5)
+				x1, z1 = math.floor(x1 + 0.5), math.floor(z1 + 0.5)
+				local o0, p0, o1, p1 = rect(E.doc.ents[d.id].ints)
+				if x0 ~= o0 or z0 ~= p0 or x1 ~= o1 or z1 ~= p1 then
+					send({{op = "set", ent = {id = d.id, ints = {x0 = x0, z0 = z0,
+							x1 = x1, z1 = z1}}}})
+				end
 			end}
 		end
 		local r = part_at(S.press.x, S.press.z)
@@ -425,8 +457,9 @@ E.tools.roof = {
 				r and S.sel[r.id] and "drag: move it" or
 				r and "click: select it; drag: draw a new part" or "drag: draw a part"
 		-- ([FP_TOUCH_NO_HOVER_GUIDE])
-		g.note = S.touch and "Drag: draw a part; tap one: select it; the selected one: " ..
-				"drag its corners or edges to resize it, its middle to move it" or nil
+		g.note = S.touch and ("Drag: draw a part; tap one: select it; the selected one: " ..
+				(S.view == "2d" and "drag its corners or edges to resize it, its middle to move it"
+				or "drag to move it")) or nil
 		if x and not r then
 			local sx, sz = snapped_point(nil)
 			if sx then
@@ -441,11 +474,7 @@ E.tools.roof = {
 -- pixel's stroke edged in white
 local function handle_marks(line, i)
 	local k = E.mm_per_px()
-	local h, w = 6 * k, 1
-	if S.touch then
-		local u = buildat.display_density()
-		h, w = 10 * u * k, math.max(1, math.floor(u + 0.5))
-	end
+	local h, w = handle_size()
 	local function square(p, col, sw)
 		for t = 0, sw - 1 do
 			local o = h + (t - (sw - 1) / 2) * k
@@ -520,7 +549,9 @@ function E.roof_props(props, sel, heading, set, int_field, delete_selected)
 		end
 		panel.label(props, "Roof: drag a rectangle over the top floor,")
 		panel.label(props, "click a part to select it; drag the selected")
-		panel.label(props, "one's corners or edges to resize, middle to move")
+		-- (resized in 2D only: 3D has no handles)
+		panel.label(props, S.view == "2d" and
+				"one's corners or edges to resize, middle to move" or "one to move it")
 		return true
 	end
 	local i, id = sel.ints, sel.id
