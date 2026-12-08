@@ -1,6 +1,6 @@
 #!/bin/bash
 # tier: full
-# cost: ~1 min (2026-12-06)
+# cost: ~1.5 min (2026-12-08)
 # covers: apps/floorplanner/main/client_lua/export_pdf.lua apps/floorplanner/main/client_lua/pdf.lua apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/overlay.lua apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/pause.lua
 # [FP_PDF_EXPORT] The floor exported as a multi-page PDF, on
 # electrical_check.sh's case with its three rooms (KJ labelled J1, the
@@ -133,6 +133,12 @@
 # their PDF pages (MW turned along its wall), at least 2 mm. After it:
 # "ÄÖ" taken, "ÄÖÅ" and invalid UTF-8 refused; G54's "Add another like
 # this" giving the Box tool its code.
+# [FP_PDF_PAGE_SETUP] Every export through Export PDF's dialog (its
+# choices kept for the session); two small rooms east of the case (room
+# 6, room 7) added for four more exports: the defaults put them on one
+# page at 1:20 with both names and no marker between them, every other
+# room page as before; A3 every page's MediaBox, Tight coarser scales and
+# smaller text, Sparse the other way. Its shot: dialog.png.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -149,6 +155,17 @@ LONG="Study desk lamps switch by the window, beside the bookshelf door, under th
 WIDE=$(printf 'MW%.0s' $(seq 95))
 export LONG WIDE
 trap check_cleanup EXIT
+# [FP_PDF_PAGE_SETUP] Export PDF through its dialog, a drive's lines: each
+# "pdf_size: A3" / "pdf_fit: Tight" given chosen in its dropdown, then
+# Export
+pdf_export(){
+	printf 'click Button "Export PDF"\nwait_log 5000 PDF setup shown\nframes 2\n'
+	for c in "$@"; do
+		printf 'click DropDownList "%s"\nwait_log 3000 %s open\nframes 3\nclick Text "%s"\nframes 2\n' \
+			"${c%%:*}" "${c%%:*}" "$c"
+	done
+	printf 'click Button "Export"\nwait_log 20000 fp pdf: Exported\n'
+}
 {
 	cat <<C
 wait_log 60000 Entered the plan
@@ -280,8 +297,7 @@ event fp_view v3d_before
 keypress Escape
 wait_log 5000 Pause menu shown
 frames 2
-click Button "Export PDF"
-wait_log 20000 fp pdf: Exported
+$(pdf_export)
 frames 3
 event fp_view v3d_after
 event fp_elec view 4500 3500 9000 select
@@ -293,8 +309,7 @@ click Button "To buy"
 frames 5
 screenshot $t/elec.png
 event fp_elec texts pre
-click Button "Export PDF"
-wait_log 20000 fp pdf: Exported
+$(pdf_export)
 frames 3
 event fp_elec texts post
 event fp_elec look after
@@ -326,8 +341,7 @@ wait_log 5000 fp elec: boxcode Outlet S=MW done
 sync 5000
 event fp_elec codes last
 frames 3
-click Button "Export PDF"
-wait_log 20000 fp pdf: Exported
+$(pdf_export)
 frames 3
 event fp_elec lists pdf
 event fp_elec listing off
@@ -345,8 +359,7 @@ C
 	cat <<C
 sync 5000
 frames 2
-click Button "Export PDF"
-wait_log 20000 fp pdf: Exported
+$(pdf_export)
 frames 3
 event fp_elec boxcode G54=ÄÖÅ
 wait_log 5000 fp elec: boxcode G54=ÄÖÅ
@@ -361,6 +374,31 @@ frames 3
 click Button "Add another like this"
 frames 3
 event fp_elec tool another
+event fp_room 26000 0 27500 2000
+sync 5000
+event fp_room 27500 0 29500 2000
+sync 5000
+event fp_elec sharecase
+wait_log 10000 fp elec: sharecase done
+sync 5000
+event fp_elec view 4500 3500 9000 select
+frames 5
+click Button "To buy"
+frames 5
+$(pdf_export)
+click Button "Export PDF"
+wait_log 5000 PDF setup shown
+frames 2
+click DropDownList "pdf_size"
+wait_log 3000 pdf_size open
+frames 3
+click Text "pdf_size: A3"
+frames 3
+screenshot $t/dialog.png
+click Button "Export"
+wait_log 20000 fp pdf: Exported
+$(pdf_export "pdf_size: A4" "pdf_fit: Tight")
+$(pdf_export "pdf_fit: Sparse")
 quit
 C
 } > "$t/cmds"
@@ -378,9 +416,10 @@ AUTO = r"(?:[\d,]+-)?\*(\d+)"
 views = dict(re.findall(r"fp_view \((\w+)\): ([^\n]*)", log))
 assert views["v3d_before"].startswith("3d:") and views["v3d_before"] == views["v3d_after"], views
 paths = re.findall(r"fp pdf: Exported to (\S+) \((\d+) pages\)", log)
-assert len(paths) == 4, (paths, re.findall(r"fp pdf: [^\n]*", log)[-5:])
+assert len(paths) == 8, (paths, re.findall(r"fp pdf: [^\n]*", log)[-5:])
 runs = log.split("fp pdf: started, ")[1:]
-assert [r.split("\n")[0] for r in runs] == ["plan"] + ["electrical"] * 3, runs
+assert [r.split("\n")[0] for r in runs] == ["plan, A4 Normal"] + ["electrical, A4 Normal"] * 4 + \
+		["electrical, A3 Normal", "electrical, A4 Tight", "electrical, A4 Sparse"], runs
 # The screen's layer as before the export (its labels, its lines)
 texts = {k: re.findall(r"fp elec texts %s: ([^\n]*)" % k, log) for k in ("pre", "post")}
 assert len(texts["pre"]) > 10 and texts["pre"] == texts["post"], texts
@@ -516,7 +555,9 @@ def cell_of(r, px, pz):
 # (the third export's file the hidden box's and the codes' (hidden), the
 # fourth's, listings off, read through runs[3] only: four files, none
 # written over)
-assert len({p for p, _ in paths}) == 4, paths
+assert len({p for p, _ in paths}) == 8, paths
+setup = paths[4:]
+del paths[4:]
 nolist = paths.pop()
 hidden = paths.pop()
 floors = {}
@@ -1617,9 +1658,66 @@ assert any(ln for _, ln in moved) and far and 25 < max(far) <= 60, (moved, far)
 assert "fp pdf: marker unplaced" not in nl and "fp pdf: marker entry" not in nl
 print("  listings off: markers moved with a line %d, far %s" % (len([1 for _, ln in moved if ln]),
 		far))
+# [FP_PDF_PAGE_SETUP] The dialog's choices kept for the session (A3
+# chosen, shown again; then A4 and Tight); after the fourth export two
+# small rooms side by side (room 6, room 7, a lamp in each, a run between
+# them): a fifth export with the defaults has them on one page at 1:20,
+# titled with both names, the page 1 list giving both its number, both
+# lamps' labels on it and no marker; every other room page as the
+# fourth's (title and scale), the page count one more (and the tables'
+# pages' change). A3 (sixth): every page's MediaBox A3, the living room
+# (6 x 4 m) on one page at 1:20. Tight (seventh): every room at its
+# Normal scale or coarser, some coarser, the tables' text 2.1 mm; Sparse
+# (eighth): at it or finer, some finer, 3 mm
+shown = re.findall(r"PDF setup shown: ([^\n]*)", log)
+assert shown == ["A4 Normal"] * 6 + ["A3 Normal", "A4 Tight"], shown
+def room_pages(run):
+	return {m[1]: (int(m[0]), int(m[2])) for m in
+			re.findall(r"fp pdf: page (\d+) / \d+ room (.+?) 1:(\d+) ", run)}
+def table_nos(run):
+	return [int(v) for v in re.findall(r"fp pdf: page (\d+) / \d+ table", run)]
+(p5, n5), (p6, n6), (p7, n7), (p8, n8) = setup
+r4, r5, r6, r7, r8 = runs[3:8]
+rp4, rp5 = room_pages(r4), room_pages(r5)
+two = "room 6, room 7"
+assert two in rp5 and rp5[two][1] == 20, rp5
+no = rp5[two][0]
+assert {k: v[1] for k, v in rp5.items() if k != two} == {k: v[1] for k, v in rp4.items()}, (rp4, rp5)
+n4 = int(re.findall(r"fp pdf: Exported to \S+ \((\d+) pages\)", log)[3])
+assert int(n5) == n4 + 1 + len(table_nos(r5)) - len(table_nos(r4)), (n4, n5)
+tx = text(p5, no)
+assert two in tx and "Scale 1:20" in tx, tx
+for rm in ("room 6", "room 7"):
+	assert re.search(rm + r"\s+[\d.]+ m2\s+%d\b" % no, text(p5, 1)), (rm, text(p5, 1))
+assert len(re.findall(r"fp pdf: box label page %d: " % no, r5)) == 2, no
+assert not re.search(r"fp pdf: marker[^\n]*? page %d\b" % no, r5), no
+print("  %s on page %d at 1:20, no marker; %s pages (the fourth's %d)" % (two, no, n5, n4))
+info = subprocess.run(["pdfinfo", "-f", "1", "-l", n6, p6], capture_output=True, text=True).stdout
+sizes = re.findall(r"Page\s+\d+ size:\s+([\d.]+) x ([\d.]+) pts", info)
+assert len(sizes) == int(n6) and all(sorted((float(a), float(b))) == [841.89, 1190.55]
+		for a, b in sizes), sizes
+rp6 = room_pages(r6)
+assert rp6["room 1"][1] == 20, rp6
+print("  A3: %s pages, room 1 at 1:20" % n6)
+def by_room(rp):
+	out = {}
+	for k, (_, sc) in rp.items():
+		for b in re.split(r", (?=room)", re.sub(r" \(\d+/\d+\)$", "", k)):
+			out[b] = max(out.get(b, 0), sc)
+	return out
+base = by_room(rp5)
+for run, path, em, sign in ((r7, p7, 2.1, 1), (r8, p8, 3.0, -1)):
+	sc = by_room(room_pages(run))
+	assert sc.keys() == base.keys() and all(sign * (sc[k] - base[k]) >= 0 for k in sc) and \
+			any(sc[k] != base[k] for k in sc), (sc, base)
+	st = streams(path)
+	ems = [o[0] for no in table_nos(run) for o in text_ops(st[no - 1])]
+	common = max(set(ems), key=ems.count)
+	assert abs(common - em) < 0.01, (common, em)
+	print("  %s: scales %s, the tables' text %.2f mm" % (run.split("\n")[0], sc, common))
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's"
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's, the page size and fit dialog, two rooms on a page"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
-	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png"
+	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png $t/dialog.png"
 fi
