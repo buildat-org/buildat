@@ -8,7 +8,7 @@
 -- symbols, each named when pointed at; the tools place the board, place
 -- boxes, draw runs and link what a switch controls; the properties panel
 -- edits a box or a run and shows what electrical.lua derives for it; the
--- Circuits window lists and edits the circuits. In 3D the boxes are
+-- Lists window lists and edits the circuits. In 3D the boxes are
 -- cuboids of the building, Electrical on or off; the view puts their
 -- symbols on them, and no runs.
 return function(E)
@@ -1451,7 +1451,7 @@ E.tools.erun = {
 				return
 			end
 			if not current_circuit() then
-				doc().notice("No circuit to draw for: add one in Circuits", "error")
+				doc().notice("No circuit to draw for: add one in Lists", "error")
 				return
 			end
 			S.elec.draw = {a = b.id, layout = S.layout, pts = {}}
@@ -1637,7 +1637,7 @@ E.tools.elink = {
 	end,
 }
 
--- The toolbar's part while the view is on: its tools and the Circuits
+-- The toolbar's part while the view is on: its tools and the Lists
 -- window's toggle (the mode dropdown before them, editor.lua's)
 function E.elec_toolbar(add)
 	if not S.electrical then
@@ -1657,7 +1657,7 @@ function E.elec_toolbar(add)
 		end
 	end
 	local n = #E.elec_derived().warnings
-	add("Circuits" .. (n > 0 and " (" .. n .. ")" or ""), nil, function()
+	add("Lists" .. (n > 0 and " (" .. n .. ")" or ""), nil, function()
 		-- (the touch mode's: a pane, [FP_TOUCH_ELEC])
 		if M.sh.shell() then
 			return M.sh.show("circuits")
@@ -2275,7 +2275,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			panel.label(props, string.format("Size %d x %d x %d mm, %s", w, h, dd,
 					d.ents[e.mat] and "#" .. e.mat or "white plastic"))
 		end
-		panel.label(props, "Heights: Plan settings")
+		panel.label(props, "Heights: Lists, Sizes")
 	elseif S.tool == "eboard" then
 		panel.label(props, "Click a wall to put the board on;")
 		panel.label(props, "with one, a click moves it")
@@ -2293,7 +2293,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 					refresh_panels()
 				end)
 			else
-				panel.label(props, "No circuits: add one in Circuits")
+				panel.label(props, "No circuits: add one in Lists")
 			end
 			local routes = {}
 			for k = 0, 4 do
@@ -2416,7 +2416,7 @@ local function pane_lines(text, less)
 	return table.concat(lines, "\n")
 end
 
--- **The Circuits window**: every circuit, picked to be drawn for and
+-- **The Lists window** (was Circuits): every circuit, picked to be drawn for and
 -- edited, and the picked one's fields; or its other pages, what to buy and
 -- the warnings
 function E.elec_window()
@@ -2439,9 +2439,14 @@ function E.elec_window()
 	-- (counted as the toasts' count, those not hidden by Not now)
 	local shown = #E.elec_shown_warnings()
 	local hid = #warnings - shown
-	for _, p in ipairs({{"Circuits", "circuits"}, {"To buy", "buy"}, {"Signals", "signals"},
+	for i, p in ipairs({{"Circuits", "circuits"}, {"To buy", "buy"}, {"Signals", "signals"},
+			{"Sizes", "sizes"},
 			{"Warnings" .. (#warnings > 0 and " (" .. shown .. (hid > 0 and ", " ..
 			hid .. " hidden" or "") .. ")" or ""), "warnings"}}) do
+		-- (two rows in the pane: five ran past a phone's edge)
+		if pane and i == 4 then
+			top = panel.row(w)
+		end
 		panel.keep(function() return panel.button(top, p[1], function()
 			S.elec.page = p[2]
 			refresh_panels()
@@ -2484,6 +2489,9 @@ function E.elec_window()
 		end
 		return
 	end
+	if S.elec.page == "sizes" then
+		return E.elec_sizes(w)
+	end
 	if S.elec.page == "signals" then
 		-- The conductors' notation and every control group's letter (in
 		-- the View panel they stretched it past ~20 groups)
@@ -2513,7 +2521,7 @@ function E.elec_window()
 		-- the pane)
 		local st = settings()
 		local cables = "Cables: " .. st.el_slack .. " mm slack a box end, " ..
-				st.el_waste .. " % waste (Plan settings)"
+				st.el_waste .. " % waste (Sizes)"
 		panel.label(w, pane and pane_lines(cables) or cables)
 		-- (the buttons a row of their own: beside the text the second
 		-- ran past the window's edge)

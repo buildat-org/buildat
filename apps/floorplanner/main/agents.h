@@ -428,7 +428,7 @@
 				"lines: \"*\" on an automatic name), warnings: [{kind, id, "
 				"text}], listing "
 				"(To buy: [{kind, item, qty, unit, notes}]), listing_csv (the "
-				"same CSV the Circuits window's Export gives)}}.",
+				"same CSV the Lists window's Export gives)}}.",
 				R"({"type": "object", "properties": {"plan": {"type": "string"}},
 				"required": ["plan"]})"},
 			{"get_view",

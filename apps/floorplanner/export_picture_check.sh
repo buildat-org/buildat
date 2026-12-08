@@ -62,7 +62,7 @@ frames 2
 mouse_up left
 frames 5
 event fp_elec sel elec_before
-click Button "Circuits*"
+click Button "Lists*"
 frames 5
 click Button "To buy"
 frames 5

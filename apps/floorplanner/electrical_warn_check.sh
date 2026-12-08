@@ -48,7 +48,7 @@ event fp_elec warnings made
 screenshot $t/markers.png
 event fp_elec view 7500 2000 3000 select
 frames 5
-click Button "Circuits (10)"
+click Button "Lists (10)"
 frames 5
 click Button "Warnings (10)"
 frames 5

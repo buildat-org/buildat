@@ -328,7 +328,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		// ([FP_CONDUIT_AUTO_SIZE]) and the largest, a run needing more warned
 		// ([FP_CONDUIT_RANGE], 50 the largest standard one)
 		// simplified: picks (switch and outlet as Finnish practice, the
-		// rest guesses), each the user's to change in Plan settings
+		// rest guesses), each the user's to change in Lists, Sizes
 		{"el_h_switch", 0, 10000, 1050},
 		{"el_h_outlet", 0, 10000, 300},
 		{"el_h_device", 0, 10000, 1050},
@@ -340,7 +340,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"el_conduit_max", 5, 200, 50},
 		// The listing's cable: a slack at each box end and a waste on the
 		// whole length ([FP_ELECTRICAL] stage 2)
-		// simplified: picks, the user's to change in Plan settings
+		// simplified: picks, the user's to change in Lists, Sizes
 		{"el_slack", 0, 5000, 300},
 		{"el_waste", 0, 100, 10},
 		// The Electrical view's look, the plan's so that a printout's is

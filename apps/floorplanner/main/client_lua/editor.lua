@@ -3629,7 +3629,7 @@ local function build_toolbar()
 					return
 				end
 				S.layouts_open = not S.layouts_open
-				-- In the Circuits window's place ([FP_ELECTRICAL])
+				-- In the Lists window's place ([FP_ELECTRICAL])
 				S.circuits_open = S.circuits_open and not S.layouts_open
 				log:info("Layouts menu " .. (S.layouts_open and "shown" or "closed"))
 				refresh_panels()
@@ -4842,11 +4842,22 @@ build_palette = function()
 		return E.elec_view_panel(palette_win)
 	end
 	-- [FP_MODE_DROPDOWN] Exterior keeps the palette (its materials are
-	-- the facade's); its View options (roofs, the foundation, the ground:
-	-- [FP_ROOF_PARTS]) to go here when it has some
+	-- the facade's)
 	if panel.folded("palette") then
 		palette_win.visible = false
 		return
+	end
+	-- [FP_SETTINGS_TO_MODES] Exterior's Site (north, the daylight, the
+	-- sky), opened over the palette
+	if S.mode == "exterior" then
+		panel.keep(function() return panel.mark(panel.button(palette_win, "Site",
+				function()
+			S.site_open = not S.site_open
+			refresh_panels()
+		end, S.site_open), S.site_open and "▲" or "▼") end)
+		if S.site_open then
+			E.site_fields(palette_win, refresh_panels)
+		end
 	end
 	-- **The palette folds to its title** (user): a click on the title
 	-- row, or a right click that clears the selection, folds it, and it

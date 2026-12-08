@@ -23,7 +23,7 @@
 --     "..."), the pane, the touch bar's buttons (Undo, Redo, Delete, Angle,
 --     Use and Sit in Walk, Cancel) and a status line. The panes are the editor's
 --     windows: Tools (the toolbar less its views and Menu), Palette,
---     Properties, Layouts, Circuits (Electrical's, [FP_TOUCH_ELEC]) and a
+--     Properties, Layouts, Lists (Electrical's, [FP_TOUCH_ELEC]) and a
 --     dialog (the colour picker, Replace, Fit to samples); "..." lists them
 --     and Menu (the pause menu). The pane follows what is done: Properties
 --     as something is selected or a tool other than Material is taken, the
@@ -92,7 +92,7 @@ M.sh = SH
 SH.TOUCH = 48
 local PAD = 6
 local TITLES = {tools = "Tools", palette = "Palette", props = "Properties",
-	layouts = "Layouts", circuits = "Circuits"}
+	layouts = "Layouts", circuits = "Lists"}
 local PANES = {"tools", "palette", "props", "layouts", "circuits", "dialog"}
 -- (viewing's: "filter" is the props pane showing Select's filter)
 local SHEETS = {"props", "filter", "palette", "layouts", "circuits", "tools",
