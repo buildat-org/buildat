@@ -82,6 +82,12 @@ C
 	drag 793 375 1250 750
 	echo "sync 5000"
 	echo "event fp_elec where box_refused"
+	# Dragged again and undone at once, the drag's edit in flight: back
+	# (not the step before it taken back)
+	echo "mouse_pos 793 375"; echo "frames 3"; echo "mouse_down left"; echo "frames 2"
+	echo "mouse_pos 793 450"; echo "frames 3"; echo "mouse_up left"
+	echo "event fp_elec undo"; echo "sync 5000"; echo "sync 5000"
+	echo "event fp_elec where box_quick"
 	# SJ-Outlet S selected on its curve at x 3700 (bowed north 210 mm
 	# there); a point added from the curve's middle (4352, 5770: the bow,
 	# 10 % of 2705, the chord to Outlet S's end 2.3 units of 107 mm off its
@@ -496,8 +502,9 @@ def changed(tag, key, value):
 changed("box_moved", "box Outlet S", "at 5950 5000, wall 6000,0+7000 side 0")
 changed("box_moved2", "box Outlet S", "at 5950 4500, wall 6000,0+7000 side 0")
 assert where("box_undone") == before and where("box_refused") == before
+assert where("box_quick") == before, where("box_quick")
 moved = re.findall(r"fp elec: box moved(: [^\n]*| done)", log)
-assert moved == [" done"] * 2 + [": " + server[-1]] + [" done"] * 4 and tries[-1][1] in moved[2], moved
+assert moved == [" done"] * 2 + [": " + server[-1]] + [" done"] * 5 and tries[-1][1] in moved[2], moved
 # SJ-Outlet S: a point from its middle at (4337, 6498) ((4353, 6500), 4400
 # to the 100 mm grid, onto the drawn chord's bisector: Outlet S's end
 # turned toward it on its symbol's circle, [FP_RUN_END_AT_SYMBOL]), moved
