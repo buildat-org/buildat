@@ -616,7 +616,10 @@ function M.build_ground()
 	M.tree_ground = W((flat and 0 or M.ground_y(cx, cz)) + wr.y)
 	-- [FP_TREELINE_SLOPE] And over it the ground's at the disc's edge in
 	-- the sky's 8 directions (PhysicalSky.glsl's cTreeFoot0/1), in the
-	-- current layout's frame: angle -pi + i * pi / 4 from +X toward +Z
+	-- current layout's frame: angle -pi + i * pi / 4 from +X toward +Z.
+	-- simplified: the directions are the current layout's (the sky turns
+	-- with it), so a turned layout's feet are taken along its own axes;
+	-- checked with an unturned one only
 	-- round the disc's middle (cx, cz)
 	local feet = {}
 	local mx, _, mz = place.point(place.rel(place.WORLD, cur), cx, 0, cz)
@@ -631,6 +634,8 @@ function M.build_ground()
 		feet[i + 1] = fy
 	end
 	M.tree_feet = feet
+	-- (the reflection cube's camera height, taken with them)
+	M.tree_cam_y = S.pos.y
 	local col = pbr and M.ground_row or tech and magic.Color(0.6, 0.6, 0.6) or
 			magic.Color(0.85, 0.85, 0.83)
 	M.ground_col_v = col

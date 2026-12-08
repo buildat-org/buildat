@@ -124,6 +124,9 @@ uniform float cTreeGround;
 // (a sloping ground; unset, 0, the foot is cTreeGround all round)
 uniform vec4 cTreeFoot0;
 uniform vec4 cTreeFoot1;
+// 1: the forest's body reaches down past its foot, under a ground that
+// ends at it (a view with the ground drawn); unset, 0, it ends at the foot
+uniform float cTreeBodyDown;
 
 // How far below the horizon the sky darkens into the ground haze
 const float HAZE_DEPTH = 0.25;
@@ -522,9 +525,11 @@ void PS()
             // Raised to where the crowns are, no sky seen through (user)
             float body_top = 0.72 + 0.15 * SkyNoise(vec2(p.x * 1.3, 1.0)) +
                     0.06 * SkyNoise(vec2(p.x * 7.0, 2.0));
-            // Down to the window's bottom (-0.5) under its foot: no sky
-            // between it and the ground's edge where the ground slopes
-            float body = 1.0 - smoothstep(body_top - aa, body_top + aa, p.y);
+            // With cTreeBodyDown down to the window's bottom (-0.5) under
+            // its foot: no sky between it and the ground's edge where the
+            // ground slopes
+            float body = (1.0 - smoothstep(body_top - aa, body_top + aa, p.y)) *
+                    max(step(0.0, p.y), cTreeBodyDown);
             if(mid.x > back.x)
                 back = mid;
             back.x = max(back.x, body);

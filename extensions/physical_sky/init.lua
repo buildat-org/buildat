@@ -863,6 +863,7 @@ function M.new_cube(material)
 	local box = node:CreateComponent("Skybox")
 	box:SetModel(magic.cache:GetResource("Model", "Models/Box.mdl"))
 	box.material = material
+	self.box = box
 
 	-- Half floats: the sky is drawn in HDR at the reference's radiances
 	-- (several times white, see [PBR_FIT]) and eight bits would clip it
@@ -884,6 +885,7 @@ function M.new_cube(material)
 	self.surfaces = {}
 	for i, f in ipairs(FACES) do
 		local cam_node = self.scene:CreateChild("Face" .. i)
+		self["face" .. i] = cam_node
 		cam_node.direction = magic.Vector3(f.dir[1], f.dir[2], f.dir[3])
 		local camera = cam_node:CreateComponent("Camera")
 		camera.fov = 90

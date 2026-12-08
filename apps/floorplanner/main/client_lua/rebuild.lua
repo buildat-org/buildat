@@ -2559,6 +2559,13 @@ function M.set_tree_ground(mat)
 	mat:SetShaderParameter("TreeGround", M.tree_ground or 0)
 	mat:SetShaderParameter("TreeFoot0", magic.Color(f[1], f[2], f[3], f[4]))
 	mat:SetShaderParameter("TreeFoot1", magic.Color(f[5], f[6], f[7], f[8]))
+	mat:SetShaderParameter("TreeBodyDown", 1)
+	-- The cube again (daylight.lua's flush()) when these change: a new cell
+	if M.sky then
+		M.sky.cam_y = M.tree_cam_y
+		M.sky.extra = string.format("%s %.2f %.2f %s", tostring(M.sky.treeline),
+				M.tree_ground or 0, M.tree_cam_y or 0, table.concat(f, " "))
+	end
 end
 function M.apply_daylight()
 	local pbr = M.pbr_now()
@@ -2633,10 +2640,11 @@ function M.apply_daylight()
 	M.room_bounce(tx, h, tz, light)
 	M.sky:set(tx, h, tz, h, light)
 	-- A changed treeline is in the reflections at once, not when the sun
-	-- next moves
+	-- next moves (flush()'s extra)
 	if M.sky.treeline ~= st.treeline then
 		M.sky.treeline = st.treeline
-		M.sky.cube:update()
+		M.set_tree_ground(M.sky.material)
+		M.sky:flush()
 	end
 	for _, m in ipairs(M.palette_mats()) do
 		m:SetShaderParameter("SunToward", magic.Vector3(tx, h, tz))

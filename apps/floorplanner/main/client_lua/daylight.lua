@@ -244,7 +244,9 @@ function M.new_sky(scene)
 		mat:SetShaderParameter(name, v)
 	end
 	mat:SetShaderParameter("CloudWind", magic.Vector2(0.004, 0))
-	local cube = physical_sky.new_cube(mat)
+	-- The cube draws a copy of mat (sync()): the treeline's body ends at
+	-- its foot there, there being no ground in the cube's scene
+	local cube = physical_sky.new_cube(mat:Clone())
 	local self = {node = node, material = mat, cube = cube, texture = cube.texture}
 	local last = nil
 	function self:set(tx, ty, tz, h, light)
@@ -286,15 +288,29 @@ function M.new_sky(scene)
 	-- out from here, one a frame (cube:tick()). Without it none ever did
 	-- after new_cube's first six. The first set() asks for none: new_cube
 	-- has all six drawn on that frame already.
+	-- self.extra: more that redraws it (floorplanner's treeline and its
+	-- feet, the camera's height, which change as it crosses 10 m cells)
 	function self:flush()
 		local now = buildat.get_time_us()
-		if self.want ~= last and now - (self.cube_t or 0) > 250000 then
+		local want = self.want .. " " .. (self.extra or "")
+		if want ~= last and now - (self.cube_t or 0) > 250000 then
+			self:sync()
 			if last then
 				cube:update()
 			end
-			last, self.cube_t = self.want, now
+			last, self.cube_t = want, now
 		end
 		cube:tick()
+	end
+	-- The cube's copy of mat as it is now, its cameras at the real one's
+	-- height (self.cam_y) so the treeline stands where the view's does
+	function self:sync()
+		local c = mat:Clone()
+		c:SetShaderParameter("TreeBodyDown", 0)
+		cube.box.material = c
+		for i = 1, 6 do
+			cube["face" .. i].position = magic.Vector3(0, self.cam_y or 0, 0)
+		end
 	end
 	function self:show(on)
 		node.enabled = on

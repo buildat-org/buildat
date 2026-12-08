@@ -301,16 +301,19 @@ for name, yaw in (("uphill", 90), ("downhill", 270)):
     im = Image.open("%s/%s.png" % (t, name)).convert("RGB")
     W_, H_ = im.size
     # (columns clear of the panels) up from the bottom over the lawn, green;
-    # the first row past it the trees', dark beside the sky above them
+    # the three rows past it the trees': grey, not bluer than green as the
+    # sky and its haze are, and no brighter than the lawn under them
     for x in (W_ // 2 - 100, W_ // 2, W_ // 2 + 100):
         col = [im.getpixel((x, y)) for y in range(H_)]
         y = H_ * 3 // 5  # (over the hints at the bottom)
         while y > 0 and col[y][1] > max(col[y][0], col[y][2]) + 15:
             y -= 1
-        sky = max(sum(c) for c in col[max(0, y - 150):y + 1])
-        if y < 150 or sum(col[y]) > 0.8 * sky:
-            fail("%s: row %d over the lawn in column %d %s, not the trees "
-                 "(the sky above %d)" % (name, y, x, col[y], sky))
+        lawn = sum(col[y + 1])
+        for y2 in range(y - 2, y + 1):
+            c = col[y2]
+            if y < 150 or c[2] - c[1] >= 12 or sum(c) > lawn + 30:
+                fail("%s: row %d over the lawn (row %d %s) in column %d %s: "
+                     "not the trees" % (name, y2, y + 1, col[y + 1], x, c))
 print("ok: from 1.6 m up the slope and down it, no sky-coloured row between the "
       "lawn and the trees", flush=True)
 
