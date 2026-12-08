@@ -239,6 +239,11 @@ function M.dropdown_lit(drop, i, key)
 	return drop
 end
 
+-- One no longer lit, taken down with its window
+function M.unlight(key)
+	lit[key] = nil
+end
+
 function M.relight()
 	for key, d in pairs(lit) do
 		local ok, sel, up = pcall(function() return d.selected, d.showPopup end)

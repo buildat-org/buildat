@@ -99,7 +99,8 @@ echo "ok: Exterior kept over a rejoin; an old electrical = 1 opens in Electrical
 
 mkfifo "$t/fifo"
 BUILDAT_TOUCH=1 run - "$t/f3.log" 412x900 u3 < "$t/fifo" &
-CHECK_PIDS+=($!)
+client=$!
+CHECK_PIDS+=($client)
 python3 -I - "$t/f3.log" "$t/fifo" "$t" <<'PY' || fail "touch ($t/f3.log)"
 import re, sys, time
 from PIL import Image, ImageStat
@@ -216,5 +217,5 @@ print("the bar's dropdown's inside, picked and after the popup closed:", a, b)
 check(max(abs(u - v) for u, v in zip(a, b)) < 6, "the bar's dropdown lit after its popup closed")
 send("quit")
 PY
-wait
+wait "$client" || fail "the touch drive's client ($t/f3.log)"
 echo "PASS: the mode dropdown: Floor, Electrical and Exterior, their rows and panels, lit after a popup closed, J, kept over a rejoin, the old key; the touch bar's, the Tools pane's, the editing bar's"
