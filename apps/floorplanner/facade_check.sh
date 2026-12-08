@@ -19,10 +19,15 @@
 #      kept, Paint inside; the facade on the ground floor's layout; in 3D,
 #      unlit, the east side Brick on both floors, the south side Wood
 #      below and Brick above;
+#      the band between the floors (2600 to 3000) in the face's material,
+#      in the log and in 3D (lit: not shaded by the rooms' shadow slab,
+#      which stays inside banded walls only); none on the U, with no
+#      floor over it;
 #      a new wall joined to the house: its faces 0, a lone one not;
 #   3. undone (Ctrl+Z) as made, redone (Ctrl+Y) as in 2;
 #   4. exported and imported as fa2: as in 2; the Facade panel's None:
-#      no facade, the faces with none of their own drawn plain;
+#      no facade, the faces with none of their own drawn plain; the floor
+#      above to a group of its own: no band;
 #   5. [FP_TOOLBAR_BY_MODE] Floor 2 current: Object picked in Exterior, or
 #      Voxels picked in Floor and then Exterior: the ground floor current,
 #      Floor 2 again on going back to Floor; a second y 0 floor (Ground 2)
@@ -71,13 +76,20 @@ def ctrl(k):
     send("keydown ctrl", "frames 2", "keypress " + k, "frames 2", "keyup ctrl")
 # The walls as drawn: sorted (floor, inside, outside, out flags), and each
 # layout's facade
+bands = []
 def dump():
     r = step(r"fp_facade: (layout [^\n]*)", "sync 5000", "frames 5", "event fp_facade").group(1)
     walls, lays = [], []
+    bands.clear()
     for part in r.split("; "):
         k = part.split(" ")
         if k[0] == "wall":
             walls.append((int(k[3]), k[5], k[7], k[9], k[11], k[12]))
+            if k[14] != "-":
+                # (the band's floor, its outside face's material, its span)
+                bands.append((int(k[3]), k[5] if k[9] == "10" else k[7], k[14]))
+        elif k[0] == "slab":
+            bands.append((int(k[3]), "slab", k[5]))
         else:
             lays.append((int(k[2]), k[4]))
     return sorted(walls), sorted(lays)
@@ -143,6 +155,18 @@ want = plan(True)
 got = dump()
 if got != want:
     fail("the facade set: %s" % (got,))
+bands.sort()
+# (the house's four under the floor above; the U, with nothing over it,
+# none; the house room's shadow slab inside its banded walls, the U's and
+# the floor above's out past theirs)
+want_bands = sorted([(0, B, "2600-%d" % F2)] * 3 + [(0, W, "2600-%d" % F2)] +
+                    [(0, "slab", "-20,-20,-20,-20"), (0, "slab", ",".join(["-300"] * 8))] +
+                    [(F2, "slab", "-300,-300,-300,-300")] * 2)
+if bands != want_bands:
+    fail("the bands: %s" % (bands,))
+print("ok: the bands between the floors: the house's outside walls under the floor above, "
+      "in the facade, the Wood one in Wood; none on the U with nothing over it, the top floor, "
+      "the annex, the fence; the shadow slab inside banded walls only", flush=True)
 print("ok: one click: both floors' outside faces 0 and drawn Brick, the Wood one, the "
       "insides, the annex and the fence kept, the U in it too", flush=True)
 # New walls: a lone one past the fence keeps the picked Brick; one from
@@ -160,13 +184,20 @@ print("ok: a new wall joined to the house takes the facade, a lone one not", flu
 # (no tool's highlight in the shots)
 send('click Button "Select (V)"', "frames 3")
 cam(9000, 4000, -6000, 315, 12)
-shot("outside")
+# Lit: the south band as bright as the Wood wall under it (the rooms'
+# shadow slab not poking out through it)
+lo, hi = [shot("outside").getpixel(q) for q in px((2000, 1300, -60), (2000, 2800, -60))]
+if sum(hi) < 0.8 * sum(lo):
+    fail("lit: the band %s darker than the wall %s" % (hi, lo))
+print("ok: lit: the band %s as the wall %s" % (hi, lo), flush=True)
 step("fp_door: unlit", "event fp_door unlit")
-cam(12000, 3000, 1500, 270, 0)
-e = [classify(shot("east").getpixel(q)) for q in px((4060, 1300, 1500), (4060, F2 + 1300, 1500))]
-cam(2000, 3000, -10000, 0, 0)
-s = [classify(shot("south").getpixel(q)) for q in px((2000, 1300, -60), (2000, F2 + 1300, -60))]
-if (e, s) != (["Brick", "Brick"], ["Wood", "Brick"]):
+cam(12000, 2800, 1500, 270, 0)
+e = [classify(shot("east").getpixel(q)) for q in px((4060, 1300, 1500), (4060, 2800, 1500),
+                                                     (4060, F2 + 1300, 1500))]
+cam(2000, 2800, -10000, 0, 0)
+s = [classify(shot("south").getpixel(q)) for q in px((2000, 1300, -60), (2000, 2800, -60),
+                                                     (2000, F2 + 1300, -60))]
+if (e, s) != (["Brick"] * 3, ["Wood", "Wood", "Brick"]):
     fail("drawn: east %s, south %s" % (e, s))
 print("ok: drawn: east %s, south %s" % (e, s), flush=True)
 
@@ -230,6 +261,13 @@ step("fp_view", "event fp_view g2")
 if re.search("Exterior: to the ground|Exterior left: back", text()[m:]):
     fail("Ground 2 current: switched away")
 print("ok: Exterior's Object and Voxels on the ground floor", flush=True)
+# A single-floor building: no band
+if step(r"fp_facade: solo (\S*)", "event fp_facade solo").group(1):
+    fail("solo: " + text()[-300:])
+dump()
+if [b for b in bands if b[1] != "slab" or "-20" in b[2].split(",")]:
+    fail("single-floor bands: %s" % (bands,))
+print("ok: the floor above in a group of its own: no band", flush=True)
 send("quit")
 PY
 wait "$cli" || fail "the client ($t/f.log)"
