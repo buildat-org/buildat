@@ -31,6 +31,33 @@ local P = nil
 -- wall face with no material of its own (0) is drawn in. Set by rebuild()
 -- for each layout.
 local facade = 0
+-- [FP_FACADE_BAND] The next floor up of the building, over this one's y
+-- (mm), or nil: house walls' outside faces go up to it. Set as facade,
+-- with band_over: the floors at that level, {r = place.rel of it from this
+-- one, rooms = {outline, ...} in its own frame}
+local band, band_over = nil, {}
+-- Whether a floor above stands over a point of this one, to within tol mm
+local function band_covers(x, z, tol)
+	for _, a in ipairs(band_over) do
+		local ux, _, uz = place.unpoint(a.r, x, 0, z)
+		for _, pts in ipairs(a.rooms) do
+			if geom.point_in_polygon(ux, uz, pts) then
+				return true
+			end
+			for i = 1, #pts do
+				local q = pts[i % #pts + 1]
+				if select(4, geom.nearest_on_segment(ux, uz, pts[i][1], pts[i][2],
+						q[1], q[2])) <= tol then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+-- [FP_FACADE_BAND] Each room's shadow slab edges as built (mm past its
+-- outline), for a check
+M.slab_offs = {}
 -- The material each picture file has: file -> one of IMAGE_MATERIALS
 local image_materials = {}
 local images_used = 0
@@ -1708,6 +1735,23 @@ local function build_layout(seen_voxels, wells)
 		M.wall_faces[id] = {left = left, right = right, out_left = out(1),
 				out_right = out(-1), house = house[grp_of[id]],
 				group = E.doc.ents[S.view_layout].strs.group}
+		-- [FP_FACADE_BAND] The strip between floors, as the wall goes on up
+		-- (its inside face hidden over the ceiling); full-height house walls
+		-- with a face outside only, where a room of the floor above stands
+		-- over the wall's middle
+		-- simplified: a wall partly under the floor above is all banded or
+		-- not by its middle; a room's own ceiling over the plan's is not
+		-- looked at (the band starts at the wall's top)
+		local wf = M.wall_faces[id]
+		if band and wf.house and y1 >= settings().ceiling and y1 < band and
+				(wf.out_left or wf.out_right) and band_covers((wd.ax + wd.bx) / 2,
+				(wd.az + wd.bz) / 2, wd.thickness + 20) then
+			local g = geometry(P.walls)
+			extrude(g, o.pts, o.sides, y1, band, cols, false)
+			commit(g, lit_material)
+			wf.band = {y1, band}
+			E.solids[#E.solids + 1] = {pts = o.pts, y0 = y1, y1 = band}
+		end
 		local f = wall_frame(id)
 		local list = holes[id] or {}
 		table.sort(list, function(a, b) return a.c < b.c end)
@@ -1791,11 +1835,18 @@ local function build_layout(seen_voxels, wells)
 			commit(cg, lit_material)
 			-- A slab over it for the sun's shadow alone, 300 mm thick and
 			-- out past the walls: the thin wall tops and the ceiling
-			-- leaked a line of daylight where they meet ([FP_DAYLIGHT])
+			-- leaked a line of daylight where they meet ([FP_DAYLIGHT]);
+			-- [FP_FACADE_BAND] on an edge whose wall has a band, the wall
+			-- goes on up past that seam, so the slab stays inside its outer
+			-- face (out past it it shaded the band)
+			-- simplified: 20 mm into the wall, as thin as walls go
 			local offs = {}
 			for i = 1, #r.pts do
-				offs[i] = -300
+				local wid = wall_between(r.ids[i], r.ids[i % #r.ids + 1])
+				local wf = wid and M.wall_faces[wid]
+				offs[i] = wf and wf.band and -20 or -300
 			end
+			M.slab_offs[id] = offs
 			local slab_pts = geom.inset(r.pts, offs)
 			-- (none under a roof part, [FP_ROOF_PARTS]: it stood through a
 			-- slope near the eaves, a dark line on it; the part shades the
@@ -2157,7 +2208,7 @@ rebuild = function()
 	end
 	E.built, E.ebox_nodes = {}, {}
 	-- (M.shadow_slabs: the rooms' shadow slabs built, for a check)
-	M.wall_faces, M.roofs, M.shadow_slabs = {}, {}, 0
+	M.wall_faces, M.slab_offs, M.roofs, M.shadow_slabs = {}, {}, {}, 0
 	local cur = place.current()
 	local order = {}
 	for _, l in ipairs(E.doc.of_type("layout")) do
@@ -2207,8 +2258,29 @@ rebuild = function()
 		foundation = l.ints.y > 0 and l.ints.y == lowest[l.strs.group] and
 				{h = l.ints.y, mat = l.ints.mat_foundation} or nil
 		facade = M.facade_of(l.strs.group).ints.mat_facade
+		for _, u in ipairs(order) do
+			if u.strs.group == l.strs.group and u.ints.y > l.ints.y then
+				band = math.min(band or math.huge, u.ints.y - l.ints.y)
+			end
+		end
+		for _, u in ipairs(order) do
+			if band and u.strs.group == l.strs.group and u.ints.y == l.ints.y + band then
+				local rooms = {}
+				for _, rm in ipairs(E.doc.of_type("room")) do
+					local ns = rm.lists.nodes
+					if #ns >= 3 and E.doc.ents[ns[1]].ints.layout == u.id then
+						local pts = {}
+						for k, n in ipairs(ns) do
+							pts[k] = {E.doc.ents[n].ints.x, E.doc.ents[n].ints.z}
+						end
+						rooms[#rooms + 1] = pts
+					end
+				end
+				band_over[#band_over + 1] = {r = place.rel(u.ints, l.ints), rooms = rooms}
+			end
+		end
 		build_layout(seen_voxels, wells[l.id])
-		foundation, facade = nil, 0
+		foundation, facade, band, band_over = nil, 0, nil, {}
 		for _, sd in ipairs(E.solids) do
 			local pts = {}
 			for k, q in ipairs(sd.pts) do
