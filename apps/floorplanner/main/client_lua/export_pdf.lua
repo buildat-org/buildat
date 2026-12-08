@@ -505,14 +505,15 @@ local function clip(pts, b)
 	return pts
 end
 
--- [FP_PDF_ROOM_SPLIT] **A room's pages**: one at 1:20 where it fits
--- (either way), else at 1:25 (the fit's scales: the finest that fits);
--- too big for that, the fewest parts of a grid at 1:25 (the last), the
--- room's extent and PAD cut into equal windows overlapping by OVERLAP, top row first, each a page "name (k/n)" round
--- its window. A part's cut (its window less the overlap's half; none at
--- the room's outer edges) holds its boxes, and its poly (the room in its
--- cut) is where its runs' markers go; a part with none of the room (an L's
--- corner) no page, the rest numbered k/n. ([FP_PDF_PAGE_SETUP] a page's
+-- [FP_PDF_ROOM_SPLIT] **A room's pages**: one at the finest of the fit's
+-- scales where it fits (either way; [FP_PDF_SCALE_STEPS] Normal 1:20,
+-- 1:25; Tight 1:25 to 1:50; Sparse 1:10 to 1:20); too big for the last,
+-- the fewest parts of a grid at the last, the room's extent and PAD cut
+-- into equal windows overlapping by OVERLAP, top row first, each a page
+-- "name (k/n)" round its window. A part's cut (its window less the
+-- overlap's half; none at the room's outer edges) holds its boxes, and its
+-- poly (the room in its cut) is where its runs' markers go; a part with
+-- none of the room (an L's corner) no page, the rest numbered k/n. ([FP_PDF_PAGE_SETUP] a page's
 -- rooms' polys by id, polys: on a room page, several on a shared one)
 local function room_parts(rm, x0, z0, x1, z1)
 	local pts = E.room_data[rm.id].pts
@@ -2813,7 +2814,11 @@ local function plan_pages()
 	-- nearest first, each on a page of its own at the page's scale where
 	-- all of them fit it together at that scale; a room taken, or whose
 	-- turn has come, none's again. The page titled with their names, its
-	-- polys theirs, a run between them none's exit
+	-- polys theirs, a run between them none's exit. [FP_PDF_SCALE_STEPS]
+	-- In a fit with a ladder (Tight, Sparse) a room on another of its
+	-- steps too, the page then at the coarser of the two where they fit
+	-- (never coarser than the coarser room's own: rooms not tiny); Normal's
+	-- 1:20 and 1:25 rooms each with their own scale's alone, as before
 	-- (outlines apart: their corners' least distance to the other's edges,
 	-- exact for outlines that do not cross; rooms do not)
 	local function apart(a, b)
@@ -2838,7 +2843,8 @@ local function plan_pages()
 		while pg do
 			local best, bd
 			for _, o in ipairs(rooms) do
-				if o.parts and #o.parts == 1 and not o.taken and not tried[o] and o.parts[1].n == pg.n then
+				if o.parts and #o.parts == 1 and not o.taken and not tried[o] and
+						(o.parts[1].n == pg.n or #ROOM_SCALES > 2) then
 					for _, m in ipairs(on) do
 						local g = apart(E.room_data[m.id].pts, E.room_data[o.id].pts)
 						if g <= 500 and (not bd or g < bd) then
@@ -2854,8 +2860,9 @@ local function plan_pages()
 			local b = best.ext
 			local u = {math.min(e[1], b[1]), math.min(e[2], b[2]), math.max(e[3], b[3]),
 				math.max(e[4], b[4])}
-			if fit({}, u[1], u[2], u[3], u[4], {pg.n}) then
-				fit(pg, u[1], u[2], u[3], u[4], {pg.n})
+			local n = math.max(pg.n, best.parts[1].n)
+			if fit({}, u[1], u[2], u[3], u[4], {n}) then
+				fit(pg, u[1], u[2], u[3], u[4], {n})
 				e, best.taken, pg.polys[best.id] = u, "shared", E.room_data[best.id].pts
 				on[#on + 1], names[#names + 1] = best, best.name
 			end

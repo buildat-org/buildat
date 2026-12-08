@@ -1791,6 +1791,9 @@ for run, path, em, sign in ((r7, p7, 2.1, 1), (r8, p8, 3.0, -1)):
 # [FP_PDF_SCALE_STEPS] Tight's in-between scales: the living room (6.6 x
 # 4.6 m with its pad: at 1:25 too high for a landscape page's 166 mm) at
 # 1:30, the hall (9.6 x 6.6 m) at 1:40, each on one page; neither at 1:50
+# (the hall's 165 mm high in 166: a 1 mm margin, so a change to PAD, the
+# frame's strip or BAND may push it to 1:50). No cross-step share here:
+# room 1 with room 2 or room 3 too big at 1:30, the 1:25 rooms 6-8 far
 tight = room_pages(r7)
 assert tight.get("room 1", (0, 0))[1] == 30 and tight.get("room 4", (0, 0))[1] == 40, tight
 print("  Tight: room 1 at 1:30 on page %d, room 4 at 1:40 on page %d" % (tight["room 1"][0],
