@@ -19,9 +19,19 @@
 #      gables in the facade), a drag moves it, Del deletes it, a click
 #      off it lets go and on it selects it; undone (Ctrl+Z) and redone
 #      (Ctrl+Y);
+#   3b. [FP_ROOF_HANDLES] the selected part's handles: a corner drag
+#      resizes both ways snapped to the grid, an edge one way, a drag
+#      inside near a corner resizes from it, under
+#      100 mm refused, one undo each; the guide line over the selected
+#      part, a handle, an unselected one and none; a drag from an
+#      unselected part's corner draws a new part; a drag from the middle
+#      moves it (a 1 m part's too, zoomed out); a side typed off the grid
+#      lands on it after a drag; over another part's corner, a drag in
+#      the zone resizes, a click selects the other (the guide says both);
 #   4. exported and imported as ro2: the parts' fields as before.
 # Shots (KEEP_TMP=1 keeps them): plan.png (2D, Exterior), t.png (the T
-# from the south-west, lit), shed.png (the shed from the east, lit).
+# from the south-west, lit), shed.png (the shed from the east, lit),
+# handles.png (2D, the selected part's handles).
 #   apps/floorplanner/roof_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -227,6 +237,137 @@ if sorted(dump()[0]) != sorted(moved):
 print("ok: the Roof tool: a part drawn by a drag on the grid, moved, deleted, "
       "selected by a click; undo, redo", flush=True)
 
+# [FP_ROOF_HANDLES] the moved part (x 13000..17000, z 0..3000) by its
+# handles; the guide line over a part and off them
+# (the view moved off the panels: the Properties pane is on the right)
+step("fp_roof: view", "event fp_roof view 18000 3000 30000")
+def guide(p):
+    send("mouse_pos %d %d" % px(p)[0], "frames 3")
+    return step(r"fp_roof: guide: (\d+) ([^\n]*)", "event fp_roof guide").groups()
+m = len(text())
+click(a)
+wait_new("fp roof: none selected", m)
+# a drag from the unselected part's corner still draws a new part
+m = len(text())
+drag(*px((13000, 0, 3000), (11000, 0, 5000)))
+wait_new(r"fp roof: made \d+", m)
+if 11000 not in dump()[0]:
+    fail("drawn from a corner: %s" % (dump()[0],))
+ctrl("z")
+if dump()[0] != moved:
+    fail("drawn from a corner, undone: %s" % (dump()[0],))
+g = [guide(p)[1] for p in ((14500, 0, 1500), (11000, 0, 6000))]
+if g != ["click: select it; drag: draw a new part", "drag: draw a part"]:
+    fail("the guide unselected: %s" % (g,))
+m = len(text())
+click(px((14500, 0, 1500))[0])
+wait_new(r"fp roof: selected \d+", m)
+grid, g0 = guide((14500, 0, 1500))
+g1 = [guide(p)[1] for p in ((17000, 0, 3000), (16600, 0, 2600), (13300, 0, 1500),
+                             (14500, 0, 200))]
+if (g0, g1) != ("drag: move it", ["drag: move the corner"] * 2 + ["drag: move the edge"] * 2):
+    fail("the guide selected: %r, %r" % (g0, g1))
+shot("handles")
+grid = int(grid)
+# a corner handle: both axes, to the grid (37 mm off it)
+drag(*px((17000, 0, 3000), (18000 + 37, 0, 4000 - 37)))
+f = dump()[0][13000][0]
+if (f["x0"], f["z0"], f["x1"], f["z1"]) != (13000, 0, 18000, 4000) or grid > 1000:
+    fail("the corner handle (grid %d): %s" % (grid, f))
+# an edge handle: one axis
+drag(*px((13000, 0, 2000), (14000, 0, 2500)))
+f = dump()[0][14000][0]
+if (f["x0"], f["z0"], f["x1"], f["z1"]) != (14000, 0, 18000, 4000):
+    fail("the edge handle: %s" % (f,))
+# near a corner, inside the part: the corner by the pointer's move
+drag(*px((17600, 0, 3600), (18600, 0, 3600)))
+f = dump()[0][14000][0]
+if (f["x0"], f["z0"], f["x1"], f["z1"]) != (14000, 0, 19000, 4000):
+    fail("the corner zone: %s" % (f,))
+# under 100 mm refused, unchanged
+m = len(text())
+drag(*px((14000, 0, 2000), (19000, 0, 2000)))
+wait_new("A roof part is 100 mm a side at least", m)
+if dump()[0][14000][0] != f:
+    fail("a 0 mm resize: %s" % (dump()[0][14000][0],))
+ctrl("z")
+f = dump()[0][14000][0]
+if f["x1"] != 18000:
+    fail("the corner zone undone: %s" % (f,))
+ctrl("z")
+f = dump()[0].get(13000)
+if not f or (f[0]["x1"], f[0]["z1"]) != (18000, 4000):
+    fail("the edge resize undone: %s" % (dump()[0],))
+ctrl("z")
+if dump()[0] != moved:
+    fail("the corner resize undone: %s" % (dump()[0],))
+# the inner area moves it
+drag(*px((15000, 0, 1500), (16000, 0, 1500)))
+f = dump()[0].get(14000)
+if not f or (f[0]["x1"], f[0]["z1"]) != (18000, 3000):
+    fail("moved from the middle: %s" % (dump()[0],))
+ctrl("z")
+# a side typed off the grid lands on it after an edge drag
+send('click LineEdit "17000"', "frames 3", "keypress End", "keydown shift",
+     "keypress Home", "keyup shift", "text 17037", "keypress Return")
+if dump()[0][13000][0]["x1"] != 17037:
+    fail("typed off the grid: %s" % (dump()[0][13000][0],))
+drag(*px((17037, 0, 1500), (17537, 0, 1500)))
+if dump()[0][13000][0]["x1"] != 17500:
+    fail("an off-grid side dragged: %s" % (dump()[0][13000][0],))
+ctrl("z")
+ctrl("z")
+if dump()[0] != moved:
+    fail("the off-grid drag undone: %s" % (dump()[0],))
+# a 1 m part zoomed out still moves from its middle
+m = len(text())
+drag(*px((20000, 0, 6000), (21000, 0, 7000)))
+wait_new(r"fp roof: made \d+", m)
+step("fp_roof: view", "event fp_roof view 18000 3000 90000")
+drag(*px((20500, 0, 6500), (22500, 0, 6500)))
+f = dump()[0].get(22000)
+if not f or (f[0]["x1"], f[0]["z0"]) != (23000, 6000):
+    fail("a small part zoomed out, moved: %s" % (dump()[0],))
+ctrl("z")
+ctrl("z")
+if dump()[0] != moved:
+    fail("the small part undone: %s" % (dump()[0],))
+# a T: a part across the selected one's east corner zone, outside it; the
+# drag resizes the selected one, a click selects the other
+step("fp_roof: view", "event fp_roof view 18000 3000 30000")
+m = len(text())
+drag(*px((20000, 0, 6000), (16500, 0, 2900)))
+wait_new(r"fp roof: made \d+", m)
+m = len(text())
+click(px((14500, 0, 1500))[0])
+wait_new(r"fp roof: selected \d+", m)
+k = 6 * 30000 // 1100 // 2
+g = guide((17000 + k, 0, 2950))[1]
+if g != "drag: move the corner; click: select that part":
+    fail("the guide in a zone over another part: %r" % (g,))
+m = len(text())
+click(px((17000 + k, 0, 2950))[0])
+r = wait_new(r"fp roof: selected (\d+)", m)
+m = len(text())
+click(px((14500, 0, 1500))[0])
+r2 = wait_new(r"fp roof: selected (\d+)", m)
+if r.group(1) == r2.group(1):
+    fail("a click in a zone over another part kept the selection")
+drag(*px((17000 + k, 0, 2950), (18000 + k, 0, 2950)))
+f = dump()[0]
+if f[13000][0]["x1"] != 18000:
+    fail("a drag in a zone over another part: %s" % (f,))
+ctrl("z")
+ctrl("z")
+if dump()[0] != moved:
+    fail("the T undone: %s" % (dump()[0],))
+step("fp_roof: view", "event fp_roof view 18000 3000 30000")
+print("ok: the handles: a corner both ways on the grid, an edge one way, a corner from inside its zone, under "
+      "100 mm refused, one undo each; the guide over a handle, the selected "
+      "part, another and none; a corner of an unselected part draws; the middle "
+      "moves it, a 1 m part's too zoomed out; an off-grid side lands on the grid; "
+      "in a zone over another part a drag resizes, a click selects it", flush=True)
+
 # 4. exported, imported as ro2
 before = dump()[0]
 m = step(r"fp notice: \w+: Exported to ([^\n]*\.fpplan)", 'click Button "Menu (Esc)"',
@@ -247,5 +388,5 @@ wait "$cli" || fail "the client ($t/f.log)"
 if grep -aq "stack traceback\|Crash: SIG" "$t/f.log"; then
 	fail "$(grep -a -m1 -A5 "stack traceback\|Crash: SIG" "$t/f.log")"
 fi
-[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{plan,t,shed,gable,slope}.png"
+[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{plan,handles,t,shed,gable,slope}.png"
 echo "PASS: roof parts: a T of two gables, a shed, a flat one, their meshes; the Roof tool; undo, export and import"
