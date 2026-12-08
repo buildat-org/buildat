@@ -5723,7 +5723,18 @@ local function build_lines(y)
 					e.leg = E.leader_pts(e.from, e.to, -b.sx, tm, e.nest)
 				end
 			end
-			list_order(es, {"along", "angle"}, function()
+			-- (more starting orders, the leaders as first drawn: by the
+			-- targets' z either way, their distance from the side, the angle
+			-- from the leg's end)
+			rows()
+			legs()
+			for _, e in ipairs(es) do
+				local p = e.leg[#e.leg - 1]
+				e.tz, e.ntz = e.to[2], -e.to[2]
+				e.tdx = math.abs(e.to[1] - e.from[1])
+				e.lang = math.atan2(e.to[2] - p[2], math.abs(e.to[1] - p[1]) + 1e-9)
+			end
+			list_order(es, {"along", "angle", "tz", "ntz", "tdx", "lang"}, function()
 				rows()
 				legs()
 			end, E.legs_cross)
