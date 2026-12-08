@@ -27,6 +27,10 @@ local walls_node, zone = E.walls_node, E.zone
 -- place.parts: layout id -> {walls = node, ...}, and P the one rebuild()
 -- builds
 local P = nil
+-- [FP_FACADE] The building's facade (a palette entry, 0 none): what a
+-- wall face with no material of its own (0) is drawn in. Set by rebuild()
+-- for each layout.
+local facade = 0
 -- The material each picture file has: file -> one of IMAGE_MATERIALS
 local image_materials = {}
 local images_used = 0
@@ -748,8 +752,8 @@ function M.wall_albedo(rd)
 		local l = geom.len(q[1] - p[1], q[2] - p[2])
 		local w = wid and E.doc.ents[wid]
 		-- The room is left of its counter-clockwise edges
-		local a = entry_albedo(w and (forward and w.ints.mat_left or
-				w.ints.mat_right))
+		local m = w and (forward and w.ints.mat_left or w.ints.mat_right)
+		local a = entry_albedo(m == 0 and facade or m)
 		sum.r, sum.g, sum.b = sum.r + a.r * l, sum.g + a.g * l, sum.b + a.b * l
 		len = len + l
 	end
@@ -1444,12 +1448,9 @@ end
 -- rebuild() for a building's lowest layout when it is above the ground,
 -- {h = its height in mm, mat = the palette entry}, else nil
 local foundation = nil
--- [FP_FACADE] The building's facade (a palette entry, 0 none): what a
--- wall face with no material of its own (0) is drawn in. Set by rebuild()
--- for each layout. M.wall_faces: wall -> {left, right (the materials
--- drawn), out_left, out_right (no room past the face, as a new wall's
--- face material is decided), group}, over the last rebuild's layouts
-local facade = 0
+-- [FP_FACADE] M.wall_faces: wall -> {left, right (the materials drawn),
+-- out_left, out_right (M.face_outside), group}, over the last rebuild's
+-- layouts
 M.wall_faces = {}
 
 -- The time since the last lap into M.laps[name], in ms, over a rebuild
@@ -1681,15 +1682,11 @@ local function build_layout(seen_voxels, wells)
 			right = row(right),
 			core = row(w.mat_core ~= 0 and w.mat_core or left),
 		}
-		local wd = E.wall_data[id]
-		local l = geom.len(wd.bx - wd.ax, wd.bz - wd.az)
-		local function out(sgn)
-			local d = (wd.thickness + 20) * sgn / math.max(l, 1)
-			return not room_at((wd.ax + wd.bx) / 2 - (wd.bz - wd.az) * d,
-					(wd.az + wd.bz) / 2 + (wd.bx - wd.ax) * d)
-		end
-		M.wall_faces[id] = {left = left, right = right, out_left = out(1),
-				out_right = out(-1), group = E.doc.ents[S.view_layout].strs.group}
+		local wd, segs = E.wall_data[id], M.outline_segs(id)
+		M.wall_faces[id] = {left = left, right = right,
+				out_left = M.face_outside(wd.ax, wd.az, wd.bx, wd.bz, 1, segs),
+				out_right = M.face_outside(wd.ax, wd.az, wd.bx, wd.bz, -1, segs),
+				group = E.doc.ents[S.view_layout].strs.group}
 		local f = wall_frame(id)
 		local list = holes[id] or {}
 		table.sort(list, function(a, b) return a.c < b.c end)

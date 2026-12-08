@@ -5,15 +5,19 @@
 # [FP_FACADE] A building's facade, set once over its floors. A local plan
 # fa (event fp_facade make): entries Paint, Brick and Wood; a 4 x 3 m room
 # on the ground floor and the same on a floor above it in its group, 100
-# mm walls Paint both sides, the ground floor's south wall Wood outside.
-#   1. as made: each wall's room side inside, the other outside; no
-#      facade;
+# mm walls Paint both sides, the ground floor's south wall Wood outside;
+# on the ground floor also a partition in the room and a room-less annex
+# of four walls; the floor above split in two rooms by a wall.
+#   1. as made: a face outside when rays out of it leave the building
+#      (the annex's outer faces too, its inner ones not; the partition
+#      and the wall between the rooms inside); no facade;
 #   2. Exterior, the Facade tool, Brick picked, one click on the ground
 #      floor's east wall outside (Paint): the walls as the rebuild drew
 #      them (event fp_facade) Brick outside on both floors, the Wood one
 #      kept, Paint inside; the facade on the ground floor's layout; in 3D,
 #      unlit, the east side Brick on both floors, the south side Wood
 #      below and Brick above;
+#      a new free-standing wall: its faces 0, undone;
 #   3. undone (Ctrl+Z) as made, redone (Ctrl+Y) as in 2;
 #   4. exported and imported as fa2: as in 2.
 # Shots (KEEP_TMP=1 keeps them): outside.png (lit, from the south-east),
@@ -66,7 +70,7 @@ def dump():
     for part in r.split("; "):
         k = part.split(" ")
         if k[0] == "wall":
-            walls.append((int(k[3]), k[5], k[7], k[9]))
+            walls.append((int(k[3]), k[5], k[7], k[9], k[11], k[12]))
         else:
             lays.append((int(k[2]), k[4]))
     return sorted(walls), sorted(lays)
@@ -99,11 +103,18 @@ if step(r"fp_facade: made (\S*)", "event fp_facade make").group(1):
     fail("the fixture: " + text()[-300:])
 F2 = 3000
 made = dump()
-want_made = (sorted([(0, "Paint", "Wood", "01")] + [(0, "Paint", "Paint", "01")] * 3 +
-                    [(F2, "Paint", "Paint", "01")] * 4), [(0, "-"), (F2, "-")])
+P, B, W = "Paint", "Brick", "Wood"
+def plan(fac):
+    out = (P, B, "01", P, "0") if fac else (P, P, "01", P, P)
+    inside = (P, P, "00", P, P)
+    return (sorted([(0, P, W, "01", P, W)] + [(0,) + out] * 3 + [(0,) + inside] +
+                   [(0,) + out] * 4 + [(F2,) + out] * 6 + [(F2,) + inside]),
+            [(0, B if fac else "-"), (F2, "-")])
+want_made = plan(False)
 if made != want_made:
     fail("as made: %s" % (made,))
-print("ok: as made, each wall's right face outside, no facade", flush=True)
+print("ok: as made: outside the outer walls' right faces (the room-less annex's too); "
+      "the partition and the wall between two rooms inside; no facade", flush=True)
 
 # 2. the Facade tool
 step("fp design mode: exterior", 'click DropDownList "fp_design_mode"',
@@ -117,12 +128,22 @@ if not 300 < p[0] < 700 or not 150 < p[1] < 650:
     fail("the east wall at %s: off the view's middle" % (p,))
 send("mouse_pos %d %d" % p, "frames 3", "mouse_down left", "frames 2", "mouse_up left",
      "frames 5")
-want = (sorted([(0, "Paint", "Wood", "01")] + [(0, "Paint", "Brick", "01")] * 3 +
-               [(F2, "Paint", "Brick", "01")] * 4), [(0, "Brick"), (F2, "-")])
+want = plan(True)
 got = dump()
 if got != want:
     fail("the facade set: %s" % (got,))
-print("ok: one click: both floors' outside faces Brick, the Wood one kept", flush=True)
+print("ok: one click: both floors' outside faces 0 and drawn Brick, the Wood one, the "
+      "insides and the annex's inside kept", flush=True)
+# A new free-standing wall well east (nothing in its faces' way, it in
+# none's): both faces outside, 0 (the facade), not the picked Brick
+step("A wall made by the drive", "event fp_wall 10000 0 12000 0")
+got = dump()
+if got != (sorted(want[0] + [(0, B, B, "11", "0", "0")]), want[1]):
+    fail("a new wall: %s" % (got,))
+ctrl("z")
+if dump() != want:
+    fail("the new wall undone: %s" % (dump(),))
+print("ok: a new wall's outside faces take the facade", flush=True)
 # (no tool's highlight in the shots)
 send('click Button "Select (V)"', "frames 3")
 cam(9000, 4000, -6000, 315, 12)

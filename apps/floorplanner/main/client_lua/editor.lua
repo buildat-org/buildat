@@ -1269,6 +1269,78 @@ function M.facade_of(group)
 	return best
 end
 
+-- [FP_FACADE] Whether a wall's face (sgn 1 its left of a->b, -1 its
+-- right) is outside the building: of rays straight out of it at a
+-- quarter, a half and three quarters along, two or more cross none of
+-- segs ({x0, z0, x1, z1}: the layout's other walls). Rooms play no part:
+-- a corridor or a floor with no rooms has insides too.
+function M.face_outside(ax, az, bx, bz, sgn, segs)
+	local l = geom.len(bx - ax, bz - az)
+	if l <= 0 then
+		return false
+	end
+	local nx, nz = -(bz - az) / l * sgn, (bx - ax) / l * sgn
+	local free = 0
+	for _, t in ipairs({0.25, 0.5, 0.75}) do
+		local px, pz = ax + (bx - ax) * t, az + (bz - az) * t
+		local hit = false
+		for _, g in ipairs(segs) do
+			local ex, ez = g[3] - g[1], g[4] - g[2]
+			local den = nx * ez - nz * ex
+			if den ~= 0 then
+				local wx, wz = g[1] - px, g[2] - pz
+				local u, v = (wx * ez - wz * ex) / den, (wx * nz - wz * nx) / den
+				if u > 1 and v >= 0 and v <= 1 then
+					hit = true
+					break
+				end
+			end
+		end
+		free = free + (hit and 0 or 1)
+	end
+	return free >= 2
+end
+
+-- The ops that make a building's facade mat (0 none): on its holder
+-- (M.facade_of), off its other floors, so that no stale one holds a
+-- palette entry
+function M.facade_ops(group, mat)
+	local hold, ops = M.facade_of(group), {}
+	for _, l in ipairs(doc.of_type("layout")) do
+		local v = l == hold and mat or 0
+		if l.strs.group == group and l.ints.mat_facade ~= v then
+			ops[#ops + 1] = {op = "set", ent = {id = l.id, ints = {mat_facade = v}}}
+		end
+	end
+	return ops
+end
+
+-- A wall face's material as drawn: its own, or (0) its building's facade
+-- (side "left", "right" or "core")
+function M.face_mat(id, side)
+	local w = doc.ents[id].ints
+	local f = M.wall_faces[id]
+	if side == "core" then
+		return w.mat_core ~= 0 and w.mat_core or M.face_mat(id, "left")
+	end
+	local m = w["mat_" .. side]
+	return m ~= 0 and m or f and f[side] or 0
+end
+
+-- The edges of the layout's wall outlines (E.outlines) but skip's, as segs
+function M.outline_segs(skip)
+	local segs = {}
+	for id, o in pairs(E.outlines) do
+		if id ~= skip then
+			for i = 1, #o.pts do
+				local p, q = o.pts[i], o.pts[i % #o.pts + 1]
+				segs[#segs + 1] = {p[1], p[2], q[1], q[2]}
+			end
+		end
+	end
+	return segs
+end
+
 local function copy_fields(p)
 	local f = {}
 	for k, v in pairs(p) do
@@ -1472,6 +1544,24 @@ do
 	end
 
 	local function finish_batch(b)
+		-- [FP_FACADE] A new wall's outside faces take the building's facade,
+		-- if it has one: by the layout's walls and the batch's new ones
+		local l = doc.ents[S.layout or 0]
+		if b.fresh and l and M.facade_of(l.strs.group).ints.mat_facade ~= 0 then
+			for i, f in ipairs(b.fresh) do
+				local segs = M.outline_segs()
+				for j, g in ipairs(b.fresh) do
+					if j ~= i then
+						segs[#segs + 1] = {g[2], g[3], g[4], g[5]}
+					end
+				end
+				for _, side in ipairs({{"mat_left", 1}, {"mat_right", -1}}) do
+					if M.face_outside(f[2], f[3], f[4], f[5], side[2], segs) then
+						f[1][side[1]] = 0
+					end
+				end
+			end
+		end
 		for id, l in pairs(b.lists) do
 			if doc.ents[id] then
 				add_op(b, "set", {id = id, lists = {nodes = l}})
@@ -1617,12 +1707,16 @@ do
 		local mx, mz = (ax + bx) / 2, (az + bz) / 2
 		local d = S.thickness + 20
 		local ph = doc.placeholder()
-		add_op(b, "create", {id = ph, type = "wall", ints = {
+		local ints = {
 				a = a, b = bnode, thickness = S.thickness, justify = S.justify,
 				shift = S.wall_shift,
 				height = S.height, hang = S.hang,
 				mat_left = face_material(mx + nx * d, mz + nz * d),
-				mat_right = face_material(mx - nx * d, mz - nz * d)}})
+				mat_right = face_material(mx - nx * d, mz - nz * d)}
+		add_op(b, "create", {id = ph, type = "wall", ints = ints})
+		-- ([FP_FACADE] finish_batch's)
+		b.fresh = b.fresh or {}
+		b.fresh[#b.fresh + 1] = {ints, ax, az, bx, bz}
 		return ph
 	end
 
@@ -3989,13 +4083,17 @@ local function build_props()
 		-- [FP_DOOR_SIDES] The face a palette double click goes on, as a
 		-- door's part: picked here or by a click on it
 		panel.label(props, "Part to paint (double click in the palette):")
+		-- ([FP_FACADE] a face with none of its own: the facade's)
+		local function fl(t, side)
+			local fm = w["mat_" .. side] == 0 and doc.ents[M.face_mat(sel.id, side)]
+			return fm and t .. " (facade: " .. fm.strs.name .. ")" or t
+		end
 		panel.keep(function() return panel.dropdown(props, "Part",
-				{{"Left face", "left"}, {"Right face", "right"},
+				{{fl("Left face", "left"), "left"}, {fl("Right face", "right"), "right"},
 				{"Top and ends", "core"}}, face, function(v)
 			S.sel_face[sel.id] = v
 			editing_selection()
-			local m = v == "left" and w.mat_left or v == "right" and w.mat_right or
-					(w.mat_core ~= 0 and w.mat_core or w.mat_left)
+			local m = M.face_mat(sel.id, v)
 			if doc.ents[m] then
 				S.material = m
 			end
@@ -4151,6 +4249,12 @@ local function build_props()
 		panel.label(props, "with no material of their own in it; a wall's")
 		panel.label(props, "outside face: also the building's outside")
 		panel.label(props, "faces in its material")
+		if m and doc.can("edit") then
+			panel.button(props, "None (faces with none of their own plain)", function()
+				doc.say = "Facade none"
+				send(M.facade_ops(l.strs.group, 0))
+			end)
+		end
 	elseif S.tool == "box" then
 		local stairs = S.shape == "stairs"
 		panel.dropdown(props, "Shape", {{"box", "box"}, {"stairs", "stairs"},
@@ -5304,10 +5408,8 @@ do
 			return nil
 		end
 		if t.kind == "wall" then
-			local w = e.ints
-			local m = t.side == "left" and w.mat_left or t.side == "right" and
-					w.mat_right or (w.mat_core ~= 0 and w.mat_core or w.mat_left)
-			return m
+			return M.face_mat(t.id, t.side == "left" and "left" or
+					t.side == "right" and "right" or "core")
 		elseif t.kind == "room" then
 			return t.side == "ceiling" and e.ints.mat_ceiling or e.ints.mat_floor
 		elseif t.kind == "instance" then
@@ -6084,8 +6186,8 @@ do
 			if not group then
 				return
 			end
-			local ops = {{op = "set", ent = {id = M.facade_of(group).id,
-					ints = {mat_facade = default_material()}}}}
+			local ops = M.facade_ops(group, default_material())
+			local n0 = #ops
 			for id, g in pairs(old and M.wall_faces or {}) do
 				local ints, w = {}, doc.ents[id] and doc.ents[id].ints or {}
 				for _, side in ipairs({"left", "right"}) do
@@ -6097,8 +6199,10 @@ do
 					ops[#ops + 1] = {op = "set", ent = {id = id, ints = ints}}
 				end
 			end
-			doc.say = "Facade set" .. (#ops > 1 and ", " .. (#ops - 1) .. " walls in it" or "")
-			send(ops)
+			if #ops > 0 then
+				doc.say = "Facade set" .. (#ops > n0 and ", " .. (#ops - n0) .. " walls in it" or "")
+				send(ops)
+			end
 		end
 	end
 
@@ -8122,11 +8226,11 @@ do
 				elseif s.kind == "wall" then
 					local w = doc.ents[s.id].ints
 					hl({kind = "face", id = s.id, side = s.side, col = PLACE})
-					old = s.side == "left" and w.mat_left or s.side == "right" and
-							w.mat_right or (w.mat_core ~= 0 and w.mat_core or w.mat_left)
+					old = M.face_mat(s.id, s.side)
+					local own = s.side == "core" or w["mat_" .. s.side] ~= 0
 					g.left = "make wall " .. s.id .. "'s " .. (s.side == "core" and
 							"top and ends" or s.side .. " face") .. " " .. mat_text(cur) ..
-							" (now " .. mat_text(old) .. ")"
+							" (now " .. (own and "" or "the facade, ") .. mat_text(old) .. ")"
 				elseif s.kind == "floor" or s.kind == "ceiling" then
 					local r = doc.ents[s.id]
 					hl({kind = s.kind, id = s.id, col = PLACE})
@@ -9323,9 +9427,13 @@ function M.start(d)
 	-- and Wood, and on the current layout and a floor above it in its group
 	-- a 4 x 3 m room (0,0 to 4000,3000) with 100 mm walls a->b counter-
 	-- clockwise round it, Paint both sides, but the first floor's south
-	-- wall Wood outside (its right); "event fp_facade", each wall's faces
-	-- as the last rebuild drew them ("wall <id> floor <layout's y> left
-	-- <entry name> right <name> out <left 1/0><right 1/0>") and each
+	-- wall Wood outside (its right); on the first also a partition in the
+	-- room (1000,1000 to 3000,1000) and an annex of four walls, no room
+	-- (6000,5000 to 8000,7000); the floor above split in two rooms by a wall
+	-- at x 2000. "event fp_facade", each wall's faces as the last rebuild
+	-- drew them ("wall <id> floor <layout's y> left <entry name> right
+	-- <name> out <left 1/0><right 1/0> own <left's own: name or 0>
+	-- <right's>") and each
 	-- layout's facade ("layout floor <y> facade <name>")
 	magic.SubscribeToEvent("command_seq:fp_facade", function(_, d)
 		if d:GetString("Param") == "make" then
@@ -9341,23 +9449,50 @@ function M.start(d)
 			ops[#ops + 1] = {op = "create", ent = {id = up, type = "layout",
 					ints = {x = cur.ints.x, y = cur.ints.y + settings().floor_step,
 					z = cur.ints.z}, strs = {name = "Floor 2", group = cur.strs.group}}}
-			for f, lay in ipairs({cur.id, up}) do
+			-- A loop of nodes on a layout, walls a->b round it (the first's
+			-- right r1 if given), and rooms on lists of its node indices
+			local function loop(lay, pts, r1, rooms)
 				local n = {}
-				for k, p in ipairs({{0, 0}, {4000, 0}, {4000, 3000}, {0, 3000}}) do
+				for k, p in ipairs(pts) do
 					n[k] = doc.placeholder()
 					ops[#ops + 1] = {op = "create", ent = {id = n[k], type = "node",
 							ints = {layout = lay, x = p[1], z = p[2]}}}
 				end
-				for k = 1, 4 do
+				for k = 1, #n do
 					ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(),
-							type = "wall", ints = {a = n[k], b = n[k % 4 + 1], thickness = 100,
-							mat_left = ent[1], mat_right = f == 1 and k == 1 and ent[3] or
-							ent[1]}}}
+							type = "wall", ints = {a = n[k], b = n[k % #n + 1], thickness = 100,
+							mat_left = ent[1], mat_right = k == 1 and r1 or ent[1]}}}
 				end
-				ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(),
-						type = "room", ints = {mat_floor = ent[1], mat_ceiling = ent[1]},
-						strs = {name = "Room " .. f}, lists = {nodes = n}}}
+				for _, r in ipairs(rooms) do
+					local l = {}
+					for i, k in ipairs(r) do
+						l[i] = n[k]
+					end
+					ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(),
+							type = "room", ints = {mat_floor = ent[1], mat_ceiling = ent[1]},
+							strs = {name = "Room"}, lists = {nodes = l}}}
+				end
+				return n
 			end
+			local function wall(lay, a, b)
+				local n = {}
+				for k, p in ipairs({a, b}) do
+					n[k] = doc.placeholder()
+					ops[#ops + 1] = {op = "create", ent = {id = n[k], type = "node",
+							ints = {layout = lay, x = p[1], z = p[2]}}}
+				end
+				ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(), type = "wall",
+						ints = {a = n[1], b = n[2], thickness = 100, mat_left = ent[1],
+						mat_right = ent[1]}}}
+			end
+			loop(cur.id, {{0, 0}, {4000, 0}, {4000, 3000}, {0, 3000}}, ent[3], {{1, 2, 3, 4}})
+			wall(cur.id, {1000, 1000}, {3000, 1000})
+			loop(cur.id, {{6000, 5000}, {8000, 5000}, {8000, 7000}, {6000, 7000}}, nil, {})
+			local n = loop(up, {{0, 0}, {2000, 0}, {4000, 0}, {4000, 3000}, {2000, 3000},
+					{0, 3000}}, nil, {{1, 2, 5, 6}, {2, 3, 4, 5}})
+			ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(), type = "wall",
+					ints = {a = n[2], b = n[5], thickness = 100, mat_left = ent[1],
+					mat_right = ent[1]}}}
 			send(ops, function(err)
 				log:info("fp_facade: made " .. err)
 			end)
@@ -9370,9 +9505,12 @@ function M.start(d)
 		end
 		for id, f in pairs(M.wall_faces) do
 			local n = doc.ents[doc.ents[id].ints.a]
-			out[#out + 1] = string.format("wall %d floor %d left %s right %s out %d%d", id,
-					doc.ents[n.ints.layout].ints.y, name(f.left), name(f.right),
-					f.out_left and 1 or 0, f.out_right and 1 or 0)
+			local w = doc.ents[id].ints
+			out[#out + 1] = string.format("wall %d floor %d left %s right %s out %d%d"
+					.. " own %s %s", id, doc.ents[n.ints.layout].ints.y, name(f.left),
+					name(f.right), f.out_left and 1 or 0, f.out_right and 1 or 0,
+					w.mat_left == 0 and "0" or name(w.mat_left),
+					w.mat_right == 0 and "0" or name(w.mat_right))
 		end
 		for _, l in ipairs(doc.of_type("layout")) do
 			out[#out + 1] = string.format("layout floor %d facade %s", l.ints.y,
