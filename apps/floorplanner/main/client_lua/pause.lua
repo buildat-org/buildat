@@ -116,15 +116,13 @@ do
 		-- **The site and the moment the 3D view is lit for**
 		-- ([FP_DAYLIGHT]): north, with where north is on the screen
 		-- beside it in the plan view -- the latitude, the date and the
-		-- hour, a time-lapse and the ground. On a touchscreen one under
-		-- another: side by side they ran off a phone's pane.
+		-- hour, a time-lapse and the ground. One under another: side by
+		-- side they ran off a phone's pane, and on a desktop widened the
+		-- palette they open over (user)
 		-- simplified: no "Pointing" in 3D, it went stale as the camera
 		-- turned; a rebuild on the compass sector's change would keep it
 		local dl = M.daylight
-		local function row()
-			return S.touch and w or panel.row(w)
-		end
-		local nr = row()
+		local nr = w
 		panel.field(nr, "North deg", st.north, function(t)
 			local v = tonumber(t)
 			if v then
@@ -172,7 +170,7 @@ do
 						lapse = sun.lapse == -2 and 0 or sun.lapse})
 			end
 		end)
-		local tr = row()
+		local tr = w
 		panel.field(tr, "Time (h:mm)", dl.time_text(math.floor(M.plan_minute())),
 				function(t)
 			local m = dl.parse_time(t)
@@ -197,7 +195,7 @@ do
 			choose({lapse = v, minute = math.floor(M.plan_minute()),
 					day = M.plan_day()})
 		end)
-		local gr = row()
+		local gr = w
 		panel.dropdown(gr, "Ground", dl.GROUNDS, sun.ground, function(v)
 			choose({ground = v})
 		end)
