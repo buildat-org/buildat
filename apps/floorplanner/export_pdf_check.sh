@@ -1686,7 +1686,10 @@ crossed = [c for c in re.findall(r"fp elec lists (pdf [\d.]+) crossing: ([^\n]*?
 # (one at most: the 1:83 overview's two-entry listing by the living
 # room's board, "1: none + 3: ML 2.5 mm2 x3" and "1: MMJ 3x1.5S  S(D)",
 # which the user found fine on 2026-12-08)
-assert drawn and len(crossed) <= 1, crossed
+# simplified: keyed by scale and text, so a twin entry of the same text
+# elsewhere at that scale would pass as it
+assert drawn and all(c == ("pdf 207.5", "1: none + 3: ML 2.5 mm2 x3", "1: MMJ 3x1.5S  S(D)")
+		for c in crossed) and len(crossed) <= 1, crossed
 print("  listings: %s" % ", ".join("%s: %s with %s entries, %s left as before" % (m[0], m[1], m[2], m[3])
 		for m in pl))
 # [FP_BOX_LABEL_LISTS] and the box labels with no free spot round their

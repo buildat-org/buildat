@@ -3596,7 +3596,12 @@ end
 -- round where a leader must cross another); rows() made for the order
 -- kept; how many crossings
 -- ([FP_LEADER_LEGS] two entries' leaders as drawn, e.leg's, crossing)
+-- (their boxes apart first: e.bb, legs()')
 function E.legs_cross(p, q)
+	local a, b = p.bb, q.bb
+	if a[3] < b[1] or b[3] < a[1] or a[4] < b[2] or b[4] < a[2] then
+		return false
+	end
 	for i = 2, #p.leg do
 		for j = 2, #q.leg do
 			if crosses(p.leg[i - 1], p.leg[i], q.leg[j - 1], q.leg[j]) then
@@ -3606,13 +3611,13 @@ function E.legs_cross(p, q)
 	end
 	return false
 end
-local function list_order(es, keys, rows, cross)
+local function list_order(es, keys, rows, cross, steps)
 	local least, order = math.huge, nil
 	for _, key in ipairs(keys) do
 		table.sort(es, function(p, q)
 			return p[key] < q[key]
 		end)
-		for _ = 0, #es do
+		for _ = 0, math.min(#es, steps or #es) do
 			rows()
 			local n, si, sj = 0, nil, nil
 			for i = 1, #es do
@@ -5698,7 +5703,9 @@ local function build_lines(y)
 						local dd = geom.len(p[1] - e.from[1], p[2] - e.from[2])
 						-- ([FP_LEADER_LEGS] too near for the shortest leg and its
 						-- bend: as one meeting a line)
-						local near = (e.from[1] - p[1]) * b.sx < 1.5 * E.LEG_MIN * tm
+						-- (one behind the side or level with it straight: not near)
+						local dx = (e.from[1] - p[1]) * b.sx
+						local near = dx > 0.5 * tm and dx < 1.5 * E.LEG_MIN * tm
 						local k = (l.meets or near) and 1 or 0
 						for _, q in ipairs(taken) do
 							k = overlap(r, q) and 2 or k
@@ -5719,7 +5726,12 @@ local function build_lines(y)
 				for _, e in ipairs(es) do
 					vx, vz = vx + math.abs(e.to[1] - e.from[1]), vz + math.abs(e.to[2] - e.from[2])
 				end
-				local down = (es[1].to[2] - es[1].from[2]) * b.sz < 0
+				-- (down: most targets on the first row's side)
+				local nd = 0
+				for _, e in ipairs(es) do
+					nd = nd + ((e.to[2] - e.from[2]) * b.sz < 0 and 1 or -1)
+				end
+				local down = nd > 0
 				local near = down and es[1] or es[#es]
 				for _, e in ipairs(es) do
 					e.nest = #es > 1 and vz > vx and math.min(E.LEG_TM * tm,
@@ -5727,6 +5739,12 @@ local function build_lines(y)
 				end
 				for _, e in ipairs(es) do
 					e.leg = E.leader_pts(e.from, e.to, -b.sx, tm, e.nest)
+					local bb = {math.huge, math.huge, -math.huge, -math.huge}
+					for _, q in ipairs(e.leg) do
+						bb = {math.min(bb[1], q[1]), math.min(bb[2], q[2]), math.max(bb[3], q[1]),
+							math.max(bb[4], q[2])}
+					end
+					e.bb = bb
 				end
 			end
 			-- (more starting orders, the leaders as first drawn: by the
@@ -5740,10 +5758,14 @@ local function build_lines(y)
 				e.tdx = math.abs(e.to[1] - e.from[1])
 				e.lang = math.atan2(e.to[2] - p[2], math.abs(e.to[1] - p[1]) + 1e-9)
 			end
-			list_order(es, {"along", "angle", "tz", "ntz", "tdx", "lang"}, function()
+			-- simplified: over 12 entries the first two orders and 12 swaps
+			-- each (a crossing of the drawn leaders more likely there)
+			local big = #es > 12
+			list_order(es, big and {"along", "angle"} or {"along", "angle", "tz", "ntz", "tdx",
+				"lang"}, function()
 				rows()
 				legs()
-			end, E.legs_cross)
+			end, E.legs_cross, big and 12 or nil)
 			local n0 = #ticked
 			-- (each entry next to the leaders' side, its lines left aligned)
 			-- ([FP_LEADER_LEGS] one leaving their right side: right aligned, a
