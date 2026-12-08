@@ -1045,6 +1045,11 @@ magic.SubscribeToEvent("TouchBegin", function(_, d)
 	local x, y = touch_xy(d)
 	release()
 	swipe = nil
+	-- ([FP_TOUCH_MENU_THROUGH] with the "..." menu up a touch is the menu's:
+	-- no field under it focused, no pane scrolled, no sheet swiped away)
+	if SH.more_w then
+		return
+	end
 	local body = rec and panel.over({rec.view}, x, y)
 	if SH.viewing() and SH.sheet and (panel.over({SH.head}, x, y) or body and
 			rec.view.viewPosition.y == 0) then

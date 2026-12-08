@@ -450,7 +450,7 @@ wait_log(r"fp shell: the sheet closed \(X\)", 10, p)
 send("event fp_elec pick J1", "frames 5")
 p = mark()
 send('tap Button "shell more"', "frames 5")
-ml =wait_log(r"fp shell: the \.\.\. menu: ([^\n]*)", 10, p)[1]
+ml = wait_log(r"fp shell: the \.\.\. menu: ([^\n]*)", 10, p)[1]
 send("frames 5", "screenshot %s/more.png" % out)
 print("the ... menu:", ml)
 check(ml == "Details, Filter, View, Layouts, Circuits, Tools, Menu", "the ... menu's sheets")
@@ -587,5 +587,5 @@ send("quit")
 PY
 	wait
 done
-echo "PASS: viewing on a touchscreen: the bar, a tap's chip, the Details sheet moved off J1, scrolled, read-only and closed by X, a swipe down and a tap on the world, the View sheet's own options and the plan's again, kept over a rotation, the Filter sheet's Walls, the "..." menu's tap not through to a run under it, read-only Circuits, the corner button's context, 3D's move"
+echo "PASS: viewing on a touchscreen: the bar, a tap's chip, the Details sheet moved off J1, scrolled, read-only and closed by X, a swipe down and a tap on the world, the View sheet's own options and the plan's again, kept over a rotation, the Filter sheet's Walls, the ... menu's tap not through to a run under it, read-only Circuits, the corner button's context, 3D's move"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/*/*.png"; fi
