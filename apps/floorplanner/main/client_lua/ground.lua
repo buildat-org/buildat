@@ -24,8 +24,10 @@ local CORNER_DIRS = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}
 local SIDES = {{"slope_px", 1, 0}, {"slope_nx", -1, 0}, {"slope_pz", 0, 1},
 		{"slope_nz", 0, -1}}
 -- The blend's distance floor (mm): a box's own surface dominates inside
--- it, two overlapping boxes average, and nothing steps at a box's edge
-local EPS2 = 100 * 100
+-- it, two overlapping boxes average (the plan's "the lower" given up: it
+-- steps), and from a box's edge it fades over a few metres, which the
+-- mesh follows by its lines at the edges +-1.5 and 3 m
+local EPS2 = 3000 * 3000
 -- The mesh's tiles (mm), and how far from a box its finer cells reach
 local TILE, NEAR, FINE = 25000, 12500, 6250
 
@@ -348,6 +350,8 @@ function M.ground_rebuilt()
 	local sig = table.concat(t, ";")
 	-- (not during a drag: a node's drags rebuild every frame; the tiles
 	-- kept, the hole lagging, until the rebuild after it)
+	-- simplified: a camera step mid-drag makes its new edge tiles from the
+	-- new outline beside the kept ones; the rebuild after evens them
 	M.ground_stale = sig ~= M.ground_sig and S.drag and true
 	if sig ~= M.ground_sig and not S.drag then
 		M.ground_sig, M.ground_ver, M.ground_tiles = sig, (M.ground_ver or 0) + 1, {}
@@ -370,7 +374,10 @@ local function tile_lines(i, j)
 					xs[#xs + 1], zs[#zs + 1] = x0 + k, z0 + k
 				end
 			end
-			xs[#xs + 1], xs[#xs + 2], zs[#zs + 1], zs[#zs + 2] = s.x0, s.x1, s.z0, s.z1
+			for _, e in ipairs({0, -1500, 1500, -3000, 3000}) do
+				xs[#xs + 1], xs[#xs + 2], zs[#zs + 1], zs[#zs + 2] = s.x0 + e, s.x1 + e, s.z0 + e,
+						s.z1 + e
+			end
 			for _, t in ipairs(s.holes) do
 				local a, b = math.min(t[1][1], t[2][1], t[3][1]), math.max(t[1][1], t[2][1], t[3][1])
 				local c, d = math.min(t[1][2], t[2][2], t[3][2]), math.max(t[1][2], t[2][2], t[3][2])
@@ -548,9 +555,9 @@ function M.build_ground()
 				S.pos.z * 1000)
 		cx, cz = math.floor(wx / STEP + 0.5) * STEP, math.floor(wz / STEP + 0.5) * STEP
 	end
-	local key = string.format("%s %s %s %s %d %d %d %d %d %d", tostring(pbr),
+	local key = string.format("%s %s %s %s %d %d %d %d %d %d %d", tostring(pbr),
 			tostring(M.ground_row), tostring(tech), tostring(flat), cx, cz,
-			M.ground_ver or 0, cur.x, cur.y, cur.z)
+			M.ground_ver or 0, cur.x, cur.y, cur.z, cur.yaw)
 	if key == M.ground_key then
 		return
 	end
@@ -620,7 +627,7 @@ function M.build_ground()
 		end
 		M.tri_occ, M.tri_occ_fn = occ, occ_fn
 	end
-	M.ground_tris = mids
+	M.ground_tris, M.ground_list = mids, list
 	buildat.set_triangle_geometry(ground_node, list)
 	local g = ground_node:GetComponent("CustomGeometry")
 	g:SetMaterial(0, lit_material)
@@ -814,6 +821,26 @@ magic.SubscribeToEvent("command_seq:fp_ground", function(_, d)
 		E.ground_set(v[2], tonumber(v[3]))
 	elseif v[1] == "walk" then
 		log:info("fp_ground: walk " .. nums(M.walk_ground))
+	elseif v[1] == "mesh" then
+		-- (the built mesh's height at x, z: its triangle there, barycentric;
+		-- -99999 none)
+		log:info("fp_ground: mesh y " .. nums(function(x, z)
+			local l = M.ground_list or {}
+			x, z = x / 1000, z / 1000
+			for k = 0, #l - 36, 36 do
+				local ax, az, bx, bz = l[k + 1], l[k + 3], l[k + 13], l[k + 15]
+				local cx, cz = l[k + 25], l[k + 27]
+				local d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+				if d ~= 0 then
+					local u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
+					local w = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
+					if u >= 0 and w >= 0 and u + w <= 1 then
+						return (u * l[k + 2] + w * l[k + 14] + (1 - u - w) * l[k + 26]) * 1000
+					end
+				end
+			end
+			return -99999
+		end))
 	elseif v[1] == "y" then
 		log:info("fp_ground: y " .. nums(M.ground_y))
 	elseif v[1] == "in" then

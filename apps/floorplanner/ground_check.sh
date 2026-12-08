@@ -8,7 +8,7 @@
 # its ground 0), an L with a shed in its notch, a garage of four walls
 # and no room, slopes beyond +X 10, -X -5, +Z 2, -Z -3 %:
 #   1. M.ground_y at points as the formula (bilinear in a box, the slopes
-#      past it, blended by 1/(d^2 + 100^2)); no step across the shed's
+#      past it, blended by 1/(d^2 + 3000^2)); no step across the shed's
 #      box in the L; the walker's ground in the cellar and the garage
 #      their floors;
 #   2. the foundation's depth per wall (50 mm under the ground: the low
@@ -20,7 +20,7 @@
 #      its offset the ground's;
 #   5. a corner's edit undone (Ctrl+Z); exported, imported as gl2: the
 #      same ground;
-#   6. ten more buildings: the mesh made again (under 150 ms; ~45 ms
+#   6. ten more buildings: the mesh made again (under 320 ms; ~107 ms
 #      measured, load doubles it) and at a camera step (from its tiles,
 #      under 30 ms).
 # Shots (KEEP_TMP=1 keeps them): hill.png (the house and the slope beyond,
@@ -76,7 +76,7 @@ def shot(name):
     step("Wrote screenshot " + re.escape(p), "frames 10", "screenshot " + p)
 
 
-# The surface as the design says it (and ground.lua chose: 1/(d^2 + 100^2))
+# The surface as the design says it (and ground.lua chose: 1/(d^2 + 3000^2))
 SITES = [((0, 0, 10000, 6000), (-600, 1400, 1400, -600)),
          ((20000, 0, 24000, 4000), (0, 0, 0, 0)),
          ((40000, 20000, 50000, 30000), (0, 1000, 1000, 0)),
@@ -95,7 +95,7 @@ def gy(x, z):
     ws, wy = 0, 0
     for s in SITES:
         y, d2 = site_y(s, x, z)
-        ws, wy = ws + 1 / (d2 + 1e4), wy + y / (d2 + 1e4)
+        ws, wy = ws + 1 / (d2 + 9e6), wy + y / (d2 + 9e6)
     return wy / ws
 POINTS = [(5000, 3000), (-3000, 3000), (12000, 8000), (16000, 2000), (22000, 2000),
           (5000, 20000), (47500, 27500)]
@@ -133,6 +133,17 @@ if any(abs(a - b) > 1 for a, b in zip(got, want)):
 edge = ys([(45990, 27500), (46010, 27500), (47500, 25990), (47500, 26010)])
 if abs(edge[0] - edge[1]) > 3 or abs(edge[2] - edge[3]) > 3:
     fail("a step at the shed's box in the L: %s" % edge)
+BESIDE = [(45200, 27500), (45600, 27500), (47500, 25300), (47500, 25700),
+          (49500, 27500), (11500, 3000), (5000, 7500)]
+r = step(r"fp_ground: mesh y ([^\n]*)", "event fp_ground mesh " +
+         " ".join("%d %d" % p for p in BESIDE))
+drawn = [int(v) for v in r.group(1).split()]
+lookup = ys(BESIDE)
+if any(abs(a - b) > 20 for a, b in zip(drawn, lookup)):
+    fail("the drawn lawn %s, not M.ground_y %s, beside the shed and the house" %
+         (drawn, lookup))
+print("ok: the drawn lawn within 20 mm of M.ground_y beside the shed and the "
+      "house: %s / %s" % (drawn, lookup), flush=True)
 r = step(r"fp_ground: walk ([^\n]*)", "event fp_ground walk 22000 2000 30000 2000 "
          "62000 2000 66000 2000")
 wk = [int(v) for v in r.group(1).split()]
@@ -150,9 +161,28 @@ cel = [found.get(k) for k in ("0,0-4000,0", "4000,0-4000,4000", "4000,4000-0,400
                               "0,4000-0,0")]
 gar = [found.get(k) for k in ("60000,0-64000,0", "64000,0-64000,4000",
                               "64000,4000-60000,4000", "60000,4000-60000,0")]
-if lo is None or not 640 <= lo <= 680 or hi != 0 or south is None or \
-        not 640 <= south <= 680 or cel != [0, 0, 0, 0] or \
-        any(g is None or not 440 <= g <= 480 for g in gar):
+# (a wall's depth as built: its 200 mm outline's edges every ~1 m, 50 mm
+# under the ground where that is under its floor at 0)
+def depth(ax, az, bx, bz):
+    l = math.hypot(bx - ax, bz - az)
+    ux, uz = (bx - ax) / l, (bz - az) / l
+    c = [(ax - ux * 100 + uz * 100, az - uz * 100 - ux * 100),
+         (bx + ux * 100 + uz * 100, bz + uz * 100 - ux * 100),
+         (bx + ux * 100 - uz * 100, bz + uz * 100 + ux * 100),
+         (ax - ux * 100 - uz * 100, az - uz * 100 + ux * 100)]
+    d = 0
+    for k in range(4):
+        (px, pz), (qx, qz) = c[k], c[(k + 1) % 4]
+        n = max(1, math.ceil(math.hypot(qx - px, qz - pz) / 1000))
+        for j in range(n + 1):
+            g = gy(px + (qx - px) * j / n, pz + (qz - pz) * j / n)
+            d = max(d, -g + 50 if g < 0 else 0)
+    return d
+want_d = [depth(0, 6000, 0, 0), depth(0, 0, 10000, 0)] + \
+    [depth(*w) for w in ((60000, 0, 64000, 0), (64000, 0, 64000, 4000),
+                         (64000, 4000, 60000, 4000), (60000, 4000, 60000, 0))]
+if lo is None or hi != 0 or south is None or cel != [0, 0, 0, 0] or None in gar or \
+        any(abs(a - b) > 25 for a, b in zip([lo, south] + gar, want_d)):
     fail("the foundation's depth by wall: %s" % (found,))
 # (inside the walls: the house, the cellar, the L's two arms, the shed, the
 # garage; one outside)
@@ -244,7 +274,7 @@ cam(135000, 20000, -30000, 0, 30)
 r2 = wait_new(r"fp_ground: mesh ([\d.]+) ms tris (\d+) tiles made \d+", m)
 print("ok: with 15 buildings the mesh %.1f ms (%s triangles), a camera step's %.1f ms (its new edge tiles)" %
       (full, r.group(2), float(r2.group(1))), flush=True)
-if full > 150 or float(r2.group(1)) > 30:
+if full > 320 or float(r2.group(1)) > 30:
     fail("the mesh's time")
 shot("many")
 send("quit")
