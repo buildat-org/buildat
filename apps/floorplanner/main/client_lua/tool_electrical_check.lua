@@ -1751,6 +1751,14 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			{{41, "Split circuit", {}}}, {{41, "Main board", "CJ", 2}, {41, "CJ", "X1", 2},
 			{41, "CJ", "X2", 2}, {41, "X1", "Y1", 2}, {41, "Y1", "Z1", 2, {section = 3}},
 			{41, "X2", "Y2", 2}}, {}, "circsplit")
+	elseif cmd == "margincase" then
+		-- [FP_PDF_MARGIN_BOXES] (export_pdf_check, rooms 14 (60..65.9 m) and
+		-- 15 (66.3..68 m), z 6..8 m, the el_cut 1 export) from M in in room 14 to M
+		-- edge just past its page's drawing (at 1:25 landscape its edge at
+		-- 66287.5, past half the margin (187.5) but within 2/3 (250)) and to M far
+		build_case({{"M in", R.ceiling, 65000, 7000}, {"M edge", R.ceiling, 66500, 7000},
+			{"M far", R.ceiling, 67700, 7000}}, {}, {}, {{19, "M in", "M edge", 2},
+			{19, "M in", "M far", 2}}, {}, "margincase")
 	elseif cmd == "stepcase" then
 		-- [FP_PDF_SCALE_STEPS] (export_pdf_check, rooms 11 and 12 at 60 m,
 		-- after the ninth export) a lamp in each, so each has a page

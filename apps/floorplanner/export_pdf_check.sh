@@ -455,6 +455,13 @@ sync 5000
 event fp_elec circsplit
 wait_log 10000 fp elec: circsplit done
 sync 5000
+event fp_room 60000 6000 65900 8000
+sync 5000
+event fp_room 66300 6000 68000 8000
+sync 5000
+event fp_elec margincase
+wait_log 10000 fp elec: margincase done
+sync 5000
 event fp_elec viewset el_one_size 1
 sync 5000
 $(pdf_export "pdf_fit: Tight")
@@ -1958,6 +1965,20 @@ assert "fed from the main board" in tx, tx[-2000:]
 assert sum(int(n) for n in re.findall(r"fp pdf: legend mark heads (\d+)", cut)) == 1, \
 	re.findall(r"fp pdf: legend mark heads \d+", cut)
 assert "size swap missed" not in cut, re.findall(r"fp elec: size swap missed[^\n]*", cut)
+# [FP_PDF_MARGIN_BOXES] Room 14's page: M edge, 0.6 of the margin
+# past its drawing's right edge, drawn (its label there), its run no exit;
+# M far still one
+m = [m for m in re.finditer(r"fp pdf: page (\d+) / \d+ room .+? 1:(\d+) \w+ centre (-?\d+) (-?\d+) "
+	r"draw ([\d.]+) [\d.]+ ([\d.]+) ", cut) if 60000 < int(m[3]) < 66000 and int(m[4]) == 7000]
+assert len(m) == 1, m
+mp, x1, mg = m[0][1], int(m[0][3]) + (float(m[0][6]) - float(m[0][5])) / 2 * int(m[0][2]), \
+	float(m[0][5]) * int(m[0][2])
+assert x1 + mg / 2 < 66500 < x1 + mg * 2 / 3, (m[0][0], x1, mg)
+mk = re.findall(r"fp pdf: marker page %s: ([^\n]*)" % mp, cut)
+el = re.search(r"fp pdf: box label page %s: [^\n]*\*(\d+)(?: M edge)?\n" % mp, cut)
+assert el, re.findall(r"fp pdf: box label page %s: [^\n]*" % mp, cut)
+assert len(mk) == 1 and "*%s" % el[1] not in mk[0], (el[1], mk)
+print("margin box: page %s, M edge drawn, markers %s" % (mp, mk))
 print("one size a circuit: the overview's marks (page %s); room 13's run labels %s" % (ov[1], rl))
 PY
 echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's, the page size and fit dialog, Tight's in-between scales, two rooms on a page, the overview page"
