@@ -82,6 +82,19 @@ function E.roof_faces(i)
 			lo, hi = hi, lo
 		end
 		slab(lo, hi, e - o * k)
+		-- The walls' infill up to the underside, in the facade: the ends'
+		-- triangles and the high side's strip
+		local wl, wh = i.high == 1 and v0 or v1, i.high == 1 and v1 or v0
+		local top = e + (v1 - v0) * k
+		if k > 0 then
+			for _, s in ipairs({-1, 1}) do
+				for _, u in ipairs({u0, u1}) do
+					face("gable", {s, 0, 0}, P(u, e, wl), P(u, e, wh), P(u, top, wh))
+				end
+				face("gable", {0, 0, s}, P(u0, e, wh), P(u1, e, wh), P(u1, top, wh),
+						P(u0, top, wh))
+			end
+		end
 	else
 		local c = (v0 + v1) / 2
 		slab(v0 - o, c, e - o * k)
@@ -299,7 +312,8 @@ end
 -- X, high to +z, and a flat (0 deg) gable at 30000,0 to 34000,4000.
 -- "event fp_roof", each part as the last rebuild built it, by x0: "roof
 -- <field>=<value> ... faces top <n> under <n> edge <n> gable <n> gable_mat
--- <name> top <x> <y> <z>" (the top's highest vertex, rounded to mm).
+-- <name> top <x> <y> <z> rise <mm>" (the top's highest vertex, rounded
+-- to mm; how far its edge strips rise above its top surface, at most).
 -- "event fp_roof view <x> <z> <span>": the plan view there.
 magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 	local doc = E.doc
@@ -361,6 +375,27 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 		return
 	end
 	local out = {}
+	-- How far an edge strip's vertex rises above its part's top surface
+	-- (the top face over it, by its plane), at most
+	local function edge_rise(faces)
+		local rise = -math.huge
+		for _, f in ipairs(faces) do
+			for _, q in ipairs(f.part == "edge" and f.pts or {}) do
+				for _, t in ipairs(faces) do
+					local a = t.pts
+					local x0, x1 = math.min(a[1][1], a[3][1]), math.max(a[1][1], a[3][1])
+					local z0, z1 = math.min(a[1][3], a[3][3]), math.max(a[1][3], a[3][3])
+					if t.part == "top" and q[1] >= x0 - 0.5 and q[1] <= x1 + 0.5 and
+							q[3] >= z0 - 0.5 and q[3] <= z1 + 0.5 then
+						local n = t.n
+						local y = a[1][2] - (n[1] * (q[1] - a[1][1]) + n[3] * (q[3] - a[1][3])) / n[2]
+						rise = math.max(rise, q[2] - y)
+					end
+				end
+			end
+		end
+		return rise
+	end
 	for _, r in ipairs(doc.of_type("roof")) do
 		local b, f = M.roofs[r.id] or {n = {}}, {}
 		for _, k in ipairs({"x0", "z0", "x1", "z1", "shape", "pitch", "axis", "high",
@@ -369,10 +404,11 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 		end
 		local t = b.top or {0, 0, 0}
 		out[#out + 1] = {r.ints.x0, string.format("roof %s mat=%s faces top %d under %d"
-				.. " edge %d gable %d gable_mat %s top %d %d %d", table.concat(f, " "),
+				.. " edge %d gable %d gable_mat %s top %d %d %d rise %.1f", table.concat(f, " "),
 				name(r.ints.mat), b.n.top or 0, b.n.under or 0, b.n.edge or 0,
 				b.n.gable or 0, name(b.gable_mat), math.floor(t[1] + 0.5),
-				math.floor(t[2] + 0.5), math.floor(t[3] + 0.5))}
+				math.floor(t[2] + 0.5), math.floor(t[3] + 0.5),
+				edge_rise(E.roof_faces(r.ints)))}
 	end
 	table.sort(out, function(a, b) return a[1] < b[1] end)
 	for k, o in ipairs(out) do

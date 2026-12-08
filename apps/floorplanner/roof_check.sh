@@ -8,7 +8,9 @@
 # high to +z; a flat (0 deg) gable. As the rebuild built them (event
 # fp_roof):
 #   1. each part's faces (a slope's top, underside and 4 edges; a gable's
-#      4 end triangles in the facade, none when flat); the top's highest
+#      4 end triangles in the facade, none when flat; a shed's 2 end
+#      triangles and its high side's strip, both ways, in the facade; no
+#      edge strip above its top surface by over 1 mm); the top's highest
 #      point on the ridge (A's at z 3000, B's at x 5000) at the eaves plus
 #      the rise plus the thickness, the shed's on its high side's overhang
 #      (z 4500), the flat one's at the eaves plus the thickness;
@@ -91,11 +93,13 @@ def dump():
              "event fp_roof")
     out = {}
     for m in re.finditer(r"roof (x0=[^;]*?) mat=(\S+) faces top (\d+) under (\d+) "
-                         r"edge (\d+) gable (\d+) gable_mat (\S+) top (-?\d+) (-?\d+) (-?\d+)",
+                         r"edge (\d+) gable (\d+) gable_mat (\S+) top (-?\d+) (-?\d+) (-?\d+) "
+                         r"rise (-?[\d.]+)",
                          r.group(1)):
         f = dict((k, int(v)) for k, v in (s.split("=") for s in m.group(1).split()))
         out[f["x0"]] = (f, m.group(2), tuple(int(m.group(i)) for i in range(3, 7)),
-                        m.group(7), tuple(int(m.group(i)) for i in range(8, 11)))
+                        m.group(7), tuple(int(m.group(i)) for i in range(8, 11)),
+                        float(m.group(11)))
     return out, int(r.group(2))
 def mm(v):
     return int(math.floor(v + 0.5))
@@ -121,7 +125,7 @@ d30, d15 = 250 / math.cos(math.radians(30)), 250 / math.cos(math.radians(15))
 want = {
     0: ((2, 2, 8, 4), (None, mm(ceil + 3000 * t30 + d30), 3000)),
     3500: ((2, 2, 8, 4), (5000, mm(ceil + 1500 * t30 + d30), None)),
-    20000: ((1, 1, 4, 0), (None, mm(ceil + 4500 * t15 + d15), 4500)),
+    20000: ((1, 1, 4, 6), (None, mm(ceil + 4500 * t15 + d15), 4500)),
     30000: ((2, 2, 8, 0), (None, ceil + 250, None)),
 }
 if sorted(made) != sorted(want):
@@ -129,10 +133,11 @@ if sorted(made) != sorted(want):
 for x0, (faces, top) in want.items():
     p = made[x0]
     if p[1] != "Tile" or p[2] != faces or p[3] != "Brick" or \
-            any(b is not None and abs(a - b) > 1 for a, b in zip(p[4], top)):
+            any(b is not None and abs(a - b) > 1 for a, b in zip(p[4], top)) or \
+            p[5] > 1:
         fail("part at x0 %d: %s, not faces %s top %s" % (x0, p, faces, top))
 print("ok: built: the T's two gables (ridges at z 3000 and x 5000, 4 gable "
-      "triangles each in the facade), the shed high on +z, the flat one level", flush=True)
+      "triangles each in the facade), the shed high on +z with its infill, the flat one level; no edge above a top", flush=True)
 
 # 2. in 3D, unlit: A's west gable end (above the wall, under the ridge)
 # and its south slope

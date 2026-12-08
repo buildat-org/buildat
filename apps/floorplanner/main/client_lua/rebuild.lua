@@ -1797,7 +1797,11 @@ local function build_layout(seen_voxels, wells)
 				offs[i] = -300
 			end
 			local slab_pts = geom.inset(r.pts, offs)
-			if #slab_pts >= 3 then
+			-- (none under roof parts: it stood through a slope near its eaves,
+			-- its shadow a dark line on the roof, [FP_ROOF_PARTS])
+			-- simplified: a layout with any part has none, a room left
+			-- out from under its parts too
+			if #slab_pts >= 3 and not of_type("roof")[1] then
 				local sg = geometry(P.overhead)
 				local c0 = room_ceiling(e)
 				local labels = {}
