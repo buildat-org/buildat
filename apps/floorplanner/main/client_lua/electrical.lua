@@ -987,7 +987,7 @@ function M.conduit_size(ods, own, min, max, exist)
 		if own > big or need and own >= need then
 			return own
 		end
-		return own, (taken and "existing conduit, size not set (" .. own .. " mm taken)" or
+		return own, (taken and "existing conduit, size not set (" .. own .. " mm assumed)" or
 				(exist and "existing " or "set ") .. own .. " mm") .. ", needs " ..
 				(need and need .. " mm" or "over " .. big .. " mm")
 	end

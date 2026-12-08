@@ -1000,12 +1000,15 @@ local function ctl_command(cmd, arg)
 				copy(d.ents[run.ints.circuit], 1000000 + k, {number = 1000 + k})
 				copy(run, 2000000 + k, {circuit = 1000000 + k, conduit = 1, unchecked = 0}, ints)
 			end
-			local der = el.derive(ents, geom)
+			-- (none warned: "full <tag> <its size>" alone)
+			local der, quiet = el.derive(ents, geom), true
 			for _, w in ipairs(der.warnings) do
+				quiet = quiet and w.kind ~= "conduit_full"
 				lines[#lines + 1] = w.kind == "conduit_full" and "full " .. tag .. " " ..
 						der.runs[w.id].conduit_d .. " " .. w.text ..
 						(w.id > 2000000 and " (on a checked run)" or "") or nil
 			end
+			lines[#lines + 1] = quiet and "full " .. tag .. " " .. der.runs[2000001].conduit_d or nil
 		end
 		full("40", 40, {}, {})
 		full("max", 2, {}, {el_conduit_max = 20})
