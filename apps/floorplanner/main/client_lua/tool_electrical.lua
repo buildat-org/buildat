@@ -5697,8 +5697,9 @@ function E.elec_overlay(line, dashed)
 			end
 		end
 	end
-	-- **The tooltip**: what the pointer is on, named
-	if x and not E.over_ui() then
+	-- **The tooltip**: what the pointer is on, named (none at where a
+	-- finger last was: [FP_TOUCH_NO_HOVER_GUIDE])
+	if x and not E.over_ui() and not S.touch then
 		local b = S.tool == "erun" and run_box_at(x, z) or box_at(x, z)
 		local r = not b and run_at(x, z)
 		if b or r then
