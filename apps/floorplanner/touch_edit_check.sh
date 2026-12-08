@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~2 min (2026-12-01)
-# covers: apps/floorplanner/main/client_lua/shell.lua apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/init.lua
+# covers: apps/floorplanner/main/client_lua/shell.lua apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/init.lua apps/floorplanner/main/client_lua/tool_electrical.lua
 # [FP_TOUCH_EDIT] Editing on a touchscreen (BUILDAT_TOUCH=1, fingers and
 # the mouse SDL makes of the first), native, on electrical_exist_check's
 # case in 2D, a phone in portrait (p412x900) and in landscape (l900x412):
@@ -39,7 +39,10 @@
 #     the Right key in an editing time of its own, the selection kept: "1
 #     edit made" each time (the keys' merge into one undo step keeps off an
 #     entry from before editing began): the second nudge's Undo puts J1
-#     back by that nudge only.
+#     back by that nudge only;
+#   - [FP_TOUCH_RUN_HANDLES] the run Main board-O3 selected: its middle
+#     handle drawn edged in white, 18-26 UI px across (fp_elec selhandles);
+#     a finger's drag from it adds a point to the run (undone).
 # Shots (KEEP_TMP=1 keeps them): <run>/viewing.png, editing.png, bar.png.
 #   apps/floorplanner/touch_edit_check.sh [p412x900 l900x412]
 set -u
@@ -248,6 +251,31 @@ if tall:
     wait_log(r"fp edit line: Undone: Placed Junction box", 10, p)
     send("frames 5")
     check(len(where("w5")) == len(w0) and count() == n0, "its Undo took it away")
+    # [FP_TOUCH_RUN_HANDLES] A selected run's middle handle: edged in white
+    # off the run's line, 20 UI px across; a finger's drag from it adds a point.
+    # (By a dump, not a screenshot: a native drive's one viewport fills its
+    # frame, apply_preferred_viewports, so its picture of the split is
+    # stretched off where the world rect puts the plan)
+    send("event fp_elec view 3000 2250 6000 select", "event fp_elec pickrun Main board|O3",
+         "frames 10")
+    p = mark()
+    send("event fp_elec selhandles h0")
+    m = wait_log(r"fp elec selhandles h0: white (\d+) at (-?\d+) (-?\d+) mm, ([\d.]+) x "
+                 r"([\d.]+) px, ui scale ([\d.]+)", 10, p)
+    hw, hh, sc = float(m[4]), float(m[5]), float(m[6])
+    hx, hy = screen((int(m[2]), int(m[3])), "v3")
+    wx, wy, ww, wh = world()
+    print("the run's middle handle: %s white lines, %.1f x %.1f px at %d %d, UI scale %.2f" %
+          (m[1], hw, hh, hx, hy, sc))
+    check(int(m[1]) > 0 and 18 * sc <= min(hw, hh) and max(hw, hh) <= 26 * sc,
+          "the middle handle edged in white, some 20 UI px across")
+    check(wx < hx < wx + ww and wy < hy < wy + wh, "the handle in the world")
+    p = mark()
+    drag(hx, hy, hx + 40, hy - 40)
+    send("sync 5000", "frames 5", "event fp_elec where r0")
+    pts = wait_log(r"fp elec where r0: run Main board-O3: pts ([^\n]*)", 10, p)[1]
+    check(len(pts.split()) == 2, "the drag from it added a point: %s" % pts)
+    send("event fp_elec undo", "sync 5000", "frames 5")
     # A swipe begun on a check box in J1's Properties toggles nothing; a tap does
     send("event fp_elec view 3000 2250 6000 select", "event fp_elec pick J1", "frames 10")
     pr = [int(v) for v in last(r"fp shell: pixels: [^\n]*the pane (\d+) (\d+) (\d+) (\d+)").groups()]
@@ -470,5 +498,5 @@ send("quit")
 PY
 	wait
 done
-echo "PASS: the corner button in place, the divider's drag cheap and the grip's bar, Start editing on what is looked at, drags on the selection only, the edit line and its Undo, the count, a swipe on a check box"
+echo "PASS: the corner button in place, the divider's drag cheap and the grip's bar, Start editing on what is looked at, drags on the selection only, the edit line and its Undo, the count, a swipe on a check box, a run's middle handle seen and dragged"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/*/viewing.png editing.png bar.png"; fi

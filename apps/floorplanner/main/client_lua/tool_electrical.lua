@@ -5605,16 +5605,19 @@ function E.elec_overlay(line, dashed)
 		end
 	end
 	-- A run's handle: a point's square, a segment's middle's +; h its half
-	-- size
-	local function handle(hd, col, h)
+	-- size, w its strokes' pixels (1 if nil; the square's sides past its
+	-- corners by half that, so that they meet)
+	local function handle(hd, col, h, w)
+		w = w or 1
+		local e = (w - 1) / 2 * k
 		if hd.pt then
-			for _, s in ipairs({{-h, -h, h, -h}, {h, -h, h, h}, {h, h, -h, h},
-					{-h, h, -h, -h}}) do
-				seg(hd.x + s[1], hd.z + s[2], hd.x + s[3], hd.z + s[4], col)
+			for _, s in ipairs({{-h - e, -h, h + e, -h}, {h, -h - e, h, h + e},
+					{h + e, h, -h - e, h}, {-h, h + e, -h, -h - e}}) do
+				wide(hd.x + s[1], hd.z + s[2], hd.x + s[3], hd.z + s[4], col, w)
 			end
 		else
-			seg(hd.x - h, hd.z, hd.x + h, hd.z, col)
-			seg(hd.x, hd.z - h, hd.x, hd.z + h, col)
+			wide(hd.x - h, hd.z, hd.x + h, hd.z, col, w)
+			wide(hd.x, hd.z - h, hd.x, hd.z + h, col, w)
 		end
 	end
 	-- **What goes with the selection, highlighted as it is** (the user): a
@@ -5646,13 +5649,27 @@ function E.elec_overlay(line, dashed)
 				bowed(drag_drawn(dg), r.rev) or
 				drawn[id])
 		if pts then
-			local h = 6 * k
+			-- [FP_TOUCH_RUN_HANDLES] **By touch, in UI pixels and edged in
+			-- white** (the user on a phone: "I can't see any middle dot": 12
+			-- device pixels by 1 in the run's colour, on its line). A UI
+			-- pixel is about a CSS one on a phone (2.5-3 device pixels), so
+			-- 20 across, some 3.5 mm, a CSS pixel's stroke with one of white
+			-- either side that sets it off the line; picked as before
+			-- (handle_at). 6 px and 1 px with a pointer, as before.
+			local h, w = 6 * k, 1
+			if S.touch then
+				local u = magic.ui.scale
+				h, w = 10 * u * k, math.max(1, math.floor(u + 0.5))
+			end
 			run_line(pts)
 			ring(e.ints.a)
 			ring(e.ints.b)
 			for _, hd in ipairs(paths[id] == r.pts and not dg and
 					handles(r, ends[id], revs[id]) or {}) do
-				handle(hd, accent, h)
+				if S.touch then
+					handle(hd, magic.Color(1, 1, 1), h, 3 * w)
+				end
+				handle(hd, accent, h, w)
 			end
 		elseif kind == "ebox" and e then
 			ring(id)
@@ -5668,6 +5685,8 @@ function E.elec_overlay(line, dashed)
 	end
 	sink = nil
 	if hl_out then
+		-- (E.elec_sel_lines for a check: fp_elec selhandles)
+		E.elec_sel_lines = hl_out
 		buildat.set_line_geometry(hl_node, hl_out)
 		hl_node:GetComponent("CustomGeometry"):SetMaterial(0, top_materials.hl)
 	end
