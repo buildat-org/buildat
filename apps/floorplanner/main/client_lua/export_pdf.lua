@@ -888,7 +888,7 @@ end
 -- (OFFSETS) on the drawing off the page's lines and texts whose line is
 -- drawable, else where it was ("unplaced"). Ending more than 8 mm from
 -- its symbol (at sx, sy), a thin dark grey line to it from the text's
--- nearest edge, to 1.3 symbol units off its middle (stack_ends' circle),
+-- nearest edge, to 1.3 symbol units off its middle (symbol_ends' circle),
 -- as the markers' lines: LEAD_NEAR at most, crossing no text (none else).
 -- [FP_AUTO_BOX_LABEL] A named unlabelled box's ("4-*257 Hall", the
 -- collect's) so where it needs no line, else its short text ("4-*257").

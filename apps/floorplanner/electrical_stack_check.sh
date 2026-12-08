@@ -24,7 +24,11 @@
 # the Dark one and black on the white ones, as wide from in front as from
 # 60 degrees aside (facing the camera); the tooltip from the cuboid.
 # [FP_ELEC_UX]: the J1 run's drawn line ending at the low outlet's symbol
-# in the column, not the wall's point; after the export, with Box name on,
+# in the column, not the wall's point ([FP_RUN_END_AT_SYMBOL] a single
+# wall box's too: SW W's, the board's on its rectangle's outline; one
+# from Data 2 back through its wall from the wall's face; a stacked box
+# and a single one 150 mm from it: the stacked end kept at its symbol, the
+# single one's at its wall point, or toward the stacked symbol); after the export, with Box name on,
 # the unnamed boxes labelled as the panels name them ("outlet box 58");
 # the stack at a 100 mm symbol unit in four zooms, 2.4 units 48 to 384 px
 # wide, its lines 1, 1, 3 and 4 px (triangles past 1 px, the lamp points'
@@ -223,6 +227,19 @@ C
 	echo "event fp_elec view 3000 1500 4000 select"; echo "frames 3"
 	click_at 1025 562; echo "mouse_pos 1300 850"; echo "frames 5"
 	echo "screenshot $t/highlight.png"
+	# ([FP_RUN_END_AT_SYMBOL] a run from Data 2, alone on the wall z 4000
+	# facing north, to Living B south of that wall, behind it)
+	echo "event fp_elec addrun 1 Data 2|Living B"
+	echo "wait_log 5000 fp elec: addrun 1 Data 2|Living B done"; echo "sync 5000"
+	echo "event fp_elec curves behind"
+	# ([FP_RUN_END_AT_SYMBOL] a stack at 5000 on z 0, a box 150 mm east
+	# of it, at a unit of 100 mm)
+	echo "event fp_elec viewset el_sym 100"
+	echo "wait_log 5000 fp elec: viewset el_sym 100"
+	echo "event fp_elec stackclose"
+	echo "wait_log 10000 fp elec: stackclose"; echo "sync 5000"
+	echo "event fp_elec stack close"
+	echo "event fp_elec curves close"
 	echo "quit"
 } > "$t/cmds"
 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=elec timeout 240 "$here/Build/bin/buildat" \
@@ -320,6 +337,45 @@ assert pts[0] == (1000.0, 2000.0) and abs(d - 1.3 * u) < 1 and end[1] > 100, (pt
 # and toward J1: off the middle by the last stretch's own direction
 p = pts[-2]
 assert (p[0] - end[0]) * (end[0] - mid[0]) + (p[1] - end[1]) * (end[1] - mid[1]) > 0, (p, end)
+# [FP_RUN_END_AT_SYMBOL] **A run to a single wall box** the same: J1's
+# to SW W (its point (50, 2000)) 2.3 units east of the wall; a ceiling
+# box's (J1's) at its point. The board's (its wall point (1000, 50)) on
+# its rectangle's outline (4 by 1.6 units off the wall, its middle 0.8
+# out): to J1 north of it on the top edge, to KJ east on the east edge,
+# to SJ on one of them
+def curve(tag, name, text=log):
+	p = one(r"fp elec curves %s: %s: label [^;]*; pts ([^\n]*)" % (tag, name), text).split()
+	return [(float(p[k]), float(p[k + 1])) for k in range(0, len(p), 2)]
+bj, js = curve("stack", "Main board-J1"), curve("stack", "J1-SW W")
+print("Main board-J1 from %.1f %.1f, J1-SW W to %.1f %.1f (2.3 units %.1f mm)" % (bj[0] + js[-1] + (2.3 * u,)))
+assert abs(bj[0][0] - 1000) < 0.1 and abs(bj[0][1] - (50 + 1.6 * u)) < 0.1 and bj[-1] == (1000.0, 2000.0), bj
+for to in ("J1", "KJ", "SJ"):
+	e = curve("stack", "Main board-" + to)[0]
+	fu, fv = abs(e[0] - 1000) / (2 * u), abs(e[1] - 50 - 0.8 * u) / (0.8 * u)
+	print("Main board-%s from %.1f %.1f: %.3f, %.3f of the half sides" % (to, e[0], e[1], fu, fv))
+	assert abs(max(fu, fv) - 1) < 0.005 and (to != "KJ" or abs(fu - 1) < 0.005), (to, e, fu, fv)
+assert abs(js[-1][0] - (50 + 2.3 * u)) < 0.1 and abs(js[-1][1] - 2000) < 0.1 and js[0] == (1000.0, 2000.0), js
+# One straight back through its wall (Data 2's, on z 4000's north face
+# 4050, to Living B (4000, 2000)): from that face, toward Living B, not
+# 0.3 units behind it on the circle
+db =curve("behind", "Data 2-Living B")[0]
+print("Data 2-Living B from %.1f %.1f" % db)
+assert abs(db[1] - 4050) < 0.1 and 4950 < db[0] < 4990, db
+# A stack and a box 150 mm from it on z 0's face 50, a unit 100 mm: Stk
+# lo-Stk near between that box's wall point and the circle round Stk lo's
+# symbol's middle (their symbols that close: the box's end back on the
+# wall, the stacked one's kept); Stk hi-Stk near's box end toward Stk hi's
+# symbol's middle, not the stack's point on the wall
+out = dict((m[0], float(m[1])) for m in
+		re.findall(r"(Stk \w+) h \d+ out (\d+)", one(r"fp elec stack close: (Stk lo[^\n]*)")))
+lo, hi, near = (5000, 150 + out["Stk lo"]), (5000, 150 + out["Stk hi"]), (5150, 150)
+ln, hn = curve("close", "Stk lo-Stk near"), curve("close", "Stk hi-Stk near")
+print("Stk lo-Stk near %s to %s, Stk hi-Stk near %s to %s (middles %s %s)" % (ln[0], ln[-1], hn[0], hn[-1], lo, hi))
+assert abs(math.dist(ln[0], lo) - 130) < 0.5 and ln[-1] == (5150.0, 50.0), (ln[0], ln[-1], lo)
+e, d = hn[-1], math.dist(hi, near)
+assert abs(math.dist(hn[0], hi) - 130) < 0.5 and abs(math.dist(e, near) - 130) < 0.5 and \
+		abs((e[0] - near[0]) * (hi[1] - near[1]) - (e[1] - near[1]) * (hi[0] - near[0])) < 0.2 * d and \
+		e[1] > near[1], (hn, hi)
 # **Line widths**: 1 px to a 120 px symbol, then its width over 80, 4 at
 # most; the shots' strokes in circuit 1's red as thick (the commonest
 # run of red pixels along a row; the boxes in their circuit's colour:
