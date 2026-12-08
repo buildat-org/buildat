@@ -826,7 +826,21 @@ local function strip(c, pg, title)
 	local w, h = pg.w, pg.h
 	c.rect(MARGIN, MARGIN, w - MARGIN, h - MARGIN, BLACK, 0.35)
 	c.line(MARGIN, MARGIN + STRIP, w - MARGIN, MARGIN + STRIP, BLACK, 0.35)
-	c.text(MARGIN + 3, MARGIN + 8, title, 4, BLACK, 0, HA_L, magic.VA_BOTTOM, false,
+	-- ([FP_PDF_PAGE_SETUP] a shared page's names: up to the scale bar, at
+	-- 4 mm down to the subtitle's 2.5, then cut by a character with
+	-- "...")
+	local room, em = w / 2 - 17 - (MARGIN + 3) - 3, 4
+	local function wide(t)
+		return P.width(P.winansi(t), true) * em
+	end
+	em = math.max(2.5, math.min(4, 4 * room / wide(title)))
+	if wide(title) > room + 0.01 then
+		repeat
+			title = title:gsub("[%z\1-\127\194-\244][\128-\191]*$", "")
+		until title == "" or wide(title .. "...") <= room
+		title = title .. "..."
+	end
+	c.text(MARGIN + 3, MARGIN + 8, title, em, BLACK, 0, HA_L, magic.VA_BOTTOM, false,
 			true)
 	c.text(MARGIN + 3, MARGIN + 3, job.subtitle, 2.5, BLACK, 0, HA_L, VA_B)
 	local right = (pg.n and "Scale 1:" .. pg.n .. "\n" or "") .. "Page " .. pg.no ..
@@ -994,6 +1008,35 @@ local function exits(pg, L)
 			local mx, mz, ux, uz, j
 			if poly then
 				mx, mz, ux, uz, j = crossing(pts, poly, pg.polys ~= nil)
+			end
+			-- ([FP_PDF_PAGE_SETUP] on a shared page on through the page's
+			-- other rooms it goes into within 500 mm (a wall) of leaving one:
+			-- its crossing out of the last; j an index of pts still)
+			local left = {[poly or 0] = true}
+			while j and pg.polys do
+				local sub, nxt = {{mx, mz}}, nil
+				for k = j, #pts do
+					sub[#sub + 1] = pts[k]
+				end
+				for _, q in pairs(pg.polys) do
+					if not left[q] then
+						local ex, ez, _, _, ej = crossing(sub, q, false)
+						nxt = ex and geom.len(ex - mx, ez - mz) <= 500 and {q, ex, ez, j + ej - 2} or nxt
+					end
+				end
+				if not nxt then
+					break
+				end
+				left[nxt[1]] = true
+				sub = {{nxt[2], nxt[3]}}
+				for k = nxt[4], #pts do
+					sub[#sub + 1] = pts[k]
+				end
+				local ox, oz, vx, vz, oj = crossing(sub, nxt[1], true)
+				if not ox then
+					break
+				end
+				mx, mz, ux, uz, j = ox, oz, vx, vz, nxt[4] + oj - 2
 			end
 			if not mx then
 				-- (where it leaves the page, else its end)
@@ -2200,13 +2243,16 @@ local function row_text(c, y, cols, texts, bold)
 	local function w(s)
 		return P.width(s, bold) * TEXT_MM
 	end
+	-- ([FP_PDF_PAGE_SETUP] squeezed to Normal's least, 2 mm, whatever the
+	-- fit: no fit cuts a cell where Normal does not)
+	local least = 2
 	for i, t in ipairs(texts) do
 		local s = P.winansi(t)
 		local x, wd = cols[i][1], cols[i][2] - 1.5
-		if w(s) * MIN_MM / TEXT_MM > wd then
+		if w(s) * least / TEXT_MM > wd then
 			repeat
 				s = s:sub(1, -2)
-			until #s <= 1 or w(s .. "...") * MIN_MM / TEXT_MM <= wd
+			until #s <= 1 or w(s .. "...") * least / TEXT_MM <= wd
 			s = s .. "..."
 		end
 		c.put(P.text(x, y, TEXT_MM, s, 0, w(s) > wd and 100 * wd / w(s) or nil, bold))
@@ -2652,26 +2698,41 @@ local function plan_pages()
 	end
 	-- [FP_PDF_PAGE_SETUP] **Rooms sharing a page** (the user's: "capable
 	-- of automatically including more than one room per sheet when they
-	-- fit"): a room on a page of its own takes others on one too, greedily,
-	-- its neighbours first (by their extents' gap to one of the page's
-	-- rooms), each on a page of its own at the page's scale where all of
-	-- them fit it together at that scale; the page titled with their
-	-- names, its polys theirs, a run between them none's exit
-	local function gap(a, b)
-		return geom.len(math.max(0, a[1] - b[3], b[1] - a[3]), math.max(0, a[2] - b[4], b[2] - a[4]))
+	-- fit"; "two small neighbouring rooms"): a room on a page of its own,
+	-- in turn, takes its neighbours on one too (their outlines 500 mm
+	-- apart at most, about a wall, from one of the page's rooms), the
+	-- nearest first, each on a page of its own at the page's scale where
+	-- all of them fit it together at that scale; a room taken, or whose
+	-- turn has come, none's again. The page titled with their names, its
+	-- polys theirs, a run between them none's exit
+	-- simplified: outlines apart by their corners' distances to the other's
+	-- edges (two crossing ones' none, as rooms do not)
+	local function apart(a, b)
+		local best = math.huge
+		for _, ab in ipairs({{a, b}, {b, a}}) do
+			local q = ab[2]
+			for _, v in ipairs(ab[1]) do
+				for i, s in ipairs(q) do
+					local t = q[i % #q + 1]
+					best = math.min(best, select(4, geom.nearest_on_segment(v[1], v[2], s[1], s[2], t[1],
+						t[2])))
+				end
+			end
+		end
+		return best
 	end
 	local room_pages = {}
 	for _, rm in ipairs(rooms) do
-		local pg = rm.parts and not rm.shared and #rm.parts == 1 and rm.parts[1]
+		local pg = rm.parts and not rm.taken and #rm.parts == 1 and rm.parts[1]
 		local on, names, tried, e = {rm}, {rm.name}, {}, rm.ext
+		rm.taken = rm.taken or rm.parts and "turn"
 		while pg do
 			local best, bd
 			for _, o in ipairs(rooms) do
-				if o.parts and #o.parts == 1 and not o.shared and o ~= rm and not tried[o] and
-						o.parts[1].n == pg.n then
+				if o.parts and #o.parts == 1 and not o.taken and not tried[o] and o.parts[1].n == pg.n then
 					for _, m in ipairs(on) do
-						local g = gap(m.ext, o.ext)
-						if not bd or g < bd then
+						local g = apart(E.room_data[m.id].pts, E.room_data[o.id].pts)
+						if g <= 500 and (not bd or g < bd) then
 							best, bd = o, g
 						end
 					end
@@ -2686,14 +2747,14 @@ local function plan_pages()
 				math.max(e[4], b[4])}
 			if fit({}, u[1], u[2], u[3], u[4], {pg.n}) then
 				fit(pg, u[1], u[2], u[3], u[4], {pg.n})
-				e, best.shared, pg.polys[best.id] = u, true, E.room_data[best.id].pts
+				e, best.taken, pg.polys[best.id] = u, "shared", E.room_data[best.id].pts
 				on[#on + 1], names[#names + 1] = best, best.name
 			end
 		end
 		if pg then
 			pg.title = table.concat(names, ", ")
 		end
-		for _, p in ipairs(not rm.shared and rm.parts or {}) do
+		for _, p in ipairs(rm.taken ~= "shared" and rm.parts or {}) do
 			room_pages[#room_pages + 1] = p
 		end
 	end

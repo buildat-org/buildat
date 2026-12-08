@@ -134,10 +134,12 @@
 # "ÄÖ" taken, "ÄÖÅ" and invalid UTF-8 refused; G54's "Add another like
 # this" giving the Box tool its code.
 # [FP_PDF_PAGE_SETUP] Every export through Export PDF's dialog (its
-# choices kept for the session); two small rooms east of the case (room
-# 6, room 7) added for four more exports: the defaults put them on one
-# page at 1:20 with both names and no marker between them, every other
-# room page as before; A3 every page's MediaBox, Tight coarser scales and
+# choices kept for the session); three small rooms in a row east of the
+# case (room 7, room 6, room 8) added for four more exports: the defaults
+# put room 6 and room 7 on one page at 1:20 with both names, no marker
+# between them, a run through room 6 to room 8 marked past room 6, room 8
+# on a page of its own (each room on one page alone), every other room
+# page as before; A3 every page's MediaBox, Tight coarser scales and
 # smaller text, Sparse the other way. Its shot: dialog.png.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
@@ -374,9 +376,11 @@ frames 3
 click Button "Add another like this"
 frames 3
 event fp_elec tool another
+event fp_room 27500 0 29500 2000
+sync 5000
 event fp_room 26000 0 27500 2000
 sync 5000
-event fp_room 27500 0 29500 2000
+event fp_room 29500 0 31000 2000
 sync 5000
 event fp_elec sharecase
 wait_log 10000 fp elec: sharecase done
@@ -1659,13 +1663,17 @@ assert "fp pdf: marker unplaced" not in nl and "fp pdf: marker entry" not in nl
 print("  listings off: markers moved with a line %d, far %s" % (len([1 for _, ln in moved if ln]),
 		far))
 # [FP_PDF_PAGE_SETUP] The dialog's choices kept for the session (A3
-# chosen, shown again; then A4 and Tight); after the fourth export two
-# small rooms side by side (room 6, room 7, a lamp in each, a run between
-# them): a fifth export with the defaults has them on one page at 1:20,
-# titled with both names, the page 1 list giving both its number, both
-# lamps' labels on it and no marker; every other room page as the
-# fourth's (title and scale), the page count one more (and the tables'
-# pages' change). A3 (sixth): every page's MediaBox A3, the living room
+# chosen, shown again; then A4 and Tight); after the fourth export three
+# small rooms in a row (room 7, room 6, room 8 west to east, a lamp in
+# each; Small A's in room 7 runs to Small B's in room 6 and through room
+# 6 to Small C's in room 8): a fifth export with the defaults has room 6
+# and room 7 on one page at 1:20, titled with both names, the page 1 list
+# giving both its number, their lamps' labels on it and its run between
+# them drawn, its one marker Small A's to room 8, its arrowhead past
+# room 6 (out of both rooms) and its line cut there; room 8 a page of its
+# own (in every export each of the three on one page alone); every other
+# room page as the fourth's (title and scale), the page count two more
+# (and the tables' pages' change). A3 (sixth): every page's MediaBox A3, the living room
 # (6 x 4 m) on one page at 1:20. Tight (seventh): every room at its
 # Normal scale or coarser, some coarser, the tables' text 2.1 mm; Sparse
 # (eighth): at it or finer, some finer, 3 mm
@@ -1682,16 +1690,34 @@ rp4, rp5 = room_pages(r4), room_pages(r5)
 two = "room 6, room 7"
 assert two in rp5 and rp5[two][1] == 20, rp5
 no = rp5[two][0]
-assert {k: v[1] for k, v in rp5.items() if k != two} == {k: v[1] for k, v in rp4.items()}, (rp4, rp5)
+assert "room 8" in rp5, rp5
+for run in (r5, r6, r7, r8):
+	titles = [re.sub(r" \(\d+/\d+\)$", "", k) for k in room_pages(run)]
+	for rm in ("room 6", "room 7", "room 8"):
+		assert sum(rm in t.split(", ") for t in titles) == 1, (rm, titles)
+assert {k: v[1] for k, v in rp5.items() if k not in (two, "room 8")} == \
+		{k: v[1] for k, v in rp4.items()}, (rp4, rp5)
 n4 = int(re.findall(r"fp pdf: Exported to \S+ \((\d+) pages\)", log)[3])
-assert int(n5) == n4 + 1 + len(table_nos(r5)) - len(table_nos(r4)), (n4, n5)
+assert int(n5) == n4 + 2 + len(table_nos(r5)) - len(table_nos(r4)), (n4, n5)
 tx = text(p5, no)
-assert two in tx and "Scale 1:20" in tx, tx
+assert two in tx and "Scale 1:20" in tx and re.search(r"\b19: ", tx), tx
 for rm in ("room 6", "room 7"):
 	assert re.search(rm + r"\s+[\d.]+ m2\s+%d\b" % no, text(p5, 1)), (rm, text(p5, 1))
 assert len(re.findall(r"fp pdf: box label page %d: " % no, r5)) == 2, no
-assert not re.search(r"fp pdf: marker[^\n]*? page %d\b" % no, r5), no
-print("  %s on page %d at 1:20, no marker; %s pages (the fourth's %d)" % (two, no, n5, n4))
+mk = re.findall(r"fp pdf: marker page %d: ([^\n]*)" % no, r5)
+hd = re.findall(r"fp pdf: marker head page %d: \S+ \S+ (\S+) (\S+) (\S+) (\S+) \[[^\]]*\] (margin|column)" % no, r5)
+assert len(mk) == 1 and "p.%d " % rp5["room 8"][0] in mk[0] and len(hd) == 1, (mk, hd)
+pl = re.search(r"fp pdf: page %d / \d+ room [^\n]*? 1:(\d+) \w+ centre (-?\d+) (-?\d+) draw ([\d.]+) "
+		r"([\d.]+) ([\d.]+) ([\d.]+)" % no, r5)
+sc, cx, cz, d = int(pl[1]), int(pl[2]), int(pl[3]), [float(pl[k]) for k in range(4, 8)]
+paper = lambda x, z: ((d[0] + d[2]) / 2 + (x - cx) / sc, (d[1] + d[3]) / 2 + (z - cz) / sc)
+(ex0, ez0), (ex1, ez1) = paper(26000, 0), paper(29500, 2000)
+qx, qy, ux, uy = map(float, hd[0][:4])
+for x, y in ((qx, qy), (qx - ux * 2.2, qy - uy * 2.2)):
+	assert not (ex0 <= x <= ex1 and ez0 <= y <= ez1), (x, y, ex0, ex1)
+assert re.search(r"fp pdf: marker cut page %d " % no, r5), no
+print("  %s on page %d at 1:20, its marker '%s' past room 6 (%.1f > %.1f); room 8 on its own; "
+		"%s pages (the fourth's %d)" % (two, no, mk[0], qx, ex1, n5, n4))
 info = subprocess.run(["pdfinfo", "-f", "1", "-l", n6, p6], capture_output=True, text=True).stdout
 sizes = re.findall(r"Page\s+\d+ size:\s+([\d.]+) x ([\d.]+) pts", info)
 assert len(sizes) == int(n6) and all(sorted((float(a), float(b))) == [841.89, 1190.55]

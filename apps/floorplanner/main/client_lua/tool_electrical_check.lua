@@ -1490,10 +1490,12 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			{1, "HJ", "Hall A", 2, {exist_conduit = 1}}, {1, "Hall A", "Hall B", 2, nil, "PE"},
 			{1, "Hall B", "Hall outlet 1", 2, nil, "PE,N,L1"}}, {}, "pdfcase")
 	elseif cmd == "sharecase" then
-		-- [FP_PDF_PAGE_SETUP] (export_pdf_check, after pdfcase: two small
-		-- rooms side by side east of it) a lamp in each, a run between them
-		build_case({{"Small A", R.ceiling, 26750, 1000}, {"Small B", R.ceiling, 28500, 1000}},
-			{}, {}, {{19, "Small A", "Small B", 2}}, {}, "sharecase")
+		-- [FP_PDF_PAGE_SETUP] (export_pdf_check, after pdfcase: three small
+		-- rooms in a row east of it) a lamp in each, from the west one runs
+		-- to the middle one and through it to the east one
+		build_case({{"Small A", R.ceiling, 26750, 1000}, {"Small B", R.ceiling, 28500, 1000},
+			{"Small C", R.ceiling, 30250, 1000}}, {}, {}, {{19, "Small A", "Small B", 2},
+			{19, "Small A", "Small C", 2}}, {}, "sharecase")
 	elseif cmd == "warncase" then
 		build_case(WARN_BOXES, WARN_CONTROLS, WARN_CIRCUITS, WARN_RUNS, WARN_SETS)
 	elseif cmd == "phase3case" then
