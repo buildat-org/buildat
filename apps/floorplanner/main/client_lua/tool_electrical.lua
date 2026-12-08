@@ -3281,11 +3281,17 @@ E.text3d, E.TEXT3D_COLOR = text3d, TEXT
 -- mm at a page's 2.5 mm text) going dir (1 or -1 in x), a round bend of
 -- radius about half the leg (a quadratic curve, 4 segments) and straight
 -- on to the target
--- simplified: a target nearer than the leg in x is still gone past and
--- come back to; the listings' spots do not reckon with the legs
-E.LEG_TM = 8
-function E.leader_pts(from, to, dir, leg)
-	local r = leg / 2
+-- simplified: a target nearer in x than the leg and bend shortens the
+-- leg (to its x less the bend, LEG_MIN text heights at least, the bend
+-- half the leg, tighter to stay short of the target's x; nearer still,
+-- gone past and come back to); the listings' spots take such a land last
+E.LEG_TM, E.LEG_MIN = 8, 3
+function E.leg_len(from, to, dir, tm)
+	return math.max(E.LEG_MIN * tm, math.min(E.LEG_TM * tm, (to[1] - from[1]) * dir / 1.5))
+end
+function E.leader_pts(from, to, dir, tm)
+	local leg = E.leg_len(from, to, dir, tm)
+	local r = math.max(0, math.min(leg / 2, (to[1] - from[1]) * dir - leg))
 	local cx, cz = from[1] + dir * (leg + r), from[2]
 	local dx, dz = to[1] - cx, to[2] - cz
 	local d = math.sqrt(dx * dx + dz * dz)
@@ -3303,9 +3309,11 @@ function E.leader_pts(from, to, dir, leg)
 	return pts
 end
 do
-	local p = E.leader_pts({0, 0}, {-100, -50}, -1, 20)
+	local p = E.leader_pts({0, 0}, {-100, -50}, -1, 2.5)
 	assert(#p == 7 and p[2][1] == -20 and p[2][2] == 0 and p[7][1] == -100, "leader_pts")
 	assert(p[6][1] < -20 and p[6][2] < 0, "leader_pts bend")
+	p = E.leader_pts({0, 0}, {-15, 10}, -1, 2.5)
+	assert(p[2][1] == -10 and p[#p - 1][1] >= -15 - 1e-9, "leader_pts short")
 end
 
 -- A switch box's inserts, short: "2×vaihto", "1-way + risti"
@@ -5661,7 +5669,10 @@ local function build_lines(y)
 					for _, l in ipairs(e.fits) do
 						local p, r = l.p, l.r
 						local dd = geom.len(p[1] - e.from[1], p[2] - e.from[2])
-						local k = l.meets and 1 or 0
+						-- ([FP_LEADER_LEGS] too near for the shortest leg and its
+						-- bend: as one meeting a line)
+						local near = (e.from[1] - p[1]) * b.sx < 1.5 * E.LEG_MIN * tm
+						local k = (l.meets or near) and 1 or 0
 						for _, q in ipairs(taken) do
 							k = overlap(r, q) and 2 or k
 						end
@@ -5688,7 +5699,7 @@ local function build_lines(y)
 				listed, E.text_alt = true, e.m.short
 				text3d(x, y, e.top, e.m.text, tm, e.m.col, 0, ha, magic.VA_TOP)
 				listed, E.text_alt = nil, nil
-				local pts = E.leader_pts(e.from, e.to, -b.sx, E.LEG_TM * tm)
+				local pts = E.leader_pts(e.from, e.to, -b.sx, tm)
 				e.leg, e.tm = pts, tm
 				for i = 2, #pts do
 					add(pts[i - 1][1], pts[i - 1][2], pts[i][1], pts[i][2], e.m.col)

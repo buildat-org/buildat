@@ -1236,7 +1236,8 @@ local function ctl_command(cmd, arg)
 					end
 					local l1, sx = e.leg[2][1] - e.from[1], es[1].from[1] - es[1].r.cx
 					ok = ok and e.leg[2][2] == e.from[2] and l1 * sx > 0 and
-							math.abs(l1) >= E.LEG_TM * e.tm - 1e-6 and e.from[1] == es[1].from[1]
+							math.abs(l1) >= E.leg_len(e.from, e.to, sx > 0 and 1 or -1, e.tm) - 1e-6 and
+							math.abs(l1) >= E.LEG_MIN * e.tm - 1e-6 and e.from[1] == es[1].from[1]
 					local edge = e.r.cx + (sx > 0 and e.r.hw or -e.r.hw)
 					local edge1 = es[1].r.cx + (sx > 0 and es[1].r.hw or -es[1].r.hw)
 					ok = ok and math.abs((e.from[1] - edge) - (es[1].from[1] - edge1)) < 1e-6
@@ -1251,8 +1252,15 @@ local function ctl_command(cmd, arg)
 						all = all and mid(e.to[1] + e.to[3] * o, e.to[2] + e.to[4] * o)
 					end
 					noticks = noticks + (all and 0 or 1)
+					-- (as drawn: [FP_LEADER_LEGS] legs and bends)
 					for j = i + 1, #es do
-						cross = cross + (crosses(e.from, e.to, es[j].from, es[j].to) and 1 or 0)
+						local hit, o = false, es[j].leg
+						for p = 2, #e.leg do
+							for q = 2, #o do
+								hit = hit or crosses(e.leg[p - 1], e.leg[p], o[q - 1], o[q])
+							end
+						end
+						cross = cross + (hit and 1 or 0)
 					end
 					local on = false
 					for j = 2, #e.pts do
