@@ -31,6 +31,9 @@ local P = nil
 -- wall face with no material of its own (0) is drawn in. Set by rebuild()
 -- for each layout.
 local facade = 0
+-- [FP_FACADE_BAND] The next floor up of the building, over this one's y
+-- (mm), or nil: house walls' outside faces go up to it. Set as facade.
+local band = nil
 -- The material each picture file has: file -> one of IMAGE_MATERIALS
 local image_materials = {}
 local images_used = 0
@@ -1708,6 +1711,17 @@ local function build_layout(seen_voxels, wells)
 		M.wall_faces[id] = {left = left, right = right, out_left = out(1),
 				out_right = out(-1), house = house[grp_of[id]],
 				group = E.doc.ents[S.view_layout].strs.group}
+		-- [FP_FACADE_BAND] The strip between floors, as the wall goes on up
+		-- (its inside face hidden over the ceiling); full-height house walls
+		-- with a face outside only
+		local wf = M.wall_faces[id]
+		if band and wf.house and y1 >= settings().ceiling and y1 < band and
+				(wf.out_left or wf.out_right) then
+			local g = geometry(P.walls)
+			extrude(g, o.pts, o.sides, y1, band, cols, false)
+			commit(g, lit_material)
+			wf.band = {y1, band}
+		end
 		local f = wall_frame(id)
 		local list = holes[id] or {}
 		table.sort(list, function(a, b) return a.c < b.c end)
@@ -2160,8 +2174,13 @@ rebuild = function()
 		foundation = l.ints.y > 0 and l.ints.y == lowest[l.strs.group] and
 				{h = l.ints.y, mat = l.ints.mat_foundation} or nil
 		facade = M.facade_of(l.strs.group).ints.mat_facade
+		for _, u in ipairs(order) do
+			if u.strs.group == l.strs.group and u.ints.y > l.ints.y then
+				band = math.min(band or math.huge, u.ints.y - l.ints.y)
+			end
+		end
 		build_layout(seen_voxels, wells[l.id])
-		foundation, facade = nil, 0
+		foundation, facade, band = nil, 0, nil
 		for _, sd in ipairs(E.solids) do
 			local pts = {}
 			for k, q in ipairs(sd.pts) do
