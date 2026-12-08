@@ -4271,13 +4271,13 @@ local function build_lines(y)
 			-- simplified: shrunk, to half the text at least ([FP_PDF_ROOM_SPLIT]
 			-- a PDF's to el_text_min, 2 mm on paper; short: not fitting so,
 			-- nor at the width the PDF squeezes it to at most, least_w)
-			local room = long - 3 * s
-			for _, h in ipairs({byid[e.ints.a] or false, byid[e.ints.b] or false}) do
-				if h and h.wall then
-					room = room + math.min(geom.len(pts[1][1] - h.wx, pts[1][2] - h.wz),
-							geom.len(pts[#pts][1] - h.wx, pts[#pts][2] - h.wz))
-				end
+			-- (each end against its own box's point, a stacked one's in its
+			-- column; a twin's curve may run from b)
+			local ha, hb, p1, pn = byid[e.ints.a], byid[e.ints.b], pts[1], pts[#pts]
+			local function off(h, p)
+				return h and h.wall and geom.len(p[1] - h.x, p[2] - h.z) or 0
 			end
+			local room = long - 3 * s + math.min(off(ha, p1) + off(hb, pn), off(ha, pn) + off(hb, p1))
 			local least, short = st.el_text_min or 0.5 * tm, false
 			local function fit(lines)
 				local n, w = 0, 0
