@@ -3796,7 +3796,7 @@ local function build_props()
 		else
 			panel.button(props, "Select picks: " .. (all and "all" or
 					#on == 0 and "nothing" or table.concat(on, ", ")) ..
-					(open and " \u{25B2}" or " \u{25BC}"), function()
+					(open and " ▲" or " ▼"), function()
 				S.sel_filter_open = not open and key
 				M.refresh_props()
 			end)
