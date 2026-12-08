@@ -119,6 +119,14 @@ uniform float cSkyOutside;
 // ends (TREE_DISTANCE away).
 uniform float cTreeline;
 uniform float cTreeGround;
+// The foot's height over cTreeGround in 8 directions round the camera,
+// atan(z, x) = -pi + i * pi / 4 for i = 0..7, interpolated between them
+// (a sloping ground; unset, 0, the foot is cTreeGround all round)
+uniform vec4 cTreeFoot0;
+uniform vec4 cTreeFoot1;
+// 1: the forest's body reaches down past its foot, under a ground that
+// ends at it (a view with the ground drawn); unset, 0, it ends at the foot
+uniform float cTreeBodyDown;
 
 // How far below the horizon the sky darkens into the ground haze
 const float HAZE_DEPTH = 0.25;
@@ -492,8 +500,18 @@ void PS()
         float horiz = max(length(d.xz), 1e-4);
         // In tree heights: along the horizon, and up from the ground where
         // it ends
+        float a8 = (atan(d.z, d.x) + 3.14159265) / 0.78539816;
+        // (weights, not an array: GLSL ES 1.00) each direction's share,
+        // its nearness round the circle, smoothed; two neighbours sum to 1
+        vec4 n0 = abs(vec4(a8) - vec4(0.0, 1.0, 2.0, 3.0));
+        vec4 n1 = abs(vec4(a8) - vec4(4.0, 5.0, 6.0, 7.0));
+        vec4 w0 = clamp(1.0 - min(n0, 8.0 - n0), 0.0, 1.0);
+        vec4 w1 = clamp(1.0 - min(n1, 8.0 - n1), 0.0, 1.0);
+        w0 = w0 * w0 * (3.0 - 2.0 * w0);
+        w1 = w1 * w1 * (3.0 - 2.0 * w1);
+        float foot = cTreeGround + dot(w0, cTreeFoot0) + dot(w1, cTreeFoot1);
         vec2 p = vec2((atan(d.z, d.x) + 3.14159265) / cTreeline,
-                (d.y / horiz * TREE_DISTANCE + (cCameraPosPS.y - cTreeGround)) /
+                (d.y / horiz * TREE_DISTANCE + (cCameraPosPS.y - foot)) /
                 (cTreeline * TREE_DISTANCE));
         float aa = max(length(fwidth(p)), 1e-4);
         if(p.y < 1.4 && p.y > -0.5){
@@ -507,8 +525,11 @@ void PS()
             // Raised to where the crowns are, no sky seen through (user)
             float body_top = 0.72 + 0.15 * SkyNoise(vec2(p.x * 1.3, 1.0)) +
                     0.06 * SkyNoise(vec2(p.x * 7.0, 2.0));
+            // With cTreeBodyDown down to the window's bottom (-0.5) under
+            // its foot: no sky between it and the ground's edge where the
+            // ground slopes
             float body = (1.0 - smoothstep(body_top - aa, body_top + aa, p.y)) *
-                    step(0.0, p.y);
+                    max(step(0.0, p.y), cTreeBodyDown);
             if(mid.x > back.x)
                 back = mid;
             back.x = max(back.x, body);
