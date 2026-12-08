@@ -5314,13 +5314,6 @@ place.build_window = function()
 	end, nil, true)
 	int_field(id, "X mm", "x", c.x)
 	int_field(id, "Y mm", "y", c.y)
-	-- Under the building's lowest floor when it is above the ground
-	local fm = doc.ents[c.mat_foundation]
-	panel.label(w, "Foundation: " .. (fm and "'" .. fm.strs.name .. "' #" ..
-			c.mat_foundation or "plain grey"))
-	panel.button(w, "Foundation: the palette entry", function()
-		set(id, {ints = {mat_foundation = default_material()}})
-	end)
 	int_field(id, "Z mm", "z", c.z)
 	panel.field(w, "Yaw deg", c.yaw / 1000, function(t)
 		local v = tonumber(t)

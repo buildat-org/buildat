@@ -31,6 +31,9 @@ set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
 here=$(cd "$(dirname "$0")/../.." && pwd)
 [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
+# the layouts window has no Foundation row (it is in the Ground panel)
+! grep -q '"Foundation' "$here/apps/floorplanner/main/client_lua/editor.lua" ||
+	fail "a Foundation row in editor.lua's layouts window"
 check_tmp fp_ground; t=$CHECK_TMP
 mkfifo "$t/f"
 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=gl timeout 240 "$here/Build/bin/buildat" \
@@ -109,7 +112,7 @@ def ys(pts=POINTS):
              " ".join("%d %d" % p for p in pts))
     return [int(v) for v in r.group(1).split()]
 def dump():
-    r = step(r"fp_ground: found ([^\n]*?) tris (\d+) objects ?([^\n]*)",
+    r = step(r"fp_ground: found ([^\n]*?) tris (\d+) objects ?([^\n]*?) mats",
              "sync 5000", "frames 5", "event fp_ground")
     found = dict((k, int(v)) for k, v in (s.split("=") for s in r.group(1).split("; ") if s))
     objs = [tuple(int(v) for v in o.split(",")) for o in r.group(3).split()]
@@ -206,6 +209,48 @@ step("fp_ground: panel SW SE NE NW E W N S", 'click Button "Ground"', "frames 5"
 step("fp_ground: panel SE NE NW SW N S W E", "event fp_ground set north 100", "frames 10")
 step("fp_ground: panel SW SE NE NW E W N S", "event fp_ground set north 0", "frames 10")
 print("ok: the Ground panel's corners and sides turn with north", flush=True)
+def mats():
+    return sorted(step(r"fp_ground: found [^\n]* mats ([\d ]*)", "sync 5000", "frames 5",
+                       "event fp_ground").group(1).split())
+def label(c, want):
+    r = step(r"fp_ground: foundation ([^\n]*)", c, "frames 5").group(1)
+    if r != want:
+        fail("the Foundation label %r, not %r" % (r, want))
+PAL = "'white drywall' #3"
+m0 = mats()
+if set(m0) != {"0"}:
+    fail("the foundations' materials before: %s" % m0)
+label('click Button "Foundation: the palette entry"', PAL)
+shot("panel")
+# (the current building's; the others' stay none)
+m1 = mats()
+if m1 != m0[1:] + ["3"]:
+    fail("the foundation set from the Ground panel: %s" % m1)
+label('click Button "Foundation: none"', "none")
+if mats() != m0:
+    fail("the foundation set to none: %s" % mats())
+ctrl("z")
+if mats() != m1:
+    fail("none undone: %s" % mats())
+ctrl("z")
+if mats() != m0:
+    fail("the foundation undone: %s" % mats())
+# a second floor at the same lowest Y: both foundations in it, one undo
+step("fp_ground: made", "event fp_ground twin")
+m2 = mats()
+if m2 != m0 + ["0"]:
+    fail("the twin floor's foundation: %s" % m2)
+label('click Button "Foundation: the palette entry"', PAL)
+if mats() != m0[1:] + ["3", "3"]:
+    fail("the foundation on both lowest floors: %s" % mats())
+ctrl("z")
+if mats() != m2:
+    fail("both undone in one: %s" % mats())
+ctrl("z")
+if mats() != m0:
+    fail("the twin floor undone: %s" % mats())
+print("ok: the foundation from the Ground panel (#3, none, both of two lowest floors "
+      "in one undo), its label", flush=True)
 
 # 4. objects on the slope: north of the house, then at a shallow angle
 # south of it (10 m off, the eye 1.6 m up)
@@ -299,5 +344,5 @@ wait "$cli" || fail "the client ($t/f.log)"
 if grep -aq "stack traceback\|Crash: SIG" "$t/f.log"; then
 	fail "$(grep -a -m1 -A5 "stack traceback\|Crash: SIG" "$t/f.log")"
 fi
-[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{hill,cellar,ell,many}.png"
+[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{hill,cellar,ell,many,panel}.png"
 echo "PASS: ground levels: the surface, the foundation, the hole, the panel's labels, an object on the slope; undo, export and import"
