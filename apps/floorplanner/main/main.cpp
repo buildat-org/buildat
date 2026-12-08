@@ -695,6 +695,10 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"eave", 0, 20000, 0},
 		{"mat", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"thickness", 10, 2000, 250},
+		// [FP_ROOF_EAVE_CUT] the vertical faces' and the downward ones'; 0
+		// the mat's
+		{"mat_side", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
+		{"mat_bottom", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 	}, {}, {}},
 	// **Objects that move as one** ([FP_OBJ_GROUPS]): free instances (not
 	// in a wall) of one layout, each in one group at most. Deleting it
