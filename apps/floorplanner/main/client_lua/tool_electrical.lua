@@ -3266,12 +3266,47 @@ local function text3d(x, y, z, text, mm, col, yaw, ha, va, parent)
 	t.material = label_material
 	t.text = text
 	t:SetAlignment(ha or magic.HA_CENTER, va or magic.VA_CENTER)
+	if listed then
+		t:SetTextAlignment(ha)
+	end
 	t:SetColor(col)
 	t.textEffect = magic.TE_STROKE
 	t.effectColor = magic.Color(1, 1, 1, 0.9)
 end
 -- (the exported picture's room names, agent.lua)
 E.text3d, E.TEXT3D_COLOR = text3d, TEXT
+
+-- [FP_LEADER_LEGS] **A listing's leader's points**: from its label's
+-- side a level leg (the user: "like 20mm" on paper; 8 text heights, 20
+-- mm at a page's 2.5 mm text) going dir (1 or -1 in x), a round bend of
+-- radius about half the leg (a quadratic curve, 4 segments) and straight
+-- on to the target
+-- simplified: a target nearer than the leg in x is still gone past and
+-- come back to; the listings' spots do not reckon with the legs
+E.LEG_TM = 8
+function E.leader_pts(from, to, dir, leg)
+	local r = leg / 2
+	local cx, cz = from[1] + dir * (leg + r), from[2]
+	local dx, dz = to[1] - cx, to[2] - cz
+	local d = math.sqrt(dx * dx + dz * dz)
+	if d <= r then
+		return {from, {cx, cz}, to}
+	end
+	local p0, p2 = {from[1] + dir * leg, cz}, {cx + dx / d * r, cz + dz / d * r}
+	local pts = {from, p0}
+	for i = 1, 4 do
+		local t = i / 4
+		local a, b, c = (1 - t) * (1 - t), 2 * t * (1 - t), t * t
+		pts[#pts + 1] = {a * p0[1] + b * cx + c * p2[1], a * p0[2] + b * cz + c * p2[2]}
+	end
+	pts[#pts + 1] = to
+	return pts
+end
+do
+	local p = E.leader_pts({0, 0}, {-100, -50}, -1, 20)
+	assert(#p == 7 and p[2][1] == -20 and p[2][2] == 0 and p[7][1] == -100, "leader_pts")
+	assert(p[6][1] < -20 and p[6][2] < 0, "leader_pts bend")
+end
 
 -- A switch box's inserts, short: "2×vaihto", "1-way + risti"
 local INSERT_SHORT = {["2-way (vaihto)"] = "vaihto", ["intermediate (risti)"] = "risti"}
@@ -5641,17 +5676,24 @@ local function build_lines(y)
 			list_order(es, {"along", "angle"}, rows)
 			local n0 = #ticked
 			-- (each entry next to the leaders' side, its lines left aligned)
+			-- ([FP_LEADER_LEGS] one leaving their right side: right aligned, a
+			-- gap from its legs' start)
 			for _, e in ipairs(es) do
-				local x = b.sx > 0 and b.ax + gap or b.ax - gap - e.m.w
+				local ha = b.sx > 0 and magic.HA_LEFT or magic.HA_RIGHT
+				local x = b.ax + b.sx * gap
 				owner = e.m.id
-				e.r = block(x, e.top, 1, 0, e.m.text, tm, magic.HA_LEFT, magic.VA_TOP)
+				e.r = block(x, e.top, 1, 0, e.m.text, tm, ha, magic.VA_TOP)
 				blocks[#blocks + 1] = e.r
 				obstacle(e.r)
 				listed, E.text_alt = true, e.m.short
-				text3d(x, y, e.top, e.m.text, tm, e.m.col, 0, magic.HA_LEFT, magic.VA_TOP)
+				text3d(x, y, e.top, e.m.text, tm, e.m.col, 0, ha, magic.VA_TOP)
 				listed, E.text_alt = nil, nil
-				add(e.from[1], e.from[2], e.to[1], e.to[2], e.m.col)
-				leads[#segs / 5] = true
+				local pts = E.leader_pts(e.from, e.to, -b.sx, E.LEG_TM * tm)
+				e.leg, e.tm = pts, tm
+				for i = 2, #pts do
+					add(pts[i - 1][1], pts[i - 1][2], pts[i][1], pts[i][2], e.m.col)
+					leads[#segs / 5] = true
+				end
 				if not e.m.box then
 					e.m.take(e.to, e.r, e.from)
 				end

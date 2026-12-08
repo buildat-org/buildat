@@ -1226,7 +1226,21 @@ local function ctl_command(cmd, arg)
 						hit = hit or overlap(e.r, ls.ticks[k])
 					end
 					meets = meets + (hit and 1 or 0)
-					nolead = nolead + (seg(e.from, e.to) and 0 or 1)
+					-- ([FP_LEADER_LEGS] its segments drawn, the first level from
+					-- its listing's side, 8 text heights long at least, away
+					-- from the entries; the entries' near edges all one gap off
+					-- the side: a right side's right aligned)
+					local ok = #e.leg >= 3 and e.leg[1] == e.from and e.leg[#e.leg] == e.to
+					for j = 2, #e.leg do
+						ok = ok and seg(e.leg[j - 1], e.leg[j])
+					end
+					local l1, sx = e.leg[2][1] - e.from[1], es[1].from[1] - es[1].r.cx
+					ok = ok and e.leg[2][2] == e.from[2] and l1 * sx > 0 and
+							math.abs(l1) >= E.LEG_TM * e.tm - 1e-6 and e.from[1] == es[1].from[1]
+					local edge = e.r.cx + (sx > 0 and e.r.hw or -e.r.hw)
+					local edge1 = es[1].r.cx + (sx > 0 and es[1].r.hw or -es[1].r.hw)
+					ok = ok and math.abs((e.from[1] - edge) - (es[1].from[1] - edge1)) < 1e-6
+					nolead = nolead + (ok and 0 or 1)
 					local nt = 0
 					for _, m in ipairs(e.group) do
 						nt = nt + math.min(der.runs[m].count or 0, 8)

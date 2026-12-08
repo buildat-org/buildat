@@ -383,7 +383,7 @@ local function canvas()
 		local pitch = 1.25 * em
 		c.add_box(b)
 		for i, l in ipairs(lines) do
-			local lx = bx + (centre and (wide - l.w) / 2 or 0)
+			local lx = bx + (centre == "right" and wide - l.w or centre and (wide - l.w) / 2 or 0)
 			local ly = top - P.CAP * em - (i - 1) * pitch
 			c.put(P.text(x + lx * ca - ly * sa, y + lx * sa + ly * ca, em, l.s, deg,
 					l.tz, bold))
@@ -1912,7 +1912,8 @@ local function electrical(c, pg)
 			log:info(string.format("fp pdf: gone page %d: label %s", pg.no, text:gsub("\n", "|")))
 		elseif pg.runs[t[9]] or t[10] and pg.boxes[t[9]] then
 			local x, y = px(pg, t[1], t[2])
-			c.text(x, y, text, t[4] / pg.n, rgb(t[5]), -t[6], t[7], t[8])
+			c.text(x, y, text, t[4] / pg.n, rgb(t[5]), -t[6], t[7], t[8],
+					t[10] and t[7] == HA_R and "right" or nil)
 			for _, b in ipairs(pg.runs[t[9]] and boards or {}) do
 				crowd = crowd + (geom.len(x - b[1], y - b[2]) < 20 and 1 or 0)
 			end
