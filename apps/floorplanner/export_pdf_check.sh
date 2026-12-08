@@ -150,9 +150,10 @@
 # page as before; A3 every page's MediaBox, Tight coarser scales and
 # smaller text, Sparse the other way. Its shot: dialog.png.
 # [FP_PDF_OVERVIEW] Every Electrical export: one overview page after the
-# tables, before the room pages, at a scale no room page has; on it
-# exactly the runs that leave a room page and their boxes, no marker;
-# page 1's list its row first; its scale's listings as strict as any.
+# tables, before the room pages, at a free-form scale filling its
+# drawing; on it exactly the runs that leave a room page and their
+# boxes, its own collect of those alone, no marker; page 1's list its
+# row first; its scale's listings as strict as any.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -231,7 +232,11 @@ C
 	# ([FP_PDF_OVERVIEW] and the study's four to the living room's right
 	# column labelled short: the overview page before the room pages makes
 	# the study's page number two digits, its markers' "p.10 A4 1,3,16-*120"
-	# then too wide for the column beside the room)
+	# then too wide for the column beside the room. Not a fix: columns()
+	# sizes a column by its widest text, so a marker one digit longer
+	# (p.9 to p.10) can still send a tight side's column back to margin
+	# arrowheads; the labels keep this fixture's column tested, they do not
+	# test that edge)
 	for b in G11=O30 G12=O4 G13=O100 "Kitchen 1=K" "Desk 1=S1" "Desk 2=S2" "SW S=S3" \
 			"Outlet S=S4"; do
 		echo "event fp_elec boxlabel $b"
@@ -1813,21 +1818,29 @@ assert all(abs(l[3] - l[1]) < 3 * pitch for l in legs[:6] + legs[11:]) and \
 print("  room 9 on page %d of %s: slots off their starts' levels by %s pitches; room 10's %d short" % (
 		no, split_path[0], ", ".join(dy), len(short)))
 # [FP_PDF_OVERVIEW] Every Electrical export: one overview page, right
-# after the tables, before the room pages, coarser than them; on it the
-# runs leaving a room page (one with an end not among that page's boxes)
-# and no other, their ends' boxes (labelled or listed) and no other, no
-# marker; its run labels drawn
+# after the tables, before the room pages, filling its drawing; on it the
+# runs leaving a room page or the floor overview (one with an end not
+# among that page's boxes) and no other, their ends' boxes (labelled or
+# listed) and no other, its collect of those alone, no marker (no
+# risers); its run labels drawn
 for k, run in enumerate(runs[1:], 1):
 	ov = re.findall(r"fp pdf: page (\d+) / \d+ overview Overview 1:(\d+) ", run)
 	assert len(ov) == 1, (k, ov)
 	ono, osc = int(ov[0][0]), int(ov[0][1])
 	rp = room_pages(run)
 	assert ono == min(v[0] for v in rp.values()) - 1 and ono == max(table_nos(run)) + 1, (k, ono, rp)
-	assert osc > max(v[1] for v in rp.values()), (k, osc, rp)
+	# (the user's free-form scale: the floor's extent fills the drawing on
+	# one axis, within 3 %, over it on none)
+	ex = re.search(r"fp pdf: overview collect page %d: [^;]*; extent (\d+) (\d+)\n" % ono, run)
+	dr = [float(v) for v in re.search(r"fp pdf: page %d / \d+ overview Overview [^\n]*? draw "
+			r"([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) " % ono, run).groups()]
+	fill = max(int(ex[1]) / osc / (dr[2] - dr[0]), int(ex[2]) / osc / (dr[3] - dr[1]))
+	assert 0.97 < fill <= 1.0001, (k, osc, ex.groups(), dr, fill)
+	fo = [int(v) for v in re.findall(r"fp pdf: page (\d+) / \d+ overview Floor overview ", run)]
 	items = {int(m[0]): ([tuple(r.split(":")) for r in m[1].split()], set(m[2].split())) for m in
 			re.findall(r"fp pdf: items page (\d+): runs ([^;]*); boxes ([^\n]*)", run)}
 	leaving, stays, on = set(), set(), set()
-	for no, _ in rp.values():
+	for no in [v[0] for v in rp.values()] + fo:
 		rs, bs = items[no]
 		on |= bs
 		for r in rs:
@@ -1838,6 +1851,8 @@ for k, run in enumerate(runs[1:], 1):
 	assert leaving and stays - leaving and set(orun) == leaving and obox == ends and \
 			set(shown[1].split()) | set(shown[2].split()) == ends, (k, orun, leaving, obox, ends, shown)
 	assert not re.search(r"fp pdf: marker[^\n]* page %d: " % ono, run), k
+	cl = re.findall(r"fp pdf: overview collect page %d: runs (\d+), boxes (\d+);" % ono, run)
+	assert cl == [(str(len(orun)), str(len(obox)))], (k, cl, len(orun), len(obox))
 	assert re.search(r"fp pdf: (run label|run entry) page %d: " % ono, run), k
 	if k == 1:
 		tx = text(paths[1][0], ono)

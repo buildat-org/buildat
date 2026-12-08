@@ -417,8 +417,9 @@ end
 
 -- The plan's settings for the layer at 1:n, and its collection, once a
 -- scale
-local function elec_at(n)
-	if not job.elec[n] then
+local function elec_at(n, ck)
+	local k = ck or n
+	if not job.elec[k] then
 		local over = {}
 		for k, v in pairs(E.settings()) do
 			over[k] = v
@@ -439,20 +440,20 @@ local function elec_at(n)
 		end
 		-- ([FP_PDF_RUN_LABEL_FRAME] once the pages are known, each run's
 		-- labels inside its pages' drawings: plan_pages)
-		over.el_frames = job.drawings and job.drawings[n]
-		over.el_heads = job.heads and job.heads[n]
-		-- ([FP_PDF_OVERVIEW] the overview's scale's for its runs and boxes
-		-- alone)
-		over.el_only = job.only and job.only[n]
+		over.el_frames = job.drawings and job.drawings[k]
+		over.el_heads = job.heads and job.heads[k]
+		-- ([FP_PDF_OVERVIEW] by key ck, a page's own collect: the overview's,
+		-- for its runs and boxes alone)
+		over.el_only = job.only and job.only[k]
 		local L = E.elec_collect(over, PX_MM * n)
 		-- (each owner's first line's colour: a run's marker's)
 		L.colors = {}
 		for _, l in ipairs(L.lines) do
 			L.colors[l[6]] = L.colors[l[6]] or rgb(l[5])
 		end
-		job.elec[n] = L
+		job.elec[k] = L
 	end
-	return job.elec[n]
+	return job.elec[k]
 end
 
 -- A box's name in the PDF: its label, else [FP_AUTO_BOX_LABEL] its auto
@@ -1694,7 +1695,7 @@ end
 -- has (pg.boxes, pg.runs), the markers of the runs leaving it (their
 -- arrowheads' boxes), the boxes' labels last (box_label)
 local function electrical(c, pg)
-	local L = elec_at(pg.n)
+	local L = elec_at(pg.n, pg.ck)
 	local x0, y0, x1, y1 = pg.d[1], pg.d[2], pg.d[3], pg.d[4]
 	-- ([FP_PDF_EXIT_LEGS] the legs' starts past the ticks as drawn: the
 	-- labels placed again after the columns may move them)
@@ -1750,7 +1751,7 @@ local function electrical(c, pg)
 	local function gone(ids, owner, x, z)
 		if past(pg, ids, x, z) then
 			for _, p in ipairs(job.pages) do
-				if p ~= pg and p.n == pg.n and p.runs and p.runs[owner] and not past(p, ids, x, z) then
+				if p ~= pg and p.n == pg.n and p.ck == pg.ck and p.runs and p.runs[owner] and not past(p, ids, x, z) then
 					local qx, qy = px(p, x, z)
 					if qx > p.d[1] and qx < p.d[3] and qy > p.d[2] and qy < p.d[4] then
 						return true
@@ -1997,6 +1998,16 @@ local function electrical(c, pg)
 	table.sort(bs)
 	log:info(string.format("fp pdf: items page %d: runs %s; boxes %s", pg.no, table.concat(rs, " "),
 			table.concat(bs, " ")))
+	-- ([FP_PDF_OVERVIEW] and its own collect's runs and boxes, so many; the
+	-- floor's extent with PAD round it, plan mm)
+	if pg.ck then
+		local nr = 0
+		for _ in pairs(L.drawn) do
+			nr = nr + 1
+		end
+		log:info(string.format("fp pdf: overview collect page %d: runs %d, boxes %d; extent %d %d",
+				pg.no, nr, #L.boxes, pg.ext[1], pg.ext[2]))
+	end
 	return marks
 end
 
@@ -2872,41 +2883,9 @@ local function plan_pages()
 	if #room_pages == 0 then
 		return nil
 	end
-	-- [FP_PDF_OVERVIEW] **The overview** (the user's: "one extra page which
-	-- shows the full plan, with the inter-sheet runs"), Electrical's first
-	-- drawing page: the whole floor at the finest scale it fits of those no
-	-- room page has (the floor overview's neither: its collect its own, of
-	-- its runs and boxes alone, el_only), its runs the ones leaving a page
-	-- (exits()), its boxes their ends; no exits; page 1's list its row
-	local ov
-	if job.elec_mode then
-		local used, scales = {}, {}
-		for _, p in ipairs(room_pages) do
-			used[p.n] = true
-		end
-		for _, n in ipairs(ALL_SCALES) do
-			scales[#scales + 1] = not used[n] and n or nil
-		end
-		ov = {kind = "overview", title = "Overview", exits = {}}
-		job.overview = ov
-		fit(ov, x0, z0, x1, z1, scales)
-	end
 	job.legend_n = room_pages[1].n
-	if job.elec_mode then
-		legend_layout()
-		for k = 1, job.legend.pages do
-			pages[#pages + 1] = {kind = "legend", k = k, w = PW, h = PH}
-		end
-		pages[#pages + 1] = ov
-	end
-	for _, pg in ipairs(room_pages) do
-		pages[#pages + 1] = pg
-	end
-	for i, pg in ipairs(pages) do
-		pg.no = i
-	end
-	job.pages = pages
-	-- Each page's boxes and runs; each box's page and cell
+	-- Each page's boxes and runs; each box's page (pg: numbered below,
+	-- renumber) and cell
 	job.box_at = {}
 	for _, pg in ipairs(room_pages) do
 		pg.boxes, pg.runs = {}, {}
@@ -2921,7 +2900,7 @@ local function plan_pages()
 			if b and (not k or b.x >= k[1] and b.x < k[3] and b.z >= k[2] and b.z < k[4]) then
 				pg.boxes[id] = true
 				local x, y = px(pg, b.x, b.z)
-				job.box_at[id] = {page = pg.no, cell = cell(pg, x, y)}
+				job.box_at[id] = {pg = pg, cell = cell(pg, x, y)}
 			end
 		end
 		if job.elec_mode then
@@ -2933,22 +2912,72 @@ local function plan_pages()
 			end
 		end
 	end
+	-- [FP_PDF_OVERVIEW] **The overview** (the user's: "one extra page which
+	-- shows the full plan, with the inter-sheet runs"), Electrical's first
+	-- drawing page where a run leaves a page: the whole floor filling its
+	-- drawing, its runs the ones leaving a page (exits(), known
+	-- before the pages' numbers: none in it), its boxes their ends on the
+	-- floor, its collect its own (ck: of them alone, el_only); its exits a
+	-- riser's alone (its other boxes on it); page 1's list its row
+	local ov
+	if job.elec_mode then
+		for _, pg in ipairs(room_pages) do
+			exits(pg, elec_at(pg.n))
+		end
+		if next(job.leaving) then
+			ov = {kind = "overview", title = "Overview", ck = "ov", runs = job.leaving, boxes = {}}
+			-- (the user's: "a free-form scale to maximize page use": the
+			-- floor and PAD round it filling the drawing, either way, 1:n
+			-- rounded up to a whole n)
+			local best
+			for _, land in ipairs({true, false}) do
+				frame(ov, land, 1, (x0 + x1) / 2, (z0 + z1) / 2)
+				local n = math.ceil(math.max((x1 - x0 + 2 * PAD) / (ov.d[3] - ov.d[1]),
+						(z1 - z0 + 2 * PAD) / (ov.d[4] - ov.d[2])))
+				best = (not best or n < best[2]) and {land, n} or best
+			end
+			frame(ov, best[1], best[2], (x0 + x1) / 2, (z0 + z1) / 2)
+			ov.ext = {x1 - x0 + 2 * PAD, z1 - z0 + 2 * PAD}
+			local only = {}
+			for id in pairs(ov.runs) do
+				only[id] = true
+				for _, b in ipairs({d.ents[id].ints.a, d.ents[id].ints.b}) do
+					ov.boxes[b] = job.boxes[b] and true or nil
+					only[b] = ov.boxes[b]
+				end
+			end
+			job.overview, job.only = ov, {ov = only}
+		end
+		legend_layout()
+		for k = 1, job.legend.pages do
+			pages[#pages + 1] = {kind = "legend", k = k, w = PW, h = PH}
+		end
+		pages[#pages + 1] = ov
+	end
+	for _, pg in ipairs(room_pages) do
+		pages[#pages + 1] = pg
+	end
+	local function renumber()
+		for i, pg in ipairs(pages) do
+			pg.no = i
+		end
+		for _, at in pairs(job.box_at) do
+			at.page = at.pg.no
+		end
+	end
+	renumber()
+	job.pages = pages
 	-- [FP_PDF_TABLE_GROUPS] The tables after page 1 (and the legend's), as
 	-- many pages as their rows take: paginated as numbered without them
 	-- (the groups and their order do not change as the room pages move on),
 	-- then again with the boxes' pages moved on past them
 	if job.elec_mode then
 		local per = math.floor((TABLE_TOP - TABLE_BOTTOM) / ROW) + 1
-		local n, at0 = #paginate(table_rows(), per), #pages - #room_pages - 1
+		local n, at0 = #paginate(table_rows(), per), #pages - #room_pages - (ov and 1 or 0)
 		for k = 1, n do
 			table.insert(pages, at0 + k, {kind = "table", k = k, w = PW, h = PH})
 		end
-		for i, pg in ipairs(pages) do
-			pg.no = i
-		end
-		for _, at in pairs(job.box_at) do
-			at.page = at.page + n
-		end
+		renumber()
 		for k, list in ipairs(paginate(table_rows(), per)) do
 			pages[at0 + k].rows_list = list
 		end
@@ -2964,11 +2993,12 @@ local function plan_pages()
 	-- on, a listing kept off a bit of a run needlessly
 	if job.elec_mode then
 		job.heads = {}
+		room_pages[#room_pages + 1] = ov
 		for _, pg in ipairs(room_pages) do
-			local hs = job.heads[pg.n] or {}
-			job.heads[pg.n] = hs
+			local hs = job.heads[pg.ck or pg.n] or {}
+			job.heads[pg.ck or pg.n] = hs
 			local mx, my = (pg.d[1] + pg.d[3]) / 2, (pg.d[2] + pg.d[4]) / 2
-			place_heads(pg, elec_at(pg.n))
+			place_heads(pg, elec_at(pg.n, pg.ck))
 			-- (with the runs and boxes its page draws: a label keeps off the
 			-- arrowheads on its own pages alone)
 			local on = {}
@@ -3022,26 +3052,10 @@ local function plan_pages()
 				end
 			end
 		end
-		-- ([FP_PDF_OVERVIEW] the leaving runs known: the overview's, their
-		-- labels in its drawing)
-		ov.runs, ov.boxes = job.leaving, {}
-		for id in pairs(ov.runs) do
-			for _, b in ipairs({d.ents[id].ints.a, d.ents[id].ints.b}) do
-				ov.boxes[b] = job.boxes[b] and true or nil
-			end
-		end
-		room_pages[#room_pages + 1] = ov
-		local only = {}
-		for _, ids in ipairs({ov.runs, ov.boxes}) do
-			for id in pairs(ids) do
-				only[id] = true
-			end
-		end
-		job.only = {[ov.n] = only}
 		job.drawings = {}
 		for _, pg in ipairs(room_pages) do
-			local f = job.drawings[pg.n] or {}
-			job.drawings[pg.n], job.elec[pg.n] = f, nil
+			local f = job.drawings[pg.ck or pg.n] or {}
+			job.drawings[pg.ck or pg.n], job.elec[pg.ck or pg.n] = f, nil
 			local hw, hh = (pg.d[3] - pg.d[1]) / 2 * pg.n, (pg.d[4] - pg.d[2]) / 2 * pg.n
 			for _, ids in ipairs({pg.runs, pg.boxes}) do
 				for id in pairs(ids) do
@@ -3050,8 +3064,8 @@ local function plan_pages()
 				end
 			end
 		end
-		for n in pairs(job.drawings) do
-			elec_at(n)
+		for _, pg in ipairs(room_pages) do
+			elec_at(pg.n, pg.ck)
 		end
 	end
 	for _, rm in ipairs(rooms) do

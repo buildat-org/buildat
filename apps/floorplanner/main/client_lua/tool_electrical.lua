@@ -421,20 +421,30 @@ local function boxes_here()
 					local o = (STACK_LEAD + (k - 1) * STACK_PITCH) * s
 					h.wx, h.wz = f.wx, f.wz
 					h.x, h.z = f.wx + f.vx * o, f.wz + f.vz * o
-					h.stack, h.slot = st, k
+					-- (lead: its leader from the wall point drawn by it)
+					h.stack, h.slot, h.lead = st, k, k == 1
 				end
 			end
 			i = j + 1
 		end
 	end
 	-- ([FP_PDF_OVERVIEW] a PDF's collect for ids alone, el_only: the others
-	-- neither drawn nor in the way; stacked as with them)
+	-- neither drawn nor in the way; stacked as with them, the stack's
+	-- leader by its lowest box kept)
 	local only = st.el_only
 	if only then
 		local all = out
 		out = {}
 		for _, h in ipairs(all) do
 			out[#out + 1] = only[h.id] and h or nil
+		end
+		for _, h in ipairs(out) do
+			for _, o in ipairs(h.stack or {}) do
+				if only[o.id] then
+					h.lead = o == h
+					break
+				end
+			end
 		end
 	end
 	here_cache = out
@@ -4004,7 +4014,7 @@ local function build_lines(y)
 		b.sym = syms[#syms]
 		cell_add(sym_cells, b.sym)
 		-- A stack's leader, from the wall's point to its column
-		if b.slot == 1 then
+		if b.lead then
 			add(b.wx, b.wz, b.x, b.z, col)
 		end
 		count("box")
