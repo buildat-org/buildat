@@ -1687,13 +1687,14 @@ local function build_layout(seen_voxels, wells)
 	end
 
 	-- [FP_GROUND_LEVELS] The foundation along an outline (counter-
-	-- clockwise) from the floor down to the ground, sampled every ~1 m;
-	-- -> its deepest, mm
+	-- clockwise) from the floor down to 50 mm under the ground (its mesh's
+	-- slits hidden), sampled every ~1 m; -> its deepest, mm
 	local function skirt(g, pts)
 		local col, deep = row(foundation.mat), 0
 		local function at(x, z)
 			local wx, _, wz = place.point(foundation.rel, x, 0, z)
-			local b = math.min(0, M.ground_y(wx, wz) - foundation.y)
+			local b = M.ground_y(wx, wz) - foundation.y
+			b = b < 0 and b - 50 or 0
 			deep = math.max(deep, -b)
 			return V3(W(x), W(b), W(z)), V3(W(x), 0, W(z))
 		end
@@ -2310,6 +2311,7 @@ rebuild = function()
 			for _, rd in pairs(E.room_data) do
 				M.ground_hole(l.strs.group, rd.pts, foundation.rel)
 			end
+			M.ground_loops(l.id, l.strs.group, foundation.rel)
 		end
 		foundation, facade, band, band_over = nil, 0, nil, {}
 		for _, sd in ipairs(E.solids) do
@@ -2363,7 +2365,7 @@ rebuild = function()
 		end
 	end
 	-- The ground is the world's, under every layout
-	M.build_ground()
+	M.ground_rebuilt()
 	M.lap("ground")
 	pieces_node.enabled = S.view ~= "2d"
 	caps_node.enabled = S.view == "2d"

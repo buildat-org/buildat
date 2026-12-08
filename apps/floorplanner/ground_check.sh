@@ -5,21 +5,26 @@
 # [FP_GROUND_LEVELS] Ground levels round a building. A local plan gl
 # (event fp_ground make): a 10 x 6 m house on a hillside (its ground -600
 # at -X, 1400 at +X), a 4 x 4 m cellar 20 m east (its floor at -2700,
-# its ground 0), slopes beyond +X 10, -X -5, +Z 2, -Z -3 %:
-#   1. M.ground_y inside the house, past a side, past a corner, between
-#      the buildings and in the cellar as the formula (bilinear in a box,
-#      the slopes past it, 1/d^2 between); the walker's ground in the
-#      cellar its floor;
-#   2. the foundation's depth per wall (the low side ~600, the high side
-#      none, the cellar none), the 3D ground's triangles none in a
-#      footprint;
+# its ground 0), an L with a shed in its notch, a garage of four walls
+# and no room, slopes beyond +X 10, -X -5, +Z 2, -Z -3 %:
+#   1. M.ground_y at points as the formula (bilinear in a box, the slopes
+#      past it, blended by 1/(d^2 + 100^2)); no step across the shed's
+#      box in the L; the walker's ground in the cellar and the garage
+#      their floors;
+#   2. the foundation's depth per wall (50 mm under the ground: the low
+#      side ~650, the high side none, the cellar none, the garage ~450),
+#      the 3D ground's triangles none in the footprints, the garage's too;
 #   3. the Ground panel's labels from north rounded to an axis (0 and
 #      100 deg);
-#   4. Exterior's Object in 3D put on the slope: its offset the ground's;
+#   4. Exterior's Object in 3D put on the slope, and at a shallow angle:
+#      its offset the ground's;
 #   5. a corner's edit undone (Ctrl+Z); exported, imported as gl2: the
-#      same ground.
+#      same ground;
+#   6. ten more buildings: the mesh made again (under 150 ms; ~45 ms
+#      measured, load doubles it) and at a camera step (from its tiles,
+#      under 30 ms).
 # Shots (KEEP_TMP=1 keeps them): hill.png (the house and the slope beyond,
-# lit), cellar.png (the cellar from above: no lawn in it).
+# lit), cellar.png (the cellar from above: no lawn in it), ell.png, many.png.
 #   apps/floorplanner/ground_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -70,9 +75,13 @@ def shot(name):
     p = "%s/%s.png" % (t, name)
     step("Wrote screenshot " + re.escape(p), "frames 10", "screenshot " + p)
 
-# The surface as the design says it
+
+# The surface as the design says it (and ground.lua chose: 1/(d^2 + 100^2))
 SITES = [((0, 0, 10000, 6000), (-600, 1400, 1400, -600)),
-         ((20000, 0, 24000, 4000), (0, 0, 0, 0))]
+         ((20000, 0, 24000, 4000), (0, 0, 0, 0)),
+         ((40000, 20000, 50000, 30000), (0, 1000, 1000, 0)),
+         ((46000, 26000, 49000, 29000), (300, 300, 300, 300)),
+         ((60000, 0, 64000, 4000), (-400, -400, -400, -400))]
 SL = (0.10, -0.05, 0.02, -0.03)
 def site_y(s, x, z):
     (x0, z0, x1, z1), c = s
@@ -81,35 +90,39 @@ def site_y(s, x, z):
     y = (c[0] * (1 - u) + c[1] * u) * (1 - v) + (c[3] * (1 - u) + c[2] * u) * v
     y += (x - x1) * SL[0] if x > x1 else (x0 - x) * SL[1] if x < x0 else 0
     y += (z - z1) * SL[2] if z > z1 else (z0 - z) * SL[3] if z < z0 else 0
-    return y, math.hypot(x - cx, z - cz)
+    return y, (x - cx) ** 2 + (z - cz) ** 2
 def gy(x, z):
-    ins, ws, wy = None, 0, 0
+    ws, wy = 0, 0
     for s in SITES:
-        y, d = site_y(s, x, z)
-        if d <= 0:
-            ins = y if ins is None else min(ins, y)
-        else:
-            ws, wy = ws + 1 / d ** 2, wy + y / d ** 2
-    return ins if ins is not None else wy / ws
+        y, d2 = site_y(s, x, z)
+        ws, wy = ws + 1 / (d2 + 1e4), wy + y / (d2 + 1e4)
+    return wy / ws
 POINTS = [(5000, 3000), (-3000, 3000), (12000, 8000), (16000, 2000), (22000, 2000),
-          (5000, 20000)]
-def ys():
+          (5000, 20000), (47500, 27500)]
+def ys(pts=POINTS):
     r = step(r"fp_ground: y ([^\n]*)", "event fp_ground y " +
-             " ".join("%d %d" % p for p in POINTS))
+             " ".join("%d %d" % p for p in pts))
     return [int(v) for v in r.group(1).split()]
 def dump():
-    r = step(r"fp_ground: found ([^\n]*?) tris (\d+) in (\d+) objects ?([^\n]*)",
+    r = step(r"fp_ground: found ([^\n]*?) tris (\d+) objects ?([^\n]*)",
              "sync 5000", "frames 5", "event fp_ground")
     found = dict((k, int(v)) for k, v in (s.split("=") for s in r.group(1).split("; ") if s))
-    objs = [tuple(int(v) for v in o.split(",")) for o in r.group(4).split()]
-    return found, int(r.group(2)), int(r.group(3)), objs
+    objs = [tuple(int(v) for v in o.split(",")) for o in r.group(3).split()]
+    return found, int(r.group(2)), objs
+def inside(*rects):
+    r = step(r"fp_ground: in ([^\n]*)", "event fp_ground in " +
+             " ".join("%d %d %d %d" % q for q in rects))
+    return [int(v) for v in r.group(1).split()]
+def click(a):
+    send("mouse_pos %d %d" % a, "frames 3", "mouse_down left", "frames 2",
+         "mouse_up left", "frames 3")
 
 step("Entered the plan gl", "wait_log 60000 Entered the plan gl", secs=120)
 step("Privileges:", "frames 3", 'click DropDownList "fp_mode"', "wait_log 3000 fp_mode open",
      "frames 3", 'click Text "fp_mode: Editing"', "wait_log 5000 Privileges:")
 if step(r"fp_ground: made (\S*)", "event fp_ground make").group(1):
     fail("the fixture: " + text()[-300:])
-cam(-15000, 6000, -12000, 45, 15)
+cam(30000, 30000, -40000, 0, 35)
 dump()
 
 # 1. the surface
@@ -117,25 +130,41 @@ got = ys()
 want = [round(gy(*p)) for p in POINTS]
 if any(abs(a - b) > 1 for a, b in zip(got, want)):
     fail("M.ground_y at %s: %s, not %s" % (POINTS, got, want))
-r = step(r"fp_ground: walk (-?\d+) (-?\d+)", "event fp_ground walk 22000 2000 30000 2000")
-if (int(r.group(1)), int(r.group(2))) != (-2700, round(gy(30000, 2000))):
-    fail("the walker's ground: %s" % (r.groups(),))
-print("ok: M.ground_y %s as the formula; the walker in the cellar on its floor" % got,
-      flush=True)
+edge = ys([(45990, 27500), (46010, 27500), (47500, 25990), (47500, 26010)])
+if abs(edge[0] - edge[1]) > 3 or abs(edge[2] - edge[3]) > 3:
+    fail("a step at the shed's box in the L: %s" % edge)
+r = step(r"fp_ground: walk ([^\n]*)", "event fp_ground walk 22000 2000 30000 2000 "
+         "62000 2000 66000 2000")
+wk = [int(v) for v in r.group(1).split()]
+if wk != [-2700, round(gy(30000, 2000)), 0, round(gy(66000, 2000))]:
+    fail("the walker's ground: %s" % wk)
+print("ok: M.ground_y %s as the formula, no step across the shed's box in the L "
+      "(%s); the walker in the cellar and the room-less garage on their floors" %
+      (got, edge), flush=True)
 
 # 2. the foundation and the hole
-found, tris, inside, objs = dump()
+found, tris, objs = dump()
 lo, hi, south = found.get("0,6000-0,0"), found.get("10000,0-10000,6000"), \
     found.get("0,0-10000,0")
 cel = [found.get(k) for k in ("0,0-4000,0", "4000,0-4000,4000", "4000,4000-0,4000",
                               "0,4000-0,0")]
-if lo is None or not 600 <= lo <= 620 or hi != 0 or south is None or \
-        not 600 <= south <= 620 or cel != [0, 0, 0, 0]:
+gar = [found.get(k) for k in ("60000,0-64000,0", "64000,0-64000,4000",
+                              "64000,4000-60000,4000", "60000,4000-60000,0")]
+if lo is None or not 640 <= lo <= 680 or hi != 0 or south is None or \
+        not 640 <= south <= 680 or cel != [0, 0, 0, 0] or \
+        any(g is None or not 440 <= g <= 480 for g in gar):
     fail("the foundation's depth by wall: %s" % (found,))
-if tris < 1000 or inside != 0:
-    fail("the ground: %d triangles, %d in a footprint" % (tris, inside))
-print("ok: the foundation 600 deep on the low side, none on the high side and "
-      "the cellar; %d ground triangles, none in a footprint" % tris, flush=True)
+# (inside the walls: the house, the cellar, the L's two arms, the shed, the
+# garage; one outside)
+ins = inside((150, 150, 9850, 5850), (20150, 150, 23850, 3850),
+             (40150, 20150, 49850, 24850), (40150, 20150, 44850, 29850),
+             (46150, 26150, 48850, 28850), (60150, 150, 63850, 3850),
+             (11000, 0, 19000, 6000))
+if ins[:6] != [0] * 6 or ins[6] == 0:
+    fail("the ground's triangles in the footprints and outside: %s" % ins)
+print("ok: the foundation 50 mm under the ground: %d deep on the low side, none on "
+      "the high side and the cellar, the garage's %s; %d ground triangles, none in a "
+      "footprint, the room-less garage's too" % (lo, gar, tris), flush=True)
 
 # 3. the panel's labels
 step("fp design mode: exterior", 'click DropDownList "fp_design_mode"',
@@ -145,21 +174,29 @@ step("fp_ground: panel SE NE NW SW N S W E", "event fp_ground set north 100", "f
 step("fp_ground: panel SW SE NE NW E W N S", "event fp_ground set north 0", "frames 10")
 print("ok: the Ground panel's corners and sides turn with north", flush=True)
 
-# 4. an object on the slope, north of the house
+# 4. objects on the slope: north of the house, then at a shallow angle
+# south of it (10 m off, the eye 1.6 m up)
 cam(5000, 4000, -6000, 0, 25)
 send('click Button "Object (O)"', "frames 5")
-a = px((5000, round(gy(5000, 9000)), 9000))[0]
-m = len(text())
-send("mouse_pos %d %d" % a, "frames 3", "mouse_down left", "frames 2",
-     "mouse_up left", "frames 3")
-objs = dump()[3]
+click(px((5000, round(gy(5000, 9000)), 9000))[0])
+objs = dump()[2]
 if len(objs) != 1:
     fail("placed: %s" % (objs,))
 x, z, off = objs[0]
 if abs(x - 5000) > 300 or abs(z - 9000) > 300 or abs(off - round(gy(x, z))) > 2:
     fail("the object at %d,%d offset %d, not the ground's %d" % (x, z, off, gy(x, z)))
-print("ok: Exterior's Object on the slope at %d,%d, offset %d: the ground's" % (x, z, off),
-      flush=True)
+ey = gy(5000, -2000) + 1600
+cam(5000, ey, -2000, 180, math.degrees(math.atan((ey - gy(5000, -12000)) / 10000)))
+a = px((5000, round(gy(5000, -12000)), -12000))[0]
+click(a)
+click(a)
+objs = dump()[2]
+far = [o for o in objs if o[1] < -5000]
+if len(objs) != 2 or len(far) != 1 or abs(far[0][0] - 5000) > 500 or \
+        abs(far[0][1] + 12000) > 500 or abs(far[0][2] - round(gy(far[0][0], far[0][1]))) > 2:
+    fail("at a shallow angle: %s" % (objs,))
+print("ok: Exterior's Object on the slope at %d,%d offset %d, and at a shallow "
+      "angle at %d,%d offset %d: the ground's" % ((x, z, off) + far[0]), flush=True)
 
 # 5. undo, export and import
 send("event fp_ground set ground_nn 0", "sync 5000", "frames 5")
@@ -170,7 +207,7 @@ send("sync 5000", "frames 5")
 if ys() != got:
     fail("a corner's edit undone: %s" % ys())
 d = dump()
-before = (ys(), d[0], d[2], d[3])
+before = (ys(), d[0], d[2])
 m = step(r"fp notice: \w+: Exported to ([^\n]*\.fpplan)", 'click Button "Menu (Esc)"',
          "frames 3", 'click Button "Export this plan"')
 shutil.copy(m.group(1), os.path.dirname(m.group(1)) + "/gl2.fpplan")
@@ -181,7 +218,7 @@ step("Entered the plan gl2", 'click Button "Menu (Esc)"', "frames 3",
      "frames 3", 'click Button "Import"', secs=30)
 send("frames 10")
 d = dump()
-after = (ys(), d[0], d[2], d[3])
+after = (ys(), d[0], d[2])
 if after != before:
     fail("imported: %s, not %s" % (after, before))
 print("ok: undone; exported and imported as gl2: the same ground", flush=True)
@@ -191,11 +228,30 @@ cam(-14000, 5000, -10000, 50, 12)
 shot("hill")
 cam(22000, 9000, -5000, 0, 55)
 shot("cellar")
+cam(52000, 12000, 8000, 315, 35)
+shot("ell")
+
+# 6. ten more buildings: the mesh made again, then a camera step's
+cam(120000, 20000, -30000, 0, 30)
+step("Privileges:", "frames 3", 'click DropDownList "fp_mode"', "wait_log 3000 fp_mode open",
+     "frames 3", 'click Text "fp_mode: Editing"', "wait_log 5000 Privileges:")
+m = len(text())
+send("event fp_ground many")
+r = wait_new(r"fp_ground: mesh ([\d.]+) ms tris (\d+) tiles made [1-9]", m, secs=20)
+full = float(r.group(1))
+m = len(text())
+cam(135000, 20000, -30000, 0, 30)
+r2 = wait_new(r"fp_ground: mesh ([\d.]+) ms tris (\d+) tiles made \d+", m)
+print("ok: with 15 buildings the mesh %.1f ms (%s triangles), a camera step's %.1f ms (its new edge tiles)" %
+      (full, r.group(2), float(r2.group(1))), flush=True)
+if full > 150 or float(r2.group(1)) > 30:
+    fail("the mesh's time")
+shot("many")
 send("quit")
 PY
 wait "$cli" || fail "the client ($t/f.log)"
 if grep -aq "stack traceback\|Crash: SIG" "$t/f.log"; then
 	fail "$(grep -a -m1 -A5 "stack traceback\|Crash: SIG" "$t/f.log")"
 fi
-[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{hill,cellar}.png"
+[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{hill,cellar,ell,many}.png"
 echo "PASS: ground levels: the surface, the foundation, the hole, the panel's labels, an object on the slope; undo, export and import"
