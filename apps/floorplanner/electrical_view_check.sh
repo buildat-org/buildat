@@ -63,6 +63,17 @@ C
 event fp_elec case
 wait_log 10000 fp elec: case
 sync 5000
+event fp_elec view 4500 3500 9000 select
+frames 10
+event fp_elec boardcut on
+event fp_elec view 2000 1000 3000 select
+frames 10
+screenshot $t/cut_board.png
+screenshot $t/cut_on.png
+event fp_elec viewset el_cut 0
+sync 5000
+frames 5
+event fp_elec boardcut off
 event fp_elec object 3000 3200 2000 900 750
 wait_log 5000 fp elec: object
 sync 5000
@@ -329,6 +340,20 @@ def sizes(tag):
 	m = re.match(r"unit ([\d.]+) px, text ([\d.]+) px, walls dim ([\d.]+) (\w+), objects dim ([\d.]+) (\w+), outline (\d)", probe(tag)[1])
 	assert m, probe(tag)
 	return m.groups()
+# [FP_BOARD_RUN_CUT] On by default: the main board's 3 runs as stubs
+# (no line further from both ends, two arrowheads, a click on either
+# stub taking the run, on its hidden middle not); off: whole, no heads
+cuts = {k: (o, int(f), int(h), p) for k, o, f, h, p in
+	re.findall(r"fp elec boardcut on: ([^:\n]+): (\w+) far (\d+) heads (\d+) pick (\d+)", log)}
+for k, v in cuts.items():
+	if k.startswith("Main board-"):
+		assert v == ("cut", 0, 2, "110"), (k, v)
+	else:
+		assert v[0] == "whole" and v[2] == 0, (k, v)
+assert sum(k.startswith("Main board-") for k in cuts) == 3, cuts
+off = re.findall(r"fp elec boardcut off: ([^:\n]+): (\w+) far (\d+) heads (\d+) pick (\d+)", log)
+assert len(off) == len(cuts) and all(o == "whole" and h == "0" for _, o, f, h, p in off), off
+assert all(p == "1" for k, o, f, h, p in off if k.startswith("Main board-")), off
 # The defaults: the circuit numbers only, the board's name (as before)
 assert labels("default") == dict(conductors=0, cable=0, circuit=15, length=0, height=0, name=1, inserts=0, legend=0), labels("default")
 assert sizes("default")[2:] == ("0.75", "true", "0.60", "true", "1"), sizes("default")
@@ -774,4 +799,4 @@ print("FL1's dot clicked: %s" % sel)
 print("labels counted by kind; the notation as by hand; a symbol twice the pixels at twice the zoom; objects hidden; the settings round trip")
 PY
 echo "PASS: the Electrical view's View panel: labels, notation, sizes, dims, the layer over an object at the cut, the panel's clicks, the circuit filter, label placement, export and import"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/top_without.png $t/top.png $t/default.png $t/all_out.png $t/room.png $t/study.png $t/z1.png $t/z2.png $t/obj_dim.png $t/obj_hidden.png $t/obj_normal.png $t/folded.png $t/filter_power.png $t/filter_data.png $t/filter_c1.png $t/u20.png $t/close_before.png $t/close_after.png $t/close_100.png $t/signals.png $t/lamp.png $t/fills.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/top_without.png $t/top.png $t/default.png $t/all_out.png $t/room.png $t/study.png $t/z1.png $t/z2.png $t/obj_dim.png $t/obj_hidden.png $t/obj_normal.png $t/folded.png $t/filter_power.png $t/filter_data.png $t/filter_c1.png $t/u20.png $t/close_before.png $t/close_after.png $t/close_100.png $t/signals.png $t/lamp.png $t/fills.png $t/cut_on.png $t/cut_board.png"; fi

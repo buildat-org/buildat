@@ -434,6 +434,8 @@ local function elec_at(n, ck)
 		-- "S(A) 2T(B)" under them, the legend's notation and group lines
 		over.el_circuit, over.el_warn, over.el_labels = 0, 0, 2 + 4 + 128
 		over.el_signals = true
+		-- ([FP_BOARD_RUN_CUT] the overview's board runs whole)
+		over.el_cut = k == "ov" and 0 or over.el_cut
 		-- (its lines wrapped to a column's width at the text's size)
 		over.el_legend_w = LEGEND_W * n
 		over.el_text, over.el_sym, over.el_text_min = TEXT_MM * n, SYM_MM * n, MIN_MM * n
@@ -1804,13 +1806,19 @@ local function electrical(c, pg)
 	local function mine(o)
 		return pg.boxes[o] or pg.runs[o]
 	end
+	-- ([FP_BOARD_RUN_CUT] a cut board run's middle where it leaves the
+	-- page, its stubs' arrowheads and numbers where both its boxes are on it)
+	local function cut_skip(f, o)
+		local e = f and E.doc.ents[o]
+		return e and (f == "mid") == (pg.boxes[e.ints.a] and pg.boxes[e.ints.b] and true or false)
+	end
 	local function off(a1, a2, b1, b2)
 		return a1 < x0 and b1 < x0 or a1 > x1 and b1 > x1 or a2 < y0 and b2 < y0 or a2 > y1 and b2 > y1
 	end
 	-- ([FP_PDF_EXITS_MARGIN] and each box's symbol's box, by id)
 	local syms, sb = {}, {}
 	for _, l in ipairs(L.lines) do
-		if mine(l[6]) then
+		if mine(l[6]) and not cut_skip(l[10], l[6]) then
 			local a1, a2 = px(pg, l[1], l[2])
 			local b1, b2 = px(pg, l[3], l[4])
 			-- ([FP_PDF_EXIT_LEGS] a run's line on its curve up to its leg's
@@ -1864,7 +1872,9 @@ local function electrical(c, pg)
 	local listed, labelled = {}, {}
 	for _, t in ipairs(L.texts) do
 		gt[t] = pg.runs[t[9]] and not t[10] and gone({t[9]}, t[9], t[1], t[2]) or nil
-		if gt[t] then
+		if cut_skip(t[11], t[9]) then
+			gt[t] = nil
+		elseif gt[t] then
 			log:info(string.format("fp pdf: gone page %d: label %s", pg.no, t[3]:gsub("\n", "|")))
 		elseif pg.runs[t[9]] or t[10] and pg.boxes[t[9]] then
 			local x, y = px(pg, t[1], t[2])

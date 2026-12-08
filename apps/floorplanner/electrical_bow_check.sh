@@ -67,6 +67,9 @@ C
 	cat <<C
 event fp_elec case
 wait_log 10000 fp elec: case
+# ([FP_BOARD_RUN_CUT] the board runs whole: their bows and labels)
+event fp_elec viewset el_cut 0
+sync 5000
 sync 5000
 event fp_elec view 7500 3000 3000 ebox 4 0
 frames 5

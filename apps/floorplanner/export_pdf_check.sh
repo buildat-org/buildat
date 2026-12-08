@@ -209,6 +209,9 @@ sync 5000
 event fp_elec look before 0
 event fp_elec case
 wait_log 10000 fp elec: case
+# ([FP_BOARD_RUN_CUT] the board runs whole: the exits and their labels as before)
+event fp_elec viewset el_cut 0
+sync 5000
 sync 5000
 event fp_elec pdfcase
 wait_log 10000 fp elec: pdfcase done
