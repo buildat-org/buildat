@@ -26,7 +26,8 @@
 #      part, a handle, an unselected one and none; a drag from an
 #      unselected part's corner draws a new part; a drag from the middle
 #      moves it (a 1 m part's too, zoomed out); a side typed off the grid
-#      lands on it after a drag;
+#      lands on it after a drag; over another part's corner, a drag in
+#      the zone resizes, a click selects the other (the guide says both);
 #   4. exported and imported as ro2: the parts' fields as before.
 # Shots (KEEP_TMP=1 keeps them): plan.png (2D, Exterior), t.png (the T
 # from the south-west, lit), shed.png (the shed from the east, lit),
@@ -331,11 +332,41 @@ ctrl("z")
 ctrl("z")
 if dump()[0] != moved:
     fail("the small part undone: %s" % (dump()[0],))
+# a T: a part across the selected one's east corner zone, outside it; the
+# drag resizes the selected one, a click selects the other
+step("fp_roof: view", "event fp_roof view 18000 3000 30000")
+m = len(text())
+drag(*px((20000, 0, 6000), (16500, 0, 2900)))
+wait_new(r"fp roof: made \d+", m)
+m = len(text())
+click(px((14500, 0, 1500))[0])
+wait_new(r"fp roof: selected \d+", m)
+k = 6 * 30000 // 1100 // 2
+g = guide((17000 + k, 0, 2950))[1]
+if g != "drag: move the corner; click: select that part":
+    fail("the guide in a zone over another part: %r" % (g,))
+m = len(text())
+click(px((17000 + k, 0, 2950))[0])
+r = wait_new(r"fp roof: selected (\d+)", m)
+m = len(text())
+click(px((14500, 0, 1500))[0])
+r2 = wait_new(r"fp roof: selected (\d+)", m)
+if r.group(1) == r2.group(1):
+    fail("a click in a zone over another part kept the selection")
+drag(*px((17000 + k, 0, 2950), (18000 + k, 0, 2950)))
+f = dump()[0]
+if f[13000][0]["x1"] != 18000:
+    fail("a drag in a zone over another part: %s" % (f,))
+ctrl("z")
+ctrl("z")
+if dump()[0] != moved:
+    fail("the T undone: %s" % (dump()[0],))
 step("fp_roof: view", "event fp_roof view 18000 3000 30000")
 print("ok: the handles: a corner both ways on the grid, an edge one way, a corner from inside its zone, under "
       "100 mm refused, one undo each; the guide over a handle, the selected "
       "part, another and none; a corner of an unselected part draws; the middle "
-      "moves it, a 1 m part's too zoomed out; an off-grid side lands on the grid", flush=True)
+      "moves it, a 1 m part's too zoomed out; an off-grid side lands on the grid; "
+      "in a zone over another part a drag resizes, a click selects it", flush=True)
 
 # 4. exported, imported as ro2
 before = dump()[0]

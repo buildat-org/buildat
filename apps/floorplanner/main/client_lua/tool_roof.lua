@@ -452,8 +452,11 @@ E.tools.roof = {
 		local x, z = cursor_floor()
 		local r = part_at(x, z)
 		local h = handle_at(x, z)
+		-- (a handle's drag wins over another part; a click there selects
+		-- that part, as press does)
 		g.left = h and (h.sx ~= 0 and h.sz ~= 0 and "drag: move the corner" or
-				"drag: move the edge") or
+				"drag: move the edge") .. (r and not S.sel[r.id] and
+				"; click: select that part" or "") or
 				r and S.sel[r.id] and "drag: move it" or
 				r and "click: select it; drag: draw a new part" or "drag: draw a part"
 		-- ([FP_TOUCH_NO_HOVER_GUIDE])

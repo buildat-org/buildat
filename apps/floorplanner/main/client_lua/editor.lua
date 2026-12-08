@@ -3188,6 +3188,11 @@ local function set_view(v)
 		end
 		S.yaw, S.pitch = S.walk.yaw, S.walk.pitch
 	end
+	if S.view ~= v and S.tool == "roof" then
+		-- (the Roof tool's Properties line differs in 2D: resizing)
+		S.view = v
+		refresh_panels()
+	end
 	S.view = v
 	-- Only when it changes: the walk and the free camera share a viewport.
 	-- The lighting's HDR frame is for the 3D one under PBR.
