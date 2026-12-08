@@ -1488,6 +1488,13 @@ function E.check_boardcut(arg)
 		-- (and a run across Fan 1's mark)
 		boxes[8], boxes[9] = {"Pass A", R.ceiling, 2150, 400}, {"Pass B", R.ceiling, 2450, 1000}
 		cs[8], runs[8] = {12, "Pass", {}}, {12, "Pass A", "Pass B", 2}
+		-- (Mk, an outlet by the board on its wall: its mark going right
+		-- over its first label spot; a run beside it, Side A-Side B, its
+		-- label's spot the one Mk's would go to next)
+		boxes[10], boxes[11], boxes[12] = {"Mk", R.outlet, 150, 0, 150, 1000, 300},
+			{"Side A", R.ceiling, 30, 200}, {"Side B", R.ceiling, 300, 200}
+		cs[9], cs[10] = {13, "Mk", {}}, {14, "Side", {}}
+		runs[9], runs[10] = {13, "Main board", "Mk", 2}, {14, "Side A", "Side B", 2}
 		return build_case(boxes, {}, cs, runs, {}, "boardfan")
 	end
 	-- Each run cut or whole: its lines and texts (a PDF's collect, the
@@ -1582,6 +1589,16 @@ function E.check_boardcut(arg)
 		out[#out + 1] = not cuts2[id] and string.format("fp elec boardcut %s label off %s-%s %.1f fell %s",
 				arg, el.box_name(d.ents, e.ints.a), el.box_name(d.ents, e.ints.b), far,
 				tostring((label_text()[id] or {}).fell)) or nil
+	end
+	-- (Side A-Side B's label texts' places)
+	for id in pairs(drawn) do
+		local e, t = d.ents[id], {}
+		if el.box_name(d.ents, e.ints.a) .. el.box_name(d.ents, e.ints.b) == "Side ASide B" then
+			for _, q in ipairs(L.texts) do
+				t[#t + 1] = q[9] == id and string.format("%.0f %.0f", q[1], q[2]) or nil
+			end
+			out[#out + 1] = string.format("fp elec boardcut %s side label at %s", arg, table.concat(t, ", "))
+		end
 	end
 	-- (the boxes' labels, a block owned by a box, on a mark's circle)
 	local hit = 0

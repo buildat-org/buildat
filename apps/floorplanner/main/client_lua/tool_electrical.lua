@@ -4196,12 +4196,13 @@ local function build_lines(y)
 	-- ([FP_BOARD_RUN_MARK] the cut runs' marks first: the boxes' labels
 	-- off them)
 	local _, _, _, _, _, _, mk = plan_paths()
+	local marks, later = {}, {}
 	for id, cp in pairs(mk) do
 		local r = der.runs[id]
 		for _, q in ipairs(E.board_cut_of(mk, id, seg_owners) and r and
 				E.board_mark_rects(cp, s, tm, on(2) and r.cable .. E.conduit_in(r, least_d) or "", block) or
 				NONE) do
-			blocks[#blocks + 1] = q
+			blocks[#blocks + 1], marks[#marks + 1] = q, q
 		end
 	end
 	-- The boxes: a box on no circuit the filter shows faint, unlabelled
@@ -4322,7 +4323,10 @@ local function build_lines(y)
 		-- side, into the room past the symbol, and each a step further. A
 		-- ceiling box's up and right of it, off the runs that leave it
 		-- straight; then its other corners and sides.
-		if #lines > 0 then
+		-- ([FP_BOARD_RUN_MARK] one whose first spot is on a mark's after
+		-- the runs' labels: else it took a run's label's spot beside its
+		-- run, that label falling into a listing)
+		local function lab(late)
 			local text = table.concat(lines, "\n")
 			local cands = {}
 			local function cand(x, z, ha, va)
@@ -4354,6 +4358,12 @@ local function build_lines(y)
 						{0, b.z1 + 0.6 + lv, 0, 1}}) do
 					cand(b.x + (ux * c[1] + vx * c[2]) * s, b.z + (uz * c[1] + vz * c[2]) * s,
 							align(ux * c[3] + vx * c[4], uz * c[3] + vz * c[4]))
+				end
+			end
+			for _, q in ipairs(late and NONE or marks) do
+				if overlap(cands[1][5], q) then
+					later[#later + 1] = lab
+					return
 				end
 			end
 			local c, ok = pick(cands, b.id, b.sym)
@@ -4393,6 +4403,9 @@ local function build_lines(y)
 						last()
 					end}
 			end
+		end
+		if #lines > 0 then
+			lab()
 		end
 	end
 	-- The runs, bowed (plan_paths): solid in a cavity, dashed on a
@@ -4985,6 +4998,9 @@ local function build_lines(y)
 					end}
 			end
 		end
+	end
+	for _, f in ipairs(later) do
+		f(true)
 	end
 	-- ([FP_RUN_LABEL_LISTS] before the listings: an obstacle to them)
 	local legend_r

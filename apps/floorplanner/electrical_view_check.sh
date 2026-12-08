@@ -322,6 +322,9 @@ screenshot $t/fan_board.png
 event fp_elec view 3000 1000 1600 select
 frames 10
 screenshot $t/fan_far.png
+event fp_elec view 500 300 1200 select
+frames 10
+screenshot $t/fan_mk.png
 event fp_elec view 4500 3500 9000 select
 event fp_elec viewset el_cut 0
 sync 5000
@@ -409,6 +412,10 @@ def label_off(tag):
 		re.findall(r"fp elec boardcut " + tag + r" label off (.+?) ([\d.]+) fell (\w+)", log)}
 lon, loff = label_off("fan_on"), label_off("fan_off")
 assert "Pass A-Pass B" in lon and lon["Pass A-Pass B"][0] < 4, lon
+# (Side A-Side B's label where it is with the board runs whole: Mk's
+# label, its first spot on Mk's mark, not taking its spot)
+side = dict(re.findall(r"fp elec boardcut (fan_on|fan_off) side label at ([^\n]+)", log))
+assert len(side) == 2 and side["fan_on"] == side["fan_off"] != "", side
 fell_on = {k for k, v in lon.items() if v[1] != "nil"}
 assert fell_on <= {k for k, v in loff.items() if v[1] != "nil"}, (lon, loff)
 print("the other runs' labels fallen, the board runs cut: %s; whole: %s" % (sorted(fell_on),
