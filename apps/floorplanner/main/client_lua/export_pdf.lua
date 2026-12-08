@@ -1923,6 +1923,11 @@ local function electrical(c, pg)
 					t[10] and (pg.runs[t[9]] and "run entry" or "box entry") or "run label", pg.no, r[1],
 					r[2], r[3], r[4], r[5], r[6], text:gsub("\n", "|")))
 			listed[#listed + 1] = not pg.runs[t[9]] and t[9] or nil
+			-- ([FP_LEADER_LEGS] its listings' kind, build_lines', for the check)
+			if t[10] then
+				log:info(string.format("fp pdf: drawn entry pdf %s: %s", tostring(TEXT_MM * pg.n),
+						(text:gsub("\n", "|"))))
+			end
 		end
 		-- [FP_EQUIP_CODE] A box's code in its symbol where it is (and its
 		-- rectangle and the symbol's lines' extent, paper mm)
