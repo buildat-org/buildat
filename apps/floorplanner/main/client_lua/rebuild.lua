@@ -2072,6 +2072,32 @@ local function build_layout(seen_voxels, wells)
 			commit(g, lit_material)
 		end
 	end
+	-- [FP_ROOF_PARTS] The roof parts, lit as walls; a gable's end triangles
+	-- in the building's facade. M.roofs: id -> what was built of it, for
+	-- a check: {faces by part, the top's highest point, the gables' entry}
+	M.tri_occ = 0
+	for _, e in ipairs(of_type("roof")) do
+		local g = geometry(P.walls)
+		local info = {n = {}, gable_mat = facade}
+		for _, f in ipairs(E.roof_faces(e.ints)) do
+			local col = row(f.part == "gable" and facade or e.ints.mat)
+			local p = {}
+			for k, q in ipairs(f.pts) do
+				p[k] = V3(W(q[1]), W(q[2]), W(q[3]))
+				if f.part == "top" and (not info.top or q[2] > info.top[2]) then
+					info.top = q
+				end
+			end
+			local n = V3(f.n[1], f.n[2], f.n[3])
+			tri(g, p[1], p[2], p[3], n, col)
+			if p[4] then
+				tri(g, p[1], p[3], p[4], n, col)
+			end
+			info.n[f.part] = (info.n[f.part] or 0) + 1
+		end
+		commit(g, lit_material)
+		M.roofs[e.id] = info
+	end
 	M.tri_occ, M.tri_occ_fn = 0, occ_fn
 	-- A floor is something to stand on, when walking up to another layout
 	for _, r in pairs(E.room_data) do
@@ -2110,7 +2136,7 @@ rebuild = function()
 		n:Remove()
 	end
 	E.built, E.ebox_nodes = {}, {}
-	M.wall_faces = {}
+	M.wall_faces, M.roofs = {}, {}
 	local cur = place.current()
 	local order = {}
 	for _, l in ipairs(E.doc.of_type("layout")) do

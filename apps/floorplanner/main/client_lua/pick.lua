@@ -772,7 +772,8 @@ local function snapped_point(from, except)
 	-- inner corners is on their nodes, its area to their faces (`net`),
 	-- and a wall drawn to another's corner joins it there. Not for a drag,
 	-- which would merge a node it went near.
-	if not n and not S.drag and (S.tool == "room" or S.tool == "wall") then
+	if not n and not S.drag and (S.tool == "room" or S.tool == "wall" or
+			S.tool == "roof") then
 		n = M.corner_node(x, z, r, except)
 	end
 	if n then

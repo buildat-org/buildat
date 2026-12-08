@@ -544,7 +544,7 @@ do
 		return e.ints.layout
 	end
 
-	local LAYERED = {node = true, wall = true, room = true, instance = true,
+	local LAYERED = {node = true, wall = true, room = true, instance = true, roof = true,
 		image = true}
 	of_type = function(t)
 		local all = doc.of_type(t)
@@ -3635,10 +3635,11 @@ local function build_toolbar()
 				S.mode, E.set_mode, nil, nil, "fp_design_mode"), lit, "toolbar")
 	end)
 	E.elec_toolbar(add)
-	-- Exterior's tools, as Electrical's above ([FP_ROOF_PARTS]'s to come)
+	-- Exterior's tools, as Electrical's above
 	if S.mode == "exterior" and doc.can("edit") then
 		add("Facade", nil, function() set_tool("facade", true) end,
 				S.tool == "facade")
+		add("Roof", nil, function() set_tool("roof", true) end, S.tool == "roof")
 	end
 	-- The panels folded away on a narrow screen, opened here
 	if panel.narrow() and not sh then
@@ -3840,6 +3841,8 @@ local function build_props()
 	-- A box's or a run's, or an electrical tool's ([FP_ELECTRICAL])
 	if S.tool ~= "node" and count <= 1 and
 			E.elec_props(props, sel, heading, set, int_field, delete_selected) then
+	elseif count <= 1 and
+			E.roof_props(props, sel, heading, set, int_field, delete_selected) then
 	elseif S.tool == "node" then
 		local n = 0
 		for _ in pairs(S.nodes) do
@@ -5390,7 +5393,7 @@ place.build_window = function()
 				{name = "Ground floor", group = "Building " .. n})
 	end)
 	local empty = #list > 1
-	for _, t in ipairs({"node", "instance", "image", "ebox"}) do
+	for _, t in ipairs({"node", "instance", "image", "ebox", "roof"}) do
 		for _, x in ipairs(doc.of_type(t)) do
 			if x.ints.layout == id then
 				empty = false
@@ -8624,6 +8627,8 @@ E.user_color, E.over_ui = user_color, over_ui
 local draw_overlay = load("overlay.lua")(E)
 load("tool_measure.lua")(E)
 load("tool_profile.lua")(E)
+E.default_material = default_material
+load("tool_roof.lua")(E)
 load("tool_electrical.lua")(E)
 load("agent.lua")(E)
 load("export_pdf.lua")(E)
