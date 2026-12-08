@@ -535,10 +535,13 @@ picks = sorted(["pick ML 1.5 mm2 x1 own 0 min 20 max 50: 20",
 runs3 = ["Desk 1-Desk 2", "Main board-SJ", "SJ-Desk 1", "SJ-Outlet S", "SJ-SW S"]
 got = conduits("auto")
 # The derived ones: 41 data cables; 3 (need 25 mm) under a plan's largest
-# 20, in an own 20 and an existing 20; 2 in an own 20, none
+# 20, in an own 20 and an existing 20; 2 in an own 20, none. Each with its
+# conduit_d. [FP_EXIST_CONDUIT_MIN] 3 in an existing one of no size: the
+# plan's smallest 16 taken, said so; 2 in one in a plan of smallest 20, none
 full = sorted(l for l in got if l.startswith("full "))
-wfull = [("40", "too full for a 50 mm conduit"), ("exist", "existing 20 mm, needs 25 mm"),
-	("max", "too full for a 20 mm conduit"), ("own", "set 20 mm, needs 25 mm")]
+wfull = [("40 50", "too full for a 50 mm conduit"), ("exist 20", "existing 20 mm, needs 25 mm"),
+	("exist0 16", "existing conduit, size not set (16 mm taken), needs 25 mm"),
+	("max 20", "too full for a 20 mm conduit"), ("own 20", "set 20 mm, needs 25 mm")]
 assert len(full) == len(wfull) and all(l.startswith("full %s " % t) and
 	l.endswith(": %s (on a checked run)" % w) for l, (t, w) in zip(full, wfull)), full
 # [FP_RUN_LABEL_CONDUIT] The cable labels (on from here): no size in a

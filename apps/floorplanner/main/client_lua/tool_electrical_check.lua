@@ -1000,9 +1000,11 @@ local function ctl_command(cmd, arg)
 				copy(d.ents[run.ints.circuit], 1000000 + k, {number = 1000 + k})
 				copy(run, 2000000 + k, {circuit = 1000000 + k, conduit = 1, unchecked = 0}, ints)
 			end
-			for _, w in ipairs(el.derive(ents, geom).warnings) do
+			local der = el.derive(ents, geom)
+			for _, w in ipairs(der.warnings) do
 				lines[#lines + 1] = w.kind == "conduit_full" and "full " .. tag .. " " ..
-						w.text .. (w.id > 2000000 and " (on a checked run)" or "") or nil
+						der.runs[w.id].conduit_d .. " " .. w.text ..
+						(w.id > 2000000 and " (on a checked run)" or "") or nil
 			end
 		end
 		full("40", 40, {}, {})
@@ -1010,6 +1012,10 @@ local function ctl_command(cmd, arg)
 		full("own", 2, {conduit_d = 20}, {})
 		full("exist", 2, {conduit_d = 20, exist_conduit = 1}, {})
 		full("fits", 1, {conduit_d = 20}, {el_conduit_max = 20})
+		-- [FP_EXIST_CONDUIT_MIN] An existing one with no size: the plan's
+		-- smallest, 16 mm warned (needs 25), 20 mm for 2 fits
+		full("exist0", 2, {exist_conduit = 1}, {})
+		full("exist0fits", 1, {exist_conduit = 1}, {el_conduit_d = 20})
 		table.sort(lines)
 		for _, l in ipairs(lines) do
 			log:info("fp elec conduits " .. arg .. ": " .. l)
