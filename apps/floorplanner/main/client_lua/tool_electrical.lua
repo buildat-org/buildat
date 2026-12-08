@@ -3296,7 +3296,13 @@ end
 function E.leg_len(from, to, dir, tm)
 	return math.min(E.LEG_TM * tm, E.leg_max(from, to, dir, tm))
 end
+-- simplified: a target level with the side or behind it (within half a
+-- text height in the leg's way) straight, no leg: a stub there only came
+-- back over the others' (a box grid's labels listed by it)
 function E.leader_pts(from, to, dir, tm, leg)
+	if (to[1] - from[1]) * dir <= 0.5 * tm then
+		return {from, to}
+	end
 	leg = math.min(leg or math.huge, E.leg_len(from, to, dir, tm))
 	local r = math.max(0, math.min(leg / 2, (to[1] - from[1]) * dir - leg))
 	local cx, cz = from[1] + dir * (leg + r), from[2]

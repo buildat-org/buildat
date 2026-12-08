@@ -1230,14 +1230,17 @@ local function ctl_command(cmd, arg)
 					-- its listing's side, 8 text heights long at least, away
 					-- from the entries; the entries' near edges all one gap off
 					-- the side: a right side's right aligned)
-					local ok = #e.leg >= 3 and e.leg[1] == e.from and e.leg[#e.leg] == e.to
+					local ok = e.leg[1] == e.from and e.leg[#e.leg] == e.to
 					for j = 2, #e.leg do
 						ok = ok and seg(e.leg[j - 1], e.leg[j])
 					end
 					local l1, sx = e.leg[2][1] - e.from[1], es[1].from[1] - es[1].r.cx
-					ok = ok and e.leg[2][2] == e.from[2] and l1 * sx > 0 and
+					-- (straight to one level with the side or behind it)
+					local behind = (e.to[1] - e.from[1]) * (sx > 0 and 1 or -1) <= 0.5 * e.tm
+					ok = ok and (behind and #e.leg == 2 or #e.leg >= 3 and e.leg[2][2] == e.from[2] and l1 * sx > 0 and
 							(e.nest or math.abs(l1) >= E.leg_len(e.from, e.to, sx > 0 and 1 or -1, e.tm) - 1e-6) and
-							math.abs(l1) <= math.max(math.abs(e.to[1] - e.from[1]), 0.1 * e.tm) + 1e-6 and e.from[1] == es[1].from[1]
+							math.abs(l1) <= math.max(math.abs(e.to[1] - e.from[1]), 0.1 * e.tm) + 1e-6) and
+							e.from[1] == es[1].from[1]
 					local edge = e.r.cx + (sx > 0 and e.r.hw or -e.r.hw)
 					local edge1 = es[1].r.cx + (sx > 0 and es[1].r.hw or -es[1].r.hw)
 					ok = ok and math.abs((e.from[1] - edge) - (es[1].from[1] - edge1)) < 1e-6
@@ -1261,6 +1264,10 @@ local function ctl_command(cmd, arg)
 							end
 						end
 						cross = cross + (hit and 1 or 0)
+						if hit then
+							log:info(string.format("fp elec lists %s crossing: %s / %s", kind,
+									(e.m.text:gsub("\n", "|")), (es[j].m.text:gsub("\n", "|"))))
+						end
 					end
 					local on = false
 					for j = 2, #e.pts do
