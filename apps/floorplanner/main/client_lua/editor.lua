@@ -7901,8 +7901,9 @@ do
 			local src = doc.ents[S.place_copy.id]
 			local s = pick_surface()
 			local f = s and s.kind == "wall" and wall_frame(s.id)
-			g.left = "click a wall to put the " .. (S.place_copy.linked and
-					"linked clone" or "copy") .. " in (Esc: no copy)"
+			-- ([FP_TOUCH_NO_HOVER_GUIDE] a standing instruction: a note)
+			g.note = "Click a wall to put the " .. (S.place_copy.linked and
+					"linked clone" or "copy") .. " in; Esc: no copy"
 			if f and src then
 				local d = doc.ents[src.ints.def].ints
 				local along = geom.snap((s.x - f.ax) * f.ux + (s.z - f.az) * f.uz,
@@ -7913,7 +7914,7 @@ do
 						sill = src.ints.sill, h = d.h})
 				g.left = "put the " .. (S.place_copy.linked and "linked clone" or
 						"copy") .. " into wall " .. s.id .. ", " ..
-						math.floor(along + 0.5) .. " mm along it (Esc: no copy)"
+						math.floor(along + 0.5) .. " mm along it"
 			end
 		elseif tool == "hosted" then
 			local s = pick_surface()
@@ -7956,7 +7957,7 @@ do
 					end
 				end
 			elseif S.voxel_box and S.voxel_box.cancelled then
-				g.left = "cancelled: let go of the buttons"
+				g.note = "Cancelled: let go of the buttons"
 			elseif S.voxel_box and S.voxel_box.id == id then
 				-- The box a release here would make, from where it was pressed
 				local vb = S.voxel_box
@@ -8048,7 +8049,8 @@ do
 			end
 		end
 		if g.note then
-			lines[#lines + 1] = g.note
+			-- (a tool's instructions say Click: a finger taps)
+			lines[#lines + 1] = S.touch and g.note:gsub("Click ", "Tap ") or g.note
 		end
 		return table.concat(lines, "\n")
 	end

@@ -13,7 +13,8 @@
 #     begun on it scrolls the pane and focuses nothing (no keyboard);
 #   - [FP_TOUCH_NO_HOVER_GUIDE] a pan drag ending on a run, then a tap
 #     selecting it: no guide line of it ("Tap: ..."), no highlight; viewing
-#     with J1's Details sheet up: "Tap: close the sheet"; the desktop's
+#     with J1's Details sheet up: "Tap: close the sheet"; the Run tool's
+#     note "Tap a box or the board to start a run"; the desktop's
 #     guide (run d below): its Left and Right lines.
 # Shots (KEEP_TMP=1 keeps them): scrolled.png, tapped.png, swiped.png,
 # panned.png, sheet.png.
@@ -110,6 +111,11 @@ finger_up 1
 frames 10
 event fp_elec sel runtap
 event fp_elec hover tapped
+event fp_elec view 1000 2000 4000 erun
+frames 5
+event fp_elec hover runtool
+event fp_elec view 1000 2000 4000 select
+frames 5
 event fp_elec pick J1
 frames 5
 tap Button "shell corner"
@@ -177,6 +183,8 @@ check("Main board - J1" in hover("pan")[1], "the pan not ended on the run: %r" %
 sel = re.search(r"fp elec sel runtap: ([^\n]*)", log)[1]
 check(sel == "run Main board-J1", "the tap selected " + sel)
 check(hover("sheet")[2] == "Tap: close the sheet", "the sheet's line: %r" % (hover("sheet"),))
+# (a tool's standing instruction, a note, by a finger's word)
+check(hover("runtool")[2] == "Tap a box or the board to start a run", "the Run tool's note: %r" % (hover("runtool"),))
 sys.exit(1 if bad else 0)
 PY
 echo "ok: a tap in the world under a scrolled Properties pane selects; a drag from a pane's field scrolls and focuses nothing; a tap focuses it; no guide line or highlight of a run after a pan or a tap on it, the sheet's tap line"

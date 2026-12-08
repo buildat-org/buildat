@@ -1261,9 +1261,11 @@ E.tools.eboard = {
 		if wp then
 			hl({kind = "point", x = wp.x, z = wp.z, col = E.PLACE})
 		end
-		g.left = wp and ((boards()[1] and "move the board to wall " or
+		g.left = wp and (boards()[1] and "move the board to wall " or
 				"put the board on wall ") .. wp.wall .. ", " .. wp.along ..
-				" mm along it") or "click a wall to put the board on"
+				" mm along it"
+		-- ([FP_TOUCH_NO_HOVER_GUIDE] a standing instruction: a note)
+		g.note = "Click a wall to put the board on"
 	end,
 }
 
@@ -1471,12 +1473,11 @@ E.tools.erun = {
 		elseif r then
 			hl({kind = "erun", id = r})
 		end
-		if r then
-			g.left = "select " .. E.elec_name(r)
-		elseif not dr then
-			g.left = b and "start a run of circuit " .. (c and c.ints.number or
-					"(none)") .. " at " .. E.elec_name(b.id) or
-					"click a box or the board to start a run"
+		if not dr then
+			g.left = r and "select " .. E.elec_name(r) or b and "start a run of circuit " ..
+					(c and c.ints.number or "(none)") .. " at " .. E.elec_name(b.id) or nil
+			-- ([FP_TOUCH_NO_HOVER_GUIDE] standing instructions: notes)
+			g.note = "Click a box or the board to start a run"
 		elseif dr.chain then
 			g.left = b and (b.id ~= dr.a and "run on to " .. E.elec_name(b.id) or
 					"the chain is at " .. E.elec_name(b.id)) or "click: end the chain"
@@ -1487,9 +1488,11 @@ E.tools.erun = {
 				hl({kind = "point", x = px, z = pz, col = E.PLACE})
 			end
 			g.left = b and (b.id ~= dr.a and "end the run at " .. E.elec_name(b.id) or
-					"click another box to end the run") or S.layout ~= dr.layout and
-					"click a box on this floor to end the riser" or "a point of the run here"
-			g.note = "Esc: give the run up; another floor: a riser"
+					"click another box to end the run") or S.layout == dr.layout and
+					"a point of the run here" or nil
+			g.note = (S.layout ~= dr.layout and
+					"Click a box on this floor to end the riser; " or "") ..
+					"Esc: give the run up; another floor: a riser"
 		end
 	end,
 }
@@ -1552,15 +1555,14 @@ E.tools.elink = {
 		elseif b and k and el.is_load(b.e) then
 			hl({kind = "ebox", id = b.id, col = E.PLACE})
 		end
-		if not k then
-			g.left = "click a switch box, a thermostat or a cabinet to link what it controls"
-		elseif b and el.is_load(b.e) then
+		if b and k and el.is_load(b.e) then
 			g.left = "link or unlink " .. E.elec_name(b.id) .. " to " .. out ..
 					" of " .. E.elec_name(sw)
-		else
-			g.left = "click the loads " .. out .. " controls"
 		end
-		g.note = "Esc: done linking"
+		-- ([FP_TOUCH_NO_HOVER_GUIDE] standing instructions: notes)
+		g.note = (k and "Click the loads " .. out .. " controls" or
+				"Click a switch box, a thermostat or a cabinet to link what it controls") ..
+				"; Esc: done linking"
 	end,
 }
 
