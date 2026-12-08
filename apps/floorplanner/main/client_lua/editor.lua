@@ -1345,7 +1345,9 @@ end
 
 -- [FP_FACADE] **Which faces are the building's outside.** Walls joined
 -- through their nodes are one wall group (a building's outline; a fence
--- or a detached building another): walls = id -> {a, b} node ids; returns
+-- or a detached building another): walls = id -> {a, b} node ids, ax, az,
+-- bx, bz its ends; one ending on another's centre line (within 5 mm: a T
+-- the editor did not split, an imported plan's) joins it too. Returns
 -- id -> group key, and find for a node's ("n" .. node)
 function M.wall_groups(walls)
 	local up = {}
@@ -1355,11 +1357,23 @@ function M.wall_groups(walls)
 		end
 		return k
 	end
+	local function join(x, y)
+		x, y = find(x), find(y)
+		if x ~= y then
+			up[x] = y
+		end
+	end
 	for id, w in pairs(walls) do
-		for _, n in ipairs({w.a, w.b}) do
-			local x, y = find("w" .. id), find("n" .. n)
-			if x ~= y then
-				up[x] = y
+		join("w" .. id, "n" .. w.a)
+		join("w" .. id, "n" .. w.b)
+		for id2, v in pairs(walls) do
+			if id2 ~= id then
+				for _, p in ipairs({{w.ax, w.az}, {w.bx, w.bz}}) do
+					local _, _, _, d = geom.nearest_on_segment(p[1], p[2], v.ax, v.az, v.bx, v.bz)
+					if d <= 5 then
+						join("w" .. id, "w" .. id2)
+					end
+				end
 			end
 		end
 	end
@@ -1395,6 +1409,9 @@ end
 -- the face (M.room_past) is the caller's to rule out first.
 -- simplified: a courtyard closed all round (an atrium) is inside, and a
 -- deep narrow one may be too. Upgrade: a flood fill of the open ground.
+-- simplified: every face's 9 rays test every wall, quadratic in walls (a
+-- few hundred on a floor is fine; thousands would show in a rebuild).
+-- Upgrade: walls in a grid of cells, or sorted by x, the ray walking it.
 function M.face_outside(ax, az, bx, bz, sgn, list, grp_of, grp, skip)
 	local l = geom.len(bx - ax, bz - az)
 	if l <= 0 then
@@ -1406,16 +1423,19 @@ function M.face_outside(ax, az, bx, bz, sgn, list, grp_of, grp, skip)
 	local function blocked(px, pz, dx, dz)
 		for _, e in ipairs(list) do
 			if e.id ~= skip and grp_of[e.id] == grp then
-				-- its box first
+				-- its box first (the slabs of x and of z)
 				local t0, t1, ok = 0, math.huge, true
-				for _, k in ipairs({{px, dx, e.x0, e.x1}, {pz, dz, e.z0, e.z1}}) do
-					local p, d, lo, hi = k[1], k[2], k[3], k[4]
-					if d == 0 then
-						ok = ok and p >= lo and p <= hi
-					else
-						local a, b = (lo - p) / d, (hi - p) / d
-						t0, t1 = math.max(t0, math.min(a, b)), math.min(t1, math.max(a, b))
-					end
+				if dx == 0 then
+					ok = px >= e.x0 and px <= e.x1
+				else
+					local a, b = (e.x0 - px) / dx, (e.x1 - px) / dx
+					t0, t1 = math.max(t0, math.min(a, b)), math.min(t1, math.max(a, b))
+				end
+				if dz == 0 then
+					ok = ok and pz >= e.z0 and pz <= e.z1
+				else
+					local a, b = (e.z0 - pz) / dz, (e.z1 - pz) / dz
+					t0, t1 = math.max(t0, math.min(a, b)), math.min(t1, math.max(a, b))
 				end
 				if ok and t0 <= t1 then
 					for _, g in ipairs(e.segs) do
@@ -1667,14 +1687,15 @@ do
 		if b.fresh and data and l and M.facade_of(l.strs.group).ints.mat_facade ~= 0 then
 			local walls, list = {}, {}
 			for id, w in pairs(E.wall_data) do
-				walls[id] = {a = w.a_node, b = w.b_node}
+				walls[id] = {a = w.a_node, b = w.b_node, ax = w.ax, az = w.az, bx = w.bx,
+						bz = w.bz}
 			end
 			for _, e in ipairs(data.list) do
 				list[#list + 1] = e
 			end
 			for i, f in ipairs(b.fresh) do
 				local id = "f" .. i
-				walls[id] = {a = f[1].a, b = f[1].b}
+				walls[id] = {a = f[1].a, b = f[1].b, ax = f[2], az = f[3], bx = f[4], bz = f[5]}
 				list[#list + 1] = {id = id, segs = {{f[2], f[3], f[4], f[5]}},
 						x0 = math.min(f[2], f[4]), x1 = math.max(f[2], f[4]),
 						z0 = math.min(f[3], f[5]), z1 = math.max(f[3], f[5])}
@@ -5271,10 +5292,26 @@ place.build_window = function()
 		set(id, {strs = {name = t}})
 	end, nil, true)
 	panel.field(w, "Group", e.strs.group, function(t)
-		-- [FP_FACADE] Into a group with a facade: its own goes
-		local hold = M.facade_of(t)
-		set(id, {strs = {group = t}, ints = c.mat_facade ~= 0 and hold and
-				hold.id ~= id and hold.ints.mat_facade ~= 0 and {mat_facade = 0} or nil})
+		-- [FP_FACADE] Into a group with a facade: its own goes. Out of one
+		-- it held the facade of: the group's lowest floor left takes it
+		local hold, ops = M.facade_of(t), {}
+		local ints = c.mat_facade ~= 0 and hold and hold.id ~= id and
+				hold.ints.mat_facade ~= 0 and {mat_facade = 0} or nil
+		if c.mat_facade ~= 0 and M.facade_of(e.strs.group).id == id then
+			local next_, ny
+			for _, o in ipairs(doc.of_type("layout")) do
+				if o.id ~= id and o.strs.group == e.strs.group and
+						(not next_ or o.ints.y < ny or o.ints.y == ny and o.id < next_.id) then
+					next_, ny = o, o.ints.y
+				end
+			end
+			if next_ then
+				ops[#ops + 1] = {op = "set", ent = {id = next_.id,
+						ints = {mat_facade = c.mat_facade}}}
+			end
+		end
+		ops[#ops + 1] = {op = "set", ent = {id = id, strs = {group = t}, ints = ints}}
+		send(ops)
 	end, nil, true)
 	int_field(id, "X mm", "x", c.x)
 	int_field(id, "Y mm", "y", c.y)
@@ -9387,9 +9424,11 @@ function M.start(d)
 		S.thickness, S.justify, S.wall_shift = 100, 0, 0
 		S.height, S.hang = v[5] and settings().ceiling - v[5] or 0,
 				v[5] and 1 or 0
-		-- (on a node already there, joined to it: [FP_FACADE]'s check)
+		-- ("... snap": its ends on nodes already there within 1 mm, joined
+		-- to them: [FP_FACADE]'s check)
+		local snap = d:GetString("Param"):find(" snap$")
 		local function ref(x, z)
-			local n = nearest_node(x, z, 1)
+			local n = snap and nearest_node(x, z, 1)
 			return n and {node = n} or nil
 		end
 		add_wall({x = v[1], z = v[2], ref = ref(v[1], v[2])}, v[3], v[4], ref(v[3], v[4]))

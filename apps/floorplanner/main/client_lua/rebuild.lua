@@ -1677,7 +1677,8 @@ local function build_layout(seen_voxels, wells)
 	-- room, and the blockers, for the faces' outside test
 	local walls = {}
 	for wid, wd in pairs(E.wall_data) do
-		walls[wid] = {a = wd.a_node, b = wd.b_node}
+		walls[wid] = {a = wd.a_node, b = wd.b_node, ax = wd.ax, az = wd.az, bx = wd.bx,
+				bz = wd.bz}
 	end
 	local grp_of, find = M.wall_groups(walls)
 	local house = {}

@@ -143,8 +143,8 @@ print("ok: one click: both floors' outside faces 0 and drawn Brick, the Wood one
       "insides, the annex and the fence kept, the U in it too", flush=True)
 # New walls: a lone one past the fence keeps the picked Brick; one from
 # the house's corner (joined to it) takes the facade on both faces
-for cmd, new, what in (("11000 0 13000 0", (0, B, B, "11", B, B), "lone"),
-                       ("4000 0 6000 0", (0, B, B, "11", "0", "0"), "joined")):
+for cmd, new, what in (("11000 0 13000 0 snap", (0, B, B, "11", B, B), "lone"),
+                       ("4000 0 6000 0 snap", (0, B, B, "11", "0", "0"), "joined")):
     step("A wall made by the drive", "event fp_wall " + cmd)
     got = dump()
     if got != (sorted(want[0] + [new]), want[1]):
