@@ -27,6 +27,10 @@ local walls_node, zone = E.walls_node, E.zone
 -- place.parts: layout id -> {walls = node, ...}, and P the one rebuild()
 -- builds
 local P = nil
+-- [FP_FACADE] The building's facade (a palette entry, 0 none): what a
+-- wall face with no material of its own (0) is drawn in. Set by rebuild()
+-- for each layout.
+local facade = 0
 -- The material each picture file has: file -> one of IMAGE_MATERIALS
 local image_materials = {}
 local images_used = 0
@@ -748,8 +752,8 @@ function M.wall_albedo(rd)
 		local l = geom.len(q[1] - p[1], q[2] - p[2])
 		local w = wid and E.doc.ents[wid]
 		-- The room is left of its counter-clockwise edges
-		local a = entry_albedo(w and (forward and w.ints.mat_left or
-				w.ints.mat_right))
+		local m = w and (forward and w.ints.mat_left or w.ints.mat_right)
+		local a = entry_albedo(m == 0 and facade or m)
 		sum.r, sum.g, sum.b = sum.r + a.r * l, sum.g + a.g * l, sum.b + a.b * l
 		len = len + l
 	end
@@ -1444,6 +1448,11 @@ end
 -- rebuild() for a building's lowest layout when it is above the ground,
 -- {h = its height in mm, mat = the palette entry}, else nil
 local foundation = nil
+-- [FP_FACADE] M.wall_faces: wall -> {left, right (the materials drawn),
+-- out_left, out_right (M.face_outside), house (its wall group has a
+-- room), group}, over the last rebuild's
+-- layouts
+M.wall_faces = {}
 
 -- The time since the last lap into M.laps[name], in ms, over a rebuild
 M.lap_order = {"ground", "data", "walls", "rooms", "skirting", "openings", "objects",
@@ -1664,14 +1673,41 @@ local function build_layout(seen_voxels, wells)
 	-- A wall is cut along its length into slabs: whole ones between the
 	-- openings, and at each opening the part below its sill and the part
 	-- above its head. The faces the cuts make are the reveals.
+	-- [FP_FACADE] The wall groups (a building's, a fence's), which have a
+	-- room, and the blockers, for the faces' outside test
+	local walls = {}
+	for wid, wd in pairs(E.wall_data) do
+		walls[wid] = {a = wd.a_node, b = wd.b_node, ax = wd.ax, az = wd.az, bx = wd.bx,
+				bz = wd.bz}
+	end
+	local grp_of, find = M.wall_groups(walls)
+	local house = {}
+	for _, r in pairs(E.room_data) do
+		for _, n in ipairs(r.ids) do
+			house[find("n" .. n)] = true
+		end
+	end
+	local seg_list = M.wall_segs(E.outlines)
+	M.segs[S.view_layout] = {list = seg_list, grp_of = grp_of}
 	for id, o in pairs(E.outlines) do
 		local w = E.doc.ents[id].ints
 		local y0, y1 = wall_span(w)
+		local left = w.mat_left ~= 0 and w.mat_left or facade
+		local right = w.mat_right ~= 0 and w.mat_right or facade
 		local cols = {
-			left = row(w.mat_left),
-			right = row(w.mat_right),
-			core = row(w.mat_core ~= 0 and w.mat_core or w.mat_left),
+			left = row(left),
+			right = row(right),
+			core = row(w.mat_core ~= 0 and w.mat_core or left),
 		}
+		local wd = E.wall_data[id]
+		local function out(sgn)
+			return not M.room_past(wd.ax, wd.az, wd.bx, wd.bz, wd.thickness, sgn) and
+					M.face_outside(wd.ax, wd.az, wd.bx, wd.bz, sgn, seg_list, grp_of,
+					grp_of[id], id)
+		end
+		M.wall_faces[id] = {left = left, right = right, out_left = out(1),
+				out_right = out(-1), house = house[grp_of[id]],
+				group = E.doc.ents[S.view_layout].strs.group}
 		local f = wall_frame(id)
 		local list = holes[id] or {}
 		table.sort(list, function(a, b) return a.c < b.c end)
@@ -2074,6 +2110,7 @@ rebuild = function()
 		n:Remove()
 	end
 	E.built, E.ebox_nodes = {}, {}
+	M.wall_faces = {}
 	local cur = place.current()
 	local order = {}
 	for _, l in ipairs(E.doc.of_type("layout")) do
@@ -2122,8 +2159,9 @@ rebuild = function()
 		M.cur_rel = r
 		foundation = l.ints.y > 0 and l.ints.y == lowest[l.strs.group] and
 				{h = l.ints.y, mat = l.ints.mat_foundation} or nil
+		facade = M.facade_of(l.strs.group).ints.mat_facade
 		build_layout(seen_voxels, wells[l.id])
-		foundation = nil
+		foundation, facade = nil, 0
 		for _, sd in ipairs(E.solids) do
 			local pts = {}
 			for k, q in ipairs(sd.pts) do

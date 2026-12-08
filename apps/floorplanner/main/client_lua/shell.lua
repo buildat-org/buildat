@@ -1504,7 +1504,7 @@ function SH.tick()
 	SH.was_primary = S.primary
 	local tool = S.tool or false
 	if on and SH.was_tool ~= nil and tool ~= SH.was_tool then
-		if tool == "paint" then
+		if tool == "paint" or tool == "facade" then
 			SH.show("palette")
 		elseif tool and tool ~= "select" then
 			SH.show("props")
