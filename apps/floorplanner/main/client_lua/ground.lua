@@ -772,6 +772,25 @@ function E.ground_props(props, heading)
 		end)
 	end
 	panel.label(props, "(beyond the buildings, + rising away, -10..10)")
+	-- The foundation's material, on the building's lowest floor (rebuild.lua
+	-- draws the lowest's)
+	local low
+	for _, o in ipairs(E.doc.of_type("layout")) do
+		if o.strs.group == l.strs.group and (not low or o.ints.y < low.ints.y or
+				o.ints.y == low.ints.y and o.id < low.id) then
+			low = o
+		end
+	end
+	local fm = E.doc.ents[low.ints.mat_foundation]
+	panel.label(props, "Foundation: " .. (fm and "'" .. fm.strs.name .. "' #" ..
+			low.ints.mat_foundation or "plain grey"))
+	local function found(v)
+		E.send({{op = "set", ent = {id = low.id, ints = {mat_foundation = v}}}})
+	end
+	panel.button(props, "Foundation: the palette entry", function()
+		found(E.default_material())
+	end)
+	panel.button(props, "Foundation: none", function() found(0) end)
 	log:info("fp_ground: panel " .. table.concat(seen, " "))
 end
 
@@ -914,8 +933,18 @@ magic.SubscribeToEvent("command_seq:fp_ground", function(_, d)
 		for _, e in ipairs(doc.of_type("instance")) do
 			objs[#objs + 1] = e.ints.x .. "," .. e.ints.z .. "," .. e.ints.offset
 		end
+		-- (the foundations' materials, as built: rebuild's M.skirts)
+		local mats, seen = {}, {}
+		for _, sk in ipairs(M.skirts or {}) do
+			if not seen[sk[3].mat] then
+				seen[sk[3].mat] = true
+				mats[#mats + 1] = sk[3].mat
+			end
+		end
+		table.sort(mats)
 		log:info("fp_ground: found " .. table.concat(found, "; ") .. " tris " ..
-				#(M.ground_tris or {}) .. " objects " .. table.concat(objs, " "))
+				#(M.ground_tris or {}) .. " objects " .. table.concat(objs, " ") ..
+				" mats " .. table.concat(mats, " "))
 	end
 end)
 end
