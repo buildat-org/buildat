@@ -220,6 +220,20 @@ function M.dropdown(parent, label, choices, current, on_choose, min_width,
 	return row or drop
 end
 
+-- A dropdown lit as a button down ([FP_MODE_DROPDOWN]): its item i's
+-- text (the one shown) as a down button's, nil none; the dropdown back
+function M.dropdown_lit(drop, i)
+	if M.view_only then
+		return drop
+	end
+	for k = 1, drop.numItems do
+		drop:GetItem(k - 1):GetChild(0):SetColor(k == i and
+				magic.Color(1.0, 0.85, 0.3) or magic.Color(1, 1, 1))
+	end
+	drop.selected = i ~= nil
+	return drop
+end
+
 -- Whether a dropdown's popup is up, which takes a press or Esc
 function M.popup_open()
 	return ui_utils.dropdown_open()

@@ -232,7 +232,7 @@ return function(doc)
 				end},
 		{function() return click("A light switch for a room's ceiling lamp, in the " ..
 				"electrical design:\n- Choose \"2D\"" .. kk("view_2d") ..
-				" and press \"Electrical\"" .. kk("electrical") .. " in the toolbar\n" ..
+				" and pick \"Electrical\"" .. kk("electrical") .. " in the toolbar's mode\n" ..
 				"- Pick \"Box\", set \"Role\" to \"Ceiling box\" and click on the " ..
 				"lamp: the box links it\n" ..
 				"- Pick \"Box\" again, set \"Role\" to \"Switch box\" and click a wall\n" ..

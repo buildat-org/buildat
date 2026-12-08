@@ -3336,7 +3336,20 @@ local function build_toolbar()
 					S.tool == id)
 		end
 	end
+	-- [FP_MODE_DROPDOWN] The mode (J's key on Floor and Electrical, which
+	-- it toggles), lit off Floor as a button down; its own tools after it
+	local modes, lit = {}, nil
+	for i, m in ipairs(E.MODES) do
+		local k = m[2] ~= "exterior" and not S.touch and " (" .. keys.name("electrical") .. ")"
+		modes[i] = {m[1] .. (k or ""), m[2]}
+		lit = S.mode ~= "floor" and m[2] == S.mode and i or lit
+	end
+	place(function(parent)
+		return panel.dropdown_lit(panel.dropdown(parent, nil, modes, S.mode,
+				E.set_mode, nil, nil, "fp_design_mode"), lit)
+	end)
 	E.elec_toolbar(add)
+	-- (Exterior's tools here: [FP_FACADE], [FP_ROOF_PARTS])
 	-- The panels folded away on a narrow screen, opened here
 	if panel.narrow() and not sh then
 		for _, p in ipairs({{"palette", "Palette"}, {"props", "Properties"}}) do
@@ -4523,6 +4536,12 @@ build_palette = function()
 	-- which folds by itself)
 	if S.electrical then
 		return E.elec_view_panel(palette_win)
+	end
+	-- [FP_MODE_DROPDOWN] Exterior's too, its options to come with its
+	-- tools ([FP_ROOF_PARTS]: roofs, the foundation, the ground)
+	if S.mode == "exterior" then
+		panel.label(palette_win, "Exterior: its tools are to come")
+		return
 	end
 	if panel.folded("palette") then
 		palette_win.visible = false
@@ -8374,13 +8393,17 @@ end
 -- Put back once the plan's document is here: init.lua calls it after the
 -- join. A layout that has gone leaves the current one as it is.
 function M.restore_view()
-	-- [FP_VIEW_REMEMBER] and Electrical, as this client last left it
-	if buildat.storage_read("electrical") == "1" and not S.electrical and
-			not E.camera then
-		E.elec_toggle()
+	-- [FP_VIEW_REMEMBER] and the mode ([FP_MODE_DROPDOWN]; before it
+	-- Electrical's own), as this client last left it
+	local m = buildat.storage_read("mode") or
+			buildat.storage_read("electrical") == "1" and "electrical"
+	for _, c in ipairs(E.MODES) do
+		if c[2] == m and m ~= S.mode and not E.camera then
+			E.set_mode(m)
+		end
 	end
 	log:info("The view's modes put back: look " .. S.plan_look .. ", electrical " ..
-			tostring(S.electrical))
+			tostring(S.electrical) .. ", mode " .. S.mode)
 	local key = view_key()
 	local rec = key and buildat.storage_read(key)
 	if not rec then
