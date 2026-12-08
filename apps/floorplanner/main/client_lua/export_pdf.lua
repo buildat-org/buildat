@@ -1423,12 +1423,14 @@ local function columns(pg, L, kept, heads, clear)
 			end
 			-- [FP_PDF_EXIT_COLUMN_SPLIT] (the user's: "the list should be
 			-- split so that the legs draw straighter") The legs in groups by
-			-- their starts, top down: a gap to the next start over 3 listing
-			-- pitches more than the group so far is high (its own slots)
-			-- starts a new one. Each group its slots round its own starts'
-			-- middle (a group of one level with its start), a pitch off the
-			-- groups' above; a group whose top slot comes above the lowest of
-			-- those merged into the one above, the slots found again
+			-- their starts, top down: a start more than 3 listing pitches
+			-- below the group's column's lower end (its starts' middle less
+			-- half its height, (n - 1) / 2 pitches) starts a new one. Each
+			-- group its slots round its own starts' middle (a group of one
+			-- level with its start), a pitch off the groups' above; a group
+			-- whose top slot comes above the lowest of those merged into the
+			-- one above, the slots found again; one with too few places, its
+			-- arrowheads as before. The order (list_order) within a group
 			local function slots(gr, taken)
 				local my, ys = 0, {}
 				for _, e in ipairs(gr) do
@@ -1449,40 +1451,48 @@ local function columns(pg, L, kept, heads, clear)
 			table.sort(es, function(p, q)
 				return p.along < q.along
 			end)
-			local grs = {}
-			for i, e in ipairs(es) do
-				if i == 1 or es[i - 1].x.leg.p0[2] - e.x.leg.p0[2] > (#grs[#grs] + 3) * pitch then
-					grs[#grs + 1] = {}
+			local grs, my = {}, 0
+			for _, e in ipairs(es) do
+				local gr, y = grs[#grs], e.x.leg.p0[2]
+				if not gr or my - (#gr - 1) / 2 * pitch - y > 3 * pitch then
+					gr, my = {}, 0
+					grs[#grs + 1] = gr
 				end
-				table.insert(grs[#grs], e)
+				my = (my * #gr + y) / (#gr + 1)
+				gr[#gr + 1] = e
 			end
 			local ys, k = {}, 1
 			while k <= #grs do
-				local s = slots(grs[k], ys)
-				if k > 1 and s[1] and s[1] > ys[#ys] then
+				local gr = grs[k]
+				gr.ys = slots(gr, ys)
+				if k > 1 and gr.ys[1] and gr.ys[1] > ys[#ys] then
 					for _, e in ipairs(table.remove(grs, k)) do
 						table.insert(grs[k - 1], e)
 					end
 					ys, k = {}, 1
+				elseif #gr.ys < #gr then
+					for _, e in ipairs(table.remove(grs, k)) do
+						e.x.col_of = nil
+					end
 				else
-					for _, y in ipairs(s) do
+					for _, y in ipairs(gr.ys) do
 						ys[#ys + 1] = y
 					end
-					k = #s < #grs[k] and #grs + 1 or k + 1
+					k = k + 1
 				end
 			end
-			if #ys < #es then
-				for _, e in ipairs(es) do
-					e.x.col_of = nil
+			es = {}
+			for _, gr in ipairs(grs) do
+				E.list_order(gr, {"along"}, function()
+					for i, e in ipairs(gr) do
+						e.y, e.from = gr.ys[i], e.x.leg.p0
+						e.to = {base, e.y}
+					end
+				end)
+				for _, e in ipairs(gr) do
+					es[#es + 1] = e
 				end
-				break
 			end
-			E.list_order(es, {"along"}, function()
-				for i, e in ipairs(es) do
-					e.y, e.from = ys[i], e.x.leg.p0
-					e.to = {base, e.y}
-				end
-			end)
 			-- (each leg, a bundle's twins' too: through no room, across no
 			-- other run's line or entry's leg (the other side's placed ones
 			-- too), off the other arrowheads; the first failing)

@@ -105,9 +105,11 @@
 # ends each on the other's page at 1:25: its label and ticks past the
 # study page's tip left out there (the ticks' strokes all), the hall
 # page drawing them. [FP_PDF_EXIT_COLUMN_SPLIT] (a ninth export, room 9
-# east of all: four runs east out of it, two starts far apart, two close)
-# a column a group of starts, each slot within 3 listing pitches of its
-# start's level; the close two's one pitch apart.
+# east of all: twelve runs east out of it) a column a group of starts:
+# six starts 3.9 pitches apart and a far one each a slot within 3
+# pitches of its start's level; a close four under one more, their
+# column pushed up by a run's line below them, merged with it, the five
+# slots one pitch apart.
 # [FP_PDF_TABLE_EXISTING] The box table's Inserts an outlet's kind and
 # count ("Schuko x2"); its Existing "existing" for G55 (marked), "new"
 # for the rest; the run table's "existing" for a run all there, its
@@ -1754,22 +1756,26 @@ for run, path, em, sign in ((r7, p7, 2.1, 1), (r8, p8, 3.0, -1)):
 	common = max(set(ems), key=ems.count)
 	assert abs(common - em) < 0.01, (common, em)
 	print("  %s: scales %s, the tables' text %.2f mm" % (run.split("\n")[0], sc, common))
-# [FP_PDF_EXIT_COLUMN_SPLIT] (a ninth export, splitcase's room 9: four
-# runs east out of it past its page's right edge, from 400, 1900, 2050
-# and 3600 mm north) a column a group of starts: each leg's slot within
-# 3 listing pitches of its start's level, the close two's slots one
-# pitch apart, the far ones' further
+# [FP_PDF_EXIT_COLUMN_SPLIT] (a ninth export, splitcase's room 9: twelve
+# runs east out of it past its page's right edge) a column a group of
+# starts: the six 3.9 listing pitches apart at the top and the one at
+# the bottom each a slot within 3 pitches of its start's level; the
+# other five (one, four close 3.2 pitches under it, whose places below
+# them a run's line takes: the four's column grows up past the one's
+# slot, merged) slots one pitch apart
 r9 = runs[8]
 no = room_pages(r9)["room 9"][0]
 pitch = (0.718 + 0.207) * 2.5 + 0.8
-legs = [[float(v) for v in m.split()] for m in
-		re.findall(r"fp pdf: marker leg page %d: ([-\d. ]+): " % no, r9)]
-ys = sorted(l[3] for l in legs)
-gaps = sorted((b - a) / pitch for a, b in zip(ys, ys[1:]))
-assert len(legs) == 4 and all(abs(l[3] - l[1]) < 3 * pitch for l in legs) and \
-		abs(gaps[0] - 1) < 0.01 and gaps[1] > 4, (no, legs, gaps)
-print("  room 9 on page %d of %s: legs' slopes %s, slots %s pitches apart" % (no, split_path[0],
-		["%.1f" % ((l[3] - l[1]) / (l[2] - l[0])) for l in legs], ["%.1f" % g for g in gaps]))
+legs = sorted(([float(v) for v in m.split()] for m in
+		re.findall(r"fp pdf: marker leg page %d: ([-\d. ]+): " % no, r9)), key=lambda l: -l[1])
+assert len(legs) == 12, (no, legs)
+dy = ["%.1f" % ((l[3] - l[1]) / pitch) for l in legs]
+ys = sorted(l[3] for l in legs[6:11])
+gaps = [(b - a) / pitch for a, b in zip(ys, ys[1:])]
+assert all(abs(l[3] - l[1]) < 3 * pitch for l in legs[:6] + legs[11:]) and \
+		all(abs(g - 1) < 0.01 for g in gaps), (no, legs, dy, gaps)
+print("  room 9 on page %d of %s: slots off their starts' levels by %s pitches" % (no, split_path[0],
+		", ".join(dy)))
 PY
 echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's, the page size and fit dialog, two rooms on a page"
 if [ -n "${KEEP_TMP:-}" ]; then

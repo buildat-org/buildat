@@ -1531,15 +1531,27 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			{19, "Small A", "Small C", 2}}, {}, "sharecase")
 	elseif cmd == "splitcase" then
 		-- [FP_PDF_EXIT_COLUMN_SPLIT] (export_pdf_check, room 9 (40..42 m x 0..4
-		-- m) and room 10 east of it) lamps 400, 1900, 2050 and 3600 mm north in
-		-- room 9, each a run on 20..23 east out of it, level to 46 m, then to
-		-- its lamp in room 10: two starts far apart, two close
+		-- m) and room 10 east of it) Runs on 20.. from lamps in room 9 east out
+		-- of it at z (by a point 100 mm in from its wall), level to 46 m, then
+		-- each to its lamp in room 10: six starts 243 mm apart (3.9 listing
+		-- pitches at 1:20), one at 400; one at 2160 and four 25 mm apart below
+		-- it, their middle 3.8 pitches under it: two groups. A run on 33 out
+		-- and back in (to 42.6 m, from 1860 down to 1260) under those four:
+		-- their column's places below them taken, so it grows past the 2160
+		-- one's (the two merged)
 		local boxes, runs = {}, {}
-		for k, z in ipairs({400, 1900, 2050, 3600}) do
-			boxes[#boxes + 1] = {"Split " .. k, R.ceiling, 41000, z}
-			boxes[#boxes + 1] = {"Far " .. k, R.ceiling, 51000, 200 + 400 * k}
-			runs[#runs + 1] = {19 + k, "Split " .. k, "Far " .. k, 2, nil, nil, {46000, z}}
+		local from = {{41000, 3750}, {41000, 3507}, {41000, 3264}, {41000, 3021}, {41000, 2778},
+			{41000, 2535}, {41000, 2160}, {41600, 2000, 1961}, {41200, 2000, 1936},
+			{40800, 2000, 1911}, {40400, 2000, 1886}, {41000, 400}}
+		for k, f in ipairs(from) do
+			local z = f[3] or f[2]
+			boxes[#boxes + 1] = {"Split " .. k, R.ceiling, f[1], f[2]}
+			boxes[#boxes + 1] = {"Far " .. k, R.ceiling, 51000, 150 * k}
+			runs[#runs + 1] = {19 + k, "Split " .. k, "Far " .. k, 2, nil, nil, {41900, z, 46000, z}}
 		end
+		boxes[#boxes + 1] = {"Loop A", R.ceiling, 41800, 1860}
+		boxes[#boxes + 1] = {"Loop B", R.ceiling, 41800, 1260}
+		runs[#runs + 1] = {33, "Loop A", "Loop B", 2, nil, nil, {42600, 1860, 42600, 1260}}
 		build_case(boxes, {}, {}, runs, {}, "splitcase")
 	elseif cmd == "warncase" then
 		build_case(WARN_BOXES, WARN_CONTROLS, WARN_CIRCUITS, WARN_RUNS, WARN_SETS)
