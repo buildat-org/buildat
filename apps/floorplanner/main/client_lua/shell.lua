@@ -816,8 +816,11 @@ end
 
 -- Whether a point (UI units) is on the corner button or a toast's button
 -- (notices.lua), viewing's chip or a sheet's head, which are over the world
+-- ([FP_TOUCH_MENU_THROUGH] all of it while the "..." menu is up: in viewing
+-- it hangs over the world, and a finger on its item reached the plan)
 function SH.over(x, y)
-	return panel.over({SH.corner, SH.chip or false, SH.head or false}, x, y) or
+	return SH.more_w ~= nil or
+			panel.over({SH.corner, SH.chip or false, SH.head or false}, x, y) or
 			M.notices.over(x, y)
 end
 
@@ -1671,19 +1674,23 @@ function SH.tick()
 	end
 end
 
--- A press on the header's empty part (UI units; the shell window's own, no
--- target there): the divider may be dragged. One off the "..." menu closes
--- it
-magic.SubscribeToEvent("MouseButtonDown", function()
+-- [FP_TOUCH_MENU_THROUGH] A press with the "..." menu up (editor.lua's,
+-- before the world's): the menu's, through its release; one off it closes
+-- it. Whether the menu was up.
+function SH.more_press()
 	local c = SH.more_w
 	if not c then
-		return
+		return false
 	end
 	local p, sc = magic.input:GetMousePosition(), magic.ui.scale
 	if not panel.over({c, SH.more_b}, p.x / sc, p.y / sc) then
 		drop_more()
 	end
-end)
+	return true
+end
+
+-- A press on the header's empty part (UI units; the shell window's own, no
+-- target there): the divider may be dragged
 magic.SubscribeToEvent("UIMouseClick", function(_, data)
 	local w, g = SH.win, SH.gap
 	if not (SH.on() and w and w.visible and g) or SH.more_w then

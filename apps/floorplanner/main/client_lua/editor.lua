@@ -9618,8 +9618,9 @@ function M.start(d)
 			S.swallow_up = true
 			return
 		end
-		-- A press with a dropdown's popup up is the popup's
-		if panel.popup_open() then
+		-- A press with a dropdown's popup up is the popup's, and one with
+		-- the touch mode's "..." menu up the menu's
+		if panel.popup_open() or M.sh.more_press() then
 			S.swallow_up = true
 			return
 		end

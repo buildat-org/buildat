@@ -17,6 +17,9 @@
 #   - the Filter sheet: Walls off, a tap on a wall (Electrical off)
 #     selects nothing; on again, the same tap selects the wall;
 #   - Layouts, Circuits and Tools sheets from "..." (shots);
+#   - [FP_TOUCH_MENU_THROUGH] a run under "..."'s Circuits item (tapped
+#     there with no menu: selected): the item's tap (a finger and its
+#     mouse) opens Circuits and selects nothing;
 #   - the corner button: a selection, no sheet: editing on the bar; Details
 #     up: editing on Properties; back to viewing: no sheet, the chip;
 #     nothing selected: the split;
@@ -171,6 +174,9 @@ for wl in ("0 0 6000 0", "0 0 0 4000", "6000 0 6000 4000", "0 4000 6000 4000"):
     send("event fp_wall " + wl, "sync 5000")
 send("event fp_elec existcase")
 wait_log("fp elec: existcase", 20)
+# (and a run along z 7000, above the room: put under the "..." menu below)
+send("event fp_elec addrun 2 O3|O2|9000 7000|-3000 7000")
+wait_log("fp elec: addrun [^\n]* done", 10)
 send("sync 5000")
 p = mark()
 corner("viewing", p)
@@ -386,7 +392,40 @@ for e, pane in (("Layouts", "layouts"), ("Tools", "tools")):
     send('tap Button "sheet close"')
     wait_log(r"fp shell: the sheet closed \(X\)", 10, p)
 send('tap Button "shell bar electrical"', "frames 10")
-d = more("Circuits", "circuits")
+# [FP_TOUCH_MENU_THROUGH] A run under the "..." menu's Circuits item: the
+# item's tap (a finger and the mouse SDL makes of it) opens Circuits and
+# selects nothing; the same tap with no menu selects the run. (Nothing
+# selected, the menu as measured: no Details in it)
+send("event fp_elec view 3000 2250 %d select" % SPAN, "frames 10")
+p = mark()
+send('tap Button "shell more"', "frames 5")
+wait_log(r"fp shell: the \.\.\. menu shown at", 10, p)
+ci = [e for e in targets("mc") if e[0] == "Button" and e[1] == "Circuits"]
+send('tap Button "shell more"', "frames 5")
+check(len(ci) == 1 and ci[0][3] > BH, "the ... menu's Circuits over the world: %s" % ci)
+cx, cy = ci[0][2] + ci[0][4] // 2, ci[0][3] + ci[0][5] // 2
+# (the plan's 3000 7000, on the run, under it)
+mw = world()
+k = SPAN / mw[3]
+mv = "event fp_elec view %d %d %d select" % (round(3000 - (cx - mw[0] - mw[2] / 2) * k),
+                                            round(7000 + (cy - mw[1] - mw[3] / 2) * k), SPAN)
+send(mv, "frames 10")
+p = mark()
+mouse_tap(cx, cy)
+check(wait_log(r"fp shell: selected \d+ \((\w+)\)", 10, p)[1] == "erun",
+      "the run under the menu's Circuits (%d %d) tapped with no menu: selected" % (cx, cy))
+send(mv, "frames 10")
+p = mark()
+send('tap Button "shell more"', "frames 5")
+wait_log(r"fp shell: the \.\.\. menu: ", 10, p)
+mouse_tap(cx, cy)
+wait_log("fp shell: the circuits sheet", 10, p)
+send("frames 10")
+d = sheet("Circuits", p)
+send("event fp_elec sel mt")
+s = wait_log(r"fp elec sel mt: ([^\n]*)", 10, p)[1]
+check(s == "none" and "fp shell: selected" not in text()[p:],
+      "the menu's Circuits tapped over the run: Circuits shown, nothing selected (%s)" % s)
 send("screenshot %s/circuits.png" % out)
 # (read-only: a field's tap focuses nothing and sends nothing)
 def circuit_fields(tag):
@@ -407,9 +446,11 @@ check(fo != "LineEdit", "Circuits read-only: no field focused")
 p = mark()
 send('tap Button "sheet close"')
 wait_log(r"fp shell: the sheet closed \(X\)", 10, p)
+# (a selection for Details in it)
+send("event fp_elec pick J1", "frames 5")
 p = mark()
 send('tap Button "shell more"', "frames 5")
-ml = wait_log(r"fp shell: the \.\.\. menu: ([^\n]*)", 10, p)[1]
+ml =wait_log(r"fp shell: the \.\.\. menu: ([^\n]*)", 10, p)[1]
 send("frames 5", "screenshot %s/more.png" % out)
 print("the ... menu:", ml)
 check(ml == "Details, Filter, View, Layouts, Circuits, Tools, Menu", "the ... menu's sheets")
@@ -546,5 +587,5 @@ send("quit")
 PY
 	wait
 done
-echo "PASS: viewing on a touchscreen: the bar, a tap's chip, the Details sheet moved off J1, scrolled, read-only and closed by X, a swipe down and a tap on the world, the View sheet's own options and the plan's again, kept over a rotation, the Filter sheet's Walls, read-only Circuits, the corner button's context, 3D's move"
+echo "PASS: viewing on a touchscreen: the bar, a tap's chip, the Details sheet moved off J1, scrolled, read-only and closed by X, a swipe down and a tap on the world, the View sheet's own options and the plan's again, kept over a rotation, the Filter sheet's Walls, the "..." menu's tap not through to a run under it, read-only Circuits, the corner button's context, 3D's move"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/*/*.png"; fi
