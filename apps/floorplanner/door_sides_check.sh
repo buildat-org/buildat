@@ -218,7 +218,17 @@ if sel != dump()["wall"]["id"]:
     fail("Walls off from the folded filter let the wall go: sel " + sel)
 step("fp select filter: walls on", 'click Button "Walls"')
 send('click Button "Select picks: all*"', "frames 5")
-print("ok: Select's filter folded over the wall's properties, Walls off kept it", flush=True)
+# Unfolded, another selection (the door) folds it
+step("fp select filter header: open", 'click Button "Select picks: all*"')
+m = len(text())
+pick("door", "front", 0, "mat_leaf")
+r = re.findall(r"fp select filter header: (\w+)", text()[m:])
+if not r or r[-1] != "folded":
+    fail("another selection left the filter unfolded: %s" % r)
+# (the wall selected again, as the shots below had it)
+camera("door", "front")
+click(*at((DX + 700, 1300, 0))[0])
+print("ok: Select's filter folded over the wall's properties, Walls off kept it, another selection folds it", flush=True)
 d = dump()
 want = {"door": {"mat": "Grey", "leaf": "Blue", "leaf_back": "Red", "trim": "Green",
                  "trim_back": "Yellow"},

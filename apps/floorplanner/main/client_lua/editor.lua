@@ -3781,14 +3781,23 @@ local function build_props()
 			all = all and f[k[1]]
 			if f[k[1]] then on[#on + 1] = k[2] end
 		end
-		local open = filter_only or S.sel_filter_open
+		-- (unfolded for this selection only: a later one folds it, so its
+		-- rows don't push a tall panel off the screen)
+		local ids = {}
+		for id in pairs(S.sel) do ids[#ids + 1] = id end
+		table.sort(ids)
+		local key = table.concat(ids, " ")
+		local open = filter_only or S.sel_filter_open == key
+		if not filter_only then
+			log:info("fp select filter header: " .. (open and "open" or "folded"))
+		end
 		if filter_only then
 			panel.label(props, "Select picks:")
 		else
 			panel.button(props, "Select picks: " .. (all and "all" or
 					#on == 0 and "nothing" or table.concat(on, ", ")) ..
 					(open and " \u{25B2}" or " \u{25BC}"), function()
-				S.sel_filter_open = not open
+				S.sel_filter_open = not open and key
 				M.refresh_props()
 			end)
 		end
