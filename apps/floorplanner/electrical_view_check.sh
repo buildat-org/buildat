@@ -301,6 +301,25 @@ frames 2
 mouse_up left
 frames 3
 event fp_elec tool dotclick
+event fp_elec boardcut fan
+wait_log 10000 fp elec: boardfan
+sync 5000
+event fp_elec viewset el_sym 30
+sync 5000
+event fp_elec viewset el_labels 6
+sync 5000
+event fp_elec viewset el_cut 1
+sync 5000
+event fp_elec view 4500 3500 9000 select
+frames 10
+event fp_elec boardcut fan_on
+screenshot $t/fan.png
+event fp_elec view 1300 700 1600 select
+frames 10
+screenshot $t/fan_board.png
+event fp_elec view 3000 1000 1600 select
+frames 10
+screenshot $t/fan_far.png
 quit
 C
 } > "$t/cmds"
@@ -346,20 +365,29 @@ def sizes(tag):
 	m = re.match(r"unit ([\d.]+) px, text ([\d.]+) px, walls dim ([\d.]+) (\w+), objects dim ([\d.]+) (\w+), outline (\d)", probe(tag)[1])
 	assert m, probe(tag)
 	return m.groups()
-# [FP_BOARD_RUN_CUT] On by default: the main board's 3 runs as stubs
-# (no line further from both ends, two arrowheads, a click on either
-# stub taking the run, on its hidden middle not); off: whole, no heads
-cuts = {k: (o, int(f), int(h), p) for k, o, f, h, p in
-	re.findall(r"fp elec boardcut on: ([^:\n]+): (\w+) far (\d+) heads (\d+) pick (\d+)", log)}
-for k, v in cuts.items():
-	if k.startswith("Main board-"):
-		assert v == ("cut", 0, 2, "110"), (k, v)
-	else:
-		assert v[0] == "whole" and v[2] == 0, (k, v)
-assert sum(k.startswith("Main board-") for k in cuts) == 3, cuts
-off = re.findall(r"fp elec boardcut off: ([^:\n]+): (\w+) far (\d+) heads (\d+) pick (\d+)", log)
-assert len(off) == len(cuts) and all(o == "whole" and h == "0" for _, o, f, h, p in off), off
-assert all(p == "1" for k, o, f, h, p in off if k.startswith("Main board-")), off
+# [FP_BOARD_RUN_CUT] On by default; [FP_BOARD_RUN_MARK] a board run
+# drawn nothing within 5 units of the board nor past its mark from its
+# far box: one long arrowhead, a circle, its number (and with the cable
+# on, the label: the fan of 10, at 30 mm units); a click on its leg,
+# arrowhead, circle and label taking it; off: whole, no heads
+def boardcut(tag):
+	return {k: (o, int(n), int(f), int(h), int(g), int(x), p, lb) for k, o, n, f, h, g, x, p, lb in
+		re.findall(r"fp elec boardcut " + tag + r": ([^:\n]+): (\w+) near (\d+) far (\d+) heads "
+			r"(\d+) segs (\d+) texts (\d+) pick (\d+) label ([^\n]*)", log)}
+for tag, n, texts in (("on", 3, 1), ("fan_on", 10, 2)):
+	cuts = boardcut(tag)
+	for k, v in cuts.items():
+		if k.startswith("Main board-"):
+			assert v[:4] == ("cut", 0, 0, 1) and v[4] >= 17 and v[5] == texts and v[6] == "1111", (tag, k, v)
+			assert (v[7] != "-") == (texts == 2), (tag, k, v)
+		else:
+			assert v[0] == "whole" and v[3] == 0, (tag, k, v)
+	assert sum(k.startswith("Main board-") for k in cuts) >= n, (tag, cuts)
+print("board runs cut, the fan: %s" % sorted((k, v[7]) for k, v in boardcut("fan_on").items()
+	if k.startswith("Main board-")))
+off = boardcut("off")
+assert len(off) == len(boardcut("on")) and all(v[0] == "whole" and v[3] == 0 for v in off.values()), off
+assert all(v[6] == "1" for k, v in off.items() if k.startswith("Main board-")), off
 # (a selected cut run drawn whole: more of the screen's lines)
 nl = dict(re.findall(r"fp elec boardcut (\w+) lines (\d+)", log))
 assert int(nl["sel"]) > int(nl["near"]), nl
@@ -808,4 +836,4 @@ print("FL1's dot clicked: %s" % sel)
 print("labels counted by kind; the notation as by hand; a symbol twice the pixels at twice the zoom; objects hidden; the settings round trip")
 PY
 echo "PASS: the Electrical view's View panel: labels, notation, sizes, dims, the layer over an object at the cut, the panel's clicks, the circuit filter, label placement, export and import"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/top_without.png $t/top.png $t/default.png $t/all_out.png $t/room.png $t/study.png $t/z1.png $t/z2.png $t/obj_dim.png $t/obj_hidden.png $t/obj_normal.png $t/folded.png $t/filter_power.png $t/filter_data.png $t/filter_c1.png $t/u20.png $t/close_before.png $t/close_after.png $t/close_100.png $t/signals.png $t/lamp.png $t/fills.png $t/cut_board.png $t/cut_sel.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/top_without.png $t/top.png $t/default.png $t/all_out.png $t/room.png $t/study.png $t/z1.png $t/z2.png $t/obj_dim.png $t/obj_hidden.png $t/obj_normal.png $t/folded.png $t/filter_power.png $t/filter_data.png $t/filter_c1.png $t/u20.png $t/close_before.png $t/close_after.png $t/close_100.png $t/signals.png $t/lamp.png $t/fills.png $t/cut_board.png $t/cut_sel.png $t/fan.png $t/fan_board.png $t/fan_far.png"; fi

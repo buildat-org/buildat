@@ -709,18 +709,21 @@ end
 
 -- [FP_BOARD_RUN_CUT] **A main board's run drawn cut** (the View panel's
 -- "Board runs cut", el_cut; the user: "a common convention for
--- decluttering the typical long initial run of each circuit"): its curve
--- pts from the board's end (rev: pts runs into the board) as {the stub
--- leaving the board, the middle not drawn, the stub arriving at the far
--- box}, each len long along it; nil under three stubs long (drawn whole)
-function E.board_cut_pieces(pts, rev, len)
+-- decluttering the typical long initial run of each circuit";
+-- [FP_BOARD_RUN_MARK] nothing at the board, the Finnish feed mark at the
+-- far box): its curve pts from the board's end (rev: pts runs into the
+-- board) as {the part not drawn, the mark's arrowhead (3 units, as
+-- export_pdf's 1.15 by 0.47 units 3 times long, 1.2 times wide), its
+-- circle (1.2 across), the leg to the far box (1.5)}, s a symbol unit;
+-- nil under two marks long (drawn whole)
+function E.board_cut_pieces(pts, rev, s)
 	local p, at = {}, {0}
 	for k = 1, #pts do
 		p[k] = pts[rev and #pts + 1 - k or k]
 		at[k] = k > 1 and at[k - 1] + geom.len(p[k][1] - p[k - 1][1], p[k][2] - p[k - 1][2]) or 0
 	end
-	local total = at[#p]
-	if total < 3 * len then
+	local total, a, c, g = at[#p], 3.45 * s, 1.2 * s, 1.5 * s
+	if total < 2 * (a + c + g) then
 		return nil
 	end
 	local function point(v)
@@ -740,7 +743,8 @@ function E.board_cut_pieces(pts, rev, len)
 		q[#q + 1] = point(b)
 		return q
 	end
-	return {part(0, len), part(len, total - len), part(total - len, total)}
+	local m = total - a - c - g
+	return {part(0, m), part(m, m + a), part(m + a, total - g), part(total - g, total)}
 end
 
 -- (made once as boxes_here is)
@@ -834,7 +838,9 @@ local function plan_paths()
 	-- [FP_BOARD_RUN_CUT] (the seventh: each cut run's pieces, from the
 	-- board's end; a stack's column runs, a riser's and the boards' own
 	-- whole; twins each in its own lane)
-	-- simplified: stubs 5 symbol units long
+	-- ([FP_BOARD_RUN_MARK] twins' marks lanes 2.4 units apart, room for
+	-- a label between)
+	-- simplified: as wide whatever the text's size
 	local cuts = {}
 	for id, p in pairs(settings().el_cut ~= 0 and drawn or {}) do
 		local e = d.ents[id]
@@ -842,9 +848,12 @@ local function plan_paths()
 		local ab = a and a.e.ints.role == R.board
 		local bb = b and b.e.ints.role == R.board
 		if not away[id] and a and b and ab ~= bb then
-			local m = ab and a or b
+			local m, g = ab and a or b, twins[id]
+			for i, t in ipairs(g and g.ids or {}) do
+				p = t == id and lane(g.pts, (i - (#g.ids + 1) / 2) * 2.4 * s) or p
+			end
 			cuts[id] = E.board_cut_pieces(p, geom.len(p[#p][1] - m.x, p[#p][2] - m.z) <
-					geom.len(p[1][1] - m.x, p[1][2] - m.z), 5 * s)
+					geom.len(p[1][1] - m.x, p[1][2] - m.z), s)
 		end
 	end
 	paths_cache = {out, away, drawn, ends, revs, twins, cuts}
@@ -858,7 +867,8 @@ local function run_at(x, z)
 	end
 	local best, bd = nil, snap_radius()
 	local _, _, drawn, _, _, twins, cuts = plan_paths()
-	-- ([FP_BOARD_RUN_CUT] a cut run by its stubs, whole while selected)
+	-- ([FP_BOARD_RUN_MARK] a cut run by its mark: the leg, the arrowhead,
+	-- the circle and the label's line; whole while selected)
 	local function near(id, pts)
 		for i = 2, #pts do
 			local p, q = pts[i - 1], pts[i]
@@ -870,8 +880,16 @@ local function run_at(x, z)
 	end
 	for id, pts in pairs(drawn) do
 		local cp = not S.sel[id] and cuts[id]
-		near(id, cp and cp[1] or pts)
-		near(id, cp and cp[3] or {})
+		near(id, cp and cp[4] or pts)
+		if cp then
+			local m = E.board_mark_at(cp, sym_unit(), settings().el_text)
+			near(id, {m.base, m.tip})
+			near(id, {{m.base[1] + m.nx, m.base[2] + m.nz}, {m.tip[1] + m.nx, m.tip[2] + m.nz}})
+			local dd = math.max(0, geom.len(x - m.cx, z - m.cz) - m.r)
+			if dd <= bd then
+				best, bd = id, dd
+			end
+		end
 	end
 	-- Twins' lanes are pixels apart: the nearest, but with one of them
 	-- selected the one after it, so that clicks go round them
@@ -3567,32 +3585,66 @@ local function dashes(pts, col, s, add)
 	end
 end
 
--- [FP_BOARD_RUN_CUT] **A cut run's arrowheads and numbers** (build_lines,
--- owner its run): at the board's stub's far end pointing on along it, at
--- the far stub's box end pointing into it, as a PDF's markers'
--- (export_pdf.lua's arrowhead, 2.2 by 1.8 mm at 1.9 mm symbols); its
--- circuit's number past the first and before the second; their segments
--- from n and the texts marked "stub" for a PDF (cut_flags, text_flag)
-function E.board_cut_heads(cp, s, tm, col, y, add, n, c, text, labelled)
-	local no = tostring(c and c.ints.number or "?")
+-- [FP_BOARD_RUN_MARK] **A cut run's mark's places** from its pieces cp
+-- (board_cut_pieces'), s a symbol unit, tm the text's size: the
+-- arrowhead's base and tip, its direction ux, uz, its label's side lx, lz
+-- (label_u's) and the label's middle off the arrowhead's line nx, nz,
+-- the circle's middle cx, cz and radius r
+function E.board_mark_at(cp, s, tm)
+	local a, c = cp[2], cp[3]
+	local base, tip = a[1], a[#a]
+	local l = math.max(1e-9, geom.len(tip[1] - base[1], tip[2] - base[2]))
+	local ux, uz = (tip[1] - base[1]) / l, (tip[2] - base[2]) / l
+	local lx, lz = label_u(ux, uz)
+	local g = 0.56 * s + 0.65 * tm
+	return {base = base, tip = tip, ux = ux, uz = uz, lx = lx, lz = lz, nx = -lz * g, nz = lx * g,
+		cx = (c[1][1] + c[#c][1]) / 2, cz = (c[1][2] + c[#c][2]) / 2,
+		r = geom.len(c[#c][1] - c[1][1], c[#c][2] - c[1][2]) / 2}
+end
+
+-- [FP_BOARD_RUN_MARK] **A cut run's mark** (build_lines, owner its run;
+-- the user: "commonly used in electrical plans in Finland"): the long
+-- filled arrowhead pointing at the circle's edge, the circle with the
+-- circuit's number no in it, the label (the run's cable) along the
+-- arrowhead; the leg is the lane's. Its segments from n and its texts
+-- marked "stub" for a PDF (cut_flags, text_flag)
+function E.board_mark(cp, s, tm, col, y, add, n, no, label, text)
+	local m = E.board_mark_at(cp, s, tm)
+	local t, b, w = m.tip, m.base, 0.56 * s
+	add("fill", {{t[1], t[2]}, {b[1] - m.uz * w, b[2] + m.ux * w}, {b[1] + m.uz * w, b[2] - m.ux * w}},
+		0, 0, col)
+	for k = 1, 16 do
+		local a0, a1 = (k - 1) * math.pi / 8, k * math.pi / 8
+		add(m.cx + m.r * math.cos(a0), m.cz + m.r * math.sin(a0), m.cx + m.r * math.cos(a1),
+			m.cz + m.r * math.sin(a1), col)
+	end
 	E.text_flag = "stub"
-	for i, q in ipairs({cp[1], cp[3]}) do
-		local t, p = q[#q], q[#q - 1]
-		local l = math.max(1e-9, geom.len(t[1] - p[1], t[2] - p[2]))
-		local ux, uz = (t[1] - p[1]) / l, (t[2] - p[2]) / l
-		local a, w = 1.15 * s, 0.47 * s
-		add("fill", {{t[1], t[2]}, {t[1] - ux * a - uz * w, t[2] - uz * a + ux * w},
-			{t[1] - ux * a + uz * w, t[2] - uz * a - ux * w}}, 0, 0, col)
-		local o = i == 1 and 0.4 * s + 0.6 * tm or -(0.4 * s + 0.6 * tm)
-		local m = i == 1 and t or q[1]
-		-- (the board stub's none where the run's label says it)
-		if i == 2 or not labelled then
-			text(m[1] + ux * o, y, m[2] + uz * o, no, tm, col, 0)
-		end
+	text(m.cx, y, m.cz, no, math.min(tm, s), col, 0)
+	if label ~= "" then
+		text((b[1] + t[1]) / 2 + m.nx, y, (b[2] + t[2]) / 2 + m.nz, label, tm, col,
+			math.deg(math.atan2(-m.lz, m.lx)))
 	end
 	E.text_flag = nil
-	-- (the two fills' places, a PDF's: on a page cutting the run alone)
-	E.cut_flags[n / 5 + 1], E.cut_flags[n / 5 + 2] = "stub", "stub"
+	for k = n / 5 + 1, n / 5 + 17 do
+		E.cut_flags[k] = "stub"
+	end
+end
+
+-- [FP_RUN_LABEL_CONDUIT] A run r's conduit after its wires when over the
+-- plan's smallest, least_d: " in 20 mm", else ""
+function E.conduit_in(r, least_d)
+	return (r.conduit_d or 0) > least_d and " in " .. r.conduit_d .. " mm" or ""
+end
+
+-- [FP_BOARD_RUN_MARK] Whether a group's runs (twins) are all drawn cut:
+-- no label along them
+function E.board_cut_all(cuts, group, collect)
+	for _, id in ipairs(group) do
+		if not E.board_cut_of(cuts, id, collect) then
+			return false
+		end
+	end
+	return true
 end
 
 -- [FP_BOARD_RUN_CUT] A run's cut pieces as drawn: whole while selected on
@@ -3609,41 +3661,6 @@ function E.board_cut_sel(cuts)
 	end
 	table.sort(t)
 	return table.concat(t, ",")
-end
-
--- Whether x, z is nearer the hidden middle of cut pieces cp than its stubs
-function E.board_cut_mid(cp, x, z)
-	local function near(p)
-		local b = math.huge
-		for k = 2, #p do
-			local _, _, _, dd = geom.nearest_on_segment(x, z, p[k - 1][1], p[k - 1][2], p[k][1], p[k][2])
-			b = math.min(b, dd)
-		end
-		return b
-	end
-	return near(cp[2]) < math.min(near(cp[1]), near(cp[3]))
-end
-
--- A label's texts said (x, z, text, mm, yaw, ha, va) at mx, mz along ux,
--- uz moved to the board stub's middle, turned with it (lu: label_u);
--- the texts and the new frame
--- simplified: not placed against the other labels there
-function E.board_cut_move(cp, said, mx, mz, ux, uz, lu)
-	local q = cp[1]
-	local a, b = q[1], q[#q]
-	local l = math.max(1e-9, geom.len(b[1] - a[1], b[2] - a[2]))
-	local nx, nz = (a[1] + b[1]) / 2, (a[2] + b[2]) / 2
-	local nux, nuz = (b[1] - a[1]) / l, (b[2] - a[2]) / l
-	local lx, lz = lu(ux, uz)
-	local kx, kz = lu(nux, nuz)
-	local out = {}
-	for i, t in ipairs(said) do
-		local dx, dz = t[1] - mx, t[2] - mz
-		local u, v = dx * lx + dz * lz, dx * -lz + dz * lx
-		out[i] = {nx + u * kx - v * kz, nz + u * kz + v * kx, t[3], t[4],
-			math.deg(math.atan2(-kz, kx)), t[6], t[7]}
-	end
-	return out, nx, nz, nux, nuz
 end
 
 -- **The layer's lines made again on a zoom, not the layer**
@@ -3727,9 +3744,9 @@ local function emit_lines(y)
 	local sg = lines_segs
 	for k = 1, #sg, 5 do
 		if sg[k] == "lane" then
-			-- ([FP_BOARD_RUN_CUT] a cut run's stubs)
+			-- ([FP_BOARD_RUN_MARK] a cut run's leg)
 			local cp, col = E.board_cut_of(cuts, sg[k + 1]), sg[k + 2]
-			for _, pts in ipairs(cp and {cp[1], cp[3]} or {drawn[sg[k + 1]]}) do
+			for _, pts in ipairs(cp and {cp[4]} or {drawn[sg[k + 1]]}) do
 				if sg[k + 3] then
 					dashes(pts, col, s, add)
 				else
@@ -4459,17 +4476,17 @@ local function build_lines(y)
 			end
 		end
 		if cp then
-			E.board_cut_heads(cp, s, tm, col, y, add, #segs, d.ents[e.ints.circuit], text3d, on(4))
+			local c = d.ents[e.ints.circuit]
+			E.board_mark(cp, s, tm, col, y, add, #segs, tostring(c and c.ints.number or "?"),
+				on(2) and r.cable .. E.conduit_in(r, least_d) or "", text3d)
 		end
 		local tw = twins[id]
-		if not tw or tw.ids[1] == id then
+		-- ([FP_BOARD_RUN_MARK] none along cut runs: their marks' instead)
+		if (not tw or tw.ids[1] == id) and not E.board_cut_all(cuts, tw and tw.ids or {id}, seg_owners) then
 			local group = tw and tw.ids or {id}
 			if tw then
 				pts, col = tw.pts, TEXT
 			end
-			-- ([FP_BOARD_RUN_CUT] the labels along the board's stub; twins'
-			-- along the first's)
-			local cq = E.board_cut_of(cuts, tw and tw.ids[1] or id, seg_owners)
 			near = near_walls(pts)
 			local function joined(f)
 				local t, same = {}, true
@@ -4534,7 +4551,7 @@ local function build_lines(y)
 				-- after the wires, " in 20 mm"; once at the end for runs in
 				-- one conduit (one tube), a listing's entry each its own
 				local tube = joined(function(m)
-					return (m.conduit_d or 0) > least_d and " in " .. m.conduit_d .. " mm" or ""
+					return E.conduit_in(m, least_d)
 				end)
 				local _, one = joined(function(m) return m.tube or "" end)
 				local t = {}
@@ -4901,33 +4918,9 @@ local function build_lines(y)
 			-- true, or with listing off what its spot meets)
 			local ok = label()
 			local fell = not ok and (listing or met(bl, id)) or nil
-			-- ([FP_BOARD_RUN_CUT] a label in a cut run's hidden middle at its
-			-- board stub, that one alone; a PDF's both, "mid" and "stub")
-			local function out()
-				if not (cq and E.board_cut_mid(cq, mx, mz)) then
-					flush()
-					return ticks()
-				end
-				local n0, f = #segs, E.cut_flags
-				if seg_owners then
-					E.text_flag = "mid"
-					flush()
-					ticks()
-					for j = n0 / 5 + 1, #segs / 5 do
-						f[j] = "mid"
-					end
-				end
-				said, mx, mz, ux, uz = E.board_cut_move(cq, said, mx, mz, ux, uz, label_u)
-				n0, E.text_flag = #segs, seg_owners and "stub"
+			if ok or not listing then
 				flush()
 				ticks()
-				E.text_flag = nil
-				for j = n0 / 5 + 1, seg_owners and #segs / 5 or 0 do
-					f[j] = "stub"
-				end
-			end
-			if ok or not listing then
-				out()
 				label_text[id].fell = fell
 			else
 				left[#left + 1] = {id = id, pts = pts, col = col, group = group, bl = bl,
@@ -4938,7 +4931,8 @@ local function build_lines(y)
 						for _, r in ipairs(bl) do
 							blocks[#blocks + 1] = r
 						end
-						out()
+						flush()
+						ticks()
 						label_text[id].fell = fell
 					end,
 					take = function(at, r, from)
@@ -6067,7 +6061,8 @@ end
 -- twin's lane made lines), its texts {x, z, text, mm, col, yaw, ha, va,
 -- owner, listed}, boxes_here's boxes, plan_paths' drawn curves and each
 -- switch box's inserts ([FP_BOARD_RUN_CUT] a line's 10th, a text's 11th:
--- "mid" a cut board run's middle, "stub" its arrowheads and numbers); the
+-- [FP_BOARD_RUN_MARK] "stub" a cut board run's mark, drawn on a page
+-- with its far box; plan_paths' cuts too); the
 -- screen's made again on the next frame. (A box's
 -- label then its label alone, else its name, and a run's no circuit
 -- number between two labelled boxes: build_lines.)
@@ -6080,14 +6075,14 @@ function E.elec_collect(over, mm_px)
 		texts[#texts + 1] = {x, z, text, mm, col, yaw or 0, ha, va, owner, listed, E.text_flag}
 	end
 	seg_owners, least_w = {}, over.el_least_w
-	local boxes, drawn
+	local boxes, drawn, cuts
 	-- (the screen's state back whatever happens)
 	local ok2, why = pcall(function()
 		build_lines(0)
 		boxes = boxes_here()
 		local s = sym_unit()
-		local _, _, d3, _, _, _, cuts = plan_paths()
-		drawn = d3
+		local _, _, d3, _, _, _, c7 = plan_paths()
+		drawn, cuts = d3, c7
 		local sg = lines_segs
 		-- ([FP_EL_FILL_MOUNTING] the fills and the strokes over them listed
 		-- last: drawn over the runs, as the view's fill_node)
@@ -6117,10 +6112,9 @@ function E.elec_collect(over, mm_px)
 				end
 				top[#top + 1] = {x0, z0, x1, z1, sg[k + 4], o, lead, false, p}
 			elseif sg[k] == "lane" then
-				-- ([FP_BOARD_RUN_CUT] a cut run's middle its 10th "mid": drawn
-				-- on a page not cutting it, its arrowheads "stub" the other way)
+				-- ([FP_BOARD_RUN_MARK] a cut run's leg alone, "stub")
 				local cp = cuts[sg[k + 1]]
-				for i, pts in ipairs(cp or {drawn[sg[k + 1]]}) do
+				for _, pts in ipairs(cp and {cp[4]} or {drawn[sg[k + 1]]}) do
 					local n0 = #lines
 					if sg[k + 3] then
 						dashes(pts, sg[k + 2], s, add)
@@ -6129,8 +6123,8 @@ function E.elec_collect(over, mm_px)
 							add(pts[j - 1][1], pts[j - 1][2], pts[j][1], pts[j][2], sg[k + 2])
 						end
 					end
-					for j = n0 + 1, cp and i == 2 and #lines or 0 do
-						lines[j][10] = "mid"
+					for j = n0 + 1, cp and #lines or 0 do
+						lines[j][10] = "stub"
 					end
 				end
 			else
@@ -6173,7 +6167,7 @@ function E.elec_collect(over, mm_px)
 		end
 	end
 	-- ([FP_PDF_EXITS_MARGIN] and the runs' ticks' rectangles)
-	return {lines = lines, texts = texts, boxes = boxes, drawn = drawn,
+	return {lines = lines, texts = texts, boxes = boxes, drawn = drawn, cuts = cuts,
 		inserts = inserts, ticks = placed_lists["pdf " .. over.el_text].ticks}
 end
 -- (and how much the plan under the layer is dimmed, by walls and objects)

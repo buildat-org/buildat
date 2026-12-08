@@ -288,6 +288,8 @@ event fp_elec export
 wait_log 10000 Exported to
 event fp_elec viewset el_labels 6
 wait_log 5000 fp elec: viewset el_labels 6
+event fp_elec viewset el_cut 0
+wait_log 5000 fp elec: viewset el_cut 0
 event fp_elec view 4500 3500 9000 select
 sync 5000
 frames 3
@@ -587,7 +589,8 @@ wfull = [("40 50", "too full for a 50 mm conduit"), ("exist 20", "existing 20 mm
 	("max 20", "too full for a 20 mm conduit"), ("own 20", "set 20 mm, needs 25 mm")]
 assert len(full) == len(wfull) and all(l.startswith("full %s " % t) and
 	l.endswith(": %s (on a checked run)" % w) for l, (t, w) in zip(full, wfull)), full
-# [FP_RUN_LABEL_CONDUIT] The cable labels (on from here): no size in a
+# [FP_RUN_LABEL_CONDUIT] The cable labels (on from here, the board runs
+# whole: a cut one has its mark's label alone): no size in a
 # 16 mm plan's 16 mm runs, SJ-SW S's own 25 after its wires
 def labels(got):
 	return dict(l[len("label "):].split(": ", 1) for l in got if l.startswith("label "))
