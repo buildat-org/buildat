@@ -20,7 +20,9 @@
 #      unlit, the east side Brick on both floors, the south side Wood
 #      below and Brick above;
 #      the band between the floors (2600 to 3000) in the face's material,
-#      in the log and in 3D;
+#      in the log and in 3D (lit: not shaded by the rooms' shadow slab,
+#      which stays inside banded walls only); none on the U, with no
+#      floor over it;
 #      a new wall joined to the house: its faces 0, a lone one not;
 #   3. undone (Ctrl+Z) as made, redone (Ctrl+Y) as in 2;
 #   4. exported and imported as fa2: as in 2; the Facade panel's None:
@@ -82,6 +84,8 @@ def dump():
             if k[14] != "-":
                 # (the band's floor, its outside face's material, its span)
                 bands.append((int(k[3]), k[5] if k[9] == "10" else k[7], k[14]))
+        elif k[0] == "slab":
+            bands.append((int(k[3]), "slab", k[5]))
         else:
             lays.append((int(k[2]), k[4]))
     return sorted(walls), sorted(lays)
@@ -148,11 +152,17 @@ got = dump()
 if got != want:
     fail("the facade set: %s" % (got,))
 bands.sort()
-want_bands = sorted([(0, B, "2600-%d" % F2)] * 11 + [(0, W, "2600-%d" % F2)])
+# (the house's four under the floor above; the U, with nothing over it,
+# none; the house room's shadow slab inside its banded walls, the U's and
+# the floor above's out past theirs)
+want_bands = sorted([(0, B, "2600-%d" % F2)] * 3 + [(0, W, "2600-%d" % F2)] +
+                    [(0, "slab", "-20,-20,-20,-20"), (0, "slab", ",".join(["-300"] * 8))] +
+                    [(F2, "slab", "-300,-300,-300,-300")] * 2)
 if bands != want_bands:
     fail("the bands: %s" % (bands,))
-print("ok: the bands between the floors: the house's and the U's outside walls, in the "
-      "facade, the Wood one in Wood; none on the top floor, the annex, the fence", flush=True)
+print("ok: the bands between the floors: the house's outside walls under the floor above, "
+      "in the facade, the Wood one in Wood; none on the U with nothing over it, the top floor, "
+      "the annex, the fence; the shadow slab inside banded walls only", flush=True)
 print("ok: one click: both floors' outside faces 0 and drawn Brick, the Wood one, the "
       "insides, the annex and the fence kept, the U in it too", flush=True)
 # New walls: a lone one past the fence keeps the picked Brick; one from
@@ -225,7 +235,7 @@ print("ok: None: no facade, the bare faces plain", flush=True)
 if step(r"fp_facade: solo (\S*)", "event fp_facade solo").group(1):
     fail("solo: " + text()[-300:])
 dump()
-if bands:
+if [b for b in bands if b[1] != "slab" or "-20" in b[2].split(",")]:
     fail("single-floor bands: %s" % (bands,))
 print("ok: the floor above in a group of its own: no band", flush=True)
 send("quit")
