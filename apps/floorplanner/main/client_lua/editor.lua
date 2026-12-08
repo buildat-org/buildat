@@ -3503,14 +3503,26 @@ local function set_tool(t, toggle)
 	S.corners = nil
 	S.typed = ""
 	-- [FP_TOOLBAR_BY_MODE] Exterior's Object and Voxels on the building's
-	-- ground floor (y 0): it becomes the current one.
+	-- ground floor (y 0): it becomes the current one, the floor left
+	-- remembered for leaving Exterior (E.exterior_left).
 	-- simplified: no floor picked per side until a sloped site exists
 	local l = S.mode == "exterior" and (t == "box" or t == "voxel") and
 			doc.ents[S.layout]
-	for _, g in ipairs(l and doc.of_type("layout") or {}) do
-		if g.strs.group == l.strs.group and g.ints.y == 0 and g.id ~= S.layout then
-			place.switch(g.id)
-			log:info("Exterior: to the ground floor " .. g.strs.name)
+	if l and l.ints.y ~= 0 then
+		local g0
+		for _, g in ipairs(doc.of_type("layout")) do
+			if g.strs.group == l.strs.group and g.ints.y == 0 then
+				g0 = g
+				break
+			end
+		end
+		if g0 then
+			place.switch(g0.id)
+			S.ext_back = {from = l.id, to = g0.id}
+			log:info("Exterior: to the ground floor " .. g0.strs.name)
+		else
+			doc.notice("Exterior: no ground floor")
+			log:info("Exterior: no ground floor")
 		end
 	end
 	refresh_panels()
@@ -5479,6 +5491,16 @@ E.pause_win = nil
 E.GRID_STEPS, E.keys, E.panel, E.refresh_panels = GRID_STEPS, keys, panel, refresh_panels
 E.send, E.set_view = send, set_view
 E.set_tool, E.real_id = set_tool, real_id
+-- [FP_TOOLBAR_BY_MODE] Out of Exterior: back to the floor its Object or
+-- Voxels left, unless another floor was picked since or it is gone
+function E.exterior_left()
+	local b = S.ext_back
+	S.ext_back = nil
+	if b and S.layout == b.to and doc.ents[b.from] then
+		place.switch(b.from)
+		log:info("Exterior left: back to " .. doc.ents[b.from].strs.name)
+	end
+end
 load("pause.lua")(E)
 local open_pause, close_pause = E.open_pause, E.close_pause
 
@@ -9716,6 +9738,16 @@ function M.start(d)
 					mat_right = ent[1]}}}
 			send(ops, function(err)
 				log:info("fp_facade: made " .. err)
+			end)
+			return
+		elseif d:GetString("Param") == "ground2" then
+			-- (a second floor at y 0 in the current one's group, current)
+			local cur, id = doc.ents[S.layout], doc.placeholder()
+			send({{op = "create", ent = {id = id, type = "layout", ints = {x = cur.ints.x,
+					y = 0, z = cur.ints.z}, strs = {name = "Ground 2", group = cur.strs.group}}}},
+					function(err)
+				place.switch(real_id(id))
+				log:info("fp_facade: ground2 " .. err)
 			end)
 			return
 		end

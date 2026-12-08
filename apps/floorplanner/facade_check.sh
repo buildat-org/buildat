@@ -24,7 +24,9 @@
 #   4. exported and imported as fa2: as in 2; the Facade panel's None:
 #      no facade, the faces with none of their own drawn plain;
 #   5. [FP_TOOLBAR_BY_MODE] Floor 2 current: Object picked in Exterior, or
-#      Voxels picked in Floor and then Exterior: the ground floor current.
+#      Voxels picked in Floor and then Exterior: the ground floor current,
+#      Floor 2 again on going back to Floor; a second y 0 floor (Ground 2)
+#      current: Object in Exterior and back to Floor keep it.
 # Shots (KEEP_TMP=1 keeps them): outside.png (lit, from the south-east),
 # east.png, south.png.
 #   apps/floorplanner/facade_check.sh
@@ -204,20 +206,29 @@ if got != none:
 print("ok: None: no facade, the bare faces plain", flush=True)
 # [FP_TOOLBAR_BY_MODE] Floor 2 current in Floor, Object in Exterior: the
 # ground floor current; Voxels picked in Floor 2, then Exterior: the same
-def floor2():
-    step("fp design mode: floor", 'click DropDownList "fp_design_mode"',
-         "wait_log 3000 fp_design_mode open", "frames 3", 'click Text "fp_design_mode: Floor*"')
-    send('click Button "Ground floor"', "frames 3", 'click Button "Building: Floor 2*"',
-         "frames 3", 'click Button "Floor 2"', "frames 3")
+def mode(name, *after):
+    send('click DropDownList "fp_design_mode"', "wait_log 3000 fp_design_mode open",
+         "frames 3", 'click Text "fp_design_mode: %s*"' % name,
+         "wait_log 5000 fp design mode: " + name.lower(), "frames 3", *after)
+mode("Floor")
+send('click Button "Ground floor"', "frames 3", 'click Button "Building: Floor 2*"',
+     "frames 3", 'click Button "Floor 2"', "frames 3")
 for pick in ((), ('click Button "Voxels (K)"', "frames 3")):
-    floor2()
     send(*pick)
     m = len(text())
-    send('click DropDownList "fp_design_mode"', "wait_log 3000 fp_design_mode open",
-         "frames 3", 'click Text "fp_design_mode: Exterior"',
-         "wait_log 5000 fp design mode: exterior", "frames 3",
-         *(() if pick else ('click Button "Object (O)"', "frames 3")))
+    mode("Exterior", *(() if pick else ('click Button "Object (O)"', "frames 3")))
     wait_new("Exterior: to the ground floor Ground floor", m)
+    m = len(text())
+    mode("Floor")
+    wait_new("Exterior left: back to Floor 2", m)
+# A second floor at y 0 current: Object keeps it, and Floor keeps it
+step("fp_facade: ground2", "event fp_facade ground2")
+m = len(text())
+mode("Exterior", 'click Button "Object (O)"', "frames 3")
+mode("Floor")
+step("fp_view", "event fp_view g2")
+if re.search("Exterior: to the ground|Exterior left: back", text()[m:]):
+    fail("Ground 2 current: switched away")
 print("ok: Exterior's Object and Voxels on the ground floor", flush=True)
 send("quit")
 PY
