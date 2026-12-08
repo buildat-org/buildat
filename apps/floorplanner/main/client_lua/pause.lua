@@ -695,10 +695,7 @@ do
 			close_pause()
 			E.export_picture()
 		end)
-		panel.button(w, "Export PDF", function()
-			close_pause()
-			E.export_pdf()
-		end)
+		panel.button(w, "Export PDF", function() E.pdf_dialog() end)
 		panel.button(w, "Other plan...", function()
 			close_pause()
 			E.doc.close_plan()
@@ -755,6 +752,36 @@ do
 		end
 		-- What a check waits for
 		E.log:info("Asked: " .. title .. " | " .. table.concat(labels, "; "))
+	end
+
+	-- [FP_PDF_PAGE_SETUP] **Export PDF's page size and fit** (the user's
+	-- dialog; the pause menu's and the Electrical window's button): A4, A3
+	-- or A2, Tight, Normal or Sparse, the last choice kept for the session
+	E.pdf_dialog = function()
+		S.pause_page, S.paused = "pdf", true
+		S.press, S.drag = nil, nil
+		S.pdf_size, S.pdf_fit = S.pdf_size or "A4", S.pdf_fit or "Normal"
+		local w = dialog("Export PDF")
+		local function choices(t)
+			for i, v in ipairs(t) do
+				t[i] = {v, v}
+			end
+			return t
+		end
+		panel.dropdown(w, "Page size", choices({"A4", "A3", "A2"}), S.pdf_size, function(v)
+			S.pdf_size = v
+		end, nil, nil, "pdf_size")
+		panel.dropdown(w, "Fit", choices({"Tight", "Normal", "Sparse"}), S.pdf_fit, function(v)
+			S.pdf_fit = v
+		end, nil, nil, "pdf_fit")
+		local r = panel.row(w)
+		panel.button(r, "Export", function()
+			close_pause()
+			E.export_pdf(S.pdf_size, S.pdf_fit)
+		end)
+		panel.button(r, "Cancel", function() close_pause() end)
+		-- What a check waits for
+		E.log:info("PDF setup shown: " .. S.pdf_size .. " " .. S.pdf_fit)
 	end
 end
 
