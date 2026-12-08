@@ -23,11 +23,16 @@ local CORNERS = {"ground_nn", "ground_pn", "ground_pp", "ground_np"}
 local CORNER_DIRS = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}
 local SIDES = {{"slope_px", 1, 0}, {"slope_nx", -1, 0}, {"slope_pz", 0, 1},
 		{"slope_nz", 0, -1}}
--- The blend's distance floor (mm): a box's own surface dominates inside
--- it, two overlapping boxes average (the plan's "the lower" given up: it
--- steps), and from a box's edge it fades over a few metres, which the
--- mesh follows by its lines at the edges +-1.5 and 3 m
-local EPS2 = 3000 * 3000
+-- The blend (1/(d^2 + EPS2)^2): a box's own surface dominates inside it
+-- (its corners exact: another 10 m off weighs 1/10^6), two overlapping
+-- boxes average (the plan's "the lower" given up: it steps); beside a box
+-- with another within 5 m the mesh has CLOSE_LINES at its edges to follow
+-- the quick fade (within ~1 m)
+local EPS2 = 300 * 300
+local CLOSE_LINES = {0}
+for _, d in ipairs({150, 300, 500, 750, 1000, 1500, 2000, 3000}) do
+	CLOSE_LINES[#CLOSE_LINES + 1], CLOSE_LINES[#CLOSE_LINES + 2] = -d, d
+end
 -- The mesh's tiles (mm), and how far from a box its finer cells reach
 local TILE, NEAR, FINE = 25000, 12500, 6250
 
@@ -98,6 +103,15 @@ function M.ground_sites()
 			end
 		end
 	end
+	-- (close: another box within 5 m, build_tile's extra lines)
+	for _, s in ipairs(list) do
+		for _, o in ipairs(list) do
+			if o ~= s and o.x0 < s.x1 + 5000 and o.x1 > s.x0 - 5000 and
+					o.z0 < s.z1 + 5000 and o.z1 > s.z0 - 5000 then
+				s.close = true
+			end
+		end
+	end
 	M.sites = list
 	return list
 end
@@ -117,14 +131,14 @@ local function site_y(s, x, z, sl)
 end
 
 -- **The ground's Y (mm) at world x, z**: the buildings' surfaces blended
--- by 1/(d^2 + EPS2), d from each box (0 inside it): in a box its own,
+-- by 1/(d^2 + EPS2)^2, d from each box (0 inside it): in a box its own,
 -- overlapping boxes averaged, no step anywhere; 0 with no building
 function M.ground_y(x, z)
 	local sites = M.ground_sites()
 	local ws, wy = 0, 0
 	for _, s in ipairs(sites) do
 		local y, d2 = site_y(s, x, z, sites.sl)
-		local w = 1 / (d2 + EPS2)
+		local w = 1 / ((d2 + EPS2) * (d2 + EPS2))
 		ws, wy = ws + w, wy + w * y
 	end
 	return ws > 0 and wy / ws or 0
@@ -366,7 +380,8 @@ local function tile_lines(i, j)
 	local x0, z0 = i * TILE, j * TILE
 	local x1, z1 = x0 + TILE, z0 + TILE
 	local xs, zs, holes = {x0, x1}, {z0, z1}, {}
-	for _, s in ipairs(M.ground_sites()) do
+	local sites = M.ground_sites()
+	for _, s in ipairs(sites) do
 		if s.x0 - NEAR < x1 and s.x1 + NEAR > x0 and s.z0 - NEAR < z1 and
 				s.z1 + NEAR > z0 then
 			if #xs == 2 then
@@ -374,7 +389,8 @@ local function tile_lines(i, j)
 					xs[#xs + 1], zs[#zs + 1] = x0 + k, z0 + k
 				end
 			end
-			for _, e in ipairs({0, -1500, 1500, -3000, 3000}) do
+			for _, e in ipairs(s.close and CLOSE_LINES or
+					{0}) do
 				xs[#xs + 1], xs[#xs + 2], zs[#zs + 1], zs[#zs + 2] = s.x0 + e, s.x1 + e, s.z0 + e,
 						s.z1 + e
 			end

@@ -8,7 +8,7 @@
 # its ground 0), an L with a shed in its notch, a garage of four walls
 # and no room, slopes beyond +X 10, -X -5, +Z 2, -Z -3 %:
 #   1. M.ground_y at points as the formula (bilinear in a box, the slopes
-#      past it, blended by 1/(d^2 + 3000^2)); no step across the shed's
+#      past it, blended by 1/(d^2 + 300^2)^2); no step across the shed's
 #      box in the L; the walker's ground in the cellar and the garage
 #      their floors;
 #   2. the foundation's depth per wall (50 mm under the ground: the low
@@ -76,7 +76,7 @@ def shot(name):
     step("Wrote screenshot " + re.escape(p), "frames 10", "screenshot " + p)
 
 
-# The surface as the design says it (and ground.lua chose: 1/(d^2 + 3000^2))
+# The surface as the design says it (and ground.lua chose: 1/(d^2 + 300^2)^2)
 SITES = [((0, 0, 10000, 6000), (-600, 1400, 1400, -600)),
          ((20000, 0, 24000, 4000), (0, 0, 0, 0)),
          ((40000, 20000, 50000, 30000), (0, 1000, 1000, 0)),
@@ -95,7 +95,7 @@ def gy(x, z):
     ws, wy = 0, 0
     for s in SITES:
         y, d2 = site_y(s, x, z)
-        ws, wy = ws + 1 / (d2 + 9e6), wy + y / (d2 + 9e6)
+        ws, wy = ws + 1 / (d2 + 9e4) ** 2, wy + y / (d2 + 9e4) ** 2
     return wy / ws
 POINTS = [(5000, 3000), (-3000, 3000), (12000, 8000), (16000, 2000), (22000, 2000),
           (5000, 20000), (47500, 27500)]
@@ -133,6 +133,11 @@ if any(abs(a - b) > 1 for a, b in zip(got, want)):
 edge = ys([(45990, 27500), (46010, 27500), (47500, 25990), (47500, 26010)])
 if abs(edge[0] - edge[1]) > 3 or abs(edge[2] - edge[3]) > 3:
     fail("a step at the shed's box in the L: %s" % edge)
+# the house's own corners and middle as typed (bilinear), the cellar 10 m off
+own = ys([(0, 0), (10000, 0), (10000, 6000), (0, 6000), (5000, 3000)])
+if any(abs(a - b) > 10 for a, b in zip(own, [-600, 1400, 1400, -600, 400])):
+    fail("the house's own corners and middle: %s, not -600 1400 1400 -600 400" % own)
+print("ok: the house's own corners and middle as typed: %s" % own, flush=True)
 BESIDE = [(45200, 27500), (45600, 27500), (47500, 25300), (47500, 25700),
           (49500, 27500), (11500, 3000), (5000, 7500)]
 r = step(r"fp_ground: mesh y ([^\n]*)", "event fp_ground mesh " +
