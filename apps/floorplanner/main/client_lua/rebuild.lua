@@ -2119,13 +2119,20 @@ local function build_layout(seen_voxels, wells)
 	-- built of it, for a check: {n = faces by part, the top's highest
 	-- point, the infill's entry, the eaves' height, the faces}
 	M.tri_occ = 0
-	for _, e in ipairs(of_type("roof")) do
+	-- (Exterior's only: Floor and Electrical draw none, nor walk them)
+	for _, e in ipairs(S.mode == "exterior" and of_type("roof") or {}) do
 		local g = geometry(P.walls)
 		local ctx = E.roof_context(e.ints, facade)
 		local info = {n = {}, gable_mat = ctx.mat, eave = ctx.eave,
 				faces = E.roof_faces(e.ints, ctx)}
 		for _, f in ipairs(info.faces) do
-			local col = row(f.part == "gable" and (f.mat or ctx.mat) or e.ints.mat)
+			-- the slab's sides in mat_side, its underside and soffit in
+			-- mat_bottom, 0: the top's ([FP_ROOF_EAVE_CUT])
+			local m = f.part == "edge" and e.ints.mat_side or
+					(f.part == "under" or f.part == "soffit") and e.ints.mat_bottom or 0
+			f.drawn = f.part == "gable" and (f.mat or ctx.mat) or
+					m ~= 0 and m or e.ints.mat
+			local col = row(f.drawn)
 			local p = {}
 			for k, q in ipairs(f.pts) do
 				p[k] = V3(W(q[1]), W(q[2]), W(q[3]))

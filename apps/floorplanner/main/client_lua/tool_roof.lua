@@ -46,6 +46,9 @@ end
 -- Whether a room's outline is under a part of the layout being built (by
 -- a point inside it), for rebuild.lua's shadow slab
 function M.roof_covers(pts)
+	if S.mode ~= "exterior" then
+		return false
+	end
 	local x, z = middle(pts)
 	for _, r in ipairs(E.of_type("roof")) do
 		if inside(r.ints, x, z) then
@@ -182,23 +185,36 @@ function E.roof_faces(i, ctx)
 	end
 	-- A slab from its low edge vl to its high edge vh, the underside at
 	-- height yl at vl, rising k per mm
+	-- The eave cut square ([FP_ROOF_EAVE_CUT]): from the top's edge down c,
+	-- then level in c to the underside: yl + dy - c = yl + k c, so
+	-- c = dy / (1 + k); flat, the soffit lies in the underside (not drawn)
 	local function slab(vl, vh, yl)
 		local d = vh > vl and 1 or -1
 		local yh = yl + k * math.abs(vh - vl)
 		local ua, ub = u0 - o, u1 + o
 		local l = math.sqrt(1 + k * k)
 		local up = {0, 1 / l, -k * d / l}
+		local c = dy / (1 + k)
+		local vc, yc = vl + d * c, yl + dy - c
 		face("top", up, P(ua, yl + dy, vl), P(ub, yl + dy, vl), P(ub, yh + dy, vh),
 				P(ua, yh + dy, vh))
-		face("under", {0, -up[2], -up[3]}, P(ua, yl, vl), P(ub, yl, vl),
+		face("under", {0, -up[2], -up[3]}, P(ua, yc, vc), P(ub, yc, vc),
 				P(ub, yh, vh), P(ua, yh, vh))
-		face("edge", {0, 0, -d}, P(ua, yl, vl), P(ub, yl, vl), P(ub, yl + dy, vl),
+		if k > 0 then
+			face("soffit", {0, -1, 0}, P(ua, yc, vl), P(ub, yc, vl), P(ub, yc, vc),
+					P(ua, yc, vc))
+		end
+		face("edge", {0, 0, -d}, P(ua, yc, vl), P(ub, yc, vl), P(ub, yl + dy, vl),
 				P(ua, yl + dy, vl))
 		face("edge", {0, 0, d}, P(ua, yh, vh), P(ub, yh, vh), P(ub, yh + dy, vh),
 				P(ua, yh + dy, vh))
 		for _, u in ipairs({{ua, -1}, {ub, 1}}) do
-			face("edge", {u[2], 0, 0}, P(u[1], yl, vl), P(u[1], yh, vh),
+			face("edge", {u[2], 0, 0}, P(u[1], yc, vc), P(u[1], yh, vh),
 					P(u[1], yh + dy, vh), P(u[1], yl + dy, vl))
+			if k > 0 then
+				face("edge", {u[2], 0, 0}, P(u[1], yl + dy, vl), P(u[1], yc, vl),
+						P(u[1], yc, vc))
+			end
 		end
 	end
 	if i.shape == 1 then
@@ -585,11 +601,14 @@ function E.roof_props(props, sel, heading, set, int_field, delete_selected)
 			end
 		end)
 	end
-	local m = E.doc.ents[i.mat]
-	panel.label(props, "Material: " .. (m and m.strs.name or "plain"))
-	panel.button(props, "Material: the palette entry", function()
-		set(id, {ints = {mat = E.default_material()}})
-	end)
+	for _, r in ipairs({{"Material", "mat", "plain"}, {"Side", "mat_side", "the roof's"},
+			{"Bottom", "mat_bottom", "the roof's"}}) do
+		local m = E.doc.ents[i[r[2]]]
+		panel.label(props, r[1] .. ": " .. (m and m.strs.name or r[3]))
+		panel.button(props, r[1] .. ": the palette entry", function()
+			set(id, {ints = {[r[2]] = E.default_material()}})
+		end)
+	end
 	panel.button(props, "Delete (" .. E.keys.name("delete") .. ")", delete_selected)
 	return true
 end
@@ -721,6 +740,10 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 					ints = {layout = r[9] or cur.id, x0 = r[1], z0 = r[2], x1 = r[3],
 					z1 = r[4], shape = r[5], pitch = r[6], axis = r[7], high = r[8],
 					eave = r[10] or 0, mat = ent[3]}}}
+			-- (the shed: its sides Brick, its bottom Paint)
+			if r[1] == 20000 then
+				ops[#ops].ent.ints.mat_side, ops[#ops].ent.ints.mat_bottom = ent[2], ent[1]
+			end
 		end
 		send(ops, function(err)
 			log:info("fp_roof: made " .. err)
@@ -747,7 +770,8 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 				end
 			end
 		end
-		return rise
+		-- (0 with no faces: Floor mode builds none)
+		return math.max(rise, 0)
 	end
 	-- The infill's lowest point (-1 none)
 	local function infill_y0(faces)
@@ -758,6 +782,60 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 			end
 		end
 		return y < math.huge and y or -1
+	end
+	-- [FP_ROOF_EAVE_CUT] The eave cut: "cut <its vertical> <its soffit's
+	-- depth> <how far a slab vertex is under the soffit, at most>" (-1 -1 0
+	-- without a soffit), then "mats <top> <side> <bottom>": the slab's
+	-- faces' drawn materials by their normal (up, level, down; "," between
+	-- several)
+	local function cut(faces)
+		local ys, d, v, y0 = math.huge, -1, -1, math.huge
+		for _, fc in ipairs(faces) do
+			local a = fc.pts
+			if fc.part == "soffit" then
+				ys = math.min(ys, a[1][2])
+				local ex, ez = 0, 0
+				for _, q in ipairs(a) do
+					ex = math.max(ex, math.abs(q[1] - a[1][1]))
+					ez = math.max(ez, math.abs(q[3] - a[1][3]))
+				end
+				d = math.max(d, math.min(ex, ez))
+			end
+			for _, q in ipairs(fc.part ~= "gable" and a or {}) do
+				y0 = math.min(y0, q[2])
+			end
+		end
+		for _, fc in ipairs(ys < math.huge and faces or {}) do
+			if fc.part == "edge" then
+				local lo, hi = math.huge, -math.huge
+				for _, q in ipairs(fc.pts) do
+					lo, hi = math.min(lo, q[2]), math.max(hi, q[2])
+				end
+				if math.abs(lo - ys) < 0.5 then
+					v = v < 0 and hi - lo or math.min(v, hi - lo)
+				end
+			end
+		end
+		return string.format(" cut %.1f %.1f %.1f", v, d,
+				ys < math.huge and ys - y0 or 0)
+	end
+	local function mats(faces)
+		local by = {{}, {}, {}}
+		for _, fc in ipairs(faces) do
+			if fc.part ~= "gable" then
+				local c = fc.n[2] > 0.1 and 1 or fc.n[2] < -0.1 and 3 or 2
+				by[c][name(fc.drawn)] = true
+			end
+		end
+		for k, s in ipairs(by) do
+			local l = {}
+			for m in pairs(s) do
+				l[#l + 1] = m
+			end
+			table.sort(l)
+			by[k] = #l > 0 and table.concat(l, ",") or "-"
+		end
+		return " mats " .. table.concat(by, " ")
 	end
 	for _, r in ipairs(doc.of_type("roof")) do
 		local b, f = M.roofs[r.id] or {n = {}}, {}
@@ -773,7 +851,7 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 				b.n.gable or 0, name(b.gable_mat), math.floor(t[1] + 0.5),
 				math.floor(t[2] + 0.5), math.floor(t[3] + 0.5),
 				edge_rise(b.faces or {}), b.eave or 0, b.solid and b.solid.y0 or -1,
-				infill_y0(b.faces or {}))}
+				infill_y0(b.faces or {})) .. cut(b.faces or {}) .. mats(b.faces or {})}
 	end
 	table.sort(out, function(a, b) return a[1] < b[1] end)
 	for k, o in ipairs(out) do
