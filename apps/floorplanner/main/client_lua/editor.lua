@@ -3344,12 +3344,17 @@ local function build_toolbar()
 		modes[i] = {m[1] .. (k or ""), m[2]}
 		lit = S.mode ~= "floor" and m[2] == S.mode and i or lit
 	end
+	-- (the touch mode's Tools pane: its rows a touch size tall, as the
+	-- bar's)
 	place(function(parent)
-		return panel.dropdown_lit(panel.dropdown(parent, nil, modes, S.mode,
-				E.set_mode, nil, nil, "fp_design_mode"), lit)
+		return panel.dropdown_lit(sh and require("buildat/extension/ui_utils").dropdown(
+				parent, modes, S.mode, E.set_mode, {height = M.sh.TOUCH,
+				name = "fp_design_mode"}) or panel.dropdown(parent, nil, modes,
+				S.mode, E.set_mode, nil, nil, "fp_design_mode"), lit, "toolbar")
 	end)
 	E.elec_toolbar(add)
-	-- (Exterior's tools here: [FP_FACADE], [FP_ROOF_PARTS])
+	-- (Exterior's tools here, as Electrical's above: [FP_FACADE],
+	-- [FP_ROOF_PARTS]; none yet, so its row is Floor's)
 	-- The panels folded away on a narrow screen, opened here
 	if panel.narrow() and not sh then
 		for _, p in ipairs({{"palette", "Palette"}, {"props", "Properties"}}) do
@@ -4537,12 +4542,9 @@ build_palette = function()
 	if S.electrical then
 		return E.elec_view_panel(palette_win)
 	end
-	-- [FP_MODE_DROPDOWN] Exterior's too, its options to come with its
-	-- tools ([FP_ROOF_PARTS]: roofs, the foundation, the ground)
-	if S.mode == "exterior" then
-		panel.label(palette_win, "Exterior: its tools are to come")
-		return
-	end
+	-- [FP_MODE_DROPDOWN] Exterior keeps the palette (its materials are
+	-- the facade's); its View options (roofs, the foundation, the ground:
+	-- [FP_ROOF_PARTS]) to go here when it has some
 	if panel.folded("palette") then
 		palette_win.visible = false
 		return
@@ -8737,6 +8739,7 @@ function M.update(dt)
 	E.frame = (E.frame or 0) + 1
 	panel.flush()
 	panel.scale()
+	panel.relight()
 	-- (where the palette's list was before a wheel, and which list:
 	-- M.mouse_wheel)
 	M.palette_wheel_view = M.palette_view

@@ -1689,7 +1689,7 @@ end
 function E.set_mode(m)
 	local was = S.electrical
 	S.mode, S.electrical = m, m == "electrical"
-	log:info("fp mode: " .. m)
+	log:info("fp design mode: " .. m)
 	if S.electrical ~= was then
 		log:info("Electrical view " .. (S.electrical and "on" or "off"))
 	end

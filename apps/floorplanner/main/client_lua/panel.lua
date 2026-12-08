@@ -221,17 +221,33 @@ function M.dropdown(parent, label, choices, current, on_choose, min_width,
 end
 
 -- A dropdown lit as a button down ([FP_MODE_DROPDOWN]): its item i's
--- text (the one shown) as a down button's, nil none; the dropdown back
-function M.dropdown_lit(drop, i)
+-- text (the one shown) as a down button's, nil none; the dropdown back.
+-- One lit by key ("toolbar", "bar") at a time: Urho3D's Menu clears
+-- `selected` as its popup opens and closes (a pick of the same one, Esc,
+-- a press outside), which M.relight puts back each frame.
+local lit = {}
+function M.dropdown_lit(drop, i, key)
 	if M.view_only then
 		return drop
 	end
 	for k = 1, drop.numItems do
 		drop:GetItem(k - 1):GetChild(0):SetColor(k == i and
-				magic.Color(1.0, 0.85, 0.3) or magic.Color(1, 1, 1))
+				magic.Color(1.0, 0.85, 0.3) or magic.Color(ui_utils.rgb("text")))
 	end
 	drop.selected = i ~= nil
+	lit[key] = i and drop or nil
 	return drop
+end
+
+function M.relight()
+	for key, d in pairs(lit) do
+		local ok, sel, up = pcall(function() return d.selected, d.showPopup end)
+		if not ok then
+			lit[key] = nil
+		elseif not sel and not up then
+			d.selected = true
+		end
+	end
 end
 
 -- Whether a dropdown's popup is up, which takes a press or Esc

@@ -162,9 +162,8 @@ local function available(p)
 	elseif p == "props" and SH.viewing() then
 		return S.primary ~= nil
 	elseif p == "palette" and SH.viewing() then
-		-- (a viewer's palette is Electrical's or Exterior's View; materials
-		-- are an edit's)
-		return S.mode ~= "floor"
+		-- (a viewer's palette is Electrical's View; materials are an edit's)
+		return S.electrical
 	end
 	return p ~= "circuits" or S.electrical
 end
@@ -573,7 +572,7 @@ end
 -- narrower than the touch size, not in a second row (Kit's)
 -- [FP_TOUCH_EDIT] The corner button's room at its right end, where the
 -- header reaches the screen's top right. The bar: Undo, the views and
--- Electrical from the left, the rest of the row its empty part
+-- the mode dropdown from the left, the rest of the row its empty part
 local function place_header(t)
 	local u, T = SH.ui, SH.TOUCH
 	local right = u[3] - PAD - (SH.corner_in_header() and SH.corner_w() + 4 or 0)
@@ -735,9 +734,8 @@ function SH.title_of(p)
 	if p == "filter" or p == "props" and SH.viewing() then
 		return p == "filter" and "Filter" or "Details"
 	end
-	-- (Electrical's and Exterior's View panels are in the palette's place,
-	-- so their name)
-	return p == "palette" and S.mode ~= "floor" and "View" or TITLES[p]
+	-- (Electrical's View panel is in the palette's place, so its name)
+	return p == "palette" and S.electrical and "View" or TITLES[p]
 end
 
 local function status_text()
@@ -1656,7 +1654,7 @@ function SH.tick()
 			mi = m[2] == S.mode and i or mi
 		end
 		require("buildat/extension/ui_utils").dropdown_set(SH.bar_mode, S.mode)
-		panel.dropdown_lit(SH.bar_mode, mi > 1 and mi or nil)
+		panel.dropdown_lit(SH.bar_mode, mi > 1 and mi or nil, "bar")
 		-- (walking with Walk in "...": "..." lit)
 		local wm = SH.walk_more and S.view == "walk"
 		SH.more_b:GetChild(0):SetColor(wm and LIT or WHITE)

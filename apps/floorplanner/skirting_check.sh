@@ -138,7 +138,7 @@ for line in open(t + "/cmds.in"):
     if "DDSKIRT" in line:
         m = until(r"fp shell: touch targets \(sk\): ([^\n]*)")
         dd = [d for d in (tuple(int(v) for v in e) for e in re.findall(
-            r'DropDownList "[^"]*" (-?\d+) (-?\d+) (\d+) (\d+)', m.group(1)))
+            r'DropDownList "(?!fp_mode"|fp_design_mode")[^"]*" (-?\d+) (-?\d+) (\d+) (\d+)', m.group(1)))
             if d[0] > 700]
         x, y, w, h = dd[-2]
         line = line.replace("DDSKIRT", "%d %d" % (x + w // 2, y + h // 2))

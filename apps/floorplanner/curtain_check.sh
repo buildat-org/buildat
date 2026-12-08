@@ -248,14 +248,15 @@ cmd("frames 3", 'click DropDownList "fp_mode"', "wait_log 3000 fp_mode open", "f
     "delay 300")
 # The properties' dropdowns, top first, and the targets line: those right
 # of 700 px (the toolbar's views and the palette's are left), the
-# toolbar's Mode, "fp_mode", not one wherever the toolbar's rows put it
+# toolbar's Mode, "fp_mode", and design mode, "fp_design_mode", not ones
+# wherever the toolbar's rows put them
 def props_dropdowns(name):
     m = len(log())
     cmd("frames 5", "event fp_touch_targets " + name)
     r = until(lambda: re.search(r"fp shell: touch targets \(%s\): ([^\n]*)" % name,
         log()[m:]), "the targets")
     return sorted((d for d in (tuple(int(v) for v in e) for e in re.findall(
-        r'DropDownList "(?!fp_mode")[^"]*" (-?\d+) (-?\d+) (\d+) (\d+)', r.group(1)))
+        r'DropDownList "(?!fp_mode"|fp_design_mode")[^"]*" (-?\d+) (-?\d+) (\d+) (\d+)', r.group(1)))
         if d[0] > 700), key=lambda d: d[1]), r.group(1)
 def click_dropdown(d):
     step("dropdown_", 'click DropDownList "*" %d %d' % (d[0] + d[2] // 2, d[1] + d[3] // 2),
