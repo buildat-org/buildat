@@ -52,9 +52,11 @@ local LEGEND_X, LEGEND_W, LEGEND_TOP, TABLE_TOP
 -- dialog: pause.lua's E.pdf_dialog): every page on the size (mm,
 -- portrait); the fit the room sheets' scales (the first where a room
 -- fits, else the last, split) and the text's and symbols' size on paper
--- by a factor (the least text never under 2 mm). Normal on A4 as before
+-- by a factor (the least text never under 2 mm). Normal on A4 as before.
+-- [FP_PDF_SCALE_STEPS] Each fit's scales a ladder, the finest that fits
 local SIZES = {A4 = {210, 297}, A3 = {297, 420}, A2 = {420, 594}}
-local FITS = {Tight = {{25, 50}, 0.84}, Normal = {{20, 25}, 1}, Sparse = {{10, 20}, 1.2}}
+local FITS = {Tight = {{25, 30, 40, 50}, 0.84}, Normal = {{20, 25}, 1},
+	Sparse = {{10, 15, 20}, 1.2}}
 local function setup(size, fit)
 	local s, f = SIZES[size] or SIZES.A4, FITS[fit] or FITS.Normal
 	PW, PH, ROOM_SCALES = s[1], s[2], f[1]
@@ -504,9 +506,9 @@ local function clip(pts, b)
 end
 
 -- [FP_PDF_ROOM_SPLIT] **A room's pages**: one at 1:20 where it fits
--- (either way), else at 1:25; too big for that, the fewest parts of a
--- grid at 1:25, the room's extent and PAD cut into equal windows
--- overlapping by OVERLAP, top row first, each a page "name (k/n)" round
+-- (either way), else at 1:25 (the fit's scales: the finest that fits);
+-- too big for that, the fewest parts of a grid at 1:25 (the last), the
+-- room's extent and PAD cut into equal windows overlapping by OVERLAP, top row first, each a page "name (k/n)" round
 -- its window. A part's cut (its window less the overlap's half; none at
 -- the room's outer edges) holds its boxes, and its poly (the room in its
 -- cut) is where its runs' markers go; a part with none of the room (an L's
