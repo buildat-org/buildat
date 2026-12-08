@@ -6889,6 +6889,7 @@ do
 		end
 		return nil
 	end
+	M.selected_switch = selected_switch
 	use_target = function()
 		local id, kind = M.use_pointed()
 		if id then
@@ -7712,12 +7713,19 @@ do
 	end
 
 	compute_guide = function()
-		if S.paused or over_ui() then
+		-- ([FP_TOUCH_NO_HOVER_GUIDE] on a touchscreen also over the UI, where
+		-- the finger picking a tool was: its note and the sheet's line, the
+		-- rest of it not shown there)
+		if S.paused or over_ui() and not S.touch then
 			return nil
 		end
 		local g = {hl = {}}
+		-- [FP_TOUCH_NO_HOVER_GUIDE] None at the pointer on a touchscreen: it
+		-- is where a finger last was (a pan's end, or a tap already done)
 		local function hl(t)
-			g.hl[#g.hl + 1] = t
+			if not S.touch then
+				g.hl[#g.hl + 1] = t
+			end
 		end
 		-- The camera's buttons
 		if S.view == "2d" then
@@ -7749,7 +7757,13 @@ do
 		local cur = default_material()
 		local edit = doc.can("edit")
 		-- The use key
-		local uid, ukind = use_target()
+		-- (on a touchscreen the selected switch, not at the finger)
+		local uid, ukind
+		if S.touch then
+			uid, ukind = M.selected_switch()
+		else
+			uid, ukind = use_target()
+		end
 		if uid then
 			local what = M.use_text(uid, ukind)
 			g.use = what
@@ -7757,8 +7771,8 @@ do
 			-- the right button's colour (user, 2026-10-02: two boxes on a
 			-- door, one of them whatever Select's filter said): the
 			-- selected switch E works from anywhere
-			if uid ~= M.use_pointed() then
-				hl({kind = "instance", id = uid, col = PLACE})
+			if S.touch or uid ~= M.use_pointed() then
+				g.hl[#g.hl + 1] = {kind = "instance", id = uid, col = PLACE}
 			end
 		end
 		if S.calib then
@@ -7898,6 +7912,10 @@ do
 			local f = s and s.kind == "wall" and wall_frame(s.id)
 			g.left = "click a wall to put the " .. (S.place_copy.linked and
 					"linked clone" or "copy") .. " in (Esc: no copy)"
+			-- ([FP_TOUCH_NO_HOVER_GUIDE] a touchscreen's standing instruction, its
+			-- pointer being where a finger last was)
+			g.note = S.touch and "Tap a wall to put the " .. (S.place_copy.linked and
+					"linked clone" or "copy") .. " in; Esc: no copy" or nil
 			if f and src then
 				local d = doc.ents[src.ints.def].ints
 				local along = geom.snap((s.x - f.ax) * f.ux + (s.z - f.az) * f.uz,
@@ -7952,6 +7970,7 @@ do
 				end
 			elseif S.voxel_box and S.voxel_box.cancelled then
 				g.left = "cancelled: let go of the buttons"
+				g.note = S.touch and "Cancelled: lift the finger" or nil
 			elseif S.voxel_box and S.voxel_box.id == id then
 				-- The box a release here would make, from where it was pressed
 				local vb = S.voxel_box
@@ -8026,23 +8045,17 @@ do
 			return ""
 		end
 		local lines = {}
-		-- A touchscreen's are what the last tap did, and holding still
-		-- ([FP_TOUCH] 4); the mouse's other buttons are its gestures
-		local names = S.touch and {{"left", "Tap"}, {"use", "Hold"}} or
+		-- [FP_TOUCH_NO_HOVER_GUIDE] A touchscreen's pointer is where a
+		-- finger last was, a drag's end or a tap already done: no line of
+		-- what is there, only a tap's with a sheet up
+		local names = S.touch and {{"left", "Tap"}} or
 				{{"left", "Left"}, {"right", "Right"}, {"middle", "Middle"},
 				{"use", keys.name("use")}}
 		for _, b in ipairs(names) do
-			local t = g[b[1]]
+			local t = not S.touch and g[b[1]] or nil
 			-- ([FP_TOUCH_VIEWING] what a tap does with a sheet up)
 			if b[1] == "left" and M.sh.sheet and M.sh.viewing() then
 				t = "close the sheet"
-			end
-			-- A finger's drag on nothing moves the view, not a box
-			if t and S.touch then
-				t = t:gsub("; drag: select by a box", "")
-				if t:match("^drag:") then
-					t = nil
-				end
 			end
 			if t then
 				lines[#lines + 1] = b[2] .. ": " .. t
@@ -8211,6 +8224,7 @@ end
 -- rebuild and the picking have not put in E
 E.debug, E.BODY_R, E.HEAD, E.world_label = debug, BODY_R, HEAD, world_label
 E.m2, E.plan_symbol, E.draw_guide, E.mm_text = m2, plan_symbol, draw_guide, mm_text
+E.guide_text = guide_text
 E.user_color, E.over_ui = user_color, over_ui
 local draw_overlay = load("overlay.lua")(E)
 load("tool_measure.lua")(E)

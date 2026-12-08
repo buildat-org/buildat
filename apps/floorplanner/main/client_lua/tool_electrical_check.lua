@@ -1862,6 +1862,12 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		log:info(string.format("fp elec hover %s: hl [%s] lines accent %d hover %d " ..
 				"place %d; left %s", arg, table.concat(hl, ", "), n.accent or 0,
 				n.hover or 0, n.place or 0, S.guide and S.guide.left or ""))
+		-- (the guide's lines as shown and the tooltip, the overlay's just
+		-- drawn: [FP_TOUCH_NO_HOVER_GUIDE])
+		log:info("fp elec hover " .. arg .. " text: " ..
+				E.guide_text(S.guide):gsub("\n", " | "))
+		log:info("fp elec hover " .. arg .. " tip: " .. tostring(E.elec_tip))
+		log:info("fp elec hover " .. arg .. " over ui: " .. tostring(E.over_ui() and true))
 	elseif cmd == "runset" then
 		-- A field of the selected run, as its properties set it
 		local k, v = arg:match("^(%S+) (%-?%d+)$")

@@ -1251,6 +1251,9 @@ E.tools.eboard = {
 		end
 	end,
 	guide = function(g, hl)
+		-- ([FP_TOUCH_NO_HOVER_GUIDE] a touchscreen's standing instruction, its
+		-- pointer being where a finger last was)
+		g.note = S.touch and "Tap a wall to put the board on" or nil
 		local b = box_at(cursor_floor())
 		if b then
 			hl({kind = "ebox", id = b.id})
@@ -1471,6 +1474,9 @@ E.tools.erun = {
 		elseif r then
 			hl({kind = "erun", id = r})
 		end
+		-- ([FP_TOUCH_NO_HOVER_GUIDE] a touchscreen's standing instruction, its
+		-- pointer being where a finger last was)
+		g.note = S.touch and not dr and "Tap a box or the board to start a run" or nil
 		if r then
 			g.left = "select " .. E.elec_name(r)
 		elseif not dr then
@@ -1489,7 +1495,9 @@ E.tools.erun = {
 			g.left = b and (b.id ~= dr.a and "end the run at " .. E.elec_name(b.id) or
 					"click another box to end the run") or S.layout ~= dr.layout and
 					"click a box on this floor to end the riser" or "a point of the run here"
-			g.note = "Esc: give the run up; another floor: a riser"
+			g.note = (S.touch and S.layout ~= dr.layout and
+					"Tap a box on this floor to end the riser; " or "") ..
+					"Esc: give the run up; another floor: a riser"
 		end
 	end,
 }
@@ -1560,7 +1568,11 @@ E.tools.elink = {
 		else
 			g.left = "click the loads " .. out .. " controls"
 		end
-		g.note = "Esc: done linking"
+		-- ([FP_TOUCH_NO_HOVER_GUIDE] a touchscreen's standing instruction, its
+		-- pointer being where a finger last was)
+		g.note = (S.touch and (k and "Tap the loads " .. out .. " controls; " or
+				"Tap a switch box, a thermostat or a cabinet to link what it controls; ") or
+				"") .. "Esc: done linking"
 	end,
 }
 
@@ -5697,12 +5709,16 @@ function E.elec_overlay(line, dashed)
 			end
 		end
 	end
-	-- **The tooltip**: what the pointer is on, named
-	if x and not E.over_ui() then
+	-- **The tooltip**: what the pointer is on, named (none at where a
+	-- finger last was: [FP_TOUCH_NO_HOVER_GUIDE]; E.elec_tip the text, for
+	-- a check)
+	E.elec_tip = nil
+	if x and not E.over_ui() and not S.touch then
 		local b = S.tool == "erun" and run_box_at(x, z) or box_at(x, z)
 		local r = not b and run_at(x, z)
 		if b or r then
-			world_label(x, 0, z - 24 * mm_per_px(), tip(b and b.id or r))
+			E.elec_tip = tip(b and b.id or r)
+			world_label(x, 0, z - 24 * mm_per_px(), E.elec_tip)
 		end
 	end
 	-- [FP_HOVER_CONSISTENT] **What a click acts on, in the guide's colour**

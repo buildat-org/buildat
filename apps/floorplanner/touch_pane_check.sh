@@ -12,8 +12,15 @@
 #   - [FP_TOUCH_MENU_THROUGH] the "..." menu's Properties, over one of
 #     J1's editable fields, tapped: no field focused;
 #   - J1's Properties: a tap on its Name field focuses it; let go, a drag
-#     begun on it scrolls the pane and focuses nothing (no keyboard).
-# Shots (KEEP_TMP=1 keeps them): scrolled.png, tapped.png, swiped.png.
+#     begun on it scrolls the pane and focuses nothing (no keyboard);
+#   - [FP_TOUCH_NO_HOVER_GUIDE] a pan drag ending on a run, then a tap
+#     selecting it: no guide line of it ("Tap: ..."), no highlight; viewing
+#     with J1's Details sheet up: "Tap: close the sheet"; the Run tool
+#     tapped in Tools: its note "Tap a box or the board to start a run"
+#     (the finger on the UI); no electrical tooltip; the desktop's
+#     guide (run d below): its Left and Right lines.
+# Shots (KEEP_TMP=1 keeps them): scrolled.png, tapped.png, swiped.png,
+# panned.png, sheet.png.
 # And [FP_PALETTE_TOUCH]'s palette, below.
 #   apps/floorplanner/touch_pane_check.sh
 set -u
@@ -85,6 +92,59 @@ C
 	cat <<C
 event fp_touch_targets swiped
 screenshot $t/swiped.png
+event fp_elec view 1000 2000 4000 select
+frames 5
+mouse_pos 206 303
+finger_down 1 206 303
+mouse_down left
+frames 2
+C
+	# [FP_TOUCH_NO_HOVER_GUIDE] A pan along the run Main board-J1 (x 1000,
+	# from its middle) ends on it; then a tap on it; then viewing, J1's
+	# Details sheet up
+	for y in $(seq 297 -6 243); do
+		echo "finger_move 1 206 $y"; echo "mouse_pos 206 $y"; echo "frames 1"
+	done
+	cat <<C
+frames 3
+mouse_up left
+finger_up 1
+frames 10
+event fp_elec hover pan
+screenshot $t/panned.png
+mouse_pos 206 243
+finger_down 1 206 243
+mouse_down left
+frames 2
+mouse_up left
+finger_up 1
+frames 10
+event fp_elec sel runtap
+event fp_elec hover tapped
+tap Button "shell more"
+wait_log 10000 fp shell: the ... menu
+frames 5
+tap Button "menu Tools"
+wait_log 10000 fp shell: the tools pane
+frames 10
+mouse_pos Button "Run"
+frames 2
+tap Button "Run"
+frames 10
+event fp_elec hover runtool
+event fp_elec view 1000 2000 4000 select
+frames 5
+event fp_elec pick J1
+frames 5
+tap Button "shell corner"
+wait_log 10000 fp shell: the corner: to viewing
+frames 10
+tap Button "shell details"
+wait_log 10000 fp shell: the props sheet
+mouse_pos 206 100
+frames 10
+event fp_elec hover sheet
+screenshot $t/sheet.png
 quit
 C
 } > "$t/cmds"
@@ -138,9 +198,33 @@ assert not focus("left").startswith("LineEdit"), focus("left")
 check(swiped[1] <= top[1] - 100, "the drag from a field scrolled: %s to %s" % (top, swiped))
 check(not focus("swiped").startswith("LineEdit"), "the drag from a field focused " +
 		focus("swiped"))
+# [FP_TOUCH_NO_HOVER_GUIDE] On the run after the pan and after its tap: no
+# line of it, no highlight (its pick still made: the guide's left); a sheet
+# up: its tap's line
+def hover(tag):
+	h = re.search(r"fp elec hover " + tag + r": hl \[([^\]]*)\][^\n]*; left ([^\n]*)", log)
+	return h[1], h[2], re.search(r"fp elec hover " + tag + r" text: ([^\n]*)", log)[1], \
+		re.search(r"fp elec hover " + tag + r" tip: ([^\n]*)", log)[1]
+for tag in ("pan", "tapped"):
+	h = hover(tag)
+	print(tag + ": hl [%s], left %r, shown %r, tooltip %r" % h)
+	check(h[0] == "" and "Tap:" not in h[2] and "Hold:" not in h[2] and h[3] == "nil",
+		tag + ": a target's guide or tooltip: %r" % (h,))
+# (the guide made, at the run: after the pan its pick, after the tap the
+# selected run's new point there)
+check("Main board - J1" in hover("pan")[1], "the pan not ended on the run: %r" % (hover("pan"),))
+check(hover("tapped")[1] == "drag: add a point here", "the tap not on the run: %r" % (hover("tapped"),))
+sel = re.search(r"fp elec sel runtap: ([^\n]*)", log)[1]
+check(sel == "run Main board-J1", "the tap selected " + sel)
+check(hover("sheet")[2] == "Tap: close the sheet", "the sheet's line: %r" % (hover("sheet"),))
+# (a tool's standing instruction, a note, by a finger's word: the finger
+# still on the tool's button)
+# (the mouse SDL makes of a finger there, as a phone's)
+check(hover("runtool")[2] == "Tap a box or the board to start a run", "the Run tool's note: %r" % (hover("runtool"),))
+check(re.search(r"fp elec hover runtool over ui: true", log), "the Run tool's tap not on the UI")
 sys.exit(1 if bad else 0)
 PY
-echo "ok: a tap in the world under a scrolled Properties pane selects; the ... menu's tap over a field focuses nothing; a drag from a pane's field scrolls and focuses nothing; a tap focuses it"
+echo "ok: a tap in the world under a scrolled Properties pane selects; the ... menu's tap over a field focuses nothing; a drag from a pane's field scrolls and focuses nothing; a tap focuses it; no guide line, highlight or tooltip of a run after a pan or a tap on it, the sheet's tap line, the Run tool's note by touch"
 
 # [FP_PALETTE_TOUCH] The palette of ten entries (nine New entry), in the
 # touch shell (p, 412x900, fingers) and on the desktop (d, 1280x720, the
@@ -185,6 +269,8 @@ C
 		echo "frames 60"; echo "frames 60"
 		echo "event fp_touch_targets made"; echo "screenshot $t/${run}_made.png"
 		if [ $run = d ]; then
+			# ([FP_TOUCH_NO_HOVER_GUIDE] the desktop's guide in the world)
+			echo "mouse_pos 800 400"; echo "frames 5"; echo "event fp_elec hover desk"
 			echo "$tap Button \"palette $((n - 1))\""; echo "frames 10"
 			echo "event fp_touch_targets deep"; echo "screenshot $t/${run}_deep.png"
 			# The wheel over its Reflective % (0): nudged, the list not scrolled
@@ -267,6 +353,9 @@ if run != "p":
 if run == "d125":
 	sys.exit(1 if bad else 0)
 if run == "d":
+	desk = re.search(r"fp elec hover desk text: ([^\n]*)", log)[1]
+	print("the desktop's guide:", desk)
+	check(desk.startswith("Left: ") and "| Right: " in desk, "the desktop's guide: " + desk)
 	# A deep row clicked (the list scrolled to its end): where it was
 	was, now = rect("made", "Button", "palette %d" % (n - 1)), rect("deep", "Button", "palette %d" % (n - 1))
 	print("the row clicked at", was, "then", now)

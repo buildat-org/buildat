@@ -520,9 +520,6 @@ E.tools.profile = {
 		if h and h.point then
 			g.left = "drag: move this point (Ctrl: free)"
 			g.right = "click: take this point away"
-			if S.touch then
-				g.use = "take this point away"
-			end
 		elseif h and h.edge then
 			g.left = "a point here"
 		else
