@@ -614,6 +614,23 @@ function M.build_ground()
 	-- The trees' foot (rebuild.lua's apply_daylight): the ground's under
 	-- the camera, in the current layout's frame
 	M.tree_ground = W((flat and 0 or M.ground_y(cx, cz)) + wr.y)
+	-- [FP_TREELINE_SLOPE] And over it the ground's at the disc's edge in
+	-- the sky's 8 directions (PhysicalSky.glsl's cTreeFoot0/1), in the
+	-- current layout's frame: angle -pi + i * pi / 4 from +X toward +Z
+	-- round the disc's middle (cx, cz)
+	local feet = {}
+	local mx, _, mz = place.point(place.rel(place.WORLD, cur), cx, 0, cz)
+	for i = 0, 7 do
+		local a = -math.pi + i * math.pi / 4
+		local fy = 0
+		if not flat then
+			local wx, _, wz = place.point(place.rel(cur, place.WORLD),
+					mx + math.cos(a) * R, 0, mz + math.sin(a) * R)
+			fy = W(M.ground_y(wx, wz) + wr.y) - M.tree_ground
+		end
+		feet[i + 1] = fy
+	end
+	M.tree_feet = feet
 	local col = pbr and M.ground_row or tech and magic.Color(0.6, 0.6, 0.6) or
 			magic.Color(0.85, 0.85, 0.83)
 	M.ground_col_v = col
@@ -885,6 +902,13 @@ magic.SubscribeToEvent("command_seq:fp_ground", function(_, d)
 		end))
 	elseif v[1] == "y" then
 		log:info("fp_ground: y " .. nums(M.ground_y))
+	elseif v[1] == "feet" then
+		-- [FP_TREELINE_SLOPE] the treeline's foot in its 8 directions, mm
+		local out = {}
+		for i, f in ipairs(M.tree_feet or {}) do
+			out[i] = math.floor((M.tree_ground + f) * 1000 + 0.5)
+		end
+		log:info("fp_ground: feet " .. table.concat(out, " "))
 	elseif v[1] == "in" then
 		local out = {}
 		for k = 2, #v - 3, 4 do

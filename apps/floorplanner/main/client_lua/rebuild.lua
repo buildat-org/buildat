@@ -2553,6 +2553,13 @@ function M.pbr_now()
 	return S.lighting ~= "unlit" and S.view ~= "2d"
 end
 M.MOVE_LIGHT_WAIT = 0.3
+-- The treeline's foot (ground.lua's M.tree_ground and M.tree_feet)
+function M.set_tree_ground(mat)
+	local f = M.tree_feet or {0, 0, 0, 0, 0, 0, 0, 0}
+	mat:SetShaderParameter("TreeGround", M.tree_ground or 0)
+	mat:SetShaderParameter("TreeFoot0", magic.Color(f[1], f[2], f[3], f[4]))
+	mat:SetShaderParameter("TreeFoot1", magic.Color(f[5], f[6], f[7], f[8]))
+end
 function M.apply_daylight()
 	local pbr = M.pbr_now()
 	local st = settings()
@@ -2562,7 +2569,7 @@ function M.apply_daylight()
 	-- and the ground's disc is under the camera
 	M.build_ground()
 	if M.sky then
-		M.sky.material:SetShaderParameter("TreeGround", M.tree_ground or 0)
+		M.set_tree_ground(M.sky.material)
 	end
 	local key = string.format("%s %.1f %d %d %d %d %d %d", tostring(pbr), minute,
 			st.north, st.latitude, day, M.sun().ground, st.treeline, M.sun().sky or 0)
@@ -2595,7 +2602,7 @@ function M.apply_daylight()
 		-- Its cube drawn on the next frame, by the treeline set below
 		M.sky = M.daylight.new_sky(scene)
 		M.sky.treeline = st.treeline
-		M.sky.material:SetShaderParameter("TreeGround", M.tree_ground or 0)
+		M.set_tree_ground(M.sky.material)
 		log:info("fp sky cube: drawn")
 	end
 	M.sky:show(true)

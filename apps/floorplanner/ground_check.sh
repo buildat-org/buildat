@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~1 min (2026-12-08)
-# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/ground.lua apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/pick.lua
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/ground.lua apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/pick.lua extensions/physical_sky/PhysicalSky.glsl
 # [FP_GROUND_LEVELS] Ground levels round a building. A local plan gl
 # (event fp_ground make): a 10 x 6 m house on a hillside (its ground -600
 # at -X, 1400 at +X), a 4 x 4 m cellar 20 m east (its floor at -2700,
@@ -24,8 +24,12 @@
 #   6. ten more buildings: the mesh made again (under 150 ms; ~45 ms
 #      measured, load doubles it) and at a camera step (from its tiles,
 #      under 50 ms; ~4-16 ms).
+#   7. [FP_TREELINE_SLOPE] the sky's treeline's foot in 8 directions the
+#      ground's at the disc's edge; from 1.6 m up, looking up and down the
+#      +X slope, no sky-coloured row between the lawn and the trees.
 # Shots (KEEP_TMP=1 keeps them): hill.png (the house and the slope beyond,
-# lit), cellar.png (the cellar from above: no lawn in it), ell.png, many.png.
+# lit), cellar.png (the cellar from above: no lawn in it), ell.png, many.png,
+# uphill.png and downhill.png (the treeline from a low camera).
 #   apps/floorplanner/ground_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -277,6 +281,39 @@ shot("cellar")
 cam(52000, 12000, 8000, 315, 35)
 shot("ell")
 
+# 7. [FP_TREELINE_SLOPE] the treeline's foot by direction, the ground's at
+# the disc's edge (200 m round the camera's 10 m cell), and from a low
+# camera up and down the 10 % slope (+X) no sky between lawn and trees
+CX, CZ = 30000, -100000
+cy = round(gy(CX, CZ)) + 1600
+cam(CX, cy, CZ, 90, 0)
+feet = [int(v) for v in step(r"fp_ground: feet ([^\n]*)", "event fp_ground feet").group(1).split()]
+wf = [round(gy(CX + 200000 * math.cos(-math.pi + i * math.pi / 4),
+               CZ + 200000 * math.sin(-math.pi + i * math.pi / 4))) for i in range(8)]
+if len(feet) != 8 or any(abs(a - b) > 20 for a, b in zip(feet, wf)):
+    fail("the treeline's feet: %s, not %s" % (feet, wf))
+print("ok: the treeline's feet by direction %s (-X first, toward +Z): the ground's "
+      "at the disc's edge" % feet, flush=True)
+from PIL import Image
+for name, yaw in (("uphill", 90), ("downhill", 270)):
+    cam(CX, cy, CZ, yaw, 0)
+    shot(name)
+    im = Image.open("%s/%s.png" % (t, name)).convert("RGB")
+    W_, H_ = im.size
+    # (columns clear of the panels) up from the bottom over the lawn, green;
+    # the first row past it the trees', dark beside the sky above them
+    for x in (W_ // 2 - 100, W_ // 2, W_ // 2 + 100):
+        col = [im.getpixel((x, y)) for y in range(H_)]
+        y = H_ * 3 // 5  # (over the hints at the bottom)
+        while y > 0 and col[y][1] > max(col[y][0], col[y][2]) + 15:
+            y -= 1
+        sky = max(sum(c) for c in col[max(0, y - 150):y + 1])
+        if y < 150 or sum(col[y]) > 0.8 * sky:
+            fail("%s: row %d over the lawn in column %d %s, not the trees "
+                 "(the sky above %d)" % (name, y, x, col[y], sky))
+print("ok: from 1.6 m up the slope and down it, no sky-coloured row between the "
+      "lawn and the trees", flush=True)
+
 # 6. ten more buildings: the mesh made again, then a camera step's
 cam(120000, 20000, -30000, 0, 30)
 step("Privileges:", "frames 3", 'click DropDownList "fp_mode"', "wait_log 3000 fp_mode open",
@@ -299,5 +336,5 @@ wait "$cli" || fail "the client ($t/f.log)"
 if grep -aq "stack traceback\|Crash: SIG" "$t/f.log"; then
 	fail "$(grep -a -m1 -A5 "stack traceback\|Crash: SIG" "$t/f.log")"
 fi
-[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{hill,cellar,ell,many}.png"
+[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{hill,cellar,ell,uphill,downhill,many}.png"
 echo "PASS: ground levels: the surface, the foundation, the hole, the panel's labels, an object on the slope; undo, export and import"
