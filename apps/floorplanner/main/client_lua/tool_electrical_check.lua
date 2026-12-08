@@ -1476,10 +1476,33 @@ end
 
 -- (fp_elec boardcut: a function of its own, the handler at 60 upvalues)
 function E.check_boardcut(arg)
-	-- [FP_BOARD_RUN_CUT] Each run cut or whole: its lines (a PDF's
-	-- collect, the screen's pieces) further than a stub and a pixel from
-	-- both its ends but not a hidden middle's, its "stub" arrowheads, and
-	-- what a click at its stubs' and its middle's middles takes
+	-- [FP_BOARD_RUN_MARK] ("boardcut fan": 7 more circuits' runs from
+	-- the case's board, 10 in all, to crowd it)
+	if arg == "fan" then
+		local boxes, cs, runs = {}, {}, {}
+		for i, p in ipairs({{2500, 800}, {4000, 800}, {5500, 800}, {2500, 3300}, {4500, 3300},
+				{8500, 2800}, {1500, 6300}}) do
+			boxes[i], cs[i] = {"Fan " .. i, R.ceiling, p[1], p[2]}, {4 + i, "Fan " .. i, {}}
+			runs[i] = {4 + i, "Main board", "Fan " .. i, 2}
+		end
+		-- (and a run across Fan 1's mark)
+		boxes[8], boxes[9] = {"Pass A", R.ceiling, 2150, 400}, {"Pass B", R.ceiling, 2450, 1000}
+		cs[8], runs[8] = {12, "Pass", {}}, {12, "Pass A", "Pass B", 2}
+		-- (Mk, an outlet by the board on its wall: its mark going right
+		-- over its first label spot; a run beside it, Side A-Side B, its
+		-- label's spot the one Mk's would go to next)
+		boxes[10], boxes[11], boxes[12] = {"Mk", R.outlet, 150, 0, 150, 1000, 300},
+			{"Side A", R.ceiling, 30, 200}, {"Side B", R.ceiling, 300, 200}
+		cs[9], cs[10] = {13, "Mk", {}}, {14, "Side", {}}
+		runs[9], runs[10] = {13, "Main board", "Mk", 2}, {14, "Side A", "Side B", 2}
+		return build_case(boxes, {}, cs, runs, {}, "boardfan")
+	end
+	-- Each run cut or whole: its lines and texts (a PDF's collect, the
+	-- screen's pieces) within 3 units of the board (near) and further
+	-- than its mark and a pixel from its far end (far), its "stub" fills
+	-- (heads), segments (circle and leg) and texts, the label's text; what
+	-- a click at its leg's, arrowhead's, circle's and label's middles
+	-- takes (whole: its middle's)
 	E.elec_overlay(function() end, function() end)
 	local d, out = doc(), {}
 	local _, _, drawn, _, _, _, cuts = plan_paths()
@@ -1487,30 +1510,106 @@ function E.check_boardcut(arg)
 	log:info("fp elec boardcut " .. arg .. " lines " .. lines_n())
 	local L = E.elec_collect(settings(), mm_per_px())
 	local _, _, _, _, _, _, cuts2 = plan_paths()
+	local s = sym_unit()
 	for id, pts in pairs(drawn) do
-		local cp, far, heads = cuts2[id], 0, 0
-		local stub = cp and 5 * sym_unit() + 2 * mm_per_px() or 0
-		for _, l in ipairs(L.lines) do
-			if l[6] == id and l[10] ~= "mid" and not l[9] then
-				for _, q in ipairs({{l[1], l[2]}, {l[3], l[4]}}) do
-					far = far + (cp and geom.len(q[1] - pts[1][1], q[2] - pts[1][2]) > stub and
-							geom.len(q[1] - pts[#pts][1], q[2] - pts[#pts][2]) > stub and 1 or 0)
-				end
-			end
-			heads = heads + (l[6] == id and l[10] == "stub" and type(l[9]) == "table" and 1 or 0)
-		end
-		local function mid(p)
-			local m = p[math.floor((#p + 1) / 2)]
-			local n = p[math.floor(#p / 2) + 1]
-			return run_at((m[1] + n[1]) / 2, (m[2] + n[2]) / 2) == id and 1 or 0
-		end
 		local e = d.ents[id]
-		out[#out + 1] = string.format("fp elec boardcut %s: %s-%s: %s far %d heads %d pick %s",
-				arg, el.box_name(d.ents, e.ints.a), el.box_name(d.ents, e.ints.b),
-				cuts[id] and "cut" or "whole", far, heads, cuts[id] and
-				mid(cuts[id][1]) .. mid(cuts[id][3]) .. mid(cuts[id][2]) or mid(pts))
+		local bd = d.ents[e.ints.a].ints.role == R.board and e.ints.a or e.ints.b
+		local bx, bz
+		for _, b in ipairs(L.boxes) do
+			bx, bz = b.id == bd and b.x or bx, b.id == bd and b.z or bz
+		end
+		local cp = cuts2[id]
+		local fe = cp and cp[4][#cp[4]] or pts[#pts]
+		local c = math.max(1.2 * s, 1.5 * settings().el_text)
+		local reach = 3.875 * c + 2.7 * s + 2 * mm_per_px()
+		local near, far, heads, segs, texts, label = 0, 0, 0, 0, 0, "-"
+		local function at(x, z)
+			near = near + (geom.len(x - bx, z - bz) < 3 * s and 1 or 0)
+			far = far + (cp and geom.len(x - fe[1], z - fe[2]) > reach and 1 or 0)
+		end
+		for _, l in ipairs(L.lines) do
+			-- (a fill's corners its extent's: its points)
+			for _, q in ipairs(l[6] == id and (type(l[9]) == "table" and l[9] or
+					{{l[1], l[2]}, {l[3], l[4]}}) or {}) do
+				at(q[1], q[2])
+			end
+			if l[6] == id then
+				heads = heads + (l[10] == "stub" and type(l[9]) == "table" and 1 or 0)
+				segs = segs + (l[10] == "stub" and not l[9] and 1 or 0)
+			end
+		end
+		for _, t in ipairs(L.texts) do
+			if t[9] == id then
+				at(t[1], t[2])
+				texts = texts + (t[11] == "stub" and 1 or 0)
+				label = t[11] == "stub" and t[3]:find(" ") and t[3] or label
+			end
+		end
+		local function pick(x, z)
+			return run_at(x, z) == id and 1 or 0
+		end
+		local p
+		if cuts[id] then
+			local m, g = E.board_mark_at(cuts[id], s, settings().el_text), cuts[id][4]
+			local h = g[math.floor(#g / 2) + 1]
+			p = pick((g[1][1] + h[1]) / 2, (g[1][2] + h[2]) / 2) ..
+					pick((m.base[1] + m.tip[1]) / 2, (m.base[2] + m.tip[2]) / 2) .. pick(m.cx, m.cz) ..
+					pick((m.base[1] + m.tip[1]) / 2 + m.nx, (m.base[2] + m.tip[2]) / 2 + m.nz)
+		else
+			local m, n = pts[math.floor((#pts + 1) / 2)], pts[math.floor(#pts / 2) + 1]
+			p = pick((m[1] + n[1]) / 2, (m[2] + n[2]) / 2)
+		end
+		out[#out + 1] = string.format("fp elec boardcut %s: %s-%s: %s near %d far %d heads %d " ..
+				"segs %d texts %d pick %s label %s", arg, el.box_name(d.ents, e.ints.a),
+				el.box_name(d.ents, e.ints.b), cuts[id] and "cut" or "whole", near, far, heads, segs,
+				texts, p, label)
 	end
 	table.sort(out)
+	-- (the circle across and "25"'s width at the text's size, as a PDF
+	-- measures it)
+	local id = next(cuts)
+	local _, _, P = buildat.run_script_file("main/pdf.lua")
+	out[#out + 1] = id and string.format("fp elec boardcut %s circle %.1f number %.1f", arg,
+			2 * E.board_mark_at(cuts[id], s, settings().el_text).r, P.width("25") * settings().el_text)
+	-- (each non-board run's label texts' farthest from its curve, in
+	-- units)
+	for id, pts in pairs(drawn) do
+		local e, far = d.ents[id], 0
+		for _, t in ipairs(cuts2[id] and {} or L.texts) do
+			if t[9] == id then
+				local best = math.huge
+				for k = 2, #pts do
+					local _, _, _, dd = geom.nearest_on_segment(t[1], t[2], pts[k - 1][1], pts[k - 1][2],
+							pts[k][1], pts[k][2])
+					best = math.min(best, dd)
+				end
+				far = math.max(far, best / s)
+			end
+		end
+		out[#out + 1] = not cuts2[id] and string.format("fp elec boardcut %s label off %s-%s %.1f fell %s",
+				arg, el.box_name(d.ents, e.ints.a), el.box_name(d.ents, e.ints.b), far,
+				tostring((label_text()[id] or {}).fell)) or nil
+	end
+	-- (Side A-Side B's label texts' places)
+	for id in pairs(drawn) do
+		local e, t = d.ents[id], {}
+		if el.box_name(d.ents, e.ints.a) .. el.box_name(d.ents, e.ints.b) == "Side ASide B" then
+			for _, q in ipairs(L.texts) do
+				t[#t + 1] = q[9] == id and string.format("%.0f %.0f", q[1], q[2]) or nil
+			end
+			out[#out + 1] = string.format("fp elec boardcut %s side label at %s", arg, table.concat(t, ", "))
+		end
+	end
+	-- (the boxes' labels, a block owned by a box, on a mark's circle)
+	local hit = 0
+	for _, q in ipairs(placed_blocks()) do
+		for cid, cp in pairs(cuts2) do
+			local m = E.board_mark_at(cp, s, settings().el_text)
+			hit = hit + (type(q.own) == "number" and not drawn[q.own] and overlap(q, {cx = m.cx,
+				cz = m.cz, ux = 1, uz = 0, hw = m.r, hh = m.r}) and 1 or 0)
+		end
+	end
+	out[#out + 1] = string.format("fp elec boardcut %s box labels on circles %d", arg, hit)
 	for _, l in ipairs(out) do
 		log:info(l)
 	end

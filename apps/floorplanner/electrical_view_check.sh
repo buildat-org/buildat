@@ -301,6 +301,35 @@ frames 2
 mouse_up left
 frames 3
 event fp_elec tool dotclick
+event fp_elec boardcut fan
+wait_log 10000 fp elec: boardfan
+sync 5000
+event fp_elec viewset el_sym 30
+sync 5000
+event fp_elec viewset el_text 40
+sync 5000
+event fp_elec viewset el_labels 54
+sync 5000
+event fp_elec viewset el_cut 1
+sync 5000
+event fp_elec view 4500 3500 9000 select
+frames 10
+event fp_elec boardcut fan_on
+screenshot $t/fan.png
+event fp_elec view 1300 700 1600 select
+frames 10
+screenshot $t/fan_board.png
+event fp_elec view 3000 1000 1600 select
+frames 10
+screenshot $t/fan_far.png
+event fp_elec view 500 300 1200 select
+frames 10
+screenshot $t/fan_mk.png
+event fp_elec view 4500 3500 9000 select
+event fp_elec viewset el_cut 0
+sync 5000
+frames 5
+event fp_elec boardcut fan_off
 quit
 C
 } > "$t/cmds"
@@ -346,20 +375,54 @@ def sizes(tag):
 	m = re.match(r"unit ([\d.]+) px, text ([\d.]+) px, walls dim ([\d.]+) (\w+), objects dim ([\d.]+) (\w+), outline (\d)", probe(tag)[1])
 	assert m, probe(tag)
 	return m.groups()
-# [FP_BOARD_RUN_CUT] On by default: the main board's 3 runs as stubs
-# (no line further from both ends, two arrowheads, a click on either
-# stub taking the run, on its hidden middle not); off: whole, no heads
-cuts = {k: (o, int(f), int(h), p) for k, o, f, h, p in
-	re.findall(r"fp elec boardcut on: ([^:\n]+): (\w+) far (\d+) heads (\d+) pick (\d+)", log)}
-for k, v in cuts.items():
-	if k.startswith("Main board-"):
-		assert v == ("cut", 0, 2, "110"), (k, v)
-	else:
-		assert v[0] == "whole" and v[2] == 0, (k, v)
-assert sum(k.startswith("Main board-") for k in cuts) == 3, cuts
-off = re.findall(r"fp elec boardcut off: ([^:\n]+): (\w+) far (\d+) heads (\d+) pick (\d+)", log)
-assert len(off) == len(cuts) and all(o == "whole" and h == "0" for _, o, f, h, p in off), off
-assert all(p == "1" for k, o, f, h, p in off if k.startswith("Main board-")), off
+# [FP_BOARD_RUN_CUT] On by default; [FP_BOARD_RUN_MARK] a board run
+# drawn nothing within 5 units of the board nor past its mark from its
+# far box: one long arrowhead, a circle, its number (and with the cable
+# on, the label: the fan of 10, at 30 mm units, the boxes named and
+# their heights); a click on its leg,
+# arrowhead, circle and label taking it; off: whole, no heads
+def boardcut(tag):
+	return {k: (o, int(n), int(f), int(h), int(g), int(x), p, lb) for k, o, n, f, h, g, x, p, lb in
+		re.findall(r"fp elec boardcut " + tag + r": ([^:\n]+): (\w+) near (\d+) far (\d+) heads "
+			r"(\d+) segs (\d+) texts (\d+) pick (\d+) label ([^\n]*)", log)}
+for tag, n, texts in (("on", 3, 1), ("fan_on", 10, 2)):
+	cuts = boardcut(tag)
+	for k, v in cuts.items():
+		if k.startswith("Main board-"):
+			assert v[:4] == ("cut", 0, 0, 1) and v[4] >= 17 and v[5] == texts and v[6] == "1111", (tag, k, v)
+			assert (v[7] != "-") == (texts == 2), (tag, k, v)
+		else:
+			assert v[0] == "whole" and v[3] == 0, (tag, k, v)
+	assert sum(k.startswith("Main board-") for k in cuts) >= n, (tag, cuts)
+print("board runs cut, the fan: %s" % sorted((k, v[7]) for k, v in boardcut("fan_on").items()
+	if k.startswith("Main board-")))
+# (the user's 40 mm text on 30 mm units: "25" inside the circle)
+cn = re.search(r"fp elec boardcut fan_on circle ([\d.]+) number ([\d.]+)", log)
+assert cn and float(cn[2]) < float(cn[1]), cn and cn.groups()
+print("the fan's circle %s mm across, \"25\" %s mm wide" % cn.groups())
+# (no box's label on a mark's circle)
+for tag in ("on", "fan_on"):
+	hit = re.search(r"fp elec boardcut " + tag + r" box labels on circles (\d+)", log)
+	assert hit and hit[1] == "0", (tag, hit and hit[0])
+# (the other runs' labels by their own curves as with the board runs
+# whole: a mark's label no obstacle to them, its circle and arrowhead
+# may be; Pass A-Pass B across Fan 1's mark)
+def label_off(tag):
+	return {k: (float(v), f) for k, v, f in
+		re.findall(r"fp elec boardcut " + tag + r" label off (.+?) ([\d.]+) fell (\w+)", log)}
+lon, loff = label_off("fan_on"), label_off("fan_off")
+assert "Pass A-Pass B" in lon and lon["Pass A-Pass B"][0] < 4, lon
+# (Side A-Side B's label where it is with the board runs whole: Mk's
+# label, its first spot on Mk's mark, not taking its spot)
+side = dict(re.findall(r"fp elec boardcut (fan_on|fan_off) side label at ([^\n]+)", log))
+assert len(side) == 2 and side["fan_on"] == side["fan_off"] != "", side
+fell_on = {k for k, v in lon.items() if v[1] != "nil"}
+assert fell_on <= {k for k, v in loff.items() if v[1] != "nil"}, (lon, loff)
+print("the other runs' labels fallen, the board runs cut: %s; whole: %s" % (sorted(fell_on),
+	sorted(k for k, v in loff.items() if v[1] != "nil")))
+off = boardcut("off")
+assert len(off) == len(boardcut("on")) and all(v[0] == "whole" and v[3] == 0 for v in off.values()), off
+assert all(v[6] == "1" for k, v in off.items() if k.startswith("Main board-")), off
 # (a selected cut run drawn whole: more of the screen's lines)
 nl = dict(re.findall(r"fp elec boardcut (\w+) lines (\d+)", log))
 assert int(nl["sel"]) > int(nl["near"]), nl
@@ -808,4 +871,4 @@ print("FL1's dot clicked: %s" % sel)
 print("labels counted by kind; the notation as by hand; a symbol twice the pixels at twice the zoom; objects hidden; the settings round trip")
 PY
 echo "PASS: the Electrical view's View panel: labels, notation, sizes, dims, the layer over an object at the cut, the panel's clicks, the circuit filter, label placement, export and import"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/top_without.png $t/top.png $t/default.png $t/all_out.png $t/room.png $t/study.png $t/z1.png $t/z2.png $t/obj_dim.png $t/obj_hidden.png $t/obj_normal.png $t/folded.png $t/filter_power.png $t/filter_data.png $t/filter_c1.png $t/u20.png $t/close_before.png $t/close_after.png $t/close_100.png $t/signals.png $t/lamp.png $t/fills.png $t/cut_board.png $t/cut_sel.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/top_without.png $t/top.png $t/default.png $t/all_out.png $t/room.png $t/study.png $t/z1.png $t/z2.png $t/obj_dim.png $t/obj_hidden.png $t/obj_normal.png $t/folded.png $t/filter_power.png $t/filter_data.png $t/filter_c1.png $t/u20.png $t/close_before.png $t/close_after.png $t/close_100.png $t/signals.png $t/lamp.png $t/fills.png $t/cut_board.png $t/cut_sel.png $t/fan.png $t/fan_board.png $t/fan_far.png"; fi

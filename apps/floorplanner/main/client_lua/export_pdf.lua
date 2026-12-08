@@ -1010,7 +1010,8 @@ local function exits(pg, L)
 		local ob = d.ents[other]
 		local poly = pg.polys and pg.polys[job.box_room[own]] or job.box_room[other] and
 				E.room_data[job.box_room[other]].pts
-		if pts and #pts >= 2 and ob and not pg.boxes[other] and
+		-- ([FP_BOARD_RUN_MARK] a cut board run none: its mark instead)
+		if pts and #pts >= 2 and ob and not pg.boxes[other] and not L.cuts[id] and
 				(poly or ob.ints.layout ~= S.layout) then
 			local b = byid[own]
 			if geom.len(pts[#pts][1] - b.x, pts[#pts][2] - b.z) <
@@ -1806,11 +1807,11 @@ local function electrical(c, pg)
 	local function mine(o)
 		return pg.boxes[o] or pg.runs[o]
 	end
-	-- ([FP_BOARD_RUN_CUT] a cut board run's middle where it leaves the
-	-- page, its stubs' arrowheads and numbers where both its boxes are on it)
+	-- ([FP_BOARD_RUN_MARK] a cut board run's mark on a page with its far
+	-- box only)
 	local function cut_skip(f, o)
 		local e = f and E.doc.ents[o]
-		return e and (f == "mid") == (pg.boxes[e.ints.a] and pg.boxes[e.ints.b] and true or false)
+		return e and not pg.boxes[E.doc.ents[e.ints.a].ints.role == el.ROLE.board and e.ints.b or e.ints.a]
 	end
 	local function off(a1, a2, b1, b2)
 		return a1 < x0 and b1 < x0 or a1 > x1 and b1 > x1 or a2 < y0 and b2 < y0 or a2 > y1 and b2 > y1
