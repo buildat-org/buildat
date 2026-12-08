@@ -28,7 +28,12 @@
 #      moves it (a 1 m part's too, zoomed out); a side typed off the grid
 #      lands on it after a drag; over another part's corner, a drag in
 #      the zone resizes, a click selects the other (the guide says both);
-#   4. exported and imported as ro2: the parts' fields as before.
+#   1b. [FP_ROOF_EAVE_CUT] in Floor mode no roof faces nor walk solid;
+#      in Exterior each eave cut square (its vertical as long as its
+#      soffit, no slab vertex under the soffit; none when flat), the
+#      slab's faces by normal in mat / mat_side / mat_bottom (the shed's
+#      Brick sides, Paint bottom);
+#   4. exported and imported as ro2: the parts' fields and materials as before.
 # Shots (KEEP_TMP=1 keeps them): plan.png (2D, Exterior), t.png (the T
 # from the south-west, lit), shed.png (the shed from the east, lit),
 # handles.png (2D, the selected part's handles).
@@ -105,13 +110,16 @@ def dump():
     for m in re.finditer(r"roof (x0=[^;]*?) mat=(\S+) faces top (\d+) under (\d+) "
                          r"edge (\d+) gable (\d+) gable_mat (\S+) top (-?\d+) (-?\d+) (-?\d+) "
                          r"rise (-?[\d.]+) eave_built (\d+) solid_y0 (-?\d+) "
-                         r"infill_y0 (-?\d+)",
+                         r"infill_y0 (-?\d+) cut (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) "
+                         r"cover (-?[\d.]+) (-?[\d.]+) y0 (-?[\d.]+) "
+                         r"mats ([^;\s]+) ([^;\s]+) ([^;\s]+)",
                          r.group(1)):
         f = dict((k, int(v)) for k, v in (s.split("=") for s in m.group(1).split()))
         out[f["x0"]] = (f, m.group(2), tuple(int(m.group(i)) for i in range(3, 7)),
                         m.group(7), tuple(int(m.group(i)) for i in range(8, 11)),
                         float(m.group(11)), int(m.group(12)), int(m.group(13)),
-                        int(m.group(14)))
+                        int(m.group(14)), tuple(float(m.group(i)) for i in range(15, 21)),
+                        (m.group(21), m.group(22), m.group(23)))
     return out, int(r.group(3)), int(r.group(2))
 def mm(v):
     return int(math.floor(v + 0.5))
@@ -129,24 +137,35 @@ step("Privileges:", "frames 3", 'click DropDownList "fp_mode"', "wait_log 3000 f
      "frames 3", 'click Text "fp_mode: Editing"', "wait_log 5000 Privileges:")
 if step(r"fp_roof: made (\S*)", "event fp_roof make").group(1):
     fail("the fixture: " + text()[-300:])
+# [FP_ROOF_EAVE_CUT] Floor mode draws no roof, nor walks it, and every
+# room keeps its shadow slab
 made, ceil, slabs = dump()
+if any(p[2] != (0, 0, 0, 0) or p[7] != -1 for p in made.values()) or len(made) != 7 \
+        or slabs <= 2:
+    fail("Floor mode: %s, slabs %d" % (made, slabs))
+step("fp design mode: exterior", 'click DropDownList "fp_design_mode"',
+     "wait_log 3000 fp_design_mode open", "frames 3", 'click Text "fp_design_mode: Exterior"')
+made, ceil, slabs = dump()
+print("ok: Floor mode: no roof faces, no walk solid, slabs %d" % slabs, flush=True)
 
 # 1. the meshes (the top's highest point: None where the ends tie)
 t30, t15 = math.tan(math.radians(30)), math.tan(math.radians(15))
 d30, d15 = 250 / math.cos(math.radians(30)), 250 / math.cos(math.radians(15))
 want = {
-    0: ((2, 2, 8, 4), (None, mm(ceil + 3000 * t30 + d30), 3000), "Brick", ceil, ceil),
-    3500: ((2, 2, 8, 4), (5000, mm(ceil + 1500 * t30 + d30), None), "Brick", ceil, ceil),
-    20000: ((1, 1, 4, 6), (None, mm(ceil + 4500 * t15 + d15), 4500), "Brick", ceil, ceil),
+    0: ((2, 2, 12, 4), (None, mm(ceil + 3000 * t30 + d30), 3000), "Brick", ceil, ceil),
+    3500: ((2, 2, 12, 4), (5000, mm(ceil + 1500 * t30 + d30), None), "Brick", ceil, ceil),
+    20000: ((1, 1, 6, 6), (None, mm(ceil + 4500 * t15 + d15), 4500), "Brick", ceil, ceil),
     # (its room's own ceiling, over the walls' tops: the band between
     # filled all round)
     30000: ((2, 2, 8, 8), (None, 2800 + 250, None), "Brick", 2800, ceil),
     # (the Garage: no facade, its walls' outside; its own eaves over the
     # walls' tops, the band between filled all round; high to -x)
-    40000: ((1, 1, 4, 14), (39500, mm(3000 + 4500 * t15 + d15), None), "Wood", 3000, ceil),
+    40000: ((1, 1, 6, 14), (39500, mm(3000 + 4500 * t15 + d15), None), "Wood", 3000, ceil),
     # (the lean-to: its high side against a banded wall, no strip there;
     # its ends' triangles)
-    50000: ((1, 1, 4, 4), (None, mm(ceil + 2500 * t15 + d15), 1500), "Brick", ceil, ceil),
+    50000: ((1, 1, 6, 4), (None, mm(ceil + 2500 * t15 + d15), 1500), "Brick", ceil, ceil),
+    # (no overhang, over no walls: no cut, its infill in the facade)
+    70000: ((2, 2, 8, 4), (None, mm(ceil + 2000 * t30 + d30), 2000), "Brick", ceil, ceil),
 }
 if sorted(made) != sorted(want):
     fail("the parts: %s" % (made,))
@@ -161,6 +180,30 @@ for x0, (faces, top, infill, eave, base) in want.items():
 # the shadow slab: only the room under no part's
 if slabs != 2:
     fail("the rooms' shadow slabs: %d, not 2 (the uncovered room's, Upper's)" % slabs)
+# [FP_ROOF_EAVE_CUT] the eave cut square: vertical = soffit depth =
+# dy / (1 + tan), no slab vertex under the soffit (90 deg by the faces'
+# normals: up/level/down classes); flat: no soffit; the shed's sides
+# Brick, its bottom Paint, the others all Tile
+for x0, p in made.items():
+    pitch = p[0]["pitch"]
+    k = math.tan(math.radians(pitch))
+    c = min(250 / math.cos(math.radians(pitch)) / (1 + k), p[0]["overhang"]) \
+        if pitch > 0 else 0
+    v, d, below, cover, tops, y0 = p[9]
+    if c == 0 and (v, d, below) != (-1, -1, 0) or c > 0 and \
+            (abs(v - c) > 1 or abs(d - c) > 1 or abs(v - d) > 1 or below > 0.5):
+        fail("the eave cut at x0 %d: %s, not %.1f" % (x0, p[9], c))
+    # the underside and soffits reach across as far as the tops (no hole);
+    # without an overhang the slab's bottom at the wall line is the eaves
+    if abs(cover - tops) > 1 or tops <= 0:
+        fail("the underside at x0 %d: %s across, the tops %s" % (x0, cover, tops))
+    if p[0]["overhang"] == 0 and y0 > p[6] + 0.5:
+        fail("no overhang at x0 %d: the slab's bottom %s over the eaves %d" % (x0, y0, p[6]))
+    if p[10] != (("Tile", "Brick", "Paint") if x0 == 20000 else ("Tile",) * 3):
+        fail("the slab's materials at x0 %d: %s" % (x0, p[10]))
+print("ok: the eaves cut square, vertical and soffit equal; flat and no overhang none; "
+      "the underside without holes; "
+      "the shed's sides and bottom in their own materials", flush=True)
 if not step(r"fp_roof: thin: ([^\n]*)", "event fp_roof thin").group(1):
     fail("a part 50 mm wide taken")
 print("ok: built: the T's two gables (ridges at z 3000 and x 5000, 4 gable "
@@ -189,8 +232,6 @@ cam(51000, 3500, 9000, 180, 10)
 shot("leanto")
 
 # 3. the Roof tool, in 2D
-step("fp design mode: exterior", 'click DropDownList "fp_design_mode"',
-     "wait_log 3000 fp_design_mode open", "frames 3", 'click Text "fp_design_mode: Exterior"')
 step("fp_roof: view", "event fp_roof view 12000 3000 30000")
 send('click Button "Roof"', "frames 5")
 a, b, c, e = px((12000, 0, 0), (16000, 0, 3000), (14000, 0, 1500), (15000, 0, 1500))
@@ -200,7 +241,7 @@ wait_new(r"fp roof: made \d+", m)
 got = dump()[0]
 new = got.get(12000)
 if len(got) != len(want) + 1 or not new or (new[0]["z0"], new[0]["x1"], new[0]["z1"]) != \
-        (0, 16000, 3000) or new[2] != (2, 2, 8, 4) or new[3] != "Brick":
+        (0, 16000, 3000) or new[2] != (2, 2, 12, 4) or new[3] != "Brick":
     fail("drawn by a drag: %s" % (got,))
 shot("plan")
 drag(c, e)
@@ -370,6 +411,8 @@ print("ok: the handles: a corner both ways on the grid, an edge one way, a corne
 
 # 4. exported, imported as ro2
 before = dump()[0]
+if before[0][2][0] == 0:
+    fail("exported in Exterior: no faces: %s" % (before,))
 m = step(r"fp notice: \w+: Exported to ([^\n]*\.fpplan)", 'click Button "Menu (Esc)"',
          "frames 3", 'click Button "Export this plan"')
 shutil.copy(m.group(1), os.path.dirname(m.group(1)) + "/ro2.fpplan")
@@ -379,6 +422,8 @@ step("Entered the plan ro2", 'click Button "Menu (Esc)"', "frames 3",
      "wait_log 5000 The file picker at", "frames 3", 'click Button "ro2.fpplan"',
      "frames 3", 'click Button "Import"', secs=30)
 got = dump()[0]
+if got[0][2][0] == 0:
+    fail("imported: not in Exterior (no faces): %s" % (got,))
 if got != before:
     fail("imported: %s, not %s" % (got, before))
 print("ok: exported and imported as ro2: the parts' fields as before", flush=True)

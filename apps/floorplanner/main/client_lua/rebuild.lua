@@ -2119,13 +2119,20 @@ local function build_layout(seen_voxels, wells)
 	-- built of it, for a check: {n = faces by part, the top's highest
 	-- point, the infill's entry, the eaves' height, the faces}
 	M.tri_occ = 0
-	for _, e in ipairs(of_type("roof")) do
+	-- (Exterior's only: Floor and Electrical draw none, nor walk them)
+	for _, e in ipairs(S.mode == "exterior" and of_type("roof") or {}) do
 		local g = geometry(P.walls)
 		local ctx = E.roof_context(e.ints, facade)
 		local info = {n = {}, gable_mat = ctx.mat, eave = ctx.eave,
 				faces = E.roof_faces(e.ints, ctx)}
 		for _, f in ipairs(info.faces) do
-			local col = row(f.part == "gable" and (f.mat or ctx.mat) or e.ints.mat)
+			-- the slab's sides in mat_side, its underside and soffit in
+			-- mat_bottom, 0: the top's ([FP_ROOF_EAVE_CUT])
+			local m = f.part == "edge" and e.ints.mat_side or
+					(f.part == "under" or f.part == "soffit") and e.ints.mat_bottom or 0
+			f.drawn = f.part == "gable" and (f.mat or ctx.mat) or
+					m ~= 0 and m or e.ints.mat
+			local col = row(f.drawn)
 			local p = {}
 			for k, q in ipairs(f.pts) do
 				p[k] = V3(W(q[1]), W(q[2]), W(q[3]))
@@ -2553,6 +2560,21 @@ function M.pbr_now()
 	return S.lighting ~= "unlit" and S.view ~= "2d"
 end
 M.MOVE_LIGHT_WAIT = 0.3
+-- The treeline's foot (ground.lua's M.tree_ground and M.tree_feet)
+function M.set_tree_ground(mat)
+	local f = M.tree_feet or {0, 0, 0, 0, 0, 0, 0, 0}
+	mat:SetShaderParameter("TreeGround", M.tree_ground or 0)
+	mat:SetShaderParameter("TreeFoot0", magic.Color(f[1], f[2], f[3], f[4]))
+	mat:SetShaderParameter("TreeFoot1", magic.Color(f[5], f[6], f[7], f[8]))
+	mat:SetShaderParameter("TreeBodyDown", 1)
+	-- The cube again (daylight.lua's flush()) when these change: a new
+	-- cell, or the camera's height by a metre (its cameras stand there)
+	if M.sky then
+		M.sky.cam_y = math.floor(S.pos.y + 0.5)
+		M.sky.extra = string.format("%s %.2f %d %s", tostring(M.sky.treeline),
+				M.tree_ground or 0, M.sky.cam_y, table.concat(f, " "))
+	end
+end
 function M.apply_daylight()
 	local pbr = M.pbr_now()
 	local st = settings()
@@ -2562,7 +2584,7 @@ function M.apply_daylight()
 	-- and the ground's disc is under the camera
 	M.build_ground()
 	if M.sky then
-		M.sky.material:SetShaderParameter("TreeGround", M.tree_ground or 0)
+		M.set_tree_ground(M.sky.material)
 	end
 	local key = string.format("%s %.1f %d %d %d %d %d %d", tostring(pbr), minute,
 			st.north, st.latitude, day, M.sun().ground, st.treeline, M.sun().sky or 0)
@@ -2595,7 +2617,7 @@ function M.apply_daylight()
 		-- Its cube drawn on the next frame, by the treeline set below
 		M.sky = M.daylight.new_sky(scene)
 		M.sky.treeline = st.treeline
-		M.sky.material:SetShaderParameter("TreeGround", M.tree_ground or 0)
+		M.set_tree_ground(M.sky.material)
 		log:info("fp sky cube: drawn")
 	end
 	M.sky:show(true)
@@ -2626,10 +2648,11 @@ function M.apply_daylight()
 	M.room_bounce(tx, h, tz, light)
 	M.sky:set(tx, h, tz, h, light)
 	-- A changed treeline is in the reflections at once, not when the sun
-	-- next moves
+	-- next moves (flush()'s extra)
 	if M.sky.treeline ~= st.treeline then
 		M.sky.treeline = st.treeline
-		M.sky.cube:update()
+		M.set_tree_ground(M.sky.material)
+		M.sky:flush()
 	end
 	for _, m in ipairs(M.palette_mats()) do
 		m:SetShaderParameter("SunToward", magic.Vector3(tx, h, tz))

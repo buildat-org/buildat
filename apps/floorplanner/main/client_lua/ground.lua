@@ -614,6 +614,26 @@ function M.build_ground()
 	-- The trees' foot (rebuild.lua's apply_daylight): the ground's under
 	-- the camera, in the current layout's frame
 	M.tree_ground = W((flat and 0 or M.ground_y(cx, cz)) + wr.y)
+	-- [FP_TREELINE_SLOPE] And over it the ground's at the disc's edge in
+	-- the sky's 8 directions (PhysicalSky.glsl's cTreeFoot0/1), in the
+	-- current layout's frame: angle -pi + i * pi / 4 from +X toward +Z.
+	-- simplified: the directions are the current layout's (the sky turns
+	-- with it), so a turned layout's feet are taken along its own axes;
+	-- checked with an unturned one only
+	-- round the disc's middle (cx, cz)
+	local feet = {}
+	local mx, _, mz = place.point(place.rel(place.WORLD, cur), cx, 0, cz)
+	for i = 0, 7 do
+		local a = -math.pi + i * math.pi / 4
+		local fy = 0
+		if not flat then
+			local wx, _, wz = place.point(place.rel(cur, place.WORLD),
+					mx + math.cos(a) * R, 0, mz + math.sin(a) * R)
+			fy = W(M.ground_y(wx, wz) + wr.y) - M.tree_ground
+		end
+		feet[i + 1] = fy
+	end
+	M.tree_feet = feet
 	local col = pbr and M.ground_row or tech and magic.Color(0.6, 0.6, 0.6) or
 			magic.Color(0.85, 0.85, 0.83)
 	M.ground_col_v = col
@@ -772,6 +792,37 @@ function E.ground_props(props, heading)
 		end)
 	end
 	panel.label(props, "(beyond the buildings, + rising away, -10..10)")
+	-- The foundation's material, on the building's lowest floors (rebuild.lua
+	-- draws one under each at the lowest Y, each in its own)
+	local low, lows = math.huge, {}
+	for _, o in ipairs(E.doc.of_type("layout")) do
+		if o.strs.group == l.strs.group and o.ints.y <= low then
+			if o.ints.y < low then
+				low, lows = o.ints.y, {}
+			end
+			lows[#lows + 1] = o
+		end
+	end
+	local fid = lows[1].ints.mat_foundation
+	local fm = E.doc.ents[fid]
+	local txt = fid == 0 and "none" or fm and "'" .. fm.strs.name .. "' #" .. fid or
+			"#" .. fid
+	for _, o in ipairs(lows) do
+		txt = o.ints.mat_foundation == fid and txt or "mixed"
+	end
+	panel.label(props, "Foundation: " .. txt)
+	log:info("fp_ground: foundation " .. txt)
+	local function found(v)
+		local ops = {}
+		for _, o in ipairs(lows) do
+			ops[#ops + 1] = {op = "set", ent = {id = o.id, ints = {mat_foundation = v}}}
+		end
+		E.send(ops)
+	end
+	panel.button(props, "Foundation: the palette entry", function()
+		found(E.default_material())
+	end)
+	panel.button(props, "Foundation: none", function() found(0) end)
 	log:info("fp_ground: panel " .. table.concat(seen, " "))
 end
 
@@ -850,6 +901,13 @@ magic.SubscribeToEvent("command_seq:fp_ground", function(_, d)
 				building("Shed", 0, {300, 300, 300, 300}))
 		loop({{60000, 0}, {64000, 0}, {64000, 4000}, {60000, 4000}},
 				building("Garage", 0, {-400, -400, -400, -400}), false)
+	elseif v[1] == "twin" then
+		-- a second floor of the current building at its Y (a room at 1..2 m)
+		local cur, id = doc.ents[S.layout], doc.placeholder()
+		ops[#ops + 1] = {op = "create", ent = {id = id, type = "layout",
+				ints = {x = cur.ints.x, y = cur.ints.y, z = cur.ints.z},
+				strs = {name = "Twin", group = cur.strs.group}}}
+		loop({{1000, 1000}, {2000, 1000}, {2000, 2000}, {1000, 2000}}, id)
 	elseif v[1] == "many" then
 		for k = 0, 9 do
 			local x, z = 100000 + (k % 5) * 15000, (k < 5 and 0 or 15000)
@@ -885,6 +943,13 @@ magic.SubscribeToEvent("command_seq:fp_ground", function(_, d)
 		end))
 	elseif v[1] == "y" then
 		log:info("fp_ground: y " .. nums(M.ground_y))
+	elseif v[1] == "feet" then
+		-- [FP_TREELINE_SLOPE] the treeline's foot in its 8 directions, mm
+		local out = {}
+		for i, f in ipairs(M.tree_feet or {}) do
+			out[i] = math.floor((M.tree_ground + f) * 1000 + 0.5)
+		end
+		log:info("fp_ground: feet " .. table.concat(out, " "))
 	elseif v[1] == "in" then
 		local out = {}
 		for k = 2, #v - 3, 4 do
@@ -914,8 +979,19 @@ magic.SubscribeToEvent("command_seq:fp_ground", function(_, d)
 		for _, e in ipairs(doc.of_type("instance")) do
 			objs[#objs + 1] = e.ints.x .. "," .. e.ints.z .. "," .. e.ints.offset
 		end
+		-- (the foundations' materials, as built: rebuild's M.skirts)
+		-- (one per floor with a foundation)
+		local mats, seen = {}, {}
+		for _, sk in ipairs(M.skirts or {}) do
+			if not seen[sk[3]] then
+				seen[sk[3]] = true
+				mats[#mats + 1] = sk[3].mat
+			end
+		end
+		table.sort(mats)
 		log:info("fp_ground: found " .. table.concat(found, "; ") .. " tris " ..
-				#(M.ground_tris or {}) .. " objects " .. table.concat(objs, " "))
+				#(M.ground_tris or {}) .. " objects " .. table.concat(objs, " ") ..
+				" mats " .. table.concat(mats, " "))
 	end
 end)
 end

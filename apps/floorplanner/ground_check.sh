@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~1 min (2026-12-08)
-# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/ground.lua apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/pick.lua
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/ground.lua apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/pick.lua extensions/physical_sky/PhysicalSky.glsl
 # [FP_GROUND_LEVELS] Ground levels round a building. A local plan gl
 # (event fp_ground make): a 10 x 6 m house on a hillside (its ground -600
 # at -X, 1400 at +X), a 4 x 4 m cellar 20 m east (its floor at -2700,
@@ -24,13 +24,20 @@
 #   6. ten more buildings: the mesh made again (under 150 ms; ~45 ms
 #      measured, load doubles it) and at a camera step (from its tiles,
 #      under 50 ms; ~4-16 ms).
+#   7. [FP_TREELINE_SLOPE] the sky's treeline's foot in 8 directions the
+#      ground's at the disc's edge; from 1.6 m up, looking up and down the
+#      +X slope, no sky-coloured row between the lawn and the trees.
 # Shots (KEEP_TMP=1 keeps them): hill.png (the house and the slope beyond,
-# lit), cellar.png (the cellar from above: no lawn in it), ell.png, many.png.
+# lit), cellar.png (the cellar from above: no lawn in it), ell.png, many.png,
+# uphill.png and downhill.png (the treeline from a low camera).
 #   apps/floorplanner/ground_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
 here=$(cd "$(dirname "$0")/../.." && pwd)
 [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
+# the layouts window has no Foundation row (it is in the Ground panel)
+! grep -q '"Foundation' "$here/apps/floorplanner/main/client_lua/editor.lua" ||
+	fail "a Foundation row in editor.lua's layouts window"
 check_tmp fp_ground; t=$CHECK_TMP
 mkfifo "$t/f"
 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=gl timeout 240 "$here/Build/bin/buildat" \
@@ -109,7 +116,7 @@ def ys(pts=POINTS):
              " ".join("%d %d" % p for p in pts))
     return [int(v) for v in r.group(1).split()]
 def dump():
-    r = step(r"fp_ground: found ([^\n]*?) tris (\d+) objects ?([^\n]*)",
+    r = step(r"fp_ground: found ([^\n]*?) tris (\d+) objects ?([^\n]*?) mats",
              "sync 5000", "frames 5", "event fp_ground")
     found = dict((k, int(v)) for k, v in (s.split("=") for s in r.group(1).split("; ") if s))
     objs = [tuple(int(v) for v in o.split(",")) for o in r.group(3).split()]
@@ -206,6 +213,48 @@ step("fp_ground: panel SW SE NE NW E W N S", 'click Button "Ground"', "frames 5"
 step("fp_ground: panel SE NE NW SW N S W E", "event fp_ground set north 100", "frames 10")
 step("fp_ground: panel SW SE NE NW E W N S", "event fp_ground set north 0", "frames 10")
 print("ok: the Ground panel's corners and sides turn with north", flush=True)
+def mats():
+    return sorted(step(r"fp_ground: found [^\n]* mats ([\d ]*)", "sync 5000", "frames 5",
+                       "event fp_ground").group(1).split())
+def label(c, want):
+    r = step(r"fp_ground: foundation ([^\n]*)", c, "frames 5").group(1)
+    if r != want:
+        fail("the Foundation label %r, not %r" % (r, want))
+PAL = "'white drywall' #3"
+m0 = mats()
+if set(m0) != {"0"}:
+    fail("the foundations' materials before: %s" % m0)
+label('click Button "Foundation: the palette entry"', PAL)
+shot("panel")
+# (the current building's; the others' stay none)
+m1 = mats()
+if m1 != m0[1:] + ["3"]:
+    fail("the foundation set from the Ground panel: %s" % m1)
+label('click Button "Foundation: none"', "none")
+if mats() != m0:
+    fail("the foundation set to none: %s" % mats())
+ctrl("z")
+if mats() != m1:
+    fail("none undone: %s" % mats())
+ctrl("z")
+if mats() != m0:
+    fail("the foundation undone: %s" % mats())
+# a second floor at the same lowest Y: both foundations in it, one undo
+step("fp_ground: made", "event fp_ground twin")
+m2 = mats()
+if m2 != m0 + ["0"]:
+    fail("the twin floor's foundation: %s" % m2)
+label('click Button "Foundation: the palette entry"', PAL)
+if mats() != m0[1:] + ["3", "3"]:
+    fail("the foundation on both lowest floors: %s" % mats())
+ctrl("z")
+if mats() != m2:
+    fail("both undone in one: %s" % mats())
+ctrl("z")
+if mats() != m0:
+    fail("the twin floor undone: %s" % mats())
+print("ok: the foundation from the Ground panel (#3, none, both of two lowest floors "
+      "in one undo), its label", flush=True)
 # [FP_SETTINGS_TO_MODES] Exterior's Site over the palette: its North deg
 # typed 100 sets the plan's north as the event did
 send('click Button "Site"', "frames 5")
@@ -310,6 +359,45 @@ shot("cellar")
 cam(52000, 12000, 8000, 315, 35)
 shot("ell")
 
+# 7. [FP_TREELINE_SLOPE] the treeline's foot by direction, the ground's at
+# the disc's edge (200 m round the camera's 10 m cell), and from a low
+# camera up and down the 10 % slope (+X) no sky between lawn and trees
+CX, CZ = 30000, -100000
+cy = round(gy(CX, CZ)) + 1600
+cam(CX, cy, CZ, 90, 0)
+feet = [int(v) for v in step(r"fp_ground: feet ([^\n]*)", "event fp_ground feet").group(1).split()]
+wf = [round(gy(CX + 200000 * math.cos(-math.pi + i * math.pi / 4),
+               CZ + 200000 * math.sin(-math.pi + i * math.pi / 4))) for i in range(8)]
+if len(feet) != 8 or any(abs(a - b) > 20 for a, b in zip(feet, wf)):
+    fail("the treeline's feet: %s, not %s" % (feet, wf))
+print("ok: the treeline's feet by direction %s (-X first, toward +Z): the ground's "
+      "at the disc's edge" % feet, flush=True)
+from PIL import Image
+for name, yaw, i in (("uphill", 90, 4), ("downhill", 270, 0)):
+    cam(CX, cy, CZ, yaw, 0)
+    shot(name)
+    im = Image.open("%s/%s.png" % (t, name)).convert("RGB")
+    W_, H_ = im.size
+    # The trees' colour: the forest's body 3 m over its foot, 200 m ahead
+    fx, fy = px((CX + (200000 if i == 4 else -200000), feet[i] + 3000, CZ))[0]
+    tree = im.getpixel((fx, fy))
+    def near(c):
+        return sum(abs(a - b) for a, b in zip(c, tree)) < 60
+    # (columns clear of the panels) up from the bottom over the green lawn
+    # to the first row near the trees' colour; the three rows past the
+    # lawn must be: a sky or haze row between fails
+    for x in (fx - 100, fx, fx + 100):
+        col = [im.getpixel((x, y)) for y in range(H_)]
+        y = H_ * 3 // 5  # (over the hints at the bottom)
+        while y > 0 and not near(col[y]) and col[y][1] > max(col[y][0], col[y][2]) + 15:
+            y -= 1
+        for y2 in range(y - 2, y + 1):
+            if y < 150 or not near(col[y2]):
+                fail("%s: row %d over the lawn in column %d %s, not the trees' %s"
+                     % (name, y2, x, col[y2], tree))
+print("ok: from 1.6 m up the slope and down it, no sky-coloured row between the "
+      "lawn and the trees", flush=True)
+
 # 6. ten more buildings: the mesh made again, then a camera step's
 cam(120000, 20000, -30000, 0, 30)
 step("Privileges:", "frames 3", 'click DropDownList "fp_mode"', "wait_log 3000 fp_mode open",
@@ -332,5 +420,5 @@ wait "$cli" || fail "the client ($t/f.log)"
 if grep -aq "stack traceback\|Crash: SIG" "$t/f.log"; then
 	fail "$(grep -a -m1 -A5 "stack traceback\|Crash: SIG" "$t/f.log")"
 fi
-[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{hill,cellar,ell,many,site,site_viewing}.png"
+[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{hill,cellar,ell,uphill,downhill,many,panel,site,site_viewing}.png"
 echo "PASS: ground levels: the surface, the foundation, the hole, the panel's labels, an object on the slope; undo, export and import"
