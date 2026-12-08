@@ -3589,7 +3589,18 @@ end
 -- each of keys, from each order a swap of an entry at most (swaps may go
 -- round where a leader must cross another); rows() made for the order
 -- kept; how many crossings
-local function list_order(es, keys, rows)
+-- ([FP_LEADER_LEGS] two entries' leaders as drawn, e.leg's, crossing)
+function E.legs_cross(p, q)
+	for i = 2, #p.leg do
+		for j = 2, #q.leg do
+			if crosses(p.leg[i - 1], p.leg[i], q.leg[j - 1], q.leg[j]) then
+				return true
+			end
+		end
+	end
+	return false
+end
+local function list_order(es, keys, rows, cross)
 	local least, order = math.huge, nil
 	for _, key in ipairs(keys) do
 		table.sort(es, function(p, q)
@@ -3600,7 +3611,8 @@ local function list_order(es, keys, rows)
 			local n, si, sj = 0, nil, nil
 			for i = 1, #es do
 				for j = i + 1, #es do
-					if crosses(es[i].from, es[i].to, es[j].from, es[j].to) then
+					if cross and cross(es[i], es[j]) or not cross and
+							crosses(es[i].from, es[i].to, es[j].from, es[j].to) then
 						n, si, sj = n + 1, si or i, sj or j
 					end
 				end
@@ -5693,21 +5705,28 @@ local function build_lines(y)
 					taken[#taken + 1] = best.l.r
 				end
 			end
-			list_order(es, {"along", "angle"}, rows)
 			-- ([FP_LEADER_LEGS] targets mostly above or below: nested legs, the
-			-- row nearest them the shortest leg to the target nearest the side
-			-- in x, each row further one row's pitch longer, LEG_TM at most)
-			local vx, vz = 0, 0
-			for _, e in ipairs(es) do
-				vx, vz = vx + math.abs(e.to[1] - e.from[1]), vz + math.abs(e.to[2] - e.from[2])
-			end
-			if #es > 1 and vz > vx then
+			-- row nearest them the shortest, each row further one row's pitch
+			-- longer, LEG_TM at most; the order by the leaders as drawn)
+			local function legs()
+				local vx, vz = 0, 0
+				for _, e in ipairs(es) do
+					vx, vz = vx + math.abs(e.to[1] - e.from[1]), vz + math.abs(e.to[2] - e.from[2])
+				end
 				local down = (es[1].to[2] - es[1].from[2]) * b.sz < 0
 				local near = down and es[1] or es[#es]
 				for _, e in ipairs(es) do
-					e.nest = math.min(E.LEG_TM * tm, E.LEG_MIN * tm + math.abs(e.from[2] - near.from[2]))
+					e.nest = #es > 1 and vz > vx and math.min(E.LEG_TM * tm,
+							E.LEG_MIN * tm + math.abs(e.from[2] - near.from[2])) or nil
+				end
+				for _, e in ipairs(es) do
+					e.leg = E.leader_pts(e.from, e.to, -b.sx, tm, e.nest)
 				end
 			end
+			list_order(es, {"along", "angle"}, function()
+				rows()
+				legs()
+			end, E.legs_cross)
 			local n0 = #ticked
 			-- (each entry next to the leaders' side, its lines left aligned)
 			-- ([FP_LEADER_LEGS] one leaving their right side: right aligned, a
