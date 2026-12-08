@@ -615,10 +615,12 @@ end
 local function sym_edge(h, x, z)
 	local s, i = sym_unit(), h.e.ints
 	local rc = i.role == R.board and {0.8, 2, 0.8} or i.role == R.cabinet and {1.2, 1.8, 1}
-	local m = (rc and rc[1] or 1) * s
+	-- ([FP_RUN_TO_JUNCTION] a junction box's disc: 0.6 round 0.8 off)
+	local jb = i.role == R.junction
+	local m = (rc and rc[1] or jb and 0.8 or 1) * s
 	local cx, cz = h.x + h.vx * m, h.z + h.vz * m
 	local dx, dz = x - cx, z - cz
-	local l, t = geom.len(dx, dz), 1.3 * s
+	local l, t = geom.len(dx, dz), (jb and 0.6 or 1.3) * s
 	local back = -(dx * h.vx + dz * h.vz)
 	if rc then
 		local du = math.abs(dx * h.ux + dz * h.uz)

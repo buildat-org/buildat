@@ -1481,11 +1481,14 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 	elseif cmd == "stackclose" then
 		-- [FP_RUN_END_AT_SYMBOL] (electrical_stack_check, on the case's
 		-- south wall, z 0's north face) a stack of two outlets, one 150 mm
-		-- from it (here: the upvalues at their limit)
+		-- from it; [FP_RUN_TO_JUNCTION] a wall junction box's run from a
+		-- ceiling box (here: the upvalues at their limit)
 		build_case({{"Stk lo", R.outlet, 5000, 0, 5000, 1000, 300},
 				{"Stk hi", R.outlet, 5000, 0, 5000, 1000, 1350},
-				{"Stk near", R.outlet, 5150, 0, 5150, 1000, 300}}, {}, {},
-				{{1, "Stk lo", "Stk near", 2}, {1, "Stk hi", "Stk near", 2}}, {}, "stackclose")
+				{"Stk near", R.outlet, 5150, 0, 5150, 1000, 300},
+				{"Stk jb", R.junction, 7000, 0, 7000, 1000, 2000}}, {}, {},
+				{{1, "Stk lo", "Stk near", 2}, {1, "Stk hi", "Stk near", 2},
+				{1, "Living B", "Stk jb", 2}}, {}, "stackclose")
 	elseif cmd == "pdfcase" then
 		-- [FP_PDF_ROOM_SPLIT] (export_pdf_check, on the case and a 9 x 6 m
 		-- hall north of it) the hall's boxes on circuit 1, its lamps'
