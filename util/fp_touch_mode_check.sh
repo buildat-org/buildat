@@ -186,8 +186,10 @@ for l in page[on:]:
             if overlap([x, y, w, h], wr) and k[1] not in ("Start editing", "Stop editing"):
                 over.append(f"{k[0]} \"{k[1]}\" {k[2]}")
             cx, cy = x + w / 2, y + h / 2
-            if ur[0] <= cx < ur[0] + ur[2] and ur[1] <= cy < ur[1] + ur[3] and \
-                    (w < T - 1 or h < T - 1):
+            # (a scrollbar not a tap target: the pane scrolls by a drag;
+            # logged since [FP_PALETTE_NAMES] for the palette's width)
+            if k[0] != "ScrollBar" and ur[0] <= cx < ur[0] + ur[2] and \
+                    ur[1] <= cy < ur[1] + ur[3] and (w < T - 1 or h < T - 1):
                 small.append(f"{k[0]} \"{k[1]}\" {w}x{h}")
         assert not small, f"under the touch size {T} ({m[1]}): {small}"
         assert not over, f"targets over the world {wr} ({m[1]}): {over}"
