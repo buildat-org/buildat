@@ -22,7 +22,7 @@
 # right click (no orbit), by Delete in its drag and right after its press,
 # each undone, and dropped on its neighbour to go (a right press on the +
 # handle still orbits, Delete with no handle pressed deletes the run, which
-# is undone); the Circuits window opened in the Layouts
+# is undone); the Lists window opened in the Layouts
 # window's place. The plan exported, imported into another user directory
 # and the same again; a switch box on the ceiling dragged onto a wall at
 # its height, a box picked by its symbol, a switch clicked off a wall
@@ -34,7 +34,7 @@
 # size; the run labels saying the size over the plan's smallest
 # ([FP_RUN_LABEL_CONDUIT]; a smallest of 18 is 20 mm's).
 # Shots of the Electrical view, of it off, of a run's handles, of the
-# Circuits window's To buy page and of the riser (KEEP_TMP=1 keeps them).
+# Lists window's To buy page, its Sizes page and of the riser (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -123,18 +123,40 @@ C
 	click_at 455 343; echo "frames 5"; echo "event fp_elec sel run_again"
 	echo "keypress Delete"; echo "sync 5000"; echo "event fp_elec where run_deleted"
 	echo "event fp_elec undo"; echo "sync 5000"; echo "event fp_elec where run_undone"
-	# The Layouts window, closed by opening the Circuits window in its
-	# place; its To buy page
+	# The Layouts window, closed by opening the Lists window in its
+	# place; its To buy page; its Sizes page's Cable waste % (10) typed 15, and back
 	cat <<C
 click Button "Ground floor"
 wait_log 5000 Layouts menu shown
 frames 3
-click Button "Circuits"
+click Button "Lists"
 frames 5
 click Button "To buy"
 frames 10
 screenshot $t/circuits.png
 event fp_elec windows
+click Button "Sizes"
+frames 5
+screenshot $t/sizes.png
+click LineEdit "10"
+frames 3
+keypress End
+keydown shift
+keypress Home
+keyup shift
+text 15
+keypress Return
+sync 5000
+event fp_elec windows
+click LineEdit "15"
+frames 3
+keypress End
+keydown shift
+keypress Home
+keyup shift
+text 10
+keypress Return
+sync 5000
 C
 }
 # A switch box on the ceiling 300 mm off the west wall (as a click beside a
@@ -489,8 +511,10 @@ assert "fp elec sel run_again: run SJ-Outlet S\n" in log, "the run selected agai
 assert where("run_deleted") == {k: v for k, v in before.items() if k != "run SJ-Outlet S"}, where("run_deleted")
 assert where("run_undone") == before, where("run_undone")
 assert re.findall(r"fp elec: run points(: [^\n]*| done)", log) == [" done"] * 6
-# The Circuits window opened in the Layouts window's place
-assert "fp elec windows: layouts false, circuits true" in log
+# The Lists window opened in the Layouts window's place; the Sizes
+# page's field sets the plan's setting
+assert "fp elec windows: layouts false, circuits true, waste 10\n" in log
+assert "fp elec windows: layouts false, circuits true, waste 15\n" in log
 # The ceiling switch: SW W picked by its symbol; SW C dragged onto the west
 # wall at its role's height, its run kept; a switch clicked in the room
 # refused, nothing placed
@@ -573,4 +597,4 @@ print("%d runs and %d switch boxes as counted by hand; the refusals' reasons; un
 		(len(want), len(boxes)))
 PY
 echo "PASS: the electrical case derived and listed as counted by hand, the refusals, the drags, undo, export and import"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/electrical.png, $t/plain.png, $t/handles.png, $t/circuits.png, $t/riser.png, $t/conduit.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/electrical.png, $t/plain.png, $t/handles.png, $t/circuits.png, $t/sizes.png, $t/riser.png, $t/conduit.png"; fi

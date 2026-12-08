@@ -156,7 +156,7 @@ frames 5
 event fp_elec probe f_all
 event fp_elec shown view S(A): group A
 event fp_elec shown view C: Kitchen 1 + Kitchen 2
-click Button "Circuits"
+click Button "Lists"
 frames 5
 click Button "Signals"
 frames 5

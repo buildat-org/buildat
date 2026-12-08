@@ -92,7 +92,7 @@ M.sh = SH
 SH.TOUCH = 48
 local PAD = 6
 local TITLES = {tools = "Tools", palette = "Palette", props = "Properties",
-	layouts = "Layouts", circuits = "Circuits"}
+	layouts = "Layouts", circuits = "Lists"}
 local PANES = {"tools", "palette", "props", "layouts", "circuits", "dialog"}
 -- (viewing's: "filter" is the props pane showing Select's filter)
 local SHEETS = {"props", "filter", "palette", "layouts", "circuits", "tools",

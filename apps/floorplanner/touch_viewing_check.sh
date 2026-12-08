@@ -433,9 +433,9 @@ send("event fp_elec view 3000 2250 %d select" % SPAN, "frames 10")
 p = mark()
 send('tap Button "shell more"', "frames 5")
 wait_log(r"fp shell: the \.\.\. menu shown at", 10, p)
-ci = [e for e in targets("mc") if e[0] == "Button" and e[1] == "Circuits"]
+ci = [e for e in targets("mc") if e[0] == "Button" and e[1] == "Lists"]
 send('tap Button "shell more"', "frames 5")
-check(len(ci) == 1 and ci[0][3] > BH, "the ... menu's Circuits over the world: %s" % ci)
+check(len(ci) == 1 and ci[0][3] > BH, "the ... menu's Lists over the world: %s" % ci)
 cx, cy = ci[0][2] + ci[0][4] // 2, ci[0][3] + ci[0][5] // 2
 # (the plan's 3000 7000, on the run, under it)
 mw = world()
@@ -446,7 +446,7 @@ send(mv, "frames 10")
 p = mark()
 mouse_tap(cx, cy)
 check(wait_log(r"fp shell: selected \d+ \((\w+)\)", 10, p)[1] == "erun",
-      "the run under the menu's Circuits (%d %d) tapped with no menu: selected" % (cx, cy))
+      "the run under the menu's Lists (%d %d) tapped with no menu: selected" % (cx, cy))
 send(mv, "frames 10")
 p = mark()
 send('tap Button "shell more"', "frames 5")
@@ -454,11 +454,11 @@ wait_log(r"fp shell: the \.\.\. menu: ", 10, p)
 mouse_tap(cx, cy)
 wait_log("fp shell: the circuits sheet", 10, p)
 send("frames 10")
-d = sheet("Circuits", p)
+d = sheet("Lists", p)
 send("event fp_elec sel mt")
 s = wait_log(r"fp elec sel mt: ([^\n]*)", 10, p)[1]
 check(s == "none" and "fp shell: selected" not in text()[p:],
-      "the menu's Circuits tapped over the run: Circuits shown, nothing selected (%s)" % s)
+      "the menu's Lists tapped over the run: Lists shown, nothing selected (%s)" % s)
 send("screenshot %s/circuits.png" % out)
 # (read-only: a field's tap focuses nothing and sends nothing)
 def circuit_fields(tag):
@@ -486,7 +486,7 @@ send('tap Button "shell more"', "frames 5")
 ml = wait_log(r"fp shell: the \.\.\. menu: ([^\n]*)", 10, p)[1]
 send("frames 5", "screenshot %s/more.png" % out)
 print("the ... menu:", ml)
-check(ml == "Details, Filter, View, Layouts, Circuits, Tools, Menu", "the ... menu's sheets")
+check(ml == "Details, Filter, View, Layouts, Lists, Tools, Menu", "the ... menu's sheets")
 send('tap Button "shell more"', "frames 5")
 
 # The corner: a selection without a sheet: the bar; Details up: Properties

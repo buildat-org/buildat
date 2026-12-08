@@ -90,7 +90,7 @@ tap Button "shell more"
 frames 5
 tap Button "menu Tools"
 frames 10
-tap Button "Circuits*"
+tap Button "Lists*"
 wait_log 5000 fp shell: the circuits pane
 frames 10
 event fp_touch_targets circuits
@@ -137,9 +137,9 @@ win = re.search(r"fp shell: the windows at circuits (\d+) (\d+) (\d+) (\d+) \(ci
 assert win and int(win[2]) >= ui_y, (win and win[0], ui_y)
 # The Signals page ([FP_ELEC_SIGNALS_TAB]): its tabs inside the 412 px pane
 tg = re.search(r"fp shell: touch targets \(signals\): ([^\n]*)", log)[1]
-tabs = re.findall(r'Button "(Circuits|To buy|Signals|Warnings[^"]*)" (-?\d+) (-?\d+) (\d+) (\d+)', tg)
+tabs = re.findall(r'Button "(Circuits|To buy|Signals|Sizes|Warnings[^"]*)" (-?\d+) (-?\d+) (\d+) (\d+)', tg)
 print("the Signals page's tabs:", tabs)
-assert "Signals" in [b[0] for b in tabs], tabs
+assert {"Signals", "Sizes"} <= {b[0] for b in tabs}, tabs
 assert all(int(b[1]) >= 0 and int(b[1]) + int(b[3]) <= 412 for b in tabs), tabs
 print(f"kept: run {kept[0][1]}, view, circuits; N unmarked, the legend on; the Circuits pane at {win[1]} {win[2]} {win[3]} {win[4]}")
 PY

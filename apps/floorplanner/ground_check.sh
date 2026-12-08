@@ -206,6 +206,16 @@ step("fp_ground: panel SW SE NE NW E W N S", 'click Button "Ground"', "frames 5"
 step("fp_ground: panel SE NE NW SW N S W E", "event fp_ground set north 100", "frames 10")
 step("fp_ground: panel SW SE NE NW E W N S", "event fp_ground set north 0", "frames 10")
 print("ok: the Ground panel's corners and sides turn with north", flush=True)
+# [FP_SETTINGS_TO_MODES] Exterior's Site over the palette: its North deg
+# typed 100 sets the plan's north as the event did
+send('click Button "Site"', "frames 5")
+shot("site")
+step("fp_ground: panel SE NE NW SW N S W E", 'click LineEdit "0" 200 150', "frames 3",
+     "keypress End", "keydown shift", "keypress Home", "keyup shift", "text 100",
+     "keypress Return", "frames 10")
+step("fp_ground: panel SW SE NE NW E W N S", "event fp_ground set north 0", "frames 10")
+send('click Button "Site"', "frames 5")
+print("ok: Exterior's Site's North deg sets the plan's north", flush=True)
 
 # 4. objects on the slope: north of the house, then at a shallow angle
 # south of it (10 m off, the eye 1.6 m up)
@@ -299,5 +309,5 @@ wait "$cli" || fail "the client ($t/f.log)"
 if grep -aq "stack traceback\|Crash: SIG" "$t/f.log"; then
 	fail "$(grep -a -m1 -A5 "stack traceback\|Crash: SIG" "$t/f.log")"
 fi
-[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{hill,cellar,ell,many}.png"
+[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{hill,cellar,ell,many,site}.png"
 echo "PASS: ground levels: the surface, the foundation, the hole, the panel's labels, an object on the slope; undo, export and import"

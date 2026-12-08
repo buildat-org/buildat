@@ -68,6 +68,145 @@ do
 	end
 	E.fit_pause = fit
 
+	-- An int of the plan's settings as a field
+	local function plan_int(w, label, name)
+		panel.field(w, label, settings()[name], function(t)
+			local v = tonumber(t)
+			if v then
+				send({{op = "set", ent = {id = E.doc.settings().id,
+						ints = {[name] = math.floor(v + 0.5)}}}})
+			end
+		end)
+	end
+	-- [FP_SETTINGS_TO_MODES] Electrical's Lists window's Sizes page
+	function E.elec_sizes(w)
+		local old = panel.view_only
+		panel.view_only = not E.doc.can("edit")
+		-- [FP_ELECTRICAL] New boxes' heights, the floor to their middle; a
+		-- junction box's under the ceiling
+		for _, f in ipairs({{"Switch box mm", "el_h_switch"},
+				{"Outlet box mm", "el_h_outlet"}, {"Device box mm", "el_h_device"},
+				{"Equipment box mm", "el_h_equipment"}, {"Board mm", "el_h_board"},
+				{"Wall lamp box mm", "el_h_wall_lamp"},
+				{"Junction under ceiling mm", "el_h_junction"},
+				{"Smallest conduit mm", "el_conduit_d"},
+				{"Largest conduit mm", "el_conduit_max"},
+				{"Cable slack a box end mm", "el_slack"}, {"Cable waste %", "el_waste"}}) do
+			plan_int(w, f[1], f[2])
+		end
+		panel.view_only = old
+	end
+	-- [FP_SETTINGS_TO_MODES] Exterior's Site section (out of Plan
+	-- settings); again rebuilds what it is in
+	function E.site_fields(w, again)
+		local st = settings()
+		local sid = E.doc.settings().id
+		local edit = E.doc.can("edit")
+		local old = panel.view_only
+		panel.view_only = not edit
+		-- The trees on the horizon (PBR): their height over their
+		-- distance, 15 m at 200 m being 7.5
+		panel.field(w, "Treeline %", st.treeline / 10, function(t)
+			local v = tonumber(t)
+			if v and v >= 0 then
+				send({{op = "set", ent = {id = sid,
+						ints = {treeline = math.floor(v * 10 + 0.5)}}}})
+			end
+		end)
+		-- **The site and the moment the 3D view is lit for**
+		-- ([FP_DAYLIGHT]): north, with where it is now said beside it
+		-- -- where the camera points in 3D, where north is on the
+		-- screen in the plan view -- the latitude, the date and the
+		-- hour, a time-lapse and the ground
+		local dl = M.daylight
+		local nr = panel.row(w)
+		panel.field(nr, "North deg", st.north, function(t)
+			local v = tonumber(t)
+			if v then
+				send({{op = "set", ent = {id = sid,
+						ints = {north = math.floor(v + 0.5) % 360}}}})
+			end
+		end)
+		local where
+		if S.view == "2d" then
+			where = "North is at " .. dl.north_clock(st.north) .. " o'clock"
+		else
+			local fx, _, fz = geom.rot(0, 0, 1, S.pitch, S.yaw, 0)
+			where = "Pointing " .. dl.compass(st.north, fx, fz)
+		end
+		panel.label(nr, where)
+		plan_int(w, "Latitude deg", "latitude")
+		-- The moment: saved, which only editing changes, or this
+		-- client's own, which anyone does
+		local temp = S.sun_temp ~= nil and S.sun_temp.plan == E.doc.plan_name
+		panel.view_only = false
+		panel.dropdown(w, "Daylight", {{"Saved", false},
+				{"Temporary", true}}, temp, function(v)
+			if v then
+				S.sun_temp = {plan = E.doc.plan_name, day = M.plan_day(),
+						minute = math.floor(M.plan_minute()),
+						lapse = st.lapse, ground = st.ground, sky = st.sky}
+			else
+				S.sun_temp = nil
+			end
+			S.dirty = true
+			again()
+		end)
+		panel.view_only = not edit and not temp
+		local sun = M.sun()
+		local function set_ints(ints)
+			if temp then
+				for k, v in pairs(ints) do
+					S.sun_temp[k] = v
+				end
+				S.dirty = true
+			else
+				send({{op = "set", ent = {id = sid, ints = ints}}})
+			end
+		end
+		-- A date or an hour typed in takes over from the real clock
+		panel.field(w, "Date (d.m.)", dl.date_text(M.plan_day()), function(t)
+			local d = dl.parse_date(t)
+			if d then
+				set_ints({day = d, minute = math.floor(M.plan_minute()),
+						lapse = sun.lapse == -2 and 0 or sun.lapse})
+			end
+		end)
+		local tr = panel.row(w)
+		panel.field(tr, "Time (h:mm)", dl.time_text(math.floor(M.plan_minute())),
+				function(t)
+			local m = dl.parse_time(t)
+			if m then
+				set_ints({minute = m, day = M.plan_day(),
+						lapse = sun.lapse < 0 and 0 or sun.lapse})
+			end
+		end)
+		-- The time-lapse goes on from the hour and date it shows now
+		-- A dropdown's choice shows before the plan comes back with it,
+		-- as the grid's
+		local function choose(ints)
+			set_ints(ints)
+			if not temp then
+				for k, v in pairs(ints) do
+					st[k] = v
+				end
+			end
+			again()
+		end
+		panel.dropdown(tr, "Time-lapse", dl.LAPSES, sun.lapse, function(v)
+			choose({lapse = v, minute = math.floor(M.plan_minute()),
+					day = M.plan_day()})
+		end)
+		local gr = panel.row(w)
+		panel.dropdown(gr, "Ground", dl.GROUNDS, sun.ground, function(v)
+			choose({ground = v})
+		end)
+		panel.dropdown(gr, "Sky", dl.SKIES, sun.sky or 0, function(v)
+			choose({sky = v})
+		end)
+		panel.view_only = old
+	end
+
 	-- **The plan's settings**, everyone's in it (user: out of the
 	-- properties panel, which is for the selection and the tools, and a
 	-- page of their own). A viewer gets the export.
@@ -77,15 +216,6 @@ do
 		local st = settings()
 		local sid = E.doc.settings().id
 		local edit = E.doc.can("edit")
-		local function plan_int(label, name)
-			panel.field(w, label, st[name], function(t)
-				local v = tonumber(t)
-				if v then
-					send({{op = "set", ent = {id = sid,
-							ints = {[name] = math.floor(v + 0.5)}}}})
-				end
-			end)
-		end
 		-- The plan's own, which a viewer reads
 		panel.view_only = not edit
 		do
@@ -99,120 +229,11 @@ do
 				st.grid = g
 				plan_settings_page()
 			end)
-			plan_int("Ceiling mm", "ceiling")
-			plan_int("Plan cut mm", "cut")
-		-- [FP_ELECTRICAL] New boxes' heights, the floor to their middle; a
-		-- junction box's under the ceiling
-		for _, f in ipairs({{"Switch box mm", "el_h_switch"},
-				{"Outlet box mm", "el_h_outlet"}, {"Device box mm", "el_h_device"},
-				{"Equipment box mm", "el_h_equipment"}, {"Board mm", "el_h_board"},
-				{"Wall lamp box mm", "el_h_wall_lamp"},
-				{"Junction box under the ceiling mm", "el_h_junction"},
-				{"Smallest conduit mm", "el_conduit_d"},
-				{"Largest conduit mm", "el_conduit_max"},
-				{"Cable slack a box end mm", "el_slack"}, {"Cable waste %", "el_waste"}}) do
-			plan_int(f[1], f[2])
-		end
-			-- The trees on the horizon (PBR): their height over their
-			-- distance, 15 m at 200 m being 7.5
-			panel.field(w, "Treeline %", st.treeline / 10, function(t)
-				local v = tonumber(t)
-				if v and v >= 0 then
-					send({{op = "set", ent = {id = sid,
-							ints = {treeline = math.floor(v * 10 + 0.5)}}}})
-				end
-			end)
-			-- **The site and the moment the 3D view is lit for**
-			-- ([FP_DAYLIGHT]): north, with where it is now said beside it
-			-- -- where the camera points in 3D, where north is on the
-			-- screen in the plan view -- the latitude, the date and the
-			-- hour, a time-lapse and the ground
-			local dl = M.daylight
-			local nr = panel.row(w)
-			panel.field(nr, "North deg", st.north, function(t)
-				local v = tonumber(t)
-				if v then
-					send({{op = "set", ent = {id = sid,
-							ints = {north = math.floor(v + 0.5) % 360}}}})
-				end
-			end)
-			local where
-			if S.view == "2d" then
-				where = "North is at " .. dl.north_clock(st.north) .. " o'clock"
-			else
-				local fx, _, fz = geom.rot(0, 0, 1, S.pitch, S.yaw, 0)
-				where = "Pointing " .. dl.compass(st.north, fx, fz)
-			end
-			panel.label(nr, where)
-			plan_int("Latitude deg", "latitude")
-			-- The moment: saved, which only editing changes, or this
-			-- client's own, which anyone does
-			local temp = S.sun_temp ~= nil and S.sun_temp.plan == E.doc.plan_name
-			panel.view_only = false
-			panel.dropdown(w, "Daylight", {{"Saved", false},
-					{"Temporary", true}}, temp, function(v)
-				if v then
-					S.sun_temp = {plan = E.doc.plan_name, day = M.plan_day(),
-							minute = math.floor(M.plan_minute()),
-							lapse = st.lapse, ground = st.ground, sky = st.sky}
-				else
-					S.sun_temp = nil
-				end
-				S.dirty = true
-				plan_settings_page()
-			end)
-			panel.view_only = not edit and not temp
-			local sun = M.sun()
-			local function set_ints(ints)
-				if temp then
-					for k, v in pairs(ints) do
-						S.sun_temp[k] = v
-					end
-					S.dirty = true
-				else
-					send({{op = "set", ent = {id = sid, ints = ints}}})
-				end
-			end
-			-- A date or an hour typed in takes over from the real clock
-			panel.field(w, "Date (d.m.)", dl.date_text(M.plan_day()), function(t)
-				local d = dl.parse_date(t)
-				if d then
-					set_ints({day = d, minute = math.floor(M.plan_minute()),
-							lapse = sun.lapse == -2 and 0 or sun.lapse})
-				end
-			end)
-			local tr = panel.row(w)
-			panel.field(tr, "Time (h:mm)", dl.time_text(math.floor(M.plan_minute())),
-					function(t)
-				local m = dl.parse_time(t)
-				if m then
-					set_ints({minute = m, day = M.plan_day(),
-							lapse = sun.lapse < 0 and 0 or sun.lapse})
-				end
-			end)
-			-- The time-lapse goes on from the hour and date it shows now
-			-- A dropdown's choice shows before the plan comes back with it,
-			-- as the grid's
-			local function choose(ints)
-				set_ints(ints)
-				if not temp then
-					for k, v in pairs(ints) do
-						st[k] = v
-					end
-				end
-				plan_settings_page()
-			end
-			panel.dropdown(tr, "Time-lapse", dl.LAPSES, sun.lapse, function(v)
-				choose({lapse = v, minute = math.floor(M.plan_minute()),
-						day = M.plan_day()})
-			end)
-			local gr = panel.row(w)
-			panel.dropdown(gr, "Ground", dl.GROUNDS, sun.ground, function(v)
-				choose({ground = v})
-			end)
-			panel.dropdown(gr, "Sky", dl.SKIES, sun.sky or 0, function(v)
-				choose({sky = v})
-			end)
+			plan_int(w, "Ceiling mm", "ceiling")
+			plan_int(w, "Plan cut mm", "cut")
+			-- [FP_SETTINGS_TO_MODES] The rest where they are used
+			panel.label(w, "Site: in Exterior's Site, over the palette")
+			panel.label(w, "Electrical sizes: in Electrical's Lists, Sizes")
 			panel.view_only = not edit
 			-- **The branch point** ([FP_GHOST]): the plan as it was, or
 			-- another plan imported as that, drawn faded under it in 2D
