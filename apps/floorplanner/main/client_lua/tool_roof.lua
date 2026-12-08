@@ -8,7 +8,9 @@
 -- the plan view in the Exterior mode (E.roof_overlay), its properties
 -- (E.roof_props), and Exterior's Roof tool: a drag off a part draws a new
 -- one (its corners snapped as a room's), a click on one selects it, a drag
--- of the selected one moves it; Del deletes it (editor.lua's
+-- of the selected one from near a corner or an edge resizes it there
+-- ([FP_ROOF_HANDLES], handles drawn in 2D), from its middle moves it; Del
+-- deletes it (editor.lua's
 -- delete_selected).
 -- simplified: no hip roofs, dormers or gable openings; the Select tool
 -- does not pick parts (the Roof tool does, as Electrical's tools pick
@@ -262,6 +264,49 @@ local function part_at(x, z)
 	return found
 end
 
+-- [FP_ROOF_HANDLES] The selected part's handles in the plan view: its
+-- wall line's corners and edge middles; sx, sz which side each moves (-1
+-- the low, 1 the high, 0 none)
+local function handles(i)
+	local a, b, c, d = rect(i)
+	local out = {}
+	for sz = -1, 1 do
+		for sx = -1, 1 do
+			if sx ~= 0 or sz ~= 0 then
+				out[#out + 1] = {x = sx < 0 and a or sx > 0 and c or (a + c) / 2,
+						z = sz < 0 and b or sz > 0 and d or (b + d) / 2, sx = sx, sz = sz}
+			end
+		end
+	end
+	return out
+end
+
+-- The selected part's corner or edge at x, z (2D only: 3D draws no
+-- handles): the user, "rarely you're moving the whole roof part and more
+-- often a corner of it": a corner or an edge within 15% of the part's
+-- size (1 m at most) plus a handle's size; only the inner area moves it
+local function handle_at(x, z)
+	local e = S.view == "2d" and S.primary and S.sel[S.primary] == "roof" and
+			E.doc.ents[S.primary]
+	if not (x and e) then
+		return nil
+	end
+	local a, b, c, d = rect(e.ints)
+	local r = E.snap_radius()
+	if x < a - r or x > c + r or z < b - r or z > d + r then
+		return nil
+	end
+	local function side(v, lo, hi)
+		local zone = math.min(0.15 * (hi - lo), 1000) + r
+		if v - lo < zone and v - lo <= hi - v then
+			return -1
+		end
+		return hi - v < zone and 1 or 0
+	end
+	local sx, sz = side(x, a, c), side(z, b, d)
+	return (sx ~= 0 or sz ~= 0) and {id = e.id, sx = sx, sz = sz} or nil
+end
+
 local function select(id)
 	S.sel, S.sel_face, S.primary = {}, {}, id
 	if id then
@@ -283,7 +328,11 @@ end
 E.tools.roof = {
 	label = "Roof",
 	press = function()
-		local r = part_at(cursor_floor())
+		local x, z = cursor_floor()
+		if handle_at(x, z) then
+			return
+		end
+		local r = part_at(x, z)
 		select(r and r.id)
 		log:info("fp roof: " .. (r and "selected " .. r.id or "none selected"))
 	end,
@@ -291,7 +340,33 @@ E.tools.roof = {
 		if not E.doc.can("edit") then
 			return nil
 		end
-		-- (the selected part moves; on another one a new part is drawn)
+		-- (a handle resizes; the selected part moves; on another one a new
+		-- part is drawn)
+		local h = handle_at(S.press.x, S.press.z)
+		if h then
+			local i = E.doc.ents[h.id].ints
+			local a, b, c, e = rect(i)
+			local qx, qz = press_point()
+			return {kind = "roof_size", id = h.id, x0 = a, z0 = b, x1 = c, z1 = e,
+					update = function(d)
+				-- (by the snapped pointer's move: from a corner itself, to
+				-- where it snaps)
+				local px, pz = snapped_point(nil)
+				if px and qx then
+					local dx, dz = px - qx, pz - qz
+					if h.sx < 0 then d.x0 = a + dx elseif h.sx > 0 then d.x1 = c + dx end
+					if h.sz < 0 then d.z0 = b + dz elseif h.sz > 0 then d.z1 = e + dz end
+				end
+			end, finish = function(d)
+				if not E.doc.ents[d.id] or small(d) then
+					return
+				end
+				local x0, z0, x1, z1 = rect(d)
+				send({{op = "set", ent = {id = d.id, ints = {x0 = math.floor(x0 + 0.5),
+						z0 = math.floor(z0 + 0.5), x1 = math.floor(x1 + 0.5),
+						z1 = math.floor(z1 + 0.5)}}}})
+			end}
+		end
 		local r = part_at(S.press.x, S.press.z)
 		if r and S.sel[r.id] then
 			return {kind = "roof_move", id = r.id, dx = 0, dz = 0, update = function(d)
@@ -344,10 +419,14 @@ E.tools.roof = {
 	guide = function(g, hl)
 		local x, z = cursor_floor()
 		local r = part_at(x, z)
-		g.left = r and S.sel[r.id] and "drag: move the roof part" or r and
-				"select the roof part; drag: a new one" or "drag: a roof part's rectangle"
+		local h = handle_at(x, z)
+		g.left = h and (h.sx ~= 0 and h.sz ~= 0 and "drag: move the corner" or
+				"drag: move the edge") or
+				r and S.sel[r.id] and "drag: move it" or
+				r and "click: select it; drag: draw a new part" or "drag: draw a part"
 		-- ([FP_TOUCH_NO_HOVER_GUIDE])
-		g.note = S.touch and "Drag a roof part's rectangle, tap one to select it" or nil
+		g.note = S.touch and "Drag: draw a part; tap one: select it; the selected one: " ..
+				"drag its corners or edges to resize it, its middle to move it" or nil
 		if x and not r then
 			local sx, sz = snapped_point(nil)
 			if sx then
@@ -356,6 +435,36 @@ E.tools.roof = {
 		end
 	end,
 }
+
+-- The handles drawn as a selected electrical run's ([FP_TOUCH_RUN_HANDLES]):
+-- 6 px squares with a pointer; by touch 20 CSS pixels across, a CSS
+-- pixel's stroke edged in white
+local function handle_marks(line, i)
+	local k = E.mm_per_px()
+	local h, w = 6 * k, 1
+	if S.touch then
+		local u = buildat.display_density()
+		h, w = 10 * u * k, math.max(1, math.floor(u + 0.5))
+	end
+	local function square(p, col, sw)
+		for t = 0, sw - 1 do
+			local o = h + (t - (sw - 1) / 2) * k
+			local q = {{p.x - o, p.z - o}, {p.x + o, p.z - o}, {p.x + o, p.z + o},
+					{p.x - o, p.z + o}}
+			for j = 1, 4 do
+				local a, b = q[j], q[j % 4 + 1]
+				line(a[1], a[2], b[1], b[2], col)
+			end
+		end
+	end
+	local hs = handles(i)
+	for _, p in ipairs(S.touch and hs or {}) do
+		square(p, magic.Color(1, 1, 1), 3 * w)
+	end
+	for _, p in ipairs(hs) do
+		square(p, SEL_COL, w)
+	end
+end
 
 -- The plan view's, in the Exterior mode: each part's outline with its
 -- overhang and a gable's ridge, dashed; the selected one's solid; the drag
@@ -369,6 +478,8 @@ function E.roof_overlay(line, dashed)
 		local x0, z0, x1, z1 = rect(i)
 		if d and d.kind == "roof_move" and d.id == r.id then
 			x0, z0, x1, z1 = x0 + d.dx, z0 + d.dz, x1 + d.dx, z1 + d.dz
+		elseif d and d.kind == "roof_size" and d.id == r.id then
+			x0, z0, x1, z1 = rect(d)
 		end
 		local o = i.overhang
 		local pts = {{x0 - o, z0 - o}, {x1 + o, z0 - o}, {x1 + o, z1 + o}, {x0 - o, z1 + o}}
@@ -381,6 +492,9 @@ function E.roof_overlay(line, dashed)
 			dashed(pts, ROOF_COL)
 		end
 		dashed({{x0, z0}, {x1, z0}, {x1, z1}, {x0, z1}}, ROOF_COL)
+		if S.sel[r.id] and S.tool == "roof" then
+			handle_marks(line, {x0 = x0, z0 = z0, x1 = x1, z1 = z1})
+		end
 		if i.shape == 0 then
 			if i.axis == 0 then
 				dashed({{x0 - o, (z0 + z1) / 2}, {x1 + o, (z0 + z1) / 2}}, ROOF_COL)
@@ -405,7 +519,8 @@ function E.roof_props(props, sel, heading, set, int_field, delete_selected)
 			return false
 		end
 		panel.label(props, "Roof: drag a rectangle over the top floor,")
-		panel.label(props, "click a part to select it, drag it to move")
+		panel.label(props, "click a part to select it; drag the selected")
+		panel.label(props, "one's corners or edges to resize, middle to move")
 		return true
 	end
 	local i, id = sel.ints, sel.id
@@ -480,6 +595,10 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 		M.pick_view("2d")
 		S.cx, S.cz, S.span, S.dirty = v[1], v[2], v[3], true
 		log:info("fp_roof: view")
+		return
+	end
+	if p == "guide" then
+		log:info("fp_roof: guide: " .. settings().grid .. " " .. (S.guide and S.guide.left or ""))
 		return
 	end
 	if p == "thin" then
