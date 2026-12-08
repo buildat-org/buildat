@@ -1529,6 +1529,18 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		build_case({{"Small A", R.ceiling, 26750, 1000}, {"Small B", R.ceiling, 28500, 1000},
 			{"Small C", R.ceiling, 30250, 1000}}, {}, {}, {{19, "Small A", "Small B", 2},
 			{19, "Small A", "Small C", 2}}, {}, "sharecase")
+	elseif cmd == "splitcase" then
+		-- [FP_PDF_EXIT_COLUMN_SPLIT] (export_pdf_check, room 9 (40..42 m x 0..4
+		-- m) and room 10 east of it) lamps 400, 1900, 2050 and 3600 mm north in
+		-- room 9, each a run on 20..23 east out of it, level to 46 m, then to
+		-- its lamp in room 10: two starts far apart, two close
+		local boxes, runs = {}, {}
+		for k, z in ipairs({400, 1900, 2050, 3600}) do
+			boxes[#boxes + 1] = {"Split " .. k, R.ceiling, 41000, z}
+			boxes[#boxes + 1] = {"Far " .. k, R.ceiling, 51000, 200 + 400 * k}
+			runs[#runs + 1] = {19 + k, "Split " .. k, "Far " .. k, 2, nil, nil, {46000, z}}
+		end
+		build_case(boxes, {}, {}, runs, {}, "splitcase")
 	elseif cmd == "warncase" then
 		build_case(WARN_BOXES, WARN_CONTROLS, WARN_CIRCUITS, WARN_RUNS, WARN_SETS)
 	elseif cmd == "phase3case" then
