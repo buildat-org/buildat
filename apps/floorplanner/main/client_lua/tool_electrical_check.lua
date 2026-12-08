@@ -1615,6 +1615,37 @@ function E.check_boardcut(arg)
 	end
 end
 
+-- [FP_CIRCUIT_LABELS] ("circlab size": the case's Desk 1-Desk 2 a size
+-- over its circuit's) Circuit 3's runs' labels as drawn: the over and
+-- conductor lines, a cut run's its mark's text
+function E.check_circlab(arg)
+	if arg == "size" then
+		for _, r in ipairs(doc().of_type("erun")) do
+			if r.ints.a == by_name("Desk 1").id and r.ints.b == by_name("Desk 2").id then
+				return send({{op = "set", ent = {id = r.id, ints = {section = 3}}}}, done("circlab"))
+			end
+		end
+	end
+	E.elec_overlay(function() end, function() end)
+	local d, out, lts = doc(), {}, label_text()
+	local L = E.elec_collect(settings(), mm_per_px())
+	for _, e in ipairs(d.of_type("erun")) do
+		if d.ents[e.ints.circuit].ints.number == 3 then
+			local lt, mark = lts[e.id] or {}, "-"
+			for _, t in ipairs(L.texts) do
+				mark = t[9] == e.id and t[11] == "stub" and t[3]:find(" ") and t[3] or mark
+			end
+			out[#out + 1] = string.format("fp elec circlab %s: %s-%s: over '%s' cond '%s' mark '%s'", arg,
+					el.box_name(d.ents, e.ints.a), el.box_name(d.ents, e.ints.b),
+					(lt.over or "-"):gsub("\n", "|"), lt.cond or "-", mark)
+		end
+	end
+	table.sort(out)
+	for _, l in ipairs(out) do
+		log:info(l)
+	end
+end
+
 magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 	local cmd, arg = ev:GetString("Param"):match("^(%S+) ?(.*)$")
 	if cmd == "case" then
@@ -1710,6 +1741,16 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		boxes[#boxes + 1] = {"Loop D", R.ceiling, 50300, 50}
 		runs[#runs + 1] = {34, "Loop C", "Loop D", 2, nil, nil, {49500, 3600, 49500, -1600}}
 		build_case(boxes, {}, {}, runs, {}, "splitcase")
+	elseif cmd == "circsplit" then
+		-- [FP_CIRCUIT_LABELS] (export_pdf_check, room 13 at 70 m, before the
+		-- el_cut 1 export) circuit 41 from the board to CJ in room 1, on to
+		-- two pieces in room 13: X1-Y1-Z1 (Y1-Z1 a size over) and X2-Y2
+		build_case({{"CJ", R.junction, 5000, 3500}, {"X1", R.ceiling, 71000, 1000},
+			{"Y1", R.ceiling, 71000, 3000}, {"Z1", R.ceiling, 72000, 3000},
+			{"X2", R.ceiling, 73000, 3000}, {"Y2", R.ceiling, 73000, 1000}}, {},
+			{{41, "Split circuit", {}}}, {{41, "Main board", "CJ", 2}, {41, "CJ", "X1", 2},
+			{41, "CJ", "X2", 2}, {41, "X1", "Y1", 2}, {41, "Y1", "Z1", 2, {section = 3}},
+			{41, "X2", "Y2", 2}}, {}, "circsplit")
 	elseif cmd == "stepcase" then
 		-- [FP_PDF_SCALE_STEPS] (export_pdf_check, rooms 11 and 12 at 60 m,
 		-- after the ninth export) a lamp in each, so each has a page
@@ -2312,6 +2353,8 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		end
 	elseif cmd == "boardcut" then
 		E.check_boardcut(arg)
+	elseif cmd == "circlab" then
+		E.check_circlab(arg)
 	elseif cmd == "settings" then
 		-- The View panel's settings, for a round trip
 		-- (viewing: and the plan's own after "plan:", a viewer's own over them)

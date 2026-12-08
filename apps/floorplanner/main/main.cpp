@@ -366,6 +366,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		// [FP_BOARD_RUN_CUT] a main board's runs drawn as a stub at each
 		// end with arrowheads: 1 on, 0 whole
 		{"el_cut", 0, 1, 1},
+		// [FP_CIRCUIT_LABELS] a circuit's wire size said once a sheet: 1
+		// on, 0 on every run
+		{"el_one_size", 0, 1, 1},
 		{"el_circuit", -2, 999, 0},
 		// Existing parts (a renovation's): 0 drawn as the rest, 1 grey, 2
 		// hidden (existing boxes and fully existing runs)

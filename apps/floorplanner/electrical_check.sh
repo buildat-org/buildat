@@ -290,6 +290,9 @@ event fp_elec viewset el_labels 6
 wait_log 5000 fp elec: viewset el_labels 6
 event fp_elec viewset el_cut 0
 wait_log 5000 fp elec: viewset el_cut 0
+# ([FP_CIRCUIT_LABELS] every run's size labelled)
+event fp_elec viewset el_one_size 0
+wait_log 5000 fp elec: viewset el_one_size 0
 event fp_elec view 4500 3500 9000 select
 sync 5000
 frames 3

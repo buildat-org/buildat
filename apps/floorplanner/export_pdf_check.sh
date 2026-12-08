@@ -209,8 +209,11 @@ sync 5000
 event fp_elec look before 0
 event fp_elec case
 wait_log 10000 fp elec: case
-# ([FP_BOARD_RUN_CUT] the board runs whole: the exits and their labels as before)
+# ([FP_BOARD_RUN_CUT] the board runs whole: the exits and their labels as before;
+# [FP_CIRCUIT_LABELS] every run's size)
 event fp_elec viewset el_cut 0
+sync 5000
+event fp_elec viewset el_one_size 0
 sync 5000
 event fp_elec pdfcase
 wait_log 10000 fp elec: pdfcase done
@@ -446,6 +449,13 @@ sync 5000
 $(pdf_export "pdf_fit: Tight")
 event fp_elec viewset el_cut 1
 wait_log 5000 viewset el_cut 1
+sync 5000
+event fp_room 70000 0 74000 4000
+sync 5000
+event fp_elec circsplit
+wait_log 10000 fp elec: circsplit done
+sync 5000
+event fp_elec viewset el_one_size 1
 sync 5000
 $(pdf_export "pdf_fit: Tight")
 quit
@@ -1911,7 +1921,7 @@ PY
 # arrowhead) on a page with its far box; no run labels within 20 mm of a
 # board on any page more than with them whole
 python3 -I - "$t/f.log" <<'PY' || fail "the board runs cut in the PDF ($t/f.log)"
-import sys, re
+import sys, re, subprocess
 log = open(sys.argv[1], errors="replace").read()
 whole, cut = log.split("fp pdf: started, ")[-2:]
 assert "viewset el_cut 1" in whole and cut.startswith("electrical, A4 Tight"), cut[:80]
@@ -1927,6 +1937,28 @@ def crowd(r):
 cw, cc = crowd(whole), crowd(cut)
 assert cw and cw.keys() == cc.keys() and all(int(cc[p]) <= int(cw[p]) for p in cw), (cw, cc)
 print("board runs cut: %d cut on their pages; labels by the boards whole %s, cut %s" % (len(stubs), cw, cc))
+# [FP_CIRCUIT_LABELS] The overview with the marks; room 13 (circuit 41's
+# two pieces there, its board run's mark on room 1's page): a size label
+# a piece and Y1-Z1's own size, no other run label; the legend's mark
+ov = re.search(r"fp pdf: page (\d+) / \d+ overview Overview", cut)
+assert ov and any(k[0] == ov[1] and k[2] == "stubfill" for k in f), (ov and ov[0], f)
+# (the overview one sheet: circuit 41 sized once, its board run there too
+# short to cut at the overview's scale, whole with its label; CJ-X1 and CJ-X2 unsized)
+ol = re.findall(r"fp pdf: run label page %s: [^:]*: ([^\n]*)" % ov[1], cut)
+assert sum(l.startswith("41: MMJ") for l in ol) == 1, ol
+pg = [m for m in re.finditer(r"fp pdf: page (\d+) / \d+ room (.+?) 1:\d+ \w+ centre (-?\d+) ", cut)
+	if 70000 < int(m[3]) < 74000]
+assert len(pg) == 1, pg
+rl = re.findall(r"fp pdf: run label page %s: [^:]*: ([^\n]*)" % pg[0][1], cut)
+sz = sorted(re.sub(r"^\d+: ", "", l) for l in rl)
+assert len(sz) == 3 and sz[:2] == ["MMJ 3x1.5S"] * 2 and sz[2].startswith("MMJ 3x") and sz[2] != sz[0], rl
+path = re.search(r"fp pdf: Exported to (\S+)", cut)[1]
+tx = subprocess.run(["pdftotext", path, "-"], capture_output=True, text=True).stdout
+assert "fed from the main board" in tx, tx[-2000:]
+assert sum(int(n) for n in re.findall(r"fp pdf: legend mark heads (\d+)", cut)) == 1, \
+	re.findall(r"fp pdf: legend mark heads \d+", cut)
+assert "size swap missed" not in cut, re.findall(r"fp elec: size swap missed[^\n]*", cut)
+print("one size a circuit: the overview's marks (page %s); room 13's run labels %s" % (ov[1], rl))
 PY
 echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's, the page size and fit dialog, Tight's in-between scales, two rooms on a page, the overview page"
 if [ -n "${KEEP_TMP:-}" ]; then

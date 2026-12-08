@@ -330,6 +330,22 @@ event fp_elec viewset el_cut 0
 sync 5000
 frames 5
 event fp_elec boardcut fan_off
+event fp_elec circlab size
+wait_log 10000 fp elec: circlab
+sync 5000
+event fp_elec viewset el_cut 1
+sync 5000
+event fp_elec viewset el_labels 3
+sync 5000
+event fp_elec view 3500 5500 4000 select
+frames 10
+event fp_elec circlab on
+screenshot $t/circlab_on.png
+event fp_elec viewset el_one_size 0
+sync 5000
+frames 5
+event fp_elec circlab off
+screenshot $t/circlab_off.png
 quit
 C
 } > "$t/cmds"
@@ -416,6 +432,24 @@ assert "Pass A-Pass B" in lon and lon["Pass A-Pass B"][0] < 4, lon
 # label, its first spot on Mk's mark, not taking its spot)
 side = dict(re.findall(r"fp elec boardcut (fan_on|fan_off) side label at ([^\n]+)", log))
 assert len(side) == 2 and side["fan_on"] == side["fan_off"] != "", side
+# [FP_CIRCUIT_LABELS] Circuit 3 (board-SJ, SJ on to SW S and Desk 1
+# with a signal, to Outlet S plain, Desk 1-Desk 2 made a size over): with
+# one size a circuit, the size on the mark, Desk 1-Desk 2's its own, the
+# signal runs their S(D) without PE, N, L1, Outlet S's nothing; off,
+# every run its size
+cl = {tag: dict(((a, (o, c, m)) for a, o, c, m in
+	re.findall(r"fp elec circlab " + tag + r": (.+?): over '(.*?)' cond '(.*?)' mark '(.*?)'", log)))
+	for tag in ("on", "off")}
+on, off = cl["on"], cl["off"]
+assert len(on) == 5 and len(off) == 5, cl
+assert "mm2" in on["Main board-SJ"][2], on
+assert "mm2" in on["Desk 1-Desk 2"][0], on
+for k in ("SJ-SW S", "SJ-Desk 1"):
+	assert on[k][0] == "" and "S(" in on[k][1] and "PE" not in on[k][1] and "L1" not in on[k][1], (k, on)
+assert on["SJ-Outlet S"][:2] == ("", ""), on
+for k, v in off.items():
+	assert "mm2" in (v[2] if k == "Main board-SJ" else v[0]), (k, off)
+print("one size a circuit: %s; off: %s" % (sorted(on.items()), sorted(off.items())))
 fell_on = {k for k, v in lon.items() if v[1] != "nil"}
 assert fell_on <= {k for k, v in loff.items() if v[1] != "nil"}, (lon, loff)
 print("the other runs' labels fallen, the board runs cut: %s; whole: %s" % (sorted(fell_on),

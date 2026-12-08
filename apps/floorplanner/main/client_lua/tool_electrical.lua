@@ -2818,6 +2818,10 @@ function E.elec_view_panel(w)
 	panel.check(w, "Board runs cut", st.el_cut ~= 0, function()
 		set("el_cut", st.el_cut ~= 0 and 0 or 1)
 	end)
+	-- [FP_CIRCUIT_LABELS]
+	panel.check(w, "One wire size per circuit", st.el_one_size ~= 0, function()
+		set("el_one_size", st.el_one_size ~= 0 and 0 or 1)
+	end)
 	panel.check(w, "Warnings", st.el_warn == 1, function()
 		set("el_warn", 1 - st.el_warn)
 	end)
@@ -3643,8 +3647,12 @@ end
 function E.board_mark(cp, s, tm, col, y, add, n, no, label, text)
 	local m = E.board_mark_at(cp, s, tm)
 	local t, b, w = m.tip, m.base, 0.93 * m.r
-	add("fill", {{t[1], t[2]}, {b[1] - m.uz * w, b[2] + m.ux * w}, {b[1] + m.uz * w, b[2] - m.ux * w}},
+	-- ([FP_CIRCUIT_LABELS] the head half as long, the run's stroke behind
+	-- it: a whole arrow as long as the head was)
+	local h = {(t[1] + b[1]) / 2, (t[2] + b[2]) / 2}
+	add("fill", {{t[1], t[2]}, {h[1] - m.uz * w, h[2] + m.ux * w}, {h[1] + m.uz * w, h[2] - m.ux * w}},
 		0, 0, col)
+	add(b[1], b[2], h[1], h[2], col)
 	for k = 1, 16 do
 		local a0, a1 = (k - 1) * math.pi / 8, k * math.pi / 8
 		add(m.cx + m.r * math.cos(a0), m.cz + m.r * math.sin(a0), m.cx + m.r * math.cos(a1),
@@ -3657,7 +3665,7 @@ function E.board_mark(cp, s, tm, col, y, add, n, no, label, text)
 			math.deg(math.atan2(-m.lz, m.lx)))
 	end
 	E.text_flag = nil
-	for k = n / 5 + 1, n / 5 + 17 do
+	for k = n / 5 + 1, n / 5 + 18 do
 		E.cut_flags[k] = "stub"
 	end
 end
@@ -3666,6 +3674,125 @@ end
 -- plan's smallest, least_d: " in 20 mm", else ""
 function E.conduit_in(r, least_d)
 	return (r.conduit_d or 0) > least_d and " in " .. r.conduit_d .. " mm" or ""
+end
+
+-- [FP_CIRCUIT_LABELS] **The runs whose wire size is said on a sheet**
+-- (the user: "only one wire size label per circuit per sheet"), of the
+-- runs on it (sheet: id -> true): each circuit's own size (its board
+-- run's kind and section, else its most common) once per connected piece
+-- of its runs there, on its run nearest the board by the feed order (its
+-- nearer box's depth in the circuit's runs from the board; the same, the
+-- lowest id); a run of another size each.
+-- boxes: the sheet's (a PDF page's; nil all): a run leaving it joins its
+-- piece by its box there, and says the size only in a piece of nothing
+-- else (its label may fall on the other page).
+-- simplified: a piece is joined by shared boxes
+function E.size_keep(d, der, sheet, boxes)
+	local function key(r)
+		return tostring(r.kind) .. ":" .. tostring(r.sec)
+	end
+	local by_c, ids = {}, {}
+	for id in pairs(der.runs) do
+		ids[#ids + 1] = id
+	end
+	table.sort(ids)
+	for _, id in ipairs(ids) do
+		local e = d.ents[id]
+		local c = e and d.ents[e.ints.circuit]
+		if c then
+			local t = by_c[c.id] or {n = {}, board = {}, on = {}, all = {}, root = c.ints.board}
+			by_c[c.id] = t
+			local k = key(der.runs[id])
+			t.n[k] = (t.n[k] or 0) + 1
+			local b = e.ints.a == c.ints.board or e.ints.b == c.ints.board
+			t.key = t.key or b and k or nil
+			t.board[id] = b
+			t.on[#t.on + 1] = sheet[id] and id or nil
+			t.all[#t.all + 1] = e.ints
+		end
+	end
+	local function here(x)
+		return not boxes or boxes[x]
+	end
+	local keep = {}
+	for _, t in pairs(by_c) do
+		if not t.key then
+			for k, n in pairs(t.n) do
+				if not t.key or n > t.n[t.key] or n == t.n[t.key] and k < t.key then
+					t.key = k
+				end
+			end
+		end
+		-- (the pieces: each box's piece, merged run by run through the
+		-- sheet's boxes)
+		local piece, root, spare, best = {}, {}, {}, {}
+		local function find(x)
+			while piece[x] and piece[x] ~= x do
+				x = piece[x]
+			end
+			return x
+		end
+		for _, id in ipairs(t.on) do
+			local i = d.ents[id].ints
+			if here(i.a) and here(i.b) then
+				local a, b = find(i.a), find(i.b)
+				piece[a], piece[b] = a, a
+			end
+		end
+		-- (each box's depth from the board, a run a step)
+		local depth, q, qi = {[t.root] = 0}, {t.root}, 1
+		while q[qi] do
+			local v = q[qi]
+			qi = qi + 1
+			for _, i in ipairs(t.all) do
+				local o = i.a == v and i.b or i.b == v and i.a
+				if o and not depth[o] then
+					depth[o], q[#q + 1] = depth[v] + 1, o
+				end
+			end
+		end
+		for _, id in ipairs(t.on) do
+			local r, i = der.runs[id], d.ents[id].ints
+			local p = find(here(i.a) and i.a or i.b)
+			local dd = math.min(depth[i.a] or math.huge, depth[i.b] or math.huge)
+			if key(r) ~= t.key then
+				keep[id] = true
+			elseif not t.board[id] and not (here(i.a) and here(i.b)) then
+				spare[p] = spare[p] or id
+			elseif not best[p] or dd < best[p] then
+				root[p], best[p] = id, dd
+			end
+		end
+		for p, id in pairs(spare) do
+			root[p] = root[p] or id
+		end
+		for _, id in pairs(root) do
+			keep[id] = true
+		end
+	end
+	return keep
+end
+
+-- [FP_CIRCUIT_LABELS] A run's conductors but PE, N and the phases (a
+-- dropped size's label: the signals alone)
+function E.items_signals(items)
+	local out = {}
+	for _, it in ipairs(items or {}) do
+		local plain = not it.group and (it.name == "PE" or it.name == "N" or it.name:match("^L[123]$"))
+		out[#out + 1] = not plain and it or nil
+	end
+	return out
+end
+
+-- [FP_CIRCUIT_LABELS] A PDF's run label text with its cable part full
+-- swapped for short (sw = {full, short}), blank lines and ends trimmed
+function E.size_swap(text, sw)
+	local i, j = text:find(sw[1], 1, true)
+	if not i then
+		return text
+	end
+	local t = (text:sub(1, i - 1) .. sw[2] .. text:sub(j + 1)):gsub("\n+", "\n"):gsub("^%s+", "")
+	return (t:gsub("%s+$", ""))
 end
 
 -- [FP_BOARD_RUN_MARK] Whether a group's (twins') label is left out: cut,
@@ -4432,6 +4559,12 @@ local function build_lines(y)
 	-- they are the same), in the text's colour; each one's ticks in its
 	-- colour.
 	local _, away, drawn, _, _, twins, cuts = plan_paths()
+	-- [FP_CIRCUIT_LABELS] (the screen's one sheet: the sizes said; a
+	-- PDF's each run's cable label and what is left of it without the
+	-- size, size_swaps, for its pages to choose)
+	local one_size = st.el_one_size ~= 0
+	local sized = one_size and not seg_owners and E.size_keep(d, der, drawn)
+	E.size_swaps = {}
 	label_at, label_text, lines_twins = {}, {}, next(twins) ~= nil
 	-- ([FP_BOARD_RUN_CUT] a PDF's lines and texts drawn on a page cutting
 	-- its board runs only, "stub", by their place: elec_collect)
@@ -4599,6 +4732,12 @@ local function build_lines(y)
 			-- ([FP_RUN_LABEL_LISTS] each circuit's values kept for a listing's
 			-- entry: cab, lens, conds)
 			local cab, lens, same_len, unchk, conds = {}, nil, true, false, nil
+			-- ([FP_CIRCUIT_LABELS] the screen's: a group's size dropped while
+			-- none of its runs says it)
+			E.size_drop = sized and true
+			for _, m in ipairs(sized and group or {}) do
+				E.size_drop = E.size_drop and not sized[m]
+			end
 			if on(2) then
 				cab = joined(function(m, mc)
 					return (nr and number(mc) .. ": " or "") .. m.cable
@@ -4614,7 +4753,20 @@ local function build_lines(y)
 				for i, c in ipairs(cab) do
 					t[i], cab[i] = c .. (one and "" or tube[i]), c .. tube[i]
 				end
-				over[#over + 1] = table.concat(t, " + ") .. (one and tube[1] or "")
+				-- ([FP_CIRCUIT_LABELS] without the size: the conduit alone)
+				-- simplified: twins' sizes said or dropped together
+				local full = table.concat(t, " + ") .. (one and tube[1] or "")
+				local short = (one and tube[1] or table.concat(tube)):gsub("^%s+", "")
+				-- (a listing's entries the same: each circuit's conduit alone;
+				-- a PDF's both, its pages choosing by the group)
+				local cs = {}
+				for i, c in ipairs(tube) do
+					cs[i] = c:gsub("^%s+", "")
+				end
+				E.size_swaps[id] = one_size and seg_owners and {full, short, group = group, cab = cs} or nil
+				local drop = E.size_drop
+				cab = drop and cs or cab
+				over[#over + 1] = (drop and short or full) ~= "" and (drop and short or full) or nil
 				count("cable")
 			end
 			if nr then
@@ -4648,7 +4800,8 @@ local function build_lines(y)
 			local cond, sig_line = false, false
 			if on(1) or st.el_signals then
 				local t, any = joined(function(m)
-					return el.items_short(m.items, der, not on(1))
+					return el.items_short(E.size_drop and E.items_signals(m.items) or m.items, der,
+							E.size_drop or not on(1))
 				end), false
 				for _, c in ipairs(t) do
 					any = any or c ~= ""
@@ -4982,6 +5135,9 @@ local function build_lines(y)
 				left[#left + 1] = {id = id, pts = pts, col = col, group = group, bl = bl,
 					fall = long > 0 and {mx, mz, ux, uz} or nil,
 					text = entry_text(#group, cab, on(2), lens, same_len, unchk, conds),
+					-- ([FP_CIRCUIT_LABELS] a PDF's without the size)
+					short = E.size_swaps[id] and entry_text(#group, E.size_swaps[id].cab, on(2), lens,
+							same_len, unchk, conds),
 					last = function()
 						owner = id
 						for _, r in ipairs(bl) do
@@ -5159,6 +5315,13 @@ local function build_lines(y)
 			line("a run on a surface", nil, function(x, zz)
 				dashes({{x - 2 * lu, zz}, {x + 2 * lu, zz}}, TEXT, s, add)
 			end)
+			-- ([FP_CIRCUIT_LABELS] a cut board run's mark, circuit 1's)
+			if next(cuts) then
+				line("fed from the main board (circuit 1)", nil, function(x, zz)
+					E.board_mark({[2] = {{x - 3 * lu, zz}}, mid = {x + 1.8 * lu, zz}, d = 2.2 * lu}, s,
+						tm, TEXT, y, add, #segs, "1", "", text3d)
+				end)
+			end
 			line("ticks across a run: a conductor each; ball N, bar PE")
 			if on(1) or st.el_signals then
 				line("nT(A): n travellers of group A")
@@ -5484,9 +5647,9 @@ local function build_lines(y)
 				e.r = block(x, e.top, 1, 0, e.m.text, tm, magic.HA_LEFT, magic.VA_TOP)
 				blocks[#blocks + 1] = e.r
 				obstacle(e.r)
-				listed = true
+				listed, E.text_alt = true, e.m.short
 				text3d(x, y, e.top, e.m.text, tm, e.m.col, 0, magic.HA_LEFT, magic.VA_TOP)
-				listed = nil
+				listed, E.text_alt = nil, nil
 				add(e.from[1], e.from[2], e.to[1], e.to[2], e.m.col)
 				leads[#segs / 5] = true
 				if not e.m.box then
@@ -5869,7 +6032,7 @@ function E.elec_overlay(line, dashed)
 			tostring(S.layout) .. ":" .. cut .. ":" .. st.el_sym .. ":" ..
 			st.el_text .. ":" .. st.el_labels .. ":" .. st.el_warn .. ":" ..
 			st.el_circuit .. ":" .. st.el_exist .. ":" .. tostring(avoid) .. ":" .. hidden_n ..
-			":" .. tostring(st.el_cut) .. ":" .. E.board_cut_sel(cuts)
+			":" .. tostring(st.el_cut) .. ":" .. tostring(st.el_one_size) .. ":" .. E.board_cut_sel(cuts)
 	if key ~= lines_key then
 		lines_key, lines_zoom, label_hits = key, nil, {}
 		build_lines(y)
@@ -6131,7 +6294,17 @@ function E.elec_collect(over, mm_px)
 	here_key = nil
 	local texts, lines = {}, {}
 	text_sink = function(x, z, text, mm, col, yaw, ha, va)
-		texts[#texts + 1] = {x, z, text, mm, col, yaw or 0, ha, va, owner, listed, E.text_flag}
+		-- ([FP_CIRCUIT_LABELS] the 12th: its text without the size, a
+		-- listing's entry_text's, a label's by its cable line; not found:
+		-- said)
+		local sw, alt = E.size_swaps and E.size_swaps[owner], E.text_alt
+		if sw and not listed and not E.text_flag then
+			alt = E.size_swap(text, sw)
+			if alt == text and not text:find(sw[1], 1, true) then
+				log:info("fp elec: size swap missed: " .. text:gsub("\n", "|"))
+			end
+		end
+		texts[#texts + 1] = {x, z, text, mm, col, yaw or 0, ha, va, owner, listed, E.text_flag, alt}
 	end
 	seg_owners, least_w = {}, over.el_least_w
 	local boxes, drawn, cuts
@@ -6227,7 +6400,7 @@ function E.elec_collect(over, mm_px)
 	end
 	-- ([FP_PDF_EXITS_MARGIN] and the runs' ticks' rectangles)
 	return {lines = lines, texts = texts, boxes = boxes, drawn = drawn, cuts = cuts,
-		inserts = inserts, ticks = placed_lists["pdf " .. over.el_text].ticks}
+		inserts = inserts, ticks = placed_lists["pdf " .. over.el_text].ticks, size_swaps = E.size_swaps}
 end
 -- (and how much the plan under the layer is dimmed, by walls and objects)
 E.elec_dim_alphas = dim_alphas
