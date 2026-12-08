@@ -2104,21 +2104,19 @@ local function build_layout(seen_voxels, wells)
 		end
 		commit(g, lit_material)
 		M.roofs[e.id] = info
-		-- What the walker bumps into
-		-- simplified: the part's box, from the eaves' underside to the
-		-- ridge's top: walked under, not into the attic nor on the slope;
-		-- per-slope prisms when someone walks up there
-		local y0, y1, xs, zs = math.huge, -math.huge, {}, {}
+		-- What the walker bumps into: the rectangle from the eaves up
+		-- simplified: a box to the ridge's top: walked under, not into the
+		-- attic, nor on the slope or the overhang; per-slope prisms when
+		-- someone walks up there
+		local y1, i = -math.huge, e.ints
 		for _, f in ipairs(info.faces) do
 			for _, q in ipairs(f.pts) do
-				y0, y1 = math.min(y0, q[2]), math.max(y1, q[2])
-				xs[#xs + 1], zs[#zs + 1] = q[1], q[3]
+				y1 = math.max(y1, q[2])
 			end
 		end
-		local ax, bx = math.min(unpack(xs)), math.max(unpack(xs))
-		local az, bz = math.min(unpack(zs)), math.max(unpack(zs))
-		E.solids[#E.solids + 1] = {pts = {{ax, az}, {bx, az}, {bx, bz}, {ax, bz}},
-				y0 = y0, y1 = y1}
+		info.solid = {pts = {{i.x0, i.z0}, {i.x1, i.z0}, {i.x1, i.z1}, {i.x0, i.z1}},
+				y0 = ctx.eave, y1 = y1}
+		E.solids[#E.solids + 1] = info.solid
 	end
 	M.tri_occ, M.tri_occ_fn = 0, occ_fn
 	-- A floor is something to stand on, when walking up to another layout

@@ -1269,22 +1269,6 @@ function M.facade_of(group)
 	return best
 end
 
--- [FP_FACADE] The layout holding a building's (group's) facade: its
--- lowest floor with one, else its lowest (a floor added under keeps it
--- where it is)
-function M.facade_of(group)
-	local best, bk
-	for _, l in ipairs(doc.of_type("layout")) do
-		if l.strs.group == group then
-			local k = (l.ints.mat_facade == 0 and 1e9 or 0) + l.ints.y
-			if not best or k < bk or k == bk and l.id < best.id then
-				best, bk = l, k
-			end
-		end
-	end
-	return best
-end
-
 -- [FP_FACADE] Whether a wall's face (sgn 1 its left of a->b, -1 its
 -- right) is outside the building: of rays straight out of it at a
 -- quarter, a half and three quarters along, two or more cross none of

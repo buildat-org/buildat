@@ -31,15 +31,18 @@ local function inside(i, x, z)
 	local a, b, c, d = rect(i)
 	return x >= a and x <= c and z >= b and z <= d
 end
+-- A point inside an outline (an L's or a U's too): its first
+-- triangle's middle
 local function middle(pts)
-	local x, z = 0, 0
-	for _, p in ipairs(pts) do
-		x, z = x + p[1], z + p[2]
+	local t = geom.triangulate(pts)[1]
+	if not t then
+		return pts[1][1], pts[1][2]
 	end
-	return x / #pts, z / #pts
+	local a, b, c = pts[t[1]], pts[t[2]], pts[t[3]]
+	return (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3
 end
 -- Whether a room's outline is under a part of the layout being built (by
--- its points' middle), for rebuild.lua's shadow slab
+-- a point inside it), for rebuild.lua's shadow slab
 function M.roof_covers(pts)
 	local x, z = middle(pts)
 	for _, r in ipairs(E.of_type("roof")) do
@@ -53,8 +56,11 @@ end
 -- What a part stands on in the layout being built (E.wall_data,
 -- E.room_data, M.wall_faces): {eave = its own, else the highest ceiling of
 -- the rooms under it, else the plan's; push = half the thickest wall along
--- its rectangle's sides; mat = the infill's: the facade, else the outside
+-- its rectangle's sides; base = the highest of those walls' tops (the
+-- eaves without any); mat = the infill's: the facade, else the outside
 -- face of the longest wall along an end (a gable's, a shed's), else 0}
+-- simplified: a wall is along a side when both its ends are within 5 mm
+-- of the side's line and it overlaps the side; one further off is not
 function E.roof_context(i, facade)
 	local x0, z0, x1, z1 = rect(i)
 	local eave = 0
@@ -65,15 +71,22 @@ function E.roof_context(i, facade)
 	end
 	local ctx = {eave = i.eave > 0 and i.eave or eave > 0 and eave or
 			settings().ceiling, push = 0, mat = facade}
-	local best = 0
+	local best, base = 0, nil
 	for id, w in pairs(E.wall_data) do
 		local function on(a, b, c)
 			return math.abs(a - c) < 5 and math.abs(b - c) < 5
 		end
-		local along_x = on(w.az, w.bz, z0) or on(w.az, w.bz, z1)
-		local along_z = on(w.ax, w.bx, x0) or on(w.ax, w.bx, x1)
+		local function overlaps(a, b, lo, hi)
+			return math.max(a, b) > lo and math.min(a, b) < hi
+		end
+		local along_x = (on(w.az, w.bz, z0) or on(w.az, w.bz, z1)) and
+				overlaps(w.ax, w.bx, x0, x1)
+		local along_z = (on(w.ax, w.bx, x0) or on(w.ax, w.bx, x1)) and
+				overlaps(w.az, w.bz, z0, z1)
 		if along_x or along_z then
 			ctx.push = math.max(ctx.push, w.thickness / 2)
+			local _, top = E.wall_span(E.doc.ents[id].ints)
+			base = math.max(base or top, top)
 			local l = geom.len(w.bx - w.ax, w.bz - w.az)
 			local f = M.wall_faces[id]
 			-- (an end: square to the ridge, or to a shed's slope)
@@ -84,6 +97,7 @@ function E.roof_context(i, facade)
 			end
 		end
 	end
+	ctx.base = base or ctx.eave
 	return ctx
 end
 
@@ -107,12 +121,27 @@ function E.roof_faces(i, ctx)
 		return {u, y, v}
 	end
 	local o, k, e = i.overhang, math.tan(math.rad(i.pitch)), ctx.eave
-	-- (the infill on the walls' outer faces)
-	local p = ctx.push
 	local dy = i.thickness / math.cos(math.rad(i.pitch))
 	local faces = {}
 	local function face(part, n, ...)
 		faces[#faces + 1] = {part = part, n = P(n[1], n[2], n[3]), pts = {...}}
+	end
+	-- The infill on the walls' outer faces, p out: within the overhang,
+	-- and its corners inside the slab
+	local p = math.min(ctx.push, o, k > 0 and dy * 0.9 / k or o)
+	-- The walls' tops up to the eaves all round, where the eaves are higher
+	-- simplified: eaves under the walls' tops leave the walls through
+	-- the roof
+	local b = math.min(ctx.base, e)
+	if b < e then
+		local ax, bx, az, bz = u0 - p, u1 + p, v0 - p, v1 + p
+		for _, s in ipairs({-1, 1}) do
+			for _, q in ipairs({{ax, az, bx, az, 0, s}, {ax, bz, bx, bz, 0, s},
+					{ax, az, ax, bz, s, 0}, {bx, az, bx, bz, s, 0}}) do
+				face("gable", {q[5], 0, q[6]}, P(q[1], b, q[2]), P(q[3], b, q[4]),
+						P(q[3], e, q[4]), P(q[1], e, q[2]))
+			end
+		end
 	end
 	-- A slab from its low edge vl to its high edge vh, the underside at
 	-- height yl at vl, rising k per mm
@@ -396,7 +425,8 @@ end
 -- <field>=<value> ... faces top <n> under <n> edge <n> gable <n> gable_mat
 -- <name> top <x> <y> <z> rise <mm>" (the top's highest vertex, rounded
 -- to mm; how far its edge strips rise above its top surface, at most)
--- eave_built <mm>", then "slabs <the rooms' shadow slabs built>".
+-- eave_built <mm> solid_y0 <the walker's box's foot> infill_y0 <the
+-- infill's lowest point, -1 none>", then "slabs <the rooms' shadow slabs built>".
 -- "event fp_roof view <x> <z> <span>": the plan view there.
 magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 	local doc = E.doc
@@ -501,6 +531,16 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 		end
 		return rise
 	end
+	-- The infill's lowest point (-1 none)
+	local function infill_y0(faces)
+		local y = math.huge
+		for _, fc in ipairs(faces) do
+			for _, q in ipairs(fc.part == "gable" and fc.pts or {}) do
+				y = math.min(y, q[2])
+			end
+		end
+		return y < math.huge and y or -1
+	end
 	for _, r in ipairs(doc.of_type("roof")) do
 		local b, f = M.roofs[r.id] or {n = {}}, {}
 		for _, k in ipairs({"x0", "z0", "x1", "z1", "shape", "pitch", "axis", "high",
@@ -509,11 +549,13 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 		end
 		local t = b.top or {0, 0, 0}
 		out[#out + 1] = {r.ints.x0, string.format("roof %s mat=%s faces top %d under %d"
-				.. " edge %d gable %d gable_mat %s top %d %d %d rise %.1f eave_built %d", table.concat(f, " "),
+				.. " edge %d gable %d gable_mat %s top %d %d %d rise %.1f eave_built %d"
+				.. " solid_y0 %d infill_y0 %d", table.concat(f, " "),
 				name(r.ints.mat), b.n.top or 0, b.n.under or 0, b.n.edge or 0,
 				b.n.gable or 0, name(b.gable_mat), math.floor(t[1] + 0.5),
 				math.floor(t[2] + 0.5), math.floor(t[3] + 0.5),
-				edge_rise(b.faces or {}), b.eave or 0)}
+				edge_rise(b.faces or {}), b.eave or 0, b.solid and b.solid.y0 or -1,
+				infill_y0(b.faces or {}))}
 	end
 	table.sort(out, function(a, b) return a[1] < b[1] end)
 	for k, o in ipairs(out) do

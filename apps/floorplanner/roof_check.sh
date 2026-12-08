@@ -94,12 +94,14 @@ def dump():
     out = {}
     for m in re.finditer(r"roof (x0=[^;]*?) mat=(\S+) faces top (\d+) under (\d+) "
                          r"edge (\d+) gable (\d+) gable_mat (\S+) top (-?\d+) (-?\d+) (-?\d+) "
-                         r"rise (-?[\d.]+) eave_built (\d+)",
+                         r"rise (-?[\d.]+) eave_built (\d+) solid_y0 (-?\d+) "
+                         r"infill_y0 (-?\d+)",
                          r.group(1)):
         f = dict((k, int(v)) for k, v in (s.split("=") for s in m.group(1).split()))
         out[f["x0"]] = (f, m.group(2), tuple(int(m.group(i)) for i in range(3, 7)),
                         m.group(7), tuple(int(m.group(i)) for i in range(8, 11)),
-                        float(m.group(11)), int(m.group(12)))
+                        float(m.group(11)), int(m.group(12)), int(m.group(13)),
+                        int(m.group(14)))
     return out, int(r.group(3)), int(r.group(2))
 def mm(v):
     return int(math.floor(v + 0.5))
@@ -123,23 +125,26 @@ made, ceil, slabs = dump()
 t30, t15 = math.tan(math.radians(30)), math.tan(math.radians(15))
 d30, d15 = 250 / math.cos(math.radians(30)), 250 / math.cos(math.radians(15))
 want = {
-    0: ((2, 2, 8, 4), (None, mm(ceil + 3000 * t30 + d30), 3000), "Brick", ceil),
-    3500: ((2, 2, 8, 4), (5000, mm(ceil + 1500 * t30 + d30), None), "Brick", ceil),
-    20000: ((1, 1, 4, 6), (None, mm(ceil + 4500 * t15 + d15), 4500), "Brick", ceil),
-    # (its room's own ceiling)
-    30000: ((2, 2, 8, 0), (None, 2800 + 250, None), "Brick", 2800),
-    # (the Garage: no facade, its walls' outside; its own eaves; high to -x)
-    40000: ((1, 1, 4, 6), (39500, mm(3000 + 4500 * t15 + d15), None), "Wood", 3000),
+    0: ((2, 2, 8, 4), (None, mm(ceil + 3000 * t30 + d30), 3000), "Brick", ceil, ceil),
+    3500: ((2, 2, 8, 4), (5000, mm(ceil + 1500 * t30 + d30), None), "Brick", ceil, ceil),
+    20000: ((1, 1, 4, 6), (None, mm(ceil + 4500 * t15 + d15), 4500), "Brick", ceil, ceil),
+    # (its room's own ceiling, over the walls' tops: the band between
+    # filled all round)
+    30000: ((2, 2, 8, 8), (None, 2800 + 250, None), "Brick", 2800, ceil),
+    # (the Garage: no facade, its walls' outside; its own eaves over the
+    # walls' tops, the band between filled all round; high to -x)
+    40000: ((1, 1, 4, 14), (39500, mm(3000 + 4500 * t15 + d15), None), "Wood", 3000, ceil),
 }
 if sorted(made) != sorted(want):
     fail("the parts: %s" % (made,))
-for x0, (faces, top, infill, eave) in want.items():
+for x0, (faces, top, infill, eave, base) in want.items():
     p = made[x0]
     if p[1] != "Tile" or p[2] != faces or p[3] != infill or \
             any(b is not None and abs(a - b) > 1 for a, b in zip(p[4], top)) or \
-            p[5] > 1 or p[6] != eave:
-        fail("part at x0 %d: %s, not faces %s top %s infill %s eaves %s" % (
-             x0, p, faces, top, infill, eave))
+            p[5] > 1 or p[6] != eave or p[7] != eave or p[8] != base:
+        fail("part at x0 %d: %s, not faces %s top %s infill %s eaves %s (the "
+             "walker's box from them) infill from %s" % (x0, p, faces, top, infill,
+             eave, base))
 # the shadow slab: only the room under no part's
 if slabs != 1:
     fail("the rooms' shadow slabs: %d, not 1" % slabs)
@@ -165,6 +170,8 @@ cam(30000, 6000, 2000, 270, 25)
 shot("shed")
 cam(-2500, ceil + 300, -2000, 45, 10)
 shot("seam")
+cam(38000, 2800, 9000, 135, 5)
+shot("garage")
 
 # 3. the Roof tool, in 2D
 step("fp design mode: exterior", 'click DropDownList "fp_design_mode"',
