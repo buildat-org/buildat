@@ -3289,8 +3289,8 @@ E.LEG_TM, E.LEG_MIN = 8, 3
 function E.leg_len(from, to, dir, tm)
 	return math.max(E.LEG_MIN * tm, math.min(E.LEG_TM * tm, (to[1] - from[1]) * dir / 1.5))
 end
-function E.leader_pts(from, to, dir, tm)
-	local leg = E.leg_len(from, to, dir, tm)
+function E.leader_pts(from, to, dir, tm, leg)
+	leg = leg or E.leg_len(from, to, dir, tm)
 	local r = math.max(0, math.min(leg / 2, (to[1] - from[1]) * dir - leg))
 	local cx, cz = from[1] + dir * (leg + r), from[2]
 	local dx, dz = to[1] - cx, to[2] - cz
@@ -5685,6 +5685,27 @@ local function build_lines(y)
 				end
 			end
 			list_order(es, {"along", "angle"}, rows)
+			-- ([FP_LEADER_LEGS] targets mostly above or below: nested legs, the
+			-- row nearest them the shortest leg to the target nearest the side
+			-- in x, each row further one row's pitch longer, LEG_TM at most)
+			local vx, vz = 0, 0
+			for _, e in ipairs(es) do
+				vx, vz = vx + math.abs(e.to[1] - e.from[1]), vz + math.abs(e.to[2] - e.from[2])
+			end
+			if #es > 1 and vz > vx then
+				local down = (es[1].to[2] - es[1].from[2]) * b.sz < 0
+				for _, e in ipairs(es) do
+					e.dx = (e.from[1] - e.to[1]) * b.sx
+				end
+				table.sort(es, function(p, q)
+					return down and p.dx < q.dx or not down and p.dx > q.dx
+				end)
+				rows()
+				local near = down and es[1] or es[#es]
+				for _, e in ipairs(es) do
+					e.nest = math.min(E.LEG_TM * tm, E.LEG_MIN * tm + math.abs(e.from[2] - near.from[2]))
+				end
+			end
 			local n0 = #ticked
 			-- (each entry next to the leaders' side, its lines left aligned)
 			-- ([FP_LEADER_LEGS] one leaving their right side: right aligned, a
@@ -5699,7 +5720,7 @@ local function build_lines(y)
 				listed, E.text_alt = true, e.m.short
 				text3d(x, y, e.top, e.m.text, tm, e.m.col, 0, ha, magic.VA_TOP)
 				listed, E.text_alt = nil, nil
-				local pts = E.leader_pts(e.from, e.to, -b.sx, tm)
+				local pts = E.leader_pts(e.from, e.to, -b.sx, tm, e.nest)
 				e.leg, e.tm = pts, tm
 				for i = 2, #pts do
 					add(pts[i - 1][1], pts[i - 1][2], pts[i][1], pts[i][2], e.m.col)

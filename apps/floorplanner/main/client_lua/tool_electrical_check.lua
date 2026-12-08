@@ -1236,7 +1236,7 @@ local function ctl_command(cmd, arg)
 					end
 					local l1, sx = e.leg[2][1] - e.from[1], es[1].from[1] - es[1].r.cx
 					ok = ok and e.leg[2][2] == e.from[2] and l1 * sx > 0 and
-							math.abs(l1) >= E.leg_len(e.from, e.to, sx > 0 and 1 or -1, e.tm) - 1e-6 and
+							(e.nest or math.abs(l1) >= E.leg_len(e.from, e.to, sx > 0 and 1 or -1, e.tm) - 1e-6) and
 							math.abs(l1) >= E.LEG_MIN * e.tm - 1e-6 and e.from[1] == es[1].from[1]
 					local edge = e.r.cx + (sx > 0 and e.r.hw or -e.r.hw)
 					local edge1 = es[1].r.cx + (sx > 0 and es[1].r.hw or -es[1].r.hw)
