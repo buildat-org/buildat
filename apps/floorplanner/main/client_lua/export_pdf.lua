@@ -1703,9 +1703,7 @@ end
 -- arrowheads' boxes), the boxes' labels last (box_label)
 local function electrical(c, pg)
 	local L = elec_at(pg.n, pg.ck)
-	-- ([FP_PDF_MARGIN_BOXES] and pg.margin round it)
-	local h = pg.margin or 0
-	local x0, y0, x1, y1 = pg.d[1] - h, pg.d[2] - h, pg.d[3] + h, pg.d[4] + h
+	local x0, y0, x1, y1 = pg.d[1], pg.d[2], pg.d[3], pg.d[4]
 	-- ([FP_PDF_EXIT_LEGS] the legs' starts past the ticks as drawn: the
 	-- labels placed again after the columns may move them)
 	-- simplified: a leg's slot as placed for the first ticks' start
@@ -2804,17 +2802,6 @@ local function draw_page(pg)
 		c.put(clip)
 		architecture(c, pg)
 		local t0 = buildat.get_time_us()
-		-- (and a square pg.margin round each margin box: it and its runs'
-		-- last bit; the others' still cut at the drawing)
-		if pg.margin then
-			local h, sq = pg.margin, clip:sub(1, -5)
-			for _, p in ipairs(pg.mboxes) do
-				sq = sq .. P.n(p[1] - h) .. " " .. P.n(p[2] - h) .. " " .. P.n(2 * h) .. " " ..
-						P.n(2 * h) .. " re "
-			end
-			c.restore()
-			c.put(sq .. "W n\n")
-		end
 		local marks = job.elec_mode and electrical(c, pg)
 		c.restore()
 		if marks then
@@ -2983,35 +2970,34 @@ local function plan_pages()
 				job.box_at[id] = {pg = pg, cell = cell(pg, x, y)}
 			end
 		end
+		-- [FP_PDF_MARGIN_BOXES] (pg.extra) a box of another room on the
+		-- drawing with a run to one of the page's own boxes on it too:
+		-- drawn, those runs whole, its others not at all; job.box_at its own
+		-- page still. Not a split room's
+		-- own box past its seam (its exits as before)
+		pg.extra = {}
+		local inside = {}
+		for _, q in ipairs(job.elec_mode and pg.kind == "room" and elec_at(pg.n).boxes or {}) do
+			local x, y = px(pg, q.x, q.z)
+			inside[q.id] = job.boxes[q.id] and not pg.boxes[q.id] and x >= pg.d[1] and x <= pg.d[3] and
+					y >= pg.d[2] and y <= pg.d[4] and not (pg.cut and pg.polys[job.box_room[q.id]]) or nil
+		end
+		for id in pairs(next(inside) and elec_at(pg.n).drawn or {}) do
+			local e = d.ents[id]
+			for _, o in ipairs({{e.ints.a, e.ints.b}, {e.ints.b, e.ints.a}}) do
+				if inside[o[1]] and pg.boxes[o[2]] and not pg.extra[o[2]] then
+					pg.boxes[o[1]], pg.extra[o[1]] = true, true
+				end
+			end
+		end
 		if job.elec_mode then
 			for id in pairs(elec_at(pg.n).drawn) do
 				local e = d.ents[id]
-				if pg.boxes[e.ints.a] or pg.boxes[e.ints.b] then
+				local a, b = e.ints.a, e.ints.b
+				if pg.boxes[a] and not pg.extra[a] or pg.boxes[b] and not pg.extra[b] then
 					pg.runs[id] = true
 				end
 			end
-		end
-		-- [FP_PDF_MARGIN_BOXES] a box off the drawing but at most 2/3 of the
-		-- margin past its edge, with a run to one of its boxes, on it too
-		-- (pg.margin: that 2/3): drawn there, those runs whole, no exits
-		local h, m = pg.d[1] * 2 / 3, {}
-		for _, q in ipairs(job.elec_mode and pg.kind ~= "overview" and elec_at(pg.n).boxes or {}) do
-			local x, y = px(pg, q.x, q.z)
-			if job.boxes[q.id] and not pg.boxes[q.id] and x >= pg.d[1] - h and x <= pg.d[3] + h and
-					y >= pg.d[2] - h and y <= pg.d[4] + h and
-					not (x >= pg.d[1] and x <= pg.d[3] and y >= pg.d[2] and y <= pg.d[4]) then
-				for id in pairs(elec_at(pg.n).drawn) do
-					local e = d.ents[id]
-					local o = e.ints.a == q.id and e.ints.b or e.ints.b == q.id and e.ints.a
-					if o and pg.boxes[o] then
-						m[q.id], pg.runs[id], pg.margin = {x, y}, true, h
-					end
-				end
-			end
-		end
-		pg.mboxes = {}
-		for id, p in pairs(m) do
-			pg.boxes[id], pg.mboxes[#pg.mboxes + 1] = true, p
 		end
 	end
 	-- [FP_PDF_OVERVIEW] **The overview** (the user's: "one extra page which
@@ -3171,8 +3157,11 @@ local function plan_pages()
 			local hw, hh = (pg.d[3] - pg.d[1]) / 2 * pg.n, (pg.d[4] - pg.d[2]) / 2 * pg.n
 			for _, ids in ipairs({pg.runs, pg.boxes}) do
 				for id in pairs(ids) do
-					f[id] = f[id] or {}
-					table.insert(f[id], {pg.cx - hw, pg.cz - hh, pg.cx + hw, pg.cz + hh})
+					-- ([FP_PDF_MARGIN_BOXES] a box's own page's only)
+					if not (ids == pg.boxes and pg.extra and pg.extra[id]) then
+						f[id] = f[id] or {}
+						table.insert(f[id], {pg.cx - hw, pg.cz - hh, pg.cx + hw, pg.cz + hh})
+					end
 				end
 			end
 		end

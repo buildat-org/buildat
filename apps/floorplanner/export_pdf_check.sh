@@ -455,9 +455,9 @@ sync 5000
 event fp_elec circsplit
 wait_log 10000 fp elec: circsplit done
 sync 5000
-event fp_room 60000 6000 65900 8000
+event fp_room 60000 6000 65000 8000
 sync 5000
-event fp_room 66300 6000 68000 8000
+event fp_room 65400 6000 68000 8000
 sync 5000
 event fp_elec margincase
 wait_log 10000 fp elec: margincase done
@@ -1010,13 +1010,11 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			len([h for h in heads if h[8] == "crossing"]),
 			len(heads) - len({h[:1] + h[3:5] for h in heads}),
 			max(float(v) for v in re.findall(r"fp pdf: heads [^\n]+ in ([\d.]+) ms", run))))
-	# (Living B's run to SW K, ending at the living room's wall: its
-	# arrowhead at the crossing, the only one but HJ's to Desk 2 on the
-	# hall's)
-	swk = re.search(r"fp elec ids: SW K = (\d+)", log)[1]
+	# (no arrowhead at the crossing: [FP_PDF_MARGIN_BOXES] the two that
+	# were, Living B's run to SW K and HJ's to Desk 2, reach boxes on their
+	# pages' drawings, drawn there now)
 	cr = [h for h in heads if h[8] == "crossing"]
-	assert len(cr) == 2 and re.fullmatch(r"p\.%d \w+ [\d,]+-\*%s" % (rooms["room 2"]["no"], swk),
-			cr[0][9]) and cr[1][0] == rooms["room 4 (3/4)"]["no"] and cr[1][9].endswith("-S2"), cr
+	assert not cr, cr
 	# [FP_PDF_EXITS_MARGIN] The markers whose text found no spot beside its
 	# arrowhead in listings (the living room's part 1's bundle of twelve:
 	# some), each entry's leader from its listing's side at its row to the
@@ -1201,10 +1199,12 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	# (Desk 2's to HJ: its label and ticks past the study page's tip left
 	# out there (above: nothing past it, no tick's stroke left), the hall's
 	# page drawing the label)
+	# ([FP_PDF_MARGIN_BOXES] HJ on the study page's drawing now: drawn
+	# there, the run whole, nothing gone; checked if it ever exits again)
 	gl = re.findall(r"fp pdf: gone page %d: label (3: [^\n]*)" % rooms["room 3"]["no"], run)
-	assert any(re.search(r"fp pdf: run label page %d: [-\d. ]+: %s\n" % (rooms["room 4 (3/4)"]["no"],
+	assert not gl or any(re.search(r"fp pdf: run label page %d: [-\d. ]+: %s\n" % (rooms["room 4 (3/4)"]["no"],
 			re.escape(t)), run) for t in gl), gl
-	assert "fp pdf: gone page %d: ticks " % rooms["room 3"]["no"] in run
+	assert not gl or "fp pdf: gone page %d: ticks " % rooms["room 3"]["no"] in run
 	print("  columns: %s; %d legs, none crossing, none through a room, past their starts nothing of their runs; %d not clear; %d margin runs cut at their tips; the top edge's %d, %d listed" % (", ".join(
 			"page %d %s %d" % (no, "right" if ux > 0 else "left", len(v)) for (no, ux), v in
 			sorted(cols.items())), len(legs), len(nc), len(cuts) - len(legs), len(top), len(tl)))
@@ -1965,20 +1965,26 @@ assert "fed from the main board" in tx, tx[-2000:]
 assert sum(int(n) for n in re.findall(r"fp pdf: legend mark heads (\d+)", cut)) == 1, \
 	re.findall(r"fp pdf: legend mark heads \d+", cut)
 assert "size swap missed" not in cut, re.findall(r"fp elec: size swap missed[^\n]*", cut)
-# [FP_PDF_MARGIN_BOXES] Room 14's page: M edge, 0.6 of the margin
-# past its drawing's right edge, drawn (its label there), its run no exit;
-# M far still one
+# [FP_PDF_MARGIN_BOXES] Room 14's page: M edge, room 15's, on its
+# drawing with a run from M in, drawn (its label there), no exit; its run
+# on to M far, off the drawing, not drawn, no marker; M lone, on the drawing
+# with no run to the page, not drawn; M edge's own page room 15's
 m = [m for m in re.finditer(r"fp pdf: page (\d+) / \d+ room .+? 1:(\d+) \w+ centre (-?\d+) (-?\d+) "
-	r"draw ([\d.]+) [\d.]+ ([\d.]+) ", cut) if 60000 < int(m[3]) < 66000 and int(m[4]) == 7000]
+	r"draw ([\d.]+) [\d.]+ ([\d.]+) ", cut) if 60000 < int(m[3]) < 64000 and int(m[4]) == 7000]
 assert len(m) == 1, m
-mp, x1, mg = m[0][1], int(m[0][3]) + (float(m[0][6]) - float(m[0][5])) / 2 * int(m[0][2]), \
-	float(m[0][5]) * int(m[0][2])
-assert x1 + mg / 2 < 66500 < x1 + mg * 2 / 3, (m[0][0], x1, mg)
+mp = m[0][1]
+assert int(m[0][3]) + (float(m[0][6]) - float(m[0][5])) / 2 * int(m[0][2]) > 65700, m[0][0]
+bl = re.findall(r"fp pdf: box label page %s: [^\n]*" % mp, cut)
+el = re.search(r"fp pdf: box label page %s: [^\n]*\*(\d+) M edge\n" % mp, cut)
+assert el and not [l for l in bl if "M lone" in l], bl
 mk = re.findall(r"fp pdf: marker page %s: ([^\n]*)" % mp, cut)
-el = re.search(r"fp pdf: box label page %s: [^\n]*\*(\d+)(?: M edge)?\n" % mp, cut)
-assert el, re.findall(r"fp pdf: box label page %s: [^\n]*" % mp, cut)
-assert len(mk) == 1 and "*%s" % el[1] not in mk[0], (el[1], mk)
-print("margin box: page %s, M edge drawn, markers %s" % (mp, mk))
+assert not mk, mk
+far = re.search(r"fp pdf: box label page \d+: [^\n]*\*(\d+) M far\n", cut)[1]
+it = re.search(r"fp pdf: items page %s: runs ([^;]*);" % mp, cut)[1].split()
+assert not [r for r in it if far in r.split(":")[1:]], it
+home = set(re.findall(r"fp pdf: box label page (\d+): [^\n]*\*%s M edge\n" % el[1], cut)) - {mp}
+assert len(home) == 1, home
+print("a box of another room on a page: page %s, M edge drawn, no markers, M lone not drawn" % mp)
 print("one size a circuit: the overview's marks (page %s); room 13's run labels %s" % (ov[1], rl))
 PY
 echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's, the page size and fit dialog, Tight's in-between scales, two rooms on a page, the overview page"

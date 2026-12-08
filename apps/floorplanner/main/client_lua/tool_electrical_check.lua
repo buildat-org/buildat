@@ -1708,9 +1708,10 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 	elseif cmd == "sharecase" then
 		-- [FP_PDF_PAGE_SETUP] (export_pdf_check, after pdfcase: three small
 		-- rooms in a row east of it) a lamp in each, from the west one runs
-		-- to the middle one and through it to the east one
+		-- to the middle one and through it to the east one ([FP_PDF_MARGIN_BOXES]
+		-- the east one off the west two's page's drawing: an exit there)
 		build_case({{"Small A", R.ceiling, 26750, 1000}, {"Small B", R.ceiling, 28500, 1000},
-			{"Small C", R.ceiling, 30250, 1000}}, {}, {}, {{19, "Small A", "Small B", 2},
+			{"Small C", R.ceiling, 30700, 1000}}, {}, {}, {{19, "Small A", "Small B", 2},
 			{19, "Small A", "Small C", 2}}, {}, "sharecase")
 	elseif cmd == "splitcase" then
 		-- [FP_PDF_EXIT_COLUMN_SPLIT] (export_pdf_check, room 9 (40..42 m x 0..4
@@ -1752,13 +1753,15 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			{41, "CJ", "X2", 2}, {41, "X1", "Y1", 2}, {41, "Y1", "Z1", 2, {section = 3}},
 			{41, "X2", "Y2", 2}}, {}, "circsplit")
 	elseif cmd == "margincase" then
-		-- [FP_PDF_MARGIN_BOXES] (export_pdf_check, rooms 14 (60..65.9 m) and
-		-- 15 (66.3..68 m), z 6..8 m, the el_cut 1 export) from M in in room 14 to M
-		-- edge just past its page's drawing (at 1:25 landscape its edge at
-		-- 66287.5, past half the margin (187.5) but within 2/3 (250)) and to M far
-		build_case({{"M in", R.ceiling, 65000, 7000}, {"M edge", R.ceiling, 66500, 7000},
-			{"M far", R.ceiling, 67700, 7000}}, {}, {}, {{19, "M in", "M edge", 2},
-			{19, "M in", "M far", 2}}, {}, "margincase")
+		-- [FP_PDF_MARGIN_BOXES] (export_pdf_check, rooms 14 (60..65 m) and 15
+		-- (65.4..68 m), z 6..8 m, the el_cut 1 export) M in in room 14 to M
+		-- edge in room 15 on room 14's page's drawing (at 1:25 landscape its
+		-- edge at 65837.5), on to M far off it; M lone there too, its run to
+		-- M far alone
+		build_case({{"M in", R.ceiling, 64500, 7000}, {"M edge", R.ceiling, 65600, 7000},
+			{"M far", R.ceiling, 67700, 7000}, {"M lone", R.ceiling, 65700, 7600}}, {}, {},
+			{{19, "M in", "M edge", 2}, {19, "M edge", "M far", 2}, {19, "M lone", "M far", 2}}, {},
+			"margincase")
 	elseif cmd == "stepcase" then
 		-- [FP_PDF_SCALE_STEPS] (export_pdf_check, rooms 11 and 12 at 60 m,
 		-- after the ninth export) a lamp in each, so each has a page
