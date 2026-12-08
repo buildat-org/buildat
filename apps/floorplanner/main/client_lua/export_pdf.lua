@@ -826,15 +826,17 @@ local function strip(c, pg, title)
 	local w, h = pg.w, pg.h
 	c.rect(MARGIN, MARGIN, w - MARGIN, h - MARGIN, BLACK, 0.35)
 	c.line(MARGIN, MARGIN + STRIP, w - MARGIN, MARGIN + STRIP, BLACK, 0.35)
-	-- ([FP_PDF_PAGE_SETUP] a shared page's names: up to the scale bar, at
-	-- 4 mm down to the subtitle's 2.5, then cut by a character with
-	-- "...")
+	-- ([FP_PDF_PAGE_SETUP] a shared page's names: up to the scale bar as
+	-- drawn (block()'s squeeze), at 4 mm down to the subtitle's 2.5 by
+	-- 0.1, then cut by a character with "...")
 	local room, em = w / 2 - 17 - (MARGIN + 3) - 3, 4
 	local function wide(t)
-		return P.width(P.winansi(t), true) * em
+		return select(2, block(t, em, true))
 	end
-	em = math.max(2.5, math.min(4, 4 * room / wide(title)))
-	if wide(title) > room + 0.01 then
+	while em > 2.55 and wide(title) > room do
+		em = em - 0.1
+	end
+	if wide(title) > room then
 		repeat
 			title = title:gsub("[%z\1-\127\194-\244][\128-\191]*$", "")
 		until title == "" or wide(title .. "...") <= room
@@ -1010,18 +1012,22 @@ local function exits(pg, L)
 				mx, mz, ux, uz, j = crossing(pts, poly, pg.polys ~= nil)
 			end
 			-- ([FP_PDF_PAGE_SETUP] on a shared page on through the page's
-			-- other rooms it goes into within 500 mm (a wall) of leaving one:
-			-- its crossing out of the last; j an index of pts still)
+			-- other rooms it goes into after leaving one (the first it meets
+			-- along it; its other box is in none): its crossing out of the
+			-- last; j an index of pts still)
 			local left = {[poly or 0] = true}
 			while j and pg.polys do
-				local sub, nxt = {{mx, mz}}, nil
+				local sub, at, nxt = {{mx, mz}}, {0}, nil
 				for k = j, #pts do
 					sub[#sub + 1] = pts[k]
+					at[#sub] = at[#sub - 1] + geom.len(pts[k][1] - sub[#sub - 1][1], pts[k][2] -
+							sub[#sub - 1][2])
 				end
 				for _, q in pairs(pg.polys) do
 					if not left[q] then
 						local ex, ez, _, _, ej = crossing(sub, q, false)
-						nxt = ex and geom.len(ex - mx, ez - mz) <= 500 and {q, ex, ez, j + ej - 2} or nxt
+						local d = ex and at[ej - 1] + geom.len(ex - sub[ej - 1][1], ez - sub[ej - 1][2])
+						nxt = d and (not nxt or d < nxt[5]) and {q, ex, ez, j + ej - 2, d} or nxt
 					end
 				end
 				if not nxt then
@@ -2705,8 +2711,8 @@ local function plan_pages()
 	-- all of them fit it together at that scale; a room taken, or whose
 	-- turn has come, none's again. The page titled with their names, its
 	-- polys theirs, a run between them none's exit
-	-- simplified: outlines apart by their corners' distances to the other's
-	-- edges (two crossing ones' none, as rooms do not)
+	-- (outlines apart: their corners' least distance to the other's edges,
+	-- exact for outlines that do not cross; rooms do not)
 	local function apart(a, b)
 		local best = math.huge
 		for _, ab in ipairs({{a, b}, {b, a}}) do
