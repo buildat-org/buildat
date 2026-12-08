@@ -1452,8 +1452,8 @@ function M.derive(ents, geom)
 	-- The boxes and switches the warnings are about: a box with no run, a
 	-- gang with no load, a switch off its loads' circuit (on another one's
 	-- or on none), a junction box of power and data both (kept apart)
-	-- [FP_BOX_LABEL] and a label two boxes of a circuit have (checked
-	-- boxes on checked runs only)
+	-- [FP_BOX_LABEL_UNIQUE] and a label two checked boxes have, anywhere
+	-- in the plan (labels compared as typed)
 	local ran, labelled = {}, {}
 	for id in pairs(out.runs) do
 		local r = ents[id].ints
@@ -1462,30 +1462,25 @@ function M.derive(ents, geom)
 		for _, x in ipairs({r.a, r.b}) do
 			ran[x] = ran[x] or {}
 			ran[x][k] = ran[x][k] or r.unchecked ~= 1
-			local l = ents[x].strs.label or ""
-			if l ~= "" and r.unchecked ~= 1 and ents[x].ints.unchecked ~= 1 then
-				local key = r.circuit .. " " .. l
-				labelled[key] = labelled[key] or {}
-				labelled[key][x] = true
-			end
 		end
 	end
-	for key, set in pairs(labelled) do
-		local ids = {}
-		for x in pairs(set) do
-			ids[#ids + 1] = x
+	for id, e in pairs(ents) do
+		local l = e.type == "ebox" and e.ints.unchecked ~= 1 and e.strs.label or ""
+		if l ~= "" then
+			labelled[l] = labelled[l] or {}
+			table.insert(labelled[l], id)
 		end
+	end
+	for l, ids in pairs(labelled) do
 		if #ids > 1 then
 			table.sort(ids)
 			local names = {}
 			for j, x in ipairs(ids) do
 				names[j] = M.box_name(ents, x)
 			end
-			local cid, l = key:match("^(%d+) (.*)$")
 			-- (at the first box; hidden until the boxes clashing change too)
 			warn(out, "box_label", ids[1], "Label " .. l .. " on " .. #ids ..
-					" boxes of circuit " .. ents[tonumber(cid)].ints.number .. ": " ..
-					table.concat(names, ", "), cid .. ":" .. table.concat(ids, ","))
+					" boxes: " .. table.concat(names, ", "), table.concat(ids, ","))
 		end
 	end
 	for id, e in pairs(ents) do
