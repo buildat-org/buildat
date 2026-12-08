@@ -25,8 +25,8 @@
 # 60 degrees aside (facing the camera); the tooltip from the cuboid.
 # [FP_ELEC_UX]: the J1 run's drawn line ending at the low outlet's symbol
 # in the column, not the wall's point ([FP_RUN_END_AT_SYMBOL] a single
-# wall box's too: the board's and SW W's; one from Data 2 back through
-# its wall from the wall's face); after the export, with Box name on,
+# wall box's too: SW W's, the board's on its rectangle's outline; one
+# from Data 2 back through its wall from the wall's face); after the export, with Box name on,
 # the unnamed boxes labelled as the panels name them ("outlet box 58");
 # the stack at a 100 mm symbol unit in four zooms, 2.4 units 48 to 384 px
 # wide, its lines 1, 1, 3 and 4 px (triangles past 1 px, the lamp points'
@@ -327,16 +327,23 @@ assert pts[0] == (1000.0, 2000.0) and abs(d - 1.3 * u) < 1 and end[1] > 100, (pt
 # and toward J1: off the middle by the last stretch's own direction
 p = pts[-2]
 assert (p[0] - end[0]) * (end[0] - mid[0]) + (p[1] - end[1]) * (end[1] - mid[1]) > 0, (p, end)
-# [FP_RUN_END_AT_SYMBOL] **A run to a single wall box** the same: the
-# board's (its wall point (1000, 50)) to J1 north of it from 2.3 units
-# in; J1's to SW W (its point (50, 2000)) 2.3 units east of the wall; a
-# ceiling box's (J1's) at its point
+# [FP_RUN_END_AT_SYMBOL] **A run to a single wall box** the same: J1's
+# to SW W (its point (50, 2000)) 2.3 units east of the wall; a ceiling
+# box's (J1's) at its point. The board's (its wall point (1000, 50)) on
+# its rectangle's outline (4 by 1.6 units off the wall, its middle 0.8
+# out): to J1 north of it on the top edge, to KJ east on the east edge,
+# to SJ on one of them
 def curve(tag, name, text=log):
 	p = one(r"fp elec curves %s: %s: label [^;]*; pts ([^\n]*)" % (tag, name), text).split()
 	return [(float(p[k]), float(p[k + 1])) for k in range(0, len(p), 2)]
 bj, js = curve("stack", "Main board-J1"), curve("stack", "J1-SW W")
 print("Main board-J1 from %.1f %.1f, J1-SW W to %.1f %.1f (2.3 units %.1f mm)" % (bj[0] + js[-1] + (2.3 * u,)))
-assert abs(bj[0][0] - 1000) < 0.1 and abs(bj[0][1] - (50 + 2.3 * u)) < 0.1 and bj[-1] == (1000.0, 2000.0), bj
+assert abs(bj[0][0] - 1000) < 0.1 and abs(bj[0][1] - (50 + 1.6 * u)) < 0.1 and bj[-1] == (1000.0, 2000.0), bj
+for to in ("J1", "KJ", "SJ"):
+	e = curve("stack", "Main board-" + to)[0]
+	fu, fv = abs(e[0] - 1000) / (2 * u), abs(e[1] - 50 - 0.8 * u) / (0.8 * u)
+	print("Main board-%s from %.1f %.1f: %.3f, %.3f of the half sides" % (to, e[0], e[1], fu, fv))
+	assert abs(max(fu, fv) - 1) < 0.005 and (to != "KJ" or abs(fu - 1) < 0.005), (to, e, fu, fv)
 assert abs(js[-1][0] - (50 + 2.3 * u)) < 0.1 and abs(js[-1][1] - 2000) < 0.1 and js[0] == (1000.0, 2000.0), js
 # One straight back through its wall (Data 2's, on z 4000's north face
 # 4050, to Living B (4000, 2000)): from that face, toward Living B, not

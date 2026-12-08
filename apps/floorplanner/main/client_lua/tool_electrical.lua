@@ -592,8 +592,11 @@ end
 -- path's next point, but not behind the wall's face (a run straight out
 -- through the wall from there, as before); a and b boxes_here's or nil.
 -- p itself when neither is on a wall (a ceiling or floor box's symbol is
--- at its point). Drawing only: lengths are the wall points'.
--- simplified: a circle 1.3 units round the middle, whatever the symbol
+-- at its point). A board's on its rectangle (4 by 1.6 units off the
+-- wall, symbol's) from its middle instead: a circle stopped short of it.
+-- Drawing only: lengths are the wall points'.
+-- simplified: a circle 1.3 units round the middle, whatever the other
+-- symbols
 local function symbol_ends(p, a, b)
 	if not (p and p[2] and (a and a.wall or b and b.wall)) then
 		return p
@@ -605,12 +608,17 @@ local function symbol_ends(p, a, b)
 	for _, e in ipairs({{a, 1, 2}, {b, #q, #q - 1}}) do
 		local h, k, n = e[1], e[2], e[3]
 		if h and h.wall then
-			local cx, cz = h.x + h.vx * s, h.z + h.vz * s
+			local board = h.e.ints.role == R.board
+			local m = (board and 0.8 or 1) * s
+			local cx, cz = h.x + h.vx * m, h.z + h.vz * m
 			local dx, dz = q[n][1] - cx, q[n][2] - cz
 			local l, t = geom.len(dx, dz), 1.3 * s
 			-- (toward the wall: to its face at most, the middle that far off it)
 			local back = -(dx * h.vx + dz * h.vz)
-			if back > 0 then
+			if board then
+				local du = math.abs(dx * h.ux + dz * h.uz)
+				t = l * math.min(2 * s / math.max(du, 1e-9), m / math.max(math.abs(back), 1e-9))
+			elseif back > 0 then
 				t = math.min(t, ((cx - h.wx) * h.vx + (cz - h.wz) * h.vz) * l / back)
 			end
 			local r = l > t and t / l or 0

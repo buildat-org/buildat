@@ -650,8 +650,10 @@ assert tip[1] > other[1] and all(min(l[1], l[3]) > bar[1] + 0.3 for l in dot), (
 # off; Box name on: [FP_ELEC_UX], it was none before)
 b, a = place("before"), place("after")
 print("close boxes, overlaps before: %d blocks, %d symbols (in view %d, %d); after: %d, %d (%d, %d); %d blocks" % (b[4], b[5], b[6], b[7], a[4], a[5], a[6], a[7], a[3]))
-# (14 before, 5 pairs and 9 on symbols, on 2026-11-29)
-assert b[3] == a[3] and b[6] + b[7] >= 10 and a[4] + a[5] == 0, (b, a)
+# (14 before, 5 pairs and 9 on symbols, on 2026-11-29) ([FP_RUN_END_AT_SYMBOL]
+# the runs between boxes 200 mm apart a circle shorter at each end: one
+# label falls back to a one-line block, no label lost; fewer blocks)
+assert a[3] <= b[3] and b[6] + b[7] >= 10 and a[4] + a[5] == 0, (b, a)
 assert a[8] == 1 and b[8] == 1, (b, a)
 # **The signals** ([FP_ELEC_SIGNALS_TAB]): with Conductors on, not in the
 # View panel; on the Circuits window's Signals page
