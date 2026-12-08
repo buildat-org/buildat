@@ -346,7 +346,10 @@ function M.ground_rebuilt()
 			table.concat(s.c, " ")}, " ")
 	end
 	local sig = table.concat(t, ";")
-	if sig ~= M.ground_sig then
+	-- (not during a drag: a node's drags rebuild every frame; the tiles
+	-- kept, the hole lagging, until the rebuild after it)
+	M.ground_stale = sig ~= M.ground_sig and S.drag and true
+	if sig ~= M.ground_sig and not S.drag then
 		M.ground_sig, M.ground_ver, M.ground_tiles = sig, (M.ground_ver or 0) + 1, {}
 	end
 	M.build_ground()
@@ -526,6 +529,11 @@ end
 function M.build_ground()
 	if not M.ground_row then
 		return
+	end
+	-- (a drag's end: what it left out)
+	if M.ground_stale and not S.drag then
+		M.ground_stale = false
+		return M.ground_rebuilt()
 	end
 	local pbr = M.pbr_now()
 	-- The technical plan look's ground darker than its floors
