@@ -202,6 +202,20 @@ function M.mark(b, mark)
 	return b
 end
 
+-- A button's text ended with "…" where it is wider than w, b's least
+-- width to match (before mark)
+function M.clip(b, w)
+	local t = b:GetChild(0)
+	local s = tostring(t.text)
+	while t.width > w and #s > 1 do
+		-- (a whole UTF-8 character off its end)
+		s = s:gsub("[\128-\191]*$", ""):sub(1, -2)
+		t:SetText(s .. "…")
+	end
+	b.minWidth = t.width + 16
+	return b
+end
+
 -- name: its, for a drive (ui_utils' dropdown_<n> when nil)
 function M.dropdown(parent, label, choices, current, on_choose, min_width,
 		on_dismiss, name)
@@ -377,7 +391,8 @@ function M.flush()
 	end
 end
 
-function M.field(parent, label, value, on_finish, width, keep, step)
+-- fixed: the field no wider than width, whatever its text
+function M.field(parent, label, value, on_finish, width, keep, step, fixed)
 	local r = M.row(parent)
 	local l = M.label(r, label)
 	l.minWidth = 112
@@ -385,6 +400,9 @@ function M.field(parent, label, value, on_finish, width, keep, step)
 	e:SetStyleAuto()
 	e.minHeight = 22
 	e.minWidth = width or 90
+	if fixed then
+		e.maxWidth = e.minWidth
+	end
 	e.textCopyable = true
 	e.textSelectable = true
 	e:SetText(tostring(value))
@@ -455,7 +473,10 @@ end
 
 -- A palette row: one button with the colour and the label on it, so the
 -- label is as much the thing to click as the colour is
-function M.swatch_row(parent, rgb, text, on_click, down, text_color)
+-- wrap: the text's widest, its words wrapped onto more lines past it and
+-- the row as tall as they are ([FP_PALETTE_NAMES], user: a long name has
+-- information in it; the second value returned, whether it did)
+function M.swatch_row(parent, rgb, text, on_click, down, text_color, wrap)
 	local b = parent:CreateChild("Button")
 	b:SetStyleAuto()
 	b:SetLayout(magic.LM_HORIZONTAL, 6, magic.IntRect(4, 3, 6, 3))
@@ -468,7 +489,17 @@ function M.swatch_row(parent, rgb, text, on_click, down, text_color)
 			math.floor(rgb / 256) % 256 / 255, rgb % 256 / 255)
 	local t = b:CreateChild("Text")
 	t:SetStyleAuto()
+	-- (hidden while it is measured: a layout grows to a child and does not
+	-- shrink, and its column kept a long name's width)
+	t.visible = false
 	t:SetText(text)
+	wrap = wrap and t.width > wrap and wrap
+	if wrap then
+		t:SetFixedWidth(wrap)
+		t:SetWordwrap(true)
+		b.maxHeight = t.height + 6
+	end
+	t.visible = true
 	-- As wide as its words, which a narrow column would otherwise clip
 	b.minWidth = t.width + 36
 	if text_color then
@@ -480,7 +511,7 @@ function M.swatch_row(parent, rgb, text, on_click, down, text_color)
 	on_use(b, "Released", function()
 		on_click()
 	end)
-	return b
+	return b, wrap
 end
 
 local function to_color(rgb, a)

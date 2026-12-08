@@ -4852,6 +4852,11 @@ function M.palette_show(y, h, ch, vy, show)
 	return math.max(0, math.min(y, ch - h))
 end
 
+-- [FP_PALETTE_NAMES] A palette row's text at its widest (UI units, before
+-- the text size): a longer name wraps onto more lines, the window as wide
+-- as with short names (user: a long name has information in it)
+local PALETTE_TEXT_W = 260
+
 build_palette = function()
 	if palette_win then
 		-- Where its list was scrolled to, for the one made in its place
@@ -4905,13 +4910,15 @@ build_palette = function()
 		panel.label(palette_win, "Pick the entry to use instead:")
 	elseif not shell then
 		local ce = doc.ents[cur]
-		panel.keep(function() return panel.mark(panel.button(palette_win,
-				S.palette_collapsed and ce and
+		-- (a long name ended with "…": the window no wider for it,
+		-- [FP_PALETTE_NAMES])
+		panel.keep(function() return panel.mark(panel.clip(panel.button(
+				palette_win, S.palette_collapsed and ce and
 				("Palette: #" .. cur .. "  " .. ce.strs.name) or "Palette",
 				function()
 			S.palette_collapsed = not S.palette_collapsed
 			refresh_panels()
-		end), S.palette_collapsed and "▼" or "▲") end)
+		end), PALETTE_TEXT_W + 20), S.palette_collapsed and "▼" or "▲") end)
 		if S.palette_collapsed then
 			-- The colour picker goes with it; a voxel replace keeps its own
 			if S.picker and not S.replace then
@@ -4931,9 +4938,11 @@ build_palette = function()
 	end
 	local function params(into)
 		local p = e.ints
+		-- (on the desktop no wider for a long name: it scrolls in it,
+		-- [FP_PALETTE_NAMES])
 		panel.field(into, "Name", e.strs.name, function(t)
 			set(nil, {name = t})
-		end, 120, true)
+		end, 120, true, nil, not shell)
 		-- The types as a grid of their previews, opened under the button
 		-- ([FP_TYPES]); Esc or the button again closes it
 		if panel.view_only then
@@ -5065,12 +5074,16 @@ build_palette = function()
 		-- shrink, and the panel kept the height of a column once its
 		-- (user, 2026-10-02)
 		view = palette_win:CreateChild("ScrollView")
+		view:SetName("palette view")
 		-- (before the text size is put on it below: what a style sets after
 		-- that stays as the style has it)
 		view:SetStyleAuto()
 		list = view:CreateChild("UIElement")
 		list:SetLayout(magic.LM_VERTICAL, 4, magic.IntRect(0, 0, 0, 0))
 	end
+	-- (the desktop's rows of a name wrapped, made as tall as its lines
+	-- again once the text is scaled: they wrap anew)
+	local wrapped = {}
 	for i, p in ipairs(entries) do
 		local here = p.id == cur and e ~= nil
 		local open = here and S.palette_folded ~= cur
@@ -5082,8 +5095,8 @@ build_palette = function()
 			into:SetLayout(magic.LM_HORIZONTAL, 4, magic.IntRect(0, 0, 0, 0))
 			cur_el = into
 		end
-		local row
-		row = panel.swatch_row(into, palette_rgb(p.id), "#" .. p.id .. "  " ..
+		local row, wraps
+		row, wraps = panel.swatch_row(into, palette_rgb(p.id), "#" .. p.id .. "  " ..
 				p.strs.name .. "  (" .. MATERIAL_KINDS[p.ints.kind] .. ")",
 				function()
 			S.palette_at = {p.id, row.screenPosition.y}
@@ -5112,7 +5125,8 @@ build_palette = function()
 			S.palette_folded = nil
 			S.material = p.id
 			refresh_panels()
-		end, p.id == cur, p.id == cur and magic.Color(1.0, 0.85, 0.3) or nil)
+		end, p.id == cur, p.id == cur and magic.Color(1.0, 0.85, 0.3) or nil,
+				PALETTE_TEXT_W)
 		-- (for a drive)
 		row:SetName("palette " .. i)
 		-- On the desktop one height for all, its text's and border's: the
@@ -5123,18 +5137,22 @@ build_palette = function()
 		if rh then
 			row:SetFixedHeight(rh)
 		end
+		local fold
 		if here then
-			local b = panel.keep(function() return panel.button(into,
+			fold = panel.keep(function() return panel.button(into,
 					open and "▲" or "▼", function()
 				S.palette_folded = open and cur or nil
 				refresh_panels()
 			end) end)
-			b:SetName("palette fold")
-			b.maxWidth = b.minWidth
+			fold:SetName("palette fold")
+			fold.maxWidth = fold.minWidth
 			if rh then
-				b:SetFixedHeight(rh)
+				fold:SetFixedHeight(rh)
 				into:SetFixedHeight(rh)
 			end
+		end
+		if rh and wraps then
+			wrapped[#wrapped + 1] = {row, fold, into}
 		end
 		if open then
 			params(list)
@@ -5208,6 +5226,12 @@ build_palette = function()
 	local function s(v) return math.max(1, math.floor(v * k + 0.5)) end
 	if magic.ui_text_scale then
 		magic.ui_text_scale(palette_win, k)
+		for _, w in ipairs(wrapped) do
+			local h = w[1]:GetChild(1).height + s(6)
+			for _, el in ipairs(w) do
+				el:SetFixedHeight(h)
+			end
+		end
 		fix(s(4))
 	end
 	local w, ch = list.width, list.height
@@ -5225,7 +5249,9 @@ build_palette = function()
 	local h = math.min(ch, math.max(s(100), room))
 	palette_win:SetVar("FollowsRoot", "1")
 	view:SetScrollBarsVisible(false, h < ch)
-	view:SetFixedSize(w + (h < ch and view.verticalScrollBar.width or 0), h)
+	-- (as wide as the column and its border too: its rows' right ends were
+	-- under the scrollbar, [FP_PALETTE_NAMES])
+	view:SetFixedSize(w + 4 + (h < ch and view.verticalScrollBar.width or 0), h)
 	view.contentElement = list
 	-- At the panel's top left: it keeps where the window's layout had put
 	-- it before it moved, which is below what the view shows
