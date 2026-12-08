@@ -8,21 +8,22 @@
 # its ground 0), an L with a shed in its notch, a garage of four walls
 # and no room, slopes beyond +X 10, -X -5, +Z 2, -Z -3 %:
 #   1. M.ground_y at points as the formula (bilinear in a box, the slopes
-#      past it, blended by 1/(d^2 + 300^2)^2); no step across the shed's
-#      box in the L; the walker's ground in the cellar and the garage
-#      their floors;
-#   2. the foundation's depth per wall (50 mm under the ground: the low
-#      side ~650, the high side none, the cellar none, the garage ~450),
-#      the 3D ground's triangles none in the footprints, the garage's too;
+#      past it, blended by 1/(d^2 + 300^2)); the house's corners as typed;
+#      no step across the shed's box in the L; the walker on the lawn as
+#      drawn (M.ground_at) between the buildings, in the cellar and the
+#      garage on their floors;
+#   2. the foundation's depth per wall (50 mm under the lawn as drawn:
+#      none on the high side and the cellar), the 3D ground's triangles
+#      none in the footprints, the garage's too;
 #   3. the Ground panel's labels from north rounded to an axis (0 and
 #      100 deg);
 #   4. Exterior's Object in 3D put on the slope, and at a shallow angle:
-#      its offset the ground's;
+#      its offset the lawn's as drawn;
 #   5. a corner's edit undone (Ctrl+Z); exported, imported as gl2: the
 #      same ground;
-#   6. ten more buildings: the mesh made again (under 320 ms; ~107 ms
+#   6. ten more buildings: the mesh made again (under 150 ms; ~45 ms
 #      measured, load doubles it) and at a camera step (from its tiles,
-#      under 30 ms).
+#      under 50 ms; ~4-16 ms).
 # Shots (KEEP_TMP=1 keeps them): hill.png (the house and the slope beyond,
 # lit), cellar.png (the cellar from above: no lawn in it), ell.png, many.png.
 #   apps/floorplanner/ground_check.sh
@@ -76,7 +77,7 @@ def shot(name):
     step("Wrote screenshot " + re.escape(p), "frames 10", "screenshot " + p)
 
 
-# The surface as the design says it (and ground.lua chose: 1/(d^2 + 300^2)^2)
+# The surface as the design says it (and ground.lua chose: 1/(d^2 + 300^2))
 SITES = [((0, 0, 10000, 6000), (-600, 1400, 1400, -600)),
          ((20000, 0, 24000, 4000), (0, 0, 0, 0)),
          ((40000, 20000, 50000, 30000), (0, 1000, 1000, 0)),
@@ -95,10 +96,14 @@ def gy(x, z):
     ws, wy = 0, 0
     for s in SITES:
         y, d2 = site_y(s, x, z)
-        ws, wy = ws + 1 / (d2 + 9e4) ** 2, wy + y / (d2 + 9e4) ** 2
+        ws, wy = ws + 1 / (d2 + 9e4), wy + y / (d2 + 9e4)
     return wy / ws
 POINTS = [(5000, 3000), (-3000, 3000), (12000, 8000), (16000, 2000), (22000, 2000),
           (5000, 20000), (47500, 27500)]
+def mesh(pts):
+    r = step(r"fp_ground: mesh y ([^\n]*)", "event fp_ground mesh " +
+             " ".join("%d %d" % q for q in pts))
+    return [int(v) for v in r.group(1).split()]
 def ys(pts=POINTS):
     r = step(r"fp_ground: y ([^\n]*)", "event fp_ground y " +
              " ".join("%d %d" % p for p in pts))
@@ -138,25 +143,19 @@ own = ys([(0, 0), (10000, 0), (10000, 6000), (0, 6000), (5000, 3000)])
 if any(abs(a - b) > 10 for a, b in zip(own, [-600, 1400, 1400, -600, 400])):
     fail("the house's own corners and middle: %s, not -600 1400 1400 -600 400" % own)
 print("ok: the house's own corners and middle as typed: %s" % own, flush=True)
-BESIDE = [(45200, 27500), (45600, 27500), (47500, 25300), (47500, 25700),
-          (49500, 27500), (11500, 3000), (5000, 7500)]
-r = step(r"fp_ground: mesh y ([^\n]*)", "event fp_ground mesh " +
-         " ".join("%d %d" % p for p in BESIDE))
-drawn = [int(v) for v in r.group(1).split()]
-lookup = ys(BESIDE)
-if any(abs(a - b) > 20 for a, b in zip(drawn, lookup)):
-    fail("the drawn lawn %s, not M.ground_y %s, beside the shed and the house" %
-         (drawn, lookup))
-print("ok: the drawn lawn within 20 mm of M.ground_y beside the shed and the "
-      "house: %s / %s" % (drawn, lookup), flush=True)
-r = step(r"fp_ground: walk ([^\n]*)", "event fp_ground walk 22000 2000 30000 2000 "
-         "62000 2000 66000 2000")
+# The walker outside on the lawn as drawn: between the house and the cellar
+# (10 m, levels ~1 m apart), the cellar and the L (16 m), the L and the
+# garage, past the garage; in the cellar and the garage on their floors
+OUT = [(15000, 2000), (32000, 10000), (55000, 2000), (30000, 2000), (66000, 2000)]
+r = step(r"fp_ground: walk ([^\n]*)", "event fp_ground walk 22000 2000 62000 2000 " +
+         " ".join("%d %d" % q for q in OUT))
 wk = [int(v) for v in r.group(1).split()]
-if wk != [-2700, round(gy(30000, 2000)), 0, round(gy(66000, 2000))]:
-    fail("the walker's ground: %s" % wk)
+lawn = mesh(OUT)
+if wk != [-2700, 0] + lawn:
+    fail("the walker's ground: %s, not -2700 0 %s" % (wk, lawn))
 print("ok: M.ground_y %s as the formula, no step across the shed's box in the L "
-      "(%s); the walker in the cellar and the room-less garage on their floors" %
-      (got, edge), flush=True)
+      "(%s); the walker on the lawn as drawn %s, in the cellar and the room-less "
+      "garage on their floors" % (got, edge, lawn), flush=True)
 
 # 2. the foundation and the hole
 found, tris, objs = dump()
@@ -167,7 +166,7 @@ cel = [found.get(k) for k in ("0,0-4000,0", "4000,0-4000,4000", "4000,4000-0,400
 gar = [found.get(k) for k in ("60000,0-64000,0", "64000,0-64000,4000",
                               "64000,4000-60000,4000", "60000,4000-60000,0")]
 # (a wall's depth as built: its 200 mm outline's edges every ~1 m, 50 mm
-# under the ground where that is under its floor at 0)
+# under the lawn as drawn where that is under its floor at 0)
 def depth(ax, az, bx, bz):
     l = math.hypot(bx - ax, bz - az)
     ux, uz = (bx - ax) / l, (bz - az) / l
@@ -175,19 +174,18 @@ def depth(ax, az, bx, bz):
          (bx + ux * 100 + uz * 100, bz + uz * 100 - ux * 100),
          (bx + ux * 100 - uz * 100, bz + uz * 100 + ux * 100),
          (ax - ux * 100 - uz * 100, az - uz * 100 + ux * 100)]
-    d = 0
+    pts = []
     for k in range(4):
         (px, pz), (qx, qz) = c[k], c[(k + 1) % 4]
         n = max(1, math.ceil(math.hypot(qx - px, qz - pz) / 1000))
         for j in range(n + 1):
-            g = gy(px + (qx - px) * j / n, pz + (qz - pz) * j / n)
-            d = max(d, -g + 50 if g < 0 else 0)
-    return d
+            pts.append((round(px + (qx - px) * j / n), round(pz + (qz - pz) * j / n)))
+    return max(-g + 50 if g < 0 else 0 for g in mesh(pts))
 want_d = [depth(0, 6000, 0, 0), depth(0, 0, 10000, 0)] + \
     [depth(*w) for w in ((60000, 0, 64000, 0), (64000, 0, 64000, 4000),
                          (64000, 4000, 60000, 4000), (60000, 4000, 60000, 0))]
 if lo is None or hi != 0 or south is None or cel != [0, 0, 0, 0] or None in gar or \
-        any(abs(a - b) > 25 for a, b in zip([lo, south] + gar, want_d)):
+        any(abs(a - b) > 3 for a, b in zip([lo, south] + gar, want_d)):
     fail("the foundation's depth by wall: %s" % (found,))
 # (inside the walls: the house, the cellar, the L's two arms, the shed, the
 # garage; one outside)
@@ -218,8 +216,8 @@ objs = dump()[2]
 if len(objs) != 1:
     fail("placed: %s" % (objs,))
 x, z, off = objs[0]
-if abs(x - 5000) > 300 or abs(z - 9000) > 300 or abs(off - round(gy(x, z))) > 2:
-    fail("the object at %d,%d offset %d, not the ground's %d" % (x, z, off, gy(x, z)))
+if abs(x - 5000) > 300 or abs(z - 9000) > 300 or abs(off - mesh([(x, z)])[0]) > 2:
+    fail("the object at %d,%d offset %d, not the lawn's %d" % (x, z, off, mesh([(x, z)])[0]))
 ey = gy(5000, -2000) + 1600
 cam(5000, ey, -2000, 180, math.degrees(math.atan((ey - gy(5000, -12000)) / 10000)))
 a = px((5000, round(gy(5000, -12000)), -12000))[0]
@@ -228,10 +226,10 @@ click(a)
 objs = dump()[2]
 far = [o for o in objs if o[1] < -5000]
 if len(objs) != 2 or len(far) != 1 or abs(far[0][0] - 5000) > 500 or \
-        abs(far[0][1] + 12000) > 500 or abs(far[0][2] - round(gy(far[0][0], far[0][1]))) > 2:
+        abs(far[0][1] + 12000) > 500 or abs(far[0][2] - mesh([far[0][:2]])[0]) > 2:
     fail("at a shallow angle: %s" % (objs,))
 print("ok: Exterior's Object on the slope at %d,%d offset %d, and at a shallow "
-      "angle at %d,%d offset %d: the ground's" % ((x, z, off) + far[0]), flush=True)
+      "angle at %d,%d offset %d: the lawn's as drawn" % ((x, z, off) + far[0]), flush=True)
 
 # 5. undo, export and import
 send("event fp_ground set ground_nn 0", "sync 5000", "frames 5")
@@ -279,7 +277,7 @@ cam(135000, 20000, -30000, 0, 30)
 r2 = wait_new(r"fp_ground: mesh ([\d.]+) ms tris (\d+) tiles made \d+", m)
 print("ok: with 15 buildings the mesh %.1f ms (%s triangles), a camera step's %.1f ms (its new edge tiles)" %
       (full, r.group(2), float(r2.group(1))), flush=True)
-if full > 320 or float(r2.group(1)) > 30:
+if full > 150 or float(r2.group(1)) > 50:
     fail("the mesh's time")
 shot("many")
 send("quit")

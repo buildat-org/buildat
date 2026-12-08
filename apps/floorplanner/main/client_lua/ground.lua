@@ -23,16 +23,12 @@ local CORNERS = {"ground_nn", "ground_pn", "ground_pp", "ground_np"}
 local CORNER_DIRS = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}
 local SIDES = {{"slope_px", 1, 0}, {"slope_nx", -1, 0}, {"slope_pz", 0, 1},
 		{"slope_nz", 0, -1}}
--- The blend (1/(d^2 + EPS2)^2): a box's own surface dominates inside it
--- (its corners exact: another 10 m off weighs 1/10^6), two overlapping
--- boxes average (the plan's "the lower" given up: it steps); beside a box
--- with another within 5 m the mesh has CLOSE_LINES at its edges to follow
--- the quick fade (within ~1 m)
+-- The blend (1/(d^2 + EPS2)): a box's own surface dominates inside it
+-- (its corners exact: another 10 m off weighs 1/1000), two overlapping
+-- boxes average (the plan's "the lower" given up: it steps). The mesh
+-- does not follow it closely between buildings: what stands on the ground
+-- takes the mesh's height (M.ground_at).
 local EPS2 = 300 * 300
-local CLOSE_LINES = {0}
-for _, d in ipairs({150, 300, 500, 750, 1000, 1500, 2000, 3000}) do
-	CLOSE_LINES[#CLOSE_LINES + 1], CLOSE_LINES[#CLOSE_LINES + 2] = -d, d
-end
 -- The mesh's tiles (mm), and how far from a box its finer cells reach
 local TILE, NEAR, FINE = 25000, 12500, 6250
 
@@ -103,15 +99,6 @@ function M.ground_sites()
 			end
 		end
 	end
-	-- (close: another box within 5 m, build_tile's extra lines)
-	for _, s in ipairs(list) do
-		for _, o in ipairs(list) do
-			if o ~= s and o.x0 < s.x1 + 5000 and o.x1 > s.x0 - 5000 and
-					o.z0 < s.z1 + 5000 and o.z1 > s.z0 - 5000 then
-				s.close = true
-			end
-		end
-	end
 	M.sites = list
 	return list
 end
@@ -131,14 +118,14 @@ local function site_y(s, x, z, sl)
 end
 
 -- **The ground's Y (mm) at world x, z**: the buildings' surfaces blended
--- by 1/(d^2 + EPS2)^2, d from each box (0 inside it): in a box its own,
+-- by 1/(d^2 + EPS2), d from each box (0 inside it): in a box its own,
 -- overlapping boxes averaged, no step anywhere; 0 with no building
 function M.ground_y(x, z)
 	local sites = M.ground_sites()
 	local ws, wy = 0, 0
 	for _, s in ipairs(sites) do
 		local y, d2 = site_y(s, x, z, sites.sl)
-		local w = 1 / ((d2 + EPS2) * (d2 + EPS2))
+		local w = 1 / (d2 + EPS2)
 		ws, wy = ws + w, wy + w * y
 	end
 	return ws > 0 and wy / ws or 0
@@ -165,7 +152,7 @@ function M.walk_ground(x, z)
 	local cur = place.current()
 	local wx, _, wz = place.point(place.rel(cur, place.WORLD), x, 0, z)
 	local s = site_under(wx, wz)
-	return (s and s.floor or M.ground_y(wx, wz)) - cur.y
+	return (s and s.floor or M.ground_at(wx, wz)) - cur.y
 end
 
 -- The current layout's x, z the cursor's ray meets the ground at, and
@@ -179,7 +166,7 @@ function M.cursor_ground()
 	local function above(t)
 		local x, y, z = (o.x + d.x * t) * 1000, (o.y + d.y * t) * 1000, (o.z + d.z * t) * 1000
 		local wx, _, wz = place.point(r, x, 0, z)
-		local h = M.ground_y(wx, wz) - cur.y
+		local h = M.ground_at(wx, wz) - cur.y
 		return y - h, x, z, h
 	end
 	local t0, t, dt = 0, 0, 0.1
@@ -214,7 +201,7 @@ function M.exterior_offset(x, z)
 	end
 	local cur = place.current()
 	local wx, _, wz = place.point(place.rel(cur, place.WORLD), x, 0, z)
-	local v = math.floor(M.ground_y(wx, wz) - cur.y + 0.5)
+	local v = math.floor(M.ground_at(wx, wz) - cur.y + 0.5)
 	if math.abs(v) > 20000 then
 		v = math.max(-20000, math.min(20000, v))
 		E.doc.notice("The ground is over 20 m from the floor: put at " .. v .. " mm")
@@ -389,11 +376,7 @@ local function tile_lines(i, j)
 					xs[#xs + 1], zs[#zs + 1] = x0 + k, z0 + k
 				end
 			end
-			for _, e in ipairs(s.close and CLOSE_LINES or
-					{0}) do
-				xs[#xs + 1], xs[#xs + 2], zs[#zs + 1], zs[#zs + 2] = s.x0 + e, s.x1 + e, s.z0 + e,
-						s.z1 + e
-			end
+			xs[#xs + 1], xs[#xs + 2], zs[#zs + 1], zs[#zs + 2] = s.x0, s.x1, s.z0, s.z1
 			for _, t in ipairs(s.holes) do
 				local a, b = math.min(t[1][1], t[2][1], t[3][1]), math.max(t[1][1], t[2][1], t[3][1])
 				local c, d = math.min(t[1][2], t[2][2], t[3][2]), math.max(t[1][2], t[2][2], t[3][2])
@@ -535,7 +518,45 @@ local function build_tile(i, j, col, clip)
 		end
 	end
 	TRI_LISTS[list] = nil
-	return {list = list, mids = mids}
+	return {list = list, mids = mids, col = col}
+end
+
+-- **The ground's height (mm) at world x, z as drawn**: the mesh's
+-- triangle there in its tile (made now when not yet), barycentric;
+-- M.ground_y where there is none (in a hole), or nil when strict
+function M.ground_at(x, z, strict)
+	M.ground_tiles = M.ground_tiles or {}
+	local i, j = math.floor(x / TILE), math.floor(z / TILE)
+	local k = i .. "," .. j
+	local t = M.ground_tiles[k]
+	if not t then
+		local occ, occ_fn = M.tri_occ, M.tri_occ_fn
+		M.tri_occ, M.tri_occ_fn = nil, nil
+		t = build_tile(i, j, M.ground_col_v or E.WHITE)
+		M.tri_occ, M.tri_occ_fn = occ, occ_fn
+		t.ck = M.ground_col
+		M.ground_tiles[k] = t
+	end
+	local l, px, pz = t.list, x / 1000, z / 1000
+	for o = 0, #l - 36, 36 do
+		local ax, az, bx, bz = l[o + 1], l[o + 3], l[o + 13], l[o + 15]
+		local cx, cz = l[o + 25], l[o + 27]
+		if px >= math.min(ax, bx, cx) - 1e-6 and px <= math.max(ax, bx, cx) + 1e-6 and
+				pz >= math.min(az, bz, cz) - 1e-6 and pz <= math.max(az, bz, cz) + 1e-6 then
+			local d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+			if d ~= 0 then
+				local u = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / d
+				local w = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / d
+				if u >= -1e-6 and w >= -1e-6 and u + w <= 1 + 1e-6 then
+					return (u * l[o + 2] + w * l[o + 14] + (1 - u - w) * l[o + 26]) * 1000
+				end
+			end
+		end
+	end
+	if strict then
+		return nil
+	end
+	return M.ground_y(x, z)
 end
 
 
@@ -586,8 +607,9 @@ function M.build_ground()
 	M.tree_ground = W((flat and 0 or M.ground_y(cx, cz)) + wr.y)
 	local col = pbr and M.ground_row or tech and magic.Color(0.6, 0.6, 0.6) or
 			magic.Color(0.85, 0.85, 0.83)
+	M.ground_col_v = col
 	-- (the tiles' colour is in their numbers)
-	local ck = tostring(col)
+	local ck = pbr and tostring(M.ground_row) or tech and "tech" or "plain"
 	if M.ground_col ~= ck then
 		M.ground_col, M.ground_tiles = ck, {}
 	end
@@ -632,8 +654,9 @@ function M.build_ground()
 					else
 						local k = i .. "," .. j
 						local t = M.ground_tiles[k]
-						if not t then
+						if not t or t.ck ~= ck then
 							t = build_tile(i, j, col)
+							t.ck = ck
 							M.ground_tiles[k], made = t, made + 1
 						end
 						add(t)
@@ -643,7 +666,7 @@ function M.build_ground()
 		end
 		M.tri_occ, M.tri_occ_fn = occ, occ_fn
 	end
-	M.ground_tris, M.ground_list = mids, list
+	M.ground_tris = mids
 	buildat.set_triangle_geometry(ground_node, list)
 	local g = ground_node:GetComponent("CustomGeometry")
 	g:SetMaterial(0, lit_material)
@@ -841,21 +864,7 @@ magic.SubscribeToEvent("command_seq:fp_ground", function(_, d)
 		-- (the built mesh's height at x, z: its triangle there, barycentric;
 		-- -99999 none)
 		log:info("fp_ground: mesh y " .. nums(function(x, z)
-			local l = M.ground_list or {}
-			x, z = x / 1000, z / 1000
-			for k = 0, #l - 36, 36 do
-				local ax, az, bx, bz = l[k + 1], l[k + 3], l[k + 13], l[k + 15]
-				local cx, cz = l[k + 25], l[k + 27]
-				local d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
-				if d ~= 0 then
-					local u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
-					local w = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
-					if u >= 0 and w >= 0 and u + w <= 1 then
-						return (u * l[k + 2] + w * l[k + 14] + (1 - u - w) * l[k + 26]) * 1000
-					end
-				end
-			end
-			return -99999
+			return M.ground_at(x, z)
 		end))
 	elseif v[1] == "y" then
 		log:info("fp_ground: y " .. nums(M.ground_y))

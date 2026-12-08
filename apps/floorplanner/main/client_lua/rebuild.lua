@@ -1686,39 +1686,6 @@ local function build_layout(seen_voxels, wells)
 		end
 	end
 
-	-- [FP_GROUND_LEVELS] The foundation along an outline (counter-
-	-- clockwise) from the floor down to 50 mm under the ground (its mesh's
-	-- slits hidden), sampled every ~1 m; -> its deepest, mm
-	local function skirt(g, pts)
-		local col, deep = row(foundation.mat), 0
-		local function at(x, z)
-			local wx, _, wz = place.point(foundation.rel, x, 0, z)
-			local b = M.ground_y(wx, wz) - foundation.y
-			b = b < 0 and b - 50 or 0
-			deep = math.max(deep, -b)
-			return V3(W(x), W(b), W(z)), V3(W(x), 0, W(z))
-		end
-		for i = 1, #pts do
-			local p, q = pts[i], pts[i % #pts + 1]
-			local dx, dz = q[1] - p[1], q[2] - p[2]
-			local l = geom.len(dx, dz)
-			if l > 0.01 then
-				local n = V3(dz / l, 0, -dx / l)
-				local k = math.ceil(l / 1000)
-				local a0, a1 = at(p[1], p[2])
-				for j = 1, k do
-					local b0, b1 = at(p[1] + dx * j / k, p[2] + dz * j / k)
-					if a0.y < 0 or b0.y < 0 then
-						tri(g, a0, b0, b1, n, col)
-						tri(g, a0, b1, a1, n, col)
-					end
-					a0, a1 = b0, b1
-				end
-			end
-		end
-		return deep
-	end
-
 	-- The openings in each wall, by where they are along it
 	local holes = {}
 	for id, it in pairs(E.inst_data) do
@@ -1801,9 +1768,7 @@ local function build_layout(seen_voxels, wells)
 		slabs[#slabs + 1] = {prev, math.huge}
 		local d0 = f and f.ax * f.ux + f.az * f.uz or 0
 		if foundation then
-			local g = geometry(P.walls)
-			M.found[id] = skirt(g, o.pts)
-			commit(g, lit_material)
+			M.skirts[#M.skirts + 1] = {P.walls, o.pts, foundation, id}
 		end
 		for _, sl in ipairs(slabs) do
 			local pts, labels = o.pts, o.sides
@@ -1840,9 +1805,7 @@ local function build_layout(seen_voxels, wells)
 		local e = E.doc.ents[id]
 		-- The foundation under the floor too, where a room has no walls
 		if foundation and #r.pts >= 3 then
-			local g = geometry(P.walls)
-			skirt(g, r.pts)
-			commit(g, lit_material)
+			M.skirts[#M.skirts + 1] = {P.walls, r.pts, foundation}
 		end
 		if #r.pts >= 3 then
 			local g = geometry(P.walls)
@@ -2214,6 +2177,56 @@ local function build_layout(seen_voxels, wells)
 	M.lap("images")
 end
 
+-- [FP_GROUND_LEVELS] The foundations (rebuild's M.skirts: {parent node,
+-- outline (counter-clockwise), foundation, wall id}), after the ground's
+-- mesh: from the floor down to 50 mm under the lawn as drawn
+-- (M.ground_at), sampled every ~1 m; M.found: wall -> its deepest, mm
+local function build_skirts()
+	for _, sk in ipairs(M.skirts) do
+		local parent, pts, fd = sk[1], sk[2], sk[3]
+		local col, deep, list = row(fd.mat), 0, {}
+		TRI_LISTS[list] = list
+		local function at(x, z)
+			local wx, _, wz = place.point(fd.rel, x, 0, z)
+			local b = M.ground_at(wx, wz) - fd.y
+			b = b < 0 and b - 50 or 0
+			deep = math.max(deep, -b)
+			return V3(W(x), W(b), W(z)), V3(W(x), 0, W(z))
+		end
+		for i = 1, #pts do
+			local p, q = pts[i], pts[i % #pts + 1]
+			local dx, dz = q[1] - p[1], q[2] - p[2]
+			local l = geom.len(dx, dz)
+			if l > 0.01 then
+				local n = V3(dz / l, 0, -dx / l)
+				local k = math.ceil(l / 1000)
+				local a0, a1 = at(p[1], p[2])
+				for j = 1, k do
+					local b0, b1 = at(p[1] + dx * j / k, p[2] + dz * j / k)
+					if a0.y < 0 or b0.y < 0 then
+						tri(list, a0, b0, b1, n, col)
+						tri(list, a0, b1, a1, n, col)
+					end
+					a0, a1 = b0, b1
+				end
+			end
+		end
+		TRI_LISTS[list] = nil
+		if sk[4] then
+			M.found[sk[4]] = deep
+		end
+		if #list > 0 then
+			local node = parent:CreateChild("")
+			E.built[#E.built + 1] = node
+			M.own_node(node)
+			buildat.set_triangle_geometry(node, list)
+			local cg = node:GetComponent("CustomGeometry")
+			cg:SetMaterial(0, lit_material)
+			cg.castShadows = true
+		end
+	end
+end
+
 -- The layouts' own inst_data and where each is, for the walker's voxels:
 -- {{insts, rel}, ...}
 place.layers = {}
@@ -2225,7 +2238,7 @@ rebuild = function()
 	local t0 = M.lap_t
 	palette_texture()
 	M.image_materials()
-	M.sites, M.found = nil, {}
+	M.sites, M.found, M.skirts = nil, {}, {}
 	for _, n in ipairs(E.built) do
 		n:Remove()
 	end
@@ -2366,6 +2379,7 @@ rebuild = function()
 	end
 	-- The ground is the world's, under every layout
 	M.ground_rebuilt()
+	build_skirts()
 	M.lap("ground")
 	pieces_node.enabled = S.view ~= "2d"
 	caps_node.enabled = S.view == "2d"
