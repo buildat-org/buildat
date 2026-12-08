@@ -585,14 +585,17 @@ local function middle(pts, f)
 	return pts[1][1], pts[1][2], 1, 0, total
 end
 
--- **A run to a stacked box ends at that box's symbol in the column**, not
--- at the stack's wall point (the user: which run goes to which box did
--- not show): the path p's end at a (its first point) or b moved to round
--- the symbol's middle, toward the path's next point; a and b boxes_here's
--- or nil. p itself when neither is stacked.
+-- **A run to a wall box ends at that box's symbol**, not at its wall
+-- point (the user: which run goes to which box in a stack did not show;
+-- [FP_RUN_END_AT_SYMBOL] a single wall box's too): the path p's end at a
+-- (its first point) or b moved to round the symbol's middle, toward the
+-- path's next point, but not behind the wall's face (a run straight out
+-- through the wall from there, as before); a and b boxes_here's or nil.
+-- p itself when neither is on a wall (a ceiling or floor box's symbol is
+-- at its point). Drawing only: lengths are the wall points'.
 -- simplified: a circle 1.3 units round the middle, whatever the symbol
-local function stack_ends(p, a, b)
-	if not (p and p[2] and (a and a.stack or b and b.stack)) then
+local function symbol_ends(p, a, b)
+	if not (p and p[2] and (a and a.wall or b and b.wall)) then
 		return p
 	end
 	local s, q = sym_unit(), {}
@@ -601,11 +604,16 @@ local function stack_ends(p, a, b)
 	end
 	for _, e in ipairs({{a, 1, 2}, {b, #q, #q - 1}}) do
 		local h, k, n = e[1], e[2], e[3]
-		if h and h.stack then
+		if h and h.wall then
 			local cx, cz = h.x + h.vx * s, h.z + h.vz * s
 			local dx, dz = q[n][1] - cx, q[n][2] - cz
-			local l = geom.len(dx, dz)
-			local r = l > 1.3 * s and 1.3 * s / l or 0
+			local l, t = geom.len(dx, dz), 1.3 * s
+			-- (toward the wall: to its face at most, the middle that far off it)
+			local back = -(dx * h.vx + dz * h.vz)
+			if back > 0 then
+				t = math.min(t, ((cx - h.wx) * h.vx + (cz - h.wz) * h.vz) * l / back)
+			end
+			local r = l > t and t / l or 0
 			q[k] = {cx + dx * r, cz + dz * r}
 		end
 	end
@@ -617,7 +625,7 @@ end
 -- one symbol to the other, on the side its boxes' labels are not; each
 -- such run of a stack a lane further out. The second table: those runs'
 -- direction away from the column. The third: the lines drawn, the others
--- bowed, a run to a stacked box from its symbol (stack_ends); the fourth:
+-- bowed, a run to a wall box from its symbol (symbol_ends); the fourth:
 -- the others' paths with those ends, unbowed; the fifth: which way each
 -- of those is bowed through its own points (bowed's rev). Only the
 -- circuits the filter shows (circuit_shown), so that the others are
@@ -690,7 +698,7 @@ local function plan_paths()
 				local dx, dz = p[#p][1] - p[1][1], p[#p][2] - p[1][2]
 				rev = -dz * a.vx + dx * a.vz < 0
 			end
-			ends[id], revs[id] = stack_ends(p, a, b), rev
+			ends[id], revs[id] = symbol_ends(p, a, b), rev
 			drawn[id] = p and bowed(ends[id], rev)
 			if p then
 				-- (the key: the boxes and the points, from the lower id's end)
@@ -826,7 +834,7 @@ local function drag_pts(dg)
 	return out
 end
 
--- That path as drawn: a stacked box's end at its symbol (stack_ends);
+-- That path as drawn: a wall box's end at its symbol (symbol_ends);
 -- its end boxes (boxes_here's)
 local function drag_drawn(dg)
 	local e, here = doc().ents[dg.run], {}
@@ -834,15 +842,15 @@ local function drag_drawn(dg)
 		here[h.id] = h
 	end
 	local ha, hb = here[e.ints.a], here[e.ints.b]
-	return stack_ends(drag_pts(dg), ha, hb), ha, hb
+	return symbol_ends(drag_pts(dg), ha, hb), ha, hb
 end
 
--- How far x, z is from point j of such a path q: from a stacked end
--- anywhere in its symbol's circle, 0 (stack_ends puts the end at the
+-- How far x, z is from point j of such a path q: from a wall box's end
+-- anywhere in its symbol's circle, 0 (symbol_ends puts the end at the
 -- middle from within it: a drop there missed it)
 local function drop_off(q, ha, hb, j, x, z)
 	local h = j == 1 and ha or j == #q and hb
-	if h and h.stack then
+	if h and h.wall then
 		local s = sym_unit()
 		return math.max(0, geom.len(x - h.x - h.vx * s, z - h.z - h.vz * s) - 1.3 * s)
 	end
@@ -1037,7 +1045,7 @@ function E.elec_drag_update(dg)
 		-- [FP_RUN_HANDLE_SHAPES] A run's lone point onto its chord's
 		-- bisector, its arc's middle: the arc's depth all a drag changes;
 		-- not at an end, where a drop takes it away (elec_drag_end). The
-		-- chord as drawn: a stacked box's end at its symbol (stack_ends).
+		-- chord as drawn: a wall box's end at its symbol (symbol_ends).
 		-- simplified: that end turned toward the cursor, not the point
 		-- projected (a few mm on a 1.3 unit circle)
 		if not (dg.x and #E.elec_derived().runs[dg.run].pts == (dg.ins and 2 or 3)) then
@@ -1118,7 +1126,7 @@ function E.elec_drag_end(dg)
 		return
 	end
 	-- A point dropped on its neighbour goes; one added there is none (an
-	-- end at a stacked box's symbol, as drawn: elec_drag_update's)
+	-- end at a wall box's symbol, as drawn: elec_drag_update's)
 	local pts = drag_pts(dg)
 	local q, ha, hb = drag_drawn(dg)
 	local k = dg.ins and dg.ins + 1 or dg.pt + 1
@@ -2728,7 +2736,7 @@ local THICK_HW = 0.06
 -- [FP_EL_FILL_MOUNTING] **Which way a box's run comes in**, in its symbol's
 -- frame (u, v), h a boxes_here box: the run feeding it from the board's
 -- side (the derived rev), else its lowest drawn one; its drawn curve's
--- first point past a lamp's circle from the box, else its far end. nil:
+-- first point past a lamp's circle from its middle, else its far end. nil:
 -- no run of it drawn
 local function run_side(h)
 	local d, der = doc(), E.elec_derived()
@@ -2746,13 +2754,17 @@ local function run_side(h)
 	if not best then
 		return nil
 	end
+	-- (from its symbol's middle, which a wall box's run ends round:
+	-- symbol_ends)
 	local s, n = sym_unit(), #best
-	local back = geom.len(best[1][1] - h.x, best[1][2] - h.z) >
-			geom.len(best[n][1] - h.x, best[n][2] - h.z)
+	local o = h.wall and s or 0
+	local x, z = h.x + h.vx * o, h.z + h.vz * o
+	local back = geom.len(best[1][1] - x, best[1][2] - z) >
+			geom.len(best[n][1] - x, best[n][2] - z)
 	local dx, dz
 	for k = 1, n do
 		local p = best[back and n + 1 - k or k]
-		dx, dz = p[1] - h.x, p[2] - h.z
+		dx, dz = p[1] - x, p[2] - z
 		if geom.len(dx, dz) > 1.5 * s then
 			break
 		end
@@ -4228,10 +4240,14 @@ local function build_lines(y)
 				tn = tn + math.min(der.runs[m].count or 0, 8)
 			end
 			-- A label as wide as the curve between its boxes' symbols at
-			-- most (a character half its em), the text smaller to fit
+			-- most (a character half its em), the text smaller to fit (1.5
+			-- units off each end; a wall box's end 1.3 of them in already:
+			-- symbol_ends)
 			-- simplified: shrunk, to half the text at least ([FP_PDF_ROOM_SPLIT]
 			-- a PDF's to el_text_min, 2 mm on paper; short: not fitting so,
 			-- nor at the width the PDF squeezes it to at most, least_w)
+			local ba, bb = byid[e.ints.a], byid[e.ints.b]
+			local room = long - (3 - (ba and ba.wall and 1.3 or 0) - (bb and bb.wall and 1.3 or 0)) * s
 			local least, short = st.el_text_min or 0.5 * tm, false
 			local function fit(lines)
 				local n, w = 0, 0
@@ -4242,8 +4258,8 @@ local function build_lines(y)
 				if n == 0 then
 					return tm
 				end
-				local f = (long - 3 * s) / (0.5 * n)
-				short = short or f < least or w > long - 3 * s
+				local f = room / (0.5 * n)
+				short = short or f < least or w > room
 				return math.max(least, math.min(tm, f))
 			end
 			local num, over = {}, {}
@@ -5727,7 +5743,7 @@ function E.elec_overlay(line, dashed)
 				pts[#pts + 1] = {snapped_cursor()}
 			end
 			if dr.layout == S.layout then
-				run_line(stack_ends(pts, here[dr.a]), nil, lw)
+				run_line(symbol_ends(pts, here[dr.a]), nil, lw)
 			end
 		end
 	end

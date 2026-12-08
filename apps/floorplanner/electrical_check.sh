@@ -76,17 +76,18 @@ C
 	drag 793 375 1250 750
 	echo "sync 5000"
 	echo "event fp_elec where box_refused"
-	# SJ-Outlet S selected on its curve at x 3700 (bowed north 213 mm
-	# there); a point added from the curve's middle (4475, 5795: the bow,
-	# 10 % of 2950) dragged to z 6500, moved to z 7000 (and x 5000, which
-	# a lone point does not take: [FP_RUN_HANDLE_SHAPES]), undone, and
-	# dropped on SJ
+	# SJ-Outlet S selected on its curve at x 3700 (bowed north 210 mm
+	# there); a point added from the curve's middle (4352, 5770: the bow,
+	# 10 % of 2705, the chord to Outlet S's end 2.3 units of 107 mm off its
+	# wall: [FP_RUN_END_AT_SYMBOL]) dragged to z 6500, moved to z 7000 (and
+	# x 5000, which a lone point does not take: [FP_RUN_HANDLE_SHAPES]),
+	# undone, and dropped on SJ
 	click_at 455 343; echo "frames 5"
-	drag 571 331 571 225
+	drag 553 334 553 225
 	echo "sync 5000"
 	echo "event fp_elec where pt_added"; echo "frames 3"
 	echo "screenshot $t/handles.png"
-	drag 571 225 650 150
+	drag 551 225 650 150
 	echo "sync 5000"
 	echo "event fp_elec where pt_moved"
 	echo "event fp_elec undo"; echo "sync 5000"
@@ -96,27 +97,27 @@ C
 	# Delete held in its drag (its repeat not deleting the run), and Delete
 	# right after the press (before the drag's threshold): gone, the run
 	# kept; each undone.
-	echo "mouse_pos 575 225"; echo "frames 3"; echo "mouse_down right"; echo "frames 2"
+	echo "mouse_pos 551 225"; echo "frames 3"; echo "mouse_down right"; echo "frames 2"
 	echo "event fp_view rclick"; echo "mouse_up right"; echo "sync 5000"
 	echo "event fp_elec where pt_rclick"; echo "event fp_elec sel rclick"
 	echo "event fp_elec undo"; echo "sync 5000"; echo "event fp_elec where pt_rclick_undone"
-	echo "mouse_pos 575 225"; echo "frames 3"; echo "mouse_down left"; echo "frames 2"
+	echo "mouse_pos 551 225"; echo "frames 3"; echo "mouse_down left"; echo "frames 2"
 	# (Delete held: a second keydown while down is Urho's key repeat)
 	echo "mouse_pos 620 250"; echo "frames 3"; echo "keydown Delete"; echo "frames 3"
 	echo "keydown Delete"; echo "frames 2"; echo "keyup Delete"; echo "frames 2"
 	echo "mouse_up left"; echo "sync 5000"
 	echo "event fp_elec where pt_del"
 	echo "event fp_elec undo"; echo "sync 5000"; echo "event fp_elec where pt_del_undone"
-	echo "mouse_pos 575 225"; echo "frames 3"; echo "mouse_down left"; echo "frames 2"
+	echo "mouse_pos 551 225"; echo "frames 3"; echo "mouse_down left"; echo "frames 2"
 	echo "keypress Delete"; echo "frames 2"; echo "mouse_up left"; echo "sync 5000"
 	echo "event fp_elec where pt_press_del"
 	echo "event fp_elec undo"; echo "sync 5000"; echo "event fp_elec where pt_press_undone"
-	drag 575 225 350 375
+	drag 551 225 350 375
 	echo "sync 5000"
 	echo "event fp_elec where pt_deleted"
-	# Unchanged: a right press on the + handle (its middle, 571 331) goes
+	# Unchanged: a right press on the + handle (its middle, 553 334) goes
 	# into 3D; Delete with no handle pressed deletes the run, undone
-	echo "mouse_pos 571 331"; echo "frames 3"; echo "mouse_down right"; echo "frames 2"
+	echo "mouse_pos 553 334"; echo "frames 3"; echo "mouse_down right"; echo "frames 2"
 	echo "event fp_view plus"; echo "mouse_up right"; echo "frames 3"
 	echo "event fp_elec view 6000 5000 6000 select"; echo "frames 5"
 	click_at 455 343; echo "frames 5"; echo "event fp_elec sel run_again"
@@ -468,12 +469,13 @@ changed("box_moved", "box Outlet S", "at 5950 5000, wall 6000,0+7000 side 0")
 assert where("box_undone") == before and where("box_refused") == before
 moved = re.findall(r"fp elec: box moved(: [^\n]*| done)", log)
 assert moved == [" done", ": " + server[-1]] + [" done"] * 4 and tries[-1][1] in moved[1], moved
-# SJ-Outlet S: a point from its middle at (4475, 6500) (4473, 6500 to the
-# 100 mm grid, onto the chord's bisector), moved to (4475, 7000), undone,
-# dropped on SJ: none again
-changed("pt_added", "run SJ-Outlet S", "pts 4475 6500")
-changed("pt_moved", "run SJ-Outlet S", "pts 4475 7000")
-changed("pt_undone", "run SJ-Outlet S", "pts 4475 6500")
+# SJ-Outlet S: a point from its middle at (4337, 6498) ((4353, 6500), 4400
+# to the 100 mm grid, onto the drawn chord's bisector: Outlet S's end
+# turned toward it on its symbol's circle, [FP_RUN_END_AT_SYMBOL]), moved
+# to (4326, 6971) ((5000, 7000) so), undone, dropped on SJ: none again
+changed("pt_added", "run SJ-Outlet S", "pts 4337 6498")
+changed("pt_moved", "run SJ-Outlet S", "pts 4326 6971")
+changed("pt_undone", "run SJ-Outlet S", "pts 4337 6498")
 assert where("pt_deleted") == before and where("imported") == before
 # [FP_BEND_REMOVE] Right clicked, Delete in its drag and right after its
 # press: none, the run kept; each undone. Unchanged: a right press on the +
@@ -481,7 +483,7 @@ assert where("pt_deleted") == before and where("imported") == before
 for tag in ("pt_rclick", "pt_del", "pt_press_del"):
 	assert where(tag) == before, (tag, where(tag))
 for tag in ("pt_rclick_undone", "pt_del_undone", "pt_press_undone"):
-	changed(tag, "run SJ-Outlet S", "pts 4475 6500")
+	changed(tag, "run SJ-Outlet S", "pts 4337 6498")
 assert re.search(r"fp_view \(plus\): 3d:", log), "a right press on a + handle"
 assert "fp elec sel run_again: run SJ-Outlet S\n" in log, "the run selected again"
 assert where("run_deleted") == {k: v for k, v in before.items() if k != "run SJ-Outlet S"}, where("run_deleted")

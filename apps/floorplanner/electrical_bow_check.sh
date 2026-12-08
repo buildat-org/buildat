@@ -50,8 +50,9 @@ drag() {
 # Views 3000 mm tall in 900 px: x z at 800 + (x - cx) * 0.3, 450 - (z -
 # cz) * 0.3. The kitchen's (7500, 3000): KJ (7500, 2000) at 800 750, the
 # new lamp (7500, 3600) at 800 270. Living B-SW E's (5000, 2000): the
-# chord from (4000, 2000) to SW E's face (5950, 2000), its middle (4975,
-# 2000) at 792 450, the apex 195 mm north at 792 391.
+# chord from (4000, 2000) to SW E's end on its symbol's circle (5881,
+# 2000: 2.3 units of 30 mm off its face 5950, [FP_RUN_END_AT_SYMBOL]),
+# its middle (4941, 2000) at 782 450, the apex 188 mm north at 782 394.
 {
 	cat <<C
 wait_log 60000 Entered the plan
@@ -78,12 +79,12 @@ C
 	# [FP_HOVER_CONSISTENT] Select's hover: Living B (4000, 2000), the run's
 	# apex; once it is selected its arc's middle's + handle
 	hover 500 450 selbox; echo "screenshot $t/hover_select.png"
-	hover 792 391 selrun
-	click_at 792 450; echo "frames 3"; echo "event fp_elec sel chord"
-	click_at 792 391; echo "frames 3"; echo "event fp_elec sel apex"
-	hover 792 391 selins
+	hover 782 394 selrun
+	click_at 782 450; echo "frames 3"; echo "event fp_elec sel chord"
+	click_at 782 394; echo "frames 3"; echo "event fp_elec sel apex"
+	hover 782 394 selins
 	# The arc's middle (its + handle) dragged to (5000, 2800)
-	drag 792 391 800 210; echo "sync 5000"
+	drag 782 394 800 210; echo "sync 5000"
 	echo "event fp_elec where pt"
 	cat <<C
 event fp_elec curves bowed
@@ -115,15 +116,15 @@ event fp_elec curves labelled
 event fp_elec view 5000 2000 3000 select
 frames 5
 C
-	# [FP_RUN_HANDLE_SHAPES] The point's handle, on its arc's middle (4975,
-	# 2800), dragged south of the chord to (5000, 1400); the flipped arc's
-	# first quarter (4403, 1562)'s + dragged to (4000, 1400): two points
-	click_at 792 210; echo "frames 3"; hover 792 210 selpt
+	# [FP_RUN_HANDLE_SHAPES] The point's handle, on its arc's middle (4935,
+	# 2799), dragged south of the chord to (5000, 1400); the flipped arc's
+	# first quarter (4383, 1566)'s + dragged to (4000, 1400): two points
+	click_at 781 210; echo "frames 3"; hover 781 210 selpt
 	echo "screenshot $t/sel_run.png"
-	drag 792 210 800 630; echo "sync 5000"
+	drag 781 210 800 630; echo "sync 5000"
 	echo "event fp_elec where flip"; echo "event fp_elec curves flip"
 	echo "frames 3"; echo "screenshot $t/flip.png"
-	drag 621 581 500 630; echo "sync 5000"
+	drag 615 580 500 630; echo "sync 5000"
 	echo "event fp_elec where two"; echo "event fp_elec curves two"
 	echo "frames 3"; echo "screenshot $t/two.png"
 	# The first point (4000, 1400) dragged to (6100, 1900): turns of 153
@@ -219,7 +220,8 @@ assert gap > 25 and far > 150, (gap, far)
 assert re.search(r"fp elec sel chord: none\n", log), re.findall(r"fp elec sel chord: [^\n]*", log)
 assert re.search(r"fp elec sel apex: run Living B-SW E\n", log), re.findall(r"fp elec sel apex: [^\n]*", log)
 # [FP_RUN_HANDLE_SHAPES] The point from the arc's middle dragged to (5000,
-# 2800) (4973 to the grid), onto the chord's bisector: (4975, 2800). One
+# 2800), onto the drawn chord's bisector (SW E's end turned toward it on
+# its symbol's circle: [FP_RUN_END_AT_SYMBOL]): (4935, 2799). One
 # arc through both ends, its middle on the point: every drawn point as far
 # from one centre (the circle through its ends and middle); north of the
 # chord, then south of it where the point was dragged to (5000, 1400);
@@ -234,23 +236,25 @@ def one_arc(where, tag, mid):
 	assert re.search(r"fp elec where %s: run Living B-SW E: pts %d %d\n" % ((where,) + mid), log), \
 		re.findall(r"fp elec where %s: run Living B-[^\n]*" % where, log)
 	pts = curves(tag)["Living B-SW E"][1]
-	assert len(pts) == 33 and dist(pts[16], mid) < 0.2, (tag, len(pts), pts[16])
+	# (within 1 mm: SW E's end turned toward the pointer in the drag, toward
+	# the point after it, elec_drag_update's simplification)
+	assert len(pts) == 33 and dist(pts[16], mid) < 1, (tag, len(pts), pts[16])
 	o, r = circle(pts[0], pts[16], pts[-1])
 	off = max(abs(dist(p, o) - r) for p in pts)
 	print("%s: one arc of radius %.0f through the ends and %s, its points within %.2f mm of it" % (tag, r, mid, off))
 	assert off < 0.2, (tag, off)
 	return pts
-one_arc("pt", "bowed", (4975, 2800))
-assert one_arc("flip", "flip", (4975, 1400))[8][1] < 2000
+one_arc("pt", "bowed", (4935, 2799))
+assert one_arc("flip", "flip", (4937, 1401))[8][1] < 2000
 # Two points: the flipped arc's first quarter's + dragged to (4000, 1400);
 # straight through them, the corners rounded: 50 mm round at the right
 # angle, about that at the other (the drawn points to 0.1 mm), each
 # turn's ends on the points' lines
-assert re.search(r"fp elec where two: run Living B-SW E: pts 4000 1400 4975 1400\n", log), \
+assert re.search(r"fp elec where two: run Living B-SW E: pts 4000 1400 4937 1401\n", log), \
 	re.findall(r"fp elec where two: run Living B-[^\n]*", log)
 two = curves("two")["Living B-SW E"][1]
-corner = [(4000, 1400), (4975, 1400)]
-line = [(4000, 2000)] + corner + [(5950, 2000)]
+corner = [(4000, 1400), (4937, 1401)]
+line = [(4000, 2000)] + corner + [two[-1]]
 assert len(two) == 2 + 2 * 7, len(two)
 for k, c in enumerate(corner):
 	turn = two[1 + 7 * k:8 + 7 * k]
@@ -260,10 +264,10 @@ for k, c in enumerate(corner):
 	assert abs(r - 50) < (1 if k == 0 else 3) and ends < 0.2, (c, r, ends)
 # A sharp turn's rounding within 21 mm of its point: the first point
 # moved to (6100, 1900), turns of 153 and 173 degrees
-assert re.search(r"fp elec where sharp: run Living B-SW E: pts 6100 1900 4975 1400\n", log), \
+assert re.search(r"fp elec where sharp: run Living B-SW E: pts 6100 1900 4937 1401\n", log), \
 	re.findall(r"fp elec where sharp: run Living B-[^\n]*", log)
 sharp = curves("sharp")["Living B-SW E"][1]
-gaps = [to_line(c, sharp) for c in ((6100, 1900), (4975, 1400))]
+gaps = [to_line(c, sharp) for c in ((6100, 1900), (4937, 1401))]
 print("sharp turns: the line %.1f and %.1f mm off their points" % tuple(gaps))
 assert all(g < 21.2 for g in gaps), gaps
 # The Run tool: no run drawn, a click on a run's line near a box takes the

@@ -75,6 +75,8 @@
 # wholly off it (runs reach the edges: some near one), none over a
 # marker's text; no marker with no spot (a crowded one's line across
 # texts, the fewest); box labels off the arrowheads.
+# [FP_RUN_END_AT_SYMBOL] J1's run to SW W, a single wall box, stroked to
+# its symbol's circle, not to its wall point.
 # [FP_PDF_EXITS_MARGIN] Every arrowhead (its tip and its base) out of its
 # page's room part (in the margin: its run had room there), its tip on a
 # line stroked in its marker's colour, off the symbols and the runs'
@@ -870,6 +872,17 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			if (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / (by - ay):
 				in_ = not in_
 		return in_
+	# [FP_RUN_END_AT_SYMBOL] J1's run to SW W, alone on the west wall (its
+	# point (50, 2000)), ends on its symbol's circle, 2.3 units of 1.9 mm
+	# east of the wall on the paper, not at the wall point: a stroke of
+	# circuit 1's red ending there
+	ends = [(s[k], s[k + 1]) for s in segs_rg(sts[living["no"] - 1]) if s[4] == "0.85 0.2 0.1"
+			for k in (0, 2)]
+	wx, wy = paper(living, 50, 2000)
+	def end_off(x, y):
+		return min(((e[0] - x) ** 2 + (e[1] - y) ** 2) ** 0.5 for e in ends)
+	assert end_off(wx + 2.3 * 1.9, wy) < 0.05 and end_off(wx, wy) > 0.5, (wx, wy,
+			end_off(wx + 2.3 * 1.9, wy), end_off(wx, wy))
 	# ([FP_PDF_EXIT_LEGS] or in a column; the drawing's edge its run goes
 	# on to, last)
 	heads = [(int(m[1]), float(m[2]), float(m[3]), float(m[4]), float(m[5]), float(m[6]), float(m[7]),
