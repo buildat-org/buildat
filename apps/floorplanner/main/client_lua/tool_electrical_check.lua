@@ -1867,6 +1867,7 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		log:info("fp elec hover " .. arg .. " text: " ..
 				E.guide_text(S.guide):gsub("\n", " | "))
 		log:info("fp elec hover " .. arg .. " tip: " .. tostring(E.elec_tip))
+		log:info("fp elec hover " .. arg .. " over ui: " .. tostring(E.over_ui() and true))
 	elseif cmd == "runset" then
 		-- A field of the selected run, as its properties set it
 		local k, v = arg:match("^(%S+) (%-?%d+)$")

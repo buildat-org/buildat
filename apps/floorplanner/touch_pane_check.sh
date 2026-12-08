@@ -127,6 +127,8 @@ frames 5
 tap Button "menu Tools"
 wait_log 10000 fp shell: the tools pane
 frames 10
+mouse_pos Button "Run"
+frames 2
 tap Button "Run"
 frames 10
 event fp_elec hover runtool
@@ -217,7 +219,9 @@ check(sel == "run Main board-J1", "the tap selected " + sel)
 check(hover("sheet")[2] == "Tap: close the sheet", "the sheet's line: %r" % (hover("sheet"),))
 # (a tool's standing instruction, a note, by a finger's word: the finger
 # still on the tool's button)
+# (the mouse SDL makes of a finger there, as a phone's)
 check(hover("runtool")[2] == "Tap a box or the board to start a run", "the Run tool's note: %r" % (hover("runtool"),))
+check(re.search(r"fp elec hover runtool over ui: true", log), "the Run tool's tap not on the UI")
 sys.exit(1 if bad else 0)
 PY
 echo "ok: a tap in the world under a scrolled Properties pane selects; the ... menu's tap over a field focuses nothing; a drag from a pane's field scrolls and focuses nothing; a tap focuses it; no guide line, highlight or tooltip of a run after a pan or a tap on it, the sheet's tap line, the Run tool's note by touch"
