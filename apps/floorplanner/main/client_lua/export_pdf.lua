@@ -1226,7 +1226,8 @@ end
 -- labels), then right past its ticks as drawn (leg_start). The slots
 -- a column beside that edge, its arrowheads pointing to the edge, the
 -- texts beyond them: of the places a listing line apart round the legs'
--- starts' middle, the nearest free ones (in the drawing, out of the room,
+-- starts' middle (a group's of them, apart from the others'), the nearest
+-- free ones (in the drawing, out of the room,
 -- off the symbols and the ticks (place_heads' clear), the other runs'
 -- lines and the other arrowheads), taken in the order of the legs' starts
 -- (E.list_order: no legs crossing). A bundle's other runs (dups) a leg
@@ -1382,9 +1383,9 @@ local function columns(pg, L, kept, heads, clear)
 		-- (until every leg is clear: one whose leg is not, its arrowhead as
 		-- before, the slots found again)
 		while #es > 0 do
-			local my, mine, segs, near = 0, {}, {}, {}
+			local mine, segs, near = {}, {}, {}
 			for _, e in ipairs(es) do
-				my, e.x.col_of = my + e.x.leg.p0[2], g
+				e.x.col_of = g
 				for _, y in ipairs(e.x.runs) do
 					mine[y.id] = true
 				end
@@ -1420,31 +1421,93 @@ local function columns(pg, L, kept, heads, clear)
 				end
 				return true
 			end
-			local n, ys = #es, {}
-			for k = 0, 2 * math.ceil((d[4] - d[2]) / pitch) do
-				local y = my / n + pitch * (k % 2 == 0 and -k / 2 or (k + 1) / 2)
-				ys[#ys + 1] = #ys < n and free(y) and y or nil
-			end
-			table.sort(ys, function(a, b)
-				return a > b
-			end)
-			if #ys < n then
-				for _, e in ipairs(es) do
-					e.x.col_of = nil
+			-- [FP_PDF_EXIT_COLUMN_SPLIT] (the user's: "the list should be
+			-- split so that the legs draw straighter") The legs in groups by
+			-- their starts, top down: a start more than 3 listing pitches
+			-- below the group's column's lower end (its starts' middle less
+			-- half its height, (n - 1) / 2 pitches) starts a new one. Each
+			-- group its slots round its own starts' middle (a group of one
+			-- level with its start), a pitch off the groups' above; a group
+			-- whose top slot comes above the lowest of those merged into the
+			-- one above, the slots found again; one with too few places, its
+			-- arrowheads as before, and the side's slots found again without it
+			-- (its runs' lines and arrowheads then in the way). The order
+			-- (list_order) within a group
+			local function slots(gr, taken)
+				local my, ys = 0, {}
+				for _, e in ipairs(gr) do
+					my = my + e.x.leg.p0[2] / #gr
 				end
-				break
-			end
-			E.list_order(es, {"along"}, function()
-				for i, e in ipairs(es) do
-					e.y, e.from = ys[i], e.x.leg.p0
-					e.to = {base, e.y}
+				for k = 0, 2 * math.ceil((d[4] - d[2]) / pitch) do
+					local y, ok = my + pitch * (k % 2 == 0 and -k / 2 or (k + 1) / 2), #ys < #gr
+					for _, t in ipairs(taken) do
+						ok = ok and math.abs(t - y) > pitch - 0.01
+					end
+					ys[#ys + 1] = ok and free(y) and y or nil
 				end
+				table.sort(ys, function(a, b)
+					return a > b
+				end)
+				return ys
+			end
+			table.sort(es, function(p, q)
+				return p.along < q.along
 			end)
+			local grs, my = {}, 0
+			for _, e in ipairs(es) do
+				local gr, y = grs[#grs], e.x.leg.p0[2]
+				if not gr or my - (#gr - 1) / 2 * pitch - y > 3 * pitch then
+					gr, my = {}, 0
+					grs[#grs + 1] = gr
+				end
+				my = (my * #gr + y) / (#gr + 1)
+				gr[#gr + 1] = e
+			end
+			local ys, k, drop = {}, 1, nil
+			while k <= #grs do
+				local gr = grs[k]
+				gr.ys = slots(gr, ys)
+				if k > 1 and gr.ys[1] and gr.ys[1] > ys[#ys] then
+					log:info(string.format("fp pdf: column groups merged page %d: %d and %d", pg.no,
+							#grs[k - 1], #gr))
+					for _, e in ipairs(table.remove(grs, k)) do
+						table.insert(grs[k - 1], e)
+					end
+					ys, k = {}, 1
+				elseif #gr.ys < #gr then
+					drop = table.remove(grs, k)
+					for _, e in ipairs(drop) do
+						e.x.col_of = nil
+						log:info(string.format("fp pdf: column group short of places page %d: %s",
+								pg.no, (marker_text(e.x))))
+					end
+					break
+				else
+					for _, y in ipairs(gr.ys) do
+						ys[#ys + 1] = y
+					end
+					k = k + 1
+				end
+			end
+			es = {}
+			for _, gr in ipairs(grs) do
+				if not drop then
+					E.list_order(gr, {"along"}, function()
+						for i, e in ipairs(gr) do
+							e.y, e.from = gr.ys[i], e.x.leg.p0
+							e.to = {base, e.y}
+						end
+					end)
+				end
+				for _, e in ipairs(gr) do
+					es[#es + 1] = e
+				end
+			end
 			-- (each leg, a bundle's twins' too: through no room, across no
 			-- other run's line or entry's leg (the other side's placed ones
 			-- too), off the other arrowheads; the first failing)
 			local bad
-			for i, e in ipairs(es) do
+			for i, e in ipairs(drop and {} or es) do
 				for _, r in ipairs(e.x.runs) do
 					local p = r.leg.p0
 					local lg = {p[1], p[2], base, e.y}
@@ -1469,7 +1532,9 @@ local function columns(pg, L, kept, heads, clear)
 			for _, e in ipairs(es) do
 				e.x.col_of = nil
 			end
-			if bad then
+			if drop then
+				-- (es without it: the next pass)
+			elseif bad then
 				log:info(string.format("fp pdf: column leg not clear: %s", (marker_text(es[bad].x))))
 				table.remove(es, bad)
 			else
