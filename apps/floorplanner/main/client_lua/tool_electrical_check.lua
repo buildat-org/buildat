@@ -1840,7 +1840,11 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 				b = by_name(b).id, route = 2}, lists = {pts = pts}}}},
 				done("addrun " .. arg))
 	elseif cmd == "undo" then
-		doc().undo()
+		-- "undo [n]": n undos in one frame, the later ones sent while the
+		-- first are in flight
+		for _ = 1, tonumber(arg) or 1 do
+			doc().undo()
+		end
 	elseif cmd == "view" then
 		-- The plan view at x z, span mm tall, the layer on, a tool:
 		-- "view x z span tool [role surface | circuit number]"

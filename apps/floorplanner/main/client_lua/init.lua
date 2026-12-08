@@ -472,12 +472,27 @@ local function step(from, kind)
 	end
 end
 
+-- **An undo or redo waits for the user's edits in flight** (user, web,
+-- 2026-12-08: two quick drags, Ctrl+Z twice, the second did nothing): an
+-- edit's inverse is on the stack only when its result is back, and what
+-- an undo still changes is judged against the replica, which an undo
+-- sent but not back has not changed yet. Run as the last one comes back.
+-- simplified: voxel edits in flight not waited for (no box or drag sends
+-- them)
+local queued = {}
+local function step_when_idle(kind)
+	if next(doc.pending) then
+		queued[#queued + 1] = kind
+	else
+		step(kind == "undo" and doc.undo_stack or doc.redo_stack, kind)
+	end
+end
 function doc.undo()
-	step(doc.undo_stack, "undo")
+	step_when_idle("undo")
 end
 
 function doc.redo()
-	step(doc.redo_stack, "redo")
+	step_when_idle("redo")
 end
 
 buildat.sub_packet("fp:changes", function(data)
@@ -560,6 +575,9 @@ buildat.sub_packet("fp:batch_result", function(data)
 	p.done(r.error, r.placeholders)
 	if p.edited then
 		edited(p.edited, p.kind, p.also)
+	end
+	if not next(doc.pending) and #queued > 0 then
+		step_when_idle(table.remove(queued, 1))
 	end
 end)
 
@@ -1942,7 +1960,7 @@ buildat.sub_packet("fp:closed", function(data)
 	doc.ents, doc.voxels, doc.voxel_version = {}, {}, {}
 	doc.others, doc.privs = {}, {}
 	doc.ghost_info, doc.ghost = "", nil
-	doc.undo_stack, doc.redo_stack = {}, {}
+	doc.undo_stack, doc.redo_stack, queued = {}, {}, {}
 	doc.suspend_editor()
 	-- (the editor suspended first: among the chat's lines, over the plans page)
 	if made then
