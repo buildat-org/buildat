@@ -772,20 +772,32 @@ function E.ground_props(props, heading)
 		end)
 	end
 	panel.label(props, "(beyond the buildings, + rising away, -10..10)")
-	-- The foundation's material, on the building's lowest floor (rebuild.lua
-	-- draws the lowest's)
-	local low
+	-- The foundation's material, on the building's lowest floors (rebuild.lua
+	-- draws one under each at the lowest Y, each in its own)
+	local low, lows = math.huge, {}
 	for _, o in ipairs(E.doc.of_type("layout")) do
-		if o.strs.group == l.strs.group and (not low or o.ints.y < low.ints.y or
-				o.ints.y == low.ints.y and o.id < low.id) then
-			low = o
+		if o.strs.group == l.strs.group and o.ints.y <= low then
+			if o.ints.y < low then
+				low, lows = o.ints.y, {}
+			end
+			lows[#lows + 1] = o
 		end
 	end
-	local fm = E.doc.ents[low.ints.mat_foundation]
-	panel.label(props, "Foundation: " .. (fm and "'" .. fm.strs.name .. "' #" ..
-			low.ints.mat_foundation or "plain grey"))
+	local fid = lows[1].ints.mat_foundation
+	local fm = E.doc.ents[fid]
+	local txt = fid == 0 and "none" or fm and "'" .. fm.strs.name .. "' #" .. fid or
+			"#" .. fid
+	for _, o in ipairs(lows) do
+		txt = o.ints.mat_foundation == fid and txt or "mixed"
+	end
+	panel.label(props, "Foundation: " .. txt)
+	log:info("fp_ground: foundation " .. txt)
 	local function found(v)
-		E.send({{op = "set", ent = {id = low.id, ints = {mat_foundation = v}}}})
+		local ops = {}
+		for _, o in ipairs(lows) do
+			ops[#ops + 1] = {op = "set", ent = {id = o.id, ints = {mat_foundation = v}}}
+		end
+		E.send(ops)
 	end
 	panel.button(props, "Foundation: the palette entry", function()
 		found(E.default_material())
@@ -869,6 +881,13 @@ magic.SubscribeToEvent("command_seq:fp_ground", function(_, d)
 				building("Shed", 0, {300, 300, 300, 300}))
 		loop({{60000, 0}, {64000, 0}, {64000, 4000}, {60000, 4000}},
 				building("Garage", 0, {-400, -400, -400, -400}), false)
+	elseif v[1] == "twin" then
+		-- a second floor of the current building at its Y (a room at 1..2 m)
+		local cur, id = doc.ents[S.layout], doc.placeholder()
+		ops[#ops + 1] = {op = "create", ent = {id = id, type = "layout",
+				ints = {x = cur.ints.x, y = cur.ints.y, z = cur.ints.z},
+				strs = {name = "Twin", group = cur.strs.group}}}
+		loop({{1000, 1000}, {2000, 1000}, {2000, 2000}, {1000, 2000}}, id)
 	elseif v[1] == "many" then
 		for k = 0, 9 do
 			local x, z = 100000 + (k % 5) * 15000, (k < 5 and 0 or 15000)
@@ -934,10 +953,11 @@ magic.SubscribeToEvent("command_seq:fp_ground", function(_, d)
 			objs[#objs + 1] = e.ints.x .. "," .. e.ints.z .. "," .. e.ints.offset
 		end
 		-- (the foundations' materials, as built: rebuild's M.skirts)
+		-- (one per floor with a foundation)
 		local mats, seen = {}, {}
 		for _, sk in ipairs(M.skirts or {}) do
-			if not seen[sk[3].mat] then
-				seen[sk[3].mat] = true
+			if not seen[sk[3]] then
+				seen[sk[3]] = true
 				mats[#mats + 1] = sk[3].mat
 			end
 		end
