@@ -3266,12 +3266,70 @@ local function text3d(x, y, z, text, mm, col, yaw, ha, va, parent)
 	t.material = label_material
 	t.text = text
 	t:SetAlignment(ha or magic.HA_CENTER, va or magic.VA_CENTER)
+	if listed then
+		t:SetTextAlignment(ha)
+	end
 	t:SetColor(col)
 	t.textEffect = magic.TE_STROKE
 	t.effectColor = magic.Color(1, 1, 1, 0.9)
 end
 -- (the exported picture's room names, agent.lua)
 E.text3d, E.TEXT3D_COLOR = text3d, TEXT
+
+-- [FP_LEADER_LEGS] **A listing's leader's points**: from its label's
+-- side a level leg (the user: "like 20mm" on paper; 8 text heights, 20
+-- mm at a page's 2.5 mm text) going dir (1 or -1 in x), a round bend of
+-- radius about half the leg (a quadratic curve, 4 segments) and straight
+-- on to the target
+-- simplified: a target nearer in x than the leg and bend shortens the
+-- leg (to its x less the bend, LEG_MIN text heights at least, the bend
+-- half the leg, tighter to stay short of the target's x; nearer still,
+-- gone past and come back to); the listings' spots take such a land last
+E.LEG_TM, E.LEG_MIN = 8, 3
+-- (nearer than the floor and its bend: a stub of 0.6 of the way there,
+-- a text height if that fits; never past the target's x)
+function E.leg_max(from, to, dir, tm)
+	local dx = (to[1] - from[1]) * dir
+	return dx >= 1.5 * E.LEG_MIN * tm and dx / 1.5 or
+			math.max(0.6 * dx, math.min(tm, dx), 0.1 * tm)
+end
+function E.leg_len(from, to, dir, tm)
+	return math.min(E.LEG_TM * tm, E.leg_max(from, to, dir, tm))
+end
+-- simplified: a target level with the side or behind it (within half a
+-- text height in the leg's way) straight, no leg: a stub there only came
+-- back over the others' (a box grid's labels listed by it)
+function E.leader_pts(from, to, dir, tm, leg)
+	if (to[1] - from[1]) * dir <= 0.5 * tm then
+		return {from, to}
+	end
+	leg = math.min(leg or math.huge, E.leg_len(from, to, dir, tm))
+	local r = math.max(0, math.min(leg / 2, (to[1] - from[1]) * dir - leg))
+	local cx, cz = from[1] + dir * (leg + r), from[2]
+	local dx, dz = to[1] - cx, to[2] - cz
+	local d = math.sqrt(dx * dx + dz * dz)
+	if d <= r then
+		return {from, {cx, cz}, to}
+	end
+	local p0, p2 = {from[1] + dir * leg, cz}, {cx + dx / d * r, cz + dz / d * r}
+	local pts = {from, p0}
+	for i = 1, 4 do
+		local t = i / 4
+		local a, b, c = (1 - t) * (1 - t), 2 * t * (1 - t), t * t
+		pts[#pts + 1] = {a * p0[1] + b * cx + c * p2[1], a * p0[2] + b * cz + c * p2[2]}
+	end
+	pts[#pts + 1] = to
+	return pts
+end
+do
+	local p = E.leader_pts({0, 0}, {-100, -50}, -1, 2.5)
+	assert(#p == 7 and p[2][1] == -20 and p[2][2] == 0 and p[7][1] == -100, "leader_pts")
+	assert(p[6][1] < -20 and p[6][2] < 0, "leader_pts bend")
+	p = E.leader_pts({0, 0}, {-15, 10}, -1, 2.5)
+	assert(p[2][1] == -10 and p[#p - 1][1] >= -15 - 1e-9, "leader_pts short")
+	p = E.leader_pts({0, 0}, {-5, -30}, -1, 2.5, 20)
+	assert(math.abs(p[2][1] + 3) < 1e-9 and p[#p - 1][1] >= -5 - 1e-9, "leader_pts stub")
+end
 
 -- A switch box's inserts, short: "2×vaihto", "1-way + risti"
 local INSERT_SHORT = {["2-way (vaihto)"] = "vaihto", ["intermediate (risti)"] = "risti"}
@@ -3537,18 +3595,35 @@ end
 -- each of keys, from each order a swap of an entry at most (swaps may go
 -- round where a leader must cross another); rows() made for the order
 -- kept; how many crossings
-local function list_order(es, keys, rows)
+-- ([FP_LEADER_LEGS] two entries' leaders as drawn, e.leg's, crossing)
+-- (their boxes apart first: e.bb, legs()')
+function E.legs_cross(p, q)
+	local a, b = p.bb, q.bb
+	if a[3] < b[1] or b[3] < a[1] or a[4] < b[2] or b[4] < a[2] then
+		return false
+	end
+	for i = 2, #p.leg do
+		for j = 2, #q.leg do
+			if crosses(p.leg[i - 1], p.leg[i], q.leg[j - 1], q.leg[j]) then
+				return true
+			end
+		end
+	end
+	return false
+end
+local function list_order(es, keys, rows, cross, steps)
 	local least, order = math.huge, nil
 	for _, key in ipairs(keys) do
 		table.sort(es, function(p, q)
 			return p[key] < q[key]
 		end)
-		for _ = 0, #es do
+		for _ = 0, math.min(#es, steps or #es) do
 			rows()
 			local n, si, sj = 0, nil, nil
 			for i = 1, #es do
 				for j = i + 1, #es do
-					if crosses(es[i].from, es[i].to, es[j].from, es[j].to) then
+					if cross and cross(es[i], es[j]) or not cross and
+							crosses(es[i].from, es[i].to, es[j].from, es[j].to) then
 						n, si, sj = n + 1, si or i, sj or j
 					end
 				end
@@ -5626,7 +5701,12 @@ local function build_lines(y)
 					for _, l in ipairs(e.fits) do
 						local p, r = l.p, l.r
 						local dd = geom.len(p[1] - e.from[1], p[2] - e.from[2])
-						local k = l.meets and 1 or 0
+						-- ([FP_LEADER_LEGS] too near for the shortest leg and its
+						-- bend: as one meeting a line)
+						-- (one behind the side or level with it straight: not near)
+						local dx = (e.from[1] - p[1]) * b.sx
+						local near = dx > 0.5 * tm and dx < 1.5 * E.LEG_MIN * tm
+						local k = (l.meets or near) and 1 or 0
 						for _, q in ipairs(taken) do
 							k = overlap(r, q) and 2 or k
 						end
@@ -5638,20 +5718,74 @@ local function build_lines(y)
 					taken[#taken + 1] = best.l.r
 				end
 			end
-			list_order(es, {"along", "angle"}, rows)
+			-- ([FP_LEADER_LEGS] targets mostly above or below: nested legs, the
+			-- row nearest them the shortest, each row further one row's pitch
+			-- longer, LEG_TM at most; the order by the leaders as drawn)
+			local function legs()
+				local vx, vz = 0, 0
+				for _, e in ipairs(es) do
+					vx, vz = vx + math.abs(e.to[1] - e.from[1]), vz + math.abs(e.to[2] - e.from[2])
+				end
+				-- (down: most targets on the first row's side)
+				local nd = 0
+				for _, e in ipairs(es) do
+					nd = nd + ((e.to[2] - e.from[2]) * b.sz < 0 and 1 or -1)
+				end
+				local down = nd > 0
+				local near = down and es[1] or es[#es]
+				for _, e in ipairs(es) do
+					e.nest = #es > 1 and vz > vx and math.min(E.LEG_TM * tm,
+							E.LEG_MIN * tm + math.abs(e.from[2] - near.from[2])) or nil
+				end
+				for _, e in ipairs(es) do
+					e.leg = E.leader_pts(e.from, e.to, -b.sx, tm, e.nest)
+					local bb = {math.huge, math.huge, -math.huge, -math.huge}
+					for _, q in ipairs(e.leg) do
+						bb = {math.min(bb[1], q[1]), math.min(bb[2], q[2]), math.max(bb[3], q[1]),
+							math.max(bb[4], q[2])}
+					end
+					e.bb = bb
+				end
+			end
+			-- (more starting orders, the leaders as first drawn: by the
+			-- targets' z either way, their distance from the side, the angle
+			-- from the leg's end)
+			rows()
+			legs()
+			for _, e in ipairs(es) do
+				local p = e.leg[#e.leg - 1]
+				e.tz, e.ntz = e.to[2], -e.to[2]
+				e.tdx = math.abs(e.to[1] - e.from[1])
+				e.lang = math.atan2(e.to[2] - p[2], math.abs(e.to[1] - p[1]) + 1e-9)
+			end
+			-- simplified: over 12 entries the first two orders and 12 swaps
+			-- each (a crossing of the drawn leaders more likely there)
+			local big = #es > 12
+			list_order(es, big and {"along", "angle"} or {"along", "angle", "tz", "ntz", "tdx",
+				"lang"}, function()
+				rows()
+				legs()
+			end, E.legs_cross, big and 12 or nil)
 			local n0 = #ticked
 			-- (each entry next to the leaders' side, its lines left aligned)
+			-- ([FP_LEADER_LEGS] one leaving their right side: right aligned, a
+			-- gap from its legs' start)
 			for _, e in ipairs(es) do
-				local x = b.sx > 0 and b.ax + gap or b.ax - gap - e.m.w
+				local ha = b.sx > 0 and magic.HA_LEFT or magic.HA_RIGHT
+				local x = b.ax + b.sx * gap
 				owner = e.m.id
-				e.r = block(x, e.top, 1, 0, e.m.text, tm, magic.HA_LEFT, magic.VA_TOP)
+				e.r = block(x, e.top, 1, 0, e.m.text, tm, ha, magic.VA_TOP)
 				blocks[#blocks + 1] = e.r
 				obstacle(e.r)
 				listed, E.text_alt = true, e.m.short
-				text3d(x, y, e.top, e.m.text, tm, e.m.col, 0, magic.HA_LEFT, magic.VA_TOP)
+				text3d(x, y, e.top, e.m.text, tm, e.m.col, 0, ha, magic.VA_TOP)
 				listed, E.text_alt = nil, nil
-				add(e.from[1], e.from[2], e.to[1], e.to[2], e.m.col)
-				leads[#segs / 5] = true
+				local pts = E.leader_pts(e.from, e.to, -b.sx, tm, e.nest)
+				e.leg, e.tm = pts, tm
+				for i = 2, #pts do
+					add(pts[i - 1][1], pts[i - 1][2], pts[i][1], pts[i][2], e.m.col)
+					leads[#segs / 5] = true
+				end
 				if not e.m.box then
 					e.m.take(e.to, e.r, e.from)
 				end

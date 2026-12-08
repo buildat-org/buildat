@@ -1677,7 +1677,19 @@ pl = re.findall(r"fp elec lists pdf (pdf [\d.]+): listings (\d+), entries (\d+),
 		r"meets (\d+), no leader (\d+), no ticks (\d+), crossings (\d+), on own line (\d+), "
 		r"split (\d+)", log)
 assert pl and sum(int(m[2]) for m in pl) > 0, pl
-assert all(m[4:] == ("0",) * 6 for m in pl), pl
+assert all(m[4:7] + m[8:] == ("0",) * 5 for m in pl), pl
+# ([FP_LEADER_LEGS] the crossings, the leaders as drawn, between entries
+# drawn on paper only: a listing whose entries stay off every page none)
+drawn = set(re.findall(r"fp pdf: drawn entry (pdf [\d.]+): ([^\n]*)", log))
+crossed = [c for c in re.findall(r"fp elec lists (pdf [\d.]+) crossing: ([^\n]*?) / ([^\n]*)", log)
+		if (c[0], c[1]) in drawn and (c[0], c[2]) in drawn]
+# (one at most: the 1:83 overview's two-entry listing by the living
+# room's board, "1: none + 3: ML 2.5 mm2 x3" and "1: MMJ 3x1.5S  S(D)",
+# which the user found fine on 2026-12-08)
+# simplified: keyed by scale and text, so a twin entry of the same text
+# elsewhere at that scale would pass as it
+assert drawn and all(c == ("pdf 207.5", "1: none + 3: ML 2.5 mm2 x3", "1: MMJ 3x1.5S  S(D)")
+		for c in crossed) and len(crossed) <= 1, crossed
 print("  listings: %s" % ", ".join("%s: %s with %s entries, %s left as before" % (m[0], m[1], m[2], m[3])
 		for m in pl))
 # [FP_BOX_LABEL_LISTS] and the box labels with no free spot round their

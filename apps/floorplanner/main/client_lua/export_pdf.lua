@@ -383,7 +383,7 @@ local function canvas()
 		local pitch = 1.25 * em
 		c.add_box(b)
 		for i, l in ipairs(lines) do
-			local lx = bx + (centre and (wide - l.w) / 2 or 0)
+			local lx = bx + (centre == "right" and wide - l.w or centre and (wide - l.w) / 2 or 0)
 			local ly = top - P.CAP * em - (i - 1) * pitch
 			c.put(P.text(x + lx * ca - ly * sa, y + lx * sa + ly * ca, em, l.s, deg,
 					l.tz, bold))
@@ -1912,7 +1912,8 @@ local function electrical(c, pg)
 			log:info(string.format("fp pdf: gone page %d: label %s", pg.no, text:gsub("\n", "|")))
 		elseif pg.runs[t[9]] or t[10] and pg.boxes[t[9]] then
 			local x, y = px(pg, t[1], t[2])
-			c.text(x, y, text, t[4] / pg.n, rgb(t[5]), -t[6], t[7], t[8])
+			c.text(x, y, text, t[4] / pg.n, rgb(t[5]), -t[6], t[7], t[8],
+					t[10] and t[7] == HA_R and "right" or nil)
 			for _, b in ipairs(pg.runs[t[9]] and boards or {}) do
 				crowd = crowd + (geom.len(x - b[1], y - b[2]) < 20 and 1 or 0)
 			end
@@ -1922,6 +1923,11 @@ local function electrical(c, pg)
 					t[10] and (pg.runs[t[9]] and "run entry" or "box entry") or "run label", pg.no, r[1],
 					r[2], r[3], r[4], r[5], r[6], text:gsub("\n", "|")))
 			listed[#listed + 1] = not pg.runs[t[9]] and t[9] or nil
+			-- ([FP_LEADER_LEGS] its listings' kind, build_lines', for the check)
+			if t[10] then
+				log:info(string.format("fp pdf: drawn entry pdf %s: %s", tostring(TEXT_MM * pg.n),
+						(text:gsub("\n", "|"))))
+			end
 		end
 		-- [FP_EQUIP_CODE] A box's code in its symbol where it is (and its
 		-- rectangle and the symbol's lines' extent, paper mm)

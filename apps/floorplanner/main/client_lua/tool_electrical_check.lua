@@ -1226,7 +1226,25 @@ local function ctl_command(cmd, arg)
 						hit = hit or overlap(e.r, ls.ticks[k])
 					end
 					meets = meets + (hit and 1 or 0)
-					nolead = nolead + (seg(e.from, e.to) and 0 or 1)
+					-- ([FP_LEADER_LEGS] its segments drawn, the first level from
+					-- its listing's side, 8 text heights long at least, away
+					-- from the entries; the entries' near edges all one gap off
+					-- the side: a right side's right aligned)
+					local ok = e.leg[1] == e.from and e.leg[#e.leg] == e.to
+					for j = 2, #e.leg do
+						ok = ok and seg(e.leg[j - 1], e.leg[j])
+					end
+					local l1, sx = e.leg[2][1] - e.from[1], es[1].from[1] - es[1].r.cx
+					-- (straight to one level with the side or behind it)
+					local behind = (e.to[1] - e.from[1]) * (sx > 0 and 1 or -1) <= 0.5 * e.tm
+					ok = ok and (behind and #e.leg == 2 or #e.leg >= 3 and e.leg[2][2] == e.from[2] and l1 * sx > 0 and
+							(e.nest or math.abs(l1) >= E.leg_len(e.from, e.to, sx > 0 and 1 or -1, e.tm) - 1e-6) and
+							math.abs(l1) <= math.max(math.abs(e.to[1] - e.from[1]), 0.1 * e.tm) + 1e-6) and
+							e.from[1] == es[1].from[1]
+					local edge = e.r.cx + (sx > 0 and e.r.hw or -e.r.hw)
+					local edge1 = es[1].r.cx + (sx > 0 and es[1].r.hw or -es[1].r.hw)
+					ok = ok and math.abs((e.from[1] - edge) - (es[1].from[1] - edge1)) < 1e-6
+					nolead = nolead + (ok and 0 or 1)
 					local nt = 0
 					for _, m in ipairs(e.group) do
 						nt = nt + math.min(der.runs[m].count or 0, 8)
@@ -1237,8 +1255,19 @@ local function ctl_command(cmd, arg)
 						all = all and mid(e.to[1] + e.to[3] * o, e.to[2] + e.to[4] * o)
 					end
 					noticks = noticks + (all and 0 or 1)
+					-- (as drawn: [FP_LEADER_LEGS] legs and bends)
 					for j = i + 1, #es do
-						cross = cross + (crosses(e.from, e.to, es[j].from, es[j].to) and 1 or 0)
+						local hit, o = false, es[j].leg
+						for p = 2, #e.leg do
+							for q = 2, #o do
+								hit = hit or crosses(e.leg[p - 1], e.leg[p], o[q - 1], o[q])
+							end
+						end
+						cross = cross + (hit and 1 or 0)
+						if hit then
+							log:info(string.format("fp elec lists %s crossing: %s / %s", kind,
+									(e.m.text:gsub("\n", "|")), (es[j].m.text:gsub("\n", "|"))))
+						end
 					end
 					local on = false
 					for j = 2, #e.pts do
