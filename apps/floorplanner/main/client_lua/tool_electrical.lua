@@ -1671,6 +1671,7 @@ end
 
 -- Between plans: off, as the panels are
 function E.elec_suspend()
+	S.ext_back = nil
 	S.electrical, S.mode, S.circuits_open, S.elec.draw, S.elec.link =
 			false, "floor", false, nil, nil
 	E.elec_window()
@@ -1688,6 +1689,9 @@ end
 
 function E.set_mode(m)
 	local was = S.electrical
+	if S.mode == "exterior" and m ~= "exterior" then
+		E.exterior_left()
+	end
 	S.mode, S.electrical = m, m == "electrical"
 	log:info("fp design mode: " .. m)
 	if S.electrical ~= was then
@@ -1701,6 +1705,12 @@ function E.set_mode(m)
 	-- (Exterior's own, [FP_FACADE])
 	if (S.tool == "facade" or S.tool == "roof") and m ~= "exterior" then
 		E.set_tool("select")
+	elseif m == "exterior" then
+		-- (no floor menu in it; Object and Voxels to the ground floor)
+		S.layouts_open = false
+		if S.tool == "box" or S.tool == "voxel" then
+			E.set_tool(S.tool)
+		end
 	end
 	if not S.electrical then
 		S.circuits_open = false
