@@ -363,6 +363,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"el_outline", 0, 1, 1},
 		{"el_labels", 0, 511, 4},
 		{"el_warn", 0, 1, 1},
+		// [FP_BOARD_RUN_CUT] a main board's runs drawn as a stub at each
+		// end with arrowheads: 1 on, 0 whole
+		{"el_cut", 0, 1, 1},
 		{"el_circuit", -2, 999, 0},
 		// Existing parts (a renovation's): 0 drawn as the rest, 1 grey, 2
 		// hidden (existing boxes and fully existing runs)

@@ -40,6 +40,8 @@ C
 	cat <<C
 event fp_elec twincase
 wait_log 10000 fp elec: twincase
+# ([FP_BOARD_RUN_CUT] the board runs whole: the lanes measured along them)
+event fp_elec viewset el_cut 0
 sync 5000
 event fp_elec viewset el_labels 15
 sync 5000

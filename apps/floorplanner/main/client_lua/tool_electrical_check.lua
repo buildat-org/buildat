@@ -1474,6 +1474,48 @@ local function ctl_command(cmd, arg)
 	return true
 end
 
+-- (fp_elec boardcut: a function of its own, the handler at 60 upvalues)
+function E.check_boardcut(arg)
+	-- [FP_BOARD_RUN_CUT] Each run cut or whole: its lines (a PDF's
+	-- collect, the screen's pieces) further than a stub and a pixel from
+	-- both its ends but not a hidden middle's, its "stub" arrowheads, and
+	-- what a click at its stubs' and its middle's middles takes
+	E.elec_overlay(function() end, function() end)
+	local d, out = doc(), {}
+	local _, _, drawn, _, _, _, cuts = plan_paths()
+	-- (the screen's line vertices as drawn: a selected cut run whole)
+	log:info("fp elec boardcut " .. arg .. " lines " .. lines_n())
+	local L = E.elec_collect(settings(), mm_per_px())
+	local _, _, _, _, _, _, cuts2 = plan_paths()
+	for id, pts in pairs(drawn) do
+		local cp, far, heads = cuts2[id], 0, 0
+		local stub = cp and 5 * sym_unit() + 2 * mm_per_px() or 0
+		for _, l in ipairs(L.lines) do
+			if l[6] == id and l[10] ~= "mid" and not l[9] then
+				for _, q in ipairs({{l[1], l[2]}, {l[3], l[4]}}) do
+					far = far + (cp and geom.len(q[1] - pts[1][1], q[2] - pts[1][2]) > stub and
+							geom.len(q[1] - pts[#pts][1], q[2] - pts[#pts][2]) > stub and 1 or 0)
+				end
+			end
+			heads = heads + (l[6] == id and l[10] == "stub" and type(l[9]) == "table" and 1 or 0)
+		end
+		local function mid(p)
+			local m = p[math.floor((#p + 1) / 2)]
+			local n = p[math.floor(#p / 2) + 1]
+			return run_at((m[1] + n[1]) / 2, (m[2] + n[2]) / 2) == id and 1 or 0
+		end
+		local e = d.ents[id]
+		out[#out + 1] = string.format("fp elec boardcut %s: %s-%s: %s far %d heads %d pick %s",
+				arg, el.box_name(d.ents, e.ints.a), el.box_name(d.ents, e.ints.b),
+				cuts[id] and "cut" or "whole", far, heads, cuts[id] and
+				mid(cuts[id][1]) .. mid(cuts[id][3]) .. mid(cuts[id][2]) or mid(pts))
+	end
+	table.sort(out)
+	for _, l in ipairs(out) do
+		log:info(l)
+	end
+end
+
 magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 	local cmd, arg = ev:GetString("Param"):match("^(%S+) ?(.*)$")
 	if cmd == "case" then
@@ -2169,6 +2211,8 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		for _, l in ipairs(lines) do
 			log:info(l)
 		end
+	elseif cmd == "boardcut" then
+		E.check_boardcut(arg)
 	elseif cmd == "settings" then
 		-- The View panel's settings, for a round trip
 		-- (viewing: and the plan's own after "plan:", a viewer's own over them)
