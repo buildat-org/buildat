@@ -1885,18 +1885,27 @@ local function electrical(c, pg)
 	end
 	local listed, labelled = {}, {}
 	-- [FP_CIRCUIT_LABELS] (the sizes said on this page: of its runs, a cut
-	-- board run's while its mark is here; the others' labels without)
-	-- simplified: twins by their first run's; a label placed as with its
-	-- size, drawn without
+	-- board run's while its mark is here; the others' labels and listing
+	-- entries without; twins kept while any of them is)
+	-- simplified: a label placed for its text with the size (the layout is
+	-- one a scale, its pages choose), drawn without: it may sit further out
 	local sheet = {}
 	for id in pairs(pg.runs) do
 		sheet[id] = not (L.cuts[id] and cut_skip(true, id)) or nil
 	end
-	local keep = E.size_keep(E.doc, E.elec_derived(), sheet, pg.boxes)
+	-- (the overview one sheet: every box on it)
+	local keep = E.size_keep(E.doc, E.elec_derived(), sheet, pg.kind ~= "overview" and pg.boxes or nil)
+	local function kept(sw)
+		for _, m in ipairs(sw.group) do
+			if keep[m] then
+				return true
+			end
+		end
+	end
 	for _, t in ipairs(L.texts) do
 		gt[t] = pg.runs[t[9]] and not t[10] and gone({t[9]}, t[9], t[1], t[2]) or nil
-		local sw = not t[10] and not t[11] and not keep[t[9]] and L.size_swaps[t[9]]
-		local text = sw and E.size_swap(t[3], sw) or t[3]
+		local sw = not t[11] and t[12] and L.size_swaps[t[9]]
+		local text = sw and not kept(sw) and t[12] or t[3]
 		if cut_skip(t[11], t[9]) or text == "" then
 			gt[t] = nil
 		elseif gt[t] then
@@ -2478,10 +2487,14 @@ local function draw_legend(c, col)
 	local function mine(z)
 		return z <= col.top and (z > col.bottom or col.bottom == lg.lz0)
 	end
+	-- ([FP_CIRCUIT_LABELS] the feed mark's head, its "stub" fill, for a
+	-- check: drawn whatever cut_skip says of a page's)
+	local heads = 0
 	for _, l in ipairs(L.lines) do
 		if l[6] == "legend" and mine((l[2] + l[4]) / 2) then
 			local a1, a2 = at(l[1], l[2])
 			local b1, b2 = at(l[3], l[4])
+			heads = heads + (l[10] == "stub" and type(l[9]) == "table" and 1 or 0)
 			if type(l[9]) == "table" then
 				-- ([FP_EL_FILL_MOUNTING] the flush sample's fill)
 				local pts = {}
@@ -2500,6 +2513,7 @@ local function draw_legend(c, col)
 			c.text(x, y, t[3], t[4] * f, rgb(t[5]), -t[6], t[7], t[8])
 		end
 	end
+	log:info("fp pdf: legend mark heads " .. heads)
 end
 
 -- The markers' note, under the legend's last column ([FP_AUTO_BOX_LABEL]

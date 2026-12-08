@@ -1942,6 +1942,10 @@ print("board runs cut: %d cut on their pages; labels by the boards whole %s, cut
 # a piece and Y1-Z1's own size, no other run label; the legend's mark
 ov = re.search(r"fp pdf: page (\d+) / \d+ overview Overview", cut)
 assert ov and any(k[0] == ov[1] and k[2] == "stubfill" for k in f), (ov and ov[0], f)
+# (the overview one sheet: circuit 41 sized once, its board run there too
+# short to cut at the overview's scale, whole with its label; CJ-X1 and CJ-X2 unsized)
+ol = re.findall(r"fp pdf: run label page %s: [^:]*: ([^\n]*)" % ov[1], cut)
+assert sum(l.startswith("41: MMJ") for l in ol) == 1, ol
 pg = [m for m in re.finditer(r"fp pdf: page (\d+) / \d+ room (.+?) 1:\d+ \w+ centre (-?\d+) ", cut)
 	if 70000 < int(m[3]) < 74000]
 assert len(pg) == 1, pg
@@ -1951,6 +1955,9 @@ assert len(sz) == 3 and sz[:2] == ["MMJ 3x1.5S"] * 2 and sz[2].startswith("MMJ 3
 path = re.search(r"fp pdf: Exported to (\S+)", cut)[1]
 tx = subprocess.run(["pdftotext", path, "-"], capture_output=True, text=True).stdout
 assert "fed from the main board" in tx, tx[-2000:]
+assert sum(int(n) for n in re.findall(r"fp pdf: legend mark heads (\d+)", cut)) == 1, \
+	re.findall(r"fp pdf: legend mark heads \d+", cut)
+assert "size swap missed" not in cut, re.findall(r"fp elec: size swap missed[^\n]*", cut)
 print("one size a circuit: the overview's marks (page %s); room 13's run labels %s" % (ov[1], rl))
 PY
 echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's, the page size and fit dialog, Tight's in-between scales, two rooms on a page, the overview page"

@@ -3680,14 +3680,13 @@ end
 -- (the user: "only one wire size label per circuit per sheet"), of the
 -- runs on it (sheet: id -> true): each circuit's own size (its board
 -- run's kind and section, else its most common) once per connected piece
--- of its runs there, on its run touching the board, else on its run
--- nearest it (whose end toward the board no other of the piece's runs of
--- that size reaches; several, the lowest id); a run of another size each.
+-- of its runs there, on its run nearest the board by the feed order (its
+-- nearer box's depth in the circuit's runs from the board; the same, the
+-- lowest id); a run of another size each.
 -- boxes: the sheet's (a PDF page's; nil all): a run leaving it joins its
 -- piece by its box there, and says the size only in a piece of nothing
 -- else (its label may fall on the other page).
--- simplified: a piece is joined by shared boxes; the feed order is the
--- derived rev alone, no depth
+-- simplified: a piece is joined by shared boxes
 function E.size_keep(d, der, sheet, boxes)
 	local function key(r)
 		return tostring(r.kind) .. ":" .. tostring(r.sec)
@@ -3701,7 +3700,7 @@ function E.size_keep(d, der, sheet, boxes)
 		local e = d.ents[id]
 		local c = e and d.ents[e.ints.circuit]
 		if c then
-			local t = by_c[c.id] or {n = {}, board = {}, on = {}}
+			local t = by_c[c.id] or {n = {}, board = {}, on = {}, all = {}, root = c.ints.board}
 			by_c[c.id] = t
 			local k = key(der.runs[id])
 			t.n[k] = (t.n[k] or 0) + 1
@@ -3709,6 +3708,7 @@ function E.size_keep(d, der, sheet, boxes)
 			t.key = t.key or b and k or nil
 			t.board[id] = b
 			t.on[#t.on + 1] = sheet[id] and id or nil
+			t.all[#t.all + 1] = e.ints
 		end
 	end
 	local function here(x)
@@ -3725,7 +3725,7 @@ function E.size_keep(d, der, sheet, boxes)
 		end
 		-- (the pieces: each box's piece, merged run by run through the
 		-- sheet's boxes)
-		local piece, root, spare, child = {}, {}, {}, {}
+		local piece, root, spare, best = {}, {}, {}, {}
 		local function find(x)
 			while piece[x] and piece[x] ~= x do
 				x = piece[x]
@@ -3739,23 +3739,28 @@ function E.size_keep(d, der, sheet, boxes)
 				piece[a], piece[b] = a, a
 			end
 		end
-		for _, id in ipairs(t.on) do
-			local r, i = der.runs[id], d.ents[id].ints
-			if key(r) == t.key and here(i.a) and here(i.b) then
-				child[r.rev and i.a or i.b] = true
+		-- (each box's depth from the board, a run a step)
+		local depth, q, qi = {[t.root] = 0}, {t.root}, 1
+		while q[qi] do
+			local v = q[qi]
+			qi = qi + 1
+			for _, i in ipairs(t.all) do
+				local o = i.a == v and i.b or i.b == v and i.a
+				if o and not depth[o] then
+					depth[o], q[#q + 1] = depth[v] + 1, o
+				end
 			end
 		end
 		for _, id in ipairs(t.on) do
 			local r, i = der.runs[id], d.ents[id].ints
 			local p = find(here(i.a) and i.a or i.b)
+			local dd = math.min(depth[i.a] or math.huge, depth[i.b] or math.huge)
 			if key(r) ~= t.key then
 				keep[id] = true
-			elseif t.board[id] then
-				root[p] = id
-			elseif not (here(i.a) and here(i.b)) then
+			elseif not t.board[id] and not (here(i.a) and here(i.b)) then
 				spare[p] = spare[p] or id
-			elseif root[p] == nil and not child[r.rev and i.b or i.a] then
-				root[p] = id
+			elseif not best[p] or dd < best[p] then
+				root[p], best[p] = id, dd
 			end
 		end
 		for p, id in pairs(spare) do
@@ -4752,8 +4757,15 @@ local function build_lines(y)
 				-- simplified: twins' sizes said or dropped together
 				local full = table.concat(t, " + ") .. (one and tube[1] or "")
 				local short = (one and tube[1] or table.concat(tube)):gsub("^%s+", "")
-				E.size_swaps[id] = one_size and seg_owners and {full, short} or nil
+				-- (a listing's entries the same: each circuit's conduit alone;
+				-- a PDF's both, its pages choosing by the group)
+				local cs = {}
+				for i, c in ipairs(tube) do
+					cs[i] = c:gsub("^%s+", "")
+				end
+				E.size_swaps[id] = one_size and seg_owners and {full, short, group = group, cab = cs} or nil
 				local drop = E.size_drop
+				cab = drop and cs or cab
 				over[#over + 1] = (drop and short or full) ~= "" and (drop and short or full) or nil
 				count("cable")
 			end
@@ -5123,6 +5135,9 @@ local function build_lines(y)
 				left[#left + 1] = {id = id, pts = pts, col = col, group = group, bl = bl,
 					fall = long > 0 and {mx, mz, ux, uz} or nil,
 					text = entry_text(#group, cab, on(2), lens, same_len, unchk, conds),
+					-- ([FP_CIRCUIT_LABELS] a PDF's without the size)
+					short = E.size_swaps[id] and entry_text(#group, E.size_swaps[id].cab, on(2), lens,
+							same_len, unchk, conds),
 					last = function()
 						owner = id
 						for _, r in ipairs(bl) do
@@ -5632,9 +5647,9 @@ local function build_lines(y)
 				e.r = block(x, e.top, 1, 0, e.m.text, tm, magic.HA_LEFT, magic.VA_TOP)
 				blocks[#blocks + 1] = e.r
 				obstacle(e.r)
-				listed = true
+				listed, E.text_alt = true, e.m.short
 				text3d(x, y, e.top, e.m.text, tm, e.m.col, 0, magic.HA_LEFT, magic.VA_TOP)
-				listed = nil
+				listed, E.text_alt = nil, nil
 				add(e.from[1], e.from[2], e.to[1], e.to[2], e.m.col)
 				leads[#segs / 5] = true
 				if not e.m.box then
@@ -6279,7 +6294,17 @@ function E.elec_collect(over, mm_px)
 	here_key = nil
 	local texts, lines = {}, {}
 	text_sink = function(x, z, text, mm, col, yaw, ha, va)
-		texts[#texts + 1] = {x, z, text, mm, col, yaw or 0, ha, va, owner, listed, E.text_flag}
+		-- ([FP_CIRCUIT_LABELS] the 12th: its text without the size, a
+		-- listing's entry_text's, a label's by its cable line; not found:
+		-- said)
+		local sw, alt = E.size_swaps and E.size_swaps[owner], E.text_alt
+		if sw and not listed and not E.text_flag then
+			alt = E.size_swap(text, sw)
+			if alt == text and not text:find(sw[1], 1, true) then
+				log:info("fp elec: size swap missed: " .. text:gsub("\n", "|"))
+			end
+		end
+		texts[#texts + 1] = {x, z, text, mm, col, yaw or 0, ha, va, owner, listed, E.text_flag, alt}
 	end
 	seg_owners, least_w = {}, over.el_least_w
 	local boxes, drawn, cuts
