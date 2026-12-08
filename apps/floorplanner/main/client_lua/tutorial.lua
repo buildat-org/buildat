@@ -296,7 +296,7 @@ return function(doc)
 				function() mark.lamps = lamps_state() end},
 		{function() return click("The light follows the plan's place and time:\n" ..
 				"- Switch the lamp on again if it is off\n" ..
-				"- Open \"Menu\", \"Plan settings\"\n" ..
+				"- In \"Exterior\" mode open \"Site\" over the palette\n" ..
 				"- Type an evening time such as 22:00 in \"Time\"\n" ..
 				"- Look at the room in 3D") end,
 				function() return math.abs(minute() - mark.minute) >= 60 end,
@@ -306,7 +306,7 @@ return function(doc)
 				function() return S().lighting == "unlit" end},
 		{"- And back to \"PBR\" in the same place",
 				function() return S().lighting ~= "unlit" end},
-		{"- In \"Menu\", \"Plan settings\", set \"Time-lapse\" to " ..
+		{"- In Exterior's \"Site\", set \"Time-lapse\" to " ..
 				"\"1 h/s\"\n- Watch the day go round in 3D; \"off\" stops it\n" ..
 				"\"Daylight: Temporary\" changes only your own view, which " ..
 				"anyone may do.",

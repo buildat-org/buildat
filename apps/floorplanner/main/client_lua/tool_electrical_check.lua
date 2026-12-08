@@ -2175,6 +2175,12 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		end
 		log:info("fp elec settings " .. arg .. ": " .. line(settings()) ..
 				(doc().can("edit") and "" or " plan: " .. line(doc().settings().ints)))
+	elseif cmd == "site" then
+		-- [FP_SETTINGS_TO_MODES] The plan's north and minute, and this
+		-- client's Temporary minute (none: Saved)
+		local p, t = doc().settings().ints, S.sun_temp
+		log:info("fp elec site " .. arg .. ": north " .. tostring(p.north) .. " minute " ..
+				tostring(p.minute) .. " temp " .. tostring(t and t.minute or "none"))
 	elseif cmd == "notation" then
 		-- Every run's label of its conductors, by its boxes' names
 		local d, der, lines = doc(), E.elec_derived(), {}

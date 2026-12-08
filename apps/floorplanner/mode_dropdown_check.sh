@@ -247,6 +247,21 @@ want = ["Select", "Measure", "fp_design_mode", "Ground floor", "Wall", "Room",
         "Board", "Box", "Run", "Controls", "Lists"]
 got = [k for k in targets("tools2") if k in want]
 check(got == want, "the Tools pane in order: %s" % got)
+p = pick("fp_design_mode", "Exterior", "exterior")
+p, _ = menu(p)
+# [FP_SETTINGS_TO_MODES] Exterior's Site in the Palette pane: its rows
+# one under another, inside the 412 px pane
+send('tap Button "menu Palette"', "frames 10")
+# (the pane opens scrolled to the current entry: a drag down to its top)
+send("mouse_pos 200 560", "finger_down 1 200 560", "mouse_down left", "frames 2",
+     *[c for i in range(1, 11) for c in ("finger_move 1 200 %d" % (560 + 25 * i),
+                                       "mouse_pos 200 %d" % (560 + 25 * i), "frames 1")],
+     "mouse_up left", "finger_up 1", "frames 10")
+send('tap Button "Site"', "frames 10")
+send("screenshot %s/touch_site.png" % out)
+tg = targets("site")
+wide = {l: r for l, r in tg.items() if r[0] < 0 or r[0] + r[2] > 412}
+check("Site" in tg and not wide, "Site's rows inside the 412 px pane (off it: %s)" % wide)
 send("quit")
 PY
 wait "$client" || fail "the touch drive's client ($t/f3.log)"

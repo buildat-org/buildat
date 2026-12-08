@@ -38,7 +38,7 @@
 #     says; looking along the floor (pitch 5): turned, the camera kept.
 # Shots (KEEP_TMP=1 keeps them): <run>/bar.png chip.png details.png
 # details_scrolled.png view.png view_legend.png view_turned.png filter.png
-# layouts.png circuits.png tools.png more.png details_3d.png.
+# layouts.png circuits.png sizes.png tools.png more.png details_3d.png.
 #   apps/floorplanner/touch_viewing_check.sh [p412x900 l900x412]
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -465,6 +465,7 @@ def circuit_fields(tag):
     return [e for e in targets(tag) if e[0] == "LineEdit" and e[2] >= d[0] and
             d[1] + 70 <= e[3] and e[3] + e[5] <= d[1] + d[3]]
 fs = circuit_fields("cr")
+scrolled = not fs
 if not fs:
     drag(d[0] + 12, d[1] + d[3] - 40, d[0] + 12, d[1] + 90)
     fs = circuit_fields("cr2")
@@ -476,6 +477,23 @@ fo = wait_log(r"fp shell: the focus \(cf\): ([^\n]*)", 10, p)[1]
 no_edit(p, "Circuits: a field's tap sent nothing")
 print("Circuits: a field (%s) tapped, the focus %s" % (fs and fs[0][1], fo))
 check(fo != "LineEdit", "Circuits read-only: no field focused")
+# [FP_SETTINGS_TO_MODES] The Sizes page read-only as well
+# (the tabs scrolled back into the sheet first; a drag down unscrolled
+# would close it)
+if scrolled:
+    for _ in range(2):
+        drag(d[0] + 12, d[1] + 90, d[0] + 12, d[1] + d[3] - 40)
+send('tap Button "Sizes"', "frames 10")
+send("screenshot %s/sizes.png" % out)
+fs = circuit_fields("sz")
+check(fs, "a field in the Sizes page")
+p = mark()
+mouse_tap(fs[0][2] + fs[0][4] // 2, fs[0][3] + fs[0][5] // 2)
+send("sync 5000", "frames 5", "event fp_touch_targets sf")
+fo = wait_log(r"fp shell: the focus \(sf\): ([^\n]*)", 10, p)[1]
+no_edit(p, "Sizes: a field's tap sent nothing")
+check(fo != "LineEdit", "Sizes read-only: no field focused")
+send('tap Button "Circuits"', "frames 5")
 p = mark()
 send('tap Button "sheet close"')
 wait_log(r"fp shell: the sheet closed \(X\)", 10, p)

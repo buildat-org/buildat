@@ -2275,7 +2275,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			panel.label(props, string.format("Size %d x %d x %d mm, %s", w, h, dd,
 					d.ents[e.mat] and "#" .. e.mat or "white plastic"))
 		end
-		panel.label(props, "Heights: Plan settings")
+		panel.label(props, "Heights: Lists, Sizes")
 	elseif S.tool == "eboard" then
 		panel.label(props, "Click a wall to put the board on;")
 		panel.label(props, "with one, a click moves it")

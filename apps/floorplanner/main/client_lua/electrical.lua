@@ -1562,7 +1562,7 @@ end
 -- L2 black, L3 grey); travellers black and a switched live or a series
 -- link grey are picks, as is a circuit's own wire listed by its name
 -- simplified: the slack and the waste, 300 mm a box end and 10 %, are
--- picks in Plan settings
+-- picks in Lists, Sizes
 local COLOURS = {PE = "yellow-green", N = "blue", L1 = "brown", L2 = "black",
 	L3 = "grey"}
 local KINDS = {"Board", "Box", "Outlet", "Switch", "Control", "Equipment",

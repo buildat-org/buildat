@@ -23,7 +23,7 @@
 --     "..."), the pane, the touch bar's buttons (Undo, Redo, Delete, Angle,
 --     Use and Sit in Walk, Cancel) and a status line. The panes are the editor's
 --     windows: Tools (the toolbar less its views and Menu), Palette,
---     Properties, Layouts, Circuits (Electrical's, [FP_TOUCH_ELEC]) and a
+--     Properties, Layouts, Lists (Electrical's, [FP_TOUCH_ELEC]) and a
 --     dialog (the colour picker, Replace, Fit to samples); "..." lists them
 --     and Menu (the pause menu). The pane follows what is done: Properties
 --     as something is selected or a tool other than Material is taken, the

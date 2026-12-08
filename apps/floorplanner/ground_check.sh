@@ -214,8 +214,31 @@ step("fp_ground: panel SE NE NW SW N S W E", 'click LineEdit "0" 200 150', "fram
      "keypress End", "keydown shift", "keypress Home", "keyup shift", "text 100",
      "keypress Return", "frames 10")
 step("fp_ground: panel SW SE NE NW E W N S", "event fp_ground set north 0", "frames 10")
+# Viewing (a reader's rights): North deg not a field; Daylight
+# Temporary and a time typed: this client's own, the plan's minute kept
+send('click DropDownList "fp_mode"', "wait_log 3000 fp_mode open",
+     "frames 3", 'click Text "fp_mode: Viewing"', "frames 5")
+def site(tag):
+    return step(r"fp elec site %s: ([^\n]*)" % tag, "event fp_elec site " + tag).group(1)
+before = site("v0")
+# (North deg there is text, no field: a click on it would fail the drive)
+dl = step(r"(dropdown_\d+) open", 'click DropDownList "*" 230 213').group(1)
+send('click Text "%s: Temporary"' % dl, "frames 5")
+shot("site_viewing")
+send('click LineEdit "12:00"', "frames 3", "keypress End", "keydown shift",
+     "keypress Home", "keyup shift", "text 22:00", "keypress Return", "sync 5000", "frames 5")
+after = site("v1")
+pm = re.search(r"minute (\d+)", before).group(1)
+if not before.startswith("north 0 ") or after != "north 0 minute %s temp 1320" % pm:
+    fail("viewing's Site: %s, then %s" % (before, after))
+dl = step(r"(dropdown_\d+) open", 'click DropDownList "*" 230 213').group(1)
+send('click Text "%s: Saved"' % dl, "frames 5")
 send('click Button "Site"', "frames 5")
-print("ok: Exterior's Site's North deg sets the plan's north", flush=True)
+step("Privileges:", 'click DropDownList "fp_mode"', "wait_log 3000 fp_mode open",
+     "frames 3", 'click Text "fp_mode: Editing"', "wait_log 5000 Privileges:")
+print("ok: Exterior's Site's North deg sets the plan's north (the Ground panel's "
+      "labels follow); viewing it has no field, Daylight Temporary this client's "
+      "own: %s" % after, flush=True)
 
 # 4. objects on the slope: north of the house, then at a shallow angle
 # south of it (10 m off, the eye 1.6 m up)
@@ -309,5 +332,5 @@ wait "$cli" || fail "the client ($t/f.log)"
 if grep -aq "stack traceback\|Crash: SIG" "$t/f.log"; then
 	fail "$(grep -a -m1 -A5 "stack traceback\|Crash: SIG" "$t/f.log")"
 fi
-[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{hill,cellar,ell,many,site}.png"
+[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{hill,cellar,ell,many,site,site_viewing}.png"
 echo "PASS: ground levels: the surface, the foundation, the hole, the panel's labels, an object on the slope; undo, export and import"

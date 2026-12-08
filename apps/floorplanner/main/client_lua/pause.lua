@@ -114,12 +114,17 @@ do
 			end
 		end)
 		-- **The site and the moment the 3D view is lit for**
-		-- ([FP_DAYLIGHT]): north, with where it is now said beside it
-		-- -- where the camera points in 3D, where north is on the
-		-- screen in the plan view -- the latitude, the date and the
-		-- hour, a time-lapse and the ground
+		-- ([FP_DAYLIGHT]): north, with where north is on the screen
+		-- beside it in the plan view -- the latitude, the date and the
+		-- hour, a time-lapse and the ground. On a touchscreen one under
+		-- another: side by side they ran off a phone's pane.
+		-- simplified: no "Pointing" in 3D, it went stale as the camera
+		-- turned; a rebuild on the compass sector's change would keep it
 		local dl = M.daylight
-		local nr = panel.row(w)
+		local function row()
+			return S.touch and w or panel.row(w)
+		end
+		local nr = row()
 		panel.field(nr, "North deg", st.north, function(t)
 			local v = tonumber(t)
 			if v then
@@ -127,14 +132,9 @@ do
 						ints = {north = math.floor(v + 0.5) % 360}}}})
 			end
 		end)
-		local where
 		if S.view == "2d" then
-			where = "North is at " .. dl.north_clock(st.north) .. " o'clock"
-		else
-			local fx, _, fz = geom.rot(0, 0, 1, S.pitch, S.yaw, 0)
-			where = "Pointing " .. dl.compass(st.north, fx, fz)
+			panel.label(nr, "North is at " .. dl.north_clock(st.north) .. " o'clock")
 		end
-		panel.label(nr, where)
 		plan_int(w, "Latitude deg", "latitude")
 		-- The moment: saved, which only editing changes, or this
 		-- client's own, which anyone does
@@ -172,7 +172,7 @@ do
 						lapse = sun.lapse == -2 and 0 or sun.lapse})
 			end
 		end)
-		local tr = panel.row(w)
+		local tr = row()
 		panel.field(tr, "Time (h:mm)", dl.time_text(math.floor(M.plan_minute())),
 				function(t)
 			local m = dl.parse_time(t)
@@ -197,7 +197,7 @@ do
 			choose({lapse = v, minute = math.floor(M.plan_minute()),
 					day = M.plan_day()})
 		end)
-		local gr = panel.row(w)
+		local gr = row()
 		panel.dropdown(gr, "Ground", dl.GROUNDS, sun.ground, function(v)
 			choose({ground = v})
 		end)
