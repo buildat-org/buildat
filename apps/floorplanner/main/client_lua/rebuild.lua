@@ -2159,7 +2159,9 @@ local function build_layout(seen_voxels, wells)
 				y1 = math.max(y1, q[2])
 			end
 		end
-		info.solid = {pts = {{i.x0, i.z0}, {i.x1, i.z0}, {i.x1, i.z1}, {i.x0, i.z1}},
+		-- (the walls' outer faces' rectangle, [FP_ROOF_WALL_FACE])
+		local x0, z0, x1, z1 = E.roof_outer(i, ctx)
+		info.solid = {pts = {{x0, z0}, {x1, z0}, {x1, z1}, {x0, z1}},
 				y0 = ctx.eave, y1 = y1}
 		E.solids[#E.solids + 1] = info.solid
 	end
