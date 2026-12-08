@@ -589,7 +589,7 @@ end
 -- x, z leaves it**, h boxes_here's: from the symbol's middle to a board's
 -- or a cabinet's rectangle (its middle, half width and half depth off the
 -- wall in units: symbol's), else to a circle 1.3 units round it but not
--- behind the wall's face; and whether x, z is in that shape
+-- behind the wall's face; whether x, z is in that shape; the middle
 -- simplified: the circle whatever the other symbols (a 2-gang switch's
 -- levers and a thermostat's corners reach past it)
 local function sym_edge(h, x, z)
@@ -608,7 +608,7 @@ local function sym_edge(h, x, z)
 		t = math.min(t, ((cx - h.wx) * h.vx + (cz - h.wz) * h.vz) * l / back)
 	end
 	local r = l > t and t / l or 0
-	return cx + dx * r, cz + dz * r, l <= t
+	return cx + dx * r, cz + dz * r, l <= t, cx, cz
 end
 
 -- **A run to a wall box ends at that box's symbol**, not at its wall
@@ -616,11 +616,13 @@ end
 -- [FP_RUN_END_AT_SYMBOL] a single wall box's too): the path p's end at a
 -- (its first point) or b where its line toward the path's next point
 -- leaves the symbol (sym_edge; both toward p's own points, so that a
--- run drawn either way ends the same); a and b boxes_here's or nil. p
--- itself when neither is on a wall (a ceiling or floor box's symbol is at
--- its point), or when an end so falls in the other box's symbol (two
--- boxes that close: between their wall points, as before). Drawing only:
--- lengths are the wall points'.
+-- run drawn either way ends the same; a straight run's toward a stacked
+-- box's symbol's middle, not its stack's point on the wall); a and b
+-- boxes_here's or nil. p itself when neither is on a wall (a ceiling or
+-- floor box's symbol is at its point); when an end so falls in the other
+-- box's symbol (two boxes that close), a single box's end at its wall
+-- point, as before, a stacked one's kept. Drawing only: lengths are the
+-- wall points'.
 local function symbol_ends(p, a, b)
 	if not (p and p[2] and (a and a.wall or b and b.wall)) then
 		return p
@@ -629,17 +631,22 @@ local function symbol_ends(p, a, b)
 	for k, v in ipairs(p) do
 		q[k] = v
 	end
+	local function toward(h, k)
+		return n == 2 and h and h.stack and {select(4, sym_edge(h, 0, 0))} or p[k]
+	end
 	if a and a.wall then
-		local x, z = sym_edge(a, p[2][1], p[2][2])
+		local t = toward(b, 2)
+		local x, z = sym_edge(a, t[1], t[2])
 		q[1] = {x, z}
 	end
 	if b and b.wall then
-		local x, z = sym_edge(b, p[n - 1][1], p[n - 1][2])
+		local t = toward(a, n - 1)
+		local x, z = sym_edge(b, t[1], t[2])
 		q[n] = {x, z}
 	end
 	if a and a.wall and b and b.wall and (select(3, sym_edge(b, q[1][1], q[1][2])) or
 			select(3, sym_edge(a, q[n][1], q[n][2]))) then
-		return p
+		q[1], q[n] = a.stack and q[1] or p[1], b.stack and q[n] or p[n]
 	end
 	return q
 end
