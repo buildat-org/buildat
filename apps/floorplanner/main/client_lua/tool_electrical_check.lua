@@ -1511,7 +1511,7 @@ function E.check_boardcut(arg)
 		local cp = cuts2[id]
 		local fe = cp and cp[4][#cp[4]] or pts[#pts]
 		local c = math.max(1.2 * s, 1.5 * settings().el_text)
-		local reach = 3.875 * c + 1.5 * s + 2 * mm_per_px()
+		local reach = 3.875 * c + 2.7 * s + 2 * mm_per_px()
 		local near, far, heads, segs, texts, label = 0, 0, 0, 0, 0, "-"
 		local function at(x, z)
 			near = near + (geom.len(x - bx, z - bz) < 3 * s and 1 or 0)
@@ -1561,6 +1561,16 @@ function E.check_boardcut(arg)
 	local _, _, P = buildat.run_script_file("main/pdf.lua")
 	out[#out + 1] = id and string.format("fp elec boardcut %s circle %.1f number %.1f", arg,
 			2 * E.board_mark_at(cuts[id], s, settings().el_text).r, P.width("25") * settings().el_text)
+	-- (the boxes' labels, a block owned by a box, on a mark's circle)
+	local hit = 0
+	for _, q in ipairs(placed_blocks()) do
+		for cid, cp in pairs(cuts2) do
+			local m = E.board_mark_at(cp, s, settings().el_text)
+			hit = hit + (type(q.own) == "number" and not drawn[q.own] and overlap(q, {cx = m.cx,
+				cz = m.cz, ux = 1, uz = 0, hw = m.r, hh = m.r}) and 1 or 0)
+		end
+	end
+	out[#out + 1] = string.format("fp elec boardcut %s box labels on circles %d", arg, hit)
 	for _, l in ipairs(out) do
 		log:info(l)
 	end

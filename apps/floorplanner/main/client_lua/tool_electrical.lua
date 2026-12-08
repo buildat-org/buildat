@@ -716,7 +716,7 @@ end
 -- 1.15 by 0.47 units 3 times long, 1.2 times wide at a 1.2 unit circle,
 -- with the circle), its circle (1.2 units across, or 1.5 times the text
 -- size tm: a two-digit number in it), the leg to the far box (1.5
--- units)}, s a symbol unit; nil under two marks long (drawn whole)
+-- units past its symbol)}, s a symbol unit; nil under two marks long (drawn whole)
 function E.board_cut_pieces(pts, rev, s, tm)
 	local p, at = {}, {0}
 	for k = 1, #pts do
@@ -724,7 +724,10 @@ function E.board_cut_pieces(pts, rev, s, tm)
 		at[k] = k > 1 and at[k - 1] + geom.len(p[k][1] - p[k - 1][1], p[k][2] - p[k - 1][2]) or 0
 	end
 	local c = math.max(1.2 * s, 1.5 * tm)
-	local total, a, g = at[#p], 2.875 * c, 1.5 * s
+	-- simplified: the leg from 1.2 units off the box's point, a symbol's
+	-- reach (a ceiling box's round, a wall box's into the room); its
+	-- symbol's own outline would fit each kind
+	local total, a, g = at[#p], 2.875 * c, 2.7 * s
 	if total < 2 * (a + c + g) then
 		return nil
 	end
@@ -745,8 +748,11 @@ function E.board_cut_pieces(pts, rev, s, tm)
 		q[#q + 1] = point(b)
 		return q
 	end
+	-- (and the circle's diameter and its middle on the curve: a bowed
+	-- run's chord shorter)
 	local m = total - a - c - g
-	return {part(0, m), part(m, m + a), part(m + a, total - g), part(total - g, total)}
+	return {part(0, m), part(m, m + a), part(m + a, total - g), part(total - g, total), d = c,
+		mid = point(m + a + c / 2)}
 end
 
 -- (made once as boxes_here is)
@@ -840,10 +846,10 @@ local function plan_paths()
 	-- [FP_BOARD_RUN_CUT] (the seventh: each cut run's pieces, from the
 	-- board's end; a stack's column runs, a riser's and the boards' own
 	-- whole; twins each in its own lane)
-	-- ([FP_BOARD_RUN_MARK] twins' marks lanes 2.4 units apart, room for
-	-- a label between)
-	-- simplified: as wide whatever the text's size
-	local cuts = {}
+	-- ([FP_BOARD_RUN_MARK] twins' marks lanes 2.4 units apart, or a
+	-- circle and a line of text; their legs back to the box's point)
+	local cuts, tm = {}, settings().el_text
+	local wl = math.max(2.4 * s, math.max(1.2 * s, 1.5 * tm) + 1.2 * tm)
 	for id, p in pairs(settings().el_cut ~= 0 and drawn or {}) do
 		local e = d.ents[id]
 		local a, b = here[e.ints.a], here[e.ints.b]
@@ -852,10 +858,15 @@ local function plan_paths()
 		if not away[id] and a and b and ab ~= bb then
 			local m, g = ab and a or b, twins[id]
 			for i, t in ipairs(g and g.ids or {}) do
-				p = t == id and lane(g.pts, (i - (#g.ids + 1) / 2) * 2.4 * s) or p
+				p = t == id and lane(g.pts, (i - (#g.ids + 1) / 2) * wl) or p
 			end
-			cuts[id] = E.board_cut_pieces(p, geom.len(p[#p][1] - m.x, p[#p][2] - m.z) <
-					geom.len(p[1][1] - m.x, p[1][2] - m.z), s, settings().el_text)
+			local rev = geom.len(p[#p][1] - m.x, p[#p][2] - m.z) < geom.len(p[1][1] - m.x, p[1][2] - m.z)
+			local cp = E.board_cut_pieces(p, rev, s, tm)
+			if cp and g then
+				local q = g.pts[rev and 1 or #g.pts]
+				cp[4] = {cp[4][1], {q[1], q[2]}}
+			end
+			cuts[id] = cp
 		end
 	end
 	paths_cache = {out, away, drawn, ends, revs, twins, cuts}
@@ -887,8 +898,9 @@ local function run_at(x, z)
 			local m = E.board_mark_at(cp, sym_unit(), settings().el_text)
 			near(id, {m.base, m.tip})
 			near(id, {{m.base[1] + m.nx, m.base[2] + m.nz}, {m.tip[1] + m.nx, m.tip[2] + m.nz}})
+			-- (not over a box's symbol: the box's)
 			local dd = math.max(0, geom.len(x - m.cx, z - m.cz) - m.r)
-			if dd <= bd then
+			if dd <= bd and not box_at(x, z) then
 				best, bd = id, dd
 			end
 		end
@@ -3593,16 +3605,28 @@ end
 -- (label_u's) and the label's middle off the arrowhead's line nx, nz,
 -- the circle's middle cx, cz and radius r
 function E.board_mark_at(cp, s, tm)
-	local a, c = cp[2], cp[3]
-	local base, tip = a[1], a[#a]
-	local l = math.max(1e-9, geom.len(tip[1] - base[1], tip[2] - base[2]))
-	local ux, uz = (tip[1] - base[1]) / l, (tip[2] - base[2]) / l
+	local base, o, r = cp[2][1], cp.mid, cp.d / 2
+	-- (pointing at the circle's middle, its tip on its edge)
+	local l = math.max(1e-9, geom.len(o[1] - base[1], o[2] - base[2]))
+	local ux, uz = (o[1] - base[1]) / l, (o[2] - base[2]) / l
 	local lx, lz = label_u(ux, uz)
-	local r = geom.len(c[#c][1] - c[1][1], c[#c][2] - c[1][2]) / 2
 	local g = 0.93 * r + 0.65 * tm
-	return {base = base, tip = tip, ux = ux, uz = uz, lx = lx, lz = lz, nx = -lz * g, nz = lx * g,
-		cx = (c[1][1] + c[#c][1]) / 2, cz = (c[1][2] + c[#c][2]) / 2,
-		r = r}
+	return {base = base, tip = {o[1] - ux * r, o[2] - uz * r}, ux = ux, uz = uz, lx = lx, lz = lz,
+		nx = -lz * g, nz = lx * g, cx = o[1], cz = o[2], r = r}
+end
+
+-- [FP_BOARD_RUN_MARK] A mark's rectangles (cx, cz, ux, uz, hw, hh): the
+-- circle's, the arrowhead's, the label's (block(), build_lines'), the
+-- boxes' labels' obstacles
+function E.board_mark_rects(cp, s, tm, label, block)
+	local m = E.board_mark_at(cp, s, tm)
+	local mx, mz = (m.base[1] + m.tip[1]) / 2, (m.base[2] + m.tip[2]) / 2
+	local out = {{cx = m.cx, cz = m.cz, ux = 1, uz = 0, hw = m.r, hh = m.r},
+		{cx = mx, cz = mz, ux = m.ux, uz = m.uz, hw = geom.len(m.tip[1] - mx, m.tip[2] - mz),
+			hh = 0.93 * m.r}}
+	out[3] = label ~= "" and block(mx + m.nx, mz + m.nz, m.lx, m.lz, label, tm, magic.HA_CENTER,
+			magic.VA_CENTER) or nil
+	return out
 end
 
 -- [FP_BOARD_RUN_MARK] **A cut run's mark** (build_lines, owner its run;
@@ -3639,15 +3663,15 @@ function E.conduit_in(r, least_d)
 	return (r.conduit_d or 0) > least_d and " in " .. r.conduit_d .. " mm" or ""
 end
 
--- [FP_BOARD_RUN_MARK] Whether a group's runs (twins) are all drawn cut:
--- no label along them
+-- [FP_BOARD_RUN_MARK] Whether a group's (twins') label is left out: cut,
+-- not all of them selected (its marks' labels instead)
 function E.board_cut_all(cuts, group, collect)
+	-- (twins: while only some of them are selected, none)
+	local cut, unsel = false, false
 	for _, id in ipairs(group) do
-		if not E.board_cut_of(cuts, id, collect) then
-			return false
-		end
+		cut, unsel = cut or cuts[id] ~= nil, unsel or collect ~= nil or not S.sel[id]
 	end
-	return true
+	return cut and unsel
 end
 
 -- [FP_BOARD_RUN_CUT] A run's cut pieces as drawn: whole while selected on
@@ -4163,6 +4187,17 @@ local function build_lines(y)
 			blocks[#blocks + 1] = c[j]
 		end
 		return c, found
+	end
+	-- ([FP_BOARD_RUN_MARK] the cut runs' marks first: the boxes' labels
+	-- off them)
+	local _, _, _, _, _, _, mk = plan_paths()
+	for id, cp in pairs(mk) do
+		local r = der.runs[id]
+		for _, q in ipairs(E.board_cut_of(mk, id, seg_owners) and r and
+				E.board_mark_rects(cp, s, tm, on(2) and r.cable .. E.conduit_in(r, least_d) or "", block) or
+				NONE) do
+			blocks[#blocks + 1] = q
+		end
 	end
 	-- The boxes: a box on no circuit the filter shows faint, unlabelled
 	local shown = boxes_shown()

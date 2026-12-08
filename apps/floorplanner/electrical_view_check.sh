@@ -308,7 +308,7 @@ event fp_elec viewset el_sym 30
 sync 5000
 event fp_elec viewset el_text 40
 sync 5000
-event fp_elec viewset el_labels 6
+event fp_elec viewset el_labels 54
 sync 5000
 event fp_elec viewset el_cut 1
 sync 5000
@@ -370,7 +370,8 @@ def sizes(tag):
 # [FP_BOARD_RUN_CUT] On by default; [FP_BOARD_RUN_MARK] a board run
 # drawn nothing within 5 units of the board nor past its mark from its
 # far box: one long arrowhead, a circle, its number (and with the cable
-# on, the label: the fan of 10, at 30 mm units); a click on its leg,
+# on, the label: the fan of 10, at 30 mm units, the boxes named and
+# their heights); a click on its leg,
 # arrowhead, circle and label taking it; off: whole, no heads
 def boardcut(tag):
 	return {k: (o, int(n), int(f), int(h), int(g), int(x), p, lb) for k, o, n, f, h, g, x, p, lb in
@@ -391,6 +392,10 @@ print("board runs cut, the fan: %s" % sorted((k, v[7]) for k, v in boardcut("fan
 cn = re.search(r"fp elec boardcut fan_on circle ([\d.]+) number ([\d.]+)", log)
 assert cn and float(cn[2]) < float(cn[1]), cn and cn.groups()
 print("the fan's circle %s mm across, \"25\" %s mm wide" % cn.groups())
+# (no box's label on a mark's circle)
+for tag in ("on", "fan_on"):
+	hit = re.search(r"fp elec boardcut " + tag + r" box labels on circles (\d+)", log)
+	assert hit and hit[1] == "0", (tag, hit and hit[0])
 off = boardcut("off")
 assert len(off) == len(boardcut("on")) and all(v[0] == "whole" and v[3] == 0 for v in off.values()), off
 assert all(v[6] == "1" for k, v in off.items() if k.startswith("Main board-")), off
