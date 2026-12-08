@@ -2976,10 +2976,40 @@ local function plan_pages()
 				job.box_at[id] = {pg = pg, cell = cell(pg, x, y)}
 			end
 		end
+		-- [FP_PDF_MARGIN_BOXES] (pg.extra) a box of another room on the
+		-- drawing (its symbol by its reach) with a run to one of the page's
+		-- own boxes on the drawing all the way (not a cut board run: its
+		-- mark) on it too: drawn, those runs whole, its others not at all;
+		-- job.box_at its own page still. Not a split room's own box past
+		-- its seam (its exits as before)
+		-- simplified: a symbol's reach 2.7 units round its point
+		pg.extra = {}
+		local L, inside = job.elec_mode and pg.kind == "room" and elec_at(pg.n), {}
+		local function on(x, y, r)
+			return x - r >= pg.d[1] and x + r <= pg.d[3] and y - r >= pg.d[2] and y + r <= pg.d[4]
+		end
+		for _, q in ipairs(L and L.boxes or {}) do
+			local x, y = px(pg, q.x, q.z)
+			inside[q.id] = job.boxes[q.id] and not pg.boxes[q.id] and on(x, y, 2.7 * SYM_MM) and
+					not (pg.cut and pg.polys[job.box_room[q.id]]) or nil
+		end
+		for id, pts in pairs(next(inside) and L.drawn or {}) do
+			local e, all = d.ents[id], not L.cuts[id]
+			for _, p in ipairs(all and pts or {}) do
+				local x, y = px(pg, p[1], p[2])
+				all = all and on(x, y, 0)
+			end
+			for _, o in ipairs(all and {{e.ints.a, e.ints.b}, {e.ints.b, e.ints.a}} or {}) do
+				if inside[o[1]] and pg.boxes[o[2]] and not pg.extra[o[2]] then
+					pg.boxes[o[1]], pg.extra[o[1]] = true, true
+				end
+			end
+		end
 		if job.elec_mode then
 			for id in pairs(elec_at(pg.n).drawn) do
 				local e = d.ents[id]
-				if pg.boxes[e.ints.a] or pg.boxes[e.ints.b] then
+				local a, b = e.ints.a, e.ints.b
+				if pg.boxes[a] and not pg.extra[a] or pg.boxes[b] and not pg.extra[b] then
 					pg.runs[id] = true
 				end
 			end
@@ -3142,8 +3172,11 @@ local function plan_pages()
 			local hw, hh = (pg.d[3] - pg.d[1]) / 2 * pg.n, (pg.d[4] - pg.d[2]) / 2 * pg.n
 			for _, ids in ipairs({pg.runs, pg.boxes}) do
 				for id in pairs(ids) do
-					f[id] = f[id] or {}
-					table.insert(f[id], {pg.cx - hw, pg.cz - hh, pg.cx + hw, pg.cz + hh})
+					-- ([FP_PDF_MARGIN_BOXES] a box's own page's only)
+					if not (ids == pg.boxes and pg.extra and pg.extra[id]) then
+						f[id] = f[id] or {}
+						table.insert(f[id], {pg.cx - hw, pg.cz - hh, pg.cx + hw, pg.cz + hh})
+					end
 				end
 			end
 		end

@@ -455,6 +455,14 @@ sync 5000
 event fp_elec circsplit
 wait_log 10000 fp elec: circsplit done
 sync 5000
+event fp_room 60000 6000 65000 8000
+sync 5000
+event fp_room 65400 6000 68000 8000
+sync 5000
+event fp_elec margincase
+wait_log 10000 fp elec: margincase done
+event fp_elec ids
+sync 5000
 event fp_elec viewset el_one_size 1
 sync 5000
 $(pdf_export "pdf_fit: Tight")
@@ -1003,13 +1011,14 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 			len([h for h in heads if h[8] == "crossing"]),
 			len(heads) - len({h[:1] + h[3:5] for h in heads}),
 			max(float(v) for v in re.findall(r"fp pdf: heads [^\n]+ in ([\d.]+) ms", run))))
-	# (Living B's run to SW K, ending at the living room's wall: its
-	# arrowhead at the crossing, the only one but HJ's to Desk 2 on the
-	# hall's)
-	swk = re.search(r"fp elec ids: SW K = (\d+)", log)[1]
+	# ([FP_PDF_MARGIN_BOXES] the arrowheads at the crossing: Hall X's run
+	# to Hall Y past the hall's seam, the only one (Living B's to SW K and
+	# HJ's to Desk 2 reach boxes drawn on their pages now))
+	hy = re.search(r"fp elec ids: Hall Y = (\d+)", log)[1]
+	rooms_no = {r["no"]: k for k, r in rooms.items()}
 	cr = [h for h in heads if h[8] == "crossing"]
-	assert len(cr) == 2 and re.fullmatch(r"p\.%d \w+ [\d,]+-\*%s" % (rooms["room 2"]["no"], swk),
-			cr[0][9]) and cr[1][0] == rooms["room 4 (3/4)"]["no"] and cr[1][9].endswith("-S2"), cr
+	assert len(cr) == 1 and rooms_no.get(cr[0][0], "").startswith("room 4") and \
+			cr[0][9].endswith("-*" + hy), (cr, hy)
 	# [FP_PDF_EXITS_MARGIN] The markers whose text found no spot beside its
 	# arrowhead in listings (the living room's part 1's bundle of twelve:
 	# some), each entry's leader from its listing's side at its row to the
@@ -1194,10 +1203,12 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	# (Desk 2's to HJ: its label and ticks past the study page's tip left
 	# out there (above: nothing past it, no tick's stroke left), the hall's
 	# page drawing the label)
-	gl = re.findall(r"fp pdf: gone page %d: label (3: [^\n]*)" % rooms["room 3"]["no"], run)
-	assert any(re.search(r"fp pdf: run label page %d: [-\d. ]+: %s\n" % (rooms["room 4 (3/4)"]["no"],
+	# ([FP_PDF_MARGIN_BOXES] Desk 3's to HJ2 now, Desk 2's to HJ whole on
+	# the study's: its label past the hall part's tip gone there, the
+	# study's page drawing it; no ticks gone any more)
+	gl = re.findall(r"fp pdf: gone page %d: label (3: [^\n]*)" % rooms["room 4 (3/4)"]["no"], run)
+	assert any(re.search(r"fp pdf: run label page %d: [-\d. ]+: %s\n" % (rooms["room 3"]["no"],
 			re.escape(t)), run) for t in gl), gl
-	assert "fp pdf: gone page %d: ticks " % rooms["room 3"]["no"] in run
 	print("  columns: %s; %d legs, none crossing, none through a room, past their starts nothing of their runs; %d not clear; %d margin runs cut at their tips; the top edge's %d, %d listed" % (", ".join(
 			"page %d %s %d" % (no, "right" if ux > 0 else "left", len(v)) for (no, ux), v in
 			sorted(cols.items())), len(legs), len(nc), len(cuts) - len(legs), len(top), len(tl)))
@@ -1586,13 +1597,14 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	# circuit 3 runs' "16" (ML 2.5 mm2 x3 and x2; [FP_PDF_EXIT_LEGS]
 	# Desk 2-HJ's and HJ-Hall A's too, by circuit 1's), "20" for the two
 	# with four wires on to Desk 2 (SJ-Desk 1, Desk 1-Desk 2), empty for
-	# the rest (no field)
+	# the rest (no field); [FP_PDF_MARGIN_BOXES] Study X-Hall X, Hall
+	# X-Hall Y and Desk 3-HJ2 on circuit 3 "16" too
 	cdt = [((f[0], f[2]), f[7] if len(f) == 9 else "") for _, rows in merged["Runs"] for f in rows]
 	hasl = lambda a0, b0, v0: any(end(a, a0) and end(b, b0) and v == v0 for (a, b), v in cdt)
 	assert hasl("J1", "HJ", "25 ex") and hasl("HJ", "Hall A", "ex") and \
 			hasl("HJ", "Hall A", "16") and hasl("S1", "S2", "20") and \
 			sorted({v for _, v in cdt}) == ["", "16", "20", "25 ex", "ex"] and \
-			len([v for _, v in cdt if v == "16"]) == 5 and len([v for _, v in cdt if v == "20"]) == 2, cdt
+			len([v for _, v in cdt if v == "16"]) == 8 and len([v for _, v in cdt if v == "20"]) == 2, cdt
 	print("  conduits: %s" % sorted((v, a, b) for (a, b), v in cdt if v))
 # KJ existing and the View panel's existing hidden: not drawn, not in the
 # box table; the living room's marker naming it with no page
@@ -1970,6 +1982,41 @@ assert "fed from the main board" in tx, tx[-2000:]
 assert sum(int(n) for n in re.findall(r"fp pdf: legend mark heads (\d+)", cut)) == 1, \
 	re.findall(r"fp pdf: legend mark heads \d+", cut)
 assert "size swap missed" not in cut, re.findall(r"fp elec: size swap missed[^\n]*", cut)
+# [FP_PDF_MARGIN_BOXES] Room 14's page: M edge, room 15's, on its
+# drawing with a run from M in, drawn (its label inside the drawing), the
+# run on the page, no exit; its run on to M far, off the drawing, not
+# drawn, no marker; M lone, on the drawing with no run to the page, not
+# drawn; M out, its run from M in out past the drawing, not drawn, an
+# exit; M edge's own page room 15's. Room 1's page: Bn, fed by a cut
+# board run, not drawn there, its mark on its own page alone
+ids = dict(re.findall(r"fp elec ids: (M \w+|Bn) = (\d+)", whole + cut))
+pages = {m[1]: (m[0], m[2], m[3], m[4], [float(v) for v in m[5:9]]) for m in
+	re.findall(r"fp pdf: page (\d+) / \d+ room (.+?) 1:(\d+) \w+ centre (-?\d+) (-?\d+) "
+	r"draw ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) ", cut)}
+mp, _, _, _, d = pages["room 14"]
+it = re.search(r"fp pdf: items page %s: runs ([^;]*); boxes ([^\n]*)" % mp, cut)
+rs, bs = [r.split(":") for r in it[1].split()], it[2].split()
+pair = lambda a, b: any({r[1], r[2]} == {ids[a], ids[b]} for r in rs)
+assert ids["M edge"] in bs and pair("M in", "M edge") and not pair("M edge", "M far"), it[0]
+assert ids["M lone"] not in bs and ids["M out"] not in bs and ids["M far"] not in bs, it[0]
+el = re.search(r"fp pdf: box label page %s: ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) [^\n]*\*%s M edge\n" %
+	(mp, ids["M edge"]), cut)
+assert el and d[0] <= float(el[1]) and float(el[3]) <= d[2] and d[1] <= float(el[2]) and \
+	float(el[4]) <= d[3], (el and el[0], d)
+mk = re.findall(r"fp pdf: marker page %s: ([^\n]*)" % mp, cut)
+assert len(mk) == 1 and mk[0].endswith("*" + ids["M out"]), mk
+home = set(re.findall(r"fp pdf: box label page (\d+): [^\n]*\*%s M edge\n" % ids["M edge"], cut)) - {mp}
+assert home == {pages["room 15"][0]}, home
+r1 = pages["room 1"][0]
+# (room pages: the overview may draw its run whole, too short to cut)
+bn = [p for p, r, _ in re.findall(r"fp pdf: box label page (\d+): [^\n]*\*(%s)( Bn)?\n" % ids["Bn"], cut)
+	if p in {v[0] for v in pages.values()}]
+assert bn and r1 not in bn, (bn, r1)
+bm = re.findall(r"fp pdf: board cut page (\d+): run (\d+) \w+ \d+", cut)
+bnr = [r[0] for r in re.findall(r"(\d+):(\d+):%s\b" % ids["Bn"], cut)]
+assert {p for p, r in bm if r in bnr} == set(bn), (bm, bnr, bn)
+print("boxes of other rooms on a page: page %s, M edge drawn, M lone and M out not, one marker; "
+	"Bn on pages %s only" % (mp, bn))
 print("one size a circuit: the overview's marks (page %s); room 13's run labels %s" % (ov[1], rl))
 PY
 echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's, the page size and fit dialog, Tight's in-between scales, two rooms on a page, the overview page"

@@ -1710,6 +1710,18 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			{"Hall outlet 2", R.outlet, 6250, 13000, 6250, 12000, 300},
 			{"Hall outlet 3", R.outlet, 6500, 13000, 6500, 12000, 300},
 			{"Hall outlet 4", R.outlet, 6750, 13000, 6750, 12000, 300},
+			-- ([FP_PDF_MARGIN_BOXES] a run from the study to the hall, its
+			-- ends off each other's pages' drawings: exits on both)
+			{"Study X", R.ceiling, 5600, 5600},
+			{"Hall X", R.junction, 5500, 8000},
+			-- (and Hall Y 50 mm past the hall's parts' seam at 4500 from Hall
+			-- X: its exit there at the crossing, no spot past it)
+			{"Hall Y", R.ceiling, 4450, 8000},
+			-- (and Desk 3 on the study's north wall to HJ2 in the hall off
+			-- the study page's drawing (its edge at 7575): its label past
+			-- the hall part's tip gone there)
+			{"Desk 3", R.outlet, 3000, 7000, 3000, 6000, 300},
+			{"HJ2", R.junction, 2500, 7700},
 		}
 		for i = 1, 5 do
 			for j = 1, 5 do
@@ -1733,13 +1745,16 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		build_case(boxes, {{"SW H", 1, {"Hall A", "Hall B"}}}, cs, {{1, "J1", "HJ", 2,
 			{conduit = 1, exist_conduit = 1, conduit_d = 25}, "N,L1"}, {1, "HJ", "SW H", 2},
 			{1, "HJ", "Hall A", 2, {exist_conduit = 1}}, {1, "Hall A", "Hall B", 2, nil, "PE"},
-			{1, "Hall B", "Hall outlet 1", 2, nil, "PE,N,L1"}}, {}, "pdfcase")
+			{1, "Hall B", "Hall outlet 1", 2, nil, "PE,N,L1"}, {3, "Study X", "Hall X", 2},
+			{3, "Hall X", "Hall Y", 2}, {3, "Desk 3", "HJ2", 2}}, {},
+			"pdfcase")
 	elseif cmd == "sharecase" then
 		-- [FP_PDF_PAGE_SETUP] (export_pdf_check, after pdfcase: three small
 		-- rooms in a row east of it) a lamp in each, from the west one runs
-		-- to the middle one and through it to the east one
+		-- to the middle one and through it to the east one ([FP_PDF_MARGIN_BOXES]
+		-- the east one off the west two's page's drawing: an exit there)
 		build_case({{"Small A", R.ceiling, 26750, 1000}, {"Small B", R.ceiling, 28500, 1000},
-			{"Small C", R.ceiling, 30250, 1000}}, {}, {}, {{19, "Small A", "Small B", 2},
+			{"Small C", R.ceiling, 30700, 1000}}, {}, {}, {{19, "Small A", "Small B", 2},
 			{19, "Small A", "Small C", 2}}, {}, "sharecase")
 	elseif cmd == "splitcase" then
 		-- [FP_PDF_EXIT_COLUMN_SPLIT] (export_pdf_check, room 9 (40..42 m x 0..4
@@ -1780,6 +1795,20 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			{{41, "Split circuit", {}}}, {{41, "Main board", "CJ", 2}, {41, "CJ", "X1", 2},
 			{41, "CJ", "X2", 2}, {41, "X1", "Y1", 2}, {41, "Y1", "Z1", 2, {section = 3}},
 			{41, "X2", "Y2", 2}}, {}, "circsplit")
+	elseif cmd == "margincase" then
+		-- [FP_PDF_MARGIN_BOXES] (export_pdf_check, rooms 14 (60..65 m) and 15
+		-- (65.4..68 m), z 6..8 m, the el_cut 1 export) M in in room 14 to M
+		-- edge in room 15 on room 14's page's drawing (at 1:25 landscape its
+		-- edge at 65837.5, z 4925..9075), on to M far off it; M lone there
+		-- too, its run to M far alone; M out there, its run from M in out
+		-- past the drawing's top and back. Bn in room 2 on room 1's page's
+		-- drawing, fed from the board (a cut board run)
+		build_case({{"M in", R.ceiling, 64500, 7000}, {"M edge", R.ceiling, 65600, 7000},
+			{"M far", R.ceiling, 67700, 7000}, {"M lone", R.ceiling, 65700, 7600},
+			{"M out", R.ceiling, 65500, 6400}, {"Bn", R.ceiling, 6500, 2000}}, {}, {},
+			{{19, "M in", "M edge", 2}, {19, "M edge", "M far", 2}, {19, "M lone", "M far", 2},
+			{19, "M in", "M out", 2, nil, nil, {64500, 9600, 65500, 9600}},
+			{19, "Main board", "Bn", 2}}, {}, "margincase")
 	elseif cmd == "stepcase" then
 		-- [FP_PDF_SCALE_STEPS] (export_pdf_check, rooms 11 and 12 at 60 m,
 		-- after the ninth export) a lamp in each, so each has a page
