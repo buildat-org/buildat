@@ -1552,6 +1552,11 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		boxes[#boxes + 1] = {"Loop A", R.ceiling, 41800, 1860}
 		boxes[#boxes + 1] = {"Loop B", R.ceiling, 41800, 1260}
 		runs[#runs + 1] = {33, "Loop A", "Loop B", 2, nil, nil, {42600, 1860, 42600, 1260}}
+		-- (and one out of room 10 west and back, at 49.5 m over its page's
+		-- height: its left column's places all taken, its groups short)
+		boxes[#boxes + 1] = {"Loop C", R.ceiling, 50300, 1950}
+		boxes[#boxes + 1] = {"Loop D", R.ceiling, 50300, 50}
+		runs[#runs + 1] = {34, "Loop C", "Loop D", 2, nil, nil, {49500, 3600, 49500, -1600}}
 		build_case(boxes, {}, {}, runs, {}, "splitcase")
 	elseif cmd == "warncase" then
 		build_case(WARN_BOXES, WARN_CONTROLS, WARN_CIRCUITS, WARN_RUNS, WARN_SETS)

@@ -1430,7 +1430,9 @@ local function columns(pg, L, kept, heads, clear)
 			-- level with its start), a pitch off the groups' above; a group
 			-- whose top slot comes above the lowest of those merged into the
 			-- one above, the slots found again; one with too few places, its
-			-- arrowheads as before. The order (list_order) within a group
+			-- arrowheads as before, and the side's slots found again without it
+			-- (its runs' lines and arrowheads then in the way). The order
+			-- (list_order) within a group
 			local function slots(gr, taken)
 				local my, ys = 0, {}
 				for _, e in ipairs(gr) do
@@ -1461,19 +1463,25 @@ local function columns(pg, L, kept, heads, clear)
 				my = (my * #gr + y) / (#gr + 1)
 				gr[#gr + 1] = e
 			end
-			local ys, k = {}, 1
+			local ys, k, drop = {}, 1, nil
 			while k <= #grs do
 				local gr = grs[k]
 				gr.ys = slots(gr, ys)
 				if k > 1 and gr.ys[1] and gr.ys[1] > ys[#ys] then
+					log:info(string.format("fp pdf: column groups merged page %d: %d and %d", pg.no,
+							#grs[k - 1], #gr))
 					for _, e in ipairs(table.remove(grs, k)) do
 						table.insert(grs[k - 1], e)
 					end
 					ys, k = {}, 1
 				elseif #gr.ys < #gr then
-					for _, e in ipairs(table.remove(grs, k)) do
+					drop = table.remove(grs, k)
+					for _, e in ipairs(drop) do
 						e.x.col_of = nil
+						log:info(string.format("fp pdf: column group short of places page %d: %s",
+								pg.no, (marker_text(e.x))))
 					end
+					break
 				else
 					for _, y in ipairs(gr.ys) do
 						ys[#ys + 1] = y
@@ -1483,12 +1491,14 @@ local function columns(pg, L, kept, heads, clear)
 			end
 			es = {}
 			for _, gr in ipairs(grs) do
-				E.list_order(gr, {"along"}, function()
-					for i, e in ipairs(gr) do
-						e.y, e.from = gr.ys[i], e.x.leg.p0
-						e.to = {base, e.y}
-					end
-				end)
+				if not drop then
+					E.list_order(gr, {"along"}, function()
+						for i, e in ipairs(gr) do
+							e.y, e.from = gr.ys[i], e.x.leg.p0
+							e.to = {base, e.y}
+						end
+					end)
+				end
 				for _, e in ipairs(gr) do
 					es[#es + 1] = e
 				end
@@ -1497,7 +1507,7 @@ local function columns(pg, L, kept, heads, clear)
 			-- other run's line or entry's leg (the other side's placed ones
 			-- too), off the other arrowheads; the first failing)
 			local bad
-			for i, e in ipairs(es) do
+			for i, e in ipairs(drop and {} or es) do
 				for _, r in ipairs(e.x.runs) do
 					local p = r.leg.p0
 					local lg = {p[1], p[2], base, e.y}
@@ -1522,7 +1532,9 @@ local function columns(pg, L, kept, heads, clear)
 			for _, e in ipairs(es) do
 				e.x.col_of = nil
 			end
-			if bad then
+			if drop then
+				-- (es without it: the next pass)
+			elseif bad then
 				log:info(string.format("fp pdf: column leg not clear: %s", (marker_text(es[bad].x))))
 				table.remove(es, bad)
 			else
