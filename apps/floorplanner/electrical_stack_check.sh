@@ -28,7 +28,8 @@
 # wall box's too: SW W's, the board's on its rectangle's outline; one
 # from Data 2 back through its wall from the wall's face; a stacked box
 # and a single one 150 mm from it: the stacked end kept at its symbol, the
-# single one's at its wall point, or toward the stacked symbol); after the export, with Box name on,
+# single one's at its wall point, or toward the stacked symbol;
+# [FP_RUN_TO_JUNCTION] a wall junction box's on its disc); after the export, with Box name on,
 # the unnamed boxes labelled as the panels name them ("outlet box 58");
 # the stack at a 100 mm symbol unit in four zooms, 2.4 units 48 to 384 px
 # wide, its lines 1, 1, 3 and 4 px (triangles past 1 px, the lamp points'
@@ -240,6 +241,8 @@ C
 	echo "wait_log 10000 fp elec: stackclose"; echo "sync 5000"
 	echo "event fp_elec stack close"
 	echo "event fp_elec curves close"
+	echo "event fp_elec view 6700 400 1200 select"; echo "frames 5"
+	echo "screenshot $t/junction.png"
 	echo "quit"
 } > "$t/cmds"
 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=elec timeout 240 "$here/Build/bin/buildat" \
@@ -376,6 +379,13 @@ e, d = hn[-1], math.dist(hi, near)
 assert abs(math.dist(hn[0], hi) - 130) < 0.5 and abs(math.dist(e, near) - 130) < 0.5 and \
 		abs((e[0] - near[0]) * (hi[1] - near[1]) - (e[1] - near[1]) * (hi[0] - near[0])) < 0.2 * d and \
 		e[1] > near[1], (hn, hi)
+# [FP_RUN_TO_JUNCTION] A run to a wall junction box (7000 on z 0's face
+# 50) ends on its drawn disc, 0.6 units round 0.8 off the wall, within a
+# line width (1 px of a 120 px symbol: well under 1 mm here)
+jb = curve("close", "Living B-Stk jb")[-1]
+d = math.dist(jb, (7000, 50 + 0.8 * 100))
+print("Living B-Stk jb to %.1f %.1f, %.1f mm off the disc's middle" % (jb + (d,)))
+assert abs(d - 0.6 * 100) < 1, (jb, d)
 # **Line widths**: 1 px to a 120 px symbol, then its width over 80, 4 at
 # most; the shots' strokes in circuit 1's red as thick (the commonest
 # run of red pixels along a row; the boxes in their circuit's colour:
@@ -567,4 +577,4 @@ for h in (1050, 1350):
 	assert got[0][0] >= 25 and abs(got[1][0] - got[0][0]) <= 4 and abs(got[1][1] - got[0][1]) <= 4, got
 PY
 echo "PASS: a stack made, drawn, picked, left and joined; its run's length the height difference; a run ending at a stacked box's symbol; unnamed boxes named; lines thicker on big symbols; Box and Run tools kept, runs chained, remembered; the boxes in 3D, their sizes, materials and labels"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/plan.png $t/names.png $t/z4500.png $t/z2250.png $t/z1125.png $t/z562.png $t/chained.png $t/highlight.png $t/restart.png $t/3d_off.png $t/3d.png $t/3d_hover.png $t/near.png $t/side.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/plan.png $t/names.png $t/z4500.png $t/z2250.png $t/z1125.png $t/z562.png $t/chained.png $t/highlight.png $t/restart.png $t/3d_off.png $t/3d.png $t/3d_hover.png $t/junction.png $t/near.png $t/side.png"; fi
