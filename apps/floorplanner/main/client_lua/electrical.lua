@@ -965,8 +965,12 @@ M.cables = cables
 -- anything, unchecked (its inner diameter unknown)
 local CONDUITS = {{16, 10.7}, {20, 14.1}, {25, 18.3}, {32, 24.3}, {40, 31.2},
 	{50, 39.6}}
+-- [FP_EXIST_CONDUIT_MIN] An existing one with no size: the smallest in
+-- [min, max] taken, said so (one in the wall can't grow)
 function M.conduit_size(ods, own, min, max, exist)
 	local a, big = 0, CONDUITS[#CONDUITS][1]
+	local taken = exist and own == 0 and M.conduit_size({}, 0, min, max)
+	own = taken or own
 	for _, d in ipairs(ods) do
 		a = a + d * d
 	end
@@ -983,7 +987,8 @@ function M.conduit_size(ods, own, min, max, exist)
 		if own > big or need and own >= need then
 			return own
 		end
-		return own, (exist and "existing " or "set ") .. own .. " mm, needs " ..
+		return own, (taken and "existing conduit, size not set (" .. own .. " mm assumed)" or
+				(exist and "existing " or "set ") .. own .. " mm") .. ", needs " ..
 				(need and need .. " mm" or "over " .. big .. " mm")
 	end
 	max = math.max(min, max)
