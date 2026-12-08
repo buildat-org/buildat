@@ -380,44 +380,7 @@ local UP, DOWN = magic.Vector3(0, 1, 0), magic.Vector3(0, -1, 0)
 M.UP3, M.DOWN3 = V3(0, 1, 0), V3(0, -1, 0)
 
 local ground_node = scene:CreateChild("Ground")
--- The ground: the plain grey, or under PBR the season's colour in its own
--- palette row ([FP_DAYLIGHT]); again when either changes
-function M.build_ground()
-	if not M.ground_row then
-		return
-	end
-	local pbr = M.pbr_now()
-	-- The technical plan look's ground darker than its floors
-	local tech = S.view == "2d" and S.plan_look == 2
-	local key = tostring(pbr) .. ":" .. tostring(M.ground_row) .. ":" ..
-			tostring(tech)
-	if key == M.ground_key then
-		return
-	end
-	M.ground_key = key
-	local g = ground_node:GetComponent("CustomGeometry") or
-			ground_node:CreateComponent("CustomGeometry")
-	g:SetNumGeometries(1)
-	g:BeginGeometry(0, magic.TRIANGLE_LIST)
-	-- Under PBR a disc of 200 m round the camera, whose edge is where the
-	-- sky's treeline stands (PhysicalSky.glsl, TREE_DISTANCE): the node
-	-- follows the camera (M.apply_daylight), and the lawn's pattern is the
-	-- world's, so it stays put
-	local r = 200000
-	local pts = {{-r, -r}, {r, -r}, {r, r}, {-r, r}}
-	if pbr then
-		pts = {}
-		for i = 1, 96 do
-			local a = i / 96 * 2 * math.pi
-			pts[i] = {r * math.cos(a), r * math.sin(a)}
-		end
-	end
-	flat_polygon(g, pts, 0, M.UP3,
-			pbr and M.ground_row or tech and magic.Color(0.6, 0.6, 0.6) or
-			magic.Color(0.85, 0.85, 0.83))
-	g:Commit()
-	g:SetMaterial(0, lit_material)
-end
+-- (its mesh: ground.lua's M.build_ground)
 
 local walls_node = scene:CreateChild("Walls")
 local caps_node = scene:CreateChild("Caps")
@@ -2303,7 +2266,7 @@ do
 		ops[#ops + 1] = {op = "create", ent = {id = inst, type = "instance",
 				ints = {def = def, x = math.floor(x + 0.5),
 				z = math.floor(z + 0.5), yaw = yaw or 0, align = align,
-				offset = offset}}}
+				offset = align == 0 and M.exterior_offset(x, z) or offset}}}
 		send(ops, select_placed(inst, "instance"))
 	end
 
@@ -2334,7 +2297,7 @@ do
 					kind = KIND.voxel, voxel_size = S.voxel_size}}},
 			{op = "create", ent = {id = inst, type = "instance", ints = {def = def,
 					x = math.floor(x + 0.5), z = math.floor(z + 0.5),
-					offset = offset or 0}}},
+					offset = offset or M.exterior_offset(x, z) or 0}}},
 		}, function(err)
 			if err == "" then
 				doc.set_voxels(S.real[def], {[doc.voxel_key(0, 0, 0)] =
@@ -3521,10 +3484,10 @@ end
 local MODE_TOOLS = {
 	floor = {"layouts", "node", "wall", "room", "box", "voxel", "paint", "hosted"},
 	electrical = {"layouts", "wall", "room"},
-	exterior = {"box", "voxel", "paint", "facade", "roof"},
+	exterior = {"box", "voxel", "paint", "facade", "roof", "ground"},
 	label = {select = "Select", node = "Nodes", wall = "Wall", room = "Room",
 		box = "Object", hosted = "Wall items", voxel = "Voxels",
-		paint = "Material", facade = "Facade", roof = "Roof"},
+		paint = "Material", facade = "Facade", roof = "Roof", ground = "Ground"},
 }
 
 local function build_toolbar()
@@ -3864,6 +3827,8 @@ local function build_props()
 			E.elec_props(props, sel, heading, set, int_field, delete_selected) then
 	elseif count <= 1 and
 			E.roof_props(props, sel, heading, set, int_field, delete_selected) then
+	elseif S.tool == "ground" then
+		E.ground_props(props, heading)
 	elseif S.tool == "node" then
 		local n = 0
 		for _ in pairs(S.nodes) do
@@ -7686,8 +7651,8 @@ do
 		end
 		voxel_solids(x, z, list)
 		-- The world's ground, where the current layout has it
-		return geom.walk(list, x, z, feet, BODY_R, STEP, HEAD,
-				place.rel(place.WORLD, place.current()).y)
+		-- ([FP_GROUND_LEVELS]: under its lowest floor, that floor)
+		return geom.walk(list, x, z, feet, BODY_R, STEP, HEAD, M.walk_ground(x, z))
 	end
 
 	-- dt: seconds of walking at the keys' speed, or mm: that far, which is
@@ -8660,6 +8625,7 @@ load("tool_measure.lua")(E)
 load("tool_profile.lua")(E)
 E.default_material = default_material
 load("tool_roof.lua")(E)
+load("ground.lua")(E)
 load("tool_electrical.lua")(E)
 load("agent.lua")(E)
 load("export_pdf.lua")(E)

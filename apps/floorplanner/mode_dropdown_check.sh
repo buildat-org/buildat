@@ -73,7 +73,7 @@ row() {
 common='Button "Menu (Esc)" DropDownList "views" DropDownList "fp_mode" Button "Select (V)" Button "Measure (Q)" DropDownList "fp_design_mode" '
 for e in 'floor:Button "Ground floor" Button "Nodes (N)" Button "Wall (B)" Button "Room (R)" Button "Object (O)" Button "Voxels (K)" Button "Material (M)" Button "Wall items (I)" ' \
 	'electrical:Button "Ground floor" Button "Wall (B)" Button "Room (R)" Button "Board" Button "Box" Button "Run" Button "Controls" Button "Circuits" ' \
-	'exterior:Button "Object (O)" Button "Voxels (K)" Button "Material (M)" Button "Facade" Button "Roof" '; do
+	'exterior:Button "Object (O)" Button "Voxels (K)" Button "Material (M)" Button "Facade" Button "Roof" Button "Ground" '; do
 	got=$(row "${e%%:*}")
 	[ "$got" = "$common${e#*:}" ] || fail "${e%%:*}'s toolbar: $got"
 done

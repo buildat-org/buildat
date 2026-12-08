@@ -14,7 +14,7 @@ local UNLIT, UP, V3, W = E.UNLIT, E.UP, E.V3, E.W
 local WHITE, box_geometry, build_room_data, caps_node = E.WHITE, E.box_geometry, E.build_room_data, E.caps_node
 local copy_fields, fill, flat_material = E.copy_fields, E.fill, E.flat_material
 local flat_polygon, geom, glass_material, grid_step = E.flat_polygon, E.geom, E.glass_material, E.grid_step
-local ground_node, images_node, is_lamp_entry, kelvin_rgb = E.ground_node, E.images_node, E.is_lamp_entry, E.kelvin_rgb
+local images_node, is_lamp_entry, kelvin_rgb = E.images_node, E.is_lamp_entry, E.kelvin_rgb
 local lamp_on, lamps_node, lit_material, log = E.lamp_on, E.lamps_node, E.lit_material, E.log
 local magic, node_pos, of_type, overhead_node = E.magic, E.node_pos, E.of_type, E.overhead_node
 local palette_texture, pieces_node, place, rgb_color = E.palette_texture, E.pieces_node, E.place, E.rgb_color
@@ -1472,8 +1472,9 @@ end
 -- wells: {floor = {pts, ...}, ceiling = {pts, ...}}, the stairwells cut in
 -- this layout's rooms
 -- **A foundation from the ground up to the floor** (user): set by
--- rebuild() for a building's lowest layout when it is above the ground,
--- {h = its height in mm, mat = the palette entry}, else nil
+-- rebuild() for a building's lowest layout, {mat = the palette entry, y =
+-- the floor's, rel = its frame in the world's}, else nil
+-- ([FP_GROUND_LEVELS] down to M.ground_y, none where that is above)
 local foundation = nil
 -- [FP_FACADE] M.wall_faces: wall -> {left, right (the materials drawn),
 -- out_left, out_right (M.face_outside), house (its wall group has a
@@ -1685,6 +1686,38 @@ local function build_layout(seen_voxels, wells)
 		end
 	end
 
+	-- [FP_GROUND_LEVELS] The foundation along an outline (counter-
+	-- clockwise) from the floor down to the ground, sampled every ~1 m;
+	-- -> its deepest, mm
+	local function skirt(g, pts)
+		local col, deep = row(foundation.mat), 0
+		local function at(x, z)
+			local wx, _, wz = place.point(foundation.rel, x, 0, z)
+			local b = math.min(0, M.ground_y(wx, wz) - foundation.y)
+			deep = math.max(deep, -b)
+			return V3(W(x), W(b), W(z)), V3(W(x), 0, W(z))
+		end
+		for i = 1, #pts do
+			local p, q = pts[i], pts[i % #pts + 1]
+			local dx, dz = q[1] - p[1], q[2] - p[2]
+			local l = geom.len(dx, dz)
+			if l > 0.01 then
+				local n = V3(dz / l, 0, -dx / l)
+				local k = math.ceil(l / 1000)
+				local a0, a1 = at(p[1], p[2])
+				for j = 1, k do
+					local b0, b1 = at(p[1] + dx * j / k, p[2] + dz * j / k)
+					if a0.y < 0 or b0.y < 0 then
+						tri(g, a0, b0, b1, n, col)
+						tri(g, a0, b1, a1, n, col)
+					end
+					a0, a1 = b0, b1
+				end
+			end
+		end
+		return deep
+	end
+
 	-- The openings in each wall, by where they are along it
 	local holes = {}
 	for id, it in pairs(E.inst_data) do
@@ -1768,12 +1801,7 @@ local function build_layout(seen_voxels, wells)
 		local d0 = f and f.ax * f.ux + f.az * f.uz or 0
 		if foundation then
 			local g = geometry(P.walls)
-			local labels = {}
-			for i = 1, #o.pts do
-				labels[i] = "core"
-			end
-			extrude(g, o.pts, labels, -foundation.h, 0,
-					{core = row(foundation.mat)}, false)
+			M.found[id] = skirt(g, o.pts)
 			commit(g, lit_material)
 		end
 		for _, sl in ipairs(slabs) do
@@ -1812,12 +1840,7 @@ local function build_layout(seen_voxels, wells)
 		-- The foundation under the floor too, where a room has no walls
 		if foundation and #r.pts >= 3 then
 			local g = geometry(P.walls)
-			local labels = {}
-			for i = 1, #r.pts do
-				labels[i] = "core"
-			end
-			extrude(g, r.pts, labels, -foundation.h, 0,
-					{core = row(foundation.mat)}, false)
+			skirt(g, r.pts)
 			commit(g, lit_material)
 		end
 		if #r.pts >= 3 then
@@ -2201,8 +2224,7 @@ rebuild = function()
 	local t0 = M.lap_t
 	palette_texture()
 	M.image_materials()
-	M.build_ground()
-	M.lap("ground")
+	M.sites, M.found = nil, {}
 	for _, n in ipairs(E.built) do
 		n:Remove()
 	end
@@ -2255,8 +2277,8 @@ rebuild = function()
 		place.above[l.id] = r.y > 0
 		P, S.view_layout = parts, l.id
 		M.cur_rel = r
-		foundation = l.ints.y > 0 and l.ints.y == lowest[l.strs.group] and
-				{h = l.ints.y, mat = l.ints.mat_foundation} or nil
+		foundation = l.ints.y == lowest[l.strs.group] and {mat = l.ints.mat_foundation,
+				y = l.ints.y, rel = place.rel(l.ints, place.WORLD)} or nil
 		facade = M.facade_of(l.strs.group).ints.mat_facade
 		for _, u in ipairs(order) do
 			if u.strs.group == l.strs.group and u.ints.y > l.ints.y then
@@ -2280,6 +2302,15 @@ rebuild = function()
 			end
 		end
 		build_layout(seen_voxels, wells[l.id])
+		-- [FP_GROUND_LEVELS] No ground under the lowest floor
+		if foundation then
+			for _, o in pairs(E.outlines) do
+				M.ground_hole(l.strs.group, o.pts, foundation.rel)
+			end
+			for _, rd in pairs(E.room_data) do
+				M.ground_hole(l.strs.group, rd.pts, foundation.rel)
+			end
+		end
 		foundation, facade, band, band_over = nil, 0, nil, {}
 		for _, sd in ipairs(E.solids) do
 			local pts = {}
@@ -2332,7 +2363,8 @@ rebuild = function()
 		end
 	end
 	-- The ground is the world's, under every layout
-	ground_node.position = magic.Vector3(0, W(-cur.y), 0)
+	M.build_ground()
+	M.lap("ground")
 	pieces_node.enabled = S.view ~= "2d"
 	caps_node.enabled = S.view == "2d"
 	if S.alone then
@@ -2512,12 +2544,9 @@ function M.apply_daylight()
 	local day = M.plan_day()
 	-- The trees' foot is the ground's, which moves with the floor edited,
 	-- and the ground's disc is under the camera
+	M.build_ground()
 	if M.sky then
-		local y = ground_node.position.y
-		M.sky.material:SetShaderParameter("TreeGround", y)
-		if pbr then
-			ground_node.position = magic.Vector3(S.pos.x, y, S.pos.z)
-		end
+		M.sky.material:SetShaderParameter("TreeGround", M.tree_ground or 0)
 	end
 	local key = string.format("%s %.1f %d %d %d %d %d %d", tostring(pbr), minute,
 			st.north, st.latitude, day, M.sun().ground, st.treeline, M.sun().sky or 0)
@@ -2550,7 +2579,7 @@ function M.apply_daylight()
 		-- Its cube drawn on the next frame, by the treeline set below
 		M.sky = M.daylight.new_sky(scene)
 		M.sky.treeline = st.treeline
-		M.sky.material:SetShaderParameter("TreeGround", ground_node.position.y)
+		M.sky.material:SetShaderParameter("TreeGround", M.tree_ground or 0)
 		log:info("fp sky cube: drawn")
 	end
 	M.sky:show(true)

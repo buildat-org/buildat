@@ -311,6 +311,12 @@ static const sv_<TypeSchema> SCHEMA = {
 		// The treeline drawn on the horizon under PBR: a tree's height over
 		// its distance, in tenths of a percent (75: 15 m at 200 m); 0 none
 		{"treeline", 0, 500, 75},
+		// [FP_GROUND_LEVELS] The ground's slope beyond the buildings per
+		// side (+X, -X, +Z, -Z), tenths of a percent, rising away positive
+		{"slope_px", -100, 100, 0},
+		{"slope_nx", -100, 100, 0},
+		{"slope_pz", -100, 100, 0},
+		{"slope_nz", -100, 100, 0},
 		{"grid", 1, 1000, 100}, // mm, what the plan snaps to
 		// Floor to floor, where "Add a floor above" puts one ([FP_LAYOUTS])
 		{"floor_step", 1000, 20000, 3000},
@@ -383,6 +389,13 @@ static const sv_<TypeSchema> SCHEMA = {
 		// without
 		{"cavity_floor", 0, 1, 0},
 		{"cavity_ceiling", 0, 1, 1},
+		// [FP_GROUND_LEVELS] The ground's absolute Y round the building at
+		// its box's corners -X-Z, +X-Z, +X+Z, -X+Z; held as the facade is
+		// (client ground.lua M.ground_of); 0 the flat ground of before
+		{"ground_nn", -MAX_COORD, MAX_COORD, 0},
+		{"ground_pn", -MAX_COORD, MAX_COORD, 0},
+		{"ground_pp", -MAX_COORD, MAX_COORD, 0},
+		{"ground_np", -MAX_COORD, MAX_COORD, 0},
 	}, {
 		{"name", "Ground floor"},
 		{"group", "Building"},
@@ -492,7 +505,8 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"pitch", 0, 3, 0},
 		{"roll", 0, 3, 0},
 		{"align", 0, 1, 0},       // 1: from the ceiling down
-		{"offset", 0, 20000, 0},
+		// (negative: below the floor, the ground there, [FP_GROUND_LEVELS])
+		{"offset", -20000, 20000, 0},
 		// Hosted in a wall: its centre this far along from the wall's a
 		// end, its bottom sill above the floor. The position and yaw above
 		// are then the wall's.
