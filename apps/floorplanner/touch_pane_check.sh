@@ -52,6 +52,8 @@ C
 	cat <<C
 event fp_elec existcase
 wait_log 10000 fp elec: existcase
+# ([FP_BOARD_RUN_CUT] the board runs whole: the pan and tap on J1's middle)
+event fp_elec viewset el_cut 0
 sync 5000
 event fp_elec view 1000 2000 4000 select
 frames 5
@@ -89,9 +91,7 @@ frames 5
 event fp_touch_targets left
 C
 	# (from where J1's Name is, at its middle: the Select picks header
-	# above it moves it; 120 px up, as before the header, so that nothing
-	# of the pane scrolled out of sight is at the world's tap below --
-	# Urho3D gives a clipped button the tap)
+	# above it moves it; 120 px up, as before the header)
 	echo "frames 10"; echo 'finger_down 1 LineEdit "J1"'; echo "frames 2"
 	for y in 590 550 497 497 497; do echo "finger_move 1 290 $y"; echo "frames 2"; done
 	echo "finger_up 1"; echo "frames 10"
