@@ -134,6 +134,9 @@ want = {
     # (the Garage: no facade, its walls' outside; its own eaves over the
     # walls' tops, the band between filled all round; high to -x)
     40000: ((1, 1, 4, 14), (39500, mm(3000 + 4500 * t15 + d15), None), "Wood", 3000, ceil),
+    # (the lean-to: its high side against a banded wall, no strip there;
+    # its ends' triangles)
+    50000: ((1, 1, 4, 4), (None, mm(ceil + 2500 * t15 + d15), 1500), "Brick", ceil, ceil),
 }
 if sorted(made) != sorted(want):
     fail("the parts: %s" % (made,))
@@ -146,8 +149,8 @@ for x0, (faces, top, infill, eave, base) in want.items():
              "walker's box from them) infill from %s" % (x0, p, faces, top, infill,
              eave, base))
 # the shadow slab: only the room under no part's
-if slabs != 1:
-    fail("the rooms' shadow slabs: %d, not 1" % slabs)
+if slabs != 2:
+    fail("the rooms' shadow slabs: %d, not 2 (the uncovered room's, Upper's)" % slabs)
 if not step(r"fp_roof: thin: ([^\n]*)", "event fp_roof thin").group(1):
     fail("a part 50 mm wide taken")
 print("ok: built: the T's two gables (ridges at z 3000 and x 5000, 4 gable "
@@ -172,6 +175,8 @@ cam(-2500, ceil + 300, -2000, 45, 10)
 shot("seam")
 cam(38000, 2800, 9000, 135, 5)
 shot("garage")
+cam(51000, 3500, 9000, 180, 10)
+shot("leanto")
 
 # 3. the Roof tool, in 2D
 step("fp design mode: exterior", 'click DropDownList "fp_design_mode"',

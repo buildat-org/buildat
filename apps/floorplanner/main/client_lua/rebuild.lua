@@ -2138,7 +2138,7 @@ local function build_layout(seen_voxels, wells)
 		local info = {n = {}, gable_mat = ctx.mat, eave = ctx.eave,
 				faces = E.roof_faces(e.ints, ctx)}
 		for _, f in ipairs(info.faces) do
-			local col = row(f.part == "gable" and ctx.mat or e.ints.mat)
+			local col = row(f.part == "gable" and (f.mat or ctx.mat) or e.ints.mat)
 			local p = {}
 			for k, q in ipairs(f.pts) do
 				p[k] = V3(W(q[1]), W(q[2]), W(q[3]))

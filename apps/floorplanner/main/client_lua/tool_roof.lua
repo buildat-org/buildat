@@ -56,9 +56,12 @@ end
 -- What a part stands on in the layout being built (E.wall_data,
 -- E.room_data, M.wall_faces): {eave = its own, else the highest ceiling of
 -- the rooms under it, else the plan's; push = half the thickest wall along
--- its rectangle's sides; base = the highest of those walls' tops (the
--- eaves without any); mat = the infill's: the facade, else the outside
--- face of the longest wall along an end (a gable's, a shed's), else 0}
+-- its rectangle's sides; mat = the infill's where a side has no wall: the
+-- facade, else the outside face of the longest wall along an end (a
+-- gable's, a shed's), else 0; sides = "x0"|"x1"|"z0"|"z1" -> {walls =
+-- {{a, b (its span along the side, in the rectangle), top, mat (its
+-- outside face as drawn)}, ...}, mat = the longest's, banded = one of them
+-- has [FP_FACADE_BAND]'s band (a floor above over it)}}
 -- simplified: a wall is along a side when both its ends are within 5 mm
 -- of the side's line and it overlaps the side; one further off is not
 function E.roof_context(i, facade)
@@ -70,49 +73,60 @@ function E.roof_context(i, facade)
 		end
 	end
 	local ctx = {eave = i.eave > 0 and i.eave or eave > 0 and eave or
-			settings().ceiling, push = 0, mat = facade}
-	local best, base = 0, nil
+			settings().ceiling, push = 0, mat = facade, sides = {}}
+	local best = 0
 	for id, w in pairs(E.wall_data) do
 		local function on(a, b, c)
 			return math.abs(a - c) < 5 and math.abs(b - c) < 5
 		end
-		local function overlaps(a, b, lo, hi)
-			return math.max(a, b) > lo and math.min(a, b) < hi
-		end
-		local along_x = (on(w.az, w.bz, z0) or on(w.az, w.bz, z1)) and
-				overlaps(w.ax, w.bx, x0, x1)
-		local along_z = (on(w.ax, w.bx, x0) or on(w.ax, w.bx, x1)) and
-				overlaps(w.az, w.bz, z0, z1)
-		if along_x or along_z then
-			ctx.push = math.max(ctx.push, w.thickness / 2)
-			local _, top = E.wall_span(E.doc.ents[id].ints)
-			base = math.max(base or top, top)
-			local l = geom.len(w.bx - w.ax, w.bz - w.az)
-			local f = M.wall_faces[id]
-			-- (an end: square to the ridge, or to a shed's slope)
-			if facade == 0 and f and l > best and (i.axis == 0 and along_z or
-					i.axis == 1 and along_x) then
-				best = l
-				ctx.mat = M.face_mat(id, f.out_left and "left" or "right")
+		local f = M.wall_faces[id]
+		for _, sd in ipairs({{"z0", w.az, w.bz, z0, w.ax, w.bx, x0, x1},
+				{"z1", w.az, w.bz, z1, w.ax, w.bx, x0, x1},
+				{"x0", w.ax, w.bx, x0, w.az, w.bz, z0, z1},
+				{"x1", w.ax, w.bx, x1, w.az, w.bz, z0, z1}}) do
+			local a = math.max(math.min(sd[5], sd[6]), sd[7])
+			local b = math.min(math.max(sd[5], sd[6]), sd[8])
+			if f and on(sd[2], sd[3], sd[4]) and b > a then
+				ctx.push = math.max(ctx.push, w.thickness / 2)
+				local _, top = E.wall_span(E.doc.ents[id].ints)
+				local m = M.face_mat(id, f.out_left and "left" or "right")
+				local s = ctx.sides[sd[1]] or {walls = {}, len = 0}
+				ctx.sides[sd[1]] = s
+				s.walls[#s.walls + 1] = {a = a, b = b, top = top, mat = m}
+				s.banded = s.banded or f.band ~= nil
+				if b - a > s.len then
+					s.len, s.mat = b - a, m
+				end
+				-- (an end: square to the ridge, or to a shed's slope)
+				local is_end = sd[1]:sub(1, 1) == (i.axis == 0 and "x" or "z")
+				if facade == 0 and is_end and b - a > best then
+					best, ctx.mat = b - a, m
+				end
 			end
 		end
 	end
-	ctx.base = base or ctx.eave
 	return ctx
 end
 
 -- A part's faces in its layout's frame, mm: {pts = {{x, y, z}, ...} (3 or
--- 4), n = {x, y, z}, part = "top"|"under"|"edge"|"gable"}. Each slope a
--- slab: its top, underside and four edges (the fascia at the eave, the
--- verges at the gables); a gable's two end triangles from the eaves up to
--- the ridge, in both directions.
+-- 4), n = {x, y, z}, part = "top"|"under"|"edge"|"gable", mat = a gable
+-- face's own entry, if any}. Each slope a slab: its top, underside and
+-- four edges (the fascia at the eave, the verges at the gables). The
+-- walls' infill up to the underside ("gable"): a gable's two end
+-- triangles, a shed's two and its high side's strip, both directions,
+-- each in its side's wall's outside material (ctx.mat on a side with
+-- none); along each wall under eaves higher than its top, the band
+-- between. A side with [FP_FACADE_BAND]'s band (a floor above goes on up
+-- there) gets neither.
 -- ctx: E.roof_context's
 function E.roof_faces(i, ctx)
 	local x0, z0, x1, z1 = rect(i)
-	-- u along the ridge, v across it
+	-- u along the ridge, v across it; the sides' names by them
 	local u0, u1, v0, v1 = x0, x1, z0, z1
+	local SIDE = {u0 = "x0", u1 = "x1", v0 = "z0", v1 = "z1"}
 	if i.axis == 1 then
 		u0, u1, v0, v1 = z0, z1, x0, x1
+		SIDE = {u0 = "z0", u1 = "z1", v0 = "x0", v1 = "x1"}
 	end
 	local function P(u, y, v)
 		if i.axis == 1 then
@@ -125,21 +139,42 @@ function E.roof_faces(i, ctx)
 	local faces = {}
 	local function face(part, n, ...)
 		faces[#faces + 1] = {part = part, n = P(n[1], n[2], n[3]), pts = {...}}
+		return faces[#faces]
 	end
 	-- The infill on the walls' outer faces, p out: within the overhang,
 	-- and its corners inside the slab
+	-- simplified: clamped under half the wall, the seam between the
+	-- infill and the wall's top shows again on that part
 	local p = math.min(ctx.push, o, k > 0 and dy * 0.9 / k or o)
-	-- The walls' tops up to the eaves all round, where the eaves are higher
+	local function side(name)
+		return ctx.sides[SIDE[name]] or {walls = {}}
+	end
+	-- An infill face on a side: none where banded, else in its material
+	local function infill(name, n, ...)
+		local s = side(name)
+		if not s.banded then
+			face("gable", n, ...).mat = s.mat or ctx.mat
+		end
+	end
+	-- Each wall's top up to the eaves, where they are higher, along its
+	-- span (out to the corner at the rectangle's ends)
 	-- simplified: eaves under the walls' tops leave the walls through
 	-- the roof
-	local b = math.min(ctx.base, e)
-	if b < e then
-		local ax, bx, az, bz = u0 - p, u1 + p, v0 - p, v1 + p
-		for _, s in ipairs({-1, 1}) do
-			for _, q in ipairs({{ax, az, bx, az, 0, s}, {ax, bz, bx, bz, 0, s},
-					{ax, az, ax, bz, s, 0}, {bx, az, bx, bz, s, 0}}) do
-				face("gable", {q[5], 0, q[6]}, P(q[1], b, q[2]), P(q[3], b, q[4]),
-						P(q[3], e, q[4]), P(q[1], e, q[2]))
+	for _, sd in ipairs({{"u0", u0 - p, "v", -1}, {"u1", u1 + p, "v", 1},
+			{"v0", v0 - p, "u", -1}, {"v1", v1 + p, "u", 1}}) do
+		local s = side(sd[1])
+		local lo, hi = sd[3] == "v" and v0 or u0, sd[3] == "v" and v1 or u1
+		for _, w in ipairs(s.banded and {} or s.walls) do
+			if w.top < e then
+				local a = w.a - lo < 5 and lo - p or w.a
+				local b = hi - w.b < 5 and hi + p or w.b
+				local function Q(t, y)
+					return sd[3] == "v" and P(sd[2], y, t) or P(t, y, sd[2])
+				end
+				for _, s2 in ipairs({-1, 1}) do
+					local n = sd[3] == "v" and {s2, 0, 0} or {0, 0, s2}
+					face("gable", n, Q(a, w.top), Q(b, w.top), Q(b, e), Q(a, e)).mat = w.mat
+				end
 			end
 		end
 	end
@@ -170,18 +205,17 @@ function E.roof_faces(i, ctx)
 			lo, hi = hi, lo
 		end
 		slab(lo, hi, e - o * k)
-		-- The walls' infill up to the underside, in the facade: the ends'
-		-- triangles and the high side's strip
 		local wl, wh = i.high == 1 and v0 or v1, i.high == 1 and v1 or v0
+		local high = i.high == 1 and "v1" or "v0"
 		local top = e + (v1 - v0 + p) * k
 		if k > 0 then
 			local sh = wh > wl and 1 or -1
 			wl, wh = wl - sh * p, wh + sh * p
 			for _, s in ipairs({-1, 1}) do
-				for _, u in ipairs({u0 - p, u1 + p}) do
-					face("gable", {s, 0, 0}, P(u, e, wl), P(u, e, wh), P(u, top, wh))
+				for _, u in ipairs({{"u0", u0 - p}, {"u1", u1 + p}}) do
+					infill(u[1], {s, 0, 0}, P(u[2], e, wl), P(u[2], e, wh), P(u[2], top, wh))
 				end
-				face("gable", {0, 0, s}, P(u0 - p, e, wh), P(u1 + p, e, wh),
+				infill(high, {0, 0, s}, P(u0 - p, e, wh), P(u1 + p, e, wh),
 						P(u1 + p, top, wh), P(u0 - p, top, wh))
 			end
 		end
@@ -191,9 +225,10 @@ function E.roof_faces(i, ctx)
 		slab(v1 + o, c, e - o * k)
 		if k > 0 then
 			local top = e + (c - v0) * k
-			for _, u in ipairs({u0 - p, u1 + p}) do
+			for _, u in ipairs({{"u0", u0 - p}, {"u1", u1 + p}}) do
 				for _, s in ipairs({-1, 1}) do
-					face("gable", {s, 0, 0}, P(u, e, v0 - p), P(u, e, v1 + p), P(u, top, c))
+					infill(u[1], {s, 0, 0}, P(u[2], e, v0 - p), P(u[2], e, v1 + p),
+							P(u[2], top, c))
 				end
 			end
 		end
@@ -417,7 +452,9 @@ end
 -- 30 deg in Tile (A along X over 0,0 to 10000,6000; B along Z over 3500,
 -- 3000 to 6500,12000), a 4 x 4 m box (20000,0) under a shed of 15 deg along
 -- X, high to +z, a flat (0 deg) gable over a room of a 2800 mm ceiling
--- (30000,0 to 34000,4000), a 2 x 2 m room under none (50000,0); and on a
+-- (30000,0 to 34000,4000), a 2 x 2 m room under none (50000,0) with a
+-- room on a floor above over it ("Upper"; its walls banded) and a lean-to
+-- against its north wall (three walls, a shed high to -z); and on a
 -- layout of a building "Garage" (no facade) a box at 40000,0 to 44000,4000,
 -- its walls Wood outside, under a shed along Z high to -x, eaves 3000.
 -- "event fp_roof thin": a part 50 mm wide sent ("fp_roof: thin: <error>").
@@ -493,12 +530,40 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 		loop({{20000, 0}, {24000, 0}, {24000, 4000}, {20000, 4000}})
 		loop({{30000, 0}, {34000, 0}, {34000, 4000}, {30000, 4000}}, nil, nil, 2800)
 		loop({{50000, 0}, {52000, 0}, {52000, 2000}, {50000, 2000}})
+		-- a floor above over that room alone (its walls banded), and a
+		-- lean-to's three walls on its north side (300 mm off it: a wall group
+		-- of their own, its face outside)
+		local up = doc.placeholder()
+		ops[#ops + 1] = {op = "create", ent = {id = up, type = "layout",
+				ints = {x = cur.ints.x, y = cur.ints.y + settings().floor_step,
+				z = cur.ints.z}, strs = {name = "Upper", group = cur.strs.group}}}
+		local un = {}
+		for k, q in ipairs({{50000, 0}, {52000, 0}, {52000, 2000}, {50000, 2000}}) do
+			un[k] = doc.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = un[k], type = "node",
+					ints = {layout = up, x = q[1], z = q[2]}}}
+		end
+		ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(), type = "room",
+				ints = {mat_floor = ent[1], mat_ceiling = ent[1]}, strs = {name = "Up"},
+				lists = {nodes = un}}}
+		local ln = {}
+		for k, q in ipairs({{52000, 2300}, {52000, 4000}, {50000, 4000}, {50000, 2300}}) do
+			ln[k] = doc.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = ln[k], type = "node",
+					ints = {layout = cur.id, x = q[1], z = q[2]}}}
+		end
+		for k = 1, 3 do
+			ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(), type = "wall",
+					ints = {a = ln[k], b = ln[k + 1], thickness = 200, mat_left = ent[1],
+					mat_right = ent[1]}}}
+		end
 		loop({{40000, 0}, {44000, 0}, {44000, 4000}, {40000, 4000}}, garage, wood)
 		for _, r in ipairs({{0, 0, 10000, 6000, 0, 30, 0, 0},
 				{3500, 3000, 6500, 12000, 0, 30, 1, 0},
 				{20000, 0, 24000, 4000, 1, 15, 0, 1},
 				{30000, 0, 34000, 4000, 0, 0, 0, 0},
-				{40000, 0, 44000, 4000, 1, 15, 1, 0, garage, 3000}}) do
+				{40000, 0, 44000, 4000, 1, 15, 1, 0, garage, 3000},
+				{50000, 2000, 52000, 4000, 1, 15, 0, 0}}) do
 			ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(), type = "roof",
 					ints = {layout = r[9] or cur.id, x0 = r[1], z0 = r[2], x1 = r[3],
 					z1 = r[4], shape = r[5], pitch = r[6], axis = r[7], high = r[8],
