@@ -712,17 +712,19 @@ end
 -- decluttering the typical long initial run of each circuit";
 -- [FP_BOARD_RUN_MARK] nothing at the board, the Finnish feed mark at the
 -- far box): its curve pts from the board's end (rev: pts runs into the
--- board) as {the part not drawn, the mark's arrowhead (3 units, as
--- export_pdf's 1.15 by 0.47 units 3 times long, 1.2 times wide), its
--- circle (1.2 across), the leg to the far box (1.5)}, s a symbol unit;
--- nil under two marks long (drawn whole)
-function E.board_cut_pieces(pts, rev, s)
+-- board) as {the part not drawn, the mark's arrowhead (as export_pdf's
+-- 1.15 by 0.47 units 3 times long, 1.2 times wide at a 1.2 unit circle,
+-- with the circle), its circle (1.2 units across, or 1.5 times the text
+-- size tm: a two-digit number in it), the leg to the far box (1.5
+-- units)}, s a symbol unit; nil under two marks long (drawn whole)
+function E.board_cut_pieces(pts, rev, s, tm)
 	local p, at = {}, {0}
 	for k = 1, #pts do
 		p[k] = pts[rev and #pts + 1 - k or k]
 		at[k] = k > 1 and at[k - 1] + geom.len(p[k][1] - p[k - 1][1], p[k][2] - p[k - 1][2]) or 0
 	end
-	local total, a, c, g = at[#p], 3.45 * s, 1.2 * s, 1.5 * s
+	local c = math.max(1.2 * s, 1.5 * tm)
+	local total, a, g = at[#p], 2.875 * c, 1.5 * s
 	if total < 2 * (a + c + g) then
 		return nil
 	end
@@ -853,7 +855,7 @@ local function plan_paths()
 				p = t == id and lane(g.pts, (i - (#g.ids + 1) / 2) * 2.4 * s) or p
 			end
 			cuts[id] = E.board_cut_pieces(p, geom.len(p[#p][1] - m.x, p[#p][2] - m.z) <
-					geom.len(p[1][1] - m.x, p[1][2] - m.z), s)
+					geom.len(p[1][1] - m.x, p[1][2] - m.z), s, settings().el_text)
 		end
 	end
 	paths_cache = {out, away, drawn, ends, revs, twins, cuts}
@@ -3596,10 +3598,11 @@ function E.board_mark_at(cp, s, tm)
 	local l = math.max(1e-9, geom.len(tip[1] - base[1], tip[2] - base[2]))
 	local ux, uz = (tip[1] - base[1]) / l, (tip[2] - base[2]) / l
 	local lx, lz = label_u(ux, uz)
-	local g = 0.56 * s + 0.65 * tm
+	local r = geom.len(c[#c][1] - c[1][1], c[#c][2] - c[1][2]) / 2
+	local g = 0.93 * r + 0.65 * tm
 	return {base = base, tip = tip, ux = ux, uz = uz, lx = lx, lz = lz, nx = -lz * g, nz = lx * g,
 		cx = (c[1][1] + c[#c][1]) / 2, cz = (c[1][2] + c[#c][2]) / 2,
-		r = geom.len(c[#c][1] - c[1][1], c[#c][2] - c[1][2]) / 2}
+		r = r}
 end
 
 -- [FP_BOARD_RUN_MARK] **A cut run's mark** (build_lines, owner its run;
@@ -3610,7 +3613,7 @@ end
 -- marked "stub" for a PDF (cut_flags, text_flag)
 function E.board_mark(cp, s, tm, col, y, add, n, no, label, text)
 	local m = E.board_mark_at(cp, s, tm)
-	local t, b, w = m.tip, m.base, 0.56 * s
+	local t, b, w = m.tip, m.base, 0.93 * m.r
 	add("fill", {{t[1], t[2]}, {b[1] - m.uz * w, b[2] + m.ux * w}, {b[1] + m.uz * w, b[2] - m.ux * w}},
 		0, 0, col)
 	for k = 1, 16 do
@@ -3619,7 +3622,7 @@ function E.board_mark(cp, s, tm, col, y, add, n, no, label, text)
 			m.cz + m.r * math.sin(a1), col)
 	end
 	E.text_flag = "stub"
-	text(m.cx, y, m.cz, no, math.min(tm, s), col, 0)
+	text(m.cx, y, m.cz, no, tm, col, 0)
 	if label ~= "" then
 		text((b[1] + t[1]) / 2 + m.nx, y, (b[2] + t[2]) / 2 + m.nz, label, tm, col,
 			math.deg(math.atan2(-m.lz, m.lx)))

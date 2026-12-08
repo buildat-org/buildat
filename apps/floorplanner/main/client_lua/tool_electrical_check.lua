@@ -1510,16 +1510,20 @@ function E.check_boardcut(arg)
 		end
 		local cp = cuts2[id]
 		local fe = cp and cp[4][#cp[4]] or pts[#pts]
-		local reach = 6.15 * s + 2 * mm_per_px()
+		local c = math.max(1.2 * s, 1.5 * settings().el_text)
+		local reach = 3.875 * c + 1.5 * s + 2 * mm_per_px()
 		local near, far, heads, segs, texts, label = 0, 0, 0, 0, 0, "-"
 		local function at(x, z)
 			near = near + (geom.len(x - bx, z - bz) < 3 * s and 1 or 0)
 			far = far + (cp and geom.len(x - fe[1], z - fe[2]) > reach and 1 or 0)
 		end
 		for _, l in ipairs(L.lines) do
+			-- (a fill's corners its extent's: its points)
+			for _, q in ipairs(l[6] == id and (type(l[9]) == "table" and l[9] or
+					{{l[1], l[2]}, {l[3], l[4]}}) or {}) do
+				at(q[1], q[2])
+			end
 			if l[6] == id then
-				at(l[1], l[2])
-				at(l[3], l[4])
 				heads = heads + (l[10] == "stub" and type(l[9]) == "table" and 1 or 0)
 				segs = segs + (l[10] == "stub" and not l[9] and 1 or 0)
 			end
@@ -1551,6 +1555,12 @@ function E.check_boardcut(arg)
 				texts, p, label)
 	end
 	table.sort(out)
+	-- (the circle across and "25"'s width at the text's size, as a PDF
+	-- measures it)
+	local id = next(cuts)
+	local _, _, P = buildat.run_script_file("main/pdf.lua")
+	out[#out + 1] = id and string.format("fp elec boardcut %s circle %.1f number %.1f", arg,
+			2 * E.board_mark_at(cuts[id], s, settings().el_text).r, P.width("25") * settings().el_text)
 	for _, l in ipairs(out) do
 		log:info(l)
 	end

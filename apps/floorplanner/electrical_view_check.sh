@@ -306,6 +306,8 @@ wait_log 10000 fp elec: boardfan
 sync 5000
 event fp_elec viewset el_sym 30
 sync 5000
+event fp_elec viewset el_text 40
+sync 5000
 event fp_elec viewset el_labels 6
 sync 5000
 event fp_elec viewset el_cut 1
@@ -385,6 +387,10 @@ for tag, n, texts in (("on", 3, 1), ("fan_on", 10, 2)):
 	assert sum(k.startswith("Main board-") for k in cuts) >= n, (tag, cuts)
 print("board runs cut, the fan: %s" % sorted((k, v[7]) for k, v in boardcut("fan_on").items()
 	if k.startswith("Main board-")))
+# (the user's 40 mm text on 30 mm units: "25" inside the circle)
+cn = re.search(r"fp elec boardcut fan_on circle ([\d.]+) number ([\d.]+)", log)
+assert cn and float(cn[2]) < float(cn[1]), cn and cn.groups()
+print("the fan's circle %s mm across, \"25\" %s mm wide" % cn.groups())
 off = boardcut("off")
 assert len(off) == len(boardcut("on")) and all(v[0] == "whole" and v[3] == 0 for v in off.values()), off
 assert all(v[6] == "1" for k, v in off.items() if k.startswith("Main board-")), off
