@@ -3769,26 +3769,53 @@ local function build_props()
 	end
 	-- **Select's filter, with nothing selected** (M.sel_filter): what is
 	-- selected takes the panel over
-	-- ([FP_TOUCH_VIEWING] and viewing's Filter sheet, a selection or not)
-	if S.tool == "select" and (not sel and sel_count() == 0 or
-			M.sh.viewing() and M.sh.sheet == "filter") then
+	-- ([FP_TOUCH_VIEWING] and viewing's Filter sheet, a selection or not).
+	-- **With a selection, folded to one line above its properties**
+	-- ([FP_SELECT_FILTER_HEADER]), a click unfolds it (kept for the session)
+	local filter_only = S.tool == "select" and (not sel and sel_count() == 0 or
+			M.sh.viewing() and M.sh.sheet == "filter")
+	if filter_only or S.tool == "select" and not M.sh.viewing() then
 		local f = M.sel_filter()
-		local all = true
+		local all, on = true, {}
 		for _, k in ipairs(M.SEL_KINDS) do
 			all = all and f[k[1]]
+			if f[k[1]] then on[#on + 1] = k[2] end
 		end
-		panel.label(props, "Select picks:")
-		panel.keep(function()
-			panel.check(props, "All", all, function()
-				M.set_sel_filter(nil, not all)
+		-- (unfolded for this selection only: a later one folds it, so its
+		-- rows don't push a tall panel off the screen)
+		local ids = {}
+		for id in pairs(S.sel) do ids[#ids + 1] = id end
+		table.sort(ids)
+		local key = table.concat(ids, " ")
+		local open = filter_only or S.sel_filter_open == key
+		if not filter_only then
+			log:info("fp select filter header: " .. (open and "open" or "folded"))
+		end
+		if filter_only then
+			panel.label(props, "Select picks:")
+		else
+			panel.button(props, "Select picks: " .. (all and "all" or
+					#on == 0 and "nothing" or table.concat(on, ", ")) ..
+					(open and " \u{25B2}" or " \u{25BC}"), function()
+				S.sel_filter_open = not open and key
+				M.refresh_props()
 			end)
-			for _, k in ipairs(M.SEL_KINDS) do
-				panel.check(props, k[2], f[k[1]], function()
-					M.set_sel_filter(k[1], not f[k[1]])
+		end
+		if open then
+			panel.keep(function()
+				panel.check(props, "All", all, function()
+					M.set_sel_filter(nil, not all, not filter_only)
 				end)
-			end
-		end)
-		return
+				for _, k in ipairs(M.SEL_KINDS) do
+					panel.check(props, k[2], f[k[1]], function()
+						M.set_sel_filter(k[1], not f[k[1]], not filter_only)
+					end)
+				end
+			end)
+		end
+		if filter_only then
+			return
+		end
 	end
 	-- **An edit of what is selected leaves a placing tool for Select**, the
 	-- selection kept (user): the next click in the view is then not one

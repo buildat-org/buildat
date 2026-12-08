@@ -536,7 +536,9 @@ function M.sel_filter()
 	end
 	return M.sel_filter_on
 end
-function M.set_sel_filter(kind, on)
+-- keep: the selection stays (the filter folded over its properties,
+-- [FP_SELECT_FILTER_HEADER]: it is for what is picked next)
+function M.set_sel_filter(kind, on, keep)
 	local f = M.sel_filter()
 	if kind then
 		f[kind] = on
@@ -554,7 +556,11 @@ function M.set_sel_filter(kind, on)
 	buildat.storage_write("select_filter", table.concat(lines, "\n"))
 	E.log:info("fp select filter: " .. (kind or "all") .. (on and " on" or " off"))
 	-- What is selected and no longer may be lets go
-	M.sel_drop_filtered()
+	if keep then
+		M.refresh_panels()
+	else
+		M.sel_drop_filtered()
+	end
 end
 -- The filter's kind of a pick or a selection: kind as pick_surface or
 -- S.sel has it
