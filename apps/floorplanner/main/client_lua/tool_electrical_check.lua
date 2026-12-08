@@ -1566,6 +1566,11 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		boxes[#boxes + 1] = {"Loop D", R.ceiling, 50300, 50}
 		runs[#runs + 1] = {34, "Loop C", "Loop D", 2, nil, nil, {49500, 3600, 49500, -1600}}
 		build_case(boxes, {}, {}, runs, {}, "splitcase")
+	elseif cmd == "stepcase" then
+		-- [FP_PDF_SCALE_STEPS] (export_pdf_check, rooms 11 and 12 at 60 m,
+		-- after the ninth export) a lamp in each, so each has a page
+		build_case({{"Step A", R.ceiling, 61500, 3000}, {"Step B", R.ceiling, 63300, 1000}}, {}, {},
+			{}, {}, "stepcase")
 	elseif cmd == "warncase" then
 		build_case(WARN_BOXES, WARN_CONTROLS, WARN_CIRCUITS, WARN_RUNS, WARN_SETS)
 	elseif cmd == "phase3case" then
