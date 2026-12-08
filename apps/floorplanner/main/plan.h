@@ -793,6 +793,10 @@ struct Plan
 			bool hosted = kind == DK_OPENING || kind == DK_DOOR ||
 					kind == DK_WINDOW;
 			int32_t host = e.ints.at("host");
+			// [FP_GROUND_LEVELS] Below the floor (the ground there) only
+			// standing; one hung from the ceiling hangs down from it
+			if(e.ints.at("align") == 1 && e.ints.at("offset") < 0)
+				return "instance.offset out of range";
 			if(hosted != (host != 0))
 				return hosted ? "An opening needs a wall" :
 						"Only openings, doors and windows go in a wall";

@@ -136,7 +136,13 @@ local function ray_at_height(y)
 end
 
 -- Where the cursor is on the floor, in mm; nil when looking above it
+-- ([FP_GROUND_LEVELS] Exterior's Object and Voxels in 3D: on the ground)
 local function cursor_floor()
+	if S.mode == "exterior" and S.view ~= "2d" and (S.tool == "box" or
+			S.tool == "voxel") then
+		local x, z = M.cursor_ground()
+		return x, z
+	end
 	local x, z = ray_at_height(0)
 	return x, z
 end
