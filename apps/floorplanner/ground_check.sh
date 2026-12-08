@@ -230,6 +230,19 @@ if len(objs) != 2 or len(far) != 1 or abs(far[0][0] - 5000) > 500 or \
     fail("at a shallow angle: %s" % (objs,))
 print("ok: Exterior's Object on the slope at %d,%d offset %d, and at a shallow "
       "angle at %d,%d offset %d: the lawn's as drawn" % ((x, z, off) + far[0]), flush=True)
+# inside the hillside house (its floor at 0, the hidden ground there ~400):
+# on its floor
+cam(5000, 12000, -4000, 0, 60)
+a = px((5000, 0, 3000))[0]
+click(a)
+click(a)
+objs = dump()[2]
+inn = [o for o in objs if 0 < o[0] < 10000 and 0 < o[1] < 6000]
+if len(objs) != 3 or len(inn) != 1 or abs(inn[0][0] - 5000) > 500 or \
+        abs(inn[0][1] - 3000) > 500 or inn[0][2] != 0:
+    fail("in the house: %s" % (objs,))
+print("ok: Exterior's Object in the house at %d,%d offset %d: its floor" % inn[0],
+      flush=True)
 
 # 5. undo, export and import
 send("event fp_ground set ground_nn 0", "sync 5000", "frames 5")

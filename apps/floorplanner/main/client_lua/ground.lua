@@ -145,20 +145,27 @@ local function site_under(x, z)
 	return nil
 end
 
+-- What stands at world x, z stands on (mm): the lawn as drawn, or over a
+-- building's lowest floor (its footprint, a hole in the lawn) that floor
+function M.stand_y(x, z)
+	local s = site_under(x, z)
+	return s and s.floor or M.ground_at(x, z)
+end
+
 -- The walker's ground at x, z of the current layout's frame, in that
 -- frame: the ground's, or over a building's lowest floor its floor (the
 -- floors stand on that; a basement under the ground is walked in)
 function M.walk_ground(x, z)
 	local cur = place.current()
 	local wx, _, wz = place.point(place.rel(cur, place.WORLD), x, 0, z)
-	local s = site_under(wx, wz)
-	return (s and s.floor or M.ground_at(wx, wz)) - cur.y
+	return M.stand_y(wx, wz) - cur.y
 end
 
 -- The current layout's x, z the cursor's ray meets the ground at, and
 -- the ground's Y there in that frame: marched along the ray in growing
 -- steps, then halved down to under a millimetre; a ray that never meets
--- it within 400 m takes the floor's plane (ray_at_height)
+-- it within the ground's disc (200 m) takes the floor's plane
+-- (ray_at_height); over a footprint its floor (M.stand_y)
 function M.cursor_ground()
 	local cur = place.current()
 	local r = place.rel(cur, place.WORLD)
@@ -166,12 +173,12 @@ function M.cursor_ground()
 	local function above(t)
 		local x, y, z = (o.x + d.x * t) * 1000, (o.y + d.y * t) * 1000, (o.z + d.z * t) * 1000
 		local wx, _, wz = place.point(r, x, 0, z)
-		local h = M.ground_at(wx, wz) - cur.y
+		local h = M.stand_y(wx, wz) - cur.y
 		return y - h, x, z, h
 	end
 	local t0, t, dt = 0, 0, 0.1
 	if above(0) > 0 then
-		while t < 400 do
+		while t < 200 do
 			t0, t, dt = t, t + dt, dt * 1.15
 			if above(t) <= 0 then
 				for _ = 1, 30 do
@@ -192,7 +199,7 @@ function M.cursor_ground()
 end
 
 -- What an object or a voxel volume put in at x, z of the current layout
--- in Exterior in 3D stands at over its floor: the ground there (a plain
+-- in Exterior in 3D stands at over its floor: M.stand_y there (a plain
 -- offset after: changing the ground moves nothing), within main.cpp's
 -- range (a notice when not); nil elsewhere
 function M.exterior_offset(x, z)
@@ -201,7 +208,7 @@ function M.exterior_offset(x, z)
 	end
 	local cur = place.current()
 	local wx, _, wz = place.point(place.rel(cur, place.WORLD), x, 0, z)
-	local v = math.floor(M.ground_at(wx, wz) - cur.y + 0.5)
+	local v = math.floor(M.stand_y(wx, wz) - cur.y + 0.5)
 	if math.abs(v) > 20000 then
 		v = math.max(-20000, math.min(20000, v))
 		E.doc.notice("The ground is over 20 m from the floor: put at " .. v .. " mm")
@@ -353,6 +360,8 @@ function M.ground_rebuilt()
 	-- kept, the hole lagging, until the rebuild after it)
 	-- simplified: a camera step mid-drag makes its new edge tiles from the
 	-- new outline beside the kept ones; the rebuild after evens them
+	-- simplified: the foundations built mid-drag meet the kept tiles, the
+	-- old lawn, until the rebuild after
 	M.ground_stale = sig ~= M.ground_sig and S.drag and true
 	if sig ~= M.ground_sig and not S.drag then
 		M.ground_sig, M.ground_ver, M.ground_tiles = sig, (M.ground_ver or 0) + 1, {}
@@ -665,6 +674,14 @@ function M.build_ground()
 			end
 		end
 		M.tri_occ, M.tri_occ_fn = occ, occ_fn
+		-- (tiles past ~300 m dropped: ground_at made them for far points)
+		for k in pairs(M.ground_tiles) do
+			local i, j = k:match("^(-?%d+),(-?%d+)$")
+			local dx, dz = (tonumber(i) + 0.5) * TILE - cx, (tonumber(j) + 0.5) * TILE - cz
+			if dx * dx + dz * dz > 300000 * 300000 then
+				M.ground_tiles[k] = nil
+			end
+		end
 	end
 	M.ground_tris = mids
 	buildat.set_triangle_geometry(ground_node, list)
