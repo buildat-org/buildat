@@ -1805,10 +1805,14 @@ local function build_layout(seen_voxels, wells)
 			commit(cg, lit_material)
 			-- A slab over it for the sun's shadow alone, 300 mm thick and
 			-- out past the walls: the thin wall tops and the ceiling
-			-- leaked a line of daylight where they meet ([FP_DAYLIGHT])
+			-- leaked a line of daylight where they meet ([FP_DAYLIGHT]);
+			-- [FP_FACADE_BAND] under a floor above, the walls go on up past
+			-- that seam, so the slab stays inside their outer faces (out
+			-- past them it shaded the band)
+			-- simplified: 20 mm into the walls, as thin as walls go
 			local offs = {}
 			for i = 1, #r.pts do
-				offs[i] = -300
+				offs[i] = band and -20 or -300
 			end
 			local slab_pts = geom.inset(r.pts, offs)
 			if #slab_pts >= 3 then

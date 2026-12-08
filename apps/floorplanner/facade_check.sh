@@ -170,7 +170,12 @@ print("ok: a new wall joined to the house takes the facade, a lone one not", flu
 # (no tool's highlight in the shots)
 send('click Button "Select (V)"', "frames 3")
 cam(9000, 4000, -6000, 315, 12)
-shot("outside")
+# Lit: the south band as bright as the Wood wall under it (the rooms'
+# shadow slab not poking out through it)
+lo, hi = [shot("outside").getpixel(q) for q in px((2000, 1300, -60), (2000, 2800, -60))]
+if sum(hi) < 0.8 * sum(lo):
+    fail("lit: the band %s darker than the wall %s" % (hi, lo))
+print("ok: lit: the band %s as the wall %s" % (hi, lo), flush=True)
 step("fp_door: unlit", "event fp_door unlit")
 cam(12000, 2800, 1500, 270, 0)
 e = [classify(shot("east").getpixel(q)) for q in px((4060, 1300, 1500), (4060, 2800, 1500),
