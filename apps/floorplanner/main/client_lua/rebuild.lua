@@ -1848,7 +1848,11 @@ local function build_layout(seen_voxels, wells)
 			end
 			M.slab_offs[id] = offs
 			local slab_pts = geom.inset(r.pts, offs)
-			if #slab_pts >= 3 then
+			-- (none under a roof part, [FP_ROOF_PARTS]: it stood through a
+			-- slope near the eaves, a dark line on it; the part shades the
+			-- seam instead, a flat one too, its slab on the walls' tops)
+			if #slab_pts >= 3 and not M.roof_covers(r.pts) then
+				M.shadow_slabs = M.shadow_slabs + 1
 				local sg = geometry(P.overhead)
 				local c0 = room_ceiling(e)
 				local labels = {}
@@ -2123,6 +2127,48 @@ local function build_layout(seen_voxels, wells)
 			commit(g, lit_material)
 		end
 	end
+	-- [FP_ROOF_PARTS] The roof parts, lit as walls; a gable's end triangles
+	-- in the building's facade (E.roof_context). M.roofs: id -> what was
+	-- built of it, for a check: {n = faces by part, the top's highest
+	-- point, the infill's entry, the eaves' height, the faces}
+	M.tri_occ = 0
+	for _, e in ipairs(of_type("roof")) do
+		local g = geometry(P.walls)
+		local ctx = E.roof_context(e.ints, facade)
+		local info = {n = {}, gable_mat = ctx.mat, eave = ctx.eave,
+				faces = E.roof_faces(e.ints, ctx)}
+		for _, f in ipairs(info.faces) do
+			local col = row(f.part == "gable" and (f.mat or ctx.mat) or e.ints.mat)
+			local p = {}
+			for k, q in ipairs(f.pts) do
+				p[k] = V3(W(q[1]), W(q[2]), W(q[3]))
+				if f.part == "top" and (not info.top or q[2] > info.top[2]) then
+					info.top = q
+				end
+			end
+			local n = V3(f.n[1], f.n[2], f.n[3])
+			tri(g, p[1], p[2], p[3], n, col)
+			if p[4] then
+				tri(g, p[1], p[3], p[4], n, col)
+			end
+			info.n[f.part] = (info.n[f.part] or 0) + 1
+		end
+		commit(g, lit_material)
+		M.roofs[e.id] = info
+		-- What the walker bumps into: the rectangle from the eaves up
+		-- simplified: a box to the ridge's top: walked under, not into the
+		-- attic, nor on the slope or the overhang; per-slope prisms when
+		-- someone walks up there
+		local y1, i = -math.huge, e.ints
+		for _, f in ipairs(info.faces) do
+			for _, q in ipairs(f.pts) do
+				y1 = math.max(y1, q[2])
+			end
+		end
+		info.solid = {pts = {{i.x0, i.z0}, {i.x1, i.z0}, {i.x1, i.z1}, {i.x0, i.z1}},
+				y0 = ctx.eave, y1 = y1}
+		E.solids[#E.solids + 1] = info.solid
+	end
 	M.tri_occ, M.tri_occ_fn = 0, occ_fn
 	-- A floor is something to stand on, when walking up to another layout
 	for _, r in pairs(E.room_data) do
@@ -2161,7 +2207,8 @@ rebuild = function()
 		n:Remove()
 	end
 	E.built, E.ebox_nodes = {}, {}
-	M.wall_faces, M.slab_offs = {}, {}
+	-- (M.shadow_slabs: the rooms' shadow slabs built, for a check)
+	M.wall_faces, M.slab_offs, M.roofs, M.shadow_slabs = {}, {}, {}, 0
 	local cur = place.current()
 	local order = {}
 	for _, l in ipairs(E.doc.of_type("layout")) do

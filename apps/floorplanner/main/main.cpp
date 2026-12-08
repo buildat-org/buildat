@@ -660,6 +660,28 @@ static const sv_<TypeSchema> SCHEMA = {
 	}, {
 		{"name", "Viewport"},
 	}, {}},
+	// [FP_ROOF_PARTS] A roof part over its layout (the building's top
+	// floor): the rectangle x0, z0 to x1, z1 (the eaves' and gables' wall
+	// lines), shape 0 gable 1 shed, pitch in degrees (0 flat), the ridge
+	// (a shed's slope) along axis 0 X 1 Z, a shed's high side 0 the low
+	// coordinate's 1 the high one's, the eaves' height (0 the plan's
+	// ceiling), the overhang past the rectangle, the thickness; 0 mat the
+	// plain grey. Overlapping parts simply intersect.
+	{"roof", {
+		{"layout", 1, INT32_MAX, 0, "layout", OnDelete::Cascade},
+		{"x0", -MAX_COORD, MAX_COORD, 0},
+		{"z0", -MAX_COORD, MAX_COORD, 0},
+		{"x1", -MAX_COORD, MAX_COORD, 0},
+		{"z1", -MAX_COORD, MAX_COORD, 0},
+		{"shape", 0, 1, 0},
+		{"pitch", 0, 60, 30},
+		{"axis", 0, 1, 0},
+		{"high", 0, 1, 0},
+		{"overhang", 0, 5000, 500},
+		{"eave", 0, 20000, 0},
+		{"mat", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
+		{"thickness", 10, 2000, 250},
+	}, {}, {}},
 	// **Objects that move as one** ([FP_OBJ_GROUPS]): free instances (not
 	// in a wall) of one layout, each in one group at most. Deleting it
 	// ungroups; one left alone is no group, so it goes.

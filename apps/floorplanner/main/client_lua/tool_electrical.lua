@@ -1703,7 +1703,7 @@ function E.set_mode(m)
 		buildat.storage_write("mode", m)
 	end
 	-- (Exterior's own, [FP_FACADE])
-	if S.tool == "facade" and m ~= "exterior" then
+	if (S.tool == "facade" or S.tool == "roof") and m ~= "exterior" then
 		E.set_tool("select")
 	elseif m == "exterior" then
 		-- (no floor menu in it; Object and Voxels to the ground floor)

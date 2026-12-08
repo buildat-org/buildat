@@ -821,6 +821,10 @@ struct Plan
 					"lamps (ceiling, wall lamp, device, equipment, power outlet)";
 		if(e.type == "ebox")
 			return check_ebox(e);
+		// [FP_ROOF_PARTS] A roof part 100 mm a side at least
+		if(e.type == "roof" && (std::abs(e.ints.at("x1") - e.ints.at("x0")) < 100 ||
+				std::abs(e.ints.at("z1") - e.ints.at("z0")) < 100))
+			return "A roof part is 100 mm a side at least";
 		// [FP_IMAGE_MATERIAL] An entry's picture is none or one "fp:image"
 		// names (kept by any type, for a switch back), and a plan has
 		// MAX_IMAGE_MATERIALS image entries at most

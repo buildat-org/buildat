@@ -544,7 +544,7 @@ do
 		return e.ints.layout
 	end
 
-	local LAYERED = {node = true, wall = true, room = true, instance = true,
+	local LAYERED = {node = true, wall = true, room = true, instance = true, roof = true,
 		image = true}
 	of_type = function(t)
 		local all = doc.of_type(t)
@@ -1248,22 +1248,6 @@ local function room_at(x, z)
 	for id, r in pairs(E.room_data) do
 		if r.gross < ba and geom.point_in_polygon(x, z, r.pts) then
 			best, ba = id, r.gross
-		end
-	end
-	return best
-end
-
--- [FP_FACADE] The layout holding a building's (group's) facade: its
--- lowest floor with one, else its lowest (a floor added under keeps it
--- where it is)
-function M.facade_of(group)
-	local best, bk
-	for _, l in ipairs(doc.of_type("layout")) do
-		if l.strs.group == group then
-			local k = (l.ints.mat_facade == 0 and 1e9 or 0) + l.ints.y
-			if not best or k < bk or k == bk and l.id < best.id then
-				best, bk = l, k
-			end
 		end
 	end
 	return best
@@ -3154,6 +3138,8 @@ do
 				ops[#ops + 1] = {op = "set", ent = {id = id, ints =
 						S.sel_face[id] == "ceiling" and {mat_ceiling = mat} or
 						{mat_floor = mat}}}
+			elseif e and kind == "roof" then
+				ops[#ops + 1] = {op = "set", ent = {id = id, ints = {mat = mat}}}
 			end
 		end
 		if faceless > 0 then
@@ -3535,10 +3521,10 @@ end
 local MODE_TOOLS = {
 	floor = {"layouts", "node", "wall", "room", "box", "voxel", "paint", "hosted"},
 	electrical = {"layouts", "wall", "room"},
-	exterior = {"box", "voxel", "paint", "facade"},
+	exterior = {"box", "voxel", "paint", "facade", "roof"},
 	label = {select = "Select", node = "Nodes", wall = "Wall", room = "Room",
 		box = "Object", hosted = "Wall items", voxel = "Voxels",
-		paint = "Material", facade = "Facade"},
+		paint = "Material", facade = "Facade", roof = "Roof"},
 }
 
 local function build_toolbar()
@@ -3876,6 +3862,8 @@ local function build_props()
 	-- A box's or a run's, or an electrical tool's ([FP_ELECTRICAL])
 	if S.tool ~= "node" and count <= 1 and
 			E.elec_props(props, sel, heading, set, int_field, delete_selected) then
+	elseif count <= 1 and
+			E.roof_props(props, sel, heading, set, int_field, delete_selected) then
 	elseif S.tool == "node" then
 		local n = 0
 		for _ in pairs(S.nodes) do
@@ -5426,7 +5414,7 @@ place.build_window = function()
 				{name = "Ground floor", group = "Building " .. n})
 	end)
 	local empty = #list > 1
-	for _, t in ipairs({"node", "instance", "image", "ebox"}) do
+	for _, t in ipairs({"node", "instance", "image", "ebox", "roof"}) do
 		for _, x in ipairs(doc.of_type(t)) do
 			if x.ints.layout == id then
 				empty = false
@@ -8670,6 +8658,8 @@ E.user_color, E.over_ui = user_color, over_ui
 local draw_overlay = load("overlay.lua")(E)
 load("tool_measure.lua")(E)
 load("tool_profile.lua")(E)
+E.default_material = default_material
+load("tool_roof.lua")(E)
 load("tool_electrical.lua")(E)
 load("agent.lua")(E)
 load("export_pdf.lua")(E)

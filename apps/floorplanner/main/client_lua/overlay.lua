@@ -571,6 +571,7 @@ local function draw_overlay()
 		end
 	end
 	E.elec_overlay(line, dashed)
+	E.roof_overlay(line, dashed)
 	-- The registered tools' own drawing
 	local tl = S.tool and E.tools[S.tool]
 	if tl and tl.overlay then
