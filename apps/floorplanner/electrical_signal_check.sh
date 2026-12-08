@@ -302,9 +302,10 @@ def dump(tag):
 	assert got and got[-1] == "end", (tag, got)
 	return got
 def legend(tag):
-	# (the group lines, not the circuits' after them)
+	# (the group lines, not the circuits' after them nor the flush sample's)
 	return [l[7:] for l in dump(tag) if l.startswith("legend ") and
-			not re.match(r"legend \d+: .*\((\d+ A, .*|CAT5E)\)$", l)]
+			not re.match(r"legend \d+: .*\((\d+ A, .*|CAT5E)\)$", l) and
+			not l.startswith("legend filled: ")]
 def has(tag, *lines):
 	for l in lines:
 		assert l in dump(tag), (tag, l, dump(tag))
