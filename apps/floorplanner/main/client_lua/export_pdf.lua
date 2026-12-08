@@ -434,8 +434,6 @@ local function elec_at(n, ck)
 		-- "S(A) 2T(B)" under them, the legend's notation and group lines
 		over.el_circuit, over.el_warn, over.el_labels = 0, 0, 2 + 4 + 128
 		over.el_signals = true
-		-- ([FP_BOARD_RUN_CUT] the overview's board runs whole)
-		over.el_cut = k == "ov" and 0 or over.el_cut
 		-- (its lines wrapped to a column's width at the text's size)
 		over.el_legend_w = LEGEND_W * n
 		over.el_text, over.el_sym, over.el_text_min = TEXT_MM * n, SYM_MM * n, MIN_MM * n
@@ -1886,15 +1884,26 @@ local function electrical(c, pg)
 		boards[#boards + 1] = e and b and e.ints.role == el.ROLE.board and {px(pg, b.x, b.z)} or nil
 	end
 	local listed, labelled = {}, {}
+	-- [FP_CIRCUIT_LABELS] (the sizes said on this page: of its runs, a cut
+	-- board run's while its mark is here; the others' labels without)
+	-- simplified: twins by their first run's; a label placed as with its
+	-- size, drawn without
+	local sheet = {}
+	for id in pairs(pg.runs) do
+		sheet[id] = not (L.cuts[id] and cut_skip(true, id)) or nil
+	end
+	local keep = E.size_keep(E.doc, E.elec_derived(), sheet, pg.boxes)
 	for _, t in ipairs(L.texts) do
 		gt[t] = pg.runs[t[9]] and not t[10] and gone({t[9]}, t[9], t[1], t[2]) or nil
-		if cut_skip(t[11], t[9]) then
+		local sw = not t[10] and not t[11] and not keep[t[9]] and L.size_swaps[t[9]]
+		local text = sw and E.size_swap(t[3], sw) or t[3]
+		if cut_skip(t[11], t[9]) or text == "" then
 			gt[t] = nil
 		elseif gt[t] then
-			log:info(string.format("fp pdf: gone page %d: label %s", pg.no, t[3]:gsub("\n", "|")))
+			log:info(string.format("fp pdf: gone page %d: label %s", pg.no, text:gsub("\n", "|")))
 		elseif pg.runs[t[9]] or t[10] and pg.boxes[t[9]] then
 			local x, y = px(pg, t[1], t[2])
-			c.text(x, y, t[3], t[4] / pg.n, rgb(t[5]), -t[6], t[7], t[8])
+			c.text(x, y, text, t[4] / pg.n, rgb(t[5]), -t[6], t[7], t[8])
 			for _, b in ipairs(pg.runs[t[9]] and boards or {}) do
 				crowd = crowd + (geom.len(x - b[1], y - b[2]) < 20 and 1 or 0)
 			end
@@ -1902,7 +1911,7 @@ local function electrical(c, pg)
 			local r = rect_of(c.boxes[#c.boxes])
 			log:info(string.format("fp pdf: %s page %d: %.2f %.2f %.4f %.4f %.2f %.2f: %s",
 					t[10] and (pg.runs[t[9]] and "run entry" or "box entry") or "run label", pg.no, r[1],
-					r[2], r[3], r[4], r[5], r[6], t[3]:gsub("\n", "|")))
+					r[2], r[3], r[4], r[5], r[6], text:gsub("\n", "|")))
 			listed[#listed + 1] = not pg.runs[t[9]] and t[9] or nil
 		end
 		-- [FP_EQUIP_CODE] A box's code in its symbol where it is (and its
@@ -2968,8 +2977,18 @@ local function plan_pages()
 		for _, pg in ipairs(room_pages) do
 			exits(pg, elec_at(pg.n))
 		end
-		if next(job.leaving) then
-			ov = {kind = "overview", title = "Overview", ck = "ov", runs = job.leaving, boxes = {}}
+		-- ([FP_CIRCUIT_LABELS] and the cut board runs: their marks)
+		local ovr = {}
+		for id, v in pairs(job.leaving) do
+			ovr[id] = v
+		end
+		for _, pg in ipairs(room_pages) do
+			for id in pairs(elec_at(pg.n).cuts) do
+				ovr[id] = true
+			end
+		end
+		if next(ovr) then
+			ov = {kind = "overview", title = "Overview", ck = "ov", runs = ovr, boxes = {}}
 			-- (the user's: "a free-form scale to maximize page use": the
 			-- floor and PAD round it filling the drawing, either way, 1:n
 			-- rounded up to a whole n)
