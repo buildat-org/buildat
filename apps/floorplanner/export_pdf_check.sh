@@ -149,6 +149,9 @@
 # on a page of its own (each room on one page alone), every other room
 # page as before; A3 every page's MediaBox, Tight coarser scales and
 # smaller text, Sparse the other way. Its shot: dialog.png.
+# [FP_PDF_OVERVIEW] Every Electrical export: one overview page after the
+# tables, before the room pages, at a scale no room page has; on it
+# exactly the runs that leave a room page and their boxes, no marker.
 # KEEP_TMP=1 keeps the files and the pages as PNGs.
 #   apps/floorplanner/export_pdf_check.sh
 set -u
@@ -224,7 +227,12 @@ C
 	# [FP_PDF_TABLE_EXISTING] Kitchen 1 K: a marker short enough to go out
 	# along its run in the living room's corner, as its "*<id>" did before
 	# the auto labels' circuits)
-	for b in G11=O30 G12=O4 G13=O100 "Kitchen 1=K"; do
+	# ([FP_PDF_OVERVIEW] and the study's four to the living room's right
+	# column labelled short: the overview page before the room pages makes
+	# the study's page number two digits, its markers' "p.10 A4 1,3,16-*120"
+	# then too wide for the column beside the room)
+	for b in G11=O30 G12=O4 G13=O100 "Kitchen 1=K" "Desk 1=S1" "Desk 2=S2" "SW S=S3" \
+			"Outlet S=S4"; do
 		echo "event fp_elec boxlabel $b"
 		echo "wait_log 5000 fp elec: boxlabel $b done"
 	done
@@ -807,7 +815,8 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 		for b in marks[i + 1:]:
 			assert a[0] != b[0] or not overlap(a[1], b[1]), (a, b)
 	ms = [float(v) for v in re.findall(r"fp pdf: placed page \d+ in ([\d.]+) ms", run)]
-	assert len(ms) == len(rooms) and max(ms) < 100, ms
+	# ([FP_PDF_OVERVIEW] and Electrical's overview)
+	assert len(ms) == len(rooms) + elec and max(ms) < 100, ms
 	print("  room labels %d off the lines, %d markers apart, placing %.1f ms at most" % (
 			len([l for l in labels if not l[3]]), len(marks), max(ms)))
 	if not elec:
@@ -829,7 +838,9 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 				if max(pa) <= min(qa) + 1e-6 or max(qa) <= min(pa) + 1e-6:
 					return False
 		return True
-	frames = {r["no"]: r["d"] for r in rooms.values()}
+	# ([FP_PDF_OVERVIEW] the overview's too)
+	frames = {int(m[1]): [float(m[k]) for k in range(2, 6)] for m in re.finditer(
+			r"fp pdf: page (\d+) / \d+ [^\n]*? draw ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) ", run)}
 	rls = [(int(m[2]), [float(m[k]) for k in range(3, 9)], m[9], m[1]) for m in re.finditer(
 			r"fp pdf: (run label|run entry|box entry) page (\d+): (\S+) (\S+) (\S+) (\S+) (\S+) "
 			r"(\S+): ([^\n]*)", run)]
@@ -962,10 +973,9 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	# arrowhead at the crossing, the only one but HJ's to Desk 2 on the
 	# hall's)
 	swk = re.search(r"fp elec ids: SW K = (\d+)", log)[1]
-	d2 = re.search(r"fp elec ids: Desk 2 = (\d+)", log)[1]
 	cr = [h for h in heads if h[8] == "crossing"]
 	assert len(cr) == 2 and re.fullmatch(r"p\.%d \w+ [\d,]+-\*%s" % (rooms["room 2"]["no"], swk),
-			cr[0][9]) and cr[1][0] == rooms["room 4 (3/4)"]["no"] and cr[1][9].endswith("-*" + d2), cr
+			cr[0][9]) and cr[1][0] == rooms["room 4 (3/4)"]["no"] and cr[1][9].endswith("-S2"), cr
 	# [FP_PDF_EXITS_MARGIN] The markers whose text found no spot beside its
 	# arrowhead in listings (the living room's part 1's bundle of twelve:
 	# some), each entry's leader from its listing's side at its row to the
@@ -1179,7 +1189,7 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	base = lambda s: re.sub(r" h\d+$", "", s)
 	for l in bl:
 		a = re.match(AUTO + r"( .*)?$", base(l[5]))
-		assert a and (not a[2] or a[2] == " " + byid[a[1]]) or re.match(r"[\d,]+-\w+$|([\d,]+-)?(Hall outlet [1-4]|SW H|O\d+)$", base(l[5])), l
+		assert a and (not a[2] or a[2] == " " + byid[a[1]]) or re.match(r"[\d,]+-\w+$|([\d,]+-)?(Hall outlet [1-4]|SW H|O\d+|S[1-4])$", base(l[5])), l
 	assert any(re.match(r"[\d,]+-\*\d+ \w", l[5]) for l in bl) and \
 			any(re.match(r"\*\d+", l[5]) for l in bl), bl
 	for i, a in enumerate(bl):
@@ -1545,7 +1555,7 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	cdt = [((f[0], f[2]), f[7] if len(f) == 9 else "") for _, rows in merged["Runs"] for f in rows]
 	hasl = lambda a0, b0, v0: any(end(a, a0) and end(b, b0) and v == v0 for (a, b), v in cdt)
 	assert hasl("J1", "HJ", "25 ex") and hasl("HJ", "Hall A", "ex") and \
-			hasl("HJ", "Hall A", "16") and hasl("Desk 1", "Desk 2", "20") and \
+			hasl("HJ", "Hall A", "16") and hasl("S1", "S2", "20") and \
 			sorted({v for _, v in cdt}) == ["", "16", "20", "25 ex", "ex"] and \
 			len([v for _, v in cdt if v == "16"]) == 5 and len([v for _, v in cdt if v == "20"]) == 2, cdt
 	print("  conduits: %s" % sorted((v, a, b) for (a, b), v in cdt if v))
@@ -1604,7 +1614,7 @@ print("  crowded out: %r; Data 2's label alone" % d1)
 leg = [1] + [int(m) for m in re.findall(r"fp pdf: page (\d+) / \d+ legend", runs[2])]
 sts = streams(path)
 lops = [(no, o[:5] + (re.sub(r"\\(.)", r"\1", o[5]),)) for no in leg for o in text_ops(sts[no - 1])]
-g = [i for i, (no, o) in enumerate(lops) if re.match(r"[A-Z]\d*\*?: Desk 1 \+ Desk 2 \(", o[5])]
+g = [i for i, (no, o) in enumerate(lops) if re.match(r"[A-Z]\d*\*?: ([\d,]+-S1 )?Desk 1 \+ ([\d,]+-S2 )?Desk 2 \(", o[5])]
 assert len(g) == 1, [o[5] for _, o in lops]
 i = g[0]
 parts = [lops[i][1]]
@@ -1614,7 +1624,7 @@ while i + 1 < len(lops) and lops[i + 1][1][2] > lops[g[0]][1][2] + 0.5 and \
 	parts.append(lops[i][1])
 joined = " ".join(o[5] for o in parts)
 long = os.environ["LONG"]
-assert len(parts) >= 2 and joined.endswith("(" + long + ")"), [o[5] for o in parts]
+assert len(parts) >= 2 and re.search(r"\(([\d,]+-S3 )?" + re.escape(long) + r"\)$", joined), [o[5] for o in parts]
 for no in leg:
 	for w in words(no):
 		assert 10 - 0.01 <= w[0] and w[2] <= 200 + 0.01, (no, w)
@@ -1632,7 +1642,10 @@ pl = re.findall(r"fp elec lists pdf (pdf [\d.]+): listings (\d+), entries (\d+),
 		r"meets (\d+), no leader (\d+), no ticks (\d+), crossings (\d+), on own line (\d+), "
 		r"split (\d+)", log)
 assert pl and sum(int(m[2]) for m in pl) > 0, pl
-assert all(m[4:] == ("0",) * 6 for m in pl), pl
+# ([FP_PDF_OVERVIEW] the overview's scale's leaders crossing let be: its
+# collect has every run's labels, crowded at 1:100, most not drawn there)
+ovs = {"pdf %g" % (2.5 * int(v)) for v in re.findall(r"overview Overview 1:(\d+) ", runs[2])}
+assert all(m[4:7] + m[8:] == ("0",) * 5 and (m[7] == "0" or m[0] in ovs) for m in pl), (pl, ovs)
 print("  listings: %s" % ", ".join("%s: %s with %s entries, %s left as before" % (m[0], m[1], m[2], m[3])
 		for m in pl))
 # [FP_BOX_LABEL_LISTS] and the box labels with no free spot round their
@@ -1800,8 +1813,40 @@ assert all(abs(l[3] - l[1]) < 3 * pitch for l in legs[:6] + legs[11:]) and \
 		all(abs(g - 1) < 0.01 for g in gaps), (no, legs, dy, gaps)
 print("  room 9 on page %d of %s: slots off their starts' levels by %s pitches; room 10's %d short" % (
 		no, split_path[0], ", ".join(dy), len(short)))
+# [FP_PDF_OVERVIEW] Every Electrical export: one overview page, right
+# after the tables, before the room pages, coarser than them; on it the
+# runs leaving a room page (one with an end not among that page's boxes)
+# and no other, their ends' boxes (labelled or listed) and no other, no
+# marker; its run labels drawn
+for k, run in enumerate(runs[1:], 1):
+	ov = re.findall(r"fp pdf: page (\d+) / \d+ overview Overview 1:(\d+) ", run)
+	assert len(ov) == 1, (k, ov)
+	ono, osc = int(ov[0][0]), int(ov[0][1])
+	rp = room_pages(run)
+	assert ono == min(v[0] for v in rp.values()) - 1 and ono == max(table_nos(run)) + 1, (k, ono, rp)
+	assert osc > max(v[1] for v in rp.values()), (k, osc, rp)
+	items = {int(m[0]): ([tuple(r.split(":")) for r in m[1].split()], set(m[2].split())) for m in
+			re.findall(r"fp pdf: items page (\d+): runs ([^;]*); boxes ([^\n]*)", run)}
+	leaving, stays, on = set(), set(), set()
+	for no, _ in rp.values():
+		rs, bs = items[no]
+		on |= bs
+		for r in rs:
+			(leaving if not {r[1], r[2]} <= bs else stays).add(r)
+	orun, obox = items[ono]
+	ends = {b for r in leaving for b in r[1:]} & on
+	shown = re.search(r"fp pdf: box ids page %d: labelled ([^;]*); listed ([^\n]*)" % ono, run)
+	assert leaving and stays - leaving and set(orun) == leaving and obox == ends and \
+			set(shown[1].split()) | set(shown[2].split()) == ends, (k, orun, leaving, obox, ends, shown)
+	assert not re.search(r"fp pdf: marker[^\n]* page %d: " % ono, run), k
+	assert re.search(r"fp pdf: (run label|run entry) page %d: " % ono, run), k
+	if k == 1:
+		tx = text(paths[1][0], ono)
+		assert "Overview" in tx and "Scale 1:%d" % osc in tx, tx
+		print("  overview page %d at 1:%d: %d leaving runs of %d, %d boxes" % (ono, osc, len(leaving),
+				len(leaving | stays), len(ends)))
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's, the page size and fit dialog, two rooms on a page"
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's, the page size and fit dialog, two rooms on a page, the overview page"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
 	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png $t/dialog.png"

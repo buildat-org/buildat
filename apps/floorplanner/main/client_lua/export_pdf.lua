@@ -21,7 +21,9 @@
 -- (E.elec_collect) at paper sizes, with a grid of ~30 mm cells, and where
 -- a run's curve leaves the room an arrowhead and "p.5 C3 2-K1": the other
 -- box's page, cell and label (else its name). Boxes in no room: an
--- overview page of the floor. Made a page a frame, then saved
+-- overview page of the floor. [FP_PDF_OVERVIEW] Before the room pages
+-- one of the whole floor with the runs leaving their pages and their
+-- boxes alone. Made a page a frame, then saved
 -- (buildat.save_file) with a notice.
 -- simplified: the current floor only (a riser's marker names the floor
 -- and the box), no materials legend, no runs only passing
@@ -1091,6 +1093,8 @@ local function exits(pg, L)
 			out[#out + 1] = {id = id, other = other, ob = ob, pts = pts, poly = poly, mx = mx,
 				mz = mz, ux = ux, uz = uz, j = j, tx = math.max(x0, math.min(x1, tx)),
 				ty = math.max(y0, math.min(y1, ty)), out = spots}
+			-- ([FP_PDF_OVERVIEW] the runs leaving a page: the overview's)
+			job.leaving[id] = true
 		end
 	end
 	return out
@@ -1978,6 +1982,18 @@ local function electrical(c, pg)
 	end
 	log:info(string.format("fp pdf: box ids page %d: labelled %s; listed %s", pg.no,
 			table.concat(labelled, " "), table.concat(listed, " ")))
+	-- ([FP_PDF_OVERVIEW] the page's runs, "id:a:b", and boxes; for a check)
+	local rs, bs = {}, {}
+	for id in pairs(pg.runs) do
+		rs[#rs + 1] = id .. ":" .. d.ents[id].ints.a .. ":" .. d.ents[id].ints.b
+	end
+	for id in pairs(pg.boxes) do
+		bs[#bs + 1] = id
+	end
+	table.sort(rs)
+	table.sort(bs)
+	log:info(string.format("fp pdf: items page %d: runs %s; boxes %s", pg.no, table.concat(rs, " "),
+			table.concat(bs, " ")))
 	return marks
 end
 
@@ -2735,7 +2751,7 @@ local function plan_pages()
 	end)
 	job.rooms = rooms
 	-- The boxes' rooms, as the plan view places them (any scale's)
-	job.boxes, job.box_room = {}, {}
+	job.boxes, job.box_room, job.leaving = {}, {}, {}
 	local has, loose = {}, false
 	if job.elec_mode then
 		for _, b in ipairs(elec_at(50).boxes) do
@@ -2829,25 +2845,43 @@ local function plan_pages()
 			room_pages[#room_pages + 1] = p
 		end
 	end
-	if loose or #room_pages == 0 then
-		local x0, z0, x1, z1
-		for _, o in pairs(E.outlines or {}) do
-			x0, z0, x1, z1 = extent_of(o.pts, x0, z0, x1, z1)
-		end
-		for _, r in pairs(E.room_data) do
-			x0, z0, x1, z1 = extent_of(r.pts, x0, z0, x1, z1)
-		end
-		for _, b in pairs(job.boxes) do
-			x0, z0, x1, z1 = extent_of({{b.x, b.z}}, x0, z0, x1, z1)
-		end
-		if x0 then
-			local pg = {kind = "overview", title = "Floor overview"}
-			fit(pg, x0, z0, x1, z1, ALL_SCALES)
-			room_pages[#room_pages + 1] = pg
-		end
+	local x0, z0, x1, z1
+	for _, o in pairs(E.outlines or {}) do
+		x0, z0, x1, z1 = extent_of(o.pts, x0, z0, x1, z1)
+	end
+	for _, r in pairs(E.room_data) do
+		x0, z0, x1, z1 = extent_of(r.pts, x0, z0, x1, z1)
+	end
+	for _, b in pairs(job.boxes) do
+		x0, z0, x1, z1 = extent_of({{b.x, b.z}}, x0, z0, x1, z1)
+	end
+	if x0 and (loose or #room_pages == 0) then
+		local pg = {kind = "overview", title = "Floor overview"}
+		fit(pg, x0, z0, x1, z1, ALL_SCALES)
+		room_pages[#room_pages + 1] = pg
 	end
 	if #room_pages == 0 then
 		return nil
+	end
+	-- [FP_PDF_OVERVIEW] **The overview** (the user's: "one extra page which
+	-- shows the full plan, with the inter-sheet runs"), Electrical's first
+	-- drawing page: the whole floor at the finest scale it fits of those no
+	-- room page has (its collect its own: its frames and arrowheads none of
+	-- theirs), its runs the ones leaving a page (exits()), its boxes their
+	-- ends; no exits
+	-- simplified: their labels placed among every run's and box's at the
+	-- scale, drawn or not
+	local ov
+	if job.elec_mode then
+		local used, scales = {}, {}
+		for _, p in ipairs(room_pages) do
+			used[p.n] = p.polys ~= nil
+		end
+		for _, n in ipairs(ALL_SCALES) do
+			scales[#scales + 1] = not used[n] and n or nil
+		end
+		ov = {kind = "overview", title = "Overview", exits = {}}
+		fit(ov, x0, z0, x1, z1, scales)
 	end
 	job.legend_n = room_pages[1].n
 	if job.elec_mode then
@@ -2855,6 +2889,7 @@ local function plan_pages()
 		for k = 1, job.legend.pages do
 			pages[#pages + 1] = {kind = "legend", k = k, w = PW, h = PH}
 		end
+		pages[#pages + 1] = ov
 	end
 	for _, pg in ipairs(room_pages) do
 		pages[#pages + 1] = pg
@@ -2896,7 +2931,7 @@ local function plan_pages()
 	-- then again with the boxes' pages moved on past them
 	if job.elec_mode then
 		local per = math.floor((TABLE_TOP - TABLE_BOTTOM) / ROW) + 1
-		local n, at0 = #paginate(table_rows(), per), #pages - #room_pages
+		local n, at0 = #paginate(table_rows(), per), #pages - #room_pages - 1
 		for k = 1, n do
 			table.insert(pages, at0 + k, {kind = "table", k = k, w = PW, h = PH})
 		end
@@ -2979,6 +3014,15 @@ local function plan_pages()
 				end
 			end
 		end
+		-- ([FP_PDF_OVERVIEW] the leaving runs known: the overview's, their
+		-- labels in its drawing)
+		ov.runs, ov.boxes = job.leaving, {}
+		for id in pairs(ov.runs) do
+			for _, b in ipairs({d.ents[id].ints.a, d.ents[id].ints.b}) do
+				ov.boxes[b] = job.boxes[b] and true or nil
+			end
+		end
+		room_pages[#room_pages + 1] = ov
 		job.drawings = {}
 		for _, pg in ipairs(room_pages) do
 			local f = job.drawings[pg.n] or {}
