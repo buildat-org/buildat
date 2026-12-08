@@ -373,6 +373,10 @@ static const sv_<TypeSchema> SCHEMA = {
 		// The foundation under a building's lowest floor when it is above
 		// the ground (user); 0 the plain grey
 		{"mat_foundation", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
+		// [FP_FACADE] The building's facade: a wall face with no material
+		// of its own (0) is in it; the group's lowest floor with one holds
+		// it (editor.lua M.facade_of); 0 none
+		{"mat_facade", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		// [FP_ELECTRICAL] Whether its floors and ceilings have a cavity
 		// boxes and runs may go in; a room may say otherwise
 		// simplified: picks, a ceiling with one and a floor (a slab)

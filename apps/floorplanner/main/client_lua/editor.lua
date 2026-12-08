@@ -1253,6 +1253,22 @@ local function room_at(x, z)
 	return best
 end
 
+-- [FP_FACADE] The layout holding a building's (group's) facade: its
+-- lowest floor with one, else its lowest (a floor added under keeps it
+-- where it is)
+function M.facade_of(group)
+	local best, bk
+	for _, l in ipairs(doc.of_type("layout")) do
+		if l.strs.group == group then
+			local k = (l.ints.mat_facade == 0 and 1e9 or 0) + l.ints.y
+			if not best or k < bk or k == bk and l.id < best.id then
+				best, bk = l, k
+			end
+		end
+	end
+	return best
+end
+
 local function copy_fields(p)
 	local f = {}
 	for k, v in pairs(p) do
@@ -1411,6 +1427,17 @@ load("pick.lua")(E)
 local screen_size, mm_per_px, cursor_ray, ray_at_height = E.screen_size, E.mm_per_px, E.cursor_ray, E.ray_at_height
 local cursor_floor, snap_radius, angle_step, nearest_node = E.cursor_floor, E.snap_radius, E.angle_step, E.nearest_node
 local pick_surface, voxel_ray, snapped_point, wall_gaps = E.pick_surface, E.voxel_ray, E.snapped_point, E.wall_gaps
+
+-- [FP_FACADE] What the Facade tool's click is on: the surface, the
+-- building (the wall's, else the current layout's) and, on a wall's
+-- outside face, that face's own material (else nil)
+function M.facade_pick()
+	local s = pick_surface()
+	local f = s and s.kind == "wall" and M.wall_faces[s.id]
+	local l = doc.ents[S.layout or 0]
+	local old = f and f["out_" .. s.side] and doc.ents[s.id].ints["mat_" .. s.side]
+	return s, f and f.group or l and l.strs.group, old ~= 0 and old or nil
+end
 
 local real_id, send, default_material, add_wall, add_room, add_box, voxel_target, voxel_column
 local voxel_edit, add_hosted, copy_selected, unlink, merge_ops, delete_selected, moved_by, apply_material, rotate_selection
@@ -3353,8 +3380,11 @@ local function build_toolbar()
 				S.mode, E.set_mode, nil, nil, "fp_design_mode"), lit, "toolbar")
 	end)
 	E.elec_toolbar(add)
-	-- (Exterior's tools here, as Electrical's above: [FP_FACADE],
-	-- [FP_ROOF_PARTS]; none yet, so its row is Floor's)
+	-- Exterior's tools, as Electrical's above ([FP_ROOF_PARTS]'s to come)
+	if S.mode == "exterior" and doc.can("edit") then
+		add("Facade", nil, function() set_tool("facade", true) end,
+				S.tool == "facade")
+	end
 	-- The panels folded away on a narrow screen, opened here
 	if panel.narrow() and not sh then
 		for _, p in ipairs({{"palette", "Palette"}, {"props", "Properties"}}) do
@@ -4111,6 +4141,16 @@ local function build_props()
 			if v and v > 0 then S.voxel_size = v end
 		end)
 		M.voxel_mode_dropdown()
+	elseif S.tool == "facade" then
+		-- [FP_FACADE]
+		local l = doc.ents[S.layout or 0]
+		local m = l and doc.ents[M.facade_of(l.strs.group).ints.mat_facade]
+		panel.label(props, "Facade of " .. (l and l.strs.group or "-") .. ": " ..
+				(m and "'" .. m.strs.name .. "'" or "none"))
+		panel.label(props, "Click: the palette entry the facade, the faces")
+		panel.label(props, "with no material of their own in it; a wall's")
+		panel.label(props, "outside face: also the building's outside")
+		panel.label(props, "faces in its material")
 	elseif S.tool == "box" then
 		local stairs = S.shape == "stairs"
 		panel.dropdown(props, "Shape", {{"box", "box"}, {"stairs", "stairs"},
@@ -6036,6 +6076,29 @@ do
 				send({{op = "set", ent = {id = s.id,
 						ints = {[f] = default_material()}}}})
 			end
+		elseif S.tool == "facade" and doc.can("edit") then
+			-- [FP_FACADE] The building's facade the palette entry; a wall's
+			-- outside face clicked: it and the building's other outside
+			-- faces in its material drop theirs and take the facade
+			local _, group, old = M.facade_pick()
+			if not group then
+				return
+			end
+			local ops = {{op = "set", ent = {id = M.facade_of(group).id,
+					ints = {mat_facade = default_material()}}}}
+			for id, g in pairs(old and M.wall_faces or {}) do
+				local ints, w = {}, doc.ents[id] and doc.ents[id].ints or {}
+				for _, side in ipairs({"left", "right"}) do
+					if g.group == group and g["out_" .. side] and w["mat_" .. side] == old then
+						ints["mat_" .. side] = 0
+					end
+				end
+				if next(ints) then
+					ops[#ops + 1] = {op = "set", ent = {id = id, ints = ints}}
+				end
+			end
+			doc.say = "Facade set" .. (#ops > 1 and ", " .. (#ops - 1) .. " walls in it" or "")
+			send(ops)
 		end
 	end
 
@@ -8072,6 +8135,17 @@ do
 							mat_text(cur) .. " (now " .. mat_text(old) .. ")"
 				end
 			end
+		elseif tool == "facade" and edit then
+			-- [FP_FACADE] As the click does (editor press)
+			local s, group, old = M.facade_pick()
+			if group then
+				if old then
+					hl({kind = "face", id = s.id, side = s.side, col = PLACE})
+				end
+				g.left = "make " .. group .. "'s facade " .. mat_text(cur) .. " (now " ..
+						mat_text(M.facade_of(group).ints.mat_facade) .. ")" ..
+						(old and "; its outside faces in " .. mat_text(old) .. " take it" or "")
+			end
 		end
 		return g
 	end
@@ -9244,6 +9318,68 @@ function M.start(d)
 					tostring(id and S.sel[id] and S.sel_face[id]), settings().ceiling)
 			log:info("fp_door: " .. table.concat(out, "; "))
 		end
+	end)
+	-- [FP_FACADE] For a check: "event fp_facade make", entries Paint, Brick
+	-- and Wood, and on the current layout and a floor above it in its group
+	-- a 4 x 3 m room (0,0 to 4000,3000) with 100 mm walls a->b counter-
+	-- clockwise round it, Paint both sides, but the first floor's south
+	-- wall Wood outside (its right); "event fp_facade", each wall's faces
+	-- as the last rebuild drew them ("wall <id> floor <layout's y> left
+	-- <entry name> right <name> out <left 1/0><right 1/0>") and each
+	-- layout's facade ("layout floor <y> facade <name>")
+	magic.SubscribeToEvent("command_seq:fp_facade", function(_, d)
+		if d:GetString("Param") == "make" then
+			local cur = doc.ents[S.layout]
+			local ent, ops = {}, {}
+			for k, c in ipairs({{"Paint", 0xe8e8e8}, {"Brick", 0xb04030},
+					{"Wood", 0xd0a040}}) do
+				ent[k] = doc.placeholder()
+				ops[k] = {op = "create", ent = {id = ent[k], type = "palette",
+						ints = {kind = 0, base = c[2]}, strs = {name = c[1]}}}
+			end
+			local up = doc.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = up, type = "layout",
+					ints = {x = cur.ints.x, y = cur.ints.y + settings().floor_step,
+					z = cur.ints.z}, strs = {name = "Floor 2", group = cur.strs.group}}}
+			for f, lay in ipairs({cur.id, up}) do
+				local n = {}
+				for k, p in ipairs({{0, 0}, {4000, 0}, {4000, 3000}, {0, 3000}}) do
+					n[k] = doc.placeholder()
+					ops[#ops + 1] = {op = "create", ent = {id = n[k], type = "node",
+							ints = {layout = lay, x = p[1], z = p[2]}}}
+				end
+				for k = 1, 4 do
+					ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(),
+							type = "wall", ints = {a = n[k], b = n[k % 4 + 1], thickness = 100,
+							mat_left = ent[1], mat_right = f == 1 and k == 1 and ent[3] or
+							ent[1]}}}
+				end
+				ops[#ops + 1] = {op = "create", ent = {id = doc.placeholder(),
+						type = "room", ints = {mat_floor = ent[1], mat_ceiling = ent[1]},
+						strs = {name = "Room " .. f}, lists = {nodes = n}}}
+			end
+			send(ops, function(err)
+				log:info("fp_facade: made " .. err)
+			end)
+			return
+		end
+		local out = {}
+		local function name(m)
+			local p = doc.ents[m]
+			return p and p.strs.name or "-"
+		end
+		for id, f in pairs(M.wall_faces) do
+			local n = doc.ents[doc.ents[id].ints.a]
+			out[#out + 1] = string.format("wall %d floor %d left %s right %s out %d%d", id,
+					doc.ents[n.ints.layout].ints.y, name(f.left), name(f.right),
+					f.out_left and 1 or 0, f.out_right and 1 or 0)
+		end
+		for _, l in ipairs(doc.of_type("layout")) do
+			out[#out + 1] = string.format("layout floor %d facade %s", l.ints.y,
+					name(l.ints.mat_facade))
+		end
+		table.sort(out)
+		log:info("fp_facade: " .. table.concat(out, "; "))
 	end)
 	magic.SubscribeToEvent("command_seq:fp_where", function()
 		local e = doc.ents[probe_id() or 0]

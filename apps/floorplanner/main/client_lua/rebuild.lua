@@ -1444,6 +1444,13 @@ end
 -- rebuild() for a building's lowest layout when it is above the ground,
 -- {h = its height in mm, mat = the palette entry}, else nil
 local foundation = nil
+-- [FP_FACADE] The building's facade (a palette entry, 0 none): what a
+-- wall face with no material of its own (0) is drawn in. Set by rebuild()
+-- for each layout. M.wall_faces: wall -> {left, right (the materials
+-- drawn), out_left, out_right (no room past the face, as a new wall's
+-- face material is decided), group}, over the last rebuild's layouts
+local facade = 0
+M.wall_faces = {}
 
 -- The time since the last lap into M.laps[name], in ms, over a rebuild
 M.lap_order = {"ground", "data", "walls", "rooms", "skirting", "openings", "objects",
@@ -1667,11 +1674,22 @@ local function build_layout(seen_voxels, wells)
 	for id, o in pairs(E.outlines) do
 		local w = E.doc.ents[id].ints
 		local y0, y1 = wall_span(w)
+		local left = w.mat_left ~= 0 and w.mat_left or facade
+		local right = w.mat_right ~= 0 and w.mat_right or facade
 		local cols = {
-			left = row(w.mat_left),
-			right = row(w.mat_right),
-			core = row(w.mat_core ~= 0 and w.mat_core or w.mat_left),
+			left = row(left),
+			right = row(right),
+			core = row(w.mat_core ~= 0 and w.mat_core or left),
 		}
+		local wd = E.wall_data[id]
+		local l = geom.len(wd.bx - wd.ax, wd.bz - wd.az)
+		local function out(sgn)
+			local d = (wd.thickness + 20) * sgn / math.max(l, 1)
+			return not room_at((wd.ax + wd.bx) / 2 - (wd.bz - wd.az) * d,
+					(wd.az + wd.bz) / 2 + (wd.bx - wd.ax) * d)
+		end
+		M.wall_faces[id] = {left = left, right = right, out_left = out(1),
+				out_right = out(-1), group = E.doc.ents[S.view_layout].strs.group}
 		local f = wall_frame(id)
 		local list = holes[id] or {}
 		table.sort(list, function(a, b) return a.c < b.c end)
@@ -2074,6 +2092,7 @@ rebuild = function()
 		n:Remove()
 	end
 	E.built, E.ebox_nodes = {}, {}
+	M.wall_faces = {}
 	local cur = place.current()
 	local order = {}
 	for _, l in ipairs(E.doc.of_type("layout")) do
@@ -2122,8 +2141,9 @@ rebuild = function()
 		M.cur_rel = r
 		foundation = l.ints.y > 0 and l.ints.y == lowest[l.strs.group] and
 				{h = l.ints.y, mat = l.ints.mat_foundation} or nil
+		facade = M.facade_of(l.strs.group).ints.mat_facade
 		build_layout(seen_voxels, wells[l.id])
-		foundation = nil
+		foundation, facade = nil, 0
 		for _, sd in ipairs(E.solids) do
 			local pts = {}
 			for k, q in ipairs(sd.pts) do

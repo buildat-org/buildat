@@ -1698,6 +1698,10 @@ function E.set_mode(m)
 	if not E.camera then
 		buildat.storage_write("mode", m)
 	end
+	-- (Exterior's own, [FP_FACADE])
+	if S.tool == "facade" and m ~= "exterior" then
+		E.set_tool("select")
+	end
 	if not S.electrical then
 		S.circuits_open = false
 		if IS_ELEC_TOOL[S.tool] then
