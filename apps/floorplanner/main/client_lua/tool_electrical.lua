@@ -3601,11 +3601,11 @@ function E.board_cut_of(cuts, id, collect)
 	return (collect or not S.sel[id]) and cuts[id] or nil
 end
 
--- (the selected runs, for the lines' key: a cut one drawn whole)
-function E.board_cut_sel()
+-- (the selected cut runs, for the lines' key: drawn whole)
+function E.board_cut_sel(cuts)
 	local t = {}
-	for id, k in pairs(S.sel) do
-		t[#t + 1] = k == "erun" and id or nil
+	for id in pairs(S.sel) do
+		t[#t + 1] = cuts[id] and id or nil
 	end
 	table.sort(t)
 	return table.concat(t, ",")
@@ -5808,6 +5808,7 @@ function E.elec_overlay(line, dashed)
 		g:SetMaterial(0, dim_material)
 	end
 	local der = E.elec_derived()
+	local _, _, _, _, _, _, cuts = plan_paths()
 	-- (the zoom only while the symbols are the screen's size; else only
 	-- the lines again, emit_lines, while they are thicker than a pixel or
 	-- there are twins: their width and lanes are the screen's)
@@ -5815,7 +5816,7 @@ function E.elec_overlay(line, dashed)
 			tostring(S.layout) .. ":" .. cut .. ":" .. st.el_sym .. ":" ..
 			st.el_text .. ":" .. st.el_labels .. ":" .. st.el_warn .. ":" ..
 			st.el_circuit .. ":" .. st.el_exist .. ":" .. tostring(avoid) .. ":" .. hidden_n ..
-			":" .. tostring(st.el_cut) .. ":" .. E.board_cut_sel()
+			":" .. tostring(st.el_cut) .. ":" .. E.board_cut_sel(cuts)
 	if key ~= lines_key then
 		lines_key, lines_zoom, label_hits = key, nil, {}
 		build_lines(y)
