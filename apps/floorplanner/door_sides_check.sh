@@ -24,7 +24,9 @@
 # Shots (KEEP_TMP=1 keeps them): {door,door2,window}_{front,back}.png
 # (old_*.png as made), top.png, end.png,
 # door_panel.png (the door picked by its leaf's other side),
-# wall_part.png (the wall's Part dropdown open).
+# wall_part.png (the wall's Part dropdown open), filter_folded.png and
+# filter_open.png (Select's filter over the wall's properties; Walls off
+# from it keeps the wall selected, [FP_SELECT_FILTER_HEADER]).
 #   apps/floorplanner/door_sides_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -204,6 +206,19 @@ part_dropdown("Top and ends", "wall_part")
 if dump()["part"] != "core":
     fail("the wall's Part dropdown: " + dump()["part"])
 paint("Yellow")
+# [FP_SELECT_FILTER_HEADER] Select's filter folded over the wall's
+# properties: unfolded, Walls off keeps the wall selected; folded again
+shot("filter_folded")
+send('click Button "Select picks: all*"', "frames 5")
+shot("filter_open")
+step("fp select filter: walls off", 'click Button "Walls"')
+sel = re.search(r"sel (\S+)", step(r"fp_door: ([^\n]*)", "sync 5000", "frames 3",
+                                   "event fp_door dump").group(1)).group(1)
+if sel != dump()["wall"]["id"]:
+    fail("Walls off from the folded filter let the wall go: sel " + sel)
+step("fp select filter: walls on", 'click Button "Walls"')
+send('click Button "Select picks: all*"', "frames 5")
+print("ok: Select's filter folded over the wall's properties, Walls off kept it", flush=True)
 d = dump()
 want = {"door": {"mat": "Grey", "leaf": "Blue", "leaf_back": "Red", "trim": "Green",
                  "trim_back": "Yellow"},
@@ -240,5 +255,5 @@ wait "$cli" || fail "the client ($t/f.log)"
 if grep -aq "stack traceback\|Crash: SIG" "$t/f.log"; then
 	fail "$(grep -a -m1 -A5 "stack traceback\|Crash: SIG" "$t/f.log")"
 fi
-[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{old_,}{door,door2,window}_{front,back}.png $t/{top,end,door_panel,wall_part}.png"
+[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{old_,}{door,door2,window}_{front,back}.png $t/{top,end,door_panel,wall_part,filter_folded,filter_open}.png"
 echo "PASS: a door's leaf and trims and a window's trims per side, a wall's top and ends by its Part dropdown, old plans unchanged"
