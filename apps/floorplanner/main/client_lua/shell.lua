@@ -498,7 +498,7 @@ function SH.build()
 		local b = panel.button(w, a[2], a[3])
 		b:SetName("shell " .. a[1])
 		SH.acts[#SH.acts + 1] = {b = b, t = b:GetChild(0),
-			use = a[1] == "use" or a[1] == "sit"}
+			use = a[1] == "use" or a[1] == "sit", esc = a[1] == "cancel"}
 	end
 	SH.status = panel.label(w, "")
 	SH.status_said = nil
@@ -518,8 +518,15 @@ local function place_shell()
 	-- touch size), each row stretched across; Use and Sit in Walk only
 	local room, rows = u[3] - 2 * PAD, {{used = -4}}
 	for _, a in ipairs(SH.acts) do
-		local b = a.b
-		local bw, r = math.max(T, a.t.width + 16), rows[#rows]
+		local b, tw = a.b, a.t.width
+		if a.esc then
+			-- (Cancel's width as Menu too: a flip moves nothing)
+			local s = a.t.text
+			a.t.text = "Cancel"
+			tw = math.max(tw, a.t.width)
+			a.t.text = s
+		end
+		local bw, r = math.max(T, tw + 16), rows[#rows]
 		b.visible = foot and (not a.use or S.view == "walk")
 		if not b.visible then
 			bw = nil
@@ -1543,6 +1550,12 @@ function SH.tick()
 		SH.bar_undo:GetChild(0).text = undo
 		SH.laid = nil
 		log:info("fp shell: edits since editing began: " .. n)
+	end
+	-- [FP_TOUCH_MENU_LABEL] Cancel: Menu where a press opens the menu (laid
+	-- out as wide as Cancel: nothing to lay out again)
+	local esc = M.escape_pauses() and "Menu" or "Cancel"
+	if on and SH.acts[#SH.acts].t.text ~= esc then
+		SH.acts[#SH.acts].t.text = esc
 	end
 	-- (viewing's bar is as wide as the screen, whatever its height: a
 	-- phone's address bar shown or hidden)

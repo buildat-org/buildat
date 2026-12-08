@@ -7,6 +7,8 @@
 # case, a phone in portrait (p412x900) and in landscape (l900x412):
 #   - the bar: 2D | 3D | Walk | Electrical, "..." and the corner button
 #     "Start editing" at the top right, the world all but its row;
+#   - [FP_TOUCH_MENU_LABEL] the touch bar's Cancel reads Menu, its tap the
+#     pause menu; Measure on: Cancel, its tap back to Select (Menu again);
 #   - a tap on J1: selected, the chip at the world's foot naming it;
 #   - its Details sheet (tall: the lower part; wide: the right half, the
 #     screen's foot either way): a swipe up scrolls it, X closes it; a swipe
@@ -196,6 +198,32 @@ check(c[0] + c[2] >= W - 12 and c[1] < BH, "the corner at the top right")
 more_b = [e for e in targets("bar") if e[0] == "Button" and e[1] == "..."]
 check(more_b and more_b[0][2] + more_b[0][4] <= c[0] and more_b[0][3] < BH, "... in the bar, left of the corner")
 send("screenshot %s/bar.png" % out)
+# [FP_TOUCH_MENU_LABEL] The touch bar's Cancel with nothing to cancel: Menu,
+# its tap the pause menu; Measure on: Cancel, its tap back to Select (a sheet
+# up hides the bar)
+def esc_b(tag):
+    return [e for e in targets(tag) if e[0] == "Button" and e[1] in ("Menu", "Cancel") and
+            e[3] > BH]
+def esc_tap(b):
+    mouse_tap(b[0][2] + b[0][4] // 2, b[0][3] + b[0][5] // 2)
+b = esc_b("esc0")
+check(len(b) == 1 and b[0][1] == "Menu" and b[0][3] + b[0][5] >= H - 20, "the touch bar's Menu: %s" % b)
+p = mark()
+esc_tap(b)
+wait_log("Pause menu shown", 10, p)
+send('tap Button "Continue (Esc)"', "frames 5")
+more("Tools", "tools")
+send('tap Button "Measure*"', "frames 5")
+if "fp shell: the sheet closed" not in text()[p:]:
+    send('tap Button "sheet close"', "frames 5")
+b = esc_b("esc1")
+check(len(b) == 1 and b[0][1] == "Cancel", "Measure on: the touch bar's Cancel: %s" % b)
+p = mark()
+esc_tap(b)
+send("frames 5")
+b = esc_b("esc2")
+check(len(b) == 1 and b[0][1] == "Menu" and "Pause menu shown" not in text()[p:],
+      "Cancel's tap: Select, Menu again, no pause menu")
 
 # A tap on J1: the chip
 w0 = where("w0")

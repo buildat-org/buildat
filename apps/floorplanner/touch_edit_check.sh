@@ -14,6 +14,8 @@
 #     after it;
 #   - a tap on the grip: the bar (the world all but the header's row),
 #     again: the split as dragged;
+#   - [FP_TOUCH_MENU_LABEL] the foot's last button: Menu with Select,
+#     Cancel with the Box tool, its rect the same, no layout line;
 #   - leaving editing: "N edits made", N the shell's count;
 # portrait only:
 #   - Start editing opens on what was looked at: J1 selected (its chip),
@@ -203,6 +205,22 @@ check(wb[2] == int(run[1:].split("x")[0]) and wb[3] == int(run[1:].split("x")[1]
 check(grip_tap() == "the split", "the grip's tap again: the split")
 send("frames 5")
 check(world() == w1, "the split as dragged: %s" % world())
+# [FP_TOUCH_MENU_LABEL] The foot's last button: Menu with Select, Cancel with
+# a tool; the same rect, nothing laid out again
+def foot(tag):
+    return [e for e in targets(tag) if e[0] == "Button" and e[1] in ("Menu", "Cancel")]
+send("event fp_elec view 3000 2250 6000 select", "frames 5")
+f0 = foot("ft0")
+p = mark()
+send("event fp_elec view 3000 2250 6000 ebox 0 1", "frames 5")
+f1 = foot("ft1")
+q = text()[p:]
+send("event fp_elec view 3000 2250 6000 select", "frames 5")
+print("the foot's last button: Select", f0, "; the Box tool", f1)
+check(len(f0) == 1 and f0[0][1] == "Menu", "Select: the foot reads Menu")
+check(len(f1) == 1 and f1[0][1] == "Cancel" and f1[0][2:] == f0[0][2:],
+      "the Box tool: the foot reads Cancel, in Menu's rect")
+check("fp shell: pixels" not in q, "the flip laid nothing out again")
 
 if tall:
     # Moves: the Lamp (not selected) dragged moves the view; J1 (selected) moves
