@@ -337,7 +337,8 @@ end
 -- What a pane shows, for its scroll kept over a rebuild ([FP_TOUCH_ELEC]):
 -- Properties the same thing selected (or tool, with nothing), a dialog the
 -- same one, the rest (Circuits after a warning's thing shown in
--- Properties and Back) the Electrical view on or off
+-- Properties and Back) the Electrical view on or off (Exterior's panes
+-- Floor's, [FP_MODE_DROPDOWN])
 local function scroll_key(p)
 	return p .. " " .. tostring(p == "props" and (SH.sheet == "filter" and
 			"filter" or S.primary or S.tool) or
@@ -416,6 +417,8 @@ end
 
 -- The shell's window: the UI half's background, header, foot and status
 function SH.build()
+	-- (the bar's mode dropdown goes with the window)
+	panel.unlight("bar")
 	for _, k in ipairs({"win", "head", "chip"}) do
 		if SH[k] then
 			SH[k]:Remove()
@@ -477,11 +480,19 @@ function SH.build()
 	SH.header_said, SH.title_set = nil, nil
 	SH.more_b = panel.button(w, "...", SH.more)
 	SH.more_b:SetName("shell more")
-	-- The bar's own: Undo first, Electrical after the views
+	-- The bar's own: Undo first, the mode ([FP_MODE_DROPDOWN]) after the
+	-- views
 	SH.bar_undo = panel.button(w, "Undo", function() E.doc.undo() end)
 	SH.bar_undo:SetName("shell bar undo")
-	SH.bar_elec = panel.button(w, "Electrical", function() E.elec_toggle() end)
-	SH.bar_elec:SetName("shell bar electrical")
+	-- (a touch size tall, its rows too; narrowed by the bar from its
+	-- longest choice's width and 48 for the arrow)
+	SH.bar_mode = require("buildat/extension/ui_utils").dropdown(w, E.MODES,
+			S.mode, E.set_mode, {height = SH.TOUCH, name = "shell bar mode"})
+	SH.bar_mode_w = SH.bar_mode.width
+	-- (its arrow, ui_utils' "▼" after the shown choice, at the middle)
+	local arrow = SH.bar_mode:GetChild(1)
+	arrow:SetFixedHeight(arrow.minHeight)
+	arrow.verticalAlignment = magic.VA_CENTER
 	SH.empty = panel.label(w, "")
 	-- The foot: the touch bar's (editor.lua's build_toolbar off the shell)
 	SH.acts = {}
@@ -564,7 +575,7 @@ end
 -- narrower than the touch size, not in a second row (Kit's)
 -- [FP_TOUCH_EDIT] The corner button's room at its right end, where the
 -- header reaches the screen's top right. The bar: Undo, the views and
--- Electrical from the left, the rest of the row its empty part
+-- the mode dropdown from the left, the rest of the row its empty part
 local function place_header(t)
 	local u, T = SH.ui, SH.TOUCH
 	local right = u[3] - PAD - (SH.corner_in_header() and SH.corner_w() + 4 or 0)
@@ -574,7 +585,7 @@ local function place_header(t)
 	-- ([FP_TOUCH_VIEWING] viewing's: the bar's less Undo, "..." kept)
 	local vw = SH.viewing()
 	local bar = SH.bar and not vw
-	SH.more_b.visible, SH.bar_undo.visible, SH.bar_elec.visible = not bar, bar,
+	SH.more_b.visible, SH.bar_undo.visible, SH.bar_mode.visible = not bar, bar,
 			bar or vw
 	SH.walk_more = false
 	SH.views_b[3].b.visible = true
@@ -583,7 +594,7 @@ local function place_header(t)
 		SH.shown_title = ""
 		-- (narrowed as the views are, to leave the grip a touch target)
 		local bs, ws, need = {SH.views_b[1].b, SH.views_b[2].b,
-			SH.views_b[3].b, SH.bar_elec}, {}, 0
+			SH.views_b[3].b, SH.bar_mode}, {}, 0
 		if bar then
 			table.insert(bs, 1, SH.bar_undo)
 		end
@@ -595,7 +606,10 @@ local function place_header(t)
 		for _, lp in ipairs({{T, 16}, {T, 8}, {T, 2}, {0, 2}}) do
 			need = 0
 			for i, b in ipairs(bs) do
-				ws[i] = math.max(lp[1], b:GetChild(0).width + lp[2])
+				-- (the mode's: its longest choice and the arrow's room)
+				local tw = b == SH.bar_mode and SH.bar_mode_w - 28 or
+						b:GetChild(0).width
+				ws[i] = math.max(lp[1], tw + lp[2])
 				need = need + ws[i] + 4
 			end
 			if need <= room then
@@ -611,6 +625,9 @@ local function place_header(t)
 			b:SetPosition(x, PAD)
 			x = x + bw + 4
 		end
+		-- (the mode's arrow where it has its room; a phone's portrait 412 px
+		-- has not, and the choice's text ran under it)
+		SH.bar_mode:GetChild(1).visible = SH.bar_mode.width >= SH.bar_mode_w - 20
 		SH.gap = {x - 4, end_x}
 		return
 	end
@@ -1619,7 +1636,7 @@ function SH.tick()
 	local hk = t .. "\0" .. tostring(S.view) .. "\0" .. ui[3] .. "\0" ..
 			tostring(SH.back_to()) .. "\0" .. tostring(SH.bar) .. "\0" ..
 			tostring(SH.corner_in_header()) .. "\0" .. undo .. "\0" ..
-			tostring(S.electrical) .. "\0" .. (moving and "" or table.concat(ui, " "))
+			S.mode .. "\0" .. (moving and "" or table.concat(ui, " "))
 	if SH.title_set ~= hk then
 		SH.title_set = hk
 		place_header(t)
@@ -1634,7 +1651,13 @@ function SH.tick()
 			end
 			lit_n = lit and e.t.text or lit_n
 		end
-		SH.bar_elec:GetChild(0):SetColor(S.electrical and LIT or WHITE)
+		-- (the mode's: the one shown, set here when not picked in it)
+		local mi = 1
+		for i, m in ipairs(E.MODES) do
+			mi = m[2] == S.mode and i or mi
+		end
+		require("buildat/extension/ui_utils").dropdown_set(SH.bar_mode, S.mode)
+		panel.dropdown_lit(SH.bar_mode, mi > 1 and mi or nil, "bar")
 		-- (walking with Walk in "...": "..." lit)
 		local wm = SH.walk_more and S.view == "walk"
 		SH.more_b:GetChild(0):SetColor(wm and LIT or WHITE)
@@ -1642,8 +1665,8 @@ function SH.tick()
 			if not vw then
 				table.insert(names, 1, SH.bar_undo:GetChild(0).text)
 			end
-			names[#names + 1] = "Electrical"
-			lit_n = lit_n .. (S.electrical and " Electrical" or "")
+			names[#names + 1] = E.MODES[mi][1]
+			lit_n = lit_n .. (mi > 1 and " " .. E.MODES[mi][1] or "")
 		end
 		local sc = magic.ui.scale
 		local hl = string.format("fp shell: the header: \"%s\", %s, the empty " ..

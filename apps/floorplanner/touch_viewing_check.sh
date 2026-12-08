@@ -92,6 +92,10 @@ def mark():
     n_ev += 1
     send("frames 3", "event fp_view m%d" % n_ev)
     return wait_log(r"fp_view \(m%d\): ([^\n]*)" % n_ev).end()
+def bar_mode(m):
+    # [FP_MODE_DROPDOWN] the bar's mode dropdown tapped, m tapped in it
+    send('tap DropDownList "shell bar mode"', "wait_log 3000 shell bar mode open",
+         "frames 3", 'tap Text "shell bar mode: %s"' % m, "frames 10")
 def check(ok, what):
     print(("ok: " if ok else "FAILED: ") + what, flush=True)
     if not ok:
@@ -331,7 +335,8 @@ v0 = int(own["el_labels"])
 check(own == plan, "the plan's to begin with")
 d = more("View", "palette")
 p0 = mark()
-dd = sorted((e for e in targets("dd") if e[0] == "DropDownList" and e[2] >= d[0]),
+dd = sorted((e for e in targets("dd") if e[0] == "DropDownList" and e[2] >= d[0] and
+             e[1] != "shell bar mode"),
             key=lambda e: e[3])
 p = mark()
 send('tap DropDownList "*" %d %d' % (dd[0][2] + dd[0][4] // 2, dd[0][3] + dd[0][5] // 2),
@@ -383,7 +388,7 @@ check(r[1] + r[3] <= W and r2[1] + r2[3] <= H - 80 and r2[1] + r2[3] >= H - 92 a
       "the sheet kept over a rotation and a height's change, placed again")
 # Electrical off: the View sheet (Electrical's) closes with it
 p = mark()
-send('tap Button "shell bar electrical"', "frames 10")
+bar_mode("Floor")
 wait_log(r"fp shell: the header: [^\n]*lit 2D\n", 10, p)
 wait_log(r"fp shell: the sheet closed \(no longer offered\)", 10, p)
 
@@ -419,7 +424,7 @@ for e, pane in (("Layouts", "layouts"), ("Tools", "tools")):
     p = mark()
     send('tap Button "sheet close"')
     wait_log(r"fp shell: the sheet closed \(X\)", 10, p)
-send('tap Button "shell bar electrical"', "frames 10")
+bar_mode("Electrical")
 # [FP_TOUCH_MENU_THROUGH] A run under the "..." menu's Circuits item: the
 # item's tap (a finger and the mouse SDL makes of it) opens Circuits and
 # selects nothing; the same tap with no menu selects the run. (Nothing
@@ -541,7 +546,7 @@ check(own == plan, "back in the plan: the plan's View options")
 # moved so it is above (tall) or beside (wide) the sheet; a tap there keeps it
 send("event fp_elec view 3000 2250 %d select" % SPAN, "frames 10")
 p = mark()
-send('tap Button "shell bar electrical"', "frames 10")
+bar_mode("Floor")
 wait_log(r"fp shell: the header: [^\n]*lit 2D\n", 10, p)
 wx, wy = screen((3000, 0), "v3")
 # (3D here: looking down at the plan view's middle)

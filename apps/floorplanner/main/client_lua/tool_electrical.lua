@@ -1637,11 +1637,9 @@ E.tools.elink = {
 	end,
 }
 
--- The toolbar's part: the view's toggle, and while it is on its tools and
--- the Circuits window's toggle
+-- The toolbar's part while the view is on: its tools and the Circuits
+-- window's toggle (the mode dropdown before them, editor.lua's)
 function E.elec_toolbar(add)
-	add("Electrical", E.keys.name("electrical"), function() E.elec_toggle() end,
-			S.electrical)
 	if not S.electrical then
 		return
 	end
@@ -1673,18 +1671,32 @@ end
 
 -- Between plans: off, as the panels are
 function E.elec_suspend()
-	S.electrical, S.circuits_open, S.elec.draw, S.elec.link = false, false, nil, nil
+	S.electrical, S.mode, S.circuits_open, S.elec.draw, S.elec.link =
+			false, "floor", false, nil, nil
 	E.elec_window()
 	E.elec_overlay()
 end
 
+-- [FP_MODE_DROPDOWN] The toolbar's mode, S.mode: Floor, Electrical or
+-- Exterior; S.electrical is Electrical's, set with it. J toggles Floor and
+-- Electrical (from Exterior, Electrical).
+S.mode = "floor"
+E.MODES = {{"Floor", "floor"}, {"Electrical", "electrical"}, {"Exterior", "exterior"}}
 function E.elec_toggle()
-	S.electrical = not S.electrical
-	log:info("Electrical view " .. (S.electrical and "on" or "off"))
+	E.set_mode(S.electrical and "floor" or "electrical")
+end
+
+function E.set_mode(m)
+	local was = S.electrical
+	S.mode, S.electrical = m, m == "electrical"
+	log:info("fp design mode: " .. m)
+	if S.electrical ~= was then
+		log:info("Electrical view " .. (S.electrical and "on" or "off"))
+	end
 	-- kept on the client for the next join (editor.restore_view); the
 	-- server's camera's toggles are its requests'
 	if not E.camera then
-		buildat.storage_write("electrical", S.electrical and "1" or "0")
+		buildat.storage_write("mode", m)
 	end
 	if not S.electrical then
 		S.circuits_open = false
