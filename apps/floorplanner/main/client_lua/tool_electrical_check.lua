@@ -1417,23 +1417,28 @@ local function ctl_command(cmd, arg)
 		log:info("fp elec pickrun " .. arg)
 	elseif cmd == "selhandles" then
 		-- [FP_TOUCH_RUN_HANDLES] The selection's white lines as last drawn
-		-- (a touch handle's edge): how many, their box's middle (mm) and
-		-- size (px); the UI scale
-		local t, n, b = E.elec_sel_lines or {}, 0, {math.huge, math.huge, -math.huge, -math.huge}
+		-- (a touch handle's edge): how many, the lines in any other colour
+		-- after the last of them (the orange over it), their box's middle
+		-- (mm) and size (px); the display's density
+		local t, n, after = E.elec_sel_lines or {}, 0, 0
+		local b = {math.huge, math.huge, -math.huge, -math.huge}
 		for i = 1, #t, 14 do
 			if t[i + 3] == 1 and t[i + 4] == 1 and t[i + 5] == 1 then
-				n = n + 1
+				n, after = n + 1, 0
 				for _, j in ipairs({i, i + 7}) do
 					b[1], b[2] = math.min(b[1], t[j]), math.min(b[2], t[j + 2])
 					b[3], b[4] = math.max(b[3], t[j]), math.max(b[4], t[j + 2])
 				end
+			else
+				after = after + 1
 			end
 		end
 		local px = W(mm_per_px())
-		log:info(string.format("fp elec selhandles %s: white %d at %.0f %.0f mm, " ..
-				"%.1f x %.1f px, ui scale %.2f", arg, n, (b[1] + b[3]) / 2 / W(1),
+		log:info(n == 0 and "fp elec selhandles " .. arg .. ": white 0" or
+				string.format("fp elec selhandles %s: white %d, %d after, at %.0f %.0f mm, " ..
+				"%.1f x %.1f px, density %.2f", arg, n, after, (b[1] + b[3]) / 2 / W(1),
 				(b[2] + b[4]) / 2 / W(1), (b[3] - b[1]) / px, (b[4] - b[2]) / px,
-				magic.ui.scale))
+				buildat.display_density()))
 	elseif cmd == "exists" then
 		-- What is marked there already, every run's label, the warnings; the
 		-- View panel's existing parts drawn: boxes and runs, grey ones, the

@@ -5629,7 +5629,9 @@ function E.elec_overlay(line, dashed)
 		ks[#ks + 1] = id .. kind
 	end
 	table.sort(ks)
-	local hk = not S.drag and here_key .. ":" .. cut .. ":" .. table.concat(ks, " ")
+	-- (the display's density: a touch handle's size)
+	local hk = not S.drag and here_key .. ":" .. cut .. ":" .. buildat.display_density() ..
+			":" .. table.concat(ks, " ")
 	local hl_out = hk and hk ~= hl_key and {}
 	hl_node.enabled, hl_key = hk and true or false, hk
 	if hl_out then
@@ -5649,26 +5651,27 @@ function E.elec_overlay(line, dashed)
 				bowed(drag_drawn(dg), r.rev) or
 				drawn[id])
 		if pts then
-			-- [FP_TOUCH_RUN_HANDLES] **By touch, in UI pixels and edged in
+			-- [FP_TOUCH_RUN_HANDLES] **By touch, in CSS pixels and edged in
 			-- white** (the user on a phone: "I can't see any middle dot": 12
-			-- device pixels by 1 in the run's colour, on its line). A UI
-			-- pixel is about a CSS one on a phone (2.5-3 device pixels), so
-			-- 20 across, some 3.5 mm, a CSS pixel's stroke with one of white
-			-- either side that sets it off the line; picked as before
+			-- device pixels by 1 in the run's colour, on its line): 20
+			-- across (some 3.5 mm on a phone, 2.5-3 device pixels to one;
+			-- display_density, 1 natively), a CSS pixel's stroke with one
+			-- of white either side that sets it off the line; every white
+			-- first, so that a near one covers no orange. Picked as before
 			-- (handle_at). 6 px and 1 px with a pointer, as before.
 			local h, w = 6 * k, 1
 			if S.touch then
-				local u = magic.ui.scale
+				local u = buildat.display_density()
 				h, w = 10 * u * k, math.max(1, math.floor(u + 0.5))
 			end
 			run_line(pts)
 			ring(e.ints.a)
 			ring(e.ints.b)
-			for _, hd in ipairs(paths[id] == r.pts and not dg and
-					handles(r, ends[id], revs[id]) or {}) do
-				if S.touch then
-					handle(hd, magic.Color(1, 1, 1), h, 3 * w)
-				end
+			local hds = paths[id] == r.pts and not dg and handles(r, ends[id], revs[id]) or {}
+			for _, hd in ipairs(S.touch and hds or {}) do
+				handle(hd, magic.Color(1, 1, 1), h, 3 * w)
+			end
+			for _, hd in ipairs(hds) do
 				handle(hd, accent, h, w)
 			end
 		elseif kind == "ebox" and e then

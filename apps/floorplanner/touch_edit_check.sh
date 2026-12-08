@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~2 min (2026-12-01)
-# covers: apps/floorplanner/main/client_lua/shell.lua apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/init.lua apps/floorplanner/main/client_lua/tool_electrical.lua
+# covers: apps/floorplanner/main/client_lua/shell.lua apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/init.lua apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/tool_electrical_check.lua
 # [FP_TOUCH_EDIT] Editing on a touchscreen (BUILDAT_TOUCH=1, fingers and
 # the mouse SDL makes of the first), native, on electrical_exist_check's
 # case in 2D, a phone in portrait (p412x900) and in landscape (l900x412):
@@ -41,8 +41,8 @@
 #     entry from before editing began): the second nudge's Undo puts J1
 #     back by that nudge only;
 #   - [FP_TOUCH_RUN_HANDLES] the run Main board-O3 selected: its middle
-#     handle drawn edged in white, 18-26 UI px across (fp_elec selhandles);
-#     a finger's drag from it adds a point to the run (undone).
+#     handle drawn edged in white, the orange over it, 18-26 CSS px across
+#     (fp_elec selhandles); a finger's drag from it adds a point to the run (undone).
 # Shots (KEEP_TMP=1 keeps them): <run>/viewing.png, editing.png, bar.png.
 #   apps/floorplanner/touch_edit_check.sh [p412x900 l900x412]
 set -u
@@ -252,7 +252,8 @@ if tall:
     send("frames 5")
     check(len(where("w5")) == len(w0) and count() == n0, "its Undo took it away")
     # [FP_TOUCH_RUN_HANDLES] A selected run's middle handle: edged in white
-    # off the run's line, 20 UI px across; a finger's drag from it adds a point.
+    # off the run's line, the orange over the white, 20 CSS px across; a
+    # finger's drag from it adds a point.
     # (By a dump, not a screenshot: a native drive's one viewport fills its
     # frame, apply_preferred_viewports, so its picture of the split is
     # stretched off where the world rect puts the plan)
@@ -260,15 +261,18 @@ if tall:
          "frames 10")
     p = mark()
     send("event fp_elec selhandles h0")
-    m = wait_log(r"fp elec selhandles h0: white (\d+) at (-?\d+) (-?\d+) mm, ([\d.]+) x "
-                 r"([\d.]+) px, ui scale ([\d.]+)", 10, p)
-    hw, hh, sc = float(m[4]), float(m[5]), float(m[6])
-    hx, hy = screen((int(m[2]), int(m[3])), "v3")
+    m = wait_log(r"fp elec selhandles h0: white (\d+)", 10, p)
+    check(int(m[1]) > 0, "the selected run's handle edged in white (white lines drawn)")
+    m = wait_log(r"fp elec selhandles h0: white (\d+), (\d+) after, at (-?\d+) (-?\d+) mm, "
+                 r"([\d.]+) x ([\d.]+) px, density ([\d.]+)", 10, p)
+    hw, hh, sc = float(m[5]), float(m[6]), float(m[7])
+    hx, hy = screen((int(m[3]), int(m[4])), "v3")
     wx, wy, ww, wh = world()
-    print("the run's middle handle: %s white lines, %.1f x %.1f px at %d %d, UI scale %.2f" %
-          (m[1], hw, hh, hx, hy, sc))
-    check(int(m[1]) > 0 and 18 * sc <= min(hw, hh) and max(hw, hh) <= 26 * sc,
-          "the middle handle edged in white, some 20 UI px across")
+    print("the run's middle handle: %s white lines, %s after, %.1f x %.1f px at %d %d, "
+          "density %.2f" % (m[1], m[2], hw, hh, hx, hy, sc))
+    check(int(m[2]) > 0, "the orange drawn over the white")
+    check(18 * sc <= min(hw, hh) and max(hw, hh) <= 26 * sc,
+          "the middle handle some 20 CSS px across")
     check(wx < hx < wx + ww and wy < hy < wy + wh, "the handle in the world")
     p = mark()
     drag(hx, hy, hx + 40, hy - 40)
