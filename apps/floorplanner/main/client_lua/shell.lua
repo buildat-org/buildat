@@ -1768,7 +1768,12 @@ magic.SubscribeToEvent("command_seq:fp_touch_targets", function(_, data)
 				end
 				out[#out + 1] = string.format("%s \"%s\" %d %d %d %d", t, label,
 						p.x * sc, p.y * sc, c.width * sc, c.height * sc)
-			elseif t and t ~= "ScrollBar" and depth < 40 then
+			elseif t == "ScrollBar" then
+				-- (by its view's name: the palette's, "palette view")
+				local p = c.screenPosition
+				out[#out + 1] = string.format("ScrollBar \"%s\" %d %d %d %d",
+						el:GetName(), p.x * sc, p.y * sc, c.width * sc, c.height * sc)
+			elseif t and depth < 40 then
 				walk(c, depth + 1)
 			end
 		end

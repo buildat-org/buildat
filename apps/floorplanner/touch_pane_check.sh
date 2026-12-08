@@ -88,7 +88,13 @@ tap 60 565
 frames 5
 event fp_touch_targets left
 C
-	swipe 290 560 440
+	# (from where J1's Name is, at its middle: the Select picks header
+	# above it moves it; 120 px up, as before the header, so that nothing
+	# of the pane scrolled out of sight is at the world's tap below --
+	# Urho3D gives a clipped button the tap)
+	echo "frames 10"; echo 'finger_down 1 LineEdit "J1"'; echo "frames 2"
+	for y in 590 550 497 497 497; do echo "finger_move 1 290 $y"; echo "frames 2"; done
+	echo "finger_up 1"; echo "frames 10"
 	cat <<C
 event fp_touch_targets swiped
 screenshot $t/swiped.png
@@ -193,7 +199,6 @@ check(focus("tapped") == 'LineEdit "J1"', "the tap on a field: the focus " + foc
 # focused
 top, swiped = field("top", "J1"), field("swiped", "J1")
 print("J1's Name at", top, "then", swiped, "; the focus", focus("swiped"))
-assert top[0] <= 290 < top[0] + top[2] and top[1] <= 560 < top[1] + top[3], top
 assert not focus("left").startswith("LineEdit"), focus("left")
 check(swiped[1] <= top[1] - 100, "the drag from a field scrolled: %s to %s" % (top, swiped))
 check(not focus("swiped").startswith("LineEdit"), "the drag from a field focused " +
@@ -236,6 +241,9 @@ echo "ok: a tap in the world under a scrolled Properties pane selects; the ... m
 # number field nudging it and not scrolling, a field the wheel's scroll
 # slides under the pointer not edited by it, and at a text
 # size of 125 % (d125) no UI fit made by the palette.
+# [FP_PALETTE_NAMES] d: the last but one entry renamed to 40 characters:
+# its name wrapped onto two lines, the window no wider, the rows left of
+# the scrollbar, the entry under it picked by a click (d_long.png).
 # Shots: p_*.png, d_*.png, d125_*.png.
 for run in p d d125; do
 	# n entries (n - 1 New entry): on the desktop past the room
@@ -305,6 +313,22 @@ C
 		if [ $run != d125 ]; then
 			echo "$tap Button \"palette fold\""; echo "frames 10"
 			echo "event fp_touch_targets folded"; echo "screenshot $t/${run}_folded.png"
+		fi
+		if [ $run = d ]; then
+			# [FP_PALETTE_NAMES] The last but one entry named 40
+			# characters, folded, then the last one (under it) clicked
+			echo "mouse_pos Button \"palette 1\""
+			for i in $(seq 40); do echo "mouse_wheel -1"; echo "frames 1"; done
+			echo "frames 10"; echo "click Button \"palette $((n - 1))\""; echo "frames 10"
+			echo "click LineEdit \"material $((n - 1))\""; echo "frames 3"; echo "keypress End"
+			echo "keydown shift"; echo "keypress Home"; echo "keyup shift"
+			echo "text Kitchen wall tiles, glossy white 30x60 A"; echo "keypress Return"
+			echo "sync 5000"; echo "frames 10"; echo "screenshot $t/${run}_renamed.png"
+			# (its fields folded away, for the row under it)
+			echo "click Button \"palette fold\""; echo "frames 10"
+			for i in $(seq 10); do echo "mouse_wheel -1"; echo "frames 1"; done
+			echo "frames 10"; echo "click Button \"palette $n\""; echo "frames 10"
+			echo "event fp_touch_targets long"; echo "screenshot $t/${run}_long.png"
 		fi
 		echo "quit"
 	} > "$t/$run.cmds"
@@ -376,6 +400,27 @@ if run == "d":
 	check(at("top") == ['Button "palette %d"' % (n - 4)], "the wheel down began over %s" % at("top"))
 	check(at("down") == ['LineEdit "2"'], "the wheel down: Reflective %% (2) not under the pointer: %s" % at("down"))
 under("first", 1, "white drywall")
+if run == "d":
+	# [FP_PALETTE_NAMES] A 40-character name: the window as wide as with
+	# short ones, each row (its colour rectangle) left of the scrollbar
+	def win(tag):
+		return [int(v) for v in re.search(r"fp shell: the windows at [^\n]*palette (\d+) (\d+) (\d+) (\d+)[^\n]*\(" + tag + r"\)", log).groups()]
+	made, long = win("made"), win("long")
+	print("the palette's window, short names", made, "a long one", long)
+	check(abs(long[2] - made[2]) <= 4, "a long name widened the palette: %s to %s" % (made, long))
+	sb = rect("long", "ScrollBar", "palette view")
+	rows = [[int(v) for v in r] for r in re.findall(r'Button "palette \d+" (-?\d+) (-?\d+) (\d+) (\d+)', targets("long"))]
+	print("the scrollbar", sb, "the rows' right edges", sorted({r[0] + r[2] for r in rows}))
+	check(sb and rows and all(r[0] + r[2] <= sb[0] for r in rows),
+		"a row under the scrollbar %s: %s" % (sb, rows))
+	# The long name wrapped, its row two lines tall or more (three: its
+	# kind on a line of its own); the row under it
+	# clicked picks its own entry
+	tall, short = rect("long", "Button", "palette %d" % (n - 1)), rect("long", "Button", "palette %d" % n)
+	print("the long name's row", tall, "the next", short)
+	check(tall and short and 1.4 * short[3] < tall[3] < 3.4 * short[3],
+		"the long name's row not wrapped: %s, %s" % (tall, short))
+	under("long", n, "material %d" % n)
 if run == "p":
 	pane = [int(v) for v in re.findall(r"fp shell: pixels: .*, the pane (\d+) (\d+) (\d+) (\d+)", log)[-1]]
 	end = rect("end", "Button", "palette 10")
