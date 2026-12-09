@@ -258,7 +258,10 @@ local function guard_dialog(root, on_changed)
 		walk(m.unsafe, 0)
 		return table.concat(out, "\n")
 	end
-	local seen = nil  -- the picture once laid out
+	-- The picture as built, again once laid out: a click before the third
+	-- frame (a drive's, at 1 fps in a window the desktop covers) was
+	-- refused for having none
+	local seen = picture()
 	local frames = 0
 	local sub = nil
 	local function stop()
