@@ -185,7 +185,7 @@ local function init(t, k, v)
 		t[k] = v
 	end
 end
-for k, v in pairs({state = nil, link = nil, cursor = nil, pending = {},
+for k, v in pairs({state = nil, link = nil, pending = {},
 		status = "", windows = {}, builders = {}, seen = {}, labels = {},
 		label_text = {}, listeners = {}, discarded = {}, always_keep = false,
 		choose = false, prefab_name = "", logs = {}, flows = {},
@@ -381,9 +381,9 @@ function M.save_as_start()
 	send({op = "save_start"})
 end
 
--- What this builder has selected and their cursor, for the others
+-- What this builder has selected, for the others
 local function focus()
-	send({op = "focus", sel = S.primary or 0, cursor = E.cursor})
+	send({op = "focus", sel = S.primary or 0})
 end
 
 -- Every authored entity, of every scene

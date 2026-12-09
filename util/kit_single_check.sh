@@ -331,7 +331,7 @@ shot dim_credits_off 0
 # Escape (the pause menu opened over it)
 acted() # <offset>: a press the view took since
 {
-	tail -c +$(($1 + 1)) "$CL" | grep -aE "kit editor: (selected|into the crosshair|cursor at)" |
+	tail -c +$(($1 + 1)) "$CL" | grep -aE "kit editor: (selected|into the crosshair|clicked nothing at)" |
 		head -1
 }
 VIEW=("frames 3" "mouse_pos 300 400" "mouse_click left")
