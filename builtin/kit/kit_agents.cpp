@@ -233,8 +233,8 @@ namespace kit {
 				"(a post) at `at`, a wire box (two corners), the entities ids "
 				"outlined, and label over them. Each call replaces the last; a "
 				"call with none of them clears it; it is gone when you leave "
-				"(idle or revoked). Every builder's editor shows your cursor "
-				"(at) and selection (the first of ids) with your name. The "
+				"(idle or revoked). Every builder's editor shows your selection "
+				"(the first of ids) with your name. The "
 				"answer says how many clients of yours it reached.",
 				R"J({"type": "object", "properties": {
 				"at": {"type": "array", "items": {"type": "number"},
@@ -2234,7 +2234,7 @@ namespace kit {
 				"cleared its marker" : "shows a marker", n, cs(p.account));
 		return ss_(clear ? "Cleared" : "Shown")+" in "+itos(n)+" client(s) of "+
 				p.account+"'s"+(n ? ss_() : " (none connected: the builders' "
-				"editors still show your cursor and selection)");
+				"editors still show your selection)");
 	}
 
 	// "kit:agent_show" m to an account's clients (not its agents', not the

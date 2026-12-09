@@ -651,12 +651,10 @@ local function click()
 		if next(S.sel) then
 			select(nil)
 		end
-		-- The cursor, which the other builders see
+		-- [KIT_EDITOR_CURSOR] Only logged (checks wait on it); no cursor
 		local c = place_cell(S.press.mx, S.press.my)
 		if c then
-			E.cursor = c
-			log:info("kit editor: cursor at " .. table.concat(c, ","))
-			focus()
+			log:info("kit editor: clicked nothing at " .. table.concat(c, ","))
 		end
 	end
 end
@@ -3001,7 +2999,7 @@ local function draw_guide()
 end
 
 -- ---- Drawing: every entity a box, the selection yellow, gizmos, zones,
--- links, the cursor, the knob, the link being dragged, the builders
+-- links, the knob, the link being dragged, the builders
 -- [KIT] stage 4l: the links shown in play, for every player: drawn as in
 -- edit mode, lit 0.6 s as a signal passes
 local function draw_play_links()
@@ -3348,10 +3346,6 @@ local function draw()
 		show_ports("in", nil)
 		return
 	end
-	if E.cursor then
-		dbg:AddCross(magic.Vector3(E.cursor[1], E.cursor[2] - 0.5,
-				E.cursor[3]), 0.8, magic.Color(1, 0.4, 1), false)
-	end
 	-- The knob, and the turn being dragged
 	local list, kc = knobs()
 	for _, k in ipairs(list or {}) do
@@ -3434,10 +3428,6 @@ local function draw_builders(dbg)
 				local l = label_of(tostring(b.name), c)
 				l.position = magic.Vector3(x, y + 0.9, z)
 				shown[tostring(b.name)] = true
-			end
-			if type(b.cursor) == "table" then
-				dbg:AddCross(magic.Vector3(b.cursor[1], b.cursor[2] - 0.5,
-						b.cursor[3]), 0.8, c, false)
 			end
 		end
 	end

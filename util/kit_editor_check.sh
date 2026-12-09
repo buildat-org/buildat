@@ -80,7 +80,7 @@ if [ "${1:-}" = web ]; then
 	["waitlog_any", "server window: the page ntfy", 30], ["frames", 3],
 	["click", "Button", "Don't add"], ["frames", 3],
 	["key", "F6"], ["waitlog", "kit editor: state: 15 entities, 0 to undo", 20],
-	["click", 1067, 243], ["waitlog", "kit editor: cursor at 6,2,2", 10],
+	["click", 1067, 243], ["waitlog", "kit editor: clicked nothing at 6,2,2", 10],
 	["click", "Button", "palette filter clear"], ["frames", 2], ["click", "LineEdit", "palette filter"], ["frames", 2], ["type", "sample_kit/button"], ["frames", 3],
 	["click", "Button", "sample_kit/button"], ["waitlog", "kit editor: placing sample_kit/button", 10],
 	["click", 723, 400], ["waitlog", "kit editor: state: 16 entities, 1 to undo", 10],
@@ -178,12 +178,12 @@ click Button "Edit"
 wait_log 10000 kit editor: state: 15 entities, 0 to undo
 mouse_pos 921 213
 mouse_click left
-wait_log 5000 kit editor: cursor at 6,2,2
+wait_log 5000 kit editor: clicked nothing at 6,2,2
 frames 3
 screenshot @T@/pillar.png
 mouse_pos 620 350
 mouse_click left
-wait_log 5000 kit editor: cursor at 3,1,1
+wait_log 5000 kit editor: clicked nothing at 3,1,1
 click Button "palette filter clear"
 frames 2
 click LineEdit "palette filter"
