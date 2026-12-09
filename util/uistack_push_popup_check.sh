@@ -7,10 +7,15 @@
 # hides the old top, and the popup is on the UI's root. The popup left open
 # stayed modal, so the dialog's Ok could not be clicked. Nothing in the tree
 # pushes on its own with a popup open, so a small app does it on an event.
-# The same app asks for a file twice ([SECURITY_RUN_1]): at 2 fps a click
-# before the file picker's guard's third frame picks the file (a drive's
-# was refused, no snapshot yet); a picker whose text the app rewrites
-# picks nothing.
+# The same app asks for a file four times ([SECURITY_RUN_1]), at 2 fps,
+# the file picker's guard's frame read from its log at each answer:
+#   1. a click before the guard's third frame picks the file (a drive's
+#      was refused, no snapshot yet);
+#   2. the app rewrites the picker's text and the click follows, both
+#      before the third frame: nothing picked;
+#   3. rewritten before the third frame, nothing clicked: closed at the
+#      third, its picture against the one built;
+#   4. rewritten after the third frame: closed.
 #
 #   util/uistack_push_popup_check.sh
 set -u
@@ -78,11 +83,18 @@ event pick
 wait_log_any 5000 The file picker at
 click Button "a.txt"
 wait_log_any 5000 The user picked a.txt
+frames 4
+event pick
+event rewrite
+click Button "a.txt"
+frames 4
+event pick
+event rewrite
+frames 6
 event pick
 frames 5
 event rewrite
-wait_log_any 5000 push_popup: rewrote
-wait_log_any 5000 The file picker was changed while it was up
+frames 3
 EOF
 mkdir -p "$t/cu/exports"
 echo a > "$t/cu/exports/a.txt"
@@ -99,4 +111,18 @@ grep -q "push_popup: rewrote [1-9]" "$t/push.log" ||
 	fail "the app reached no picker text to rewrite ($t/push.log)"
 [ "$(grep -c "The user picked a.txt from" "$t/push.log")" = 1 ] ||
 	fail "a rewritten picker picked a file ($t/push.log)"
-echo "PASS: a push closes an open dropdown, and the new screen's button takes a click; a click before the picker's third frame picks, a rewritten picker picks nothing"
+# Each answer's frame and what came of it, in order
+got=$(grep -o "answered at frame [0-9]*\|The user picked a.txt from\|changed while it was up; [a-z ]*" \
+	"$t/push.log" | sed 's/answered at frame //' | tr '\n' '/')
+echo "answers: $got"
+python3 -I - "$got" <<'PY' || fail "the picker's answers: $got ($t/push.log)"
+import sys
+a = sys.argv[1].strip("/").split("/")
+assert len(a) == 8, a
+assert int(a[0]) < 3 and a[1].startswith("The user picked"), "1"
+assert int(a[2]) < 3 and a[3].endswith("nothing picked"), "2"
+# (a close logs the change before the answer)
+assert a[4].endswith("closed") and int(a[5]) == 3, "3"
+assert a[6].endswith("closed") and int(a[7]) > 3, "4"
+PY
+echo "PASS: a push closes an open dropdown, and the new screen's button takes a click; a click before the picker's third frame picks, a picker rewritten before or after it picks nothing"
