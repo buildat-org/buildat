@@ -53,6 +53,8 @@ local LEGEND_X, LEGEND_W, LEGEND_TOP, TABLE_TOP
 -- and columns a sheet, LN (A3 landscape two side by side, A2 portrait
 -- two of double length; A4 one); the columns' height LH
 local LW, LH, LN
+-- (A4's legend column width)
+local LEGEND_A4 = 210 - MARGIN - 3 - 110
 -- [FP_PDF_PAGE_SETUP] **The export's page size and fit** (the user's
 -- dialog: pause.lua's E.pdf_dialog): every page on the size (mm,
 -- portrait); the fit the room sheets' scales (the first where a room
@@ -441,8 +443,9 @@ local function elec_at(n, ck)
 		-- "S(A) 2T(B)" under them, the legend's notation and group lines
 		over.el_circuit, over.el_warn, over.el_labels = 0, 0, 2 + 4 + 128
 		over.el_signals = true
-		-- (its lines wrapped to a column's width at the text's size)
-		over.el_legend_w = LEGEND_W * n
+		-- (its lines wrapped to a column's width at the text's size, A4's
+		-- at most: [FP_PDF_LIST_COLUMNS] its columns in a half)
+		over.el_legend_w = math.min(LEGEND_W, LEGEND_A4) * n
 		over.el_text, over.el_sym, over.el_text_min = TEXT_MM * n, SYM_MM * n, MIN_MM * n
 		-- (a line's width as block() squeezes it at most: its labels placed
 		-- at the PDF's size)
@@ -2462,7 +2465,7 @@ local function legend_layout()
 	end
 	-- ([FP_PDF_LIST_COLUMNS] its scale as A4's at most, for its columns on
 	-- the listing pages)
-	local gx, wide, n = LEGEND_X, math.min(LEGEND_W, 210 - MARGIN - 3 - 110), job.legend_n
+	local gx, wide, n = LEGEND_X, math.min(LEGEND_W, LEGEND_A4), job.legend_n
 	lg.f = math.max(MIN_MM / (TEXT_MM * n), math.min(1 / n, lx1 > lg.lx0 and
 			wide / (lx1 - lg.lx0) or math.huge))
 	-- The columns: rows down to the first that does not fit (room kept
@@ -2803,9 +2806,9 @@ local function table_page(c, pg)
 		end
 	end
 end
--- (two columns' sheet split down its middle)
-local function list_split(c, pg)
-	if LN > 1 then
+-- (two columns' sheet split down its middle, its right half used)
+local function list_split(c, pg, right)
+	if right then
 		c.line(pg.w / 2, MARGIN + STRIP, pg.w / 2, pg.h - MARGIN, GREY, 0.25)
 	end
 end
@@ -2817,11 +2820,15 @@ local function draw_page(pg)
 		strip(c, pg, "Rooms" .. (job.elec_mode and " and legend" or ""))
 	elseif pg.kind == "legend" then
 		legend_page(c, pg)
-		list_split(c, pg)
+		local right
+		for _, col in ipairs(job.legend.cols) do
+			right = right or col.page == pg.k and col.x > pg.w / 2
+		end
+		list_split(c, pg, right)
 		strip(c, pg, "Legend, continued")
 	elseif pg.kind == "table" then
 		table_page(c, pg)
-		list_split(c, pg)
+		list_split(c, pg, #pg.rows_list > 1)
 		strip(c, pg, "Boxes and runs")
 	else
 		local d = pg.d

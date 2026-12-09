@@ -448,6 +448,7 @@ wait_log 10000 fp elec: stepcase done
 sync 5000
 $(pdf_export "pdf_fit: Tight")
 $(pdf_export "pdf_size: A2")
+$(pdf_export "pdf_size: A3" "pdf_fit: Sparse")
 event fp_elec viewset el_cut 1
 wait_log 5000 viewset el_cut 1
 sync 5000
@@ -486,11 +487,11 @@ AUTO = r"(?:[\d,]+-)?\*(\d+)"
 views = dict(re.findall(r"fp_view \((\w+)\): ([^\n]*)", log))
 assert views["v3d_before"].startswith("3d:") and views["v3d_before"] == views["v3d_after"], views
 paths = re.findall(r"fp pdf: Exported to (\S+) \((\d+) pages\)", log)
-assert len(paths) == 11, (paths, re.findall(r"fp pdf: [^\n]*", log)[-5:])
+assert len(paths) == 12, (paths, re.findall(r"fp pdf: [^\n]*", log)[-5:])
 runs = log.split("fp pdf: started, ")[1:]
 assert [r.split("\n")[0] for r in runs] == ["plan, A4 Normal"] + ["electrical, A4 Normal"] * 4 + \
 		["electrical, A3 Normal", "electrical, A4 Tight", "electrical, A4 Sparse",
-		"electrical, A4 Normal", "electrical, A4 Tight", "electrical, A2 Tight"], runs
+		"electrical, A4 Normal", "electrical, A4 Tight", "electrical, A2 Tight", "electrical, A3 Sparse"], runs
 # The screen's layer as before the export (its labels, its lines)
 texts = {k: re.findall(r"fp elec texts %s: ([^\n]*)" % k, log) for k in ("pre", "post")}
 assert len(texts["pre"]) > 10 and texts["pre"] == texts["post"], texts
@@ -631,7 +632,8 @@ def cell_of(r, px, pz):
 # (the third export's file the hidden box's and the codes' (hidden), the
 # fourth's, listings off, read through runs[3] only: four files, none
 # written over)
-assert len({p for p, _ in paths}) == 11, paths
+assert len({p for p, _ in paths}) == 12, paths
+a3s_path = paths.pop()
 a2_path = paths.pop()
 step_path = paths.pop()
 split_path = paths.pop()
@@ -1783,7 +1785,7 @@ print("  listings off: markers moved with a line %d, far %s" % (len([1 for _, ln
 # Normal scale or coarser, some coarser, the tables' text 2.1 mm; Sparse
 # (eighth): at it or finer, some finer, 3 mm
 shown = re.findall(r"PDF setup shown: ([^\n]*)", log)
-assert shown == ["A4 Normal"] * 6 + ["A3 Normal", "A4 Tight", "A4 Sparse", "A4 Normal", "A4 Tight"], shown
+assert shown == ["A4 Normal"] * 6 + ["A3 Normal", "A4 Tight", "A4 Sparse", "A4 Normal", "A4 Tight", "A2 Tight"], shown
 def room_pages(run):
 	return {m[1]: (int(m[0]), int(m[2])) for m in
 			re.findall(r"fp pdf: page (\d+) / \d+ room (.+?) 1:(\d+) ", run)}
@@ -1835,27 +1837,39 @@ print("  A3: %s pages, room 1 at 1:20" % n6)
 # A2 portrait, 1190.55 pt wide, split in two A4-wide columns, each text
 # within its half; read a column after another, the tables' headings
 # and circuits in A4's order (their rows' pages and cells differ by the
-# size); fewer listing pages
-def list_nos(run):
-	return [int(v) for v in re.findall(r"fp pdf: page (\d+) / \d+ (?:table|legend)", run)]
+# size); fewer table pages, no more legend pages. A twelfth export, A3
+# Sparse: the legend continued on a landscape page, each word within
+# its half
+def list_nos(run, kind="table|legend"):
+	return [int(v) for v in re.findall(r"fp pdf: page (\d+) / \d+ (?:%s)" % kind, run)]
 def once(tx):
 	return [l for l in tx.split("\n") if re.match(r"Boxes,|Runs,|\d+: ", l) and
 			"continued" not in l]
 p10, p11 = step_path[0], a2_path[0]
+def sizes(path, ln):
+	info = subprocess.run(["pdfinfo", "-f", "1", "-l", str(max(ln)), path], capture_output=True,
+			text=True).stdout
+	return {int(m[0]): (float(m[1]), float(m[2])) for m in
+			re.findall(r"Page\s+(\d+) size:\s+([\d.]+) x ([\d.]+) pts", info)}
 for (pa, ra), (pb, rb), land in (((p5, r5), (p6, r6), True), ((p10, runs[9]), (p11, runs[10]), False)):
 	ln = list_nos(rb)
-	info = subprocess.run(["pdfinfo", "-f", "1", "-l", str(max(ln)), pb], capture_output=True,
-			text=True).stdout
-	sz = {int(m[0]): (float(m[1]), float(m[2])) for m in
-			re.findall(r"Page\s+(\d+) size:\s+([\d.]+) x ([\d.]+) pts", info)}
+	sz = sizes(pb, ln)
 	for no in ln:
 		w, h = sz[no]
 		assert w == 1190.55 and (w > h) == land, (no, w, h)
 	ta, tb = table_text(pa, table_nos(ra)), table_text(pb, table_nos(rb), 1190.55 / 2)
 	assert once(ta) == once(tb) and len(once(ta)) >= 5, (once(ta), once(tb))
-	assert len(ln) < len(list_nos(ra)), (ln, list_nos(ra))
-	print("  %s: listing pages %s (A4's %s), two columns, rows in order" % (
-			rb.split("\n")[0], ln, list_nos(ra)))
+	tn, ln_ = len(list_nos(rb, "table")), len(list_nos(rb, "legend"))
+	assert tn < len(list_nos(ra, "table")) and ln_ <= len(list_nos(ra, "legend")), (ln, list_nos(ra))
+	print("  %s: table pages %d, legend pages %d (A4's %d, %d), two columns, rows in order" % (
+			rb.split("\n")[0], tn, ln_, len(list_nos(ra, "table")), len(list_nos(ra, "legend"))))
+lg = list_nos(runs[11], "legend")
+assert lg, re.findall(r"fp pdf: page \d+ / \d+ \w+", runs[11])[:6]
+sz = sizes(a3s_path[0], lg)
+assert all(sz[no][0] == 1190.55 and sz[no][0] > sz[no][1] for no in lg), sz
+lt = table_text(a3s_path[0], lg, 1190.55 / 2)
+assert "Spare 50" in lt, lt
+print("  A3 Sparse: legend pages %s landscape, every word within its half" % lg)
 def by_room(rp):
 	out = {}
 	for k, (_, sc) in rp.items():
@@ -1981,7 +1995,8 @@ python3 -I - "$t/f.log" <<'PY' || fail "the board runs cut in the PDF ($t/f.log)
 import sys, re, subprocess
 log = open(sys.argv[1], errors="replace").read()
 # (the tenth export whole, the eleventh A2 between: [FP_PDF_LIST_COLUMNS])
-whole, a2, cut = log.split("fp pdf: started, ")[-3:]
+whole, a2, a3s, cut = log.split("fp pdf: started, ")[-4:]
+a2 += a3s
 assert "viewset el_cut 1" in a2 and cut.startswith("electrical, A4 Tight"), cut[:80]
 def flagged(r):
 	return {(p, i, k): int(n) for p, i, k, n in re.findall(r"fp pdf: board cut page (\d+): run (\d+) (\w+) (\d+)", r)}
