@@ -48,6 +48,13 @@ local ROW = 5
 -- The legend's columns' left edge on page 1 and their width, its top;
 -- the tables' top (paper mm: setup())
 local LEGEND_X, LEGEND_W, LEGEND_TOP, TABLE_TOP
+-- [FP_PDF_LIST_COLUMNS] The listing pages (the tables, the legend's
+-- continuation) as A4-designed columns 210 mm wide: their paper LW x LH
+-- and columns a sheet, LN (A3 landscape two side by side, A2 portrait
+-- two of double length; A4 one); the columns' height LH
+local LW, LH, LN
+-- (A4's legend column width)
+local LEGEND_A4 = 210 - MARGIN - 3 - 110
 -- [FP_PDF_PAGE_SETUP] **The export's page size and fit** (the user's
 -- dialog: pause.lua's E.pdf_dialog): every page on the size (mm,
 -- portrait); the fit the room sheets' scales (the first where a room
@@ -65,7 +72,9 @@ local function setup(size, fit)
 	TEXT_MM, SYM_MM, MIN_MM = 2.5 * f[2], 1.9 * f[2], math.max(2, 2 * f[2])
 	LEGEND_X = PW / 2 + 5
 	LEGEND_W = PW - MARGIN - 3 - LEGEND_X
-	LEGEND_TOP, TABLE_TOP = PH - MARGIN - 18, PH - MARGIN - 10
+	LW, LH, LN = size == "A3" and PH or PW, size == "A3" and PW or PH, size == "A3" and 2 or
+			size == "A2" and 2 or 1
+	LEGEND_TOP, TABLE_TOP = PH - MARGIN - 18, LH - MARGIN - 10
 end
 setup()
 -- [FP_PDF_ROOM_SPLIT] Paper mm: a marker's or a box label's line to its
@@ -434,8 +443,9 @@ local function elec_at(n, ck)
 		-- "S(A) 2T(B)" under them, the legend's notation and group lines
 		over.el_circuit, over.el_warn, over.el_labels = 0, 0, 2 + 4 + 128
 		over.el_signals = true
-		-- (its lines wrapped to a column's width at the text's size)
-		over.el_legend_w = LEGEND_W * n
+		-- (its lines wrapped to a column's width at the text's size, A4's
+		-- at most: [FP_PDF_LIST_COLUMNS] its columns in a half)
+		over.el_legend_w = math.min(LEGEND_W, LEGEND_A4) * n
 		over.el_text, over.el_sym, over.el_text_min = TEXT_MM * n, SYM_MM * n, MIN_MM * n
 		-- (a line's width as block() squeezes it at most: its labels placed
 		-- at the PDF's size)
@@ -2402,7 +2412,7 @@ end
 -- A table's row: texts in columns {x, width}, each squeezed to its width,
 -- to MIN_MM wide at most
 -- simplified: past that cut short ("..."), not wrapped
-local function row_text(c, y, cols, texts, bold)
+local function row_text(c, y, cols, texts, bold, dx)
 	local function w(s)
 		return P.width(s, bold) * TEXT_MM
 	end
@@ -2411,7 +2421,7 @@ local function row_text(c, y, cols, texts, bold)
 	local least = 2
 	for i, t in ipairs(texts) do
 		local s = P.winansi(t)
-		local x, wd = cols[i][1], cols[i][2] - 1.5
+		local x, wd = cols[i][1] + (dx or 0), cols[i][2] - 1.5
 		if w(s) * least / TEXT_MM > wd then
 			repeat
 				s = s:sub(1, -2)
@@ -2453,18 +2463,22 @@ local function legend_layout()
 			lx1 = math.max(lx1, t[1] + P.width(P.winansi(t[3])) * t[4])
 		end
 	end
-	local gx, wide, n = LEGEND_X, LEGEND_W, job.legend_n
+	-- ([FP_PDF_LIST_COLUMNS] its scale as A4's at most, for its columns on
+	-- the listing pages)
+	local gx, wide, n = LEGEND_X, math.min(LEGEND_W, LEGEND_A4), job.legend_n
 	lg.f = math.max(MIN_MM / (TEXT_MM * n), math.min(1 / n, lx1 > lg.lx0 and
 			wide / (lx1 - lg.lx0) or math.huge))
 	-- The columns: rows down to the first that does not fit (room kept
 	-- under each for the markers' note, its four lines)
 	table.sort(zs, function(a, b) return a > b end)
-	local cont_top = PH - MARGIN - 8
+	-- (past page 1 two an A4 column, at A4's x, LN columns a sheet)
+	local cont_top = LH - MARGIN - 8
 	local function column(top)
 		local k = #lg.cols - 1
 		local c = k < 0 and {x = gx, y = LEGEND_TOP + 3, page = 0, h = LEGEND_TOP -
-				MARGIN - STRIP - 30} or {x = k % 2 == 0 and MARGIN + 5 or gx, y = cont_top,
-				page = math.floor(k / 2) + 1, h = cont_top - MARGIN - STRIP - 18}
+				MARGIN - STRIP - 30} or {x = 210 * (math.floor(k / 2) % LN) +
+				(k % 2 == 0 and MARGIN + 5 or 110), y = cont_top,
+				page = math.floor(k / (2 * LN)) + 1, h = cont_top - MARGIN - STRIP - 18}
 		c.top = top
 		lg.cols[#lg.cols + 1] = c
 		return c
@@ -2767,26 +2781,35 @@ local function paginate(rows, per)
 	end
 	return out
 end
+-- ([FP_PDF_LIST_COLUMNS] a sheet's columns, rows_list each, 210 mm apart)
 local function table_page(c, pg)
-	local y = TABLE_TOP
-	-- (A4's width on a larger page too: the columns')
-	local x0, x1 = MARGIN + 4, MARGIN + 186
-	for _, r in ipairs(pg.rows_list) do
-		if r.head then
-			c.fill_rgb(BLACK)
-			c.put(P.text(MARGIN + 5, y, 4, r.head, 0, nil, true))
-		elseif r.t then
-			-- (every other row banded, a rule under the column heads: a row
-			-- read across; a subheading neither)
-			if r.bold and not r.sub then
-				c.line(x0, y - 1.9, x1, y - 1.9, BLACK, 0.2)
-			elseif r.i and r.i % 2 == 0 then
-				band(c, x0, x1, y, ROW)
+	for k, list in ipairs(pg.rows_list) do
+		local y, dx = TABLE_TOP, 210 * (k - 1)
+		-- (A4's width on a larger page too: the columns')
+		local x0, x1 = MARGIN + 4 + dx, MARGIN + 186 + dx
+		for _, r in ipairs(list) do
+			if r.head then
+				c.fill_rgb(BLACK)
+				c.put(P.text(MARGIN + 5 + dx, y, 4, r.head, 0, nil, true))
+			elseif r.t then
+				-- (every other row banded, a rule under the column heads: a
+				-- row read across; a subheading neither)
+				if r.bold and not r.sub then
+					c.line(x0, y - 1.9, x1, y - 1.9, BLACK, 0.2)
+				elseif r.i and r.i % 2 == 0 then
+					band(c, x0, x1, y, ROW)
+				end
+				c.fill_rgb(BLACK)
+				row_text(c, y, r.cols, r.t, r.bold, dx)
 			end
-			c.fill_rgb(BLACK)
-			row_text(c, y, r.cols, r.t, r.bold)
+			y = y - ROW
 		end
-		y = y - ROW
+	end
+end
+-- (two columns' sheet split down its middle, its right half used)
+local function list_split(c, pg, right)
+	if right then
+		c.line(pg.w / 2, MARGIN + STRIP, pg.w / 2, pg.h - MARGIN, GREY, 0.25)
 	end
 end
 
@@ -2797,9 +2820,15 @@ local function draw_page(pg)
 		strip(c, pg, "Rooms" .. (job.elec_mode and " and legend" or ""))
 	elseif pg.kind == "legend" then
 		legend_page(c, pg)
+		local right
+		for _, col in ipairs(job.legend.cols) do
+			right = right or LN > 1 and col.page == pg.k and col.x > pg.w / 2
+		end
+		list_split(c, pg, right)
 		strip(c, pg, "Legend, continued")
 	elseif pg.kind == "table" then
 		table_page(c, pg)
+		list_split(c, pg, #pg.rows_list > 1)
 		strip(c, pg, "Boxes and runs")
 	else
 		local d = pg.d
@@ -3063,7 +3092,7 @@ local function plan_pages()
 		end
 		legend_layout()
 		for k = 1, job.legend.pages do
-			pages[#pages + 1] = {kind = "legend", k = k, w = PW, h = PH}
+			pages[#pages + 1] = {kind = "legend", k = k, w = LW, h = LH}
 		end
 		pages[#pages + 1] = ov
 	end
@@ -3086,13 +3115,17 @@ local function plan_pages()
 	-- then again with the boxes' pages moved on past them
 	if job.elec_mode then
 		local per = math.floor((TABLE_TOP - TABLE_BOTTOM) / ROW) + 1
-		local n, at0 = #paginate(table_rows(), per), #pages - #room_pages - (ov and 1 or 0)
+		-- ([FP_PDF_LIST_COLUMNS] LN columns of rows a page)
+		local n = math.ceil(#paginate(table_rows(), per) / LN)
+		local at0 = #pages - #room_pages - (ov and 1 or 0)
 		for k = 1, n do
-			table.insert(pages, at0 + k, {kind = "table", k = k, w = PW, h = PH})
+			table.insert(pages, at0 + k, {kind = "table", k = k, w = LW, h = LH,
+				rows_list = {}})
 		end
 		renumber()
 		for k, list in ipairs(paginate(table_rows(), per)) do
-			pages[at0 + k].rows_list = list
+			local l = pages[at0 + math.ceil(k / LN)].rows_list
+			l[#l + 1] = list
 		end
 	end
 	-- [FP_PDF_RUN_LABEL_FRAME] Each run's pages' drawings at a scale, plan
