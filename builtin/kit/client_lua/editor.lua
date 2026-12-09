@@ -120,7 +120,7 @@
 --   - the admin's: who is here, each "Builder: yes/no" to grant or take
 --     edit rights; ([KIT] stage 4c) the builders with the tools on, each
 --     in a colour: another's selection outlined in theirs with their name
---     over it, their cursor a cross (the builders' panel, below at the
+--     over it (the builders' panel, below at the
 --     left); "Save as start" (the bar, Running); the builds the last End
 --     discarded until the next Run: "Keep them", or "Choose..." a
 --     player's; "Always keep builds" (the game's settings window's Kit

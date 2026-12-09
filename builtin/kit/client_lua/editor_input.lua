@@ -2999,7 +2999,7 @@ local function draw_guide()
 end
 
 -- ---- Drawing: every entity a box, the selection yellow, gizmos, zones,
--- links, the cursor, the knob, the link being dragged, the builders
+-- links, the knob, the link being dragged, the builders
 -- [KIT] stage 4l: the links shown in play, for every player: drawn as in
 -- edit mode, lit 0.6 s as a signal passes
 local function draw_play_links()
