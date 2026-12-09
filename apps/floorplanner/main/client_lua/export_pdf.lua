@@ -2822,7 +2822,7 @@ local function draw_page(pg)
 		legend_page(c, pg)
 		local right
 		for _, col in ipairs(job.legend.cols) do
-			right = right or col.page == pg.k and col.x > pg.w / 2
+			right = right or LN > 1 and col.page == pg.k and col.x > pg.w / 2
 		end
 		list_split(c, pg, right)
 		strip(c, pg, "Legend, continued")
