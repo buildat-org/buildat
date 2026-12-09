@@ -222,7 +222,8 @@ function M.dialog_up()
 	return dialogs_up > 0
 end
 local function guard_dialog(root, on_changed)
-	local function picture()
+	-- laid: with the positions and sizes, which a layout moves
+	local function picture(laid)
 		local m = getmetatable(root)
 		if not m or m.dead or not m.unsafe then
 			return nil
@@ -233,13 +234,13 @@ local function guard_dialog(root, on_changed)
 			local rec = {t, tostring(e:IsVisible()),
 					string.format("%.3f", e:GetOpacity()), e:GetPriority(),
 					e:GetNumChildren(false)}
-			if depth >= 2 and e:GetName() ~= PICKER_LIST then
+			if laid and depth >= 2 and e:GetName() ~= PICKER_LIST then
 				-- The root fills the screen and the window is centred on
 				-- it: those two move with a resize, what is in them does not
 				local p = e:GetPosition()
 				rec[#rec + 1] = p.x .. "," .. p.y
 			end
-			if depth >= 1 then
+			if laid and depth >= 1 then
 				rec[#rec + 1] = e:GetWidth() .. "x" .. e:GetHeight()
 			end
 			if t == "Text" then
@@ -258,7 +259,12 @@ local function guard_dialog(root, on_changed)
 		walk(m.unsafe, 0)
 		return table.concat(out, "\n")
 	end
-	local seen = nil  -- the picture once laid out
+	-- The picture as built, again once laid out: a click before the third
+	-- frame (a drive's, at 1 fps in a window the desktop covers) was
+	-- refused for having none. The layout moves positions and sizes only:
+	-- the rest at frame 3 is still what was built
+	local built = picture(false)
+	local seen = picture(true)
 	local frames = 0
 	local sub = nil
 	local function stop()
@@ -271,15 +277,20 @@ local function guard_dialog(root, on_changed)
 		frames = frames + 1
 		-- Laid out by then: a layout settles in the first frame or two
 		if frames == 3 then
-			seen = picture()
-		elseif frames > 3 and picture() ~= seen then
+			seen = picture(true)
+			if picture(false) ~= built then
+				stop()
+				on_changed()
+			end
+		elseif frames > 3 and picture(true) ~= seen then
 			stop()
 			on_changed()
 		end
 	end)
 	return {
-		intact = function() return seen ~= nil and picture() == seen end,
+		intact = function() return seen ~= nil and picture(true) == seen end,
 		stop = stop,
+		frames = function() return frames end,
 	}
 end
 
@@ -382,30 +393,7 @@ local function ask_user(server, uri, entry, on_answer, suggested)
 			suggested or "")
 
 	local answered = false
-	local guard = guard_dialog(root, function()
-		-- Taken off the screen by something else (a screen drawn again
-		-- under it): the question is still the user's, so it is asked
-		-- again, not answered for them
-		local m, up = getmetatable(root), false
-		for _, e in ipairs(uistack.main.stack) do
-			up = up or e == root
-		end
-		if not up or not m or m.dead then
-			log:warning("The permission dialog for "..uri.." was taken "..
-					"down while it was up; asked again")
-			answered = true
-			dialogs_up = dialogs_up - 1
-			local waiting = asking[k]
-			asking[k] = nil
-			for _, f in ipairs(waiting) do
-				ask_user(server, uri, entry, f, suggested)
-			end
-			return
-		end
-		log:warning("The permission dialog for "..uri.." was changed "..
-				"while it was up; declined")
-		answer(false)
-	end)
+	local guard
 
 	-- not_now: closed by a tap off it, an answer for this request only;
 	-- nothing stored, the next one asks again
@@ -457,6 +445,31 @@ local function ask_user(server, uri, entry, on_answer, suggested)
 		if ui:GetElementAt(IntVector2(d:GetInt("X"), d:GetInt("Y")), true) == nil then
 			answer(false, true)
 		end
+	end)
+	-- Made once the dialog is whole: its picture as built is compared
+	guard = guard_dialog(root, function()
+		-- Taken off the screen by something else (a screen drawn again
+		-- under it): the question is still the user's, so it is asked
+		-- again, not answered for them
+		local m, up = getmetatable(root), false
+		for _, e in ipairs(uistack.main.stack) do
+			up = up or e == root
+		end
+		if not up or not m or m.dead then
+			log:warning("The permission dialog for "..uri.." was taken "..
+					"down while it was up; asked again")
+			answered = true
+			dialogs_up = dialogs_up - 1
+			local waiting = asking[k]
+			asking[k] = nil
+			for _, f in ipairs(waiting) do
+				ask_user(server, uri, entry, f, suggested)
+			end
+			return
+		end
+		log:warning("The permission dialog for "..uri.." was changed "..
+				"while it was up; declined")
+		answer(false)
 	end)
 end
 
@@ -510,6 +523,9 @@ function M.pick_export(accept, cb, dir, back, parts)
 		end
 		finished = true
 		dialogs_up = dialogs_up - 1
+		-- The checks read the frame: one before the third is an answer
+		-- before the guard's own snapshot
+		log:info("The file picker answered at frame " .. guard.frames())
 		if (name or to) and not guard.intact() then
 			log:warning("The file picker was changed while it was up; "..
 					"nothing picked")
