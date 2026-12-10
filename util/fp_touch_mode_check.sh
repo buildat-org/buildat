@@ -119,8 +119,9 @@ if touch:
     a(tap, *at(0.1, 0.1)); fr(10)
     a("event", "fp_touch_targets mark"); a("waitlog", r"\(mark\)", 10)
     # (off its middle, where its ceiling lamp is)
-    a(tap, *at(0.4, 0.6)); a("waitlog", r"fp shell: selected \d+ \(room\)", 10)
-    a("waitlog", "fp shell: the props pane", 10); fr(10)
+    # ([FP_TOUCH_SELECT] the tap's Properties, then the shell's selected line)
+    a(tap, *at(0.4, 0.6)); a("waitlog", "fp shell: the props pane", 10)
+    a("waitlog", r"fp shell: selected \d+ \(room\)", 10); fr(10)
     a("shot", "${OUT}/04_selected.png")
     dump("selected")
 json.dump(S, open(path, "w"), indent=0)
@@ -226,7 +227,7 @@ for l in page:
 mk = next(i for i, l in enumerate(page) if "touch targets (mark)" in l)
 sel = next((i for i in range(mk, len(page)) if re.search(r"fp shell: selected \d+ \(room\)", page[i])), None)
 assert sel is not None, "the room not selected by the tap"
-assert any("fp shell: the props pane" in l for l in page[sel:]), "no Properties pane after the selection"
+assert any("fp shell: the props pane" in l for l in page[mk:]), "no Properties pane after the selection"
 # The "..." menu shown once sized and placed, whole on the screen under the
 # header (the sweep of 2026-11-12: a frame of it at the top left first)
 mm = [list(map(int, m)) for m in re.findall(r"fp shell: the \.\.\. menu shown at (\d+) (\d+) (\d+) (\d+)",

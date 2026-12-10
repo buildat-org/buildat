@@ -9,7 +9,8 @@
 #     "Start editing" at the top right, the world all but its row;
 #   - [FP_TOUCH_MENU_LABEL] the touch bar's Cancel reads Menu, its tap the
 #     pause menu; Measure on: Cancel, its tap back to Select (Menu again);
-#   - a tap on J1: selected, the chip at the world's foot naming it;
+#   - a tap on J1: selected, its Details sheet ([FP_TOUCH_SELECT]); closed,
+#     the chip at the world's foot naming it;
 #   - its Details sheet (tall: the lower part; wide: the right half, the
 #     screen's foot either way): a swipe up scrolls it, X closes it; a swipe
 #     down on its head closes it; a tap on the world closes it and selects
@@ -33,7 +34,7 @@
 #     over a rotation and a height's change; another plan's and back: the
 #     plan's again;
 #   - J1 dragged back under where the sheet comes and tapped again (kept):
-#     Details move the view again; Electrical off closes the View sheet;
+#     its Details move the view again; Electrical off closes the View sheet;
 #   - 3D: a wall under the Details sheet: the view moved, the wall where it
 #     says; looking along the floor (pitch 5): turned, the camera kept.
 # Shots (KEEP_TMP=1 keeps them): <run>/bar.png chip.png details.png
@@ -229,18 +230,21 @@ b = esc_b("esc2")
 check(len(b) == 1 and b[0][1] == "Menu" and "Pause menu shown" not in text()[p:],
       "Cancel's tap: Select, Menu again, no pause menu")
 
-# A tap on J1: the chip
+# A tap on J1: its Details ([FP_TOUCH_SELECT]); closed, the chip
 w0 = where("w0")
 jx, jy = screen(w0["J1"], "v0")
-p = mark()
+p = p_tap = mark()
 mouse_tap(jx, jy)
 sel = wait_log(r"fp shell: selected (\d+) \(ebox\)", 10, p)[1]
+wait_log(r"fp shell: a tap selected %s \(ebox\): Properties" % sel, 10, p)
+sheet("Details", p)
+p = mark()
+send('tap Button "sheet close"')
 m = wait_log(r'fp shell: the chip "([^"]*)" at (\d+) (\d+) (\d+) (\d+)', 10, p)
 chip = [int(v) for v in m.groups()[1:]]
 print("J1 (%s) tapped at %d %d: the chip \"%s\" at %s" % (sel, jx, jy, m[1], chip))
 check("J1" in m[1] and "Junction box" in m[1], "the chip names J1")
 check(chip[1] + chip[3] <= H and chip[1] + chip[3] >= H - 20, "the chip at the world's foot")
-check("fp shell: the sheet" not in text()[p:], "no sheet for a tap")
 send("frames 5", "screenshot %s/chip.png" % out)
 
 # Details: placed, scrolled, closed by X, by a swipe down, by a tap on the world
@@ -256,7 +260,8 @@ if tall:
 else:
     check(d[0] >= W // 2 - 12 and d[1] >= BH, "wide: the right half, under the bar")
 mark()
-moved = last(r"fp shell: the view moved for the sheet: ([^\n]*)", p)
+# (the tap's sheet moved it)
+moved = last(r"fp shell: the view moved for the sheet: ([^\n]*)", p_tap)
 jd = screen(w0["J1"], "vd")
 print("J1 at", (jx, jy), "-> %s with the sheet up;" % (jd,), "moved:", moved and moved[1])
 if tall:
@@ -316,8 +321,6 @@ mouse_tap(*jr)
 send("frames 5")
 q = text()[p:mark()]
 check("fp shell: selected" not in q and "the chip hidden" not in q, "J1 tapped again at %s: kept" % (jr,))
-p = mark()
-send('tap Button "shell details"', "frames 10")
 d = sheet("Details", p)
 mark()
 moved = last(r"fp shell: the view moved for the sheet: ([^\n]*)", p)
@@ -511,7 +514,8 @@ send('tap Button "shell more"', "frames 5")
 send("event fp_elec view 3000 2250 %d select" % SPAN, "frames 10")
 jx, jy = screen(w0["J1"], "v1")
 mouse_tap(jx, jy)
-send("frames 5")
+# (its tap's Details closed)
+send("frames 5", 'tap Button "sheet close"', "frames 5")
 p = mark()
 corner("editing, bar", p)
 wait_log(r"fp shell: pixels: [^\n]*, the bar", 20, p)
@@ -579,8 +583,8 @@ send("frames 10", "screenshot %s/3d.png" % out, "event fp_view v3d")
 p = mark()
 mouse_tap(wx, wy + 3)
 wait_log(r"fp shell: selected \d+ \(wall\)", 10, p)
-p = mark()
-send('tap Button "shell details"', "frames 10")
+# (its tap's Details)
+send("frames 10")
 d = sheet("Details", p)
 mark()
 m = last(r"fp shell: the view moved for the sheet: (\d+) (\d+) to (\d+) (\d+)", p)
@@ -598,6 +602,12 @@ send("frames 5")
 q = text()[p:mark()]
 check("fp shell: selected" not in q and "the chip hidden" not in q,
       "3D: the wall where the view moved it")
+# (the re-tap's Details, if it was on the wall, closed)
+mark()
+if "fp shell: a tap selected" in text()[p:]:
+    p = mark()
+    send('tap Button "sheet close"')
+    wait_log(r"fp shell: the sheet closed \(X\)", 10, p)
 
 # 3D looking along the floor (pitch 5, the eye 1.6 m up): the wall low under
 # the sheet; the view turned, the camera where it was (not under the floor)
@@ -611,11 +621,9 @@ c0 = cam3("lo0")
 lx, ly = (W // 2, H * 6 // 10) if tall else (W * 62 // 100, H * 55 // 100)
 p = mark()
 mouse_tap(lx, ly)
-send("frames 5", "screenshot %s/3d_low.png" % out)
+send("frames 10", "screenshot %s/3d_low.png" % out)
 q = text()[p:mark()]
 check("fp shell: the chip hidden" not in q, "3D low: the wall tapped at %d %d" % (lx, ly))
-p = mark()
-send('tap Button "shell details"', "frames 10")
 d = sheet("Details", p)
 mark()
 m = last(r"fp shell: the view moved for the sheet: (\d+) (\d+) to (\d+) (\d+)", p)
