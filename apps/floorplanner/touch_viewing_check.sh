@@ -5,8 +5,9 @@
 # [FP_TOUCH_VIEWING] Viewing on a touchscreen (BUILDAT_TOUCH=1, fingers and
 # the mouse SDL makes of the first), native, on electrical_exist_check's
 # case, a phone in portrait (p412x900) and in landscape (l900x412):
-#   - the bar: 2D | 3D | Walk | Electrical, "..." and the corner button
-#     "Start editing" at the top right, the world all but its row;
+#   - the bar at the foot ([FP_VIEW_BAR]): the view's dropdown (3D and 2D
+#     picked in it), the mode's, "Picks: all", "..."; the corner button
+#     "Start editing" at the top right; the world all but the bar's row;
 #   - [FP_TOUCH_MENU_LABEL] the touch bar's Cancel reads Menu, its tap the
 #     pause menu; Measure on: Cancel, its tap back to Select (Menu again);
 #   - a tap on J1: selected, its Details sheet ([FP_TOUCH_SELECT]); closed,
@@ -17,7 +18,8 @@
 #     nothing else (J1 still, the chip back);
 #   - the View sheet ("..." View): its Legend tapped is viewing's own (the
 #     plan's el_labels unchanged at the server, this client's flipped);
-#   - the Filter sheet: Walls off, a tap on a wall (Electrical off)
+#   - the Filter sheet by Picks (its label following the filter, its tap
+#     again closing it): Walls off, a tap on a wall (Electrical off)
 #     selects nothing; on again, the same tap selects the wall;
 #   - Layouts, Circuits and Tools sheets from "..." (shots);
 #   - [FP_TOUCH_MENU_THROUGH] a run under "..."'s Circuits item (tapped
@@ -196,23 +198,35 @@ wv = world()
 hd = last(r'fp shell: the header: "([^"]*)", ([^\n]*), the empty part')
 c = [int(v) for v in last(r'fp shell: the corner "Start editing" at (\d+) (\d+) (\d+) (\d+)').groups()]
 print("the world", wv, "; the header:", hd[2], "; the corner", c)
-BH = wv[1]
-check(wv == [0, BH, W, H - BH] and 50 <= BH <= 70, "the world all but the bar's row")
-check(hd[2] == "2D | 3D | Walk | Electrical", "the bar's buttons: %s" % hd[2])
-check(c[0] + c[2] >= W - 12 and c[1] < BH, "the corner at the top right")
-more_b = [e for e in targets("bar") if e[0] == "Button" and e[1] == "..."]
-check(more_b and more_b[0][2] + more_b[0][4] <= c[0] and more_b[0][3] < BH, "... in the bar, left of the corner")
+# ([FP_VIEW_BAR] at the foot: the view's and the mode's dropdowns, Picks)
+BH = H - wv[3]
+check(wv == [0, 0, W, H - BH] and 50 <= BH <= 70, "the world all but the bar's row at the foot")
+check(hd[2] == "2D | Electrical | Picks: all", "the bar's buttons: %s" % hd[2])
+check(c[0] + c[2] >= W - 12 and c[1] < 20, "the corner at the top right")
+tb = targets("bar")
+more_b = [e for e in tb if e[0] == "Button" and e[1] == "..."]
+check(more_b and more_b[0][3] >= H - BH and more_b[0][2] + more_b[0][4] >= W - 20,
+      "... in the bar at its right")
+pk = [e for e in tb if e[1] in ("shell view", "shell bar mode", "Picks: all")]
+check(len(pk) == 3 and all(e[3] >= H - BH and e[5] >= 40 for e in pk), "the dropdowns and Picks in the bar: %s" % pk)
 send("screenshot %s/bar.png" % out)
+# The view's dropdown: 3D picked, 2D again
+for n in ["3D", "2D"]:
+    p = mark()
+    send('tap DropDownList "shell view"', "wait_log 3000 shell view open", "frames 3",
+         'tap Text "shell view: %s"' % n, "frames 10")
+    wait_log(r"fp shell: the header: [^\n]*lit %s\b" % n, 10, p)
 # [FP_TOUCH_MENU_LABEL] The touch bar's Cancel with nothing to cancel: Menu,
 # its tap the pause menu; Measure on: Cancel, its tap back to Select (a sheet
 # up hides the bar)
 def esc_b(tag):
     return [e for e in targets(tag) if e[0] == "Button" and e[1] in ("Menu", "Cancel") and
-            e[3] > BH]
+            e[3] < H - BH]
 def esc_tap(b):
     mouse_tap(b[0][2] + b[0][4] // 2, b[0][3] + b[0][5] // 2)
 b = esc_b("esc0")
-check(len(b) == 1 and b[0][1] == "Menu" and b[0][3] + b[0][5] >= H - 20, "the touch bar's Menu: %s" % b)
+check(len(b) == 1 and b[0][1] == "Menu" and H - BH - 20 <= b[0][3] + b[0][5] <= H - BH,
+      "the touch bar's Menu, over the bar: %s" % b)
 p = mark()
 esc_tap(b)
 wait_log("Pause menu shown", 10, p)
@@ -244,7 +258,7 @@ m = wait_log(r'fp shell: the chip "([^"]*)" at (\d+) (\d+) (\d+) (\d+)', 10, p)
 chip = [int(v) for v in m.groups()[1:]]
 print("J1 (%s) tapped at %d %d: the chip \"%s\" at %s" % (sel, jx, jy, m[1], chip))
 check("J1" in m[1] and "Junction box" in m[1], "the chip names J1")
-check(chip[1] + chip[3] <= H and chip[1] + chip[3] >= H - 20, "the chip at the world's foot")
+check(H - BH - 20 <= chip[1] + chip[3] <= H - BH, "the chip at the world's foot, over the bar")
 send("frames 5", "screenshot %s/chip.png" % out)
 
 # Details: placed, scrolled, closed by X, by a swipe down, by a tap on the world
@@ -254,7 +268,7 @@ wait_log("fp shell: the props sheet", 10, p)
 send("frames 10")
 d = sheet("Details", p)
 print("the Details sheet at", d)
-check(d[1] + d[3] <= H and d[1] + d[3] >= H - 12, "the sheet at the screen's foot")
+check(H - BH - 12 <= d[1] + d[3] <= H - BH, "the sheet over the bar at the foot")
 if tall:
     check(d[0] < 12 and d[2] > W - 24 and d[1] >= H * 0.4 - 2, "tall: the lower part, across")
 else:
@@ -265,11 +279,12 @@ moved = last(r"fp shell: the view moved for the sheet: ([^\n]*)", p_tap)
 jd = screen(w0["J1"], "vd")
 print("J1 at", (jx, jy), "-> %s with the sheet up;" % (jd,), "moved:", moved and moved[1])
 if tall:
-    check(moved and BH <= jd[1] <= d[1] - 40, "the view moved: J1 above the sheet")
+    check(moved and 0 <= jd[1] <= d[1] - 40, "the view moved: J1 above the sheet")
 else:
     check(not moved and jd[0] <= d[0] - 40, "J1 beside the sheet: the view not moved")
 send("screenshot %s/details.png" % out)
 # A Details check box tapped: nothing
+sx = d[0] + 12
 s0 = surface("sf0")
 p = mark()
 send('tap Button "Surface box*"', "sync 5000", "frames 5")
@@ -280,7 +295,6 @@ check(s0 == s1 and "the sheet closed" not in text()[p:], "Surface box unchanged 
 def fields(tag):
     return sorted(e[3] for e in targets(tag) if e[0] == "LineEdit" and e[2] >= d[0])
 f0 = fields("s0")
-sx = d[0] + 12
 drag(sx, d[1] + d[3] - 40, sx, d[1] + 70)
 f1 = fields("s1")
 print("Details' fields' tops before", f0[:3], "after a swipe up", f1[:3])
@@ -386,8 +400,8 @@ p = mark()
 send("window %d %d" % (W, H))
 r3 = sheet("View", p)
 print("the View sheet turned %s, 80 px shorter %s, back %s" % (r, r2, r3))
-check(r[1] + r[3] <= W and r2[1] + r2[3] <= H - 80 and r2[1] + r2[3] >= H - 92 and
-      r3[1] + r3[3] >= H - 12 and "the sheet closed" not in text()[p0:],
+check(r[1] + r[3] <= W and r2[1] + r2[3] <= H - 80 - BH and r2[1] + r2[3] >= H - 92 - BH and
+      r3[1] + r3[3] >= H - 12 - BH and "the sheet closed" not in text()[p0:],
       "the sheet kept over a rotation and a height's change, placed again")
 # Electrical off: the View sheet (Electrical's) closes with it
 p = mark()
@@ -398,16 +412,22 @@ wait_log(r"fp shell: the sheet closed \(no longer offered\)", 10, p)
 # Filter: Walls off, a wall's tap selects nothing; on, it selects the wall
 wx, wy = screen((3000, 4000), "vw")
 def filter_walls(state):
-    more("Filter", "filter")
+    # ([FP_VIEW_BAR] by the bar's Picks, its label following the filter;
+    # its tap again closes the sheet)
+    p = mark()
+    send('tap Button "shell picks"', "frames 10")
+    wait_log("fp shell: the filter sheet", 10, p)
+    sheet("Filter", p)
     p = mark()
     send('tap Button "Walls"')
     wait_log("fp select filter: walls " + state, 10, p)
+    wait_log("fp shell: Picks: " + ("all but walls" if state == "off" else "all"), 10, p)
     send("frames 5")
     if state == "off":
         send("screenshot %s/filter.png" % out)
     p = mark()
-    send('tap Button "sheet close"')
-    wait_log(r"fp shell: the sheet closed \(X\)", 10, p)
+    send('tap Button "shell picks"')
+    wait_log(r"fp shell: the sheet closed \(Picks\)", 10, p)
 filter_walls("off")
 p = mark()
 mouse_tap(wx, wy)
@@ -438,7 +458,7 @@ send('tap Button "shell more"', "frames 5")
 wait_log(r"fp shell: the \.\.\. menu shown at", 10, p)
 ci = [e for e in targets("mc") if e[0] == "Button" and e[1] == "Lists"]
 send('tap Button "shell more"', "frames 5")
-check(len(ci) == 1 and ci[0][3] > BH, "the ... menu's Lists over the world: %s" % ci)
+check(len(ci) == 1 and ci[0][3] + ci[0][5] < H - BH,"the ... menu's Lists over the world: %s" % ci)
 cx, cy = ci[0][2] + ci[0][4] // 2, ci[0][3] + ci[0][5] // 2
 # (the plan's 3000 7000, on the run, under it)
 mw = world()
@@ -484,7 +504,9 @@ check(fo != "LineEdit", "Circuits read-only: no field focused")
 # (the tabs scrolled back into the sheet first; a drag down unscrolled
 # would close it)
 if scrolled:
-    for _ in range(2):
+    for i in range(2):
+        if i and any(e[1] == "Sizes" and e[3] >= d[1] + 50 for e in targets("sz%d" % i)):
+            break
         drag(d[0] + 12, d[1] + 90, d[0] + 12, d[1] + d[3] - 40)
 send('tap Button "Sizes"', "frames 10")
 send("screenshot %s/sizes.png" % out)

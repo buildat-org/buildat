@@ -19,9 +19,10 @@
 --     field of view and the labels go by it (E.world_rect, pick.lua's
 --     screen_size). Over it only the plan's own and the tool's guide line.
 --   - The UI half: a header ("< <the pane's title>" for Back, the title
---     alone where Back goes nowhere, 2D | 3D | Walk with the one on lit,
---     "..."), the pane, the touch bar's buttons (Undo, Redo, Delete, Angle,
---     Use and Sit in Walk, Cancel) and a status line. The panes are the editor's
+--     alone where Back goes nowhere, the view's dropdown (2D, 3D, Walk),
+--     "..."), the pane, the touch bar's buttons (Undo, Redo, Delete, Picks
+--     with Select and Angle with another tool, Use and Sit in Walk,
+--     Cancel) and a status line; Angle in "..." too ([FP_VIEW_BAR]). The panes are the editor's
 --     windows: Tools (the toolbar less its views and Menu), Palette,
 --     Properties, Layouts, Lists (Electrical's, [FP_TOUCH_ELEC]) and a
 --     dialog (the colour picker, Replace, Fit to samples); "..." lists them
@@ -57,14 +58,16 @@
 --     for one without (a drag moves it), else the split as it was; Stop
 --     editing from Properties folds them away in viewing. A tap on the
 --     header's empty part (the grip) toggles the bar: the header's row
---     alone (Undo, 2D | 3D | Walk, Electrical), the world the rest, and
+--     alone (Undo, the view's and the mode's dropdowns, Picks with Select
+--     if it fits), the world the rest, and
 --     back to the last dragged split. Undo carries the count of the
 --     user's edits since editing began (init.lua's doc.edit_count).
 --   - The notices (notices.lua, [FP_NOTICES]): toasts at the world's top
 --     left, the first beside the corner button; edits' with Undo.
 --   - [FP_TOUCH_VIEWING] **Viewing** in the touch mode (SH.viewing): the
---     world all but a bar at the top (2D | 3D | Walk, Electrical, "...",
---     the corner button). A selection shows a chip at the world's foot:
+--     world all but a bar at the foot ([FP_VIEW_BAR]: the view's and the
+--     mode's dropdowns, "Picks: <kinds>" with Select, its tap the Filter
+--     sheet, "..."; the corner button at the top right). A selection shows a chip at the world's foot:
 --     its Properties' heading and two values, Details. A pane is a sheet
 --     over the world's lower part (a wide screen's handed half), as tall
 --     as it needs up to 60 % of the screen, a head with its title and X
@@ -93,7 +96,8 @@ SH.TOUCH = 48
 local PAD = 6
 local TITLES = {tools = "Tools", palette = "Palette", props = "Properties",
 	layouts = "Layouts", circuits = "Lists"}
-local PANES = {"tools", "palette", "props", "layouts", "circuits", "dialog"}
+local VIEWS = {{"2D", "2d"}, {"3D", "3d"}, {"Walk", "walk"}}
+local PANES = {"tools","palette", "props", "layouts", "circuits", "dialog"}
 -- (viewing's: "filter" is the props pane showing Select's filter)
 local SHEETS = {"props", "filter", "palette", "layouts", "circuits", "tools",
 	"dialog"}
@@ -179,7 +183,9 @@ local function sheet_rect()
 		w = math.floor(rw * SH.split.wide + 0.5)
 		x = SH.mode() == "lh" and 0 or rw - w
 	end
-	return {x + PAD, top + hh, w - 2 * PAD, rh - top - hh - PAD}
+	-- (above the bar at the foot, [FP_VIEW_BAR]; on a wide screen under the
+	-- corner button)
+	return {x + PAD, top + hh, w - 2 * PAD, rh - top - 2 * hh - PAD}
 end
 
 -- The world's and the UI half's rects ({x, y, w, h}, UI units), whether the
@@ -189,8 +195,9 @@ function SH.layout()
 	local r = magic.ui.root
 	local rw, rh = r.width, r.height
 	if SH.viewing() then
+		-- ([FP_VIEW_BAR] at the foot, as editing's bar on a tall screen)
 		local bh = SH.TOUCH + 2 * PAD
-		return {0, bh, rw, rh - bh}, {0, 0, rw, bh}, rh >= rw, 0
+		return {0, 0, rw, rh - bh}, {0, rh - bh, rw, bh}, rh >= rw, 0
 	end
 	if SH.bar then
 		local bh = SH.TOUCH + 2 * PAD
@@ -386,16 +393,55 @@ function SH.wrap(w, p)
 end
 panel.pane_wrap = SH.wrap
 
+local function angle_label()
+	return "Angle " .. (S.touch_angle and M.angle_text(S.angle) or "90 deg")
+end
+
+-- [FP_VIEW_BAR] Select's filter in short: "Picks: all", "Picks: walls,
+-- rooms"
+-- or "all but walls"; else the count on
+function SH.picks_label()
+	local f, on, off = M.sel_filter(), {}, {}
+	for _, k in ipairs(M.SEL_KINDS) do
+		local t = f[k[1]] and on or off
+		t[#t + 1] = k[2]:lower()
+	end
+	return "Picks: " .. (#off == 0 and "all" or #on == 0 and "nothing" or
+			#on <= 2 and table.concat(on, ", ") or
+			#off <= 2 and "all but " .. table.concat(off, ", ") or
+			#on .. " kinds")
+end
+
+-- Its tap: viewing's Filter sheet (up: closed); editing's Properties with
+-- the filter unfolded over the selection's
+function SH.picks()
+	if SH.viewing() then
+		if not SH.close("Picks") then
+			SH.show("filter")
+		end
+		return
+	end
+	local ids = {}
+	for id in pairs(S.sel) do ids[#ids + 1] = id end
+	table.sort(ids)
+	S.sel_filter_open = table.concat(ids, " ")
+	SH.bar = false
+	SH.show("props")
+	A.refresh()
+end
+
 -- "...": the panes and the pause menu, under the header at the UI half's
--- right (tick)
+-- right, above it at the screen's foot (tick)
 function SH.more()
 	if SH.more_w then
 		drop_more()
 		return
 	end
 	local e = {}
-	if SH.walk_more then
-		e[1] = {"Walk", function() M.pick_view("walk") end, S.view == "walk"}
+	-- ([FP_VIEW_BAR] editing's Angle, the foot's before)
+	if SH.on() then
+		e[1] = {angle_label(), function() S.touch_angle = not S.touch_angle end,
+			S.touch_angle}
 	end
 	for _, p in ipairs(SH.viewing() and SHEETS or PANES) do
 		if available(p) then
@@ -422,10 +468,6 @@ function SH.more()
 	end
 	SH.more_w = w
 	log:info("fp shell: the ... menu: " .. table.concat(names, ", "))
-end
-
-local function angle_label()
-	return "Angle " .. (S.touch_angle and M.angle_text(S.angle) or "90 deg")
 end
 
 -- The shell's window: the UI half's background, header, foot and status
@@ -484,12 +526,13 @@ function SH.build()
 	magic.SubscribeToEvent(SH.back_b, "Pressed", function()
 		SH.drag, SH.divider_moved = "back", nil
 	end)
-	SH.views_b = {}
-	for _, v in ipairs({{"2d", "2D"}, {"3d", "3D"}, {"walk", "Walk"}}) do
-		local b = panel.button(w, v[2], function() M.pick_view(v[1]) end)
-		b:SetName("shell view " .. v[1])
-		SH.views_b[#SH.views_b + 1] = {v = v[1], b = b, t = b:GetChild(0)}
-	end
+	local UU = require("buildat/extension/ui_utils")
+	-- [FP_VIEW_BAR] 2D / 3D / Walk one dropdown, as the mode's; Picks
+	SH.bar_view = UU.dropdown(w, VIEWS, S.view, M.pick_view,
+			{height = SH.TOUCH, name = "shell view"})
+	SH.bar_view_w = SH.bar_view.width
+	SH.picks_b = panel.button(w, SH.picks_label(), SH.picks)
+	SH.picks_b:SetName("shell picks")
 	SH.header_said, SH.title_set = nil, nil
 	SH.more_b = panel.button(w, "...", SH.more)
 	SH.more_b:SetName("shell more")
@@ -499,13 +542,15 @@ function SH.build()
 	SH.bar_undo:SetName("shell bar undo")
 	-- (a touch size tall, its rows too; narrowed by the bar from its
 	-- longest choice's width and 48 for the arrow)
-	SH.bar_mode = require("buildat/extension/ui_utils").dropdown(w, E.MODES,
+	SH.bar_mode = UU.dropdown(w, E.MODES,
 			S.mode, E.set_mode, {height = SH.TOUCH, name = "shell bar mode"})
 	SH.bar_mode_w = SH.bar_mode.width
-	-- (its arrow, ui_utils' "▼" after the shown choice, at the middle)
-	local arrow = SH.bar_mode:GetChild(1)
-	arrow:SetFixedHeight(arrow.minHeight)
-	arrow.verticalAlignment = magic.VA_CENTER
+	-- (their arrows, ui_utils' "▼" after the shown choice, at the middle)
+	for _, d in ipairs({SH.bar_mode, SH.bar_view}) do
+		local arrow = d:GetChild(1)
+		arrow:SetFixedHeight(arrow.minHeight)
+		arrow.verticalAlignment = magic.VA_CENTER
+	end
 	SH.empty = panel.label(w, "")
 	-- The foot: the touch bar's (editor.lua's build_toolbar off the shell)
 	SH.acts = {}
@@ -513,8 +558,14 @@ function SH.build()
 			{"undo", "Undo", function() E.doc.undo() end},
 			{"redo", "Redo", function() E.doc.redo() end},
 			{"delete", "Delete", function() A.delete_selected() end},
-			{"angle", angle_label(), function()
-				S.touch_angle = not S.touch_angle
+			-- ([FP_VIEW_BAR] Picks with Select, Angle with the rest; Angle in
+			-- "..." too)
+			{"picks", SH.picks_label(), function()
+				if S.tool == "select" then
+					SH.picks()
+				else
+					S.touch_angle = not S.touch_angle
+				end
 			end},
 			{"use", "Use", function() M.use_button() end},
 			{"sit", "Sit", function() M.sit() end},
@@ -522,7 +573,8 @@ function SH.build()
 		local b = panel.button(w, a[2], a[3])
 		b:SetName("shell " .. a[1])
 		SH.acts[#SH.acts + 1] = {b = b, t = b:GetChild(0),
-			use = a[1] == "use" or a[1] == "sit", esc = a[1] == "cancel"}
+			use = a[1] == "use" or a[1] == "sit", esc = a[1] == "cancel",
+			picks = a[1] == "picks"}
 	end
 	SH.status = panel.label(w, "")
 	SH.status_said = nil
@@ -547,6 +599,15 @@ local function place_shell()
 			-- (Cancel's width as Menu too: a flip moves nothing)
 			local s = a.t.text
 			a.t.text = "Cancel"
+			tw = math.max(tw, a.t.width)
+			a.t.text = s
+		elseif a.picks then
+			-- (Picks' or Angle's, as wide as the wider: a tool taken moves
+			-- nothing)
+			local s = a.t.text
+			a.t.text = SH.picks_label()
+			tw = a.t.width
+			a.t.text = angle_label()
 			tw = math.max(tw, a.t.width)
 			a.t.text = s
 		end
@@ -582,7 +643,7 @@ end
 
 -- The header: "< <title>" at the left, as wide as its text, the title cut
 -- to leave the rest their room; the row's empty part (gap) after it;
--- 2D | 3D | Walk and "..." at the right
+-- the view's dropdown and "..." at the right
 -- simplified: a header under about 340 UI px across (the corner button
 -- not counted; the back button and the grip keep a touch size) has the view buttons
 -- narrower than the touch size, not in a second row (Kit's)
@@ -600,16 +661,19 @@ local function place_header(t)
 	local bar = SH.bar and not vw
 	SH.more_b.visible, SH.bar_undo.visible, SH.bar_mode.visible = not bar, bar,
 			bar or vw
-	SH.walk_more = false
-	SH.views_b[3].b.visible = true
+	-- ([FP_VIEW_BAR] Picks with Select: viewing's always, the bar's if it
+	-- fits with the touch size kept)
+	SH.picks_b.visible = (bar or vw) and S.tool == "select"
 	if bar or vw then
 		SH.back_b.visible, SH.label.visible = false, false
 		SH.shown_title = ""
 		-- (narrowed as the views are, to leave the grip a touch target)
-		local bs, ws, need = {SH.views_b[1].b, SH.views_b[2].b,
-			SH.views_b[3].b, SH.bar_mode}, {}, 0
+		local bs, ws, need = {SH.bar_view, SH.bar_mode}, {}, 0
 		if bar then
 			table.insert(bs, 1, SH.bar_undo)
+		end
+		if SH.picks_b.visible then
+			bs[#bs + 1] = SH.picks_b
 		end
 		-- (short of room, less padding first, then under the touch size:
 		-- 412 px of a phone ran Walk into Electrical)
@@ -617,10 +681,17 @@ local function place_header(t)
 		-- a phone narrower than 412 px needs them
 		local room = (vw and x or right - T) - 2 * PAD
 		for _, lp in ipairs({{T, 16}, {T, 8}, {T, 2}, {0, 2}}) do
+			if lp[1] == 0 and bar and SH.picks_b.visible then
+				SH.picks_b.visible = false
+				bs[#bs] = nil
+				ws[#ws] = nil
+				lp = {T, 2}
+			end
 			need = 0
 			for i, b in ipairs(bs) do
-				-- (the mode's: its longest choice and the arrow's room)
+				-- (a dropdown's: its longest choice and the arrow's room)
 				local tw = b == SH.bar_mode and SH.bar_mode_w - 28 or
+						b == SH.bar_view and SH.bar_view_w - 28 or
 						b:GetChild(0).width
 				ws[i] = math.max(lp[1], tw + lp[2])
 				need = need + ws[i] + 4
@@ -641,39 +712,18 @@ local function place_header(t)
 		-- (the mode's arrow where it has its room; a phone's portrait 412 px
 		-- has not, and the choice's text ran under it)
 		SH.bar_mode:GetChild(1).visible = SH.bar_mode.width >= SH.bar_mode_w - 20
+		SH.bar_view:GetChild(1).visible = SH.bar_view.width >= SH.bar_view_w - 20
 		SH.gap = {x - 4, end_x}
 		return
 	end
-	-- (the back button's room and the grip's, [FP_TOUCH_EDIT])
-	local room = x - 2 * PAD - 2 * T - 8
-	-- Short of room, less padding first, then Walk into "...", then all
-	-- narrower than the touch size: the corner button left a landscape
-	-- phone's UI half 2D and 3D 39 px wide
-	local function fit(n, least, pad)
-		local ws, need = {}, 0
-		for i = 1, n do
-			ws[i] = math.max(least, SH.views_b[i].t.width + pad)
-			need = need + ws[i] + 4
-		end
-		return ws, need
-	end
-	local n, ws, need = 3
-	for _, try in ipairs({{3, 16}, {3, 8}, {3, 2}, {2, 16}, {2, 2}}) do
-		n = try[1]
-		ws, need = fit(n, T, try[2])
-		if need <= room then
-			break
-		end
-	end
-	SH.walk_more = n < 3
-	SH.views_b[3].b.visible = not SH.walk_more
-	local k = need > room and room / need or 1
-	for i = n, 1, -1 do
-		local bw = math.floor(ws[i] * k)
-		x = x - 4 - bw
-		SH.views_b[i].b:SetFixedSize(bw, T)
-		SH.views_b[i].b:SetPosition(x, PAD)
-	end
+	-- The view's dropdown left of "...", narrowed to leave the back button
+	-- and the grip their room ([FP_TOUCH_EDIT]): the corner button left a
+	-- landscape phone's UI half little
+	local bw = math.max(T, math.min(SH.bar_view_w, x - 2 * PAD - 2 * T - 12))
+	x = x - 4 - bw
+	SH.bar_view:SetFixedSize(bw, T)
+	SH.bar_view:SetPosition(x, PAD)
+	SH.bar_view:GetChild(1).visible = bw >= SH.bar_view_w - 20
 	-- (the title cut to leave the grip a touch target, [FP_TOUCH_EDIT])
 	local most, n = x - 4 - PAD - T, #t
 	local can = SH.back_to() ~= nil
@@ -1346,7 +1396,8 @@ local function view_tick(world, tops, pw, title)
 	local ch = T + 8
 	local cy = world[2] + world[4] - PAD - ch
 	-- (the touch bar over the chip)
-	local ty = (sel and -(PAD + ch + 4) or 0) - 8
+	-- (and both over the bar, [FP_VIEW_BAR])
+	local ty = (sel and -(PAD + ch + 4) or 0) - 8 - (root.height - world[4])
 	if tb and tb.position.y ~= ty then
 		tb:SetPosition(-8, ty)
 	end
@@ -1589,12 +1640,23 @@ function SH.tick()
 	end
 	-- (viewing's bar is as wide as the screen, whatever its height: a
 	-- phone's address bar shown or hidden)
+	-- ([FP_VIEW_BAR] Picks' label following the filter, shown with Select;
+	-- the foot's Angle with another tool)
+	local pk = SH.picks_label()
+	if SH.picks_b:GetChild(0).text ~= pk then
+		SH.picks_b:GetChild(0).text = pk
+		log:info("fp shell: " .. pk)
+	end
+	local fk = S.tool == "select" and pk or angle_label()
+	if SH.acts[4].t.text ~= fk then
+		SH.acts[4].t.text = fk
+	end
+	-- (the foot laid out for either: a tool taken lays nothing out again)
 	local lk = table.concat(ui, " ") .. " " .. SH.win.width .. " " ..
-			tostring(S.view == "walk") .. " " .. angle_label() ..
+			tostring(S.view == "walk") .. " " .. pk .. " " .. angle_label() ..
 			(vw and " " .. magic.ui.root.height or "")
 	if lk ~= SH.laid then
 		SH.laid = lk
-		SH.acts[4].t.text = angle_label()
 		place_shell()
 		if moving and SH.placed.w then
 			-- (a drag's step: the pane moved, made for its width once let go;
@@ -1649,37 +1711,34 @@ function SH.tick()
 	local hk = t .. "\0" .. tostring(S.view) .. "\0" .. ui[3] .. "\0" ..
 			tostring(SH.back_to()) .. "\0" .. tostring(SH.bar) .. "\0" ..
 			tostring(SH.corner_in_header()) .. "\0" .. undo .. "\0" ..
-			S.mode .. "\0" .. (moving and "" or table.concat(ui, " "))
+			S.mode .. "\0" .. pk .. "\0" .. tostring(S.tool == "select") .. "\0" ..
+			(moving and "" or table.concat(ui, " "))
 	if SH.title_set ~= hk then
 		SH.title_set = hk
 		place_header(t)
-		local names, lit_n = {}, "none"
-		local LIT, WHITE = magic.Color(1.0, 0.85, 0.3), magic.Color(1, 1, 1)
-		for _, e in ipairs(SH.views_b) do
-			local lit = S.view == e.v
-			e.t:SetColor(lit and LIT or WHITE)
-			-- (the view lit whether or not its button is in "...")
-			if e.b.visible then
-				names[#names + 1] = e.t.text
-			end
-			lit_n = lit and e.t.text or lit_n
+		-- (the view's and the mode's: the one shown, set here when not picked
+		-- in it; "lit" the view, and the mode past Floor)
+		local UU = require("buildat/extension/ui_utils")
+		UU.dropdown_set(SH.bar_view, S.view)
+		local lit_n = "none"
+		for _, v in ipairs(VIEWS) do
+			lit_n = v[2] == S.view and v[1] or lit_n
 		end
-		-- (the mode's: the one shown, set here when not picked in it)
-		local mi = 1
+		local names, mi = {lit_n}, 1
 		for i, m in ipairs(E.MODES) do
 			mi = m[2] == S.mode and i or mi
 		end
-		require("buildat/extension/ui_utils").dropdown_set(SH.bar_mode, S.mode)
+		UU.dropdown_set(SH.bar_mode, S.mode)
 		panel.dropdown_lit(SH.bar_mode, mi > 1 and mi or nil, "bar")
-		-- (walking with Walk in "...": "..." lit)
-		local wm = SH.walk_more and S.view == "walk"
-		SH.more_b:GetChild(0):SetColor(wm and LIT or WHITE)
 		if SH.bar and on or vw then
 			if not vw then
 				table.insert(names, 1, SH.bar_undo:GetChild(0).text)
 			end
 			names[#names + 1] = E.MODES[mi][1]
 			lit_n = lit_n .. (mi > 1 and " " .. E.MODES[mi][1] or "")
+			if SH.picks_b.visible then
+				names[#names + 1] = SH.picks_b:GetChild(0).text
+			end
 		end
 		local sc = magic.ui.scale
 		local hl = string.format("fp shell: the header: \"%s\", %s, the empty " ..
@@ -1705,7 +1764,9 @@ function SH.tick()
 		local r = magic.ui.root
 		local x = math.max(0, math.min(ui[1] + ui[3] - c.width - PAD,
 				r.width - c.width))
-		local y = math.max(0, math.min(ui[2] + PAD + SH.TOUCH, r.height - c.height))
+		-- ([FP_VIEW_BAR] above viewing's bar at the foot)
+		local y = ui[2] + PAD + SH.TOUCH
+		y = math.max(0, y + c.height > r.height and ui[2] - c.height or y)
 		if c.position.x ~= x or c.position.y ~= y then
 			c:SetPosition(x, y)
 		end
