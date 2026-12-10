@@ -31,7 +31,9 @@
 # warnings and legend; its get_derived (MCP) group_legend the legend's
 # lines. Shots (KEEP_TMP=1 keeps them): the panel before and after Keep,
 # SW W's two fields, the legend, SW E's group's name, the gang that
-# controls nothing.
+# controls nothing. [FP_MULTI_BOARD] Then an Annex building: automatic
+# letters from A in it, M2 kept there too with no warning, the legend by
+# building.
 #   apps/floorplanner/electrical_signal_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -185,6 +187,10 @@ C
 event fp_elec sigdump final
 event fp_elec export
 wait_log 10000 Exported to
+event fp_elec sigannex make
+wait_log 5000 fp elec: sigannex
+sync 5000
+event fp_elec sigannex log
 quit
 C
 } > "$t/cmds"
@@ -381,6 +387,17 @@ assert dv["group_legend"] == legend("imported"), (dv["group_legend"], legend("im
 assert sorted((g["letter"], g["kept"]) for g in dv["groups"]) == sorted(
 	(l.split(" ")[1], l.split(" ")[2] == "kept:") for l in dump("imported")
 	if l.startswith("group ")), dv["groups"]
+# [FP_MULTI_BOARD] An Annex building: its automatic letters from A again
+# (A2 keeps A off only in the first), M2 kept there too with no warning;
+# the legend by building
+ann = re.findall(r"fp elec sigannex: ([^\n]*)", log)
+assert ann and ann[-1] == "end", ann
+lg = [l[7:] for l in ann if l.startswith("legend ")]
+assert "fp elec: sigannex done" in log, "the annex"
+assert lg[:3] == ["Annex:", "A*: AL2 (ASW2)", "M2: AL1 (ASW1)"] and lg[3] == "Building:" and \
+	lg[4:] == legend("final"), (lg, legend("final"))
+assert sorted("warning " + l[8:] for l in ann if l.startswith("warning ")) == \
+	warnings("final"), (ann, warnings("final"))
 print("kept through a group added before it and its loads changed; typed, written "
 	"to a group, released; every group kept; A2 keeping A off; the legend sorted "
 	"and marked; the warnings; the refusals; two loads of one name; the gang trim; "

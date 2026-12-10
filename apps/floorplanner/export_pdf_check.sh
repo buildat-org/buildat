@@ -33,8 +33,10 @@
 # cell on part 2 in part 1's marker and its box table row, part 2's
 # marker to Hall A, no marker between HJ and SW H (one part); an L room
 # east of it (room 5) in three parts, its grid's fourth none of it; that short
-# run's labels level beside it; the legend (46 spare circuits) on page 1
-# and a page of its own. No text under 2 mm on any page (its em, and its
+# run's labels level beside it; the legend on page 1 alone, its circuits
+# ([FP_MULTI_BOARD]) the Boards section's: the board, its supply and its 50
+# circuits over table pages, on A3 Sparse in a landscape half.
+# No text under 2 mm on any page (its em, and its
 # width squeezed: defined at the test). The boxes' labels: none over
 # another, some moved off a text or a symbol (and then off every line
 # and word), the one far from its box (crowded outlets on the hall's
@@ -606,11 +608,14 @@ def table_groups(tab):
 	out, cur = {}, None
 	for ln in tab.split("\n"):
 		f = re.split(r"\s{2,}", ln.strip())
-		if f[0] in ("Boxes, by page and label", "Runs, by circuit"):
+		if f[0] in ("Boxes, by page and label", "Runs, by circuit", "Boards"):
 			cur = out.setdefault(f[0].split(",")[0], [])
 		elif cur is None or f[0] in ("", "Label", "From", "Boxes and runs") or \
 				f[0].startswith("pdf, "):
 			continue
+		# ([FP_MULTI_BOARD] a board's heading; its lines one field each)
+		elif cur is out.get("Boards") and not re.match(r"(.+: )?Board .*main fuse", f[0]):
+			cur[-1][1].append(f)
 		elif len(f) == 1:
 			cur.append([f[0], []])
 		else:
@@ -1413,9 +1418,16 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	rg = merged["Runs"]
 	nos = [int(re.match(r"(\d+): ", g)[1]) if g != "No circuit" else 99999 for g, _ in rg]
 	assert len(rg) > 5 and nos == sorted(nos), [g for g, _ in rg]
-	lg = re.sub(r"\s+", " ", idx + "".join(text(path, int(no)) for no in
-			re.findall(r"fp pdf: page (\d+) / \d+ legend", run)))
-	assert all(g in lg for g, _ in rg if g != "No circuit"), ([g for g, _ in rg], lg)
+	# [FP_MULTI_BOARD] The Boards section: the one board's heading, its
+	# supply, every circuit as the run table's subheadings write them; no
+	# circuit list in the legend
+	bd = merged["Boards"]
+	assert len(bd) == 1 and bd[0][0] == "Board 'Main board', main fuse 25 A" and \
+			bd[0][1][0] == ["Supply: Peer"], bd
+	bl = [f[0] for f in bd[0][1][1:]]
+	assert all(g in bl for g, _ in rg if g != "No circuit") and "50: Spare 50 (10 A, 1.5 mm2)" \
+			in bl, (bl, [g for g, _ in rg])
+	assert "Spare" not in idx, idx
 	lab = lambda s: s.split()[0] if re.match(AUTO, s) else s
 	key = lambda p: (int(p.split()[0][2:]), int(p.split()[1][1:]), p.split()[1][0]) if p != "-" \
 			else (99999,)
@@ -1436,7 +1448,9 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	for no in tnos:
 		ls = [ln.strip() for ln in text(path, no).split("\n") if ln.strip()]
 		if last:
-			assert ls[0].split()[0] in ("Boxes,", "Runs,", "Label", "From"), (no, ls[0])
+			# ([FP_MULTI_BOARD] the Boards table has no column heads: a board's
+			# heading "(continued)")
+			assert ls[0].split()[0] in ("Boxes,", "Runs,", "Label", "From", "Boards", "Board"), (no, ls[0])
 			assert ls[0].split()[0] not in ("Label", "From") or ls[1] in allsubs and \
 					ls[1] in (last + " (continued)", re.sub(r" \(continued\)$", "", ls[1])), (no, ls[1], last)
 		last = re.sub(r" \(continued\)$", "", [ln for ln in ls if ln in allsubs][-1])
@@ -1520,14 +1534,15 @@ for (path, n), run, name in zip(paths, runs, ("pdf-Ground_floor-plan.pdf",
 	print("  short run's labels beside it: %s" % [o[5] for o in near_t])
 	# The legend over page 1 and a page of its own (46 spare circuits), the
 	# markers' note after its last line
+	# ([FP_MULTI_BOARD] the circuits in the Boards section: the legend
+	# on page 1 alone)
 	leg = [int(m) for m in re.findall(r"fp pdf: page (\d+) / \d+ legend", run)]
-	assert leg == [2], leg
-	assert "Legend" in idx and "p.5 C3 2-K1" not in idx, idx
-	lt = text(path, leg[-1])
-	assert "Spare 50" in lt and "p.5 C3 2-K1: the run" in lt, lt
+	assert leg == [], leg
+	lt = ""
+	assert "Legend" in idx and "p.5 C3 2-K1: the run" in idx, idx
 	assert "4-*257: no label set, its circuit and the box's number in the plan" in \
-			re.sub(r"\s+", " ", lt), lt
-	print("  legend continued on page %d" % leg[-1])
+			re.sub(r"\s+", " ", idx), idx
+	print("  legend on page 1 alone")
 	# [FP_PDF_SIGNALS] The legend's notation and group lines (the groups'
 	# letters read there); on the room pages a run's control tokens alone
 	# on the line under its circuit and cable (the kitchen's three runs to
@@ -1863,13 +1878,14 @@ for (pa, ra), (pb, rb), land in (((p5, r5), (p6, r6), True), ((p10, runs[9]), (p
 	assert tn < len(list_nos(ra, "table")) and ln_ <= len(list_nos(ra, "legend")), (ln, list_nos(ra))
 	print("  %s: table pages %d, legend pages %d (A4's %d, %d), two columns, rows in order" % (
 			rb.split("\n")[0], tn, ln_, len(list_nos(ra, "table")), len(list_nos(ra, "legend"))))
-lg = list_nos(runs[11], "legend")
+# ([FP_MULTI_BOARD] the circuits the Boards table's now: its pages)
+lg = list_nos(runs[11], "table")
 assert lg, re.findall(r"fp pdf: page \d+ / \d+ \w+", runs[11])[:6]
 sz = sizes(a3s_path[0], lg)
 assert all(sz[no][0] == 1190.55 and sz[no][0] > sz[no][1] for no in lg), sz
 lt = table_text(a3s_path[0], lg, 1190.55 / 2)
-assert "Spare 50" in lt, lt
-print("  A3 Sparse: legend pages %s landscape, every word within its half" % lg)
+assert "50: Spare 50 (10 A, 1.5 mm2)" in lt and "Boards" in lt, lt
+print("  A3 Sparse: table pages %s landscape, the Boards section within its half" % lg)
 def by_room(rp):
 	out = {}
 	for k, (_, sc) in rp.items():
@@ -2068,7 +2084,7 @@ print("boxes of other rooms on a page: page %s, M edge drawn, M lone and M out n
 	"Bn on pages %s only" % (mp, bn))
 print("one size a circuit: the overview's marks (page %s); room 13's run labels %s" % (ov[1], rl))
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the legend continued, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's, the page size and fit dialog, Tight's in-between scales, two rooms on a page, the overview page"
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the Boards section, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's, the page size and fit dialog, Tight's in-between scales, two rooms on a page, the overview page"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
 	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png $t/dialog.png"

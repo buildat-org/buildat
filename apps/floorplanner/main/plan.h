@@ -694,11 +694,30 @@ struct Plan
 				return "A "+e.type+" has no field "+pair.first;
 			// simplified: the samples are one text, 4000 bytes or a
 			// hundred-odd samples; a list of their own is the upgrade
-			if(pair.second.size() > (ss_(f->name) == "samples" ?
-					4000 : MAX_STRING) ||
-					!valid_text(pair.second))
+			// ([FP_MULTI_BOARD] a board's notes: lines (\r\n and \r made
+			// \n) and tabs, 2000 bytes)
+			bool notes = ss_(f->name) == "notes";
+			ss_ v = pair.second, t;
+			if(notes){
+				ss_ n;
+				for(size_t i = 0; i < v.size(); i++){
+					if(v[i] == '\r' && i + 1 < v.size() && v[i + 1] == '\n')
+						continue;
+					n += v[i] == '\r' ? '\n' : v[i];
+				}
+				v = n;
+				if(v.size() > 2000)
+					return "A board's notes are 2000 bytes at most";
+			}
+			t = v;
+			if(notes)
+				for(char &c : t)
+					c = c == '\n' || c == '\t' ? ' ' : c;
+			if(v.size() > (ss_(f->name) == "samples" ?
+					4000 : notes ? 2000 : MAX_STRING) ||
+					!valid_text(t))
 				return e.type+"."+pair.first+" is not a valid text";
-			e.strs[f->name] = pair.second;
+			e.strs[f->name] = v;
 		}
 		for(auto &pair : in.lists){
 			const ListField *f = nullptr;
@@ -868,6 +887,14 @@ struct Plan
 				return "A circuit's board must be a board";
 			if((e.ints.at("kind") == 1) != (e.ints.at("section") == 4))
 				return "A data circuit is CAT5E, and only a data circuit";
+			// ([FP_MULTI_BOARD] moved onto a board it feeds, or one feeding it)
+			for(auto &pair : m_ents){
+				const Entity &o = pair.second;
+				if(o.type == "ebox" && o.ints.at("role") == EB_BOARD &&
+						!o.lists.at("supply").empty() &&
+						o.lists.at("supply")[0] == e.id && supply_cycle(o.id))
+					return "A board's supply would feed itself";
+			}
 			return check_circuit(e.id);
 		}
 		if(e.type == "erun"){
@@ -1070,8 +1097,51 @@ struct Plan
 	// Checked when the box changes, not when its wall or a cavity flag
 	// does, as an opening's fit: a wall's cavity turned off under a flush
 	// box is the user's to sort out
+	// [FP_MULTI_BOARD] A board's building, its layout's group (the facade's)
+	ss_ building_of(const Entity &b)
+	{
+		auto it = m_ents.find(b.ints.at("layout"));
+		return it == m_ents.end() ? "" : it->second.strs.at("group");
+	}
+	// Whether a board's supply chain (its circuit's board's, ...) comes
+	// back to it
+	bool supply_cycle(int32_t board)
+	{
+		set_<int32_t> seen;
+		for(int32_t b = board;;){
+			auto e = m_ents.find(b);
+			if(e == m_ents.end() || e->second.type != "ebox")
+				return false;
+			const sv_<int32_t> &s = e->second.lists.at("supply");
+			auto c = s.empty() ? m_ents.end() : m_ents.find(s[0]);
+			if(c == m_ents.end())
+				return false;
+			b = c->second.ints.at("board");
+			if(b == board)
+				return true;
+			if(!seen.insert(b).second)
+				return false;
+		}
+	}
 	ss_ check_ebox(const Entity &e)
 	{
+		// [FP_MULTI_BOARD]
+		const sv_<int32_t> &supply = e.lists.at("supply");
+		if(supply.size() > (e.ints.at("role") == EB_BOARD ? 1u : 0u))
+			return "A board's supply is one circuit at most, another box's none";
+		if(!supply.empty() && supply_cycle(e.id))
+			return "A board's supply would feed itself";
+		if(e.ints.at("role") == EB_BOARD){
+			ss_ g = building_of(e);
+			for(auto &pair : m_ents){
+				const Entity &o = pair.second;
+				if(o.type == "ebox" && o.id != e.id && o.ints.at("role") == EB_BOARD &&
+						o.ints.at("number") == e.ints.at("number") &&
+						building_of(o) == g)
+					return "Board "+itos(e.ints.at("number"))+
+							" is in this building already";
+			}
+		}
 		int32_t wall = e.ints.at("wall");
 		if(wall){
 			const Entity &a = m_ents[m_ents[wall].ints.at("a")];

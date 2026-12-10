@@ -369,7 +369,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		// [FP_CIRCUIT_LABELS] a circuit's wire size said once a sheet: 1
 		// on, 0 on every run
 		{"el_one_size", 0, 1, 1},
-		{"el_circuit", -2, 999, 0},
+		// ([FP_MULTI_BOARD] 1..999 the circuits numbered so, over 1000 the
+		// one circuit of id - 1000)
+		{"el_circuit", -2, INT32_MAX, 0},
 		// Existing parts (a renovation's): 0 drawn as the rest, 1 grey, 2
 		// hidden (existing boxes and fully existing runs)
 		{"el_exist", 0, 2, 1},
@@ -573,6 +575,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		// [FP_LAMP_SYM_CHOICE] A ceiling or wall lamp box's symbol: 0 the
 		// lamp point (kruunu-, seinävalopiste), 1 the lamp (valaisin)
 		{"lamp_sym", 0, 1, 0},
+		// [FP_MULTI_BOARD] A board's number, the "<board>.<circuit>" of its
+		// circuits' labels where its building has more boards
+		{"number", 1, 999, 1},
 	}, {
 		{"name", ""},              // a board's, an equipment box's name
 		// [FP_BOX_LABEL] What is written in it (K1), the electrical view's
@@ -584,6 +589,8 @@ static const sv_<TypeSchema> SCHEMA = {
 		// [FP_EQUIP_CODE] An equipment box's letter code drawn in its
 		// symbol ("PK" a washing machine), up to 2 characters
 		{"code", ""},
+		// [FP_MULTI_BOARD] A board's notes, lines (its feeder, its circuits)
+		{"notes", ""},
 	}, []{
 		sv_<ListField> l;
 		for(const ss_ &n : EB_CONTROLS)
@@ -591,6 +598,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		l.push_back({"mode", nullptr, OnDelete::None, 0});
 		l.push_back({"order", nullptr, OnDelete::None, 0});
 		l.push_back({"lamps", "instance", OnDelete::Remove, 0});
+		// [FP_MULTI_BOARD] A board's supply: none a peer board, else the
+		// circuit feeding it (a sub board)
+		l.push_back({"supply", "circuit", OnDelete::Remove, 0});
 		return l;
 	}()},
 	// A final circuit: its board and number there, power (0) or data, its
@@ -2733,6 +2743,43 @@ struct Module: public interface::Module
 			f.ents.clear();
 			for(auto &pair : ents)
 				f.ents.push_back(pair.second);
+		}
+		// [FP_MULTI_BOARD] A board whose number another of its building's
+		// has renumbered the lowest free in its building, logged; the View
+		// panel's one-circuit filter (an old id) back to all
+		{
+			std::map<int32_t, ss_> group;
+			for(const Entity &e : f.ents)
+				if(e.type == "layout" && e.strs.count("group"))
+					group[e.id] = e.strs.at("group");
+			auto iv = [](const Entity &e, const char *k){
+				auto it = e.ints.find(k);
+				return it == e.ints.end() ? 1 : it->second;
+			};
+			// (each building's numbers, the lowest free one its clash's)
+			std::set<std::pair<ss_, int32_t>> taken, seen;
+			for(const Entity &e : f.ents)
+				if(e.type == "ebox" && iv(e, "role") == EB_BOARD)
+					taken.insert({group[iv(e, "layout")], iv(e, "number")});
+			for(Entity &e : f.ents){
+				if(e.type == "settings" && e.ints.count("el_circuit") &&
+						iv(e, "el_circuit") > 999)
+					e.ints["el_circuit"] = 0;
+				if(e.type != "ebox" || iv(e, "role") != EB_BOARD)
+					continue;
+				const ss_ &g = group[iv(e, "layout")];
+				int32_t n = iv(e, "number");
+				if(!seen.insert({g, n}).second){
+					int32_t k = 1;
+					while(taken.count({g, k}))
+						k++;
+					log_i(MODULE, "Import: board %i's number %i taken in its "
+							"building, made %i", e.id, n, k);
+					e.ints["number"] = k;
+					taken.insert({g, k});
+					seen.insert({g, k});
+				}
+			}
 		}
 		// The ops: every entity made, and then its references set, since
 		// apply() resolves a placeholder when it meets it. The file's ids

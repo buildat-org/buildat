@@ -443,6 +443,8 @@ local function elec_at(n, ck)
 		-- "S(A) 2T(B)" under them, the legend's notation and group lines
 		over.el_circuit, over.el_warn, over.el_labels = 0, 0, 2 + 4 + 128
 		over.el_signals = true
+		-- ([FP_MULTI_BOARD] the circuits listed by board: the Boards table)
+		over.el_no_circuits = true
 		-- (its lines wrapped to a column's width at the text's size, A4's
 		-- at most: [FP_PDF_LIST_COLUMNS] its columns in a half)
 		over.el_legend_w = math.min(LEGEND_W, LEGEND_A4) * n
@@ -2668,6 +2670,50 @@ local function table_rows()
 	-- ([FP_PDF_TABLE_GROUPS] by page in drawing order, a subheading each,
 	-- on none last; in a page by label, set ones first, then auto ones,
 	-- then by name)
+	-- [FP_MULTI_BOARD] **The boards**, by building then number, each its
+	-- heading (its building where boards are in several, its number where
+	-- its building has more), its supply, its notes wrapped, its circuits
+	-- simplified: the circuits black, not in their colours; a note's line
+	-- wrapped at 100 characters
+	local pre = el.board_prefixes(d.ents)
+	local bs = {}
+	for _, b in ipairs(d.of_type("ebox")) do
+		if b.ints.role == el.ROLE.board then
+			bs[#bs + 1] = b
+		end
+	end
+	table.sort(bs, function(a, b)
+		local ga, gb = pre.bld[a.id], pre.bld[b.id]
+		if ga ~= gb then
+			return ga < gb
+		end
+		return a.ints.number ~= b.ints.number and a.ints.number < b.ints.number or
+				a.ints.number == b.ints.number and a.id < b.id
+	end)
+	rows[#rows + 1] = {cols = SUB_COLS, bold = true, head = "Boards"}
+	local cs = E.elec_circuits()
+	for _, b in ipairs(bs) do
+		group((pre.many and pre.bld[b.id] .. ": " or "") .. "Board " ..
+				(pre[b.id] ~= "" and b.ints.number .. " " or "") .. "'" .. b.strs.name ..
+				"', main fuse " .. b.ints.fuse .. " A")
+		local s = d.ents[b.lists.supply[1] or 0]
+		row(SUB_COLS, {"Supply: " .. (s and "circuit " .. el.circuit_ref(d.ents, s) or "Peer")})
+		local notes = b.strs.notes or ""
+		for l in (notes ~= "" and notes .. "\n" or ""):gmatch("(.-)\n") do
+			repeat
+				local cut = #l > 100 and (l:sub(1, 100):match("^.*() ") or 101) or #l + 1
+				-- (plain text: no band)
+				rows[#rows + 1] = {cols = SUB_COLS, sec = heads, grp = sub, t = {l:sub(1, cut - 1)}}
+				l = l:sub(cut):gsub("^ ", "")
+			until l == ""
+		end
+		for _, c in ipairs(cs) do
+			if c.ints.board == b.id then
+				row(SUB_COLS, {E.circuit_text(c, true)})
+			end
+		end
+	end
+	rows[#rows + 1] = {gap = true}
 	rows[#rows + 1] = {cols = BOX_COLS, bold = true, head = "Boxes, by page and label"}
 	rows[#rows + 1] = {cols = BOX_COLS, bold = true, t = BOX_HEADS}
 	heads = rows[#rows]
@@ -2713,7 +2759,7 @@ local function table_rows()
 		local p1, r1, c1 = place_key(e.ints.a)
 		local p2, r2, c2 = place_key(e.ints.b)
 		runs[#runs + 1] = {e = e, c = c, r = der.runs[id], id = id,
-			k = {c and c.ints.number or math.huge, c and c.id or math.huge, p1, r1, c1, p2,
+			k = {c and E.circuit_key(c) or math.huge, c and c.id or math.huge, p1, r1, c1, p2,
 			r2, c2}}
 	end
 	table.sort(runs, by_key)

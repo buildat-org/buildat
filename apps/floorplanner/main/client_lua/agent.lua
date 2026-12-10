@@ -48,6 +48,12 @@ end
 local function derived()
 	local d = doc()
 	local der = E.elec_derived()
+	-- ([FP_MULTI_BOARD] a circuit's number, "2.3" where its building has
+	-- more boards, its building first where the plan has more)
+	local function label(c)
+		local l = el.circuit_ref(d.ents, c)
+		return l:find("[%. ]") and l or c.ints.number
+	end
 	local out = {rooms = {}, electrical = {runs = {}, boxes = {}, groups = {},
 			warnings = {}}}
 	for _, r in ipairs(d.of_type("room")) do
@@ -61,7 +67,7 @@ local function derived()
 		local e = d.ents[id]
 		local c = d.ents[e.ints.circuit]
 		o.runs[#o.runs + 1] = {id = id, name = el.box_name(d.ents, e.ints.a) ..
-				" - " .. el.box_name(d.ents, e.ints.b), circuit = c and c.ints.number,
+				" - " .. el.box_name(d.ents, e.ints.b), circuit = c and label(c),
 				conductors = el.items_short(r.items, der), text = r.text,
 				count = r.count, cable = r.cable, buy_cable = r.buy_cable,
 				section = r.section, conduit = r.conduit, length_mm = round(r.len),
@@ -76,7 +82,7 @@ local function derived()
 	for _, g in ipairs(der.groups) do
 		local c = d.ents[g.circuit]
 		o.groups[#o.groups + 1] = {name = g.name, letter = g.letter,
-				kept = not g.auto, circuit = c and c.ints.number, chain = g.chain,
+				kept = not g.auto, circuit = c and label(c), chain = g.chain,
 				loads = g.loads}
 	end
 	-- [FP_EL_SIGNAL_NAMES] The legend's group lines, as it draws them
