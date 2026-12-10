@@ -5598,7 +5598,8 @@ do
 	-- [FP_TOUCH_SELECT] Whether a drag on t (a press target) is the one on
 	-- nothing, the view's: viewing, anything; in Electrical, the building's
 	-- parts (its boxes and runs move)
-	M.FIXED_IN_ELEC = {room = true, wall = true, node = true, instance = true}
+	M.FIXED_IN_ELEC = {room = true, wall = true, node = true, instance = true,
+		image = true, roof = true}
 	function M.fixed(t)
 		return not doc.can("edit") or S.electrical and M.FIXED_IN_ELEC[t.kind]
 	end
@@ -5706,7 +5707,10 @@ do
 		-- A registered tool's own: {update(d), finish(d)}, or nil
 		local tl = E.tools[S.tool]
 		if tl and tl.drag then
-			S.drag = tl.drag()
+			-- ([FP_TOUCH_SELECT] an editing tool's: none viewing, nor in
+			-- Electrical; Measure's always)
+			S.drag = (tl.viewer_ok or doc.can("edit") and not S.electrical) and
+					tl.drag() or nil
 			return
 		end
 		-- [FP_TOUCH_SELECT] Viewing, a drag on the selection or its grip is
@@ -6105,6 +6109,11 @@ do
 					end
 				end
 				M.group_whole(S.sel)
+				local n = 0
+				for _ in pairs(S.sel) do
+					n = n + 1
+				end
+				log:info("fp editor: a box selected " .. n)
 			end
 			refresh_panels()
 		elseif d.finish then
@@ -6881,7 +6890,7 @@ do
 		-- drag is its footprint's. ([KIT_PHONE_EDITING] The touch mode's left
 		-- button is a finger.)
 		if (S.touch or M.sh.on()) and S.press and not S.drag and
-				S.tool ~= "box" and
+				(S.tool ~= "box" or sel_count() > 0) and
 				geom.len(x - S.press.mx, y - S.press.my) > M.px(DRAG_PX) then
 			local t = S.press.target
 			-- ([FP_TOUCH_SELECT] viewing, the selection too: nothing moves)
@@ -7910,11 +7919,12 @@ local function world_label(x_mm, y_mm, z_mm, text, col)
 	-- ([FP_TOUCH_SELECT] a selected room's in the selection's amber)
 	-- (by value: a call's Color is its own)
 	col = col or WHITE
-	local ck = string.format("%.2f %.2f %.2f", col.r, col.g, col.b)
-	if M.label_cols[label_i] ~= ck then
-		M.label_cols[label_i] = ck
+	local c = M.label_cols[label_i]
+	if not c or c[1] ~= col.r or c[2] ~= col.g or c[3] ~= col.b then
+		M.label_cols[label_i] = {col.r, col.g, col.b}
 		t:SetColor(col)
-		log:info("fp editor: a label in " .. ck .. ": " .. text:match("^[^\n]*"))
+		log:info(string.format("fp editor: a label in %.2f %.2f %.2f: %s", col.r,
+				col.g, col.b, text:match("^[^\n]*")))
 	end
 	t.visible = true
 	local root = magic.ui.root

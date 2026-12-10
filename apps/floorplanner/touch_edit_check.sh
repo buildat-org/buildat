@@ -49,7 +49,10 @@
 #     (its name's label amber), a drag on it then moves the view, not it; a
 #     tap on a voxel volume opens Properties; editing on the bar: the
 #     volume's tap keeps the bar, the room's opens Properties; Electrical:
-#     a drag on the selected room moves the view, its Floor cavity changes.
+#     a drag on the selected room moves the view, its Floor cavity changes
+#     (J1, a box, still moves in Electrical: above); a mouse (d1200x800):
+#     editing, Floor, a drag on the selected room moves it; viewing, a drag
+#     on it selects by a box and moves nothing.
 # Shots (KEEP_TMP=1 keeps them): <run>/viewing.png, editing.png, bar.png,
 # room_selected.png, room_editing.png.
 #   apps/floorplanner/touch_edit_check.sh [p412x900 l900x412]
@@ -58,10 +61,12 @@ set -u
 here=$(cd "$(dirname "$0")/../.." && pwd)
 [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
 check_tmp fp_touch_edit; t=$CHECK_TMP
-for r in ${*:-p412x900 l900x412}; do
+for r in ${*:-p412x900 l900x412 d1200x800}; do
 	mkdir -p "$t/$r"
 	mkfifo "$t/$r/fifo"
-	BUILDAT_TOUCH=1 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=touchedit timeout 300 \
+	# (d<w>x<h>: a mouse, the desktop's layout: [FP_TOUCH_SELECT]'s drags only)
+	touch=1; [ "${r#d}" != "$r" ] && touch=0
+	BUILDAT_TOUCH=$touch BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=touchedit timeout 300 \
 		"$here/Build/bin/buildat" -o launch_ui=launch_menu -w "${r#?}" -u 1 -l 3 \
 		-o sound_mute=1 -C "$t/$r/c" -D "$t/$r/u" -a app/floorplanner/play -c - \
 		> "$t/$r/f.log" 2>&1 < "$t/$r/fifo" &
@@ -158,6 +163,52 @@ def screen(p, tag):
 
 send("wait_log 60000 Entered the plan", "frames 5")
 wait_log(": Entered the plan", 120)
+if run.startswith("d"):
+    # [FP_TOUCH_SELECT] A mouse: editing, Electrical off, a drag on the
+    # selected room moves it; viewing, a drag on it is a box's selection
+    W, H = [int(v) for v in run[1:].split("x")]
+    def at(pt, tag):
+        cx, cz, span = view(tag)
+        k = span / H
+        return round(W / 2 + (pt[0] - cx) / k), round(H / 2 - (pt[1] - cz) / k)
+    def mdrag(x0, y0, x1, y1):
+        send("mouse_pos %d %d" % (x0, y0), "frames 2", "mouse_down left", "frames 2")
+        for i in range(1, 11):
+            send("mouse_pos %d %d" % (x0 + (x1 - x0) * i // 10, y0 + (y1 - y0) * i // 10),
+                 "frames 1")
+        send("frames 3", "mouse_up left", "frames 5")
+    def mode(m, priv):
+        p = mark()
+        send('click DropDownList "fp_mode"', "wait_log 3000 fp_mode open", "frames 3",
+             'click Text "fp_mode: %s"' % m)
+        wait_log(r"Privileges: [^\n]*" + priv, 20, p)
+        send("frames 5")
+    mode("Editing", r"\bedit\b")
+    send("event fp_room 0 0 6000 4000", "sync 5000",
+         "event fp_elec view 3000 2000 8000 select", "event fp_elec electrical 0", "frames 10")
+    RP = (2400, 2600)
+    x, y = at(RP, "d0")
+    p = mark()
+    send("mouse_pos %d %d" % (x, y), "frames 2", "mouse_down left", "frames 2",
+         "mouse_up left", "frames 5")
+    mdrag(x, y, x + 50, y)
+    m = wait_log(r"fp edit line: (Moved [^\n]*)", 10, p)
+    print("Floor, editing, a drag on the selected room:", m[1])
+    mode("Viewing", "can_edit manage")
+    x, y = at(RP, "d1")
+    send("mouse_pos %d %d" % (x, y), "frames 2", "mouse_down left", "frames 2",
+         "mouse_up left", "frames 5")
+    v0 = view("d2")
+    p = mark()
+    mdrag(x, y, x + 60, y + 40)
+    m = wait_log(r"fp editor: a box selected (\d+)", 10, p)
+    send("sync 5000", "frames 5")
+    q = text()[p:]
+    print("viewing, a mouse's drag on the selected room: a box selected", m[1])
+    check("fp edit line" not in q and view("d3") == v0,
+          "viewing: the mouse's drag on the room a box's selection, nothing moved")
+    send("quit")
+    sys.exit(0)
 # Viewing: the corner button, then editing with nothing selected (the split)
 send("frames 5")
 c0 = corner(0)
