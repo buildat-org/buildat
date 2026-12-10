@@ -182,9 +182,11 @@ local function sheet_rect()
 	else
 		w = math.floor(rw * SH.split.wide + 0.5)
 		x = SH.mode() == "lh" and 0 or rw - w
+		-- (under the corner button at the top right; the left half's to the
+		-- top)
+		top = x == 0 and 0 or hh
 	end
-	-- (above the bar at the foot, [FP_VIEW_BAR]; on a wide screen under the
-	-- corner button)
+	-- (above the bar at the foot, [FP_VIEW_BAR])
 	return {x + PAD, top + hh, w - 2 * PAD, rh - top - 2 * hh - PAD}
 end
 
@@ -399,24 +401,31 @@ end
 
 -- [FP_VIEW_BAR] Select's filter in short: "Picks: all", "Picks: walls,
 -- rooms"
--- or "all but walls"; else the count on
-function SH.picks_label()
+-- or "all but walls"; else the count on. Shorter for a narrow bar: short
+-- 1 the count for a list of names, 2 "Picks" alone
+function SH.picks_label(short)
+	if short == 2 then
+		return "Picks"
+	end
 	local f, on, off = M.sel_filter(), {}, {}
 	for _, k in ipairs(M.SEL_KINDS) do
 		local t = f[k[1]] and on or off
 		t[#t + 1] = k[2]:lower()
 	end
 	return "Picks: " .. (#off == 0 and "all" or #on == 0 and "nothing" or
-			#on <= 2 and table.concat(on, ", ") or
-			#off <= 2 and "all but " .. table.concat(off, ", ") or
+			short ~= 1 and #on <= 2 and table.concat(on, ", ") or
+			short ~= 1 and #off <= 2 and "all but " .. table.concat(off, ", ") or
 			#on .. " kinds")
 end
 
--- Its tap: viewing's Filter sheet (up: closed); editing's Properties with
--- the filter unfolded over the selection's
+-- Its tap: viewing's Filter sheet (up: closed; another up: the Filter in
+-- its place); editing's Properties with the filter unfolded over the
+-- selection's
 function SH.picks()
 	if SH.viewing() then
-		if not SH.close("Picks") then
+		if SH.sheet == "filter" then
+			SH.close("Picks")
+		else
 			SH.show("filter")
 		end
 		return
@@ -675,17 +684,22 @@ local function place_header(t)
 		if SH.picks_b.visible then
 			bs[#bs + 1] = SH.picks_b
 		end
-		-- (short of room, less padding first, then under the touch size:
-		-- 412 px of a phone ran Walk into Electrical)
+		-- (short of room, less padding first, then Picks' label shorter
+		-- (the bar's: then none), then under the touch size: 412 px of a
+		-- phone ran Walk into Electrical)
 		-- simplified: past that the labels overlap; shorter ones (Elec.) if
-		-- a phone narrower than 412 px needs them
+		-- a phone narrower than 360 px needs them
 		local room = (vw and x or right - T) - 2 * PAD
-		for _, lp in ipairs({{T, 16}, {T, 8}, {T, 2}, {0, 2}}) do
-			if lp[1] == 0 and bar and SH.picks_b.visible then
+		local has = SH.picks_b.visible
+		local passes = {{T, 16, 0}, {T, 8, 0}, {T, 2, 0}, {T, 2, 1}, {T, 2, 2}}
+		passes[#passes + 1] = bar and {T, 2, "none"} or nil
+		passes[#passes + 1] = {0, 2, bar and "none" or 2}
+		for _, lp in ipairs(passes) do
+			if has and lp[3] == "none" and SH.picks_b.visible then
 				SH.picks_b.visible = false
-				bs[#bs] = nil
-				ws[#ws] = nil
-				lp = {T, 2}
+				bs[#bs], ws[#ws] = nil, nil
+			elseif has and lp[3] ~= "none" then
+				SH.picks_b:GetChild(0).text = SH.picks_label(lp[3])
 			end
 			need = 0
 			for i, b in ipairs(bs) do
@@ -1643,8 +1657,9 @@ function SH.tick()
 	-- ([FP_VIEW_BAR] Picks' label following the filter, shown with Select;
 	-- the foot's Angle with another tool)
 	local pk = SH.picks_label()
-	if SH.picks_b:GetChild(0).text ~= pk then
-		SH.picks_b:GetChild(0).text = pk
+	-- (the bar's set by place_header, shorter where short of room)
+	if SH.picks_said ~= pk then
+		SH.picks_said = pk
 		log:info("fp shell: " .. pk)
 	end
 	local fk = S.tool == "select" and pk or angle_label()

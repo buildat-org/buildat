@@ -124,6 +124,8 @@ if touch:
     a("waitlog", r"fp shell: selected \d+ \(room\)", 10); fr(10)
     a("shot", "${OUT}/04_selected.png")
     dump("selected")
+    # ([FP_VIEW_BAR] the foot's Picks: Properties, the filter unfolded)
+    a(tap, "Button", "Picks: all"); a("waitlog", "fp select filter header: open", 10); fr(5)
 json.dump(S, open(path, "w"), indent=0)
 PY
 	echo "fp_touch_mode: $r"
@@ -211,11 +213,16 @@ for l in page:
     if m:
         got = set(re.findall(r'(?:Button|DropDownList) "(shell view|\.\.\.)"', m[2]))
         assert got == {"shell view", "..."}, f"the header's targets in {m[1]}: {got}"
-# Angle in "..." ([FP_VIEW_BAR]); Picks in the foot once Select is the tool
+# Angle in "..." ([FP_VIEW_BAR]); the foot's Angle with the Room tool, Picks
+# in its place once Select is the tool
+assert any("fp shell: the ... menu: " in l for l in page), "no ... menu line"
 assert all("menu: Angle " in l for l in page if "fp shell: the ... menu: " in l), \
     "no Angle in the ... menu"
 assert any('Button "Picks: all"' in l for l in page if "touch targets (selected)" in l), \
     "no Picks in the foot with Select"
+rt = [l for l in page if "touch targets (room_tool)" in l]
+assert rt and 'Button "Angle 90 deg"' in rt[-1] and '"Picks: ' not in rt[-1], \
+    "the Room tool's foot: Angle, no Picks"
 mk = next(i for i, l in enumerate(page) if "touch targets (mark)" in l)
 sel = next((i for i in range(mk, len(page)) if re.search(r"fp shell: selected \d+ \(room\)", page[i])), None)
 assert sel is not None, "the room not selected by the tap"

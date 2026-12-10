@@ -42,13 +42,13 @@
 # Shots (KEEP_TMP=1 keeps them): <run>/bar.png chip.png details.png
 # details_scrolled.png view.png view_legend.png view_turned.png filter.png
 # layouts.png circuits.png sizes.png tools.png more.png details_3d.png.
-#   apps/floorplanner/touch_viewing_check.sh [p412x900 l900x412]
+#   apps/floorplanner/touch_viewing_check.sh [p412x900 l900x412 p360x800]
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
 here=$(cd "$(dirname "$0")/../.." && pwd)
 [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
 check_tmp fp_touch_viewing; t=$CHECK_TMP
-for r in ${*:-p412x900 l900x412}; do
+for r in ${*:-p412x900 l900x412 p360x800}; do
 	mkdir -p "$t/$r"
 	mkfifo "$t/$r/fifo"
 	# (a window as a person's: a "window" command turns the UI with it)
@@ -201,21 +201,32 @@ print("the world", wv, "; the header:", hd[2], "; the corner", c)
 # ([FP_VIEW_BAR] at the foot: the view's and the mode's dropdowns, Picks)
 BH = H - wv[3]
 check(wv == [0, 0, W, H - BH] and 50 <= BH <= 70, "the world all but the bar's row at the foot")
-check(hd[2] == "2D | Electrical | Picks: all", "the bar's buttons: %s" % hd[2])
+check(re.fullmatch(r"2D \| Electrical \| Picks(: all)?", hd[2]), "the bar's buttons: %s" % hd[2])
 check(c[0] + c[2] >= W - 12 and c[1] < 20, "the corner at the top right")
 tb = targets("bar")
 more_b = [e for e in tb if e[0] == "Button" and e[1] == "..."]
 check(more_b and more_b[0][3] >= H - BH and more_b[0][2] + more_b[0][4] >= W - 20,
       "... in the bar at its right")
-pk = [e for e in tb if e[1] in ("shell view", "shell bar mode", "Picks: all")]
-check(len(pk) == 3 and all(e[3] >= H - BH and e[5] >= 40 for e in pk), "the dropdowns and Picks in the bar: %s" % pk)
+pk = sorted((e for e in tb if e[1] in ("shell view", "shell bar mode", "Picks: all", "Picks")),
+            key=lambda e: e[2])
+# (each a touch target, none over the next or "...": a 360 px phone's too,
+# Picks' label shortened first)
+check(len(pk) == 3 and all(e[3] >= H - BH and e[5] >= 40 and e[4] >= 40 for e in pk) and
+      all(a[2] + a[4] <= b[2] for a, b in zip(pk, pk[1:] + more_b)),
+      "the dropdowns and Picks in the bar, apart: %s" % pk)
 send("screenshot %s/bar.png" % out)
-# The view's dropdown: 3D picked, 2D again
+# The view's dropdown: 3D picked, 2D again; open, a tap on the world closes
+# it with the view kept
 for n in ["3D", "2D"]:
     p = mark()
     send('tap DropDownList "shell view"', "wait_log 3000 shell view open", "frames 3",
          'tap Text "shell view: %s"' % n, "frames 10")
     wait_log(r"fp shell: the header: [^\n]*lit %s\b" % n, 10, p)
+p = mark()
+send('tap DropDownList "shell view"', "wait_log 3000 shell view open", "frames 3")
+mouse_tap(W // 2, 120)
+wait_log("shell view closed", 10, p)
+check("fp shell: the header:" not in text()[p:mark()], "the view's dropdown closed by a tap outside, the view kept")
 # [FP_TOUCH_MENU_LABEL] The touch bar's Cancel with nothing to cancel: Menu,
 # its tap the pause menu; Measure on: Cancel, its tap back to Select (a sheet
 # up hides the bar)
@@ -416,7 +427,10 @@ wait_log(r"fp shell: the sheet closed \(no longer offered\)", 10, p)
 wx, wy = screen((3000, 4000), "vw")
 def filter_walls(state):
     # ([FP_VIEW_BAR] by the bar's Picks, its label following the filter;
-    # its tap again closes the sheet)
+    # its tap again closes the sheet; over another sheet, the Filter in its
+    # place)
+    if state == "off":
+        more("Tools", "tools")
     p = mark()
     send('tap Button "shell picks"', "frames 10")
     wait_log("fp shell: the filter sheet", 10, p)
