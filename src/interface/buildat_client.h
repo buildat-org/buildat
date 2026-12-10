@@ -255,6 +255,10 @@ BUILDAT_CLIENT_IMPORT("Drawable.castShadows:boolean", buildat_c_Drawable_get_cas
 BUILDAT_CLIENT_IMPORT("Drawable.castShadows=boolean", buildat_c_Drawable_set_castShadows)
 BUILDAT_CLIENT_IMPORT("Drawable.drawDistance:number", buildat_c_Drawable_get_drawDistance)
 BUILDAT_CLIENT_IMPORT("Drawable.drawDistance=number", buildat_c_Drawable_set_drawDistance)
+BUILDAT_CLIENT_IMPORT("Drawable.lightMask:any", buildat_c_Drawable_get_lightMask)
+BUILDAT_CLIENT_IMPORT("Drawable.lightMask=any", buildat_c_Drawable_set_lightMask)
+BUILDAT_CLIENT_IMPORT("Drawable.shadowMask:any", buildat_c_Drawable_get_shadowMask)
+BUILDAT_CLIENT_IMPORT("Drawable.shadowMask=any", buildat_c_Drawable_set_shadowMask)
 BUILDAT_CLIENT_IMPORT("Drawable.worldBoundingBox:BoundingBox", buildat_c_Drawable_get_worldBoundingBox)
 BUILDAT_CLIENT_IMPORT("Drawable.worldBoundingBox=BoundingBox", buildat_c_Drawable_set_worldBoundingBox)
 BUILDAT_CLIENT_IMPORT("CustomGeometry:BeginGeometry(number,number)", buildat_c_CustomGeometry_BeginGeometry)
@@ -2271,6 +2275,14 @@ public:
 	double drawDistance() const;
 	// Drawable.drawDistance=number
 	void drawDistance(double a1) const;
+	// Drawable.lightMask:any
+	::buildat::Value lightMask() const;
+	// Drawable.lightMask=any
+	void lightMask(const ::buildat::Any & a1) const;
+	// Drawable.shadowMask:any
+	::buildat::Value shadowMask() const;
+	// Drawable.shadowMask=any
+	void shadowMask(const ::buildat::Any & a1) const;
 	// Drawable.worldBoundingBox:BoundingBox
 	::buildat::BoundingBox worldBoundingBox() const;
 	// Drawable.worldBoundingBox=BoundingBox
@@ -5013,6 +5025,10 @@ inline bool Drawable::castShadows() const{ ::buildat::detail::Reply r = ::builda
 inline void Drawable::castShadows(bool a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Drawable_set_castShadows, *this, a1); (void)r; }
 inline double Drawable::drawDistance() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Drawable_get_drawDistance, *this); return r.number(); }
 inline void Drawable::drawDistance(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Drawable_set_drawDistance, *this, a1); (void)r; }
+inline ::buildat::Value Drawable::lightMask() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Drawable_get_lightMask, *this); return r.value(); }
+inline void Drawable::lightMask(const ::buildat::Any & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Drawable_set_lightMask, *this, a1); (void)r; }
+inline ::buildat::Value Drawable::shadowMask() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Drawable_get_shadowMask, *this); return r.value(); }
+inline void Drawable::shadowMask(const ::buildat::Any & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Drawable_set_shadowMask, *this, a1); (void)r; }
 inline ::buildat::BoundingBox Drawable::worldBoundingBox() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Drawable_get_worldBoundingBox, *this); return ::buildat::BoundingBox(r.handle()); }
 inline void Drawable::worldBoundingBox(const ::buildat::BoundingBox & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Drawable_set_worldBoundingBox, *this, a1); (void)r; }
 inline void CustomGeometry::BeginGeometry(double a1, double a2) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_CustomGeometry_BeginGeometry, *this, a1, a2); (void)r; }

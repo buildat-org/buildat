@@ -1382,6 +1382,26 @@ impl Drawable {
 		let mut r = call(imports::buildat_c_Drawable_set_drawDistance, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
 		drop(r)
 	}
+	/// Drawable.lightMask:any
+	pub fn lightMask(&self) -> Value {
+		let mut r = call(imports::buildat_c_Drawable_get_lightMask, &[&H(self.handle()) as &dyn Put]);
+		r.value()
+	}
+	/// Drawable.lightMask=any
+	pub fn set_lightMask(&self, a1: impl Put) {
+		let mut r = call(imports::buildat_c_Drawable_set_lightMask, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
+		drop(r)
+	}
+	/// Drawable.shadowMask:any
+	pub fn shadowMask(&self) -> Value {
+		let mut r = call(imports::buildat_c_Drawable_get_shadowMask, &[&H(self.handle()) as &dyn Put]);
+		r.value()
+	}
+	/// Drawable.shadowMask=any
+	pub fn set_shadowMask(&self, a1: impl Put) {
+		let mut r = call(imports::buildat_c_Drawable_set_shadowMask, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
+		drop(r)
+	}
 	/// Drawable.worldBoundingBox:BoundingBox
 	pub fn worldBoundingBox(&self) -> BoundingBox {
 		let mut r = call(imports::buildat_c_Drawable_get_worldBoundingBox, &[&H(self.handle()) as &dyn Put]);
@@ -7370,6 +7390,14 @@ mod imports {
 		pub fn buildat_c_Drawable_get_drawDistance(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Drawable.drawDistance=number"]
 		pub fn buildat_c_Drawable_set_drawDistance(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Drawable.lightMask:any"]
+		pub fn buildat_c_Drawable_get_lightMask(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Drawable.lightMask=any"]
+		pub fn buildat_c_Drawable_set_lightMask(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Drawable.shadowMask:any"]
+		pub fn buildat_c_Drawable_get_shadowMask(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Drawable.shadowMask=any"]
+		pub fn buildat_c_Drawable_set_shadowMask(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Drawable.worldBoundingBox:BoundingBox"]
 		pub fn buildat_c_Drawable_get_worldBoundingBox(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Drawable.worldBoundingBox=BoundingBox"]
