@@ -61,7 +61,11 @@ def views(v, n_):
     # (the header's view dropdown, [FP_VIEW_BAR])
     a(tap, "DropDownList", "shell view"); a("waitlog", "shell view open", 10); fr(3)
     a(tap, "Text", "shell view: " + n_)
-    a("waitlog", r"fp shell: the header: .*, lit " + n_, 10); fr(10)
+    # (the one shown picked again: no change, no line)
+    if n_ != cur[0]:
+        a("waitlog", r"fp shell: the header: .*, lit " + n_, 10)
+    cur[0] = n_; fr(10)
+cur = ["2D"]
 a("nav", "${URL}?pref=floorplanner_font=100&pref=fp_ui_mode=" + mode)
 a("waitlog", "accounts: the login page shown", 120); a("wait", 1000)
 for _ in range(3): a("key", "Tab"); fr(2)
@@ -107,8 +111,9 @@ if touch:
     a("shot", "${OUT}/03_walk.png")
     views("2d", "2D")
     # The room selected (off its middle: its lamp), its Name typed in
-    a(tap, *at(0.4, 0.6)); a("waitlog", r"fp shell: selected \d+ \(room\)", 10)
-    a("waitlog", "fp shell: the props pane", 10); fr(10)
+    # ([FP_TOUCH_SELECT] the tap's Properties, then the shell's selected line)
+    a(tap, *at(0.4, 0.6)); a("waitlog", "fp shell: the props pane", 10)
+    a("waitlog", r"fp shell: selected \d+ \(room\)", 10); fr(10)
 if touch and H > W:
     a(tap, "LineEdit", "room*"); fr(5)
     for k in [0.3, 0.6]:

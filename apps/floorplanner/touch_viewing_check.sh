@@ -283,8 +283,11 @@ if tall:
 else:
     check(not moved and jd[0] <= d[0] - 40, "J1 beside the sheet: the view not moved")
 send("screenshot %s/details.png" % out)
-# A Details check box tapped: nothing
+# A Details check box tapped: nothing (a landscape sheet over the bar is
+# short: a wheel step over it brings the box in; a drag flings past it)
 sx = d[0] + 12
+if not tall:
+    send("mouse_pos %d %d" % (sx + 100, d[1] + d[3] // 2), "mouse_wheel -1", "frames 10")
 s0 = surface("sf0")
 p = mark()
 send('tap Button "Surface box*"', "sync 5000", "frames 5")
