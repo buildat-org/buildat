@@ -276,6 +276,19 @@ function SH.world_tap()
 	return SH.viewing() and SH.close("a tap on the world")
 end
 
+-- [FP_TOUCH_SELECT] A tap that selected one thing (editor.lua's, its
+-- kind S.sel's): its Properties, viewing any; editing, the kinds here only
+-- (the others are moved by a drag: the bar stays for it)
+SH.TAP_PROPS = {room = true, wall = true, erun = true}
+function SH.tap_select(kind)
+	if SH.viewing() or SH.on() and SH.TAP_PROPS[kind] then
+		SH.bar = false
+		log:info("fp shell: a tap selected " .. tostring(S.primary) .. " (" ..
+				tostring(kind) .. "): Properties")
+		SH.show("props")
+	end
+end
+
 function SH.show(p)
 	if SH.viewing() then
 		drop_more()
