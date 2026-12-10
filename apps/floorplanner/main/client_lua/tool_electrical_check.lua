@@ -2545,6 +2545,17 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 				send({{op = "set", ent = {id = e.id, ints = {on = 0}}}}, done("lampoff " .. arg))
 			end
 		end
+	elseif cmd == "walllamp" then
+		-- "walllamp x z": a lamp like the plan's first, on the ceiling at
+		-- (x, z) mm (in a wall's thickness, for one)
+		local x, z = arg:match("^(%-?%d+) (%-?%d+)$")
+		local def
+		for _, e in ipairs(doc().of_type("instance")) do
+			def = def or E.is_lamp(e.id) and e.ints.def
+		end
+		send({{op = "create", ent = {id = doc().placeholder(), type = "instance",
+				ints = {def = def, layout = S.layout, x = tonumber(x), z = tonumber(z),
+				align = 1}}}}, done("walllamp " .. arg))
 	elseif cmd == "lamps" then
 		-- Each lamp light's mask and shadows, read back
 		for _, l in ipairs(E.M.lamps_built or {}) do

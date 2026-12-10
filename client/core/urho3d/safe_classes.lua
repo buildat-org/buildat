@@ -29,6 +29,23 @@ end
 -- script asking GetKeyPress of every key each frame read a Starport
 -- password as well as KeyDown did. While one has the focus only the keys
 -- that move or finish answer.
+-- A 32-bit mask property: a number, NaN and out of range clamped to an
+-- integer 0..4294967295 (tolua's unsigned cast of either is undefined)
+local function mask_property()
+	return {
+		get = function(current_value)
+			return magic_sandbox.unsafe_to_safe(current_value, "number")
+		end,
+		set = function(new_value, what)
+			local v = magic_sandbox.safe_to_unsafe(new_value, "number", what)
+			if v ~= v then
+				return 0
+			end
+			return math.max(0, math.min(4294967295, math.floor(v)))
+		end,
+	}
+end
+
 local function secret_focus()
 	return magic_sandbox.keys_withheld()
 end
@@ -964,8 +981,10 @@ function M.define(dst, util)
 			-- drawn; 0: at any distance (Kit's looks past the fog)
 			drawDistance = util.simple_property("number"),
 			-- Which lights light it: a light lights what shares a bit of
-			-- its own lightMask (a light is a Drawable, so it has one too)
-			lightMask = util.simple_property("number"),
+			-- its own lightMask (a light is a Drawable, so it has one too);
+			-- and which lights it casts shadows for, by theirs
+			lightMask = mask_property(),
+			shadowMask = mask_property(),
 		},
 	})
 

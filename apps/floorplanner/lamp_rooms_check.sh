@@ -10,7 +10,8 @@
 # beside A's face of that wall (each face its own drawable, its own
 # room's bit). Then "Shadows" picked in the client settings' 3D lighting
 # dropdown: the lamp casts shadows, the choice stored, and restored on a
-# second run. Shots (KEEP_TMP=1 keeps them): a.png (the wall from A),
+# second run, where a lamp put in the wall between lights both rooms (two
+# bits, the outside's not). Shots (KEEP_TMP=1 keeps them): a.png (the wall from A),
 # b.png (from B), shadow.png (from A under Shadows).
 #   apps/floorplanner/lamp_rooms_check.sh
 set -u
@@ -80,7 +81,22 @@ C
 run "$t/1.cmds" "$t/1.log"
 store=$(find "$t/u" -name lighting -type f | head -1)
 [ "$(cat "$store" 2>/dev/null)" = pbr_shadow ] || fail "the choice not stored ($store)"
-printf 'wait_log 60000 Entered the plan\nframes 3\nevent fp_elec cam3d 200 1500 2000 90 0\nframes 10\nevent fp_elec lamps again\nquit\n' > "$t/2.cmds"
+# Then a lamp in the wall between (its middle in neither room): both rooms'
+cat > "$t/2.cmds" <<C
+wait_log 60000 Entered the plan
+frames 3
+event fp_elec cam3d 200 1500 2000 90 0
+frames 10
+event fp_elec lamps again
+$(fp_mode)
+sync 5000
+event fp_elec walllamp 2000 1000
+wait_log 5000 walllamp
+sync 5000
+frames 5
+event fp_elec lamps wall
+quit
+C
 run "$t/2.cmds" "$t/2.log"
 python3 -I - "$t" <<'PY' || fail "the lamps ($t/1.log, $t/2.log)"
 import re, sys
@@ -95,6 +111,9 @@ assert len(pbr) == 1, pbr
 m = int(pbr[0][0])
 assert m != 4294967295 and m & (m - 1) == 0, ("not one bit", m)
 assert pbr[0][1] == "false" and sh == [(pbr[0][0], "true")] and again == sh, (pbr, sh, again)
+wall = sorted(int(v[0]) for v in lamps(log2, "wall"))
+assert len(wall) == 2 and wall[0] == m and wall[1] & m and \
+    bin(wall[1]).count("1") == 2 and wall[1] & 2147483648 == 0, ("the wall lamp", m, wall)
 assert "Lua error" not in log1 + log2, "a Lua error"
 px = re.findall(r"fp_image px: ([^\n]*)", log1)
 assert len(px) == 3, px
