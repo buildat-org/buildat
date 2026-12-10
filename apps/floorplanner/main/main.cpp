@@ -2745,33 +2745,39 @@ struct Module: public interface::Module
 				f.ents.push_back(pair.second);
 		}
 		// [FP_MULTI_BOARD] A board whose number another of its building's
-		// has renumbered the next free in the plan, logged; the View
+		// has renumbered the lowest free in its building, logged; the View
 		// panel's one-circuit filter (an old id) back to all
 		{
 			std::map<int32_t, ss_> group;
-			int32_t top = 0;
 			for(const Entity &e : f.ents)
 				if(e.type == "layout" && e.strs.count("group"))
 					group[e.id] = e.strs.at("group");
 			auto iv = [](const Entity &e, const char *k){
 				auto it = e.ints.find(k);
-				return it == e.ints.end() ? 0 : it->second;
+				return it == e.ints.end() ? 1 : it->second;
 			};
+			// (each building's numbers, the lowest free one its clash's)
+			std::set<std::pair<ss_, int32_t>> taken, seen;
 			for(const Entity &e : f.ents)
 				if(e.type == "ebox" && iv(e, "role") == EB_BOARD)
-					top = std::max(top, iv(e, "number"));
-			std::set<std::pair<ss_, int32_t>> seen;
+					taken.insert({group[iv(e, "layout")], iv(e, "number")});
 			for(Entity &e : f.ents){
-				if(e.type == "settings" && iv(e, "el_circuit") > 999)
+				if(e.type == "settings" && e.ints.count("el_circuit") &&
+						iv(e, "el_circuit") > 999)
 					e.ints["el_circuit"] = 0;
 				if(e.type != "ebox" || iv(e, "role") != EB_BOARD)
 					continue;
-				int32_t n = e.ints.count("number") ? iv(e, "number") : 1;
-				if(!seen.insert({group[iv(e, "layout")], n}).second){
+				const ss_ &g = group[iv(e, "layout")];
+				int32_t n = iv(e, "number");
+				if(!seen.insert({g, n}).second){
+					int32_t k = 1;
+					while(taken.count({g, k}))
+						k++;
 					log_i(MODULE, "Import: board %i's number %i taken in its "
-							"building, made %i", e.id, n, top + 1);
-					e.ints["number"] = n = ++top;
-					seen.insert({group[iv(e, "layout")], n});
+							"building, made %i", e.id, n, k);
+					e.ints["number"] = k;
+					taken.insert({g, k});
+					seen.insert({g, k});
 				}
 			}
 		}

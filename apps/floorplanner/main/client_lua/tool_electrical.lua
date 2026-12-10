@@ -2883,7 +2883,11 @@ function E.elec_view_panel(w)
 			l[#l + 1] = {st[k] .. unit, st[k]}
 		end
 		list = l
-		dropdown(w, label, list, st[k], function(v) set(k, v) end)
+		dropdown(w, label, list, st[k], function(v)
+			-- ([FP_MULTI_BOARD] "all" over a gone circuit's filter writes 0)
+			local c = k == "el_circuit" and v > 999 and doc().ents[v - 1000]
+			set(k, k == "el_circuit" and v > 999 and not (c and c.type == "circuit") and 0 or v)
+		end)
 	end
 	-- (the view_only of what is made after it kept: Circuits read-only)
 	local was = panel.view_only

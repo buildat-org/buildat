@@ -44,7 +44,8 @@
 # circuit moved onto the board it feeds, a number taken in the building
 # and notes past 2000 bytes; the circuit filter on a deleted circuit all,
 # dropped by the import; Annex C, a board 1 brought into the Annex by its
-# layout's group, renumbered 3 by the import.
+# layout's group with Annex D (999), renumbered 3 (the building's lowest
+# free) by the import.
 #   apps/floorplanner/electrical_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -569,7 +570,7 @@ assert mb("moved") == annex(1, "2.2"), mb("moved")
 assert "fp elec mboard filterlog deleted: stored an id, in effect 0\n" in log
 assert "fp elec mboard filterlog imported: stored 0, in effect 0\n" in log
 # Annex C (board 1) put in the Annex by its layout: the import makes it 3
-assert "board 1: Annex C: peer" in mb("clash"), mb("clash")
+assert "board 1: Annex C: peer" in mb("clash") and "board 999: Annex D: peer" in mb("clash"), mb("clash")
 assert re.search(r"Import: board \d+'s number 1 taken in its building, made 3\n", log), "renumbered"
 assert [C(l) for l in mb("imported")] == mb("clash"), (mb("imported"), mb("clash"))
 assert len(server) == len(tries) and all(w in s for (_, w), s in zip(tries, server)), server

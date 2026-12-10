@@ -1801,7 +1801,10 @@ function E.check_mboard(arg)
 		return send({{op = "create", ent = {id = l, type = "layout", ints = {x = 60000},
 				strs = {name = "West floor", group = "West"}}},
 			{op = "create", ent = {id = bc, type = "ebox", ints = {layout = l, role = R.board,
-				x = 1000, z = 1000, number = 1}, strs = {name = "Annex C"}}}}, function()
+				x = 1000, z = 1000, number = 1}, strs = {name = "Annex C"}}},
+			-- (and Annex D, 999: the renumbering not past it)
+			{op = "create", ent = {id = d.placeholder(), type = "ebox", ints = {layout = l,
+				role = R.board, x = 3000, z = 1000, number = 999}, strs = {name = "Annex D"}}}}, function()
 			send({{op = "set", ent = {id = E.real_id(l), strs = {group = "Annex"}}}},
 					done("mboard clash"))
 		end)
