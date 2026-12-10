@@ -6623,6 +6623,8 @@ do
 		set_listing = function(v) listing, lines_key = v, nil end,
 		placed_lists = function() return placed_lists end, crosses = crosses,
 		entry_text = entry_text, apart = apart,
+		-- ([FP_MULTI_BOARD] timed by electrical_perf_check, drawn again after)
+		build_lines = function(y) build_lines(y); lines_key = nil end,
 		set_boxes3d_key = function(v) boxes3d_key = v end})
 end
 end

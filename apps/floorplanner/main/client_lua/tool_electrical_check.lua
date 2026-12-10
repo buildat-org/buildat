@@ -1761,6 +1761,48 @@ function E.check_mboard(arg)
 	log:info("fp elec mboard " .. tag .. ": end")
 end
 
+-- [FP_MULTI_BOARD] (electrical_perf_check) "perfannex": a second building,
+-- layout Annex of group Two, made the current floor; "perfedit": circuit
+-- C1's fuse in the first building stepped; "perftime <tag>": the derive
+-- after that edit and the view's lines of the first building's floor,
+-- each the best of 3, in ms
+function E.check_perf(arg)
+	local d = doc()
+	if arg == "annex" then
+		local p = d.placeholder()
+		return send({{op = "create", ent = {id = p, type = "layout", ints = {x = 80000},
+				strs = {name = "Annex", group = "Two"}}}}, function(err)
+			done("perfannex")(err)
+			E.check_first_layout = E.check_first_layout or S.layout
+			E.place.switch(E.real_id(p))
+		end)
+	elseif arg == "edit" then
+		for _, c in ipairs(circuits()) do
+			local b = d.ents[c.ints.board]
+			if c.strs.name == "C1" and d.ents[b.ints.layout].strs.group ~= "Two" then
+				return send({{op = "set", ent = {id = c.id, ints = {fuse = c.ints.fuse == 10 and
+						16 or 10}}}}, done("perfedit"))
+			end
+		end
+	end
+	if E.check_first_layout and S.layout ~= E.check_first_layout then
+		E.place.switch(E.check_first_layout)
+	end
+	local function best(f)
+		local t = math.huge
+		for _ = 1, 3 do
+			local t0 = buildat.get_time_us()
+			f()
+			t = math.min(t, (buildat.get_time_us() - t0) / 1000)
+		end
+		return t
+	end
+	local td = best(function() el.derive(d.ents, geom) end)
+	local tl = best(function() L.build_lines(0) end)
+	log:info(string.format("fp elec perftime %s: derive %.1f ms, lines %.1f ms, %d runs",
+			arg:match("%S+$"), td, tl, #d.of_type("erun")))
+end
+
 magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 	local cmd, arg = ev:GetString("Param"):match("^(%S+) ?(.*)$")
 	if cmd == "case" then
@@ -2497,6 +2539,8 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		end
 	elseif cmd == "boardcut" then
 		E.check_boardcut(arg)
+	elseif cmd == "perf" then
+		E.check_perf(arg)
 	elseif cmd == "mboard" then
 		E.check_mboard(arg)
 	elseif cmd == "circlab" then

@@ -15,6 +15,9 @@
 # desk: zoom 250 ms and the drag 190 before, the layer's labels and the
 # plan's dashes made again on each zoom, and those dashes drawn a line at
 # a time each drag frame).
+# [FP_MULTI_BOARD] Then printed: a circuit edit's derive and view lines
+# (perftime), with the one building and with a second (a grid of rooms,
+# bigcase on it).
 #   apps/floorplanner/electrical_perf_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -69,13 +72,30 @@ C
 	for i in $(seq 12); do echo "mouse_wheel -1"; echo "frames 3"; done
 	echo "event fp_elec zoomed"
 	echo "frames 3"
+	# [FP_MULTI_BOARD] A circuit edit's derive and lines, with one building
+	# and with a second (a 4 x 4 grid of 4 m rooms, bigcase on its walls)
+	echo "event fp_elec perf time one"
+	echo "event fp_elec perf edit"; echo "sync 5000"; echo "frames 3"
+	echo "event fp_elec perf time edit1"
+	echo "event fp_elec perf annex"; echo "wait_log 5000 fp elec: perfannex"
+	echo "sync 5000"
+	for k in 0 1 2 3 4; do
+		for j in 0 1 2 3; do
+			echo "event fp_wall $((j * 4000)) $((k * 4000)) $((j * 4000 + 4000)) $((k * 4000)) snap"
+			echo "event fp_wall $((k * 4000)) $((j * 4000)) $((k * 4000)) $((j * 4000 + 4000)) snap"
+			echo "sync 5000"
+		done
+	done
+	echo "event fp_elec bigcase"; echo "sync 5000"; echo "frames 3"
+	echo "event fp_elec perf edit"; echo "sync 5000"; echo "frames 3"
+	echo "event fp_elec perf time two"
 	echo quit
 } > "$t/cmds"
 BUILDAT_FP_NAME=owner timeout 300 "$here/Build/bin/buildat" \
 	-o launch_ui=launch_menu -w 1600x900 -u 1 -l 3 -o sound_mute=1 \
 	-C "$t/c" -D "$t/u" -a app/floorplanner/play -c @"$t/cmds" > "$t/f.log" 2>&1 ||
 	fail "the drive ($t/f.log: $(grep -a "Command sequence failed" "$t/f.log" | tail -1))"
-grep -a "fp elec: bigcase [0-9]\|fp move: " "$t/f.log" | sed 's/.*fp elec: /fp elec: /; s/.*fp move: //'
+grep -a "fp elec: bigcase [0-9]\|fp move: \|fp elec perftime" "$t/f.log" | sed 's/.*fp elec: /fp elec: /; s/.*fp move: //'
 check_slow # the 80 ms below the machine's (check_lib: a performance)
 # (move_check's: under software GL 2.5x more)
 draw=$CHECK_SLOW
