@@ -280,13 +280,16 @@ local function voxel_geometry(node, def, sz, tint, occ)
 		cells[#cells + 1] = r
 	end
 	local c = tint or WHITE
+	local out = {}
 	for m, cells in pairs(parts) do
 		local n = m == lit_material and node or node:CreateChild("image")
 		buildat.set_cell_geometry(n, cells, W(sz), c.r, c.g, c.b, c.a, occ or 0)
 		local g = n:GetComponent("CustomGeometry")
 		g:SetMaterial(0, m)
 		g.castShadows = true
+		out[#out + 1] = g
 	end
+	return out
 end
 
 local function update_voxel_meshes(seen)
@@ -309,12 +312,18 @@ local function update_voxel_meshes(seen)
 				end
 				local parent = e.align == 1 and P.overhead or P.walls
 				local node = parent:CreateChild("voxels")
-				voxel_geometry(node, def, it.size, not on and UNLIT or nil, occ)
-				m = {node = node, key = key}
+				m = {node = node, key = key,
+						geos = voxel_geometry(node, def, it.size, not on and UNLIT or nil, occ)}
 				voxel_meshes[id] = m
 			end
 			m.node.position = magic.Vector3(W(it.ox), W(it.oy), W(it.oz))
 			m.node.rotation = magic.Quaternion(it.pitch, it.yaw, it.roll)
+			-- [FP_LAMP_ROOMS] Its rooms' lamps'
+			local mk = M.lamp_reach and M.inst_mask(it) or 4294967295
+			for _, g in ipairs(m.geos) do
+				g.lightMask = mk
+				g.shadowMask = M.lamp_reach and M.body_shadow_mask(id, mk) or 4294967295
+			end
 		end
 	end
 end
@@ -593,6 +602,10 @@ do
 		local b = p.brightness / 1000
 		light.brightness = 0.65 * b * M.daylight.PHYS.lamp
 		light.range = 2 + 0.8 * b
+		-- [FP_LAMP_ROOMS] Its room's alone; under "Shadows" it casts them
+		light.lightMask = M.mask_near(x, z)
+		light.castShadows = S.lighting == "pbr_shadow"
+		M.lamps_built[#M.lamps_built + 1] = light
 end
 
 -- The lamps that are on: each connected region of a volume's lamp voxels
@@ -600,6 +613,7 @@ end
 -- is one at its centre. Only under PBR (user): in the unlit look, and so
 -- in the plan view, a lamp's light only oversaturates.
 build_lamps = function()
+	M.lamps_built = {}
 	if not M.pbr_now() then
 		return
 	end
@@ -1054,7 +1068,7 @@ function M.room_bounce(tx, h, tz, light)
 	end
 	local e = h > 0 and light.sun or 0
 	local sc = light.sun_color
-	local drawn = S.lighting == "pbr_cube"
+	local drawn = S.lighting == "pbr_cube" or S.lighting == "pbr_shadow"
 	for slot, rl in pairs(M.room_light) do
 		local c = {0, 0, 0}
 		if e > 0 then
@@ -1402,7 +1416,8 @@ M.probes_init = probes_init
 -- none, 1 the drawn ones, 2 M.cpu_cubes'), and under the cube mode the
 -- next face of the next probe
 function M.probes_tick()
-	local mode = not M.pbr_now() and 0 or S.lighting == "pbr_cube" and 1 or 2
+	local mode = not M.pbr_now() and 0 or (S.lighting == "pbr_cube" or
+			S.lighting == "pbr_shadow") and 1 or 2
 	if mode ~= M.cube_mode then
 		M.cube_mode = mode
 		local p = mode > 0 and probes_init()
@@ -1449,6 +1464,168 @@ function M.probes_tick()
 			M.room_bounce(a[1], a[2], a[3], a[4])
 		end
 	end
+end
+-- [FP_LAMP_ROOMS] **Lamps light their own room.** The lamps are unshadowed
+-- point lights, which lit through the walls. Each room gets a bit of the
+-- drawables' and the lights' 32-bit light mask, rooms that one lamp could
+-- reach both (their boxes nearer than the farthest-reaching lamp entry's
+-- range) never the same one, coloured greedily over the layouts; the last
+-- bit, M.OUTSIDE, is what is in no room. A face takes its room's bit; a
+-- lamp its room's or M.OUTSIDE. The sun, the fill and the zone light all.
+-- simplified: a 32nd colour wraps onto the first 31 (a lamp then lights
+-- the far room that shares its bit, as before); the boxes are axis-aligned
+M.OUTSIDE = 2147483648
+local bor
+function bor(a, b)
+	local r, p = 0, 1
+	while a > 0 or b > 0 do
+		if a % 2 == 1 or b % 2 == 1 then
+			r = r + p
+		end
+		a, b, p = math.floor(a / 2), math.floor(b / 2), p * 2
+	end
+	return r
+end
+M.bor = bor
+-- The current layout's rooms their bits, beside those coloured already
+-- (M.room_boxes, in the current layout's frame), the layout at rel
+function M.color_rooms(rel)
+	local reach = M.lamp_reach
+	local ids = {}
+	for id in pairs(E.room_data) do
+		ids[#ids + 1] = id
+	end
+	table.sort(ids)
+	for _, id in ipairs(ids) do
+		local b = {x0 = math.huge, z0 = math.huge, x1 = -math.huge, z1 = -math.huge,
+				y0 = rel.y, y1 = rel.y + room_ceiling(E.doc.ents[id])}
+		for _, q in ipairs(E.room_data[id].pts) do
+			local x, _, z = place.point(rel, q[1], 0, q[2])
+			b.x0, b.x1 = math.min(b.x0, x), math.max(b.x1, x)
+			b.z0, b.z1 = math.min(b.z0, z), math.max(b.z1, z)
+		end
+		local used = {}
+		for _, o in ipairs(M.room_boxes) do
+			if o.x0 < b.x1 + reach and b.x0 < o.x1 + reach and o.z0 < b.z1 + reach and
+					b.z0 < o.z1 + reach and o.y0 < b.y1 + reach and b.y0 < o.y1 + reach then
+				used[o.bit] = true
+			end
+		end
+		b.bit = 0
+		while used[b.bit] and b.bit < 31 do
+			b.bit = b.bit + 1
+		end
+		if b.bit == 31 then
+			b.bit = #M.room_boxes % 31
+		end
+		M.room_boxes[#M.room_boxes + 1] = b
+		M.room_mask[id] = 2 ^ b.bit
+	end
+end
+-- The mask at (x, z) mm in the current layout: its room's, or M.OUTSIDE
+function M.mask_at(x, z)
+	local id = room_at(x, z)
+	return id and M.room_mask[id] or M.OUTSIDE
+end
+-- A point's rooms: its own, or for one in no room or in a wall's
+-- thickness (E.outlines) every room 400 mm
+-- to either side
+function M.mask_near(x, z)
+	local id = room_at(x, z)
+	local inside = false
+	for _, o in pairs(E.outlines) do
+		inside = inside or geom.point_in_polygon(x, z, o.pts)
+	end
+	if id and not inside then
+		return M.room_mask[id]
+	end
+	local m = id and M.room_mask[id] or 0
+	for _, d in ipairs({{400, 0}, {-400, 0}, {0, 400}, {0, -400}}) do
+		m = M.bor(m, M.mask_at(x + d[1], z + d[2]))
+	end
+	return m
+end
+-- An instance's: every room its footprint (corners a tenth in) and its
+-- middle are in
+function M.inst_mask(it)
+	local m = M.mask_at(it.x, it.z)
+	for _, c in ipairs(it.foot or {}) do
+		m = M.bor(m, M.mask_at(c[1] + (it.x - c[1]) * 0.1, c[2] + (it.z - c[2]) * 0.1))
+	end
+	return m
+end
+-- What the lamps' shadows leave out: a lamp's own body, its light being
+-- inside it (its rooms' bits and its light's off; the sun's still in)
+function M.body_shadow_mask(id, mask)
+	if not E.is_lamp(id) then
+		return 4294967295
+	end
+	local it = E.inst_data[id]
+	return 4294967295 - (it and bor(mask, M.mask_near(it.x, it.z)) or mask)
+end
+-- A triangle list's faces by light mask, for commit(): {{list, mask}, ...},
+-- one part unless split. A face's room is the one a little in front of
+-- it; one in none (a reveal, a wall's top or end, a door's leaf) every
+-- room 0.4 m to either side of it along its plane, and with across (an
+-- object's face) in front and behind, M.OUTSIDE when a side has none.
+function M.mask_parts(node, list, split, across)
+	local d, o = node.direction, node.position
+	local dx, dz = d.x, d.z
+	local parts, of = {}, {}
+	local whole
+	-- A face's room once a part for each probe point to 0.1 m (a room
+	-- lookup a triangle was most of the masks' cost in a 3D rebuild); a
+	-- face in no room is worked out each time
+	local by_normal = {}
+	for k = 0, #list - 36, 36 do
+		local nx, nz = list[k + 4], list[k + 6]
+		local wx, wz = nx * dz + nz * dx, nz * dz - nx * dx
+		local lx = (list[k + 1] + list[k + 13] + list[k + 25]) / 3
+		local lz = (list[k + 3] + list[k + 15] + list[k + 27]) / 3
+		local px = o.x + lx * dz + lz * dx
+		local pz = o.z + lz * dz - lx * dx
+		local qx, qz = px + wx * 0.05, pz + wz * 0.05
+		local key = math.floor(qx * 10 + 0.5) * 1e6 + math.floor(qz * 10 + 0.5)
+		local m = by_normal[key]
+		if not m then
+			local id = room_at(qx * 1000, qz * 1000)
+			m = id and M.room_mask[id]
+			by_normal[key] = m
+		end
+		if not m then
+			m = 0
+			local function probe(ax, az)
+				m = bor(m, M.mask_at((px + ax) * 1000, (pz + az) * 1000))
+			end
+			local l = math.sqrt(wx * wx + wz * wz)
+			if l < 0.1 then
+				probe(0.4, 0); probe(-0.4, 0); probe(0, 0.4); probe(0, -0.4)
+			else
+				probe(-wz / l * 0.4, wx / l * 0.4); probe(wz / l * 0.4, -wx / l * 0.4)
+				if across then
+					probe(wx / l * 0.4, wz / l * 0.4); probe(-wx / l * 0.4, -wz / l * 0.4)
+				end
+			end
+		end
+		if not split then
+			whole = whole and bor(whole, m) or m
+		else
+			local out = of[m]
+			if not out then
+				out = {}
+				of[m] = out
+				parts[#parts + 1] = {list = out, mask = m}
+			end
+			local n = #out
+			for i = 1, 36 do
+				out[n + i] = list[k + i]
+			end
+		end
+	end
+	if not split then
+		return {{list = list, mask = whole or M.OUTSIDE}}
+	end
+	return parts
 end
 -- One value for what is built in its own frame: the room it stands in, or
 -- for a door or a window the darker of the two it is between; and for
@@ -1561,6 +1738,9 @@ local function build_layout(seen_voxels, wells)
 	build_room_data()
 	build_inst_data()
 	M.room_occlusion()
+	if M.lamp_reach then
+		M.color_rooms(M.cur_rel)
+	end
 	M.lap("data")
 	local cut = settings().cut
 	-- A part's triangles, gathered in Lua and handed to the engine by
@@ -1572,9 +1752,49 @@ local function build_layout(seen_voxels, wells)
 		node.enabled = parent ~= P.pieces or S.view ~= "2d"
 		E.built[#E.built + 1] = node
 		M.own_node(node)
-		local g = {node = node}
+		local g = {node = node, parent = parent}
 		TRI_LISTS[g] = {}
 		return g, node
+	end
+	-- A list's triangles to the engine on node, under material
+	local function put(node, list, material, mask)
+		-- [FP_IMAGE_MATERIAL] An image entry's triangles a geometry of their
+		-- own under its material (M.image_rows, by the palette row each
+		-- vertex carries)
+		local lists, mats = {list}, {material}
+		if material == lit_material and next(M.image_rows) then
+			local rest, of = {}, {}
+			for k = 0, #list - 36, 36 do
+				local m = M.image_rows[list[k + 11]]
+				local out = rest
+				if m then
+					out = of[m]
+					if not out then
+						out = {}
+						of[m] = out
+						lists[#lists + 1], mats[#mats + 1] = out, m
+					end
+				end
+				local n = #out
+				for i = 1, 36 do
+					out[n + i] = list[k + i]
+				end
+			end
+			lists[1] = rest
+		end
+		buildat.set_triangle_geometry(node, #lists > 1 and lists or list)
+		local cg = node:GetComponent("CustomGeometry")
+		for i, m in ipairs(mats) do
+			cg:SetMaterial(i - 1, m)
+		end
+		-- Everything in the sun's way casts its shadow but the glass, which
+		-- is how daylight comes in ([FP_DAYLIGHT])
+		cg.castShadows = material ~= glass_material
+		if mask then
+			cg.lightMask = mask
+			cg.shadowMask = M.geo_owner and M.body_shadow_mask(M.geo_owner, mask) or
+					4294967295
+		end
 	end
 	local function commit(g, material)
 		-- A door's or a window's face takes the room it is in front of, as
@@ -1602,39 +1822,63 @@ local function build_layout(seen_voxels, wells)
 			end
 		end
 		M.lap_tris = M.lap_tris + #list / 36
-		-- [FP_IMAGE_MATERIAL] An image entry's triangles a geometry of their
-		-- own under its material (M.image_rows, by the palette row each
-		-- vertex carries)
-		local lists, mats = {list}, {material}
-		if material == lit_material and next(M.image_rows) then
-			local rest, of = {}, {}
-			for k = 0, #list - 36, 36 do
-				local m = M.image_rows[list[k + 11]]
-				local out = rest
-				if m then
-					out = of[m]
-					if not out then
-						out = {}
-						of[m] = out
-						lists[#lists + 1], mats[#mats + 1] = out, m
+		TRI_LISTS[g] = nil
+		-- [FP_LAMP_ROOMS] Each face lit by its own room's lamps: a wall's
+		-- two faces split into a drawable each (and the floor's, ...) by
+		-- the light mask; an object's, a door's or a piece's one drawable
+		-- lit by every room it touches
+		local masked = M.lamp_reach and material ~= flat_material and
+				material ~= M.shadow_material
+		local parts
+		local sides, owner = M.tri_sides, M.geo_owner
+		local key = owner or sides
+		if masked and key and not M.mask_of[key] then
+			-- (once an object, not a face, nor a part of it, at a time:
+			-- that was 20 ms of a large plan's 3D rebuild)
+			M.mask_of[key] = owner and M.inst_mask(E.inst_data[owner]) or
+					bor(M.mask_near(sides.x, sides.z),
+					bor(M.mask_at(sides.x + sides.nx * 400, sides.z + sides.nz * 400),
+					M.mask_at(sides.x - sides.nx * 400, sides.z - sides.nz * 400)))
+		end
+		if masked and key then
+			parts = {{list = list, mask = M.mask_of[key]}}
+		elseif masked then
+			local split = M.tri_occ_fn ~= nil and g.parent ~= P.pieces
+			parts = M.mask_parts(g.node, list, split, not M.tri_occ_fn)
+			if split then
+				-- The walls', floors' and ceilings' faces (at the layout's
+				-- origin) gathered by parent, material and mask, one drawable
+				-- each at flush_walls(): a node a face's room was 5 ms more
+				-- a large plan's rebuild
+				for _, pt in ipairs(parts) do
+					local k = tostring(g.parent) .. tostring(material) .. pt.mask
+					local b = M.wall_batch[k]
+					if not b then
+						b = {parent = g.parent, material = material, mask = pt.mask, list = {}}
+						M.wall_batch[k] = b
+						M.wall_batch[#M.wall_batch + 1] = b
+					end
+					local out, n = b.list, #b.list
+					for i = 1, #pt.list do
+						out[n + i] = pt.list[i]
 					end
 				end
-				local n = #out
-				for i = 1, 36 do
-					out[n + i] = list[k + i]
-				end
+				return
 			end
-			lists[1] = rest
 		end
-		buildat.set_triangle_geometry(g.node, #lists > 1 and lists or list)
-		TRI_LISTS[g] = nil
-		local cg = g.node:GetComponent("CustomGeometry")
-		for i, m in ipairs(mats) do
-			cg:SetMaterial(i - 1, m)
+		if not parts then
+			put(g.node, list, material)
+			return
 		end
-		-- Everything in the sun's way casts its shadow but the glass, which
-		-- is how daylight comes in ([FP_DAYLIGHT])
-		cg.castShadows = material ~= glass_material
+		put(g.node, list, material, parts[1].mask)
+	end
+	local function flush_walls()
+		for _, b in ipairs(M.wall_batch) do
+			local g, node = geometry(b.parent)
+			TRI_LISTS[g] = nil
+			put(node, b.list, b.material, b.mask)
+		end
+		M.wall_batch = {}
 	end
 	-- What the plan view shows where the cut goes through something: dark
 	-- where it is cut, lighter for what is below the cut
@@ -1965,6 +2209,7 @@ local function build_layout(seen_voxels, wells)
 		end
 	end
 	M.lap("skirting")
+	flush_walls()
 	local occ_fn = M.tri_occ_fn
 	M.tri_occ_fn = nil
 	local kind
@@ -2232,6 +2477,7 @@ local function build_skirts()
 			local cg = node:GetComponent("CustomGeometry")
 			cg:SetMaterial(0, lit_material)
 			cg.castShadows = true
+			cg.lightMask = M.OUTSIDE
 		end
 	end
 end
@@ -2254,6 +2500,18 @@ rebuild = function()
 	E.built, E.ebox_nodes = {}, {}
 	-- (M.shadow_slabs: the rooms' shadow slabs built, for a check)
 	M.wall_faces, M.slab_offs, M.roofs, M.shadow_slabs = {}, {}, {}, 0
+	-- [FP_LAMP_ROOMS] The farthest a lamp entry's light reaches (mm), nil
+	-- with no lamps lit (unlit, the plan view): no masks then
+	M.lamp_reach, M.room_boxes, M.room_mask, M.mask_of = nil, {}, {}, {}
+	M.wall_batch = {}
+	if M.pbr_now() then
+		for _, p in ipairs(of_type("palette")) do
+			if p.ints.kind == 4 then
+				M.lamp_reach = math.max(M.lamp_reach or 0,
+						(2 + 0.8 * p.ints.brightness / 1000) * 1000)
+			end
+		end
+	end
 	local cur = place.current()
 	local order = {}
 	for _, l in ipairs(E.doc.of_type("layout")) do
