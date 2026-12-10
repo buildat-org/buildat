@@ -404,12 +404,15 @@ do
 		-- Lightest first
 		panel.dropdown(w, "3D lighting", {{"Unlit: plain, and lighter", "unlit"},
 				{"PBR: the plan's sun and sky", "pbr"},
-				{"PBR + room cube maps", "pbr_cube"}}, S.lighting, function(v)
+				{"PBR + room cube maps", "pbr_cube"},
+				-- [FP_LAMP_ROOMS] The cube maps, and the lamps cast shadows
+				{"Shadows: lamps cast them", "pbr_shadow"}}, S.lighting, function(v)
 			S.lighting = v
 			buildat.storage_write("lighting", v)
+			E.log:info("fp lighting: " .. v)
 			set_view(S.view)
 			again()
-		end)
+		end, nil, nil, "fp_lighting")
 		panel.dropdown(w, "The plan's look (" .. keys.name("flat") .. ")",
 				{{"Materials, lit", 0}, {"Materials, flat colours", 1},
 				{"Technical: no materials", 2}}, S.plan_look, function(v)

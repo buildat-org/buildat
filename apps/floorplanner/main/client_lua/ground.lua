@@ -708,6 +708,8 @@ function M.build_ground()
 	local g = ground_node:GetComponent("CustomGeometry")
 	g:SetMaterial(0, lit_material)
 	g.castShadows = false
+	-- [FP_LAMP_ROOMS] In no room: lit by the lamps outside (M.OUTSIDE)
+	g.lightMask = 2147483648
 	if M.ground_log then
 		log:info(string.format("fp_ground: mesh %.1f ms tris %d tiles made %d",
 				(buildat.get_time_us() - t0) / 1000, #list / 36, made))

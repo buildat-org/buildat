@@ -2537,6 +2537,21 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		local k, v = arg:match("^(%S+) (%-?%d+)$")
 		send({{op = "set", ent = {id = doc().settings().id,
 				ints = {[k] = tonumber(v)}}}}, done("viewset " .. arg))
+	elseif cmd == "lampoff" then
+		-- [FP_LAMP_ROOMS] "lampoff x z": the lamp at (x, z) mm switched off
+		local x, z = arg:match("^(%-?%d+) (%-?%d+)$")
+		for _, e in ipairs(doc().of_type("instance")) do
+			if E.is_lamp(e.id) and e.ints.x == tonumber(x) and e.ints.z == tonumber(z) then
+				send({{op = "set", ent = {id = e.id, ints = {on = 0}}}}, done("lampoff " .. arg))
+			end
+		end
+	elseif cmd == "lamps" then
+		-- Each lamp light's mask and shadows, read back
+		for _, l in ipairs(E.M.lamps_built or {}) do
+			log:info(string.format("fp elec lamps %s: mask %.0f shadows %s", arg,
+					l.lightMask, tostring(l.castShadows)))
+		end
+		log:info("fp elec lamps " .. arg .. ": " .. #(E.M.lamps_built or {}) .. " lights")
 	elseif cmd == "object" then
 		-- A box object, "object x z w d h", for the dimming
 		local v = {}

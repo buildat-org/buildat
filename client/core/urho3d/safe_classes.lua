@@ -963,6 +963,9 @@ function M.define(dst, util)
 			-- Past this far from the camera (its box's middle) it is not
 			-- drawn; 0: at any distance (Kit's looks past the fog)
 			drawDistance = util.simple_property("number"),
+			-- Which lights light it: a light lights what shares a bit of
+			-- its own lightMask (a light is a Drawable, so it has one too)
+			lightMask = util.simple_property("number"),
 		},
 	})
 
