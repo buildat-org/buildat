@@ -366,6 +366,12 @@ function M.circuit_ref(ents, c)
 	local b = c and p.many and p.bld[c.ints.board]
 	return (b and b .. " " or "") .. M.circuit_label(ents, c)
 end
+-- A control group's building, by its key's first box ("12,15"), or a box's
+function M.group_building(ents, key)
+	local b = ents[tonumber(tostring(key):match("^(%d+)")) or 0]
+	local l = b and ents[b.ints.layout]
+	return l and l.strs.group or ""
+end
 -- A board's building (its layout's group)
 function M.building_of(ents, board)
 	local b, l = ents[board], nil
@@ -591,14 +597,16 @@ local function control_groups(ents)
 			end
 		end
 	end
-	-- (names compared ignoring case: "a" and "A" are one on site)
+	-- (names compared ignoring case: "a" and "A" are one on site; in a
+	-- building: [FP_MULTI_BOARD])
 	local kept = {}
 	for _, gr in ipairs(list) do
-		local k = (gr.signal or ""):upper()
+		local k = M.group_building(ents, gr.key) .. "\0" .. (gr.signal or ""):upper()
 		kept[k] = (kept[k] or 0) + 1
 	end
 	for _, gr in ipairs(list) do
-		gr.twice = gr.signal and kept[gr.signal:upper()] > 1
+		gr.twice = gr.signal and kept[M.group_building(ents, gr.key) .. "\0" ..
+				gr.signal:upper()] > 1
 	end
 	table.sort(list, function(x, y) return x.key < y.key end)
 	return list
@@ -1142,8 +1150,10 @@ end
 -- greyscale, so text marks: "*" on an automatic name and a line saying
 -- what it means, "-- name used twice" on a duplicate's. shown(circuit
 -- id): of the circuits shown (nil every one).
+-- ([FP_MULTI_BOARD] where they are in more than one building, by
+-- building, each under its name)
 function M.group_legend(ents, der, shown)
-	local rows, said, auto = {}, {}, false
+	local rows, said, auto, bs, nb = {}, {}, false, {}, 0
 	for _, g in ipairs(der.groups) do
 		if (not shown or shown(g.circuit)) and not said[g.key] then
 			said[g.key] = true
@@ -1152,7 +1162,10 @@ function M.group_legend(ents, der, shown)
 				sw[j] = M.box_name(ents, tonumber(ch:match("^(%d+)")))
 			end
 			auto = auto or g.auto
-			rows[#rows + 1] = {sort = g.letter:gsub("%d+", function(d)
+			local b = M.group_building(ents, g.key)
+			nb = nb + (bs[b] and 0 or 1)
+			bs[b] = true
+			rows[#rows + 1] = {b = b, sort = g.letter:gsub("%d+", function(d)
 				return ("0"):rep(12 - #d) .. d
 			end), text = g.letter .. (g.auto and "*" or "") .. ": " .. g.name .. " (" ..
 					table.concat(sw, ", ") .. (g.mode == 1 and "" or "; " .. M.MODES[g.mode]) ..
@@ -1160,11 +1173,17 @@ function M.group_legend(ents, der, shown)
 		end
 	end
 	table.sort(rows, function(a, b)
+		if nb > 1 and a.b ~= b.b then
+			return a.b < b.b
+		end
 		return a.sort ~= b.sort and a.sort < b.sort or a.sort == b.sort and a.text < b.text
 	end)
-	local t = {}
-	for k, r in ipairs(rows) do
-		t[k] = r.text
+	local t, last = {}, nil
+	for _, r in ipairs(rows) do
+		if nb > 1 and r.b ~= last then
+			last, t[#t + 1] = r.b, r.b .. ":"
+		end
+		t[#t + 1] = r.text
 	end
 	t[#t + 1] = auto and "*: not kept, may change" or nil
 	return t
@@ -1349,25 +1368,32 @@ function M.derive(ents, geom)
 	-- output 2 is S(A2) too); ignoring case. (A kept A does not keep the
 	-- automatic A2 off: past Z every letter has a stem, so with A..Z all
 	-- kept nothing would be left; a real clash is warned of below.)
+	-- ([FP_MULTI_BOARD] each building its own: its boxes' names, its
+	-- letters from A, its warnings; a name kept in two buildings is fine)
 	local used = {}
 	for _, e in pairs(ents) do
 		for _, w in ipairs(e.type == "ebox" and M.signals(e) or {}) do
+			local u = used[M.group_building(ents, e.id)] or {}
+			used[M.group_building(ents, e.id)] = u
 			w = w:upper()
-			used[w] = true
+			u[w] = true
 			while w:find("%d$") do
 				w = w:sub(1, -2)
-				used[w] = true
+				u[w] = true
 			end
 		end
 	end
-	local letters, n = {}, 0
+	local letters, ns = {}, {}
 	for _, g in ipairs(out.groups) do
 		local l = letters[g.key] or g.signal
+		local b = M.group_building(ents, g.key)
+		local u = used[b] or {}
 		while not l do
-			n = n + 1
+			ns[b] = (ns[b] or 0) + 1
+			local n = ns[b]
 			l = string.char(65 + (n - 1) % 26) ..
 					(n > 26 and tostring(math.floor((n - 1) / 26) + 1) or "")
-			l = not used[l] and l or nil
+			l = not u[l] and l or nil
 		end
 		letters[g.key] = l
 		g.letter, g.auto = l, not g.signal
@@ -1381,8 +1407,9 @@ function M.derive(ents, geom)
 	-- split over two may be warned of with no label shared
 	local keepers, labels, said = {}, {}, {}
 	for _, g in ipairs(groups) do
+		local bk = M.group_building(ents, g.key) .. "\0"
 		if g.signal then
-			local k = g.signal:upper()
+			local k = bk .. g.signal:upper()
 			keepers[k] = keepers[k] or {box = g.gangs[1].box, name = g.signal}
 			table.insert(keepers[k], "'" .. g.name .. "'")
 		end
@@ -1407,13 +1434,13 @@ function M.derive(ents, geom)
 			t[k + 1] = (g.mode == 2 and "S(" or "X(") .. l .. k .. ")"
 		end
 		for _, s in ipairs(l ~= "" and t or {}) do
-			local o = labels[s:upper()]
+			local o = labels[bk .. s:upper()]
 			if o and o:upper() ~= l:upper() and not said[o .. " " .. l] then
 				said[o .. " " .. l] = true
 				warn(out, "signal_name", g.gangs[1].box, "Names " .. o .. " and " .. l ..
 						": " .. s .. " may mean either")
 			end
-			labels[s:upper()] = o or l
+			labels[bk .. s:upper()] = o or l
 		end
 	end
 	for _, l in pairs(keepers) do

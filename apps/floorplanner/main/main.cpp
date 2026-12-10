@@ -369,7 +369,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		// [FP_CIRCUIT_LABELS] a circuit's wire size said once a sheet: 1
 		// on, 0 on every run
 		{"el_one_size", 0, 1, 1},
-		{"el_circuit", -2, 999, 0},
+		// ([FP_MULTI_BOARD] 1..999 the circuits numbered so, over 1000 the
+		// one circuit of id - 1000)
+		{"el_circuit", -2, INT32_MAX, 0},
 		// Existing parts (a renovation's): 0 drawn as the rest, 1 grey, 2
 		// hidden (existing boxes and fully existing runs)
 		{"el_exist", 0, 2, 1},
@@ -587,6 +589,8 @@ static const sv_<TypeSchema> SCHEMA = {
 		// [FP_EQUIP_CODE] An equipment box's letter code drawn in its
 		// symbol ("PK" a washing machine), up to 2 characters
 		{"code", ""},
+		// [FP_MULTI_BOARD] A board's notes, lines (its feeder, its circuits)
+		{"notes", ""},
 	}, []{
 		sv_<ListField> l;
 		for(const ss_ &n : EB_CONTROLS)

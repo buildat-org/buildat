@@ -206,6 +206,10 @@ local function circuits()
 	return out
 end
 
+-- ([FP_MULTI_BOARD] the PDF's Boards section's)
+function E.elec_circuits()
+	return circuits()
+end
 -- [FP_MULTI_BOARD] A circuit's label, "<board>.<circuit>" or its number
 -- (in a drawing: its building named when not the drawn floor's own)
 function E.clabel(c)
@@ -228,11 +232,12 @@ end
 
 -- **The View panel's circuit filter** (the user: "visibility of power or
 -- data separately, or one circuit at a time"): all, power, data or the
--- circuits numbered n (main.cpp's el_circuit)
+-- circuits numbered n (main.cpp's el_circuit; [FP_MULTI_BOARD] over
+-- 1000 the one circuit of id n - 1000, by board and number)
 local function circuit_shown(c)
 	local f = settings().el_circuit
 	return f == 0 or c ~= nil and (f == -1 and c.ints.kind == 0 or
-			f == -2 and c.ints.kind == 1 or c.ints.number == f)
+			f == -2 and c.ints.kind == 1 or c.ints.number == f or c.id + 1000 == f)
 end
 
 -- The boxes the filter shows, by id: those on a shown circuit's run; one
@@ -2095,6 +2100,12 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 					cs[#cs + 1] = {circuit_text(c), c.id}
 				end
 			end
+			-- (lines: its feeder, its circuits, the building; kept on leaving)
+			local ne = panel.field(props, "Notes", sel.strs.notes or "", function(t)
+				set(sel.id, {strs = {notes = t}})
+			end, 200, true)
+			ne.multiLine, ne.maxLength = true, 2000
+			ne:SetFixedHeight(80)
 			dropdown(props, "Supply", cs, sel.lists.supply[1] or 0, function(v)
 				send({{op = "set", ent = {id = sel.id, lists = {supply = v == 0 and {} or {v}}}}})
 			end)
@@ -2877,9 +2888,12 @@ function E.elec_view_panel(w)
 	end
 	-- (the dropdown is the way to step through them, a printout each)
 	local cs = {{"all", 0}, {"power", -1}, {"data", -2}}
+	-- ([FP_MULTI_BOARD] with more boards each circuit by its id)
+	local many = #boards() > 1
 	for _, c in ipairs(circuits()) do
-		cs[#cs + 1] = {c.ints.number .. (c.strs.name ~= "" and ": " .. c.strs.name or ""),
-			c.ints.number}
+		cs[#cs + 1] = {(many and el.circuit_ref(doc().ents, c) or c.ints.number) ..
+			(c.strs.name ~= "" and ": " .. c.strs.name or ""),
+			many and c.id + 1000 or c.ints.number}
 	end
 	steps("Circuits", cs, "el_circuit", "")
 	steps("Symbol unit", SYM_STEPS, "el_sym", " mm")
@@ -5492,7 +5506,7 @@ local function build_lines(y)
 				end
 			end
 			-- (the shown circuits only)
-			for _, c in ipairs(circuits()) do
+			for _, c in ipairs(st.el_no_circuits and {} or circuits()) do
 				if circuit_shown(c) then
 					line(circuit_text(c), circuit_color(c))
 				end

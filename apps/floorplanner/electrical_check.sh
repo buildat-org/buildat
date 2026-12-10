@@ -39,7 +39,7 @@
 # building's) and board 2 fed by circuit 1: plan-wide "Annex 1.1" and
 # "Building 1"; Annex board 1 renumbered 7 and undone, a circuit moved to
 # board 2, one with a run to board 2 refused on board 1; exported again and
-# imported the same.
+# imported the same; Annex A's notes (two lines) through it.
 #   apps/floorplanner/electrical_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -529,7 +529,7 @@ def annex(a, spare):
 		"circuit Annex %s: Spare (10 A, 1.5 mm2)" % spare,
 		"circuit Annex 2.1: Annex B lights (10 A, 1.5 mm2)"], key=key) + \
 		["circuit Building " + l for l in main] + \
-		["board Main board: peer", "board %d: Annex A: peer" % a, "board 2: Annex B: fed by Building 1",
+		["board Main board: peer", "board %d: Annex A: peer, notes Feeder MMJ 5x10S from the meter|In the hall closet" % a, "board 2: Annex B: fed by Building 1",
 		"warn Circuit Annex %s: no runs" % spare, "list Annex A, main fuse 25 A: circuit Annex %d.1" % a,
 		"list Annex B, main fuse 25 A: circuit Annex 2.1",
 		"list Main board, main fuse 25 A: circuits Building 1, Building 2, Building 3",

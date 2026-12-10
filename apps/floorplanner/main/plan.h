@@ -694,9 +694,14 @@ struct Plan
 				return "A "+e.type+" has no field "+pair.first;
 			// simplified: the samples are one text, 4000 bytes or a
 			// hundred-odd samples; a list of their own is the upgrade
+			// ([FP_MULTI_BOARD] a board's notes: lines, 2000 bytes)
+			bool notes = ss_(f->name) == "notes";
+			ss_ t = pair.second;
+			if(notes)
+				std::replace(t.begin(), t.end(), '\n', ' ');
 			if(pair.second.size() > (ss_(f->name) == "samples" ?
-					4000 : MAX_STRING) ||
-					!valid_text(pair.second))
+					4000 : notes ? 2000 : MAX_STRING) ||
+					!valid_text(t))
 				return e.type+"."+pair.first+" is not a valid text";
 			e.strs[f->name] = pair.second;
 		}

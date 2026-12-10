@@ -764,6 +764,50 @@ local function sig_command(cmd, arg)
 					(E.elec_hidden(wn) and "hidden " or "shown ") .. wn.text)
 		end
 		log:info("fp elec labelwarn " .. arg:match("^%S+") .. ": " .. #list)
+	elseif cmd == "sigannex" then
+		-- [FP_MULTI_BOARD] An Annex building: its board, a circuit, ASW1
+		-- keeping M2 (kept in the first building too) for AL1, ASW2
+		-- automatic for AL2; then the legend's lines and the signal warnings
+		local d = doc()
+		if arg == "log" then
+			local der = E.elec_derived()
+			for _, l in ipairs(el.group_legend(d.ents, der)) do
+				log:info("fp elec sigannex: legend " .. l)
+			end
+			for _, wn in ipairs(der.warnings) do
+				if wn.kind == "signal_name" then
+					log:info("fp elec sigannex: warning " .. wn.text)
+				end
+			end
+			return log:info("fp elec sigannex: end")
+		end
+		local p = {}
+		for _, n in ipairs({"l", "b", "c", "j", "l1", "l2", "s1", "s2"}) do
+			p[n] = d.placeholder()
+		end
+		local function box(id, name, role, x, z, more)
+			local i = {layout = p.l, role = role, x = x, z = z}
+			for k, v in pairs(more or {}) do
+				i[k] = v
+			end
+			return {op = "create", ent = {id = id, type = "ebox", ints = i, strs = {name = name}}}
+		end
+		local ops = {{op = "create", ent = {id = p.l, type = "layout", ints = {x = 30000},
+				strs = {name = "Annex floor", group = "Annex"}}},
+			box(p.b, "Annex board", R.board, 1000, 1000),
+			box(p.j, "AJ", R.junction, 2000, 1000),
+			box(p.l1, "AL1", R.ceiling, 3000, 1000), box(p.l2, "AL2", R.ceiling, 3000, 2000),
+			{op = "create", ent = {id = p.c, type = "circuit", ints = {board = p.b, number = 1}}}}
+		for k, s in ipairs({p.s1, p.s2}) do
+			ops[#ops + 1] = box(s, "ASW" .. k, R.switch, 2000, 1000 + 1000 * k)
+			ops[#ops].ent.lists = {controls1 = {k == 1 and p.l1 or p.l2}}
+			ops[#ops].ent.strs.signals = k == 1 and "M2" or ""
+		end
+		for _, r in ipairs({{p.b, p.j}, {p.j, p.l1}, {p.j, p.s1}, {p.j, p.l2}, {p.j, p.s2}}) do
+			ops[#ops + 1] = {op = "create", ent = {id = d.placeholder(), type = "erun",
+					ints = {circuit = p.c, a = r[1], b = r[2], route = 2}, lists = {pts = {}}}}
+		end
+		send(ops, done("sigannex"))
 	elseif cmd == "sigdump" then
 		-- Every group's letter, every run's label, every controller's
 		-- signals, the signal warnings; the legend's lines as drawn, in order
@@ -1693,10 +1737,10 @@ function E.check_mboard(arg)
 		local function box(id, name, role, x, more)
 			local ints = {layout = p.l, role = role, x = x, z = 1000}
 			for k, v in pairs(more or {}) do
-				ints[k] = k ~= "supply" and v or nil
+				ints[k] = k ~= "supply" and k ~= "notes" and v or nil
 			end
 			return {op = "create", ent = {id = id, type = "ebox", ints = ints,
-					strs = {name = name}, lists = {supply = role == R.board and
+					strs = {name = name, notes = more and more.notes}, lists = {supply = role == R.board and
 					more.supply or nil}}}
 		end
 		local function circuit(id, board, number, name)
@@ -1709,7 +1753,8 @@ function E.check_mboard(arg)
 		end
 		return send({{op = "create", ent = {id = p.l, type = "layout",
 				ints = {x = 30000}, strs = {name = "Annex floor", group = "Annex"}}},
-			box(p.a, "Annex A", R.board, 1000, {number = 1}),
+			box(p.a, "Annex A", R.board, 1000, {number = 1,
+				notes = "Feeder MMJ 5x10S from the meter\nIn the hall closet"}),
 			box(p.b, "Annex B", R.board, 3000, {number = 2, supply = {circuit_no(1).id}}),
 			box(p.l1, "AL1", R.ceiling, 1500), box(p.l2, "AL2", R.ceiling, 3500),
 			circuit(p.ca, p.a, 1, "Annex lights"), circuit(p.cb, p.b, 1, "Annex B lights"),
@@ -1748,7 +1793,8 @@ function E.check_mboard(arg)
 		if b.ints.role == R.board then
 			local s = d.ents[b.lists.supply[1] or 0]
 			out[#out + 1] = "board " .. el.box_name(d.ents, b.id) .. ": " ..
-					(s and "fed by " .. el.circuit_ref(d.ents, s) or "peer")
+					(s and "fed by " .. el.circuit_ref(d.ents, s) or "peer") ..
+					(b.strs.notes ~= "" and ", notes " .. b.strs.notes:gsub("\n", "|") or "")
 		end
 	end
 	for _, w in ipairs(der.warnings) do
