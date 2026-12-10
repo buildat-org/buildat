@@ -45,7 +45,13 @@
 #   - [FP_TOUCH_RUN_HANDLES] the run Main board-O3 selected: its middle
 #     handle drawn edged in white, the orange over it, 18-26 CSS px across
 #     (fp_elec selhandles); a finger's drag from it adds a point to the run (undone).
-# Shots (KEEP_TMP=1 keeps them): <run>/viewing.png, editing.png, bar.png.
+#   - [FP_TOUCH_SELECT] a room added; viewing: a tap on it opens Properties
+#     (its name's label amber), a drag on it then moves the view, not it; a
+#     tap on a voxel volume opens Properties; editing on the bar: the
+#     volume's tap keeps the bar, the room's opens Properties; Electrical:
+#     a drag on the selected room moves the view, its Floor cavity changes.
+# Shots (KEEP_TMP=1 keeps them): <run>/viewing.png, editing.png, bar.png,
+# room_selected.png, room_editing.png.
 #   apps/floorplanner/touch_edit_check.sh [p412x900 l900x412]
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -517,6 +523,103 @@ if tall:
     wins = wait_log(r"fp shell: the windows at ([^\n]*) \(folded\)", 10, p)[1]
     print("viewing after Properties:", wins)
     check("props" not in wins, "Stop editing from Properties: viewing without them")
+    # [FP_TOUCH_SELECT] Viewing: a tap on the room opens its Properties, its
+    # name amber; a drag on it (selected) moves the view, not it; a tap on
+    # furniture (a voxel volume) opens its Properties too. Editing on the
+    # bar: the room's tap opens Properties, the volume's (moved by a drag) not
+    RP = (2400, 3200)
+    for i in range(2):
+        p = mark()
+        send('tap Button "shell corner"')
+        wait_log("fp shell o", 20, p)
+        if i == 0:
+            send("event fp_room 0 0 6000 4000", "sync 5000",
+                 "event fp_volume 3800 3200 1 1 1 500", "sync 5000")
+            vol = wait_log(r"fp_volume: (\d+)", 10, p)[1]
+    send("event fp_elec view 3000 2250 6000 select", "frames 10")
+    rx, ry = screen(RP, "s0")
+    p = mark()
+    mouse_tap(rx, ry)
+    m = wait_log(r"fp shell: a tap selected (\d+) \((\w+)\): Properties", 10, p)
+    room = m[1]
+    check(m[2] == "room", "viewing: the tap selected the room: %s" % m[0])
+    wait_log("fp shell: the props sheet", 10, p)
+    wait_log(r"fp editor: a label in 1.00 0.60 0.10: ", 10, p)
+    send("frames 10", "screenshot %s/room_selected.png" % out)
+    send('tap Button "sheet close"', "frames 5")
+    v0 = view("s1")
+    rx, ry = screen(RP, "s2")
+    p = mark()
+    drag(rx, ry, rx + 60, ry + 60)
+    wait_log("fp editor: the view dragged", 10, p)
+    send("sync 5000", "frames 5")
+    v1 = view("s3")
+    q = text()[p:]
+    print("viewing, a drag on the selected room: the view", v0, "->", v1)
+    check(v1[:2] != v0[:2] and "fp edit line" not in q and "fp edit:" not in q,
+          "viewing: the drag on the room moved the view, not it")
+    VP = (4050, 3450)
+    send("event fp_elec view 3000 2250 6000 select", "frames 10")
+    p = mark()
+    mouse_tap(*screen(VP, "s5"))
+    m = wait_log(r"fp shell: a tap selected (\d+) \((\w+)\): Properties", 10, p)
+    print("viewing, the volume tapped:", m[0])
+    check(m[1] == vol and m[2] == "instance", "viewing: the volume's tap opened its Properties")
+    send('tap Button "sheet close"', "frames 5")
+    p = mark()
+    send('tap Button "shell corner"')
+    # (the volume selected, no sheet: the bar)
+    wait_log("fp shell: the corner: to editing, bar", 10, p)
+    wait_log(r"fp shell: pixels: [^\n]*, the bar", 20, p)
+    send("frames 5")
+    p = mark()
+    send("event fp_elec view 3000 2250 6000 select", "frames 10")
+    mouse_tap(*screen(VP, "s6"))
+    wait_log("fp shell: selected %s" % vol, 10, p)
+    send("frames 5")
+    q = text()[p:]
+    check("fp shell: a tap selected" not in q and "fp shell: the props pane" not in q,
+          "editing: the volume's tap kept the bar")
+    p = mark()
+    mouse_tap(*screen(RP, "s7"))
+    m = wait_log(r"fp shell: a tap selected (\d+) \((\w+)\): Properties", 10, p)
+    check(m[1] == room, "editing: the room's tap opened Properties")
+    wait_log(r"fp shell: pixels: [^\n]*", 20, p)
+    send("frames 5")
+    check(", the bar" not in last(r"fp shell: pixels: [^\n]*")[0], "editing: out of the bar")
+    # Electrical (on since fp_elec view), editing: a drag on the selected room
+    # moves the view, not it, and its Floor cavity still changes
+    send("event fp_elec view 2400 2600 6000 select", "frames 10")
+    rx, ry = screen((2400, 2600), "e1")
+    p = mark()
+    mouse_tap(rx, ry)
+    wait_log(r"fp shell: a tap selected %s \(room\)" % room, 10, p)
+    send("frames 10", "screenshot %s/room_editing.png" % out)
+    v0 = view("e0")
+    p = mark()
+    drag(rx, ry, rx + 40, ry + 30)
+    wait_log("fp editor: the view dragged", 10, p)
+    send("sync 5000", "frames 5")
+    v1 = view("e2")
+    q = text()[p:]
+    print("Electrical, a drag on the selected room: the view", v0, "->", v1)
+    check(v1[:2] != v0[:2] and "fp edit line" not in q,
+          "Electrical: the drag on the room moved the view, not it")
+    pr = [int(v) for v in last(r"fp shell: pixels: [^\n]*the pane (\d+) (\d+) (\d+) (\d+)").groups()]
+    dd = [e for e in targets("cav") if e[0] == "DropDownList" and
+          pr[1] < e[3] and e[3] + e[5] < pr[1] + pr[3]]
+    check(dd, "a dropdown in the room's Properties: %s" % dd)
+    d0 = min(dd, key=lambda e: e[3])
+    p = mark()
+    send("tap %d %d" % (d0[2] + d0[4] // 2, d0[3] + d0[5] // 2), "frames 5")
+    wait_log(r"ui_utils: dropdown_\d+ open", 10, p)
+    send('tap Text "installable"', "frames 5", "sync 5000")
+    m = wait_log(r"fp edit line: ([^\n]*)", 10, p)
+    print("Electrical, the room's Floor cavity set:", m[1])
+    send('tap Button "edit line undo"', "sync 5000", "frames 5")
+    p = mark()
+    send('tap Button "shell corner"')
+    wait_log("fp shell off", 20, p)
 send("quit")
 PY
 	wait

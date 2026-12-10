@@ -130,6 +130,7 @@ local function draw_overlay()
 		end
 	end
 	local dark = magic.Color(0.2, 0.2, 0.25)
+	local AMBER = magic.Color(1.0, 0.6, 0.1)
 	-- The grid, in the plan view: the snap step where it is at least 8
 	-- pixels, coarser where it is not, and every metre darker
 	if S.view == "2d" then
@@ -249,7 +250,8 @@ local function draw_overlay()
 		-- The rooms' names and areas
 		for id, r in pairs(E.room_data) do
 			local cx, cz = geom.centroid(r.pts)
-			world_label(cx, 0, cz, E.doc.ents[id].strs.name .. "\n" .. m2(r.net))
+			world_label(cx, 0, cz, E.doc.ents[id].strs.name .. "\n" .. m2(r.net),
+					S.sel[id] == "room" and AMBER or nil)
 		end
 		-- What is above the cut, dashed; the objects below it outlined
 		local st = settings()

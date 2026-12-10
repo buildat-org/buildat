@@ -5595,6 +5595,14 @@ do
 		return found
 	end
 
+	-- [FP_TOUCH_SELECT] Whether a drag on t (a press target) is the one on
+	-- nothing, the view's: viewing, anything; in Electrical, the building's
+	-- parts (its boxes and runs move)
+	M.FIXED_IN_ELEC = {room = true, wall = true, node = true, instance = true}
+	function M.fixed(t)
+		return not doc.can("edit") or S.electrical and M.FIXED_IN_ELEC[t.kind]
+	end
+
 	press_target = function()
 		local x, z = cursor_floor()
 		if S.tool == "select" then
@@ -5700,6 +5708,11 @@ do
 		if tl and tl.drag then
 			S.drag = tl.drag()
 			return
+		end
+		-- [FP_TOUCH_SELECT] Viewing, a drag on the selection or its grip is
+		-- the one on nothing: it moves nothing (in Electrical, the building's)
+		if t and M.fixed(t) then
+			t = nil
 		end
 		-- **With something selected, the Object tool places nothing** (user,
 		-- 2026-10-01: a click to check what was just put in put in another):
@@ -6180,7 +6193,8 @@ do
 			end
 		end
 		local inst, nodes = moved_by(sel)
-		if not next(inst) and not next(nodes) then
+		-- ([FP_TOUCH_SELECT] in Electrical, the boxes only)
+		if not next(inst) and not next(nodes) or S.electrical then
 			-- [FP_ELECTRICAL] Boxes, as one undo step as below
 			doc.merge_tag = "keys " .. M.sel_gen
 			local moved = E.elec_key_move(dx, dz)
@@ -6773,7 +6787,14 @@ do
 		else
 			-- ([FP_TOUCH_VIEWING] for a sheet that comes over what it selects)
 			E.tap_px = {S.press.mx, S.press.my}
+			local was, t = S.primary, S.press.target
 			click()
+			-- [FP_TOUCH_SELECT] One thing selected by the tap: its Properties
+			-- by shell.lua's kinds (not a Shift/Ctrl add, nor the node tool's)
+			if S.primary and S.sel[S.primary] and not S.shift and not S.ctrl and
+					(S.primary ~= was or t and t.id == S.primary) then
+				M.sh.tap_select(S.sel[S.primary])
+			end
 		end
 		if M.after_drag then
 			M.after_drag = false
@@ -6863,7 +6884,8 @@ do
 				S.tool ~= "box" and
 				geom.len(x - S.press.mx, y - S.press.my) > M.px(DRAG_PX) then
 			local t = S.press.target
-			if not (t and (S.sel[t.id] or S.nodes[t.id])) then
+			-- ([FP_TOUCH_SELECT] viewing, the selection too: nothing moves)
+			if not (t and (S.sel[t.id] or S.nodes[t.id]) and not M.fixed(t)) then
 				S.press = nil
 				S.touch_cam = true
 				if S.view == "2d" then
@@ -7861,7 +7883,8 @@ local label_i = 0
 -- The text each label was last set to (on M: the chunk is at Lua's
 -- limit of 200 locals)
 M.label_texts = {}
-local function world_label(x_mm, y_mm, z_mm, text)
+M.label_cols = {}
+local function world_label(x_mm, y_mm, z_mm, text, col)
 	label_i = label_i + 1
 	local t = label_nodes[label_i]
 	if not t then
@@ -7883,6 +7906,15 @@ local function world_label(x_mm, y_mm, z_mm, text)
 	if M.label_texts[label_i] ~= text then
 		M.label_texts[label_i] = text
 		t:SetText(text)
+	end
+	-- ([FP_TOUCH_SELECT] a selected room's in the selection's amber)
+	-- (by value: a call's Color is its own)
+	col = col or WHITE
+	local ck = string.format("%.2f %.2f %.2f", col.r, col.g, col.b)
+	if M.label_cols[label_i] ~= ck then
+		M.label_cols[label_i] = ck
+		t:SetColor(col)
+		log:info("fp editor: a label in " .. ck .. ": " .. text:match("^[^\n]*"))
 	end
 	t.visible = true
 	local root = magic.ui.root
