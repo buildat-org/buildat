@@ -1555,9 +1555,13 @@ function M.inst_mask(it)
 	return m
 end
 -- What the lamps' shadows leave out: a lamp's own body, its light being
--- inside it (all its rooms' bits off; the sun's still in)
+-- inside it (its rooms' bits and its light's off; the sun's still in)
 function M.body_shadow_mask(id, mask)
-	return E.is_lamp(id) and 4294967295 - mask or 4294967295
+	if not E.is_lamp(id) then
+		return 4294967295
+	end
+	local it = E.inst_data[id]
+	return 4294967295 - (it and bor(mask, M.mask_near(it.x, it.z)) or mask)
 end
 -- A triangle list's faces by light mask, for commit(): {{list, mask}, ...},
 -- one part unless split. A face's room is the one a little in front of
@@ -1569,9 +1573,9 @@ function M.mask_parts(node, list, split, across)
 	local dx, dz = d.x, d.z
 	local parts, of = {}, {}
 	local whole
-	-- A face's room once a part for each way it looks and each metre cell
-	-- its middle is in (a room lookup a triangle was most of the masks'
-	-- cost in a 3D rebuild)
+	-- A face's room once a part for each probe point to 0.1 m (a room
+	-- lookup a triangle was most of the masks' cost in a 3D rebuild); a
+	-- face in no room is worked out each time
 	local by_normal = {}
 	for k = 0, #list - 36, 36 do
 		local nx, nz = list[k + 4], list[k + 6]
@@ -1580,12 +1584,13 @@ function M.mask_parts(node, list, split, across)
 		local lz = (list[k + 3] + list[k + 15] + list[k + 27]) / 3
 		local px = o.x + lx * dz + lz * dx
 		local pz = o.z + lz * dz - lx * dx
-		local key = ((math.floor(nx * 8 + 0.5) * 32 + math.floor(list[k + 5] * 8 + 0.5)) *
-				32 + math.floor(nz * 8 + 0.5)) * 1e8 + math.floor(px) * 1e4 + math.floor(pz)
+		local qx, qz = px + wx * 0.05, pz + wz * 0.05
+		local key = math.floor(qx * 10 + 0.5) * 1e6 + math.floor(qz * 10 + 0.5)
 		local m = by_normal[key]
 		if not m then
-			local id = room_at((px + wx * 0.05) * 1000, (pz + wz * 0.05) * 1000)
+			local id = room_at(qx * 1000, qz * 1000)
 			m = id and M.room_mask[id]
+			by_normal[key] = m
 		end
 		if not m then
 			m = 0
@@ -1602,7 +1607,6 @@ function M.mask_parts(node, list, split, across)
 				end
 			end
 		end
-		by_normal[key] = m
 		if not split then
 			whole = whole and bor(whole, m) or m
 		else

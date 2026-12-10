@@ -24,11 +24,6 @@ local function resource_name_ok(name)
 			not name:find("%.%.") and not name:find(":")
 end
 
--- **Keys typed into a secret field are nobody else's, polled either**
--- ([SECURITY_RUN_1] withholds the events; [SANDBOX_API_AUDIT]): a
--- script asking GetKeyPress of every key each frame read a Starport
--- password as well as KeyDown did. While one has the focus only the keys
--- that move or finish answer.
 -- A 32-bit mask property: a number, NaN and out of range clamped to an
 -- integer 0..4294967295 (tolua's unsigned cast of either is undefined)
 local function mask_property()
@@ -46,6 +41,11 @@ local function mask_property()
 	}
 end
 
+-- **Keys typed into a secret field are nobody else's, polled either**
+-- ([SECURITY_RUN_1] withholds the events; [SANDBOX_API_AUDIT]): a
+-- script asking GetKeyPress of every key each frame read a Starport
+-- password as well as KeyDown did. While one has the focus only the keys
+-- that move or finish answer.
 local function secret_focus()
 	return magic_sandbox.keys_withheld()
 end
