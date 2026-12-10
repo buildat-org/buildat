@@ -325,6 +325,45 @@ end
 -- simplified: a scan of the plan a labelled box (an auto one's too); a
 -- box-to-circuits map kept by the document's generation if a big plan's
 -- lists get slow
+-- [FP_MULTI_BOARD] Each board's prefix to its circuits' numbers: its
+-- number and "." where its building (its layout's group) has more boards,
+-- else ""; derive keeps the last for circuit_label
+function M.board_prefixes(ents)
+	local by, out = {}, {}
+	for _, e in pairs(ents) do
+		if e.type == "ebox" and e.ints.role == M.ROLE.board then
+			local l = ents[e.ints.layout]
+			local g = l and l.strs.group or ""
+			by[g] = by[g] or {}
+			table.insert(by[g], e)
+		end
+	end
+	for _, bs in pairs(by) do
+		for _, b in ipairs(bs) do
+			out[b.id] = #bs > 1 and b.ints.number .. "." or ""
+		end
+	end
+	return out
+end
+local pre_ents, pre
+-- A circuit's label, "<board>.<circuit>" or its number alone ("?" none)
+function M.circuit_label(ents, c)
+	if not c then
+		return "?"
+	end
+	local p = (pre_ents == ents and pre or M.board_prefixes(ents))[c.ints.board]
+	return (p or "") .. c.ints.number
+end
+-- A label's sort key: 2.3 after 1.12, a plain one by its number
+function M.label_key(l)
+	local b, n = tostring(l):match("^(%d+)%.(%d+)$")
+	return b and tonumber(b) * 1000 + tonumber(n) or tonumber(l) or 0
+end
+local function by_label(a, b)
+	return M.label_key(a) < M.label_key(b)
+end
+M.by_label = by_label
+
 function M.box_label(ents, id, auto)
 	local l = ents[id] and ents[id].strs.label or ""
 	if l == "" then
@@ -342,12 +381,13 @@ function M.box_label(ents, id, auto)
 	for _, e in pairs(ents) do
 		local c = e.type == "erun" and (e.ints.a == id or e.ints.b == id) and
 				ents[e.ints.circuit]
-		if c and not seen[c.ints.number] then
-			seen[c.ints.number] = true
-			nums[#nums + 1] = c.ints.number
+		local n = c and M.circuit_label(ents, c)
+		if n and not seen[n] then
+			seen[n] = true
+			nums[#nums + 1] = n
 		end
 	end
-	table.sort(nums)
+	table.sort(nums, by_label)
 	return #nums > 0 and table.concat(nums, ",") .. "-" .. l or l
 end
 
@@ -360,10 +400,15 @@ function M.box_name(ents, id, plain)
 		return "box " .. tostring(id)
 	end
 	local l = not plain and M.box_label(ents, id) or ""
+	-- ([FP_MULTI_BOARD] a board's number first where its building has more:
+	-- "2: Board 2")
+	local p = b.ints.role == M.ROLE.board and
+			(pre_ents == ents and pre or M.board_prefixes(ents))[id] or ""
+	p = p ~= "" and p:sub(1, -2) .. ": " or ""
 	if b.strs.name ~= "" then
-		return l ~= "" and l .. " " .. b.strs.name or b.strs.name
+		return p .. (l ~= "" and l .. " " .. b.strs.name or b.strs.name)
 	end
-	return l ~= "" and l or M.ROLE_NAMES[b.ints.role]:lower() .. " " .. id
+	return p .. (l ~= "" and l or M.ROLE_NAMES[b.ints.role]:lower() .. " " .. id)
 end
 
 -- [FP_ELEC_LOOP_ASK] The runs of the circuit on its tree path from box a
@@ -402,7 +447,7 @@ end
 
 local function run_name(ents, r, c)
 	return "Run " .. M.box_name(ents, r.ints.a) .. " - " .. M.box_name(ents, r.ints.b) ..
-			" (circuit " .. c.ints.number .. ")"
+			" (circuit " .. M.circuit_label(ents, c) .. ")"
 end
 
 -- **A warning** (the user: "like a box not being connected to any
@@ -608,9 +653,9 @@ local function power_circuit(ents, c, runs, groups, out)
 		checked = checked or r.ints.unchecked ~= 1
 	end
 	if #runs == 0 then
-		warn(out, "circuit_runs", c.id, "Circuit " .. c.ints.number .. ": no runs")
+		warn(out, "circuit_runs", c.id, "Circuit " .. M.circuit_label(ents, c) .. ": no runs")
 	elseif qi == 2 and checked then
-		warn(out, "circuit_board", c.id, "Circuit " .. c.ints.number ..
+		warn(out, "circuit_board", c.id, "Circuit " .. M.circuit_label(ents, c) ..
 				": no run reaches the board")
 	end
 	local data = {}
@@ -627,7 +672,7 @@ local function power_circuit(ents, c, runs, groups, out)
 			if i.role == M.ROLE.outlet and i.outlet == 1 and not data[x] then
 				data[x] = true
 				warn(out, "data_power", x, M.box_name(ents, x) ..
-						": a data outlet on power circuit " .. c.ints.number, c.id)
+						": a data outlet on power circuit " .. M.circuit_label(ents, c), c.id)
 			end
 			-- [FP_SYMBOLS_LAMPS_3PH] A 3-phase outlet's L1 L2 L3 N PE
 			if i.role == M.ROLE.outlet and i.outlet == 2 and not data[x] then
@@ -640,7 +685,7 @@ local function power_circuit(ents, c, runs, groups, out)
 				end
 				if #miss > 0 then
 					warn(out, "phase3", x, M.box_name(ents, x) .. ": a 3-phase outlet on circuit " ..
-							c.ints.number .. ", which has no " .. table.concat(miss, ", "), c.id)
+							M.circuit_label(ents, c) .. ", which has no " .. table.concat(miss, ", "), c.id)
 				end
 			end
 		end
@@ -1114,6 +1159,7 @@ function M.derive(ents, geom)
 	local st = settings(ents)
 	local out = {runs = {}, gangs = {}, boxes = {}, groups = {}, circuits = {},
 			warnings = {}, off = {}}
+	pre_ents, pre = ents, M.board_prefixes(ents)
 	local reach = {}
 	local by_circuit = {}
 	local cids = {}
@@ -1168,13 +1214,13 @@ function M.derive(ents, geom)
 				end
 			end
 			if #by_circuit[cid] == 0 then
-				warn(out, "circuit_runs", cid, "Circuit " .. c.ints.number .. ": no runs")
+				warn(out, "circuit_runs", cid, "Circuit " .. M.circuit_label(ents, c) .. ": no runs")
 			end
 			-- [FP_DATA_THROUGH] A chain the server lets stand while it is
 			-- drawn: an end at a junction box (the marker there), or pieces
 			-- (no loops: boxes - runs of them)
 			local function open(id, text)
-				warn(out, "data_open", id, "Circuit " .. c.ints.number .. ": " .. text,
+				warn(out, "data_open", id, "Circuit " .. M.circuit_label(ents, c) .. ": " .. text,
 						cid)
 				table.insert(out.circuits[cid].warn, text)
 			end
@@ -1416,13 +1462,14 @@ function M.derive(ents, geom)
 		local on, ns = {}, {}
 		for _, rc in ipairs(reach) do
 			for _, l in ipairs(g.loads) do
-				if rc.depth[l] and is_load(ents[l]) and not on[rc.c.ints.number] then
-					on[rc.c.ints.number] = true
-					ns[#ns + 1] = rc.c.ints.number
+				local n = M.circuit_label(ents, rc.c)
+				if rc.depth[l] and is_load(ents[l]) and not on[n] then
+					on[n] = true
+					ns[#ns + 1] = n
 				end
 			end
 		end
-		table.sort(ns)
+		table.sort(ns, by_label)
 		for _, s in ipairs(#ns > 1 and g.gangs or {}) do
 			if not s.kind.poles then
 				warn(out, "pole", s.box, M.box_name(ents, s.box) ..
@@ -1523,9 +1570,9 @@ function M.derive(ents, geom)
 		for _, rc in ipairs(reach) do
 			on = on or rc.depth[o.box] and rc.c
 		end
-		local n = "circuit " .. o.c.ints.number
+		local n = "circuit " .. M.circuit_label(ents, o.c)
 		warn(out, on and "switch_other" or "switch_circuit", o.box,
-				M.box_name(ents, o.box) .. (on and ": on circuit " .. on.ints.number ..
+				M.box_name(ents, o.box) .. (on and ": on circuit " .. M.circuit_label(ents, on) ..
 				", its loads (" .. o.name .. ") on " .. n or ": not on " .. n ..
 				", which its loads (" .. o.name .. ") are on"))
 	end
@@ -1597,7 +1644,7 @@ function M.listing(ents, geom, der)
 		local r = ents[id].ints
 		for _, b in ipairs({r.a, r.b}) do
 			box_cs[b] = box_cs[b] or {}
-			box_cs[b][ents[r.circuit].ints.number] = true
+			box_cs[b][M.circuit_label(ents, ents[r.circuit])] = true
 		end
 	end
 	-- (an existing box, its inserts and all, none)
@@ -1635,7 +1682,7 @@ function M.listing(ents, geom, der)
 	local tubes = {}
 	for id, r in pairs(der.runs) do
 		local c = ents[ents[id].ints.circuit]
-		local cs = {[c.ints.number] = true}
+		local cs = {[M.circuit_label(ents, c)] = true}
 		local mm = (r.len + 2 * slack) * (1 + waste)
 		-- (what is bought of it: derive's buy)
 		for part in (r.buy_cable .. " + "):gmatch("(.-) %+ ") do
@@ -1654,7 +1701,7 @@ function M.listing(ents, geom, der)
 		-- Each conduit (derive's tube) once; one there already is not bought
 		if r.conduit and not r.conduit_exist then
 			local t = tubes[r.tube] or {d = r.conduit_d, len = r.len, cs = {}}
-			tubes[r.tube], t.cs[c.ints.number] = t, true
+			tubes[r.tube], t.cs[M.circuit_label(ents, c)] = t, true
 		end
 	end
 	for _, t in pairs(tubes) do
@@ -1670,7 +1717,7 @@ function M.listing(ents, geom, der)
 		for c in pairs(l.cs) do
 			cs[#cs + 1] = c
 		end
-		table.sort(cs)
+		table.sort(cs, by_label)
 		rows[#rows + 1] = {kind = l.kind, item = l.item, key = key, unit = l.unit,
 				qty = l.unit == "m" and math.ceil(l.qty / 1000 - 1e-6) or l.qty,
 				notes = #cs > 0 and (#cs > 1 and "circuits " or "circuit ") ..

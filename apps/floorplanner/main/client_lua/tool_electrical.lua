@@ -177,15 +177,26 @@ local function boards()
 	return out
 end
 
+-- ([FP_MULTI_BOARD] by their boards' numbers first)
+function E.circuit_key(c)
+	local b = doc().ents[c.ints.board]
+	return (b and b.ints.number or 0) * 1000 + c.ints.number
+end
 local function circuits()
 	local out = doc().of_type("circuit")
 	table.sort(out, function(a, b)
-		if a.ints.number ~= b.ints.number then
-			return a.ints.number < b.ints.number
+		local ka, kb = E.circuit_key(a), E.circuit_key(b)
+		if ka ~= kb then
+			return ka < kb
 		end
 		return a.id < b.id
 	end)
 	return out
+end
+
+-- [FP_MULTI_BOARD] A circuit's label, "<board>.<circuit>" or its number
+function E.clabel(c)
+	return el.circuit_label(doc().ents, c)
 end
 
 local function current_circuit()
@@ -229,7 +240,7 @@ local function boxes_shown()
 end
 
 local function circuit_text(c)
-	return c.ints.number .. ": " .. (c.strs.name ~= "" and c.strs.name or
+	return E.clabel(c) .. ": " .. (c.strs.name ~= "" and c.strs.name or
 			(c.ints.kind == 1 and "data" or "power")) .. " (" ..
 			(c.ints.kind == 1 and "" or c.ints.fuse .. " A, ") ..
 			el.SECTIONS[c.ints.section] .. ")"
@@ -277,7 +288,7 @@ function E.elec_name(id)
 	end
 	if e.type == "erun" then
 		local c = d.ents[e.ints.circuit]
-		return "run " .. id .. " of circuit " .. (c and c.ints.number or "?") ..
+		return "run " .. id .. " of circuit " .. E.clabel(c) ..
 				", " .. el.box_name(d.ents, e.ints.a) .. " - " ..
 				el.box_name(d.ents, e.ints.b) .. exist_text(E.elec_derived().runs[id])
 	elseif e.type ~= "ebox" then
@@ -1392,17 +1403,16 @@ E.tools.eboard = {
 		if not ints then
 			return
 		end
-		-- One main board in the UI: a second click moves it
-		local old = boards()[1]
-		if old then
-			send({{op = "set", ent = {id = old.id, ints = {layout = ints.layout,
-					wall = ints.wall, along = ints.along, side = ints.side}}}},
-					placed("board moved", "ebox", old.id))
-		else
-			local ph = doc().placeholder()
-			send({{op = "create", ent = {id = ph, type = "ebox", ints = ints,
-					strs = {name = "Main board"}}}}, placed("board placed", "ebox", ph))
+		-- [FP_MULTI_BOARD] Each click a new board, the next free number
+		local n = 0
+		for _, b in ipairs(boards()) do
+			n = math.max(n, b.ints.number)
 		end
+		ints.number = n + 1
+		local ph = doc().placeholder()
+		send({{op = "create", ent = {id = ph, type = "ebox", ints = ints,
+				strs = {name = n == 0 and "Main board" or "Board " .. n + 1}}}},
+				placed("board placed", "ebox", ph))
 	end,
 	guide = function(g, hl)
 		-- ([FP_TOUCH_NO_HOVER_GUIDE] a touchscreen's standing instruction, its
@@ -1418,8 +1428,7 @@ E.tools.eboard = {
 		if wp then
 			hl({kind = "point", x = wp.x, z = wp.z, col = E.PLACE})
 		end
-		g.left = wp and ((boards()[1] and "move the board to wall " or
-				"put the board on wall ") .. wp.wall .. ", " .. wp.along ..
+		g.left = wp and ("put a board on wall " .. wp.wall .. ", " .. wp.along ..
 				" mm along it") or "click a wall to put the board on"
 	end,
 }
@@ -1589,7 +1598,7 @@ E.tools.erun = {
 				end
 				buttons[#buttons + 1] = {"Don't add", function() end}
 				M.ask("The run " .. name(dr.a) .. " - " .. name(b.id) ..
-						" would make a loop in circuit " .. c.ints.number,
+						" would make a loop in circuit " .. E.clabel(c),
 						{"A circuit's runs are a tree: " .. (one and "there is a run " ..
 						"between these boxes already" or #loop .. " runs join these " ..
 						"boxes already") .. "."}, buttons, #buttons)
@@ -1634,7 +1643,7 @@ E.tools.erun = {
 		if r then
 			g.left = "select " .. E.elec_name(r)
 		elseif not dr then
-			g.left = b and "start a run of circuit " .. (c and c.ints.number or
+			g.left = b and "start a run of circuit " .. (c and E.clabel(c) or
 					"(none)") .. " at " .. E.elec_name(b.id) or
 					"click a box or the board to start a run"
 		elseif dr.chain then
@@ -2048,6 +2057,27 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			end)
 		else
 			int_field(sel.id, "Main fuse A", "fuse", i.fuse)
+			-- [FP_MULTI_BOARD] its number, unique in the plan, and its supply
+			panel.field(props, "Number", i.number, function(t)
+				local v = tonumber(t)
+				v = v and math.floor(v + 0.5)
+				for _, b in ipairs(v and boards() or {}) do
+					if b.id ~= sel.id and b.ints.number == v then
+						doc().notice("Board " .. v .. " is there already", "error")
+						return
+					end
+				end
+				if v then set(sel.id, {ints = {number = v}}) end
+			end)
+			local cs = {{"Peer", 0}}
+			for _, c in ipairs(circuits()) do
+				if c.ints.board ~= sel.id then
+					cs[#cs + 1] = {circuit_text(c), c.id}
+				end
+			end
+			dropdown(props, "Supply", cs, sel.lists.supply[1] or 0, function(v)
+				send({{op = "set", ent = {id = sel.id, lists = {supply = v == 0 and {} or {v}}}}})
+			end)
 		end
 		panel.check(props, "Surface box (flush needs a cavity)", i.surface == 1,
 				function()
@@ -2370,8 +2400,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		end
 		panel.label(props, "Heights: Lists, Sizes")
 	elseif S.tool == "eboard" then
-		panel.label(props, "Click a wall to put the board on;")
-		panel.label(props, "with one, a click moves it")
+		panel.label(props, "Click a wall to put a board on")
 	elseif S.tool == "erun" then
 		local c = current_circuit()
 		local cs = {}
@@ -2644,23 +2673,36 @@ function E.elec_window()
 		send({{op = "set", ent = {id = id, ints = fields.ints, strs = fields.strs}}})
 	end
 	panel.label(w, "Click a circuit to draw runs for it")
-	local board = boards()[1]
-	if board then
-		panel.label(w, "Board '" .. board.strs.name .. "', main fuse " ..
-				board.ints.fuse .. " A")
-	end
+	local bs = boards()
+	table.sort(bs, function(a, b) return a.ints.number < b.ints.number end)
 	local cur = current_circuit()
-	for _, c in ipairs(circuits()) do
-		panel.keep(function() return panel.button(w, circuit_text(c), function()
-			S.elec.circuit = c.id
-			refresh_panels()
-		end, cur and c.id == cur.id) end)
+	-- [FP_MULTI_BOARD] By board: a new circuit on the selected one, else
+	-- the current circuit's, else the first
+	-- simplified: not the board nearest the box its first run starts at
+	local board = cur and d.ents[cur.ints.board] or bs[1]
+	for id in pairs(S.sel) do
+		local b = d.ents[id]
+		board = b and b.type == "ebox" and b.ints.role == R.board and b or board
+	end
+	local all = circuits()
+	for _, b in ipairs(bs) do
+		panel.label(w, "Board " .. (#bs > 1 and b.ints.number .. " " or "") .. "'" ..
+				b.strs.name .. "', main fuse " .. b.ints.fuse .. " A")
+		for _, c in ipairs(all) do
+			if c.ints.board == b.id then
+				panel.keep(function() return panel.button(w, circuit_text(c), function()
+					S.elec.circuit = c.id
+					refresh_panels()
+				end, cur and c.id == cur.id) end)
+			end
+		end
 	end
 	if board then
-		panel.button(w, "Add a circuit", function()
+		panel.button(w, "Add a circuit" .. (#bs > 1 and " to board " ..
+				board.ints.number or ""), function()
 			local n = 0
-			for _, c in ipairs(circuits()) do
-				n = math.max(n, c.ints.number)
+			for _, c in ipairs(all) do
+				n = c.ints.board == board.id and math.max(n, c.ints.number) or n
 			end
 			local ph = d.placeholder()
 			send({{op = "create", ent = {id = ph, type = "circuit",
@@ -2678,7 +2720,16 @@ function E.elec_window()
 		return
 	end
 	local i = cur.ints
-	panel.label(w, "Circuit " .. i.number)
+	panel.label(w, "Circuit " .. E.clabel(cur))
+	if #bs > 1 then
+		local l = {}
+		for _, b in ipairs(bs) do
+			l[#l + 1] = {b.ints.number .. ": " .. b.strs.name, b.id}
+		end
+		dropdown(w, "Board", l, i.board, function(v)
+			set(cur.id, {ints = {board = v}})
+		end)
+	end
 	panel.field(w, "Number", i.number, function(t)
 		local v = tonumber(t)
 		if v then set(cur.id, {ints = {number = math.floor(v + 0.5)}}) end
@@ -4741,7 +4792,7 @@ local function build_lines(y)
 		end
 		if cp then
 			local c = d.ents[e.ints.circuit]
-			E.board_mark(cp, s, tm, col, y, add, #segs, tostring(c and c.ints.number or "?"),
+			E.board_mark(cp, s, tm, col, y, add, #segs, E.clabel(c),
 				on(2) and r.cable .. E.conduit_in(r, least_d) or "", text3d)
 		end
 		local tw = twins[id]
@@ -4800,7 +4851,7 @@ local function build_lines(y)
 			local nr = on(4) and not (seg_owners and el.box_label(d.ents, e.ints.a) ~= "" and
 					el.box_label(d.ents, e.ints.b) ~= "")
 			local function number(mc)
-				return tostring(mc and mc.ints.number or "?")
+				return E.clabel(mc)
 			end
 			-- ([FP_RUN_LABEL_ONE_LINE] with the cable, each circuit's number
 			-- before its own: "1: ML 1.5 mm2 x3 + 2: ...")

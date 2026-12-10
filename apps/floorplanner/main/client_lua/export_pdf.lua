@@ -2713,7 +2713,7 @@ local function table_rows()
 		local p1, r1, c1 = place_key(e.ints.a)
 		local p2, r2, c2 = place_key(e.ints.b)
 		runs[#runs + 1] = {e = e, c = c, r = der.runs[id], id = id,
-			k = {c and c.ints.number or math.huge, c and c.id or math.huge, p1, r1, c1, p2,
+			k = {c and E.circuit_key(c) or math.huge, c and c.id or math.huge, p1, r1, c1, p2,
 			r2, c2}}
 	end
 	table.sort(runs, by_key)

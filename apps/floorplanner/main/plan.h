@@ -1072,6 +1072,12 @@ struct Plan
 	// box is the user's to sort out
 	ss_ check_ebox(const Entity &e)
 	{
+		// [FP_MULTI_BOARD]
+		const sv_<int32_t> &supply = e.lists.at("supply");
+		if(supply.size() > (e.ints.at("role") == EB_BOARD ? 1u : 0u))
+			return "A board's supply is one circuit at most, another box's none";
+		if(!supply.empty() && m_ents[supply[0]].ints.at("board") == e.id)
+			return "A board is not fed by a circuit of its own";
 		int32_t wall = e.ints.at("wall");
 		if(wall){
 			const Entity &a = m_ents[m_ents[wall].ints.at("a")];

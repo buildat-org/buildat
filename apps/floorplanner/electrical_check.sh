@@ -35,6 +35,10 @@
 # ([FP_RUN_LABEL_CONDUIT]; a smallest of 18 is 20 mm's).
 # Shots of the Electrical view, of it off, of a run's handles, of the
 # Lists window's To buy page, its Sizes page and of the riser (KEEP_TMP=1 keeps them).
+# [FP_MULTI_BOARD] Then an Annex building with peer board 2 and board 3 fed
+# by circuit 1: its circuits "2.1" and "3.1", the main building's plain;
+# board 2 renumbered 7 and undone, a circuit moved to board 3, one with a
+# run to board 3 refused on board 2; exported again and imported the same.
 #   apps/floorplanner/electrical_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -322,6 +326,26 @@ wait_log 5000 fp elec riser:
 event fp_elec view 1500 2000 4000 select
 frames 10
 screenshot $t/riser.png
+event fp_elec mboard labels one
+event fp_elec mboard make
+wait_log 5000 fp elec: mboard made
+sync 5000
+event fp_elec mboard labels made
+event fp_elec mboard renumber
+wait_log 5000 fp elec: mboard renumber
+sync 5000
+event fp_elec mboard labels renumbered
+event fp_elec undo
+sync 5000
+event fp_elec mboard labels undone
+event fp_elec mboard move
+wait_log 5000 fp elec: mboard move lit
+sync 5000
+event fp_elec mboard labels moved
+event fp_elec dump final
+event fp_elec where final
+event fp_elec export
+wait_log 10000 Exported to
 quit
 C
 } > "$t/cmds"
@@ -331,7 +355,8 @@ BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=elec timeout 240 "$here/Build/bin/buildat"
 	fail "the drive ($t/f.log: $(grep -a "Command sequence failed" "$t/f.log" | tail -1))"
 # The export, imported by another user directory's plans page
 mkdir -p "$t/u2/exports"
-cp "$t/u/exports/elec.fpplan" "$t/u2/exports/" || fail "no export ($t/f.log)"
+# (the second export, after the boards: elec_2)
+cp "$t/u/exports/elec_2.fpplan" "$t/u2/exports/elec.fpplan" || fail "no export ($t/f.log)"
 cat > "$t/cmds2" <<C
 wait_log 60000 Plans:
 frames 10
@@ -347,6 +372,7 @@ wait_log 60000 Entered the plan
 sync 5000
 event fp_elec dump imported
 event fp_elec where imported
+event fp_elec mboard labels imported
 quit
 C
 BUILDAT_FP_NAME=owner timeout 240 "$here/Build/bin/buildat" \
@@ -471,7 +497,7 @@ assert "box SW E: two-gang: 1-way (not on its circuit) + 1-way (controls nothing
 assert "run J1-Living A: PE, N, L1 switched %s | MMJ 3x1.5S | 1.5 mm2 | 1000 mm" % A in deleted, deleted
 assert len([l for l in deleted if l.startswith("run")]) == len(want) + 1 - 2, deleted
 assert dump("undone") == drawn, ("undo", dump("undone"))
-assert dump("imported") == drawn, ("import", dump("imported"))
+assert dump("imported") == dump("final"), ("import", dump("imported"))
 # The refusals: the server's log lines, these and no others, in order,
 # and each edit the client tried answered with its own
 tries = [("loop", "would make a loop: a circuit's runs are a tree"),
@@ -484,6 +510,27 @@ tries = [("loop", "would make a loop: a circuit's runs are a tree"),
 		("wall_along", "has no installable cavity for the run: route it on the surface"),
 		("drag", "A flush box needs an installable cavity, and wall ")]
 server = re.findall(r"Batch \d+ from owner refused: ([^\n]*)", log)
+# [FP_MULTI_BOARD] Annex B's circuit moved to board 2, its run to board 3
+lit = "A run of a circuit goes to its own board only"
+assert server.pop() == lit and "fp elec: mboard move lit: " + lit + "\n" in log, server
+def mb(tag):
+	return re.findall(r"fp elec mboard " + tag + r": ([^\n]*)", log)
+main = ["circuit 1: Living lights (10 A, 1.5 mm2)", "circuit 2: Kitchen lights (10 A, 1.5 mm2)",
+	"circuit 3: Study outlets (16 A, 2.5 mm2)", "circuit 4: Data (CAT5E)"]
+ml = "list Main board, main fuse 25 A: circuits 1, 2, 3"
+assert mb("one") == main + ["board Main board: peer", ml, "list Ceiling box, flush: circuits 1, 2", "end"], mb("one")
+def annex(a, spare):
+	return main + sorted(["circuit %d.1: Annex lights (10 A, 1.5 mm2)" % a,
+		"circuit %s: Spare (10 A, 1.5 mm2)" % spare, "circuit 3.1: Annex B lights (10 A, 1.5 mm2)"],
+		key=lambda l: [int(x) for x in l.split()[1][:-1].split(".")]) + \
+		["board Main board: peer", "board %d: Annex A: peer" % a, "board 3: Annex B: fed by 1",
+		"warn Circuit %s: no runs" % spare, "list Annex A, main fuse 25 A: circuit %d.1" % a,
+		"list Annex B, main fuse 25 A: circuit 3.1", ml,
+		"list Ceiling box, flush: circuits 1, 2, %s" % ", ".join(sorted(["%d.1" % a, "3.1"])), "end"]
+assert mb("made") == annex(2, "2.2"), mb("made")
+assert mb("renumbered") == annex(7, "7.2"), mb("renumbered")
+assert mb("undone") == annex(2, "2.2"), mb("undone")
+assert mb("moved") == annex(2, "3.2") and mb("imported") == mb("moved"), (mb("moved"), mb("imported"))
 assert len(server) == len(tries) and all(w in s for (_, w), s in zip(tries, server)), server
 for what, why in tries:
 	if what not in ("flush", "drag"):
@@ -517,7 +564,7 @@ assert moved == [" done"] * 2 + [": " + server[-1]] + [" done"] * 5 and tries[-1
 changed("pt_added", "run SJ-Outlet S", "pts 4337 6498")
 changed("pt_moved", "run SJ-Outlet S", "pts 4326 6971")
 changed("pt_undone", "run SJ-Outlet S", "pts 4337 6498")
-assert where("pt_deleted") == before and where("imported") == before
+assert where("pt_deleted") == before and where("imported") == where("final")
 # [FP_BEND_REMOVE] Right clicked, Delete in its drag and right after its
 # press: none, the run kept; each undone. Unchanged: a right press on the +
 # handle orbits, Delete with no handle pressed deletes the run

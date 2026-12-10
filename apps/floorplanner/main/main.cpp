@@ -573,6 +573,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		// [FP_LAMP_SYM_CHOICE] A ceiling or wall lamp box's symbol: 0 the
 		// lamp point (kruunu-, seinävalopiste), 1 the lamp (valaisin)
 		{"lamp_sym", 0, 1, 0},
+		// [FP_MULTI_BOARD] A board's number, the "<board>.<circuit>" of its
+		// circuits' labels where its building has more boards
+		{"number", 1, 999, 1},
 	}, {
 		{"name", ""},              // a board's, an equipment box's name
 		// [FP_BOX_LABEL] What is written in it (K1), the electrical view's
@@ -591,6 +594,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		l.push_back({"mode", nullptr, OnDelete::None, 0});
 		l.push_back({"order", nullptr, OnDelete::None, 0});
 		l.push_back({"lamps", "instance", OnDelete::Remove, 0});
+		// [FP_MULTI_BOARD] A board's supply: none a peer board, else the
+		// circuit feeding it (a sub board)
+		l.push_back({"supply", "circuit", OnDelete::Remove, 0});
 		return l;
 	}()},
 	// A final circuit: its board and number there, power (0) or data, its
