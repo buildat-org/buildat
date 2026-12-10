@@ -454,7 +454,7 @@ if tall:
     p = mark()
     send('tap DropDownList "shell bar mode"', "wait_log 3000 shell bar mode open",
          "frames 3", 'tap Text "shell bar mode: Floor"', "frames 5")
-    wait_log(r"fp shell: the header: [^\n]*Floor, the empty part [^\n]*lit 2D\n", 10, p)
+    wait_log(r"fp shell: the header: [^\n]*Floor( \| Picks[^,]*)?, the empty part [^\n]*lit 2D\n", 10, p)
     ids = []
     for x in (8000, 8600):
         p = mark()

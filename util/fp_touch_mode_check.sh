@@ -14,16 +14,15 @@
 #   - no UI fit from edit mode on (a fixed scale; an earlier fit undone);
 #   - the world's rect and the UI half's apart and on the screen (the
 #     pixels line), the world where the layout puts it;
-#   - the header: 2D | 3D | Walk (Walk in "..." if short of room), lit as
-#     tapped;
+#   - the header: the view's dropdown ([FP_VIEW_BAR]), its view as picked
+#     in it;
 #   - every target (a button, field, dropdown, check box: fp_touch_targets)
 #     but the corner button off the world's rect, and those in the UI half at least the touch
 #     size (48 UI px) each way; no pane's window over the world;
 #   - the room made (the server's log), and the tap in it selected it and
 #     showed the Properties pane;
 #   - the "..." menu shown only once placed, whole on the screen under the
-#     header; Walk in the header on a tall screen, on a wide one there or
-#     in the "..." menu.
+#     header, Angle in it ([FP_VIEW_BAR]); Picks in the foot with Select.
 # And a mouse at 1600x900 (no TOUCH, the same fp_ui_mode=0): the desktop's
 # layout (no shell, the toolbar at the top left with Menu (Esc)), a room
 # drawn by clicks.
@@ -93,9 +92,10 @@ if touch:
     a("waitlog", "fp shell: pixels", 10); fr(10)
     a("shot", "${OUT}/01_edit.png")
     dump("edit")
-    # The header's views lit as tapped
-    for v, n in [("3d", "3D"), ("2d", "2D")]:
-        a(tap, "Button", "shell view " + v)
+    # The header's view dropdown, each picked
+    for n in ["3D", "2D"]:
+        a(tap, "DropDownList", "shell view"); a("waitlog", "shell view open", 10); fr(3)
+        a(tap, "Text", "shell view: " + n)
         a("waitlog", r"fp shell: the header: .*, lit " + n, 10); fr(5)
     a("shot", "${OUT}/02_header.png")
     dump("tools")
@@ -124,6 +124,8 @@ if touch:
     a("waitlog", r"fp shell: selected \d+ \(room\)", 10); fr(10)
     a("shot", "${OUT}/04_selected.png")
     dump("selected")
+    # ([FP_VIEW_BAR] the foot's Picks: Properties, the filter unfolded)
+    a(tap, "Button", "Picks: all"); a("waitlog", "fp select filter header: open", 10); fr(5)
 json.dump(S, open(path, "w"), indent=0)
 PY
 	echo "fp_touch_mode: $r"
@@ -203,27 +205,24 @@ for l in page[on:]:
                 f"the {k} window {r} over the world {geo['world']} ({m[2]})"
 assert seen["targets"] >= 4 and seen["windows"] >= 4, f"too few dumps: {seen}"
 hd = [l for l in page if "fp shell: the header: " in l]
-# (Walk in "..." where the header is short: a landscape phone's UI half,
-# below)
-assert hd and all("2D | 3D" in l for l in hd), f"the header's views: {hd[:2]}"
+assert hd, "no header line"
 lits = " ".join(re.search(r", lit (\w+)$", l)[1] for l in hd)
 assert re.search(r"2D( \S+)* 3D( \S+)* 2D", lits), f"lit in turn: {lits}"
 for l in page:
     m = re.search(r"fp shell: touch targets \((\w+)\): (.*)", l)
     if m:
-        got = set(re.findall(r'Button "(2D|3D|Walk|\.\.\.)"', m[2]))
-        want = {"2D", "3D", "Walk", "..."} if H > W else {"2D", "3D", "..."}
-        assert got - {"Walk"} == want - {"Walk"} and want <= got, \
-            f"the header's buttons in {m[1]}: {got}"
-# Walk once: in the header, or in "..." where the header is short of room
-# (a landscape phone's UI half, but for some titles)
-hl = None
-for l in page:
-    if "fp shell: the header: " in l:
-        hl = l
-    elif "fp shell: the ... menu: " in l:
-        inh = re.search(r"\| Walk\b", hl or "") is not None
-        assert inh != bool(re.search(r"menu: Walk\b", l)), f"Walk not once: {hl} / {l}"
+        got = set(re.findall(r'(?:Button|DropDownList) "(shell view|\.\.\.)"', m[2]))
+        assert got == {"shell view", "..."}, f"the header's targets in {m[1]}: {got}"
+# Angle in "..." ([FP_VIEW_BAR]); the foot's Angle with the Room tool, Picks
+# in its place once Select is the tool
+assert any("fp shell: the ... menu: " in l for l in page), "no ... menu line"
+assert all("menu: Angle " in l for l in page if "fp shell: the ... menu: " in l), \
+    "no Angle in the ... menu"
+assert any('Button "Picks: all"' in l for l in page if "touch targets (selected)" in l), \
+    "no Picks in the foot with Select"
+rt = [l for l in page if "touch targets (room_tool)" in l]
+assert rt and 'Button "Angle 90 deg"' in rt[-1] and '"Picks: ' not in rt[-1], \
+    "the Room tool's foot: Angle, no Picks"
 mk = next(i for i, l in enumerate(page) if "touch targets (mark)" in l)
 sel = next((i for i in range(mk, len(page)) if re.search(r"fp shell: selected \d+ \(room\)", page[i])), None)
 assert sel is not None, "the room not selected by the tap"
