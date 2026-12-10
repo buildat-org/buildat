@@ -327,17 +327,22 @@ end
 -- lists get slow
 -- [FP_MULTI_BOARD] Each board's prefix to its circuits' numbers: its
 -- number and "." where its building (its layout's group) has more boards,
--- else ""; derive keeps the last for circuit_label
+-- else ""; bld[id] its building, many: boards in more than one;
+-- derive keeps the last for circuit_label
 function M.board_prefixes(ents)
-	local by, out = {}, {}
+	local by, out, n = {}, {bld = {}}, 0
 	for _, e in pairs(ents) do
 		if e.type == "ebox" and e.ints.role == M.ROLE.board then
 			local l = ents[e.ints.layout]
 			local g = l and l.strs.group or ""
+			n = n + (by[g] and 0 or 1)
 			by[g] = by[g] or {}
 			table.insert(by[g], e)
+			out.bld[e.id] = g
 		end
 	end
+	-- (buildings with boards: an old plan's one board lists as before)
+	out.many = n > 1
 	for _, bs in pairs(by) do
 		for _, b in ipairs(bs) do
 			out[b.id] = #bs > 1 and b.ints.number .. "." or ""
@@ -354,12 +359,32 @@ function M.circuit_label(ents, c)
 	local p = (pre_ents == ents and pre or M.board_prefixes(ents))[c.ints.board]
 	return (p or "") .. c.ints.number
 end
+-- [FP_MULTI_BOARD] A circuit named plan-wide (lists, warnings): its
+-- building first where the plan has more than one, "Annex 1.3"
+function M.circuit_ref(ents, c)
+	local p = pre_ents == ents and pre or M.board_prefixes(ents)
+	local b = c and p.many and p.bld[c.ints.board]
+	return (b and b .. " " or "") .. M.circuit_label(ents, c)
+end
+-- A board's building (its layout's group)
+function M.building_of(ents, board)
+	local b, l = ents[board], nil
+	l = b and ents[b.ints.layout]
+	return l and l.strs.group
+end
 -- A label's sort key: 2.3 after 1.12, a plain one by its number
 function M.label_key(l)
-	local b, n = tostring(l):match("^(%d+)%.(%d+)$")
-	return b and tonumber(b) * 1000 + tonumber(n) or tonumber(l) or 0
+	local b, n = tostring(l):match("(%d+)%.(%d+)$")
+	return b and tonumber(b) * 1000 + tonumber(n) or
+			tonumber(tostring(l):match("(%d+)$")) or 0
 end
+-- (by building, then by number)
 local function by_label(a, b)
+	local ga, gb = tostring(a):match("^(.*) [%d.]+$") or "",
+			tostring(b):match("^(.*) [%d.]+$") or ""
+	if ga ~= gb then
+		return ga < gb
+	end
 	return M.label_key(a) < M.label_key(b)
 end
 M.by_label = by_label
@@ -447,7 +472,7 @@ end
 
 local function run_name(ents, r, c)
 	return "Run " .. M.box_name(ents, r.ints.a) .. " - " .. M.box_name(ents, r.ints.b) ..
-			" (circuit " .. M.circuit_label(ents, c) .. ")"
+			" (circuit " .. M.circuit_ref(ents, c) .. ")"
 end
 
 -- **A warning** (the user: "like a box not being connected to any
@@ -653,9 +678,9 @@ local function power_circuit(ents, c, runs, groups, out)
 		checked = checked or r.ints.unchecked ~= 1
 	end
 	if #runs == 0 then
-		warn(out, "circuit_runs", c.id, "Circuit " .. M.circuit_label(ents, c) .. ": no runs")
+		warn(out, "circuit_runs", c.id, "Circuit " .. M.circuit_ref(ents, c) .. ": no runs")
 	elseif qi == 2 and checked then
-		warn(out, "circuit_board", c.id, "Circuit " .. M.circuit_label(ents, c) ..
+		warn(out, "circuit_board", c.id, "Circuit " .. M.circuit_ref(ents, c) ..
 				": no run reaches the board")
 	end
 	local data = {}
@@ -672,7 +697,7 @@ local function power_circuit(ents, c, runs, groups, out)
 			if i.role == M.ROLE.outlet and i.outlet == 1 and not data[x] then
 				data[x] = true
 				warn(out, "data_power", x, M.box_name(ents, x) ..
-						": a data outlet on power circuit " .. M.circuit_label(ents, c), c.id)
+						": a data outlet on power circuit " .. M.circuit_ref(ents, c), c.id)
 			end
 			-- [FP_SYMBOLS_LAMPS_3PH] A 3-phase outlet's L1 L2 L3 N PE
 			if i.role == M.ROLE.outlet and i.outlet == 2 and not data[x] then
@@ -685,7 +710,7 @@ local function power_circuit(ents, c, runs, groups, out)
 				end
 				if #miss > 0 then
 					warn(out, "phase3", x, M.box_name(ents, x) .. ": a 3-phase outlet on circuit " ..
-							M.circuit_label(ents, c) .. ", which has no " .. table.concat(miss, ", "), c.id)
+							M.circuit_ref(ents, c) .. ", which has no " .. table.concat(miss, ", "), c.id)
 				end
 			end
 		end
@@ -1214,13 +1239,13 @@ function M.derive(ents, geom)
 				end
 			end
 			if #by_circuit[cid] == 0 then
-				warn(out, "circuit_runs", cid, "Circuit " .. M.circuit_label(ents, c) .. ": no runs")
+				warn(out, "circuit_runs", cid, "Circuit " .. M.circuit_ref(ents, c) .. ": no runs")
 			end
 			-- [FP_DATA_THROUGH] A chain the server lets stand while it is
 			-- drawn: an end at a junction box (the marker there), or pieces
 			-- (no loops: boxes - runs of them)
 			local function open(id, text)
-				warn(out, "data_open", id, "Circuit " .. M.circuit_label(ents, c) .. ": " .. text,
+				warn(out, "data_open", id, "Circuit " .. M.circuit_ref(ents, c) .. ": " .. text,
 						cid)
 				table.insert(out.circuits[cid].warn, text)
 			end
@@ -1462,7 +1487,7 @@ function M.derive(ents, geom)
 		local on, ns = {}, {}
 		for _, rc in ipairs(reach) do
 			for _, l in ipairs(g.loads) do
-				local n = M.circuit_label(ents, rc.c)
+				local n = M.circuit_ref(ents, rc.c)
 				if rc.depth[l] and is_load(ents[l]) and not on[n] then
 					on[n] = true
 					ns[#ns + 1] = n
@@ -1570,9 +1595,9 @@ function M.derive(ents, geom)
 		for _, rc in ipairs(reach) do
 			on = on or rc.depth[o.box] and rc.c
 		end
-		local n = "circuit " .. M.circuit_label(ents, o.c)
+		local n = "circuit " .. M.circuit_ref(ents, o.c)
 		warn(out, on and "switch_other" or "switch_circuit", o.box,
-				M.box_name(ents, o.box) .. (on and ": on circuit " .. M.circuit_label(ents, on) ..
+				M.box_name(ents, o.box) .. (on and ": on circuit " .. M.circuit_ref(ents, on) ..
 				", its loads (" .. o.name .. ") on " .. n or ": not on " .. n ..
 				", which its loads (" .. o.name .. ") are on"))
 	end
@@ -1644,7 +1669,7 @@ function M.listing(ents, geom, der)
 		local r = ents[id].ints
 		for _, b in ipairs({r.a, r.b}) do
 			box_cs[b] = box_cs[b] or {}
-			box_cs[b][M.circuit_label(ents, ents[r.circuit])] = true
+			box_cs[b][M.circuit_ref(ents, ents[r.circuit])] = true
 		end
 	end
 	-- (an existing box, its inserts and all, none)
@@ -1682,7 +1707,7 @@ function M.listing(ents, geom, der)
 	local tubes = {}
 	for id, r in pairs(der.runs) do
 		local c = ents[ents[id].ints.circuit]
-		local cs = {[M.circuit_label(ents, c)] = true}
+		local cs = {[M.circuit_ref(ents, c)] = true}
 		local mm = (r.len + 2 * slack) * (1 + waste)
 		-- (what is bought of it: derive's buy)
 		for part in (r.buy_cable .. " + "):gmatch("(.-) %+ ") do
@@ -1701,7 +1726,7 @@ function M.listing(ents, geom, der)
 		-- Each conduit (derive's tube) once; one there already is not bought
 		if r.conduit and not r.conduit_exist then
 			local t = tubes[r.tube] or {d = r.conduit_d, len = r.len, cs = {}}
-			tubes[r.tube], t.cs[M.circuit_label(ents, c)] = t, true
+			tubes[r.tube], t.cs[M.circuit_ref(ents, c)] = t, true
 		end
 	end
 	for _, t in pairs(tubes) do

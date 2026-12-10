@@ -49,10 +49,10 @@ local function derived()
 	local d = doc()
 	local der = E.elec_derived()
 	-- ([FP_MULTI_BOARD] a circuit's number, "2.3" where its building has
-	-- more boards)
+	-- more boards, its building first where the plan has more)
 	local function label(c)
-		local l = el.circuit_label(d.ents, c)
-		return l:find("%.") and l or c.ints.number
+		local l = el.circuit_ref(d.ents, c)
+		return l:find("[%. ]") and l or c.ints.number
 	end
 	local out = {rooms = {}, electrical = {runs = {}, boxes = {}, groups = {},
 			warnings = {}}}

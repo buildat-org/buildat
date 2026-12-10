@@ -35,10 +35,11 @@
 # ([FP_RUN_LABEL_CONDUIT]; a smallest of 18 is 20 mm's).
 # Shots of the Electrical view, of it off, of a run's handles, of the
 # Lists window's To buy page, its Sizes page and of the riser (KEEP_TMP=1 keeps them).
-# [FP_MULTI_BOARD] Then an Annex building with peer board 2 and board 3 fed
-# by circuit 1: its circuits "2.1" and "3.1", the main building's plain;
-# board 2 renumbered 7 and undone, a circuit moved to board 3, one with a
-# run to board 3 refused on board 2; exported again and imported the same.
+# [FP_MULTI_BOARD] Then an Annex building with peer board 1 (as the main
+# building's) and board 2 fed by circuit 1: plan-wide "Annex 1.1" and
+# "Building 1"; Annex board 1 renumbered 7 and undone, a circuit moved to
+# board 2, one with a run to board 2 refused on board 1; exported again and
+# imported the same.
 #   apps/floorplanner/electrical_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -510,27 +511,34 @@ tries = [("loop", "would make a loop: a circuit's runs are a tree"),
 		("wall_along", "has no installable cavity for the run: route it on the surface"),
 		("drag", "A flush box needs an installable cavity, and wall ")]
 server = re.findall(r"Batch \d+ from owner refused: ([^\n]*)", log)
-# [FP_MULTI_BOARD] Annex B's circuit moved to board 2, its run to board 3
+# [FP_MULTI_BOARD] Annex board 2's circuit moved to board 1, its run to 2
 lit = "A run of a circuit goes to its own board only"
 assert server.pop() == lit and "fp elec: mboard move lit: " + lit + "\n" in log, server
 def mb(tag):
 	return re.findall(r"fp elec mboard " + tag + r": ([^\n]*)", log)
-main = ["circuit 1: Living lights (10 A, 1.5 mm2)", "circuit 2: Kitchen lights (10 A, 1.5 mm2)",
-	"circuit 3: Study outlets (16 A, 2.5 mm2)", "circuit 4: Data (CAT5E)"]
+main = ["1: Living lights (10 A, 1.5 mm2)", "2: Kitchen lights (10 A, 1.5 mm2)",
+	"3: Study outlets (16 A, 2.5 mm2)", "4: Data (CAT5E)"]
 ml = "list Main board, main fuse 25 A: circuits 1, 2, 3"
-assert mb("one") == main + ["board Main board: peer", ml, "list Ceiling box, flush: circuits 1, 2", "end"], mb("one")
+assert mb("one") == ["circuit " + l for l in main] + ["board Main board: peer", ml,
+	"list Ceiling box, flush: circuits 1, 2", "end"], mb("one")
+# Two buildings, a board 1 in each: plan-wide the building named, the
+# board number only in the Annex (two boards)
 def annex(a, spare):
-	return main + sorted(["circuit %d.1: Annex lights (10 A, 1.5 mm2)" % a,
-		"circuit %s: Spare (10 A, 1.5 mm2)" % spare, "circuit 3.1: Annex B lights (10 A, 1.5 mm2)"],
-		key=lambda l: [int(x) for x in l.split()[1][:-1].split(".")]) + \
-		["board Main board: peer", "board %d: Annex A: peer" % a, "board 3: Annex B: fed by 1",
-		"warn Circuit %s: no runs" % spare, "list Annex A, main fuse 25 A: circuit %d.1" % a,
-		"list Annex B, main fuse 25 A: circuit 3.1", ml,
-		"list Ceiling box, flush: circuits 1, 2, %s" % ", ".join(sorted(["%d.1" % a, "3.1"])), "end"]
-assert mb("made") == annex(2, "2.2"), mb("made")
+	key = lambda l: [int(x) for x in l.split()[2][:-1].split(".")]
+	return sorted(["circuit Annex %d.1: Annex lights (10 A, 1.5 mm2)" % a,
+		"circuit Annex %s: Spare (10 A, 1.5 mm2)" % spare,
+		"circuit Annex 2.1: Annex B lights (10 A, 1.5 mm2)"], key=key) + \
+		["circuit Building " + l for l in main] + \
+		["board Main board: peer", "board %d: Annex A: peer" % a, "board 2: Annex B: fed by Building 1",
+		"warn Circuit Annex %s: no runs" % spare, "list Annex A, main fuse 25 A: circuit Annex %d.1" % a,
+		"list Annex B, main fuse 25 A: circuit Annex 2.1",
+		"list Main board, main fuse 25 A: circuits Building 1, Building 2, Building 3",
+		"list Ceiling box, flush: circuits %s, Building 1, Building 2" %
+		", ".join("Annex %s" % x for x in sorted(["%d.1" % a, "2.1"])), "end"]
+assert mb("made") == annex(1, "1.2"), mb("made")
 assert mb("renumbered") == annex(7, "7.2"), mb("renumbered")
-assert mb("undone") == annex(2, "2.2"), mb("undone")
-assert mb("moved") == annex(2, "3.2") and mb("imported") == mb("moved"), (mb("moved"), mb("imported"))
+assert mb("undone") == annex(1, "1.2"), mb("undone")
+assert mb("moved") == annex(1, "2.2") and mb("imported") == mb("moved"), (mb("moved"), mb("imported"))
 assert len(server) == len(tries) and all(w in s for (_, w), s in zip(tries, server)), server
 for what, why in tries:
 	if what not in ("flush", "drag"):

@@ -1676,12 +1676,13 @@ function E.check_circlab(arg)
 end
 
 -- [FP_MULTI_BOARD] (electrical_check) "mboard make": an Annex building
--- (its own layout and group) with peer board 2 and board 3 fed by the
--- main board's circuit 1, a circuit and a run on each and a spare on 2;
--- "mboard renumber": board 2 made 7; "mboard move": the spare to board 3
--- and Annex B's circuit to board 2 (refused: its run goes to board 3);
--- "mboard labels <tag>": every circuit's text, each board's name and
--- supply, the warnings and listing notes naming circuits
+-- (its own layout and group) with peer board 1 (as the main building's)
+-- and board 2 fed by the main board's circuit 1, a circuit and a run on
+-- each and a spare on 1; "mboard renumber": Annex board 1 made 7; "mboard
+-- move": the spare to Annex board 2 and that board's circuit to board 1
+-- (refused: its run goes to board 2); "mboard show": the Annex floor in
+-- view; "mboard labels <tag>": every circuit's text, each board's name
+-- and supply, the warnings and listing notes naming circuits
 function E.check_mboard(arg)
 	local d = doc()
 	if arg == "make" then
@@ -1708,12 +1709,17 @@ function E.check_mboard(arg)
 		end
 		return send({{op = "create", ent = {id = p.l, type = "layout",
 				ints = {x = 30000}, strs = {name = "Annex floor", group = "Annex"}}},
-			box(p.a, "Annex A", R.board, 1000, {number = 2}),
-			box(p.b, "Annex B", R.board, 3000, {number = 3, supply = {circuit_no(1).id}}),
+			box(p.a, "Annex A", R.board, 1000, {number = 1}),
+			box(p.b, "Annex B", R.board, 3000, {number = 2, supply = {circuit_no(1).id}}),
 			box(p.l1, "AL1", R.ceiling, 1500), box(p.l2, "AL2", R.ceiling, 3500),
 			circuit(p.ca, p.a, 1, "Annex lights"), circuit(p.cb, p.b, 1, "Annex B lights"),
 			circuit(p.cs, p.a, 2, "Spare"),
 			run(p.ca, p.a, p.l1), run(p.cb, p.b, p.l2)}, done("mboard made"))
+	elseif arg == "show" then
+		-- (shots: the Annex floor, its boxes in view)
+		E.place.switch(by_name("Annex A").ints.layout)
+		S.cx, S.cz, S.span, S.dirty = 2250, 1000, 5000, true
+		return refresh_panels()
 	elseif arg == "renumber" then
 		return send({{op = "set", ent = {id = by_name("Annex A").id, ints = {number = 7}}}},
 				done("mboard renumber"))
@@ -1742,7 +1748,7 @@ function E.check_mboard(arg)
 		if b.ints.role == R.board then
 			local s = d.ents[b.lists.supply[1] or 0]
 			out[#out + 1] = "board " .. el.box_name(d.ents, b.id) .. ": " ..
-					(s and "fed by " .. el.circuit_label(d.ents, s) or "peer")
+					(s and "fed by " .. el.circuit_ref(d.ents, s) or "peer")
 		end
 	end
 	for _, w in ipairs(der.warnings) do

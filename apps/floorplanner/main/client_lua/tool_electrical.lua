@@ -177,10 +177,22 @@ local function boards()
 	return out
 end
 
--- ([FP_MULTI_BOARD] by their boards' numbers first)
+-- ([FP_MULTI_BOARD] by their boards' buildings by name, then the
+-- boards' numbers)
 function E.circuit_key(c)
-	local b = doc().ents[c.ints.board]
-	return (b and b.ints.number or 0) * 1000 + c.ints.number
+	local d = doc()
+	local b, rank = d.ents[c.ints.board], 0
+	local g = el.building_of(d.ents, c.ints.board)
+	if g then
+		local seen = {}
+		for _, x in ipairs(boards()) do
+			local h = el.building_of(d.ents, x.id)
+			if h < g and not seen[h] then
+				seen[h], rank = true, rank + 1
+			end
+		end
+	end
+	return rank * 1e6 + (b and b.ints.number or 0) * 1000 + c.ints.number
 end
 local function circuits()
 	local out = doc().of_type("circuit")
@@ -195,8 +207,13 @@ local function circuits()
 end
 
 -- [FP_MULTI_BOARD] A circuit's label, "<board>.<circuit>" or its number
+-- (in a drawing: its building named when not the drawn floor's own)
 function E.clabel(c)
-	return el.circuit_label(doc().ents, c)
+	local d = doc()
+	local g = c and el.building_of(d.ents, c.ints.board)
+	local l = d.ents[S.layout]
+	return (g and l and g ~= l.strs.group and g .. " " or "") ..
+			el.circuit_label(d.ents, c)
 end
 
 local function current_circuit()
@@ -240,7 +257,7 @@ local function boxes_shown()
 end
 
 local function circuit_text(c)
-	return E.clabel(c) .. ": " .. (c.strs.name ~= "" and c.strs.name or
+	return el.circuit_ref(doc().ents, c) .. ": " .. (c.strs.name ~= "" and c.strs.name or
 			(c.ints.kind == 1 and "data" or "power")) .. " (" ..
 			(c.ints.kind == 1 and "" or c.ints.fuse .. " A, ") ..
 			el.SECTIONS[c.ints.section] .. ")"
@@ -2061,9 +2078,12 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			panel.field(props, "Number", i.number, function(t)
 				local v = tonumber(t)
 				v = v and math.floor(v + 0.5)
+				-- (unique in its building)
+				local g = el.building_of(d.ents, sel.id)
 				for _, b in ipairs(v and boards() or {}) do
-					if b.id ~= sel.id and b.ints.number == v then
-						doc().notice("Board " .. v .. " is there already", "error")
+					if b.id ~= sel.id and b.ints.number == v and
+							el.building_of(d.ents, b.id) == g then
+						doc().notice("Board " .. v .. " is in this building already", "error")
 						return
 					end
 				end
@@ -2685,8 +2705,15 @@ function E.elec_window()
 		board = b and b.type == "ebox" and b.ints.role == R.board and b or board
 	end
 	local all = circuits()
+	-- (a board by its building where boards are in several, and its
+	-- number where its building has more: "Annex 2")
+	local pre = el.board_prefixes(d.ents)
+	local function bname(b)
+		return (pre.many and pre.bld[b.id] .. " " or "") ..
+				(pre[b.id] ~= "" and b.ints.number .. " " or "")
+	end
 	for _, b in ipairs(bs) do
-		panel.label(w, "Board " .. (#bs > 1 and b.ints.number .. " " or "") .. "'" ..
+		panel.label(w, "Board " .. bname(b) .. "'" ..
 				b.strs.name .. "', main fuse " .. b.ints.fuse .. " A")
 		for _, c in ipairs(all) do
 			if c.ints.board == b.id then
@@ -2699,7 +2726,7 @@ function E.elec_window()
 	end
 	if board then
 		panel.button(w, "Add a circuit" .. (#bs > 1 and " to board " ..
-				board.ints.number or ""), function()
+				bname(board):sub(1, -2) or ""), function()
 			local n = 0
 			for _, c in ipairs(all) do
 				n = c.ints.board == board.id and math.max(n, c.ints.number) or n
@@ -2724,7 +2751,7 @@ function E.elec_window()
 	if #bs > 1 then
 		local l = {}
 		for _, b in ipairs(bs) do
-			l[#l + 1] = {b.ints.number .. ": " .. b.strs.name, b.id}
+			l[#l + 1] = {bname(b) .. b.strs.name, b.id}
 		end
 		dropdown(w, "Board", l, i.board, function(v)
 			set(cur.id, {ints = {board = v}})
