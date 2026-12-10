@@ -338,7 +338,7 @@ function M.board_prefixes(ents)
 			n = n + (by[g] and 0 or 1)
 			by[g] = by[g] or {}
 			table.insert(by[g], e)
-			out.bld[e.id] = g
+			out.bld[e.id] = M.building_name(ents, e.ints.layout, g)
 		end
 	end
 	-- (buildings with boards: an old plan's one board lists as before)
@@ -367,10 +367,25 @@ function M.circuit_ref(ents, c)
 	return (b and b .. " " or "") .. M.circuit_label(ents, c)
 end
 -- A control group's building, by its key's first box ("12,15"), or a box's
+-- (the most of its boxes', the first's of a tie; across: on more than one)
 function M.group_building(ents, key)
-	local b = ents[tonumber(tostring(key):match("^(%d+)")) or 0]
-	local l = b and ents[b.ints.layout]
-	return l and l.strs.group or ""
+	local n, best, bn, k = {}, nil, 0, 0
+	for id in tostring(key):gmatch("%d+") do
+		local b = ents[tonumber(id)]
+		local l = b and ents[b.ints.layout]
+		local g = l and l.strs.group or ""
+		k = k + (n[g] and 0 or 1)
+		n[g] = (n[g] or 0) + 1
+		if n[g] > bn then
+			best, bn = g, n[g]
+		end
+	end
+	return best or "", k > 1
+end
+-- A building's name: its group, an ungrouped layout's its floor's name
+function M.building_name(ents, layout, group)
+	local l = ents[layout]
+	return group ~= "" and group or l and l.strs.name or "?"
 end
 -- A board's building (its layout's group)
 function M.building_of(ents, board)
@@ -1165,7 +1180,9 @@ function M.group_legend(ents, der, shown)
 			local b = M.group_building(ents, g.key)
 			nb = nb + (bs[b] and 0 or 1)
 			bs[b] = true
-			rows[#rows + 1] = {b = b, sort = g.letter:gsub("%d+", function(d)
+			local first = ents[tonumber(g.key:match("^(%d+)")) or 0]
+			rows[#rows + 1] = {b = b, bn = M.building_name(ents, first and
+					first.ints.layout, b), sort = g.letter:gsub("%d+", function(d)
 				return ("0"):rep(12 - #d) .. d
 			end), text = g.letter .. (g.auto and "*" or "") .. ": " .. g.name .. " (" ..
 					table.concat(sw, ", ") .. (g.mode == 1 and "" or "; " .. M.MODES[g.mode]) ..
@@ -1181,7 +1198,7 @@ function M.group_legend(ents, der, shown)
 	local t, last = {}, nil
 	for _, r in ipairs(rows) do
 		if nb > 1 and r.b ~= last then
-			last, t[#t + 1] = r.b, r.b .. ":"
+			last, t[#t + 1] = r.b, r.bn .. ":"
 		end
 		t[#t + 1] = r.text
 	end
@@ -1407,7 +1424,12 @@ function M.derive(ents, geom)
 	-- split over two may be warned of with no label shared
 	local keepers, labels, said = {}, {}, {}
 	for _, g in ipairs(groups) do
-		local bk = M.group_building(ents, g.key) .. "\0"
+		local gb, across = M.group_building(ents, g.key)
+		local bk = gb .. "\0"
+		if across then
+			warn(out, "signal_name", g.gangs[1].box, "Group '" .. g.name ..
+					"': a switch group across buildings")
+		end
 		if g.signal then
 			local k = bk .. g.signal:upper()
 			keepers[k] = keepers[k] or {box = g.gangs[1].box, name = g.signal}

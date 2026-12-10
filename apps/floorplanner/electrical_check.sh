@@ -39,7 +39,12 @@
 # building's) and board 2 fed by circuit 1: plan-wide "Annex 1.1" and
 # "Building 1"; Annex board 1 renumbered 7 and undone, a circuit moved to
 # board 2, one with a run to board 2 refused on board 1; exported again and
-# imported the same; Annex A's notes (two lines) through it.
+# imported the same; Annex A's notes (two lines) through it. The server
+# refusing a board fed by its own circuit, a supply cycle of two, a
+# circuit moved onto the board it feeds, a number taken in the building
+# and notes past 2000 bytes; the circuit filter on a deleted circuit all,
+# dropped by the import; Annex C, a board 1 brought into the Annex by its
+# layout's group, renumbered 3 by the import.
 #   apps/floorplanner/electrical_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -343,6 +348,17 @@ event fp_elec mboard move
 wait_log 5000 fp elec: mboard move lit
 sync 5000
 event fp_elec mboard labels moved
+event fp_elec mboard refuse
+wait_log 5000 fp elec: mboard refuse notes
+sync 5000
+event fp_elec mboard filter
+wait_log 5000 fp elec: mboard filter
+sync 5000
+event fp_elec mboard filterlog deleted
+event fp_elec mboard clash
+wait_log 5000 fp elec: mboard clash
+sync 5000
+event fp_elec mboard labels clash
 event fp_elec dump final
 event fp_elec where final
 event fp_elec export
@@ -374,6 +390,7 @@ sync 5000
 event fp_elec dump imported
 event fp_elec where imported
 event fp_elec mboard labels imported
+event fp_elec mboard filterlog imported
 quit
 C
 BUILDAT_FP_NAME=owner timeout 240 "$here/Build/bin/buildat" \
@@ -450,6 +467,8 @@ log = open(sys.argv[1], errors="replace").read()
 assert re.search(r"fp_view \(rclick\): 2d:", log), "the right click orbited"
 assert "fp elec sel rclick: run SJ-Outlet S\n" in log, "the right click deselected"
 # An unnamed box by its role, not its id, which an import renumbers
+# ([FP_MULTI_BOARD] the import's renumbered Annex C as before it)
+C = lambda l: l.replace("3: Annex C", "1: Annex C")
 def dump(tag):
 	return sorted(re.sub(r"(outlet box) \d+", r"\1 N", m.group(1))
 			for m in re.finditer(r"fp elec " + tag + r": ((?:run|box) [^\n]*)", log))
@@ -498,7 +517,7 @@ assert "box SW E: two-gang: 1-way (not on its circuit) + 1-way (controls nothing
 assert "run J1-Living A: PE, N, L1 switched %s | MMJ 3x1.5S | 1.5 mm2 | 1000 mm" % A in deleted, deleted
 assert len([l for l in deleted if l.startswith("run")]) == len(want) + 1 - 2, deleted
 assert dump("undone") == drawn, ("undo", dump("undone"))
-assert dump("imported") == dump("final"), ("import", dump("imported"))
+assert [C(l) for l in dump("imported")] == dump("final"), ("import", dump("imported"))
 # The refusals: the server's log lines, these and no others, in order,
 # and each edit the client tried answered with its own
 tries = [("loop", "would make a loop: a circuit's runs are a tree"),
@@ -513,7 +532,14 @@ tries = [("loop", "would make a loop: a circuit's runs are a tree"),
 server = re.findall(r"Batch \d+ from owner refused: ([^\n]*)", log)
 # [FP_MULTI_BOARD] Annex board 2's circuit moved to board 1, its run to 2
 lit = "A run of a circuit goes to its own board only"
-assert server.pop() == lit and "fp elec: mboard move lit: " + lit + "\n" in log, server
+FEED, TAKEN = "A board's supply would feed itself", "Board 1 is in this building already"
+LONG = "A board's notes are 2000 bytes at most"
+for what, why in (("move lit", lit), ("refuse self", FEED), ("refuse cycle", FEED),
+		("refuse move", FEED), ("refuse number", TAKEN), ("refuse notes", LONG)):
+	assert "fp elec: mboard %s: %s\n" % (what, why) in log, (what, why)
+mbs = [x for x in server if x in (lit, FEED, TAKEN, LONG)]
+assert len(mbs) == 6, mbs
+server = [x for x in server if x not in mbs]
 def mb(tag):
 	return re.findall(r"fp elec mboard " + tag + r": ([^\n]*)", log)
 main = ["1: Living lights (10 A, 1.5 mm2)", "2: Kitchen lights (10 A, 1.5 mm2)",
@@ -538,7 +564,14 @@ def annex(a, spare):
 assert mb("made") == annex(1, "1.2"), mb("made")
 assert mb("renumbered") == annex(7, "7.2"), mb("renumbered")
 assert mb("undone") == annex(1, "1.2"), mb("undone")
-assert mb("moved") == annex(1, "2.2") and mb("imported") == mb("moved"), (mb("moved"), mb("imported"))
+assert mb("moved") == annex(1, "2.2"), mb("moved")
+# The filter on a circuit since deleted: all; an import's old id dropped
+assert "fp elec mboard filterlog deleted: stored an id, in effect 0\n" in log
+assert "fp elec mboard filterlog imported: stored 0, in effect 0\n" in log
+# Annex C (board 1) put in the Annex by its layout: the import makes it 3
+assert "board 1: Annex C: peer" in mb("clash"), mb("clash")
+assert re.search(r"Import: board \d+'s number 1 taken in its building, made 3\n", log), "renumbered"
+assert [C(l) for l in mb("imported")] == mb("clash"), (mb("imported"), mb("clash"))
 assert len(server) == len(tries) and all(w in s for (_, w), s in zip(tries, server)), server
 for what, why in tries:
 	if what not in ("flush", "drag"):
@@ -572,7 +605,9 @@ assert moved == [" done"] * 2 + [": " + server[-1]] + [" done"] * 5 and tries[-1
 changed("pt_added", "run SJ-Outlet S", "pts 4337 6498")
 changed("pt_moved", "run SJ-Outlet S", "pts 4326 6971")
 changed("pt_undone", "run SJ-Outlet S", "pts 4337 6498")
-assert where("pt_deleted") == before and where("imported") == where("final")
+assert where("pt_deleted") == before
+raw = lambda tag: sorted(re.sub(r"(outlet box) \d+", r"\1 N", C(l)) for l in re.findall(r"fp elec where " + tag + r": ([^\n]*)", log))
+assert raw("imported") == raw("final"), (raw("imported"), raw("final"))
 # [FP_BEND_REMOVE] Right clicked, Delete in its drag and right after its
 # press: none, the run kept; each undone. Unchanged: a right press on the +
 # handle orbits, Delete with no handle pressed deletes the run

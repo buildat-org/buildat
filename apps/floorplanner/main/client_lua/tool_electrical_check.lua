@@ -1760,6 +1760,51 @@ function E.check_mboard(arg)
 			circuit(p.ca, p.a, 1, "Annex lights"), circuit(p.cb, p.b, 1, "Annex B lights"),
 			circuit(p.cs, p.a, 2, "Spare"),
 			run(p.ca, p.a, p.l1), run(p.cb, p.b, p.l2)}, done("mboard made"))
+	elseif arg == "refuse" then
+		-- The server's refusals: a board fed by its own circuit, a cycle of
+		-- two, a circuit moved onto the board it feeds, a number taken in
+		-- the building, notes past 2000 bytes
+		local a, b, cs = by_name("Annex A").id, by_name("Annex B").id, {}
+		for _, c in ipairs(circuits()) do
+			cs[c.strs.name] = c.id
+		end
+		local function try(what, ops)
+			send(ops, done("mboard refuse " .. what))
+		end
+		local function sup(id, c)
+			return {op = "set", ent = {id = id, lists = {supply = {c}}}}
+		end
+		try("self", {sup(b, cs["Annex B lights"])})
+		try("cycle", {sup(a, cs["Annex B lights"]), sup(b, cs["Annex lights"])})
+		try("move", {sup(b, cs.Spare), {op = "set", ent = {id = cs.Spare, ints = {board = b}}}})
+		try("number", {{op = "set", ent = {id = b, ints = {number = 1}}}})
+		return try("notes", {{op = "set", ent = {id = a, strs = {notes = ("x"):rep(2001)}}}})
+	elseif arg == "filter" then
+		-- A circuit made, the filter on it, the circuit deleted
+		local ph = d.placeholder()
+		return send({{op = "create", ent = {id = ph, type = "circuit", strs = {name = "Temp"},
+				ints = {board = by_name("Annex A").id, number = 9}}}}, function()
+			local id = E.real_id(ph)
+			send({{op = "set", ent = {id = d.settings().id, ints = {el_circuit = id + 1000}}}},
+					function()
+				send({{op = "delete", ent = {id = id}}}, done("mboard filter"))
+			end)
+		end)
+	elseif arg:match("^filterlog ") then
+		return log:info("fp elec mboard " .. arg .. ": stored " ..
+				(settings().el_circuit > 999 and "an id" or settings().el_circuit) ..
+				", in effect " .. E.el_filter())
+	elseif arg == "clash" then
+		-- Annex C, board 1 of another building's layout, that layout then
+		-- made the Annex's (unchecked: the import's renumbering's case)
+		local l, bc = d.placeholder(), d.placeholder()
+		return send({{op = "create", ent = {id = l, type = "layout", ints = {x = 60000},
+				strs = {name = "West floor", group = "West"}}},
+			{op = "create", ent = {id = bc, type = "ebox", ints = {layout = l, role = R.board,
+				x = 1000, z = 1000, number = 1}, strs = {name = "Annex C"}}}}, function()
+			send({{op = "set", ent = {id = E.real_id(l), strs = {group = "Annex"}}}},
+					done("mboard clash"))
+		end)
 	elseif arg == "show" then
 		-- (shots: the Annex floor, its boxes in view)
 		E.place.switch(by_name("Annex A").ints.layout)

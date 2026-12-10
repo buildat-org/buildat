@@ -206,6 +206,13 @@ local function circuits()
 	return out
 end
 
+-- [FP_MULTI_BOARD] The circuit filter in effect: one circuit's gone
+-- (deleted, or an import's old id) all
+function E.el_filter()
+	local f = settings().el_circuit
+	local c = f > 999 and doc().ents[f - 1000]
+	return f > 999 and not (c and c.type == "circuit") and 0 or f
+end
 -- ([FP_MULTI_BOARD] the PDF's Boards section's)
 function E.elec_circuits()
 	return circuits()
@@ -235,7 +242,7 @@ end
 -- circuits numbered n (main.cpp's el_circuit; [FP_MULTI_BOARD] over
 -- 1000 the one circuit of id n - 1000, by board and number)
 local function circuit_shown(c)
-	local f = settings().el_circuit
+	local f = E.el_filter()
 	return f == 0 or c ~= nil and (f == -1 and c.ints.kind == 0 or
 			f == -2 and c.ints.kind == 1 or c.ints.number == f or c.id + 1000 == f)
 end
@@ -243,7 +250,7 @@ end
 -- The boxes the filter shows, by id: those on a shown circuit's run; one
 -- on none counts as power, an RJ45 outlet as data
 local function boxes_shown()
-	local d, f, out, ran = doc(), settings().el_circuit, {}, {}
+	local d, f, out, ran = doc(), E.el_filter(), {}, {}
 	for id in pairs(E.elec_derived().runs) do
 		local e = d.ents[id]
 		local on = circuit_shown(d.ents[e.ints.circuit])
@@ -261,8 +268,9 @@ local function boxes_shown()
 	return out
 end
 
-local function circuit_text(c)
-	return el.circuit_ref(doc().ents, c) .. ": " .. (c.strs.name ~= "" and c.strs.name or
+-- (own: under its board's heading, its building not said)
+local function circuit_text(c, own)
+	return (own and el.circuit_label or el.circuit_ref)(doc().ents, c) .. ": " .. (c.strs.name ~= "" and c.strs.name or
 			(c.ints.kind == 1 and "data" or "power")) .. " (" ..
 			(c.ints.kind == 1 and "" or c.ints.fuse .. " A, ") ..
 			el.SECTIONS[c.ints.section] .. ")"
@@ -2102,9 +2110,14 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			end
 			-- (lines: its feeder, its circuits, the building; kept on leaving)
 			local ne = panel.field(props, "Notes", sel.strs.notes or "", function(t)
+				if #t > 2000 then
+					return doc().notice("Notes not kept: 2000 bytes at most (" .. #t .. ")",
+							"error")
+				end
 				set(sel.id, {strs = {notes = t}})
 			end, 200, true)
-			ne.multiLine, ne.maxLength = true, 2000
+			-- (the server's 2000 is bytes: a longer text refused there, said)
+			ne.multiLine, ne.maxLength = true, 8000
 			ne:SetFixedHeight(80)
 			dropdown(props, "Supply", cs, sel.lists.supply[1] or 0, function(v)
 				send({{op = "set", ent = {id = sel.id, lists = {supply = v == 0 and {} or {v}}}}})
@@ -2887,13 +2900,15 @@ function E.elec_view_panel(w)
 		end
 	end
 	-- (the dropdown is the way to step through them, a printout each)
-	local cs = {{"all", 0}, {"power", -1}, {"data", -2}}
+	-- ([FP_MULTI_BOARD] a gone circuit's filter shown as all; with one
+	-- board one kept by its id shown by its number)
+	local cs = {{"all", E.el_filter() == 0 and st.el_circuit or 0}, {"power", -1}, {"data", -2}}
 	-- ([FP_MULTI_BOARD] with more boards each circuit by its id)
 	local many = #boards() > 1
 	for _, c in ipairs(circuits()) do
 		cs[#cs + 1] = {(many and el.circuit_ref(doc().ents, c) or c.ints.number) ..
 			(c.strs.name ~= "" and ": " .. c.strs.name or ""),
-			many and c.id + 1000 or c.ints.number}
+			(many or st.el_circuit == c.id + 1000) and c.id + 1000 or c.ints.number}
 	end
 	steps("Circuits", cs, "el_circuit", "")
 	steps("Symbol unit", SYM_STEPS, "el_sym", " mm")

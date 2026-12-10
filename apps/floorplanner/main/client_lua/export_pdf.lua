@@ -2702,13 +2702,14 @@ local function table_rows()
 		for l in (notes ~= "" and notes .. "\n" or ""):gmatch("(.-)\n") do
 			repeat
 				local cut = #l > 100 and (l:sub(1, 100):match("^.*() ") or 101) or #l + 1
-				row(SUB_COLS, {l:sub(1, cut - 1)})
+				-- (plain text: no band)
+				rows[#rows + 1] = {cols = SUB_COLS, sec = heads, grp = sub, t = {l:sub(1, cut - 1)}}
 				l = l:sub(cut):gsub("^ ", "")
 			until l == ""
 		end
 		for _, c in ipairs(cs) do
 			if c.ints.board == b.id then
-				row(SUB_COLS, {E.circuit_text(c)})
+				row(SUB_COLS, {E.circuit_text(c, true)})
 			end
 		end
 	end
