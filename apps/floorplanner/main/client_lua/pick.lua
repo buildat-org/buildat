@@ -318,8 +318,8 @@ local function ray_instance(it, o, d, id)
 		lx, _, lz = geom.unrot(o.x + d.x * t - W(it.x), 0,
 				o.z + d.z * t - W(it.z), 0, it.yaw, 0)
 	end
-	local trims = def and def.kind ~= KIND.opening and def.trim > 0 and
-			def.trim_depth > 0
+	local trims = def and def.kind ~= KIND.opening and (def.trim > 0 and
+			def.trim_depth > 0 or def.kind == KIND.window and def.trim_out > 0)
 	-- simplified: a trim's sides are picked, not its top (outside the box,
 	-- which is the hole's height). An open leaf behind it is hidden by it
 	if trims and math.abs(lx) * 1000 > def.w / 2 and
