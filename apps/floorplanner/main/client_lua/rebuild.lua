@@ -382,6 +382,11 @@ end
 -- [FP_WINDOWS_OUTER] A 2+1 window's outer sash: its depth, its outer face
 -- in from the frame's
 local OUTER_D, OUTER_GAP = 40, 5
+-- [FP_WINDOWS_OUTER2] Its stiles and rails 60 % of the inner sash's face,
+-- its glass the inner glass's size and place; the frame behind the inner
+-- sash OUTER_FW wide (its clear opening larger), so the outer sash fits
+-- in it a few mm clear
+local OUTER_SW, OUTER_FW = 36, 30
 
 -- A door's or window's parts, in the frame of the wall at its centre: X
 -- along the wall, Y up from the floor, Z to the wall's left
@@ -535,13 +540,75 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	end
 	-- A window's frame in the opening
 	local blind, down
+	-- [FP_WINDOWS_OUTER2] A sash that swings in carries the outer sash of
+	-- a 2+1 window (simplified: one leaf, as the two open together),
+	-- OUTER_D deep, d_in to d_out behind the hinge, its outer face
+	-- OUTER_GAP in from the frame's, from ua to ue along the leaf from its
+	-- hinge. Turning, a point d behind the hinge and u along sweeps out to
+	-- sqrt(u^2 + d^2) along before it is in front of the frame, so the far
+	-- jamb is thinner still (ofw[far], at least 8; then the outer sash
+	-- shorter) and in the inner sash's depth only its lap (the rebate the
+	-- inner sash sits in); a double casement's ends short of the middle, a
+	-- fixed window's full.
+	local d_back, d_in, d_out, ua, ue = sd + sp, 0, 0, 0, 0
+	local ofw, rfw, ofw_y = {[-1] = FRAME_W, [1] = FRAME_W},
+			{[-1] = FRAME_W, [1] = FRAME_W}, FRAME_W
+	if window and sign == zs then
+		local inner = math.max(2, hw - math.min(lap, hw / 4))
+		local lw = def.leaf == 2 and inner or 2 * inner
+		d_out = sp + fd - OUTER_GAP
+		d_in = d_out - OUTER_D
+		ua = E.SASH_W - OUTER_SW
+		ue = lw - ua
+		local function sq(v)
+			return v > 0 and math.sqrt(v) or 0
+		end
+		local far = def.leaf == 2 and lw - 2 or hw + inner
+		if def.leaf == 2 then
+			ue = math.min(ue, sq(far * far - d_out * d_out))
+		elseif def.leaf == 1 then
+			ue = math.min(ue, sq((far - 10) ^ 2 - d_out * d_out + d_back * d_back))
+			if sd > 0 then
+				ue = math.min(ue, sq((lw - 1) ^ 2 - d_out * d_out + sp * sp))
+			end
+		end
+		if d_in - d_back < 20 or ue - ua < 4 * E.SASH_W or
+				y1 - y0 - 2 * lap < 4 * E.SASH_W then
+			d_in, d_out = sp + fd, 0
+		else
+			ofw = {[-1] = OUTER_FW, [1] = OUTER_FW}
+			ofw_y = OUTER_FW
+			if def.leaf == 1 then
+				local s = e.flip % 2 == 1 and -1 or 1
+				ofw[s] = math.min(OUTER_FW, math.floor(far - 2 -
+						math.sqrt(ue * ue + d_out * d_out - d_back * d_back)))
+				rfw[s] = hw - inner
+			end
+		end
+	end
 	if window then
+		-- The frame: in the inner sash's depth (sd) and behind it
+		local jambs = {}
+		local function frame(z0, z1, fl, fr, fy)
+			if z0 == z1 then
+				return
+			end
+			local za, zb = math.min(z0, z1), math.max(z0, z1)
+			B(g, -hw, y0, za, -hw + fl, y1, zb, frame_col)
+			B(g, hw - fr, y0, za, hw, y1, zb, frame_col)
+			B(g, -hw + fl, y0, za, hw - fr, y0 + fy, zb, frame_col)
+			B(g, -hw + fl, y1 - fy, za, hw - fr, y1, zb, frame_col)
+			jambs[#jambs + 1] = {-hw, za, -hw + fl, zb}
+			jambs[#jambs + 1] = {hw - fr, za, hw, zb}
+		end
+		local zm = zf_in - zs * sd
+		frame(zf_in, zm, rfw[-1], rfw[1], FRAME_W)
+		frame(zm, zf_out, ofw[-1], ofw[1], ofw_y)
+		it.outer_pts = nil
+		if d_out > 0 then
+			it.outer_pts = {hw = hw, zf_in = zf_in, zf_out = zf_out, jambs = jambs}
+		end
 		local fw = FRAME_W
-		local za, zb = math.min(zf_in, zf_out), math.max(zf_in, zf_out)
-		B(g, -hw, y0, za, -hw + fw, y1, zb, frame_col)
-		B(g, hw - fw, y0, za, hw, y1, zb, frame_col)
-		B(g, -hw + fw, y0, za, hw - fw, y0 + fw, zb, frame_col)
-		B(g, -hw + fw, y1 - fw, za, hw - fw, y1, zb, frame_col)
 		-- **Its blind** (user, 2026-10-02): a venetian blind almost shut,
 		-- down from the top of the glass as far as it is drawn, between the
 		-- inner and outer sashes ([FP_WINDOWS_FI]: was on the room's
@@ -603,7 +670,7 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	-- frame, and the hinge and the turn that frame is at, in the layout's
 	-- metres as the picking ray is (ray_instance)
 	it.leaves = {}
-	it.sash_pts, it.outer_pts = nil, nil
+	it.sash_pts = nil
 	for _, lf in ipairs(leaves) do
 		local lg, node = part()
 		local yaw = f.yaw - lf.dir * sign * angle
@@ -619,32 +686,10 @@ local function build_hosted(id, it, def, e, geometry, commit)
 		if x1 < x0 then
 			x0, x1 = x1, x0
 		end
-		-- [FP_WINDOWS_OUTER] A sash that swings in carries the outer sash
-		-- of a 2+1 window (simplified: one leaf, as the two open together),
-		-- OUTER_D deep, its outer face OUTER_GAP in from the frame's, from
-		-- ua to ub along the leaf from its hinge, and the blind between
-		-- them. Turning, a point d behind the hinge and u along sweeps out
-		-- to sqrt(u^2 + d^2) along, so each ends that short of the far
-		-- jamb (or the middle of a double casement), and starts past the
-		-- hinge side's jamb.
-		local d_back, d_in, d_out, ua, ub = sd + sp, 0, 0, 0, 0
-		local far = (def.leaf == 2 and lf.w or lf.w / 2 + hw - FRAME_W) - 2
-		local function reach(d)
-			return far > d and math.sqrt(far * far - d * d) or 0
-		end
-		if window and sign == zs then
-			ua = math.max(0, FRAME_W - (hw - math.abs(lf.x))) + 2
-			d_out = sp + fd - OUTER_GAP
-			d_in = d_out - OUTER_D
-			ub = reach(d_out)
-			if d_in - d_back < 20 or ub - ua < 4 * E.SASH_W or
-					y1 - y0 - 2 * FRAME_W - 4 < 2 * E.SASH_W then
-				d_in, d_out = sp + fd, 0
-			end
-			if down > 0 and d_in - d_back >= 20 then
-				local xa, xb = lf.dir * ua, lf.dir * reach(d_in)
-				blind(lg, math.min(xa, xb), math.max(xa, xb), -sign * (d_back + d_in) / 2)
-			end
+		-- [FP_WINDOWS_OUTER] The blind between the sashes
+		if window and sign == zs and down > 0 and d_in - d_back >= 20 then
+			local xa, xb = lf.dir * ua, lf.dir * ue
+			blind(lg, math.min(xa, xb), math.max(xa, xb), -sign * (d_back + d_in) / 2)
 		end
 		local za, zb = -LEAF_T / 2, LEAF_T / 2
 		if window then
@@ -668,9 +713,9 @@ local function build_hosted(id, it, def, e, geometry, commit)
 			local oa, ob, ox0, ox1, oy0, oy1, osw
 			if d_out > 0 then
 				oa, ob = math.min(-sign * d_in, -sign * d_out), math.max(-sign * d_in, -sign * d_out)
-				ox0, ox1 = math.min(lf.dir * ua, lf.dir * ub), math.max(lf.dir * ua, lf.dir * ub)
-				oy0, oy1 = y0 + FRAME_W + 2, y1 - FRAME_W - 2
-				osw = math.max(0, math.min(E.SASH_W, (oy1 - oy0) / 2 - 1))
+				ox0, ox1 = math.min(lf.dir * ua, lf.dir * ue), math.max(lf.dir * ua, lf.dir * ue)
+				osw = OUTER_SW
+				oy0, oy1 = ya + sw - osw, yb - sw + osw
 				B(lg, ox0, oy0, oa, ox0 + osw, oy1, ob, frame_col)
 				B(lg, ox1 - osw, oy0, oa, ox1, oy1, ob, frame_col)
 				B(lg, ox0 + osw, oy1 - osw, oa, ox1 - osw, oy1, ob, frame_col)
@@ -693,11 +738,10 @@ local function build_hosted(id, it, def, e, geometry, commit)
 								V3(nx, 0, 0), metal)
 					end
 				end
-				-- Its corners in plan as it turns 0 to 90, for a check
-				it.outer_pts = it.outer_pts or {hw = hw, fw = FRAME_W,
-						zf_in = zf_in, zf_out = zf_out}
-				for a = 0, 90, 5 do
-					for _, c in ipairs({{ua, d_in}, {ub, d_in}, {ua, d_out}, {ub, d_out}}) do
+				-- Its corners in plan as it turns 0 to 90 (a fixed one shut),
+				-- for a check
+				for a = 0, def.leaf == 0 and 0 or 90, 5 do
+					for _, c in ipairs({{ua, d_in}, {ue, d_in}, {ua, d_out}, {ue, d_out}}) do
 						local rx, _, rz = geom.rot(lf.dir * c[1], 0, -sign * c[2], 0,
 								-lf.dir * sign * a, 0)
 						table.insert(it.outer_pts, {lf.x + rx, hzl + rz})

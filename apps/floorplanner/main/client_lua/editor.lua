@@ -10054,8 +10054,12 @@ function M.start(d)
 							for k, p in ipairs(q) do
 								c[k] = string.format("%.0f,%.0f", p[1], p[2])
 							end
-							out[#out + 1] = string.format("outer %d %d %d %d %d %s", e.id,
-									q.hw, q.fw, q.zf_in, q.zf_out, table.concat(c, " "))
+							local j = {}
+							for k, r in ipairs(q.jambs) do
+								j[k] = string.format("%.0f,%.0f,%.0f,%.0f", r[1], r[2], r[3], r[4])
+							end
+							out[#out + 1] = string.format("outer %d %d %d jambs %s pts %s", e.id,
+									q.zf_in, q.zf_out, table.concat(j, " "), table.concat(c, " "))
 						end
 					end
 				end
