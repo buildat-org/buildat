@@ -637,7 +637,8 @@ local function build_hosted(id, it, def, e, geometry, commit)
 			d_out = sp + fd - OUTER_GAP
 			d_in = d_out - OUTER_D
 			ub = reach(d_out)
-			if d_in - d_back < 20 or ub - ua < 4 * E.SASH_W then
+			if d_in - d_back < 20 or ub - ua < 4 * E.SASH_W or
+					y1 - y0 - 2 * FRAME_W - 4 < 2 * E.SASH_W then
 				d_in, d_out = sp + fd, 0
 			end
 			if down > 0 and d_in - d_back >= 20 then
