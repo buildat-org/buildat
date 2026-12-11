@@ -869,7 +869,7 @@ local function palette_texture()
 	px(4, 0, 0.5, 0, 0, 0)
 	put(0, 1, 0xeef2ee, 5 * 20 / 255)
 	put(1, 1, 0xffffff, 0)
-	put(2, 1, 0x404040, 0.3)
+	put(2, 1, 0x404040, 0.1) -- [FP_GLASS_TINT] 10 % drawn over (was 30)
 	-- [FP_GLASS_TINT] reflect 0.16: Palette.glsl's fresnel 0.25 * refl
 	-- head on, about float glass's 4 % (was 0.5, 12 %: a blue sheen)
 	px(3, 1, 0.1, 0.8, 0.16, 0)
