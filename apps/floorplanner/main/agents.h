@@ -472,6 +472,18 @@
 				"look_at": {"type": "array", "items": {"type": "number"}},
 				"yaw": {"type": "number"}, "pitch": {"type": "number"}},
 				"required": ["plan"]})"},
+			// [FP_FURNITURE_GLB]
+			{"import_model",
+				"Imports a GLB (base64 in glb; the request is 320 KiB at most, "
+				"so the GLB some 230 KiB) as a furniture model of the plan: "
+				"read and shrunk by the server as the editor's Import model... "
+				"(50 000 triangles a model, 200 000 a plan, one texture at "
+				"most 1024 px). Answers {file, tris, w, h, d} (the model's "
+				"own size, mm); then edit a furniture definition (kind 9) "
+				"with strs.model = file, and its w, h, d (it is stretched to "
+				"them), ints.licence and strs.author.",
+				R"({"type": "object", "properties": {"plan": {"type": "string"},
+				"glb": {"type": "string"}}, "required": ["plan", "glb"]})"},
 			{"show",
 				"Points your own clients that are in the plan at something: "
 				"ids selected and the plan view moved to them, or the plan view "
@@ -704,6 +716,29 @@
 			out.set("changed", changed);
 			out.set("deleted", deleted);
 			c.text = out.stringify();
+			return;
+		}
+		if(name == "import_model"){
+			// [FP_FURNITURE_GLB] As "fp:model" (main.cpp's begin_model()),
+			// answered when the child is done (poll_model_jobs())
+			if(!role_edits(role))
+				return fail("You are a viewer of the plan "+plan->m_name+
+						": "+at.name+"'s agent cannot edit it");
+			const ss_ data = unbase64(json::jstr(args, "glb"));
+			if(data.empty())
+				return fail("glb: a GLB file's bytes in base64");
+			auto budget = m_agent_ops.emplace(at.name, OPS_BURST).first;
+			if(budget->second < 1000)
+				return fail("Too many models; slow down");
+			budget->second -= 1000;
+			const size_t key = m_next_job++;
+			why = begin_model(*plan, 0, key, data);
+			if(!why.empty())
+				return fail("Model refused: "+why);
+			log_i(MODULE, "%s's agent sent a model of %zu bytes to %s; "
+					"reading it", cs(at.name), data.size(), cs(plan->m_name));
+			c.defer = key;
+			c.late = "Still reading the model after 8 s: call again";
 			return;
 		}
 		if(name == "show"){

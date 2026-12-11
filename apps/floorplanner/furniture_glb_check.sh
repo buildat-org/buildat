@@ -267,6 +267,22 @@ ok("json.glb and badidx.glb refused, the model kept")
 edit([{"op": "set", "ent": {"id": d1, "strs": {"model": "../x"}}}], error=True)
 edit([{"op": "set", "ent": {"id": d1, "ints": {"licence": 2}, "strs": {"author": "Check Author"}}}])
 ok("a model ../x refused; CC-BY by Check Author set")
+# By MCP: the same table (stored already: its file), a .gltf's JSON refused
+ex = os.path.join(t, "cu", "exports")
+b64 = lambda f: base64.b64encode(open(ex + "/" + f, "rb").read()).decode()
+a = json.loads(call("import_model", {"plan": "p1", "glb": b64("table.glb")}))
+assert (a["file"], a["tris"], a["w"], a["h"], a["d"]) == (f1, 60, 1200, 750, 800), a
+assert "Not a GLB file" in call("import_model", {"plan": "p1", "glb": b64("json.glb")},
+    error=True)
+edit([{"op": "set", "ent": {"id": d1, "strs": {"model": a["file"]}}}])
+ok("by MCP: import_model answers %s; json.glb refused" % a)
+# The plan's triangles by its definitions: four more of the heavy one's
+# are past 200 000
+r = edit([{"op": "create", "ent": {"id": -1 - k, "type": "definition", "ints": {
+    "kind": 9, "w": 500, "h": 500, "d": 500}, "strs": {"model": f2}}}
+    for k in range(4)], error=True)
+assert "triangles; 200000 at most" in r, r
+ok("four more definitions of the heavy model refused: %s" % r[:120])
 def seen():
     m = len(log())
     cmd("frames 2", "event fp_furniture")

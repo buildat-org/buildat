@@ -1012,7 +1012,7 @@ end
 -- M.model_material() is an instance's material, palette.xml's cloned
 -- under the MODEL technique, its texture in TU_ENVIRONMENT and its room
 -- in ModelRoom.
--- simplified: an instance's material is kept after the instance goes
+-- Each drops the entries no definition or instance has when it makes one.
 M.models, M.model_lists, M.model_mats = {}, {}, {}
 local MODEL_FILE = {"object", {"magic", "string"}, {"w", "int32_t"},
 	{"h", "int32_t"}, {"d", "int32_t"}, {"pos", {"array", "int16_t"}},
@@ -1023,12 +1023,16 @@ local model_tech = magic.cache:GetResource("Technique", "main/model_tech.xml")
 function M.model(file)
 	local m = M.models[file]
 	if m == nil and doc.image_bytes[file] then
-		local ok, r = pcall(buildat.cereal_binary_input, doc.image_bytes[file],
-				MODEL_FILE)
-		m = false
-		if ok and r.magic == "fpmodel1" then
+		-- (the reading and the arrays' use in one pcall: an index past
+		-- the vertices, or a short array, is an error, not a hole)
+		local ok, r = pcall(function()
+			local r = buildat.cereal_binary_input(doc.image_bytes[file], MODEL_FILE)
 			local P, N, U, C, list = r.pos, r.nrm, r.uv, r.col, {}
+			local n = #P / 3
+			assert(r.magic == "fpmodel1" and #N == #P and #U == n * 2 and
+					#C == n * 4 and #r.idx % 3 == 0)
 			for k, i in ipairs(r.idx) do
+				assert(i >= 0 and i < n)
 				local o, v, c = (k - 1) * 12, i * 3, i * 4
 				list[o + 1], list[o + 2], list[o + 3] = P[v + 1] / 65534,
 						P[v + 2] / 65534, P[v + 3] / 65534
@@ -1038,6 +1042,11 @@ function M.model(file)
 						C[c + 2] / 255, C[c + 3] / 255, C[c + 4] / 255
 				list[o + 11], list[o + 12] = U[i * 2 + 1] / 8192, U[i * 2 + 2] / 8192
 			end
+			r.list = list
+			return r
+		end)
+		m = false
+		if ok then
 			local tex
 			if r.png ~= "" then
 				local img = magic.Image:new()
@@ -1046,7 +1055,7 @@ function M.model(file)
 					tex:SetData(img)
 				end
 			end
-			m = {w = r.w, h = r.h, d = r.d, tris = #r.idx / 3, list = list, tex = tex}
+			m = {w = r.w, h = r.h, d = r.d, tris = #r.idx / 3, list = r.list, tex = tex}
 		else
 			log:warning("fp model " .. file .. ": does not read")
 		end
@@ -1060,6 +1069,19 @@ function M.model_list(file, m, w, h, d)
 	local key = file .. " " .. w .. " " .. h .. " " .. d
 	local l = M.model_lists[key]
 	if not l then
+		-- (the ones no definition has any more go first)
+		local used = {}
+		for _, e in ipairs(doc.of_type("definition")) do
+			local f = e.strs.model or ""
+			if f ~= "" then
+				used[f .. " " .. e.ints.w .. " " .. e.ints.h .. " " .. e.ints.d] = true
+			end
+		end
+		for k in pairs(M.model_lists) do
+			if not used[k] then
+				M.model_lists[k] = nil
+			end
+		end
 		l = {}
 		local sx, sy, sz = W(w), W(h), W(d)
 		local src = m.list
@@ -1081,6 +1103,12 @@ end
 function M.model_material(id, m, occ)
 	local mat = M.model_mats[id]
 	if not mat then
+		-- (the instances gone take theirs with them)
+		for k in pairs(M.model_mats) do
+			if not doc.ents[k] then
+				M.model_mats[k] = nil
+			end
+		end
 		mat = lit_material:Clone()
 		mat:SetTechnique(0, model_tech)
 		M.model_mats[id] = mat

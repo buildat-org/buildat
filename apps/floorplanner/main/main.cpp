@@ -27,10 +27,6 @@
 	#include <fcntl.h>
 	#include <signal.h>
 	#include <unistd.h>
-	#include <cstddef>
-	#include <linux/audit.h>
-	#include <linux/filter.h>
-	#include <linux/seccomp.h>
 	#include <sys/prctl.h>
 	#include <sys/resource.h>
 	#include <sys/syscall.h>
@@ -993,6 +989,29 @@ static bool model_file_name(const ss_ &name)
 		if(!isdigit((unsigned char)name[i]) && (name[i] < 'a' || name[i] > 'f'))
 			return false;
 	return true;
+}
+// [FP_FURNITURE_GLB] Standard base64 decoded (an agent's import_model),
+// padding and whitespace skipped; "" for any other character
+static ss_ unbase64(const ss_ &in)
+{
+	ss_ out;
+	uint32_t buf = 0;
+	int bits = 0;
+	for(char ch : in){
+		const char *a = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+		if(ch == '=' || ch == '\n' || ch == '\r' || ch == ' ')
+			continue;
+		const char *p = ch ? strchr(a, ch) : nullptr;
+		if(!p)
+			return "";
+		buf = buf << 6 | (uint32_t)(p - a);
+		bits += 6;
+		if(bits >= 8){
+			bits -= 8;
+			out += (char)(buf >> bits & 0xff);
+		}
+	}
+	return out;
 }
 static ss_ model_file(const ss_ &d)
 {
@@ -2783,6 +2802,7 @@ struct Module: public interface::Module
 			return refuse("The file has over "+itos(MAX_IMPORT_IMAGES)+
 					" pictures");
 		set_<ss_> image_names;
+		std::map<ss_, size_t> model_tris;
 		uint64_t pixels = 0;
 		size_t mat_files = 0;
 		for(const ExportImage &im : f.images){
@@ -2807,12 +2827,24 @@ struct Module: public interface::Module
 					model_file(im.data) != im.name))
 				return refuse("The file has a furniture model that a plan "
 						"cannot use");
+			if(model_file_name(im.name))
+				model_tris[im.name] = tris;
 			pixels += (uint64_t)w * h;
 			mat_files += material_image_name(im.name);
 		}
 		if(pixels > MAX_MAT_IMAGE_PIXELS || mat_files > MAX_MAT_IMAGE_FILES)
 			return refuse("The file's image materials' pictures are over what "
 					"a plan may have");
+		// [FP_FURNITURE_GLB] and its models' triangles, each definition's
+		uint64_t plan_tris = 0;
+		for(const Entity &e : f.ents){
+			auto m = e.strs.find("model");
+			if(e.type == "definition" && m != e.strs.end() && !m->second.empty())
+				plan_tris += model_tris.count(m->second) ? model_tris[m->second] : 0;
+		}
+		if(plan_tris > MAX_PLAN_TRIS)
+			return refuse("The file's furniture models have "+itos((int)plan_tris)+
+					" triangles; "+itos((int)MAX_PLAN_TRIS)+" at most");
 
 		// [FP_LIGHTS_ELEC] An old file's switches, as load() migrates them,
 		// and its instances' `lamps` lists dropped (empty but on every one).
@@ -4480,21 +4512,13 @@ struct Module: public interface::Module
 			archive(error, file, tris, w, h, d);
 		}
 	};
-	// What the child writes back: why not, or the ModelFile packed
-	struct ModelOut
-	{
-		ss_ error;
-		ss_ file;
-		template<class Archive>
-		void serialize(Archive &archive){
-			archive(error, file);
-		}
-	};
 	struct ModelJob
 	{
 		network::PeerId peer = 0;
 		ss_ plan;
 		int pid = -1, fd = -1;
+		size_t mcp_key = 0;
+		uint32_t max_tris = 0;
 		ss_ out;
 		float age = 0;
 	};
@@ -4520,30 +4544,7 @@ struct Module: public interface::Module
 			r.error = edit_refusal(packet.sender);
 		if(!r.error.empty())
 			return model_answer(packet.sender, r);
-		size_t mine = 0;
-		for(const ModelJob &j : m_model_jobs)
-			mine += j.peer == packet.sender;
-		if(mine)
-			r.error = "Still reading your last model";
-		else if(m_model_jobs.size() >= 2)
-			r.error = "The server is reading other models; try again in a moment";
-		// The plan's other models' triangles: what is left of its budget
-		uint64_t used = 0;
-		set_<ss_> files;
-		for(auto &pair : plan->m_ents)
-			if(pair.second.type == "definition" && !pair.second.strs["model"].empty())
-				files.insert(pair.second.strs["model"]);
-		for(const ss_ &f : files){
-			size_t tris = 0;
-			model_refusal(read_bytes(plan->m_save->path()+"/images/"+f), tris);
-			used += tris;
-		}
-		if(r.error.empty() && used + 1000 > MAX_PLAN_TRIS)
-			r.error = "The plan's models have "+itos((int)used)+" triangles; "+
-					itos((int)MAX_PLAN_TRIS)+" at most";
-		if(r.error.empty())
-			r.error = start_model_job(packet.sender, plan->m_name, packet.data,
-					(uint32_t)std::min<uint64_t>(glb::MAX_TRIS, MAX_PLAN_TRIS - used));
+		r.error = begin_model(*plan, packet.sender, 0, packet.data);
 		if(!r.error.empty())
 			return model_answer(packet.sender, r);
 		log_i(MODULE, "%s sent a model of %zu bytes to %s; reading it",
@@ -4551,45 +4552,90 @@ struct Module: public interface::Module
 				cs(plan->m_name));
 	}
 
+	// A model's job started for a peer or for an agent's call (mcp_key,
+	// agents.h's import_model; its answer then by m_mcp_waits), within
+	// what is left of the plan's triangles; "" or why not
+	ss_ begin_model(Plan &plan, network::PeerId peer, size_t mcp_key,
+			const ss_ &data)
+	{
+		for(const ModelJob &j : m_model_jobs)
+			if(peer && j.peer == peer)
+				return "Still reading your last model";
+		if(m_model_jobs.size() >= 2)
+			return "The server is reading other models; try again in a moment";
+		// The plan's models' triangles: what is left of its budget
+		const uint64_t used = plan.plan_model_tris();
+		if(used + 1000 > MAX_PLAN_TRIS)
+			return "The plan's models have "+itos((int)used)+" triangles; "+
+					itos((int)MAX_PLAN_TRIS)+" at most";
+		const uint32_t max_tris =
+				(uint32_t)std::min<uint64_t>(glb::MAX_TRIS, MAX_PLAN_TRIS - used);
+		const ss_ why = start_model_job(peer, plan.m_name, data, max_tris);
+		if(why.empty()){
+			m_model_jobs.back().mcp_key = mcp_key;
+			m_model_jobs.back().max_tris = max_tris;
+		}
+		return why;
+	}
+
 #ifdef __linux__
-	// The child that reads a model: forked, its other descriptors closed,
-	// its address space the server's and 1 GiB more, 20 s of CPU, no file
-	// to write, no process to start, no descriptor to open, and a seccomp
-	// filter of the calls computing and writing its answer to the pipe
-	// need (no open, no socket, no exec); it writes ModelOut to the pipe
-	// and exits. A crash, a limit or the filter kills it: the model is
-	// refused. poll_model_jobs() reads it and kills it after 30 s.
-	// simplified: forked from the server, so the child starts with the
-	// server's memory (copy on write) though it cannot reach anything
-	// else; an exec'd helper binary is the upgrade
+	// The child that reads a model: the server's binary started again as
+	// "buildat_server --fp-glb-child <max_tris>" (src/server/fp_glb_child.cpp),
+	// the GLB on its stdin (a memfd), its stdout the pipe, every other
+	// descriptor closed, and between the fork and the exec only
+	// async-signal-safe calls: 1.5 GiB of address space, 20 s of CPU, no
+	// file to write, no process to start, no core, killed with the server.
+	// The helper adds its seccomp filter and NOFILE 0, writes glb::Out and
+	// exits. A crash, a limit or the filter ends it: the model is refused.
+	// poll_model_jobs() reads it and kills it after 30 s.
 	ss_ start_model_job(network::PeerId peer, const ss_ &plan, const ss_ &data,
 			uint32_t max_tris)
 	{
 		if(data.size() > glb::MAX_FILE)
 			return "The model is over "+itos((int)(glb::MAX_FILE >> 20))+" MiB";
-		long pages = 0;
-		{
-			std::ifstream st("/proc/self/statm");
-			st >> pages;
-		}
-		const rlim_t as = (rlim_t)pages * sysconf(_SC_PAGESIZE) + (1ull << 30);
-		int fds[2];
-		if(pipe2(fds, O_CLOEXEC) != 0)
+		char exe[4096];
+		const ssize_t el = readlink("/proc/self/exe", exe, sizeof exe - 1);
+		if(el <= 0)
 			return "The model could not be read here";
+		exe[el] = 0;
+		char arg[16];
+		snprintf(arg, sizeof arg, "%u", (unsigned)max_tris);
+		char *argv[] = {exe, (char*)"--fp-glb-child", arg, nullptr};
+		const int in = (int)syscall(SYS_memfd_create, "fp-glb", 1u /* MFD_CLOEXEC */);
+		if(in < 0)
+			return "The model could not be read here";
+		for(size_t at = 0; at < data.size();){
+			const ssize_t n = write(in, data.data() + at, data.size() - at);
+			if(n <= 0){
+				close(in);
+				return "The model could not be read here";
+			}
+			at += n;
+		}
+		lseek(in, 0, SEEK_SET);
+		int fds[2];
+		if(pipe2(fds, O_CLOEXEC) != 0){
+			close(in);
+			return "The model could not be read here";
+		}
+		const pid_t parent = getpid();
 		const pid_t pid = fork();
 		if(pid < 0){
+			close(in);
 			close(fds[0]);
 			close(fds[1]);
 			return "The model could not be read here";
 		}
 		if(pid == 0){
 			prctl(PR_SET_PDEATHSIG, SIGKILL);
-			if(dup2(fds[1], 1) != 1)
+			if(getppid() != parent)
+				_exit(1);
+			if(dup2(in, 0) != 0 || dup2(fds[1], 1) != 1)
 				_exit(1);
 			if(syscall(436 /* close_range */, 2u, ~0u, 0u) != 0)
 				for(int fd = 2; fd < 65536; fd++)
 					close(fd);
-			struct rlimit r = {as, as};
+			struct rlimit r = {(rlim_t)3 << 29, (rlim_t)3 << 29};
 			setrlimit(RLIMIT_AS, &r);
 			r = {20, 20};
 			setrlimit(RLIMIT_CPU, &r);
@@ -4597,20 +4643,10 @@ struct Module: public interface::Module
 			setrlimit(RLIMIT_FSIZE, &r);
 			setrlimit(RLIMIT_NPROC, &r);
 			setrlimit(RLIMIT_CORE, &r);
-			setrlimit(RLIMIT_NOFILE, &r);
-			if(!model_seccomp())
-				_exit(1);
-			ModelOut o;
-			o.error = glb::sanitize(data, max_tris, o.file);
-			const ss_ b = pack(o);
-			for(size_t at = 0; at < b.size();){
-				const ssize_t n = write(1, b.data() + at, b.size() - at);
-				if(n <= 0)
-					_exit(1);
-				at += n;
-			}
-			_exit(0);
+			execv(exe, argv);
+			_exit(127);
 		}
+		close(in);
 		close(fds[1]);
 		fcntl(fds[0], F_SETFL, O_NONBLOCK);
 		ModelJob j;
@@ -4620,41 +4656,6 @@ struct Module: public interface::Module
 		j.fd = fds[0];
 		m_model_jobs.push_back(j);
 		return "";
-	}
-
-	// The child's filter: these calls, anything else kills it
-	static bool model_seccomp()
-	{
-#if defined(__x86_64__) || defined(__aarch64__)
-		const long ok[] = {SYS_read, SYS_write, SYS_mmap, SYS_munmap,
-			SYS_mremap, SYS_brk, SYS_madvise, SYS_mprotect, SYS_futex,
-			SYS_exit, SYS_exit_group, SYS_rt_sigreturn, SYS_rt_sigprocmask,
-			SYS_getpid, SYS_gettid, SYS_tgkill, SYS_getrandom,
-			SYS_clock_gettime, SYS_sched_yield};
-		const size_t n = sizeof ok / sizeof ok[0];
-		sv_<struct sock_filter> f;
-		f.push_back(BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
-				offsetof(struct seccomp_data, arch)));
-#if defined(__x86_64__)
-		f.push_back(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0));
-#else
-		f.push_back(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_AARCH64, 1, 0));
-#endif
-		f.push_back(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS));
-		f.push_back(BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
-				offsetof(struct seccomp_data, nr)));
-		for(size_t i = 0; i < n; i++)
-			f.push_back(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)ok[i],
-					(uint8_t)(n - i), 0));
-		f.push_back(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS));
-		f.push_back(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
-		struct sock_fprog prog = {(unsigned short)f.size(), f.data()};
-		return prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 &&
-				prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog) == 0;
-#else
-		// simplified: rlimits alone on other architectures
-		return true;
-#endif
 	}
 
 	void end_model_job(ModelJob &j)
@@ -4692,7 +4693,7 @@ struct Module: public interface::Module
 			int status = 0;
 			if(eof && waitpid(j.pid, &status, 0) == j.pid)
 				j.pid = -1;
-			ModelOut o;
+			glb::Out o;
 			if(!eof)
 				r.error = j.age >= 30 ? "Reading the model took too long" :
 						"The model came out too big";
@@ -4703,14 +4704,27 @@ struct Module: public interface::Module
 				r.error = o.error;
 			const network::PeerId peer = j.peer;
 			const ss_ plan_name = j.plan;
+			const size_t key = j.mcp_key;
+			const uint32_t j_max = j.max_tris;
 			end_model_job(j);
 			m_model_jobs.erase(m_model_jobs.begin() + i);
 			auto pit = m_plans.find(plan_name);
-			if(pit == m_plans.end() || !m_peers.count(peer))
-				continue;
-			if(r.error.empty())
-				store_model(*pit->second, o.file, r);
-			model_answer(peer, r);
+			if(pit == m_plans.end() && r.error.empty())
+				r.error = "The plan is not open any more";
+			else if(pit != m_plans.end() && r.error.empty())
+				store_model(*pit->second, o.file, r, j_max);
+			if(key){
+				json::Value a = json::object();
+				a.set("file", r.file);
+				a.set("tris", (int64_t)r.tris);
+				a.set("w", (int64_t)r.w);
+				a.set("h", (int64_t)r.h);
+				a.set("d", (int64_t)r.d);
+				m_mcp_waits.answer(m_server, key, r.error.empty() ? a.stringify() :
+						"Model refused: "+r.error, !r.error.empty());
+			} else if(m_peers.count(peer)){
+				model_answer(peer, r);
+			}
 		}
 	}
 #else
@@ -4725,10 +4739,14 @@ struct Module: public interface::Module
 
 	// A model the child made, checked again and kept in the plan's images/
 	// (as on_image() keeps a picture), then sent to everyone in the plan
-	void store_model(Plan &plan, const ss_ &data, ModelResult &r)
+	void store_model(Plan &plan, const ss_ &data, ModelResult &r,
+			uint32_t max_tris)
 	{
 		size_t tris = 0;
 		r.error = model_refusal(data, tris);
+		if(r.error.empty() && tris > max_tris)
+			r.error = "The model has "+itos((int)tris)+" triangles; "+
+					itos((int)max_tris)+" at most here";
 		if(!r.error.empty())
 			return;
 		glb::ModelFile m;

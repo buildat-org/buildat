@@ -78,6 +78,47 @@ struct ModelFile
 };
 static const float UV_SCALE = 8192.f;
 
+// What the child that reads an upload writes back (main.cpp's
+// start_model_job(), src/server/fp_glb_child.cpp): why not, or the
+// ModelFile packed
+struct Out
+{
+	std::string error;
+	std::string file;
+	template<class Archive>
+	void serialize(Archive &archive){
+		archive(error, file);
+	}
+};
+
+// Whether the bytes are laid out as a packed ModelFile: each string's and
+// array's declared count within the bytes left, before cereal sizes
+// anything by it
+static bool fits(const std::string &d)
+{
+	size_t at = 1; // (portable_binary's byte order flag)
+	auto count = [&](size_t each){
+		uint64_t n;
+		if(d.size() < at || d.size() - at < 8)
+			return false;
+		memcpy(&n, d.data() + at, 8);
+		at += 8;
+		if(n > (d.size() - at) / each)
+			return false;
+		at += n * each;
+		return true;
+	};
+	if(!count(1))
+		return false;
+	if(d.size() - at < 12)
+		return false;
+	at += 12;
+	for(size_t each : {2, 2, 4, 1, 4, 1})
+		if(!count(each))
+			return false;
+	return at == d.size();
+}
+
 static std::string pack(const ModelFile &m)
 {
 	std::ostringstream os(std::ios::binary);
@@ -89,10 +130,11 @@ static std::string pack(const ModelFile &m)
 }
 
 // Whether the bytes are a ModelFile within the limits; why not, or ""
-// simplified: cereal sizes a vector by its declared count before reading
-// it (a short file then fails); the file itself is capped by the caller
+// (fits() first: no count past the bytes there reaches cereal)
 static std::string check(const std::string &data, ModelFile &m)
 {
+	if(data.empty() || data[0] != 1 || !fits(data))
+		return "Not a model file";
 	try {
 		std::istringstream is(data, std::ios::binary);
 		cereal::PortableBinaryInputArchive ar(is);
@@ -676,9 +718,13 @@ static std::string sanitize(const std::string &data, uint32_t max_tris,
 	if(mesh.t.empty())
 		return "The model has no triangles";
 	fill_normals(mesh);
-	shrink(mesh, std::min(max_tris, MAX_TRIS));
+	max_tris = std::min(max_tris, MAX_TRIS);
+	shrink(mesh, max_tris);
 	if(mesh.t.empty())
 		return "The model has no triangles";
+	if(mesh.t.size() / 3 > max_tris)
+		return "The model could not be shrunk to "+std::to_string(max_tris)+
+				" triangles";
 	ModelFile f;
 	f.magic = MAGIC;
 	float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};

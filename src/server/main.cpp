@@ -70,8 +70,13 @@ void signal_handler_init()
 #endif
 }
 
+// [FP_FURNITURE_GLB] (fp_glb_child.cpp)
+int fp_glb_child(const char *max_tris);
+
 int main(int argc, char *argv[])
 {
+	if(argc == 3 && strcmp(argv[1], "--fp-glb-child") == 0)
+		return fp_glb_child(argv[2]);
 	boot::BasicInitScope basic_init_scope;
 
 	// glibc fills a freed block with 0x5a and a fresh one with 0xa5 when
