@@ -11,7 +11,8 @@
 # the outer boards and the flashing outside, at points the client
 # projects.
 # Then the same with a room on -Z: the sashes swing into it.
-# Shots (KEEP_TMP=1 keeps them): {case,fixed}_{in,out}{,_angle}.png, room_angle.png
+# Then more casements at z 20000, shut: no slit beside a sash.
+# Shots (KEEP_TMP=1 keeps them): {case,fixed}_{in,out}{,_angle}.png, room_angle.png, slit_*.png
 #   apps/floorplanner/window_fi_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -127,19 +128,47 @@ for hw, zi, zs, td, pts in cs:
             fail("a sash corner in the jamb: %s (hw %d, wall face %d)" % (p, hw, zi))
 print("ok: sash corners clear of the jambs: %s" % cs, flush=True)
 # [FP_WINDOWS_OUTER] The outer sash's corners as it turns 0 to 90: none
-# out past the frame's outer face, none in the frame's depth past a jamb's
-# inner face
-os_ = re.findall(r"outer \d+ (-?\d+) (-?\d+) (-?\d+) (-?\d+) ((?:-?\d+,-?\d+ ?)+)", d)
-if len(os_) != 4:
-    fail("no outer sash corners: %s" % d)
-for hw, fw, zi, zo, pts in os_:
-    hw, fw, zi, zo = int(hw), int(fw), int(zi), int(zo)
-    zs = 1 if zi > zo else -1
-    for p in pts.split():
-        x, z = (int(v) for v in p.split(","))
-        if (z - zo) * zs < -1 or ((zi - z) * zs > 0 and abs(x) > hw - fw + 1):
-            fail("an outer sash corner in the frame: %s (hw %d, frame %d..%d)" % (p, hw, zo, zi))
-print("ok: outer sash corners clear of the frame: %d" % len(os_), flush=True)
+# out past the frame's outer face, none in a jamb as drawn
+# ([FP_WINDOWS_OUTER2]: its parts by depth)
+def outer_clear(d, n):
+    os_ = re.findall(r"outer \d+ (-?\d+) (-?\d+) jambs ((?:-?\d+,-?\d+,-?\d+,-?\d+ ?)+) pts ((?:-?\d+,-?\d+ ?)+)", d)
+    if len(os_) != n:
+        fail("not %d outer sashes: %s" % (n, d))
+    for zi, zo, jambs, pts in os_:
+        zi, zo = int(zi), int(zo)
+        zs = 1 if zi > zo else -1
+        js = [[int(v) for v in j.split(",")] for j in jambs.split()]
+        for p in pts.split():
+            x, z = (int(v) for v in p.split(","))
+            if (z - zo) * zs < -1 or any(a + 1 < x < c - 1 and b + 1 < z < e - 1
+                                         for a, b, c, e in js):
+                fail("an outer sash corner in the frame: %s (jambs %s)" % (p, jambs))
+    print("ok: outer sash corners clear of the frame: %s" % [j for _, _, j, _ in os_], flush=True)
+outer_clear(d, 4)
+# [FP_WINDOWS_OUTER2] More at z 20000, shut: a casement inset 0 (its
+# sash partly in the frame), a double casement, a narrow casement and
+# one inset 40 (its sash wholly in front of the frame). Their outer
+# sashes swept 0-90 clear of the jambs; and, apart from the exported
+# jambs, no slit past a shut sash: seen head on from outside along the
+# opening's side and head edges, in from the edge to the sash's lap,
+# the frame (Red) and not the sky or the ground beyond
+if step(r"fp_door: made (\S*)", "event fp_door windows extra").group(1):
+    fail("the extra fixture: " + text()[-300:])
+d = step(r"fp_door: (window [^\n]*)", "sync 5000", "event fp_door dump").group(1)
+outer_clear(d, 8)
+seen = []
+for c, ww, inset in ((800, 1000, 0), (2300, 1200, 0), (3600, 600, 0), (5000, 1000, 40)):
+    hw, lap = ww // 2, 10 + (12 if inset else 0)
+    probes = [(c + s * x, 1400) for s in (-1, 1) for x in (hw - lap + 1, hw - lap // 2, hw - 1)]
+    probes += [(c, 1900 - y) for y in (1, lap // 2, lap - 1)]
+    for x, y in probes:
+        cam(x, y, 20000 - 700, 0, 0)
+        q = px((x, y, 20000))[0]
+        k = classify(shot("slit_%d_%d" % (x, y)).getpixel(q))
+        seen.append(k)
+        if k != "Red":
+            fail("seen through beside a shut sash at x %d y %d: %s" % (x, y, k))
+print("ok: no slit beside the shut sashes: %d probes" % len(seen), flush=True)
 # The fixed window picked by its casing, its frame and outer trim fields
 # unfolded (panel.png)
 cam(4500, 1400, 4000, 180, 0)

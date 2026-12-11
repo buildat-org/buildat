@@ -9953,7 +9953,8 @@ function M.start(d)
 	-- on its -Z side
 	magic.SubscribeToEvent("command_seq:fp_door", function(_, d)
 		local what = d:GetString("Param")
-		local windows = what == "windows" or what == "windows room"
+		local extra = what == "windows extra"
+		local windows = what == "windows" or what == "windows room" or extra
 		local with_room = what == "windows room"
 		if windows then
 			what = "make"
@@ -9962,7 +9963,7 @@ function M.start(d)
 		if ox then
 			what = "make"
 		end
-		ox, oz = tonumber(ox) or 0, tonumber(oz) or (with_room and 10000 or 0)
+		ox, oz = tonumber(ox) or 0, tonumber(oz) or (with_room and 10000 or extra and 20000 or 0)
 		local function name(id)
 			local p = doc.ents[id or 0]
 			return p and p.strs.name or "-"
@@ -10006,6 +10007,22 @@ function M.start(d)
 				list[7] = {id = doc.placeholder(), type = "instance", ints = {def = fd,
 						host = w, along = 4500, sill = 900}}
 				list[8] = nil
+				-- "windows extra" ([FP_WINDOWS_OUTER2]) at z 20000, shut, no
+				-- room, frames Red: casements 1000 inset 0 at 800, double 1200 at 2300,
+				-- 600 at 3600 and 1000 inset 40 at 5000
+				if extra then
+					local n = 3
+					for _, v in ipairs({{800, 1000, 1, 0}, {2300, 1200, 2, 0},
+							{3600, 600, 1, 0}, {5000, 1000, 1, 40}}) do
+						local d = doc.placeholder()
+						list[n + 1] = {id = d, type = "definition", ints = {kind = KIND.window,
+								w = v[2], h = 1000, leaf = v[3], inset = v[4], mat = ent[2],
+								mat_trim = ent[3], mat_trim_back = ent[4], mat_flashing = ent[5]}}
+						list[n + 2] = {id = doc.placeholder(), type = "instance", ints = {
+								def = d, host = w, along = v[1], sill = 900}}
+						n = n + 2
+					end
+				end
 				if with_room then
 					local c, d = doc.placeholder(), doc.placeholder()
 					list[8] = {id = c, type = "node", ints = {x = ox + 6000, z = oz - 3000}}
@@ -10055,8 +10072,12 @@ function M.start(d)
 							for k, p in ipairs(q) do
 								c[k] = string.format("%.0f,%.0f", p[1], p[2])
 							end
-							out[#out + 1] = string.format("outer %d %d %d %d %d %s", e.id,
-									q.hw, q.fw, q.zf_in, q.zf_out, table.concat(c, " "))
+							local j = {}
+							for k, r in ipairs(q.jambs) do
+								j[k] = string.format("%.0f,%.0f,%.0f,%.0f", r[1], r[2], r[3], r[4])
+							end
+							out[#out + 1] = string.format("outer %d %d %d jambs %s pts %s", e.id,
+									q.zf_in, q.zf_out, table.concat(j, " "), table.concat(c, " "))
 						end
 					end
 				end
