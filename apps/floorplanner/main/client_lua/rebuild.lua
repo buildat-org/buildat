@@ -414,7 +414,7 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	-- between two or none, the side the sashes swing to), its frame from
 	-- zf_in (the room face, inset in from the wall's) out to zf_out, its
 	-- sashes sd deep on the room side of it
-	local zs, z_in, zf_in, zf_out, sd, inset, fd, sp = sign, 0, 0, 0, 0, 0, 0, 0
+	local zs, z_in, zf_in, zf_out, sd, inset, fd, sp, lap = sign, 0, 0, 0, 0, 0, 0, 0, 0
 	if window then
 		local off = f.lo + f.ro + 100
 		local plus = room_at(it.x + f.nx * off, it.z + f.nz * off)
@@ -435,11 +435,13 @@ local function build_hosted(id, it, def, e, geometry, commit)
 		zf_out = zf_in - zs * fd
 		-- [FP_WINDOWS_SASH] the sash's room face sp in front of the
 		-- frame's, 2 proud of the casing's (an inward-opening rebated sash
-		-- lapping the frame), SASH_D deep in all, its back sd into the
-		-- frame (at least touching the frame's face).
+		-- lapping the frame) but at most SASH_D, the sash SASH_D deep, its
+		-- back sd into the frame (kept within the frame's depth). With an
+		-- inset its lap takes the lining's 12 too, so it clears the lining.
 		-- simplified: a 2+1 window drawn as its inner sash only
-		sp = inset + math.max(0, def.trim_depth) + 2
-		sd = math.min(fd, math.max(0, E.SASH_D - sp))
+		sp = math.min(inset + math.max(0, def.trim_depth) + 2, E.SASH_D)
+		sd = math.min(fd, E.SASH_D - sp)
+		lap = E.SASH_LAP + (inset > 0 and 12 or 0)
 		-- A window's trim is the room side's (mat_trim) and the outside's
 		-- (mat_trim_back), a door's the swing's front and back
 		front = zs
@@ -581,11 +583,11 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	local leaves = {}
 	if window and def.leaf == 2 then
 		-- Double casement (user): two sashes meeting in the middle
-		local inner = math.max(2, hw - math.min(E.SASH_LAP, hw / 4))
+		local inner = math.max(2, hw - math.min(lap, hw / 4))
 		leaves[1] = {x = -inner, w = inner, dir = 1}
 		leaves[2] = {x = inner, w = inner, dir = -1}
 	elseif window then
-		local inner = math.max(2, hw - math.min(E.SASH_LAP, hw / 4))
+		local inner = math.max(2, hw - math.min(lap, hw / 4))
 		leaves[1] = {x = right and inner or -inner, w = 2 * inner,
 				dir = right and -1 or 1}
 	elseif def.leaf == 1 then
@@ -603,13 +605,15 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	-- frame, and the hinge and the turn that frame is at, in the layout's
 	-- metres as the picking ray is (ray_instance)
 	it.leaves = {}
+	it.sash_pts = nil
 	for _, lf in ipairs(leaves) do
 		local lg, node = part()
 		local yaw = f.yaw - lf.dir * sign * angle
-		-- [FP_WINDOWS_SASH] A sash turns about its corner on the side away
-		-- from its swing (the back outer corner of one opening in, so it
-		-- clears the jamb), the sash sd + sp deep from it
-		local hzl = window and (sign == zs and zf_in - zs * sd or zf_in + zs * sp) or 0
+		-- [FP_WINDOWS_SASH] A sash turns about its outer corner on the face
+		-- it swings to (the room face of one opening in), so its other
+		-- face's corner swings in towards the glass, clear of the jamb;
+		-- the sash sd + sp deep from it the other way
+		local hzl = window and (sign == zs and zf_in + zs * sp or zf_in - zs * sd) or 0
 		local hx, _, hz = geom.rot(lf.x, 0, hzl, 0, f.yaw, 0)
 		node.position = magic.Vector3(W(ox + hx), 0, W(oz + hz))
 		node.rotation = magic.Quaternion(0, yaw, 0)
@@ -619,14 +623,14 @@ local function build_hosted(id, it, def, e, geometry, commit)
 		end
 		local za, zb = -LEAF_T / 2, LEAF_T / 2
 		if window then
-			za, zb = math.min(0, sign * (sd + sp)), math.max(0, sign * (sd + sp))
+			za, zb = math.min(0, -sign * (sd + sp)), math.max(0, -sign * (sd + sp))
 		end
 		it.leaves[#it.leaves + 1] = {x = W(ox + hx), z = W(oz + hz), yaw = yaw,
 				lo = {W(x0), W(y0), W(za)}, hi = {W(x1), W(y1), W(zb)}}
 		if window then
 			-- a small window's sash narrower, so that nothing turns inside out
-			local lap = math.min(E.SASH_LAP, (y1 - y0) / 4)
-			local ya, yb = y0 + lap, y1 - lap
+			local yl = math.min(lap, (y1 - y0) / 4)
+			local ya, yb = y0 + yl, y1 - yl
 			local sw = math.max(0, math.min(E.SASH_W, (x1 - x0) / 2 - 1, (yb - ya) / 2 - 1))
 			B(lg, x0, ya, za, x0 + sw, yb, zb, frame_col)
 			B(lg, x1 - sw, ya, za, x1, yb, zb, frame_col)
@@ -638,8 +642,15 @@ local function build_hosted(id, it, def, e, geometry, commit)
 			gnode.rotation = node.rotation
 			-- [FP_WINDOWS_SASH] the glass at the frame's room face (user),
 			-- behind the sash's proud face
-			local zc = math.max(za + 4, math.min(zb - 4, zf_in - hzl))
-			B(gg, x0 + sw, ya + sw, zc - 4, x1 - sw, yb - sw, zc + 4, glass_col)
+			local gt = math.min(4, (zb - za) / 2)
+			local zc = math.max(za + gt, math.min(zb - gt, zf_in - hzl))
+			B(gg, x0 + sw, ya + sw, zc - gt, x1 - sw, yb - sw, zc + gt, glass_col)
+			-- Its corners in plan, in the wall's mm, for a check
+			it.sash_pts = it.sash_pts or {hw = hw, z_in = z_in, zs = zs, td = td}
+			for _, c in ipairs({{x0, za}, {x1, za}, {x0, zb}, {x1, zb}}) do
+				local rx, _, rz = geom.rot(c[1], 0, c[2], 0, -lf.dir * sign * angle, 0)
+				table.insert(it.sash_pts, {lf.x + rx, hzl + rz})
+			end
 			commit(gg, glass_material)
 		else
 			-- **A glazed leaf** (user): stiles and rails around a pane, the

@@ -10008,6 +10008,15 @@ function M.start(d)
 						out[#out + 1] = string.format("sash %d z %d room %d swing %d", e.id,
 								e.ints.host and doc.ents[doc.ents[e.ints.host].ints.a].ints.z or 0,
 								it.zs, it.swing)
+						local q = it.sash_pts
+						if q then
+							local c = {}
+							for k, p in ipairs(q) do
+								c[k] = string.format("%.0f,%.0f", p[1], p[2])
+							end
+							out[#out + 1] = string.format("corners %d %d %d %d %d %s", e.id,
+									q.hw, q.z_in, q.zs, q.td, table.concat(c, " "))
+						end
 					end
 				end
 			end

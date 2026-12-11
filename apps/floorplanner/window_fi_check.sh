@@ -113,6 +113,19 @@ if sw != [("0", "1", "1")] * 2 + [("10000", "-1", "-1")] * 2:
 cam(1500 - 1000, 1500, 10000 - 1600, 30, 5)
 shot("room_angle")
 print("ok: casements open into the room: %s" % sw, flush=True)
+# [FP_WINDOWS_SASH] The open sash's corners in plan: none past the
+# opening's side unless in front of the casing (none into the jamb)
+d = step(r"fp_door: (window [^\n]*)", "event fp_door dump").group(1)
+cs = re.findall(r"corners \d+ (-?\d+) (-?\d+) (-?\d+) (-?\d+) ((?:-?\d+,-?\d+ ?)+)", d)
+if len(cs) != 4:
+    fail("no sash corners: %s" % d)
+for hw, zi, zs, td, pts in cs:
+    hw, zi, zs, td = int(hw), int(zi), int(zs), int(td)
+    for p in pts.split():
+        x, z = (int(v) for v in p.split(","))
+        if abs(x) > hw + 1 and (z - zi) * zs < td - 1:
+            fail("a sash corner in the jamb: %s (hw %d, wall face %d)" % (p, hw, zi))
+print("ok: sash corners clear of the jambs: %s" % cs, flush=True)
 # The fixed window picked by its casing, its frame and outer trim fields
 # unfolded (panel.png)
 cam(4500, 1400, 4000, 180, 0)
