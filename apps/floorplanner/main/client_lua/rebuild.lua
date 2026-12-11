@@ -379,8 +379,7 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	-- the swing, which is to +Z, or -Z when the swing is flipped
 	local sign = math.floor(e.flip / 2) % 2 == 1 and -1 or 1
 	local leaf_back = def.mat_leaf_back ~= 0 and row(def.mat_leaf_back) or leaf_col
-	local trim_cols = {[sign] = row(def.mat_trim ~= 0 and def.mat_trim or def.mat),
-			[-sign] = row(def.mat_trim_back ~= 0 and def.mat_trim_back or def.mat)}
+	local front = sign
 	-- simplified: only a window's glass is drawn see-through; a glass
 	-- entry on a wall or a box is drawn opaque in its tint
 	local glass_col = def.mat_glass ~= 0 and row(def.mat_glass) or 1
@@ -391,17 +390,28 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	-- between two or none, the side the sashes swing to), its frame from
 	-- zf_in (the room face, inset in from the wall's) out to zf_out, its
 	-- sashes sd deep on the room side of it
-	local zs, z_in, zf_in, zf_out, sd = sign, 0, 0, 0, 0
+	local zs, z_in, zf_in, zf_out, sd, inset, fd = sign, 0, 0, 0, 0, 0, 0
 	if window then
 		local off = f.lo + f.ro + 100
 		local plus = room_at(it.x + f.nx * off, it.z + f.nz * off)
 		local minus = room_at(it.x - f.nx * off, it.z - f.nz * off)
 		zs = plus and not minus and 1 or minus and not plus and -1 or sign
 		z_in = zs > 0 and f.lo or -f.ro
-		zf_in = z_in - zs * def.inset
-		zf_out = zf_in - zs * def.frame_depth
-		sd = math.max(20, def.frame_depth - 30)
+		-- simplified: the frame is kept inside the wall (an inset or a
+		-- frame deeper than the wall drawn as deep as the wall has room for)
+		local thick = f.lo + f.ro
+		inset = math.min(def.inset, thick)
+		fd = math.max(1, math.min(def.frame_depth, thick - inset))
+		zf_in = z_in - zs * inset
+		zf_out = zf_in - zs * fd
+		sd = math.max(math.min(20, fd), fd - 30)
+		-- A window's trim is the room side's (mat_trim) and the outside's
+		-- (mat_trim_back), a door's the swing's front and back
+		front = zs
 	end
+	it.zs = window and zs or nil
+	local trim_cols = {[front] = row(def.mat_trim ~= 0 and def.mat_trim or def.mat),
+			[-front] = row(def.mat_trim_back ~= 0 and def.mat_trim_back or def.mat)}
 
 	-- The trim on both faces
 	local g = part()
@@ -420,7 +430,7 @@ local function build_hosted(id, it, def, e, geometry, commit)
 			B(g, hw, y0 + sb, za, hw + t, y1 + t, zb, col)
 			B(g, -hw, y1, za, hw, y1 + t, zb, col)
 		end
-		if def.inset > 0 then
+		if inset > 0 then
 			local za, zb = math.min(z_in, zf_in), math.max(z_in, zf_in)
 			B(g, -hw, y0 + sb, za, -hw + 12, y1, zb, col)
 			B(g, hw - 12, y0 + sb, za, hw, y1, zb, col)
@@ -442,7 +452,7 @@ local function build_hosted(id, it, def, e, geometry, commit)
 			B(g, -hw, y1, za, hw, y1 + to, zb, col)
 		end
 		-- Distances out from the room's wall face
-		local d_f, d_w = def.inset + def.frame_depth, f.lo + f.ro
+		local d_f, d_w = inset + fd, f.lo + f.ro
 		local d1 = math.max(d_f, d_w) + 30
 		local rise = d_w > d_f and math.min(25, 0.364 * (d_w - d_f)) or 0
 		local slope = d_w > d_f and rise / (d_w - d_f) or 0.364
@@ -496,9 +506,14 @@ local function build_hosted(id, it, def, e, geometry, commit)
 		-- them, a patch of dots (user: fine as it is); the worked out
 		-- light goes by BLIND_THROUGH.
 		local down = M.blinds_amount(id) / 1000
+		-- Between the sash and the frame's outer face, or on the room side
+		-- of a sash that swings out; none in a gap under 20
+		local gap = fd - sd
+		local zc = sign ~= zs and zf_in + zs * 15 or zf_out + zs * gap / 2
+		if sign == zs and gap < 20 then
+			down = 0
+		end
 		if down > 0 then
-			-- between the sashes and the frame's outer face
-			local zc = zf_out + zs * 15
 			local top = y1 - fw
 			local bottom = top - (top - (y0 + fw)) * down
 			local xa, xb = -hw + fw, hw - fw
@@ -2202,7 +2217,8 @@ local function build_layout(seen_voxels, wells)
 			local t = p.kind ~= KIND.opening and p.trim_depth > 0 and p.trim or 0
 			-- (a window's board reaches 20 past its trim, build_hosted above)
 			if p.kind == KIND.window then
-				t = math.max(t + 20, p.trim_out)
+				t = math.max(t, p.sill_board > 0 and p.trim + 20 or 0,
+						p.trim_out_depth > 0 and p.trim_out or 0)
 			end
 			gaps[e.host] = gaps[e.host] or {}
 			table.insert(gaps[e.host], {it.along - p.w / 2 - t,

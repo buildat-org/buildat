@@ -82,7 +82,7 @@ if step(r"fp_door: made (\S*)", "event fp_door windows").group(1):
 step("fp_door: unlit", "sync 5000", "event fp_door unlit")
 # Each window (x) from each face (z sign), head on and from the side;
 # the points: a casing and the board's front (inside), an outer board and
-# the flashing's front past the wall (outside)
+# the flashing's drip, 30 past the wall (outside)
 got = {}
 for name, x in (("case", 1500), ("fixed", 4500)):
     for side, zs in (("in", 1), ("out", -1)):
@@ -90,7 +90,7 @@ for name, x in (("case", 1500), ("fixed", 4500)):
         if side == "in":
             pts = [(x - 529, 1400, zs * (150 + 6)), (x + 400, 910, zs * (150 + 20))]
         else:
-            pts = [(x - 547, 1400, zs * (150 + 11)), (x, 893, zs * (150 + 25))]
+            pts = [(x - 547, 1400, zs * (150 + 11)), (x, 888, zs * (150 + 32))]
         p = px(*pts)
         im = shot("%s_%s" % (name, side))
         got[name + " " + side] = [classify(im.getpixel(q)) for q in p]
@@ -108,6 +108,12 @@ q = px((4500 - 529, 1400, 156))[0]
 send("mouse_pos %d %d" % q, "frames 3", "mouse_down left", "frames 2", "mouse_up left",
      "frames 5", 'click Text "Frame and outer trim"', "frames 5")
 shot("panel")
+m = len(text())
+send('click Text "Outer trim mm"', "frames 3")
+step("Wrote screenshot", "screenshot %s/panel2.png" % t)
+if "Command sequence failed" in text()[m:]:
+    fail("the window's frame and outer trim fields not shown")
+print("ok: the frame and outer trim fields unfolded", flush=True)
 send("quit")
 PY
 wait "$cli" || fail "the client ($t/f.log)"

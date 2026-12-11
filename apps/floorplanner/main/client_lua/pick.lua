@@ -448,9 +448,11 @@ local function pick_surface(whole, accept)
 			-- leaf's and a trim's back ([FP_DOOR_SIDES]) is the face away from
 			-- the swing. A window's sashes are drawn in its frame's entry
 			-- (old plans' mat_leaf is the entry it was made with), so they
-			-- are its frame
+			-- are its frame. [FP_WINDOWS_FI] A window's trim's front is
+			-- its room side (build_hosted's it.zs)
 			local e = E.doc.ents[id].ints
-			local back = part and z * (math.floor(e.flip / 2) % 2 == 1 and -1 or 1) < 0
+			local back = part and z * (it.zs or
+					(math.floor(e.flip / 2) % 2 == 1 and -1 or 1)) < 0
 			local door = part and E.doc.ents[e.def].ints.kind == KIND.door
 			best, best_t = {kind = "instance", id = id, side = part == "trim" and
 					(back and "mat_trim_back" or "mat_trim") or part == "leaf" and

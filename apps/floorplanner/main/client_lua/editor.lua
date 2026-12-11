@@ -2500,8 +2500,8 @@ do
 		send({
 			{op = "create", ent = {id = def, type = "definition", ints = {
 					kind = kind, w = d.w, h = d.h, mat = mat, mat_leaf = mat,
-					trim = kind == KIND.opening and 0 or kind == KIND.window and 58 or 70,
-					trim_depth = kind == KIND.window and 12 or 15}}},
+					-- (a window's 58 x 12 is the server's, plan.h)
+					trim = kind == KIND.opening and 0 or kind == KIND.door and 70 or nil}}},
 			{op = "create", ent = {id = inst, type = "instance",
 					ints = {def = def, host = wall, along = math.floor(along + 0.5),
 					sill = d.sill, flip = side == "right" and 1 or 0}}},
