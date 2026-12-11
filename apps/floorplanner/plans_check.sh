@@ -168,6 +168,16 @@ got=$(lines two.log 'Plan list ("")' | head -1 | sed 's/.*: 30 of 30: //')
   got  $got
   want $want"
 echo "ok: last opened, favourites, then by edit time; kept over a reconnect"
+# [FP_RECENT_FOV] The launcher's recent order is meta/opened: the plan
+# opened last has the newest
+newest=$(find "$out/fp" -name save.sqlite | while IFS= read -r f; do
+	v=$(sqlite3 "file:$f?mode=ro" "SELECT value FROM store WHERE store = 'main' AND key = 'meta/opened'" 2>/dev/null)
+	echo "${v:-0} $(basename "$(dirname "$f")")"
+done | sort -n | tail -2)
+[ "$(echo "$newest" | tail -1 | cut -d' ' -f2)" = "$last" ] &&
+	[ "$(echo "$newest" | cut -d' ' -f1 | uniq | wc -l)" = 2 ] ||
+	fail "meta/opened: the newest not $last alone: $newest"
+echo "ok: meta/opened newest on $last"
 echo "ok: the wheel scrolled to the last row; a star there kept the scroll, and the row's click opened $last"
 
 # 3., 4. Copy's offered name

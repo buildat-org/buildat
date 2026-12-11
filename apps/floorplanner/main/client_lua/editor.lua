@@ -7195,11 +7195,12 @@ do
 			return
 		end
 		if S.view == "walk" then
-			-- Walking: a metre a notch along the look, as it was
-			local yaw, pitch = math.rad(S.yaw), math.rad(S.pitch)
-			S.pos = {x = S.pos.x + math.sin(yaw) * math.cos(pitch) * notches,
-					y = S.pos.y - math.sin(pitch) * notches,
-					z = S.pos.z + math.cos(yaw) * math.cos(pitch) * notches}
+			-- [FP_RECENT_FOV] Walking: the wheel is the Walk FOV setting,
+			-- 5 degrees a notch (up, narrower) within its 30 to 120
+			S.walk_fov = math.max(30, math.min(120,
+					math.floor(S.walk_fov - notches * 5 + 0.5)))
+			buildat.storage_write("walk_fov", tostring(S.walk_fov))
+			log:info("fp editor: the wheel: walk fov " .. S.walk_fov)
 			return
 		end
 		M.zoom(notches)

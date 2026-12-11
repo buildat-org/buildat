@@ -2158,6 +2158,10 @@ struct Module: public interface::Module
 		}
 		peer.plan = plan->m_name;
 		peer.has_presence = false;
+		// [FP_RECENT_FOV] When it was last opened, the launcher's recent
+		// order (launcher/init.lua's save_opened); an import enters it too
+		if(plan->m_backup_of.empty())
+			plan->m_store->set("meta/opened", itos((int64_t)time(nullptr)));
 		plan->m_idle = 0;
 		// (and the server's clock, Unix seconds: the client's sandbox has
 		// no year, [FP_PDF_EXPORT]'s date)
