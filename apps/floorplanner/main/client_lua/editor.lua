@@ -9915,8 +9915,9 @@ function M.start(d)
 	-- fp_door unlit", the 3D view unlit; "event fp_door windows"
 	-- ([FP_WINDOWS_FI]) as make but the wall 300 thick and its windows
 	-- instead: a casement (frame Grey, trims Blue to +Z and Green to -Z,
-	-- flashing Yellow, inset 40) at 1500 open 45 degrees, a fixed one
-	-- (frame Red, its defaults) at 4500, both 1000 x 1000 at sill 900;
+	-- flashing Yellow, inset 40, a 20 window board) at 1500 open 45
+	-- degrees, a fixed one (frame Red, its defaults, its sill_board the
+	-- schema's as an old window's) at 4500, both 1000 x 1000 at sill 900;
 	-- "windows room" ([FP_WINDOWS_SASH]) the same at z 10000 with a room
 	-- on its -Z side
 	magic.SubscribeToEvent("command_seq:fp_door", function(_, d)
@@ -9965,7 +9966,7 @@ function M.start(d)
 				local fd = doc.placeholder()
 				list[3].ints.thickness = 300
 				list[4] = {id = wd, type = "definition", ints = {kind = KIND.window,
-						w = 1000, h = 1000, leaf = 1, inset = 40, mat = ent[1],
+						w = 1000, h = 1000, leaf = 1, inset = 40, sill_board = 20, mat = ent[1],
 						mat_trim = ent[3], mat_trim_back = ent[4], mat_flashing = ent[5]}}
 				list[5] = {id = doc.placeholder(), type = "instance", ints = {def = wd,
 						host = w, along = 1500, sill = 900, open = 500}}
@@ -10016,6 +10017,15 @@ function M.start(d)
 							end
 							out[#out + 1] = string.format("corners %d %d %d %d %d %s", e.id,
 									q.hw, q.z_in, q.zs, q.td, table.concat(c, " "))
+						end
+						q = it.outer_pts
+						if q then
+							local c = {}
+							for k, p in ipairs(q) do
+								c[k] = string.format("%.0f,%.0f", p[1], p[2])
+							end
+							out[#out + 1] = string.format("outer %d %d %d %d %d %s", e.id,
+									q.hw, q.fw, q.zf_in, q.zf_out, table.concat(c, " "))
 						end
 					end
 				end

@@ -89,7 +89,7 @@ for name, x in (("case", 1500), ("fixed", 4500)):
     for side, zs in (("in", 1), ("out", -1)):
         cam(x, 1400, zs * 4000, 0 if zs < 0 else 180, 0)
         if side == "in":
-            pts = [(x - 529, 1400, zs * (150 + 6)), (x + 400, 880, zs * (150 + 6))]
+            pts = [(x - 529, 1400, zs * (150 + 6)), (x - 480, 880, zs * (150 + 6))]
         else:
             pts = [(x - 547, 1400, zs * (150 + 11)), (x, 888, zs * (150 + 32))]
         p = px(*pts)
@@ -126,6 +126,20 @@ for hw, zi, zs, td, pts in cs:
         if abs(x) > hw + 1 and (z - zi) * zs < td - 1:
             fail("a sash corner in the jamb: %s (hw %d, wall face %d)" % (p, hw, zi))
 print("ok: sash corners clear of the jambs: %s" % cs, flush=True)
+# [FP_WINDOWS_OUTER] The outer sash's corners as it turns 0 to 90: none
+# out past the frame's outer face, none in the frame's depth past a jamb's
+# inner face
+os_ = re.findall(r"outer \d+ (-?\d+) (-?\d+) (-?\d+) (-?\d+) ((?:-?\d+,-?\d+ ?)+)", d)
+if len(os_) != 4:
+    fail("no outer sash corners: %s" % d)
+for hw, fw, zi, zo, pts in os_:
+    hw, fw, zi, zo = int(hw), int(fw), int(zi), int(zo)
+    zs = 1 if zi > zo else -1
+    for p in pts.split():
+        x, z = (int(v) for v in p.split(","))
+        if (z - zo) * zs < -1 or ((zi - z) * zs > 0 and abs(x) > hw - fw + 1):
+            fail("an outer sash corner in the frame: %s (hw %d, frame %d..%d)" % (p, hw, zo, zi))
+print("ok: outer sash corners clear of the frame: %d" % len(os_), flush=True)
 # The fixed window picked by its casing, its frame and outer trim fields
 # unfolded (panel.png)
 cam(4500, 1400, 4000, 180, 0)

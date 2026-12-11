@@ -495,13 +495,13 @@ struct Plan
 					return rollback("The plan is full");
 				Entity e = make_default(*s);
 				// [FP_WINDOWS_SASH] A new window's casing is 40 x 15 on
-				// four sides, no window board; a door's trim stays 70 x 15
+				// four sides (no window board: the schema's default); a
+				// door's trim stays 70 x 15
 				auto kind = in.ints.find("kind");
 				if(in.type == "definition" && kind != in.ints.end() &&
 						kind->second == DK_WINDOW){
 					e.ints["trim"] = 40;
 					e.ints["trim_depth"] = 15;
-					e.ints["sill_board"] = 0;
 				}
 				e.id = m_next_id++;
 				placeholders[in.id] = e.id;
