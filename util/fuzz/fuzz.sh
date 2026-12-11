@@ -46,9 +46,10 @@ declare -A srcs=(
 	# JSONFile run: pugixml 1.7 and XMLFile/JSONFile compiled in (the
 	# latter pulls in header-only rapidjson); the rest from the library
 	# (xml_fuzz.cpp)
-	# [FP_FURNITURE_GLB] The floor planner's GLB upload reader, header only
-	# (glb_fuzz.cpp)
-	[glb]=""
+	# [FP_FURNITURE_GLB] The floor planner's GLB upload reader, a header
+	# (glb_fuzz.cpp), and the meshoptimizer it decodes and simplifies with
+	# ([FP_GLB_COMPAT])
+	[glb]="3rdparty/meshoptimizer/src/vertexcodec.cpp 3rdparty/meshoptimizer/src/indexcodec.cpp 3rdparty/meshoptimizer/src/vertexfilter.cpp 3rdparty/meshoptimizer/src/simplifier.cpp 3rdparty/meshoptimizer/src/allocator.cpp"
 	[xml]="3rdparty/Urho3D/Source/Urho3D/Resource/XMLFile.cpp 3rdparty/Urho3D/Source/Urho3D/Resource/JSONFile.cpp 3rdparty/Urho3D/Source/ThirdParty/PugiXml/src/pugixml.cpp"
 	# The sound loaders stb_vorbis (.ogg) and LoadWav (.wav), compiled in
 	# over the library (sound_fuzz.cpp)

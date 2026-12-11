@@ -3059,9 +3059,9 @@
 			return 2;
 		}
 		const uint64_t size = interface::fs::file_size(path);
-		if(size > MAX_USER_FILE_BYTES){
+		if(size > MAX_PICKED_FILE_BYTES){
 			lua_pushnil(L);
-			lua_pushstring(L, "the file is over 64 MiB");
+			lua_pushstring(L, "the file is over 256 MiB");
 			return 2;
 		}
 		// 0 is also what a folder or a device gives: /dev/zero read on
@@ -3110,10 +3110,10 @@
 			lua_pushnil(L);
 			return 1;
 		}
-		if((size_t)len > MAX_USER_FILE_BYTES){
+		if((size_t)len > MAX_PICKED_FILE_BYTES){
 			EM_ASM({ buildatFiles.picked = null; });
 			lua_pushnil(L);
-			lua_pushstring(L, "the file is over 64 MiB");
+			lua_pushstring(L, "the file is over 256 MiB");
 			return 2;
 		}
 		ss_ data(len, '\0');

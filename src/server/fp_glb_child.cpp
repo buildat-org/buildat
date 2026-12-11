@@ -15,6 +15,7 @@
 #define STBI_NO_STDIO
 #define STBI_MAX_DIMENSIONS 8192
 #include <STB/stb_image.h>
+#define GLB_SANITIZE
 #include "../../apps/floorplanner/main/glb.h"
 #include <cstddef>
 #include <cstdlib>
@@ -24,6 +25,7 @@
 #include <linux/seccomp.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 
 static bool glb_seccomp()
@@ -64,9 +66,14 @@ int fp_glb_child(const char *max_tris)
 {
 	struct rlimit r = {0, 0};
 	setrlimit(RLIMIT_NOFILE, &r);
+	// (reserved at the memfd's size: grown by doubling, a 200 MB GLB
+	// could take twice that of the address space)
+	std::string in;
+	struct stat st;
+	if(fstat(0, &st) == 0 && st.st_size > 0 && (size_t)st.st_size <= glb::MAX_FILE)
+		in.reserve(st.st_size);
 	if(!glb_seccomp())
 		return 1;
-	std::string in;
 	char buf[65536];
 	for(;;){
 		const ssize_t k = read(0, buf, sizeof buf);
@@ -79,7 +86,8 @@ int fp_glb_child(const char *max_tris)
 			return 1;
 	}
 	glb::Out o;
-	o.error = glb::sanitize(in, (uint32_t)strtoul(max_tris, nullptr, 10), o.file);
+	o.error = glb::sanitize(std::move(in), (uint32_t)strtoul(max_tris, nullptr, 10),
+			o.file);
 	std::ostringstream os(std::ios::binary);
 	{
 		cereal::PortableBinaryOutputArchive ar(os);

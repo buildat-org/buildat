@@ -224,7 +224,7 @@ buildat.picked_file() -> name, data once a picked file is read, else nil;
 - Files a game hands the user and takes from them ([FP_EXPORT] 4), on the
   take_screenshot rule: the client picks where. Natively <user>/exports
   (save_file never overwrites); on the web the browser's download and file
-  picker. At most 64 MiB a file.
+  picker. At most 64 MiB a file saved, 256 MiB one picked.
 - No listing or reading of <user>/exports ([SECURITY_RUN_1]): every
   server's game exports into the one directory, so a game gets the file
   the user picks. pick_file opens the browser's picker on the web and natively the

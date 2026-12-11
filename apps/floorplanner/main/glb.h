@@ -5,14 +5,19 @@
 // glb::sanitize() parses the untrusted file (tinygltf, no external files
 // or URIs, no image decoding of its own), refuses what it cannot read
 // (NaN/Inf, an accessor past its buffer, an index past its vertices, a
-// required extension) and shrinks what is too heavy rather than refusing
-// it: the triangles of every mesh of its scene, placed by their nodes,
-// made at most `max_tris` by vertex clustering, and the first baseColor
-// texture decoded (PNG/JPEG, stb_image) and re-encoded as a PNG of at most
-// TEX_SIDE a side. Skins, animations, morph targets, cameras and optional
-// extensions are not read (the model's rest pose). main.cpp runs it in a
-// confined child process only (start_model_job()); util/fuzz/glb_fuzz.cpp
-// fuzzes it.
+// required extension it does not know) and shrinks what is too heavy
+// rather than refusing it: the triangles of every mesh of its scene,
+// placed by their nodes, made at most `max_tris` (meshoptimizer's
+// simplifier, [FP_GLB_COMPAT]), and the baseColor texture most of them
+// have decoded (PNG/JPEG, stb_image) and re-encoded as a PNG of at most
+// TEX_SIDE a side. Read besides: EXT_meshopt_compression,
+// KHR_mesh_quantization, KHR_texture_transform, the roughness and
+// metalness (KHR_materials_sheen as rough). Skins, animations, morph
+// targets, cameras and other extensions are not read (the model's rest
+// pose). main.cpp runs it in a confined child process only
+// (start_model_job(), src/server/fp_glb_child.cpp); util/fuzz/glb_fuzz.cpp
+// fuzzes it. Both define GLB_SANITIZE for it; main.cpp, compiled at the
+// server's start, has ModelFile and check() only.
 //
 // The result, a ModelFile packed (cereal's portable binary, as the client
 // reads it: editor.lua's model_mesh): bounded numeric arrays a vertex, the
@@ -20,23 +25,11 @@
 // GLTFLoader does), quantized over its bounding box, and the PNG.
 // glb::check() is what a plan file's model goes through on import.
 //
-// The includer defines stb_image's implementation (main.cpp's, static).
+// The includer of GLB_SANITIZE defines stb_image's implementation.
 #pragma once
-#define TINYGLTF_IMPLEMENTATION
-#define TINYGLTF_NO_STB_IMAGE
-#define TINYGLTF_NO_STB_IMAGE_WRITE
-#define TINYGLTF_NO_EXTERNAL_IMAGE
-#define TINYGLTF_NOEXCEPTION
-#define JSON_NOEXCEPTION
-#include <../ThirdParty/tinygltf/tiny_gltf.h>
-#define STB_IMAGE_WRITE_IMPLEMENTATION
-#define STB_IMAGE_WRITE_STATIC
-#define STBI_WRITE_NO_STDIO
-#include <STB/stb_image_write.h>
 #include <cereal/archives/portable_binary.hpp>
 #include <cereal/types/vector.hpp>
 #include <cereal/types/string.hpp>
-#include <unordered_map>
 #include <algorithm>
 #include <sstream>
 #include <cstring>
@@ -44,10 +37,13 @@
 
 namespace glb {
 
-static const char *MAGIC = "fpmodel1";
-// An upload at most: what phone-photo tools and Sketchfab models are; the
-// shrinking happens here
-static const size_t MAX_FILE = 50 * 1024 * 1024;
+// [FP_GLB_COMPAT] 2: the colour's alpha byte a material (ModelFile); 1,
+// the alpha 255 or 0, still read
+static const char *MAGIC = "fpmodel2";
+// An upload at most: a scan's or a Sketchfab model's 4K textures (one of
+// 172 MiB seen); the shrinking happens here. The network's packet limit
+// (builtin/network) and the client's picked file's are above it
+static const size_t MAX_FILE = 200 * 1024 * 1024;
 // A model's triangles kept at most, and what it may have before shrinking
 static const uint32_t MAX_TRIS = 50000;
 static const uint64_t MAX_IN_TRIS = 4000000;
@@ -62,8 +58,9 @@ struct ModelFile
 	int32_t size[3] = {0, 0, 0};
 	// A vertex: its place over the box, -32767 one side to 32767 the
 	// other (y: the bottom to the top); its normal times 32767; its
-	// texture coordinate times UV_SCALE; its colour, r g b, and 255 where
-	// its face has the texture, 0 where not (the alpha is not drawn)
+	// texture coordinate times UV_SCALE; its colour, r g b, and its
+	// material: 128 where its face has the texture, plus its roughness
+	// 0-15 times 8, plus its metalness 0-7 (MAGIC 1: 255 the texture, 0 not)
 	std::vector<int16_t> pos, nrm;
 	std::vector<int32_t> uv;
 	std::vector<uint8_t> col;
@@ -142,7 +139,7 @@ static std::string check(const std::string &data, ModelFile &m)
 	} catch(...){
 		return "Not a model file";
 	}
-	if(m.magic != MAGIC)
+	if(m.magic != MAGIC && m.magic != "fpmodel1")
 		return "Not a model file";
 	for(int32_t s : m.size)
 		if(s < 1 || s > MAX_MM)
@@ -160,6 +157,25 @@ static std::string check(const std::string &data, ModelFile &m)
 		return "A model's texture is not a PNG";
 	return "";
 }
+
+#ifdef GLB_SANITIZE
+} // namespace glb
+#define TINYGLTF_IMPLEMENTATION
+#define TINYGLTF_NO_STB_IMAGE
+#define TINYGLTF_NO_STB_IMAGE_WRITE
+#define TINYGLTF_NO_EXTERNAL_IMAGE
+#define TINYGLTF_NOEXCEPTION
+#define JSON_NOEXCEPTION
+#include <../ThirdParty/tinygltf/tiny_gltf.h>
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STB_IMAGE_WRITE_STATIC
+#define STBI_WRITE_NO_STDIO
+#include <STB/stb_image_write.h>
+#include "../../../3rdparty/meshoptimizer/src/meshoptimizer.h"
+#include <cfloat>
+#include <functional>
+#include <map>
+namespace glb {
 
 namespace detail {
 namespace tg = tinygltf;
@@ -210,6 +226,196 @@ static bool view_bytes(const tg::Model &g, int view, const unsigned char *&p,
 	return true;
 }
 
+// [FP_GLB_COMPAT] EXT_meshopt_compression's fallback buffer has no bytes
+// in the file, and tinygltf would take it from the BIN chunk and refuse
+// its length: the GLB again in `out` with such a buffer's length 1 (its
+// views are decoded, decode_meshopt()); false when there is none
+static bool drop_fallbacks(const std::string &data, std::string &out)
+{
+	uint32_t len, type;
+	if(data.size() < 20)
+		return false;
+	memcpy(&len, data.data() + 12, 4);
+	memcpy(&type, data.data() + 16, 4);
+	if(type != 0x4E4F534A || len > data.size() - 20)
+		return false;
+	nlohmann::json j = nlohmann::json::parse(data.begin() + 20, data.begin() + 20 + len,
+			nullptr, false);
+	if(!j.is_object() || !j.count("buffers") || !j["buffers"].is_array())
+		return false;
+	bool any = false;
+	for(nlohmann::json &b : j["buffers"]){
+		if(!b.is_object() || b.count("uri") || !b.count("extensions") ||
+				!b["extensions"].is_object() ||
+				!b["extensions"].count("EXT_meshopt_compression"))
+			continue;
+		const nlohmann::json &e = b["extensions"]["EXT_meshopt_compression"];
+		if(e.is_object() && e.count("fallback") && e["fallback"].is_boolean() &&
+				e["fallback"].get<bool>()){
+			b["byteLength"] = 1;
+			any = true;
+		}
+	}
+	if(!any)
+		return false;
+	std::string js = j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+	js.append((4 - js.size() % 4) % 4, ' ');
+	const size_t rest = data.size() - 20 - len;
+	const uint32_t total = 20 + js.size() + rest, jl = js.size();
+	out.assign(data, 0, 8);
+	out.append((const char*)&total, 4);
+	out.append((const char*)&jl, 4);
+	out.append(data, 16, 4);
+	out += js;
+	out.append(data, 20 + len, rest);
+	return true;
+}
+
+// [FP_GLB_COMPAT] EXT_meshopt_compression's views decoded, each into a
+// buffer of its own it then points at; "" or why not. The decoder's
+// asserts' conditions checked first.
+static std::string decode_meshopt(tg::Model &g)
+{
+	size_t total = 0;
+	for(tg::BufferView &v : g.bufferViews){
+		auto it = v.extensions.find("EXT_meshopt_compression");
+		if(it == v.extensions.end())
+			continue;
+		const tg::Value &e = it->second;
+		auto num = [&](const char *k){
+			return e.Has(k) && e.Get(k).IsNumber() ?
+					e.Get(k).GetNumberAsDouble() : -1.0;
+		};
+		auto str = [&](const char *k){
+			return e.Has(k) && e.Get(k).IsString() ? e.Get(k).Get<std::string>() :
+					std::string();
+		};
+		const double buf = num("buffer"), off = std::max(0.0, num("byteOffset")),
+				len = num("byteLength"), stride = num("byteStride"), count = num("count");
+		const std::string mode = str("mode"), filter = str("filter");
+		if(buf < 0 || buf >= g.buffers.size() || len < 0 || count < 0 ||
+				count > 64 * 1024 * 1024 || stride < 1 || stride > 256 ||
+				off + len > g.buffers[(size_t)buf].data.size())
+			return "A compressed view is out of its buffer";
+		const size_t n = count, s = stride, at = off, l = len;
+		total += n * s;
+		if(total > 512 * 1024 * 1024)
+			return "The model's compressed data is too big";
+		std::vector<unsigned char> out(n * s);
+		const unsigned char *src = g.buffers[(size_t)buf].data.data() + at;
+		int r = -1;
+		if(mode == "ATTRIBUTES" && s % 4 == 0)
+			r = meshopt_decodeVertexBuffer(out.data(), n, s, src, l);
+		else if(mode == "TRIANGLES" && (s == 2 || s == 4) && n % 3 == 0)
+			r = meshopt_decodeIndexBuffer(out.data(), n, s, src, l);
+		else if(mode == "INDICES" && (s == 2 || s == 4))
+			r = meshopt_decodeIndexSequence(out.data(), n, s, src, l);
+		if(r != 0)
+			return "A compressed view does not decode";
+		if(filter == "OCTAHEDRAL" && (s == 4 || s == 8))
+			meshopt_decodeFilterOct(out.data(), n, s);
+		else if(filter == "QUATERNION" && s == 8)
+			meshopt_decodeFilterQuat(out.data(), n, s);
+		else if(filter == "EXPONENTIAL")
+			meshopt_decodeFilterExp(out.data(), n, s);
+		else if(filter == "COLOR" && (s == 4 || s == 8))
+			meshopt_decodeFilterColor(out.data(), n, s);
+		else if(!filter.empty() && filter != "NONE")
+			return "A compressed view's filter is not read";
+		v.buffer = g.buffers.size();
+		v.byteOffset = 0;
+		v.byteLength = out.size();
+		g.buffers.emplace_back();
+		g.buffers.back().data.swap(out);
+	}
+	return "";
+}
+
+// [FP_GLB_COMPAT] A texture's KHR_texture_transform: uv' = offset +
+// rotation(scale uv), as the extension's matrix
+struct UvXf { double o[2] = {0, 0}, s[2] = {1, 1}, r = 0; };
+static UvXf uv_xf(const tg::ExtensionMap &ext)
+{
+	UvXf x;
+	auto it = ext.find("KHR_texture_transform");
+	if(it == ext.end() || !it->second.IsObject())
+		return x;
+	const tg::Value &e = it->second;
+	auto vec = [&](const char *k, double *out){
+		if(e.Has(k) && e.Get(k).IsArray() && e.Get(k).ArrayLen() == 2)
+			for(int i = 0; i < 2; i++)
+				if(e.Get(k).Get(i).IsNumber() &&
+						std::isfinite(e.Get(k).Get(i).GetNumberAsDouble()))
+					out[i] = e.Get(k).Get(i).GetNumberAsDouble();
+	};
+	vec("offset", x.o);
+	vec("scale", x.s);
+	if(e.Has("rotation") && e.Get("rotation").IsNumber() &&
+			std::isfinite(e.Get("rotation").GetNumberAsDouble()))
+		x.r = e.Get("rotation").GetNumberAsDouble();
+	return x;
+}
+static void apply(const UvXf &x, float &u, float &v)
+{
+	const double c = std::cos(x.r), s = std::sin(x.r);
+	const double a = u * x.s[0], b = v * x.s[1];
+	u = (float)std::min(1e5, std::max(-1e5, x.o[0] + c * a + s * b));
+	v = (float)std::min(1e5, std::max(-1e5, x.o[1] - s * a + c * b));
+}
+
+// An image decoded and made at most TEX_SIDE a side, its sides powers of
+// two (each texel the average of what it covers), RGB; w 0 when it does
+// not decode
+struct Img { int w = 0, h = 0; std::vector<unsigned char> px; double avg[3] = {1, 1, 1}; };
+static Img decode_image(const tg::Model &g, int img)
+{
+	Img o;
+	if(img < 0 || (size_t)img >= g.images.size())
+		return o;
+	const tg::Image &im = g.images[img];
+	const unsigned char *p = im.image.data();
+	size_t len = im.image.size(), stride;
+	if(im.bufferView >= 0 && !view_bytes(g, im.bufferView, p, len, stride))
+		return o;
+	if(!len || len > MAX_FILE)
+		return o;
+	int w = 0, h = 0, n = 0;
+	unsigned char *px = stbi_load_from_memory(p, (int)len, &w, &h, &n, 3);
+	if(!px)
+		return o;
+	auto side = [](int s){
+		int r = 1;
+		while(r * 2 <= s && r * 2 <= TEX_SIDE)
+			r *= 2;
+		return r;
+	};
+	const int W = side(w), H = side(h);
+	o.px.resize((size_t)W * H * 3);
+	uint64_t all[3] = {0, 0, 0};
+	for(int y = 0; y < H; y++){
+		const int y0 = (int64_t)y * h / H, y1 = std::max(y0 + 1, (int)((int64_t)(y + 1) * h / H));
+		for(int x = 0; x < W; x++){
+			const int x0 = (int64_t)x * w / W, x1 = std::max(x0 + 1, (int)((int64_t)(x + 1) * w / W));
+			uint64_t s[3] = {0, 0, 0};
+			for(int j = y0; j < y1; j++)
+				for(int i = x0; i < x1; i++)
+					for(int k = 0; k < 3; k++)
+						s[k] += px[((size_t)j * w + i) * 3 + k];
+			const uint64_t c = (uint64_t)(y1 - y0) * (x1 - x0);
+			for(int k = 0; k < 3; k++){
+				o.px[((size_t)y * W + x) * 3 + k] = (unsigned char)(s[k] / c);
+				all[k] += s[k] / c;
+			}
+		}
+	}
+	stbi_image_free(px);
+	o.w = W;
+	o.h = H;
+	for(int k = 0; k < 3; k++)
+		o.avg[k] = all[k] / 255.0 / ((double)W * H);
+	return o;
+}
+
 // An accessor's values as floats, `comps` a value (its type's), checked
 // against its view and finite; false for a bad one
 static bool read_floats(const tg::Model &g, int acc, int comps,
@@ -250,7 +456,10 @@ static bool read_floats(const tg::Model &g, int acc, int comps,
 				f = *q / (a.normalized ? 255.f : 1.f);
 				break;
 			case TINYGLTF_COMPONENT_TYPE_BYTE:
-				f = std::max(-1.f, (signed char)*q / (a.normalized ? 127.f : 1.f));
+				// (normalized: -128 is -1 as -127 is; [FP_GLB_COMPAT] a plain
+				// one, KHR_mesh_quantization's place, as it is)
+				f = a.normalized ? std::max(-1.f, (signed char)*q / 127.f) :
+						(signed char)*q;
 				break;
 			case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT: {
 				uint16_t s;
@@ -261,7 +470,7 @@ static bool read_floats(const tg::Model &g, int acc, int comps,
 			case TINYGLTF_COMPONENT_TYPE_SHORT: {
 				int16_t s;
 				memcpy(&s, q, 2);
-				f = std::max(-1.f, s / (a.normalized ? 32767.f : 1.f));
+				f = a.normalized ? std::max(-1.f, s / 32767.f) : s;
 				break;
 			}
 			default:
@@ -360,9 +569,10 @@ static Mat local_matrix(const tg::Node &n)
 	return r;
 }
 
-// The mesh as gathered: a vertex's place, normal, uv, colour and whether
-// its face has the texture
-struct Vert { float p[3], n[3], uv[2], c[4]; bool tex; };
+// The mesh as gathered: a vertex's place, normal, uv (its base colour
+// texture's, transformed), colour, roughness and metalness, and that
+// texture's image or -1
+struct Vert { float p[3], n[3], uv[2], c[4], rm[2]; int img; };
 struct Mesh
 {
 	std::vector<Vert> v;
@@ -373,11 +583,27 @@ struct Gather
 {
 	const tg::Model &g;
 	Mesh &mesh;
-	int tex_image = -1; // the texture kept: an image index
 	std::string error;
 	size_t visits = 0;
+	// The images decoded (at most 16)
+	std::map<int, Img> imgs;
+	// Each primitive placed: its triangles and their box
+	struct Part { size_t t0, t1; float lo[3], hi[3]; };
+	std::vector<Part> parts;
 
 	Gather(const tg::Model &g, Mesh &mesh): g(g), mesh(mesh){}
+
+	// An image decoded once, or null
+	const Img *image(int i)
+	{
+		auto it = imgs.find(i);
+		if(it == imgs.end()){
+			if(imgs.size() >= 16)
+				return nullptr;
+			it = imgs.emplace(i, decode_image(g, i)).first;
+		}
+		return it->second.w ? &it->second : nullptr;
+	}
 
 	void prim(const tg::Primitive &pr, const Mat &m)
 	{
@@ -419,31 +645,50 @@ struct Gather
 			for(size_t i = 0; i < n; i++)
 				I[i] = i;
 		}
-		// Its material: the base colour, and its texture if it is the one
-		// kept (the first met)
-		double base[4] = {1, 1, 1, 1};
-		bool tex = false;
+		// Its material: the base colour and its texture, the roughness
+		// and metalness and theirs ([FP_GLB_COMPAT]: a fabric's was drawn
+		// as plastic)
+		double base[4] = {1, 1, 1, 1}, rough = 1, metal = 1;
+		bool sheen = false;
+		int img = -1, mr = -1;
+		UvXf bx;
+		auto src = [&](const tg::TextureInfo &t){
+			if(t.index < 0 || (size_t)t.index >= g.textures.size() ||
+					t.texCoord != 0 || at("TEXCOORD_0") < 0)
+				return -1;
+			const int s = g.textures[t.index].source;
+			return s >= 0 && (size_t)s < g.images.size() ? s : -1;
+		};
+		auto unit = [](double v, double def){
+			return std::isfinite(v) ? std::min(1.0, std::max(0.0, v)) : def;
+		};
 		if(pr.material >= 0 && (size_t)pr.material < g.materials.size()){
-			const tg::PbrMetallicRoughness &pbr =
-					g.materials[pr.material].pbrMetallicRoughness;
+			const tg::Material &mt = g.materials[pr.material];
+			const tg::PbrMetallicRoughness &pbr = mt.pbrMetallicRoughness;
 			for(size_t k = 0; k < 4 && k < pbr.baseColorFactor.size(); k++)
-				base[k] = std::isfinite(pbr.baseColorFactor[k]) ?
-						std::min(1.0, std::max(0.0, pbr.baseColorFactor[k])) : 1;
-			const int ti = pbr.baseColorTexture.index;
-			if(ti >= 0 && (size_t)ti < g.textures.size() &&
-					pbr.baseColorTexture.texCoord == 0 && at("TEXCOORD_0") >= 0){
-				const int src = g.textures[ti].source;
-				if(src >= 0 && (size_t)src < g.images.size() &&
-						(tex_image < 0 || tex_image == src)){
-					tex_image = src;
-					tex = true;
-				}
-			}
+				base[k] = unit(pbr.baseColorFactor[k], 1);
+			rough = unit(pbr.roughnessFactor, 1);
+			metal = unit(pbr.metallicFactor, 1);
+			sheen = mt.extensions.count("KHR_materials_sheen");
+			img = src(pbr.baseColorTexture);
+			bx = uv_xf(pbr.baseColorTexture.extensions);
+			mr = src(pbr.metallicRoughnessTexture);
 		}
-		if(tex && (!read_floats(g, at("TEXCOORD_0"), 2, U) ||
+		if(img >= 0 && (!read_floats(g, at("TEXCOORD_0"), 2, U) ||
 				U.size() != n * 2)){
 			error = "A mesh's texture coordinates do not read";
 			return;
+		}
+		// (the metallicRoughness texture's average: G the roughness, B
+		// the metalness. simplified: not per pixel nor per vertex, the
+		// alpha byte the client gets them in does not blend)
+		if(const Img *t = mr >= 0 ? image(mr) : nullptr){
+			rough *= t->avg[1];
+			metal *= t->avg[2];
+		}
+		if(sheen){
+			rough = std::max(0.9, rough);
+			metal = 0;
 		}
 		if(mesh.t.size() / 3 + I.size() / 3 > MAX_IN_TRIS ||
 				mesh.v.size() + n > 2 * MAX_IN_TRIS){
@@ -460,6 +705,7 @@ struct Gather
 			a[1] * a[6] - a[2] * a[5], a[2] * a[4] - a[0] * a[6], a[0] * a[5] - a[1] * a[4]};
 		const double det = a[0] * cof[0] + a[4] * cof[1] + a[8] * cof[2];
 		const uint32_t first = mesh.v.size();
+		const size_t t0 = mesh.t.size();
 		for(size_t i = 0; i < n; i++){
 			Vert v;
 			const float *p = &P[i * 3];
@@ -478,14 +724,20 @@ struct Gather
 			} else {
 				v.n[0] = v.n[1] = v.n[2] = 0;
 			}
-			v.uv[0] = tex ? U[i * 2] : 0;
-			v.uv[1] = tex ? U[i * 2 + 1] : 0;
+			v.uv[0] = v.uv[1] = 0;
+			if(img >= 0){
+				v.uv[0] = U[i * 2];
+				v.uv[1] = U[i * 2 + 1];
+				apply(bx, v.uv[0], v.uv[1]);
+			}
+			v.img = img;
+			v.rm[0] = rough;
+			v.rm[1] = metal;
 			// (glTF's factors and vertex colours are linear; a vertex's
 			// colour here is sRGB, as the palette's and the texture's are)
 			for(int k = 0; k < 4; k++)
 				v.c[k] = std::pow(std::max(0.0, base[k] * (k < ccomps ? C[i * ccomps + k] : 1)),
 						k < 3 ? 1 / 2.2 : 1);
-			v.tex = tex;
 			for(float f : v.p)
 				if(!std::isfinite(f) || std::fabs(f) > 1e6f){
 					error = "A mesh's placed positions are out of range";
@@ -500,6 +752,17 @@ struct Gather
 			mesh.t.push_back(first + I[flip ? i + 2 : i + 1]);
 			mesh.t.push_back(first + I[flip ? i + 1 : i + 2]);
 		}
+		Part pt{t0, mesh.t.size(),
+				{1e30f, 1e30f, 1e30f}, {-1e30f, -1e30f, -1e30f}};
+		// (by the vertices its triangles have: primitives may share an
+		// accessor of all the mesh's vertices)
+		for(size_t i = t0; i < mesh.t.size(); i++)
+			for(int r = 0; r < 3; r++){
+				pt.lo[r] = std::min(pt.lo[r], mesh.v[mesh.t[i]].p[r]);
+				pt.hi[r] = std::max(pt.hi[r], mesh.v[mesh.t[i]].p[r]);
+			}
+		if(t0 < mesh.t.size())
+			parts.push_back(pt);
 	}
 
 	void node(int i, const Mat &parent, int depth)
@@ -526,6 +789,51 @@ struct Gather
 			node(c, m, depth + 1);
 	}
 };
+
+// [FP_GLB_COMPAT] Only the object most of the triangles are in: the
+// primitives grouped by their boxes, each grown by half its largest side,
+// touching, and the group with the most triangles kept. A file that is a
+// scene (a sofa, a chair 14 m away) was fitted to its piece whole.
+// simplified: a part apart from the rest by more than that (a shade over
+// its lamp by a cord of lines) goes too; past 2000 primitives all are kept
+static void main_object(Mesh &m, const std::vector<Gather::Part> &ps)
+{
+	const size_t n = ps.size();
+	if(n < 2 || n > 2000)
+		return;
+	std::vector<size_t> up(n);
+	for(size_t i = 0; i < n; i++)
+		up[i] = i;
+	std::function<size_t(size_t)> root = [&](size_t i){
+		return up[i] == i ? i : up[i] = root(up[i]);
+	};
+	auto grow = [](const Gather::Part &p){
+		return 0.5f * std::max(std::max(p.hi[0] - p.lo[0], p.hi[1] - p.lo[1]),
+				p.hi[2] - p.lo[2]);
+	};
+	for(size_t i = 0; i < n; i++)
+		for(size_t j = i + 1; j < n; j++){
+			const float g = grow(ps[i]) + grow(ps[j]);
+			bool touch = true;
+			for(int r = 0; r < 3; r++)
+				touch = touch && ps[i].lo[r] - g <= ps[j].hi[r] &&
+						ps[j].lo[r] - g <= ps[i].hi[r];
+			if(touch)
+				up[root(i)] = root(j);
+		}
+	std::vector<size_t> tris(n, 0);
+	for(size_t i = 0; i < n; i++)
+		tris[root(i)] += ps[i].t1 - ps[i].t0;
+	const size_t keep = std::max_element(tris.begin(), tris.end()) - tris.begin();
+	if(tris[keep] == m.t.size())
+		return;
+	// (the vertices left over go in compact())
+	std::vector<uint32_t> t;
+	for(size_t i = 0; i < n; i++)
+		if(root(i) == keep)
+			t.insert(t.end(), m.t.begin() + ps[i].t0, m.t.begin() + ps[i].t1);
+	m.t.swap(t);
+}
 
 // Normals where the file has none: the faces' about each vertex
 static void fill_normals(Mesh &m)
@@ -556,133 +864,66 @@ static void fill_normals(Mesh &m)
 	}
 }
 
-// At most max_tris triangles: the vertices clustered into a grid of cells,
-// finer first, each cell's one vertex (the average place, normal and
-// colour, the first's uv), the triangles that fold away dropped
-// simplified: vertex clustering, not an edge-collapse decimation; a coarse
-// grid rounds corners and smears the texture across a seam. Upgrade: a
-// quadric error decimator
+// At most max_tris triangles ([FP_GLB_COMPAT]): meshoptimizer's
+// simplifier, edge collapses weighed by the normals, the texture
+// coordinates and the colours (a UV seam, the same place twice, stays
+// one), or where that stops short its sloppy one (a grid's clustering
+// that keeps each vertex's own attributes). compact() then drops the
+// vertices no triangle has.
 static void shrink(Mesh &m, uint32_t max_tris)
 {
 	if(m.t.size() / 3 <= max_tris)
 		return;
-	float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
-	for(const Vert &v : m.v)
+	const size_t nv = m.v.size();
+	std::vector<float> pos(nv * 3), attr(nv * 8);
+	for(size_t i = 0; i < nv; i++){
+		const Vert &v = m.v[i];
+		float *a = &attr[i * 8];
 		for(int r = 0; r < 3; r++){
-			lo[r] = std::min(lo[r], v.p[r]);
-			hi[r] = std::max(hi[r], v.p[r]);
+			pos[i * 3 + r] = v.p[r];
+			a[r] = v.n[r];
+			a[5 + r] = v.c[r];
 		}
-	const float ext = std::max(std::max(hi[0] - lo[0], hi[1] - lo[1]),
-			std::max(hi[2] - lo[2], 1e-9f));
-	for(int res = 1024; res >= 1; res /= 2){
-		const float cell = ext / res;
-		std::unordered_map<uint64_t, uint32_t> of;
-		std::vector<uint32_t> map(m.v.size());
-		std::vector<Vert> out;
-		std::vector<uint32_t> cnt;
-		for(size_t i = 0; i < m.v.size(); i++){
-			const Vert &v = m.v[i];
-			uint64_t key = v.tex;
-			for(int r = 0; r < 3; r++)
-				key = key << 21 | (uint64_t)std::min(res, (int)((v.p[r] - lo[r]) / cell));
-			auto ins = of.emplace(key, (uint32_t)out.size());
-			if(ins.second){
-				out.push_back(v);
-				cnt.push_back(1);
-			} else {
-				Vert &o = out[ins.first->second];
-				for(int r = 0; r < 3; r++){
-					o.p[r] += v.p[r];
-					o.n[r] += v.n[r];
-				}
-				for(int k = 0; k < 4; k++)
-					o.c[k] += v.c[k];
-				cnt[ins.first->second]++;
-			}
-			map[i] = ins.first->second;
-		}
-		std::vector<uint32_t> t;
-		for(size_t i = 0; i + 2 < m.t.size(); i += 3){
-			const uint32_t a = map[m.t[i]], b = map[m.t[i + 1]], c = map[m.t[i + 2]];
-			if(a == b || b == c || a == c)
-				continue;
-			t.push_back(a);
-			t.push_back(b);
-			t.push_back(c);
-		}
-		if(t.size() / 3 > max_tris && res > 1)
-			continue;
-		for(size_t i = 0; i < out.size(); i++){
-			Vert &o = out[i];
-			const float k = 1.f / cnt[i];
-			for(int r = 0; r < 3; r++)
-				o.p[r] *= k;
-			for(int c = 0; c < 4; c++)
-				o.c[c] *= k;
-			const double l = std::sqrt(o.n[0] * o.n[0] + o.n[1] * o.n[1] + o.n[2] * o.n[2]);
-			for(int r = 0; r < 3; r++)
-				o.n[r] = l > 1e-20 ? o.n[r] / l : (r == 1);
-		}
-		m.v.swap(out);
-		m.t.swap(t);
-		return;
+		a[3] = v.uv[0];
+		a[4] = v.uv[1];
 	}
+	const float w[8] = {0.5f, 0.5f, 0.5f, 1, 1, 1, 1, 1};
+	const size_t target = (size_t)max_tris * 3;
+	std::vector<uint32_t> out(m.t.size());
+	size_t k = meshopt_simplifyWithAttributes(out.data(), m.t.data(), m.t.size(),
+			pos.data(), nv, 12, attr.data(), 32, w, 8, nullptr, target, FLT_MAX,
+			0, nullptr);
+	if(k > target)
+		k = meshopt_simplifySloppy(out.data(), m.t.data(), m.t.size(), pos.data(),
+				nv, 12, nullptr, target, FLT_MAX, nullptr);
+	out.resize(k);
+	m.t.swap(out);
+}
+
+// Only the vertices a triangle has, the triangles renumbered
+static void compact(Mesh &m)
+{
+	std::vector<uint32_t> map(m.v.size(), UINT32_MAX);
+	std::vector<Vert> v;
+	for(uint32_t &i : m.t){
+		if(map[i] == UINT32_MAX){
+			map[i] = v.size();
+			v.push_back(m.v[i]);
+		}
+		i = map[i];
+	}
+	m.v.swap(v);
 }
 
 static void write_to(void *ctx, void *data, int size)
 {
 	((std::string*)ctx)->append((const char*)data, size);
 }
-
-// The kept image's bytes decoded and made a PNG of at most TEX_SIDE a
-// side, its sides powers of two (each texel the average of what it
-// covers); "" when it does not decode
-static std::string texture_png(const tg::Model &g, int img)
-{
-	const tg::Image &im = g.images[img];
-	const unsigned char *p = im.image.data();
-	size_t len = im.image.size(), stride;
-	if(im.bufferView >= 0 && !view_bytes(g, im.bufferView, p, len, stride))
-		return "";
-	if(!len || len > MAX_FILE)
-		return "";
-	int w = 0, h = 0, n = 0;
-	unsigned char *px = stbi_load_from_memory(p, (int)len, &w, &h, &n, 3);
-	if(!px)
-		return "";
-	auto side = [](int s){
-		int r = 1;
-		while(r * 2 <= s && r * 2 <= TEX_SIDE)
-			r *= 2;
-		return r;
-	};
-	const int W = side(w), H = side(h);
-	std::vector<unsigned char> out((size_t)W * H * 3);
-	for(int y = 0; y < H; y++){
-		const int y0 = (int64_t)y * h / H, y1 = std::max(y0 + 1, (int)((int64_t)(y + 1) * h / H));
-		for(int x = 0; x < W; x++){
-			const int x0 = (int64_t)x * w / W, x1 = std::max(x0 + 1, (int)((int64_t)(x + 1) * w / W));
-			uint64_t s[3] = {0, 0, 0};
-			for(int j = y0; j < y1; j++)
-				for(int i = x0; i < x1; i++)
-					for(int k = 0; k < 3; k++)
-						s[k] += px[((size_t)j * w + i) * 3 + k];
-			const uint64_t c = (uint64_t)(y1 - y0) * (x1 - x0);
-			for(int k = 0; k < 3; k++)
-				out[((size_t)y * W + x) * 3 + k] = (unsigned char)(s[k] / c);
-		}
-	}
-	stbi_image_free(px);
-	std::string png;
-	if(!stbi_write_png_to_func(write_to, &png, W, H, 3, out.data(), W * 3))
-		return "";
-	return png;
-}
 } // namespace detail
 
 // The GLB's bytes as a packed ModelFile in `out`, at most max_tris
 // triangles; "" or why not
-static std::string sanitize(const std::string &data, uint32_t max_tris,
+static std::string sanitize(std::string data, uint32_t max_tris,
 		std::string &out)
 {
 	namespace tg = tinygltf;
@@ -691,6 +932,11 @@ static std::string sanitize(const std::string &data, uint32_t max_tris,
 		return "The model is over "+std::to_string(MAX_FILE >> 20)+" MiB";
 	if(data.size() < 12 || data.compare(0, 4, "glTF") != 0)
 		return "Not a GLB file (a .gltf with its files apart is not taken)";
+	// (a copy only where there is a fallback buffer to drop)
+	std::string patched;
+	const std::string &in = drop_fallbacks(data, patched) ? patched : data;
+	if(&in == &patched)
+		std::string().swap(data);
 	tg::Model g;
 	tg::TinyGLTF loader;
 	tg::FsCallbacks fs = {&no_exists, &no_expand, &no_read, &no_write, nullptr};
@@ -698,13 +944,21 @@ static std::string sanitize(const std::string &data, uint32_t max_tris,
 	loader.SetImageLoader(&keep_image, nullptr);
 	std::string err, warn;
 	if(!loader.LoadBinaryFromMemory(&g, &err, &warn,
-			(const unsigned char*)data.data(), (unsigned)data.size(), "")){
+			(const unsigned char*)in.data(), (unsigned)in.size(), "")){
 		if(err.size() > 200)
 			err.resize(200);
 		return "The model does not read: "+err;
 	}
-	if(!g.extensionsRequired.empty())
-		return "The model needs "+g.extensionsRequired[0]+", which is not read";
+	// (the bytes are in g's buffers now)
+	std::string().swap(patched);
+	std::string().swap(data);
+	for(const std::string &e : g.extensionsRequired)
+		if(e != "EXT_meshopt_compression" && e != "KHR_mesh_quantization" &&
+				e != "KHR_texture_transform")
+			return "The model needs "+e+", which is not read";
+	const std::string why = decode_meshopt(g);
+	if(!why.empty())
+		return why;
 	Mesh mesh;
 	Gather ga{g, mesh};
 	const Mat id = {{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}};
@@ -717,9 +971,29 @@ static std::string sanitize(const std::string &data, uint32_t max_tris,
 		return ga.error;
 	if(mesh.t.empty())
 		return "The model has no triangles";
+	main_object(mesh, ga.parts);
+	// The texture most triangles have is kept; the others' faces take
+	// their image's average colour
+	std::map<int, size_t> img_tris;
+	for(size_t i = 0; i < mesh.t.size(); i += 3)
+		img_tris[mesh.v[mesh.t[i]].img]++;
+	int kept = -1;
+	for(const auto &it : img_tris)
+		if(it.first >= 0 && (kept < 0 || it.second > img_tris[kept]))
+			kept = it.first;
+	const Img *tex = kept >= 0 ? ga.image(kept) : nullptr;
+	for(Vert &v : mesh.v){
+		if(v.img < 0 || (tex && v.img == kept))
+			continue;
+		const Img *o = ga.image(v.img);
+		for(int k = 0; o && k < 3; k++)
+			v.c[k] *= o->avg[k];
+		v.img = -1;
+	}
 	fill_normals(mesh);
 	max_tris = std::min(max_tris, MAX_TRIS);
 	shrink(mesh, max_tris);
+	compact(mesh);
 	if(mesh.t.empty())
 		return "The model has no triangles";
 	if(mesh.t.size() / 3 > max_tris)
@@ -733,12 +1007,13 @@ static std::string sanitize(const std::string &data, uint32_t max_tris,
 			lo[r] = std::min(lo[r], v.p[r]);
 			hi[r] = std::max(hi[r], v.p[r]);
 		}
-	for(int r = 0; r < 3; r++){
-		const double mm = (hi[r] - lo[r]) * 1000.0;
-		if(mm > MAX_MM)
-			return "The model is over 100 m across";
-		f.size[r] = std::max(1, (int)std::lround(mm));
-	}
+	// (over 100 m scaled down to it, its proportions kept: [FP_GLB_COMPAT]
+	// a model is fitted to its piece, so a node's scale of 100 does not
+	// matter; editor.lua's "Model's own size" refuses such)
+	const double big = std::max(std::max(hi[0] - lo[0], hi[1] - lo[1]), hi[2] - lo[2]) * 1000.0;
+	for(int r = 0; r < 3; r++)
+		f.size[r] = (int)std::min<double>(MAX_MM, std::max(1.0,
+				std::round((hi[r] - lo[r]) * 1000.0 * std::min(1.0, MAX_MM / big))));
 	auto q16 = [](double v){
 		return (int16_t)std::lround(std::min(1.0, std::max(-1.0, v)) * 32767);
 	};
@@ -754,19 +1029,18 @@ static std::string sanitize(const std::string &data, uint32_t max_tris,
 		for(int k = 0; k < 3; k++)
 			f.col.push_back((uint8_t)std::lround(std::min(1.f, std::max(0.f,
 					v.c[k])) * 255));
-		f.col.push_back(v.tex ? 255 : 0);
+		f.col.push_back((tex && v.img == kept ? 128 : 0) +
+				(int)std::lround(v.rm[0] * 15) * 8 + (int)std::lround(v.rm[1] * 7));
 	}
 	f.idx.assign(mesh.t.begin(), mesh.t.end());
-	if(ga.tex_image >= 0)
-		f.png = texture_png(g, ga.tex_image);
-	// (a texture that does not decode: those faces plain)
-	if(f.png.empty())
-		for(size_t i = 3; i < f.col.size(); i += 4)
-			f.col[i] = 0;
+	if(tex && !stbi_write_png_to_func(write_to, &f.png, tex->w, tex->h, 3,
+			tex->px.data(), tex->w * 3))
+		return "The model's texture does not encode";
 	out = pack(f);
 	ModelFile back;
-	const std::string why = check(out, back);
-	return why.empty() ? "" : "The model came out wrong: "+why;
+	const std::string bad = check(out, back);
+	return bad.empty() ? "" : "The model came out wrong: "+bad;
 }
 
+#endif // GLB_SANITIZE
 } // namespace glb

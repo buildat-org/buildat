@@ -18,9 +18,8 @@
 #define STBI_NO_STDIO
 #define STBI_MAX_DIMENSIONS 8192
 #include <STB/stb_image.h>
-// [FP_FURNITURE_GLB] An uploaded model's parse, run in a child process
-// (start_model_job()), and a plan file's model's check
-// (first: buildat's json namespace would meet tinygltf's json)
+// [FP_FURNITURE_GLB] A model file's check (glb::check()); an upload's
+// parse is the child process's (start_model_job(), GLB_SANITIZE)
 #include "glb.h"
 #ifdef __linux__
 	#include <cerrno>
@@ -3854,6 +3853,7 @@ struct Module: public interface::Module
 			m_cam.ready = false;
 		}
 		leave_plan(client.info.id);
+		m_model_parts.erase(client.info.id);
 		m_editing.erase(client.info.id);
 		m_peers.erase(client.info.id);
 		if(!name.empty())
@@ -4506,7 +4506,10 @@ struct Module: public interface::Module
 	}
 
 	// **"fp:model"** ([FP_FURNITURE_GLB]): a GLB's bytes from an editor of
-	// the plan ("Import model..."), at most glb::MAX_FILE. Read by
+	// the plan ("Import model..."), at most glb::MAX_FILE, in pieces of at
+	// most MODEL_PIECE ([FP_GLB_COMPAT]: a packet is at most 80 MiB, and a
+	// model up to 200), each the total and the piece's offset (u32 LE)
+	// and its bytes, in order; gathered by on_model(). Read by
 	// glb::sanitize() in a child process (start_model_job()), which a tick
 	// polls; its result checked again here (model_refusal()), stored as
 	// images/<model_file()> against the owner's storage and sent to
@@ -4538,6 +4541,16 @@ struct Module: public interface::Module
 		float age = 0;
 	};
 	sv_<ModelJob> m_model_jobs;
+	// [FP_GLB_COMPAT] The uploads being gathered, by peer: its plan, the
+	// total and the bytes so far. At most 2 at once (the jobs' count)
+	struct ModelParts
+	{
+		ss_ plan;
+		size_t total = 0;
+		ss_ data;
+	};
+	std::map<network::PeerId, ModelParts> m_model_parts;
+	static const size_t MODEL_PIECE = 16 * 1024 * 1024;
 
 	void model_answer(network::PeerId peer, const ModelResult &r)
 	{
@@ -4549,22 +4562,57 @@ struct Module: public interface::Module
 
 	void on_model(const network::Packet &packet)
 	{
-		Plan *plan = plan_of(packet.sender);
+		const network::PeerId peer = packet.sender;
+		const ss_ &d = packet.data;
+		uint32_t total = 0, offset = 0;
+		if(d.size() >= 8){
+			memcpy(&total, d.data(), 4);
+			memcpy(&offset, d.data() + 4, 4);
+		}
+		auto it = m_model_parts.find(peer);
+		// (the rest of an upload refused at an earlier piece: answered once)
+		if(offset != 0 && it == m_model_parts.end())
+			return;
+		Plan *plan = plan_of(peer);
 		ModelResult r;
+		const size_t piece = d.size() < 8 ? 0 : d.size() - 8;
 		if(!plan)
 			r.error = "Not in a plan";
-		else if(!spend_msg(packet.sender, 100))
+		else if(!can_edit(peer))
+			r.error = edit_refusal(peer);
+		else if(d.size() < 8 || total == 0 || piece > MODEL_PIECE ||
+				total > glb::MAX_FILE || piece > total - offset ||
+				(it == m_model_parts.end() ? offset != 0 :
+				offset != it->second.data.size() || total != it->second.total ||
+				plan->m_name != it->second.plan))
+			r.error = "The model's pieces do not fit together";
+		else if(offset == 0 && !spend_msg(peer, 100))
 			r.error = "Too many models; slow down";
-		else if(!can_edit(packet.sender))
-			r.error = edit_refusal(packet.sender);
+		else if(offset == 0 && m_model_parts.size() - (it != m_model_parts.end()) >= 2)
+			r.error = "The server is reading other models; try again in a moment";
+		if(!r.error.empty()){
+			if(it != m_model_parts.end())
+				m_model_parts.erase(it);
+			return model_answer(peer, r);
+		}
+		if(offset == 0){
+			ModelParts &p = m_model_parts[peer];
+			p = ModelParts();
+			p.plan = plan->m_name;
+			p.total = total;
+			p.data.reserve(total);
+			it = m_model_parts.find(peer);
+		}
+		it->second.data.append(d, 8, piece);
+		if(it->second.data.size() < total)
+			return;
+		const ss_ data = std::move(it->second.data);
+		m_model_parts.erase(it);
+		r.error = begin_model(*plan, peer, 0, data);
 		if(!r.error.empty())
-			return model_answer(packet.sender, r);
-		r.error = begin_model(*plan, packet.sender, 0, packet.data);
-		if(!r.error.empty())
-			return model_answer(packet.sender, r);
+			return model_answer(peer, r);
 		log_i(MODULE, "%s sent a model of %zu bytes to %s; reading it",
-				cs(m_peers[packet.sender].name), packet.data.size(),
-				cs(plan->m_name));
+				cs(m_peers[peer].name), data.size(), cs(plan->m_name));
 	}
 
 	// A model's job started for a peer or for an agent's call (mcp_key,

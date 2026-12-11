@@ -617,11 +617,21 @@ function doc.upload_image(bytes, done)
 end
 -- [FP_FURNITURE_GLB] A GLB to the server, which reads it into a model
 -- file of the plan's (main.cpp's on_model) and sends that as a picture:
--- doc.upload_model(bytes, done), done(error, file, tris, w, h, d), in order
+-- doc.upload_model(bytes, done), done(error, file, tris, w, h, d), in order.
+-- In pieces of 16 MiB ([FP_GLB_COMPAT]: a packet is at most 80 MiB), each
+-- the total and its offset (u32 LE) before its bytes (main.cpp's on_model)
 local model_uploads = {}
+local function u32(v)
+	return string.char(v % 256, math.floor(v / 256) % 256,
+			math.floor(v / 65536) % 256, math.floor(v / 16777216) % 256)
+end
 function doc.upload_model(bytes, done)
 	model_uploads[#model_uploads + 1] = done or false
-	buildat.send_packet("fp:model", bytes)
+	local PIECE = 16 * 1024 * 1024
+	for at = 0, math.max(#bytes - 1, 0), PIECE do
+		buildat.send_packet("fp:model", u32(#bytes) .. u32(at) ..
+				bytes:sub(at + 1, at + PIECE))
+	end
 end
 buildat.sub_packet("fp:model_result", function(data)
 	local r = cereal.binary_input(data, {"object", {"error", "string"},
