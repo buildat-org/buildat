@@ -97,6 +97,11 @@ local function build_inst_data()
 				local mid = (f.lo - f.ro) / 2
 				local trim = p.kind == KIND.opening and 0 or p.trim
 				local td = p.kind == KIND.opening and 0 or p.trim_depth
+				-- simplified: a window's the larger face's; its board's
+				-- ends and a frame out of the wall are outside it
+				if p.kind == KIND.window then
+					trim, td = math.max(trim, p.trim_out), math.max(td, p.trim_out_depth)
+				end
 				local thick = f.lo + f.ro + 2 * td
 				it = {x = f.ax + f.ux * along + f.nx * mid,
 						z = f.az + f.uz * along + f.nz * mid,
@@ -398,52 +403,141 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	-- the swing, which is to +Z, or -Z when the swing is flipped
 	local sign = math.floor(e.flip / 2) % 2 == 1 and -1 or 1
 	local leaf_back = def.mat_leaf_back ~= 0 and row(def.mat_leaf_back) or leaf_col
-	local trim_cols = {[sign] = row(def.mat_trim ~= 0 and def.mat_trim or def.mat),
-			[-sign] = row(def.mat_trim_back ~= 0 and def.mat_trim_back or def.mat)}
+	local front = sign
 	-- simplified: only a window's glass is drawn see-through; a glass
 	-- entry on a wall or a box is drawn opaque in its tint
 	local glass_col = def.mat_glass ~= 0 and row(def.mat_glass) or 1
 	local hw, t, td = def.w / 2, def.trim, def.trim_depth
 	local y0, y1 = e.sill, e.sill + def.h
 	local window = def.kind == KIND.window
+	-- [FP_WINDOWS_FI] A window's room side zs (the side a room is on;
+	-- between two or none, the side the sashes swing to), its frame from
+	-- zf_in (the room face, inset in from the wall's) out to zf_out, its
+	-- sashes sd deep on the room side of it
+	local zs, z_in, zf_in, zf_out, sd, inset, fd = sign, 0, 0, 0, 0, 0, 0
+	if window then
+		local off = f.lo + f.ro + 100
+		local plus = room_at(it.x + f.nx * off, it.z + f.nz * off)
+		local minus = room_at(it.x - f.nx * off, it.z - f.nz * off)
+		zs = plus and not minus and 1 or minus and not plus and -1 or sign
+		z_in = zs > 0 and f.lo or -f.ro
+		-- simplified: the frame is kept inside the wall (an inset or a
+		-- frame deeper than the wall drawn as deep as the wall has room for)
+		local thick = f.lo + f.ro
+		inset = math.min(def.inset, thick)
+		fd = math.max(1, math.min(def.frame_depth, thick - inset))
+		zf_in = z_in - zs * inset
+		zf_out = zf_in - zs * fd
+		sd = math.max(math.min(20, fd), fd - 30)
+		-- A window's trim is the room side's (mat_trim) and the outside's
+		-- (mat_trim_back), a door's the swing's front and back
+		front = zs
+	end
+	it.zs = window and zs or nil
+	local trim_cols = {[front] = row(def.mat_trim ~= 0 and def.mat_trim or def.mat),
+			[-front] = row(def.mat_trim_back ~= 0 and def.mat_trim_back or def.mat)}
 
 	-- The trim on both faces
 	local g = part()
-	if t > 0 and td > 0 then
+	if window then
+		-- Inside: a window board, casings on it at the sides and the head,
+		-- the reveal in from the wall's face lined 12 thick
+		local col, sb = trim_cols[zs], def.sill_board
+		if sb > 0 then
+			local zb = z_in + zs * 25
+			B(g, -hw - t - 20, y0, math.min(zf_in, zb), hw + t + 20, y0 + sb,
+					math.max(zf_in, zb), col)
+		end
+		if t > 0 and td > 0 then
+			local za, zb = math.min(z_in, z_in + zs * td), math.max(z_in, z_in + zs * td)
+			B(g, -hw - t, y0 + sb, za, -hw, y1 + t, zb, col)
+			B(g, hw, y0 + sb, za, hw + t, y1 + t, zb, col)
+			B(g, -hw, y1, za, hw, y1 + t, zb, col)
+		end
+		if inset > 0 then
+			local za, zb = math.min(z_in, zf_in), math.max(z_in, zf_in)
+			B(g, -hw, y0 + sb, za, -hw + 12, y1, zb, col)
+			B(g, hw - 12, y0 + sb, za, hw, y1, zb, col)
+			B(g, -hw + 12, y1 - 12, za, hw - 12, y1, zb, col)
+		end
+		-- Outside: the boards at the sides and the head, standing on a
+		-- flashing that slopes down outwards from the frame to 30 past the
+		-- wall's face, a drip folded down at its edge, its ends turned up.
+		-- simplified: the wall's hole is square, so in a reveal the sheet
+		-- rises from the hole's bottom at the wall's face to the frame (up
+		-- to 25 there), at 20 degrees past the face
+		local zo = zs > 0 and -f.ro or f.lo
+		local to, tod = def.trim_out, def.trim_out_depth
+		col = trim_cols[-zs]
+		if to > 0 and tod > 0 then
+			local za, zb = math.min(zo, zo - zs * tod), math.max(zo, zo - zs * tod)
+			B(g, -hw - to, y0, za, -hw, y1 + to, zb, col)
+			B(g, hw, y0, za, hw + to, y1 + to, zb, col)
+			B(g, -hw, y1, za, hw, y1 + to, zb, col)
+		end
+		-- Distances out from the room's wall face
+		local d_f, d_w = inset + fd, f.lo + f.ro
+		local d1 = math.max(d_f, d_w) + 30
+		local rise = d_w > d_f and math.min(25, 0.364 * (d_w - d_f)) or 0
+		local slope = d_w > d_f and rise / (d_w - d_f) or 0.364
+		local function y_at(d)
+			return y0 + rise - slope * (d - d_f)
+		end
+		local function V(x, d, y)
+			return V3(W(x), W(y), W(z_in - zs * d))
+		end
+		local fc = def.mat_flashing ~= 0 and row(def.mat_flashing) or frame_col
+		local xa, xb = -hw + 2, hw - 2
+		for _, s in ipairs({{0, UP}, {-2, V3(0, -1, 0)}}) do
+			local a, b = V(xa, d_f, y_at(d_f) + s[1]), V(xb, d_f, y_at(d_f) + s[1])
+			local c, d = V(xb, d1, y_at(d1) + s[1]), V(xa, d1, y_at(d1) + s[1])
+			tri(g, a, b, c, s[2], fc)
+			tri(g, a, c, d, s[2], fc)
+		end
+		for _, x in ipairs({xa, xb}) do
+			local a, b = V(x, d_f, y_at(d_f) + 15), V(x, d1, y_at(d1) + 15)
+			local c, d = V(x, d1, y_at(d1) - 2), V(x, d_f, y0)
+			for _, nx in ipairs({1, -1}) do
+				tri(g, a, b, c, V3(nx, 0, 0), fc)
+				tri(g, a, c, d, V3(nx, 0, 0), fc)
+			end
+		end
+		local zd = z_in - zs * d1
+		B(g, xa, y_at(d1) - 12, math.min(zd, zd - zs * 2), xb, y_at(d1),
+				math.max(zd, zd - zs * 2), fc)
+	elseif t > 0 and td > 0 then
 		for _, face in ipairs({{f.lo, f.lo + td, 1}, {-f.ro - td, -f.ro, -1}}) do
 			local z0, z1, col = face[1], face[2], trim_cols[face[3]]
-			local b = window and y0 - t or y0
-			B(g, -hw - t, b, z0, -hw, y1 + t, z1, col)
-			B(g, hw, b, z0, hw + t, y1 + t, z1, col)
+			B(g, -hw - t, y0, z0, -hw, y1 + t, z1, col)
+			B(g, hw, y0, z0, hw + t, y1 + t, z1, col)
 			B(g, -hw, y1, z0, hw, y1 + t, z1, col)
-			if window then
-				B(g, -hw, y0 - t, z0, hw, y0, z1, col)
-			end
 		end
 	end
 	-- A window's frame in the opening
 	if window then
 		local fw = FRAME_W
-		B(g, -hw, y0, -30, -hw + fw, y1, 30, frame_col)
-		B(g, hw - fw, y0, -30, hw, y1, 30, frame_col)
-		B(g, -hw + fw, y0, -30, hw - fw, y0 + fw, 30, frame_col)
-		B(g, -hw + fw, y1 - fw, -30, hw - fw, y1, 30, frame_col)
+		local za, zb = math.min(zf_in, zf_out), math.max(zf_in, zf_out)
+		B(g, -hw, y0, za, -hw + fw, y1, zb, frame_col)
+		B(g, hw - fw, y0, za, hw, y1, zb, frame_col)
+		B(g, -hw + fw, y0, za, hw - fw, y0 + fw, zb, frame_col)
+		B(g, -hw + fw, y1 - fw, za, hw - fw, y1, zb, frame_col)
 		-- **Its blind** (user, 2026-10-02): a venetian blind almost shut,
-		-- down from the top of the glass as far as it is drawn, on the
-		-- room's side of the frame (the side a room is on; between two,
-		-- the side the sashes swing to): slats a little apart, each a
+		-- down from the top of the glass as far as it is drawn, between the
+		-- sashes and the frame's outer face ([FP_WINDOWS_FI]: was on the
+		-- room's side): slats a little apart, each a
 		-- little out from the next, under a head rail, in the frame's
 		-- colour. The sun comes through the gaps as the shadow map has
 		-- them, a patch of dots (user: fine as it is); the worked out
 		-- light goes by BLIND_THROUGH.
 		local down = M.blinds_amount(id) / 1000
+		-- Between the sash and the frame's outer face, or on the room side
+		-- of a sash that swings out; none in a gap under 20
+		local gap = fd - sd
+		local zc = sign ~= zs and zf_in + zs * 15 or zf_out + zs * gap / 2
+		if sign == zs and gap < 20 then
+			down = 0
+		end
 		if down > 0 then
-			local off = f.lo + f.ro + 100
-			local plus = room_at(it.x + f.nx * off, it.z + f.nz * off)
-			local minus = room_at(it.x - f.nx * off, it.z - f.nz * off)
-			local zs = (plus and minus) and
-					(math.floor(e.flip / 2) % 2 == 1 and -1 or 1) or plus and 1 or -1
-			local zc = zs * 40
 			local top = y1 - fw
 			local bottom = top - (top - (y0 + fw)) * down
 			local xa, xb = -hw + fw, hw - fw
@@ -494,27 +588,34 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	for _, lf in ipairs(leaves) do
 		local lg, node = part()
 		local yaw = f.yaw - lf.dir * sign * angle
-		local hx, _, hz = geom.rot(lf.x, 0, 0, 0, f.yaw, 0)
+		-- [FP_WINDOWS_FI] A sash's hinge is on its face the sash swings to,
+		-- the sash sd deep from it the other way
+		local hzl = window and (sign == zs and zf_in or zf_in - zs * sd) or 0
+		local hx, _, hz = geom.rot(lf.x, 0, hzl, 0, f.yaw, 0)
 		node.position = magic.Vector3(W(ox + hx), 0, W(oz + hz))
 		node.rotation = magic.Quaternion(0, yaw, 0)
 		local x0, x1 = 0, lf.dir * lf.w
 		if x1 < x0 then
 			x0, x1 = x1, x0
 		end
-		local t = window and 20 or LEAF_T / 2
+		local za, zb = -LEAF_T / 2, LEAF_T / 2
+		if window then
+			za, zb = math.min(0, -sign * sd), math.max(0, -sign * sd)
+		end
 		it.leaves[#it.leaves + 1] = {x = W(ox + hx), z = W(oz + hz), yaw = yaw,
-				lo = {W(x0), W(y0), W(-t)}, hi = {W(x1), W(y1), W(t)}}
+				lo = {W(x0), W(y0), W(za)}, hi = {W(x1), W(y1), W(zb)}}
 		if window then
 			local fw = FRAME_W
-			B(lg, x0, y0 + fw, -20, x0 + fw, y1 - fw, 20, frame_col)
-			B(lg, x1 - fw, y0 + fw, -20, x1, y1 - fw, 20, frame_col)
-			B(lg, x0 + fw, y0 + fw, -20, x1 - fw, y0 + 2 * fw, 20, frame_col)
-			B(lg, x0 + fw, y1 - 2 * fw, -20, x1 - fw, y1 - fw, 20, frame_col)
+			B(lg, x0, y0 + fw, za, x0 + fw, y1 - fw, zb, frame_col)
+			B(lg, x1 - fw, y0 + fw, za, x1, y1 - fw, zb, frame_col)
+			B(lg, x0 + fw, y0 + fw, za, x1 - fw, y0 + 2 * fw, zb, frame_col)
+			B(lg, x0 + fw, y1 - 2 * fw, za, x1 - fw, y1 - fw, zb, frame_col)
 			commit(lg, lit_material)
 			local gg, gnode = part()
 			gnode.position = node.position
 			gnode.rotation = node.rotation
-			B(gg, x0 + fw, y0 + 2 * fw, -4, x1 - fw, y1 - 2 * fw, 4, glass_col)
+			local zc = (za + zb) / 2
+			B(gg, x0 + fw, y0 + 2 * fw, zc - 4, x1 - fw, y1 - 2 * fw, zc + 4, glass_col)
 			commit(gg, glass_material)
 		else
 			-- **A glazed leaf** (user): stiles and rails around a pane, the
@@ -2138,11 +2239,14 @@ local function build_layout(seen_voxels, wells)
 		if it.hosted then
 			local e, p = E.doc.ents[id].ints, E.doc.ents[it.def].ints
 			local t = p.kind ~= KIND.opening and p.trim_depth > 0 and p.trim or 0
+			-- (a window's board reaches 20 past its trim, build_hosted above)
+			if p.kind == KIND.window then
+				t = math.max(t, p.sill_board > 0 and p.trim + 20 or 0,
+						p.trim_out_depth > 0 and p.trim_out or 0)
+			end
 			gaps[e.host] = gaps[e.host] or {}
-			-- (a window's trim goes under its sill too, build_hosted above)
 			table.insert(gaps[e.host], {it.along - p.w / 2 - t,
-					it.along + p.w / 2 + t, e.sill - (p.kind == KIND.window and t or 0),
-					e.sill + p.h + t})
+					it.along + p.w / 2 + t, e.sill, e.sill + p.h + t})
 		end
 	end
 	for _, list in pairs(gaps) do

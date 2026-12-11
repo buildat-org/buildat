@@ -318,8 +318,8 @@ local function ray_instance(it, o, d, id)
 		lx, _, lz = geom.unrot(o.x + d.x * t - W(it.x), 0,
 				o.z + d.z * t - W(it.z), 0, it.yaw, 0)
 	end
-	local trims = def and def.kind ~= KIND.opening and def.trim > 0 and
-			def.trim_depth > 0
+	local trims = def and def.kind ~= KIND.opening and (def.trim > 0 and
+			def.trim_depth > 0 or def.kind == KIND.window and def.trim_out > 0)
 	-- simplified: a trim's sides are picked, not its top (outside the box,
 	-- which is the hole's height). An open leaf behind it is hidden by it
 	if trims and math.abs(lx) * 1000 > def.w / 2 and
@@ -448,9 +448,11 @@ local function pick_surface(whole, accept)
 			-- leaf's and a trim's back ([FP_DOOR_SIDES]) is the face away from
 			-- the swing. A window's sashes are drawn in its frame's entry
 			-- (old plans' mat_leaf is the entry it was made with), so they
-			-- are its frame
+			-- are its frame. [FP_WINDOWS_FI] A window's trim's front is
+			-- its room side (build_hosted's it.zs)
 			local e = E.doc.ents[id].ints
-			local back = part and z * (math.floor(e.flip / 2) % 2 == 1 and -1 or 1) < 0
+			local back = part and z * (it.zs or
+					(math.floor(e.flip / 2) % 2 == 1 and -1 or 1)) < 0
 			local door = part and E.doc.ents[e.def].ints.kind == KIND.door
 			best, best_t = {kind = "instance", id = id, side = part == "trim" and
 					(back and "mat_trim_back" or "mat_trim") or part == "leaf" and
