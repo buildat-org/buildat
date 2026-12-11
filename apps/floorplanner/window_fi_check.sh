@@ -114,26 +114,15 @@ if sw != [("0", "1", "1")] * 2 + [("10000", "-1", "-1")] * 2:
 cam(1500 - 1000, 1500, 10000 - 1600, 30, 5)
 shot("room_angle")
 print("ok: casements open into the room: %s" % sw, flush=True)
-# [FP_WINDOWS_SASH] The open sash's corners in plan: none past the
-# opening's side unless in front of the casing (none into the jamb)
 d = step(r"fp_door: (window [^\n]*)", "event fp_door dump").group(1)
-cs = re.findall(r"corners \d+ (-?\d+) (-?\d+) (-?\d+) (-?\d+) ((?:-?\d+,-?\d+ ?)+)", d)
-if len(cs) != 4:
-    fail("no sash corners: %s" % d)
-for hw, zi, zs, td, pts in cs:
-    hw, zi, zs, td = int(hw), int(zi), int(zs), int(td)
-    for p in pts.split():
-        x, z = (int(v) for v in p.split(","))
-        if abs(x) > hw + 1 and (z - zi) * zs < td - 1:
-            fail("a sash corner in the jamb: %s (hw %d, wall face %d)" % (p, hw, zi))
-print("ok: sash corners clear of the jambs: %s" % cs, flush=True)
-# [FP_WINDOWS_OUTER] The outer sash's corners as it turns 0 to 90: none
-# out past the frame's outer face, none in a jamb as drawn
-# ([FP_WINDOWS_OUTER2]: its parts by depth)
+# [FP_WINDOWS_FRAME] Each sash's plan corners and edge midpoints (the
+# inner sash's flange and body, the outer sash) as it turns 0 to 90: none
+# out past the frame's outer face, none in the frame (its aperture and
+# lip), the lining or a casing
 def outer_clear(d, n):
     os_ = re.findall(r"outer \d+ (-?\d+) (-?\d+) jambs ((?:-?\d+,-?\d+,-?\d+,-?\d+ ?)+) pts ((?:-?\d+,-?\d+ ?)+)", d)
     if len(os_) != n:
-        fail("not %d outer sashes: %s" % (n, d))
+        fail("not %d windows' sash points: %s" % (n, d))
     for zi, zo, jambs, pts in os_:
         zi, zo = int(zi), int(zo)
         zs = 1 if zi > zo else -1
@@ -142,8 +131,8 @@ def outer_clear(d, n):
             x, z = (int(v) for v in p.split(","))
             if (z - zo) * zs < -1 or any(a + 1 < x < c - 1 and b + 1 < z < e - 1
                                          for a, b, c, e in js):
-                fail("an outer sash corner in the frame: %s (jambs %s)" % (p, jambs))
-    print("ok: outer sash corners clear of the frame: %s" % [j for _, _, j, _ in os_], flush=True)
+                fail("a sash point in the frame: %s (jambs %s)" % (p, jambs))
+    print("ok: sash points clear of the frame: %s" % [j for _, _, j, _ in os_], flush=True)
 outer_clear(d, 4)
 # [FP_WINDOWS_OUTER2] More at z 20000, shut: a casement inset 0 (its
 # sash partly in the frame), a double casement, a narrow casement and
