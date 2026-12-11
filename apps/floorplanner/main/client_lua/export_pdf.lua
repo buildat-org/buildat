@@ -2567,6 +2567,28 @@ local function index_page(c, pg)
 	c.fill_rgb(BLACK)
 	c.text(MARGIN + 5, pg.h - MARGIN - 5, job.subtitle, 5, BLACK, 0, HA_L, VA_T,
 			false, true)
+	-- [FP_FURNITURE_GLB] The imported models' licences, under it
+	local own, cc0, by = 0, 0, {}
+	for _, e in ipairs(E.doc.of_type("definition")) do
+		if (e.strs.model or "") ~= "" then
+			if e.ints.licence == 2 then
+				by[#by + 1] = e.strs.author ~= "" and e.strs.author or "(no author)"
+			elseif e.ints.licence == 1 then
+				cc0 = cc0 + 1
+			else
+				own = own + 1
+			end
+		end
+	end
+	local lic = {}
+	if own > 0 then lic[#lic + 1] = own .. " used by the uploader's right" end
+	if cc0 > 0 then lic[#lic + 1] = cc0 .. " CC0" end
+	if #by > 0 then lic[#lic + 1] = "CC-BY by " .. table.concat(by, ", ") end
+	if #lic > 0 then
+		c.text(MARGIN + 5, pg.h - MARGIN - 12, "Furniture models: " ..
+				table.concat(lic, "; "), 3, BLACK, 0, HA_L, VA_T)
+		log:info("fp pdf: models " .. table.concat(lic, "; "))
+	end
 	local top = LEGEND_TOP
 	-- ([FP_PDF_OVERVIEW] the overview's row first)
 	local ov = job.overview and 1 or 0

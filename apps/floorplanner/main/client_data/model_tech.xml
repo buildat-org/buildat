@@ -1,0 +1,11 @@
+<!-- An imported model's surfaces ([FP_FURNITURE_GLB]): palette_tech.xml's
+     passes with the model's texture and its own colours; see Palette.glsl's
+     MODEL -->
+<technique vs="main/Palette" ps="main/Palette" psdefines="MODEL">
+	<pass name="base" />
+	<pass name="litbase" psdefines="AMBIENT" />
+	<pass name="light" depthtest="equal" depthwrite="false" blend="add" />
+	<pass name="deferred" psdefines="DEFERRED" />
+	<pass name="depth" vs="Depth" ps="Depth" />
+	<pass name="shadow" vs="Shadow" ps="Shadow" />
+</technique>

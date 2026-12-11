@@ -615,6 +615,26 @@ function doc.upload_image(bytes, done)
 	image_uploads[#image_uploads + 1] = done or false
 	buildat.send_packet("fp:image", bytes)
 end
+-- [FP_FURNITURE_GLB] A GLB to the server, which reads it into a model
+-- file of the plan's (main.cpp's on_model) and sends that as a picture:
+-- doc.upload_model(bytes, done), done(error, file, tris, w, h, d), in order
+local model_uploads = {}
+function doc.upload_model(bytes, done)
+	model_uploads[#model_uploads + 1] = done or false
+	buildat.send_packet("fp:model", bytes)
+end
+buildat.sub_packet("fp:model_result", function(data)
+	local r = cereal.binary_input(data, {"object", {"error", "string"},
+			{"file", "string"}, {"tris", "int32_t"}, {"w", "int32_t"},
+			{"h", "int32_t"}, {"d", "int32_t"}})
+	local done = table.remove(model_uploads, 1)
+	if r.error ~= "" then
+		doc.notice("Model refused: " .. r.error, "error")
+	end
+	if done then
+		done(r.error, r.file, r.tris, r.w, r.h, r.d)
+	end
+end)
 buildat.sub_packet("fp:image_result", function(data)
 	local r = cereal.binary_input(data, {"object", {"error", "string"},
 			{"file", "string"}, {"w", "int32_t"}, {"h", "int32_t"},

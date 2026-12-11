@@ -169,7 +169,7 @@ struct Plan
 			}
 			m_images.push_back(n.name);
 			m_images_bytes += fs::file_size(dir+"/"+n.name);
-			if(material_image_name(n.name))
+			if(material_image_name(n.name) || model_file_name(n.name))
 				continue;
 			client_file::access(m_server, [&](client_file::Interface *i){
 				i->add_file_path("main/images/"+m_name+"/"+n.name, dir+"/"+n.name);
@@ -851,6 +851,11 @@ struct Plan
 		// [FP_IMAGE_MATERIAL] An entry's picture is none or one "fp:image"
 		// names (kept by any type, for a switch back), and a plan has
 		// MAX_IMAGE_MATERIALS image entries at most
+		// [FP_FURNITURE_GLB] A definition's model is none or one "fp:model"
+		// names
+		if(e.type == "definition" && !e.strs.at("model").empty() &&
+				!model_file_name(e.strs.at("model")))
+			return "Not a model a furniture piece can have";
 		if(e.type == "palette" && !e.strs.at("image").empty() &&
 				!material_image_name(e.strs.at("image")))
 			return "Not a picture an image material can have";

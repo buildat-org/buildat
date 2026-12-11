@@ -951,6 +951,9 @@ function M.palette_mats()
 	for _, m in pairs(M.image_mats) do
 		l[#l + 1] = m
 	end
+	for _, m in pairs(M.model_mats) do
+		l[#l + 1] = m
+	end
 	return l
 end
 local function image_texture(file)
@@ -999,6 +1002,97 @@ function M.image_materials()
 	end
 	M.image_mats, M.image_rows, M.image_key = mats, rows, table.concat(key, ",")
 end
+
+-- **Imported models** ([FP_FURNITURE_GLB]): a model file as the server
+-- sends it (doc.image_bytes, by file; main.cpp's glb::ModelFile), read
+-- once: M.model(file) is {w, h, d (its own size, mm), tris, list (its
+-- triangles, 12 numbers a vertex as tri() gathers, over a box of 1 a side
+-- about its middle), tex (its texture, or nil)}, nil until it is in or
+-- when it does not read. M.model_list() stretches it to a size;
+-- M.model_material() is an instance's material, palette.xml's cloned
+-- under the MODEL technique, its texture in TU_ENVIRONMENT and its room
+-- in ModelRoom.
+-- simplified: an instance's material is kept after the instance goes
+M.models, M.model_lists, M.model_mats = {}, {}, {}
+local MODEL_FILE = {"object", {"magic", "string"}, {"w", "int32_t"},
+	{"h", "int32_t"}, {"d", "int32_t"}, {"pos", {"array", "int16_t"}},
+	{"nrm", {"array", "int16_t"}}, {"uv", {"array", "int32_t"}},
+	{"col", {"array", "byte"}}, {"idx", {"array", "int32_t"}},
+	{"png", "string"}}
+local model_tech = magic.cache:GetResource("Technique", "main/model_tech.xml")
+function M.model(file)
+	local m = M.models[file]
+	if m == nil and doc.image_bytes[file] then
+		local ok, r = pcall(buildat.cereal_binary_input, doc.image_bytes[file],
+				MODEL_FILE)
+		m = false
+		if ok and r.magic == "fpmodel1" then
+			local P, N, U, C, list = r.pos, r.nrm, r.uv, r.col, {}
+			for k, i in ipairs(r.idx) do
+				local o, v, c = (k - 1) * 12, i * 3, i * 4
+				list[o + 1], list[o + 2], list[o + 3] = P[v + 1] / 65534,
+						P[v + 2] / 65534, P[v + 3] / 65534
+				list[o + 4], list[o + 5], list[o + 6] = N[v + 1] / 32767,
+						N[v + 2] / 32767, N[v + 3] / 32767
+				list[o + 7], list[o + 8], list[o + 9], list[o + 10] = C[c + 1] / 255,
+						C[c + 2] / 255, C[c + 3] / 255, C[c + 4] / 255
+				list[o + 11], list[o + 12] = U[i * 2 + 1] / 8192, U[i * 2 + 2] / 8192
+			end
+			local tex
+			if r.png ~= "" then
+				local img = magic.Image:new()
+				if magic.image_load_data(img, r.png, 1024) then
+					tex = magic.Texture2D:new()
+					tex:SetData(img)
+				end
+			end
+			m = {w = r.w, h = r.h, d = r.d, tris = #r.idx / 3, list = list, tex = tex}
+		else
+			log:warning("fp model " .. file .. ": does not read")
+		end
+		M.models[file] = m
+	end
+	return m or nil
+end
+-- Its triangles stretched to w, h, d mm about the middle (metres), the
+-- normals with it; kept by file and size, shared by its instances
+function M.model_list(file, m, w, h, d)
+	local key = file .. " " .. w .. " " .. h .. " " .. d
+	local l = M.model_lists[key]
+	if not l then
+		l = {}
+		local sx, sy, sz = W(w), W(h), W(d)
+		local src = m.list
+		for o = 0, #src - 12, 12 do
+			l[o + 1], l[o + 2], l[o + 3] = src[o + 1] * sx, src[o + 2] * sy,
+					src[o + 3] * sz
+			local nx, ny, nz = src[o + 4] / sx, src[o + 5] / sy, src[o + 6] / sz
+			local n = math.sqrt(nx * nx + ny * ny + nz * nz)
+			n = n > 0 and n or 1
+			l[o + 4], l[o + 5], l[o + 6] = nx / n, ny / n, nz / n
+			for k = 7, 12 do
+				l[o + k] = src[o + k]
+			end
+		end
+		M.model_lists[key] = l
+	end
+	return l
+end
+function M.model_material(id, m, occ)
+	local mat = M.model_mats[id]
+	if not mat then
+		mat = lit_material:Clone()
+		mat:SetTechnique(0, model_tech)
+		M.model_mats[id] = mat
+	end
+	if m.tex then
+		mat:SetTexture(magic.TU_ENVIRONMENT, m.tex)
+	end
+	mat:SetShaderParameter("ModelRoom", occ or 0)
+	return mat
+end
+-- A model's licence ([FP_FURNITURE_GLB], the definition's `licence`)
+M.LICENCES = {{"I have the right", 0}, {"CC0", 1}, {"CC-BY", 2}}
 
 -- The types' previews ([FP_TYPES]): a quad of each, a metre square, side
 -- by side in a scene of their own, drawn once into a texture PREVIEW_PX
@@ -4148,11 +4242,44 @@ local function build_props()
 		end
 		int_field(i.def, "Depth mm", "d", p.d)
 		if p.kind == KIND.furniture then
-			-- [FP_FURNITURE_PARAM] Another piece takes its size
-			panel.dropdown(props, "Piece", M.PIECES, p.piece, function(v)
-				local sz = geom.FURNITURE_SIZE[v + 1]
-				set(i.def, {ints = {piece = v, w = sz[1], h = sz[2], d = sz[3]}})
-			end)
+			-- [FP_FURNITURE_GLB] An imported model in place of the piece's
+			-- boxes, stretched to the sizes: its own size by a button, its
+			-- licence and author
+			local ds = doc.ents[i.def].strs
+			local file = ds.model or ""
+			if file == "" then
+				-- [FP_FURNITURE_PARAM] Another piece takes its size
+				panel.dropdown(props, "Piece", M.PIECES, p.piece, function(v)
+					local sz = geom.FURNITURE_SIZE[v + 1]
+					set(i.def, {ints = {piece = v, w = sz[1], h = sz[2], d = sz[3]}})
+				end)
+			else
+				local m = M.model(file)
+				panel.label(props, m and ("Model: " .. m.tris .. " triangles, " ..
+						m.w .. " x " .. m.h .. " x " .. m.d .. " mm") or
+						"Model: loading")
+				if m and not panel.view_only then
+					panel.button(props, "Model's own size", function()
+						set(i.def, {ints = {w = m.w, h = m.h, d = m.d}})
+					end)
+				end
+				panel.dropdown(props, "Licence", M.LICENCES, p.licence, function(v)
+					set(i.def, {ints = {licence = v}})
+				end)
+				if p.licence == 2 or (ds.author or "") ~= "" then
+					panel.field(props, "Author", ds.author or "", function(t)
+						set(i.def, {strs = {author = t}})
+					end)
+				end
+			end
+			if not panel.view_only then
+				panel.button(props, file == "" and "Import model..." or
+						"Replace model...", function()
+					S.model_pick = {def = i.def}
+					buildat.pick_file(".glb")
+				end)
+				panel.label(props, "A GLB; everyone in the plan gets the model")
+			end
 		end
 		if p.kind == KIND.curtain then
 			-- [FP_CURTAIN] How it hangs, everybody's as a door's open is
@@ -9279,6 +9406,25 @@ function M.update(dt)
 			end
 		end
 	end
+	-- [FP_FURNITURE_GLB] The GLB "Import model..." picked, to the server
+	-- and then on its definition, which keeps its size (fit to it)
+	if S.model_pick then
+		local name, data = buildat.picked_file()
+		if name or data then
+			local id = S.model_pick.def
+			S.model_pick = nil
+			if name then
+				doc.notice("Reading the model " .. name .. "...")
+				doc.upload_model(data, function(err, file, tris, w, h, d)
+					if err == "" and doc.ents[id] then
+						log:info(string.format("fp model: %s on %d, %d triangles, " ..
+								"%d x %d x %d mm", file, id, tris, w, h, d))
+						send({{op = "set", ent = {id = id, strs = {model = file}}}})
+					end
+				end)
+			end
+		end
+	end
 	if M.probe_what then
 		M.probe_frame()
 	end
@@ -9655,8 +9801,11 @@ function M.start(d)
 			local p = doc.ents[e.ints.def].ints
 			local it = E.inst_data[e.id]
 			if p.kind == KIND.furniture and it then
-				log:info(string.format("fp_furniture: %d piece %d parts %d lines %d",
-						e.id, p.piece, #it.parts, #it.outlines))
+				local m = M.model(doc.ents[e.ints.def].strs.model or "")
+				log:info(string.format("fp_furniture: %d piece %d parts %d lines %d%s",
+						e.id, p.piece, #it.parts, #it.outlines, m and
+						(" model " .. m.tris .. " tex " .. (m.tex and m.tex.width or 0))
+						or ""))
 			end
 		end
 		log:info("fp_furniture: end")
