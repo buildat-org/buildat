@@ -497,7 +497,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		// a sloped flashing under the window outside.
 		{"frame_depth", 20, 1000, 170},
 		{"inset", 0, 1000, 0},
-		{"sill_board", 0, 100, 20},
+		{"sill_board", 0, 100, 0},
 		{"trim_out", 0, 500, 95},
 		{"trim_out_depth", 0, 200, 22},
 		{"leaf", 0, 2, 0},       // door: single, double; window: fixed, casement, double casement
