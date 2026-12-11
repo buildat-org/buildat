@@ -420,6 +420,11 @@ local function build_hosted(id, it, def, e, geometry, commit)
 		local plus = room_at(it.x + f.nx * off, it.z + f.nz * off)
 		local minus = room_at(it.x - f.nx * off, it.z - f.nz * off)
 		zs = plus and not minus and 1 or minus and not plus and -1 or sign
+		-- [FP_WINDOWS_SASH] Sashes open into the room (user: every Finnish
+		-- window does); with a room on one side, Other side means outward
+		if not plus ~= not minus then
+			sign = sign * zs
+		end
 		z_in = zs > 0 and f.lo or -f.ro
 		-- simplified: the frame is kept inside the wall (an inset or a
 		-- frame deeper than the wall drawn as deep as the wall has room for)
@@ -437,6 +442,7 @@ local function build_hosted(id, it, def, e, geometry, commit)
 		front = zs
 	end
 	it.zs = window and zs or nil
+	it.swing = window and sign or nil
 	local trim_cols = {[front] = row(def.mat_trim ~= 0 and def.mat_trim or def.mat),
 			[-front] = row(def.mat_trim_back ~= 0 and def.mat_trim_back or def.mat)}
 

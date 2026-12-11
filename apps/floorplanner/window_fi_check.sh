@@ -10,7 +10,8 @@
 # face: the casings on four sides in the room side's trim colour,
 # the outer boards and the flashing outside, at points the client
 # projects.
-# Shots (KEEP_TMP=1 keeps them): {case,fixed}_{in,out}{,_angle}.png
+# Then the same with a room on -Z: the sashes swing into it.
+# Shots (KEEP_TMP=1 keeps them): {case,fixed}_{in,out}{,_angle}.png, room_angle.png
 #   apps/floorplanner/window_fi_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -101,6 +102,17 @@ want = {"case in": ["Blue", "Blue"], "case out": ["Green", "Yellow"],
 if got != want:
     fail("drawn: %s" % got)
 print("ok: casings inside, boards and flashings outside: %s" % got, flush=True)
+# [FP_WINDOWS_SASH] The same windows at z 10000 with a room on -Z: the
+# sashes swing into the room (-Z), the room-less ones to +Z as before
+if step(r"fp_door: made (\S*)", "event fp_door windows room").group(1):
+    fail("the room fixture: " + text()[-300:])
+d = step(r"fp_door: (window [^\n]*)", "sync 5000", "event fp_door dump").group(1)
+sw = sorted(re.findall(r"z (-?\d+) room (-?\d+) swing (-?\d+)", d))
+if sw != [("0", "1", "1")] * 2 + [("10000", "-1", "-1")] * 2:
+    fail("swing by room: %s" % d)
+cam(1500 - 1000, 1500, 10000 - 1600, 30, 5)
+shot("room_angle")
+print("ok: casements open into the room: %s" % sw, flush=True)
 # The fixed window picked by its casing, its frame and outer trim fields
 # unfolded (panel.png)
 cam(4500, 1400, 4000, 180, 0)

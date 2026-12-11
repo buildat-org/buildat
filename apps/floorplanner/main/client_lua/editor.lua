@@ -9917,10 +9917,13 @@ function M.start(d)
 	-- ([FP_WINDOWS_FI]) as make but the wall 300 thick and its windows
 	-- instead: a casement (frame Grey, trims Blue to +Z and Green to -Z,
 	-- flashing Yellow, inset 40) at 1500 open 45 degrees, a fixed one
-	-- (frame Red, its defaults) at 4500, both 1000 x 1000 at sill 900
+	-- (frame Red, its defaults) at 4500, both 1000 x 1000 at sill 900;
+	-- "windows room" ([FP_WINDOWS_SASH]) the same at z 10000 with a room
+	-- on its -Z side
 	magic.SubscribeToEvent("command_seq:fp_door", function(_, d)
 		local what = d:GetString("Param")
-		local windows = what == "windows"
+		local windows = what == "windows" or what == "windows room"
+		local with_room = what == "windows room"
 		if windows then
 			what = "make"
 		end
@@ -9928,7 +9931,7 @@ function M.start(d)
 		if ox then
 			what = "make"
 		end
-		ox, oz = tonumber(ox) or 0, tonumber(oz) or 0
+		ox, oz = tonumber(ox) or 0, tonumber(oz) or (with_room and 10000 or 0)
 		local function name(id)
 			local p = doc.ents[id or 0]
 			return p and p.strs.name or "-"
@@ -9972,6 +9975,14 @@ function M.start(d)
 				list[7] = {id = doc.placeholder(), type = "instance", ints = {def = fd,
 						host = w, along = 4500, sill = 900}}
 				list[8] = nil
+				if with_room then
+					local c, d = doc.placeholder(), doc.placeholder()
+					list[8] = {id = c, type = "node", ints = {x = ox + 6000, z = oz - 3000}}
+					list[9] = {id = d, type = "node", ints = {x = ox, z = oz - 3000}}
+					list[10] = {id = doc.placeholder(), type = "room", ints = {
+							mat_floor = ent[1], mat_ceiling = ent[1]},
+							strs = {name = "Room"}, lists = {nodes = {a, b, c, d}}}
+				end
 			end
 			for _, op in ipairs(list) do
 				ops[#ops + 1] = {op = "create", ent = op}
@@ -9993,6 +10004,12 @@ function M.start(d)
 							.. "trim %s trim_back %s", p.kind == KIND.door and "door" or
 							"window", e.id, name(p.mat), name(p.mat_leaf),
 							name(p.mat_leaf_back), name(p.mat_trim), name(p.mat_trim_back))
+					local it = E.inst_data[e.id]
+					if it and it.swing then
+						out[#out + 1] = string.format("sash %d z %d room %d swing %d", e.id,
+								e.ints.host and doc.ents[doc.ents[e.ints.host].ints.a].ints.z or 0,
+								it.zs, it.swing)
+					end
 				end
 			end
 			for _, e in ipairs(of_type("wall")) do
