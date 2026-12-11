@@ -433,15 +433,13 @@ local function build_hosted(id, it, def, e, geometry, commit)
 		fd = math.max(1, math.min(def.frame_depth, thick - inset))
 		zf_in = z_in - zs * inset
 		zf_out = zf_in - zs * fd
-		sd = math.max(math.min(20, fd), fd - 30)
 		-- [FP_WINDOWS_SASH] the sash's room face sp in front of the
 		-- frame's, 2 proud of the casing's (an inward-opening rebated sash
-		-- lapping the frame), its back sd into the frame as before, so the
-		-- sash is sd + sp deep and never floats off the frame.
-		-- simplified: the sash turns about its room face's corner, so an
-		-- open sash's back corner passes into the jamb (hidden in the
-		-- frame or the lining); real hinges sit out from the face
+		-- lapping the frame), SASH_D deep in all, its back sd into the
+		-- frame (at least touching the frame's face).
+		-- simplified: a 2+1 window drawn as its inner sash only
 		sp = inset + math.max(0, def.trim_depth) + 2
+		sd = math.min(fd, math.max(0, E.SASH_D - sp))
 		-- A window's trim is the room side's (mat_trim) and the outside's
 		-- (mat_trim_back), a door's the swing's front and back
 		front = zs
@@ -608,9 +606,10 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	for _, lf in ipairs(leaves) do
 		local lg, node = part()
 		local yaw = f.yaw - lf.dir * sign * angle
-		-- [FP_WINDOWS_FI] A sash's hinge is on its face the sash swings to,
-		-- the sash sd deep from it the other way
-		local hzl = window and (sign == zs and zf_in + zs * sp or zf_in - zs * sd) or 0
+		-- [FP_WINDOWS_SASH] A sash turns about its corner on the side away
+		-- from its swing (the back outer corner of one opening in, so it
+		-- clears the jamb), the sash sd + sp deep from it
+		local hzl = window and (sign == zs and zf_in - zs * sd or zf_in + zs * sp) or 0
 		local hx, _, hz = geom.rot(lf.x, 0, hzl, 0, f.yaw, 0)
 		node.position = magic.Vector3(W(ox + hx), 0, W(oz + hz))
 		node.rotation = magic.Quaternion(0, yaw, 0)
@@ -620,7 +619,7 @@ local function build_hosted(id, it, def, e, geometry, commit)
 		end
 		local za, zb = -LEAF_T / 2, LEAF_T / 2
 		if window then
-			za, zb = math.min(0, -sign * (sd + sp)), math.max(0, -sign * (sd + sp))
+			za, zb = math.min(0, sign * (sd + sp)), math.max(0, sign * (sd + sp))
 		end
 		it.leaves[#it.leaves + 1] = {x = W(ox + hx), z = W(oz + hz), yaw = yaw,
 				lo = {W(x0), W(y0), W(za)}, hi = {W(x1), W(y1), W(zb)}}

@@ -76,9 +76,9 @@ local HOSTED = {
 }
 -- A door leaf's thickness and the gap round it, and a window's frame
 local LEAF_T, LEAF_GAP, FRAME_W = 40, 4, 50
--- [FP_WINDOWS_SASH] A window's sash: its face SASH_W wide, SASH_LAP of
+-- [FP_WINDOWS_SASH] A window's sash: SASH_D deep, its face SASH_W wide, SASH_LAP of
 -- the frame visible beyond it; the glass GLASS_IN in from the opening
-local SASH_W, SASH_LAP = 60, 10
+local SASH_W, SASH_LAP, SASH_D = 60, 10, 55
 local GLASS_IN = SASH_W + SASH_LAP
 
 -- **What the editor's files share besides S** ([FP_EDITOR_MODULES]):
@@ -1686,7 +1686,7 @@ end
 
 -- The rebuild ([FP_EDITOR_MODULES]): what it reads of this file
 E.FRAME_W, E.IMAGE_MATERIALS, E.KIND, E.LEAF_GAP = FRAME_W, IMAGE_MATERIALS, KIND, LEAF_GAP
-E.SASH_W, E.SASH_LAP, E.GLASS_IN = SASH_W, SASH_LAP, GLASS_IN
+E.SASH_W, E.SASH_LAP, E.GLASS_IN, E.SASH_D = SASH_W, SASH_LAP, GLASS_IN, SASH_D
 E.LEAF_T, E.M, E.S, E.TRI_LISTS = LEAF_T, M, S, TRI_LISTS
 E.UNLIT, E.UP, E.V3, E.W = UNLIT, UP, V3, W
 E.WHITE, E.box_geometry, E.build_room_data, E.caps_node = WHITE, box_geometry, build_room_data, caps_node
