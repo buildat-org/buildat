@@ -3790,6 +3790,7 @@ struct Module: public interface::Module
 		}
 		agents_tick(event.dtime);
 		poll_model_jobs(event.dtime);
+		age_model_parts(event.dtime);
 		m_editing_timer += event.dtime;
 		if(m_editing_timer >= 5.0f){
 			m_editing_timer = 0;
@@ -4542,12 +4543,15 @@ struct Module: public interface::Module
 	};
 	sv_<ModelJob> m_model_jobs;
 	// [FP_GLB_COMPAT] The uploads being gathered, by peer: its plan, the
-	// total and the bytes so far. At most 2 at once (the jobs' count)
+	// total and the bytes so far, the seconds since its last piece. At
+	// most 2 at once (the jobs' count), one an account; one with no piece
+	// for 30 s is dropped (age_model_parts())
 	struct ModelParts
 	{
-		ss_ plan;
+		ss_ plan, account;
 		size_t total = 0;
 		ss_ data;
+		float idle = 0;
 	};
 	std::map<network::PeerId, ModelParts> m_model_parts;
 	static const size_t MODEL_PIECE = 16 * 1024 * 1024;
@@ -4590,6 +4594,10 @@ struct Module: public interface::Module
 			r.error = "Too many models; slow down";
 		else if(offset == 0 && m_model_parts.size() - (it != m_model_parts.end()) >= 2)
 			r.error = "The server is reading other models; try again in a moment";
+		else if(offset == 0)
+			for(const auto &pair : m_model_parts)
+				if(pair.first != peer && pair.second.account == m_peers[peer].name)
+					r.error = "Still sending your last model";
 		if(!r.error.empty()){
 			if(it != m_model_parts.end())
 				m_model_parts.erase(it);
@@ -4599,11 +4607,12 @@ struct Module: public interface::Module
 			ModelParts &p = m_model_parts[peer];
 			p = ModelParts();
 			p.plan = plan->m_name;
+			p.account = m_peers[peer].name;
 			p.total = total;
-			p.data.reserve(total);
 			it = m_model_parts.find(peer);
 		}
 		it->second.data.append(d, 8, piece);
+		it->second.idle = 0;
 		if(it->second.data.size() < total)
 			return;
 		const ss_ data = std::move(it->second.data);
@@ -4639,6 +4648,24 @@ struct Module: public interface::Module
 			m_model_jobs.back().max_tris = max_tris;
 		}
 		return why;
+	}
+
+	// The uploads with no piece for 30 s dropped (m_model_parts)
+	void age_model_parts(float dtime)
+	{
+		for(auto it = m_model_parts.begin(); it != m_model_parts.end();){
+			it->second.idle += dtime;
+			if(it->second.idle < 30){
+				++it;
+				continue;
+			}
+			ModelResult r;
+			r.error = "The model's upload stopped";
+			const network::PeerId peer = it->first;
+			it = m_model_parts.erase(it);
+			if(m_peers.count(peer))
+				model_answer(peer, r);
+		}
 	}
 
 #ifdef __linux__
