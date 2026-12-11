@@ -379,14 +379,15 @@ function M.blinds_through(id)
 	return 1 - (1 - M.BLIND_THROUGH) * M.blinds_amount(id) / 1000
 end
 
--- [FP_WINDOWS_OUTER] A 2+1 window's outer sash: its depth, its outer face
--- in from the frame's
-local OUTER_D, OUTER_GAP = 40, 5
--- [FP_WINDOWS_OUTER2] Its stiles and rails 60 % of the inner sash's face,
--- its glass the inner glass's size and place; the frame behind the inner
--- sash OUTER_FW wide (its clear opening larger), so the outer sash fits
--- in it a few mm clear
-local OUTER_SW, OUTER_FW = 36, 30
+-- [FP_WINDOWS_FRAME] A window's frame: one profile all round, WIN_FW wide
+-- through its depth (a constant aperture), and at its outer end a lip
+-- LIP_W more, LIP_D deep, that the outer sash shuts against. The inner
+-- sash: a room-side flange (the 60 mm face) on the frame's room face, its
+-- sealing surface, and behind it a body SASH_IN narrower all round, in the
+-- aperture 4 clear of it. The outer sash ([FP_WINDOWS_OUTER]) the body's
+-- size in plan (36 mm members, 60 % of the inner face), OUTER_D deep, its
+-- glass the inner glass's size and place ([FP_WINDOWS_OUTER2])
+local WIN_FW, LIP_W, LIP_D, OUTER_D, SASH_IN, OUTER_LAG = 30, 20, 10, 40, 24, 10
 
 -- A door's or window's parts, in the frame of the wall at its centre: X
 -- along the wall, Y up from the floor, Z to the wall's left
@@ -538,93 +539,50 @@ local function build_hosted(id, it, def, e, geometry, commit)
 			B(g, -hw, y1, z0, hw, y1 + t, z1, col)
 		end
 	end
-	-- A window's frame in the opening
+	-- A window's frame in the opening ([FP_WINDOWS_FRAME]); no lip on an
+	-- outward window, whose sash's flange seals on the frame's outer face
 	local blind, down
-	-- [FP_WINDOWS_OUTER2] A sash that swings in carries the outer sash of
-	-- a 2+1 window (simplified: one leaf, as the two open together),
-	-- OUTER_D deep, d_in to d_out behind the hinge, its outer face
-	-- OUTER_GAP in from the frame's, from ua to ue along the leaf from its
-	-- hinge. Turning, a point d behind the hinge and u along sweeps out to
-	-- sqrt(u^2 + d^2) along before it is in front of the frame, so the far
-	-- jamb is thinner still (ofw[far], at least 8; then the outer sash
-	-- shorter) and in the inner sash's depth only its lap (the rebate the
-	-- inner sash sits in); a double casement's ends short of the middle, a
-	-- fixed window's full.
-	-- The front band rd deep: the inner sash's depth, at least a 10 deep
-	-- stop behind a sash wholly in front of the frame, so that a shut
-	-- window has no slit beside its sash
-	local d_back, d_in, d_out, ua, ue = sd + sp, 0, 0, 0, 0
-	local rd = window and math.min(fd, math.max(sd, 10)) or 0
-	local ofw, rfw, ofw_y = {[-1] = FRAME_W, [1] = FRAME_W},
-			{[-1] = FRAME_W, [1] = FRAME_W}, FRAME_W
-	if window and sign == zs then
-		local inner = math.max(2, hw - math.min(lap, hw / 4))
-		local lw = def.leaf == 2 and inner or 2 * inner
-		d_out = sp + fd - OUTER_GAP
-		d_in = d_out - OUTER_D
-		ua = E.SASH_W - OUTER_SW
-		ue = lw - ua
-		local function sq(v)
-			return v > 0 and math.sqrt(v) or 0
-		end
-		local far = def.leaf == 2 and lw - 2 or hw + inner
-		if def.leaf == 2 then
-			ue = math.min(ue, sq(far * far - d_out * d_out))
-		elseif def.leaf == 1 then
-			ue = math.min(ue, sq((far - 10) ^ 2 - d_out * d_out + (sp + rd) ^ 2),
-					sq((lw - 1) ^ 2 - d_out * d_out + sp * sp))
-		end
-		if d_in - d_back < 20 or ue - ua < 4 * E.SASH_W or
-				y1 - y0 - 2 * lap < 4 * E.SASH_W then
-			d_in, d_out = sp + fd, 0
-		else
-			ofw = {[-1] = OUTER_FW, [1] = OUTER_FW}
-			ofw_y = OUTER_FW
-			if def.leaf == 1 then
-				local s = e.flip % 2 == 1 and -1 or 1
-				ofw[s] = math.max(8, math.min(OUTER_FW, math.floor(far - 2 -
-						math.sqrt(ue * ue + d_out * d_out - (sp + rd) ^ 2))))
-				rfw[s] = hw - inner
-			end
-		end
-	end
 	if window then
-		-- The frame: in the front band (rd) and behind it
 		local jambs = {}
-		local function frame(z0, z1, fl, fr, fy)
-			if z0 == z1 then
-				return
-			end
+		local function frame(z0, z1, fw)
 			local za, zb = math.min(z0, z1), math.max(z0, z1)
-			B(g, -hw, y0, za, -hw + fl, y1, zb, frame_col)
-			B(g, hw - fr, y0, za, hw, y1, zb, frame_col)
-			B(g, -hw + fl, y0, za, hw - fr, y0 + fy, zb, frame_col)
-			B(g, -hw + fl, y1 - fy, za, hw - fr, y1, zb, frame_col)
-			jambs[#jambs + 1] = {-hw, za, -hw + fl, zb}
-			jambs[#jambs + 1] = {hw - fr, za, hw, zb}
+			B(g, -hw, y0, za, -hw + fw, y1, zb, frame_col)
+			B(g, hw - fw, y0, za, hw, y1, zb, frame_col)
+			B(g, -hw + fw, y0, za, hw - fw, y0 + fw, zb, frame_col)
+			B(g, -hw + fw, y1 - fw, za, hw - fw, y1, zb, frame_col)
+			jambs[#jambs + 1] = {-hw, za, -hw + fw, zb}
+			jambs[#jambs + 1] = {hw - fw, za, hw, zb}
 		end
-		local zm = zf_in - zs * rd
-		frame(zf_in, zm, rfw[-1], rfw[1], FRAME_W)
-		frame(zm, zf_out, ofw[-1], ofw[1], ofw_y)
-		it.outer_pts = nil
-		if d_out > 0 then
-			it.outer_pts = {hw = hw, zf_in = zf_in, zf_out = zf_out, jambs = jambs}
+		frame(zf_in, zf_out, WIN_FW)
+		if sign == zs then
+			frame(zf_out + zs * math.min(LIP_D, fd), zf_out, WIN_FW + LIP_W)
 		end
-		local fw = FRAME_W
+		-- For a check: the frame, the lining and the casings in plan, and
+		-- the sashes' parts (the leaves add them)
+		local function plan(xa, za, xb, zb)
+			jambs[#jambs + 1] = {xa, math.min(za, zb), xb, math.max(za, zb)}
+			jambs[#jambs + 1] = {-xb, math.min(za, zb), -xa, math.max(za, zb)}
+		end
+		if inset > 0 then
+			plan(-hw, z_in, -hw + 12, zf_in)
+		end
+		if t > 0 and td > 0 then
+			plan(-hw - t, z_in, -hw, z_in + zs * td)
+		end
+		it.sash_plan = {zf_in = zf_in, zf_out = zf_out, jambs = jambs, inward = sign == zs,
+				open = def.leaf == 0 and 0 or open_amount(id) / 1000 * 90}
 		-- **Its blind** (user, 2026-10-02): a venetian blind almost shut,
-		-- down from the top of the glass as far as it is drawn, between the
-		-- inner and outer sashes ([FP_WINDOWS_FI]: was on the room's
-		-- side): slats a little apart, each a
-		-- little out from the next, under a head rail, in the frame's
-		-- colour. The sun comes through the gaps as the shadow map has
-		-- them, a patch of dots (user: fine as it is); the worked out
-		-- light goes by BLIND_THROUGH.
-		-- On the room side of a sash that swings out; one that swings in
-		-- carries it on its leaf ([FP_WINDOWS_OUTER]), between the sashes
+		-- down from the top of the glass as far as it is drawn: slats a
+		-- little apart, each a little out from the next, under a head rail,
+		-- in the frame's colour. The sun comes through the gaps as the
+		-- shadow map has them, a patch of dots (user: fine as it is); the
+		-- worked out light goes by BLIND_THROUGH. Between the sashes, on
+		-- the inner sash's back ([FP_WINDOWS_FI], [FP_WINDOWS_FRAME]);
+		-- on the room side of a sash that swings out
 		down = M.blinds_amount(id) / 1000
 		blind = function(g, xa, xb, zc)
-			local top = y1 - fw
-			local bottom = top - (top - (y0 + fw)) * down
+			local top = y1 - FRAME_W
+			local bottom = top - (top - (y0 + FRAME_W)) * down
 			B(g, xa, top - 30, zc - 6, xb, top, zc + 6, frame_col)
 			local PITCH, SLAT = 25, 23
 			local k = 0
@@ -638,7 +596,7 @@ local function build_hosted(id, it, def, e, geometry, commit)
 			end
 		end
 		if sign ~= zs and down > 0 then
-			blind(g, -hw + fw, hw - fw, zf_in + zs * (sp + 15))
+			blind(g, -hw + FRAME_W, hw - FRAME_W, zf_in + zs * 10)
 		end
 	end
 	commit(g, lit_material)
@@ -648,13 +606,12 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	local angle = open_amount(id) / 1000 * 90
 	local right = e.flip % 2 == 1
 	local leaves = {}
+	local inner = math.max(2, hw - math.min(lap, hw / 4))
 	if window and def.leaf == 2 then
 		-- Double casement (user): two sashes meeting in the middle
-		local inner = math.max(2, hw - math.min(lap, hw / 4))
 		leaves[1] = {x = -inner, w = inner, dir = 1}
 		leaves[2] = {x = inner, w = inner, dir = -1}
 	elseif window then
-		local inner = math.max(2, hw - math.min(lap, hw / 4))
 		leaves[1] = {x = right and inner or -inner, w = 2 * inner,
 				dir = right and -1 or 1}
 	elseif def.leaf == 1 then
@@ -672,106 +629,143 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	-- frame, and the hinge and the turn that frame is at, in the layout's
 	-- metres as the picking ray is (ray_instance)
 	it.leaves = {}
-	it.sash_pts = nil
 	for _, lf in ipairs(leaves) do
-		local lg, node = part()
-		local yaw = f.yaw - lf.dir * sign * angle
-		-- [FP_WINDOWS_SASH] A sash turns about its outer corner on the face
-		-- it swings to (the room face of one opening in), so its other
-		-- face's corner swings in towards the glass, clear of the jamb;
-		-- the sash sd + sp deep from it the other way
-		local hzl = window and (sign == zs and zf_in + zs * sp or zf_in - zs * sd) or 0
-		local hx, _, hz = geom.rot(lf.x, 0, hzl, 0, f.yaw, 0)
-		node.position = magic.Vector3(W(ox + hx), 0, W(oz + hz))
-		node.rotation = magic.Quaternion(0, yaw, 0)
-		local x0, x1 = 0, lf.dir * lf.w
-		if x1 < x0 then
-			x0, x1 = x1, x0
+		-- A leaf's node at its hinge, x along the wall and zl across it,
+		-- turned a degrees
+		local function hinge(x, zl, a)
+			local lg, node = part()
+			local hx, _, hz = geom.rot(x, 0, zl, 0, f.yaw, 0)
+			local yaw = f.yaw - lf.dir * sign * a
+			node.position = magic.Vector3(W(ox + hx), 0, W(oz + hz))
+			node.rotation = magic.Quaternion(0, yaw, 0)
+			return lg, node, {x = W(ox + hx), z = W(oz + hz), yaw = yaw, turn = a}
 		end
-		-- [FP_WINDOWS_OUTER] The blind between the sashes
-		if window and sign == zs and down > 0 and d_in - d_back >= 20 then
-			local xa, xb = lf.dir * ua, lf.dir * ue
-			blind(lg, math.min(xa, xb), math.max(xa, xb), -sign * (d_back + d_in) / 2)
+		-- Its pick box: u along it from the hinge, d deep away from the swing
+		local function pickable(pk, ua, ub, ya, yb, d)
+			local xa, xb = lf.dir * ua, lf.dir * ub
+			pk.lo = {W(math.min(xa, xb)), W(ya), W(math.min(0, -sign * d))}
+			pk.hi = {W(math.max(xa, xb)), W(yb), W(math.max(0, -sign * d))}
+			it.leaves[#it.leaves + 1] = pk
 		end
-		local za, zb = -LEAF_T / 2, LEAF_T / 2
 		if window then
-			local d = math.max(d_back, d_out)
-			za, zb = math.min(0, -sign * d), math.max(0, -sign * d)
-		end
-		it.leaves[#it.leaves + 1] = {x = W(ox + hx), z = W(oz + hz), yaw = yaw,
-				lo = {W(x0), W(y0), W(za)}, hi = {W(x1), W(y1), W(zb)}}
-		if window then
-			-- a small window's sash narrower, so that nothing turns inside out
+			-- [FP_WINDOWS_SASH] A sash turns about its outer corner on the face
+			-- it swings to (the room face of one opening in), so its other
+			-- face's corners swing away from the jamb.
+			-- [FP_WINDOWS_FRAME] The inner sash: its flange sp deep in front
+			-- of the frame's room face, its body sd behind; one swinging out
+			-- the same on the frame's outer face. Its glass at the frame's
+			-- face ([FP_WINDOWS_SASH], user)
 			local yl = math.min(lap, (y1 - y0) / 4)
 			local ya, yb = y0 + yl, y1 - yl
-			local sw = math.max(0, math.min(E.SASH_W, (x1 - x0) / 2 - 1, (yb - ya) / 2 - 1))
-			B(lg, x0, ya, za, x0 + sw, yb, zb, frame_col)
-			B(lg, x1 - sw, ya, za, x1, yb, zb, frame_col)
-			B(lg, x0 + sw, ya, za, x1 - sw, ya + sw, zb, frame_col)
-			B(lg, x0 + sw, yb - sw, za, x1 - sw, yb, zb, frame_col)
-			-- The outer sash: stiles and a head rail as the inner sash's,
-			-- the bottom rail metal (the flashing's) with its top sloping
-			-- out and down 12, so the glass sheds onto the flashing
-			local oa, ob, ox0, ox1, oy0, oy1, osw
-			if d_out > 0 then
-				oa, ob = math.min(-sign * d_in, -sign * d_out), math.max(-sign * d_in, -sign * d_out)
-				ox0, ox1 = math.min(lf.dir * ua, lf.dir * ue), math.max(lf.dir * ua, lf.dir * ue)
-				osw = OUTER_SW
-				oy0, oy1 = ya + sw - osw, yb - sw + osw
-				B(lg, ox0, oy0, oa, ox0 + osw, oy1, ob, frame_col)
-				B(lg, ox1 - osw, oy0, oa, ox1, oy1, ob, frame_col)
-				B(lg, ox0 + osw, oy1 - osw, oa, ox1 - osw, oy1, ob, frame_col)
-				local metal = def.mat_flashing ~= 0 and row(def.mat_flashing) or frame_col
-				local yr = oy0 + osw - 12
-				B(lg, ox0 + osw, oy0, oa, ox1 - osw, yr, ob, metal)
-				local function V(x, d, y)
-					return V3(W(x), W(y), W(-sign * d))
-				end
-				local a, b = V(ox0 + osw, d_in, yr + 12), V(ox1 - osw, d_in, yr + 12)
-				local c, d = V(ox1 - osw, d_out, yr), V(ox0 + osw, d_out, yr)
-				tri(lg, a, b, c, UP, metal)
-				tri(lg, a, c, d, UP, metal)
-				local a2, b2 = V(ox0 + osw, d_in, yr), V(ox1 - osw, d_in, yr)
-				tri(lg, a, b, b2, V3(0, 0, sign), metal)
-				tri(lg, a, b2, a2, V3(0, 0, sign), metal)
-				for _, x in ipairs({ox0 + osw, ox1 - osw}) do
-					for _, nx in ipairs({1, -1}) do
-						tri(lg, V(x, d_in, yr + 12), V(x, d_out, yr), V(x, d_in, yr),
-								V3(nx, 0, 0), metal)
-					end
-				end
-				-- Its corners in plan as it turns 0 to 90 (a fixed one shut),
-				-- for a check
-				for a = 0, def.leaf == 0 and 0 or 90, 5 do
-					for _, c in ipairs({{ua, d_in}, {ue, d_in}, {ua, d_out}, {ue, d_out},
-							{ua, (d_in + d_out) / 2}, {ue, (d_in + d_out) / 2}}) do
-						local rx, _, rz = geom.rot(lf.dir * c[1], 0, -sign * c[2], 0,
-								-lf.dir * sign * a, 0)
-						table.insert(it.outer_pts, {lf.x + rx, hzl + rz})
-					end
-				end
-			end
-			commit(lg, lit_material)
+			local sw = math.max(0, math.min(E.SASH_W, lf.w / 2 - 1, (yb - ya) / 2 - 1))
+			local bw = sw - SASH_IN
+			local out = sign ~= zs
+			local hzl = out and zf_out - zs * sp or zf_in + zs * sp
+			local lg, node, pk = hinge(lf.x, hzl, angle)
 			local gg, gnode = part()
 			gnode.position = node.position
 			gnode.rotation = node.rotation
-			if d_out > 0 then
-				local d = -sign * (d_out - 12)
-				B(gg, ox0 + osw, oy0 + osw - 8, d - 2, ox1 - osw, oy1 - osw, d + 2, glass_col)
+			-- For a check: a part's plan, u0..u1 along from its hinge at x,
+			-- zl (the wall's mm), d0..d1 deep, turning lag degrees less
+			local function plan(name, x, zl, u0, u1, d0, d1, lag)
+				table.insert(it.sash_plan, {name, x, zl, lf.dir, sign, u0, u1, d0, d1, lag})
 			end
-			-- [FP_WINDOWS_SASH] the glass at the frame's room face (user),
-			-- behind the sash's proud face
-			local gt = math.min(4, (zb - za) / 2)
-			local zc = math.max(za + gt, math.min(zb - gt, zf_in - hzl))
-			B(gg, x0 + sw, ya + sw, zc - gt, x1 - sw, yb - sw, zc + gt, glass_col)
-			-- Its corners in plan, in the wall's mm, for a check
-			it.sash_pts = it.sash_pts or {hw = hw, z_in = z_in, zs = zs, td = td}
-			for _, c in ipairs({{x0, za}, {x1, za}, {x0, zb}, {x1, zb}}) do
-				local rx, _, rz = geom.rot(c[1], 0, c[2], 0, -lf.dir * sign * angle, 0)
-				table.insert(it.sash_pts, {lf.x + rx, hzl + rz})
+			-- A sash's members around u0..u1, y0..y1, m wide, d0 to d1 deep
+			local function members(g, u0, u1, ra, rb, m, d0, d1, col)
+				local xa, xb = lf.dir * u0, lf.dir * u1
+				xa, xb = math.min(xa, xb), math.max(xa, xb)
+				local za, zb = math.min(-sign * d0, -sign * d1), math.max(-sign * d0, -sign * d1)
+				B(g, xa, ra, za, xa + m, rb, zb, col)
+				B(g, xb - m, ra, za, xb, rb, zb, col)
+				B(g, xa + m, rb - m, za, xb - m, rb, zb, col)
+				B(g, xa + m, ra, za, xb - m, ra + m, zb, col)
 			end
+			local u0, u1, hx = 0, lf.w, lf.x
+			members(lg, u0, u1, ya, yb, sw, 0, sp, frame_col)
+			plan("flange", hx, hzl, u0, u1, 0, sp, 0)
+			if bw > 0 and sd > 0 then
+				members(lg, u0 + SASH_IN, u1 - SASH_IN, ya + SASH_IN, yb - SASH_IN, bw,
+						sp, sp + sd, frame_col)
+				plan("body", hx, hzl, u0 + SASH_IN, u1 - SASH_IN, sp, sp + sd, 0)
+			end
+			pickable(pk, u0, u1, y0, y1, sp + sd)
+			local gt = math.min(4, (sp + sd) / 2)
+			local dg = math.max(gt, math.min(sp + sd - gt, sp))
+			local ga, gb = lf.dir * (u0 + sw), lf.dir * (u1 - sw)
+			B(gg, math.min(ga, gb), ya + sw, -sign * dg - gt, math.max(ga, gb), yb - sw,
+					-sign * dg + gt, glass_col)
+			plan("glass", hx, hzl, u0 + sw, u1 - sw, dg - gt, dg + gt, 0)
 			commit(gg, glass_material)
+			-- The outer sash of a 2+1 window, inward only, on its own hinge
+			-- at its own room-face outer corner; its outer face on the lip.
+			-- It turns OUTER_LAG less than the inner sash, at most 90 (user:
+			-- the inner one opens past 90 where there is room, the outer one
+			-- not; simplified: the two may overlap at some angles). A double
+			-- casement's meet 4 apart in the middle,
+			-- their middle stiles wider. Its bottom rail metal (the
+			-- flashing's), its top sloping out and down 12, so the glass
+			-- sheds onto the flashing
+			local d_out = fd - math.min(LIP_D, fd)
+			local d_in = d_out - OUTER_D
+			local ext = def.leaf == 2 and SASH_IN - 2 or 0
+			local ow = lf.w - 2 * SASH_IN + ext
+			if not out and d_in - sd >= 20 and bw >= 20 and ow >= 4 * E.SASH_W and
+					y1 - y0 - 2 * lap >= 4 * E.SASH_W then
+				local ohx, ohz = lf.x + lf.dir * SASH_IN, zf_in - zs * d_in
+				local og, onode, opk = hinge(ohx, ohz, math.max(0, math.min(angle - OUTER_LAG, 90)))
+				local oy0, oy1 = ya + SASH_IN, yb - SASH_IN
+				-- the glass between its stiles, u ga..gb
+				local ga, gb = lf.dir * bw, lf.dir * (ow - bw - ext)
+				local ox0, ox1 = math.min(0, lf.dir * ow), math.max(0, lf.dir * ow)
+				local gx0, gx1 = math.min(ga, gb), math.max(ga, gb)
+				local oa, ob = math.min(0, -sign * OUTER_D), math.max(0, -sign * OUTER_D)
+				B(og, ox0, oy0, oa, gx0, oy1, ob, frame_col)
+				B(og, gx1, oy0, oa, ox1, oy1, ob, frame_col)
+				B(og, gx0, oy1 - bw, oa, gx1, oy1, ob, frame_col)
+				local metal = def.mat_flashing ~= 0 and row(def.mat_flashing) or frame_col
+				local yr = oy0 + bw - 12
+				B(og, gx0, oy0, oa, gx1, yr, ob, metal)
+				local function V(x, d, y)
+					return V3(W(x), W(y), W(-sign * d))
+				end
+				local a, b = V(gx0, 0, yr + 12), V(gx1, 0, yr + 12)
+				local c, d = V(gx1, OUTER_D, yr), V(gx0, OUTER_D, yr)
+				tri(og, a, b, c, UP, metal)
+				tri(og, a, c, d, UP, metal)
+				local a2, b2 = V(gx0, 0, yr), V(gx1, 0, yr)
+				tri(og, a, b, b2, V3(0, 0, sign), metal)
+				tri(og, a, b2, a2, V3(0, 0, sign), metal)
+				for _, x in ipairs({gx0, gx1}) do
+					for _, nx in ipairs({1, -1}) do
+						tri(og, V(x, 0, yr + 12), V(x, OUTER_D, yr), V(x, 0, yr),
+								V3(nx, 0, 0), metal)
+					end
+				end
+				plan("outer", ohx, ohz, 0, ow, 0, OUTER_D, OUTER_LAG)
+				if down > 0 then
+					local ba, bb = lf.dir * (u0 + sw), lf.dir * (u1 - sw)
+					blind(lg, math.min(ba, bb), math.max(ba, bb), -sign * (sp + sd + 8))
+					plan("blind", hx, hzl, u0 + sw, u1 - sw, sp + sd + 2, sp + sd + 14, 0)
+				end
+				pickable(opk, 0, ow, oy0, oy1, OUTER_D)
+				commit(og, lit_material)
+				local og2, onode2 = part()
+				onode2.position = onode.position
+				onode2.rotation = onode.rotation
+				local zg = -sign * (OUTER_D - 12)
+				B(og2, gx0, oy0 + bw - 8, zg - 2, gx1, oy1 - bw, zg + 2, glass_col)
+				plan("oglass", ohx, ohz, bw, ow - bw - ext, OUTER_D - 14, OUTER_D - 10, OUTER_LAG)
+				commit(og2, glass_material)
+			end
+			commit(lg, lit_material)
 		else
+			local lg, node, pk = hinge(lf.x, 0, angle)
+			local x0, x1 = 0, lf.dir * lf.w
+			if x1 < x0 then
+				x0, x1 = x1, x0
+			end
+			pk.lo, pk.hi = {W(x0), W(y0), W(-LEAF_T / 2)}, {W(x1), W(y1), W(LEAF_T / 2)}
+			it.leaves[#it.leaves + 1] = pk
 			-- **A glazed leaf** (user): stiles and rails around a pane, the
 			-- bottom rail a panel to 900 mm; a leaf too small for a pane
 			-- is solid

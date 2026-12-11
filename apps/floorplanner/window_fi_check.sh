@@ -25,7 +25,7 @@ BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=pw timeout 240 "$here/Build/bin/buildat" \
 	-C "$t/c" -D "$t/u" -a app/floorplanner/play -c - > "$t/f.log" 2>&1 < "$t/f" &
 cli=$!; CHECK_PIDS+=($cli)
 python3 -I - "$t/f.log" "$t/f" "$t" <<'PY' || fail "the drive ($t/f.log)"
-import re, sys, time
+import math, re, sys, time
 from PIL import Image
 log, fifo, t = sys.argv[1:4]
 w = open(fifo, "w")
@@ -109,42 +109,56 @@ if step(r"fp_door: made (\S*)", "event fp_door windows room").group(1):
     fail("the room fixture: " + text()[-300:])
 d = step(r"fp_door: (window [^\n]*)", "sync 5000", "event fp_door dump").group(1)
 sw = sorted(re.findall(r"z (-?\d+) room (-?\d+) swing (-?\d+)", d))
-if sw != [("0", "1", "1")] * 2 + [("10000", "-1", "-1")] * 2:
+if sw != [("0", "1", "1")] * 2 + [("10000", "-1", "-1")] * 3 + [("10000", "-1", "1")]:
     fail("swing by room: %s" % d)
 cam(1500 - 1000, 1500, 10000 - 1600, 30, 5)
 shot("room_angle")
 print("ok: casements open into the room: %s" % sw, flush=True)
-# [FP_WINDOWS_SASH] The open sash's corners in plan: none past the
-# opening's side unless in front of the casing (none into the jamb)
 d = step(r"fp_door: (window [^\n]*)", "event fp_door dump").group(1)
-cs = re.findall(r"corners \d+ (-?\d+) (-?\d+) (-?\d+) (-?\d+) ((?:-?\d+,-?\d+ ?)+)", d)
-if len(cs) != 4:
-    fail("no sash corners: %s" % d)
-for hw, zi, zs, td, pts in cs:
-    hw, zi, zs, td = int(hw), int(zi), int(zs), int(td)
-    for p in pts.split():
-        x, z = (int(v) for v in p.split(","))
-        if abs(x) > hw + 1 and (z - zi) * zs < td - 1:
-            fail("a sash corner in the jamb: %s (hw %d, wall face %d)" % (p, hw, zi))
-print("ok: sash corners clear of the jambs: %s" % cs, flush=True)
-# [FP_WINDOWS_OUTER] The outer sash's corners as it turns 0 to 90: none
-# out past the frame's outer face, none in a jamb as drawn
-# ([FP_WINDOWS_OUTER2]: its parts by depth)
+# [FP_WINDOWS_FRAME] Each sash part's plan (the inner sash's flange,
+# body and glass; the outer sash, its glass and the blind) as the window
+# opens 0 to 90 (the outer sash lagging): corners and edge midpoints in
+# no frame box (aperture, lip), lining or casing, an inward sash's none
+# out past the frame's outer face. Each leaf's drawn turn the window's
+# open angle (the outer sash's lagging, at most 90)
+def turn(a, lag):
+    return a if not lag else max(0, min(a - lag, 90))
+def rot(x, z, deg):
+    c, s_ = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return x * c + z * s_, -x * s_ + z * c
+def poly(pt, a):
+    name, x, zl, dr, sg, u0, u1, d0, d1, lag = pt
+    a = turn(a, lag)
+    out = []
+    for u, dd in ((u0, d0), (u1, d0), (u1, d1), (u0, d1)):
+        rx, rz = rot(dr * u, -sg * dd, -dr * sg * a)
+        out.append((x + rx, zl + rz))
+    return out
 def outer_clear(d, n):
-    os_ = re.findall(r"outer \d+ (-?\d+) (-?\d+) jambs ((?:-?\d+,-?\d+,-?\d+,-?\d+ ?)+) pts ((?:-?\d+,-?\d+ ?)+)", d)
-    if len(os_) != n:
-        fail("not %d outer sashes: %s" % (n, d))
-    for zi, zo, jambs, pts in os_:
-        zi, zo = int(zi), int(zo)
+    ws = re.findall(r"plan \d+ (-?\d+) (-?\d+) (\d) (\d+) turns (\S*) jambs ((?:-?\d+,-?\d+,-?\d+,-?\d+ ?)+) parts ((?:[a-z]+,[-\d.,]+ ?)+)", d)
+    if len(ws) != n:
+        fail("not %d windows' sash plans: %s" % (n, d))
+    for zi, zo, inward, op, turns, jambs, parts in ws:
+        zi, zo, inward, op = int(zi), int(zo), inward == "1", int(op)
         zs = 1 if zi > zo else -1
         js = [[int(v) for v in j.split(",")] for j in jambs.split()]
-        for p in pts.split():
-            x, z = (int(v) for v in p.split(","))
-            if (z - zo) * zs < -1 or any(a + 1 < x < c - 1 and b + 1 < z < e - 1
-                                         for a, b, c, e in js):
-                fail("an outer sash corner in the frame: %s (jambs %s)" % (p, jambs))
-    print("ok: outer sash corners clear of the frame: %s" % [j for _, _, j, _ in os_], flush=True)
-outer_clear(d, 4)
+        ps = [[v[0]] + [float(x) for x in v[1:]] for v in (p.split(",") for p in parts.split())]
+        tu = [int(v) for v in turns.split(",")]
+        lag = max(p[9] for p in ps)
+        if tu[0] != op or any(v not in (op, turn(op, lag)) for v in tu):
+            fail("turns %s for open %d" % (tu, op))
+        for a in range(0, 91, 5):
+            for p in ps:
+                q = poly(p, a)
+                for i in range(4):
+                    for t_ in (0, 0.5):
+                        x = q[i][0] + (q[(i + 1) % 4][0] - q[i][0]) * t_
+                        z = q[i][1] + (q[(i + 1) % 4][1] - q[i][1]) * t_
+                        if inward and (z - zo) * zs < -1 or any(
+                                a_ + 1 < x < c - 1 and b + 1 < z < e - 1 for a_, b, c, e in js):
+                            fail("%s at %d deg: %.0f,%.0f in the frame (jambs %s)" % (p[0], a, x, z, jambs))
+    print("ok: %d windows' sashes clear of the frame 0-90 deg" % n, flush=True)
+outer_clear(d, 6)
 # [FP_WINDOWS_OUTER2] More at z 20000, shut: a casement inset 0 (its
 # sash partly in the frame), a double casement, a narrow casement and
 # one inset 40 (its sash wholly in front of the frame). Their outer
@@ -155,7 +169,7 @@ outer_clear(d, 4)
 if step(r"fp_door: made (\S*)", "event fp_door windows extra").group(1):
     fail("the extra fixture: " + text()[-300:])
 d = step(r"fp_door: (window [^\n]*)", "sync 5000", "event fp_door dump").group(1)
-outer_clear(d, 8)
+outer_clear(d, 10)
 seen = []
 for c, ww, inset in ((800, 1000, 0), (2300, 1200, 0), (3600, 600, 0), (5000, 1000, 40)):
     hw, lap = ww // 2, 10 + (12 if inset else 0)

@@ -10030,6 +10030,17 @@ function M.start(d)
 					list[10] = {id = doc.placeholder(), type = "room", ints = {
 							mat_floor = ent[1], mat_ceiling = ent[1]},
 							strs = {name = "Room"}, lists = {nodes = {a, b, c, d}}}
+					-- [FP_WINDOWS_FRAME] a casement opening out (away from the
+					-- room) 90 at 3000 and one 600 wide opening in 135 at 5500,
+					-- blinds down
+					for k, v in ipairs({{3000, 2, 1000}, {5500, 0, 1500}}) do
+						local wd2 = doc.placeholder()
+						list[9 + 2 * k] = {id = wd2, type = "definition", ints = {kind = KIND.window,
+								w = 600, h = 1000, leaf = 1, mat = ent[2]}}
+						list[10 + 2 * k] = {id = doc.placeholder(), type = "instance", ints = {
+								def = wd2, host = w, along = v[1], sill = 900, flip = v[2], open = v[3],
+								blinds = 1000}}
+					end
 				end
 			end
 			for _, op in ipairs(list) do
@@ -10057,27 +10068,24 @@ function M.start(d)
 						out[#out + 1] = string.format("sash %d z %d room %d swing %d", e.id,
 								e.ints.host and doc.ents[doc.ents[e.ints.host].ints.a].ints.z or 0,
 								it.zs, it.swing)
-						local q = it.sash_pts
+						local q = it.sash_plan
 						if q then
 							local c = {}
 							for k, p in ipairs(q) do
-								c[k] = string.format("%.0f,%.0f", p[1], p[2])
-							end
-							out[#out + 1] = string.format("corners %d %d %d %d %d %s", e.id,
-									q.hw, q.z_in, q.zs, q.td, table.concat(c, " "))
-						end
-						q = it.outer_pts
-						if q then
-							local c = {}
-							for k, p in ipairs(q) do
-								c[k] = string.format("%.0f,%.0f", p[1], p[2])
+								c[k] = string.format("%s,%.1f,%.1f,%d,%d,%.1f,%.1f,%.1f,%.1f,%d",
+										unpack(p))
 							end
 							local j = {}
 							for k, r in ipairs(q.jambs) do
 								j[k] = string.format("%.0f,%.0f,%.0f,%.0f", r[1], r[2], r[3], r[4])
 							end
-							out[#out + 1] = string.format("outer %d %d %d jambs %s pts %s", e.id,
-									q.zf_in, q.zf_out, table.concat(j, " "), table.concat(c, " "))
+							local tu = {}
+							for k, l in ipairs(it.leaves) do
+								tu[k] = string.format("%.0f", l.turn)
+							end
+							out[#out + 1] = string.format("plan %d %d %d %d %.0f turns %s jambs %s parts %s",
+									e.id, q.zf_in, q.zf_out, q.inward and 1 or 0, q.open,
+									table.concat(tu, ","), table.concat(j, " "), table.concat(c, " "))
 						end
 					end
 				end
