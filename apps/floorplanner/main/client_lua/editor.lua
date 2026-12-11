@@ -779,7 +779,7 @@ local KIND_DEFAULTS = {
 			specular = 50},
 	{base = 0xffffff, color2 = 0x404040, scale = 200, roughness = 500,
 			specular = 0},
-	{base = 0xa8c8e0, color2 = 0x404040, scale = 200, roughness = 50,
+	{base = 0xeef2ee, color2 = 0x404040, scale = 200, roughness = 50,
 			specular = 800},
 	{base = 0xb8bcc0, color2 = 0x404040, scale = 200, roughness = 300,
 			specular = 700},
@@ -867,7 +867,7 @@ local function palette_texture()
 	put(2, 0, 0x404040, 1)
 	px(3, 0, 0.9, 0.05, 0, 0)
 	px(4, 0, 0.5, 0, 0, 0)
-	put(0, 1, 0xa8c8e0, 5 * 20 / 255)
+	put(0, 1, 0xeef2ee, 5 * 20 / 255)
 	put(1, 1, 0xffffff, 0)
 	put(2, 1, 0x404040, 0.3)
 	px(3, 1, 0.1, 0.8, 0.5, 0)
@@ -9391,7 +9391,7 @@ function M.refdump_tick(dt)
 	local yaw, pitch = math.rad(S.yaw), math.rad(S.pitch)
 	-- Each row the meshes point at: kind 5 is glass, 4 a lamp
 	local rows = {'"0": {"albedo": ' .. c3(lin(0xb0b0b0)) .. ', "kind": 0}',
-			'"1": {"albedo": ' .. c3(lin(0xa8c8e0)) .. ', "kind": 5}',
+			'"1": {"albedo": ' .. c3(lin(0xeef2ee)) .. ', "kind": 5}',
 			string.format('"%d": {"albedo": %s, "kind": 0}', M.ground_row,
 			c3(ground))}
 	for _, e in ipairs(of_type("palette")) do
