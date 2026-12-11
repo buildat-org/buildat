@@ -189,6 +189,23 @@ local function build_inst_data()
 					it.lines[#it.lines + 1] = l
 				end
 			end
+			if p.kind == KIND.furniture then
+				-- [FP_FURNITURE_PARAM] Its boxes, and in the plan its
+				-- footprint (first, below) and each box's outline but those
+				-- under a top
+				it.parts, it.outlines = geom.furniture(p.piece, p.w, p.h, p.d), {}
+				for _, b in ipairs(it.parts) do
+					if not b[7] then
+						local l = {}
+						for k, q in ipairs({{1, 3}, {4, 3}, {4, 6}, {1, 6}}) do
+							local px, _, pz = geom.rot(b[q[1]], 0, b[q[2]], pitch,
+									it.yaw, roll)
+							l[k] = {x + px, z + pz}
+						end
+						it.outlines[#it.outlines + 1] = l
+					end
+				end
+			end
 		end
 		if it then
 			it.hx = it.hx or it.ex / 2
@@ -207,6 +224,9 @@ local function build_inst_data()
 				foot = {foot[4], foot[3], foot[2], foot[1]}
 			end
 			it.foot = foot
+			if it.outlines then
+				table.insert(it.outlines, 1, foot)
+			end
 			E.inst_data[e.id] = it
 		end
 	end
@@ -2221,7 +2241,8 @@ local function build_layout(seen_voxels, wells)
 		local def = E.doc.ents[it.def].ints
 		local e = E.doc.ents[id].ints
 		M.geo_owner = (def.kind == KIND.box or def.kind == KIND.stairs or
-				def.kind == KIND.profile or def.kind == KIND.curtain) and id or nil
+				def.kind == KIND.profile or def.kind == KIND.curtain or
+				def.kind == KIND.furniture) and id or nil
 		local occ, a, b = M.inst_occlusion(it)
 		M.tri_occ = occ
 		-- A door's or a window's faces each their own room (commit):
@@ -2246,6 +2267,20 @@ local function build_layout(seen_voxels, wells)
 					row(def.mat), nil, nil, nil,
 					M.tech_tint() or not lamp_on(id) and UNLIT or nil)
 			commit(g, lit_material)
+			cap(it.foot, it.y0, it.y1, rgb_color(rgb, 0.7), rgb_color(rgb, 0.9))
+			E.solids[#E.solids + 1] = {pts = it.foot, y0 = it.y0, y1 = it.y1}
+		elseif def.kind == KIND.furniture then
+			-- [FP_FURNITURE_PARAM] Its boxes (it.parts), walked as its box
+			local g, node = geometry(e.align == 1 and P.overhead or P.walls)
+			node.position = magic.Vector3(W(it.x), W(it.y), W(it.z))
+			node.rotation = magic.Quaternion(it.pitch, it.yaw, it.roll)
+			for _, b in ipairs(it.parts) do
+				box_geometry(g, W(b[4] - b[1]) / 2, W(b[5] - b[2]) / 2,
+						W(b[6] - b[3]) / 2, row(def.mat), W(b[1] + b[4]) / 2,
+						W(b[2] + b[5]) / 2, W(b[3] + b[6]) / 2, M.tech_tint())
+			end
+			commit(g, lit_material)
+			local rgb = M.cap_rgb(def.mat)
 			cap(it.foot, it.y0, it.y1, rgb_color(rgb, 0.7), rgb_color(rgb, 0.9))
 			E.solids[#E.solids + 1] = {pts = it.foot, y0 = it.y0, y1 = it.y1}
 		elseif def.kind == KIND.stairs then
@@ -2698,7 +2733,8 @@ function M.drag_is_light(d)
 		local it = E.inst_data[id]
 		local kind = it and E.doc.ents[it.def].ints.kind
 		if not it or not (it.hosted or kind == KIND.box or kind == KIND.stairs or
-				kind == KIND.voxel or kind == KIND.profile or kind == KIND.curtain) then
+				kind == KIND.voxel or kind == KIND.profile or kind == KIND.curtain or
+				kind == KIND.furniture) then
 			return false
 		end
 		hosted = hosted or it.hosted
