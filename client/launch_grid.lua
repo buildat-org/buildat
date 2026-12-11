@@ -317,6 +317,7 @@ M.for_save = {}
 -- id), whose picture the save shows; icon, the launcher's own file, is
 -- for a save whose value names none. Nil before the first scan.
 M.save_variants = nil
+M.save_opened = nil -- [FP_RECENT_FOV] app -> {store, key}, as save_variants
 -- [WORLD_PACKAGES] **The apps whose saves are worlds to publish**: app ->
 -- {code = {paths}, player_rows = {rows}}, from a launcher's
 -- `ctx.world_packages = {code = {...}, player_rows = {...}}`: the app's
@@ -331,6 +332,7 @@ function M.actions(log)
 	local out = {}
 	M.for_save = {}
 	M.save_variants = {}
+	M.save_opened = {}
 	M.world_packages = {}
 	local app_sizes = {}
 	for _, g in ipairs(buildat.list_apps() or {}) do
@@ -391,6 +393,15 @@ function M.actions(log)
 					icon = type(v.icon) == "string" and
 							not v.icon:find("[/\\]") and
 							source.name.."/launcher/"..v.icon or nil}
+			end
+			-- [FP_RECENT_FOV] ctx.save_opened = {store =, key =, or_key =}:
+			-- a save's unix seconds it was last opened (or_key's if none), which the launcher's recent
+			-- order takes in place of the save file's time
+			local o = ctx and ctx.save_opened
+			if source.kind == "app" and type(o) == "table" and
+					type(o.store) == "string" and type(o.key) == "string" then
+				M.save_opened[source.name] = {store = o.store, key = o.key,
+					or_key = type(o.or_key) == "string" and o.or_key or nil}
 			end
 			-- An app that comes with Buildat by its name, an installed one
 			-- by <author>.<name>: where their saves are

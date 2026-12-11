@@ -314,8 +314,9 @@ local function gather()
 		-- is when it was launched or its file written, the later
 		for _, sv in ipairs(api.list_saves()) do
 			local parent = app_label[sv.app] or sv.app
-			local last = math.max(sv.last_launched or 0, sv.modified and
-					math.floor(sv.modified / 1000000) or 0)
+			-- (or when its app says it was opened, [FP_RECENT_FOV])
+			local last = math.max(sv.last_launched or 0, sv.opened or
+					sv.modified and math.floor(sv.modified / 1000000) or 0)
 			-- And the app's own actions on it ([SAVE_CONTEXT_MENU]): in its
 			-- panel and on a right click on its row
 			local actions = {}

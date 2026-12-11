@@ -15,6 +15,8 @@
 # counts if under 0.3 s; skipped when a slow frame rate made it longer).
 # [FP_HOVER_CONSISTENT] The wall items tool's guide: the wall green, the
 # door put in (its click selects it) cyan.
+# [FP_RECENT_FOV] The wheel is the Walk FOV: 2 notches up from 80 is 70,
+# 20 down stops at 120.
 #   apps/floorplanner/walk_pointer_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -96,6 +98,10 @@ frames 3
 mouse_pos 800 450
 frames 3
 event fp_view jittered
+mouse_wheel 2
+frames 3
+mouse_wheel -20
+frames 3
 quit
 C
 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=wp timeout 240 "$here/Build/bin/buildat" \
@@ -136,4 +142,6 @@ grep -aq "fp elec hover wall: hl \[wall place, opening" "$t/f.log" ||
 	fail "the wall items tool's wall not green: $(grep -ao "fp elec hover wall: .*" "$t/f.log") ($t/f.log)"
 grep -aqE "fp elec hover door: hl \[(leaves other, )?instance hover\] .*; left select door [0-9]+$" "$t/f.log" ||
 	fail "the wall items tool on a door: $(grep -ao "fp elec hover door: .*" "$t/f.log") ($t/f.log)"
-echo "PASS: walking at the pointer: a left click picks and holds nothing, a right drag turns, a right click opens a door; the wall items tool's hover green on a wall, cyan on a door"
+fov=$(grep -ao "the wheel: walk fov [0-9.]*" "$t/f.log" | sed 's/.* //' | tr '\n' ' ')
+[ "$fov" = "70 120 " ] || fail "the wheel's Walk FOV: $fov, not 70 120 ($t/f.log)"
+echo "PASS: walking at the pointer: a left click picks and holds nothing, a right drag turns, a right click opens a door, the wheel sets the FOV; the wall items tool's hover green on a wall, cyan on a door"

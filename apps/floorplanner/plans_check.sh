@@ -168,6 +168,20 @@ got=$(lines two.log 'Plan list ("")' | head -1 | sed 's/.*: 30 of 30: //')
   got  $got
   want $want"
 echo "ok: last opened, favourites, then by edit time; kept over a reconnect"
+# [FP_RECENT_FOV] The launcher's recent order is meta/opened: the plan
+# opened last has the newest (a tie in its second allowed); a read error
+# fails, not reads as none
+opened() { # save.sqlite
+	sqlite3 "file:$1?mode=ro" "SELECT value FROM store WHERE store = 'main' AND key = 'meta/opened'"
+}
+f=$(find "$out/fp" -path "*/$last/save.sqlite" | head -1)
+mine=$(opened "$f") || fail "sqlite3 could not read $f"
+[ -n "$mine" ] || fail "no meta/opened on $last"
+for g in $(find "$out/fp" -name save.sqlite); do
+	v=$(opened "$g") || fail "sqlite3 could not read $g"
+	[ "${v:-0}" -le "$mine" ] || fail "meta/opened $v on $g, newer than $last's $mine"
+done
+echo "ok: meta/opened newest on $last"
 echo "ok: the wheel scrolled to the last row; a star there kept the scroll, and the row's click opened $last"
 
 # 3., 4. Copy's offered name
