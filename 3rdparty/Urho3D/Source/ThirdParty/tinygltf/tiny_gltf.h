@@ -5763,19 +5763,37 @@ bool TinyGLTF::LoadFromString(Model *model, std::string *err, std::string *warn,
         // it should be
       }
 
+      // Buildat [FP_FURNITURE_GLB]: an attribute's accessor and its bufferView
+      // indices checked against the model's arrays
       for (auto &attribute : primitive.attributes) {
-        model
-            ->bufferViews[size_t(
-                model->accessors[size_t(attribute.second)].bufferView)]
-            .target = TINYGLTF_TARGET_ARRAY_BUFFER;
+        if (attribute.second < 0 ||
+            size_t(attribute.second) >= model->accessors.size()) {
+          if (err) {
+            (*err) += "primitive attribute accessor out of bounds";
+          }
+          return false;
+        }
+        auto bufferView =
+            model->accessors[size_t(attribute.second)].bufferView;
+        if (bufferView >= 0 && size_t(bufferView) < model->bufferViews.size()) {
+          model->bufferViews[size_t(bufferView)].target =
+              TINYGLTF_TARGET_ARRAY_BUFFER;
+        }
       }
 
       for (auto &target : primitive.targets) {
         for (auto &attribute : target) {
+          if (attribute.second < 0 ||
+              size_t(attribute.second) >= model->accessors.size()) {
+            if (err) {
+              (*err) += "morph target accessor out of bounds";
+            }
+            return false;
+          }
           auto bufferView =
               model->accessors[size_t(attribute.second)].bufferView;
           // bufferView could be null(-1) for sparse morph target
-          if (bufferView >= 0) {
+          if (bufferView >= 0 && size_t(bufferView) < model->bufferViews.size()) {
             model->bufferViews[size_t(bufferView)].target =
                 TINYGLTF_TARGET_ARRAY_BUFFER;
           }

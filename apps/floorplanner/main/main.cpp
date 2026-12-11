@@ -8,6 +8,30 @@
 // batch of operations, the server applies it whole or not at all and
 // broadcasts what changed. Everything a client sends is checked here
 // against the schema, whatever the sender's privileges.
+// [FP_IMAGE_MATERIAL] An image material's picture decoded here, off the
+// engine's lock: the engine's stb_image (the fuzzed one, as a client's
+// image_load_data decodes), static, as Hearth's
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_STATIC
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_NO_STDIO
+#define STBI_MAX_DIMENSIONS 8192
+#include <STB/stb_image.h>
+// [FP_FURNITURE_GLB] An uploaded model's parse, run in a child process
+// (start_model_job()), and a plan file's model's check
+// (first: buildat's json namespace would meet tinygltf's json)
+#include "glb.h"
+#ifdef __linux__
+	#include <cerrno>
+	#include <fcntl.h>
+	#include <signal.h>
+	#include <unistd.h>
+	#include <sys/prctl.h>
+	#include <sys/resource.h>
+	#include <sys/syscall.h>
+	#include <sys/wait.h>
+#endif
 #include "interface/module.h"
 #include "interface/server.h"
 #include "interface/event.h"
@@ -22,16 +46,6 @@
 #include "accounts/api.h"
 #include "accounts/mcp.h"
 #include "core/log.h"
-// [FP_IMAGE_MATERIAL] An image material's picture decoded here, off the
-// engine's lock: the engine's stb_image (the fuzzed one, as a client's
-// image_load_data decodes), static, as Hearth's
-#define STB_IMAGE_IMPLEMENTATION
-#define STB_IMAGE_STATIC
-#define STBI_ONLY_PNG
-#define STBI_ONLY_JPEG
-#define STBI_NO_STDIO
-#define STBI_MAX_DIMENSIONS 8192
-#include <STB/stb_image.h>
 #include <cereal/archives/portable_binary.hpp>
 #include <cereal/types/map.hpp>
 #include <cereal/types/vector.hpp>
@@ -170,6 +184,8 @@ static const uint64_t MAX_MAT_IMAGE_PIXELS = 16 * 1024 * 1024;
 static const size_t MAX_IMPORT_BYTES = 64 * 1024 * 1024;
 static const size_t MAX_IMPORT_IMAGES = 64;
 static const char *EXPORT_MAGIC = "buildat-floorplan";
+// [FP_FURNITURE_GLB] A plan's furniture models' triangles together, at most
+static const uint32_t MAX_PLAN_TRIS = 200000;
 static const int32_t EXPORT_FORMAT = 1;
 
 struct Entity
@@ -502,6 +518,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		// table, 2 chair, 3 bed, 4 wardrobe, 5 shelf, 6 desk, 7 kitchen
 		// counter, 8 WC, 9 bath (geom.lua furniture)
 		{"piece", 0, 9, 0},
+		// [FP_FURNITURE_GLB] An imported model's licence: 0 the uploader has
+		// the right, 1 CC0, 2 CC-BY (by `author`)
+		{"licence", 0, 2, 0},
 		{"mat", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_leaf", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_glass", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
@@ -513,7 +532,13 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"mat_trim_back", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		// [FP_WINDOWS_FI] A window's flashing (0: the frame's, mat)
 		{"mat_flashing", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
-	}, {}, {
+	}, {
+		// [FP_FURNITURE_GLB] A furniture piece's model, drawn in place of
+		// its piece's boxes filling w, h, d: one of the plan's images/ by
+		// model_file_name(), as "fp:model" stored it, or ""; who made it
+		{"model", ""},
+		{"author", ""},
+	}, {
 		// [FP_PROFILE] A profile's outline: x, y pairs in mm in its own
 		// frame (x across, y up, its instance's origin at 0, 0), closed,
 		// extruded d along its z about 0; w and h follow its extent
@@ -912,10 +937,15 @@ static bool valid_text(const ss_ &s)
 	return true;
 }
 
+static bool model_file_name(const ss_ &name);
+
 // A picture's file name in a plan's images/: a PNG or JPEG by its
-// extension, one name and no path, not hidden
+// extension, one name and no path, not hidden; or a model's
+// (model_file_name())
 static bool valid_image_name(const ss_ &name)
 {
+	if(model_file_name(name))
+		return true;
 	if(name.empty() || name.size() > 100 || !valid_text(name) ||
 			name.find('/') != ss_::npos || name.find('\\') != ss_::npos ||
 			name[0] == '.')
@@ -932,6 +962,9 @@ static bool valid_image_name(const ss_ &name)
 // Whether the bytes are what the name says: a PNG's or a JPEG's signature
 static bool image_matches_name(const ss_ &name, const ss_ &data)
 {
+	// (a model's is checked as one: model_refusal())
+	if(model_file_name(name))
+		return true;
 	ss_ lower = name;
 	for(char &c : lower)
 		c = tolower(c);
@@ -954,6 +987,48 @@ static bool material_image_name(const ss_ &name)
 		if(!isdigit((unsigned char)name[i]) && (name[i] < 'a' || name[i] > 'f'))
 			return false;
 	return true;
+}
+
+// [FP_FURNITURE_GLB] A furniture model in images/: "g_", 16 hex digits of
+// its bytes' hash and .fpm, a glb::ModelFile as an upload made it. Sent
+// only to those in its plan, as an image material's picture is.
+static bool model_file_name(const ss_ &name)
+{
+	if(name.size() != 22 || name.compare(0, 2, "g_") != 0 ||
+			name.compare(18, 4, ".fpm") != 0)
+		return false;
+	for(size_t i = 2; i < 18; i++)
+		if(!isdigit((unsigned char)name[i]) && (name[i] < 'a' || name[i] > 'f'))
+			return false;
+	return true;
+}
+// [FP_FURNITURE_GLB] Standard base64 decoded (an agent's import_model),
+// padding and whitespace skipped; "" for any other character
+static ss_ unbase64(const ss_ &in)
+{
+	ss_ out;
+	uint32_t buf = 0;
+	int bits = 0;
+	for(char ch : in){
+		const char *a = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+		if(ch == '=' || ch == '\n' || ch == '\r' || ch == ' ')
+			continue;
+		const char *p = ch ? strchr(a, ch) : nullptr;
+		if(!p)
+			return "";
+		buf = buf << 6 | (uint32_t)(p - a);
+		bits += 6;
+		if(bits >= 8){
+			bits -= 8;
+			out += (char)(buf >> bits & 0xff);
+		}
+	}
+	return out;
+}
+static ss_ model_file(const ss_ &d)
+{
+	return "g_"+interface::sha256::hex(interface::sha256::calculate(d))
+			.substr(0, 16)+".fpm";
 }
 
 // A PNG's or a JPEG's size as its header says, read before anything decodes
@@ -1097,6 +1172,23 @@ static ss_ image_refusal(const ss_ &d, int32_t &w, int32_t &h, int32_t &avg)
 		avg = avg * 256 + std::min(255, (int)(c[k] / (N * N) + 0.5));
 	w = (int32_t)hw;
 	h = (int32_t)hh;
+	return "";
+}
+
+// [FP_FURNITURE_GLB] A model file's refusal (glb::check(), its texture by
+// image_refusal()), or "" and its triangles
+static ss_ model_refusal(const ss_ &d, size_t &tris)
+{
+	glb::ModelFile m;
+	if(d.size() > MAX_IMAGE_BYTES)
+		return "The model file is too big";
+	const ss_ why = glb::check(d, m);
+	if(!why.empty())
+		return why;
+	int32_t w, h, avg;
+	if(!m.png.empty() && !image_refusal(m.png, w, h, avg).empty())
+		return "The model's texture does not decode";
+	tris = m.idx.size() / 3;
 	return "";
 }
 
@@ -1371,6 +1463,8 @@ struct Module: public interface::Module
 		// [FP_MCP] the camera ends with this instance
 		if(m_cam.running)
 			m_cam.say("stop");
+		for(ModelJob &j : m_model_jobs)
+			end_model_job(j);
 	}
 
 	void init()
@@ -1396,7 +1490,8 @@ struct Module: public interface::Module
 				"fp:preview", "fp:presence", "fp:export", "fp:import",
 				"fp:backups", "fp:open_backup", "fp:restore_backup",
 				"fp:set_editing", "fp:group", "fp:group_chat",
-				"fp:branch_point", "fp:agent", "fp:favourite", "fp:image"})
+				"fp:branch_point", "fp:agent", "fp:favourite", "fp:image",
+				"fp:model"})
 			m_server->sub_event(this,
 					Event::t(ss_("network:packet_received/")+name));
 	}
@@ -1446,6 +1541,8 @@ struct Module: public interface::Module
 		EVENT_TYPEN("network:packet_received/fp:batch", on_batch,
 				network::Packet)
 		EVENT_TYPEN("network:packet_received/fp:image", on_image,
+				network::Packet)
+		EVENT_TYPEN("network:packet_received/fp:model", on_model,
 				network::Packet)
 		EVENT_TYPEN("network:packet_received/fp:chat", on_chat,
 				network::Packet)
@@ -2083,7 +2180,7 @@ struct Module: public interface::Module
 		send(peer_id, "fp:snapshot", pack(all));
 		sv_<ss_> traced;
 		for(const ss_ &name : plan->m_images)
-			if(!material_image_name(name))
+			if(!material_image_name(name) && !model_file_name(name))
 				traced.push_back(name);
 		send(peer_id, "fp:images", pack(traced));
 		send_ghost(plan, peer_id);
@@ -2635,6 +2732,10 @@ struct Module: public interface::Module
 			auto pic = pair.second.strs.find("image");
 			if(pair.second.type == "palette" && pic != pair.second.strs.end())
 				used.insert(pic->second);
+			// [FP_FURNITURE_GLB] and the furniture's models
+			auto model = pair.second.strs.find("model");
+			if(pair.second.type == "definition" && model != pair.second.strs.end())
+				used.insert(model->second);
 		}
 		for(auto &pair : plan->m_voxels)
 			if(plan->m_ents.count(pair.first) && !pair.second.empty())
@@ -2713,6 +2814,7 @@ struct Module: public interface::Module
 			return refuse("The file has over "+itos(MAX_IMPORT_IMAGES)+
 					" pictures");
 		set_<ss_> image_names;
+		std::map<ss_, size_t> model_tris;
 		uint64_t pixels = 0;
 		size_t mat_files = 0;
 		for(const ExportImage &im : f.images){
@@ -2730,12 +2832,31 @@ struct Module: public interface::Module
 					material_image_file(im.data) != im.name))
 				return refuse("The file has an image material's picture that "
 						"a plan cannot use");
+			// [FP_FURNITURE_GLB] A model's as an upload's result is, and
+			// named by its bytes
+			size_t tris = 0;
+			if(model_file_name(im.name) && (!model_refusal(im.data, tris).empty() ||
+					model_file(im.data) != im.name))
+				return refuse("The file has a furniture model that a plan "
+						"cannot use");
+			if(model_file_name(im.name))
+				model_tris[im.name] = tris;
 			pixels += (uint64_t)w * h;
 			mat_files += material_image_name(im.name);
 		}
 		if(pixels > MAX_MAT_IMAGE_PIXELS || mat_files > MAX_MAT_IMAGE_FILES)
 			return refuse("The file's image materials' pictures are over what "
 					"a plan may have");
+		// [FP_FURNITURE_GLB] and its models' triangles, each definition's
+		uint64_t plan_tris = 0;
+		for(const Entity &e : f.ents){
+			auto m = e.strs.find("model");
+			if(e.type == "definition" && m != e.strs.end() && !m->second.empty())
+				plan_tris += model_tris.count(m->second) ? model_tris[m->second] : 0;
+		}
+		if(plan_tris > MAX_PLAN_TRIS)
+			return refuse("The file's furniture models have "+itos((int)plan_tris)+
+					" triangles; "+itos((int)MAX_PLAN_TRIS)+" at most");
 
 		// [FP_LIGHTS_ELEC] An old file's switches, as load() migrates them,
 		// and its instances' `lamps` lists dropped (empty but on every one).
@@ -2866,6 +2987,9 @@ struct Module: public interface::Module
 			});
 			refuse(why);
 		};
+		// [FP_FURNITURE_GLB] The file's models, which its definitions may
+		// name (written to images/ after them)
+		plan->m_model_tris.insert(model_tris.begin(), model_tris.end());
 		// What a new plan starts with goes, the file's own taking its place
 		sv_<Op> ops;
 		for(auto &pair : plan->m_ents){
@@ -3666,6 +3790,7 @@ struct Module: public interface::Module
 			flush_all();
 		}
 		agents_tick(event.dtime);
+		poll_model_jobs(event.dtime);
 		m_editing_timer += event.dtime;
 		if(m_editing_timer >= 5.0f){
 			m_editing_timer = 0;
@@ -4236,7 +4361,8 @@ struct Module: public interface::Module
 			const ss_ &only = "")
 	{
 		for(const ss_ &name : plan.m_images){
-			if(!material_image_name(name) || (!only.empty() && name != only))
+			if((!material_image_name(name) && !model_file_name(name)) ||
+					(!only.empty() && name != only))
 				continue;
 			const ss_ data = read_bytes(plan.m_save->path()+"/images/"+name);
 			if(!data.empty())
@@ -4377,6 +4503,292 @@ struct Module: public interface::Module
 			if(!pair.second.name.empty() && pair.second.plan == plan->m_name)
 				send_material_images(*plan, pair.first, r.file);
 		answer("");
+	}
+
+	// **"fp:model"** ([FP_FURNITURE_GLB]): a GLB's bytes from an editor of
+	// the plan ("Import model..."), at most glb::MAX_FILE. Read by
+	// glb::sanitize() in a child process (start_model_job()), which a tick
+	// polls; its result checked again here (model_refusal()), stored as
+	// images/<model_file()> against the owner's storage and sent to
+	// everyone in the plan as a picture is ("fp:image_data"). Answered with
+	// "fp:model_result" {error, file, tris, w, h, d} (the model's own size,
+	// mm); the editor then sets a furniture definition's `model` to the
+	// file, an edit as any. A model has at most glb::MAX_TRIS triangles and
+	// a plan's models together MAX_PLAN_TRIS: a heavier one is shrunk.
+	// simplified: a model no definition names any more stays in images/
+	// (not exported, not counted); a cleanup of unused ones is the upgrade
+	struct ModelResult
+	{
+		ss_ error;
+		ss_ file;
+		int32_t tris = 0, w = 0, h = 0, d = 0;
+		template<class Archive>
+		void serialize(Archive &archive){
+			archive(error, file, tris, w, h, d);
+		}
+	};
+	struct ModelJob
+	{
+		network::PeerId peer = 0;
+		ss_ plan;
+		int pid = -1, fd = -1;
+		size_t mcp_key = 0;
+		uint32_t max_tris = 0;
+		ss_ out;
+		float age = 0;
+	};
+	sv_<ModelJob> m_model_jobs;
+
+	void model_answer(network::PeerId peer, const ModelResult &r)
+	{
+		if(!r.error.empty())
+			log_i(MODULE, "A model from %s refused: %s",
+					cs(m_peers[peer].name), cs(r.error));
+		send(peer, "fp:model_result", pack(r));
+	}
+
+	void on_model(const network::Packet &packet)
+	{
+		Plan *plan = plan_of(packet.sender);
+		ModelResult r;
+		if(!plan)
+			r.error = "Not in a plan";
+		else if(!spend_msg(packet.sender, 100))
+			r.error = "Too many models; slow down";
+		else if(!can_edit(packet.sender))
+			r.error = edit_refusal(packet.sender);
+		if(!r.error.empty())
+			return model_answer(packet.sender, r);
+		r.error = begin_model(*plan, packet.sender, 0, packet.data);
+		if(!r.error.empty())
+			return model_answer(packet.sender, r);
+		log_i(MODULE, "%s sent a model of %zu bytes to %s; reading it",
+				cs(m_peers[packet.sender].name), packet.data.size(),
+				cs(plan->m_name));
+	}
+
+	// A model's job started for a peer or for an agent's call (mcp_key,
+	// agents.h's import_model; its answer then by m_mcp_waits), within
+	// what is left of the plan's triangles; "" or why not
+	ss_ begin_model(Plan &plan, network::PeerId peer, size_t mcp_key,
+			const ss_ &data)
+	{
+		for(const ModelJob &j : m_model_jobs)
+			if(peer && j.peer == peer)
+				return "Still reading your last model";
+		if(m_model_jobs.size() >= 2)
+			return "The server is reading other models; try again in a moment";
+		// The plan's models' triangles: what is left of its budget
+		const uint64_t used = plan.plan_model_tris();
+		if(used + 1000 > MAX_PLAN_TRIS)
+			return "The plan's models have "+itos((int)used)+" triangles; "+
+					itos((int)MAX_PLAN_TRIS)+" at most";
+		const uint32_t max_tris =
+				(uint32_t)std::min<uint64_t>(glb::MAX_TRIS, MAX_PLAN_TRIS - used);
+		const ss_ why = start_model_job(peer, plan.m_name, data, max_tris);
+		if(why.empty()){
+			m_model_jobs.back().mcp_key = mcp_key;
+			m_model_jobs.back().max_tris = max_tris;
+		}
+		return why;
+	}
+
+#ifdef __linux__
+	// The child that reads a model: the server's binary started again as
+	// "buildat_server --fp-glb-child <max_tris>" (src/server/fp_glb_child.cpp),
+	// the GLB on its stdin (a memfd), its stdout the pipe, every other
+	// descriptor closed, and between the fork and the exec only
+	// async-signal-safe calls: 1.5 GiB of address space, 20 s of CPU, no
+	// file to write, no process to start, no core, killed with the server.
+	// The helper adds its seccomp filter and NOFILE 0, writes glb::Out and
+	// exits. A crash, a limit or the filter ends it: the model is refused.
+	// poll_model_jobs() reads it and kills it after 30 s.
+	ss_ start_model_job(network::PeerId peer, const ss_ &plan, const ss_ &data,
+			uint32_t max_tris)
+	{
+		if(data.size() > glb::MAX_FILE)
+			return "The model is over "+itos((int)(glb::MAX_FILE >> 20))+" MiB";
+		// (the running binary itself, even replaced on disk since)
+		char exe[] = "/proc/self/exe";
+		char arg[16];
+		snprintf(arg, sizeof arg, "%u", (unsigned)max_tris);
+		char *argv[] = {exe, (char*)"--fp-glb-child", arg, nullptr};
+		const int in = (int)syscall(SYS_memfd_create, "fp-glb", 1u /* MFD_CLOEXEC */);
+		if(in < 0)
+			return "The model could not be read here";
+		for(size_t at = 0; at < data.size();){
+			const ssize_t n = write(in, data.data() + at, data.size() - at);
+			if(n <= 0){
+				close(in);
+				return "The model could not be read here";
+			}
+			at += n;
+		}
+		lseek(in, 0, SEEK_SET);
+		int fds[2];
+		if(pipe2(fds, O_CLOEXEC) != 0){
+			close(in);
+			return "The model could not be read here";
+		}
+		const pid_t parent = getpid();
+		const pid_t pid = fork();
+		if(pid < 0){
+			close(in);
+			close(fds[0]);
+			close(fds[1]);
+			return "The model could not be read here";
+		}
+		if(pid == 0){
+			prctl(PR_SET_PDEATHSIG, SIGKILL);
+			if(getppid() != parent)
+				_exit(1);
+			if(dup2(in, 0) != 0 || dup2(fds[1], 1) != 1)
+				_exit(1);
+			if(syscall(436 /* close_range */, 2u, ~0u, 0u) != 0)
+				for(int fd = 2; fd < 65536; fd++)
+					close(fd);
+			struct rlimit r = {(rlim_t)3 << 29, (rlim_t)3 << 29};
+			setrlimit(RLIMIT_AS, &r);
+			r = {20, 20};
+			setrlimit(RLIMIT_CPU, &r);
+			r = {0, 0};
+			setrlimit(RLIMIT_FSIZE, &r);
+			setrlimit(RLIMIT_NPROC, &r);
+			setrlimit(RLIMIT_CORE, &r);
+			execv(exe, argv);
+			_exit(127);
+		}
+		close(in);
+		close(fds[1]);
+		fcntl(fds[0], F_SETFL, O_NONBLOCK);
+		ModelJob j;
+		j.peer = peer;
+		j.plan = plan;
+		j.pid = pid;
+		j.fd = fds[0];
+		m_model_jobs.push_back(j);
+		return "";
+	}
+
+	void end_model_job(ModelJob &j)
+	{
+		if(j.pid > 0){
+			kill(j.pid, SIGKILL);
+			waitpid(j.pid, nullptr, 0);
+		}
+		if(j.fd >= 0)
+			close(j.fd);
+		j.pid = j.fd = -1;
+	}
+
+	void poll_model_jobs(float dtime)
+	{
+		for(size_t i = 0; i < m_model_jobs.size();){
+			ModelJob &j = m_model_jobs[i];
+			j.age += dtime;
+			bool eof = false;
+			char buf[65536];
+			for(;;){
+				const ssize_t n = read(j.fd, buf, sizeof buf);
+				if(n > 0){
+					j.out.append(buf, n);
+					continue;
+				}
+				eof = n == 0 || (errno != EAGAIN && errno != EINTR);
+				break;
+			}
+			ModelResult r;
+			if(!eof && j.age < 30 && j.out.size() <= MAX_IMAGE_BYTES + 4096){
+				i++;
+				continue;
+			}
+			int status = 0;
+			if(eof && waitpid(j.pid, &status, 0) == j.pid)
+				j.pid = -1;
+			glb::Out o;
+			if(!eof)
+				r.error = j.age >= 30 ? "Reading the model took too long" :
+						"The model came out too big";
+			else if(!WIFEXITED(status) || WEXITSTATUS(status) != 0 ||
+					!unpack(j.out, o))
+				r.error = "The model could not be read here (too heavy?)";
+			else
+				r.error = o.error;
+			const network::PeerId peer = j.peer;
+			const ss_ plan_name = j.plan;
+			const size_t key = j.mcp_key;
+			const uint32_t j_max = j.max_tris;
+			end_model_job(j);
+			m_model_jobs.erase(m_model_jobs.begin() + i);
+			auto pit = m_plans.find(plan_name);
+			if(pit == m_plans.end() && r.error.empty())
+				r.error = "The plan is not open any more";
+			else if(pit != m_plans.end() && r.error.empty())
+				store_model(*pit->second, o.file, r, j_max);
+			if(key){
+				json::Value a = json::object();
+				a.set("file", r.file);
+				a.set("tris", (int64_t)r.tris);
+				a.set("w", (int64_t)r.w);
+				a.set("h", (int64_t)r.h);
+				a.set("d", (int64_t)r.d);
+				m_mcp_waits.answer(m_server, key, r.error.empty() ? a.stringify() :
+						"Model refused: "+r.error, !r.error.empty());
+			} else if(m_peers.count(peer)){
+				model_answer(peer, r);
+			}
+		}
+	}
+#else
+	// simplified: a model is read in a child process on Linux only
+	ss_ start_model_job(network::PeerId, const ss_&, const ss_&, uint32_t)
+	{
+		return "Importing a model needs a Linux server";
+	}
+	void end_model_job(ModelJob&){}
+	void poll_model_jobs(float){}
+#endif
+
+	// A model the child made, checked again and kept in the plan's images/
+	// (as on_image() keeps a picture), then sent to everyone in the plan
+	void store_model(Plan &plan, const ss_ &data, ModelResult &r,
+			uint32_t max_tris)
+	{
+		size_t tris = 0;
+		r.error = model_refusal(data, tris);
+		if(r.error.empty() && tris > max_tris)
+			r.error = "The model has "+itos((int)tris)+" triangles; "+
+					itos((int)max_tris)+" at most here";
+		if(!r.error.empty())
+			return;
+		glb::ModelFile m;
+		glb::check(data, m);
+		r.file = model_file(data);
+		r.tris = tris;
+		r.w = m.size[0];
+		r.h = m.size[1];
+		r.d = m.size[2];
+		if(std::find(plan.m_images.begin(), plan.m_images.end(), r.file) !=
+				plan.m_images.end())
+			return;
+		namespace fs = interface::fs;
+		ss_ owner;
+		plan.m_store->get("meta/owner", owner);
+		const ss_ full = owner.empty() ? "" : over_limit(owner, data.size());
+		const ss_ dir = plan.m_save->path()+"/images";
+		if(!full.empty())
+			r.error = "Not stored in "+owner+"'s plan: "+full;
+		else if(!fs::create_directories(dir) || !fs::write_file(dir+"/"+r.file, data))
+			r.error = "Could not store the model";
+		if(!r.error.empty())
+			return;
+		usage_change(owner, data.size());
+		plan.find_images();
+		log_i(MODULE, "Stored the model %s in %s (%i triangles, %zu bytes)",
+				cs(r.file), cs(plan.m_name), r.tris, data.size());
+		for(auto &pair : m_peers)
+			if(!pair.second.name.empty() && pair.second.plan == plan.m_name)
+				send_material_images(plan, pair.first, r.file);
 	}
 
 	void on_batch(const network::Packet &packet)

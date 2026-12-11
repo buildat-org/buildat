@@ -68,6 +68,32 @@ struct Plan
 	// image materials' pictures ([FP_IMAGE_MATERIAL]), not served as files.
 	sv_<ss_> m_images;
 	uint64_t m_images_bytes = 0;
+	// [FP_FURNITURE_GLB] A model file's triangles, by its name (a file's
+	// bytes never change: the name is their hash); 0 for none there
+	std::map<ss_, size_t> m_model_tris;
+	size_t model_tris(const ss_ &file)
+	{
+		auto it = m_model_tris.find(file);
+		if(it != m_model_tris.end())
+			return it->second;
+		size_t tris = 0;
+		const ss_ d = read_bytes(m_save->path()+"/images/"+file);
+		if(d.empty() || !model_refusal(d, tris).empty())
+			tris = 0;
+		// (a file not there yet is read again next time)
+		if(!d.empty())
+			m_model_tris[file] = tris;
+		return tris;
+	}
+	// The plan's models' triangles: each definition with a model counts
+	uint64_t plan_model_tris()
+	{
+		uint64_t n = 0;
+		for(auto &pair : m_ents)
+			if(pair.second.type == "definition" && !pair.second.strs["model"].empty())
+				n += model_tris(pair.second.strs["model"]);
+		return n;
+	}
 	// Seconds with nobody in it
 	float m_idle = 0;
 	// Written to since the last backup, and when that was
@@ -169,7 +195,7 @@ struct Plan
 			}
 			m_images.push_back(n.name);
 			m_images_bytes += fs::file_size(dir+"/"+n.name);
-			if(material_image_name(n.name))
+			if(material_image_name(n.name) || model_file_name(n.name))
 				continue;
 			client_file::access(m_server, [&](client_file::Interface *i){
 				i->add_file_path("main/images/"+m_name+"/"+n.name, dir+"/"+n.name);
@@ -859,6 +885,27 @@ struct Plan
 		// [FP_IMAGE_MATERIAL] An entry's picture is none or one "fp:image"
 		// names (kept by any type, for a switch back), and a plan has
 		// MAX_IMAGE_MATERIALS image entries at most
+		// [FP_FURNITURE_GLB] A definition's model is none or one "fp:model"
+		// names
+		if(e.type == "definition" && !e.strs.at("model").empty() &&
+				!model_file_name(e.strs.at("model")))
+			return "Not a model a furniture piece can have";
+		// [FP_FURNITURE_GLB] one the plan has (an upload stored it, or the
+		// import that makes the plan carries it), and the plan's models
+		// MAX_PLAN_TRIS triangles together at most
+		if(e.type == "definition" && !e.strs.at("model").empty() &&
+				!m_model_tris.count(e.strs.at("model")) &&
+				std::find(m_images.begin(), m_images.end(), e.strs.at("model")) ==
+				m_images.end())
+			return "The model "+e.strs.at("model")+" is not in this plan "
+					"(upload it first)";
+		if(e.type == "definition" && !e.strs.at("model").empty()){
+			m_check_work += m_ents.size();
+			const uint64_t n = plan_model_tris();
+			if(n > MAX_PLAN_TRIS)
+				return "The plan's furniture models would have "+itos((int)n)+
+						" triangles; "+itos((int)MAX_PLAN_TRIS)+" at most";
+		}
 		if(e.type == "palette" && !e.strs.at("image").empty() &&
 				!material_image_name(e.strs.at("image")))
 			return "Not a picture an image material can have";

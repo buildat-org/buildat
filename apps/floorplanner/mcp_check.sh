@@ -229,7 +229,7 @@ assert r["serverInfo"]["name"] == "buildat-floorplanner", r
 assert "alice's agent" in r["instructions"], r
 tools = [x["name"] for x in rpc("tools/list")["result"]["tools"]]
 assert tools == ["list_plans", "get_plan", "edit", "undo", "get_derived",
-    "get_view", "show"], tools
+    "get_view", "import_model", "show"], tools
 pl = json.loads(call("list_plans"))
 assert [(p["name"], p["role"], p["here"]) for p in pl] == [("p1", "owner", 1)], pl
 # [FP_PLAN_LIST] its edit time (the save's, a minute at most ago) and no star
@@ -238,7 +238,7 @@ p = plan(schema=True)
 assert p["can_edit"] and p["schema"]["ebox"]["ints"]["role"][:2] == [0, 9], p["schema"]["ebox"]
 lay = [e["id"] for e in p["entities"] if e["type"] == "layout"][0]
 before = len(p["entities"])
-ok("initialize, the seven tools, list_plans, get_plan with the schema")
+ok("initialize, the eight tools, list_plans, get_plan with the schema")
 
 N = lambda i, x, z: {"op": "create", "ent": {"id": i, "type": "node",
     "ints": {"layout": lay, "x": x, "z": z}}}

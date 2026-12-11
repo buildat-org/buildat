@@ -46,6 +46,9 @@ declare -A srcs=(
 	# JSONFile run: pugixml 1.7 and XMLFile/JSONFile compiled in (the
 	# latter pulls in header-only rapidjson); the rest from the library
 	# (xml_fuzz.cpp)
+	# [FP_FURNITURE_GLB] The floor planner's GLB upload reader, header only
+	# (glb_fuzz.cpp)
+	[glb]=""
 	[xml]="3rdparty/Urho3D/Source/Urho3D/Resource/XMLFile.cpp 3rdparty/Urho3D/Source/Urho3D/Resource/JSONFile.cpp 3rdparty/Urho3D/Source/ThirdParty/PugiXml/src/pugixml.cpp"
 	# The sound loaders stb_vorbis (.ogg) and LoadWav (.wav), compiled in
 	# over the library (sound_fuzz.cpp)
@@ -107,6 +110,7 @@ declare -A libs=(
 	[xml]="-L$here/3rdparty/Urho3D/Build/lib -lUrho3D -Wl,-rpath,$here/3rdparty/Urho3D/Build/lib"
 	[sound]="-L$here/3rdparty/Urho3D/Build/lib -lUrho3D -Wl,-rpath,$here/3rdparty/Urho3D/Build/lib"
 	[markup]="-I$here/3rdparty/md4c"
+	[glb]=""
 	[record]="-I$here/3rdparty/Urho3D/Source/ThirdParty/LuaJIT/src -L$here/3rdparty/Urho3D/Build/lib -lUrho3D -Wl,-rpath,$here/3rdparty/Urho3D/Build/lib"
 	[font]="-I$here/$ft/include -lz"
 	[wasm]="-lm -lpthread"
@@ -122,6 +126,9 @@ declare -A extra=(
 	[image_data]="$urho_extra"
 	[model]="$urho_extra -fno-sanitize=pointer-overflow,alignment -I$here/3rdparty/Urho3D/Source/ThirdParty/tinygltf"
 	[xml]="$urho_extra -fno-sanitize=pointer-overflow"
+	# (glb.h includes <../ThirdParty/tinygltf/tiny_gltf.h> as the server's
+	# module does, from Source/Urho3D)
+	[glb]="-I$here/3rdparty/Urho3D/Source/Urho3D -fno-sanitize=shift,nonnull-attribute,pointer-overflow,alignment"
 	# stb_vorbis's sample conversion overflows a signed int in its
 	# float-to-int trick and casts inf to int on a garbage stream; the
 	# result is clamped (noise out), no memory is touched
@@ -152,6 +159,7 @@ declare -A opts=()
 declare -A asan=(
 	[sound]="allocator_may_return_null=1:max_allocation_size_mb=256"
 	[model]="allocator_may_return_null=1:max_allocation_size_mb=256"
+	[glb]="allocator_may_return_null=1:max_allocation_size_mb=256"
 )
 # A plain-mode target that may hit an out-of-scope OOM or timeout (a
 # count from the file sizing many allocations: 18 GB in 8379 chunks once)
@@ -159,6 +167,7 @@ declare -A asan=(
 declare -A restart=(
 	[sound]=1
 	[model]=1
+	[glb]=1
 	# FreeType and stb_image under ASan: kept inputs take 3-18 s on a
 	# quiet machine (2026-10-05), a slow parse and not a finding
 	[font]=1

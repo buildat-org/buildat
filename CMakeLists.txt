@@ -775,6 +775,7 @@ if(BUILD_SERVER)
 		src/server/confine.cpp
 		src/server/confine_windows.cpp
 		src/server/wasm_build.cpp
+		src/server/fp_glb_child.cpp
 	)
 	# [SERVER_WASM] a module that is a .wasm, on the client's runtime; in
 	# the browser's server on the browser's own wasm ([WEB_LOCAL_AITTA])

@@ -63,6 +63,13 @@ varying vec4 vColor;
         uniform vec2 cImageTile;
         uniform vec2 cImageOffset;
     #endif
+    #ifdef MODEL
+        // **An imported model** ([FP_FURNITURE_GLB], model_tech.xml on its
+        // instance's own material, editor.lua's model_material): its
+        // texture in TU_ENVIRONMENT at the vertex's texture coordinate,
+        // which leaves the room slot and sky share (RoomSlot()) to this
+        uniform float cModelRoom;
+    #endif
 #endif
 
 void VS()
@@ -537,13 +544,18 @@ void Surface(vec3 p, inout vec3 n, out vec3 albedo, out float spec, out float po
 // **The texture coordinate's y**: a room's slot in the room table and,
 // after the point, the share of the open sky's light the face does not get
 // (1 - its room's daylight factor); 0 outdoors
+#ifdef MODEL
+    #define ROOM_Y cModelRoom
+#else
+    #define ROOM_Y vRow.y
+#endif
 float RoomSlot()
 {
-    return floor(vRow.y + 0.0005);
+    return floor(ROOM_Y + 0.0005);
 }
 float SkyOcc()
 {
-    return clamp(vRow.y - RoomSlot(), 0.0, 1.0);
+    return clamp(ROOM_Y - RoomSlot(), 0.0, 1.0);
 }
 
 #include "main/RoomLight.glsl"
@@ -642,7 +654,18 @@ void PS()
     vec3 normal = normalize(vNormal);
     vec3 albedo, emissive;
     float spec, power, refl, alpha;
-    Surface(vWorldPos.xyz, normal, albedo, spec, power, refl, emissive, alpha);
+    #ifdef MODEL
+        // Its own colours, the texture where its face has one (the
+        // vertex's alpha 1), matte: no palette entry
+        albedo = vColor.a > 0.5 ? texture2D(sEnvMap, vRow).rgb : vec3(1.0);
+        spec = 0.2;
+        power = 30.0;
+        refl = 0.02;
+        emissive = vec3(0.0);
+        alpha = 1.0;
+    #else
+        Surface(vWorldPos.xyz, normal, albedo, spec, power, refl, emissive, alpha);
+    #endif
     albedo *= vColor.rgb;
     // The technical plan look: no materials, the floors one pale grey and
     // the ground its tint of it

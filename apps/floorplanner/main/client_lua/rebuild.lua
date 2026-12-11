@@ -199,6 +199,10 @@ local function build_inst_data()
 				-- footprint (first, below) and each box's outline but those
 				-- under a top
 				it.parts, it.outlines = geom.furniture(p.piece, p.w, p.h, p.d), {}
+				-- [FP_FURNITURE_GLB] a model's: its footprint alone
+				if M.model(def.strs.model or "") then
+					it.parts = {}
+				end
 				for _, b in ipairs(it.parts) do
 					if not b[7] then
 						local l = {}
@@ -2378,12 +2382,20 @@ local function build_layout(seen_voxels, wells)
 			local g, node = geometry(e.align == 1 and P.overhead or P.walls)
 			node.position = magic.Vector3(W(it.x), W(it.y), W(it.z))
 			node.rotation = magic.Quaternion(it.pitch, it.yaw, it.roll)
-			for _, b in ipairs(it.parts) do
-				box_geometry(g, W(b[4] - b[1]) / 2, W(b[5] - b[2]) / 2,
-						W(b[6] - b[3]) / 2, row(def.mat), W(b[1] + b[4]) / 2,
-						W(b[2] + b[5]) / 2, W(b[3] + b[6]) / 2, M.tech_tint())
+			local file = E.doc.ents[it.def].strs.model or ""
+			local m = M.model(file)
+			if m then
+				-- [FP_FURNITURE_GLB] An imported model, stretched to it
+				TRI_LISTS[g] = M.model_list(file, m, def.w, def.h, def.d)
+				commit(g, M.model_material(id, m, M.tri_occ))
+			else
+				for _, b in ipairs(it.parts) do
+					box_geometry(g, W(b[4] - b[1]) / 2, W(b[5] - b[2]) / 2,
+							W(b[6] - b[3]) / 2, row(def.mat), W(b[1] + b[4]) / 2,
+							W(b[2] + b[5]) / 2, W(b[3] + b[6]) / 2, M.tech_tint())
+				end
+				commit(g, lit_material)
 			end
-			commit(g, lit_material)
 			local rgb = M.cap_rgb(def.mat)
 			cap(it.foot, it.y0, it.y1, rgb_color(rgb, 0.7), rgb_color(rgb, 0.9))
 			E.solids[#E.solids + 1] = {pts = it.foot, y0 = it.y0, y1 = it.y1}
