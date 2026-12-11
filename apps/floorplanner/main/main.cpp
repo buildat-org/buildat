@@ -474,6 +474,16 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"d", 1, 100000, 600},
 		{"trim", 0, 500, 70},
 		{"trim_depth", 0, 200, 15},
+		// [FP_WINDOWS_FI] A window's: its frame this deep, its room face
+		// this far in from the room's wall face; a window board this thick
+		// on the room side (0: none) and the trim on the other face. The
+		// room face's trim (trim, trim_depth) is on the sides and head only,
+		// a sloped flashing under the window outside.
+		{"frame_depth", 20, 1000, 170},
+		{"inset", 0, 1000, 0},
+		{"sill_board", 0, 100, 20},
+		{"trim_out", 0, 500, 95},
+		{"trim_out_depth", 0, 200, 22},
 		{"leaf", 0, 2, 0},       // door: single, double; window: fixed, casement, double casement
 		{"glazed", 0, 1, 0},     // door: a glass pane in each leaf (user)
 		{"measure", 0, 1, 0},    // window: w, h and sill read as the frame's, or the glass's (user)
@@ -501,6 +511,8 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"mat_leaf_back", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_trim", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_trim_back", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
+		// [FP_WINDOWS_FI] A window's flashing (0: the frame's, mat)
+		{"mat_flashing", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 	}, {}, {
 		// [FP_PROFILE] A profile's outline: x, y pairs in mm in its own
 		// frame (x across, y up, its instance's origin at 0, 0), closed,

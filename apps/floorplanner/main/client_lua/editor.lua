@@ -56,7 +56,8 @@ local KIND = {box = 0, voxel = 1, opening = 2, door = 3, window = 4,
 -- A door's or a window's parts, by the field each keeps its material in,
 -- and the part whose entry one with none of its own shows ([FP_DOOR_SIDES])
 local DOOR_PARTS = {mat = "mat", mat_leaf = "mat", mat_glass = "mat",
-	mat_leaf_back = "mat_leaf", mat_trim = "mat", mat_trim_back = "mat"}
+	mat_leaf_back = "mat_leaf", mat_trim = "mat", mat_trim_back = "mat",
+	mat_flashing = "mat"}
 -- The palette entry a door's or a window's part shows (definition ints)
 local function part_mat(def, part)
 	while (def[part] or 0) == 0 and part ~= "mat" do
@@ -2508,7 +2509,8 @@ do
 		send({
 			{op = "create", ent = {id = def, type = "definition", ints = {
 					kind = kind, w = d.w, h = d.h, mat = mat, mat_leaf = mat,
-					trim = kind == KIND.opening and 0 or 70}}},
+					-- (a window's 58 x 12 is the server's, plan.h)
+					trim = kind == KIND.opening and 0 or kind == KIND.door and 70 or nil}}},
 			{op = "create", ent = {id = inst, type = "instance",
 					ints = {def = def, host = wall, along = math.floor(along + 0.5),
 					sill = d.sill, flip = side == "right" and 1 or 0}}},
@@ -3861,7 +3863,8 @@ local function build_props()
 	end
 	local PART_NAMES = {mat = "the frame", mat_leaf = "the leaf",
 			mat_glass = "the glass", mat_leaf_back = "the leaf's other side",
-			mat_trim = "the trim", mat_trim_back = "the trim's other side"}
+			mat_trim = "the trim", mat_trim_back = "the trim's other side",
+			mat_flashing = "the flashing"}
 	local count = sel_count()
 	-- A box's or a run's, or an electrical tool's ([FP_ELECTRICAL])
 	if S.tool ~= "node" and count <= 1 and
@@ -4029,6 +4032,9 @@ local function build_props()
 			if p.kind == KIND.window or p.glazed == 1 then
 				slots[#slots + 1] = {"Glass", "mat_glass"}
 			end
+			if p.kind == KIND.window then
+				slots[#slots + 1] = {"Flashing", "mat_flashing"}
+			end
 			-- Which part's palette entry shows: not an edit
 			panel.keep(function() return panel.dropdown(props, "Part", slots,
 					part, function(v)
@@ -4040,6 +4046,22 @@ local function build_props()
 				end
 				refresh_panels()
 			end, nil, nil, "fp_part") end)
+			-- [FP_WINDOWS_FI] A window's frame and outer trim, folded away
+			-- (the panel has no room for them on a small screen); the trim
+			-- above is the room side's
+			if p.kind == KIND.window then
+				panel.check(props, "Frame and outer trim", S.window_more == true, function()
+					S.window_more = not S.window_more
+					refresh_panels()
+				end)
+			end
+			if p.kind == KIND.window and S.window_more then
+				int_field(i.def, "Outer trim mm", "trim_out", p.trim_out)
+				int_field(i.def, "Outer trim depth", "trim_out_depth", p.trim_out_depth)
+				int_field(i.def, "Frame depth mm", "frame_depth", p.frame_depth)
+				int_field(i.def, "Frame inset mm", "inset", p.inset)
+				int_field(i.def, "Window board mm", "sill_board", p.sill_board)
+			end
 		end
 		panel.button(props, "Copy (Ctrl+D)", function() copy_selected(false) end)
 		panel.button(props, "Linked clone (Ctrl+L)", function()
@@ -9695,9 +9717,17 @@ function M.start(d)
 	-- their own) (or "make x z": the wall from x,z to x + 6000,z); "event
 	-- fp_door dump", their materials by name, the wall's, the
 	-- entries, the selection's part and the ceiling's height; "event
-	-- fp_door unlit", the 3D view unlit
+	-- fp_door unlit", the 3D view unlit; "event fp_door windows"
+	-- ([FP_WINDOWS_FI]) as make but the wall 300 thick and its windows
+	-- instead: a casement (frame Grey, trims Blue to +Z and Green to -Z,
+	-- flashing Yellow, inset 40) at 1500 open 45 degrees, a fixed one
+	-- (frame Red, its defaults) at 4500, both 1000 x 1000 at sill 900
 	magic.SubscribeToEvent("command_seq:fp_door", function(_, d)
 		local what = d:GetString("Param")
+		local windows = what == "windows"
+		if windows then
+			what = "make"
+		end
 		local ox, oz = what:match("^make (%-?%d+) (%-?%d+)$")
 		if ox then
 			what = "make"
@@ -9717,7 +9747,7 @@ function M.start(d)
 			end
 			local a, b, w = doc.placeholder(), doc.placeholder(), doc.placeholder()
 			local dd, wd = doc.placeholder(), doc.placeholder()
-			for _, op in ipairs({
+			local list = {
 				{id = a, type = "node", ints = {x = ox, z = oz}},
 				{id = b, type = "node", ints = {x = ox + 6000, z = oz}},
 				{id = w, type = "wall", ints = {a = a, b = b, thickness = 100,
@@ -9732,7 +9762,22 @@ function M.start(d)
 						host = w, along = 3000, sill = 900}},
 				{id = doc.placeholder(), type = "instance", ints = {def = dd,
 						host = w, along = 5000, flip = 2}},
-			}) do
+			}
+			if windows then
+				local fd = doc.placeholder()
+				list[3].ints.thickness = 300
+				list[4] = {id = wd, type = "definition", ints = {kind = KIND.window,
+						w = 1000, h = 1000, leaf = 1, inset = 40, mat = ent[1],
+						mat_trim = ent[3], mat_trim_back = ent[4], mat_flashing = ent[5]}}
+				list[5] = {id = doc.placeholder(), type = "instance", ints = {def = wd,
+						host = w, along = 1500, sill = 900, open = 500}}
+				list[6] = {id = fd, type = "definition", ints = {kind = KIND.window,
+						w = 1000, h = 1000, trim = 58, trim_depth = 12, mat = ent[2]}}
+				list[7] = {id = doc.placeholder(), type = "instance", ints = {def = fd,
+						host = w, along = 4500, sill = 900}}
+				list[8] = nil
+			end
+			for _, op in ipairs(list) do
 				ops[#ops + 1] = {op = "create", ent = op}
 			end
 			send(ops, function(err)

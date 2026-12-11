@@ -468,6 +468,14 @@ struct Plan
 				if(m_ents.size() >= MAX_ENTITIES)
 					return rollback("The plan is full");
 				Entity e = make_default(*s);
+				// [FP_WINDOWS_FI] A new window's trim is 58 x 12, a door's
+				// stays the schema's 70 x 15
+				auto kind = in.ints.find("kind");
+				if(in.type == "definition" && kind != in.ints.end() &&
+						kind->second == DK_WINDOW){
+					e.ints["trim"] = 58;
+					e.ints["trim_depth"] = 12;
+				}
 				e.id = m_next_id++;
 				placeholders[in.id] = e.id;
 				touch(e.id);
