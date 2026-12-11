@@ -74,21 +74,6 @@ def shot(name):
     cmd("frames 10", "screenshot " + p)
     until(lambda: "Wrote screenshot " + p in log()[m:], "the shot " + name)
     return p
-# The client's curtains: id -> (drape, shown, fields, mat kind, lines,
-# triangles, gap)
-def seen():
-    m = len(log())
-    cmd("frames 2", "event fp_curtain")
-    until(lambda: "fp_curtain: end" in log()[m:], "fp_curtain")
-    out = {}
-    for r in re.findall(r"fp_curtain: (\d+) drape (\d) shown (\d); w (\d+) h (\d+) "
-            r"d (\d+) wave (\d+) stack (\d+) tie (\d+); mat \d+ kind (-?\d+); yaw \d+; "
-            r"lines (\d+) (\d+); tris (-?\d+) gap (-?\d+)", log()[m:]):
-        v = [int(x) for x in r]
-        out[v[0]] = {"drape": v[1], "shown": v[2], "fields": tuple(v[3:9]),
-            "kind": v[9], "lines": (v[10], v[11]), "tris": v[12], "gap": v[13]}
-    return out
-
 # MCP, signed in as a web agent's tool does
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a, **k):
@@ -154,9 +139,9 @@ def edit(ops, plan="p1", error=False):
     return r if error else json.loads(r)
 PIECES = ("sofa", "table", "chair", "bed", "wardrobe", "shelf", "desk",
     "kitchen counter", "WC", "bath")
-# Boxes a piece and those in the plan (geom.furniture's)
+# Boxes a piece and its plan outlines (its footprint and its boxes shown) (geom.furniture's)
 PARTS = (4, 5, 6, 3, 3, 9, 3, 3, 2, 5)
-SHOWN = (4, 1, 2, 3, 3, 2, 1, 1, 2, 4)
+SHOWN = (5, 2, 3, 4, 4, 3, 2, 2, 3, 5)
 SIZE = ((2000, 850, 900), (1600, 740, 900), (450, 900, 500), (1600, 900, 2100),
     (1000, 2100, 600), (800, 1800, 300), (1400, 740, 700), (2400, 900, 600),
     (380, 800, 650), (1700, 600, 750))

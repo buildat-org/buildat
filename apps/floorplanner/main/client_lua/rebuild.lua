@@ -190,18 +190,19 @@ local function build_inst_data()
 				end
 			end
 			if p.kind == KIND.furniture then
-				-- [FP_FURNITURE_PARAM] Its boxes, and in the plan each one's
-				-- outline but those under a top
-				it.parts, it.lines = geom.furniture(p.piece, p.w, p.h, p.d), {}
+				-- [FP_FURNITURE_PARAM] Its boxes, and in the plan its
+				-- footprint (first, below) and each box's outline but those
+				-- under a top
+				it.parts, it.outlines = geom.furniture(p.piece, p.w, p.h, p.d), {}
 				for _, b in ipairs(it.parts) do
 					if not b[7] then
 						local l = {}
-						for k, q in ipairs({{1, 3}, {4, 3}, {4, 6}, {1, 6}, {1, 3}}) do
+						for k, q in ipairs({{1, 3}, {4, 3}, {4, 6}, {1, 6}}) do
 							local px, _, pz = geom.rot(b[q[1]], 0, b[q[2]], pitch,
 									it.yaw, roll)
 							l[k] = {x + px, z + pz}
 						end
-						it.lines[#it.lines + 1] = l
+						it.outlines[#it.outlines + 1] = l
 					end
 				end
 			end
@@ -223,6 +224,9 @@ local function build_inst_data()
 				foot = {foot[4], foot[3], foot[2], foot[1]}
 			end
 			it.foot = foot
+			if it.outlines then
+				table.insert(it.outlines, 1, foot)
+			end
 			E.inst_data[e.id] = it
 		end
 	end

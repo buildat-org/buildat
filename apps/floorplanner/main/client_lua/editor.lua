@@ -9656,7 +9656,7 @@ function M.start(d)
 			local it = E.inst_data[e.id]
 			if p.kind == KIND.furniture and it then
 				log:info(string.format("fp_furniture: %d piece %d parts %d lines %d",
-						e.id, p.piece, #it.parts, #it.lines))
+						e.id, p.piece, #it.parts, #it.outlines))
 			end
 		end
 		log:info("fp_furniture: end")
@@ -9664,7 +9664,6 @@ function M.start(d)
 	-- [FP_CURTAIN] For a check: "event fp_curtain", each curtain's state
 	-- (the plan's and as shown), fields and plan lines' points; "event
 	-- fp_curtain <id> <state>" sets one's as its panel does
-
 	magic.SubscribeToEvent("command_seq:fp_curtain", function(_, d)
 		local id, v = d:GetString("Param"):match("^(%d+) (%d)$")
 		if id then

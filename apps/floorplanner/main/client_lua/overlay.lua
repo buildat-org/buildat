@@ -284,8 +284,9 @@ local function draw_overlay()
 					-- (hidden)
 				else
 					-- (a profile lying flat its outline, [FP_PROFILE]; a
-					-- curtain its cloth's lines, [FP_CURTAIN])
-					for _, f in ipairs(it.lines or {it.plan or it.foot}) do
+					-- curtain its cloth's lines, [FP_CURTAIN]; a furniture
+					-- piece its outlines, [FP_FURNITURE_PARAM])
+					for _, f in ipairs(it.lines or it.outlines or {it.plan or it.foot}) do
 						if it.lines then
 							-- (open, every other segment above the cut)
 							for i = 1, #f - 1, it.y0 >= cut and 2 or 1 do
