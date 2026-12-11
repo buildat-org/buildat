@@ -76,6 +76,10 @@ local HOSTED = {
 }
 -- A door leaf's thickness and the gap round it, and a window's frame
 local LEAF_T, LEAF_GAP, FRAME_W = 40, 4, 50
+-- [FP_WINDOWS_SASH] A window's sash: SASH_D deep, its face SASH_W wide, SASH_LAP of
+-- the frame visible beyond it; the glass GLASS_IN in from the opening
+local SASH_W, SASH_LAP, SASH_D = 60, 10, 55
+local GLASS_IN = SASH_W + SASH_LAP
 
 -- **What the editor's files share besides S** ([FP_EDITOR_MODULES]):
 -- functions, handles and the rebuild's tables, so a part moved to a file
@@ -1682,6 +1686,7 @@ end
 
 -- The rebuild ([FP_EDITOR_MODULES]): what it reads of this file
 E.FRAME_W, E.IMAGE_MATERIALS, E.KIND, E.LEAF_GAP = FRAME_W, IMAGE_MATERIALS, KIND, LEAF_GAP
+E.SASH_W, E.SASH_LAP, E.GLASS_IN, E.SASH_D = SASH_W, SASH_LAP, GLASS_IN, SASH_D
 E.LEAF_T, E.M, E.S, E.TRI_LISTS = LEAF_T, M, S, TRI_LISTS
 E.UNLIT, E.UP, E.V3, E.W = UNLIT, UP, V3, W
 E.WHITE, E.box_geometry, E.build_room_data, E.caps_node = WHITE, box_geometry, build_room_data, caps_node
@@ -4071,8 +4076,7 @@ local function build_props()
 				(links > 1 and ("   linked x" .. links) or ""))
 		-- **A window's sizes as its frame's or its glass's** (user): the
 		-- frame's are what is stored, and the glass is inset from it by
-		-- the frame and the sash on each side (build_hosted's FRAME_W
-		-- twice). A double casement's glass is from its one outer edge to
+		-- the visible frame and the sash on each side (GLASS_IN). A double casement's glass is from its one outer edge to
 		-- the other, the sashes' middle stiles over it.
 		-- The gaps each way to the nearest wall meeting this one, typed to
 		-- place it by that edge (a playtest, 2026-10-06)
@@ -4095,7 +4099,7 @@ local function build_props()
 				set(i.def, {ints = {measure = v}})
 			end)
 		end
-		local inset = glass and 2 * FRAME_W or 0
+		local inset = glass and GLASS_IN or 0
 		local function sized(id, label, name, value, by)
 			panel.field(props, label, value - by, function(t)
 				local v = num(t)
@@ -9912,10 +9916,13 @@ function M.start(d)
 	-- ([FP_WINDOWS_FI]) as make but the wall 300 thick and its windows
 	-- instead: a casement (frame Grey, trims Blue to +Z and Green to -Z,
 	-- flashing Yellow, inset 40) at 1500 open 45 degrees, a fixed one
-	-- (frame Red, its defaults) at 4500, both 1000 x 1000 at sill 900
+	-- (frame Red, its defaults) at 4500, both 1000 x 1000 at sill 900;
+	-- "windows room" ([FP_WINDOWS_SASH]) the same at z 10000 with a room
+	-- on its -Z side
 	magic.SubscribeToEvent("command_seq:fp_door", function(_, d)
 		local what = d:GetString("Param")
-		local windows = what == "windows"
+		local windows = what == "windows" or what == "windows room"
+		local with_room = what == "windows room"
 		if windows then
 			what = "make"
 		end
@@ -9923,7 +9930,7 @@ function M.start(d)
 		if ox then
 			what = "make"
 		end
-		ox, oz = tonumber(ox) or 0, tonumber(oz) or 0
+		ox, oz = tonumber(ox) or 0, tonumber(oz) or (with_room and 10000 or 0)
 		local function name(id)
 			local p = doc.ents[id or 0]
 			return p and p.strs.name or "-"
@@ -9963,10 +9970,18 @@ function M.start(d)
 				list[5] = {id = doc.placeholder(), type = "instance", ints = {def = wd,
 						host = w, along = 1500, sill = 900, open = 500}}
 				list[6] = {id = fd, type = "definition", ints = {kind = KIND.window,
-						w = 1000, h = 1000, trim = 58, trim_depth = 12, mat = ent[2]}}
+						w = 1000, h = 1000, mat = ent[2]}}
 				list[7] = {id = doc.placeholder(), type = "instance", ints = {def = fd,
 						host = w, along = 4500, sill = 900}}
 				list[8] = nil
+				if with_room then
+					local c, d = doc.placeholder(), doc.placeholder()
+					list[8] = {id = c, type = "node", ints = {x = ox + 6000, z = oz - 3000}}
+					list[9] = {id = d, type = "node", ints = {x = ox, z = oz - 3000}}
+					list[10] = {id = doc.placeholder(), type = "room", ints = {
+							mat_floor = ent[1], mat_ceiling = ent[1]},
+							strs = {name = "Room"}, lists = {nodes = {a, b, c, d}}}
+				end
 			end
 			for _, op in ipairs(list) do
 				ops[#ops + 1] = {op = "create", ent = op}
@@ -9988,6 +10003,21 @@ function M.start(d)
 							.. "trim %s trim_back %s", p.kind == KIND.door and "door" or
 							"window", e.id, name(p.mat), name(p.mat_leaf),
 							name(p.mat_leaf_back), name(p.mat_trim), name(p.mat_trim_back))
+					local it = E.inst_data[e.id]
+					if it and it.swing then
+						out[#out + 1] = string.format("sash %d z %d room %d swing %d", e.id,
+								e.ints.host and doc.ents[doc.ents[e.ints.host].ints.a].ints.z or 0,
+								it.zs, it.swing)
+						local q = it.sash_pts
+						if q then
+							local c = {}
+							for k, p in ipairs(q) do
+								c[k] = string.format("%.0f,%.0f", p[1], p[2])
+							end
+							out[#out + 1] = string.format("corners %d %d %d %d %d %s", e.id,
+									q.hw, q.z_in, q.zs, q.td, table.concat(c, " "))
+						end
+					end
 				end
 			end
 			for _, e in ipairs(of_type("wall")) do

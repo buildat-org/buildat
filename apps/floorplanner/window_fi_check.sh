@@ -7,10 +7,11 @@
 # sashes swing to, +Z), a casement (trims Blue to +Z and Green to -Z,
 # flashing Yellow, inset 40) open 45
 # degrees and a fixed window (Red, the defaults). In 3D, unlit, from each
-# face: the casings and the window board in the room side's trim colour,
+# face: the casings on four sides in the room side's trim colour,
 # the outer boards and the flashing outside, at points the client
 # projects.
-# Shots (KEEP_TMP=1 keeps them): {case,fixed}_{in,out}{,_angle}.png
+# Then the same with a room on -Z: the sashes swing into it.
+# Shots (KEEP_TMP=1 keeps them): {case,fixed}_{in,out}{,_angle}.png, room_angle.png
 #   apps/floorplanner/window_fi_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -81,14 +82,14 @@ if step(r"fp_door: made (\S*)", "event fp_door windows").group(1):
     fail("the fixture: " + text()[-300:])
 step("fp_door: unlit", "sync 5000", "event fp_door unlit")
 # Each window (x) from each face (z sign), head on and from the side;
-# the points: a casing and the board's front (inside), an outer board and
+# the points: a side and the bottom casing (inside), an outer board and
 # the flashing's drip, 30 past the wall (outside)
 got = {}
 for name, x in (("case", 1500), ("fixed", 4500)):
     for side, zs in (("in", 1), ("out", -1)):
         cam(x, 1400, zs * 4000, 0 if zs < 0 else 180, 0)
         if side == "in":
-            pts = [(x - 529, 1400, zs * (150 + 6)), (x + 400, 910, zs * (150 + 20))]
+            pts = [(x - 529, 1400, zs * (150 + 6)), (x + 400, 880, zs * (150 + 6))]
         else:
             pts = [(x - 547, 1400, zs * (150 + 11)), (x, 888, zs * (150 + 32))]
         p = px(*pts)
@@ -100,7 +101,31 @@ want = {"case in": ["Blue", "Blue"], "case out": ["Green", "Yellow"],
         "fixed in": ["Red", "Red"], "fixed out": ["Red", "Red"]}
 if got != want:
     fail("drawn: %s" % got)
-print("ok: casings and boards inside, boards and flashings outside: %s" % got, flush=True)
+print("ok: casings inside, boards and flashings outside: %s" % got, flush=True)
+# [FP_WINDOWS_SASH] The same windows at z 10000 with a room on -Z: the
+# sashes swing into the room (-Z), the room-less ones to +Z as before
+if step(r"fp_door: made (\S*)", "event fp_door windows room").group(1):
+    fail("the room fixture: " + text()[-300:])
+d = step(r"fp_door: (window [^\n]*)", "sync 5000", "event fp_door dump").group(1)
+sw = sorted(re.findall(r"z (-?\d+) room (-?\d+) swing (-?\d+)", d))
+if sw != [("0", "1", "1")] * 2 + [("10000", "-1", "-1")] * 2:
+    fail("swing by room: %s" % d)
+cam(1500 - 1000, 1500, 10000 - 1600, 30, 5)
+shot("room_angle")
+print("ok: casements open into the room: %s" % sw, flush=True)
+# [FP_WINDOWS_SASH] The open sash's corners in plan: none past the
+# opening's side unless in front of the casing (none into the jamb)
+d = step(r"fp_door: (window [^\n]*)", "event fp_door dump").group(1)
+cs = re.findall(r"corners \d+ (-?\d+) (-?\d+) (-?\d+) (-?\d+) ((?:-?\d+,-?\d+ ?)+)", d)
+if len(cs) != 4:
+    fail("no sash corners: %s" % d)
+for hw, zi, zs, td, pts in cs:
+    hw, zi, zs, td = int(hw), int(zi), int(zs), int(td)
+    for p in pts.split():
+        x, z = (int(v) for v in p.split(","))
+        if abs(x) > hw + 1 and (z - zi) * zs < td - 1:
+            fail("a sash corner in the jamb: %s (hw %d, wall face %d)" % (p, hw, zi))
+print("ok: sash corners clear of the jambs: %s" % cs, flush=True)
 # The fixed window picked by its casing, its frame and outer trim fields
 # unfolded (panel.png)
 cam(4500, 1400, 4000, 180, 0)
@@ -121,4 +146,4 @@ if grep -aq "stack traceback\|Crash: SIG" "$t/f.log"; then
 	fail "$(grep -a -m1 -A5 "stack traceback\|Crash: SIG" "$t/f.log")"
 fi
 [ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{case,fixed}_{in,out}{,_angle}.png"
-echo "PASS: Finnish windows: casings and a board inside, boards and a flashing outside"
+echo "PASS: Finnish windows: casings on four sides inside, boards and a flashing outside"
