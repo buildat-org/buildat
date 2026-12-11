@@ -655,12 +655,30 @@ void PS()
     vec3 albedo, emissive;
     float spec, power, refl, alpha;
     #ifdef MODEL
-        // Its own colours, the texture where its face has one (the
-        // vertex's alpha 1), matte: no palette entry
-        albedo = vColor.a > 0.5 ? texture2D(sEnvMap, vRow).rgb : vec3(1.0);
-        spec = 0.2;
-        power = 30.0;
-        refl = 0.02;
+        // Its own colours, the texture where its face has one, and its
+        // material in the vertex's alpha byte (glb.h's ModelFile): 128 the
+        // texture, the roughness 0-15 times 8, the metalness 0-7
+        // ([FP_GLB_COMPAT]: a fabric sofa was plastic). No palette entry.
+        float mb = floor(vColor.a * 255.0 + 0.5);
+        float rough = mod(floor(mb / 8.0), 16.0) / 15.0;
+        float metal = mod(mb, 8.0) / 7.0;
+        float gloss = 1.0 - rough;
+        albedo = mb > 127.5 ? texture2D(sEnvMap, vRow).rgb : vec3(1.0);
+        // A metal's highlight and reflection are of its own colour: here
+        // of its brightness, about linear (a dark green metal one's went
+        // white). Its diffuse halved, the rest in those.
+        float lum = dot(albedo * vColor.rgb, vec3(0.3, 0.59, 0.11));
+        spec = mix(0.25, lum * lum, metal) * gloss * gloss;
+        refl = mix(0.04, lum * lum, metal) * gloss;
+        albedo *= 1.0 - 0.5 * metal;
+        power = exp2(1.0 + 9.0 * gloss);
+        // (no highlight from the light volumes: DeferredLight.glsl scales
+        // it by the light's brightness twice, Urho3D's effective specular
+        // intensity, and the sun's under PBR made a spec of 0.007 on a
+        // dark green sofa white; the reflection above is its gloss there)
+        #ifdef DEFERRED
+            spec = 0.0;
+        #endif
         emissive = vec3(0.0);
         alpha = 1.0;
     #else

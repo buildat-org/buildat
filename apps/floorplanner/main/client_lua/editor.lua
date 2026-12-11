@@ -1036,7 +1036,10 @@ function M.model(file)
 			local r = buildat.cereal_binary_input(doc.image_bytes[file], MODEL_FILE)
 			local P, N, U, C, list = r.pos, r.nrm, r.uv, r.col, {}
 			local n = #P / 3
-			assert(r.magic == "fpmodel1" and #N == #P and #U == n * 2 and
+			-- ([FP_GLB_COMPAT] 2: the alpha the material, Palette.glsl's
+			-- MODEL; 1's 255 or 0 as the texture, rough 12, metal 0)
+			local old = r.magic == "fpmodel1"
+			assert((old or r.magic == "fpmodel2") and #N == #P and #U == n * 2 and
 					#C == n * 4 and #r.idx % 3 == 0)
 			for k, i in ipairs(r.idx) do
 				assert(i >= 0 and i < n)
@@ -1045,8 +1048,13 @@ function M.model(file)
 						P[v + 2] / 65534, P[v + 3] / 65534
 				list[o + 4], list[o + 5], list[o + 6] = N[v + 1] / 32767,
 						N[v + 2] / 32767, N[v + 3] / 32767
+				-- (the alpha's byte exact: a Color's is truncated)
+				local a = C[c + 4]
+				if old then
+					a = (a >= 128 and 128 or 0) + 12 * 8
+				end
 				list[o + 7], list[o + 8], list[o + 9], list[o + 10] = C[c + 1] / 255,
-						C[c + 2] / 255, C[c + 3] / 255, C[c + 4] / 255
+						C[c + 2] / 255, C[c + 3] / 255, (a + 0.5) / 255
 				list[o + 11], list[o + 12] = U[i * 2 + 1] / 8192, U[i * 2 + 2] / 8192
 			end
 			r.list = list
@@ -1057,7 +1065,9 @@ function M.model(file)
 			local tex
 			if r.png ~= "" then
 				local img = magic.Image:new()
-				if magic.image_load_data(img, r.png, 1024) then
+				-- (2048: its bytes at most that squared, and a photo's
+				-- 1024 a side, as glb.h makes it, is up to 3 MiB as a PNG)
+				if magic.image_load_data(img, r.png, 2048) then
 					tex = magic.Texture2D:new()
 					tex:SetData(img)
 				end
@@ -4330,6 +4340,15 @@ local function build_props()
 						"Model: loading")
 				if m and not panel.view_only then
 					panel.button(props, "Model's own size", function()
+						-- ([FP_GLB_COMPAT] a node scaled by 100 or by 0.01
+						-- is not a piece's size)
+						local big, small = math.max(m.w, m.h, m.d), math.min(m.w, m.h, m.d)
+						if big > 20000 or big < 50 then
+							doc.notice(string.format("The model's own size, %d x %d x %d mm, " ..
+									"is not a furniture piece's; it stays fitted",
+									m.w, m.h, m.d), "error")
+							return
+						end
 						set(i.def, {ints = {w = m.w, h = m.h, d = m.d}})
 					end)
 				end
@@ -9484,7 +9503,15 @@ function M.update(dt)
 		if name or data then
 			local id = S.model_pick.def
 			S.model_pick = nil
-			if name then
+			-- ([FP_GLB_COMPAT] a file too big was picked without a word, and
+			-- the last model's refusal stayed up as if it were this one's)
+			if not name then
+				if data ~= "no file picked" then
+					doc.notice("Model refused: " .. tostring(data), "error")
+				end
+			elseif #data > 200 * 1024 * 1024 then
+				doc.notice("Model refused: the file is over 200 MiB", "error")
+			else
 				doc.notice("Reading the model " .. name .. "...")
 				doc.upload_model(data, function(err, file, tris, w, h, d)
 					if err == "" and doc.ents[id] then

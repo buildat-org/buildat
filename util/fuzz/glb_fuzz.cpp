@@ -15,6 +15,7 @@
 #define STBI_NO_STDIO
 #define STBI_MAX_DIMENSIONS 8192
 #include <STB/stb_image.h>
+#define GLB_SANITIZE
 #include "apps/floorplanner/main/glb.h"
 #include <cstdint>
 

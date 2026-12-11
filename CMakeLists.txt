@@ -776,6 +776,13 @@ if(BUILD_SERVER)
 		src/server/confine_windows.cpp
 		src/server/wasm_build.cpp
 		src/server/fp_glb_child.cpp
+		# [FP_GLB_COMPAT] what fp_glb_child.cpp decodes and simplifies with
+		# (meshoptimizer v1.3, 9e1f07b159d3)
+		3rdparty/meshoptimizer/src/vertexcodec.cpp
+		3rdparty/meshoptimizer/src/indexcodec.cpp
+		3rdparty/meshoptimizer/src/vertexfilter.cpp
+		3rdparty/meshoptimizer/src/simplifier.cpp
+		3rdparty/meshoptimizer/src/allocator.cpp
 	)
 	# [SERVER_WASM] a module that is a .wasm, on the client's runtime; in
 	# the browser's server on the browser's own wasm ([WEB_LOCAL_AITTA])

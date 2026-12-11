@@ -223,6 +223,9 @@ static const float UI_SNAP_UNDER = 0.08f;
 static const float UI_SNAP_OVER = 0.12f;
 // A file a user gives game code ([FP_EXPORT] 4), at most
 static const size_t MAX_USER_FILE_BYTES = 64 * 1024 * 1024;
+// A file the user picks for game code, at most ([FP_GLB_COMPAT]: a
+// furniture model of 172 MiB, its 4K textures)
+static const size_t MAX_PICKED_FILE_BYTES = 256 * 1024 * 1024;
 static const int MIN_WINDOW_W = 640;
 static const int MIN_WINDOW_H = 360;
 

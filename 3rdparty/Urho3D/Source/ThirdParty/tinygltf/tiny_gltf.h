@@ -6268,8 +6268,16 @@ bool TinyGLTF::LoadBinaryFromMemory(Model *model, std::string *err,
   is_binary_ = true;
   bin_data_ = bytes + 20 + model_length +
               8;  // 4 bytes (buffer_length) + 4 bytes(buffer_format)
-  bin_size_ =
-      length - (20 + model_length);  // extract header + JSON scene data.
+  // Buildat [FP_GLB_COMPAT]: the BIN chunk's size by its own length field
+  // (the bytes after the JSON chunk include the chunk's 8 byte header)
+  bin_size_ = 0;
+  if (length - (20 + model_length) >= 8) {
+    unsigned int chunk_length;
+    memcpy(&chunk_length, bytes + 20 + model_length, 4);
+    swap4(&chunk_length);
+    if (chunk_length <= length - (20 + model_length) - 8)
+      bin_size_ = chunk_length;
+  }
 
   bool ret = LoadFromString(model, err, warn,
                             reinterpret_cast<const char *>(&bytes[20]),

@@ -2689,7 +2689,8 @@ buildat.safe.take_screenshot          = __buildat_take_screenshot
 -- **No listing or reading of <user>/exports** ([SECURITY_RUN_1]): every
 -- server's game exports there, so a game that read it all read another
 -- server's plans; it gets the file the user picks.
--- Files are at most 64 MiB. See l_save_file() in src/client/app.cpp.
+-- Files are at most 64 MiB saved, 256 MiB picked. See l_save_file() in
+-- src/client/app.cpp.
 buildat.safe.save_file                = __buildat_save_file
 -- **A file a part at a time** ([WORLD_TRIM_MOVE]), for one more than a
 -- string or a packet holds:
