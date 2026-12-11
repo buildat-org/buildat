@@ -477,6 +477,94 @@ function M.stair_steps(w, h, d, n)
 	return out
 end
 
+-- [FP_FURNITURE_PARAM] **A furniture piece** (a definition's piece) as
+-- boxes filling w x h x d, its back at -z, about its middle, as
+-- stair_steps': {{x0, y0, z0, x1, y1, z1, hidden}, ...}; hidden ones are
+-- left out of the plan view's symbol (under a top). Fixed parts (a top's
+-- thickness, a leg) in mm, kept within the piece.
+-- simplified: boxes only, no cylinders or params past the size; the
+-- upgrade is a field a piece where a look needs one
+M.FURNITURE = {"sofa", "table", "chair", "bed", "wardrobe", "shelf", "desk",
+	"kitchen counter", "WC", "bath"}
+-- A new piece's w, h, d, mm
+M.FURNITURE_SIZE = {{2000, 850, 900}, {1600, 740, 900}, {450, 900, 500},
+	{1600, 900, 2100}, {1000, 2100, 600}, {800, 1800, 300}, {1400, 740, 700},
+	{2400, 900, 600}, {380, 800, 650}, {1700, 600, 750}}
+function M.furniture(piece, w, h, d)
+	local out = {}
+	-- from the min corner, mm
+	local function b(x0, y0, z0, x1, y1, z1, hidden)
+		out[#out + 1] = {x0 - w / 2, y0 - h / 2, z0 - d / 2, x1 - w / 2,
+				y1 - h / 2, z1 - d / 2, hidden}
+	end
+	local function legs(y1, s)
+		s = math.min(s, w / 3, d / 3)
+		for _, x in ipairs({0, w - s}) do
+			for _, z in ipairs({0, d - s}) do
+				b(x, 0, z, x + s, y1, z + s, true)
+			end
+		end
+	end
+	local t = math.min(40, h / 4) -- a top's or a board's
+	if piece == 0 then -- sofa: seat, back, arms
+		local a, k = math.min(180, w / 5), math.min(200, d / 3)
+		b(a, 0, k, w - a, 0.5 * h, d)
+		b(0, 0, 0, w, h, k)
+		b(0, 0, k, a, 0.7 * h, d)
+		b(w - a, 0, k, w, 0.7 * h, d)
+	elseif piece == 1 then -- table
+		b(0, h - t, 0, w, h, d)
+		legs(h - t, 70)
+	elseif piece == 2 then -- chair: seat at half its height, back
+		local s, k = 0.5 * h, math.min(50, d / 4)
+		b(0, s - t, 0, w, s, d)
+		b(0, s, 0, w, h, k)
+		legs(s - t, 40)
+	elseif piece == 3 then -- bed: headboard, mattress, pillow
+		local k, m = math.min(60, d / 10), 0.55 * h
+		b(0, 0, 0, w, h, k)
+		b(0, 0, k, w, m, d)
+		b(0.1 * w, m, k + 0.03 * d, 0.9 * w, m + math.min(120, h - m), k + 0.2 * d)
+	elseif piece == 4 then -- wardrobe: body, two doors
+		local f = math.min(20, d / 5)
+		b(0, 0, 0, w, h, d - f)
+		b(0, 0, d - f, w / 2 - 5, h, d)
+		b(w / 2 + 5, 0, d - f, w, h, d)
+	elseif piece == 5 then -- shelf: sides, back, boards
+		local s = math.min(20, w / 5)
+		b(0, 0, 0, s, h, d)
+		b(w - s, 0, 0, w, h, d)
+		b(s, 0, 0, w - s, h, math.min(10, d / 5), true)
+		local n = math.max(1, math.floor(h / 350))
+		for k = 0, n do
+			local y = k * (h - s) / n
+			b(s, y, 0, w - s, y + s, d, true)
+		end
+	elseif piece == 6 then -- desk: top on two sides
+		local s = math.min(25, w / 5)
+		b(0, h - t, 0, w, h, d)
+		b(0, 0, 0, s, h - t, d, true)
+		b(w - s, 0, 0, w, h - t, d, true)
+	elseif piece == 7 then -- kitchen counter: plinth, cabinets, top
+		local p = math.min(100, h / 4)
+		b(0, 0, 0, w, p, d - 50, true)
+		b(0, p, 0, w, h - t, d - 20, true)
+		b(0, h - t, 0, w, h, d)
+	elseif piece == 8 then -- WC: tank behind, bowl
+		local k = 0.3 * d
+		b(0, 0.5 * h, 0, w, h, k)
+		b(0.1 * w, 0, k * 0.5, 0.9 * w, 0.5 * h, d)
+	else -- bath: bottom and four sides around the tub
+		local s = math.min(70, w / 5, d / 5)
+		b(0, 0, 0, w, 0.25 * h, d, true)
+		b(0, 0, 0, s, h, d)
+		b(w - s, 0, 0, w, h, d)
+		b(s, 0, 0, w - s, h, s)
+		b(s, 0, d - s, w - s, h, d)
+	end
+	return out
+end
+
 -- [FP_CURTAIN] **A curtain's cloth**, from its definition's fields and its
 -- drape (0 closed, 1 slid open, 2 tied back), in its own frame: x across
 -- -w/2..w/2, y up from its bottom 0..h, z its depth. Each half is a wave
@@ -956,6 +1044,21 @@ do
 		x, z, feet = M.walk(list, x, z + 20, feet, 250, 250, 1750)
 	end
 	near(feet, 3000, "walked up the parametric stairs")
+
+	-- [FP_FURNITURE_PARAM] Each piece's boxes within its size, a small one
+	-- too, none inside out
+	for k, sz in ipairs(M.FURNITURE_SIZE) do
+		for _, f in ipairs({1, 0.1}) do
+			local w, h, d = sz[1] * f, sz[2] * f, sz[3] * f
+			for _, b in ipairs(M.furniture(k - 1, w, h, d)) do
+				assert(b[1] >= -w / 2 - 1e-6 and b[4] <= w / 2 + 1e-6 and
+						b[2] >= -h / 2 - 1e-6 and b[5] <= h / 2 + 1e-6 and
+						b[3] >= -d / 2 - 1e-6 and b[6] <= d / 2 + 1e-6 and
+						b[1] <= b[4] and b[2] <= b[5] and b[3] <= b[6],
+						M.FURNITURE[k] .. " out of its box at " .. f)
+			end
+		end
+	end
 
 	-- Down from an upper floor at 0 into a stairwell whose stairs start a
 	-- step below it, the world's ground 3000 mm down

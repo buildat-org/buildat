@@ -259,9 +259,10 @@ struct TypeSchema {
 // What a definition is. A voxel volume comes with [FP_VOXELS]. DK_SWITCH
 // is retired: migrate_switches() makes old ones electrical boxes. A profile
 // is an outline extruded ([FP_PROFILE]); a curtain a waved cloth hung
-// across its width ([FP_CURTAIN]).
+// across its width ([FP_CURTAIN]); a furniture piece boxes a generator
+// makes of its w, h and d, by its piece ([FP_FURNITURE_PARAM]).
 enum DefKind { DK_BOX, DK_VOXEL, DK_OPENING, DK_DOOR, DK_WINDOW, DK_SWITCH,
-	DK_STAIRS, DK_PROFILE, DK_CURTAIN, DK_COUNT };
+	DK_STAIRS, DK_PROFILE, DK_CURTAIN, DK_FURNITURE, DK_COUNT };
 // A profile's outline: at most this many points
 static const size_t MAX_PROFILE_POINTS = 200;
 
@@ -487,6 +488,10 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"wave", 20, 10000, 250},
 		{"stack", 0, 100000, 0},
 		{"tie", 0, 20000, 0},
+		// [FP_FURNITURE_PARAM] A furniture piece's generator: 0 sofa, 1
+		// table, 2 chair, 3 bed, 4 wardrobe, 5 shelf, 6 desk, 7 kitchen
+		// counter, 8 WC, 9 bath (geom.lua furniture)
+		{"piece", 0, 9, 0},
 		{"mat", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_leaf", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_glass", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},

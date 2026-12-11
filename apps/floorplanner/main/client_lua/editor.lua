@@ -52,7 +52,7 @@ local JUSTIFY_CHOICES = {{"centered", 0}, {"left", 1}, {"right", 2},
 -- What a definition is, as main.cpp's DefKind
 -- (5 was the Switch, retired: switch boxes, [FP_LIGHTS_ELEC])
 local KIND = {box = 0, voxel = 1, opening = 2, door = 3, window = 4,
-	stairs = 6, profile = 7, curtain = 8}
+	stairs = 6, profile = 7, curtain = 8, furniture = 9}
 -- A door's or a window's parts, by the field each keeps its material in,
 -- and the part whose entry one with none of its own shows ([FP_DOOR_SIDES])
 local DOOR_PARTS = {mat = "mat", mat_leaf = "mat", mat_glass = "mat",
@@ -65,7 +65,8 @@ local function part_mat(def, part)
 	return def[part]
 end
 local KIND_NAMES = {[0] = "Box", [2] = "Opening", [3] = "Door",
-	[4] = "Window", [6] = "Stairs", [7] = "Profile", [8] = "Curtain"}
+	[4] = "Window", [6] = "Stairs", [7] = "Profile", [8] = "Curtain",
+	[9] = "Furniture"}
 -- A new opening, door and window
 local HOSTED = {
 	[2] = {w = 900, h = 2100, sill = 0},
@@ -112,6 +113,8 @@ local S = {
 	stairs = {w = 1000, h = 0, riser = 200, tread = 250},
 	-- and curtains ([FP_CURTAIN]): hung from the ceiling, by default
 	curtain = {w = 2000, h = 2400, d = 150, align = 1, offset = 0},
+	-- and furniture's piece ([FP_FURNITURE_PARAM], geom.furniture)
+	piece = 0,
 	hosted = 3,     -- what the wall items tool puts in a wall
 	voxel_size = 150, -- a new voxel volume's, mm (user, 2026-10-01: was 50)
 	-- Doors and windows a viewer has opened, and lamps they have switched,
@@ -2249,6 +2252,12 @@ do
 			ints.d = c.d
 			align, offset = c.align, c.offset
 		end
+		if S.shape == "furniture" then
+			-- [FP_FURNITURE_PARAM] The piece's height, on the floor
+			ints.kind, ints.piece = KIND.furniture, S.piece
+			ints.h = geom.FURNITURE_SIZE[S.piece + 1][2]
+			align, offset = 0, 0
+		end
 		if S.shape == "profile" then
 			-- [FP_PROFILE] A new one is a rectangle standing on its origin
 			local a = math.floor(w / 2 + 0.5)
@@ -4138,6 +4147,13 @@ local function build_props()
 			int_field(i.def, "Height mm", "h", p.h)
 		end
 		int_field(i.def, "Depth mm", "d", p.d)
+		if p.kind == KIND.furniture then
+			-- [FP_FURNITURE_PARAM] Another piece takes its size
+			panel.dropdown(props, "Piece", M.PIECES, p.piece, function(v)
+				local sz = geom.FURNITURE_SIZE[v + 1]
+				set(i.def, {ints = {piece = v, w = sz[1], h = sz[2], d = sz[3]}})
+			end)
+		end
 		if p.kind == KIND.curtain then
 			-- [FP_CURTAIN] How it hangs, everybody's as a door's open is
 			panel.dropdown(props, "State", M.DRAPES, M.drape_of(sel.id),
@@ -4441,18 +4457,25 @@ local function build_props()
 		local stairs = S.shape == "stairs"
 		panel.dropdown(props, "Shape", {{"box", "box"}, {"stairs", "stairs"},
 				{"plafond lamp", "lamp"}, {"profile", "profile"},
-				{"curtain", "curtain"}}, S.shape or "box",
-				function(v)
+				{"curtain", "curtain"}, {"furniture", "furniture"}},
+				S.shape or "box", function(v)
 			S.shape = v
 			refresh_panels()
 		end)
+		local furn = S.shape == "furniture"
+		if furn then
+			panel.dropdown(props, "Piece", M.PIECES, S.piece, function(v)
+				S.piece = v
+			end)
+		end
 		local lamp = S.shape == "lamp"
 		local B = S.shape == "curtain" and S.curtain or S.box
 		panel.label(props, lamp and "New lamps: click where one goes; on the ceiling, lit" or
 				stairs and "New stairs: click, or drag the footprint" or
 				S.shape == "profile" and "New profiles: drag the footprint; its " ..
 				"outline then by Edit outline" or S.shape == "curtain" and
-				"New curtains: click, or drag along the rail" or
+				"New curtains: click, or drag along the rail" or furn and
+				"New furniture: click, or drag the footprint" or
 				"New boxes: drag the footprint")
 		if lamp then
 		elseif stairs then
@@ -4470,7 +4493,7 @@ local function build_props()
 					math.floor(h / n * 10 + 0.5) / 10 .. " mm, " ..
 					n * st.tread .. " mm deep")
 		end
-		for _, f in ipairs(lamp and {} or stairs and {{"Offset mm", "offset"}} or
+		for _, f in ipairs((lamp or furn) and {} or stairs and {{"Offset mm", "offset"}} or
 				{{"Width mm", "w"}, {"Height mm", "h"}, {"Depth mm", "d"},
 				{"Offset mm", "offset"}}) do
 			panel.field(props, f[1], B[f[2]], function(t)
@@ -4478,7 +4501,7 @@ local function build_props()
 				if v and (v > 0 or f[2] == "offset") then B[f[2]] = v end
 			end)
 		end
-		if not lamp then
+		if not (lamp or furn) then
 			panel.check(props, "From the ceiling down", B.align == 1, function()
 				B.align = 1 - B.align
 				refresh_panels()
@@ -6367,6 +6390,9 @@ do
 					add_box(x, z, 250, 250)
 				elseif S.shape == "curtain" then
 					add_box(x, z, S.curtain.w, S.curtain.d)
+				elseif S.shape == "furniture" then
+					local sz = geom.FURNITURE_SIZE[S.piece + 1]
+					add_box(x, z, sz[1], sz[3])
 				else
 					add_box(x, z, S.box.w, S.box.d)
 				end
@@ -7432,6 +7458,11 @@ do
 		end
 	end
 
+	-- [FP_FURNITURE_PARAM] The Piece dropdowns' choices
+	M.PIECES = {}
+	for k, n in ipairs(geom.FURNITURE) do
+		M.PIECES[k] = {n, k - 1}
+	end
 	-- [FP_CURTAIN] A curtain's state, by the panel or the use key
 	-- (closed, slid open, tied back, round): the plan's for an editor, the
 	-- viewer's own otherwise
@@ -8394,6 +8425,8 @@ do
 						"; drag: draw their footprint" or
 						S.shape == "curtain" and "put a curtain here, " ..
 						S.curtain.w .. " mm wide; drag: along its rail" or
+						S.shape == "furniture" and "put a " ..
+						geom.FURNITURE[S.piece + 1] .. " here; drag: its footprint" or
 						"put a " .. (S.shape == "profile" and "profile" or "box") ..
 						" here, " .. S.box.w .. " x " .. S.box.d ..
 						" mm, of " .. mat_text(cur) .. "; drag: draw its footprint"
@@ -9616,9 +9649,22 @@ function M.start(d)
 		log:info("fp_view (" .. d:GetString("Param") .. "): " .. M.view_text() ..
 				(uid and "; right click: " .. M.use_text(uid, ukind) or ""))
 	end)
+	-- [FP_FURNITURE_PARAM] For a check: each piece's boxes and plan lines
+	magic.SubscribeToEvent("command_seq:fp_furniture", function()
+		for _, e in ipairs(of_type("instance")) do
+			local p = doc.ents[e.ints.def].ints
+			local it = E.inst_data[e.id]
+			if p.kind == KIND.furniture and it then
+				log:info(string.format("fp_furniture: %d piece %d parts %d lines %d",
+						e.id, p.piece, #it.parts, #it.lines))
+			end
+		end
+		log:info("fp_furniture: end")
+	end)
 	-- [FP_CURTAIN] For a check: "event fp_curtain", each curtain's state
 	-- (the plan's and as shown), fields and plan lines' points; "event
 	-- fp_curtain <id> <state>" sets one's as its panel does
+
 	magic.SubscribeToEvent("command_seq:fp_curtain", function(_, d)
 		local id, v = d:GetString("Param"):match("^(%d+) (%d)$")
 		if id then
