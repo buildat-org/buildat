@@ -882,7 +882,15 @@ struct Plan
 		if(e.type == "definition" && !e.strs.at("model").empty() &&
 				!model_file_name(e.strs.at("model")))
 			return "Not a model a furniture piece can have";
-		// and the plan's models MAX_PLAN_TRIS triangles together at most
+		// [FP_FURNITURE_GLB] one the plan has (an upload stored it, or the
+		// import that makes the plan carries it), and the plan's models
+		// MAX_PLAN_TRIS triangles together at most
+		if(e.type == "definition" && !e.strs.at("model").empty() &&
+				!m_model_tris.count(e.strs.at("model")) &&
+				std::find(m_images.begin(), m_images.end(), e.strs.at("model")) ==
+				m_images.end())
+			return "The model "+e.strs.at("model")+" is not in this plan "
+					"(upload it first)";
 		if(e.type == "definition" && !e.strs.at("model").empty()){
 			m_check_work += m_ents.size();
 			const uint64_t n = plan_model_tris();

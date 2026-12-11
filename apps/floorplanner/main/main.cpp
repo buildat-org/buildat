@@ -2975,6 +2975,9 @@ struct Module: public interface::Module
 			});
 			refuse(why);
 		};
+		// [FP_FURNITURE_GLB] The file's models, which its definitions may
+		// name (written to images/ after them)
+		plan->m_model_tris.insert(model_tris.begin(), model_tris.end());
 		// What a new plan starts with goes, the file's own taking its place
 		sv_<Op> ops;
 		for(auto &pair : plan->m_ents){
@@ -4593,11 +4596,8 @@ struct Module: public interface::Module
 	{
 		if(data.size() > glb::MAX_FILE)
 			return "The model is over "+itos((int)(glb::MAX_FILE >> 20))+" MiB";
-		char exe[4096];
-		const ssize_t el = readlink("/proc/self/exe", exe, sizeof exe - 1);
-		if(el <= 0)
-			return "The model could not be read here";
-		exe[el] = 0;
+		// (the running binary itself, even replaced on disk since)
+		char exe[] = "/proc/self/exe";
 		char arg[16];
 		snprintf(arg, sizeof arg, "%u", (unsigned)max_tris);
 		char *argv[] = {exe, (char*)"--fp-glb-child", arg, nullptr};

@@ -283,6 +283,11 @@ r = edit([{"op": "create", "ent": {"id": -1 - k, "type": "definition", "ints": {
     for k in range(4)], error=True)
 assert "triangles; 200000 at most" in r, r
 ok("four more definitions of the heavy model refused: %s" % r[:120])
+# A model's name the plan has not got (as a hash computed ahead) refused
+r = edit([{"op": "set", "ent": {"id": d1, "strs": {"model": "g_0123456789abcdef.fpm"}}}],
+    error=True)
+assert "is not in this plan" in r, r
+ok("a model not in the plan refused: %s" % r[:100])
 def seen():
     m = len(log())
     cmd("frames 2", "event fp_furniture")

@@ -2678,7 +2678,8 @@ do
 					local def = doc.placeholder()
 					ops[#ops + 1] = {op = "create", ent = {id = def,
 							type = "definition", ints = copy_fields(
-							doc.ents[i.def].ints), lists = {pts = copy_fields(
+							doc.ents[i.def].ints), strs = copy_fields(
+							doc.ents[i.def].strs), lists = {pts = copy_fields(
 							doc.ents[i.def].lists.pts or {})}}}
 					voxel_copies[#voxel_copies + 1] = {to = def, from = i.def}
 					i.def = def
@@ -2791,6 +2792,9 @@ do
 			c.insts[e.id] = copy_fields(e.ints)
 			if not c.defs[d] then
 				c.defs[d] = copy_fields(doc.ents[d].ints)
+				-- [FP_FURNITURE_GLB] and a furniture model's name and credits
+				c.dstrs = c.dstrs or {}
+				c.dstrs[d] = copy_fields(doc.ents[d].strs)
 				c.pts[d] = copy_fields(doc.ents[d].lists.pts or {})
 				mats_of(c.defs[d])
 				c.voxels[d] = copy_fields(doc.voxels[d] or {})
@@ -2914,7 +2918,17 @@ do
 			create(old, "wall", i)
 		end
 		for old, d in pairs(c.defs) do
-			create(old, "definition", mapped(d), nil, {pts = c.pts[old]})
+			-- [FP_FURNITURE_GLB] a model this plan has not got (the server
+			-- refuses a name not in it) dropped: the piece's boxes there
+			-- simplified: not uploaded along as pictures are; Import model...
+			-- there, or export and import the plan
+			local strs = c.dstrs and c.dstrs[old] and copy_fields(c.dstrs[old])
+			if strs and (strs.model or "") ~= "" and not doc.image_bytes[strs.model] then
+				strs.model = ""
+				doc.notice("A pasted furniture piece's model is not in this plan: " ..
+						"its boxes instead")
+			end
+			create(old, "definition", mapped(d), strs, {pts = c.pts[old]})
 		end
 		for old, v in pairs(c.insts) do
 			local i = mapped(v)
