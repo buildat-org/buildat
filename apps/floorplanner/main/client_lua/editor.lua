@@ -7196,9 +7196,9 @@ do
 		end
 		if S.view == "walk" then
 			-- [FP_RECENT_FOV] Walking: the wheel is the Walk FOV setting,
-			-- 5 degrees a notch (up, narrower) within its 30 to 120
-			S.walk_fov = math.max(30, math.min(120,
-					math.floor(S.walk_fov - notches * 5 + 0.5)))
+			-- 5 degrees a notch (up, narrower) within its 30 to 120; not
+			-- rounded: the web's tenths of a notch add up both ways
+			S.walk_fov = math.max(30, math.min(120, S.walk_fov - notches * 5))
 			buildat.storage_write("walk_fov", tostring(S.walk_fov))
 			log:info("fp editor: the wheel: walk fov " .. S.walk_fov)
 			return

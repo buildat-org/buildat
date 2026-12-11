@@ -1660,7 +1660,9 @@ buildat.safe.list_saves = function(...)
 		local o = launch_grid.save_opened[sv.app]
 		if o then
 			sv.opened = tonumber(__buildat_save_value(sv.app, sv.name,
-					o.store, o.key)) or 0 -- none: not by the file's time
+					o.store, o.key)) or o.or_key and tonumber(
+					__buildat_save_value(sv.app, sv.name, o.store, o.or_key))
+					or 0 -- none: not by the file's time
 		end
 		local v = launch_grid.save_variants[sv.app]
 		if v then

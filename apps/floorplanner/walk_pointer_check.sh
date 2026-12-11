@@ -142,6 +142,6 @@ grep -aq "fp elec hover wall: hl \[wall place, opening" "$t/f.log" ||
 	fail "the wall items tool's wall not green: $(grep -ao "fp elec hover wall: .*" "$t/f.log") ($t/f.log)"
 grep -aqE "fp elec hover door: hl \[(leaves other, )?instance hover\] .*; left select door [0-9]+$" "$t/f.log" ||
 	fail "the wall items tool on a door: $(grep -ao "fp elec hover door: .*" "$t/f.log") ($t/f.log)"
-fov=$(grep -ao "the wheel: walk fov [0-9]*" "$t/f.log" | sed 's/.* //' | tr '\n' ' ')
+fov=$(grep -ao "the wheel: walk fov [0-9.]*" "$t/f.log" | sed 's/.* //' | tr '\n' ' ')
 [ "$fov" = "70 120 " ] || fail "the wheel's Walk FOV: $fov, not 70 120 ($t/f.log)"
 echo "PASS: walking at the pointer: a left click picks and holds nothing, a right drag turns, a right click opens a door, the wheel sets the FOV; the wall items tool's hover green on a wall, cyan on a door"

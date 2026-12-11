@@ -394,13 +394,14 @@ function M.actions(log)
 							not v.icon:find("[/\\]") and
 							source.name.."/launcher/"..v.icon or nil}
 			end
-			-- [FP_RECENT_FOV] ctx.save_opened = {store =, key =}: a save's
-			-- unix seconds it was last opened, which the launcher's recent
+			-- [FP_RECENT_FOV] ctx.save_opened = {store =, key =, or_key =}:
+			-- a save's unix seconds it was last opened (or_key's if none), which the launcher's recent
 			-- order takes in place of the save file's time
 			local o = ctx and ctx.save_opened
 			if source.kind == "app" and type(o) == "table" and
 					type(o.store) == "string" and type(o.key) == "string" then
-				M.save_opened[source.name] = {store = o.store, key = o.key}
+				M.save_opened[source.name] = {store = o.store, key = o.key,
+					or_key = type(o.or_key) == "string" and o.or_key or nil}
 			end
 			-- An app that comes with Buildat by its name, an installed one
 			-- by <author>.<name>: where their saves are

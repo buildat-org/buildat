@@ -5,8 +5,10 @@
 return function(ctx)
 	-- [FP_RECENT_FOV] A plan's recent time is when it was last opened
 	-- (main.cpp's enter_plan()), not its file's: the server opens and
-	-- closes every plan at its start, which moves every file's time
-	ctx.save_opened = {store = "main", key = "meta/opened"}
+	-- closes every plan at its start, which moves every file's time. A
+	-- plan not opened since has its last edit (Plan::flush()'s seconds)
+	ctx.save_opened = {store = "main", key = "meta/opened",
+		or_key = "meta/edited"}
 	return {{id = "play", label = "Floor planner",
 	description = "Plan a floor in millimetres, together",
 	-- pick: the plan is chosen in the game, by the local user
