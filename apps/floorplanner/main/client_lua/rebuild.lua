@@ -434,9 +434,14 @@ local function build_hosted(id, it, def, e, geometry, commit)
 		zf_in = z_in - zs * inset
 		zf_out = zf_in - zs * fd
 		sd = math.max(math.min(20, fd), fd - 30)
-		-- [FP_WINDOWS_SASH] the sash's room face 2 proud of the casing's
-		-- (an inward-opening rebated sash lapping the frame)
-		sp = math.max(0, def.trim_depth - inset) + 2
+		-- [FP_WINDOWS_SASH] the sash's room face sp in front of the
+		-- frame's, 2 proud of the casing's (an inward-opening rebated sash
+		-- lapping the frame), its back sd into the frame as before, so the
+		-- sash is sd + sp deep and never floats off the frame.
+		-- simplified: the sash turns about its room face's corner, so an
+		-- open sash's back corner passes into the jamb (hidden in the
+		-- frame or the lining); real hinges sit out from the face
+		sp = inset + math.max(0, def.trim_depth) + 2
 		-- A window's trim is the room side's (mat_trim) and the outside's
 		-- (mat_trim_back), a door's the swing's front and back
 		front = zs
@@ -547,7 +552,7 @@ local function build_hosted(id, it, def, e, geometry, commit)
 		local down = M.blinds_amount(id) / 1000
 		-- Between the sash and the frame's outer face, or on the room side
 		-- of a sash that swings out; none in a gap under 20
-		local gap = fd - sd + sp
+		local gap = fd - sd
 		local zc = sign ~= zs and zf_in + zs * (sp + 15) or zf_out + zs * gap / 2
 		if sign == zs and gap < 20 then
 			down = 0
@@ -578,11 +583,11 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	local leaves = {}
 	if window and def.leaf == 2 then
 		-- Double casement (user): two sashes meeting in the middle
-		local inner = hw - E.SASH_LAP
+		local inner = math.max(2, hw - math.min(E.SASH_LAP, hw / 4))
 		leaves[1] = {x = -inner, w = inner, dir = 1}
 		leaves[2] = {x = inner, w = inner, dir = -1}
 	elseif window then
-		local inner = hw - E.SASH_LAP
+		local inner = math.max(2, hw - math.min(E.SASH_LAP, hw / 4))
 		leaves[1] = {x = right and inner or -inner, w = 2 * inner,
 				dir = right and -1 or 1}
 	elseif def.leaf == 1 then
@@ -605,7 +610,7 @@ local function build_hosted(id, it, def, e, geometry, commit)
 		local yaw = f.yaw - lf.dir * sign * angle
 		-- [FP_WINDOWS_FI] A sash's hinge is on its face the sash swings to,
 		-- the sash sd deep from it the other way
-		local hzl = window and (sign == zs and zf_in or zf_in - zs * sd) + zs * sp or 0
+		local hzl = window and (sign == zs and zf_in + zs * sp or zf_in - zs * sd) or 0
 		local hx, _, hz = geom.rot(lf.x, 0, hzl, 0, f.yaw, 0)
 		node.position = magic.Vector3(W(ox + hx), 0, W(oz + hz))
 		node.rotation = magic.Quaternion(0, yaw, 0)
@@ -615,12 +620,15 @@ local function build_hosted(id, it, def, e, geometry, commit)
 		end
 		local za, zb = -LEAF_T / 2, LEAF_T / 2
 		if window then
-			za, zb = math.min(0, -sign * sd), math.max(0, -sign * sd)
+			za, zb = math.min(0, -sign * (sd + sp)), math.max(0, -sign * (sd + sp))
 		end
 		it.leaves[#it.leaves + 1] = {x = W(ox + hx), z = W(oz + hz), yaw = yaw,
 				lo = {W(x0), W(y0), W(za)}, hi = {W(x1), W(y1), W(zb)}}
 		if window then
-			local sw, ya, yb = E.SASH_W, y0 + E.SASH_LAP, y1 - E.SASH_LAP
+			-- a small window's sash narrower, so that nothing turns inside out
+			local lap = math.min(E.SASH_LAP, (y1 - y0) / 4)
+			local ya, yb = y0 + lap, y1 - lap
+			local sw = math.max(0, math.min(E.SASH_W, (x1 - x0) / 2 - 1, (yb - ya) / 2 - 1))
 			B(lg, x0, ya, za, x0 + sw, yb, zb, frame_col)
 			B(lg, x1 - sw, ya, za, x1, yb, zb, frame_col)
 			B(lg, x0 + sw, ya, za, x1 - sw, ya + sw, zb, frame_col)
@@ -1062,7 +1070,9 @@ function M.room_occlusion()
 		local a = 0
 		if d and d.kind == KIND.window then
 			-- less what its blind keeps out
-			a = math.max(0, d.w - 2 * E.GLASS_IN) * math.max(0, d.h - 2 * E.GLASS_IN) *
+			-- (a double casement's two middle stiles too)
+			a = math.max(0, d.w - 2 * E.GLASS_IN - (d.leaf == 2 and 2 * E.SASH_W or 0)) *
+					math.max(0, d.h - 2 * E.GLASS_IN) *
 					M.blinds_through(iid)
 		elseif d and d.kind == KIND.opening then
 			a = d.w * d.h
@@ -2262,8 +2272,11 @@ local function build_layout(seen_voxels, wells)
 						p.trim_out_depth > 0 and p.trim_out or 0)
 			end
 			gaps[e.host] = gaps[e.host] or {}
+			-- (a window's casing under it when it has no board)
+			local under = p.kind == KIND.window and p.sill_board == 0 and
+					p.trim_depth > 0 and p.trim or 0
 			table.insert(gaps[e.host], {it.along - p.w / 2 - t,
-					it.along + p.w / 2 + t, e.sill, e.sill + p.h + t})
+					it.along + p.w / 2 + t, e.sill - under, e.sill + p.h + t})
 		end
 	end
 	for _, list in pairs(gaps) do

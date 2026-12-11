@@ -4076,8 +4076,7 @@ local function build_props()
 				(links > 1 and ("   linked x" .. links) or ""))
 		-- **A window's sizes as its frame's or its glass's** (user): the
 		-- frame's are what is stored, and the glass is inset from it by
-		-- the frame and the sash on each side (build_hosted's FRAME_W
-		-- twice). A double casement's glass is from its one outer edge to
+		-- the visible frame and the sash on each side (GLASS_IN). A double casement's glass is from its one outer edge to
 		-- the other, the sashes' middle stiles over it.
 		-- The gaps each way to the nearest wall meeting this one, typed to
 		-- place it by that edge (a playtest, 2026-10-06)
