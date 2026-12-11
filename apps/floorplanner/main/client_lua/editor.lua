@@ -76,6 +76,10 @@ local HOSTED = {
 }
 -- A door leaf's thickness and the gap round it, and a window's frame
 local LEAF_T, LEAF_GAP, FRAME_W = 40, 4, 50
+-- [FP_WINDOWS_SASH] A window's sash: its face SASH_W wide, SASH_LAP of
+-- the frame visible beyond it; the glass GLASS_IN in from the opening
+local SASH_W, SASH_LAP = 60, 10
+local GLASS_IN = SASH_W + SASH_LAP
 
 -- **What the editor's files share besides S** ([FP_EDITOR_MODULES]):
 -- functions, handles and the rebuild's tables, so a part moved to a file
@@ -1682,6 +1686,7 @@ end
 
 -- The rebuild ([FP_EDITOR_MODULES]): what it reads of this file
 E.FRAME_W, E.IMAGE_MATERIALS, E.KIND, E.LEAF_GAP = FRAME_W, IMAGE_MATERIALS, KIND, LEAF_GAP
+E.SASH_W, E.SASH_LAP, E.GLASS_IN = SASH_W, SASH_LAP, GLASS_IN
 E.LEAF_T, E.M, E.S, E.TRI_LISTS = LEAF_T, M, S, TRI_LISTS
 E.UNLIT, E.UP, E.V3, E.W = UNLIT, UP, V3, W
 E.WHITE, E.box_geometry, E.build_room_data, E.caps_node = WHITE, box_geometry, build_room_data, caps_node
@@ -4095,7 +4100,7 @@ local function build_props()
 				set(i.def, {ints = {measure = v}})
 			end)
 		end
-		local inset = glass and 2 * FRAME_W or 0
+		local inset = glass and GLASS_IN or 0
 		local function sized(id, label, name, value, by)
 			panel.field(props, label, value - by, function(t)
 				local v = num(t)
@@ -9963,7 +9968,7 @@ function M.start(d)
 				list[5] = {id = doc.placeholder(), type = "instance", ints = {def = wd,
 						host = w, along = 1500, sill = 900, open = 500}}
 				list[6] = {id = fd, type = "definition", ints = {kind = KIND.window,
-						w = 1000, h = 1000, trim = 58, trim_depth = 12, mat = ent[2]}}
+						w = 1000, h = 1000, mat = ent[2]}}
 				list[7] = {id = doc.placeholder(), type = "instance", ints = {def = fd,
 						host = w, along = 4500, sill = 900}}
 				list[8] = nil

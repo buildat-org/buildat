@@ -911,7 +911,7 @@ function M.opening_gaps(id)
 	local hw = def.ints.w / 2
 	-- From the glass's edges for a window measured by its glass
 	if def.ints.kind == KIND.window and def.ints.measure == 1 then
-		hw = hw - 2 * FRAME_W
+		hw = hw - E.GLASS_IN
 	end
 	local out = {hw = hw}
 	for side, start in ipairs({{wd.a_node, -1}, {wd.b_node, 1}}) do

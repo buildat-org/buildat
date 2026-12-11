@@ -7,7 +7,7 @@
 # sashes swing to, +Z), a casement (trims Blue to +Z and Green to -Z,
 # flashing Yellow, inset 40) open 45
 # degrees and a fixed window (Red, the defaults). In 3D, unlit, from each
-# face: the casings and the window board in the room side's trim colour,
+# face: the casings on four sides in the room side's trim colour,
 # the outer boards and the flashing outside, at points the client
 # projects.
 # Shots (KEEP_TMP=1 keeps them): {case,fixed}_{in,out}{,_angle}.png
@@ -81,14 +81,14 @@ if step(r"fp_door: made (\S*)", "event fp_door windows").group(1):
     fail("the fixture: " + text()[-300:])
 step("fp_door: unlit", "sync 5000", "event fp_door unlit")
 # Each window (x) from each face (z sign), head on and from the side;
-# the points: a casing and the board's front (inside), an outer board and
+# the points: a side and the bottom casing (inside), an outer board and
 # the flashing's drip, 30 past the wall (outside)
 got = {}
 for name, x in (("case", 1500), ("fixed", 4500)):
     for side, zs in (("in", 1), ("out", -1)):
         cam(x, 1400, zs * 4000, 0 if zs < 0 else 180, 0)
         if side == "in":
-            pts = [(x - 529, 1400, zs * (150 + 6)), (x + 400, 910, zs * (150 + 20))]
+            pts = [(x - 529, 1400, zs * (150 + 6)), (x + 400, 880, zs * (150 + 6))]
         else:
             pts = [(x - 547, 1400, zs * (150 + 11)), (x, 888, zs * (150 + 32))]
         p = px(*pts)
@@ -100,7 +100,7 @@ want = {"case in": ["Blue", "Blue"], "case out": ["Green", "Yellow"],
         "fixed in": ["Red", "Red"], "fixed out": ["Red", "Red"]}
 if got != want:
     fail("drawn: %s" % got)
-print("ok: casings and boards inside, boards and flashings outside: %s" % got, flush=True)
+print("ok: casings inside, boards and flashings outside: %s" % got, flush=True)
 # The fixed window picked by its casing, its frame and outer trim fields
 # unfolded (panel.png)
 cam(4500, 1400, 4000, 180, 0)
@@ -121,4 +121,4 @@ if grep -aq "stack traceback\|Crash: SIG" "$t/f.log"; then
 	fail "$(grep -a -m1 -A5 "stack traceback\|Crash: SIG" "$t/f.log")"
 fi
 [ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{case,fixed}_{in,out}{,_angle}.png"
-echo "PASS: Finnish windows: casings and a board inside, boards and a flashing outside"
+echo "PASS: Finnish windows: casings on four sides inside, boards and a flashing outside"
