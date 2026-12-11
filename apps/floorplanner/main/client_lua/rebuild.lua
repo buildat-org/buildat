@@ -550,7 +550,11 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	-- shorter) and in the inner sash's depth only its lap (the rebate the
 	-- inner sash sits in); a double casement's ends short of the middle, a
 	-- fixed window's full.
+	-- The front band rd deep: the inner sash's depth, at least a 10 deep
+	-- stop behind a sash wholly in front of the frame, so that a shut
+	-- window has no slit beside its sash
 	local d_back, d_in, d_out, ua, ue = sd + sp, 0, 0, 0, 0
+	local rd = window and math.min(fd, math.max(sd, 10)) or 0
 	local ofw, rfw, ofw_y = {[-1] = FRAME_W, [1] = FRAME_W},
 			{[-1] = FRAME_W, [1] = FRAME_W}, FRAME_W
 	if window and sign == zs then
@@ -567,10 +571,8 @@ local function build_hosted(id, it, def, e, geometry, commit)
 		if def.leaf == 2 then
 			ue = math.min(ue, sq(far * far - d_out * d_out))
 		elseif def.leaf == 1 then
-			ue = math.min(ue, sq((far - 10) ^ 2 - d_out * d_out + d_back * d_back))
-			if sd > 0 then
-				ue = math.min(ue, sq((lw - 1) ^ 2 - d_out * d_out + sp * sp))
-			end
+			ue = math.min(ue, sq((far - 10) ^ 2 - d_out * d_out + (sp + rd) ^ 2),
+					sq((lw - 1) ^ 2 - d_out * d_out + sp * sp))
 		end
 		if d_in - d_back < 20 or ue - ua < 4 * E.SASH_W or
 				y1 - y0 - 2 * lap < 4 * E.SASH_W then
@@ -580,14 +582,14 @@ local function build_hosted(id, it, def, e, geometry, commit)
 			ofw_y = OUTER_FW
 			if def.leaf == 1 then
 				local s = e.flip % 2 == 1 and -1 or 1
-				ofw[s] = math.min(OUTER_FW, math.floor(far - 2 -
-						math.sqrt(ue * ue + d_out * d_out - d_back * d_back)))
+				ofw[s] = math.max(8, math.min(OUTER_FW, math.floor(far - 2 -
+						math.sqrt(ue * ue + d_out * d_out - (sp + rd) ^ 2))))
 				rfw[s] = hw - inner
 			end
 		end
 	end
 	if window then
-		-- The frame: in the inner sash's depth (sd) and behind it
+		-- The frame: in the front band (rd) and behind it
 		local jambs = {}
 		local function frame(z0, z1, fl, fr, fy)
 			if z0 == z1 then
@@ -601,7 +603,7 @@ local function build_hosted(id, it, def, e, geometry, commit)
 			jambs[#jambs + 1] = {-hw, za, -hw + fl, zb}
 			jambs[#jambs + 1] = {hw - fr, za, hw, zb}
 		end
-		local zm = zf_in - zs * sd
+		local zm = zf_in - zs * rd
 		frame(zf_in, zm, rfw[-1], rfw[1], FRAME_W)
 		frame(zm, zf_out, ofw[-1], ofw[1], ofw_y)
 		it.outer_pts = nil
@@ -741,7 +743,8 @@ local function build_hosted(id, it, def, e, geometry, commit)
 				-- Its corners in plan as it turns 0 to 90 (a fixed one shut),
 				-- for a check
 				for a = 0, def.leaf == 0 and 0 or 90, 5 do
-					for _, c in ipairs({{ua, d_in}, {ue, d_in}, {ua, d_out}, {ue, d_out}}) do
+					for _, c in ipairs({{ua, d_in}, {ue, d_in}, {ua, d_out}, {ue, d_out},
+							{ua, (d_in + d_out) / 2}, {ue, (d_in + d_out) / 2}}) do
 						local rx, _, rz = geom.rot(lf.dir * c[1], 0, -sign * c[2], 0,
 								-lf.dir * sign * a, 0)
 						table.insert(it.outer_pts, {lf.x + rx, hzl + rz})
