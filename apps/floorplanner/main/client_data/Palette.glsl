@@ -669,7 +669,10 @@ void PS()
         // white). Its diffuse halved, the rest in those.
         float lum = dot(albedo * vColor.rgb, vec3(0.3, 0.59, 0.11));
         spec = mix(0.25, lum * lum, metal) * gloss * gloss;
-        refl = mix(0.04, lum * lum, metal) * gloss;
+        // A reflection is sampled sharp (no blur by the roughness), so a
+        // rough face's is none, from 0.5 on: the sun's glint in the sky and
+        // the probes made a fabric of roughness 0.8 glass ([FP_GLB_LOOK])
+        refl = mix(0.04, lum * lum, metal) * max(0.0, 1.0 - 2.0 * rough);
         albedo *= 1.0 - 0.5 * metal;
         power = exp2(1.0 + 9.0 * gloss);
         // (no highlight from the light volumes: DeferredLight.glsl scales
