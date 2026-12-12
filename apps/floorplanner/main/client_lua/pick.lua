@@ -438,6 +438,18 @@ local function pick_surface(whole, accept)
 		return r and ok("floor", r) and {kind = "floor", id = r} or nil
 	end
 	local o, d = cursor_ray()
+	-- [FP_PICK_NEAR] The ray starts 0.5 m out, so a door frame round the
+	-- camera is looked through, not picked
+	local dl = math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
+	o = {x = o.x + d.x / dl * 0.5, y = o.y + d.y / dl * 0.5,
+			z = o.z + d.z / dl * 0.5}
+	local off = 0.5 / dl
+	local function ray_at_height(y)
+		local hx, hz, t = E.ray_at_height(y)
+		if t and t > off then
+			return hx, hz, t - off
+		end
+	end
 	local best, best_t = nil, math.huge
 	-- What hangs from the ceiling is drawn from above too, so it is
 	-- picked from above too
@@ -509,7 +521,7 @@ local function pick_surface(whole, accept)
 		end
 	end
 	if best then
-		best.t = best_t
+		best.t = best_t + off -- (along the cursor's own ray)
 	end
 	return best
 end
