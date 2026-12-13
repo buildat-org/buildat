@@ -36,19 +36,20 @@ command -v java > /dev/null || skip "no JDK"
 check_tmp android_twa
 tmp=$CHECK_TMP
 serial=${ANDROID_SERIAL:-}
-emu= cmdline_old= installed=
+emu= cmdline_old= installed= touched_reverse= touched_cmdline=
 a() { "$adb" -s "$serial" "$@"; }
 # An emulator of the check's own goes with what was done on it (-read-only);
-# a device of ANDROID_SERIAL gets back what the check changed
+# a device of ANDROID_SERIAL gets back what the check changed, and only that
+# (a debug-signed app it replaced stays replaced: it says so)
 cleanup() {
 	local st=$?
 	if [ -n "$emu" ]; then
 		a emu kill > /dev/null 2>&1
-	elif [ -n "$serial" ] && [ -n "${P:-}" ]; then
-		a reverse --remove tcp:$P > /dev/null 2>&1
-		if [ -n "$cmdline_old" ]; then
+	elif [ -n "$serial" ]; then
+		[ -n "$touched_reverse" ] && a reverse --remove tcp:$P > /dev/null 2>&1
+		if [ -n "$touched_cmdline" ] && [ -n "$cmdline_old" ]; then
 			a push "$tmp/chrome-command-line.old" /data/local/tmp/chrome-command-line > /dev/null 2>&1
-		else
+		elif [ -n "$touched_cmdline" ]; then
 			a shell rm -f /data/local/tmp/chrome-command-line
 		fi
 		[ "$installed" = new ] && a uninstall org.buildat.client > /dev/null 2>&1
@@ -112,6 +113,8 @@ else
 		"$bt/apksigner" verify --print-certs "$tmp/installed.apk" 2> /dev/null |
 			grep -q "CN=Android Debug" ||
 			fail "$serial has an org.buildat.client not signed with a debug key; not installing over it"
+		echo "replacing $serial's debug-signed org.buildat.client: it opens this check's origin afterwards"
+		installed=replaced
 	else
 		installed=new
 	fi
@@ -119,7 +122,9 @@ else
 		[ -s "$tmp/chrome-command-line.old" ] && cmdline_old=1
 fi
 a install -r "$apk" > "$tmp/install.log" 2>&1 || fail "install ($tmp/install.log)"
+touched_reverse=1
 a reverse tcp:$P tcp:$P > /dev/null || fail "adb reverse"
+touched_cmdline=1
 a shell "echo '_ --disable-fre --no-default-browser-check --no-first-run --disable-digital-asset-link-verification-for-url=http://localhost:$P' > /data/local/tmp/chrome-command-line"
 a shell am force-stop com.android.chrome
 cdp=$(a forward tcp:0 localabstract:chrome_devtools_remote) || fail "adb forward"
