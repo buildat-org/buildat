@@ -123,10 +123,12 @@ jobs:
   # [ANDROID_TWA_RUN] The Android app (android/, the web client of
   # play.buildat.org as a Trusted Web Activity), named as the archives are.
   # No secret reaches this job: in buildat-org/buildat Gradle builds it
-  # unsigned for android-sign; a fork's is debug-signed by its runner's key
-  # and goes in as it is. The runner's JDK 17 and Android SDK; Gradle and
-  # the rest as android/ pins them. A failure here, or in android-sign,
-  # does not hold the release back.
+  # unsigned for android-sign, and the App Bundle for Google Play beside it
+  # ([ANDROID_TWA_PLAY]); a fork's APK is debug-signed by its runner's key
+  # and goes in as it is (no bundle: Play takes none signed so). The
+  # runner's JDK 17 and Android SDK; Gradle and the rest as android/ pins
+  # them. A failure here, or in android-sign, does not hold the release
+  # back.
   android:
     runs-on: ubuntu-24.04
     permissions:
@@ -138,26 +140,32 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
-      - name: Build the APK
+      - name: Build the APK and the bundle
         run: |
           if [ "$GITHUB_REPOSITORY" = buildat-org/buildat ]; then
-            (cd android && ./gradlew --no-daemon assembleRelease -Punsigned)
+            (cd android && ./gradlew --no-daemon assembleRelease bundleRelease -Punsigned)
           else
             echo "::warning::a fork's APK: debug-signed"
             (cd android && ./gradlew --no-daemon assembleRelease)
           fi
           mkdir out
-          cp android/build/outputs/apk/release/*.apk \
-            "out/buildat-$(tr -d '[:space:]' < VERSION)-$(git rev-parse --short HEAD)-android.apk"
+          n="buildat-$(tr -d '[:space:]' < VERSION)-$(git rev-parse --short HEAD)-android"
+          cp android/build/outputs/apk/release/*.apk "out/$n.apk"
+          [ ! -d android/build/outputs/bundle ] ||
+            cp android/build/outputs/bundle/release/*.aab "out/$n.aab"
       - id: upload
         uses: actions/upload-artifact@v4
         with:
           name: ${{ github.repository == 'buildat-org/buildat' && 'android-unsigned' || 'android-apk' }}
-          path: out/*.apk
+          path: |
+            out/*.apk
+            out/*.aab
           if-no-files-found: error
   # The release key from the repository's secrets signs the unsigned APK
-  # (zipalign, apksigner; no checkout, no Gradle), and its file goes whatever
-  # happens. Without the secrets no APK: a debug-signed one would not
+  # (zipalign, apksigner), then the bundle (jarsigner, as Play takes an
+  # upload; apksigner signs no bundle) in a step whose failure leaves the
+  # APK as it is; no checkout, no Gradle, and the key file goes whatever
+  # happens. Without the secrets neither: a debug-signed APK would not
   # update a real install.
   android-sign:
     needs: android
@@ -167,11 +175,14 @@ jobs:
       contents: read
     outputs:
       apk: ${{ steps.upload.outcome == 'success' }}
+      aab: ${{ steps.upload.outcome == 'success' && steps.bundle.outcome == 'success' }}
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: android-unsigned
           path: out
+      # The bundle comes back into out/ only signed; none is no APK's failure
+      - run: mkdir "$RUNNER_TEMP/aab"; mv out/*.aab "$RUNNER_TEMP/aab/" || true
       - name: Sign with the release key
         id: sign
         env:
@@ -196,6 +207,24 @@ jobs:
           # The key's fingerprint, which the site's assetlinks.json names
           "$bt/apksigner" verify --print-certs "$f" | grep 'SHA-256'
           echo "signed=1" >> "$GITHUB_OUTPUT"
+      - name: Sign the bundle with the release key
+        id: bundle
+        if: steps.sign.outputs.signed == '1'
+        continue-on-error: true
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          j=${JAVA_HOME:+$JAVA_HOME/bin/}
+          f=$(ls "$RUNNER_TEMP"/aab/*.aab)
+          "${j}jarsigner" -keystore "$RUNNER_TEMP/release.jks" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD \
+            -keypass:env ANDROID_KEY_PASSWORD \
+            -sigalg SHA256withRSA -digestalg SHA-256 \
+            -signedjar "$RUNNER_TEMP/signed.aab" "$f" "$ANDROID_KEY_ALIAS"
+          "${j}jarsigner" -verify "$RUNNER_TEMP/signed.aab" | grep 'jar verified'
+          mv "$RUNNER_TEMP/signed.aab" "out/$(basename "$f")"
       - name: Remove the key file
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks"
@@ -204,7 +233,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: out/*.apk
+          path: |
+            out/*.apk
+            out/*.aab
           if-no-files-found: error
   # One release from all builds: two jobs on one tag would race on
   # creating it. A tag with a - in it is a prerelease; a bare
@@ -239,6 +270,8 @@ jobs:
             [ "${{ needs.android.outputs.apk }}" != true ] &&
               [ "${{ needs.android-sign.outputs.apk }}" != true ] ||
               echo 'Android: `-android.apk` is the web client of play.buildat.org as an app, shown by the phone'"'"'s browser (full screen in Chrome).'
+            [ "${{ needs.android-sign.outputs.aab }}" != true ] ||
+              echo '`-android.aab` is the same app as a bundle for Google Play, not for installing.'
             echo
             echo "Since $prev:"; echo
             git log --no-merges --format='- %s (%h)' "$prev..HEAD" | grep -v '^- version: ' || true
@@ -275,3 +308,4 @@ jobs:
             out/*.zip
             out/*.exe
             out/*.apk
+            out/*.aab
