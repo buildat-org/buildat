@@ -29,7 +29,11 @@
 #include <Texture2D.h>
 #include <Image.h>
 #include "core/log.h"
-#if (defined(__linux__) || defined(_WIN32)) && !defined(__EMSCRIPTEN__)
+// [ANDROID_TWA_PLAY] Never on Android: Google Play allows downloaded code
+// only in an interpreter, and this compiles a server's wasm to native code
+// (wasm2c); a client on Play gets wamr's interpreter alone, if any
+#if (defined(__linux__) || defined(_WIN32)) && !defined(__EMSCRIPTEN__) && \
+		!defined(__ANDROID__)
 #define BUILDAT_WASM_NATIVE 1
 #include "client/config.h"
 #endif

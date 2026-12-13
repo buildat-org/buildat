@@ -26,9 +26,13 @@ Gradle, as .github/workflows/package.yml does:
     zipalign -f -p 4 buildat-release-unsigned.apk aligned.apk
     apksigner sign --ks buildat-release.jks --ks-key-alias buildat \
         --out buildat.apk aligned.apk
-The bundle (Play's upload; apksigner signs no bundle):
+The bundle is Play's upload; apksigner signs no bundle, so jarsigner
+does. -Punsigned leaves it unsigned under the same name (a debug-signed
+one would keep the debug signature beside the release key's):
+    ./gradlew bundleRelease -Punsigned
     jarsigner -keystore buildat-release.jks \
-        -sigalg SHA256withRSA -digestalg SHA-256 buildat-release.aab buildat
+        -sigalg SHA256withRSA -digestalg SHA-256 \
+        build/outputs/bundle/release/buildat-release.aab buildat
 
 Making the key, once, kept offline (Play wants it valid past 2033):
     keytool -genkeypair -v -keystore buildat-release.jks -alias buildat \

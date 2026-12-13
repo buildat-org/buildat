@@ -23,7 +23,8 @@
 # buildat_phone is a Play Store image with the flag turned on (2026-12-13).
 # Without it the app is a Custom Tab, display-mode browser, and this fails.
 # Needs web/ from util/build_web.sh, the Android SDK (ANDROID_HOME or
-# ~/Android/Sdk) with platform 36, a JDK 17+, and node 22 for the device.
+# ~/Android/Sdk) with platform 36, a JDK 17+ (jarsigner, keytool), unzip,
+# and node 22 for the device.
 #   util/android_twa_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -32,6 +33,9 @@ export ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}
 adb=$ANDROID_HOME/platform-tools/adb
 [ -d "$ANDROID_HOME/platforms" ] || skip "no Android SDK ($ANDROID_HOME)"
 command -v java > /dev/null || skip "no JDK"
+for c in jarsigner keytool unzip; do
+	command -v $c > /dev/null || fail "no $c (the JDK's jarsigner and keytool, unzip)"
+done
 [ -s "$here/web/index.html" ] || skip "no web/ (util/build_web.sh)"
 [ -s "$here/web/manifest.webmanifest" ] ||
 	fail "web/ has no manifest.webmanifest: rerun util/build_web.sh"
@@ -92,7 +96,9 @@ aab=android/build/outputs/bundle/release/buildat-release.aab
 jarsigner -verify "$aab" > /dev/null 2>&1 &&
 	keytool -printcert -jarfile "$aab" | grep -q "CN=Android Debug" ||
 	fail "the bundle is not debug-signed"
-! unzip -l "$aab" | grep -qE ' [^/]+/lib/' || fail "native code in the bundle"
+unzip -l "$aab" > "$tmp/aab.list" && grep -q ' base/manifest/AndroidManifest.xml$' "$tmp/aab.list" ||
+	fail "the bundle's listing ($tmp/aab.list)"
+! grep -qE ' [^/]+/lib/' "$tmp/aab.list" || fail "native code in the bundle"
 echo "ok: the bundle, debug-signed, no native code, $(stat -c %s "$aab") bytes"
 
 if [ -z "$serial" ]; then
