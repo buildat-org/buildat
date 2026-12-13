@@ -88,6 +88,12 @@ target_include_directories(wamr PRIVATE
 #   switch to turn the checks off.
 # - The memory as the module declares it (no shrinking to one big page
 #   by WAMR's guess of the heap's base).
+# - [ANDROID_TWA_PLAY] Interpreter only, AOT and JIT never on: Google
+#   Play lets an app run downloaded code only in a sandboxed interpreter or
+#   VM, never as native code. A client on Play (a later native Android one)
+#   keeps it so, and never loads native code from a server: no wasm2c
+#   compile of a server's module, no module .so (the TWA runs none of
+#   these; Chrome's own WebAssembly counts as the browser's).
 target_compile_definitions(wamr PRIVATE
 	${WAMR_PLATFORM_DEFS}
 	BUILD_TARGET_X86_64

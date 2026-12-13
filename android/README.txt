@@ -9,8 +9,9 @@ installs as its update). versionCode from VERSION: major * 1000000 +
 minor * 1000 + patch (0.8.35 -> 8035).
 
 Building (JDK 17+, the Android SDK in ANDROID_HOME or local.properties):
-    cd android && ./gradlew assembleRelease
+    cd android && ./gradlew assembleRelease bundleRelease
     -> build/outputs/apk/release/buildat-release.apk
+    -> build/outputs/bundle/release/buildat-release.aab (for Google Play)
 -PstartUrl=http://localhost:PORT/ opens another origin
 (util/android_twa_check.sh, by adb reverse).
 
@@ -25,6 +26,9 @@ Gradle, as .github/workflows/package.yml does:
     zipalign -f -p 4 buildat-release-unsigned.apk aligned.apk
     apksigner sign --ks buildat-release.jks --ks-key-alias buildat \
         --out buildat.apk aligned.apk
+The bundle (Play's upload; apksigner signs no bundle):
+    jarsigner -keystore buildat-release.jks \
+        -sigalg SHA256withRSA -digestalg SHA-256 buildat-release.aab buildat
 
 Making the key, once, kept offline (Play wants it valid past 2033):
     keytool -genkeypair -v -keystore buildat-release.jks -alias buildat \

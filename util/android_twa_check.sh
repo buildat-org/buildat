@@ -4,7 +4,9 @@
 # needs: network
 # covers: android/** src/client/web/index.html src/client/web/manifest.webmanifest builtin/network/network.cpp
 # [ANDROID_TWA_RUN] The Android app (android/, a Trusted Web Activity of
-# the web client) builds debug-signed, its versionCode from VERSION; a
+# the web client) builds debug-signed, its versionCode from VERSION, and
+# its App Bundle for Google Play debug-signed with no native code
+# ([ANDROID_TWA_PLAY]: Play's 64-bit rule holds by having none); a
 # server serves the page's web app manifest and its icon. With the AVD
 # (ANDROID_AVD, default buildat_phone; or a running device by
 # ANDROID_SERIAL) the app, built with this check's local server as its
@@ -76,7 +78,7 @@ curl -s -m 5 "http://127.0.0.1:$P/buildat_icon.png" | cmp -s - client/data/build
 echo "ok: the manifest and its icon"
 
 url="http://localhost:$P/"
-(cd android && ./gradlew -q --no-daemon assembleRelease -PstartUrl="$url") \
+(cd android && ./gradlew -q --no-daemon assembleRelease bundleRelease -PstartUrl="$url") \
 	> "$tmp/gradle.log" 2>&1 || fail "the build ($tmp/gradle.log)"
 apk=android/build/outputs/apk/release/buildat-release.apk
 bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
@@ -86,6 +88,12 @@ IFS=. read -r ma mi pa < VERSION
 "$bt/aapt2" dump badging "$apk" | grep -q "package: name='org.buildat.client' versionCode='$((ma * 1000000 + mi * 1000 + pa))'" ||
 	fail "the package name or versionCode ($("$bt/aapt2" dump badging "$apk" | head -1))"
 echo "ok: built, debug-signed, $(stat -c %s "$apk") bytes"
+aab=android/build/outputs/bundle/release/buildat-release.aab
+jarsigner -verify "$aab" > /dev/null 2>&1 &&
+	keytool -printcert -jarfile "$aab" | grep -q "CN=Android Debug" ||
+	fail "the bundle is not debug-signed"
+! unzip -l "$aab" | grep -qE ' [^/]+/lib/' || fail "native code in the bundle"
+echo "ok: the bundle, debug-signed, no native code, $(stat -c %s "$aab") bytes"
 
 if [ -z "$serial" ]; then
 	avd=${ANDROID_AVD:-buildat_phone}
