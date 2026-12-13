@@ -122,37 +122,75 @@ jobs:
           if-no-files-found: ignore
   # [ANDROID_TWA_RUN] The Android app (android/, the web client of
   # play.buildat.org as a Trusted Web Activity), named as the archives are.
-  # Signed by the release key from the repository's secrets; without them
-  # (a fork) by a debug key of the runner's. The runner's JDK 17 and
-  # Android SDK; Gradle and the rest as android/ pins them.
+  # Gradle builds it unsigned with no secret in reach; the next step signs
+  # it with the release key from the repository's secrets (apksigner), and
+  # the key file goes whatever happens. Without the secrets the main
+  # repository ships no APK (a debug-signed one would not update a real
+  # install); a fork's is debug-signed by its runner's key. The runner's JDK
+  # 17 and Android SDK; Gradle and the rest as android/ pins them. A failure
+  # here does not hold the release back.
   android:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      apk: ${{ steps.name.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+          persist-credentials: false
+      - name: Is there a release key
+        id: key
+        env:
+          HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_B64 != '' }}
+        run: |
+          if [ "$HAS_KEY" = true ]; then
+            echo "signed=1" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_REPOSITORY" = buildat-org/buildat ]; then
+            echo "::warning::no ANDROID_KEYSTORE_B64: no APK in this release"
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::no ANDROID_KEYSTORE_B64: the APK is debug-signed"
+          fi
       - name: Build the APK
+        if: steps.key.outputs.skip != '1'
+        run: |
+          (cd android && ./gradlew --no-daemon assembleRelease \
+            ${{ steps.key.outputs.signed == '1' && '-Punsigned' || '' }})
+          mkdir out
+          cp android/build/outputs/apk/release/*.apk out/built.apk
+      - name: Sign with the release key
+        if: steps.key.outputs.signed == '1'
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
-            echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            export ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.jks
-          else
-            echo "::warning::no ANDROID_KEYSTORE_B64: the APK is debug-signed"
-          fi
-          (cd android && ./gradlew --no-daemon assembleRelease)
-          rm -f "$RUNNER_TEMP/release.jks"
-          mkdir out
-          cp android/build/outputs/apk/release/buildat-release.apk \
-            "out/buildat-$(tr -d '[:space:]' < VERSION)-$(git rev-parse --short HEAD)-android.apk"
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          "$bt/zipalign" -f -p 4 out/built.apk out/aligned.apk
+          "$bt/apksigner" sign --ks "$RUNNER_TEMP/release.jks" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out out/built.apk out/aligned.apk
+          rm out/aligned.apk
+      - name: Remove the key file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
+      - name: Name it
+        id: name
+        if: steps.key.outputs.skip != '1'
+        run: |
+          f="out/buildat-$(tr -d '[:space:]' < VERSION)-$(git rev-parse --short HEAD)-android.apk"
+          mv out/built.apk "$f"
           # The key's fingerprint, which the site's assetlinks.json names
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" \
-            verify --print-certs out/*.apk | grep 'SHA-256'
+            verify --print-certs "$f" | grep 'SHA-256'
       - uses: actions/upload-artifact@v4
+        if: steps.key.outputs.skip != '1'
         with:
           name: android-apk
           path: out/*.apk
@@ -165,6 +203,8 @@ jobs:
   # bumps left out.
   release:
     needs: [linux, windows, android]
+    # [ANDROID_TWA_RUN] the archives' release whatever the APK's job did
+    if: always() && needs.linux.result == 'success' && needs.windows.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -185,7 +225,8 @@ jobs:
           # for the portable one and had no apps)
           { echo 'Windows: `-win64-setup.exe` is the installer; `-win64.zip` is the same build to unpack anywhere (run `bin\buildat.exe`). `-win64-luanti.zip` is Luanti only: vanilla and no other app, and no compiler for an app'"'"'s modules.'
             echo
-            echo 'Android: `-android.apk` is the web client of play.buildat.org as an app, shown by the phone'"'"'s browser (full screen in Chrome).'
+            [ "${{ needs.android.outputs.apk }}" != true ] ||
+              echo 'Android: `-android.apk` is the web client of play.buildat.org as an app, shown by the phone'"'"'s browser (full screen in Chrome).'
             echo
             echo "Since $prev:"; echo
             git log --no-merges --format='- %s (%h)' "$prev..HEAD" | grep -v '^- version: ' || true
@@ -206,7 +247,9 @@ jobs:
         with:
           name: windows-installer
           path: out
+      # No APK (no key, or its job failed): a release without it
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: android-apk
           path: out

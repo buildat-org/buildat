@@ -18,9 +18,13 @@ Signing
 -------
 One key for the GitHub releases and Google Play (Play App Signing with
 this key uploaded, not one Google makes), so either install updates the
-other. With ANDROID_KEYSTORE_FILE, ANDROID_KEYSTORE_PASSWORD,
-ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD set the release is signed with
-it; without them with the debug key (~/.android/debug.keystore).
+other. Gradle never sees it: ./gradlew assembleRelease signs with the debug
+key (~/.android/debug.keystore), -Punsigned makes
+buildat-release-unsigned.apk, and the release key signs that outside
+Gradle, as .github/workflows/package.yml does:
+    zipalign -f -p 4 buildat-release-unsigned.apk aligned.apk
+    apksigner sign --ks buildat-release.jks --ks-key-alias buildat \
+        --out buildat.apk aligned.apk
 
 Making the key, once, kept offline (Play wants it valid past 2033):
     keytool -genkeypair -v -keystore buildat-release.jks -alias buildat \
@@ -30,8 +34,9 @@ The repository's secrets for .github/workflows/package.yml:
     ANDROID_KEYSTORE_PASSWORD  the store's password
     ANDROID_KEY_ALIAS          buildat
     ANDROID_KEY_PASSWORD       the key's password
-Without them CI signs with its runner's own debug key, a new one each run:
-such packages do not update each other.
+Without them buildat-org/buildat's release has no APK (a debug-signed one
+would not update a real install); a fork's is signed by its runner's own
+debug key, a new one each run.
 
 The site's asset link
 ---------------------
