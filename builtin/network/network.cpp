@@ -506,6 +506,11 @@ static const std::pair<ss_, ss_>* web_file(const ss_ &target)
 		// [FAVICON] in the list so an app claiming "/" does not take it;
 		// its default file lives beside the logo, not in the web client dir
 		{"/favicon.ico", {"favicon.png", "image/png"}},
+		// [ANDROID_TWA_RUN] the web app manifest, and its icon beside the
+		// favicon
+		{"/manifest.webmanifest",
+				{"manifest.webmanifest", "application/manifest+json"}},
+		{"/buildat_icon.png", {"buildat_icon.png", "image/png"}},
 		// [JOIN_STRIPES] the page's loading stripes in the client's font
 		{"/Fonts/OverpassMono-Regular.ttf",
 				{"Fonts/OverpassMono-Regular.ttf", "font/ttf"}},
@@ -1609,8 +1614,9 @@ struct Module: public interface::Module, public network::Interface
 			return true;
 		}
 		// The default favicon lives beside the logo (always installed),
-		// not in the optional web client dir; the font beside it
+		// not in the optional web client dir; the font and icon beside it
 		const ss_ base = target == "/favicon.ico" ||
+				target == "/buildat_icon.png" ||
 				target == "/Fonts/OverpassMono-Regular.ttf" ?
 				m_server->get_config().get<ss_>("share_path")+"/client/data" :
 				web_client_path();

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [ANDROID_TWA_RUN] The browser helper's LauncherActivity opens the start
+URL (build.gradle's startUrl) in Chrome, full screen. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+	<application android:label="Buildat" android:icon="@drawable/icon"
+			android:allowBackup="false"
+			android:manageSpaceActivity="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity">
+		<!-- The app's storage settings open the site's data in Chrome;
+		LauncherActivity enables this and fails at its start without it -->
+		<activity android:name="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity">
+			<meta-data android:name="android.support.customtabs.trusted.MANAGE_SPACE_URL"
+					android:value="${startUrl}" />
+		</activity>
+		<activity android:name="com.google.androidbrowserhelper.trusted.LauncherActivity"
+				android:exported="true"
+				android:theme="@android:style/Theme.Translucent.NoTitleBar">
+			<meta-data android:name="android.support.customtabs.trusted.DEFAULT_URL"
+					android:value="${startUrl}" />
+			<meta-data android:name="android.support.customtabs.trusted.DISPLAY_MODE"
+					android:value="immersive" />
+			<meta-data android:name="android.support.customtabs.trusted.STATUS_BAR_COLOR"
+					android:resource="@color/bar" />
+			<meta-data android:name="android.support.customtabs.trusted.NAVIGATION_BAR_COLOR"
+					android:resource="@color/bar" />
+			<intent-filter>
+				<action android:name="android.intent.action.MAIN" />
+				<category android:name="android.intent.category.LAUNCHER" />
+			</intent-filter>
+		</activity>
+	</application>
+</manifest>

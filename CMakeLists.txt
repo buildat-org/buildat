@@ -757,6 +757,8 @@ if(BUILD_CLIENT)
 		endforeach()
 		configure_file("${CMAKE_SOURCE_DIR}/src/client/web/index.html"
 			"${BUILDAT_WEB_OUTPUT}/index.html" COPYONLY)
+		configure_file("${CMAKE_SOURCE_DIR}/src/client/web/manifest.webmanifest"
+			"${BUILDAT_WEB_OUTPUT}/manifest.webmanifest" COPYONLY)
 	endif()
 
 endif(BUILD_CLIENT)

@@ -1,0 +1,53 @@
+// [ANDROID_TWA_RUN] The web client as a Trusted Web Activity: Chrome shows
+// the start URL full screen (a Custom Tab with an address bar until the
+// site's assetlinks.json names this package's key; android/README.txt).
+//   ./gradlew assembleRelease [-PstartUrl=http://localhost:PORT/]
+// Signed by ANDROID_KEYSTORE_FILE and its passwords and alias when set
+// (CI, from the repository's secrets), else by the debug key.
+plugins {
+	id 'com.android.application' version '9.5.3'
+}
+
+// versionCode from the release's version: 0.8.35 -> 8035
+def v = (file('../VERSION').text =~ /(\d+)\.(\d+)\.(\d+)/)[0][1..3]*.toInteger()
+def keystore = System.getenv('ANDROID_KEYSTORE_FILE')
+
+android {
+	namespace = 'org.buildat.client'
+	compileSdk = 36
+	defaultConfig {
+		// Never changed: the same app on GitHub and Play, and a later
+		// native client its update
+		applicationId = 'org.buildat.client'
+		minSdk = 24
+		// What Play requires from 2026-08-31
+		targetSdk = 36
+		versionCode = v[0] * 1000000 + v[1] * 1000 + v[2]
+		versionName = v.join('.')
+		manifestPlaceholders = [startUrl:
+				findProperty('startUrl') ?: 'https://play.buildat.org/']
+	}
+	signingConfigs {
+		release {
+			if(keystore){
+				storeFile = file(keystore)
+				storePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+				keyAlias = System.getenv('ANDROID_KEY_ALIAS')
+				keyPassword = System.getenv('ANDROID_KEY_PASSWORD')
+			}
+		}
+	}
+	buildTypes {
+		release {
+			// simplified: not minified (3.7 MB; R8 makes 0.2 MB, but renames a
+			// class the helper starts by name and the app fails at its start:
+			// minifyEnabled with -dontobfuscate if the size ever matters)
+			signingConfig = keystore ? signingConfigs.release :
+					signingConfigs.debug
+		}
+	}
+}
+
+dependencies {
+	implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+}

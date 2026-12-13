@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The page's loading background (index.html #load), around the page -->
+<resources>
+	<color name="bar">#15151a</color>
+</resources>
