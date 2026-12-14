@@ -3,23 +3,27 @@
 # cost: ~30 s (2026-12-14)
 # covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/electrical.lua apps/floorplanner/main/client_lua/tool_electrical.lua
 # [FP_SENSORS] Sensor boxes and their wiring: data circuit 1 R1 -> JA ->
-# JB -> R3 in conduit; sensor bus 2 (J-Y(St)Y 2x2x0.8, screened, in
-# conduit) from the automation cabinet through JA, sharing data's JA-JB,
-# branching at JB to S1 (temperature, wall) and S2 (presence, ceiling)
-# and to JC; power 3 (in conduit) through JC to O1; power 4 feeding S1
-# and on to S2; data 5 from R3 to S1's RJ45; NTC sensor S3's own line 6
-# (alarm cable, in conduit) from the cabinet through JA, beside the bus
-# to JA, chained on to S1; voltage sensor S4 (3 outputs) on 7, a 300/500
-# V 2x2 cable through JC. Asserted: accepted; the bus's runs carry GND
-# 24V RS485A RS485B, line 6 R1 R2, line 7 GND 24V OUT1-3; JA-JB and
-# Cab-JA 20 mm conduits of two cables; beside mains at JC the bus said
-# screened, line 7 insulated and noted for EMC (analog, unscreened); the
-# listing's sensors by kind and signal, the cables with those notes, the
-# shared conduits; warned only: power 4 through S1, the bus ending at
-# JC, line 6 chained and shared with S1, line 7's 5 conductors in a 4
-# conductor cable. Refused: the bus on to a Schuko outlet, the bus made
-# 1.5 mm2. Power runs JA-JC and JA-JB added: CAT5E beside mains in JA,
-# JB and the JA-JB conduit warned, the screened bus not. Shots of the
+# JB -> R3 in conduit; sensor bus 2 (J-Y(St)Y 2x2x0.8, in conduit) from
+# the automation cabinet through JA, sharing data's JA-JB, branching at
+# JB to S1 (temperature, wall) and S2 (presence, ceiling) and to JC;
+# power 3 (in conduit) through JC to O1; power 4 feeding S1 and on to
+# S2; data 5 from R3 to S1's RJ45; NTC sensor S3's own line 6 (alarm
+# cable, in conduit) from the cabinet through JA, beside the bus to JA,
+# chained on to S1; voltage sensor S4 (3 outputs) on 7, a 300/500 V 2x2
+# cable through JC; bus 8 from R3 to S2, off the cabinet. Asserted:
+# accepted; power 4's conductors to the sensor boxes; the bus's runs
+# carry GND 24V RS485A RS485B, line 6 R1 R2, line 7 GND 24V OUT1-3;
+# JA-JB and Cab-JA 20 mm conduits of two cables; line 7 at JC said 300/500
+# V on separate terminals and noted for EMC, the lines at the mains-fed
+# sensor boxes said separate terminals; the listing's sensors by kind
+# and signal, the cables with those notes, the shared conduits; warned
+# only: bus 8 off the cabinet, power 4 through S1, the bus ending at JC
+# and beside mains there, line 6 chained, shared with S1 and ending
+# there, line 7's 5 conductors in a 4 conductor cable. Refused: the bus
+# on to a Schuko outlet, the bus made 1.5 mm2. Power runs JA-JC and JA-JB
+# added: CAT5E and J-Y(St)Y beside mains in JA, JB and the conduits
+# warned; the bus made KNX cable, its conduit ones no longer (its boxes'
+# still), line 6's S3-S1 given a 300/500 V cable of its own. Shots of the
 # plan view, circuit 2's panel, run JC-S4's and S4's (KEEP_TMP=1).
 #   apps/floorplanner/sensors_check.sh
 set -u
@@ -60,6 +64,12 @@ event fp_elec addrun 3 JA|JB
 wait_log 5000 fp elec: addrun 3 JA|JB
 sync 5000
 event fp_elec warnings mix
+event fp_elec try sensor_knx
+wait_log 5000 fp elec: try sensor_knx
+sync 5000
+event fp_elec dump knx
+event fp_elec tubes knx
+event fp_elec warnings knx
 event fp_elec view 3000 2000 4500 erun 2
 frames 3
 click Button "Lists*"
@@ -103,25 +113,32 @@ for k in ("JA-JB c1", "JA-JB c2", "Cab-JA c2", "Cab-JA c6"):
 for k in ("R1-JA c1", "JB-R3 c1", "JB-S1 c2", "JB-S2 c2", "JA-JC c2", "JA-S3 c6", "S3-S1 c6"):
 	assert tubes[k] == "16 mm, 1 cables", (k, tubes)
 assert len(tubes) == 13, tubes
-mains = dict(re.findall(r"fp elec tubes case: mains (.+? c\d): ([^\n]*)", log))
+# A sensor box fed by power 4: a load, its run's conductors
+assert ("S1-S2", "PE, N, L1 | MMJ 3x1.5S | 1.5 mm2") in runs, sorted(runs)
 law = " (SFS 6000-5-52 528.1)"
-screen = "beside mains: earthed screen, its screen to PE" + law
-rated = "beside mains: 300/500 V insulation" + law
+apart = "separate terminals / partition from the mains ones"
+box = "beside mains in a junction box: 300/500 V insulation, " + apart + law
+fed = "at a sensor box fed by mains: " + apart
+knx = "beside mains in a conduit: KNX 4 kV sheath (EN 50090)"
 emc = "EMC: an analog signal beside mains, unscreened: keep it apart or screen it"
-assert mains == {"JA-JC c2": screen + " | nil", "Cab-JC c7": rated + " | " + emc,
-	"JC-S4 c7": rated + " | " + emc}, mains
+def mains(tag):
+	return dict(re.findall(r"fp elec tubes " + tag + r": mains (.+? c\d): ([^\n]*)", log))
+# (the bus's J-Y(St)Y at JC beside mains: no note, warned below)
+assert mains("case") == {"Cab-JC c7": box + " | " + emc, "JC-S4 c7": box + " | " + emc,
+	"JB-S1 c2": fed + " | nil", "JB-S2 c2": fed + " | nil", "R3-S1 c5": fed + " | nil",
+	"R3-S2 c8": fed + " | nil", "S3-S1 c6": fed + " | " + emc}, mains("case")
 rows = {(r["kind"], r["item"]): r for r in csv.DictReader(open(sys.argv[2]))}
 for item in ("temperature sensor, bus", "presence sensor, bus",
 		"temperature sensor, resistive (NTC), 2 wires", "humidity sensor, voltage x3, 5 wires"):
 	assert rows[("Sensor", item)]["quantity"] == "1", (item, rows)
 assert rows[("Box", "Sensor box, flush")]["quantity"] == "4", rows
-assert rows[("Box", "Sensor box, flush")]["notes"] == "circuits 2, 4, 5, 6, 7", rows
+assert rows[("Box", "Sensor box, flush")]["notes"] == "circuits 2, 4, 5, 6, 7, 8", rows
 def metres(ks):
 	return str(math.ceil(sum(lens[k] + 600 for k in ks) * 1.1 / 1000))
-for item, ks, notes in (("J-Y(St)Y 2x2x0.8", ("Cab-JA", "JA-JB", "JB-S1", "JB-S2", "JA-JC"),
-			"circuit 2; " + screen),
-		("alarm 4x0.22+2x0.5", ("Cab-JA", "JA-S3", "S3-S1"), "circuit 6"),
-		("300/500 V 2x2x0.75", ("Cab-JC", "JC-S4"), "circuit 7; " + rated)):
+for item, ks, notes in (("J-Y(St)Y 2x2x0.8",
+			("Cab-JA", "JA-JB", "JB-S1", "JB-S2", "JA-JC", "R3-S2"), "circuits 2, 8; " + fed),
+		("alarm 4x0.22+2x0.5", ("Cab-JA", "JA-S3", "S3-S1"), "circuit 6; " + fed),
+		("300/500 V 2x2x0.75", ("Cab-JC", "JC-S4"), "circuit 7; " + box)):
 	r = rows[("Cable", item)]
 	assert r["quantity"] == metres(ks) and r["notes"] == notes, (r, metres(ks))
 r = rows[("Conduit", "20 mm")]
@@ -130,10 +147,14 @@ assert r["quantity"] == str(math.ceil((lens["JA-JB"] + lens["Cab-JA"]) * 1.1 / 1
 def warnings(tag):
 	return re.findall(r"fp elec warnings " + tag + r": (\w+: [^\n]*)", log)
 got = warnings("case")
-want = ["data_power: S1: power circuit 4 passes through a sensor box",
+want = ["circuit_board: Circuit 8: no run reaches an automation cabinet or its board",
+	"data_power: S1: power circuit 4 passes through a sensor box",
 	"data_open: Circuit 2: the cable ends at JC, not at a sensor box",
+	"data_mixed: JC: power and sensor lines in one box",
 	"sensor_line: Circuit 6: sensors S1, S3 share the cable of a point-to-point sensor",
 	"sensor_line: Circuit 6: the line goes on from S3, a point-to-point sensor",
+	"sensor_line: Circuit 6: the line of point-to-point sensor S3 ends at S1, not at a "
+	"cabinet or its board",
 	"sensor_line: Circuit 7: 5 conductors, a 300/500 V 2x2x0.75 has 4"]
 assert got == want, got
 for what, why in (("sensor_role", "A sensor circuit goes through junction, sensor and "
@@ -142,10 +163,20 @@ for what, why in (("sensor_role", "A sensor circuit goes through junction, senso
 		"a sensor circuit a signal cable")):
 	m = re.search(r"fp elec: try %s: ([^\n]*)" % what, log)
 	assert m and m.group(1) == why, (what, m and m.group(1))
+# Power runs JA-JC and JA-JB: CAT5E and J-Y(St)Y beside mains in their
+# conduits and boxes warned
 got = sorted(set(warnings("mix")) - set(want))
-assert got == ["data_mixed: JA: power and data in one box",
+mixed = ["data_mixed: JA: power and data in one box",
 	"data_mixed: JB: power and data in one box",
-	"data_mixed: Run JA - JB (circuit 1): power and data in one conduit"], got
+	"data_mixed: Run JA - JB (circuit 1): power and data in one conduit"]
+assert got == mixed + ["data_mixed: Run JA - JC (circuit 2): power and sensor lines in "
+	"one conduit"], got
+# The bus in KNX cable: its conduits beside mains said, no longer warned
+# (its boxes still are); line 6's S3-S1 in a 300/500 V cable of its own
+assert sorted(set(warnings("knx")) - set(want)) == mixed, warnings("knx")
+m = mains("knx")
+assert m["JA-JC c2"] == m["JA-JB c2"] == knx + " | nil", m
+assert "fp elec knx: run S3-S1: R1, R2 | 300/500 V 1x2x0.75 | 300/500 V 1x2x0.75 |" in log
 print("bus, NTC and voltage lines, conduits shared, beside mains said and warned as listed")
 PY
 echo "PASS: sensor boxes, their bus and own lines, sharing conduits, beside mains, listed and warned"

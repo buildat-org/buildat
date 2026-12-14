@@ -2326,17 +2326,24 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		panel.check(props, el.UNCHECKED, i.unchecked == 1, function()
 			set(sel.id, {ints = {unchecked = 1 - i.unchecked}})
 		end)
+		-- ([FP_SENSORS] a data or sensor run's: the signal cables, a 300/500 V
+		-- one on the stretch beside mains; no cross section)
+		local rc = d.ents[i.circuit]
+		local signal = rc and rc.ints.kind ~= 0
 		local cables = {}
-		for k = 0, 4 do
-			cables[#cables + 1] = {el.CABLES[k], k}
+		for k = signal and 3 or 0, signal and #el.SECTIONS or 4 do
+			cables[#cables + 1] = {k == 3 and "the circuit's" or signal and el.SECTIONS[k] or
+					el.CABLES[k], k == 3 and 0 or k}
 		end
-		dropdown(props, "Cable", cables, i.cable, function(v)
+		dropdown(props, "Cable", cables, signal and i.cable < 4 and 0 or i.cable, function(v)
 			set(sel.id, {ints = {cable = v}})
 		end)
-		dropdown(props, "Cross section", {{"the circuit's", 0}, {"1.5 mm2", 1},
-				{"2.5 mm2", 2}, {"6.0 mm2", 3}}, i.section, function(v)
-			set(sel.id, {ints = {section = v}})
-		end)
+		if not signal then
+			dropdown(props, "Cross section", {{"the circuit's", 0}, {"1.5 mm2", 1},
+					{"2.5 mm2", 2}, {"6.0 mm2", 3}}, i.section, function(v)
+				set(sel.id, {ints = {section = v}})
+			end)
+		end
 		if r then
 			panel.label(props, string.format("%d mm: %d along, %d up and down",
 					math.floor(r.len + 0.5), math.floor(r.horiz + 0.5),
@@ -2855,11 +2862,20 @@ function E.elec_window()
 			set(cur.id, {ints = {section = v}})
 		end)
 	end
-	-- ([FP_SENSORS] a bus's, its default shown where it names none)
-	panel.field(w, i.kind == 2 and "Bus conductors" or "Other wires (a, b)",
-			i.kind == 2 and cur.strs.wires == "" and el.SENSOR_BUS or cur.strs.wires, function(t)
-		set(cur.id, {strs = {wires = t}})
-	end, 160, true)
+	-- ([FP_SENSORS] a bus's, its default shown where it names none; a
+	-- point-to-point sensor's line its sensor's, no field; kept only when
+	-- changed, nothing but spaces and commas the default)
+	local p2p = (E.elec_derived().circuits[cur.id] or {}).p2p
+	if not (i.kind == 2 and p2p) then
+		local shown = i.kind == 2 and cur.strs.wires == "" and el.SENSOR_BUS or cur.strs.wires
+		panel.field(w, i.kind == 2 and "Bus conductors" or "Other wires (a, b)", shown,
+				function(t)
+			t = t:find("[^%s,]") and t or ""
+			if t ~= shown and t ~= cur.strs.wires then
+				set(cur.id, {strs = {wires = t}})
+			end
+		end, 160, true)
+	end
 	panel.check(w, "Runs in conduit", i.conduit == 1, function()
 		set(cur.id, {ints = {conduit = 1 - i.conduit}})
 	end)

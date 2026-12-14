@@ -259,7 +259,8 @@ local DATA_RUNS = {{1, "R1", "JA", 2}, {1, "JA", "JB", 2}, {1, "JB", "R3", 2},
 -- (in conduit) through JC to O1; power 4 from the board through S1 on to
 -- S2; data 5 R3 to S1's RJ45; NTC S3's alarm cable 6 (in conduit) from
 -- the cabinet through JA, chained on to S1; voltage sensor S4's 300/500 V
--- 2x2 cable 7 from the cabinet through JC
+-- 2x2 cable 7 from the cabinet through JC; bus 8 from R3 to S2, off the
+-- cabinet
 local SENSOR_CASE = {{
 	{"Main board", R.board, 3000, 0, 3000, 1000, 1500, {surface = 1, fuse = 25}},
 	{"Cab", R.cabinet, 0, 3000, 1000, 3000, 1500, {surface = 1}},
@@ -276,13 +277,13 @@ local SENSOR_CASE = {{
 	{2, "Bus", {kind = 2, section = 5, cond = 0, conduit = 1}}, {3, "Light", {conduit = 1}},
 	{4, "Feed", {}}, {5, "Data S", {kind = 1, section = 4, cond = 0}},
 	{6, "NTC", {kind = 2, section = 6, cond = 0, conduit = 1}},
-	{7, "Volt", {kind = 2, section = 8, cond = 0}}
+	{7, "Volt", {kind = 2, section = 8, cond = 0}}, {8, "Lost", {kind = 2, section = 5, cond = 0}}
 }, {{1, "R1", "JA", 2}, {1, "JA", "JB", 2}, {1, "JB", "R3", 2},
 	{2, "Cab", "JA", 2}, {2, "JA", "JB", 2}, {2, "JB", "S1", 2}, {2, "JB", "S2", 2},
 	{2, "JA", "JC", 2}, {3, "Main board", "JC", 2}, {3, "JC", "O1", 2},
 	{4, "Main board", "S1", 2}, {4, "S1", "S2", 2}, {5, "R3", "S1", 2},
 	{6, "Cab", "JA", 2}, {6, "JA", "S3", 2}, {6, "S3", "S1", 2},
-	{7, "Cab", "JC", 2}, {7, "JC", "S4", 2}}}
+	{7, "Cab", "JC", 2}, {7, "JC", "S4", 2}, {8, "R3", "S2", 2}}}
 
 -- Crowded labels' case (electrical_side_check): J1-Lamp 2 pulled north
 -- by a point, J3-Lamp 4 the same curve 120 mm inside it; on the north
@@ -493,6 +494,15 @@ local function try(what)
 	elseif what == "sensor_role" then
 		-- [FP_SENSORS] The bus on to a Schuko outlet
 		run(2, "JC", "O1", 2)
+	elseif what == "sensor_knx" then
+		-- The bus in KNX cable, line 6's S3-S1 in a 300/500 V one of its own
+		local ops = {{op = "set", ent = {id = circuit_no(2).id, ints = {section = 13}}}}
+		for _, r in ipairs(d.of_type("erun")) do
+			if r.ints.a == by_name("S3").id and r.ints.b == by_name("S1").id then
+				ops[2] = {op = "set", ent = {id = r.id, ints = {cable = 7}}}
+			end
+		end
+		send(ops, done("try " .. what))
 	elseif what == "sensor_section" then
 		send({{op = "set", ent = {id = circuit_no(2).id, ints = {section = 1}}}},
 				done("try " .. what))

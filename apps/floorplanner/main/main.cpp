@@ -658,7 +658,7 @@ static const sv_<TypeSchema> SCHEMA = {
 	// names between commas), its fuse in A, its cross section (1 1.5 mm2,
 	// 2 2.5, 3 6.0, 4 CAT5E; a sensor circuit's cable 4, 5 J-Y(St)Y
 	// 2x2x0.8, 6 alarm 4x0.22+2x0.5, 7-9 300/500 V instrumentation 1, 2, 4
-	// pairs, 10-12 the same screened: electrical.lua's SECTIONS) and
+	// pairs, 10-12 the same screened, 13 KNX bus cable: electrical.lua's SECTIONS) and
 	// whether its runs are in conduit
 	{"circuit", {
 		{"board", 1, INT32_MAX, 0, "ebox", OnDelete::Cascade},
@@ -666,7 +666,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"kind", 0, 2, 0},
 		{"cond", 0, 31, 7},
 		{"fuse", 1, 1000, 10},
-		{"section", 1, 12, 1},
+		{"section", 1, 13, 1},
 		// simplified: a pick, cable (MMJ) in a cavity as in most framed
 		// houses
 		{"conduit", 0, 1, 0},
@@ -679,7 +679,8 @@ static const sv_<TypeSchema> SCHEMA = {
 	// wall's cavity, 1 the floor's, 2 the ceiling's, 3 on a wall's surface,
 	// 4 on the ceiling's. conduit 0 the circuit's, 1 in one, 2 not, of
 	// conduit_d mm (0 sized by its contents); cable 0 by its conductors, 1
-	// ML, 2 MMJ, 3 MCMK, 4 CAT5E; section 0 the circuit's, else as its; elev the
+	// ML, 2 MMJ, 3 MCMK, 4 CAT5E (a data or sensor run's 4-13 its signal cable,
+	// as a circuit's section); section 0 the circuit's, else as its; elev the
 	// height over the floor a wall route runs at, 0 the higher box's. b in
 	// another layout: a riser between the floors. What of it is already
 	// there (a renovation's): exist_conduit 1 its conduit (it is then in
@@ -696,7 +697,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"route", 0, 4, 0},
 		{"conduit", 0, 2, 0},
 		{"conduit_d", 0, 200, 0},
-		{"cable", 0, 4, 0},
+		{"cable", 0, 13, 0},
 		{"section", 0, 4, 0},
 		{"elev", 0, 20000, 0},
 		{"exist_conduit", 0, 1, 0},

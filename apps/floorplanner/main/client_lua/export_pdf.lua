@@ -2819,9 +2819,9 @@ local function table_rows()
 		end
 		local a, b = r.e.ints.a, r.e.ints.b
 		row(RUN_COLS, {box_text(a, true), at_text(a), box_text(b, true), at_text(b),
-			-- ([FP_SENSORS] a signal cable beside mains, as it may be)
-			(r.r.cable or "") .. (r.r.mains and (r.r.mains:find("300/500") and
-			", beside mains: 300/500 V" or ", beside mains: earthed screen") or ""),
+			-- ([FP_SENSORS] a signal cable beside mains: why it may be, the
+			-- standard's reference left to the listing)
+			(r.r.cable or "") .. (r.r.mains and ", " .. (r.r.mains:gsub(" %(SFS[^)]*%)", "")) or ""),
 			el.items_short(r.r.items, der),
 			string.format("%.1f m", r.r.len / 1000), conduit_text(r.r, r.e.ints.conduit_d),
 			exist_text(r.r)})
