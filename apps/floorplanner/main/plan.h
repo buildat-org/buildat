@@ -703,26 +703,44 @@ struct Plan
 			}
 		}
 		// [FP_STRUCT_WALLS] A wall's structure set (not one it had already)
-		// is a wall type; a wall type made another kind is not any wall's
+		// is a wall type, a room's floor and ceiling type a slab type
+		// ([FP_STRUCT_SLABS]); a wall or slab type made another kind is not
+		// any wall's or room's
 		for(int32_t id : to_check){
 			const Entity &e = m_ents[id];
 			auto old = journal.find(id);
 			const bool was = old != journal.end() && old->second.first;
-			if(e.type == "wall" && e.ints.at("structure") != 0 && (!was ||
-					old->second.second.ints.at("structure") != e.ints.at("structure")) &&
-					m_ents[e.ints.at("structure")].ints.at("kind") != DK_WALLTYPE)
-				return rollback("A wall's structure is a wall type (a definition "
-						"of kind 10)");
-			if(e.type != "definition" || !was || e.ints.at("kind") == DK_WALLTYPE ||
-					old->second.second.ints.at("kind") != DK_WALLTYPE)
+			for(const char *f : {"structure", "floor_type", "ceiling_type"}){
+				auto it = e.ints.find(f);
+				if(e.type != (f[0] == 's' ? "wall" : "room") || it == e.ints.end() ||
+						it->second == 0 || (was &&
+						old->second.second.ints.at(f) == it->second))
+					continue;
+				if(m_ents[it->second].ints.at("kind") != (f[0] == 's' ?
+						DK_WALLTYPE : DK_SLABTYPE))
+					return rollback(f[0] == 's' ? "A wall's structure is a wall "
+							"type (a definition of kind 10)" : "A room's floor and "
+							"ceiling types are slab types (a definition of kind 11)");
+			}
+			if(e.type != "definition" || !was)
+				continue;
+			const int32_t was_kind = old->second.second.ints.at("kind");
+			if(e.ints.at("kind") == was_kind || (was_kind != DK_WALLTYPE &&
+					was_kind != DK_SLABTYPE))
 				continue;
 			m_check_work += m_ents.size();
 			if(m_check_work > MAX_CHECK_WORK)
 				return rollback(too_much);
-			for(auto &pair : m_ents)
-				if(pair.second.type == "wall" && pair.second.ints.at("structure") == id)
+			for(auto &pair : m_ents){
+				const Entity &r = pair.second;
+				if(r.type == "wall" && r.ints.at("structure") == id)
 					return rollback("Wall "+itos(pair.first)+" has it as its "
 							"structure: it stays a wall type");
+				if(r.type == "room" && (r.ints.at("floor_type") == id ||
+						r.ints.at("ceiling_type") == id))
+					return rollback("Room "+itos(pair.first)+" has it as its "
+							"floor or ceiling: it stays a slab type");
+			}
 		}
 		forget_checks();
 		if(only)
@@ -900,6 +918,9 @@ struct Plan
 			int32_t kind = def.ints.at("kind");
 			if(kind == DK_WALLTYPE)
 				return "A wall type is not placed: set it as a wall's structure";
+			if(kind == DK_SLABTYPE)
+				return "A slab type is not placed: set it as a room's floor or "
+						"ceiling";
 			bool hosted = kind == DK_OPENING || kind == DK_DOOR ||
 					kind == DK_WINDOW;
 			int32_t host = e.ints.at("host");
@@ -1027,38 +1048,56 @@ struct Plan
 
 	// [FP_STRUCT_WALLS] A wall type's layers each LAYER_INTS in range, its
 	// thickness within a wall's, its studs within its core, a brick
-	// cavity within it, none of it placed
+	// cavity within it, none of it placed; a slab type's ([FP_STRUCT_SLABS])
+	// layers so, all side 0, one heated at most
 	ss_ check_walltype(const Entity &e)
 	{
-		const bool wt = e.ints.at("kind") == DK_WALLTYPE;
+		const bool slab = e.ints.at("kind") == DK_SLABTYPE;
+		const bool wt = e.ints.at("kind") == DK_WALLTYPE || slab;
 		const sv_<int32_t> &l = e.lists.at("layers");
 		if(!wt && !l.empty())
-			return "Only a wall type has layers";
+			return "Only a wall or slab type has layers";
 		if(l.size() % LAYER_INTS || l.size() > LAYER_INTS * MAX_LAYERS)
 			return "A wall type's layers are side, kind, thickness (um), "
 					"insulation, c/c and stud H each, "+itos((int)MAX_LAYERS)+
 					" at most";
 		int64_t um = 0;
+		int heated = 0;
 		for(size_t i = 0; i < l.size(); i += LAYER_INTS){
-			const bool framing = l[i + 1] == 0;
-			if(l[i] < 0 || l[i] > 1 || l[i + 1] < 0 || l[i + 1] > 4 ||
+			const int32_t k = l[i + 1];
+			const bool framed = k == 0 || k == 5;
+			const bool sheet = k == 1 || k == 2 || k == 7 || k == 16;
+			if(l[i] < 0 || l[i] > (slab ? 0 : 1) || k < 0 || k > 16 ||
 					l[i + 2] < 1 || l[i + 2] > 1000000 || l[i + 3] < 0 ||
-					l[i + 3] > (framing ? 6 : 0) ||
-					(framing ? l[i + 4] < 100 || l[i + 4] > 2000 ||
-					l[i + 5] < 10 || l[i + 5] > 500 : l[i + 4] || l[i + 5]))
-				return "A wall type's layer: side 0 or 1, kind 0-4, thickness "
-						"1-1000000 um; extra framing's insulation 0-6, c/c "
-						"100-2000 and stud H 10-500 mm, the other kinds' 0, 0, 0";
+					l[i + 3] > (framed ? 7 : 0) ||
+					(framed ? l[i + 4] < 100 || l[i + 4] > 2000 ||
+					l[i + 5] < 10 || l[i + 5] > 500 :
+					l[i + 4] < 0 || l[i + 4] > (sheet ? 10000000 : 0) ||
+					l[i + 5] < 0 || l[i + 5] > (slab ? 2 : 0)))
+				return "A layer: side 0 or 1 (a slab type's 0), kind 0-16, "
+						"thickness 1-1000000 um; a framed one's (0, 5) fill 0-7, "
+						"c/c 100-2000 and width 10-500 mm; the others 0, a "
+						"sheet's (1, 2, 7, 16) sd 0-10000000 mm or 0, a slab "
+						"type's heating 0-2 or 0";
+			heated += !framed && l[i + 5] != 0;
 			um += l[i + 2];
 		}
 		if(!wt)
 			return "";
-		if((int64_t)e.ints.at("core_w") * 1000 + um > 2000000)
-			return "A wall type is 2000 mm thick at most";
+		if(heated > 1)
+			return "A slab type has one heating layer at most";
+		if((slab ? 0 : (int64_t)e.ints.at("core_w") * 1000) + um > 2000000)
+			return "A wall or slab type is 2000 mm thick at most";
+		if(slab)
+			return check_unplaced(e);
 		if(e.ints.at("core") <= 1 && e.ints.at("stud_w") > e.ints.at("core_w"))
 			return "A wall type's studs are no deeper than its core";
 		if(e.ints.at("core") == 2 && e.ints.at("core_cavity") >= e.ints.at("core_w"))
 			return "A brick wall type's cavity is narrower than its core";
+		return check_unplaced(e);
+	}
+	ss_ check_unplaced(const Entity &e)
+	{
 		m_check_work += m_ents.size();
 		for(auto &pair : m_ents)
 			if(pair.second.type == "instance" && pair.second.ints.at("def") == e.id)

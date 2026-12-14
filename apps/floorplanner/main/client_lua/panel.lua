@@ -183,6 +183,18 @@ function M.button(parent, text, on_click, down, min_width)
 	return b
 end
 
+-- **A tab row** ([FP_STRUCT_SLABS]): tabs {{text, key}, ...} as buttons,
+-- the current one (cur, a key) pressed; on_pick(key). Shown when viewing
+-- too.
+function M.tabs(parent, tabs, cur, on_pick)
+	local r = M.row(parent)
+	for _, t in ipairs(tabs) do
+		M.keep(function() return M.button(r, t[1], function() on_pick(t[2]) end,
+				t[2] == cur) end)
+	end
+	return r
+end
+
 -- **A dropdown** (user): ui_utils' ([UI_DROPDOWN]), its label before it.
 -- choices: {{text, value}, ...}; on_choose(value); on_dismiss(), when
 -- given, when it is closed with nothing chosen
