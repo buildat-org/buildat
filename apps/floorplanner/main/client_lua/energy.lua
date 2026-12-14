@@ -1052,16 +1052,21 @@ function E.energy_palette(w)
 	magic.image_set_data(img, BW * 12, BH, 3, data)
 	local tex = magic.Texture2D:new()
 	tex:SetData(img)
+	-- (laid out, not positioned: ui_text_scale scales sizes, not positions,
+	-- so placed letters bunched left and ran into the line under them)
 	local box = w:CreateChild("UIElement")
-	box:SetFixedSize(BW * 12, BH + 18)
+	box:SetLayout(magic.LM_VERTICAL, 0, magic.IntRect(0, 0, 0, 0))
 	local b = box:CreateChild("BorderImage")
 	b.texture = tex
 	b:SetFixedSize(BW * 12, BH)
+	local row = box:CreateChild("UIElement")
+	row:SetLayout(magic.LM_HORIZONTAL, 0, magic.IntRect(0, 0, 0, 0))
 	for k = 1, 12 do
-		local tx = box:CreateChild("Text")
+		local tx = row:CreateChild("Text")
 		tx:SetStyleAuto()
 		tx:SetText(MONTHS[k]:sub(1, 1))
-		tx.position = magic.IntVector2((k - 1) * BW + 9, BH + 1)
+		tx:SetFixedWidth(BW)
+		tx:SetTextAlignment(magic.HA_CENTER)
 	end
 	graph = {el = b, months = hs.months,
 		label = panel.label(w, "Point at a month: solid its need, faint its loss")}
