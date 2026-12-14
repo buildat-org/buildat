@@ -5903,7 +5903,10 @@ load("field_entry.lua")({S = S, E = E, M = M, magic = magic, log = log,
 local function over_ui()
 	local s = magic.ui.scale
 	-- (the touch mode's UI half all of it)
+	-- (the client's settings window is the client's, not in the list: the
+	-- wheel there zoomed the plan behind it)
 	return M.sh.off_world(S.mx, S.my) or M.sh.over(S.mx / s, S.my / s) or
+			S.paused and S.pause_page == "client settings" or
 			panel.popup_open() or panel.over({toolbar, props, palette_win,
 			E.pause_win, picker_win, place.win, S.touch_bar, doc.accounts.page,
 			doc.accounts.frame}, S.mx / s, S.my / s)

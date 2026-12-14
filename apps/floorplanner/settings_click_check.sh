@@ -96,4 +96,8 @@ echo "$(at before), $(at after)" | awk -F', ' '{ exit !(NF == 6 && ($4 - $1) ^ 2
 [ "$(grep -ao "dropdown_[0-9]* open" "$t/f.log" | sort -u | wc -l)" = 2 ] &&
 	[ "$(said "dropdown_[0-9]* closed")" = 1 ] ||
 	fail "the angle dropdown did not take the pick ($t/f.log)"
-echo "PASS: a click on the client's settings window is the window's; a key bound on the client's keys page reaches the planner"
+# The wheel over the window scrolls the window, not the walk's FOV or the
+# plan's zoom behind it
+[ "$(said "fp editor: the wheel: ")" = 0 ] ||
+	fail "the wheel over the client's settings window reached the plan ($t/f.log)"
+echo "PASS: a click or the wheel on the client's settings window is the window's; a key bound on the client's keys page reaches the planner"

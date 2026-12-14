@@ -1002,10 +1002,12 @@ local function bar_pixels(months)
 	end
 	return table.concat(rows), top
 end
+-- (two short lines: one long one widened the palette's content past its
+-- scroll area, and everything in it with it)
 local function month_line(m, k)
-	return MONTHS[k] .. ": need " .. num(m.need, 0) .. " kWh (lost " .. num(m.loss, 0) ..
-			", gains " .. num(m.internal + m.solar, 0) .. ", " .. num((m.eta or 0) * 100, 0) ..
-			" % of them used)"
+	return MONTHS[k] .. ": need " .. num(m.need, 0) .. " kWh, lost " .. num(m.loss, 0) ..
+			"\ngains " .. num(m.internal + m.solar, 0) .. " kWh, " ..
+			num((m.eta or 0) * 100, 0) .. " % of them used"
 end
 magic.SubscribeToEvent("MouseMove", function()
 	if not graph then
@@ -1069,7 +1071,7 @@ function E.energy_palette(w)
 		tx:SetTextAlignment(magic.HA_CENTER)
 	end
 	graph = {el = b, months = hs.months,
-		label = panel.label(w, "Point at a month: solid its need, faint its loss")}
+		label = panel.label(w, "Point at a month:\nsolid its need, faint its loss")}
 	-- (the parts)
 	panel.label(w, "Heat loss by part: W/K, kWh a year (before gains)", HEAD_COL)
 	for _, k in ipairs(CATS) do
