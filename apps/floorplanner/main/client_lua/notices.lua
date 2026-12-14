@@ -295,7 +295,9 @@ end
 
 -- "n warnings" in Electrical: made once, shown while there are any
 local function count_tick()
-	local n = S.electrical and E.elec_shown_warnings and #E.elec_shown_warnings() or 0
+	-- ([FP_STRUCT_WALLS] in Floor and Structure the walls')
+	local n = E.elec_shown_warnings and (S.electrical and #E.elec_shown_warnings() or
+			E.struct_shown()) or 0
 	if n == 0 and not N.count then
 		return 0
 	end

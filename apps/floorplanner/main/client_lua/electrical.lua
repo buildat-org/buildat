@@ -108,7 +108,7 @@ function M.wall_line(ents, id, geom)
 	if l == 0 then
 		return nil
 	end
-	local lo, ro = geom.offsets(w.ints.thickness, w.ints.justify, w.ints.shift)
+	local lo, ro = geom.offsets(geom.wall_thickness(ents, w), w.ints.justify, w.ints.shift)
 	return {ax = a.ints.x, az = a.ints.z, ux = dx / l, uz = dz / l, len = l,
 			lo = lo, ro = ro, wall = w}
 end
@@ -503,7 +503,10 @@ end
 M.WARN_KINDS = {"circuit_runs", "circuit_board", "box_circuit", "data_power",
 	"phase3", "data_open", "data_mixed", "gang_nothing", "switch_circuit", "switch_other",
 	"pole", "run_board", "section", "conduit_full", "exist_stale", "exist_cable",
-	"signal_name", "box_label"}
+	"signal_name", "box_label",
+	-- ([FP_STRUCT_WALLS] a wall's face and its structure's surface, added
+	-- by tool_structure.lua)
+	"wall_surface"}
 -- [FP_EL_UNCHECKED] A run's or a box's checkbox (and the Run tool's): none
 -- of the server's route and circuit rules, none of these warnings
 M.UNCHECKED = "Unchecked (no rules, no warnings)"

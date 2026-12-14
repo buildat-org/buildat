@@ -2001,7 +2001,7 @@ local function build_layout(seen_voxels, wells)
 		local ax, az = node_pos(w.a)
 		local bx, bz = node_pos(w.b)
 		E.wall_data[e.id] = {ax = ax, az = az, bx = bx, bz = bz,
-				a_node = w.a, b_node = w.b, thickness = w.thickness,
+				a_node = w.a, b_node = w.b, thickness = geom.wall_thickness(E.doc.ents, e),
 				justify = w.justify, shift = w.shift,
 				-- Joined with what is at its height: one that hangs clear
 				-- of the floor apart from the standing ones, but one hung

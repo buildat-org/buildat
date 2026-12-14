@@ -1851,7 +1851,8 @@ do
 				skirt_none_left = w.skirt_none_left, skirt_none_right = w.skirt_none_right,
 				mould_none_left = w.mould_none_left, mould_none_right = w.mould_none_right,
 				mat_skirt_left = w.mat_skirt_left, mat_skirt_right = w.mat_skirt_right,
-				mat_mould_left = w.mat_mould_left, mat_mould_right = w.mat_mould_right}
+				mat_mould_left = w.mat_mould_left, mat_mould_right = w.mat_mould_right,
+				structure = w.structure, structure_flip = w.structure_flip}
 	end
 
 	-- The ops that give a point a node: an existing one, a new one on an edge,
@@ -2935,6 +2936,11 @@ do
 		for old, w in pairs(c.walls) do
 			local i = mapped(w)
 			i.a, i.b = map[w.a], map[w.b]
+			-- [FP_STRUCT_WALLS] its structure in the plan it was copied in
+			-- simplified: not into another plan (none there of it)
+			local st = doc.ents[w.structure or 0]
+			i.structure = c.plan == doc.plan_name and st and st.type == "definition" and
+					w.structure or 0
 			create(old, "wall", i)
 		end
 		for old, d in pairs(c.defs) do
@@ -3655,6 +3661,7 @@ local MODE_TOOLS = {
 	floor = {"layouts", "node", "wall", "room", "box", "voxel", "paint", "hosted"},
 	electrical = {"layouts", "wall", "room"},
 	exterior = {"box", "voxel", "paint", "facade", "roof", "ground"},
+	structure = {"layouts"},
 	label = {select = "Select", node = "Nodes", wall = "Wall", room = "Room",
 		box = "Object", hosted = "Wall items", voxel = "Voxels",
 		paint = "Material", facade = "Facade", roof = "Roof", ground = "Ground"},
@@ -3772,7 +3779,8 @@ local function build_toolbar()
 	-- it toggles), lit off Floor as a button down
 	local modes, lit = {}, nil
 	for i, m in ipairs(E.MODES) do
-		local k = m[2] ~= "exterior" and not S.touch and " (" .. keys.name("electrical") .. ")"
+		local k = (m[2] == "floor" or m[2] == "electrical") and not S.touch and
+				" (" .. keys.name("electrical") .. ")"
 		modes[i] = {m[1] .. (k or ""), m[2]}
 		lit = S.mode ~= "floor" and m[2] == S.mode and i or lit
 	end
@@ -3930,6 +3938,10 @@ local function build_props()
 	-- **With no tool, nothing** (user): nothing can be selected
 	if not S.tool then
 		props.visible = false
+		return
+	end
+	-- [FP_STRUCT_WALLS] Structure's: the selected walls' structure
+	if S.mode == "structure" and S.tool == "select" and E.struct_props(props, sel) then
 		return
 	end
 	-- **Select's filter, with nothing selected** (M.sel_filter): what is
@@ -4478,7 +4490,8 @@ local function build_props()
 						z = math.floor(az + (bz - az) * v / l + 0.5)}})
 			end
 		end)
-		int_field(sel.id, "Thickness mm", "thickness", w.thickness)
+		-- ([FP_STRUCT_WALLS] its structure's, when it has one)
+		E.struct_floor_thickness(props, sel, int_field)
 		int_field(sel.id, "Height mm", "height", w.height)
 		panel.label(props, "(height 0: to the ceiling)")
 		panel.dropdown(props, "Justify", JUSTIFY_CHOICES, w.justify, function(v)
@@ -5118,6 +5131,10 @@ build_palette = function()
 	if panel.folded("palette") then
 		palette_win.visible = false
 		return
+	end
+	-- [FP_STRUCT_WALLS] Structure's: its wall types
+	if S.mode == "structure" then
+		return E.struct_palette(palette_win)
 	end
 	-- [FP_SETTINGS_TO_MODES] Exterior's Site (north, the daylight, the
 	-- sky), opened over the palette
@@ -5841,7 +5858,8 @@ do
 	M.FIXED_IN_ELEC = {room = true, wall = true, node = true, instance = true,
 		image = true, roof = true}
 	function M.fixed(t)
-		return not doc.can("edit") or S.electrical and M.FIXED_IN_ELEC[t.kind]
+		return not doc.can("edit") or (S.electrical or S.mode == "structure") and
+				M.FIXED_IN_ELEC[t.kind]
 	end
 
 	press_target = function()
@@ -8987,6 +9005,7 @@ E.default_material = default_material
 load("tool_roof.lua")(E)
 load("ground.lua")(E)
 load("tool_electrical.lua")(E)
+load("tool_structure.lua")(E)
 load("agent.lua")(E)
 load("export_pdf.lua")(E)
 load("objgroup.lua")(E)

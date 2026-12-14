@@ -39,6 +39,22 @@ function M.offsets(thickness, justify, shift)
 	return thickness / 2, thickness / 2
 end
 
+-- [FP_STRUCT_WALLS] A wall type's thickness, mm: its core and its layers
+-- (lists.layers: side, kind, thickness in micrometres, insulation each)
+function M.type_thickness(def)
+	local t, l = def.ints.core_w, def.lists.layers or {}
+	for i = 3, #l, 4 do
+		t = t + l[i] / 1000
+	end
+	return t
+end
+-- A wall's (its entity): its structure's when it has one (ents: the
+-- document's), else its own (main.cpp's Plan::wall_thickness)
+function M.wall_thickness(ents, e)
+	local d = ents[e.ints.structure or 0]
+	return d and d.ints.kind == 10 and M.type_thickness(d) or e.ints.thickness
+end
+
 -- Where lines p + s*u and q + t*v meet, or nil when parallel
 local function intersect(px, pz, ux, uz, qx, qz, vx, vz)
 	local d = cross(ux, uz, vx, vz)

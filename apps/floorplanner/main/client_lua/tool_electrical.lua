@@ -70,6 +70,8 @@ function E.elec_derived()
 	local d = hook()
 	if derived_gen ~= gen then
 		derived, derived_gen = el.derive(d.ents, geom), gen
+		-- ([FP_STRUCT_WALLS] and the walls' surfaces, tool_structure.lua)
+		E.struct_warnings(derived.warnings)
 	end
 	return derived
 end
@@ -146,7 +148,7 @@ end
 local function seen_now()
 	local d = hook()
 	stale = false
-	seen = #d.of_type("ebox") > 0 and warn_keys() or {}
+	seen = (#d.of_type("ebox") > 0 or E.struct_any()) and warn_keys() or {}
 end
 function E.elec_before_send()
 	if stale and not next(hook().pending) then
@@ -156,7 +158,7 @@ end
 function E.elec_new_warnings()
 	local d, before = hook(), not stale and seen
 	local out = {}
-	if before and #d.of_type("ebox") > 0 then
+	if before and (#d.of_type("ebox") > 0 or E.struct_any()) then
 		for _, wn in ipairs(E.elec_shown_warnings()) do
 			if not before[warn_key(wn)] then
 				out[#out + 1] = wn
@@ -1810,11 +1812,12 @@ function E.elec_suspend()
 	E.elec_overlay()
 end
 
--- [FP_MODE_DROPDOWN] The toolbar's mode, S.mode: Floor, Electrical or
--- Exterior; S.electrical is Electrical's, set with it. J toggles Floor and
+-- [FP_MODE_DROPDOWN] The toolbar's mode, S.mode: Floor, Electrical,
+-- Exterior or Structure ([FP_STRUCT_WALLS]); S.electrical is Electrical's, set with it. J toggles Floor and
 -- Electrical (from Exterior, Electrical).
 S.mode = "floor"
-E.MODES = {{"Floor", "floor"}, {"Electrical", "electrical"}, {"Exterior", "exterior"}}
+E.MODES = {{"Floor", "floor"}, {"Electrical", "electrical"}, {"Exterior", "exterior"},
+	{"Structure", "structure"}}
 function E.elec_toggle()
 	E.set_mode(S.electrical and "floor" or "electrical")
 end
@@ -1837,6 +1840,9 @@ function E.set_mode(m)
 	-- (Exterior's own, [FP_FACADE])
 	if (S.tool == "facade" or S.tool == "roof" or S.tool == "ground") and
 			m ~= "exterior" then
+		E.set_tool("select")
+	elseif m == "structure" and S.tool ~= "select" then
+		-- ([FP_STRUCT_WALLS] its walls picked with Select)
 		E.set_tool("select")
 	elseif m == "exterior" then
 		-- (no floor menu in it; Object and Voxels to the ground floor)
@@ -2530,6 +2536,8 @@ function E.elec_show(id)
 	if e.type == "circuit" then
 		S.elec.circuit, S.elec.page = id, "circuits"
 		return refresh_panels()
+	elseif e.type == "wall" then
+		return E.struct_show(id)
 	end
 	local r = e.type == "erun" and E.elec_derived().runs[id]
 	local box = r and d.ents[e.ints.a] or e
@@ -2555,6 +2563,11 @@ end
 
 -- The Warnings list opened (the warnings count's, [FP_NOTICES])
 function E.elec_open_warnings()
+	-- ([FP_STRUCT_WALLS] the walls' in Floor and Structure: Structure's
+	-- palette lists them)
+	if not S.electrical then
+		return E.set_mode("structure")
+	end
 	S.elec.page = "warnings"
 	if M.sh.shell() then
 		M.sh.show("circuits")

@@ -97,6 +97,16 @@ local function derived()
 				notes = r.notes}
 	end
 	o.listing_csv = el.listing_csv(rows)
+	-- [FP_STRUCT_WALLS] The walls with a structure: its type, the
+	-- thickness it makes, what the type's values were read as
+	out.structure = {}
+	for _, e in ipairs(d.of_type("wall")) do
+		local t = E.struct_of(e)
+		if t then
+			out.structure[#out.structure + 1] = {id = e.id, type = t.id,
+					thickness_mm = geom.type_thickness(t), label = E.struct_label(t)}
+		end
+	end
 	return network.write_json(out)
 end
 

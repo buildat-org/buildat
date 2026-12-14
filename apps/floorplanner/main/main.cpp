@@ -275,9 +275,18 @@ struct TypeSchema {
 // is retired: migrate_switches() makes old ones electrical boxes. A profile
 // is an outline extruded ([FP_PROFILE]); a curtain a waved cloth hung
 // across its width ([FP_CURTAIN]); a furniture piece boxes a generator
-// makes of its w, h and d, by its piece ([FP_FURNITURE_PARAM]).
+// makes of its w, h and d, by its piece ([FP_FURNITURE_PARAM]). A wall
+// type a wall's structure, its core and layers ([FP_STRUCT_WALLS]), never
+// placed.
 enum DefKind { DK_BOX, DK_VOXEL, DK_OPENING, DK_DOOR, DK_WINDOW, DK_SWITCH,
-	DK_STAIRS, DK_PROFILE, DK_CURTAIN, DK_FURNITURE, DK_COUNT };
+	DK_STAIRS, DK_PROFILE, DK_CURTAIN, DK_FURNITURE, DK_WALLTYPE, DK_COUNT };
+// [FP_STRUCT_WALLS] A wall type's layers: lists.layers, these many ints a
+// layer (side 0 inner or A, 1 outer or B; its kind, 0 extra framing, 1
+// wood fibre board, 2 PE sheet, 3 plasterboard, 4 wood paneling; its
+// thickness in micrometres; a framing layer's insulation as the core's
+// `insul`), each side's from the core outward; at most this many layers
+static const size_t LAYER_INTS = 4;
+static const size_t MAX_LAYERS = 32;
 // A profile's outline: at most this many points
 static const size_t MAX_PROFILE_POINTS = 200;
 
@@ -457,6 +466,11 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"mat_skirt_right", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_mould_left", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_mould_right", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
+		// [FP_STRUCT_WALLS] Its structure: a wall type (0 undefined, its
+		// thickness above then), whose thickness is then the wall's; flip
+		// 1: the type's inner (A) side on its right of a->b
+		{"structure", 0, INT32_MAX, 0, "definition", OnDelete::Restrict, true},
+		{"structure_flip", 0, 1, 0},
 	}, {}, {}},
 	{"room", {
 		{"mat_floor", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
@@ -520,6 +534,20 @@ static const sv_<TypeSchema> SCHEMA = {
 		// [FP_FURNITURE_GLB] An imported model's licence: 0 the uploader has
 		// the right, 1 CC0, 2 CC-BY (by `author`)
 		{"licence", 0, 2, 0},
+		// [FP_STRUCT_WALLS] A wall type's core: 0 timber framed, 1 steel
+		// framed, 2 brick, 3 logs; core_w its width across the wall; a
+		// framed one's studs at cc, stud_w across the wall (under core_w:
+		// double framing) by stud_h, the insulation between them (0 none, 1
+		// mineral wool, 2 cellulose, 3 EPS, 4 XPS, 5 closed cell spray foam,
+		// 6 open cell spray foam); brick's cavity in the middle (0 solid),
+		// filled with insul. Its layers in lists.layers (LAYER_INTS).
+		{"core", 0, 3, 0},
+		{"core_w", 10, 2000, 148},
+		{"cc", 100, 2000, 600},
+		{"stud_w", 10, 2000, 148},
+		{"stud_h", 10, 500, 48},
+		{"insul", 0, 6, 1},
+		{"core_cavity", 0, 1000, 0},
 		{"mat", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_leaf", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_glass", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
@@ -537,11 +565,14 @@ static const sv_<TypeSchema> SCHEMA = {
 		// model_file_name(), as "fp:model" stored it, or ""; who made it
 		{"model", ""},
 		{"author", ""},
+		// [FP_STRUCT_WALLS] A wall type's name
+		{"name", ""},
 	}, {
 		// [FP_PROFILE] A profile's outline: x, y pairs in mm in its own
 		// frame (x across, y up, its instance's origin at 0, 0), closed,
 		// extruded d along its z about 0; w and h follow its extent
 		{"pts", nullptr, OnDelete::None, 0},
+		{"layers", nullptr, OnDelete::None, 0},
 	}},
 	// A definition placed: yaw in millidegrees, pitch and roll in quarter
 	// turns, and its height from the floor up or the ceiling down
