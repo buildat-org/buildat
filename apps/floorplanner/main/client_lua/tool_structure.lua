@@ -35,7 +35,8 @@ local INSULS = {[0] = "none", "mineral wool", "cellulose", "EPS", "XPS",
 -- concrete, glass wool MR; and the user's mapping in C2); rho kg/m3 for
 -- loose fill (Q2). Sources: [10456] EN ISO 10456:2007's tables (EN
 -- 12524's); [4108] DIN 4108-4; [mf] manufacturers' typical declared
--- figures; [as] assumed, no table value found.
+-- figures; [as] assumed, no table value found; [UARVO] and [LAINE] as
+-- doc/plan/floorplanner_structure_data.md section 9 names them.
 -- simplified: one mu, the dry cup's (timber's wet cup 20, concrete's 80)
 local FILLS = {[0] = {}, -- an air gap: ISO 6946's cavity resistance, no lambda
 	{lambda = 0.037, mu = 1, mould = "MR"}, -- glass/rock wool batts 0.033-0.037 [mf], mu [10456]
@@ -44,7 +45,7 @@ local FILLS = {[0] = {}, -- an air gap: ISO 6946's cavity resistance, no lambda
 	{lambda = 0.034, mu = 150, mould = "R"}, -- XPS 0.033-0.036 [mf], mu [10456]
 	{lambda = 0.025, mu = 60, mould = "R"}, -- closed cell PUR foam [mf], mu [10456] PU
 	{lambda = 0.038, mu = 3, mould = "MR"}, -- open cell PUR foam [mf], mu [as]
-	{lambda = 0.08, mu = 2, mould = "VS", rho = 150}, -- loose sawdust 0.07-0.12 (TUNI 2022 blown insulations), 150 kg/m3 [as]
+	{lambda = 0.12, mu = 2, mould = "VS", rho = 120}, -- loose sawdust at 120 kg/m3 [UARVO] (packed 0.08 at 200), mu 2.1 [LAINE: Vinha]; class VS unconfirmed
 }
 -- A layer's kind (main.cpp's LAYER_INTS): its name, a new one's thickness
 -- in micrometres (the user's defaults where given), a framed one's members'
@@ -60,9 +61,9 @@ local LAYERS = {[0] = {"Extra framing", 50000, frame = {600, 48},
 	-- ([FP_STRUCT_SLABS])
 	{"Log beams", 200000, frame = {800, 150}, lambda = 0.13, mu = 50, mould = "VS"}, -- softwood [10456]; hewn
 	{"Boards", 25000, lambda = 0.13, mu = 50, mould = "VS"}, -- sawn softwood [10456]
-	{"Building paper", 300, lambda = 0.13, sd = 0.2, mould = "S"}, -- [as]: plain paper as [10456]'s breather membrane (a tarred one's 2 m, its bitumen paper)
-	{"Corrugated cardboard", 4000, lambda = 0.065, mu = 5, mould = "S"}, -- [as]: measured 0.05-0.07 in the literature
-	{"Sawdust", 100000, lambda = 0.08, mu = 2, mould = "VS", rho = 150}, -- as FILLS' sawdust
+	{"Building paper", 300, lambda = 0.23, sd = 0.2, mould = "S"}, -- bitumen felt [UARVO]; sd in a bitumen paper's 0.09-0.47 m [LAINE: Vinha] (plain kraft's and the class unconfirmed: [as])
+	{"Corrugated cardboard", 4000, lambda = 0.065, mu = 5, mould = "S"}, -- [as]: measured 0.05-0.07 in the literature (structure data 9: unconfirmed)
+	{"Sawdust", 100000, lambda = 0.12, mu = 2, mould = "VS", rho = 120}, -- as FILLS' sawdust
 	{"Cellulose", 200000, lambda = 0.041, mu = 2, mould = "S", rho = 40}, -- as FILLS' cellulose
 	{"Gravel", 300000, lambda = 2.0, mu = 50, mould = "MR"}, -- sand and gravel [10456]
 	{"XPS", 100000, lambda = 0.034, mu = 150, mould = "R"}, -- as FILLS' XPS
@@ -343,26 +344,33 @@ end
 -- The warnings count's in Floor and Structure (notices.lua): theirs not
 -- hidden (Not now)
 function E.struct_shown()
-	if S.mode ~= "floor" and S.mode ~= "structure" or not E.struct_any() then
+	if S.mode ~= "floor" and S.mode ~= "structure" then
 		return 0
 	end
-	local n = 0
+	-- ([FP_STRUCT_CONDENSE] the condensation warnings, Structure's palette's
+	-- only)
+	local n = E.condense_count()
+	if not E.struct_any() then
+		return n
+	end
 	for _, wn in ipairs(E.elec_shown_warnings()) do
 		n = n + (wn.kind == "wall_surface" and 1 or 0)
 	end
 	return n
 end
--- A warning's wall shown: selected, its floor's plan
+-- A warning's wall shown: selected, its floor's plan; [FP_STRUCT_CONDENSE]
+-- a room's (its floor's or ceiling's) the same
 function E.struct_show(id)
 	local e = doc().ents[id]
-	local n = e and doc().ents[e.ints.a]
+	local room = e and e.type == "room"
+	local n = e and doc().ents[room and e.lists.nodes[1] or e.ints.a]
 	if not n then
 		return
 	end
 	if S.view == "2d" and n.ints.layout ~= S.layout then
 		E.place.switch(n.ints.layout)
 	end
-	S.sel, S.sel_face, S.primary = {[id] = "wall"}, {}, id
+	S.sel, S.sel_face, S.primary = {[id] = room and "room" or "wall"}, {}, id
 	refresh_panels()
 end
 
@@ -489,6 +497,7 @@ function E.struct_props(props, sel)
 	for _, wn in ipairs(wall_warnings(first)) do
 		wrapped(props, "Warning: " .. wn.text, WARN_COL)
 	end
+	E.condense_wall(props, first)
 	return true
 end
 
@@ -762,6 +771,8 @@ local function editor(w, t)
 	for _, s in ipairs(E.struct_label(t)) do
 		wrapped(w, s)
 	end
+	-- [FP_STRUCT_CONDENSE] its condensation (condense.lua)
+	E.condense_editor(w, t)
 	local ids = slab and {} or selected_walls()
 	if #ids > 0 then
 		panel.button(w, "Set on the selected walls (" .. #ids .. ")", function()
@@ -790,7 +801,9 @@ function E.struct_room(props, room)
 		panel.label(props, t and "  " .. mm(geom.type_thickness(t) * 1000) ..
 				" mm, beyond it " .. BEYOND[t.ints.beyond] or "  Undefined")
 	end
+	-- [FP_STRUCT_CONDENSE] its floor's and ceiling's condensation;
 	-- [FP_HVAC_ENVELOPE] its conditions
+	E.condense_room(props, room)
 	E.cond_room(props, room)
 end
 
@@ -828,6 +841,7 @@ function E.struct_palette(win)
 		if not slab then
 			E.struct_warnings(warns)
 		end
+		E.condense_warnings(warns)
 		for _, wn in ipairs(warns) do
 			panel.keep(function()
 				local b = panel.clip(panel.button(w, wn.text, function()
@@ -890,6 +904,11 @@ function E.struct_palette(win)
 	M.palette_view = view
 	log:info("fp structure: palette " .. ch .. " tall, shown " .. h)
 end
+
+-- [FP_STRUCT_CONDENSE] for condense.lua
+E.struct_data = {LAYERS = LAYERS, FILLS = FILLS, INSULS = INSULS, BEYOND = BEYOND,
+	layers = layers, sheet_sd = sheet_sd, layer_name = layer_name, type_name = type_name,
+	slab_of = slab_of}
 
 -- For a check: "event fp_struct fixture", a 4 x 3 m room of 120 mm walls
 -- (white drywall), a door in the first, and the entries "Oak paneling" (paneling) and "Plain"

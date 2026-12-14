@@ -172,6 +172,8 @@ local function tsat(p)
 	local x = math.log(p / 610.5)
 	return x >= 0 and 237.3 * x / (17.269 - x) or 265.5 * x / (21.875 - x)
 end
+-- ([FP_STRUCT_CONDENSE] condense.lua's too)
+E.psat, E.tsat = psat, tsat
 
 -- **The subtraction rule** ([FP_STRUCTURE_Q] H3, H4): the rooms with
 -- their own keep it, the rest of total (less theirs, not below 0) is
