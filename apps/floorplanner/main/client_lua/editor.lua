@@ -2972,7 +2972,14 @@ do
 			for k, n in ipairs(r.nodes) do
 				l[k] = map[n]
 			end
-			create(old, "room", mapped(r.ints), copy_fields(r.strs), {nodes = l})
+			-- [FP_STRUCT_SLABS] its slab types in the plan it was copied in
+			local i = mapped(r.ints)
+			for _, f in ipairs({"floor_type", "ceiling_type"}) do
+				local st = doc.ents[i[f] or 0]
+				i[f] = c.plan == doc.plan_name and st and st.type == "definition" and
+						st.ints.kind == 11 and i[f] or 0
+			end
+			create(old, "room", i, copy_fields(r.strs), {nodes = l})
 		end
 		M.group_copy(map, ops, c.groups)
 		send(ops, function(err)
@@ -4652,6 +4659,10 @@ local function build_props()
 		if r then
 			panel.label(props, "Floor " .. m2(r.net) .. " net")
 			panel.label(props, m2(r.gross) .. " to the wall lines")
+		end
+		-- [FP_STRUCT_SLABS] its floor and ceiling type
+		if S.mode == "structure" then
+			E.struct_room(props, sel)
 		end
 		local on_ceiling = S.sel_face[sel.id] == "ceiling"
 		if finish then

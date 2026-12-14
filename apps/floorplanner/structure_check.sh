@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~1 min (2026-12-13)
-# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/plan.h apps/floorplanner/main/client_lua/tool_structure.lua apps/floorplanner/main/client_lua/geom.lua apps/floorplanner/main/client_lua/rebuild.lua
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/plan.h apps/floorplanner/main/client_lua/tool_structure.lua apps/floorplanner/main/client_lua/geom.lua apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/panel.lua apps/floorplanner/test/walltypes_0837.fpplan
 # [FP_STRUCT_WALLS] The Structure mode's wall types. The large plan
 # (apps/floorplanner/test/large_plan.fpplan, saved before them) imported:
 # no wall has a structure, every one drawn its own thickness. A local plan
@@ -27,6 +27,16 @@
 # copy", the same thickness and layers; a room clicked: its panel without
 # skirting, moulding or palette entries, in Electrical too. Viewing: no editing controls
 # (viewing.png). The wall picked for the first by a click in Structure.
+# [FP_STRUCT_SLABS] A plan saved by 0.8.37 (test/walltypes_0837.fpplan: a
+# wall type with an extra framing inside, a brick cavity one) imported:
+# its walls, thicknesses and labels as then. In st, three rooms of their own
+# (event fp_struct rooms); the palette's Slab types tab: New floor type,
+# New ceiling type and Duplicate make the user's four build-ups
+# ([FP_STRUCTURE_Q] S1) and a bathroom floor, the layers set by event,
+# the extension floor's beyond by its dropdown: their thicknesses, what is
+# beyond them, labels and material data (slabs.png); each room's floor and
+# ceiling picked in its panel (room.png); the server's refusals of slab
+# types; a room pasted keeps them; Wall types again.
 #   apps/floorplanner/structure_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -36,7 +46,8 @@ plan=large_plan.fpplan
 check_tmp fp_struct; t=$CHECK_TMP
 trap check_cleanup EXIT
 mkdir -p "$t/u/exports"
-cp "$here/apps/floorplanner/test/$plan" "$t/u/exports/"
+cp "$here/apps/floorplanner/test/$plan" "$here/apps/floorplanner/test/walltypes_0837.fpplan" \
+	"$t/u/exports/"
 pick(){
 	printf 'click DropDownList "%s"\nwait_log 3000 %s open\nframes 3\nclick Text "%s: %s"\n' \
 		"$1" "$1" "$1" "$2"
@@ -58,7 +69,27 @@ wait_log 60000 Entered the plan
 frames 10
 C
 	dump short
+	# [FP_STRUCT_SLABS] the 0.8.37 plan
 	cat <<C
+keypress escape
+wait_log 5000 Pause menu shown
+frames 2
+click Button "Other plan..."
+wait_log 10000 Plan picker:
+frames 2
+click Button "Import a plan..."
+frames 3
+click Button "Choose a file..."
+wait_log 5000 The file picker at
+frames 3
+click Button "walltypes_0837.fpplan"
+frames 3
+click Button "Import"
+wait_log 60000 Entered the plan walltypes_0837
+frames 5
+sync 5000
+event fp_struct sdump
+wait_log 5000 fp_struct: end
 keypress escape
 wait_log 5000 Pause menu shown
 frames 2
@@ -130,6 +161,43 @@ C
 	printf 'mouse_pos 850 400\nframes 3\nmouse_down left\nframes 2\nmouse_up left\nframes 5\nevent fp_touch_targets elroom\n'
 	pick fp_design_mode Structure
 	printf 'wait_log 5000 fp design mode: structure\nframes 3\n'
+	# [FP_STRUCT_SLABS] Slab types: the tab, the four build-ups and the
+	# bathroom's, each room's floor and ceiling, the refusals, a paste
+	sdump(){ printf 'sync 5000\nframes 3\nevent fp_struct sdump\nwait_log 5000 fp_struct: end\n'; }
+	new(){ printf 'click Button "%s"\nwait_log 5000 fp structure: %s\nsync 5000\nframes 3\n' "$1" "$2"; }
+	lay(){ printf 'event fp_struct name %s\nevent fp_struct layers %s\nwait_log 5000 fp_struct: layers\nsync 5000\nframes 3\n' "$1" "$2"; }
+	printf 'event fp_struct rooms\nwait_log 5000 fp_struct: rooms\nsync 5000\n'
+	printf 'click Button "Slab types"\nwait_log 5000 fp structure: tab slabs\nframes 3\n'
+	sdump
+	new "New floor type" "new type"
+	lay Main_floor "5:200000:0:800:150 6:25000:0:0:0 7:300:0:0:0 0:150000:7:1200:50 0:100000:1:600:50 8:4000:0:0:0 6:32000:0:0:0"
+	new "New ceiling type" "new type"
+	lay Main_ceiling "4:14000:0:0:0 5:200000:0:800:150 6:25000:0:0:0 7:300:0:2000:0 9:100000:0:0:0 10:200000:0:0:0"
+	new "New floor type" "new type"
+	lay Extension_floor "11:300000:0:0:0 12:100000:0:0:0 13:80000:0:0:0 14:50000:0:0:1 15:10000:0:0:0"
+	pick fp_struct_beyond ground
+	printf 'sync 5000\nframes 3\n'
+	new Duplicate duplicated
+	lay Bathroom_floor "11:300000:0:0:0 12:100000:0:0:0 13:80000:0:0:0 14:50000:0:0:1 16:600:0:0:0 15:10000:0:0:0"
+	new "New ceiling type" "new type"
+	lay Extension_ceiling "4:14000:0:0:0 2:200:0:0:0 0:200000:2:900:48"
+	printf 'click Button "3. Framing 200 mm, c/c 900, cellulose"\nframes 5\nscreenshot %s\n' "$t/slabs.png"
+	sdump
+	for r in "ROOM1 Main_floor Main_ceiling" "ROOM2 Extension_floor Extension_ceiling" \
+			"ROOM3 Bathroom_floor Extension_ceiling"; do
+		set -- $r
+		printf 'event fp_struct selroom %s\nframes 5\n' "$1"
+		pick fp_floor_type "${2//_/ }"
+		printf 'wait_log 5000 fp structure: room\nsync 5000\nframes 3\n'
+		pick fp_ceiling_type "${3//_/ }"
+		printf 'wait_log 5000 fp structure: room\nsync 5000\nframes 3\n'
+	done
+	printf 'screenshot %s\n' "$t/room.png"
+	sdump
+	printf 'event fp_struct refuse_slab ROOM1 WTYPE\nwait_log 5000 fp_struct: refused slab_placed\n'
+	printf 'event fp_struct selroom ROOM3\nframes 3\nevent fp_struct copy\n'
+	printf 'click Button "Wall types"\nwait_log 5000 fp structure: tab walls\nframes 3\n'
+	sdump
 	# Viewing: the palette and the panel show, change nothing (the props'
 	# dropdowns, right of 930 px, there editing and not viewing)
 	printf 'event fp_struct select WALL3\nframes 5\nevent fp_touch_targets edit\n'
@@ -158,6 +226,11 @@ for line in open(t + "/cmds.in"):
     if "WALL" in line:
         m = until(r"fp_struct: fixture  walls (\d+) (\d+) (\d+) (\d+)")
         line = re.sub(r"WALL(\d)", lambda w: m.group(int(w.group(1))), line)
+    if "ROOM" in line:
+        m = until(r"fp_struct: rooms  (\d+) (\d+) (\d+)")
+        line = re.sub(r"ROOM(\d)", lambda w: m.group(int(w.group(1))), line)
+    if "WTYPE" in line:
+        line = line.replace("WTYPE", until(r"fp structure: new type (\d+) \(Wall type 1\)").group(1))
     sys.stdout.write(line)
     sys.stdout.flush()
 PY
@@ -248,5 +321,79 @@ for tag in ("room", "elroom"):
     assert "palette entry" not in tg and 'LineEdit "15"' not in tg and \
             'LineEdit "30"' not in tg, ("materials or skirting", tag, tg)
 print("ok: a room in Structure and Electrical: no skirting, moulding or palette entries")
+# [FP_STRUCT_SLABS]
+sd = [d.split("fp_struct: end")[0] for d in log.split("command: event fp_struct sdump")[1:]]
+assert len(sd) == 5, len(sd)
+def slabs(d):
+    out = {}
+    for i, b, th, name in re.findall(r"fp_struct: slab (\d+) beyond (\d) thickness (\S+) name ([^\n]*)", d):
+        out[name] = (i, int(b), th, re.findall(r"fp_struct: slab %s label ([^\n]*)" % i, d),
+                re.findall(r"fp_struct: phys %s \d+ ([^\n]*)" % i, d))
+    return out
+wt = dict((n, (th, l)) for th, n, l in re.findall(r"fp_struct: walltype \d+ thickness (\S+) name (.*?) label ([^\n]*)", sd[0]))
+m = re.search(r"fp_struct: walls (\d+) typed (\d+)", sd[0])
+assert m.groups() == ("4", "1") and re.search(r"structure \d+ flip 0 thickness 225.7 floor 120", sd[0]), \
+        ("0.8.37 walls", m.groups())
+assert wt["Wall type 1"] == ("225.7", "Single framing: 148 x 48 timber studs at c/c 600 | "
+        "Timber fraction 8 %, mineral wool 92 % | PE sheet inside: a vapour barrier | "
+        "Extra framing inside the vapour barrier: an installation cavity (wiring without holes "
+        "in it) (50 x 48 studs at c/c 600, timber 8 %) | Wood fibre board 0.5 mm: cardboard "
+        "(wind paper)"), wt["Wall type 1"]
+assert wt["Wall type 2"][0] == "327.7" and wt["Wall type 2"][1].startswith(
+        "Cavity wall: two 125 mm leaves of clay brick, a 50 mm cavity of XPS"), wt["Wall type 2"]
+print("ok: the 0.8.37 plan: its typed wall 225.7 mm, its two wall types' layers read as then")
+assert "fp_struct: tab slabs" in sd[1] and slabs(sd[1]) == {}, "the Slab types tab"
+s = slabs(sd[2])
+want = {"Main floor": (1, "511.3"), "Main ceiling": (2, "539.3"), "Extension floor": (0, "540"),
+        "Bathroom floor": (0, "540.6"), "Extension ceiling": (2, "214.2")}
+assert dict((k, v[1:3]) for k, v in s.items()) == want, s
+lab = dict((k, v[3]) for k, v in s.items())
+for k, l in (("Main floor", "Beyond it: crawl space"),
+        ("Main floor", "Log beams 200 x 150 at c/c 800 (timber 18.8 %), empty between"),
+        ("Main floor", "Building paper 0.3 mm: sd 0.2 m"),
+        ("Main floor", "Framing 150 x 50 at c/c 1200 (timber 4.2 %), sawdust between"),
+        ("Main floor", "Framing 100 x 50 at c/c 600 (timber 8.3 %), mineral wool between"),
+        ("Main ceiling", "Beyond it: cold attic"), ("Main ceiling", "Building paper 0.3 mm: sd 2 m"),
+        ("Main ceiling", "Sawdust 100 mm, loose fill without framing"),
+        ("Main ceiling", "Cellulose 200 mm, loose fill without framing"),
+        ("Extension floor", "Beyond it: ground"),
+        ("Extension floor", "Heating: an electric cable in the screed, 27 \u00b0C"),
+        ("Bathroom floor", "Waterproofing sheet 0.6 mm: sd 37 m, a vapour barrier"),
+        ("Extension ceiling", "PE sheet 0.2 mm: sd 75 m, a vapour barrier"),
+        ("Extension ceiling", "Framing 200 x 48 at c/c 900 (timber 5.3 %), cellulose between")):
+    assert l in lab[k], (k, l, lab[k])
+phys = [p for v in s.values() for p in v[4]]
+assert len(phys) == 27, len(phys)
+for p in ("Concrete lambda 2 mu 130 MR", "Sawdust lambda 0.08 mu 2 VS rho 150",
+        "Cellulose lambda 0.041 mu 2 S rho 40", "Tiles lambda 1.3 mu 200 R",
+        "Gravel lambda 2 mu 50 MR", "XPS lambda 0.034 mu 150 R", "Screed lambda 1.4 mu 15 MR",
+        "Waterproofing sheet lambda 0.2 sd 37 R", "PE sheet lambda 0.33 sd 75 R",
+        "Corrugated cardboard lambda 0.065 mu 5 S", "Building paper lambda 0.13 sd 2 S",
+        "Boards lambda 0.13 mu 50 VS", "Wood paneling lambda 0.13 mu 50 S",
+        "Framing lambda 0.13 mu 50 VS fill sawdust lambda 0.08 mu 2 VS",
+        "Framing lambda 0.13 mu 50 VS fill cellulose lambda 0.041 mu 2 S",
+        "Log beams lambda 0.13 mu 50 VS"):
+    assert p in phys, (p, phys)
+print("ok: New floor/ceiling type and Duplicate: the user's four build-ups and a bathroom "
+      "floor, their thicknesses, what is beyond them, labels and material data")
+rooms = re.search(r"fp_struct: rooms  (\d+) (\d+) (\d+)", log).groups()
+rf = dict((r, (f, c)) for r, f, c in re.findall(r"fp_struct: room (\d+) floor (\d+) ceiling (\d+)", sd[3]))
+ids = dict((k, v[0]) for k, v in s.items())
+assert rf[rooms[0]] == (ids["Main floor"], ids["Main ceiling"]) and \
+        rf[rooms[1]] == (ids["Extension floor"], ids["Extension ceiling"]) and \
+        rf[rooms[2]] == (ids["Bathroom floor"], ids["Extension ceiling"]), rf
+print("ok: each room's floor and ceiling type picked in its panel")
+for k, want in (("slab_side", "side 0 or 1"), ("two_heated", "one heating layer"),
+        ("sd_concrete", "sd"), ("wall_heated", "heating"), ("slab_thick", "2000 mm"),
+        ("room_walltype", "slab types"), ("slab_kind", "stays a slab type"),
+        ("slab_placed", "not placed")):
+    assert k in ref and ref[k] != "accepted" and want in ref[k], ("not refused", k, ref.get(k))
+print("ok: refused: a slab layer on side 1, two heating layers, sd on concrete, heating in a "
+      "wall type, over 2000 mm, a wall type as a floor, a slab type made another kind under "
+      "a room, a slab type placed")
+rf = re.findall(r"fp_struct: room (\d+) floor (\d+) ceiling (\d+)", sd[4])
+assert len(rf) == 5 and len([r for r in rf if r[1:] == (ids["Bathroom floor"],
+        ids["Extension ceiling"])]) == 2 and "fp_struct: tab walls" in sd[4], rf
+print("ok: a pasted room keeps its floor and ceiling; Wall types again")
 PY
-echo "PASS: wall types, derived thickness and label, surface warnings, old plans unchanged"
+echo "PASS: wall types, derived thickness and label, surface warnings, old plans unchanged; slab types, rooms' floors and ceilings"

@@ -277,16 +277,25 @@ struct TypeSchema {
 // across its width ([FP_CURTAIN]); a furniture piece boxes a generator
 // makes of its w, h and d, by its piece ([FP_FURNITURE_PARAM]). A wall
 // type a wall's structure, its core and layers ([FP_STRUCT_WALLS]), never
-// placed.
+// placed; a slab type a room's floor or ceiling, its layers only
+// ([FP_STRUCT_SLABS]), never placed.
 enum DefKind { DK_BOX, DK_VOXEL, DK_OPENING, DK_DOOR, DK_WINDOW, DK_SWITCH,
-	DK_STAIRS, DK_PROFILE, DK_CURTAIN, DK_FURNITURE, DK_WALLTYPE, DK_COUNT };
+	DK_STAIRS, DK_PROFILE, DK_CURTAIN, DK_FURNITURE, DK_WALLTYPE, DK_SLABTYPE,
+	DK_COUNT };
 // [FP_STRUCT_WALLS] A wall type's layers: lists.layers, these many ints a
 // layer (side 0 inner or A, 1 outer or B; its kind, 0 extra framing, 1
-// wood fibre board, 2 PE sheet, 3 plasterboard, 4 wood paneling; its
-// thickness in micrometres; an extra framing's insulation as the core's
-// `insul`, its studs' c/c and their H along the wall in mm, the layer's
-// thickness their depth; 0, 0, 0 for the other kinds), each side's from
-// the core outward; at most this many layers
+// wood fibre board, 2 PE sheet, 3 plasterboard, 4 wood paneling, and
+// ([FP_STRUCT_SLABS]) 5 log beams, 6 boards, 7 building paper, 8
+// corrugated cardboard, 9 sawdust, 10 cellulose, 11 gravel, 12 XPS, 13
+// concrete, 14 screed, 15 tiles, 16 waterproofing sheet; its thickness in
+// micrometres; a framed one's (extra framing, log beams) fill as the
+// core's `insul`, its studs' or beams' c/c and their width along it in mm,
+// the layer's thickness their depth; the other kinds 0, then a sheet's
+// (wood fibre board, PE sheet, building paper, waterproofing sheet) sd in
+// mm, 0 its kind's typical, then a slab type's heating in it, 0 none, 1
+// an electric cable, 2 a water pipe, one layer at most), each side's from
+// the core outward; a slab type's all side 0, bottom up; at most this many
+// layers
 static const size_t LAYER_INTS = 6;
 static const size_t MAX_LAYERS = 32;
 // A profile's outline: at most this many points
@@ -493,6 +502,10 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"mould_h", 0, 1000, 0},
 		{"mould_d", 1, 300, 30},
 		{"mat_mould", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
+		// [FP_STRUCT_SLABS] Its floor's and its ceiling's slab types, 0
+		// undefined
+		{"floor_type", 0, INT32_MAX, 0, "definition", OnDelete::Restrict, true},
+		{"ceiling_type", 0, INT32_MAX, 0, "definition", OnDelete::Restrict, true},
 	}, {
 		{"name", "room"},
 	}, {
@@ -548,16 +561,22 @@ static const sv_<TypeSchema> SCHEMA = {
 		// steel_t micrometres thick; brick's material (0 clay brick, 1
 		// lightweight AAC block, 2 sand-lime brick, 3 concrete block) and a
 		// cavity in the middle (0 solid, under core_w), filled with insul.
-		// Its layers in lists.layers (LAYER_INTS).
+		// Its layers in lists.layers (LAYER_INTS). (insul 7 sawdust,
+		// [FP_STRUCT_SLABS])
 		{"core", 0, 3, 0},
 		{"core_w", 10, 2000, 148},
 		{"cc", 100, 2000, 600},
 		{"stud_w", 10, 2000, 148},
 		{"stud_h", 10, 500, 48},
-		{"insul", 0, 6, 1},
+		{"insul", 0, 7, 1},
 		{"steel_t", 300, 5000, 1000},
 		{"brick", 0, 3, 0},
 		{"core_cavity", 0, 1000, 0},
+		// [FP_STRUCT_SLABS] A slab type's: what is beyond it (0 ground, 1
+		// crawl space, 2 cold attic, 3 roof directly, 4 heated room, 5
+		// unheated room); its heating layer's temperature, C
+		{"beyond", 0, 5, 1},
+		{"heat_t", 0, 60, 27},
 		{"mat", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_leaf", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_glass", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},

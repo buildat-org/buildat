@@ -12,21 +12,71 @@
 -- face whose material (Floor's, or the facade's) does not read as the
 -- type's outermost layer on that side is warned of in the warnings list
 -- (E.struct_warnings, kind wall_surface), either way.
+-- **[FP_STRUCT_SLABS] Slab types** (definition kind 11: layers only, bottom
+-- up, and what is beyond them) in the palette's second tab, a room's floor
+-- and ceiling type in its panel (E.struct_room).
 -- simplified: no physics yet (U-values, condensation, sound: the later
--- [FP_STRUCTURE] items read the layers stored here)
+-- [FP_STRUCTURE] items read the layers stored here and the material data
+-- in LAYERS and FILLS)
 return function(E)
 local S, M, geom, magic, panel, log = E.S, E.M, E.geom, E.magic, E.panel, E.log
 local send, refresh_panels = E.send, E.refresh_panels
 
-local WALLTYPE = 10
+local WALLTYPE, SLABTYPE = 10, 11
 local CORES = {{"Timber framed", 0}, {"Steel framed", 1}, {"Brick", 2}, {"Logs", 3}}
 local INSULS = {[0] = "none", "mineral wool", "cellulose", "EPS", "XPS",
-	"closed cell spray foam", "open cell spray foam"}
--- A layer's kind (main.cpp's LAYER_INTS): its name and a new one's
--- thickness in micrometres (the user's defaults)
-local LAYERS = {[0] = {"Extra framing", 50000}, {"Wood fibre board", 500},
-	{"PE sheet", 200}, {"Plasterboard", 13000}, {"Wood paneling", 14000}}
-local L_FRAMING, L_FIBRE, L_PE, L_BOARD, L_PANEL = 0, 1, 2, 3, 4
+	"closed cell spray foam", "open cell spray foam", "sawdust"}
+-- **Material data** ([FP_STRUCTURE_Q] C2), a fill's (FILLS, by INSULS'
+-- numbers) and a layer kind's (LAYERS): lambda W/(m K); mu the vapour
+-- resistance factor (the dry cup's), or a sheet's sd in m (its layer's own
+-- overriding it); the mould sensitivity class of Ojanen et al. 2010 (VS
+-- very sensitive, S sensitive, MR medium resistant, R resistant: its
+-- examples pine sapwood VS; spruce, glued boards, paper surfaces S;
+-- concrete, glass wool MR; and the user's mapping in C2); rho kg/m3 for
+-- loose fill (Q2). Sources: [10456] EN ISO 10456:2007's tables (EN
+-- 12524's); [4108] DIN 4108-4; [mf] manufacturers' typical declared
+-- figures; [as] assumed, no table value found.
+-- simplified: one mu, the dry cup's (timber's wet cup 20, concrete's 80)
+local FILLS = {[0] = {}, -- an air gap: ISO 6946's cavity resistance, no lambda
+	{lambda = 0.037, mu = 1, mould = "MR"}, -- glass/rock wool batts 0.033-0.037 [mf], mu [10456]
+	{lambda = 0.041, mu = 2, mould = "S", rho = 40}, -- loose cellulose, open attic 0.039-0.041 [mf], 41 kg/m3 an EPD's mean; paper fibre (its borates not counted)
+	{lambda = 0.036, mu = 60, mould = "R"}, -- EPS 100 [mf], mu [10456]
+	{lambda = 0.034, mu = 150, mould = "R"}, -- XPS 0.033-0.036 [mf], mu [10456]
+	{lambda = 0.025, mu = 60, mould = "R"}, -- closed cell PUR foam [mf], mu [10456] PU
+	{lambda = 0.038, mu = 3, mould = "MR"}, -- open cell PUR foam [mf], mu [as]
+	{lambda = 0.08, mu = 2, mould = "VS", rho = 150}, -- loose sawdust 0.07-0.12 (TUNI 2022 blown insulations), 150 kg/m3 [as]
+}
+-- A layer's kind (main.cpp's LAYER_INTS): its name, a new one's thickness
+-- in micrometres (the user's defaults where given), a framed one's members'
+-- c/c and width (frame), and its material data as FILLS' (a framed one's
+-- its members', its fill's in FILLS); a sheet's (sd) sd is editable per
+-- layer (wood fibre board's at 1 mm or under: wind paper)
+local LAYERS = {[0] = {"Extra framing", 50000, frame = {600, 48},
+		lambda = 0.13, mu = 50, mould = "VS"}, -- sawn softwood 500 kg/m3 [10456]
+	{"Wood fibre board", 500, lambda = 0.05, mu = 5, sd = 0.2, mould = "S"}, -- porous board 0.049 [mf], mu [10456] 250 kg/m3; wind paper sd as [10456]'s breather membrane
+	{"PE sheet", 200, lambda = 0.33, sd = 75, mould = "R"}, -- LDPE [10456]; sd between [10456]'s 0.15 mm 50 m and 0.25 mm 100 m (products declare 70-150)
+	{"Plasterboard", 13000, lambda = 0.25, mu = 10, mould = "S"}, -- gypsum plasterboard 900 kg/m3 [10456]; paper faced
+	{"Wood paneling", 14000, lambda = 0.13, mu = 50, mould = "S"}, -- softwood [10456]; planed
+	-- ([FP_STRUCT_SLABS])
+	{"Log beams", 200000, frame = {800, 150}, lambda = 0.13, mu = 50, mould = "VS"}, -- softwood [10456]; hewn
+	{"Boards", 25000, lambda = 0.13, mu = 50, mould = "VS"}, -- sawn softwood [10456]
+	{"Building paper", 300, lambda = 0.13, sd = 0.2, mould = "S"}, -- [as]: plain paper as [10456]'s breather membrane (a tarred one's 2 m, its bitumen paper)
+	{"Corrugated cardboard", 4000, lambda = 0.065, mu = 5, mould = "S"}, -- [as]: measured 0.05-0.07 in the literature
+	{"Sawdust", 100000, lambda = 0.08, mu = 2, mould = "VS", rho = 150}, -- as FILLS' sawdust
+	{"Cellulose", 200000, lambda = 0.041, mu = 2, mould = "S", rho = 40}, -- as FILLS' cellulose
+	{"Gravel", 300000, lambda = 2.0, mu = 50, mould = "MR"}, -- sand and gravel [10456]
+	{"XPS", 100000, lambda = 0.034, mu = 150, mould = "R"}, -- as FILLS' XPS
+	{"Concrete", 80000, lambda = 2.0, mu = 130, mould = "MR"}, -- 2400 kg/m3 [10456]
+	{"Screed", 50000, lambda = 1.4, mu = 15, mould = "MR"}, -- cement screed [4108]
+	{"Tiles", 10000, lambda = 1.3, mu = 200, mould = "R"}, -- ceramic 2300 kg/m3 [10456]; mu [as], grouted (glaze alone near tight)
+	{"Waterproofing sheet", 600, lambda = 0.2, sd = 37, mould = "R"}, -- a 0.6 mm wet room sheet's sd [mf: Kiilto KeraSafe]; lambda [as]
+}
+local L_FRAMING, L_FIBRE, L_PE, L_BOARD, L_PANEL, L_BOARDS = 0, 1, 2, 3, 4, 6
+-- [FP_STRUCT_SLABS] What is beyond a slab type (its `beyond`); a heating
+-- layer's (its 6th int)
+local BEYOND = {[0] = "ground", "crawl space", "cold attic", "roof directly",
+	"heated room", "unheated room"}
+local HEATING = {[0] = "none", "electric cable", "water pipe"}
 local BRICKS = {[0] = "clay brick", "lightweight AAC block", "sand-lime brick",
 	"concrete block"}
 local SIDES = {[0] = "Inner (A)", "Outer (B)"}
@@ -45,6 +95,10 @@ local WARN_COL = magic.Color(1, 0.6, 0.4)
 
 S.stype = nil  -- the wall type picked in the palette
 S.slayer = nil -- its layer being edited: its first int's index in lists.layers
+-- [FP_STRUCT_SLABS] The palette's tab ("walls", "slabs") and the slab type
+-- picked in it
+S.stab = "walls"
+S.sslab = nil
 
 local function doc()
 	return E.doc
@@ -55,11 +109,11 @@ end
 local function pct(f)
 	return string.format("%.1f %%", f * 100):gsub("%.0 ", " ")
 end
--- The plan's wall types, by name
-local function types()
+-- The plan's wall types (or of kind), by name
+local function types(kind)
 	local out = {}
 	for _, e in ipairs(doc().of_type("definition")) do
-		if e.ints.kind == WALLTYPE then
+		if e.ints.kind == (kind or WALLTYPE) then
 			out[#out + 1] = e
 		end
 	end
@@ -70,7 +124,8 @@ local function types()
 	return out
 end
 local function type_name(t)
-	return t.strs.name ~= "" and t.strs.name or "Wall type " .. t.id
+	return t.strs.name ~= "" and t.strs.name or (t.ints.kind == SLABTYPE and
+			"Slab type " or "Wall type ") .. t.id
 end
 -- A wall's type, nil undefined
 function E.struct_of(e)
@@ -78,7 +133,8 @@ function E.struct_of(e)
 	return t and t.type == "definition" and t.ints.kind == WALLTYPE and t or nil
 end
 -- A type's layers as {side, kind, um, insul, cc, h, at (its first int's
--- index)}
+-- index)}; a framed one's fill insul, its members' c/c cc and width h; an
+-- unframed one's sd (in mm, 0 the kind's) its cc, its heating its h
 local function layers(t)
 	local l, out = t.lists.layers or {}, {}
 	for i = 1, #l - 5, 6 do
@@ -87,15 +143,60 @@ local function layers(t)
 	end
 	return out
 end
--- A new layer's ints: its kind's thickness, a framing's studs 48 at c/c 600
+-- A new layer's ints: its kind's thickness, a framed one's members
 local function new_layer(side, kind)
-	local f = kind == L_FRAMING
-	return {side, kind, LAYERS[kind][2], 0, f and 600 or 0, f and 48 or 0}
+	local f = LAYERS[kind].frame or {0, 0}
+	return {side, kind, LAYERS[kind][2], 0, f[1], f[2]}
+end
+-- [FP_STRUCT_SLABS] A sheet's sd in m (its own or its kind's), nil not a
+-- sheet
+local function sheet_sd(l)
+	local k = LAYERS[l.kind]
+	if k.sd and (l.kind ~= L_FIBRE or l.um <= 1000) then
+		return l.cc ~= 0 and l.cc / 1000 or k.sd
+	end
+end
+-- A layer's name in a type: framing in a slab not "extra"
+local function layer_name(t, kind)
+	return t.ints.kind == SLABTYPE and kind == L_FRAMING and "Framing" or
+			LAYERS[kind][1]
+end
+-- A room's floor or ceiling type (which "floor" or "ceiling"), nil undefined
+local function slab_of(room, which)
+	local t = doc().ents[room.ints[which .. "_type"] or 0]
+	return t and t.type == "definition" and t.ints.kind == SLABTYPE and t or nil
+end
+
+-- [FP_STRUCT_SLABS] A slab type's: what is beyond it, its framed layers'
+-- members and fill, loose fill, sheets' sd, the heating layer
+local function slab_label(t)
+	local out = {"Beyond it: " .. BEYOND[t.ints.beyond]}
+	for _, l in ipairs(layers(t)) do
+		local name, sd = layer_name(t, l.kind), sheet_sd(l)
+		if LAYERS[l.kind].frame then
+			out[#out + 1] = name .. " " .. mm(l.um) .. " x " .. l.h .. " at c/c " .. l.cc ..
+					" (timber " .. pct(math.min(1, l.h / l.cc)) .. "), " ..
+					(l.insul == 0 and "empty" or INSULS[l.insul]) .. " between"
+		elseif LAYERS[l.kind].rho then
+			out[#out + 1] = name .. " " .. mm(l.um) .. " mm, loose fill without framing"
+		elseif sd then
+			out[#out + 1] = name .. " " .. mm(l.um) .. " mm: sd " .. sd .. " m" ..
+					(sd >= 10 and ", a vapour barrier" or "")
+		end
+		if l.h ~= 0 and not LAYERS[l.kind].frame then
+			out[#out + 1] = "Heating: " .. (l.h == 1 and "an " or "a ") .. HEATING[l.h] ..
+					" in the " .. name:lower() .. ", " .. t.ints.heat_t .. " °C"
+		end
+	end
+	return out
 end
 
 -- **What the type's values make it** (user: "a label tells what special
 -- details like such were deduced from the input values"): lines
 function E.struct_label(t)
+	if t.ints.kind == SLABTYPE then
+		return slab_label(t)
+	end
 	local d, out = t.ints, {}
 	local function add(s)
 		out[#out + 1] = s
@@ -393,11 +494,14 @@ end
 
 -- A new type: a timber framed core, plasterboard on a vapour barrier
 -- inside, paneling on a wind paper outside (the user's defaults); with
--- src, a copy of that type named "<its name> copy"
-local function new_type(src)
+-- src, a copy of that type named "<its name> copy". A slab type (kind):
+-- no layers, what is beyond it `beyond`.
+local function new_type(src, kind, beyond)
 	local ph = doc().placeholder()
-	local ent = {id = ph, type = "definition", ints = {kind = WALLTYPE},
-			strs = {name = "Wall type " .. (#types() + 1)}, lists = {layers = {}}}
+	kind = src and src.ints.kind or kind or WALLTYPE
+	local ent = {id = ph, type = "definition", ints = {kind = kind, beyond = beyond},
+			strs = {name = (kind == SLABTYPE and "Slab type " or "Wall type ") ..
+			(#types(kind) + 1)}, lists = {layers = {}}}
 	if src then
 		for _, f in ipairs({"ints", "strs", "lists"}) do
 			ent[f] = {}
@@ -406,7 +510,7 @@ local function new_type(src)
 			end
 		end
 		ent.strs.name = type_name(src) .. " copy"
-	else
+	elseif kind == WALLTYPE then
 		for _, k in ipairs({{0, L_PE}, {0, L_BOARD}, {1, L_FIBRE}, {1, L_PANEL}}) do
 			for _, v in ipairs(new_layer(k[1], k[2])) do
 				ent.lists.layers[#ent.lists.layers + 1] = v
@@ -415,22 +519,24 @@ local function new_type(src)
 	end
 	send({{op = "create", ent = ent}}, function(err)
 		if err == "" then
-			S.stype, S.slayer = S.real[ph], nil
-			local c = doc().ents[S.stype]
+			local id = S.real[ph]
+			S[kind == SLABTYPE and "sslab" or "stype"], S.slayer = id, nil
+			local c = doc().ents[id]
 			log:info("fp structure: " .. (src and "duplicated " .. src.id ..
-					" as " .. S.stype .. " (" .. type_name(c) .. ", " ..
+					" as " .. id .. " (" .. type_name(c) .. ", " ..
 					mm(geom.type_thickness(c) * 1000) .. " mm, " ..
 					#c.lists.layers .. " of " .. #src.lists.layers .. " layer ints)"
-					or "new type " .. S.stype))
+					or "new type " .. id .. " (" .. type_name(c) .. ")"))
 			refresh_panels()
 		end
 	end)
 end
 
 -- The picked type's editor: its name, core and layers, its thickness and
--- what was deduced
+-- what was deduced; a slab type's what is beyond it and its layers bottom
+-- up, no core
 local function editor(w, t)
-	local i = t.ints
+	local i, slab = t.ints, t.ints.kind == SLABTYPE
 	local function set(ints, strs, lists)
 		send({{op = "set", ent = {id = t.id, ints = ints, strs = strs, lists = lists}}})
 	end
@@ -445,50 +551,60 @@ local function editor(w, t)
 	panel.field(w, "Name", t.strs.name, function(s)
 		set(nil, {name = s})
 	end, 120, true)
-	panel.dropdown(w, "Core", CORES, i.core, function(v)
-		-- (studs no deeper than the core, as the server has them: a core
-		-- whose stud W was hidden, logs', would be refused for it)
-		set({core = v, stud_w = math.min(i.stud_w, i.core_w)})
-	end, nil, nil, "fp_struct_core")
-	panel.field(w, "Core width mm", i.core_w, function(s)
-		local v = tonumber(s)
-		if v and v == v and math.abs(v) < 1e6 then
-			v = math.floor(v + 0.5)
-			set({core_w = v, stud_w = math.min(i.stud_w, v)})
-		end
-	end)
 	local insul = {}
 	for k = 0, #INSULS do
 		insul[#insul + 1] = {INSULS[k], k}
 	end
-	if i.core <= 1 then
-		int("Studs c/c mm", "cc")
-		int("Stud W mm (across)", "stud_w")
-		int("Stud H mm", "stud_h")
-		if i.core == 1 then
-			panel.field(w, "Steel sheet mm", mm(i.steel_t), function(s)
-				local v = tonumber(s)
-				if v and v > 0 and v < 100 then
-					set({steel_t = math.floor(v * 1000 + 0.5)})
-				end
-			end, nil, true)
+	if slab then
+		local beyond = {}
+		for k = 0, #BEYOND do
+			beyond[#beyond + 1] = {BEYOND[k], k}
 		end
-		panel.dropdown(w, "Insulation", insul, i.insul, function(v)
-			set({insul = v})
+		panel.dropdown(w, "Beyond it", beyond, i.beyond, function(v)
+			set({beyond = v})
+		end, nil, nil, "fp_struct_beyond")
+	else
+		panel.dropdown(w, "Core", CORES, i.core, function(v)
+			-- (studs no deeper than the core, as the server has them: a core
+			-- whose stud W was hidden, logs', would be refused for it)
+			set({core = v, stud_w = math.min(i.stud_w, i.core_w)})
+		end, nil, nil, "fp_struct_core")
+		panel.field(w, "Core width mm", i.core_w, function(s)
+			local v = tonumber(s)
+			if v and v == v and math.abs(v) < 1e6 then
+				v = math.floor(v + 0.5)
+				set({core_w = v, stud_w = math.min(i.stud_w, v)})
+			end
 		end)
-	elseif i.core == 2 then
-		local bricks = {}
-		for k = 0, #BRICKS do
-			bricks[#bricks + 1] = {BRICKS[k], k}
-		end
-		panel.dropdown(w, "Material", bricks, i.brick, function(v)
-			set({brick = v})
-		end)
-		int("Cavity mm", "core_cavity")
-		if i.core_cavity > 0 then
-			panel.dropdown(w, "Cavity fill", insul, i.insul, function(v)
+		if i.core <= 1 then
+			int("Studs c/c mm", "cc")
+			int("Stud W mm (across)", "stud_w")
+			int("Stud H mm", "stud_h")
+			if i.core == 1 then
+				panel.field(w, "Steel sheet mm", mm(i.steel_t), function(s)
+					local v = tonumber(s)
+					if v and v > 0 and v < 100 then
+						set({steel_t = math.floor(v * 1000 + 0.5)})
+					end
+				end, nil, true)
+			end
+			panel.dropdown(w, "Insulation", insul, i.insul, function(v)
 				set({insul = v})
 			end)
+		elseif i.core == 2 then
+			local bricks = {}
+			for k = 0, #BRICKS do
+				bricks[#bricks + 1] = {BRICKS[k], k}
+			end
+			panel.dropdown(w, "Material", bricks, i.brick, function(v)
+				set({brick = v})
+			end)
+			int("Cavity mm", "core_cavity")
+			if i.core_cavity > 0 then
+				panel.dropdown(w, "Cavity fill", insul, i.insul, function(v)
+					set({insul = v})
+				end)
+			end
 		end
 	end
 	local flat = t.lists.layers or {}
@@ -524,17 +640,25 @@ local function editor(w, t)
 	end
 	local kinds = {}
 	for k = 0, #LAYERS do
-		kinds[#kinds + 1] = {LAYERS[k][1], k}
+		kinds[#kinds + 1] = {layer_name(t, k), k}
 	end
-	for side = 0, 1 do
-		panel.label(w, SIDES[side] .. " side, from the core out:")
+	local heated = false
+	for _, l in ipairs(layers(t)) do
+		heated = heated or not LAYERS[l.kind].frame and l.h ~= 0
+	end
+	if heated then
+		int("Heating layer's °C", "heat_t")
+	end
+	for side = 0, slab and 0 or 1 do
+		panel.label(w, slab and "Layers, bottom up:" or SIDES[side] .. " side, from the core out:")
 		local n = 0
 		for _, l in ipairs(layers(t)) do
 			if l.side == side then
 				n = n + 1
-				local text = n .. ". " .. LAYERS[l.kind][1] .. " " .. mm(l.um) .. " mm" ..
-						(l.kind == L_FRAMING and ", c/c " .. l.cc .. (l.insul ~= 0 and ", " ..
-						INSULS[l.insul] or "") or "")
+				local frame = LAYERS[l.kind].frame
+				local text = n .. ". " .. layer_name(t, l.kind) .. " " .. mm(l.um) .. " mm" ..
+						(frame and ", c/c " .. l.cc .. (l.insul ~= 0 and ", " ..
+						INSULS[l.insul] or "") or l.h ~= 0 and ", " .. HEATING[l.h] or "")
 				local open = S.slayer == l.at
 				panel.keep(function() return panel.mark(panel.button(w, text, function()
 					S.slayer = not open and l.at or nil
@@ -563,14 +687,17 @@ local function editor(w, t)
 							set_layers(c)
 						end
 					end, nil, true)
-					if l.kind == L_FRAMING then
-						panel.dropdown(w, "Insulation", insul, l.insul, function(v)
+					local studs = l.kind == L_FRAMING and not slab
+					if frame then
+						panel.dropdown(w, studs and "Insulation" or "Between", insul, l.insul,
+								function(v)
 							local c = {unpack(flat)}
 							c[l.at + 3] = v
 							set_layers(c)
 						end)
 						-- (their depth the layer's thickness)
-						for _, f in ipairs({{"Studs c/c mm", 4, l.cc}, {"Stud H mm", 5, l.h}}) do
+						for _, f in ipairs({{studs and "Studs c/c mm" or "c/c mm", 4, l.cc},
+								{studs and "Stud H mm" or "Width mm", 5, l.h}}) do
 							panel.field(w, f[1], f[3], function(s)
 								local v = tonumber(s)
 								if v and v == v and math.abs(v) < 1e6 then
@@ -581,11 +708,38 @@ local function editor(w, t)
 							end)
 						end
 					end
+					-- [FP_STRUCT_SLABS] a sheet's sd; a slab layer's heating, one
+					-- layer's at most
+					local sd = sheet_sd(l)
+					if sd then
+						panel.field(w, "sd m (typical " .. LAYERS[l.kind].sd .. ")", sd, function(s)
+							local v = tonumber(s)
+							if v and v > 0 and v <= 10000 then
+								local c = {unpack(flat)}
+								c[l.at + 4] = math.max(1, math.floor(v * 1000 + 0.5))
+								set_layers(c)
+							end
+						end, nil, true)
+					end
+					if slab and not frame then
+						local heat = {}
+						for k = 0, #HEATING do
+							heat[#heat + 1] = {HEATING[k], k}
+						end
+						panel.dropdown(w, "Heating", heat, l.h, function(v)
+							local c = {unpack(flat)}
+							for _, o in ipairs(layers(t)) do
+								c[o.at + 5] = LAYERS[o.kind].frame and o.h or 0
+							end
+							c[l.at + 5] = v
+							set_layers(c)
+						end, nil, nil, "fp_struct_heating")
+					end
 					local r = panel.row(w)
-					panel.button(r, "Toward the core", function()
+					panel.button(r, slab and "Down" or "Toward the core", function()
 						set_layers(moved(l.at, -1))
 					end)
-					panel.button(r, "Outward", function()
+					panel.button(r, slab and "Up" or "Outward", function()
 						set_layers(moved(l.at, 1))
 					end)
 					panel.button(r, "Remove", function()
@@ -594,9 +748,10 @@ local function editor(w, t)
 				end
 			end
 		end
-		panel.button(w, "Add a layer " .. (side == 0 and "inside" or "outside"), function()
+		panel.button(w, slab and "Add a layer on top" or "Add a layer " ..
+				(side == 0 and "inside" or "outside"), function()
 			local c = {unpack(flat)}
-			for _, v in ipairs(new_layer(side, L_BOARD)) do
+			for _, v in ipairs(new_layer(side, slab and L_BOARDS or L_BOARD)) do
 				c[#c + 1] = v
 			end
 			set_layers(c)
@@ -607,20 +762,40 @@ local function editor(w, t)
 	for _, s in ipairs(E.struct_label(t)) do
 		wrapped(w, s)
 	end
-	local ids = selected_walls()
+	local ids = slab and {} or selected_walls()
 	if #ids > 0 then
 		panel.button(w, "Set on the selected walls (" .. #ids .. ")", function()
 			assign(ids, t.id)
 		end)
 	end
-	panel.button(w, "Delete this wall type", function()
+	panel.button(w, "Delete this " .. (slab and "slab" or "wall") .. " type", function()
 		send({{op = "delete", ent = {id = t.id}}})
 	end)
 end
 
--- **Structure's palette**: the walls' surface warnings, a click selecting
--- the wall (its panel says it whole); the wall types, one picked and
--- edited. On the desktop in a ScrollView as tall as the screen has room
+-- [FP_STRUCT_SLABS] **A room's floor and ceiling type** in its panel in
+-- Structure: a slab type or undefined, each with its thickness and what is
+-- beyond it
+function E.struct_room(props, room)
+	local choices = {{"Undefined", 0}}
+	for _, t in ipairs(types(SLABTYPE)) do
+		choices[#choices + 1] = {type_name(t), t.id}
+	end
+	for _, f in ipairs({{"Floor type", "floor"}, {"Ceiling type", "ceiling"}}) do
+		panel.dropdown(props, f[1], choices, room.ints[f[2] .. "_type"], function(v)
+			log:info("fp structure: room " .. room.id .. " " .. f[2] .. " to " .. v)
+			send({{op = "set", ent = {id = room.id, ints = {[f[2] .. "_type"] = v}}}})
+		end, nil, nil, "fp_" .. f[2] .. "_type")
+		local t = slab_of(room, f[2])
+		panel.label(props, t and "  " .. mm(geom.type_thickness(t) * 1000) ..
+				" mm, beyond it " .. BEYOND[t.ints.beyond] or "  Undefined")
+	end
+end
+
+-- **Structure's palette**: its tabs ([FP_STRUCT_SLABS]): Wall types, the
+-- walls' surface warnings, a click selecting the wall (its panel says it
+-- whole), the wall types, one picked and edited; Slab types, the same of
+-- slab types. On the desktop in a ScrollView as tall as the screen has room
 -- for, as the materials' (editor.lua's build_palette; its scroll kept in
 -- M.palette_scroll over the rebuilds, the wheel's by M.palette_view); in
 -- the touch shell's pane straight, the pane scrolling
@@ -633,8 +808,18 @@ function E.struct_palette(win)
 		w = view:CreateChild("UIElement")
 		w:SetLayout(magic.LM_VERTICAL, 4, magic.IntRect(0, 0, 0, 0))
 	end
+	-- [FP_STRUCT_SLABS] its tabs
+	panel.tabs(w, {{"Wall types", "walls"}, {"Slab types", "slabs"}}, S.stab, function(k)
+		S.stab, S.slayer = k, nil
+		log:info("fp structure: tab " .. k)
+		refresh_panels()
+	end)
+	local slab = S.stab == "slabs"
+	local kind, key = slab and SLABTYPE or WALLTYPE, slab and "sslab" or "stype"
 	local warns = {}
-	E.struct_warnings(warns)
+	if not slab then
+		E.struct_warnings(warns)
+	end
 	for _, wn in ipairs(warns) do
 		panel.keep(function()
 			local b = panel.clip(panel.button(w, wn.text, function()
@@ -644,17 +829,17 @@ function E.struct_palette(win)
 			return b
 		end)
 	end
-	local list = types()
-	panel.label(w, "Wall types", magic.Color(1.0, 0.75, 0.3))
-	local t = doc().ents[S.stype or 0]
-	if not (t and t.type == "definition" and t.ints.kind == WALLTYPE) then
+	local list = types(kind)
+	local t = doc().ents[S[key] or 0]
+	if not (t and t.type == "definition" and t.ints.kind == kind) then
 		t, S.slayer = list[1], nil
-		S.stype = t and t.id
+		S[key] = t and t.id
 	end
 	for _, e in ipairs(list) do
 		panel.keep(function() return panel.button(w, type_name(e) .. "  " ..
-				mm(geom.type_thickness(e) * 1000) .. " mm", function()
-			S.stype, S.slayer = e.id, nil
+				mm(geom.type_thickness(e) * 1000) .. " mm" .. (slab and ", " ..
+				BEYOND[e.ints.beyond] or ""), function()
+			S[key], S.slayer = e.id, nil
 			refresh_panels()
 		end, e == t) end)
 	end
@@ -662,7 +847,13 @@ function E.struct_palette(win)
 		panel.label(w, "None yet")
 	end
 	local r = panel.row(w)
-	panel.button(r, "New wall type", function() new_type() end)
+	if slab then
+		-- (what is beyond it by its use, [FP_STRUCTURE_Q] S2)
+		panel.button(r, "New floor type", function() new_type(nil, SLABTYPE, 1) end)
+		panel.button(r, "New ceiling type", function() new_type(nil, SLABTYPE, 2) end)
+	else
+		panel.button(r, "New wall type", function() new_type() end)
+	end
 	if t then
 		panel.button(r, "Duplicate", function() new_type(t) end)
 	end
@@ -699,7 +890,17 @@ end
 -- (refused, logged); "view 2d|3d [cx cz span]", nothing selected; "dump": each wall "fp_struct: wall <id>
 -- structure <type> flip <0|1> thickness <drawn> floor <own>", the picked
 -- type's "fp_struct: label <line>", the warnings "fp_struct: warn <text>"
--- and the count shown "fp_struct: count <n>", then "fp_struct: end"
+-- and the count shown "fp_struct: count <n>", then "fp_struct: end".
+-- [FP_STRUCT_SLABS] "rooms", three rooms of no walls north of it, logged
+-- "fp_struct: rooms <err> <ids>"; "selroom <id>"; "layers <kind:um:a:b:c>
+-- ...", the picked slab type's layers (bottom up); "name <text, _ for
+-- spaces>"; "set" the current tab's picked type's; "refuse_slab <room>
+-- <wall type>"; the dump's "fp_struct: tab <tab> slab <picked>", each slab
+-- type's "fp_struct: slab <id> beyond <n> thickness <mm> name <name>", its
+-- "fp_struct: slab <id> label <line>" and "fp_struct: phys <id> <n>
+-- <name> <data>", each room's "fp_struct: room <id> floor <type> ceiling
+-- <type>", each wall type's "fp_struct: walltype <id> thickness <mm> name
+-- <name> label <lines between |>"; "sdump" as "dump"
 magic.SubscribeToEvent("command_seq:fp_struct", function(_, ev)
 	local a = {}
 	for s in ev:GetString("Param"):gmatch("%S+") do
@@ -725,7 +926,7 @@ magic.SubscribeToEvent("command_seq:fp_struct", function(_, ev)
 				many[#many + 1] = v
 			end
 		end
-		bad[2] = 9
+		bad[2] = 99
 		local wall = tonumber(a[2])
 		local door
 		for _, e in ipairs(d.of_type("definition")) do
@@ -800,7 +1001,69 @@ magic.SubscribeToEvent("command_seq:fp_struct", function(_, ev)
 		send({{op = "set", ent = {id = tonumber(a[2]), ints = {
 				["mat_" .. a[3]] = entry(a[4]:gsub("_", " "))}}}})
 	elseif a[1] == "set" then
-		send({{op = "set", ent = {id = S.stype, ints = {[a[2]] = tonumber(a[3])}}}})
+		send({{op = "set", ent = {id = S.stab == "slabs" and S.sslab or S.stype,
+				ints = {[a[2]] = tonumber(a[3])}}}})
+	elseif a[1] == "name" then
+		send({{op = "set", ent = {id = S.sslab, strs = {name = a[2]:gsub("_", " ")}}}})
+	elseif a[1] == "layers" then
+		local l = {}
+		for k = 2, #a do
+			l[#l + 1] = 0
+			for v in a[k]:gmatch("%d+") do
+				l[#l + 1] = tonumber(v)
+			end
+		end
+		send({{op = "set", ent = {id = S.sslab, lists = {layers = l}}}}, function(err)
+			log:info("fp_struct: layers " .. (err == "" and "set" or err))
+		end)
+	elseif a[1] == "selroom" then
+		S.sel, S.sel_face, S.primary = {[tonumber(a[2])] = "room"}, {}, tonumber(a[2])
+		refresh_panels()
+	elseif a[1] == "rooms" then
+		local ops, rooms = {}, {}
+		for k, x in ipairs({{0, 4000}, {5000, 8000}, {9000, 11000}}) do
+			local n = {}
+			for j, p in ipairs({{x[1], 4000}, {x[2], 4000}, {x[2], 7000}, {x[1], 7000}}) do
+				n[j] = d.placeholder()
+				ops[#ops + 1] = {op = "create", ent = {id = n[j], type = "node",
+						ints = {x = p[1], z = p[2]}}}
+			end
+			rooms[k] = d.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = rooms[k], type = "room",
+					strs = {name = ({"Main", "Extension", "Bathroom"})[k]}, lists = {nodes = n}}}
+		end
+		send(ops, function(err)
+			for k = 1, 3 do
+				rooms[k] = S.real[rooms[k]]
+			end
+			log:info("fp_struct: rooms " .. err .. " " .. table.concat(rooms, " "))
+		end)
+	elseif a[1] == "refuse_slab" then
+		-- The server's refusals of slab types, each "fp_struct: refused
+		-- <what>: <err>"; the picked slab type's, room a[2], wall type a[3]
+		local t, room, wt = d.ents[S.sslab], tonumber(a[2]), tonumber(a[3])
+		local cases = {
+			{"slab_side", {id = t.id, lists = {layers = {1, 6, 25000, 0, 0, 0}}}},
+			{"two_heated", {id = t.id, lists = {layers = {0, 14, 50000, 0, 0, 1,
+					0, 13, 50000, 0, 0, 2}}}},
+			{"sd_concrete", {id = t.id, lists = {layers = {0, 13, 50000, 0, 1000, 0}}}},
+			{"wall_heated", {id = wt, lists = {layers = {0, 14, 50000, 0, 0, 1}}}},
+			{"slab_thick", {id = t.id, lists = {layers = {0, 11, 1000000, 0, 0, 0,
+					0, 11, 1000000, 0, 0, 0, 0, 6, 1000, 0, 0, 0}}}},
+			{"room_walltype", {id = room, ints = {floor_type = wt}}},
+			{"slab_kind", {id = d.ents[room].ints.floor_type, ints = {kind = 0},
+					lists = {layers = {}}}},
+		}
+		for _, c in ipairs(cases) do
+			send({{op = "set", ent = c[2]}}, function(err)
+				log:info("fp_struct: refused " .. c[1] .. ": " .. (err == "" and
+						"accepted" or err))
+			end)
+		end
+		send({{op = "create", ent = {id = d.placeholder(), type = "instance",
+				ints = {def = t.id}}}}, function(err)
+			log:info("fp_struct: refused slab_placed: " .. (err == "" and "accepted" or err))
+		end)
 	elseif a[1] == "place" then
 		send({{op = "create", ent = {id = d.placeholder(), type = "instance",
 				ints = {def = S.stype}}}}, function(err)
@@ -813,7 +1076,7 @@ magic.SubscribeToEvent("command_seq:fp_struct", function(_, ev)
 			S.cx, S.cz, S.span, S.dirty = tonumber(a[3]), tonumber(a[4]), tonumber(a[5]), true
 		end
 		refresh_panels()
-	elseif a[1] == "dump" then
+	elseif a[1] == "dump" or a[1] == "sdump" then
 		local walls, typed, differ = 0, 0, 0
 		for _, e in ipairs(d.of_type("wall")) do
 			local wd = E.wall_data[e.id]
@@ -844,6 +1107,32 @@ magic.SubscribeToEvent("command_seq:fp_struct", function(_, ev)
 			end
 		end
 		log:info("fp_struct: count " .. E.struct_shown())
+		log:info("fp_struct: tab " .. S.stab .. " slab " .. tostring(S.sslab))
+		for _, t in ipairs(types()) do
+			log:info(string.format("fp_struct: walltype %d thickness %s name %s label %s",
+					t.id, mm(geom.type_thickness(t) * 1000), type_name(t),
+					table.concat(E.struct_label(t), " | ")))
+		end
+		for _, t in ipairs(types(SLABTYPE)) do
+			log:info(string.format("fp_struct: slab %d beyond %d thickness %s name %s", t.id,
+					t.ints.beyond, mm(geom.type_thickness(t) * 1000), type_name(t)))
+			for _, s in ipairs(E.struct_label(t)) do
+				log:info("fp_struct: slab " .. t.id .. " label " .. s)
+			end
+			for n, l in ipairs(layers(t)) do
+				local k, f = LAYERS[l.kind], FILLS[l.insul]
+				local sd = sheet_sd(l)
+				log:info(string.format("fp_struct: phys %d %d %s lambda %g %s %s%s%s", t.id, n,
+						layer_name(t, l.kind), k.lambda, sd and "sd " .. sd or "mu " .. k.mu,
+						k.mould, k.rho and " rho " .. k.rho or "", k.frame and l.insul ~= 0 and
+						string.format(" fill %s lambda %g mu %g %s", INSULS[l.insul], f.lambda,
+						f.mu, f.mould) or ""))
+			end
+		end
+		for _, r in ipairs(d.of_type("room")) do
+			log:info(string.format("fp_struct: room %d floor %d ceiling %d", r.id,
+					r.ints.floor_type, r.ints.ceiling_type))
+		end
 		log:info("fp_struct: end")
 	end
 end)

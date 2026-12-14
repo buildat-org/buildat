@@ -41,9 +41,9 @@ end
 
 -- [FP_STRUCT_WALLS] A wall type's thickness, mm: its core and its layers
 -- (lists.layers: side, kind, thickness in micrometres, insulation, c/c,
--- stud H each)
+-- stud H each); a slab type's (kind 11) its layers' ([FP_STRUCT_SLABS])
 function M.type_thickness(def)
-	local t, l = def.ints.core_w, def.lists.layers or {}
+	local t, l = def.ints.kind == 10 and def.ints.core_w or 0, def.lists.layers or {}
 	for i = 3, #l, 6 do
 		t = t + l[i] / 1000
 	end
