@@ -25,6 +25,9 @@
 # three boxes, shown (its hide key the boxes' too), K1's still hidden.
 # Before those, Data 1 (on no run) labelled K a while: a third box of the
 # kitchen's. The labels in the save.
+# [FP_LABEL_PLUS] After K1, six unlabelled boxes labelled by typing: "H30+"
+# gives H30, "H31" as typed, "H30+" again H32, "H+" H1, "H01+" H01 (the
+# labels compared as typed) and again H02; their labels taken away.
 # Shots (KEEP_TMP=1 keeps them): both views and the panel.
 #   apps/floorplanner/box_label_check.sh
 set -u
@@ -74,6 +77,13 @@ keypress Return
 sync 5000
 frames 5
 screenshot $t/panel.png
+C
+	for c in "Living A=H30+" "Living B=H31" "SJ=H30+" "SW E=H+" "SW S=H01+" "Outlet S=H01+"; do
+		printf '%s\n' "event fp_elec pick ${c%%=*}" "frames 5" 'click LineEdit "" 1540 172' \
+			"frames 3" "text ${c#*=}" "keypress Return" "sync 5000" "event fp_elec sel plus"
+	done
+	for n in "Living A" "Living B" SJ "SW E" "SW S" "Outlet S"; do lab "$n="; done
+	cat <<C
 event fp_elec delete Data 2
 wait_log 5000 fp elec: delete Data 2 done
 C
@@ -187,11 +197,13 @@ ids = dict(re.findall(r"fp elec ids: ([^\n]*) = (\d+)", log))
 names = {"Desk 2": 3, "Living A": 1, "Living B": 1, "Outlet S": 3, "SJ": 3, "SW E": 1,
 	"SW K": 2, "SW S": 3, "SW W": 1}
 auto = lambda n: "%d-*%s" % (names[n], ids[n])
-want = sorted(["1,2,3-B Main board", "1-K1", "2-J1", "2-K", "2-K", "3-K1", "D1"] +
+# ([FP_ELEC_CHECKS_CUT] and the cut board runs' circuit numbers)
+cut = ["1", "2", "3"]
+want = sorted(cut + ["1,2,3-B Main board", "1-K1", "2-J1", "2-K", "2-K", "3-K1", "D1"] +
 	[auto(n) for n in names])
 got = sorted(l for l in lines("texts", "label") if not l.startswith("lines "))
 assert got == want, got
-want = sorted(["1,2,3-B Main board", "1-K1 J1", "2-J1 KJ", "2-K Kitchen 1",
+want = sorted(cut + ["1,2,3-B Main board", "1-K1 J1", "2-J1 KJ", "2-K Kitchen 1",
 	"2-K Kitchen 2", "3-K1 Desk 1", "D1", auto("SW W")] +
 	["%s %s" % (auto(n), n) for n in names if n != "SW W"])
 got = sorted(l for l in lines("texts", "both") if not l.startswith("lines "))
@@ -212,12 +224,17 @@ k3 = "Label K on 3 boxes: 2-K Kitchen 1, 2-K Kitchen 2, 2-K SW K"
 assert lw("joined") == sorted(["2", "hidden " + k1, "shown " + k3]), lw("joined")
 k4 = "Label K on 3 boxes: 2-K Kitchen 1, 2-K Kitchen 2, K Data 1"
 assert lw("offrun") == sorted(["2", "shown " + k1, "shown " + k4]), lw("offrun")
+# [FP_LABEL_PLUS] Typed "H30+" (H30 free), "H31", "H30+" (H30..H31
+# taken), "H+", "H01+" (H1 is not H01), "H01+" again
+plus = [l.split(" height ")[0] for l in lines("sel", "plus")]
+assert plus == ["1-H30 Living A", "1-H31 Living B", "3-H32 SJ", "1-H1 SW E",
+	"3-H01 SW S", "3-H02 Outlet S"], plus
 # Saved
 db = sqlite3.connect(sys.argv[2])
 blob = b"".join(v for _, v in db.execute("select key, value from store where store = 'main' and key like 'e/%'"))
 for l in ["K1", "J1", "B", "K", "D1"]:
 	assert b"\x05\x00\x00\x00\x00\x00\x00\x00label" + bytes([len(l)]) + b"\x00" * 7 + l.encode() in blob, l
-print("ok: an old plan as before; the labels typed and set, drawn alone and with names (the unlabelled boxes' auto labels), in the lists, warned of twice in the plan (unchecked boxes not), saved")
+print("ok: an old plan as before; the labels typed and set (a trailing + the next free number), drawn alone and with names (the unlabelled boxes' auto labels), in the lists, warned of twice in the plan (unchecked boxes not), saved")
 PY
 echo "PASS: a box's label: an old plan unchanged, the view's two formats (auto labels too), the lists, the warning, the save"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/panel.png $t/label.png $t/both.png"; fi

@@ -2067,7 +2067,8 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			set(sel.id, {strs = {name = t}})
 		end, 120, true)
 		local _, lr = panel.field(nl, "Label", sel.strs.label or "", function(t)
-			set(sel.id, {strs = {label = t}})
+			-- ([FP_LABEL_PLUS] "H30+": the next free number)
+			set(sel.id, {strs = {label = el.next_label(doc().ents, sel.id, t)}})
 		end, 60, true)
 		if nl ~= props then
 			lr:GetChild(0).minWidth = 0
