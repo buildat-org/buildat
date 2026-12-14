@@ -160,7 +160,7 @@ got = warnings("case")
 assert got == ["data_mixed: JA: power and data in one box"], got
 for what, why in (("data_branch", "A data circuit is one cable: no branches"),
 		("data_ends", "A data circuit is one cable: two RJ45 ends at most"),
-		("data_role", "A data circuit passes only through junction boxes")):
+		("data_role", "A data circuit passes only through junction and sensor boxes")):
 	m = re.search(r"fp elec: try %s: ([^\n]*)" % what, log)
 	assert m and m.group(1) == why, (what, m and m.group(1))
 assert "fp elec: try data_open done" in log
@@ -198,7 +198,7 @@ assert got == ["data_power: R1: a data outlet on power circuit 3",
 got = sorted(set(before) - set(warnings("ubox")))
 assert got == ["data_mixed: JA: power and data in one box",
 	"data_open: Circuit 2: the cable ends at JA, not at an RJ45 outlet"], got
-role = ": A data circuit passes only through junction boxes"
+role = ": A data circuit passes only through junction and sensor boxes"
 got = re.findall(r" floorpla: fp elec: try data_role([^\n]*)", log)
 assert got == [role, " done"], got
 got = re.findall(r" floorpla: fp elec: boxset JA unchecked (\d[^\n]*)", log)

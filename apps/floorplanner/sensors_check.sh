@@ -7,8 +7,10 @@
 # the automation cabinet through JA, sharing data's JA-JB, branching at
 # JB to S1 (temperature, wall) and S2 (presence, ceiling) and to JC;
 # power 3 (in conduit) through JC to O1; power 4 feeding S1 and on to
-# S2; data 5 from R3 to S1's RJ45; NTC sensor S3's own line 6 (alarm
-# cable, in conduit) from the cabinet through JA, beside the bus to JA,
+# S2; data 5 from R3 through S1 to RJ45 outlet R4
+# ([FP_DATA_THROUGH_SENSOR]: accepted, unwarned, its CAT5E and outlets
+# listed); NTC sensor S3's own line 6 (alarm cable, in conduit) from the
+# cabinet through JA, beside the bus to JA,
 # chained on to S1; voltage sensor S4 (3 outputs) on 7, a 300/500 V 2x2
 # cable through JC; bus 8 from R3 to S2, off the cabinet; floor NTC S5's
 # line 9 to thermostat TH (its home, unwarned). Asserted:
@@ -112,7 +114,7 @@ ntc = "R1, R2 | alarm 4x0.22+2x0.5 | alarm 4x0.22+2x0.5"
 volt = "GND, 24V, OUT1, OUT2, OUT3 | 300/500 V 2x2x0.75 | 300/500 V 2x2x0.75"
 want = {(k, bus) for k in ("Cab-JA", "JA-JB", "JB-S1", "JB-S2", "JA-JC")} | \
 	{(k, ntc) for k in ("Cab-JA", "JA-S3", "S3-S1")} | {(k, volt) for k in ("Cab-JC", "JC-S4")} | \
-	{("R3-S1", "data | CAT5E | CAT5E")}
+	{(k, "data | CAT5E | CAT5E") for k in ("R3-S1", "S1-R4")}
 assert want <= runs, sorted(want - runs)
 lens = {m[0]: int(m[1]) for m in re.findall(r"fp elec case: run (\S+): [^\n]*?\| (\d+) mm", log)}
 tubes = dict(re.findall(r"fp elec tubes case: (?!mains )(.+? c\d): ([^\n]*)", log))
@@ -134,6 +136,7 @@ def mains(tag):
 # (the bus's J-Y(St)Y at JC beside mains: no note, warned below)
 assert mains("case") == {"Cab-JC c7": box + " | " + emc, "JC-S4 c7": box + " | " + emc,
 	"JB-S1 c2": fed + " | nil", "JB-S2 c2": fed + " | nil", "R3-S1 c5": fed + " | nil",
+	"S1-R4 c5": fed + " | nil",
 	"R3-S2 c8": fed + " | nil", "S3-S1 c6": fed + " | " + emc}, mains("case")
 rows = {(r["kind"], r["item"]): r for r in csv.DictReader(open(sys.argv[2]))}
 for item, n in (("temperature sensor, bus", "1"), ("presence sensor, bus", "1"),
@@ -142,12 +145,15 @@ for item, n in (("temperature sensor, bus", "1"), ("presence sensor, bus", "1"),
 	assert rows[("Sensor", item)]["quantity"] == n, (item, rows)
 assert rows[("Box", "Sensor box, flush")]["quantity"] == "4", rows
 assert rows[("Box", "Sensor box, flush")]["notes"] == "circuits 2, 4, 5, 6, 7, 8", rows
+# (R1, R3 and R4; S1 passed through adds none)
+assert rows[("Outlet", "RJ45 x1")]["quantity"] == "3", rows
 def metres(ks):
 	return str(math.ceil(sum(lens[k] + 600 for k in ks) * 1.1 / 1000))
 for item, ks, notes in (("J-Y(St)Y 2x2x0.8",
 			("Cab-JA", "JA-JB", "JB-S1", "JB-S2", "JA-JC", "R3-S2"), "circuits 2, 8; " + fed),
 		("alarm 4x0.22+2x0.5", ("Cab-JA", "JA-S3", "S3-S1"), "circuit 6; " + fed),
-		("300/500 V 2x2x0.75", ("Cab-JC", "JC-S4"), "circuit 7; " + box)):
+		("300/500 V 2x2x0.75", ("Cab-JC", "JC-S4"), "circuit 7; " + box),
+		("CAT5E", ("R1-JA", "JA-JB", "JB-R3", "R3-S1", "S1-R4"), "circuits 1, 5; " + fed)):
 	r = rows[("Cable", item)]
 	assert r["quantity"] == metres(ks) and r["notes"] == notes, (r, metres(ks))
 r = rows[("Conduit", "20 mm")]
@@ -222,8 +228,10 @@ def pack(e):
 es = [unpack(v) for (v,) in db.execute("select value from store where store = 'main' "
 	"and key like 'e/%'")]
 c5 = [e["id"] for e in es if e["type"] == "circuit" and e["ints"]["number"] == 5]
-runs = [e for e in es if e["type"] == "erun" and e["ints"]["circuit"] in c5]
-assert len(runs) == 1, runs
+# (R3-S1 the first of R3-S1, S1-R4)
+runs = sorted((e for e in es if e["type"] == "erun" and e["ints"]["circuit"] in c5),
+	key=lambda e: e["id"])
+assert len(runs) == 2, runs
 runs[0]["ints"]["cable"] = 2
 db.execute("update store set value = ? where store = 'main' and key = ?",
 	(pack(runs[0]), "e/%d" % runs[0]["id"]))

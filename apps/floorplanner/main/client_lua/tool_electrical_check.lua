@@ -257,7 +257,8 @@ local DATA_RUNS = {{1, "R1", "JA", 2}, {1, "JA", "JB", 2}, {1, "JB", "R3", 2},
 -- R3 in conduit; sensor bus 2 (J-Y(St)Y, in conduit) from the cabinet
 -- through JA, sharing data's JA-JB, on to S1 and S2, and to JC; power 3
 -- (in conduit) through JC to O1; power 4 from the board through S1 on to
--- S2; data 5 R3 to S1's RJ45; NTC S3's alarm cable 6 (in conduit) from
+-- S2; data 5 R3 through S1 to R4 ([FP_DATA_THROUGH_SENSOR]); NTC S3's
+-- alarm cable 6 (in conduit) from
 -- the cabinet through JA, chained on to S1; voltage sensor S4's 300/500 V
 -- 2x2 cable 7 from the cabinet through JC; bus 8 from R3 to S2, off the
 -- cabinet; floor NTC S5 (in the crawl space) to thermostat TH on 9
@@ -275,6 +276,7 @@ local SENSOR_CASE = {{
 	{"TH", R.thermostat, 6000, 2000, 5000, 2000, 1050, {surface = 1}},
 	{"S5", R.sensor, 5200, 2000, nil, nil, nil, {signal = 1, place = 2, surface = 1}},
 	{"O1", R.outlet, 3000, 4000, 3000, 3000, 300},
+	{"R4", R.outlet, 5400, 4000, 5400, 3000, 300, {outlet = 1}},
 }, {{1, "Data A", {kind = 1, section = 4, cond = 0, conduit = 1}},
 	{2, "Bus", {kind = 2, section = 5, cond = 0, conduit = 1}}, {3, "Light", {conduit = 1}},
 	{4, "Feed", {}}, {5, "Data S", {kind = 1, section = 4, cond = 0}},
@@ -284,7 +286,7 @@ local SENSOR_CASE = {{
 }, {{1, "R1", "JA", 2}, {1, "JA", "JB", 2}, {1, "JB", "R3", 2},
 	{2, "Cab", "JA", 2}, {2, "JA", "JB", 2}, {2, "JB", "S1", 2}, {2, "JB", "S2", 2},
 	{2, "JA", "JC", 2}, {3, "Main board", "JC", 2}, {3, "JC", "O1", 2},
-	{4, "Main board", "S1", 2}, {4, "S1", "S2", 2}, {5, "R3", "S1", 2},
+	{4, "Main board", "S1", 2}, {4, "S1", "S2", 2}, {5, "R3", "S1", 2}, {5, "S1", "R4", 2},
 	{6, "Cab", "JA", 2}, {6, "JA", "S3", 2}, {6, "S3", "S1", 2},
 	{7, "Cab", "JC", 2}, {7, "JC", "S4", 2}, {8, "R3", "S2", 2}, {9, "TH", "S5", 2}}}
 
@@ -520,10 +522,10 @@ local function try(what)
 	elseif what == "legacy" or what == "legacy_cable" then
 		-- Data run R3-S1 in MMJ from before the rule (the save changed):
 		-- its circuit renamed and the run out of conduit edit as before;
-		-- its cable changed to MCMK refused
+		-- its cable changed to MCMK refused (R3-S1 the circuit's first run)
 		local run
 		for _, r in ipairs(d.of_type("erun")) do
-			run = r.ints.circuit == circuit_no(5).id and r or run
+			run = r.ints.circuit == circuit_no(5).id and (not run or r.id < run.id) and r or run
 		end
 		send(what == "legacy" and {{op = "set", ent = {id = circuit_no(5).id,
 				strs = {name = "Data S old"}}}, {op = "set", ent = {id = run.id,
