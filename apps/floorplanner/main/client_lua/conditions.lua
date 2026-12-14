@@ -237,18 +237,28 @@ function E.cond_derive()
 	local m = coldest(c)
 	local tout, pout = c.t[m], c.rh[m] / 100 * psat(c.t[m])
 	local list, moist, flow, area, vol = {}, {}, {}, 0, 0
+	-- (every layout's rooms, the last rebuild's: E.room_data has the one
+	-- shown only, and the house's figures would change with the floor
+	-- viewed; that one's before the first rebuild)
+	local data = {}
+	for _, l in ipairs(E.place.layers or {}) do
+		for id, rd in pairs(l.rooms or {}) do
+			data[id] = rd
+		end
+	end
 	for _, r in ipairs(d.of_type("room")) do
-		local rd = E.room_data[r.id]
+		local rd = data[r.id] or E.room_data[r.id]
 		local a = rd and rd.net / 1e6 or 0
 		local v = a * E.room_ceiling(r) / 1000
 		-- (an unheated room is outside the house's air: not in its area or
-		-- volume, no share of its flow unless set)
+		-- volume, no share of its moisture or flow unless set)
 		local heated = r.ints.hv_heat ~= 2
 		if heated then
 			area, vol = area + a, vol + v
 		end
 		list[#list + 1] = r
-		moist[#list] = {own = r.ints.hv_moist >= 0 and r.ints.hv_moist or nil, weight = a}
+		moist[#list] = {own = r.ints.hv_moist >= 0 and r.ints.hv_moist or nil, weight = a,
+				out = not heated}
 		flow[#list] = {own = r.ints.hv_flow >= 0 and r.ints.hv_flow or nil, weight = v,
 				out = not heated}
 	end

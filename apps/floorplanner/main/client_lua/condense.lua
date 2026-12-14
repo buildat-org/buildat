@@ -155,9 +155,12 @@ local function profile(el, rsi, rse, b, wet)
 end
 
 -- **ISO 13788's year** (6.5): months[m] = {ti, pi, te, pe}. Started in the
--- first month that condenses after one that does not (with nothing held
--- before it, as the standard's search for the starting month gives),
--- condensate carried month to month, dried at the interfaces holding it.
+-- first month that condenses after one that does not, with nothing held
+-- before it; condensate carried month to month, dried at the interfaces
+-- holding it. (Not a literal run from "the month before": that month
+-- condenses nothing with nothing held, so both give the repeating year's
+-- answer; they can differ only in threshold cases, a month that condenses
+-- only with condensate already held.)
 -- Returns {verdict "none" | "dries" (dries out within the year) |
 -- "accumulates" (some left after the 12), max_g (g/m2, the most held at
 -- once), at (its interface), month (when), prof[m] (each month's profile,
@@ -208,8 +211,13 @@ end
 -- worst month (the most held, or the highest RH at an interface), the
 -- worst mould index at the interfaces by a VS or S material (mould,
 -- mould_at, mould_years) and the inner:outer sd ratio about the layer of
--- the most thermal resistance (ratio)
-local function check(el, rsi, rse, months)
+-- the most thermal resistance (ratio). outer: the class at the outer face
+-- (#el) when it is to a ventilated space (a crawl space, a cold attic, a
+-- wall's ventilated gap), its own and what was cut beyond it; that face
+-- at its surface temperature and the outside's vapour
+-- simplified: a cut framing's members (log beams) taken at that face's
+-- temperature, a little warmer than the space's air
+local function check(el, rsi, rse, months, outer)
 	local res = year(el, rsi, rse, months)
 	local n = #el
 	if not res.month then
@@ -225,8 +233,8 @@ local function check(el, rsi, rse, months)
 		res.month = res.month or 1
 	end
 	res.mould = 0
-	for j = 1, n - 1 do
-		local cls = worse(el[j].mould, el[j + 1].mould)
+	for j = 1, outer and n or n - 1 do
+		local cls = j < n and worse(el[j].mould, el[j + 1].mould) or outer
 		if VTT[cls] then
 			local series = {}
 			for m = 1, 12 do
@@ -374,19 +382,20 @@ end
 -- An exterior path's ventilated part left out: a framing with nothing
 -- between outside the core (a wall's battens) or at the outer end (a
 -- slab's beams open to the crawl space or attic) and what is outside it;
--- true when it cut (the outer surface resistance then the inner's)
+-- the framing when it cut (the outer surface resistance then the inner's)
 -- simplified: ISO 6946's well ventilated layer (structure data 9), any
 -- such framing taken as one
 local function cut(el, from)
 	for k = from, #el do
 		if el[k].empty then
+			local e = el[k]
 			for j = #el, k, -1 do
 				el[j] = nil
 			end
-			return true
+			return e
 		end
 	end
-	return false
+	return nil
 end
 local function reversed(l)
 	local out = {}
@@ -458,7 +467,7 @@ local function derive()
 	end
 	local memo = {}
 	-- A check of el inside `room` against outside(m) -> te, pe
-	local function run(key, el, rsi, rse, room, outside)
+	local function run(key, el, rsi, rse, room, outside, outer)
 		if memo[key] ~= nil then
 			return memo[key]
 		end
@@ -472,7 +481,7 @@ local function derive()
 			local te, pe = outside(m)
 			months[m] = {ti, pi, te, pe}
 		end
-		local res = check(el, rsi, rse, months)
+		local res = check(el, rsi, rse, months, outer)
 		res.el, res.months, res.key = el, months, key
 		memo[key] = res
 		return res
@@ -520,7 +529,8 @@ local function derive()
 					if tb > ta then
 						room, other, el = rb, ra, reversed(el)
 					end
-					res = run(t.id .. ":i" .. room .. ":" .. other, el, RSI.wall, RSI.wall, room,
+					res = run(t.id .. ":i" .. (room == ra and "a" or "b") .. room .. ":" .. other,
+							el, RSI.wall, RSI.wall, room,
 							function(m)
 						local ot, op = room_month(other, m)
 						if not ot then
@@ -540,7 +550,8 @@ local function derive()
 				end
 				local vent = cut(el, at + 1)
 				res = run(t.id .. ":e" .. (ra and "a" or "b") .. room, el, RSI.wall,
-						vent and RSI.wall or RSE, room, outdoors)
+						vent and RSI.wall or RSE, room, outdoors,
+						vent and worse(el[#el].mould, vent.mould))
 				res = res and add(res, "wall", e.id, t, room, nil, "outdoors")
 			else
 				why = "No room on either face or outside: not checked"
@@ -574,6 +585,8 @@ local function derive()
 					el = reversed(el)
 				end
 				local vent = by ~= 3 and #el > 0 and cut(el, #el)
+				-- (the outer face to the crawl space or attic, and the cut beams)
+				local outer = by ~= 3 and #el > 0 and worse(el[#el].mould, vent and vent.mould)
 				-- simplified: crawl space and cold attic as fixed temperature
 				-- factors b (structure data 6), the outdoors' vapour
 				local b = by == 1 and h.b_crawl or by == 2 and h.b_attic or 1
@@ -582,7 +595,7 @@ local function derive()
 					local te, pe = outdoors(m)
 					local ti = room_month(r.id, m)
 					return ti - b * (ti - te), pe
-				end)
+				end, outer)
 				x[use] = #el == 0 and {skip = "No layers: not checked"} or
 						res and add(res, use, r.id, t, r.id, nil, X.BEYOND[by]) or
 						{skip = "No air flow in the room: not checked"}
@@ -620,7 +633,8 @@ local function derive()
 end
 
 local function between(r, j)
-	return "between " .. r.el[j].name .. " and " .. r.el[j + 1].name
+	return j < #r.el and "between " .. r.el[j].name .. " and " .. r.el[j + 1].name or
+			"on the outer face of " .. r.el[j].name
 end
 -- **What a check found**, a line: the verdict and the mould index
 local function found(r)
@@ -887,7 +901,14 @@ end
 -- room <id> verdict <v> max <g> at <interface> mould <m> mould_at
 -- <interface> ratio <r> month <m>", each skip "fp_condense: skip <kind>
 -- <id> <why>", each warning "fp_condense: warn <text>", "fp_condense:
--- count <n>", then "fp_condense: end"
+-- count <n>", the conditions' "fp_condense: house area <m2> volume <m3>
+-- flow <l/s>" and each room's "fp_condense: cond <id> moisture <g/h> flow
+-- <l/s> excess <g/m3>", then "fp_condense: end" (worked out afresh);
+-- "upper", a floor above the first room's with a 4 x 3 m room (Up, 100
+-- g/h and 8 l/s of its own) of four walls of the picked wall type;
+-- "switch up|down", that floor shown, or the first; "diag", the diagram's
+-- place on the screen and its pointer lines "fp_condense: diag <x> <y>
+-- <w> <h> <line> | <line>" (pixels; "none" with none)
 magic.SubscribeToEvent("command_seq:fp_condense", function(_, ev)
 	local a = {}
 	for s in ev:GetString("Param"):gmatch("%S+") do
@@ -919,7 +940,42 @@ magic.SubscribeToEvent("command_seq:fp_condense", function(_, ev)
 		table.sort(rooms, function(x, y) return x.id < y.id end)
 		E.send({{op = "set", ent = {id = rooms[tonumber(a[2])].id,
 				ints = {[a[3] .. "_type"] = S.sslab}}}}, done("room"))
+	elseif a[1] == "upper" then
+		local cur = d.ents[d.of_type("room")[1].lists.nodes[1]].ints.layout
+		cur = d.ents[cur]
+		local up, n, ops = d.placeholder(), {}, {}
+		ops[1] = {op = "create", ent = {id = up, type = "layout", ints = {x = cur.ints.x,
+				y = cur.ints.y + E.settings().floor_step, z = cur.ints.z},
+				strs = {name = "Upper", group = cur.strs.group}}}
+		for k, q in ipairs({{0, 0}, {4000, 0}, {4000, 3000}, {0, 3000}}) do
+			n[k] = d.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = n[k], type = "node",
+					ints = {layout = up, x = q[1], z = q[2]}}}
+		end
+		for k = 1, 4 do
+			ops[#ops + 1] = {op = "create", ent = {id = d.placeholder(), type = "wall",
+					ints = {a = n[k], b = n[k % 4 + 1], thickness = 120, structure = S.stype}}}
+		end
+		ops[#ops + 1] = {op = "create", ent = {id = d.placeholder(), type = "room",
+				ints = {hv_moist = 100, hv_flow = 8}, strs = {name = "Up"}, lists = {nodes = n}}}
+		E.send(ops, done("upper"))
+	elseif a[1] == "switch" then
+		for _, l in ipairs(d.of_type("layout")) do
+			if (l.strs.name == "Upper") == (a[2] == "up") then
+				E.place.switch(l.id)
+				break
+			end
+		end
+		S.dirty = true
+		refresh_panels()
+	elseif a[1] == "diag" then
+		local ok, p, sz = pcall(function() return diag.el.screenPosition, diag.el.size end)
+		local sc = magic.ui.scale
+		log:info(ok and string.format("fp_condense: diag %d %d %d %d %s | %s", p.x * sc,
+				p.y * sc, sz.x * sc, sz.y * sc, diag.label.text, diag.label2.text) or
+				"fp_condense: diag none")
 	elseif a[1] == "dump" then
+		cache = nil
 		local x = derive()
 		local function iface(r, j)
 			return j and between(r, j):gsub(" ", "_") or "-"
@@ -953,6 +1009,20 @@ magic.SubscribeToEvent("command_seq:fp_condense", function(_, ev)
 			log:info("fp_condense: warn " .. wn.text)
 		end
 		log:info("fp_condense: count " .. E.condense_count())
+		local cd = E.cond_derive()
+		log:info(string.format("fp_condense: house area %.3f volume %.3f flow %.3f",
+				cd.house.area_m2, cd.house.volume_m3, cd.house.flow_ls))
+		local rids = {}
+		for id in pairs(cd.rooms) do
+			rids[#rids + 1] = id
+		end
+		table.sort(rids)
+		for _, id in ipairs(rids) do
+			local r = cd.rooms[id]
+			log:info(string.format("fp_condense: cond %d moisture %.3f flow %.3f excess %s", id,
+					r.moisture_gh, r.flow_ls, r.excess_gm3 and string.format("%.4f", r.excess_gm3)
+					or "-"))
+		end
 		log:info("fp_condense: end")
 	end
 end)
