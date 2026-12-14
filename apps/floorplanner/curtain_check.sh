@@ -33,7 +33,8 @@
 #      has both curtains, their fields and states;
 #   5. the server restarted: p1's and p2's curtains as they were;
 #   6. a phone (BUILDAT_TOUCH=1): the curtain selected, its panel's State
-#      dropdown tapped to closed (touch.png).
+#      dropdown (the pane swiped up to it, past the view's foot) tapped
+#      to closed (touch.png).
 # The shots: <t>/closed.png, slid.png, tied.png (3D), plan_*.png (the
 # plan's lines), under_tie.png (the lamp under the tie), rail_wall.png
 # (the plan, a rail drawn to a wall), rail_corner.png (to an L's corner),
@@ -219,16 +220,35 @@ if phase == "touch":
     step("fp shell on", "frames 3", 'tap Button "Start editing"', secs=20)
     cid = min(c for c in curtains() if curtains()[c]["mat"] == "Fabric")
     step("fp_select: ", "event fp_select %d" % cid)
-    m = len(log())
-    cmd("frames 5", "event fp_touch_targets cur")
-    r = until(lambda: re.search(r"fp shell: touch targets \(cur\): ([^\n]*)", log()[m:]),
-        "the touch targets")
-    dd = [tuple(int(v) for v in e) for e in re.findall(
-        r'DropDownList "[^"]*" (-?\d+) (-?\d+) (\d+) (\d+)', r.group(1))]
-    assert len(dd) == 1, r.group(1)
-    x, y, w, h = dd[0]
-    step("dropdown_", 'tap DropDownList "*" %d %d' % (x + w // 2, y + h // 2),
-        "wait_log 3000 dropdown_")
+    # The State dropdown (not the touch bar's "shell view", [FP_VIEW_BAR]),
+    # the pane's view (its scroll bar's top and foot) and its fields
+    def targets(what):
+        m = len(log())
+        cmd("frames 5", "event fp_touch_targets " + what)
+        r = until(lambda: re.search(r"fp shell: touch targets \(%s\): ([^\n]*)" % what,
+            log()[m:]), "the touch targets")
+        dd = [tuple(int(v) for v in e) for e in re.findall(
+            r'DropDownList "(?!shell view")[^"]*" (-?\d+) (-?\d+) (\d+) (\d+)', r.group(1))]
+        assert len(dd) == 1, r.group(1)
+        sb = re.search(r'ScrollBar "[^"]*" -?\d+ (-?\d+) \d+ (\d+)', r.group(1))
+        fs = [tuple(int(v) for v in e) for e in re.findall(
+            r'LineEdit "[^"]*" (-?\d+) (-?\d+) (\d+) (\d+)', r.group(1))]
+        return dd[0], (int(sb.group(1)), int(sb.group(1)) + int(sb.group(2))), fs, r.group(1)
+    (x, y, w, h), (top, foot), fs, line = targets("cur")
+    # Past the view's foot (under the bar since [FP_VIEW_BAR]): the pane
+    # swiped up as a finger does, begun on a field in view (the shell's
+    # own scroll, 1:1, no glide), held before it is let go
+    if y + h > foot:
+        fx, fy = next((a + c // 2, b + d // 2) for a, b, c, d in fs if b >= top and
+            b + d <= foot)
+        dy = y + h - foot + 20
+        cmd("finger_down 1 %d %d" % (fx, fy), "frames 2",
+            *[c for i in range(1, 11) for c in ("finger_move 1 %d %d" % (fx, fy - dy * i // 10),
+                                               "frames 2")],
+            "frames 3", "finger_up 1")
+        (x, y, w, h), (top, foot), fs, line = targets("scrolled")
+    assert y >= top and y + h <= foot, ("the dropdown not in the pane's view", top, foot, line)
+    step(r"dropdown_\d+ open", 'tap DropDownList "*" %d %d' % (x + w // 2, y + h // 2))
     cmd("frames 5", 'tap Text "closed"')
     drape_is(cid, 0)
     shot("touch")
