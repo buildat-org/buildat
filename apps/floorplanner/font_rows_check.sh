@@ -12,18 +12,18 @@
 # tabs (a wall's properties beside it) and Electrical's View panel: at
 # 125 each button, check box and dropdown in the palette and the
 # properties as tall as at 100 times 1.25 within 4 px, and as wide
-# within 4 % and 2 px; Structure's tabs at 80 as they were (19 px, the
-# second row 25, its "Colour" dropdown 70 px right of Energy; those 25
-# and the 70 have [FP_LABEL_ROW_STRETCH]'s extra pixels in them: the
-# label row taller than its row, the label as wide as at 100 %); at 125
-# that label's room grown with its text (it overlapped the dropdown); the
-# panels under the toolbar at each (they overlapped its second row). Not
-# exact (and not Structure's Conditions tab, 9 px over at 130):
-# [FP_LABEL_ROW_STRETCH], a dropdown's label row as a column's own row
-# (the Climate row, the View panel's), fixed at the dropdown's height
-# with its label taller, hands Urho3D's layout a min over its max, and
-# the column's flexible rows a few pixels at any size (the View panel's
-# tabs 33 px at 100 %, a wall's properties' buttons 23 at 80).
+# within 4 % and 2 px; at 80 Structure's "Colour" dropdown 70 px right of
+# Energy (its label as wide as when made at 100 %, ui_utils' simplified
+# label width), at 125 that label's room grown with its text (it
+# overlapped the dropdown); the panels under the toolbar at each (they
+# overlapped its second row). [FP_LABEL_ROW_STRETCH]: at each size every
+# button in those panels as tall as a lone one (Floor's "Fit to
+# samples...") within 1 px (ui_text_scale's rounding below 100 %), not
+# the palette's entries' rows (a swatch's) or the check boxes: a
+# dropdown's label (a font's line, 31 px at 100 %) or its arrow (25)
+# taller than its row of 24 handed the column's flexible rows the excess
+# (the View panel's tabs 33 px at 100 %, a wall's properties' buttons 23
+# and Structure's second row of tabs 25 at 80).
 #   apps/floorplanner/font_rows_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -93,14 +93,20 @@ def panels(tg, wins, step):
 (a, wa), (c, wc), (b, wb) = load(sys.argv[1]), load(sys.argv[2]), load(sys.argv[3])
 def get(tg, step, label):
     return next(tuple(map(int, t[2:])) for t in tg[step] if t[1] == label)
-# At 80 Structure's tabs as they were
-for step in ("walls", "energy"):
-    for label, h in (("Wall types", 19), ("Slab types", 19), ("Conditions", 19),
-            ("Quantities", 25), ("Energy", 25)):
-        assert get(a, step, label)[3] == h, (80, step, label, get(a, step, label), h)
 e, d = get(a, "walls", "Energy"), get(a, "walls", "fp_colour_by")
 assert d[0] - (e[0] + e[2]) == 70, (e, d)
-print("ok: at 80 %: Structure's tabs 19 and 25 px tall, the Colour label's room 70 px")
+print("ok: at 80 %: the Colour label's room 70 px")
+# No button stretched: as tall as a lone one
+for size, tg, wins in ((80, a, wa), (100, c, wc), (125, b, wb)):
+    lone, n = get(tg, "floor", "Fit to samples...")[3], 0
+    for step in tg:
+        entries = [t[3] for t in tg[step] if t[1].startswith("palette ")]
+        for t in panels(tg, wins, step):
+            if t[1] == "Button" and t[2] and t[4] not in entries:
+                assert abs(int(t[6]) - lone) <= 1, (size, step, t, lone)
+                n += 1
+    assert n > 25, (size, n)
+    print("ok: at %d %%: %d buttons in the panels as tall as a lone one (%d px)" % (size, n, lone))
 n = 0
 for step in c:
     pool = panels(c, wc, step)
