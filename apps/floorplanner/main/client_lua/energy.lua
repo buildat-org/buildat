@@ -11,7 +11,7 @@
 -- heating energy by the monthly method (ISO 13790 / D5) with internal and
 -- solar gains and floor heating. Structure's Energy tab (E.energy_palette),
 -- a type's U in its editor, a room's loss in its panel, a window's or
--- door's U and g in its panel.
+-- door's U and g in its panel, the plan coloured by U or mould risk.
 -- Figures from doc/plan/floorplanner_structure_data.md (its source keys:
 -- [1010] decree 1010/2017, [D5-2018], [UARVO], [ISO13370-98]); the
 -- conditions from conditions.lua (E.cond_derive, E.cond_temp), the layers
@@ -992,6 +992,149 @@ function E.energy_palette(w)
 	end
 end
 
+-- **Colour by** (a Structure view option, [FP_STRUCTURE_Q] E9): the
+-- walls by their U against the reference (green at it, red at 3x) or by
+-- their worst mould index (green under 1, red at 3), undefined grey; the
+-- rooms' floors tinted by their floor or ceiling type the same way
+-- (in a row: the walls' and the rooms' by their floor or ceiling, in one
+-- dropdown)
+S.colour_by, S.colour_slab = "none", "floor"
+function E.energy_view(row)
+	local cur = S.colour_by == "none" and "none" or S.colour_by .. " " .. S.colour_slab
+	panel.keep(function() return panel.dropdown(row, "Colour", {{"none", "none"},
+			{"U, floors", "u floor"}, {"U, ceilings", "u ceiling"},
+			{"mould, floors", "mould floor"}, {"mould, ceilings", "mould ceiling"}},
+			cur, function(v)
+		S.colour_by = v:match("^%S+")
+		S.colour_slab = v:match(" (%S+)$") or S.colour_slab
+		log:info("fp energy: colour by " .. v)
+		refresh_panels()
+	end, nil, nil, "fp_colour_by") end)
+end
+local GREY = {0.5, 0.5, 0.5}
+-- 0 green, 0.5 amber, 1 red
+local function ramp(v)
+	v = math.max(0, math.min(1, v))
+	local a, b, f = {0.25, 0.75, 0.3}, {0.95, 0.75, 0.2}, v * 2
+	if v > 0.5 then
+		a, b, f = b, {0.9, 0.2, 0.15}, v * 2 - 1
+	end
+	return {a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f, a[3] + (b[3] - a[3]) * f}
+end
+-- A wall's colour and a room's (nil: none, a room's slab to a room)
+local function wall_colour(e, x, cx)
+	if cx then
+		local r = cx.walls[e.id]
+		return r and r.mould and ramp((r.mould - 1) / 2) or GREY
+	end
+	local t = E.struct_of(e)
+	local ty = t and x.types[t.id]
+	return ty and ramp((ty.u / ty.ref - 1) / 2) or GREY
+end
+local function room_colour(r, x, cx)
+	local use = S.colour_slab
+	if cx then
+		local c = (cx.rooms[r.id] or {})[use]
+		return c and c.mould and ramp((c.mould - 1) / 2) or GREY
+	end
+	local t = X.slab_of(r, use)
+	if not t then
+		return GREY
+	end
+	local R, ref = x.rooms[r.id], REF_SLAB[t.ints.beyond]
+	local u = R and R[use .. "_u"]
+	return u and ref and ramp((u / ref - 1) / 2) or nil
+end
+local colour_node = E.scene:CreateChild("EnergyColour")
+local colour_key, colours = nil, {walls = {}, rooms = {}}
+function E.energy_colour()
+	local on = S.mode == "structure" and S.view == "2d" and S.colour_by ~= "none" and
+			not E.picturing
+	colour_node.enabled = on and colour_key ~= false
+	if not on then
+		return
+	end
+	local cut = E.settings().cut
+	local key = M.build_gen .. S.colour_by .. S.colour_slab .. tostring(S.layout) .. cut
+	if key == colour_key then
+		return
+	end
+	colour_key = key
+	local x = S.colour_by == "u" and derive()
+	local cx = S.colour_by == "mould" and E.condense_derive()
+	local list, W = {}, E.W
+	local function poly(pts, y, col)
+		for _, tr in ipairs(geom.triangulate(pts)) do
+			local a, b, c = pts[tr[1]], pts[tr[2]], pts[tr[3]]
+			-- (facing up: Urho3D's front faces clockwise as seen)
+			if (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]) > 0 then
+				b, c = c, b
+			end
+			for _, p in ipairs({a, b, c}) do
+				local n = #list
+				list[n + 1], list[n + 2], list[n + 3] = W(p[1]), W(y), W(p[2])
+				list[n + 4], list[n + 5], list[n + 6] = 0, 1, 0
+				list[n + 7], list[n + 8], list[n + 9], list[n + 10] = col[1], col[2], col[3], 1
+				list[n + 11], list[n + 12] = 0, 0
+			end
+		end
+	end
+	colours = {walls = {}, rooms = {}}
+	-- The openings through the cut by their wall: {from, to} along it
+	local holes = {}
+	for id, it in pairs(E.inst_data) do
+		local e = E.doc.ents[id]
+		local def = it.hosted and e and E.doc.ents[it.def]
+		if def and e.ints.sill < cut and e.ints.sill + def.ints.h > cut then
+			local l = holes[e.ints.host] or {}
+			holes[e.ints.host] = l
+			l[#l + 1] = {it.along - def.ints.w / 2, it.along + def.ints.w / 2}
+		end
+	end
+	for id, o in pairs(E.outlines) do
+		local e = E.doc.ents[id]
+		local f = E.wall_frame(id)
+		if e and f then
+			local col = wall_colour(e, x, cx)
+			colours.walls[id] = col
+			-- (between its openings, as the rebuild cuts it; under the plan's
+			-- lines, over its caps)
+			local list = holes[id] or {}
+			table.sort(list, function(p, q) return p[1] < q[1] end)
+			local d0, prev = f.ax * f.ux + f.az * f.uz, -math.huge
+			list[#list + 1] = {math.huge}
+			for _, hl in ipairs(list) do
+				local pts, labels = o.pts, o.sides
+				if prev > -math.huge then
+					pts, labels = geom.clip(pts, labels, -f.ux, -f.uz, -(d0 + prev), "core")
+				end
+				if hl[1] < math.huge then
+					pts = geom.clip(pts, labels, f.ux, f.uz, d0 + hl[1], "core")
+				end
+				if #pts >= 3 then
+					poly(pts, cut - 2, col)
+				end
+				prev = math.max(prev, hl[2] or prev)
+			end
+		end
+	end
+	for id, rd in pairs(E.room_data) do
+		local r = E.doc.ents[id]
+		local col = r and room_colour(r, x, cx)
+		colours.rooms[id] = col or false
+		if col then
+			-- (lighter than the walls': a tint)
+			poly(rd.inner, 4, {0.5 * col[1] + 0.46, 0.5 * col[2] + 0.46, 0.5 * col[3] + 0.46})
+		end
+	end
+	if #list == 0 then
+		colour_node.enabled, colour_key = false, false
+		return
+	end
+	buildat.set_triangle_geometry(colour_node, list)
+	colour_node:GetComponent("CustomGeometry"):SetMaterial(0, E.flat_material)
+end
+
 -- **get_derived's** ([FP_ENERGY]; and the condensation checks
 -- [FP_STRUCT_CONDENSE] left out): plain lists
 function E.energy_json()
@@ -1035,7 +1178,9 @@ end
 -- door's U; "walls <wall type's name, - undefined> <n> ...", the n:th
 -- walls by id given it, inner side left; "set <int> <v>", the plan's
 -- setting, logged "fp_energy: set <err>"; "tab", Structure's Energy tab;
--- "dump": the plan's "fp_energy:
+-- "colour <none|u|mould> [floor|ceiling]"; "colours", the colouring's
+-- "fp_energy: colour wall|room <id> <r> <g> <b>" (a room "none"
+-- untinted), then "fp_energy: colours end"; "dump": the plan's "fp_energy:
 -- psi <name> <thousandths> ...", each type's "fp_energy: type
 -- <id> u <u> upper <R'> lower <R''> ref <ref> ground <u>", each room's
 -- "fp_energy: room <id> h <W/K> design_t <> design_w <W> <part> <W/K>
@@ -1094,6 +1239,25 @@ magic.SubscribeToEvent("command_seq:fp_energy", function(_, ev)
 	elseif a[1] == "tab" then
 		S.stab = "energy"
 		refresh_panels()
+	elseif a[1] == "colour" then
+		S.colour_by, S.colour_slab = a[2], a[3] or S.colour_slab
+		refresh_panels()
+	elseif a[1] == "colours" then
+		colour_key = nil
+		E.energy_colour()
+		for _, k in ipairs({"walls", "rooms"}) do
+			local ids = {}
+			for id in pairs(colours[k]) do
+				ids[#ids + 1] = id
+			end
+			table.sort(ids)
+			for _, id in ipairs(ids) do
+				local c = colours[k][id]
+				log:info("fp_energy: colour " .. k:sub(1, -2) .. " " .. id .. " " .. (c and
+						string.format("%.3f %.3f %.3f", c[1], c[2], c[3]) or "none"))
+			end
+		end
+		log:info("fp_energy: colours end")
 	elseif a[1] == "dump" then
 		cache = nil
 		local x = derive()

@@ -847,7 +847,7 @@ function E.struct_palette(win)
 	end
 	-- [FP_STRUCT_SLABS] its tabs
 	-- ([FP_ENERGY] in two rows: five in one widened the palette over the
-	-- plan)
+	-- plan; the view's Colour by after the second's, energy.lua)
 	local function pick(k)
 		S.stab, S.slayer = k, nil
 		log:info("fp structure: tab " .. k)
@@ -855,7 +855,8 @@ function E.struct_palette(win)
 	end
 	panel.tabs(w, {{"Wall types", "walls"}, {"Slab types", "slabs"},
 			{"Conditions", "conditions"}}, S.stab, pick)
-	panel.tabs(w, {{"Quantities", "quantities"}, {"Energy", "energy"}}, S.stab, pick)
+	E.energy_view(panel.tabs(w, {{"Quantities", "quantities"}, {"Energy", "energy"}},
+			S.stab, pick))
 	-- [FP_HVAC_ENVELOPE] the plan's conditions (conditions.lua)
 	if S.stab == "conditions" then
 		E.cond_palette(w)

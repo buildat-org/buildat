@@ -41,6 +41,8 @@ local function draw_overlay()
 	grid_node.enabled = false
 	ghost_node.enabled = false
 	M.sel_lines_node.enabled = false
+	-- [FP_ENERGY] Structure's Colour by (energy.lua)
+	E.energy_colour()
 	local function P(x, z, yy)
 		return magic.Vector3(W(x), yy or y, W(z))
 	end

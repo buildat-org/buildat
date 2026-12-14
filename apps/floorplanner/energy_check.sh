@@ -17,11 +17,13 @@
 # ventilation and leakage, the room's W/K and design power, the house's
 # parts, each month's loss, gains, utilisation and need, the annual kWh.
 # Screenshots: the Energy tab (energy.png), the wall type's U against the
-# reference (type.png), the room's panel (room.png). The west wall
-# undefined: incomplete, counted at the mean U of the other three (the
-# estimate). The floor on ground with floor heating (the user's extension
-# floor): ISO 13370 by B' of the room, the annual loss from the heating
-# layer. Heat recovery 50 %: the annual less, the design power the same. A 0.8.37 plan (test/walltypes_0837.fpplan)
+# reference (type.png), the room's panel (room.png), the plan coloured by
+# U (colour.png). The west wall undefined: incomplete, counted at the
+# mean U of the other three (the estimate); the colours (grey for it).
+# The floor on ground with floor heating (the user's extension floor):
+# ISO 13370 by B' of the room, the annual loss from the heating layer.
+# Colour by mould risk (mould.png). Heat recovery 50 %: the annual less, the
+# design power the same. A 0.8.37 plan (test/walltypes_0837.fpplan)
 # loads with the defaults (the psi values, every door's and window's U 1.0).
 #   apps/floorplanner/energy_check.sh
 set -u
@@ -65,7 +67,7 @@ C
 	ev "fp_qty room Built Main_floor Main_ceiling" "fp_qty: room"
 	dump
 	# The screenshots: the Energy tab, the wall type's editor scrolled to
-	# its U, the room's panel
+	# its U, the room's panel, the plan coloured by U
 	printf 'event fp_struct view 2d\nframes 3\nevent fp_energy tab\nframes 5\nscreenshot %s\n' "$t/energy.png"
 	printf 'event fp_qty pick Wall\nframes 5\nmouse_pos 150 400\nframes 2\n'
 	for i in $(seq 30); do printf 'mouse_wheel -1\nframes 1\n'; done
@@ -73,13 +75,18 @@ C
 	printf 'event fp_cond selroom 1\nframes 5\nmouse_pos 1100 400\nframes 2\n'
 	for i in $(seq 14); do printf 'mouse_wheel -1\nframes 1\n'; done
 	printf 'frames 3\nscreenshot %s\n' "$t/room.png"
-	# The west wall undefined: the estimate
+	printf 'event fp_struct view 2d 100 1500 6000\nevent fp_energy tab\nevent fp_energy colour u floor\nframes 5\nscreenshot %s\n' "$t/colour.png"
+	# The west wall undefined: the estimate, its colour grey
 	ev "fp_energy walls - 4" "fp_energy: walls"
 	dump
+	printf 'event fp_energy colours\nframes 2\n'
+	printf 'frames 3\nscreenshot %s\n' "$t/colour_undef.png"
 	# On ground with floor heating, the west wall back
 	ev "fp_energy walls Wall 4" "fp_energy: walls"
 	ev "fp_qty room Built Extension_floor Main_ceiling" "fp_qty: room"
 	dump
+	printf 'event fp_energy colour mould floor\nframes 3\nevent fp_energy colours\nframes 2\n'
+	printf 'frames 3\nscreenshot %s\n' "$t/mould.png"
 	# Heat recovery 50 %: the annual's ventilation halved, not the design's
 	ev "fp_energy set hv_recovery 50" "fp_energy: set"
 	dump
@@ -292,6 +299,33 @@ print("ok: the west wall undefined: incomplete (wall %d), the estimate at the me
 H, design, annual, house, inc = compare(dumps[2], True, "ground", "ground")
 print("ok: the floor on ground with floor heating: ISO 13370 %.3f W/K, %.0f W, %.0f kWh "
       "(the loss below its heating layer from 27 °C)" % (H["floors"], design, annual))
+# The colours: green at the reference, red at 3x; the undefined grey
+def ramp(v):
+    v = max(0, min(1, v))
+    a, b, f = (0.25, 0.75, 0.3), (0.95, 0.75, 0.2), v * 2
+    if v > 0.5:
+        a, b, f = b, (0.9, 0.2, 0.15), v * 2 - 1
+    return [a[i] + (b[i] - a[i]) * f for i in range(3)]
+cols = log.split("command: event fp_energy colours")[1].split("fp_energy: colours end")[0]
+walls = re.findall(r"fp_energy: colour wall (\d+) (\S+) (\S+) (\S+)", cols)
+room = re.findall(r"fp_energy: colour room (\d+) (\S+) (\S+) (\S+)", cols)
+want = {0: ramp((U_wall[0] / 0.17 - 1) / 2), 1: ramp((U_bat[0] / 0.17 - 1) / 2),
+        2: ramp((U_wall[0] / 0.17 - 1) / 2), 3: [0.5, 0.5, 0.5]}
+assert len(walls) == 4 and len(room) == 1, (walls, room)
+for k, w in enumerate(walls):
+    for a, b in zip(map(float, w[1:]), want[k]):
+        assert abs(a - b) < 2e-3, (k, w, want[k])
+for a, b in zip(map(float, room[0][1:]), ramp((U_mfl[0] / 0.17 - 1) / 2)):
+    assert abs(a - b) < 2e-3, room
+print("ok: coloured by U: Wall %s, Battened %s, the undefined grey, the room by its floor %s" %
+      (walls[0][1:], walls[1][1:], room[0][1:]))
+cols = log.split("command: event fp_energy colours")[2].split("fp_energy: colours end")[0]
+walls = re.findall(r"fp_energy: colour wall (\d+) (\S+) (\S+) (\S+)", cols)
+room = re.findall(r"fp_energy: colour room (\d+) (\S+) (\S+) (\S+)", cols)
+assert len(walls) == 4 and room[0][1:] == ("0.500", "0.500", "0.500"), (walls, room)
+assert all(w[1:] != ("0.500", "0.500", "0.500") for w in walls), walls
+print("ok: coloured by mould risk: the walls by their worst index, the floor on ground "
+      "(not checked) grey")
 H, design2, annual2, house, inc = compare(dumps[3], True, "ground", "recovery", 0.5)
 assert abs(design2 - design) < 1e-6 and annual2 < annual, (design2, annual2, annual)
 print("ok: heat recovery 50 %%: %.0f kWh a year (from %.0f), the design power the same %.0f W" %
@@ -304,7 +338,7 @@ els = re.findall(r"fp_energy: el \d+ (doors|windows) \S+ to \S+ a \S+ u (\S+)", 
 assert els and all(u == "1.0000" for _, u in els), els
 print("ok: a 0.8.37 plan: psi %s, its %d doors and windows U 1.0, %s W/K (%s)" %
       (psi, len(els), house["h"], inc))
-for p in ("energy", "type", "room"):
+for p in ("energy", "type", "room", "colour", "mould"):
     assert os.path.getsize("%s/%s.png" % (t, p)) > 1000, p
 PY
-echo "PASS: energy (U, heat loss, the monthly method, incomplete)"
+echo "PASS: energy (U, heat loss, the monthly method, incomplete, colouring)"
