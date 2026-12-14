@@ -35,7 +35,7 @@ S.electrical = false
 -- What the Box tool puts in, the route the Run tool draws, the circuit it
 -- draws for, the run being drawn, the switch and gang being linked
 S.elec = {role = R.outlet, surface = 0, outlet = 0, count = 1, gangs = 1, place = 0, code = "",
-	lamp_sym = 0,
+	lamp_sym = 0, sensor = 0, signal = 0,
 	size_w = 0, size_h = 0, size_d = 0, mat = 0, route = 2, circuit = nil, draw = nil, link = nil, gang = 1,
 	unchecked = 0,
 	-- **Keep adding** (the user): the Run and Box tools' checkboxes, this
@@ -238,17 +238,18 @@ local function current_circuit()
 end
 
 -- **The View panel's circuit filter** (the user: "visibility of power or
--- data separately, or one circuit at a time"): all, power, data or the
+-- data separately, or one circuit at a time"): all, power, data, sensor
+-- ([FP_SENSORS]: -1 - its kind) or the
 -- circuits numbered n (main.cpp's el_circuit; [FP_MULTI_BOARD] over
 -- 1000 the one circuit of id n - 1000, by board and number)
 local function circuit_shown(c)
 	local f = E.el_filter()
-	return f == 0 or c ~= nil and (f == -1 and c.ints.kind == 0 or
-			f == -2 and c.ints.kind == 1 or c.ints.number == f or c.id + 1000 == f)
+	return f == 0 or c ~= nil and (f == -1 - c.ints.kind or c.ints.number == f or
+			c.id + 1000 == f)
 end
 
 -- The boxes the filter shows, by id: those on a shown circuit's run; one
--- on none counts as power, an RJ45 outlet as data
+-- on none counts as power, an RJ45 outlet as data, a sensor box as sensor
 local function boxes_shown()
 	local d, f, out, ran = doc(), E.el_filter(), {}, {}
 	for id in pairs(E.elec_derived().runs) do
@@ -262,7 +263,8 @@ local function boxes_shown()
 		if f == 0 then
 			out[b.id] = true
 		elseif not ran[b.id] then
-			out[b.id] = f == (b.ints.role == R.outlet and b.ints.outlet == 1 and -2 or -1)
+			out[b.id] = f == (b.ints.role == R.outlet and b.ints.outlet == 1 and -2 or
+					b.ints.role == R.sensor and -3 or -1)
 		end
 	end
 	return out
@@ -271,8 +273,7 @@ end
 -- (own: under its board's heading, its building not said)
 local function circuit_text(c, own)
 	return (own and el.circuit_label or el.circuit_ref)(doc().ents, c) .. ": " .. (c.strs.name ~= "" and c.strs.name or
-			(c.ints.kind == 1 and "data" or "power")) .. " (" ..
-			(c.ints.kind == 1 and "" or c.ints.fuse .. " A, ") ..
+			el.KINDS[c.ints.kind]) .. " (" .. (c.ints.kind ~= 0 and "" or c.ints.fuse .. " A, ") ..
 			el.SECTIONS[c.ints.section] .. ")"
 end
 -- ([FP_PDF_TABLE_GROUPS] the PDF run table's subheadings)
@@ -345,6 +346,8 @@ function E.elec_name(id)
 		t = "equipment connection" .. ((e.strs.code or "") ~= "" and " " .. e.strs.code or "")
 	elseif i.role == R.device then
 		t = "device box"
+	elseif i.role == R.sensor then
+		t = el.sensor_text(i)
 	else
 		t = "junction box"
 	end
@@ -1114,7 +1117,8 @@ local function height_for(role, layout, x, z)
 		[R.board] = st.el_h_board, [R.wall_lamp] = st.el_h_wall_lamp,
 		-- simplified: a thermostat at a switch's height, a cabinet at the
 		-- board's
-		[R.thermostat] = st.el_h_switch, [R.cabinet] = st.el_h_board})[role]
+		[R.thermostat] = st.el_h_switch, [R.cabinet] = st.el_h_board,
+		[R.sensor] = st.el_h_sensor})[role]
 	return h or el.ceiling_at(doc().ents, layout, x, z, geom) - st.el_h_junction
 end
 
@@ -1477,7 +1481,7 @@ E.tools.ebox = {
 				outlet = e.outlet, count = e.outlet == 2 and 1 or e.count, gangs = math.min(e.gangs,
 				el.CONTROLLERS[e.role] and el.CONTROLLERS[e.role].max or e.gangs), size_w = e.size_w,
 				size_h = e.size_h, size_d = e.size_d, mat = e.mat, place = e.place,
-				lamp_sym = LAMP_ROLES[e.role] and e.lamp_sym or 0}, false, b)
+				lamp_sym = LAMP_ROLES[e.role] and e.lamp_sym or 0, sensor = e.sensor, signal = e.signal}, false, b)
 		if ints then
 			-- [FP_LIGHTS_ELEC] A ceiling box put under a lamp links it, and
 			-- goes to its middle; a group's lamps all ([FP_LAMP_BOXES]); a
@@ -1613,7 +1617,7 @@ E.tools.erun = {
 			-- Enter's too
 			-- simplified: the first 6 from the new run's end; a longer loop's
 			-- others deleted by hand first
-			local loop = c.ints.kind == 0 and S.elec.unchecked == 0 and
+			local loop = c.ints.kind ~= 1 and S.elec.unchecked == 0 and
 					el.loop_path(doc().ents, c.id, dr.a, b.id)
 			if loop then
 				local ents, one, buttons = doc().ents, #loop == 1, {}
@@ -2181,6 +2185,17 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			if i.outlet ~= 2 then
 				int_field(sel.id, "Count", "count", i.count)
 			end
+		elseif i.role == R.sensor then
+			dropdown(props, "Senses", el.SENSOR_CHOICES, i.sensor, function(v)
+				set(sel.id, {ints = {sensor = v}})
+			end)
+			-- (a point-to-point one a sensor circuit of its own)
+			dropdown(props, "Signal", el.SIGNAL_CHOICES, i.signal, function(v)
+				set(sel.id, {ints = {signal = v}})
+			end)
+			if i.signal == 3 then
+				int_field(sel.id, "Outputs", "count", i.count)
+			end
 		elseif el.CONTROLLERS[i.role] then
 			-- A controller's outputs: a switch's gangs, a cabinet's
 			-- contactors, a thermostat's one; fewer, the links of those gone
@@ -2265,6 +2280,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 						i.outlet, i.count, i.gangs
 				e.size_w, e.size_h, e.size_d, e.mat = i.size_w, i.size_h, i.size_d, i.mat
 				e.code, e.lamp_sym = sel.strs.code or "", LAMP_ROLES[i.role] and i.lamp_sym or 0
+				e.sensor, e.signal = i.sensor, i.signal
 				e.place = i.wall == 0 and i.place or e.place
 				use_tool("ebox")
 			end)
@@ -2283,7 +2299,12 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			cs[#cs + 1] = {circuit_text(c), c.id}
 		end
 		dropdown(props, "Circuit", cs, i.circuit, function(v)
-			set(sel.id, {ints = {circuit = v}})
+			-- (its own cable the circuit's when not of the new one's kind, as
+			-- the server has them)
+			local k, cb = d.ents[v].ints.kind, i.cable
+			local fits = cb == 0 or (k == 0 and cb <= 4) or (k == 1 and cb == 4) or
+					(k == 2 and cb >= 4)
+			set(sel.id, {ints = {circuit = v, cable = not fits and 0 or nil}})
 		end)
 		local routes = {}
 		for k = 0, 4 do
@@ -2310,17 +2331,24 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		panel.check(props, el.UNCHECKED, i.unchecked == 1, function()
 			set(sel.id, {ints = {unchecked = 1 - i.unchecked}})
 		end)
+		-- ([FP_SENSORS] a data or sensor run's: the signal cables, a 300/500 V
+		-- one on the stretch beside mains, a data run's CAT5E; no cross section)
+		local rc = d.ents[i.circuit]
+		local signal = rc and rc.ints.kind ~= 0
 		local cables = {}
-		for k = 0, 4 do
-			cables[#cables + 1] = {el.CABLES[k], k}
+		for k = signal and 3 or 0, signal and (rc.ints.kind == 1 and 4 or #el.SECTIONS) or 4 do
+			cables[#cables + 1] = {k == 3 and "the circuit's" or signal and el.SECTIONS[k] or
+					el.CABLES[k], k == 3 and 0 or k}
 		end
-		dropdown(props, "Cable", cables, i.cable, function(v)
+		dropdown(props, "Cable", cables, signal and i.cable < 4 and 0 or i.cable, function(v)
 			set(sel.id, {ints = {cable = v}})
 		end)
-		dropdown(props, "Cross section", {{"the circuit's", 0}, {"1.5 mm2", 1},
-				{"2.5 mm2", 2}, {"6.0 mm2", 3}}, i.section, function(v)
-			set(sel.id, {ints = {section = v}})
-		end)
+		if not signal then
+			dropdown(props, "Cross section", {{"the circuit's", 0}, {"1.5 mm2", 1},
+					{"2.5 mm2", 2}, {"6.0 mm2", 3}}, i.section, function(v)
+				set(sel.id, {ints = {section = v}})
+			end)
+		end
 		if r then
 			panel.label(props, string.format("%d mm: %d along, %d up and down",
 					math.floor(r.len + 0.5), math.floor(r.horiz + 0.5),
@@ -2364,6 +2392,12 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 					r.buy_cable) .. (#r.buy < #r.items and #t > 0 and " (" ..
 					table.concat(t, " ") .. ")" or "") .. (r.conduit and not r.conduit_exist and
 					", the conduit" or ""))
+			-- ([FP_SENSORS] a signal cable beside mains, and an analog one's EMC)
+			for _, t2 in ipairs({r.mains or false, r.emc or false}) do
+				if t2 then
+					wrapped(props, t2)
+				end
+			end
 			if r.warn then
 				panel.label(props, r.warn, magic.Color(1, 0.6, 0.4))
 			end
@@ -2429,6 +2463,20 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				dropdown(props, "Symbol", LAMP_SYM_CHOICES, e.lamp_sym, function(v)
 					e.lamp_sym = v
 				end)
+			elseif e.role == R.sensor then
+				dropdown(props, "Senses", el.SENSOR_CHOICES, e.sensor, function(v)
+					e.sensor = v
+				end)
+				dropdown(props, "Signal", el.SIGNAL_CHOICES, e.signal, function(v)
+					e.signal = v
+					refresh_panels()
+				end)
+				if e.signal == 3 then
+					panel.field(props, "Outputs", e.count, function(t)
+						local v = tonumber(t)
+						if v and v >= 1 and v <= 8 then e.count = math.floor(v) end
+					end)
+				end
 			elseif e.role == R.cabinet then
 				panel.field(props, "Contactors", e.gangs, function(t)
 					local v = tonumber(t)
@@ -2788,10 +2836,20 @@ function E.elec_window()
 	panel.field(w, "Name", cur.strs.name, function(t)
 		set(cur.id, {strs = {name = t}})
 	end, 160, true)
-	dropdown(w, "Kind", {{"power", 0}, {"data", 1}}, i.kind, function(v)
-		set(cur.id, {ints = {kind = v, section = v == 1 and 4 or 1,
-				cond = v == 1 and 0 or 7}})
+	dropdown(w, "Kind", {{"power", 0}, {"data", 1}, {"sensor", 2}}, i.kind, function(v)
+		set(cur.id, {ints = {kind = v, section = v == 0 and 1 or v == 1 and 4 or 5,
+				cond = v == 0 and 7 or 0}})
 	end)
+	-- [FP_SENSORS] a sensor circuit's cable
+	if i.kind == 2 then
+		local cs = {}
+		for k = 4, #el.SECTIONS do
+			cs[#cs + 1] = {el.SECTIONS[k], k}
+		end
+		dropdown(w, "Cable", cs, i.section, function(v)
+			set(cur.id, {ints = {section = v}})
+		end)
+	end
 	if i.kind == 0 then
 		local r = panel.row(w)
 		for _, p in ipairs(el.CONDUCTORS) do
@@ -2809,9 +2867,20 @@ function E.elec_window()
 			set(cur.id, {ints = {section = v}})
 		end)
 	end
-	panel.field(w, "Other wires (a, b)", cur.strs.wires, function(t)
-		set(cur.id, {strs = {wires = t}})
-	end, 160, true)
+	-- ([FP_SENSORS] a bus's, its default shown where it names none; a
+	-- point-to-point sensor's line its sensor's, no field; kept only when
+	-- changed, nothing but spaces and commas the default)
+	local p2p = (E.elec_derived().circuits[cur.id] or {}).p2p
+	if not (i.kind == 2 and p2p) then
+		local shown = i.kind == 2 and cur.strs.wires == "" and el.SENSOR_BUS or cur.strs.wires
+		panel.field(w, i.kind == 2 and "Bus conductors" or "Other wires (a, b)", shown,
+				function(t)
+			t = t:find("[^%s,]") and t or ""
+			if t ~= shown and t ~= cur.strs.wires then
+				set(cur.id, {strs = {wires = t}})
+			end
+		end, 160, true)
+	end
 	panel.check(w, "Runs in conduit", i.conduit == 1, function()
 		set(cur.id, {ints = {conduit = 1 - i.conduit}})
 	end)
@@ -2906,7 +2975,8 @@ function E.elec_view_panel(w)
 	-- (the dropdown is the way to step through them, a printout each)
 	-- ([FP_MULTI_BOARD] a gone circuit's filter shown as all; with one
 	-- board one kept by its id shown by its number)
-	local cs = {{"all", E.el_filter() == 0 and st.el_circuit or 0}, {"power", -1}, {"data", -2}}
+	local cs = {{"all", E.el_filter() == 0 and st.el_circuit or 0}, {"power", -1}, {"data", -2},
+		{"sensor", -3}}
 	-- ([FP_MULTI_BOARD] with more boards each circuit by its id)
 	local many = #boards() > 1
 	for _, c in ipairs(circuits()) do
@@ -3339,6 +3409,12 @@ local function symbol(seg, b, kinds, fill, h)
 		seg(-0.4, 0.6, -0.4, 1.8, nil, on)
 		seg(-0.4, 1.2, 0.4, 1.8, nil, on)
 		seg(-0.4, 1.2, 0.4, 0.6, nil, on)
+	elseif role == R.sensor then
+		-- [FP_SENSORS] A sensor: an instrument's bubble with its kind's
+		-- letters (el.SENSOR_CODES), the caller's to draw as a code's
+		local oz = i.wall ~= 0 and 1.2 or 0
+		disc(0, oz, 1, 16)
+		return {text = el.SENSOR_CODES[i.sensor or 0], u = 0, v = oz, em = 0.9, col = on}
 	else
 		-- A junction box: a small circle (the user: "instead of a circle
 		-- with something inside")
@@ -5403,10 +5479,14 @@ local function build_lines(y)
 			local seen, rows, codes = {}, {}, {}
 			for _, b in ipairs(here_boxes) do
 				local i = shown[b.id] and b.e.ints or {}
-				local code = i.role == R.equipment and b.e.strs.code or ""
+				-- ([FP_SENSORS] a sensor's letters with its kind's name)
+				local sensor = i.role == R.sensor
+				local code = i.role == R.equipment and b.e.strs.code or
+						sensor and el.SENSOR_CODES[i.sensor] or ""
 				if code ~= "" then
 					codes[code] = codes[code] or {}
-					codes[code][b.e.strs.name ~= "" and b.e.strs.name or "equipment"] = true
+					codes[code][sensor and el.SENSORS[i.sensor] .. " sensor" or
+							b.e.strs.name ~= "" and b.e.strs.name or "equipment"] = true
 				end
 				-- ([FP_MULTI_OUTLET_SYMBOLS] an outlet's each count, a two-gang
 				-- switch box drawn as one its own; an equipment box with a code

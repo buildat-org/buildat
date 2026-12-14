@@ -30,12 +30,52 @@ local M = {}
 
 -- (a wall lamp box a ceiling box on a wall: [FP_SYMBOLS_LAMPS_3PH])
 M.ROLE = {junction = 0, switch = 1, outlet = 2, device = 3, ceiling = 4,
-	equipment = 5, board = 6, thermostat = 7, cabinet = 8, wall_lamp = 9}
+	equipment = 5, board = 6, thermostat = 7, cabinet = 8, wall_lamp = 9, sensor = 10}
 M.ROLE_NAMES = {[0] = "Junction box", "Switch box", "Outlet box",
 	"Device box", "Ceiling box", "Equipment", "Board", "Thermostat box",
-	"Automation cabinet", "Wall lamp box"}
+	"Automation cabinet", "Wall lamp box", "Sensor box"}
 -- An outlet box's kinds (its `outlet`): a 3-phase one's 5 pins L1 L2 L3 N PE
 M.OUTLETS = {[0] = "Schuko", "RJ45", "3-phase"}
+-- [FP_SENSORS] A sensor box's kinds (its `sensor`) and the letters its
+-- symbol has (an instrument bubble's: RH relative humidity, M a magnetic
+-- door contact)
+M.SENSORS = {[0] = "temperature", "humidity", "presence", "door contact", "other"}
+M.SENSOR_CODES = {[0] = "T", "RH", "P", "M", "S"}
+-- A circuit's kinds
+M.KINDS = {[0] = "power", "data", "sensor"}
+-- Its signal (its `signal`): on the sensor bus (its circuit's
+-- conductors), else point-to-point, a cable of its own to the cabinet:
+-- resistive (an NTC's two wires), a 4-20 mA loop's two, or a 24 V
+-- supply and `count` voltage outputs
+M.SIGNALS = {[0] = "bus", "resistive (NTC)", "4-20 mA", "voltage"}
+M.SENSOR_CHOICES, M.SIGNAL_CHOICES = {}, {}
+for k = 0, #M.SENSORS do
+	M.SENSOR_CHOICES[k + 1] = {M.SENSORS[k], k}
+end
+for k = 0, #M.SIGNALS do
+	M.SIGNAL_CHOICES[k + 1] = {M.SIGNALS[k], k}
+end
+-- A point-to-point sensor's conductors (a bus sensor's none: its bus's)
+function M.sensor_wires(i)
+	if i.signal == 1 then
+		return {"R1", "R2"}
+	elseif i.signal == 2 then
+		return {"+24V", "4-20mA"}
+	elseif i.signal == 3 then
+		local w = {"GND", "24V"}
+		for k = 1, i.count do
+			w[#w + 1] = "OUT" .. k
+		end
+		return w
+	end
+end
+-- What a sensor is, as the listing and the PDF say it: "temperature
+-- sensor, 4-20 mA, 2 wires"
+function M.sensor_text(i)
+	local w = M.sensor_wires(i)
+	return M.SENSORS[i.sensor] .. " sensor, " .. M.SIGNALS[i.signal] ..
+			(i.signal == 3 and " x" .. i.count or "") .. (w and ", " .. #w .. " wires" or "")
+end
 
 -- **The controllers**: the roles whose outputs switch loads, an output's
 -- loads its list controls<n>. outputs, their count (nil: the box's gangs,
@@ -66,7 +106,30 @@ end
 -- intermediates; parallel, any output closes the loads; series, all must,
 -- in the group's order
 M.MODES = {"2-way", "parallel", "series"}
-M.SECTIONS = {"1.5 mm2", "2.5 mm2", "6.0 mm2", "CAT5E"}
+-- ([FP_SENSORS] 4 to 13 a sensor circuit's cable (a run's own too), CAT5E
+-- a data circuit's; 7 to 12 instrumentation cable insulated for mains,
+-- 300/500 V, by pairs)
+M.SECTIONS = {"1.5 mm2", "2.5 mm2", "6.0 mm2", "CAT5E", "J-Y(St)Y 2x2x0.8",
+	"alarm 4x0.22+2x0.5", "300/500 V 1x2x0.75", "300/500 V 2x2x0.75",
+	"300/500 V 4x2x0.75", "300/500 V 1x2x0.75 screened",
+	"300/500 V 2x2x0.75 screened", "300/500 V 4x2x0.75 screened",
+	"KNX bus cable (4 kV sheath, EN 50090)"}
+-- [FP_SENSORS] Beside mains (SFS 6000-5-52 528.1, SELV/PELV 414.4) a
+-- signal cable is insulated for it (rated: in a conduit and, its
+-- terminals apart from the mains ones, in a box); a KNX cable's 4 kV
+-- sheath in a conduit only (spliced in a box it separates nothing).
+-- CAT5E, J-Y(St)Y and the alarm cable are telecom cables: neither.
+-- screened: against interference only (EMC), a foil not a protective
+-- screen
+local RATED = {[7] = true, [8] = true, [9] = true, [10] = true, [11] = true, [12] = true}
+local SCREENED = {[5] = true, [10] = true, [11] = true, [12] = true, [13] = true}
+-- [FP_SENSORS] A sensor bus's conductors where its circuit names none:
+-- the supply and an RS-485 pair, daisy-chained and branched between the
+-- sensor boxes (a 2x2 twisted pair cable carries them, CAT5E too)
+M.SENSOR_BUS = "GND,24V,RS485A,RS485B"
+-- The conductors each sensor cable has (CAT5E's four pairs)
+local CORES = {[4] = 8, [5] = 4, [6] = 6, [7] = 2, [8] = 4, [9] = 8, [10] = 2, [11] = 4,
+	[12] = 8, [13] = 4}
 -- As a cable's name has them
 local SECTION_MM = {"1.5", "2.5", "6"}
 M.ROUTES = {[0] = "in the wall's cavity", "in the floor's cavity",
@@ -501,7 +564,7 @@ end
 -- says, the box, run or circuit it is about, its kind. The kinds, in the
 -- order the list has them:
 M.WARN_KINDS = {"circuit_runs", "circuit_board", "box_circuit", "data_power",
-	"phase3", "data_open", "data_mixed", "gang_nothing", "switch_circuit", "switch_other",
+	"phase3", "data_open", "data_mixed", "sensor_line", "gang_nothing", "switch_circuit", "switch_other",
 	"pole", "run_board", "section", "conduit_full", "exist_stale", "exist_cable",
 	"signal_name", "box_label"}
 -- [FP_EL_UNCHECKED] A run's or a box's checkbox (and the Run tool's): none
@@ -706,7 +769,7 @@ local function power_circuit(ents, c, runs, groups, out)
 		warn(out, "circuit_board", c.id, "Circuit " .. M.circuit_ref(ents, c) ..
 				": no run reaches the board")
 	end
-	local data = {}
+	local data, through = {}, {}
 	for _, r in ipairs(runs) do
 		if depth[r.ints.a] == nil and r.ints.unchecked ~= 1 then
 			out.runs[r.id].warn = "not connected to the board"
@@ -721,6 +784,14 @@ local function power_circuit(ents, c, runs, groups, out)
 				data[x] = true
 				warn(out, "data_power", x, M.box_name(ents, x) ..
 						": a data outlet on power circuit " .. M.circuit_ref(ents, c), c.id)
+			end
+			-- [FP_SENSORS] A sensor box fed by a power circuit is its supply
+			-- (its data by wifi, or a bus or data circuit's); the circuit
+			-- going on from it to another box is mains passing through
+			through[x] = (through[x] or 0) + (i.role == M.ROLE.sensor and 1 or 0)
+			if through[x] == 2 then
+				warn(out, "data_power", x, M.box_name(ents, x) .. ": power circuit " ..
+						M.circuit_ref(ents, c) .. " passes through a sensor box", c.id)
 			end
 			-- [FP_SYMBOLS_LAMPS_3PH] A 3-phase outlet's L1 L2 L3 N PE
 			if i.role == M.ROLE.outlet and i.outlet == 2 and not data[x] then
@@ -798,9 +869,11 @@ local function power_circuit(ents, c, runs, groups, out)
 			end
 		end
 	end
+	-- ([FP_SENSORS] a sensor box fed by a power circuit an unswitched load:
+	-- its supply; not is_load, which a switch or a lamp links to)
 	local loads = {}
 	for v in pairs(depth) do
-		if is_load(ents[v]) then
+		if is_load(ents[v]) or ents[v].ints.role == M.ROLE.sensor then
 			loads[#loads + 1] = v
 		end
 	end
@@ -997,7 +1070,11 @@ end
 -- cables. Second, their outer diameters, mm ([FP_CONDUIT_AUTO_SIZE]):
 -- a sheathed cable's by its cores and section, the nearest larger entry
 -- (an MCMK's concentric earth a core), the largest if none; a data cable
--- (CAT5E/CAT6 U/UTP) 5.5 mm
+-- (CAT5E/CAT6 U/UTP) 5.5 mm; [FP_SENSORS] a bus cable (J-Y(St)Y
+-- 2x2x0.8) 5.0 mm, an alarm cable (4x0.22+2x0.5) 5.0 mm, a 300/500 V
+-- instrumentation cable of 1, 2 or 4 pairs 6.0, 7.5 or 9.5 mm, 0.5 mm
+-- more screened, a KNX bus cable 5.5 mm (simplified: picks, a product's
+-- may differ by a mm)
 -- simplified: one product line's sizes (H07V-U/R wires, MMJ cables, an
 -- MCMK taken as the MMJ of its cores); another's differ by a millimetre
 -- or so; the upgrade a per-plan table
@@ -1020,8 +1097,8 @@ local function cables(kind, n_pe, n, section)
 	if n == 0 then
 		return "none", {}
 	end
-	if kind == 4 then
-		return "CAT5E", {5.5}
+	if kind >= 4 then
+		return M.SECTIONS[kind], {({5.5, 5.0, 5.0, 6.0, 7.5, 9.5, 6.5, 8.0, 10.0, 5.5})[kind - 3]}
 	elseif kind == 1 then
 		local d = {}
 		for i = 1, n do
@@ -1259,14 +1336,43 @@ function M.derive(ents, geom)
 		table.insert(by_circuit[r.ints.circuit], r)
 	end
 	local groups = control_groups(ents)
+	local short = {}
 	for _, cid in ipairs(cids) do
 		local c = ents[cid]
-		if c.ints.kind == 1 then
-			local wires = c.strs.wires ~= "" and c.strs.wires or "data"
+		-- ([FP_SENSORS] a sensor circuit's line as a data circuit's cable,
+		-- branching as power's)
+		if c.ints.kind ~= 0 then
+			-- [FP_SENSORS] Its sensor boxes (of its checked runs); a
+			-- point-to-point one's (the lowest id's) conductors the line's
+			local sensors, seen, p2p = {}, {}, nil
+			for _, r in ipairs(c.ints.kind == 2 and by_circuit[cid] or {}) do
+				for _, x in ipairs(r.ints.unchecked ~= 1 and {r.ints.a, r.ints.b} or {}) do
+					if ents[x].ints.role == M.ROLE.sensor and not seen[x] then
+						seen[x], sensors[#sensors + 1] = true, x
+					end
+				end
+			end
+			table.sort(sensors)
+			for _, x in ipairs(sensors) do
+				p2p = p2p or ents[x].ints.signal ~= 0 and x or nil
+			end
+			-- (its own names; none but spaces and commas none)
+			local own = c.strs.wires:find("[^%s,]") and c.strs.wires
+			local wires = own or c.ints.kind == 1 and "data" or
+					p2p and table.concat(M.sensor_wires(ents[p2p].ints), ",") or M.SENSOR_BUS
+			out.circuits[cid].p2p = p2p
+			-- (an analog one's: EMC, below)
+			local analog = p2p and ents[p2p].ints.signal ~= 2
 			-- (of its checked runs, as the server's rules: [FP_EL_UNCHECKED])
 			local at, boxes, n = {}, 0, 0
 			for _, r in ipairs(by_circuit[cid]) do
-				out.runs[r.id].items = {{name = wires, n = 1}}
+				-- (a sensor bus's each conductor, a data cable's label one)
+				local items = {}
+				for w in (c.ints.kind == 1 and wires or wires .. ","):gmatch(
+						c.ints.kind == 1 and ".+" or "%s*([^,]-)%s*,") do
+					items[#items + 1] = w ~= "" and {name = w, n = 1} or nil
+				end
+				out.runs[r.id].items, out.runs[r.id].analog = items, analog
 				local ends = r.ints.unchecked ~= 1 and {r.ints.a, r.ints.b} or {}
 				n = n + (#ends > 0 and 1 or 0)
 				for _, x in ipairs(ends) do
@@ -1280,16 +1386,53 @@ function M.derive(ents, geom)
 			-- [FP_DATA_THROUGH] A chain the server lets stand while it is
 			-- drawn: an end at a junction box (the marker there), or pieces
 			-- (no loops: boxes - runs of them)
-			local function open(id, text)
-				warn(out, "data_open", id, "Circuit " .. M.circuit_ref(ents, c) .. ": " .. text,
-						cid)
+			local function open(id, text, kind)
+				warn(out, kind or "data_open", id, "Circuit " .. M.circuit_ref(ents, c) ..
+						": " .. text, cid)
 				table.insert(out.circuits[cid].warn, text)
 			end
-			for x, k in pairs(at) do
+			-- [FP_SENSORS] A sensor line reaches an automation cabinet or its
+			-- board (a point-to-point one a thermostat too: a floor sensor's)
+			local function home(x)
+				local role = ents[x].ints.role
+				return role == M.ROLE.cabinet or x == c.ints.board or
+						p2p and role == M.ROLE.thermostat
+			end
+			local reached = false
+			for x in pairs(c.ints.kind == 2 and at or {}) do
+				reached = reached or home(x)
+			end
+			if c.ints.kind == 2 and n > 0 and not reached then
+				open(cid, "no run reaches an automation cabinet or its board",
+						"circuit_board")
+			end
+			-- A point-to-point sensor's cable its own, from it to its home
+			-- (once: the line going on from it, else other sensors on it, else
+			-- its far end elsewhere)
+			local t = {}
+			for k, x in ipairs(p2p and sensors or {}) do
+				t[k] = M.box_name(ents, x)
+			end
+			if p2p and (at[p2p] or 0) > 1 then
+				open(p2p, "the line goes on from " .. M.box_name(ents, p2p) ..
+						", a point-to-point sensor", "sensor_line")
+			elseif #t > 1 then
+				open(p2p, "sensors " .. table.concat(t, ", ") ..
+						" share the cable of a point-to-point sensor", "sensor_line")
+			end
+			for x, k in pairs(p2p and #t < 2 and (at[p2p] or 0) < 2 and at or {}) do
+				if k == 1 and x ~= p2p and not home(x) then
+					open(x, "the line of point-to-point sensor " .. M.box_name(ents, p2p) ..
+							" ends at " .. M.box_name(ents, x) .. ", not at a cabinet or its board",
+							"sensor_line")
+				end
+			end
+			for x, k in pairs(not p2p and at or {}) do
 				if k == 1 and ents[x].ints.role == M.ROLE.junction and
 						ents[x].ints.unchecked ~= 1 then
 					open(x, "the cable ends at " .. M.box_name(ents, x) ..
-							", not at an RJ45 outlet")
+							(c.ints.kind == 1 and ", not at an RJ45 outlet" or
+							", not at a sensor box"))
 				end
 			end
 			if boxes - n > 1 then
@@ -1312,8 +1455,10 @@ function M.derive(ents, geom)
 			o.conduit = i.conduit == 1 or i.conduit == 0 and c.ints.conduit == 1 or
 					i.exist_conduit == 1
 			o.conduit_d = 0
-			local sec = c.ints.kind == 1 and 4 or i.section > 0 and i.section or
-					c.ints.section
+			-- ([FP_SENSORS] a data or sensor run's cable the circuit's, or its
+			-- own signal cable: a 300/500 V one on a stretch beside mains)
+			local sec = c.ints.kind ~= 0 and (i.cable >= 4 and i.cable or c.ints.section) or
+					i.section > 0 and i.section or c.ints.section
 			o.section = M.SECTIONS[sec]
 			local max = c.ints.kind == 0 and M.SECTION_FUSE[sec]
 			if max and c.ints.fuse > max then
@@ -1321,10 +1466,20 @@ function M.derive(ents, geom)
 						" is too small for a " .. c.ints.fuse .. " A fuse (" .. max ..
 						" A at most)")
 			end
-			local kind = i.cable > 0 and i.cable or c.ints.kind == 1 and 4 or
+			local kind = c.ints.kind ~= 0 and sec or i.cable > 0 and i.cable or
 					o.conduit and 1 or 2
 			o.cable, o.ods = cables(kind, n_pe, n, sec)
 			o.kind, o.sec = kind, sec
+			-- [FP_SENSORS] its cable's conductors enough (once a circuit and
+			-- cable)
+			local key = cid .. ":" .. kind
+			if c.ints.kind == 2 and n > (CORES[kind] or 99) and not short[key] then
+				short[key] = true
+				local t = n .. " conductors, a " .. o.section .. " has " .. CORES[kind]
+				warn(out, "sensor_line", cid, "Circuit " .. M.circuit_ref(ents, c) .. ": " ..
+						t, cid)
+				table.insert(out.circuits[cid].warn, t)
+			end
 		end
 	end
 	-- [FP_CONDUIT_AUTO_SIZE] **A conduit's size**: runs of the same two
@@ -1577,7 +1732,8 @@ function M.derive(ents, geom)
 	end
 	-- The boxes and switches the warnings are about: a box with no run, a
 	-- gang with no load, a switch off its loads' circuit (on another one's
-	-- or on none), a junction box of power and data both (kept apart)
+	-- or on none), a junction box of power and data or sensor lines both
+	-- (kept apart)
 	-- [FP_BOX_LABEL_UNIQUE] and a label two checked boxes have, anywhere
 	-- in the plan (labels compared as typed)
 	local ran, labelled = {}, {}
@@ -1609,14 +1765,67 @@ function M.derive(ents, geom)
 					" boxes: " .. table.concat(names, ", "), table.concat(ids, ","))
 		end
 	end
+	-- [FP_SENSORS] **A signal cable beside mains** (SFS 6000-5-52 528.1,
+	-- SELV/PELV 414.4): in a conduit with a checked power run, a 300/500 V
+	-- cable or a KNX one (its 4 kV sheath); at a junction box one reaches,
+	-- a 300/500 V one, on terminals of its own (spliced there a sheath or
+	-- a foil separates nothing); else warned, a conduit at a run of it, a
+	-- box once. Allowed, said on the run (mains, its notes between "; ");
+	-- and at a sensor box fed by mains (its supply; a board's, a cabinet's
+	-- and a thermostat's terminals apart) its terminals noted. An analog
+	-- sensor's line without an EMC screen there noted (emc), no warning.
+	local NOTE_TUBE = "beside mains in a conduit: "
+	local LAW, APART = " (SFS 6000-5-52 528.1)", "separate terminals / partition from the mains ones"
+	local mains, unsafe, said = {}, {}, {}
+	for id, o in pairs(out.runs) do
+		local r = ents[id].ints
+		if o.conduit then
+			mains[o.tube] = mains[o.tube] or r.unchecked ~= 1 and ents[r.circuit].ints.kind == 0
+		end
+	end
+	for _, id in ipairs(rids) do
+		local o, r = out.runs[id], ents[id].ints
+		local kind, box, fed = ents[r.circuit].ints.kind, false, false
+		for _, x in ipairs({r.a, r.b}) do
+			local role = ents[x].ints.role
+			if ran[x][0] and role == M.ROLE.junction then
+				box = true
+				unsafe[x] = kind ~= 0 and r.unchecked ~= 1 and not RATED[o.kind] and
+						(unsafe[x] == 1 and 1 or kind) or unsafe[x]
+			end
+			fed = fed or ran[x][0] and role == M.ROLE.sensor
+		end
+		local tube = o.conduit and mains[o.tube]
+		if kind ~= 0 and r.unchecked ~= 1 and (tube or box or fed) then
+			local notes = {}
+			if tube and (RATED[o.kind] or o.kind == 13) then
+				notes[1] = NOTE_TUBE .. (RATED[o.kind] and "300/500 V insulation" .. LAW or
+						"KNX 4 kV sheath (EN 50090)")
+			elseif tube and not said[o.tube] then
+				said[o.tube] = true
+				warn(out, "data_mixed", id, run_name(ents, ents[id], ents[r.circuit]) ..
+						": power and " .. (kind == 1 and "data" or "sensor lines") ..
+						" in one conduit")
+			end
+			if box and RATED[o.kind] then
+				notes[#notes + 1] = "beside mains in a junction box: 300/500 V insulation, " ..
+						APART .. LAW
+			end
+			if fed then
+				notes[#notes + 1] = "at a sensor box fed by mains: " .. APART
+			end
+			o.mains = #notes > 0 and table.concat(notes, "; ") or nil
+			o.emc = o.analog and not SCREENED[o.kind] and "EMC: an analog signal beside " ..
+					"mains, unscreened: keep it apart or screen it" or nil
+		end
+	end
 	for id, e in pairs(ents) do
 		if e.type == "ebox" and e.ints.role ~= M.ROLE.board and not ran[id] then
 			warn(out, "box_circuit", id, M.box_name(ents, id) .. ": on no circuit")
 		end
-		if e.type == "ebox" and e.ints.role == M.ROLE.junction and ran[id] and
-				ran[id][0] and ran[id][1] then
-			warn(out, "data_mixed", id, M.box_name(ents, id) ..
-					": power and data in one box")
+		if unsafe[id] then
+			warn(out, "data_mixed", id, M.box_name(ents, id) .. ": power and " ..
+					(unsafe[id] == 1 and "data" or "sensor lines") .. " in one box")
 		end
 		local k = e.type == "ebox" and M.CONTROLLERS[e.ints.role]
 		for g = 1, k and not k.spares and M.outputs(e) or 0 do
@@ -1674,8 +1883,8 @@ end
 -- **The listing**: what to buy, as rows {kind, item, qty, unit, notes},
 -- notes the circuits a line is for. The board; the boxes by role and
 -- mounting; the inserts (outlets by kind and count a box, switches by
--- their gangs' kinds, equipment connections by label); each cable; ML
--- wire by section and colour; conduit by diameter. A
+-- their gangs' kinds, equipment connections by label, sensors by kind);
+-- each cable; ML wire by section and colour; conduit by diameter. A
 -- run's cable is its length, the slack at both ends and the waste on
 -- top, a conduit's its length and the waste; each line's metres rounded
 -- up.
@@ -1687,7 +1896,7 @@ end
 local COLOURS = {PE = "yellow-green", N = "blue", L1 = "brown", L2 = "black",
 	L3 = "grey"}
 local KINDS = {"Board", "Box", "Outlet", "Switch", "Control", "Equipment",
-	"Cable", "ML wire", "Conduit"}
+	"Sensor", "Cable", "ML wire", "Conduit"}
 
 -- An outlet box's insert, its kind and count: "Schuko x2" (and the PDF's
 -- box table's)
@@ -1700,17 +1909,19 @@ function M.listing(ents, geom, der)
 	local st = settings(ents)
 	local slack, waste = st.el_slack or 300, (st.el_waste or 10) / 100
 	local lines = {}
-	local function add(kind, item, qty, unit, cs)
+	-- ([FP_SENSORS] note: a run's beside mains, its notes after the circuits)
+	local function add(kind, item, qty, unit, cs, note)
 		local key = kind .. "\0" .. item
 		local l = lines[key]
 		if not l then
-			l = {kind = kind, item = item, qty = 0, unit = unit, cs = {}}
+			l = {kind = kind, item = item, qty = 0, unit = unit, cs = {}, notes = {}}
 			lines[key] = l
 		end
 		l.qty = l.qty + qty
 		for c in pairs(cs) do
 			l.cs[c] = true
 		end
+		l.notes[note or ""] = note
 	end
 	-- Each box's circuits, by its runs
 	local box_cs = {}
@@ -1750,6 +1961,8 @@ function M.listing(ents, geom, der)
 			elseif i.role == M.ROLE.equipment then
 				add("Equipment", "connection " .. (b.strs.name ~= "" and "'" ..
 						b.strs.name .. "'" or "(no label)"), 1, "pcs", cs)
+			elseif i.role == M.ROLE.sensor then
+				add("Sensor", M.sensor_text(i), 1, "pcs", cs)
 			end
 		end
 	end
@@ -1769,7 +1982,7 @@ function M.listing(ents, geom, der)
 					add("ML wire", "ML " .. r.section .. " " .. col, mm * it.n, "m", cs)
 				end
 			elseif part ~= "none" then
-				add("Cable", part, mm, "m", cs)
+				add("Cable", part, mm, "m", cs, r.mains)
 			end
 		end
 		-- Each conduit (derive's tube) once; one there already is not bought
@@ -1792,10 +2005,15 @@ function M.listing(ents, geom, der)
 			cs[#cs + 1] = c
 		end
 		table.sort(cs, by_label)
+		local ns = {}
+		for n in pairs(l.notes) do
+			ns[#ns + 1] = n
+		end
+		table.sort(ns)
 		rows[#rows + 1] = {kind = l.kind, item = l.item, key = key, unit = l.unit,
 				qty = l.unit == "m" and math.ceil(l.qty / 1000 - 1e-6) or l.qty,
-				notes = #cs > 0 and (#cs > 1 and "circuits " or "circuit ") ..
-				table.concat(cs, ", ") or ""}
+				notes = (#cs > 0 and (#cs > 1 and "circuits " or "circuit ") ..
+				table.concat(cs, ", ") or "") .. (#ns > 0 and "; " .. table.concat(ns, "; ") or "")}
 	end
 	table.sort(rows, function(x, y)
 		if x.kind ~= y.kind then

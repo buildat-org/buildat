@@ -643,6 +643,33 @@ struct Plan
 			if(m_ents[id].type == "instance" && group_of(id) > 0)
 				to_check.insert(group_of(id));
 		}
+		// [FP_SENSORS] A run's own cable of its circuit's kind, checked only
+		// where it changed (a new run, its cable or circuit, its circuit's
+		// kind): an older plan's data run in ML still edits
+		for(int32_t id : to_check){
+			const Entity &e = m_ents[id];
+			auto old = journal.find(id);
+			const bool was = old != journal.end() && old->second.first;
+			if(e.type == "erun" && (!was ||
+					old->second.second.ints.at("cable") != e.ints.at("cable") ||
+					old->second.second.ints.at("circuit") != e.ints.at("circuit"))){
+				ss_ err = run_cable_error(e);
+				if(!err.empty())
+					return rollback(err);
+			}
+			if(e.type != "circuit" || !was ||
+					old->second.second.ints.at("kind") == e.ints.at("kind"))
+				continue;
+			m_check_work += m_ents.size();
+			if(m_check_work > MAX_CHECK_WORK)
+				return rollback(too_much);
+			for(auto &pair : m_ents){
+				ss_ err = pair.second.type == "erun" &&
+						pair.second.ints.at("circuit") == id ? run_cable_error(pair.second) : "";
+				if(!err.empty())
+					return rollback(err);
+			}
+		}
 		if(m_check_work > MAX_CHECK_WORK)
 			return rollback(too_much);
 		for(int32_t id : to_check){
@@ -941,8 +968,11 @@ struct Plan
 			const Entity &board = m_ents[e.ints.at("board")];
 			if(board.ints.at("role") != EB_BOARD)
 				return "A circuit's board must be a board";
-			if((e.ints.at("kind") == 1) != (e.ints.at("section") == 4))
-				return "A data circuit is CAT5E, and only a data circuit";
+			// ([FP_SENSORS] a sensor circuit's a signal cable, 4 to 13)
+			const int32_t kind = e.ints.at("kind"), sec = e.ints.at("section");
+			if(kind == 0 ? sec > 3 : kind == 1 ? sec != 4 : sec < 4)
+				return "A power circuit is 1.5 to 6.0 mm2, a data circuit "
+						"CAT5E, a sensor circuit a signal cable";
 			// ([FP_MULTI_BOARD] moved onto a board it feeds, or one feeding it)
 			for(auto &pair : m_ents){
 				const Entity &o = pair.second;
@@ -1158,6 +1188,19 @@ struct Plan
 	{
 		auto it = m_ents.find(b.ints.at("layout"));
 		return it == m_ents.end() ? "" : it->second.strs.at("group");
+	}
+	// [FP_SENSORS] A run's own cable as its circuit's kind has them (0 the
+	// circuit's): a power run's ML, MMJ, MCMK or CAT5E (1-4), a data run's
+	// CAT5E, a sensor run's signal cables (4-13)
+	ss_ run_cable_error(const Entity &r)
+	{
+		const Entity &c = m_ents[r.ints.at("circuit")];
+		const int32_t kind = c.ints.at("kind"), cable = r.ints.at("cable");
+		if(cable == 0 || (kind == 0 ? cable <= 4 : kind == 1 ? cable == 4 : cable >= 4))
+			return "";
+		return "Run "+itos(r.id)+" of circuit "+itos(c.ints.at("number"))+
+				": a run's own cable is its circuit's kind's: a power run's 1-4, "
+				"a data run's CAT5E, a sensor run's a signal cable (4-13)";
 	}
 	// Whether a board's supply chain (its circuit's board's, ...) comes
 	// back to it
@@ -1421,6 +1464,11 @@ struct Plan
 	// through junction boxes. Drawn a run at a time, a chain may stand
 	// open (an end at a junction box, or in pieces), which the client
 	// warns of; refused is what no later run can make right.
+	// [FP_SENSORS] A sensor box an RJ45 end of a data circuit too. A
+	// sensor circuit's a tree as power's (a bus daisy-chained and branched
+	// from an automation cabinet, or its board), through the boxes a
+	// sensor line goes in: junction, sensor and data boxes, its board, a
+	// cabinet or a thermostat (a floor sensor's).
 	ss_ check_circuit(int32_t id)
 	{
 		auto done = m_circuits_checked.find(id);
@@ -1467,6 +1515,18 @@ struct Plan
 						" would make a loop: a circuit's runs are a tree";
 			up[a] = b;
 		}
+		if(c.ints.at("kind") == 2){
+			for(auto &pair : runs_at){
+				const Entity &x = m_ents[pair.first];
+				const int32_t r = x.ints.at("role");
+				if(x.ints.at("unchecked") == 0 && r != EB_JUNCTION && r != EB_SENSOR &&
+						r != EB_BOARD && r != EB_CABINET && r != EB_THERMOSTAT &&
+						!(r == EB_OUTLET && x.ints.at("outlet") == 1))
+					return "A sensor circuit goes through junction, sensor and data "
+							"boxes, a board, a cabinet or a thermostat";
+			}
+			return "";
+		}
 		if(!data)
 			return "";
 		int rj45 = 0;
@@ -1474,8 +1534,10 @@ struct Plan
 			const Entity &x = m_ents[pair.first];
 			if(x.ints.at("unchecked") == 1)
 				continue;
+			// ([FP_SENSORS] a sensor box's RJ45 an end too)
 			bool junction = x.ints.at("role") == EB_JUNCTION,
-					rj = x.ints.at("role") == EB_OUTLET && x.ints.at("outlet") == 1;
+					rj = (x.ints.at("role") == EB_OUTLET && x.ints.at("outlet") == 1) ||
+					x.ints.at("role") == EB_SENSOR;
 			if(pair.second > 2)
 				return "A data circuit is one cable: no branches";
 			if(pair.second == 2 && !junction)

@@ -2762,7 +2762,8 @@ local function table_rows()
 			({[0] = "ceiling", "attic", "crawl space"})[i.place or 0] or "ceiling",
 			i.surface == 1 and "surface" or "flush",
 			ins[x.id] or i.role == el.ROLE.outlet and el.outlet_text(i) or
-			i.role == el.ROLE.equipment and "connection" or "", at and at.cell or "",
+			i.role == el.ROLE.equipment and "connection" or
+			i.role == el.ROLE.sensor and el.sensor_text(i) or "", at and at.cell or "",
 			i.exist == 1 and "existing" or "new"})
 	end
 	rows[#rows + 1] = {gap = true}
@@ -2818,7 +2819,10 @@ local function table_rows()
 		end
 		local a, b = r.e.ints.a, r.e.ints.b
 		row(RUN_COLS, {box_text(a, true), at_text(a), box_text(b, true), at_text(b),
-			r.r.cable or "", el.items_short(r.r.items, der),
+			-- ([FP_SENSORS] a signal cable beside mains: why it may be, the
+			-- standard's reference left to the listing)
+			(r.r.cable or "") .. (r.r.mains and ", " .. (r.r.mains:gsub(" %(SFS[^)]*%)", "")) or ""),
+			el.items_short(r.r.items, der),
 			string.format("%.1f m", r.r.len / 1000), conduit_text(r.r, r.e.ints.conduit_d),
 			exist_text(r.r)})
 	end
