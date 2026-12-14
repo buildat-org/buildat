@@ -2,7 +2,7 @@
 <!-- [ANDROID_TWA_RUN] The browser helper's LauncherActivity opens the start
 URL (build.gradle's startUrl) in Chrome, full screen. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-	<application android:label="Buildat" android:icon="@drawable/icon"
+	<application android:label="${appLabel}" android:icon="@drawable/icon"
 			android:allowBackup="false"
 			android:manageSpaceActivity="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity">
 		<!-- The app's storage settings open the site's data in Chrome;

@@ -4,6 +4,7 @@
 //   ./gradlew assembleRelease [-PstartUrl=http://localhost:PORT/]
 // Signed by the debug key; -Punsigned for an unsigned one, which CI signs
 // with the release key outside Gradle (android/README.txt).
+// -Ptest: org.buildat.client.test, labelled "Buildat test".
 plugins {
 	id 'com.android.application' version '9.5.3'
 }
@@ -27,7 +28,14 @@ android {
 		versionCode = v[0] * 1000000 + v[1] * 1000 + v[2]
 		versionName = v.join('.')
 		manifestPlaceholders = [startUrl:
-				findProperty('startUrl') ?: 'https://play.buildat.org/']
+				findProperty('startUrl') ?: 'https://play.buildat.org/',
+				appLabel: project.hasProperty('test') ? 'Buildat test' : 'Buildat']
+		// [ANDROID_TEST_APK] -Ptest: a test build beside the real app, for
+		// releases until the release key is in CI (debug-signed by a key
+		// made per run, so a newer one installs only after an uninstall)
+		if (project.hasProperty('test')) {
+			applicationIdSuffix = '.test'
+		}
 	}
 	buildTypes {
 		release {

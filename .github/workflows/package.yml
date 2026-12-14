@@ -142,14 +142,19 @@ jobs:
           persist-credentials: false
       - name: Build the APK and the bundle
         run: |
+          mkdir out
+          n="buildat-$(tr -d '[:space:]' < VERSION)-$(git rev-parse --short HEAD)-android"
           if [ "$GITHUB_REPOSITORY" = buildat-org/buildat ]; then
+            # [ANDROID_TEST_APK] the test build, for android-sign to ship
+            # when there is no release key
+            (cd android && ./gradlew --no-daemon assembleRelease -Ptest)
+            cp android/build/outputs/apk/release/*.apk "out/$n-test.apk"
+            rm android/build/outputs/apk/release/*.apk
             (cd android && ./gradlew --no-daemon assembleRelease bundleRelease -Punsigned)
           else
             echo "::warning::a fork's APK: debug-signed"
             (cd android && ./gradlew --no-daemon assembleRelease)
           fi
-          mkdir out
-          n="buildat-$(tr -d '[:space:]' < VERSION)-$(git rev-parse --short HEAD)-android"
           cp android/build/outputs/apk/release/*.apk "out/$n.apk"
           [ ! -d android/build/outputs/bundle ] ||
             cp android/build/outputs/bundle/release/*.aab "out/$n.aab"
@@ -166,7 +171,8 @@ jobs:
   # upload; apksigner signs no bundle) in a step whose failure leaves the
   # APK as it is; no checkout, no Gradle, and the key file goes whatever
   # happens. Without the secrets neither: a debug-signed APK would not
-  # update a real install.
+  # update a real install. Then the test build goes out instead
+  # ([ANDROID_TEST_APK]: org.buildat.client.test, beside the real app).
   android-sign:
     needs: android
     if: github.repository == 'buildat-org/buildat'
@@ -176,6 +182,7 @@ jobs:
     outputs:
       apk: ${{ steps.upload.outcome == 'success' }}
       aab: ${{ steps.upload.outcome == 'success' && steps.bundle.outcome == 'success' }}
+      test: ${{ steps.upload-test.outcome == 'success' }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -183,6 +190,8 @@ jobs:
           path: out
       # The bundle comes back into out/ only signed; none is no APK's failure
       - run: mkdir "$RUNNER_TEMP/aab"; mv out/*.aab "$RUNNER_TEMP/aab/" || true
+      # ([ANDROID_TEST_APK] and the test build out of the release key's way)
+      - run: mkdir "$RUNNER_TEMP/test"; mv out/*-test.apk "$RUNNER_TEMP/test/"
       - name: Sign with the release key
         id: sign
         env:
@@ -237,6 +246,13 @@ jobs:
             out/*.apk
             out/*.aab
           if-no-files-found: error
+      - id: upload-test
+        if: steps.sign.outcome == 'success' && steps.sign.outputs.signed != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: ${{ runner.temp }}/test/*.apk
+          if-no-files-found: error
   # One release from all builds: two jobs on one tag would race on
   # creating it. A tag with a - in it is a prerelease; a bare
   # v<version> is the release. Its notes are the titles of the commits
@@ -270,6 +286,8 @@ jobs:
             [ "${{ needs.android.outputs.apk }}" != true ] &&
               [ "${{ needs.android-sign.outputs.apk }}" != true ] ||
               echo 'Android: `-android.apk` is the web client of play.buildat.org as an app, shown by the phone'"'"'s browser (full screen in Chrome).'
+            [ "${{ needs.android-sign.outputs.test }}" != true ] ||
+              echo 'Android: `-android-test.apk` is a test build of the web client of play.buildat.org as an app ("Buildat test", org.buildat.client.test). Its signing key is made per release: uninstall the previous one before installing it. Chrome shows an address bar on top.'
             [ "${{ needs.android-sign.outputs.aab }}" != true ] ||
               echo '`-android.aab` is the same app as a bundle for Google Play, not for installing.'
             echo
