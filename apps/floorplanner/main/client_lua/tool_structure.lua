@@ -15,9 +15,9 @@
 -- **[FP_STRUCT_SLABS] Slab types** (definition kind 11: layers only, bottom
 -- up, and what is beyond them) in the palette's second tab, a room's floor
 -- and ceiling type in its panel (E.struct_room).
--- simplified: no physics yet (U-values, condensation, sound: the later
--- [FP_STRUCTURE] items read the layers stored here and the material data
--- in LAYERS and FILLS)
+-- The physics is the later [FP_STRUCTURE] items' (condense.lua, quantities.lua,
+-- energy.lua), reading the layers stored here and the material data in
+-- LAYERS and FILLS
 return function(E)
 local S, M, geom, magic, panel, log = E.S, E.M, E.geom, E.magic, E.panel, E.log
 local send, refresh_panels = E.send, E.refresh_panels
@@ -100,7 +100,7 @@ local WARN_COL = magic.Color(1, 0.6, 0.4)
 S.stype = nil  -- the wall type picked in the palette
 S.slayer = nil -- its layer being edited: its first int's index in lists.layers
 -- [FP_STRUCT_SLABS] The palette's tab ("walls", "slabs", "conditions",
--- "quantities") and
+-- "quantities", [FP_ENERGY] "energy") and
 -- the slab type picked in it
 S.stab = "walls"
 S.sslab = nil
@@ -509,6 +509,7 @@ function E.struct_props(props, sel)
 	for _, wn in ipairs(wall_warnings(first)) do
 		wrapped(props, "Warning: " .. wn.text, WARN_COL)
 	end
+	E.energy_type(props, t)
 	E.condense_wall(props, first)
 	return true
 end
@@ -787,7 +788,9 @@ local function editor(w, t)
 	for _, s in ipairs(slab and {} or E.struct_sound(t, "editor")) do
 		wrapped(w, s)
 	end
-	-- [FP_STRUCT_CONDENSE] its condensation (condense.lua)
+	-- [FP_ENERGY] its U (energy.lua); [FP_STRUCT_CONDENSE] its condensation
+	-- (condense.lua)
+	E.energy_type(w, t)
 	E.condense_editor(w, t)
 	local ids = slab and {} or selected_walls()
 	if #ids > 0 then
@@ -818,9 +821,10 @@ function E.struct_room(props, room)
 				" mm, beyond it " .. BEYOND[t.ints.beyond] or "  Undefined")
 	end
 	-- [FP_STRUCT_CONDENSE] its floor's and ceiling's condensation;
-	-- [FP_HVAC_ENVELOPE] its conditions
+	-- [FP_HVAC_ENVELOPE] its conditions; [FP_ENERGY] its heat loss
 	E.condense_room(props, room)
 	E.cond_room(props, room)
+	E.energy_room(props, room)
 end
 
 -- **Structure's palette**: its tabs ([FP_STRUCT_SLABS]): Wall types, the
@@ -842,18 +846,25 @@ function E.struct_palette(win)
 		w:SetLayout(magic.LM_VERTICAL, 4, magic.IntRect(0, 0, 0, 0))
 	end
 	-- [FP_STRUCT_SLABS] its tabs
-	panel.tabs(w, {{"Wall types", "walls"}, {"Slab types", "slabs"},
-			{"Conditions", "conditions"}, {"Quantities", "quantities"}}, S.stab, function(k)
+	-- ([FP_ENERGY] in two rows: five in one widened the palette over the
+	-- plan)
+	local function pick(k)
 		S.stab, S.slayer = k, nil
 		log:info("fp structure: tab " .. k)
 		refresh_panels()
-	end)
+	end
+	panel.tabs(w, {{"Wall types", "walls"}, {"Slab types", "slabs"},
+			{"Conditions", "conditions"}}, S.stab, pick)
+	panel.tabs(w, {{"Quantities", "quantities"}, {"Energy", "energy"}}, S.stab, pick)
 	-- [FP_HVAC_ENVELOPE] the plan's conditions (conditions.lua)
 	if S.stab == "conditions" then
 		E.cond_palette(w)
 	elseif S.stab == "quantities" then
 		-- [FP_STRUCT_EXTRAS] (quantities.lua)
 		E.qty_palette(w)
+	elseif S.stab == "energy" then
+		-- [FP_ENERGY] (energy.lua)
+		E.energy_palette(w)
 	else
 		local slab = S.stab == "slabs"
 		local kind, key = slab and SLABTYPE or WALLTYPE, slab and "sslab" or "stype"

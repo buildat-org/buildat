@@ -304,6 +304,24 @@ function E.cond_derive()
 	return {house = h, rooms = rooms}
 end
 
+-- **A room's temperature against an outside** te °C, pe Pa: its own
+-- (unheated: te) raised by its moisture guard, and its vapour pressure;
+-- nil with no air flow for its moisture. r: E.cond_derive()'s room.
+-- ([FP_STRUCT_CONDENSE] by the month, [FP_ENERGY] by the month and at
+-- the design point)
+function E.cond_temp(r, te, pe)
+	local ex = r.excess_gm3 or r.moisture_gh <= 0 and 0
+	if not ex then
+		return nil
+	end
+	local t = r.unheated and te or r.temp_t
+	local p = pe + ex / 1000 * 461.5 * (t + 273.15)
+	if r.guard_rh > 0 then
+		t = math.max(t, tsat(p * 100 / r.guard_rh))
+	end
+	return t, math.min(p, psat(t))
+end
+
 -- A number field, v (nil: empty) shown, on_set(the number, nil for
 -- empty); presets {{text, value}, ...} in a dropdown beside it, named for
 -- a drive, on_pick(value) (or on_set) on a pick
@@ -334,6 +352,8 @@ local function line(w, text, warn)
 	end
 	panel.label(w, (l:gsub("\1", " ")), warn and WARN_COL or nil)
 end
+-- ([FP_ENERGY] energy.lua's too)
+E.cond_field, E.cond_line = field, line
 
 -- **The Conditions tab** in Structure's palette (the plan's): the climate
 -- and its coldest month, the design temperature, indoors, the people and
@@ -411,6 +431,15 @@ function E.cond_palette(w)
 	field(w, "b crawl space", st.hv_b_crawl / 100, setter("hv_b_crawl", 100))
 	field(w, "b cold attic", st.hv_b_attic / 100, setter("hv_b_attic", 100))
 	line(w, "(fixed factors, simplified; crawl space approximate)")
+	-- [FP_ENERGY] the thermal bridges ([FP_STRUCTURE_Q] E3; energy.lua)
+	line(w, "Thermal bridges, psi W/(m K): D5 2018 tables 3.1-3.2, timber frame " ..
+			"(logs: corner 0.05, roof 0.04, ground 0.11, crawl space 0.09; a window " ..
+			"not at the insulation 0.07)")
+	for _, p in ipairs({{"Outer corner", "corner"}, {"Wall at roof", "roof"},
+			{"Wall at mid floor", "mid"}, {"Wall at ground", "ground"},
+			{"Wall at crawl sp.", "crawl"}, {"Window, door", "open"}}) do
+		field(w, p[1], st["en_psi_" .. p[2]] / 1000, setter("en_psi_" .. p[2], 1000, -1))
+	end
 end
 
 -- **A room's conditions** in its panel in Structure: its temperature,

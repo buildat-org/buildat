@@ -75,6 +75,10 @@ C
 	dump
 	pl fp_cond_moisture "2 people: 255 g/h" "hv_moisture 255 hv_people 2"
 	pl fp_cond_air "The decree's least*" "hv_air"
+	# (the palette scrolled a little: [FP_ENERGY]'s second tab row put q50
+	# at the screen's foot)
+	printf 'mouse_pos 150 400\nframes 2\n'
+	for i in 1 2 3; do printf 'mouse_wheel -1\nframes 2\n'; done
 	pl fp_cond_recovery "Modern unit: 75 %" "hv_recovery 75"
 	pl fp_cond_q50 "Passive: 0.6" "hv_q50 6"
 	printf 'click LineEdit "-20"\nframes 3\nkeypress End\nkeydown shift\nkeypress Home\nkeyup shift\ntext -22.5\nkeypress return\nwait_log 5000 fp cond: plan hv_design_t -225\n'

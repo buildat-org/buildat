@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-29)
-# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/agent.lua builtin/accounts/mcp.h builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/agent.lua apps/floorplanner/main/client_lua/energy.lua builtin/accounts/mcp.h builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h
 # [FP_MCP] An agent on the floor planner through MCP (POST /api/v1/mcp on
 # the server's port), from Python's stdlib as a web agent's tool would.
 # alice (the first admin, by first_admin) on a headless weston's Xwayland
@@ -18,7 +18,8 @@
 #      a batch whose second op names no entity, refused whole (the plan's
 #      entities as they were); the edits in alice's client at once (its
 #      log's chat line);
-#   2. get_derived: the room's 12 m2, the run's conductors, the listing's
+#   2. get_derived: the room's 12 m2, the run's conductors, the energy
+#      results (every wall, floor and ceiling incomplete), the listing's
 #      CSV the same as alice's client's own export of it;
 #   3. get_view 2D (the Electrical layer, a View setting overridden) and
 #      3D: PNGs decoded, the size asked, not blank, the 2D one's walls dark
@@ -286,6 +287,11 @@ assert [(r["name"], r["area_m2"]) for r in dv["rooms"]] == [("Kitchen", 12)], dv
 el = dv["electrical"]
 runs = {r["id"]: r for r in el["runs"]}
 assert runs[run]["conductors"] == "PE N L1" and runs[run]["circuit"] == 1, runs
+# [FP_ENERGY] no types yet: its four walls, floor and ceiling incomplete,
+# every kind missing
+en = dv["energy"]
+assert len(en["incomplete"]["walls"]) == 4 and en["missing"] == ["ceilings", "floors", "walls"] \
+        and en["rooms"][0]["design_w"] > 0 and len(en["months"]) == 12, en
 m0 = len(open(CL, errors="replace").read())
 os.write(3, b"event fp_elec list\n")
 path = until(lambda: re.findall(r"fp elec: listing exported to (\S+)",
