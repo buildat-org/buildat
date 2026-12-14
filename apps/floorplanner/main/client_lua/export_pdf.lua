@@ -59,15 +59,15 @@ local LEGEND_A4 = 210 - MARGIN - 3 - 110
 -- dialog: pause.lua's E.pdf_dialog): every page on the size (mm,
 -- portrait); the fit the room sheets' scales (the first where a room
 -- fits, else the last, split) and the text's and symbols' size on paper
--- by a factor (the least text never under 2 mm: Tight's 2.5 x 0.8).
+-- by a factor (the least text never under 2 mm).
 -- [FP_PDF_SCALE_STEPS] Each fit's scales a ladder, the finest that fits;
--- Tight's and Normal's rooms on different steps may share a page
--- (STEP_SHARE: rooms sharing), not Sparse's (its detail kept).
+-- Normal's rooms on different steps may share a page (STEP_SHARE: rooms
+-- sharing), not Sparse's (its detail kept).
 -- [FP_PDF_FIT_SHIFT] Normal the old Tight (the user's choice on A4),
--- Sparse the old Normal, Tight a step coarser
+-- Sparse the old Normal; [FP_PDF_NO_TIGHT] no Tight (it saved no pages),
+-- any other fit Normal
 local SIZES = {A4 = {210, 297}, A3 = {297, 420}, A2 = {420, 594}}
-local FITS = {Tight = {{30, 40, 50, 75}, 0.8, true}, Normal = {{25, 30, 40, 50}, 0.84, true},
-	Sparse = {{20, 25}, 1}}
+local FITS = {Normal = {{25, 30, 40, 50}, 0.84, true}, Sparse = {{20, 25}, 1}}
 local function setup(size, fit)
 	local s, f = SIZES[size] or SIZES.A4, FITS[fit] or FITS.Normal
 	PW, PH, ROOM_SCALES, STEP_SHARE = s[1], s[2], f[1], f[3]
@@ -523,7 +523,7 @@ end
 
 -- [FP_PDF_ROOM_SPLIT] **A room's pages**: one at the finest of the fit's
 -- scales where it fits (either way; [FP_PDF_SCALE_STEPS] Sparse 1:20,
--- 1:25; Normal 1:25 to 1:50; Tight 1:30 to 1:75); too big for the last,
+-- 1:25; Normal 1:25 to 1:50); too big for the last,
 -- the fewest parts of a grid at the last, the room's extent and PAD cut
 -- into equal windows overlapping by OVERLAP, top row first, each a page
 -- "name (k/n)" round its window. A part's cut (its window less the
@@ -2982,7 +2982,7 @@ local function plan_pages()
 	-- all of them fit it together at that scale; a room taken, or whose
 	-- turn has come, none's again. The page titled with their names, its
 	-- polys theirs, a run between them none's exit. [FP_PDF_SCALE_STEPS]
-	-- In Tight and Normal (STEP_SHARE) a room on another of its steps too,
+	-- In Normal (STEP_SHARE) a room on another of its steps too,
 	-- the page then at the coarser of the two where they fit (never
 	-- coarser than the coarser room's own: rooms not tiny); in Sparse
 	-- (its detail kept) each scale's rooms alone
@@ -3365,8 +3365,8 @@ end
 -- **The export**: from the plan view (a frame of it first, for its lines:
 -- overlay.lua's M.plan_lines), a step a frame: the pages planned, then
 -- each drawn, then the file saved; the view back as it was. On a page
--- size, "A4" (nil), "A3", "A2", and a fit, "Tight", "Normal" (nil),
--- "Sparse" ([FP_PDF_PAGE_SETUP])
+-- size, "A4" (nil), "A3", "A2", and a fit, "Normal" (nil) or "Sparse"
+-- ([FP_PDF_PAGE_SETUP])
 function E.export_pdf(size, fit)
 	local d = E.doc
 	if job then
