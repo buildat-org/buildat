@@ -24,7 +24,8 @@
 # kind under a wall). The north wall given it, split and copied: the
 # halves and the copy keep it; Del in Structure deletes nothing. The
 # dropdown's Undefined: 120 again. [FP_STRUCT_DUP] Duplicate: "Wall type 1
-# copy", the same thickness and layers. Viewing: no editing controls
+# copy", the same thickness and layers; a room clicked: its panel without
+# skirting, moulding or palette entries, in Electrical too. Viewing: no editing controls
 # (viewing.png). The wall picked for the first by a click in Structure.
 #   apps/floorplanner/structure_check.sh
 set -u
@@ -121,6 +122,14 @@ C
 	dump
 	# The type duplicated: a copy named so, the same thickness and layers
 	printf 'click Button "Duplicate"\nwait_log 5000 fp structure: duplicated\nsync 5000\nframes 3\n'
+	# The room selected by a click inside: none of the palette's entries
+	printf 'mouse_pos 850 400\nframes 3\nmouse_down left\nframes 2\nmouse_up left\nframes 5\nevent fp_touch_targets room\n'
+	# (and in Electrical, then back)
+	pick fp_design_mode "Electrical (J)"
+	printf 'wait_log 5000 fp design mode: electrical\nframes 3\n'
+	printf 'mouse_pos 850 400\nframes 3\nmouse_down left\nframes 2\nmouse_up left\nframes 5\nevent fp_touch_targets elroom\n'
+	pick fp_design_mode Structure
+	printf 'wait_log 5000 fp design mode: structure\nframes 3\n'
 	# Viewing: the palette and the panel show, change nothing (the props'
 	# dropdowns, right of 930 px, there editing and not viewing)
 	printf 'event fp_struct select WALL3\nframes 5\nevent fp_touch_targets edit\n'
@@ -232,5 +241,12 @@ m = re.search(r"fp structure: duplicated (\d+) as (\d+) \(([^,]*), (\S+) mm, (\d
 assert m and m.group(1) != m.group(2) and m.group(3) == "Wall type 1 copy" and \
         m.group(4) == "275.7" and m.group(5) == m.group(6) != "0", m and m.groups()
 print("ok: Duplicate: Wall type 1 copy, 275.7 mm, its layers")
+for tag in ("room", "elroom"):
+    tg = re.search(r"fp shell: touch targets \(%s\): ([^\n]*)" % tag, log).group(1)
+    assert 'LineEdit "Built"' in tg, ("no room selected", tag, tg)
+    # (skirting's D 15, moulding's 30)
+    assert "palette entry" not in tg and 'LineEdit "15"' not in tg and \
+            'LineEdit "30"' not in tg, ("materials or skirting", tag, tg)
+print("ok: a room in Structure and Electrical: no skirting, moulding or palette entries")
 PY
 echo "PASS: wall types, derived thickness and label, surface warnings, old plans unchanged"

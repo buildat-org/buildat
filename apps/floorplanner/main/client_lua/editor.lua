@@ -4617,9 +4617,14 @@ local function build_props()
 				set(sel.id, {ints = {[c[2]] = v}})
 			end)
 		end
-		-- [FP_SKIRTING] Along its walls' faces, which may say otherwise
-		panel.label(props, "Skirting and moulding (H 0: none)")
-		for _, k in ipairs({{"Skirting", "skirt"}, {"Moulding", "mould"}}) do
+		-- [FP_SKIRTING] Along its walls' faces, which may say otherwise.
+		-- (The user: not in Structure or Electrical, nor the materials
+		-- below; their palettes have none)
+		local finish = not (S.electrical or S.mode == "structure")
+		if finish then
+			panel.label(props, "Skirting and moulding (H 0: none)")
+		end
+		for _, k in ipairs(finish and {{"Skirting", "skirt"}, {"Moulding", "mould"}} or {}) do
 			int_field(sel.id, k[1] .. " H mm", k[2] .. "_h", sel.ints[k[2] .. "_h"])
 			int_field(sel.id, k[1] .. " D mm", k[2] .. "_d", sel.ints[k[2] .. "_d"])
 			panel.button(props, k[1] .. ": the palette entry (#" ..
@@ -4632,11 +4637,13 @@ local function build_props()
 			panel.label(props, m2(r.gross) .. " to the wall lines")
 		end
 		local on_ceiling = S.sel_face[sel.id] == "ceiling"
-		panel.label(props, "Selected by its " .. (on_ceiling and "ceiling, #" ..
-				sel.ints.mat_ceiling or "floor, #" .. sel.ints.mat_floor))
-		panel.button(props, "The palette entry on the " .. (on_ceiling and
-				"ceiling" or "floor") .. " (double click)",
-				function() apply_material() end)
+		if finish then
+			panel.label(props, "Selected by its " .. (on_ceiling and "ceiling, #" ..
+					sel.ints.mat_ceiling or "floor, #" .. sel.ints.mat_floor))
+			panel.button(props, "The palette entry on the " .. (on_ceiling and
+					"ceiling" or "floor") .. " (double click)",
+					function() apply_material() end)
+		end
 		panel.button(props, "Delete (" .. keys.name("delete") .. ")",
 				delete_selected)
 	elseif sel and sel.type == "node" then
