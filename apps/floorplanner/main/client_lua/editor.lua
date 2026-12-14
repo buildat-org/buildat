@@ -4094,7 +4094,10 @@ local function build_props()
 			copy_selected(true)
 		end)
 		M.group_buttons(props)
-		panel.button(props, "Apply the palette entry", apply_material)
+		-- (materials not in Structure or Electrical: as a room's)
+		if not (S.electrical or S.mode == "structure") then
+			panel.button(props, "Apply the palette entry", apply_material)
+		end
 		panel.button(props, "Delete (" .. keys.name("delete") .. ")",
 				delete_selected)
 	elseif sel and sel.type == "instance" and sel.ints.host ~= 0 then
@@ -4187,9 +4190,13 @@ local function build_props()
 			end
 			-- The part a palette double click goes on, the palette showing
 			-- what it has now; a part with none of its own shows the frame's
-			panel.label(props, "Part to paint (double click in the palette):")
 			local part = DOOR_PARTS[S.sel_face[sel.id]] and S.sel_face[sel.id] or
 					"mat"
+			-- (materials not in Structure or Electrical: as a room's)
+			local paint = not (S.electrical or S.mode == "structure")
+			if paint then
+				panel.label(props, "Part to paint (double click in the palette):")
+			end
 			local slots = {{"Frame", "mat"}}
 			-- [FP_DOOR_SIDES] Front and back: the faces the leaf swings to
 			-- and from. A window's sashes are its frame (pick.lua)
@@ -4206,16 +4213,18 @@ local function build_props()
 				slots[#slots + 1] = {"Flashing", "mat_flashing"}
 			end
 			-- Which part's palette entry shows: not an edit
-			panel.keep(function() return panel.dropdown(props, "Part", slots,
-					part, function(v)
-				S.sel_face[sel.id] = v
-				editing_selection()
-				local m = part_mat(p, v)
-				if doc.ents[m] then
-					S.material = m
-				end
-				refresh_panels()
-			end, nil, nil, "fp_part") end)
+			if paint then
+				panel.keep(function() return panel.dropdown(props, "Part", slots,
+						part, function(v)
+					S.sel_face[sel.id] = v
+					editing_selection()
+					local m = part_mat(p, v)
+					if doc.ents[m] then
+						S.material = m
+					end
+					refresh_panels()
+				end, nil, nil, "fp_part") end)
+			end
 			-- [FP_WINDOWS_FI] A window's frame and outer trim, folded away
 			-- (the panel has no room for them on a small screen); the trim
 			-- above is the room side's
@@ -4398,7 +4407,9 @@ local function build_props()
 			int_field(i.def, "Open stack mm", "stack", p.stack)
 			int_field(i.def, "Tie height mm", "tie", p.tie)
 			panel.label(props, "(0: 15 % of the width a side, a third up)")
-			panel.label(props, "Material: a Fabric entry, or a Glass one for a sheer")
+			if not (S.electrical or S.mode == "structure") then
+				panel.label(props, "Material: a Fabric entry, or a Glass one for a sheer")
+			end
 		end
 		if p.kind == KIND.stairs then
 			-- The riser sets the steps, the height staying; the tread sets
@@ -4477,7 +4488,9 @@ local function build_props()
 		end
 		-- A group's member alone (Alt+click): its group undone from here too
 		M.group_buttons(props)
-		panel.button(props, "Apply the palette entry", apply_material)
+		if not (S.electrical or S.mode == "structure") then
+			panel.button(props, "Apply the palette entry", apply_material)
+		end
 		panel.button(props, "Delete (" .. keys.name("delete") .. ")",
 				delete_selected)
 	elseif sel and sel.type == "wall" then
@@ -4514,49 +4527,53 @@ local function build_props()
 			set(sel.id, {ints = {cavity = 1 - w.cavity}})
 		end)
 		-- [FP_DOOR_SIDES] The face a palette double click goes on, as a
-		-- door's part: picked here or by a click on it
-		panel.label(props, "Part to paint (double click in the palette):")
-		-- ([FP_FACADE] a face with none of its own: the facade's)
-		local function fl(t, side)
-			local fm = w["mat_" .. side] == 0 and doc.ents[M.face_mat(sel.id, side)]
-			return fm and t .. " (facade: " .. fm.strs.name .. ")" or t
-		end
-		panel.keep(function() return panel.dropdown(props, "Part",
-				{{fl("Left face", "left"), "left"}, {fl("Right face", "right"), "right"},
-				{"Top and ends", "core"}}, face, function(v)
-			S.sel_face[sel.id] = v
-			editing_selection()
-			local m = M.face_mat(sel.id, v)
-			if doc.ents[m] then
-				S.material = m
+		-- door's part: picked here or by a click on it. (Materials and
+		-- skirting not in Structure or Electrical: as a room's)
+		local paint = not (S.electrical or S.mode == "structure")
+		if paint then
+			panel.label(props, "Part to paint (double click in the palette):")
+			-- ([FP_FACADE] a face with none of its own: the facade's)
+			local function fl(t, side)
+				local fm = w["mat_" .. side] == 0 and doc.ents[M.face_mat(sel.id, side)]
+				return fm and t .. " (facade: " .. fm.strs.name .. ")" or t
 			end
-			refresh_panels()
-		end, nil, nil, "fp_part") end)
-		if face then
-			panel.button(props, "The palette entry on that face (double click)",
-					function() apply_material() end)
-		end
-		-- [FP_SKIRTING] That face's skirting and moulding, as its room's
-		-- or not
-		if face == "left" or face == "right" then
-			for _, k in ipairs({{"Skirting", "skirt"}, {"Moulding", "mould"}}) do
-				local mat = "mat_" .. k[2] .. "_" .. face
-				local now = M.face_trim(w, face, k[2])
-				panel.dropdown(props, k[1], {{"as the room", 0}, {"none", 1},
-						{w[mat] ~= 0 and "own, #" .. w[mat] or "own: the palette entry", 2}},
-						now, function(v)
-					set(sel.id, {ints = M.face_trim(w, face, k[2], v)})
-				end)
-				if now == 2 then
-					panel.button(props, k[1] .. ": the palette entry", function()
-						set(sel.id, {ints = {[mat] = default_material()}})
+			panel.keep(function() return panel.dropdown(props, "Part",
+					{{fl("Left face", "left"), "left"}, {fl("Right face", "right"), "right"},
+					{"Top and ends", "core"}}, face, function(v)
+				S.sel_face[sel.id] = v
+				editing_selection()
+				local m = M.face_mat(sel.id, v)
+				if doc.ents[m] then
+					S.material = m
+				end
+				refresh_panels()
+			end, nil, nil, "fp_part") end)
+			if face then
+				panel.button(props, "The palette entry on that face (double click)",
+						function() apply_material() end)
+			end
+			-- [FP_SKIRTING] That face's skirting and moulding, as its room's
+			-- or not
+			if face == "left" or face == "right" then
+				for _, k in ipairs({{"Skirting", "skirt"}, {"Moulding", "mould"}}) do
+					local mat = "mat_" .. k[2] .. "_" .. face
+					local now = M.face_trim(w, face, k[2])
+					panel.dropdown(props, k[1], {{"as the room", 0}, {"none", 1},
+							{w[mat] ~= 0 and "own, #" .. w[mat] or "own: the palette entry", 2}},
+							now, function(v)
+						set(sel.id, {ints = M.face_trim(w, face, k[2], v)})
 					end)
+					if now == 2 then
+						panel.button(props, k[1] .. ": the palette entry", function()
+							set(sel.id, {ints = {[mat] = default_material()}})
+						end)
+					end
 				end
 			end
+			panel.button(props, "The palette entry on both faces", function()
+				apply_material(true)
+			end)
 		end
-		panel.button(props, "The palette entry on both faces", function()
-			apply_material(true)
-		end)
 		panel.button(props, "Delete (" .. keys.name("delete") .. ")",
 				delete_selected)
 	elseif sel and sel.type == "image" then
