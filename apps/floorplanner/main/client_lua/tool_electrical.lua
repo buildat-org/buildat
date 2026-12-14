@@ -1824,6 +1824,8 @@ function E.set_mode(m)
 	log:info("fp design mode: " .. m)
 	if S.electrical ~= was then
 		log:info("Electrical view " .. (S.electrical and "on" or "off"))
+		-- (M.palette_scroll another palette's: E.elec_view_fit)
+		E.elec_scroll_for = nil
 	end
 	-- kept on the client for the next join (editor.restore_view); the
 	-- server's camera's toggles are its requests'
@@ -2922,11 +2924,20 @@ function E.elec_view_panel(w)
 	end
 	panel.tabs(w, {tabs[1], tabs[2], tabs[3]}, page, pick)
 	local r = panel.tabs(w, {tabs[4], tabs[5], tabs[6]}, page, pick)
+	-- [FP_ELEC_VIEW_SCROLL] On the desktop the tab's page in a ScrollView
+	-- under the tab rows, which stay (E.elec_view_fit)
+	local win, view = w, nil
 	if not pane then
 		panel.keep(function() return panel.button(r, "▲", fold) end)
+		view = w:CreateChild("ScrollView")
+		view:SetName("elec view")
+		view:SetStyleAuto()
+		w = view:CreateChild("UIElement")
+		w:SetLayout(magic.LM_VERTICAL, 4, magic.IntRect(0, 0, 0, 0))
 	end
 	if page ~= "view" then
-		return E.elec_lists(w, pane)
+		E.elec_lists(w, pane)
+		return E.elec_view_fit(win, view, w, page)
 	end
 	local sid = doc().settings().id
 	-- ([FP_TOUCH_VIEWING] viewing: the viewer's own, settings()'s)
@@ -3020,6 +3031,41 @@ function E.elec_view_panel(w)
 		end)
 	end
 	panel.view_only = was
+	E.elec_view_fit(win, view, w, page)
+end
+
+-- [FP_ELEC_VIEW_SCROLL] The page's view sized as editor.lua's M.props_fit
+-- sizes the Properties': as tall as its column, or the room under it to the
+-- root's foot, which then scrolls. It is the palette's view (M.palette_view:
+-- the wheel's, M.mouse_wheel; its scroll saved in M.palette_scroll by
+-- build_palette), the scroll kept over the rebuilds of the same tab, the
+-- top for another (E.elec_scroll_for, forgotten on leaving Electrical:
+-- E.set_mode). simplified: sized as when made, as the palette's
+function E.elec_view_fit(win, view, list, page)
+	if not view then
+		return
+	end
+	local k = magic.ui_text_scale and panel.share() or 1
+	if magic.ui_text_scale then
+		magic.ui_text_scale(win, k)
+	end
+	local cw, ch = list.width, list.height + 4
+	local room = magic.ui.root.height - 8 - view.screenPosition.y -
+			math.max(1, math.floor(6 * k + 0.5))
+	local h = math.min(ch, math.max(100, room))
+	win:SetVar("FollowsRoot", "1")
+	view:SetScrollBarsVisible(false, h < ch)
+	view:SetFixedSize(cw + 4 + (h < ch and view.verticalScrollBar.width or 0), h)
+	view.contentElement = list
+	list:SetPosition(0, 0)
+	if E.elec_scroll_for ~= page then
+		M.palette_scroll = 0
+	end
+	E.elec_scroll_for = page
+	view.viewPosition = magic.IntVector2(0, math.max(0, math.min(M.palette_scroll or 0,
+			ch - h)))
+	M.palette_view = view
+	log:info("fp elec: panel " .. page .. " " .. ch .. " tall, shown " .. h)
 end
 
 --

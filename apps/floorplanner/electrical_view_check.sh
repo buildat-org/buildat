@@ -42,6 +42,8 @@
 # flush, a circle surface, none on the other sides. Shots zoomed
 # out, at one room, filtered, of the close boxes, of the Signals page,
 # of a ceiling lamp_sym 1 lamp and of the fills (KEEP_TMP=1 keeps them).
+# [FP_ELEC_VIEW_SCROLL] At 1280x720 the View tab, taller than the window,
+# scrolled by the wheel to its last check, clicked twice.
 #   apps/floorplanner/electrical_view_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -371,10 +373,28 @@ wait_log 60000 Entered the plan
 sync 5000
 event fp_elec settings imported
 event fp_elec lampsym imported
+event fp_elec electrical 1
+frames 5
+screenshot $t/scroll_top.png
+mouse_pos 150 400
+frames 2
+$(for i in $(seq 20); do printf 'mouse_wheel -1\nframes 2\n'; done)
+frames 3
+screenshot $t/scroll_end.png
+click Button "Legend"
+wait_log 5000 fp elec: view el_labels
+frames 3
+click Button "Legend"
+wait_log 5000 fp elec: view el_labels
+click Button "To buy"
+wait_log 5000 fp elec: panel buy
+frames 5
+screenshot $t/scroll_buy.png
 quit
 C
+# (at 1280x720: the View tab past the window's foot, [FP_ELEC_VIEW_SCROLL])
 BUILDAT_FP_NAME=owner timeout 240 "$here/Build/bin/buildat" \
-	-o launch_ui=launch_menu -w 1600x900 -u 1 -l 3 -o sound_mute=1 \
+	-o launch_ui=launch_menu -w 1280x720 -u 1 -l 3 -o sound_mute=1 \
 	-C "$t/c2" -D "$t/u2" -a app/floorplanner/play -c @"$t/cmds2" > "$t/f2.log" 2>&1 ||
 	fail "the import ($t/f2.log: $(grep -a "Command sequence failed" "$t/f2.log" | tail -1))"
 cat "$t/f.log" "$t/f2.log" > "$t/all.log"
@@ -905,7 +925,14 @@ assert abs(x - 558) < 2 and abs(y - 705) < 2, (x, y)
 sel = re.search(r"fp elec tool dotclick: [^\n]*", log)[0]
 assert ", sel FL1 [" in sel, sel
 print("FL1's dot clicked: %s" % sel)
+# [FP_ELEC_VIEW_SCROLL] At 1280x720 the View tab taller than the room
+# under it, scrolled by the wheel to its last check (Legend), which a
+# click took twice (the scroll kept over the rebuild); the To buy tab at
+# its top
+pv = re.findall(r"fp elec: panel (\w+) (\d+) tall, shown (\d+)", open(sys.argv[2] + "/f2.log", errors="replace").read())
+assert pv and int(pv[0][1]) > int(pv[0][2]), pv[:1]
+print("the View tab %s tall at 1280x720, shown %s, scrolled to Legend" % pv[0][1:])
 print("labels counted by kind; the notation as by hand; a symbol twice the pixels at twice the zoom; objects hidden; the settings round trip")
 PY
 echo "PASS: the Electrical view's View panel: labels, notation, sizes, dims, the layer over an object at the cut, the panel's clicks, the circuit filter, label placement, export and import"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/top_without.png $t/top.png $t/default.png $t/all_out.png $t/room.png $t/study.png $t/z1.png $t/z2.png $t/obj_dim.png $t/obj_hidden.png $t/obj_normal.png $t/folded.png $t/filter_power.png $t/filter_data.png $t/filter_c1.png $t/u20.png $t/close_before.png $t/close_after.png $t/close_100.png $t/signals.png $t/lamp.png $t/fills.png $t/cut_board.png $t/cut_sel.png $t/fan.png $t/fan_board.png $t/fan_far.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/top_without.png $t/top.png $t/default.png $t/all_out.png $t/room.png $t/study.png $t/z1.png $t/z2.png $t/obj_dim.png $t/obj_hidden.png $t/obj_normal.png $t/folded.png $t/filter_power.png $t/filter_data.png $t/filter_c1.png $t/u20.png $t/close_before.png $t/close_after.png $t/close_100.png $t/signals.png $t/lamp.png $t/fills.png $t/cut_board.png $t/cut_sel.png $t/fan.png $t/fan_board.png $t/fan_far.png $t/scroll_top.png $t/scroll_end.png $t/scroll_buy.png"; fi
