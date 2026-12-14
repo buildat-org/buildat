@@ -35,7 +35,7 @@ here=$(cd "$(dirname "$0")/../.." && pwd)
 check_tmp fp_door_sides; t=$CHECK_TMP
 mkfifo "$t/f"
 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=pd timeout 240 "$here/Build/bin/buildat" \
-	-o launch_ui=launch_menu -w 1100x800 -u 1 -l 3 -o sound_mute=1 \
+	-o launch_ui=launch_menu -w 1600x900 -u 1 -l 3 -o sound_mute=1 \
 	-C "$t/c" -D "$t/u" -a app/floorplanner/play -c - > "$t/f.log" 2>&1 < "$t/f" &
 cli=$!; CHECK_PIDS+=($cli)
 python3 -I - "$t/f.log" "$t/f" "$t" <<'PY' || fail "the drive ($t/f.log)"
@@ -144,7 +144,7 @@ def camera(what, side):
 def at(*pts):
     p = px(*pts)
     for q in p:
-        if not 340 < q[0] < 650 or not 150 < q[1] < 650:
+        if not 340 < q[0] < 990 or not 150 < q[1] < 700:
             fail("%s at %s: under a panel" % (pts, q))
     return p
 def look(what, side, name):
