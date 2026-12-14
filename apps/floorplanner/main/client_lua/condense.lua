@@ -12,7 +12,7 @@
 -- from doc/plan/floorplanner_structure_data.md (sections 6-9) and ISO
 -- 13788:2012 clauses 6 (interstitial condensation, the monthly method);
 -- the conditions from E.cond_derive (conditions.lua), the layers and their
--- material data from tool_structure.lua (E.struct_data).
+-- material data from tool_structure.lua (E.struct_x).
 -- simplified: steady state at the month's mean (no sorption storage, no
 -- liquid transport, no air leakage); the upgrade is EN 15026 transient
 -- with material curves and hourly years. Interstitial only: the surfaces'
@@ -20,7 +20,7 @@
 return function(E)
 local S, M, magic, panel, log, geom = E.S, E.M, E.magic, E.panel, E.log, E.geom
 local refresh_panels = E.refresh_panels
-local X = E.struct_data
+local X = E.struct_x
 local psat, tsat = E.psat, E.tsat
 local WARN_COL = magic.Color(1, 0.6, 0.4)
 local HEAD_COL = magic.Color(1.0, 0.75, 0.3)
