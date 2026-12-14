@@ -287,7 +287,8 @@ enum DefKind { DK_BOX, DK_VOXEL, DK_OPENING, DK_DOOR, DK_WINDOW, DK_SWITCH,
 // wood fibre board, 2 PE sheet, 3 plasterboard, 4 wood paneling, and
 // ([FP_STRUCT_SLABS]) 5 log beams, 6 boards, 7 building paper, 8
 // corrugated cardboard, 9 sawdust, 10 cellulose, 11 gravel, 12 XPS, 13
-// concrete, 14 screed, 15 tiles, 16 waterproofing sheet; its thickness in
+// concrete, 14 screed, 15 tiles, 16 waterproofing sheet, ([FP_STRUCT_EXTRAS])
+// 17 OSB; its thickness in
 // micrometres; a framed one's (extra framing, log beams) fill as the
 // core's `insul`, its studs' or beams' c/c and their width along it in mm,
 // the layer's thickness their depth; the other kinds 0, then a sheet's
@@ -432,6 +433,8 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"hv_q50", 0, 500, 40},
 		{"hv_b_crawl", 0, 100, 90},
 		{"hv_b_attic", 0, 100, 100},
+		// [FP_STRUCT_EXTRAS] Structure's Quantities: the waste added, %
+		{"qt_waste", 0, 100, 10},
 	}, {}, {}, true},
 	// A floor or a building placed in the world ([FP_LAYOUTS]): its own
 	// coordinates turned by yaw (millidegrees) and moved to x, y, z. The

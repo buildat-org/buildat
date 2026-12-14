@@ -70,6 +70,9 @@ local LAYERS = {[0] = {"Extra framing", 50000, frame = {600, 48},
 	{"Screed", 50000, lambda = 1.4, mu = 15, mould = "MR"}, -- cement screed [4108]
 	{"Tiles", 10000, lambda = 1.3, mu = 200, mould = "R"}, -- ceramic 2300 kg/m3 [10456]; mu [as], grouted (glaze alone near tight)
 	{"Waterproofing sheet", 600, lambda = 0.2, sd = 37, mould = "R"}, -- a 0.6 mm wet room sheet's sd [mf: Kiilto KeraSafe]; lambda [as]
+	-- ([FP_STRUCT_EXTRAS]) structure data 9: lambda at 650 kg/m3 [UARVO],
+	-- mu Vinha's OSB/3 (12 mm sd 1.94 m, via Laine 2010), Ojanen 2010's S
+	{"OSB", 11000, lambda = 0.13, mu = 162, mould = "S"},
 }
 local L_FRAMING, L_FIBRE, L_PE, L_BOARD, L_PANEL, L_BOARDS = 0, 1, 2, 3, 4, 6
 -- [FP_STRUCT_SLABS] What is beyond a slab type (its `beyond`); a heating
@@ -95,7 +98,8 @@ local WARN_COL = magic.Color(1, 0.6, 0.4)
 
 S.stype = nil  -- the wall type picked in the palette
 S.slayer = nil -- its layer being edited: its first int's index in lists.layers
--- [FP_STRUCT_SLABS] The palette's tab ("walls", "slabs", "conditions") and
+-- [FP_STRUCT_SLABS] The palette's tab ("walls", "slabs", "conditions",
+-- "quantities") and
 -- the slab type picked in it
 S.stab = "walls"
 S.sslab = nil
@@ -166,6 +170,10 @@ local function slab_of(room, which)
 	local t = doc().ents[room.ints[which .. "_type"] or 0]
 	return t and t.type == "definition" and t.ints.kind == SLABTYPE and t or nil
 end
+-- ([FP_STRUCT_EXTRAS] quantities.lua reads these)
+E.struct_x = {LAYERS = LAYERS, FILLS = FILLS, INSULS = INSULS, BRICKS = BRICKS,
+	layers = layers, types = types, type_name = type_name, slab_of = slab_of,
+	layer_name = layer_name}
 
 -- [FP_STRUCT_SLABS] A slab type's: what is beyond it, its framed layers'
 -- members and fill, loose fill, sheets' sd, the heating layer
@@ -486,6 +494,9 @@ function E.struct_props(props, sel)
 	for _, s in ipairs(E.struct_label(t)) do
 		wrapped(props, s)
 	end
+	for _, s in ipairs(E.struct_sound(t)) do
+		wrapped(props, s)
+	end
 	for _, wn in ipairs(wall_warnings(first)) do
 		wrapped(props, "Warning: " .. wn.text, WARN_COL)
 	end
@@ -762,6 +773,10 @@ local function editor(w, t)
 	for _, s in ipairs(E.struct_label(t)) do
 		wrapped(w, s)
 	end
+	-- [FP_STRUCT_EXTRAS] its sound insulation (quantities.lua)
+	for _, s in ipairs(slab and {} or E.struct_sound(t)) do
+		wrapped(w, s)
+	end
 	local ids = slab and {} or selected_walls()
 	if #ids > 0 then
 		panel.button(w, "Set on the selected walls (" .. #ids .. ")", function()
@@ -797,7 +812,8 @@ end
 -- **Structure's palette**: its tabs ([FP_STRUCT_SLABS]): Wall types, the
 -- walls' surface warnings, a click selecting the wall (its panel says it
 -- whole), the wall types, one picked and edited; Slab types, the same of
--- slab types; [FP_HVAC_ENVELOPE] Conditions, the plan's (conditions.lua).
+-- slab types; [FP_HVAC_ENVELOPE] Conditions, the plan's (conditions.lua);
+-- [FP_STRUCT_EXTRAS] Quantities (quantities.lua).
 -- On the desktop in a ScrollView as tall as the screen has room
 -- for, as the materials' (editor.lua's build_palette; its scroll kept in
 -- M.palette_scroll over the rebuilds, the wheel's by M.palette_view); in
@@ -813,7 +829,7 @@ function E.struct_palette(win)
 	end
 	-- [FP_STRUCT_SLABS] its tabs
 	panel.tabs(w, {{"Wall types", "walls"}, {"Slab types", "slabs"},
-			{"Conditions", "conditions"}}, S.stab, function(k)
+			{"Conditions", "conditions"}, {"Quantities", "quantities"}}, S.stab, function(k)
 		S.stab, S.slayer = k, nil
 		log:info("fp structure: tab " .. k)
 		refresh_panels()
@@ -821,6 +837,9 @@ function E.struct_palette(win)
 	-- [FP_HVAC_ENVELOPE] the plan's conditions (conditions.lua)
 	if S.stab == "conditions" then
 		E.cond_palette(w)
+	elseif S.stab == "quantities" then
+		-- [FP_STRUCT_EXTRAS] (quantities.lua)
+		E.qty_palette(w)
 	else
 		local slab = S.stab == "slabs"
 		local kind, key = slab and SLABTYPE or WALLTYPE, slab and "sslab" or "stype"
