@@ -1464,7 +1464,8 @@ struct Plan
 	// through junction boxes. Drawn a run at a time, a chain may stand
 	// open (an end at a junction box, or in pieces), which the client
 	// warns of; refused is what no later run can make right.
-	// [FP_SENSORS] A sensor box an RJ45 end of a data circuit too. A
+	// [FP_SENSORS] A sensor box an RJ45 end of a data circuit too
+	// ([FP_DATA_THROUGH_SENSOR] or passed through as a junction box). A
 	// sensor circuit's a tree as power's (a bus daisy-chained and branched
 	// from an automation cabinet, or its board), through the boxes a
 	// sensor line goes in: junction, sensor and data boxes, its board, a
@@ -1534,14 +1535,17 @@ struct Plan
 			const Entity &x = m_ents[pair.first];
 			if(x.ints.at("unchecked") == 1)
 				continue;
-			// ([FP_SENSORS] a sensor box's RJ45 an end too)
-			bool junction = x.ints.at("role") == EB_JUNCTION,
+			// ([FP_SENSORS] a sensor box's RJ45 an end too;
+			// [FP_DATA_THROUGH_SENSOR] passed through, a junction)
+			bool sensor = x.ints.at("role") == EB_SENSOR,
+					junction = x.ints.at("role") == EB_JUNCTION ||
+					(sensor && pair.second == 2),
 					rj = (x.ints.at("role") == EB_OUTLET && x.ints.at("outlet") == 1) ||
-					x.ints.at("role") == EB_SENSOR;
+					(sensor && pair.second == 1);
 			if(pair.second > 2)
 				return "A data circuit is one cable: no branches";
 			if(pair.second == 2 && !junction)
-				return "A data circuit passes only through junction boxes";
+				return "A data circuit passes only through junction and sensor boxes";
 			if(!junction && !rj)
 				return "A data circuit's ends are RJ45 outlets";
 			rj45 += rj;
