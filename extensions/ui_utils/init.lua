@@ -1856,13 +1856,22 @@ drops_update = function()
 				-- The label as wide as it is drawn. simplified: under a UI
 				-- scale below 1 the letters are drawn wider than measured
 				-- (each advance rounded at the drawn size), taken as 0.7
-				-- px a letter; exact would be measuring at that size
+				-- px a letter; exact would be measuring at that size.
+				-- Its text measured again (unfixed, its text set): a text
+				-- size put on it since (ui_text_scale) in it, the width
+				-- when made overlapping the dropdown at 130 %
+				-- ([FP_FONT_ROWS_STRETCH]). simplified: never under the
+				-- width when made, which kept the rows below 100 % as
+				-- they were (a gap after the label there)
 				local l = drop_labels[d:GetName()]
-				local lw = l and l[4] + (sc < 1 and
-						math.ceil(#l[1].text * 0.7 / sc) or 0)
-				if lw and l[1].width ~= lw then
+				if l then
+					local was = l[1].width
+					l[1].minWidth, l[1].maxWidth = 0, 100000
+					l[1].text = l[1].text
+					local lw = math.max(l[4], l[1].minWidth) + (sc < 1 and
+							math.ceil(#l[1].text * 0.7 / sc) or 0)
 					l[1]:SetFixedWidth(lw)
-					if not l[3] then
+					if was ~= lw and not l[3] then
 						l[2]:SetFixedWidth(lw + 10 + d.width)
 					end
 				end

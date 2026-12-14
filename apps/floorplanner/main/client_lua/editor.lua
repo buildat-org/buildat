@@ -3834,8 +3834,11 @@ local function build_toolbar()
 			end, not panel.folded(p[1]))
 		end
 	end
-	-- The panels start under it
-	S.panel_y = 8 + toolbar.height + 8
+	-- The panels start under it, as tall as the text size will make it
+	-- (made unscaled: over its second row above 100 %,
+	-- [FP_FONT_ROWS_STRETCH]). simplified: never less than unscaled, which
+	-- kept the panels below 100 % where they were (a gap under it there)
+	S.panel_y = 8 + math.ceil(toolbar.height * math.max(1, panel.share())) + 8
 	-- **A touchscreen's keys** ([FP_TOUCH] 4): what Ctrl+Z, Ctrl+Y, Del,
 	-- E and Esc do, at the lower right
 	if S.touch_bar then
