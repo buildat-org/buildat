@@ -151,7 +151,8 @@
 # on a page of its own (each room on one page alone), every other room
 # page as before; A3 every page's MediaBox, Normal coarser scales and
 # smaller text (the living room at 1:30, the hall at 1:40: Normal's
-# in-between scales), Tight coarser and smaller still. Its shot:
+# in-between scales); a session holding Tight (the removed fit:
+# [FP_PDF_NO_TIGHT]) shown and exported as Normal. Its shot:
 # dialog.png. [FP_PDF_FIT_SHIFT] Sparse (1:20, 1:25) chosen at the first
 # export for the exports before the fit's own ones (the default Normal).
 # [FP_PDF_OVERVIEW] Every Electrical export: one overview page after the
@@ -176,7 +177,7 @@ WIDE=$(printf 'MW%.0s' $(seq 95))
 export LONG WIDE
 trap check_cleanup EXIT
 # [FP_PDF_PAGE_SETUP] Export PDF through its dialog, a drive's lines: each
-# "pdf_size: A3" / "pdf_fit: Tight" given chosen in its dropdown, then
+# "pdf_size: A3" / "pdf_fit: Sparse" given chosen in its dropdown, then
 # Export
 pdf_export(){
 	printf 'click Button "Export PDF"\nwait_log 5000 PDF setup shown\nframes 2\n'
@@ -434,7 +435,9 @@ screenshot $t/dialog.png
 click Button "Export"
 wait_log 20000 fp pdf: Exported
 $(pdf_export "pdf_size: A4" "pdf_fit: Normal")
-$(pdf_export "pdf_fit: Tight")
+event fp_elec pdffit Tight
+frames 2
+$(pdf_export)
 event fp_room 40000 0 42000 4000
 sync 5000
 event fp_room 50000 0 52000 2000
@@ -494,7 +497,7 @@ paths = re.findall(r"fp pdf: Exported to (\S+) \((\d+) pages\)", log)
 assert len(paths) == 12, (paths, re.findall(r"fp pdf: [^\n]*", log)[-5:])
 runs = log.split("fp pdf: started, ")[1:]
 assert [r.split("\n")[0] for r in runs] == ["plan, A4 Sparse"] + ["electrical, A4 Sparse"] * 4 + \
-		["electrical, A3 Sparse", "electrical, A4 Normal", "electrical, A4 Tight",
+		["electrical, A3 Sparse", "electrical, A4 Normal", "electrical, A4 Normal",
 		"electrical, A4 Sparse", "electrical, A4 Normal", "electrical, A2 Normal", "electrical, A3 Sparse"], runs
 # The screen's layer as before the export (its labels, its lines)
 texts = {k: re.findall(r"fp elec texts %s: ([^\n]*)" % k, log) for k in ("pre", "post")}
@@ -1800,10 +1803,11 @@ print("  listings off: markers moved with a line %d, far %s" % (len([1 for _, ln
 # room page as the fourth's (title and scale), the page count two more
 # (and the tables' pages' change). A3 (sixth): every page's MediaBox A3, the living room
 # (6 x 4 m) on one page at 1:20. Normal (seventh): every room at its
-# Sparse scale or coarser, some coarser, the tables' text 2.1 mm; Tight
-# (eighth): at its Normal one or coarser, some coarser, 2 mm
+# Sparse scale or coarser, some coarser, the tables' text 2.1 mm; the
+# eighth, the session's fit Tight ([FP_PDF_NO_TIGHT]): shown and made as
+# Normal, the seventh's scales and text
 shown = re.findall(r"PDF setup shown: ([^\n]*)", log)
-assert shown == ["A4 Normal"] + ["A4 Sparse"] * 5 + ["A3 Sparse", "A4 Normal", "A4 Tight", "A4 Sparse",
+assert shown == ["A4 Normal"] + ["A4 Sparse"] * 5 + ["A3 Sparse", "A4 Normal", "A4 Normal", "A4 Sparse",
 		"A4 Normal", "A2 Normal"], shown
 def room_pages(run):
 	return {m[1]: (int(m[0]), int(m[2])) for m in
@@ -1896,10 +1900,10 @@ def by_room(rp):
 		for b in re.split(r", (?=room)", re.sub(r" \(\d+/\d+\)$", "", k)):
 			out[b] = max(out.get(b, 0), sc)
 	return out
-for run, path, em, base in ((r7, p7, 2.1, by_room(rp5)), (r8, p8, 2.0, by_room(room_pages(r7)))):
+for run, path, em, base in ((r7, p7, 2.1, by_room(rp5)), (r8, p8, 2.1, by_room(room_pages(r7)))):
 	sc = by_room(room_pages(run))
 	assert sc.keys() == base.keys() and all(sc[k] >= base[k] for k in sc) and \
-			any(sc[k] != base[k] for k in sc), (sc, base)
+			any(sc[k] != base[k] for k in sc) == (run is r7), (sc, base)
 	st = streams(path)
 	ems = [o[0] for no in table_nos(run) for o in text_ops(st[no - 1])]
 	common = max(set(ems), key=ems.count)

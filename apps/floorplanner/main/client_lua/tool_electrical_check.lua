@@ -2641,6 +2641,11 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		local k, v = arg:match("^(%S+) (%-?%d+)$")
 		send({{op = "set", ent = {id = doc().settings().id,
 				ints = {[k] = tonumber(v)}}}}, done("viewset " .. arg))
+	elseif cmd == "pdffit" then
+		-- [FP_PDF_NO_TIGHT] The session's PDF fit as an older one left it:
+		-- "pdffit Tight"
+		S.pdf_fit = arg
+		log:info("fp elec: pdffit " .. arg) -- (at once: no wait_log)
 	elseif cmd == "lampoff" then
 		-- [FP_LAMP_ROOMS] "lampoff x z": the lamp at (x, z) mm switched off
 		local x, z = arg:match("^(%-?%d+) (%-?%d+)$")
