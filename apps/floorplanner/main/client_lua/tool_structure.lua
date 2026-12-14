@@ -520,11 +520,19 @@ local function editor(w, t)
 				local text = n .. ". " .. LAYERS[l.kind][1] .. " " .. mm(l.um) .. " mm" ..
 						(l.kind == L_FRAMING and ", c/c " .. l.cc .. (l.insul ~= 0 and ", " ..
 						INSULS[l.insul] or "") or "")
-				panel.keep(function() return panel.button(w, text, function()
-					S.slayer = S.slayer ~= l.at and l.at or nil
+				local open = S.slayer == l.at
+				panel.keep(function() return panel.mark(panel.button(w, text, function()
+					S.slayer = not open and l.at or nil
 					refresh_panels()
-				end, S.slayer == l.at) end)
-				if S.slayer == l.at then
+				end, open), open and "▲" or "▼") end)
+				if open then
+					-- (its fields indented on a lighter ground under it, so
+					-- what opened is plain)
+					local box = w:CreateChild("BorderImage")
+					box.color = magic.Color(1, 1, 1, 0.1)
+					box.blendMode = magic.BLEND_ALPHA
+					box:SetLayout(magic.LM_VERTICAL, 4, magic.IntRect(14, 6, 6, 8))
+					local w = box
 					panel.dropdown(w, "Layer", kinds, l.kind, function(v)
 						local c, nl = {unpack(flat)}, new_layer(l.side, v)
 						for k = 2, 6 do
