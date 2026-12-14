@@ -941,18 +941,23 @@ struct Plan
 			const Entity &board = m_ents[e.ints.at("board")];
 			if(board.ints.at("role") != EB_BOARD)
 				return "A circuit's board must be a board";
-			// ([FP_SENSORS] a sensor circuit's a signal cable, 4 to 12)
+			// ([FP_SENSORS] a sensor circuit's a signal cable, 4 to 13)
 			const int32_t kind = e.ints.at("kind"), sec = e.ints.at("section");
 			if(kind == 0 ? sec > 3 : kind == 1 ? sec != 4 : sec < 4)
 				return "A power circuit is 1.5 to 6.0 mm2, a data circuit "
 						"CAT5E, a sensor circuit a signal cable";
-			// ([FP_MULTI_BOARD] moved onto a board it feeds, or one feeding it)
+			// ([FP_MULTI_BOARD] moved onto a board it feeds, or one feeding it;
+			// [FP_SENSORS] its kind changed, its runs' cables of the new one)
+			m_check_work += m_ents.size();
 			for(auto &pair : m_ents){
 				const Entity &o = pair.second;
 				if(o.type == "ebox" && o.ints.at("role") == EB_BOARD &&
 						!o.lists.at("supply").empty() &&
 						o.lists.at("supply")[0] == e.id && supply_cycle(o.id))
 					return "A board's supply would feed itself";
+				if(o.type == "erun" && o.ints.at("circuit") == e.id &&
+						!run_cable_fits(kind, o.ints.at("cable")))
+					return RUN_CABLE();
 			}
 			return check_circuit(e.id);
 		}
@@ -961,6 +966,9 @@ struct Plan
 				return "A run needs two different boxes";
 			if(e.lists.at("pts").size() % 2)
 				return "A run's points are x, z pairs";
+			if(!run_cable_fits(m_ents[e.ints.at("circuit")].ints.at("kind"),
+					e.ints.at("cable")))
+				return RUN_CABLE();
 			ss_ err = check_route(e);
 			if(!err.empty())
 				return err;
@@ -1161,6 +1169,18 @@ struct Plan
 	{
 		auto it = m_ents.find(b.ints.at("layout"));
 		return it == m_ents.end() ? "" : it->second.strs.at("group");
+	}
+	// [FP_SENSORS] A run's own cable as its circuit's kind has them (0 the
+	// circuit's): a power run's ML, MMJ, MCMK or CAT5E (1-4), a data run's
+	// CAT5E, a sensor run's signal cables (4-13)
+	static bool run_cable_fits(int32_t kind, int32_t cable)
+	{
+		return cable == 0 || (kind == 0 ? cable <= 4 : kind == 1 ? cable == 4 : cable >= 4);
+	}
+	static const char *RUN_CABLE()
+	{
+		return "A run's own cable is its circuit's kind's: a power run's 1-4, "
+				"a data run's CAT5E, a sensor run's a signal cable (4-13)";
 	}
 	// Whether a board's supply chain (its circuit's board's, ...) comes
 	// back to it

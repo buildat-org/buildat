@@ -260,7 +260,7 @@ local DATA_RUNS = {{1, "R1", "JA", 2}, {1, "JA", "JB", 2}, {1, "JB", "R3", 2},
 -- S2; data 5 R3 to S1's RJ45; NTC S3's alarm cable 6 (in conduit) from
 -- the cabinet through JA, chained on to S1; voltage sensor S4's 300/500 V
 -- 2x2 cable 7 from the cabinet through JC; bus 8 from R3 to S2, off the
--- cabinet
+-- cabinet; floor NTC S5 (in the crawl space) to thermostat TH on 9
 local SENSOR_CASE = {{
 	{"Main board", R.board, 3000, 0, 3000, 1000, 1500, {surface = 1, fuse = 25}},
 	{"Cab", R.cabinet, 0, 3000, 1000, 3000, 1500, {surface = 1}},
@@ -272,18 +272,21 @@ local SENSOR_CASE = {{
 	{"S2", R.sensor, 4500, 3200, nil, nil, nil, {sensor = 2}},
 	{"S3", R.sensor, 0, 2000, 1000, 2000, 1500, {signal = 1}},
 	{"S4", R.sensor, 4500, 4000, 4500, 3000, 1500, {sensor = 1, signal = 3, count = 3}},
+	{"TH", R.thermostat, 6000, 2000, 5000, 2000, 1050, {surface = 1}},
+	{"S5", R.sensor, 5200, 2000, nil, nil, nil, {signal = 1, place = 2, surface = 1}},
 	{"O1", R.outlet, 3000, 4000, 3000, 3000, 300},
 }, {{1, "Data A", {kind = 1, section = 4, cond = 0, conduit = 1}},
 	{2, "Bus", {kind = 2, section = 5, cond = 0, conduit = 1}}, {3, "Light", {conduit = 1}},
 	{4, "Feed", {}}, {5, "Data S", {kind = 1, section = 4, cond = 0}},
 	{6, "NTC", {kind = 2, section = 6, cond = 0, conduit = 1}},
-	{7, "Volt", {kind = 2, section = 8, cond = 0}}, {8, "Lost", {kind = 2, section = 5, cond = 0}}
+	{7, "Volt", {kind = 2, section = 8, cond = 0}}, {8, "Lost", {kind = 2, section = 5, cond = 0}},
+	{9, "Floor", {kind = 2, section = 7, cond = 0}}
 }, {{1, "R1", "JA", 2}, {1, "JA", "JB", 2}, {1, "JB", "R3", 2},
 	{2, "Cab", "JA", 2}, {2, "JA", "JB", 2}, {2, "JB", "S1", 2}, {2, "JB", "S2", 2},
 	{2, "JA", "JC", 2}, {3, "Main board", "JC", 2}, {3, "JC", "O1", 2},
 	{4, "Main board", "S1", 2}, {4, "S1", "S2", 2}, {5, "R3", "S1", 2},
 	{6, "Cab", "JA", 2}, {6, "JA", "S3", 2}, {6, "S3", "S1", 2},
-	{7, "Cab", "JC", 2}, {7, "JC", "S4", 2}, {8, "R3", "S2", 2}}}
+	{7, "Cab", "JC", 2}, {7, "JC", "S4", 2}, {8, "R3", "S2", 2}, {9, "TH", "S5", 2}}}
 
 -- Crowded labels' case (electrical_side_check): J1-Lamp 2 pulled north
 -- by a point, J3-Lamp 4 the same curve 120 mm inside it; on the north
@@ -500,6 +503,17 @@ local function try(what)
 		for _, r in ipairs(d.of_type("erun")) do
 			if r.ints.a == by_name("S3").id and r.ints.b == by_name("S1").id then
 				ops[2] = {op = "set", ent = {id = r.id, ints = {cable = 7}}}
+			end
+		end
+		send(ops, done("try " .. what))
+	elseif what == "cable_run" or what == "cable_kind" then
+		-- A run's cable not its circuit's kind's: the bus's JA-JB in ML; line
+		-- 6 (S3-S1 in a 300/500 V cable) made a data circuit
+		local ops = {{op = "set", ent = {id = circuit_no(6).id, ints = {kind = 1, section = 4}}}}
+		for _, r in ipairs(what == "cable_run" and d.of_type("erun") or {}) do
+			if r.ints.circuit == circuit_no(2).id and r.ints.a == by_name("JA").id and
+					r.ints.b == by_name("JB").id then
+				ops[1] = {op = "set", ent = {id = r.id, ints = {cable = 1}}}
 			end
 		end
 		send(ops, done("try " .. what))

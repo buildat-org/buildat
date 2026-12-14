@@ -10,7 +10,8 @@
 # S2; data 5 from R3 to S1's RJ45; NTC sensor S3's own line 6 (alarm
 # cable, in conduit) from the cabinet through JA, beside the bus to JA,
 # chained on to S1; voltage sensor S4 (3 outputs) on 7, a 300/500 V 2x2
-# cable through JC; bus 8 from R3 to S2, off the cabinet. Asserted:
+# cable through JC; bus 8 from R3 to S2, off the cabinet; floor NTC S5's
+# line 9 to thermostat TH (its home, unwarned). Asserted:
 # accepted; power 4's conductors to the sensor boxes; the bus's runs
 # carry GND 24V RS485A RS485B, line 6 R1 R2, line 7 GND 24V OUT1-3;
 # JA-JB and Cab-JA 20 mm conduits of two cables; line 7 at JC said 300/500
@@ -18,9 +19,10 @@
 # sensor boxes said separate terminals; the listing's sensors by kind
 # and signal, the cables with those notes, the shared conduits; warned
 # only: bus 8 off the cabinet, power 4 through S1, the bus ending at JC
-# and beside mains there, line 6 chained, shared with S1 and ending
-# there, line 7's 5 conductors in a 4 conductor cable. Refused: the bus
-# on to a Schuko outlet, the bus made 1.5 mm2. Power runs JA-JC and JA-JB
+# and beside mains there, line 6 chained on (once), line 7's 5
+# conductors in a 4 conductor cable, TH's output (no load). Refused: the
+# bus on to a Schuko outlet, the bus made 1.5 mm2; last, a bus run in ML
+# and line 6 (a 300/500 V run) made data. Power runs JA-JC and JA-JB
 # added: CAT5E and J-Y(St)Y beside mains in JA, JB and the conduits
 # warned; the bus made KNX cable, its conduit ones no longer (its boxes'
 # still), line 6's S3-S1 given a 300/500 V cable of its own. Shots of the
@@ -77,7 +79,7 @@ frames 5
 click Button "Circuits"
 frames 5
 screenshot $t/circuit.png
-click Button "Close"
+click Button "Lists*"
 frames 3
 event fp_elec view 4000 3600 1500 select
 event fp_elec pickrun JC|S4
@@ -86,6 +88,10 @@ screenshot $t/run.png
 event fp_elec pick S4
 frames 5
 screenshot $t/box.png
+event fp_elec try cable_run
+wait_log 5000 fp elec: try cable_run
+event fp_elec try cable_kind
+wait_log 5000 fp elec: try cable_kind
 quit
 C
 } > "$t/cmds"
@@ -128,9 +134,10 @@ assert mains("case") == {"Cab-JC c7": box + " | " + emc, "JC-S4 c7": box + " | "
 	"JB-S1 c2": fed + " | nil", "JB-S2 c2": fed + " | nil", "R3-S1 c5": fed + " | nil",
 	"R3-S2 c8": fed + " | nil", "S3-S1 c6": fed + " | " + emc}, mains("case")
 rows = {(r["kind"], r["item"]): r for r in csv.DictReader(open(sys.argv[2]))}
-for item in ("temperature sensor, bus", "presence sensor, bus",
-		"temperature sensor, resistive (NTC), 2 wires", "humidity sensor, voltage x3, 5 wires"):
-	assert rows[("Sensor", item)]["quantity"] == "1", (item, rows)
+for item, n in (("temperature sensor, bus", "1"), ("presence sensor, bus", "1"),
+		("temperature sensor, resistive (NTC), 2 wires", "2"),
+		("humidity sensor, voltage x3, 5 wires", "1")):
+	assert rows[("Sensor", item)]["quantity"] == n, (item, rows)
 assert rows[("Box", "Sensor box, flush")]["quantity"] == "4", rows
 assert rows[("Box", "Sensor box, flush")]["notes"] == "circuits 2, 4, 5, 6, 7, 8", rows
 def metres(ks):
@@ -151,11 +158,10 @@ want = ["circuit_board: Circuit 8: no run reaches an automation cabinet or its b
 	"data_power: S1: power circuit 4 passes through a sensor box",
 	"data_open: Circuit 2: the cable ends at JC, not at a sensor box",
 	"data_mixed: JC: power and sensor lines in one box",
-	"sensor_line: Circuit 6: sensors S1, S3 share the cable of a point-to-point sensor",
 	"sensor_line: Circuit 6: the line goes on from S3, a point-to-point sensor",
-	"sensor_line: Circuit 6: the line of point-to-point sensor S3 ends at S1, not at a "
-	"cabinet or its board",
-	"sensor_line: Circuit 7: 5 conductors, a 300/500 V 2x2x0.75 has 4"]
+	"sensor_line: Circuit 7: 5 conductors, a 300/500 V 2x2x0.75 has 4",
+	"gang_nothing: TH: controls nothing"]
+# (floor NTC S5's line 9 to thermostat TH: home, nothing warned of it)
 assert got == want, got
 for what, why in (("sensor_role", "A sensor circuit goes through junction, sensor and "
 		"data boxes, a board, a cabinet or a thermostat"),
@@ -177,6 +183,11 @@ assert sorted(set(warnings("knx")) - set(want)) == mixed, warnings("knx")
 m = mains("knx")
 assert m["JA-JC c2"] == m["JA-JB c2"] == knx + " | nil", m
 assert "fp elec knx: run S3-S1: R1, R2 | 300/500 V 1x2x0.75 | 300/500 V 1x2x0.75 |" in log
+# A run's own cable of its circuit's kind: the bus's run in ML, line 6
+# (S3-S1's 300/500 V cable) made data refused
+for what in ("cable_run", "cable_kind"):
+	assert ("fp elec: try %s: A run's own cable is its circuit's kind's: a power run's 1-4, "
+		"a data run's CAT5E, a sensor run's a signal cable (4-13)" % what) in log, what
 print("bus, NTC and voltage lines, conduits shared, beside mains said and warned as listed")
 PY
 echo "PASS: sensor boxes, their bus and own lines, sharing conduits, beside mains, listed and warned"

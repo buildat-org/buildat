@@ -1391,24 +1391,12 @@ function M.derive(ents, geom)
 						": " .. text, cid)
 				table.insert(out.circuits[cid].warn, text)
 			end
-			-- [FP_SENSORS] A point-to-point sensor's cable its own, ending at
-			-- it (its other end the cabinet's); the cable's conductors enough
-			if p2p and (at[p2p] or 0) > 1 then
-				open(p2p, "the line goes on from " .. M.box_name(ents, p2p) ..
-						", a point-to-point sensor", "sensor_line")
-			end
-			if p2p and #sensors > 1 then
-				local t = {}
-				for k, x in ipairs(sensors) do
-					t[k] = M.box_name(ents, x)
-				end
-				open(p2p, "sensors " .. table.concat(t, ", ") ..
-						" share the cable of a point-to-point sensor", "sensor_line")
-			end
 			-- [FP_SENSORS] A sensor line reaches an automation cabinet or its
-			-- board, a point-to-point one's far end there
+			-- board (a point-to-point one a thermostat too: a floor sensor's)
 			local function home(x)
-				return ents[x].ints.role == M.ROLE.cabinet or x == c.ints.board
+				local role = ents[x].ints.role
+				return role == M.ROLE.cabinet or x == c.ints.board or
+						p2p and role == M.ROLE.thermostat
 			end
 			local reached = false
 			for x in pairs(c.ints.kind == 2 and at or {}) do
@@ -1418,14 +1406,28 @@ function M.derive(ents, geom)
 				open(cid, "no run reaches an automation cabinet or its board",
 						"circuit_board")
 			end
-			for x, k in pairs(p2p and at or {}) do
+			-- A point-to-point sensor's cable its own, from it to its home
+			-- (once: the line going on from it, else other sensors on it, else
+			-- its far end elsewhere)
+			local t = {}
+			for k, x in ipairs(p2p and sensors or {}) do
+				t[k] = M.box_name(ents, x)
+			end
+			if p2p and (at[p2p] or 0) > 1 then
+				open(p2p, "the line goes on from " .. M.box_name(ents, p2p) ..
+						", a point-to-point sensor", "sensor_line")
+			elseif #t > 1 then
+				open(p2p, "sensors " .. table.concat(t, ", ") ..
+						" share the cable of a point-to-point sensor", "sensor_line")
+			end
+			for x, k in pairs(p2p and #t < 2 and (at[p2p] or 0) < 2 and at or {}) do
 				if k == 1 and x ~= p2p and not home(x) then
 					open(x, "the line of point-to-point sensor " .. M.box_name(ents, p2p) ..
 							" ends at " .. M.box_name(ents, x) .. ", not at a cabinet or its board",
 							"sensor_line")
 				end
 			end
-			for x, k in pairs(at) do
+			for x, k in pairs(not p2p and at or {}) do
 				if k == 1 and ents[x].ints.role == M.ROLE.junction and
 						ents[x].ints.unchecked ~= 1 then
 					open(x, "the cable ends at " .. M.box_name(ents, x) ..

@@ -679,9 +679,9 @@ static const sv_<TypeSchema> SCHEMA = {
 	// wall's cavity, 1 the floor's, 2 the ceiling's, 3 on a wall's surface,
 	// 4 on the ceiling's. conduit 0 the circuit's, 1 in one, 2 not, of
 	// conduit_d mm (0 sized by its contents); cable 0 by its conductors, 1
-	// ML, 2 MMJ, 3 MCMK, 4 CAT5E (a data or sensor run's 4-13 its signal cable,
-	// as a circuit's section); section 0 the circuit's, else as its; elev the
-	// height over the floor a wall route runs at, 0 the higher box's. b in
+	// ML, 2 MMJ, 3 MCMK, 4 CAT5E (a sensor run's 4-13 its signal cable, a data
+	// run's 4 only, as a circuit's section); section 0 the circuit's, else as its;
+	// elev the height over the floor a wall route runs at, 0 the higher box's. b in
 	// another layout: a riser between the floors. What of it is already
 	// there (a renovation's): exist_conduit 1 its conduit (it is then in
 	// one, and may go where no cavity is installable: the building's own

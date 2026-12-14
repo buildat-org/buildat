@@ -2327,11 +2327,11 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			set(sel.id, {ints = {unchecked = 1 - i.unchecked}})
 		end)
 		-- ([FP_SENSORS] a data or sensor run's: the signal cables, a 300/500 V
-		-- one on the stretch beside mains; no cross section)
+		-- one on the stretch beside mains, a data run's CAT5E; no cross section)
 		local rc = d.ents[i.circuit]
 		local signal = rc and rc.ints.kind ~= 0
 		local cables = {}
-		for k = signal and 3 or 0, signal and #el.SECTIONS or 4 do
+		for k = signal and 3 or 0, signal and (rc.ints.kind == 1 and 4 or #el.SECTIONS) or 4 do
 			cables[#cables + 1] = {k == 3 and "the circuit's" or signal and el.SECTIONS[k] or
 					el.CABLES[k], k == 3 and 0 or k}
 		end
