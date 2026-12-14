@@ -3823,7 +3823,7 @@ local function build_toolbar()
 			tool(id)
 		end
 	end
-	-- Electrical's own (Box, Run, ..., Circuits)
+	-- Electrical's own (Board, Box, Run, Controls)
 	E.elec_toolbar(add)
 	-- The panels folded away on a narrow screen, opened here
 	if panel.narrow() and not sh then

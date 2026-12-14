@@ -22,7 +22,7 @@
 # right click (no orbit), by Delete in its drag and right after its press,
 # each undone, and dropped on its neighbour to go (a right press on the +
 # handle still orbits, Delete with no handle pressed deletes the run, which
-# is undone); Lists opening the View panel's tabs in the Layouts
+# is undone); a Lists tab of the View panel taking the Layouts
 # window's place ([FP_ELEC_TABS]). The plan exported, imported into another user directory
 # and the same again; a switch box on the ceiling dragged onto a wall at
 # its height, a box picked by its symbol, a switch clicked off a wall
@@ -146,15 +146,13 @@ C
 	click_at 455 343; echo "frames 5"; echo "event fp_elec sel run_again"
 	echo "keypress Delete"; echo "sync 5000"; echo "event fp_elec where run_deleted"
 	echo "event fp_elec undo"; echo "sync 5000"; echo "event fp_elec where run_undone"
-	# The Layouts window, closed by Lists opening the View panel's tabs in
-	# its place ([FP_ELEC_TABS]); the To buy tab; the Sizes tab's Cable
+	# The Layouts window, closed by the View panel's To buy tab opening in
+	# its place ([FP_ELEC_TABS]); the Sizes tab's Cable
 	# waste % (10) typed 15, and back; the View tab
 	cat <<C
 click Button "Ground floor"
 wait_log 5000 Layouts menu shown
 frames 3
-click Button "Lists"
-frames 5
 click Button "To buy"
 frames 10
 screenshot $t/circuits.png
@@ -624,7 +622,7 @@ assert "fp elec sel run_again: run SJ-Outlet S\n" in log, "the run selected agai
 assert where("run_deleted") == {k: v for k, v in before.items() if k != "run SJ-Outlet S"}, where("run_deleted")
 assert where("run_undone") == before, where("run_undone")
 assert re.findall(r"fp elec: run points(: [^\n]*| done)", log) == [" done"] * 6
-# Lists opened the View panel's tabs in the Layouts window's place; the
+# The To buy tab opened in the Layouts window's place; the
 # Sizes tab's field sets the plan's setting
 assert "fp elec windows: layouts false, page buy, waste 10\n" in log
 assert "fp elec windows: layouts false, page sizes, waste 15\n" in log

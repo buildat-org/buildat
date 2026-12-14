@@ -9,9 +9,10 @@
 # its Existing N tapped: the props pane where it was (> 0), N unmarked
 # (exist 'PE,S(A)'); the View panel (the palette's pane, "Electrical" in
 # Electrical) dragged to its end and its Legend tapped: kept, the legend's
-# bit set. Its Circuits tab ([FP_ELEC_TABS]): from Tools by Lists, in the
-# UI half, dragged to its end, Runs in conduit tapped: kept. Back at its
-# top, its Signals tab ([FP_ELEC_SIGNALS_TAB]): the tabs inside the pane. Shots (KEEP_TMP=1 keeps them): run.png, view.png, circuits.png,
+# bit set. Its Circuits tab ([FP_ELEC_TABS]): from Tools by the "..." menu's
+# Electrical ([FP_ELEC_NO_LISTS]): the View tab where it was, dragged back
+# to its top; in the UI half, dragged to its end, Runs in conduit tapped:
+# kept. Back at its top, its Signals tab ([FP_ELEC_SIGNALS_TAB]): the tabs inside the pane. Shots (KEEP_TMP=1 keeps them): run.png, view.png, circuits.png,
 # signals.png.
 #   apps/floorplanner/electrical_touch_check.sh
 set -u
@@ -90,9 +91,14 @@ tap Button "shell more"
 frames 5
 tap Button "menu Tools"
 frames 10
-tap Button "Lists*"
-wait_log 5000 fp shell: the palette pane
+tap Button "shell more"
+frames 5
+tap Button "menu Electrical"
+wait_log 5000 fp shell: the palette pane kept scrolled
 frames 10
+C
+	drag_down
+	cat <<C
 tap Button "Circuits"
 wait_log 5000 fp elec: tab circuits
 frames 10
@@ -124,8 +130,9 @@ import re, sys
 log = open(sys.argv[1], errors="replace").read()
 kept = re.findall(r"fp shell: the (\w+) pane kept scrolled at (\d+) \(was (\d+)\)", log)
 print("kept:", kept)
-# (the palette's twice: its View tab, its Circuits tab)
-for p, n in (("props", 1), ("palette", 2)):
+# (the palette's three times: its View tab, it again back from Tools, its
+# Circuits tab)
+for p, n in (("props", 1), ("palette", 3)):
 	k = [x for x in kept if x[0] == p]
 	assert len(k) == n and all(int(x[1]) > 0 and x[1] == x[2] for x in k), (p, k)
 # The tap took effect: N no longer marked on the run; the legend on

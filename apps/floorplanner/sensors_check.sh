@@ -78,8 +78,6 @@ event fp_elec tubes knx
 event fp_elec warnings knx
 event fp_elec view 3000 2000 4500 erun 2
 frames 3
-click Button "Lists*"
-frames 5
 click Button "Circuits"
 frames 5
 screenshot $t/circuit.png

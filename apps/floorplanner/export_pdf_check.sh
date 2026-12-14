@@ -338,8 +338,6 @@ event fp_view v3d_after
 event fp_elec view 4500 3500 9000 select
 sync 5000
 frames 5
-click Button "Lists*"
-frames 5
 click Button "To buy"
 frames 5
 screenshot $t/elec.png
