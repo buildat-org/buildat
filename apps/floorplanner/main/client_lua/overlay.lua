@@ -205,7 +205,7 @@ local function draw_overlay()
 					if e.type == "wall" and a and b then
 						walls[id] = {ax = a.x, az = a.z, bx = b.x, bz = b.z,
 								a_node = e.ints.a, b_node = e.ints.b,
-								thickness = e.ints.thickness,
+								thickness = geom.wall_thickness(gh, e),
 								justify = e.ints.justify, shift = e.ints.shift,
 								group = wall_span(e.ints) > 0 and 1 or 0}
 					elseif e.type == "room" and e.lists.nodes then
