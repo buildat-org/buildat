@@ -1447,7 +1447,7 @@ E.tools.eboard = {
 	guide = function(g, hl)
 		-- ([FP_TOUCH_NO_HOVER_GUIDE] a touchscreen's standing instruction, its
 		-- pointer being where a finger last was)
-		g.note = S.touch and "Tap a wall to put the board on" or nil
+		g.note = S.touch and "Tap a wall to put a board on" or nil
 		local b = box_at(cursor_floor())
 		if b then
 			hl({kind = "ebox", id = b.id})
@@ -1459,7 +1459,7 @@ E.tools.eboard = {
 			hl({kind = "point", x = wp.x, z = wp.z, col = E.PLACE})
 		end
 		g.left = wp and ("put a board on wall " .. wp.wall .. ", " .. wp.along ..
-				" mm along it") or "click a wall to put the board on"
+				" mm along it") or "click a wall to put a board on"
 	end,
 }
 

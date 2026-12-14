@@ -62,6 +62,13 @@ event fp_elec viewset el_text 50
 sync 5000
 event fp_elec viewset el_labels 15
 sync 5000
+# (every run's full label, board runs whole: [FP_BOARD_RUN_CUT],
+# [FP_CIRCUIT_LABELS] off)
+event fp_elec viewset el_cut 0
+wait_log 5000 fp elec: viewset el_cut 0
+event fp_elec viewset el_one_size 0
+wait_log 5000 fp elec: viewset el_one_size 0
+sync 5000
 event fp_elec view 3000 2100 2500 select
 frames 10
 event fp_elec sides crowded
