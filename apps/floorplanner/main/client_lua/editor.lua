@@ -3814,8 +3814,8 @@ local function build_toolbar()
 					return
 				end
 				S.layouts_open = not S.layouts_open
-				-- In the Lists window's place ([FP_ELECTRICAL])
-				S.circuits_open = S.circuits_open and not S.layouts_open
+				-- (in the place of Electrical's Lists tabs, [FP_ELEC_TABS])
+				S.elec.page = S.layouts_open and "view" or S.elec.page
 				log:info("Layouts menu " .. (S.layouts_open and "shown" or "closed"))
 				refresh_panels()
 			end, S.layouts_open)
@@ -5781,7 +5781,6 @@ refresh_panels = function()
 	build_props()
 	build_palette()
 	place.build_window()
-	E.elec_window()
 	panel.view_only = false
 	if M.probe_what then
 		M.probe_add("panels", (buildat.get_time_us() - t0) / 1000)
@@ -5828,21 +5827,21 @@ load("shell.lua")({S = S, E = E, M = M, magic = magic, log = log,
 	delete_selected = function() delete_selected() end,
 	wins = function()
 		return {tools = toolbar, props = props, palette = palette_win,
-			layouts = place.win, dialog = picker_win, circuits = E.elec_win}
+			layouts = place.win, dialog = picker_win}
 	end})
 -- [FP_NOTICES] The toasts: M.notices; a press on a panel's control is an
 -- action of the user's
 load("notices.lua")({S = S, E = E, M = M, magic = magic, log = log,
 	panel = panel, wins = function()
 		return {tools = toolbar, palette = palette_win, props = props,
-			layouts = place.win, circuits = E.elec_win}
+			layouts = place.win}
 	end})
 panel.used = M.notices.action
 -- (and its field entry mode: M.fe)
 load("field_entry.lua")({S = S, E = E, M = M, magic = magic, log = log,
 	panel = panel, wins = function()
 		return {tools = toolbar, props = props, palette = palette_win,
-			layouts = place.win, dialog = picker_win, circuits = E.elec_win}
+			layouts = place.win, dialog = picker_win}
 	end})
 
 local function over_ui()
@@ -5851,7 +5850,7 @@ local function over_ui()
 	return M.sh.off_world(S.mx, S.my) or M.sh.over(S.mx / s, S.my / s) or
 			panel.popup_open() or panel.over({toolbar, props, palette_win,
 			E.pause_win, picker_win, place.win, S.touch_bar, doc.accounts.page,
-			doc.accounts.frame, E.elec_win}, S.mx / s, S.my / s)
+			doc.accounts.frame}, S.mx / s, S.my / s)
 end
 
 local press_target, plan_facing, plan_aligned, stream_drag, use, use_target, walk
@@ -7359,7 +7358,7 @@ do
 				panel.popup_open() or
 				panel.over({toolbar, props,
 				palette_win, E.pause_win, picker_win, place.win, S.touch_bar,
-				doc.accounts.page, doc.accounts.frame, E.elec_win}, x / sc, y / sc)
+				doc.accounts.page, doc.accounts.frame}, x / sc, y / sc)
 		S.fingers[id] = {x = x, y = y, x0 = x, y0 = y, t0 = buildat.get_time_us(),
 				ui = on_ui}
 		if on_ui or S.paused then

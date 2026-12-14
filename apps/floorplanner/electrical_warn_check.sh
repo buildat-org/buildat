@@ -73,7 +73,7 @@ frames 3
 click Button "Circuit 5: no runs"
 frames 3
 event fp_elec warnings circuit
-click Button "Close"
+click Button "View"
 event fp_elec view 4500 3500 9000 select
 frames 5
 click Button "Warnings"
@@ -148,9 +148,9 @@ assert s[:3] == ("8", "5", "warnings") and s[4] == "4475 5500", s
 # The circuit's line opens its page
 s = warnings("circuit")[1]
 assert s[:4] == ("8", "5", "circuits", "5"), s
-# The View panel's Warnings off: no markers
+# The View panel's Warnings off (its View tab, [FP_ELEC_TABS]): no markers
 s = warnings("off")[1]
-assert s[:3] == ("8", "0", "circuits"), s
+assert s[:3] == ("8", "0", "view"), s
 print("%d warnings as listed by hand; the button's count; the lines' clicks; fixed ones gone; no markers with the toggle off" % len(want))
 # [FP_SYMBOLS_LAMPS_3PH] A 3-phase outlet on a 3-phase 2.5 mm2 circuit
 # from the board: its five conductors, one MMJ 5x2.5; on 1-phase circuit

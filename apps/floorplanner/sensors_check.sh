@@ -83,7 +83,7 @@ frames 5
 click Button "Circuits"
 frames 5
 screenshot $t/circuit.png
-click Button "Lists*"
+click Button "View"
 frames 3
 event fp_elec view 4000 3600 1500 select
 event fp_elec pickrun JC|S4

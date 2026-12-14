@@ -7,11 +7,11 @@
 # electrical_exist_check.sh's case. A pane's scroll is kept over its
 # rebuild: the run SW3-Lamp selected, its panel dragged down by a finger and
 # its Existing N tapped: the props pane where it was (> 0), N unmarked
-# (exist 'PE,S(A)'); the View panel (the palette's pane, "View" in Electrical) dragged to its end and its
-# Legend tapped: kept, the legend's bit set. The Circuits window is a pane:
-# from Tools, in the UI half, dragged to its end, Runs in conduit tapped: kept.
-# Back at its top, its Signals page ([FP_ELEC_SIGNALS_TAB]): the tabs inside
-# the pane. Shots (KEEP_TMP=1 keeps them): run.png, view.png, circuits.png,
+# (exist 'PE,S(A)'); the View panel (the palette's pane, "Electrical" in
+# Electrical) dragged to its end and its Legend tapped: kept, the legend's
+# bit set. Its Circuits tab ([FP_ELEC_TABS]): from Tools by Lists, in the
+# UI half, dragged to its end, Runs in conduit tapped: kept. Back at its
+# top, its Signals tab ([FP_ELEC_SIGNALS_TAB]): the tabs inside the pane. Shots (KEEP_TMP=1 keeps them): run.png, view.png, circuits.png,
 # signals.png.
 #   apps/floorplanner/electrical_touch_check.sh
 set -u
@@ -33,7 +33,7 @@ drag() {
 	done
 	echo "frames 10"
 }
-# and down, inside the Circuits pane (480..740), back to its top
+# and down, inside the pane (480..740), back to its top
 drag_down() {
 	for _ in 1 2 3 4; do
 		echo "frames 10"; echo "finger_down 1 60 480"; echo "frames 2"
@@ -75,7 +75,7 @@ event fp_elec exists run
 event fp_elec settings before
 tap Button "shell more"
 frames 5
-tap Button "menu View"
+tap Button "menu Electrical"
 frames 10
 C
 	drag 2
@@ -91,14 +91,17 @@ frames 5
 tap Button "menu Tools"
 frames 10
 tap Button "Lists*"
-wait_log 5000 fp shell: the circuits pane
+wait_log 5000 fp shell: the palette pane
+frames 10
+tap Button "Circuits"
+wait_log 5000 fp elec: tab circuits
 frames 10
 event fp_touch_targets circuits
 C
 	drag 2
 	cat <<C
 tap Button "Runs in conduit"
-wait_log 5000 fp shell: the circuits pane kept scrolled
+wait_log 5000 fp shell: the palette pane kept scrolled
 sync 5000
 frames 10
 screenshot $t/circuits.png
@@ -121,27 +124,28 @@ import re, sys
 log = open(sys.argv[1], errors="replace").read()
 kept = re.findall(r"fp shell: the (\w+) pane kept scrolled at (\d+) \(was (\d+)\)", log)
 print("kept:", kept)
-for p in ("props", "palette", "circuits"):
+# (the palette's twice: its View tab, its Circuits tab)
+for p, n in (("props", 1), ("palette", 2)):
 	k = [x for x in kept if x[0] == p]
-	assert k and int(k[0][1]) > 0 and k[0][1] == k[0][2], (p, k)
+	assert len(k) == n and all(int(x[1]) > 0 and x[1] == x[2] for x in k), (p, k)
 # The tap took effect: N no longer marked on the run; the legend on
 run = re.findall(r"fp elec exists run: (run SW3-Lamp: [^\n]*)", log)
 assert run == ["run SW3-Lamp: exist 'PE,S(A)' conduit 0 | PE S(A) +N"], run
 def labels(tag):
 	return int(re.search(r"fp elec settings " + tag + r": .*el_labels=(\d+)", log)[1])
 assert labels("after") == labels("before") ^ 128, (labels("before"), labels("after"))
-# The Circuits pane in the UI half (the pane rect), not over the world
+# The Circuits tab's pane in the UI half (the pane rect), not over the world
 pix = re.findall(r"fp shell: pixels: the world (\d+) (\d+) (\d+) (\d+), the UI (\d+) (\d+) (\d+) (\d+)", log)[-1]
 ui_y = int(pix[5])
-win = re.search(r"fp shell: the windows at circuits (\d+) (\d+) (\d+) (\d+) \(circuits\)", log)
+win = re.search(r"fp shell: the windows at palette (\d+) (\d+) (\d+) (\d+) \(circuits\)", log)
 assert win and int(win[2]) >= ui_y, (win and win[0], ui_y)
-# The Signals page ([FP_ELEC_SIGNALS_TAB]): its tabs inside the 412 px pane
+# The Signals tab ([FP_ELEC_SIGNALS_TAB]): the tabs inside the 412 px pane
 tg = re.search(r"fp shell: touch targets \(signals\): ([^\n]*)", log)[1]
-tabs = re.findall(r'Button "(Circuits|To buy|Signals|Sizes|Warnings[^"]*)" (-?\d+) (-?\d+) (\d+) (\d+)', tg)
+tabs = re.findall(r'Button "(View|Circuits|To buy|Signals|Sizes|Warnings[^"]*)" (-?\d+) (-?\d+) (\d+) (\d+)', tg)
 print("the Signals page's tabs:", tabs)
-assert {"Signals", "Sizes"} <= {b[0] for b in tabs}, tabs
+assert {"View", "Signals", "Sizes"} <= {b[0] for b in tabs}, tabs
 assert all(int(b[1]) >= 0 and int(b[1]) + int(b[3]) <= 412 for b in tabs), tabs
-print(f"kept: run {kept[0][1]}, view, circuits; N unmarked, the legend on; the Circuits pane at {win[1]} {win[2]} {win[3]} {win[4]}")
+print(f"kept: run {kept[0][1]}, view, circuits; N unmarked, the legend on; the Circuits tab's pane at {win[1]} {win[2]} {win[3]} {win[4]}")
 PY
-echo "PASS: a pane's scroll kept over its rebuild on a touch layout (a run's Existing N, the View panel's Legend, the Circuits pane's check), the taps taken, Circuits a pane"
+echo "PASS: a pane's scroll kept over its rebuild on a touch layout (a run's Existing N, the View panel's Legend, its Circuits tab's check), the taps taken, the tabs in the pane"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/run.png $t/view.png $t/circuits.png $t/signals.png"; fi

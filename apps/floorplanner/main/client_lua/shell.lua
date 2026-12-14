@@ -24,7 +24,8 @@
 --     with Select and Angle with another tool, Use and Sit in Walk,
 --     Cancel) and a status line; Angle in "..." too ([FP_VIEW_BAR]). The panes are the editor's
 --     windows: Tools (the toolbar less its views and Menu), Palette,
---     Properties, Layouts, Lists (Electrical's, [FP_TOUCH_ELEC]) and a
+--     Properties, Layouts (in Electrical the Palette is Electrical: its View
+--     panel and Lists tabs, [FP_TOUCH_ELEC], [FP_ELEC_TABS]) and a
 --     dialog (the colour picker, Replace, Fit to samples); "..." lists them
 --     and Menu (the pause menu). The pane follows what is done: Properties
 --     as something is selected or a tool other than Material is taken, the
@@ -72,8 +73,8 @@
 --     over the world's lower part (a wide screen's handed half), as tall
 --     as it needs up to 60 % of the screen, a head with its title and X
 --     over it: Details (Properties, read-only), Filter (Select's, the
---     Properties with nothing selected), View (Electrical's), Layouts,
---     Circuits, Tools, from "..." with Menu. A sheet that comes over the
+--     Properties with nothing selected), Electrical (its View panel),
+--     Layouts, Tools, from "..." with Menu. A sheet that comes over the
 --     selection moves the view so it is beside or above it; a rotation
 --     keeps it, placed again. A sheet closes by X,
 --     a swipe down begun on its head or on its pane scrolled to the top,
@@ -95,11 +96,11 @@ M.sh = SH
 SH.TOUCH = 48
 local PAD = 6
 local TITLES = {tools = "Tools", palette = "Palette", props = "Properties",
-	layouts = "Layouts", circuits = "Lists"}
+	layouts = "Layouts"}
 local VIEWS = {{"2D", "2d"}, {"3D", "3d"}, {"Walk", "walk"}}
-local PANES = {"tools","palette", "props", "layouts", "circuits", "dialog"}
+local PANES = {"tools","palette", "props", "layouts", "dialog"}
 -- (viewing's: "filter" is the props pane showing Select's filter)
-local SHEETS = {"props", "filter", "palette", "layouts", "circuits", "tools",
+local SHEETS = {"props", "filter", "palette", "layouts", "tools",
 	"dialog"}
 
 local mode = buildat.declare_preference and
@@ -169,7 +170,7 @@ local function available(p)
 		-- (a viewer's palette is Electrical's View; materials are an edit's)
 		return S.electrical
 	end
-	return p ~= "circuits" or S.electrical
+	return true
 end
 
 -- Viewing's sheet's most: its pane's rect under its head (UI units)
@@ -255,12 +256,11 @@ local function drop_more()
 	end
 end
 
--- Pane p shown: Layouts' and Circuits' windows are up only as their panes
+-- Pane p shown: the Layouts window is up only as its pane
 local function set_pane(p)
 	SH.pane, SH.placed = p, {}
 	drop_more()
 	S.layouts_open = p == "layouts"
-	S.circuits_open = p == "circuits"
 	A.refresh()
 end
 
@@ -272,8 +272,8 @@ function SH.close(why)
 	end
 	SH.sheet, SH.pan_due = nil, nil
 	log:info("fp shell: the sheet closed (" .. why .. ")")
-	S.layouts_open, S.circuits_open = false, false
-	if was == "filter" or was == "layouts" or was == "circuits" then
+	S.layouts_open = false
+	if was == "filter" or was == "layouts" then
 		A.refresh()
 	end
 	return true
@@ -304,7 +304,7 @@ function SH.show(p)
 		if p ~= SH.sheet then
 			log:info("fp shell: the " .. p .. " sheet")
 			SH.sheet, SH.placed, SH.pan_due = p, {}, true
-			S.layouts_open, S.circuits_open = p == "layouts", p == "circuits"
+			S.layouts_open = p == "layouts"
 			A.refresh()
 		end
 		return
@@ -360,11 +360,12 @@ end
 -- Properties the same thing selected (or tool, with nothing), a dialog the
 -- same one, the rest (Circuits after a warning's thing shown in
 -- Properties and Back) the Electrical view on or off (Exterior's panes
--- Floor's, [FP_MODE_DROPDOWN])
+-- Floor's, [FP_MODE_DROPDOWN]), the palette's its tab ([FP_ELEC_TABS])
 local function scroll_key(p)
 	return p .. " " .. tostring(p == "props" and (SH.sheet == "filter" and
 			"filter" or S.primary or S.tool) or
-			p == "dialog" and (S.picker or S.replace) or S.electrical)
+			p == "dialog" and (S.picker or S.replace) or
+			p == "palette" and S.electrical and (S.elec.page or "view") or S.electrical)
 end
 -- (the pane -> {key, y} its view was last scrolled to, fit_view's)
 SH.scrolled = {}
@@ -814,8 +815,8 @@ function SH.title_of(p)
 	if p == "filter" or p == "props" and SH.viewing() then
 		return p == "filter" and "Filter" or "Details"
 	end
-	-- (Electrical's View panel is in the palette's place, so its name)
-	return p == "palette" and S.electrical and "View" or TITLES[p]
+	-- (Electrical's View panel and Lists tabs are in the palette's place)
+	return p == "palette" and S.electrical and "Electrical" or TITLES[p]
 end
 
 local function status_text()
@@ -1488,7 +1489,6 @@ function SH.tick()
 			SH.sheet = nil
 			if shell then
 				S.layouts_open = on and SH.pane == "layouts"
-				S.circuits_open = on and SH.pane == "circuits"
 			end
 		end
 		SH.build()
@@ -1562,8 +1562,7 @@ function SH.tick()
 		SH.back()
 	end
 	SH.was_dlg = dlg
-	if cur() == "layouts" and not S.layouts_open or
-			cur() == "circuits" and not S.circuits_open then
+	if cur() == "layouts" and not S.layouts_open then
 		SH.back()
 	end
 	if S.primary ~= SH.was_primary and S.primary ~= nil then
@@ -1881,8 +1880,7 @@ magic.SubscribeToEvent("command_seq:fp_touch_targets", function(_, data)
 		end
 		return n
 	end
-	for _, p in ipairs({"tools", "palette", "props", "layouts", "circuits", "dialog",
-			"more"}) do
+	for _, p in ipairs({"tools", "palette", "props", "layouts", "dialog", "more"}) do
 		local w = ws[p] and panel.top(ws[p])
 		if w and w.visible then
 			local q = w.screenPosition

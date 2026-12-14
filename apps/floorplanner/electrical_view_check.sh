@@ -12,7 +12,8 @@
 # shots, twice the pixels at twice the zoom, and the screen's 16 px the
 # same at both; an object hidden (the floor's colour where it was, its
 # edges too: [FP_EL_OBJECTS_HIDDEN]) and back; the panel's own controls
-# clicked (a label toggle, the fold); the settings
+# clicked (a label toggle, the fold: folded to the tab's name, its
+# controls gone, and open again, [FP_ELEC_TABS]); the settings
 # exported with the plan and imported the same. The circuit filter (all,
 # power, data, one circuit): the runs and labels drawn, the faint boxes,
 # the legend, a box on no circuit, the setting's round trip. A 20 mm
@@ -33,7 +34,7 @@
 # another or a symbol, without and with the avoidance; the unnamed box's
 # name what the panels call it, one role text ([FP_ELEC_UX]). The
 # notation and control groups not in the View panel with Conductors on, on
-# the Circuits window's Signals page ([FP_ELEC_SIGNALS_TAB]).
+# the View panel's Signals tab ([FP_ELEC_SIGNALS_TAB], [FP_ELEC_TABS]).
 # [FP_EL_FILL_MOUNTING] Each filled kind flush and surface: its body
 # filled or not on the shot; a box in its circuit's colour, black on two
 # circuits or none; a lamp's and a lamp point's dot on the side its
@@ -158,11 +159,13 @@ screenshot $t/obj_normal.png
 click Button "Conductors"
 wait_log 5000 fp elec: view el_labels 1
 sync 5000
-click Button "View"
+click Button "▲"
 frames 5
+event fp_elec shown folded Symbol unit
 screenshot $t/folded.png
 click Button "View"
 frames 5
+event fp_elec shown opened Symbol unit
 event fp_elec probe clicked
 event fp_elec viewset el_labels 255
 sync 5000
@@ -180,7 +183,7 @@ frames 5
 event fp_elec shown tab S(A): group A
 event fp_elec shown tab C: Kitchen 1 + Kitchen 2
 screenshot $t/signals.png
-click Button "Close"
+click Button "View"
 frames 3
 C
 	for f in "-1 power" "-2 data" "1 c1"; do
@@ -813,10 +816,12 @@ assert abs(d - 65) < 0.2 and abs(c50[0][1] - c50[-1][1]) < 0.15 and \
 assert c100[0] == (2000.0, 50.0) and c100[-1] == (2200.0, 50.0), (c100[0], c100[-1])
 assert a[8] == 1 and b[8] == 1, (b, a)
 # **The signals** ([FP_ELEC_SIGNALS_TAB]): with Conductors on, not in the
-# View panel; on the Circuits window's Signals page
+# View panel; on its Signals tab. ([FP_ELEC_TABS] the fold: the View
+# tab's controls gone and back)
 shown = dict(((m[0], m[1]), int(m[2])) for m in re.findall(r"fp elec shown (\w+): ([^\n]*) = (\d+)", log))
 assert shown == {("view", "S(A): group A"): 0, ("view", "C: Kitchen 1 + Kitchen 2"): 0,
-	("tab", "S(A): group A"): 1, ("tab", "C: Kitchen 1 + Kitchen 2"): 1}, shown
+	("tab", "S(A): group A"): 1, ("tab", "C: Kitchen 1 + Kitchen 2"): 1,
+	("folded", "Symbol unit"): 0, ("opened", "Symbol unit"): 1}, shown
 # [FP_EL_FILL_MOUNTING] **Flush filled, surface hollow** (fillcase, 24 px
 # a unit, 0.3 px a mm round (7600, 5500), no warnings' markers; ceiling
 # boxes): each kind's body at a point in it clear of its strokes its

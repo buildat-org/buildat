@@ -197,7 +197,7 @@ header(r"2D \| Exterior \| Picks: all, the empty part [^\n]* lit 2D Exterior\n",
 send("screenshot %s/touch_exterior.png" % out)
 p, ext_menu = menu(p)
 print("the ... menu: Floor's", floor_menu, "; Exterior's", ext_menu)
-check(ext_menu == floor_menu and "View" not in ext_menu, "Exterior's panes Floor's")
+check(ext_menu == floor_menu and "Electrical" not in ext_menu, "Exterior's panes Floor's")
 # The Tools pane's dropdown: a touch size tall, and its rows
 send('tap Button "menu Tools"')
 wait_log("fp shell: the tools sheet", 10, p)
