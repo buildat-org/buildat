@@ -23,7 +23,8 @@
 # cavity of the whole core, a door as a structure, the type made another
 # kind under a wall). The north wall given it, split and copied: the
 # halves and the copy keep it; Del in Structure deletes nothing. The
-# dropdown's Undefined: 120 again. Viewing: no editing controls
+# dropdown's Undefined: 120 again. [FP_STRUCT_DUP] Duplicate: "Wall type 1
+# copy", the same thickness and layers. Viewing: no editing controls
 # (viewing.png). The wall picked for the first by a click in Structure.
 #   apps/floorplanner/structure_check.sh
 set -u
@@ -118,6 +119,8 @@ C
 	pick fp_structure Undefined
 	printf 'wait_log 5000 fp structure: 1 walls to 0\n'
 	dump
+	# The type duplicated: a copy named so, the same thickness and layers
+	printf 'click Button "Duplicate"\nwait_log 5000 fp structure: duplicated\nsync 5000\nframes 3\n'
 	# Viewing: the palette and the panel show, change nothing (the props'
 	# dropdowns, right of 930 px, there editing and not viewing)
 	printf 'event fp_struct select WALL3\nframes 5\nevent fp_touch_targets edit\n'
@@ -222,7 +225,12 @@ def props_dd(tag):
 tg, dd = props_dd("edit")
 assert dd, ("no Structure dropdown when editing", tg)
 tg, dd = props_dd("view")
-assert "New wall type" not in tg and not dd and "Flip sides" not in tg, (dd, tg)
-print("ok: viewing: no New wall type, no Structure dropdown, no Flip sides")
+assert "New wall type" not in tg and "Duplicate" not in tg and not dd and \
+        "Flip sides" not in tg, (dd, tg)
+print("ok: viewing: no New wall type or Duplicate, no Structure dropdown, no Flip sides")
+m = re.search(r"fp structure: duplicated (\d+) as (\d+) \(([^,]*), (\S+) mm, (\d+) of (\d+) layer ints\)", log)
+assert m and m.group(1) != m.group(2) and m.group(3) == "Wall type 1 copy" and \
+        m.group(4) == "275.7" and m.group(5) == m.group(6) != "0", m and m.groups()
+print("ok: Duplicate: Wall type 1 copy, 275.7 mm, its layers")
 PY
 echo "PASS: wall types, derived thickness and label, surface warnings, old plans unchanged"

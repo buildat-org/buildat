@@ -392,21 +392,36 @@ function E.struct_props(props, sel)
 end
 
 -- A new type: a timber framed core, plasterboard on a vapour barrier
--- inside, paneling on a wind paper outside (the user's defaults)
-local function new_type()
+-- inside, paneling on a wind paper outside (the user's defaults); with
+-- src, a copy of that type named "<its name> copy"
+local function new_type(src)
 	local ph = doc().placeholder()
-	local l = {}
-	for _, k in ipairs({{0, L_PE}, {0, L_BOARD}, {1, L_FIBRE}, {1, L_PANEL}}) do
-		for _, v in ipairs(new_layer(k[1], k[2])) do
-			l[#l + 1] = v
+	local ent = {id = ph, type = "definition", ints = {kind = WALLTYPE},
+			strs = {name = "Wall type " .. (#types() + 1)}, lists = {layers = {}}}
+	if src then
+		for _, f in ipairs({"ints", "strs", "lists"}) do
+			ent[f] = {}
+			for k, v in pairs(src[f] or {}) do
+				ent[f][k] = type(v) == "table" and {unpack(v)} or v
+			end
+		end
+		ent.strs.name = type_name(src) .. " copy"
+	else
+		for _, k in ipairs({{0, L_PE}, {0, L_BOARD}, {1, L_FIBRE}, {1, L_PANEL}}) do
+			for _, v in ipairs(new_layer(k[1], k[2])) do
+				ent.lists.layers[#ent.lists.layers + 1] = v
+			end
 		end
 	end
-	send({{op = "create", ent = {id = ph, type = "definition", ints = {kind = WALLTYPE},
-			strs = {name = "Wall type " .. (#types() + 1)}, lists = {layers = l}}}},
-			function(err)
+	send({{op = "create", ent = ent}}, function(err)
 		if err == "" then
 			S.stype, S.slayer = S.real[ph], nil
-			log:info("fp structure: new type " .. S.stype)
+			local c = doc().ents[S.stype]
+			log:info("fp structure: " .. (src and "duplicated " .. src.id ..
+					" as " .. S.stype .. " (" .. type_name(c) .. ", " ..
+					mm(geom.type_thickness(c) * 1000) .. " mm, " ..
+					#c.lists.layers .. " of " .. #src.lists.layers .. " layer ints)"
+					or "new type " .. S.stype))
 			refresh_panels()
 		end
 	end)
@@ -646,7 +661,11 @@ function E.struct_palette(win)
 	if #list == 0 then
 		panel.label(w, "None yet")
 	end
-	panel.button(w, "New wall type", new_type)
+	local r = panel.row(w)
+	panel.button(r, "New wall type", function() new_type() end)
+	if t then
+		panel.button(r, "Duplicate", function() new_type(t) end)
+	end
 	if t then
 		editor(w, t)
 	end
