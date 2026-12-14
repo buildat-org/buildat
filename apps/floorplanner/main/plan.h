@@ -661,6 +661,8 @@ struct Plan
 					old->second.second.ints.at("kind") == e.ints.at("kind"))
 				continue;
 			m_check_work += m_ents.size();
+			if(m_check_work > MAX_CHECK_WORK)
+				return rollback(too_much);
 			for(auto &pair : m_ents){
 				ss_ err = pair.second.type == "erun" &&
 						pair.second.ints.at("circuit") == id ? run_cable_error(pair.second) : "";
