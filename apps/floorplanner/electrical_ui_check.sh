@@ -16,8 +16,9 @@
 # the run then drawn has them; on SW W the Box tool with a two-gang
 # switch's settings, and the box then placed is one; Run, Controls and
 # Board picked with something selected show their panels; the Board
-# tool's click moves the board and selects it. Never without a tool in
-# Electrical ([FP_ELEC_SELECT_DEFAULT]): Select on after a tool's own
+# tool's click places a new board and selects it ([FP_MULTI_BOARD]).
+# Never without a tool in Electrical ([FP_ELEC_SELECT_DEFAULT]): Select
+# on after a tool's own
 # button again (Run, Wall, Select), Esc, a Run chain ended and Esc, and on
 # turning the view on with no tool; off the view, no tool as before. The
 # labels: none enabled
@@ -118,7 +119,7 @@ C
 	echo 'click Button "Controls"'; probe link_picked
 	click_at 681 450; probe link_sw
 	echo 'click Button "Board"'; probe board_picked
-	click_at 655 600; placed "board moved"; probe board_moved
+	click_at 655 600; placed "board placed"; probe board_placed
 	# **Never without a tool** ([FP_ELEC_SELECT_DEFAULT]): Run's own
 	# button again, Esc in Box, Wall's button again, Select's again: Select
 	# on after each; a chain of the Run tool's (SW W to the new switch box
@@ -170,7 +171,7 @@ def one(pat):
 def name(s):
 	return re.sub(r"(outlet|switch) box \d+", r"\1 box N", s)
 def where(tag):
-	return sorted(name(m) for m in re.findall(r"fp elec where " + tag + r": box ((?:outlet|switch) box \d+[^\n]*|J1[^\n]*|Main board[^\n]*)", log))
+	return sorted(name(m) for m in re.findall(r"fp elec where " + tag + r": box ((?:outlet|switch) box \d+[^\n]*|J1[^\n]*|\d+: (?:Main board|Board \d+)[^\n]*)", log))
 def tool(tag):
 	return name(one(r"fp elec tool " + tag + r": ([^\n]*)"))
 # The wall side: the north half's click on the north face (z 100), the
@@ -221,7 +222,7 @@ want = {
 	# Controls' first click: the switch, selected, its panel the box's
 	"link_sw": "elink, sel SW W [1 0 0 1 2]; panel add another",
 	"board_picked": "eboard, sel none; panel board tool",
-	"board_moved": "select, sel Main board [",
+	"board_placed": "select, sel 2: Board 2 [",
 	"off_button": "select, sel none",
 	"off_esc": "select, sel none",
 	"off_wall": "select, sel none",
@@ -243,7 +244,9 @@ assert "run [3 4]" in tool("run_another"), tool("run_another")
 assert "new box [1 0 0 1 2]" in tool("sw_another"), tool("sw_another")
 assert NEW in tool("box_picked"), tool("box_picked")
 assert "switch box N: at 50 3000, wall 0,0+7000 side 1" in where("sw"), where("sw")
-assert "Main board: at 50 1500, wall 0,0+7000 side 1" in where("board"), where("board")
+# (the main board where it was)
+assert "1: Main board: at 1000 100, wall 0,0+9000 side 0" in where("board"), where("board")
+assert "2: Board 2: at 50 1500, wall 0,0+7000 side 1" in where("board"), where("board")
 # The labels (f30d4e483): all enabled in the plan, none in 3D or off
 on = one(r"fp elec labels on: (\d+) of (\d+) enabled")
 print("labels: %s of %s enabled in the plan; %s in 3D; %s with the view off" % (on + (one(r"fp elec labels 3d: (\d+ of \d+)"), one(r"fp elec labels off: (\d+ of \d+)"))))

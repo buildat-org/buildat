@@ -2710,7 +2710,7 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		-- panels' texts are up
 		local d, e, up = doc(), S.primary and doc().ents[S.primary], {}
 		local marks = {{"New boxes:", "box tool"}, {"Click a box, the points", "run tool"},
-			{"Click a wall to put the board", "board tool"},
+			{"Click a wall to put a board", "board tool"},
 			{"Click a switch box", "link tool"}, {"Add another like this", "add another"}}
 		local function walk(u)
 			-- (the sandbox hands back nil for a child of a type it has not)
