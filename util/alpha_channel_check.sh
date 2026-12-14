@@ -443,7 +443,9 @@ echo "ok: a stable release still pushes the branch and the tag"
 #
 # 6. The rest
 #
-sed -n '/- name: Notes/,/^      - uses:/p' .github/workflows/package.yml | sed '1,2d;$d;s/^          //' > "$t/notes.sh"
+# (the Actions expressions, the Android jobs' outputs, empty: no APK)
+sed -n '/- name: Notes/,/^      - uses:/p' .github/workflows/package.yml |
+	sed '1,2d;$d;s/^          //;s/\${{[^}]*}}//g' > "$t/notes.sh"
 git init -q -b kit "$t/n"
 c() { git -C "$t/n" commit -q --allow-empty -m "$1"; }
 c old; git -C "$t/n" tag v0.7.98
