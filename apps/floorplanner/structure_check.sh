@@ -6,7 +6,8 @@
 # (apps/floorplanner/test/large_plan.fpplan, saved before them) imported:
 # no wall has a structure, every one drawn its own thickness. A local plan
 # st: a 4 x 3 m room of 120 mm walls, a door in the south one (event
-# fp_struct fixture). In
+# fp_struct fixture; its moisture 0: no condensation warnings in the
+# count, condense_check's). In
 # Structure (the mode dropdown) its palette's New wall type makes one (a
 # 148 mm timber frame, PE sheet and plasterboard inside, wind paper and
 # paneling outside), and the south wall's Structure dropdown sets it: the
@@ -106,6 +107,9 @@ frames 3
 event fp_notices seconds 0.2
 event fp_struct fixture
 wait_log 5000 fp_struct: fixture
+sync 5000
+event fp_cond set 1 hv_moist 0
+wait_log 5000 fp_cond: set
 sync 5000
 frames 5
 C
@@ -364,13 +368,13 @@ for k, l in (("Main floor", "Beyond it: crawl space"),
     assert l in lab[k], (k, l, lab[k])
 phys = [p for v in s.values() for p in v[4]]
 assert len(phys) == 27, len(phys)
-for p in ("Concrete lambda 2 mu 130 MR", "Sawdust lambda 0.08 mu 2 VS rho 150",
+for p in ("Concrete lambda 2 mu 130 MR", "Sawdust lambda 0.12 mu 2 VS rho 120",
         "Cellulose lambda 0.041 mu 2 S rho 40", "Tiles lambda 1.3 mu 200 R",
         "Gravel lambda 2 mu 50 MR", "XPS lambda 0.034 mu 150 R", "Screed lambda 1.4 mu 15 MR",
         "Waterproofing sheet lambda 0.2 sd 37 R", "PE sheet lambda 0.33 sd 75 R",
-        "Corrugated cardboard lambda 0.065 mu 5 S", "Building paper lambda 0.13 sd 2 S",
+        "Corrugated cardboard lambda 0.065 mu 5 S", "Building paper lambda 0.23 sd 2 S",
         "Boards lambda 0.13 mu 50 VS", "Wood paneling lambda 0.13 mu 50 S",
-        "Framing lambda 0.13 mu 50 VS fill sawdust lambda 0.08 mu 2 VS",
+        "Framing lambda 0.13 mu 50 VS fill sawdust lambda 0.12 mu 2 VS",
         "Framing lambda 0.13 mu 50 VS fill cellulose lambda 0.041 mu 2 S",
         "Log beams lambda 0.13 mu 50 VS"):
     assert p in phys, (p, phys)

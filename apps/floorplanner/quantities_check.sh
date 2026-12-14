@@ -186,8 +186,8 @@ NAMES = {0: "Extra framing", 1: "Wood fibre board", 2: "PE sheet", 3: "Plasterbo
          4: "Wood paneling", 5: "Log beams", 6: "Boards", 7: "Building paper",
          8: "Corrugated cardboard", 9: "Sawdust", 10: "Cellulose", 11: "Gravel", 12: "XPS",
          13: "Concrete", 14: "Screed", 15: "Tiles", 16: "Waterproofing sheet", 17: "OSB"}
-FILL = {1: ("Mineral wool", "batt"), 2: ("Cellulose", 40), 7: ("Sawdust", 150)}
-RHO = {9: 150, 10: 40}
+FILL = {1: ("Mineral wool", "batt"), 2: ("Cellulose", 40), 7: ("Sawdust", 120)}
+RHO = {9: 120, 10: 40}
 SHEET = {1: (1.2, 2.7), 3: (1.2, 2.6), 12: (0.6, 2.5), 17: (1.2, 2.6)}
 MEMB = {1: (1000, 100), 2: (2600, 150), 7: (1000, 100), 16: (1000, 50)}
 SINGLE = [(0, 2, 0.2, 0, 0, 0), (0, 17, 11, 0, 0, 0), (0, 3, 13, 0, 0, 0),
