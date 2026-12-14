@@ -3065,7 +3065,8 @@ function E.elec_view_fit(win, view, list, page)
 	view.viewPosition = magic.IntVector2(0, math.max(0, math.min(M.palette_scroll or 0,
 			ch - h)))
 	M.palette_view = view
-	log:info("fp elec: panel " .. page .. " " .. ch .. " tall, shown " .. h)
+	log:info("fp elec: panel " .. page .. " " .. ch .. " tall, shown " .. h .. " at " ..
+			view.viewPosition.y)
 end
 
 --

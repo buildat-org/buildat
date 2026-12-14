@@ -384,6 +384,8 @@ screenshot $t/scroll_end.png
 click Button "Legend"
 wait_log 5000 fp elec: view el_labels
 frames 3
+$(for i in $(seq 20); do printf 'mouse_wheel -1\nframes 2\n'; done)
+frames 3
 click Button "Legend"
 wait_log 5000 fp elec: view el_labels
 click Button "To buy"
@@ -927,11 +929,13 @@ assert ", sel FL1 [" in sel, sel
 print("FL1's dot clicked: %s" % sel)
 # [FP_ELEC_VIEW_SCROLL] At 1280x720 the View tab taller than the room
 # under it, scrolled by the wheel to its last check (Legend), which a
-# click took twice (the scroll kept over the rebuild); the To buy tab at
-# its top
-pv = re.findall(r"fp elec: panel (\w+) (\d+) tall, shown (\d+)", open(sys.argv[2] + "/f2.log", errors="replace").read())
+# click took (the scroll kept over the rebuild, not back at the top: its
+# legend row then grew the page, so the wheel to its foot again before
+# the second click); the To buy tab at its top
+pv = re.findall(r"fp elec: panel (\w+) (\d+) tall, shown (\d+) at (\d+)", open(sys.argv[2] + "/f2.log", errors="replace").read())
 assert pv and int(pv[0][1]) > int(pv[0][2]), pv[:1]
-print("the View tab %s tall at 1280x720, shown %s, scrolled to Legend" % pv[0][1:])
+assert len(pv) > 1 and pv[1][0] == "view" and int(pv[1][3]) > 0, pv[:2]
+print("the View tab %s tall at 1280x720, shown %s, scrolled to Legend, kept at %s" % (pv[0][1], pv[0][2], pv[1][3]))
 print("labels counted by kind; the notation as by hand; a symbol twice the pixels at twice the zoom; objects hidden; the settings round trip")
 PY
 echo "PASS: the Electrical view's View panel: labels, notation, sizes, dims, the layer over an object at the cut, the panel's clicks, the circuit filter, label placement, export and import"
