@@ -517,6 +517,18 @@ local function try(what)
 			end
 		end
 		send(ops, done("try " .. what))
+	elseif what == "legacy" or what == "legacy_cable" then
+		-- Data run R3-S1 in MMJ from before the rule (the save changed):
+		-- its circuit renamed and the run out of conduit edit as before;
+		-- its cable changed to MCMK refused
+		local run
+		for _, r in ipairs(d.of_type("erun")) do
+			run = r.ints.circuit == circuit_no(5).id and r or run
+		end
+		send(what == "legacy" and {{op = "set", ent = {id = circuit_no(5).id,
+				strs = {name = "Data S old"}}}, {op = "set", ent = {id = run.id,
+				ints = {conduit = 2}}}} or {{op = "set", ent = {id = run.id,
+				ints = {cable = 3}}}}, done("try " .. what .. " (cable " .. run.ints.cable .. ")"))
 	elseif what == "sensor_section" then
 		send({{op = "set", ent = {id = circuit_no(2).id, ints = {section = 1}}}},
 				done("try " .. what))

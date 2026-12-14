@@ -643,6 +643,31 @@ struct Plan
 			if(m_ents[id].type == "instance" && group_of(id) > 0)
 				to_check.insert(group_of(id));
 		}
+		// [FP_SENSORS] A run's own cable of its circuit's kind, checked only
+		// where it changed (a new run, its cable or circuit, its circuit's
+		// kind): an older plan's data run in ML still edits
+		for(int32_t id : to_check){
+			const Entity &e = m_ents[id];
+			auto old = journal.find(id);
+			const bool was = old != journal.end() && old->second.first;
+			if(e.type == "erun" && (!was ||
+					old->second.second.ints.at("cable") != e.ints.at("cable") ||
+					old->second.second.ints.at("circuit") != e.ints.at("circuit"))){
+				ss_ err = run_cable_error(e);
+				if(!err.empty())
+					return rollback(err);
+			}
+			if(e.type != "circuit" || !was ||
+					old->second.second.ints.at("kind") == e.ints.at("kind"))
+				continue;
+			m_check_work += m_ents.size();
+			for(auto &pair : m_ents){
+				ss_ err = pair.second.type == "erun" &&
+						pair.second.ints.at("circuit") == id ? run_cable_error(pair.second) : "";
+				if(!err.empty())
+					return rollback(err);
+			}
+		}
 		if(m_check_work > MAX_CHECK_WORK)
 			return rollback(too_much);
 		for(int32_t id : to_check){
@@ -946,18 +971,13 @@ struct Plan
 			if(kind == 0 ? sec > 3 : kind == 1 ? sec != 4 : sec < 4)
 				return "A power circuit is 1.5 to 6.0 mm2, a data circuit "
 						"CAT5E, a sensor circuit a signal cable";
-			// ([FP_MULTI_BOARD] moved onto a board it feeds, or one feeding it;
-			// [FP_SENSORS] its kind changed, its runs' cables of the new one)
-			m_check_work += m_ents.size();
+			// ([FP_MULTI_BOARD] moved onto a board it feeds, or one feeding it)
 			for(auto &pair : m_ents){
 				const Entity &o = pair.second;
 				if(o.type == "ebox" && o.ints.at("role") == EB_BOARD &&
 						!o.lists.at("supply").empty() &&
 						o.lists.at("supply")[0] == e.id && supply_cycle(o.id))
 					return "A board's supply would feed itself";
-				if(o.type == "erun" && o.ints.at("circuit") == e.id &&
-						!run_cable_fits(kind, o.ints.at("cable")))
-					return RUN_CABLE();
 			}
 			return check_circuit(e.id);
 		}
@@ -966,9 +986,6 @@ struct Plan
 				return "A run needs two different boxes";
 			if(e.lists.at("pts").size() % 2)
 				return "A run's points are x, z pairs";
-			if(!run_cable_fits(m_ents[e.ints.at("circuit")].ints.at("kind"),
-					e.ints.at("cable")))
-				return RUN_CABLE();
 			ss_ err = check_route(e);
 			if(!err.empty())
 				return err;
@@ -1173,13 +1190,14 @@ struct Plan
 	// [FP_SENSORS] A run's own cable as its circuit's kind has them (0 the
 	// circuit's): a power run's ML, MMJ, MCMK or CAT5E (1-4), a data run's
 	// CAT5E, a sensor run's signal cables (4-13)
-	static bool run_cable_fits(int32_t kind, int32_t cable)
+	ss_ run_cable_error(const Entity &r)
 	{
-		return cable == 0 || (kind == 0 ? cable <= 4 : kind == 1 ? cable == 4 : cable >= 4);
-	}
-	static const char *RUN_CABLE()
-	{
-		return "A run's own cable is its circuit's kind's: a power run's 1-4, "
+		const Entity &c = m_ents[r.ints.at("circuit")];
+		const int32_t kind = c.ints.at("kind"), cable = r.ints.at("cable");
+		if(cable == 0 || (kind == 0 ? cable <= 4 : kind == 1 ? cable == 4 : cable >= 4))
+			return "";
+		return "Run "+itos(r.id)+" of circuit "+itos(c.ints.at("number"))+
+				": a run's own cable is its circuit's kind's: a power run's 1-4, "
 				"a data run's CAT5E, a sensor run's a signal cable (4-13)";
 	}
 	// Whether a board's supply chain (its circuit's board's, ...) comes

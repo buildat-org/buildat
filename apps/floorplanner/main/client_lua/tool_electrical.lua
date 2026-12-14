@@ -2299,7 +2299,12 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			cs[#cs + 1] = {circuit_text(c), c.id}
 		end
 		dropdown(props, "Circuit", cs, i.circuit, function(v)
-			set(sel.id, {ints = {circuit = v}})
+			-- (its own cable the circuit's when not of the new one's kind, as
+			-- the server has them)
+			local k, cb = d.ents[v].ints.kind, i.cable
+			local fits = cb == 0 or (k == 0 and cb <= 4) or (k == 1 and cb == 4) or
+					(k == 2 and cb >= 4)
+			set(sel.id, {ints = {circuit = v, cable = not fits and 0 or nil}})
 		end)
 		local routes = {}
 		for k = 0, 4 do

@@ -26,7 +26,9 @@
 # added: CAT5E and J-Y(St)Y beside mains in JA, JB and the conduits
 # warned; the bus made KNX cable, its conduit ones no longer (its boxes'
 # still), line 6's S3-S1 given a 300/500 V cable of its own. Shots of the
-# plan view, circuit 2's panel, run JC-S4's and S4's (KEEP_TMP=1).
+# plan view, circuit 2's panel, run JC-S4's and S4's (KEEP_TMP=1). Then the
+# save changed as from before the run cable rule (data run R3-S1 in MMJ)
+# and opened again: its circuit and it edit, its cable made MCMK refused.
 #   apps/floorplanner/sensors_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -185,10 +187,68 @@ assert m["JA-JC c2"] == m["JA-JB c2"] == knx + " | nil", m
 assert "fp elec knx: run S3-S1: R1, R2 | 300/500 V 1x2x0.75 | 300/500 V 1x2x0.75 |" in log
 # A run's own cable of its circuit's kind: the bus's run in ML, line 6
 # (S3-S1's 300/500 V cable) made data refused
-for what in ("cable_run", "cable_kind"):
-	assert ("fp elec: try %s: A run's own cable is its circuit's kind's: a power run's 1-4, "
-		"a data run's CAT5E, a sensor run's a signal cable (4-13)" % what) in log, what
+for what, c in (("cable_run", 2), ("cable_kind", 6)):
+	assert re.search(r"fp elec: try %s: Run \d+ of circuit %d: a run's own cable is its "
+		r"circuit's kind's: a power run's 1-4, a data run's CAT5E, a sensor run's a "
+		r"signal cable \(4-13\)" % (what, c), log), what
 print("bus, NTC and voltage lines, conduits shared, beside mains said and warned as listed")
 PY
+# A plan from before the run cable rule: data run R3-S1 put in MMJ (cable
+# 2) in the save with the client gone, then opened again
+python3 -I - "$t/u/apps/floorplanner/saves/sensors/save.sqlite" <<'PY' || fail "the old save"
+import sys, sqlite3, struct
+db = sqlite3.connect(sys.argv[1])
+def unpack(b):
+	at = [1]
+	def take(k):
+		at[0] += k
+		return b[at[0] - k:at[0]]
+	I = lambda: struct.unpack("<i", take(4))[0]
+	N = lambda: struct.unpack("<Q", take(8))[0]
+	S = lambda: take(N()).decode()
+	e = {"id": I(), "type": S()}
+	e["ints"] = {S(): I() for _ in range(N())}
+	e["strs"] = {S(): S() for _ in range(N())}
+	e["lists"] = {S(): [I() for _ in range(N())] for _ in range(N())}
+	return e
+def pack(e):
+	s = lambda v: struct.pack("<Q", len(v.encode())) + v.encode()
+	i = lambda v: struct.pack("<i", v)
+	n = lambda v: struct.pack("<Q", len(v))
+	return (b"\x01" + i(e["id"]) + s(e["type"]) + n(e["ints"]) +
+		b"".join(s(k) + i(v) for k, v in sorted(e["ints"].items())) + n(e["strs"]) +
+		b"".join(s(k) + s(v) for k, v in sorted(e["strs"].items())) + n(e["lists"]) +
+		b"".join(s(k) + n(v) + b"".join(map(i, v)) for k, v in sorted(e["lists"].items())))
+es = [unpack(v) for (v,) in db.execute("select value from store where store = 'main' "
+	"and key like 'e/%'")]
+c5 = [e["id"] for e in es if e["type"] == "circuit" and e["ints"]["number"] == 5]
+runs = [e for e in es if e["type"] == "erun" and e["ints"]["circuit"] in c5]
+assert len(runs) == 1, runs
+runs[0]["ints"]["cable"] = 2
+db.execute("update store set value = ? where store = 'main' and key = ?",
+	(pack(runs[0]), "e/%d" % runs[0]["id"]))
+db.commit()
+PY
+cat > "$t/cmds2" <<C
+wait_log 60000 Entered the plan
+frames 3
+$(fp_mode)
+sync 5000
+event fp_elec try legacy
+wait_log 5000 fp elec: try legacy
+event fp_elec try legacy_cable
+wait_log 5000 fp elec: try legacy_cable
+quit
+C
+BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=sensors timeout 240 "$here/Build/bin/buildat" \
+	-o launch_ui=launch_menu -w 1600x900 -u 1 -l 3 -o sound_mute=1 \
+	-C "$t/c" -D "$t/u" -a app/floorplanner/play -c @"$t/cmds2" > "$t/f2.log" 2>&1 ||
+	fail "the old save's drive ($t/f2.log: $(grep -a "Command sequence failed" "$t/f2.log" | tail -1))"
+grep -aq "fp elec: try legacy (cable 2) done" "$t/f2.log" ||
+	fail "the old data run's edits: $(grep -a "fp elec: try legacy" "$t/f2.log" | tail -1)"
+r=$(grep -a "fp elec: try legacy_cable" "$t/f2.log" | grep -av "command:\|wait_log" | tail -1)
+[[ $r == *"fp elec: try legacy_cable (cable 2): Run "*" of circuit 5: a run's own cable is its circuit's kind's"* ]] ||
+	fail "the old data run's cable changed: $r"
+echo "ok: an old data run in MMJ: it and its circuit edit, a new cable of the wrong kind refused"
 echo "PASS: sensor boxes, their bus and own lines, sharing conduits, beside mains, listed and warned"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/plan.png $t/circuit.png $t/run.png $t/box.png"; fi
