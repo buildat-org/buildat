@@ -433,6 +433,17 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"hv_q50", 0, 500, 40},
 		{"hv_b_crawl", 0, 100, 90},
 		{"hv_b_attic", 0, 100, 100},
+		// [FP_ENERGY] The thermal bridges' psi, thousandths of W/(m K):
+		// an outer corner (an inner one its negative), an outer wall at a
+		// ceiling to the outside (roof), at a floor between storeys, at a
+		// floor on ground and over a crawl space, round a window or door
+		// (structure data 2a: D5 2018 tables 3.1-3.2, timber frame)
+		{"en_psi_corner", -1000, 2000, 40},
+		{"en_psi_roof", -1000, 2000, 50},
+		{"en_psi_mid", -1000, 2000, 50},
+		{"en_psi_ground", -1000, 2000, 100},
+		{"en_psi_crawl", -1000, 2000, 60},
+		{"en_psi_open", -1000, 2000, 40},
 		// [FP_STRUCT_EXTRAS] Structure's Quantities: the waste added, %
 		{"qt_waste", 0, 100, 10},
 	}, {}, {}, true},
@@ -607,6 +618,12 @@ static const sv_<TypeSchema> SCHEMA = {
 		// unheated room); its heating layer's temperature, C
 		{"beyond", 0, 5, 1},
 		{"heat_t", 0, 60, 27},
+		// [FP_ENERGY] A window's or a door's U, hundredths of W/(m2 K)
+		// (the new-building reference 1.0 for both, [FP_STRUCTURE_Q] E1),
+		// and a window's glazing's perpendicular g ([D5-2018] table 5.1; 0.55 a
+		// low-E insulating glass and a separate pane, the U 1.0 one), hundredths
+		{"u_value", 1, 1000, 100},
+		{"g_value", 0, 100, 55},
 		{"mat", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_leaf", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_glass", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},

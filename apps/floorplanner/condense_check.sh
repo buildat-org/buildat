@@ -108,7 +108,7 @@ C
 	dump
 	printf 'event fp_condense switch down\nframes 5\nsync 5000\nframes 5\n'
 	# Built unheated, no moisture or air of its own: its walls and floor
-	# against the outside as usual, its excess 0
+	# against the outside as usual, its excess 0 (its leakage's air only)
 	for f in "hv_heat 2" "hv_moist -1" "hv_flow -1"; do
 		printf 'event fp_cond set 1 %s\nwait_log 5000 fp_cond: set\nsync 5000\n' "$f"
 	done
@@ -230,7 +230,15 @@ def psat(x):
     return 610.5 * math.exp(17.269 * x / (237.3 + x) if x >= 0 else 21.875 * x / (265.5 + x))
 mo = int(copy[0]["month"]) - 1
 pe = RH[mo] / 100 * psat(T[mo])
-pi = pe + 100 / (8 * 3.6) / 1000 * 461.5 * (21 + 273.15)
+# (Built's air: its 8 l/s and its leakage, [FP_ENERGY] E6: q50 4 / (3600 x
+# 35) per m2 of its envelope, the four walls' room-side faces 2.6 high and
+# its floor and ceiling; its net area from the house's, the other three's
+# 27 m2 out, the walls' thickness from it)
+area = float(re.search(r"fp_condense: house area (\S+)", dumps[1]).group(1)) - 27
+tw = (7 - math.sqrt(49 - 4 * (12 - area))) / 2
+lx, lz = 4 - tw, 3 - tw
+leak = 4 * (2 * (lx + lz) * 2.6 + 2 * lx * lz) / (3.6 * 35)
+pi = pe + 100 / ((8 + leak) * 3.6) / 1000 * 461.5 * (21 + 273.15)
 hv = re.findall(r"fp_condense: diag \d+ \d+ \d+ \d+ ([^|\n]*) \| ([^\n]*)", log)
 assert len(hv) >= 3, hv
 for (name, vals), (want, tt, pp) in zip(hv[-2:], (("Outside", T[mo], pe), ("Room air", 21, pi))):
@@ -260,7 +268,8 @@ assert len([r for r in built if r["kind"] == "wall"]) == 4 and \
         [r for r in built if r["kind"] == "floor"], ("unheated Built", built, skip)
 assert not [s for s in skip if "No air flow" in s], skip
 c = re.search(r"fp_condense: cond %s ([^\n]*)" % copy[0]["room"], dumps[5]).group(1)
-assert c.startswith("moisture 0.000 flow 0.000 excess -"), c
+m = re.match(r"moisture 0\.000 flow 0\.000 leak (\S+) excess 0\.0000$", c)
+assert m and float(m.group(1)) > 0, c
 print("ok: Built unheated, no moisture or air of its own: its walls and floor checked "
       "against the outside (%s), its excess 0" % ", ".join(sorted(set(r["verdict"] for r in built))))
 for p in ("type", "diagram", "month", "room"):

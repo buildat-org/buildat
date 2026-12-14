@@ -15,7 +15,8 @@
 # second's 0 and the amber label. The second at 5 °C with RH kept under
 # 70 %, that field reached by scrolling the panel (scrolled.png): the
 # guard's temperature (guard.png); the third unheated, the
-# outside's. Every figure recomputed here from the formulas.
+# outside's. Each room's leakage (q50 by its envelope, [FP_ENERGY]) in its
+# excess. Every figure recomputed here from the formulas.
 #   apps/floorplanner/conditions_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -75,6 +76,10 @@ C
 	dump
 	pl fp_cond_moisture "2 people: 255 g/h" "hv_moisture 255 hv_people 2"
 	pl fp_cond_air "The decree's least*" "hv_air"
+	# (the palette scrolled a little: [FP_ENERGY]'s second tab row put q50
+	# at the screen's foot)
+	printf 'mouse_pos 150 400\nframes 2\n'
+	for i in 1 2 3; do printf 'mouse_wheel -1\nframes 2\n'; done
 	pl fp_cond_recovery "Modern unit: 75 %" "hv_recovery 75"
 	pl fp_cond_q50 "Passive: 0.6" "hv_q50 6"
 	printf 'click LineEdit "-20"\nframes 3\nkeypress End\nkeydown shift\nkeypress Home\nkeyup shift\ntext -22.5\nkeypress return\nwait_log 5000 fp cond: plan hv_design_t -225\n'
@@ -158,10 +163,12 @@ def expect(d, moisture, air, own_m, own_f, temps, tout, rhout, guards, heated=(T
         near(r["area_m2"], AREA[k], "area")
         near(r["moisture_gh"], m[k], ("moisture", k))
         near(r["flow_ls"], f[k], ("flow", k))
-        if f[k] == 0:
-            assert "excess_gm3" not in r and "rh" not in r, ("no air flow", k, r)
-            continue
-        ex = m[k] / (f[k] * 3.6)
+        # ([FP_ENERGY] E6: the leakage too, q50 / (3600 x) per m2 of the
+        # envelope: no walls, the floor and ceiling (no types), one storey:
+        # x 35)
+        leak = p["hv_q50"] / 10 * 2 * AREA[k] / (3.6 * 35)
+        near(r["leak_ls"], leak, ("leak", k))
+        ex = m[k] / ((f[k] + leak) * 3.6)
         near(r["excess_gm3"], ex, ("excess", k))
         near(r["temp_t"], temps[k], ("temp", k))
         pin = pout + ex / 1000 * 461.5 * (temps[k] + 273.15)
@@ -183,7 +190,8 @@ p, h, rooms, lm, lf = expect(dumps[1], 375, 0.5, [None] * 3, [None] * 3, [21] * 
         83, [0] * 3)
 assert lm == "375 g/h for the whole plan, shared by area over 3 rooms", lm
 assert re.fullmatch(r"9\.[78] l/s for the whole plan, shared by volume over 3 rooms", lf), lf
-print("ok: three rooms: 375 g/h by area, 9.75 l/s by volume; vapour excess and RH")
+print("ok: three rooms: 375 g/h by area, 9.75 l/s by volume, q50 4's leakage; vapour excess "
+      "and RH")
 # Riga picked: its design temperature, approximate
 p, h, rooms, lm, lf = parse(dumps[2])
 assert p["hv_climate"] == 4 and p["hv_design_t"] == -200 and h["design_approx"] == "true", \

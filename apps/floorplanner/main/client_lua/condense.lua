@@ -21,7 +21,7 @@ return function(E)
 local S, M, magic, panel, log, geom = E.S, E.M, E.magic, E.panel, E.log, E.geom
 local refresh_panels = E.refresh_panels
 local X = E.struct_x
-local psat, tsat = E.psat, E.tsat
+local psat = E.psat
 local WARN_COL = magic.Color(1, 0.6, 0.4)
 local HEAD_COL = magic.Color(1.0, 0.75, 0.3)
 local MONTHS = {"January", "February", "March", "April", "May", "June", "July",
@@ -451,19 +451,12 @@ local function derive()
 	-- simplified: the excess (g/m3, its moisture over its air flow) the
 	-- same each month, recomputed against the month's outdoors (not ISO
 	-- 13788's humidity classes)
+	-- (conditions.lua's E.cond_temp)
 	local function room_month(id, m)
-		local r = rx[id]
-		local te, pe = outdoors(m)
-		local ex = r and (r.excess_gm3 or r.moisture_gh <= 0 and 0)
-		if not ex then
+		if not rx[id] then
 			return nil
 		end
-		local t = r.unheated and te or r.temp_t
-		local p = pe + ex / 1000 * 461.5 * (t + 273.15)
-		if r.guard_rh > 0 then
-			t = math.max(t, tsat(p * 100 / r.guard_rh))
-		end
-		return t, math.min(p, psat(t))
+		return E.cond_temp(rx[id], outdoors(m))
 	end
 	local memo = {}
 	-- A check of el inside `room` against outside(m) -> te, pe
@@ -893,6 +886,11 @@ end
 function E.condense_count()
 	return #derive().warnings
 end
+-- ([FP_ENERGY] energy.lua's: the checks for the mould colouring and
+-- get_derived, the surface and air layer resistances and the cores' data
+-- for the U-values)
+E.condense_derive = derive
+E.condense_x = {RSI = RSI, RSE = RSE, R_AIR = R_AIR, BRICK = BRICK, WOOD = WOOD}
 
 -- For a check: "event fp_condense layers <side:kind:um:insul:cc:h> ...",
 -- the current tab's picked type's layers; "walls", the picked wall type on
@@ -1019,9 +1017,9 @@ magic.SubscribeToEvent("command_seq:fp_condense", function(_, ev)
 		table.sort(rids)
 		for _, id in ipairs(rids) do
 			local r = cd.rooms[id]
-			log:info(string.format("fp_condense: cond %d moisture %.3f flow %.3f excess %s", id,
-					r.moisture_gh, r.flow_ls, r.excess_gm3 and string.format("%.4f", r.excess_gm3)
-					or "-"))
+			log:info(string.format("fp_condense: cond %d moisture %.3f flow %.3f leak %.3f " ..
+					"excess %s", id, r.moisture_gh, r.flow_ls, r.leak_ls, r.excess_gm3 and
+					string.format("%.4f", r.excess_gm3) or "-"))
 		end
 		log:info("fp_condense: end")
 	end

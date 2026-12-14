@@ -110,6 +110,8 @@ local function derived()
 					thickness_mm = geom.type_thickness(t), label = E.struct_label(t)}
 		end
 	end
+	-- [FP_ENERGY] the energy results and the condensation checks
+	out.energy, out.condensation = E.energy_json()
 	return network.write_json(out)
 end
 
