@@ -8,7 +8,7 @@
 -- symbols, each named when pointed at; the tools place the board, place
 -- boxes, draw runs and link what a switch controls; the properties panel
 -- edits a box or a run and shows what electrical.lua derives for it; the
--- Lists window lists and edits the circuits. In 3D the boxes are
+-- View panel's Lists tabs list and edit the circuits. In 3D the boxes are
 -- cuboids of the building, Electrical on or off; the view puts their
 -- symbols on them, and no runs.
 return function(E)
@@ -1776,8 +1776,8 @@ E.tools.elink = {
 	end,
 }
 
--- The toolbar's part while the view is on: its tools and the Lists
--- window's toggle (the mode dropdown before them, editor.lua's)
+-- The toolbar's part while the view is on: its tools and Lists, a jump
+-- to the View panel's tabs (the mode dropdown before them, editor.lua's)
 function E.elec_toolbar(add)
 	if not S.electrical then
 		return
@@ -1796,24 +1796,16 @@ function E.elec_toolbar(add)
 		end
 	end
 	local n = #E.elec_derived().warnings
+	-- ([FP_ELEC_TABS] the View panel's Warnings tab, else its Circuits)
 	add("Lists" .. (n > 0 and " (" .. n .. ")" or ""), nil, function()
-		-- (the touch mode's: a pane, [FP_TOUCH_ELEC])
-		if M.sh.shell() then
-			return M.sh.show("circuits")
-		end
-		-- In the Layouts window's place: both are at the top middle
-		S.circuits_open = not S.circuits_open
-		S.layouts_open = S.layouts_open and not S.circuits_open
-		refresh_panels()
-	end, S.circuits_open)
+		E.elec_open(n > 0 and "warnings" or "circuits")
+	end)
 end
 
 -- Between plans: off, as the panels are
 function E.elec_suspend()
 	S.ext_back = nil
-	S.electrical, S.mode, S.circuits_open, S.elec.draw, S.elec.link =
-			false, "floor", false, nil, nil
-	E.elec_window()
+	S.electrical, S.mode, S.elec.draw, S.elec.link = false, "floor", nil, nil
 	E.elec_overlay()
 end
 
@@ -1857,7 +1849,6 @@ function E.set_mode(m)
 		end
 	end
 	if not S.electrical then
-		S.circuits_open = false
 		if IS_ELEC_TOOL[S.tool] then
 			E.set_tool("select")
 		end
@@ -2611,6 +2602,18 @@ function E.elec_show(id)
 	select(e.type, id)
 end
 
+-- [FP_ELEC_TABS] The View panel opened at a tab (the toolbar's Lists; in
+-- the touch mode its pane, the palette's). The Lists tabs and the Layouts
+-- window take each other's place, as the Lists window did: the tabs are
+-- wider than the View one, over the top middle
+function E.elec_open(page)
+	S.elec.page, S.elec_view_folded, S.layouts_open = page, false, false
+	if M.sh.shell() then
+		M.sh.show("palette")
+	end
+	refresh_panels()
+end
+
 -- The Warnings list opened (the warnings count's, [FP_NOTICES])
 function E.elec_open_warnings()
 	-- ([FP_STRUCT_WALLS] the walls' in Floor and Structure: Structure's
@@ -2618,21 +2621,17 @@ function E.elec_open_warnings()
 	if not S.electrical then
 		return E.set_mode("structure")
 	end
-	S.elec.page = "warnings"
-	if M.sh.shell() then
-		M.sh.show("circuits")
-	else
-		S.circuits_open, S.layouts_open = true, false
-	end
-	refresh_panels()
+	E.elec_open("warnings")
 end
 
--- A text in lines as wide as a touch mode's pane
+-- A text in lines as wide as a touch mode's pane, else as the screen (the
+-- View panel's Lists tabs at its left, [FP_ELEC_TABS])
 -- simplified: by an average character's width at the text size; a text of
 -- wide letters may still run a little past
 -- (less, UI units: what is beside it)
 local function pane_lines(text, less)
-	local n = math.floor((M.sh.pane_w() - 48 - (less or 0)) / (9 * panel.share()))
+	local n = math.floor(((M.sh.shell() and M.sh.pane_w() or magic.ui.root.width - 16) -
+			48 - (less or 0)) / (9 * panel.share()))
 	local lines, line = {}, ""
 	for word in text:gmatch("%S+") do
 		if line ~= "" and #line + 1 + #word > n then
@@ -2645,48 +2644,14 @@ local function pane_lines(text, less)
 	return table.concat(lines, "\n")
 end
 
--- **The Lists window** (was Circuits): every circuit, picked to be drawn for and
--- edited, and the picked one's fields; or its other pages, what to buy and
--- the warnings
-function E.elec_window()
-	if E.elec_win then
-		panel.discard(E.elec_win)
-		E.elec_win = nil
-	end
-	if not (S.electrical and S.circuits_open) then
-		return
-	end
+-- **The Lists pages** (the Lists window's until [FP_ELEC_TABS]), tabs of
+-- the View panel: every circuit, picked to be drawn for and edited, and the
+-- picked one's fields; or the other pages, what to buy and the warnings
+-- (pane: the touch mode's, [FP_TOUCH_ELEC]: the pieces one under another,
+-- side by side they ran off a phone's)
+function E.elec_lists(w, pane)
 	local d = doc()
-	local w = panel.window(magic.HA_CENTER, magic.VA_TOP, 0, S.panel_y or 50,
-			false, "circuits")
-	E.elec_win = w
-	-- (the touch mode's pane, [FP_TOUCH_ELEC]: Back closes it, and the
-	-- pieces one under another, side by side they ran off a phone's)
-	local pane = panel.top(w) ~= w
-	local top = panel.row(w)
 	local warnings = E.elec_derived().warnings
-	-- (counted as the toasts' count, those not hidden by Not now)
-	local shown = #E.elec_shown_warnings()
-	local hid = #warnings - shown
-	for i, p in ipairs({{"Circuits", "circuits"}, {"To buy", "buy"}, {"Signals", "signals"},
-			{"Sizes", "sizes"},
-			{"Warnings" .. (#warnings > 0 and " (" .. shown .. (hid > 0 and ", " ..
-			hid .. " hidden" or "") .. ")" or ""), "warnings"}}) do
-		-- (two rows in the pane: five ran past a phone's edge)
-		if pane and i == 4 then
-			top = panel.row(w)
-		end
-		panel.keep(function() return panel.button(top, p[1], function()
-			S.elec.page = p[2]
-			refresh_panels()
-		end, (S.elec.page or "circuits") == p[2]) end)
-	end
-	if not pane then
-		panel.keep(function() return panel.button(top, "Close", function()
-			S.circuits_open = false
-			refresh_panels()
-		end) end)
-	end
 	if S.elec.page == "warnings" then
 		-- A line a warning, as the derivation sorts them; a click selects
 		-- its box or run, the plan moved to it if it is off the screen, or
@@ -2700,7 +2665,7 @@ function E.elec_window()
 			local row = panel.row(w)
 			local hid = E.elec_hidden(wn)
 			panel.keep(function()
-				local b = panel.button(row, pane and pane_lines(wn.text, 90) or wn.text,
+				local b = panel.button(row, pane_lines(wn.text, 90),
 						function() E.elec_show(wn.id) end)
 				local t = b:GetChild(0)
 				t:SetColor(hid and magic.Color(0.6, 0.6, 0.6) or magic.Color(1, 0.6, 0.4))
@@ -2741,7 +2706,7 @@ function E.elec_window()
 			lines[#lines + 1] = "No control groups"
 		end
 		for _, t in ipairs(lines) do
-			panel.label(w, pane and pane_lines(t) or t)
+			panel.label(w, pane_lines(t))
 		end
 		return
 	end
@@ -2751,7 +2716,7 @@ function E.elec_window()
 		local st = settings()
 		local cables = "Cables: " .. st.el_slack .. " mm slack a box end, " ..
 				st.el_waste .. " % waste (Sizes)"
-		panel.label(w, pane and pane_lines(cables) or cables)
+		panel.label(w, pane_lines(cables))
 		-- (the buttons a row of their own: beside the text the second
 		-- ran past the window's edge)
 		local row = pane and w or panel.row(w)
@@ -2926,15 +2891,46 @@ for _, mm in ipairs({10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 300}) do
 end
 S.elec_view_folded = buildat.storage_read("elec_view_folded") == "1"
 
+-- [FP_ELEC_TABS] Its tabs: View, then the Lists pages (elec_lists), in two
+-- rows (one: the View tab twice as wide, over the plan; a phone's pane
+-- narrower than it); the fold a button at the second's end, folded the
+-- tab's name alone (the touch mode's pane: never folded)
 function E.elec_view_panel(w)
 	local st = settings()
-	panel.keep(function() return panel.mark(panel.button(w, "View", function()
+	local pane = panel.outer[w] ~= nil
+	local page = S.elec.page or "view"
+	-- (counted as the toasts' count, those not hidden by Not now)
+	local n = #E.elec_derived().warnings
+	local shown = #E.elec_shown_warnings()
+	local tabs = {{"View", "view"}, {"Circuits", "circuits"}, {"To buy", "buy"},
+		{"Signals", "signals"}, {"Sizes", "sizes"}, {"Warnings" .. (n > 0 and " (" ..
+		shown .. (n > shown and ", " .. n - shown .. " hidden" or "") .. ")" or ""), "warnings"}}
+	local function fold()
 		S.elec_view_folded = not S.elec_view_folded
 		buildat.storage_write("elec_view_folded", S.elec_view_folded and "1" or "0")
 		refresh_panels()
-	end), S.elec_view_folded and "▼" or "▲") end)
-	if S.elec_view_folded then
+	end
+	local function pick(k)
+		S.elec.page = k
+		S.layouts_open = S.layouts_open and k == "view"
+		log:info("fp elec: tab " .. k)
+		refresh_panels()
+	end
+	if S.elec_view_folded and not pane then
+		for _, t in ipairs(tabs) do
+			if t[2] == page then
+				panel.keep(function() return panel.mark(panel.button(w, t[1], fold), "▼") end)
+			end
+		end
 		return
+	end
+	panel.tabs(w, {tabs[1], tabs[2], tabs[3]}, page, pick)
+	local r = panel.tabs(w, {tabs[4], tabs[5], tabs[6]}, page, pick)
+	if not pane then
+		panel.keep(function() return panel.button(r, "▲", fold) end)
+	end
+	if page ~= "view" then
+		return E.elec_lists(w, pane)
 	end
 	local sid = doc().settings().id
 	-- ([FP_TOUCH_VIEWING] viewing: the viewer's own, settings()'s)

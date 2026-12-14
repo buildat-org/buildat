@@ -16,27 +16,28 @@
 #     screen's foot either way): a swipe up scrolls it, X closes it; a swipe
 #     down on its head closes it; a tap on the world closes it and selects
 #     nothing else (J1 still, the chip back);
-#   - the View sheet ("..." View): its Legend tapped is viewing's own (the
+#   - the Electrical sheet ("..." Electrical, its View tab): its Legend
+#     tapped is viewing's own (the
 #     plan's el_labels unchanged at the server, this client's flipped);
 #   - the Filter sheet by Picks (its label following the filter, its tap
 #     again closing it): Walls off, a tap on a wall (Electrical off)
 #     selects nothing; on again, the same tap selects the wall;
-#   - Layouts, Circuits and Tools sheets from "..." (shots);
-#   - [FP_TOUCH_MENU_THROUGH] a run under "..."'s Circuits item (tapped
+#   - Layouts and Tools sheets from "..." (shots);
+#   - [FP_TOUCH_MENU_THROUGH] a run under "..."'s Electrical item (tapped
 #     there with no menu: selected): the item's tap (a finger and its
-#     mouse) opens Circuits and selects nothing;
+#     mouse) opens it and selects nothing; its Circuits tab ([FP_ELEC_TABS]);
 #   - the corner button: a selection, no sheet: editing on the bar; Details
 #     up: editing on Properties; back to viewing: no sheet, the chip;
 #     nothing selected: the split;
 #   - Details over J1 (tall): the view moved so J1 is above the sheet; not
 #     moved where it is beside it (wide); a check box's tap there sends
 #     nothing; a Circuits field's tap focuses nothing;
-#   - the View sheet's options, the plan's unchanged each time: Circuits
+#   - the View tab's options, the plan's unchanged each time: Circuits
 #     (a dropdown) power, Use the plan's, Legend three times; the sheet kept
 #     over a rotation and a height's change; another plan's and back: the
 #     plan's again;
 #   - J1 dragged back under where the sheet comes and tapped again (kept):
-#     its Details move the view again; Electrical off closes the View sheet;
+#     its Details move the view again; Electrical off closes its sheet;
 #   - 3D: a wall under the Details sheet: the view moved, the wall where it
 #     says; looking along the floor (pitch 5): turned, the camera kept.
 # Shots (KEEP_TMP=1 keeps them): <run>/bar.png chip.png details.png
@@ -364,7 +365,7 @@ wait_log(r"fp shell: the sheet closed \(X\)", 10, p)
 own, plan = settings("v0")
 v0 = int(own["el_labels"])
 check(own == plan, "the plan's to begin with")
-d = more("View", "palette")
+d = more("Electrical", "palette")
 p0 = mark()
 dd = sorted((e for e in targets("dd") if e[0] == "DropDownList" and e[2] >= d[0] and
              e[1] != "shell bar mode"),
@@ -405,19 +406,19 @@ no_edit(p0, "no edit sent")
 p = mark()
 send("window %d %d" % (H, W))
 wait_log("fp shell viewing, [^\n]*" + (", wide" if tall else ", tall"), 20, p)
-r = sheet("View", p)
+r = sheet("Electrical", p)
 send("frames 5", "screenshot %s/view_turned.png" % out)
 p = mark()
 send("window %d %d" % (W, H - 80))
-r2 = sheet("View", p)
+r2 = sheet("Electrical", p)
 p = mark()
 send("window %d %d" % (W, H))
-r3 = sheet("View", p)
-print("the View sheet turned %s, 80 px shorter %s, back %s" % (r, r2, r3))
+r3 = sheet("Electrical", p)
+print("the Electrical sheet turned %s, 80 px shorter %s, back %s" % (r, r2, r3))
 check(r[1] + r[3] <= W and r2[1] + r2[3] <= H - 80 - BH and r2[1] + r2[3] >= H - 92 - BH and
       r3[1] + r3[3] >= H - 12 - BH and "the sheet closed" not in text()[p0:],
       "the sheet kept over a rotation and a height's change, placed again")
-# Electrical off: the View sheet (Electrical's) closes with it
+# Electrical off: the Electrical sheet closes with it
 p = mark()
 bar_mode("Floor")
 wait_log(r"fp shell: the header: [^\n]*lit 2D\n", 10, p)
@@ -457,7 +458,7 @@ mouse_tap(wx, wy)
 wait_log(r"fp shell: selected \d+ \(wall\)", 10, p)
 print("Walls on again: the wall selected")
 
-# Layouts, Circuits, Tools (Electrical on again for Circuits), the ... menu
+# Layouts, Tools, Electrical's Circuits tab (Electrical on again), the ... menu
 for e, pane in (("Layouts", "layouts"), ("Tools", "tools")):
     more(e, pane)
     send("screenshot %s/%s.png" % (out, pane))
@@ -465,17 +466,17 @@ for e, pane in (("Layouts", "layouts"), ("Tools", "tools")):
     send('tap Button "sheet close"')
     wait_log(r"fp shell: the sheet closed \(X\)", 10, p)
 bar_mode("Electrical")
-# [FP_TOUCH_MENU_THROUGH] A run under the "..." menu's Circuits item: the
-# item's tap (a finger and the mouse SDL makes of it) opens Circuits and
+# [FP_TOUCH_MENU_THROUGH] A run under the "..." menu's Electrical item: the
+# item's tap (a finger and the mouse SDL makes of it) opens it and
 # selects nothing; the same tap with no menu selects the run. (Nothing
 # selected, the menu as measured: no Details in it)
 send("event fp_elec view 3000 2250 %d select" % SPAN, "frames 10")
 p = mark()
 send('tap Button "shell more"', "frames 5")
 wait_log(r"fp shell: the \.\.\. menu shown at", 10, p)
-ci = [e for e in targets("mc") if e[0] == "Button" and e[1] == "Lists"]
+ci = [e for e in targets("mc") if e[0] == "Button" and e[1] == "Electrical"]
 send('tap Button "shell more"', "frames 5")
-check(len(ci) == 1 and ci[0][3] + ci[0][5] < H - BH,"the ... menu's Lists over the world: %s" % ci)
+check(len(ci) == 1 and ci[0][3] + ci[0][5] < H - BH,"the ... menu's Electrical over the world: %s" % ci)
 cx, cy = ci[0][2] + ci[0][4] // 2, ci[0][3] + ci[0][5] // 2
 # (the plan's 3000 7000, on the run, under it)
 mw = world()
@@ -486,20 +487,35 @@ send(mv, "frames 10")
 p = mark()
 mouse_tap(cx, cy)
 check(wait_log(r"fp shell: selected \d+ \((\w+)\)", 10, p)[1] == "erun",
-      "the run under the menu's Lists (%d %d) tapped with no menu: selected" % (cx, cy))
+      "the run under the menu's Electrical (%d %d) tapped with no menu: selected" % (cx, cy))
 send(mv, "frames 10")
 p = mark()
 send('tap Button "shell more"', "frames 5")
 wait_log(r"fp shell: the \.\.\. menu: ", 10, p)
 mouse_tap(cx, cy)
-wait_log("fp shell: the circuits sheet", 10, p)
+wait_log("fp shell: the palette sheet", 10, p)
 send("frames 10")
-d = sheet("Lists", p)
+d = sheet("Electrical", p)
 send("event fp_elec sel mt")
 s = wait_log(r"fp elec sel mt: ([^\n]*)", 10, p)[1]
 check(s == "none" and "fp shell: selected" not in text()[p:],
-      "the menu's Lists tapped over the run: Lists shown, nothing selected (%s)" % s)
-send("screenshot %s/circuits.png" % out)
+      "the menu's Electrical tapped over the run: shown, nothing selected (%s)" % s)
+# ([FP_ELEC_TABS] its Circuits tab; the sheet kept scrolled where the View
+# tab's Legend was: dragged back to the tabs 150 px at a time, held still
+# before the finger is lifted (no fling): a drag down begun at its top
+# would close it)
+for i in range(10):
+    if any(e[0] == "Button" and e[1] == "Circuits" and e[3] >= d[1]
+           for e in targets("ct%d" % i)):
+        break
+    send("finger_down 1 %d %d" % (d[0] + 12, d[1] + 90), "frames 2")
+    for k in range(1, 11):
+        send("finger_move 1 %d %d" % (d[0] + 12, d[1] + 90 + 15 * k), "frames 2")
+    send("frames 10", "finger_up 1", "frames 10")
+p = mark()
+send('tap Button "Circuits"')
+wait_log("fp elec: tab circuits", 10, p)
+send("frames 10", "screenshot %s/circuits.png" % out)
 # (read-only: a field's tap focuses nothing and sends nothing)
 def circuit_fields(tag):
     return [e for e in targets(tag) if e[0] == "LineEdit" and e[2] >= d[0] and
@@ -546,7 +562,7 @@ send('tap Button "shell more"', "frames 5")
 ml = wait_log(r"fp shell: the \.\.\. menu: ([^\n]*)", 10, p)[1]
 send("frames 5", "screenshot %s/more.png" % out)
 print("the ... menu:", ml)
-check(ml == "Details, Filter, View, Layouts, Lists, Tools, Menu", "the ... menu's sheets")
+check(ml == "Details, Filter, Electrical, Layouts, Tools, Menu", "the ... menu's sheets")
 send('tap Button "shell more"', "frames 5")
 
 # The corner: a selection without a sheet: the bar; Details up: Properties

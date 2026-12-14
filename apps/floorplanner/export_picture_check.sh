@@ -5,7 +5,7 @@
 # [FP_EXPORT_PICTURE] The floor's plan exported as a PNG, on
 # electrical_view_check's case with a room and an object: from the pause
 # menu in the plan view with the object selected, and from the Electrical
-# window's To buy page with every label on and a lamp selected. Each PNG
+# View panel's To buy tab with every label on and a lamp selected. Each PNG
 # in <user>/exports named after the plan, the floor and the mode, its size
 # the floor's extent at a label's em in 24 px, no selection colour in it
 # (there was some on the screen), the room's name drawn; the view (the

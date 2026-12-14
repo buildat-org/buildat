@@ -487,7 +487,7 @@
 				"lines: \"*\" on an automatic name), warnings: [{kind, id, "
 				"text}], listing "
 				"(To buy: [{kind, item, qty, unit, notes}]), listing_csv (the "
-				"same CSV the Lists window's Export gives)}, structure: [{id (a "
+				"same CSV Electrical's To buy tab exports)}, structure: [{id (a "
 				"wall with a structure), type, thickness_mm (the type's), label "
 				"(what its values were read as: double framing, the timber "
 				"fraction, ...)}]}; electrical.warnings has the walls' too, "

@@ -70,15 +70,17 @@ do
 
 	-- An int of the plan's settings as a field
 	local function plan_int(w, label, name)
+		-- ([FP_ELEC_TABS] the field no wider than its least, the label the
+		-- rest: in the View panel's width it ran under the field)
 		panel.field(w, label, settings()[name], function(t)
 			local v = tonumber(t)
 			if v then
 				send({{op = "set", ent = {id = E.doc.settings().id,
 						ints = {[name] = math.floor(v + 0.5)}}}})
 			end
-		end)
+		end, nil, nil, nil, true)
 	end
-	-- [FP_SETTINGS_TO_MODES] Electrical's Lists window's Sizes page
+	-- [FP_SETTINGS_TO_MODES] Electrical's Sizes tab ([FP_ELEC_TABS])
 	function E.elec_sizes(w)
 		local old = panel.view_only
 		panel.view_only = not E.doc.can("edit")

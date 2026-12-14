@@ -395,8 +395,8 @@ local function column(root)
 	end
 	y = math.max(y, top)
 	-- (under a short window at the top middle, beside a tall one)
-	for _, k in ipairs({"layouts", "circuits"}) do
-		a, _, b, bottom = rect(wins[k])
+	do
+		a, _, b, bottom = rect(wins.layouts)
 		if a and a < r and b > l then
 			if bottom <= root.height / 2 then
 				y = math.max(y, bottom + 8)

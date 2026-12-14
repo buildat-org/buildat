@@ -2971,7 +2971,7 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		log:info("fp elec shown " .. tag .. ": " .. text .. " = " .. n)
 	elseif cmd == "windows" then
 		log:info("fp elec windows: layouts " .. tostring(E.place.win ~= nil) ..
-				", circuits " .. tostring(E.elec_win ~= nil) ..
+				", page " .. tostring(S.elec.page) ..
 				", waste " .. settings().el_waste)
 	end
 end)
