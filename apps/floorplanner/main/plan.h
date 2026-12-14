@@ -675,6 +675,28 @@ struct Plan
 					return rollback(err);
 			}
 		}
+		// [FP_STRUCT_WALLS] A wall's structure set (not one it had already)
+		// is a wall type; a wall type made another kind is not any wall's
+		for(int32_t id : to_check){
+			const Entity &e = m_ents[id];
+			auto old = journal.find(id);
+			const bool was = old != journal.end() && old->second.first;
+			if(e.type == "wall" && e.ints.at("structure") != 0 && (!was ||
+					old->second.second.ints.at("structure") != e.ints.at("structure")) &&
+					m_ents[e.ints.at("structure")].ints.at("kind") != DK_WALLTYPE)
+				return rollback("A wall's structure is a wall type (a definition "
+						"of kind 10)");
+			if(e.type != "definition" || !was || e.ints.at("kind") == DK_WALLTYPE ||
+					old->second.second.ints.at("kind") != DK_WALLTYPE)
+				continue;
+			m_check_work += m_ents.size();
+			if(m_check_work > MAX_CHECK_WORK)
+				return rollback(too_much);
+			for(auto &pair : m_ents)
+				if(pair.second.type == "wall" && pair.second.ints.at("structure") == id)
+					return rollback("Wall "+itos(pair.first)+" has it as its "
+							"structure: it stays a wall type");
+		}
 		forget_checks();
 		if(only)
 			for(const set_<int32_t> *s : {&changed, &deleted})
@@ -841,10 +863,6 @@ struct Plan
 	{
 		if(e.type == "wall" && e.ints.at("a") == e.ints.at("b"))
 			return "A wall needs two different nodes";
-		// [FP_STRUCT_WALLS] A wall's structure is a wall type
-		if(e.type == "wall" && e.ints.at("structure") != 0 &&
-				m_ents[e.ints.at("structure")].ints.at("kind") != DK_WALLTYPE)
-			return "A wall's structure is a wall type (a definition of kind 10)";
 		if(e.type == "definition"){
 			ss_ err = check_walltype(e);
 			if(!err.empty())
@@ -978,10 +996,8 @@ struct Plan
 	}
 
 	// [FP_STRUCT_WALLS] A wall type's layers each LAYER_INTS in range, its
-	// thickness within a wall's, none of it placed
-	// simplified: a wall type made another kind under walls is not refused
-	// (the walls take their own thickness again); scanning for them at
-	// every definition's edit cost a big paste its check work
+	// thickness within a wall's, its studs within its core, a brick
+	// cavity within it, none of it placed
 	ss_ check_walltype(const Entity &e)
 	{
 		const bool wt = e.ints.at("kind") == DK_WALLTYPE;
@@ -990,19 +1006,29 @@ struct Plan
 			return "Only a wall type has layers";
 		if(l.size() % LAYER_INTS || l.size() > LAYER_INTS * MAX_LAYERS)
 			return "A wall type's layers are side, kind, thickness (um), "
-					"insulation each, "+itos((int)MAX_LAYERS)+" at most";
+					"insulation, c/c and stud H each, "+itos((int)MAX_LAYERS)+
+					" at most";
 		int64_t um = 0;
 		for(size_t i = 0; i < l.size(); i += LAYER_INTS){
+			const bool framing = l[i + 1] == 0;
 			if(l[i] < 0 || l[i] > 1 || l[i + 1] < 0 || l[i + 1] > 4 ||
-					l[i + 2] < 1 || l[i + 2] > 1000000 || l[i + 3] < 0 || l[i + 3] > 6)
+					l[i + 2] < 1 || l[i + 2] > 1000000 || l[i + 3] < 0 ||
+					l[i + 3] > (framing ? 6 : 0) ||
+					(framing ? l[i + 4] < 100 || l[i + 4] > 2000 ||
+					l[i + 5] < 10 || l[i + 5] > 500 : l[i + 4] || l[i + 5]))
 				return "A wall type's layer: side 0 or 1, kind 0-4, thickness "
-						"1-1000000 um, insulation 0-6";
+						"1-1000000 um; extra framing's insulation 0-6, c/c "
+						"100-2000 and stud H 10-500 mm, the other kinds' 0, 0, 0";
 			um += l[i + 2];
 		}
-		if(wt && e.ints.at("core_w") + um / 1000 > 2000)
-			return "A wall type is 2000 mm thick at most";
 		if(!wt)
 			return "";
+		if((int64_t)e.ints.at("core_w") * 1000 + um > 2000000)
+			return "A wall type is 2000 mm thick at most";
+		if(e.ints.at("core") <= 1 && e.ints.at("stud_w") > e.ints.at("core_w"))
+			return "A wall type's studs are no deeper than its core";
+		if(e.ints.at("core") == 2 && e.ints.at("core_cavity") >= e.ints.at("core_w"))
+			return "A brick wall type's cavity is narrower than its core";
 		m_check_work += m_ents.size();
 		for(auto &pair : m_ents)
 			if(pair.second.type == "instance" && pair.second.ints.at("def") == e.id)

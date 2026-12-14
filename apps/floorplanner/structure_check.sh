@@ -18,7 +18,13 @@
 # in Floor's wall panel, floor.png). Studs 98 deep: double framing; the
 # core 248: 275.7 mm, a 52 mm gap (the plan view at the door, plan.png;
 # 3D from inside at it, door.png). An
-# instance of the type refused. The dropdown's Undefined: 120 again.
+# instance of the type refused, and the server's other refusals (a bad
+# layer, 33 layers, over 2000 mm, studs deeper than the core, a brick
+# cavity of the whole core, a door as a structure, the type made another
+# kind under a wall). The north wall given it, split and copied: the
+# halves and the copy keep it; Del in Structure deletes nothing. The
+# dropdown's Undefined: 120 again. Viewing: no editing controls
+# (viewing.png). The wall picked for the first by a click in Structure.
 #   apps/floorplanner/structure_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -73,7 +79,9 @@ C
 	pick fp_design_mode Structure
 	printf 'wait_log 5000 fp design mode: structure\nframes 3\n'
 	printf 'click Button "New wall type"\nwait_log 5000 fp structure: new type\nsync 5000\nframes 3\n'
-	printf 'event fp_struct select WALL1\nframes 3\n'
+	# (the south wall clicked, 3000 mm along: Select picks it in Structure)
+	printf 'mouse_pos 850 675\nframes 3\nmouse_down left\nframes 2\nmouse_up left\nframes 5\n'
+	dump short
 	pick fp_structure "Wall type 1"
 	printf 'wait_log 5000 fp structure: 1 walls to\n'
 	dump
@@ -94,10 +102,25 @@ C
 	printf 'event fp_image unlit\nevent fp_elec cam3d 1500 1500 1800 160 -10\nframes 10\nscreenshot %s\n' "$t/door.png"
 	echo "event fp_struct place"
 	echo "wait_log 5000 fp_struct: place:"
-	printf 'event fp_struct view 2d\nframes 3\nevent fp_struct select WALL1\nframes 5\n'
+	printf 'event fp_struct view 2d\nframes 3\n'
+	echo "event fp_struct refuse WALL1"
+	echo "wait_log 5000 fp_struct: refused kind"
+	# The north wall given it, split, copied; Del in Structure deletes nothing
+	printf 'event fp_struct select WALL3\nframes 5\n'
+	pick fp_structure "Wall type 1"
+	printf 'wait_log 5000 fp structure: 1 walls to\nsync 5000\nframes 3\n'
+	echo "event fp_struct split WALL3"
+	dump
+	printf 'event fp_struct select WALL3\nframes 3\nevent fp_struct copy\n'
+	dump
+	printf 'event fp_struct select WALL3\nframes 3\nkeypress delete\nwait_log 3000 Structure mode deletes nothing\n'
+	printf 'event fp_struct select WALL1\nframes 5\n'
 	pick fp_structure Undefined
 	printf 'wait_log 5000 fp structure: 1 walls to 0\n'
 	dump
+	# Viewing: the palette and the panel show, change nothing
+	printf '%s\nwait_log 5000 Privileges:\nframes 5\nevent fp_struct select WALL3\nframes 5\nevent fp_touch_targets view\nscreenshot %s\n' \
+		"$(fp_mode Viewing)" "$t/viewing.png"
 	echo quit
 } > "$t/cmds.in"
 # The walls' ids are the fixture's: the drive is fed as the log names them
@@ -131,7 +154,7 @@ t = sys.argv[1]
 log = open(t + "/f.log", errors="replace").read()
 walls = re.search(r"fp_struct: fixture  walls (\d+) (\d+) (\d+) (\d+)", log).groups()
 dumps = [d.split("fp_struct: end")[0] for d in log.split("command: event fp_struct dump")[1:]]
-assert len(dumps) == 7, len(dumps)
+assert len(dumps) == 10, len(dumps)
 def parse(d):
     w = {}
     for r in re.findall(r"fp_struct: wall (\d+) structure (\d+) flip (\d) thickness (\S+) floor (\d+)", d):
@@ -143,6 +166,9 @@ m = re.search(r"fp_struct: walls (\d+) typed (\d+) differ (\d+)", dumps[0])
 assert int(m.group(1)) > 10 and m.group(2) == "0" and m.group(3) == "0", ("old plan", m.groups())
 print("ok: the old plan's %s walls undefined, drawn their own thickness" % m.group(1))
 w1 = walls[0]
+assert re.search(r"fp_struct: selected %s\n" % w1, dumps[1]), "the click selected no wall"
+print("ok: a click on the wall in Structure selects it")
+dumps = dumps[:1] + dumps[2:]
 (w, label, warn, n) = parse(dumps[1])
 st, flip, thick, own = w[w1]
 assert st > 0 and flip == 0 and thick == "175.7" and own == 120, ("assigned", w[w1])
@@ -170,8 +196,27 @@ assert w[w1][2] == "275.7" and "a 52 mm gap between them" in label[0], (w[w1], l
 print("ok: studs under the core double framing; the core 248: 275.7 mm, a 52 mm gap")
 assert re.search(r"fp_struct: place: A wall type is not placed", log), "placed"
 print("ok: an instance of a wall type refused")
+ref = dict(re.findall(r"fp_struct: refused (\w+): ([^\n]*)", log))
+for k in ("layer", "framing", "many", "thick", "stud", "cavity", "nontype", "kind"):
+    assert k in ref and ref[k] != "accepted", ("not refused", k, ref.get(k))
+assert "32 at most" in ref["many"] and "2000 mm" in ref["thick"] and \
+        "wall type" in ref["nontype"] and "stays a wall type" in ref["kind"], ref
+print("ok: refused: a bad layer, an unset framing's studs, 33 layers, over 2000 mm, "
+      "studs deeper than the core, a cavity of the whole core, a door as a structure, "
+      "the type made another kind under a wall")
 (w, label, warn, n) = parse(dumps[6])
-assert w[w1][0] == 0 and w[w1][2] == "120" and warn == [] and n == 0, ("undefined", w[w1])
-print("ok: undefined again: 120 mm, no warnings")
+st = w[w1][0]
+typed = sorted(k for k, v in w.items() if v[0] == st)
+assert len(w) == 5 and len(typed) == 3 and walls[2] in typed, ("split", w)
+(w, label, warn, n) = parse(dumps[7])
+assert len(w) == 6 and len([v for v in w.values() if v[0] == st]) == 4, ("paste", w)
+print("ok: split and pasted walls keep their structure")
+(w, label, warn, n) = parse(dumps[8])
+assert w[w1][0] == 0 and w[w1][2] == "120" and len(w) == 6, ("undefined", w[w1])
+print("ok: Del in Structure deleted nothing; undefined again: 120 mm")
+tg = re.search(r"fp shell: touch targets \(view\): ([^\n]*)", log).group(1)
+assert "New wall type" not in tg and '"fp_structure"' not in tg and \
+        "Flip sides" not in tg, tg
+print("ok: viewing: no New wall type, no Structure dropdown, no Flip sides")
 PY
 echo "PASS: wall types, derived thickness and label, surface warnings, old plans unchanged"

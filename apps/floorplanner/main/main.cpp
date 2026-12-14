@@ -283,9 +283,11 @@ enum DefKind { DK_BOX, DK_VOXEL, DK_OPENING, DK_DOOR, DK_WINDOW, DK_SWITCH,
 // [FP_STRUCT_WALLS] A wall type's layers: lists.layers, these many ints a
 // layer (side 0 inner or A, 1 outer or B; its kind, 0 extra framing, 1
 // wood fibre board, 2 PE sheet, 3 plasterboard, 4 wood paneling; its
-// thickness in micrometres; a framing layer's insulation as the core's
-// `insul`), each side's from the core outward; at most this many layers
-static const size_t LAYER_INTS = 4;
+// thickness in micrometres; an extra framing's insulation as the core's
+// `insul`, its studs' c/c and their H along the wall in mm, the layer's
+// thickness their depth; 0, 0, 0 for the other kinds), each side's from
+// the core outward; at most this many layers
+static const size_t LAYER_INTS = 6;
 static const size_t MAX_LAYERS = 32;
 // A profile's outline: at most this many points
 static const size_t MAX_PROFILE_POINTS = 200;
@@ -537,16 +539,21 @@ static const sv_<TypeSchema> SCHEMA = {
 		// [FP_STRUCT_WALLS] A wall type's core: 0 timber framed, 1 steel
 		// framed, 2 brick, 3 logs; core_w its width across the wall; a
 		// framed one's studs at cc, stud_w across the wall (under core_w:
-		// double framing) by stud_h, the insulation between them (0 none, 1
-		// mineral wool, 2 cellulose, 3 EPS, 4 XPS, 5 closed cell spray foam,
-		// 6 open cell spray foam); brick's cavity in the middle (0 solid),
-		// filled with insul. Its layers in lists.layers (LAYER_INTS).
+		// double framing; over it refused) by stud_h, the insulation between
+		// them (0 none, 1 mineral wool, 2 cellulose, 3 EPS, 4 XPS, 5 closed
+		// cell spray foam, 6 open cell spray foam), a steel stud's sheet
+		// steel_t micrometres thick; brick's material (0 clay brick, 1
+		// lightweight AAC block, 2 sand-lime brick, 3 concrete block) and a
+		// cavity in the middle (0 solid, under core_w), filled with insul.
+		// Its layers in lists.layers (LAYER_INTS).
 		{"core", 0, 3, 0},
 		{"core_w", 10, 2000, 148},
 		{"cc", 100, 2000, 600},
 		{"stud_w", 10, 2000, 148},
 		{"stud_h", 10, 500, 48},
 		{"insul", 0, 6, 1},
+		{"steel_t", 300, 5000, 1000},
+		{"brick", 0, 3, 0},
 		{"core_cavity", 0, 1000, 0},
 		{"mat", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_leaf", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},

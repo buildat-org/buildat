@@ -40,10 +40,11 @@ function M.offsets(thickness, justify, shift)
 end
 
 -- [FP_STRUCT_WALLS] A wall type's thickness, mm: its core and its layers
--- (lists.layers: side, kind, thickness in micrometres, insulation each)
+-- (lists.layers: side, kind, thickness in micrometres, insulation, c/c,
+-- stud H each)
 function M.type_thickness(def)
 	local t, l = def.ints.core_w, def.lists.layers or {}
-	for i = 3, #l, 4 do
+	for i = 3, #l, 6 do
 		t = t + l[i] / 1000
 	end
 	return t

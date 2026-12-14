@@ -2940,7 +2940,7 @@ do
 			-- simplified: not into another plan (none there of it)
 			local st = doc.ents[w.structure or 0]
 			i.structure = c.plan == doc.plan_name and st and st.type == "definition" and
-					w.structure or 0
+					st.ints.kind == 10 and w.structure or 0
 			create(old, "wall", i)
 		end
 		for old, d in pairs(c.defs) do
@@ -3119,6 +3119,11 @@ do
 	end
 
 	delete_selected = function()
+		-- [FP_STRUCT_WALLS] (Structure's selection is to set a structure on)
+		if S.mode == "structure" then
+			doc.notice("Structure mode deletes nothing: Floor mode does", "error")
+			return
+		end
 		local ops = {}
 		if S.tool == "node" then
 			delete_nodes(ops, S.nodes)

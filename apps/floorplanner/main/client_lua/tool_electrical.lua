@@ -85,7 +85,8 @@ local hidden, hidden_n = {}, 0
 -- (the circuit too, of a box's warning about one: one box's of two
 -- circuits are two)
 local function warn_key(wn)
-	return wn.kind .. ":" .. wn.id .. ":" .. (wn.circuit or "")
+	-- ([FP_STRUCT_WALLS] a wall's two faces' each their own)
+	return wn.kind .. ":" .. wn.id .. ":" .. (wn.circuit or wn.face or "")
 end
 local function fields_of(e)
 	local t = {}

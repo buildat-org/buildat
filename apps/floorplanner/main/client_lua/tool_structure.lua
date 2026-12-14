@@ -27,6 +27,8 @@ local INSULS = {[0] = "none", "mineral wool", "cellulose", "EPS", "XPS",
 local LAYERS = {[0] = {"Extra framing", 50000}, {"Wood fibre board", 500},
 	{"PE sheet", 200}, {"Plasterboard", 13000}, {"Wood paneling", 14000}}
 local L_FRAMING, L_FIBRE, L_PE, L_BOARD, L_PANEL = 0, 1, 2, 3, 4
+local BRICKS = {[0] = "clay brick", "lightweight AAC block", "sand-lime brick",
+	"concrete block"}
 local SIDES = {[0] = "Inner (A)", "Outer (B)"}
 -- The palette's material kinds (main.cpp's MaterialKind) a wall's face is
 -- read as, and those each surface takes; other kinds (glass, metal, an
@@ -75,14 +77,20 @@ function E.struct_of(e)
 	local t = doc().ents[e.ints.structure or 0]
 	return t and t.type == "definition" and t.ints.kind == WALLTYPE and t or nil
 end
--- A type's layers as {side, kind, um, insul, at (its first int's index)}
+-- A type's layers as {side, kind, um, insul, cc, h, at (its first int's
+-- index)}
 local function layers(t)
 	local l, out = t.lists.layers or {}, {}
-	for i = 1, #l - 3, 4 do
+	for i = 1, #l - 5, 6 do
 		out[#out + 1] = {side = l[i], kind = l[i + 1], um = l[i + 2],
-				insul = l[i + 3], at = i}
+				insul = l[i + 3], cc = l[i + 4], h = l[i + 5], at = i}
 	end
 	return out
+end
+-- A new layer's ints: its kind's thickness, a framing's studs 48 at c/c 600
+local function new_layer(side, kind)
+	local f = kind == L_FRAMING
+	return {side, kind, LAYERS[kind][2], 0, f and 600 or 0, f and 48 or 0}
 end
 
 -- **What the type's values make it** (user: "a label tells what special
@@ -95,10 +103,7 @@ function E.struct_label(t)
 	if d.core <= 1 then
 		local what = d.core == 0 and "timber" or "steel"
 		local f = math.min(1, d.stud_h / d.cc)
-		if d.stud_w > d.core_w then
-			add("Studs deeper than the core (" .. d.stud_w .. " > " .. d.core_w ..
-					" mm): the core is " .. d.core_w .. " mm")
-		elseif d.stud_w < d.core_w then
+		if d.stud_w < d.core_w then
 			local gap = d.core_w - 2 * d.stud_w
 			add("Double framing: two staggered rows of " .. d.stud_w .. " x " ..
 					d.stud_h .. " " .. what .. " studs at c/c " .. d.cc .. ", " ..
@@ -109,18 +114,25 @@ function E.struct_label(t)
 			add("Single framing: " .. d.stud_w .. " x " .. d.stud_h .. " " .. what ..
 					" studs at c/c " .. d.cc)
 		end
-		add((d.core == 0 and "Timber" or "Steel") .. " fraction " .. pct(f) ..
-				(d.stud_w < d.core_w and " a row" or "") .. ", " .. INSULS[d.insul] ..
-				" " .. pct(1 - f))
+		if d.core == 0 then
+			add("Timber fraction " .. pct(f) .. (d.stud_w < d.core_w and " a row" or
+					"") .. ", " .. INSULS[d.insul] .. " " .. pct(1 - f))
+		else
+			-- (a C stud's web is its sheet: its area is no measure of the
+			-- heat it leads)
+			add(mm(d.steel_t) .. " mm steel sheet studs, " .. INSULS[d.insul] ..
+					" between them: steel leads heat some 1000 times as well as " ..
+					"the insulation, a thermal bridge for all its small area " ..
+					"(the U-value item weighs it)")
+		end
 	elseif d.core == 2 then
-		if d.core_cavity >= d.core_w then
-			add("The cavity is the whole core: no brick")
-		elseif d.core_cavity > 0 then
+		local b = BRICKS[d.brick]
+		if d.core_cavity > 0 then
 			add("Cavity wall: two " .. mm((d.core_w - d.core_cavity) * 500) ..
-					" mm brick leaves, a " .. d.core_cavity .. " mm cavity of " ..
+					" mm leaves of " .. b .. ", a " .. d.core_cavity .. " mm cavity of " ..
 					(d.insul == 0 and "air" or INSULS[d.insul]))
 		else
-			add("Solid brick, " .. d.core_w .. " mm")
+			add("Solid " .. b .. ", " .. d.core_w .. " mm")
 		end
 	else
 		add("Solid log wall, " .. d.core_w .. " mm")
@@ -134,15 +146,15 @@ function E.struct_label(t)
 							"PE sheet outside: a vapour barrier on the cold side " ..
 							"traps moisture (A/B: an interior wall's, no matter)")
 					pe = true
-				elseif l.kind == L_FRAMING and side == 0 and pe then
-					add("Extra framing inside the vapour barrier: an installation " ..
-							"cavity (wiring without holes in it)")
-				elseif l.kind == L_FRAMING and side == 1 and l.insul == 0 then
-					add("Extra framing outside with no insulation: a ventilation " ..
-							"gap (battens)")
-				elseif l.kind == L_FRAMING and l.insul ~= 0 then
-					add("Extra framing of " .. INSULS[l.insul] .. ": " .. mm(l.um) ..
-							" mm more insulation")
+				elseif l.kind == L_FRAMING then
+					local studs = " (" .. mm(l.um) .. " x " .. l.h .. " studs at c/c " ..
+							l.cc .. ", timber " .. pct(math.min(1, l.h / l.cc)) .. ")"
+					add((side == 0 and pe and "Extra framing inside the vapour " ..
+							"barrier: an installation cavity (wiring without holes in it)" or
+							side == 1 and l.insul == 0 and "Extra framing outside with " ..
+							"no insulation: a ventilation gap (battens)" or l.insul ~= 0 and
+							"Extra framing of " .. INSULS[l.insul] .. ": " .. mm(l.um) ..
+							" mm more insulation" or "Extra framing, empty") .. studs)
 				elseif l.kind == L_FIBRE then
 					add("Wood fibre board " .. mm(l.um) .. " mm: " .. (l.um <= 1000 and
 							"cardboard (wind paper)" or side == 1 and (l.um < 25000 and
@@ -194,7 +206,8 @@ local function wall_warnings(e)
 		local p = face_mat(e, f[1])
 		local k = p and p.type == "palette" and p.ints.kind
 		if s and k and MAT_NAMES[k] and not s[2][k] then
-			out[#out + 1] = {kind = "wall_surface", id = e.id, text = "Wall " .. e.id ..
+			out[#out + 1] = {kind = "wall_surface", id = e.id, face = f[1],
+					text = "Wall " .. e.id ..
 					", " .. f[1] .. " face: " .. p.strs.name .. " (" .. MAT_NAMES[k] ..
 					") on " .. type_name(t) .. "'s " .. s[1]}
 		end
@@ -384,7 +397,7 @@ local function new_type()
 	local ph = doc().placeholder()
 	local l = {}
 	for _, k in ipairs({{0, L_PE}, {0, L_BOARD}, {1, L_FIBRE}, {1, L_PANEL}}) do
-		for _, v in ipairs({k[1], k[2], LAYERS[k[2]][2], 0}) do
+		for _, v in ipairs(new_layer(k[1], k[2])) do
 			l[#l + 1] = v
 		end
 	end
@@ -429,10 +442,25 @@ local function editor(w, t)
 		int("Studs c/c mm", "cc")
 		int("Stud W mm (across)", "stud_w")
 		int("Stud H mm", "stud_h")
+		if i.core == 1 then
+			panel.field(w, "Steel sheet mm", mm(i.steel_t), function(s)
+				local v = tonumber(s)
+				if v and v > 0 and v < 100 then
+					set({steel_t = math.floor(v * 1000 + 0.5)})
+				end
+			end, nil, true)
+		end
 		panel.dropdown(w, "Insulation", insul, i.insul, function(v)
 			set({insul = v})
 		end)
 	elseif i.core == 2 then
+		local bricks = {}
+		for k = 0, #BRICKS do
+			bricks[#bricks + 1] = {BRICKS[k], k}
+		end
+		panel.dropdown(w, "Material", bricks, i.brick, function(v)
+			set({brick = v})
+		end)
 		int("Cavity mm", "core_cavity")
 		if i.core_cavity > 0 then
 			panel.dropdown(w, "Cavity fill", insul, i.insul, function(v)
@@ -465,7 +493,7 @@ local function editor(w, t)
 			table.remove(ls, k)
 		end
 		for _, l in ipairs(ls) do
-			for _, v in ipairs({l.side, l.kind, l.um, l.insul}) do
+			for _, v in ipairs({l.side, l.kind, l.um, l.insul, l.cc, l.h}) do
 				out[#out + 1] = v
 			end
 		end
@@ -482,15 +510,18 @@ local function editor(w, t)
 			if l.side == side then
 				n = n + 1
 				local text = n .. ". " .. LAYERS[l.kind][1] .. " " .. mm(l.um) .. " mm" ..
-						(l.kind == L_FRAMING and l.insul ~= 0 and ", " .. INSULS[l.insul] or "")
+						(l.kind == L_FRAMING and ", c/c " .. l.cc .. (l.insul ~= 0 and ", " ..
+						INSULS[l.insul] or "") or "")
 				panel.keep(function() return panel.button(w, text, function()
 					S.slayer = S.slayer ~= l.at and l.at or nil
 					refresh_panels()
 				end, S.slayer == l.at) end)
 				if S.slayer == l.at then
 					panel.dropdown(w, "Layer", kinds, l.kind, function(v)
-						local c = {unpack(flat)}
-						c[l.at + 1], c[l.at + 2], c[l.at + 3] = v, LAYERS[v][2], 0
+						local c, nl = {unpack(flat)}, new_layer(l.side, v)
+						for k = 2, 6 do
+							c[l.at + k - 1] = nl[k]
+						end
 						set_layers(c)
 					end, nil, nil, "fp_struct_layer")
 					panel.field(w, "Thickness mm", mm(l.um), function(s)
@@ -507,6 +538,17 @@ local function editor(w, t)
 							c[l.at + 3] = v
 							set_layers(c)
 						end)
+						-- (their depth the layer's thickness)
+						for _, f in ipairs({{"Studs c/c mm", 4, l.cc}, {"Stud H mm", 5, l.h}}) do
+							panel.field(w, f[1], f[3], function(s)
+								local v = tonumber(s)
+								if v and v == v and math.abs(v) < 1e6 then
+									local c = {unpack(flat)}
+									c[l.at + f[2]] = math.floor(v + 0.5)
+									set_layers(c)
+								end
+							end)
+						end
 					end
 					local r = panel.row(w)
 					panel.button(r, "Toward the core", function()
@@ -523,7 +565,7 @@ local function editor(w, t)
 		end
 		panel.button(w, "Add a layer " .. (side == 0 and "inside" or "outside"), function()
 			local c = {unpack(flat)}
-			for _, v in ipairs({side, L_BOARD, LAYERS[L_BOARD][2], 0}) do
+			for _, v in ipairs(new_layer(side, L_BOARD)) do
 				c[#c + 1] = v
 			end
 			set_layers(c)
@@ -547,15 +589,22 @@ end
 
 -- **Structure's palette**: the walls' surface warnings, a click selecting
 -- the wall (its panel says it whole); the wall types, one picked and
--- edited
-function E.struct_palette(w)
+-- edited. On the desktop in a ScrollView as tall as the screen has room
+-- for, as the materials' (editor.lua's build_palette; its scroll kept in
+-- M.palette_scroll over the rebuilds, the wheel's by M.palette_view); in
+-- the touch shell's pane straight, the pane scrolling
+function E.struct_palette(win)
+	local w, view = win, nil
+	if not panel.outer[win] then
+		view = win:CreateChild("ScrollView")
+		view:SetName("structure view")
+		view:SetStyleAuto()
+		w = view:CreateChild("UIElement")
+		w:SetLayout(magic.LM_VERTICAL, 4, magic.IntRect(0, 0, 0, 0))
+	end
 	local warns = {}
 	E.struct_warnings(warns)
-	for k, wn in ipairs(warns) do
-		if k > 4 then
-			panel.label(w, "(and " .. (#warns - 4) .. " more)", WARN_COL)
-			break
-		end
+	for _, wn in ipairs(warns) do
 		panel.keep(function()
 			local b = panel.clip(panel.button(w, wn.text, function()
 				E.struct_show(wn.id)
@@ -585,6 +634,26 @@ function E.struct_palette(w)
 	if t then
 		editor(w, t)
 	end
+	if not view then
+		return
+	end
+	if magic.ui_text_scale then
+		magic.ui_text_scale(win, panel.share())
+	end
+	-- (the room under it less the window's border and a margin, as the
+	-- materials'; simplified: as when made, a resized window's at the next)
+	local cw, ch = w.width, w.height + 4
+	local room = magic.ui.root.height - 8 - view.screenPosition.y - 6
+	local h = math.min(ch, math.max(100, room))
+	win:SetVar("FollowsRoot", "1")
+	view:SetScrollBarsVisible(false, h < ch)
+	view:SetFixedSize(cw + 4 + (h < ch and view.verticalScrollBar.width or 0), h)
+	view.contentElement = w
+	w:SetPosition(0, 0)
+	view.viewPosition = magic.IntVector2(0, math.max(0, math.min(M.palette_scroll or 0,
+			ch - h)))
+	M.palette_view = view
+	log:info("fp structure: palette " .. ch .. " tall, shown " .. h)
 end
 
 -- For a check: "event fp_struct fixture", a 4 x 3 m room of 120 mm walls
@@ -609,7 +678,52 @@ magic.SubscribeToEvent("command_seq:fp_struct", function(_, ev)
 			end
 		end
 	end
-	if a[1] == "fixture" then
+	if a[1] == "refuse" then
+		-- The server's refusals, each logged "fp_struct: refused <what>:
+		-- <err>" (none: "accepted"); WALL its first wall, TYPE the picked
+		-- type, DOOR the fixture's door's definition
+		local t = d.ents[S.stype]
+		local fl = {unpack(t.lists.layers)}
+		local many, bad = {}, {unpack(fl)}
+		for k = 1, 33 do
+			for _, v in ipairs(new_layer(0, L_PE)) do
+				many[#many + 1] = v
+			end
+		end
+		bad[2] = 9
+		local wall = tonumber(a[2])
+		local door
+		for _, e in ipairs(d.of_type("definition")) do
+			door = e.ints.kind == 3 and e.id or door
+		end
+		local cases = {
+			{"layer", {id = t.id, lists = {layers = bad}}},
+			{"framing", {id = t.id, lists = {layers = {0, L_FRAMING, 50000, 0, 0, 48}}}},
+			{"many", {id = t.id, lists = {layers = many}}},
+			{"thick", {id = t.id, ints = {core_w = 1980}}},
+			{"stud", {id = t.id, ints = {stud_w = t.ints.core_w + 1}}},
+			{"cavity", {id = t.id, ints = {core = 2, core_cavity = t.ints.core_w}}},
+			{"nontype", {id = wall, ints = {structure = door}}},
+			{"kind", {id = t.id, ints = {kind = 0}, lists = {layers = {}}}},
+		}
+		for _, c in ipairs(cases) do
+			send({{op = "set", ent = c[2]}}, function(err)
+				log:info("fp_struct: refused " .. c[1] .. ": " .. (err == "" and
+						"accepted" or err))
+			end)
+		end
+	elseif a[1] == "copy" then
+		-- The selection copied and pasted (Ctrl+C, Ctrl+V)
+		M.clip_copy()
+		M.clip_paste()
+	elseif a[1] == "split" then
+		-- A node put into wall a[2]'s middle (the Nodes tool's double click)
+		local id = tonumber(a[2])
+		local wd, w = E.wall_data[id], d.ents[id].ints
+		log:info("fp_struct: split " .. tostring(M.insert_node((wd.ax + wd.bx) / 2,
+				(wd.az + wd.bz) / 2, {edge = {wall = id, u = w.a, v = w.b},
+				t = geom.len(wd.bx - wd.ax, wd.bz - wd.az) / 2})))
+	elseif a[1] == "fixture" then
 		local white, n, walls, ops = d.of_type("palette")[1].id, {}, {}, {}
 		for _, c in ipairs({{"Oak paneling", 10, 0xb08050}, {"Plain", 0, 0xe0e0e0}}) do
 			ops[#ops + 1] = {op = "create", ent = {id = d.placeholder(), type = "palette",
@@ -679,6 +793,12 @@ magic.SubscribeToEvent("command_seq:fp_struct", function(_, ev)
 		end
 		log:info(string.format("fp_struct: walls %d typed %d differ %d", walls, typed,
 				differ))
+		local sel = {}
+		for id in pairs(S.sel) do
+			sel[#sel + 1] = id
+		end
+		table.sort(sel)
+		log:info("fp_struct: selected " .. table.concat(sel, " "))
 		local t = d.ents[S.stype or 0]
 		for _, s in ipairs(t and E.struct_label(t) or {}) do
 			log:info("fp_struct: label " .. s)
