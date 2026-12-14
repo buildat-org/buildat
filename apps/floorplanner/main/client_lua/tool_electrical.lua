@@ -1776,8 +1776,9 @@ E.tools.elink = {
 	end,
 }
 
--- The toolbar's part while the view is on: its tools and Lists, a jump
--- to the View panel's tabs (the mode dropdown before them, editor.lua's)
+-- The toolbar's part while the view is on: its tools (the mode dropdown
+-- before them, editor.lua's; the Lists pages are the View panel's tabs,
+-- [FP_ELEC_NO_LISTS])
 function E.elec_toolbar(add)
 	if not S.electrical then
 		return
@@ -1795,12 +1796,6 @@ function E.elec_toolbar(add)
 			end, S.tool == id)
 		end
 	end
-	local n = #E.elec_derived().warnings
-	-- ([FP_ELEC_TABS] the View panel's Warnings tab, else (none, or all
-	-- hidden by Not now) its Circuits)
-	add("Lists" .. (n > 0 and " (" .. n .. ")" or ""), nil, function()
-		E.elec_open(#E.elec_shown_warnings() > 0 and "warnings" or "circuits")
-	end)
 end
 
 -- Between plans: off, as the panels are
@@ -2603,7 +2598,7 @@ function E.elec_show(id)
 	select(e.type, id)
 end
 
--- [FP_ELEC_TABS] The View panel opened at a tab (the toolbar's Lists; in
+-- [FP_ELEC_TABS] The View panel opened at a tab (the warnings count's; in
 -- the touch mode its pane, the palette's). The Lists tabs and the Layouts
 -- window take each other's place, as the Lists window did: the tabs are
 -- wider than the View one, over the top middle
