@@ -1644,8 +1644,9 @@ function M.safe.dropdown(parent, choices, current, on_choose, options)
 	-- (the glyph is drawn from its top as before): as its font's line, 25
 	-- in a dropdown of 24, it was a least height over the most, and a
 	-- column made up for it from its flexible rows (4 px to spare for the
-	-- rounding of a text size put on it)
-	arrow:SetFixedSize(20, h - 4)
+	-- rounding of a text size put on it). Capped, not set: a taller
+	-- dropdown's keeps its line (the touch shell's bar centres it)
+	arrow:SetFixedSize(20, math.min(arrow.height, h - 4))
 	-- The placeholder's own text, which Urho3D shows while nothing is
 	-- selected, the arrows' highlight included
 	local none = nil
