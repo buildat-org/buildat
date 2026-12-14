@@ -118,7 +118,9 @@ C
 	pick fp_structure Undefined
 	printf 'wait_log 5000 fp structure: 1 walls to 0\n'
 	dump
-	# Viewing: the palette and the panel show, change nothing
+	# Viewing: the palette and the panel show, change nothing (the props'
+	# dropdowns, right of 930 px, there editing and not viewing)
+	printf 'event fp_struct select WALL3\nframes 5\nevent fp_touch_targets edit\n'
 	printf '%s\nwait_log 5000 Privileges:\nframes 5\nevent fp_struct select WALL3\nframes 5\nevent fp_touch_targets view\nscreenshot %s\n' \
 		"$(fp_mode Viewing)" "$t/viewing.png"
 	echo quit
@@ -214,9 +216,13 @@ print("ok: split and pasted walls keep their structure")
 (w, label, warn, n) = parse(dumps[8])
 assert w[w1][0] == 0 and w[w1][2] == "120" and len(w) == 6, ("undefined", w[w1])
 print("ok: Del in Structure deleted nothing; undefined again: 120 mm")
-tg = re.search(r"fp shell: touch targets \(view\): ([^\n]*)", log).group(1)
-assert "New wall type" not in tg and '"fp_structure"' not in tg and \
-        "Flip sides" not in tg, tg
+def props_dd(tag):
+    tg = re.search(r"fp shell: touch targets \(%s\): ([^\n]*)" % tag, log).group(1)
+    return tg, [d for d in re.findall(r'DropDownList "([^"]*)" (-?\d+)', tg) if int(d[1]) > 930]
+tg, dd = props_dd("edit")
+assert dd, ("no Structure dropdown when editing", tg)
+tg, dd = props_dd("view")
+assert "New wall type" not in tg and not dd and "Flip sides" not in tg, (dd, tg)
 print("ok: viewing: no New wall type, no Structure dropdown, no Flip sides")
 PY
 echo "PASS: wall types, derived thickness and label, surface warnings, old plans unchanged"

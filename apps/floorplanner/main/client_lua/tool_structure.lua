@@ -431,9 +431,17 @@ local function editor(w, t)
 		set(nil, {name = s})
 	end, 120, true)
 	panel.dropdown(w, "Core", CORES, i.core, function(v)
-		set({core = v})
+		-- (studs no deeper than the core, as the server has them: a core
+		-- whose stud W was hidden, logs', would be refused for it)
+		set({core = v, stud_w = math.min(i.stud_w, i.core_w)})
 	end, nil, nil, "fp_struct_core")
-	int("Core width mm", "core_w")
+	panel.field(w, "Core width mm", i.core_w, function(s)
+		local v = tonumber(s)
+		if v and v == v and math.abs(v) < 1e6 then
+			v = math.floor(v + 0.5)
+			set({core_w = v, stud_w = math.min(i.stud_w, v)})
+		end
+	end)
 	local insul = {}
 	for k = 0, #INSULS do
 		insul[#insul + 1] = {INSULS[k], k}
