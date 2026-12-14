@@ -113,8 +113,14 @@ end
 -- cavity's limit c / (2 pi d), R1 + R2 + 6 over it; an empty cavity 5 dB
 -- under that (simplified: Sharp's assumes an absorber; [as]). Studs shared
 -- by both leaves (bridge, their c/c in m): no more than the mass law of
--- both plus Sharp's line bridge 10 log(b fc) + 20 log(m1 / (m1 + m2)) - 18
--- (m1 the heavier, fc the higher).
+-- both plus Sharp's line bridge 10 log(b fc) + 20 log(m1 / (m1 + m2)) - 18,
+-- floored at 0 (a bridge makes it no worse than one leaf of both: heavy
+-- leaves of a low fc took it under). Which leaf is which: not checked
+-- against Sharp's text (not reachable here); a rigid line making the
+-- driven leaf's velocity the radiating leaf's gives m1 the driven leaf's
+-- mass and fc the radiating leaf's (its line radiation goes as 1 / fc), so
+-- both ways are taken and the lower kept (transmission is reciprocal; the
+-- lower the cautious one).
 local function rw_double(a, b, d, absorber, bridge)
 	local m, fc = a[1] + b[1], math.max(a[2], b[2])
 	local f0 = (absorber and 50.7 or 59.3) * math.sqrt(m / (a[1] * b[1] * d))
@@ -128,8 +134,9 @@ local function rw_double(a, b, d, absorber, bridge)
 					(absorber and 0 or 5))
 		end
 		if bridge then
-			r = math.min(r, rm + 10 * log10(bridge * fc) +
-					20 * log10(math.max(a[1], b[1]) / m) - 18)
+			r = math.min(r, rm + math.max(0, math.min(
+					10 * log10(bridge * b[2]) + 20 * log10(a[1] / m),
+					10 * log10(bridge * a[2]) + 20 * log10(b[1] / m)) - 18))
 		end
 		R[i] = r
 	end
@@ -155,7 +162,8 @@ end
 -- (a side's layers each) over the core's cavity, single timber framing
 -- bridging them, double framing decoupled; simplified: steel studs as
 -- decoupled (their flexible webs), a brick cavity wall's ties as a line
--- bridge at 600 mm [as]; a solid brick or log core one leaf with all the
+-- bridge at 600 mm [as], rated no lower than the solid wall of its
+-- bricks and layers; a solid brick or log core one leaf with all the
 -- layers
 local function wall_rw(t)
 	local i = t.ints
@@ -185,13 +193,24 @@ local function wall_rw(t)
 		return rw_single(math.max(l[1], 0.1), l[2]), "one leaf, " .. num(l[1], 0) ..
 				" kg/m2 (nothing on the other side)"
 	end
-	return rw_double(a, b, d, absorber, bridge), "two leaves " .. num(a[1], 0) ..
+	local rw = rw_double(a, b, d, absorber, bridge)
+	if i.core == 2 then
+		local bw = (i.core_w - i.core_cavity) / 1000
+		rw = math.max(rw, rw_single(a[1] + b[1], BRICK_STIFF[i.brick] / bw))
+	end
+	return rw, "two leaves " .. num(a[1], 0) ..
 			" and " .. num(b[1], 0) .. " kg/m2, a " .. num(d * 1000, 0) .. " mm cavity " ..
 			(absorber and "with an absorber" or "without an absorber") .. ", " .. how
 end
--- Its lines for the type's editor and the wall's panel
-function E.struct_sound(t)
+-- Its lines for the type's editor and the wall's panel (where: "editor",
+-- "panel"; logged "fp_qty: shown <where> <first line>" after "event fp_qty
+-- logsound")
+local log_sound = false
+function E.struct_sound(t, where)
 	local rw, how = wall_rw(t)
+	if log_sound then
+		log:info("fp_qty: shown " .. where .. " Airborne sound: Rw about " .. rw .. " dB")
+	end
 	return {"Airborne sound: Rw about " .. rw .. " dB (rough, about ±5 dB, " ..
 			"no flanking): " .. how,
 		"(a reference only: R'w 55 dB between dwellings, decree 796/2017; " ..
@@ -205,7 +224,10 @@ end
 -- layer: an outer layer runs longer at an outer corner, an inner one
 -- shorter, by about their distance from the centre each; the waste
 -- covers it). Rooms: a floor's and a ceiling's layers over the room's
--- net floor area. Studs (rough, Q3): a wall's length / c/c + 1 and 2 an
+-- net floor area; a slab type with a room beyond it (heated or unheated:
+-- between floors) as a floor only, the room under it having the same
+-- slab as its ceiling (simplified: one set only as a ceiling is not
+-- counted). Studs (rough, Q3): a wall's length / c/c + 1 and 2 an
 -- opening, a row each (double framing two), top and bottom plates the
 -- length twice a row; no headers, blocking or corner studs. Joists and
 -- log beams: across the room's shorter side at c/c along the longer
@@ -347,7 +369,8 @@ function E.qty_derive()
 		for _, which in ipairs({"floor", "ceiling"}) do
 			local t = X.slab_of(r, which)
 			untyped = untyped or not t
-			if t and data then
+			-- (BEYOND's 4 heated room, 5 unheated room)
+			if t and data and not (which == "ceiling" and t.ints.beyond >= 4) then
 				local x0, z0, x1, z1 = math.huge, math.huge, -math.huge, -math.huge
 				for _, p in ipairs(data.pts) do
 					x0, z0 = math.min(x0, p[1]), math.min(z0, p[2])
@@ -369,7 +392,7 @@ function E.qty_derive()
 end
 
 -- A line's quantities with waste w (a fraction): {{qty, unit}, ...}; the
--- members' not (counted from the plan)
+-- framing's not (counted from the plan)
 local function amounts(l, w)
 	local f = 1 + w
 	if l.class == "sheet" then
@@ -392,12 +415,13 @@ local function amounts(l, w)
 	end
 	return {{tostring(l.n), "pcs"}, {num(l.metres), "m"}}
 end
+-- Its name and its amounts as text
 local function line_text(l, w)
 	local q = {}
 	for _, a in ipairs(amounts(l, w)) do
 		q[#q + 1] = a[1] .. " " .. a[2]
 	end
-	return l.name .. ": " .. table.concat(q, ", ")
+	return l.name, table.concat(q, ", ")
 end
 -- What a line comes from selected: the current floor's walls and rooms
 -- (simplified: another floor's are not shown; the log counts them)
@@ -432,7 +456,8 @@ local function export(q, w)
 	for _, l in ipairs(q.lines) do
 		for _, a in ipairs(amounts(l, w)) do
 			rows[#rows + 1] = {kind = "Structure", item = l.name, qty = a[1], unit = a[2],
-				notes = l.class == "members" and "rough" or "waste " .. num(w * 100) .. " %"}
+				notes = (l.class == "members" or l.class == "plates") and "rough, no waste" or
+					"waste " .. num(w * 100) .. " %"}
 		end
 	end
 	local name = (d.plan_name ~= "" and d.plan_name or "plan") .. "-quantities.csv"
@@ -472,19 +497,28 @@ function E.qty_palette(w)
 			return b
 		end)
 	end
-	-- (clipped at about the tab row's width: past it the palette would
-	-- widen over the plan)
+	-- (one wider than about the tab row in two lines, its amounts under its
+	-- name: past it the palette would widen over the plan)
 	for _, l in ipairs(q.lines) do
-		panel.keep(function() return panel.clip(panel.button(w, line_text(l, waste),
-				function() show(l.walls, l.rooms) end), 490) end)
+		local name, am = line_text(l, waste)
+		panel.keep(function()
+			local b = panel.button(w, name .. ": " .. am, function() show(l.walls, l.rooms) end)
+			local t = b:GetChild(0)
+			if t.width > 490 then
+				t:SetText(name .. ":\n" .. am)
+				b.minWidth, b.minHeight = t.width + 16, t.height + 6
+			end
+			return b
+		end)
 	end
 	if #q.lines == 0 then
 		panel.label(w, "Nothing yet: give walls and rooms types")
 	end
 	for _, s in ipairs({"Rough: every layer over a wall's centre line less",
-			"its openings, a slab's over the room's floor; waste on",
-			"all but the members. Studs: length / c/c + 1, 2 an",
-			"opening, no headers, blocking or corners."}) do
+			"its openings, a slab's over the room's floor (one between",
+			"floors as the upper room's floor only); waste on all but",
+			"the framing. Studs: length / c/c + 1, 2 an opening, no",
+			"headers, blocking or corners."}) do
 		panel.label(w, s)
 	end
 end
@@ -493,10 +527,10 @@ end
 -- <stud_w> <stud_h> <insul> [<side:kind:um:insul:cc:h> ...]" and "slab
 -- <name> <beyond> [<kind:um:insul:cc:h> ...]" make a type (names _ for
 -- spaces), logged "fp_qty: type <name> <id or error>"; "walls <name>
--- <ids...>" gives walls that wall type; "room <id> <floor> <ceiling>" a
+-- <ids...>" gives walls that wall type; "room <id or name> <floor> <ceiling>" a
 -- room its slab types by name ("-" none); "pick <name>" the wall type in
--- the palette; "dump": the waste "fp_qty: waste <pct>", each line
--- "fp_qty: line <name> | <class> | <amounts> | walls <ids> | rooms <ids>",
+-- the palette; "logsound": E.struct_sound's shown from then on logged;
+-- "dump": the waste "fp_qty: waste <pct>", each line "fp_qty: line <name> | <class> | <amounts> | walls <ids> | rooms <ids>",
 -- "fp_qty: untyped walls <n> rooms <n>", each wall type's "fp_qty: rw
 -- <name> <dB> | <how>", two plain leaves' "fp_qty: leaf <what> <dB>", the
 -- selection "fp_qty: selected <ids>", then "fp_qty: end"
@@ -542,9 +576,15 @@ magic.SubscribeToEvent("command_seq:fp_qty", function(_, ev)
 		end
 		send(ops, function(err) log:info("fp_qty: walls " .. (err == "" and "set" or err)) end)
 	elseif a[1] == "room" then
-		send({{op = "set", ent = {id = tonumber(a[2]), ints = {
+		local id = tonumber(a[2])
+		for _, r in ipairs(d.of_type("room")) do
+			id = id or r.strs.name == a[2] and r.id or nil
+		end
+		send({{op = "set", ent = {id = id, ints = {
 				floor_type = by_name(a[3], 11), ceiling_type = by_name(a[4], 11)}}}},
 				function(err) log:info("fp_qty: room " .. (err == "" and "set" or err)) end)
+	elseif a[1] == "logsound" then
+		log_sound = true
 	elseif a[1] == "pick" then
 		S.stab, S.stype, S.slayer = "walls", by_name(a[2], 10), nil
 		refresh_panels()

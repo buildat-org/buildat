@@ -494,7 +494,7 @@ function E.struct_props(props, sel)
 	for _, s in ipairs(E.struct_label(t)) do
 		wrapped(props, s)
 	end
-	for _, s in ipairs(E.struct_sound(t)) do
+	for _, s in ipairs(E.struct_sound(t, "panel")) do
 		wrapped(props, s)
 	end
 	for _, wn in ipairs(wall_warnings(first)) do
@@ -774,7 +774,7 @@ local function editor(w, t)
 		wrapped(w, s)
 	end
 	-- [FP_STRUCT_EXTRAS] its sound insulation (quantities.lua)
-	for _, s in ipairs(slab and {} or E.struct_sound(t)) do
+	for _, s in ipairs(slab and {} or E.struct_sound(t, "editor")) do
 		wrapped(w, s)
 	end
 	local ids = slab and {} or selected_walls()

@@ -11,16 +11,20 @@
 # plasterboard inside; 25 mm wood fibre board, battens, paneling
 # outside; 148 mm timber studs with mineral wool) on the four walls; the
 # user's four build-ups and a bathroom floor ([FP_STRUCTURE_Q] S1) on the
-# rooms; a double stud wall type on none; a layer of kind 18 refused. The
+# rooms; a slab between floors (beyond it a heated room) as the 4 x 3 m
+# room's ceiling: not counted (only an upper room's floor is); a double
+# stud wall type, a solid and a cavity brick wall type of the same bricks
+# on none; a layer of kind 18 refused. The
 # Quantities tab (qty.png): every line recomputed here from the layers
 # and the plan's sizes (sheets, membranes with overlaps, batts, loose
 # fill kg, m3, studs, plates, joists), the incomplete line (the 4 x 3
 # room has no slab types); the waste typed 20 %: the amounts scaled, the
 # sheets counted again; a line clicked selects its walls, the incomplete
-# line the room; Export CSV. Rw: a 13 mm plasterboard leaf 24-31 dB,
-# 150 mm concrete 47-58, the single stud wall 33-45, the double stud wall
-# 52-68 and 10 over it, in the type's editor (rw.png, the palette
-# scrolled down) and the wall's panel (wall.png).
+# line the room; Export CSV (the framing "rough, no waste"). Rw: a 13 mm
+# plasterboard leaf 24-31 dB, 150 mm concrete 47-58, the single stud wall
+# 33-45, the double stud wall 52-68 and 10 over it, the tied cavity wall
+# no lower than the solid one; its text shown in the type's editor
+# (rw.png, the palette scrolled down) and the wall's panel (wall.png).
 #   apps/floorplanner/quantities_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -84,6 +88,11 @@ C
 	ty "slab Extension_floor 0 11:300000:0:0:0 12:100000:0:0:0 13:80000:0:0:0 14:50000:0:0:1 15:10000:0:0:0" Extension_floor
 	ty "slab Bathroom_floor 0 11:300000:0:0:0 12:100000:0:0:0 13:80000:0:0:0 14:50000:0:0:1 16:600:0:0:0 15:10000:0:0:0" Bathroom_floor
 	ty "slab Extension_ceiling 2 4:14000:0:0:0 2:200:0:0:0 0:200000:2:900:48" Extension_ceiling
+	ty "slab Between 4 17:22000:0:0:0 0:200000:1:600:48" Between
+	ty "walltype Solid 2 250 600 148 48 4" Solid
+	ty "walltype Cavity 2 300 600 148 48 4" Cavity
+	printf 'sync 5000\nevent fp_qty pick Cavity\nframes 3\nevent fp_struct set core_cavity 50\nsync 5000\n'
+	printf 'event fp_qty room Built - Between\nwait_log 5000 fp_qty: room\n'
 	printf 'sync 5000\nevent fp_qty walls Single WALL1 WALL2 WALL3 WALL4\nwait_log 5000 fp_qty: walls\n'
 	for r in "ROOM1 Main_floor Main_ceiling" "ROOM2 Extension_floor Extension_ceiling" \
 			"ROOM3 Bathroom_floor Extension_ceiling"; do
@@ -101,7 +110,7 @@ C
 	dump
 	printf 'click Button "Export CSV"\nwait_log 5000 fp qty: listing\nframes 3\n'
 	# The wall types' Rw: the editor, a wall's panel
-	printf 'event fp_qty pick Single\nframes 5\nmouse_pos 300 450\nframes 2\n'
+	printf 'event fp_qty logsound\nevent fp_qty pick Single\nframes 5\nmouse_pos 300 450\nframes 2\n'
 	for i in $(seq 30); do printf 'mouse_wheel -1\nframes 1\n'; done
 	printf 'frames 3\nscreenshot %s\n' "$t/rw.png"
 	printf 'event fp_struct select WALL1\nframes 5\nmouse_pos 1000 450\nframes 2\n'
@@ -296,11 +305,17 @@ lines, rw, leaf, u, sel = parse(dumps[4])
 assert len(sel) == 1 and sel[0] not in rooms and sel[0] not in walls, ("incomplete", sel)
 print("ok: the plasterboard line clicked selects the four walls; the incomplete line the room")
 csv = open(t + "/u/exports/qt-quantities.csv").read().splitlines()
+assert "Structure,Plates 48 x 148,28,m,\"rough, no waste\"" in csv, [c for c in csv if "Plates" in c]
 assert csv[0] == "kind,item,quantity,unit,notes" and \
         "Structure,Plasterboard 13 mm,%g,sheets 1200 x 2600,waste 20 %%" % a20[1][0] in csv, csv[:6]
 print("ok: Export CSV: %d rows" % (len(csv) - 1))
 pb, conc = int(leaf["plasterboard13"]), int(leaf["concrete150"])
 assert 24 <= pb <= 31 and 47 <= conc <= 58, leaf
+assert "fp_qty: shown editor Airborne sound: Rw about %d dB" % rw["Single"][0] in log and \
+        "fp_qty: shown panel Airborne sound: Rw about %d dB" % rw["Single"][0] in log, "Rw not shown"
+print("ok: the Rw text shown in the type's editor and the wall's panel")
+assert rw["Cavity"][0] >= rw["Solid"][0] and "tied" in rw["Cavity"][1], (rw["Cavity"], rw["Solid"])
+print("ok: a tied cavity wall %d dB, its solid equivalent %d" % (rw["Cavity"][0], rw["Solid"][0]))
 s, dbl = rw["Single"], rw["Double"]
 assert 33 <= s[0] <= 45 and "on shared studs" in s[1] and "with an absorber" in s[1], s
 assert 52 <= dbl[0] <= 68 and "decoupled" in dbl[1] and dbl[0] >= s[0] + 10, dbl
