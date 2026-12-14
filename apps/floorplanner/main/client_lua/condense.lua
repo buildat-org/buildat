@@ -1017,9 +1017,9 @@ magic.SubscribeToEvent("command_seq:fp_condense", function(_, ev)
 		table.sort(rids)
 		for _, id in ipairs(rids) do
 			local r = cd.rooms[id]
-			log:info(string.format("fp_condense: cond %d moisture %.3f flow %.3f excess %s", id,
-					r.moisture_gh, r.flow_ls, r.excess_gm3 and string.format("%.4f", r.excess_gm3)
-					or "-"))
+			log:info(string.format("fp_condense: cond %d moisture %.3f flow %.3f leak %.3f " ..
+					"excess %s", id, r.moisture_gh, r.flow_ls, r.leak_ls, r.excess_gm3 and
+					string.format("%.4f", r.excess_gm3) or "-"))
 		end
 		log:info("fp_condense: end")
 	end

@@ -225,7 +225,8 @@ end
 -- **What the conditions give**: {house = {...}, rooms = {[id] = {...}}},
 -- plain values (get_derived's). A room: its net floor area and volume, its
 -- temperature (the plan's, its own, or unheated: the outside's), its
--- moisture and air flow (own or shared), its vapour excess (g/m3), and at
+-- moisture and air flow (own or shared), its leakage (l/s, energy.lua's
+-- q50 by its envelope), its vapour excess (g/m3) over both, and at
 -- the climate's coldest month its effective temperature (the moisture
 -- guard's where higher) and RH there.
 -- simplified: the vapour excess as a pressure at the room's own
@@ -288,10 +289,14 @@ function E.cond_derive()
 			unheated = unheated, temp_t = t, effective_t = t,
 			moisture_gh = moist[k].value, moisture_own = moist[k].own ~= nil,
 			flow_ls = flow[k].value, flow_own = flow[k].own ~= nil,
-			guard_rh = i.hv_guard}
-		if x.flow_ls > 0 then
+			guard_rh = i.hv_guard,
+			-- ([FP_ENERGY] E6: its leakage, q50 by its envelope, energy.lua's,
+			-- outdoor air as its flow)
+			leak_ls = E.energy_leak_ls and E.energy_leak_ls(r.id, st.hv_q50 / 10) or 0}
+		local air = x.flow_ls + x.leak_ls
+		if air > 0 then
 			-- g/h over m3/h: g/m3; as a pressure (Pa) by R_v = 461.5
-			x.excess_gm3 = x.moisture_gh / (x.flow_ls * 3.6)
+			x.excess_gm3 = x.moisture_gh / (air * 3.6)
 			local p = pout + x.excess_gm3 / 1000 * 461.5 * (t + 273.15)
 			if i.hv_guard > 0 then
 				x.guard_t = tsat(p * 100 / i.hv_guard)
@@ -514,8 +519,9 @@ function E.cond_room(props, room)
 	field(props, "Air flow l/s", i.hv_flow >= 0 and i.hv_flow or nil,
 			own_or_share("hv_flow"), ROOM_FLOW, "fp_room_flow")
 	line(props, num(rx.flow_ls) .. " l/s, " .. (rx.flow_own and "its own" or
-			"its share of the house's") .. (rx.excess_gm3 and ": excess " ..
-			num(rx.excess_gm3, 2) .. " g/m3" or ": no air flow"), rx.flow_ls <= 0 and g > 0)
+			"its share of the house's") .. ", leakage " .. num(rx.leak_ls, 2) .. " l/s" ..
+			(rx.excess_gm3 and ": excess " .. num(rx.excess_gm3, 2) .. " g/m3" or
+			": no air flow"), not rx.excess_gm3 and g > 0)
 	field(props, "Keep RH below %", i.hv_guard > 0 and i.hv_guard or nil, function(v)
 		if v == nil or v >= 0 and v <= 100 then
 			set({hv_guard = math.floor((v or 0) + 0.5)})

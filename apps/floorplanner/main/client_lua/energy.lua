@@ -48,11 +48,12 @@ local GAIN_M2, PERSON_W = 6 * 0.1 + 3 * 0.6, 85 * 0.6
 -- simplified: one figure (medium-heavy 70, block or log walls on concrete
 -- 110, heavy 200 by the same table)
 local C_M2 = 40
--- Solar gains through glass: g at normal incidence times F_w 0.9 for the
--- angles over the year (ISO 13790:2008 11.4.2), the frame's share of the
--- window 0.3 (11.4.5's default). From the standard as remembered: not in
--- the data file, D5's own figures not read
-local F_W, F_FRAME = 0.9, 0.3
+-- Solar gains through windows ([D5-2018] 5.3, eq. 5.4): the irradiation
+-- on the face times F_transmission x the window's area (frame included) x
+-- g, g = 0.9 g_perpendicular (eq. 5.5; the window's g_value the
+-- perpendicular one of table 5.1), F_transmission = F_frame F_curtain
+-- F_shading 0.75 with no shading or fixed curtains (5.3.2)
+local G_FROM_PERP, F_TRANS = 0.9, 0.75
 -- **The new-building references** ([FP_STRUCTURE_Q] E7, [1010] section 24,
 -- structure data 2e), W/(m2 K): an external wall (a log wall of 180 mm
 -- or more), a ceiling to the attic or the outdoors, a floor over a crawl
@@ -60,16 +61,19 @@ local F_W, F_FRAME = 0.9, 0.3
 local REF_WALL, REF_LOGS, REF_OPEN = 0.17, 0.40, 1.0
 local REF_SLAB = {[0] = 0.16, 0.17, 0.09, 0.09}
 -- **Window and door presets** ([FP_STRUCTURE_Q] E1): U W/(m2 K) and a
--- window's g by its glazing as ISO 13790:2008 table 8 gives (from memory:
--- double window 0.75, triple glazing 0.7, with two selective coatings 0.5)
+-- window's perpendicular g by its glazing, [D5-2018] table 5.1: an old
+-- coupled window double glazing 0.75, 1+2 or 2+1 an insulating glass and
+-- a separate pane 0.65, a modern triple and a low-energy one a low-E
+-- insulating glass and a separate pane 0.55 (the table's lowest; it has
+-- no row for two low-E coatings)
 local WINDOWS = {{"Old 1+1 coupled: U 2.8, g 0.75", 2.8, 0.75},
-	{"1+2 or 2+1: U 1.4, g 0.7", 1.4, 0.7}, {"Modern triple: U 1.0, g 0.5", 1.0, 0.5},
-	{"Low-energy: U 0.7, g 0.5", 0.7, 0.5}}
+	{"1+2 or 2+1: U 1.4, g 0.65", 1.4, 0.65}, {"Modern triple: U 1.0, g 0.55", 1.0, 0.55},
+	{"Low-energy: U 0.7, g 0.55", 0.7, 0.55}}
 local DOORS = {{"Old wooden: U 2.0", 2.0}, {"Insulated: U 1.0", 1.0},
 	{"Low-energy: U 0.6", 0.6}}
-local GLASS = {{"Single: 0.85", 0.85}, {"Double: 0.75", 0.75},
-	{"Double, selective: 0.67", 0.67}, {"Triple: 0.7", 0.7},
-	{"Triple, two selective: 0.5", 0.5}}
+local GLASS = {{"Single glazing: 0.85", 0.85}, {"Double glazing: 0.75", 0.75},
+	{"Single-sash triple: 0.70", 0.7}, {"Insulating + separate pane: 0.65", 0.65},
+	{"Low-E insulating + separate: 0.55", 0.55}}
 local KIND_DOOR, KIND_WINDOW = 3, 4
 
 local function num(v, dec)
@@ -173,11 +177,9 @@ local function combined(el, rsi, rse)
 end
 
 -- ISO 13370's simplified U0 of a floor on ground, B' m, dt m (structure
--- data 5)
+-- data 5; B' 0, no exposed perimeter: lambda / dt)
 local function ground_u(b, dt)
-	if b <= 0 then
-		return 0
-	elseif dt < b then
+	if dt < b then
 		return 2 * SOIL / (math.pi * b + dt) * math.log(math.pi * b / dt + 1)
 	end
 	return SOIL / (0.457 * b + dt)
@@ -347,6 +349,103 @@ local function irradiation(c, m, a)
 	return c[DIRS[k + 1]][m] * (1 - f) + c[DIRS[k + 2]][m] * f
 end
 
+-- The walls by their ends "a:b" (both ways): {wall, whether a is its a}
+local function walls_by_ends()
+	local w = {}
+	for _, e in ipairs(E.doc.of_type("wall")) do
+		w[e.ints.a .. ":" .. e.ints.b] = {e, true}
+		w[e.ints.b .. ":" .. e.ints.a] = {e, false}
+	end
+	return w
+end
+-- **A room's edge** i (room id, rd its room data in layout l): {wa (the
+-- wall on it and whether the room is on its left), len mm, flen m (the
+-- room-side face's), nx, nz (outward), th (the wall's thickness), other
+-- (the room beyond), cold (that one unheated), to ("out", the room beyond,
+-- nil: neither)}; nil for an edge of no length
+local function edge(l, rd, id, i, walls_at)
+	local n = #rd.ids
+	local p, q = rd.pts[i], rd.pts[i % n + 1]
+	local dx, dz = q[1] - p[1], q[2] - p[2]
+	local len = geom.len(dx, dz)
+	if len <= 0 then
+		return nil
+	end
+	local wa = walls_at[rd.ids[i] .. ":" .. rd.ids[i % n + 1]]
+	local ip, iq = rd.inner[i], rd.inner[i % n + 1]
+	-- (outward: the room is left of its counter-clockwise edges)
+	local g = {wa = wa, len = len, flen = geom.len(iq[1] - ip[1], iq[2] - ip[2]) / 1000,
+		nx = dz / len, nz = -dx / len}
+	g.th = wa and geom.wall_thickness(E.doc.ents, wa[1]) or 0
+	g.other = room_in(l.rooms, (p[1] + q[1]) / 2 + g.nx * (g.th + 20),
+			(p[2] + q[2]) / 2 + g.nz * (g.th + 20), id)
+	local o = g.other and E.doc.ents[g.other]
+	g.cold = o and o.ints.hv_heat == 2 or false
+	if wa then
+		local f = M.wall_faces[wa[1].id] or {}
+		g.to = (wa[2] and f.out_right or not wa[2] and f.out_left) and "out" or g.other
+	end
+	return g
+end
+
+-- **Each room's leakage envelope** ([FP_STRUCTURE_Q] H5, E6): its walls'
+-- room-side faces to the outside or to an unheated room, its floor and
+-- ceiling unless a heated room is beyond (one without a type too), m2;
+-- and x by the storeys of its building ([1010] section 17, [D5-2018] eq.
+-- 3.8: 35 for one, 24 two, 20 three or four, 15 more; storeys the
+-- building's layouts with heated rooms). The geometry only (no
+-- conditions), so conditions.lua's air takes the leakage as this file's
+-- heat loss does (E.energy_leak_ls). {[room id] = {env, grp, storeys, x}}
+local env_gen, env_cache = -1, nil
+local function envelope()
+	if env_cache and (env_gen == M.build_gen or S.drag) then
+		return env_cache
+	end
+	local d, out, storeys, walls_at = E.doc, {}, {}, walls_by_ends()
+	for _, l in ipairs(E.place.layers or {}) do
+		local lay = d.ents[l.id]
+		local grp = lay and lay.strs.group or ""
+		for id, rd in pairs(l.rooms or {}) do
+			local r = d.ents[id]
+			if r and r.type == "room" and #rd.ids >= 3 then
+				if r.ints.hv_heat ~= 2 then
+					storeys[grp] = storeys[grp] or {}
+					storeys[grp][l.id] = true
+				end
+				local hh, env = E.room_ceiling(r) / 1000, 0
+				for i = 1, #rd.ids do
+					local g = edge(l, rd, id, i, walls_at)
+					if g and g.wa and (g.to == "out" or g.cold) then
+						env = env + g.flen * hh
+					end
+				end
+				for _, use in ipairs({"floor", "ceiling"}) do
+					local t = X.slab_of(r, use)
+					if not t or t.ints.beyond ~= 4 then
+						env = env + rd.net / 1e6
+					end
+				end
+				out[id] = {env = env, grp = grp}
+			end
+		end
+	end
+	for _, v in pairs(out) do
+		local ns = 0
+		for _ in pairs(storeys[v.grp] or {}) do
+			ns = ns + 1
+		end
+		v.storeys, v.x = ns, ns <= 1 and 35 or ns == 2 and 24 or ns <= 4 and 20 or 15
+	end
+	env_gen, env_cache = M.build_gen, out
+	return out
+end
+-- A room's leakage, l/s, at q50 m3/(h m2): q50 / (3600 x) m3/s per m2 of
+-- its envelope (0 for a room not drawn)
+function E.energy_leak_ls(id, q50)
+	local v = envelope()[id]
+	return v and q50 * v.env / (3.6 * v.x) or 0
+end
+
 -- **What the plan loses** (cached by the rebuild, as condense.lua's):
 -- {types[id] = {u, upper, lower, ref, ...}, rooms[id] = {h, design_t,
 -- design_w, parts, counted, floor_u, ceiling_u}, house = {h, parts,
@@ -416,11 +515,7 @@ local function derive()
 			rf = s.rf, cut = s.cut, ref = ref_of(t), use = use}
 	end
 	-- What the walls and openings are
-	local walls_at, holes = {}, {}
-	for _, e in ipairs(d.of_type("wall")) do
-		walls_at[e.ints.a .. ":" .. e.ints.b] = {e, true}
-		walls_at[e.ints.b .. ":" .. e.ints.a] = {e, false}
-	end
+	local walls_at, holes = walls_by_ends(), {}
 	for _, e in ipairs(d.of_type("instance")) do
 		local def = d.ents[e.ints.def]
 		if e.ints.host ~= 0 and def and (def.ints.kind == KIND_DOOR or
@@ -435,69 +530,57 @@ local function derive()
 			data[id], layer_of[id] = rd, l
 		end
 	end
-	local els, windows, ground, storeys = out.els, {}, {}, {}
+	local env = envelope()
+	local els, windows, ground = out.els, {}, {}
 	local undef_wall = {}
 	local function add(e)
 		els[#els + 1] = e
 		return e
 	end
+	-- (a wall between two rooms: each room's side, its openings' elements
+	-- then the wall's, by "wall:room")
+	local sides = {}
 	local rooms = {}
 	for _, r in ipairs(d.of_type("room")) do
 		local rd, l, x = data[r.id], layer_of[r.id], rx[r.id]
-		if rd and l and x and #rd.ids >= 3 then
+		if rd and l and x and env[r.id] then
 			rooms[#rooms + 1] = r
 			local lay = d.ents[l.id]
-			local grp = lay and lay.strs.group or ""
-			if not x.unheated then
-				storeys[grp] = storeys[grp] or {}
-				storeys[grp][l.id] = true
-			end
 			local hh = E.room_ceiling(r) / 1000
-			local R = {id = r.id, area = rd.net / 1e6, ext_len = 0, env = 0, exposed = 0,
-				wall_mm = 0, grp = grp}
+			local R = {id = r.id, area = rd.net / 1e6, ext_len = 0, exposed = 0,
+				wall_mm = 0, grp = env[r.id].grp}
 			out.rooms[r.id] = R
 			local n, ext = #rd.ids, {}
 			for i = 1, n do
-				local p, q = rd.pts[i], rd.pts[i % n + 1]
-				local dx, dz = q[1] - p[1], q[2] - p[2]
-				local len = geom.len(dx, dz)
-				local wa = walls_at[rd.ids[i] .. ":" .. rd.ids[i % n + 1]]
-				local ip, iq = rd.inner[i], rd.inner[i % n + 1]
-				local flen = geom.len(iq[1] - ip[1], iq[2] - ip[2]) / 1000
-				if len > 0 then
-					-- (outward: the room is left of its counter-clockwise edges)
-					local nx, nz = dz / len, -dx / len
-					local th = wa and geom.wall_thickness(d.ents, wa[1]) or 0
-					local other = room_in(l.rooms, (p[1] + q[1]) / 2 + nx * (th + 20),
-							(p[2] + q[2]) / 2 + nz * (th + 20), r.id)
-					local cold = other and rx[other] and rx[other].unheated
-					local to
-					if wa then
-						local f = M.wall_faces[wa[1].id] or {}
-						to = (wa[2] and f.out_right or not wa[2] and f.out_left) and "out" or other
-					end
+				local g = edge(l, rd, r.id, i, walls_at)
+				if g then
+					local wa, to, flen = g.wa, g.to, g.flen
 					-- (ISO 13370's exposed perimeter: no heated room beyond)
-					if to == "out" or cold or not wa and not other then
-						R.exposed, R.wall_mm = R.exposed + (wa and flen or len / 1000),
-								R.wall_mm + (wa and flen or len / 1000) * th
+					if to == "out" or g.cold or not wa and not g.other then
+						local el = wa and flen or g.len / 1000
+						R.exposed, R.wall_mm = R.exposed + el, R.wall_mm + el * g.th
 					end
 					if to then
 						local e = wa[1]
+						local side = {}
+						if to ~= "out" then
+							sides[e.id .. ":" .. r.id] = side
+						end
 						local ag, ao = flen * hh, 0
 						for _, def in ipairs(holes[e.id] or {}) do
 							local p2 = def.ints
 							local A = p2.w * p2.h / 1e6
 							ao = ao + A
 							local win = p2.kind == KIND_WINDOW
-							add({cat = win and "windows" or "doors", room = r.id, to = to, a = A,
-								u = p2.u_value / 100, id = def.id, wall = e.id})
+							side[#side + 1] = add({cat = win and "windows" or "doors", room = r.id,
+								to = to, a = A, u = p2.u_value / 100, id = def.id, wall = e.id})
 							if to == "out" then
 								add({cat = "bridges", room = r.id, to = to,
 									h = psi.open * 2 * (p2.w + p2.h) / 1000, id = def.id, what = "opening"})
 								if win then
 									-- (its compass bearing, the layout turned by its yaw)
 									windows[#windows + 1] = {room = r.id, a = A, g = p2.g_value / 100,
-										bearing = math.deg(math.atan2(nx, nz)) +
+										bearing = math.deg(math.atan2(g.nx, g.nz)) +
 										(lay and lay.ints.yaw / 1000 or 0) - st.north}
 								end
 							end
@@ -509,13 +592,16 @@ local function derive()
 						local w = add({cat = "walls", room = r.id, to = to,
 							a = math.max(0, ag - ao), id = e.id, u = t and
 							(wall_u(t, from_b, to == "out"))})
-						if not t and (to == "out" or cold or math.abs(temps[r.id].design -
-								(temps[to] or temps[r.id]).design) > 0.01) then
+						side[#side + 1] = w
+						-- (incomplete: a heated room's to the outside or to an
+						-- unheated room, any between rooms at different
+						-- temperatures; an unheated room's own outer walls not, as
+						-- its floor and ceiling)
+						if not t and (not x.unheated and (to == "out" or g.cold) or
+								to ~= "out" and math.abs(temps[r.id].design -
+								temps[to].design) > 0.01) then
 							undef_wall[e.id] = true
 							w.undefined = true
-						end
-						if to == "out" or cold then
-							R.env = R.env + ag
 						end
 						if to == "out" then
 							R.ext_len = R.ext_len + flen
@@ -525,14 +611,18 @@ local function derive()
 				end
 			end
 			-- Outer corners (an inner corner's psi the negative), where two
-			-- exterior walls of the room meet
+			-- exterior walls of the room meet at a turn (a node in a straight
+			-- wall, under 0.05 of the lengths' product across: none)
 			for i = 1, n do
 				local k = (i - 2) % n + 1
 				if ext[k] and ext[i] then
 					local a, b, cc = rd.pts[k], rd.pts[i], rd.pts[i % n + 1]
-					local cross = (b[1] - a[1]) * (cc[2] - b[2]) - (b[2] - a[2]) * (cc[1] - b[1])
-					add({cat = "bridges", room = r.id, to = "out",
-						h = (cross > 0 and 1 or -1) * psi.corner * hh, what = "corner"})
+					local ux, uz, vx, vz = b[1] - a[1], b[2] - a[2], cc[1] - b[1], cc[2] - b[2]
+					local cross = ux * vz - uz * vx
+					if math.abs(cross) >= 0.05 * geom.len(ux, uz) * geom.len(vx, vz) then
+						add({cat = "bridges", room = r.id, to = "out",
+							h = (cross > 0 and 1 or -1) * psi.corner * hh, what = "corner"})
+					end
 				end
 			end
 			-- Its floor and ceiling (a floor between storeys once, at the
@@ -551,16 +641,21 @@ local function derive()
 					local su = slabs[t.id][use]
 					if by == 0 then
 						ground[#ground + 1] = add({cat = cat, room = r.id, to = "ground",
-							a = R.area, su = su, heat_t = t.ints.heat_t, id = r.id, tid = t.id})
+							a = R.area, su = su, heat_t = t.ints.heat_t, id = r.id, tid = t.id, by = 0})
 					elseif by ~= 4 then
 						local b = by == 1 and h.b_crawl or by == 2 and h.b_attic or 1
 						add({cat = cat, room = r.id, to = "out", a = R.area, u = su.u, b = b,
-							id = r.id, below = su.below, heat_t = t.ints.heat_t})
-					end
-					if by ~= 4 then
-						R.env = R.env + R.area
+							id = r.id, below = su.below, heat_t = t.ints.heat_t, by = by})
 					end
 					R[use .. "_u"] = by ~= 0 and by ~= 4 and su.u or nil
+					-- (the junction's psi, [D5-2018] table 3.1 for timber: a
+					-- floor on ground the wall's to a slab on ground; over a
+					-- crawl space, a cold attic or the outdoors the wall's to a
+					-- floor over a crawl space (the table's only floor to air);
+					-- over an unheated room, and at a ceiling with a room
+					-- beyond, the one between storeys; a ceiling to the attic,
+					-- the outdoors, a crawl space or the ground the wall's to
+					-- the roof)
 					local k = use == "floor" and (by == 0 and "ground" or by == 5 and "mid" or
 							by ~= 4 and "crawl") or use == "ceiling" and (by >= 4 and "mid" or "roof")
 					if k then
@@ -571,10 +666,36 @@ local function derive()
 			end
 		end
 	end
+	-- **A wall between two rooms**: one area for both, the mean of its two
+	-- faces', so what one loses the other gains and the house's total
+	-- cancels; a side with no edge of the room beyond's own (its outline
+	-- elsewhere) mirrored from this one's
+	for key, side in pairs(sides) do
+		local w = side[#side]
+		local back = sides[key:match("^(%d+):") .. ":" .. w.to]
+		if back then
+			local v = back[#back]
+			if not side.done then
+				w.a = (w.a + v.a) / 2
+				v.a, side.done, back.done = w.a, true, true
+			end
+		elseif out.rooms[w.to] then
+			for _, e in ipairs(side) do
+				local c = {}
+				for k, v in pairs(e) do
+					c[k] = v
+				end
+				c.room, c.to = e.to, e.room
+				add(c)
+			end
+		end
+	end
 	-- **Floors on ground** ([FP_STRUCTURE_Q] S3): ISO 13370's simplified
 	-- method over each building's (layout group's) rooms on ground: B' of
 	-- their floor area and exposed perimeter, w their exposed walls' mean
-	-- thickness; dt by each floor's own layers
+	-- thickness; dt by each floor's own layers. With no exposed perimeter
+	-- (B' 0) ground_u's well insulated form, lambda / dt: the layers' own U
+	-- with the soil's surface resistance (no edge loss at all would be 0)
 	local grp = {}
 	for _, e in ipairs(ground) do
 		local R = out.rooms[e.room]
@@ -594,17 +715,29 @@ local function derive()
 		local tt = out.types[e.tid]
 		tt.ground_u, tt.b_dim, tt.group = e.u, b, R.grp
 	end
-	-- **E4's estimate**: an undefined wall, floor or ceiling at the area-
-	-- weighted mean U (times b) of the defined ones of its category that
-	-- lose heat; a category with none named missing
+	-- **E4's estimate**: an undefined wall at the area-weighted mean U of
+	-- the defined exterior walls; an undefined floor or ceiling at the mean
+	-- U of the defined ones of its category's commonest beyond by area (the
+	-- ground, a crawl space, ...), with that one's beyond and b (on ground
+	-- against the ground's temperature); a category with none named missing
 	local sums = {}
 	for _, e in ipairs(els) do
-		if e.u and e.a and (e.cat == "walls" and e.to == "out" or e.cat == "floors" or
-				e.cat == "ceilings") then
-			local s = sums[e.cat] or {0, 0}
-			sums[e.cat] = s
-			s[1], s[2] = s[1] + (e.b or 1) * e.u * e.a, s[2] + e.a
+		if e.u and e.a and (e.cat == "walls" and e.to == "out" or e.by) then
+			local k = e.by or "out"
+			sums[e.cat] = sums[e.cat] or {}
+			local s = sums[e.cat][k] or {ua = 0, a = 0, b = e.b, to = e.to, by = e.by, k = k}
+			sums[e.cat][k] = s
+			s.ua, s.a = s.ua + e.u * e.a, s.a + e.a
 		end
+	end
+	local function commonest(cat)
+		local best
+		for _, s in pairs(sums[cat] or {}) do
+			if not best or s.a > best.a or s.a == best.a and tostring(s.k) < tostring(best.k) then
+				best = s
+			end
+		end
+		return best
 	end
 	for wid in pairs(undef_wall) do
 		out.incomplete.walls[#out.incomplete.walls + 1] = wid
@@ -613,12 +746,14 @@ local function derive()
 	local estimate = false
 	for _, e in ipairs(els) do
 		if e.undefined then
-			local s = sums[e.cat]
-			e.u = s and s[1] / s[2] or 0
+			local s = commonest(e.cat)
+			e.u = s and s.ua / s.a or 0
 			e.estimated = s ~= nil
 			estimate = estimate or s ~= nil
 			if not s then
 				out.missing[e.cat] = true
+			elseif e.cat ~= "walls" then
+				e.to, e.b, e.by = s.to, s.b, s.by
 			end
 		end
 	end
@@ -627,33 +762,38 @@ local function derive()
 		e.h = e.h or (e.b or 1) * (e.u or 0) * e.a
 	end
 	-- Ventilation and leakage ([FP_STRUCTURE_Q] H5, E6): a room's air flow
-	-- (conditions.lua's share) and its share of the leakage by its envelope
-	-- (walls to outside or to unheated rooms, floors and ceilings not to
-	-- heated rooms): q50 / (3600 x) per m2 ([1010] section 17, [D5-2018]
-	-- eq. 3.8), x 35 for one storey, 24 two, 20 three or four, 15 more
-	-- (storeys: the building's floors with heated rooms)
+	-- (conditions.lua's share) and its leakage (envelope(): conditions.lua's
+	-- leak_ls)
 	local rec = st.hv_recovery / 100
 	for _, r in ipairs(rooms) do
-		local R = out.rooms[r.id]
-		local ns = 0
-		for _ in pairs(storeys[R.grp] or {}) do
-			ns = ns + 1
-		end
-		local xf = ns <= 1 and 35 or ns == 2 and 24 or ns <= 4 and 20 or 15
-		R.storeys, R.x = ns, xf
+		local R, v = out.rooms[r.id], env[r.id]
+		R.storeys, R.x, R.env = v.storeys, v.x, v.env
 		add({cat = "vent", room = r.id, to = "out", h = RHO_CP * rx[r.id].flow_ls / 1000,
 			recovery = true})
-		add({cat = "leak", room = r.id, to = "out", h = RHO_CP * h.q50 * R.env / (3600 * xf)})
+		add({cat = "leak", room = r.id, to = "out", h = RHO_CP * rx[r.id].leak_ls / 1000})
 	end
 	-- **Per room and the house**: a state s ("design" or a month) each
-	-- element's loss H (T_room - T_beyond) (the ground: the year's mean
-	-- outdoors, steady state: simplified, ISO 13370's periodic terms the
-	-- upgrade); the house's over the rooms counted then, the walls between
-	-- them cancelling. The annual a month's with the heat recovery on
-	-- ventilation and floor heating ([FP_STRUCTURE_Q] E10: the loss beyond
-	-- its layer from its temperature, the higher of it and the room's)
+	-- element's loss H (T_room - T_beyond); the house's over the rooms
+	-- counted then, the walls between them cancelling. The annual a month's
+	-- with the heat recovery on ventilation and floor heating
+	-- ([FP_STRUCTURE_Q] E10: the loss beyond its layer from its
+	-- temperature, the higher of it and the room's). The ground's against
+	-- the year's mean outdoors: ISO 13370's steady state ([D5-2018] 3.2.4
+	-- takes ISO 13370 in place of its ground temperature; simplified: the
+	-- periodic terms left out); a crawl space by b (D5 3.2.2: its and the
+	-- ground's resistance; b that simplified). At the design point
+	-- [D5-2018] 10.2.4-10.2.5: a floor over a crawl space by its own
+	-- layers' U, no b, against the year's mean outdoors less 2 °C; one on
+	-- ground by its ISO 13370 U against the year's mean plus 2 °C
 	local function loss(e, s, annual)
 		local tr = temps[e.room][s]
+		if s == "design" then
+			if e.to == "ground" then
+				return e.h * (tr - (t_year + 2))
+			elseif e.by == 1 and e.cat == "floors" then
+				return e.u * e.a * (tr - (t_year - 2))
+			end
+		end
 		local tb = e.to == "out" and te_of(s) or e.to == "ground" and t_year or
 				temps[e.to] and temps[e.to][s] or te_of(s)
 		if annual and e.below then
@@ -712,7 +852,7 @@ local function derive()
 		local gs = 0
 		for _, wn in ipairs(windows) do
 			if counted(wn.room, m) then
-				gs = gs + wn.a * (1 - F_FRAME) * F_W * wn.g * irradiation(c, m, wn.bearing)
+				gs = gs + wn.a * F_TRANS * G_FROM_PERP * wn.g * irradiation(c, m, wn.bearing)
 			end
 		end
 		local need, eta = month_need(lo, gi + gs, math.max(h_eff, 1e-6), cap)
@@ -825,7 +965,7 @@ function E.energy_opening(w, def)
 		set({u_value = math.floor(v[2] * 100 + 0.5), g_value = v[3] and math.floor(v[3] * 100 + 0.5)})
 	end)
 	if win then
-		E.cond_field(w, "g (glass)", p.g_value / 100, function(v)
+		E.cond_field(w, "g, perpendicular", p.g_value / 100, function(v)
 			if v and v >= 0 and v <= 1 then
 				set({g_value = math.floor(v * 100 + 0.5)})
 			end
@@ -987,7 +1127,11 @@ function E.energy_palette(w)
 			"ISO 13370 against the year's mean outdoors; crawl space and attic by b; " ..
 			"leakage q50 / (3600 x) per m2 of envelope (x by storeys); the monthly " ..
 			"method with D5's gain utilisation (a light house, 40 Wh/(m2 K)); solar " ..
-			"through windows by their bearing, unshaded; floor heating from its layer"}) do
+			"through windows by their bearing, unshaded (D5 5.3: F 0.75, g 0.9 x the " ..
+			"perpendicular); floor heating from its layer",
+			"Design power by D5 10.2: a floor over a crawl space by its own U against " ..
+			"the year's mean outdoors less 2 °C, one on ground by ISO 13370 against the " ..
+			"year's mean plus 2 °C; no heat recovery"}) do
 		wrapped(w, s)
 	end
 end
@@ -1176,8 +1320,11 @@ end
 -- x100> <g x100>", a window in the wall (the n:th by id), its definition
 -- of its own, logged "fp_energy: window <err>"; "doors <u x100>", every
 -- door's U; "walls <wall type's name, - undefined> <n> ...", the n:th
--- walls by id given it, inner side left; "set <int> <v>", the plan's
--- setting, logged "fp_energy: set <err>"; "tab", Structure's Energy tab;
+-- walls by id given it, inner side left; "room2", a room Cool at 10 °C
+-- north of event fp_struct fixture's (0 3000 to 4000 5500, its west wall
+-- split at z 4250), logged "fp_energy: room2 <err>"; "set <int> <v>", the
+-- plan's setting, logged "fp_energy: set <err>"; "tab", Structure's
+-- Energy tab;
 -- "colour <none|u|mould> [floor|ceiling]"; "colours", the colouring's
 -- "fp_energy: colour wall|room <id> <r> <g> <b>" (a room "none"
 -- untinted), then "fp_energy: colours end"; "dump": the plan's "fp_energy:
@@ -1233,6 +1380,28 @@ magic.SubscribeToEvent("command_seq:fp_energy", function(_, ev)
 					ints = {structure = t, structure_flip = 0}}}
 		end
 		send(ops, function(err) log:info("fp_energy: walls " .. (err == "" and "ok" or err)) end)
+	elseif a[1] == "room2" then
+		-- (north of event fp_struct fixture's room: its north wall shared)
+		local n, ops, w1 = {}, {}, walls[1].ints
+		for _, e in ipairs(d.of_type("node")) do
+			n[e.ints.x .. " " .. e.ints.z] = e.id
+		end
+		local ids = {n["4000 3000"], d.placeholder(), d.placeholder(), d.placeholder(),
+			n["0 3000"]}
+		for k, p in ipairs({{4000, 5500}, {0, 5500}, {0, 4250}}) do
+			ops[#ops + 1] = {op = "create", ent = {id = ids[k + 1], type = "node",
+					ints = {x = p[1], z = p[2]}}}
+		end
+		for k = 1, 4 do
+			ops[#ops + 1] = {op = "create", ent = {id = d.placeholder(), type = "wall",
+					ints = {a = ids[k], b = ids[k + 1], thickness = 120,
+					mat_left = w1.mat_left, mat_right = w1.mat_right}}}
+		end
+		ops[#ops + 1] = {op = "create", ent = {id = d.placeholder(), type = "room",
+				ints = {mat_floor = w1.mat_left, mat_ceiling = w1.mat_left, hv_heat = 1,
+				hv_temp = 100}, strs = {name = "Cool"},
+				lists = {nodes = {ids[5], ids[1], ids[2], ids[3], ids[4]}}}}
+		send(ops, function(err) log:info("fp_energy: room2 " .. (err == "" and "ok" or err)) end)
 	elseif a[1] == "set" then
 		send({{op = "set", ent = {id = d.settings().id, ints = {[a[2]] = tonumber(a[3])}}}},
 				function(err) log:info("fp_energy: set " .. (err == "" and "ok" or err)) end)

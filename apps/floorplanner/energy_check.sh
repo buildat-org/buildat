@@ -23,7 +23,14 @@
 # The floor on ground with floor heating (the user's extension floor):
 # ISO 13370 by B' of the room, the annual loss from the heating layer.
 # Colour by mould risk (mould.png). Heat recovery 50 %: the annual less, the
-# design power the same. A 0.8.37 plan (test/walltypes_0837.fpplan)
+# design power the same. The floors' design power by D5 10.2.4-10.2.5 (over
+# the crawl space its own U against the year's mean less 2 °C, on ground
+# the year's mean plus 2). A room Cool at 10 °C north of Built: the wall
+# between them one area for both (the mean of the faces), Cool's west
+# wall split by a node (no corner there), its floor undefined (estimated
+# on ground at Built's U); both rooms' design power, the house's, each
+# month's; Site north 90 (the windows' bearings turned: solar less). A
+# 0.8.37 plan (test/walltypes_0837.fpplan)
 # loads with the defaults (the psi values, every door's and window's U 1.0).
 #   apps/floorplanner/energy_check.sh
 set -u
@@ -90,6 +97,15 @@ C
 	# Heat recovery 50 %: the annual's ventilation halved, not the design's
 	ev "fp_energy set hv_recovery 50" "fp_energy: set"
 	dump
+	# A room Cool at 10 °C north of it: the north wall between them, its
+	# west wall split in two (a node straight through), its floor without a
+	# type (the estimate: on ground as Built's); then Site north at 90
+	ev "fp_energy room2" "fp_energy: room2"
+	ev "fp_energy walls Wall 5 6 7 8" "fp_energy: walls"
+	ev "fp_qty room Cool - Main_ceiling" "fp_qty: room"
+	dump
+	ev "fp_energy set north 90" "fp_energy: set"
+	dump
 	# The 0.8.37 plan
 	cat <<C
 keypress escape
@@ -128,7 +144,7 @@ log = open(t + "/f.log", errors="replace").read()
 assert "fp energy: self-check ok" in log, "the self-check"
 print("ok: the self-check (ISO 6946 combined, ISO 13370, a month's balance)")
 dumps = [d.split("fp_energy: end")[0] for d in log.split("command: event fp_energy dump")[1:]]
-assert len(dumps) == 5, len(dumps)
+assert len(dumps) == 7, len(dumps)
 def near(a, b, tol, what):
     assert abs(a - b) <= tol * max(abs(b), 1e-9), (what, a, b)
 def parse(d):
@@ -253,7 +269,11 @@ def model(west, floor, rec=0):
     H["bridges"] = 4 * hh * 0.04 + (6.0 + 4.4 + 5.2) * 0.04 + P * psi_floor + P * 0.05
     H["vent"] = 1.2 * 0.5 * A * hh / 3.6
     H["leak"] = 1200 * 4 * (P * hh + 2 * A) / (3600 * 35)
-    design = sum(H.values()) * 47 - (H["floors"] * (47 - (21 - TY)) if floor == "ground" else 0)
+    # (the floor at the design point by D5 10.2.4-10.2.5: over the crawl
+    # space its own U, no b, against the year's mean less 2; on ground
+    # against the year's mean plus 2)
+    design = (sum(H.values()) - H["floors"]) * 47 + (U_mfl[0] * A * (21 - (TY - 2))
+            if floor == "crawl" else H["floors"] * (21 - (TY + 2)))
     out = []
     for m in range(12):
         hours = DAYS[m] * 24
@@ -263,7 +283,8 @@ def model(west, floor, rec=0):
             lo += ub * A * (27 - TY)
         lo *= hours / 1000
         gi = (2.4 * A + 51 * 4) * hours / 1000
-        gs = 1.2 * 0.7 * 0.9 * 0.5 * S_[m] + 1.68 * 0.7 * 0.9 * 0.7 * E_[m]
+        # (D5 5.3: F 0.75, g 0.9 x the perpendicular)
+        gs = 1.2 * 0.75 * 0.9 * 0.5 * S_[m] + 1.68 * 0.75 * 0.9 * 0.7 * E_[m]
         g, a = (gi + gs) / lo, 1 + 40 * A / (sum(H.values()) - rec * H["vent"]) / 15
         eta = (1 - g ** a) / (1 - g ** (a + 1))
         out.append((lo, gi, gs, eta, max(0, lo - eta * (gi + gs))))
@@ -286,11 +307,14 @@ def compare(d, west, floor, what, rec=0):
     annual = sum(x[4] for x in mo)
     near(float(house["annual"]), annual, 3e-3, (what, "annual"))
     return H, design, annual, house, inc
+A_ROOM = model(True, "crawl")[3]
 H, design, annual, house, inc = compare(dumps[0], True, "crawl", "typed")
 assert house["estimate"] == "0" and inc == "walls  floors  ceilings  missing ", (house, inc)
 print("ok: the room: %s W/K (%s), %.0f W at -26 °C, %.0f kWh a year (Finland zone I, "
       "gains and their utilisation month by month): recomputed" % (round(sum(H.values()), 2),
       ", ".join("%s %.2f" % kv for kv in H.items()), design, annual))
+print("ok: the floor over the crawl space at the design point by D5 10.2.4: %.0f W (b x U x A "
+      "x 47 K would be %.0f W)" % (U_mfl[0] * A_ROOM * (21 - (TY - 2)), H["floors"] * 47))
 H, design, annual, house, inc = compare(dumps[1], False, "crawl", "west undefined")
 wid = int(re.search(r"walls (\d+) ", inc).group(1))
 assert house["estimate"] == "1" and inc.startswith("walls %d floors  ceilings " % wid), inc
@@ -330,11 +354,103 @@ H, design2, annual2, house, inc = compare(dumps[3], True, "ground", "recovery", 
 assert abs(design2 - design) < 1e-6 and annual2 < annual, (design2, annual2, annual)
 print("ok: heat recovery 50 %%: %.0f kWh a year (from %.0f), the design power the same %.0f W" %
       (annual2, annual, design2))
+# **Two rooms**: Cool (10 °C) north of Built (21 °C, on ground with floor
+# heating, 50 % recovery), the wall between them Wall, one area for both
+# (the mean of the faces); Cool's walls Wall, the west in two straight
+# through (no corner there), its floor undefined: on ground at Built's
+# ISO 13370 U; its ceiling the main ceiling
+N_ = [6.2, 17.3, 40.3, 43.9, 57.8, 70.6, 66.3, 50.0, 32.9, 17.9, 7.2, 4.2]
+U_int = combined(wall, 0.13, 0.13)[0]
+def model2(north):
+    t1, t2, hh, rec = 0.1757, 0.3222, 2.6, 0.5
+    lx, lz = 4 - t1 / 2 - t2 / 2, 3 - t1
+    lx2, lz2 = 4 - t1, 2.5 - t1
+    AB, AC = lx * lz, lx2 * lz2
+    a_n = (lx + lx2) * hh / 2
+    P = lx + 2 * lz
+    b = AB / (0.5 * P)
+    w = (lx * t1 + lz * t2 + lz * t1) / P
+    rf = 0.01 / 1.3 + 0.05 / 1.4 + 0.08 / 2.0 + 0.1 / 0.034
+    u0 = ground_u(b, w + LAMS * (0.17 + rf + 0.04))
+    ub = ground_u(b, w + LAMS * (0.08 / 2.0 + 0.1 / 0.034 + 0.04))
+    open_s, open_e = 0.9 * 2.1 + 1.0 * 1.2, 1.2 * 1.4
+    HB = {"walls": U_wall[0] * (lx * hh - open_s + lz * hh) + U_bat[0] * (lz * hh - open_e),
+          "windows": 1.0 * 1.2 * 1.0 + 1.4 * 1.2 * 1.4, "doors": 2.0 * 0.9 * 2.1,
+          "ceilings": U_mce[0] * AB, "floors": u0 * AB,
+          "bridges": 2 * hh * 0.04 + (6.0 + 4.4 + 5.2) * 0.04 + P * (0.10 + 0.05),
+          "vent": 1.2 * 0.5 * AB * hh / 3.6,
+          "leak": 1200 * 4 * (P * hh + 2 * AB) / (3600 * 35)}
+    P2 = lx2 + 2 * lz2
+    HC = {"walls": U_wall[0] * P2 * hh, "windows": 0, "doors": 0,
+          "ceilings": U_mce[0] * AC, "floors": u0 * AC,
+          "bridges": 2 * hh * 0.04 + P2 * 0.05, "vent": 1.2 * 0.5 * AC * hh / 3.6,
+          "leak": 1200 * 4 * (P2 * hh + 2 * AC) / (3600 * 35)}
+    hs = U_int * a_n
+    dB = (sum(HB.values()) - HB["floors"]) * 47 + hs * 11 + HB["floors"] * (21 - TY - 2)
+    dC = (sum(HC.values()) - HC["floors"]) * 36 - hs * 11 + HC["floors"] * (10 - TY - 2)
+    hB = sum(HB.values()) + hs * 11 / 47
+    hC = sum(HC.values()) - hs * 11 / 36
+    Hh = sum(HB.values()) + sum(HC.values())
+    vent = HB["vent"] + HC["vent"]
+    # (north 90: the south window faces east, the east one north)
+    ws, we = (E_, N_) if north == 90 else (S_, E_)
+    out = []
+    for m in range(12):
+        hours = DAYS[m] * 24
+        lo = 0
+        for HX, tr in ((HB, 21), (HC, 10)):
+            lo += (sum(v for k, v in HX.items() if k != "floors") - rec * HX["vent"]) * (tr - T[m])
+        lo += ub * AB * (27 - TY) + u0 * AC * (10 - TY)
+        lo *= hours / 1000
+        gi = (2.4 * (AB + AC) + 51 * 4) * hours / 1000
+        gs = 1.2 * 0.75 * 0.9 * 0.5 * ws[m] + 1.68 * 0.75 * 0.9 * 0.7 * we[m]
+        g, a = (gi + gs) / lo, 1 + 40 * (AB + AC) / (Hh - rec * vent) / 15
+        eta = (1 - g ** a) / (1 - g ** (a + 1))
+        out.append((lo, gi, gs, eta, max(0, lo - eta * (gi + gs))))
+    return dict(dB=dB, dC=dC, hB=hB, hC=hC, Hh=Hh, a_n=a_n, u0=u0, months=out)
+def two(d, north):
+    types, rooms, house, parts, months, inc = parse(d)
+    x = model2(north)
+    byt = dict((r["design_t"], (i, r)) for i, r in rooms.items())
+    (ib, rb), (ic, rc) = byt["21.0000"], byt["10.0000"]
+    near(float(rb["design_w"]), x["dB"], 2e-3, ("Built design", north))
+    near(float(rc["design_w"]), x["dC"], 2e-3, ("Cool design", north))
+    near(float(rb["h"]), x["hB"], 2e-3, ("Built h", north))
+    near(float(rc["h"]), x["hC"], 2e-3, ("Cool h", north))
+    near(float(house["h"]), x["Hh"], 2e-3, ("house h", north))
+    near(float(house["design_w"]), x["dB"] + x["dC"], 2e-3, ("house design", north))
+    for m, (got, want) in enumerate(zip(months, x["months"])):
+        for k, v in zip(("loss", "internal", "solar", "eta", "need"), want):
+            near(got[k], v, 3e-3, (north, m + 1, k))
+    annual = sum(v[4] for v in x["months"])
+    near(float(house["annual"]), annual, 3e-3, ("annual", north))
+    els = re.findall(r"fp_energy: el (\d+) (\w+) (\S+) to (\S+) a (\S+) u (\S+) b \S+ h (\S+) ?(\S*)", d)
+    shared = [e for e in els if e[1] == "walls" and e[3] in (str(ib), str(ic))]
+    assert len(shared) == 2 and shared[0][2] == shared[1][2], shared
+    for e in shared:
+        near(float(e[4]), x["a_n"], 2e-3, ("the shared wall's area", e))
+    fl = [e for e in els if e[1] == "floors" and e[0] == str(ic)]
+    assert len(fl) == 1 and fl[0][3] == "ground" and fl[0][7] == "estimated", fl
+    near(float(fl[0][5]), x["u0"], 2e-3, ("the estimate's U", fl))
+    corners = [e for e in els if e[0] == str(ic) and e[1] == "bridges" and e[2] == "corner"]
+    assert len(corners) == 2 and all(float(e[6]) > 0 for e in corners), corners
+    assert inc.startswith("walls  floors %s ceilings " % ic), inc
+    return x, annual
+x0, an0 = two(dumps[4], 0)
+x9, an9 = two(dumps[5], 90)
+assert an9 > an0, (an0, an9)
+print("ok: two rooms at 21 and 10 °C: the wall between them %.2f m2 for both, Built %.0f W, "
+      "Cool %.0f W, the house %.0f W (the wall's cancelling); Cool's split west wall no corner "
+      "(two outer ones); its floor estimated on ground at U %.3f; %.0f kWh a year" %
+      (x0["a_n"], x0["dB"], x0["dC"], x0["dB"] + x0["dC"], x0["u0"], an0))
+print("ok: Site north 90: the south window facing east, the east one north: solar %.0f kWh "
+      "(from %.0f), %.0f kWh a year" % (sum(v[2] for v in x9["months"]),
+      sum(v[2] for v in x0["months"]), an9))
 # The 0.8.37 plan: the defaults
-types, rooms, house, parts, months, inc = parse(dumps[4])
-psi = re.findall(r"fp_energy: psi ([^\n]*)", dumps[4])[0]
+types, rooms, house, parts, months, inc = parse(dumps[6])
+psi = re.findall(r"fp_energy: psi ([^\n]*)", dumps[6])[0]
 assert psi == "corner 40 roof 50 mid 50 ground 100 crawl 60 open 40", psi
-els = re.findall(r"fp_energy: el \d+ (doors|windows) \S+ to \S+ a \S+ u (\S+)", dumps[4])
+els = re.findall(r"fp_energy: el \d+ (doors|windows) \S+ to \S+ a \S+ u (\S+)", dumps[6])
 assert els and all(u == "1.0000" for _, u in els), els
 print("ok: a 0.8.37 plan: psi %s, its %d doors and windows U 1.0, %s W/K (%s)" %
       (psi, len(els), house["h"], inc))

@@ -377,7 +377,7 @@
 				"mat_trim_back the trim's front and back (0 as mat), the front "
 				"the face the leaf swings to), "
 				"a door's and a window's u_value its U in hundredths of W/(m2 "
-				"K), a window's g_value its glass's g in hundredths; "
+				"K), a window's g_value its glazing's perpendicular g in hundredths; "
 				"instance (a "
 				"definition placed: x, "
 				"z, yaw, offset from the floor; in a wall with host = the wall "

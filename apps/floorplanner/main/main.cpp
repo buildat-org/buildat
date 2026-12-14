@@ -620,9 +620,10 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"heat_t", 0, 60, 27},
 		// [FP_ENERGY] A window's or a door's U, hundredths of W/(m2 K)
 		// (the new-building reference 1.0 for both, [FP_STRUCTURE_Q] E1),
-		// and a window's glass's g (normal incidence), hundredths
+		// and a window's glazing's perpendicular g ([D5-2018] table 5.1; 0.55 a
+		// low-E insulating glass and a separate pane, the U 1.0 one), hundredths
 		{"u_value", 1, 1000, 100},
-		{"g_value", 0, 100, 50},
+		{"g_value", 0, 100, 55},
 		{"mat", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_leaf", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_glass", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
