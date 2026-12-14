@@ -184,13 +184,19 @@ for c, ww, inset in ((800, 1000, 0), (2300, 1200, 0), (3600, 600, 0), (5000, 100
             fail("seen through beside a shut sash at x %d y %d: %s" % (x, y, k))
 print("ok: no slit beside the shut sashes: %d probes" % len(seen), flush=True)
 # The fixed window picked by its casing, its frame and outer trim fields
-# unfolded (panel.png)
+# unfolded (panel.png); the panel taller than the window scrolled to its
+# foot each time by the wheel over a label ([FP_PROPS_SCROLL])
 cam(4500, 1400, 4000, 180, 0)
 q = px((4500 - 529, 1400, 156))[0]
+def foot(label):
+    send('mouse_pos Text "%s"' % label, "frames 2", *["mouse_wheel -1\nframes 2"] * 20)
 send("mouse_pos %d %d" % q, "frames 3", "mouse_down left", "frames 2", "mouse_up left",
-     "frames 5", 'click Text "Frame and outer trim"', "frames 5")
+     "frames 5")
+foot("Gap 1 mm")
+send('click Text "Frame and outer trim"', "frames 5")
 shot("panel")
 m = len(text())
+foot("Part to paint*")
 send('click Text "Outer trim mm"', "frames 3")
 step("Wrote screenshot", "screenshot %s/panel2.png" % t)
 if "Command sequence failed" in text()[m:]:
