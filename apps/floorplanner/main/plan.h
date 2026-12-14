@@ -1067,14 +1067,14 @@ struct Plan
 			const int32_t k = l[i + 1];
 			const bool framed = k == 0 || k == 5;
 			const bool sheet = k == 1 || k == 2 || k == 7 || k == 16;
-			if(l[i] < 0 || l[i] > (slab ? 0 : 1) || k < 0 || k > 16 ||
+			if(l[i] < 0 || l[i] > (slab ? 0 : 1) || k < 0 || k > 17 ||
 					l[i + 2] < 1 || l[i + 2] > 1000000 || l[i + 3] < 0 ||
 					l[i + 3] > (framed ? 7 : 0) ||
 					(framed ? l[i + 4] < 100 || l[i + 4] > 2000 ||
 					l[i + 5] < 10 || l[i + 5] > 500 :
 					l[i + 4] < 0 || l[i + 4] > (sheet ? 10000000 : 0) ||
 					l[i + 5] < 0 || l[i + 5] > (slab ? 2 : 0)))
-				return "A layer: side 0 or 1 (a slab type's 0), kind 0-16, "
+				return "A layer: side 0 or 1 (a slab type's 0), kind 0-17, "
 						"thickness 1-1000000 um; a framed one's (0, 5) fill 0-7, "
 						"c/c 100-2000 and width 10-500 mm; the others 0, a "
 						"sheet's (1, 2, 7, 16) sd 0-10000000 mm or 0, a slab "
