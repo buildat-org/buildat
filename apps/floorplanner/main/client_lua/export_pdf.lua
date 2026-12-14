@@ -9,8 +9,8 @@
 -- destination page, row, col numbers. in non-electrical mode with a scale
 -- indicator per page"). A4 ([FP_PDF_PAGE_SETUP] or A3, A2); page 1 the
 -- rooms (net area, page), in Electrical also the symbol legend, then the
--- box and run tables; a page a room by name, at 1:20 where its room fits,
--- else 1:25 (by the fit: setup()), portrait or landscape
+-- box and run tables; a page a room by name, at 1:25 where its room fits,
+-- else 1:30 to 1:50 (by the fit: setup()), portrait or landscape
 -- ([FP_PDF_ROOM_SPLIT]: a room too big for that in parts, a page each;
 -- [FP_PDF_PAGE_SETUP] neighbours fitting one together a page), the
 -- floor's architecture clipped to the page (room floors, cut faces, the
@@ -37,7 +37,7 @@ assert(ok and type(P) == "table", "floorplanner: pdf.lua: " .. tostring(err))
 
 -- (the paper's width and height, portrait: setup())
 local PW, PH, MARGIN, STRIP, BAND, CELL = 210, 297, 10, 14, 5, 30
-local ROOM_SCALES, STEP_SHARE = {20, 25}
+local ROOM_SCALES, STEP_SHARE
 local ALL_SCALES = {20, 25, 50, 100, 200, 500, 1000}
 -- Plan mm round a room on its page and a split room's parts' overlap;
 -- paper mm: text, the least text (its em, and its width squeezed), a
@@ -59,13 +59,15 @@ local LEGEND_A4 = 210 - MARGIN - 3 - 110
 -- dialog: pause.lua's E.pdf_dialog): every page on the size (mm,
 -- portrait); the fit the room sheets' scales (the first where a room
 -- fits, else the last, split) and the text's and symbols' size on paper
--- by a factor (the least text never under 2 mm). Normal on A4 as before.
+-- by a factor (the least text never under 2 mm: Tight's 2.5 x 0.8).
 -- [FP_PDF_SCALE_STEPS] Each fit's scales a ladder, the finest that fits;
--- Tight's rooms on different steps may share a page (STEP_SHARE: rooms
--- sharing), not Sparse's (its detail kept) nor Normal's (as before)
+-- Tight's and Normal's rooms on different steps may share a page
+-- (STEP_SHARE: rooms sharing), not Sparse's (its detail kept).
+-- [FP_PDF_FIT_SHIFT] Normal the old Tight (the user's choice on A4),
+-- Sparse the old Normal, Tight a step coarser
 local SIZES = {A4 = {210, 297}, A3 = {297, 420}, A2 = {420, 594}}
-local FITS = {Tight = {{25, 30, 40, 50}, 0.84, true}, Normal = {{20, 25}, 1},
-	Sparse = {{10, 15, 20}, 1.2}}
+local FITS = {Tight = {{30, 40, 50, 75}, 0.8, true}, Normal = {{25, 30, 40, 50}, 0.84, true},
+	Sparse = {{20, 25}, 1}}
 local function setup(size, fit)
 	local s, f = SIZES[size] or SIZES.A4, FITS[fit] or FITS.Normal
 	PW, PH, ROOM_SCALES, STEP_SHARE = s[1], s[2], f[1], f[3]
@@ -520,8 +522,8 @@ local function clip(pts, b)
 end
 
 -- [FP_PDF_ROOM_SPLIT] **A room's pages**: one at the finest of the fit's
--- scales where it fits (either way; [FP_PDF_SCALE_STEPS] Normal 1:20,
--- 1:25; Tight 1:25 to 1:50; Sparse 1:10 to 1:20); too big for the last,
+-- scales where it fits (either way; [FP_PDF_SCALE_STEPS] Sparse 1:20,
+-- 1:25; Normal 1:25 to 1:50; Tight 1:30 to 1:75); too big for the last,
 -- the fewest parts of a grid at the last, the room's extent and PAD cut
 -- into equal windows overlapping by OVERLAP, top row first, each a page
 -- "name (k/n)" round its window. A part's cut (its window less the
@@ -2418,8 +2420,8 @@ local function row_text(c, y, cols, texts, bold, dx)
 	local function w(s)
 		return P.width(s, bold) * TEXT_MM
 	end
-	-- ([FP_PDF_PAGE_SETUP] squeezed to Normal's least, 2 mm, whatever the
-	-- fit: no fit cuts a cell where Normal does not)
+	-- ([FP_PDF_PAGE_SETUP] squeezed to the least, 2 mm, whatever the fit:
+	-- no fit cuts a cell where another does not)
 	local least = 2
 	for i, t in ipairs(texts) do
 		local s = P.winansi(t)
@@ -2980,10 +2982,10 @@ local function plan_pages()
 	-- all of them fit it together at that scale; a room taken, or whose
 	-- turn has come, none's again. The page titled with their names, its
 	-- polys theirs, a run between them none's exit. [FP_PDF_SCALE_STEPS]
-	-- In Tight (STEP_SHARE) a room on another of its steps too, the page
-	-- then at the coarser of the two where they fit (never coarser than
-	-- the coarser room's own: rooms not tiny); in Sparse (a 1:10 room kept
-	-- at 1:10) and Normal (as before) each scale's rooms alone
+	-- In Tight and Normal (STEP_SHARE) a room on another of its steps too,
+	-- the page then at the coarser of the two where they fit (never
+	-- coarser than the coarser room's own: rooms not tiny); in Sparse
+	-- (its detail kept) each scale's rooms alone
 	-- (outlines apart: their corners' least distance to the other's edges,
 	-- exact for outlines that do not cross; rooms do not)
 	local function apart(a, b)

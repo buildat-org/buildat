@@ -149,9 +149,11 @@
 # put room 6 and room 7 on one page at 1:20 with both names, no marker
 # between them, a run through room 6 to room 8 marked past room 6, room 8
 # on a page of its own (each room on one page alone), every other room
-# page as before; A3 every page's MediaBox, Tight coarser scales and
-# smaller text (the living room at 1:30, the hall at 1:40: Tight's
-# in-between scales), Sparse the other way. Its shot: dialog.png.
+# page as before; A3 every page's MediaBox, Normal coarser scales and
+# smaller text (the living room at 1:30, the hall at 1:40: Normal's
+# in-between scales), Tight coarser and smaller still. Its shot:
+# dialog.png. [FP_PDF_FIT_SHIFT] Sparse (1:20, 1:25) chosen at the first
+# export for the exports before the fit's own ones (the default Normal).
 # [FP_PDF_OVERVIEW] Every Electrical export: one overview page after the
 # tables, before the room pages, at a free-form scale filling its
 # drawing; on it exactly the runs that leave a room page and their
@@ -329,7 +331,7 @@ event fp_view v3d_before
 keypress Escape
 wait_log 5000 Pause menu shown
 frames 2
-$(pdf_export)
+$(pdf_export "pdf_fit: Sparse")
 frames 3
 event fp_view v3d_after
 event fp_elec view 4500 3500 9000 select
@@ -431,8 +433,8 @@ frames 3
 screenshot $t/dialog.png
 click Button "Export"
 wait_log 20000 fp pdf: Exported
-$(pdf_export "pdf_size: A4" "pdf_fit: Tight")
-$(pdf_export "pdf_fit: Sparse")
+$(pdf_export "pdf_size: A4" "pdf_fit: Normal")
+$(pdf_export "pdf_fit: Tight")
 event fp_room 40000 0 42000 4000
 sync 5000
 event fp_room 50000 0 52000 2000
@@ -440,7 +442,7 @@ sync 5000
 event fp_elec splitcase
 wait_log 10000 fp elec: splitcase done
 sync 5000
-$(pdf_export "pdf_fit: Normal")
+$(pdf_export "pdf_fit: Sparse")
 event fp_room 60000 2000 63000 4000
 sync 5000
 event fp_room 60000 0 66600 2000
@@ -448,7 +450,7 @@ sync 5000
 event fp_elec stepcase
 wait_log 10000 fp elec: stepcase done
 sync 5000
-$(pdf_export "pdf_fit: Tight")
+$(pdf_export "pdf_fit: Normal")
 $(pdf_export "pdf_size: A2")
 $(pdf_export "pdf_size: A3" "pdf_fit: Sparse")
 event fp_elec viewset el_cut 1
@@ -469,7 +471,7 @@ event fp_elec ids
 sync 5000
 event fp_elec viewset el_one_size 1
 sync 5000
-$(pdf_export "pdf_size: A4" "pdf_fit: Tight")
+$(pdf_export "pdf_size: A4" "pdf_fit: Normal")
 quit
 C
 } > "$t/cmds"
@@ -491,9 +493,9 @@ assert views["v3d_before"].startswith("3d:") and views["v3d_before"] == views["v
 paths = re.findall(r"fp pdf: Exported to (\S+) \((\d+) pages\)", log)
 assert len(paths) == 12, (paths, re.findall(r"fp pdf: [^\n]*", log)[-5:])
 runs = log.split("fp pdf: started, ")[1:]
-assert [r.split("\n")[0] for r in runs] == ["plan, A4 Normal"] + ["electrical, A4 Normal"] * 4 + \
-		["electrical, A3 Normal", "electrical, A4 Tight", "electrical, A4 Sparse",
-		"electrical, A4 Normal", "electrical, A4 Tight", "electrical, A2 Tight", "electrical, A3 Sparse"], runs
+assert [r.split("\n")[0] for r in runs] == ["plan, A4 Sparse"] + ["electrical, A4 Sparse"] * 4 + \
+		["electrical, A3 Sparse", "electrical, A4 Normal", "electrical, A4 Tight",
+		"electrical, A4 Sparse", "electrical, A4 Normal", "electrical, A2 Normal", "electrical, A3 Sparse"], runs
 # The screen's layer as before the export (its labels, its lines)
 texts = {k: re.findall(r"fp elec texts %s: ([^\n]*)" % k, log) for k in ("pre", "post")}
 assert len(texts["pre"]) > 10 and texts["pre"] == texts["post"], texts
@@ -1785,7 +1787,8 @@ assert "fp pdf: marker unplaced" not in nl and "fp pdf: marker entry" not in nl
 print("  listings off: markers moved with a line %d, far %s" % (len([1 for _, ln in moved if ln]),
 		far))
 # [FP_PDF_PAGE_SETUP] The dialog's choices kept for the session (A3
-# chosen, shown again; then A4 and Tight); after the fourth export three
+# chosen, shown again; then A4 and Normal; Sparse chosen at the first,
+# Normal shown); after the fourth export three
 # small rooms in a row (room 7, room 6, room 8 west to east, a lamp in
 # each; Small A's in room 7 runs to Small B's in room 6 and through room
 # 6 to Small C's in room 8): a fifth export with the defaults has room 6
@@ -1796,11 +1799,12 @@ print("  listings off: markers moved with a line %d, far %s" % (len([1 for _, ln
 # own (in every export each of the three on one page alone); every other
 # room page as the fourth's (title and scale), the page count two more
 # (and the tables' pages' change). A3 (sixth): every page's MediaBox A3, the living room
-# (6 x 4 m) on one page at 1:20. Tight (seventh): every room at its
-# Normal scale or coarser, some coarser, the tables' text 2.1 mm; Sparse
-# (eighth): at it or finer, some finer, 3 mm
+# (6 x 4 m) on one page at 1:20. Normal (seventh): every room at its
+# Sparse scale or coarser, some coarser, the tables' text 2.1 mm; Tight
+# (eighth): at its Normal one or coarser, some coarser, 2 mm
 shown = re.findall(r"PDF setup shown: ([^\n]*)", log)
-assert shown == ["A4 Normal"] * 6 + ["A3 Normal", "A4 Tight", "A4 Sparse", "A4 Normal", "A4 Tight", "A2 Tight"], shown
+assert shown == ["A4 Normal"] + ["A4 Sparse"] * 5 + ["A3 Sparse", "A4 Normal", "A4 Tight", "A4 Sparse",
+		"A4 Normal", "A2 Normal"], shown
 def room_pages(run):
 	return {m[1]: (int(m[0]), int(m[2])) for m in
 			re.findall(r"fp pdf: page (\d+) / \d+ room (.+?) 1:(\d+) ", run)}
@@ -1848,7 +1852,7 @@ rp6 = room_pages(r6)
 assert rp6["room 1"][1] == 20, rp6
 print("  A3: %s pages, room 1 at 1:20" % n6)
 # [FP_PDF_LIST_COLUMNS] A3's (sixth, against the fifth's A4) and A2's
-# (eleventh, against the tenth's A4 Tight) listing pages: A3 landscape,
+# (eleventh, against the tenth's A4 Normal) listing pages: A3 landscape,
 # A2 portrait, 1190.55 pt wide, split in two A4-wide columns, each text
 # within its half; read a column after another, the tables' headings
 # and circuits in A4's order (their rows' pages and cells differ by the
@@ -1892,34 +1896,33 @@ def by_room(rp):
 		for b in re.split(r", (?=room)", re.sub(r" \(\d+/\d+\)$", "", k)):
 			out[b] = max(out.get(b, 0), sc)
 	return out
-base = by_room(rp5)
-for run, path, em, sign in ((r7, p7, 2.1, 1), (r8, p8, 3.0, -1)):
+for run, path, em, base in ((r7, p7, 2.1, by_room(rp5)), (r8, p8, 2.0, by_room(room_pages(r7)))):
 	sc = by_room(room_pages(run))
-	assert sc.keys() == base.keys() and all(sign * (sc[k] - base[k]) >= 0 for k in sc) and \
+	assert sc.keys() == base.keys() and all(sc[k] >= base[k] for k in sc) and \
 			any(sc[k] != base[k] for k in sc), (sc, base)
 	st = streams(path)
 	ems = [o[0] for no in table_nos(run) for o in text_ops(st[no - 1])]
 	common = max(set(ems), key=ems.count)
 	assert abs(common - em) < 0.01, (common, em)
 	print("  %s: scales %s, the tables' text %.2f mm" % (run.split("\n")[0], sc, common))
-# [FP_PDF_SCALE_STEPS] Tight's in-between scales: the living room (6.6 x
+# [FP_PDF_SCALE_STEPS] Normal's in-between scales: the living room (6.6 x
 # 4.6 m with its pad: at 1:25 too high for a landscape page's 166 mm) at
 # 1:30, the hall (9.6 x 6.6 m) at 1:40, each on one page; neither at 1:50
 # (the hall's 165 mm high in 166: a 1 mm margin, so a change to PAD, the
 # frame's strip or BAND may push it to 1:50). No cross-step share here:
 # room 1 with room 2 or room 3 too big at 1:30, the 1:25 rooms 6-8 far.
-# A tenth export, Tight, after rooms 11 (3 x 2 m: 1:25 alone) and 12
+# A tenth export, Normal, after rooms 11 (3 x 2 m: 1:25 alone) and 12
 # (6.6 x 2 m: 1:30 alone) touching at 60 m (stepcase: a lamp in each):
 # one page at 1:30 titled with both (7.2 x 4.6 m with the pad: 240 x 153
 # mm of 267 x 166), never 1:50
 tight = room_pages(r7)
 assert tight.get("room 1", (0, 0))[1] == 30 and tight.get("room 4", (0, 0))[1] == 40, tight
-print("  Tight: room 1 at 1:30 on page %d, room 4 at 1:40 on page %d" % (tight["room 1"][0],
+print("  Normal: room 1 at 1:30 on page %d, room 4 at 1:40 on page %d" % (tight["room 1"][0],
 		tight["room 4"][0]))
 steps = {k: v for k, v in room_pages(runs[9]).items() if "room 11" in k or "room 12" in k}
 assert list(steps) in (["room 11, room 12"], ["room 12, room 11"]) and \
 		list(steps.values())[0][1] == 30, steps
-print("  Tight: %s on page %d at 1:30 (%s)" % (list(steps)[0], list(steps.values())[0][0],
+print("  Normal: %s on page %d at 1:30 (%s)" % (list(steps)[0], list(steps.values())[0][0],
 		step_path[0]))
 # [FP_PDF_EXIT_COLUMN_SPLIT] (a ninth export, splitcase's room 9: twelve
 # runs east out of it past its page's right edge) a column a group of
@@ -2013,7 +2016,7 @@ log = open(sys.argv[1], errors="replace").read()
 # (the tenth export whole, the eleventh A2 between: [FP_PDF_LIST_COLUMNS])
 whole, a2, a3s, cut = log.split("fp pdf: started, ")[-4:]
 a2 += a3s
-assert "viewset el_cut 1" in a2 and cut.startswith("electrical, A4 Tight"), cut[:80]
+assert "viewset el_cut 1" in a2 and cut.startswith("electrical, A4 Normal"), cut[:80]
 def flagged(r):
 	return {(p, i, k): int(n) for p, i, k, n in re.findall(r"fp pdf: board cut page (\d+): run (\d+) (\w+) (\d+)", r)}
 f = flagged(cut)
@@ -2084,7 +2087,7 @@ print("boxes of other rooms on a page: page %s, M edge drawn, M lone and M out n
 	"Bn on pages %s only" % (mp, bn))
 print("one size a circuit: the overview's marks (page %s); room 13's run labels %s" % (ov[1], rl))
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the Boards section, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's, the page size and fit dialog, Tight's in-between scales, two rooms on a page, the overview page"
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the Boards section, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's, the page size and fit dialog, Normal's in-between scales, two rooms on a page, the overview page"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
 	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png $t/dialog.png"
