@@ -642,7 +642,11 @@ static void ui_text_scale(UIElement *e, float f, int limit)
 	// size to theirs as scaled, not its own scaled: that is a few pixels
 	// more than theirs rounded and spaced, handed to its flexible rows.
 	// simplified: above 1 only; below it as before (a row a few pixels
-	// taller in a long column), kept as the default 80 % was measured at
+	// taller in a long column), kept as the default 80 % was measured at.
+	// r is the ratio to the share it had, not the share: one rescaled 0.8
+	// -> 0.9 takes this way too. Both editors make their panels again on
+	// a font change, so a share changed on a scaled element (the drift
+	// above) is not reached there
 	const bool layout = r > 1 && e->GetLayoutMode() != LM_FREE;
 	e->SetSize(layout && sz.x_ <= tight.x_ ? 0 : s(sz.x_),
 			layout && sz.y_ <= tight.y_ ? 0 : s(sz.y_));

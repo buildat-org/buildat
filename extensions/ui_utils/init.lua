@@ -1591,7 +1591,8 @@ local function drop_state(d)
 	return d.showPopup, d.visible == true
 end
 local drop_serial = 0
-local drop_labels = {} -- by the dropdown's name: {label, row, fill, width}
+local drop_labels = {} -- by the dropdown's name: {label, row, fill, width when made,
+-- width measured, its height and text then}
 local drop_setters = {} -- by the dropdown's name: {dropdown, dropdown_set's}
 -- By the dropdown: {up, y, width, root_h, scale}, its popup up last frame
 -- and what its layout was last made for
@@ -1857,22 +1858,32 @@ drops_update = function()
 				-- scale below 1 the letters are drawn wider than measured
 				-- (each advance rounded at the drawn size), taken as 0.7
 				-- px a letter; exact would be measuring at that size.
-				-- Its text measured again (unfixed, its text set): a text
-				-- size put on it since (ui_text_scale) in it, the width
-				-- when made overlapping the dropdown at 130 %
-				-- ([FP_FONT_ROWS_STRETCH]). simplified: never under the
-				-- width when made, which kept the rows below 100 % as
-				-- they were (a gap after the label there)
+				-- Its text measured again (unfixed, its text set) when its
+				-- text or its height changed (a text size put on it,
+				-- ui_text_scale): the width when made overlapped the
+				-- dropdown at 130 % ([FP_FONT_ROWS_STRETCH]).
+				-- simplified: never under the width when made, which kept
+				-- the rows below 100 % as they were (a gap after the label
+				-- there)
 				local l = drop_labels[d:GetName()]
 				if l then
-					local was = l[1].width
-					l[1].minWidth, l[1].maxWidth = 0, 100000
-					l[1].text = l[1].text
-					local lw = math.max(l[4], l[1].minWidth) + (sc < 1 and
-							math.ceil(#l[1].text * 0.7 / sc) or 0)
-					l[1]:SetFixedWidth(lw)
-					if was ~= lw and not l[3] then
-						l[2]:SetFixedWidth(lw + 10 + d.width)
+					local t = l[1]
+					-- (the row's spacing and the dropdown as laid out,
+					-- before the label changes them)
+					local sp, dw = d.position.x - t.position.x - t.width, d.width
+					local measure = l[6] ~= t.height .. " " .. t.text
+					if measure then
+						t.minWidth, t.maxWidth = 0, 100000
+						t.text = t.text
+						l[5], l[6] = t.minWidth, t.height .. " " .. t.text
+					end
+					local lw = math.max(l[4], l[5]) + (sc < 1 and
+							math.ceil(#t.text * 0.7 / sc) or 0)
+					if measure or t.width ~= lw then
+						t:SetFixedWidth(lw)
+						if not l[3] then
+							l[2]:SetFixedWidth(lw + sp + dw)
+						end
 					end
 				end
 				-- simplified: the popup's frame is taken as 8 px

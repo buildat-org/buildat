@@ -397,7 +397,10 @@ if run == "d":
 		return [r[0] for r in re.findall(r'(\w+ "[^"]*") (\d+) (\d+) (\d+) (\d+)', targets(tag))
 			if int(r[1]) <= x < int(r[1]) + int(r[3]) and int(r[2]) <= y < int(r[2]) + int(r[4])]
 	print("under the pointer: at the start", at("top"), "after the wheel down", at("down"))
-	check(at("top") == ['Button "palette %d"' % (n - 4)], "the wheel down began over %s" % at("top"))
+	# (a row of the last few: which one moved with the panels' top,
+	# [FP_FONT_ROWS_STRETCH])
+	check(len(at("top")) == 1 and re.match(r'Button "palette (1[5-9]|20)"$', at("top")[0]),
+		"the wheel down began over %s" % at("top"))
 	check(at("down") == ['LineEdit "2"'], "the wheel down: Reflective %% (2) not under the pointer: %s" % at("down"))
 under("first", 1, "white drywall")
 if run == "d":

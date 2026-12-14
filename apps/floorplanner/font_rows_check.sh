@@ -3,24 +3,27 @@
 # cost: ~1.5 min (2026-12-14)
 # covers: src/lua_bindings/misc_urho3d.cpp extensions/ui_utils/init.lua apps/floorplanner/main/client_lua/panel.lua apps/floorplanner/main/client_lua/tool_structure.lua apps/floorplanner/main/client_lua/editor.lua
 # [FP_FONT_ROWS_STRETCH] The editor's text size above 100 %: the panels'
-# rows as tall as their text makes them, not stretched (a layout scaled
-# after it had grown to its scaled children gave its flexible rows the
-# excess: Structure's tabs ~100 px tall at 130 %). At floorplanner_font 80
-# (the default), 100 (none scaled) and 130, the touch targets
-# (fp_touch_targets) of Floor's palette and a wall's properties,
-# Structure's Wall types and Energy tabs (a wall's properties beside it)
-# and Electrical's View panel: at 130 each button, check box and dropdown
-# in the palette and the properties as tall as at 100 times 1.3, within
-# 4 px; Structure's tabs at 80 as they were (19 px, the second row 25,
-# its "Colour" dropdown 70 px right of Energy); at 130 that label's room
-# grown with its text (it overlapped the dropdown); the panels under the
-# toolbar at each (they overlapped its second row). Not exact (and not
-# Structure's Conditions tab, 9 px over): a dropdown's label row as a
-# column's own row (the Climate row, the View panel's), fixed at the
-# dropdown's height with its label taller, hands Urho3D's layout a min
-# over its max, and the column's flexible rows a few pixels at any size
-# (the View panel's tabs 33 px at 100 %, a wall's properties' buttons 23
-# at 80), kept as it was.
+# rows as tall and as wide as their text makes them, not stretched (a
+# layout scaled after it had grown to its scaled children gave its
+# flexible rows the excess: Structure's tabs ~100 px tall at 130 %). At
+# floorplanner_font 80 (the default), 100 (none scaled) and 125 (the
+# game settings' most), the touch targets (fp_touch_targets) of Floor's
+# palette and a wall's properties, Structure's Wall types and Energy
+# tabs (a wall's properties beside it) and Electrical's View panel: at
+# 125 each button, check box and dropdown in the palette and the
+# properties as tall as at 100 times 1.25 within 4 px, and as wide
+# within 4 % and 2 px; Structure's tabs at 80 as they were (19 px, the
+# second row 25, its "Colour" dropdown 70 px right of Energy; those 25
+# and the 70 have [FP_LABEL_ROW_STRETCH]'s extra pixels in them: the
+# label row taller than its row, the label as wide as at 100 %); at 125
+# that label's room grown with its text (it overlapped the dropdown); the
+# panels under the toolbar at each (they overlapped its second row). Not
+# exact (and not Structure's Conditions tab, 9 px over at 130):
+# [FP_LABEL_ROW_STRETCH], a dropdown's label row as a column's own row
+# (the Climate row, the View panel's), fixed at the dropdown's height
+# with its label taller, hands Urho3D's layout a min over its max, and
+# the column's flexible rows a few pixels at any size (the View panel's
+# tabs 33 px at 100 %, a wall's properties' buttons 23 at 80).
 #   apps/floorplanner/font_rows_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -32,7 +35,7 @@ pick(){
 		"$1" "$1" "$1" "$2"
 }
 shot(){ printf 'frames 5\nevent fp_touch_targets %s\nscreenshot %s\n' "$1" "$t/$1_$2.png"; }
-for font in 80 100 130; do
+for font in 80 100 125; do
 	{
 		cat <<C
 wait_log 60000 Entered the plan
@@ -68,7 +71,7 @@ C
 		-a app/floorplanner/play -c @"$t/cmds$font" > "$t/f$font.log" 2>&1 ||
 		fail "at $font %: the drive ($t/f$font.log: $(grep -a "Command sequence failed" "$t/f$font.log" | tail -1))"
 done
-python3 -I - "$t/f80.log" "$t/f100.log" "$t/f130.log" <<'PY' || fail "the sizes ($t/f*.log)"
+python3 -I - "$t/f80.log" "$t/f100.log" "$t/f125.log" <<'PY' || fail "the sizes ($t/f*.log)"
 import re, sys
 def load(p):
     tg, wins = {}, {}
@@ -106,8 +109,9 @@ for step in c:
         if m:
             pool.remove(m)
             n += 1
-            want = int(m[6]) * 1.3
+            want, wide = int(m[6]) * 1.25, int(m[5]) * 1.25
             assert abs(int(t[6]) - want) <= 4, (step, t, m, want)
+            assert abs(int(t[5]) - wide) <= 0.04 * wide + 2, (step, t, m, wide)
     # The panels under the toolbar
     for wins in (wa, wc, wb):
         top = wins[step]["tools"]
@@ -116,9 +120,9 @@ for step in c:
 assert n > 100, n
 e, d = get(b, "walls", "Energy"), get(b, "walls", "fp_colour_by")
 room = d[0] - (e[0] + e[2])
-assert room >= 70 * 1.25, (e, d, room)
-print("ok: at 130 %%: %d buttons, check boxes and dropdowns in the panels as tall as at "
-      "100 %% times 1.3 (Wall types %d px, was ~106), the Colour label's room %d px; the "
+assert room >= 70 * 1.2, (e, d, room)
+print("ok: at 125 %%: %d buttons, check boxes and dropdowns in the panels as tall and as "
+      "wide as at 100 %% times 1.25 (Wall types %d px, was ~106), the Colour label's room %d px; the "
       "panels under the toolbar" % (n, get(b, "energy", "Wall types")[3], room))
 PY
-echo "PASS: the panels' rows at the editor's text size 80, 100 and 130 %"
+echo "PASS: the panels' rows at the editor's text size 80, 100 and 125 %"
