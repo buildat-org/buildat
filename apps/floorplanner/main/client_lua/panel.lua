@@ -365,23 +365,29 @@ end
 
 -- The wheel at a point in UI coordinates over the windows up now; whether
 -- a numeric field was there. What the walk does not meet is forgotten.
+-- ([FP_ELEC_VIEW_SCROLL] one scrolled out of a ScrollView is not there: it
+-- was under the Electrical panel's fixed tab rows)
 function M.nudge_at(windows, ux, uy, dir, shift)
 	local live, hit = {}, nil
-	local function walk(el)
+	local function inside(el)
+		local p, s = el.screenPosition, el.size
+		return ux >= p.x and uy >= p.y and ux < p.x + s.x and uy < p.y + s.y
+	end
+	local function walk(el, shown)
 		local name = el:GetName()
 		if numeric[name] then
 			live[name] = numeric[name]
-			local p, s = el.screenPosition, el.size
-			if ux >= p.x and uy >= p.y and ux < p.x + s.x and uy < p.y + s.y then
+			if shown and inside(el) then
 				hit = el
 			end
 		end
+		shown = shown and (el:GetTypeName() ~= "ScrollView" or inside(el))
 		for i = 0, el:GetNumChildren() - 1 do
-			walk(el:GetChild(i))
+			walk(el:GetChild(i), shown)
 		end
 	end
 	for _, w in pairs(windows) do
-		walk(w)
+		walk(w, true)
 	end
 	numeric = live
 	return hit ~= nil and nudge(hit, dir, shift)
