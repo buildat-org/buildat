@@ -414,6 +414,24 @@ static const sv_<TypeSchema> SCHEMA = {
 		// Existing parts (a renovation's): 0 drawn as the rest, 1 grey, 2
 		// hidden (existing boxes and fully existing runs)
 		{"el_exist", 0, 2, 1},
+		// [FP_HVAC_ENVELOPE] The operating conditions (Structure's
+		// Conditions, conditions.lua): the climate (CLIMATES there, 0-3
+		// Finnish zones I-IV, 4 Riga, 5 Warsaw, 6 Budapest, 7 Athens), the
+		// design and indoor temperatures in tenths of a degree C, the
+		// people and the house's moisture (g/h), its air exchange in
+		// hundredths of 1/h, heat recovery %, q50 in tenths of
+		// m3/(h m2), and b for a crawl space and a cold attic in
+		// hundredths
+		{"hv_climate", 0, 7, 0},
+		{"hv_design_t", -600, 300, -260},
+		{"hv_indoor", -300, 600, 210},
+		{"hv_people", 0, 1000, 4},
+		{"hv_moisture", 0, 100000, 375},
+		{"hv_air", 0, 1000, 50},
+		{"hv_recovery", 0, 95, 0},
+		{"hv_q50", 0, 500, 40},
+		{"hv_b_crawl", 0, 100, 90},
+		{"hv_b_attic", 0, 100, 100},
 	}, {}, {}, true},
 	// A floor or a building placed in the world ([FP_LAYOUTS]): its own
 	// coordinates turned by yaw (millidegrees) and moved to x, y, z. The
@@ -506,6 +524,15 @@ static const sv_<TypeSchema> SCHEMA = {
 		// undefined
 		{"floor_type", 0, INT32_MAX, 0, "definition", OnDelete::Restrict, true},
 		{"ceiling_type", 0, INT32_MAX, 0, "definition", OnDelete::Restrict, true},
+		// [FP_HVAC_ENVELOPE] Its own conditions: temperature 0 the plan's,
+		// 1 hv_temp (tenths of a degree C), 2 unheated; moisture g/h and
+		// air flow l/s, -1 its share of the house's; the moisture guard:
+		// kept warm enough for RH under hv_guard %, 0 off
+		{"hv_heat", 0, 2, 0},
+		{"hv_temp", -300, 600, 210},
+		{"hv_moist", -1, 100000, -1},
+		{"hv_flow", -1, 100000, -1},
+		{"hv_guard", 0, 100, 0},
 	}, {
 		{"name", "room"},
 	}, {

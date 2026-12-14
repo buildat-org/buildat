@@ -54,12 +54,15 @@ local function derived()
 		local l = el.circuit_ref(d.ents, c)
 		return l:find("[%. ]") and l or c.ints.number
 	end
+	-- [FP_HVAC_ENVELOPE] the plan's conditions and each room's
+	local cond = E.cond_derive()
 	local out = {rooms = {}, electrical = {runs = {}, boxes = {}, groups = {},
-			warnings = {}}}
+			warnings = {}}, conditions = cond.house}
 	for _, r in ipairs(d.of_type("room")) do
 		local n = d.ents[(r.lists.nodes or {})[1] or 0]
 		out.rooms[#out.rooms + 1] = {id = r.id, name = r.strs.name,
-				layout = n and n.ints.layout, area_m2 = room_area(d, r)}
+				layout = n and n.ints.layout, area_m2 = room_area(d, r),
+				conditions = cond.rooms[r.id]}
 	end
 	table.sort(out.rooms, by_id)
 	local o = out.electrical

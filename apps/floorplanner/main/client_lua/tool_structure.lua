@@ -95,8 +95,8 @@ local WARN_COL = magic.Color(1, 0.6, 0.4)
 
 S.stype = nil  -- the wall type picked in the palette
 S.slayer = nil -- its layer being edited: its first int's index in lists.layers
--- [FP_STRUCT_SLABS] The palette's tab ("walls", "slabs") and the slab type
--- picked in it
+-- [FP_STRUCT_SLABS] The palette's tab ("walls", "slabs", "conditions") and
+-- the slab type picked in it
 S.stab = "walls"
 S.sslab = nil
 
@@ -790,12 +790,15 @@ function E.struct_room(props, room)
 		panel.label(props, t and "  " .. mm(geom.type_thickness(t) * 1000) ..
 				" mm, beyond it " .. BEYOND[t.ints.beyond] or "  Undefined")
 	end
+	-- [FP_HVAC_ENVELOPE] its conditions
+	E.cond_room(props, room)
 end
 
 -- **Structure's palette**: its tabs ([FP_STRUCT_SLABS]): Wall types, the
 -- walls' surface warnings, a click selecting the wall (its panel says it
 -- whole), the wall types, one picked and edited; Slab types, the same of
--- slab types. On the desktop in a ScrollView as tall as the screen has room
+-- slab types; [FP_HVAC_ENVELOPE] Conditions, the plan's (conditions.lua).
+-- On the desktop in a ScrollView as tall as the screen has room
 -- for, as the materials' (editor.lua's build_palette; its scroll kept in
 -- M.palette_scroll over the rebuilds, the wheel's by M.palette_view); in
 -- the touch shell's pane straight, the pane scrolling
@@ -809,56 +812,62 @@ function E.struct_palette(win)
 		w:SetLayout(magic.LM_VERTICAL, 4, magic.IntRect(0, 0, 0, 0))
 	end
 	-- [FP_STRUCT_SLABS] its tabs
-	panel.tabs(w, {{"Wall types", "walls"}, {"Slab types", "slabs"}}, S.stab, function(k)
+	panel.tabs(w, {{"Wall types", "walls"}, {"Slab types", "slabs"},
+			{"Conditions", "conditions"}}, S.stab, function(k)
 		S.stab, S.slayer = k, nil
 		log:info("fp structure: tab " .. k)
 		refresh_panels()
 	end)
-	local slab = S.stab == "slabs"
-	local kind, key = slab and SLABTYPE or WALLTYPE, slab and "sslab" or "stype"
-	local warns = {}
-	if not slab then
-		E.struct_warnings(warns)
-	end
-	for _, wn in ipairs(warns) do
-		panel.keep(function()
-			local b = panel.clip(panel.button(w, wn.text, function()
-				E.struct_show(wn.id)
-			end), 380)
-			b:GetChild(0):SetColor(WARN_COL)
-			return b
-		end)
-	end
-	local list = types(kind)
-	local t = doc().ents[S[key] or 0]
-	if not (t and t.type == "definition" and t.ints.kind == kind) then
-		t, S.slayer = list[1], nil
-		S[key] = t and t.id
-	end
-	for _, e in ipairs(list) do
-		panel.keep(function() return panel.button(w, type_name(e) .. "  " ..
-				mm(geom.type_thickness(e) * 1000) .. " mm" .. (slab and ", " ..
-				BEYOND[e.ints.beyond] or ""), function()
-			S[key], S.slayer = e.id, nil
-			refresh_panels()
-		end, e == t) end)
-	end
-	if #list == 0 then
-		panel.label(w, "None yet")
-	end
-	local r = panel.row(w)
-	if slab then
-		-- (what is beyond it by its use, [FP_STRUCTURE_Q] S2)
-		panel.button(r, "New floor type", function() new_type(nil, SLABTYPE, 1) end)
-		panel.button(r, "New ceiling type", function() new_type(nil, SLABTYPE, 2) end)
+	-- [FP_HVAC_ENVELOPE] the plan's conditions (conditions.lua)
+	if S.stab == "conditions" then
+		E.cond_palette(w)
 	else
-		panel.button(r, "New wall type", function() new_type() end)
-	end
-	if t then
-		panel.button(r, "Duplicate", function() new_type(t) end)
-	end
-	if t then
-		editor(w, t)
+		local slab = S.stab == "slabs"
+		local kind, key = slab and SLABTYPE or WALLTYPE, slab and "sslab" or "stype"
+		local warns = {}
+		if not slab then
+			E.struct_warnings(warns)
+		end
+		for _, wn in ipairs(warns) do
+			panel.keep(function()
+				local b = panel.clip(panel.button(w, wn.text, function()
+					E.struct_show(wn.id)
+				end), 380)
+				b:GetChild(0):SetColor(WARN_COL)
+				return b
+			end)
+		end
+		local list = types(kind)
+		local t = doc().ents[S[key] or 0]
+		if not (t and t.type == "definition" and t.ints.kind == kind) then
+			t, S.slayer = list[1], nil
+			S[key] = t and t.id
+		end
+		for _, e in ipairs(list) do
+			panel.keep(function() return panel.button(w, type_name(e) .. "  " ..
+					mm(geom.type_thickness(e) * 1000) .. " mm" .. (slab and ", " ..
+					BEYOND[e.ints.beyond] or ""), function()
+				S[key], S.slayer = e.id, nil
+				refresh_panels()
+			end, e == t) end)
+		end
+		if #list == 0 then
+			panel.label(w, "None yet")
+		end
+		local r = panel.row(w)
+		if slab then
+			-- (what is beyond it by its use, [FP_STRUCTURE_Q] S2)
+			panel.button(r, "New floor type", function() new_type(nil, SLABTYPE, 1) end)
+			panel.button(r, "New ceiling type", function() new_type(nil, SLABTYPE, 2) end)
+		else
+			panel.button(r, "New wall type", function() new_type() end)
+		end
+		if t then
+			panel.button(r, "Duplicate", function() new_type(t) end)
+		end
+		if t then
+			editor(w, t)
+		end
 	end
 	if not view then
 		return
