@@ -3834,7 +3834,13 @@ local function build_toolbar()
 			end, not panel.folded(p[1]))
 		end
 	end
-	-- The panels start under it
+	-- The panels start under it, scaled to the text size now as the frame
+	-- would (panel.scale) and measured so: unscaled they were over its
+	-- second row above 100 % and left a gap under it below
+	-- ([FP_FONT_ROWS_STRETCH])
+	if magic.ui_text_scale then
+		magic.ui_text_scale(panel.top(toolbar), panel.share())
+	end
 	S.panel_y = 8 + toolbar.height + 8
 	-- **A touchscreen's keys** ([FP_TOUCH] 4): what Ctrl+Z, Ctrl+Y, Del,
 	-- E and Esc do, at the lower right

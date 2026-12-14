@@ -597,6 +597,11 @@ static void ui_text_scale(UIElement *e, float f, int limit)
 {
 	if(limit < 0)
 		return;
+	// Its size before its children's: a layout grown to them scaled again
+	// is a share too big, the excess handed to its flexible children (rows
+	// at 130 % twice a button tall, [FP_FONT_ROWS_STRETCH]); and whether
+	// it was as small as they let it (a column, a row: laid out at theirs)
+	const IntVector2 sz = e->GetSize(), tight = e->GetEffectiveMinSize();
 	// A copy: a font change may lay the children out again
 	const Vector<SharedPtr<UIElement>> children = e->GetChildren();
 	for(const SharedPtr<UIElement> &c : children)
@@ -625,7 +630,6 @@ static void ui_text_scale(UIElement *e, float f, int limit)
 		return;
 	}
 	const IntVector2 mn = e->GetMinSize(), mx = e->GetMaxSize();
-	const IntVector2 sz = e->GetSize();
 	e->SetMinSize(s(mn.x_), s(mn.y_));
 	e->SetMaxSize(s(mx.x_), s(mx.y_));
 	if(e->GetLayoutMode() != LM_FREE){
@@ -634,8 +638,18 @@ static void ui_text_scale(UIElement *e, float f, int limit)
 		e->SetLayoutBorder(IntRect(s(b.left_), s(b.top_),
 				s(b.right_), s(b.bottom_)));
 	}
-	// Down to what its min and its children allow
-	e->SetSize(s(sz.x_), s(sz.y_));
+	// Down to what its min and its children allow; one at its children's
+	// size to theirs as scaled, not its own scaled: that is a few pixels
+	// more than theirs rounded and spaced, handed to its flexible rows.
+	// simplified: above 1 only; below it as before (a row a few pixels
+	// taller in a long column), kept as the default 80 % was measured at.
+	// r is the ratio to the share it had, not the share: one rescaled 0.8
+	// -> 0.9 takes this way too. Both editors make their panels again on
+	// a font change, so a share changed on a scaled element (the drift
+	// above) is not reached there
+	const bool layout = r > 1 && e->GetLayoutMode() != LM_FREE;
+	e->SetSize(layout && sz.x_ <= tight.x_ ? 0 : s(sz.x_),
+			layout && sz.y_ <= tight.y_ ? 0 : s(sz.y_));
 }
 
 // ui_text_scale(element, share)
