@@ -499,6 +499,27 @@ function M.box_label(ents, id, auto)
 	table.sort(nums, by_label)
 	return #nums > 0 and table.concat(nums, ",") .. "-" .. l or l
 end
+-- [FP_LABEL_PLUS] A label typed as "H30+": "H<n>", n the smallest from 30
+-- (no digits: 1) no other box in the plan has; typed leading zeros keep
+-- their width. Any other text as it is.
+-- simplified: past 15 digits (a double's exact range) the text as typed
+function M.next_label(ents, id, text)
+	local p, d = text:match("^(.-)(%d*)%+$")
+	if not p or #d > 15 then
+		return text
+	end
+	local used = {}
+	for eid, e in pairs(ents) do
+		if e.type == "ebox" and eid ~= id then
+			used[e.strs.label or ""] = true
+		end
+	end
+	local n, f = tonumber(d) or 1, "%0" .. math.max(#d, 1) .. "d"
+	while used[p .. f:format(n)] do
+		n = n + 1
+	end
+	return p .. f:format(n)
+end
 
 -- A box's name in the lists: its label and its own name ("5-K1 Living
 -- room"), the label alone, the name alone, else its role's and id
