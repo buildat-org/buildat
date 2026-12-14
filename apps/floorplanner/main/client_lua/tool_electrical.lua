@@ -1590,7 +1590,7 @@ E.tools.erun = {
 				return
 			end
 			if not current_circuit() then
-				doc().notice("No circuit to draw for: add one in Lists", "error")
+				doc().notice("No circuit to draw for: add one in the Circuits tab", "error")
 				return
 			end
 			S.elec.draw = {a = b.id, layout = S.layout, pts = {}}
@@ -1796,9 +1796,10 @@ function E.elec_toolbar(add)
 		end
 	end
 	local n = #E.elec_derived().warnings
-	-- ([FP_ELEC_TABS] the View panel's Warnings tab, else its Circuits)
+	-- ([FP_ELEC_TABS] the View panel's Warnings tab, else (none, or all
+	-- hidden by Not now) its Circuits)
 	add("Lists" .. (n > 0 and " (" .. n .. ")" or ""), nil, function()
-		E.elec_open(n > 0 and "warnings" or "circuits")
+		E.elec_open(#E.elec_shown_warnings() > 0 and "warnings" or "circuits")
 	end)
 end
 
@@ -2489,7 +2490,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			panel.label(props, string.format("Size %d x %d x %d mm, %s", w, h, dd,
 					d.ents[e.mat] and "#" .. e.mat or "white plastic"))
 		end
-		panel.label(props, "Heights: Lists, Sizes")
+		panel.label(props, "Heights: the Sizes tab")
 	elseif S.tool == "eboard" then
 		panel.label(props, "Click a wall to put a board on")
 	elseif S.tool == "erun" then
@@ -2506,7 +2507,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 					refresh_panels()
 				end)
 			else
-				panel.label(props, "No circuits: add one in Lists")
+				panel.label(props, "No circuits: add one in the Circuits tab")
 			end
 			local routes = {}
 			for k = 0, 4 do

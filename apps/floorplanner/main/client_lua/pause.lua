@@ -233,7 +233,7 @@ do
 			plan_int(w, "Plan cut mm", "cut")
 			-- [FP_SETTINGS_TO_MODES] The rest where they are used
 			panel.label(w, "Site: in Exterior's Site, over the palette")
-			panel.label(w, "Electrical sizes: in Electrical's Lists, Sizes")
+			panel.label(w, "Electrical sizes: in Electrical's Sizes tab")
 			panel.view_only = not edit
 			-- **The branch point** ([FP_GHOST]): the plan as it was, or
 			-- another plan imported as that, drawn faded under it in 2D

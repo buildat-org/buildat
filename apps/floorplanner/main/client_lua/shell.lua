@@ -360,12 +360,12 @@ end
 -- Properties the same thing selected (or tool, with nothing), a dialog the
 -- same one, the rest (Circuits after a warning's thing shown in
 -- Properties and Back) the Electrical view on or off (Exterior's panes
--- Floor's, [FP_MODE_DROPDOWN]) and its tab ([FP_ELEC_TABS])
+-- Floor's, [FP_MODE_DROPDOWN]), the palette's its tab ([FP_ELEC_TABS])
 local function scroll_key(p)
 	return p .. " " .. tostring(p == "props" and (SH.sheet == "filter" and
 			"filter" or S.primary or S.tool) or
 			p == "dialog" and (S.picker or S.replace) or
-			S.electrical and S.elec.page)
+			p == "palette" and S.electrical and (S.elec.page or "view") or S.electrical)
 end
 -- (the pane -> {key, y} its view was last scrolled to, fit_view's)
 SH.scrolled = {}

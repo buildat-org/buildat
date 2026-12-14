@@ -137,7 +137,7 @@ assert labels("after") == labels("before") ^ 128, (labels("before"), labels("aft
 # The Circuits tab's pane in the UI half (the pane rect), not over the world
 pix = re.findall(r"fp shell: pixels: the world (\d+) (\d+) (\d+) (\d+), the UI (\d+) (\d+) (\d+) (\d+)", log)[-1]
 ui_y = int(pix[5])
-win = re.search(r"fp shell: the windows at [^\n]*?palette (\d+) (\d+) (\d+) (\d+)[^\n]*\(circuits\)", log)
+win = re.search(r"fp shell: the windows at palette (\d+) (\d+) (\d+) (\d+) \(circuits\)", log)
 assert win and int(win[2]) >= ui_y, (win and win[0], ui_y)
 # The Signals tab ([FP_ELEC_SIGNALS_TAB]): the tabs inside the 412 px pane
 tg = re.search(r"fp shell: touch targets \(signals\): ([^\n]*)", log)[1]
