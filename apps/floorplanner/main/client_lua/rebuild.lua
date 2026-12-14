@@ -1742,14 +1742,17 @@ function M.probes_tick()
 end
 -- [FP_LAMP_ROOMS] **Lamps light their own room.** The lamps are unshadowed
 -- point lights, which lit through the walls. Each room gets a bit of the
--- drawables' and the lights' 32-bit light mask, rooms that one lamp could
+-- drawables' and the lights' light mask, rooms that one lamp could
 -- reach both (their boxes nearer than the farthest-reaching lamp entry's
 -- range) never the same one, coloured greedily over the layouts; the last
 -- bit, M.OUTSIDE, is what is in no room. A face takes its room's bit; a
 -- lamp its room's or M.OUTSIDE. The sun, the fill and the zone light all.
--- simplified: a 32nd colour wraps onto the first 31 (a lamp then lights
+-- **Only the mask's low 8 bits** ([FP_GROUND_UPHILL_CHECK]): the 3D view
+-- is deferred, where Urho3D's stencil carries those alone; bit 31 for
+-- M.OUTSIDE left the lawn, out of every room, unlit by the sun.
+-- simplified: an 8th colour wraps onto the first 7 (a lamp then lights
 -- the far room that shares its bit, as before); the boxes are axis-aligned
-M.OUTSIDE = 2147483648
+M.OUTSIDE = 128
 local bor
 function bor(a, b)
 	local r, p = 0, 1
@@ -1787,11 +1790,11 @@ function M.color_rooms(rel)
 			end
 		end
 		b.bit = 0
-		while used[b.bit] and b.bit < 31 do
+		while used[b.bit] and b.bit < 7 do
 			b.bit = b.bit + 1
 		end
-		if b.bit == 31 then
-			b.bit = #M.room_boxes % 31
+		if b.bit == 7 then
+			b.bit = #M.room_boxes % 7
 		end
 		M.room_boxes[#M.room_boxes + 1] = b
 		M.room_mask[id] = 2 ^ b.bit

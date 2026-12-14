@@ -5,7 +5,8 @@
 # [FP_LAMP_ROOMS] Lamps light their own room. Two rooms side by side, A
 # (west, 2 x 4 m) and B (east, 6 x 4 m), a wall between, each with its
 # plafond lamp, B's switched off; at night under the default PBR. Asserted:
-# the lamp's light mask read back is one bit, not all; B's side walls
+# the lamp's light mask read back is one bit of the low 8 (the deferred
+# stencil's), not all; B's side walls
 # beside the wall between (1 m from A's lamp through it: lit before) dark
 # beside A's face of that wall (each face its own drawable, its own
 # room's bit). Then "Shadows" picked in the client settings' 3D lighting
@@ -109,11 +110,11 @@ pbr, sh, again = lamps(log1, "pbr"), lamps(log1, "shadow"), lamps(log2, "again")
 # A's lamp alone is lit: one light, its room's bit
 assert len(pbr) == 1, pbr
 m = int(pbr[0][0])
-assert m != 4294967295 and m & (m - 1) == 0, ("not one bit", m)
+assert 0 < m < 256 and m & (m - 1) == 0, ("not one bit of the low 8 (deferred)", m)
 assert pbr[0][1] == "false" and sh == [(pbr[0][0], "true")] and again == sh, (pbr, sh, again)
 wall = sorted(int(v[0]) for v in lamps(log2, "wall"))
 assert len(wall) == 2 and wall[0] == m and wall[1] & m and \
-    bin(wall[1]).count("1") == 2 and wall[1] & 2147483648 == 0, ("the wall lamp", m, wall)
+    bin(wall[1]).count("1") == 2 and wall[1] & 128 == 0, ("the wall lamp", m, wall)
 assert "Lua error" not in log1 + log2, "a Lua error"
 px = re.findall(r"fp_image px: ([^\n]*)", log1)
 assert len(px) == 3, px
