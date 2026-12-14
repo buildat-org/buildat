@@ -235,7 +235,7 @@ assert [(p["name"], p["role"], p["here"]) for p in pl] == [("p1", "owner", 1)], 
 # [FP_PLAN_LIST] its edit time (the save's, a minute at most ago) and no star
 assert abs(pl[0]["edited"] - time.time()) < 120 and pl[0]["favourite"] is False, pl
 p = plan(schema=True)
-assert p["can_edit"] and p["schema"]["ebox"]["ints"]["role"][:2] == [0, 9], p["schema"]["ebox"]
+assert p["can_edit"] and p["schema"]["ebox"]["ints"]["role"][:2] == [0, 10], p["schema"]["ebox"]
 lay = [e["id"] for e in p["entities"] if e["type"] == "layout"][0]
 before = len(p["entities"])
 ok("initialize, the eight tools, list_plans, get_plan with the schema")

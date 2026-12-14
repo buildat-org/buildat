@@ -941,8 +941,11 @@ struct Plan
 			const Entity &board = m_ents[e.ints.at("board")];
 			if(board.ints.at("role") != EB_BOARD)
 				return "A circuit's board must be a board";
-			if((e.ints.at("kind") == 1) != (e.ints.at("section") == 4))
-				return "A data circuit is CAT5E, and only a data circuit";
+			// ([FP_SENSORS] a sensor circuit's a signal cable, 4 to 12)
+			const int32_t kind = e.ints.at("kind"), sec = e.ints.at("section");
+			if(kind == 0 ? sec > 3 : kind == 1 ? sec != 4 : sec < 4)
+				return "A power circuit is 1.5 to 6.0 mm2, a data circuit "
+						"CAT5E, a sensor circuit a signal cable";
 			// ([FP_MULTI_BOARD] moved onto a board it feeds, or one feeding it)
 			for(auto &pair : m_ents){
 				const Entity &o = pair.second;
@@ -1421,6 +1424,11 @@ struct Plan
 	// through junction boxes. Drawn a run at a time, a chain may stand
 	// open (an end at a junction box, or in pieces), which the client
 	// warns of; refused is what no later run can make right.
+	// [FP_SENSORS] A sensor box an RJ45 end of a data circuit too. A
+	// sensor circuit's a tree as power's (a bus daisy-chained and branched
+	// from an automation cabinet, or its board), through the boxes a
+	// sensor line goes in: junction, sensor and data boxes, its board, a
+	// cabinet or a thermostat (a floor sensor's).
 	ss_ check_circuit(int32_t id)
 	{
 		auto done = m_circuits_checked.find(id);
@@ -1467,6 +1475,18 @@ struct Plan
 						" would make a loop: a circuit's runs are a tree";
 			up[a] = b;
 		}
+		if(c.ints.at("kind") == 2){
+			for(auto &pair : runs_at){
+				const Entity &x = m_ents[pair.first];
+				const int32_t r = x.ints.at("role");
+				if(x.ints.at("unchecked") == 0 && r != EB_JUNCTION && r != EB_SENSOR &&
+						r != EB_BOARD && r != EB_CABINET && r != EB_THERMOSTAT &&
+						!(r == EB_OUTLET && x.ints.at("outlet") == 1))
+					return "A sensor circuit goes through junction, sensor and data "
+							"boxes, a board, a cabinet or a thermostat";
+			}
+			return "";
+		}
 		if(!data)
 			return "";
 		int rj45 = 0;
@@ -1474,8 +1494,10 @@ struct Plan
 			const Entity &x = m_ents[pair.first];
 			if(x.ints.at("unchecked") == 1)
 				continue;
+			// ([FP_SENSORS] a sensor box's RJ45 an end too)
 			bool junction = x.ints.at("role") == EB_JUNCTION,
-					rj = x.ints.at("role") == EB_OUTLET && x.ints.at("outlet") == 1;
+					rj = (x.ints.at("role") == EB_OUTLET && x.ints.at("outlet") == 1) ||
+					x.ints.at("role") == EB_SENSOR;
 			if(pair.second > 2)
 				return "A data circuit is one cable: no branches";
 			if(pair.second == 2 && !junction)

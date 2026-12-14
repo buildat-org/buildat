@@ -283,9 +283,11 @@ static const size_t MAX_PROFILE_POINTS = 200;
 
 // [FP_ELECTRICAL] What a box is for. Every box is a junction too.
 // electrical.lua's ROLE has the same numbers.
-// A wall lamp box ([FP_SYMBOLS_LAMPS_3PH]) a ceiling box on a wall.
+// A wall lamp box ([FP_SYMBOLS_LAMPS_3PH]) a ceiling box on a wall; a
+// sensor box ([FP_SENSORS]) a sensor circuit's.
 enum EBoxRole { EB_JUNCTION, EB_SWITCH, EB_OUTLET, EB_DEVICE, EB_CEILING,
-	EB_EQUIPMENT, EB_BOARD, EB_THERMOSTAT, EB_CABINET, EB_WALL_LAMP, EB_COUNT };
+	EB_EQUIPMENT, EB_BOARD, EB_THERMOSTAT, EB_CABINET, EB_WALL_LAMP, EB_SENSOR,
+	EB_COUNT };
 // A controller's outputs (a switch's gangs, a thermostat's one, an
 // automation cabinet's contactors), each a list `controls<n>` of the loads
 // it switches
@@ -351,6 +353,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"el_h_equipment", 0, 10000, 600},
 		{"el_h_board", 0, 10000, 1500},
 		{"el_h_wall_lamp", 0, 10000, 1800},
+		{"el_h_sensor", 0, 10000, 1500},
 		{"el_h_junction", 0, 5000, 150},
 		{"el_conduit_d", 5, 200, 16},
 		{"el_conduit_max", 5, 200, 50},
@@ -367,7 +370,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		// 16 box height, 32 box name, 64 switch inserts, 128 the legend, 256
 		// the box label ([FP_BOX_LABEL]);
 		// the warnings' markers 1 on, 0 off (for a printout); the circuits
-		// shown: 0 all, -1 power, -2 data, n the circuit numbered n (a
+		// shown: 0 all, -1 power, -2 data, -3 sensor, n the circuit numbered n (a
 		// printout a circuit)
 		// simplified: picks: symbols 30 mm and text 40 mm (the user,
 		// 2026-12-01: fits a busy design, still reasonably sized), the
@@ -387,7 +390,7 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"el_one_size", 0, 1, 1},
 		// ([FP_MULTI_BOARD] 1..999 the circuits numbered so, over 1000 the
 		// one circuit of id - 1000)
-		{"el_circuit", -2, INT32_MAX, 0},
+		{"el_circuit", -3, INT32_MAX, 0},
 		// Existing parts (a renovation's): 0 drawn as the rest, 1 grey, 2
 		// hidden (existing boxes and fully existing runs)
 		{"el_exist", 0, 2, 1},
@@ -599,7 +602,12 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"role", 0, EB_COUNT - 1, EB_JUNCTION},
 		// 0 Schuko, 1 RJ45, 2 3-phase (5-pin: L1 L2 L3 N PE)
 		{"outlet", 0, 2, 0},
-		{"count", 1, 8, 1},
+		// [FP_SENSORS] a sensor box's: 0 temperature, 1 humidity, 2
+		// presence, 3 door contact, 4 other; its signal: 0 on a bus, 1
+		// resistive (NTC), 2 4-20 mA, 3 voltage outputs (`count` of them)
+		{"sensor", 0, 4, 0},
+		{"signal", 0, 3, 0},
+		{"count", 1, 8, 1},        // an outlet box's sockets, a sensor's outputs
 		{"gangs", 1, EB_OUTPUTS, 1},
 		{"fuse", 1, 1000, 25},     // a board's main fuse, A
 		// Its cuboid in 3D: wide along its wall (a ceiling box's along x),
@@ -644,17 +652,21 @@ static const sv_<TypeSchema> SCHEMA = {
 		l.push_back({"supply", "circuit", OnDelete::Remove, 0});
 		return l;
 	}()},
-	// A final circuit: its board and number there, power (0) or data, its
+	// A final circuit: its board and number there, power (0), data or
+	// sensor ([FP_SENSORS]), its
 	// conductors (bits PE 1, N 2, L1 4, L2 8, L3 16, and `wires`, custom
 	// names between commas), its fuse in A, its cross section (1 1.5 mm2,
-	// 2 2.5, 3 6.0, 4 CAT5E) and whether its runs are in conduit
+	// 2 2.5, 3 6.0, 4 CAT5E; a sensor circuit's cable 4, 5 J-Y(St)Y
+	// 2x2x0.8, 6 alarm 4x0.22+2x0.5, 7-9 300/500 V instrumentation 1, 2, 4
+	// pairs, 10-12 the same screened: electrical.lua's SECTIONS) and
+	// whether its runs are in conduit
 	{"circuit", {
 		{"board", 1, INT32_MAX, 0, "ebox", OnDelete::Cascade},
 		{"number", 1, 999, 1},
-		{"kind", 0, 1, 0},
+		{"kind", 0, 2, 0},
 		{"cond", 0, 31, 7},
 		{"fuse", 1, 1000, 10},
-		{"section", 1, 4, 1},
+		{"section", 1, 12, 1},
 		// simplified: a pick, cable (MMJ) in a cavity as in most framed
 		// houses
 		{"conduit", 0, 1, 0},

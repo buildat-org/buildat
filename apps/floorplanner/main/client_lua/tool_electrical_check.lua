@@ -253,6 +253,37 @@ local DATA_RUNS = {{1, "R1", "JA", 2}, {1, "JA", "JB", 2}, {1, "JB", "R3", 2},
 	{2, "R2", "JA", 2}, {2, "JB", "JA", 2}, {2, "JB", "R4", 2},
 	{3, "Main board", "JA", 2}}
 
+-- [FP_SENSORS] Sensors (sensors_check): data circuit 1 R1 -> JA -> JB ->
+-- R3 in conduit; sensor bus 2 (J-Y(St)Y, in conduit) from the cabinet
+-- through JA, sharing data's JA-JB, on to S1 and S2, and to JC; power 3
+-- (in conduit) through JC to O1; power 4 from the board through S1 on to
+-- S2; data 5 R3 to S1's RJ45; NTC S3's alarm cable 6 (in conduit) from
+-- the cabinet through JA, chained on to S1; voltage sensor S4's 300/500 V
+-- 2x2 cable 7 from the cabinet through JC
+local SENSOR_CASE = {{
+	{"Main board", R.board, 3000, 0, 3000, 1000, 1500, {surface = 1, fuse = 25}},
+	{"Cab", R.cabinet, 0, 3000, 1000, 3000, 1500, {surface = 1}},
+	{"R1", R.outlet, 0, 1000, 1000, 1000, 300, {outlet = 1}},
+	{"R3", R.outlet, 6000, 1000, 5000, 1000, 300, {outlet = 1}},
+	{"JA", R.junction, 1500, 2000}, {"JB", R.junction, 4500, 2000},
+	{"JC", R.junction, 3000, 3200},
+	{"S1", R.sensor, 6000, 3000, 5000, 3000, 1500},
+	{"S2", R.sensor, 4500, 3200, nil, nil, nil, {sensor = 2}},
+	{"S3", R.sensor, 0, 2000, 1000, 2000, 1500, {signal = 1}},
+	{"S4", R.sensor, 4500, 4000, 4500, 3000, 1500, {sensor = 1, signal = 3, count = 3}},
+	{"O1", R.outlet, 3000, 4000, 3000, 3000, 300},
+}, {{1, "Data A", {kind = 1, section = 4, cond = 0, conduit = 1}},
+	{2, "Bus", {kind = 2, section = 5, cond = 0, conduit = 1}}, {3, "Light", {conduit = 1}},
+	{4, "Feed", {}}, {5, "Data S", {kind = 1, section = 4, cond = 0}},
+	{6, "NTC", {kind = 2, section = 6, cond = 0, conduit = 1}},
+	{7, "Volt", {kind = 2, section = 8, cond = 0}}
+}, {{1, "R1", "JA", 2}, {1, "JA", "JB", 2}, {1, "JB", "R3", 2},
+	{2, "Cab", "JA", 2}, {2, "JA", "JB", 2}, {2, "JB", "S1", 2}, {2, "JB", "S2", 2},
+	{2, "JA", "JC", 2}, {3, "Main board", "JC", 2}, {3, "JC", "O1", 2},
+	{4, "Main board", "S1", 2}, {4, "S1", "S2", 2}, {5, "R3", "S1", 2},
+	{6, "Cab", "JA", 2}, {6, "JA", "S3", 2}, {6, "S3", "S1", 2},
+	{7, "Cab", "JC", 2}, {7, "JC", "S4", 2}}}
+
 -- Crowded labels' case (electrical_side_check): J1-Lamp 2 pulled north
 -- by a point, J3-Lamp 4 the same curve 120 mm inside it; on the north
 -- wall two stacks 600 mm apart, a run within each; W1-W2 close on the
@@ -459,6 +490,12 @@ local function try(what)
 		run(1, "R2", "R4", 2, nil, 1)
 	elseif what == "data_ends" then
 		run(1, "R2", "R4", 2)
+	elseif what == "sensor_role" then
+		-- [FP_SENSORS] The bus on to a Schuko outlet
+		run(2, "JC", "O1", 2)
+	elseif what == "sensor_section" then
+		send({{op = "set", ent = {id = circuit_no(2).id, ints = {section = 1}}}},
+				done("try " .. what))
 	elseif what == "data_group" then
 		-- Two grouped boxes, then a data circuit 4 R1-JC made after the
 		-- group; one edit moving a grouped box and making JC a ceiling box
@@ -1075,6 +1112,35 @@ local function ctl_command(cmd, arg)
 				"tickcase")
 	elseif cmd == "datacase" then
 		build_case(DATA_BOXES, {}, DATA_CIRCUITS, DATA_RUNS, {}, "datacase")
+	elseif cmd == "sensorcase" then
+		build_case(SENSOR_CASE[1], {}, SENSOR_CASE[2], SENSOR_CASE[3], {}, "sensorcase")
+	elseif cmd == "tubes" then
+		-- [FP_SENSORS] "tubes <tag>": each run in conduit, by its boxes'
+		-- names and circuit: its conduit's size and how many cables in it
+		local d, der, lines, n = doc(), E.elec_derived(), {}, {}
+		for _, r in pairs(der.runs) do
+			if r.conduit then
+				n[r.tube] = (n[r.tube] or 0) + #r.ods
+			end
+		end
+		for id, r in pairs(der.runs) do
+			local e = d.ents[id]
+			if r.conduit then
+				lines[#lines + 1] = string.format("%s-%s c%d: %d mm, %d cables",
+						el.box_name(d.ents, e.ints.a), el.box_name(d.ents, e.ints.b),
+						d.ents[e.ints.circuit].ints.number, r.conduit_d, n[r.tube])
+			end
+			-- (and a signal cable's beside mains)
+			if r.mains or r.emc then
+				lines[#lines + 1] = string.format("mains %s-%s c%d: %s | %s",
+						el.box_name(d.ents, e.ints.a), el.box_name(d.ents, e.ints.b),
+						d.ents[e.ints.circuit].ints.number, tostring(r.mains), tostring(r.emc))
+			end
+		end
+		table.sort(lines)
+		for _, l in ipairs(lines) do
+			log:info("fp elec tubes " .. arg .. ": " .. l)
+		end
 	elseif cmd == "sidecase" then
 		build_case(SIDE_BOXES, {}, SIDE_CIRCUITS, SIDE_RUNS, {}, "sidecase")
 	elseif cmd == "listcase" then
