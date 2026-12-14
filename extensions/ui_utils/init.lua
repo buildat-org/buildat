@@ -1606,19 +1606,25 @@ function M.safe.dropdown(parent, choices, current, on_choose, options)
 		row:SetLayout(magic.LM_HORIZONTAL, 10, magic.IntRect(0, 0, 0, 0))
 		-- Not stretched by a column it is put in
 		row:SetFixedHeight(h)
-		local t = row:CreateChild("Text")
+		-- The label's text centred in a box of the row's height: a Text is
+		-- as tall as its font's line (31 at 100 % in a row of 24), which as
+		-- the row's own child made the row's least height over its most, and
+		-- a column made up for it from its flexible rows ([FP_LABEL_ROW_STRETCH])
+		local box = row:CreateChild("UIElement")
+		local t = box:CreateChild("Text")
 		t:SetStyleAuto()
 		t.text = options.label
 		-- Its text's own width: a layout may have stretched it already
 		t:SetFixedWidth(options.label_width or t.minWidth)
 		t.verticalAlignment = VA_CENTER
+		box:SetFixedWidth(t.width)
 		parent = row
 	end
 	local drop = parent:CreateChild("DropDownList")
 	drop_serial = drop_serial + 1
 	drop:SetName(options.name or "dropdown_" .. drop_serial)
 	if row and not options.label_width then
-		local l = row:GetChild(0)
+		local l = row:GetChild(0):GetChild(0)
 		drop_labels[drop:GetName()] = {l, row, options.fill, l.width}
 	end
 	drop:SetStyleAuto()
@@ -1629,6 +1635,18 @@ function M.safe.dropdown(parent, choices, current, on_choose, options)
 	arrow.text = "▼"
 	arrow:SetFontSize(12)
 	arrow.color = magic.Color(M.safe.rgb("dim"))
+	-- The list lays its children out in a row: the choice's text (the
+	-- placeholder) takes all but the arrow's 20 px and the borders. The
+	-- arrow's fixed, not the placeholder's: a text size put on it scales
+	-- it (ui_text_scale), and a placeholder's fixed width, made again as
+	-- the dropdown grew, held it as wide as it was (19 px past its window
+	-- at 150 %, [FP_LABEL_ROW_STRETCH]). Its height under the dropdown's
+	-- (the glyph is drawn from its top as before): as its font's line, 25
+	-- in a dropdown of 24, it was a least height over the most, and a
+	-- column made up for it from its flexible rows (4 px to spare for the
+	-- rounding of a text size put on it). Capped, not set: a taller
+	-- dropdown's keeps its line (the touch shell's bar centres it)
+	arrow:SetFixedSize(20, math.min(arrow.height, h - 4))
 	-- The placeholder's own text, which Urho3D shows while nothing is
 	-- selected, the arrows' highlight included
 	local none = nil
@@ -1685,9 +1703,6 @@ function M.safe.dropdown(parent, choices, current, on_choose, options)
 			row:SetFixedWidth(row:GetChild(0).width + 10 + w)
 		end
 	end
-	-- The list lays its children out in a row, so the choice's text takes
-	-- all but the arrow's room (kept so as it grows: the Update below)
-	drop.placeholder:SetFixedWidth(w - 28)
 	-- The popup closing sends the list's selection whatever closed it. A
 	-- pick (a click on a row, Enter) leaves the focus on the dropdown;
 	-- Escape and a press elsewhere take it away, and the arrows may have
@@ -1851,9 +1866,6 @@ drops_update = function()
 			elseif vis and (was[2] ~= y or was[3] ~= w or was[4] ~= root_h or
 					was[5] ~= sc) then
 				was[2], was[3], was[4], was[5] = y, w, root_h, sc
-				if d.placeholder.width ~= d.width - 28 then
-					d.placeholder:SetFixedWidth(d.width - 28)
-				end
 				-- The label as wide as it is drawn. simplified: under a UI
 				-- scale below 1 the letters are drawn wider than measured
 				-- (each advance rounded at the drawn size), taken as 0.7
@@ -1881,6 +1893,7 @@ drops_update = function()
 							math.ceil(#t.text * 0.7 / sc) or 0)
 					if measure or t.width ~= lw then
 						t:SetFixedWidth(lw)
+						l[2]:GetChild(0):SetFixedWidth(lw)
 						if not l[3] then
 							l[2]:SetFixedWidth(lw + sp + dw)
 						end
