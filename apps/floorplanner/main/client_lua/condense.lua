@@ -7,8 +7,8 @@
 -- the floor or ceiling of, ISO 13788's monthly method (a Glaser profile a
 -- month over the 12 of the plan's climate, condensate carried from month to
 -- month) and the VTT mould model at timber and wood-based interfaces;
--- warnings in Structure's palette, the type editor (its worst room), the
--- wall's and the room's panels. Figures and equations
+-- warnings in Structure's palette, the type editor (its worst room, with
+-- the diagram), the wall's and the room's panels. Figures and equations
 -- from doc/plan/floorplanner_structure_data.md (sections 6-9) and ISO
 -- 13788:2012 clauses 6 (interstitial condensation, the monthly method);
 -- the conditions from E.cond_derive (conditions.lua), the layers and their
@@ -19,10 +19,13 @@
 -- own condensation (ISO 13788 clause 5, fRsi) not checked.
 return function(E)
 local S, M, magic, panel, log, geom = E.S, E.M, E.magic, E.panel, E.log, E.geom
+local refresh_panels = E.refresh_panels
 local X = E.struct_data
 local psat, tsat = E.psat, E.tsat
 local WARN_COL = magic.Color(1, 0.6, 0.4)
 local HEAD_COL = magic.Color(1.0, 0.75, 0.3)
+local MONTHS = {"January", "February", "March", "April", "May", "June", "July",
+		"August", "September", "October", "November", "December"}
 local DAYS = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
 -- ISO 13788's vapour permeability of still air, kg/(m s Pa)
 local D0 = 2e-10
@@ -295,7 +298,8 @@ do
 end
 
 -- **The paths**: a layer as an element {name, um, R, sd, mould (its most
--- sensitive class), empty (a framing with nothing between)}
+-- sensitive class), look (a framed one's fill's, the diagram's colour),
+-- empty (a framing with nothing between)}
 -- simplified: a framed layer through its insulation, between the members
 -- ([FP_STRUCTURE_Q] C3: 2D would see the members warm the sheathing); its
 -- members' class with the fill's at its faces
@@ -310,7 +314,7 @@ local function element(t, l, use)
 		end
 		local f = X.FILLS[l.insul]
 		return {name = name .. " (" .. X.INSULS[l.insul] .. ")", um = l.um,
-				R = d / f.lambda, sd = f.mu * d, mould = worse(f.mould, k.mould)}
+				R = d / f.lambda, sd = f.mu * d, mould = worse(f.mould, k.mould), look = f.mould}
 	end
 	return {name = name, um = l.um, R = d / k.lambda, sd = X.sheet_sd(l) or k.mu * d,
 			mould = k.mould}
@@ -328,7 +332,7 @@ local function core(t)
 		end
 		local f = X.FILLS[i.insul]
 		return {{name = "Core (" .. X.INSULS[i.insul] .. ")", um = i.core_w * 1000,
-				R = d / f.lambda, sd = f.mu * d, mould = worse(f.mould, stud)}}
+				R = d / f.lambda, sd = f.mu * d, mould = worse(f.mould, stud), look = f.mould}}
 	elseif i.core == 2 then
 		local b = BRICK[i.brick] or BRICK[0]
 		local function leaf(mm)
@@ -663,8 +667,169 @@ local function lines(w, r)
 	wrapped(w, ratio_text(r))
 end
 
--- **In the type editor**: the type's worst check, how many more
+-- **The diagram** ([FP_STRUCTURE_Q] C5, drawn as admin_pages.lua's
+-- Statistics graphs): the check's layers to scale, room air left and the
+-- outside right, its temperature (orange), vapour pressure (white) and
+-- saturation (cyan) lines at a month (the worst first, the arrows through
+-- the 12), interfaces holding condensate red, timber and wood-based layers
+-- brown; the values under the pointer in its line
+local DW, DH, AIR = 360, 140, 16
+local C_BG, C_AIR, C_EDGE, C_WET = "\28\28\28", "\38\42\52", "\110\110\110", "\230\60\60"
+local C_LAYER = {"\58\58\58", "\72\72\72"}
+local C_WOOD = {"\84\66\44", "\100\80\54"}
+local C_T, C_P, C_PS = "\240\150\60", "\235\235\235", "\90\200\230"
+local diag = nil -- {el, label, r, m} of the diagram up now
+-- The column's place: the element k (0 the room's air, #el + 1 the
+-- outside's) and the fraction across it
+local function column(r, c)
+	local total = 0
+	for _, e in ipairs(r.el) do
+		total = total + e.um
+	end
+	local um = (c - AIR) / (DW - 2 * AIR) * total
+	if um < 0 then
+		return 0, 0, um
+	elseif um >= total then
+		return #r.el + 1, 0, um
+	end
+	local at = 0
+	for k, e in ipairs(r.el) do
+		if um < at + e.um then
+			return k, (um - at) / e.um, um
+		end
+		at = at + e.um
+	end
+	return #r.el, 1, um
+end
+-- T, p and psat at a column at month m
+local function values(r, m, c)
+	local k, f = column(r, c)
+	local pr, b = r.prof[m], r.months[m]
+	if k == 0 then
+		return b[1], b[2], psat(b[1])
+	elseif k > #r.el then
+		return b[3], b[4], psat(b[3])
+	end
+	local t = pr.t[k - 1] + (pr.t[k] - pr.t[k - 1]) * f
+	return t, pr.p[k - 1] + (pr.p[k] - pr.p[k - 1]) * f, psat(t)
+end
+-- The image's RGB and its scales' ends
+local function diagram_pixels(r, m)
+	local b = r.months[m]
+	local tlo, thi = math.min(b[1], b[3]) - 1, math.max(b[1], b[3]) + 1
+	local phi = math.max(psat(b[1]), b[2], psat(b[3])) * 1.05
+	local px = {}
+	local edges, wet = {}, {}
+	local at, total = 0, 0
+	for _, e in ipairs(r.el) do
+		total = total + e.um
+	end
+	for k, e in ipairs(r.el) do
+		at = at + e.um
+		if k < #r.el then
+			local c = AIR + math.floor(at / total * (DW - 2 * AIR) + 0.5)
+			edges[c] = true
+			-- (3 px: one is lost beside the layers' colours)
+			if (r.prof[m].held[k] or 0) > 0 or (r.prof[m].g[k] or 0) > 0 then
+				wet[c - 1], wet[c], wet[c + 1] = true, true, true
+			end
+		end
+	end
+	for c = 0, DW - 1 do
+		local k, f = column(r, c)
+		local e = r.el[k]
+		local look = e and (e.look or e.mould)
+		local col = (k == 0 or k > #r.el) and C_AIR or
+				((look == "VS" or look == "S") and C_WOOD or C_LAYER)[k % 2 + 1]
+		col = wet[c] and C_WET or edges[c] and C_EDGE or col
+		for y = 0, DH - 1 do
+			px[y * DW + c + 1] = col
+		end
+	end
+	local function y_of(v, lo, hi)
+		return math.max(0, math.min(DH - 1, math.floor((1 - (v - lo) / (hi - lo)) * (DH - 1) + 0.5)))
+	end
+	local prev
+	for c = 0, DW - 1 do
+		local t, p, ps = values(r, m, c)
+		local cur = {y_of(t, tlo, thi), y_of(p, 0, phi), y_of(ps, 0, phi)}
+		for i, colr in ipairs({C_T, C_P, C_PS}) do
+			local y0 = prev and prev[i] or cur[i]
+			for y = math.min(y0, cur[i]), math.max(y0, cur[i]) do
+				px[y * DW + c + 1] = colr
+			end
+		end
+		prev = cur
+	end
+	return table.concat(px), tlo, thi, phi
+end
+local function diagram(w, r)
+	local m = S.cd_key == r.key and S.cd_month or r.month
+	S.cd_key, S.cd_month = r.key, m
+	panel.label(w, "Diagram: " .. room_name(r.room) .. (r.kind == "wall" and ", wall " ..
+			r.id or "'s " .. r.kind) .. ", " .. MONTHS[m] .. (m == r.month and " (the worst)" or ""),
+			HEAD_COL)
+	local row = panel.row(w)
+	for _, a in ipairs({{"◀ Month", -1}, {"Month ▶", 1}}) do
+		panel.keep(function() return panel.button(row, a[1], function()
+			S.cd_month = (m + a[2] - 1) % 12 + 1
+			log:info("fp condense: month " .. S.cd_month)
+			refresh_panels()
+		end) end)
+	end
+	local data, tlo, thi, phi = diagram_pixels(r, m)
+	local img = magic.Image:new()
+	img:SetSize(DW, DH, 3)
+	magic.image_set_data(img, DW, DH, 3, data)
+	local tex = magic.Texture2D:new()
+	tex:SetData(img)
+	local b = w:CreateChild("BorderImage")
+	b.texture = tex
+	b:SetFixedSize(DW, DH)
+	wrapped(w, "Orange T " .. num(tlo) .. "..." .. num(thi) .. " °C; white p, cyan psat 0..." ..
+			num(phi) .. " Pa; red: condensate; brown: timber, wood-based")
+	-- (two short lines: a longer text would widen the palette for good)
+	diag = {el = b, label = panel.label(w, "Point at the diagram"),
+			label2 = panel.label(w, "  for its values there"), r = r, m = m}
+	local b0 = r.months[m]
+	wrapped(w, "Room " .. num(b0[1], 1) .. " °C RH " .. num(b0[2] / psat(b0[1]) * 100) ..
+			" %, outside " .. num(b0[3], 1) .. " °C RH " .. num(b0[4] / psat(b0[3]) * 100) .. " %")
+	wrapped(w, r.mould_at and "Mould index at timber surfaces: " .. num(r.mould, 1) .. " " ..
+			between(r, r.mould_at) .. " (worst over " .. r.mould_years .. " years; " ..
+			"monthly means understate it)" or "No timber or wood-based interface")
+	wrapped(w, ratio_text(r))
+	log:info(string.format("fp condense: diagram %s month %d %dx%d", r.key, m, DW, DH))
+end
+magic.SubscribeToEvent("MouseMove", function()
+	if not diag then
+		return
+	end
+	-- (gone with the panel's last rebuild: reads as an error)
+	local ok, p, s = pcall(function() return diag.el.screenPosition, diag.el.size end)
+	if not ok then
+		diag = nil
+		return
+	end
+	local mp = magic.input:GetMousePosition()
+	local sc = magic.ui.scale
+	local ux, uy = mp.x / sc, mp.y / sc
+	if s.x <= 0 or ux < p.x or uy < p.y or ux >= p.x + s.x or uy >= p.y + s.y then
+		return
+	end
+	local c = math.floor((ux - p.x) / s.x * DW)
+	local r, m = diag.r, diag.m
+	local k, _, um = column(r, c)
+	local t, pv, ps = values(r, m, c)
+	diag.label:SetText(k == 0 and "Room air" or k > #r.el and "Outside" or
+			r.el[k].name .. ", " .. num(um / 1000) .. " mm")
+	diag.label2:SetText("  " .. num(t, 1) .. " °C, p " .. num(pv) .. " Pa, psat " .. num(ps) ..
+			" Pa, RH " .. num(math.min(100, pv / ps * 100)) .. " %")
+end)
+
+-- **In the type editor**: the type's worst check, how many more, the
+-- diagram
 function E.condense_editor(w, t)
+	diag = nil
 	panel.label(w, "Condensation (ISO 13788, monthly)", HEAD_COL)
 	local x = derive()
 	local list = x.types[t.id]
@@ -680,6 +845,7 @@ function E.condense_editor(w, t)
 	wrapped(w, #list .. (#list == 1 and " check" or " checks") .. " (each room it bounds), " ..
 			bad .. " with a warning; the worst:")
 	lines(w, worst)
+	diagram(w, worst)
 end
 -- **In a wall's panel** in Structure
 function E.condense_wall(w, e)

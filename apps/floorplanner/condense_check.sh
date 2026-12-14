@@ -12,7 +12,8 @@
 # four walls: no condensation, no mould, inner:outer over 5:1. Its copy
 # without the PE and with plasterboard outside: each wall warned, the
 # condensate between the mineral wool and the outer plasterboard, the
-# palette's list (type.png). Slab types: a ceiling to the cold attic of
+# palette's list (type.png), the diagram scrolled to (diagram.png) and a
+# month on (month.png). Slab types: a ceiling to the cold attic of
 # paneling, cellulose between framing and boards on top warns (Main),
 # the same with a PE sheet passes (Extension); the user's main floor over
 # the crawl space checked (Built); a floor on ground not checked
@@ -61,6 +62,14 @@ C
 	ev walls
 	dump
 	printf 'event fp_struct view 2d\nframes 5\nscreenshot %s\n' "$t/type.png"
+	# (the palette scrolled to the diagram: a notch a tenth of it)
+	printf 'mouse_pos 150 400\nframes 2\n'
+	for i in $(seq 30); do printf 'mouse_wheel -1\nframes 1\n'; done
+	# (the pointer over the diagram: its values in the line under it)
+	printf 'frames 3\nmouse_pos 200 470\nframes 3\nscreenshot %s\n' "$t/diagram.png"
+	printf 'click Button "Month ▶"\nwait_log 5000 fp condense: month\nframes 5\nscreenshot %s\n' "$t/month.png"
+	printf 'mouse_pos 150 300\nframes 2\n'
+	for i in $(seq 30); do printf 'mouse_wheel 1\nframes 1\n'; done
 	printf 'click Button "Slab types"\nwait_log 5000 fp structure: tab slabs\nframes 3\n'
 	new "New ceiling type" "new type"
 	ev "layers 0:4:14000:0:0:0 0:0:200000:2:900:48 0:6:25000:0:0:0"
@@ -134,10 +143,15 @@ assert len(floors) == 1 and floors[0]["id"] not in rooms, floors
 assert any(re.match(r"floor %s On ground: not checked" % rooms[2], s) for s in skip), skip
 print("ok: the main floor over the crawl space checked (%s, mould %s); a floor on ground not "
       "checked" % (floors[0]["verdict"], floors[0]["mould"]))
+m = re.findall(r"fp condense: diagram (\S+) month (\d+) (\d+)x(\d+)", log)
+assert m and re.search(r"fp condense: month \d+", log), "the diagram"
+months = [int(x[1]) for x in m]
+assert len(set(months)) >= 2, months
+print("ok: the diagram drawn (%s), the month stepped: %s" % (m[0][0], months))
 sel = re.findall(r"fp_struct: selected ([^\n]*)", log)
 assert sel and sel[-1].strip() == rooms[0], ("the warning's room", sel)
 print("ok: Main's warning clicked: the room selected")
-for p in ("type", "room"):
+for p in ("type", "diagram", "month", "room"):
     assert os.path.getsize("%s/%s.png" % (t, p)) > 1000, p
 PY
-echo "PASS: condensation (ISO 13788 monthly), mould, warnings"
+echo "PASS: condensation (ISO 13788 monthly), mould, warnings, the diagram"
