@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~30 s (2026-12-14)
-# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/conditions.lua apps/floorplanner/main/client_lua/tool_structure.lua apps/floorplanner/test/walltypes_0837.fpplan
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/conditions.lua apps/floorplanner/main/client_lua/tool_structure.lua apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/test/walltypes_0837.fpplan
 # [FP_HVAC_ENVELOPE] Structure's Conditions. A plan saved by 0.8.37
 # (test/walltypes_0837.fpplan) imported: the defaults (Finland zone I,
 # 21 °C, 4 people 375 g/h, 0.5 1/h, q50 4, b 0.9 and 1). A local plan cd
@@ -10,10 +10,11 @@
 # 9.75 l/s shared by area and by volume. Its presets picked: Riga, 2
 # people, the decree's least air exchange, 75 % recovery, q50 0.6; the
 # design temperature typed. The third room's moisture and air flow by its
-# presets, its panel's Conditions unfolded (room.png): the rest of the house's shared over the other two,
-# its vapour excess. The first's 300 g/h: over the house's 255, the
+# presets, its panel's Conditions unfolded (room.png): the rest of the
+# house's shared over the other two, its vapour excess. The first's 300 g/h: over the house's 255, the
 # second's 0 and the amber label. The second at 5 °C with RH kept under
-# 70 %: the guard's temperature (guard.png); the third unheated, the
+# 70 %, that field reached by scrolling the panel (scrolled.png): the
+# guard's temperature (guard.png); the third unheated, the
 # outside's. Every figure recomputed here from the formulas.
 #   apps/floorplanner/conditions_check.sh
 set -u
@@ -89,9 +90,13 @@ C
 	printf 'event fp_cond set 1 hv_moist -1\nwait_log 5000 fp_cond: set\nsync 5000\n'
 	printf 'event fp_cond selroom 2\nframes 5\n'
 	rp fp_room_temp "Garage, frost guard: 5"
-	# (its guard by event: the panel unfolded runs past 720 px, the
-	# client's fit, off in a drive, shrinks the UI for it)
-	printf 'event fp_cond set 2 hv_guard 70\nwait_log 5000 fp_cond: set\nsync 5000\nframes 5\n'
+	# (its guard below the screen's foot: the panel scrolled by the wheel
+	# over its labels, [FP_PROPS_SCROLL])
+	# (a notch a tenth of what it scrolls: ten)
+	printf 'mouse_pos 740 560\nframes 2\n'
+	for i in 1 2 3 4 5 6 7 8 9 10; do printf 'mouse_wheel -1\nframes 2\n'; done
+	printf 'frames 3\nscreenshot %s\n' "$t/scrolled.png"
+	rp fp_room_guard "70 %"
 	printf 'frames 5\nscreenshot %s\n' "$t/guard.png"
 	printf 'event fp_cond selroom 3\nframes 5\n'
 	rp fp_room_temp "Unheated"

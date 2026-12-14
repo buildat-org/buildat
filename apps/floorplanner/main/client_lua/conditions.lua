@@ -421,7 +421,7 @@ function E.cond_room(props, room)
 		send({{op = "set", ent = {id = room.id, ints = ints}}})
 	end
 	-- Folded to a line by default: the room panel is near a 720 px
-	-- screen's height without them
+	-- screen's height without them (opened, it scrolls: [FP_PROPS_SCROLL])
 	local g, open = rx.moisture_gh, S.cond_open
 	panel.keep(function() return panel.button(props, "Conditions: " ..
 			(rx.unheated and "unheated" or num(rx.temp_t) .. " °C") .. ", " ..

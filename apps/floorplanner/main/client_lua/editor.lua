@@ -3933,10 +3933,52 @@ function M.face_trim(w, face, kind, v)
 			default_material()) or 0}
 end
 
+-- **The properties panel scrolls** ([FP_PROPS_SCROLL], user: a room's
+-- panel in Structure ran past a 720 px screen) as the palette's list does
+-- (build_palette): on the desktop what it shows is made in a ScrollView's
+-- column (M.props_view, M.props_list), sized by M.props_fit once made: as
+-- tall as the column, or the room under it to the root's foot, which then
+-- scrolls. Where it was scrolled to is kept over the rebuilds of the same
+-- selection (M.props_scroll for M.props_for), the top for another. In the
+-- touch shell its pane is made as before, the pane scrolling.
+function M.props_fit()
+	local view, list = M.props_view, M.props_list
+	if not (view and props.visible) then
+		return
+	end
+	-- (in the screen's units, as the palette's: the text size put on it
+	-- now, as the frame would)
+	local k = magic.ui_text_scale and panel.share() or 1
+	if magic.ui_text_scale then
+		magic.ui_text_scale(props, k)
+	end
+	local w, ch = list.width, list.height + 4
+	local room = magic.ui.root.height - 8 - view.screenPosition.y -
+			math.max(1, math.floor(6 * k + 0.5))
+	local h = math.min(ch, math.max(100, room))
+	-- (sized from the root: left out of the client's fit, update_ui_fit)
+	props:SetVar("FollowsRoot", "1")
+	view:SetScrollBarsVisible(false, h < ch)
+	view:SetFixedSize(w + 4 + (h < ch and view.verticalScrollBar.width or 0), h)
+	view.contentElement = list
+	list:SetPosition(0, 0)
+	local key = tostring(S.primary) .. " " .. tostring(S.mode) .. " " .. tostring(S.tool)
+	if M.props_for ~= key then
+		M.props_scroll = 0
+	end
+	M.props_for = key
+	view.viewPosition = magic.IntVector2(0, math.max(0, math.min(M.props_scroll or 0,
+			ch - h)))
+end
+
 local function build_props()
 	if props then
+		if M.props_view then
+			M.props_scroll = M.props_view.viewPosition.y
+		end
 		panel.discard(props)
 	end
+	M.props_view = nil
 	props = panel.window(magic.HA_RIGHT, magic.VA_TOP, -8, S.panel_y or 50,
 			false, "props")
 	if panel.folded("props") then
@@ -3951,6 +3993,16 @@ local function build_props()
 	if not S.tool then
 		props.visible = false
 		return
+	end
+	-- [FP_PROPS_SCROLL] the rest in its view's column (M.props_fit)
+	local props = props
+	if not panel.outer[props] then
+		M.props_view = props:CreateChild("ScrollView")
+		M.props_view:SetName("props view")
+		M.props_view:SetStyleAuto()
+		props = M.props_view:CreateChild("UIElement")
+		props:SetLayout(magic.LM_VERTICAL, 4, magic.IntRect(0, 0, 0, 0))
+		M.props_list = props
 	end
 	-- [FP_STRUCT_WALLS] Structure's: the selected walls' structure
 	if S.mode == "structure" and S.tool == "select" and E.struct_props(props, sel) then
@@ -5779,6 +5831,7 @@ refresh_panels = function()
 	-- nothing
 	panel.view_only = not doc.can("edit")
 	build_props()
+	M.props_fit()
 	build_palette()
 	place.build_window()
 	E.elec_window()
@@ -5797,6 +5850,7 @@ function M.refresh_props()
 	local t0 = buildat.get_time_us()
 	panel.view_only = not doc.can("edit")
 	build_props()
+	M.props_fit()
 	panel.view_only = false
 	if M.probe_what then
 		M.probe_add("panels", (buildat.get_time_us() - t0) / 1000)
@@ -7244,19 +7298,23 @@ do
 			-- notch within half a second of one that scrolled it scrolls on:
 			-- a field slid under the still pointer is not edited.
 			local v, now = M.palette_view, buildat.get_time_us()
+			local wv, wy = M.palette_wheel_view, M.palette_wheel_y
+			-- [FP_PROPS_SCROLL] or the properties' view, when over it
+			if M.props_view and panel.over({props}, S.mx / sc, S.my / sc) then
+				v, wv, wy = M.props_view, M.props_wheel_view, M.props_wheel_y
+			end
 			if v and now - (M.palette_wheeled or 0) < 500000 then
 				M.palette_wheeled = now
 				return
 			end
 			local scrolled = v and v.viewPosition.y
-			local was = v and M.palette_wheel_view == v and M.palette_wheel_y or
-					scrolled
+			local was = v and wv == v and wy or scrolled
 			if v then
 				v.viewPosition = magic.IntVector2(0, was)
 			end
 			if not panel.nudge_at({toolbar, props, palette_win, E.pause_win,
 					picker_win}, S.mx / sc, S.my / sc, wheel > 0 and 1 or -1,
-					S.shift) and v and M.palette_view == v then
+					S.shift) and v and (M.palette_view == v or M.props_view == v) then
 				v.viewPosition = magic.IntVector2(0, scrolled)
 				if scrolled ~= was then
 					M.palette_wheeled = now
@@ -9525,6 +9583,9 @@ function M.update(dt)
 	-- M.mouse_wheel)
 	M.palette_wheel_view = M.palette_view
 	M.palette_wheel_y = M.palette_view and M.palette_view.viewPosition.y
+	-- ([FP_PROPS_SCROLL] the properties' the same)
+	M.props_wheel_view = M.props_view
+	M.props_wheel_y = M.props_view and M.props_view.viewPosition.y
 	-- (off under the plans page too: the viewport the whole window)
 	M.sh.tick()
 	M.fe.tick()
