@@ -111,8 +111,8 @@ E.CLIMATES = CLIMATES
 -- **Moisture**, g/h as a daily average, from BS 5250:2011 table D.6's
 -- rates (structure data 4): a person 40 g/h asleep 8 h and 70 seated 8 h
 -- at home, 880 g/day, and a daily 15 min shower 600 g: 1480 g/day; the
--- household's electric cooking 2000, dishwashing 400 and washing clothes
--- 500: 3100 g/day. The house: 3100 + 1480 per person, over 24 h (about
+-- household's electric cooking 2000, dishwashing 400, washing clothes 500
+-- and washing floors 200: 3100 g/day. The house: 3100 + 1480 per person, over 24 h (about
 -- BS 5250 table D.4's medium column: 6 kg/day for 2, 12 for 6)
 local PERSON = 1480 / 24
 local function house_moisture(n)
@@ -176,22 +176,23 @@ end
 -- **The subtraction rule** ([FP_STRUCTURE_Q] H3, H4): the rooms with
 -- their own keep it, the rest of total (less theirs, not below 0) is
 -- shared by weight over the others, evenly where they weigh nothing.
--- items {{own = n or nil, weight = w}}, each given its value; returns the
--- sum of the own, the rest shared and how many share it
+-- items {{own = n or nil, weight = w, out = left out of the sharing}},
+-- each given its value; returns the sum of the own, the rest shared, how
+-- many share it and how many have their own
 local function spread(total, items)
-	local own, wsum, n = 0, 0, 0
+	local own, wsum, n, set_n = 0, 0, 0, 0
 	for _, r in ipairs(items) do
 		if r.own then
-			own = own + r.own
-		else
+			own, set_n = own + r.own, set_n + 1
+		elseif not r.out then
 			wsum, n = wsum + r.weight, n + 1
 		end
 	end
 	local rest = math.max(0, total - own)
 	for _, r in ipairs(items) do
-		r.value = r.own or (wsum > 0 and rest * r.weight / wsum or rest / n)
+		r.value = r.own or r.out and 0 or (wsum > 0 and rest * r.weight / wsum or rest / n)
 	end
-	return own, rest, n
+	return own, rest, n, set_n
 end
 
 -- What the rule did, said ([FP_STRUCTURE_Q] H3's labels): a text and
@@ -238,10 +239,16 @@ function E.cond_derive()
 		local rd = E.room_data[r.id]
 		local a = rd and rd.net / 1e6 or 0
 		local v = a * E.room_ceiling(r) / 1000
-		area, vol = area + a, vol + v
+		-- (an unheated room is outside the house's air: not in its area or
+		-- volume, no share of its flow unless set)
+		local heated = r.ints.hv_heat ~= 2
+		if heated then
+			area, vol = area + a, vol + v
+		end
 		list[#list + 1] = r
 		moist[#list] = {own = r.ints.hv_moist >= 0 and r.ints.hv_moist or nil, weight = a}
-		flow[#list] = {own = r.ints.hv_flow >= 0 and r.ints.hv_flow or nil, weight = v}
+		flow[#list] = {own = r.ints.hv_flow >= 0 and r.ints.hv_flow or nil, weight = v,
+				out = not heated}
 	end
 	local house_flow = st.hv_air / 100 * vol / 3.6
 	local h = {climate = c[1], design_t = st.hv_design_t / 10,
@@ -253,9 +260,9 @@ function E.cond_derive()
 		decree_flow_ls = decree_flow(area, st.hv_people),
 		recovery_pct = st.hv_recovery, q50 = st.hv_q50 / 10,
 		b_crawl = st.hv_b_crawl / 100, b_attic = st.hv_b_attic / 100}
-	h.moisture_own, h.moisture_rest, h.moisture_shared = spread(st.hv_moisture, moist)
-	h.flow_own, h.flow_rest, h.flow_shared = spread(house_flow, flow)
-	h.moisture_set, h.flow_set = #list - h.moisture_shared, #list - h.flow_shared
+	h.moisture_own, h.moisture_rest, h.moisture_shared, h.moisture_set =
+			spread(st.hv_moisture, moist)
+	h.flow_own, h.flow_rest, h.flow_shared, h.flow_set = spread(house_flow, flow)
 	h.moisture_label, h.moisture_over = budget("g/h", "area", st.hv_moisture,
 			h.moisture_own, h.moisture_rest, h.moisture_shared, h.moisture_set)
 	h.flow_label, h.flow_over = budget("l/s", "volume", house_flow, h.flow_own,
@@ -511,7 +518,7 @@ magic.SubscribeToEvent("command_seq:fp_cond", function(_, ev)
 	if a[1] == "dump" then
 		local st, p = E.settings(), {}
 		for k, v in pairs(st) do
-			if k:sub(1, 3) == "hv_" then
+			if type(k) == "string" and k:sub(1, 3) == "hv_" then
 				p[k] = v
 			end
 		end

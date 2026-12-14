@@ -71,6 +71,7 @@ C
 	dump
 	pl(){ pick "$1" "$2"; printf 'wait_log 5000 fp cond: plan %s\nsync 5000\nframes 3\n' "$3"; }
 	pl fp_cond_climate "Riga (design approximate)" "hv_climate 4 hv_design_t -200"
+	dump
 	pl fp_cond_moisture "2 people: 255 g/h" "hv_moisture 255 hv_people 2"
 	pl fp_cond_air "The decree's least*" "hv_air"
 	pl fp_cond_recovery "Modern unit: 75 %" "hv_recovery 75"
@@ -95,6 +96,8 @@ C
 	printf 'event fp_cond selroom 3\nframes 5\n'
 	rp fp_room_temp "Unheated"
 	dump
+	printf 'event fp_cond set 3 hv_flow -1\nwait_log 5000 fp_cond: set\n'
+	dump
 	echo quit
 } > "$t/cmds"
 BUILDAT_FP_NAME=owner timeout 180 "$here/Build/bin/buildat" \
@@ -106,7 +109,7 @@ import math, re, sys
 t = sys.argv[1]
 log = open(t + "/f.log", errors="replace").read()
 dumps = [d.split("fp_cond: end")[0] for d in log.split("command: event fp_cond dump")[1:]]
-assert len(dumps) == 6, len(dumps)
+assert len(dumps) == 8, len(dumps)
 def kv(s):
     a = s.split()
     out = {}
@@ -131,21 +134,28 @@ def tsat(p):
     x = math.log(p / 610.5)
     return 237.3 * x / (17.269 - x) if x >= 0 else 265.5 * x / (21.875 - x)
 AREA, VOL = [12, 9, 6], [31.2, 23.4, 15.6]
-def spread(total, own, w):
+# (an unheated room, in: False, gets no share)
+def spread(total, own, w, inn=(True,) * 3):
     rest = max(0, total - sum(o for o in own if o is not None))
-    ws = sum(x for o, x in zip(own, w) if o is None)
-    return [o if o is not None else rest * x / ws for o, x in zip(own, w)]
-def expect(d, moisture, air, own_m, own_f, temps, tout, rhout, guards):
+    ws = sum(x for o, x, i in zip(own, w, inn) if o is None and i)
+    return [o if o is not None else rest * x / ws if i else 0 for o, x, i in zip(own, w, inn)]
+# heated: the rooms in the house's area and volume (not unheated)
+def expect(d, moisture, air, own_m, own_f, temps, tout, rhout, guards, heated=(True,) * 3):
     p, h, rooms, lm, lf = parse(d)
-    flow = air * sum(VOL) / 3.6
+    flow = air * sum(v for v, i in zip(VOL, heated) if i) / 3.6
     near(h["flow_ls"], flow, "house flow")
+    near(h["decree_flow_ls"], max(18, 0.35 * sum(a for a, i in zip(AREA, heated) if i),
+            6 * p["hv_people"]), "decree's least")
     m = spread(moisture, own_m, AREA)
-    f = spread(flow, own_f, VOL)
+    f = spread(flow, own_f, VOL, heated)
     pout = rhout / 100 * psat(tout)
     for k, r in enumerate(rooms):
         near(r["area_m2"], AREA[k], "area")
         near(r["moisture_gh"], m[k], ("moisture", k))
         near(r["flow_ls"], f[k], ("flow", k))
+        if f[k] == 0:
+            assert "excess_gm3" not in r and "rh" not in r, ("no air flow", k, r)
+            continue
         ex = m[k] / (f[k] * 3.6)
         near(r["excess_gm3"], ex, ("excess", k))
         near(r["temp_t"], temps[k], ("temp", k))
@@ -169,6 +179,12 @@ p, h, rooms, lm, lf = expect(dumps[1], 375, 0.5, [None] * 3, [None] * 3, [21] * 
 assert lm == "375 g/h for the whole plan, shared by area over 3 rooms", lm
 assert re.fullmatch(r"9\.[78] l/s for the whole plan, shared by volume over 3 rooms", lf), lf
 print("ok: three rooms: 375 g/h by area, 9.75 l/s by volume; vapour excess and RH")
+# Riga picked: its design temperature, approximate
+p, h, rooms, lm, lf = parse(dumps[2])
+assert p["hv_climate"] == 4 and p["hv_design_t"] == -200 and h["design_approx"] == "true", \
+        (p, h)
+print("ok: Riga picked: -20 °C, approximate")
+dumps = dumps[:2] + dumps[3:]
 # The presets: Riga, 2 people, the decree's least (18 l/s here), 75 %, q50 0.6
 p, h, rooms, lm, lf = parse(dumps[2])
 air = math.ceil(18 * 3.6 / sum(VOL) * 100) / 100
@@ -196,10 +212,16 @@ assert "fp cond: room" in log
 print("ok: the rooms set over the house's: the rest 0, %s" % lm)
 # The guard, unheated
 p, h, rooms, lm, lf = expect(dumps[5], 255, air, [None, None, 100], [None, None, 10],
-        [21, 5, -3.4], -3.4, 86, [0, 70, 0])
+        [21, 5, -3.4], -3.4, 86, [0, 70, 0], (True, True, False))
 assert rooms[1]["effective_t"] > 5 and rooms[1]["guard_rh"] == 70 and \
         rooms[2]["unheated"] == "true", rooms
 print("ok: 5 °C with RH under 70 %%: kept at %.1f °C; unheated: the outside's -3.4 °C"
       % rooms[1]["effective_t"])
+# Unheated with no flow of its own: outside the house's air
+p, h, rooms, lm, lf = expect(dumps[6], 255, air, [None, None, 100], [None, None, None],
+        [21, 5, -3.4], -3.4, 86, [0, 70, 0], (True, True, False))
+assert rooms[2]["flow_ls"] == 0 and h["volume_m3"] == 54.6, (rooms[2], h)
+print("ok: an unheated room: out of the house's volume and the decree's area, no share of "
+      "its air")
 PY
 echo "PASS: the plan's conditions, presets, the rooms' own, the subtraction rule, the moisture guard, old plans' defaults"
