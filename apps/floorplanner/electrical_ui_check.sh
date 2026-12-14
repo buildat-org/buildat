@@ -106,11 +106,14 @@ C
 	# (500, 2000) at the middle, 3000 mm tall, 0.3 px a mm: SW W's face
 	# (50, 2000) at 665 450, its symbol's middle a unit east at 681; the
 	# west wall at 635 to 665, z 3000 at y 150. SW W's panel is taller than
-	# the window (its signal name rows): the client's fit scales the UI
-	# down for it, as a person's does, its foot then on the screen
+	# the window (its signal name rows): it scrolls ([FP_PROPS_SCROLL]), the
+	# wheel over its labels bringing its foot onto the screen; the client's
+	# fit no longer scales the UI down for it (asserted below)
 	echo "event fp_elec view 500 2000 3000 select"; echo "frames 5"
-	# (the wait first: on slow frames the fit can log before the probe ends)
-	click_at 681 450; echo "wait_log 3000 UI scale fitted"; echo "frames 3"; probe sw_sel
+	click_at 681 450; echo "frames 3"; probe sw_sel
+	echo 'mouse_pos Text "Gang 1*"'; echo "frames 2"
+	for i in $(seq 20); do echo "mouse_wheel -1"; echo "frames 2"; done
+	echo "frames 3"
 	echo 'click Button "Add another like this"'; probe sw_another
 	click_at 655 150; placed "box placed"; probe sw_placed
 	echo "event fp_elec where sw"
@@ -202,6 +205,9 @@ assert keys == ["floorpla: fp elec: box keyed done"] * 4, keys
 # 3D: from the north on the north face, from the south on the south
 side3d = [w for w in where("side3d") if w.startswith("outlet") and w not in two]
 assert side3d == ["outlet box N: at 2000 100, wall 0,0+9000 side 0", "outlet box N: at 4000 0, wall 0,0+9000 side 1"], side3d
+# SW W's panel taller than the window scrolled, not the UI fitted to it
+# ([FP_PROPS_SCROLL])
+assert "UI scale fitted" not in log, re.findall(r"UI scale fitted[^\n]*", log)
 # The tools
 NEW = "new box [2 0 0 1 1]"
 want = {
