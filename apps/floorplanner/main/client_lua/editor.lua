@@ -9679,23 +9679,31 @@ function M.update(dt)
 	-- profile's, its box at the cut, stood out of it in 3D (user,
 	-- 2026-12-05: "extra horizontal rectangles which aren't in the model").
 	-- The pieces (a door's, a window's parts, a skirting) only in 3D, the
-	-- same way ([FP_PIECES_IN_2D])
-	local flat = S.view == "2d"
+	-- same way ([FP_PIECES_IN_2D]). [FP_WALK_ROOF] The roof parts by
+	-- M.roof_shown, the shadow slabs under them when not: a change of it
+	-- sets those alone (walking from 3D rebuilds nothing)
+	local flat, roof = S.view == "2d", M.roof_shown()
 	if place.shown_flat ~= flat then
 		place.shown_flat, place.shown = flat, {}
 	end
+	local roof_new = place.shown_roof ~= roof
+	place.shown_roof = roof
 	place.shown = place.shown or {}
 	for id, parts in pairs(place.parts) do
 		local shown = not S.alone and not (S.hide_above and S.view == "3d" and
 				place.above and place.above[id])
-		if place.shown[id] ~= shown then
+		local all = place.shown[id] ~= shown
+		if all then
 			place.shown[id] = shown
 			-- (counted: the Electrical view's hidden objects are hidden
 			-- again after it, [FP_EL_OBJECTS_HIDDEN])
 			place.shown_n = (place.shown_n or 0) + 1
-			for k, n in pairs(parts) do
+		end
+		for k, n in pairs(parts) do
+			if all or roof_new and (k == "roof" or k == "roofless") then
 				n:SetDeepEnabled(shown and (k ~= "caps" or flat) and
-						(k ~= "pieces" or not flat))
+						(k ~= "pieces" or not flat) and (k ~= "roof" or roof) and
+						(k ~= "roofless" or not roof))
 			end
 		end
 	end

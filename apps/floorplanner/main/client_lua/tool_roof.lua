@@ -46,9 +46,6 @@ end
 -- Whether a room's outline is under a part of the layout being built (by
 -- a point inside it), for rebuild.lua's shadow slab
 function M.roof_covers(pts)
-	if S.mode ~= "exterior" then
-		return false
-	end
 	local x, z = middle(pts)
 	for _, r in ipairs(E.of_type("roof")) do
 		if inside(r.ints, x, z) then
@@ -678,7 +675,10 @@ end
 -- <name> top <x> <y> <z> rise <mm>" (the top's highest vertex, rounded
 -- to mm; how far its edge strips rise above its top surface, at most)
 -- eave_built <mm> solid_y0 <the walker's box's foot> infill_y0 <the
--- infill's lowest point, -1 none>", then "slabs <the rooms' shadow slabs built>".
+-- infill's lowest point, -1 none>", then "slabs <the rooms' shadow slabs built>
+-- ceiling <mm> roof <enabled>/<nodes> roofless <enabled>/<nodes> gen
+-- <rebuilds>" ([FP_WALK_ROOF]: the current layout's roof part's nodes and
+-- the shadow slabs under it, as drawn).
 -- "event fp_roof view <x> <z> <span>": the plan view there.
 magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 	local doc = E.doc
@@ -969,8 +969,17 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 	for k, o in ipairs(out) do
 		out[k] = o[2]
 	end
+	local function on(n)
+		local k = 0
+		for i = 0, n and n:GetNumChildren() - 1 or -1 do
+			k = k + (n:GetChild(i).enabled and 1 or 0)
+		end
+		return k .. "/" .. (n and n:GetNumChildren() or 0)
+	end
+	local parts = E.place.parts[S.layout] or {}
 	log:info("fp_roof: " .. table.concat(out, "; ") .. " slabs " .. M.shadow_slabs ..
-			" ceiling " .. settings().ceiling)
+			" ceiling " .. settings().ceiling .. " roof " .. on(parts.roof) ..
+			" roofless " .. on(parts.roofless) .. " gen " .. M.build_gen)
 end)
 end
 -- vim: set noet ts=4 sw=4:

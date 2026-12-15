@@ -2028,6 +2028,10 @@ local function build_layout(seen_voxels, wells)
 		-- [FP_PIECES_IN_2D] Pieces 3D's only from the frame they are made in,
 		-- as cap() has the caps (the per-frame pass comes before a rebuild)
 		node.enabled = parent ~= P.pieces or S.view ~= "2d"
+		-- [FP_WALK_ROOF] the roof's and what stands for it, the same way
+		if parent == P.roof or parent == P.roofless then
+			node.enabled = (parent == P.roof) == M.roof_shown()
+		end
 		E.built[#E.built + 1] = node
 		M.own_node(node)
 		local g = {node = node, parent = parent}
@@ -2357,12 +2361,15 @@ local function build_layout(seen_voxels, wells)
 			end
 			M.slab_offs[id] = offs
 			local slab_pts = geom.inset(r.pts, offs)
-			-- (none under a roof part, [FP_ROOF_PARTS]: it stood through a
-			-- slope near the eaves, a dark line on it; the part shades the
-			-- seam instead, a flat one too, its slab on the walls' tops)
-			if #slab_pts >= 3 and not M.roof_covers(r.pts) then
-				M.shadow_slabs = M.shadow_slabs + 1
-				local sg = geometry(P.overhead)
+			-- (none under a roof part shown, [FP_ROOF_PARTS]: it stood
+			-- through a slope near the eaves, a dark line on it; the part
+			-- shades the seam instead, a flat one too, its slab on the
+			-- walls' tops. [FP_WALK_ROOF] So one under a part is in
+			-- P.roofless, drawn while the roof is not)
+			local covered = M.roof_covers(r.pts)
+			if #slab_pts >= 3 then
+				M.shadow_slabs = M.shadow_slabs + (covered and 0 or 1)
+				local sg = geometry(covered and P.roofless or P.overhead)
 				local c0 = room_ceiling(e)
 				local labels = {}
 				for i = 1, #slab_pts do
@@ -2671,9 +2678,9 @@ local function build_layout(seen_voxels, wells)
 	-- built of it, for a check: {n = faces by part, the top's highest
 	-- point, the infill's entry, the eaves' height, the faces}
 	M.tri_occ = 0
-	-- (Exterior's only: Floor and Electrical draw none, nor walk them)
-	for _, e in ipairs(S.mode == "exterior" and of_type("roof") or {}) do
-		local g = geometry(P.walls)
+	-- [FP_WALK_ROOF] In every mode, in P.roof: shown by M.roof_shown
+	for _, e in ipairs(of_type("roof")) do
+		local g = geometry(P.roof)
 		local ctx = E.roof_context(e.ints, facade)
 		local info = {n = {}, gable_mat = ctx.mat, eave = ctx.eave,
 				faces = E.roof_faces(e.ints, ctx)}
@@ -2789,6 +2796,13 @@ local function build_skirts()
 	end
 end
 
+-- [FP_WALK_ROOF] Whether the roof parts are drawn (place.parts' roof, the
+-- shadow slabs under them in roofless when not): Exterior's in every view,
+-- the other modes' while walking, not from above in 3D nor in the plan view
+function M.roof_shown()
+	return S.mode == "exterior" or S.view == "walk"
+end
+
 -- The layouts' own inst_data and where each is, for the walker's voxels:
 -- {{insts, rel}, ...}
 place.layers = {}
@@ -2805,7 +2819,8 @@ rebuild = function()
 		n:Remove()
 	end
 	E.built, E.ebox_nodes = {}, {}
-	-- (M.shadow_slabs: the rooms' shadow slabs built, for a check)
+	-- (M.shadow_slabs: the rooms' shadow slabs built under no roof part,
+	-- for a check)
 	M.wall_faces, M.slab_offs, M.roofs, M.shadow_slabs = {}, {}, {}, 0
 	-- [FP_LAMP_ROOMS] The farthest a lamp entry's light reaches (mm), nil
 	-- with no lamps lit (unlit, the plan view): no masks then
@@ -2853,6 +2868,7 @@ rebuild = function()
 			parts = {}
 			for k, n in pairs({walls = walls_node, caps = caps_node,
 					overhead = overhead_node, pieces = pieces_node,
+					roof = walls_node, roofless = overhead_node,
 					images = images_node, lamps = lamps_node}) do
 				parts[k] = n:CreateChild("layout")
 			end
