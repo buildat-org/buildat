@@ -2697,9 +2697,12 @@ local function build_layout(seen_voxels, wells)
 	-- built of it, for a check: {n = faces by part, the top's highest
 	-- point, the infill's entry, the eaves' height, the faces}
 	M.tri_occ = 0
-	-- [FP_WALK_ROOF] In every mode, in P.roof: shown by M.roof_shown
+	-- [FP_WALK_ROOF] In every mode, in P.roof: shown by M.roof_shown; no
+	-- mesh in the plan view outside Exterior (never drawn there, and a drag
+	-- rebuilds each frame), its info and walker's box all the same
+	local mesh = S.view ~= "2d" or S.mode == "exterior"
 	for _, e in ipairs(of_type("roof")) do
-		local g = geometry(P.roof)
+		local g = mesh and geometry(P.roof)
 		local ctx = E.roof_context(e.ints, facade)
 		local info = {n = {}, gable_mat = ctx.mat, eave = ctx.eave,
 				faces = E.roof_faces(e.ints, ctx)}
@@ -2719,18 +2722,25 @@ local function build_layout(seen_voxels, wells)
 				end
 			end
 			local n = V3(f.n[1], f.n[2], f.n[3])
-			tri(g, p[1], p[2], p[3], n, col)
-			if p[4] then
-				tri(g, p[1], p[3], p[4], n, col)
+			if g then
+				tri(g, p[1], p[2], p[3], n, col)
+				if p[4] then
+					tri(g, p[1], p[3], p[4], n, col)
+				end
 			end
 			info.n[f.part] = (info.n[f.part] or 0) + 1
 		end
-		commit(g, lit_material)
+		if g then
+			commit(g, lit_material)
+		end
 		M.roofs[e.id] = info
-		-- What the walker bumps into: the rectangle from the eaves up
+		-- What the walker bumps into: the rectangle from the eaves up, or
+		-- from the highest ceiling under it when that is higher (an attic's
+		-- knee wall under low eaves: the box from them pushed the walker
+		-- out of the attic)
 		-- simplified: a box to the ridge's top: walked under, not into the
-		-- attic, nor on the slope or the overhang; per-slope prisms when
-		-- someone walks up there
+		-- roof's space, nor on the slope or the overhang; per-slope prisms
+		-- when someone walks up there
 		local y1, i = -math.huge, e.ints
 		for _, f in ipairs(info.faces) do
 			for _, q in ipairs(f.pts) do
@@ -2740,7 +2750,7 @@ local function build_layout(seen_voxels, wells)
 		-- (the walls' outer faces' rectangle, [FP_ROOF_WALL_FACE])
 		local x0, z0, x1, z1 = E.roof_outer(i, ctx)
 		info.solid = {pts = {{x0, z0}, {x1, z0}, {x1, z1}, {x0, z1}},
-				y0 = ctx.eave, y1 = y1}
+				y0 = math.max(ctx.eave, ctx.ceil), y1 = y1}
 		E.solids[#E.solids + 1] = info.solid
 	end
 	M.tri_occ, M.tri_occ_fn = 0, occ_fn
