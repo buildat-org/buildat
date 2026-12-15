@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~30 s (2026-12-15)
-# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/framing.lua apps/floorplanner/main/client_lua/tool_structure.lua apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/overlay.lua apps/floorplanner/test/walltypes_0837.fpplan
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/framing.lua apps/floorplanner/main/client_lua/elec_runs3d.lua apps/floorplanner/main/client_lua/tool_structure.lua apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/overlay.lua apps/floorplanner/test/walltypes_0837.fpplan
 # [FP_FRAMING_VIEW] The walls' framing. A plan saved by 0.8.37
 # (test/walltypes_0837.fpplan, before the framing's fields) imported: its
 # typed walls' fields 0, their studs laid out. Beside it (event fp_framing
@@ -19,7 +19,10 @@
 # under it, none along z; none of an unchecked box. Structure's plan view
 # draws the studs and joists (struct2d.png); Electrical's with its View
 # panel's Framing on only, the flush boxes' install outlines too
-# (elec2d.png). The panels: the south wall's (wallpanel.png), the room's
+# (elec2d.png). In 3D Electrical's Show: the framing (made only when shown,
+# a cuboid a member, again after an edit; framing3d.png), the finished
+# install (all back), the runs and framing (no rebuild); Structure's
+# Framing in 3D toggle (struct3d_off.png, struct3d.png); Floor all back. The panels: the south wall's (wallpanel.png), the room's
 # (roompanel.png), a flush box's (boxpanel.png). (KEEP_TMP=1 keeps the
 # shots.)
 #   apps/floorplanner/framing_check.sh
@@ -103,6 +106,30 @@ C
 	probe e_on
 	echo "screenshot $t/elec2d.png"
 	printf 'event fp_framing select clear ebox\nframes 5\nscreenshot %s\n' "$t/boxpanel.png"
+	# 3D: Electrical's Show: the framing (set in the plan view: none made)
+	p3() { echo "event fp_framing probe3d $1"; echo "event fp_runs3d probe $1"; }
+	view() { echo "event fp_elec viewset $1 $2"; echo "wait_log 5000 fp elec: viewset $1 $2"
+		echo "sync 5000"; echo "frames 5"; }
+	echo "event fp_struct view 2d $((X + 2400)) 1500 4500"; echo "frames 3"
+	view el_show 2
+	p3 flat
+	echo "event fp_elec cam3d $((X + 6300)) 5000 -1500 -45 35"; echo "frames 5"
+	p3 f3d
+	echo "screenshot $t/framing3d.png"
+	set_ south frame_off 0
+	p3 edit3d
+	view el_show 0
+	p3 fin
+	view el_show 3
+	p3 both
+	echo "event fp_runs3d mode structure"; echo "frames 5"
+	p3 s_off
+	echo "screenshot $t/struct3d_off.png"
+	printf 'click Text "Framing in 3D (see-through walls)"\nwait_log 5000 fp framing: st_framing 1\nsync 5000\nframes 5\n'
+	p3 s_on
+	echo "screenshot $t/struct3d.png"
+	echo "event fp_runs3d mode floor"; echo "frames 5"
+	p3 floor
 	echo quit
 } > "$t/cmds"
 BUILDAT_FP_NAME=owner timeout 240 "$here/Build/bin/buildat" \
@@ -188,11 +215,40 @@ want(p["mode"] == "structure" and p["on"] and p["studs"] > 20 and p["joists"] ==
 want(e0["mode"] == "electrical" and not e0["on"], "electrical off %s" % e0)
 want(e1["on"] and e1["studs"] == P["unchecked"]["studs"] and e1["joists"] == 8 and e1["boxes"] == 4,
     "electrical on %s" % e1)
+# 3D: made only when shown, a cuboid a member, again after an edit; the
+# finished install all back, the runs and framing with no rebuild;
+# Structure's toggle; Floor all back
+Q, R = {}, {}
+for m in re.finditer(r"fp framing probe3d (\w+): mode (\w+) view (\w+) el_show (\d) st_framing (\d), "
+        r"builds (\d+), cuboids (\d+) of (\d+) members, nodes (\d+) on", log):
+    Q[m.group(1)] = dict(mode=m.group(2), view=m.group(3), builds=int(m.group(6)),
+        cuboids=int(m.group(7)), members=int(m.group(8)), on=int(m.group(9)))
+for m in re.finditer(r"fp runs3d probe (\w+): on (\w+) show (\d+) view (\w+), builds (\d+), .*?"
+        r"see-through (\d+), palette (\d+), objects (\d+)/(\d+) on", log):
+    R[m.group(1)] = dict(on=m.group(2) == "true", builds=int(m.group(5)), see=int(m.group(6)))
+for k in ("flat", "f3d", "edit3d", "fin", "both", "s_off", "s_on", "floor"):
+    if k not in Q or k not in R:
+        bad.append("no 3d probe " + k)
+if not bad:
+    want(Q["flat"]["builds"] == 0 and Q["flat"]["on"] == 0, "3d flat %s" % Q["flat"])
+    q = Q["f3d"]
+    want(q["view"] == "3d" and q["builds"] == 1 and q["cuboids"] == q["members"] > 60 and q["on"] >= 1,
+        "3d framing %s" % q)
+    want(R["f3d"]["on"] and R["f3d"]["see"] > 0 and R["f3d"]["builds"] == 0, "3d see-through %s" % R["f3d"])
+    want(Q["edit3d"]["builds"] == 2 and Q["edit3d"]["cuboids"] == Q["edit3d"]["members"], "3d edit %s" % Q["edit3d"])
+    want(Q["fin"]["on"] == 0 and not R["fin"]["on"] and R["fin"]["see"] == 0, "3d finished %s %s" % (Q["fin"], R["fin"]))
+    want(Q["both"]["on"] >= 1 and Q["both"]["builds"] == 2 and R["both"]["see"] > 0 and R["both"]["builds"] == 1,
+        "3d both %s %s" % (Q["both"], R["both"]))
+    want(Q["s_off"]["mode"] == "structure" and Q["s_off"]["on"] == 0 and R["s_off"]["see"] == 0,
+        "structure off %s %s" % (Q["s_off"], R["s_off"]))
+    want(Q["s_on"]["on"] >= 1 and Q["s_on"]["builds"] == 2 and R["s_on"]["see"] > 0, "structure on %s %s" % (Q["s_on"], R["s_on"]))
+    want(Q["floor"]["on"] == 0 and R["floor"]["see"] == 0, "floor %s %s" % (Q["floor"], R["floor"]))
 if bad:
     print("\n".join(bad)); sys.exit(1)
 print("ok: the framing", P["s2d"], P["e_on"])
 PY
-echo "PASS: the framing: studs from either end and offset, either side of a window and none in it, double framing staggered, none in brick; boxes on a stud, too deep and on a joist warned; drawn in Structure's and Electrical's plan views"
+echo "PASS: the framing: studs from either end and offset, either side of a window and none in it, double framing staggered, none in brick; boxes on a stud, too deep and on a joist warned; drawn in Structure's and Electrical's plan views; in 3D only when shown, a cuboid a member"
 if [ -n "${KEEP_TMP:-}" ]; then
 	echo "shots: $t/struct2d.png $t/elec2d.png $t/wallpanel.png $t/roompanel.png $t/boxpanel.png"
+	echo "  $t/framing3d.png $t/struct3d_off.png $t/struct3d.png"
 fi

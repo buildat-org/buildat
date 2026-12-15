@@ -3,7 +3,8 @@
 -- Copyright 2026 Perttu Ahola <celeron55@gmail.com>
 --
 -- [FP_ELEC_RUNS_3D] **The runs in 3D** (Electrical's View panel's "Show:
--- the runs", main.cpp's el_show 1), in 3D and walking: each run a white
+-- the runs", main.cpp's el_show 1; [FP_FRAMING_VIEW] its see-through
+-- view the framing's too, framing.lua), in 3D and walking: each run a white
 -- tube along its route (electrical.lua's run_path and ROUTES), its bends
 -- radiused; the walls, floors and ceilings (windows with them)
 -- semi-transparent, the objects (not stairs; a lamp's light kept),
@@ -398,12 +399,20 @@ function E.runs3d_switch_only(changed, deleted)
 	for k in pairs(was) do
 		diff[#diff + 1] = R3.set_copy[k] == nil and k or nil
 	end
-	return #diff == 1 and diff[1] == "el_show"
+	return #diff == 1 and (diff[1] == "el_show" or diff[1] == "st_framing")
 end
 
--- Whether the runs are shown: Electrical's, in 3D or walking
+-- Whether the runs are shown: Electrical's, in 3D or walking; the
+-- see-through view (its walls, its hidden objects) with them, or with
+-- [FP_FRAMING_VIEW] the framing (el_show 2, 3; Structure's st_framing,
+-- framing.lua)
 function E.runs3d_on()
-	return S.electrical and S.view ~= "2d" and E.settings().el_show == 1 or false
+	local st = E.settings()
+	return S.view ~= "2d" and (S.electrical and st.el_show ~= 0 or
+			S.mode == "structure" and st.st_framing == 1) or false
+end
+local function tubes_on()
+	return S.electrical and S.view ~= "2d" and E.settings().el_show % 2 == 1
 end
 
 -- Each frame (elec_overlay): made when stale and shown, the walls swapped,
@@ -414,10 +423,10 @@ function E.runs3d_frame()
 	if not R3.set_copy and E.doc then
 		copy_set()
 	end
-	local on = E.runs3d_on()
+	local on, tubes = E.runs3d_on(), tubes_on()
 	if on then
 		local key = M.build_gen .. ":" .. tostring(S.layout)
-		if key ~= R3.key then
+		if tubes and key ~= R3.key then
 			R3.key = key
 			build()
 		end
@@ -468,8 +477,10 @@ function E.runs3d_frame()
 		log:info("fp runs3d: the finished install")
 	end
 	for id, n in pairs(R3.nodes) do
-		n.enabled = on and place.shown[id] ~= false
+		n.enabled = tubes and place.shown[id] ~= false
 	end
+	-- [FP_FRAMING_VIEW] (framing.lua)
+	E.framing3d(on and (not S.electrical or E.settings().el_show >= 2))
 end
 
 -- For a check: "event fp_runs3d probe <tag>": whether shown, the builds,

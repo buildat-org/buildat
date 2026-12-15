@@ -3080,7 +3080,9 @@ function E.elec_view_panel(w)
 			(many or st.el_circuit == c.id + 1000) and c.id + 1000 or c.ints.number}
 	end
 	-- [FP_ELEC_RUNS_3D] (3D and walking's, elec_runs3d.lua)
-	steps("Show", {{"the finished install", 0}, {"the runs", 1}}, "el_show", "")
+	-- ([FP_FRAMING_VIEW] the framing, framing.lua)
+	steps("Show", {{"the finished install", 0}, {"the runs", 1}, {"the framing", 2},
+			{"the runs and framing", 3}}, "el_show", "")
 	steps("Circuits", cs, "el_circuit", "")
 	steps("Symbol unit", SYM_STEPS, "el_sym", " mm")
 	steps("Text", TEXT_STEPS, "el_text", " mm")

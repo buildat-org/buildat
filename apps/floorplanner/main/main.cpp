@@ -416,11 +416,16 @@ static const sv_<TypeSchema> SCHEMA = {
 		// hidden (existing boxes and fully existing runs)
 		{"el_exist", 0, 2, 1},
 		// [FP_ELEC_RUNS_3D] What 3D and walking show: 0 the finished
-		// install, 1 the runs (tubes, the walls see-through, no objects)
-		{"el_show", 0, 1, 0},
+		// install, 1 the runs (tubes, the walls see-through, no objects);
+		// [FP_FRAMING_VIEW] 2 the framing (studs, joists), 3 the runs and
+		// the framing
+		{"el_show", 0, 3, 0},
 		// [FP_FRAMING_VIEW] The Electrical plan view's wall framing (studs,
 		// joists, the flush boxes' install outlines): 1 shown
 		{"el_framing", 0, 1, 0},
+		// And Structure's 3D and walking: 1 the framing, the walls
+		// see-through, no objects
+		{"st_framing", 0, 1, 0},
 		// [FP_HVAC_ENVELOPE] The operating conditions (Structure's
 		// Conditions, conditions.lua): the climate (CLIMATES there, 0-3
 		// Finnish zones I-IV, 4 Riga, 5 Warsaw, 6 Budapest, 7 Athens), the

@@ -865,6 +865,8 @@ function E.struct_palette(win)
 	local tabs = panel.tabs(w, {{"Quantities", "quantities"}, {"Energy", "energy"}},
 			S.stab, pick)
 	E.energy_view(view and tabs or panel.row(w))
+	-- [FP_FRAMING_VIEW] the framing in 3D (framing.lua)
+	E.framing_toggle(w)
 	-- [FP_HVAC_ENVELOPE] the plan's conditions (conditions.lua)
 	if S.stab == "conditions" then
 		E.cond_palette(w)

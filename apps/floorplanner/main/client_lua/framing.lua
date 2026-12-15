@@ -20,7 +20,9 @@
 -- drawn in Structure's plan view and in Electrical's with its View
 -- panel's Framing on (E.framing_2d, the flush boxes' install outlines
 -- too); the panels' fields (E.framing_props, E.framing_room,
--- E.framing_box). "event fp_framing ..." for a check.
+-- E.framing_box); in 3D and walking by Electrical's Show or Structure's
+-- toggle (E.framing3d, E.framing_toggle). "event fp_framing ..." for a
+-- check.
 return function(E)
 local S, M, magic, geom, scene, log, W = E.S, E.M, E.magic, E.geom, E.scene, E.log, E.W
 local el, panel = E.electrical, E.panel
@@ -565,6 +567,130 @@ function E.framing_box(props, b)
 	panel.label(props, "0 the default, 70 70 47)")
 end
 
+-- **The framing in 3D** (Electrical's View panel's Show: the framing, or
+-- the runs and framing, main.cpp's el_show 2 and 3; Structure's View
+-- panel's Framing, st_framing): every layout's members (studs, plates,
+-- headers, sills, battens, joists) as cuboids in the wood material kind's
+-- look (the palette's wood preview row), lit as the scene, one drawable a
+-- layout; with elec_runs3d.lua's see-through walls and hidden objects.
+-- Made only in a frame that shows it, again after a change to the plan
+-- when shown next (E.framing3d, elec_runs3d.lua's each frame)
+local root3d = scene:CreateChild("Framing3D")
+local F3 = {nodes = {}, builds = 0, cuboids = 0}
+local function cuboid(list, pts, y0, y1, r, row)
+	local c = {}
+	for k, p in ipairs(pts) do
+		for j, y in ipairs({y0, y1}) do
+			local x, yy, z = E.place.point(r, p[1], y, p[2])
+			c[(j - 1) * 4 + k] = {x, yy, z}
+		end
+	end
+	local mid = {0, 0, 0}
+	for _, p in ipairs(c) do
+		for i = 1, 3 do
+			mid[i] = mid[i] + p[i] / 8
+		end
+	end
+	-- (bottom, top, then the four sides)
+	for _, f in ipairs({{1, 2, 3, 4}, {5, 6, 7, 8}, {1, 2, 6, 5}, {2, 3, 7, 6},
+			{3, 4, 8, 7}, {4, 1, 5, 8}}) do
+		local q = {c[f[1]], c[f[2]], c[f[3]], c[f[4]]}
+		local n = {0, 0, 0}
+		for i = 1, 3 do
+			n[i] = (q[1][i] + q[2][i] + q[3][i] + q[4][i]) / 4 - mid[i]
+		end
+		local l = math.sqrt(n[1] * n[1] + n[2] * n[2] + n[3] * n[3])
+		if l > 0 then
+			n = {n[1] / l, n[2] / l, n[3] / l}
+			-- (front faces clockwise as seen: cross(b - a, c - a) towards
+			-- the viewer, editor.lua's tri())
+			local function tri(a, b, cc)
+				local ux, uy, uz = b[1] - a[1], b[2] - a[2], b[3] - a[3]
+				local vx, vy, vz = cc[1] - a[1], cc[2] - a[2], cc[3] - a[3]
+				if (uy * vz - uz * vy) * n[1] + (uz * vx - ux * vz) * n[2] +
+						(ux * vy - uy * vx) * n[3] < 0 then
+					b, cc = cc, b
+				end
+				for _, p in ipairs({a, b, cc}) do
+					local k = #list
+					list[k + 1], list[k + 2], list[k + 3] = W(p[1]), W(p[2]), W(p[3])
+					list[k + 4], list[k + 5], list[k + 6] = n[1], n[2], n[3]
+					list[k + 7], list[k + 8], list[k + 9], list[k + 10] = 1, 1, 1, 1
+					list[k + 11], list[k + 12] = row, 0
+				end
+			end
+			tri(q[1], q[2], q[3])
+			tri(q[1], q[3], q[4])
+		end
+	end
+end
+local function build3d()
+	local t0 = buildat.get_time_us()
+	for _, n in pairs(F3.nodes) do
+		n:Remove()
+	end
+	F3.nodes, F3.cuboids = {}, 0
+	local cur = E.place.current()
+	-- (the wood kind's preview row: editor.lua's palette_texture())
+	local row = 2 + 1
+	for _, l in ipairs(doc().of_type("layout")) do
+		local fr, list = E.framing(l.id), {}
+		local r = E.place.rel(l.ints, cur)
+		for _, wl in pairs(fr.walls) do
+			for _, m in ipairs(wl.members) do
+				cuboid(list, corners(wl.f, m), m.y0, m.y1, r, row)
+				F3.cuboids = F3.cuboids + 1
+			end
+		end
+		for _, m in ipairs(fr.joists) do
+			cuboid(list, {{m.x0, m.z0}, {m.x1, m.z0}, {m.x1, m.z1}, {m.x0, m.z1}}, m.y0, m.y1,
+					r, row)
+			F3.cuboids = F3.cuboids + 1
+		end
+		if #list > 0 then
+			local node = root3d:CreateChild("layout")
+			buildat.set_triangle_geometry(node, list)
+			node:GetComponent("CustomGeometry"):SetMaterial(0, E.lit_material)
+			F3.nodes[l.id] = node
+		end
+	end
+	F3.builds = F3.builds + 1
+	log:info(string.format("fp framing: 3d %d cuboids in %.1f ms (build %d)", F3.cuboids,
+			(buildat.get_time_us() - t0) / 1000, F3.builds))
+end
+function E.framing3d(show)
+	if show then
+		doc()
+		local key = gen .. ":" .. tostring(S.layout)
+		if key ~= F3.key then
+			F3.key = key
+			build3d()
+		end
+	end
+	for id, n in pairs(F3.nodes) do
+		n.enabled = show and E.place.shown[id] ~= false
+	end
+end
+
+-- Structure's palette's toggle: the framing in 3D and walking (the
+-- plan's, a viewer's own as Electrical's View panel's)
+function E.framing_toggle(w)
+	local v = 1 - E.settings().st_framing
+	panel.check(w, "Framing in 3D (see-through walls)", v == 0, function()
+		if doc().can("edit") then
+			E.send({{op = "set", ent = {id = doc().settings().id, ints = {st_framing = v}}}})
+		else
+			local t = {st_framing = v}
+			for k, x in pairs(S.view_set) do
+				t[k] = k == "st_framing" and v or x
+			end
+			S.view_set, S.dirty = t, true
+			E.refresh_panels()
+		end
+		log:info("fp framing: st_framing " .. v)
+	end)
+end
+
 -- For a check: "event fp_framing <cmd>": "fixture" (a framed wall
 -- type with a 50 mm service layer inside, a double framed one, a brick
 -- one, a 4800 x 3000 room of them, a window in its south wall, a ceiling
@@ -573,7 +699,8 @@ end
 -- logged "fp framing: fixture <err>" and their names), "set <name> <field> <value>" (an int of one of them), "probe
 -- <tag>" (each named wall's (another typed one's of the floor by its id)
 -- rows and studs' middles, the joists' middles from the room's edge, the
--- warnings, the plan view's counts)
+-- warnings, the plan view's counts), "probe3d <tag>" (whether shown, the
+-- builds, the cuboids made and the layouts' members, the nodes on)
 local F = {}
 magic.SubscribeToEvent("command_seq:fp_framing", function(_, ev)
 	local a = {}
@@ -647,6 +774,21 @@ magic.SubscribeToEvent("command_seq:fp_framing", function(_, ev)
 		-- "select <name> <kind>": one of them selected (its panel)
 		S.sel, S.sel_face, S.primary = {[F[a[2]]] = a[3]}, {}, F[a[2]]
 		E.refresh_panels()
+	elseif a[1] == "probe3d" then
+		local members, on = 0, 0
+		for _, l in ipairs(d.of_type("layout")) do
+			local fr = E.framing(l.id)
+			for _, wl in pairs(fr.walls) do
+				members = members + #wl.members
+			end
+			members = members + #fr.joists
+		end
+		for _, n in pairs(F3.nodes) do
+			on = on + (n.enabled and 1 or 0)
+		end
+		log:info(string.format("fp framing probe3d %s: mode %s view %s el_show %d st_framing %d, " ..
+				"builds %d, cuboids %d of %d members, nodes %d on", a[2] or "", S.mode, S.view,
+				E.settings().el_show, E.settings().st_framing, F3.builds, F3.cuboids, members, on))
 	elseif a[1] == "probe" then
 		local tag = a[2] or ""
 		local names, named = {}, {}
