@@ -112,6 +112,8 @@ local function derived()
 	end
 	-- [FP_ENERGY] the energy results and the condensation checks
 	out.energy, out.condensation = E.energy_json()
+	-- [FP_STRUCT_MCP] the Quantities tab's, each wall type's Rw, each wall's
+	out.quantities = E.qty_json()
 	return network.write_json(out)
 end
 
@@ -195,9 +197,15 @@ local function view(q)
 		over[k] = v
 	end
 	E.settings_over = over
-	if (q.electrical == true) ~= (S.electrical == true) then
-		E.elec_toggle()
+	-- The mode: Electrical, Structure ([FP_STRUCT_MCP], its Colour by) or
+	-- Floor
+	local mode = q.electrical == true and "electrical" or q.structure == true and
+			"structure" or "floor"
+	if S.mode ~= mode then
+		E.set_mode(mode)
 	end
+	local cb = type(q.colour_by) == "string" and q.colour_by or "none"
+	S.colour_by, S.colour_slab = cb:match("^%S+"), cb:match(" (%S+)$") or "floor"
 	local x0, z0, x1, z1 = extent()
 	local cx, cz = x0 and (x0 + x1) / 2 or 0, z0 and (z0 + z1) / 2 or 0
 	local size = x0 and math.max(x1 - x0, (z1 - z0) * w / h, 2000) or 10000

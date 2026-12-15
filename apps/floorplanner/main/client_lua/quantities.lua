@@ -8,7 +8,8 @@
 -- (E.qty_derive), a line clicked selecting what it comes from, exported as
 -- CSV; a wall type's rough airborne Rw (E.struct_sound) in its editor and
 -- a wall's panel in Structure. The layers and their data are
--- tool_structure.lua's (E.struct_x).
+-- tool_structure.lua's (E.struct_x). [FP_STRUCT_MCP] A wall's own materials
+-- at the end of its panel (E.qty_wall), the MCP's quantities (E.qty_json).
 return function(E)
 local S, magic, panel, log, geom = E.S, E.magic, E.panel, E.log, E.geom
 local send, refresh_panels = E.send, E.refresh_panels
@@ -231,8 +232,9 @@ end
 -- opening, a row each (double framing two), top and bottom plates the
 -- length twice a row; no headers, blocking or corner studs. Joists and
 -- log beams: across the room's shorter side at c/c along the longer
--- (simplified: its bounding box's sides, as drawn).
-function E.qty_derive()
+-- (simplified: its bounding box's sides, as drawn). only: that wall's
+-- alone ([FP_STRUCT_MCP]: its panel's and the MCP's per-wall listing)
+function E.qty_derive(only)
 	local d = E.doc
 	local lines, out = {}, {lines = {}, walls_untyped = {}, rooms_untyped = {}}
 	local function add(key, name, class, src, f)
@@ -313,7 +315,9 @@ function E.qty_derive()
 	for _, e in ipairs(d.of_type("wall")) do
 		local t = E.struct_of(e)
 		local na, nb = d.ents[e.ints.a], d.ents[e.ints.b]
-		if not t then
+		if only and e.id ~= only then
+			-- (not this one)
+		elseif not t then
 			out.walls_untyped[#out.walls_untyped + 1] = e.id
 		elseif na and nb then
 			local y0, y1 = E.wall_span(e.ints)
@@ -363,7 +367,7 @@ function E.qty_derive()
 	for id, r in pairs(E.room_data) do
 		rd[id] = r
 	end
-	for _, r in ipairs(d.of_type("room")) do
+	for _, r in ipairs(only and {} or d.of_type("room")) do
 		local data = rd[r.id]
 		local untyped = false
 		for _, which in ipairs({"floor", "ceiling"}) do
@@ -449,10 +453,10 @@ local function set_of(ids)
 	return s
 end
 
--- The listing saved as CSV, as Electrical's (tool_electrical.lua's
+-- The listing's rows, as Electrical's (tool_electrical.lua's
 -- E.elec_export): a row a quantity
-local function export(q, w)
-	local d, rows = E.doc, {}
+local function rows_of(q, w)
+	local rows = {}
 	for _, l in ipairs(q.lines) do
 		for _, a in ipairs(amounts(l, w)) do
 			rows[#rows + 1] = {kind = "Structure", item = l.name, qty = a[1], unit = a[2],
@@ -460,6 +464,11 @@ local function export(q, w)
 					"waste " .. num(w * 100) .. " %"}
 		end
 	end
+	return rows
+end
+-- The listing saved as CSV
+local function export(q, w)
+	local d, rows = E.doc, rows_of(q, w)
 	local name = (d.plan_name ~= "" and d.plan_name or "plan") .. "-quantities.csv"
 	local path, why = buildat.save_file(name, E.electrical.listing_csv(rows))
 	log:info("fp qty: listing " .. (path and "exported to " .. path or
@@ -523,13 +532,57 @@ function E.qty_palette(w)
 	end
 end
 
+-- [FP_STRUCT_MCP] **A wall's materials** at the end of Structure's wall
+-- panel: a line a material, counted for that wall alone, with the waste;
+-- nothing for a wall without a structure (logged "fp_qty: panel <wall>
+-- <name>: <amounts>" after "event fp_qty logsound")
+function E.qty_wall(w, e)
+	if not E.struct_of(e) then
+		return
+	end
+	local waste = E.settings().qt_waste / 100
+	panel.label(w, "Materials (waste " .. num(waste * 100) .. " %)", magic.Color(1, 0.75, 0.3))
+	for _, l in ipairs(E.qty_derive(e.id).lines) do
+		local name, am = line_text(l, waste)
+		panel.label(w, "  " .. name .. ": " .. am)
+		if log_sound then
+			log:info("fp_qty: panel " .. e.id .. " " .. name .. ": " .. am)
+		end
+	end
+end
+
+-- [FP_STRUCT_MCP] The MCP's get_derived quantities: the Quantities tab's
+-- rows and CSV, each wall type's Rw, each typed wall's own rows
+function E.qty_json()
+	local st = E.settings()
+	local q, waste = E.qty_derive(), st.qt_waste / 100
+	local rows = rows_of(q, waste)
+	local out = {waste_pct = st.qt_waste, listing = rows,
+		listing_csv = E.electrical.listing_csv(rows), walls_untyped = q.walls_untyped,
+		rooms_untyped = q.rooms_untyped, wall_types = {}, walls = {}}
+	for _, t in ipairs(X.types(10)) do
+		local rw, how = wall_rw(t)
+		out.wall_types[#out.wall_types + 1] = {id = t.id, name = X.type_name(t),
+			rw_db = rw, rw_how = how}
+	end
+	for _, e in ipairs(E.doc.of_type("wall")) do
+		local t = E.struct_of(e)
+		if t then
+			out.walls[#out.walls + 1] = {id = e.id, type = t.id,
+				listing = rows_of(E.qty_derive(e.id), waste)}
+		end
+	end
+	return out
+end
+
 -- For a check: "event fp_qty walltype <name> <core> <core_w> <cc>
 -- <stud_w> <stud_h> <insul> [<side:kind:um:insul:cc:h> ...]" and "slab
 -- <name> <beyond> [<kind:um:insul:cc:h> ...]" make a type (names _ for
 -- spaces), logged "fp_qty: type <name> <id or error>"; "walls <name>
 -- <ids...>" gives walls that wall type; "room <id or name> <floor> <ceiling>" a
 -- room its slab types by name ("-" none); "pick <name>" the wall type in
--- the palette; "logsound": E.struct_sound's shown from then on logged;
+-- the palette; "logsound": E.struct_sound's shown and E.qty_wall's lines
+-- from then on logged;
 -- "dump": the waste "fp_qty: waste <pct>", each line "fp_qty: line <name> | <class> | <amounts> | walls <ids> | rooms <ids>",
 -- "fp_qty: untyped walls <n> rooms <n>", each wall type's "fp_qty: rw
 -- <name> <dB> | <how>", two plain leaves' "fp_qty: leaf <what> <dB>", the

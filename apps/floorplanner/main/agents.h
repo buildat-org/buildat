@@ -525,7 +525,14 @@
 				"parts_wk, counted}], types: [{id, u, upper_r, lower_r, "
 				"reference}]}, condensation: [{kind, id (a wall or room), "
 				"type, room, verdict (none, dries, accumulates), max_g_m2, "
-				"mould_index}]}; electrical.warnings has the walls' too, "
+				"mould_index}], quantities: {the Structure Quantities tab's: "
+				"waste_pct, listing ([{kind, item, qty, unit, notes}], waste "
+				"included but on the framing), listing_csv (the CSV its Export "
+				"CSV saves), walls_untyped and rooms_untyped (ids), wall_types: "
+				"[{id, name, rw_db (a rough airborne Rw, Sharp's method, no "
+				"flanking), rw_how (how it was taken: the leaves, the cavity, "
+				"the studs)}], walls: [{id (a wall with a structure), type, "
+				"listing (that wall's alone, as listing)}]}; electrical.warnings has the walls' too, "
 				"kind wall_surface (a face's material not the type's surface "
 				"there).",
 				R"({"type": "object", "properties": {"plan": {"type": "string"}},
@@ -536,7 +543,13 @@
 				"first call after a while starts it, 5 to 20 s, and may answer "
 				"\"call again\"). view \"2d\": the plan view centred at cx, cz "
 				"(mm) showing span mm from top to bottom (default: the whole "
-				"floor; x grows to the right, z up the picture), electrical true for the Electrical view's layer, and "
+				"floor; x grows to the right, z up the picture), electrical true for the Electrical view's layer, "
+				"structure true for the Structure view (drawn as Floor's) with "
+				"colour_by its Colour by: \"none\", \"u floor\", \"u ceiling\" "
+				"(the walls and the rooms' floors or ceilings by their U against "
+				"the reference: green at it, red at 3x), \"mould floor\", "
+				"\"mould ceiling\" (by the worst mould index: green under 1, "
+				"red at 3; undefined grey), and "
 				"settings to override the View panel's for this picture: el_sym "
 				"(symbol size in plan mm, 0 auto), el_text (label text mm), "
 				"el_objects (0 normal, 1 dim, 2 faint, 3 hidden), el_walls (0-2), "
@@ -560,6 +573,8 @@
 				"w": {"type": "integer"}, "h": {"type": "integer"},
 				"cx": {"type": "number"}, "cz": {"type": "number"},
 				"span": {"type": "number"}, "electrical": {"type": "boolean"},
+				"structure": {"type": "boolean"}, "colour_by": {"enum": ["none",
+				"u floor", "u ceiling", "mould floor", "mould ceiling"]},
 				"settings": {"type": "object"},
 				"pos": {"type": "array", "items": {"type": "number"}},
 				"look_at": {"type": "array", "items": {"type": "number"}},
@@ -873,6 +888,13 @@
 			if(v != "2d" && v != "3d")
 				return fail("view: \"2d\" or \"3d\"");
 			q.set("view", v);
+			// [FP_STRUCT_MCP] Structure's Colour by, as its dropdown's
+			const ss_ cb = json::jstr(args, "colour_by", "none");
+			if(cb != "none" && cb != "u floor" && cb != "u ceiling" &&
+					cb != "mould floor" && cb != "mould ceiling")
+				return fail("colour_by: \"none\", \"u floor\", \"u ceiling\", "
+						"\"mould floor\" or \"mould ceiling\"");
+			q.set("colour_by", cb);
 			const json::Value &st = args.get("settings");
 			json::Value set = json::object(), none = json::object();
 			if(!st.is_undefined() && !st.is_object())

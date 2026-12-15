@@ -24,7 +24,9 @@
 # plasterboard leaf 24-31 dB, 150 mm concrete 47-58, the single stud wall
 # 33-45, the double stud wall 52-68 and 10 over it, the tied cavity wall
 # no lower than the solid one; its text shown in the type's editor
-# (rw.png, the palette scrolled down) and the wall's panel (wall.png).
+# (rw.png, the palette scrolled down) and the wall's panel (wall.png);
+# [FP_STRUCT_MCP] that panel ends with the wall's own materials
+# (wallmat.png), as recomputed for it alone at 20 % waste.
 #   apps/floorplanner/quantities_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -116,6 +118,9 @@ C
 	printf 'event fp_struct select WALL1\nframes 5\nmouse_pos 1000 450\nframes 2\n'
 	for i in 1 2 3 4 5; do printf 'mouse_wheel -1\nframes 1\n'; done
 	printf 'frames 3\nscreenshot %s\n' "$t/wall.png"
+	# (its materials at the end)
+	for i in $(seq 40); do printf 'mouse_wheel -1\nframes 1\n'; done
+	printf 'frames 3\nscreenshot %s\n' "$t/wallmat.png"
 	echo quit
 } > "$t/cmds.in"
 # The walls' and rooms' ids are the fixture's: the drive is fed as the log
@@ -204,7 +209,7 @@ SLABS = {"mf": slab("5:200000:0:800:150 6:25000:0:0:0 7:300:0:0:0 0:150000:7:120
 ROOMS = [(rooms[0], 4, 3, "mf", "mc"), (rooms[1], 3, 3, "ef", "ec"), (rooms[2], 2, 3, "bf", "ec")]
 def mmtext(v):
     return ("%g" % v)
-def expect(waste):
+def expect(waste, only=None):
     e = {}
     def add(name, cls, src, **q):
         x = e.setdefault(name, {"cls": cls, "w": set(), "r": set()})
@@ -237,6 +242,8 @@ def expect(waste):
             add("%s %s mm" % (name, mmtext(th)), "sheet" if s else "area", src, a=area,
                 **({"sheet": s} if s else {}))
     for wid, L, doors in WALLS:
+        if only and wid != only:
+            continue
         area = L * H - doors * DOOR
         n = lambda cc: math.ceil(L * 1000 / cc - 1e-6) + 1 + 2 * doors
         for l in SINGLE:
@@ -245,7 +252,7 @@ def expect(waste):
         add("Plates 48 x 148", "plates", ("w", wid), m=2 * L)
         a = area * (148 - 148 * 48 / 600) / 148
         add("Mineral wool 148 mm", "batt", ("w", wid), a=a, v=a * 0.148)
-    for rid, a, b, fl, ce in ROOMS:
+    for rid, a, b, fl, ce in ([] if only else ROOMS):
         short, long_ = min(a, b), max(a, b)
         n = lambda cc: math.ceil(long_ * 1000 / cc - 1e-6) + 1
         for s in (fl, ce):
@@ -314,6 +321,17 @@ assert 24 <= pb <= 31 and 47 <= conc <= 58, leaf
 assert "fp_qty: shown editor Airborne sound: Rw about %d dB" % rw["Single"][0] in log and \
         "fp_qty: shown panel Airborne sound: Rw about %d dB" % rw["Single"][0] in log, "Rw not shown"
 print("ok: the Rw text shown in the type's editor and the wall's panel")
+# [FP_STRUCT_MCP] the wall's panel ends with its own materials at 20 %
+got = {}
+for wid, name, am in re.findall(r"fp_qty: panel (\d+) (.*?): ([^\n]*)", log):
+    assert wid == walls[0], ("another wall's panel", wid)
+    got[name] = [(float(q), u) for q, u in re.findall(r"([\d.]+) ([^,]+)", am)]
+want = expect(0.20, walls[0])
+compare(dict((k, (want[k][0], v, want[k][2], want[k][3])) for k, v in got.items()), want,
+        "the wall's panel")
+print("ok: the wall's panel lists its %d materials, counted for it alone: e.g. %s" % (
+    len(got), "; ".join("%s %s" % (k, ", ".join("%g %s" % x for x in got[k]))
+    for k in ("Plasterboard 13 mm", "Studs 48 x 148, c/c 600"))))
 assert rw["Cavity"][0] >= rw["Solid"][0] and "tied" in rw["Cavity"][1], (rw["Cavity"], rw["Solid"])
 print("ok: a tied cavity wall %d dB, its solid equivalent %d" % (rw["Cavity"][0], rw["Solid"][0]))
 s, dbl = rw["Single"], rw["Double"]
