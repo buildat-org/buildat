@@ -10,7 +10,9 @@
 -- extra framing layer's (kind 0) studs in their place across the wall;
 -- from the wall's chosen end (its frame_end, frame_off; the second row's
 -- frame_off2), an end stud at each of the core's ends as the wall's
--- outline has them at its joins, a stud either side of each opening, a
+-- outline has them at its joins, moved by its end insets (frame_inset_a,
+-- frame_inset_b; [FP_FRAMING_ENDS]), a double framing's the core's whole
+-- width, a stud either side of each opening, a
 -- header over it and a sill under a window, none in it. A room's ceiling
 -- type's framing layer's joists (its joist_dir, joist_off). Brick and log
 -- cores have none, nor a wall with no type.
@@ -155,11 +157,28 @@ local function wall_layout(e, t, f, outline, hosted, y0, y1)
 	end
 	local opens = hosted[e.id] or {}
 	local ms, grid = out.members, nil
-	for ri, r in ipairs(rows) do
-		local p0, p1 = span_at(outline, f, r.c0 + 0.5)
-		local q0, q1 = span_at(outline, f, r.c1 - 0.5)
+	-- [FP_FRAMING_ENDS] The core's rows from where both its faces are in
+	-- the outline (a mitred join's inner end), moved in by the wall's end
+	-- insets (negative: out past it); double framing's end studs the
+	-- core's whole width, both rows ending on them
+	local kc0, kc1 = math.min(k0, k1), math.max(k0, k1)
+	local double = i.core <= 1 and i.stud_w < i.core_w
+	local function span(c0, c1)
+		local p0, p1 = span_at(outline, f, c0 + 0.5)
+		local q0, q1 = span_at(outline, f, c1 - 0.5)
 		if p0 and q0 then
-			local a0, a1, sw = math.max(p0, q0), math.min(p1, q1), r.sw
+			return math.max(p0, q0), math.min(p1, q1)
+		end
+	end
+	local ce0, ce1 = span(kc0, kc1)
+	out.core_len = ce0 and ce1 - ce0
+	for ri, r in ipairs(rows) do
+		local a0, a1 = span(r.c0, r.c1)
+		if r.plates then
+			a0, a1 = ce0 and ce0 + e.ints.frame_inset_a, ce0 and ce1 - e.ints.frame_inset_b
+		end
+		if a0 then
+			local sw = r.sw
 			local pl = r.plates and i.stud_h or 0
 			local sy0, sy1 = y0 + pl, y1 - pl
 			local kind = r.plates and "stud" or "batten"
@@ -189,9 +208,21 @@ local function wall_layout(e, t, f, outline, hosted, y0, y1)
 				add("plate", from, a1, y0, sy0)
 				add("plate", a0, a1, sy1, y1)
 			end
-			fix(a0, math.min(a0 + sw, a1))
+			local ends = {{a0, math.min(a0 + sw, a1)}}
 			if a1 - a0 > sw + 0.5 then
-				fix(math.max(a1 - sw, a0), a1)
+				ends[2] = {math.max(a1 - sw, a0), a1}
+			end
+			for _, x in ipairs(ends) do
+				if not (double and r.plates) then
+					fix(x[1], x[2])
+				elseif x[2] - x[1] > 0.5 then
+					-- (made with the first row, row 0: neither row's)
+					fixed[#fixed + 1] = x
+					if not r.second then
+						ms[#ms + 1] = {k = kind, a0 = x[1], a1 = x[2], c0 = kc0, c1 = kc1,
+							y0 = sy0, y1 = sy1, row = 0}
+					end
+				end
 			end
 			for _, o in ipairs(opens) do
 				if over(o[1], o[2], a0, a1) then
@@ -582,6 +613,21 @@ function E.framing_props(props, e, t)
 		int(props, e.id, "Row B offset mm", "frame_off2", e.ints.frame_off2)
 		panel.label(props, "(0: half the c/c, staggered; the c/c: in line)")
 	end
+	-- [FP_FRAMING_ENDS] (the two leave the core two studs long at least)
+	if t.ints.core <= 1 and wl.core_len then
+		for _, x in ipairs({{"A", "frame_inset_a", "frame_inset_b"},
+				{"B", "frame_inset_b", "frame_inset_a"}}) do
+			panel.field(props, "Framing end " .. x[1] .. " inset mm", e.ints[x[2]], function(s)
+				local v = tonumber(s)
+				if v and v == v then
+					v = math.min(v, wl.core_len - e.ints[x[3]] - 2 * t.ints.stud_h)
+					v = math.floor(math.max(-10000, math.min(10000, v)) + 0.5)
+					E.send({{op = "set", ent = {id = e.id, ints = {[x[2]] = v}}}})
+				end
+			end)
+		end
+		panel.label(props, "(in from the drawn end; negative: out past it)")
+	end
 end
 function E.framing_room(props, room)
 	local t = E.struct_x.slab_of(room, "ceiling")
@@ -854,6 +900,13 @@ magic.SubscribeToEvent("command_seq:fp_framing", function(_, ev)
 		E.send({{op = "set", ent = {id = F.slab, lists = {layers = l}}}}, function(err)
 			log:info("fp framing: logbeams " .. err)
 		end)
+	elseif a[1] == "split" then
+		-- "split <name>": a node put into its wall's middle (tool_structure.lua's)
+		local id = F[a[2]]
+		local wd, w = E.wall_data[id], d.ents[id].ints
+		log:info("fp framing: split " .. tostring(M.insert_node((wd.ax + wd.bx) / 2,
+				(wd.az + wd.bz) / 2, {edge = {wall = id, u = w.a, v = w.b},
+				t = geom.len(wd.bx - wd.ax, wd.bz - wd.az) / 2})))
 	elseif a[1] == "select" then
 		-- "select <name> <kind>": one of them selected (its panel)
 		S.sel, S.sel_face, S.primary = {[F[a[2]]] = a[3]}, {}, F[a[2]]
@@ -908,10 +961,19 @@ magic.SubscribeToEvent("command_seq:fp_framing", function(_, ev)
 					kt[#kt + 1] = k .. "=" .. v
 				end
 				table.sort(kt)
-				log:info(string.format("fp framing wall %s %s: frame %d %d %d depth %s %s " ..
+				log:info(string.format("fp framing wall %s %s: frame %d %d %d %d %d depth %s %s " ..
 						"members %s rows %s", tag, name, e.ints.frame_end, e.ints.frame_off,
-						e.ints.frame_off2, tostring(wl and wl.depth[0]), tostring(wl and wl.depth[1]),
+						e.ints.frame_off2, e.ints.frame_inset_a, e.ints.frame_inset_b,
+						tostring(wl and wl.depth[0]), tostring(wl and wl.depth[1]),
 						table.concat(kt, " "), table.concat(rows, " ")))
+				-- ([FP_FRAMING_ENDS] the full-width end studs: middle along, across)
+				local ends = {}
+				for _, m in ipairs(wl and wl.members or {}) do
+					if m.row == 0 then
+						ends[#ends + 1] = string.format("%.0f@%.0f/%.0f", (m.a0 + m.a1) / 2, m.c0, m.c1)
+					end
+				end
+				log:info(string.format("fp framing ends %s %s: %s", tag, name, table.concat(ends, " ")))
 			end
 		end
 		local r = d.ents[F.room or 0]

@@ -46,7 +46,8 @@
 # colour_by "u floor" not as the plain one; refused: colour_by "x", 5,
 # without structure or in 3d; structure "yes"; electrical and structure.
 # [FP_FRAMING_VIEW] also: a wall's frame_end, frame_off, frame_off2 set
-# and read back, frame_end 2 refused.
+# and read back, frame_end 2 refused. [FP_FRAMING_ENDS] also its
+# frame_inset_a, frame_inset_b (one negative) set and read back.
 #   apps/floorplanner/mcp_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -482,9 +483,11 @@ sw, sw2, wt = d["ids"]["-5"], d["ids"]["-6"], d["ids"]["-10"]
 # [FP_FRAMING_VIEW] a wall's studs' end and offsets set, read back; out of
 # range refused
 call("edit", {"plan": "p1", "ops": [{"op": "set", "ent": {"id": sw, "ints": {
-    "frame_end": 1, "frame_off": 150, "frame_off2": 600}}}]})
+    "frame_end": 1, "frame_off": 150, "frame_off2": 600, "frame_inset_a": 120,
+    "frame_inset_b": -80}}}]})
 fi = [e for e in plan(ids=[sw])["entities"] if e["id"] == sw][0]["ints"]
-assert (fi["frame_end"], fi["frame_off"], fi["frame_off2"]) == (1, 150, 600), fi
+assert (fi["frame_end"], fi["frame_off"], fi["frame_off2"], fi["frame_inset_a"],
+    fi["frame_inset_b"]) == (1, 150, 600, 120, -80), fi
 call("edit", {"plan": "p1", "ops": [{"op": "set", "ent": {"id": sw, "ints": {"frame_end": 2}}}]},
     error=True)
 ok("a wall's framing fields set and read back, frame_end 2 refused")

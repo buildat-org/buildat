@@ -1871,7 +1871,8 @@ do
 				mat_mould_left = w.mat_mould_left, mat_mould_right = w.mat_mould_right,
 				structure = w.structure, structure_flip = w.structure_flip,
 				-- ([FP_FRAMING_VIEW] framing.lua)
-				frame_end = w.frame_end, frame_off = w.frame_off, frame_off2 = w.frame_off2}
+				frame_end = w.frame_end, frame_off = w.frame_off, frame_off2 = w.frame_off2,
+				frame_inset_a = w.frame_inset_a, frame_inset_b = w.frame_inset_b}
 	end
 
 	-- The ops that give a point a node: an existing one, a new one on an edge,
@@ -1898,9 +1899,10 @@ do
 			b.split[e.wall] = true
 			-- The wall keeps a->node and a copy of it takes node->b
 			local w = doc.ents[e.wall].ints
-			add_op(b, "set", {id = e.wall, ints = {b = ph}})
+			-- ([FP_FRAMING_ENDS] the new inner ends no inset)
+			add_op(b, "set", {id = e.wall, ints = {b = ph, frame_inset_b = 0}})
 			local f = wall_fields(w)
-			f.a, f.b = ph, w.b
+			f.a, f.b, f.frame_inset_a = ph, w.b, 0
 			local half = doc.placeholder()
 			add_op(b, "create", {id = half, type = "wall", ints = f})
 			-- What is in the wall past the split goes with the second half

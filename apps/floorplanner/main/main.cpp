@@ -540,6 +540,11 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"frame_end", 0, 1, 0},
 		{"frame_off", -10000, 10000, 0},
 		{"frame_off2", -10000, 10000, 0},
+		// [FP_FRAMING_ENDS] The framing's ends moved in from the drawn ends
+		// a and b, mm (negative: out past them); the core's end studs,
+		// plates and the c/c grid's start with them
+		{"frame_inset_a", -10000, 10000, 0},
+		{"frame_inset_b", -10000, 10000, 0},
 	}, {}, {}},
 	{"room", {
 		{"mat_floor", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
