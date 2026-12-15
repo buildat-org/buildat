@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~30 s (2026-11-30)
-# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/electrical.lua apps/floorplanner/main/client_lua/tool_electrical.lua
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/electrical.lua apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/overlay.lua
 # [FP_ELEC_CRAWL] Boxes off the walls in the attic and in the crawl space
 # (fp_elec crawlcase: a lamp fed through the ceiling box Attic, an outlet
 # fed through the ceiling junction Crawl by the floor's cavity, one
@@ -13,6 +13,10 @@
 # mm under the floor. A junction box put in the crawl space by the Box
 # tool's Off a wall. The server refuses the attic for a wall box. Shots of
 # Attic's panel and of the Box tool's (KEEP_TMP=1 keeps them).
+# [FP_ELEC_PICK_3D] Then Select's clicks in 3D and walking take a wall
+# box and a ceiling box by their cuboids (O1 the guide's first); one
+# beside them the wall or nothing, as before; O1 from behind its wall
+# the wall. Shots pick3d.png and pickwalk.png with O1 selected.
 #   apps/floorplanner/electrical_crawl_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -80,8 +84,31 @@ mouse_up left
 wait_log 5000 fp elec: box placed
 sync 5000
 event fp_elec crawl placed
-quit
+event fp_elec view 3000 2000 3000 select
+frames 3
 C
+	# [FP_ELEC_PICK_3D] Select's clicks in 3D: O1 (on the wall x = 6000's
+	# west face, 300 up) straight ahead, its guide first; the wall 500 mm
+	# beside it; Lamp (the ceiling box at 4000, 2000) 45 degrees up; the
+	# ceiling 600 mm beside it; O1 from behind its wall. Then walking:
+	# facing O1, the pointer on it and 300 px right of it; under Lamp
+	at() { # <tag> [x]: a click at the window's middle (or x), what it took
+		echo "mouse_pos ${2:-800} 450"; echo "frames 3"
+		[ "$1" = 3d_o1 ] && echo "event fp_elec hover 3d_o1"
+		echo "mouse_click left"; echo "frames 3"
+		echo "event fp_elec sel $1"; echo "event fp_sel_dump"
+	}
+	echo "event fp_elec cam3d 4000 300 2000 90 0"; at 3d_o1
+	echo "frames 5"; echo "screenshot $t/pick3d.png"
+	echo "event fp_elec cam3d 4000 300 2500 90 0"; at 3d_beside
+	echo "event fp_elec cam3d 4000 1600 1000 0 -45"; at 3d_lamp
+	echo "event fp_elec cam3d 4600 1600 1000 0 -45"; at 3d_ceil
+	echo "event fp_elec cam3d 8000 300 2000 -90 0"; at 3d_behind
+	echo "event fp_elec lightface O1 1"; at walk_o1
+	echo "frames 5"; echo "screenshot $t/pickwalk.png"
+	at walk_beside 1100
+	echo "event fp_elec lightface Lamp 1"; at walk_lamp
+	echo "quit"
 } > "$t/cmds"
 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=crawl timeout 240 "$here/Build/bin/buildat" \
 	-o launch_ui=launch_menu -w 1600x900 -u 1 -l 3 -o sound_mute=1 \
@@ -145,5 +172,26 @@ m = re.search(r"fp elec: boxset O1 place 1([^\n]*)", log)
 assert m and "off the walls" in m.group(1), m and m.group(1)
 print("runs to the attic and the crawl space measured to them; To buy follows; a wall box refused")
 PY
-echo "PASS: boxes in the attic and the crawl space: run lengths, To buy, 3D heights, Attic's role and place by its panel, the server's refusal on a wall"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/panel.png $t/tool.png"; fi
+python3 -I - "$t/f.log" <<'PY' || fail "the 3D and walking picks ($t/f.log)"
+import sys, re
+log = open(sys.argv[1], errors="replace").read()
+bad = [m.group(0)[:200] for m in re.finditer(r".*(stack traceback|attempt to |Lua error|\.lua:\d+:).*", log)]
+sel = re.findall(r"fp elec sel ((?:3d|walk)_\w+):([^\n]*)\n(?:.*\n)*?.*fp_sel: ([^\n]*)", log)
+got = {k: (box.strip(), dump) for k, box, dump in sel}
+wall = r"wall 6000,0 to 6000,\d+ "
+for k, box, wall_too in (("3d_o1", "O1 height 300", False), ("3d_beside", "none", True),
+		("3d_lamp", "Lamp height 0", False), ("3d_ceil", "none", False),
+		("3d_behind", "none", True), ("walk_o1", "O1 height 300", False),
+		("walk_beside", "none", True), ("walk_lamp", "Lamp height 0", False)):
+	g = got.get(k)
+	if not g or g[0] != box or bool(re.match(wall, g[1])) != wall_too:
+		bad.append("%s: %s, not %s%s" % (k, g, box, " and the wall" if wall_too else ""))
+if not re.search(r"fp elec hover 3d_o1: hl \[ebox O1 hover\]", log):
+	bad.append("hover: %s" % re.findall(r"fp elec hover 3d_o1: [^\n]*", log))
+if bad:
+	print("\n".join(bad))
+	sys.exit(1)
+print("ok: boxes picked in 3D and walking")
+PY
+echo "PASS: boxes in the attic and the crawl space: run lengths, To buy, 3D heights, Attic's role and place by its panel, the server's refusal on a wall; boxes picked in 3D and walking"
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/panel.png $t/tool.png $t/pick3d.png $t/pickwalk.png"; fi

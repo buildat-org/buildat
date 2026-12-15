@@ -5979,12 +5979,13 @@ do
 
 	-- [FP_TOUCH_SELECT] Whether a drag on t (a press target) is the one on
 	-- nothing, the view's: viewing, anything; in Electrical, the building's
-	-- parts (its boxes and runs move)
+	-- parts (its boxes and runs move; a box not in 3D, [FP_ELEC_PICK_3D]:
+	-- its drag is the plan view's)
 	M.FIXED_IN_ELEC = {room = true, wall = true, node = true, instance = true,
 		image = true, roof = true}
 	function M.fixed(t)
 		return not doc.can("edit") or (S.electrical or S.mode == "structure") and
-				M.FIXED_IN_ELEC[t.kind]
+				(M.FIXED_IN_ELEC[t.kind] or t.kind == "ebox" and S.view ~= "2d")
 	end
 
 	press_target = function()
@@ -7715,7 +7716,7 @@ do
 		local s = pick_surface(true)
 		if S.view ~= "2d" then
 			local o, d = cursor_ray()
-			local sw, gang = E.switch_at_ray(o, d, s and s.t)
+			local sw, gang = E.box_at_ray(o, d, s and s.t, E.electrical.ROLE.switch)
 			if sw then
 				return sw, "gang" .. gang
 			end
@@ -8723,7 +8724,7 @@ do
 				elseif S.sel[t.id] or S.nodes[t.id] then
 					g.left = (S.sel[t.id] and panel.folded("props") and
 							"its properties" or "keep " .. name .. " selected") ..
-							(edit and not t.label and "; drag: move the selection" or "")
+							(edit and not (t.label or M.fixed(t)) and "; drag: move the selection" or "")
 				else
 					g.left = "select " .. name .. (t.kind == "wall" and t.side and
 							(" by its " .. (t.side == "core" and "top and ends" or
@@ -8995,9 +8996,8 @@ do
 		end
 	end
 
-	-- An instance's box as its 12 edges
-	local function inst_box(id, col)
-		local it = E.inst_data[id]
+	-- An instance's box (inst_data's) as its 12 edges
+	local function inst_box(it, col)
 		local function corner(sx, sy, sz)
 			local x, y, z = geom.rot(sx * it.hx, sy * it.hy, sz * it.hz, it.pitch,
 					it.yaw, it.roll)
@@ -9067,14 +9067,21 @@ do
 				if plan then
 					outline(E.inst_data[h.id].foot, col)
 				else
-					inst_box(h.id, col)
+					inst_box(E.inst_data[h.id], col)
+				end
+			elseif h.kind == "ebox" and not plan then
+				-- [FP_ELEC_PICK_3D] A box's cuboid (the plan view's ring is
+				-- tool_electrical.lua's)
+				local it = E.ebox_solid(doc.ents[h.id])
+				if it then
+					inst_box(it, col)
 				end
 			elseif h.kind == "leaves" and E.inst_data[h.id] then
 				-- Each leaf's box, where it has swung to; a door with none
 				-- (an opening) has its own box
 				local leaves = E.inst_data[h.id].leaves or {}
 				if #leaves == 0 then
-					inst_box(h.id, col)
+					inst_box(E.inst_data[h.id], col)
 				end
 				for _, lf in ipairs(leaves) do
 					local function V(i)

@@ -1054,8 +1054,16 @@ end
 -- What a click of Select takes in the Electrical view: the selected run's
 -- handle, a box, else a run
 function E.elec_target()
-	if not S.electrical or S.view ~= "2d" then
+	if not S.electrical then
 		return nil
+	elseif S.view ~= "2d" then
+		-- [FP_ELEC_PICK_3D] In 3D and walking, the box whose cuboid the
+		-- pointer's ray meets first, unless what Select picks is nearer
+		-- (not dragged there: editor.lua's M.fixed)
+		local o, d = E.cursor_ray()
+		local b, _, t = E.box_at_ray(o, d)
+		local s = b and pick_surface(nil, M.sel_accept)
+		return b and not (s and s.t < t) and {kind = "ebox", id = b} or nil
 	end
 	local x, z = cursor_floor()
 	local h = handle_at(x, z)
@@ -1070,27 +1078,36 @@ function E.elec_target()
 	return r and {kind = "erun", id = r} or x and E.elec_label_at(x, z)
 end
 
--- [FP_LIGHTS_ELEC] **A light switch in 3D and walking**, as its cuboid is
--- drawn: the switch box the ray (o, d in world metres) meets first,
--- nearer than t when given, and its gang: of two, the half the ray meets,
--- 1 the left one seen from the front
-function E.switch_at_ray(o, d, t)
+-- [FP_LIGHTS_ELEC] [FP_ELEC_PICK_3D] **A box in 3D and walking**, its
+-- cuboid as rebuild.lua draws it, in inst_data's form (mm, degrees): b's
+-- when it is a box of the view's layout, else nil
+function E.ebox_solid(b, ceil)
+	if b and b.type == "ebox" and b.ints.layout == S.view_layout then
+		local s = el.box_solid(doc().ents, b, geom, ceil or el.ceilings(doc().ents))
+		return {x = s.x, y = s.y, z = s.z, hx = s.hx, hy = s.hy, hz = s.hz,
+				yaw = s.yaw, pitch = 0, roll = 0}
+	end
+end
+
+-- The box (of role, when given) the ray (o, d in world metres) meets
+-- first, nearer than t when given; its gang: of two, the half the ray
+-- meets, 1 the left one seen from the front; and how far along d
+function E.box_at_ray(o, d, t, role)
 	local best, gang, ceil
 	for _, b in ipairs(doc().of_type("ebox")) do
-		if b.ints.role == R.switch and b.ints.layout == S.view_layout then
+		if not role or b.ints.role == role then
 			ceil = ceil or el.ceilings(doc().ents)
-			local s = el.box_solid(doc().ents, b, geom, ceil)
-			local bt = M.ray_instance_box({x = s.x, y = s.y, z = s.z, hx = s.hx,
-					hy = s.hy, hz = s.hz, yaw = s.yaw, pitch = 0, roll = 0}, o, d)
+			local s = E.ebox_solid(b, ceil)
+			local bt = s and M.ray_instance_box(s, o, d)
 			if bt and (not t or bt < t) then
 				-- Its right: the side of (d.z, -d.x)
 				local hx, hz = o.x + d.x * bt - W(s.x), o.z + d.z * bt - W(s.z)
 				t, best = bt, b.id
-				gang = b.ints.gangs > 1 and hx * d.z - hz * d.x > 0 and 2 or 1
+				gang = (b.ints.gangs or 1) > 1 and hx * d.z - hz * d.x > 0 and 2 or 1
 			end
 		end
 	end
-	return best, gang
+	return best, gang, t
 end
 
 local function select(kind, id)
