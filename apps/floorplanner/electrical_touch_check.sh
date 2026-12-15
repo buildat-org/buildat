@@ -65,13 +65,19 @@ frames 5
 event fp_elec pickrun SW3 Lamp
 frames 10
 C
+	# (and 150 px more: N under the run's texts, wrapped in the pane since
+	# [FP_TOUCH_PROPS_WIDE])
 	drag 1
+	echo "finger_down 1 60 740"; echo "frames 2"
+	for y in 665 590 590 590; do echo "finger_move 1 60 $y"; echo "frames 2"; done
+	echo "finger_up 1"; echo "frames 10"
 	cat <<C
 tap Button "N"
 wait_log 5000 fp shell: the props pane kept scrolled
 sync 5000
 frames 10
 screenshot $t/run.png
+event fp_touch_targets run
 event fp_elec exists run
 event fp_elec settings before
 tap Button "shell more"
@@ -141,6 +147,12 @@ assert run == ["run SW3-Lamp: exist 'PE,S(A)' conduit 0 | PE S(A) +N"], run
 def labels(tag):
 	return int(re.search(r"fp elec settings " + tag + r": .*el_labels=(\d+)", log)[1])
 assert labels("after") == labels("before") ^ 128, (labels("before"), labels("after"))
+# [FP_TOUCH_PROPS_WIDE] The run's Properties inside the pane (its Cable and
+# Cross section dropdowns, checks and texts were up to 41 px past it at 100 %)
+tg = re.search(r"fp shell: touch targets \(run\): ([^\n]*)", log)[1]
+sx = int(re.search(r'ScrollBar "[^"]*" (-?\d+)', tg)[1])
+wide = re.findall(r'(?:DropDownList|LineEdit) "[^"]*" (-?\d+) -?\d+ (\d+)', tg)
+assert wide and all(int(x) + int(w) <= sx for x, w in wide), (sx, tg)
 # The Circuits tab's pane in the UI half (the pane rect), not over the world
 pix = re.findall(r"fp shell: pixels: the world (\d+) (\d+) (\d+) (\d+), the UI (\d+) (\d+) (\d+) (\d+)", log)[-1]
 ui_y = int(pix[5])

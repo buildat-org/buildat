@@ -1,6 +1,6 @@
 #!/bin/bash
 # tier: full
-# cost: ~2 min (2026-12-06)
+# cost: ~2.5 min (2026-12-15)
 # covers: apps/floorplanner/main/client_lua/shell.lua apps/floorplanner/main/client_lua/panel.lua apps/floorplanner/main/client_lua/editor.lua
 # [FP_TOUCH_PANE_TAPS] Fields and taps in a touch pane, on a phone in
 # portrait (BUILDAT_TOUCH=1, fingers, 412x900), on
@@ -440,5 +440,77 @@ check(rect("folded", "Button", "▼") and not rect("folded", "LineEdit", folded)
 sys.exit(1 if bad else 0)
 PY
 done
-echo "PASS: a tap in the world under a scrolled Properties pane selects; the ... menu's tap over a field focuses nothing; a drag from a pane's field scrolls and focuses nothing; a tap focuses it; the palette's picked entry's fields under its row, folded by its arrow, one scroll in the touch shell; on the desktop its list to the room's foot at 80 % and 125 % with no UI fit, a deep row clicked staying put, the wheel on a number field not scrolling it, a field the wheel slid under the pointer not edited"
+
+# [FP_TOUCH_PROPS_WIDE] The Properties pane no wider than its body on a
+# phone (p, 412x900) for a window (its U and g rows: a label, a field and
+# presets, laid out down), a box (Yaw/Pitch/Roll +90), a wall and a room
+# (paste_check's fixture, picked by a tap in the world's middle): every
+# row left of the pane's scroll bar. (Curtains' long Material line:
+# curtain_check.) Shots: w_*.png.
+tapw() {
+	echo "event fp_elec view $1 $2 3000 select"; echo "event fp_elec electrical 0"
+	echo "frames 10"; echo "mouse_pos 206 202"; echo "finger_down 1 206 202"
+	echo "mouse_down left"; echo "frames 2"; echo "mouse_up left"; echo "finger_up 1"
+	echo "frames 10"
+}
+{
+	cat <<C
+wait_log 60000 Entered the plan
+frames 3
+tap Button "Start editing"
+wait_log 20000 fp shell on
+sync 5000
+event fp_paste_fixture
+wait_log 5000 fp_paste_fixture: done
+sync 5000
+event fp_elec object 2000 6000 1000 600 750
+wait_log 5000 fp elec: object
+sync 5000
+event fp_elec electrical 0
+frames 5
+event fp_select furniture 2d
+frames 10
+event fp_touch_targets box
+screenshot $t/w_box.png
+C
+	tapw 2000 0
+	echo "event fp_touch_targets window"
+	swipe 20 740 470
+	echo "screenshot $t/w_window.png"
+	tapw 0 1500
+	echo "event fp_touch_targets wall"
+	swipe 20 740 470; swipe 20 740 470
+	echo "screenshot $t/w_wall.png"
+	tapw 1000 2500
+	echo "event fp_touch_targets room"
+	echo "quit"
+} > "$t/w.cmds"
+BUILDAT_TOUCH=1 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=wide timeout 240 "$here/Build/bin/buildat" \
+	-o launch_ui=launch_menu -w 412x900 -u 1 -l 3 -o sound_mute=1 \
+	-C "$t/c" -D "$t/u_w" -a app/floorplanner/play -c @"$t/w.cmds" > "$t/w.log" 2>&1 ||
+	fail "the wide drive ($t/w.log: $(grep -a "Command sequence failed" "$t/w.log" | tail -1))"
+python3 -I - "$t/w.log" <<'PY' || fail "the Properties pane's width ($t/w.log)"
+import re, sys
+log = open(sys.argv[1], errors="replace").read()
+bad = []
+# (each's own: a row of it in the pane)
+for tag, own in (("box", "Yaw +90"), ("window", "fp_en_u"), ("wall", "3000"),
+		("room", "Pasted room")):
+	line = re.search(r"fp shell: touch targets \(" + tag + r"\): ([^\n]*)", log)[1]
+	if '"%s"' % own not in line:
+		bad.append(tag + " not selected")
+	sb = int(re.search(r'ScrollBar "[^"]*" (-?\d+)', line)[1])
+	ts = [(k, l, int(x), int(w)) for k, l, x, w in
+		re.findall(r'(\w+) "([^"]*)" (-?\d+) -?\d+ (\d+) \d+', line) if k != "ScrollBar"]
+	# (the pane's first row, as wide as its body; nothing past the screen)
+	top = [x + w for k, l, x, w in ts if l.startswith("Select picks")]
+	off = [(l, x, x + w) for k, l, x, w in ts if x < 0 or x + w > 412]
+	print(tag + ": the body's right edge", top, "the scroll bar at", sb, "past the screen", off)
+	if not top or top[0] > sb or off:
+		bad.append(tag)
+if bad:
+	print("FAILED: wider than the pane or not selected:", bad)
+	sys.exit(1)
+PY
+echo "PASS: a tap in the world under a scrolled Properties pane selects; the ... menu's tap over a field focuses nothing; a drag from a pane's field scrolls and focuses nothing; a tap focuses it; the palette's picked entry's fields under its row, folded by its arrow, one scroll in the touch shell; on the desktop its list to the room's foot at 80 % and 125 % with no UI fit, a deep row clicked staying put, the wheel on a number field not scrolling it, a field the wheel slid under the pointer not edited; on a phone a window's, a box's, a wall's and a room's Properties inside the pane"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/*.png"; fi

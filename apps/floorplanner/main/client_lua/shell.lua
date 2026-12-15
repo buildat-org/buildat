@@ -787,6 +787,12 @@ local function touch_size(el, depth, scrolled)
 			if c.minHeight < T then
 				c.minHeight = T
 			end
+			-- (a ui_utils label row fixed at its dropdown's height as tall:
+			-- its least height over its most, a column laid out again gave
+			-- the excess to its flexible rows, [FP_TOUCH_PROPS_WIDE])
+			if el.maxHeight < c.minHeight then
+				el:SetFixedHeight(c.minHeight)
+			end
 			if t == "Button" and c.minWidth < T then
 				if c.maxWidth < T then
 					c.maxWidth = T
@@ -1008,6 +1014,69 @@ local function px_rect(r)
 	return string.format("%d %d %d %d", p(r[1]), p(r[2]), p(r[3]), p(r[4]))
 end
 
+-- A text wrapped at w (its width first and its text laid out again: a
+-- Text's height follows its lines then, not on a resize; notices.lua's)
+local function wrap(text, w)
+	text:SetFixedWidth(w)
+	text:SetWordwrap(true)
+	text.text = text.text
+end
+
+-- [FP_TOUCH_PROPS_WIDE] Nothing in a pane's body wider than it (bw): a
+-- text of its own or a button's wrapped (a curtain's Material line, "The
+-- palette entry on that face (double click)" at 100 %), a row of
+-- panel.row's or a labelled dropdown laid out down (a label, its field and
+-- presets: [FP_ENERGY]'s U row; a run's Cable at 100 %). The body took its
+-- widest child's width, clipped by the screen.
+-- simplified: not laid back across when the pane widens (a rebuild of the
+-- panel is); a dropdown wider than the pane, its choices' width, is left
+local function fit_rows(el, bw, depth)
+	local row = el:GetVar("FpRow") == "1"
+	local w = -4
+	for i = 0, el:GetNumChildren() - 1 do
+		local c = el:GetChild(i)
+		local t = c:GetTypeName()
+		w = w + c.minWidth + 4
+		if t == "Text" and not row and c.minWidth > bw then
+			wrap(c, bw)
+		elseif t == "Button" and not row then
+			-- (a button's widest text, beside what else it has, a check's box,
+			-- and 16 for its borders: the button as tall)
+			local l, rest = nil, 16
+			for j = 0, c:GetNumChildren() - 1 do
+				local g = c:GetChild(j)
+				if g:GetTypeName() == "Text" and (not l or g.minWidth > l.minWidth) then
+					rest, l = rest + (l and l.minWidth or 0), g
+				else
+					rest = rest + g.minWidth
+				end
+			end
+			if l and l.minWidth + rest > bw then
+				wrap(l, bw - rest)
+				l:SetTextAlignment(magic.HA_CENTER)
+				c.minWidth = math.min(c.minWidth, bw)
+				c.minHeight = math.max(c.minHeight, l.height + 8)
+			end
+		elseif t == "UIElement" and depth < 40 then
+			fit_rows(c, bw, depth + 1)
+		end
+	end
+	-- (a ui_utils label row, fixed at its dropdown's height: its label in
+	-- a box of its text's height above it. simplified: counted at 4 px
+	-- spacing, not its 10)
+	local fixed = el.minHeight > 0 and el.minHeight == el.maxHeight
+	if (row or fixed) and w > bw then
+		if fixed then
+			el.minHeight, el.maxHeight = 0, 100000
+			local b = el:GetChild(0)
+			if b.minHeight == 0 and b:GetNumChildren() > 0 then
+				b:SetFixedHeight(b:GetChild(0).height)
+			end
+		end
+		el:SetLayout(magic.LM_VERTICAL, 4, magic.IntRect(0, 0, 0, 0))
+	end
+end
+
 -- A pane's view in the pane: as tall as its body, at most to the pane's
 -- foot and, with a wide screen's keyboard up, to above it; its body the
 -- view's width. The field typed in scrolled into it once (Kit's fit_view);
@@ -1032,6 +1101,7 @@ local function fit_view(rec, pr, tall)
 	local key = h .. " " .. vw .. " " .. bw .. " " .. tostring(more)
 	if rec.fitted ~= key then
 		rec.fitted = key
+		fit_rows(body, bw, 0)
 		view:SetScrollBarsVisible(false, more)
 		body:SetFixedWidth(bw)
 		view:SetFixedSize(vw, h)

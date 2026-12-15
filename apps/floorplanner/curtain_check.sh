@@ -235,6 +235,10 @@ if phase == "touch":
             r'LineEdit "[^"]*" (-?\d+) (-?\d+) (\d+) (\d+)', r.group(1))]
         return dd[0], (int(sb.group(1)), int(sb.group(1)) + int(sb.group(2))), fs, r.group(1)
     (x, y, w, h), (top, foot), fs, line = targets("cur")
+    # [FP_TOUCH_PROPS_WIDE] Left of the pane's scroll bar (its Material line
+    # made the rows 464 px wide, past the 412 px screen)
+    sx = int(re.search(r'ScrollBar "[^"]*" (-?\d+)', line).group(1))
+    assert x + w <= sx, ("the State dropdown past the pane's scroll bar", sx, line)
     # Past the view's foot (under the bar since [FP_VIEW_BAR]): the pane
     # swiped up as a finger does, begun on a field in view (the shell's
     # own scroll, 1:1, no glide), held before it is let go
