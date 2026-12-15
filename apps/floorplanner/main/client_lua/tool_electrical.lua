@@ -72,6 +72,8 @@ function E.elec_derived()
 		derived, derived_gen = el.derive(d.ents, geom), gen
 		-- ([FP_STRUCT_WALLS] and the walls' surfaces, tool_structure.lua)
 		E.struct_warnings(derived.warnings)
+		-- ([FP_FRAMING_VIEW] the flush boxes on the framing, framing.lua)
+		E.framing_warnings(derived.warnings)
 	end
 	return derived
 end
@@ -2350,6 +2352,8 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				use_tool("ebox")
 			end)
 		end
+		-- [FP_FRAMING_VIEW] a flush box's install size (framing.lua)
+		E.framing_box(props, sel)
 		return true
 	elseif sel and sel.type == "erun" then
 		local i = sel.ints
@@ -3105,6 +3109,10 @@ function E.elec_view_panel(w)
 			set("el_labels", on and st.el_labels - l[1] or st.el_labels + l[1])
 		end)
 	end
+	-- [FP_FRAMING_VIEW] the studs, joists, install outlines (framing.lua)
+	panel.check(w, "Framing", st.el_framing == 1, function()
+		set("el_framing", 1 - st.el_framing)
+	end)
 	panel.view_only = was
 	E.elec_view_fit(win, view, w, page)
 end

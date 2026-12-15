@@ -418,6 +418,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		// [FP_ELEC_RUNS_3D] What 3D and walking show: 0 the finished
 		// install, 1 the runs (tubes, the walls see-through, no objects)
 		{"el_show", 0, 1, 0},
+		// [FP_FRAMING_VIEW] The Electrical plan view's wall framing (studs,
+		// joists, the flush boxes' install outlines): 1 shown
+		{"el_framing", 0, 1, 0},
 		// [FP_HVAC_ENVELOPE] The operating conditions (Structure's
 		// Conditions, conditions.lua): the climate (CLIMATES there, 0-3
 		// Finnish zones I-IV, 4 Riga, 5 Warsaw, 6 Budapest, 7 Athens), the
@@ -524,6 +527,14 @@ static const sv_<TypeSchema> SCHEMA = {
 		// 1: the type's inner (A) side on its right of a->b
 		{"structure", 0, INT32_MAX, 0, "definition", OnDelete::Restrict, true},
 		{"structure_flip", 0, 1, 0},
+		// [FP_FRAMING_VIEW] Its studs (a framed type's, framing.lua) laid
+		// out from its a end (frame_end 0) or its b end (1), their c/c grid
+		// moved frame_off mm away from that end; a double framing's second
+		// row (side B's) frame_off2 mm further, 0 half the c/c (staggered;
+		// the c/c itself lines the rows up)
+		{"frame_end", 0, 1, 0},
+		{"frame_off", -10000, 10000, 0},
+		{"frame_off2", -10000, 10000, 0},
 	}, {}, {}},
 	{"room", {
 		{"mat_floor", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
@@ -554,6 +565,11 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"hv_moist", -1, 100000, -1},
 		{"hv_flow", -1, 100000, -1},
 		{"hv_guard", 0, 100, 0},
+		// [FP_FRAMING_VIEW] Its ceiling type's framing's joists along x (0)
+		// or z (1), their c/c grid moved joist_off mm from the room's -z or
+		// -x edge
+		{"joist_dir", 0, 1, 0},
+		{"joist_off", -10000, 10000, 0},
 	}, {
 		{"name", "room"},
 	}, {
@@ -741,6 +757,12 @@ static const sv_<TypeSchema> SCHEMA = {
 		// [FP_MULTI_BOARD] A board's number, the "<board>.<circuit>" of its
 		// circuits' labels where its building has more boards
 		{"number", 1, 999, 1},
+		// [FP_FRAMING_VIEW] A flush box's install size: wide along its wall
+		// (a ceiling box's along x), high (along z), deep from the face in,
+		// mm; 0 the defaults 70, 70, 47 (framing.lua). A surface box's unused.
+		{"install_w", 0, 1000, 0},
+		{"install_h", 0, 1000, 0},
+		{"install_d", 0, 1000, 0},
 	}, {
 		{"name", ""},              // a board's, an equipment box's name
 		// [FP_BOX_LABEL] What is written in it (K1), the electrical view's
