@@ -475,6 +475,10 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"ground_pn", -MAX_COORD, MAX_COORD, 0},
 		{"ground_pp", -MAX_COORD, MAX_COORD, 0},
 		{"ground_np", -MAX_COORD, MAX_COORD, 0},
+		// [FP_FACADE_DROP] The foundation's top this many mm below the
+		// lowest floor, the outer walls' outside faces down to it; held as
+		// the ground's corners are; 0 the floor's level
+		{"foundation_drop", 0, 5000, 0},
 	}, {
 		{"name", "Ground floor"},
 		{"group", "Building"},
