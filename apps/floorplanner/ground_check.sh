@@ -19,15 +19,23 @@
 #      100 deg);
 #   4. Exterior's Object in 3D put on the slope, and at a shallow angle:
 #      its offset the lawn's as drawn;
+#   4b. [FP_FACADE_DROP] the house's -X wall Red with a door, its
+#      foundation Blue: the Ground panel's Foundation top 300: the house's
+#      outer walls' outside faces and their foundation's top at -300 as
+#      built (the depths kept), Red under the door and along the wall, the
+#      Blue foundation under it; 0: none, the foundation under the door; a
+#      second floor at the house's level holding 500: taken, the panel's
+#      300 clearing it in one undo step; undone (Ctrl+Z) to 300;
 #   5. a corner's edit undone (Ctrl+Z); exported, imported as gl2: the
-#      same ground;
+#      same ground (the drop 300 too);
 #   6. ten more buildings: the mesh made again (under 150 ms; ~45 ms
 #      measured, load doubles it) and at a camera step (from its tiles,
 #      under 50 ms; ~4-16 ms).
 #   7. [FP_TREELINE_SLOPE] the sky's treeline's foot in 8 directions the
 #      ground's at the disc's edge; from 1.6 m up, looking up and down the
 #      +X slope, no sky-coloured row between the lawn and the trees.
-# Shots (KEEP_TMP=1 keeps them): hill.png (the house and the slope beyond,
+# Shots (KEEP_TMP=1 keeps them): door_flat.png and door_drop.png (the -X
+# wall's door with the drop 0 and 300, lit; *_corner.png closer), hill.png (the house and the slope beyond,
 # lit), cellar.png (the cellar from above: no lawn in it), ell.png, many.png,
 # uphill.png and downhill.png (the treeline from a low camera).
 #   apps/floorplanner/ground_check.sh
@@ -326,6 +334,78 @@ if len(objs) != 3 or len(inn) != 1 or abs(inn[0][0] - 5000) > 500 or \
 print("ok: Exterior's Object in the house at %d,%d offset %d: its floor" % inn[0],
       flush=True)
 
+# 4b. [FP_FACADE_DROP] the house's -X wall Red with a door at z 3000, its
+# foundation Blue; the Ground panel's Foundation top 300: the outer walls'
+# outside faces and their foundation's top at -300 (the build's), drawn
+# Red under the door and Blue (the foundation) under that; 0 back to the
+# floor's; a second floor at the house's level holding 500 (as an MCP
+# edit could): the panel's 300 goes on the house and clears the other's in
+# one undo step; undone back to 300
+def drops():
+    r = step(r"fp_ground: found [^\n]* drops ([^\n]*?) tops ([^\n]*)", "sync 5000",
+             "frames 5", "event fp_ground")
+    return r.group(1), r.group(2)
+def colours_at_door(name):
+    cam(-12000, 200, 3000, 90, 0)
+    shot(name)
+    im = Image.open("%s/%s.png" % (t, name)).convert("RGB")
+    out = []
+    for q in px((-110, -150, 3000), (-110, -150, 2100), (-110, -450, 3000),
+                (-110, 1000, 2100)):
+        r, g, b = im.getpixel(q)
+        print("  %s at %s: %s" % (name, q, (r, g, b)), flush=True)
+        out.append("Red" if r > 40 and r > 1.8 * g and r > 1.8 * b else
+                   "Blue" if b > 40 and b > 1.4 * r and b > g else "other")
+    # (to look at: the door and the -X-Z corner closer, from higher up)
+    cam(-6000, 1600, -1500, 63, 13)
+    shot(name + "_corner")
+    return out
+def field(old, new):
+    step("fp_ground: drop %s" % new, 'click LineEdit "%s" 985 580' % old, "frames 3",
+         "keypress End", "keydown shift", "keypress Home", "keyup shift",
+         "text %s" % new, "keypress Return", "frames 10")
+from PIL import Image
+step("fp_ground: made", "event fp_ground door")
+send('click Button "Ground"', "frames 5")
+found0, d0, col = dump()[0], drops(), colours_at_door("door_flat")
+if d0 != ("", "") or col != ["Blue", "Blue", "Blue", "Red"]:
+    fail("before: drops %s; under the door, along, under the facade, the wall %s"
+         % (d0, col))
+HOUSE = ("0,0-10000,0", "0,6000-0,0", "10000,0-10000,6000", "10000,6000-0,6000")
+TWIN = ("1000,1000-2000,1000", "2000,1000-2000,2000", "2000,2000-1000,2000",
+        "1000,2000-1000,1000")
+def want_drops(mm, walls=HOUSE):
+    w = "; ".join("%s=-%d" % (k, mm) for k in sorted(walls))
+    return (w, w)
+field(0, 300)
+shot("drop_panel")
+if drops() != want_drops(300) or dump()[0] != found0:
+    fail("Foundation top 300: drops and tops %s, depths %s (before %s)"
+         % (drops(), dump()[0], found0))
+col = colours_at_door("door_drop")
+if col != ["Red", "Red", "Blue", "Red"]:
+    fail("under the door, along, under the facade, the wall: %s" % col)
+field(300, 0)
+if drops() != ("", "") or dump()[0] != found0:
+    fail("Foundation top 0: %s, depths %s" % (drops(), dump()[0]))
+step("fp_ground: made", "event fp_ground twin 500")
+if drops() != want_drops(500, HOUSE + TWIN):
+    fail("the twin floor's 500: %s" % (drops(),))
+field(500, 300)
+if drops() != want_drops(300, HOUSE + TWIN):
+    fail("300 over the twin's 500: %s" % (drops(),))
+ctrl("z")
+if drops() != want_drops(500, HOUSE + TWIN):
+    fail("300 over the twin's undone in one: %s" % (drops(),))
+ctrl("z")
+ctrl("z")
+if drops() != want_drops(300):
+    fail("the twin and 0 undone: %s" % (drops(),))
+print("ok: Foundation top 300 from the Ground panel: the house's outer walls' faces "
+      "and foundation top at -300 (the depths kept), Red under the door and along "
+      "the wall, the Blue foundation under it; 0 none; a twin floor's 500 taken, the "
+      "panel's 300 clearing it in one undo step; undone", flush=True)
+
 # 5. undo, export and import
 send("event fp_ground set ground_nn 0", "sync 5000", "frames 5")
 if ys()[0] == want[0]:
@@ -335,7 +415,9 @@ send("sync 5000", "frames 5")
 if ys() != got:
     fail("a corner's edit undone: %s" % ys())
 d = dump()
-before = (ys(), d[0], d[2])
+before = (ys(), d[0], d[2], drops())
+if before[3] != want_drops(300):
+    fail("the drop before the export: %s" % (before[3],))
 m = step(r"fp notice: \w+: Exported to ([^\n]*\.fpplan)", 'click Button "Menu (Esc)"',
          "frames 3", 'click Button "Export this plan"')
 shutil.copy(m.group(1), os.path.dirname(m.group(1)) + "/gl2.fpplan")
@@ -346,7 +428,7 @@ step("Entered the plan gl2", 'click Button "Menu (Esc)"', "frames 3",
      "frames 3", 'click Button "Import"', secs=30)
 send("frames 10")
 d = dump()
-after = (ys(), d[0], d[2])
+after = (ys(), d[0], d[2], drops())
 if after != before:
     fail("imported: %s, not %s" % (after, before))
 print("ok: undone; exported and imported as gl2: the same ground", flush=True)
@@ -372,7 +454,6 @@ if len(feet) != 8 or any(abs(a - b) > 20 for a, b in zip(feet, wf)):
     fail("the treeline's feet: %s, not %s" % (feet, wf))
 print("ok: the treeline's feet by direction %s (-X first, toward +Z): the ground's "
       "at the disc's edge" % feet, flush=True)
-from PIL import Image
 for name, yaw, i in (("uphill", 90, 4), ("downhill", 270, 0)):
     cam(CX, cy, CZ, yaw, 0)
     shot(name)
@@ -420,5 +501,5 @@ wait "$cli" || fail "the client ($t/f.log)"
 if grep -aq "stack traceback\|Crash: SIG" "$t/f.log"; then
 	fail "$(grep -a -m1 -A5 "stack traceback\|Crash: SIG" "$t/f.log")"
 fi
-[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{hill,cellar,ell,uphill,downhill,many,panel,site,site_viewing}.png"
-echo "PASS: ground levels: the surface, the foundation, the hole, the panel's labels, an object on the slope; undo, export and import"
+[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{door_flat,door_drop,door_flat_corner,door_drop_corner,drop_panel,hill,cellar,ell,uphill,downhill,many,panel,site,site_viewing}.png"
+echo "PASS: ground levels: the surface, the foundation, the hole, the panel's labels, an object on the slope, the facade down to the foundation's top; undo, export and import"
