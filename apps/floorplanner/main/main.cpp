@@ -759,7 +759,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		l.push_back({"order", nullptr, OnDelete::None, 0});
 		l.push_back({"lamps", "instance", OnDelete::Remove, 0});
 		// [FP_MULTI_BOARD] A board's supply: none a peer board, else the
-		// circuit feeding it (a sub board)
+		// circuit feeding it (a sub board); [FP_CABINET_MAINS] a mains
+		// powered cabinet's: the power circuit it is a load on, none the
+		// lowest-numbered of those with a run to it
 		l.push_back({"supply", "circuit", OnDelete::Remove, 0});
 		return l;
 	}()},

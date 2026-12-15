@@ -1349,9 +1349,14 @@ struct Plan
 	{
 		// [FP_MULTI_BOARD]
 		const sv_<int32_t> &supply = e.lists.at("supply");
-		if(supply.size() > (e.ints.at("role") == EB_BOARD ? 1u : 0u))
-			return "A board's supply is one circuit at most, another box's none";
-		if(!supply.empty() && supply_cycle(e.id))
+		// ([FP_CABINET_MAINS] a cabinet's, its mains, a power circuit)
+		const bool cab = e.ints.at("role") == EB_CABINET;
+		if(supply.size() > (e.ints.at("role") == EB_BOARD || cab ? 1u : 0u))
+			return "A board's or a cabinet's supply is one circuit at most, another "
+					"box's none";
+		if(cab && !supply.empty() && m_ents[supply[0]].ints.at("kind") != 0)
+			return "A cabinet's supply is a power circuit";
+		if(!supply.empty() && !cab && supply_cycle(e.id))
 			return "A board's supply would feed itself";
 		if(e.ints.at("role") == EB_BOARD){
 			ss_ g = building_of(e);

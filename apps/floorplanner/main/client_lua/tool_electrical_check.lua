@@ -998,6 +998,26 @@ local function ctl_command(cmd, arg)
 		local n, k, v = arg:match("^(.+) (%S+) (%-?%d+)$")
 		send({{op = "set", ent = {id = by_name(n).id, ints = {[k] = tonumber(v)}}}},
 				done("boxset " .. arg))
+	elseif cmd == "boxints" then
+		-- A box's fields by its name: "boxints K role mains" ([FP_CABINET_MAINS])
+		local n, rest = arg:match("^(%S+) (.*)$")
+		local i, t = by_name(n).ints, {}
+		for k in rest:gmatch("%S+") do
+			t[#t + 1] = k .. " " .. tostring(i[k])
+		end
+		log:info("fp elec boxints " .. arg .. ": " .. table.concat(t, ", "))
+	elseif cmd == "runmove" then
+		-- Run a|b onto run c|d's circuit: "runmove J2|K J1|K"
+		local rs = {}
+		for a, b in arg:gmatch("(%S+)|(%S+)") do
+			for _, r in ipairs(doc().of_type("erun")) do
+				if r.ints.a == by_name(a).id and r.ints.b == by_name(b).id then
+					rs[#rs + 1] = r
+				end
+			end
+		end
+		send({{op = "set", ent = {id = rs[1].id, ints = {circuit = rs[2].ints.circuit}}}},
+				done("runmove " .. arg))
 	elseif cmd == "crawl" then
 		-- Each run's length, each line to buy, each box off the walls'
 		-- place, height and cuboid's bottom and top

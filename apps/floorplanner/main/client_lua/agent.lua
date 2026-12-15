@@ -78,8 +78,9 @@ local function derived(q)
 	end
 	table.sort(o.runs, by_id)
 	for id, b in pairs(der.boxes) do
+		-- ([FP_CABINET_MAINS] a mains powered cabinet's supply circuit)
 		o.boxes[#o.boxes + 1] = {id = id, name = el.box_name(d.ents, id),
-				inserts = b.inserts}
+				inserts = b.inserts, supply = b.supply and label(d.ents[b.supply])}
 	end
 	table.sort(o.boxes, by_id)
 	for _, g in ipairs(der.groups) do

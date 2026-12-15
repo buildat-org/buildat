@@ -35,7 +35,7 @@ S.electrical = false
 -- What the Box tool puts in, the route the Run tool draws, the circuit it
 -- draws for, the run being drawn, the switch and gang being linked
 S.elec = {role = R.outlet, surface = 0, outlet = 0, count = 1, gangs = 1, place = 0, code = "",
-	lamp_sym = 0, sensor = 0, signal = 0,
+	lamp_sym = 0, sensor = 0, signal = 0, mains = 0,
 	size_w = 0, size_h = 0, size_d = 0, mat = 0, route = 2, circuit = nil, draw = nil, link = nil, gang = 1,
 	unchecked = 0,
 	-- **Keep adding** (the user): the Run and Box tools' checkboxes, this
@@ -1485,7 +1485,8 @@ E.tools.ebox = {
 				outlet = e.outlet, count = e.outlet == 2 and 1 or e.count, gangs = math.min(e.gangs,
 				el.CONTROLLERS[e.role] and el.CONTROLLERS[e.role].max or e.gangs), size_w = e.size_w,
 				size_h = e.size_h, size_d = e.size_d, mat = e.mat, place = e.place,
-				lamp_sym = LAMP_ROLES[e.role] and e.lamp_sym or 0, sensor = e.sensor, signal = e.signal}, false, b)
+				lamp_sym = LAMP_ROLES[e.role] and e.lamp_sym or 0, sensor = e.sensor, signal = e.signal,
+				mains = e.role == R.cabinet and e.mains or 0}, false, b)
 		if ints then
 			-- [FP_LIGHTS_ELEC] A ceiling box put under a lamp links it, and
 			-- goes to its middle; a group's lamps all ([FP_LAMP_BOXES]); a
@@ -2092,7 +2093,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 					mains = v == R.cabinet and i.mains or 0}
 				-- (lamps only at a load's box: [FP_LAMP_BOXES])
 				local lists = {lamps = el.is_load({ints = {role = v, outlet = i.outlet}})
-						and sel.lists.lamps or {}}
+						and sel.lists.lamps or {}, supply = v == R.cabinet and sel.lists.supply or {}}
 				for g = el.outputs({ints = ints}) + 1, el.outputs(sel) do
 					lists["controls" .. g] = {}
 				end
@@ -2234,6 +2235,18 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				panel.check(props, "Mains powered", i.mains == 1, function()
 					set(sel.id, {ints = {mains = 1 - i.mains}})
 				end)
+				-- (the power circuit it is a load on, of those with a run to it;
+				-- none picked the lowest-numbered)
+				local sup = i.mains == 1 and E.elec_derived().supply[sel.id]
+				if sup then
+					local cs = {}
+					for j, c in ipairs(sup.choices) do
+						cs[j] = {circuit_text(d.ents[c]), c}
+					end
+					panel.dropdown(props, "Supply", cs, sup.c, function(v)
+						send({{op = "set", ent = {id = sel.id, lists = {supply = {v}}}}})
+					end, nil, nil, "fp_cab_supply")
+				end
 			end
 			for g = 1, n do
 				local l = sel.lists["controls" .. g] or {}
@@ -2297,7 +2310,7 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 						i.outlet, i.count, i.gangs
 				e.size_w, e.size_h, e.size_d, e.mat = i.size_w, i.size_h, i.size_d, i.mat
 				e.code, e.lamp_sym = sel.strs.code or "", LAMP_ROLES[i.role] and i.lamp_sym or 0
-				e.sensor, e.signal = i.sensor, i.signal
+				e.sensor, e.signal, e.mains = i.sensor, i.signal, i.mains
 				e.place = i.wall == 0 and i.place or e.place
 				use_tool("ebox")
 			end)
@@ -2498,6 +2511,11 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				panel.field(props, "Contactors", e.gangs, function(t)
 					local v = tonumber(t)
 					if v and v >= 1 and v <= el.OUTPUTS then e.gangs = math.floor(v) end
+				end)
+				-- [FP_CABINET_MAINS]
+				panel.check(props, "Mains powered", e.mains == 1, function()
+					e.mains = 1 - e.mains
+					refresh_panels()
 				end)
 			end
 			keep_check(props, "keep_box", "Keep adding (the tool stays)")
@@ -6794,7 +6812,8 @@ function E.elec_collect(over, mm_px)
 			for g = 1, el.outputs(b.e) do
 				l[g] = letter[b.id .. "/" .. g] or "-"
 			end
-			inserts[b.id] = inserts_short(der, b.e) .. " (" .. table.concat(l, ", ") .. ")"
+			inserts[b.id] = inserts_short(der, b.e) .. " (" .. table.concat(l, ", ") .. ")" ..
+					(b.e.ints.mains == 1 and ", mains powered" or "")
 		end
 	end
 	-- ([FP_PDF_EXITS_MARGIN] and the runs' ticks' rectangles)
