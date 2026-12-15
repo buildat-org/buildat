@@ -848,7 +848,9 @@ function E.struct_palette(win)
 	end
 	-- [FP_STRUCT_SLABS] its tabs
 	-- ([FP_ENERGY] in two rows: five in one widened the palette over the
-	-- plan; the view's Colour by after the second's, energy.lua)
+	-- plan; the view's Colour by after the second's, energy.lua; in the
+	-- touch shell's pane a row of its own, [FP_VIEW_PALETTE]: beside them
+	-- a phone's pane laid them down, the tabs a screen tall)
 	local function pick(k)
 		S.stab, S.slayer = k, nil
 		log:info("fp structure: tab " .. k)
@@ -856,8 +858,9 @@ function E.struct_palette(win)
 	end
 	panel.tabs(w, {{"Wall types", "walls"}, {"Slab types", "slabs"},
 			{"Conditions", "conditions"}}, S.stab, pick)
-	E.energy_view(panel.tabs(w, {{"Quantities", "quantities"}, {"Energy", "energy"}},
-			S.stab, pick))
+	local tabs = panel.tabs(w, {{"Quantities", "quantities"}, {"Energy", "energy"}},
+			S.stab, pick)
+	E.energy_view(view and tabs or panel.row(w))
 	-- [FP_HVAC_ENVELOPE] the plan's conditions (conditions.lua)
 	if S.stab == "conditions" then
 		E.cond_palette(w)

@@ -74,6 +74,7 @@
 --     as it needs up to 60 % of the screen, a head with its title and X
 --     over it: Details (Properties, read-only), Filter (Select's, the
 --     Properties with nothing selected), Electrical (its View panel),
+--     Palette in Structure (its tabs read-only, [FP_VIEW_PALETTE]),
 --     Layouts, Tools, from "..." with Menu. A sheet that comes over the
 --     selection moves the view so it is beside or above it; a rotation
 --     keeps it, placed again. A sheet closes by X,
@@ -167,8 +168,10 @@ local function available(p)
 	elseif p == "props" and SH.viewing() then
 		return S.primary ~= nil
 	elseif p == "palette" and SH.viewing() then
-		-- (a viewer's palette is Electrical's View; materials are an edit's)
-		return S.electrical
+		-- (a viewer's palette is Electrical's View and Lists, Structure's
+		-- types and results, read-only ([FP_VIEW_PALETTE]); materials are an
+		-- edit's)
+		return S.electrical or S.mode == "structure"
 	end
 	return true
 end
@@ -1022,6 +1025,27 @@ local function wrap(text, w)
 	text.text = text.text
 end
 
+-- An element's least width as laid out: a layout's own minWidth is 0
+-- (Urho3D does not set it), so its shown children's, summed where they are
+-- side by side (a ui_utils label row: its label and dropdown, which in a
+-- tab row ran Structure's palette past a phone's pane, [FP_VIEW_PALETTE]),
+-- else the widest; recursively where theirs is 0.
+-- simplified: counted at 4 px spacing and no border (the layout's are not
+-- readable here)
+local function least_w(el)
+	local sum, most, across, px = -4, 0, true, nil
+	for i = 0, el:GetNumChildren() - 1 do
+		local c = el:GetChild(i)
+		if c.visible then
+			local w = c.minWidth > 0 and c.minWidth or least_w(c)
+			sum, most = sum + w + 4, math.max(most, w)
+			across = across and (px == nil or c.position.x >= px)
+			px = c.position.x + c.width
+		end
+	end
+	return math.max(el.minWidth, across and sum or most)
+end
+
 -- [FP_TOUCH_PROPS_WIDE] Nothing in a pane's body wider than it (bw): a
 -- text of its own or a button's wrapped (a curtain's Material line, "The
 -- palette entry on that face (double click)" at 100 %), a row of
@@ -1036,10 +1060,6 @@ local function fit_rows(el, bw, depth)
 	for i = 0, el:GetNumChildren() - 1 do
 		local c = el:GetChild(i)
 		local t = c:GetTypeName()
-		-- (shown ones: viewing hides buttons)
-		if c.visible then
-			w = w + c.minWidth + 4
-		end
 		if t == "Text" and not row and c.minWidth > bw then
 			wrap(c, bw)
 		elseif t == "Button" and not row then
@@ -1063,6 +1083,10 @@ local function fit_rows(el, bw, depth)
 			end
 		elseif t == "UIElement" and depth < 40 then
 			fit_rows(c, bw, depth + 1)
+		end
+		-- (shown ones: viewing hides buttons; counted as fitted)
+		if c.visible then
+			w = w + least_w(c) + 4
 		end
 	end
 	-- (a ui_utils label row, fixed at its dropdown's height: its label in

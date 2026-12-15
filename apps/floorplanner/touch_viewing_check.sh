@@ -23,6 +23,11 @@
 #     again closing it): Walls off, a tap on a wall (Electrical off)
 #     selects nothing; on again, the same tap selects the wall;
 #   - Layouts and Tools sheets from "..." (shots);
+#   - [FP_VIEW_PALETTE] Structure: its Palette sheet from "...", the tabs
+#     Wall types, Slab types, Conditions, Quantities, Energy with no edit
+#     button (New/Duplicate/Delete) offered, the last three's targets left
+#     of the sheet's scroll bar; a Quantities field's tap focuses nothing
+#     and sends nothing;
 #   - [FP_TOUCH_MENU_THROUGH] a run under "..."'s Electrical item (tapped
 #     there with no menu: selected): the item's tap (a finger and its
 #     mouse) opens it and selects nothing; its Circuits tab ([FP_ELEC_TABS]);
@@ -42,7 +47,8 @@
 #     says; looking along the floor (pitch 5): turned, the camera kept.
 # Shots (KEEP_TMP=1 keeps them): <run>/bar.png chip.png details.png
 # details_scrolled.png view.png view_legend.png view_turned.png filter.png
-# layouts.png circuits.png sizes.png tools.png more.png details_3d.png.
+# layouts.png circuits.png sizes.png tools.png more.png details_3d.png
+# structure_conditions.png structure_quantities.png structure_energy.png.
 #   apps/floorplanner/touch_viewing_check.sh [p412x900 l900x412 p360x800]
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -120,7 +126,8 @@ def drag(x0, y0, x1, y1, steps=10):
     send("frames 3", "finger_up 1", "frames 10")
 def targets(tag):
     send("frames 3", "event fp_touch_targets " + tag)
-    m = wait_log(r"fp shell: touch targets \(" + tag + r"\): ([^\n]*)", 10)
+    # (the whole line: one read while it is written is cut short)
+    m = wait_log(r"fp shell: touch targets \(" + tag + r"\): ([^\n]*)\n", 10)
     return [(k, l, int(x), int(y), int(a), int(b)) for k, l, x, y, a, b in
             re.findall(r'(\w+) "([^"]*)" (-?\d+) (-?\d+) (\d+) (\d+)', m[1])]
 def where(tag):
@@ -465,6 +472,69 @@ for e, pane in (("Layouts", "layouts"), ("Tools", "tools")):
     p = mark()
     send('tap Button "sheet close"')
     wait_log(r"fp shell: the sheet closed \(X\)", 10, p)
+# [FP_VIEW_PALETTE] Structure: the palette from "...", its results tabs,
+# no edit offered (a type's New/Duplicate/Delete hidden, a field's tap
+# focusing nothing)
+p = mark()
+bar_mode("Structure")
+wait_log("fp design mode: structure", 10, p)
+d = more("Palette", "palette")
+EDITS = ("New wall type", "New floor type", "New ceiling type", "Duplicate",
+         "Delete this wall type", "Delete this slab type")
+def in_sheet(tag):
+    # (the sheet as tall as its tab needs: placed again by a tab's tap)
+    global d
+    ts = targets(tag)
+    d = [int(v) for v in last(r'fp shell: the sheet "Palette" at (\d+) (\d+) (\d+) (\d+)').groups()]
+    return [e for e in ts if e[2] >= d[0] and e[3] >= d[1]]
+def held(x, y, dy):
+    # (a finger's drag by dy, held still before it is lifted: no fling)
+    send("finger_down 1 %d %d" % (x, y), "frames 2")
+    for k in range(1, 11):
+        send("finger_move 1 %d %d" % (x, y + dy * k // 10), "frames 2")
+    send("frames 10", "finger_up 1", "frames 10")
+TABS = {"slabs": "Slab types", "conditions": "Conditions", "quantities": "Quantities",
+        "energy": "Energy"}
+for tab in ("walls", "slabs", "conditions", "energy", "quantities"):
+    if tab != "walls":
+        p = mark()
+        send('tap Button "%s"' % TABS[tab])
+        wait_log("fp structure: tab " + tab, 10, p)
+        send("frames 10")
+    ts = in_sheet("st" + tab)
+    bs = [e[1] for e in ts if e[0] == "Button"]
+    print("Structure's %s tab, a viewer's: %s" % (tab, bs))
+    check("Quantities" in bs and "Energy" in bs and not set(bs) & set(EDITS),
+          "a viewer's Structure palette, %s: its tabs, no edit buttons" % tab)
+    if tab in ("walls", "slabs"):
+        continue
+    # (the pane's rows fitted to its width: each target in the sheet's view,
+    # under its head's X, ends left of the view's scroll bar, or of the
+    # sheet's edge with none)
+    sb = [e for e in ts if e[0] == "ScrollBar" and e[3] < d[1] + d[3]]
+    edge = sb[0][2] if sb else d[0] + d[2]
+    off = [e for e in ts if e[0] != "ScrollBar" and e[1] != "X" and
+           e[3] < d[1] + d[3] and e[2] + e[4] > edge]
+    send("screenshot %s/structure_%s.png" % (out, tab))
+    check(not off, "Structure's %s tab within the sheet (right edge %d): past it %s" % (
+          tab, edge, off))
+    if tab == "quantities":
+        fs = [e for e in ts if e[0] == "LineEdit" and e[3] + e[5] <= d[1] + d[3]]
+        if not fs:
+            # (a landscape sheet's under its tab rows: scrolled 100 px to it)
+            held(d[0] + 12, d[1] + d[3] - 40, -100)
+            fs = [e for e in in_sheet("qs") if e[0] == "LineEdit" and
+                  e[3] + e[5] <= d[1] + d[3]]
+        check(fs, "a field (Waste %) in Quantities")
+        p = mark()
+        mouse_tap(fs[0][2] + fs[0][4] // 2, fs[0][3] + fs[0][5] // 2)
+        send("sync 5000", "frames 5", "event fp_touch_targets qf")
+        fo = wait_log(r"fp shell: the focus \(qf\): ([^\n]*)", 10, p)[1]
+        no_edit(p, "Quantities: a field's tap sent nothing")
+        check(fo != "LineEdit", "Quantities read-only: no field focused")
+p = mark()
+send('tap Button "sheet close"')
+wait_log(r"fp shell: the sheet closed \(X\)", 10, p)
 bar_mode("Electrical")
 # [FP_TOUCH_MENU_THROUGH] A run under the "..." menu's Electrical item: the
 # item's tap (a finger and the mouse SDL makes of it) opens it and
@@ -701,5 +771,5 @@ send("quit")
 PY
 	wait
 done
-echo "PASS: viewing on a touchscreen: the bar, a tap's chip, the Details sheet moved off J1, scrolled, read-only and closed by X, a swipe down and a tap on the world, the View sheet's own options and the plan's again, kept over a rotation, the Filter sheet's Walls, the ... menu's tap not through to a run under it, read-only Circuits, the corner button's context, 3D's move"
+echo "PASS: viewing on a touchscreen: the bar, a tap's chip, the Details sheet moved off J1, scrolled, read-only and closed by X, a swipe down and a tap on the world, the View sheet's own options and the plan's again, kept over a rotation, the Filter sheet's Walls, Structure's palette read-only, the ... menu's tap not through to a run under it, read-only Circuits, the corner button's context, 3D's move"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/*/*.png"; fi
