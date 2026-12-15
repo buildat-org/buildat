@@ -416,6 +416,88 @@ magic.SubscribeToEvent("command_seq:fp_objgroup", function(_, ev)
 			E.log:info("fp_objgroup: fixture done " .. S.real[insts[1]] .. " " ..
 					S.real[insts[2]] .. " " .. S.real[insts[3]])
 		end)
+	elseif cmd == "lampglass" then
+		-- [FP_GLASS_NO_SHADOW] For lamp_rooms_check.sh: a 12 x 4 m room,
+		-- its north wall's inside face "Glass"; lamps of "Lamp", 100 mm
+		-- boxes, their middles 1250 up: at x 2000 in a closed 400 mm
+		-- "Glass" box, the two a group; at 6000 in a "Shade" (opaque) one;
+		-- at 10000 bare; and a volume of two 150 mm cells, one "Glass", one
+		-- "Shade", at (6000, 3500). "fp_objgroup lampglass: <err>"
+		local ops = {}
+		local function ent(t, ints, strs, lists)
+			local id = d.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = id, type = t, ints = ints,
+					strs = strs, lists = lists}}
+			return id
+		end
+		local lamp = ent("palette", {kind = 4}, {name = "Lamp"})
+		local glass = ent("palette", {kind = 5}, {name = "Glass"})
+		local shade = ent("palette", {kind = 0, base = 0x606060}, {name = "Shade"})
+		local n = {}
+		for k, p in ipairs({{0, 0}, {12000, 0}, {12000, 4000}, {0, 4000}}) do
+			n[k] = ent("node", {x = p[1], z = p[2]})
+		end
+		for k = 1, 4 do
+			ent("wall", {a = n[k], b = n[k % 4 + 1], thickness = 100,
+					mat_left = k == 3 and glass or 0})
+		end
+		ent("room", {}, {name = "Lamp room"}, {nodes = n})
+		local function box(mat, size, x)
+			local def = ent("definition", {kind = E.KIND.box, w = size, h = size,
+					d = size, mat = mat})
+			return ent("instance", {def = def, x = x, z = 2000,
+					offset = 1250 - size / 2})
+		end
+		ent("objgroup", {}, {}, {members = {box(glass, 400, 2000),
+				box(lamp, 100, 2000)}})
+		box(shade, 400, 6000)
+		box(lamp, 100, 6000)
+		box(lamp, 100, 10000)
+		local vdef = ent("definition", {kind = E.KIND.voxel, voxel_size = 150})
+		ent("instance", {def = vdef, x = 6000, z = 3500})
+		E.send(ops, function(err)
+			if err == "" then
+				d.set_voxels(S.real[vdef], {[d.voxel_key(0, 0, 0)] = S.real[glass],
+						[d.voxel_key(1, 0, 0)] = S.real[shade]})
+			end
+			E.log:info("fp_objgroup lampglass: " .. err)
+		end)
+	elseif cmd == "shadows" then
+		-- [FP_GLASS_NO_SHADOW] Whether each drawable casts shadows: a box's
+		-- by its entry, "<entry> <bool>"; a volume's, "volume <bool> /
+		-- <its no_shadow child's>"; then "<n> no_shadow children cast
+		-- <bools>"
+		local out = {}
+		local function cast(node)
+			local g = node and node:GetComponent("CustomGeometry")
+			return g and tostring(g.castShadows) or "none"
+		end
+		for id, it in pairs(E.inst_data) do
+			local def = d.ents[it.def]
+			if it.voxel then
+				local node = E.voxel_meshes[id] and E.voxel_meshes[id].node
+				out[#out + 1] = "volume " .. cast(node) .. " / " ..
+						cast(node and node:GetChild("no_shadow"))
+			elseif def.ints.kind == E.KIND.box then
+				for _, node in ipairs(E.inst_nodes[id] or {}) do
+					-- (its mesh: not its cap, hidden in 3D, nor its light)
+					if node.enabled and cast(node) ~= "none" then
+						local m = d.ents[def.ints.mat]
+						out[#out + 1] = (m and m.strs.name or "none") .. " " .. cast(node)
+					end
+				end
+			end
+		end
+		local walls = {}
+		for _, node in ipairs(E.built) do
+			local c = node:GetChild("no_shadow")
+			if c then
+				walls[#walls + 1] = cast(c)
+			end
+		end
+		table.sort(out)
+		E.log:info("fp_objgroup shadows " .. arg .. ": " .. table.concat(out, ", ") ..
+				"; " .. #walls .. " no_shadow children cast " .. table.concat(walls, " "))
 	elseif cmd == "view3d" then
 		local it = E.inst_data[S.primary or 0]
 		M.pick_view("3d")

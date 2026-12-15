@@ -9,7 +9,14 @@
 # T1 warned as one pole over two circuits, the contactor not; (b) a
 # heater a thermostat, a contactor in parallel with each; (c) T1 and
 # contactor 1 in series; (d) the contactor first, by the Up in the
-# cabinet's panel while its contactor 1 is linked (Controls).
+# cabinet's panel while its contactor 1 is linked (Controls); (e)
+# [FP_CABINET_MAINS] the cabinet's "Mains powered" checked in its panel:
+# PE and N to it on circuit 1 alone (the lowest), its listing line; (s)
+# circuit 2 picked as its Supply, PE and N moved there; undone twice;
+# mains refused on a device box; a power circuit 3 to K picked, made a
+# sensor circuit: K still editable, warned, fed by 1; its role changed in
+# its panel (mains and supply cleared) and undone; Mains unchecked (its
+# supply cleared).
 # Asserted: every run's conductors, label, cable and length against a
 # hand count, the inserts, the groups and their modes, the warnings, no
 # conductor of a group on another circuit's run, the listing's lines.
@@ -69,6 +76,82 @@ click Button "Up"
 wait_log 5000 fp elec: combine series
 sync 5000
 event fp_elec ctldump d
+event fp_elec pick T1
+frames 3
+event fp_elec pick K
+frames 5
+click Button "Mains powered"
+sync 5000
+frames 3
+event fp_elec ctldump e
+event fp_elec crawl e
+screenshot $t/mains.png
+click DropDownList "fp_cab_supply"
+wait_log 3000 fp_cab_supply open
+frames 5
+click Text "2: Heaters B*"
+sync 5000
+frames 3
+event fp_elec ctldump s
+event fp_elec runmove J2|K J1|K
+wait_log 5000 fp elec: runmove J2|K J1|K
+sync 5000
+event fp_elec ctldump lost
+event fp_elec undo
+sync 5000
+frames 3
+event fp_elec view 3000 2000 5000 select
+frames 10
+screenshot $t/mains_plan.png
+event fp_elec undo
+sync 5000
+frames 3
+event fp_elec ctldump e2
+event fp_elec undo
+sync 5000
+frames 3
+event fp_elec ctldump u
+event fp_elec boxset H1 mains 1
+wait_log 5000 fp elec: boxset H1 mains 1
+event fp_elec boxset K mains 1
+wait_log 5000 fp elec: boxset K mains 1
+sync 5000
+event fp_elec cabsensor
+wait_log 5000 fp elec: cabsensor
+sync 5000
+event fp_elec ctldump c3
+event fp_elec cabsensor kind
+wait_log 5000 fp elec: cabsensor kind
+sync 5000
+event fp_elec ctldump kind
+event fp_elec boxset K height 1400
+wait_log 5000 fp elec: boxset K height 1400
+sync 5000
+event fp_elec runmove X|Y J1|K
+event fp_elec boxints K mains supply
+event fp_elec pick T1
+frames 3
+event fp_elec pick K
+frames 5
+click DropDownList "*" 1320 187
+wait_log 3000 dropdown_
+frames 5
+click Text "Junction box"
+sync 5000
+frames 3
+event fp_elec boxints K role mains supply
+event fp_elec undo
+sync 5000
+frames 3
+event fp_elec boxints K gangs mains supply
+event fp_elec pick T1
+frames 3
+event fp_elec pick K
+frames 5
+click Button "Mains powered"
+sync 5000
+frames 3
+event fp_elec boxints K mains supply
 quit
 C
 } > "$t/cmds"
@@ -163,7 +246,46 @@ want = dict(want, **{
 })
 expect["d"] = expect["c"][:]
 expect["d"] = sorted([l for l in expect["c"] if not l.startswith("run")] + runs(want))
-for tag in "abcd":
+# [FP_CABINET_MAINS] (e) Mains powered, its panel's check: K a 1-phase
+# load as an outlet on one circuit, the lowest-numbered by default: PE
+# and N added to J1-K (its L1 there already), J2-K as (d); (s) circuit 2
+# picked in its Supply: PE and N on J2-K instead; undone (e2) as (e), and
+# again (u) as (d)
+d = dict(want)
+want = dict(d, K1=("PE, N, L1, L1 link 1 (group 'H1')", "PE N L1 X(A1)", "MMJ 4x1.5S"))
+box_k = "box K: 2 contactors, mains powered | 2×kontaktori"
+rest = [l for l in expect["d"] if not l.startswith("run") and not l.startswith("box K:")]
+expect["e"] = expect["e2"] = sorted(rest + runs(want) + [box_k])
+want = dict(d, K2=("PE, N, L1, L1 switched 2 (group 'H2')", "PE N L1 S(B2)", "MMJ 4x1.5S"))
+expect["s"] = sorted(rest + runs(want) + [box_k])
+expect["u"] = expect["d"]
+# (lost) J2-K moved to circuit 1: circuit 2, picked, has no run to K
+lost = [l for l in dump("lost") if l.startswith("warning box_circuit")]
+assert lost == ["warning box_circuit: K: its supply circuit 2 does not reach it, fed by 1"], \
+	dump("lost")
+assert "fp elec crawl e: buy Control Automation cabinet, 2 contactors, mains powered: 1 pcs" \
+	in log, re.findall(r"fp elec crawl e: buy Control[^\n]*", log)
+assert "fp elec: boxset H1 mains 1: Only an automation cabinet is mains powered" in log, \
+	re.findall(r"fp elec: boxset H1[^\n]*", log)
+# (c3) power circuit 3 from the board to K, picked: its run PE N L1, J1-K
+# as (d); (kind) circuit 3 made a sensor circuit: the cabinet still
+# editable (its height), fed by 1 again and said so
+c3 = [l for l in dump("c3") if "-K:" in l]
+assert [l for l in c3 if l.startswith("run 3 Main board-K: PE, N, L1 |")] and \
+	[l for l in c3 if l.startswith("run 1 J1-K: L1, L1 link 1 (group 'H1') |")], c3
+w = [l for l in dump("kind") if l.startswith("warning box_circuit")]
+assert w == ["warning box_circuit: K: its supply circuit 3 is not a power circuit, fed by 1"], \
+	dump("kind")
+assert "fp elec: boxset K height 1400 done" in log, re.findall(r"fp elec: boxset K h[^\n]*", log)
+assert "fp elec: runmove X|Y J1|K: no such runs" in log
+# Its role changed in its panel (to a junction box: mains 0 and its supply
+# cleared, its contactors gone), undone back; Mains powered unchecked:
+# its supply cleared with it
+bi = re.findall(r"fp elec boxints K [^:]*: ([^\n]*)", log)
+assert len(bi) == 4 and re.match(r"mains 1, supply \d+$", bi[0]) and \
+	bi[1] == "role 0, mains 0, supply " and bi[2] == "gangs 2, " + bi[0] and \
+	bi[3] == "mains 0, supply ", bi
+for tag in ("a", "b", "c", "d", "e", "s", "e2", "u"):
 	got = dump(tag)
 	for a, b in zip(got + [""] * len(expect[tag]), expect[tag] + [""] * len(got)):
 		if a != b:
@@ -188,4 +310,4 @@ assert not [l for l in csv if l.startswith("Box,") and "cabinet" in l], csv
 print("4 stages' 8 runs as counted by hand; inserts, groups, warnings; no conductor across circuits; the listing")
 PY
 echo "PASS: thermostats and contactors in parallel and in series, over two circuits, as counted by hand"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/plan.png $t/panel.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/plan.png $t/panel.png $t/mains.png $t/mains_plan.png"; fi

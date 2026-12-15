@@ -22,7 +22,8 @@
 # and signal, the cables with those notes, the shared conduits; warned
 # only: bus 8 off the cabinet, power 4 through S1, the bus ending at JC
 # and beside mains there, line 6 chained on (once), line 7's 5
-# conductors in a 4 conductor cable, TH's output (no load). Refused: the
+# conductors in a 4 conductor cable, TH's output (no load); the cabinet
+# made mains powered: on no power circuit ([FP_CABINET_MAINS]). Refused: the
 # bus on to a Schuko outlet, the bus made 1.5 mm2; last, a bus run in ML
 # and line 6 (a 300/500 V run) made data. Power runs JA-JC and JA-JB
 # added: CAT5E and J-Y(St)Y beside mains in JA, JB and the conduits
@@ -60,6 +61,13 @@ event fp_elec warnings case
 screenshot $t/plan.png
 event fp_elec list
 wait_log_any 5000 fp elec: listing
+event fp_elec boxset Cab mains 1
+wait_log 5000 fp elec: boxset Cab mains 1
+sync 5000
+event fp_elec warnings cabmains
+event fp_elec boxset Cab mains 0
+wait_log 5000 fp elec: boxset Cab mains 0
+sync 5000
 event fp_elec try sensor_role
 wait_log 5000 fp elec: try sensor_role
 event fp_elec try sensor_section
@@ -169,6 +177,9 @@ want = ["circuit_board: Circuit 8: no run reaches an automation cabinet or its b
 	"gang_nothing: TH: controls nothing"]
 # (floor NTC S5's line 9 to thermostat TH: home, nothing warned of it)
 assert got == want, got
+# [FP_CABINET_MAINS] The cabinet mains powered, on sensor circuits only
+assert sorted(warnings("cabmains")) == sorted(want +
+	["box_circuit: Cab: mains powered, on no power circuit"]), warnings("cabmains")
 for what, why in (("sensor_role", "A sensor circuit goes through junction, sensor and "
 		"data boxes, a board, a cabinet or a thermostat"),
 		("sensor_section", "A power circuit is 1.5 to 6.0 mm2, a data circuit CAT5E, "

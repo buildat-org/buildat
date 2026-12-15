@@ -850,6 +850,9 @@ local function palette_texture()
 	end
 	palette_key = key
 	palette_rows = {}
+	-- [FP_GLASS_NO_SHADOW] The glass and lamp entries' rows, whose faces
+	-- cast no shadow (put() and voxel_geometry() in rebuild.lua)
+	M.no_shadow_rows = {}
 	-- The two rows of nothing, a preview's for each type, the entries, the
 	-- electrical boxes' white plastic, then the ground's ([FP_DAYLIGHT])
 	local n = #entries + 2 + #MATERIAL_KINDS + 1 + 2
@@ -909,6 +912,8 @@ local function palette_texture()
 	for i, e in ipairs(entries) do
 		palette_rows[e.id] = i + 2 + #MATERIAL_KINDS
 		put_row(i + 2 + #MATERIAL_KINDS, e.ints)
+		M.no_shadow_rows[i + 2 + #MATERIAL_KINDS] = (e.ints.kind == 5 or
+				e.ints.kind == 4) or nil
 	end
 	-- [FP_ELECTRICAL] A box with no material: drywall's look, smoother
 	-- simplified: a pick (the user's: white plastic, or the closest); its
@@ -953,6 +958,7 @@ end
 -- changes with it. Rebuilt with the palette, an entry's knobs on its
 -- material.
 M.image_tex, M.image_mats, M.image_rows, M.image_key = {}, {}, {}, ""
+M.no_shadow_rows = {}
 local image_tech = magic.cache:GetResource("Technique",
 		"main/palette_image_tech.xml")
 -- What the palette's shader parameters and textures go on
