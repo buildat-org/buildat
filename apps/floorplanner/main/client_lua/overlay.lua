@@ -411,6 +411,10 @@ local function draw_overlay()
 			local it = E.inst_data[id]
 			sel(thick, it.plan or it.foot, accent, S.view ~= "2d" and
 					{W(it.y0) + 0.004, W(it.y1) + 0.004} or nil)
+		elseif kind == "ebox" and S.view ~= "2d" then
+			-- [FP_ELEC_PICK_3D] A box's cuboid in 3D (the plan view's ring is
+			-- tool_electrical.lua's)
+			draw_guide({hl = {{kind = "ebox", id = id, col = accent}}}, P, line, outline)
 		end
 	end
 	-- [FP_OBJ_GROUPS] A group selected whole, dashed round all of it
