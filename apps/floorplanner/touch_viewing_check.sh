@@ -6,7 +6,7 @@
 # the mouse SDL makes of the first), native, on electrical_exist_check's
 # case, a phone in portrait (p412x900) and in landscape (l900x412):
 #   - the bar at the foot ([FP_VIEW_BAR]): the view's dropdown (3D and 2D
-#     picked in it), the mode's, "Picks: all", "..."; the corner button
+#     picked in it), the mode's, "Picks: 5 kinds", "..."; the corner button
 #     "Start editing" at the top right; the world all but the bar's row;
 #   - [FP_TOUCH_MENU_LABEL] the touch bar's Cancel reads Menu, its tap the
 #     pause menu; Measure on: Cancel, its tap back to Select (Menu again);
@@ -209,13 +209,13 @@ print("the world", wv, "; the header:", hd[2], "; the corner", c)
 # ([FP_VIEW_BAR] at the foot: the view's and the mode's dropdowns, Picks)
 BH = H - wv[3]
 check(wv == [0, 0, W, H - BH] and 50 <= BH <= 70, "the world all but the bar's row at the foot")
-check(re.fullmatch(r"2D \| Electrical \| Picks(: all)?", hd[2]), "the bar's buttons: %s" % hd[2])
+check(re.fullmatch(r"2D \| Electrical \| Picks(: 5 kinds)?", hd[2]), "the bar's buttons: %s" % hd[2])
 check(c[0] + c[2] >= W - 12 and c[1] < 20, "the corner at the top right")
 tb = targets("bar")
 more_b = [e for e in tb if e[0] == "Button" and e[1] == "..."]
 check(more_b and more_b[0][3] >= H - BH and more_b[0][2] + more_b[0][4] >= W - 20,
       "... in the bar at its right")
-pk = sorted((e for e in tb if e[1] in ("shell view", "shell bar mode", "Picks: all", "Picks")),
+pk = sorted((e for e in tb if e[1] in ("shell view", "shell bar mode") or e[1].startswith("Picks")),
             key=lambda e: e[2])
 # (each a touch target, none over the next or "...": a 360 px phone's too,
 # Picks' label shortened first)
@@ -446,7 +446,7 @@ def filter_walls(state):
     p = mark()
     send('tap Button "Walls"')
     wait_log("fp select filter: walls " + state, 10, p)
-    wait_log("fp shell: Picks: " + ("all but walls" if state == "off" else "all"), 10, p)
+    wait_log("fp shell: Picks: " + ("all but walls, nodes" if state == "off" else "all but nodes"), 10, p)
     send("frames 5")
     if state == "off":
         send("screenshot %s/filter.png" % out)

@@ -47,7 +47,7 @@
 #     (fp_elec selhandles); a finger's drag from it adds a point to the run (undone).
 #   - [FP_TOUCH_SELECT] a room added; viewing: a tap on it opens Properties
 #     (its name's label amber), a drag on it then moves the view, not it; a
-#     tap on a voxel volume opens Properties; editing on the bar: the
+#     tap on a voxel volume (in Floor) opens Properties; editing on the bar: the
 #     volume's tap keeps the bar, the room's opens Properties; Electrical:
 #     a drag on the selected room moves the view, its Floor cavity changes
 #     (J1, a box, still moves in Electrical: above); a mouse (d1200x800):
@@ -610,7 +610,8 @@ if tall:
     check(v1[:2] != v0[:2] and "fp edit line" not in q and "fp edit:" not in q,
           "viewing: the drag on the room moved the view, not it")
     VP = (4050, 3450)
-    send("event fp_elec view 3000 2250 6000 select", "frames 10")
+    # (in Floor: [FP_NODES_SHOWN] Electrical's filter leaves voxels out)
+    send("event fp_elec view 3000 2250 6000 select", "event fp_elec electrical 0", "frames 10")
     p = mark()
     mouse_tap(*screen(VP, "s5"))
     m = wait_log(r"fp shell: a tap selected (\d+) \((\w+)\): Properties", 10, p)
@@ -624,7 +625,7 @@ if tall:
     wait_log(r"fp shell: pixels: [^\n]*, the bar", 20, p)
     send("frames 5")
     p = mark()
-    send("event fp_elec view 3000 2250 6000 select", "frames 10")
+    send("event fp_elec view 3000 2250 6000 select", "event fp_elec electrical 0", "frames 10")
     mouse_tap(*screen(VP, "s6"))
     wait_log("fp shell: selected %s" % vol, 10, p)
     send("frames 5")

@@ -4028,10 +4028,9 @@ local function build_props()
 			M.sh.viewing() and M.sh.sheet == "filter")
 	if filter_only or S.tool == "select" and not M.sh.viewing() then
 		local f = M.sel_filter()
-		local all, on = true, {}
+		local all = true
 		for _, k in ipairs(M.SEL_KINDS) do
 			all = all and f[k[1]]
-			if f[k[1]] then on[#on + 1] = k[2] end
 		end
 		-- (unfolded for this selection only: a later one folds it, so its
 		-- rows don't push a tall panel off the screen)
@@ -4046,8 +4045,8 @@ local function build_props()
 		if filter_only then
 			panel.label(props, "Select picks:")
 		else
-			panel.button(props, "Select picks: " .. (all and "all" or
-					#on == 0 and "nothing" or table.concat(on, ", ")) ..
+			-- ([FP_NODES_SHOWN] short as the touch bar's: few modes' are all)
+			panel.button(props, "Select " .. M.sh.picks_label():gsub("^P", "p") ..
 					(open and " ▲" or " ▼"), function()
 				S.sel_filter_open = not open and key
 				M.refresh_props()

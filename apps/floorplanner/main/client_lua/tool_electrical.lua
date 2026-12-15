@@ -1822,6 +1822,16 @@ function E.set_mode(m)
 	end
 	S.mode, S.electrical = m, m == "electrical"
 	log:info("fp design mode: " .. m)
+	-- [FP_NODES_SHOWN] Select's filter the mode's: what it does not pick
+	-- lets go
+	local on = {}
+	for _, k in ipairs(M.SEL_KINDS) do
+		on[#on + 1] = M.sel_filter()[k[1]] and k[1] or nil
+	end
+	log:info("fp select filter (" .. m .. "): " .. table.concat(on, " "))
+	if S.tool == "select" then
+		M.sel_drop_filtered()
+	end
 	if S.electrical ~= was then
 		log:info("Electrical view " .. (S.electrical and "on" or "off"))
 		-- (M.palette_scroll another palette's: E.elec_view_fit)
