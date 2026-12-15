@@ -150,7 +150,9 @@ assert labels("after") == labels("before") ^ 128, (labels("before"), labels("aft
 # [FP_TOUCH_PROPS_WIDE] The run's Properties inside the pane (its Cable and
 # Cross section dropdowns, checks and texts were up to 41 px past it at 100 %)
 tg = re.search(r"fp shell: touch targets \(run\): ([^\n]*)", log)[1]
-sx = int(re.search(r'ScrollBar "[^"]*" (-?\d+)', tg)[1])
+sb = re.search(r'ScrollBar "[^"]*" (-?\d+)', tg)
+assert sb, ("no scroll bar (the pane's view) in the run's targets", tg)
+sx = int(sb[1])
 wide = re.findall(r'(?:DropDownList|LineEdit) "[^"]*" (-?\d+) -?\d+ (\d+)', tg)
 assert wide and all(int(x) + int(w) <= sx for x, w in wide), (sx, tg)
 # The Circuits tab's pane in the UI half (the pane rect), not over the world

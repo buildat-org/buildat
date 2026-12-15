@@ -231,6 +231,7 @@ if phase == "touch":
             r'DropDownList "(?!shell view")[^"]*" (-?\d+) (-?\d+) (\d+) (\d+)', r.group(1))]
         assert len(dd) == 1, r.group(1)
         sb = re.search(r'ScrollBar "[^"]*" -?\d+ (-?\d+) \d+ (\d+)', r.group(1))
+        assert sb, ("no scroll bar (the pane's view) in the targets", r.group(1))
         fs = [tuple(int(v) for v in e) for e in re.findall(
             r'LineEdit "[^"]*" (-?\d+) (-?\d+) (\d+) (\d+)', r.group(1))]
         return dd[0], (int(sb.group(1)), int(sb.group(1)) + int(sb.group(2))), fs, r.group(1)

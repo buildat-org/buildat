@@ -1036,7 +1036,10 @@ local function fit_rows(el, bw, depth)
 	for i = 0, el:GetNumChildren() - 1 do
 		local c = el:GetChild(i)
 		local t = c:GetTypeName()
-		w = w + c.minWidth + 4
+		-- (shown ones: viewing hides buttons)
+		if c.visible then
+			w = w + c.minWidth + 4
+		end
 		if t == "Text" and not row and c.minWidth > bw then
 			wrap(c, bw)
 		elseif t == "Button" and not row then
@@ -1056,6 +1059,7 @@ local function fit_rows(el, bw, depth)
 				l:SetTextAlignment(magic.HA_CENTER)
 				c.minWidth = math.min(c.minWidth, bw)
 				c.minHeight = math.max(c.minHeight, l.height + 8)
+				c.maxHeight = math.max(c.maxHeight, c.minHeight)
 			end
 		elseif t == "UIElement" and depth < 40 then
 			fit_rows(c, bw, depth + 1)
@@ -1063,7 +1067,10 @@ local function fit_rows(el, bw, depth)
 	end
 	-- (a ui_utils label row, fixed at its dropdown's height: its label in
 	-- a box of its text's height above it. simplified: counted at 4 px
-	-- spacing, not its 10)
+	-- spacing, not its 10; laid down, its label's box keeps its fixed width
+	-- and ui_utils' drops_update still measures and fixes it (and a row
+	-- not filled at label + dropdown) as if side by side, which can
+	-- overhang the label's line: ui_utils laying its rows down would not)
 	local fixed = el.minHeight > 0 and el.minHeight == el.maxHeight
 	if (row or fixed) and w > bw then
 		if fixed then
@@ -1081,7 +1088,7 @@ end
 -- foot and, with a wide screen's keyboard up, to above it; its body the
 -- view's width. The field typed in scrolled into it once (Kit's fit_view);
 -- a rebuilt one's scroll put back, and where it is kept (SH.wrap)
-local function fit_view(rec, pr, tall)
+local function fit_view(rec, pr, tall, moving)
 	local view = rec.view
 	local body = view.contentElement
 	local f = magic.ui.focusElement
@@ -1093,15 +1100,32 @@ local function fit_view(rec, pr, tall)
 	if kb > 0 and not tall then
 		room = math.min(room, magic.ui.root.height - kb - vy - 4)
 	end
-	local bh = body.height + 4
-	local h = math.max(SH.TOUCH, math.min(bh, room))
-	local more = h < bh
 	local vw = pr[3] - 12
-	local bw = vw - 4 - (more and view.verticalScrollBar.width + 4 or 0)
-	local key = h .. " " .. vw .. " " .. bw .. " " .. tostring(more)
+	local bh, h, more, bw, key
+	local function measure()
+		bh = body.height + 4
+		h = math.max(SH.TOUCH, math.min(bh, room))
+		more = h < bh
+		bw = vw - 4 - (more and view.verticalScrollBar.width + 4 or 0)
+		key = h .. " " .. vw .. " " .. bw .. " " .. tostring(more)
+	end
+	measure()
 	if rec.fitted ~= key then
-		rec.fitted = key
-		fit_rows(body, bw, 0)
+		-- Its rows fitted to the width first ([FP_TOUCH_PROPS_WIDE]), then
+		-- measured again: laid down and wrapped they make it taller, which
+		-- the view's height, its scroll bar and a kept scroll go by; a
+		-- scroll bar come with that, fitted once more at the narrower width.
+		-- Not while a divider's drag moves the pane (let go makes it again)
+		for _ = 1, moving and 0 or 2 do
+			local was = more
+			fit_rows(body, bw, 0)
+			body:SetFixedWidth(bw)
+			measure()
+			if more == was then
+				break
+			end
+		end
+		rec.fitted = not moving and key or nil
 		view:SetScrollBarsVisible(false, more)
 		body:SetFixedWidth(bw)
 		view:SetFixedSize(vw, h)
@@ -1787,7 +1811,7 @@ function SH.tick()
 	end
 	local view = pw and SH.views[pw]
 	if view then
-		fit_view(view, {pr[1], pr[2], SH.placed.width or pr[3], pr[4]}, tall)
+		fit_view(view, {pr[1], pr[2], SH.placed.width or pr[3], pr[4]}, tall, moving)
 	end
 	-- The header: its title and the view on lit (a drive's line as either
 	-- changes)

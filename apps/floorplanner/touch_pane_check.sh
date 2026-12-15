@@ -445,8 +445,10 @@ done
 # phone (p, 412x900) for a window (its U and g rows: a label, a field and
 # presets, laid out down), a box (Yaw/Pitch/Roll +90), a wall and a room
 # (paste_check's fixture, picked by a tap in the world's middle): every
-# row left of the pane's scroll bar. (Curtains' long Material line:
-# curtain_check.) Shots: w_*.png.
+# target in the pane's view left of its scroll bar. (Curtains' long
+# Material line: curtain_check.) The window's pane dragged to its foot and
+# its Part picked: the scroll kept over the rebuild, its rows laid down
+# counted (it was cut short to them side by side). Shots: w_*.png.
 tapw() {
 	echo "event fp_elec view $1 $2 3000 select"; echo "event fp_elec electrical 0"
 	echo "frames 10"; echo "mouse_pos 206 202"; echo "finger_down 1 206 202"
@@ -475,8 +477,16 @@ screenshot $t/w_box.png
 C
 	tapw 2000 0
 	echo "event fp_touch_targets window"
-	swipe 20 740 470
-	echo "screenshot $t/w_window.png"
+	for i in 1 2 3 4 5 6; do swipe 20 740 470; done
+	cat <<C
+tap DropDownList "fp_part"
+wait_log 3000 fp_part open
+frames 3
+tap Text "fp_part: Trim"
+wait_log 5000 fp shell: the props pane kept scrolled
+frames 10
+screenshot $t/w_window.png
+C
 	tapw 0 1500
 	echo "event fp_touch_targets wall"
 	swipe 20 740 470; swipe 20 740 470
@@ -499,17 +509,27 @@ for tag, own in (("box", "Yaw +90"), ("window", "fp_en_u"), ("wall", "3000"),
 	line = re.search(r"fp shell: touch targets \(" + tag + r"\): ([^\n]*)", log)[1]
 	if '"%s"' % own not in line:
 		bad.append(tag + " not selected")
-	sb = int(re.search(r'ScrollBar "[^"]*" (-?\d+)', line)[1])
-	ts = [(k, l, int(x), int(w)) for k, l, x, w in
-		re.findall(r'(\w+) "([^"]*)" (-?\d+) -?\d+ (\d+) \d+', line) if k != "ScrollBar"]
-	# (the pane's first row, as wide as its body; nothing past the screen)
-	top = [x + w for k, l, x, w in ts if l.startswith("Select picks")]
-	off = [(l, x, x + w) for k, l, x, w in ts if x < 0 or x + w > 412]
-	print(tag + ": the body's right edge", top, "the scroll bar at", sb, "past the screen", off)
-	if not top or top[0] > sb or off:
+	sb = re.search(r'ScrollBar "[^"]*" (-?\d+) (-?\d+) \d+ (\d+)', line)
+	if not sb:
+		bad.append(tag + ": no scroll bar (the pane's view) in its targets")
+		continue
+	sx, top, foot = int(sb[1]), int(sb[2]), int(sb[2]) + int(sb[3])
+	# (those in the pane's view, its scroll bar's top to its foot: not the
+	# header's or the bar's)
+	ts = [(l, int(x), int(x) + int(w)) for k, l, x, y, w, h in
+		re.findall(r'(\w+) "([^"]*)" (-?\d+) (-?\d+) (\d+) (\d+)', line)
+		if k != "ScrollBar" and int(y) < foot and int(y) + int(h) > top]
+	off = [e for e in ts if e[1] < 0 or e[2] > sx]
+	print(tag + ": %d in the view, its scroll bar at %d, past it: %s" % (len(ts), sx, off))
+	if not ts or off:
 		bad.append(tag)
+# The window's pane at its foot, its Part picked: its scroll kept
+kept = re.findall(r"fp shell: the props pane kept scrolled at (\d+) \(was (\d+)\)", log)
+print("the window's Part picked at its pane's foot: kept", kept)
+if not kept or kept[-1][0] != kept[-1][1] or int(kept[-1][0]) == 0:
+	bad.append("the scroll not kept: %s" % kept)
 if bad:
-	print("FAILED: wider than the pane or not selected:", bad)
+	print("FAILED:", bad)
 	sys.exit(1)
 PY
 echo "PASS: a tap in the world under a scrolled Properties pane selects; the ... menu's tap over a field focuses nothing; a drag from a pane's field scrolls and focuses nothing; a tap focuses it; the palette's picked entry's fields under its row, folded by its arrow, one scroll in the touch shell; on the desktop its list to the room's foot at 80 % and 125 % with no UI fit, a deep row clicked staying put, the wheel on a number field not scrolling it, a field the wheel slid under the pointer not edited; on a phone a window's, a box's, a wall's and a room's Properties inside the pane"
