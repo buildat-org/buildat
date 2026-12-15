@@ -399,7 +399,9 @@ function E.runs3d_switch_only(changed, deleted)
 	for k in pairs(was) do
 		diff[#diff + 1] = R3.set_copy[k] == nil and k or nil
 	end
-	return #diff == 1 and (diff[1] == "el_show" or diff[1] == "st_framing")
+	-- ([FP_FRAMING_VIEW] and the framing's switches, framing.lua)
+	return #diff == 1 and (diff[1] == "el_show" or diff[1] == "st_framing" or
+			diff[1] == "el_framing")
 end
 
 -- Whether the runs are shown: Electrical's, in 3D or walking; the

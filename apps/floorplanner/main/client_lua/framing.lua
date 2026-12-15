@@ -33,6 +33,8 @@ local HEADER = 150
 -- A flush box's install size when it says none: w, h, d mm
 local INSTALL = {70, 70, 47}
 local OPENING = {[2] = true, [3] = true, [4] = true}
+-- The framed layer kinds: extra framing, log beams (main.cpp's LAYER_INTS)
+local FRAMED = {[0] = true, [5] = true}
 local WOOD, WOOD_EDGE = {0.82, 0.62, 0.36}, {0.45, 0.30, 0.15}
 local JOIST, OUTLINE = {0.70, 0.55, 0.38}, {0.35, 0.55, 0.85}
 
@@ -46,13 +48,19 @@ function E.install_size(b)
 end
 
 -- The plan's changes counted (a layout made again after one); not the
--- settings' alone but for their ceiling (a View panel's switch)
-local hooked, gen, ceiling = nil, 0, nil
+-- settings' alone but for their ceiling (a View panel's switch); and the
+-- sets put into the replica at once (a drag's, the movement keys', which
+-- tell no listener: doc.applied). Its listener first, so that the others
+-- (the panels, the warnings) read the new layout.
+local hooked, gen, ceiling, applied = nil, 0, nil, nil
 local function doc()
 	local d = E.doc
+	if applied ~= d.applied then
+		applied, gen = d.applied, gen + 1
+	end
 	if hooked ~= d then
 		hooked = d
-		table.insert(d.listeners, function(changed, deleted)
+		table.insert(d.listeners, 1, function(changed, deleted)
 			local st = d.settings()
 			local only = #deleted == 0 and st and st.ints.ceiling == ceiling
 			for _, id in ipairs(changed) do
@@ -127,7 +135,7 @@ local function wall_layout(e, t, f, outline, hosted, y0, y1)
 		local dir = l.side == 0 and -s or s
 		local p = (l.side == 0 and k0 or k1) + dir * acc[l.side]
 		acc[l.side] = acc[l.side] + l.um / 1000
-		if l.kind == 0 then
+		if FRAMED[l.kind] then
 			row(p, p + dir * l.um / 1000, l.h, l.cc)
 			-- (the outermost framed layer the first in from the face)
 			cav[l.side] = th[l.side] - acc[l.side] + l.um / 1000
@@ -169,7 +177,16 @@ local function wall_layout(e, t, f, outline, hosted, y0, y1)
 				end
 			end
 			if pl > 0 then
-				add("plate", a0, a1, y0, sy0)
+				-- (the bottom one cut at an opening down to it: a door's)
+				local from = a0
+				table.sort(opens, function(p, q) return p[1] < q[1] end)
+				for _, o in ipairs(opens) do
+					if o[3] < sy0 and over(o[1], o[2], from, a1) then
+						add("plate", from, math.max(from, o[1]), y0, sy0)
+						from = math.max(from, o[2])
+					end
+				end
+				add("plate", from, a1, y0, sy0)
 				add("plate", a0, a1, sy1, y1)
 			end
 			fix(a0, math.min(a0 + sw, a1))
@@ -226,7 +243,7 @@ local function room_joists(d, r, pts, ceiling, out)
 	local t = E.struct_x.slab_of(r, "ceiling")
 	local below, lay = 0, nil
 	for _, l in ipairs(t and E.struct_x.layers(t) or {}) do
-		if l.kind == 0 then
+		if FRAMED[l.kind] then
 			lay = l
 			break
 		end
@@ -367,15 +384,40 @@ local function flush_boxes()
 	local d, out = doc(), {}
 	for _, b in ipairs(d.of_type("ebox")) do
 		local i = b.ints
-		local w = d.ents[i.wall]
-		local n = w and d.ents[w.ints.a]
-		local fr = E.framing(n and n.ints.layout or i.layout)
-		local wl = w and fr.walls[w.id]
-		if i.surface == 0 and (wl or i.wall == 0 and i.place == 0) then
-			out[#out + 1] = {b, fr, wl, install(b, wl)}
+		if i.surface == 0 and (i.wall ~= 0 or i.place == 0) then
+			local w = d.ents[i.wall]
+			local n = w and d.ents[w.ints.a]
+			local fr = E.framing(n and n.ints.layout or i.layout)
+			local wl = w and fr.walls[w.id]
+			if wl or i.wall == 0 then
+				out[#out + 1] = {b, fr, wl, install(b, wl)}
+			end
 		end
 	end
 	return out
+end
+
+-- Whether the plan has a type with framing in it (a framed wall core, a
+-- framed layer), over its last change
+local any_gen, any
+local function any_framed()
+	local d = doc()
+	if any_gen ~= gen then
+		any_gen, any = gen, false
+		for _, t in ipairs(d.of_type("definition")) do
+			local k = t.ints.kind
+			any = any or k == 10 and t.ints.core <= 1
+			for _, l in ipairs((k == 10 or k == 11) and E.struct_x.layers(t) or {}) do
+				any = any or FRAMED[l.kind]
+			end
+		end
+	end
+	return any
+end
+-- The framing's changes, for the warnings' list (E.elec_derived)
+function E.framing_stamp()
+	doc()
+	return gen
 end
 
 -- **The warnings** (tool_electrical.lua's E.elec_derived, into its list):
@@ -383,10 +425,15 @@ end
 -- (its studs, plates, header, sill or an extra framing's), or on a
 -- joist of its room's ceiling; one deeper than the cavity behind its face.
 -- Not an unchecked box's ([FP_EL_UNCHECKED]) nor an existing one's (where
--- it is: the server's cavity rule's too)
+-- it is: the server's cavity rule's too). Its own in list put there anew.
 function E.framing_warnings(list)
 	local d = doc()
-	for _, x in ipairs(flush_boxes()) do
+	for k = #list, 1, -1 do
+		if list[k].kind == "box_framing" then
+			table.remove(list, k)
+		end
+	end
+	for _, x in ipairs(any_framed() and flush_boxes() or {}) do
 		local b, fr, wl, o = x[1], x[2], x[3], x[4]
 		if b.ints.unchecked ~= 1 and b.ints.exist ~= 1 then
 			local name, hit = el.box_name(d.ents, b.id), nil
@@ -417,13 +464,15 @@ end
 -- **The plan view's framing**: Structure's always, Electrical's with its
 -- View panel's Framing on: each stud's footprint filled (the verticals
 -- only), the joists outlined, Electrical's flush boxes' install outlines;
--- made again when the plan, the floor or the cut change
+-- made again when the plan, the floor or the cut change. In an exported
+-- picture too (E.picturing, agent.lua: the scene drawn).
+-- simplified: not in a PDF (export_pdf.lua's pages are drawn of its own lists)
 local fills = scene:CreateChild("Framing2D")
 local lines = scene:CreateChild("Framing2DLines")
 local key2d
 function E.framing_2d()
 	local st = E.settings()
-	local on = S.view == "2d" and not E.picturing and (S.mode == "structure" or
+	local on = S.view == "2d" and (S.mode == "structure" or
 			S.electrical and st.el_framing == 1)
 	if not on then
 		fills.enabled, lines.enabled = false, false
@@ -475,10 +524,14 @@ function E.framing_2d()
 		if S.electrical then
 			for _, x in ipairs(flush_boxes()) do
 				local b, o = x[1], x[4]
-				if b.ints.layout == S.layout or x[3] then
-					loop(x[3] and corners(x[3].f, o) or {{o.x0, o.z0}, {o.x1, o.z0},
-							{o.x1, o.z1}, {o.x0, o.z1}}, OUTLINE)
+				if x[2] == fr then
+					local p = x[3] and corners(x[3].f, o) or {{o.x0, o.z0}, {o.x1, o.z0},
+							{o.x1, o.z1}, {o.x0, o.z1}}
+					loop(p, OUTLINE)
 					n.boxes = n.boxes + 1
+					-- (each one's middle, for a check)
+					n[b.id] = string.format("%.0f,%.0f", (p[1][1] + p[3][1]) / 2,
+							(p[1][2] + p[3][2]) / 2)
 				end
 			end
 		end
@@ -534,7 +587,7 @@ function E.framing_room(props, room)
 	local t = E.struct_x.slab_of(room, "ceiling")
 	local framed = false
 	for _, l in ipairs(t and E.struct_x.layers(t) or {}) do
-		framed = framed or l.kind == 0
+		framed = framed or FRAMED[l.kind]
 	end
 	if not framed then
 		return
@@ -676,7 +729,8 @@ end
 -- plan's, a viewer's own as Electrical's View panel's)
 function E.framing_toggle(w)
 	local v = 1 - E.settings().st_framing
-	panel.check(w, "Framing in 3D (see-through walls)", v == 0, function()
+	-- (a viewer's too: panel.keep)
+	panel.keep(function() return panel.check(w, "Framing in 3D (see-through walls)", v == 0, function()
 		if doc().can("edit") then
 			E.send({{op = "set", ent = {id = doc().settings().id, ints = {st_framing = v}}}})
 		else
@@ -688,7 +742,7 @@ function E.framing_toggle(w)
 			E.refresh_panels()
 		end
 		log:info("fp framing: st_framing " .. v)
-	end)
+	end) end)
 end
 
 -- For a check: "event fp_framing <cmd>": "fixture" (a framed wall
@@ -756,6 +810,19 @@ magic.SubscribeToEvent("command_seq:fp_framing", function(_, ev)
 		mk("stud", "ebox", {layout = S.layout, wall = ids.east, along = 728,
 			height = 1050, role = 1})
 		mk("ceil", "ebox", {layout = S.layout, x = ox + 2000, z = 1500, role = 4})
+		-- A door in the west wall; a floor above with a framed wall and a
+		-- flush box on it
+		mk("doordef", "definition", {kind = 3, w = 900, h = 2100})
+		mk("door", "instance", {def = ids.doordef, layout = S.layout, host = ids.west,
+			along = 1500})
+		local cur = d.ents[S.layout]
+		mk("upper", "layout", {y = cur.ints.y + 3000}, {strs = {name = "Upper",
+			group = cur.strs.group}})
+		mk("n5", "node", {layout = ids.upper, x = ox, z = 1500})
+		mk("n6", "node", {layout = ids.upper, x = ox + 2000, z = 1500})
+		mk("upwall", "wall", {a = ids.n5, b = ids.n6, structure = ids.single})
+		mk("upbox", "ebox", {layout = ids.upper, wall = ids.upwall, along = 1000,
+			height = 1050, role = 1})
 		E.send(ops, function(err)
 			local names = {}
 			for k, v in pairs(ids) do
@@ -769,6 +836,23 @@ magic.SubscribeToEvent("command_seq:fp_framing", function(_, ev)
 		E.send({{op = "set", ent = {id = F[a[2]], ints = {[a[3]] = tonumber(a[4])}}}},
 				function(err)
 			log:info("fp framing: set " .. a[2] .. " " .. a[3] .. " " .. a[4] .. " " .. err)
+		end)
+	elseif a[1] == "apply" then
+		-- "apply <name> <field> <value>": put into the replica at once, as a
+		-- drag's move does (M.send_shown)
+		E.send({{op = "set", ent = {id = F[a[2]], ints = {[a[3]] = tonumber(a[4])}}}},
+				function(err)
+			log:info("fp framing: apply " .. a[2] .. " " .. a[3] .. " " .. a[4] .. " " .. err)
+		end, true)
+		S.dirty = true
+	elseif a[1] == "logbeams" then
+		-- The fixture's ceiling type's framing made log beams (kind 5)
+		local l = {}
+		for k, v in ipairs(d.ents[F.slab].lists.layers) do
+			l[k] = k == 8 and 5 or v
+		end
+		E.send({{op = "set", ent = {id = F.slab, lists = {layers = l}}}}, function(err)
+			log:info("fp framing: logbeams " .. err)
 		end)
 	elseif a[1] == "select" then
 		-- "select <name> <kind>": one of them selected (its panel)
@@ -848,10 +932,15 @@ magic.SubscribeToEvent("command_seq:fp_framing", function(_, ev)
 		end
 		for _, wn in ipairs(E.elec_derived().warnings) do
 			if wn.kind == "box_framing" then
-				log:info("fp framing warn " .. tag .. ": " .. wn.text)
+				log:info("fp framing warn " .. tag .. ": " .. wn.id .. " " .. wn.text)
 			end
 		end
 		local n = M.framing_2d_n or {studs = 0, joists = 0, boxes = 0}
+		local mids = {}
+		for _, name in ipairs({"clear", "stud", "ceil", "deep"}) do
+			mids[#mids + 1] = name .. "=" .. tostring(n[F[name] or 0])
+		end
+		log:info("fp framing outlines " .. tag .. ": " .. table.concat(mids, " "))
 		log:info(string.format("fp framing probe %s: mode %s view %s el_framing %d, 2d %s " ..
 				"%d studs %d joists %d boxes", tag, S.mode, S.view, E.settings().el_framing,
 				tostring(fills.enabled or lines.enabled), n.studs, n.joists, n.boxes))

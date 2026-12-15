@@ -562,7 +562,10 @@
 				"or a list of at most 200 wall ids; some 1 KB a wall)}; "
 				"electrical.warnings has the walls' too, "
 				"kind wall_surface (a face's material not the type's surface "
-				"there).",
+				"there), and the flush boxes', kind box_framing (its install "
+				"outline on a stud, plate, header, sill or joist of its wall's "
+				"type's or its ceiling's framing, or deeper than the cavity "
+				"behind its face).",
 				R"({"type": "object", "properties": {"plan": {"type": "string"},
 				"walls": {"oneOf": [{"type": "boolean"}, {"type": "array",
 				"items": {"type": "integer"}, "maxItems": 200}]}},

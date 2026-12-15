@@ -19,7 +19,10 @@
 # under it, none along z; none of an unchecked box. Structure's plan view
 # draws the studs and joists (struct2d.png); Electrical's with its View
 # panel's Framing on only, the flush boxes' install outlines too
-# (elec2d.png). In 3D Electrical's Show: the framing (made only when shown,
+# (elec2d.png); not the floor above's box. A box moved by the movement key
+# and the window moved as a drag does (the replica's at once): the outline
+# and the studs follow. Log beams joisted as extra framing; a door cuts
+# the bottom plate. In 3D Electrical's Show: the framing (made only when shown,
 # a cuboid a member, again after an edit; framing3d.png), the finished
 # install (all back), the runs and framing (no rebuild); Structure's
 # Framing in 3D toggle (struct3d_off.png, struct3d.png); Floor all back. The panels: the south wall's (wallpanel.png), the room's
@@ -94,6 +97,10 @@ C
 	probe alongz
 	set_ deep unchecked 1
 	probe unchecked
+	# (the ceiling's framing as log beams: its joists the same)
+	echo "event fp_framing logbeams"; echo "wait_log 5000 fp framing: logbeams"
+	echo "sync 5000"; echo "frames 3"
+	probe logs
 	cat <<C
 event fp_runs3d mode electrical
 frames 3
@@ -106,6 +113,13 @@ C
 	probe e_on
 	echo "screenshot $t/elec2d.png"
 	printf 'event fp_framing select clear ebox\nframes 5\nscreenshot %s\n' "$t/boxpanel.png"
+	# Moves put into the replica at once (no listener told): the clear box
+	# by the movement key, the window as a drag moves it
+	echo "keypress Right"; echo "wait_log 5000 fp elec: box keyed done"; echo "frames 3"
+	probe keyed
+	echo "event fp_framing apply window along 2600"
+	echo "wait_log 5000 fp framing: apply window along 2600"; echo "frames 3"
+	probe applied
 	# 3D: Electrical's Show: the framing (set in the plan view: none made)
 	p3() { echo "event fp_framing probe3d $1"; echo "event fp_runs3d probe $1"; }
 	view() { echo "event fp_elec viewset $1 $2"; echo "wait_log 5000 fp elec: viewset $1 $2"
@@ -157,11 +171,14 @@ for m in re.finditer(r"fp framing probe (\w+): mode (\w+) view (\w+) el_framing 
         joists=int(m.group(7)), boxes=int(m.group(8)))
 for m in re.finditer(r"fp framing joists (\w+): dir (\d) off (-?\d+) at ([^\n]*)", log):
     J[m.group(1)] = [int(x) for x in m.group(4).split(",") if x]
+OUT = dict(re.findall(r"fp framing outlines (\w+): ([^\n]*)", log))
+IDS = dict((k, int(v)) for k, v in re.findall(r"(\w+)=(\d+)",
+    (re.findall(r"fp framing: fixture  ([^\n]*)", log) or [""])[0]))
 for tag in ("old", "s2d", "endb", "off100", "inline", "moved", "joist", "alongz", "unchecked",
-        "e_off", "e_on"):
+        "logs", "e_off", "e_on", "keyed", "applied"):
     if tag not in P:
         bad.append("no probe " + tag)
-    WARN[tag] = re.findall(r"fp framing warn %s: ([^\n]*)" % tag, log)
+    WARN[tag] = [(int(i), w) for i, w in re.findall(r"fp framing warn %s: (\d+) ([^\n]*)" % tag, log)]
 if bad:
     print("\n".join(bad)); sys.exit(1)
 def want(cond, what):
@@ -196,7 +213,8 @@ want(stagger("inline") == [0], "east in line: %s" % W["inline"]["east"]["rows"])
 want(s["north"]["rows"] == [] and s["north"]["members"] == "", "brick: %s" % s["north"])
 # The warnings: the deep box and the east one on a stud; moved off it,
 # none; the ceiling one under a joist, none along z; unchecked none
-has = lambda tag, sub: [w for w in WARN[tag] if sub in w]
+has = lambda tag, sub: [w for i, w in WARN[tag] if sub in w]
+want(sorted(i for i, w in WARN["s2d"]) == sorted([IDS["deep"], IDS["stud"]]), "s2d ids %s %s" % (WARN["s2d"], IDS))
 want(len(WARN["s2d"]) == 2 and has("s2d", "70 mm deep, the cavity behind its face 63 mm") and
     has("s2d", "hole is on a stud of wall"), "s2d warnings %s" % WARN["s2d"])
 want(len(WARN["moved"]) == 1 and has("moved", "70 mm deep"), "moved %s" % WARN["moved"])
@@ -206,9 +224,21 @@ want(len(WARN["joist"]) == 2 and has("joist", "hole is on a joist of the ceiling
 want(J["alongz"][:3] == [300, 900, 1500] and len(J["alongz"]) == 8 and len(WARN["alongz"]) == 1,
     "along z %s %s" % (J["alongz"], WARN["alongz"]))
 want(WARN["unchecked"] == [], "unchecked %s" % WARN["unchecked"])
-want(not [w for t_ in WARN for w in WARN[t_] if "surface" in w], "a surface box warned")
+want("surf" in IDS and not [w for t_ in WARN for i, w in WARN[t_] if i == IDS["surf"]],
+    "a surface box warned")
+want(re.search(r"fp framing: logbeams *\n", log) and J["logs"] == J["unchecked"],
+    "log beams' joists %s" % J["logs"])
+# A door's opening cuts the bottom plate: the west wall's core three
+want("plate=3" in s["west"]["members"], "west plates %s" % s["west"]["members"])
+# The key-moved box's outline moved along its wall; the applied window's
+# studs either side of it moved (2000-3200)
+pt = lambda tag, k: [float(v) for v in dict(x.split("=") for x in OUT[tag].split())[k].split(",")]
+a, b = pt("e_on", "clear"), pt("keyed", "clear")
+want(b[0] > a[0] + 1 and abs(b[1] - a[1]) < 1, "keyed outline %s -> %s" % (a, b))
+want(1976 in core("applied") and 3224 in core("applied") and
+    not [x for x in core("applied") if 1976 < x < 3224], "applied window: %s" % core("applied"))
 # The plan views: Structure's always, Electrical's with Framing on, with
-# the four flush boxes' outlines
+# the four flush boxes' outlines (not the floor above's)
 p, e0, e1 = P["s2d"], P["e_off"], P["e_on"]
 want(p["mode"] == "structure" and p["on"] and p["studs"] > 20 and p["joists"] == 5 and p["boxes"] == 0,
     "structure 2d %s" % p)
