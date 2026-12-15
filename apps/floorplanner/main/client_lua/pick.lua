@@ -530,25 +530,55 @@ end
 -- has): what of the plan Select picks, by click and by box, a check box a
 -- kind in its panel while nothing is selected; what is not picked is
 -- seen through. With no tool at all nothing is. The Material tool and
--- the snapping of the tools that draw go by everything. This client's,
--- kept in its storage as "<kind>=0" lines for what is off.
+-- the snapping of the tools that draw go by everything.
+-- [FP_NODES_SHOWN] One a mode (user, 2026-12-15), each with its own
+-- defaults, kept in this client's storage as "select_filter_<mode>",
+-- "<kind>=0|1" lines; the old "select_filter" ("<kind>=0" lines for what
+-- was off) taken over once as Floor's, its lines over Floor's default.
 M.SEL_KINDS = {{"walls", "Walls"}, {"rooms", "Rooms"}, {"objects", "Objects"},
 		{"lamps", "Lamps"}, {"wall_items", "Wall items"}, {"stairs", "Stairs"},
 		{"voxels", "Voxels"}, {"pictures", "Pictures"}, {"nodes", "Nodes"}}
+M.SEL_DEFAULTS = {
+	floor = "walls rooms objects lamps wall_items stairs voxels pictures",
+	-- (its boxes and runs picked before the filter, E.elec_target; walls
+	-- and rooms for their cavities' "installable", the flush boxes')
+	electrical = "walls rooms objects lamps wall_items",
+	exterior = "walls objects wall_items voxels pictures",
+	structure = "walls rooms wall_items",
+}
+M.sel_filters = {}
+local function save_filter(mode, f)
+	local lines = {}
+	for _, k in ipairs(M.SEL_KINDS) do
+		lines[#lines + 1] = k[1] .. "=" .. (f[k[1]] and "1" or "0")
+	end
+	buildat.storage_write("select_filter_" .. mode, table.concat(lines, "\n"))
+end
 function M.sel_filter()
-	if not M.sel_filter_on then
-		M.sel_filter_on = {}
+	local mode = S.mode or "floor"
+	local f = M.sel_filters[mode]
+	if not f then
+		f = {}
+		local on = " " .. (M.SEL_DEFAULTS[mode] or M.SEL_DEFAULTS.floor) .. " "
 		for _, k in ipairs(M.SEL_KINDS) do
-			M.sel_filter_on[k[1]] = true
+			f[k[1]] = on:find(" " .. k[1] .. " ", 1, true) ~= nil
 		end
-		for line in (buildat.storage_read("select_filter") or ""):gmatch("[^\n]+") do
+		local s = buildat.storage_read("select_filter_" .. mode)
+		local old = not s and mode == "floor" and buildat.storage_read("select_filter")
+		-- (its "=0" lines over Floor's default)
+		s = s or old or nil
+		for line in (s or ""):gmatch("[^\n]+") do
 			local k, v = line:match("^([%w_]+)=(%d)$")
-			if k and M.sel_filter_on[k] ~= nil then
-				M.sel_filter_on[k] = v == "1"
+			if k and f[k] ~= nil then
+				f[k] = v == "1"
 			end
 		end
+		if old then
+			save_filter(mode, f)
+		end
+		M.sel_filters[mode] = f
 	end
-	return M.sel_filter_on
+	return f
 end
 -- keep: the selection stays (the filter folded over its properties,
 -- [FP_SELECT_FILTER_HEADER]: it is for what is picked next)
@@ -561,13 +591,7 @@ function M.set_sel_filter(kind, on, keep)
 			f[k] = on
 		end
 	end
-	local lines = {}
-	for _, k in ipairs(M.SEL_KINDS) do
-		if not f[k[1]] then
-			lines[#lines + 1] = k[1] .. "=0"
-		end
-	end
-	buildat.storage_write("select_filter", table.concat(lines, "\n"))
+	save_filter(S.mode or "floor", f)
 	E.log:info("fp select filter: " .. (kind or "all") .. (on and " on" or " off"))
 	-- What is selected and no longer may be lets go
 	if keep then
@@ -598,11 +622,14 @@ function M.sel_category(kind, id)
 		return "pictures"
 	elseif kind == "node" then
 		return "nodes"
+	elseif kind == "room" or kind == "floor" or kind == "ceiling" then
+		return "rooms"
 	end
-	return "rooms"
+	-- (nil: one the filter has no kind for, an electrical box or run, a roof)
 end
 function M.sel_accept(kind, id)
-	return S.tool == "select" and M.sel_filter()[M.sel_category(kind, id)]
+	local c = M.sel_category(kind, id)
+	return S.tool == "select" and (not c or M.sel_filter()[c])
 end
 function M.sel_drop_filtered()
 	for id, k in pairs(S.sel) do

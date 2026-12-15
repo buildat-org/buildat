@@ -429,18 +429,23 @@ buildat.sub_packet("fp:show", function(data)
 	if S.view ~= "2d" then
 		M.pick_view("2d")
 	end
-	S.sel, S.sel_face, S.primary = {}, {}, nil
+	-- (Electrical first: its switch lets go of what its filter does not
+	-- pick, [FP_NODES_SHOWN])
 	local elec = false
+	for _, id in ipairs(ids) do
+		local e = d.ents[tonumber(id) or 0]
+		elec = elec or e and (e.type == "ebox" or e.type == "erun")
+	end
+	if elec and not S.electrical then
+		E.elec_toggle()
+	end
+	S.sel, S.sel_face, S.primary = {}, {}, nil
 	for _, id in ipairs(ids) do
 		local e = d.ents[tonumber(id) or 0]
 		if e then
 			S.sel[e.id] = e.type
 			S.primary = S.primary or e.id
-			elec = elec or e.type == "ebox" or e.type == "erun"
 		end
-	end
-	if elec and not S.electrical then
-		E.elec_toggle()
 	end
 	-- Where: given, else the first thing's place
 	local x, z = coord(q.x), coord(q.z)

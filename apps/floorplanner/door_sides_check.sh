@@ -209,7 +209,7 @@ paint("Yellow")
 # [FP_SELECT_FILTER_HEADER] Select's filter folded over the wall's
 # properties: unfolded, Walls off keeps the wall selected; folded again
 shot("filter_folded")
-send('click Button "Select picks: all*"', "frames 5")
+send('click Button "Select picks: *"', "frames 5")
 shot("filter_open")
 step("fp select filter: walls off", 'click Button "Walls"')
 sel = re.search(r"sel (\S+)", step(r"fp_door: ([^\n]*)", "sync 5000", "frames 3",
@@ -217,9 +217,9 @@ sel = re.search(r"sel (\S+)", step(r"fp_door: ([^\n]*)", "sync 5000", "frames 3"
 if sel != dump()["wall"]["id"]:
     fail("Walls off from the folded filter let the wall go: sel " + sel)
 step("fp select filter: walls on", 'click Button "Walls"')
-send('click Button "Select picks: all*"', "frames 5")
+send('click Button "Select picks: *"', "frames 5")
 # Unfolded, another selection (the door) folds it
-step("fp select filter header: open", 'click Button "Select picks: all*"')
+step("fp select filter header: open", 'click Button "Select picks: *"')
 m = len(text())
 pick("door", "front", 0, "mat_leaf")
 r = re.findall(r"fp select filter header: (\w+)", text()[m:])

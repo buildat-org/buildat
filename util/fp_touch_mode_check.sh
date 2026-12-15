@@ -125,7 +125,7 @@ if touch:
     a("shot", "${OUT}/04_selected.png")
     dump("selected")
     # ([FP_VIEW_BAR] the foot's Picks: Properties, the filter unfolded)
-    a(tap, "Button", "Picks: all"); a("waitlog", "fp select filter header: open", 10); fr(5)
+    a(tap, "Button", "Picks*"); a("waitlog", "fp select filter header: open", 10); fr(5)
 json.dump(S, open(path, "w"), indent=0)
 PY
 	echo "fp_touch_mode: $r"
@@ -218,7 +218,7 @@ for l in page:
 assert any("fp shell: the ... menu: " in l for l in page), "no ... menu line"
 assert all("menu: Angle " in l for l in page if "fp shell: the ... menu: " in l), \
     "no Angle in the ... menu"
-assert any('Button "Picks: all"' in l for l in page if "touch targets (selected)" in l), \
+assert any('Button "Picks' in l for l in page if "touch targets (selected)" in l), \
     "no Picks in the foot with Select"
 rt = [l for l in page if "touch targets (room_tool)" in l]
 assert rt and 'Button "Angle 90 deg"' in rt[-1] and '"Picks: ' not in rt[-1], \

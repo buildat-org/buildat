@@ -625,7 +625,20 @@ local function draw_overlay()
 	-- stroke ([FP_NODES]; user, 2026-10-07): three crosses a pixel apart
 	-- along x = z, which puts each arm's lines side by side.
 	-- simplified: in 3D "a pixel" is 1 cm whatever the distance
-	local big = S.tool == "node" or S.tool == "wall" or S.tool == "room"
+	-- [FP_NODES_SHOWN] Select too while its filter picks nodes, and the
+	-- node a click acts on (the guide's, none on a touchscreen) in HOVER
+	local big = S.tool == "node" or S.tool == "wall" or S.tool == "room" or
+			S.tool == "select" and M.sel_filter().nodes
+	local hover
+	for _, h in ipairs(S.guide and S.guide.hl or {}) do
+		hover = h.kind == "node" and h.id or hover
+	end
+	local said = tostring(big) .. " " .. tostring(hover)
+	if S.tool and M.nodes_said ~= said then
+		M.nodes_said = said
+		E.log:info("fp nodes: " .. (big and "big" or "small") .. ", hover " ..
+				tostring(hover or "none"))
+	end
 	if S.tool == "select" or big then
 		local size = S.view == "2d" and W(6 * mm_per_px()) or 0.08
 		local px = S.view == "2d" and mm_per_px() or 10
@@ -633,12 +646,16 @@ local function draw_overlay()
 		if big then
 			size = size * 10
 		end
+		-- (in the plan view those in it alone: a big plan's are thousands of
+		-- debug lines a frame)
+		local m = S.view == "2d" and 60 * mm_per_px() or math.huge
 		for _, n in ipairs(of_type("node")) do
 			local x, z = node_pos(n.id)
 			local on = S.sel[n.id] or S.nodes[n.id]
-			for _, d in ipairs(strokes) do
-				debug:AddCross(P(x + d, z + d), size, on and accent or
-						magic.Color(0.1, 0.3, 0.8), S.view ~= "2d")
+			local shown = math.abs(x - S.cx) <= hx + m and math.abs(z - S.cz) <= hz + m
+			for _, d in ipairs(shown and strokes or {}) do
+				debug:AddCross(P(x + d, z + d), size, n.id == hover and E.HOVER or
+						on and accent or magic.Color(0.1, 0.3, 0.8), S.view ~= "2d")
 			end
 		end
 	end
