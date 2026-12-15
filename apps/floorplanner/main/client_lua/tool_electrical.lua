@@ -6373,8 +6373,10 @@ function E.elec_overlay(line, dashed)
 		if hide then
 			for id, it in pairs(E.inst_data) do
 				if not it.hosted then
+					-- (deep: a glass or lamp entry's faces can be a child,
+					-- [FP_GLASS_NO_SHADOW])
 					for _, n in ipairs(E.inst_nodes[id] or {}) do
-						n.enabled = false
+						n:SetDeepEnabled(false)
 					end
 					local vm = E.voxel_meshes[id]
 					if vm then

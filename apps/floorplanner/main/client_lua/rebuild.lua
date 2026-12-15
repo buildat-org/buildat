@@ -302,7 +302,10 @@ local function voxel_geometry(node, def, sz, tint, occ)
 	local parts = {[lit_material] = {}}
 	for key, mat in pairs(E.doc.voxels[def] or {}) do
 		local r = row(mat)
-		local m = M.image_rows[r] or lit_material
+		-- [FP_GLASS_NO_SHADOW] A glass or lamp entry's cells a child node
+		-- of their own too, which casts no shadow
+		local m = M.no_shadow_rows[r] and "no_shadow" or M.image_rows[r] or
+				lit_material
 		local cells = parts[m] or {}
 		parts[m] = cells
 		cells[#cells + 1] = key
@@ -311,11 +314,12 @@ local function voxel_geometry(node, def, sz, tint, occ)
 	local c = tint or WHITE
 	local out = {}
 	for m, cells in pairs(parts) do
-		local n = m == lit_material and node or node:CreateChild("image")
+		local clear = m == "no_shadow"
+		local n = m == lit_material and node or node:CreateChild(clear and m or "image")
 		buildat.set_cell_geometry(n, cells, W(sz), c.r, c.g, c.b, c.a, occ or 0)
 		local g = n:GetComponent("CustomGeometry")
-		g:SetMaterial(0, m)
-		g.castShadows = true
+		g:SetMaterial(0, clear and lit_material or m)
+		g.castShadows = not clear
 		out[#out + 1] = g
 	end
 	return out
@@ -2041,7 +2045,47 @@ local function build_layout(seen_voxels, wells)
 		return g, node
 	end
 	-- A list's triangles to the engine on node, under material
-	local function put(node, list, material, mask)
+	local function put(node, list, material, mask, clear)
+		-- [FP_GLASS_NO_SHADOW] A glass or lamp entry's faces a drawable of
+		-- their own, a child node, that casts no shadow: a lamp in a glass
+		-- shade lights the room, a lamp's body is not in the way of its
+		-- own light nor the sun's, and the sun comes through glass. Looked
+		-- for first, so a plan's with none are not copied: under the
+		-- palette's material only (a model's 11th is a texture's u); an
+		-- object's list is of its one entry, its first face says
+		local rows = M.no_shadow_rows
+		local some = false
+		if not clear and material == lit_material and next(rows) then
+			local last = M.geo_owner and 0 or #list - 36
+			for k = 0, math.min(last, #list - 36), 36 do
+				if rows[list[k + 11]] then
+					some = true
+					break
+				end
+			end
+		end
+		if some and M.geo_owner then
+			clear = true
+		elseif some then
+			local of, rest = {}, {}
+			for k = 0, #list - 36, 36 do
+				local out = rows[list[k + 11]] and of or rest
+				local n = #out
+				for i = 1, 36 do
+					out[n + i] = list[k + i]
+				end
+			end
+			if #rest == 0 then
+				clear = true
+			else
+				-- (enabled as its node: a node's own enabled is not its
+				-- children's, a roof's hidden at once by geometry())
+				local child = node:CreateChild("no_shadow")
+				child.enabled = node.enabled
+				put(child, of, material, mask, true)
+				list = rest
+			end
+		end
 		-- [FP_IMAGE_MATERIAL] An image entry's triangles a geometry of their
 		-- own under its material (M.image_rows, by the palette row each
 		-- vertex carries)
@@ -2072,8 +2116,9 @@ local function build_layout(seen_voxels, wells)
 			cg:SetMaterial(i - 1, m)
 		end
 		-- Everything in the sun's way casts its shadow but the glass, which
-		-- is how daylight comes in ([FP_DAYLIGHT])
-		cg.castShadows = material ~= glass_material
+		-- is how daylight comes in ([FP_DAYLIGHT]), and the glass and lamp
+		-- entries' faces (above)
+		cg.castShadows = material ~= glass_material and not clear
 		if mask then
 			cg.lightMask = mask
 			cg.shadowMask = M.geo_owner and M.body_shadow_mask(M.geo_owner, mask) or

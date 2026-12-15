@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~1 min (2026-12-10)
-# covers: apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/pause.lua apps/floorplanner/main/client_lua/ground.lua client/core/urho3d/safe_classes.lua
+# covers: apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/pause.lua apps/floorplanner/main/client_lua/ground.lua client/core/urho3d/safe_classes.lua apps/floorplanner/main/client_lua/objgroup.lua apps/floorplanner/main/client_lua/editor.lua
 # [FP_LAMP_ROOMS] Lamps light their own room. Two rooms side by side, A
 # (west, 2 x 4 m) and B (east, 6 x 4 m), a wall between, each with its
 # plafond lamp, B's switched off; at night under the default PBR. Asserted:
@@ -14,6 +14,13 @@
 # second run, where a lamp put in the wall between lights both rooms (two
 # bits, the outside's not). Shots (KEEP_TMP=1 keeps them): a.png (the wall from A),
 # b.png (from B), shadow.png (from A under Shadows).
+# [FP_GLASS_NO_SHADOW] Third, a plan of its own under Shadows at night
+# (objgroup.lua's lampglass): three lamp boxes, one in a closed glass box
+# (the two a group), one in an opaque one, one bare. The floor beside the
+# glass-shaded and the bare lamp lit, beside the opaque-shaded one well
+# darker; the lamp and glass boxes' drawables cast no shadow, the opaque
+# one's do; a volume's glass cell and a wall's glass face are drawables
+# of their own that cast none. Shots glass.png, opaque.png, bare.png.
 #   apps/floorplanner/lamp_rooms_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -22,7 +29,7 @@ here=$(cd "$(dirname "$0")/../.." && pwd)
 check_tmp fp_lamp_rooms; t=$CHECK_TMP
 trap check_cleanup EXIT
 run() { # <cmds> <log>
-	BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=rooms timeout 240 "$here/Build/bin/buildat" \
+	BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=${PLAN:-rooms} timeout 240 "$here/Build/bin/buildat" \
 		-o launch_ui=launch_menu -w 1600x900 -u 1 -l 3 -o sound_mute=1 \
 		-C "$t/c" -D "$t/u" -a app/floorplanner/play -c @"$1" > "$2" 2>&1 ||
 		fail "the drive ($2: $(grep -a "Command sequence failed" "$2" | tail -1))"
@@ -127,4 +134,54 @@ assert min(a) > 40, ("A's face not lit", a)
 assert max(b) < 0.3 * min(a), ("B's face lit by A's lamp", a, b)
 print("ok: lamp mask %d, B's face dark; Shadows: cast, stored and restored" % m)
 PY
-echo "PASS: a lamp lights its own room, not the next one through the wall; Shadows in the dropdown"
+# 3. [FP_GLASS_NO_SHADOW] Each lamp from 1.6 m before it, 2.2 m up, looking
+# down at the floor 700 mm to either side and 900 mm behind it
+{
+	cat <<C
+wait_log 60000 Entered the plan
+frames 3
+$(fp_mode)
+sync 5000
+event fp_objgroup lampglass
+wait_log 5000 fp_objgroup lampglass:
+sync 5000
+event fp_elec viewset minute 1380
+sync 5000
+frames 5
+C
+	for l in "glass 2000" "opaque 6000" "bare 10000"; do
+		set -- $l
+		look "$1" "$2" 0 "$(($2 - 700)) 5 2000 $(($2 + 700)) 5 2000 $2 5 2900" |
+			sed "s/cam3d $2 1500 2000 0 0/cam3d $2 2200 400 0 40/"
+	done
+	printf "event fp_elec lamps glass\nevent fp_objgroup shadows glass\nquit\n"
+} > "$t/3.cmds"
+PLAN=lampglass run "$t/3.cmds" "$t/3.log"
+python3 -I - "$t" <<'PY' || fail "glass and lamps casting ($t/3.log)"
+import re, sys
+from PIL import Image
+t = sys.argv[1]
+log = open(t + "/3.log", errors="replace").read()
+assert "Lua error" not in log, "a Lua error"
+assert "fp_objgroup lampglass: \n" in log, "the fixture"
+lights = re.findall(r"fp elec lamps glass: mask \d+ shadows (\w+)", log)
+assert lights == ["true"] * 3, ("three lamps casting shadows", lights)
+sh = re.findall(r"fp_objgroup shadows glass: (.*)", log)
+assert len(sh) == 1, sh
+boxes, walls = sh[0].split("; ")
+assert boxes == "Glass false, Lamp false, Lamp false, Lamp false, Shade true, " \
+    "volume true / false", boxes
+assert re.fullmatch(r"(\d+) no_shadow children cast( false)+", walls) and \
+    walls.count("false") == int(walls.split()[0]) >= 1, walls
+px = re.findall(r"fp_image px: ([^\n]*)", log)
+assert len(px) == 3, px
+def lum(shot, pts):
+    im = Image.open(t + "/" + shot).convert("RGB")
+    return [sum(im.getpixel(tuple(int(v) for v in p.split()))) / 3 for p in pts.split("; ")]
+g, o, b = (lum(n + ".png", p) for n, p in zip(("glass", "opaque", "bare"), px))
+print("the floor by the glass-shaded lamp %s, the opaque-shaded %s, the bare %s" % (g, o, b))
+assert min(g) > 2 * max(o) and min(g) > 40, ("the glass shade's floor not lit", g, o)
+assert min(b) > 2 * max(o), ("the bare lamp's floor not lit", b, o)
+print("ok: %s; %s" % (boxes, walls))
+PY
+echo "PASS: a lamp lights its own room, not the next one through the wall; Shadows in the dropdown; glass and lamps cast none"
