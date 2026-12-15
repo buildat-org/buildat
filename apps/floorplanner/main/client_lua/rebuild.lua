@@ -862,6 +862,31 @@ local function build_images()
 	end
 end
 
+-- [FP_PROFILE_LAMP] Where a profile's light is (mm): its outline's
+-- centroid, or its largest triangle's where a concave outline's is
+-- outside it; turned as the instance. nil with no outline.
+function M.profile_light(it)
+	local pts = E.profile_points(it.def)
+	if #pts < 3 then
+		return nil
+	end
+	local cx, cy = geom.centroid(pts)
+	if not geom.point_in_polygon(cx, cy, pts) then
+		local best = -1
+		for _, t in ipairs(geom.triangulate(pts)) do
+			local a, b, c = pts[t[1]], pts[t[2]], pts[t[3]]
+			local area = math.abs((b[1] - a[1]) * (c[2] - a[2]) -
+					(c[1] - a[1]) * (b[2] - a[2]))
+			if area > best then
+				best = area
+				cx, cy = (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3
+			end
+		end
+	end
+	local lx, ly, lz = geom.rot(cx, cy, 0, it.pitch, it.yaw, it.roll)
+	return it.ox + lx, it.oy + ly, it.oz + lz
+end
+
 local build_lamps
 do
 	-- A point light at (x, y, z) mm in a lamp entry's colour and brightness
@@ -930,15 +955,12 @@ build_lamps = function()
 						lamp_light(it.ox + lx, it.oy + ly, it.oz + lz, m)
 					end
 				end
-			elseif def.kind == KIND.profile and is_lamp_entry(def.mat) then
-				local pts = E.profile_points(it.def)
-				if #pts >= 3 then
-					local cx, cy = geom.centroid(pts)
-					local lx, ly, lz = geom.rot(cx, cy, 0, it.pitch, it.yaw, it.roll)
-					lamp_light(it.ox + lx, it.oy + ly, it.oz + lz, def.mat)
+			elseif it.profile then
+				local x, y, z = M.profile_light(it)
+				if x and E.is_lamp(id) then
+					lamp_light(x, y, z, def.mat)
 				end
-			elseif is_lamp_entry(def.mat) and (def.kind == KIND.box or
-					def.kind == KIND.furniture or def.kind == KIND.curtain) then
+			elseif E.is_lamp(id) then
 				lamp_light(it.x, it.y, it.z, def.mat)
 			end
 		end
@@ -1852,7 +1874,11 @@ function M.body_shadow_mask(id, mask)
 		return 4294967295
 	end
 	local it = E.inst_data[id]
-	return 4294967295 - (it and bor(mask, M.mask_near(it.x, it.z)) or mask)
+	local x, y, z
+	if it and it.profile then
+		x, y, z = M.profile_light(it)
+	end
+	return 4294967295 - (it and bor(mask, M.mask_near(x or it.x, z or it.z)) or mask)
 end
 -- A triangle list's faces by light mask, for commit(): {{list, mask}, ...},
 -- one part unless split. A face's room is the one a little in front of
@@ -2631,6 +2657,8 @@ local function build_layout(seen_voxels, wells)
 							W(b[2] + b[5]) / 2, W(b[3] + b[6]) / 2,
 							M.tech_tint() or not lamp_on(id) and UNLIT or nil)
 				end
+				-- (for a check: its first vertex's tint's alpha, 0 unlit)
+				it.tint_a = TRI_LISTS[g][10]
 				commit(g, lit_material)
 			end
 			local rgb = M.cap_rgb(def.mat)
@@ -2702,8 +2730,8 @@ local function build_layout(seen_voxels, wells)
 			local c = it.curtain
 			M.curtain_mesh(g, c, row(def.mat),
 					M.tech_tint() or not lamp_on(id) and UNLIT or nil)
-			-- (for a check: its triangles)
-			it.tris = #TRI_LISTS[g] / 36
+			-- (for a check: its triangles, its first vertex's tint's alpha)
+			it.tris, it.tint_a = #TRI_LISTS[g] / 36, TRI_LISTS[g][10]
 			local m = E.doc.ents[def.mat]
 			commit(g, m and m.ints.kind == 5 and glass_material or lit_material)
 			-- **Closed it is in the way, as a wall it stands in for; open,

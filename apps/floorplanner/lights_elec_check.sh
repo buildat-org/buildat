@@ -22,11 +22,12 @@
 # Outlets dropdown (undone), refused by the server at a data outlet
 # (step 5); device_panel.png the device box's panel, outlet_panel.png
 # the outlet's.
-# [FP_PROFILE_LAMP] Step 6: an L profile of the lamp material, alone and
-# in a group with a box of no material, each linked to a ceiling box by
-# Link lamps (the group by its box), walked to and E pressed: on, a
-# light at the L's centroid and its mesh not tinted unlit; off, neither.
-# Furniture of the lamp material the same, its light at its middle. The
+# [FP_PROFILE_LAMP] Step 6: profiles of the lamp material, an L alone and
+# a U in a group with a box of no material, each linked to a ceiling box
+# by Link lamps (the group by its box), walked to and E pressed: on, a
+# light at the L's centroid (the U's within its outline, its centroid
+# being outside) and its mesh not tinted unlit; off, neither. Furniture
+# of the lamp material the same, its light at its middle. The
 # plan's other lamps off first; shots prof_off.png and prof_on.png (P1),
 # at night.
 #   apps/floorplanner/lights_elec_check.sh
@@ -456,13 +457,13 @@ log = open(sys.argv[1], errors="replace").read()
 bad = [m.group(0)[:200] for m in re.finditer(r".*(stack traceback|attempt to |Lua error|\.lua:\d+:).*", log)]
 got = dict(re.findall(r"fp lights profstate (\w+): (.*)", log))
 L, PB = "LBp1=P1 LBp2=P2", "PB=false,false,0,nil"
-F0, F1 = "PF=true,false,0,nil", "PF=true,true,1,nil"
-want = {"linked": "%s P1=true,false,0,0 P2=true,false,0,0 %s %s" % (L, PB, F0),
-	"off": "%s P1=true,false,0,0 P2=true,false,0,0 %s %s" % (L, PB, F0),
-	"p1on": "%s P1=true,true,1,1 P2=true,false,0,0 %s %s" % (L, PB, F0),
-	"p2on": "%s P1=true,true,1,1 P2=true,true,1,1 %s %s" % (L, PB, F0),
-	"p2off": "%s P1=true,true,1,1 P2=true,false,0,0 %s %s" % (L, PB, F0),
-	"pfon": "%s P1=true,true,1,1 P2=true,false,0,0 %s %s" % (L, PB, F1)}
+F0, F1 = "PF=true,false,0,0", "PF=true,true,1,1"
+want = {"linked": "%s P1=true,false,0,0,in P2=true,false,0,0,in %s %s" % (L, PB, F0),
+	"off": "%s P1=true,false,0,0,in P2=true,false,0,0,in %s %s" % (L, PB, F0),
+	"p1on": "%s P1=true,true,1,1,in P2=true,false,0,0,in %s %s" % (L, PB, F0),
+	"p2on": "%s P1=true,true,1,1,in P2=true,true,1,1,in %s %s" % (L, PB, F0),
+	"p2off": "%s P1=true,true,1,1,in P2=true,false,0,0,in %s %s" % (L, PB, F0),
+	"pfon": "%s P1=true,true,1,1,in P2=true,false,0,0,in %s %s" % (L, PB, F1)}
 for k, v in want.items():
 	if got.get(k) != v:
 		bad.append("%s: %s, not %s" % (k, got.get(k), v))

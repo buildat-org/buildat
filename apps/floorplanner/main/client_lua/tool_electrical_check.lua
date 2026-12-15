@@ -636,21 +636,23 @@ end
 local LAMP_OBJS = {{"WL", 400, 1000}, {"FL", 5400, 3000}, {"F", 1500, 3000},
 	{"G1", 900, 3000}, {"G2", 2100, 3000}}
 local lamp_ids = {}
--- [FP_PROFILE_LAMP] "proflamps": an L profile of the lamp material, off,
--- alone (P1) and in a group with a box of no material (P2, PB);
--- furniture of it (PF); ceiling boxes LBp1 and LBp2; the plan's other
--- lamps turned off. "proflook
--- <name> <dz>": the walker dz mm south of it, looking at its middle (a
--- profile's the L's centroid); "profstate <tag>": LBp1's and LBp2's
--- lamps, and each one's is_lamp, lamp_on, lights at its middle and (a
--- profile's) its mesh's tint alpha
+-- [FP_PROFILE_LAMP] "proflamps": profiles of the lamp material, off: an
+-- L alone (P1), a U (its centroid outside it) in a group with a box of no
+-- material (P2, PB); furniture of it (PF); ceiling boxes LBp1 and LBp2;
+-- the plan's other lamps turned off. "proflook <name> <dz>": the walker
+-- dz mm south of it, looking at its middle (the L's centroid, the U's
+-- light's point); "profstate <tag>": LBp1's and LBp2's lamps, and each
+-- one's is_lamp, lamp_on, lights at its middle, its mesh's tint alpha
+-- and (a profile's) whether that middle is in its outline
 local PROF_OBJS = {{"P1", 2000, 1000}, {"P2", 3800, 3300}, {"PB", 4500, 3300},
 	{"PF", 5000, 1000}}
 local prof_ids = {}
 local function prof_mid(n)
 	local it = E.inst_data[prof_ids[n]]
-	if it.profile then
+	if n == "P1" then
 		return it.ox - 50, it.oy + 250, it.oz
+	elseif it.profile then
+		return E.M.profile_light(it)
 	end
 	return it.x, it.y, it.z
 end
@@ -802,11 +804,15 @@ local function lights_command(cmd, arg)
 			mat = mat or p.ints.kind == 4 and p.id
 		end
 		local K = E.KIND
-		local defs = {P1 = d.placeholder(), PB = d.placeholder(), PF = d.placeholder()}
-		defs.P2 = defs.P1
+		local defs = {P1 = d.placeholder(), P2 = d.placeholder(), PB = d.placeholder(),
+			PF = d.placeholder()}
 		local ops = {{op = "create", ent = {id = defs.P1, type = "definition",
 				ints = {kind = K.profile, d = 100, mat = mat},
 				lists = {pts = {-300, 0, 300, 0, 300, 300, 0, 300, 0, 600, -300, 600}}}},
+			{op = "create", ent = {id = defs.P2, type = "definition",
+				ints = {kind = K.profile, d = 100, mat = mat},
+				lists = {pts = {-300, 0, 300, 0, 300, 600, 200, 600, 200, 100, -200, 100,
+				-200, 600, -300, 600}}}},
 			{op = "create", ent = {id = defs.PB, type = "definition",
 				ints = {kind = K.box, w = 600, h = 100, d = 600}}},
 			{op = "create", ent = {id = defs.PF, type = "definition",
@@ -864,18 +870,21 @@ local function lights_command(cmd, arg)
 		end
 		for _, o in ipairs(PROF_OBJS) do
 			local id = prof_ids[o[1]]
-			local x, _, z = prof_mid(o[1])
+			local x, y, z = prof_mid(o[1])
 			local lights = 0
 			-- (a light's node by its component: a Light has no .node here)
 			for _, nd in ipairs(E.built) do
 				local p = nd.position
-				if math.abs(p.x * 1000 - x) < 1 and math.abs(p.z * 1000 - z) < 1 and
-						nd:GetComponent("Light") then
+				if math.abs(p.x * 1000 - x) < 1 and math.abs(p.y * 1000 - y) < 1 and
+						math.abs(p.z * 1000 - z) < 1 and nd:GetComponent("Light") then
 					lights = lights + 1
 				end
 			end
+			local it = E.inst_data[id]
 			out[#out + 1] = string.format("%s=%s,%s,%d,%s", o[1], tostring(E.is_lamp(id)),
-					tostring(E.lamp_on(id)), lights, tostring(E.inst_data[id].tint_a))
+					tostring(E.lamp_on(id)), lights, tostring(it.tint_a)) ..
+					(it.profile and (geom.point_in_polygon(x - it.ox, y - it.oy,
+					E.profile_points(it.def)) and ",in" or ",out") or "")
 		end
 		log:info("fp lights profstate " .. arg .. ": " .. table.concat(out, " "))
 	elseif cmd == "lampraw" then
