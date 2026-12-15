@@ -24,9 +24,10 @@
 #     selects nothing; on again, the same tap selects the wall;
 #   - Layouts and Tools sheets from "..." (shots);
 #   - [FP_VIEW_PALETTE] Structure: its Palette sheet from "...", the tabs
-#     Wall types, Slab types, Quantities, Energy with no edit button
-#     (New/Duplicate/Delete) offered; a Quantities field's tap focuses
-#     nothing and sends nothing;
+#     Wall types, Slab types, Conditions, Quantities, Energy with no edit
+#     button (New/Duplicate/Delete) offered, the last three's targets left
+#     of the sheet's scroll bar; a Quantities field's tap focuses nothing
+#     and sends nothing;
 #   - [FP_TOUCH_MENU_THROUGH] a run under "..."'s Electrical item (tapped
 #     there with no menu: selected): the item's tap (a finger and its
 #     mouse) opens it and selects nothing; its Circuits tab ([FP_ELEC_TABS]);
@@ -47,7 +48,7 @@
 # Shots (KEEP_TMP=1 keeps them): <run>/bar.png chip.png details.png
 # details_scrolled.png view.png view_legend.png view_turned.png filter.png
 # layouts.png circuits.png sizes.png tools.png more.png details_3d.png
-# structure_qty.png structure_energy.png.
+# structure_conditions.png structure_quantities.png structure_energy.png.
 #   apps/floorplanner/touch_viewing_check.sh [p412x900 l900x412 p360x800]
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -486,11 +487,18 @@ def in_sheet(tag):
     ts = targets(tag)
     d = [int(v) for v in last(r'fp shell: the sheet "Palette" at (\d+) (\d+) (\d+) (\d+)').groups()]
     return [e for e in ts if e[2] >= d[0] and e[3] >= d[1]]
-for tab in ("walls", "slabs", "quantities", "energy"):
+def held(x, y, dy):
+    # (a finger's drag by dy, held still before it is lifted: no fling)
+    send("finger_down 1 %d %d" % (x, y), "frames 2")
+    for k in range(1, 11):
+        send("finger_move 1 %d %d" % (x, y + dy * k // 10), "frames 2")
+    send("frames 10", "finger_up 1", "frames 10")
+TABS = {"slabs": "Slab types", "conditions": "Conditions", "quantities": "Quantities",
+        "energy": "Energy"}
+for tab in ("walls", "slabs", "conditions", "energy", "quantities"):
     if tab != "walls":
         p = mark()
-        send('tap Button "%s"' % {"slabs": "Slab types", "quantities": "Quantities",
-                                  "energy": "Energy"}[tab])
+        send('tap Button "%s"' % TABS[tab])
         wait_log("fp structure: tab " + tab, 10, p)
         send("frames 10")
     ts = in_sheet("st" + tab)
@@ -498,9 +506,25 @@ for tab in ("walls", "slabs", "quantities", "energy"):
     print("Structure's %s tab, a viewer's: %s" % (tab, bs))
     check("Quantities" in bs and "Energy" in bs and not set(bs) & set(EDITS),
           "a viewer's Structure palette, %s: its tabs, no edit buttons" % tab)
+    if tab in ("walls", "slabs"):
+        continue
+    # (the pane's rows fitted to its width: each target in the sheet's view,
+    # under its head's X, ends left of the view's scroll bar, or of the
+    # sheet's edge with none)
+    sb = [e for e in ts if e[0] == "ScrollBar" and e[3] < d[1] + d[3]]
+    edge = sb[0][2] if sb else d[0] + d[2]
+    off = [e for e in ts if e[0] != "ScrollBar" and e[1] != "X" and
+           e[3] < d[1] + d[3] and e[2] + e[4] > edge]
+    send("screenshot %s/structure_%s.png" % (out, tab))
+    check(not off, "Structure's %s tab within the sheet (right edge %d): past it %s" % (
+          tab, edge, off))
     if tab == "quantities":
-        send("screenshot %s/structure_qty.png" % out)
         fs = [e for e in ts if e[0] == "LineEdit" and e[3] + e[5] <= d[1] + d[3]]
+        if not fs:
+            # (a landscape sheet's under its tab rows: scrolled 100 px to it)
+            held(d[0] + 12, d[1] + d[3] - 40, -100)
+            fs = [e for e in in_sheet("qs") if e[0] == "LineEdit" and
+                  e[3] + e[5] <= d[1] + d[3]]
         check(fs, "a field (Waste %) in Quantities")
         p = mark()
         mouse_tap(fs[0][2] + fs[0][4] // 2, fs[0][3] + fs[0][5] // 2)
@@ -508,7 +532,6 @@ for tab in ("walls", "slabs", "quantities", "energy"):
         fo = wait_log(r"fp shell: the focus \(qf\): ([^\n]*)", 10, p)[1]
         no_edit(p, "Quantities: a field's tap sent nothing")
         check(fo != "LineEdit", "Quantities read-only: no field focused")
-send("screenshot %s/structure_energy.png" % out)
 p = mark()
 send('tap Button "sheet close"')
 wait_log(r"fp shell: the sheet closed \(X\)", 10, p)
