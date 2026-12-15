@@ -15,8 +15,11 @@
 # Attic's panel and of the Box tool's (KEEP_TMP=1 keeps them).
 # [FP_ELEC_PICK_3D] Then Select's clicks in 3D and walking take a wall
 # box and a ceiling box by their cuboids (O1 the guide's first); one
-# beside them the wall or nothing, as before; O1 from behind its wall
-# the wall. Shots pick3d.png and pickwalk.png with O1 selected.
+# beside them the wall or the room's ceiling, as before; O1 from behind
+# its wall, or behind a voxel volume, the wall; a drag on it in 3D moves
+# nothing; walking 350 mm off its wall's far face neither picks nor uses
+# it (made a switch). Shots pick3d.png and pickwalk.png with O1
+# selected, near.png the walk off the far face.
 #   apps/floorplanner/electrical_crawl_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -84,22 +87,34 @@ mouse_up left
 wait_log 5000 fp elec: box placed
 sync 5000
 event fp_elec crawl placed
+event fp_room 0 0 6000 4000
+sync 5000
 event fp_elec view 3000 2000 3000 select
 frames 3
 C
-	# [FP_ELEC_PICK_3D] Select's clicks in 3D: O1 (on the wall x = 6000's
-	# west face, 300 up) straight ahead, its guide first; the wall 500 mm
-	# beside it; Lamp (the ceiling box at 4000, 2000) 45 degrees up; the
-	# ceiling 600 mm beside it; O1 from behind its wall. Then walking:
-	# facing O1, the pointer on it and 300 px right of it; under Lamp
+	# [FP_ELEC_PICK_3D] Select's clicks in 3D (a room 0 0 6000 4000 added
+	# for its ceiling): O1 (on the wall x = 6000's west face, 300 up)
+	# straight ahead, its guide first, then a drag from it that moves
+	# nothing; the wall 500 mm beside it; Lamp (the ceiling box at 4000,
+	# 2000) 45 degrees up; the room's ceiling 600 mm beside it; O1 from
+	# behind its wall. Walking: facing O1, the pointer on it and 300 px
+	# right of it; under Lamp. Then O1 behind a voxel volume (a kind
+	# Electrical's filter leaves out): the wall. Then O1 made a switch at
+	# the eye's height and walked to from the wall's other side, 350 mm
+	# off it (the pick looks through the wall there): no box hovered or
+	# picked, nothing for E; in front of it, E would use it
 	at() { # <tag> [x]: a click at the window's middle (or x), what it took
 		echo "mouse_pos ${2:-800} 450"; echo "frames 3"
-		[ "$1" = 3d_o1 ] && echo "event fp_elec hover 3d_o1"
+		[ "$1" = 3d_o1 ] || [ "$1" = walk_near ] && printf "event fp_elec hover %s\nevent fp_elec boxes %s\n" "$1" "$1"
+		[ "$1" = walk_near ] && echo "event fp_view near"
 		echo "mouse_click left"; echo "frames 3"
 		echo "event fp_elec sel $1"; echo "event fp_sel_dump"
 	}
 	echo "event fp_elec cam3d 4000 300 2000 90 0"; at 3d_o1
 	echo "frames 5"; echo "screenshot $t/pick3d.png"
+	echo "event fp_elec where pre"; echo "mouse_down left"; echo "frames 2"
+	for x in 850 900 950 1000; do echo "mouse_pos $x 450"; echo "frames 2"; done
+	echo "mouse_up left"; echo "sync 5000"; echo "frames 3"; echo "event fp_elec where drag3d"
 	echo "event fp_elec cam3d 4000 300 2500 90 0"; at 3d_beside
 	echo "event fp_elec cam3d 4000 1600 1000 0 -45"; at 3d_lamp
 	echo "event fp_elec cam3d 4600 1600 1000 0 -45"; at 3d_ceil
@@ -108,6 +123,32 @@ C
 	echo "frames 5"; echo "screenshot $t/pickwalk.png"
 	at walk_beside 1100
 	echo "event fp_elec lightface Lamp 1"; at walk_lamp
+	cat <<C
+event fp_volume 4300 1700 4 6 6 100
+wait_log 5000 fp_volume:
+sync 5000
+event fp_elec view 3000 2000 3000 select
+event fp_elec cam3d 3500 300 2000 90 0
+C
+	at 3d_voxel
+	cat <<C
+event fp_elec boxset O1 role 1
+wait_log 5000 fp elec: boxset O1 role
+sync 5000
+event fp_elec boxset O1 height 1600
+wait_log 5000 fp elec: boxset O1 height
+sync 5000
+event fp_elec lightface O1 1
+frames 5
+mouse_pos 800 450
+frames 3
+event fp_view front
+event fp_elec cam3d 6400 1600 2000 -90 0
+frames 3
+C
+	pick 215 28 "Walk (here)"
+	at walk_near
+	echo "frames 3"; echo "screenshot $t/near.png"
 	echo "quit"
 } > "$t/cmds"
 BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=crawl timeout 240 "$here/Build/bin/buildat" \
@@ -178,20 +219,42 @@ log = open(sys.argv[1], errors="replace").read()
 bad = [m.group(0)[:200] for m in re.finditer(r".*(stack traceback|attempt to |Lua error|\.lua:\d+:).*", log)]
 sel = re.findall(r"fp elec sel ((?:3d|walk)_\w+):([^\n]*)\n(?:.*\n)*?.*fp_sel: ([^\n]*)", log)
 got = {k: (box.strip(), dump) for k, box, dump in sel}
-wall = r"wall 6000,0 to 6000,\d+ "
-for k, box, wall_too in (("3d_o1", "O1 height 300", False), ("3d_beside", "none", True),
-		("3d_lamp", "Lamp height 0", False), ("3d_ceil", "none", False),
-		("3d_behind", "none", True), ("walk_o1", "O1 height 300", False),
-		("walk_beside", "none", True), ("walk_lamp", "Lamp height 0", False)):
+# (each: the box Electrical's sel names, what fp_sel_dump has: the wall
+# x = 6000, the room by its ceiling, the far wall x = 0, or nothing)
+wall, room, far, none = r"wall 6000,0 to 6000,\d+ ", r"room .+ 4 from ", r"wall 0,0 to 0,\d+ ", r"$"
+for k, box, dump in (("3d_o1", "O1 height 300", none), ("3d_beside", "none", wall),
+		("3d_lamp", "Lamp height 0", none), ("3d_ceil", "none", room),
+		("3d_behind", "none", wall), ("walk_o1", "O1 height 300", none),
+		("walk_beside", "none", wall), ("walk_lamp", "Lamp height 0", none),
+		("3d_voxel", "none", wall), ("walk_near", "none", far)):
 	g = got.get(k)
-	if not g or g[0] != box or bool(re.match(wall, g[1])) != wall_too:
-		bad.append("%s: %s, not %s%s" % (k, g, box, " and the wall" if wall_too else ""))
-if not re.search(r"fp elec hover 3d_o1: hl \[ebox O1 hover\]", log):
-	bad.append("hover: %s" % re.findall(r"fp elec hover 3d_o1: [^\n]*", log))
+	if not g or g[0] != box or not re.match(dump, g[1]):
+		bad.append("%s: %s, not %s and %s" % (k, g, box, dump))
+for k, want in (("3d_o1", r"hl \[ebox O1 hover\]"), ("walk_near", r"hl \[(?![^\]]*ebox)")):
+	m = re.search(r"fp elec hover %s: ([^\n]*)" % k, log)
+	if not (m and re.match(want, m.group(1))):
+		bad.append("hover %s: %s, not %s" % (k, m and m.group(1), want))
+# The 3D tooltip: O1's in front of it, none off the wall's far face
+for k, want in (("3d_o1", r"earthed outlet .*'O1'"), ("walk_near", r"nil$")):
+	m = re.search(r"fp elec boxes %s: tooltip ([^\n]*)" % k, log)
+	if not (m and re.match(want, m.group(1))):
+		bad.append("tooltip %s: %s, not %s" % (k, m and m.group(1), want))
+# The drag on the selected O1 in 3D moved no box
+where = lambda tag: sorted(re.findall(r"fp elec where %s: (box [^\n]*)" % tag, log))
+if not where("pre") or where("pre") != where("drag3d"):
+	bad.append("the drag in 3D: %s, then %s" % (where("pre"), where("drag3d")))
+# O1 a switch: E uses it from in front; from behind its wall, 350 mm off
+# it, nothing, walking there
+views = dict(re.findall(r"fp_view \((\w+)\): ([^\n]*)", log))
+if "right click:" not in views.get("front", ""):
+	bad.append("front: %s" % views.get("front"))
+if not re.match(r"walk: the camera at 6\.40, 1\.60, 2\.00 m, yaw -90\.0, pitch 0\.0$",
+		views.get("near", "")):
+	bad.append("near: %s" % views.get("near"))
 if bad:
 	print("\n".join(bad))
 	sys.exit(1)
 print("ok: boxes picked in 3D and walking")
 PY
 echo "PASS: boxes in the attic and the crawl space: run lengths, To buy, 3D heights, Attic's role and place by its panel, the server's refusal on a wall; boxes picked in 3D and walking"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/panel.png $t/tool.png $t/pick3d.png $t/pickwalk.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/panel.png $t/tool.png $t/pick3d.png $t/pickwalk.png $t/near.png"; fi

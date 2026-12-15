@@ -1058,11 +1058,12 @@ function E.elec_target()
 		return nil
 	elseif S.view ~= "2d" then
 		-- [FP_ELEC_PICK_3D] In 3D and walking, the box whose cuboid the
-		-- pointer's ray meets first, unless what Select picks is nearer
-		-- (not dragged there: editor.lua's M.fixed)
+		-- pointer's ray meets first, unless anything is nearer (whatever
+		-- the filter: stairs or voxels in front hide it; then Select's own
+		-- pick); not dragged there (editor.lua's M.fixed)
 		local o, d = E.cursor_ray()
 		local b, _, t = E.box_at_ray(o, d)
-		local s = b and pick_surface(nil, M.sel_accept)
+		local s = b and pick_surface()
 		return b and not (s and s.t < t) and {kind = "ebox", id = b} or nil
 	end
 	local x, z = cursor_floor()
@@ -1078,33 +1079,48 @@ function E.elec_target()
 	return r and {kind = "erun", id = r} or x and E.elec_label_at(x, z)
 end
 
--- [FP_LIGHTS_ELEC] [FP_ELEC_PICK_3D] **A box in 3D and walking**, its
--- cuboid as rebuild.lua draws it, in inst_data's form (mm, degrees): b's
--- when it is a box of the view's layout, else nil
-function E.ebox_solid(b, ceil)
-	if b and b.type == "ebox" and b.ints.layout == S.view_layout then
-		local s = el.box_solid(doc().ents, b, geom, ceil or el.ceilings(doc().ents))
-		return {x = s.x, y = s.y, z = s.z, hx = s.hx, hy = s.hy, hz = s.hz,
-				yaw = s.yaw, pitch = 0, roll = 0}
+-- [FP_LIGHTS_ELEC] [FP_ELEC_PICK_3D] **The boxes in 3D and walking**: the
+-- view's layout's cuboids as rebuild.lua draws them, in inst_data's form
+-- (mm, degrees) with their faces' normals (ny 0: on a wall), listed and
+-- by id; made again when the plan or the build changed (as boxes3d's)
+function E.ebox_solids()
+	local d = hook()
+	local key = gen .. ":" .. M.build_gen .. ":" .. tostring(S.view_layout)
+	local c = E.ebox_cache
+	if not (c and c.key == key) then
+		c = {key = key, list = {}, by_id = {}}
+		local ceil
+		for _, b in ipairs(d.of_type("ebox")) do
+			if b.ints.layout == S.view_layout then
+				ceil = ceil or el.ceilings(d.ents)
+				local s = el.box_solid(d.ents, b, geom, ceil)
+				local it = {id = b.id, role = b.ints.role, gangs = b.ints.gangs or 1,
+					x = s.x, y = s.y, z = s.z, hx = s.hx, hy = s.hy, hz = s.hz,
+					yaw = s.yaw, pitch = 0, roll = 0, nx = s.nx, ny = s.ny, nz = s.nz}
+				c.list[#c.list + 1], c.by_id[b.id] = it, it
+			end
+		end
+		E.ebox_cache = c
 	end
+	return c
 end
 
 -- The box (of role, when given) the ray (o, d in world metres) meets
 -- first, nearer than t when given; its gang: of two, the half the ray
--- meets, 1 the left one seen from the front; and how far along d
+-- meets, 1 the left one seen from the front; and how far along d. A wall
+-- box only from in front of its wall's face: up against a wall the pick
+-- looks through it ([FP_PICK_NEAR]), to the boxes on its far face
 function E.box_at_ray(o, d, t, role)
-	local best, gang, ceil
-	for _, b in ipairs(doc().of_type("ebox")) do
-		if not role or b.ints.role == role then
-			ceil = ceil or el.ceilings(doc().ents)
-			local s = E.ebox_solid(b, ceil)
-			local bt = s and M.ray_instance_box(s, o, d)
-			if bt and (not t or bt < t) then
-				-- Its right: the side of (d.z, -d.x)
-				local hx, hz = o.x + d.x * bt - W(s.x), o.z + d.z * bt - W(s.z)
-				t, best = bt, b.id
-				gang = (b.ints.gangs or 1) > 1 and hx * d.z - hz * d.x > 0 and 2 or 1
-			end
+	local best, gang
+	for _, s in ipairs(E.ebox_solids().list) do
+		local front = s.ny ~= 0 or (o.x - W(s.x - s.nx * s.hz)) * s.nx +
+				(o.z - W(s.z - s.nz * s.hz)) * s.nz > 0
+		local bt = front and (not role or s.role == role) and M.ray_instance_box(s, o, d)
+		if bt and (not t or bt < t) then
+			-- Its right: the side of (d.z, -d.x)
+			local hx, hz = o.x + d.x * bt - W(s.x), o.z + d.z * bt - W(s.z)
+			t, best = bt, s.id
+			gang = s.gangs > 1 and hx * d.z - hz * d.x > 0 and 2 or 1
 		end
 	end
 	return best, gang, t
@@ -6194,6 +6210,8 @@ end
 -- simplified: black on a material whose colour's luminance (Rec. 709 of
 -- its sRGB) is over 0.5, else white; the tooltip the box whose face's
 -- outline on the screen the pointer is in, a wall in front of it or not
+-- (but seen from in front of its face: [FP_ELEC_PICK_3D] up against a
+-- wall, not one on the wall's far face)
 local boxes3d_key, boxes3d_at, boxes3d_counts, boxes3d_tip = nil, {}, {}, nil
 local LABEL_FIT = 0.8
 local function build3d()
@@ -6337,7 +6355,8 @@ local function boxes3d()
 		local bd = math.huge
 		for _, a in ipairs(boxes3d_at) do
 			if shown[a.layout] ~= false and dot({x = a.f.x - eye.x, y = a.f.y - eye.y,
-					z = a.f.z - eye.z}, fwd) > 0 then
+					z = a.f.z - eye.z}, fwd) > 0 and dot({x = eye.x - a.f.x,
+					y = eye.y - a.f.y, z = eye.z - a.f.z}, a.n) > 0 then
 				local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
 				for _, c in ipairs(a.corners) do
 					local p = E.cam3d:WorldToScreenPoint(magic.Vector3(W(c.x), W(c.y), W(c.z)))

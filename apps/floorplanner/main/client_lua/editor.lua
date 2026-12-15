@@ -8734,7 +8734,8 @@ do
 				elseif S.sel[t.id] or S.nodes[t.id] then
 					g.left = (S.sel[t.id] and panel.folded("props") and
 							"its properties" or "keep " .. name .. " selected") ..
-							(edit and not (t.label or M.fixed(t)) and "; drag: move the selection" or "")
+							(edit and not (t.label or t.kind == "erun" or M.fixed(t)) and
+							"; drag: move the selection" or "")
 				else
 					g.left = "select " .. name .. (t.kind == "wall" and t.side and
 							(" by its " .. (t.side == "core" and "top and ends" or
@@ -9082,7 +9083,7 @@ do
 			elseif h.kind == "ebox" and not plan then
 				-- [FP_ELEC_PICK_3D] A box's cuboid (the plan view's ring is
 				-- tool_electrical.lua's)
-				local it = E.ebox_solid(doc.ents[h.id])
+				local it = E.ebox_solids().by_id[h.id]
 				if it then
 					inst_box(it, col)
 				end
