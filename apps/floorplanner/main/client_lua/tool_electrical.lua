@@ -283,6 +283,8 @@ local function boxes_shown()
 	end
 	return out
 end
+-- ([FP_ELEC_RUNS_3D_ROUTE] the mounting boxes', elec_runs3d.lua)
+E.el_boxes_shown = boxes_shown
 
 -- (own: under its board's heading, its building not said)
 local function circuit_text(c, own)

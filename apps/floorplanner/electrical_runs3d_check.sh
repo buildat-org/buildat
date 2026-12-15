@@ -30,6 +30,10 @@
 # colours.png, mounts.png, riser.png (KEEP_TMP=1 keeps them). Each flush
 # box's mounting box by its install size (SW W's its own), none for the
 # surface board, none in the plan view, with the framing alone too.
+# The review's: an outlet in the living room to one on the kitchen's far
+# wall round the walls; an outlet under a window rising beside it; a
+# mid-room handle with no spur; no rounded bend out of a room; the
+# Circuits filter in 3D not building the scene again.
 #   apps/floorplanner/electrical_runs3d_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -255,15 +259,18 @@ if sel.get("runs_pick") != "SW W height 1050" or sel.get("finished_pick") == "SW
 # A wall route's points against the walls' outlines: a cavity run's all
 # inside a wall, off its faces; a surface run's none, r (4) off a face
 faces = re.findall(r"fp runs3d faces (3d|route): (.+?) route (\d): (\d+) of (\d+) in a wall, "
-		r"([\d.]+) from a face, far ([\d.]+)", log)
-if sorted(set(int(f[2]) for f in faces)) != [0, 3] or len([f for f in faces if f[0] == "route"]) != 13:
+		r"([\d.]+) from a face, far ([\d.]+), sfar ([\d.]+)", log)
+if sorted(set(int(f[2]) for f in faces)) != [0, 3] or len([f for f in faces if f[0] == "route"]) != 16:
 	bad.append("faces: %s" % faces)
-for tag, name, route, k, n, dist, far in faces:
+for tag, name, route, k, n, dist, far, sfar in faces:
 	k, n, dist = int(k), int(n), float(dist)
 	# [FP_ELEC_RUNS_3D_ROUTE] none across a room: each point and leg's
 	# middle in a wall or by its face
 	if float(far) > 10:
 		bad.append("faces %s %s: far %s" % (tag, name, far))
+	# (the rounded line: no bend out of the room, a U-turn's)
+	if float(sfar) > 30:
+		bad.append("faces %s %s: sfar %s" % (tag, name, sfar))
 	if route == "0" and not (k == n and dist >= 5):
 		bad.append("faces %s: %d of %d in, %.1f" % (name, k, n, dist))
 	if route == "3" and not (k == 0 and abs(dist - 4) < 1.5):
@@ -278,8 +285,9 @@ for m in re.finditer(r"fp runs3d line route: (.+?): ([^\n]*)", log):
 			for p in m.group(2).split()])
 def near(L, x, z, d):
 	return any(abs(p[0] - x) < d and abs(p[2] - z) < d for p in L)
-want("route", P["route"]["tubes"] == P["route"]["runs"] == 26, "every run's tube")
-if not all(k in lines for k in ("RC A-RC B", "RC C-RC A", "RC C-RC B", "RW A-RW B", "RH A-RH B")) or \
+want("route", P["route"]["tubes"] == P["route"]["runs"] == 29, "every run's tube")
+if not all(k in lines for k in ("RC A-RC B", "RC C-RC A", "RC C-RC B", "RW A-RW B", "RH A-RH B",
+		"RX A-RX B", "RU A-RU B", "RM A-RM B")) or \
 		len(lines.get("RS A-RS B", [])) != 6:
 	bad.append("route lines: %s" % list(lines))
 else:
@@ -333,6 +341,24 @@ else:
 			max(p[1] for p in L)))
 	if len(win) != 1 or inn or len(L) < 6:
 		bad.append("ceiling window %s: %s in it, line %s" % (win, inn[:3], L))
+	# [FP_ELEC_RUNS_3D_ROUTE] review: the outlet under the living room's
+	# window rises beside it (no point of its line in it, CLEAR 50 less 10);
+	# the mid-room handle gives no spur (RM A-RM B about the boxes' 2 m
+	# apart in plan); RX A-RX B round the walls into the kitchen (its far
+	# above)
+	# (by its sill: the door case's wall has a window at along 3000 too)
+	win = [w for w in wins if 2000 < w[0] < 3000 and w[2] == 800]
+	L = lines["RU A-RU B"][0]
+	inn = [p for p in samples(L) if win and win[0][0] - 40 < p[2] < win[0][1] + 40 and
+			win[0][2] - 40 < p[1] < win[0][3] + 40]
+	print("window over an outlet %s: %d samples in it, line %s" % (win, len(inn), L))
+	if len(win) != 1 or inn:
+		bad.append("window over an outlet %s: %s in it, line %s" % (win, inn[:3], L))
+	L = lines["RM A-RM B"][0]
+	plan_len = sum(((b[0] - a[0]) ** 2 + (b[2] - a[2]) ** 2) ** 0.5 for a, b in zip(L, L[1:]))
+	print("mid-room handle: %.0f mm in plan, line %s" % (plan_len, L))
+	if plan_len > 2100:
+		bad.append("mid-room handle: %.0f mm, line %s" % (plan_len, L))
 	ys = []
 	for L in lines["RS A-RS B"]:
 		mid = [p for p in samples(L) if abs(p[2] - 1700) < 30]
@@ -355,13 +381,15 @@ gen = dict(re.findall(r"fp runs3d gen (\w+): (\d+)", log))
 for name, n, rgb in cols.get("colours", []):
 	if rgb != (PAL[(n - 1) % 6] if n else "1.00 1.00 1.00"):
 		bad.append("colours %s circuit %d: %s" % (name, n, rgb))
-if len(cols.get("colours", [])) != 26 or gen.get("colours") != gen.get("precol"):
+if len(cols.get("colours", [])) != 29 or gen.get("colours") != gen.get("precol"):
 	bad.append("colours: %d runs, gen %s after %s" % (len(cols.get("colours", [])),
 			gen.get("colours"), gen.get("precol")))
 one = cols.get("one", [])
-if P["one"]["tubes"] != 4 or set(c[1] for c in one) != {2}:
-	bad.append("the filter: %s, %s" % (P["one"], one))
-if len(cols.get("white", [])) != 26 or any(c[2] != "1.00 1.00 1.00" for c in cols["white"]):
+# (the filter in 3D: the tubes alone made again, not the scene)
+if P["one"]["tubes"] != 4 or set(c[1] for c in one) != {2} or \
+		not gen.get("precol") == gen.get("one") == gen.get("white"):
+	bad.append("the filter: %s, %s, gen %s" % (P["one"], one, gen))
+if len(cols.get("white", [])) != 29 or any(c[2] != "1.00 1.00 1.00" for c in cols["white"]):
 	bad.append("white: %s" % cols.get("white"))
 # The flush boxes' mounting boxes: one each by its install size (SW W
 # its own, the rest 70 x 70 x 47), none for the surface board; none made
@@ -379,7 +407,8 @@ if mounts.get("edits2d", (0,))[0] != 0:
 if sorted(mounts.get("one", (0, {}))[1]) != ["KJ", "Kitchen 1", "Kitchen 2", "SW K"]:
 	bad.append("mounting boxes of circuit 2: %s" % (mounts.get("one"),))
 p = P["framingonly"]
-if mounts.get("framingonly", (0,))[0] != 25 or p["tubes"] != 0 or p["nodes_on"] < 1:
+# (RX B a surface box)
+if mounts.get("framingonly", (0,))[0] != 30 or p["tubes"] != 0 or p["nodes_on"] < 1:
 	bad.append("the framing's mounting boxes: %s %s" % (mounts.get("framingonly"), p))
 pages = dict(re.findall(r"fp elec: view page (\w+): ([^\n]*)", log))
 print("view pages: %s" % pages)
@@ -390,7 +419,7 @@ if pages.get("3d") != "Show, Circuits, Circuit colours" or "Show" in p2 or \
 p = P["walk"]
 want("walk", p["on"] and p["view"] == "walk" and p["obj_on"] == 0 and p["see"] > 0 and
 		p["nodes_on"] >= 1 and p["tubes"] == p["runs"], "walking")
-want("riser", P["riser"]["on"] and P["riser"]["tubes"] == P["riser"]["runs"] == 27, "the riser's tube")
+want("riser", P["riser"]["on"] and P["riser"]["tubes"] == P["riser"]["runs"] == 30, "the riser's tube")
 # Each run: its ends at its boxes (a wall box's in its cavity a quarter of
 # 100 mm in, or on its face r out), its bends radiused; a wall cavity
 # run's points inside the wall, a wall surface run's r out of its face
