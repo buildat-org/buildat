@@ -74,6 +74,7 @@
 --     as it needs up to 60 % of the screen, a head with its title and X
 --     over it: Details (Properties, read-only), Filter (Select's, the
 --     Properties with nothing selected), Electrical (its View panel),
+--     Palette in Structure (its tabs read-only, [FP_VIEW_PALETTE]),
 --     Layouts, Tools, from "..." with Menu. A sheet that comes over the
 --     selection moves the view so it is beside or above it; a rotation
 --     keeps it, placed again. A sheet closes by X,
@@ -167,8 +168,10 @@ local function available(p)
 	elseif p == "props" and SH.viewing() then
 		return S.primary ~= nil
 	elseif p == "palette" and SH.viewing() then
-		-- (a viewer's palette is Electrical's View; materials are an edit's)
-		return S.electrical
+		-- (a viewer's palette is Electrical's View and Lists, Structure's
+		-- types and results, read-only ([FP_VIEW_PALETTE]); materials are an
+		-- edit's)
+		return S.electrical or S.mode == "structure"
 	end
 	return true
 end
