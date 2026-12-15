@@ -512,6 +512,8 @@ function E.struct_props(props, sel)
 	E.energy_type(props, t)
 	E.condense_wall(props, first)
 	E.qty_wall(props, first)
+	-- [FP_FRAMING_VIEW] its studs' end and offsets (framing.lua)
+	E.framing_props(props, first, t)
 	return true
 end
 
@@ -826,6 +828,8 @@ function E.struct_room(props, room)
 	E.condense_room(props, room)
 	E.cond_room(props, room)
 	E.energy_room(props, room)
+	-- [FP_FRAMING_VIEW] its ceiling's joists (framing.lua)
+	E.framing_room(props, room)
 end
 
 -- **Structure's palette**: its tabs ([FP_STRUCT_SLABS]): Wall types, the
@@ -861,6 +865,8 @@ function E.struct_palette(win)
 	local tabs = panel.tabs(w, {{"Quantities", "quantities"}, {"Energy", "energy"}},
 			S.stab, pick)
 	E.energy_view(view and tabs or panel.row(w))
+	-- [FP_FRAMING_VIEW] the framing in 3D (framing.lua)
+	E.framing_toggle(w)
 	-- [FP_HVAC_ENVELOPE] the plan's conditions (conditions.lua)
 	if S.stab == "conditions" then
 		E.cond_palette(w)

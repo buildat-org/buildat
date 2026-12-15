@@ -593,8 +593,9 @@ M.WARN_KINDS = {"circuit_runs", "circuit_board", "box_circuit", "data_power",
 	"pole", "run_board", "section", "conduit_full", "exist_stale", "exist_cable",
 	"signal_name", "box_label",
 	-- ([FP_STRUCT_WALLS] a wall's face and its structure's surface, added
-	-- by tool_structure.lua)
-	"wall_surface"}
+	-- by tool_structure.lua; [FP_FRAMING_VIEW] a flush box on the framing
+	-- or deeper than its cavity, by framing.lua)
+	"wall_surface", "box_framing"}
 -- [FP_EL_UNCHECKED] A run's or a box's checkbox (and the Run tool's): none
 -- of the server's route and circuit rules, none of these warnings
 M.UNCHECKED = "Unchecked (no rules, no warnings)"

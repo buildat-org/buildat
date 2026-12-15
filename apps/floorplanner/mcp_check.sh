@@ -45,6 +45,8 @@
 # walls [id]: that one only; walls "x" refused); get_view structure true,
 # colour_by "u floor" not as the plain one; refused: colour_by "x", 5,
 # without structure or in 3d; structure "yes"; electrical and structure.
+# [FP_FRAMING_VIEW] also: a wall's frame_end, frame_off, frame_off2 set
+# and read back, frame_end 2 refused.
 #   apps/floorplanner/mcp_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -477,6 +479,15 @@ d = json.loads(call("edit", {"plan": "p1", "ops": [N(-1, 0, 0), N(-2, 4000, 0),
     {"op": "create", "ent": {"id": -9, "type": "room", "strs": {"name": "Hall"},
     "lists": {"nodes": [-1, -2, -3, -4]}}}]}))
 sw, sw2, wt = d["ids"]["-5"], d["ids"]["-6"], d["ids"]["-10"]
+# [FP_FRAMING_VIEW] a wall's studs' end and offsets set, read back; out of
+# range refused
+call("edit", {"plan": "p1", "ops": [{"op": "set", "ent": {"id": sw, "ints": {
+    "frame_end": 1, "frame_off": 150, "frame_off2": 600}}}]})
+fi = [e for e in plan(ids=[sw])["entities"] if e["id"] == sw][0]["ints"]
+assert (fi["frame_end"], fi["frame_off"], fi["frame_off2"]) == (1, 150, 600), fi
+call("edit", {"plan": "p1", "ops": [{"op": "set", "ent": {"id": sw, "ints": {"frame_end": 2}}}]},
+    error=True)
+ok("a wall's framing fields set and read back, frame_end 2 refused")
 qt = json.loads(call("get_derived", {"plan": "p1"}))["quantities"]
 assert "walls" not in qt, qt.keys()
 qt = json.loads(call("get_derived", {"plan": "p1", "walls": True}))["quantities"]
@@ -531,7 +542,7 @@ for bad, start in ((dict(sv, colour_by="x"), "colour_by:"),
 ok("get_view structure: colour by U differs from the plain one at %d points; "
     "refused: colour_by x, 5, without structure, in 3d; structure yes; electrical "
     "and structure" % diff)
-assert len(grep(SL, r"An edit by alice.s agent")) == 4 and len(grep(SL, r"An undo by alice.s agent")) == 3, grep(SL, r"An (edit|undo) by .*")
+assert len(grep(SL, r"An edit by alice.s agent")) == 5 and len(grep(SL, r"An undo by alice.s agent")) == 3, grep(SL, r"An (edit|undo) by .*")
 print("ok: the agent's calls")
 PY
 python3 -I "$t/mcp.py" "$B" "$tok" "$t" "$CL" "$SL" 3>&3 ||

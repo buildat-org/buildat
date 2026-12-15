@@ -1869,7 +1869,9 @@ do
 				mould_none_left = w.mould_none_left, mould_none_right = w.mould_none_right,
 				mat_skirt_left = w.mat_skirt_left, mat_skirt_right = w.mat_skirt_right,
 				mat_mould_left = w.mat_mould_left, mat_mould_right = w.mat_mould_right,
-				structure = w.structure, structure_flip = w.structure_flip}
+				structure = w.structure, structure_flip = w.structure_flip,
+				-- ([FP_FRAMING_VIEW] framing.lua)
+				frame_end = w.frame_end, frame_off = w.frame_off, frame_off2 = w.frame_off2}
 	end
 
 	-- The ops that give a point a node: an existing one, a new one on an edge,
@@ -9162,6 +9164,7 @@ load("tool_roof.lua")(E)
 load("ground.lua")(E)
 load("tool_electrical.lua")(E)
 load("elec_runs3d.lua")(E)
+load("framing.lua")(E)
 load("tool_structure.lua")(E)
 load("conditions.lua")(E)
 load("condense.lua")(E)

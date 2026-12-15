@@ -53,6 +53,9 @@ local doc = {
 	privs = {},
 	-- Called with (changed_ids, deleted_ids) after every change
 	listeners = {},
+	-- How many batches doc.apply_sets put into the replica (no listener
+	-- is told of those)
+	applied = 0,
 	-- seq -> {done = function(error, placeholders), kind, inverse}, for
 	-- this client's own batches
 	pending = {},
@@ -293,6 +296,8 @@ end
 -- simplified: a refusal puts back the entity as it was before this
 -- batch, over a later local batch's change to it
 function doc.apply_sets(ops)
+	-- ([FP_FRAMING_VIEW] counted, for what is made of the replica: framing.lua)
+	doc.applied = doc.applied + 1
 	local before = {}
 	for _, op in ipairs(ops) do
 		local e = op.op == "set" and doc.ents[op.ent.id]

@@ -43,6 +43,8 @@ local function draw_overlay()
 	M.sel_lines_node.enabled = false
 	-- [FP_ENERGY] Structure's Colour by (energy.lua)
 	E.energy_colour()
+	-- [FP_FRAMING_VIEW] the walls' studs (framing.lua)
+	E.framing_2d()
 	local function P(x, z, yy)
 		return magic.Vector3(W(x), yy or y, W(z))
 	end

@@ -37,6 +37,8 @@ S.electrical = false
 S.elec = {role = R.outlet, surface = 0, outlet = 0, count = 1, gangs = 1, place = 0, code = "",
 	lamp_sym = 0, sensor = 0, signal = 0, mains = 0,
 	size_w = 0, size_h = 0, size_d = 0, mat = 0, route = 2, circuit = nil, draw = nil, link = nil, gang = 1,
+	-- ([FP_FRAMING_VIEW] a flush box's install size, framing.lua)
+	install_w = 0, install_h = 0, install_d = 0,
 	unchecked = 0,
 	-- **Keep adding** (the user): the Run and Box tools' checkboxes, this
 	-- client's: a thing placed keeps the tool, runs chained
@@ -72,6 +74,13 @@ function E.elec_derived()
 		derived, derived_gen = el.derive(d.ents, geom), gen
 		-- ([FP_STRUCT_WALLS] and the walls' surfaces, tool_structure.lua)
 		E.struct_warnings(derived.warnings)
+	end
+	-- ([FP_FRAMING_VIEW] the flush boxes on the framing, framing.lua; again
+	-- after a drag or a key's move, which tell no listener; derived.fr the
+	-- framing's change they were made for)
+	if derived.fr ~= E.framing_stamp() then
+		derived.fr = E.framing_stamp()
+		E.framing_warnings(derived.warnings)
 	end
 	return derived
 end
@@ -1518,6 +1527,7 @@ E.tools.ebox = {
 				outlet = e.outlet, count = e.outlet == 2 and 1 or e.count, gangs = math.min(e.gangs,
 				el.CONTROLLERS[e.role] and el.CONTROLLERS[e.role].max or e.gangs), size_w = e.size_w,
 				size_h = e.size_h, size_d = e.size_d, mat = e.mat, place = e.place,
+				install_w = e.install_w, install_h = e.install_h, install_d = e.install_d,
 				lamp_sym = LAMP_ROLES[e.role] and e.lamp_sym or 0, sensor = e.sensor, signal = e.signal,
 				mains = e.role == R.cabinet and e.mains or 0}, false, b)
 		if ints then
@@ -2344,12 +2354,15 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				e.role, e.surface, e.outlet, e.count, e.gangs = i.role, i.surface,
 						i.outlet, i.count, i.gangs
 				e.size_w, e.size_h, e.size_d, e.mat = i.size_w, i.size_h, i.size_d, i.mat
+				e.install_w, e.install_h, e.install_d = i.install_w, i.install_h, i.install_d
 				e.code, e.lamp_sym = sel.strs.code or "", LAMP_ROLES[i.role] and i.lamp_sym or 0
 				e.sensor, e.signal, e.mains = i.sensor, i.signal, i.mains
 				e.place = i.wall == 0 and i.place or e.place
 				use_tool("ebox")
 			end)
 		end
+		-- [FP_FRAMING_VIEW] a flush box's install size (framing.lua)
+		E.framing_box(props, sel)
 		return true
 	elseif sel and sel.type == "erun" then
 		local i = sel.ints
@@ -3076,7 +3089,9 @@ function E.elec_view_panel(w)
 			(many or st.el_circuit == c.id + 1000) and c.id + 1000 or c.ints.number}
 	end
 	-- [FP_ELEC_RUNS_3D] (3D and walking's, elec_runs3d.lua)
-	steps("Show", {{"the finished install", 0}, {"the runs", 1}}, "el_show", "")
+	-- ([FP_FRAMING_VIEW] the framing, framing.lua)
+	steps("Show", {{"the finished install", 0}, {"the runs", 1}, {"the framing", 2},
+			{"the runs and framing", 3}}, "el_show", "")
 	steps("Circuits", cs, "el_circuit", "")
 	steps("Symbol unit", SYM_STEPS, "el_sym", " mm")
 	steps("Text", TEXT_STEPS, "el_text", " mm")
@@ -3105,6 +3120,10 @@ function E.elec_view_panel(w)
 			set("el_labels", on and st.el_labels - l[1] or st.el_labels + l[1])
 		end)
 	end
+	-- [FP_FRAMING_VIEW] the studs, joists, install outlines (framing.lua)
+	panel.check(w, "Framing", st.el_framing == 1, function()
+		set("el_framing", 1 - st.el_framing)
+	end)
 	panel.view_only = was
 	E.elec_view_fit(win, view, w, page)
 end
