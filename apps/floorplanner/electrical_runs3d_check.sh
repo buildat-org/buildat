@@ -17,8 +17,14 @@
 # rebuilds nothing). SW W picked by a 3D click through the hidden object
 # (the object in the way in the finished install). An edit in the view:
 # shown as before; Floor's mode: all back. Walking: shown. A riser to a
-# floor above: its ends at its boxes. Shots runs3d.png, finished.png,
-# walk.png, riser.png (KEEP_TMP=1 keeps them).
+# floor above: its ends at its boxes. [FP_ELEC_RUNS_3D_ROUTE] A wall
+# route round its room's walls: the wall runs nowhere across a room
+# (Data 1-Data 2 on opposite walls); tool_electrical_check's routecase,
+# in the living room: a run round its corner, one by a handle 500 mm off
+# its wall, the three of them in lanes on the walls they share; in the
+# study a run past a window in its wall: round it. Shots runs3d.png,
+# finished.png, walk.png, route.png, window.png, lanes.png, riser.png
+# (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_runs3d_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -116,6 +122,20 @@ event fp_elec lightface sw1 1
 frames 5
 event fp_runs3d probe walk
 screenshot $t/walk.png
+event fp_elec routecase
+wait_log 5000 fp elec: routecase
+wait_log 5000 fp elec: routewin
+sync 5000
+event fp_elec cam3d 7000 1300 -1300 -45 25
+frames 5
+event fp_runs3d probe route
+screenshot $t/route.png
+event fp_elec cam3d 2500 1600 6300 -90 10
+frames 3
+screenshot $t/window.png
+event fp_elec cam3d 6900 500 1700 -90 25
+frames 3
+screenshot $t/lanes.png
 event fp_elec cam3d 10500 7000 -2500 -45 35
 frames 3
 event fp_elec riser
@@ -150,7 +170,8 @@ for m in re.finditer(r"fp runs3d run (\w+): (.+?)-(.+?) route (\d) r (\d+): ends
 	runs.setdefault(m.group(1), []).append(dict(a=m.group(2), b=m.group(3), route=int(m.group(4)),
 			r=int(m.group(5)), ends=(int(m.group(6)), int(m.group(7))), n=int(m.group(8)),
 			bend=m.group(9), offs=[tuple(float(x) for x in o.split("/")) for o in m.group(10).split()]))
-for k in ("base", "flat", "edits2d", "3d", "finished", "again", "edit3d", "floor", "walk", "riser"):
+for k in ("base", "flat", "edits2d", "3d", "finished", "again", "edit3d", "floor", "walk", "route",
+		"riser"):
 	if k not in P:
 		bad.append("no probe " + k)
 if bad:
@@ -191,19 +212,99 @@ if sel.get("runs_pick") != "SW W height 1050" or sel.get("finished_pick") == "SW
 	bad.append("picks: %s" % sel)
 # A wall route's points against the walls' outlines: a cavity run's all
 # inside a wall, off its faces; a surface run's none, r (4) off a face
-faces = re.findall(r"fp runs3d faces 3d: (.+?) route (\d): (\d+) of (\d+) in a wall, ([\d.]+) from a face", log)
-if sorted(set(int(f[1]) for f in faces)) != [0, 3]:
+faces = re.findall(r"fp runs3d faces (3d|route): (.+?) route (\d): (\d+) of (\d+) in a wall, "
+		r"([\d.]+) from a face, far ([\d.]+)", log)
+if sorted(set(int(f[2]) for f in faces)) != [0, 3] or len([f for f in faces if f[0] == "route"]) != 13:
 	bad.append("faces: %s" % faces)
-for name, route, k, n, dist in faces:
+for tag, name, route, k, n, dist, far in faces:
 	k, n, dist = int(k), int(n), float(dist)
+	# [FP_ELEC_RUNS_3D_ROUTE] none across a room: each point and leg's
+	# middle in a wall or by its face
+	if float(far) > 10:
+		bad.append("faces %s %s: far %s" % (tag, name, far))
 	if route == "0" and not (k == n and dist >= 5):
 		bad.append("faces %s: %d of %d in, %.1f" % (name, k, n, dist))
 	if route == "3" and not (k == 0 and abs(dist - 4) < 1.5):
 		bad.append("faces %s: %d of %d in, %.1f" % (name, k, n, dist))
+# [FP_ELEC_RUNS_3D_ROUTE] The living room's runs: RC A-RC B round the
+# corner (a point by it), RC C-RC A through its handle's point on the
+# wall, not 500 mm off it; the runs on a shared wall in lanes: each
+# pair sharing a stretch a tube (20 mm) apart over most of it
+lines = {}
+for m in re.finditer(r"fp runs3d line route: (.+?): ([^\n]*)", log):
+	lines.setdefault(m.group(1), []).append([tuple(float(c) for c in p.split(","))
+			for p in m.group(2).split()])
+def near(L, x, z, d):
+	return any(abs(p[0] - x) < d and abs(p[2] - z) < d for p in L)
+want("route", P["route"]["tubes"] == P["route"]["runs"] == 26, "every run's tube")
+if not all(k in lines for k in ("RC A-RC B", "RC C-RC A", "RC C-RC B", "RW A-RW B", "RH A-RH B")) or \
+		len(lines.get("RS A-RS B", [])) != 6:
+	bad.append("route lines: %s" % list(lines))
+else:
+	if not near(lines["RC A-RC B"][0], 5975, 25, 40):
+		bad.append("RC A-RC B: no corner point: %s" % lines["RC A-RC B"][0])
+	if not near(lines["RC C-RC A"][0], 3750, 25, 40):
+		bad.append("RC C-RC A: no point on the wall at the handle: %s" % lines["RC C-RC A"][0])
+	def seg_d(p, a, b):
+		ab = [b[i] - a[i] for i in range(3)]
+		l2 = sum(c * c for c in ab)
+		t = 0 if l2 == 0 else max(0, min(1, sum((p[i] - a[i]) * ab[i] for i in range(3)) / l2))
+		return sum((p[i] - a[i] - ab[i] * t) ** 2 for i in range(3)) ** 0.5
+	def plan_d(p, a, b):
+		return seg_d((p[0], 0, p[2]), (a[0], 0, a[2]), (b[0], 0, b[2]))
+	def samples(L):
+		out = []
+		for a, b in zip(L, L[1:]):
+			n = max(1, int(seg_d(b, a, a) / 50))
+			out += [tuple(a[i] + (b[i] - a[i]) * k / n for i in range(3)) for k in range(n)]
+		return out
+	# (RC A-RC B and RC C-RC A share RC A alone)
+	for x, y in (("RC A-RC B", "RC C-RC B"), ("RC C-RC A", "RC C-RC B")):
+		X, Y = lines[x][0], lines[y][0]
+		shared = [p for p in samples(X) if min(plan_d(p, a, b) for a, b in zip(Y, Y[1:])) < 40]
+		apart = [p for p in shared if min(seg_d(p, a, b) for a, b in zip(Y, Y[1:])) >= 20]
+		print("lanes %s / %s: %d of %d shared samples apart" % (x, y, len(apart), len(shared)))
+		if len(shared) < 10 or len(apart) < 0.8 * len(shared):
+			bad.append("lanes %s / %s: %d of %d apart" % (x, y, len(apart), len(shared)))
+	# The window (its trim's width) in RW A-RW B's way: no point of its
+	# line within 40 of it (CLEAR 50 off it), the line going round
+	win = [tuple(float(v) for v in m) for m in re.findall(
+			r"fp runs3d item route: wall \d+ along (-?[\d.]+)-(-?[\d.]+) up (-?[\d.]+)-(-?[\d.]+)", log)]
+	wins = win
+	win = [w for w in win if 5800 < w[0] < 6800]
+	L = lines["RW A-RW B"][0]
+	inn = [p for p in samples(L) if win and win[0][0] - 40 < p[2] < win[0][1] + 40 and
+			win[0][2] - 40 < p[1] < win[0][3] + 40]
+	print("window %s: %d points, %d samples in it" % (win, len(L), len(inn)))
+	if len(win) != 1 or inn or len(L) < 6:
+		bad.append("window %s: %s in it, line %s" % (win, inn[:3], L))
+	# Clearances a wish: the kitchen's window 30 under the ceiling, the
+	# run 300 under it past it anyway, over it, not through its glass
+	# (its middle 1 in from its edges); six runs 60 up on a 400 mm
+	# stretch: each a tube, none under the floor (r 10), touching at the
+	# least (20 apart) halfway along
+	win = [w for w in wins if 6500 < w[0] < 8500]
+	L = lines["RH A-RH B"][0]
+	inn = [p for p in samples(L) if win and win[0][0] + 1 < p[0] < win[0][1] - 1 and
+			win[0][2] + 1 < p[1] < win[0][3] - 1]
+	print("ceiling window %s: %d points, %d samples in it, top %.0f" % (win, len(L), len(inn),
+			max(p[1] for p in L)))
+	if len(win) != 1 or inn or len(L) < 6:
+		bad.append("ceiling window %s: %s in it, line %s" % (win, inn[:3], L))
+	ys = []
+	for L in lines["RS A-RS B"]:
+		mid = [p for p in samples(L) if abs(p[2] - 1700) < 30]
+		ys.append(min(p[1] for p in mid) if mid else -1)
+		if min(p[1] for p in L) < 9:
+			bad.append("RS A-RS B under the floor: %s" % L)
+	ys.sort()
+	print("six runs halfway: %s" % ys)
+	if any(b - a < 19 for a, b in zip(ys, ys[1:])):
+		bad.append("six runs: %s" % ys)
 p = P["walk"]
 want("walk", p["on"] and p["view"] == "walk" and p["obj_on"] == 0 and p["see"] > 0 and
 		p["nodes_on"] >= 1 and p["tubes"] == p["runs"], "walking")
-want("riser", P["riser"]["on"] and P["riser"]["tubes"] == P["riser"]["runs"] == 16, "the riser's tube")
+want("riser", P["riser"]["on"] and P["riser"]["tubes"] == P["riser"]["runs"] == 27, "the riser's tube")
 # Each run: its ends at its boxes (a wall box's in its cavity a quarter of
 # 100 mm in, or on its face r out), its bends radiused; a wall cavity
 # run's points inside the wall, a wall surface run's r out of its face
@@ -218,7 +319,9 @@ for tag in ("3d", "riser"):
 		name = "%s %s-%s" % (tag, r["a"], r["b"])
 		if max(r["ends"]) > 30:
 			bad.append("%s: ends %s" % (name, r["ends"]))
-		if r["n"] >= 3 and (r["bend"] == "none" or int(r["bend"]) <= 0):
+		# (RC C-RC A straight: its handle on its line, its lane the middle)
+		if r["n"] >= 3 and (r["bend"] == "none" or int(r["bend"]) <= 0) and \
+				name[len(tag) + 1:] != "RC C-RC A":
 			bad.append("%s: bend %s" % (name, r["bend"]))
 		for off, th in r["offs"]:
 			if r["route"] in (0, 1, 2) and not -th < off < 0:
@@ -233,4 +336,4 @@ if bad:
 print("ok: the runs in 3D")
 PY
 echo "PASS: the runs in 3D: built only when shown, a tube per run at its boxes, by route, the walls see-through, objects and door leaves hidden, all back, a switch rebuilding nothing"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/runs3d.png $t/finished.png $t/walk.png $t/riser.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/runs3d.png $t/finished.png $t/walk.png $t/route.png $t/window.png $t/lanes.png $t/riser.png"; fi

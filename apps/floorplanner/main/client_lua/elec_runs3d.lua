@@ -20,15 +20,16 @@
 -- simplified: a cavity run in its wall a quarter of the wall's thickness
 -- in from the face on the boxes' side, in a floor's or ceiling's cavity
 -- at the middle of electrical.lua's 300 mm structures; a surface run on
--- the face; a wall route's points onto the nearest wall within 300 mm,
--- the boxes' ends at their own wall's point; every run, whatever the
--- View panel's filters; no end caps; the tubes not masked by room
+-- the face; [FP_ELEC_RUNS_3D_ROUTE] a wall route round its room's walls
+-- (wall_path) and round its walls' items and other boxes (around), runs
+-- on one stretch in lanes (finish); every run, whatever the View panel's
+-- filters; no end caps; the tubes not masked by room
 -- ([FP_LAMP_ROOMS]): every lamp lights them
 return function(E)
 local S, M, magic, geom, scene, log, W = E.S, E.M, E.magic, E.geom, E.scene, E.log, E.W
 local place, el = E.place, E.electrical
 
-local SIDES, SNAP, ALPHA = 8, 300, 0.2
+local SIDES, ALPHA = 8, 0.2
 -- A conduit in a cavity, a cable on a surface: radius, bend radius (mm)
 local CAVITY_R, SURFACE_R, BENDS = 10, 4, 3
 local root = scene:CreateChild("ElecRuns3D")
@@ -184,8 +185,309 @@ local function walls_of(d)
 	return out
 end
 
--- A run's line in the scene's frame (mm), and what a check reads of it
-local function run_line(d, e, walls, ceil, cur)
+-- [FP_ELEC_RUNS_3D_ROUTE] Each layout's rooms, counter-clockwise, each
+-- edge's wall (the one along it: parallel, its middle within the wall's
+-- thickness of the wall's line) and the side its face to the room is on
+local function rooms_of(ceil, walls)
+	local out = {}
+	for l, list in pairs(ceil.rooms) do
+		out[l] = {}
+		for _, r in ipairs(list) do
+			local pts = {}
+			for i, p in ipairs(r.pts) do
+				pts[i] = p
+			end
+			if not geom.is_ccw(pts) then
+				for i = 1, #pts / 2 do
+					pts[i], pts[#pts + 1 - i] = pts[#pts + 1 - i], pts[i]
+				end
+			end
+			local edges = {}
+			for i, p in ipairs(pts) do
+				local q = pts[i % #pts + 1]
+				local n = geom.len(q[1] - p[1], q[2] - p[2])
+				local ex, ez = (q[1] - p[1]) / math.max(n, 1), (q[2] - p[2]) / math.max(n, 1)
+				local mx, mz, bd = (p[1] + q[1]) / 2, (p[2] + q[2]) / 2, nil
+				for _, f in ipairs(n > 0 and walls[l] or {}) do
+					local t = (mx - f.ax) * f.ux + (mz - f.az) * f.uz
+					local dd = math.abs((mx - f.ax) * -f.uz + (mz - f.az) * f.ux)
+					if math.abs(f.ux * ez - f.uz * ex) < 0.02 and t >= 0 and t <= f.len and
+							dd <= f.lo + f.ro + 10 and not (bd and dd >= bd) then
+						bd = dd
+						edges[i] = {f = f, s = f.ux * ex + f.uz * ez > 0 and 1 or -1, ex = ex, ez = ez}
+					end
+				end
+			end
+			table.insert(out[l], {id = r.id, pts = pts, edges = edges,
+				area = math.abs(geom.area(pts))})
+		end
+	end
+	return out
+end
+
+-- The smallest room a point is in
+local function room_at(rooms, x, z)
+	local best
+	for _, R in ipairs(rooms) do
+		if (not best or R.area < best.area) and geom.point_in_polygon(x, z, R.pts) then
+			best = R
+		end
+	end
+	return best
+end
+
+-- A room's outline a route goes round: each walled edge moved onto its
+-- wall's face, then into the cavity (a quarter of the thickness) or r out
+-- of the face; Q[i] where edge i starts
+local function outline(R, cavity, r)
+	local k = cavity and "c" or "s"
+	if not R[k] then
+		local offs = {}
+		for i, p in ipairs(R.pts) do
+			local ed = R.edges[i]
+			local f = ed and ed.f
+			offs[i] = f and (f.ax - p[1]) * -ed.ez + (f.az - p[2]) * ed.ex +
+					(ed.s > 0 and f.lo or f.ro) + (cavity and -(f.lo + f.ro) / 4 or r) or 0
+		end
+		R[k] = geom.inset(R.pts, offs)
+	end
+	return R[k]
+end
+
+-- The nearest point on Q's walled edges: edge, along it 0..1, x, z, distance
+local function project(R, Q, x, z)
+	local bi, bt, bx, bz, bd
+	for i = 1, #Q do
+		if R.edges[i] then
+			local p, q = Q[i], Q[i % #Q + 1]
+			local px, pz, t, dd = geom.nearest_on_segment(x, z, p[1], p[2], q[1], q[2])
+			if not bd or dd < bd then
+				bi, bt, bx, bz, bd = i, t, px, pz, dd
+			end
+		end
+	end
+	return bi, bt, bx, bz, bd
+end
+
+-- The corners from edge i at t to edge j at u (i ~= j) one way round Q
+-- (dir 1 forward, -1 back), each {x, z, e = the edge after it}, and the
+-- length; nil past an edge with no wall (a gap)
+local function way(R, Q, i, t, j, u, dir)
+	local n, cs = #Q, {}
+	local function el_(k)
+		local p, q = Q[k], Q[k % n + 1]
+		return geom.len(q[1] - p[1], q[2] - p[2])
+	end
+	local len = el_(i) * (dir > 0 and 1 - t or t)
+	local k = i
+	while k ~= j do
+		if not R.edges[k] then
+			return nil
+		end
+		local v = dir > 0 and k % n + 1 or k
+		k = dir > 0 and v or (k - 2) % n + 1
+		cs[#cs + 1] = {Q[v][1], Q[v][2], e = k}
+		len = len + (k ~= j and el_(k) or el_(k) * (dir > 0 and u or 1 - u))
+	end
+	return R.edges[j] and cs, len
+end
+
+-- [FP_ELEC_RUNS_3D_ROUTE] A wall route's plan points, {x, z, k} (k the
+-- stretch after the point, a wall's face at the route's height, for the
+-- lanes; nil across a room or a wall), from plan ({x, z, at}: at an end's
+-- point inside its room): each point on its room's outline at the route's
+-- depth (a handle off the walls is for the 2D view only), its room the
+-- last point's unless it is in another one and over NEAR from the last
+-- one's walls; consecutive points the shorter way round their room
+-- through its corners. offs gets the handles' distances out of their faces.
+-- simplified: into another room (or past a gap in the walls) straight
+-- across, from the last room's walls' point nearest to it; a point in no
+-- room onto its nearest wall's face (on the side it is on), and on from
+-- there straight
+local NEAR = 300
+local function wall_path(plan, rooms, walls, cavity, r, y, offs)
+	local function key(f, s)
+		return string.format("w%d:%d%s:%d", f.wall.id, s, cavity and "c" or "s",
+				math.floor(y / 50 + 0.5))
+	end
+	local out, last = {}, nil
+	for n, p in ipairs(plan) do
+		local x, z = p[1], p[2]
+		local R = last
+		if p.at then
+			R = room_at(rooms, p.at[1], p.at[2])
+		elseif not R or not geom.point_in_polygon(x, z, R.pts) and
+				(select(5, project(R, outline(R, cavity, r), x, z)) or NEAR + 1) > NEAR then
+			R = room_at(rooms, x, z) or R
+		end
+		local Q = R and outline(R, cavity, r)
+		local i, t, px, pz = nil, nil, x, z
+		if R then
+			i, t, px, pz = project(R, Q, x, z)
+		end
+		local f, s
+		if i then
+			f, s = R.edges[i].f, R.edges[i].s
+		else
+			R = nil
+			local bd
+			for _, w in ipairs(walls) do
+				local _, _, tt, dd = geom.nearest_on_segment(x, z, w.ax, w.az,
+						w.ax + w.ux * w.len, w.az + w.uz * w.len)
+				if not bd or dd < bd then
+					f, bd, t = w, dd, tt * w.len
+				end
+			end
+			if f then
+				s = (x - f.ax) * -f.uz + (z - f.az) * f.ux >= (f.lo - f.ro) / 2 and 1 or -1
+				px, pz = on_wall(f, t, s, cavity, r)
+			end
+		end
+		if f and not p.at then
+			offs[#offs + 1] = {cavity and -(f.lo + f.ro) / 4 or r, f.lo + f.ro}
+		end
+		local q = {px, pz, k = f and key(f, s), f = f, s = s, R = R, i = i, t = t}
+		local prev = out[#out]
+		if n == 1 and geom.len(px - x, pz - z) > 1 then
+			out[#out + 1] = {x, z}
+		elseif prev and prev.R and R then
+			local Qp = outline(prev.R, cavity, r)
+			local j, u, jx, jz = i, t, px, pz
+			if prev.R ~= R then
+				j, u, jx, jz = project(prev.R, Qp, px, pz)
+			end
+			local cs = j == prev.i and {}
+			if not cs then
+				local fw, lf = way(prev.R, Qp, prev.i, prev.t, j, u, 1)
+				local bw, lb = way(prev.R, Qp, prev.i, prev.t, j, u, -1)
+				cs = fw and (not bw or lf <= lb) and fw or bw
+			end
+			for _, c in ipairs(cs or {}) do
+				local e = prev.R.edges[c.e]
+				out[#out + 1] = {c[1], c[2], k = key(e.f, e.s), f = e.f, s = e.s}
+			end
+			if not cs then
+				prev.k = nil
+			elseif prev.R ~= R then
+				out[#out + 1] = {jx, jz}
+			end
+		elseif prev then
+			prev.k = nil
+		end
+		out[#out + 1] = q
+		last = R or last
+		if n == #plan and geom.len(px - x, pz - z) > 1 then
+			q.k = nil
+			out[#out + 1] = {x, z}
+		end
+	end
+	return out
+end
+
+-- [FP_ELEC_RUNS_3D_ROUTE] What a wall route goes round, by wall id,
+-- each {from, to along it, bottom, top}: its items (windows, doors, ...:
+-- across the wall), its boxes (box: id, side: the face they are on)
+local function items_of(d, ceil)
+	local out = {}
+	local function put(w, t)
+		out[w] = out[w] or {}
+		table.insert(out[w], t)
+	end
+	for id, it in pairs(E.inst_data) do
+		local e = it.hosted and d.ents[id]
+		if e then
+			put(e.ints.host, {it.along - it.ex / 2, it.along + it.ex / 2, it.y0, it.y1})
+		end
+	end
+	for _, b in ipairs(d.of_type("ebox")) do
+		if b.ints.wall ~= 0 then
+			local w, h = el.box_size(b)
+			local y = el.box_height(d.ents, b, geom, ceil)
+			put(b.ints.wall, {b.ints.along - w / 2, b.ints.along + w / 2, y - h / 2, y + h / 2,
+				box = b.id, side = b.ints.side == 0 and 1 or -1})
+		end
+	end
+	return out
+end
+
+-- A wall route's stretches (path's, wall_path's) round what is in their
+-- wall (items_of's) at the route's height y, CLEAR off it: up at CLEAR
+-- before it, over it and down after (under it, a point's y, where that is
+-- nearer); those overlapping as one. Not the run's own boxes (a, b) nor
+-- boxes on the other face. CLEAR a wish: by the floor or the ceiling (top)
+-- less, the tube (r) touching them; with no room for the tube either
+-- side, through the item's edge (the user: wood can be carved, the run
+-- still shown)
+-- simplified: square, the bends' rounding (fillet) all of the curve
+local CLEAR = 50
+local function around(path, items, y, a, b, r, top)
+	local out = {}
+	for n, p in ipairs(path) do
+		out[#out + 1] = p
+		local q, f = path[n + 1], p.k and p.f
+		local L = f and q and geom.len(q[1] - p[1], q[2] - p[2]) or 0
+		local spans = {}
+		if L > 1 then
+			local tp = (p[1] - f.ax) * f.ux + (p[2] - f.az) * f.uz
+			local dir = ((q[1] - p[1]) * f.ux + (q[2] - p[2]) * f.uz) / L
+			for _, o in ipairs(items[f.wall.id] or {}) do
+				if o.box ~= a and o.box ~= b and (not o.side or o.side == p.s) and
+						y > o[3] - CLEAR and y < o[4] + CLEAR then
+					local u0, u1 = (o[1] - CLEAR - tp) * dir, (o[2] + CLEAR - tp) * dir
+					u0, u1 = math.max(math.min(u0, u1), 0), math.min(math.max(u0, u1), L)
+					if u1 > u0 then
+						spans[#spans + 1] = {u0, u1, o[3], o[4]}
+					end
+				end
+			end
+		end
+		table.sort(spans, function(x, z) return x[1] < z[1] end)
+		local m = {}
+		for _, sp in ipairs(spans) do
+			local l = m[#m]
+			if l and sp[1] <= l[2] then
+				l[2], l[3], l[4] = math.max(l[2], sp[2]), math.min(l[3], sp[3]), math.max(l[4], sp[4])
+			else
+				m[#m + 1] = sp
+			end
+		end
+		for _, sp in ipairs(m) do
+			local hu, ho = math.max(sp[3] - CLEAR, r), math.min(sp[4] + CLEAR, top - r)
+			local fu, fo = sp[3] - r >= 0, sp[4] + r <= top
+			local h = hu
+			if fo and not fu or fo == fu and math.abs(ho - y) < math.abs(y - hu) then
+				h = ho
+			end
+			for _, uy in ipairs({{sp[1], y}, {sp[1], h}, {sp[2], h}, {sp[2], y}}) do
+				local u = uy[1] / L
+				out[#out + 1] = {p[1] + (q[1] - p[1]) * u, p[2] + (q[2] - p[2]) * u, y = uy[2],
+					k = p.k, f = f, s = p.s}
+			end
+		end
+	end
+	return out
+end
+
+-- A slab route's stretch from a to b: by its room, its direction (5
+-- degree steps) and its line's place across (300 mm steps) and height;
+-- its lanes across it
+local function slab_key(rooms, a, b, y)
+	local dx, dz = b[1] - a[1], b[2] - a[2]
+	if geom.len(dx, dz) < 1 then
+		return nil
+	end
+	local ab = math.floor((math.atan2(dz, dx) % math.pi) / (math.pi / 36) + 0.5) % 36
+	local nx, nz = -math.sin(ab * math.pi / 36), math.cos(ab * math.pi / 36)
+	local mx, mz = (a[1] + b[1]) / 2, (a[2] + b[2]) / 2
+	local R = room_at(rooms, mx, mz)
+	return string.format("s%s:%d:%d:%d", R and R.id or "-", ab,
+			math.floor((mx * nx + mz * nz) / 300 + 0.5), math.floor(y / 50 + 0.5)), nx, nz
+end
+
+-- A run's plan in the scene's frame, its stretches' keys put in K
+-- (K[key] = {n =, at = {run id = its lane}, dx, dy, dz: the lanes'
+-- direction}); its line made by finish once every run's are in
+local function run_line(d, e, walls, rooms, items, ceil, cur, K)
 	local a, b = d.ents[e.ints.a], d.ents[e.ints.b]
 	local route = e.ints.route
 	local cavity = route <= 2
@@ -198,21 +500,8 @@ local function run_line(d, e, walls, ceil, cur)
 	local ra, rb = place.rel(la.ints, cur), place.rel(lb.ints, cur)
 	local ax, az, ha = box_end(d, a, cavity, r, ceil)
 	local bx, bz, hb = box_end(d, b, cavity, r, ceil)
-	local offs = {}
-	local line = {}
-	local function add(r_, x, y, z)
-		local px, py, pz = place.point(r_, x, y, z)
-		local p = V(px, py, pz)
-		local q = line[#line]
-		if not q or len3(sub(p, q)) > 0.5 then
-			line[#line + 1] = p
-		end
-	end
-	if stack then
-		add(ra, ax, ha, az)
-		add(rb, bx, hb, bz)
-	else
-		local y = elev
+	local offs, path, y, top = {}, {}, elev, nil
+	if not stack then
 		if route == 1 then
 			y = -el.CRAWL_MM / 2
 		elseif route == 2 then
@@ -220,39 +509,57 @@ local function run_line(d, e, walls, ceil, cur)
 		elseif route == 4 then
 			y = elev - r
 		end
-		add(ra, ax, ha, az)
-		add(ra, ax, y, az)
-		for i = 2, #pts - 1 do
-			local x, z = pts[i][1], pts[i][2]
-			if route == 0 or route == 3 then
-				-- onto the nearest wall's side the point is on
-				local best, bd, bt = nil, SNAP, 0
-				for _, f in ipairs(walls[a.ints.layout] or {}) do
-					local _, _, t, dd = geom.nearest_on_segment(x, z, f.ax, f.az,
-							f.ax + f.ux * f.len, f.az + f.uz * f.len)
-					if dd < bd then
-						best, bd, bt = f, dd, t * f.len
-					end
-				end
-				if best then
-					local s = (x - best.ax) * -best.uz + (z - best.az) * best.ux >=
-							(best.lo - best.ro) / 2 and 1 or -1
-					local off
-					x, z, off = on_wall(best, bt, s, cavity, r)
-					offs[#offs + 1] = {off, best.lo + best.ro}
-				end
-			end
-			add(ra, x, y, z)
-		end
-		-- b's end where the route's height is, in a's frame, then up or
-		-- down to it in its own (a riser: the floors between)
+		-- b's end where the route's height is, in a's frame (a riser: up
+		-- or down to it in its own)
 		local ex, _, ez = place.point(rb, bx, 0, bz)
 		local fx, _, fz = place.unpoint(ra, ex, 0, ez)
-		add(ra, fx, y, fz)
-		add(rb, bx, hb, bz)
-	end
-	if #line < 2 then
-		return nil
+		local lrooms = rooms[a.ints.layout] or {}
+		if route == 0 or route == 3 then
+			-- (each end's point 50 mm into its room from its face)
+			local function at(bb, rr)
+				local f = bb.ints.wall ~= 0 and el.wall_line(d.ents, bb.ints.wall, geom)
+				if not f then
+					return nil
+				end
+				local s = bb.ints.side == 0 and 1 or -1
+				local k = (s > 0 and f.lo or f.ro) + 50
+				local x, z = f.ax + f.ux * bb.ints.along - f.uz * s * k,
+						f.az + f.uz * bb.ints.along + f.ux * s * k
+				x, _, z = place.unpoint(ra, place.point(rr, x, 0, z))
+				return {x, z}
+			end
+			local plan = {{ax, az, at = at(a, ra) or {ax, az}}}
+			for i = 2, #pts - 1 do
+				plan[#plan + 1] = pts[i]
+			end
+			plan[#plan + 1] = {fx, fz, at = at(b, rb) or {fx, fz}}
+			path = wall_path(plan, lrooms, walls[a.ints.layout] or {}, cavity, r, y, offs)
+			top = el.ceiling_at(d.ents, a.ints.layout, ax, az, geom, ceil)
+			path = around(path, items, y, a.id, b.id, r, top)
+		else
+			path[1] = {ax, az}
+			for i = 2, #pts - 1 do
+				path[i] = {pts[i][1], pts[i][2]}
+			end
+			path[#path + 1] = {fx, fz}
+			for i = 1, #path - 1 do
+				local k, nx, nz = slab_key(lrooms, path[i], path[i + 1], y)
+				path[i].k = k
+				if k and not K[k] then
+					K[k] = {n = 0, at = {}, nx, 0, nz}
+				end
+			end
+		end
+		for _, p in ipairs(path) do
+			if p.k and not K[p.k] then
+				K[p.k] = {n = 0, at = {}, 0, 1, 0}
+			end
+			local l = p.k and K[p.k]
+			if l and not l.at[e.id] then
+				l.n = l.n + 1
+				l.at[e.id] = l.n
+			end
+		end
 	end
 	-- (the ends' own wall points too, for a check)
 	for _, bx_ in ipairs({a, b}) do
@@ -262,9 +569,59 @@ local function run_line(d, e, walls, ceil, cur)
 			offs[#offs + 1] = {off, f.lo + f.ro}
 		end
 	end
-	local smooth, least = fillet(line, BENDS * 2 * r)
-	return {layout = a.ints.layout, line = line, smooth = smooth, r = r, route = route,
-		bend = least, offs = offs, a = a.id, b = b.id}
+	return {layout = a.ints.layout, r = r, route = route, offs = offs, a = a.id, b = b.id,
+		id = e.id, ra = ra, rb = rb, ends = {ax, ha, az, bx, hb, bz}, path = path, y = y,
+		top = top}
+end
+
+-- [FP_ELEC_RUNS_3D_ROUTE] A run's line (mm) from its plan, each stretch
+-- in its lane: the runs on it (K's, by their ids) SPACE radii apart,
+-- centred on it (on a wall up and down, on a slab across); a point
+-- between two stretches in each one's (a short jog there). On a wall the
+-- spacing a wish: closer where the floor or the ceiling leaves less room
+-- (touching, then on top of each other). The line's bends rounded
+-- (rl.smooth, rl.bend)
+-- simplified: lanes by run id along a whole stretch, wherever along it a
+-- run is; a jog, not a mitre, where two lanes meet; a slab's lanes as
+-- wide as they want
+local SPACE = 3
+local function finish(rl, K)
+	local line, en = {}, rl.ends
+	local function add(r_, x, y, z)
+		local px, py, pz = place.point(r_, x, y, z)
+		local p = V(px, py, pz)
+		local q = line[#line]
+		if not q or len3(sub(p, q)) > 0.5 then
+			line[#line + 1] = p
+		end
+	end
+	add(rl.ra, en[1], en[2], en[3])
+	for n, p in ipairs(rl.path) do
+		local prev, any = rl.path[n - 1], false
+		for _, k in ipairs({prev and prev.k or false, p.k or false}) do
+			local l = k and K[k]
+			if l then
+				local y, sp = p.y or rl.y, SPACE * rl.r
+				if l[2] == 1 and rl.top and l.n > 1 then
+					sp = math.max(0, math.min(sp, 2 * math.min(y - rl.r, rl.top - rl.r - y) /
+							(l.n - 1)))
+				end
+				local o = (l.at[rl.id] - (l.n + 1) / 2) * sp
+				add(rl.ra, p[1] + l[1] * o, y + l[2] * o, p[2] + l[3] * o)
+				any = true
+			end
+		end
+		if not any then
+			add(rl.ra, p[1], p.y or rl.y, p[2])
+		end
+	end
+	add(rl.rb, en[4], en[5], en[6])
+	if #line < 2 then
+		return nil
+	end
+	rl.line = line
+	rl.smooth, rl.bend = fillet(line, BENDS * 2 * rl.r)
+	return rl
 end
 
 -- The tubes made again: each layout's runs (by their a box's) one drawable
@@ -276,12 +633,18 @@ local function build()
 	end
 	R3.nodes, R3.runs = {}, {}
 	local ceil, walls, cur = el.ceilings(d.ents), walls_of(d), place.current()
+	local rooms, items, K, made = rooms_of(ceil, walls), items_of(d, ceil), {}, {}
 	local lists, tubes, verts = {}, 0, 0
-	for _, e in ipairs(d.of_type("erun")) do
+	-- (by id: the lanes' order)
+	local runs = d.of_type("erun")
+	table.sort(runs, function(x, y) return x.id < y.id end)
+	for _, e in ipairs(runs) do
 		local a, b = d.ents[e.ints.a], d.ents[e.ints.b]
-		local rl = a and b and run_line(d, e, walls, ceil, cur)
-		if rl then
-			R3.runs[e.id] = rl
+		made[#made + 1] = a and b and run_line(d, e, walls, rooms, items, ceil, cur, K) or nil
+	end
+	for _, rl in ipairs(made) do
+		if finish(rl, K) then
+			R3.runs[rl.id] = rl
 			local list = lists[rl.layout] or {}
 			lists[rl.layout] = list
 			sweep(list, rl.smooth, rl.r)
@@ -557,23 +920,49 @@ magic.SubscribeToEvent("command_seq:fp_runs3d", function(_, ev)
 				len3(sub(s[#s], at(d.ents[rl.b]))), #rl.line,
 				rl.bend and string.format("%.0f", rl.bend) or "none", table.concat(offs, " ")))
 		-- A wall route's points against the walls' own outlines (their
-		-- faces as built): how many inside one, the least distance to a face
+		-- faces as built): how many inside one, the least distance to a
+		-- face; [FP_ELEC_RUNS_3D_ROUTE] the farthest of them and of the
+		-- legs' middles from a wall (0 in one: none across a room), and
+		-- the line itself
 		if (rl.route == 0 or rl.route == 3) and rl.layout == S.layout then
-			local inside, least = 0, math.huge
-			for _, p in ipairs(rl.line) do
+			local inside, least, far, l = 0, math.huge, 0, rl.line
+			local function at(x, z)
+				local isin, dd = false, math.huge
 				for _, o in pairs(E.outlines) do
 					local pts = o.pts
-					inside = inside + (geom.point_in_polygon(p.x, p.z, pts) and 1 or 0)
+					isin = isin or geom.point_in_polygon(x, z, pts)
 					for i = 1, #pts do
 						local q = pts[i % #pts + 1]
-						least = math.min(least, select(4, geom.nearest_on_segment(p.x, p.z,
+						dd = math.min(dd, select(4, geom.nearest_on_segment(x, z,
 								pts[i][1], pts[i][2], q[1], q[2])))
 					end
 				end
+				far = math.max(far, isin and 0 or dd)
+				return isin, dd
+			end
+			local xyz = {}
+			for k, p in ipairs(l) do
+				local isin, dd = at(p.x, p.z)
+				inside, least = inside + (isin and 1 or 0), math.min(least, dd)
+				if k > 1 then
+					at((p.x + l[k - 1].x) / 2, (p.z + l[k - 1].z) / 2)
+				end
+				xyz[k] = string.format("%.0f,%.0f,%.0f", p.x, p.y, p.z)
 			end
 			log:info(string.format("fp runs3d faces %s: %s-%s route %d: %d of %d in a wall, " ..
-					"%.1f from a face", tag, el.box_name(d.ents, rl.a), el.box_name(d.ents, rl.b),
-					rl.route, inside, #rl.line, least))
+					"%.1f from a face, far %.1f", tag, el.box_name(d.ents, rl.a),
+					el.box_name(d.ents, rl.b), rl.route, inside, #l, least, far))
+			log:info(string.format("fp runs3d line %s: %s-%s: %s", tag,
+					el.box_name(d.ents, rl.a), el.box_name(d.ents, rl.b), table.concat(xyz, " ")))
+		end
+	end
+	-- (the wall items, by their hosts, where they are along them)
+	for id, it in pairs(E.inst_data) do
+		local e = it.hosted and d.ents[id]
+		if e and d.ents[e.ints.host] and d.ents[d.ents[e.ints.host].ints.a].ints.layout ==
+				S.layout then
+			log:info(string.format("fp runs3d item %s: wall %d along %.0f-%.0f up %.0f-%.0f",
+					tag, e.ints.host, it.along - it.ex / 2, it.along + it.ex / 2, it.y0, it.y1))
 		end
 	end
 	local see, lit = 0, 0
