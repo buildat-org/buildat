@@ -862,6 +862,81 @@ local function build_images()
 	end
 end
 
+-- [FP_PROFILE_LAMP] Where a profile's light is (mm): its outline's
+-- centroid, or its largest triangle's where a concave outline's is
+-- outside it; turned as the instance. nil with no outline.
+function M.profile_light(it)
+	local pts = E.profile_points(it.def)
+	if #pts < 3 then
+		return nil
+	end
+	local cx, cy = geom.centroid(pts)
+	if not geom.point_in_polygon(cx, cy, pts) then
+		local best = -1
+		for _, t in ipairs(geom.triangulate(pts)) do
+			local a, b, c = pts[t[1]], pts[t[2]], pts[t[3]]
+			local area = math.abs((b[1] - a[1]) * (c[2] - a[2]) -
+					(c[1] - a[1]) * (b[2] - a[2]))
+			if area > best then
+				best = area
+				cx, cy = (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3
+			end
+		end
+	end
+	local lx, ly, lz = geom.rot(cx, cy, 0, it.pitch, it.yaw, it.roll)
+	return it.ox + lx, it.oy + ly, it.oz + lz
+end
+-- A lamp's light's point (mm) but a volume's: a profile's above, else
+-- its middle
+function M.lamp_point(it)
+	if it.profile then
+		return M.profile_light(it)
+	end
+	return it.x, it.y, it.z
+end
+-- **An object group's lit lamps are one light** (user: "One light per
+-- group"): at the middle of their points, in the brightest one's
+-- material. A volume's regions are its own lights. Returns x, y, z, the
+-- entry, or nil with none lit.
+function M.group_light(g)
+	local sx, sy, sz, n, best, bb = 0, 0, 0, 0, nil, -1
+	for _, m in ipairs(g.lists.members) do
+		local it = E.inst_data[m]
+		if it and not it.voxel and not it.hosted and E.is_lamp(m) and lamp_on(m) then
+			local x, y, z = M.lamp_point(it)
+			if x then
+				local mat = E.doc.ents[it.def].ints.mat
+				sx, sy, sz, n = sx + x, sy + y, sz + z, n + 1
+				if E.doc.ents[mat].ints.brightness > bb then
+					best, bb = mat, E.doc.ents[mat].ints.brightness
+				end
+			end
+		end
+	end
+	if n > 0 then
+		return sx / n, sy / n, sz / n, best
+	end
+end
+-- The point a lamp's light is at: its group's, if lit, else its own
+function M.light_point(id)
+	local it = E.inst_data[id]
+	if it and not it.voxel then
+		for _, g in ipairs(E.doc.of_type("objgroup")) do
+			for _, m in ipairs(g.lists.members) do
+				if m == id then
+					local x, y, z = M.group_light(g)
+					if x then
+						return x, y, z
+					end
+				end
+			end
+		end
+	end
+	if it then
+		return M.lamp_point(it)
+	end
+end
+
 local build_lamps
 do
 	-- A point light at (x, y, z) mm in a lamp entry's colour and brightness
@@ -883,16 +958,32 @@ do
 		light.lightMask = M.mask_near(x, z)
 		light.castShadows = S.lighting == "pbr_shadow"
 		M.lamps_built[#M.lamps_built + 1] = light
+		return node
 end
 
 -- The lamps that are on: each connected region of a volume's lamp voxels
--- is one light at its middle, not one per voxel; a box of a lamp material
--- is one at its centre. Only under PBR (user): in the unlit look, and so
--- in the plan view, a lamp's light only oversaturates.
+-- is one light at its middle, not one per voxel; a box, furniture or a
+-- curtain of a lamp material is one at its centre, a profile one at its
+-- outline's centroid ([FP_PROFILE_LAMP]); a group's lit ones, one
+-- (M.group_light), which a drag puts again (M.group_lights, rebuild_light).
+-- Only under PBR (user): in the unlit look, and so in the plan view, a
+-- lamp's light only oversaturates.
 build_lamps = function()
-	M.lamps_built = {}
+	M.lamps_built, M.group_lights = {}, {}
 	if not M.pbr_now() then
 		return
+	end
+	local grouped = {}
+	M.geo_owner = nil
+	for _, g in ipairs(E.doc.of_type("objgroup")) do
+		for _, m in ipairs(g.lists.members) do
+			grouped[m] = true
+		end
+		local x, y, z, entry = M.group_light(g)
+		if x then
+			M.group_lights[#M.group_lights + 1] = {node = lamp_light(x, y, z, entry),
+					id = g.id}
+		end
 	end
 	for id, it in pairs(E.inst_data) do
 		M.geo_owner = id
@@ -929,8 +1020,11 @@ build_lamps = function()
 						lamp_light(it.ox + lx, it.oy + ly, it.oz + lz, m)
 					end
 				end
-			elseif def.kind == KIND.box and is_lamp_entry(def.mat) then
-				lamp_light(it.x, it.y, it.z, def.mat)
+			elseif not grouped[id] and E.is_lamp(id) then
+				local x, y, z = M.lamp_point(it)
+				if x then
+					lamp_light(x, y, z, def.mat)
+				end
 			end
 		end
 	end
@@ -1842,8 +1936,8 @@ function M.body_shadow_mask(id, mask)
 	if not E.is_lamp(id) then
 		return 4294967295
 	end
-	local it = E.inst_data[id]
-	return 4294967295 - (it and bor(mask, M.mask_near(it.x, it.z)) or mask)
+	local x, _, z = M.light_point(id)
+	return 4294967295 - (x and bor(mask, M.mask_near(x, z)) or mask)
 end
 -- A triangle list's faces by light mask, for commit(): {{list, mask}, ...},
 -- one part unless split. A face's room is the one a little in front of
@@ -2619,8 +2713,11 @@ local function build_layout(seen_voxels, wells)
 				for _, b in ipairs(it.parts) do
 					box_geometry(g, W(b[4] - b[1]) / 2, W(b[5] - b[2]) / 2,
 							W(b[6] - b[3]) / 2, row(def.mat), W(b[1] + b[4]) / 2,
-							W(b[2] + b[5]) / 2, W(b[3] + b[6]) / 2, M.tech_tint())
+							W(b[2] + b[5]) / 2, W(b[3] + b[6]) / 2,
+							M.tech_tint() or not lamp_on(id) and UNLIT or nil)
 				end
+				-- (for a check: its first vertex's tint's alpha, 0 unlit)
+				it.tint_a = TRI_LISTS[g][10]
 				commit(g, lit_material)
 			end
 			local rgb = M.cap_rgb(def.mat)
@@ -2672,7 +2769,10 @@ local function build_layout(seen_voxels, wells)
 				M.tri_occ = 0
 			end
 			local pts = E.profile_points(it.def)
-			E.profile_mesh(g, pts, def.d, row(def.mat), M.tech_tint(), it.def)
+			E.profile_mesh(g, pts, def.d, row(def.mat),
+					M.tech_tint() or not lamp_on(id) and UNLIT or nil, it.def)
+			-- (for a check: its first vertex's tint's alpha, 0 unlit)
+			it.tint_a = TRI_LISTS[g][10]
 			commit(g, lit_material)
 			local rgb = M.cap_rgb(def.mat)
 			cap(it.plan or it.foot, it.y0, it.y1, rgb_color(rgb, 0.7),
@@ -2687,9 +2787,10 @@ local function build_layout(seen_voxels, wells)
 			node.position = magic.Vector3(W(it.x), W(it.y), W(it.z))
 			node.rotation = magic.Quaternion(it.pitch, it.yaw, it.roll)
 			local c = it.curtain
-			M.curtain_mesh(g, c, row(def.mat), M.tech_tint())
-			-- (for a check: its triangles)
-			it.tris = #TRI_LISTS[g] / 36
+			M.curtain_mesh(g, c, row(def.mat),
+					M.tech_tint() or not lamp_on(id) and UNLIT or nil)
+			-- (for a check: its triangles, its first vertex's tint's alpha)
+			it.tris, it.tint_a = #TRI_LISTS[g] / 36, TRI_LISTS[g][10]
 			local m = E.doc.ents[def.mat]
 			commit(g, m and m.ints.kind == 5 and glass_material or lit_material)
 			-- **Closed it is in the way, as a wall it stands in for; open,
@@ -3137,6 +3238,17 @@ function M.rebuild_light()
 			if vm and it.ox then
 				vm.node.position = magic.Vector3(W(it.ox), W(it.oy), W(it.oz))
 			end
+		end
+	end
+	-- A group's light (owned by none) at its lit members' middle again,
+	-- the whole group or one of them moved
+	for _, gl in ipairs(M.group_lights or {}) do
+		local g, x, y, z = E.doc.ents[gl.id], nil, nil, nil
+		if g then
+			x, y, z = M.group_light(g)
+		end
+		if x then
+			gl.node.position = magic.Vector3(W(x), W(y), W(z))
 		end
 	end
 	S.dirty = false
