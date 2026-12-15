@@ -22,8 +22,8 @@
 -- at the middle of electrical.lua's 300 mm structures; a surface run on
 -- the face; [FP_ELEC_RUNS_3D_ROUTE] a wall route round its room's walls
 -- (wall_path) and round its walls' items and other boxes (around), runs
--- on one stretch in lanes (finish); every run, whatever the View panel's
--- filters; no end caps; the tubes not masked by room
+-- on one stretch in lanes (finish); every run the View panel's Circuits
+-- shows, whatever its other filters; no end caps; the tubes not masked by room
 -- ([FP_LAMP_ROOMS]): every lamp lights them
 return function(E)
 local S, M, magic, geom, scene, log, W = E.S, E.M, E.magic, E.geom, E.scene, E.log, E.W
@@ -118,11 +118,33 @@ local function fillet(pts, br)
 	return out, least
 end
 
+-- A vertex {p, n} into list (set_triangle_geometry's 12 numbers, metres)
+-- in the boxes' white plastic tinted col
+local function vert(list, col, v)
+	local k = #list
+	list[k + 1], list[k + 2], list[k + 3] = W(v.p.x), W(v.p.y), W(v.p.z)
+	list[k + 4], list[k + 5], list[k + 6] = v.n.x, v.n.y, v.n.z
+	list[k + 7], list[k + 8], list[k + 9], list[k + 10] = col.r, col.g, col.b, 1
+	list[k + 11], list[k + 12] = M.plastic_row, 0
+end
+-- (front faces clockwise as seen: cross(b - a, c - a) towards the
+-- viewer, editor.lua's tri())
+local function tri(list, col, a, b, c)
+	local nn = V(a.n.x + b.n.x + c.n.x, a.n.y + b.n.y + c.n.y, a.n.z + b.n.z + c.n.z)
+	if dot(cross(sub(b.p, a.p), sub(c.p, a.p)), nn) < 0 then
+		b, c = c, b
+	end
+	vert(list, col, a)
+	vert(list, col, b)
+	vert(list, col, c)
+end
+
 -- A tube of radius r along pts (mm) into list (set_triangle_geometry's 12
--- numbers a vertex, metres), in the boxes' white plastic: a ring of SIDES
+-- numbers a vertex, metres), in the boxes' white plastic (tinted col, a
+-- magic.Color: [FP_ELEC_RUNS_3D_ROUTE] its circuit's): a ring of SIDES
 -- about each point, turned along the line (each ring's frame the last
 -- one's taken square to the new direction)
-local function sweep(list, pts, r)
+local function sweep(list, pts, r, col)
 	local n = #pts
 	local t0 = norm(sub(pts[math.min(2, n)], pts[1]))
 	local up = math.abs(t0.y) < 0.9 and V(0, 1, 0) or V(1, 0, 0)
@@ -141,31 +163,12 @@ local function sweep(list, pts, r)
 		end
 		rings[i] = ring
 	end
-	local row = M.plastic_row
-	local function vert(v)
-		local k = #list
-		list[k + 1], list[k + 2], list[k + 3] = W(v.p.x), W(v.p.y), W(v.p.z)
-		list[k + 4], list[k + 5], list[k + 6] = v.n.x, v.n.y, v.n.z
-		list[k + 7], list[k + 8], list[k + 9], list[k + 10] = 1, 1, 1, 1
-		list[k + 11], list[k + 12] = row, 0
-	end
-	-- (front faces clockwise as seen: cross(b - a, c - a) towards the
-	-- viewer, editor.lua's tri())
-	local function tri(a, b, c)
-		local nn = V(a.n.x + b.n.x + c.n.x, a.n.y + b.n.y + c.n.y, a.n.z + b.n.z + c.n.z)
-		if dot(cross(sub(b.p, a.p), sub(c.p, a.p)), nn) < 0 then
-			b, c = c, b
-		end
-		vert(a)
-		vert(b)
-		vert(c)
-	end
 	for i = 1, n - 1 do
 		local p, q = rings[i], rings[i + 1]
 		for k = 1, SIDES do
 			local k2 = k % SIDES + 1
-			tri(p[k], q[k], q[k2])
-			tri(p[k], q[k2], p[k2])
+			tri(list, col, p[k], q[k], q[k2])
+			tri(list, col, p[k], q[k2], p[k2])
 		end
 	end
 end
@@ -624,7 +627,10 @@ local function finish(rl, K)
 	return rl
 end
 
--- The tubes made again: each layout's runs (by their a box's) one drawable
+-- The tubes made again: each layout's runs (by their a box's) one drawable;
+-- [FP_ELEC_RUNS_3D_ROUTE] those the View panel's Circuits shows, white or
+-- with Circuit colours (el_tube_col) in their circuits' (tool_electrical's)
+local WHITE = magic.Color(1, 1, 1)
 local function build()
 	local t0 = buildat.get_time_us()
 	local d = E.doc
@@ -638,16 +644,25 @@ local function build()
 	-- (by id: the lanes' order)
 	local runs = d.of_type("erun")
 	table.sort(runs, function(x, y) return x.id < y.id end)
+	local cols = E.settings().el_tube_col == 1
 	for _, e in ipairs(runs) do
-		local a, b = d.ents[e.ints.a], d.ents[e.ints.b]
-		made[#made + 1] = a and b and run_line(d, e, walls, rooms, items, ceil, cur, K) or nil
+		local a, b, c = d.ents[e.ints.a], d.ents[e.ints.b], d.ents[e.ints.circuit]
+		local rl = a and b and E.el_circuit_shown(c) and
+				run_line(d, e, walls, rooms, items, ceil, cur, K)
+		if rl then
+			rl.col = cols and c and E.el_circuit_color(c) or WHITE
+			made[#made + 1] = rl
+		end
 	end
 	for _, rl in ipairs(made) do
 		if finish(rl, K) then
 			R3.runs[rl.id] = rl
 			local list = lists[rl.layout] or {}
 			lists[rl.layout] = list
-			sweep(list, rl.smooth, rl.r)
+			-- (its first vertex's colour, for a check)
+			local v = #list + 7
+			sweep(list, rl.smooth, rl.r, rl.col)
+			rl.rgb = string.format("%.2f %.2f %.2f", list[v], list[v + 1], list[v + 2])
 			tubes = tubes + 1
 		end
 	end
@@ -763,8 +778,9 @@ function E.runs3d_switch_only(changed, deleted)
 		diff[#diff + 1] = R3.set_copy[k] == nil and k or nil
 	end
 	-- ([FP_FRAMING_VIEW] and the framing's switches, framing.lua)
+	-- ([FP_ELEC_RUNS_3D_ROUTE] Circuit colours: the tubes alone made again)
 	return #diff == 1 and (diff[1] == "el_show" or diff[1] == "st_framing" or
-			diff[1] == "el_framing")
+			diff[1] == "el_framing" or diff[1] == "el_tube_col")
 end
 
 -- Whether the runs are shown: Electrical's, in 3D or walking; the
@@ -790,7 +806,8 @@ function E.runs3d_frame()
 	end
 	local on, tubes = E.runs3d_on(), tubes_on()
 	if on then
-		local key = M.build_gen .. ":" .. tostring(S.layout)
+		local key = M.build_gen .. ":" .. tostring(S.layout) .. ":" ..
+				E.settings().el_tube_col .. ":" .. E.el_filter()
 		if tubes and key ~= R3.key then
 			R3.key = key
 			build()
@@ -919,6 +936,11 @@ magic.SubscribeToEvent("command_seq:fp_runs3d", function(_, ev)
 				el.box_name(d.ents, rl.b), rl.route, rl.r, len3(sub(s[1], at(d.ents[rl.a]))),
 				len3(sub(s[#s], at(d.ents[rl.b]))), #rl.line,
 				rl.bend and string.format("%.0f", rl.bend) or "none", table.concat(offs, " ")))
+		-- [FP_ELEC_RUNS_3D_ROUTE] its tube's first vertex's colour
+		local c = d.ents[id] and d.ents[d.ents[id].ints.circuit]
+		log:info(string.format("fp runs3d colour %s: %s-%s circuit %d: %s", tag,
+				el.box_name(d.ents, rl.a), el.box_name(d.ents, rl.b), c and c.ints.number or 0,
+				rl.rgb))
 		-- A wall route's points against the walls' own outlines (their
 		-- faces as built): how many inside one, the least distance to a
 		-- face; [FP_ELEC_RUNS_3D_ROUTE] the farthest of them and of the
@@ -965,6 +987,7 @@ magic.SubscribeToEvent("command_seq:fp_runs3d", function(_, ev)
 					tag, e.ints.host, it.along - it.ex / 2, it.along + it.ex / 2, it.y0, it.y1))
 		end
 	end
+	log:info(string.format("fp runs3d gen %s: %d", tag, M.build_gen))
 	local see, lit = 0, 0
 	for _, nd in ipairs(E.built) do
 		local cg = nd:GetComponent("CustomGeometry")

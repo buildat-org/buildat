@@ -22,9 +22,12 @@
 # (Data 1-Data 2 on opposite walls); tool_electrical_check's routecase,
 # in the living room: a run round its corner, one by a handle 500 mm off
 # its wall, the three of them in lanes on the walls they share; in the
-# study a run past a window in its wall: round it. Shots runs3d.png,
-# finished.png, walk.png, route.png, window.png, lanes.png, riser.png
-# (KEEP_TMP=1 keeps them).
+# study a run past a window in its wall: round it. Circuit colours: each
+# tube its circuit's colour, the scene not built again; the Circuits
+# filter: that circuit's tubes alone; off: white. The View page: Show,
+# Circuits and Circuit colours in 3D, the rest in the plan view. Shots
+# runs3d.png, finished.png, walk.png, route.png, window.png, lanes.png,
+# colours.png, riser.png (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/electrical_runs3d_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -138,6 +141,28 @@ frames 3
 screenshot $t/lanes.png
 event fp_elec cam3d 10500 7000 -2500 -45 35
 frames 3
+event fp_runs3d probe precol
+event fp_elec viewset el_tube_col 1
+wait_log 5000 fp elec: viewset el_tube_col 1
+sync 5000
+frames 3
+event fp_runs3d probe colours
+screenshot $t/colours.png
+event fp_elec viewset el_circuit 2
+wait_log 5000 fp elec: viewset el_circuit 2
+sync 5000
+frames 3
+event fp_runs3d probe one
+event fp_elec viewset el_circuit 0
+wait_log 5000 fp elec: viewset el_circuit 0
+sync 5000
+event fp_elec viewset el_tube_col 0
+wait_log 5000 fp elec: viewset el_tube_col 0
+sync 5000
+frames 3
+event fp_runs3d probe white
+event fp_elec cam3d 10500 7000 -2500 -45 35
+frames 3
 event fp_elec riser
 wait_log 5000 fp elec riser:
 sync 5000
@@ -171,7 +196,7 @@ for m in re.finditer(r"fp runs3d run (\w+): (.+?)-(.+?) route (\d) r (\d+): ends
 			r=int(m.group(5)), ends=(int(m.group(6)), int(m.group(7))), n=int(m.group(8)),
 			bend=m.group(9), offs=[tuple(float(x) for x in o.split("/")) for o in m.group(10).split()]))
 for k in ("base", "flat", "edits2d", "3d", "finished", "again", "edit3d", "floor", "walk", "route",
-		"riser"):
+		"colours", "one", "white", "riser"):
 	if k not in P:
 		bad.append("no probe " + k)
 if bad:
@@ -301,6 +326,32 @@ else:
 	print("six runs halfway: %s" % ys)
 	if any(b - a < 19 for a, b in zip(ys, ys[1:])):
 		bad.append("six runs: %s" % ys)
+# Circuit colours: each tube's first vertex its circuit's colour (none
+# white), the scene not built again for it; the filter: circuit 2's four
+# runs alone; off: all white. The View page's rows by the view.
+PAL = ["0.85 0.20 0.10", "0.10 0.55 0.15", "0.10 0.35 0.85", "0.50 0.30 0.10",
+	"0.55 0.10 0.70", "0.85 0.10 0.55"]
+cols = {}
+for m in re.finditer(r"fp runs3d colour (\w+): (.+?) circuit (\d+): ([\d. ]+)", log):
+	cols.setdefault(m.group(1), []).append((m.group(2), int(m.group(3)), m.group(4).strip()))
+gen = dict(re.findall(r"fp runs3d gen (\w+): (\d+)", log))
+for name, n, rgb in cols.get("colours", []):
+	if rgb != (PAL[(n - 1) % 6] if n else "1.00 1.00 1.00"):
+		bad.append("colours %s circuit %d: %s" % (name, n, rgb))
+if len(cols.get("colours", [])) != 26 or gen.get("colours") != gen.get("precol"):
+	bad.append("colours: %d runs, gen %s after %s" % (len(cols.get("colours", [])),
+			gen.get("colours"), gen.get("precol")))
+one = cols.get("one", [])
+if P["one"]["tubes"] != 4 or set(c[1] for c in one) != {2}:
+	bad.append("the filter: %s, %s" % (P["one"], one))
+if len(cols.get("white", [])) != 26 or any(c[2] != "1.00 1.00 1.00" for c in cols["white"]):
+	bad.append("white: %s" % cols.get("white"))
+pages = dict(re.findall(r"fp elec: view page (\w+): ([^\n]*)", log))
+print("view pages: %s" % pages)
+p2 = pages.get("2d", "").split(", ")
+if pages.get("3d") != "Show, Circuits, Circuit colours" or "Show" in p2 or \
+		"Circuit colours" in p2 or "Legend" not in p2 or "Circuits" not in p2:
+	bad.append("view pages: %s" % pages)
 p = P["walk"]
 want("walk", p["on"] and p["view"] == "walk" and p["obj_on"] == 0 and p["see"] > 0 and
 		p["nodes_on"] >= 1 and p["tubes"] == p["runs"], "walking")
@@ -336,4 +387,4 @@ if bad:
 print("ok: the runs in 3D")
 PY
 echo "PASS: the runs in 3D: built only when shown, a tube per run at its boxes, by route, the walls see-through, objects and door leaves hidden, all back, a switch rebuilding nothing"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/runs3d.png $t/finished.png $t/walk.png $t/route.png $t/window.png $t/lanes.png $t/riser.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/runs3d.png $t/finished.png $t/walk.png $t/route.png $t/window.png $t/lanes.png $t/colours.png $t/riser.png"; fi

@@ -3390,8 +3390,10 @@ local function set_view(v)
 		end
 		S.yaw, S.pitch = S.walk.yaw, S.walk.pitch
 	end
-	if S.view ~= v and S.tool == "roof" then
-		-- (the Roof tool's Properties line differs in 2D: resizing)
+	if S.view ~= v and (S.tool == "roof" or S.electrical) then
+		-- (the Roof tool's Properties line differs in 2D: resizing;
+		-- [FP_ELEC_RUNS_3D_ROUTE] Electrical's View page has its own rows
+		-- in the plan view and in 3D and walking)
 		S.view = v
 		refresh_panels()
 	end
