@@ -37,7 +37,7 @@ local INSTALL = {70, 70, 47}
 local OPENING = {[2] = true, [3] = true, [4] = true}
 -- The framed layer kinds: extra framing, log beams (main.cpp's LAYER_INTS)
 local FRAMED = {[0] = true, [5] = true}
-local WOOD, WOOD_EDGE = {0.82, 0.62, 0.36}, {0.45, 0.30, 0.15}
+local WOOD, WOOD_EDGE = {0.90, 0.81, 0.61}, {0.45, 0.30, 0.15}
 local JOIST, OUTLINE = {0.70, 0.55, 0.38}, {0.35, 0.55, 0.85}
 
 -- A flush box's install size, w, h, d mm
@@ -730,8 +730,8 @@ local function build3d()
 	end
 	F3.nodes, F3.cuboids = {}, 0
 	local cur = E.place.current()
-	-- (the wood kind's preview row: editor.lua's palette_texture())
-	local row = 2 + 1
+	-- (the framing's light pine row: editor.lua's palette_texture())
+	local row = M.framing_row
 	for _, l in ipairs(doc().of_type("layout")) do
 		local fr, list = E.framing(l.id), {}
 		local r = E.place.rel(l.ints, cur)

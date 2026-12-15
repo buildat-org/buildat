@@ -858,9 +858,10 @@ local function palette_texture()
 	-- cast no shadow (put() and voxel_geometry() in rebuild.lua)
 	M.no_shadow_rows = {}
 	-- The two rows of nothing, a preview's for each type, the entries, the
-	-- electrical boxes' white plastic, then the ground's ([FP_DAYLIGHT])
-	local n = #entries + 2 + #MATERIAL_KINDS + 1 + 2
-	M.ground_row, M.plastic_row = n - 1, n - 2
+	-- framing's pine, the electrical boxes' white plastic, then the ground's
+	-- ([FP_DAYLIGHT])
+	local n = #entries + 2 + #MATERIAL_KINDS + 1 + 3
+	M.ground_row, M.plastic_row, M.framing_row = n - 1, n - 2, n - 3
 	local image = magic.Image:new()
 	assert(image:SetSize(8, n, 4), "Image:SetSize")
 	local function put(x, y, rgb, a)
@@ -925,6 +926,10 @@ local function palette_texture()
 	local plastic = kind_preview(0)
 	plastic.base, plastic.roughness, plastic.specular = M.PLASTIC_RGB, 300, 400
 	put_row(M.plastic_row, plastic)
+	-- The framing's studs (framing.lua): wood, a light pine, its grain mild
+	local pine = kind_preview(1)
+	pine.base, pine.contrast, pine.scale = 0xe6cf9c, 300, 500
+	put_row(M.framing_row, pine)
 	-- The ground: the shader's own type 12, grass or snow in its own
 	-- colour; the knob is green 0, dry 0.5, snow 1
 	put(0, M.ground_row, ground, 12 * 20 / 255)
