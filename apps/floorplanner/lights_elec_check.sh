@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~1 min (2026-12-05)
-# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/objgroup.lua apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/tool_electrical_check.lua apps/floorplanner/main/plan.h
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/objgroup.lua apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/tool_electrical_check.lua apps/floorplanner/main/plan.h
 # [FP_LIGHTS_ELEC] The old Switch objects into the electrical model. A
 # plan of a 6 x 4 m room is made, quit, and old-style lamps and switches
 # written into its save as an older build left them (and into an export
@@ -22,6 +22,17 @@
 # Outlets dropdown (undone), refused by the server at a data outlet
 # (step 5); device_panel.png the device box's panel, outlet_panel.png
 # the outlet's.
+# [FP_PROFILE_LAMP] Step 6: profiles of the lamp material, an L alone and
+# a U in a group with a box of no material, each linked to a ceiling box
+# by Link lamps (the group by its box), walked to and E pressed: on, a
+# light at the L's centroid (the U's within its outline, its centroid
+# being outside) and its mesh not tinted unlit; off, neither. The group
+# has a second lamp profile, of a lamp entry twice as bright: both on,
+# one light at their points' middle, of its brightness, none at each;
+# it follows a drag of the group and of the U alone; the second one off,
+# one light at the U's point. Furniture of the lamp material the same as
+# a profile, its light at its middle. The plan's other lamps off first;
+# shots prof_off.png and prof_on.png (P1), at night.
 #   apps/floorplanner/lights_elec_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -411,4 +422,66 @@ if bad:
 	sys.exit(1)
 print("ok: %d presses, %d warnings" % (len(presses), len(warn)))
 PY
-echo "PASS: old switches migrated at load and import; walking E switches the boxes' lamps; lamps at device boxes, outlets and groups"
+# 6. [FP_PROFILE_LAMP] Profiles (and furniture) of the lamp material
+{
+	cat <<C
+wait_log 60000 Entered the plan
+frames 3
+$(fp_mode)
+sync 5000
+event fp_elec proflamps
+wait_log 5000 fp elec: proflamps
+sync 5000
+C
+	link 2000 1000 LBp1; at_mid left
+	link 4500 3300 LBp2; at_mid left; echo 'click Button "Done linking"'; echo "frames 3"
+	echo "event fp_elec profstate linked"
+	cat <<C
+event fp_elec electrical 0
+event fp_elec proflook P1 1500
+frames 5
+mouse_pos 800 450
+frames 3
+event fp_elec profstate off
+screenshot $t/prof_off.png
+C
+	press; echo "event fp_elec profstate p1on"; echo "screenshot $t/prof_on.png"
+	printf 'event fp_elec proflook PB -700\nframes 5\nmouse_pos 800 450\nframes 3\n'
+	press; echo "event fp_elec profstate p2on"
+	printf 'event fp_elec profdrag P2,P3,PB 500\nframes 3\nevent fp_elec profdrag P2 500\nframes 3\n'
+	printf 'event fp_elec profset P3 0\nwait_log 5000 fp elec: profset\nsync 5000\nframes 3\n'
+	echo "event fp_elec profstate p3off"
+	press; echo "event fp_elec profstate p2off"
+	printf 'event fp_elec proflook PF 1000\nframes 5\nmouse_pos 800 450\nframes 3\n'
+	press; echo "event fp_elec profstate pfon"
+	echo "quit"
+} > "$t/6.cmds"
+run "$t/u" "$t/6.cmds" "$t/6.log" lights
+python3 -I - "$t/6.log" <<'PY' || fail "profile lamps ($t/6.log)"
+import sys, re
+log = open(sys.argv[1], errors="replace").read()
+bad = [m.group(0)[:200] for m in re.finditer(r".*(stack traceback|attempt to |Lua error|\.lua:\d+:).*", log)]
+got = dict(re.findall(r"fp lights profstate (\w+): (.*)", log))
+# P1, P2, P3, PB, PF (each: lamp, on, lights at its point, tint, in its
+# outline), G (the lights at P2's and P3's middle, the brightness)
+OFF, ON, GRP = "true,false,0,0,in", "true,true,1,1,in", "true,true,0,1,in"
+def st(p1, p2, p3, pf, g):
+	return ("LBp1=P1 LBp2=P2,P3 P1=%s P2=%s P3=%s PB=false,false,0,nil PF=%s G=%s"
+		% (p1, p2, p3, pf, g))
+F0, F1 = "true,false,0,0", "true,true,1,1"
+want = {"linked": st(OFF, OFF, OFF, F0, "0,0"), "off": st(OFF, OFF, OFF, F0, "0,0"),
+	"p1on": st(ON, OFF, OFF, F0, "0,0"), "p2on": st(ON, GRP, GRP, F0, "1,2000"),
+	"p3off": st(ON, ON, OFF, F0, "0,0"), "p2off": st(ON, OFF, OFF, F0, "0,0"),
+	"pfon": st(ON, OFF, OFF, F1, "0,0")}
+drags = dict(re.findall(r"fp lights profdrag (\S+) -?\d+: (\d+)", log))
+if drags != {"P2,P3,PB": "1", "P2": "1"}:
+	bad.append("the group's light not where a drag put it: %s" % drags)
+for k, v in want.items():
+	if got.get(k) != v:
+		bad.append("%s: %s, not %s" % (k, got.get(k), v))
+if bad:
+	print("\n".join(bad))
+	sys.exit(1)
+print("ok: profile lamps linked, switched and lit")
+PY
+echo "PASS: old switches migrated at load and import; walking E switches the boxes' lamps; lamps at device boxes, outlets and groups; profile lamps"

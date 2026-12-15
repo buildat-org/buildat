@@ -636,6 +636,50 @@ end
 local LAMP_OBJS = {{"WL", 400, 1000}, {"FL", 5400, 3000}, {"F", 1500, 3000},
 	{"G1", 900, 3000}, {"G2", 2100, 3000}}
 local lamp_ids = {}
+-- [FP_PROFILE_LAMP] "proflamps": profiles of the lamp material, off: an
+-- L alone (P1), a U (its centroid outside it) and an L of a lamp entry of
+-- twice the brightness in a group with a box of no material (P2, P3,
+-- PB); furniture of it (PF); ceiling boxes LBp1 and LBp2; the plan's
+-- other lamps turned off. "proflook <name> <dz>": the walker dz mm south
+-- of it, looking at its middle (the L's centroid, the U's light's point);
+-- "profstate <tag>": LBp1's and LBp2's lamps, and each one's is_lamp,
+-- lamp_on, lights at its middle, its mesh's tint alpha and (a profile's)
+-- whether that middle is in its outline; G, the lights at P2's and P3's
+-- middle and the first one's brightness (its entry's, 0.1 %). "profset
+-- <name> <on>"; "profdrag <names> <dx>": those moved dx mm by a drag's
+-- light rebuild, the lights at P2's and P3's middle as it then is
+local PROF_OBJS = {{"P1", 2000, 1000}, {"P2", 3800, 3300}, {"P3", 2900, 3000},
+	{"PB", 4500, 3300}, {"PF", 5000, 1000}}
+local prof_ids = {}
+-- The lights at (x, y, z) mm, and the first one's brightness as its
+-- entry's (a light's node by its component: a Light has no .node here)
+local function lights_at(x, y, z)
+	local n, b = 0, 0
+	for _, nd in ipairs(E.built) do
+		local p = nd.position
+		local l = math.abs(p.x * 1000 - x) < 1 and math.abs(p.y * 1000 - y) < 1 and
+				math.abs(p.z * 1000 - z) < 1 and nd:GetComponent("Light")
+		if l then
+			n = n + 1
+			b = math.floor(l.brightness / (0.65 * E.M.daylight.PHYS.lamp) * 1000 + 0.5)
+		end
+	end
+	return n, b
+end
+local function prof_mid(n)
+	local it = E.inst_data[prof_ids[n]]
+	if n == "P1" or n == "P3" then
+		return it.ox - 50, it.oy + 250, it.oz
+	elseif it.profile then
+		return E.M.profile_light(it)
+	end
+	return it.x, it.y, it.z
+end
+local function group_mid(dx2, dx3)
+	local x2, y2, z2 = prof_mid("P2")
+	local x3, y3, z3 = prof_mid("P3")
+	return (x2 + dx2 + x3 + dx3) / 2, (y2 + y3) / 2, (z2 + z3) / 2
+end
 local LAMP_BOXES = {
 	{"LBdev", R.device, 0, 1000, 500, 1000, 1800, {surface = 1}},
 	{"LBout", R.outlet, 6000, 3000, 5500, 3000, 300, {surface = 1}},
@@ -778,6 +822,112 @@ local function lights_command(cmd, arg)
 		local lb = S.linking and d.ents[S.linking]
 		log:info("fp lights lamphint " .. arg .. ": linking=" ..
 				(lb and lb.strs.name or "") .. " left=" .. left)
+	elseif cmd == "proflamps" then
+		local mat
+		for _, p in ipairs(d.of_type("palette")) do
+			mat = mat or p.ints.kind == 4 and p.id
+		end
+		local K = E.KIND
+		local defs = {P1 = d.placeholder(), P2 = d.placeholder(), P3 = d.placeholder(),
+			PB = d.placeholder(), PF = d.placeholder()}
+		local bright = d.placeholder()
+		local ops = {{op = "create", ent = {id = bright, type = "palette",
+				ints = {kind = 4, brightness = 2000}, strs = {name = "Bright"}}},
+			{op = "create", ent = {id = defs.P3, type = "definition",
+				ints = {kind = K.profile, d = 100, mat = bright},
+				lists = {pts = {-300, 0, 300, 0, 300, 300, 0, 300, 0, 600, -300, 600}}}},
+			{op = "create", ent = {id = defs.P1, type = "definition",
+				ints = {kind = K.profile, d = 100, mat = mat},
+				lists = {pts = {-300, 0, 300, 0, 300, 300, 0, 300, 0, 600, -300, 600}}}},
+			{op = "create", ent = {id = defs.P2, type = "definition",
+				ints = {kind = K.profile, d = 100, mat = mat},
+				lists = {pts = {-300, 0, 300, 0, 300, 600, 200, 600, 200, 100, -200, 100,
+				-200, 600, -300, 600}}}},
+			{op = "create", ent = {id = defs.PB, type = "definition",
+				ints = {kind = K.box, w = 600, h = 100, d = 600}}},
+			{op = "create", ent = {id = defs.PF, type = "definition",
+				ints = {kind = K.furniture, piece = 2, w = 450, h = 900, d = 500, mat = mat}}}}
+		-- (the plan's other lamps off, for the shots)
+		for _, e in ipairs(d.of_type("instance")) do
+			if E.is_lamp(e.id) then
+				ops[#ops + 1] = {op = "set", ent = {id = e.id, ints = {on = 0}}}
+			end
+		end
+		local ph = {}
+		for _, o in ipairs(PROF_OBJS) do
+			ph[o[1]] = d.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = ph[o[1]], type = "instance",
+					ints = {def = defs[o[1]], layout = S.layout, x = o[2], z = o[3],
+					align = o[1] == "PF" and 0 or 1, on = 0}}}
+		end
+		ops[#ops + 1] = {op = "create", ent = {id = d.placeholder(), type = "objgroup",
+				lists = {members = {ph.P2, ph.P3, ph.PB}}}}
+		for n, at in pairs({LBp1 = {2500, 1500}, LBp2 = {3300, 2700}}) do
+			ops[#ops + 1] = {op = "create", ent = {id = d.placeholder(), type = "ebox",
+					ints = {layout = S.layout, role = R.ceiling, x = at[1], z = at[2],
+					surface = 1}, strs = {name = n}}}
+		end
+		send(ops, function(err)
+			for n, p in pairs(ph) do
+				prof_ids[n] = S.real[p]
+			end
+			done("proflamps")(err)
+		end)
+	elseif cmd == "proflook" then
+		local n, dz = arg:match("^(%S+) (%-?%d+)$")
+		local tx, ty, tz = prof_mid(n)
+		local ex, ez = tx, tz + tonumber(dz)
+		M.pick_view("walk")
+		S.walk.x, S.walk.z, S.walk.feet, S.walk.placed = ex, ez, 0, true
+		local dx, dy, dz2 = tx - ex, ty - S.eye, tz - ez
+		S.yaw = math.deg(math.atan2(dx, dz2))
+		S.pitch = math.deg(math.atan2(-dy, math.sqrt(dx * dx + dz2 * dz2)))
+		S.walk.yaw, S.walk.pitch = S.yaw, S.pitch
+		S.dirty = true
+		log:info("fp lights proflook " .. arg)
+	elseif cmd == "profstate" then
+		local names, out = {}, {}
+		for n, id in pairs(prof_ids) do
+			names[id] = n
+		end
+		for _, b in ipairs({"LBp1", "LBp2"}) do
+			local t = {}
+			for _, id in ipairs(by_name(b).lists.lamps) do
+				t[#t + 1] = names[id] or tostring(id)
+			end
+			table.sort(t)
+			out[#out + 1] = b .. "=" .. table.concat(t, ",")
+		end
+		for _, o in ipairs(PROF_OBJS) do
+			local id = prof_ids[o[1]]
+			local x, y, z = prof_mid(o[1])
+			local lights = lights_at(x, y, z)
+			local it = E.inst_data[id]
+			out[#out + 1] = string.format("%s=%s,%s,%d,%s", o[1], tostring(E.is_lamp(id)),
+					tostring(E.lamp_on(id)), lights, tostring(it.tint_a)) ..
+					(it.profile and (geom.point_in_polygon(x - it.ox, y - it.oy,
+					E.profile_points(it.def)) and ",in" or ",out") or "")
+		end
+		out[#out + 1] = string.format("G=%d,%d", lights_at(group_mid(0, 0)))
+		log:info("fp lights profstate " .. arg .. ": " .. table.concat(out, " "))
+	elseif cmd == "profset" then
+		local n, on = arg:match("^(%S+) (%d)$")
+		send({{op = "set", ent = {id = prof_ids[n], ints = {on = tonumber(on)}}}},
+				done("profset " .. arg))
+	elseif cmd == "profdrag" then
+		-- As a drag's frames after its first: the instances placed again,
+		-- the nodes moved (M.rebuild_light); then put back
+		local names, dx = arg:match("^(%S+) (%-?%d+)$")
+		local inst, moved = {}, {}
+		for n in names:gmatch("[^,]+") do
+			inst[prof_ids[n]], moved[n] = true, tonumber(dx)
+		end
+		local x, y, z = group_mid(moved.P2 or 0, moved.P3 or 0)
+		S.drag = {kind = "move", inst = inst, nodes = {}, dx = tonumber(dx), dz = 0,
+				moved = true, light = true}
+		E.M.rebuild_light()
+		log:info("fp lights profdrag " .. arg .. ": " .. lights_at(x, y, z))
+		S.drag, S.dirty = nil, true
 	elseif cmd == "lampraw" then
 		send({{op = "set", ent = {id = by_name(arg).id, ints = {outlet = 1}}}},
 				done("lampraw " .. arg))
