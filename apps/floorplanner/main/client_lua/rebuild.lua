@@ -940,39 +940,57 @@ end
 -- **An object's vertex tint**: the technical plan look's; a glass's
 -- ([FP_GLASS_FROST], user: "0 = no glow, 100 = glow about as bright as the
 -- lamp's lamp material itself", "take the average of those"): its lamps'
--- (lamps_of: its group's) lit lamp entries' average colour, alpha 1 less
--- the root of a tenth of their average brightness times frost %, as
--- Palette.glsl reads it, else plain, never a lamp's off look; a lamp's
--- off look.
+-- (its group's) lit lamp members' lamp entries (a volume's each lamp
+-- cell, a piece's its own): their colour weighted by brightness, alpha 1
+-- less the root of a tenth of their average brightness times frost %, as
+-- Palette.glsl reads it; else plain, never a lamp's off look; a lamp's off
+-- look. M.group_of, each member's group, made once a rebuild.
 -- simplified: a volume's glass cells do not glow (one tint, the volume's,
 -- for all its cells); the upgrade is a part of its own a glass entry in
--- voxel_geometry, its tint in the mesh's key
+-- voxel_geometry, its tint in the mesh's key. A glass curtain (blended,
+-- glass_material) shows about its opacity's share of the glow; stairs
+-- take no tint, so none
 function M.obj_tint(id, mat)
 	local t = M.tech_tint()
 	local p = E.doc.ents[mat]
 	if t or not (p and p.type == "palette" and p.ints.kind == 5) then
 		return t or not lamp_on(id) and UNLIT or nil
 	end
-	local r, g, b, br, n = 0, 0, 0, 0, 0
-	for _, l in ipairs(p.ints.frost > 0 and E.lamps_of(id) or {}) do
-		if lamp_on(l) then
+	if p.ints.frost == 0 then
+		return WHITE
+	end
+	if not M.group_of then
+		M.group_of = {}
+		for _, gr in ipairs(E.doc.of_type("objgroup")) do
+			for _, m in ipairs(gr.lists.members) do
+				M.group_of[m] = gr
+			end
+		end
+	end
+	-- The lit lamp entries, by how many cells or pieces
+	local count = {}
+	for _, l in ipairs(M.group_of[id] and M.group_of[id].lists.members or {}) do
+		if E.is_lamp(l) and lamp_on(l) then
 			local d = E.doc.ents[l].ints.def
 			local def = E.doc.ents[d].ints
-			-- (a volume's every lamp cell counted)
 			for _, m in pairs(def.kind == KIND.voxel and E.doc.voxels[d] or {def.mat}) do
 				if is_lamp_entry(m) then
-					local q = E.doc.ents[m].ints
-					local c = rgb_color(kelvin_rgb(q.temperature))
-					r, g, b, br, n = r + c.r, g + c.g, b + c.b, br + q.brightness / 1000, n + 1
+					count[m] = (count[m] or 0) + 1
 				end
 			end
 		end
 	end
-	if n == 0 then
+	local r, g, b, br, n = 0, 0, 0, 0, 0
+	for m, k in pairs(count) do
+		local q = E.doc.ents[m].ints
+		local c, w = rgb_color(kelvin_rgb(q.temperature)), q.brightness / 1000 * k
+		r, g, b, br, n = r + c.r * w, g + c.g * w, b + c.b * w, br + w, n + k
+	end
+	if br == 0 then
 		return WHITE
 	end
 	local glow = math.min(10, br / n * p.ints.frost / 100)
-	return magic.Color(r / n, g / n, b / n, math.max(1 / 255, 1 - math.sqrt(glow / 10)))
+	return magic.Color(r / br, g / br, b / br, math.max(1 / 255, 1 - math.sqrt(glow / 10)))
 end
 
 local build_lamps
@@ -2750,11 +2768,11 @@ local function build_layout(seen_voxels, wells)
 				TRI_LISTS[g] = M.model_list(file, m, def.w, def.h, def.d)
 				commit(g, M.model_material(id, m, M.tri_occ))
 			else
+				local tint = M.obj_tint(id, def.mat)
 				for _, b in ipairs(it.parts) do
 					box_geometry(g, W(b[4] - b[1]) / 2, W(b[5] - b[2]) / 2,
 							W(b[6] - b[3]) / 2, row(def.mat), W(b[1] + b[4]) / 2,
-							W(b[2] + b[5]) / 2, W(b[3] + b[6]) / 2,
-							M.obj_tint(id, def.mat))
+							W(b[2] + b[5]) / 2, W(b[3] + b[6]) / 2, tint)
 				end
 				-- (for a check: its first vertex's tint's alpha, 0 unlit)
 				it.tint_a = TRI_LISTS[g][10]
@@ -3043,7 +3061,7 @@ rebuild = function()
 	-- [FP_LAMP_ROOMS] The farthest a lamp entry's light reaches (mm), nil
 	-- with no lamps lit (unlit, the plan view): no masks then
 	M.lamp_reach, M.room_boxes, M.room_mask, M.mask_of = nil, {}, {}, {}
-	M.wall_batch = {}
+	M.wall_batch, M.group_of = {}, nil
 	if M.pbr_now() then
 		for _, p in ipairs(of_type("palette")) do
 			if p.ints.kind == 4 then
