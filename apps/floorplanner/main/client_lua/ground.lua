@@ -21,9 +21,9 @@ local settings, lit_material, TRI_LISTS = E.settings, E.lit_material, E.TRI_LIST
 
 local CORNERS = {"ground_nn", "ground_pn", "ground_pp", "ground_np"}
 local CORNER_DIRS = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}
--- [FP_FACADE_DROP] What M.ground_of's floor holds: the corners and the
--- foundation's top, mm below the lowest floor (rebuild.lua)
-local HELD = {"ground_nn", "ground_pn", "ground_pp", "ground_np", "foundation_drop"}
+-- [FP_FACADE_DROP] The foundation's top, mm below the lowest floor
+-- (rebuild.lua), on M.drop_of's floor
+local DROP = {"foundation_drop"}
 local SIDES = {{"slope_px", 1, 0}, {"slope_nx", -1, 0}, {"slope_pz", 0, 1},
 		{"slope_nz", 0, -1}}
 -- The blend (1/(d^2 + EPS2)): a box's own surface dominates inside it
@@ -35,15 +35,16 @@ local EPS2 = 300 * 300
 -- The mesh's tiles (mm), and how far from a box its finer cells reach
 local TILE, NEAR, FINE = 25000, 12500, 6250
 
--- The layout holding a building's ground: its lowest floor with a corner
--- (or the foundation's drop, HELD) off 0, else its lowest (M.facade_of's rule; E.ground_set clears the
--- others, so one floor holds it)
-function M.ground_of(group)
+-- The layout holding a building's fields: its lowest floor with one of
+-- them off 0, else its lowest (M.facade_of's rule; E.ground_set clears the
+-- others, so one floor holds them); with no fields its lowest, the first
+-- made of a level
+local function holder(group, fields)
 	local best, bk
 	for _, l in ipairs(E.doc.of_type("layout")) do
 		if l.strs.group == group then
 			local set = false
-			for _, k in ipairs(HELD) do
+			for _, k in ipairs(fields) do
 				set = set or l.ints[k] ~= 0
 			end
 			local k = (set and 0 or 1e9) + l.ints.y
@@ -53,6 +54,15 @@ function M.ground_of(group)
 		end
 	end
 	return best
+end
+-- The layout holding a building's ground corners
+function M.ground_of(group)
+	return holder(group, CORNERS)
+end
+-- [FP_FACADE_DROP] The layout holding its foundation_drop (set by
+-- E.ground_set on its lowest floor; one set by MCP on another counts too)
+function M.drop_of(group)
+	return holder(group, DROP)
 end
 
 -- The plan's slopes beyond (+X, -X, +Z, -Z) as fractions
@@ -727,10 +737,11 @@ local function point_of(dx, dz)
 end
 
 -- The Ground panel's edit, as the panel sends it: a corner of the current
--- layout's building or a slope of the plan's (field: a HELD or SIDES
--- name, v: mm or tenths of a percent). A corner goes on M.ground_of's
--- floor with the rest of HELD, and off the building's other floors, in
--- one edit (as M.facade_ops)
+-- layout's building or a slope of the plan's (field: a CORNERS, DROP or
+-- SIDES name, v: mm or tenths of a percent). A corner goes on
+-- M.ground_of's floor with its other corners, the drop on the building's
+-- lowest floor, and off the building's other floors, in one edit (as
+-- M.facade_ops)
 function E.ground_set(field, v)
 	if field:sub(1, 6) == "slope_" then
 		E.send({{op = "set", ent = {id = E.doc.settings().id,
@@ -741,11 +752,13 @@ function E.ground_set(field, v)
 	if not l then
 		return
 	end
-	local h, ops = M.ground_of(l.strs.group), {}
+	local fields = field == DROP[1] and DROP or CORNERS
+	local h = fields == DROP and holder(l.strs.group, {}) or M.ground_of(l.strs.group)
+	local ops = {}
 	for _, o in ipairs(E.doc.of_type("layout")) do
 		if o.strs.group == l.strs.group then
 			local ints, any = {}, false
-			for _, f in ipairs(HELD) do
+			for _, f in ipairs(fields) do
 				local want = o == h and (f == field and v or o.ints[f]) or 0
 				if o.ints[f] ~= want then
 					ints[f], any = want, true
@@ -829,14 +842,15 @@ function E.ground_props(props, heading)
 	end)
 	panel.button(props, "Foundation: none", function() found(0) end)
 	-- [FP_FACADE_DROP] (0..5000 as the server's schema)
-	panel.field(props, "Foundation top mm", h.ints.foundation_drop, function(t)
+	local drop = M.drop_of(l.strs.group).ints.foundation_drop
+	panel.field(props, "Foundation top mm", drop, function(t)
 		local v = tonumber(t)
 		if v and v >= 0 and v <= 5000 then
 			E.ground_set("foundation_drop", math.floor(v + 0.5))
 		end
 	end)
 	panel.label(props, "(below the floor, the facade down to it)")
-	log:info("fp_ground: drop " .. h.ints.foundation_drop)
+	log:info("fp_ground: drop " .. drop)
 	log:info("fp_ground: panel " .. table.concat(seen, " "))
 end
 
@@ -859,7 +873,8 @@ end
 -- foundations'> drops <[FP_FACADE_DROP] the walls' outside faces'
 -- bottom, by wall> tops <their foundation's top under the floor>". "event fp_ground
 -- door": a door on the house's -X wall at 3000 and that wall Red both
--- sides. Any of them
+-- sides, the house's foundation Blue. "event fp_ground twin [drop]": a
+-- second floor at the current one's Y (its foundation_drop). Any of them
 -- turns M.ground_log on.
 magic.SubscribeToEvent("command_seq:fp_ground", function(_, d)
 	local doc = E.doc
@@ -923,15 +938,19 @@ magic.SubscribeToEvent("command_seq:fp_ground", function(_, d)
 		-- a second floor of the current building at its Y (a room at 1..2 m)
 		local cur, id = doc.ents[S.layout], doc.placeholder()
 		ops[#ops + 1] = {op = "create", ent = {id = id, type = "layout",
-				ints = {x = cur.ints.x, y = cur.ints.y, z = cur.ints.z},
+				ints = {x = cur.ints.x, y = cur.ints.y, z = cur.ints.z,
+				foundation_drop = tonumber(v[2]) or 0},
 				strs = {name = "Twin", group = cur.strs.group}}}
 		loop({{1000, 1000}, {2000, 1000}, {2000, 2000}, {1000, 2000}}, id)
 	elseif v[1] == "door" then
 		-- [FP_FACADE_DROP] the house's -X wall (0,6000 to 0,0) Red, a door
-		-- in it at 3000
-		local red = doc.placeholder()
+		-- in it at 3000; the house's foundation Blue
+		local red, blue = doc.placeholder(), doc.placeholder()
 		ops[1] = {op = "create", ent = {id = red, type = "palette",
 				ints = {kind = 0, base = 0xc03030}, strs = {name = "Red"}}}
+		ops[5] = {op = "create", ent = {id = blue, type = "palette",
+				ints = {kind = 0, base = 0x3050d0}, strs = {name = "Blue"}}}
+		ops[6] = {op = "set", ent = {id = S.layout, ints = {mat_foundation = blue}}}
 		for _, w in ipairs(doc.of_type("wall")) do
 			local a, b = doc.ents[w.ints.a], doc.ents[w.ints.b]
 			if a.ints.layout == S.layout and a.ints.x == 0 and a.ints.z == 6000 and

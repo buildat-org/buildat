@@ -19,11 +19,13 @@
 #      100 deg);
 #   4. Exterior's Object in 3D put on the slope, and at a shallow angle:
 #      its offset the lawn's as drawn;
-#   4b. [FP_FACADE_DROP] the house's -X wall Red with a door: the Ground
-#      panel's Foundation top 300: the house's outer walls' outside faces
-#      and their foundation's top at -300 as built (the depths kept), Red
-#      under the door and along the wall, the grey foundation under it;
-#      0: none, the foundation under the door; undone (Ctrl+Z) to 300;
+#   4b. [FP_FACADE_DROP] the house's -X wall Red with a door, its
+#      foundation Blue: the Ground panel's Foundation top 300: the house's
+#      outer walls' outside faces and their foundation's top at -300 as
+#      built (the depths kept), Red under the door and along the wall, the
+#      Blue foundation under it; 0: none, the foundation under the door; a
+#      second floor at the house's level holding 500: taken, the panel's
+#      300 clearing it in one undo step; undone (Ctrl+Z) to 300;
 #   5. a corner's edit undone (Ctrl+Z); exported, imported as gl2: the
 #      same ground (the drop 300 too);
 #   6. ten more buildings: the mesh made again (under 150 ms; ~45 ms
@@ -332,15 +334,18 @@ if len(objs) != 3 or len(inn) != 1 or abs(inn[0][0] - 5000) > 500 or \
 print("ok: Exterior's Object in the house at %d,%d offset %d: its floor" % inn[0],
       flush=True)
 
-# 4b. [FP_FACADE_DROP] the house's -X wall Red with a door at z 3000; the
-# Ground panel's Foundation top 300: the outer walls' outside faces and
-# their foundation's top at -300 (the build's), drawn Red under the door
-# and grey (the foundation) under that; 0 back to the floor's; undone
+# 4b. [FP_FACADE_DROP] the house's -X wall Red with a door at z 3000, its
+# foundation Blue; the Ground panel's Foundation top 300: the outer walls'
+# outside faces and their foundation's top at -300 (the build's), drawn
+# Red under the door and Blue (the foundation) under that; 0 back to the
+# floor's; a second floor at the house's level holding 500 (as an MCP
+# edit could): the panel's 300 goes on the house and clears the other's in
+# one undo step; undone back to 300
 def drops():
     r = step(r"fp_ground: found [^\n]* drops ([^\n]*?) tops ([^\n]*)", "sync 5000",
              "frames 5", "event fp_ground")
     return r.group(1), r.group(2)
-def red_under_door(name):
+def colours_at_door(name):
     cam(-12000, 200, 3000, 90, 0)
     shot(name)
     im = Image.open("%s/%s.png" % (t, name)).convert("RGB")
@@ -349,41 +354,57 @@ def red_under_door(name):
                 (-110, 1000, 2100)):
         r, g, b = im.getpixel(q)
         print("  %s at %s: %s" % (name, q, (r, g, b)), flush=True)
-        out.append(r > 40 and r > 1.8 * g and r > 1.8 * b)
+        out.append("Red" if r > 40 and r > 1.8 * g and r > 1.8 * b else
+                   "Blue" if b > 40 and b > 1.4 * r and b > g else "other")
     # (to look at: the door and the -X-Z corner closer, from higher up)
     cam(-6000, 1600, -1500, 63, 13)
     shot(name + "_corner")
     return out
+def field(old, new):
+    step("fp_ground: drop %s" % new, 'click LineEdit "%s" 985 580' % old, "frames 3",
+         "keypress End", "keydown shift", "keypress Home", "keyup shift",
+         "text %s" % new, "keypress Return", "frames 10")
 from PIL import Image
 step("fp_ground: made", "event fp_ground door")
 send('click Button "Ground"', "frames 5")
-found0, d0, red = dump()[0], drops(), red_under_door("door_flat")
-if d0 != ("", "") or red != [False, False, False, True]:
-    fail("before: drops %s, Red under the door, along, under the facade, the wall %s"
-         % (d0, red))
+found0, d0, col = dump()[0], drops(), colours_at_door("door_flat")
+if d0 != ("", "") or col != ["Blue", "Blue", "Blue", "Red"]:
+    fail("before: drops %s; under the door, along, under the facade, the wall %s"
+         % (d0, col))
 HOUSE = ("0,0-10000,0", "0,6000-0,0", "10000,0-10000,6000", "10000,6000-0,6000")
-want300 = "; ".join(k + "=-300" for k in sorted(HOUSE))
-step("fp_ground: drop 300", 'click LineEdit "0" 985 580', "frames 3", "keypress End",
-     "keydown shift", "keypress Home", "keyup shift", "text 300", "keypress Return",
-     "frames 10")
+TWIN = ("1000,1000-2000,1000", "2000,1000-2000,2000", "2000,2000-1000,2000",
+        "1000,2000-1000,1000")
+def want_drops(mm, walls=HOUSE):
+    w = "; ".join("%s=-%d" % (k, mm) for k in sorted(walls))
+    return (w, w)
+field(0, 300)
 shot("drop_panel")
-if drops() != (want300, want300) or dump()[0] != found0:
+if drops() != want_drops(300) or dump()[0] != found0:
     fail("Foundation top 300: drops and tops %s, depths %s (before %s)"
          % (drops(), dump()[0], found0))
-red = red_under_door("door_drop")
-if red != [True, True, False, True]:
-    fail("Red under the door, along, under the facade, the wall: %s" % red)
-step("fp_ground: drop 0", 'click LineEdit "300" 985 580', "frames 3", "keypress End",
-     "keydown shift", "keypress Home", "keyup shift", "text 0", "keypress Return",
-     "frames 10")
+col = colours_at_door("door_drop")
+if col != ["Red", "Red", "Blue", "Red"]:
+    fail("under the door, along, under the facade, the wall: %s" % col)
+field(300, 0)
 if drops() != ("", "") or dump()[0] != found0:
     fail("Foundation top 0: %s, depths %s" % (drops(), dump()[0]))
+step("fp_ground: made", "event fp_ground twin 500")
+if drops() != want_drops(500, HOUSE + TWIN):
+    fail("the twin floor's 500: %s" % (drops(),))
+field(500, 300)
+if drops() != want_drops(300, HOUSE + TWIN):
+    fail("300 over the twin's 500: %s" % (drops(),))
 ctrl("z")
-if drops() != (want300, want300):
-    fail("0 undone: %s" % (drops(),))
+if drops() != want_drops(500, HOUSE + TWIN):
+    fail("300 over the twin's undone in one: %s" % (drops(),))
+ctrl("z")
+ctrl("z")
+if drops() != want_drops(300):
+    fail("the twin and 0 undone: %s" % (drops(),))
 print("ok: Foundation top 300 from the Ground panel: the house's outer walls' faces "
       "and foundation top at -300 (the depths kept), Red under the door and along "
-      "the wall, the foundation under it; 0 none; undone", flush=True)
+      "the wall, the Blue foundation under it; 0 none; a twin floor's 500 taken, the "
+      "panel's 300 clearing it in one undo step; undone", flush=True)
 
 # 5. undo, export and import
 send("event fp_ground set ground_nn 0", "sync 5000", "frames 5")
@@ -395,7 +416,7 @@ if ys() != got:
     fail("a corner's edit undone: %s" % ys())
 d = dump()
 before = (ys(), d[0], d[2], drops())
-if before[3] != (want300, want300):
+if before[3] != want_drops(300):
     fail("the drop before the export: %s" % (before[3],))
 m = step(r"fp notice: \w+: Exported to ([^\n]*\.fpplan)", 'click Button "Menu (Esc)"',
          "frames 3", 'click Button "Export this plan"')

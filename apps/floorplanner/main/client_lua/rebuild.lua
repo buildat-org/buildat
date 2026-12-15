@@ -2292,11 +2292,15 @@ local function build_layout(seen_voxels, wells)
 		slabs[#slabs + 1] = {prev, math.huge}
 		local d0 = f and f.ax * f.ux + f.az * f.uz or 0
 		if foundation then
-			-- [FP_FACADE_DROP] An outer wall standing on the floor: its
-			-- outline down to the foundation's top, under its openings too
+			-- [FP_FACADE_DROP] The building's outer wall (of a wall group
+			-- with a room, as the band's) standing on the floor: its outline
+			-- down to the foundation's top, under its openings too; garden
+			-- walls, fences and room-less loops (a garage of four walls)
+			-- keep their foundation up to the floor
 			-- simplified: 3D only; not a solid for the walker
 			local drop = 0
-			if foundation.drop > 0 and y0 <= 0 and (wf.out_left or wf.out_right) then
+			if foundation.drop > 0 and y0 <= 0 and wf.house and
+					(wf.out_left or wf.out_right) then
 				drop = foundation.drop
 				local g = geometry(P.walls)
 				extrude(g, o.pts, o.sides, y0 - drop, y0, cols, false, true)
@@ -2339,6 +2343,8 @@ local function build_layout(seen_voxels, wells)
 	for id, r in pairs(E.room_data) do
 		local e = E.doc.ents[id]
 		-- The foundation under the floor too, where a room has no walls
+		-- simplified: [FP_FACADE_DROP] its top at the floor, a room edge
+		-- with no wall having no facade to go down
 		if foundation and #r.pts >= 3 then
 			M.skirts[#M.skirts + 1] = {P.walls, r.pts, foundation}
 		end
@@ -2883,7 +2889,7 @@ rebuild = function()
 		M.cur_rel = r
 		foundation = l.ints.y == lowest[l.strs.group] and {mat = l.ints.mat_foundation,
 				y = l.ints.y, rel = place.rel(l.ints, place.WORLD),
-				drop = M.ground_of(l.strs.group).ints.foundation_drop} or nil
+				drop = M.drop_of(l.strs.group).ints.foundation_drop} or nil
 		facade = M.facade_of(l.strs.group).ints.mat_facade
 		for _, u in ipairs(order) do
 			if u.strs.group == l.strs.group and u.ints.y > l.ints.y then
