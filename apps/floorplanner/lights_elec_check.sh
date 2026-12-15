@@ -466,7 +466,7 @@ got = dict(re.findall(r"fp lights profstate (\w+): (.*)", log))
 # outline), G (the lights at P2's and P3's middle, the brightness)
 OFF, ON, GRP = "true,false,0,0,in", "true,true,1,1,in", "true,true,0,1,in"
 def st(p1, p2, p3, pf, g):
-	return ("LBp1=P1 LBp2=P2,P3 P1=%s P2=%s P3=%s PB=false,false,0,nil PF=%s G=%s"
+	return ("LBp1=P1 LBp2=P2,P3 P1=%s P2=%s P3=%s PB=false,false,0,0 PF=%s G=%s"
 		% (p1, p2, p3, pf, g))
 F0, F1 = "true,false,0,0", "true,true,1,1"
 want = {"linked": st(OFF, OFF, OFF, F0, "0,0"), "off": st(OFF, OFF, OFF, F0, "0,0"),

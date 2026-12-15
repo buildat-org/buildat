@@ -202,6 +202,12 @@ void PlaneAxes(vec3 n, out vec3 u, out vec3 v)
     }
 }
 
+// A lamp's own light: its colour, its brightness b (1 is 100 %)
+vec3 Glow(vec3 c, float b)
+{
+    return cPbr > 0.5 ? pow(max(c, vec3(0.0)), vec3(2.2)) * b * 36.0 : c * b * 1.2;
+}
+
 // A material at the fragment: its albedo, how much and how tightly it
 // reflects light, its reflectiveness, its own light and its opacity; and
 // the normal, which a pattern with a relief bends
@@ -283,12 +289,16 @@ void Surface(vec3 p, inout vec3 n, out vec3 albedo, out float spec, out float po
         // brightness as the light it casts is (editor.lua's lamp_light;
         // 1 is 100 %, a lamp's beside the sun, packed as its square root
         // over ten): radiance under PBR, a lit fixture's; and as bright in
-        // the plain look (user, 2026-10-02)
-        float b = param * param * 10.0;
-        emissive = cPbr > 0.5 ? pow(max(base, vec3(0.0)), vec3(2.2)) * b * 36.0 :
-                base * b * 1.2;
+        // the plain look (user, 2026-10-02); switched off, its vertices'
+        // alpha is 0
+        emissive = Glow(base, param * param * 10.0) * vColor.a;
     } else if (kind < 5.5) {
-        // Glass: a tint and how much it lets through
+        // Glass: a tint and how much it lets through. [FP_GLASS_FROST] A
+        // frosted one in a lit lamp group glows: its vertices' colour its
+        // lamps' and their alpha 1 less the root of a tenth of the
+        // brightness (as the knob above); 0 and 1 none (a lamp's off, plain)
+        float g = vColor.a > 0.002 ? 1.0 - vColor.a : 0.0;
+        emissive = Glow(vColor.rgb, g * g * 10.0);
         alpha = opacity;
     } else if (kind < 6.5) {
         // Metal: brushed along the plane's first axis
@@ -654,6 +664,7 @@ void PS()
     vec3 normal = normalize(vNormal);
     vec3 albedo, emissive;
     float spec, power, refl, alpha;
+    vec3 tint = vColor.rgb;
     #ifdef MODEL
         // Its own colours, the texture where its face has one, and its
         // material in the vertex's alpha byte (glb.h's ModelFile): 128 the
@@ -686,14 +697,16 @@ void PS()
         alpha = 1.0;
     #else
         Surface(vWorldPos.xyz, normal, albedo, spec, power, refl, emissive, alpha);
+        // (an alpha under 1, a lamp off or a glass's glow: a colour that
+        // is no tint)
+        if (vColor.a < 0.998)
+            tint = vec3(1.0);
     #endif
-    albedo *= vColor.rgb;
+    albedo *= tint;
     // The technical plan look: no materials, the floors one pale grey and
     // the ground its tint of it
     if (cPlanLook > 1.5)
         albedo = vec3(0.92) * vColor.rgb;
-    // A lamp switched off: its vertices' alpha is 0
-    emissive *= vColor.a;
     // What of the ambient reaches this face
     float ambientShare = 1.0;
     // The room's bounced sunlight, on top of the sky's ambient

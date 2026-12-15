@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~1 min (2026-12-10)
-# covers: apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/pause.lua apps/floorplanner/main/client_lua/ground.lua client/core/urho3d/safe_classes.lua apps/floorplanner/main/client_lua/objgroup.lua apps/floorplanner/main/client_lua/editor.lua
+# covers: apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/pause.lua apps/floorplanner/main/client_lua/ground.lua client/core/urho3d/safe_classes.lua apps/floorplanner/main/client_lua/objgroup.lua apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_data/Palette.glsl
 # [FP_LAMP_ROOMS] Lamps light their own room. Two rooms side by side, A
 # (west, 2 x 4 m) and B (east, 6 x 4 m), a wall between, each with its
 # plafond lamp, B's switched off; at night under the default PBR. Asserted:
@@ -21,6 +21,15 @@
 # darker; the lamp and glass boxes' drawables cast no shadow, the opaque
 # one's do; a volume's glass cell and a wall's glass face are drawables
 # of their own that cast none. Shots glass.png, opaque.png, bare.png.
+# [FP_GLASS_FROST] Then the glass entry's frost 0, 1, 50 and 100, the lamp
+# in it on, and its lamp off: the glass box's built tint (Palette.glsl's
+# glow: alpha 1 none, else 1 - sqrt(brightness * frost / 10)) none at 0,
+# more with frost, none off, the lone glass box's none throughout; its
+# front face in the shots frost0/1/50/100.png and frostoff.png brighter
+# with frost and of the lamp's warm colour (less blue to red at 50 than at
+# 0), at 1 its blue kept (the glass's own colour not tinted by the lamp's,
+# which a faint glow shows), off no brighter than at 0 (the room darker
+# then too).
 #   apps/floorplanner/lamp_rooms_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -154,7 +163,19 @@ C
 		look "$1" "$2" 0 "$(($2 - 700)) 5 2000 $(($2 + 700)) 5 2000 $2 5 2900" |
 			sed "s/cam3d $2 1500 2000 0 0/cam3d $2 2200 400 0 40/"
 	done
-	printf "event fp_elec lamps glass\nevent fp_objgroup shadows glass\nquit\n"
+	printf "event fp_elec lamps glass\nevent fp_objgroup shadows glass\n"
+	# [FP_GLASS_FROST] The glass box's front face from where glass.png was
+	gl="1900 1350 1790 2100 1150 1790 1950 1250 1790"
+	for f in 0 1 50 100 off; do
+		if [ $f = off ]; then
+			printf 'event fp_elec lampoff 2000 2000\nwait_log 5000 lampoff 2000 2000 done\n'
+		else
+			printf 'event fp_objgroup frost %s\nwait_log 5000 fp_objgroup frost %s:\n' $f $f
+		fi
+		printf 'frames 10\nevent fp_objgroup glow %s\n' $f
+		look "frost$f" 2000 0 "$gl" | sed "s/cam3d 2000 1500 2000 0 0/cam3d 2000 2200 400 0 40/"
+	done
+	echo quit
 } > "$t/3.cmds"
 PLAN=lampglass run "$t/3.cmds" "$t/3.log"
 python3 -I - "$t" <<'PY' || fail "glass and lamps casting ($t/3.log)"
@@ -169,12 +190,12 @@ assert lights == ["true"] * 3, ("three lamps casting shadows", lights)
 sh = re.findall(r"fp_objgroup shadows glass: (.*)", log)
 assert len(sh) == 1, sh
 boxes, walls = sh[0].split("; ")
-assert boxes == "Glass false, Lamp false, Lamp false, Lamp false, Shade true, " \
+assert boxes == "Glass false, Glass false, Lamp false, Lamp false, Lamp false, Shade true, " \
     "volume true / false", boxes
 assert re.fullmatch(r"(\d+) no_shadow children cast( false)+", walls) and \
     walls.count("false") == int(walls.split()[0]) >= 1, walls
 px = re.findall(r"fp_image px: ([^\n]*)", log)
-assert len(px) == 3, px
+assert len(px) == 8, px
 def lum(shot, pts):
     im = Image.open(t + "/" + shot).convert("RGB")
     return [sum(im.getpixel(tuple(int(v) for v in p.split()))) / 3 for p in pts.split("; ")]
@@ -183,5 +204,25 @@ print("the floor by the glass-shaded lamp %s, the opaque-shaded %s, the bare %s"
 assert min(g) > 2 * max(o) and min(g) > 40, ("the glass shade's floor not lit", g, o)
 assert min(b) > 2 * max(o), ("the bare lamp's floor not lit", b, o)
 print("ok: %s; %s" % (boxes, walls))
+glow = dict(re.findall(r"fp_objgroup glow (\w+): ([^\n]*)", log))
+print("glass tints by frost:", glow)
+want = {"0": 1, "1": 1 - (0.001 ** 0.5), "50": 1 - (0.05 ** 0.5),
+    "100": 1 - (0.1 ** 0.5), "off": 1}
+for f, a in want.items():
+    got = dict(v.split() for v in glow[f].split(", "))
+    assert abs(float(got["2000"]) - a) < 1e-3 and got["8000"] == "1.0000", (f, got, a)
+def rgb(shot, pts):
+    im = Image.open(t + "/" + shot).convert("RGB")
+    c = [im.getpixel(tuple(int(v) for v in p.split())) for p in pts.split("; ")]
+    return [sum(x[i] for x in c) / len(c) for i in range(3)]
+ch = {f: rgb("frost%s.png" % f, px[k]) for k, f in enumerate(want, 3)}
+fr = {f: sum(c) / 3 for f, c in ch.items()}
+print("the glass shade's front by frost:", ch)
+assert fr["50"] > fr["0"] + 20 and fr["100"] > fr["50"], fr
+assert fr["off"] <= fr["0"], fr
+assert ch["50"][2] / ch["50"][0] < ch["0"][2] / ch["0"][0] - 0.05, ("not the lamp's colour", ch)
+assert ch["1"][0] > ch["0"][0] + 5 and ch["1"][2] > 0.8 * ch["0"][2], \
+    ("a faint glow: the glass tinted by the lamp's colour", ch)
+print("ok: frosted glass glows with its lamp")
 PY
 echo "PASS: a lamp lights its own room, not the next one through the wall; Shadows in the dropdown; glass and lamps cast none"

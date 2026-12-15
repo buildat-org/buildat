@@ -916,6 +916,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"gap_depth", 0, 3000, 15},
 		{"gap_width", 0, 6000, 60},
 		{"handmade", 0, 1000, 0},
+		// [FP_GLASS_FROST] Glass's, %: in an object group with lamps lit,
+		// it glows this much of their own glow
+		{"frost", 0, 100, 0},
 		// [FP_IMAGE_MATERIAL] An image's: the tile's width is `scale` mm
 		// (its height by the picture's aspect), moved right and up by the
 		// offset in mm; the picture's size in pixels as its upload said
