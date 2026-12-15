@@ -453,8 +453,18 @@ local function pick_surface(whole, accept)
 	local best, best_t = nil, math.huge
 	-- What hangs from the ceiling is drawn from above too, so it is
 	-- picked from above too
+	-- ([FP_ELEC_RUNS_3D] the runs shown: not what is hidden, an object or
+	-- a door's leaf)
+	local runs = E.runs3d_on()
 	for id, it in pairs(E.inst_data) do
-		local t, part, z = ray_instance(it, o, d, not whole and id or nil)
+		local t, part, z = nil, nil, nil
+		if not (runs and E.runs3d_hides(it)) then
+			t, part, z = ray_instance(it, o, d, not whole and id or nil)
+		end
+		if t and runs and part == "leaf" and
+				E.doc.ents[it.def].ints.kind == KIND.door then
+			t = nil
+		end
 		if t and t < best_t and ok("instance", id) then
 			-- A leaf is the door's leaf part, which a click selects; a door's
 			-- leaf's and a trim's back ([FP_DOOR_SIDES]) is the face away from

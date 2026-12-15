@@ -968,8 +968,11 @@ local image_tech = magic.cache:GetResource("Technique",
 -- What the palette's shader parameters and textures go on
 function M.palette_mats()
 	local l = {lit_material, glass_material}
-	-- ([FP_ELEC_RUNS_3D] and the walls' see-through copy, elec_runs3d.lua)
+	-- ([FP_ELEC_RUNS_3D] and the walls' see-through copies, elec_runs3d.lua)
 	l[#l + 1] = M.runs3d_material
+	for _, m in pairs(M.runs3d_images or {}) do
+		l[#l + 1] = m
+	end
 	for _, m in pairs(M.image_mats) do
 		l[#l + 1] = m
 	end
@@ -8153,10 +8156,14 @@ do
 	-- simplified: it steps down at once rather than falling
 	local function collide(x, z, feet)
 		local list = {}
+		-- ([FP_ELEC_RUNS_3D] the runs shown: not into what is hidden)
+		local runs = E.runs3d_on()
 		for _, sd in ipairs(E.solids) do
-			list[#list + 1] = sd
+			list[#list + 1] = not (runs and sd.hides) and sd or nil
 		end
-		voxel_solids(x, z, list)
+		if not runs then
+			voxel_solids(x, z, list)
+		end
 		-- The world's ground, where the current layout has it
 		-- ([FP_GROUND_LEVELS]: under its lowest floor, that floor)
 		return geom.walk(list, x, z, feet, BODY_R, STEP, HEAD, M.walk_ground(x, z))

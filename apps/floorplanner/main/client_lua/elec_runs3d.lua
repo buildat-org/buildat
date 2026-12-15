@@ -6,8 +6,10 @@
 -- the runs", main.cpp's el_show 1), in 3D and walking: each run a white
 -- tube along its route (electrical.lua's run_path and ROUTES), its bends
 -- radiused; the walls, floors and ceilings (windows with them)
--- semi-transparent, the objects, pictures and door leaves hidden, the
--- boxes as they are. An example install, nothing to adjust.
+-- semi-transparent, the objects (not stairs; a lamp's light kept),
+-- pictures and door leaves hidden, and neither picked (pick.lua) nor
+-- walked into (editor.lua's collide), the boxes as they are. An example
+-- install, nothing to adjust.
 -- Lazy (the user: not to slow down editing in 2D): the tubes are made
 -- only in a frame that shows them, again after a rebuild (an edit) only
 -- when shown next; switching shows and hides what is made, the walls'
@@ -301,25 +303,33 @@ end
 -- what a rebuild made: E.built; not the boxes') in the see-through one,
 -- a copy of it drawn blended and lit (fp_runs_walls_tech.xml) at ALPHA
 -- (Palette.glsl's alpha times MatDiffColor's); kept on the palette's
--- materials' list (M.palette_mats) so its textures and knobs follow. The
--- shadow slabs (shadow_only.xml, rebuild.lua's: what stands for the roof)
--- cast none meanwhile: the tubes in the sun, not in the house's shadow
+-- materials' list (M.palette_mats) so its textures and knobs follow; an
+-- image entry's faces (rebuild.lua's M.image_geos, by node id) the same in
+-- a see-through copy of its own material (fp_runs_walls_image_tech.xml,
+-- made again each swap: M.runs3d_images). A glass or lamp entry's faces,
+-- a node's "no_shadow" child, too. The shadow slabs (shadow_only.xml,
+-- rebuild.lua's: what stands for the roof) cast none meanwhile: the tubes
+-- in the sun, not in the house's shadow. R3.swapped: {drawable, geometry,
+-- its material} to put back; {drawable} a shadow slab's
+local function see_through(m, tech)
+	local c = m:Clone()
+	c:SetTechnique(0, magic.cache:GetResource("Technique", tech))
+	c:SetShaderParameter("MatDiffColor", magic.Color(1, 1, 1, ALPHA))
+	return c
+end
 local function swap()
-	local mat = M.runs3d_material
-	if not mat then
-		mat = E.lit_material:Clone()
-		mat:SetTechnique(0, magic.cache:GetResource("Technique",
-				"main/fp_runs_walls_tech.xml"))
-		mat:SetShaderParameter("MatDiffColor", magic.Color(1, 1, 1, ALPHA))
-		M.runs3d_material = mat
-	end
+	M.runs3d_material = M.runs3d_material or see_through(E.lit_material,
+			"main/fp_runs_walls_tech.xml")
+	local mat, see = M.runs3d_material, {}
+	M.runs3d_images = see
 	local boxes = {}
 	for _, c in ipairs(E.ebox_nodes or {}) do
 		boxes[c.node:GetID()] = true
 	end
 	R3.swapped = {}
-	for _, n in ipairs(E.built) do
-		local cg = not boxes[n:GetID()] and n:GetComponent("CustomGeometry")
+	local function one(n)
+		local cg = n and not boxes[n:GetID()] and n:GetComponent("CustomGeometry")
+		local ig = cg and M.image_geos[n:GetID()] or {}
 		for i = 0, cg and 63 or -1 do
 			local m = cg:GetMaterial(i)
 			if not m then
@@ -327,14 +337,31 @@ local function swap()
 			end
 			if m.name == "main/palette.xml" then
 				cg:SetMaterial(i, mat)
-				R3.swapped[#R3.swapped + 1] = {cg, i}
+				R3.swapped[#R3.swapped + 1] = {cg, i, E.lit_material}
+			elseif ig[i] then
+				see[ig[i]] = see[ig[i]] or see_through(ig[i],
+						"main/fp_runs_walls_image_tech.xml")
+				cg:SetMaterial(i, see[ig[i]])
+				R3.swapped[#R3.swapped + 1] = {cg, i, ig[i]}
 			elseif m.name == "main/shadow_only.xml" and cg.castShadows then
 				cg.castShadows = false
 				R3.swapped[#R3.swapped + 1] = {cg}
 			end
 		end
 	end
+	for _, n in ipairs(E.built) do
+		one(n)
+		one(n:GetChild("no_shadow"))
+	end
 	R3.swap_gen = M.build_gen
+end
+
+-- Whether an instance is hidden with the runs shown: an object (not a
+-- window's or a door's frame, nor stairs, walked up); a door's leaves
+-- are hidden apart (M.door_leaves)
+function E.runs3d_hides(it)
+	local def = E.doc.ents[it.def]
+	return not it.hosted and not (def and def.ints.kind == E.KIND.stairs)
 end
 
 -- Whether a change (editor.lua's listener's) is the settings' el_show
@@ -411,10 +438,13 @@ function E.runs3d_frame()
 			end
 			-- (every layout's objects: elec_overlay's [FP_EL_OBJECTS_HIDDEN]
 			-- pass hides the current one's)
+			-- (a lamp's light kept: its body hidden)
 			for _, ly in ipairs(place.layers) do
 				for id, it in pairs(ly.insts) do
-					for _, n in ipairs(not it.hosted and ly.nodes[id] or {}) do
-						n:SetDeepEnabled(false)
+					for _, n in ipairs(E.runs3d_hides(it) and ly.nodes[id] or {}) do
+						if not n:GetComponent("Light") then
+							n:SetDeepEnabled(false)
+						end
 					end
 				end
 			end
@@ -427,7 +457,7 @@ function E.runs3d_frame()
 		if R3.swap_gen == M.build_gen then
 			for _, s in ipairs(R3.swapped) do
 				if s[2] then
-					s[1]:SetMaterial(s[2], E.lit_material)
+					s[1]:SetMaterial(s[2], s[3])
 				else
 					s[1].castShadows = true
 				end
@@ -466,6 +496,24 @@ magic.SubscribeToEvent("command_seq:fp_runs3d", function(_, ev)
 			end
 		end
 		return
+	elseif cmd == "lamp" then
+		-- "lamp x z": a lit lamp box on the ceiling at (x, z) mm
+		local x, z = tag:match("^(%-?%d+) (%-?%d+)$")
+		local pe, pd = d.placeholder(), d.placeholder()
+		E.send({{op = "create", ent = {id = pe, type = "palette", ints = {kind = 4,
+				base = 0xffffff}, strs = {name = "Lamp"}}},
+				{op = "create", ent = {id = pd, type = "definition", ints = {
+				kind = E.KIND.box, w = 300, h = 100, d = 300, mat = pe}}},
+				{op = "create", ent = {id = d.placeholder(), type = "instance", ints = {
+				def = pd, layout = S.layout, x = tonumber(x), z = tonumber(z), align = 1,
+				on = 1}}}}, function(err)
+			log:info("fp runs3d: lamp " .. tag .. " " .. err)
+		end)
+		return
+	elseif cmd == "mode" then
+		-- "mode floor": the toolbar's mode, as its dropdown sets it
+		E.set_mode(tag)
+		return
 	elseif cmd ~= "probe" then
 		return
 	end
@@ -495,6 +543,25 @@ magic.SubscribeToEvent("command_seq:fp_runs3d", function(_, ev)
 				el.box_name(d.ents, rl.b), rl.route, rl.r, len3(sub(s[1], at(d.ents[rl.a]))),
 				len3(sub(s[#s], at(d.ents[rl.b]))), #rl.line,
 				rl.bend and string.format("%.0f", rl.bend) or "none", table.concat(offs, " ")))
+		-- A wall route's points against the walls' own outlines (their
+		-- faces as built): how many inside one, the least distance to a face
+		if (rl.route == 0 or rl.route == 3) and rl.layout == S.layout then
+			local inside, least = 0, math.huge
+			for _, p in ipairs(rl.line) do
+				for _, o in pairs(E.outlines) do
+					local pts = o.pts
+					inside = inside + (geom.point_in_polygon(p.x, p.z, pts) and 1 or 0)
+					for i = 1, #pts do
+						local q = pts[i % #pts + 1]
+						least = math.min(least, select(4, geom.nearest_on_segment(p.x, p.z,
+								pts[i][1], pts[i][2], q[1], q[2])))
+					end
+				end
+			end
+			log:info(string.format("fp runs3d faces %s: %s-%s route %d: %d of %d in a wall, " ..
+					"%.1f from a face", tag, el.box_name(d.ents, rl.a), el.box_name(d.ents, rl.b),
+					rl.route, inside, #rl.line, least))
+		end
 	end
 	local see, lit = 0, 0
 	for _, nd in ipairs(E.built) do
@@ -512,11 +579,15 @@ magic.SubscribeToEvent("command_seq:fp_runs3d", function(_, ev)
 			end
 		end
 	end
-	local objs, objs_on, leaves_on, tubes_on = 0, 0, 0, 0
+	local objs, objs_on, leaves_on, tubes_on, lights, lights_on = 0, 0, 0, 0, 0, 0
 	for _, ly in ipairs(place.layers) do
 		for id, it in pairs(ly.insts) do
-			for _, nd in ipairs(not it.hosted and ly.nodes[id] or {}) do
-				objs, objs_on = objs + 1, objs_on + (nd.enabled and 1 or 0)
+			for _, nd in ipairs(E.runs3d_hides(it) and ly.nodes[id] or {}) do
+				if nd:GetComponent("Light") then
+					lights, lights_on = lights + 1, lights_on + (nd.enabled and 1 or 0)
+				else
+					objs, objs_on = objs + 1, objs_on + (nd.enabled and 1 or 0)
+				end
 			end
 		end
 	end
@@ -531,9 +602,10 @@ magic.SubscribeToEvent("command_seq:fp_runs3d", function(_, ev)
 	end
 	log:info(string.format("fp runs3d probe %s: on %s show %s view %s, builds %d, " ..
 			"%d tubes of %d runs, see-through %d, palette %d, objects %d/%d on, " ..
-			"leaves %d/%d on, tube nodes %d on", tag, tostring(E.runs3d_on()),
+			"leaves %d/%d on, tube nodes %d on, lights %d/%d on", tag, tostring(E.runs3d_on()),
 			tostring(E.settings().el_show), S.view, R3.builds, n, #d.of_type("erun"),
-			see, lit, objs_on, objs, leaves_on, #(M.door_leaves or {}), tubes_on))
+			see, lit, objs_on, objs, leaves_on, #(M.door_leaves or {}), tubes_on, lights_on,
+			lights))
 end)
 end
 -- vim: set noet ts=4 sw=4:
