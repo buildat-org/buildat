@@ -1349,9 +1349,14 @@ struct Plan
 	{
 		// [FP_MULTI_BOARD]
 		const sv_<int32_t> &supply = e.lists.at("supply");
-		if(supply.size() > (e.ints.at("role") == EB_BOARD ? 1u : 0u))
-			return "A board's supply is one circuit at most, another box's none";
-		if(!supply.empty() && supply_cycle(e.id))
+		// ([FP_CABINET_MAINS] a cabinet's, its mains: not a power circuit,
+		// or none reaching it, the derivation's warning, as a circuit's kind
+		// may change after)
+		const bool cab = e.ints.at("role") == EB_CABINET;
+		if(supply.size() > (e.ints.at("role") == EB_BOARD || cab ? 1u : 0u))
+			return "A board's or a cabinet's supply is one circuit at most, another "
+					"box's none";
+		if(!supply.empty() && !cab && supply_cycle(e.id))
 			return "A board's supply would feed itself";
 		if(e.ints.at("role") == EB_BOARD){
 			ss_ g = building_of(e);
@@ -1400,6 +1405,9 @@ struct Plan
 		// [FP_SYMBOLS_LAMPS_3PH] A 3-phase outlet one socket (a box of one)
 		if(role == EB_OUTLET && e.ints.at("outlet") == 2 && e.ints.at("count") != 1)
 			return "A 3-phase outlet box has one socket";
+		// [FP_CABINET_MAINS]
+		if(role != EB_CABINET && e.ints.at("mains") != 0)
+			return "Only an automation cabinet is mains powered";
 		const int32_t outputs = role == EB_SWITCH || role == EB_CABINET ?
 				e.ints.at("gangs") : role == EB_THERMOSTAT ? 1 : 0;
 		if(role == EB_SWITCH && outputs > 2)
