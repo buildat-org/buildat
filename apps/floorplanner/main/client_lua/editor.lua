@@ -4921,7 +4921,7 @@ do
 		{"reflect", "scale", "seed", "color2"},
 		{"scale", "seed", "color2"},
 		{"temperature", "brightness"},
-		{"opacity", "reflect"},
+		{"opacity", "reflect", "frost"},
 		{"reflect", "scale"},
 		{"reflect", "scale", "grout", "stagger", "color2"},
 		{"scale"},
@@ -4939,7 +4939,7 @@ do
 		contrast = "Grain contrast", polish = "Polish",
 		gap_depth = "Gap depth mm", gap_width = "Gap width mm",
 		handmade = "Hand made", offset_x = "Offset X mm",
-		offset_y = "Offset Y mm"}
+		offset_y = "Offset Y mm", frost = "Frosted %"}
 	-- Knobs in thousandths shown as percent
 	local PERCENT = {roughness = true, specular = true, reflect = true,
 		brightness = true, opacity = true, speckle = true, contrast = true,

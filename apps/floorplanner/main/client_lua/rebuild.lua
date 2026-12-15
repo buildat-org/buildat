@@ -937,6 +937,44 @@ function M.light_point(id)
 	end
 end
 
+-- **An object's vertex tint**: the technical plan look's; a glass's
+-- ([FP_GLASS_FROST], user: "0 = no glow, 100 = glow about as bright as the
+-- lamp's lamp material itself", "take the average of those"): its lamps'
+-- (lamps_of: its group's) lit lamp entries' average colour, alpha 1 less
+-- the root of a tenth of their average brightness times frost %, as
+-- Palette.glsl reads it, else plain, never a lamp's off look; a lamp's
+-- off look.
+-- simplified: a volume's glass cells do not glow (one tint, the volume's,
+-- for all its cells); the upgrade is a part of its own a glass entry in
+-- voxel_geometry, its tint in the mesh's key
+function M.obj_tint(id, mat)
+	local t = M.tech_tint()
+	local p = E.doc.ents[mat]
+	if t or not (p and p.type == "palette" and p.ints.kind == 5) then
+		return t or not lamp_on(id) and UNLIT or nil
+	end
+	local r, g, b, br, n = 0, 0, 0, 0, 0
+	for _, l in ipairs(p.ints.frost > 0 and E.lamps_of(id) or {}) do
+		if lamp_on(l) then
+			local d = E.doc.ents[l].ints.def
+			local def = E.doc.ents[d].ints
+			-- (a volume's every lamp cell counted)
+			for _, m in pairs(def.kind == KIND.voxel and E.doc.voxels[d] or {def.mat}) do
+				if is_lamp_entry(m) then
+					local q = E.doc.ents[m].ints
+					local c = rgb_color(kelvin_rgb(q.temperature))
+					r, g, b, br, n = r + c.r, g + c.g, b + c.b, br + q.brightness / 1000, n + 1
+				end
+			end
+		end
+	end
+	if n == 0 then
+		return WHITE
+	end
+	local glow = math.min(10, br / n * p.ints.frost / 100)
+	return magic.Color(r / n, g / n, b / n, math.max(1 / 255, 1 - math.sqrt(glow / 10)))
+end
+
 local build_lamps
 do
 	-- A point light at (x, y, z) mm in a lamp entry's colour and brightness
@@ -2694,7 +2732,9 @@ local function build_layout(seen_voxels, wells)
 			local rgb = M.cap_rgb(def.mat)
 			box_geometry(g, W(def.w) / 2, W(def.h) / 2, W(def.d) / 2,
 					row(def.mat), nil, nil, nil,
-					M.tech_tint() or not lamp_on(id) and UNLIT or nil)
+					M.obj_tint(id, def.mat))
+			-- (for a check: its first vertex's tint's alpha)
+			it.tint_a = TRI_LISTS[g][10]
 			commit(g, lit_material)
 			cap(it.foot, it.y0, it.y1, rgb_color(rgb, 0.7), rgb_color(rgb, 0.9))
 			E.solids[#E.solids + 1] = {pts = it.foot, y0 = it.y0, y1 = it.y1}
@@ -2714,7 +2754,7 @@ local function build_layout(seen_voxels, wells)
 					box_geometry(g, W(b[4] - b[1]) / 2, W(b[5] - b[2]) / 2,
 							W(b[6] - b[3]) / 2, row(def.mat), W(b[1] + b[4]) / 2,
 							W(b[2] + b[5]) / 2, W(b[3] + b[6]) / 2,
-							M.tech_tint() or not lamp_on(id) and UNLIT or nil)
+							M.obj_tint(id, def.mat))
 				end
 				-- (for a check: its first vertex's tint's alpha, 0 unlit)
 				it.tint_a = TRI_LISTS[g][10]
@@ -2770,7 +2810,7 @@ local function build_layout(seen_voxels, wells)
 			end
 			local pts = E.profile_points(it.def)
 			E.profile_mesh(g, pts, def.d, row(def.mat),
-					M.tech_tint() or not lamp_on(id) and UNLIT or nil, it.def)
+					M.obj_tint(id, def.mat), it.def)
 			-- (for a check: its first vertex's tint's alpha, 0 unlit)
 			it.tint_a = TRI_LISTS[g][10]
 			commit(g, lit_material)
@@ -2788,7 +2828,7 @@ local function build_layout(seen_voxels, wells)
 			node.rotation = magic.Quaternion(it.pitch, it.yaw, it.roll)
 			local c = it.curtain
 			M.curtain_mesh(g, c, row(def.mat),
-					M.tech_tint() or not lamp_on(id) and UNLIT or nil)
+					M.obj_tint(id, def.mat))
 			-- (for a check: its triangles, its first vertex's tint's alpha)
 			it.tris, it.tint_a = #TRI_LISTS[g] / 36, TRI_LISTS[g][10]
 			local m = E.doc.ents[def.mat]

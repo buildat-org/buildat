@@ -422,7 +422,8 @@ magic.SubscribeToEvent("command_seq:fp_objgroup", function(_, ev)
 		-- boxes, their middles 1250 up: at x 2000 in a closed 400 mm
 		-- "Glass" box, the two a group; at 6000 in a "Shade" (opaque) one;
 		-- at 10000 bare; and a volume of two 150 mm cells, one "Glass", one
-		-- "Shade", at (6000, 3500). "fp_objgroup lampglass: <err>"
+		-- "Shade", at (6000, 3500); [FP_GLASS_FROST] a lone 200 mm "Glass"
+		-- box at (8000, 1000). "fp_objgroup lampglass: <err>"
 		local ops = {}
 		local function ent(t, ints, strs, lists)
 			local id = d.placeholder()
@@ -442,10 +443,10 @@ magic.SubscribeToEvent("command_seq:fp_objgroup", function(_, ev)
 					mat_left = k == 3 and glass or 0})
 		end
 		ent("room", {}, {name = "Lamp room"}, {nodes = n})
-		local function box(mat, size, x)
+		local function box(mat, size, x, z)
 			local def = ent("definition", {kind = E.KIND.box, w = size, h = size,
 					d = size, mat = mat})
-			return ent("instance", {def = def, x = x, z = 2000,
+			return ent("instance", {def = def, x = x, z = z or 2000,
 					offset = 1250 - size / 2})
 		end
 		ent("objgroup", {}, {}, {members = {box(glass, 400, 2000),
@@ -453,6 +454,7 @@ magic.SubscribeToEvent("command_seq:fp_objgroup", function(_, ev)
 		box(shade, 400, 6000)
 		box(lamp, 100, 6000)
 		box(lamp, 100, 10000)
+		box(glass, 200, 8000, 1000)
 		local vdef = ent("definition", {kind = E.KIND.voxel, voxel_size = 150})
 		ent("instance", {def = vdef, x = 6000, z = 3500})
 		E.send(ops, function(err)
@@ -498,6 +500,29 @@ magic.SubscribeToEvent("command_seq:fp_objgroup", function(_, ev)
 		table.sort(out)
 		E.log:info("fp_objgroup shadows " .. arg .. ": " .. table.concat(out, ", ") ..
 				"; " .. #walls .. " no_shadow children cast " .. table.concat(walls, " "))
+	elseif cmd == "frost" then
+		-- [FP_GLASS_FROST] "frost <n>": the "Glass" entry's frost %;
+		-- "fp_objgroup frost <n>: <err>"
+		for _, p in ipairs(d.of_type("palette")) do
+			if p.strs.name == "Glass" then
+				E.send({{op = "set", ent = {id = p.id, ints = {frost = tonumber(arg)}}}},
+						function(err)
+					E.log:info("fp_objgroup frost " .. arg .. ": " .. err)
+				end)
+			end
+		end
+	elseif cmd == "glow" then
+		-- Each glass box's built tint (its first vertex's alpha), by x:
+		-- "fp_objgroup glow <label>: <x> <alpha>, ..."
+		local out = {}
+		for _, it in pairs(E.inst_data) do
+			local m = d.ents[d.ents[it.def].ints.mat or 0]
+			if m and m.ints.kind == 5 then
+				out[#out + 1] = string.format("%d %.4f", it.x, it.tint_a or -1)
+			end
+		end
+		table.sort(out)
+		E.log:info("fp_objgroup glow " .. arg .. ": " .. table.concat(out, ", "))
 	elseif cmd == "view3d" then
 		local it = E.inst_data[S.primary or 0]
 		M.pick_view("3d")
