@@ -285,6 +285,11 @@ assert t2 == "Refused, nothing changed: No entity 999999", t2
 t2 = call("edit", {"plan": "p1", "ops": [N(-1, 1e300, 0)]}, error=True)
 assert t2 == "ops[0].ent.ints.x: a whole number", t2
 assert len(plan()["entities"]) == n1 == before + 13, (n1, before)
+# [FP_FACADE_DROP] the server keeps the facade's drop in its range
+assert p["schema"]["layout"]["ints"]["foundation_drop"][:2] == [0, 5000], p["schema"]["layout"]
+t2 = call("edit", {"plan": "p1", "ops": [{"op": "set", "ent": {"id": lay, "ints":
+    {"foundation_drop": 5001}}}]}, error=True)
+assert t2 == "Refused, nothing changed: layout.foundation_drop out of range", t2
 ok("edit: the room, its boxes, a circuit and a run, in alice's client at "
     "once; the server's refusal; a batch refused whole")
 

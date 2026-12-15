@@ -21,6 +21,9 @@ local settings, lit_material, TRI_LISTS = E.settings, E.lit_material, E.TRI_LIST
 
 local CORNERS = {"ground_nn", "ground_pn", "ground_pp", "ground_np"}
 local CORNER_DIRS = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}
+-- [FP_FACADE_DROP] What M.ground_of's floor holds: the corners and the
+-- foundation's top, mm below the lowest floor (rebuild.lua)
+local HELD = {"ground_nn", "ground_pn", "ground_pp", "ground_np", "foundation_drop"}
 local SIDES = {{"slope_px", 1, 0}, {"slope_nx", -1, 0}, {"slope_pz", 0, 1},
 		{"slope_nz", 0, -1}}
 -- The blend (1/(d^2 + EPS2)): a box's own surface dominates inside it
@@ -33,14 +36,14 @@ local EPS2 = 300 * 300
 local TILE, NEAR, FINE = 25000, 12500, 6250
 
 -- The layout holding a building's ground: its lowest floor with a corner
--- off 0, else its lowest (M.facade_of's rule; E.ground_set clears the
+-- (or the foundation's drop, HELD) off 0, else its lowest (M.facade_of's rule; E.ground_set clears the
 -- others, so one floor holds it)
 function M.ground_of(group)
 	local best, bk
 	for _, l in ipairs(E.doc.of_type("layout")) do
 		if l.strs.group == group then
 			local set = false
-			for _, k in ipairs(CORNERS) do
+			for _, k in ipairs(HELD) do
 				set = set or l.ints[k] ~= 0
 			end
 			local k = (set and 0 or 1e9) + l.ints.y
@@ -724,9 +727,9 @@ local function point_of(dx, dz)
 end
 
 -- The Ground panel's edit, as the panel sends it: a corner of the current
--- layout's building or a slope of the plan's (field: a CORNERS or SIDES
+-- layout's building or a slope of the plan's (field: a HELD or SIDES
 -- name, v: mm or tenths of a percent). A corner goes on M.ground_of's
--- floor with its other corners, and off the building's other floors, in
+-- floor with the rest of HELD, and off the building's other floors, in
 -- one edit (as M.facade_ops)
 function E.ground_set(field, v)
 	if field:sub(1, 6) == "slope_" then
@@ -742,7 +745,7 @@ function E.ground_set(field, v)
 	for _, o in ipairs(E.doc.of_type("layout")) do
 		if o.strs.group == l.strs.group then
 			local ints, any = {}, false
-			for _, f in ipairs(CORNERS) do
+			for _, f in ipairs(HELD) do
 				local want = o == h and (f == field and v or o.ints[f]) or 0
 				if o.ints[f] ~= want then
 					ints[f], any = want, true
@@ -825,6 +828,15 @@ function E.ground_props(props, heading)
 		found(E.default_material())
 	end)
 	panel.button(props, "Foundation: none", function() found(0) end)
+	-- [FP_FACADE_DROP] (0..5000 as the server's schema)
+	panel.field(props, "Foundation top mm", h.ints.foundation_drop, function(t)
+		local v = tonumber(t)
+		if v and v >= 0 and v <= 5000 then
+			E.ground_set("foundation_drop", math.floor(v + 0.5))
+		end
+	end)
+	panel.label(props, "(below the floor, the facade down to it)")
+	log:info("fp_ground: drop " .. h.ints.foundation_drop)
 	log:info("fp_ground: panel " .. table.concat(seen, " "))
 end
 
@@ -843,7 +855,11 @@ end
 -- <z1> ...": "fp_ground: in <the 3D ground's triangles' middles in each
 -- rectangle> ...". "event fp_ground": "fp_ground: found <the lowest
 -- floors' walls' foundation depth, by wall: ax,az-bx,bz=depth; ...> tris
--- <the 3D ground's> objects <x,z,offset of each instance>". Any of them
+-- <the 3D ground's> objects <x,z,offset of each instance> mats <the
+-- foundations'> drops <[FP_FACADE_DROP] the walls' outside faces'
+-- bottom, by wall> tops <their foundation's top under the floor>". "event fp_ground
+-- door": a door on the house's -X wall at 3000 and that wall Red both
+-- sides. Any of them
 -- turns M.ground_log on.
 magic.SubscribeToEvent("command_seq:fp_ground", function(_, d)
 	local doc = E.doc
@@ -910,6 +926,24 @@ magic.SubscribeToEvent("command_seq:fp_ground", function(_, d)
 				ints = {x = cur.ints.x, y = cur.ints.y, z = cur.ints.z},
 				strs = {name = "Twin", group = cur.strs.group}}}
 		loop({{1000, 1000}, {2000, 1000}, {2000, 2000}, {1000, 2000}}, id)
+	elseif v[1] == "door" then
+		-- [FP_FACADE_DROP] the house's -X wall (0,6000 to 0,0) Red, a door
+		-- in it at 3000
+		local red = doc.placeholder()
+		ops[1] = {op = "create", ent = {id = red, type = "palette",
+				ints = {kind = 0, base = 0xc03030}, strs = {name = "Red"}}}
+		for _, w in ipairs(doc.of_type("wall")) do
+			local a, b = doc.ents[w.ints.a], doc.ents[w.ints.b]
+			if a.ints.layout == S.layout and a.ints.x == 0 and a.ints.z == 6000 and
+					b.ints.x == 0 and b.ints.z == 0 then
+				local dd = doc.placeholder()
+				ops[2] = {op = "set", ent = {id = w.id, ints = {mat_left = red, mat_right = red}}}
+				ops[3] = {op = "create", ent = {id = dd, type = "definition",
+						ints = {kind = E.KIND.door, w = 900, h = 2100}}}
+				ops[4] = {op = "create", ent = {id = doc.placeholder(), type = "instance",
+						ints = {def = dd, host = w.id, along = 3000}}}
+			end
+		end
 	elseif v[1] == "many" then
 		for k = 0, 9 do
 			local x, z = 100000 + (k % 5) * 15000, (k < 5 and 0 or 15000)
@@ -967,16 +1001,19 @@ magic.SubscribeToEvent("command_seq:fp_ground", function(_, d)
 		end
 		log:info("fp_ground: in " .. table.concat(out, " "))
 	else
-		local found = {}
-		for id, deep in pairs(M.found or {}) do
-			local w = doc.ents[id]
-			local a, b = w and doc.ents[w.ints.a], w and doc.ents[w.ints.b]
-			if a and b then
-				found[#found + 1] = string.format("%d,%d-%d,%d=%d", a.ints.x, a.ints.z,
-						b.ints.x, b.ints.z, math.floor(deep + 0.5))
+		local function by_wall(t)
+			local out = {}
+			for id, mm in pairs(t or {}) do
+				local w = doc.ents[id]
+				local a, b = w and doc.ents[w.ints.a], w and doc.ents[w.ints.b]
+				if a and b then
+					out[#out + 1] = string.format("%d,%d-%d,%d=%d", a.ints.x, a.ints.z,
+							b.ints.x, b.ints.z, math.floor(mm + 0.5))
+				end
 			end
+			table.sort(out)
+			return table.concat(out, "; ")
 		end
-		table.sort(found)
 		local objs = {}
 		for _, e in ipairs(doc.of_type("instance")) do
 			objs[#objs + 1] = e.ints.x .. "," .. e.ints.z .. "," .. e.ints.offset
@@ -991,9 +1028,10 @@ magic.SubscribeToEvent("command_seq:fp_ground", function(_, d)
 			end
 		end
 		table.sort(mats)
-		log:info("fp_ground: found " .. table.concat(found, "; ") .. " tris " ..
+		log:info("fp_ground: found " .. by_wall(M.found) .. " tris " ..
 				#(M.ground_tris or {}) .. " objects " .. table.concat(objs, " ") ..
-				" mats " .. table.concat(mats, " "))
+				" mats " .. table.concat(mats, " ") .. " drops " .. by_wall(M.drops) ..
+				" tops " .. by_wall(M.found_top))
 	end
 end)
 end

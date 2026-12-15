@@ -1928,7 +1928,9 @@ end
 -- this layout's rooms
 -- **A foundation from the ground up to the floor** (user): set by
 -- rebuild() for a building's lowest layout, {mat = the palette entry, y =
--- the floor's, rel = its frame in the world's}, else nil
+-- the floor's, rel = its frame in the world's, drop = [FP_FACADE_DROP]
+-- its top that many mm below the floor under the outer walls, whose
+-- outside faces go down to it}, else nil
 -- ([FP_GROUND_LEVELS] down to M.ground_y, none where that is above)
 local foundation = nil
 -- [FP_FACADE] M.wall_faces: wall -> {left, right (the materials drawn),
@@ -2290,7 +2292,18 @@ local function build_layout(seen_voxels, wells)
 		slabs[#slabs + 1] = {prev, math.huge}
 		local d0 = f and f.ax * f.ux + f.az * f.uz or 0
 		if foundation then
-			M.skirts[#M.skirts + 1] = {P.walls, o.pts, foundation, id}
+			-- [FP_FACADE_DROP] An outer wall standing on the floor: its
+			-- outline down to the foundation's top, under its openings too
+			-- simplified: 3D only; not a solid for the walker
+			local drop = 0
+			if foundation.drop > 0 and y0 <= 0 and (wf.out_left or wf.out_right) then
+				drop = foundation.drop
+				local g = geometry(P.walls)
+				extrude(g, o.pts, o.sides, y0 - drop, y0, cols, false, true)
+				commit(g, lit_material)
+				M.drops[id] = y0 - drop
+			end
+			M.skirts[#M.skirts + 1] = {P.walls, o.pts, foundation, id, -drop}
 		end
 		for _, sl in ipairs(slabs) do
 			local pts, labels = o.pts, o.sides
@@ -2739,20 +2752,22 @@ local function build_layout(seen_voxels, wells)
 end
 
 -- [FP_GROUND_LEVELS] The foundations (rebuild's M.skirts: {parent node,
--- outline (counter-clockwise), foundation, wall id}), after the ground's
--- mesh: from the floor down to 50 mm under the lawn as drawn
--- (M.ground_at), sampled every ~1 m; M.found: wall -> its deepest, mm
+-- outline (counter-clockwise), foundation, wall id, top (mm, 0 the
+-- floor)}), after the ground's mesh: from the top down to 50 mm under the
+-- lawn as drawn (M.ground_at), sampled every ~1 m; M.found: wall -> its
+-- deepest under the floor, mm; M.found_top: wall -> a top under the floor
 local function build_skirts()
 	for _, sk in ipairs(M.skirts) do
 		local parent, pts, fd = sk[1], sk[2], sk[3]
-		local col, deep, list = row(fd.mat), 0, {}
+		local col, deep, list, top = row(fd.mat), 0, {}, sk[5] or 0
 		TRI_LISTS[list] = list
 		local function at(x, z)
 			local wx, _, wz = place.point(fd.rel, x, 0, z)
 			local b = M.ground_at(wx, wz) - fd.y
-			b = b < 0 and b - 50 or 0
-			deep = math.max(deep, -b)
-			return V3(W(x), W(b), W(z)), V3(W(x), 0, W(z))
+			local under = b < top
+			b = under and b - 50 or top
+			deep = under and math.max(deep, -b) or deep
+			return V3(W(x), W(b), W(z)), V3(W(x), W(top), W(z)), under
 		end
 		for i = 1, #pts do
 			local p, q = pts[i], pts[i % #pts + 1]
@@ -2761,20 +2776,21 @@ local function build_skirts()
 			if l > 0.01 then
 				local n = V3(dz / l, 0, -dx / l)
 				local k = math.ceil(l / 1000)
-				local a0, a1 = at(p[1], p[2])
+				local a0, a1, au = at(p[1], p[2])
 				for j = 1, k do
-					local b0, b1 = at(p[1] + dx * j / k, p[2] + dz * j / k)
-					if a0.y < 0 or b0.y < 0 then
+					local b0, b1, bu = at(p[1] + dx * j / k, p[2] + dz * j / k)
+					if au or bu then
 						tri(list, a0, b0, b1, n, col)
 						tri(list, a0, b1, a1, n, col)
 					end
-					a0, a1 = b0, b1
+					a0, a1, au = b0, b1, bu
 				end
 			end
 		end
 		TRI_LISTS[list] = nil
 		if sk[4] then
 			M.found[sk[4]] = deep
+			M.found_top[sk[4]] = top ~= 0 and top or nil
 		end
 		if #list > 0 then
 			local node = parent:CreateChild("")
@@ -2800,7 +2816,7 @@ rebuild = function()
 	local t0 = M.lap_t
 	palette_texture()
 	M.image_materials()
-	M.sites, M.found, M.skirts = nil, {}, {}
+	M.sites, M.found, M.skirts, M.drops, M.found_top = nil, {}, {}, {}, {}
 	for _, n in ipairs(E.built) do
 		n:Remove()
 	end
@@ -2866,7 +2882,8 @@ rebuild = function()
 		P, S.view_layout = parts, l.id
 		M.cur_rel = r
 		foundation = l.ints.y == lowest[l.strs.group] and {mat = l.ints.mat_foundation,
-				y = l.ints.y, rel = place.rel(l.ints, place.WORLD)} or nil
+				y = l.ints.y, rel = place.rel(l.ints, place.WORLD),
+				drop = M.ground_of(l.strs.group).ints.foundation_drop} or nil
 		facade = M.facade_of(l.strs.group).ints.mat_facade
 		for _, u in ipairs(order) do
 			if u.strs.group == l.strs.group and u.ints.y > l.ints.y then
