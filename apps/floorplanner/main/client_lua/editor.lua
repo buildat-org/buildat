@@ -4045,8 +4045,19 @@ local function build_props()
 		if filter_only then
 			panel.label(props, "Select picks:")
 		else
-			-- ([FP_NODES_SHOWN] short as the touch bar's: few modes' are all)
-			panel.button(props, "Select " .. M.sh.picks_label():gsub("^P", "p") ..
+			-- ([FP_NODES_SHOWN] the kinds named where they fit, else short as
+			-- the touch bar's: few modes' are all)
+			-- simplified: "fit" is 26 characters, about the panel's width
+			-- beside "Select picks: " at any text size; a measured width if
+			-- a translation's names run longer
+			local names = {}
+			for _, k in ipairs(M.SEL_KINDS) do
+				names[#names + 1] = f[k[1]] and k[2]:lower() or nil
+			end
+			local list = table.concat(names, ", ")
+			panel.button(props, "Select " .. (not all and #names > 0 and
+					#list <= 26 and "picks: " .. list or
+					M.sh.picks_label():gsub("^P", "p")) ..
 					(open and " ▲" or " ▼"), function()
 				S.sel_filter_open = not open and key
 				M.refresh_props()

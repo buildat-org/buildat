@@ -534,7 +534,7 @@ end
 -- [FP_NODES_SHOWN] One a mode (user, 2026-12-15), each with its own
 -- defaults, kept in this client's storage as "select_filter_<mode>",
 -- "<kind>=0|1" lines; the old "select_filter" ("<kind>=0" lines for what
--- was off, the rest on) taken over once as Floor's.
+-- was off) taken over once as Floor's, its lines over Floor's default.
 M.SEL_KINDS = {{"walls", "Walls"}, {"rooms", "Rooms"}, {"objects", "Objects"},
 		{"lamps", "Lamps"}, {"wall_items", "Wall items"}, {"stairs", "Stairs"},
 		{"voxels", "Voxels"}, {"pictures", "Pictures"}, {"nodes", "Nodes"}}
@@ -565,12 +565,8 @@ function M.sel_filter()
 		end
 		local s = buildat.storage_read("select_filter_" .. mode)
 		local old = not s and mode == "floor" and buildat.storage_read("select_filter")
-		if old then
-			s = old
-			for k in pairs(f) do
-				f[k] = true
-			end
-		end
+		-- (its "=0" lines over Floor's default)
+		s = s or old or nil
 		for line in (s or ""):gmatch("[^\n]+") do
 			local k, v = line:match("^([%w_]+)=(%d)$")
 			if k and f[k] ~= nil then

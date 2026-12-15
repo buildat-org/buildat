@@ -1829,9 +1829,6 @@ function E.set_mode(m)
 		on[#on + 1] = M.sel_filter()[k[1]] and k[1] or nil
 	end
 	log:info("fp select filter (" .. m .. "): " .. table.concat(on, " "))
-	if S.tool == "select" then
-		M.sel_drop_filtered()
-	end
 	if S.electrical ~= was then
 		log:info("Electrical view " .. (S.electrical and "on" or "off"))
 		-- (M.palette_scroll another palette's: E.elec_view_fit)
@@ -1863,6 +1860,10 @@ function E.set_mode(m)
 	elseif not S.tool then
 		-- (never without a tool in it, [FP_ELEC_SELECT_DEFAULT])
 		S.tool = "select"
+	end
+	-- (after the tool's: Select may have come with the mode)
+	if S.tool == "select" then
+		M.sel_drop_filtered()
 	end
 	S.dirty = true
 	refresh_panels()

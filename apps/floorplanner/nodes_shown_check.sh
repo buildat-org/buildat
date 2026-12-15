@@ -14,9 +14,10 @@
 # and none hovered; its Nodes on, big and the corner hovered. Then the
 # modes' defaults (Electrical, Exterior, Structure), Structure's Walls
 # off, Floor's Nodes kept over the switch and Structure's Walls off kept
-# on its own. Again with a storage from before the modes, its old
-# "select_filter" (walls=0) taken over as Floor's: Walls off, Nodes on,
-# written to Floor's key.
+# on its own. A second session on the same storage: Structure put back
+# with its Walls off, Floor's Nodes on. Again with a storage from before
+# the modes, its old "select_filter" (walls=0) over Floor's default:
+# Walls and Nodes off, written to Floor's key.
 # Shots: nodes_hover.png, select_no_nodes.png, select_nodes.png,
 # structure.png.
 #   apps/floorplanner/nodes_shown_check.sh
@@ -78,6 +79,10 @@ run() {
 }
 run u cmds f.log
 grep -a "fp nodes: \|fp_select: \|fp select filter" "$t/f.log" | sed 's/.*\(fp nodes\|fp_select\|fp select filter\)/\1/'
+{ printf '%s\n' "wait_log 60000 Entered the plan" "frames 3"; mode "Floor (J)" floor; echo quit; } > "$t/cmds2"
+# A second session on the same storage
+run u cmds2 f1.log
+grep -a "fp select filter (" "$t/f1.log" | sed 's/.*fp select/fp select/'
 # A storage from before the modes: the old key, what was off
 f=$(find "$t/u" -type f -name select_filter_floor | head -1)
 [ -n "$f" ] || fail "no select_filter_floor in $t/u"
@@ -86,10 +91,12 @@ d=$t/u2/${f#"$t/u/"}
 d=${d%/select_filter_floor}
 rm "$d"/select_filter_*
 printf 'walls=0' > "$d/select_filter"
-{ printf '%s\n' "wait_log 60000 Entered the plan" "frames 3"; mode "Floor (J)" floor; echo quit; } > "$t/cmds2"
-run u2 cmds2 f2.log
+# (the second session ended in Floor: Exterior and back)
+{ printf '%s\n' "wait_log 60000 Entered the plan" "frames 3"; mode Exterior exterior
+	mode "Floor (J)" floor; echo quit; } > "$t/cmds3"
+run u2 cmds3 f2.log
 grep -a "fp select filter (" "$t/f2.log" | sed 's/.*fp select/fp select/'
-python3 -I - "$t/f.log" "$t/f2.log" "$d/select_filter_floor" <<'PY' || fail "the nodes shown and the filters ($t/f.log)"
+python3 -I - "$t/f.log" "$t/f2.log" "$d/select_filter_floor" "$t/f1.log" <<'PY' || fail "the nodes shown and the filters ($t/f.log)"
 import sys, re
 lines = open(sys.argv[1], errors="replace").read().split("\n")
 node = re.search(r"fp_select: node (\d+)", "\n".join(lines)).group(1)
@@ -116,12 +123,14 @@ want = [("electrical", "walls rooms objects lamps wall_items"),
         ("floor", "walls rooms objects lamps wall_items stairs voxels pictures nodes"),
         ("structure", "rooms wall_items")]
 assert modes(lines) == want, modes(lines)
-# (Structure first, the mode put back from the storage)
+# The second session: Structure put back, its Walls off; Floor's Nodes on
+again = modes(open(sys.argv[4], errors="replace"))
+assert again == [("structure", "rooms wall_items"), want[3]], again
 old = [m for m in modes(open(sys.argv[2], errors="replace")) if m[0] == "floor"]
-assert old == [("floor", "rooms objects lamps wall_items stairs voxels pictures nodes")], old
+assert old == [("floor", "rooms objects lamps wall_items stairs voxels pictures")], old
 saved = open(sys.argv[3]).read()
-assert "walls=0" in saved and "nodes=1" in saved, saved
+assert "walls=0" in saved and "nodes=0" in saved, saved
 print("node %s: small under Floor's default, big and hovered with Nodes on; "
-      "the modes' filters their own, the old one Floor's" % node)
+      "the modes' filters their own and kept, the old one Floor's" % node)
 PY
 echo "PASS: nodes big under Select picking them, the hovered one in the hover colour; Select's filter one a mode"
