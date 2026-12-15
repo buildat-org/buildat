@@ -173,6 +173,29 @@ local function sweep(list, pts, r, col)
 	end
 end
 
+-- [FP_ELEC_RUNS_3D_ROUTE] A flush box's mounting box into list: a cuboid
+-- of the install size (framing.lua's E.install_size) about the box's face
+-- point p (its layout's), across u by v, install_d in from the face
+-- (against its normal n), through rel to the scene; in MOUNT's plastic
+local MOUNT = magic.Color(0.45, 0.55, 0.72)
+local function mount(list, rel, p, u, v, n, w, h, dd)
+	local c, ps = V(0, 0, 0), {}
+	for k, s in ipairs({{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0},
+			{-1, -1, 1}, {1, -1, 1}, {1, 1, 1}, {-1, 1, 1}}) do
+		local q = mad(mad(mad(p, u, s[1] * w / 2), v, s[2] * h / 2), n, -s[3] * dd)
+		local x, y, z = place.point(rel, q.x, q.y, q.z)
+		ps[k] = V(x, y, z)
+		c = mad(c, ps[k], 1 / 8)
+	end
+	for _, f in ipairs({{1, 2, 3, 4}, {5, 6, 7, 8}, {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 4, 8, 7},
+			{4, 1, 5, 8}}) do
+		local a, b, cc, d = ps[f[1]], ps[f[2]], ps[f[3]], ps[f[4]]
+		local nn = norm(sub(mad(mad(mad(a, b, 1), cc, 1), d, 1), mad(c, c, 3)))
+		tri(list, MOUNT, {p = a, n = nn}, {p = b, n = nn}, {p = cc, n = nn})
+		tri(list, MOUNT, {p = a, n = nn}, {p = cc, n = nn}, {p = d, n = nn})
+	end
+end
+
 -- Each layout's walls' lines, for a wall route's points
 local function walls_of(d)
 	local out = {}
@@ -627,28 +650,35 @@ local function finish(rl, K)
 	return rl
 end
 
--- The tubes made again: each layout's runs (by their a box's) one drawable;
--- [FP_ELEC_RUNS_3D_ROUTE] those the View panel's Circuits shows, white or
--- with Circuit colours (el_tube_col) in their circuits' (tool_electrical's)
+-- The tubes made again (with_tubes; else the mounting boxes alone): each
+-- layout's runs (by their a box's) one drawable; [FP_ELEC_RUNS_3D_ROUTE]
+-- those the View panel's Circuits shows, white or with Circuit colours
+-- (el_tube_col) in their circuits' (tool_electrical's); each flush box's
+-- mounting box (mount) in its layout's, the boxes of the runs shown (with
+-- every circuit shown, every flush box)
 local WHITE = magic.Color(1, 1, 1)
-local function build()
+local function build(with_tubes)
 	local t0 = buildat.get_time_us()
 	local d = E.doc
 	for _, n in pairs(R3.nodes) do
 		n:Remove()
 	end
-	R3.nodes, R3.runs = {}, {}
+	R3.nodes, R3.runs, R3.mounts = {}, {}, {}
 	local ceil, walls, cur = el.ceilings(d.ents), walls_of(d), place.current()
-	local rooms, items, K, made = rooms_of(ceil, walls), items_of(d, ceil), {}, {}
-	local lists, tubes, verts = {}, 0, 0
+	local rooms = with_tubes and rooms_of(ceil, walls)
+	local items, K, made = with_tubes and items_of(d, ceil), {}, {}
+	local lists, tubes, verts, boxes = {}, 0, 0, {}
 	-- (by id: the lanes' order)
 	local runs = d.of_type("erun")
 	table.sort(runs, function(x, y) return x.id < y.id end)
 	local cols = E.settings().el_tube_col == 1
 	for _, e in ipairs(runs) do
 		local a, b, c = d.ents[e.ints.a], d.ents[e.ints.b], d.ents[e.ints.circuit]
-		local rl = a and b and E.el_circuit_shown(c) and
-				run_line(d, e, walls, rooms, items, ceil, cur, K)
+		local on = a and b and E.el_circuit_shown(c)
+		if on then
+			boxes[a.id], boxes[b.id] = true, true
+		end
+		local rl = on and with_tubes and run_line(d, e, walls, rooms, items, ceil, cur, K)
 		if rl then
 			rl.col = cols and c and E.el_circuit_color(c) or WHITE
 			made[#made + 1] = rl
@@ -666,6 +696,23 @@ local function build()
 			tubes = tubes + 1
 		end
 	end
+	local all = E.el_filter() == 0
+	for _, b in ipairs(d.of_type("ebox")) do
+		local l = d.ents[b.ints.layout]
+		if b.ints.surface == 0 and l and (all or boxes[b.id]) then
+			local x, z = el.box_xz(d.ents, b, geom)
+			local sd = el.box_solid(d.ents, b, geom, ceil)
+			local f = b.ints.wall ~= 0 and el.wall_line(d.ents, b.ints.wall, geom)
+			local w, h, dd = E.install_size(b)
+			local list = lists[b.ints.layout] or {}
+			lists[b.ints.layout] = list
+			mount(list, place.rel(l.ints, cur), V(x, el.box_height(d.ents, b, geom, ceil), z),
+					f and V(f.ux, 0, f.uz) or V(1, 0, 0), f and V(0, 1, 0) or V(0, 0, 1),
+					V(sd.nx, sd.ny, sd.nz), w, h, dd)
+			R3.mounts[#R3.mounts + 1] = string.format("%s %dx%dx%d", el.box_name(d.ents, b.id),
+					w, h, dd)
+		end
+	end
 	for id, list in pairs(lists) do
 		local node = root:CreateChild("layout")
 		buildat.set_triangle_geometry(node, list)
@@ -674,8 +721,9 @@ local function build()
 		verts = verts + #list / 12
 	end
 	R3.builds = R3.builds + 1
-	log:info(string.format("fp runs3d: built %d tubes, %d vertices in %.1f ms (build %d)",
-			tubes, verts, (buildat.get_time_us() - t0) / 1000, R3.builds))
+	log:info(string.format("fp runs3d: built %d tubes, %d mounting boxes, %d vertices in " ..
+			"%.1f ms (build %d)", tubes, #R3.mounts, verts, (buildat.get_time_us() - t0) / 1000,
+			R3.builds))
 end
 
 -- The walls', floors' and ceilings' drawables (the palette's material, of
@@ -795,6 +843,11 @@ end
 local function tubes_on()
 	return S.electrical and S.view ~= "2d" and E.settings().el_show % 2 == 1
 end
+-- ([FP_ELEC_RUNS_3D_ROUTE] the flush boxes' mounting boxes: with the runs,
+-- the framing or both)
+local function mounts_on()
+	return S.electrical and S.view ~= "2d" and E.settings().el_show ~= 0
+end
 
 -- Each frame (elec_overlay): made when stale and shown, the walls swapped,
 -- every layout's objects, voxel volumes, pictures and door leaves hidden
@@ -804,13 +857,13 @@ function E.runs3d_frame()
 	if not R3.set_copy and E.doc then
 		copy_set()
 	end
-	local on, tubes = E.runs3d_on(), tubes_on()
+	local on, tubes, mounts = E.runs3d_on(), tubes_on(), mounts_on()
 	if on then
 		local key = M.build_gen .. ":" .. tostring(S.layout) .. ":" ..
-				E.settings().el_tube_col .. ":" .. E.el_filter()
-		if tubes and key ~= R3.key then
+				E.settings().el_tube_col .. ":" .. E.el_filter() .. ":" .. tostring(tubes)
+		if mounts and key ~= R3.key then
 			R3.key = key
-			build()
+			build(tubes)
 		end
 		if R3.swap_gen ~= M.build_gen then
 			local t0 = buildat.get_time_us()
@@ -859,7 +912,7 @@ function E.runs3d_frame()
 		log:info("fp runs3d: the finished install")
 	end
 	for id, n in pairs(R3.nodes) do
-		n.enabled = tubes and place.shown[id] ~= false
+		n.enabled = mounts and place.shown[id] ~= false
 	end
 	-- [FP_FRAMING_VIEW] (framing.lua)
 	E.framing3d(on and (not S.electrical or E.settings().el_show >= 2))
@@ -988,6 +1041,9 @@ magic.SubscribeToEvent("command_seq:fp_runs3d", function(_, ev)
 		end
 	end
 	log:info(string.format("fp runs3d gen %s: %d", tag, M.build_gen))
+	-- [FP_ELEC_RUNS_3D_ROUTE] the mounting boxes made, "<box> WxHxD"
+	log:info(string.format("fp runs3d mounts %s: %d: %s", tag, #(R3.mounts or {}),
+			table.concat(R3.mounts or {}, "; ")))
 	local see, lit = 0, 0
 	for _, nd in ipairs(E.built) do
 		local cg = nd:GetComponent("CustomGeometry")

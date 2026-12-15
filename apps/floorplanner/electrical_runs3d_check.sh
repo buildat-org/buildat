@@ -27,7 +27,9 @@
 # filter: that circuit's tubes alone; off: white. The View page: Show,
 # Circuits and Circuit colours in 3D, the rest in the plan view. Shots
 # runs3d.png, finished.png, walk.png, route.png, window.png, lanes.png,
-# colours.png, riser.png (KEEP_TMP=1 keeps them).
+# colours.png, mounts.png, riser.png (KEEP_TMP=1 keeps them). Each flush
+# box's mounting box by its install size (SW W's its own), none for the
+# surface board, none in the plan view, with the framing alone too.
 #   apps/floorplanner/electrical_runs3d_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -83,6 +85,11 @@ C
 	for r in "KJ|Kitchen 1|1" "Living A|Living B|4" "Main board|KJ|2"; do
 		echo "event fp_runs3d route $r"; echo "wait_log 5000 fp runs3d: route $r"
 		echo "sync 5000"; echo "frames 2"
+	done
+	# [FP_ELEC_RUNS_3D_ROUTE] SW W's mounting box a size of its own
+	for k in "install_w 100" "install_h 120" "install_d 60"; do
+		echo "event fp_elec boxset SW W $k"; echo "wait_log 5000 fp elec: boxset SW W $k"
+		echo "sync 5000"
 	done
 	cat <<C
 event fp_runs3d probe edits2d
@@ -161,6 +168,16 @@ wait_log 5000 fp elec: viewset el_tube_col 0
 sync 5000
 frames 3
 event fp_runs3d probe white
+event fp_elec viewset el_show 2
+wait_log 5000 fp elec: viewset el_show 2
+sync 5000
+frames 3
+event fp_runs3d probe framingonly
+screenshot $t/mounts.png
+event fp_elec viewset el_show 1
+wait_log 5000 fp elec: viewset el_show 1
+sync 5000
+frames 3
 event fp_elec cam3d 10500 7000 -2500 -45 35
 frames 3
 event fp_elec riser
@@ -196,7 +213,7 @@ for m in re.finditer(r"fp runs3d run (\w+): (.+?)-(.+?) route (\d) r (\d+): ends
 			r=int(m.group(5)), ends=(int(m.group(6)), int(m.group(7))), n=int(m.group(8)),
 			bend=m.group(9), offs=[tuple(float(x) for x in o.split("/")) for o in m.group(10).split()]))
 for k in ("base", "flat", "edits2d", "3d", "finished", "again", "edit3d", "floor", "walk", "route",
-		"colours", "one", "white", "riser"):
+		"colours", "one", "white", "framingonly", "riser"):
 	if k not in P:
 		bad.append("no probe " + k)
 if bad:
@@ -346,6 +363,24 @@ if P["one"]["tubes"] != 4 or set(c[1] for c in one) != {2}:
 	bad.append("the filter: %s, %s" % (P["one"], one))
 if len(cols.get("white", [])) != 26 or any(c[2] != "1.00 1.00 1.00" for c in cols["white"]):
 	bad.append("white: %s" % cols.get("white"))
+# The flush boxes' mounting boxes: one each by its install size (SW W
+# its own, the rest 70 x 70 x 47), none for the surface board; none made
+# in the plan view; the filter's boxes alone; with the framing alone too
+mounts = {}
+for m in re.finditer(r"fp runs3d mounts (\w+): (\d+): ([^\n]*)", log):
+	mounts[m.group(1)] = (int(m.group(2)), dict(x.rsplit(" ", 1) for x in m.group(3).split("; ") if x))
+n, mm = mounts.get("3d", (0, {}))
+print("mounting boxes 3d: %d %s" % (n, mm))
+if n != 16 or mm.get("SW W") != "100x120x60" or "Main board" in mm or \
+		any(v != "70x70x47" for k, v in mm.items() if k != "SW W"):
+	bad.append("mounting boxes 3d: %d %s" % (n, mm))
+if mounts.get("edits2d", (0,))[0] != 0:
+	bad.append("mounting boxes in the plan view: %s" % (mounts.get("edits2d"),))
+if sorted(mounts.get("one", (0, {}))[1]) != ["KJ", "Kitchen 1", "Kitchen 2", "SW K"]:
+	bad.append("mounting boxes of circuit 2: %s" % (mounts.get("one"),))
+p = P["framingonly"]
+if mounts.get("framingonly", (0,))[0] != 25 or p["tubes"] != 0 or p["nodes_on"] < 1:
+	bad.append("the framing's mounting boxes: %s %s" % (mounts.get("framingonly"), p))
 pages = dict(re.findall(r"fp elec: view page (\w+): ([^\n]*)", log))
 print("view pages: %s" % pages)
 p2 = pages.get("2d", "").split(", ")
@@ -387,4 +422,4 @@ if bad:
 print("ok: the runs in 3D")
 PY
 echo "PASS: the runs in 3D: built only when shown, a tube per run at its boxes, by route, the walls see-through, objects and door leaves hidden, all back, a switch rebuilding nothing"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/runs3d.png $t/finished.png $t/walk.png $t/route.png $t/window.png $t/lanes.png $t/colours.png $t/riser.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/runs3d.png $t/finished.png $t/walk.png $t/route.png $t/window.png $t/lanes.png $t/colours.png $t/mounts.png $t/riser.png"; fi

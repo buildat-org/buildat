@@ -264,10 +264,12 @@ if not bad:
     q = Q["f3d"]
     want(q["view"] == "3d" and q["builds"] == 1 and q["cuboids"] == q["members"] > 60 and q["on"] >= 1,
         "3d framing %s" % q)
-    want(R["f3d"]["on"] and R["f3d"]["see"] > 0 and R["f3d"]["builds"] == 0, "3d see-through %s" % R["f3d"])
+    # ([FP_ELEC_RUNS_3D_ROUTE] the flush boxes' mounting boxes made with
+    # the framing alone, again after its edit; the tubes with both)
+    want(R["f3d"]["on"] and R["f3d"]["see"] > 0 and R["f3d"]["builds"] == 1, "3d see-through %s" % R["f3d"])
     want(Q["edit3d"]["builds"] == 2 and Q["edit3d"]["cuboids"] == Q["edit3d"]["members"], "3d edit %s" % Q["edit3d"])
     want(Q["fin"]["on"] == 0 and not R["fin"]["on"] and R["fin"]["see"] == 0, "3d finished %s %s" % (Q["fin"], R["fin"]))
-    want(Q["both"]["on"] >= 1 and Q["both"]["builds"] == 2 and R["both"]["see"] > 0 and R["both"]["builds"] == 1,
+    want(Q["both"]["on"] >= 1 and Q["both"]["builds"] == 2 and R["both"]["see"] > 0 and R["both"]["builds"] == 3,
         "3d both %s %s" % (Q["both"], R["both"]))
     want(Q["s_off"]["mode"] == "structure" and Q["s_off"]["on"] == 0 and R["s_off"]["see"] == 0,
         "structure off %s %s" % (Q["s_off"], R["s_off"]))
