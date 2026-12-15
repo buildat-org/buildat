@@ -40,9 +40,13 @@ local FRAMED = {[0] = true, [5] = true}
 local WOOD, WOOD_EDGE = {0.90, 0.81, 0.61}, {0.45, 0.30, 0.15}
 local JOIST, OUTLINE = {0.70, 0.55, 0.38}, {0.35, 0.55, 0.85}
 
--- A flush box's install size, w, h, d mm
+-- A flush box's install size, w, h, d mm ([FP_ELEC_RUNS_3D_ROUTE] a board's
+-- or a cabinet's its own size, electrical.lua's box_size)
 function E.install_size(b)
 	local i = b.ints
+	if i.role == el.ROLE.board or i.role == el.ROLE.cabinet then
+		return el.box_size(b)
+	end
 	local function f(v, def)
 		return (v or 0) > 0 and v or def
 	end

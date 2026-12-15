@@ -259,6 +259,8 @@ local function circuit_shown(c)
 	return f == 0 or c ~= nil and (f == -1 - c.ints.kind or c.ints.number == f or
 			c.id + 1000 == f)
 end
+-- ([FP_ELEC_RUNS_3D_ROUTE] the tubes', elec_runs3d.lua)
+E.el_circuit_shown = circuit_shown
 
 -- The boxes the filter shows, by id: those on a shown circuit's run; one
 -- on none counts as power, an RJ45 outlet as data, a sensor box as sensor
@@ -281,6 +283,8 @@ local function boxes_shown()
 	end
 	return out
 end
+-- ([FP_ELEC_RUNS_3D_ROUTE] the mounting boxes', elec_runs3d.lua)
+E.el_boxes_shown = boxes_shown
 
 -- (own: under its board's heading, its building not said)
 local function circuit_text(c, own)
@@ -3046,7 +3050,21 @@ function E.elec_view_panel(w)
 			refresh_panels()
 		end)
 	end
+	-- (the rows' names, for a check: logged when they change)
+	local names = {}
+	local function said()
+		local t = "fp elec: view page " .. S.view .. ": " .. table.concat(names, ", ")
+		if t ~= S.elec.view_names then
+			S.elec.view_names = t
+			log:info(t)
+		end
+	end
+	local function check(label, ...)
+		names[#names + 1] = label
+		return panel.check(w, label, ...)
+	end
 	local function steps(label, list, k, unit)
+		names[#names + 1] = label
 		-- A value set otherwise (the plan file) shown as one more step
 		local found, l = false, {}
 		for i, c in ipairs(list) do
@@ -3088,11 +3106,25 @@ function E.elec_view_panel(w)
 			(c.strs.name ~= "" and ": " .. c.strs.name or ""),
 			(many or st.el_circuit == c.id + 1000) and c.id + 1000 or c.ints.number}
 	end
-	-- [FP_ELEC_RUNS_3D] (3D and walking's, elec_runs3d.lua)
-	-- ([FP_FRAMING_VIEW] the framing, framing.lua)
-	steps("Show", {{"the finished install", 0}, {"the runs", 1}, {"the framing", 2},
-			{"the runs and framing", 3}}, "el_show", "")
+	-- [FP_ELEC_RUNS_3D_ROUTE] (the user: "only the options applicable to the
+	-- current 2D/3D/Walk mode") In 3D and walking Show, Circuits and Circuit
+	-- colours (their tubes'), in the plan view the rest
+	local d3 = S.view ~= "2d"
+	if d3 then
+		-- [FP_ELEC_RUNS_3D] (3D and walking's, elec_runs3d.lua)
+		-- ([FP_FRAMING_VIEW] the framing, framing.lua)
+		steps("Show", {{"the finished install", 0}, {"the runs", 1}, {"the framing", 2},
+				{"the runs and framing", 3}}, "el_show", "")
+	end
 	steps("Circuits", cs, "el_circuit", "")
+	if d3 then
+		check("Circuit colours", st.el_tube_col == 1, function()
+			set("el_tube_col", 1 - st.el_tube_col)
+		end)
+		said()
+		panel.view_only = was
+		return E.elec_view_fit(win, view, w, page)
+	end
 	steps("Symbol unit", SYM_STEPS, "el_sym", " mm")
 	steps("Text", TEXT_STEPS, "el_text", " mm")
 	steps("Objects", {{"normal", 0}, {"dim", 1}, {"faint", 2}, {"hidden", 3}},
@@ -3100,30 +3132,31 @@ function E.elec_view_panel(w)
 	steps("Walls", {{"normal", 0}, {"dim", 1}, {"faint", 2}}, "el_walls", "")
 	-- (a renovation's parts there already: hidden, a printout of the new)
 	steps("Existing", {{"show", 0}, {"grey", 1}, {"hide", 2}}, "el_exist", "")
-	panel.check(w, "Outlines (grey)", st.el_outline == 1, function()
+	check("Outlines (grey)", st.el_outline == 1, function()
 		set("el_outline", 1 - st.el_outline)
 	end)
 	-- [FP_BOARD_RUN_CUT]
-	panel.check(w, "Board runs cut", st.el_cut ~= 0, function()
+	check("Board runs cut", st.el_cut ~= 0, function()
 		set("el_cut", st.el_cut ~= 0 and 0 or 1)
 	end)
 	-- [FP_CIRCUIT_LABELS]
-	panel.check(w, "One wire size per circuit", st.el_one_size ~= 0, function()
+	check("One wire size per circuit", st.el_one_size ~= 0, function()
 		set("el_one_size", st.el_one_size ~= 0 and 0 or 1)
 	end)
-	panel.check(w, "Warnings", st.el_warn == 1, function()
+	check("Warnings", st.el_warn == 1, function()
 		set("el_warn", 1 - st.el_warn)
 	end)
 	for _, l in ipairs(LABELS) do
 		local on = el.bit(st.el_labels, l[1])
-		panel.check(w, l[2], on, function()
+		check(l[2], on, function()
 			set("el_labels", on and st.el_labels - l[1] or st.el_labels + l[1])
 		end)
 	end
 	-- [FP_FRAMING_VIEW] the studs, joists, install outlines (framing.lua)
-	panel.check(w, "Framing", st.el_framing == 1, function()
+	check("Framing", st.el_framing == 1, function()
 		set("el_framing", 1 - st.el_framing)
 	end)
+	said()
 	panel.view_only = was
 	E.elec_view_fit(win, view, w, page)
 end
@@ -3233,6 +3266,7 @@ local CIRCUIT_COLORS = {magic.Color(0.85, 0.2, 0.1), magic.Color(0.1, 0.55, 0.15
 local function circuit_color(c)
 	return CIRCUIT_COLORS[((c and c.ints.number or 1) - 1) % #CIRCUIT_COLORS + 1]
 end
+E.el_circuit_color = circuit_color
 
 -- A two-gang switch box drawn as one symbol: neither gang intermediate;
 -- its gangs' kinds, a 1-way first

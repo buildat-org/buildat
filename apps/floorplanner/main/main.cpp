@@ -420,6 +420,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		// [FP_FRAMING_VIEW] 2 the framing (studs, joists), 3 the runs and
 		// the framing
 		{"el_show", 0, 3, 0},
+		// [FP_ELEC_RUNS_3D_ROUTE] Circuit colours: 1 the runs' tubes in their
+		// circuits' colours, 0 white
+		{"el_tube_col", 0, 1, 0},
 		// [FP_FRAMING_VIEW] The Electrical plan view's wall framing (studs,
 		// joists, the flush boxes' install outlines): 1 shown
 		{"el_framing", 0, 1, 0},

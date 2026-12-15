@@ -416,14 +416,21 @@ if not bad:
     q = Q["f3d"]
     want(q["view"] == "3d" and q["builds"] == 1 and q["cuboids"] == q["members"] > 60 and q["on"] >= 1,
         "3d framing %s" % q)
-    want(R["f3d"]["on"] and R["f3d"]["see"] > 0 and R["f3d"]["builds"] == 0, "3d see-through %s" % R["f3d"])
+    # ([FP_ELEC_RUNS_3D_ROUTE] the flush boxes' mounting boxes made with
+    # the framing alone, again after its edit (as many times as it builds
+    # the plan); the tubes with both)
+    want(R["f3d"]["on"] and R["f3d"]["see"] > 0 and R["f3d"]["builds"] == 1, "3d see-through %s" % R["f3d"])
     want(Q["edit3d"]["builds"] == 2 and Q["edit3d"]["cuboids"] == Q["edit3d"]["members"], "3d edit %s" % Q["edit3d"])
     want(Q["fin"]["on"] == 0 and not R["fin"]["on"] and R["fin"]["see"] == 0, "3d finished %s %s" % (Q["fin"], R["fin"]))
-    want(Q["both"]["on"] >= 1 and Q["both"]["builds"] == 2 and R["both"]["see"] > 0 and R["both"]["builds"] == 1,
+    want(Q["both"]["on"] >= 1 and Q["both"]["builds"] == 2 and R["both"]["see"] > 0 and R["both"]["builds"] > R["fin"]["builds"],
         "3d both %s %s" % (Q["both"], R["both"]))
     want(Q["s_off"]["mode"] == "structure" and Q["s_off"]["on"] == 0 and R["s_off"]["see"] == 0,
         "structure off %s %s" % (Q["s_off"], R["s_off"]))
     want(Q["s_on"]["on"] >= 1 and Q["s_on"]["builds"] == 2 and R["s_on"]["see"] > 0, "structure on %s %s" % (Q["s_on"], R["s_on"]))
+    # ([FP_ELEC_RUNS_3D_ROUTE] the flush boxes' mounting boxes in Structure's
+    # framing too)
+    mn = dict(re.findall(r"fp runs3d mounts (\w+): (\d+):", log))
+    want(int(mn.get("s_on", 0)) >= 1 and int(mn.get("both", 0)) >= 1, "mounting boxes %s" % mn)
     want(Q["floor"]["on"] == 0 and R["floor"]["see"] == 0, "floor %s %s" % (Q["floor"], R["floor"]))
 if bad:
     print("\n".join(bad)); sys.exit(1)

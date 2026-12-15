@@ -2211,6 +2211,62 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 				{"Stk jb", R.junction, 7000, 0, 7000, 1000, 2000}}, {}, {},
 				{{1, "Stk lo", "Stk near", 2}, {1, "Stk hi", "Stk near", 2},
 				{1, "Living B", "Stk jb", 2}}, {}, "stackclose")
+	elseif cmd == "routecase" then
+		-- [FP_ELEC_RUNS_3D_ROUTE] (electrical_runs3d_check, on the case)
+		-- in the living room outlets on its south wall at x 3000 and 4500
+		-- and on its east wall at z 1000, three wall cavity runs between
+		-- them: round the corner, one by a handle 500 mm off the south
+		-- wall, two and three of them along the same walls; in the study
+		-- a window in its west wall at z 6300 (400 wide, 900 to 1900 up)
+		-- between two switches at 1100, a run between them; in the
+		-- kitchen a window in its north wall at x 7500 (600 wide, its top
+		-- 30 under the ceiling) between two junction boxes 300 under the
+		-- ceiling, a run between them; six runs between two outlets 400
+		-- apart at 60 up on its west wall. An outlet on the living room's
+		-- south wall to one on the kitchen's east wall (a surface run, a
+		-- surface box: that wall has no cavity); an
+		-- outlet under a window in the living room's west wall (z 3000, 800
+		-- to 1800 up) to a switch at 1100 there; in the study a run between
+		-- two boxes on its north wall by a handle in the middle of the room
+		-- (a circuit each: no loops)
+		local top, cs = settings().ceiling, {}
+		for n = 11, 24 do
+			cs[#cs + 1] = {n, "Route " .. n, {}}
+		end
+		build_case({{"RC A", R.outlet, 4500, 0, 4500, 1000, 300},
+				{"RC B", R.outlet, 6000, 1000, 5000, 1000, 300},
+				{"RC C", R.outlet, 3000, 0, 3000, 1000, 300},
+				{"RW A", R.switch, 0, 5800, 1000, 5800, 1100},
+				{"RW B", R.switch, 0, 6800, 1000, 6800, 1100},
+				{"RH A", R.junction, 6500, 4000, 6500, 3000, top - 300},
+				{"RH B", R.junction, 8500, 4000, 8500, 3000, top - 300},
+				{"RS A", R.outlet, 6000, 1500, 7000, 1500, 60},
+				{"RS B", R.outlet, 6000, 1900, 7000, 1900, 60},
+				{"RX A", R.outlet, 5500, 0, 5500, 1000, 450},
+				{"RX B", R.outlet, 9000, 3000, 8000, 3000, 450, {surface = 1}},
+				{"RU A", R.outlet, 0, 3000, 1000, 3000, 300},
+				{"RU B", R.switch, 0, 1000, 1000, 1000, 1100},
+				{"RM A", R.outlet, 1000, 7000, 1000, 6000, 600},
+				{"RM B", R.outlet, 3000, 7000, 3000, 6000, 600}}, {}, cs,
+				{{11, "RC A", "RC B", 0}, {12, "RC C", "RC A", 0, nil, nil, {3750, 550}},
+				{13, "RC C", "RC B", 0}, {14, "RW A", "RW B", 0}, {15, "RH A", "RH B", 0},
+				{16, "RS A", "RS B", 0}, {17, "RS A", "RS B", 0}, {18, "RS A", "RS B", 0},
+				{19, "RS A", "RS B", 0}, {20, "RS A", "RS B", 0}, {21, "RS A", "RS B", 0},
+				{22, "RX A", "RX B", 3}, {23, "RU A", "RU B", 0},
+				{24, "RM A", "RM B", 0, nil, nil, {2000, 4600}}},
+				{}, "routecase")
+		local d = doc()
+		local ops = {}
+		for _, w in ipairs({{0, 6300, 6300, 400, 1000, 900}, {7500, 4000, 7500, 600, 1000, top - 1030},
+				{0, 3000, 3000, 600, 1000, 800}}) do
+			local pd = d.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = pd, type = "definition", ints = {
+					kind = E.KIND.window, w = w[4], h = w[5]}}}
+			ops[#ops + 1] = {op = "create", ent = {id = d.placeholder(), type = "instance",
+					ints = {def = pd, host = wall_near(w[1], w[2]), along = w[3],
+					sill = w[6]}}}
+		end
+		send(ops, done("routewin"))
 	elseif cmd == "pdfcase" then
 		-- [FP_PDF_ROOM_SPLIT] (export_pdf_check, on the case and a 9 x 6 m
 		-- hall north of it) the hall's boxes on circuit 1, its lamps'
