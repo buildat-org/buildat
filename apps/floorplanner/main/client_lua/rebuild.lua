@@ -882,9 +882,10 @@ do
 end
 
 -- The lamps that are on: each connected region of a volume's lamp voxels
--- is one light at its middle, not one per voxel; a box of a lamp material
--- is one at its centre. Only under PBR (user): in the unlit look, and so
--- in the plan view, a lamp's light only oversaturates.
+-- is one light at its middle, not one per voxel; a box, furniture or a
+-- curtain of a lamp material is one at its centre, a profile one at its
+-- outline's centroid ([FP_PROFILE_LAMP]). Only under PBR (user): in the
+-- unlit look, and so in the plan view, a lamp's light only oversaturates.
 build_lamps = function()
 	M.lamps_built = {}
 	if not M.pbr_now() then
@@ -925,7 +926,15 @@ build_lamps = function()
 						lamp_light(it.ox + lx, it.oy + ly, it.oz + lz, m)
 					end
 				end
-			elseif def.kind == KIND.box and is_lamp_entry(def.mat) then
+			elseif def.kind == KIND.profile and is_lamp_entry(def.mat) then
+				local pts = E.profile_points(it.def)
+				if #pts >= 3 then
+					local cx, cy = geom.centroid(pts)
+					local lx, ly, lz = geom.rot(cx, cy, 0, it.pitch, it.yaw, it.roll)
+					lamp_light(it.ox + lx, it.oy + ly, it.oz + lz, def.mat)
+				end
+			elseif is_lamp_entry(def.mat) and (def.kind == KIND.box or
+					def.kind == KIND.furniture or def.kind == KIND.curtain) then
 				lamp_light(it.x, it.y, it.z, def.mat)
 			end
 		end
@@ -2574,7 +2583,8 @@ local function build_layout(seen_voxels, wells)
 				for _, b in ipairs(it.parts) do
 					box_geometry(g, W(b[4] - b[1]) / 2, W(b[5] - b[2]) / 2,
 							W(b[6] - b[3]) / 2, row(def.mat), W(b[1] + b[4]) / 2,
-							W(b[2] + b[5]) / 2, W(b[3] + b[6]) / 2, M.tech_tint())
+							W(b[2] + b[5]) / 2, W(b[3] + b[6]) / 2,
+							M.tech_tint() or not lamp_on(id) and UNLIT or nil)
 				end
 				commit(g, lit_material)
 			end
@@ -2627,7 +2637,10 @@ local function build_layout(seen_voxels, wells)
 				M.tri_occ = 0
 			end
 			local pts = E.profile_points(it.def)
-			E.profile_mesh(g, pts, def.d, row(def.mat), M.tech_tint(), it.def)
+			E.profile_mesh(g, pts, def.d, row(def.mat),
+					M.tech_tint() or not lamp_on(id) and UNLIT or nil, it.def)
+			-- (for a check: its first vertex's tint's alpha, 0 unlit)
+			it.tint_a = TRI_LISTS[g][10]
 			commit(g, lit_material)
 			local rgb = M.cap_rgb(def.mat)
 			cap(it.plan or it.foot, it.y0, it.y1, rgb_color(rgb, 0.7),
@@ -2642,7 +2655,8 @@ local function build_layout(seen_voxels, wells)
 			node.position = magic.Vector3(W(it.x), W(it.y), W(it.z))
 			node.rotation = magic.Quaternion(it.pitch, it.yaw, it.roll)
 			local c = it.curtain
-			M.curtain_mesh(g, c, row(def.mat), M.tech_tint())
+			M.curtain_mesh(g, c, row(def.mat),
+					M.tech_tint() or not lamp_on(id) and UNLIT or nil)
 			-- (for a check: its triangles)
 			it.tris = #TRI_LISTS[g] / 36
 			local m = E.doc.ents[def.mat]

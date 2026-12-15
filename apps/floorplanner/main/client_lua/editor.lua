@@ -719,8 +719,8 @@ local function is_lamp_entry(id)
 	return e and e.type == "palette" and e.ints.kind == 4
 end
 
--- Whether an instance gives light: a volume with lamp voxels, or a box of
--- a lamp material
+-- Whether an instance gives light: a volume with lamp voxels, or a box, a
+-- profile, furniture or a curtain of a lamp material ([FP_PROFILE_LAMP])
 local function is_lamp(id)
 	local e = doc.ents[id]
 	if not e or e.type ~= "instance" then
@@ -735,7 +735,9 @@ local function is_lamp(id)
 		end
 		return false
 	end
-	return def.kind == KIND.box and is_lamp_entry(def.mat)
+	return (def.kind == KIND.box or def.kind == KIND.profile or
+			def.kind == KIND.furniture or def.kind == KIND.curtain) and
+			is_lamp_entry(def.mat)
 end
 
 -- [FP_LAMP_BOXES] The lamps an instance stands for: its group's lamp
@@ -6668,8 +6670,9 @@ do
 				send({{op = "set", ent = {id = S.linking, lists = {lamps = l}}}})
 			elseif t then
 				doc.notice("That is not a lamp" .. (alone and "" or
-						", nor in a group with one") .. ": a lamp is a box or " ..
-						"voxels of a lamp material", "error")
+						", nor in a group with one") .. ": a lamp is a box, a " ..
+						"profile, furniture, a curtain or voxels of a lamp " ..
+						"material", "error")
 			end
 			return
 		end
