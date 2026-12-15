@@ -3692,8 +3692,13 @@ local function build_toolbar()
 	local sh = M.sh.shell()
 	toolbar = panel.window(magic.HA_LEFT, magic.VA_TOP, 8, 8, false, "tools")
 	local row, used = panel.row(toolbar), 0
-	-- (a touchscreen's corner button at the top right beside it)
-	local room = ((sh and M.sh.pane_w() - 24) or
+	-- (a touchscreen's corner button at the top right beside it; the touch
+	-- pane's body beside its scroll bar, as shell.lua's fit_view fits it,
+	-- and the 4 place() counts past a row's last button: wider, a row was
+	-- laid down there one button to a row, [FP_TOUCH_PROPS_WIDE].
+	-- simplified: the bar at the style's 16 and always counted, a pane
+	-- that does not scroll keeps 20 spare)
+	local room = ((sh and M.sh.pane_w() - 32) or
 			(magic.ui.root.width - 16 - 12 - (S.touch and M.sh.corner_w() + 8 or
 			0))) / panel.share()
 	-- make(parent) makes the button
