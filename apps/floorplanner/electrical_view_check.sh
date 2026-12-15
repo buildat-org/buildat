@@ -934,8 +934,10 @@ print("FL1's dot clicked: %s" % sel)
 # the second click); the To buy tab at its top
 pv = re.findall(r"fp elec: panel (\w+) (\d+) tall, shown (\d+) at (\d+)", open(sys.argv[2] + "/f2.log", errors="replace").read())
 assert pv and int(pv[0][1]) > int(pv[0][2]), pv[:1]
-assert len(pv) > 1 and pv[1][0] == "view" and int(pv[1][3]) > 0, pv[:2]
-print("the View tab %s tall at 1280x720, shown %s, scrolled to Legend, kept at %s" % (pv[0][1], pv[0][2], pv[1][3]))
+# (the first line after Legend's row grew the page: the start may log twice)
+grown = [p for p in pv if p[0] == "view" and int(p[1]) > int(pv[0][1])]
+assert grown and int(grown[0][3]) > 0, pv[:4]
+print("the View tab %s tall at 1280x720, shown %s, scrolled to Legend, kept at %s" % (pv[0][1], pv[0][2], grown[0][3]))
 print("labels counted by kind; the notation as by hand; a symbol twice the pixels at twice the zoom; objects hidden; the settings round trip")
 PY
 echo "PASS: the Electrical view's View panel: labels, notation, sizes, dims, the layer over an object at the cut, the panel's clicks, the circuit filter, label placement, export and import"
