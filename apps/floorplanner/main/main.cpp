@@ -543,6 +543,13 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"frame_end", 0, 1, 0},
 		{"frame_off", -10000, 10000, 0},
 		{"frame_off2", -10000, 10000, 0},
+		// [FP_FRAMING_ENDS] The framing's ends this far in from the drawn
+		// ends (its nodes a and b), mm (negative: out past them), 0 where
+		// the joins leave the core's end; the core's end studs, plates and
+		// the c/c grid's start with them. Two that leave no room for the
+		// end studs: no framing
+		{"frame_inset_a", -10000, 10000, 0},
+		{"frame_inset_b", -10000, 10000, 0},
 	}, {}, {}},
 	{"room", {
 		{"mat_floor", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
@@ -606,6 +613,10 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"leaf", 0, 2, 0},       // door: single, double; window: fixed, casement, double casement
 		{"glazed", 0, 1, 0},     // door: a glass pane in each leaf (user)
 		{"measure", 0, 1, 0},    // window: w, h and sill read as the frame's, or the glass's (user)
+		// [FP_FRAMING_ENDS] A door's or a window's install gap, mm: the wall
+		// framing's rough opening this far off its frame (w x h) at the
+		// sides, above and under a window (framing.lua); 0 tight
+		{"install_gap", 0, 200, 10},
 		{"voxel_size", 1, 1000, 50}, // a voxel volume's, mm
 		// Stairs: w wide, rising h over their depth d along +Z in this
 		// many equal steps

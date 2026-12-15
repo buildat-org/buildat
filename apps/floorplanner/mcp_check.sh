@@ -46,7 +46,10 @@
 # colour_by "u floor" not as the plain one; refused: colour_by "x", 5,
 # without structure or in 3d; structure "yes"; electrical and structure.
 # [FP_FRAMING_VIEW] also: a wall's frame_end, frame_off, frame_off2 set
-# and read back, frame_end 2 refused.
+# and read back, frame_end 2 refused. [FP_FRAMING_ENDS] also its
+# frame_inset_a, frame_inset_b (one negative) set and read back, -10001
+# refused; a window definition's install_gap 10 when not given, 30 set,
+# 201 refused.
 #   apps/floorplanner/mcp_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -477,17 +480,31 @@ d = json.loads(call("edit", {"plan": "p1", "ops": [N(-1, 0, 0), N(-2, 4000, 0),
     "structure": -10}}}, {"op": "create", "ent": {"id": -6, "type": "wall", "ints":
     {"a": -2, "b": -3, "structure": -10}}}, W(-7, -3, -4), W(-8, -4, -1),
     {"op": "create", "ent": {"id": -9, "type": "room", "strs": {"name": "Hall"},
-    "lists": {"nodes": [-1, -2, -3, -4]}}}]}))
-sw, sw2, wt = d["ids"]["-5"], d["ids"]["-6"], d["ids"]["-10"]
+    "lists": {"nodes": [-1, -2, -3, -4]}}},
+    # ([FP_FRAMING_ENDS] a window type, its install_gap not given)
+    {"op": "create", "ent": {"id": -11, "type": "definition", "ints": {"kind": 4,
+    "w": 1000, "h": 1000}}}]}))
+sw, sw2, wt, wd = d["ids"]["-5"], d["ids"]["-6"], d["ids"]["-10"], d["ids"]["-11"]
+gap = lambda: [e for e in plan(ids=[wd])["entities"] if e["id"] == wd][0]["ints"]["install_gap"]
+assert gap() == 10, gap()
 # [FP_FRAMING_VIEW] a wall's studs' end and offsets set, read back; out of
 # range refused
 call("edit", {"plan": "p1", "ops": [{"op": "set", "ent": {"id": sw, "ints": {
-    "frame_end": 1, "frame_off": 150, "frame_off2": 600}}}]})
+    "frame_end": 1, "frame_off": 150, "frame_off2": 600, "frame_inset_a": 120,
+    "frame_inset_b": -80}}}, {"op": "set", "ent": {"id": wd, "ints": {"install_gap": 30}}}]})
 fi = [e for e in plan(ids=[sw])["entities"] if e["id"] == sw][0]["ints"]
-assert (fi["frame_end"], fi["frame_off"], fi["frame_off2"]) == (1, 150, 600), fi
+assert (fi["frame_end"], fi["frame_off"], fi["frame_off2"], fi["frame_inset_a"],
+    fi["frame_inset_b"]) == (1, 150, 600, 120, -80), fi
 call("edit", {"plan": "p1", "ops": [{"op": "set", "ent": {"id": sw, "ints": {"frame_end": 2}}}]},
     error=True)
-ok("a wall's framing fields set and read back, frame_end 2 refused")
+call("edit", {"plan": "p1", "ops": [{"op": "set", "ent": {"id": sw, "ints": {"frame_inset_b": -10001}}}]},
+    error=True)
+ok("a wall's framing fields set and read back, frame_end 2 and inset -10001 refused")
+# A window definition's install_gap: 10 when not given, 30 set, 201 refused
+assert gap() == 30, gap()
+call("edit", {"plan": "p1", "ops": [{"op": "set", "ent": {"id": wd, "ints": {"install_gap": 201}}}]},
+    error=True)
+ok("a window's install_gap 10 by default, 30 set, 201 refused")
 qt = json.loads(call("get_derived", {"plan": "p1"}))["quantities"]
 assert "walls" not in qt, qt.keys()
 qt = json.loads(call("get_derived", {"plan": "p1", "walls": True}))["quantities"]

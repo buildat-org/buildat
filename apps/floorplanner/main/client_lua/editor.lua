@@ -858,9 +858,10 @@ local function palette_texture()
 	-- cast no shadow (put() and voxel_geometry() in rebuild.lua)
 	M.no_shadow_rows = {}
 	-- The two rows of nothing, a preview's for each type, the entries, the
-	-- electrical boxes' white plastic, then the ground's ([FP_DAYLIGHT])
-	local n = #entries + 2 + #MATERIAL_KINDS + 1 + 2
-	M.ground_row, M.plastic_row = n - 1, n - 2
+	-- framing's pine, the electrical boxes' white plastic, then the ground's
+	-- ([FP_DAYLIGHT])
+	local n = #entries + 2 + #MATERIAL_KINDS + 1 + 3
+	M.ground_row, M.plastic_row, M.framing_row = n - 1, n - 2, n - 3
 	local image = magic.Image:new()
 	assert(image:SetSize(8, n, 4), "Image:SetSize")
 	local function put(x, y, rgb, a)
@@ -925,6 +926,10 @@ local function palette_texture()
 	local plastic = kind_preview(0)
 	plastic.base, plastic.roughness, plastic.specular = M.PLASTIC_RGB, 300, 400
 	put_row(M.plastic_row, plastic)
+	-- The framing's studs (framing.lua): wood, a light pine, its grain mild
+	local pine = kind_preview(1)
+	pine.base, pine.contrast, pine.scale = 0xe6cf9c, 300, 500
+	put_row(M.framing_row, pine)
 	-- The ground: the shader's own type 12, grass or snow in its own
 	-- colour; the knob is green 0, dry 0.5, snow 1
 	put(0, M.ground_row, ground, 12 * 20 / 255)
@@ -1871,7 +1876,8 @@ do
 				mat_mould_left = w.mat_mould_left, mat_mould_right = w.mat_mould_right,
 				structure = w.structure, structure_flip = w.structure_flip,
 				-- ([FP_FRAMING_VIEW] framing.lua)
-				frame_end = w.frame_end, frame_off = w.frame_off, frame_off2 = w.frame_off2}
+				frame_end = w.frame_end, frame_off = w.frame_off, frame_off2 = w.frame_off2,
+				frame_inset_a = w.frame_inset_a, frame_inset_b = w.frame_inset_b}
 	end
 
 	-- The ops that give a point a node: an existing one, a new one on an edge,
@@ -1898,9 +1904,10 @@ do
 			b.split[e.wall] = true
 			-- The wall keeps a->node and a copy of it takes node->b
 			local w = doc.ents[e.wall].ints
-			add_op(b, "set", {id = e.wall, ints = {b = ph}})
+			-- ([FP_FRAMING_ENDS] the new inner ends no inset)
+			add_op(b, "set", {id = e.wall, ints = {b = ph, frame_inset_b = 0}})
 			local f = wall_fields(w)
-			f.a, f.b = ph, w.b
+			f.a, f.b, f.frame_inset_a = ph, w.b, 0
 			local half = doc.placeholder()
 			add_op(b, "create", {id = half, type = "wall", ints = f})
 			-- What is in the wall past the split goes with the second half
@@ -4327,6 +4334,10 @@ local function build_props()
 					end
 					refresh_panels()
 				end, nil, nil, "fp_part") end)
+			end
+			-- [FP_FRAMING_ENDS] The wall framing's gap round its frame
+			if p.kind == KIND.door or p.kind == KIND.window then
+				int_field(i.def, "Install gap mm", "install_gap", p.install_gap)
 			end
 			-- [FP_WINDOWS_FI] A window's frame and outer trim, folded away
 			-- (the panel has no room for them on a small screen); the trim
