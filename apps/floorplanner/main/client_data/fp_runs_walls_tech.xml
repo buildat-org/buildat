@@ -1,0 +1,7 @@
+<!-- [FP_ELEC_RUNS_3D] The walls see-through with the runs shown
+(elec_runs3d.lua): the palette's surfaces blended, lit as Urho3D's
+LitTransparent -->
+<technique vs="main/Palette" ps="main/Palette">
+	<pass name="alpha" depthwrite="false" blend="alpha" />
+	<pass name="litalpha" depthwrite="false" blend="addalpha" />
+</technique>

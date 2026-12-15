@@ -415,6 +415,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		// Existing parts (a renovation's): 0 drawn as the rest, 1 grey, 2
 		// hidden (existing boxes and fully existing runs)
 		{"el_exist", 0, 2, 1},
+		// [FP_ELEC_RUNS_3D] What 3D and walking show: 0 the finished
+		// install, 1 the runs (tubes, the walls see-through, no objects)
+		{"el_show", 0, 1, 0},
 		// [FP_HVAC_ENVELOPE] The operating conditions (Structure's
 		// Conditions, conditions.lua): the climate (CLIMATES there, 0-3
 		// Finnish zones I-IV, 4 Riga, 5 Warsaw, 6 Budapest, 7 Athens), the

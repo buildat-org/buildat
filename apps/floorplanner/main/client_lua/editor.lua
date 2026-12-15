@@ -968,6 +968,8 @@ local image_tech = magic.cache:GetResource("Technique",
 -- What the palette's shader parameters and textures go on
 function M.palette_mats()
 	local l = {lit_material, glass_material}
+	-- ([FP_ELEC_RUNS_3D] and the walls' see-through copy, elec_runs3d.lua)
+	l[#l + 1] = M.runs3d_material
 	for _, m in pairs(M.image_mats) do
 		l[#l + 1] = m
 	end
@@ -9152,6 +9154,7 @@ E.default_material = default_material
 load("tool_roof.lua")(E)
 load("ground.lua")(E)
 load("tool_electrical.lua")(E)
+load("elec_runs3d.lua")(E)
 load("tool_structure.lua")(E)
 load("conditions.lua")(E)
 load("condense.lua")(E)
@@ -9892,6 +9895,11 @@ function M.start(d)
 	doc.listeners[#doc.listeners + 1] = function(changed, deleted)
 		if S.suspended then
 			return
+		end
+		-- [FP_ELEC_RUNS_3D] The runs' Show alone switched: nothing to build
+		-- (elec_runs3d.lua shows and hides what it made)
+		if E.runs3d_switch_only(changed, deleted) then
+			return refresh_panels()
 		end
 		for id in pairs(S.sel) do
 			if not doc.ents[id] then

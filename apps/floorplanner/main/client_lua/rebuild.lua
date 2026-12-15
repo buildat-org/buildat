@@ -764,6 +764,8 @@ local function build_hosted(id, it, def, e, geometry, commit)
 			commit(lg, lit_material)
 		else
 			local lg, node, pk = hinge(lf.x, 0, angle)
+			-- ([FP_ELEC_RUNS_3D] hidden with the runs shown)
+			M.door_leaves[#M.door_leaves + 1] = node
 			local x0, x1 = 0, lf.dir * lf.w
 			if x1 < x0 then
 				x0, x1 = x1, x0
@@ -799,6 +801,7 @@ local function build_hosted(id, it, def, e, geometry, commit)
 				local gg, gnode = part()
 				gnode.position = node.position
 				gnode.rotation = node.rotation
+				M.door_leaves[#M.door_leaves + 1] = gnode
 				B(gg, x0 + st, y0 + bot, -4, x1 - st, ly1 - top, 4, glass_col)
 				commit(gg, glass_material)
 			else
@@ -3062,6 +3065,8 @@ rebuild = function()
 	-- with no lamps lit (unlit, the plan view): no masks then
 	M.lamp_reach, M.room_boxes, M.room_mask, M.mask_of = nil, {}, {}, {}
 	M.wall_batch, M.group_of = {}, nil
+	-- [FP_ELEC_RUNS_3D] The doors' leaves' nodes (build_hosted)
+	M.door_leaves = {}
 	if M.pbr_now() then
 		for _, p in ipairs(of_type("palette")) do
 			if p.ints.kind == 4 then
@@ -3164,7 +3169,7 @@ rebuild = function()
 					y1 = sd.y1 + r.y, floor = sd.floor}
 		end
 		place.layers[#place.layers + 1] = {id = l.id, insts = E.inst_data, rel = r,
-				rooms = E.room_data}
+				rooms = E.room_data, nodes = E.inst_nodes}
 		for _, rd in pairs(E.room_data) do
 			areas[l.id] = (areas[l.id] or 0) + rd.net
 		end
