@@ -45,7 +45,7 @@ local function by_id(a, b)
 end
 
 -- What the planner derives, as its windows show it
-local function derived()
+local function derived(q)
 	local d = doc()
 	local der = E.elec_derived()
 	-- ([FP_MULTI_BOARD] a circuit's number, "2.3" where its building has
@@ -112,6 +112,8 @@ local function derived()
 	end
 	-- [FP_ENERGY] the energy results and the condensation checks
 	out.energy, out.condensation = E.energy_json()
+	-- [FP_STRUCT_MCP] the Quantities tab's, each wall type's Rw, each wall's
+	out.quantities = E.qty_json(q.walls)
 	return network.write_json(out)
 end
 
@@ -195,9 +197,15 @@ local function view(q)
 		over[k] = v
 	end
 	E.settings_over = over
-	if (q.electrical == true) ~= (S.electrical == true) then
-		E.elec_toggle()
+	-- The mode: Electrical, Structure ([FP_STRUCT_MCP], its Colour by) or
+	-- Floor
+	local mode = q.electrical == true and "electrical" or q.structure == true and
+			"structure" or "floor"
+	if S.mode ~= mode then
+		E.set_mode(mode)
 	end
+	local cb = type(q.colour_by) == "string" and q.colour_by or "none"
+	S.colour_by, S.colour_slab = cb:match("^%S+"), cb:match(" (%S+)$") or "floor"
 	local x0, z0, x1, z1 = extent()
 	local cx, cz = x0 and (x0 + x1) / 2 or 0, z0 and (z0 + z1) / 2 or 0
 	local size = x0 and math.max(x1 - x0, (z1 - z0) * w / h, 2000) or 10000
@@ -396,7 +404,7 @@ buildat.sub_packet("fp:agent", function(data)
 	end
 	log:info("fp agent: " .. tostring(q.kind) .. " in " .. d.plan_name)
 	if q.kind == "derived" then
-		local ok, text = pcall(derived)
+		local ok, text = pcall(derived, q)
 		return answer(q.key, not ok, ok and text or "Not derived: " ..
 				tostring(text))
 	end

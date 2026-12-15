@@ -511,6 +511,7 @@ function E.struct_props(props, sel)
 	end
 	E.energy_type(props, t)
 	E.condense_wall(props, first)
+	E.qty_wall(props, first)
 	return true
 end
 
