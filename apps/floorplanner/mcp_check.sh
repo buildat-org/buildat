@@ -47,7 +47,8 @@
 # without structure or in 3d; structure "yes"; electrical and structure.
 # [FP_FRAMING_VIEW] also: a wall's frame_end, frame_off, frame_off2 set
 # and read back, frame_end 2 refused. [FP_FRAMING_ENDS] also its
-# frame_inset_a, frame_inset_b (one negative) set and read back.
+# frame_inset_a, frame_inset_b (one negative) set and read back, -10001
+# refused.
 #   apps/floorplanner/mcp_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -490,7 +491,9 @@ assert (fi["frame_end"], fi["frame_off"], fi["frame_off2"], fi["frame_inset_a"],
     fi["frame_inset_b"]) == (1, 150, 600, 120, -80), fi
 call("edit", {"plan": "p1", "ops": [{"op": "set", "ent": {"id": sw, "ints": {"frame_end": 2}}}]},
     error=True)
-ok("a wall's framing fields set and read back, frame_end 2 refused")
+call("edit", {"plan": "p1", "ops": [{"op": "set", "ent": {"id": sw, "ints": {"frame_inset_b": -10001}}}]},
+    error=True)
+ok("a wall's framing fields set and read back, frame_end 2 and inset -10001 refused")
 qt = json.loads(call("get_derived", {"plan": "p1"}))["quantities"]
 assert "walls" not in qt, qt.keys()
 qt = json.loads(call("get_derived", {"plan": "p1", "walls": True}))["quantities"]

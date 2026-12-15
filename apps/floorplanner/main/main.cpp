@@ -540,9 +540,11 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"frame_end", 0, 1, 0},
 		{"frame_off", -10000, 10000, 0},
 		{"frame_off2", -10000, 10000, 0},
-		// [FP_FRAMING_ENDS] The framing's ends moved in from the drawn ends
-		// a and b, mm (negative: out past them); the core's end studs,
-		// plates and the c/c grid's start with them
+		// [FP_FRAMING_ENDS] The framing's ends this far in from the drawn
+		// ends (its nodes a and b), mm (negative: out past them), 0 where
+		// the joins leave the core's end; the core's end studs, plates and
+		// the c/c grid's start with them. Two that leave no room for the
+		// end studs: no framing
 		{"frame_inset_a", -10000, 10000, 0},
 		{"frame_inset_b", -10000, 10000, 0},
 	}, {}, {}},

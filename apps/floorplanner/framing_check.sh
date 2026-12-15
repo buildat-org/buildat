@@ -16,10 +16,15 @@
 # the east wall's two rows staggered half the c/c, in line with the c/c;
 # the brick wall none. [FP_FRAMING_ENDS] The east wall's two end studs the
 # core's whole width, neither row with its own there; the south wall's
-# end A inset 100 and end B -200 (out past it): the end studs and the c/c
-# grid's start moved with them, the battens' ends not; 0 again as before;
-# the east wall split with both, the outer ends keep theirs, the inner ones 0; the old
-# plan's insets 0. Warnings: the deep box, the east box on a stud (none
+# end A inset 100 and end B -200 (from its nodes; out past it): the end
+# studs and the c/c grid's start there, the battens' ends not; the wall
+# panel's field clamped (insa2d.png, ends2d.png); insets leaving no room:
+# no studs, said so (noroom.png); 0 again as before; the east wall's
+# insets move its full-width end studs; split with both, the outer ends
+# keep theirs, the inner ones 0; a T (a wall ending on a 300 mm wall's
+# centre line): inset 0 as before (121 in, the T hole's wedge), 150 its end
+# stud's face at the other's face exactly; a window by its free end: the end stud its
+# jamb's, none in it; the old plan's insets 0. Warnings: the deep box, the east box on a stud (none
 # moved off it), never the surface box; the ceiling box on a joist moved
 # under it, none along z; none of an unchecked box. Structure's plan view
 # draws the studs and joists (struct2d.png); Electrical's with its View
@@ -104,6 +109,16 @@ C
 		printf 'event fp_struct view 2d %d 300 1200\nframes 5\nscreenshot %s\n' $((X + $1)) "$t/$2.png"
 	done
 	echo "event fp_struct view 2d $((X + 2400)) 1500 4500"; echo "frames 3"
+	# The wall panel's end A field given 99999: clamped to leave two studs
+	printf 'event fp_framing select south wall\nframes 5\nmouse_pos 1330 500\nframes 2\n'
+	for i in $(seq 80); do printf 'mouse_wheel -1\nframes 1\n'; done
+	printf 'click LineEdit "100"\nframes 3\nkeypress End\nkeydown shift\nkeypress Home\nkeyup shift\n'
+	printf 'text 99999\nkeypress Return\nsync 5000\nframes 5\n'
+	probe clamp
+	# (as MCP may: no room left, the panel says so)
+	set_ south frame_inset_a 4950
+	echo "frames 3"; echo "screenshot $t/noroom.png"
+	probe noroom
 	set_ south frame_off 100; set_ south frame_inset_a 0; set_ south frame_inset_b 0
 	set_ east frame_off2 600
 	probe inline
@@ -164,8 +179,17 @@ C
 	p3 floor
 	# The east wall with both insets split: the outer ends keep theirs
 	set_ east frame_inset_a 100; set_ east frame_inset_b -200
+	probe eins
 	printf 'event fp_framing split east\nsync 5000\nframes 3\n'
 	probe split
+	# The T: the stem's end A automatic, then 150 (the bar's face); its end
+	# B, by a window, out 100
+	printf 'event fp_framing tee\nwait_log 5000 fp framing: tee\nsync 5000\nframes 3\n'
+	probe tee0
+	set_ stem frame_inset_a 150
+	probe tee150
+	set_ stem frame_inset_b -100
+	probe teeb
 	echo quit
 } > "$t/cmds"
 BUILDAT_FP_NAME=owner timeout 240 "$here/Build/bin/buildat" \
@@ -187,11 +211,15 @@ for m in re.finditer(r"fp framing wall (\w+) (\w+): frame ((?:-?\d+ ){5})depth (
         rows.append(([float(x) for x in c.split("/")], [int(x) for x in mids.split(",") if x]))
     W.setdefault(m.group(1), {})[m.group(2)] = dict(frame=tuple(int(x) for x in m.group(3).split()),
         depth=(m.group(4), m.group(5)), members=m.group(6), rows=rows)
-# ([FP_FRAMING_ENDS] the full-width end studs: middle along, across)
-ENDS = {}
-for m in re.finditer(r"fp framing ends (\w+) (\w+): ([^\n]*)", log):
+# ([FP_FRAMING_ENDS] each end's automatic distance in, room left, the
+# studs' outer faces along; the full-width end studs: middle along, across)
+ENDS, EN = {}, {}
+for m in re.finditer(r"fp framing ends (\w+) (\w+): auto (\S+) (\S+) room (\d) studs (\S+) (\S+?):"
+        r"([^\n]*)", log):
     ENDS.setdefault(m.group(1), {})[m.group(2)] = [(int(a), float(c0), float(c1))
-        for a, c0, c1 in re.findall(r"(-?\d+)@(-?[\d.]+)/(-?[\d.]+)", m.group(3))]
+        for a, c0, c1 in re.findall(r"(-?\d+)@(-?[\d.]+)/(-?[\d.]+)", m.group(8))]
+    EN.setdefault(m.group(1), {})[m.group(2)] = dict(auto=(float(m.group(3)), float(m.group(4))),
+        room=m.group(5) == "1", studs=(float(m.group(6)), float(m.group(7))))
 for m in re.finditer(r"fp framing probe (\w+): mode (\w+) view (\w+) el_framing (\d), 2d (\w+) "
         r"(\d+) studs (\d+) joists (\d+) boxes", log):
     P[m.group(1)] = dict(mode=m.group(2), on=m.group(5) == "true", studs=int(m.group(6)),
@@ -202,7 +230,8 @@ OUT = dict(re.findall(r"fp framing outlines (\w+): ([^\n]*)", log))
 IDS = dict((k, int(v)) for k, v in re.findall(r"(\w+)=(\d+)",
     (re.findall(r"fp framing: fixture  ([^\n]*)", log) or [""])[0]))
 for tag in ("old", "s2d", "endb", "off100", "inline", "moved", "joist", "alongz", "unchecked",
-        "logs", "e_off", "e_on", "keyed", "applied", "insa", "insb", "split"):
+        "logs", "e_off", "e_on", "keyed", "applied", "insa", "insb", "clamp", "noroom",
+        "eins", "split", "tee0", "tee150", "teeb"):
     if tag not in P:
         bad.append("no probe " + tag)
     WARN[tag] = [(int(i), w) for i, w in re.findall(r"fp framing warn %s: (\d+) ([^\n]*)" % tag, log)]
@@ -247,10 +276,38 @@ for tag in ("s2d", "inline"):
         mids and all(ends[0][0] + 48 <= x <= ends[1][0] - 48 for x in mids),
         "%s east ends %s rows %s" % (tag, ends, rows))
 want(all(ENDS["s2d"][n] == [] for n in ("south", "west", "north")), "single ends %s" % ENDS["s2d"])
-# The south wall's end A in 100 (studs from A, from its end stud), then end
-# B out 200 past the drawn end (studs from B); the battens keep their ends
-want(core("insa") == [177, 777, 1377, 1776, 3024, 3177, 3777, 4377, 4717], "inset A: %s" % core("insa"))
-want(core("insb") == [177, 717, 1317, 1776, 3024, 3117, 3717, 4317, 4917], "inset B: %s" % core("insb"))
+# The south wall's end A 100 in from its node (its automatic end 53 in;
+# studs from A, from its end stud), then end B 200 out past its node
+# (studs from B); the battens keep their ends
+want(EN["s2d"]["south"]["auto"] == (53.0, 59.4) and EN["insa"]["south"]["studs"] == (100.0, 4740.6),
+    "south auto, inset A %s %s" % (EN["s2d"]["south"], EN["insa"]["south"]))
+want(core("insa") == [124, 724, 1324, 1776, 3024, 3124, 3724, 4324, 4717], "inset A: %s" % core("insa"))
+want(core("insb") == [124, 176, 776, 1376, 1776, 3024, 3176, 3776, 4376, 4976], "inset B: %s" % core("insb"))
+want(EN["insb"]["south"]["studs"] == (100.0, 5000.0), "inset B studs %s" % EN["insb"]["south"])
+# The panel's 99999 clamped (5000 - 96: two studs left); 4950 (as MCP may)
+# none, said so
+want(W["clamp"]["south"]["frame"][3] == 4904 and EN["clamp"]["south"]["studs"] == (4904.0, 5000.0) and
+    EN["clamp"]["south"]["room"], "clamp %s %s" % (W["clamp"]["south"]["frame"], EN["clamp"]["south"]))
+want(W["noroom"]["south"]["frame"][3] == 4950 and not EN["noroom"]["south"]["room"] and
+    W["noroom"]["south"]["rows"][0][1] == [] and "stud=" not in W["noroom"]["south"]["members"],
+    "no room %s %s" % (W["noroom"]["south"], EN["noroom"]["south"]))
+# The double wall's insets (100 in, 200 out) move its full-width end studs
+e, cw = ENDS["eins"]["east"], ENDS["s2d"]["east"][0][1:]
+want([x[0] for x in e] == [124, 3176] and all(x[1:] == cw for x in e), "east insets %s" % e)
+# The T: the stem's automatic end A 121 from its node (the core's faces
+# where the outline's T hole wedge ends, as before); inset 150 puts its end
+# stud's outer face at the 300 mm bar's face exactly; end B automatic at
+# its node, the window 1350-1950 by it: its
+# jamb stud the end stud; out 100: a jamb and an end stud; none in it
+st = lambda tag: W[tag]["stem"]["rows"][0][1]
+want(EN["tee0"]["stem"]["auto"] == (121.0, 0.0) and EN["tee0"]["stem"]["studs"] == (121.0, 2000.0) and
+    EN["tee150"]["stem"]["studs"] == (150.0, 2000.0) and W["tee150"]["stem"]["frame"][3:] == (150, 0),
+    "tee %s %s" % (EN["tee0"]["stem"], EN["tee150"]["stem"]))
+want(st("tee0") == [145, 745, 1326, 1976] and st("tee150") == [174, 774, 1326, 1976], "tee studs %s %s" % (st("tee0"), st("tee150")))
+want(st("teeb") == [174, 774, 1326, 1974, 2076] and EN["teeb"]["stem"]["studs"] == (150.0, 2100.0),
+    "tee end B out %s %s" % (st("teeb"), EN["teeb"]["stem"]))
+for tag in ("tee0", "tee150", "teeb"):
+    want(not [x for x in st(tag) if 1350 - 24 < x < 1950 + 24], "%s: a stud in the window" % tag)
 want(W["insb"]["south"]["frame"] == (1, 0, 0, 100, -200), "insb frame %s" % (W["insb"]["south"]["frame"],))
 bt = lambda tag: (lambda m: (m[0], m[-1]))(W[tag]["south"]["rows"][1][1])
 want(bt("insb") == bt("s2d"), "battens' ends moved %s" % W["insb"]["south"]["rows"])
@@ -330,6 +387,6 @@ print("ok: the framing", P["s2d"], P["e_on"])
 PY
 echo "PASS: the framing: studs from either end and offset, either side of a window and none in it, double framing staggered, none in brick; boxes on a stud, too deep and on a joist warned; drawn in Structure's and Electrical's plan views; in 3D only when shown, a cuboid a member"
 if [ -n "${KEEP_TMP:-}" ]; then
-	echo "shots: $t/insa2d.png $t/ends2d.png $t/struct2d.png $t/elec2d.png $t/wallpanel.png $t/roompanel.png $t/boxpanel.png"
+	echo "shots: $t/insa2d.png $t/ends2d.png $t/noroom.png $t/struct2d.png $t/elec2d.png $t/wallpanel.png $t/roompanel.png $t/boxpanel.png"
 	echo "  $t/framing3d.png $t/struct3d_off.png $t/struct3d.png"
 fi

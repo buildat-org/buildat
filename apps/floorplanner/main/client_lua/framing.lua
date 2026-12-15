@@ -10,10 +10,10 @@
 -- extra framing layer's (kind 0) studs in their place across the wall;
 -- from the wall's chosen end (its frame_end, frame_off; the second row's
 -- frame_off2), an end stud at each of the core's ends as the wall's
--- outline has them at its joins, moved by its end insets (frame_inset_a,
--- frame_inset_b; [FP_FRAMING_ENDS]), a double framing's the core's whole
--- width, a stud either side of each opening, a
--- header over it and a sill under a window, none in it. A room's ceiling
+-- outline has them at its joins, or where its end insets put them
+-- (frame_inset_a, frame_inset_b; [FP_FRAMING_ENDS]), a double framing's
+-- the core's whole width, a stud either side of each opening, a header
+-- over it and a sill under a window, none in it. A room's ceiling
 -- type's framing layer's joists (its joist_dir, joist_off). Brick and log
 -- cores have none, nor a wall with no type.
 -- E.framing(layout) the layout, made again after a change to the plan;
@@ -158,9 +158,12 @@ local function wall_layout(e, t, f, outline, hosted, y0, y1)
 	local opens = hosted[e.id] or {}
 	local ms, grid = out.members, nil
 	-- [FP_FRAMING_ENDS] The core's rows from where both its faces are in
-	-- the outline (a mitred join's inner end), moved in by the wall's end
-	-- insets (negative: out past it); double framing's end studs the
-	-- core's whole width, both rows ending on them
+	-- the outline (a mitred join's inner end: out.auto, each end's distance
+	-- in from its node), or from the wall's end insets, the framing's ends
+	-- that far in from the nodes (negative: out past them; 0 automatic);
+	-- none when they leave no room for its two end studs (out.no_room).
+	-- Double framing's end studs the core's whole width, both rows ending
+	-- on them
 	local kc0, kc1 = math.min(k0, k1), math.max(k0, k1)
 	local double = i.core <= 1 and i.stud_w < i.core_w
 	local function span(c0, c1)
@@ -171,11 +174,18 @@ local function wall_layout(e, t, f, outline, hosted, y0, y1)
 		end
 	end
 	local ce0, ce1 = span(kc0, kc1)
-	out.core_len = ce0 and ce1 - ce0
+	local ia, ib = e.ints.frame_inset_a, e.ints.frame_inset_b
+	if ce0 then
+		out.auto = {ce0, f.len - ce1}
+		ce0, ce1 = ia ~= 0 and ia or ce0, ib ~= 0 and f.len - ib or ce1
+		if ce1 - ce0 < 2 * i.stud_h - 0.5 then
+			ce0, out.no_room = nil, true
+		end
+	end
 	for ri, r in ipairs(rows) do
 		local a0, a1 = span(r.c0, r.c1)
 		if r.plates then
-			a0, a1 = ce0 and ce0 + e.ints.frame_inset_a, ce0 and ce1 - e.ints.frame_inset_b
+			a0, a1 = ce0, ce1
 		end
 		if a0 then
 			local sw = r.sw
@@ -190,7 +200,14 @@ local function wall_layout(e, t, f, outline, hosted, y0, y1)
 					return ms[#ms]
 				end
 			end
+			-- (one on a stud already there not made: an end stud is an
+			-- opening's near the end)
 			local function fix(a, b)
+				for _, x in ipairs(fixed) do
+					if over(a, b, x[1], x[2]) then
+						return
+					end
+				end
 				if add(kind, a, b, sy0, sy1) then
 					fixed[#fixed + 1] = {a, b}
 				end
@@ -215,12 +232,12 @@ local function wall_layout(e, t, f, outline, hosted, y0, y1)
 			for _, x in ipairs(ends) do
 				if not (double and r.plates) then
 					fix(x[1], x[2])
-				elseif x[2] - x[1] > 0.5 then
+				else
 					-- (made with the first row, row 0: neither row's)
 					fixed[#fixed + 1] = x
-					if not r.second then
-						ms[#ms + 1] = {k = kind, a0 = x[1], a1 = x[2], c0 = kc0, c1 = kc1,
-							y0 = sy0, y1 = sy1, row = 0}
+					local m = not r.second and add(kind, x[1], x[2], sy0, sy1)
+					if m then
+						m.c0, m.c1, m.row = kc0, kc1, 0
 					end
 				end
 			end
@@ -603,7 +620,8 @@ function E.framing_props(props, e, t)
 	for _, m in ipairs(wl.members) do
 		n = n + (m.k == "stud" and 1 or 0)
 	end
-	panel.label(props, "Framing: " .. n .. " studs", magic.Color(1.0, 0.75, 0.3))
+	panel.label(props, wl.no_room and "Framing: none, the insets leave no room" or
+			"Framing: " .. n .. " studs", magic.Color(1.0, 0.75, 0.3))
 	panel.dropdown(props, "Studs from", {{"End A (its a)", 0}, {"End B (its b)", 1}},
 			e.ints.frame_end, function(v)
 		E.send({{op = "set", ent = {id = e.id, ints = {frame_end = v}}}})
@@ -613,20 +631,25 @@ function E.framing_props(props, e, t)
 		int(props, e.id, "Row B offset mm", "frame_off2", e.ints.frame_off2)
 		panel.label(props, "(0: half the c/c, staggered; the c/c: in line)")
 	end
-	-- [FP_FRAMING_ENDS] (the two leave the core two studs long at least)
-	if t.ints.core <= 1 and wl.core_len then
-		for _, x in ipairs({{"A", "frame_inset_a", "frame_inset_b"},
+	-- [FP_FRAMING_ENDS] Each end's in from its node, clamped to leave the
+	-- core two studs long at least (0, automatic, always)
+	if t.ints.core <= 1 and wl.auto then
+		for k, x in ipairs({{"A", "frame_inset_a", "frame_inset_b"},
 				{"B", "frame_inset_b", "frame_inset_a"}}) do
 			panel.field(props, "Framing end " .. x[1] .. " inset mm", e.ints[x[2]], function(s)
 				local v = tonumber(s)
 				if v and v == v then
-					v = math.min(v, wl.core_len - e.ints[x[3]] - 2 * t.ints.stud_h)
+					local other = e.ints[x[3]] ~= 0 and e.ints[x[3]] or wl.auto[3 - k]
+					v = math.min(v, math.max(0, wl.f.len - other - 2 * t.ints.stud_h))
 					v = math.floor(math.max(-10000, math.min(10000, v)) + 0.5)
 					E.send({{op = "set", ent = {id = e.id, ints = {[x[2]] = v}}}})
 				end
 			end)
+			local au = math.floor(wl.auto[k] + 0.5)
+			panel.label(props, string.format("(0: auto, %d mm %s)", math.abs(au),
+					au < 0 and "out" or "in"))
 		end
-		panel.label(props, "(in from the drawn end; negative: out past it)")
+		panel.label(props, "(from the drawn end, its node; negative: out past it)")
 	end
 end
 function E.framing_room(props, room)
@@ -669,8 +692,8 @@ end
 -- **The framing in 3D** (Electrical's View panel's Show: the framing, or
 -- the runs and framing, main.cpp's el_show 2 and 3; Structure's View
 -- panel's Framing, st_framing): every layout's members (studs, plates,
--- headers, sills, battens, joists) as cuboids in the wood material kind's
--- look (the palette's wood preview row), lit as the scene, one drawable a
+-- headers, sills, battens, joists) as cuboids in a light pine (editor.lua's
+-- palette_texture(): its framing row), lit as the scene, one drawable a
 -- layout; with elec_runs3d.lua's see-through walls and hidden objects.
 -- Made only in a frame that shows it, again after a change to the plan
 -- when shown next (E.framing3d, elec_runs3d.lua's each frame)
@@ -760,7 +783,8 @@ end
 function E.framing3d(show)
 	if show then
 		doc()
-		local key = gen .. ":" .. tostring(S.layout)
+		-- (and the palette: its framing row moves with the entries)
+		local key = gen .. ":" .. tostring(S.layout) .. ":" .. E.palette_gen
 		if key ~= F3.key then
 			F3.key = key
 			build3d()
@@ -900,6 +924,31 @@ magic.SubscribeToEvent("command_seq:fp_framing", function(_, ev)
 		E.send({{op = "set", ent = {id = F.slab, lists = {layers = l}}}}, function(err)
 			log:info("fp framing: logbeams " .. err)
 		end)
+	elseif a[1] == "tee" then
+		-- [FP_FRAMING_ENDS] East of the fixture a T: a 300 mm untyped wall
+		-- along z (bar1, bar2 joined at its middle) and a 2000 mm single
+		-- framed one (stem) from that node, a 600 mm window 50 in from its
+		-- free end
+		local x0, ops, ids = d.ents[F.n1].ints.x + 8000, {}, {}
+		local function mk(name, ty, ints)
+			ids[name] = d.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = ids[name], type = ty, ints = ints}}
+		end
+		for k, p in ipairs({{0, 0}, {0, 1500}, {0, 3000}, {2000, 1500}}) do
+			mk("t" .. k, "node", {layout = S.layout, x = x0 + p[1], z = p[2]})
+		end
+		mk("bar1", "wall", {a = ids.t1, b = ids.t2, thickness = 300})
+		mk("bar2", "wall", {a = ids.t2, b = ids.t3, thickness = 300})
+		mk("stem", "wall", {a = ids.t2, b = ids.t4, structure = F.single})
+		mk("stemwin", "definition", {kind = 4, w = 600, h = 1200})
+		mk("stemw", "instance", {def = ids.stemwin, layout = S.layout, host = ids.stem,
+			along = 1650, sill = 900})
+		E.send(ops, function(err)
+			for k, v in pairs(ids) do
+				F[k] = S.real[v]
+			end
+			log:info("fp framing: tee " .. err)
+		end)
 	elseif a[1] == "split" then
 		-- "split <name>": a node put into its wall's middle (tool_structure.lua's)
 		local id = F[a[2]]
@@ -929,7 +978,7 @@ magic.SubscribeToEvent("command_seq:fp_framing", function(_, ev)
 	elseif a[1] == "probe" then
 		local tag = a[2] or ""
 		local names, named = {}, {}
-		for _, name in ipairs({"south", "east", "north", "west"}) do
+		for _, name in ipairs({"south", "east", "north", "west", "stem"}) do
 			names[#names + 1], named[F[name] or 0] = name, true
 		end
 		for _, e in ipairs(E.of_type("wall")) do
@@ -966,14 +1015,22 @@ magic.SubscribeToEvent("command_seq:fp_framing", function(_, ev)
 						e.ints.frame_off2, e.ints.frame_inset_a, e.ints.frame_inset_b,
 						tostring(wl and wl.depth[0]), tostring(wl and wl.depth[1]),
 						table.concat(kt, " "), table.concat(rows, " ")))
-				-- ([FP_FRAMING_ENDS] the full-width end studs: middle along, across)
-				local ends = {}
+				-- ([FP_FRAMING_ENDS] each end's automatic distance in, whether
+				-- the insets leave no room, the studs' outer faces along, the
+				-- full-width end studs: middle along, across)
+				local ends, s0, s1 = {}, math.huge, -math.huge
 				for _, m in ipairs(wl and wl.members or {}) do
 					if m.row == 0 then
 						ends[#ends + 1] = string.format("%.0f@%.0f/%.0f", (m.a0 + m.a1) / 2, m.c0, m.c1)
 					end
+					if m.k == "stud" then
+						s0, s1 = math.min(s0, m.a0), math.max(s1, m.a1)
+					end
 				end
-				log:info(string.format("fp framing ends %s %s: %s", tag, name, table.concat(ends, " ")))
+				local au = wl and wl.auto or {0, 0}
+				log:info(string.format("fp framing ends %s %s: auto %.1f %.1f room %d studs %.1f %.1f:%s",
+						tag, name, au[1], au[2], wl and wl.no_room and 0 or 1, s0, s1,
+						table.concat(ends, " ")))
 			end
 		end
 		local r = d.ents[F.room or 0]
