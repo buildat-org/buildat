@@ -26,10 +26,13 @@
 # a U in a group with a box of no material, each linked to a ceiling box
 # by Link lamps (the group by its box), walked to and E pressed: on, a
 # light at the L's centroid (the U's within its outline, its centroid
-# being outside) and its mesh not tinted unlit; off, neither. Furniture
-# of the lamp material the same, its light at its middle. The
-# plan's other lamps off first; shots prof_off.png and prof_on.png (P1),
-# at night.
+# being outside) and its mesh not tinted unlit; off, neither. The group
+# has a second lamp profile, of a lamp entry twice as bright: both on,
+# one light at their points' middle, of its brightness, none at each;
+# it follows a drag of the group and of the U alone; the second one off,
+# one light at the U's point. Furniture of the lamp material the same as
+# a profile, its light at its middle. The plan's other lamps off first;
+# shots prof_off.png and prof_on.png (P1), at night.
 #   apps/floorplanner/lights_elec_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -445,6 +448,9 @@ C
 	press; echo "event fp_elec profstate p1on"; echo "screenshot $t/prof_on.png"
 	printf 'event fp_elec proflook PB -700\nframes 5\nmouse_pos 800 450\nframes 3\n'
 	press; echo "event fp_elec profstate p2on"
+	printf 'event fp_elec profdrag P2,P3,PB 500\nframes 3\nevent fp_elec profdrag P2 500\nframes 3\n'
+	printf 'event fp_elec profset P3 0\nwait_log 5000 fp elec: profset\nsync 5000\nframes 3\n'
+	echo "event fp_elec profstate p3off"
 	press; echo "event fp_elec profstate p2off"
 	printf 'event fp_elec proflook PF 1000\nframes 5\nmouse_pos 800 450\nframes 3\n'
 	press; echo "event fp_elec profstate pfon"
@@ -456,14 +462,20 @@ import sys, re
 log = open(sys.argv[1], errors="replace").read()
 bad = [m.group(0)[:200] for m in re.finditer(r".*(stack traceback|attempt to |Lua error|\.lua:\d+:).*", log)]
 got = dict(re.findall(r"fp lights profstate (\w+): (.*)", log))
-L, PB = "LBp1=P1 LBp2=P2", "PB=false,false,0,nil"
-F0, F1 = "PF=true,false,0,0", "PF=true,true,1,1"
-want = {"linked": "%s P1=true,false,0,0,in P2=true,false,0,0,in %s %s" % (L, PB, F0),
-	"off": "%s P1=true,false,0,0,in P2=true,false,0,0,in %s %s" % (L, PB, F0),
-	"p1on": "%s P1=true,true,1,1,in P2=true,false,0,0,in %s %s" % (L, PB, F0),
-	"p2on": "%s P1=true,true,1,1,in P2=true,true,1,1,in %s %s" % (L, PB, F0),
-	"p2off": "%s P1=true,true,1,1,in P2=true,false,0,0,in %s %s" % (L, PB, F0),
-	"pfon": "%s P1=true,true,1,1,in P2=true,false,0,0,in %s %s" % (L, PB, F1)}
+# P1, P2, P3, PB, PF (each: lamp, on, lights at its point, tint, in its
+# outline), G (the lights at P2's and P3's middle, the brightness)
+OFF, ON, GRP = "true,false,0,0,in", "true,true,1,1,in", "true,true,0,1,in"
+def st(p1, p2, p3, pf, g):
+	return ("LBp1=P1 LBp2=P2,P3 P1=%s P2=%s P3=%s PB=false,false,0,nil PF=%s G=%s"
+		% (p1, p2, p3, pf, g))
+F0, F1 = "true,false,0,0", "true,true,1,1"
+want = {"linked": st(OFF, OFF, OFF, F0, "0,0"), "off": st(OFF, OFF, OFF, F0, "0,0"),
+	"p1on": st(ON, OFF, OFF, F0, "0,0"), "p2on": st(ON, GRP, GRP, F0, "1,2000"),
+	"p3off": st(ON, ON, OFF, F0, "0,0"), "p2off": st(ON, OFF, OFF, F0, "0,0"),
+	"pfon": st(ON, OFF, OFF, F1, "0,0")}
+drags = dict(re.findall(r"fp lights profdrag (\S+) -?\d+: (\d+)", log))
+if drags != {"P2,P3,PB": "1", "P2": "1"}:
+	bad.append("the group's light not where a drag put it: %s" % drags)
 for k, v in want.items():
 	if got.get(k) != v:
 		bad.append("%s: %s, not %s" % (k, got.get(k), v))
