@@ -28,8 +28,13 @@
 #      moves it (a 1 m part's too, zoomed out); a side typed off the grid
 #      lands on it after a drag; over another part's corner, a drag in
 #      the zone resizes, a click selects the other (the guide says both);
-#   1b. [FP_ROOF_EAVE_CUT] in Floor mode no roof faces nor walk solid;
-#      in Exterior each eave cut square (its vertical as long as its
+#   1a. [FP_WALK_ROOF] in Floor mode the parts built with their walker's
+#      box and the shadow slabs under them; in Floor, Electrical and
+#      Structure the roof's nodes drawn walking only (not in 3D nor 2D),
+#      the slabs under it the other way round; in Exterior the roof in
+#      every view; a walk/3D switch rebuilds nothing; none built in 2D
+#      outside Exterior;
+#   1b. [FP_ROOF_EAVE_CUT] in Exterior each eave cut square (its vertical as long as its
 #      soffit, no slab vertex under the soffit; none when flat), the
 #      slab's faces by normal in mat / mat_side / mat_bottom (the shed's
 #      Brick sides, Paint bottom);
@@ -38,8 +43,13 @@
 #      faces, the slab the overhang past them; with no walls from the lines;
 #      walls drawn clockwise, a side half out half centred: the centred
 #      half's band up to the underside at its face;
-#   4. exported and imported as ro2: the parts' fields and materials as before.
-# Shots (KEEP_TMP=1 keeps them): plan.png (2D, Exterior), t.png (the T
+#   4. exported and imported as ro2: the parts' fields and materials as before;
+#   5. [FP_WALK_ROOF] A's eaves at 1200 (an attic's knee wall): the walker's
+#      box from the room's ceiling, and walking in Floor from inside A the
+#      walker stays in.
+# Shots (KEEP_TMP=1 keeps them): floor_eaves.png and floor_gable.png
+# (Floor, walking: A's south side, B's west one), floor_3d.png (Floor, the
+# T from the south-west, no roof), plan.png (2D, Exterior), t.png (the T
 # from the south-west, lit), shed.png (the shed from the east, lit),
 # handles.png (2D, the selected part's handles), face.png (the offset
 # walls' south-west corner, lit).
@@ -109,9 +119,14 @@ def tile(c):
     return max(c) < 110 and c[2] > c[0]
 # Each part as built: {x0: (fields, mat, faces, gable_mat, top)}, and the
 # plan's ceiling
+# (and in drawn: the roof's nodes enabled and all, the slabs' under it
+# the same, the rebuilds)
+drawn = None
 def dump():
-    r = step(r"fp_roof: (roof[^\n]*?|) ?slabs (\d+) ceiling (\d+)", "sync 5000", "frames 5",
-             "event fp_roof")
+    global drawn
+    r = step(r"fp_roof: (roof[^\n]*?|) ?slabs (\d+) ceiling (\d+) roof (\d+)/(\d+) "
+             r"roofless (\d+)/(\d+) gen (\d+)", "sync 5000", "frames 5", "event fp_roof")
+    drawn = tuple(int(r.group(i)) for i in range(4, 9))
     out = {}
     for m in re.finditer(r"roof (x0=[^;]*?) mat=(\S+) faces top (\d+) under (\d+) "
                          r"edge (\d+) gable (\d+) gable_mat (\S+) top (-?\d+) (-?\d+) (-?\d+) "
@@ -148,16 +163,52 @@ step("Privileges:", "frames 3", 'click DropDownList "fp_mode"', "wait_log 3000 f
      "frames 3", 'click Text "fp_mode: Editing"', "wait_log 5000 Privileges:")
 if step(r"fp_roof: made (\S*)", "event fp_roof make").group(1):
     fail("the fixture: " + text()[-300:])
-# [FP_ROOF_EAVE_CUT] Floor mode draws no roof, nor walks it, and every
-# room keeps its shadow slab
+# [FP_WALK_ROOF] Floor mode builds the parts and their walker's boxes; the
+# shadow slabs under them are built too (roofless), 2 elsewhere
 made, ceil, slabs = dump()
-if any(p[2] != (0, 0, 0, 0) or p[7] != -1 for p in made.values()) or len(made) != 9 \
-        or slabs <= 2:
-    fail("Floor mode: %s, slabs %d" % (made, slabs))
-step("fp design mode: exterior", 'click DropDownList "fp_design_mode"',
-     "wait_log 3000 fp_design_mode open", "frames 3", 'click Text "fp_design_mode: Exterior"')
+if any(p[2] == (0, 0, 0, 0) or p[7] == -1 for p in made.values()) or len(made) != 9 \
+        or slabs != 2 or drawn[3] == 0:
+    fail("Floor mode: %s, slabs %d, drawn %s" % (made, slabs, drawn))
+def mode(m):
+    step("fp design mode: " + m.lower(), 'click DropDownList "fp_design_mode"',
+         "wait_log 3000 fp_design_mode open", "frames 3",
+         'click Text "fp_design_mode: %s*"' % m)
+# Each view's roof and slabs drawn: roof all and slabs none, or the other
+# way round; a walk/3D switch with no rebuild
+def views(m, walk_only):
+    got = {}
+    for v, k in (("2d", "F1"), ("3d", "F2"), ("walk", "F3"), ("3d", "F2")):
+        send("keypress " + k, "frames 3")
+        dump()
+        on = not walk_only or v == "walk"
+        # (none built in 2D outside Exterior)
+        none = walk_only and v == "2d"
+        if (drawn[1] != 0) == none or drawn[0] != (drawn[1] if on else 0) or \
+                drawn[2] != (0 if on else drawn[3]):
+            fail("%s, %s: roof and the slabs under it drawn %s" % (m, v, drawn))
+        got.setdefault(v, []).append(drawn[4])
+    if got["walk"][0] != got["3d"][0] or got["3d"][1] != got["3d"][0]:
+        fail("%s: a walk/3D switch rebuilt: %s" % (m, got))
+for m in ("Floor", "Electrical", "Structure"):
+    if m != "Floor":
+        mode(m)
+    views(m, True)
+print("ok: Floor, Electrical, Structure: the roof drawn walking only (none built in 2D), "
+      "the slabs under it in 3D and 2D; a walk/3D switch no rebuild", flush=True)
+# Floor's look: walking, A's south side and B's west one; the T from the
+# south-west in 3D, no roof
+mode("Floor")
+step("fp_image: pbr", "event fp_image pbr")
+send("event fp_skirt walk 2000 -6000 0 -5", "frames 10")
+shot("floor_eaves")
+send("event fp_skirt walk -4000 3000 90 10", "frames 10")
+shot("floor_gable")
+cam(-9000, 9000, -9000, 45, 25)
+shot("floor_3d")
+mode("Exterior")
+views("Exterior", False)
 made, ceil, slabs = dump()
-print("ok: Floor mode: no roof faces, no walk solid, slabs %d" % slabs, flush=True)
+print("ok: Exterior: the roof drawn in every view", flush=True)
 
 # 1. the meshes (the top's highest point: None where the ends tie)
 t30, t15 = math.tan(math.radians(30)), math.tan(math.radians(15))
@@ -464,11 +515,35 @@ if got[0][2][0] == 0:
 if got != before:
     fail("imported: %s, not %s" % (got, before))
 print("ok: exported and imported as ro2: the parts' fields as before", flush=True)
+
+# [FP_WALK_ROOF] an attic's knee wall: A's eaves at 1200, under its room's
+# ceiling; the walker's box from the ceiling, and walking 2 m on in Floor
+# from inside it the walker stays in
+mode("Floor")
+# (ro2 entered viewing)
+step("Privileges:", "frames 3", 'click DropDownList "fp_mode"', "wait_log 3000 fp_mode open",
+     "frames 3", 'click Text "fp_mode: Editing"', "wait_log 5000 Privileges:")
+step("fp_roof: eave", "event fp_roof eave 0 1200")
+a = dump()[0][0]
+if a[6] != 1200 or a[7] != ceil:
+    fail("low eaves: built at %d, the walker's box from %d, not %d" % (a[6], a[7], ceil))
+send("event fp_skirt walk 2000 1000 0 0", "frames 10", "mouse_pos 550 400",
+     "mouse_down middle", "frames 2")
+for i in range(10, 210, 10):
+    send("mouse_pos 550 %d" % (400 - i), "frames 1")
+send("mouse_up middle", "frames 3")
+r = step(r"fp_view \(attic\): walk: the camera at (-?[\d.]+), (-?[\d.]+), (-?[\d.]+) m",
+         "event fp_view attic")
+x, y, z = (float(r.group(i)) for i in (1, 2, 3))
+if not (0 < x < 10 and 2.5 < z < 6 and abs(y - 1.6) < 0.01):
+    fail("walking under low eaves: the camera at %.2f %.2f %.2f, not in A past z 2.5" %
+         (x, y, z))
+print("ok: low eaves: the walker's box from the ceiling under them, walked in", flush=True)
 send("quit")
 PY
 wait "$cli" || fail "the client ($t/f.log)"
 if grep -aq "stack traceback\|Crash: SIG" "$t/f.log"; then
 	fail "$(grep -a -m1 -A5 "stack traceback\|Crash: SIG" "$t/f.log")"
 fi
-[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{plan,handles,t,shed,gable,slope}.png"
+[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/{floor_eaves,floor_gable,floor_3d,plan,handles,t,shed,gable,slope}.png"
 echo "PASS: roof parts: a T of two gables, a shed, a flat one, their meshes; the Roof tool; undo, export and import"

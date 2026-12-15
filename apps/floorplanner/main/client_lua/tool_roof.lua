@@ -46,11 +46,12 @@ end
 -- Whether a room's outline is under a part of the layout being built (by
 -- a point inside it), for rebuild.lua's shadow slab
 function M.roof_covers(pts)
-	if S.mode ~= "exterior" then
+	local roofs = E.of_type("roof")
+	if #roofs == 0 then
 		return false
 	end
 	local x, z = middle(pts)
-	for _, r in ipairs(E.of_type("roof")) do
+	for _, r in ipairs(roofs) do
 		if inside(r.ints, x, z) then
 			return true
 		end
@@ -60,7 +61,8 @@ end
 
 -- What a part stands on in the layout being built (E.wall_data,
 -- E.room_data, M.wall_faces): {eave = its own, else the highest ceiling of
--- the rooms under it, else the plan's; mat = the infill's where a side has no wall: the
+-- the rooms under it, else the plan's; ceil = that highest ceiling, 0 with
+-- no rooms under it; mat = the infill's where a side has no wall: the
 -- facade, else the outside face of the longest wall along an end (a
 -- gable's, a shed's), else 0; sides = "x0"|"x1"|"z0"|"z1" -> {walls =
 -- {{a, b (its span along the side, in the rectangle), top, mat (its
@@ -79,7 +81,7 @@ function E.roof_context(i, facade)
 		end
 	end
 	local ctx = {eave = i.eave > 0 and i.eave or eave > 0 and eave or
-			settings().ceiling, mat = facade, sides = {}}
+			settings().ceiling, ceil = eave, mat = facade, sides = {}}
 	local best = 0
 	for id, w in pairs(E.wall_data) do
 		local function on(a, b, c)
@@ -678,8 +680,12 @@ end
 -- <name> top <x> <y> <z> rise <mm>" (the top's highest vertex, rounded
 -- to mm; how far its edge strips rise above its top surface, at most)
 -- eave_built <mm> solid_y0 <the walker's box's foot> infill_y0 <the
--- infill's lowest point, -1 none>", then "slabs <the rooms' shadow slabs built>".
+-- infill's lowest point, -1 none>", then "slabs <the rooms' shadow slabs built>
+-- ceiling <mm> roof <enabled>/<nodes> roofless <enabled>/<nodes> gen
+-- <rebuilds>" ([FP_WALK_ROOF]: the current layout's roof part's nodes and
+-- the shadow slabs under it, as drawn).
 -- "event fp_roof view <x> <z> <span>": the plan view there.
+-- "event fp_roof eave <x0> <mm>": the current layout's part at x0's eaves.
 magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 	local doc = E.doc
 	local function name(m)
@@ -695,6 +701,17 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 		M.pick_view("2d")
 		S.cx, S.cz, S.span, S.dirty = v[1], v[2], v[3], true
 		log:info("fp_roof: view")
+		return
+	end
+	-- [FP_WALK_ROOF] "eave <x0> <mm>": the part at x0's eaves set
+	local x0, mm = p:match("^eave (%-?%d+) (%d+)$")
+	if x0 then
+		for _, r in ipairs(E.of_type("roof")) do
+			if r.ints.x0 == tonumber(x0) then
+				send({{op = "set", ent = {id = r.id, ints = {eave = tonumber(mm)}}}})
+			end
+		end
+		log:info("fp_roof: eave")
 		return
 	end
 	if p == "guide" then
@@ -969,8 +986,17 @@ magic.SubscribeToEvent("command_seq:fp_roof", function(_, d)
 	for k, o in ipairs(out) do
 		out[k] = o[2]
 	end
+	local function on(n)
+		local k = 0
+		for i = 0, n and n:GetNumChildren() - 1 or -1 do
+			k = k + (n:GetChild(i).enabled and 1 or 0)
+		end
+		return k .. "/" .. (n and n:GetNumChildren() or 0)
+	end
+	local parts = E.place.parts[S.layout] or {}
 	log:info("fp_roof: " .. table.concat(out, "; ") .. " slabs " .. M.shadow_slabs ..
-			" ceiling " .. settings().ceiling)
+			" ceiling " .. settings().ceiling .. " roof " .. on(parts.roof) ..
+			" roofless " .. on(parts.roofless) .. " gen " .. M.build_gen)
 end)
 end
 -- vim: set noet ts=4 sw=4:
