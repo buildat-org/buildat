@@ -2050,18 +2050,23 @@ local function build_layout(seen_voxels, wells)
 		-- their own, a child node, that casts no shadow: a lamp in a glass
 		-- shade lights the room, a lamp's body is not in the way of its
 		-- own light nor the sun's, and the sun comes through glass. Looked
-		-- for first, so a plan's with none are not copied.
+		-- for first, so a plan's with none are not copied: under the
+		-- palette's material only (a model's 11th is a texture's u); an
+		-- object's list is of its one entry, its first face says
 		local rows = M.no_shadow_rows
 		local some = false
-		if not clear and material ~= glass_material and next(rows) then
-			for k = 0, #list - 36, 36 do
+		if not clear and material == lit_material and next(rows) then
+			local last = M.geo_owner and 0 or #list - 36
+			for k = 0, math.min(last, #list - 36), 36 do
 				if rows[list[k + 11]] then
 					some = true
 					break
 				end
 			end
 		end
-		if some then
+		if some and M.geo_owner then
+			clear = true
+		elseif some then
 			local of, rest = {}, {}
 			for k = 0, #list - 36, 36 do
 				local out = rows[list[k + 11]] and of or rest
