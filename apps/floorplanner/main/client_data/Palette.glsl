@@ -702,6 +702,8 @@ void PS()
         if (vColor.a < 0.998)
             tint = vec3(1.0);
     #endif
+    // ([FP_ELEC_RUNS_3D] a see-through copy's opacity: elec_runs3d.lua)
+    alpha *= cMatDiffColor.a;
     albedo *= tint;
     // The technical plan look: no materials, the floors one pale grey and
     // the ground its tint of it

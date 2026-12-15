@@ -1,0 +1,6 @@
+<!-- [FP_ELEC_RUNS_3D] An image entry's surfaces see-through with the runs
+shown: fp_runs_walls_tech.xml's passes with palette_image_tech.xml's IMAGE -->
+<technique vs="main/Palette" ps="main/Palette" psdefines="IMAGE">
+	<pass name="alpha" depthwrite="false" blend="alpha" />
+	<pass name="litalpha" depthwrite="false" blend="addalpha" />
+</technique>

@@ -3075,6 +3075,8 @@ function E.elec_view_panel(w)
 			(c.strs.name ~= "" and ": " .. c.strs.name or ""),
 			(many or st.el_circuit == c.id + 1000) and c.id + 1000 or c.ints.number}
 	end
+	-- [FP_ELEC_RUNS_3D] (3D and walking's, elec_runs3d.lua)
+	steps("Show", {{"the finished install", 0}, {"the runs", 1}}, "el_show", "")
 	steps("Circuits", cs, "el_circuit", "")
 	steps("Symbol unit", SYM_STEPS, "el_sym", " mm")
 	steps("Text", TEXT_STEPS, "el_text", " mm")
@@ -6388,6 +6390,8 @@ function E.elec_overlay(line, dashed)
 	for _, c in ipairs(E.ebox_nodes or {}) do
 		c.node.enabled = S.view ~= "2d" and E.place.shown[c.layout] ~= false
 	end
+	-- [FP_ELEC_RUNS_3D] (elec_runs3d.lua)
+	E.runs3d_frame()
 	local on = S.electrical and S.view == "2d"
 	local aw, ao = dim_alphas()
 	dim_node.enabled = on and aw > 0

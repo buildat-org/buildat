@@ -764,6 +764,8 @@ local function build_hosted(id, it, def, e, geometry, commit)
 			commit(lg, lit_material)
 		else
 			local lg, node, pk = hinge(lf.x, 0, angle)
+			-- ([FP_ELEC_RUNS_3D] hidden with the runs shown)
+			M.door_leaves[#M.door_leaves + 1] = node
 			local x0, x1 = 0, lf.dir * lf.w
 			if x1 < x0 then
 				x0, x1 = x1, x0
@@ -799,6 +801,7 @@ local function build_hosted(id, it, def, e, geometry, commit)
 				local gg, gnode = part()
 				gnode.position = node.position
 				gnode.rotation = node.rotation
+				M.door_leaves[#M.door_leaves + 1] = gnode
 				B(gg, x0 + st, y0 + bot, -4, x1 - st, ly1 - top, 4, glass_col)
 				commit(gg, glass_material)
 			else
@@ -2264,6 +2267,12 @@ local function build_layout(seen_voxels, wells)
 		local cg = node:GetComponent("CustomGeometry")
 		for i, m in ipairs(mats) do
 			cg:SetMaterial(i - 1, m)
+			-- ([FP_ELEC_RUNS_3D] an image entry's, by its node's id and
+			-- geometry: elec_runs3d.lua's see-through copy of it)
+			if i > 1 then
+				local ig = M.image_geos[node:GetID()] or {}
+				M.image_geos[node:GetID()], ig[i - 1] = ig, m
+			end
 		end
 		-- Everything in the sun's way casts its shadow but the glass, which
 		-- is how daylight comes in ([FP_DAYLIGHT]), and the glass and lamp
@@ -2724,6 +2733,7 @@ local function build_layout(seen_voxels, wells)
 		end
 		kind = it.hosted and "openings" or "objects"
 		local def = E.doc.ents[it.def].ints
+		local n0 = #E.solids
 		local e = E.doc.ents[id].ints
 		M.geo_owner = (def.kind == KIND.box or def.kind == KIND.stairs or
 				def.kind == KIND.profile or def.kind == KIND.curtain or
@@ -2872,6 +2882,12 @@ local function build_layout(seen_voxels, wells)
 					E.solids[#E.solids + 1] = {pts = pts, y0 = it.y0, y1 = it.y1}
 				end
 			end
+		end
+		-- [FP_ELEC_RUNS_3D] An object's and a shut door's: hidden with the
+		-- runs shown, not walked into then (editor.lua's collide)
+		for k = n0 + 1, #E.solids do
+			E.solids[k].hides = def.kind == KIND.door or not it.hosted and
+					def.kind ~= KIND.stairs
 		end
 	end
 	M.geo_owner, M.tri_sides = nil, nil
@@ -3062,6 +3078,9 @@ rebuild = function()
 	-- with no lamps lit (unlit, the plan view): no masks then
 	M.lamp_reach, M.room_boxes, M.room_mask, M.mask_of = nil, {}, {}, {}
 	M.wall_batch, M.group_of = {}, nil
+	-- [FP_ELEC_RUNS_3D] The doors' leaves' nodes (build_hosted), the image
+	-- entries' geometries (put)
+	M.door_leaves, M.image_geos = {}, {}
 	if M.pbr_now() then
 		for _, p in ipairs(of_type("palette")) do
 			if p.ints.kind == 4 then
@@ -3161,10 +3180,10 @@ rebuild = function()
 				pts[k] = {x, z}
 			end
 			all_solids[#all_solids + 1] = {pts = pts, y0 = sd.y0 + r.y,
-					y1 = sd.y1 + r.y, floor = sd.floor}
+					y1 = sd.y1 + r.y, floor = sd.floor, hides = sd.hides}
 		end
 		place.layers[#place.layers + 1] = {id = l.id, insts = E.inst_data, rel = r,
-				rooms = E.room_data}
+				rooms = E.room_data, nodes = E.inst_nodes}
 		for _, rd in pairs(E.room_data) do
 			areas[l.id] = (areas[l.id] or 0) + rd.net
 		end
