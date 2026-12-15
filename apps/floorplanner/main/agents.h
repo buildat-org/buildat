@@ -532,10 +532,16 @@
 				"[{id, name, rw_db (a rough airborne Rw, Sharp's method, no "
 				"flanking), rw_how (how it was taken: the leaves, the cavity, "
 				"the studs)}], walls: [{id (a wall with a structure), type, "
-				"listing (that wall's alone, as listing)}]}; electrical.warnings has the walls' too, "
+				"listing (that wall's alone, as listing; its sheets rounded "
+				"up for it, so the walls' sheets can add up to more than the "
+				"totals')}] only with walls (true: every wall with a structure, "
+				"or a list of at most 200 wall ids; some 1 KB a wall)}; "
+				"electrical.warnings has the walls' too, "
 				"kind wall_surface (a face's material not the type's surface "
 				"there).",
-				R"({"type": "object", "properties": {"plan": {"type": "string"}},
+				R"({"type": "object", "properties": {"plan": {"type": "string"},
+				"walls": {"oneOf": [{"type": "boolean"}, {"type": "array",
+				"items": {"type": "integer"}, "maxItems": 200}]}},
 				"required": ["plan"]})"},
 			{"get_view",
 				"A picture of a plan (PNG), drawn by the server's camera (a "
@@ -549,7 +555,8 @@
 				"(the walls and the rooms' floors or ceilings by their U against "
 				"the reference: green at it, red at 3x), \"mould floor\", "
 				"\"mould ceiling\" (by the worst mould index: green under 1, "
-				"red at 3; undefined grey), and "
+				"red at 3; undefined grey; the 2d view's only, not with "
+				"electrical), and "
 				"settings to override the View panel's for this picture: el_sym "
 				"(symbol size in plan mm, 0 auto), el_text (label text mm), "
 				"el_objects (0 normal, 1 dim, 2 faint, 3 hidden), el_walls (0-2), "
@@ -877,6 +884,16 @@
 		// get_derived, get_view: the camera's
 		json::Value q = args.deepcopy();
 		q.set("kind", name == "get_view" ? "view" : "derived");
+		// [FP_STRUCT_MCP] get_derived's per-wall listings: true or some
+		// walls' ids (an answer of ~1 KB a wall)
+		const json::Value &wv = args.get("walls");
+		if(name == "get_derived" && !wv.is_undefined() && !wv.is_boolean()){
+			bool ok = wv.is_array() && wv.size() <= 200;
+			for(unsigned int i = 0; ok && i < wv.size(); i++)
+				ok = wv.at(i).is_integer();
+			if(!ok)
+				return fail("walls: true or a list of at most 200 wall ids");
+		}
 		if(name == "get_view"){
 			const int64_t w = json::jint(args, "w", 800), h = json::jint(args,
 					"h", 600);
@@ -888,12 +905,22 @@
 			if(v != "2d" && v != "3d")
 				return fail("view: \"2d\" or \"3d\"");
 			q.set("view", v);
-			// [FP_STRUCT_MCP] Structure's Colour by, as its dropdown's
-			const ss_ cb = json::jstr(args, "colour_by", "none");
+			// [FP_STRUCT_MCP] The Structure view and its Colour by, as its
+			// dropdown's (the plan view's only)
+			const json::Value &sv = args.get("structure"), &cv = args.get("colour_by");
+			if(!sv.is_undefined() && !sv.is_boolean())
+				return fail("structure: true or false");
+			if(sv.is_true() && args.get("electrical").is_true())
+				return fail("electrical and structure: one view at a time");
+			const ss_ cb = cv.is_string() ? cv.as_string() : "none";
+			if(!cv.is_undefined() && !cv.is_string())
+				return fail("colour_by: a string");
 			if(cb != "none" && cb != "u floor" && cb != "u ceiling" &&
 					cb != "mould floor" && cb != "mould ceiling")
 				return fail("colour_by: \"none\", \"u floor\", \"u ceiling\", "
 						"\"mould floor\" or \"mould ceiling\"");
+			if(cb != "none" && !(sv.is_true() && v == "2d"))
+				return fail("colour_by: with structure true in the 2d view only");
 			q.set("colour_by", cb);
 			const json::Value &st = args.get("settings");
 			json::Value set = json::object(), none = json::object();

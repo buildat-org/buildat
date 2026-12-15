@@ -36,11 +36,13 @@
 # alice's undo refused while erin's (p1's editor) wall stands on the nodes
 # it would delete, done once the wall is gone; dave, an admin, by a
 # builder's token is p1's viewer as his role says (it had nothing).
-# [FP_STRUCT_MCP] also: a 4 x 3 m room again, a wall type on one of its
-# walls (one edit): get_derived's quantities (the wall type's Rw, the one
-# wall's own listing the same as the totals, 3 walls untyped, the CSV);
-# get_view structure true, colour_by "u floor" not as the plain one;
-# colour_by "x" refused.
+# [FP_STRUCT_MCP] also: a 4 x 3 m room again, a wall type on two of its
+# walls (one edit): get_derived's quantities (the wall type's Rw, 2 walls
+# untyped, the CSV; no per-wall listings unless asked; walls true: each
+# wall's studs and plates its own, the two adding up to the totals;
+# walls [id]: that one only; walls "x" refused); get_view structure true,
+# colour_by "u floor" not as the plain one; refused: colour_by "x", 5,
+# without structure or in 3d; structure "yes"; electrical and structure.
 #   apps/floorplanner/mcp_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -441,7 +443,7 @@ call("edit", {"plan": "p1", "ops": [N(-1, 0, 0)]}, error=True, tk=dave)
 ok("bob's agent reads p1 and is refused its edit; carol's finds no p1; "
     "dave's, an admin's by a builder's token, is p1's viewer")
 
-# [FP_STRUCT_MCP] Structure: a wall type on one wall of a 4 x 3 m room
+# [FP_STRUCT_MCP] Structure: a wall type on two walls of a 4 x 3 m room
 # (PE, plasterboard inside; wind paper, paneling outside; 148 mm studs,
 # mineral wool), its quantities and its pictures
 d = json.loads(call("edit", {"plan": "p1", "ops": [N(-1, 0, 0), N(-2, 4000, 0),
@@ -451,29 +453,42 @@ d = json.loads(call("edit", {"plan": "p1", "ops": [N(-1, 0, 0), N(-2, 4000, 0),
     "lists": {"layers": [0, 2, 200, 0, 0, 0, 0, 3, 13000, 0, 0, 0,
     1, 7, 300, 0, 0, 0, 1, 4, 14000, 0, 0, 0]}}},
     {"op": "create", "ent": {"id": -5, "type": "wall", "ints": {"a": -1, "b": -2,
-    "structure": -10}}}, W(-6, -2, -3), W(-7, -3, -4), W(-8, -4, -1),
+    "structure": -10}}}, {"op": "create", "ent": {"id": -6, "type": "wall", "ints":
+    {"a": -2, "b": -3, "structure": -10}}}, W(-7, -3, -4), W(-8, -4, -1),
     {"op": "create", "ent": {"id": -9, "type": "room", "strs": {"name": "Hall"},
     "lists": {"nodes": [-1, -2, -3, -4]}}}]}))
-sw, wt = d["ids"]["-5"], d["ids"]["-10"]
+sw, sw2, wt = d["ids"]["-5"], d["ids"]["-6"], d["ids"]["-10"]
 qt = json.loads(call("get_derived", {"plan": "p1"}))["quantities"]
+assert "walls" not in qt, qt.keys()
+qt = json.loads(call("get_derived", {"plan": "p1", "walls": True}))["quantities"]
 assert [(x["id"], x["name"]) for x in qt["wall_types"]] == [(wt, "Outer")] and \
         30 <= qt["wall_types"][0]["rw_db"] <= 50 and \
         "on shared studs" in qt["wall_types"][0]["rw_how"], qt["wall_types"]
-assert len(qt["walls_untyped"]) == 3 and sw not in qt["walls_untyped"], qt["walls_untyped"]
-assert [(x["id"], x["type"]) for x in qt["walls"]] == [(sw, wt)], qt["walls"]
+assert len(qt["walls_untyped"]) == 2 and sw not in qt["walls_untyped"], qt["walls_untyped"]
+assert [(x["id"], x["type"]) for x in qt["walls"]] == [(sw, wt), (sw2, wt)], qt["walls"]
 row = lambda r: (r["item"], r["qty"], r["unit"], r["notes"])
 total = [row(r) for r in qt["listing"]]
-assert [row(r) for r in qt["walls"][0]["listing"]] == total, (qt["walls"], total)
-items = dict((r[0] + " " + r[2], float(r[1])) for r in total)
-# 4 m by 2.6 m less nothing, at 10 % waste; studs 4000 / 600 + 1 = 8
-assert abs(items["Plasterboard 13 mm m2"] - 4 * 2.6 * 1.1) < 0.06 and \
-        items["Studs 48 x 148, c/c 600 pcs"] == 8 and \
-        "Structure,Plasterboard 13 mm,%s,m2,waste 10 %%" % \
+items = lambda rows: dict((r["item"] + " " + r["unit"], float(r["qty"])) for r in rows)
+it, i1, i2 = items(qt["listing"]), items(qt["walls"][0]["listing"]), items(qt["walls"][1]["listing"])
+# 4 m and 3 m by 2.6 m, at 10 % waste; studs 4000 / 600 + 1 = 8 and
+# 3000 / 600 + 1 = 6, plates twice the length; the two adding up
+S_, P_ = "Studs 48 x 148, c/c 600 pcs", "Plates 48 x 148 m"
+assert (i1[S_], i1[P_], i2[S_], i2[P_], it[S_], it[P_]) == (8, 8, 6, 6, 14, 14), (i1, i2, it)
+assert abs(i1["Plasterboard 13 mm m2"] - 4 * 2.6 * 1.1) < 0.06 and \
+        abs(i2["Plasterboard 13 mm m2"] - 3 * 2.6 * 1.1) < 0.06 and \
+        abs(it["Plasterboard 13 mm m2"] - 7 * 2.6 * 1.1) < 0.06 and set(i1) == set(it), (i1, i2, it)
+assert "Structure,Plasterboard 13 mm,%s,m2,waste 10 %%" % \
         [r[1] for r in total if r[0] == "Plasterboard 13 mm" and r[2] == "m2"][0] \
-        in qt["listing_csv"].splitlines(), (items, qt["listing_csv"])
-ok("get_derived quantities: wall type Outer Rw %d dB (%s); the one wall's %d rows "
-    "the same as the totals: %s" % (qt["wall_types"][0]["rw_db"],
-    qt["wall_types"][0]["rw_how"], len(total), "; ".join(" ".join(r[:3]) for r in total)))
+        in qt["listing_csv"].splitlines(), qt["listing_csv"]
+q1 = json.loads(call("get_derived", {"plan": "p1", "walls": [sw2]}))["quantities"]
+assert [x["id"] for x in q1["walls"]] == [sw2] and \
+        q1["walls"][0]["listing"] == qt["walls"][1]["listing"], q1["walls"]
+t8 = call("get_derived", {"plan": "p1", "walls": "x"}, error=True)
+assert t8.startswith("walls:"), t8
+ok("get_derived quantities: wall type Outer Rw %d dB (%s); no per-wall listings "
+    "unless asked; the walls' own studs %d and %d, plates %d and %d m, totals %d, %d m; "
+    "walls [id] that one; walls x refused" % (qt["wall_types"][0]["rw_db"],
+    qt["wall_types"][0]["rw_how"], i1[S_], i2[S_], i1[P_], i2[P_], it[S_], it[P_]))
 sv = {"plan": "p1", "view": "2d", "w": 640, "h": 480, "cx": 2000, "cz": 1500,
     "span": 4000, "structure": True}
 r = call("get_view", sv, raw=True)
@@ -486,10 +501,17 @@ png(r["content"][1]["data"])
 cu = [png.rgb(x, y) for x in range(0, 640, 4) for y in range(0, 480, 4)]
 diff = sum(max(abs(a - b) for a, b in zip(p, q)) > 40 for p, q in zip(plain, cu))
 assert diff > 50, ("colour by U drew nothing", diff)
-t7 = call("get_view", dict(sv, colour_by="x"), error=True)
-assert t7.startswith("colour_by:"), t7
+for bad, start in ((dict(sv, colour_by="x"), "colour_by:"),
+        (dict(sv, colour_by=5), "colour_by:"),
+        (dict(sv, structure=False, colour_by="u floor"), "colour_by:"),
+        (dict(sv, view="3d", colour_by="u floor"), "colour_by:"),
+        (dict(sv, structure="yes"), "structure:"),
+        (dict(sv, electrical=True), "electrical and structure")):
+    t7 = call("get_view", bad, error=True)
+    assert t7.startswith(start), (bad, t7)
 ok("get_view structure: colour by U differs from the plain one at %d points; "
-    "colour_by x refused" % diff)
+    "refused: colour_by x, 5, without structure, in 3d; structure yes; electrical "
+    "and structure" % diff)
 assert len(grep(SL, r"An edit by alice.s agent")) == 4 and len(grep(SL, r"An undo by alice.s agent")) == 3, grep(SL, r"An (edit|undo) by .*")
 print("ok: the agent's calls")
 PY

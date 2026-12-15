@@ -45,7 +45,7 @@ local function by_id(a, b)
 end
 
 -- What the planner derives, as its windows show it
-local function derived()
+local function derived(q)
 	local d = doc()
 	local der = E.elec_derived()
 	-- ([FP_MULTI_BOARD] a circuit's number, "2.3" where its building has
@@ -113,7 +113,7 @@ local function derived()
 	-- [FP_ENERGY] the energy results and the condensation checks
 	out.energy, out.condensation = E.energy_json()
 	-- [FP_STRUCT_MCP] the Quantities tab's, each wall type's Rw, each wall's
-	out.quantities = E.qty_json()
+	out.quantities = E.qty_json(q.walls)
 	return network.write_json(out)
 end
 
@@ -404,7 +404,7 @@ buildat.sub_packet("fp:agent", function(data)
 	end
 	log:info("fp agent: " .. tostring(q.kind) .. " in " .. d.plan_name)
 	if q.kind == "derived" then
-		local ok, text = pcall(derived)
+		local ok, text = pcall(derived, q)
 		return answer(q.key, not ok, ok and text or "Not derived: " ..
 				tostring(text))
 	end

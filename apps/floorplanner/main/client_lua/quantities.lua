@@ -232,23 +232,34 @@ end
 -- opening, a row each (double framing two), top and bottom plates the
 -- length twice a row; no headers, blocking or corner studs. Joists and
 -- log beams: across the room's shorter side at c/c along the longer
--- (simplified: its bounding box's sides, as drawn). only: that wall's
--- alone ([FP_STRUCT_MCP]: its panel's and the MCP's per-wall listing)
-function E.qty_derive(only)
+-- (simplified: its bounding box's sides, as drawn). by_wall: each typed
+-- wall's own {lines} by its id ([FP_STRUCT_MCP]: its panel's and the
+-- MCP's per-wall listing)
+function E.qty_derive()
 	local d = E.doc
-	local lines, out = {}, {lines = {}, walls_untyped = {}, rooms_untyped = {}}
-	local function add(key, name, class, src, f)
-		local l = lines[key]
+	local lines, out = {}, {lines = {}, walls_untyped = {}, rooms_untyped = {},
+		by_wall = {}}
+	local per = {}
+	local function put(idx, o, key, name, class, src, f)
+		local l = idx[key]
 		if not l then
 			l = {key = key, name = name, class = class, area = 0, vol = 0, kg = 0, n = 0,
 				metres = 0, walls = {}, rooms = {}}
-			lines[key] = l
-			out.lines[#out.lines + 1] = l
+			idx[key] = l
+			o.lines[#o.lines + 1] = l
 		end
 		for k, v in pairs(f) do
 			l[k] = type(v) == "number" and l[k] + v or v
 		end
 		l[src.wall and "walls" or "rooms"][src.wall or src.room] = true
+	end
+	local function add(key, name, class, src, f)
+		put(lines, out, key, name, class, src, f)
+		if src.wall then
+			out.by_wall[src.wall] = out.by_wall[src.wall] or {lines = {}}
+			per[src.wall] = per[src.wall] or {}
+			put(per[src.wall], out.by_wall[src.wall], key, name, class, src, f)
+		end
 	end
 	-- A fill between members: area at depth mm
 	local function fill(insul, area, depth, src)
@@ -315,9 +326,7 @@ function E.qty_derive(only)
 	for _, e in ipairs(d.of_type("wall")) do
 		local t = E.struct_of(e)
 		local na, nb = d.ents[e.ints.a], d.ents[e.ints.b]
-		if only and e.id ~= only then
-			-- (not this one)
-		elseif not t then
+		if not t then
 			out.walls_untyped[#out.walls_untyped + 1] = e.id
 		elseif na and nb then
 			local y0, y1 = E.wall_span(e.ints)
@@ -367,7 +376,7 @@ function E.qty_derive(only)
 	for id, r in pairs(E.room_data) do
 		rd[id] = r
 	end
-	for _, r in ipairs(only and {} or d.of_type("room")) do
+	for _, r in ipairs(d.of_type("room")) do
 		local data = rd[r.id]
 		local untyped = false
 		for _, which in ipairs({"floor", "ceiling"}) do
@@ -391,7 +400,11 @@ function E.qty_derive(only)
 			out.rooms_untyped[#out.rooms_untyped + 1] = r.id
 		end
 	end
-	table.sort(out.lines, function(a, b) return a.key < b.key end)
+	local function by_key(a, b) return a.key < b.key end
+	table.sort(out.lines, by_key)
+	for _, w in pairs(out.by_wall) do
+		table.sort(w.lines, by_key)
+	end
 	return out
 end
 
@@ -542,7 +555,7 @@ function E.qty_wall(w, e)
 	end
 	local waste = E.settings().qt_waste / 100
 	panel.label(w, "Materials (waste " .. num(waste * 100) .. " %)", magic.Color(1, 0.75, 0.3))
-	for _, l in ipairs(E.qty_derive(e.id).lines) do
+	for _, l in ipairs((E.qty_derive().by_wall[e.id] or {lines = {}}).lines) do
 		local name, am = line_text(l, waste)
 		panel.label(w, "  " .. name .. ": " .. am)
 		if log_sound then
@@ -552,24 +565,32 @@ function E.qty_wall(w, e)
 end
 
 -- [FP_STRUCT_MCP] The MCP's get_derived quantities: the Quantities tab's
--- rows and CSV, each wall type's Rw, each typed wall's own rows
-function E.qty_json()
+-- rows and CSV, each wall type's Rw; with walls (true: all, or a list of
+-- ids) those typed walls' own rows
+function E.qty_json(walls)
 	local st = E.settings()
 	local q, waste = E.qty_derive(), st.qt_waste / 100
 	local rows = rows_of(q, waste)
 	local out = {waste_pct = st.qt_waste, listing = rows,
 		listing_csv = E.electrical.listing_csv(rows), walls_untyped = q.walls_untyped,
-		rooms_untyped = q.rooms_untyped, wall_types = {}, walls = {}}
+		rooms_untyped = q.rooms_untyped, wall_types = {}}
 	for _, t in ipairs(X.types(10)) do
 		local rw, how = wall_rw(t)
 		out.wall_types[#out.wall_types + 1] = {id = t.id, name = X.type_name(t),
 			rw_db = rw, rw_how = how}
 	end
-	for _, e in ipairs(E.doc.of_type("wall")) do
-		local t = E.struct_of(e)
-		if t then
-			out.walls[#out.walls + 1] = {id = e.id, type = t.id,
-				listing = rows_of(E.qty_derive(e.id), waste)}
+	if walls then
+		local want = {}
+		for _, id in ipairs(type(walls) == "table" and walls or {}) do
+			want[id] = true
+		end
+		out.walls = {}
+		for _, e in ipairs(E.doc.of_type("wall")) do
+			local w = q.by_wall[e.id]
+			if w and (walls == true or want[e.id]) then
+				out.walls[#out.walls + 1] = {id = e.id, type = E.struct_of(e).id,
+					listing = rows_of(w, waste)}
+			end
 		end
 	end
 	return out
