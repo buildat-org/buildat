@@ -1809,6 +1809,9 @@ local function probes_init()
 		local rp = vp.renderPath:Clone()
 		rp:Load(magic.cache:GetResource("XMLFile", xml))
 		vp.renderPath = rp
+		-- Without the scene's debug lines (the hover outline, the
+		-- overlay's): drawn into a probe's face they lit a dark room
+		vp.drawDebug = false
 		local surface = texture:GetRenderSurface()
 		surface:SetViewport(0, vp)
 		surface.updateMode = magic.SURFACE_MANUALUPDATE

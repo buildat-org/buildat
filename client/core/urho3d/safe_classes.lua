@@ -1951,6 +1951,9 @@ function M.define(dst, util)
 		properties = {
 			renderPath = util.simple_property(dst.RenderPath),
 			rect = util.simple_property(dst.IntRect),
+			-- Whether the scene's DebugRenderer is drawn into it (default
+			-- true); an offscreen view that is not a picture says false
+			drawDebug = util.simple_property("boolean"),
 		},
 	})
 

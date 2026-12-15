@@ -3242,6 +3242,16 @@ impl Viewport {
 		let mut r = call(imports::buildat_c_Viewport_SetRect, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
 		drop(r)
 	}
+	/// Viewport.drawDebug:boolean
+	pub fn drawDebug(&self) -> bool {
+		let mut r = call(imports::buildat_c_Viewport_get_drawDebug, &[&H(self.handle()) as &dyn Put]);
+		r.value().boolean()
+	}
+	/// Viewport.drawDebug=boolean
+	pub fn set_drawDebug(&self, a1: impl Put) {
+		let mut r = call(imports::buildat_c_Viewport_set_drawDebug, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
+		drop(r)
+	}
 	/// Viewport.rect:IntRect
 	pub fn rect(&self) -> IntRect {
 		let mut r = call(imports::buildat_c_Viewport_get_rect, &[&H(self.handle()) as &dyn Put]);
@@ -8010,6 +8020,10 @@ mod imports {
 		pub fn buildat_c_Viewport_GetScene(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Viewport:SetRect(IntRect)"]
 		pub fn buildat_c_Viewport_SetRect(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Viewport.drawDebug:boolean"]
+		pub fn buildat_c_Viewport_get_drawDebug(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Viewport.drawDebug=boolean"]
+		pub fn buildat_c_Viewport_set_drawDebug(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Viewport.rect:IntRect"]
 		pub fn buildat_c_Viewport_get_rect(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Viewport.rect=IntRect"]

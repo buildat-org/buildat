@@ -607,6 +607,8 @@ BUILDAT_BINDING("Viewport.new(Scene,Camera):Viewport", "static", "Viewport", "ne
 BUILDAT_BINDING("Viewport:GetCamera():any", "call", "Viewport", "GetCamera")
 BUILDAT_BINDING("Viewport:GetScene():any", "call", "Viewport", "GetScene")
 BUILDAT_BINDING("Viewport:SetRect(IntRect)", "call", "Viewport", "SetRect")
+BUILDAT_BINDING("Viewport.drawDebug:boolean", "get", "Viewport", "drawDebug")
+BUILDAT_BINDING("Viewport.drawDebug=boolean", "set", "Viewport", "drawDebug")
 BUILDAT_BINDING("Viewport.rect:IntRect", "get", "Viewport", "rect")
 BUILDAT_BINDING("Viewport.rect=IntRect", "set", "Viewport", "rect")
 BUILDAT_BINDING("Viewport.renderPath:RenderPath", "get", "Viewport", "renderPath")

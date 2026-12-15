@@ -565,6 +565,8 @@ BUILDAT_CLIENT_IMPORT("Viewport.new(Scene,Camera):Viewport", buildat_c_Viewport_
 BUILDAT_CLIENT_IMPORT("Viewport:GetCamera():any", buildat_c_Viewport_GetCamera)
 BUILDAT_CLIENT_IMPORT("Viewport:GetScene():any", buildat_c_Viewport_GetScene)
 BUILDAT_CLIENT_IMPORT("Viewport:SetRect(IntRect)", buildat_c_Viewport_SetRect)
+BUILDAT_CLIENT_IMPORT("Viewport.drawDebug:boolean", buildat_c_Viewport_get_drawDebug)
+BUILDAT_CLIENT_IMPORT("Viewport.drawDebug=boolean", buildat_c_Viewport_set_drawDebug)
 BUILDAT_CLIENT_IMPORT("Viewport.rect:IntRect", buildat_c_Viewport_get_rect)
 BUILDAT_CLIENT_IMPORT("Viewport.rect=IntRect", buildat_c_Viewport_set_rect)
 BUILDAT_CLIENT_IMPORT("Viewport.renderPath:RenderPath", buildat_c_Viewport_get_renderPath)
@@ -3115,6 +3117,10 @@ public:
 	::buildat::Value GetScene() const;
 	// Viewport:SetRect(IntRect)
 	void SetRect(const ::buildat::IntRect & a1) const;
+	// Viewport.drawDebug:boolean
+	bool drawDebug() const;
+	// Viewport.drawDebug=boolean
+	void drawDebug(bool a1) const;
 	// Viewport.rect:IntRect
 	::buildat::IntRect rect() const;
 	// Viewport.rect=IntRect
@@ -5369,6 +5375,8 @@ inline ::buildat::Viewport Viewport::new_(const ::buildat::Scene & a1, const ::b
 inline ::buildat::Value Viewport::GetCamera() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Viewport_GetCamera, *this); return r.value(); }
 inline ::buildat::Value Viewport::GetScene() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Viewport_GetScene, *this); return r.value(); }
 inline void Viewport::SetRect(const ::buildat::IntRect & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Viewport_SetRect, *this, a1); (void)r; }
+inline bool Viewport::drawDebug() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Viewport_get_drawDebug, *this); return r.boolean(); }
+inline void Viewport::drawDebug(bool a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Viewport_set_drawDebug, *this, a1); (void)r; }
 inline ::buildat::IntRect Viewport::rect() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Viewport_get_rect, *this); ::buildat::IntRect v{}; r.get(v); return v; }
 inline void Viewport::rect(const ::buildat::IntRect & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Viewport_set_rect, *this, a1); (void)r; }
 inline ::buildat::RenderPath Viewport::renderPath() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Viewport_get_renderPath, *this); return ::buildat::RenderPath(r.handle()); }

@@ -30,6 +30,13 @@
 # 0), at 1 its blue kept (the glass's own colour not tinted by the lamp's,
 # which a faint glow shows), off no brighter than at 0 (the room darker
 # then too).
+# Hover in a dark room: B (its lamp off, at night) under the room cube maps
+# and under Shadows, B's east wall with the pointer off it, on it (its cyan
+# outline, debug lines) and off it again, the probes drawing every face
+# many times over between: the wall dark, and no lighter hovered than
+# both times off. The probe views drew the scene's debug lines into their
+# faces, which lit the room (the user: "walls and windows start producing
+# light when you hover on them"). Shots {cube,shadows}_{off0,hover,off}.png.
 #   apps/floorplanner/lamp_rooms_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -49,6 +56,25 @@ look() { # <shot> <camera x> <yaw> <probe points>
 	printf 'event fp_elec cam3d %s 1500 2000 %s 0\nframes 120\n' "$2" "$3"
 	printf 'event fp_image px %s\n' "$4"
 	printf 'screenshot %s\n' "$t/$1.png"
+}
+lighting() { # <dropdown text> <value>
+	printf 'keypress Escape\nwait_log 5000 Pause menu shown\nclick Button "Client settings..."\n'
+	printf 'wait_log 5000 Game settings shown\nframes 5\nclick DropDownList "fp_lighting"\n'
+	printf 'wait_log 3000 fp_lighting open\nframes 3\nclick Text "fp_lighting: %s"\n' "$1"
+	printf 'wait_log 5000 fp lighting: %s\nframes 3\nkeypress Escape\nframes 3\n' "$2"
+	printf 'keypress Escape\nframes 5\n'
+}
+# B's east wall from its middle, the pointer on the palette, on the wall
+# and on the palette again; 120 frames: each a probe's face, B's few
+# probes drawn many times over; first 360, the eye's white moving to B's
+# (FpFrame.glsl, in a second or so)
+hover() { # <shot prefix>
+	printf 'event fp_elec cam3d 4000 1500 2000 90 0\n'
+	for m in "off0 10 300 360" "hover 800 450 120" "off 10 300 120"; do
+		set -- "$1" $m
+		printf 'mouse_pos %s %s\nframes %s\nscreenshot %s\n' "$3" "$4" "$5" "$t/$1_$2.png"
+	done
+	printf 'event fp_image px 7900 900 1300 7900 900 2700 7900 2000 1300\n'
 }
 {
 	cat <<C
@@ -74,25 +100,12 @@ sync 5000
 C
 	look a 200 90 "1950 1400 1500 1950 1400 2500"
 	look b 7800 270 "2300 2000 60 2300 2000 3940"
-	cat <<C
-event fp_elec lamps pbr
-keypress Escape
-wait_log 5000 Pause menu shown
-click Button "Client settings..."
-wait_log 5000 Game settings shown
-frames 5
-click DropDownList "fp_lighting"
-wait_log 3000 fp_lighting open
-frames 3
-click Text "fp_lighting: Shadows: lamps cast them"
-wait_log 5000 fp lighting: pbr_shadow
-frames 3
-keypress Escape
-frames 3
-keypress Escape
-frames 5
-C
+	echo "event fp_elec lamps pbr"
+	lighting "PBR + room cube maps" pbr_cube
+	hover cube
+	lighting "Shadows: lamps cast them" pbr_shadow
 	look shadow 200 90 "1950 1400 1500 1950 1400 2500"
+	hover shadows
 	echo "event fp_elec lamps shadow"; echo quit
 } > "$t/1.cmds"
 run "$t/1.cmds" "$t/1.log"
@@ -133,7 +146,7 @@ assert len(wall) == 2 and wall[0] == m and wall[1] & m and \
     bin(wall[1]).count("1") == 2 and wall[1] & 128 == 0, ("the wall lamp", m, wall)
 assert "Lua error" not in log1 + log2, "a Lua error"
 px = re.findall(r"fp_image px: ([^\n]*)", log1)
-assert len(px) == 3, px
+assert len(px) == 5, px
 def lum(shot, pts):
     im = Image.open(t + "/" + shot).convert("RGB")
     return [sum(im.getpixel(tuple(int(v) for v in p.split()))) / 3 for p in pts.split("; ")]
@@ -142,6 +155,16 @@ print("A's face of the wall between %s, B's side walls beside it %s" % (a, b))
 assert min(a) > 40, ("A's face not lit", a)
 assert max(b) < 0.3 * min(a), ("B's face lit by A's lamp", a, b)
 print("ok: lamp mask %d, B's face dark; Shadows: cast, stored and restored" % m)
+# px: a, b, cube, shadow, shadows
+wall = {name: [lum("%s_%s.png" % (name, s), px[k]) for s in ("off0", "hover", "off")]
+    for k, name in ((2, "cube"), (4, "shadows"))}
+for name, (off0, on, off) in wall.items():
+    print("%s: B's east wall not hovered %s, hovered %s, not %s" % (name, off0, on, off))
+for name, (off0, on, off) in wall.items():
+    assert max(off0 + off) < 8, ("B not dark", name, off0, off)
+    assert all(y <= max(x, z) + 2 for x, y, z in zip(off0, on, off)), \
+        ("the hover outline lit the room", name, off0, on, off)
+print("ok: hovering lights nothing")
 PY
 # 3. [FP_GLASS_NO_SHADOW] Each lamp from 1.6 m before it, 2.2 m up, looking
 # down at the floor 700 mm to either side and 900 mm behind it
