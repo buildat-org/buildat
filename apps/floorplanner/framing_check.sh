@@ -24,8 +24,11 @@
 # keep theirs, the inner ones 0; a T (a wall ending on a 300 mm wall's
 # centre line): inset 0 as before (121 in, the T hole's wedge), 150 its end
 # stud's face at the other's face exactly; a window by its free end: the end stud its
-# jamb's, none in it; the old plan's insets 0. Warnings: the deep box, the east box on a stud (none
-# moved off it), never the surface box; the ceiling box on a joist moved
+# jamb's, none in it; the old plan's insets 0. The rough openings: the
+# window's and the door's side studs, header and the window's sill 10 mm
+# (the definitions' install_gap, the old plan's too) off their frames; the
+# window's set to 30, 20 more (win3d.png, door3d.png). Warnings: the deep
+# box, the east box on a stud (none moved off it), never the surface box; the ceiling box on a joist moved
 # under it, none along z; none of an unchecked box. Structure's plan view
 # draws the studs and joists (struct2d.png); Electrical's with its View
 # panel's Framing on only, the flush boxes' install outlines too
@@ -163,6 +166,12 @@ C
 	echo "event fp_elec cam3d $((X + 6300)) 5000 -1500 -45 35"; echo "frames 5"
 	p3 f3d
 	echo "screenshot $t/framing3d.png"
+	# (the window and the door from inside, head on: their rough openings;
+	# win3d.png, door3d.png)
+	echo "event fp_elec cam3d $((X + 2600)) 1500 2000 180 5"; echo "frames 5"
+	echo "screenshot $t/win3d.png"
+	echo "event fp_elec cam3d $((X + 1600)) 1100 1500 -90 5"; echo "frames 5"
+	echo "screenshot $t/door3d.png"
 	set_ south frame_off 0
 	p3 edit3d
 	view el_show 0
@@ -190,6 +199,10 @@ C
 	probe tee150
 	set_ stem frame_inset_b -100
 	probe teeb
+	# The window definition's install gap 30: the south window's rough
+	# opening 20 wider all round than at 10
+	set_ windef install_gap 30
+	probe gap30
 	echo quit
 } > "$t/cmds"
 BUILDAT_FP_NAME=owner timeout 240 "$here/Build/bin/buildat" \
@@ -231,7 +244,7 @@ IDS = dict((k, int(v)) for k, v in re.findall(r"(\w+)=(\d+)",
     (re.findall(r"fp framing: fixture  ([^\n]*)", log) or [""])[0]))
 for tag in ("old", "s2d", "endb", "off100", "inline", "moved", "joist", "alongz", "unchecked",
         "logs", "e_off", "e_on", "keyed", "applied", "insa", "insb", "clamp", "noroom",
-        "eins", "split", "tee0", "tee150", "teeb"):
+        "eins", "split", "tee0", "tee150", "teeb", "gap30"):
     if tag not in P:
         bad.append("no probe " + tag)
     WARN[tag] = [(int(i), w) for i, w in re.findall(r"fp framing warn %s: (\d+) ([^\n]*)" % tag, log)]
@@ -250,12 +263,12 @@ s = W["s2d"]
 # and 4741 mm along: the east wall thicker), the window 1800-3000 with a
 # stud each side
 core = lambda tag: W[tag]["south"]["rows"][0][1]
-want(core("s2d") == [77, 677, 1277, 1776, 3024, 3077, 3677, 4277, 4717], "end A: %s" % core("s2d"))
-want(core("endb") == [77, 517, 1117, 1717, 1776, 3024, 3517, 4117, 4717], "end B: %s" % core("endb"))
-want(core("off100") == [77, 417, 1017, 1617, 1776, 3024, 3417, 4017, 4617, 4717],
+want(core("s2d") == [77, 677, 1277, 1766, 3034, 3677, 4277, 4717], "end A: %s" % core("s2d"))
+want(core("endb") == [77, 517, 1117, 1717, 1766, 3034, 3517, 4117, 4717], "end B: %s" % core("endb"))
+want(core("off100") == [77, 417, 1017, 1617, 1766, 3034, 3417, 4017, 4617, 4717],
     "end B, 100: %s" % core("off100"))
 for tag in ("s2d", "endb", "off100"):
-    want(not [x for x in core(tag) if 1776 < x < 3024], "%s: a stud in the window" % tag)
+    want(not [x for x in core(tag) if 1766 < x < 3034], "%s: a stud in the window" % tag)
     want(len(W[tag]["south"]["rows"]) == 2, "%s: south rows %s" % (tag, W[tag]["south"]["rows"]))
     want("header=" in W[tag]["south"]["members"] and "sill=" in W[tag]["south"]["members"],
         "%s: header, sill %s" % (tag, W[tag]["south"]["members"]))
@@ -281,8 +294,8 @@ want(all(ENDS["s2d"][n] == [] for n in ("south", "west", "north")), "single ends
 # (studs from B); the battens keep their ends
 want(EN["s2d"]["south"]["auto"] == (53.0, 59.4) and EN["insa"]["south"]["studs"] == (100.0, 4740.6),
     "south auto, inset A %s %s" % (EN["s2d"]["south"], EN["insa"]["south"]))
-want(core("insa") == [124, 724, 1324, 1776, 3024, 3124, 3724, 4324, 4717], "inset A: %s" % core("insa"))
-want(core("insb") == [124, 176, 776, 1376, 1776, 3024, 3176, 3776, 4376, 4976], "inset B: %s" % core("insb"))
+want(core("insa") == [124, 724, 1324, 1766, 3034, 3124, 3724, 4324, 4717], "inset A: %s" % core("insa"))
+want(core("insb") == [124, 176, 776, 1376, 1766, 3034, 3176, 3776, 4376, 4976], "inset B: %s" % core("insb"))
 want(EN["insb"]["south"]["studs"] == (100.0, 5000.0), "inset B studs %s" % EN["insb"]["south"])
 # The panel's 99999 clamped (5000 - 96: two studs left); 4950 (as MCP may)
 # none, said so
@@ -303,8 +316,8 @@ st = lambda tag: W[tag]["stem"]["rows"][0][1]
 want(EN["tee0"]["stem"]["auto"] == (121.0, 0.0) and EN["tee0"]["stem"]["studs"] == (121.0, 2000.0) and
     EN["tee150"]["stem"]["studs"] == (150.0, 2000.0) and W["tee150"]["stem"]["frame"][3:] == (150, 0),
     "tee %s %s" % (EN["tee0"]["stem"], EN["tee150"]["stem"]))
-want(st("tee0") == [145, 745, 1326, 1976] and st("tee150") == [174, 774, 1326, 1976], "tee studs %s %s" % (st("tee0"), st("tee150")))
-want(st("teeb") == [174, 774, 1326, 1974, 2076] and EN["teeb"]["stem"]["studs"] == (150.0, 2100.0),
+want(st("tee0") == [145, 745, 1316, 1976] and st("tee150") == [174, 774, 1316, 1976], "tee studs %s %s" % (st("tee0"), st("tee150")))
+want(st("teeb") == [174, 774, 1316, 1984, 2076] and EN["teeb"]["stem"]["studs"] == (150.0, 2100.0),
     "tee end B out %s %s" % (st("teeb"), EN["teeb"]["stem"]))
 for tag in ("tee0", "tee150", "teeb"):
     want(not [x for x in st(tag) if 1350 - 24 < x < 1950 + 24], "%s: a stud in the window" % tag)
@@ -343,8 +356,39 @@ want("plate=3" in s["west"]["members"], "west plates %s" % s["west"]["members"])
 pt = lambda tag, k: [float(v) for v in dict(x.split("=") for x in OUT[tag].split())[k].split(",")]
 a, b = pt("e_on", "clear"), pt("keyed", "clear")
 want(b[0] > a[0] + 1 and abs(b[1] - a[1]) < 1, "keyed outline %s -> %s" % (a, b))
-want(1976 in core("applied") and 3224 in core("applied") and
-    not [x for x in core("applied") if 1976 < x < 3224], "applied window: %s" % core("applied"))
+want(1966 in core("applied") and 3234 in core("applied") and
+    not [x for x in core("applied") if 1966 < x < 3234], "applied window: %s" % core("applied"))
+# The rough openings: the frame (its w x h) and the definition's
+# install_gap round it, 10 by default (the old plan's too). The south
+# window's frame 1800-3000 along, 900-2100 up: side studs' inner faces at
+# 1790 and 3010, the header's underside at 2110, the sill's top at 890;
+# the west door's frame 1050-1950 from the floor up to 2100: its side
+# studs' inner faces 1040 and 1960, the header at 2110, the bottom plate
+# cut 1040-1960; the window's gap 30 (moved to 2000-3200 by then): all 20
+# further out
+OPS = {}
+for m in re.finditer(r"fp framing opens (\w+) (\w+): ([^\n]*)", log):
+    OPS.setdefault(m.group(1), {})[m.group(2)] = [(k, float(a0), float(a1), float(y0), float(y1))
+        for k, a0, a1, y0, y1 in re.findall(r"(\w+)@(\S+?)/(\S+?)/(\S+?)/(\S+)", m.group(3))]
+so, wo = OPS["s2d"]["south"], OPS["s2d"]["west"]
+GAPS = dict((t, re.findall(r"=(\S+)", g)) for t, g in re.findall(r"fp framing gaps (\w+): ([^\n]*)", log))
+want(GAPS["old"] and set(GAPS["old"]) == {"10"} and set(GAPS["s2d"]) == {"10"} and "30" in GAPS["gap30"],
+    "gaps %s" % GAPS)
+want(core("s2d")[3] + 24 == 1790 and core("s2d")[4] - 24 == 3010, "window side studs %s" % core("s2d"))
+want([x for x in so if x[0] == "header"] == [("header", 1790.0, 3010.0, 2110.0, 2260.0)] and
+    [x for x in so if x[0] == "sill"] == [("sill", 1790.0, 3010.0, 842.0, 890.0)], "window rough %s" % so)
+wc = W["s2d"]["west"]["rows"][0][1]
+want(1016 in wc and 1984 in wc and not [x for x in wc if 1016 < x < 1984], "door side studs %s" % wc)
+bp = sorted((x[1], x[2]) for x in wo if x[0] == "plate" and x[3] < 100)
+want([x for x in wo if x[0] == "header"] == [("header", 1040.0, 1960.0, 2110.0, 2260.0)] and
+    len(bp) == 2 and bp[0][1] == 1040.0 and bp[1][0] == 1960.0, "door rough %s" % wo)
+g10, g30 = W["split"]["south"]["rows"][0][1], W["gap30"]["south"]["rows"][0][1]
+o10, o30 = OPS["split"]["south"], OPS["gap30"]["south"]
+hs = lambda o: [x[1:] for x in o if x[0] in ("header", "sill")]
+want(1966 in g10 and 3234 in g10 and 1946 in g30 and 3254 in g30 and
+    hs(o10) == [(1990.0, 3210.0, 2110.0, 2260.0), (1990.0, 3210.0, 842.0, 890.0)] and
+    hs(o30) == [(1970.0, 3230.0, 2130.0, 2280.0), (1970.0, 3230.0, 822.0, 870.0)],
+    "gap 30: %s %s %s %s" % (g10, g30, o10, o30))
 # The plan views: Structure's always, Electrical's with Framing on, with
 # the four flush boxes' outlines (not the floor above's)
 p, e0, e1 = P["s2d"], P["e_off"], P["e_on"]
@@ -388,5 +432,5 @@ PY
 echo "PASS: the framing: studs from either end and offset, either side of a window and none in it, double framing staggered, none in brick; boxes on a stud, too deep and on a joist warned; drawn in Structure's and Electrical's plan views; in 3D only when shown, a cuboid a member"
 if [ -n "${KEEP_TMP:-}" ]; then
 	echo "shots: $t/insa2d.png $t/ends2d.png $t/noroom.png $t/struct2d.png $t/elec2d.png $t/wallpanel.png $t/roompanel.png $t/boxpanel.png"
-	echo "  $t/framing3d.png $t/struct3d_off.png $t/struct3d.png"
+	echo "  $t/win3d.png $t/door3d.png $t/framing3d.png $t/struct3d_off.png $t/struct3d.png"
 fi

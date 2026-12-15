@@ -4333,6 +4333,10 @@ local function build_props()
 					refresh_panels()
 				end, nil, nil, "fp_part") end)
 			end
+			-- [FP_FRAMING_ENDS] The wall framing's gap round its frame
+			if p.kind == KIND.door or p.kind == KIND.window then
+				int_field(i.def, "Install gap mm", "install_gap", p.install_gap)
+			end
 			-- [FP_WINDOWS_FI] A window's frame and outer trim, folded away
 			-- (the panel has no room for them on a small screen); the trim
 			-- above is the room side's

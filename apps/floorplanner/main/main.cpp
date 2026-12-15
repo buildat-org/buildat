@@ -610,6 +610,10 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"leaf", 0, 2, 0},       // door: single, double; window: fixed, casement, double casement
 		{"glazed", 0, 1, 0},     // door: a glass pane in each leaf (user)
 		{"measure", 0, 1, 0},    // window: w, h and sill read as the frame's, or the glass's (user)
+		// [FP_FRAMING_ENDS] A door's or a window's install gap, mm: the wall
+		// framing's rough opening this far off its frame (w x h) at the
+		// sides, above and under a window (framing.lua); 0 tight
+		{"install_gap", 0, 200, 10},
 		{"voxel_size", 1, 1000, 50}, // a voxel volume's, mm
 		// Stairs: w wide, rising h over their depth d along +Z in this
 		// many equal steps

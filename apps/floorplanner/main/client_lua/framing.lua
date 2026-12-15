@@ -362,8 +362,14 @@ function E.framing(layout)
 		if def and OPENING[def.ints.kind] then
 			local l = hosted[it.ints.host] or {}
 			hosted[it.ints.host] = l
-			l[#l + 1] = {it.ints.along - def.ints.w / 2, it.ints.along + def.ints.w / 2,
-				it.ints.sill, it.ints.sill + def.ints.h, def.ints.kind == 4}
+			-- The rough opening: a door's or a window's frame (its w x h,
+			-- rebuild.lua's; the trims are on the faces) and its install gap
+			-- round it (main.cpp's install_gap: the side studs, the header and
+			-- a window's sill that far off it; a door's bottom is the floor,
+			-- its plate cut that much wider); a plain opening, no frame, none
+			local g, win = def.ints.kind == 2 and 0 or def.ints.install_gap, def.ints.kind == 4
+			l[#l + 1] = {it.ints.along - def.ints.w / 2 - g, it.ints.along + def.ints.w / 2 + g,
+				it.ints.sill - (win and g or 0), it.ints.sill + def.ints.h + g, win}
 		end
 	end
 	for id, w in pairs(walls) do
@@ -1027,6 +1033,14 @@ magic.SubscribeToEvent("command_seq:fp_framing", function(_, ev)
 						s0, s1 = math.min(s0, m.a0), math.max(s1, m.a1)
 					end
 				end
+				-- (the core's headers, sills and plates: along, up)
+				local ops = {}
+				for _, m in ipairs(wl and wl.members or {}) do
+					if m.row == 1 and (m.k == "header" or m.k == "sill" or m.k == "plate") then
+						ops[#ops + 1] = string.format("%s@%.1f/%.1f/%.1f/%.1f", m.k, m.a0, m.a1, m.y0, m.y1)
+					end
+				end
+				log:info(string.format("fp framing opens %s %s: %s", tag, name, table.concat(ops, " ")))
 				local au = wl and wl.auto or {0, 0}
 				log:info(string.format("fp framing ends %s %s: auto %.1f %.1f room %d studs %.1f %.1f:%s",
 						tag, name, au[1], au[2], wl and wl.no_room and 0 or 1, s0, s1,
@@ -1054,6 +1068,14 @@ magic.SubscribeToEvent("command_seq:fp_framing", function(_, ev)
 				log:info("fp framing warn " .. tag .. ": " .. wn.id .. " " .. wn.text)
 			end
 		end
+		-- (each door's and window's definition's install gap)
+		local gaps = {}
+		for _, t in ipairs(d.of_type("definition")) do
+			if t.ints.kind == 3 or t.ints.kind == 4 then
+				gaps[#gaps + 1] = t.id .. "=" .. tostring(t.ints.install_gap)
+			end
+		end
+		log:info("fp framing gaps " .. tag .. ": " .. table.concat(gaps, " "))
 		local n = M.framing_2d_n or {studs = 0, joists = 0, boxes = 0}
 		local mids = {}
 		for _, name in ipairs({"clear", "stud", "ceil", "deep"}) do
