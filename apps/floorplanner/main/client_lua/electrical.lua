@@ -10,7 +10,8 @@
 --
 -- A power circuit's runs are a tree from its board (main.cpp refuses a
 -- loop). Its loads are the power outlet (Schuko, 3-phase), device,
--- ceiling, wall lamp and equipment boxes on it. A controller's output (a switch's gang, a thermostat, a
+-- ceiling, wall lamp and equipment boxes on it (and a mains powered
+-- cabinet, unswitched: [FP_CABINET_MAINS]). A controller's output (a switch's gang, a thermostat, a
 -- cabinet's contactor: CONTROLLERS) controls a list of loads; the outputs
 -- that control the same list are a control group, combined 2-way (below),
 -- in parallel or in series (power_circuit). A group of switches is 2-way
@@ -88,7 +89,9 @@ end
 -- "risti" are. Each role's symbol is tool_electrical.lua's symbol(). A
 -- timer, a motion sensor or a dimmer would be one more line.
 -- simplified: a cabinet takes neither PE nor N: its contactors' coils and
--- the automation system's supply are out of scope (the user)
+-- the automation system's supply are out of scope (the user), unless
+-- mains powered ([FP_CABINET_MAINS] its `mains`): then a 1-phase load on
+-- its circuit as a socket outlet is, PE, N and L to it
 M.OUTPUTS = 24 -- main.cpp's EB_OUTPUTS
 M.CONTROLLERS = {
 	[M.ROLE.switch] = {max = 2, output = "gang", insert = "1-way"},
@@ -894,10 +897,11 @@ local function power_circuit(ents, c, runs, groups, out)
 		end
 	end
 	-- ([FP_SENSORS] a sensor box fed by a power circuit an unswitched load:
-	-- its supply; not is_load, which a switch or a lamp links to)
+	-- its supply; not is_load, which a switch or a lamp links to; a mains
+	-- powered cabinet's the same, [FP_CABINET_MAINS])
 	local loads = {}
 	for v in pairs(depth) do
-		if is_load(ents[v]) or ents[v].ints.role == M.ROLE.sensor then
+		if is_load(ents[v]) or ents[v].ints.role == M.ROLE.sensor or ents[v].ints.mains == 1 then
 			loads[#loads + 1] = v
 		end
 	end
@@ -1741,7 +1745,7 @@ function M.derive(ents, geom)
 		if k then
 			local n = M.outputs(e)
 			out.boxes[id] = {inserts = (n > 1 and n .. " " .. k.insert .. "s" or
-					k.insert)}
+					k.insert) .. (e.ints.mains == 1 and ", mains powered" or "")}
 		end
 		if e.type == "ebox" and e.ints.role == M.ROLE.switch then
 			local kinds = {}
@@ -1846,6 +1850,10 @@ function M.derive(ents, geom)
 	for id, e in pairs(ents) do
 		if e.type == "ebox" and e.ints.role ~= M.ROLE.board and not ran[id] then
 			warn(out, "box_circuit", id, M.box_name(ents, id) .. ": on no circuit")
+		elseif e.type == "ebox" and e.ints.mains == 1 and ran[id][0] == nil then
+			-- [FP_CABINET_MAINS] (its sensor lines only)
+			warn(out, "box_circuit", id, M.box_name(ents, id) ..
+					": mains powered, on no power circuit")
 		end
 		if unsafe[id] then
 			warn(out, "data_mixed", id, M.box_name(ents, id) .. ": power and " ..
@@ -1966,7 +1974,8 @@ function M.listing(ents, geom, der)
 		elseif i and i.role == M.ROLE.cabinet then
 			-- (its own enclosure, as the board is)
 			add("Control", "Automation cabinet, " .. i.gangs ..
-					(i.gangs == 1 and " contactor" or " contactors"), 1, "pcs", cs)
+					(i.gangs == 1 and " contactor" or " contactors") ..
+					(i.mains == 1 and ", mains powered" or ""), 1, "pcs", cs)
 		elseif i then
 			if i.role == M.ROLE.thermostat then
 				add("Control", "Thermostat", 1, "pcs", cs)

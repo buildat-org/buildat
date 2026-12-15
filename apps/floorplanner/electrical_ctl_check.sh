@@ -9,7 +9,10 @@
 # T1 warned as one pole over two circuits, the contactor not; (b) a
 # heater a thermostat, a contactor in parallel with each; (c) T1 and
 # contactor 1 in series; (d) the contactor first, by the Up in the
-# cabinet's panel while its contactor 1 is linked (Controls).
+# cabinet's panel while its contactor 1 is linked (Controls); (e)
+# [FP_CABINET_MAINS] the cabinet's "Mains powered" checked in its panel:
+# PE and N to it on both circuits, its listing line, undone (u) as (d);
+# mains refused on a device box.
 # Asserted: every run's conductors, label, cable and length against a
 # hand count, the inserts, the groups and their modes, the warnings, no
 # conductor of a group on another circuit's run, the listing's lines.
@@ -69,6 +72,25 @@ click Button "Up"
 wait_log 5000 fp elec: combine series
 sync 5000
 event fp_elec ctldump d
+event fp_elec pick T1
+frames 3
+event fp_elec pick K
+frames 5
+click Button "Mains powered"
+sync 5000
+frames 3
+event fp_elec ctldump e
+event fp_elec crawl e
+screenshot $t/mains.png
+event fp_elec view 3000 2000 3000 select
+frames 10
+screenshot $t/mains_plan.png
+event fp_elec undo
+sync 5000
+frames 3
+event fp_elec ctldump u
+event fp_elec boxset H1 mains 1
+wait_log 5000 fp elec: boxset H1 mains 1
 quit
 C
 } > "$t/cmds"
@@ -163,7 +185,22 @@ want = dict(want, **{
 })
 expect["d"] = expect["c"][:]
 expect["d"] = sorted([l for l in expect["c"] if not l.startswith("run")] + runs(want))
-for tag in "abcd":
+# [FP_CABINET_MAINS] (e) Mains powered, its panel's check: K a 1-phase
+# load on both circuits as an outlet, PE and N added to its runs (the L1
+# there already); undone (u), as (d)
+want = dict(want, **{
+	"K1": ("PE, N, L1, L1 link 1 (group 'H1')", "PE N L1 X(A1)", "MMJ 4x1.5S"),
+	"K2": ("PE, N, L1, L1 switched 2 (group 'H2')", "PE N L1 S(B2)", "MMJ 4x1.5S"),
+})
+expect["e"] = sorted([l for l in expect["d"] if not l.startswith("run") and
+		not l.startswith("box K:")] + runs(want) +
+		["box K: 2 contactors, mains powered | 2×kontaktori"])
+expect["u"] = expect["d"]
+assert "fp elec crawl e: buy Control Automation cabinet, 2 contactors, mains powered: 1 pcs" \
+	in log, re.findall(r"fp elec crawl e: buy Control[^\n]*", log)
+assert "fp elec: boxset H1 mains 1: Only an automation cabinet is mains powered" in log, \
+	re.findall(r"fp elec: boxset H1[^\n]*", log)
+for tag in "abcdeu":
 	got = dump(tag)
 	for a, b in zip(got + [""] * len(expect[tag]), expect[tag] + [""] * len(got)):
 		if a != b:
@@ -188,4 +225,4 @@ assert not [l for l in csv if l.startswith("Box,") and "cabinet" in l], csv
 print("4 stages' 8 runs as counted by hand; inserts, groups, warnings; no conductor across circuits; the listing")
 PY
 echo "PASS: thermostats and contactors in parallel and in series, over two circuits, as counted by hand"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/plan.png $t/panel.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/plan.png $t/panel.png $t/mains.png $t/mains_plan.png"; fi

@@ -338,7 +338,8 @@ function E.elec_name(id)
 	elseif i.role == R.thermostat then
 		t = "thermostat"
 	elseif i.role == R.cabinet then
-		t = "automation cabinet, " .. i.gangs .. " contactor" .. (i.gangs > 1 and "s" or "")
+		t = "automation cabinet, " .. i.gangs .. " contactor" .. (i.gangs > 1 and "s" or "") ..
+				(i.mains == 1 and ", mains powered" or "")
 	elseif i.role == R.ceiling then
 		t = "lamp at a ceiling box"
 	elseif i.role == R.wall_lamp then
@@ -2085,8 +2086,10 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				-- Its outputs past the new role's go, with their links
 				local k = el.CONTROLLERS[v]
 				-- ([FP_LAMP_SYM_CHOICE] its symbol back to 0 off the lamp roles)
+				-- ([FP_CABINET_MAINS] mains a cabinet's only, the server's)
 				local ints = {role = v, gangs = math.min(i.gangs, k and k.max or 1),
-					lamp_sym = LAMP_ROLES[v] and i.lamp_sym or 0}
+					lamp_sym = LAMP_ROLES[v] and i.lamp_sym or 0,
+					mains = v == R.cabinet and i.mains or 0}
 				-- (lamps only at a load's box: [FP_LAMP_BOXES])
 				local lists = {lamps = el.is_load({ints = {role = v, outlet = i.outlet}})
 						and sel.lists.lamps or {}}
@@ -2224,6 +2227,12 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 				panel.field(props, "Contactors (1-" .. k.max .. ")", i.gangs, function(t)
 					local v = tonumber(t)
 					if v and v >= 1 and v <= k.max then outputs(math.floor(v)) end
+				end)
+			end
+			if i.role == R.cabinet then
+				-- [FP_CABINET_MAINS] a 1-phase load on its power circuit
+				panel.check(props, "Mains powered", i.mains == 1, function()
+					set(sel.id, {ints = {mains = 1 - i.mains}})
 				end)
 			end
 			for g = 1, n do

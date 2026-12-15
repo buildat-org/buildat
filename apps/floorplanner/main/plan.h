@@ -1400,6 +1400,9 @@ struct Plan
 		// [FP_SYMBOLS_LAMPS_3PH] A 3-phase outlet one socket (a box of one)
 		if(role == EB_OUTLET && e.ints.at("outlet") == 2 && e.ints.at("count") != 1)
 			return "A 3-phase outlet box has one socket";
+		// [FP_CABINET_MAINS]
+		if(role != EB_CABINET && e.ints.at("mains") != 0)
+			return "Only an automation cabinet is mains powered";
 		const int32_t outputs = role == EB_SWITCH || role == EB_CABINET ?
 				e.ints.at("gangs") : role == EB_THERMOSTAT ? 1 : 0;
 		if(role == EB_SWITCH && outputs > 2)

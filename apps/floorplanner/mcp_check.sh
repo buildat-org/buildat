@@ -14,7 +14,8 @@
 #   1. alice's: initialize, tools/list (the seven), list_plans, get_plan
 #      with the schema; edit: a 4 x 3 m room (four nodes, four walls, the
 #      room); a board and an outlet box on two of its walls, a circuit and
-#      a run; refused with the server's own text: a three-gang switch box;
+#      a run; refused with the server's own text: a three-gang switch box,
+#      a mains powered outlet ([FP_CABINET_MAINS]);
 #      a batch whose second op names no entity, refused whole (the plan's
 #      entities as they were); the edits in alice's client at once (its
 #      log's chat line);
@@ -277,6 +278,11 @@ t1 = call("edit", {"plan": "p1", "ops": [{"op": "create", "ent": {"id": -1,
     "type": "ebox", "ints": {"layout": lay, "wall": w1, "along": 2000,
     "height": 1050, "role": 1, "gangs": 3}}}]}, error=True)
 assert t1 == "Refused, nothing changed: A switch box has one or two gangs", t1
+# [FP_CABINET_MAINS] mains a cabinet's only
+assert p["schema"]["ebox"]["ints"]["mains"][:2] == [0, 1], p["schema"]["ebox"]
+t1 = call("edit", {"plan": "p1", "ops": [{"op": "set", "ent": {"id": outlet,
+    "ints": {"mains": 1}}}]}, error=True)
+assert t1 == "Refused, nothing changed: Only an automation cabinet is mains powered", t1
 n1 = len(plan()["entities"])
 t2 = call("edit", {"plan": "p1", "ops": [N(-1, 100, 100), {"op": "set", "ent":
     {"id": 999999, "ints": {"x": 0}}}]}, error=True)

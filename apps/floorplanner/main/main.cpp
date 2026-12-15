@@ -732,6 +732,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		// [FP_LAMP_SYM_CHOICE] A ceiling or wall lamp box's symbol: 0 the
 		// lamp point (kruunu-, seinävalopiste), 1 the lamp (valaisin)
 		{"lamp_sym", 0, 1, 0},
+		// [FP_CABINET_MAINS] An automation cabinet's: 1 mains powered, a
+		// 1-phase load as a socket outlet is (PE, N and L to it)
+		{"mains", 0, 1, 0},
 		// [FP_MULTI_BOARD] A board's number, the "<board>.<circuit>" of its
 		// circuits' labels where its building has more boards
 		{"number", 1, 999, 1},
