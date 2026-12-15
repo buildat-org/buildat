@@ -2232,8 +2232,10 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 			end
 			if i.role == R.cabinet then
 				-- [FP_CABINET_MAINS] a 1-phase load on its power circuit
+				-- (off, its supply too: no reference left unseen)
 				panel.check(props, "Mains powered", i.mains == 1, function()
-					set(sel.id, {ints = {mains = 1 - i.mains}})
+					send({{op = "set", ent = {id = sel.id, ints = {mains = 1 - i.mains},
+							lists = i.mains == 1 and {supply = {}} or nil}}})
 				end)
 				-- (the power circuit it is a load on, of those with a run to it;
 				-- none picked the lowest-numbered)

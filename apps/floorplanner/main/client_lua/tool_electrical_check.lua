@@ -999,25 +999,44 @@ local function ctl_command(cmd, arg)
 		send({{op = "set", ent = {id = by_name(n).id, ints = {[k] = tonumber(v)}}}},
 				done("boxset " .. arg))
 	elseif cmd == "boxints" then
-		-- A box's fields by its name: "boxints K role mains" ([FP_CABINET_MAINS])
+		-- A box's fields by its name, an int or a list: "boxints K role
+		-- supply" ([FP_CABINET_MAINS])
 		local n, rest = arg:match("^(%S+) (.*)$")
-		local i, t = by_name(n).ints, {}
+		local e, t = by_name(n), {}
 		for k in rest:gmatch("%S+") do
-			t[#t + 1] = k .. " " .. tostring(i[k])
+			t[#t + 1] = k .. " " .. tostring(e.ints[k] or table.concat(e.lists[k] or {}, ","))
 		end
 		log:info("fp elec boxints " .. arg .. ": " .. table.concat(t, ", "))
 	elseif cmd == "runmove" then
 		-- Run a|b onto run c|d's circuit: "runmove J2|K J1|K"
 		local rs = {}
 		for a, b in arg:gmatch("(%S+)|(%S+)") do
-			for _, r in ipairs(doc().of_type("erun")) do
-				if r.ints.a == by_name(a).id and r.ints.b == by_name(b).id then
+			local ea, eb = by_name(a), by_name(b)
+			for _, r in ipairs(ea and eb and doc().of_type("erun") or {}) do
+				if r.ints.a == ea.id and r.ints.b == eb.id then
 					rs[#rs + 1] = r
 				end
 			end
 		end
+		if #rs ~= 2 then
+			return log:info("fp elec: runmove " .. arg .. ": no such runs")
+		end
 		send({{op = "set", ent = {id = rs[1].id, ints = {circuit = rs[2].ints.circuit}}}},
 				done("runmove " .. arg))
+	elseif cmd == "cabsensor" then
+		-- [FP_CABINET_MAINS] Power circuit 3, a run from the board to K, K's
+		-- supply; "cabsensor kind": that circuit made a sensor circuit
+		local k = by_name("K")
+		if arg == "kind" then
+			send({{op = "set", ent = {id = k.lists.supply[1], ints = {kind = 2, section = 5}}}},
+					done("cabsensor kind"))
+		else
+			local c, b = doc().placeholder(), by_name("Main board").id
+			send({{op = "create", ent = {id = c, type = "circuit", ints = {board = b, number = 3}}},
+				{op = "create", ent = {id = doc().placeholder(), type = "erun",
+					ints = {circuit = c, a = b, b = k.id, route = 2}}},
+				{op = "set", ent = {id = k.id, lists = {supply = {c}}}}}, done("cabsensor"))
+		end
 	elseif cmd == "crawl" then
 		-- Each run's length, each line to buy, each box off the walls'
 		-- place, height and cuboid's bottom and top

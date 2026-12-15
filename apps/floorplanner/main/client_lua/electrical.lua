@@ -1367,16 +1367,21 @@ function M.derive(ents, geom)
 	end
 	-- [FP_CABINET_MAINS] A mains powered cabinet's supply ({c, choices,
 	-- lost}): of the power circuits with a run to it (choices, by label),
-	-- the one picked (lists.supply), else the lowest-numbered (lost: the
-	-- one picked has none)
+	-- the one picked (lists.supply), else the lowest-numbered, one with a
+	-- checked run first (lost: the one picked has none, or is no power
+	-- circuit since)
 	out.supply = {}
 	for _, id in ipairs(rids) do
 		local r = ents[id].ints
 		for _, x in ipairs(ents[r.circuit].ints.kind == 0 and {r.a, r.b} or {}) do
-			local s = ents[x].ints.mains == 1 and (out.supply[x] or {choices = {}, on = {}})
+			local s = ents[x].ints.mains == 1 and
+					(out.supply[x] or {choices = {}, on = {}, checked = {}})
 			if s and not s.on[r.circuit] then
 				out.supply[x], s.on[r.circuit] = s, true
 				table.insert(s.choices, r.circuit)
+			end
+			if s then
+				s.checked[r.circuit] = s.checked[r.circuit] or r.unchecked ~= 1
 			end
 		end
 	end
@@ -1388,8 +1393,12 @@ function M.derive(ents, geom)
 		table.sort(s.choices, function(a, b)
 			return by_label(ref[a], ref[b]) or not by_label(ref[b], ref[a]) and a < b
 		end)
+		local def = s.choices[1]
+		for i = #s.choices, 1, -1 do
+			def = s.checked[s.choices[i]] and s.choices[i] or def
+		end
 		local own = (ents[x].lists.supply or {})[1]
-		s.c, s.lost = s.on[own] and own or s.choices[1], own and not s.on[own] and own
+		s.c, s.lost = s.on[own] and own or def, own and not s.on[own] and own
 	end
 	local groups = control_groups(ents)
 	local short = {}
@@ -1886,7 +1895,8 @@ function M.derive(ents, geom)
 		elseif e.type == "ebox" and e.ints.mains == 1 and out.supply[id].lost then
 			local s = out.supply[id]
 			warn(out, "box_circuit", id, M.box_name(ents, id) .. ": its supply circuit " ..
-					M.circuit_ref(ents, ents[s.lost]) .. " does not reach it, fed by " ..
+					M.circuit_ref(ents, ents[s.lost]) .. (ents[s.lost].ints.kind ~= 0 and
+					" is not a power circuit" or " does not reach it") .. ", fed by " ..
 					M.circuit_ref(ents, ents[s.c]))
 		end
 		if unsafe[id] then
