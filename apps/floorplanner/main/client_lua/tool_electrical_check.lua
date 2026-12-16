@@ -2301,6 +2301,73 @@ function E.check_r3case(arg)
 			rs[#rs + 1] = {117, "H0", "H" .. i, 1, f}
 		end
 		build_case(bs, {}, cs, rs, {}, "r3fix")
+	elseif arg == "steps" then
+		-- [FP_ELEC_RUNS_3D_STEPS] (16 mm conduits) in a room x 62000..66000,
+		-- z 0..3000 a window in each of its south and north walls (x
+		-- 63000..64200, 730 to 2150 up); south: an outlet at 250 at x 62600
+		-- to a box at 900 over one at 800, both 110 mm past the window
+		-- (SA-S15); north: a switch at 800 110 mm past it over an outlet at
+		-- 250, its run to a ceiling box past the window by a handle in the
+		-- window's span (T3-TC). In a room x 68000..71600 of framed walls
+		-- (95 mm studs), a door in its south wall (x 70595..71405, 2100
+		-- high), a box at 1050 85 mm past it by the room's corner, runs to
+		-- it from three ceiling boxes and from outlets at 300 on the east
+		-- wall (T1). Between rooms x
+		-- 74000..76000 and 76000..78000 a framed wall with a door (z
+		-- 495..1305); on its west face an outlet at 2150 by the corner, a box
+		-- at 2080 past the door and an outlet at 450 farther on, runs
+		-- K100-T101 (over the door) and T101-T100; on its east face a box at
+		-- 2080 back to back with T101, a run between them (M101-T101)
+		local f, cs, rs = {conduit = 1, conduit_d = 16}, {}, {}
+		local function run(a, b, pts)
+			cs[#cs + 1] = {117 + #cs + 1, "Steps " .. #cs + 1, {}}
+			rs[#rs + 1] = {117 + #cs, a, b, 0, f, nil, pts}
+		end
+		run("SA", "S15")
+		run("T3", "TC", {63500, 2800})
+		run("TD", "T1")
+		run("TD2", "T1")
+		run("TD3", "T1")
+		run("TO1", "T1")
+		run("TO2", "T1")
+		run("K100", "T101")
+		run("T101", "T100")
+		run("M101", "T101")
+		build_case({{"SA", R.outlet, 62600, 0, 62600, 1000, 250},
+				{"S14", R.outlet, 64310, 0, 64310, 1000, 800},
+				{"S15", R.switch, 64310, 0, 64310, 1000, 900},
+				{"T3", R.switch, 64310, 3000, 64310, 2000, 800},
+				{"T14", R.outlet, 64310, 3000, 64310, 2000, 250},
+				{"TC", R.ceiling, 62500, 2500},
+				{"T1", R.switch, 71490, 0, 71490, 1000, 1050},
+				{"TD", R.ceiling, 71300, 1500},
+				{"TD2", R.ceiling, 71000, 1500},
+				{"TD3", R.ceiling, 70700, 1500},
+				{"TO1", R.outlet, 71600, 800, 70600, 800, 300},
+				{"TO2", R.outlet, 71600, 1600, 70600, 1600, 300},
+				{"K100", R.outlet, 76000, 200, 75000, 200, 2150},
+				{"T101", R.switch, 76000, 1500, 75000, 1500, 2080},
+				{"T100", R.outlet, 76000, 2500, 75000, 2500, 450},
+				{"M101", R.switch, 76000, 1500, 77000, 1500, 2080}}, {}, cs, rs, {}, "r3steps")
+		local d = doc()
+		local pt = d.placeholder()
+		local ops = {{op = "create", ent = {id = pt, type = "definition", ints = {kind = 10,
+				core = 0, core_w = 95, cc = 600, stud_w = 95, stud_h = 45}, strs = {name = "Steps"},
+				lists = {layers = {0, 3, 13000, 0, 0, 0, 1, 3, 13000, 0, 0, 0}}}}}
+		for _, x in ipairs({{70000, 0}, {71600, 1500}, {76000, 1500}}) do
+			ops[#ops + 1] = {op = "set", ent = {id = wall_near(x[1], x[2]), ints = {structure = pt}}}
+		end
+		for _, w in ipairs({{64000, 0, 1600, 1200, 1420, 730, E.KIND.window},
+				{64000, 3000, 1600, 1200, 1420, 730, E.KIND.window},
+				{70000, 0, 3000, 810, 2100, 0, E.KIND.door},
+				{76000, 1500, 900, 810, 2100, 0, E.KIND.door}}) do
+			local pd = d.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = pd, type = "definition", ints = {
+					kind = w[7], w = w[4], h = w[5]}}}
+			ops[#ops + 1] = {op = "create", ent = {id = d.placeholder(), type = "instance",
+					ints = {def = pd, host = wall_near(w[1], w[2]), along = w[3], sill = w[6]}}}
+		end
+		send(ops, done("r3stepswin"))
 	end
 end
 
@@ -2459,7 +2526,7 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		-- one on its east wall past a high window and a door: one height
 		-- each wall, a jog at their corner; on spacecase's framed wall four
 		-- 20 mm conduits up from an outlet next to its end stud (x 20000),
-		-- three from one by a window's trim near its other end (room for
+		-- three from one by a window's rough opening near its other end (room for
 		-- two off the end stud)
 		local top, cs, bs, rs, c = settings().ceiling, {}, {}, {}, 60
 		local function run(a, b, route, f)
@@ -2505,7 +2572,7 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		local ops = {}
 		for _, w in ipairs({{28000, 0, 2000, 1600, top - 1530, 1500, E.KIND.window},
 				{30000, 1000, 1000, 800, 2100, 0, E.KIND.door},
-				{23700, 0, 3700, 200, 1000, 900, E.KIND.window}}) do
+				{23700, 0, 3700, 290, 1000, 900, E.KIND.window}}) do
 			local pd = d.placeholder()
 			ops[#ops + 1] = {op = "create", ent = {id = pd, type = "definition", ints = {
 					kind = w[7], w = w[4], h = w[5]}}}

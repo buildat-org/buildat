@@ -37,6 +37,11 @@
 -- clear by the other runs on its wall; [FP_ELEC_RUNS_3D_LEGS_CROSS] the
 -- other runs' legs and stacks in a wall's tubes (place_wall: a height
 -- clear of them, else its own legs kept off the tubes there);
+-- [FP_ELEC_RUNS_3D_STEPS] a moved vertical never takes a level piece across
+-- an item nor out and back past where its line came from (verticals,
+-- unfold), a piece inside an item in the warning colour (inside), an
+-- opening in a cavity its rough opening, boxes back to back joined under
+-- them, any framing member a tube runs inside along see-through;
 -- every run the View panel's Circuits shows, whatever its other filters;
 -- no end caps; the tubes not masked by room ([FP_LAMP_ROOMS]): every lamp
 -- lights them
@@ -598,7 +603,10 @@ end
 -- y1}: the wall items of every layout (windows, doors, ...: across the
 -- wall), the boxes (box: id; nx, nz: the face they are on;
 -- [FP_ELEC_RUNS_3D_SPACE] a flush one's c0, c1: its install depth across
--- its wall, left of its line positive; surface)
+-- its wall, left of its line positive; surface); [FP_ELEC_RUNS_3D_STEPS]
+-- an opening's width in the cavity (ext's) its rough opening's (cw half
+-- of it: framing.lua's, its frame and install gap; the trims are on the
+-- faces)
 local function items_of(d, ceil)
 	local out, seen = {}, {}
 	local function put(l, t)
@@ -609,10 +617,12 @@ local function items_of(d, ceil)
 		local e = it.hosted and not seen[id] and d.ents[id]
 		local f = e and el.wall_line(d.ents, e.ints.host, geom)
 		local a = f and d.ents[f.wall.ints.a]
-		if a then
+		local df = a and d.ents[e.ints.def]
+		if df then
 			seen[id] = true
+			local g = df.ints.kind == E.KIND.opening and 0 or df.ints.install_gap
 			put(a.ints.layout, {f.ax + f.ux * it.along, f.az + f.uz * it.along, ux = f.ux,
-				uz = f.uz, hw = it.ex / 2, y0 = it.y0, y1 = it.y1})
+				uz = f.uz, hw = it.ex / 2, y0 = it.y0, y1 = it.y1, cw = df.ints.w / 2 + g})
 		end
 	end
 	for id, it in pairs(E.inst_data) do
@@ -630,14 +640,22 @@ local function items_of(d, ceil)
 			local y = el.box_height(d.ents, b, geom, ceil)
 			local s = b.ints.side == 0 and 1 or -1
 			local face, dd = s > 0 and f.lo or -f.ro, select(3, E.install_size(b))
+			local c0, c1 = math.min(face, face - s * dd), math.max(face, face - s * dd)
 			put(b.ints.layout, {f.ax + f.ux * b.ints.along, f.az + f.uz * b.ints.along,
 				ux = f.ux, uz = f.uz, hw = w / 2, y0 = y - h / 2, y1 = y + h / 2, box = b.id,
 				nx = -f.uz * s, nz = f.ux * s, surface = b.ints.surface == 1,
-				c0 = math.min(face, face - s * dd), c1 = math.max(face, face - s * dd), f = f, s = s,
-				lay = b.ints.layout})
+				c0 = c0, c1 = c1, i0 = c0, i1 = c1, f = f, s = s, lay = b.ints.layout})
 		end
 	end
 	return out
+end
+
+-- [FP_ELEC_RUNS_3D_STEPS] Item o's half width and heights for a cavity
+-- run (cav) or a surface one
+-- simplified: an opening's height its frame's (the install gap over it
+-- and under a window not counted)
+local function ext(o, cav)
+	return cav and o.cw or o.hw, o.y0, o.y1
 end
 
 -- The items (items_of's, a layout's) in the way of a stretch from p
@@ -649,21 +667,24 @@ end
 -- [FP_ELEC_RUNS_3D_SPACE] cav (a cavity run's): the flush boxes of both
 -- faces, not the surface ones, each with its install depth (c0, c1)
 local CLEAR = 50
+-- (ends()'s: the zone about a box in radii, an end's depth in its box)
+local ZONE, IN = 4, 10
 local function spans(items, p, q, L, ya, yb, a, b, raw, cav)
 	local f, out = p.f, {}
 	local tp = (p[1] - f.ax) * f.ux + (p[2] - f.az) * f.uz
 	local dir = ((q[1] - p[1]) * f.ux + (q[2] - p[2]) * f.uz) / L
 	local nx, nz = -f.uz * p.s, f.ux * p.s
 	for _, o in ipairs(items) do
+		local hw, y0, y1 = ext(o, cav)
 		if o.box ~= a and o.box ~= b and math.abs(o.ux * f.uz - o.uz * f.ux) < 0.02 and
 				math.abs((o[1] - f.ax) * -f.uz + (o[2] - f.az) * f.ux) <= (f.lo + f.ro) / 2 and
 				(not o.box or cav and not o.surface or not cav and o.nx * nx + o.nz * nz > 0) and
-				ya < o.y1 + CLEAR and yb > o.y0 - CLEAR then
+				ya < y1 + CLEAR and yb > y0 - CLEAR then
 			local t = (o[1] - f.ax) * f.ux + (o[2] - f.az) * f.uz
-			local u0, u1 = (t - o.hw - CLEAR - tp) * dir, (t + o.hw + CLEAR - tp) * dir
+			local u0, u1 = (t - hw - CLEAR - tp) * dir, (t + hw + CLEAR - tp) * dir
 			u0, u1 = math.max(math.min(u0, u1), 0), math.min(math.max(u0, u1), L)
 			if u1 > u0 then
-				out[#out + 1] = {u0, u1, o.y0, o.y1, cav and o.c0, cav and o.c1}
+				out[#out + 1] = {u0, u1, y0, y1, cav and o.c0, cav and o.c1}
 			end
 		end
 	end
@@ -693,22 +714,60 @@ end
 -- its end of the line out: first, or the last) clear of its wall's items:
 -- with one in the way, along the stretch at h to CLEAR past it, there up
 -- or down (an outlet under a window rises beside it): true then.
--- simplified: not past the end's stretch (a corner first: up there)
-local function leg(out, s, items, h, a, b, first)
+-- [FP_ELEC_RUNS_3D_STEPS] Only where the level piece at h to there
+-- crosses no item (r off it) nor a tube along the wall (s.o's, GAP off;
+-- not of its box): the side towards the stretch first, else the other
+-- one; else none (through the item: inside marks it).
+-- simplified: not past the end's stretch (a corner first: up there); the
+-- other side within its wall's line less its thickness at the end; the
+-- tubes in any depth slot
+local function leg(out, s, items, h, a, b, first, r, cav)
 	local n = #out
 	local p, q = out[first and 1 or n], out[first and 2 or n - 1]
 	if not (s and q) or math.abs(h - s.H) < 1 then
 		return
 	end
 	-- (the stretch's frame: its face)
-	local pp = {p[1], p[2], f = s.p.f, s = s.p.s}
+	local f = s.p.f
+	local pp = {p[1], p[2], f = f, s = s.p.s}
 	local L = geom.len(q[1] - p[1], q[2] - p[2])
-	local sp = L > 1 and spans(items, pp, q, L, math.min(h, s.H), math.max(h, s.H), a, b)[1]
-	if not (sp and sp[1] == 0) then
+	local tp = (p[1] - f.ax) * f.ux + (p[2] - f.az) * f.uz
+	local dir = L > 1 and ((q[1] - p[1]) * f.ux + (q[2] - p[2]) * f.uz) / L or 1
+	local box = first and a or b
+	local function try(qq, LL)
+		local sp = LL > 1 and spans(items, pp, qq, LL, math.min(h, s.H), math.max(h, s.H), a, b,
+				false, cav)[1]
+		if not (sp and sp[1] == 0) then
+			return nil, true
+		end
+		for _, x in ipairs(spans(items, pp, qq, LL, h, h, a, b, true, cav)) do
+			if x[1] > 0 and x[1] + CLEAR - r < sp[2] and x[3] - r < h and h < x[4] + r then
+				return
+			end
+		end
+		local ta, tb = tp, tp + dir * sp[2] * (qq == q and 1 or -1)
+		ta, tb = math.min(ta, tb), math.max(ta, tb)
+		for _, x in ipairs(s.o) do
+			local m = (x.r or r) + r + GAP
+			if x.t0 and x.a ~= box and x.b ~= box and x.leg ~= box and x.t0 < tb and x.t1 > ta and
+					(x.v and math.abs(x.v - h) < m or x.leg and h > x.y0 - m and h < x.y1 + m) then
+				return
+			end
+		end
+		return along(pp, qq, LL, sp[2], h), along(pp, qq, LL, sp[2], s.H)
+	end
+	local u1, u2, none = try(q, L)
+	if none then
+		return
+	end
+	if not u1 then
+		local L2 = (dir > 0 and tp or f.len - tp) - (f.lo + f.ro)
+		u1, u2 = try({p[1] - (q[1] - p[1]) / L * L2, p[2] - (q[2] - p[2]) / L * L2}, L2)
+	end
+	if not u1 then
 		return
 	end
 	p.y = h
-	local u1, u2 = along(pp, q, L, sp[2], h), along(pp, q, L, sp[2], s.H)
 	if first then
 		table.insert(out, 2, u2)
 		table.insert(out, 2, u1)
@@ -1130,7 +1189,7 @@ local function place_wall(rl, items, occ, fr)
 		local s, first = lg[2], k == 1
 		local h = rl.ends[first and 2 or 5]
 		if (first or rl.same) and s and math.abs(h - s.H) >= 1 then
-			local beside = leg(out, s, its, h, rl.a, rl.b, first)
+			local beside = leg(out, s, its, h, rl.a, rl.b, first, r, rl.cavity)
 			out[first and (beside and 3 or 1) or #out - (beside and 2 or 0)].lt = first and rl.a or rl.b
 		end
 	end
@@ -1478,6 +1537,19 @@ local function line_of(rl)
 			end
 		end
 	end
+	-- [FP_ELEC_RUNS_3D_STEPS] (flush boxes back to back, the line between
+	-- them: under them (over them with no room), each end through its
+	-- bottom (top), not through their backs)
+	local A, B = tg[1], tg[2]
+	if #line == 2 and A.flush and B.flush and A.f.wall.id == B.f.wall.id and A.s ~= B.s then
+		local ih = math.max(select(2, E.install_size(E.doc.ents[A.box])),
+				select(2, E.install_size(E.doc.ents[B.box])))
+		local m = ih / 2 + (ZONE + 2) * rl.r
+		local y = math.min(line[1].y, line[2].y) - m
+		y = y > rl.r and y or math.max(line[1].y, line[2].y) + m
+		table.insert(line, 2, moved(line[2], V(0, 0, 0), y))
+		table.insert(line, 2, moved(line[1], V(0, 0, 0), y))
+	end
 	rl.line = straighten(line, function(p) return p.x, p.y, p.z end, true)
 end
 
@@ -1526,14 +1598,15 @@ end
 -- so); a corner's jog the same along its other wall next; else the
 -- nearest place along its wall clear of the other verticals alone, over
 -- (WARN). The line follows it (push). Each run's verticals (rl.verts: x,
--- z, y0, y1, over, the least room off a stud: spare); the studs a tube
--- runs inside (over 2 of its diameters, not a crossing) returned,
--- {[layout] = {[wall id] = {[member index] = member}}} (made see-through
--- in the framing, framing.lua)
+-- z, y0, y1, over, the least room off a stud: spare).
+-- [FP_ELEC_RUNS_3D_STEPS] First between the level pieces either side of
+-- it (no out and back), then anywhere; never where a level piece at one
+-- of its ends would cross an item (path); with no place, the nearest one
+-- clear of the other verticals within its bounds, else where it is (over)
 -- simplified: side by side along the wall, not in the cavity's depth; the
--- steps it makes kept off nothing; a stud only a vertical's
+-- steps it makes kept off the items, not the other tubes
 local function verticals(made, items, rooms)
-	local placed, list, hits = {}, {}, {}
+	local placed, list = {}, {}
 	for _, rl in ipairs(made) do
 		rl.verts = {}
 		local L = rl.line
@@ -1551,7 +1624,7 @@ local function verticals(made, items, rooms)
 		local x, ya, z = place.unpoint(src.rel, p.x, p.y, p.z)
 		local _, yb = place.unpoint(src.rel, q.x, q.y, q.z)
 		local w = {U = wall_dir(src), src = src, ly0 = math.min(ya, yb), ly1 = math.max(ya, yb),
-			t0 = (x - f.ax) * f.ux + (z - f.az) * f.uz, soft = {}, hard = {}, studs = {}}
+			t0 = (x - f.ax) * f.ux + (z - f.az) * f.uz, soft = {}, hard = {}, studs = {}, path = {}}
 		local c = (x - f.ax) * -f.uz + (z - f.az) * f.ux
 		-- (its room's face on its wall, the nearest)
 		local bd
@@ -1576,19 +1649,28 @@ local function verticals(made, items, rooms)
 			local to = (o[1] - f.ax) * f.ux + (o[2] - f.az) * f.uz
 			-- (a cavity's: a flush box where its install depth reaches it,
 			-- place_wall's)
+			local hw, y0, y1 = ext(o, rl.cavity)
 			if o.box ~= rl.a and o.box ~= rl.b and math.abs(o.ux * f.uz - o.uz * f.ux) < 0.02 and
 					math.abs((o[1] - f.ax) * -f.uz + (o[2] - f.az) * f.ux) <= (f.lo + f.ro) / 2 and
 					(not o.box or rl.cavity and not o.surface and c - r < o.c1 and c + r > o.c0 or
 					not rl.cavity and o.nx * nx + o.nz * nz > 0) and
-					w.ly0 < o.y1 + r and w.ly1 > o.y0 - r then
+					w.ly0 < y1 + r and w.ly1 > y0 - r then
 				-- (an opening not where it is bounds it)
-				if not o.box and to + o.hw < w.t0 then
-					w.lo = math.max(w.lo, to + o.hw + r)
-				elseif not o.box and to - o.hw > w.t0 then
-					w.hi = math.min(w.hi, to - o.hw - r)
+				if not o.box and to + hw < w.t0 then
+					w.lo = math.max(w.lo, to + hw + r)
+				elseif not o.box and to - hw > w.t0 then
+					w.hi = math.min(w.hi, to - hw - r)
 				end
-				w.soft[#w.soft + 1] = {to - o.hw - CLEAR, to + o.hw + CLEAR}
-				w.hard[#w.hard + 1] = {to - o.hw - r, to + o.hw + r}
+				w.soft[#w.soft + 1] = {to - hw - CLEAR, to + hw + CLEAR}
+				w.hard[#w.hard + 1] = {to - hw - r, to + hw + r}
+				-- ([FP_ELEC_RUNS_3D_STEPS] one at an end's height: no level
+				-- piece there across it)
+				for _, ye in ipairs({ya, yb}) do
+					if ye > y0 - r and ye < y1 + r and math.abs(to - w.t0) > hw then
+						w.path[#w.path + 1] = to < w.t0 and {-math.huge, to + hw + r} or
+								{to - hw - r, math.huge}
+					end
+				end
 			end
 		end
 		w.lo, w.hi = math.min(w.lo, w.t0), math.max(w.hi, w.t0)
@@ -1649,22 +1731,51 @@ local function verticals(made, items, rooms)
 						break
 					end
 				end
-				ws[1] = {U = U, t0 = 0, lo = 0, hi = math.huge, soft = {}, hard = {}, studs = {}}
+				ws[1] = {U = U, t0 = 0, lo = 0, hi = math.huge, soft = {}, hard = {}, studs = {},
+					path = {}}
+			end
+			-- ([FP_ELEC_RUNS_3D_STEPS] along U, the far end of the level piece
+			-- along it from end k of the vertical (dirn: the line's way from
+			-- it), past steps across the wall; nil with none)
+			local function far(U, k, dirn)
+				local a, n, j = L[k], L[k + dirn], k + dirn
+				while n and math.abs(n.y - a.y) < 1 and hlen(a, n) > 0.5 do
+					local dx, dz = n.x - a.x, n.z - a.z
+					-- (a step across: on past it)
+					if math.abs(dx * U.z - dz * U.x) <= math.abs(dx * U.x + dz * U.z) or
+							hlen(a, n) > 400 then
+						return (n.x - L[k].x) * U.x + (n.z - L[k].z) * U.z
+					end
+					a, j = n, j + dirn
+					n = L[j]
+				end
 			end
 			local w, t, over
 			for _, x in ipairs(ws) do
 				local vb = vbad(x.U, x.t0)
-				t = nearest_free(x.t0, x.lo, x.hi, all(vb, x.soft, x.studs)) or
-						nearest_free(x.t0, x.lo, x.hi, all(vb, x.hard, x.studs)) or
-						nearest_free(x.t0, x.lo, x.hi, all(vb, x.hard))
+				-- (first between the level pieces either side: no out and back)
+				local da, db = x.src and far(x.U, i, -1), x.src and far(x.U, i + 1, 1)
+				da = da or db and -db * math.huge
+				db = db or da and -da * math.huge
+				local lo, hi = x.lo, x.hi
+				if da and da == da and db == db then
+					lo, hi = math.max(lo, x.t0 + math.min(da, db)), math.min(hi, x.t0 + math.max(da, db))
+				end
+				t = nearest_free(x.t0, lo, hi, all(vb, x.soft, x.studs, x.path)) or
+						nearest_free(x.t0, lo, hi, all(vb, x.hard, x.studs, x.path)) or
+						nearest_free(x.t0, x.lo, x.hi, all(vb, x.soft, x.studs, x.path)) or
+						nearest_free(x.t0, x.lo, x.hi, all(vb, x.hard, x.studs, x.path)) or
+						nearest_free(x.t0, x.lo, x.hi, all(vb, x.hard, x.path))
 				if t then
 					w = x
 					break
 				end
 			end
+			-- (else where it is, or the nearest place off the other
+			-- verticals with no level piece across an item: no room)
 			if not t then
 				w, over = ws[1], true
-				t = nearest_free(w.t0, -math.huge, math.huge, vbad(w.U, w.t0))
+				t = nearest_free(w.t0, w.lo, w.hi, all(vbad(w.U, w.t0), w.path)) or w.t0
 			end
 			local m = mad(V(0, 0, 0), w.U, t - w.t0)
 			local px, pz, e = p.x + m.x, p.z + m.z, p
@@ -1677,18 +1788,106 @@ local function verticals(made, items, rooms)
 			-- (the studs it runs inside, the least room off them)
 			local spare
 			for _, sd in ipairs(w.studs) do
-				local mb, f = sd.m, w.src.f
+				local mb = sd.m
 				spare = math.min(spare or math.huge, math.abs(t - (mb.a0 + mb.a1) / 2) -
 						(mb.a1 - mb.a0) / 2 - r)
-				if t > sd[1] + 0.5 and t < sd[2] - 0.5 and
-						math.min(w.ly1, mb.y1) - math.max(w.ly0, mb.y0) > 4 * r then
-					local h = hits[w.src.lay] or {}
-					hits[w.src.lay] = h
-					h[f.wall.id] = h[f.wall.id] or {}
-					h[f.wall.id][sd.j] = mb
-				end
 			end
 			rl.verts[#rl.verts + 1] = {px, pz, y0, y1, over, spare}
+		end
+	end
+end
+
+-- [FP_ELEC_RUNS_3D_STEPS] An out and back along a wall at one height (a
+-- vertical moved past where its level piece came from, push's step back
+-- to it) folded: points past both their neighbours along the wall (a step
+-- across it with them) moved back to the nearer one, till none is
+local function unfold(L)
+	local again = true
+	while again do
+		again = false
+		for i = 2, #L - 1 do
+			local a, p, j = L[i - 1], L[i], i
+			local U = p.f and wall_dir(p)
+			local function on(q)
+				return q and q.f and q.f.wall.id == p.f.wall.id and math.abs(q.y - p.y) < 1
+			end
+			local function t(q)
+				return (q.x - p.x) * U.x + (q.z - p.z) * U.z
+			end
+			if U and on(a) then
+				while on(L[j + 1]) and j + 1 < #L and math.abs(t(L[j + 1])) < 0.5 do
+					j = j + 1
+				end
+				local ta, tb = t(a), on(L[j + 1]) and t(L[j + 1])
+				if tb and ta * tb > 0 and math.abs(ta) > 0.5 and math.abs(tb) > 0.5 then
+					local k = ta < 0 and math.max(ta, tb) or math.min(ta, tb)
+					for m = i, j do
+						L[m].x, L[m].z = L[m].x + U.x * k, L[m].z + U.z * k
+					end
+					again = true
+					break
+				end
+			end
+		end
+	end
+end
+
+-- [FP_ELEC_RUNS_3D_VERTICALS] The framing members a tube runs inside
+-- along them, for framing.lua to draw see-through (the user: to see the
+-- runs there): [FP_ELEC_RUNS_3D_STEPS] of any orientation (studs,
+-- plates, headers, sills, battens; joists by a piece off the walls), the
+-- tube's middle within its radius of one over 2 of its diameters along
+-- the member's length (not across it: a crossing).
+-- {[layout] = {[wall id] = {[member index] = member}, joists = {...}}}
+local function members_hit(made)
+	local hits = {}
+	-- (piece A..B (a point: {along, up, across}) in box lim, its long axis
+	-- not widened by r: into hits[lay][key][j])
+	local function test(A, B, lim, r, lay, key, j, m)
+		local long, s0, s1 = 1, 0, 1
+		for ax = 2, 3 do
+			long = lim[ax][2] - lim[ax][1] > lim[long][2] - lim[long][1] and ax or long
+		end
+		for ax = 1, 3 do
+			local e = ax == long and 0 or r
+			local a, dv = A[ax], B[ax] - A[ax]
+			if math.abs(dv) < 1e-9 then
+				s0 = (a <= lim[ax][1] - e or a >= lim[ax][2] + e) and 2 or s0
+			else
+				local u0, u1 = (lim[ax][1] - e - a) / dv, (lim[ax][2] + e - a) / dv
+				s0, s1 = math.max(s0, math.min(u0, u1)), math.min(s1, math.max(u0, u1))
+			end
+		end
+		if (s1 - s0) * math.abs(B[long] - A[long]) > 4 * r then
+			hits[lay] = hits[lay] or {}
+			hits[lay][key] = hits[lay][key] or {}
+			hits[lay][key][j] = m
+		end
+	end
+	for _, rl in ipairs(made) do
+		local L, r = rl.line, rl.r - 0.5
+		for i = 1, #L - 1 do
+			local p, q = L[i], L[i + 1]
+			local lay = p.lay or rl.layout
+			local fr = E.framing(lay)
+			local x0, y0, z0 = place.unpoint(p.rel or rl.ra, p.x, p.y, p.z)
+			local x1, y1, z1 = place.unpoint(q.rel or rl.ra, q.x, q.y, q.z)
+			local seen = {}
+			for _, pt in ipairs({p, q}) do
+				local id = pt.f and pt.f.wall.id
+				local wl = id and not seen[id] and fr.walls[id]
+				seen[id or 0] = true
+				for j, m in ipairs(wl and wl.members or {}) do
+					local f = wl.f
+					test({(x0 - f.ax) * f.ux + (z0 - f.az) * f.uz, y0, (x0 - f.ax) * f.nx + (z0 - f.az) * f.nz},
+						{(x1 - f.ax) * f.ux + (z1 - f.az) * f.uz, y1, (x1 - f.ax) * f.nx + (z1 - f.az) * f.nz},
+						{{m.a0, m.a1}, {m.y0, m.y1}, {m.c0, m.c1}}, r, lay, id, j, m)
+				end
+			end
+			for j, m in ipairs(not (p.f or q.f) and fr.joists or {}) do
+				test({x0, y0, z0}, {x1, y1, z1}, {{m.x0, m.x1}, {m.y0, m.y1}, {m.z0, m.z1}}, r, lay,
+						"joists", j, m)
+			end
 		end
 	end
 	return hits
@@ -1706,9 +1905,11 @@ end
 -- apart) in the order they leave, those it has no room for (the
 -- outermost) through the next side they are towards, else the other one,
 -- else through the back. Each end's side and place in its box (rl.entry)
+-- [FP_ELEC_RUNS_3D_STEPS] A line leaving by the top or bottom beside the
+-- box enters by that side; one from beyond its side comes to the entry
+-- level (left, right) or upright (top, bottom), a corner where it leaves
 -- simplified: a box's entries kept off each other only, where the line
--- leaves the zone it goes straight to its entry (a bend)
-local ZONE, IN = 4, 10
+-- leaves the zone it goes straight to its entry (a bend) otherwise
 local function ends(made)
 	local d, at = E.doc, {}
 	for _, rl in ipairs(made) do
@@ -1765,6 +1966,11 @@ local function ends(made)
 					if via == 2 then
 						side = pa[1] >= 0 and "right" or "left"
 						X = j - e ~= (e > 0 and 1 or #L) and pa or X
+					end
+					-- ([FP_ELEC_RUNS_3D_STEPS] out of its top or bottom beside it:
+					-- through the side it is beside)
+					if via == 3 and math.abs(X[1]) >= w / 2 + r - 0.5 then
+						side = X[1] > 0 and "right" or "left"
 					end
 					at[b.id] = at[b.id] or {box = box}
 					table.insert(at[b.id], {rl = rl, k = k, e = e, j = j, X = X, side = side})
@@ -1856,12 +2062,25 @@ local function ends(made)
 						sd == "back" and glob(bx, src, a, bx.dd + r, dy) or glob(bx, src, out, en, dy)
 				local XP = glob(bx, src, X[1], X[2], X[3])
 				E0.leg, E1.leg, E0.over, E1.over = nil, nil, false, false
+				-- ([FP_ELEC_RUNS_3D_STEPS] from beyond its side: level, or
+				-- upright, into it; a corner at its depth)
+				local C
+				if out and (sd == "left" or sd == "right") and X[1] * out > 0 and
+						math.abs(X[1]) > math.abs(out) and math.abs(X[3] - dy) > 0.5 then
+					C = glob(bx, src, X[1], en, dy)
+				elseif (sd == "top" or sd == "bottom") and X[3] * out > 0 and math.abs(X[3]) > math.abs(out) and
+						math.abs(X[1] - a) > 0.5 then
+					C = glob(bx, src, a, en, X[3])
+				end
+				if C then
+					C.leg, C.over = nil, false
+				end
 				XP.over = x.e > 0 and src.over or false
 				-- (and the box's frame: its face's middle, along, in)
 				local o = glob(bx, src, 0, 0, 0)
 				x.rl.entry[x.k] = {sd, a, sd == "back" and bx.dd - IN or en, dy, bx.w, bx.ih, bx.dd, o,
 					sub(glob(bx, src, 1, 0, 0), o), sub(glob(bx, src, 0, 1, 0), o)}
-				todo[#todo + 1] = {x = x, pts = {E0, E1, XP}}
+				todo[#todo + 1] = {x = x, pts = {E0, E1, C or XP, C and XP or nil}}
 			end
 		end
 	end
@@ -1877,7 +2096,9 @@ local function ends(made)
 		if x.e > 0 and x.rl.tail and x.j > x.rl.tail + 1 then
 			out, x.rl.entry[x.k] = L, nil
 		elseif x.e > 0 then
-			out = {w.pts[1], w.pts[2], w.pts[3]}
+			for i, p in ipairs(w.pts) do
+				out[i] = p
+			end
 			for i = x.j, #L do
 				out[#out + 1] = L[i]
 			end
@@ -1885,10 +2106,41 @@ local function ends(made)
 			for i = 1, x.j do
 				out[#out + 1] = L[i]
 			end
-			out[#out + 1], out[#out + 2], out[#out + 3] = w.pts[3], w.pts[2], w.pts[1]
+			for i = #w.pts, 1, -1 do
+				out[#out + 1] = w.pts[i]
+			end
 		end
 		x.rl.line = out
 	end
+end
+
+-- Piece i of line L (p to q) with no room (over) on the parts in cut
+-- ({from, to}: its fractions), split there; the next piece's index
+local function cut_over(L, i, cut)
+	local p, q = L[i], L[i + 1]
+	local len, u, was = len3(sub(q, p)), 0, p.over
+	table.sort(cut, function(x, y) return x[1] < y[1] end)
+	for _, c in ipairs(cut) do
+		if c[2] > u then
+			local k = math.max(c[1], u)
+			local function at(w)
+				local a = moved(p, V((q.x - p.x) * w, 0, (q.z - p.z) * w), p.y + (q.y - p.y) * w)
+				i = i + 1
+				table.insert(L, i, a)
+				return a
+			end
+			if k * len < 0.5 and u == 0 then
+				p.over = true
+			else
+				at(k).over = true
+			end
+			if (1 - c[2]) * len > 0.5 then
+				at(c[2]).over = was
+			end
+			u = c[2]
+		end
+	end
+	return i + 1
 end
 
 -- [FP_ELEC_RUNS_3D_DEPTH] The level pieces of the wall routes that a leg
@@ -1924,33 +2176,61 @@ local function crossings(made)
 					if v.rl ~= rl and v.p.leg ~= rl.a and v.p.leg ~= rl.b and
 							math.abs(dx * uz - dz * ux) < m - 0.01 and a > -m and a < len + m and
 							p.y > v.y0 - m and p.y < v.y1 + m then
-						cut[#cut + 1] = {math.max(0, a - m - GAP), math.min(len, a + m + GAP)}
+						cut[#cut + 1] = {math.max(0, a - m - GAP) / len, math.min(len, a + m + GAP) / len}
 					end
 				end
 			end
-			table.sort(cut, function(x, y) return x[1] < y[1] end)
-			local u, was = 0, p.over
-			for _, c in ipairs(cut) do
-				if c[2] > u then
-					local k = math.max(c[1], u)
-					local function at(w)
-						local a = moved(p, V((q.x - p.x) * w / len, 0, (q.z - p.z) * w / len))
-						i = i + 1
-						table.insert(L, i, a)
-						return a
+			i = cut_over(L, i, cut)
+		end
+	end
+end
+
+-- [FP_ELEC_RUNS_3D_STEPS] The pieces of the lines inside an item of their
+-- wall (an opening's, ext's; another flush box's install size, a cavity
+-- run's; a surface box on its face, a surface run's) in the overflow colour
+-- (the user's: a piece through a window drawn as if it had room), r - 0.5
+-- into it
+-- simplified: the items of the wall the piece's start is on
+local function inside(made, items)
+	for _, rl in ipairs(made) do
+		local L, i = rl.line, 1
+		while i < #L do
+			local p, q, cut = L[i], L[i + 1], {}
+			local f = p.f and q.f and p.f.wall.id == q.f.wall.id and p.f
+			local r = rl.r - 0.5
+			local x0, y0, z0 = place.unpoint(p.rel or rl.ra, p.x, p.y, p.z)
+			local x1, y1, z1 = place.unpoint(q.rel or rl.ra, q.x, q.y, q.z)
+			local nx, nz = f and -f.uz * (p.s or 1), f and f.ux * (p.s or 1)
+			for _, o in ipairs(f and items[p.lay or rl.layout] or {}) do
+				local g = o.f or f
+				local hw, oy0, oy1 = ext(o, rl.cavity)
+				if o.box ~= rl.a and o.box ~= rl.b and math.abs(o.ux * f.uz - o.uz * f.ux) < 0.02 and
+						math.abs((o[1] - f.ax) * -f.uz + (o[2] - f.az) * f.ux) <= (f.lo + f.ro) / 2 and
+						(not o.box or rl.cavity and not o.surface or
+						not rl.cavity and o.surface and o.nx * nx + o.nz * nz > 0) then
+					local to = (o[1] - g.ax) * g.ux + (o[2] - g.az) * g.uz
+					local A = {(x0 - g.ax) * g.ux + (z0 - g.az) * g.uz, y0,
+						(x0 - g.ax) * -g.uz + (z0 - g.az) * g.ux}
+					local B = {(x1 - g.ax) * g.ux + (z1 - g.az) * g.uz, y1,
+						(x1 - g.ax) * -g.uz + (z1 - g.az) * g.ux}
+					local lim = {{to - hw - r, to + hw + r}, {oy0 - r, oy1 + r},
+						o.box and rl.cavity and {o.i0 - r, o.i1 + r} or nil}
+					local s0, s1 = 0, 1
+					for ax = 1, #lim do
+						local a, dv = A[ax], B[ax] - A[ax]
+						if math.abs(dv) < 1e-9 then
+							s0 = (a < lim[ax][1] or a > lim[ax][2]) and 2 or s0
+						else
+							local u0, u1 = (lim[ax][1] - a) / dv, (lim[ax][2] - a) / dv
+							s0, s1 = math.max(s0, math.min(u0, u1)), math.min(s1, math.max(u0, u1))
+						end
 					end
-					if k < 0.5 and u == 0 then
-						p.over = true
-					else
-						at(k).over = true
+					if s1 > s0 then
+						cut[#cut + 1] = {s0, s1}
 					end
-					if c[2] < len - 0.5 then
-						at(c[2]).over = was
-					end
-					u = c[2]
 				end
 			end
-			i = i + 1
+			i = cut_over(L, i, cut)
 		end
 	end
 end
@@ -2084,10 +2364,19 @@ local function build(with_tubes)
 	for _, rl in ipairs(made) do
 		line_of(rl)
 	end
-	-- [FP_ELEC_RUNS_3D_VERTICALS] (and the studs tubes run inside, for the
-	-- framing's build: see-through)
-	-- (the framing made again only when they change)
-	local hits, sig = with_tubes and verticals(made, items, rooms) or {}, {}
+	if with_tubes then
+		verticals(made, items, rooms)
+	end
+	for _, rl in ipairs(made) do
+		unfold(rl.line)
+	end
+	ends(made)
+	crossings(made)
+	inside(made, items)
+	-- [FP_ELEC_RUNS_3D_VERTICALS] (the framing members tubes run inside,
+	-- for the framing's build: see-through; made again only when they
+	-- change)
+	local hits, sig = members_hit(made), {}
 	for l, h in pairs(hits) do
 		for w, ms in pairs(h) do
 			for j in pairs(ms) do
@@ -2101,8 +2390,6 @@ local function build(with_tubes)
 		R3.hits_sig, E.runs3d_hits_gen = sig, (E.runs3d_hits_gen or 0) + 1
 	end
 	E.runs3d_stud_hits = hits
-	ends(made)
-	crossings(made)
 	local over = {}
 	for _, rl in ipairs(made) do
 		if finish(rl) then
@@ -2557,7 +2844,8 @@ magic.SubscribeToEvent("command_seq:fp_runs3d", function(_, ev)
 	for _, h in pairs(E.runs3d_stud_hits or {}) do
 		for w, ms in pairs(h) do
 			for j, mb in pairs(ms) do
-				sh[#sh + 1] = string.format("%d:%d:%.0f-%.0f", w, j, mb.a0, mb.a1)
+				sh[#sh + 1] = string.format("%s:%d:%s:%.0f-%.0f", w, j, mb.k, mb.a0 or mb.x0,
+						mb.a1 or mb.x1)
 			end
 		end
 	end
