@@ -2196,6 +2196,25 @@ function E.check_perf(arg)
 			arg:match("%S+$"), td, tl, #d.of_type("erun")))
 end
 
+-- (electrical_runs3d_check, "event fp_runs3d case <name>", on rooms the
+-- check's walls make) [FP_ELEC_RUNS_3D_GAPS] "gaps": in a room x
+-- 32000..36000, z 0..3000 outlets at 300 on its west and east walls 300
+-- from its north wall, which hangs from the ceiling its full height
+-- (height 0); in a room x 38000..42000 outlets either side of a 600 mm gap
+-- in its north wall (39700..40300); a wall cavity run between each pair
+function E.check_r3case(arg)
+	if arg == "gaps" then
+		build_case({{"GA", R.outlet, 32000, 2700, 33000, 2700, 300},
+				{"GB", R.outlet, 36000, 2700, 35000, 2700, 300},
+				{"GC", R.outlet, 39400, 3000, 39400, 2000, 300},
+				{"GD", R.outlet, 40600, 3000, 40600, 2000, 300}}, {},
+				{{101, "Gaps 101", {}}, {102, "Gaps 102", {}}},
+				{{101, "GA", "GB", 0}, {102, "GC", "GD", 0}}, {}, "r3gaps")
+		send({{op = "set", ent = {id = wall_near(34000, 3000), ints = {hang = 1, height = 0}}}},
+				done("r3gapswall"))
+	end
+end
+
 magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 	local cmd, arg = ev:GetString("Param"):match("^(%S+) ?(.*)$")
 	if cmd == "case" then

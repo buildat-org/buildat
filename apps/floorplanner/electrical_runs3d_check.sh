@@ -52,6 +52,10 @@
 # stud, that stud see-through in the framing, none with no room; opaque
 # again with the framing alone and with the box moved away (below). Shots board.png, jog.png, column.png, studs.png,
 # studs_forced.png, pair.png.
+# [FP_ELEC_RUNS_3D_GAPS] A run between outlets either side of a room's
+# corner whose wall hangs from the ceiling its full height: along it, the
+# short way; one between outlets either side of a 600 mm gap in a room's
+# wall: straight across it.
 #   apps/floorplanner/electrical_runs3d_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -326,6 +330,25 @@ event fp_runs3d probe pair
 event fp_elec cam3d 1300 3000 2000 90 0
 frames 3
 screenshot $t/pair.png
+C
+	# [FP_ELEC_RUNS_3D_GAPS] a room whose north wall hangs its full height,
+	# one with a 600 mm gap in its north wall (E.check_r3case)
+	for w in "32000 0 36000 0" "32000 0 32000 3000" "36000 0 36000 3000" "32000 3000 36000 3000" \
+			"38000 0 42000 0" "38000 0 38000 3000" "42000 0 42000 3000" "38000 3000 39700 3000" \
+			"40300 3000 42000 3000"; do
+		echo "event fp_wall $w"; echo "sync 5000"
+	done
+	cat <<C
+event fp_room 32000 0 36000 3000
+sync 5000
+event fp_room 38000 0 42000 0 42000 3000 40300 3000 39700 3000 38000 3000
+sync 5000
+event fp_runs3d case gaps
+wait_log 10000 fp elec: r3gaps
+wait_log 5000 fp elec: r3gapswall
+sync 5000
+frames 5
+event fp_runs3d probe gaps
 quit
 C
 } > "$t/cmds"
@@ -833,9 +856,21 @@ print("framing's see-through studs: %s; vfmoved %s" % (F3, studs.get("vfmoved"))
 if F3.get("sthrough", (0, 0))[0] < 1 or F3["sthrough"][1] < 1 or F3.get("sframing") != (0, 0) or \
 		F3.get("smoved") != (0, 0) or studs.get("vfmoved") != "0":
 	bad.append("see-through studs: %s, vfmoved %s" % (F3, studs.get("vfmoved")))
-newo = [m for m in re.findall(r"fp runs3d over (?:vert|pair|3d|route): (.+?): ", log) if m != "SP DA-SP DB"]
+newo = [m for m in re.findall(r"fp runs3d over (?:vert|pair|3d|route|gaps): (.+?): ", log) if m != "SP DA-SP DB"]
 if newo:
 	bad.append("no room on the new runs: %s" % sorted(set(newo)))
+# [FP_ELEC_RUNS_3D_GAPS] Along the room's north wall that hangs its full
+# height (the short way, about 4.6 m, not round the room's other three
+# walls, 9.4 m); across the 600 mm gap in the other's north wall, straight
+# (no point off its line, not round the room)
+gl = lines_of("gaps")
+def plan_len(L):
+	return sum(((b[0] - a[0]) ** 2 + (b[2] - a[2]) ** 2) ** 0.5 for a, b in zip(L, L[1:]))
+for name, most in (("GA-GB", 5000), ("GC-GD", 2000)):
+	L = gl.get(name, [None])[0]
+	print("gaps %s: %s mm, line %s" % (name, L and round(plan_len(L)), L))
+	if not L or plan_len(L) > most or name == "GC-GD" and any(abs(p[2] - 3000) > 100 for p in L):
+		bad.append("gaps %s: %s" % (name, L))
 if bad:
 	print("\n".join(bad)); sys.exit(1)
 print("ok: the runs in 3D")
