@@ -29,7 +29,10 @@
 # (the definitions' install_gap, the old plan's too) off their frames; the
 # window's set to 30, 20 more (win3d.png, door3d.png). Warnings: the deep
 # box, the east box on a stud (none moved off it), never the surface box; the ceiling box on a joist moved
-# under it, none along z; none of an unchecked box. Structure's plan view
+# under it, none along z; none of an unchecked box. [FP_EL_UNCHECKED_MECH]
+# The deep and the on-stud box unchecked mechanical: neither framing
+# warning, their others (box_circuit, gang_nothing) kept; back to 0 both
+# again. Structure's plan view
 # draws the studs and joists (struct2d.png); Electrical's with its View
 # panel's Framing on only, the flush boxes' install outlines too
 # (elec2d.png); not the floor above's box. A box moved by the movement key
@@ -91,6 +94,12 @@ frames 5
 C
 	probe s2d
 	echo "screenshot $t/struct2d.png"
+	# [FP_EL_UNCHECKED_MECH] the deep box and the one on a stud unchecked
+	# mechanical: no framing warnings, their others kept; back to 0 as before
+	set_ deep unchecked_mech 1; set_ stud unchecked_mech 1
+	probe mech
+	set_ deep unchecked_mech 0; set_ stud unchecked_mech 0
+	probe mech0
 	printf 'event fp_framing select south wall\nframes 5\nmouse_pos 1330 500\nframes 2\n'
 	for i in $(seq 60); do printf 'mouse_wheel -1\nframes 1\n'; done
 	# (the wall panel's Studs from: end B)
@@ -215,7 +224,7 @@ log = open(sys.argv[1], errors="replace").read()
 bad = [m.group(0)[:200] for m in re.finditer(r".*(stack traceback|attempt to |Lua error|\.lua:\d+:).*", log)]
 if "fp framing: fixture  " not in log:
     bad.append("fixture: " + str(re.findall(r"fp framing: fixture[^\n]*", log)))
-W, P, J, WARN = {}, {}, {}, {}
+W, P, J, WARN, OTHER = {}, {}, {}, {}, {}
 for m in re.finditer(r"fp framing wall (\w+) (\w+): frame ((?:-?\d+ ){5})depth (\S+) (\S+) "
         r"members ([^\n]*?) rows ?([^\n]*)", log):
     rows = []
@@ -242,12 +251,13 @@ for m in re.finditer(r"fp framing joists (\w+): dir (\d) off (-?\d+) at ([^\n]*)
 OUT = dict(re.findall(r"fp framing outlines (\w+): ([^\n]*)", log))
 IDS = dict((k, int(v)) for k, v in re.findall(r"(\w+)=(\d+)",
     (re.findall(r"fp framing: fixture  ([^\n]*)", log) or [""])[0]))
-for tag in ("old", "s2d", "endb", "off100", "inline", "moved", "joist", "alongz", "unchecked",
+for tag in ("old", "s2d", "mech", "mech0", "endb", "off100", "inline", "moved", "joist", "alongz", "unchecked",
         "logs", "e_off", "e_on", "keyed", "applied", "insa", "insb", "clamp", "noroom",
         "eins", "split", "tee0", "tee150", "teeb", "gap30"):
     if tag not in P:
         bad.append("no probe " + tag)
     WARN[tag] = [(int(i), w) for i, w in re.findall(r"fp framing warn %s: (\d+) ([^\n]*)" % tag, log)]
+    OTHER[tag] = sorted(re.findall(r"fp framing other %s: (\d+ \w+)" % tag, log))
 if bad:
     print("\n".join(bad)); sys.exit(1)
 def want(cond, what):
@@ -338,6 +348,9 @@ has = lambda tag, sub: [w for i, w in WARN[tag] if sub in w]
 want(sorted(i for i, w in WARN["s2d"]) == sorted([IDS["deep"], IDS["stud"]]), "s2d ids %s %s" % (WARN["s2d"], IDS))
 want(len(WARN["s2d"]) == 2 and has("s2d", "70 mm deep, the cavity behind its face 63 mm") and
     has("s2d", "hole is on a stud of wall"), "s2d warnings %s" % WARN["s2d"])
+# (unchecked mechanical: none of the two, their other warnings the same)
+want(WARN["mech"] == [] and sorted(WARN["mech0"]) == sorted(WARN["s2d"]), "mech %s %s" % (WARN["mech"], WARN["mech0"]))
+want(OTHER["s2d"] and OTHER["mech"] == OTHER["mech0"] == OTHER["s2d"], "mech others %s %s %s" % (OTHER["s2d"], OTHER["mech"], OTHER["mech0"]))
 want(len(WARN["moved"]) == 1 and has("moved", "70 mm deep"), "moved %s" % WARN["moved"])
 want(J["moved"] == [24, 624, 1224, 1824, 2424] and J["joist"] == [300, 900, 1500, 2100, 2700],
     "joists %s %s" % (J["moved"], J["joist"]))

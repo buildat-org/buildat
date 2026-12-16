@@ -482,7 +482,8 @@ end
 -- a flush box whose install outline is on a member of its wall's framing
 -- (its studs, plates, header, sill or an extra framing's), or on a
 -- joist of its room's ceiling; one deeper than the cavity behind its face.
--- Not an unchecked box's ([FP_EL_UNCHECKED]) nor an existing one's (where
+-- Not an unchecked box's ([FP_EL_UNCHECKED]), an unchecked mechanical
+-- one's ([FP_EL_UNCHECKED_MECH]) nor an existing one's (where
 -- it is: the server's cavity rule's too). Its own in list put there anew.
 function E.framing_warnings(list)
 	local d = doc()
@@ -493,7 +494,7 @@ function E.framing_warnings(list)
 	end
 	for _, x in ipairs(any_framed() and flush_boxes() or {}) do
 		local b, fr, wl, o = x[1], x[2], x[3], x[4]
-		if b.ints.unchecked ~= 1 and b.ints.exist ~= 1 then
+		if b.ints.unchecked ~= 1 and b.ints.unchecked_mech ~= 1 and b.ints.exist ~= 1 then
 			local name, hit = el.box_name(d.ents, b.id), nil
 			for _, m in ipairs(wl and wl.members or fr.joists) do
 				if not hit and (wl and over(o.a0, o.a1, m.a0, m.a1) and over(o.c0, o.c1, m.c0, m.c1) and
@@ -1070,6 +1071,9 @@ magic.SubscribeToEvent("command_seq:fp_framing", function(_, ev)
 		for _, wn in ipairs(E.elec_derived().warnings) do
 			if wn.kind == "box_framing" then
 				log:info("fp framing warn " .. tag .. ": " .. wn.id .. " " .. wn.text)
+			elseif F.deep and (wn.id == F.deep or wn.id == F.stud) then
+				-- ([FP_EL_UNCHECKED_MECH] the two boxes' other warnings)
+				log:info("fp framing other " .. tag .. ": " .. wn.id .. " " .. wn.kind)
 			end
 		end
 		-- (each door's and window's definition's install gap)

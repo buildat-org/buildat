@@ -16,7 +16,8 @@
 #      room); a board and an outlet box on two of its walls, a circuit and
 #      a run; refused with the server's own text: a three-gang switch box,
 #      a mains powered outlet and a cabinet of two supply circuits
-#      ([FP_CABINET_MAINS]);
+#      ([FP_CABINET_MAINS]); a box's unchecked_mech set, read back and
+#      undone ([FP_EL_UNCHECKED_MECH]);
 #      a batch whose second op names no entity, refused whole (the plan's
 #      entities as they were); the edits in alice's client at once (its
 #      log's chat line);
@@ -289,6 +290,13 @@ assert p["schema"]["ebox"]["ints"]["mains"][:2] == [0, 1], p["schema"]["ebox"]
 t1 = call("edit", {"plan": "p1", "ops": [{"op": "set", "ent": {"id": outlet,
     "ints": {"mains": 1}}}]}, error=True)
 assert t1 == "Refused, nothing changed: Only an automation cabinet is mains powered", t1
+# [FP_EL_UNCHECKED_MECH] set and read back, undone
+assert p["schema"]["ebox"]["ints"]["unchecked_mech"][:2] == [0, 1], p["schema"]["ebox"]
+um = lambda: plan(ids=[outlet])["entities"][0]["ints"].get("unchecked_mech", 0)
+call("edit", {"plan": "p1", "ops": [{"op": "set", "ent": {"id": outlet, "ints": {"unchecked_mech": 1}}}]})
+assert um() == 1, um()
+call("undo", {"plan": "p1"})
+assert um() == 0, um()
 c2 = {"op": "create", "ent": {"id": -2, "type": "circuit", "ints": {"board": board,
     "number": 2}}}
 t1 = call("edit", {"plan": "p1", "ops": [c2, {"op": "create", "ent": {"id": -1, "type": "ebox",
@@ -559,7 +567,7 @@ for bad, start in ((dict(sv, colour_by="x"), "colour_by:"),
 ok("get_view structure: colour by U differs from the plain one at %d points; "
     "refused: colour_by x, 5, without structure, in 3d; structure yes; electrical "
     "and structure" % diff)
-assert len(grep(SL, r"An edit by alice.s agent")) == 5 and len(grep(SL, r"An undo by alice.s agent")) == 3, grep(SL, r"An (edit|undo) by .*")
+assert len(grep(SL, r"An edit by alice.s agent")) == 6 and len(grep(SL, r"An undo by alice.s agent")) == 4, grep(SL, r"An (edit|undo) by .*")
 print("ok: the agent's calls")
 PY
 python3 -I "$t/mcp.py" "$B" "$tok" "$t" "$CL" "$SL" 3>&3 ||
