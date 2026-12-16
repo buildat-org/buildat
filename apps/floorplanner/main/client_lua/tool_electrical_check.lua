@@ -2247,6 +2247,16 @@ function E.check_r3case(arg)
 		end
 		send(ops, done("r3depthtypes"))
 		build_case(bs, {}, cs, rs, {}, "r3depth")
+	elseif arg == "ends" then
+		-- [FP_ELEC_RUNS_3D_ENDS] (after depth) on that room's north wall three
+		-- outlets at 300 1 m apart, the middle one's run up into the
+		-- ceiling, a run between the outer two (20 mm conduits)
+		local bs = {{"N1", R.outlet, 45000, 3000, 45000, 2000, 300},
+			{"N2", R.outlet, 46000, 3000, 46000, 2000, 300},
+			{"N3", R.outlet, 47000, 3000, 47000, 2000, 300}, {"NC", R.ceiling, 46000, 2200}}
+		local f = {conduit = 1, conduit_d = 20}
+		build_case(bs, {}, {{109, "Ends 109", {}}, {110, "Ends 110", {}}},
+				{{109, "N1", "N3", 0, f}, {110, "N2", "NC", 2, f}}, {}, "r3ends")
 	end
 end
 

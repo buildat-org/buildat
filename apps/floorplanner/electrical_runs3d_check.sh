@@ -62,6 +62,10 @@
 # into the ceiling: in the 66 mm core in another depth slot, with room;
 # in the 22 mm one with no room at the crossing alone. Shots thick.png,
 # thin.png.
+# [FP_ELEC_RUNS_3D_ENDS] Every tube's end at a flush wall box in its
+# mounting box, through a side; three outlets in a row, the middle one's
+# run up through its top, a run between the outer two past it over or
+# under it. Shots ends.png, side.png.
 #   apps/floorplanner/electrical_runs3d_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -377,6 +381,17 @@ screenshot $t/thick.png
 event fp_elec cam3d 50000 700 -1800 0 0
 frames 3
 screenshot $t/thin.png
+event fp_runs3d case ends
+wait_log 10000 fp elec: r3ends done
+sync 5000
+frames 5
+event fp_runs3d probe ends
+event fp_elec cam3d 46250 450 3400 -148 15
+frames 3
+screenshot $t/ends.png
+event fp_elec cam3d 44750 400 -400 -32 10
+frames 3
+screenshot $t/side.png
 quit
 C
 } > "$t/cmds"
@@ -639,6 +654,19 @@ p = P["walk"]
 want("walk", p["on"] and p["view"] == "walk" and p["obj_on"] == 0 and p["see"] > 0 and
 		p["nodes_on"] >= 1 and p["tubes"] == p["runs"], "walking")
 want("riser", P["riser"]["on"] and P["riser"]["tubes"] == P["riser"]["runs"] == 67, "the riser's tube")
+# [FP_ELEC_RUNS_3D_ENDS] Each tube's end at a flush wall box in its
+# mounting box (along, in from the face, up from its middle within its
+# install size), entering through a side (not the back)
+inbox = set()
+for m in re.finditer(r"fp runs3d end (\w+): (.+?) (\d): (\w+) (-?[\d.]+),(-?[\d.]+),(-?[\d.]+) of (\d+)x(\d+)x(\d+)", log):
+	a, dep, dy, w, h, dd = (float(v) for v in m.groups()[4:])
+	inbox.add((m.group(1), m.group(2), int(m.group(3))))
+	if not (abs(a) < w / 2 and 0 < dep < dd and abs(dy) < h / 2) or m.group(4) == "back":
+		bad.append("an end not in its box through a side: %s" % m.group(0))
+sides = {}
+for m in re.finditer(r"fp runs3d end (\w+): (.+?) (\d): (\w+) ", log):
+	sides[m.group(4)] = sides.get(m.group(4), 0) + 1
+print("the ends' sides: %s" % sides)
 # Each run: its ends at its boxes (a wall box's in its cavity a quarter of
 # 100 mm in, or on its face r out), its bends radiused; a wall cavity
 # run's points inside the wall, a wall surface run's r out of its face
@@ -651,7 +679,9 @@ for tag in ("3d", "riser"):
 		bad.append("%s: routes %s" % (tag, routes))
 	for r in rs:
 		name = "%s %s-%s" % (tag, r["a"], r["b"])
-		if max(r["ends"]) > 30:
+		# ([FP_ELEC_RUNS_3D_ENDS] one in its mounting box below)
+		if any(e > 30 and (tag, r["a"] + "-" + r["b"], k + 1) not in inbox
+				for k, e in enumerate(r["ends"])):
 			bad.append("%s: ends %s" % (name, r["ends"]))
 		# (RC C-RC A straight: its handle on its line, its lane the middle)
 		if r["n"] >= 3 and (r["bend"] == "none" or int(r["bend"]) <= 0) and \
@@ -739,9 +769,13 @@ else:
 	if len(door) != 1 or len(zs) < 2 or low - rs[0] < door[0][3] + 50 - 0.5 or \
 			any(o.startswith("SP DA-SP DB") for o in re.findall(r"fp runs3d over space: ([^\n]*)", log)):
 		bad.append("over the door: %s, depths %s, lowest %.0f" % (door, zs, low))
-	# ([FP_ELEC_RUNS_3D_DEPTH] the legs as drawn: the lines start in the box)
-	legs = sorted((float(m.group(2)), float(m.group(1))) for m in re.finditer(
-			r"fp runs3d vlines space: SP DA-SP DB r ([\d.]+): ([\d.]+),", log))
+	# ([FP_ELEC_RUNS_3D_ENDS] the legs as drawn, each line's longest
+	# vertical: the lines start in the box)
+	VLs = [(m.group(1), [dict(zip(("x", "z", "y0", "y1", "r"), [float(c) for c in v.split(",")] +
+			[float(m.group(2))])) for v in m.group(3).split()])
+			for m in re.finditer(r"fp runs3d vlines space: (.+?) r ([\d.]+): ([^\n]*)", log)]
+	legs = sorted((v["x"], v["r"]) for v in (max(vs, key=lambda v: v["y1"] - v["y0"]) for n, vs in
+			VLs if n == "SP DA-SP DB"))
 	print("the legs at SP DA: %s" % legs)
 	if any(b[0] - a[0] < a[1] + b[1] + 5 - 1 for a, b in zip(legs, legs[1:])):
 		bad.append("the legs at SP DA: %s" % legs)
@@ -914,7 +948,7 @@ for name, most in (("GA-GB", 5000), ("GC-GD", 2000)):
 dl = lines_of("depth")
 dv = dict((n, vs) for n, vs in VL.get("depth", []))
 D, legs = dl.get("D1-D2", [None])[0], [v for n in ("DM-DF", "DM-DC") for v in dv.get(n, [])
-		if abs(v["x"] - 46000) < 300]
+		if abs(v["x"] - 46000) < 300 and v["y0"] < 300 < v["y1"]]
 at = [p for p in samples(D or []) if abs(p[0] - 46000) < 30]
 print("depth: the 66 mm core's run %s, legs %s" % (D, legs))
 if not (D and legs and at and all(abs(p[2] - v["z"]) >= 20 - 0.5 for p in at for v in legs)):
@@ -926,6 +960,17 @@ E = [[float(v) for v in re.match(r"(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)-(-?[\d.]+),(
 if len(E) != 1 or abs((E[0][0] + E[0][3]) / 2 - 50000) > 20 or abs(E[0][0] - E[0][3]) > 2 * (20 + 5) + 2 \
 		or set(oat) - {"SP DA-SP DB", "E1-E2"}:
 	bad.append("depth: the 22 mm core's crossing: %s" % oat)
+# [FP_ELEC_RUNS_3D_ENDS] The middle box's run up through its top; the run
+# between the outer two past it over or under it (its 70 mm and the
+# tube's radius clear), its ends through the sides they come from
+ends = dict(((m.group(1), int(m.group(2))), m.group(3)) for m in re.finditer(
+		r"fp runs3d end ends: (.+?) (\d): (\w+) ", log))
+N = lines_of("ends").get("N1-N3", [None])[0]
+near = [p for p in samples(N or []) if abs(p[0] - 46000) < 35 + 10]
+print("ends: %s; the run past the middle box %s" % (ends, N))
+if ends.get(("N2-NC", 1)) != "top" or not near or any(abs(p[1] - 300) < 35 + 10 - 0.5 for p in near) or \
+		ends.get(("D1-D2", 1)) != "right" or ends.get(("D1-D2", 2)) != "left":
+	bad.append("ends: %s, the run past the middle box %s" % (ends, N))
 if bad:
 	print("\n".join(bad)); sys.exit(1)
 print("ok: the runs in 3D")
