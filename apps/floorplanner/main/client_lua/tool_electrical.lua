@@ -2197,6 +2197,13 @@ function E.elec_props(props, sel, heading, set, int_field, delete_selected)
 		panel.check(props, el.UNCHECKED, i.unchecked == 1, function()
 			set(sel.id, {ints = {unchecked = 1 - i.unchecked}})
 		end)
+		-- [FP_EL_UNCHECKED_MECH] an on-stud or joist install: no framing
+		-- warnings (framing.lua's)
+		if i.surface == 0 then
+			panel.check(props, "Unchecked mechanical", i.unchecked_mech == 1, function()
+				set(sel.id, {ints = {unchecked_mech = 1 - i.unchecked_mech}})
+			end)
+		end
 		if i.wall ~= 0 then
 			int_field(sel.id, "Along mm", "along", i.along)
 			int_field(sel.id, "Height mm", "height", i.height)
