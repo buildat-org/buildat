@@ -709,7 +709,7 @@ end
 -- Made only in a frame that shows it, again after a change to the plan
 -- when shown next (E.framing3d, elec_runs3d.lua's each frame)
 local root3d = scene:CreateChild("Framing3D")
-local F3 = {nodes = {}, builds = 0, cuboids = 0}
+local F3 = {nodes = {}, see = {}, builds = 0, cuboids = 0}
 local function cuboid(list, pts, y0, y1, r, row)
 	local c = {}
 	for k, p in ipairs(pts) do
@@ -759,20 +759,27 @@ local function cuboid(list, pts, y0, y1, r, row)
 end
 local function build3d()
 	local t0 = buildat.get_time_us()
-	for _, n in pairs(F3.nodes) do
-		n:Remove()
+	for _, ns in ipairs({F3.nodes, F3.see}) do
+		for _, n in pairs(ns) do
+			n:Remove()
+		end
 	end
-	F3.nodes, F3.cuboids = {}, 0
+	F3.nodes, F3.see, F3.cuboids, F3.seen = {}, {}, 0, 0
 	local cur = E.place.current()
 	-- (the framing's light pine row: editor.lua's palette_texture())
 	local row = M.framing_row
 	for _, l in ipairs(doc().of_type("layout")) do
-		local fr, list = E.framing(l.id), {}
+		local fr, list, see = E.framing(l.id), {}, {}
 		local r = E.place.rel(l.ints, cur)
-		for _, wl in pairs(fr.walls) do
-			for _, m in ipairs(wl.members) do
-				cuboid(list, corners(wl.f, m), m.y0, m.y1, r, row)
-				F3.cuboids = F3.cuboids + 1
+		-- [FP_ELEC_RUNS_3D_VERTICALS] (a stud a tube runs inside,
+		-- elec_runs3d.lua's, in the see-through walls' material: the tube
+		-- shows)
+		local hits = (E.runs3d_stud_hits or {})[l.id] or {}
+		for id, wl in pairs(fr.walls) do
+			for j, m in ipairs(wl.members) do
+				local h = hits[id] and hits[id][j] and M.runs3d_material
+				cuboid(h and see or list, corners(wl.f, m), m.y0, m.y1, r, row)
+				F3.cuboids, F3.seen = F3.cuboids + 1, F3.seen + (h and 1 or 0)
 			end
 		end
 		for _, m in ipairs(fr.joists) do
@@ -786,23 +793,33 @@ local function build3d()
 			node:GetComponent("CustomGeometry"):SetMaterial(0, E.lit_material)
 			F3.nodes[l.id] = node
 		end
+		if #see > 0 then
+			local node = root3d:CreateChild("see")
+			buildat.set_triangle_geometry(node, see)
+			node:GetComponent("CustomGeometry"):SetMaterial(0, M.runs3d_material)
+			F3.see[l.id] = node
+		end
 	end
 	F3.builds = F3.builds + 1
-	log:info(string.format("fp framing: 3d %d cuboids in %.1f ms (build %d)", F3.cuboids,
-			(buildat.get_time_us() - t0) / 1000, F3.builds))
+	log:info(string.format("fp framing: 3d %d cuboids, %d see-through, in %.1f ms (build %d)",
+			F3.cuboids, F3.seen, (buildat.get_time_us() - t0) / 1000, F3.builds))
 end
 function E.framing3d(show)
 	if show then
 		doc()
-		-- (and the palette: its framing row moves with the entries)
-		local key = gen .. ":" .. tostring(S.layout) .. ":" .. E.palette_gen
+		-- (and the palette: its framing row moves with the entries; the
+		-- tubes' studs, elec_runs3d.lua's, with each build of them)
+		local key = gen .. ":" .. tostring(S.layout) .. ":" .. E.palette_gen .. ":" ..
+				tostring(E.runs3d_hits_gen)
 		if key ~= F3.key then
 			F3.key = key
 			build3d()
 		end
 	end
-	for id, n in pairs(F3.nodes) do
-		n.enabled = show and E.place.shown[id] ~= false
+	for _, ns in ipairs({F3.nodes, F3.see}) do
+		for id, n in pairs(ns) do
+			n.enabled = show and E.place.shown[id] ~= false
+		end
 	end
 end
 
@@ -983,9 +1000,15 @@ magic.SubscribeToEvent("command_seq:fp_framing", function(_, ev)
 		for _, n in pairs(F3.nodes) do
 			on = on + (n.enabled and 1 or 0)
 		end
+		-- ([FP_ELEC_RUNS_3D_VERTICALS] the see-through studs, their nodes on)
+		local son = 0
+		for _, n in pairs(F3.see) do
+			son = son + (n.enabled and 1 or 0)
+		end
 		log:info(string.format("fp framing probe3d %s: mode %s view %s el_show %d st_framing %d, " ..
-				"builds %d, cuboids %d of %d members, nodes %d on", a[2] or "", S.mode, S.view,
-				E.settings().el_show, E.settings().st_framing, F3.builds, F3.cuboids, members, on))
+				"builds %d, cuboids %d of %d members, nodes %d on, see-through %d, %d on",
+				a[2] or "", S.mode, S.view, E.settings().el_show, E.settings().st_framing, F3.builds,
+				F3.cuboids, members, on, F3.seen or 0, son))
 	elseif a[1] == "probe" then
 		local tag = a[2] or ""
 		local names, named = {}, {}
