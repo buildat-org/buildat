@@ -2341,6 +2341,69 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 					ints = {def = pd, host = wall_near(w[1], w[2]), along = w[3], sill = w[6]}}}
 		end
 		send(ops, done("spacewin"))
+	elseif cmd == "vertcase" then
+		-- [FP_ELEC_RUNS_3D_VERTICALS] (electrical_runs3d_check, after
+		-- spacecase) six runs from the case's main board up into the
+		-- ceiling's cavity to six ceiling boxes; on the living room's north
+		-- wall a switch at 1100 over an outlet at 300, a run from each up
+		-- to a ceiling box; in a 4 x 3 m room (x 26000..30000, z 0..3000:
+		-- the check's walls) two runs from an outlet on its south wall to
+		-- one on its east wall past a high window and a door: one height
+		-- each wall, a jog at their corner; on spacecase's framed wall four
+		-- 20 mm conduits up from an outlet next to its end stud (x 20000),
+		-- three from one by a window's trim near its other end (room for
+		-- two off the end stud)
+		local top, cs, bs, rs, c = settings().ceiling, {}, {}, {}, 60
+		local function run(a, b, route, f)
+			c = c + 1
+			cs[#cs + 1] = {c, "Vert " .. c, {}}
+			rs[#rs + 1] = {c, a, b, route, f}
+		end
+		for k, p in ipairs({{500, 1500}, {1000, 1500}, {1500, 1500}, {2500, 500}, {3000, 1500},
+				{500, 3000}}) do
+			bs[#bs + 1] = {"VB" .. k, R.ceiling, p[1], p[2]}
+			run("Main board", "VB" .. k, 2)
+		end
+		bs[#bs + 1] = {"VS lo", R.outlet, 2500, 4000, 2500, 3000, 300}
+		bs[#bs + 1] = {"VS hi", R.switch, 2500, 4000, 2500, 3000, 1100}
+		bs[#bs + 1] = {"VL", R.ceiling, 2500, 3000}
+		run("VS lo", "VL", 2)
+		run("VS hi", "VL", 2)
+		bs[#bs + 1] = {"VK A", R.outlet, 27000, 0, 27000, 1000, 300}
+		bs[#bs + 1] = {"VK B", R.outlet, 30000, 2000, 29000, 2000, 300}
+		run("VK A", "VK B", 0)
+		run("VK A", "VK B", 0)
+		-- (a ceiling box each: runs between the same two boxes in conduit
+		-- are one tube)
+		bs[#bs + 1] = {"VF A", R.outlet, 20100, 0, 20100, 1000, 300}
+		bs[#bs + 1] = {"VF B", R.outlet, 23900, 0, 23900, 1000, 300}
+		for k = 1, 4 do
+			bs[#bs + 1] = {"VF C" .. k, R.ceiling, 20000 + 200 * k, 1000}
+			run("VF A", "VF C" .. k, 2, {conduit = 1, conduit_d = 20})
+			if k < 4 then
+				bs[#bs + 1] = {"VF D" .. k, R.ceiling, 24000 - 200 * k, 1000}
+				run("VF B", "VF D" .. k, 2, {conduit = 1, conduit_d = 20})
+			end
+		end
+		build_case(bs, {}, cs, rs, {}, "vertcase")
+		local d = doc()
+		local ops = {}
+		for _, w in ipairs({{28000, 0, 2000, 1600, top - 1530, 1500, E.KIND.window},
+				{30000, 1000, 1000, 800, 2100, 0, E.KIND.door},
+				{23700, 0, 3700, 200, 1000, 900, E.KIND.window}}) do
+			local pd = d.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = pd, type = "definition", ints = {
+					kind = w[7], w = w[4], h = w[5]}}}
+			ops[#ops + 1] = {op = "create", ent = {id = d.placeholder(), type = "instance",
+					ints = {def = pd, host = wall_near(w[1], w[2]), along = w[3], sill = w[6]}}}
+		end
+		send(ops, done("vertwin"))
+	elseif cmd == "riserpair" then
+		-- [FP_ELEC_RUNS_3D_VERTICALS] (after riser) a second run up to Up
+		-- from J1, circuit 2's: two risers to one box
+		send({{op = "create", ent = {id = doc().placeholder(), type = "erun", ints = {
+				circuit = circuit_no(2).id, a = by_name("J1").id, b = by_name("Up").id,
+				route = 2}, lists = {pts = {}}}}}, done("riserpair"))
 	elseif cmd == "spacedoor" then
 		for _, e in ipairs(doc().of_type("definition")) do
 			if e.ints.kind == E.KIND.door and e.ints.w == 910 then
