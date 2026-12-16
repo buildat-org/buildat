@@ -128,7 +128,11 @@ local function fillet(pts, br)
 				local k1, k2 = math.sin((1 - s) * turn) / st, math.sin(s * turn) / st
 				local q = V(c0.x + d1.x * k1 + d2.x * k2, c0.y + d1.y * k1 + d2.y * k2,
 						c0.z + d1.z * k1 + d2.z * k2)
-				q.over = 2 * k < n and a.over or b.over
+				if 2 * k < n then
+					q.over = a.over
+				else
+					q.over = b.over
+				end
 				out[#out + 1] = q
 			end
 		end
@@ -544,7 +548,9 @@ end
 -- [FP_ELEC_RUNS_3D_ROUTE] What a wall route goes round, by layout, each
 -- {x, z on its wall's line, ux, uz its direction, hw its half width, y0,
 -- y1}: the wall items of every layout (windows, doors, ...: across the
--- wall), the boxes (box: id; nx, nz: the face they are on)
+-- wall), the boxes (box: id; nx, nz: the face they are on;
+-- [FP_ELEC_RUNS_3D_SPACE] a flush one's c0, c1: its install depth across
+-- its wall, left of its line positive; surface)
 local function items_of(d, ceil)
 	local out, seen = {}, {}
 	local function put(l, t)
@@ -575,9 +581,11 @@ local function items_of(d, ceil)
 			local w, h = el.box_size(b)
 			local y = el.box_height(d.ents, b, geom, ceil)
 			local s = b.ints.side == 0 and 1 or -1
+			local face, dd = s > 0 and f.lo or -f.ro, select(3, E.install_size(b))
 			put(b.ints.layout, {f.ax + f.ux * b.ints.along, f.az + f.uz * b.ints.along,
 				ux = f.ux, uz = f.uz, hw = w / 2, y0 = y - h / 2, y1 = y + h / 2, box = b.id,
-				nx = -f.uz * s, nz = f.ux * s})
+				nx = -f.uz * s, nz = f.ux * s, surface = b.ints.surface == 1,
+				c0 = math.min(face, face - s * dd), c1 = math.max(face, face - s * dd)})
 		end
 	end
 	return out
@@ -589,8 +597,10 @@ end
 -- 0..L, bottom, top}, overlapping ones as one (raw: each its own). An
 -- item on a wall in line with f counts (two walls along one room edge);
 -- not the run's own boxes (a, b) nor boxes on the other face.
+-- [FP_ELEC_RUNS_3D_SPACE] cav (a cavity run's): the flush boxes of both
+-- faces, not the surface ones, each with its install depth (c0, c1)
 local CLEAR = 50
-local function spans(items, p, q, L, ya, yb, a, b, raw)
+local function spans(items, p, q, L, ya, yb, a, b, raw, cav)
 	local f, out = p.f, {}
 	local tp = (p[1] - f.ax) * f.ux + (p[2] - f.az) * f.uz
 	local dir = ((q[1] - p[1]) * f.ux + (q[2] - p[2]) * f.uz) / L
@@ -598,13 +608,13 @@ local function spans(items, p, q, L, ya, yb, a, b, raw)
 	for _, o in ipairs(items) do
 		if o.box ~= a and o.box ~= b and math.abs(o.ux * f.uz - o.uz * f.ux) < 0.02 and
 				math.abs((o[1] - f.ax) * -f.uz + (o[2] - f.az) * f.ux) <= (f.lo + f.ro) / 2 and
-				(not o.box or o.nx * nx + o.nz * nz > 0) and
+				(not o.box or cav and not o.surface or not cav and o.nx * nx + o.nz * nz > 0) and
 				ya < o.y1 + CLEAR and yb > o.y0 - CLEAR then
 			local t = (o[1] - f.ax) * f.ux + (o[2] - f.az) * f.uz
 			local u0, u1 = (t - o.hw - CLEAR - tp) * dir, (t + o.hw + CLEAR - tp) * dir
 			u0, u1 = math.max(math.min(u0, u1), 0), math.min(math.max(u0, u1), L)
 			if u1 > u0 then
-				out[#out + 1] = {u0, u1, o.y0, o.y1}
+				out[#out + 1] = {u0, u1, o.y0, o.y1, cav and o.c0, cav and o.c1}
 			end
 		end
 	end
@@ -722,26 +732,58 @@ local function loff(L, r)
 	return (L % 2 == 0 and 1 or -1) * math.floor(L / 2) * (2 * r + GAP)
 end
 
+-- [FP_ELEC_RUNS_3D_SPACE] The cavity behind face s of wall f (wl its
+-- framing, framing.lua's): its extent across the wall (c0, c1: left of
+-- the wall's line positive, the same from either face) and its key: a
+-- framed core's both faces' (one cavity), an extra framing layer's its
+-- own; with no framing half the wall behind the face
+local function cavity_of(f, s, wl)
+	local best, bi
+	for i, row in ipairs(wl and wl.rows or {}) do
+		if not best or s > 0 and row.c1 > best.c1 or s < 0 and row.c0 < best.c0 then
+			best, bi = row, i
+		end
+	end
+	if not best then
+		local face = s > 0 and f.lo or -f.ro
+		local back = face - s * (f.lo + f.ro) / 2
+		return math.min(face, back), math.max(face, back), "s" .. s
+	end
+	if not best.plates then
+		return best.c0, best.c1, "r" .. bi
+	end
+	local c0, c1 = math.huge, -math.huge
+	for _, row in ipairs(wl.rows) do
+		if row.plates then
+			c0, c1 = math.min(c0, row.c0), math.max(c1, row.c1)
+		end
+	end
+	return c0, c1, "core"
+end
+
 -- [FP_ELEC_RUNS_3D_SPACE] A wall route's heights (the user: one height
 -- clear of the boxes along the way, not snaking round each one; a run's
 -- height kept round its corners): its path's stretches (each on one
 -- face, between its corners) {H, L its cavity's layer, det its detours}
 -- at one height, nearest the route's (y), clear of every item and other
--- box on them (CLEAR off) and of the tubes already there (occ, by face:
--- GAP apart), between the floor and the ceiling; else each stretch its
--- own, nearest the last one's, in the first layer of its cavity (its
--- largest tube on each face) with room; else at the height clear of the
--- tubes that is across the fewest items, round each of those over or
--- under (the way of the stretch's first detour while it has room), a
--- detour's risers outside the earlier ones', with no room through the
--- item's edge by the ceiling or the floor (over); with no height clear
--- of the tubes, past the floor or the ceiling (over). Its points
--- (rl.pts) at their heights and depths (a cavity's layers about the
--- middle of its depth: framing.lua's, a wall with none half its
--- thickness), a box's leg (leg) at each end.
+-- box on them (CLEAR off; a cavity run: the flush boxes of both faces
+-- where their install depth is) and of the tubes already there (occ: a
+-- cavity's (cavity_of) or a face's, GAP apart), between the floor and
+-- the ceiling, in the first layer with room for it on all of them; else
+-- each stretch its own, nearest the last one's, in its first layer with
+-- room; else at the height clear of the tubes that is across the fewest
+-- items, round each of those over or under (the way of the stretch's
+-- first detour while it has room), a detour's risers outside the earlier
+-- ones', with no room by the ceiling or the floor through the item's
+-- clearance, its edge (over where in the item); with no height clear of
+-- the tubes, past the floor or the ceiling (over). Its points (rl.pts) at
+-- their heights and depths (a cavity's layers about the middle of its
+-- depth: out of it over), a box's leg (leg) at each end.
 -- simplified: a stretch's height held along all of it; the tubes kept
--- apart where they run along, not where they jog (a corner, a leg: they
--- may cross there); a detour in the first layer; one stretch's way
+-- apart where they run along, not where they jog (a corner, a leg, a
+-- detour's risers, kept off the other detours' risers alone: they may
+-- cross there); a detour in the first layer; one stretch's way; a box's
+-- install depth across its own wall's line (one in line with it the same)
 local function place_wall(rl, items, occ, fr)
 	local path, r, y, top = rl.path, rl.r, rl.y, rl.top or math.huge
 	local its = items[rl.layout] or {}
@@ -753,20 +795,34 @@ local function place_wall(rl, items, occ, fr)
 			local f = p.f
 			local ta = (p[1] - f.ax) * f.ux + (p[2] - f.az) * f.uz
 			local tb = (q[1] - f.ax) * f.ux + (q[2] - f.az) * f.uz
-			occ[p.k] = occ[p.k] or {}
 			local s = {p = p, q = q, len = L, ta = ta, dir = tb >= ta and 1 or -1,
-				t0 = math.min(ta, tb), t1 = math.max(ta, tb), o = occ[p.k], bad = {}, det = {},
-				sp = spans(its, p, q, L, -math.huge, math.huge, rl.a, rl.b, true)}
-			for _, x in ipairs(s.sp) do
-				s.bad[#s.bad + 1] = {x[3] - CLEAR - r, x[4] + CLEAR + r}
+				t0 = math.min(ta, tb), t1 = math.max(ta, tb), det = {},
+				sp = spans(its, p, q, L, -math.huge, math.huge, rl.a, rl.b, true, rl.cavity)}
+			-- (its place across the wall, c, and its depth's middle: the
+			-- cavity's, or a surface run's own)
+			s.c = (p[1] - f.ax) * -f.uz + (p[2] - f.az) * f.ux
+			local key, c0, c1 = p.k, nil, nil
+			if rl.cavity then
+				c0, c1, key = cavity_of(f, p.s, fr and fr.walls[f.wall.id])
+				key = "w" .. f.wall.id .. ":" .. key
+				s.D = c1 - c0
 			end
-			local wl = fr and fr.walls[f.wall.id]
-			s.D = rl.cavity and math.min(wl and wl.depth[p.s > 0 and 0 or 1] or
-					(f.lo + f.ro) / 2, f.lo + f.ro) or nil
-			s.m = layers(s.D, r)
+			s.w0 = c0 and (c0 + c1) / 2 or s.c
+			occ[key] = occ[key] or {}
+			s.o, s.m = occ[key], layers(s.D, r)
 			p.st = s
 			st[#st + 1] = s
 		end
+	end
+	-- (what stretch s's items leave no room for at depth w, into bad, each
+	-- its item's index k: a box's where its install depth is)
+	local function sbad(s, w, bad)
+		for k, x in ipairs(s.sp) do
+			if not x[5] or w - r < x[6] and w + r > x[5] then
+				bad[#bad + 1] = {x[3] - CLEAR - r, x[4] + CLEAR + r, k = k}
+			end
+		end
+		return bad
 	end
 	-- (round item x, a merged span of s's: its riser at u moved out (way)
 	-- past the risers there)
@@ -775,20 +831,22 @@ local function place_wall(rl, items, occ, fr)
 			return s.ta + s.dir * u
 		end
 		local t0, t1 = math.min(t(x[1]), t(x[2])), math.max(t(x[1]), t(x[2]))
-		local tb = tubes(s.o, 0, t0, t1, r, {})
+		local tb = tubes(s.o, s.w0, t0, t1, r, {})
 		local bad = copy(tb)
 		bad[#bad + 1] = {x[3] - CLEAR - r, x[4] + CLEAR + r}
 		local up = nearest_free(x[4] + CLEAR + r, x[4] + CLEAR + r, top - r, bad)
 		local dn = nearest_free(x[3] - CLEAR - r, r, x[3] - CLEAR - r, bad)
 		local hd = s.way == 1 and up or s.way == -1 and dn or
 				up and dn and (up - s.H <= s.H - dn and up or dn) or up or dn
-		local ov = not hd
+		local ov = false
 		if hd then
 			s.way = hd == up and 1 or -1
 		elseif top - x[4] > x[3] then
 			hd = nearest_free(top - r, -math.huge, top - r, tb)
+			ov = hd - r < x[4] - 0.5
 		else
 			hd = nearest_free(r, r, math.huge, tb)
+			ov = hd + r > x[3] + 0.5
 		end
 		local function nest(u, way)
 			for _ = 1, 20 do
@@ -811,32 +869,44 @@ local function place_wall(rl, items, occ, fr)
 		s.o[#s.o + 1] = {rise = true, t = t(u0), y0 = s.H, y1 = hd, r = r}
 		s.o[#s.o + 1] = {rise = true, t = t(u1), y0 = s.H, y1 = hd, r = r}
 		s.o[#s.o + 1] = {t0 = math.min(t(u0), t(u1)), t1 = math.max(t(u0), t(u1)), v = hd,
-			r = r, w = 0}
+			r = r, w = s.w0}
 		s.det[#s.det + 1] = {u0, u1, hd, ov}
 	end
-	local all = {}
+	-- (one height for all, in the first layer with room on all of them)
+	local H, HL = nil, 1
+	local m = math.huge
 	for _, s in ipairs(st) do
-		for _, b in ipairs(s.bad) do
-			all[#all + 1] = b
-		end
-		tubes(s.o, 0, s.t0, s.t1, r, all)
+		m = math.min(m, s.m)
 	end
-	local H = #st > 0 and nearest_free(y, r, top - r, all)
+	for L = 1, #st > 0 and m or 0 do
+		local all = {}
+		for _, s in ipairs(st) do
+			local w = s.w0 + loff(L, r)
+			tubes(s.o, w, s.t0, s.t1, r, sbad(s, w, all))
+		end
+		H = nearest_free(y, r, top - r, all)
+		if H then
+			HL = L
+			break
+		end
+	end
 	local want = y
 	for _, s in ipairs(st) do
-		s.H, s.L = H, 1
+		s.H, s.L = H, HL
 		for L = 1, H and 0 or s.m do
-			s.H = nearest_free(want, r, top - r, tubes(s.o, loff(L, r), s.t0, s.t1, r,
-					copy(s.bad)))
+			local w = s.w0 + loff(L, r)
+			s.H = nearest_free(want, r, top - r, tubes(s.o, w, s.t0, s.t1, r, sbad(s, w, {})))
 			if s.H then
 				s.L = L
 				break
 			end
 		end
 		if not s.H then
-			local tb, bn = tubes(s.o, 0, s.t0, s.t1, r, {}), nil
+			s.L = 1
+			local bad = sbad(s, s.w0, {})
+			local tb, bn = tubes(s.o, s.w0, s.t0, s.t1, r, {}), nil
 			local cs = {want}
-			for _, l in ipairs({s.bad, tb}) do
+			for _, l in ipairs({bad, tb}) do
 				for _, b in ipairs(l) do
 					cs[#cs + 1] = b[1]
 					cs[#cs + 1] = b[2]
@@ -846,7 +916,7 @@ local function place_wall(rl, items, occ, fr)
 				v = math.max(r, math.min(top - r, v))
 				if not blocked(v, tb) then
 					local n = 0
-					for _, b in ipairs(s.bad) do
+					for _, b in ipairs(bad) do
 						n = n + (blocked(v, {b}) and 1 or 0)
 					end
 					if not s.H or n < bn or n == bn and math.abs(v - want) < math.abs(s.H - want) then
@@ -858,36 +928,35 @@ local function place_wall(rl, items, occ, fr)
 				s.H, s.over = nearest_free(want, -math.huge, math.huge, tb), true
 			end
 			-- (the items across it, overlapping ones as one)
-			local m = {}
-			for k, x in ipairs(s.sp) do
-				if blocked(s.H, {s.bad[k]}) then
-					local l = m[#m]
+			local ms = {}
+			for _, b in ipairs(bad) do
+				local x = s.sp[b.k]
+				if blocked(s.H, {b}) then
+					local l = ms[#ms]
 					if l and x[1] <= l[2] then
 						l[2], l[3], l[4] = math.max(l[2], x[2]), math.min(l[3], x[3]), math.max(l[4], x[4])
 					else
-						m[#m + 1] = {x[1], x[2], x[3], x[4]}
+						ms[#ms + 1] = {x[1], x[2], x[3], x[4]}
 					end
 				end
 			end
-			for _, x in ipairs(m) do
+			for _, x in ipairs(ms) do
 				detour(s, x)
 			end
 		end
-		s.o[#s.o + 1] = {t0 = s.t0, t1 = s.t1, v = s.H, r = r, w = loff(s.L, r)}
+		s.o[#s.o + 1] = {t0 = s.t0, t1 = s.t1, v = s.H, r = r, w = s.w0 + loff(s.L, r)}
 		want = s.H
 	end
 	local out, last = {}, st[1]
 	for i, p in ipairs(path) do
 		local s = p.st
 		if s then
-			local f, k = p.f, 0
-			if s.D then
-				local o = loff(s.L, r)
-				k = s.D / 2 + o - (f.lo + f.ro) / 4
-				s.over = s.over or math.abs(o) + r > s.D / 2 + 0.5
-			end
-			s.over = s.over or s.H < r - 0.5 or s.H > top - r + 0.5
-			local dx, dz = f.uz * p.s * k, -f.ux * p.s * k
+			local f, o = p.f, loff(s.L, r)
+			s.over = s.over or s.D and math.abs(o) + r > s.D / 2 + 0.5 or
+					s.H < r - 0.5 or s.H > top - r + 0.5
+			-- (across the wall from its place to its depth)
+			local k = s.w0 + o - s.c
+			local dx, dz = -f.uz * k, f.ux * k
 			local function pt(u, h, ov)
 				out[#out + 1] = {p[1] + (s.q[1] - p[1]) * u / s.len + dx,
 					p[2] + (s.q[2] - p[2]) * u / s.len + dz, y = h, over = ov}
@@ -909,7 +978,8 @@ local function place_wall(rl, items, occ, fr)
 	if rl.same then
 		leg(out, #path > 1 and path[#path - 1].st, its, rl.ends[5], rl.a, rl.b, false)
 	end
-	rl.pts, rl.e1, rl.e2 = out, path[1] and path[1].st, #path > 1 and path[#path - 1].st
+	rl.pts, rl.e1 = out, path[1] and path[1].st
+	rl.e2 = rl.same and #path > 1 and path[#path - 1].st
 end
 
 -- [FP_ELEC_RUNS_3D_SPACE] The legs at a wall box side by side (the user:
@@ -961,23 +1031,27 @@ local function spread(made)
 	end
 end
 
--- A slab route's stretch from a to b: by its room, its direction (5
--- degree steps) and its height; [FP_ELEC_RUNS_3D_SPACE] the normal across
--- it (place_slab keeps the tubes on it apart)
-local function slab_key(rooms, a, b, y)
+-- A slab route's stretch from a to b in layout l: by its room (the one
+-- 1 mm across from its middle first: a stretch on a wall's line is in
+-- that one) and its direction (5 degree steps); [FP_ELEC_RUNS_3D_SPACE]
+-- the normal across it and the room (place_slab keeps the tubes on it
+-- apart, by their real heights)
+local function slab_key(rooms, a, b, l)
 	local dx, dz = b[1] - a[1], b[2] - a[2]
 	if geom.len(dx, dz) < 1 then
 		return nil
 	end
 	local ab = math.floor((math.atan2(dz, dx) % math.pi) / (math.pi / 36) + 0.5) % 36
 	local nx, nz = -math.sin(ab * math.pi / 36), math.cos(ab * math.pi / 36)
-	local R = room_at(rooms, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2)
-	return string.format("s%s:%d:%d", R and R.id or "-", ab, math.floor(y / 50 + 0.5)), nx, nz
+	local mx, mz = (a[1] + b[1]) / 2, (a[2] + b[2]) / 2
+	local R = room_at(rooms, mx + nx, mz + nz) or room_at(rooms, mx - nx, mz - nz) or
+			room_at(rooms, mx, mz)
+	return string.format("s%d:%s:%d", l, R and R.id or "-", ab), nx, nz, R
 end
 
 -- [FP_ELEC_RUNS_3D_SPACE] Where the line from (x, z) along (nx, nz)
 -- crosses room R's outline: the nearest crossing back and ahead (no room:
--- none, huge)
+-- none, huge); (x, z) on the outline: 0 on the side out of the room
 local function across(R, x, z, nx, nz)
 	local lo, hi = -math.huge, math.huge
 	local pts = R and R.pts or {}
@@ -989,7 +1063,13 @@ local function across(R, x, z, nx, nz)
 			local wx, wz = p[1] - x, p[2] - z
 			local v, w = (wx * ez - wz * ex) / den, (wx * nz - wz * nx) / den
 			if w >= 0 and w <= 1 then
-				if v < 0 then
+				if math.abs(v) < 0.5 then
+					if geom.point_in_polygon(x + nx, z + nz, pts) then
+						lo = math.max(lo, 0)
+					else
+						hi = math.min(hi, 0)
+					end
+				elseif v < 0 then
 					lo = math.max(lo, v)
 				else
 					hi = math.min(hi, v)
@@ -1007,11 +1087,11 @@ end
 -- room; else at the nearest clear place past the outline (over). Its
 -- points (rl.pts).
 -- simplified: a jog where two stretches meet; the room's outline its
--- walls' lines, not their faces, across the stretch's middle
-local function place_slab(rl, occ, rooms)
+-- walls' lines, not their faces, across the stretch's middle; the tubes
+-- of one room and direction kept apart, a crossing one not
+local function place_slab(rl, occ)
 	local path, r, out = rl.path, rl.r, {}
 	local D = rl.route == 1 and el.CRAWL_MM or rl.route == 2 and el.ATTIC_MM or nil
-	local lrooms = rooms[rl.layout] or {}
 	for i = 1, #path - 1 do
 		local p, q = path[i], path[i + 1]
 		if p.k then
@@ -1020,22 +1100,23 @@ local function place_slab(rl, occ, rooms)
 			local want = mx * nx + mz * nz
 			local ta, tb = p[1] * nz - p[2] * nx, q[1] * nz - q[2] * nx
 			local t0, t1 = math.min(ta, tb), math.max(ta, tb)
-			local lo, hi = across(room_at(lrooms, mx, mz), mx, mz, nx, nz)
+			local lo, hi = across(p.R, mx, mz, nx, nz)
 			occ[p.k] = occ[p.k] or {}
 			local o, v, L, over = occ[p.k], nil, 1, false
 			for l = 1, layers(D, r) do
-				v = nearest_free(want, want + lo + r, want + hi - r, tubes(o, loff(l, r), t0, t1, r,
-						{}))
+				v = nearest_free(want, want + lo + r, want + hi - r, tubes(o, rl.y + loff(l, r), t0,
+						t1, r, {}))
 				if v then
 					L = l
 					break
 				end
 			end
 			if not v then
-				v, over = nearest_free(want, -math.huge, math.huge, tubes(o, 0, t0, t1, r, {})), true
+				v, over = nearest_free(want, -math.huge, math.huge, tubes(o, rl.y, t0, t1, r, {})),
+						true
 			end
 			local off, k = loff(L, r), v - want
-			o[#o + 1] = {t0 = t0, t1 = t1, v = v, r = r, w = off}
+			o[#o + 1] = {t0 = t0, t1 = t1, v = v, r = r, w = rl.y + off}
 			over = over or D and math.abs(off) + r > D / 2 + 0.5 or false
 			out[#out + 1] = {p[1] + nx * k, p[2] + nz * k, y = rl.y + off, over = over}
 			out[#out + 1] = {q[1] + nx * k, q[2] + nz * k, y = rl.y + off}
@@ -1107,7 +1188,8 @@ local function run_line(d, e, walls, rooms, ceil, cur, r)
 			end
 			path[#path + 1] = {fx, fz}
 			for i = 1, #path - 1 do
-				path[i].k, path[i].nx, path[i].nz = slab_key(lrooms, path[i], path[i + 1], y)
+				path[i].k, path[i].nx, path[i].nz, path[i].R = slab_key(lrooms, path[i],
+						path[i + 1], a.ints.layout)
 			end
 		end
 	end
@@ -1227,7 +1309,7 @@ local function build(with_tubes)
 			frs[rl.layout] = frs[rl.layout] or E.framing(rl.layout)
 			place_wall(rl, items, occ, frs[rl.layout])
 		else
-			place_slab(rl, occ, rooms)
+			place_slab(rl, occ)
 		end
 	end
 	spread(made)

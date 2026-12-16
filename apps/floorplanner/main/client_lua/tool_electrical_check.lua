@@ -2278,7 +2278,8 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		-- three outlets at 300 and a switch at 1100 with none; on its west
 		-- wall a run between two switches at 1100 past two windows side by
 		-- side; a run on its north wall, and after it one round two corners
-		-- (the west, north and east walls; a circuit each)
+		-- (the west, north and east walls; a circuit each); a framed
+		-- interior wall's runs on both its faces (spacewin types it)
 		local top, cs, bs, rs, c = settings().ceiling, {}, {}, {}, 30
 		local function box(n, role, x, z, ix, iz, h)
 			bs[#bs + 1] = {n, role, x, z, ix, iz, h}
@@ -2314,9 +2315,22 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		box("SP LA", R.switch, 12000, 4000, 13000, 4000, 1100)
 		box("SP LB", R.switch, 18000, 4000, 17000, 4000, 1100)
 		run("SP LA", "SP LB")
+		-- (the check's framed wall x 20000..24000 at z 0, rooms either side:
+		-- outlets at 300 on both faces, a 20 mm conduit run along each)
+		for k, x in ipairs({20500, 23500}) do
+			box("SP FA" .. k, R.outlet, x, 0, x, 1000, 300)
+			box("SP FB" .. k, R.outlet, x + (k == 1 and 100 or -100), 0, x, -1000, 300)
+		end
+		run("SP FA1", "SP FA2", {conduit = 1, conduit_d = 20})
+		run("SP FB1", "SP FB2", {conduit = 1, conduit_d = 20})
 		build_case(bs, {}, cs, rs, {}, "spacecase")
 		local d = doc()
-		local ops = {}
+		-- (a 95 mm stud core, 13 mm boards on both faces: one cavity)
+		local pt = d.placeholder()
+		local ops = {{op = "create", ent = {id = pt, type = "definition", ints = {kind = 10,
+				core = 0, core_w = 95, cc = 600, stud_w = 95, stud_h = 45}, strs = {name = "Inner"},
+				lists = {layers = {0, 3, 13000, 0, 0, 0, 1, 3, 13000, 0, 0, 0}}}},
+				{op = "set", ent = {id = wall_near(22000, 0), ints = {structure = pt}}}}
 		for _, w in ipairs({{12000, 1500, 1500, 600, 1000, 900, E.KIND.window},
 				{12000, 2300, 2300, 600, 1000, 900, E.KIND.window},
 				{15000, 0, 3000, 910, top - 100, 0, E.KIND.door}}) do

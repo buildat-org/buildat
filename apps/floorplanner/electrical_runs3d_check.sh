@@ -194,11 +194,15 @@ C
 	# [FP_ELEC_RUNS_3D_SPACE] a room east of the case, its runs; then the
 	# door's top 40 under the ceiling: no room over it
 	for w in "12000 0 18000 0" "12000 0 12000 5000" "18000 0 18000 5000" \
-			"12000 5000 18000 5000"; do
+			"12000 5000 18000 5000" "20000 0 24000 0"; do
 		echo "event fp_wall $w"; echo "sync 5000"
 	done
 	cat <<C
 event fp_room 12000 0 18000 5000
+sync 5000
+event fp_room 20000 -2000 24000 0
+sync 5000
+event fp_room 20000 0 24000 2000
 sync 5000
 event fp_elec spacecase
 wait_log 10000 fp elec: spacecase
@@ -492,7 +496,7 @@ if pages.get("3d") != "Show, Circuits, Circuit colours" or "Show" in p2 or \
 p = P["walk"]
 want("walk", p["on"] and p["view"] == "walk" and p["obj_on"] == 0 and p["see"] > 0 and
 		p["nodes_on"] >= 1 and p["tubes"] == p["runs"], "walking")
-want("riser", P["riser"]["on"] and P["riser"]["tubes"] == P["riser"]["runs"] == 46, "the riser's tube")
+want("riser", P["riser"]["on"] and P["riser"]["tubes"] == P["riser"]["runs"] == 48, "the riser's tube")
 # Each run: its ends at its boxes (a wall box's in its cavity a quarter of
 # 100 mm in, or on its face r out), its bends radiused; a wall cavity
 # run's points inside the wall, a wall surface run's r out of its face
@@ -535,7 +539,10 @@ for tag in ("3d", "riser"):
 # height clear of all four (CLEAR and its radius off), up or down only at
 # its ends; the west wall's past two windows side by side the same; the
 # run round two corners at one height on all three walls, off the north
-# wall's run and boxes
+# wall's run and boxes. A framed interior wall (95 mm core, 13 mm boards)
+# with a 20 mm conduit run along each face at 300: one cavity, the two
+# tubes their radii and the gap apart in it, none with no room. On the
+# rest (the case's ordinary runs) no piece with no room anywhere.
 def apart(Ls, rs, lo, hi, axis, what, horiz=False):
 	worst = None
 	for i in range(len(Ls)):
@@ -594,13 +601,20 @@ else:
 	print("the legs at SP DA: %s" % legs)
 	if any(b[0] - a[0] < a[1] + b[1] + 5 - 1 for a, b in zip(legs, legs[1:])):
 		bad.append("the legs at SP DA: %s" % legs)
+	# (no room: the tubes in the door itself, not those in its clearance
+	# under the ceiling alone)
 	ov = re.findall(r"fp runs3d over (overflow|striped): SP DA-SP DB: (\d+) pieces, ([\d. ]+)", log)
 	lay = re.findall(r"fp runs3d: layout \d+: (\d+) of (\d+) runs with no room, (\d+) pieces", log)
-	print("no room: %s; layouts %s" % (ov, lay[-3:]))
-	if len([o for o in ov if o[0] == "overflow" and o[2].strip() == "1.00 0.30 0.05"]) != 6 or \
-			len([o for o in ov if o[0] == "striped" and o[2].strip() == "1.00 0.30 0.05"]) != 6 or \
-			not any(int(x[0]) >= 6 for x in lay):
-		bad.append("no room over the door: %s, %s" % (ov, lay))
+	dtop = [float(m) for m in re.findall(r"fp runs3d item overflow: wall \d+ along 24\d\d-35\d\d up 0-(\d+)",
+			log)]
+	ys = [min(p[1] for p in samples(L) if abs(p[0] - 15000) < 30) for L in ol["SP DA-SP DB"]]
+	inn = [y for y, r in zip(ys, orad["SP DA-SP DB"]) if dtop and y - r < dtop[0] - 0.5]
+	print("no room: %s; in the door (its top %s): %s of %s; layouts %s" % (ov, dtop, inn, ys,
+			lay[-3:]))
+	for tag in ("overflow", "striped"):
+		if not inn or len([o for o in ov if o[0] == tag and o[2].strip() == "1.00 0.30 0.05"]) != \
+				len(inn) or len([o for o in ov if o[0] == tag]) != len(inn):
+			bad.append("no room over the door %s: %s, in it %s" % (tag, ov, inn))
 	apart(ol["SP DA-SP DB"], orad["SP DA-SP DB"], 14600, 15400, 0, "no room over the door",
 			True)
 	for name, lo, hi in (("SP SA-SP SB", 600, 3400), ("SP WA-SP WB", 900, 3100)):
@@ -616,6 +630,19 @@ else:
 			sr["SP SA-SP SB"][0]
 	if not all(abs(y - c) >= 40 + 50 + r - 0.5 for c in (300, 1100)):
 		bad.append("SP SA-SP SB at %s: in a box's clearance" % y)
+	if not all(k in sl for k in ("SP FA1-SP FA2", "SP FB1-SP FB2")):
+		bad.append("framed wall lines: %s" % sorted(sl))
+	else:
+		F = [sl["SP FA1-SP FA2"][0], sl["SP FB1-SP FB2"][0]]
+		apart(F, [sr["SP FA1-SP FA2"][0], sr["SP FB1-SP FB2"][0]], 20700, 23300, 0,
+				"the framed wall's two faces")
+		zs = [p[2] for L in F for p in L[1:-1]]
+		print("the framed wall: %s" % F)
+		if max(abs(z) for z in zs) > 47.5 - 10 + 1:
+			bad.append("the framed wall: out of its core: %s" % F)
+	others = [m for m in re.findall(r"fp runs3d over \w+: (.+?): ", log) if m != "SP DA-SP DB"]
+	if others:
+		bad.append("no room on ordinary runs: %s" % sorted(set(others)))
 	L, M = sl["SP LA-SP LB"][0], sl["SP CA-SP CB"][0]
 	held = set(round(p[1]) for p in L[1:-1])
 	print("round two corners: %d vertical moves, held at %s; the north wall's at %s" % (
