@@ -2212,6 +2212,41 @@ function E.check_r3case(arg)
 				{{101, "GA", "GB", 0}, {102, "GC", "GD", 0}}, {}, "r3gaps")
 		send({{op = "set", ent = {id = wall_near(34000, 3000), ints = {hang = 1, height = 0}}}},
 				done("r3gapswall"))
+	elseif arg == "depth" then
+		-- [FP_ELEC_RUNS_3D_DEPTH] in a room x 44000..52000, z 0..3000 its south
+		-- wall's west half (to 48000) of a 90 mm type (12 mm boards, a 66 mm
+		-- core of 40 x 66 studs: double framing), its east half of a 46 mm one
+		-- (a 22 mm core of 22 x 100 studs); on each a run between outlets at
+		-- 300 and a junction box at 1100 between them with a run down into the
+		-- floor's cavity (to an outlet on the north wall) and one up into the
+		-- ceiling's (20 mm conduits)
+		local d, cs, bs, rs = doc(), {}, {}, {}
+		local function run(n, a, b, route)
+			cs[#cs + 1] = {n, "Depth " .. n, {}}
+			rs[#rs + 1] = {n, a, b, route, {conduit = 1, conduit_d = 20}}
+		end
+		for k, p in ipairs({{"D", 44000}, {"E", 48000}}) do
+			local x, n = p[2], 100 + 3 * k
+			bs[#bs + 1] = {p[1] .. "1", R.outlet, x + 500, 0, x + 500, 1000, 300}
+			bs[#bs + 1] = {p[1] .. "2", R.outlet, x + 3500, 0, x + 3500, 1000, 300}
+			bs[#bs + 1] = {p[1] .. "M", R.junction, x + 2000, 0, x + 2000, 1000, 1100}
+			bs[#bs + 1] = {p[1] .. "F", R.outlet, x + 300, 3000, x + 300, 2000, 300}
+			bs[#bs + 1] = {p[1] .. "C", R.ceiling, x + 2000, 1500}
+			run(n, p[1] .. "1", p[1] .. "2", 0)
+			run(n + 1, p[1] .. "M", p[1] .. "F", 1)
+			run(n + 2, p[1] .. "M", p[1] .. "C", 2)
+		end
+		local ops = {{op = "set", ent = {id = S.layout, ints = {cavity_floor = 1}}}}
+		for k, t in ipairs({{66, 40, 66, 46000}, {22, 22, 100, 50000}}) do
+			local pt = d.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = pt, type = "definition", ints = {kind = 10,
+					core = 0, core_w = t[1], cc = 600, stud_w = t[2], stud_h = t[3]},
+					strs = {name = "Thin " .. k}, lists = {layers = {0, 3, 12000, 0, 0, 0,
+					1, 3, 12000, 0, 0, 0}}}}
+			ops[#ops + 1] = {op = "set", ent = {id = wall_near(t[4], 0), ints = {structure = pt}}}
+		end
+		send(ops, done("r3depthtypes"))
+		build_case(bs, {}, cs, rs, {}, "r3depth")
 	end
 end
 

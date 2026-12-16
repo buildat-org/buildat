@@ -56,6 +56,12 @@
 # corner whose wall hangs from the ceiling its full height: along it, the
 # short way; one between outlets either side of a 600 mm gap in a room's
 # wall: straight across it.
+# [FP_ELEC_RUNS_3D_DEPTH] A wall of a 90 mm type (a 66 mm double framed
+# core) and one of a 46 mm type (a 22 mm core) in line: on each a run
+# along it crossed by a junction box's runs down into the floor and up
+# into the ceiling: in the 66 mm core in another depth slot, with room;
+# in the 22 mm one with no room at the crossing alone. Shots thick.png,
+# thin.png.
 #   apps/floorplanner/electrical_runs3d_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -344,11 +350,33 @@ sync 5000
 event fp_room 38000 0 42000 0 42000 3000 40300 3000 39700 3000 38000 3000
 sync 5000
 event fp_runs3d case gaps
-wait_log 10000 fp elec: r3gaps
+wait_log 10000 fp elec: r3gaps done
 wait_log 5000 fp elec: r3gapswall
 sync 5000
 frames 5
 event fp_runs3d probe gaps
+C
+	# [FP_ELEC_RUNS_3D_DEPTH] a room whose south wall is a 90 mm type west
+	# of 48000 and a 46 mm one east of it (E.check_r3case)
+	for w in "44000 0 48000 0" "48000 0 52000 0" "44000 0 44000 3000" "52000 0 52000 3000" \
+			"44000 3000 52000 3000"; do
+		echo "event fp_wall $w"; echo "sync 5000"
+	done
+	cat <<C
+event fp_room 44000 0 48000 0 52000 0 52000 3000 44000 3000
+sync 5000
+event fp_runs3d case depth
+wait_log 10000 fp elec: r3depthtypes
+wait_log 5000 fp elec: r3depth done
+sync 5000
+frames 5
+event fp_runs3d probe depth
+event fp_elec cam3d 46000 700 -1800 0 0
+frames 3
+screenshot $t/thick.png
+event fp_elec cam3d 50000 700 -1800 0 0
+frames 3
+screenshot $t/thin.png
 quit
 C
 } > "$t/cmds"
@@ -711,7 +739,9 @@ else:
 	if len(door) != 1 or len(zs) < 2 or low - rs[0] < door[0][3] + 50 - 0.5 or \
 			any(o.startswith("SP DA-SP DB") for o in re.findall(r"fp runs3d over space: ([^\n]*)", log)):
 		bad.append("over the door: %s, depths %s, lowest %.0f" % (door, zs, low))
-	legs = sorted((L[1][0], r) for L, r in zip(Ls, rs))
+	# ([FP_ELEC_RUNS_3D_DEPTH] the legs as drawn: the lines start in the box)
+	legs = sorted((float(m.group(2)), float(m.group(1))) for m in re.finditer(
+			r"fp runs3d vlines space: SP DA-SP DB r ([\d.]+): ([\d.]+),", log))
 	print("the legs at SP DA: %s" % legs)
 	if any(b[0] - a[0] < a[1] + b[1] + 5 - 1 for a, b in zip(legs, legs[1:])):
 		bad.append("the legs at SP DA: %s" % legs)
@@ -754,11 +784,14 @@ else:
 		print("the framed wall: %s" % F)
 		if max(abs(z) for z in zs) > 47.5 - 10 + 1:
 			bad.append("the framed wall: out of its core: %s" % F)
-	others = [m for m in re.findall(r"fp runs3d over \w+: (.+?): ", log) if m != "SP DA-SP DB"]
+	others = [m for m in re.findall(r"fp runs3d over \w+: (.+?): ", log) if m not in ("SP DA-SP DB", "E1-E2")]
 	if others:
 		bad.append("no room on ordinary runs: %s" % sorted(set(others)))
 	L, M = sl["SP LA-SP LB"][0], sl["SP CA-SP CB"][0]
-	held = set(round(p[1]) for p in L[1:-1])
+	# (away from the boxes: [FP_ELEC_RUNS_3D_DEPTH] a leg's foot steps to
+	# its slot there)
+	held = set(round(p[1]) for p in L[1:-1] if min(abs(p[0] - L[0][0]) + abs(p[2] - L[0][2]),
+			abs(p[0] - L[-1][0]) + abs(p[2] - L[-1][2])) > 100)
 	print("round two corners: %d vertical moves, held at %s; the north wall's at %s" % (
 			moves(L), held, set(round(p[1]) for p in M[1:-1])))
 	if moves(L) > 2 or len(held) != 1 or abs(list(held)[0] - 1100) < 2 * sr["SP LA-SP LB"][0] + 5 - 0.5:
@@ -856,7 +889,8 @@ print("framing's see-through studs: %s; vfmoved %s" % (F3, studs.get("vfmoved"))
 if F3.get("sthrough", (0, 0))[0] < 1 or F3["sthrough"][1] < 1 or F3.get("sframing") != (0, 0) or \
 		F3.get("smoved") != (0, 0) or studs.get("vfmoved") != "0":
 	bad.append("see-through studs: %s, vfmoved %s" % (F3, studs.get("vfmoved")))
-newo = [m for m in re.findall(r"fp runs3d over (?:vert|pair|3d|route|gaps): (.+?): ", log) if m != "SP DA-SP DB"]
+newo = [m for m in re.findall(r"fp runs3d over (?:vert|pair|3d|route|gaps|depth): (.+?): ", log)
+		if m not in ("SP DA-SP DB", "E1-E2")]
 if newo:
 	bad.append("no room on the new runs: %s" % sorted(set(newo)))
 # [FP_ELEC_RUNS_3D_GAPS] Along the room's north wall that hangs its full
@@ -871,6 +905,27 @@ for name, most in (("GA-GB", 5000), ("GC-GD", 2000)):
 	print("gaps %s: %s mm, line %s" % (name, L and round(plan_len(L)), L))
 	if not L or plan_len(L) > most or name == "GC-GD" and any(abs(p[2] - 3000) > 100 for p in L):
 		bad.append("gaps %s: %s" % (name, L))
+# [FP_ELEC_RUNS_3D_DEPTH] In the 66 mm core the run along it at 300 and the
+# junction box's legs down and up (its vertical pieces at x 46000) in depth
+# slots their radii apart, none with no room; in the 22 mm core (one slot)
+# the run along it with no room where the leg down crosses it alone (at x
+# 50000, its radii and the gap either side), the rest of it and the legs
+# with room
+dl = lines_of("depth")
+dv = dict((n, vs) for n, vs in VL.get("depth", []))
+D, legs = dl.get("D1-D2", [None])[0], [v for n in ("DM-DF", "DM-DC") for v in dv.get(n, [])
+		if abs(v["x"] - 46000) < 300]
+at = [p for p in samples(D or []) if abs(p[0] - 46000) < 30]
+print("depth: the 66 mm core's run %s, legs %s" % (D, legs))
+if not (D and legs and at and all(abs(p[2] - v["z"]) >= 20 - 0.5 for p in at for v in legs)):
+	bad.append("depth: the 66 mm core: run %s, legs %s" % (D, legs))
+oat = dict((m.group(1), m.group(2).split()) for m in re.finditer(r"fp runs3d overat depth: (.+?): ([^\n]*)", log))
+print("depth: no room %s" % oat)
+E = [[float(v) for v in re.match(r"(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)-(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)$",
+		c).groups()] for c in oat.get("E1-E2", [])]
+if len(E) != 1 or abs((E[0][0] + E[0][3]) / 2 - 50000) > 20 or abs(E[0][0] - E[0][3]) > 2 * (20 + 5) + 2 \
+		or set(oat) - {"SP DA-SP DB", "E1-E2"}:
+	bad.append("depth: the 22 mm core's crossing: %s" % oat)
 if bad:
 	print("\n".join(bad)); sys.exit(1)
 print("ok: the runs in 3D")
