@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
-# cost: ~30 s (2026-12-15)
-# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/elec_runs3d.lua apps/floorplanner/main/client_lua/electrical.lua apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/pick.lua apps/floorplanner/main/client_data/Palette.glsl apps/floorplanner/main/client_data/fp_runs_walls_tech.xml apps/floorplanner/main/client_data/fp_runs_walls_image_tech.xml
+# cost: ~35 s (2026-12-16)
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/elec_runs3d.lua apps/floorplanner/main/client_lua/electrical.lua apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/pick.lua apps/floorplanner/main/client_lua/framing.lua apps/floorplanner/main/client_data/Palette.glsl apps/floorplanner/main/client_data/fp_runs_walls_tech.xml apps/floorplanner/main/client_data/fp_runs_walls_image_tech.xml
 # [FP_ELEC_RUNS_3D] Electrical's View panel's Show: the runs, on
 # electrical_check.sh's case (a run each of the wall's cavity, the floor's
 # cavity, the wall's surface and the ceiling's surface, the rest the
@@ -34,6 +34,12 @@
 # wall round the walls; an outlet under a window rising beside it; a
 # mid-room handle with no spur; no rounded bend out of a room; the
 # Circuits filter in 3D not building the scene again.
+# [FP_ELEC_RUNS_3D_SPACE] Each tube its conduit's or its cables' size,
+# never squeezed, a piece with no room in a warning colour: a room east
+# of the case with a bunch under the ceiling, runs over a door (then
+# with no room over it), runs past boxes and windows and round corners
+# at one height each (below). Shots bunch.png, door.png, snake.png,
+# corner.png, overflow.png, striped.png.
 #   apps/floorplanner/electrical_runs3d_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -184,6 +190,53 @@ sync 5000
 frames 3
 event fp_elec cam3d 10500 7000 -2500 -45 35
 frames 3
+C
+	# [FP_ELEC_RUNS_3D_SPACE] a room east of the case, its runs; then the
+	# door's top 40 under the ceiling: no room over it
+	for w in "12000 0 18000 0" "12000 0 12000 5000" "18000 0 18000 5000" \
+			"12000 5000 18000 5000"; do
+		echo "event fp_wall $w"; echo "sync 5000"
+	done
+	cat <<C
+event fp_room 12000 0 18000 5000
+sync 5000
+event fp_elec spacecase
+wait_log 10000 fp elec: spacecase
+wait_log 5000 fp elec: spacewin
+sync 5000
+frames 5
+event fp_runs3d probe space
+event fp_elec cam3d 12900 2000 -900 0 -20
+frames 3
+screenshot $t/bunch.png
+event fp_elec cam3d 15000 1700 -1500 0 -20
+frames 3
+screenshot $t/door.png
+event fp_elec cam3d 16800 700 2000 90 5
+frames 3
+screenshot $t/snake.png
+event fp_elec cam3d 15000 1800 1000 0 10
+frames 3
+screenshot $t/corner.png
+event fp_elec spacedoor 40
+wait_log 5000 fp elec: spacedoor 40
+sync 5000
+frames 5
+event fp_runs3d probe overflow
+event fp_elec cam3d 15000 1700 -1500 0 -20
+frames 3
+screenshot $t/overflow.png
+event fp_elec viewset el_tube_col 1
+wait_log 5000 fp elec: viewset el_tube_col 1
+sync 5000
+frames 3
+event fp_runs3d probe striped
+screenshot $t/striped.png
+event fp_elec viewset el_tube_col 0
+wait_log 5000 fp elec: viewset el_tube_col 0
+sync 5000
+event fp_elec cam3d 10500 7000 -2500 -45 35
+frames 3
 event fp_elec riser
 wait_log 5000 fp elec riser:
 sync 5000
@@ -211,13 +264,13 @@ for m in re.finditer(r"fp runs3d probe (\w+): on (\w+) show (\d+) view (\w+), bu
 			tubes=v[1], runs=v[2], see=v[3], lit=v[4], obj_on=v[5], objs=v[6],
 			leaves_on=v[7], leaves=v[8], nodes_on=v[9], lights_on=v[10], lights=v[11])
 runs = {}
-for m in re.finditer(r"fp runs3d run (\w+): (.+?)-(.+?) route (\d) r (\d+): ends (\d+) (\d+), "
+for m in re.finditer(r"fp runs3d run (\w+): (.+?)-(.+?) route (\d) r ([\d.]+): ends (\d+) (\d+), "
 		r"(\d+) points, bend (\w+), offs ([^\n]*)", log):
 	runs.setdefault(m.group(1), []).append(dict(a=m.group(2), b=m.group(3), route=int(m.group(4)),
-			r=int(m.group(5)), ends=(int(m.group(6)), int(m.group(7))), n=int(m.group(8)),
+			r=float(m.group(5)), ends=(int(m.group(6)), int(m.group(7))), n=int(m.group(8)),
 			bend=m.group(9), offs=[tuple(float(x) for x in o.split("/")) for o in m.group(10).split()]))
 for k in ("base", "flat", "edits2d", "3d", "finished", "again", "edit3d", "floor", "walk", "route",
-		"colours", "one", "white", "framingonly", "riser"):
+		"colours", "one", "white", "framingonly", "space", "overflow", "striped", "riser"):
 	if k not in P:
 		bad.append("no probe " + k)
 if bad:
@@ -259,10 +312,10 @@ if sel.get("runs_pick") != "SW W height 1050" or sel.get("finished_pick") == "SW
 # A wall route's points against the walls' outlines: a cavity run's all
 # inside a wall, off its faces; a surface run's none, r (4) off a face
 faces = re.findall(r"fp runs3d faces (3d|route): (.+?) route (\d): (\d+) of (\d+) in a wall, "
-		r"([\d.]+) from a face, far ([\d.]+), sfar ([\d.]+)", log)
+		r"([\d.]+) from a face, far ([\d.]+), sfar ([\d.]+), r ([\d.]+)", log)
 if sorted(set(int(f[2]) for f in faces)) != [0, 3] or len([f for f in faces if f[0] == "route"]) != 16:
 	bad.append("faces: %s" % faces)
-for tag, name, route, k, n, dist, far, sfar in faces:
+for tag, name, route, k, n, dist, far, sfar, fr in faces:
 	k, n, dist = int(k), int(n), float(dist)
 	# [FP_ELEC_RUNS_3D_ROUTE] none across a room: each point and leg's
 	# middle in a wall or by its face
@@ -273,16 +326,26 @@ for tag, name, route, k, n, dist, far, sfar in faces:
 		bad.append("faces %s %s: sfar %s" % (tag, name, sfar))
 	if route == "0" and not (k == n and dist >= 5):
 		bad.append("faces %s: %d of %d in, %.1f" % (name, k, n, dist))
-	if route == "3" and not (k == 0 and abs(dist - 4) < 1.5):
+	# ([FP_ELEC_RUNS_3D_SPACE] its cable's radius off)
+	if route == "3" and not (k == 0 and abs(dist - float(fr)) < 1.5):
 		bad.append("faces %s: %d of %d in, %.1f" % (name, k, n, dist))
 # [FP_ELEC_RUNS_3D_ROUTE] The living room's runs: RC A-RC B round the
 # corner (a point by it), RC C-RC A through its handle's point on the
 # wall, not 500 mm off it; the runs on a shared wall in lanes: each
-# pair sharing a stretch a tube (20 mm) apart over most of it
-lines = {}
-for m in re.finditer(r"fp runs3d line route: (.+?): ([^\n]*)", log):
-	lines.setdefault(m.group(1), []).append([tuple(float(c) for c in p.split(","))
-			for p in m.group(2).split()])
+# pair sharing a stretch [FP_ELEC_RUNS_3D_SPACE] their radii and the
+# 5 mm gap apart over most of it (tubes of their cables' sizes)
+def lines_of(tag):
+	out = {}
+	for m in re.finditer(r"fp runs3d line %s: (.+?): ([^\n]*)" % tag, log):
+		out.setdefault(m.group(1), []).append([tuple(float(c) for c in p.split(","))
+				for p in m.group(2).split()])
+	return out
+def radii_of(tag):
+	out = {}
+	for r in runs.get(tag, []):
+		out.setdefault(r["a"] + "-" + r["b"], []).append(r["r"])
+	return out
+lines, rad = lines_of("route"), radii_of("route")
 def near(L, x, z, d):
 	return any(abs(p[0] - x) < d and abs(p[2] - z) < d for p in L)
 want("route", P["route"]["tubes"] == P["route"]["runs"] == 29, "every run's tube")
@@ -293,7 +356,14 @@ if not all(k in lines for k in ("RC A-RC B", "RC C-RC A", "RC C-RC B", "RW A-RW 
 else:
 	if not near(lines["RC A-RC B"][0], 5975, 25, 40):
 		bad.append("RC A-RC B: no corner point: %s" % lines["RC A-RC B"][0])
-	if not near(lines["RC C-RC A"][0], 3750, 25, 40):
+	# ([FP_ELEC_RUNS_3D_SPACE] a point in a straight line taken out: on it)
+	L = lines["RC C-RC A"][0]
+	def on_seg(x, z, a, b):
+		dx, dz = b[0] - a[0], b[2] - a[2]
+		l2 = dx * dx + dz * dz
+		t = 0 if l2 == 0 else max(0, min(1, ((x - a[0]) * dx + (z - a[2]) * dz) / l2))
+		return ((x - a[0] - dx * t) ** 2 + (z - a[2] - dz * t) ** 2) ** 0.5
+	if min(on_seg(3750, 25, a, b) for a, b in zip(L, L[1:])) > 40:
 		bad.append("RC C-RC A: no point on the wall at the handle: %s" % lines["RC C-RC A"][0])
 	def seg_d(p, a, b):
 		ab = [b[i] - a[i] for i in range(3)]
@@ -312,12 +382,15 @@ else:
 	for x, y in (("RC A-RC B", "RC C-RC B"), ("RC C-RC A", "RC C-RC B")):
 		X, Y = lines[x][0], lines[y][0]
 		shared = [p for p in samples(X) if min(plan_d(p, a, b) for a, b in zip(Y, Y[1:])) < 40]
-		apart = [p for p in shared if min(seg_d(p, a, b) for a, b in zip(Y, Y[1:])) >= 20]
+		gap = rad[x][0] + rad[y][0] + 5 - 0.5
+		apart = [p for p in shared if min(seg_d(p, a, b) for a, b in zip(Y, Y[1:])) >= gap]
 		print("lanes %s / %s: %d of %d shared samples apart" % (x, y, len(apart), len(shared)))
 		if len(shared) < 10 or len(apart) < 0.8 * len(shared):
 			bad.append("lanes %s / %s: %d of %d apart" % (x, y, len(apart), len(shared)))
 	# The window (its trim's width) in RW A-RW B's way: no point of its
 	# line within 40 of it (CLEAR 50 off it), the line going round
+	# ([FP_ELEC_RUNS_3D_SPACE] under it along its whole wall: from the
+	# switches down, along, up, 4 points)
 	win = [tuple(float(v) for v in m) for m in re.findall(
 			r"fp runs3d item route: wall \d+ along (-?[\d.]+)-(-?[\d.]+) up (-?[\d.]+)-(-?[\d.]+)", log)]
 	wins = win
@@ -326,20 +399,20 @@ else:
 	inn = [p for p in samples(L) if win and win[0][0] - 40 < p[2] < win[0][1] + 40 and
 			win[0][2] - 40 < p[1] < win[0][3] + 40]
 	print("window %s: %d points, %d samples in it" % (win, len(L), len(inn)))
-	if len(win) != 1 or inn or len(L) < 6:
+	if len(win) != 1 or inn or len(L) < 4:
 		bad.append("window %s: %s in it, line %s" % (win, inn[:3], L))
-	# Clearances a wish: the kitchen's window 30 under the ceiling, the
-	# run 300 under it past it anyway, over it, not through its glass
-	# (its middle 1 in from its edges); six runs 60 up on a 400 mm
-	# stretch: each a tube, none under the floor (r 10), touching at the
-	# least (20 apart) halfway along
+	# The kitchen's window 30 under the ceiling, the run 300 under it
+	# past it, not through its glass (its middle 1 in from its edges)
+	# ([FP_ELEC_RUNS_3D_SPACE] no room over it: under it, 4 points); six
+	# runs 60 up on a 400 mm stretch: each a tube, none under the floor,
+	# their radii and the gap apart halfway along
 	win = [w for w in wins if 6500 < w[0] < 8500]
 	L = lines["RH A-RH B"][0]
 	inn = [p for p in samples(L) if win and win[0][0] + 1 < p[0] < win[0][1] - 1 and
 			win[0][2] + 1 < p[1] < win[0][3] - 1]
 	print("ceiling window %s: %d points, %d samples in it, top %.0f" % (win, len(L), len(inn),
 			max(p[1] for p in L)))
-	if len(win) != 1 or inn or len(L) < 6:
+	if len(win) != 1 or inn or len(L) < 4:
 		bad.append("ceiling window %s: %s in it, line %s" % (win, inn[:3], L))
 	# [FP_ELEC_RUNS_3D_ROUTE] review: the outlet under the living room's
 	# window rises beside it (no point of its line in it, CLEAR 50 less 10);
@@ -363,11 +436,11 @@ else:
 	for L in lines["RS A-RS B"]:
 		mid = [p for p in samples(L) if abs(p[2] - 1700) < 30]
 		ys.append(min(p[1] for p in mid) if mid else -1)
-		if min(p[1] for p in L) < 9:
+		if min(p[1] for p in L) < rad["RS A-RS B"][0] - 0.5:
 			bad.append("RS A-RS B under the floor: %s" % L)
 	ys.sort()
 	print("six runs halfway: %s" % ys)
-	if any(b - a < 19 for a, b in zip(ys, ys[1:])):
+	if any(b - a < 2 * rad["RS A-RS B"][0] + 5 - 0.5 for a, b in zip(ys, ys[1:])):
 		bad.append("six runs: %s" % ys)
 # Circuit colours: each tube's first vertex its circuit's colour (none
 # white), the scene not built again for it; the filter: circuit 2's four
@@ -419,7 +492,7 @@ if pages.get("3d") != "Show, Circuits, Circuit colours" or "Show" in p2 or \
 p = P["walk"]
 want("walk", p["on"] and p["view"] == "walk" and p["obj_on"] == 0 and p["see"] > 0 and
 		p["nodes_on"] >= 1 and p["tubes"] == p["runs"], "walking")
-want("riser", P["riser"]["on"] and P["riser"]["tubes"] == P["riser"]["runs"] == 30, "the riser's tube")
+want("riser", P["riser"]["on"] and P["riser"]["tubes"] == P["riser"]["runs"] == 46, "the riser's tube")
 # Each run: its ends at its boxes (a wall box's in its cavity a quarter of
 # 100 mm in, or on its face r out), its bends radiused; a wall cavity
 # run's points inside the wall, a wall surface run's r out of its face
@@ -441,14 +514,117 @@ for tag in ("3d", "riser"):
 		for off, th in r["offs"]:
 			if r["route"] in (0, 1, 2) and not -th < off < 0:
 				bad.append("%s: cavity off %s of %s" % (name, off, th))
-			if r["route"] in (3, 4) and off != r["r"]:
+			if r["route"] in (3, 4) and abs(off - r["r"]) > 1:
 				bad.append("%s: surface off %s" % (name, off))
 	ups = [r for r in rs if r["b"] == "Up"]
 	if tag == "riser" and (len(ups) != 1 or ups[0]["route"] != 2):
 		bad.append("riser: %s" % ups)
+# [FP_ELEC_RUNS_3D_SPACE] The space room: the runs' tubes their
+# conduits' sizes (16, 16, 20, 20, 25, 25 mm: radii 8 .. 12.5); along
+# the stretch between their boxes (100 mm in from each) every two of
+# them their radii and the 5 mm gap apart (centre lines; 1 mm for the
+# log's rounding), none into the ceiling: the bunch 40 under it slid
+# down, not squeezed. Over the door 100 under the ceiling the six runs
+# (no cables: 4 mm, the size of a run with none) above its clearance,
+# apart, in two depth layers (the wall's 50 mm cavity: half its 100 mm),
+# none with no room; the legs from their switch side by side along the
+# wall, not one on another. With its top 40 under the ceiling (no room
+# over it in any layer) each of them with a piece with no room in WARN
+# (striped WARN first with Circuit colours), still apart over it. The
+# east wall's run past three outlets at 300 and a switch at 1100 at one
+# height clear of all four (CLEAR and its radius off), up or down only at
+# its ends; the west wall's past two windows side by side the same; the
+# run round two corners at one height on all three walls, off the north
+# wall's run and boxes
+def apart(Ls, rs, lo, hi, axis, what, horiz=False):
+	worst = None
+	for i in range(len(Ls)):
+		for j in range(i + 1, len(Ls)):
+			Y = Ls[j]
+			for p in samples(Ls[i]):
+				if lo < p[axis] < hi:
+					segs = [(a, b) for a, b in zip(Y, Y[1:]) if not horiz or abs(a[1] - b[1]) < 1]
+					dd = min(seg_d(p, a, b) for a, b in segs) - rs[i] - rs[j] - 5
+					worst = dd if worst is None else min(worst, dd)
+	print("%s: least spare %s" % (what, worst))
+	if worst is None or worst < -1:
+		bad.append("%s: centre lines closer than the radii and the gap (%s)" % (what, worst))
+def moves(L):
+	# (the vertical direction's changes: each run of rising or falling
+	# pieces one)
+	n, last = 0, 0
+	for a, b in zip(L, L[1:]):
+		sg = (b[1] > a[1] + 1) - (b[1] < a[1] - 1)
+		if sg and sg != last:
+			n += 1
+		last = sg or last
+	return n
+sl, sr = lines_of("space"), radii_of("space")
+ol, orad = lines_of("overflow"), radii_of("overflow")
+tops = dict((m.group(1), float(m.group(2))) for m in re.finditer(
+		r"fp runs3d faces space: (.+?) route \d: .*, top ([\d.]+)", log))
+need = ("SP NA-SP NB", "SP DA-SP DB", "SP SA-SP SB", "SP WA-SP WB", "SP CA-SP CB", "SP LA-SP LB")
+if not all(k in sl for k in need) or len(sl["SP NA-SP NB"]) != 6 or len(sl["SP DA-SP DB"]) != 6 \
+		or not all(k in ol for k in need):
+	bad.append("space lines: %s" % sorted(sl))
+else:
+	top = tops["SP NA-SP NB"]
+	print("space: radii %s, top %.0f" % (sr["SP NA-SP NB"], top))
+	if sr["SP NA-SP NB"] != [8, 8, 10, 10, 12.5, 12.5]:
+		bad.append("conduit radii: %s" % sr["SP NA-SP NB"])
+	Ls, rs = sl["SP NA-SP NB"], sr["SP NA-SP NB"]
+	apart(Ls, rs, 12600, 13200, 0, "the bunch under the ceiling")
+	ys = sorted((min(p[1] for p in samples(L) if abs(p[0] - 12900) < 30), r) for L, r in zip(Ls, rs))
+	print("the bunch at its middle: %s" % ys)
+	if any(y + r > top + 0.5 for y, r in ys) or ys[0][0] > top - 40 - 20:
+		bad.append("the bunch: into the ceiling or not slid down: %s" % ys)
+	items = [tuple(float(v) for v in m) for m in re.findall(
+			r"fp runs3d item space: wall \d+ along (-?[\d.]+)-(-?[\d.]+) up (-?[\d.]+)-(-?[\d.]+)", log)]
+	door = [w for w in items if 2400 < w[0] < 2600 and w[2] < 1]
+	Ls, rs = sl["SP DA-SP DB"], sr["SP DA-SP DB"]
+	apart(Ls, rs, 14300, 15700, 0, "over the door")
+	mids = [[p for p in samples(L) if abs(p[0] - 15000) < 30] for L in Ls]
+	zs = sorted(set(round(m[0][2]) for m in mids if m))
+	low = min(min(p[1] for p in m) for m in mids if m)
+	print("over the door %s: depths %s, lowest %.0f, radii %s" % (door, zs, low, rs))
+	if len(door) != 1 or len(zs) < 2 or low - rs[0] < door[0][3] + 50 - 0.5 or \
+			any(o.startswith("SP DA-SP DB") for o in re.findall(r"fp runs3d over space: ([^\n]*)", log)):
+		bad.append("over the door: %s, depths %s, lowest %.0f" % (door, zs, low))
+	legs = sorted((L[1][0], r) for L, r in zip(Ls, rs))
+	print("the legs at SP DA: %s" % legs)
+	if any(b[0] - a[0] < a[1] + b[1] + 5 - 1 for a, b in zip(legs, legs[1:])):
+		bad.append("the legs at SP DA: %s" % legs)
+	ov = re.findall(r"fp runs3d over (overflow|striped): SP DA-SP DB: (\d+) pieces, ([\d. ]+)", log)
+	lay = re.findall(r"fp runs3d: layout \d+: (\d+) of (\d+) runs with no room, (\d+) pieces", log)
+	print("no room: %s; layouts %s" % (ov, lay[-3:]))
+	if len([o for o in ov if o[0] == "overflow" and o[2].strip() == "1.00 0.30 0.05"]) != 6 or \
+			len([o for o in ov if o[0] == "striped" and o[2].strip() == "1.00 0.30 0.05"]) != 6 or \
+			not any(int(x[0]) >= 6 for x in lay):
+		bad.append("no room over the door: %s, %s" % (ov, lay))
+	apart(ol["SP DA-SP DB"], orad["SP DA-SP DB"], 14600, 15400, 0, "no room over the door",
+			True)
+	for name, lo, hi in (("SP SA-SP SB", 600, 3400), ("SP WA-SP WB", 900, 3100)):
+		L = sl[name][0]
+		held = set(round(p[1]) for p in samples(L) if lo < p[2] < hi)
+		print("%s: %d vertical moves, held at %s, line %s" % (name, moves(L), held, L))
+		if moves(L) > 2 or len(held) != 1:
+			bad.append("%s snakes: %s" % (name, L))
+	y, r = list(held)[0], sr["SP WA-SP WB"][0]
+	if not (y + r < 900 - 50 + 0.5 or y - r > 1900 + 50 - 0.5):
+		bad.append("SP WA-SP WB at %s: in a window's clearance" % y)
+	y, r = list(set(round(p[1]) for p in samples(sl["SP SA-SP SB"][0]) if 600 < p[2] < 3400))[0], \
+			sr["SP SA-SP SB"][0]
+	if not all(abs(y - c) >= 40 + 50 + r - 0.5 for c in (300, 1100)):
+		bad.append("SP SA-SP SB at %s: in a box's clearance" % y)
+	L, M = sl["SP LA-SP LB"][0], sl["SP CA-SP CB"][0]
+	held = set(round(p[1]) for p in L[1:-1])
+	print("round two corners: %d vertical moves, held at %s; the north wall's at %s" % (
+			moves(L), held, set(round(p[1]) for p in M[1:-1])))
+	if moves(L) > 2 or len(held) != 1 or abs(list(held)[0] - 1100) < 2 * sr["SP LA-SP LB"][0] + 5 - 0.5:
+		bad.append("round two corners: %s" % L)
 if bad:
 	print("\n".join(bad)); sys.exit(1)
 print("ok: the runs in 3D")
 PY
 echo "PASS: the runs in 3D: built only when shown, a tube per run at its boxes, by route, the walls see-through, objects and door leaves hidden, all back, a switch rebuilding nothing"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/runs3d.png $t/finished.png $t/walk.png $t/route.png $t/window.png $t/lanes.png $t/colours.png $t/mounts.png $t/riser.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/runs3d.png $t/finished.png $t/walk.png $t/route.png $t/window.png $t/lanes.png $t/colours.png $t/mounts.png $t/riser.png $t/bunch.png $t/door.png $t/snake.png $t/corner.png $t/overflow.png $t/striped.png"; fi
