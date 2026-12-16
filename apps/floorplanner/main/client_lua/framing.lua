@@ -773,7 +773,7 @@ local function build3d()
 		local r = E.place.rel(l.ints, cur)
 		-- [FP_ELEC_RUNS_3D_VERTICALS] (a stud a tube runs inside,
 		-- elec_runs3d.lua's, in the see-through walls' material: the tube
-		-- shows)
+		-- shows; [FP_ELEC_RUNS_3D_STEPS] any member, a joist too)
 		local hits = (E.runs3d_stud_hits or {})[l.id] or {}
 		for id, wl in pairs(fr.walls) do
 			for j, m in ipairs(wl.members) do
@@ -782,10 +782,11 @@ local function build3d()
 				F3.cuboids, F3.seen = F3.cuboids + 1, F3.seen + (h and 1 or 0)
 			end
 		end
-		for _, m in ipairs(fr.joists) do
-			cuboid(list, {{m.x0, m.z0}, {m.x1, m.z0}, {m.x1, m.z1}, {m.x0, m.z1}}, m.y0, m.y1,
-					r, row)
-			F3.cuboids = F3.cuboids + 1
+		for j, m in ipairs(fr.joists) do
+			local h = hits.joists and hits.joists[j] and M.runs3d_material
+			cuboid(h and see or list, {{m.x0, m.z0}, {m.x1, m.z0}, {m.x1, m.z1}, {m.x0, m.z1}},
+					m.y0, m.y1, r, row)
+			F3.cuboids, F3.seen = F3.cuboids + 1, F3.seen + (h and 1 or 0)
 		end
 		if #list > 0 then
 			local node = root3d:CreateChild("layout")

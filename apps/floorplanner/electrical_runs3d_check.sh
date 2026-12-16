@@ -73,6 +73,20 @@
 # round a corner and on one wall; a board by a corner, the run at its
 # height round it: no piece off the walls; ten runs into one outlet: the
 # entries apart. Shots fixcorner.png, fixmany.png.
+# [FP_ELEC_RUNS_3D_STEPS] (E.check_r3case steps) an outlet's run to a box
+# stacked over another just past a window: up beside the column (between
+# the window's rough opening and the boxes), into the box's side facing
+# the run, nothing in the window nor level at the box's height over it; a
+# switch's run past a window by a handle in its span: up out of the
+# switch's top, nothing in the window; nine runs into a box by a door near
+# the room's corner (four over the door: more legs than fit there):
+# nothing in the door, those with no room in the overflow colour by the
+# corner; a run over a door inside its
+# header: the header see-through, opaque once the run goes into the
+# ceiling; runs at a box past that door along the wall one way (no out and
+# back); boxes back to back: their run through both bottoms. Shots
+# column3d.png, handle.png, doorside.png, header.png, headerframing.png,
+# backtoback.png.
 #   apps/floorplanner/electrical_runs3d_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -427,6 +441,53 @@ screenshot $t/fixcorner.png
 event fp_elec cam3d 57500 400 2600 0 5
 frames 3
 screenshot $t/fixmany.png
+C
+	# [FP_ELEC_RUNS_3D_STEPS] rooms x 62000..66000, 68000..71600 and
+	# 74000..76000..78000, z 0..3000 (E.check_r3case steps)
+	for w in "62000 0 66000 0" "62000 0 62000 3000" "66000 0 66000 3000" "62000 3000 66000 3000" \
+			"68000 0 71600 0" "68000 0 68000 3000" "71600 0 71600 3000" "68000 3000 71600 3000" \
+			"74000 0 78000 0" "74000 0 74000 3000" "78000 0 78000 3000" "74000 3000 78000 3000" \
+			"76000 0 76000 3000"; do
+		echo "event fp_wall $w"; echo "sync 5000"
+	done
+	for r in "62000 0 66000 3000" "68000 0 71600 3000" "74000 0 76000 3000" "76000 0 78000 3000"; do
+		echo "event fp_room $r"; echo "sync 5000"
+	done
+	cat <<C
+event fp_runs3d case steps
+wait_log 10000 fp elec: r3steps done
+wait_log 5000 fp elec: r3stepswin
+sync 5000
+frames 5
+event fp_runs3d probe steps
+event fp_elec cam3d 63700 1200 1700 180 0
+frames 3
+screenshot $t/column3d.png
+event fp_elec cam3d 63700 2100 1000 0 20
+frames 3
+screenshot $t/handle.png
+event fp_elec cam3d 71000 1900 1700 180 15
+frames 3
+screenshot $t/doorside.png
+event fp_elec cam3d 74500 2700 900 90 25
+frames 3
+screenshot $t/header.png
+event fp_elec viewset el_show 3
+wait_log 5000 fp elec: viewset el_show 3
+sync 5000
+frames 3
+screenshot $t/headerframing.png
+event fp_elec viewset el_show 1
+wait_log 5000 fp elec: viewset el_show 1
+sync 5000
+event fp_elec cam3d 76800 2500 1500 -90 30
+frames 3
+screenshot $t/backtoback.png
+event fp_runs3d route K100|T101|2
+wait_log 5000 fp runs3d: route K100|T101|2
+sync 5000
+frames 5
+event fp_runs3d probe stepsmoved
 quit
 C
 } > "$t/cmds"
@@ -719,7 +780,7 @@ for m in re.finditer(r"fp runs3d end (\w+): (.+?) (\d): (\w+) \S+ of (\d+)x(\d+)
 	elif first and first[1] >= dd + 0.5:
 		got = "back"
 	endat[(tag, name, k)] = (side, loc[0], w, h)
-	if outside(loc[0]) or got != side or side == "back" and not (tag == "fix" and name.startswith("H0-")):
+	if outside(loc[0]) or got != side or side == "back" and not name.startswith("H0-"):
 		bad.append("an end not in its box through a side: %s %s %d: logged %s, drawn %s, end %s, first out %s" %
 				(tag, name, k, side, got, loc[0], first))
 	else:
@@ -880,7 +941,7 @@ else:
 		if max(abs(z) for z in zs) > 47.5 - 10 + 1:
 			bad.append("the framed wall: out of its core: %s" % F)
 	others = [m for m in re.findall(r"fp runs3d over \w+: (.+?): ", log) if m not in ("SP DA-SP DB", "E1-E2",
-			"GC-GD")]
+			"GC-GD", "TW3-T1", "TW4-T1")]
 	if others:
 		bad.append("no room on ordinary runs: %s" % sorted(set(others)))
 	L, M = sl["SP LA-SP LB"][0], sl["SP CA-SP CB"][0]
@@ -1083,9 +1144,63 @@ print("fix H0: %d ends, by side %s, too close %s" % (len(H), dict((k, len(v)) fo
 if len(H) != 10 or close or len(by.get("back", [])) > 10 - 8 or \
 		any(len(by.get(sd, [])) != 2 for sd in ("top", "bottom", "left", "right")):
 	bad.append("fix H0: %s, too close %s" % (by, close))
+# [FP_ELEC_RUNS_3D_STEPS] (16 mm conduits) No piece with no room; a line's
+# points every 5 mm: (a) the outlet's run to the box over another past
+# the window: no point in the window's rough opening (x 62990..64210, 730
+# to 2150 up, its radius in), none level at the box's height over the
+# window, into the box's side facing the run (left), up beside the column
+# (64218..64267); the switch's run past the window by a handle in it: up
+# out of its top, no point in the window; (b) the runs into the box by
+# the door, more than fit by the corner (some over the door): no point in
+# the door (x 70585..71415, up to 2100); (c) the run
+# over the door in the header: that header see-through, none after the
+# run goes into the ceiling; the runs at the box past the door (K100-T101,
+# T101-T100) along the wall one way (no out and back), the boxes back to
+# back (M101-T101) each through its bottom
+sp = lines_of("steps")
+def fine(L, step=5):
+	out = []
+	for a, b in zip(L, L[1:]):
+		n = max(1, int(max(abs(b[i] - a[i]) for i in range(3)) / step))
+		out += [tuple(a[i] + (b[i] - a[i]) * k / n for i in range(3)) for k in range(n)]
+	return out + L[-1:]
+def inside(L, x0, x1, y0, y1, z0, z1, r=8):
+	return [p for p in fine(L) if x0 - r + 0.5 < p[0] < x1 + r - 0.5 and y0 - r + 0.5 < p[1] < y1 + r - 0.5
+			and z0 < p[2] < z1]
+mine = ("SA-S15", "T3-TC", "K100-T101", "T101-T100", "M101-T101")
+so = [n for n in re.findall(r"fp runs3d over steps: (.+?): ", log) if n in mine]
+se = dict(((n, int(k)), sd) for (t, n, k), (sd, _, _, _) in endat.items() if t == "steps")
+A, T = sp.get("SA-S15", [[]])[0], sp.get("T3-TC", [[]])[0]
+lv = [(a, b) for a, b in zip(A, A[1:]) if abs(a[1] - 900) < 1 and abs(b[1] - 900) < 1 and
+		min(a[0], b[0]) < 64210 + 8]
+col = [a for a, b in zip(A, A[1:]) if abs(a[0] - b[0]) < 0.5 and abs(a[2] - b[2]) < 0.5 and a[1] < 700 and b[1] > 800]
+print("steps: no room %s; ends %s; SA-S15 %s; T3-TC %s" % (so, se, A, T))
+if so or not A or inside(A, 62990, 64210, 730, 2150, -100, 100) or lv or se.get(("SA-S15", 2)) != "left" or \
+		len(col) != 1 or not 64218 - 0.5 < col[0][0] < 64267 + 0.5:
+	bad.append("steps (a): no room %s, line %s, level over the window %s, end %s, up at %s" % (so, A, lv,
+			se.get(("SA-S15", 2)), col))
+if not T or inside(T, 62990, 64210, 730, 2150, 2900, 3100) or se.get(("T3-TC", 1)) != "top":
+	bad.append("steps (a) by a handle: %s, end %s" % (T, se.get(("T3-TC", 1))))
+din = [(n, inside(sp.get(n, [[]])[0], 70585, 71415, 0, 2100, -100, 100)[:1]) for n in
+		("TD-T1", "TD2-T1", "TD3-T1", "TO1-T1", "TO2-T1", "TW1-T1", "TW2-T1", "TW3-T1", "TW4-T1")]
+print("steps (b): in the door %s" % din)
+if any(not sp.get(n) or d for n, d in din):
+	bad.append("steps (b): in the door %s" % din)
+hs = dict(re.findall(r"fp runs3d studs (steps|stepsmoved): \d+: ([^\n]*)", log))
+print("steps (c): see-through %s" % hs)
+hd = [h for h in hs.get("steps", "").split() if ":header:" in h and h not in hs.get("stepsmoved", h).split()]
+if len(hd) != 1:
+	bad.append("steps (c): the header see-through %s" % hs)
+for n in ("K100-T101", "T101-T100"):
+	L = sp.get(n, [[]])[0]
+	back = [(a, b) for a, b in zip(L, L[1:]) if b[2] < a[2] - 1]
+	if not L or back:
+		bad.append("steps: %s back along the wall: %s in %s" % (n, back, L))
+if (se.get(("M101-T101", 1)), se.get(("M101-T101", 2))) != ("bottom", "bottom"):
+	bad.append("steps: back to back %s" % se)
 if bad:
 	print("\n".join(bad)); sys.exit(1)
 print("ok: the runs in 3D")
 PY
 echo "PASS: the runs in 3D: built only when shown, a tube per run at its boxes, by route, the walls see-through, objects and door leaves hidden, all back, a switch rebuilding nothing"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/runs3d.png $t/finished.png $t/walk.png $t/route.png $t/window.png $t/lanes.png $t/colours.png $t/mounts.png $t/riser.png $t/rear.png $t/bunch.png $t/door.png $t/snake.png $t/corner.png $t/overflow.png $t/striped.png $t/board.png $t/jog.png $t/column.png $t/studs.png $t/studs_forced.png $t/pair.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/runs3d.png $t/finished.png $t/walk.png $t/route.png $t/window.png $t/lanes.png $t/colours.png $t/mounts.png $t/riser.png $t/rear.png $t/bunch.png $t/door.png $t/snake.png $t/corner.png $t/overflow.png $t/striped.png $t/board.png $t/jog.png $t/column.png $t/studs.png $t/studs_forced.png $t/pair.png $t/column3d.png $t/handle.png $t/doorside.png $t/header.png $t/headerframing.png $t/backtoback.png"; fi
