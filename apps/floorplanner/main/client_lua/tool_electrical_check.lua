@@ -2346,7 +2346,7 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		-- spacecase) six runs from the case's main board up into the
 		-- ceiling's cavity to six ceiling boxes; on the living room's north
 		-- wall a switch at 1100 over an outlet at 300, a run from each up
-		-- to a ceiling box; in a 4 x 3 m room (x 26000..30000, z 0..3000:
+		-- to a ceiling box, two outlets back to back the same; in a 4 x 3 m room (x 26000..30000, z 0..3000:
 		-- the check's walls) two runs from an outlet on its south wall to
 		-- one on its east wall past a high window and a door: one height
 		-- each wall, a jog at their corner; on spacecase's framed wall four
@@ -2369,6 +2369,13 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 		bs[#bs + 1] = {"VL", R.ceiling, 2500, 3000}
 		run("VS lo", "VL", 2)
 		run("VS hi", "VL", 2)
+		-- (outlets back to back on the living room's north wall at x 4500,
+		-- each up to a ceiling box: neither in the way of the other's leg)
+		bs[#bs + 1] = {"VBB a", R.outlet, 4500, 4000, 4500, 3000, 300}
+		bs[#bs + 1] = {"VBB b", R.outlet, 4500, 4000, 4500, 5000, 300}
+		bs[#bs + 1] = {"VBB c", R.ceiling, 4500, 5000}
+		run("VBB a", "VL", 2)
+		run("VBB b", "VBB c", 2)
 		bs[#bs + 1] = {"VK A", R.outlet, 27000, 0, 27000, 1000, 300}
 		bs[#bs + 1] = {"VK B", R.outlet, 30000, 2000, 29000, 2000, 300}
 		run("VK A", "VK B", 0)

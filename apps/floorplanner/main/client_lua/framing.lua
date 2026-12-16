@@ -1000,9 +1000,15 @@ magic.SubscribeToEvent("command_seq:fp_framing", function(_, ev)
 		for _, n in pairs(F3.nodes) do
 			on = on + (n.enabled and 1 or 0)
 		end
+		-- ([FP_ELEC_RUNS_3D_VERTICALS] the see-through studs, their nodes on)
+		local son = 0
+		for _, n in pairs(F3.see) do
+			son = son + (n.enabled and 1 or 0)
+		end
 		log:info(string.format("fp framing probe3d %s: mode %s view %s el_show %d st_framing %d, " ..
-				"builds %d, cuboids %d of %d members, nodes %d on", a[2] or "", S.mode, S.view,
-				E.settings().el_show, E.settings().st_framing, F3.builds, F3.cuboids, members, on))
+				"builds %d, cuboids %d of %d members, nodes %d on, see-through %d, %d on",
+				a[2] or "", S.mode, S.view, E.settings().el_show, E.settings().st_framing, F3.builds,
+				F3.cuboids, members, on, F3.seen or 0, son))
 	elseif a[1] == "probe" then
 		local tag = a[2] or ""
 		local names, named = {}, {}

@@ -45,11 +45,12 @@
 # corner.png, overflow.png, striped.png.
 # [FP_ELEC_RUNS_3D_VERTICALS] Every two vertical pieces overlapping in
 # height their radii and the gap apart, in every probe: the main board's
-# six runs up into the ceiling, a switch over an outlet each up to the
-# ceiling, two runs jogging at one corner, two risers to the floor above;
-# legs next to a framed wall's end stud in its bays, three in a bay with
-# room for two: one in a stud, that stud see-through in the framing, none
-# with no room (below). Shots board.png, jog.png, column.png, studs.png,
+# six runs up into the ceiling, a switch over an outlet and outlets back
+# to back each up to the ceiling (those at their boxes), two runs jogging
+# at one corner, two risers to the floor above; legs next to a framed
+# wall's end stud in its bays, three in a bay with room for two: one in a
+# stud, that stud see-through in the framing, none with no room; opaque
+# again with the framing alone and with the box moved away (below). Shots board.png, jog.png, column.png, studs.png,
 # studs_forced.png, pair.png.
 #   apps/floorplanner/electrical_runs3d_check.sh
 set -u
@@ -291,6 +292,21 @@ screenshot $t/studs.png
 event fp_elec cam3d 23900 1500 1100 180 15
 frames 3
 screenshot $t/studs_forced.png
+event fp_framing probe3d sthrough
+event fp_elec viewset el_show 2
+wait_log 5000 fp elec: viewset el_show 2
+sync 5000
+frames 3
+event fp_framing probe3d sframing
+event fp_elec viewset el_show 3
+wait_log 5000 fp elec: viewset el_show 3
+sync 5000
+event fp_elec boxset VF B along 3000
+wait_log 5000 fp elec: boxset VF B along 3000
+sync 5000
+frames 3
+event fp_runs3d probe vfmoved
+event fp_framing probe3d smoved
 event fp_elec viewset el_show 1
 wait_log 5000 fp elec: viewset el_show 1
 sync 5000
@@ -338,7 +354,7 @@ for m in re.finditer(r"fp runs3d run (\w+): (.+?)-(.+?) route (\d) r ([\d.]+): e
 			bend=m.group(9), offs=[tuple(float(x) for x in o.split("/")) for o in m.group(10).split()]))
 for k in ("base", "flat", "edits2d", "3d", "finished", "again", "edit3d", "floor", "walk", "route",
 		"colours", "one", "white", "framingonly", "space", "overflow", "striped", "riser", "vert",
-		"pair"):
+		"vfmoved", "pair"):
 	if k not in P:
 		bad.append("no probe " + k)
 if bad:
@@ -571,7 +587,7 @@ if pages.get("3d") != "Show, Circuits, Circuit colours" or "Show" in p2 or \
 p = P["walk"]
 want("walk", p["on"] and p["view"] == "walk" and p["obj_on"] == 0 and p["see"] > 0 and
 		p["nodes_on"] >= 1 and p["tubes"] == p["runs"], "walking")
-want("riser", P["riser"]["on"] and P["riser"]["tubes"] == P["riser"]["runs"] == 65, "the riser's tube")
+want("riser", P["riser"]["on"] and P["riser"]["tubes"] == P["riser"]["runs"] == 67, "the riser's tube")
 # Each run: its ends at its boxes (a wall box's in its cavity a quarter of
 # 100 mm in, or on its face r out), its bends radiused; a wall cavity
 # run's points inside the wall, a wall surface run's r out of its face
@@ -724,16 +740,19 @@ else:
 			moves(L), held, set(round(p[1]) for p in M[1:-1])))
 	if moves(L) > 2 or len(held) != 1 or abs(list(held)[0] - 1100) < 2 * sr["SP LA-SP LB"][0] + 5 - 0.5:
 		bad.append("round two corners: %s" % L)
-# [FP_ELEC_RUNS_3D_VERTICALS] Each run's vertical pieces (x, z, y0, y1,
-# over, room off a stud): any two overlapping in height their radii and
-# the 5 mm gap apart (1 mm for the log's rounding), in every probe. The
+# [FP_ELEC_RUNS_3D_VERTICALS] Each run's vertical pieces as placed (x,
+# z, y0, y1, over, room off a stud) and as drawn (its line's): any two
+# of the drawn ones overlapping in height their radii and the 5 mm gap
+# apart (1 mm for the log's rounding), in every probe. The
 # main board's six runs up into the ceiling: six legs apart; the switch
-# over the outlet: their legs apart; two runs jogging at one corner: their
+# over the outlet: their legs apart; outlets back to back: each leg at
+# its box; two runs jogging at one corner: their
 # jogs apart; the two risers up to Up apart. On the framed wall: the legs
 # next to its end stud each clear of the studs (in a bay), none with no
-# room; the four in a bay with room for three: a stud see-through
-# (framing.lua's build: its count too), none with no room. No piece with
-# no room on the new runs.
+# room; the three in a bay with room for two: a stud see-through
+# (framing.lua's build and probe: its count too), none with no room; with
+# the framing alone, and with that box moved away, none see-through. No
+# piece with no room on the new runs.
 V = {}
 for m in re.finditer(r"fp runs3d verts (\w+): (.+?)-(.+?) r ([\d.]+): ([^\n]*)", log):
 	vs = []
@@ -742,8 +761,15 @@ for m in re.finditer(r"fp runs3d verts (\w+): (.+?)-(.+?) r ([\d.]+): ([^\n]*)",
 		vs.append(dict(x=float(x), z=float(z), y0=float(y0), y1=float(y1), over=ov == "1",
 				spare=None if sp == "-" else float(sp), r=float(m.group(4))))
 	V.setdefault(m.group(1), []).append((m.group(2) + "-" + m.group(3), vs))
+VL = {}
+for m in re.finditer(r"fp runs3d vlines (\w+): (.+?)-(.+?) r ([\d.]+): ([^\n]*)", log):
+	vs = []
+	for v in m.group(5).split():
+		x, z, y0, y1 = (float(c) for c in v.split(","))
+		vs.append(dict(x=x, z=z, y0=y0, y1=y1, r=float(m.group(4))))
+	VL.setdefault(m.group(1), []).append((m.group(2) + "-" + m.group(3), vs))
 def vapart(tag):
-	allv = [(n, k, v) for n, vs in V.get(tag, []) for k, v in enumerate(vs)]
+	allv = [(n, k, v) for n, vs in VL.get(tag, []) for k, v in enumerate(vs)]
 	worst = None
 	for i in range(len(allv)):
 		for j in range(i + 1, len(allv)):
@@ -755,7 +781,7 @@ def vapart(tag):
 	print("verticals %s: %d, least spare %s" % (tag, len(allv), worst and worst[:3]))
 	if worst and worst[0] < -1:
 		bad.append("verticals %s too near: %s" % (tag, worst))
-for tag in ("3d", "route", "space", "vert", "riser", "pair"):
+for tag in ("3d", "route", "space", "vert", "vfmoved", "riser", "pair"):
 	vapart(tag)
 vt = dict()
 for n, vs in V.get("vert", []):
@@ -771,6 +797,10 @@ if len(bl) != 6 or len(pos) != 6:
 	bad.append("the board's legs: %s" % bl)
 col = [l[0] for n, y in (("VS lo-VL", 300), ("VS hi-VL", 1100)) for l in legs(n, y) if l]
 print("the column: %s" % col)
+bb = [l[0] for n in ("VBB a-VL", "VBB b-VBB c") for l in legs(n, 300) if l]
+print("back to back: %s" % bb)
+if len(bb) != 2 or any(abs(v["x"] - 4500) > 0.5 for v in bb):
+	bad.append("back to back: %s" % bb)
 if len(col) != 2 or ((col[0]["x"] - col[1]["x"]) ** 2 + (col[0]["z"] - col[1]["z"]) ** 2) ** 0.5 < \
 		col[0]["r"] + col[1]["r"] + 5 - 1:
 	bad.append("the column: %s" % col)
@@ -797,6 +827,12 @@ print("studs see-through: %s, framing builds' %s" % (studs, sees))
 if len(fb) != 3 or any(v["over"] for v in fb) or not any(v["spare"] is not None and v["spare"] < -0.5 for v in fb) or \
 		int(studs.get("vert", 0)) < 1 or not sees or max(sees) < 1:
 	bad.append("a short bay: %s, studs %s, %s" % (fb, studs, sees))
+F3 = dict((m[0], (int(m[1]), int(m[2]))) for m in re.findall(
+		r"fp framing probe3d (\w+): .*, see-through (\d+), (\d+) on", log))
+print("framing's see-through studs: %s; vfmoved %s" % (F3, studs.get("vfmoved")))
+if F3.get("sthrough", (0, 0))[0] < 1 or F3["sthrough"][1] < 1 or F3.get("sframing") != (0, 0) or \
+		F3.get("smoved") != (0, 0) or studs.get("vfmoved") != "0":
+	bad.append("see-through studs: %s, vfmoved %s" % (F3, studs.get("vfmoved")))
 newo = [m for m in re.findall(r"fp runs3d over (?:vert|pair|3d|route): (.+?): ", log) if m != "SP DA-SP DB"]
 if newo:
 	bad.append("no room on the new runs: %s" % sorted(set(newo)))
