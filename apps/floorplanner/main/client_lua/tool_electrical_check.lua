@@ -2257,6 +2257,26 @@ function E.check_r3case(arg)
 		local f = {conduit = 1, conduit_d = 20}
 		build_case(bs, {}, {{109, "Ends 109", {}}, {110, "Ends 110", {}}},
 				{{109, "N1", "N3", 0, f}, {110, "N2", "NC", 2, f}}, {}, "r3ends")
+	elseif arg == "legs" then
+		-- [FP_ELEC_RUNS_3D_LEGS_CROSS] (after depth) that room's east wall of
+		-- the 46 mm type (one depth slot), on it three outlets at 250 1 m
+		-- apart, the middle one's two runs down into the floor's cavity (to
+		-- outlets on the north wall), a run between the outer two
+		for _, t in ipairs(doc().of_type("definition")) do
+			if t.strs.name == "Thin 2" then
+				send({{op = "set", ent = {id = wall_near(52000, 1500), ints = {structure = t.id}}}},
+						done("r3legstype"))
+			end
+		end
+		local bs = {{"L1", R.outlet, 52000, 500, 51000, 500, 250},
+			{"LM", R.outlet, 52000, 1500, 51000, 1500, 250},
+			{"L2", R.outlet, 52000, 2500, 51000, 2500, 250},
+			{"LF1", R.outlet, 51000, 3000, 51000, 2000, 300},
+			{"LF2", R.outlet, 51400, 3000, 51400, 2000, 300}}
+		local f = {conduit = 1, conduit_d = 20}
+		build_case(bs, {}, {{111, "Legs 111", {}}, {112, "Legs 112", {}}, {113, "Legs 113", {}}},
+				{{111, "L1", "L2", 0, f}, {112, "LM", "LF1", 1, f}, {113, "LM", "LF2", 1, f}}, {},
+				"r3legs")
 	end
 end
 

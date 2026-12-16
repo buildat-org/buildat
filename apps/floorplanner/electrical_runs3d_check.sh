@@ -66,6 +66,9 @@
 # mounting box, through a side; three outlets in a row, the middle one's
 # run up through its top, a run between the outer two past it over or
 # under it. Shots ends.png, side.png.
+# [FP_ELEC_RUNS_3D_LEGS_CROSS] In a one-slot wall three outlets in a row,
+# the middle one's two runs down into the floor, a run between the outer
+# two: just over the box and its legs, not across them. Shot legs.png.
 #   apps/floorplanner/electrical_runs3d_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -392,6 +395,15 @@ screenshot $t/ends.png
 event fp_elec cam3d 44750 400 -400 -32 10
 frames 3
 screenshot $t/side.png
+event fp_runs3d case legs
+wait_log 10000 fp elec: r3legstype
+wait_log 5000 fp elec: r3legs done
+sync 5000
+frames 5
+event fp_runs3d probe legs
+event fp_elec cam3d 52700 450 1500 -90 5
+frames 3
+screenshot $t/legs.png
 quit
 C
 } > "$t/cmds"
@@ -923,7 +935,7 @@ print("framing's see-through studs: %s; vfmoved %s" % (F3, studs.get("vfmoved"))
 if F3.get("sthrough", (0, 0))[0] < 1 or F3["sthrough"][1] < 1 or F3.get("sframing") != (0, 0) or \
 		F3.get("smoved") != (0, 0) or studs.get("vfmoved") != "0":
 	bad.append("see-through studs: %s, vfmoved %s" % (F3, studs.get("vfmoved")))
-newo = [m for m in re.findall(r"fp runs3d over (?:vert|pair|3d|route|gaps|depth): (.+?): ", log)
+newo = [m for m in re.findall(r"fp runs3d over (?:vert|pair|3d|route|gaps|depth|ends|legs): (.+?): ", log)
 		if m not in ("SP DA-SP DB", "E1-E2")]
 if newo:
 	bad.append("no room on the new runs: %s" % sorted(set(newo)))
@@ -971,6 +983,20 @@ print("ends: %s; the run past the middle box %s" % (ends, N))
 if ends.get(("N2-NC", 1)) != "top" or not near or any(abs(p[1] - 300) < 35 + 10 - 0.5 for p in near) or \
 		ends.get(("D1-D2", 1)) != "right" or ends.get(("D1-D2", 2)) != "left":
 	bad.append("ends: %s, the run past the middle box %s" % (ends, N))
+# [FP_ELEC_RUNS_3D_LEGS_CROSS] In the one-slot wall the run between the
+# outer outlets past the middle one, whose two runs go down into the floor:
+# just over its box and their legs (CLEAR and its radius over the box's
+# 70 mm, not 100 mm more), clear of the legs (their radii apart), no piece
+# with no room
+Lr = lines_of("legs").get("L1-L2", [None])[0]
+lv = [v for n, vs in VL.get("legs", []) if n in ("LM-LF1", "LM-LF2") for v in vs]
+near = [p for p in samples(Lr or []) if abs(p[2] - 1500) < 35 + 10]
+gap = min([((p[0] - v["x"]) ** 2 + (p[2] - v["z"]) ** 2) ** 0.5 - 20 for p in samples(Lr or []) for v in lv
+		if v["y0"] - 10 < p[1] < v["y1"] + 10] or [99])
+print("legs: the run past the box %s, its legs %s, least room off them %.1f" % (Lr, lv, gap))
+if not near or any(not (250 + 35 + 10 - 0.5 < p[1] < 250 + 35 + 50 + 10 + 100) for p in near) or gap < -0.5 \
+		or not lv:
+	bad.append("legs: the run past the box %s, its legs %s" % (Lr, lv))
 if bad:
 	print("\n".join(bad)); sys.exit(1)
 print("ok: the runs in 3D")
