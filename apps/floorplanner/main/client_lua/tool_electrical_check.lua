@@ -2196,6 +2196,114 @@ function E.check_perf(arg)
 			arg:match("%S+$"), td, tl, #d.of_type("erun")))
 end
 
+-- (electrical_runs3d_check, "event fp_runs3d case <name>", on rooms the
+-- check's walls make) [FP_ELEC_RUNS_3D_GAPS] "gaps": in a room x
+-- 32000..36000, z 0..3000 outlets at 300 on its west and east walls 300
+-- from its north wall, which hangs from the ceiling its full height
+-- (height 0); in a room x 38000..42000 outlets either side of a 600 mm gap
+-- in its north wall (39700..40300); a wall cavity run between each pair
+function E.check_r3case(arg)
+	if arg == "gaps" then
+		build_case({{"GA", R.outlet, 32000, 2700, 33000, 2700, 300},
+				{"GB", R.outlet, 36000, 2700, 35000, 2700, 300},
+				{"GC", R.outlet, 39400, 3000, 39400, 2000, 300},
+				{"GD", R.outlet, 40600, 3000, 40600, 2000, 300}}, {},
+				{{101, "Gaps 101", {}}, {102, "Gaps 102", {}}},
+				{{101, "GA", "GB", 0}, {102, "GC", "GD", 0}}, {}, "r3gaps")
+		send({{op = "set", ent = {id = wall_near(34000, 3000), ints = {hang = 1, height = 0}}}},
+				done("r3gapswall"))
+	elseif arg == "depth" then
+		-- [FP_ELEC_RUNS_3D_DEPTH] in a room x 44000..52000, z 0..3000 its south
+		-- wall's west half (to 48000) of a 90 mm type (12 mm boards, a 66 mm
+		-- core of 40 x 66 studs: double framing), its east half of a 46 mm one
+		-- (a 22 mm core of 22 x 100 studs); on each a run between outlets at
+		-- 300 and a junction box at 1100 between them with a run down into the
+		-- floor's cavity (to an outlet on the north wall) and one up into the
+		-- ceiling's (20 mm conduits)
+		local d, cs, bs, rs = doc(), {}, {}, {}
+		local function run(n, a, b, route)
+			cs[#cs + 1] = {n, "Depth " .. n, {}}
+			rs[#rs + 1] = {n, a, b, route, {conduit = 1, conduit_d = 20}}
+		end
+		for k, p in ipairs({{"D", 44000}, {"E", 48000}}) do
+			local x, n = p[2], 100 + 3 * k
+			bs[#bs + 1] = {p[1] .. "1", R.outlet, x + 500, 0, x + 500, 1000, 300}
+			bs[#bs + 1] = {p[1] .. "2", R.outlet, x + 3500, 0, x + 3500, 1000, 300}
+			bs[#bs + 1] = {p[1] .. "M", R.junction, x + 2000, 0, x + 2000, 1000, 1100}
+			bs[#bs + 1] = {p[1] .. "F", R.outlet, x + 300, 3000, x + 300, 2000, 300}
+			bs[#bs + 1] = {p[1] .. "C", R.ceiling, x + 2000, 1500}
+			run(n, p[1] .. "1", p[1] .. "2", 0)
+			run(n + 1, p[1] .. "M", p[1] .. "F", 1)
+			run(n + 2, p[1] .. "M", p[1] .. "C", 2)
+		end
+		local ops = {{op = "set", ent = {id = S.layout, ints = {cavity_floor = 1}}}}
+		for k, t in ipairs({{66, 40, 66, 46000}, {22, 22, 100, 50000}}) do
+			local pt = d.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = pt, type = "definition", ints = {kind = 10,
+					core = 0, core_w = t[1], cc = 600, stud_w = t[2], stud_h = t[3]},
+					strs = {name = "Thin " .. k}, lists = {layers = {0, 3, 12000, 0, 0, 0,
+					1, 3, 12000, 0, 0, 0}}}}
+			ops[#ops + 1] = {op = "set", ent = {id = wall_near(t[4], 0), ints = {structure = pt}}}
+		end
+		send(ops, done("r3depthtypes"))
+		build_case(bs, {}, cs, rs, {}, "r3depth")
+	elseif arg == "ends" then
+		-- [FP_ELEC_RUNS_3D_ENDS] (after depth) on that room's north wall three
+		-- outlets at 300 1 m apart, the middle one's run up into the
+		-- ceiling, a run between the outer two (20 mm conduits)
+		local bs = {{"N1", R.outlet, 45000, 3000, 45000, 2000, 300},
+			{"N2", R.outlet, 46000, 3000, 46000, 2000, 300},
+			{"N3", R.outlet, 47000, 3000, 47000, 2000, 300}, {"NC", R.ceiling, 46000, 2200}}
+		local f = {conduit = 1, conduit_d = 20}
+		build_case(bs, {}, {{109, "Ends 109", {}}, {110, "Ends 110", {}}},
+				{{109, "N1", "N3", 0, f}, {110, "N2", "NC", 2, f}}, {}, "r3ends")
+	elseif arg == "legs" then
+		-- [FP_ELEC_RUNS_3D_LEGS_CROSS] (after depth) that room's east wall of
+		-- the 46 mm type (one depth slot), on it three outlets at 250 1 m
+		-- apart, the middle one's two runs down into the floor's cavity (to
+		-- outlets on the north wall), a run between the outer two
+		for _, t in ipairs(doc().of_type("definition")) do
+			if t.strs.name == "Thin 2" then
+				send({{op = "set", ent = {id = wall_near(52000, 1500), ints = {structure = t.id}}}},
+						done("r3legstype"))
+			end
+		end
+		local bs = {{"L1", R.outlet, 52000, 500, 51000, 500, 250},
+			{"LM", R.outlet, 52000, 1500, 51000, 1500, 250},
+			{"L2", R.outlet, 52000, 2500, 51000, 2500, 250},
+			{"LF1", R.outlet, 51000, 3000, 51000, 2000, 300},
+			{"LF2", R.outlet, 51400, 3000, 51400, 2000, 300}}
+		local f = {conduit = 1, conduit_d = 20}
+		build_case(bs, {}, {{111, "Legs 111", {}}, {112, "Legs 112", {}}, {113, "Legs 113", {}}},
+				{{111, "L1", "L2", 0, f}, {112, "LM", "LF1", 1, f}, {113, "LM", "LF2", 1, f}}, {},
+				"r3legs")
+	elseif arg == "fix" then
+		-- (the review's, in a room x 54000..60000, z 0..4000) an outlet at
+		-- 300 to a switch at 1100 round the south-east corner (K1-K2) and on
+		-- the west wall (K3-K4); a flush cabinet (the board's size) at 1500
+		-- by the north-west corner to an outlet at 300 on the west wall
+		-- (KB-KL); an outlet on the north wall with ten runs down into the
+		-- floor's cavity to outlets on the south wall (H0-H1..H10); 20 mm
+		-- conduits, KB-KL's 32 mm (its zone round the cabinet past the corner)
+		local f = {conduit = 1, conduit_d = 20}
+		local bs = {{"K1", R.outlet, 59600, 0, 59600, 1000, 300},
+			{"K2", R.switch, 60000, 1000, 59000, 1000, 1100},
+			{"K3", R.outlet, 54000, 1000, 55000, 1000, 300},
+			{"K4", R.switch, 54000, 2200, 55000, 2200, 1100},
+			{"KB", R.cabinet, 54255, 4000, 54255, 3000, 1500, {surface = 0}},
+			{"KL", R.outlet, 54000, 3300, 55000, 3300, 300},
+			{"H0", R.outlet, 57500, 4000, 57500, 3000, 300}}
+		local cs = {{114, "Fix 114", {}}, {115, "Fix 115", {}}, {116, "Fix 116", {}}, {117, "Fix 117", {}}}
+		local rs = {{114, "K1", "K2", 0, f}, {115, "K3", "K4", 0, f},
+			{116, "KB", "KL", 0, {conduit = 1, conduit_d = 32}}}
+		for i = 1, 10 do
+			bs[#bs + 1] = {"H" .. i, R.outlet, 55000 + 300 * i, 0, 55000 + 300 * i, 1000, 300}
+			rs[#rs + 1] = {117, "H0", "H" .. i, 1, f}
+		end
+		build_case(bs, {}, cs, rs, {}, "r3fix")
+	end
+end
+
 magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 	local cmd, arg = ev:GetString("Param"):match("^(%S+) ?(.*)$")
 	if cmd == "case" then

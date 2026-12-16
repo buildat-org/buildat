@@ -52,6 +52,27 @@
 # stud, that stud see-through in the framing, none with no room; opaque
 # again with the framing alone and with the box moved away (below). Shots board.png, jog.png, column.png, studs.png,
 # studs_forced.png, pair.png.
+# [FP_ELEC_RUNS_3D_GAPS] A run between outlets either side of a room's
+# corner whose wall hangs from the ceiling its full height: along it, the
+# short way; one between outlets either side of a 600 mm gap in a room's
+# wall: straight across it.
+# [FP_ELEC_RUNS_3D_DEPTH] A wall of a 90 mm type (a 66 mm double framed
+# core) and one of a 46 mm type (a 22 mm core) in line: on each a run
+# along it crossed by a junction box's runs down into the floor and up
+# into the ceiling: in the 66 mm core in another depth slot, with room;
+# in the 22 mm one with no room at the crossing alone. Shots thick.png,
+# thin.png.
+# [FP_ELEC_RUNS_3D_ENDS] Every tube's end at a flush wall box in its
+# mounting box, through a side; three outlets in a row, the middle one's
+# run up through its top, a run between the outer two past it over or
+# under it. Shots ends.png, side.png.
+# [FP_ELEC_RUNS_3D_LEGS_CROSS] In a one-slot wall three outlets in a row,
+# the middle one's two runs down into the floor, a run between the outer
+# two: just over the box and its legs, not across them. Shot legs.png.
+# (review) A box at the line's height: the outlet's leg at the outlet,
+# round a corner and on one wall; a board by a corner, the run at its
+# height round it: no piece off the walls; ten runs into one outlet: the
+# entries apart. Shots fixcorner.png, fixmany.png.
 #   apps/floorplanner/electrical_runs3d_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -326,6 +347,86 @@ event fp_runs3d probe pair
 event fp_elec cam3d 1300 3000 2000 90 0
 frames 3
 screenshot $t/pair.png
+C
+	# [FP_ELEC_RUNS_3D_GAPS] a room whose north wall hangs its full height,
+	# one with a 600 mm gap in its north wall (E.check_r3case)
+	for w in "32000 0 36000 0" "32000 0 32000 3000" "36000 0 36000 3000" "32000 3000 36000 3000" \
+			"38000 0 42000 0" "38000 0 38000 3000" "42000 0 42000 3000" "38000 3000 39700 3000" \
+			"40300 3000 42000 3000"; do
+		echo "event fp_wall $w"; echo "sync 5000"
+	done
+	cat <<C
+event fp_room 32000 0 36000 3000
+sync 5000
+event fp_room 38000 0 42000 0 42000 3000 40300 3000 39700 3000 38000 3000
+sync 5000
+event fp_runs3d case gaps
+wait_log 10000 fp elec: r3gaps done
+wait_log 5000 fp elec: r3gapswall
+sync 5000
+frames 5
+event fp_runs3d probe gaps
+C
+	# [FP_ELEC_RUNS_3D_DEPTH] a room whose south wall is a 90 mm type west
+	# of 48000 and a 46 mm one east of it (E.check_r3case)
+	for w in "44000 0 48000 0" "48000 0 52000 0" "44000 0 44000 3000" "52000 0 52000 3000" \
+			"44000 3000 52000 3000"; do
+		echo "event fp_wall $w"; echo "sync 5000"
+	done
+	cat <<C
+event fp_room 44000 0 48000 0 52000 0 52000 3000 44000 3000
+sync 5000
+event fp_runs3d case depth
+wait_log 10000 fp elec: r3depthtypes
+wait_log 5000 fp elec: r3depth done
+sync 5000
+frames 5
+event fp_runs3d probe depth
+event fp_elec cam3d 46000 700 -1800 0 0
+frames 3
+screenshot $t/thick.png
+event fp_elec cam3d 50000 700 -1800 0 0
+frames 3
+screenshot $t/thin.png
+event fp_runs3d case ends
+wait_log 10000 fp elec: r3ends done
+sync 5000
+frames 5
+event fp_runs3d probe ends
+event fp_elec cam3d 46250 450 3400 -148 15
+frames 3
+screenshot $t/ends.png
+event fp_elec cam3d 44750 400 -400 -32 10
+frames 3
+screenshot $t/side.png
+event fp_runs3d case legs
+wait_log 10000 fp elec: r3legstype
+wait_log 5000 fp elec: r3legs done
+sync 5000
+frames 5
+event fp_runs3d probe legs
+event fp_elec cam3d 52700 450 1500 -90 5
+frames 3
+screenshot $t/legs.png
+C
+	# (a room x 54000..60000, z 0..4000 for E.check_r3case fix)
+	for w in "54000 0 60000 0" "54000 0 54000 4000" "60000 0 60000 4000" "54000 4000 60000 4000"; do
+		echo "event fp_wall $w"; echo "sync 5000"
+	done
+	cat <<C
+event fp_room 54000 0 60000 4000
+sync 5000
+event fp_runs3d case fix
+wait_log 10000 fp elec: r3fix done
+sync 5000
+frames 5
+event fp_runs3d probe fix
+event fp_elec cam3d 55200 1500 2600 -135 10
+frames 3
+screenshot $t/fixcorner.png
+event fp_elec cam3d 57500 400 2600 0 5
+frames 3
+screenshot $t/fixmany.png
 quit
 C
 } > "$t/cmds"
@@ -588,6 +689,45 @@ p = P["walk"]
 want("walk", p["on"] and p["view"] == "walk" and p["obj_on"] == 0 and p["see"] > 0 and
 		p["nodes_on"] >= 1 and p["tubes"] == p["runs"], "walking")
 want("riser", P["riser"]["on"] and P["riser"]["tubes"] == P["riser"]["runs"] == 67, "the riser's tube")
+# [FP_ELEC_RUNS_3D_ENDS] Each tube's end at a flush wall box in its
+# mounting box (along, in from the face, up from its middle within its
+# install size), entering through a side (not the back)
+# (measured on the drawn line: its end point in the box, the first of its
+# points out of the box out of a side face, the side logged; through the
+# back only where the box's four sides are full)
+inbox, endat = set(), {}
+XYZ = r"(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)"
+for m in re.finditer(r"fp runs3d end (\w+): (.+?) (\d): (\w+) \S+ of (\d+)x(\d+)x(\d+) box " + XYZ + " " +
+		XYZ + " " + XYZ + ": ([^\n]*)", log):
+	tag, name, k, side = m.group(1), m.group(2), int(m.group(3)), m.group(4)
+	w, h, dd = (float(v) for v in m.groups()[4:7])
+	o, U, N = [[float(v) for v in m.groups()[7 + 3 * i:10 + 3 * i]] for i in range(3)]
+	def unit(v):
+		n = sum(c * c for c in v) ** 0.5
+		return [c / n for c in v]
+	U, N = unit(U), unit(N)
+	pts = [[float(c) for c in t.split(",")] for t in m.group(17).split()]
+	loc = [(sum((P[i] - o[i]) * U[i] for i in range(3)), sum((P[i] - o[i]) * N[i] for i in range(3)),
+			P[1] - o[1]) for P in pts]
+	def outside(q):
+		return abs(q[0]) > w / 2 + 0.01 or abs(q[2]) > h / 2 + 0.01 or not -0.01 < q[1] < dd + 0.01
+	first = next((q for q in loc if outside(q)), None)
+	got = None
+	if first and -0.5 < first[1] < dd + 0.5:
+		got = (first[0] > 0 and "right" or "left") if abs(first[0]) - w / 2 > abs(first[2]) - h / 2 else \
+				(first[2] > 0 and "top" or "bottom")
+	elif first and first[1] >= dd + 0.5:
+		got = "back"
+	endat[(tag, name, k)] = (side, loc[0], w, h)
+	if outside(loc[0]) or got != side or side == "back" and not (tag == "fix" and name.startswith("H0-")):
+		bad.append("an end not in its box through a side: %s %s %d: logged %s, drawn %s, end %s, first out %s" %
+				(tag, name, k, side, got, loc[0], first))
+	else:
+		inbox.add((tag, name, k))
+sides = {}
+for v in endat.values():
+	sides[v[0]] = sides.get(v[0], 0) + 1
+print("the ends' sides: %s" % sides)
 # Each run: its ends at its boxes (a wall box's in its cavity a quarter of
 # 100 mm in, or on its face r out), its bends radiused; a wall cavity
 # run's points inside the wall, a wall surface run's r out of its face
@@ -600,7 +740,9 @@ for tag in ("3d", "riser"):
 		bad.append("%s: routes %s" % (tag, routes))
 	for r in rs:
 		name = "%s %s-%s" % (tag, r["a"], r["b"])
-		if max(r["ends"]) > 30:
+		# ([FP_ELEC_RUNS_3D_ENDS] one in its mounting box below)
+		if any(e > 30 and (tag, r["a"] + "-" + r["b"], k + 1) not in inbox
+				for k, e in enumerate(r["ends"])):
 			bad.append("%s: ends %s" % (name, r["ends"]))
 		# (RC C-RC A straight: its handle on its line, its lane the middle)
 		if r["n"] >= 3 and (r["bend"] == "none" or int(r["bend"]) <= 0) and \
@@ -688,7 +830,13 @@ else:
 	if len(door) != 1 or len(zs) < 2 or low - rs[0] < door[0][3] + 50 - 0.5 or \
 			any(o.startswith("SP DA-SP DB") for o in re.findall(r"fp runs3d over space: ([^\n]*)", log)):
 		bad.append("over the door: %s, depths %s, lowest %.0f" % (door, zs, low))
-	legs = sorted((L[1][0], r) for L, r in zip(Ls, rs))
+	# ([FP_ELEC_RUNS_3D_ENDS] the legs as drawn, each line's longest
+	# vertical: the lines start in the box)
+	VLs = [(m.group(1), [dict(zip(("x", "z", "y0", "y1", "r"), [float(c) for c in v.split(",")] +
+			[float(m.group(2))])) for v in m.group(3).split()])
+			for m in re.finditer(r"fp runs3d vlines space: (.+?) r ([\d.]+): ([^\n]*)", log)]
+	legs = sorted((v["x"], v["r"]) for v in (max(vs, key=lambda v: v["y1"] - v["y0"]) for n, vs in
+			VLs if n == "SP DA-SP DB"))
 	print("the legs at SP DA: %s" % legs)
 	if any(b[0] - a[0] < a[1] + b[1] + 5 - 1 for a, b in zip(legs, legs[1:])):
 		bad.append("the legs at SP DA: %s" % legs)
@@ -731,11 +879,15 @@ else:
 		print("the framed wall: %s" % F)
 		if max(abs(z) for z in zs) > 47.5 - 10 + 1:
 			bad.append("the framed wall: out of its core: %s" % F)
-	others = [m for m in re.findall(r"fp runs3d over \w+: (.+?): ", log) if m != "SP DA-SP DB"]
+	others = [m for m in re.findall(r"fp runs3d over \w+: (.+?): ", log) if m not in ("SP DA-SP DB", "E1-E2",
+			"GC-GD")]
 	if others:
 		bad.append("no room on ordinary runs: %s" % sorted(set(others)))
 	L, M = sl["SP LA-SP LB"][0], sl["SP CA-SP CB"][0]
-	held = set(round(p[1]) for p in L[1:-1])
+	# (away from the boxes: [FP_ELEC_RUNS_3D_DEPTH] a leg's foot steps to
+	# its slot there)
+	held = set(round(p[1]) for p in L[1:-1] if min(abs(p[0] - L[0][0]) + abs(p[2] - L[0][2]),
+			abs(p[0] - L[-1][0]) + abs(p[2] - L[-1][2])) > 100)
 	print("round two corners: %d vertical moves, held at %s; the north wall's at %s" % (
 			moves(L), held, set(round(p[1]) for p in M[1:-1])))
 	if moves(L) > 2 or len(held) != 1 or abs(list(held)[0] - 1100) < 2 * sr["SP LA-SP LB"][0] + 5 - 0.5:
@@ -833,9 +985,104 @@ print("framing's see-through studs: %s; vfmoved %s" % (F3, studs.get("vfmoved"))
 if F3.get("sthrough", (0, 0))[0] < 1 or F3["sthrough"][1] < 1 or F3.get("sframing") != (0, 0) or \
 		F3.get("smoved") != (0, 0) or studs.get("vfmoved") != "0":
 	bad.append("see-through studs: %s, vfmoved %s" % (F3, studs.get("vfmoved")))
-newo = [m for m in re.findall(r"fp runs3d over (?:vert|pair|3d|route): (.+?): ", log) if m != "SP DA-SP DB"]
+newo = [m for m in re.findall(r"fp runs3d over (?:vert|pair|3d|route|gaps|depth|ends|legs|fix): (.+?): ", log)
+		if m not in ("SP DA-SP DB", "E1-E2", "GC-GD")]
 if newo:
 	bad.append("no room on the new runs: %s" % sorted(set(newo)))
+# [FP_ELEC_RUNS_3D_GAPS] Along the room's north wall that hangs its full
+# height (the short way, about 4.6 m, not round the room's other three
+# walls, 9.4 m); across the 600 mm gap in the other's north wall, straight
+# (no point off its line, not round the room)
+gl = lines_of("gaps")
+def plan_len(L):
+	return sum(((b[0] - a[0]) ** 2 + (b[2] - a[2]) ** 2) ** 0.5 for a, b in zip(L, L[1:]))
+for name, most in (("GA-GB", 5000), ("GC-GD", 2000)):
+	L = gl.get(name, [None])[0]
+	print("gaps %s: %s mm, line %s" % (name, L and round(plan_len(L)), L))
+	if not L or plan_len(L) > most or name == "GC-GD" and any(abs(p[2] - 3000) > 100 for p in L):
+		bad.append("gaps %s: %s" % (name, L))
+# (the piece across the gap, 39700..40300 less the walls' half thickness,
+# in the overflow colour: no wall to install it in; the rest not)
+ga = [[float(v) for v in re.match(r"(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)-(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)$",
+		c).groups()] for c in (re.findall(
+		r"fp runs3d overat gaps: GC-GD: ([^\n]*)", log) or [""])[0].split()]
+print("gaps: no room on GC-GD %s" % ga)
+if len(ga) != 1 or not (39650 < min(ga[0][0], ga[0][3]) < 39800 and 40200 < max(ga[0][0], ga[0][3]) < 40350):
+	bad.append("gaps: GC-GD's gap not in the overflow colour alone: %s" % ga)
+# [FP_ELEC_RUNS_3D_DEPTH] In the 66 mm core the run along it at 300 and the
+# junction box's legs down and up (its vertical pieces at x 46000) in depth
+# slots their radii apart, none with no room; in the 22 mm core (one slot)
+# the run along it with no room where the leg down crosses it alone (at x
+# 50000, its radii and the gap either side), the rest of it and the legs
+# with room
+dl = lines_of("depth")
+dv = dict((n, vs) for n, vs in VL.get("depth", []))
+D, legs = dl.get("D1-D2", [None])[0], [v for n in ("DM-DF", "DM-DC") for v in dv.get(n, [])
+		if abs(v["x"] - 46000) < 300 and v["y0"] < 300 < v["y1"]]
+at = [p for p in samples(D or []) if abs(p[0] - 46000) < 30]
+print("depth: the 66 mm core's run %s, legs %s" % (D, legs))
+if not (D and legs and at and all(abs(p[2] - v["z"]) >= 20 - 0.5 for p in at for v in legs)):
+	bad.append("depth: the 66 mm core: run %s, legs %s" % (D, legs))
+oat = dict((m.group(1), m.group(2).split()) for m in re.finditer(r"fp runs3d overat depth: (.+?): ([^\n]*)", log))
+print("depth: no room %s" % oat)
+E = [[float(v) for v in re.match(r"(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)-(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)$",
+		c).groups()] for c in oat.get("E1-E2", [])]
+if len(E) != 1 or abs((E[0][0] + E[0][3]) / 2 - 50000) > 20 or abs(E[0][0] - E[0][3]) > 2 * (20 + 5) + 2 \
+		or set(oat) - {"SP DA-SP DB", "E1-E2", "GC-GD"}:
+	bad.append("depth: the 22 mm core's crossing: %s" % oat)
+# [FP_ELEC_RUNS_3D_ENDS] The middle box's run up through its top; the run
+# between the outer two past it over or under it (its 70 mm and the
+# tube's radius clear), its ends through the sides they come from
+ends = dict(((m.group(1), int(m.group(2))), m.group(3)) for m in re.finditer(
+		r"fp runs3d end ends: (.+?) (\d): (\w+) ", log))
+N = lines_of("ends").get("N1-N3", [None])[0]
+near = [p for p in samples(N or []) if abs(p[0] - 46000) < 35 + 10]
+print("ends: %s; the run past the middle box %s" % (ends, N))
+if ends.get(("N2-NC", 1)) != "top" or not near or any(abs(p[1] - 300) < 35 + 10 - 0.5 for p in near) or \
+		ends.get(("D1-D2", 1)) != "right" or ends.get(("D1-D2", 2)) != "left":
+	bad.append("ends: %s, the run past the middle box %s" % (ends, N))
+# [FP_ELEC_RUNS_3D_LEGS_CROSS] In the one-slot wall the run between the
+# outer outlets past the middle one, whose two runs go down into the floor:
+# just over its box and their legs (CLEAR and its radius over the box's
+# 70 mm, not 100 mm more), clear of the legs (their radii apart), no piece
+# with no room
+Lr = lines_of("legs").get("L1-L2", [None])[0]
+lv = [v for n, vs in VL.get("legs", []) if n in ("LM-LF1", "LM-LF2") for v in vs]
+near = [p for p in samples(Lr or []) if abs(p[2] - 1500) < 35 + 10]
+gap = min([((p[0] - v["x"]) ** 2 + (p[2] - v["z"]) ** 2) ** 0.5 - 20 for p in samples(Lr or []) for v in lv
+		if v["y0"] - 10 < p[1] < v["y1"] + 10] or [99])
+print("legs: the run past the box %s, its legs %s, least room off them %.1f" % (Lr, lv, gap))
+if not near or any(not (250 + 35 + 10 - 0.5 < p[1] < 250 + 35 + 50 + 10 + 100) for p in near) or gap < -0.5 \
+		or not lv:
+	bad.append("legs: the run past the box %s, its legs %s" % (Lr, lv))
+# [FP_ELEC_RUNS_3D_LEGS_CROSS] (review) A box at the line's height has no
+# leg: the outlet's leg at the outlet, round a corner (K1-K2) and on one
+# wall (K3-K4), not the other box's moved there
+fv = dict((n, vs) for n, vs in VL.get("fix", []))
+for name, x, z in (("K1-K2", 59600, 0), ("K3-K4", 54000, 1000)):
+	vs = fv.get(name, [])
+	print("fix %s: legs %s" % (name, vs))
+	if not vs or any(abs(v["x"] - x) > 150 or abs(v["z"] - z) > 150 for v in vs):
+		bad.append("fix %s: a leg not at the outlet: %s" % (name, vs))
+# [FP_ELEC_RUNS_3D_ENDS] (review) A board by a corner, the run at its
+# height round it to a lower box: in the walls (no point or leg's middle
+# off them), its end at the board through a side
+fb = re.findall(r"fp runs3d faces fix: KB-KL route 0: \d+ of \d+ in a wall, [\d.]+ from a face, far ([\d.]+)", log)
+print("fix KB-KL: far %s, its end at the board %s" % (fb, endat.get(("fix", "KB-KL", 1))))
+if not fb or float(fb[0]) > 1 or ("fix", "KB-KL", 1) not in inbox:
+	bad.append("fix KB-KL: far %s, end %s" % (fb, endat.get(("fix", "KB-KL", 1))))
+# (ten runs into one outlet: each side's entries their diameters apart,
+# the back's only beyond the sides' room (two each), apart too)
+H = [(v[0], v[1]) for (t, n, k), v in endat.items() if t == "fix" and n.startswith("H0-") and k == 1]
+by = {}
+for sd, q in H:
+	by.setdefault(sd, []).append(q)
+close = [(sd, a, b) for sd, l in by.items() for i, a in enumerate(l) for b in l[i + 1:]
+		if ((a[0] - b[0]) ** 2 + (a[2] - b[2]) ** 2) ** 0.5 < 20 - 0.5]
+print("fix H0: %d ends, by side %s, too close %s" % (len(H), dict((k, len(v)) for k, v in by.items()), close))
+if len(H) != 10 or close or len(by.get("back", [])) > 10 - 8 or \
+		any(len(by.get(sd, [])) != 2 for sd in ("top", "bottom", "left", "right")):
+	bad.append("fix H0: %s, too close %s" % (by, close))
 if bad:
 	print("\n".join(bad)); sys.exit(1)
 print("ok: the runs in 3D")
