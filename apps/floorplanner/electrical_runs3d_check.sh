@@ -27,9 +27,12 @@
 # filter: that circuit's tubes alone; off: white. The View page: Show,
 # Circuits and Circuit colours in 3D, the rest in the plan view. Shots
 # runs3d.png, finished.png, walk.png, route.png, window.png, lanes.png,
-# colours.png, mounts.png, riser.png (KEEP_TMP=1 keeps them). Each flush
-# box's mounting box by its install size (SW W's its own), none for the
-# surface board, none in the plan view, with the framing alone too.
+# colours.png, mounts.png, riser.png, rear.png (KEEP_TMP=1 keeps them).
+# Each flush box's mounting box by its install size (SW W's its own), none
+# for the surface board, none in the plan view, with the framing alone
+# too. [FP_ELEC_RUNS_3D_REAR] SW W from behind its wall: picked, its label
+# behind its mounting box and its tooltip with the runs shown; in the
+# finished install none of them.
 # The review's: an outlet in the living room to one on the kitchen's far
 # wall round the walls; an outlet under a window rising beside it; a
 # mid-room handle with no spur; no rounded bend out of a room; the
@@ -121,14 +124,20 @@ C
 	show 1
 	echo "event fp_runs3d probe again"
 	# SW W (x 0's east face, z 2000, 1050 up) behind the box object at x
-	# 100-700, clicked in 3D from the east: picked with the runs shown
-	pick() { # <tag>
+	# 100-700, clicked in 3D from the east: picked with the runs shown;
+	# [FP_ELEC_RUNS_3D_REAR] from behind its wall (the west) too, its label
+	# behind its mounting box, its tooltip
+	pick() { # <tag> [<x y z yaw>]
 		echo "event fp_elec view 4500 3500 9000 select"; echo "frames 3"
-		echo "event fp_elec cam3d 2500 1050 2000 -90 0"; echo "frames 3"
+		echo "event fp_elec cam3d ${2:-2500 1050 2000 -90} 0"; echo "frames 3"
 		echo "mouse_pos 800 450"; echo "frames 3"; echo "mouse_click left"
 		echo "frames 3"; echo "event fp_elec sel $1"
 	}
 	pick runs_pick
+	# (from 300 mm aside: the tooltip goes by the pointer's distance to
+	# a face's middle, and SW E is in line behind it)
+	pick runs_rear_pick "-1000 1050 2300 107"
+	echo "event fp_elec rear runs SW W"; echo "screenshot $t/rear.png"
 	# An edit in the view: shown again as it was; Floor's mode: all back
 	cat <<C
 event fp_runs3d route J1|Living A|4
@@ -144,6 +153,8 @@ frames 3
 C
 	show 0
 	pick finished_pick
+	pick finished_rear_pick "-1000 1050 2300 107"
+	echo "event fp_elec rear finished SW W"
 	show 1
 	cat <<C
 event fp_elec lightface sw1 1
@@ -366,6 +377,17 @@ want("floor", not p["on"] and p["see"] == 0 and p["obj_on"] == P["base"]["obj_on
 sel = dict(re.findall(r"fp elec sel (\w+_pick): ([^\n]*)", log))
 if sel.get("runs_pick") != "SW W height 1050" or sel.get("finished_pick") == "SW W height 1050":
 	bad.append("picks: %s" % sel)
+# [FP_ELEC_RUNS_3D_REAR] From behind its wall: with the runs shown picked,
+# its label behind its back (the box's 10 and its mounting box's 60 mm),
+# its tooltip; in the finished install none of them
+if sel.get("runs_rear_pick") != "SW W height 1050" or sel.get("finished_rear_pick") == "SW W height 1050":
+	bad.append("picks from behind: %s" % sel)
+rear = dict(re.findall(r"fp elec rear (\w+): ([^\n]*)", log))
+m = re.match(r"label (-?\d+), back (-?\d+), tooltip .*'SW W'", rear.get("runs", ""))
+if not (m and int(m.group(1)) < int(m.group(2)) == -70):
+	bad.append("the label from behind: %s" % rear)
+if not re.match(r"label none, back -70, tooltip (?!.*'SW W')", rear.get("finished", "")):
+	bad.append("the label from behind, finished: %s" % rear)
 # A wall route's points against the walls' outlines: a cavity run's all
 # inside a wall, off its faces; a surface run's none, r (4) off a face
 faces = re.findall(r"fp runs3d faces (3d|route): (.+?) route (\d): (\d+) of (\d+) in a wall, "
@@ -783,4 +805,4 @@ if bad:
 print("ok: the runs in 3D")
 PY
 echo "PASS: the runs in 3D: built only when shown, a tube per run at its boxes, by route, the walls see-through, objects and door leaves hidden, all back, a switch rebuilding nothing"
-if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/runs3d.png $t/finished.png $t/walk.png $t/route.png $t/window.png $t/lanes.png $t/colours.png $t/mounts.png $t/riser.png $t/bunch.png $t/door.png $t/snake.png $t/corner.png $t/overflow.png $t/striped.png $t/board.png $t/jog.png $t/column.png $t/studs.png $t/studs_forced.png $t/pair.png"; fi
+if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/runs3d.png $t/finished.png $t/walk.png $t/route.png $t/window.png $t/lanes.png $t/colours.png $t/mounts.png $t/riser.png $t/rear.png $t/bunch.png $t/door.png $t/snake.png $t/corner.png $t/overflow.png $t/striped.png $t/board.png $t/jog.png $t/column.png $t/studs.png $t/studs_forced.png $t/pair.png"; fi

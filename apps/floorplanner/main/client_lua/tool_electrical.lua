@@ -1074,9 +1074,14 @@ function E.elec_target()
 		-- pointer's ray meets first, unless anything is nearer (whatever
 		-- the filter: stairs or voxels in front hide it; then Select's own
 		-- pick); not dragged there (editor.lua's M.fixed)
+		-- ([FP_ELEC_RUNS_3D_REAR] the runs shown: its own wall, seen
+		-- through, does not hide it from behind)
 		local o, d = E.cursor_ray()
 		local b, _, t = E.box_at_ray(o, d)
-		local s = b and pick_surface()
+		local wl = b and E.runs3d_on() and doc().ents[b].ints.wall
+		local s = b and pick_surface(nil, wl and function(k, id)
+			return not (k == "wall" and id == wl)
+		end)
 		return b and not (s and s.t < t) and {kind = "ebox", id = b} or nil
 	end
 	local x, z = cursor_floor()
@@ -1122,11 +1127,14 @@ end
 -- first, nearer than t when given; its gang: of two, the half the ray
 -- meets, 1 the left one seen from the front; and how far along d. A wall
 -- box only from in front of its wall's face: up against a wall the pick
--- looks through it ([FP_PICK_NEAR]), to the boxes on its far face
+-- looks through it ([FP_PICK_NEAR]), to the boxes on its far face;
+-- [FP_ELEC_RUNS_3D_REAR] from behind too with the runs shown (the user:
+-- "selectable from the rear, in the runs view modes")
 function E.box_at_ray(o, d, t, role)
 	local best, gang
+	local rear = E.runs3d_on()
 	for _, s in ipairs(E.ebox_solids().list) do
-		local front = s.ny ~= 0 or (o.x - W(s.x - s.nx * s.hz)) * s.nx +
+		local front = rear or s.ny ~= 0 or (o.x - W(s.x - s.nx * s.hz)) * s.nx +
 				(o.z - W(s.z - s.nz * s.hz)) * s.nz > 0
 		local bt = front and (not role or s.role == role) and M.ray_instance_box(s, o, d)
 		if bt and (not t or bt < t) then
@@ -6267,7 +6275,10 @@ end
 -- which there are many (counts, gangs, inserts). Depth tested, and put
 -- in front of the face each frame by as much as the turned label reaches
 -- back, so that its own box never hides it and a wall in front does.
--- Drawn only from in front of the face. No runs, no controls; hidden
+-- Drawn only from in front of the face; [FP_ELEC_RUNS_3D_REAR] with the
+-- runs shown (E.runs3d_on) from behind too, behind the box and its
+-- mounting box (a flush box's, install_d deep) by as much (in white on
+-- a mounting box), and its tooltip there. No runs, no controls; hidden
 -- with their layouts as the building's are. Built again on a change.
 -- simplified: black on a material whose colour's luminance (Rec. 709 of
 -- its sRGB) is over 0.5, else white; the tooltip the box whose face's
@@ -6311,6 +6322,10 @@ local function build3d()
 				local f = V(s.fx, s.fy, s.fz)
 				local n = V(s.fx + s.nx, s.fy + s.ny, s.fz + s.nz)
 				n = {x = n.x - f.x, y = n.y - f.y, z = n.z - f.z}
+				-- (the back: of the box, of its mounting box if flush)
+				local _, _, bd = el.box_size(b)
+				local _, _, md = E.install_size(b)
+				bd = bd + (b.ints.surface == 0 and md or 0)
 				local ux, uz, vy, vz = s.nz, -s.nx, 1, 0
 				if s.ny ~= 0 then
 					ux, uz, vy, vz = 1, 0, 0, 1
@@ -6327,10 +6342,14 @@ local function build3d()
 						0.7152 * (math.floor(rgb / 256) % 256) + 0.0722 * (rgb % 256)) / 255
 				local kind = el.ROLE_NAMES[b.ints.role]
 				boxes3d_counts[kind] = (boxes3d_counts[kind] or 0) + 1
+				local col = lum > 0.5 and magic.Color(0, 0, 0) or magic.Color(1, 1, 1)
+				-- (from behind on a flush box's mounting box, whose back is
+				-- seen unlit: white)
 				boxes3d_at[#boxes3d_at + 1] = {id = b.id, layout = l.id, f = f, n = n,
+						bk = {x = f.x - n.x * bd, y = f.y - n.y * bd, z = f.z - n.z * bd},
 						corners = corners, segs = segs, hw = (x1 - x0) / 2 * k,
-						hh = (z1 - z0) / 2 * k, dark = lum <= 0.5,
-						col = lum > 0.5 and magic.Color(0, 0, 0) or magic.Color(1, 1, 1)}
+						hh = (z1 - z0) / 2 * k, dark = lum <= 0.5, col = col,
+						bcol = b.ints.surface == 0 and magic.Color(1, 1, 1) or col}
 			end
 		end
 	end
@@ -6352,14 +6371,18 @@ local function dot(a, b)
 end
 
 -- A box's label as this frame draws it: its lines' ends in the scene's
--- frame, mm; nil when the camera is not in front of its face
+-- frame, mm, its middle and colour; nil when the camera is not in front
+-- of its face, but with the runs shown: then behind its back
 local function label_lines(a, r, u, eye)
+	local off, p = math.abs(dot(r, a.n)) * a.hw + math.abs(dot(u, a.n)) * a.hh + 2, a.f
 	if dot({x = eye.x - a.f.x, y = eye.y - a.f.y, z = eye.z - a.f.z}, a.n) <= 0 then
-		return nil
+		if not E.runs3d_on() then
+			return nil
+		end
+		off, p = -off, a.bk
 	end
-	local off = math.abs(dot(r, a.n)) * a.hw + math.abs(dot(u, a.n)) * a.hh + 2
-	local c = {x = a.f.x + a.n.x * off, y = a.f.y + a.n.y * off,
-		z = a.f.z + a.n.z * off}
+	local c = {x = p.x + a.n.x * off, y = p.y + a.n.y * off,
+		z = p.z + a.n.z * off}
 	local out = {}
 	for _, sg in ipairs(a.segs) do
 		for k = 1, 3, 2 do
@@ -6368,7 +6391,7 @@ local function label_lines(a, r, u, eye)
 				z = c.z + r.z * sg[k] + u.z * sg[k + 1]}
 		end
 	end
-	return out
+	return out, c, p == a.f and a.col or a.bcol
 end
 
 -- Each frame: the labels built again on a change, drawn with their
@@ -6387,20 +6410,24 @@ local function boxes3d()
 	end
 	local shown = E.place.shown
 	local r, u, eye, fwd = camera_frame()
+	local rear = E.runs3d_on()
 	local sh = {}
 	for id, on in pairs(shown) do
 		sh[#sh + 1] = id .. tostring(on)
 	end
 	table.sort(sh)
 	local lk = table.concat({key, S.pos.x, S.pos.y, S.pos.z, S.yaw, S.pitch,
-			table.concat(sh, " ")}, ":")
+			table.concat(sh, " "), tostring(rear)}, ":")
 	if lk ~= label_key then
 		label_key, label_lines_at = lk, {}
 		for _, a in ipairs(boxes3d_at) do
-			local l = shown[a.layout] ~= false and label_lines(a, r, u, eye)
+			local l, _, col
+			if shown[a.layout] ~= false then
+				l, _, col = label_lines(a, r, u, eye)
+			end
 			for k = 1, #(l or {}), 2 do
 				label_lines_at[#label_lines_at + 1] = {magic.Vector3(W(l[k].x), W(l[k].y),
-						W(l[k].z)), magic.Vector3(W(l[k + 1].x), W(l[k + 1].y), W(l[k + 1].z)), a.col}
+						W(l[k].z)), magic.Vector3(W(l[k + 1].x), W(l[k + 1].y), W(l[k + 1].z)), col}
 			end
 		end
 	end
@@ -6417,8 +6444,8 @@ local function boxes3d()
 		local bd = math.huge
 		for _, a in ipairs(boxes3d_at) do
 			if shown[a.layout] ~= false and dot({x = a.f.x - eye.x, y = a.f.y - eye.y,
-					z = a.f.z - eye.z}, fwd) > 0 and dot({x = eye.x - a.f.x,
-					y = eye.y - a.f.y, z = eye.z - a.f.z}, a.n) > 0 then
+					z = a.f.z - eye.z}, fwd) > 0 and (rear or dot({x = eye.x - a.f.x,
+					y = eye.y - a.f.y, z = eye.z - a.f.z}, a.n) > 0) then
 				local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
 				for _, c in ipairs(a.corners) do
 					local p = E.cam3d:WorldToScreenPoint(magic.Vector3(W(c.x), W(c.y), W(c.z)))
@@ -6436,7 +6463,9 @@ local function boxes3d()
 	local best = hover_best
 	boxes3d_tip = best and tip(best.id)
 	if best then
-		world_label(best.f.x, best.f.y, best.f.z, boxes3d_tip)
+		local p = dot({x = eye.x - best.f.x, y = eye.y - best.f.y, z = eye.z - best.f.z},
+				best.n) > 0 and best.f or best.bk
+		world_label(p.x, p.y, p.z, boxes3d_tip)
 	end
 end
 

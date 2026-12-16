@@ -1317,8 +1317,15 @@ function E.energy_json()
 				verdict = r.verdict, max_g_m2 = r.max_g, mould_index = r.mould}
 		end
 	end
+	-- (by id, kind, room: a consistent order, or sort's "invalid order
+	-- function" on a plan where an id's rows run against the kinds')
 	table.sort(cond, function(a, b)
-		return a.id ~= b.id and a.id < b.id or a.kind < b.kind
+		if a.id ~= b.id then
+			return a.id < b.id
+		elseif a.kind ~= b.kind then
+			return a.kind < b.kind
+		end
+		return tostring(a.room) < tostring(b.room)
 	end)
 	return o, cond
 end

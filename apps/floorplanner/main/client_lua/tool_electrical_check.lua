@@ -3336,6 +3336,25 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			log:info("fp elec boxes " .. arg .. ": " .. l)
 		end
 		log:info("fp elec boxes " .. arg .. ": tooltip " .. tostring(boxes3d_tip()))
+	elseif cmd == "rear" then
+		-- [FP_ELEC_RUNS_3D_REAR] "rear <tag> <name>": the box's 3D label as
+		-- this frame draws it, its middle's distance out of the face (less
+		-- than 0: behind it) or none, its back's (its mounting box's) and
+		-- the tooltip
+		local tag, nm = arg:match("^(%S+) (.*)$")
+		local d = doc()
+		local r, u, eye = camera_frame()
+		for _, a in ipairs(boxes3d_at()) do
+			if el.box_name(d.ents, a.id) == nm then
+				local function out(p)
+					return (p.x - a.f.x) * a.n.x + (p.y - a.f.y) * a.n.y + (p.z - a.f.z) * a.n.z
+				end
+				local _, c = label_lines(a, r, u, eye)
+				log:info(string.format("fp elec rear %s: label %s, back %.0f, tooltip %s", tag,
+						c and string.format("%.0f", out(c)) or "none", out(a.bk),
+						tostring(boxes3d_tip())))
+			end
+		end
 	elseif cmd == "electrical" then
 		-- The view on (1) or off (0), as its toolbar button does
 		if S.electrical ~= (arg == "1") then
