@@ -78,8 +78,10 @@
 # the window's rough opening and the boxes), into the box's side facing
 # the run, nothing in the window nor level at the box's height over it; a
 # switch's run past a window by a handle in its span: up out of the
-# switch's top, nothing in the window; five runs into a box by a door near
-# the room's corner: nothing in the door; a run over a door inside its
+# switch's top, nothing in the window; nine runs into a box by a door near
+# the room's corner (four over the door: more legs than fit there):
+# nothing in the door, those with no room in the overflow colour by the
+# corner; a run over a door inside its
 # header: the header see-through, opaque once the run goes into the
 # ceiling; runs at a box past that door along the wall one way (no out and
 # back); boxes back to back: their run through both bottoms. Shots
@@ -939,7 +941,7 @@ else:
 		if max(abs(z) for z in zs) > 47.5 - 10 + 1:
 			bad.append("the framed wall: out of its core: %s" % F)
 	others = [m for m in re.findall(r"fp runs3d over \w+: (.+?): ", log) if m not in ("SP DA-SP DB", "E1-E2",
-			"GC-GD")]
+			"GC-GD", "TW3-T1", "TW4-T1")]
 	if others:
 		bad.append("no room on ordinary runs: %s" % sorted(set(others)))
 	L, M = sl["SP LA-SP LB"][0], sl["SP CA-SP CB"][0]
@@ -1149,7 +1151,8 @@ if len(H) != 10 or close or len(by.get("back", [])) > 10 - 8 or \
 # window, into the box's side facing the run (left), up beside the column
 # (64218..64267); the switch's run past the window by a handle in it: up
 # out of its top, no point in the window; (b) the runs into the box by
-# the door: no point in the door (x 70585..71415, up to 2100); (c) the run
+# the door, more than fit by the corner (some over the door): no point in
+# the door (x 70585..71415, up to 2100); (c) the run
 # over the door in the header: that header see-through, none after the
 # run goes into the ceiling; the runs at the box past the door (K100-T101,
 # T101-T100) along the wall one way (no out and back), the boxes back to
@@ -1164,8 +1167,7 @@ def fine(L, step=5):
 def inside(L, x0, x1, y0, y1, z0, z1, r=8):
 	return [p for p in fine(L) if x0 - r + 0.5 < p[0] < x1 + r - 0.5 and y0 - r + 0.5 < p[1] < y1 + r - 0.5
 			and z0 < p[2] < z1]
-mine = ("SA-S15", "T3-TC", "TD-T1", "TD2-T1", "TD3-T1", "TO1-T1", "TO2-T1", "K100-T101", "T101-T100",
-		"M101-T101")
+mine = ("SA-S15", "T3-TC", "K100-T101", "T101-T100", "M101-T101")
 so = [n for n in re.findall(r"fp runs3d over steps: (.+?): ", log) if n in mine]
 se = dict(((n, int(k)), sd) for (t, n, k), (sd, _, _, _) in endat.items() if t == "steps")
 A, T = sp.get("SA-S15", [[]])[0], sp.get("T3-TC", [[]])[0]
@@ -1180,13 +1182,14 @@ if so or not A or inside(A, 62990, 64210, 730, 2150, -100, 100) or lv or se.get(
 if not T or inside(T, 62990, 64210, 730, 2150, 2900, 3100) or se.get(("T3-TC", 1)) != "top":
 	bad.append("steps (a) by a handle: %s, end %s" % (T, se.get(("T3-TC", 1))))
 din = [(n, inside(sp.get(n, [[]])[0], 70585, 71415, 0, 2100, -100, 100)[:1]) for n in
-		("TD-T1", "TD2-T1", "TD3-T1", "TO1-T1", "TO2-T1")]
+		("TD-T1", "TD2-T1", "TD3-T1", "TO1-T1", "TO2-T1", "TW1-T1", "TW2-T1", "TW3-T1", "TW4-T1")]
 print("steps (b): in the door %s" % din)
 if any(not sp.get(n) or d for n, d in din):
 	bad.append("steps (b): in the door %s" % din)
 hs = dict(re.findall(r"fp runs3d studs (steps|stepsmoved): \d+: ([^\n]*)", log))
 print("steps (c): see-through %s" % hs)
-if "header" not in hs.get("steps", "") or "header" in hs.get("stepsmoved", "header"):
+hd = [h for h in hs.get("steps", "").split() if ":header:" in h and h not in hs.get("stepsmoved", h).split()]
+if len(hd) != 1:
 	bad.append("steps (c): the header see-through %s" % hs)
 for n in ("K100-T101", "T101-T100"):
 	L = sp.get(n, [[]])[0]

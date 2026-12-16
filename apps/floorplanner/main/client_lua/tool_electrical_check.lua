@@ -2311,8 +2311,9 @@ function E.check_r3case(arg)
 		-- window's span (T3-TC). In a room x 68000..71600 of framed walls
 		-- (95 mm studs), a door in its south wall (x 70595..71405, 2100
 		-- high), a box at 1050 85 mm past it by the room's corner, runs to
-		-- it from three ceiling boxes and from outlets at 300 on the east
-		-- wall (T1). Between rooms x
+		-- it from three ceiling boxes, from outlets at 300 on the east wall
+		-- and from four switches at 1050 west of the door (over it: more
+		-- legs than fit by the corner) (T1). Between rooms x
 		-- 74000..76000 and 76000..78000 a framed wall with a door (z
 		-- 495..1305); on its west face an outlet at 2150 by the corner, a box
 		-- at 2080 past the door and an outlet at 450 farther on, runs
@@ -2330,6 +2331,9 @@ function E.check_r3case(arg)
 		run("TD3", "T1")
 		run("TO1", "T1")
 		run("TO2", "T1")
+		for k = 1, 4 do
+			run("TW" .. k, "T1")
+		end
 		run("K100", "T101")
 		run("T101", "T100")
 		run("M101", "T101")
@@ -2345,6 +2349,10 @@ function E.check_r3case(arg)
 				{"TD3", R.ceiling, 70700, 1500},
 				{"TO1", R.outlet, 71600, 800, 70600, 800, 300},
 				{"TO2", R.outlet, 71600, 1600, 70600, 1600, 300},
+				{"TW1", R.switch, 68800, 0, 68800, 1000, 1050},
+				{"TW2", R.switch, 69000, 0, 69000, 1000, 1050},
+				{"TW3", R.switch, 69200, 0, 69200, 1000, 1050},
+				{"TW4", R.switch, 69400, 0, 69400, 1000, 1050},
 				{"K100", R.outlet, 76000, 200, 75000, 200, 2150},
 				{"T101", R.switch, 76000, 1500, 75000, 1500, 2080},
 				{"T100", R.outlet, 76000, 2500, 75000, 2500, 450},

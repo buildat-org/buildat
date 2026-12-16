@@ -37,11 +37,6 @@
 -- clear by the other runs on its wall; [FP_ELEC_RUNS_3D_LEGS_CROSS] the
 -- other runs' legs and stacks in a wall's tubes (place_wall: a height
 -- clear of them, else its own legs kept off the tubes there);
--- [FP_ELEC_RUNS_3D_STEPS] a moved vertical never takes a level piece across
--- an item nor out and back past where its line came from (verticals,
--- unfold), a piece inside an item in the warning colour (inside), an
--- opening in a cavity its rough opening, boxes back to back joined under
--- them, any framing member a tube runs inside along see-through;
 -- every run the View panel's Circuits shows, whatever its other filters;
 -- no end caps; the tubes not masked by room ([FP_LAMP_ROOMS]): every lamp
 -- lights them
@@ -1601,8 +1596,7 @@ end
 -- z, y0, y1, over, the least room off a stud: spare).
 -- [FP_ELEC_RUNS_3D_STEPS] First between the level pieces either side of
 -- it (no out and back), then anywhere; never where a level piece at one
--- of its ends would cross an item (path); with no place, the nearest one
--- clear of the other verticals within its bounds, else where it is (over)
+-- of its ends would cross an item (path); with no place, where it is
 -- simplified: side by side along the wall, not in the cavity's depth; the
 -- steps it makes kept off the items, not the other tubes
 local function verticals(made, items, rooms)
@@ -1905,11 +1899,8 @@ end
 -- apart) in the order they leave, those it has no room for (the
 -- outermost) through the next side they are towards, else the other one,
 -- else through the back. Each end's side and place in its box (rl.entry)
--- [FP_ELEC_RUNS_3D_STEPS] A line leaving by the top or bottom beside the
--- box enters by that side; one from beyond its side comes to the entry
--- level (left, right) or upright (top, bottom), a corner where it leaves
 -- simplified: a box's entries kept off each other only, where the line
--- leaves the zone it goes straight to its entry (a bend) otherwise
+-- leaves the zone it goes straight to its entry (a bend)
 local function ends(made)
 	local d, at = E.doc, {}
 	for _, rl in ipairs(made) do
