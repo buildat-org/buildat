@@ -2267,6 +2267,88 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 					sill = w[6]}}}
 		end
 		send(ops, done("routewin"))
+	elseif cmd == "spacecase" then
+		-- [FP_ELEC_RUNS_3D_SPACE] (electrical_runs3d_check, in a 6 x 5 m
+		-- room x 12000..18000, z 0..5000 the check's walls make) on its
+		-- south wall six runs in conduits of 16, 16, 20, 20, 25 and 25 mm (a
+		-- handle each: six conduits) between two junction boxes 40 under
+		-- the ceiling, and six cable runs between two switches at 1100 past
+		-- a door 100 under the ceiling (910 wide: "spacedoor <mm>" sets its
+		-- top that far under the ceiling); on its east wall a run between two outlets at 300 past
+		-- three outlets at 300 and a switch at 1100 with none; on its west
+		-- wall a run between two switches at 1100 past two windows side by
+		-- side; a run on its north wall, and after it one round two corners
+		-- (the west, north and east walls; a circuit each); a framed
+		-- interior wall's runs on both its faces (spacewin types it)
+		local top, cs, bs, rs, c = settings().ceiling, {}, {}, {}, 30
+		local function box(n, role, x, z, ix, iz, h)
+			bs[#bs + 1] = {n, role, x, z, ix, iz, h}
+		end
+		local function run(a, b, f, pts)
+			c = c + 1
+			cs[#cs + 1] = {c, "Space " .. c, {}}
+			rs[#rs + 1] = {c, a, b, 0, f, nil, pts}
+		end
+		box("SP NA", R.junction, 12500, 0, 12500, 1000, top - 40)
+		box("SP NB", R.junction, 13300, 0, 13300, 1000, top - 40)
+		for k, dd in ipairs({16, 16, 20, 20, 25, 25}) do
+			run("SP NA", "SP NB", {conduit = 1, conduit_d = dd}, {12600 + k * 50, 0})
+		end
+		box("SP DA", R.switch, 14200, 0, 14200, 1000, 1100)
+		box("SP DB", R.switch, 15800, 0, 15800, 1000, 1100)
+		for _ = 1, 6 do
+			run("SP DA", "SP DB")
+		end
+		box("SP SA", R.outlet, 18000, 500, 17000, 500, 300)
+		box("SP SB", R.outlet, 18000, 3500, 17000, 3500, 300)
+		for k, z in ipairs({1200, 2000, 2800}) do
+			box("SP U" .. k, R.outlet, 18000, z, 17000, z, 300)
+		end
+		box("SP U4", R.switch, 18000, 2400, 17000, 2400, 1100)
+		run("SP SA", "SP SB")
+		box("SP WA", R.switch, 12000, 800, 13000, 800, 1100)
+		box("SP WB", R.switch, 12000, 3200, 13000, 3200, 1100)
+		run("SP WA", "SP WB")
+		box("SP CA", R.switch, 14000, 5000, 14000, 4000, 1100)
+		box("SP CB", R.switch, 16000, 5000, 16000, 4000, 1100)
+		run("SP CA", "SP CB")
+		box("SP LA", R.switch, 12000, 4000, 13000, 4000, 1100)
+		box("SP LB", R.switch, 18000, 4000, 17000, 4000, 1100)
+		run("SP LA", "SP LB")
+		-- (the check's framed wall x 20000..24000 at z 0, rooms either side:
+		-- outlets at 300 on both faces, a 20 mm conduit run along each)
+		for k, x in ipairs({20500, 23500}) do
+			box("SP FA" .. k, R.outlet, x, 0, x, 1000, 300)
+			box("SP FB" .. k, R.outlet, x + (k == 1 and 100 or -100), 0, x, -1000, 300)
+		end
+		run("SP FA1", "SP FA2", {conduit = 1, conduit_d = 20})
+		run("SP FB1", "SP FB2", {conduit = 1, conduit_d = 20})
+		build_case(bs, {}, cs, rs, {}, "spacecase")
+		local d = doc()
+		-- (a 95 mm stud core, 13 mm boards on both faces: one cavity)
+		local pt = d.placeholder()
+		local ops = {{op = "create", ent = {id = pt, type = "definition", ints = {kind = 10,
+				core = 0, core_w = 95, cc = 600, stud_w = 95, stud_h = 45}, strs = {name = "Inner"},
+				lists = {layers = {0, 3, 13000, 0, 0, 0, 1, 3, 13000, 0, 0, 0}}}},
+				{op = "set", ent = {id = wall_near(22000, 0), ints = {structure = pt}}}}
+		for _, w in ipairs({{12000, 1500, 1500, 600, 1000, 900, E.KIND.window},
+				{12000, 2300, 2300, 600, 1000, 900, E.KIND.window},
+				{15000, 0, 3000, 910, top - 100, 0, E.KIND.door}}) do
+			local pd = d.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = pd, type = "definition", ints = {
+					kind = w[7], w = w[4], h = w[5]}}}
+			ops[#ops + 1] = {op = "create", ent = {id = d.placeholder(), type = "instance",
+					ints = {def = pd, host = wall_near(w[1], w[2]), along = w[3], sill = w[6]}}}
+		end
+		send(ops, done("spacewin"))
+	elseif cmd == "spacedoor" then
+		for _, e in ipairs(doc().of_type("definition")) do
+			if e.ints.kind == E.KIND.door and e.ints.w == 910 then
+				send({{op = "set", ent = {id = e.id, ints = {h = settings().ceiling -
+						tonumber(arg)}}}},
+						done("spacedoor " .. arg))
+			end
+		end
 	elseif cmd == "pdfcase" then
 		-- [FP_PDF_ROOM_SPLIT] (export_pdf_check, on the case and a 9 x 6 m
 		-- hall north of it) the hall's boxes on circuit 1, its lamps'
