@@ -2277,6 +2277,30 @@ function E.check_r3case(arg)
 		build_case(bs, {}, {{111, "Legs 111", {}}, {112, "Legs 112", {}}, {113, "Legs 113", {}}},
 				{{111, "L1", "L2", 0, f}, {112, "LM", "LF1", 1, f}, {113, "LM", "LF2", 1, f}}, {},
 				"r3legs")
+	elseif arg == "fix" then
+		-- (the review's, in a room x 54000..60000, z 0..4000) an outlet at
+		-- 300 to a switch at 1100 round the south-east corner (K1-K2) and on
+		-- the west wall (K3-K4); a flush cabinet (the board's size) at 1500
+		-- by the north-west corner to an outlet at 300 on the west wall
+		-- (KB-KL); an outlet on the north wall with ten runs down into the
+		-- floor's cavity to outlets on the south wall (H0-H1..H10); 20 mm
+		-- conduits, KB-KL's 32 mm (its zone round the cabinet past the corner)
+		local f = {conduit = 1, conduit_d = 20}
+		local bs = {{"K1", R.outlet, 59600, 0, 59600, 1000, 300},
+			{"K2", R.switch, 60000, 1000, 59000, 1000, 1100},
+			{"K3", R.outlet, 54000, 1000, 55000, 1000, 300},
+			{"K4", R.switch, 54000, 2200, 55000, 2200, 1100},
+			{"KB", R.cabinet, 54255, 4000, 54255, 3000, 1500, {surface = 0}},
+			{"KL", R.outlet, 54000, 3300, 55000, 3300, 300},
+			{"H0", R.outlet, 57500, 4000, 57500, 3000, 300}}
+		local cs = {{114, "Fix 114", {}}, {115, "Fix 115", {}}, {116, "Fix 116", {}}, {117, "Fix 117", {}}}
+		local rs = {{114, "K1", "K2", 0, f}, {115, "K3", "K4", 0, f},
+			{116, "KB", "KL", 0, {conduit = 1, conduit_d = 32}}}
+		for i = 1, 10 do
+			bs[#bs + 1] = {"H" .. i, R.outlet, 55000 + 300 * i, 0, 55000 + 300 * i, 1000, 300}
+			rs[#rs + 1] = {117, "H0", "H" .. i, 1, f}
+		end
+		build_case(bs, {}, cs, rs, {}, "r3fix")
 	end
 end
 

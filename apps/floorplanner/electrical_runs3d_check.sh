@@ -69,6 +69,10 @@
 # [FP_ELEC_RUNS_3D_LEGS_CROSS] In a one-slot wall three outlets in a row,
 # the middle one's two runs down into the floor, a run between the outer
 # two: just over the box and its legs, not across them. Shot legs.png.
+# (review) A box at the line's height: the outlet's leg at the outlet,
+# round a corner and on one wall; a board by a corner, the run at its
+# height round it: no piece off the walls; ten runs into one outlet: the
+# entries apart. Shots fixcorner.png, fixmany.png.
 #   apps/floorplanner/electrical_runs3d_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -404,6 +408,25 @@ event fp_runs3d probe legs
 event fp_elec cam3d 52700 450 1500 -90 5
 frames 3
 screenshot $t/legs.png
+C
+	# (a room x 54000..60000, z 0..4000 for E.check_r3case fix)
+	for w in "54000 0 60000 0" "54000 0 54000 4000" "60000 0 60000 4000" "54000 4000 60000 4000"; do
+		echo "event fp_wall $w"; echo "sync 5000"
+	done
+	cat <<C
+event fp_room 54000 0 60000 4000
+sync 5000
+event fp_runs3d case fix
+wait_log 10000 fp elec: r3fix done
+sync 5000
+frames 5
+event fp_runs3d probe fix
+event fp_elec cam3d 55200 1500 2600 -135 10
+frames 3
+screenshot $t/fixcorner.png
+event fp_elec cam3d 57500 400 2600 0 5
+frames 3
+screenshot $t/fixmany.png
 quit
 C
 } > "$t/cmds"
@@ -669,15 +692,41 @@ want("riser", P["riser"]["on"] and P["riser"]["tubes"] == P["riser"]["runs"] == 
 # [FP_ELEC_RUNS_3D_ENDS] Each tube's end at a flush wall box in its
 # mounting box (along, in from the face, up from its middle within its
 # install size), entering through a side (not the back)
-inbox = set()
-for m in re.finditer(r"fp runs3d end (\w+): (.+?) (\d): (\w+) (-?[\d.]+),(-?[\d.]+),(-?[\d.]+) of (\d+)x(\d+)x(\d+)", log):
-	a, dep, dy, w, h, dd = (float(v) for v in m.groups()[4:])
-	inbox.add((m.group(1), m.group(2), int(m.group(3))))
-	if not (abs(a) < w / 2 and 0 < dep < dd and abs(dy) < h / 2) or m.group(4) == "back":
-		bad.append("an end not in its box through a side: %s" % m.group(0))
+# (measured on the drawn line: its end point in the box, the first of its
+# points out of the box out of a side face, the side logged; through the
+# back only where the box's four sides are full)
+inbox, endat = set(), {}
+XYZ = r"(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)"
+for m in re.finditer(r"fp runs3d end (\w+): (.+?) (\d): (\w+) \S+ of (\d+)x(\d+)x(\d+) box " + XYZ + " " +
+		XYZ + " " + XYZ + ": ([^\n]*)", log):
+	tag, name, k, side = m.group(1), m.group(2), int(m.group(3)), m.group(4)
+	w, h, dd = (float(v) for v in m.groups()[4:7])
+	o, U, N = [[float(v) for v in m.groups()[7 + 3 * i:10 + 3 * i]] for i in range(3)]
+	def unit(v):
+		n = sum(c * c for c in v) ** 0.5
+		return [c / n for c in v]
+	U, N = unit(U), unit(N)
+	pts = [[float(c) for c in t.split(",")] for t in m.group(17).split()]
+	loc = [(sum((P[i] - o[i]) * U[i] for i in range(3)), sum((P[i] - o[i]) * N[i] for i in range(3)),
+			P[1] - o[1]) for P in pts]
+	def outside(q):
+		return abs(q[0]) > w / 2 + 0.01 or abs(q[2]) > h / 2 + 0.01 or not -0.01 < q[1] < dd + 0.01
+	first = next((q for q in loc if outside(q)), None)
+	got = None
+	if first and -0.5 < first[1] < dd + 0.5:
+		got = (first[0] > 0 and "right" or "left") if abs(first[0]) - w / 2 > abs(first[2]) - h / 2 else \
+				(first[2] > 0 and "top" or "bottom")
+	elif first and first[1] >= dd + 0.5:
+		got = "back"
+	endat[(tag, name, k)] = (side, loc[0], w, h)
+	if outside(loc[0]) or got != side or side == "back" and not (tag == "fix" and name.startswith("H0-")):
+		bad.append("an end not in its box through a side: %s %s %d: logged %s, drawn %s, end %s, first out %s" %
+				(tag, name, k, side, got, loc[0], first))
+	else:
+		inbox.add((tag, name, k))
 sides = {}
-for m in re.finditer(r"fp runs3d end (\w+): (.+?) (\d): (\w+) ", log):
-	sides[m.group(4)] = sides.get(m.group(4), 0) + 1
+for v in endat.values():
+	sides[v[0]] = sides.get(v[0], 0) + 1
 print("the ends' sides: %s" % sides)
 # Each run: its ends at its boxes (a wall box's in its cavity a quarter of
 # 100 mm in, or on its face r out), its bends radiused; a wall cavity
@@ -830,7 +879,8 @@ else:
 		print("the framed wall: %s" % F)
 		if max(abs(z) for z in zs) > 47.5 - 10 + 1:
 			bad.append("the framed wall: out of its core: %s" % F)
-	others = [m for m in re.findall(r"fp runs3d over \w+: (.+?): ", log) if m not in ("SP DA-SP DB", "E1-E2")]
+	others = [m for m in re.findall(r"fp runs3d over \w+: (.+?): ", log) if m not in ("SP DA-SP DB", "E1-E2",
+			"GC-GD")]
 	if others:
 		bad.append("no room on ordinary runs: %s" % sorted(set(others)))
 	L, M = sl["SP LA-SP LB"][0], sl["SP CA-SP CB"][0]
@@ -935,8 +985,8 @@ print("framing's see-through studs: %s; vfmoved %s" % (F3, studs.get("vfmoved"))
 if F3.get("sthrough", (0, 0))[0] < 1 or F3["sthrough"][1] < 1 or F3.get("sframing") != (0, 0) or \
 		F3.get("smoved") != (0, 0) or studs.get("vfmoved") != "0":
 	bad.append("see-through studs: %s, vfmoved %s" % (F3, studs.get("vfmoved")))
-newo = [m for m in re.findall(r"fp runs3d over (?:vert|pair|3d|route|gaps|depth|ends|legs): (.+?): ", log)
-		if m not in ("SP DA-SP DB", "E1-E2")]
+newo = [m for m in re.findall(r"fp runs3d over (?:vert|pair|3d|route|gaps|depth|ends|legs|fix): (.+?): ", log)
+		if m not in ("SP DA-SP DB", "E1-E2", "GC-GD")]
 if newo:
 	bad.append("no room on the new runs: %s" % sorted(set(newo)))
 # [FP_ELEC_RUNS_3D_GAPS] Along the room's north wall that hangs its full
@@ -951,6 +1001,14 @@ for name, most in (("GA-GB", 5000), ("GC-GD", 2000)):
 	print("gaps %s: %s mm, line %s" % (name, L and round(plan_len(L)), L))
 	if not L or plan_len(L) > most or name == "GC-GD" and any(abs(p[2] - 3000) > 100 for p in L):
 		bad.append("gaps %s: %s" % (name, L))
+# (the piece across the gap, 39700..40300 less the walls' half thickness,
+# in the overflow colour: no wall to install it in; the rest not)
+ga = [[float(v) for v in re.match(r"(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)-(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)$",
+		c).groups()] for c in (re.findall(
+		r"fp runs3d overat gaps: GC-GD: ([^\n]*)", log) or [""])[0].split()]
+print("gaps: no room on GC-GD %s" % ga)
+if len(ga) != 1 or not (39650 < min(ga[0][0], ga[0][3]) < 39800 and 40200 < max(ga[0][0], ga[0][3]) < 40350):
+	bad.append("gaps: GC-GD's gap not in the overflow colour alone: %s" % ga)
 # [FP_ELEC_RUNS_3D_DEPTH] In the 66 mm core the run along it at 300 and the
 # junction box's legs down and up (its vertical pieces at x 46000) in depth
 # slots their radii apart, none with no room; in the 22 mm core (one slot)
@@ -970,7 +1028,7 @@ print("depth: no room %s" % oat)
 E = [[float(v) for v in re.match(r"(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)-(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)$",
 		c).groups()] for c in oat.get("E1-E2", [])]
 if len(E) != 1 or abs((E[0][0] + E[0][3]) / 2 - 50000) > 20 or abs(E[0][0] - E[0][3]) > 2 * (20 + 5) + 2 \
-		or set(oat) - {"SP DA-SP DB", "E1-E2"}:
+		or set(oat) - {"SP DA-SP DB", "E1-E2", "GC-GD"}:
 	bad.append("depth: the 22 mm core's crossing: %s" % oat)
 # [FP_ELEC_RUNS_3D_ENDS] The middle box's run up through its top; the run
 # between the outer two past it over or under it (its 70 mm and the
@@ -997,6 +1055,34 @@ print("legs: the run past the box %s, its legs %s, least room off them %.1f" % (
 if not near or any(not (250 + 35 + 10 - 0.5 < p[1] < 250 + 35 + 50 + 10 + 100) for p in near) or gap < -0.5 \
 		or not lv:
 	bad.append("legs: the run past the box %s, its legs %s" % (Lr, lv))
+# [FP_ELEC_RUNS_3D_LEGS_CROSS] (review) A box at the line's height has no
+# leg: the outlet's leg at the outlet, round a corner (K1-K2) and on one
+# wall (K3-K4), not the other box's moved there
+fv = dict((n, vs) for n, vs in VL.get("fix", []))
+for name, x, z in (("K1-K2", 59600, 0), ("K3-K4", 54000, 1000)):
+	vs = fv.get(name, [])
+	print("fix %s: legs %s" % (name, vs))
+	if not vs or any(abs(v["x"] - x) > 150 or abs(v["z"] - z) > 150 for v in vs):
+		bad.append("fix %s: a leg not at the outlet: %s" % (name, vs))
+# [FP_ELEC_RUNS_3D_ENDS] (review) A board by a corner, the run at its
+# height round it to a lower box: in the walls (no point or leg's middle
+# off them), its end at the board through a side
+fb = re.findall(r"fp runs3d faces fix: KB-KL route 0: \d+ of \d+ in a wall, [\d.]+ from a face, far ([\d.]+)", log)
+print("fix KB-KL: far %s, its end at the board %s" % (fb, endat.get(("fix", "KB-KL", 1))))
+if not fb or float(fb[0]) > 1 or ("fix", "KB-KL", 1) not in inbox:
+	bad.append("fix KB-KL: far %s, end %s" % (fb, endat.get(("fix", "KB-KL", 1))))
+# (ten runs into one outlet: each side's entries their diameters apart,
+# the back's only beyond the sides' room (two each), apart too)
+H = [(v[0], v[1]) for (t, n, k), v in endat.items() if t == "fix" and n.startswith("H0-") and k == 1]
+by = {}
+for sd, q in H:
+	by.setdefault(sd, []).append(q)
+close = [(sd, a, b) for sd, l in by.items() for i, a in enumerate(l) for b in l[i + 1:]
+		if ((a[0] - b[0]) ** 2 + (a[2] - b[2]) ** 2) ** 0.5 < 20 - 0.5]
+print("fix H0: %d ends, by side %s, too close %s" % (len(H), dict((k, len(v)) for k, v in by.items()), close))
+if len(H) != 10 or close or len(by.get("back", [])) > 10 - 8 or \
+		any(len(by.get(sd, [])) != 2 for sd in ("top", "bottom", "left", "right")):
+	bad.append("fix H0: %s, too close %s" % (by, close))
 if bad:
 	print("\n".join(bad)); sys.exit(1)
 print("ok: the runs in 3D")
