@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~1.5 min (2026-12-08)
-# covers: apps/floorplanner/main/client_lua/export_pdf.lua apps/floorplanner/main/client_lua/pdf.lua apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/overlay.lua apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/pause.lua
+# covers: apps/floorplanner/main/client_lua/export_pdf.lua apps/floorplanner/main/client_lua/framing.lua apps/floorplanner/main/client_lua/pdf.lua apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/overlay.lua apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/pause.lua
 # [FP_PDF_EXPORT] The floor exported as a multi-page PDF, on
 # electrical_check.sh's case with its three rooms (KJ labelled J1, the
 # board B): from the pause menu in the plan view, and from the
@@ -473,6 +473,21 @@ sync 5000
 event fp_elec viewset el_one_size 1
 sync 5000
 $(pdf_export "pdf_size: A4" "pdf_fit: Normal")
+event fp_framing fixture 9200
+wait_log 5000 fp framing: fixture
+sync 5000
+event fp_elec view 11600 1500 4500 select
+frames 5
+event fp_elec viewset el_framing 1
+wait_log 5000 fp elec: viewset el_framing 1
+sync 5000
+frames 5
+event fp_framing probe pdf
+$(pdf_export)
+event fp_elec viewset el_framing 0
+wait_log 5000 fp elec: viewset el_framing 0
+sync 5000
+$(pdf_export)
 quit
 C
 } > "$t/cmds"
@@ -2014,7 +2029,7 @@ PY
 # board on any page more than with them whole
 python3 -I - "$t/f.log" <<'PY' || fail "the board runs cut in the PDF ($t/f.log)"
 import sys, re, subprocess
-log = open(sys.argv[1], errors="replace").read()
+log = open(sys.argv[1], errors="replace").read().split("fp framing: fixture ")[0]
 # (the tenth export whole, the eleventh A2 between: [FP_PDF_LIST_COLUMNS])
 whole, a2, a3s, cut = log.split("fp pdf: started, ")[-4:]
 a2 += a3s
@@ -2089,7 +2104,38 @@ print("boxes of other rooms on a page: page %s, M edge drawn, M lone and M out n
 	"Bn on pages %s only" % (mp, bn))
 print("one size a circuit: the overview's marks (page %s); room 13's run labels %s" % (ov[1], rl))
 PY
-echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the Boards section, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's, the page size and fit dialog, Normal's in-between scales, two rooms on a page, the overview page"
+# [FP_PDF_STUDS] The framing fixture (framing.lua's) at x 9200, 200 mm
+# east of the untyped wall at x 9000: with Framing on, its page outlines
+# exactly the studs and battens of its south, east and west walls (as many
+# as the plan view's framing draws on the floor), white closed paths in
+# its stream; none on the brick north wall nor on the untyped wall (on the
+# page's drawing); with Framing off, no outline on any page
+python3 -I - "$t/f.log" <<'PY' || fail "the studs in the PDF ($t/f.log)"
+import sys, re, zlib
+fx = open(sys.argv[1], errors="replace").read().split("fp framing: fixture ")[1]
+ids = dict(re.findall(r"(\w+)=(\d+)", fx.split("\n")[0]))
+on, off = fx.split("fp pdf: started, ")[1:]
+total = int(re.search(r"fp framing probe pdf: mode electrical view 2d el_framing 1, 2d true (\d+) studs", fx)[1])
+QUAD = r"-?[\d.]+ -?[\d.]+ m(?: -?[\d.]+ -?[\d.]+ l){3} h S\n"
+def stream(run, no):
+	data = open(re.search(r"fp pdf: Exported to (\S+)", run)[1], "rb").read()
+	return zlib.decompress(re.findall(rb"stream\n(.*?)\nendstream", data, re.S)[no - 1]).decode("latin-1")
+def framed(run):
+	m = re.search(r"fp pdf: page (\d+) / \d+ room Framed 1:(\d+) \w+ centre (-?\d+) -?\d+ "
+		r"draw ([\d.]+) [\d.]+ ([\d.]+) ", run)
+	return int(m[1]), int(m[2]), int(m[3]), float(m[4]), float(m[5])
+no, n, cx, d0, d2 = framed(on)
+assert cx - (d2 - d0) / 2 * n < 9000, (no, n, cx, d0, d2)
+st = dict(re.findall(r"(\d+)=(\d+)", re.search(r"fp pdf: studs page %d: ([^\n]*)" % no, on)[1]))
+assert set(st) == {ids["south"], ids["east"], ids["west"]} and sum(map(int, st.values())) == total, \
+	(st, ids, total)
+assert len(re.findall(QUAD, stream(on, no))) == total, re.findall(QUAD, stream(on, no))[:3]
+no2 = framed(off)[0]
+assert "fp pdf: studs page" not in off and not re.findall(QUAD, stream(off, no2)), no2
+print("studs: page %d at 1:%d, %d outlined (%s), none with Framing off" % (no, n, total,
+	" ".join("%s=%s" % (k, st[ids[k]]) for k in ("south", "east", "west"))))
+PY
+echo "PASS: plan and Electrical PDFs: page counts, room pages' scales and numbers, fills and strokes, the paper scale, no squeeze carried over, the marker to KJ's page and cell, KJ's label on its page alone, the tables' rows, 3D kept, a hidden existing box, room names off the lines with no areas, one marker for twin exits, markers apart, rooms at 1:20/1:25 split into parts, no text under 2 mm, the Boards section, box labels apart, the crowded ones listed off the arrowheads, the runs' control tokens, the legend's signal lines and the inserts' group letters, box heights, the tables grouped, sorted and banded, run labels inside the drawings and off the markers, arrowheads in the margin off the symbols and ticks, the crowded markers listed, else with lines, the exits to a side in a column with legs, a fallback's line ending at its arrowhead, an equipment box's code in its symbol, labels nearer their own box or run than another's, the page size and fit dialog, Normal's in-between scales, two rooms on a page, the overview page, the studs with Framing on"
 if [ -n "${KEEP_TMP:-}" ]; then
 	for f in "$t"/u/exports/*.pdf; do pdftoppm -r 60 -png "$f" "${f%.pdf}"; done 2>/dev/null
 	echo "PDFs and pages: $t/u/exports; shots: $t/elec.png $t/elec_after.png $t/dialog.png"

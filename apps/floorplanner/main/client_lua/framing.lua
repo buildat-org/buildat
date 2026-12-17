@@ -417,6 +417,7 @@ local function corners(f, m)
 	end
 	return out
 end
+E.framing_corners = corners
 
 -- **A flush box's install outline**: a wall box's {a0, a1 along, c0, c1
 -- across, y0, y1} in its wall's framing (wl), a ceiling box's {x0, z0,
@@ -524,8 +525,9 @@ end
 -- View panel's Framing on: each stud's footprint filled (the verticals
 -- only), the joists outlined, Electrical's flush boxes' install outlines;
 -- made again when the plan, the floor or the cut change. In an exported
--- picture too (E.picturing, agent.lua: the scene drawn).
--- simplified: not in a PDF (export_pdf.lua's pages are drawn of its own lists)
+-- picture too (E.picturing, agent.lua: the scene drawn). Not in a plan
+-- PDF; an Electrical PDF's pages with Framing on outline the studs alone
+-- (export_pdf.lua's draw_architecture, [FP_PDF_STUDS])
 local fills = scene:CreateChild("Framing2D")
 local lines = scene:CreateChild("Framing2DLines")
 local key2d

@@ -704,6 +704,38 @@ local function draw_architecture(c, pg)
 			poly(cp.pts, cp.object and whiter(whiter(col, ao), OBJ_FILL) or col)
 		end
 	end
+	-- [FP_PDF_STUDS] Electrical's with its View panel's Framing on (as the
+	-- plan view: framing.lua's E.framing_2d): the studs and battens
+	-- Structure lays out outlined thin in white over the walls' cut faces,
+	-- under their edges; none off the page; no seg(): the labels may sit
+	-- over them. Logged: each wall's count
+	if job.elec_mode and E.settings().el_framing == 1 then
+		local ws = {}
+		c.stroke_rgb({1, 1, 1}, 0.1)
+		for id, wl in pairs(E.framing(S.layout).walls) do
+			for _, m in ipairs(wl.members) do
+				if m.k == "stud" or m.k == "batten" then
+					local t, x0, y0, x1, y1 = {}, math.huge, math.huge, -math.huge, -math.huge
+					for i, p in ipairs(E.framing_corners(wl.f, m)) do
+						local x, y = px(pg, p[1], p[2])
+						t[i] = P.n(x) .. " " .. P.n(y) .. (i == 1 and " m" or " l")
+						x0, y0, x1, y1 = math.min(x0, x), math.min(y0, y), math.max(x1, x),
+								math.max(y1, y)
+					end
+					if x1 >= pg.d[1] and x0 <= pg.d[3] and y1 >= pg.d[2] and y0 <= pg.d[4] then
+						c.put(table.concat(t, " ") .. " h S\n")
+						ws[id] = (ws[id] or 0) + 1
+					end
+				end
+			end
+		end
+		local l = {}
+		for id, n in pairs(ws) do
+			l[#l + 1] = id .. "=" .. n
+		end
+		table.sort(l)
+		log:info(string.format("fp pdf: studs page %d: %s", pg.no, table.concat(l, " ")))
+	end
 	-- (the dashes as a picture's, at the paper's pixel: overlay.lua; an
 	-- object's outline thin and light grey; in Electrical a door's or
 	-- window's symbol the other looks' grey, not the technical look's blue:
