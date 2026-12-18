@@ -632,7 +632,8 @@ send('tap Button "shell more"', "frames 5")
 ml = wait_log(r"fp shell: the \.\.\. menu: ([^\n]*)", 10, p)[1]
 send("frames 5", "screenshot %s/more.png" % out)
 print("the ... menu:", ml)
-check(ml == "Details, Filter, Electrical, Layouts, Tools, Menu", "the ... menu's sheets")
+check(ml == "Details, Filter, Electrical, Layouts, Tools, Menu, Copy, Look: flat, Next user's view (greyed)",
+      "the ... menu's sheets and [FP_MORE_MENU] actions, viewing's: no edits")
 send('tap Button "shell more"', "frames 5")
 
 # The corner: a selection without a sheet: the bar; Details up: Properties
