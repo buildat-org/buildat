@@ -75,7 +75,7 @@ if [ "${1:-}" = web ]; then
 	["wheel", 500, 400, -100], ["frames", 3],
 	["event", "kit_cam_where 3d after"], ["sync", 5000],
 	["key", "F3"], ["waitlog", "kit editor: the view is Walk", 10], ["frames", 3],
-	["key", "v"], ["waitlog", "kit editor: in hand", 10], ["frames", 3],
+	["key", "n"], ["waitlog", "kit editor: in hand", 10], ["frames", 3],
 	["mouse", 500, 400], ["frames", 2],
 	$(for _ in $(seq 10); do printf '["wheel", 500, 400, 10], ["frames", 1], '; done)
 	["sync", 5000], ["frames", 3]
