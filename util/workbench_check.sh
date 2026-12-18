@@ -1463,14 +1463,15 @@ wait_log 10000 kit editor: state: 3 entities, 3 to undo
 keypress F6
 wait_log 10000 kit editor: edit mode off
 frames 5
-finger_down 1 700 615
+# ([KIT_UI_INPUT_GATE] above the hotbar: a tap on it is the hotbar's)
+finger_down 1 740 598
 wait_log 5000 kit: points at dig 2,0,3, place 2,1,3
 frames 3
 screenshot @T@/t_dig.png
 finger_up 1
 wait_log 5000 kit: points at nothing
 delay 5000
-finger_down 1 700 615
+finger_down 1 740 598
 wait_log 5000 kit: points at dig 2,0,4, place 2,0,3
 wait_log_any 3000 kit: refused: Nothing in hand to place
 finger_up 1
