@@ -1577,6 +1577,8 @@ struct CApp: public App, public magic::Application
 		bool input = m_input_type != 0;
 		m_input_age_ms = input ? (int)(SDL_GetTicks() - m_sdl_ticks) : -1;
 #ifdef __EMSCRIPTEN__
+		const int64_t turn_us = now - m_turn_us;
+		m_turn_us = now;
 		// The page's own: its text field's typing, the Back button, a
 		// drive's frames and finds (util/web_drive.js); and whether the
 		// user is away ([WEB_IDLE_FPS])
@@ -1606,10 +1608,13 @@ struct CApp: public App, public magic::Application
 		if(!m_idle_on){
 #ifdef __EMSCRIPTEN__
 			// Away, an app not idling draws at web_idle_fps; input (above)
-			// at once, on the next animation frame
+			// at once, on the next animation frame. The frame is the turn
+			// nearest its time, half a turn early at most: on the first
+			// turn after it, 60 on 60 Hz callbacks lost every one that came
+			// a little early, about 40 a second (drive_waits_check.sh)
 			const int rate = m_options.graphics.web_idle_fps;
-			return !m_web_idle || now >= m_due_us || now - m_last_frame_us >=
-					1000000 / (rate > 0 ? rate : 5);
+			return !m_web_idle || now >= m_due_us || now - m_last_frame_us +
+					turn_us / 2 >= 1000000 / (rate > 0 ? rate : 5);
 #else
 			return true;
 #endif
@@ -1749,6 +1754,7 @@ struct CApp: public App, public magic::Application
 	// waited for it.
 	bool m_web_idle = false;
 	bool m_web_stopped = false;
+	int64_t m_turn_us = 0;
 	static void web_hidden_turn(void *a)
 	{
 		CApp *self = static_cast<CApp*>(a);
