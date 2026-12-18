@@ -285,8 +285,7 @@ magic.SubscribeToEvent("KeyDown", function(_, data)
 		return
 	end
 	-- (not while typing; a clicked button stays the focus)
-	local f = magic.ui.focusElement
-	if R.on and not MK.w and not (f ~= nil and f:GetTypeName() == "LineEdit") and
+	if R.on and not MK.w and not M.keys_ui(data:GetInt("Key")) and
 			not (E.menu and E.menu.held()) and M.key and
 			M.key("mark", data:GetInt("Key")) and
 			not M.world_key(data:GetInt("Key")) then -- the game's key wins

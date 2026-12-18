@@ -218,7 +218,10 @@ local function draw_hud()
 	z = 0
 	hud:SetFixedSize(r.width, r.height)
 	if x0 then
-		box(hud, x0 - 4, y0 - 4, n * u + 4, u + 4, magic.Color(0, 0, 0, 0.45))
+		-- ([KIT_UI_INPUT_GATE] enabled: a click on the hotbar is the UI's,
+		-- kit.over_ui)
+		box(hud, x0 - 4, y0 - 4, n * u + 4, u + 4,
+				magic.Color(0, 0, 0, 0.45)).enabled = true
 		for i = 1, n do
 			local x = x0 + (i - 1) * u
 			if i == S.held then
@@ -581,15 +584,6 @@ magic.SubscribeToEvent("TouchBegin", function(_, data)
 		press(data:GetInt("X"), data:GetInt("Y"), false)
 	end
 end)
-
--- The controls leave the hotbar and the screen alone
-local ui_at = M.ui_at
-function M.ui_at(x, y)
-	if W or hotbar_at(x, y) then
-		return true
-	end
-	return ui_at ~= nil and ui_at(x, y)
-end
 
 magic.SubscribeToEvent("Update", function()
 	if W and (not playing() or not M.slots_own()) then

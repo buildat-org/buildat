@@ -3047,6 +3047,35 @@ function M.define(dst, util)
 			),
 			GetScale = util.self_function(
 					"GetScale", {"number"}, {"UI"}),
+			-- [KIT_UI_INPUT_GATE] What a click at window pixel (x, y)
+			-- would go to, by its top: the root's (a modal popup's first)
+			-- child holding the enabled element Urho3D finds there -- a
+			-- window, a dialog, a menu, a HUD's button -- wrapped as what
+			-- it is; nil: none, the click is the view's. Not enabled (a
+			-- UIElement's, a Text's, a BorderImage's default) is not hit.
+			-- The top alone: no more of the tree than the root's
+			-- GetChild hands out already
+			GetTopElementAt = util.wrap_function({"__safe"},
+					{"UI", "number", "number"},
+				function(self, x, y)
+					local sc = self:GetScale()
+					local e = self:GetElementAt(math.floor(x / sc),
+							math.floor(y / sc))
+					for _ = 1, 64 do
+						local p = e and e:GetParent()
+						if p == nil or p:GetParent() == nil then
+							break
+						end
+						e = p
+					end
+					if e == nil then
+						return nil
+					end
+					local tn = e:GetTypeName()
+					local class = dst[tn]
+					return util.wrap_instance(class and getmetatable(class) and
+							getmetatable(class).wrap and tn or "UIElement", e)
+				end),
 			-- **Putting text on the clipboard, and never taking it off**
 			-- ([LAUNCH_CONSOLE]: the document copies out, and a seed or
 			-- an address pastes in). Writing is the user's own action --

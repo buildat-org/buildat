@@ -2,11 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1.5 min (2026-11-02)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/api.h builtin/kit/types/action.lua builtin/kit/client_lua/** apps/workbench/main/client_lua/init.lua
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/api.h builtin/kit/types/action.lua builtin/kit/client_lua/** apps/workbench/main/client_lua/init.lua client/core/urho3d/safe_classes.lua
 # [KIT_INPUT_ACTIONS] Kit's keys as named actions on Workbench. kitboss's
 # key store has the shared name move.forward bound to I before the start:
 #   1. play: W walks nowhere, I walks forward;
 #   2. the editor's 3D view: I flies the camera forward;
+#   2b. [KIT_UI_INPUT_GATE] a window in none of Kit's lists (event
+#      kit_test_window, with a field): in the 3D view and in Walk a right
+#      drag and the wheel on it, and a right drag from it off it, move
+#      neither camera; a right drag from the view over it orbits the 3D
+#      view and turns Walk's, the wheel on the view zooms; in Walk, I typed
+#      in the window's field walks nowhere, and with the window gone walks;
 #   3. a kit/action "fire" (key R, 3) linked pressed -> a kit/counter's
 #      count (4) and held -> another's (6); a kit/sign (5) "Press
 #      [{key:use}] to use, [{key:fire}] to fire, [{key:forward}] to walk,
@@ -32,7 +38,8 @@
 #      the touch bar; pressed, the counter counts again; the sign shows him
 #      "[Tap] ... [Fire] ... [the stick] ... Jump ... [use]" (on a touchscreen: a
 #      tap, the on-screen controls' labels).
-# Screenshots kept with KEEP_TMP=1: $t/keys.png (the pause menu's
+# Screenshots kept with KEEP_TMP=1: $t/gate.png (the test window over the
+# 3D view), $t/keys.png (the pause menu's
 # Settings, Key bindings), $t/sign.png, $t/touch.png; look at them.
 #   util/kit_input_actions_check.sh
 set -u
@@ -85,6 +92,55 @@ want() # <log> <text>...
 mkdir -p "$t/cu_kitboss"
 printf 'shared\tmove.forward\tI\n' > "$t/cu_kitboss/keys.txt"
 
+# [KIT_UI_INPUT_GATE] The test window (pixels: x y w h), a point in it and
+# one on the view below it
+GW="380 120 300 200" GIN="530 230" GVIEW="530 420"
+gate_drags() # <tag>: kit_cam_where <tag>_a before, _b after the window's, _c after the view's drag, _d its wheel
+{
+	cat <<EOF
+mouse_pos $GIN
+frames 3
+event kit_cam_where $1_a
+mouse_down right
+frames 2
+mouse_pos 560 250
+frames 2
+mouse_pos 600 280
+frames 2
+mouse_up right
+frames 2
+mouse_wheel 3
+frames 5
+mouse_pos $GIN
+frames 2
+mouse_down right
+frames 2
+mouse_pos 700 400
+frames 2
+mouse_pos 850 560
+frames 2
+mouse_up right
+frames 5
+event kit_cam_where $1_b
+mouse_pos $GVIEW
+frames 2
+mouse_down right
+frames 2
+mouse_pos 530 330
+frames 2
+mouse_pos $GIN
+frames 2
+mouse_up right
+frames 5
+event kit_cam_where $1_c
+mouse_pos $GVIEW
+frames 2
+mouse_wheel 3
+frames 5
+event kit_cam_where $1_d
+EOF
+}
+
 n=0
 edit() # <op json>: an edit and its answer
 {
@@ -130,6 +186,35 @@ keypress M
 wait_log 5000 workbench: the mute key: sound
 keypress M
 wait_log 5000 workbench: the mute key: sound
+EOF
+	printf 'event kit_test_window %s\nwait_log_any 5000 kit: the test window up\nframes 3\nscreenshot @T@/gate.png\n' "$GW"
+	# [KIT_UI_INPUT_GATE] the 3D view, then Walk: right drags and the wheel
+	# over a window in none of Kit's lists, a drag from it off it, then one
+	# from the view over it
+	gate_drags 3d
+	printf 'keypress F3\nwait_log 5000 kit editor: the view is Walk\nframes 10\n'
+	gate_drags walk
+	cat <<EOF
+mouse_pos $GIN
+frames 2
+click LineEdit "kit test field"
+frames 2
+event kit_body
+keydown I
+delay 600
+keyup I
+frames 10
+event kit_body
+event kit_test_window
+wait_log_any 5000 kit: the test window down
+keydown I
+delay 600
+keyup I
+frames 10
+event kit_body
+keypress F2
+wait_log 5000 kit editor: the view is 3D
+frames 5
 EOF
 	edit '{"op": "place", "type": "kit/action", "pos": [2, 1, 4]}'
 	edit '{"op": "place", "type": "kit/counter", "pos": [3, 1, 4]}'
@@ -249,6 +334,28 @@ awk -v a="$ax" -v b="$az" -v c="$bx" -v d="$bz" \
 	'BEGIN { exit !((c - a) ^ 2 + (d - b) ^ 2 > 1) }' ||
 	fail "I did not fly the editor's camera: $ax $az -> $bx $bz"
 echo "ok: the editor: I flies the 3D camera"
+# [KIT_UI_INPUT_GATE] The window's drags and wheel moved nothing; the view's did
+v3d() { echo "$(cam "$1") $(grep -aoP "the 3D view's yaw \K[-0-9.]+, pitch [-0-9.]+(?= \($1\))" "$c" | sed "s/, pitch / /")"; }
+walkdir() { grep -aoP "the walk camera at [-0-9. ]+ looking \K[-0-9. ]+(?= \($1\))" "$c"; }
+same() # <a> <b>: the same numbers, 3 or more
+{
+	awk -v a="$1" -v b="$2" 'BEGIN { n = split(a, x, " "); m = split(b, y, " ")
+		if (n < 3 || n != m) exit 1
+		for (i = 1; i <= n; i++) if ((x[i] - y[i]) ^ 2 > 1e-4) exit 1 }'
+}
+for k in a b c d; do
+	eval "d3$k=\$(v3d 3d_$k) dw$k=\$(walkdir walk_$k)"
+done
+same "$d3a" "$d3b" || fail "the 3D view moved by a right drag or the wheel on a window, or a drag off it: $d3a -> $d3b ($c)"
+same "$dwa" "$dwb" || fail "the walk view turned by a right drag on a window, or one off it: $dwa -> $dwb ($c)"
+! same "$d3b" "$d3c" || fail "a right drag on the 3D view did not orbit it: $d3b ($c)"
+! same "$d3c" "$d3d" || fail "the wheel on the 3D view did not zoom it: $d3c ($c)"
+! same "$dwb" "$dwc" || fail "a right drag on the walk view did not turn it: $dwb ($c)"
+echo "ok: a window in none of Kit's lists: a right drag and the wheel on it, and a drag off it, move neither the 3D nor the walk view; one from the view over it does"
+body() { grep -aoP 'kit: body at \K[-0-9.]+,[-0-9.]+,[-0-9.]+' "$c" | sed -n "$1p" | tr , ' '; }
+same "$(body 4)" "$(body 5)" || fail "I typed in a field walked: $(body 4) -> $(body 5) ($c)"
+! same "$(body 5)" "$(body 6)" || fail "I did not walk in the walk view once the field was gone: $(body 5) ($c)"
+echo "ok: the walk view: I typed in the window's field walks nowhere; with no field, walks"
 # 3. The action's signal, the sign, the store
 want "$s" "Action fire pressed by kitboss" "Action fire released by kitboss" \
 	"Action fire pressed by kitbob"
@@ -298,7 +405,7 @@ echo "ok: the sign shows kitboss's keys, {key:jump} J after the rebind, {key:ite
 # 4. The touch bar
 want "$t/kitbob.log" "kit: the touch bar: Jump, Menu; the world's: Fire"
 echo "ok: a touch client: the Fire button, pressed, reached the counter"
-for p in keys sign touch; do
+for p in gate keys sign touch; do
 	[ -s "$t/$p.png" ] || fail "no screenshot $t/$p.png"
 done
-echo "PASS: Kit's input actions: a rebound key walks and flies the editor; an action's signal linked; {key:use} in a sign; a touch button; Workbench's mute key; screenshots $t/keys.png $t/sign.png $t/touch.png"
+echo "PASS: Kit's input actions: a rebound key walks and flies the editor; a window's drags, wheel and field leave the views and the walk alone; an action's signal linked; {key:use} in a sign; a touch button; Workbench's mute key; screenshots $t/gate.png $t/keys.png $t/sign.png $t/touch.png"

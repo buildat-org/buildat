@@ -3722,8 +3722,7 @@ do
 end
 
 -- ---- [KIT_INVENTORY_PLAY] [KIT_HUD] The slots, the hotbar, the health
--- bar, the inventory screen and chests: inventory.lua (after ui.lua: its
--- ui_at over the UI components')
+-- bar, the inventory screen and chests: inventory.lua (after ui.lua)
 do
 	local ok, err, install = buildat.run_script_file("kit/inventory.lua")
 	assert(ok and type(install) == "function", "kit: inventory.lua: " ..
