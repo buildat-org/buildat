@@ -4,6 +4,9 @@
 local log = buildat.Logger("__client/packet")
 
 local packet_subs = {}
+-- [CLIENT_IDLE_FRAMES] sub_packet's frame_s by name, and when the frame
+-- last asked for such a packet is (get_time_us())
+local packet_gap, packet_frame = {}, {}
 -- A packet that came before anything subscribed to it, {name, data, time},
 -- in order of arrival, kept for HELD_US: an app's setup packet races the
 -- engine loader's run_script of the script that subscribes to it, the two
@@ -38,6 +41,7 @@ function __buildat_handle_packet(name, data)
 		log:info("Notice from the server: " .. data)
 		require("buildat/extension/ui_utils").safe.show_notice(data, nil,
 				"warn")
+		__buildat_redraw()
 		return
 	end
 	local cb = packet_subs[name]
@@ -54,6 +58,19 @@ function __buildat_handle_packet(name, data)
 	end
 	if cb then
 		local t0 = buildat.get_time_us()
+		-- [CLIENT_IDLE_FRAMES] **A packet with a handler is a frame**: it
+		-- may change what is shown; one subscribed with frame_s, at most
+		-- one such frame in that time (a frame already asked for that is
+		-- still to come shows it too)
+		local gap = packet_gap[name]
+		local last = packet_frame[name]
+		if not gap or not last or t0 >= last + gap then
+			packet_frame[name] = t0
+			__buildat_redraw()
+		elseif last < t0 then
+			packet_frame[name] = last + gap
+			__buildat_redraw(last + gap)
+		end
 		cb(data)
 		local us = buildat.get_time_us() - t0
 		local acc = buildat.packet_us
@@ -71,6 +88,7 @@ local serverless_sent = nil
 
 function __buildat_reset_packet_subs()
 	packet_subs = {}
+	packet_gap, packet_frame = {}, {}
 	held = {}
 	held_bytes = 0
 	serverless_sent = nil
@@ -87,6 +105,7 @@ function __buildat_deliver_held_packets()
 		if cb then
 			table.remove(held, i)
 			held_bytes = held_bytes - #data
+			__buildat_redraw()
 			local ok, err = pcall(cb, data)
 			if not ok then
 				log:error("held packet "..name..": "..tostring(err))
@@ -97,8 +116,11 @@ function __buildat_deliver_held_packets()
 	end
 end
 
-function buildat.sub_packet(name, cb)
+-- frame_s: the least time between the frames the packet brings, for one
+-- that comes often and draws a little (others' cursors); nil: each its own
+function buildat.sub_packet(name, cb, frame_s)
 	packet_subs[name] = cb
+	packet_gap[name] = tonumber(frame_s) and frame_s * 1e6 or nil
 end
 buildat.safe.sub_packet = buildat.sub_packet
 

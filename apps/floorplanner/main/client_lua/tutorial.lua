@@ -452,9 +452,11 @@ return function(doc)
 		T.go(1)
 	end
 
-	-- The checks, a few times a second
-	local since = 0
-	magic.SubscribeToEvent("Update", function(_, data)
+	-- The checks, at most four times a second, by the clock: what they
+	-- look at changes on input or a packet, which bring frames, and a
+	-- frame too soon asks for one when it is time ([CLIENT_IDLE_FRAMES])
+	local last = 0
+	magic.SubscribeToEvent("Update", function()
 		if step < 1 or step > #STEPS then
 			return
 		end
@@ -462,11 +464,12 @@ return function(doc)
 		if win then
 			win.visible = not doc.ui_hidden
 		end
-		since = since + data:GetFloat("TimeStep")
-		if since < 0.25 then
+		local now = buildat.get_time_us()
+		if now - last < 250000 then
+			buildat.redraw(last + 250000)
 			return
 		end
-		since = 0
+		last = now
 		if not win then
 			T.go(step)
 		end

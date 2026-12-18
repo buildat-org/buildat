@@ -355,6 +355,8 @@ magic.SubscribeToEvent("Update", function()
 	if not j then
 		return
 	end
+	-- (a frame each until it is taken, [CLIENT_IDLE_FRAMES])
+	buildat.redraw()
 	j.frames = j.frames + 1
 	if not j.drawn then
 		if j.frames < j.min_frames or buildat.get_time_us() - j.t < j.min_us then
@@ -391,6 +393,8 @@ function E.camera_ui(labels, n)
 end
 
 buildat.sub_packet("fp:agent", function(data)
+	-- (a few frames after, [CLIENT_IDLE_FRAMES])
+	if E.doc then E.doc.woke = true end
 	local q = network.parse_json(data)
 	if type(q) ~= "table" or not tonumber(q.key) then
 		return
@@ -414,6 +418,8 @@ end)
 
 -- A user's own agent pointing their plan view at something
 buildat.sub_packet("fp:show", function(data)
+	-- (a few frames after, [CLIENT_IDLE_FRAMES])
+	if E.doc then E.doc.woke = true end
 	local q = network.parse_json(data)
 	local d = doc()
 	if type(q) ~= "table" or not d then

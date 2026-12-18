@@ -1903,6 +1903,12 @@ function M.probes_tick()
 	local row = rows[math.floor(p.i / 6) + 1]
 	local face = p.i % 6
 	p.i = p.i + 1
+	-- (the faces left of a round after a change: editor.lua's M.want_frames)
+	M.probe_round = (M.probe_round or 0) - 1
+	if M.probe_round == 0 then
+		log:info(string.format("fp probes: a round after a change, %d faces in %.0f ms",
+				#rows * 6, (buildat.get_time_us() - M.probe_round_t) / 1000))
+	end
 	local at = M.probe_pos[row]
 	p.node.position = magic.Vector3(W(at.x), W(at.y), W(at.z))
 	p.node.rotation = magic.Quaternion(PROBE_FACES[face + 1][1],

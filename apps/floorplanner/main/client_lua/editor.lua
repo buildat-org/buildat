@@ -9278,15 +9278,18 @@ load("agent.lua")(E)
 load("export_pdf.lua")(E)
 load("objgroup.lua")(E)
 
--- This user's presence, for the others, every PRESENCE_SECONDS
+-- This user's presence, for the others, every PRESENCE_SECONDS by the
+-- clock: a frame's TimeStep after a still stretch is not the time it was
+-- ([CLIENT_IDLE_FRAMES]; what changes it is input, whose frames go on
+-- for longer than that)
 local PRESENCE_SECONDS = 0.1
 local presence_timer = 0
-local function send_presence(dt)
-	presence_timer = presence_timer + dt
-	if presence_timer < PRESENCE_SECONDS then
+local function send_presence()
+	local now = buildat.get_time_us()
+	if now - presence_timer < PRESENCE_SECONDS * 1e6 then
 		return
 	end
-	presence_timer = 0
+	presence_timer = now
 	local cx, cz = cursor_floor()
 	local sel = {}
 	for id in pairs(S.sel) do
@@ -9743,6 +9746,85 @@ function M.leave_viewport()
 	refresh_panels()
 end
 
+-- [CLIENT_IDLE_FRAMES] **The frames wanted with no input or packet**: the
+-- client draws only when asked while a plan is open (init.lua's
+-- buildat.idle). had: work this frame began with. Input brings frames of
+-- its own (half a second of them), a packet one (init.lua's sub_packet).
+M.MOVE_ACTIONS = {"forward", "back", "left", "right", "up", "down",
+	"turn_view_left", "turn_view_right", "tilt_up", "tilt_down"}
+function M.want_frames(had)
+	local now = buildat.get_time_us()
+	local redraw = buildat.redraw
+	-- Work for the next frame: a rebuild, the panels (not while typing,
+	-- whose end is input), the time-lapse, a key held (the camera moves);
+	-- a check's probes
+	local busy = had or S.dirty or (S.panels_stale or S.props_stale) and
+			not doc.typing() or M.probe_what or M.refdump or M.sun().lapse > 0
+	for _, a in ipairs(M.MOVE_ACTIONS) do
+		busy = busy or keys.down(a)
+	end
+	if S.image_pick or S.model_pick then
+		redraw(now + 100000)
+	end
+	M.notices.want()
+	if M.sh.want then
+		redraw(M.sh.want_until)
+	end
+	local pbr = M.pbr_now()
+	if pbr then
+		-- The lighting a move defers ([FP_MOVE_FAST])
+		if M.sky and M.move_t and now - M.move_t < M.MOVE_LIGHT_WAIT * 1e6 then
+			redraw(M.move_t + M.MOVE_LIGHT_WAIT * 1e6 + 1000)
+		end
+		local c = M.sky and M.sky:due_at()
+		if c then
+			redraw(c)
+		end
+		-- (real time's sun steps a tenth of a minute every 6 s: the floor's
+		-- frame takes each, at most 5 s late, the same step)
+		-- **The rooms' probes**, one face a frame (rebuild.lua's
+		-- M.probes_tick): until each row has its six faces, and a whole
+		-- round of them after a change -- an edit, a lamp, another's edit
+		-- (all S.dirty), the sun (by the minute: real time's)
+		local round = false
+		if M.cube_mode == 1 then
+			local rows = 0
+			for row in pairs(M.probe_pos or {}) do
+				rows = rows + 1
+				busy = busy or not M.probe_ready[row]
+			end
+			local sun = (S.daylight_key or ""):gsub("^(%S+ %-?%d+)%.%d", "%1")
+			if busy or sun ~= M.probe_sun then
+				M.probe_sun, M.probe_round, M.probe_round_t = sun, rows * 6, now
+			end
+			round = (M.probe_round or 0) > 0
+			if round then
+				redraw()
+			end
+		end
+		-- **The eye adapts** (FpFrame.glsl's white, the auto exposure)
+		-- after the view or the scene changed: ten frames a second, each
+		-- stepping the time waited, until 1 % of the step is left
+		local sig = string.format("%s %.3f %.3f %.3f %.2f %.2f", S.view, S.pos.x,
+				S.pos.y, S.pos.z, S.yaw, S.pitch)
+		if busy or round or sig ~= M.adapt_sig then
+			M.adapt_sig, M.adapt_t = sig, now
+		end
+		if now - (M.adapt_t or 0) < math.log(100) / M.daylight.ADAPT_RATE * 1e6 then
+			redraw(now + 100000)
+		end
+	end
+	-- A few frames after work or a packet: what is placed on the frame
+	-- after (panel.scale, a new toast, the shell's windows' two steps)
+	if busy or doc.woke then
+		doc.woke, M.settle = nil, 3
+	end
+	if busy or (M.settle or 0) > 0 then
+		M.settle = (M.settle or 0) - 1
+		redraw()
+	end
+end
+
 function M.update(dt)
 	E.frame = (E.frame or 0) + 1
 	panel.flush()
@@ -9762,6 +9844,9 @@ function M.update(dt)
 	if S.suspended then
 		return
 	end
+	local had = S.dirty and not S.preview_dirty or (S.panels_stale or S.props_stale) and
+			not doc.typing()
+	S.preview_dirty = nil
 	-- [FP_TOUCH_MENU_LABEL] The touch bar's Cancel: Menu where a press opens
 	-- the menu (a sheet, a tool, a drag... change without a rebuild)
 	local esc = M.escape_pauses() and "Menu" or "Cancel"
@@ -9888,7 +9973,7 @@ function M.update(dt)
 		M.alone_camera()
 	end
 	place_cameras()
-	send_presence(dt)
+	send_presence()
 	stream_drag(dt)
 	if S.dirty and S.drag and S.drag.light then
 		M.rebuild_light()
@@ -9992,6 +10077,7 @@ function M.update(dt)
 	if E.camera then
 		E.camera_ui(label_nodes, label_i)
 	end
+	M.want_frames(had)
 end
 
 function M.start(d)
@@ -10045,7 +10131,11 @@ function M.start(d)
 			M.open_pause()
 		end
 	end
-	doc.others_changed = function()
+	-- (preview: another's drag, built on its own frame with none after it,
+	-- S.preview_dirty; simplified: a dirty of this user's own after it in
+	-- the same frame settles in the input's frames, [CLIENT_IDLE_FRAMES])
+	doc.others_changed = function(preview)
+		S.preview_dirty = preview and (S.preview_dirty or not S.dirty)
 		S.dirty = true
 		-- (the overlay's 3D crosses made again: their previews moved nodes)
 		M.others_gen = (M.others_gen or 0) + 1

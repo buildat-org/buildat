@@ -1019,6 +1019,9 @@ local http_polling = false
 local function http_start(url, cb, body)
 	local id = __buildat_http_get(url, body)
 	http_pending[id] = cb
+	-- (a frame to start the polling in, when started between frames by a
+	-- packet's handler, [CLIENT_IDLE_FRAMES])
+	__buildat_redraw()
 	if not http_polling then
 		http_polling = true
 		magic.SubscribeToEvent("Update", function()
@@ -1039,6 +1042,11 @@ local function http_start(url, cb, body)
 				else
 					f[1](nil, f[3], f[4])
 				end
+			end
+			-- Read back on frames: they go on while one is out, and the
+			-- answer's callback has its frame ([CLIENT_IDLE_FRAMES])
+			if next(http_pending) or #finished > 0 then
+				__buildat_redraw()
 			end
 		end)
 	end

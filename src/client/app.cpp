@@ -1380,7 +1380,7 @@ struct CApp: public App, public magic::Application
 
 	int run()
 	{
-		int r = magic::Application::Run();
+		int r = run_loop();
 		// Before the Lua state's close, which is the Context's
 		lua_bindings::voice_close("the client stops");
 		lua_bindings::release_held_refs(true);
@@ -1463,56 +1463,305 @@ struct CApp: public App, public magic::Application
 		return "";
 	}
 
-#ifdef __EMSCRIPTEN__
-	// **A web client left alone draws at web_idle_fps** ([WEB_IDLE_FPS]):
-	// while the page is hidden or unfocused, or has had no input for a
-	// minute. The frame is the browser's animation callback there, and
-	// Urho3D's own limits (max_fps, the unfocused rate) are skipped under
-	// __EMSCRIPTEN__, so the callback's timing is what changes. The page's
-	// input listener (index.html) calls buildatWake, which puts the full
-	// rate back on that input rather than on the next slow frame.
-	bool m_web_idle = false;
-	int m_web_idle_ms = 0;
-	void web_idle_step()
+	// **Frames only when one is wanted** ([CLIENT_IDLE_FRAMES]). An app that
+	// calls buildat.idle(true) gets a frame -- every Update handler and the
+	// drawing -- when it asked for one with buildat.redraw(t), on input and
+	// for INPUT_GRACE_US after it (the frame-after chains, a flick's glide),
+	// while a mouse button or a finger is down, at a focused field's cursor
+	// blink, while a drive has a step to take, while the mesh pool has work,
+	// and at least every m_idle_floor_us (BUILDAT_IDLE_FLOOR_MS, 5000),
+	// which bounds a missed redraw(). Between frames each turn of the loop
+	// only reads the network and runs its packets' handlers (tick()). An app
+	// that never calls it draws every turn, as before.
+	static constexpr int64_t INPUT_GRACE_US = 500000;
+	bool m_idle_on = false;
+	// The earliest frame asked for, and whether that was for a time ahead
+	// (a timer, the floor, the blink) rather than now
+	int64_t m_due_us = 0;
+	bool m_due_timed = false;
+	int64_t m_input_us = 0;
+	int64_t m_last_frame_us = 0;
+	// Turns without a frame since the last one
+	bool m_skipped = false;
+	int64_t m_idle_floor_us = 5000000;
+
+	void redraw(int64_t t)
 	{
-		const int rate = m_options.graphics.web_idle_fps;
-		const int st = EM_ASM_INT({
-			var idle = !(document.visibilityState === 'visible' &&
-					document.hasFocus()) ||
-					Date.now() - (Module['buildatInputAt'] || 0) > 60000;
-			return (idle ? 1 : 0) | (Module['buildatWake'] ? 0 : 2);
-		});
-		const bool idle = st & 1;
-		// **Catching up**: idle with a backlog ([WEB_LINK_BEHIND]). At 5
-		// frames a second the page handles a few packets a frame, and a
-		// world streaming in to a player who waited without touching
-		// anything came in minutes late. A timer at 60 a second, not the
-		// animation callback, which a hidden page does not get at all.
-		const bool catching_up = idle &&
-				m_state && m_state->get_backlog_bytes() > 0;
-		const int ms = catching_up ? 16 : 1000 / (rate > 0 ? rate : 5);
-		// The page's input woke it: the rate is full again, whatever this
-		// side last set, and an unfocused page goes back to slow from there
-		if(m_web_idle && (st & 2))
-			m_web_idle = false;
-		if(idle == m_web_idle && (!idle || ms == m_web_idle_ms))
-			return;
-		m_web_idle = idle;
-		m_web_idle_ms = ms;
-		if(idle){
-			emscripten_set_main_loop_timing(EM_TIMING_SETTIMEOUT, ms);
-			EM_ASM({
-				Module['buildatWake'] = function(){
-					Module['buildatWake'] = null;
-					_emscripten_set_main_loop_timing(1, 1); // EM_TIMING_RAF
-				};
-			});
-		} else {
-			emscripten_set_main_loop_timing(EM_TIMING_RAF, 1);
-			EM_ASM({ Module['buildatWake'] = null; });
+		if(t < m_due_us){
+			m_due_us = t;
+			m_due_timed = t > get_timeofday_us();
 		}
-		log_v(MODULE, "web: %s", !idle ? "full rate" : catching_up ?
-				"idle, catching up" : cs("idle, "+itos(rate)+" frames a second"));
+	}
+
+	void set_idle(bool on)
+	{
+		if(on == m_idle_on)
+			return;
+		m_idle_on = on;
+		redraw(0);
+		log_v(MODULE, "idle frames %s", on ? "on" : "off");
+	}
+
+	// A drive's next step wants a frame, unless all it does is wait: a
+	// delay until its end, a wait_log until the log watch sees its line or
+	// its time is up (a game_clock's wait goes by frames, as before)
+	bool drive_wants_frame()
+	{
+		using client::command_seq::Type;
+		if(!m_command_seq_active || !m_pending_screenshot.empty())
+			return m_command_seq_active;
+		// One fed on standard input waits for its next line
+		if(m_command_seq_stdin && !m_command_seq_stdin_eof){
+			command_seq_pump_stdin();
+			if(m_command_index >= m_commands.size())
+				return false;
+		}
+		if(m_command_wait_until_us > get_timeofday_us()){
+			redraw(m_command_wait_until_us);
+			return false;
+		}
+		if(m_command_index < m_commands.size() && m_wait_log_since >= 0 &&
+				m_game_clock_dir.empty()){
+			const Type t = m_commands[m_command_index].type;
+			if((t == Type::WaitLog || t == Type::WaitLogAny ||
+					t == Type::WaitLogAbsent) && !log_watch_seen()){
+				redraw(m_wait_log_until_us);
+				return false;
+			}
+		}
+		return true;
+	}
+
+	// SDL's events as they are made: natively in the wait's pump, on the
+	// web as the page's handlers push them (Urho3D reads them there by a
+	// watch of its own and never drains the queue, so a look at the queue
+	// would see the first one for ever). The type and time of the last.
+	std::atomic<uint32_t> m_sdl_type{0};
+	std::atomic<uint32_t> m_sdl_ticks{0};
+	static int sdl_watch(void *a, SDL_Event *e)
+	{
+		// Not input: what a device or the system sends by itself (a
+		// gamepad's stick jitters, a sensor streams, the clipboard and the
+		// audio devices change); a stick pushed past a quarter is input.
+		// simplified: a stick held still sends nothing, like a held key it
+		// is the app's to redraw() for; on the web a gamepad is read by
+		// polling in a frame's input update, so it wakes nothing
+		switch(e->type){
+		case SDL_JOYAXISMOTION:
+			if(std::abs(e->jaxis.value) < 8192)
+				return 0;
+			break;
+		case SDL_CONTROLLERAXISMOTION:
+			if(std::abs(e->caxis.value) < 8192)
+				return 0;
+			break;
+		case SDL_JOYBALLMOTION: case SDL_JOYBATTERYUPDATED:
+		case SDL_CONTROLLERSENSORUPDATE: case SDL_CONTROLLERSTEAMHANDLEUPDATED:
+		case SDL_SENSORUPDATE: case SDL_CLIPBOARDUPDATE:
+		case SDL_AUDIODEVICEADDED: case SDL_AUDIODEVICEREMOVED:
+		case SDL_POLLSENTINEL:
+			return 0;
+		}
+		static_cast<CApp*>(a)->m_sdl_ticks = e->common.timestamp;
+		static_cast<CApp*>(a)->m_sdl_type = e->type;
+		return 0;
+	}
+	// Why the last frame came, for the log line after a still stretch, and
+	// how long ago the input that woke it was made (SDL's event's own time)
+	const char *m_why = "";
+	int m_input_age_ms = -1;
+	uint32_t m_input_type = 0;
+	bool frame_wanted(int64_t now)
+	{
+		m_input_type = m_sdl_type.exchange(0);
+		bool input = m_input_type != 0;
+		m_input_age_ms = input ? (int)(SDL_GetTicks() - m_sdl_ticks) : -1;
+#ifdef __EMSCRIPTEN__
+		// The page's own: its text field's typing, the Back button, a
+		// drive's frames and finds (util/web_drive.js); and whether the
+		// user is away ([WEB_IDLE_FPS])
+		const int st = EM_ASM_INT({
+			var m = Module;
+			var at = m['buildatInputAt'] || 0;
+			var r = (at !== m['buildatInputSeen'] || m['buildatBack'] ||
+					m['buildatRedraw'] || m['buildatFind'] || m['buildatDriveAsk']) ? 1 : 0;
+			m['buildatInputSeen'] = at;
+			m['buildatRedraw'] = 0;
+			if(!(document.visibilityState === 'visible' && document.hasFocus()) ||
+					Date.now() - at > 60000)
+				r |= 2;
+			return r;
+		});
+		input = input || (st & 1);
+		if(m_web_idle != ((st & 2) != 0)){
+			m_web_idle = st & 2;
+			log_v(MODULE, "web: %s", m_web_idle ? "away" : "back");
+		}
+#endif
+		m_why = "input";
+		if(input){
+			m_input_us = now;
+			return true;
+		}
+		if(!m_idle_on){
+#ifdef __EMSCRIPTEN__
+			// Away, an app not idling draws at web_idle_fps; input (above)
+			// at once, on the next animation frame
+			const int rate = m_options.graphics.web_idle_fps;
+			return !m_web_idle || now >= m_due_us || now - m_last_frame_us >=
+					1000000 / (rate > 0 ? rate : 5);
+#else
+			return true;
+#endif
+		}
+		magic::Input *in = GetSubsystem<magic::Input>();
+		m_why = "input";
+		if(now - m_input_us < INPUT_GRACE_US ||
+				in->GetMouseButtonDown(magic::MOUSEB_LEFT |
+				magic::MOUSEB_MIDDLE | magic::MOUSEB_RIGHT) ||
+				in->GetNumTouches() > 0)
+			return true;
+		m_why = "a drive's step";
+		if(drive_wants_frame())
+			return true;
+		m_why = "the mesh pool";
+		if(m_thread_pool->get_unfinished() > 0)
+			return true;
+		// A focused field's cursor blinks
+		magic::UIElement *f = GetSubsystem<magic::UI>()->GetFocusElement();
+		if(f && f->GetType() == magic::LineEdit::GetTypeStatic()){
+			const float rate = static_cast<magic::LineEdit*>(f)->
+					GetCursorBlinkRate();
+			if(rate > 0)
+				redraw(m_last_frame_us + (int64_t)(500000 / rate));
+		}
+		m_why = m_due_timed ? "a time asked for" : "redraw()";
+		return now >= m_due_us;
+	}
+
+	// One turn of the main loop: a frame when one is wanted; otherwise the
+	// network read and its handlers run, and natively a wait for the
+	// window's next event of up to 16 ms, which input ends at once
+	void loop_step()
+	{
+		const int64_t now = get_timeofday_us();
+		if(!frame_wanted(now)){
+			// (a check waits for it: idle_frames_check.sh)
+			if(!m_skipped && m_idle_on)
+				log_v(MODULE, "idle frames: still after frame %lld, the next due in %lld ms",
+						(long long)m_frame_count, (long long)(m_due_us - now) / 1000);
+			m_skipped = true;
+			tick();
+#ifndef __EMSCRIPTEN__
+			// simplified: the network is looked at every 16 ms, as a frame
+			// did; a thread waiting on the socket that pushes an SDL event
+			// would let a still client sleep until its next frame
+			const int64_t left = m_due_us - get_timeofday_us();
+			if(left > 0)
+				SDL_WaitEventTimeout(nullptr,
+						(int)std::min<int64_t>(16, (left + 999) / 1000));
+#endif
+			return;
+		}
+		magic::Engine *e = GetSubsystem<magic::Engine>();
+		// **The time step after a still stretch**: Urho3D's would be the
+		// time since the last frame's end, the whole stretch. The frame
+		// steps what the last one did, or for one that was timed (a
+		// redraw(t) ahead, the floor, the blink) the time waited, at most a
+		// second; and the time measured in it is cut to 1/60 s, so the
+		// frame after it does not carry the stretch either.
+		const bool skipped = m_skipped && m_idle_on;
+		const int min_fps = e->GetMinFps();
+		if(skipped){
+			if(m_due_timed && now >= m_due_us &&
+					now - m_input_us >= INPUT_GRACE_US)
+				e->SetNextTimeStep(std::min<int64_t>(now - m_last_frame_us,
+						1000000) / 1e6f);
+			e->SetMinFps(60);
+			// (a check's: the frames while still, and how soon input woke
+			// it -- idle_frames_check.sh)
+			log_v(MODULE, "idle frames: frame %lld after %lld ms still: %s%s",
+					(long long)m_frame_count + 1,
+					(long long)(now - m_last_frame_us) / 1000, m_why,
+					m_input_age_ms < 0 ? "" : cs(", its event (SDL "+itos(m_input_type)+") "+
+					itos(m_input_age_ms)+" ms before"));
+		}
+		m_skipped = false;
+		m_last_frame_us = now;
+		m_due_us = now + m_idle_floor_us;
+		m_due_timed = true;
+		e->RunFrame();
+		if(skipped)
+			e->SetMinFps(min_fps);
+	}
+
+	// Urho3D's Application::Run() with loop_step() for its loop
+	int run_loop()
+	{
+		if(const char *e = getenv("BUILDAT_IDLE_FLOOR_MS")){
+			if(atoi(e) > 0)
+				m_idle_floor_us = atoi(e) * (int64_t)1000;
+		}
+#if !defined(__GNUC__) || __EXCEPTIONS
+		try {
+#endif
+		Setup();
+		if(exitCode_)
+			return exitCode_;
+		if(!engine_->Initialize(engineParameters_)){
+			ErrorExit();
+			return exitCode_;
+		}
+		Start();
+		if(exitCode_)
+			return exitCode_;
+		SDL_AddEventWatch(sdl_watch, this);
+#ifdef __EMSCRIPTEN__
+		// The animation callback at full rate, always; a hidden page gets
+		// none, and a timer of its own turns the loop there
+		emscripten_set_timeout(web_hidden_turn, 200, this);
+		emscripten_set_main_loop_arg([](void *a){
+			static_cast<CApp*>(a)->loop_step();
+		}, this, 0, 1);
+#else
+		while(!engine_->IsExiting())
+			loop_step();
+		SDL_DelEventWatch(sdl_watch, this);
+		Stop();
+#endif
+		return exitCode_;
+#if !defined(__GNUC__) || __EXCEPTIONS
+		} catch(std::bad_alloc&){
+			magic::ErrorDialog(GetTypeName(),
+					"An out-of-memory error occurred. The application will now exit.");
+			return EXIT_FAILURE;
+		}
+#endif
+	}
+
+#ifdef __EMSCRIPTEN__
+	// **A hidden page turns the loop on a timer** ([WEB_IDLE_FPS]): the
+	// browser gives it no animation callback. At web_idle_fps, or 60 a
+	// second while a backlog is read ([WEB_LINK_BEHIND]); its frames are due
+	// as on a page left alone. The visible page is never on a timer:
+	// emscripten_set_main_loop_timing() leaves a pending setTimeout
+	// scheduled (emsdk library_browser.js), and the first input after one
+	// waited for it.
+	bool m_web_idle = false;
+	bool m_web_stopped = false;
+	static void web_hidden_turn(void *a)
+	{
+		CApp *self = static_cast<CApp*>(a);
+		if(self->m_web_stopped)
+			return;
+		const bool hidden = EM_ASM_INT({
+			return document.visibilityState !== 'visible' ? 1 : 0; });
+		if(hidden)
+			self->loop_step();
+		const int rate = self->m_options.graphics.web_idle_fps;
+		emscripten_set_timeout(web_hidden_turn, hidden && self->m_state &&
+				self->m_state->get_backlog_bytes() > 0 ? 16 :
+				1000 / (rate > 0 ? rate : 5), a);
 	}
 #endif
 
@@ -1528,6 +1777,7 @@ struct CApp: public App, public magic::Application
 				Module['onDisconnected'](UTF8ToString($0), !!$1);
 		}, reason.c_str(), restarting);
 		emscripten_pause_main_loop();
+		m_web_stopped = true;
 		return;
 #endif
 		m_lost_remote_why = reason;
@@ -1563,6 +1813,8 @@ struct CApp: public App, public magic::Application
 					"    __buildat_disconnect()\n"
 					"end\n"))
 				shutdown();
+			// (its dialog made between frames: drawn now)
+			redraw(0);
 			return;
 		}
 		if(m_lost_connection_us == 0)
@@ -1583,8 +1835,11 @@ struct CApp: public App, public magic::Application
 					"    error('the launcher cannot show a dead server')\n"
 					"end\n"
 					"m.show_dead_server('The server exited', "
-					"function() __buildat_disconnect() end)\n"))
+					"function() __buildat_disconnect() end)\n")){
+				// (made between frames: drawn now, [CLIENT_IDLE_FRAMES])
+				redraw(0);
 				return;
+			}
 			shutdown();
 		} else if(get_timeofday_us() - m_lost_connection_us > 2000000){
 			// The server lives and dropped this client: a kick
@@ -2406,6 +2661,8 @@ struct CApp: public App, public magic::Application
 		DEF_BUILDAT_FUNC(in_flight)
 		DEF_BUILDAT_FUNC(resources)
 		DEF_BUILDAT_FUNC(idle_rate)
+		DEF_BUILDAT_FUNC(idle)
+		DEF_BUILDAT_FUNC(redraw)
 		DEF_BUILDAT_FUNC(logical_size)
 		DEF_BUILDAT_FUNC(picture_ui)
 		DEF_BUILDAT_FUNC(get_preferred_render_scale)
@@ -2723,54 +2980,22 @@ struct CApp: public App, public magic::Application
 		m_split.prev_packets_us = 0;
 	}
 
-	void on_update(magic::StringHash event_type, magic::VariantMap &event_data)
+	// Each turn of the loop, a frame's or not ([CLIENT_IDLE_FRAMES]): the
+	// network read and the Lua its packets run, and what keeps the client
+	// alive between frames
+	void tick()
 	{
-		// A frame: the watchdog hears it, and logs this thread's stack
-		// when none comes for ten seconds ([WIN8_START] 14) -- or for
-		// what a screen asked (the starting screen asks for two: its
-		// counter froze for seconds on the box while the server loaded
-		// worldgen, and the stack says what this thread was doing;
-		// [BOX_PLAYTEST_2] 12)
+		// The watchdog hears it, and logs this thread's stack when none
+		// comes for ten seconds ([WIN8_START] 14) -- or for what a screen
+		// asked (the starting screen asks for two: its counter froze for
+		// seconds on the box while the server loaded worldgen, and the
+		// stack says what this thread was doing; [BOX_PLAYTEST_2] 12)
 		interface::debug::watchdog_alive(g_watchdog_seconds);
-#ifdef __EMSCRIPTEN__
-		// The page's "Starting the engine..." ends at the first frame
-		// ([LOAD_SHOWN]); what a join does next says its own
-		static bool started = false;
-		if(!started){
-			started = true;
-			EM_ASM({
-				Module.buildatUp = 1;
-				if(Module.setStatus)
-					Module.setStatus('');
-			});
-		}
-#endif
 		if(g_watchdog_hooked.exchange(false))
 			lua_sethook(L, nullptr, 0, 0);
-#ifdef __EMSCRIPTEN__
-		web_text_sync(GetSubsystem<magic::UI>());
-		web_fields_publish(GetSubsystem<magic::UI>());
-		web_idle_step();
-		web_drive_waits();
-		// [TAP_BACK] the browser's Back, each one Escape (index.html)
-		for(int n = EM_ASM_INT({ var n = Module.buildatBack | 0;
-				Module.buildatBack = 0; return n; }); n > 0; n--){
-			ss_ err;
-			client::command_seq::inject_key(GetSubsystem<magic::Input>(),
-					"Escape", true, true, &err);
-		}
-#endif
-		update_ui_fit();
 		// A local server on its way out is reaped here rather than in
 		// whoever asked for it to go ([QUIT_STALL])
 		step_stop_local_server();
-		// Before anything reads it: a scripted mouse_move's delta lands
-		// at the top of the frame after the one that asked for it
-		client::command_seq::apply_pending_mouse_move(
-				GetSubsystem<magic::Input>());
-		/*magic::AutoProfileBlock profiler_block(
-				GetSubsystem<magic::Profiler>(), "App::on_update");*/
-
 		check_lost_connection();
 		if(g_shutdown_signal != 0 && !m_shutdown_signal_handled){
 			m_shutdown_signal_handled = true;
@@ -2791,6 +3016,39 @@ struct CApp: public App, public magic::Application
 			m_state->update();
 			m_split.packets_us += get_timeofday_us() - t0;
 		}
+	}
+
+	void on_update(magic::StringHash event_type, magic::VariantMap &event_data)
+	{
+#ifdef __EMSCRIPTEN__
+		// The page's "Starting the engine..." ends at the first frame
+		// ([LOAD_SHOWN]); what a join does next says its own
+		static bool started = false;
+		if(!started){
+			started = true;
+			EM_ASM({
+				Module.buildatUp = 1;
+				if(Module.setStatus)
+					Module.setStatus('');
+			});
+		}
+		web_text_sync(GetSubsystem<magic::UI>());
+		web_fields_publish(GetSubsystem<magic::UI>());
+		web_drive_waits();
+		// [TAP_BACK] the browser's Back, each one Escape (index.html)
+		for(int n = EM_ASM_INT({ var n = Module.buildatBack | 0;
+				Module.buildatBack = 0; return n; }); n > 0; n--){
+			ss_ err;
+			client::command_seq::inject_key(GetSubsystem<magic::Input>(),
+					"Escape", true, true, &err);
+		}
+#endif
+		update_ui_fit();
+		// Before anything reads it: a scripted mouse_move's delta lands
+		// at the top of the frame after the one that asked for it
+		client::command_seq::apply_pending_mouse_move(
+				GetSubsystem<magic::Input>());
+		tick();
 
 		{
 			magic::AutoProfileBlock profiler_block(
