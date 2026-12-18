@@ -414,6 +414,8 @@ local function draw_overlay()
 		elseif kind == "instance" and E.inst_data[id] and not (S.alone and
 				S.alone.tool == "profile") then
 			-- (a profile's outline is its tool's to draw, [FP_PROFILE])
+			-- simplified: a sphere's ([FP_ROUND_SHAPES]) its footprint's
+			-- ellipse at its bottom and top, as a cylinder's
 			local it = E.inst_data[id]
 			sel(thick, it.plan or it.foot, accent, S.view ~= "2d" and
 					{W(it.y0) + 0.004, W(it.y1) + 0.004} or nil)

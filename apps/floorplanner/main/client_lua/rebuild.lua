@@ -177,6 +177,13 @@ local function build_inst_data()
 					roll = roll, ex = ex, ey = ey, ez = ez,
 					-- The box's own half sizes, before its rotation
 					hx = p.w / 2, hy = p.h / 2, hz = p.d / 2}
+			if p.kind == KIND.box and (p.round or 0) > 0 then
+				-- [FP_ROUND_SHAPES] A cylinder (1) or a sphere (2): its
+				-- footprint an ellipse where its section across y is one (a
+				-- sphere, a cylinder still upright), else its box's
+				local _, ay = geom.rot(0, 1, 0, pitch, 0, roll)
+				it.round, it.ellipse = p.round, p.round == 2 or math.abs(ay) > 0.5
+			end
 			if p.kind == KIND.curtain then
 				-- [FP_CURTAIN] Its cloth, and its lines in the plan: a half
 				-- each, cut at the plan's cut height (its nearest row above
@@ -223,14 +230,23 @@ local function build_inst_data()
 			it.y0, it.y1, it.def = it.y - it.ey / 2, it.y + it.ey / 2, i.def
 			-- (the offset y0 is of, for one set since: objgroup.lua)
 			it.offset = i.offset
-			local foot = {}
-			for k, c in ipairs({{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}) do
+			local foot, cs = {}, {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}
+			if it.ellipse then
+				cs = {}
+				for k = 1, M.ROUND_SIDES do
+					local a = 2 * math.pi * (k - 1) / M.ROUND_SIDES
+					cs[k] = {math.cos(a), math.sin(a)}
+				end
+			end
+			for k, c in ipairs(cs) do
 				local fx, _, fz = geom.rot(c[1] * it.ex / 2, 0, c[2] * it.ez / 2,
 						0, it.yaw, 0)
 				foot[k] = {it.x + fx, it.z + fz}
 			end
 			if not geom.is_ccw(foot) then
-				foot = {foot[4], foot[3], foot[2], foot[1]}
+				for k = 1, #foot / 2 do
+					foot[k], foot[#foot + 1 - k] = foot[#foot + 1 - k], foot[k]
+				end
 			end
 			it.foot = foot
 			if it.outlines then
@@ -282,6 +298,10 @@ end
 -- again only when its voxels, its size or the palette's rows change, and
 -- otherwise only moved. instance id -> {node, key}
 local voxel_meshes = {}
+
+-- [FP_ROUND_SHAPES] A cylinder's sides and a sphere's segments, and their
+-- footprints' points in the plan
+M.ROUND_SIDES = 32
 
 local FACES = {
 	{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1},
@@ -2363,6 +2383,28 @@ local function build_layout(seen_voxels, wells)
 		end
 		put(g.node, list, material, parts[1].mask)
 	end
+	-- [FP_ROUND_SHAPES] An object's one buildat.set_shapes entry (its
+	-- palette row its u) as put() puts its list: lit by its rooms' lamps, a
+	-- glass or lamp entry's casting no shadow, an image entry's under its
+	-- image's material
+	local function put_shape(node, s)
+		local id, mask = M.geo_owner, nil
+		if M.lamp_reach then
+			M.mask_of[id] = M.mask_of[id] or M.inst_mask(E.inst_data[id])
+			mask = M.mask_of[id]
+		end
+		local n = buildat.set_shapes(node, {s})
+		local cg, img = node:GetComponent("CustomGeometry"), M.image_rows[s.u]
+		cg:SetMaterial(0, img or lit_material)
+		if img then
+			M.image_geos[node:GetID()] = {[0] = img}
+		end
+		cg.castShadows = not M.no_shadow_rows[s.u]
+		if mask then
+			cg.lightMask, cg.shadowMask = mask, M.body_shadow_mask(id, mask)
+		end
+		return n
+	end
 	local function flush_walls()
 		for _, b in ipairs(M.wall_batch) do
 			local g, node = geometry(b.parent)
@@ -2761,13 +2803,35 @@ local function build_layout(seen_voxels, wells)
 			node.position = magic.Vector3(W(it.x), W(it.y), W(it.z))
 			node.rotation = magic.Quaternion(it.pitch, it.yaw, it.roll)
 			local rgb = M.cap_rgb(def.mat)
-			box_geometry(g, W(def.w) / 2, W(def.h) / 2, W(def.d) / 2,
-					row(def.mat), nil, nil, nil,
-					M.obj_tint(id, def.mat))
-			-- (for a check: its first vertex's tint's alpha)
-			it.tint_a = TRI_LISTS[g][10]
-			commit(g, lit_material)
-			cap(it.foot, it.y0, it.y1, rgb_color(rgb, 0.7), rgb_color(rgb, 0.9))
+			if it.round then
+				-- [FP_ROUND_SHAPES] A cylinder upright in its own frame, or
+				-- an ellipsoid, made by the engine
+				TRI_LISTS[g] = nil
+				local hx, hy, hz = W(def.w) / 2, W(def.h) / 2, W(def.d) / 2
+				local t = M.obj_tint(id, def.mat) or WHITE
+				local s = it.round == 1 and {"cylinder", base = {0, -hy, 0},
+						axis = {0, 2 * hy, 0}, rx = hx, rz = hz, sides = M.ROUND_SIDES} or
+						{"sphere", center = {0, 0, 0}, rx = hx, ry = hy, rz = hz,
+						segments = M.ROUND_SIDES}
+				s.r, s.g, s.b, s.a, s.u, s.v = t.r, t.g, t.b, t.a, row(def.mat), M.tri_occ or 0
+				-- (for a check: its tint's alpha, its vertices)
+				it.tint_a = t.a
+				it.round_verts = put_shape(node, s)
+			else
+				box_geometry(g, W(def.w) / 2, W(def.h) / 2, W(def.d) / 2,
+						row(def.mat), nil, nil, nil,
+						M.obj_tint(id, def.mat))
+				-- (for a check: its first vertex's tint's alpha)
+				it.tint_a = TRI_LISTS[g][10]
+				commit(g, lit_material)
+			end
+			-- [FP_ROUND_SHAPES] A sphere's cap over its top (the plan view
+			-- sees what is over a cap: its top's dome in the middle)
+			-- simplified: a sphere's cap where the cut is through it its
+			-- widest section's, and it is walked into as a cylinder of
+			-- its footprint
+			cap(it.foot, it.y0, it.y1 + (it.round == 2 and 4 or 0), rgb_color(rgb, 0.7),
+					rgb_color(rgb, 0.9))
 			E.solids[#E.solids + 1] = {pts = it.foot, y0 = it.y0, y1 = it.y1}
 		elseif def.kind == KIND.furniture then
 			-- [FP_FURNITURE_PARAM] Its boxes (it.parts), walked as its box

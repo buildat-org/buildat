@@ -523,6 +523,65 @@ magic.SubscribeToEvent("command_seq:fp_objgroup", function(_, ev)
 		end
 		table.sort(out)
 		E.log:info("fp_objgroup glow " .. arg .. ": " .. table.concat(out, ", "))
+	elseif cmd == "round" then
+		-- [FP_ROUND_SHAPES] A cylinder 800 x 900 x 400 at (3000, 0) and a
+		-- sphere 600 x 600 x 1000 at (4500, 0) 100 up, the plan view on
+		-- them, the sphere selected: "fp_objgroup round: <err> <cylinder>
+		-- <sphere>"
+		local ops, ids = {}, {}
+		for k, p in ipairs({{1, 800, 900, 400, 3000, 0}, {2, 600, 600, 1000, 4500, 100}}) do
+			local def, inst = d.placeholder(), d.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = def, type = "definition",
+					ints = {kind = E.KIND.box, round = p[1], w = p[2], h = p[3], d = p[4]}}}
+			ops[#ops + 1] = {op = "create", ent = {id = inst, type = "instance",
+					ints = {def = def, x = p[5], z = 0, offset = p[6]}}}
+			ids[k] = inst
+		end
+		E.send(ops, function(err)
+			M.pick_view("2d")
+			S.cx, S.cz, S.span = 3750, 0, 4000
+			-- (the sphere selected: its panel's Form)
+			S.sel, S.primary = {[S.real[ids[2]] or 0] = "instance"}, S.real[ids[2]]
+			S.dirty = true
+			M.refresh_panels()
+			E.log:info("fp_objgroup round: " .. err .. " " .. (S.real[ids[1]] or 0) .. " " ..
+					(S.real[ids[2]] or 0))
+		end)
+	elseif cmd == "roundprobe" then
+		-- Each round object's footprint's points and extent, its height,
+		-- vertices and drawn box (mm), and whether a ray down through its
+		-- box's corner (outside its footprint) and its middle pick it:
+		-- "fp_objgroup roundprobe <id> <round> <points> <x0> <x1> <z0>
+		-- <z1> <y0> <y1> <verts> <box x0 y0 z0 x1 y1 z1> <corner> <middle>"
+		for id, it in pairs(E.inst_data) do
+			if it.round then
+				local x0, x1, z0, z1 = math.huge, -math.huge, math.huge, -math.huge
+				for _, q in ipairs(it.foot) do
+					x0, x1 = math.min(x0, q[1]), math.max(x1, q[1])
+					z0, z1 = math.min(z0, q[2]), math.max(z1, q[2])
+				end
+				local b = {}
+				for _, node in ipairs(E.inst_nodes[id] or {}) do
+					local cg = node.enabled and node:GetComponent("CustomGeometry")
+					if cg and S.view ~= "2d" then
+						local bb = cg.worldBoundingBox
+						b = {bb.min.x, bb.min.y, bb.min.z, bb.max.x, bb.max.y, bb.max.z}
+					end
+				end
+				local function ray(fx, fz)
+					return E.M.ray_instance_box(it, {x = (it.x + fx * it.hx) / 1000, y = 20,
+							z = (it.z + fz * it.hz) / 1000}, {x = 0, y = -1, z = 0}) and "hit" or "miss"
+				end
+				local bs = {}
+				for k = 1, 6 do
+					bs[k] = b[k] and string.format("%.0f", b[k] * 1000) or "-"
+				end
+				E.log:info(string.format("fp_objgroup roundprobe %d %d %d %.0f %.0f %.0f %.0f " ..
+						"%.0f %.0f %d %s %s %s", id, it.round, #it.foot, x0, x1, z0, z1, it.y0,
+						it.y1, it.round_verts or 0, table.concat(bs, " "), ray(0.95, 0.95),
+						ray(0, 0)))
+			end
+		end
 	elseif cmd == "view3d" then
 		local it = E.inst_data[S.primary or 0]
 		M.pick_view("3d")

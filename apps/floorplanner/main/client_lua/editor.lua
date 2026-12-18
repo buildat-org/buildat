@@ -111,7 +111,7 @@ local S = {
 	-- and a plafond lamp at its middle (user: a room is dark without one)
 	room_lamp = buildat.storage_read("room_lamp") ~= "0",
 	-- New boxes
-	box = {w = 600, h = 750, d = 600, align = 0, offset = 0},
+	box = {w = 600, h = 750, d = 600, align = 0, offset = 0, round = 0},
 	-- The object tool's other shape: stairs this wide, up this high (0: the
 	-- plan's floor to floor) in risers of about this much, each this deep
 	shape = "box",
@@ -1164,6 +1164,8 @@ function M.model_material(id, m, occ)
 end
 -- A model's licence ([FP_FURNITURE_GLB], the definition's `licence`)
 M.LICENCES = {{"I have the right", 0}, {"CC0", 1}, {"CC-BY", 2}}
+-- [FP_ROUND_SHAPES] A box definition's round (main.cpp)
+M.FORMS = {{"box", 0}, {"cylinder", 1}, {"sphere", 2}}
 
 -- The types' previews ([FP_TYPES]): a quad of each, a metre square, side
 -- by side in a scene of their own, drawn once into a texture PREVIEW_PX
@@ -2387,7 +2389,8 @@ do
 		local def = doc.placeholder()
 		local inst = doc.placeholder()
 		local ints = {kind = KIND.box, w = w, h = S.box.h, d = d,
-				mat = default_material()}
+				mat = default_material(), round = (S.shape or "box") == "box" and
+				S.box.round or nil}
 		if S.shape == "stairs" then
 			local st = S.stairs
 			local h = st.h > 0 and st.h or settings().floor_step
@@ -4466,6 +4469,11 @@ local function build_props()
 			int_field(i.def, "Height mm", "h", p.h)
 		end
 		int_field(i.def, "Depth mm", "d", p.d)
+		if p.kind == KIND.box then
+			panel.dropdown(props, "Form", M.FORMS, p.round or 0, function(v)
+				set(i.def, {ints = {round = v}})
+			end)
+		end
 		if p.kind == KIND.furniture then
 			-- [FP_FURNITURE_GLB] An imported model in place of the piece's
 			-- boxes, stretched to the sizes: its own size by a button, its
@@ -4880,6 +4888,11 @@ local function build_props()
 			panel.field(props, f[1], B[f[2]], function(t)
 				local v = num(t)
 				if v and (v > 0 or f[2] == "offset") then B[f[2]] = v end
+			end)
+		end
+		if (S.shape or "box") == "box" then
+			panel.dropdown(props, "Form", M.FORMS, B.round or 0, function(v)
+				B.round = v
 			end)
 		end
 		if not (lamp or furn) then
@@ -9045,6 +9058,8 @@ do
 	end
 
 	-- An instance's box (inst_data's) as its 12 edges
+	-- simplified: a cylinder's or a sphere's too ([FP_ROUND_SHAPES]): the
+	-- box round it; its footprint's ellipse is the plan's outline
 	local function inst_box(it, col)
 		local function corner(sx, sy, sz)
 			local x, y, z = geom.rot(sx * it.hx, sy * it.hy, sz * it.hz, it.pitch,
