@@ -155,25 +155,39 @@ local function fillet(pts, br)
 	return out, least
 end
 
--- A vertex {p, n} into list (set_triangle_geometry's 12 numbers, metres)
--- in the boxes' white plastic tinted col
-local function vert(list, col, v)
-	local k = #list
-	list[k + 1], list[k + 2], list[k + 3] = W(v.p.x), W(v.p.y), W(v.p.z)
-	list[k + 4], list[k + 5], list[k + 6] = v.n.x, v.n.y, v.n.z
-	list[k + 7], list[k + 8], list[k + 9], list[k + 10] = col.r, col.g, col.b, 1
-	list[k + 11], list[k + 12] = M.plastic_row, 0
+-- A vertex {p, n} into list at k (set_triangle_geometry's 12 numbers,
+-- metres) in the boxes' white plastic tinted col ({r, g, b}:
+-- [FP_RUNS3D_PERF] a plain table, a magic.Color's fields read a vertex at
+-- a time were most of a build); its first six numbers kept on it (v.w: a
+-- ring's corner is six triangles')
+local function vert(list, k, col, v)
+	local w = v.w
+	if not w then
+		w = {W(v.p.x), W(v.p.y), W(v.p.z), v.n.x, v.n.y, v.n.z}
+		v.w = w
+	end
+	list[k + 1], list[k + 2], list[k + 3], list[k + 4], list[k + 5], list[k + 6] =
+			w[1], w[2], w[3], w[4], w[5], w[6]
+	list[k + 7], list[k + 8], list[k + 9], list[k + 10], list[k + 11], list[k + 12] =
+			col[1], col[2], col[3], 1, M.plastic_row, 0
+end
+local function rgb(c)
+	return {c.r, c.g, c.b}
 end
 -- (front faces clockwise as seen: cross(b - a, c - a) towards the
--- viewer, editor.lua's tri())
+-- viewer, editor.lua's tri(); in numbers, no tables)
 local function tri(list, col, a, b, c)
-	local nn = V(a.n.x + b.n.x + c.n.x, a.n.y + b.n.y + c.n.y, a.n.z + b.n.z + c.n.z)
-	if dot(cross(sub(b.p, a.p), sub(c.p, a.p)), nn) < 0 then
+	local ap, bp, cp, an, bn, cn = a.p, b.p, c.p, a.n, b.n, c.n
+	local ux, uy, uz = bp.x - ap.x, bp.y - ap.y, bp.z - ap.z
+	local vx, vy, vz = cp.x - ap.x, cp.y - ap.y, cp.z - ap.z
+	if (uy * vz - uz * vy) * (an.x + bn.x + cn.x) + (uz * vx - ux * vz) *
+			(an.y + bn.y + cn.y) + (ux * vy - uy * vx) * (an.z + bn.z + cn.z) < 0 then
 		b, c = c, b
 	end
-	vert(list, col, a)
-	vert(list, col, b)
-	vert(list, col, c)
+	local k = #list
+	vert(list, k, col, a)
+	vert(list, k + 12, col, b)
+	vert(list, k + 24, col, c)
 end
 
 -- A tube of radius r along pts (mm) into list (set_triangle_geometry's 12
@@ -186,6 +200,8 @@ end
 -- list's index of the first such piece's first vertex returned
 local function sweep(list, pts, r, col, stripes)
 	local n = #pts
+	local warn, dark
+	col, warn, dark = rgb(col), rgb(WARN), rgb(DARK)
 	local t0 = norm(sub(pts[math.min(2, n)], pts[1]))
 	local up = math.abs(t0.y) < 0.9 and V(0, 1, 0) or V(1, 0, 0)
 	local nv = norm(mad(up, t0, -dot(up, t0)))
@@ -222,7 +238,7 @@ local function sweep(list, pts, r, col, stripes)
 			if m > 1 then
 				p, q = at(rings[i], rings[i + 1], j / m), at(rings[i], rings[i + 1], (j + 1) / m)
 			end
-			local c = over and (j % 2 == 1 and DARK or WARN) or col
+			local c = over and (j % 2 == 1 and dark or warn) or col
 			for k = 1, SIDES do
 				local k2 = k % SIDES + 1
 				tri(list, c, p[k], q[k], q[k2])
@@ -237,7 +253,7 @@ end
 -- of the install size (framing.lua's E.install_size) about the box's face
 -- point p (its layout's), across u by v, install_d in from the face
 -- (against its normal n), through rel to the scene; in MOUNT's plastic
-local MOUNT = magic.Color(0.45, 0.55, 0.72)
+local MOUNT = {0.45, 0.55, 0.72}
 local function mount(list, rel, p, u, v, n, w, h, dd)
 	local c, ps = V(0, 0, 0), {}
 	for k, s in ipairs({{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0},
@@ -2575,6 +2591,24 @@ function E.runs3d_frame()
 	if not R3.set_copy and E.doc then
 		copy_set()
 	end
+	local pf = R3.perf
+	if pf then
+		local now, rd = buildat.get_time_us(), magic.renderer
+		if pf.t then
+			pf.f[#pf.f + 1] = (now - pf.t) / 1000
+			pf.b, pf.p = pf.b + rd.numBatches, pf.p + rd.numPrimitives
+		end
+		pf.t = now
+		if #pf.f >= pf.n then
+			table.sort(pf.f)
+			log:info(string.format("fp runs3d perf %s: frames p50 %.1f p95 %.1f ms, " ..
+					"batches %d, primitives %d, lines made %d, overlay %.2f ms a frame", pf.tag,
+					pf.f[math.ceil(#pf.f * 0.5)], pf.f[math.ceil(#pf.f * 0.95)], pf.b / #pf.f,
+					pf.p / #pf.f, (E.lines3d_made or 0) - pf.made,
+					((E.overlay_us or 0) - pf.us) / 1000 / #pf.f))
+			R3.perf = nil
+		end
+	end
 	local on, tubes, mounts = E.runs3d_on(), tubes_on(), mounts_on()
 	if on then
 		local key = M.build_gen .. ":" .. tostring(S.layout) .. ":" ..
@@ -2682,6 +2716,57 @@ magic.SubscribeToEvent("command_seq:fp_runs3d", function(_, ev)
 	elseif cmd == "case" then
 		-- "case <name>": a case of tool_electrical_check's (E.check_r3case)
 		E.check_r3case(tag)
+		return
+	elseif cmd == "perfcase" then
+		-- [FP_RUNS3D_PERF] "perfcase": every wall of the current layout of
+		-- a framed type (framing.lua's fixture's single), a lit lamp box
+		-- at two points of each room
+		local ops, ty = {}, d.placeholder()
+		ops[1] = {op = "create", ent = {id = ty, type = "definition", ints = {kind = 10,
+				core = 0, core_w = 148, cc = 600, stud_w = 148, stud_h = 48},
+				strs = {name = "Framed"}, lists = {layers = {0, 0, 50000, 0, 600, 48,
+				0, 3, 13000, 0, 0, 0, 1, 6, 22000, 0, 0, 0}}}}
+		local walls, lamps = 0, 0
+		for _, w in ipairs(d.of_type("wall")) do
+			if d.ents[w.ints.a].ints.layout == S.layout then
+				ops[#ops + 1] = {op = "set", ent = {id = w.id, ints = {structure = ty}}}
+				walls = walls + 1
+			end
+		end
+		local pe, pd = d.placeholder(), d.placeholder()
+		ops[#ops + 1] = {op = "create", ent = {id = pe, type = "palette", ints = {kind = 4,
+				base = 0xffffff}, strs = {name = "Lamp"}}}
+		ops[#ops + 1] = {op = "create", ent = {id = pd, type = "definition", ints = {
+				kind = E.KIND.box, w = 300, h = 100, d = 300, mat = pe}}}
+		for _, r in ipairs(d.of_type("room")) do
+			local ns = r.lists.nodes or {}
+			local n0 = ns[1] and d.ents[ns[1]]
+			if n0 and n0.ints.layout == S.layout then
+				local x, z = 0, 0
+				for _, id in ipairs(ns) do
+					x, z = x + d.ents[id].ints.x / #ns, z + d.ents[id].ints.z / #ns
+				end
+				for _, dx in ipairs({-400, 400}) do
+					ops[#ops + 1] = {op = "create", ent = {id = d.placeholder(),
+							type = "instance", ints = {def = pd, layout = S.layout,
+							x = math.floor(x + dx), z = math.floor(z), align = 1, on = 1}}}
+					lamps = lamps + 1
+				end
+			end
+		end
+		E.send(ops, function(err)
+			log:info(string.format("fp runs3d: perfcase %d walls, %d lamps, %d boxes, %d runs %s",
+					walls, lamps, #d.of_type("ebox"), #d.of_type("erun"), err))
+		end)
+		return
+	elseif cmd == "perf" then
+		-- [FP_RUNS3D_PERF] "perf <tag> <n>": the next n frames' times, what
+		-- the renderer drew in them, the 3D lines made (none while nothing
+		-- moves) and the overlay's Lua a frame (editor.lua's update)
+		-- (runs3d_frame)
+		local t, n = tag:match("^(%S+) (%d+)$")
+		R3.perf = {tag = t, n = tonumber(n), f = {}, b = 0, p = 0, made = E.lines3d_made or 0,
+				us = E.overlay_us or 0}
 		return
 	elseif cmd == "mode" then
 		-- "mode floor": the toolbar's mode, as its dropdown sets it

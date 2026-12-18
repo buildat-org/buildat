@@ -6395,12 +6395,18 @@ local function label_lines(a, r, u, eye)
 end
 
 -- Each frame: the labels built again on a change, drawn with their
--- layouts, and the tooltip. The labels' lines (debug lines, drawn again
--- each frame) worked out again only when the camera or a layout's shown
--- changed, the box pointed at only when the pointer did too.
-local label_key, label_lines_at, hover_key, hover_best
+-- layouts, and the tooltip. The labels' lines worked out again only when
+-- the camera or a layout's shown changed, the box pointed at only when
+-- the pointer did too. [FP_RUNS3D_PERF] The lines a line list on a node
+-- (E.lines3d_material: the 3D view's last pass, after its tone map, as the
+-- debug renderer's lines were), made only then: a debug line a frame each
+-- was most of a frame's Lua (the user's phone: 10 FPS in 3D, 2-3 with the
+-- runs and their labels from behind, ~1100 lines)
+local label_key, hover_key, hover_best
+local labels3d_node = scene:CreateChild("ElecLabels3D")
 local function boxes3d()
 	if not (S.electrical and S.view ~= "2d") then
+		labels3d_node.enabled, label_key = false, nil
 		return
 	end
 	local key = gen .. ":" .. M.build_gen .. ":" .. tostring(S.layout)
@@ -6419,20 +6425,27 @@ local function boxes3d()
 	local lk = table.concat({key, S.pos.x, S.pos.y, S.pos.z, S.yaw, S.pitch,
 			table.concat(sh, " "), tostring(rear)}, ":")
 	if lk ~= label_key then
-		label_key, label_lines_at = lk, {}
+		label_key = lk
+		local out = {}
 		for _, a in ipairs(boxes3d_at) do
 			local l, _, col
 			if shown[a.layout] ~= false then
 				l, _, col = label_lines(a, r, u, eye)
 			end
-			for k = 1, #(l or {}), 2 do
-				label_lines_at[#label_lines_at + 1] = {magic.Vector3(W(l[k].x), W(l[k].y),
-						W(l[k].z)), magic.Vector3(W(l[k + 1].x), W(l[k + 1].y), W(l[k + 1].z)), col}
+			local cr, cg, cb = col and col.r, col and col.g, col and col.b
+			for _, p in ipairs(l or {}) do
+				local n = #out
+				out[n + 1], out[n + 2], out[n + 3] = W(p.x), W(p.y), W(p.z)
+				out[n + 4], out[n + 5], out[n + 6], out[n + 7] = cr, cg, cb, 1
 			end
 		end
-	end
-	for _, v in ipairs(label_lines_at) do
-		E.debug:AddLine(v[1], v[2], v[3], true)
+		if #out > 0 then
+			buildat.set_line_geometry(labels3d_node, out)
+			labels3d_node:GetComponent("CustomGeometry"):SetMaterial(0, E.lines3d_material)
+		end
+		labels3d_node.enabled = #out > 0
+		-- (counted for a check: none while nothing moves, elec_runs3d's perf)
+		E.lines3d_made = (E.lines3d_made or 0) + 1
 	end
 	if E.over_ui() then
 		return

@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
-# cost: ~1 min (2026-12-01)
-# covers: apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/overlay.lua apps/floorplanner/main/client_lua/editor.lua
+# cost: ~1.5 min (2026-12-18)
+# covers: apps/floorplanner/main/client_lua/tool_electrical.lua apps/floorplanner/main/client_lua/overlay.lua apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/elec_runs3d.lua apps/floorplanner/main/client_data/fp_lines.xml apps/floorplanner/main/client_data/fp_lines_tech.xml apps/floorplanner/main/client_data/fp_lines_rp.xml
 # [FP_EL_2D_PERF]: the Electrical view's zoom and drag frame times in a
 # plan the size of the user's. The large plan
 # (apps/floorplanner/test/large_plan.fpplan) imported, a board and on each
@@ -15,6 +15,17 @@
 # desk: zoom 250 ms and the drag 190 before, the layer's labels and the
 # plan's dashes made again on each zoom, and those dashes drawn a line at
 # a time each drag frame).
+# [FP_RUNS3D_PERF] Then the runs and framing in 3D: every wall framed and
+# two lit lamps a room ("event fp_runs3d perfcase"), Show the runs and
+# framing, the plan in view from above; sixty still frames measured
+# ("event fp_runs3d perf": "fp runs3d perf runs3: frames ..., batches N,
+# primitives N, lines made N, overlay N ms a frame"). Asserted: the
+# tubes' build under 400 ms (this desk 2026-12-18: 640 before, a
+# magic.Color's fields read a vertex at a time, 210 after) and its
+# vertices, the batches and the primitives at most this plan's
+# (2026-12-18); the boxes' labels and the nodes' crosses not made again
+# while nothing moves, and the overlay's Lua under 3 ms a frame (before:
+# ~10, ~1100 debug lines sent a frame, the user's phone at 2-3 FPS).
 # [FP_MULTI_BOARD] Then printed: a circuit edit's derive and view lines
 # (perftime), with the one building and with a second (a grid of rooms,
 # bigcase on it).
@@ -72,6 +83,23 @@ C
 	for i in $(seq 12); do echo "mouse_wheel -1"; echo "frames 3"; done
 	echo "event fp_elec zoomed"
 	echo "frames 3"
+	cat <<C
+event fp_runs3d perfcase
+wait_log 10000 fp runs3d: perfcase
+sync 5000
+event fp_elec cam3d -11800 12000 -7000 0 45
+frames 5
+event fp_elec viewset el_show 3
+sync 5000
+frames 30
+event fp_runs3d perf runs3 60
+wait_log 30000 fp runs3d perf runs3:
+screenshot $t/runs3.png
+event fp_elec viewset el_show 0
+sync 5000
+event fp_elec view 0 0 20000 select
+frames 5
+C
 	# [FP_MULTI_BOARD] A circuit edit's derive and lines, with one building
 	# and with a second (a 4 x 4 grid of 4 m rooms, bigcase on its walls)
 	echo "event fp_elec perf time one"
@@ -95,12 +123,12 @@ BUILDAT_FP_NAME=owner timeout 300 "$here/Build/bin/buildat" \
 	-o launch_ui=launch_menu -w 1600x900 -u 1 -l 3 -o sound_mute=1 \
 	-C "$t/c" -D "$t/u" -a app/floorplanner/play -c @"$t/cmds" > "$t/f.log" 2>&1 ||
 	fail "the drive ($t/f.log: $(grep -a "Command sequence failed" "$t/f.log" | tail -1))"
-grep -a "fp elec: bigcase [0-9]\|fp move: \|fp elec perftime" "$t/f.log" | sed 's/.*fp elec: /fp elec: /; s/.*fp move: //'
+grep -a "fp elec: bigcase [0-9]\|fp move: \|fp elec perftime\|fp runs3d: built\|fp runs3d perf " "$t/f.log" | sed 's/.*fp elec: /fp elec: /; s/.*fp move: //'
 check_slow # the 80 ms below the machine's (check_lib: a performance)
 # (move_check's: under software GL 2.5x more)
 draw=$CHECK_SLOW
 soft_gl "$t/f.log" && draw=$(awk -v f="$CHECK_SLOW" 'BEGIN { printf "%g", f * 2.5 }')
-python3 -I - "$t/f.log" "$draw" <<'PY' || fail "the frame times (CHECK_SLOW $CHECK_SLOW, drawn x$draw; $t/f.log)"
+python3 -I - "$t/f.log" "$draw" "$CHECK_SLOW" <<'PY' || fail "the frame times (CHECK_SLOW $CHECK_SLOW, drawn x$draw; $t/f.log)"
 import sys, re
 log, draw = open(sys.argv[1], errors="replace").read(), float(sys.argv[2])
 m = re.search(r"fp elec: bigcase (\d+) walls done", log)
@@ -113,5 +141,19 @@ got = [("zoom in", zooms[0][0]), ("zoom out", zooms[1][0]), ("drag", float(drag.
 for what, p95 in got:
 	print("%s: p95 %.1f ms (bound %.0f)" % (what, p95, 80 * draw))
 assert all(p95 < 80 * draw for _, p95 in got), got
+# [FP_RUNS3D_PERF] (the build is Lua: CHECK_SLOW's alone)
+b = re.search(r"fp runs3d: built (\d+) tubes, \d+ mounting boxes, (\d+) vertices in ([\d.]+) ms", log)
+p = re.search(r"fp runs3d perf runs3: frames p50 ([\d.]+) p95 ([\d.]+) ms, batches (\d+), "
+		r"primitives (\d+), lines made (\d+), overlay ([\d.]+) ms a frame", log)
+assert b and int(b.group(1)) >= 100 and p, "no runs in 3D measured"
+slow = float(sys.argv[3])
+print("runs in 3D: build %s ms (bound %.0f), %s vertices; frames p50 %s p95 %s ms, "
+		"batches %s, primitives %s, lines made %s, overlay %s ms a frame (bound %.1f)" %
+		(b.group(3), 400 * slow, b.group(2), *p.groups(), 3 * slow))
+assert float(b.group(3)) < 400 * slow, "the tubes' build"
+assert int(b.group(2)) <= 260000, "the tubes' vertices"
+assert int(p.group(3)) <= 1150 and int(p.group(4)) <= 150000, "the batches or primitives"
+assert int(p.group(5)) == 0, "the labels or crosses made again with nothing moving"
+assert float(p.group(6)) < 3 * slow, "the overlay's Lua a frame"
 PY
-echo "PASS: the Electrical view's zoom and drag frames under 80 ms in a plan of the user's size"
+echo "PASS: the Electrical view's zoom and drag frames under 80 ms in a plan of the user's size; the runs in 3D built and drawn within bounds"

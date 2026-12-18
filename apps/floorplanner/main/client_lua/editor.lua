@@ -240,6 +240,8 @@ lit_material.shadowCullMode = magic.CULL_NONE
 local preview_material = magic.cache:GetResource("Material",
 		"main/palette_preview.xml")
 local flat_material = magic.cache:GetResource("Material", "main/flat_vcol.xml")
+-- [FP_RUNS3D_PERF] The 3D view's lines drawn once made (fp_lines.xml)
+local lines3d_material = magic.cache:GetResource("Material", "main/fp_lines.xml")
 -- [FP_EL_LAYERS_ON_TOP] The Electrical view's layers in the plan view, over
 -- the scene by draw order, not by depth (fp_top_tech.xml): an object's top
 -- just under the cut covered them. The dims 100 and 101 (fp_dim*.xml),
@@ -457,6 +459,7 @@ local function viewport_for(v)
 		M.probes_init()
 		M.wb_init()
 	end
+	rp:Append(magic.cache:GetResource("XMLFile", "main/fp_lines_rp.xml"))
 	vp.renderPath = rp
 	return vp
 end
@@ -1726,6 +1729,7 @@ E.LEAF_T, E.M, E.S, E.TRI_LISTS = LEAF_T, M, S, TRI_LISTS
 E.UNLIT, E.UP, E.V3, E.W = UNLIT, UP, V3, W
 E.WHITE, E.box_geometry, E.build_room_data, E.caps_node = WHITE, box_geometry, build_room_data, caps_node
 E.copy_fields, E.fill, E.flat_material = copy_fields, fill, flat_material
+E.lines3d_material = lines3d_material
 E.top_materials = top_materials
 E.flat_polygon, E.geom, E.glass_material, E.grid_step = flat_polygon, geom, glass_material, grid_step
 E.ground_node, E.images_node, E.is_lamp_entry, E.kelvin_rgb = ground_node, images_node, is_lamp_entry, kelvin_rgb
@@ -8657,7 +8661,10 @@ do
 		elseif S.orbit and plan_facing() and not S.no_plan_return then
 			g.right = plan_aligned() and "let go: back to the plan view" or
 					"turn it north-up to let go into the plan view"
-		else
+		elseif not S.touch then
+			-- ([FP_RUNS3D_PERF] on a touchscreen none of these lines or the
+			-- highlight shows, and its picks a frame were a third of a
+			-- phone's frame in 3D)
 			if S.view == "walk" then
 				g.right, g.middle = "drag: turn", "drag: walk"
 			else
@@ -8739,7 +8746,24 @@ do
 		end
 		local tool = S.place_copy and "place_copy" or S.tool
 		if tool == "select" or tool == "node" then
-			local t = press_target()
+			local t
+			if S.touch then
+				-- ([FP_RUNS3D_PERF] on a touchscreen its line and highlight show
+				-- nowhere: the pick made again only when the finger, the view,
+				-- the plan or the selection moved; a pick a frame was a fifth
+				-- of a phone's frame in 3D)
+				local k, v = "", {S.mx, S.my, S.cx, S.cz, S.span, S.pos.x, S.pos.y, S.pos.z,
+						S.yaw, S.pitch, S.view, S.electrical, M.build_gen, M.sel_gen, tool}
+				for i = 1, 15 do
+					k = k .. tostring(v[i]) .. " "
+				end
+				if k ~= M.touch_target_key then
+					M.touch_target_key, M.touch_target = k, press_target()
+				end
+				t = M.touch_target
+			else
+				t = press_target()
+			end
 			-- [FP_BEND_REMOVE] (mouse_down's)
 			if tool == "select" and t and t.pt and edit and not (S.press or S.drag) then
 				g.right = "click: remove this point"
@@ -9877,7 +9901,10 @@ function M.update(dt)
 	if M.clock.text ~= clock then
 		M.clock:SetText(clock)
 	end
+	-- ([FP_RUNS3D_PERF] its time summed, for a check: elec_runs3d's perf)
+	local ot = buildat.get_time_us()
 	draw_overlay()
+	E.overlay_us = (E.overlay_us or 0) + buildat.get_time_us() - ot
 	for i = label_i + 1, #label_nodes do
 		label_nodes[i].visible = false
 	end
