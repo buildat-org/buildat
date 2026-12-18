@@ -2062,6 +2062,8 @@ function SG.area_update()
 	local p = v.screenPosition
 	a.x, a.y, a.w, a.h, a.node, a.cam = p.x, p.y, v.width, v.height, SG.cam_node,
 			SG.cam
+	-- (ui.lua's clickable: the HUD drawn here takes no clicks)
+	a.signals = true
 	SG.area = a
 end
 

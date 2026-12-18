@@ -72,6 +72,9 @@ local function show_ports(kind, id, list)
 		-- Under the panels (their priority -1)
 		ports_root = magic.ui.root:CreateChild("UIElement")
 		ports_root.priority = -2
+		-- ([KIT_UI_INPUT_GATE] a press on a port is the view's: a link's
+		-- drag, kit.over_ui)
+		ports_root:SetVar("kit_view", "1")
 	end
 	local P_ = PORTS[kind]
 	local key = id and tostring(id) .. ":" .. table.concat((function()

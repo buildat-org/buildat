@@ -1142,8 +1142,10 @@ end
 
 -- Whether a click on it is ours, not the world's: in edit mode each (to
 -- select it); in play what takes one; none in the Signals view's viewport
+-- (the HUD view's frame and the touch mode's Walk area are the HUD's own)
 local function clickable(r)
-	return not (M.hud_area and M.hud_area()) and (E.editing or
+	local a = M.hud_area and M.hud_area()
+	return not (a and a.signals) and (E.editing or
 			r.kind == "button" or r.kind == "input" or r.kind == "chat" or
 			r.kind == "list" or (r.kind == "panel" and r.has_bg))
 end

@@ -556,6 +556,8 @@ local function press(x, y, right)
 	if not playing() then
 		return false
 	end
+	-- (pixels to UI units: a scaled UI's taps missed the hotbar)
+	x, y = x / magic.ui.scale, y / magic.ui.scale
 	if W then
 		return click(x, y, right)
 	end
