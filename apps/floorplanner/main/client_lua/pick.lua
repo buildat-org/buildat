@@ -660,10 +660,22 @@ function M.sel_accept(kind, id)
 	local c = M.sel_category(kind, id)
 	return S.tool == "select" and (not c or M.sel_filter()[c])
 end
+-- (an object group selected whole stays whole while a member passes, else
+-- goes whole: objgroup.lua's M.group_click)
 function M.sel_drop_filtered()
+	local whole = M.group_clip(S.sel)
 	for id, k in pairs(S.sel) do
 		if not M.sel_accept(k, id) then
 			S.sel[id], S.sel_face[id] = nil, nil
+		end
+	end
+	for _, l in ipairs(whole) do
+		local any = false
+		for _, m in ipairs(l) do
+			any = any or S.sel[m] ~= nil
+		end
+		for _, m in ipairs(any and l or {}) do
+			S.sel[m] = "instance"
 		end
 	end
 	if S.primary and not S.sel[S.primary] then

@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~1 min (2026-12-01)
-# covers: apps/floorplanner/main/client_lua/objgroup.lua apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/main.cpp
+# covers: apps/floorplanner/main/client_lua/objgroup.lua apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/pick.lua apps/floorplanner/main/main.cpp
 # [FP_OBJ_GROUPS]: a local plan og, editing: two boxes and a voxel volume
 # (a drive event, all three selected), Ctrl+G groups them. In the plan
 # view, 10 mm a pixel round (0, 0): a click off them selects nothing, one
@@ -16,11 +16,11 @@
 # voxels a step of their own) takes them away again. Ctrl+Shift+G
 # ungroups, Ctrl+Z groups again. [FP_GROUP_MOVE]: the volume hung from
 # the ceiling, the group's panel's X mm (its footprints' middle), Up twice
-# in it (two steps), Z mm and Offset mm typed (an Offset that would take
+# in it (two steps), Z mm and Y mm typed (a Y that would take
 # the hung one below 0 moves none), four walls round it, then its Gap +X
 # (Tab on to -X, which acts on the gap +X left), +Z and -Z mm: each moves
 # every member alike (the hung one's offset the other way), and Ctrl+Z
-# twice takes back the last two, one each. [FP_GROUP_OFFSET] The Offset
+# twice takes back the last two, one each. [FP_GROUP_OFFSET] The Y
 # typed (the standing members and the hung one up alike) is one undo
 # step. Ctrl+C, Ctrl+V pastes them as a group. A
 # second run on the same files finds the groups as they were.
@@ -31,6 +31,10 @@
 # screenshots round2d.png and round3d.png. A
 # screenshot of the group selected as group.png, in 3D group3d.png
 # (KEEP_TMP=1 keeps them).
+# [FP_GROUP_OFFSET] A third run, plan og2: Select's filter Objects only, a
+# group of a box and a lamp box; a click on the box and a box selection
+# over it take both ("Group of 2 objects", its X, Z and Y fields, lamp.png);
+# the filter turned to Lamps only keeps the group whole, Walls only drops it.
 #   apps/floorplanner/obj_groups_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -112,12 +116,12 @@ C
 	printf 'event fp_objgroup field X mm\nframes 2\nkeypress Up\nframes 3\n'
 	printf 'keypress Up\nframes 3\nkeypress Return\n'; dump fnudge
 	field "Z mm" 2000; dump fz
-	field "Offset mm" 200; dump foff
+	field "Y mm" 200; dump foff
 	# [FP_GROUP_OFFSET] one undo step, then again
 	ctrl Z; dump foffundo
-	field "Offset mm" 200; dump foff2
+	field "Y mm" 200; dump foff2
 	# The hung one's offset below 0: refused whole
-	field "Offset mm" 5000; dump frefused
+	field "Y mm" 5000; dump frefused
 	echo "event fp_objgroup walls"; echo "wait_log_any 5000 fp_objgroup walls:"
 	echo "event fp_objgroup select"; dump fwalls
 	echo "screenshot $t/fields.png"
@@ -158,8 +162,8 @@ made=$(grep -a "fp_objgroup: fixture done [0-9]" "$t/f1.log" | head -1 | sed 's/
 hung=$(grep -a "fp_objgroup hung [0-9]*:" "$t/f1.log" | head -1 | sed 's/.*fp_objgroup hung \([0-9]*\):.*/\1/')
 cat "$t/dumps" "$t/fields"
 echo "made: $made hung: $hung"
-# The unmoved Offset below is the server's refusal, not a field that sent nothing
-grep -aq "instance.offset out of range" "$t/f1.log" || fail "the Offset 5000 not refused by the server ($t/f1.log)"
+# The unmoved Y below is the server's refusal, not a field that sent nothing
+grep -aq "instance.offset out of range" "$t/f1.log" || fail "the Y 5000 not refused by the server ($t/f1.log)"
 python3 -I - "$t/dumps" "$t/fields" "$made" "$hung" <<'PY' || fail "the groups ($t/f1.log, $t/f2.log)"
 import sys, math, re
 d = {}
@@ -228,7 +232,7 @@ fv = {}
 for l in open(sys.argv[2]):
     k, val = l.strip().rsplit(": ", 1)
     fv.setdefault(k, []).append(val)
-assert all("none" not in fv.get(k, ["none"]) for k in ("X mm", "Z mm", "Offset mm", "Gap +X mm", "Gap -X mm", "Gap +Z mm", "Gap -Z mm")), fv
+assert all("none" not in fv.get(k, ["none"]) for k in ("X mm", "Z mm", "Y mm", "Gap +X mm", "Gap -X mm", "Gap +Z mm", "Gap -Z mm")), fv
 h = int(sys.argv[4])  # the member hung from the ceiling
 assert h in ids, (h, ids)
 def step(f, t):
@@ -263,14 +267,14 @@ print("ok: Up twice in the X field moves the group two steps,", m[a])
 r += [alike("fnudge", "fz", (0, 2000 - int(fv["Z mm"][0])))]
 assert abs(middle("fz")[1] - 2000) <= 0.5, ("Z typed", middle("fz"))
 m = step("fz", "foff")
-want = 200 - int(fv["Offset mm"][0])
+want = 200 - int(fv["Y mm"][0])
 assert want != 0 and all(m[i] == (0, 0, -want if i == h else want) for i in ids), ("offset", want, m)
 assert d["foffundo"]["pos"] == d["fz"]["pos"] and d["foff2"]["pos"] == d["foff"]["pos"], (
-    "the Offset undone", d["fz"], d["foffundo"], d["foff2"])
-print("ok: an Offset typed moves the standing and the hung member up alike, one undo step")
+    "the Y undone", d["fz"], d["foffundo"], d["foff2"])
+print("ok: a Y typed moves the standing and the hung member up alike, one undo step")
 assert d["foff"]["pos"][h][3] - (5000 - 200) < 0 and d["frefused"]["pos"] == d["foff"]["pos"], (
     "refused whole", d["foff"], d["frefused"])
-print("ok: an Offset below 0 for the hung member moves none")
+print("ok: a Y below 0 for the hung member moves none")
 assert d["fwalls"]["pos"] == d["foff"]["pos"], ("the walls moved something", d["fwalls"], d["foff"])
 r += [alike("fwalls", "fgxp", (int(fv["Gap +X mm"][0]) - 1000, 0))]
 # -X typed after the Tab: from the gap the +X move left, not the one shown
@@ -279,7 +283,7 @@ r += [alike("fgxp", "fgxn", (500 - int(fv["Gap -X mm"][0]) - r[-1][0], 0)),
       alike("fgzp", "fgzn", (0, 300 - int(fv["Gap -Z mm"][0])))]
 assert d["fundo1"]["pos"] == d["fgzp"]["pos"] and d["fundo2"]["pos"] == d["fgxn"]["pos"], (
     "one undo a field", d["fundo1"], d["fundo2"])
-print("ok: the group's X, Z (its footprints' middle), Offset (the hung member's the other way) and gaps typed move all alike:", r, want)
+print("ok: the group's X, Z (its footprints' middle), Y (the hung member's the other way) and gaps typed move all alike:", r, want)
 print("ok: Tab on from +X to -X: -X acts on the gap +X left")
 print("ok: Ctrl+Z takes back one field's move at a time")
 r = d["reloaded"]
@@ -310,5 +314,51 @@ for k, (pts, ext, verts, size) in want.items():
     assert all(abs(b[j + 3] - b[j] - size[j]) <= 2 for j in range(3)), ("3D box", k, b)
 print("ok: a cylinder and a sphere: elliptic footprints, their meshes, picked by their shapes")
 PY
-[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/group.png $t/group3d.png $t/fields.png $t/round2d.png $t/round3d.png"
+# [FP_GROUP_OFFSET] A third run, plan og2: a group of a box and a lamp
+# box, Select's filter Objects only
+{
+	start | sed 's/plan og$/plan og2/'
+	printf 'event fp_objgroup filter objects\nwait_log_any 5000 fp select filter: objects on\n'
+	printf 'event fp_objgroup lampgroup\nwait_log 5000 fp_objgroup lampgroup:\nsync 5000\nframes 3\n'
+	click_at 550 400; dump lclick
+	echo "screenshot $t/lamp.png"
+	for f in "X mm" "Z mm" "Y mm"; do echo "event fp_objgroup field $f"; done
+	echo "delay 500"; click_at 550 700; dump lnone
+	drag 505 355 595 445; echo "frames 3"; dump lbox
+	printf 'event fp_objgroup filter lamps\nwait_log_any 5000 fp select filter: lamps on\n'; dump llamps
+	printf 'event fp_objgroup filter walls\nwait_log_any 5000 fp select filter: walls on\n'; dump lwalls
+	echo "quit"
+} > "$t/cmds3"
+BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=og2 timeout 240 "$here/Build/bin/buildat" \
+	-o launch_ui=launch_menu -w 1100x800 -u 1 -l 3 -o sound_mute=1 \
+	-C "$t/c" -D "$t/u" -a app/floorplanner/play -c @"$t/cmds3" > "$t/f3.log" 2>&1 ||
+	fail "drive 3 ($t/f3.log: $(grep -a "Command sequence failed" "$t/f3.log" | tail -1))"
+grep -aq "stack traceback\|Crash: SIG" "$t/f3.log" &&
+	fail "$(grep -a -m1 -A5 "stack traceback\|Crash: SIG" "$t/f3.log")"
+grep -a "fp_objgroup [a-z0-9]*: sel\|fp_objgroup field .*: \|fp_objgroup lampgroup: " "$t/f3.log" |
+	grep -av "cmdseq" | sed 's/.*fp_objgroup //' > "$t/dumps3"
+cat "$t/dumps3"
+python3 -I - "$t/dumps3" <<'PY' || fail "a group of a box and a lamp, Objects only ($t/f3.log)"
+import sys, re
+d, fv, ids = {}, {}, None
+for l in open(sys.argv[1]):
+    l = l.strip()
+    m = re.match(r"(\w+): sel ?(.*) groups .* title (.*)$", l)
+    if m:
+        d[m.group(1)] = (sorted(int(v) for v in m.group(2).split()), m.group(3))
+    elif l.startswith("lampgroup: "):
+        ids = sorted(int(v) for v in l.split()[1:])
+    elif l.startswith("field "):
+        k, v = l[6:].rsplit(": ", 1)
+        fv[k] = v
+assert ids and len(ids) == 2, ids
+assert d["lclick"] == (ids, "Group of 2 objects"), ("a click on the box", d["lclick"], ids)
+assert all(fv.get(k, "none") not in ("none", "") for k in ("X mm", "Z mm", "Y mm")), fv
+assert d["lnone"][0] == [] and d["lbox"][0] == ids, ("a box over the box alone", d["lbox"])
+assert d["llamps"][0] == ids, ("Lamps only: kept whole", d["llamps"])
+assert d["lwalls"][0] == [], ("Walls only: dropped whole", d["lwalls"])
+print("ok: Objects only: a click on the box and a box over it take the lamp too, the group's X, Z, Y fields;")
+print("ok: the filter turned to Lamps keeps the group whole, to Walls drops it whole")
+PY
+[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/group.png $t/group3d.png $t/fields.png $t/round2d.png $t/round3d.png $t/lamp.png"
 echo "PASS: objects grouped move, turn, copy, delete and undo as one"
