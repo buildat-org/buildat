@@ -325,11 +325,11 @@ function M.rts_camera(dt, at, node, par)
 			R.pressed = nil
 			mm = {x = 0, y = 0}
 		end
-		if not TOUCH and magic.input:GetMouseButtonDown(magic.MOUSEB_RIGHT) then
+		if not TOUCH and M.mouse_held(magic.MOUSEB_RIGHT) then
 			R.yaw = (R.yaw + mm.x * 0.3) % 360
 			R.pitch = math.max(15, math.min(89, R.pitch + mm.y * 0.2))
 			R.moved = R.moved + math.abs(mm.x) + math.abs(mm.y)
-		elseif not TOUCH and magic.input:GetMouseButtonDown(magic.MOUSEB_MIDDLE) then
+		elseif not TOUCH and M.mouse_held(magic.MOUSEB_MIDDLE) then
 			M.rts_pan_pixels(mm.x, mm.y)
 		end
 	end
@@ -468,7 +468,7 @@ end
 -- controls.lua's click() in the rts mode: a mouse's left selects, its right
 -- orders; a tap selects a unit of theirs, else orders
 function M.rts_tap(x, y, left, touch)
-	if not x or on_window(x, y) then
+	if not x or M.over_ui(x, y) then
 		return
 	end
 	if touch then
@@ -505,15 +505,14 @@ magic.SubscribeToEvent("MouseButtonDown", function(_, data)
 	local b = data:GetInt("Button")
 	-- (held: the system's pointer is not there, the UI hears nothing)
 	local held = locked() and not magic.input.mouseVisible
-	if on_window(x, y) then
-		if held and b == magic.MOUSEB_LEFT then
+	-- ([KIT_UI_INPUT_GATE] the UI's; held, Kit's pointer's click on it
+	-- pressed here)
+	if M.over_ui(x, y) then
+		if not held or b ~= magic.MOUSEB_LEFT then
+			return
+		elseif on_window(x, y) then
 			press_window(x, y)
-		end
-		return
-	end
-	if M.ui_at and M.ui_at(x, y) then
-		if held and b == magic.MOUSEB_LEFT and M.ui_press_at and
-				M.ui_press_at(x, y, true) then
+		elseif M.ui_press_at and M.ui_press_at(x, y, true) then
 			R.ui_down = {x, y}
 		end
 		return
@@ -599,7 +598,8 @@ magic.SubscribeToEvent("MouseButtonUp", function(_, data)
 end)
 
 magic.SubscribeToEvent("MouseWheel", function(_, data)
-	if not playing() or not magic.input:GetQualifierDown(magic.QUAL_SHIFT) then
+	if not playing() or not magic.input:GetQualifierDown(magic.QUAL_SHIFT) or
+			M.pointer_ui() then
 		return
 	end
 	local w = data:GetInt("Wheel")
@@ -613,11 +613,10 @@ magic.SubscribeToEvent("KeyDown", function(_, data)
 	if not playing() or data:GetBool("Repeat") or (M.ui_keys and M.ui_keys()) then
 		return
 	end
-	local f = magic.ui.focusElement
-	if f ~= nil and f:GetTypeName() == "LineEdit" then
+	local k = data:GetInt("Key")
+	if M.keys_ui(k) then
 		return
 	end
-	local k = data:GetInt("Key")
 	local base = R.cut or (R.at and R.at[2] + 1.5) or 0
 	if M.key("nudge_up", k) then
 		return set_cut(base + 1)

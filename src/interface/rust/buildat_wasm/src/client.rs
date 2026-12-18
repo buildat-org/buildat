@@ -5247,6 +5247,11 @@ impl UI {
 		let mut r = call(imports::buildat_c_UI_GetScale, &[&H(self.handle()) as &dyn Put]);
 		r.value().number()
 	}
+	/// UI:GetTopElementAt(number,number):any
+	pub fn GetTopElementAt(&self, a1: impl Put, a2: impl Put) -> Value {
+		let mut r = call(imports::buildat_c_UI_GetTopElementAt, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put, &a2 as &dyn Put]);
+		r.value()
+	}
 	/// UI:SetClipboardText(string):any
 	pub fn SetClipboardText(&self, a1: impl Put) -> Value {
 		let mut r = call(imports::buildat_c_UI_SetClipboardText, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
@@ -8722,6 +8727,8 @@ mod imports {
 		pub fn buildat_c_Sprite_set_rotation(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "UI:GetScale():number"]
 		pub fn buildat_c_UI_GetScale(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "UI:GetTopElementAt(number,number):any"]
+		pub fn buildat_c_UI_GetTopElementAt(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "UI:SetClipboardText(string):any"]
 		pub fn buildat_c_UI_SetClipboardText(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "UI:SetFocusElement(UIElement?):any"]

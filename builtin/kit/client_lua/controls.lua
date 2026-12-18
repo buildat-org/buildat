@@ -1887,7 +1887,7 @@ magic.SubscribeToEvent("MouseButtonDown", function(_, data)
 		local mp = magic.input:GetMousePosition()
 		x, y = mp.x, mp.y
 		-- [KIT_UI_COMPONENTS] a UI button's, not the world's
-		if M.ui_at and M.ui_at(x, y) then
+		if M.over_ui(x, y) then
 			return
 		end
 	end
@@ -1937,8 +1937,10 @@ end
 
 magic.SubscribeToEvent("MouseWheel", function(_, data)
 	-- ([KIT_RTS] the rts camera's with Shift moves its cut: rts.lua's)
+	-- ([KIT_UI_INPUT_GATE] over the UI a list's: kit.pointer_ui)
 	if not C.on or E.editing or paused() or camera_mode() == "first_person" or
-			camera_mode() == "rts" and magic.input:GetQualifierDown(magic.QUAL_SHIFT) then
+			camera_mode() == "rts" and magic.input:GetQualifierDown(magic.QUAL_SHIFT) or
+			M.pointer_ui() then
 		return
 	end
 	-- ([KIT_WHEEL_TRACKPAD] by the notch, the web's in tenths: a trackpad's
@@ -1980,11 +1982,10 @@ magic.SubscribeToEvent("KeyDown", function(_, data)
 	if not C.on or paused() then
 		return
 	end
-	local f = magic.ui.focusElement
-	if f ~= nil and f:GetTypeName() == "LineEdit" then
+	local k = data:GetInt("Key")
+	if M.keys_ui(k) then
 		return
 	end
-	local k = data:GetInt("Key")
 	if M.key("exit", k) then
 		exit_seat()
 	elseif M.key("use", k) and not data:GetBool("Repeat") then
@@ -2113,19 +2114,9 @@ local function touch_kind()
 	return decl().touch or "stick"
 end
 
+-- ([KIT_UI_INPUT_GATE] the touch bars are windows: kit.over_ui's)
 local function on_ui(x, y)
-	local sc = magic.ui.scale
-	for _, b in ipairs({C.bar or false, C.abar or false, C.lbar or false, C.mbar or false}) do
-		if b and b.visible then
-			local p, s = b.screenPosition, b.size
-			if x / sc >= p.x and y / sc >= p.y and x / sc < p.x + s.x and
-					y / sc < p.y + s.y then
-				return true
-			end
-		end
-	end
-	return paused() or ui_utils.clicks_wanted() or (O.on_ui and O.on_ui(x, y))
-			or (E.editing and M.over_ui(x, y)) or (M.ui_at and M.ui_at(x, y))
+	return paused() or M.over_ui(x, y)
 end
 
 -- [KIT_TOUCH_THUMBS] A thumb's button side, UI pixels: a pitch (a button's
@@ -3277,7 +3268,8 @@ magic.SubscribeToEvent("Update", function(_, data)
 	if walking() and not paused() and not TOUCH and M.view_turns() then
 		if not M.pointer_free() and (not E.editing or M.looking()) then
 			mx, my = ui_utils.mouse_look_move()
-		elseif magic.input:GetMouseButtonDown(magic.MOUSEB_RIGHT) then
+		elseif M.mouse_held(magic.MOUSEB_RIGHT) then
+			-- ([KIT_UI_INPUT_GATE] a drag the view's: none begun on a window)
 			local m = magic.input:GetMouseMove()
 			mx, my = m.x, m.y
 		end
@@ -3560,18 +3552,6 @@ function M.controls(o)
 	if TOUCH then
 		make_bar()
 	end
-end
-
--- [KIT_PHONE_EDITING] stage 4b: whether x, y (pixels) is on the touch bar
--- (the editor's over_ui: Jump is not a tap on the world)
-function M.touch_bar_at(x, y)
-	local b, sc = C.bar, magic.ui.scale
-	if not (b and b.visible) then
-		return false
-	end
-	local p, s = b.screenPosition, b.size
-	return x / sc >= p.x and y / sc >= p.y and x / sc < p.x + s.x and
-			y / sc < p.y + s.y
 end
 end
 -- vim: set noet ts=4 sw=4:

@@ -282,7 +282,7 @@ buildat.sub_packet("kit:digging", function(data)
 	digging = {cell = d.cell, due = now + wait * 1000000,
 		start = now + (wait - time) * 1000000, time = time}
 	hold.sent = cell_key(d.cell)
-	if magic.input:GetMouseButtonDown(magic.MOUSEB_LEFT) then
+	if M.mouse_held(magic.MOUSEB_LEFT) then
 		hold.on = true
 	end
 	log:info(string.format("kit: digging (%d,%d,%d): %.2f s, %d swings",
@@ -291,8 +291,8 @@ end)
 
 -- The left button held in play (a touchscreen's tap held till due)
 local function left_held()
-	return magic.input:GetMouseButtonDown(magic.MOUSEB_LEFT) and P.hands and
-			not E.editing and magic.ui.focusElement == nil and
+	return M.mouse_held(magic.MOUSEB_LEFT) and P.hands and
+			not E.editing and not M.keys_ui() and
 			not M.pointer_free()
 end
 
@@ -351,7 +351,7 @@ magic.SubscribeToEvent("Update", function()
 end)
 
 magic.SubscribeToEvent("MouseWheel", function(_, data)
-	if not P.hands or E.editing or magic.ui.focusElement ~= nil or
+	if not P.hands or E.editing or M.keys_ui() or M.pointer_ui() or
 			M.camera_mode() ~= "first_person" or M.pointer_free() then
 		return
 	end
@@ -369,7 +369,7 @@ end)
 
 magic.SubscribeToEvent("KeyDown", function(_, data)
 	local key = data:GetInt("Key")
-	if not P.hands or E.editing or magic.ui.focusElement ~= nil then
+	if not P.hands or E.editing or M.keys_ui(key) then
 		return
 	end
 	local own = M.slots_own and M.slots_own()
@@ -779,7 +779,7 @@ end
 
 -- The left button while playing (the pointer captured)
 local function playing()
-	return P.hands and not E.editing and magic.ui.focusElement == nil and
+	return P.hands and not E.editing and not M.keys_ui() and
 			not M.pointer_free() and
 			not require("buildat/extension/ui_utils").clicks_wanted()
 end
@@ -845,7 +845,7 @@ magic.SubscribeToEvent("Update", function()
 end)
 
 magic.SubscribeToEvent("KeyDown", function(_, data)
-	if P.hands and not E.editing and magic.ui.focusElement == nil and
+	if P.hands and not E.editing and not M.keys_ui(data:GetInt("Key")) and
 			M.key("reload", data:GetInt("Key")) then
 		reload()
 	end

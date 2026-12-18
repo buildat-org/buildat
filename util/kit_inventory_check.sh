@@ -12,7 +12,9 @@
 # chest holding 3 kit/dirt, an arena on the spawn (2 players, no
 # countdown, at_end living), and voxels to dig. Running, kitboss alone:
 #   1. the starting kits: stone in stacks of 10, 10 and 5, the blade, the
-#      arrows: the 5 slots full; the HUD: the hotbar of 3, the health bar
+#      arrows: the 5 slots full; the HUD: the hotbar of 3, the health bar;
+#      [KIT_UI_INPUT_GATE] a HUD panel's button (11, 12) clicked in play
+#      keeps the focus: the hotbar key 2 still holds slot 2
 #   2. holding slot 1, a place of kit/stone takes one from it; kit/dirt
 #      (not in hand) refused; a dig of dirt with the inventory full drops
 #      it as a pickup
@@ -145,6 +147,24 @@ wait_log 10000 kit: hud: hotbar 3 slots, held 1 kit/stone, health 20/20
 frames 10
 screenshot @T@/hud.png
 EOF
+	tools on
+	edit '{"op": "place", "type": "kit/ui_panel", "pos": [3, 1, 0]}'
+	set_ 11 shown true
+	set_ 11 keyboard '"off"'
+	edit '{"op": "place", "type": "kit/ui_button", "pos": [4, 1, 0]}'
+	edit '{"op": "parent", "id": 12, "parent": 11}'
+	set_ 12 label '"Hold"'
+	tools off
+	cat <<'EOF'
+click Button "Hold"
+wait_log 10000 kit: ui button 12 pressed
+keypress 2
+wait_log 10000 kit: holds slot 2
+EOF
+	tools on
+	set_ 11 shown false
+	tools off
+	printf 'event kit_slot 1\nsync 2000\n'
 	# 2. A place from the held slot, one not in hand, a dig into a full
 	# inventory
 	build '-1, 1, 3' kit/stone
@@ -241,6 +261,8 @@ want "$s" "kit/starting_kit 7: gives kitboss 25 kit/stone, 1 kitboss/blade" \
 	"kit/starting_kit 8: gives kitboss 3 kit/arrow"
 want "$b" "kit: hud: hotbar 3 slots, held 1 kit/stone, health 20/20"
 echo "ok: the starting kits at the round's start: stacks of 10 (the rule), the blade a slot; the HUD's hotbar and health"
+want "$b" "kit: ui button 12 pressed" "kit: holds slot 2"
+echo "ok: a HUD button clicked in play: the hotbar key still holds its slot"
 # 2.
 want "$s" "kitboss placed kit/stone at (-1,1,3): one taken from slot 1" \
 	"workbench: a build by kitboss refused: not in edit mode and not allowed at (-1,2,3): Not in hand: kit/dirt" \

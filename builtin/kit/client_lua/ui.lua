@@ -81,9 +81,10 @@
 -- `appear` (fade, slide, pop) as it is shown, `on_change` pop as its text or
 -- value changes, a bar's `pulse_below`; a panel's appear fade or slide, its
 -- contents with it. Drawn only: a pop's size is not the layout's.
---   kit.ui_at(x, y) -> whether the pointer (pixels) is on a UI component
---     that takes clicks (a button or a panel with a background in play;
---     any in edit mode), which the controls and the editor leave alone
+--   A UI component that takes clicks (a button or a panel with a
+--     background in play; any in edit mode) is enabled: kit.over_ui
+--     (input.lua) has the clicks on it the UI's, which the controls and the
+--     editor leave alone ([KIT_UI_INPUT_GATE])
 -- [KIT_HUD_STYLE] **The character sheet** (the textures style, a later
 -- stage, draws numbers from it): one image of 4 x 5 equal cells, left to
 -- right from the top: 0 1 2 3 / 4 5 6 7 / 8 9 : "/" / % - . , / and 4 cells
@@ -498,6 +499,8 @@ local function make(r, id, parent, in_panel)
 	-- held to the left): counted by the client's fit, a fit down moved it
 	-- out as the root grew and held the UI small
 	el:SetVar("FollowsRoot", "1")
+	-- ([KIT_UI_INPUT_GATE] a press on it, on top there, is ours: press())
+	el:SetVar("kit_ui", tostring(id))
 	r.el = el
 	r.parts = {}
 	local p = r.parts
@@ -1135,6 +1138,14 @@ end
 -- HUD view the HUD)
 local function framed()
 	return E.editing and not (M.hud_plain and M.hud_plain())
+end
+
+-- Whether a click on it is ours, not the world's: in edit mode each (to
+-- select it); in play what takes one; none in the Signals view's viewport
+local function clickable(r)
+	return not (M.hud_area and M.hud_area()) and (E.editing or
+			r.kind == "button" or r.kind == "input" or r.kind == "chat" or
+			r.kind == "list" or (r.kind == "panel" and r.has_bg))
 end
 
 -- [KIT_LAYOUT_AUTO] A panel's layout ("none", "column", "row"): "auto" a
@@ -2246,8 +2257,10 @@ local function update()
 					u.action == "pause_menu" then
 				menu_on = true
 			end
-			if differs(r, "enabled", frame or r.kind ~= "text") then
-				r.el.enabled = frame or r.kind ~= "text"
+			-- ([KIT_UI_INPUT_GATE] enabled: a click on it is the UI's, not the
+			-- world's, kit.over_ui)
+			if differs(r, "enabled", clickable(r)) then
+				r.el.enabled = clickable(r)
 			end
 			local blink = tonumber(u.blink_below) or 0
 			r.blinking = not E.editing and r.frac ~= nil and blink > 0 and
@@ -2431,7 +2444,7 @@ local function update()
 		end
 	end
 	-- ([KIT_RTS] not with the pointer free anyway, the rts camera's or a top
-	-- down one's: its clicks are the game's, the panel's own under ui_at, and
+	-- down one's: its clicks are the game's, the panel's own under kit.over_ui, and
 	-- Deepcore's build bar up made every click on a unit nothing)
 	want.visible = wants and not (M.pointer_free and M.pointer_free())
 	full_menu = menu_on
@@ -2493,6 +2506,9 @@ local function draw_handles()
 			b.priority = -2
 			b.bringToFront = false
 			b.color = M.HOVER
+			-- ([KIT_UI_INPUT_GATE] the UI's, and ours: press())
+			b.enabled = true
+			b:SetVar("kit_ui", "handle")
 			HANDLES[i] = b
 		end
 	end
@@ -2822,18 +2838,12 @@ magic.SubscribeToEvent("command_seq:kit_ui_text", function(_, data)
 end)
 
 -- The one at x, y (pixels): the innermost, of those the smallest
-local own_check = false
 local function hit(x, y)
-	if own_check then
-		return nil
-	end
 	local sc = magic.ui.scale
 	x, y = x / sc, y / sc
 	local best, area = nil, nil
 	for id, r in pairs(U) do
-		if r.el and shown(r.el) and (E.editing or r.kind == "button" or
-				r.kind == "input" or r.kind == "chat" or r.kind == "list" or
-				(r.kind == "panel" and r.has_bg)) then
+		if r.el and shown(r.el) and clickable(r) then
 			local ok, a = pcall(function()
 				local p, s = r.el.screenPosition, r.el.size
 				return x >= p.x and y >= p.y and x < p.x + s.x and
@@ -2863,11 +2873,6 @@ local function handle_at(x, y)
 	return nil, sel
 end
 
-function M.ui_at(x, y)
-	return hit(x, y) ~= nil or (E.editing and not own_check and
-			handle_at(x, y) ~= nil)
-end
-
 -- [KIT_RTS_PLAYTEST_1] A press (down) or release of the button at x, y
 -- (pixels) as a click there: the rts camera's held pointer, which the UI does
 -- not see. true: a button was there
@@ -2887,10 +2892,10 @@ local function press(x, y)
 	if not E.editing or (M.looking and M.looking()) then
 		return
 	end
-	own_check = true
-	local over = M.over_ui and M.over_ui(x, y)
-	own_check = false
-	if over then
+	-- (the top there not ours: the editor's panel, a dialog; or the UI's
+	-- whatever the top: a dropdown, a screen, the pause menu)
+	local over, t, more = M.over_ui(x, y)
+	if over and (more or t:GetVar("kit_ui") == "") then
 		return
 	end
 	local h, sel = handle_at(x, y)

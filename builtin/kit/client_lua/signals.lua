@@ -1626,6 +1626,8 @@ function SG.world_viewport()
 	-- over the client's own picture of the world (-10000)
 	w.priority = -9000
 	w.opacity = 1
+	-- ([KIT_UI_INPUT_GATE] the pointer on it the view's, kit.over_ui)
+	w:SetVar("kit_view", "1")
 	SG.view_win = w
 	local v = w:CreateChild("View3D")
 	v:SetFixedSize(160, 120)
@@ -1703,8 +1705,10 @@ local function orbit_at(x, y)
 	local e = NT.sig() and S.primary and find(S.primary)
 	x, y = x / sc, y / sc
 	local round = e and e.pos or NT.sig() and NT.sh.on() and scene_middle()
+	-- ([KIT_UI_INPUT_GATE] the viewport's window is the view's: kit_view;
+	-- none while a menu or a dialog of the view's is up)
 	return a and round and not W.ctx and not W.dialog and
-			not ui_utils.dropdown_open() and not ui_utils.clicks_wanted() and
+			not M.over_ui(x * sc, y * sc) and
 			x >= a.x and y >= a.y and x < a.x + a.w and y < a.y + a.h
 end
 
@@ -1733,7 +1737,7 @@ end)
 magic.SubscribeToEvent("MouseMove", function(_, data)
 	if SG.dragging then
 		-- (let go outside the window, the Up may not come)
-		SG.dragging = magic.input:GetMouseButtonDown(magic.MOUSEB_RIGHT)
+		SG.dragging = M.mouse_held(magic.MOUSEB_RIGHT)
 		orbit_turn(data:GetInt("DX"), data:GetInt("DY"), 0.3)
 	end
 end)

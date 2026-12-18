@@ -1235,21 +1235,8 @@ local function inside(w, x, y)
 end
 
 -- Whether the pointer (pixels) is on a panel, a menu or a dialog: not the
--- view's
-local function over_ui(mx, my)
-	local sc = magic.ui.scale
-	local x, y = mx / sc, my / sc
-	for _, w in pairs(W) do
-		if w.visible and inside(w, x, y) then
-			return true
-		end
-	end
-	return ui_utils.dropdown_open() or ui_utils.clicks_wanted() or
-			(E.menu ~= nil and E.menu.held()) or (M.ui_at ~= nil and M.ui_at(mx, my))
-			or (M.touch_bar_at ~= nil and M.touch_bar_at(mx, my))
-end
-
-M.over_ui = over_ui
+-- view's ([KIT_UI_INPUT_GATE] input.lua's one test)
+local over_ui = M.over_ui
 
 local refresh, show_log, rebuild_bar, set_view, terrain_panel, walk_here
 local inspector_window
@@ -5216,6 +5203,8 @@ magic.SubscribeToEvent("command_seq:kit_cam_where", function(_, data)
 			.. "(%s)", p.x, p.y, p.z, data:GetString("Param")))
 	log:info(string.format("kit editor: the plan %.2f across (%s)", S.span or 0,
 			data:GetString("Param")))
+	log:info(string.format("kit editor: the 3D view's yaw %.2f, pitch %.2f (%s)",
+			S.yaw or 0, S.pitch or 0, data:GetString("Param")))
 	local pm = S.pick_met or {0, 0}
 	log:info(string.format("kit editor: the last pick met %d looks of %d (%s)",
 			pm[1], pm[2], data:GetString("Param")))
@@ -8320,8 +8309,7 @@ local function place_cameras()
 end
 
 local function typing()
-	local f = magic.ui.focusElement
-	return f ~= nil and f:GetTypeName() == "LineEdit"
+	return M.keys_ui()
 end
 
 local function key_held(k)

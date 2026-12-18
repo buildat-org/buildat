@@ -916,6 +916,7 @@ BUILDAT_CLIENT_IMPORT("Sprite.hotSpot=IntVector2", buildat_c_Sprite_set_hotSpot)
 BUILDAT_CLIENT_IMPORT("Sprite.rotation:number", buildat_c_Sprite_get_rotation)
 BUILDAT_CLIENT_IMPORT("Sprite.rotation=number", buildat_c_Sprite_set_rotation)
 BUILDAT_CLIENT_IMPORT("UI:GetScale():number", buildat_c_UI_GetScale)
+BUILDAT_CLIENT_IMPORT("UI:GetTopElementAt(number,number):any", buildat_c_UI_GetTopElementAt)
 BUILDAT_CLIENT_IMPORT("UI:SetClipboardText(string):any", buildat_c_UI_SetClipboardText)
 BUILDAT_CLIENT_IMPORT("UI:SetFocusElement(UIElement?):any", buildat_c_UI_SetFocusElement)
 BUILDAT_CLIENT_IMPORT("UI:SetUseSystemClipboard(boolean)", buildat_c_UI_SetUseSystemClipboard)
@@ -3992,6 +3993,8 @@ public:
 	constexpr explicit UI(unsigned int handle): Object(handle) {}
 	// UI:GetScale():number
 	double GetScale() const;
+	// UI:GetTopElementAt(number,number):any
+	::buildat::Value GetTopElementAt(double a1, double a2) const;
 	// UI:SetClipboardText(string):any
 	::buildat::Value SetClipboardText(::buildat::Str a1) const;
 	// UI:SetFocusElement(UIElement?):any
@@ -5749,6 +5752,7 @@ inline void Sprite::hotSpot(const ::buildat::IntVector2 & a1) const{ ::buildat::
 inline double Sprite::rotation() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Sprite_get_rotation, *this); return r.number(); }
 inline void Sprite::rotation(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Sprite_set_rotation, *this, a1); (void)r; }
 inline double UI::GetScale() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_UI_GetScale, *this); return r.number(); }
+inline ::buildat::Value UI::GetTopElementAt(double a1, double a2) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_UI_GetTopElementAt, *this, a1, a2); return r.value(); }
 inline ::buildat::Value UI::SetClipboardText(::buildat::Str a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_UI_SetClipboardText, *this, a1); return r.value(); }
 inline ::buildat::Value UI::SetFocusElement() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_UI_SetFocusElement, *this); return r.value(); }
 inline ::buildat::Value UI::SetFocusElement(const ::buildat::UIElement & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_UI_SetFocusElement, *this, a1); return r.value(); }

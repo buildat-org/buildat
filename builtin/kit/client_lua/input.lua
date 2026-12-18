@@ -180,6 +180,125 @@ function M.declare_keys(label, keys)
 	return type(names) == "table" and out or nil
 end
 
+-- ---- [KIT_UI_INPUT_GATE] **The UI's or the view's**: one test for each
+-- reader of the mouse, the wheel, a finger and the keys (the editor, play's
+-- look and clicks, the rts camera, the Signals view, the hands, the
+-- hotbar): Urho3D's UI takes its own events, but the raw input reaches
+-- every reader.
+--   kit.over_ui(x, y) -> whether x, y (pixels) is the UI's, the top
+--     element there (nil: none), and whether it is the UI's whatever the
+--     top is: what a click there would go to (ui:GetTopElementAt, an
+--     enabled element's top: a window, a dialog, a menu, a HUD's button);
+--     whatever the top, an open dropdown, a screen that wants clicks
+--     (ui_utils.clicks_wanted), the pause menu, the app's
+--     O.on_ui(x, y). A layer to be seen and not clicked is not enabled
+--     (Urho3D's default for a UIElement, a Text, a BorderImage); one that
+--     must be, a picture of the world (the Signals view's), has the var
+--     "kit_view" set on its top: the pointer there is the view's
+--   kit.pointer_ui() -> whether the pointer is the UI's now: a button held,
+--     whose its press was (a drag off a window stays the window's, one from
+--     the view over a window the view's); with the cursor hidden never
+--   kit.mouse_held(b) -> button b held by a press the view had
+--   kit.keys_ui(key) -> whether the key is the UI's: a field has the focus
+--     (a button keeps the focus after a click, and takes no keys; so does
+--     a list or a panel's ScrollView, clicked on a label or a gap, and the
+--     editor's nudges and the view's arrow turn keep their keys)
+local HAS_AT = select(2, pcall(function()
+	return magic.ui.GetTopElementAt ~= nil
+end)) == true
+-- simplified: a client older than GetTopElementAt sees the root's own
+-- enabled children by their rects (a hotbar's slots under a plain layer
+-- missed, priority ignored); the client's update is the upgrade
+local function top_at(x, y)
+	if HAS_AT then
+		return magic.ui:GetTopElementAt(x, y)
+	end
+	local r, sc = magic.ui.root, magic.ui.scale
+	for i = r:GetNumChildren() - 1, 0, -1 do
+		-- (nil: a child the sandbox does not hand out, the trusted overlay's)
+		local c = r:GetChild(i)
+		if c and c.visible and c.enabled then
+			local p, s = c.screenPosition, c.size
+			if x >= p.x * sc and y >= p.y * sc and
+					x < (p.x + s.x) * sc and y < (p.y + s.y) * sc then
+				return c
+			end
+		end
+	end
+	return nil
+end
+function M.over_ui(x, y)
+	local t = top_at(x, y)
+	local more = ui_utils.dropdown_open() or ui_utils.clicks_wanted() or
+			(E.menu ~= nil and E.menu.held()) or
+			(O.on_ui ~= nil and O.on_ui(x, y)) or false
+	return (t ~= nil and t:GetVar("kit_view") == "") or more, t, more
+end
+local press_ui = {}
+magic.SubscribeToEvent("MouseButtonDown", function(_, data)
+	local mp = magic.input:GetMousePosition()
+	press_ui[data:GetInt("Button")] = magic.input.mouseVisible and
+			M.over_ui(mp.x, mp.y)
+end)
+function M.pointer_ui()
+	if not magic.input.mouseVisible then
+		return false
+	end
+	for b, ui in pairs(press_ui) do
+		if magic.input:GetMouseButtonDown(b) then
+			return ui
+		end
+	end
+	local mp = magic.input:GetMousePosition()
+	return M.over_ui(mp.x, mp.y)
+end
+function M.mouse_held(b)
+	return magic.input:GetMouseButtonDown(b) and not press_ui[b]
+end
+function M.keys_ui()
+	local f = magic.ui.focusElement
+	return f ~= nil and f:GetTypeName() == "LineEdit"
+end
+log:info("kit: the UI's pointer by " .. (HAS_AT and "GetTopElementAt" or
+		"the root's children (an older client)"))
+-- A check's older client: "event kit_ui_by_children" has the pointer by
+-- the root's children from then on
+magic.SubscribeToEvent("command_seq:kit_ui_by_children", function()
+	HAS_AT = false
+	log:info("kit: the UI's pointer by the root's children (the check's)")
+end)
+-- A check's window, in none of Kit's lists, with a field ("kit test
+-- field") and under it a panel's gap (a ScrollView, 140 down to 8 above
+-- its bottom): "event kit_test_window x y w h" (pixels) puts it up, with
+-- no parameter takes it down
+local test_window = nil
+magic.SubscribeToEvent("command_seq:kit_test_window", function(_, data)
+	if test_window then
+		test_window:Remove()
+		test_window = nil
+	end
+	local p = {}
+	for v in data:GetString("Param"):gmatch("%d+") do
+		p[#p + 1] = math.floor(tonumber(v) / magic.ui.scale)
+	end
+	if #p == 4 then
+		test_window = magic.ui.root:CreateChild("Window")
+		test_window:SetStyleAuto()
+		test_window:SetPosition(p[1], p[2])
+		test_window:SetFixedSize(p[3], p[4])
+		local f = test_window:CreateChild("LineEdit")
+		f:SetStyleAuto()
+		f:SetName("kit test field")
+		f:SetPosition(8, 8)
+		f:SetFixedSize(math.max(8, p[3] - 16), 24)
+		local g = test_window:CreateChild("ScrollView")
+		g:SetStyleAuto()
+		g:SetPosition(8, 140)
+		g:SetFixedSize(math.max(8, p[3] - 16), math.max(8, p[4] - 148))
+	end
+	log:info("kit: the test window " .. (#p == 4 and "up" or "down"))
+end)
+
 -- [KIT_UI_KEYS] While a screen of Kit's UI has the keys (ui.lua's
 -- kit.ui_keys) play gets none: only Edit mode's key goes
 local function withheld(id)
@@ -221,7 +340,7 @@ end
 -- [KIT_SMALL_PIECES] a world action's mouse button held (not on a touchscreen:
 -- a tap reads as the left button)
 local function mouse_button(b)
-	return b ~= nil and not TOUCH and magic.input:GetMouseButtonDown(b)
+	return b ~= nil and not TOUCH and M.mouse_held(b)
 end
 -- An axis (0, 1: the left stick's x and y; 2, 3: the right's), -1..1, 0
 -- inside a dead zone
@@ -236,14 +355,15 @@ end
 function M.key_down(id)
 	local c = S.code[id]
 	return not withheld(id) and ((c ~= nil and c ~= 0 and
-			magic.input:GetKeyDown(c)) or pad_button(S.pad[id]) or false)
+			magic.input:GetKeyDown(c) and not M.keys_ui(c)) or
+			pad_button(S.pad[id]) or false)
 end
 
 -- Whether the action's key went down since the last frame
 function M.key_press(id)
 	local c = S.code[id]
 	return c ~= nil and c ~= 0 and not withheld(id) and
-			magic.input:GetKeyPress(c)
+			magic.input:GetKeyPress(c) and not M.keys_ui(c)
 end
 
 function M.key_name(id)
@@ -290,13 +410,8 @@ function M.press_action(name, down)
 	buildat.send_packet("kit:action", name .. (down and " 1" or " 0"))
 end
 
-local function typing()
-	local f = magic.ui.focusElement
-	return f ~= nil and f:GetTypeName() == "LineEdit"
-end
-
 local function playing()
-	return not E.editing and not typing() and not (O.paused and O.paused())
+	return not E.editing and not M.keys_ui() and not (O.paused and O.paused())
 			and not ui_utils.mouse_look_paused() and not withheld()
 end
 
