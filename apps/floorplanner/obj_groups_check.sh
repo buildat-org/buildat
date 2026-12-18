@@ -20,7 +20,9 @@
 # the hung one below 0 moves none), four walls round it, then its Gap +X
 # (Tab on to -X, which acts on the gap +X left), +Z and -Z mm: each moves
 # every member alike (the hung one's offset the other way), and Ctrl+Z
-# twice takes back the last two, one each. Ctrl+C, Ctrl+V pastes them as a group. A
+# twice takes back the last two, one each. [FP_GROUP_OFFSET] The Offset
+# typed (the standing members and the hung one up alike) is one undo
+# step. Ctrl+C, Ctrl+V pastes them as a group. A
 # second run on the same files finds the groups as they were. A
 # screenshot of the group selected as group.png, in 3D group3d.png
 # (KEEP_TMP=1 keeps them).
@@ -106,6 +108,9 @@ C
 	printf 'keypress Up\nframes 3\nkeypress Return\n'; dump fnudge
 	field "Z mm" 2000; dump fz
 	field "Offset mm" 200; dump foff
+	# [FP_GROUP_OFFSET] one undo step, then again
+	ctrl Z; dump foffundo
+	field "Offset mm" 200; dump foff2
 	# The hung one's offset below 0: refused whole
 	field "Offset mm" 5000; dump frefused
 	echo "event fp_objgroup walls"; echo "wait_log_any 5000 fp_objgroup walls:"
@@ -248,6 +253,9 @@ assert abs(middle("fz")[1] - 2000) <= 0.5, ("Z typed", middle("fz"))
 m = step("fz", "foff")
 want = 200 - int(fv["Offset mm"][0])
 assert want != 0 and all(m[i] == (0, 0, -want if i == h else want) for i in ids), ("offset", want, m)
+assert d["foffundo"]["pos"] == d["fz"]["pos"] and d["foff2"]["pos"] == d["foff"]["pos"], (
+    "the Offset undone", d["fz"], d["foffundo"], d["foff2"])
+print("ok: an Offset typed moves the standing and the hung member up alike, one undo step")
 assert d["foff"]["pos"][h][3] - (5000 - 200) < 0 and d["frefused"]["pos"] == d["foff"]["pos"], (
     "refused whole", d["foff"], d["frefused"])
 print("ok: an Offset below 0 for the hung member moves none")
