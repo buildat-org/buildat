@@ -32,6 +32,10 @@ local grid_node = scene:CreateChild("PlanGrid")
 local ghost_node = scene:CreateChild("PlanGhost")
 -- And the selection's outlines (draw_overlay)
 M.sel_lines_node = scene:CreateChild("SelLines")
+-- And the nodes' crosses in 3D (draw_overlay)
+M.crosses_node = scene:CreateChild("NodeCrosses")
+-- (a node's cross neither selected nor hovered)
+local NODE_COL = magic.Color(0.1, 0.3, 0.8)
 M.build_gen = 0
 M.sel_gen = 0
 
@@ -655,15 +659,55 @@ local function draw_overlay()
 		-- (in the plan view those in it alone: a big plan's are thousands of
 		-- debug lines a frame)
 		local m = S.view == "2d" and 60 * mm_per_px() or math.huge
-		for _, n in ipairs(of_type("node")) do
+		-- [FP_RUNS3D_PERF] In 3D a line list (as Electrical's box labels),
+		-- made again when what it shows may have changed: a debug cross a
+		-- frame each was ~40 % of the 3D view's Lua
+		-- (the others' drags move nodes: M.others_gen, editor.lua's others_changed)
+		local out, key = S.view ~= "2d" and {}, M.build_gen .. ":" .. M.sel_gen .. ":" ..
+				tostring(hover) .. ":" .. tostring(big) .. ":" .. tostring(S.layout) .. ":" ..
+				tostring(M.others_gen)
+		if out and not S.drag and key == M.crosses_key then
+			out = nil
+		end
+		M.crosses_key = out ~= false and key or nil
+		for _, n in ipairs((S.view == "2d" or out) and of_type("node") or {}) do
 			local x, z = node_pos(n.id)
-			local on = S.sel[n.id] or S.nodes[n.id]
 			local shown = math.abs(x - S.cx) <= hx + m and math.abs(z - S.cz) <= hz + m
+			local col, cr, cg, cb
+			if shown then
+				col = n.id == hover and E.HOVER or (S.sel[n.id] or S.nodes[n.id]) and accent or
+						NODE_COL
+				if out then
+					cr, cg, cb = col.r, col.g, col.b
+				end
+			end
 			for _, d in ipairs(shown and strokes or {}) do
-				debug:AddCross(P(x + d, z + d), size, n.id == hover and E.HOVER or
-						on and accent or magic.Color(0.1, 0.3, 0.8), S.view ~= "2d")
+				if out then
+					-- (Urho3D's AddCross: a line along each axis)
+					local cx, cz, h = W(x + d), W(z + d), size / 2
+					for _, a in ipairs({{h, 0, 0}, {0, h, 0}, {0, 0, h}}) do
+						for _, v in ipairs({{cx - a[1], y - a[2], cz - a[3]},
+								{cx + a[1], y + a[2], cz + a[3]}}) do
+							local k = #out
+							out[k + 1], out[k + 2], out[k + 3] = v[1], v[2], v[3]
+							out[k + 4], out[k + 5], out[k + 6], out[k + 7] = cr, cg, cb, 1
+						end
+					end
+				else
+					debug:AddCross(P(x + d, z + d), size, col, S.view ~= "2d")
+				end
 			end
 		end
+		if out then
+			M.crosses_n, E.lines3d_made = #out, (E.lines3d_made or 0) + 1
+			if #out > 0 then
+				buildat.set_line_geometry(M.crosses_node, out)
+				M.crosses_node:GetComponent("CustomGeometry"):SetMaterial(0, E.lines3d_material)
+			end
+		end
+		M.crosses_node.enabled = out ~= false and M.crosses_n > 0
+	else
+		M.crosses_node.enabled, M.crosses_key = false, nil
 	end
 	-- The box being dragged out, and a box's footprint being drawn
 	local d = S.drag

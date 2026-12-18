@@ -3082,20 +3082,27 @@ magic.SubscribeToEvent("command_seq:fp_elec", function(_, ev)
 			return "other"
 		end
 		local hl, n = {}, {}
-		for _, h in ipairs(S.guide and S.guide.hl or {}) do
+		local function item(h)
 			local e = d.ents[h.id or 0]
-			hl[#hl + 1] = h.kind .. (e and e.type == "ebox" and " " ..
+			return h.kind .. (e and e.type == "ebox" and " " ..
 					el.box_name(d.ents, e.id) or e and e.type == "erun" and " " ..
 					el.box_name(d.ents, e.ints.a) .. "-" .. el.box_name(d.ents, e.ints.b) or
 					"") .. (h.pt and " pt" or h.ins and " ins" or "") .. " " ..
 					(h.col and cname(h.col) or "hover")
 		end
+		for _, h in ipairs(S.guide and S.guide.hl or {}) do
+			hl[#hl + 1] = item(h)
+		end
 		E.elec_overlay(function(_, _, _, _, c)
 			n[cname(c)] = (n[cname(c)] or 0) + 1
 		end, function() end)
+		-- ([FP_RUNS3D_PERF] a touchscreen's guide picks nothing: Select's
+		-- pick under the finger instead)
+		local t = S.touch and M.press_target()
 		log:info(string.format("fp elec hover %s: hl [%s] lines accent %d hover %d " ..
 				"place %d; left %s", arg, table.concat(hl, ", "), n.accent or 0,
-				n.hover or 0, n.place or 0, S.guide and S.guide.left or ""))
+				n.hover or 0, n.place or 0, S.touch and "pick " .. (t and item(t) or "none") or
+				S.guide and S.guide.left or ""))
 		-- (the guide's lines as shown and the tooltip, the overlay's just
 		-- drawn: [FP_TOUCH_NO_HOVER_GUIDE])
 		log:info("fp elec hover " .. arg .. " text: " ..

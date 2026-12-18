@@ -1,0 +1,4 @@
+<!-- [FP_RUNS3D_PERF] fp_lines.xml's -->
+<technique vs="Unlit" ps="Unlit" vsdefines="VERTEXCOLOR NOUV" psdefines="VERTEXCOLOR">
+	<pass name="fplines" depthwrite="false" />
+</technique>

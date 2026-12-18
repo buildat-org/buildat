@@ -240,6 +240,8 @@ lit_material.shadowCullMode = magic.CULL_NONE
 local preview_material = magic.cache:GetResource("Material",
 		"main/palette_preview.xml")
 local flat_material = magic.cache:GetResource("Material", "main/flat_vcol.xml")
+-- [FP_RUNS3D_PERF] The 3D view's lines drawn once made (fp_lines.xml)
+local lines3d_material = magic.cache:GetResource("Material", "main/fp_lines.xml")
 -- [FP_EL_LAYERS_ON_TOP] The Electrical view's layers in the plan view, over
 -- the scene by draw order, not by depth (fp_top_tech.xml): an object's top
 -- just under the cut covered them. The dims 100 and 101 (fp_dim*.xml),
@@ -457,6 +459,7 @@ local function viewport_for(v)
 		M.probes_init()
 		M.wb_init()
 	end
+	rp:Append(magic.cache:GetResource("XMLFile", "main/fp_lines_rp.xml"))
 	vp.renderPath = rp
 	return vp
 end
@@ -1726,6 +1729,7 @@ E.LEAF_T, E.M, E.S, E.TRI_LISTS = LEAF_T, M, S, TRI_LISTS
 E.UNLIT, E.UP, E.V3, E.W = UNLIT, UP, V3, W
 E.WHITE, E.box_geometry, E.build_room_data, E.caps_node = WHITE, box_geometry, build_room_data, caps_node
 E.copy_fields, E.fill, E.flat_material = copy_fields, fill, flat_material
+E.lines3d_material = lines3d_material
 E.top_materials = top_materials
 E.flat_polygon, E.geom, E.glass_material, E.grid_step = flat_polygon, geom, glass_material, grid_step
 E.ground_node, E.images_node, E.is_lamp_entry, E.kelvin_rgb = ground_node, images_node, is_lamp_entry, kelvin_rgb
@@ -6063,6 +6067,8 @@ do
 		end
 		return nil
 	end
+	-- (for a check: tool_electrical_check's hover on a touchscreen)
+	M.press_target = press_target
 
 	-- The material of what a click selected: a wall's by the face it was
 	-- selected by, a room's floor, an object's own; nil for what has none of
@@ -8657,7 +8663,10 @@ do
 		elseif S.orbit and plan_facing() and not S.no_plan_return then
 			g.right = plan_aligned() and "let go: back to the plan view" or
 					"turn it north-up to let go into the plan view"
-		else
+		elseif not S.touch then
+			-- ([FP_RUNS3D_PERF] on a touchscreen none of these lines or the
+			-- highlight shows, and its picks a frame were a third of a
+			-- phone's frame in 3D)
 			if S.view == "walk" then
 				g.right, g.middle = "drag: turn", "drag: walk"
 			else
@@ -8739,7 +8748,10 @@ do
 		end
 		local tool = S.place_copy and "place_copy" or S.tool
 		if tool == "select" or tool == "node" then
-			local t = press_target()
+			-- ([FP_RUNS3D_PERF] none on a touchscreen: its line and highlight
+			-- show nowhere, and a pick a frame was a fifth of a phone's frame
+			-- in 3D)
+			local t = not S.touch and press_target()
 			-- [FP_BEND_REMOVE] (mouse_down's)
 			if tool == "select" and t and t.pt and edit and not (S.press or S.drag) then
 				g.right = "click: remove this point"
@@ -8807,8 +8819,9 @@ do
 			E.tools[tool].guide(g, hl)
 		elseif tool == "box" and sel_count() > 0 then
 			-- (mouse_up's: the selected object kept, a drag moving it; a click
-			-- elsewhere lets go of it)
-			local t = press_target()
+			-- elsewhere lets go of it; [FP_RUNS3D_PERF] no pick a frame on a
+			-- touchscreen: its line and highlight show nowhere)
+			local t = not S.touch and press_target()
 			if t then
 				hl({kind = "instance", id = t.id})
 				g.left = "keep " .. name_of(t.id) .. " selected" ..
@@ -9219,7 +9232,7 @@ end
 -- The plan closed for another ([FP_OTHER_PLAN]): the editor waits, drawing
 -- and showing nothing, until the next plan's snapshot resumes it
 local SCENE_PARTS = {walls_node, caps_node, overhead_node, pieces_node,
-	images_node, lamps_node}
+	images_node, lamps_node, M.crosses_node}
 function M.suspend()
 	close_pause()
 	S.suspended = true
@@ -9877,7 +9890,10 @@ function M.update(dt)
 	if M.clock.text ~= clock then
 		M.clock:SetText(clock)
 	end
+	-- ([FP_RUNS3D_PERF] its time summed, for a check: elec_runs3d's perf)
+	local ot = buildat.get_time_us()
 	draw_overlay()
+	E.overlay_us = (E.overlay_us or 0) + buildat.get_time_us() - ot
 	for i = label_i + 1, #label_nodes do
 		label_nodes[i].visible = false
 	end
@@ -9953,6 +9969,8 @@ function M.start(d)
 	end
 	doc.others_changed = function()
 		S.dirty = true
+		-- (the overlay's 3D crosses made again: their previews moved nodes)
+		M.others_gen = (M.others_gen or 0) + 1
 	end
 	doc.voxels_changed = function()
 		S.dirty = true

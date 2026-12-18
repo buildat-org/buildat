@@ -1,0 +1,5 @@
+<!-- [FP_RUNS3D_PERF] The 3D view's last command (editor.lua viewport_for):
+     fp_lines.xml's lines, where the debug renderer draws -->
+<renderpath>
+	<command type="scenepass" pass="fplines" />
+</renderpath>

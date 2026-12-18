@@ -1,0 +1,7 @@
+<!-- [FP_RUNS3D_PERF] Lines in the 3D view drawn as its debug lines were:
+     after the tone map and the eye (fp_lines_rp.xml's pass, last),
+     depth tested, unlit in their vertex colours (CoreData's Unlit, as
+     flat_vcol.xml) -->
+<material>
+	<technique name="main/fp_lines_tech.xml" />
+</material>
