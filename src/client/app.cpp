@@ -1540,10 +1540,30 @@ struct CApp: public App, public magic::Application
 	std::atomic<uint32_t> m_sdl_ticks{0};
 	static int sdl_watch(void *a, SDL_Event *e)
 	{
-		if(e->type != SDL_POLLSENTINEL){
-			static_cast<CApp*>(a)->m_sdl_ticks = e->common.timestamp;
-			static_cast<CApp*>(a)->m_sdl_type = e->type;
+		// Not input: what a device or the system sends by itself (a
+		// gamepad's stick jitters, a sensor streams, the clipboard and the
+		// audio devices change); a stick pushed past a quarter is input.
+		// simplified: a stick held still sends nothing, like a held key it
+		// is the app's to redraw() for; on the web a gamepad is read by
+		// polling in a frame's input update, so it wakes nothing
+		switch(e->type){
+		case SDL_JOYAXISMOTION:
+			if(std::abs(e->jaxis.value) < 8192)
+				return 0;
+			break;
+		case SDL_CONTROLLERAXISMOTION:
+			if(std::abs(e->caxis.value) < 8192)
+				return 0;
+			break;
+		case SDL_JOYBALLMOTION: case SDL_JOYBATTERYUPDATED:
+		case SDL_CONTROLLERSENSORUPDATE: case SDL_CONTROLLERSTEAMHANDLEUPDATED:
+		case SDL_SENSORUPDATE: case SDL_CLIPBOARDUPDATE:
+		case SDL_AUDIODEVICEADDED: case SDL_AUDIODEVICEREMOVED:
+		case SDL_POLLSENTINEL:
+			return 0;
 		}
+		static_cast<CApp*>(a)->m_sdl_ticks = e->common.timestamp;
+		static_cast<CApp*>(a)->m_sdl_type = e->type;
 		return 0;
 	}
 	// Why the last frame came, for the log line after a still stretch, and
@@ -1626,6 +1646,10 @@ struct CApp: public App, public magic::Application
 	{
 		const int64_t now = get_timeofday_us();
 		if(!frame_wanted(now)){
+			// (a check waits for it: idle_frames_check.sh)
+			if(!m_skipped && m_idle_on)
+				log_v(MODULE, "idle frames: still after frame %lld, the next due in %lld ms",
+						(long long)m_frame_count, (long long)(m_due_us - now) / 1000);
 			m_skipped = true;
 			tick();
 #ifndef __EMSCRIPTEN__
@@ -1678,6 +1702,9 @@ struct CApp: public App, public magic::Application
 			if(atoi(e) > 0)
 				m_idle_floor_us = atoi(e) * (int64_t)1000;
 		}
+#if !defined(__GNUC__) || __EXCEPTIONS
+		try {
+#endif
 		Setup();
 		if(exitCode_)
 			return exitCode_;
@@ -1699,9 +1726,17 @@ struct CApp: public App, public magic::Application
 #else
 		while(!engine_->IsExiting())
 			loop_step();
+		SDL_DelEventWatch(sdl_watch, this);
 		Stop();
 #endif
 		return exitCode_;
+#if !defined(__GNUC__) || __EXCEPTIONS
+		} catch(std::bad_alloc&){
+			magic::ErrorDialog(GetTypeName(),
+					"An out-of-memory error occurred. The application will now exit.");
+			return EXIT_FAILURE;
+		}
+#endif
 	}
 
 #ifdef __EMSCRIPTEN__
@@ -1778,6 +1813,8 @@ struct CApp: public App, public magic::Application
 					"    __buildat_disconnect()\n"
 					"end\n"))
 				shutdown();
+			// (its dialog made between frames: drawn now)
+			redraw(0);
 			return;
 		}
 		if(m_lost_connection_us == 0)
@@ -1798,8 +1835,11 @@ struct CApp: public App, public magic::Application
 					"    error('the launcher cannot show a dead server')\n"
 					"end\n"
 					"m.show_dead_server('The server exited', "
-					"function() __buildat_disconnect() end)\n"))
+					"function() __buildat_disconnect() end)\n")){
+				// (made between frames: drawn now, [CLIENT_IDLE_FRAMES])
+				redraw(0);
 				return;
+			}
 			shutdown();
 		} else if(get_timeofday_us() - m_lost_connection_us > 2000000){
 			// The server lives and dropped this client: a kick

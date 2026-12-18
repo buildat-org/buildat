@@ -1019,6 +1019,9 @@ local http_polling = false
 local function http_start(url, cb, body)
 	local id = __buildat_http_get(url, body)
 	http_pending[id] = cb
+	-- (a frame to start the polling in, when started between frames by a
+	-- packet's handler, [CLIENT_IDLE_FRAMES])
+	__buildat_redraw()
 	if not http_polling then
 		http_polling = true
 		magic.SubscribeToEvent("Update", function()
