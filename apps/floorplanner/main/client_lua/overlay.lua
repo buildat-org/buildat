@@ -34,6 +34,8 @@ local ghost_node = scene:CreateChild("PlanGhost")
 M.sel_lines_node = scene:CreateChild("SelLines")
 -- And the nodes' crosses in 3D (draw_overlay)
 M.crosses_node = scene:CreateChild("NodeCrosses")
+-- (a node's cross neither selected nor hovered)
+local NODE_COL = magic.Color(0.1, 0.3, 0.8)
 M.build_gen = 0
 M.sel_gen = 0
 
@@ -660,18 +662,25 @@ local function draw_overlay()
 		-- [FP_RUNS3D_PERF] In 3D a line list (as Electrical's box labels),
 		-- made again when what it shows may have changed: a debug cross a
 		-- frame each was ~40 % of the 3D view's Lua
+		-- (the others' drags move nodes: M.others_gen, editor.lua's others_changed)
 		local out, key = S.view ~= "2d" and {}, M.build_gen .. ":" .. M.sel_gen .. ":" ..
-				tostring(hover) .. ":" .. tostring(big) .. ":" .. tostring(S.layout)
-		if out and not S.drag and not next(E.doc.others) and key == M.crosses_key then
+				tostring(hover) .. ":" .. tostring(big) .. ":" .. tostring(S.layout) .. ":" ..
+				tostring(M.others_gen)
+		if out and not S.drag and key == M.crosses_key then
 			out = nil
 		end
 		M.crosses_key = out ~= false and key or nil
 		for _, n in ipairs((S.view == "2d" or out) and of_type("node") or {}) do
 			local x, z = node_pos(n.id)
-			local on = S.sel[n.id] or S.nodes[n.id]
 			local shown = math.abs(x - S.cx) <= hx + m and math.abs(z - S.cz) <= hz + m
-			local col = n.id == hover and E.HOVER or on and accent or magic.Color(0.1, 0.3, 0.8)
-			local cr, cg, cb = col.r, col.g, col.b
+			local col, cr, cg, cb
+			if shown then
+				col = n.id == hover and E.HOVER or (S.sel[n.id] or S.nodes[n.id]) and accent or
+						NODE_COL
+				if out then
+					cr, cg, cb = col.r, col.g, col.b
+				end
+			end
 			for _, d in ipairs(shown and strokes or {}) do
 				if out then
 					-- (Urho3D's AddCross: a line along each axis)

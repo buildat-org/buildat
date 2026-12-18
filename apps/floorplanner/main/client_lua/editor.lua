@@ -6067,6 +6067,8 @@ do
 		end
 		return nil
 	end
+	-- (for a check: tool_electrical_check's hover on a touchscreen)
+	M.press_target = press_target
 
 	-- The material of what a click selected: a wall's by the face it was
 	-- selected by, a room's floor, an object's own; nil for what has none of
@@ -8746,24 +8748,10 @@ do
 		end
 		local tool = S.place_copy and "place_copy" or S.tool
 		if tool == "select" or tool == "node" then
-			local t
-			if S.touch then
-				-- ([FP_RUNS3D_PERF] on a touchscreen its line and highlight show
-				-- nowhere: the pick made again only when the finger, the view,
-				-- the plan or the selection moved; a pick a frame was a fifth
-				-- of a phone's frame in 3D)
-				local k, v = "", {S.mx, S.my, S.cx, S.cz, S.span, S.pos.x, S.pos.y, S.pos.z,
-						S.yaw, S.pitch, S.view, S.electrical, M.build_gen, M.sel_gen, tool}
-				for i = 1, 15 do
-					k = k .. tostring(v[i]) .. " "
-				end
-				if k ~= M.touch_target_key then
-					M.touch_target_key, M.touch_target = k, press_target()
-				end
-				t = M.touch_target
-			else
-				t = press_target()
-			end
+			-- ([FP_RUNS3D_PERF] none on a touchscreen: its line and highlight
+			-- show nowhere, and a pick a frame was a fifth of a phone's frame
+			-- in 3D)
+			local t = not S.touch and press_target()
 			-- [FP_BEND_REMOVE] (mouse_down's)
 			if tool == "select" and t and t.pt and edit and not (S.press or S.drag) then
 				g.right = "click: remove this point"
@@ -9243,7 +9231,7 @@ end
 -- The plan closed for another ([FP_OTHER_PLAN]): the editor waits, drawing
 -- and showing nothing, until the next plan's snapshot resumes it
 local SCENE_PARTS = {walls_node, caps_node, overhead_node, pieces_node,
-	images_node, lamps_node}
+	images_node, lamps_node, M.crosses_node}
 function M.suspend()
 	close_pause()
 	S.suspended = true
@@ -9980,6 +9968,8 @@ function M.start(d)
 	end
 	doc.others_changed = function()
 		S.dirty = true
+		-- (the overlay's 3D crosses made again: their previews moved nodes)
+		M.others_gen = (M.others_gen or 0) + 1
 	end
 	doc.voxels_changed = function()
 		S.dirty = true

@@ -204,8 +204,8 @@ check(swiped[1] <= top[1] - 100, "the drag from a field scrolled: %s to %s" % (t
 check(not focus("swiped").startswith("LineEdit"), "the drag from a field focused " +
 		focus("swiped"))
 # [FP_TOUCH_NO_HOVER_GUIDE] On the run after the pan and after its tap: no
-# line of it, no highlight (its pick still made: the guide's left); a sheet
-# up: its tap's line
+# line of it, no highlight (Select's pick there, logged as the "left"); a
+# sheet up: its tap's line
 def hover(tag):
 	h = re.search(r"fp elec hover " + tag + r": hl \[([^\]]*)\][^\n]*; left ([^\n]*)", log)
 	return h[1], h[2], re.search(r"fp elec hover " + tag + r" text: ([^\n]*)", log)[1], \
@@ -215,10 +215,10 @@ for tag in ("pan", "tapped"):
 	print(tag + ": hl [%s], left %r, shown %r, tooltip %r" % h)
 	check(h[0] == "" and "Tap:" not in h[2] and "Hold:" not in h[2] and h[3] == "nil",
 		tag + ": a target's guide or tooltip: %r" % (h,))
-# (the guide made, at the run: after the pan its pick, after the tap the
+# (the finger at the run: after the pan the run picked, after the tap the
 # selected run's new point there)
-check("Main board - J1" in hover("pan")[1], "the pan not ended on the run: %r" % (hover("pan"),))
-check(hover("tapped")[1] == "drag: add a point here", "the tap not on the run: %r" % (hover("tapped"),))
+check(hover("pan")[1].startswith("pick erun Main board-J1 "), "the pan not ended on the run: %r" % (hover("pan"),))
+check(hover("tapped")[1] == "pick erun Main board-J1 ins hover", "the tap not on the run: %r" % (hover("tapped"),))
 sel = re.search(r"fp elec sel runtap: ([^\n]*)", log)[1]
 check(sel == "run Main board-J1", "the tap selected " + sel)
 check(hover("sheet")[2] == "Tap: close the sheet", "the sheet's line: %r" % (hover("sheet"),))
