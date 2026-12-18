@@ -7,6 +7,7 @@
 #include "interface/voxel_volume.h"
 #include "interface/thread_pool.h"
 #include "interface/os.h"
+#include "client/shapes.h"
 #include <atomic>
 #include <c55/os.h>
 #include <tolua++.h>
@@ -1110,6 +1111,310 @@ void set_triangle_geometry(const luabind::object &node_o,
 	cg->Commit();
 }
 
+// [FP_ROUND_SHAPES] set_shapes(node, shapes) -> vertices: shapes described
+// in Lua, their triangles made here, as the node's CustomGeometry (a
+// geometry a slot used, up to 64); the vertices made answered. Lua costs a
+// small table a shape where set_triangle_geometry costs 12 numbers a
+// vertex: on the web (PUC Lua in wasm) building and handing over those was
+// most of the floorplanner's electrical tubes (229k vertices, 2.7 s in a
+// phone emulation, [FP_RUNS3D_PERF]). Each entry a table, [1] its kind:
+//   {"tube", points = {{x, y, z}, ...}, radius =, sides = 8,
+//    colors = {[i] = {r, g, b[, a]}}} -- colors[i] span i's (points i to
+//    i + 1; nil or false: the shape's)
+//   {"box", corners = {8 {x, y, z}}} (the bottom four round it, the top
+//    four above them) or {"box", center = {x, y, z}, size = {x, y, z}}
+//   {"cylinder", base = {x, y, z}, axis = {x, y, z} (base to the top's
+//    middle), rx =, rz = rx, sides = 16}
+//   {"sphere", center = {x, y, z}, rx =, ry = rx, rz = rx, segments = 16}
+//   {"triangles", verts = {12 numbers a vertex}} (set_triangle_geometry's)
+// and on any: r, g, b, a (1), u, v (0) over all of it; geometry = slot
+// (0 to 63, 0). The triangles in src/client/shapes.h. At the trust
+// boundary: a wrong kind or type is an error, sides and segments 3 to
+// 256, at most shapes::MAX_VERTICES in all (checked before any is made,
+// a shape left out counted too: it was read), MAX_TUBE_POINTS a tube,
+// MAX_SHAPES entries; a shape with a number not finite or over MAX_INPUT
+// in size is left out, one making no vertices too.
+// simplified: non-indexed CustomGeometry, as the code swapping materials
+// and picking reads CustomGeometry; indexed through a Model when vertex
+// memory matters
+struct ShapeIn
+{
+	ss_ kind;
+	int geometry = 0;
+	Color col = Color::WHITE;
+	Vector2 uv = Vector2::ZERO;
+	sv_<Vector3> pts;
+	sv_<Color> cols;
+	Vector3 c[8];
+	float r = 0, rx = 0, ry = 0, rz = 0;
+	int sides = 0;
+	sv_<float> verts;
+	uint64_t count = 0;
+};
+struct ShapeReader
+{
+	lua_State *L;
+	int t = 0; // the shape's table on the stack
+	int i = 0; // its index, for errors
+	bool finite = true;
+	[[noreturn]] void fail(const ss_ &what)
+	{
+		throw Exception("set_shapes: shape " + std::to_string(i) + ": " + what);
+	}
+	// what[a][b] (a 0, b 0: none): the text made on failing only
+	[[noreturn]] void fail(const char *what, int a, int b, const char *msg)
+	{
+		ss_ s = what;
+		if(a)
+			s += "[" + std::to_string(a) + "]";
+		if(b)
+			s += "[" + std::to_string(b) + "]";
+		fail(s + msg);
+	}
+	float tonum(int idx, const char *what, int a = 0, int b = 0)
+	{
+		if(lua_type(L, idx) != LUA_TNUMBER)
+			fail(what, a, b, " is not a number");
+		const double v = lua_tonumber(L, idx);
+		finite = finite && shapes::usable(v);
+		return (float)v;
+	}
+	// t[k] raw: pushed, its type answered
+	int get(const char *k)
+	{
+		lua_pushstring(L, k);
+		lua_rawget(L, t);
+		return lua_type(L, -1);
+	}
+	float num(const char *k, float def)
+	{
+		float v = def;
+		if(get(k) != LUA_TNIL)
+			v = tonum(-1, k);
+		lua_pop(L, 1);
+		return v;
+	}
+	int count(const char *k, int def)
+	{
+		const float v = num(k, def);
+		if(!(v >= 3 && v <= 256))
+			fail(ss_(k) + " is not 3 to 256");
+		return (int)v;
+	}
+	// {x, y, z} at the stack's top
+	Vector3 vec(const char *what, int a = 0)
+	{
+		if(!lua_istable(L, -1))
+			fail(what, a, 0, " is not a table {x, y, z}");
+		float f[3];
+		for(int k = 0; k < 3; k++){
+			lua_rawgeti(L, -1, k + 1);
+			f[k] = tonum(-1, what, a, k + 1);
+			lua_pop(L, 1);
+		}
+		return Vector3(f[0], f[1], f[2]);
+	}
+	Vector3 field_vec(const char *k)
+	{
+		get(k);
+		const Vector3 v = vec(k);
+		lua_pop(L, 1);
+		return v;
+	}
+	// A list at t[k] pushed, its length answered
+	size_t list(const char *k)
+	{
+		if(get(k) != LUA_TTABLE)
+			fail(ss_(k) + " is not a list");
+		return lua_objlen(L, -1);
+	}
+};
+
+static ShapeIn read_shape(ShapeReader &R)
+{
+	lua_State *L = R.L;
+	ShapeIn s;
+	lua_rawgeti(L, R.t, 1);
+	if(lua_type(L, -1) != LUA_TSTRING)
+		R.fail("[1] is not a kind");
+	s.kind = lua_tostring(L, -1);
+	lua_pop(L, 1);
+	const float g = R.num("geometry", 0);
+	if(!(g >= 0 && g < 64) || g != (int)g)
+		R.fail("geometry is not 0 to 63");
+	s.geometry = (int)g;
+	s.col = Color(R.num("r", 1), R.num("g", 1), R.num("b", 1), R.num("a", 1));
+	s.uv = Vector2(R.num("u", 0), R.num("v", 0));
+	if(s.kind == "tube"){
+		const size_t n = R.list("points");
+		if(n > shapes::MAX_TUBE_POINTS)
+			R.fail("too many points");
+		for(size_t k = 1; k <= n; k++){
+			lua_rawgeti(L, -1, (int)k);
+			s.pts.push_back(R.vec("points", (int)k));
+			lua_pop(L, 1);
+		}
+		lua_pop(L, 1);
+		s.r = R.num("radius", 0);
+		s.sides = R.count("sides", 8);
+		s.count = shapes::tube_count(s.pts.size(), s.sides);
+		s.cols.assign(n > 0 ? n - 1 : 0, s.col);
+		const int ty = R.get("colors");
+		if(ty == LUA_TTABLE){
+			for(size_t k = 1; k < n; k++){
+				lua_rawgeti(L, -1, (int)k);
+				const int et = lua_type(L, -1);
+				if(et == LUA_TTABLE){
+					float f[4] = {1, 1, 1, s.col.a_};
+					for(int j = 0; j < 4; j++){
+						lua_rawgeti(L, -1, j + 1);
+						if(j < 3 || !lua_isnil(L, -1))
+							f[j] = R.tonum(-1, "colors", (int)k, j + 1);
+						lua_pop(L, 1);
+					}
+					s.cols[k - 1] = Color(f[0], f[1], f[2], f[3]);
+				} else if(et != LUA_TNIL && et != LUA_TBOOLEAN){
+					R.fail("colors", (int)k, 0, " is not {r, g, b}");
+				}
+				lua_pop(L, 1);
+			}
+		} else if(ty != LUA_TNIL){
+			R.fail("colors is not a list");
+		}
+		lua_pop(L, 1);
+	} else if(s.kind == "box"){
+		const int ty = R.get("corners");
+		if(ty == LUA_TTABLE){
+			for(int k = 0; k < 8; k++){
+				lua_rawgeti(L, -1, k + 1);
+				s.c[k] = R.vec("corners", k + 1);
+				lua_pop(L, 1);
+			}
+		} else if(ty != LUA_TNIL){
+			R.fail("corners is not a list");
+		} else {
+			const Vector3 c = R.field_vec("center"), h = R.field_vec("size") / 2.f;
+			for(int k = 0; k < 8; k++){
+				// (the bottom four round, then the top four)
+				const float sx = (k & 3) == 1 || (k & 3) == 2 ? 1 : -1;
+				const float sz = (k & 3) >= 2 ? 1 : -1;
+				s.c[k] = c + Vector3(sx * h.x_, k < 4 ? -h.y_ : h.y_, sz * h.z_);
+			}
+		}
+		lua_pop(L, 1);
+		s.count = shapes::box_count();
+	} else if(s.kind == "cylinder"){
+		s.c[0] = R.field_vec("base");
+		s.c[1] = R.field_vec("axis");
+		s.rx = R.num("rx", 0);
+		s.rz = R.num("rz", s.rx);
+		s.sides = R.count("sides", 16);
+		s.count = shapes::cylinder_count(s.sides);
+	} else if(s.kind == "sphere"){
+		s.c[0] = R.field_vec("center");
+		s.rx = R.num("rx", 0);
+		s.ry = R.num("ry", s.rx);
+		s.rz = R.num("rz", s.rx);
+		s.sides = R.count("segments", 16);
+		s.count = shapes::sphere_count(s.sides);
+	} else if(s.kind == "triangles"){
+		const size_t n = R.list("verts") / 36 * 36;
+		if(n > shapes::MAX_VERTICES * 12)
+			R.fail("too many vertices");
+		s.verts.resize(n);
+		for(size_t k = 0; k < n; k++){
+			lua_rawgeti(L, -1, (int)(k + 1));
+			s.verts[k] = R.tonum(-1, "verts", (int)(k + 1));
+			lua_pop(L, 1);
+		}
+		lua_pop(L, 1);
+		s.count = n / 12;
+	} else {
+		R.fail("no kind \"" + s.kind + "\"");
+	}
+	return s;
+}
+
+int set_shapes(const luabind::object &node_o, const luabind::object &shapes_o)
+{
+	lua_State *L = node_o.interpreter();
+	GET_TOLUA_STUFF(node, 1, Node);
+	shapes_o.push(L);
+	const int top = lua_gettop(L);
+	if(!lua_istable(L, top))
+		throw Exception("set_shapes: shapes is not a list");
+	sv_<ShapeIn> all;
+	uint64_t total = 0, made = 0;
+	int num = 1;
+	const size_t n = lua_objlen(L, top);
+	if(n > shapes::MAX_SHAPES)
+		throw Exception("set_shapes: more than " + std::to_string(shapes::MAX_SHAPES) + " shapes");
+	for(size_t i = 1; i <= n; i++){
+		lua_rawgeti(L, top, (int)i);
+		ShapeReader R;
+		R.L = L;
+		R.t = lua_gettop(L);
+		R.i = (int)i;
+		if(!lua_istable(L, R.t))
+			R.fail("not a table");
+		ShapeIn s = read_shape(R);
+		lua_settop(L, top);
+		total += s.count;
+		if(total > shapes::MAX_VERTICES)
+			R.fail("more than " + std::to_string(shapes::MAX_VERTICES) + " vertices in all");
+		if(!R.finite || s.count == 0)
+			continue;
+		made += s.count;
+		num = std::max(num, s.geometry + 1);
+		all.push_back(std::move(s));
+	}
+	lua_pop(L, 1);
+	CustomGeometry *cg = node->GetOrCreateComponent<CustomGeometry>(LOCAL);
+	cg->SetNumGeometries(num);
+	for(int g = 0; g < num; g++){
+		uint64_t count = 0;
+		for(const ShapeIn &s : all)
+			count += s.geometry == g ? s.count : 0;
+		cg->DefineGeometry(g, TRIANGLE_LIST, (unsigned)count, true, true, true, false);
+		CustomGeometryVertex *out = cg->GetVertices()[g].Buffer();
+		uint64_t w = 0;
+		auto emit = [&](const shapes::Vertex &v){
+			if(w++ >= count)
+				return;
+			CustomGeometryVertex &o = out[w - 1];
+			o.position_ = v.p;
+			o.normal_ = v.n;
+			o.color_ = v.c.ToUInt();
+			o.texCoord_ = v.uv;
+			o.tangent_ = Vector4::ZERO;
+		};
+		for(const ShapeIn &s : all){
+			if(s.geometry != g)
+				continue;
+			if(s.kind == "tube"){
+				shapes::tube(emit, s.pts, s.r, s.sides, s.cols, s.uv);
+			} else if(s.kind == "box"){
+				shapes::box(emit, s.c, s.col, s.uv);
+			} else if(s.kind == "cylinder"){
+				shapes::cylinder(emit, s.c[0], s.c[1], s.rx, s.rz, s.sides, s.col, s.uv);
+			} else if(s.kind == "sphere"){
+				shapes::sphere(emit, s.c[0], s.rx, s.ry, s.rz, s.sides, s.col, s.uv);
+			} else {
+				for(size_t k = 0; k < s.verts.size(); k += 12){
+					const float *f = &s.verts[k];
+					emit(shapes::Vertex{Vector3(f[0], f[1], f[2]), Vector3(f[3], f[4], f[5]),
+							Color(f[6], f[7], f[8], f[9]), Vector2(f[10], f[11])});
+				}
+			}
+		}
+		if(w != count)
+			throw Exception("set_shapes: made " + std::to_string(w) + " of " +
+					std::to_string(count) + " vertices");
+	}
+	cg->Commit();
+	return (int)made;
+}
+
 // set_line_geometry(node, verts): a line list as the node's CustomGeometry,
 // one geometry: `verts` is a flat list of 7 numbers a vertex -- position and
 // colour (r, g, b, a) -- two vertices a line. What the floorplanner's plan
@@ -1392,6 +1697,7 @@ void init_mesh(lua_State *L)
 			LUABIND_FUNC(set_quad_geometry),
 			LUABIND_FUNC(set_cell_geometry),
 			LUABIND_FUNC(set_triangle_geometry),
+			LUABIND_FUNC(set_shapes),
 			LUABIND_FUNC(set_line_geometry),
 			LUABIND_FUNC(set_image_data),
 			LUABIND_FUNC(horizon_merge),

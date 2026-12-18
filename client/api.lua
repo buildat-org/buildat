@@ -3076,6 +3076,20 @@ function buildat.safe.set_triangle_geometry(safe_node, verts)
 	return __buildat_set_triangle_geometry(getmetatable(safe_node).unsafe, verts)
 end
 
+-- set_shapes(node, shapes) -> vertices: tubes, boxes, cylinders, spheres
+-- and triangle lists described a table each, their triangles made in the
+-- engine, as the node's CustomGeometry; see src/lua_bindings/mesh.cpp
+function buildat.safe.set_shapes(safe_node, shapes)
+	if not getmetatable(safe_node) or
+			getmetatable(safe_node).type_name ~= "Node" then
+		error("node is not a sandboxed Node instance")
+	end
+	if type(shapes) ~= "table" then
+		error("shapes is not a table")
+	end
+	return __buildat_set_shapes(getmetatable(safe_node).unsafe, shapes)
+end
+
 -- set_image_data(image, values): all of an Image's bytes from a flat list
 -- of numbers from 0 to 1, rows from the top; see src/lua_bindings/mesh.cpp
 function buildat.safe.set_image_data(safe_image, values)

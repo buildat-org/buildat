@@ -20,8 +20,15 @@
 # the hung one below 0 moves none), four walls round it, then its Gap +X
 # (Tab on to -X, which acts on the gap +X left), +Z and -Z mm: each moves
 # every member alike (the hung one's offset the other way), and Ctrl+Z
-# twice takes back the last two, one each. Ctrl+C, Ctrl+V pastes them as a group. A
-# second run on the same files finds the groups as they were. A
+# twice takes back the last two, one each. [FP_GROUP_OFFSET] The Offset
+# typed (the standing members and the hung one up alike) is one undo
+# step. Ctrl+C, Ctrl+V pastes them as a group. A
+# second run on the same files finds the groups as they were.
+# [FP_ROUND_SHAPES] Then a cylinder and a sphere (box definitions' round 1
+# and 2): their footprints ellipses of 32 points and their heights, their
+# meshes' vertices and drawn boxes in 3D, a ray down through each one's
+# box's corner missing it and one through its middle picking it;
+# screenshots round2d.png and round3d.png. A
 # screenshot of the group selected as group.png, in 3D group3d.png
 # (KEEP_TMP=1 keeps them).
 #   apps/floorplanner/obj_groups_check.sh
@@ -106,6 +113,9 @@ C
 	printf 'keypress Up\nframes 3\nkeypress Return\n'; dump fnudge
 	field "Z mm" 2000; dump fz
 	field "Offset mm" 200; dump foff
+	# [FP_GROUP_OFFSET] one undo step, then again
+	ctrl Z; dump foffundo
+	field "Offset mm" 200; dump foff2
 	# The hung one's offset below 0: refused whole
 	field "Offset mm" 5000; dump frefused
 	echo "event fp_objgroup walls"; echo "wait_log_any 5000 fp_objgroup walls:"
@@ -123,7 +133,14 @@ C
 	ctrl C; ctrl V; echo "wait_log_any 5000 Pasted:"; dump pasted
 	echo "quit"
 } > "$t/cmds"
-{ start; dump reloaded; echo "quit"; } > "$t/cmds2"
+# [FP_ROUND_SHAPES] Run 2 then a cylinder and a sphere: in the plan
+# view, then in 3D
+{ start; dump reloaded
+	echo "event fp_objgroup round"; echo "wait_log_any 5000 fp_objgroup round:"
+	printf 'sync 5000\nframes 5\nevent fp_objgroup roundprobe\nscreenshot %s/round2d.png\n' "$t"
+	echo "event fp_elec cam3d 3750 1800 2300 180 30"; echo "frames 10"
+	printf 'event fp_objgroup roundprobe\nscreenshot %s/round3d.png\nquit\n' "$t"
+} > "$t/cmds2"
 for run in 1 2; do
 	c=cmds; [ $run = 2 ] && c=cmds2
 	BUILDAT_FP_NAME=owner BUILDAT_FP_PLAN=og timeout 240 "$here/Build/bin/buildat" \
@@ -248,6 +265,9 @@ assert abs(middle("fz")[1] - 2000) <= 0.5, ("Z typed", middle("fz"))
 m = step("fz", "foff")
 want = 200 - int(fv["Offset mm"][0])
 assert want != 0 and all(m[i] == (0, 0, -want if i == h else want) for i in ids), ("offset", want, m)
+assert d["foffundo"]["pos"] == d["fz"]["pos"] and d["foff2"]["pos"] == d["foff"]["pos"], (
+    "the Offset undone", d["fz"], d["foffundo"], d["foff2"])
+print("ok: an Offset typed moves the standing and the hung member up alike, one undo step")
 assert d["foff"]["pos"][h][3] - (5000 - 200) < 0 and d["frefused"]["pos"] == d["foff"]["pos"], (
     "refused whole", d["foff"], d["frefused"])
 print("ok: an Offset below 0 for the hung member moves none")
@@ -266,5 +286,29 @@ r = d["reloaded"]
 assert r["groups"] == pa["groups"] and r["pos"] == pa["pos"], (r, pa)
 print("ok: the groups as they were after a restart")
 PY
-[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/group.png $t/group3d.png $t/fields.png"
+# [FP_ROUND_SHAPES] The cylinder's and the sphere's footprints (ellipses),
+# heights, vertices and drawn boxes; picked through their middles, not
+# through their boxes' corners
+grep -a "fp_objgroup round: " "$t/f2.log" | grep -aq "round:  [0-9]" ||
+	fail "the round objects not made ($(grep -a "fp_objgroup round: " "$t/f2.log"))"
+python3 -I - "$t/f2.log" <<'PY' || fail "the round objects ($t/f2.log)"
+import sys, re
+rows = [l.split("fp_objgroup roundprobe ", 1)[1].split() for l in open(sys.argv[1], errors="replace")
+        if "fp_objgroup roundprobe " in l and "command" not in l]
+print("round:", rows)
+want = {"1": ("32", (2600, 3400, -200, 200, 0, 900), 384, (800, 900, 400)),
+        "2": ("32", (4200, 4800, -500, 500, 100, 700), 2880, (600, 600, 1000))}
+got = {}
+for r in rows:
+    got.setdefault(r[1], []).append(r)
+assert sorted(got) == ["1", "2"] and all(len(v) == 2 for v in got.values()), got
+for k, (pts, ext, verts, size) in want.items():
+    for r in got[k]:
+        assert r[2] == pts and tuple(int(v) for v in r[3:9]) == ext, ("footprint", k, r)
+        assert int(r[9]) == verts and r[16:] == ["miss", "hit"], ("mesh or pick", k, r)
+    b = [int(v) for v in got[k][1][10:16]]
+    assert all(abs(b[j + 3] - b[j] - size[j]) <= 2 for j in range(3)), ("3D box", k, b)
+print("ok: a cylinder and a sphere: elliptic footprints, their meshes, picked by their shapes")
+PY
+[ -n "${KEEP_TMP:-}" ] && echo "screenshots: $t/group.png $t/group3d.png $t/fields.png $t/round2d.png $t/round3d.png"
 echo "PASS: objects grouped move, turn, copy, delete and undo as one"

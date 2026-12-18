@@ -362,6 +362,25 @@ function M.ray_instance_box(it, o, d, id)
 			end
 		end
 	end
+	-- [FP_ROUND_SHAPES] A cylinder (its box's y the caps) or a sphere:
+	-- where the ray enters it, in its own frame scaled to a unit one
+	if it.round then
+		local hx, hy, hz = W(it.hx), W(it.hy), W(it.hz)
+		local px, py, pz, qx, qy, qz = ox / hx, oy / hy, oz / hz, dx / hx, dy / hy, dz / hz
+		local k = it.round == 2 and 1 or 0
+		local a = qx * qx + qz * qz + k * qy * qy
+		local b = 2 * (px * qx + pz * qz + k * py * qy)
+		local c = px * px + pz * pz + k * py * py - 1
+		local disc = b * b - 4 * a * c
+		if a > 1e-12 and disc >= 0 then
+			disc = math.sqrt(disc)
+			tmin = math.max(tmin, (-b - disc) / (2 * a))
+			tmax = math.min(tmax, (-b + disc) / (2 * a))
+		end
+		if (a > 1e-12 and disc < 0) or (a <= 1e-12 and c > 0) or tmin > tmax then
+			return nil
+		end
+	end
 	local def = it.hosted and id and E.doc.ents[it.def].ints
 	if def and (def.kind == KIND.opening or (def.kind == KIND.door and
 			open_amount(id) > 0)) then
