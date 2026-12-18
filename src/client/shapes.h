@@ -9,6 +9,7 @@
 #include <Vector3.h>
 #include <Color.h>
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 namespace shapes {
@@ -50,18 +51,30 @@ void flat(F &emit, const Vector3 &a, const Vector3 &b, const Vector3 &c,
 	tri(emit, Vertex{a, n, col, uv}, Vertex{b, n, col, uv}, Vertex{c, n, col, uv}, n);
 }
 
-// The vertices each makes (what set_shapes caps before making any)
-static inline size_t tube_count(size_t points, int sides)
+// The vertices each makes (what set_shapes caps before making any), in 64
+// bits: a size_t is 32 on the web, where a count could wrap past the cap
+static inline uint64_t tube_count(uint64_t points, int sides)
 {
-	return points < 2 ? 0 : (points - 1) * sides * 6;
+	return points < 2 ? 0 : (points - 1) * (uint64_t)sides * 6;
 }
-static inline size_t box_count() { return 36; }
-static inline size_t cylinder_count(int sides) { return (size_t)sides * 12; }
+static inline uint64_t box_count() { return 36; }
+static inline uint64_t cylinder_count(int sides) { return (uint64_t)sides * 12; }
 static inline int sphere_rings(int segments) { return segments / 2 < 2 ? 2 : segments / 2; }
-static inline size_t sphere_count(int segments)
+static inline uint64_t sphere_count(int segments)
 {
-	return (size_t)segments * 6 * (sphere_rings(segments) - 1);
+	return (uint64_t)segments * 6 * (sphere_rings(segments) - 1);
 }
+// set_shapes' bounds, checked before reading what they bound: vertices a
+// call; a tube's points (a span makes at least 18 vertices, 3 sides); the
+// shapes a list (each one kept makes at least 3)
+static const uint64_t MAX_VERTICES = 2000000;
+static const uint64_t MAX_TUBE_POINTS = MAX_VERTICES / 18 + 1;
+static const uint64_t MAX_SHAPES = MAX_VERTICES / 3;
+// Every number given at most this in size (NaN not): metres, 1000 km; the
+// products made of them (a sphere's normal multiplies two radii, a
+// triangle's facing two lengths) then stay finite in floats
+static const double MAX_INPUT = 1e9;
+static inline bool usable(double v) { return std::fabs(v) <= MAX_INPUT; }
 
 // A tube of radius r along pts: a ring of `sides` about each point, turned
 // along the line (each ring's frame the last one's taken square to the new
@@ -78,6 +91,7 @@ void tube(F &emit, const std::vector<Vector3> &pts, float r, int sides,
 	const Vector3 t0 = unit(pts[1] - pts[0]);
 	const Vector3 up = std::fabs(t0.y_) < 0.9f ? Vector3(0, 1, 0) : Vector3(1, 0, 0);
 	Vector3 nv = unit(up - t0 * up.DotProduct(t0));
+	// (n * sides fits a size_t: set_shapes caps n at MAX_TUBE_POINTS)
 	std::vector<Vector3> ring(n * sides), norm(n * sides);
 	for(size_t i = 0; i < n; i++){
 		const Vector3 t = unit(pts[i + 1 < n ? i + 1 : n - 1] - pts[i > 0 ? i - 1 : 0]);

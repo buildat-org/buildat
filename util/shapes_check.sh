@@ -6,7 +6,11 @@
 # [FP_ROUND_SHAPES] buildat.set_shapes()' triangles: each shape's vertex
 # count is what set_shapes reserves, normals unit length, the bounds the
 # shape's, and every triangle wound to face out (cross(b - a, c - a) along
-# its normals, away from the shape's middle or axis).
+# its normals, away from the shape's middle or axis). set_shapes' bounds:
+# counts in 64 bits (a 32-bit size_t, the web's, wrapped a tube of 2^24 + 1
+# points to 0), a tube past MAX_TUBE_POINTS over MAX_VERTICES (refused
+# before its points are read), an empty tube nothing (left out), numbers
+# past MAX_INPUT left out, a sphere of radii at it with finite normals.
 #   util/shapes_check.sh
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -81,6 +85,31 @@ int main()
 				Vector3 b(1, 0, std::min(std::max(p.z_, 0.f), 1.f));
 				return (p - a).Length() < (p - b).Length() ? p - a : p - b;
 			});
+	// set_shapes' bounds (src/lua_bindings/mesh.cpp): counts in 64 bits,
+	// what a 32-bit size_t made of a tube of 2^24 + 1 points 0
+	assert(tube_count((1u << 24) + 1, 256) == (uint64_t)256 * 6 << 24);
+	assert((uint32_t)tube_count((1u << 24) + 1, 256) == 0);
+	// A tube's points refused past MAX_TUBE_POINTS: over MAX_VERTICES at the
+	// fewest sides, at it one can pass; each shape kept makes 3 or more
+	assert(tube_count(MAX_TUBE_POINTS + 1, 3) > MAX_VERTICES);
+	assert(tube_count(MAX_TUBE_POINTS, 3) <= MAX_VERTICES);
+	assert(MAX_SHAPES * 3 <= MAX_VERTICES && tube_count(2, 3) >= 3 &&
+			sphere_count(3) >= 3 && cylinder_count(3) >= 3);
+	// An empty tube or one of a point: nothing (left out)
+	tube(emit, {}, 0.1f, 8, {}, uv);
+	tube(emit, {Vector3(1, 2, 3)}, 0.1f, 8, {}, uv);
+	assert(out.empty() && tube_count(0, 8) == 0 && tube_count(1, 8) == 0);
+	// Numbers past MAX_INPUT in size or not finite: their shape left out;
+	// a sphere of radii at it, far off: unit normals (1e20 made NaN)
+	assert(usable(MAX_INPUT) && usable(-MAX_INPUT) && usable(0) && !usable(1e20) &&
+			!usable(NAN) && !usable(INFINITY) && !usable(-INFINITY));
+	const float M = MAX_INPUT;
+	sphere(emit, Vector3(M, -M, M), M, M, M / 2, 16, col, uv);
+	assert(out.size() == sphere_count(16));
+	for(const Vertex &v : out)
+		assert(std::isfinite(v.n.x_) && std::isfinite(v.n.y_) && std::isfinite(v.n.z_) &&
+				std::fabs(v.n.Length() - 1.f) < 1e-4f);
+	out.clear();
 	printf("PASS: shapes\n");
 	return 0;
 }

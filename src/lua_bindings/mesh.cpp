@@ -1130,12 +1130,13 @@ void set_triangle_geometry(const luabind::object &node_o,
 // and on any: r, g, b, a (1), u, v (0) over all of it; geometry = slot
 // (0 to 63, 0). The triangles in src/client/shapes.h. At the trust
 // boundary: a wrong kind or type is an error, sides and segments 3 to
-// 256, at most SHAPES_MAX_VERTICES in all (checked before any is made); a
-// shape with a number not finite is left out.
+// 256, at most shapes::MAX_VERTICES in all (checked before any is made,
+// a shape left out counted too: it was read), MAX_TUBE_POINTS a tube,
+// MAX_SHAPES entries; a shape with a number not finite or over MAX_INPUT
+// in size is left out, one making no vertices too.
 // simplified: non-indexed CustomGeometry, as the code swapping materials
 // and picking reads CustomGeometry; indexed through a Model when vertex
 // memory matters
-static const size_t SHAPES_MAX_VERTICES = 2000000;
 struct ShapeIn
 {
 	ss_ kind;
@@ -1148,7 +1149,7 @@ struct ShapeIn
 	float r = 0, rx = 0, ry = 0, rz = 0;
 	int sides = 0;
 	sv_<float> verts;
-	size_t count = 0;
+	uint64_t count = 0;
 };
 struct ShapeReader
 {
@@ -1160,12 +1161,22 @@ struct ShapeReader
 	{
 		throw Exception("set_shapes: shape " + std::to_string(i) + ": " + what);
 	}
-	float tonum(int idx, const ss_ &what)
+	// what[a][b] (a 0, b 0: none): the text made on failing only
+	[[noreturn]] void fail(const char *what, int a, int b, const char *msg)
+	{
+		ss_ s = what;
+		if(a)
+			s += "[" + std::to_string(a) + "]";
+		if(b)
+			s += "[" + std::to_string(b) + "]";
+		fail(s + msg);
+	}
+	float tonum(int idx, const char *what, int a = 0, int b = 0)
 	{
 		if(lua_type(L, idx) != LUA_TNUMBER)
-			fail(what + " is not a number");
+			fail(what, a, b, " is not a number");
 		const double v = lua_tonumber(L, idx);
-		finite = finite && std::isfinite(v) && std::fabs(v) < 1e30;
+		finite = finite && shapes::usable(v);
 		return (float)v;
 	}
 	// t[k] raw: pushed, its type answered
@@ -1191,14 +1202,14 @@ struct ShapeReader
 		return (int)v;
 	}
 	// {x, y, z} at the stack's top
-	Vector3 vec(const ss_ &what)
+	Vector3 vec(const char *what, int a = 0)
 	{
 		if(!lua_istable(L, -1))
-			fail(what + " is not a table {x, y, z}");
+			fail(what, a, 0, " is not a table {x, y, z}");
 		float f[3];
 		for(int k = 0; k < 3; k++){
 			lua_rawgeti(L, -1, k + 1);
-			f[k] = tonum(-1, what + "[" + std::to_string(k + 1) + "]");
+			f[k] = tonum(-1, what, a, k + 1);
 			lua_pop(L, 1);
 		}
 		return Vector3(f[0], f[1], f[2]);
@@ -1236,9 +1247,11 @@ static ShapeIn read_shape(ShapeReader &R)
 	s.uv = Vector2(R.num("u", 0), R.num("v", 0));
 	if(s.kind == "tube"){
 		const size_t n = R.list("points");
+		if(n > shapes::MAX_TUBE_POINTS)
+			R.fail("too many points");
 		for(size_t k = 1; k <= n; k++){
 			lua_rawgeti(L, -1, (int)k);
-			s.pts.push_back(R.vec("points[" + std::to_string(k) + "]"));
+			s.pts.push_back(R.vec("points", (int)k));
 			lua_pop(L, 1);
 		}
 		lua_pop(L, 1);
@@ -1256,12 +1269,12 @@ static ShapeIn read_shape(ShapeReader &R)
 					for(int j = 0; j < 4; j++){
 						lua_rawgeti(L, -1, j + 1);
 						if(j < 3 || !lua_isnil(L, -1))
-							f[j] = R.tonum(-1, "colors[" + std::to_string(k) + "]");
+							f[j] = R.tonum(-1, "colors", (int)k, j + 1);
 						lua_pop(L, 1);
 					}
 					s.cols[k - 1] = Color(f[0], f[1], f[2], f[3]);
 				} else if(et != LUA_TNIL && et != LUA_TBOOLEAN){
-					R.fail("colors[" + std::to_string(k) + "] is not {r, g, b}");
+					R.fail("colors", (int)k, 0, " is not {r, g, b}");
 				}
 				lua_pop(L, 1);
 			}
@@ -1274,7 +1287,7 @@ static ShapeIn read_shape(ShapeReader &R)
 		if(ty == LUA_TTABLE){
 			for(int k = 0; k < 8; k++){
 				lua_rawgeti(L, -1, k + 1);
-				s.c[k] = R.vec("corners[" + std::to_string(k + 1) + "]");
+				s.c[k] = R.vec("corners", k + 1);
 				lua_pop(L, 1);
 			}
 		} else if(ty != LUA_TNIL){
@@ -1306,12 +1319,12 @@ static ShapeIn read_shape(ShapeReader &R)
 		s.count = shapes::sphere_count(s.sides);
 	} else if(s.kind == "triangles"){
 		const size_t n = R.list("verts") / 36 * 36;
-		if(n > SHAPES_MAX_VERTICES * 12)
+		if(n > shapes::MAX_VERTICES * 12)
 			R.fail("too many vertices");
 		s.verts.resize(n);
 		for(size_t k = 0; k < n; k++){
 			lua_rawgeti(L, -1, (int)(k + 1));
-			s.verts[k] = R.tonum(-1, "verts[" + std::to_string(k + 1) + "]");
+			s.verts[k] = R.tonum(-1, "verts", (int)(k + 1));
 			lua_pop(L, 1);
 		}
 		lua_pop(L, 1);
@@ -1331,9 +1344,11 @@ int set_shapes(const luabind::object &node_o, const luabind::object &shapes_o)
 	if(!lua_istable(L, top))
 		throw Exception("set_shapes: shapes is not a list");
 	sv_<ShapeIn> all;
-	size_t total = 0;
+	uint64_t total = 0, made = 0;
 	int num = 1;
 	const size_t n = lua_objlen(L, top);
+	if(n > shapes::MAX_SHAPES)
+		throw Exception("set_shapes: more than " + std::to_string(shapes::MAX_SHAPES) + " shapes");
 	for(size_t i = 1; i <= n; i++){
 		lua_rawgeti(L, top, (int)i);
 		ShapeReader R;
@@ -1344,11 +1359,12 @@ int set_shapes(const luabind::object &node_o, const luabind::object &shapes_o)
 			R.fail("not a table");
 		ShapeIn s = read_shape(R);
 		lua_settop(L, top);
-		if(!R.finite)
-			continue;
 		total += s.count;
-		if(total > SHAPES_MAX_VERTICES)
-			R.fail("more than " + std::to_string(SHAPES_MAX_VERTICES) + " vertices in all");
+		if(total > shapes::MAX_VERTICES)
+			R.fail("more than " + std::to_string(shapes::MAX_VERTICES) + " vertices in all");
+		if(!R.finite || s.count == 0)
+			continue;
+		made += s.count;
 		num = std::max(num, s.geometry + 1);
 		all.push_back(std::move(s));
 	}
@@ -1356,12 +1372,12 @@ int set_shapes(const luabind::object &node_o, const luabind::object &shapes_o)
 	CustomGeometry *cg = node->GetOrCreateComponent<CustomGeometry>(LOCAL);
 	cg->SetNumGeometries(num);
 	for(int g = 0; g < num; g++){
-		size_t count = 0;
+		uint64_t count = 0;
 		for(const ShapeIn &s : all)
 			count += s.geometry == g ? s.count : 0;
-		cg->DefineGeometry(g, TRIANGLE_LIST, count, true, true, true, false);
+		cg->DefineGeometry(g, TRIANGLE_LIST, (unsigned)count, true, true, true, false);
 		CustomGeometryVertex *out = cg->GetVertices()[g].Buffer();
-		size_t w = 0;
+		uint64_t w = 0;
 		auto emit = [&](const shapes::Vertex &v){
 			if(w++ >= count)
 				return;
@@ -1396,7 +1412,7 @@ int set_shapes(const luabind::object &node_o, const luabind::object &shapes_o)
 					std::to_string(count) + " vertices");
 	}
 	cg->Commit();
-	return (int)total;
+	return (int)made;
 }
 
 // set_line_geometry(node, verts): a line list as the node's CustomGeometry,
