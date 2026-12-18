@@ -2819,6 +2819,9 @@ do
 	-- simplified: electrical boxes and runs are left out; the voxels are a
 	-- second message, so undoing a paste of a voxel object is two steps
 	local clip = nil
+	function M.has_clip()
+		return clip ~= nil
+	end
 	local function same_fields(a, b)
 		for k, v in pairs(a) do
 			if b[k] ~= v then
@@ -3751,6 +3754,7 @@ local function build_toolbar()
 		local b = make(row)
 		b.maxWidth = b.minWidth
 		used = used + w
+		return b
 	end
 	local function add(text, key, f, down, min_width)
 		if key and not S.touch then
@@ -3762,8 +3766,16 @@ local function build_toolbar()
 	end
 	-- The pause menu's own button, and on a desktop the key it is on: a
 	-- phone has no Esc, and a newcomer does not know it yet (user)
+	-- [FP_MORE_MENU] "..." beside it: what only a key does (M.more_actions);
+	-- kept under its button over a rebuild
 	if not sh then
 		add("Menu", S.touch and nil or "Esc", function() M.open_pause() end)
+		local more
+		more = place(function(parent)
+			return panel.button(parent, "...", function() M.sh.more(more) end)
+		end)
+		more:SetName("fp more")
+		M.sh.more_at = M.sh.more_w and more or M.sh.more_at
 	end
 	local views = {}
 	for i, v in ipairs({"2d", "3d", "walk"}) do
@@ -7675,7 +7687,7 @@ do
 
 	-- The next other user's view becomes this one's
 	local go_to_index = 0
-	local function go_to_next_user()
+	function M.next_user()
 		local peers = {}
 		for peer, o in pairs(doc.others) do
 			if o.p then
@@ -8003,12 +8015,69 @@ do
 		end
 	end
 
+	function M.noclip()
+		S.walk.noclip = not S.walk.noclip
+		doc.notice(S.walk.noclip and "Noclip: walls do not stop you; " ..
+				keys.name("up") .. " and " .. keys.name("down") ..
+				" go up and down" or "Noclip off")
+	end
+	function M.next_look()
+		S.plan_look = (S.plan_look + 1) % 3
+		buildat.storage_write("plan_look", tostring(S.plan_look))
+		log:info("The plan's look: " .. S.plan_look)
+		set_view(S.view)
+	end
+
+	-- [FP_MORE_MENU] **What only a key does on the desktop**, for the
+	-- toolbar's "..." and the touch shell's (shell.lua's SH.more): {label,
+	-- f, off = greyed, edit = an edit's, bar = on the touch shell's foot}.
+	-- A key-only action is added here; the label carries its key off a
+	-- touchscreen, as the toolbar's do.
+	function M.more_actions()
+		local function k(text, key)
+			return S.touch and text or text .. " (" .. key .. ")"
+		end
+		local edit = doc.can("edit")
+		local others = false
+		for _, o in pairs(doc.others) do
+			others = others or o.p ~= nil
+		end
+		local a = {
+			{k("Undo", "Ctrl+Z"), doc.undo, off = not edit or #doc.undo_stack == 0,
+				edit = true, bar = true},
+			{k("Redo", "Ctrl+Y"), doc.redo, off = not edit or #doc.redo_stack == 0,
+				edit = true, bar = true},
+			{k("Copy", "Ctrl+C"), M.clip_copy, off = next(S.sel) == nil},
+			{k("Paste", "Ctrl+V"), M.clip_paste, off = not edit or not M.has_clip(),
+				edit = true},
+			{k("Look: " .. ({[0] = "lit", "flat",
+				"technical"})[S.plan_look], keys.name("flat")), M.next_look},
+			{k("Next user's view", keys.name("next_user")), M.next_user,
+				off = not others},
+		}
+		if S.view == "walk" then
+			a[#a + 1] = {k("Use", keys.name("use")), M.use_button, bar = true}
+			a[#a + 1] = {k("Sit", keys.name("sit")), M.sit, bar = true}
+			a[#a + 1] = {k("Noclip: " .. (S.walk.noclip and "on" or "off"),
+					keys.name("noclip")), M.noclip}
+		end
+		return a
+	end
+
 	function M.key_down(key, event_data)
 		local qualifiers = event_data and event_data:GetInt("Qualifiers") or 0
 		local ctrl = qualifiers % 4 >= 2
 		-- Alt with anything is the window manager's: Alt+Tab switches windows,
 		-- not views
 		if qualifiers % 8 >= 4 then
+			return
+		end
+		-- [FP_MORE_MENU] The "..." menu takes the keys (its own page moves the
+		-- focus and presses); Esc closes it
+		if M.sh.more_w then
+			if key == magic.KEY_ESCAPE then
+				M.sh.drop_more()
+			end
 			return
 		end
 		-- A registered tool's own keys first (true: taken)
@@ -8072,10 +8141,7 @@ do
 			-- The pause menu takes the keys: Up and Down go through it
 			M.menu_key(key)
 		elseif is("noclip") and S.view == "walk" then
-			S.walk.noclip = not S.walk.noclip
-			doc.notice(S.walk.noclip and "Noclip: walls do not stop you; " ..
-					keys.name("up") .. " and " .. keys.name("down") ..
-					" go up and down" or "Noclip off")
+			M.noclip()
 		elseif is("sit") and S.view == "walk" then
 			M.sit()
 		elseif S.view == "2d" and doc.can("edit") and M.selected_any() and
@@ -8093,14 +8159,11 @@ do
 		elseif is("use") then
 			use()
 		elseif is("next_user") then
-			go_to_next_user()
+			M.next_user()
 		elseif is("electrical") then
 			E.elec_toggle()
 		elseif is("flat") then
-			S.plan_look = (S.plan_look + 1) % 3
-			buildat.storage_write("plan_look", tostring(S.plan_look))
-			log:info("The plan's look: " .. S.plan_look)
-			set_view(S.view)
+			M.next_look()
 		elseif is("view_2d") then
 			M.pick_view("2d")
 		elseif is("view_3d") then
