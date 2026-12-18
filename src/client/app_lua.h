@@ -1164,6 +1164,28 @@
 		return 1;
 	}
 
+	// [CLIENT_IDLE_FRAMES] idle(on): frames only when wanted (app.cpp's
+	// frame_wanted()); redraw([t]): a frame wanted at t, get_time_us()'s
+	// clock, now with none (doc/client_api.txt)
+	static int l_idle(lua_State *L)
+	{
+		lua_getfield(L, LUA_REGISTRYINDEX, "__buildat_app");
+		CApp *self = (CApp*)lua_touserdata(L, -1);
+		lua_pop(L, 1);
+		self->set_idle(lua_toboolean(L, 1));
+		return 0;
+	}
+	static int l_redraw(lua_State *L)
+	{
+		lua_getfield(L, LUA_REGISTRYINDEX, "__buildat_app");
+		CApp *self = (CApp*)lua_touserdata(L, -1);
+		lua_pop(L, 1);
+		// (a NaN is never earlier: no frame for it)
+		self->redraw(lua_isnoneornil(L, 1) ? 0 :
+				(int64_t)std::max(-1.0, std::min(9e18, luaL_checknumber(L, 1))));
+		return 0;
+	}
+
 	static int l_display_density(lua_State *L)
 	{
 		double d = 1;

@@ -93,6 +93,35 @@ buildat.idle_rate() -> boolean
   the input focus or minimized, while Urho3D's unfocused rate (60) is under
   max_fps. A frame-rate figure leaves such frames out.
 
+buildat.idle(on)
+buildat.redraw([t])
+- [CLIENT_IDLE_FRAMES] Frames only when one is wanted. idle(true): the app
+  allows the client to skip frames -- every Update handler and the
+  drawing -- while nothing asks for one; an app that never calls it draws
+  every frame. Leaving the game turns it off. redraw(t): a frame wanted
+  at t (get_time_us()'s clock), now with no t; the earliest asked is kept.
+  After a change: redraw(); an animation: redraw() on each of its frames;
+  a timer (a toast going in 5 s): redraw(buildat.get_time_us() + 5e6).
+- Between frames the client still reads the network and runs the packet
+  handlers: a handler that changes what is shown calls redraw(). The
+  client's own traffic (keepalives, acks) asks for nothing.
+- The client asks by itself, no app code: on any input (a key, the
+  mouse, a touch, a resize or focus change, the web page's text field)
+  and for half a second after it, while a mouse button or a finger is
+  down, at a focused LineEdit's cursor blink, while a drive (-c) has a
+  step to take, while the mesh pool has work, while a fetch is out, and
+  at least every 5 s (BUILDAT_IDLE_FLOOR_MS), which bounds a missed
+  redraw(). Input is never waited for: natively the loop waits on the
+  window's events (and looks at the network every 16 ms), on the web the
+  browser's animation callback runs at its full rate and returns at once
+  when no frame is due.
+- The frame after a still stretch does not step the whole stretch
+  (Urho3D's TimeStep): input's steps what the frame before did, a frame
+  asked for at a time ahead (redraw(t), the floor, the blink) the time
+  waited, at most a second.
+- Held keys are the app's: one that moves something while a key is down
+  asks redraw() while it does (the floor planner's camera keys).
+
 buildat.sha1(data) -> 20 bytes
 buildat.sha256(data) -> 32 bytes
 buildat.hex(data) -> string

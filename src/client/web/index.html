@@ -301,18 +301,18 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 	});
 	window.addEventListener('blur', away);
 	window.addEventListener('focus', back);
-	// **The last input, for the idle frame rate** ([WEB_IDLE_FPS], app.cpp
-	// web_idle_step): the client reads buildatInputAt each frame, and while
-	// it is slow it leaves buildatWake here for the first input to call
+	// **The last input** ([WEB_IDLE_FPS], [CLIENT_IDLE_FRAMES]; app.cpp
+	// frame_wanted()): the client reads buildatInputAt on each animation
+	// frame; a new one is a frame at once, and a minute without is away.
+	// The canvas's own input wakes it through SDL as well; this is also
+	// the page's text field's typing.
 	function input(){
 		var m = window.Module;
-		if(!m)
-			return;
-		m.buildatInputAt = Date.now();
-		if(m.buildatWake)
-			m.buildatWake();
+		if(m)
+			m.buildatInputAt = Date.now();
 	}
-	['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'focus']
+	['pointerdown', 'pointermove', 'pointerup', 'keydown', 'keyup', 'wheel',
+			'touchstart', 'touchmove', 'touchend', 'input', 'focus']
 			.forEach(function(e){
 		window.addEventListener(e, input, {capture: true, passive: true});
 	});

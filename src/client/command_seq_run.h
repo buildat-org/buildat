@@ -633,8 +633,11 @@
 		}
 		if(!ok)
 			command_seq_fail(err);
-		else if(c.type != Type::Event)
+		else if(c.type != Type::Event){
 			m_input_frame = m_frame_count;
+			// Input as a person's is ([CLIENT_IDLE_FRAMES])
+			m_input_us = get_timeofday_us();
+		}
 		return ok;
 	}
 

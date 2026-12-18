@@ -727,7 +727,8 @@ async function webkit() {
 	return {ops, end: () => browser.close()};
 }
 
-// [DRIVE_WAITS] The client fills Module.buildatFrames each frame, and
+// [DRIVE_WAITS] The client fills Module.buildatFrames each frame (a frame
+// asked for by Module.buildatRedraw: [CLIENT_IDLE_FRAMES]), and
 // on Module.buildatDriveAsk (1 idle, 2 sync) Module.buildatPending ("" for
 // nothing) or Module.buildatSyncSent (-1: no server), whose answer is in
 // Module.buildatSynced (app.cpp's web_drive_waits())
@@ -740,8 +741,8 @@ async function drive_wait(b, op, a) {
 			throw new Error(what);
 	};
 	if (op === "frames") {
-		const end = (await v("Module.buildatFrames | 0")) + a;
-		while ((await v("Module.buildatFrames | 0")) < end) {
+		const end = (await v("Module.buildatRedraw = 1, Module.buildatFrames | 0")) + a;
+		while ((await v("Module.buildatRedraw = 1, Module.buildatFrames | 0")) < end) {
 			over("not " + a + " frames in 60 s");
 			await poll();
 		}
@@ -762,8 +763,8 @@ async function drive_wait(b, op, a) {
 		let left = "no answer from the page";
 		for (;;) {
 			// Asked from the next frame on, as the native command does
-			const f = (await v("Module.buildatFrames | 0")) + 1;
-			while ((await v("Module.buildatFrames | 0")) < f) {
+			const f = (await v("Module.buildatRedraw = 1, Module.buildatFrames | 0")) + 1;
+			while ((await v("Module.buildatRedraw = 1, Module.buildatFrames | 0")) < f) {
 				over("no frame from the page in " + a + " ms");
 				await poll();
 			}

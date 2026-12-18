@@ -775,6 +775,8 @@ end
 local web_wait = nil -- web_authorize's, for the Starport window's message
 magic.SubscribeToEvent("Update", function()
 	if web_wait then
+		-- (polled on frames: they go on while it waits, [CLIENT_IDLE_FRAMES])
+		__buildat_redraw()
 		local m = __buildat_web_authorized()
 		if m then
 			local f = web_wait
