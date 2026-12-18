@@ -20,8 +20,9 @@
 # framing, the plan in view from above; sixty still frames measured
 # ("event fp_runs3d perf": "fp runs3d perf runs3: frames ..., batches N,
 # primitives N, lines made N, overlay N ms a frame"). Asserted: the
-# tubes' build under 600 ms (this desk 2026-12-18: 640 before, a
-# magic.Color's fields read a vertex at a time, 242 after), their
+# tubes' build under 300 ms (this desk 2026-12-18: 640 before, a
+# magic.Color's fields read a vertex at a time, 242 after;
+# [FP_ROUND_SHAPES] 114 with the tubes made by buildat.set_shapes), their
 # vertices under 300000 (259440: a guard against a regression in the
 # sweep, not in the routing), the batches and the primitives at most this
 # plan's (2026-12-18); the boxes' labels and the nodes' crosses not made again
@@ -150,8 +151,8 @@ assert b and int(b.group(1)) >= 100 and p, "no runs in 3D measured"
 slow = float(sys.argv[3])
 print("runs in 3D: build %s ms (bound %.0f), %s vertices; frames p50 %s p95 %s ms, "
 		"batches %s, primitives %s, lines made %s, overlay %s ms a frame (bound %.1f)" %
-		(b.group(3), 600 * slow, b.group(2), *p.groups(), 3 * slow))
-assert float(b.group(3)) < 600 * slow, "the tubes' build"
+		(b.group(3), 300 * slow, b.group(2), *p.groups(), 3 * slow))
+assert float(b.group(3)) < 300 * slow, "the tubes' build"
 assert int(b.group(2)) < 300000, "the tubes' vertices"
 assert int(p.group(3)) <= 1150 and int(p.group(4)) <= 150000, "the batches or primitives"
 assert int(p.group(5)) == 0, "the labels or crosses made again with nothing moving"

@@ -81,9 +81,6 @@ end
 local function dot(a, b)
 	return a.x * b.x + a.y * b.y + a.z * b.z
 end
-local function cross(a, b)
-	return V(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
-end
 local function mad(a, b, k)
 	return V(a.x + b.x * k, a.y + b.y * k, a.z + b.z * k)
 end
@@ -155,121 +152,56 @@ local function fillet(pts, br)
 	return out, least
 end
 
--- A vertex {p, n} into list at k (set_triangle_geometry's 12 numbers,
--- metres) in the boxes' white plastic tinted col ({r, g, b}:
--- [FP_RUNS3D_PERF] a plain table, a magic.Color's fields read a vertex at
--- a time were most of a build); its first six numbers kept on it (v.w: a
--- ring's corner is six triangles')
-local function vert(list, k, col, v)
-	local w = v.w
-	if not w then
-		w = {W(v.p.x), W(v.p.y), W(v.p.z), v.n.x, v.n.y, v.n.z}
-		v.w = w
-	end
-	list[k + 1], list[k + 2], list[k + 3], list[k + 4], list[k + 5], list[k + 6] =
-			w[1], w[2], w[3], w[4], w[5], w[6]
-	list[k + 7], list[k + 8], list[k + 9], list[k + 10], list[k + 11], list[k + 12] =
-			col[1], col[2], col[3], 1, M.plastic_row, 0
-end
-local function rgb(c)
-	return {c.r, c.g, c.b}
-end
--- (front faces clockwise as seen: cross(b - a, c - a) towards the
--- viewer, editor.lua's tri(); in numbers, no tables)
-local function tri(list, col, a, b, c)
-	local ap, bp, cp, an, bn, cn = a.p, b.p, c.p, a.n, b.n, c.n
-	local ux, uy, uz = bp.x - ap.x, bp.y - ap.y, bp.z - ap.z
-	local vx, vy, vz = cp.x - ap.x, cp.y - ap.y, cp.z - ap.z
-	if (uy * vz - uz * vy) * (an.x + bn.x + cn.x) + (uz * vx - ux * vz) *
-			(an.y + bn.y + cn.y) + (ux * vy - uy * vx) * (an.z + bn.z + cn.z) < 0 then
-		b, c = c, b
-	end
-	local k = #list
-	vert(list, k, col, a)
-	vert(list, k + 12, col, b)
-	vert(list, k + 24, col, c)
-end
-
--- A tube of radius r along pts (mm) into list (set_triangle_geometry's 12
--- numbers a vertex, metres), in the boxes' white plastic (tinted col, a
--- magic.Color: [FP_ELEC_RUNS_3D_ROUTE] its circuit's): a ring of SIDES
--- about each point, turned along the line (each ring's frame the last
--- one's taken square to the new direction). [FP_ELEC_RUNS_3D_SPACE] A
--- piece with no room (its first point's over) in WARN, or with stripes
--- (Circuit colours: a circuit's red too near WARN) WARN and DARK; the
--- list's index of the first such piece's first vertex returned
-local function sweep(list, pts, r, col, stripes)
+-- [FP_ROUND_SHAPES] A tube of radius r along pts (mm) into shapes (a
+-- buildat.set_shapes entry, metres: the engine makes its triangles), in
+-- the boxes' white plastic (tinted col, a magic.Color:
+-- [FP_ELEC_RUNS_3D_ROUTE] its circuit's): a ring of SIDES about each
+-- point, turned along the line. [FP_ELEC_RUNS_3D_SPACE] A piece with no
+-- room (its first point's over) in WARN, or with stripes (Circuit colours:
+-- a circuit's red too near WARN) WARN and DARK, a point at each stripe's
+-- start; its first piece's colour returned, and whether any had no room
+-- simplified: a stripe's points on the line, where they were rings between
+-- the piece's end rings (a ring at a bend turned a little differently
+-- next to one)
+local function sweep(shapes, pts, r, col, stripes)
 	local n = #pts
-	local warn, dark
-	col, warn, dark = rgb(col), rgb(WARN), rgb(DARK)
-	local t0 = norm(sub(pts[math.min(2, n)], pts[1]))
-	local up = math.abs(t0.y) < 0.9 and V(0, 1, 0) or V(1, 0, 0)
-	local nv = norm(mad(up, t0, -dot(up, t0)))
-	local rings = {}
+	local ps, cols = {}, {}
+	local warn, dark = {WARN.r, WARN.g, WARN.b}, {DARK.r, DARK.g, DARK.b}
 	for i = 1, n do
-		local t = norm(sub(pts[math.min(i + 1, n)], pts[math.max(i - 1, 1)]))
-		nv = norm(mad(nv, t, -dot(nv, t)))
-		local bv = cross(t, nv)
-		local ring = {}
-		for k = 0, SIDES - 1 do
-			local a = 2 * math.pi * k / SIDES
-			local d = V(nv.x * math.cos(a) + bv.x * math.sin(a), nv.y * math.cos(a) +
-					bv.y * math.sin(a), nv.z * math.cos(a) + bv.z * math.sin(a))
-			ring[k + 1] = {p = mad(pts[i], d, r), n = d}
-		end
-		rings[i] = ring
-	end
-	local first
-	-- (ring p to q from s to e of the way)
-	local function at(p, q, s)
-		local out = {}
-		for k = 1, SIDES do
-			out[k] = {p = mad(p[k].p, sub(q[k].p, p[k].p), s), n = p[k].n}
-		end
-		return out
-	end
-	for i = 1, n - 1 do
-		local over = pts[i].over
-		local m = over and stripes and math.max(1, math.ceil(len3(sub(pts[i + 1], pts[i])) /
-				STRIPE)) or 1
-		first = first or over and #list + 1 or nil
-		for j = 0, m - 1 do
-			local p, q = rings[i], rings[i + 1]
-			if m > 1 then
-				p, q = at(rings[i], rings[i + 1], j / m), at(rings[i], rings[i + 1], (j + 1) / m)
+		local p, q = pts[i], pts[i + 1]
+		ps[#ps + 1] = {W(p.x), W(p.y), W(p.z)}
+		local over = q and p.over
+		local m = over and stripes and math.max(1, math.ceil(len3(sub(q, p)) / STRIPE)) or 1
+		for j = 0, over and m - 1 or -1 do
+			if j > 0 then
+				local s = j / m
+				ps[#ps + 1] = {W(p.x + (q.x - p.x) * s), W(p.y + (q.y - p.y) * s),
+						W(p.z + (q.z - p.z) * s)}
 			end
-			local c = over and (j % 2 == 1 and dark or warn) or col
-			for k = 1, SIDES do
-				local k2 = k % SIDES + 1
-				tri(list, c, p[k], q[k], q[k2])
-				tri(list, c, p[k], q[k2], p[k2])
-			end
+			cols[#ps] = j % 2 == 1 and dark or warn
 		end
 	end
-	return first
+	shapes[#shapes + 1] = {"tube", points = ps, radius = W(r), sides = SIDES, colors = cols,
+			r = col.r, g = col.g, b = col.b, u = M.plastic_row}
+	local c1 = cols[1] or {col.r, col.g, col.b}
+	return c1, next(cols) ~= nil
 end
 
--- [FP_ELEC_RUNS_3D_ROUTE] A flush box's mounting box into list: a cuboid
--- of the install size (framing.lua's E.install_size) about the box's face
--- point p (its layout's), across u by v, install_d in from the face
--- (against its normal n), through rel to the scene; in MOUNT's plastic
+-- [FP_ELEC_RUNS_3D_ROUTE] A flush box's mounting box into shapes: a
+-- cuboid of the install size (framing.lua's E.install_size) about the
+-- box's face point p (its layout's), across u by v, install_d in from the
+-- face (against its normal n), through rel to the scene; in MOUNT's plastic
 local MOUNT = {0.45, 0.55, 0.72}
-local function mount(list, rel, p, u, v, n, w, h, dd)
-	local c, ps = V(0, 0, 0), {}
+local function mount(shapes, rel, p, u, v, n, w, h, dd)
+	local ps = {}
 	for k, s in ipairs({{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0},
 			{-1, -1, 1}, {1, -1, 1}, {1, 1, 1}, {-1, 1, 1}}) do
 		local q = mad(mad(mad(p, u, s[1] * w / 2), v, s[2] * h / 2), n, -s[3] * dd)
 		local x, y, z = place.point(rel, q.x, q.y, q.z)
-		ps[k] = V(x, y, z)
-		c = mad(c, ps[k], 1 / 8)
+		ps[k] = {W(x), W(y), W(z)}
 	end
-	for _, f in ipairs({{1, 2, 3, 4}, {5, 6, 7, 8}, {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 4, 8, 7},
-			{4, 1, 5, 8}}) do
-		local a, b, cc, d = ps[f[1]], ps[f[2]], ps[f[3]], ps[f[4]]
-		local nn = norm(sub(mad(mad(mad(a, b, 1), cc, 1), d, 1), mad(c, c, 3)))
-		tri(list, MOUNT, {p = a, n = nn}, {p = b, n = nn}, {p = cc, n = nn})
-		tri(list, MOUNT, {p = a, n = nn}, {p = cc, n = nn}, {p = d, n = nn})
-	end
+	shapes[#shapes + 1] = {"box", corners = ps, r = MOUNT[1], g = MOUNT[2], b = MOUNT[3],
+			u = M.plastic_row}
 end
 
 -- Each layout's walls' lines, for a wall route's points; [FP_ELEC_RUNS_3D_GAPS]
@@ -2397,18 +2329,17 @@ local function build(with_tubes)
 		R3.hits_sig, E.runs3d_hits_gen = sig, (E.runs3d_hits_gen or 0) + 1
 	end
 	E.runs3d_stud_hits = hits
-	local over = {}
+	local over, tm = {}, buildat.get_time_us()
 	for _, rl in ipairs(made) do
 		if finish(rl) then
 			runs3d[rl.id] = rl
 			local list = lists[rl.layout] or {}
 			lists[rl.layout] = list
-			-- (its first vertex's colour, and its first piece with no
-			-- room's, for a check)
-			local v = #list + 7
-			local w = sweep(list, rl.smooth, rl.r, rl.col, cols)
-			rl.rgb = string.format("%.2f %.2f %.2f", list[v], list[v + 1], list[v + 2])
-			rl.orgb = w and string.format("%.2f %.2f %.2f", list[w + 6], list[w + 7], list[w + 8])
+			-- (its first piece's colour, and its first piece with no
+			-- room's (WARN: a stripe's first), for a check)
+			local c1, over_any = sweep(list, rl.smooth, rl.r, rl.col, cols)
+			rl.rgb = string.format("%.2f %.2f %.2f", c1[1], c1[2], c1[3])
+			rl.orgb = over_any and string.format("%.2f %.2f %.2f", WARN.r, WARN.g, WARN.b)
 			tubes = tubes + 1
 			local ov = over[rl.layout] or {0, 0, 0}
 			over[rl.layout] = ov
@@ -2444,15 +2375,15 @@ local function build(with_tubes)
 	R3.nodes, R3.runs, R3.mounts = {}, runs3d, mounts3d
 	for id, list in pairs(lists) do
 		local node = root:CreateChild("layout")
-		buildat.set_triangle_geometry(node, list)
+		verts = verts + buildat.set_shapes(node, list)
 		node:GetComponent("CustomGeometry"):SetMaterial(0, E.lit_material)
 		R3.nodes[id] = node
-		verts = verts + #list / 12
 	end
 	R3.builds = R3.builds + 1
+	-- (and of it the meshes': the tubes and boxes made and handed over)
 	log:info(string.format("fp runs3d: built %d tubes, %d mounting boxes, %d vertices in " ..
-			"%.1f ms (build %d)", tubes, #R3.mounts, verts, (buildat.get_time_us() - t0) / 1000,
-			R3.builds))
+			"%.1f ms (build %d), meshes %.1f ms", tubes, #R3.mounts, verts,
+			(buildat.get_time_us() - t0) / 1000, R3.builds, (buildat.get_time_us() - tm) / 1000))
 end
 
 -- The walls', floors' and ceilings' drawables (the palette's material, of
