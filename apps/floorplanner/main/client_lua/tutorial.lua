@@ -463,6 +463,8 @@ return function(doc)
 			win.visible = not doc.ui_hidden
 		end
 		since = since + data:GetFloat("TimeStep")
+		-- (looked at a few times a second, [CLIENT_IDLE_FRAMES])
+		buildat.redraw(buildat.get_time_us() + 250000)
 		if since < 0.25 then
 			return
 		end

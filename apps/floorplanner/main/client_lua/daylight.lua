@@ -302,6 +302,16 @@ function M.new_sky(scene)
 		end
 		cube:tick()
 	end
+	-- [CLIENT_IDLE_FRAMES] When the cube wants a frame: now while faces
+	-- are due, or when a flush() would render it; nil for never
+	function self:due_at()
+		if (cube.due or 0) > 0 then
+			return 0
+		end
+		if self.want and self.want .. " " .. (self.extra or "") ~= last then
+			return (self.cube_t or 0) + 250001
+		end
+	end
 	-- The cube's copy of mat as it is now, its cameras at the real one's
 	-- height (self.cam_y) so the treeline stands where the view's does.
 	-- A snapshot: a write to mat reaches the cube only by a flush() whose

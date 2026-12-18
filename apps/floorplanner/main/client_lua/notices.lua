@@ -414,6 +414,29 @@ local function column(root)
 	return l, r, y
 end
 
+-- [CLIENT_IDLE_FRAMES] The frames the toasts want: each one's going, a
+-- hurried one's, the newest's flash and its place on the frame after it
+-- was made, the warnings an edit brought
+function N.want()
+	local function at(t)
+		buildat.redraw(t)
+	end
+	if N.due then
+		at(N.due.t + WARN_US)
+	end
+	for _, n in ipairs(N.list) do
+		if not (n.kind == "error" and n.act == N.acts) then
+			at(n.t + N.seconds * 1000000)
+		end
+		if n.cut then
+			at(n.cut)
+		end
+		if n.new or not n.flashed and n == N.list[1] then
+			at(0)
+		end
+	end
+end
+
 -- Each frame: the user's tool and selection, the times, the newest's
 -- flash, the warnings an edit brought, the place when what it goes by
 -- changed

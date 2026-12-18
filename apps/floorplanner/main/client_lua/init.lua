@@ -224,13 +224,25 @@ function doc.placeholder()
 	return next_placeholder
 end
 
+-- [CLIENT_IDLE_FRAMES] **Each of the plan's packets is a frame**: a
+-- change, a chat line, another's cursor may change what is shown (the
+-- client draws only when asked, buildat.idle below); doc.woke has the
+-- editor give it a few more (editor.lua's M.want_frames)
+local function sub_packet(name, f)
+	buildat.sub_packet(name, function(data)
+		buildat.redraw()
+		doc.woke = true
+		f(data)
+	end)
+end
+
 local function notify(changed, deleted)
 	for _, f in ipairs(doc.listeners) do
 		f(changed, deleted)
 	end
 end
 
-buildat.sub_packet("fp:snapshot", function(data)
+sub_packet("fp:snapshot", function(data)
 	local ents = cereal.binary_input(data, {"array", ENTITY})
 	doc.ents = {}
 	doc.types_changed()
@@ -506,7 +518,7 @@ function doc.redo()
 	drain()
 end
 
-buildat.sub_packet("fp:changes", function(data)
+sub_packet("fp:changes", function(data)
 	local c = cereal.binary_input(data, CHANGES)
 	local own = c.seq >= 0 and doc.pending[c.seq]
 	-- (for the listeners: this user's change or another's)
@@ -537,7 +549,7 @@ buildat.sub_packet("fp:changes", function(data)
 	doc.own_change = false
 end)
 
-buildat.sub_packet("fp:batch_result", function(data)
+sub_packet("fp:batch_result", function(data)
 	local r = cereal.binary_input(data, BATCH_RESULT)
 	local p = doc.pending[r.seq]
 	doc.pending[r.seq] = nil
@@ -593,7 +605,7 @@ end)
 
 -- The pictures the server has to trace over, by file name
 doc.images = {}
-buildat.sub_packet("fp:images", function(data)
+sub_packet("fp:images", function(data)
 	doc.images = cereal.binary_input(data, {"array", "string"})
 	if doc.privs_changed then
 		doc.privs_changed()
@@ -607,7 +619,7 @@ end)
 -- order
 doc.image_bytes = {}
 local image_uploads = {}
-buildat.sub_packet("fp:image_data", function(data)
+sub_packet("fp:image_data", function(data)
 	local r = cereal.binary_input(data, {"object", {"file", "string"},
 			{"data", "string"}})
 	doc.image_bytes[r.file] = r.data
@@ -638,7 +650,7 @@ function doc.upload_model(bytes, done)
 				bytes:sub(at + 1, at + PIECE))
 	end
 end
-buildat.sub_packet("fp:model_result", function(data)
+sub_packet("fp:model_result", function(data)
 	local r = cereal.binary_input(data, {"object", {"error", "string"},
 			{"file", "string"}, {"tris", "int32_t"}, {"w", "int32_t"},
 			{"h", "int32_t"}, {"d", "int32_t"}})
@@ -650,7 +662,7 @@ buildat.sub_packet("fp:model_result", function(data)
 		done(r.error, r.file, r.tris, r.w, r.h, r.d)
 	end
 end)
-buildat.sub_packet("fp:image_result", function(data)
+sub_packet("fp:image_result", function(data)
 	local r = cereal.binary_input(data, {"object", {"error", "string"},
 			{"file", "string"}, {"w", "int32_t"}, {"h", "int32_t"},
 			{"avg", "int32_t"}})
@@ -679,7 +691,7 @@ function doc.plan_admin(cmd, name, arg)
 	buildat.send_packet("fp:plan_admin", cereal.binary_output({cmd = cmd,
 			name = name or "", arg = arg or "", on = 0}, ADMIN))
 end
-buildat.sub_packet("fp:members", function(data)
+sub_packet("fp:members", function(data)
 	doc.members = cereal.binary_input(data, MEMBERS)
 	if doc.members_changed then
 		doc.members_changed()
@@ -702,14 +714,14 @@ do
 	doc.tutorial = make(doc)
 end
 -- A plan members page's own requests' results
-buildat.sub_packet("fp:admin_result", function(data)
+sub_packet("fp:admin_result", function(data)
 	doc.admin_message = cereal.binary_input(data, TEXT).text
 	if doc.members_changed then
 		doc.members_changed()
 	end
 end)
 
-buildat.sub_packet("fp:privs", function(data)
+sub_packet("fp:privs", function(data)
 	local was = doc.privs.edit
 	doc.privs = {}
 	local list = cereal.binary_input(data, {"array", "string"})
@@ -787,7 +799,7 @@ function doc.set_voxels(def, sets, kind, height)
 			def = def, sets = pairs_}, VOXELS_OUT))
 end
 
-buildat.sub_packet("fp:voxels", function(data)
+sub_packet("fp:voxels", function(data)
 	local v = cereal.binary_input(data, VOXELS)
 	local vox = doc.voxels[v.def] or {}
 	doc.voxels[v.def] = vox
@@ -800,7 +812,7 @@ buildat.sub_packet("fp:voxels", function(data)
 	end
 end)
 
-buildat.sub_packet("fp:voxels_result", function(data)
+sub_packet("fp:voxels_result", function(data)
 	local r = cereal.binary_input(data, VOXELS_RESULT)
 	local p = voxel_pending[r.seq]
 	voxel_pending[r.seq] = nil
@@ -859,7 +871,7 @@ function doc.unlock()
 	buildat.send_packet("fp:unlock", "")
 end
 
-buildat.sub_packet("fp:lock_result", function(data)
+sub_packet("fp:lock_result", function(data)
 	local r = cereal.binary_input(data, LOCK_RESULT)
 	local refused = lock_waiting[r.seq]
 	lock_waiting[r.seq] = nil
@@ -883,7 +895,7 @@ local function other(peer)
 	return doc.others[peer]
 end
 
-buildat.sub_packet("fp:preview", function(data)
+sub_packet("fp:preview", function(data)
 	local p = cereal.binary_input(data, PREVIEW)
 	local o = other(p.peer)
 	o.preview = {}
@@ -905,17 +917,26 @@ function doc.previewed(id)
 	return nil
 end
 
+-- Unchanged, again only every 5 s: each is a frame for every other
+-- editor ([CLIENT_IDLE_FRAMES])
+local presence_sent, presence_us = nil, 0
 function doc.send_presence(p)
-	buildat.send_packet("fp:presence", cereal.binary_output(p, PRESENCE))
+	local data = cereal.binary_output(p, PRESENCE)
+	local now = buildat.get_time_us()
+	if data == presence_sent and now - presence_us < 5000000 then
+		return
+	end
+	presence_sent, presence_us = data, now
+	buildat.send_packet("fp:presence", data)
 end
 
-buildat.sub_packet("fp:presence", function(data)
+sub_packet("fp:presence", function(data)
 	local r = cereal.binary_input(data, PRESENCE_OUT)
 	local o = other(r.peer)
 	o.name, o.p = r.name, r.p
 end)
 
-buildat.sub_packet("fp:gone", function(data)
+sub_packet("fp:gone", function(data)
 	local peer = cereal.binary_input(data, {"object", {"peer", "int32_t"}}).peer
 	doc.others[peer] = nil
 	if doc.others_changed then
@@ -952,6 +973,10 @@ local function redraw_messages()
 		table.remove(keep, 1)
 	end
 	messages = keep
+	-- (the oldest's going, [CLIENT_IDLE_FRAMES])
+	if keep[1] then
+		buildat.redraw(keep[1].t + MSG_SECONDS * 1000000)
+	end
 	local lines = {}
 	for _, m in ipairs(messages) do
 		lines[#lines + 1] = m.text
@@ -1008,14 +1033,14 @@ accounts.chat_send = function(text, key)
 	end
 end
 
-buildat.sub_packet("fp:chat", function(data)
+sub_packet("fp:chat", function(data)
 	local text = cereal.binary_input(data, TEXT).text
 	log:info(text)
 	show_message(text)
 	accounts.chat_add(text, "plan")
 end)
 
-buildat.sub_packet("fp:group_chat", function(data)
+sub_packet("fp:group_chat", function(data)
 	local c = cereal.binary_input(data, GROUP_CHAT)
 	local key = "g" .. c.group
 	log:info("group " .. c.group .. ": " .. c.text)
@@ -1123,7 +1148,7 @@ end
 -- imported from another plan or removed by an editor
 local GHOST = {"object", {"info", "string"}, {"ents", {"array", ENTITY}}}
 doc.ghost_info, doc.ghost, doc.ghost_gen = "", nil, 0
-buildat.sub_packet("fp:ghost", function(data)
+sub_packet("fp:ghost", function(data)
 	local g = cereal.binary_input(data, GHOST)
 	doc.ghost_info = g.info
 	doc.ghost = nil
@@ -1141,7 +1166,7 @@ function doc.branch_point(cmd, arg)
 			{cmd = cmd, arg = arg or ""},
 			{"object", {"cmd", "string"}, {"arg", "string"}}))
 end
-buildat.sub_packet("fp:backups", function(data)
+sub_packet("fp:backups", function(data)
 	doc.backups = cereal.binary_input(data, BACKUPS)
 	if doc.backups_changed then
 		doc.backups_changed()
@@ -1151,7 +1176,7 @@ function doc.open_backup(id)
 	buildat.send_packet("fp:open_backup", cereal.binary_output({text = id},
 			TEXT))
 end
-buildat.sub_packet("fp:backup", function(data)
+sub_packet("fp:backup", function(data)
 	doc.backup = cereal.binary_input(data, {"object", {"of", "string"},
 			{"label", "string"}, {"restore", "byte"}})
 end)
@@ -1614,7 +1639,7 @@ end
 local group_script_done = false
 -- The script's requests not answered yet; each has one fp:group_result
 local group_script_left = 0
-buildat.sub_packet("fp:groups", function(data)
+sub_packet("fp:groups", function(data)
 	doc.groups = cereal.binary_input(data, GROUPS)
 	log:info("Groups: " .. #doc.groups.groups .. ", invites to me: " ..
 			#doc.groups.invites)
@@ -1650,7 +1675,7 @@ buildat.sub_packet("fp:groups", function(data)
 		doc.groups_page()
 	end
 end)
-buildat.sub_packet("fp:group_result", function(data)
+sub_packet("fp:group_result", function(data)
 	local t = cereal.binary_input(data, TEXT).text
 	if t ~= "" then
 		log:info("Group: " .. t)
@@ -1864,6 +1889,8 @@ local function poll_picked()
 	if not picking then
 		return
 	end
+	-- (looked for ten times a second, [CLIENT_IDLE_FRAMES])
+	buildat.redraw(buildat.get_time_us() + 100000)
 	local file_name, data = buildat.picked_file()
 	if file_name then
 		picking = false
@@ -1880,7 +1907,7 @@ function doc.export_plan()
 	buildat.send_packet("fp:export", "")
 end
 
-buildat.sub_packet("fp:export_data", function(data)
+sub_packet("fp:export_data", function(data)
 	local r = cereal.binary_input(data, {"object", {"error", "string"},
 			{"name", "string"}, {"file", "string"}})
 	if r.error ~= "" then
@@ -1898,7 +1925,7 @@ buildat.sub_packet("fp:export_data", function(data)
 	end
 end)
 
-buildat.sub_packet("fp:plans", function(data)
+sub_packet("fp:plans", function(data)
 	doc.plans = cereal.binary_input(data, PLAN_ROWS)
 	local list = {}
 	for _, p in ipairs(doc.plans) do
@@ -1940,7 +1967,7 @@ buildat.sub_packet("fp:plans", function(data)
 	show_plans()
 end)
 
-buildat.sub_packet("fp:open_result", function(data)
+sub_packet("fp:open_result", function(data)
 	local err = cereal.binary_input(data, TEXT).text
 	if err == "" then
 		return
@@ -1955,7 +1982,7 @@ buildat.sub_packet("fp:open_result", function(data)
 	end
 end)
 
-buildat.sub_packet("fp:entered", function(data)
+sub_packet("fp:entered", function(data)
 	importing = nil
 	doc.image_bytes = {}
 	local entered = cereal.binary_input(data, {"object", {"text", "string"},
@@ -1996,7 +2023,7 @@ end)
 
 -- Out of the plan ([FP_OTHER_PLAN], [FP_PLANS] 4): nothing of it is kept,
 -- the editor waits under the plans page, which fp:plans brings
-buildat.sub_packet("fp:closed", function(data)
+sub_packet("fp:closed", function(data)
 	local why = cereal.binary_input(data, TEXT).text
 	local made = doc.privs.edit and doc.edit_count()
 	doc.in_plan = false
@@ -2112,7 +2139,7 @@ accounts.on_joined = function()
 	doc.is_local = accounts.hello["local"] == 1
 end
 -- The plan the launcher named, for its own user; before fp:plans
-buildat.sub_packet("fp:launch", function(data)
+sub_packet("fp:launch", function(data)
 	doc.launch_plan = cereal.binary_input(data, TEXT).text
 end)
 -- The plan picker menu has "My account..."; no corner button ([ACCOUNT_BUTTON])
@@ -2198,6 +2225,10 @@ magic.SubscribeToEvent("Update", function(event_type, event_data)
 	if editor then
 		editor.update(event_data:GetFloat("TimeStep"))
 	end
+	-- [CLIENT_IDLE_FRAMES] **No frames while nothing changes**, with a plan
+	-- open: what changes asks for one (editor.lua's M.want_frames, the
+	-- packets above); the plans and the account pages draw on
+	buildat.idle(editor ~= nil and not editor.S.suspended)
 end)
 
 -- vim: set noet ts=4 sw=4:

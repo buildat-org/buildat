@@ -2593,6 +2593,8 @@ function E.runs3d_frame()
 	end
 	local pf = R3.perf
 	if pf then
+		-- (its frames counted: they go on, [CLIENT_IDLE_FRAMES])
+		buildat.redraw()
 		local now, rd = buildat.get_time_us(), magic.renderer
 		if pf.t then
 			pf.f[#pf.f + 1] = (now - pf.t) / 1000

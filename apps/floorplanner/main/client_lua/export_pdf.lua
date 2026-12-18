@@ -3491,6 +3491,8 @@ magic.SubscribeToEvent("Update", function()
 	if not job then
 		return
 	end
+	-- (a step a frame until it is done, [CLIENT_IDLE_FRAMES])
+	buildat.redraw()
 	job.frames = job.frames + 1
 	-- **Cancelled** when the plan is left or another opened, the floor
 	-- changes, or the plan's content changes (an edit, this user's or
