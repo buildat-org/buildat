@@ -2892,10 +2892,10 @@ local function press(x, y)
 	if not E.editing or (M.looking and M.looking()) then
 		return
 	end
-	-- (the top there not ours: the editor's panel, a dialog)
-	local over, t = M.over_ui(x, y)
-	if over and (t == nil or t:GetVar("kit_ui") == "" or
-			ui_utils.dropdown_open()) then
+	-- (the top there not ours: the editor's panel, a dialog; or the UI's
+	-- whatever the top: a dropdown, a screen, the pause menu)
+	local over, t, more = M.over_ui(x, y)
+	if over and (more or t:GetVar("kit_ui") == "") then
 		return
 	end
 	local h, sel = handle_at(x, y)

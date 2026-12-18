@@ -1705,8 +1705,10 @@ local function orbit_at(x, y)
 	local e = NT.sig() and S.primary and find(S.primary)
 	x, y = x / sc, y / sc
 	local round = e and e.pos or NT.sig() and NT.sh.on() and scene_middle()
-	-- ([KIT_UI_INPUT_GATE] the viewport's window is the view's: kit_view)
-	return a and round and not M.over_ui(x * sc, y * sc) and
+	-- ([KIT_UI_INPUT_GATE] the viewport's window is the view's: kit_view;
+	-- none while a menu or a dialog of the view's is up)
+	return a and round and not W.ctx and not W.dialog and
+			not M.over_ui(x * sc, y * sc) and
 			x >= a.x and y >= a.y and x < a.x + a.w and y < a.y + a.h
 end
 

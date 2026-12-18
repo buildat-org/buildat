@@ -13,6 +13,10 @@
 #      neither camera; a right drag from the view over it orbits the 3D
 #      view and turns Walk's, the wheel on the view zooms; in Walk, I typed
 #      in the window's field walks nowhere, and with the window gone walks;
+#      in the 3D view a click on the window's ScrollView (a panel's gap,
+#      focused) leaves Right the view's: it turns; then the older client's
+#      way (event kit_ui_by_children: the root's children by their rects,
+#      for the rest of the run): the window's drags and wheel again;
 #   3. a kit/action "fire" (key R, 3) linked pressed -> a kit/counter's
 #      count (4) and held -> another's (6); a kit/sign (5) "Press
 #      [{key:use}] to use, [{key:fire}] to fire, [{key:forward}] to walk,
@@ -94,7 +98,7 @@ printf 'shared\tmove.forward\tI\n' > "$t/cu_kitboss/keys.txt"
 
 # [KIT_UI_INPUT_GATE] The test window (pixels: x y w h), a point in it and
 # one on the view below it
-GW="380 120 300 200" GIN="530 230" GVIEW="530 420"
+GW="380 120 300 200" GIN="530 230" GVIEW="530 420" GGAP="530 290"
 gate_drags() # <tag>: kit_cam_where <tag>_a before, _b after the window's, _c after the view's drag, _d its wheel
 {
 	cat <<EOF
@@ -192,6 +196,18 @@ EOF
 	# over a window in none of Kit's lists, a drag from it off it, then one
 	# from the view over it
 	gate_drags 3d
+	cat <<EOF
+mouse_pos $GGAP
+frames 2
+mouse_click left
+frames 2
+event kit_cam_where gap_a
+keydown Right
+delay 300
+keyup Right
+frames 2
+event kit_cam_where gap_b
+EOF
 	printf 'keypress F3\nwait_log 5000 kit editor: the view is Walk\nframes 10\n'
 	gate_drags walk
 	cat <<EOF
@@ -215,7 +231,13 @@ event kit_body
 keypress F2
 wait_log 5000 kit editor: the view is 3D
 frames 5
+event kit_ui_by_children
+wait_log_any 5000 kit: the UI's pointer by the root's children (the check's)
+event kit_test_window $GW
+frames 3
 EOF
+	gate_drags fb
+	printf 'event kit_test_window\nframes 3\n'
 	edit '{"op": "place", "type": "kit/action", "pos": [2, 1, 4]}'
 	edit '{"op": "place", "type": "kit/counter", "pos": [3, 1, 4]}'
 	edit '{"op": "link", "id": 3, "comp": 0, "output": "pressed", "to": 4, "input": "count"}'
@@ -352,6 +374,17 @@ same "$dwa" "$dwb" || fail "the walk view turned by a right drag on a window, or
 ! same "$d3c" "$d3d" || fail "the wheel on the 3D view did not zoom it: $d3c ($c)"
 ! same "$dwb" "$dwc" || fail "a right drag on the walk view did not turn it: $dwb ($c)"
 echo "ok: a window in none of Kit's lists: a right drag and the wheel on it, and a drag off it, move neither the 3D nor the walk view; one from the view over it does"
+! same "$(v3d gap_a)" "$(v3d gap_b)" || fail "Right did not turn the 3D view after a click on a panel's gap: $(v3d gap_a) ($c)"
+echo "ok: a click on a panel's gap (a focused ScrollView) leaves the arrows the view's"
+grep -aqF "kit: the UI's pointer by the root's children (the check's)" "$c" || fail "no fallback to the root's children ($c)"
+! grep -aE "input\.lua:[0-9]+: " "$c" || fail "input.lua errors ($c)"
+for k in a b c d; do
+	eval "fb$k=\$(v3d fb_$k)"
+done
+same "$fba" "$fbb" || fail "the older client's way: the 3D view moved by a drag or the wheel on a window: $fba -> $fbb ($c)"
+! same "$fbb" "$fbc" || fail "the older client's way: a right drag on the 3D view did not orbit it: $fbb ($c)"
+! same "$fbc" "$fbd" || fail "the older client's way: the wheel on the 3D view did not zoom it: $fbc ($c)"
+echo "ok: an older client's way (the root's children): the window's drags and wheel leave the 3D view, the view's move it"
 body() { grep -aoP 'kit: body at \K[-0-9.]+,[-0-9.]+,[-0-9.]+' "$c" | sed -n "$1p" | tr , ' '; }
 same "$(body 4)" "$(body 5)" || fail "I typed in a field walked: $(body 4) -> $(body 5) ($c)"
 ! same "$(body 5)" "$(body 6)" || fail "I did not walk in the walk view once the field was gone: $(body 5) ($c)"

@@ -157,7 +157,9 @@ end
 
 -- ---- The HUD: the hotbar and the health bar
 local hud = magic.ui.root:CreateChild("UIElement")
-hud.priority = -1
+-- ([KIT_UI_INPUT_GATE] under Kit's UI components (-1000 and up): the
+-- hotbar's box takes clicks, and a button over it keeps its own)
+hud.priority = -1100
 local hud_sig = nil
 
 local function shown()
@@ -520,8 +522,8 @@ end)
 
 -- ---- Input
 local function playing()
-	return M.slots_own() and P.hands and not E.editing and
-			magic.ui.focusElement == nil
+	-- ([KIT_UI_INPUT_GATE] a button clicked keeps the focus: a field's only)
+	return M.slots_own() and P.hands and not E.editing and not M.keys_ui()
 end
 
 magic.SubscribeToEvent("KeyDown", function(_, data)

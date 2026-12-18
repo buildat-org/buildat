@@ -185,11 +185,12 @@ end
 -- look and clicks, the rts camera, the Signals view, the hands, the
 -- hotbar): Urho3D's UI takes its own events, but the raw input reaches
 -- every reader.
---   kit.over_ui(x, y) -> whether x, y (pixels) is the UI's, and the top
---     element there (nil: none): what a click there would go to
---     (ui:GetTopElementAt, an enabled element's top: a window, a dialog, a
---     menu, a HUD's button), an open dropdown, a screen
---     that wants clicks (ui_utils.clicks_wanted), the pause menu, the app's
+--   kit.over_ui(x, y) -> whether x, y (pixels) is the UI's, the top
+--     element there (nil: none), and whether it is the UI's whatever the
+--     top is: what a click there would go to (ui:GetTopElementAt, an
+--     enabled element's top: a window, a dialog, a menu, a HUD's button);
+--     whatever the top, an open dropdown, a screen that wants clicks
+--     (ui_utils.clicks_wanted), the pause menu, the app's
 --     O.on_ui(x, y). A layer to be seen and not clicked is not enabled
 --     (Urho3D's default for a UIElement, a Text, a BorderImage); one that
 --     must be, a picture of the world (the Signals view's), has the var
@@ -198,9 +199,10 @@ end
 --     whose its press was (a drag off a window stays the window's, one from
 --     the view over a window the view's); with the cursor hidden never
 --   kit.mouse_held(b) -> button b held by a press the view had
---   kit.keys_ui(key) -> whether the key is the UI's: a field has the focus,
---     or a list its arrows, PageUp/Down, Home and End (a button keeps the
---     focus after a click, and takes no keys)
+--   kit.keys_ui(key) -> whether the key is the UI's: a field has the focus
+--     (a button keeps the focus after a click, and takes no keys; so does
+--     a list or a panel's ScrollView, clicked on a label or a gap, and the
+--     editor's nudges and the view's arrow turn keep their keys)
 local HAS_AT = select(2, pcall(function()
 	return magic.ui.GetTopElementAt ~= nil
 end)) == true
@@ -213,21 +215,24 @@ local function top_at(x, y)
 	end
 	local r, sc = magic.ui.root, magic.ui.scale
 	for i = r:GetNumChildren() - 1, 0, -1 do
+		-- (nil: a child the sandbox does not hand out, the trusted overlay's)
 		local c = r:GetChild(i)
-		local p, s = c.screenPosition, c.size
-		if c.visible and c.enabled and x >= p.x * sc and y >= p.y * sc and
-				x < (p.x + s.x) * sc and y < (p.y + s.y) * sc then
-			return c
+		if c and c.visible and c.enabled then
+			local p, s = c.screenPosition, c.size
+			if x >= p.x * sc and y >= p.y * sc and
+					x < (p.x + s.x) * sc and y < (p.y + s.y) * sc then
+				return c
+			end
 		end
 	end
 	return nil
 end
 function M.over_ui(x, y)
 	local t = top_at(x, y)
-	return (t ~= nil and t:GetVar("kit_view") == "") or
-			ui_utils.dropdown_open() or ui_utils.clicks_wanted() or
+	local more = ui_utils.dropdown_open() or ui_utils.clicks_wanted() or
 			(E.menu ~= nil and E.menu.held()) or
-			(O.on_ui ~= nil and O.on_ui(x, y)) or false, t
+			(O.on_ui ~= nil and O.on_ui(x, y)) or false
+	return (t ~= nil and t:GetVar("kit_view") == "") or more, t, more
 end
 local press_ui = {}
 magic.SubscribeToEvent("MouseButtonDown", function(_, data)
@@ -250,21 +255,22 @@ end
 function M.mouse_held(b)
 	return magic.input:GetMouseButtonDown(b) and not press_ui[b]
 end
-local LIST_KEYS = {[magic.KEY_UP] = true, [magic.KEY_DOWN] = true,
-	[magic.KEY_LEFT] = true, [magic.KEY_RIGHT] = true,
-	[magic.KEY_PAGEUP] = true, [magic.KEY_PAGEDOWN] = true,
-	[magic.KEY_HOME] = true, [magic.KEY_END] = true}
-function M.keys_ui(key)
+function M.keys_ui()
 	local f = magic.ui.focusElement
-	local t = f ~= nil and f:GetTypeName()
-	return t == "LineEdit" or (LIST_KEYS[key] == true and
-			(t == "ListView" or t == "ScrollView"))
+	return f ~= nil and f:GetTypeName() == "LineEdit"
 end
 log:info("kit: the UI's pointer by " .. (HAS_AT and "GetTopElementAt" or
 		"the root's children (an older client)"))
+-- A check's older client: "event kit_ui_by_children" has the pointer by
+-- the root's children from then on
+magic.SubscribeToEvent("command_seq:kit_ui_by_children", function()
+	HAS_AT = false
+	log:info("kit: the UI's pointer by the root's children (the check's)")
+end)
 -- A check's window, in none of Kit's lists, with a field ("kit test
--- field"): "event kit_test_window x y w h" (pixels) puts it up, with no
--- parameter takes it down
+-- field") and under it a panel's gap (a ScrollView, 140 down to 8 above
+-- its bottom): "event kit_test_window x y w h" (pixels) puts it up, with
+-- no parameter takes it down
 local test_window = nil
 magic.SubscribeToEvent("command_seq:kit_test_window", function(_, data)
 	if test_window then
@@ -285,6 +291,10 @@ magic.SubscribeToEvent("command_seq:kit_test_window", function(_, data)
 		f:SetName("kit test field")
 		f:SetPosition(8, 8)
 		f:SetFixedSize(math.max(8, p[3] - 16), 24)
+		local g = test_window:CreateChild("ScrollView")
+		g:SetStyleAuto()
+		g:SetPosition(8, 140)
+		g:SetFixedSize(math.max(8, p[3] - 16), math.max(8, p[4] - 148))
 	end
 	log:info("kit: the test window " .. (#p == 4 and "up" or "down"))
 end)
