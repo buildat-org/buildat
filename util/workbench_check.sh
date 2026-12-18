@@ -287,8 +287,10 @@ if [ "${1:-}" = web_touch ]; then
 	# raised into the body shoved it up to 2 cells aside, the undo did not
 	# put it back, and the play taps pointed past the button. The player
 	# still settles a few hundredths off (0.5, 0.5): the taps are where the
-	# use (566, 389) and the dig of (1, 0, 3) under the button (575, 470)
-	# hit the same with the eye 0.15 off either way. The open panel
+	# use (566, 389) hits the same with the eye 0.15 off either way; the dig
+	# of (3, 0, 3) right of the hotbar (800, 450; [KIT_UI_INPUT_GATE] a tap
+	# on the hotbar is the hotbar's) is 30 px and more inside the cell's
+	# hole. The open panel
 	# ([KIT_EDITOR_PANELS]) scrolls within the screen; the screen reads
 	# narrow, so the bar's Tools stays and is tapped by label, and the drag
 	# starts at kit/button by label too ([KIT_SCENES]' Scene dropdown
@@ -383,7 +385,7 @@ if [ "${1:-}" = web_touch ]; then
 	["shot", "${OUT}/inspector_foot.png"],
 	["tap", "Button", "Apply"], ["waitlog", "kit editor: state: 4 entities, 7 to undo", 10],
 	["frames", 3], ["shot", "${OUT}/region.png"],
-	["key", "v"], ["waitlog", "kit editor: tool voxels", 5], ["frames", 3],
+	["key", "n"], ["waitlog", "kit editor: tool voxels", 5], ["frames", 3],
 	["key", "Escape"], ["waitlog", "kit editor: tool select", 5], ["frames", 3],
 	["tap", "Button", "Tools"], ["frames", 3],
 	["tap", "Button", "palette filter clear"], ["frames", 2], ["tap", "LineEdit", "palette filter"], ["frames", 2], ["type", "kit/game_rules"], ["frames", 3],
@@ -415,9 +417,9 @@ if [ "${1:-}" = web_touch ]; then
 	["tap", "Button", "Play mode", 500, 174], ["waitlog", "kit editor: edit mode off", 10],
 	["frames", 10], ["shot", "${OUT}/play.png"],
 	["hold", 566, 389, 300], ["waitlog", "kit: use 3", 10],
-	["hold", 575, 470, 300], ["waitlog_any", "kit: points at dig", 10], ["sync", 5000],
+	["hold", 800, 450, 300], ["waitlog_any", "kit: points at dig", 10], ["sync", 5000],
 	["frames", 5], ["shot", "${OUT}/dug.png"],
-	["hold", 575, 470, 900], ["sync", 5000],
+	["hold", 800, 450, 900], ["sync", 5000],
 	["frames", 5], ["shot", "${OUT}/placed.png"]
 ]
 J
@@ -452,10 +454,10 @@ J
 	# [KIT_TOUCH_RULES_INSPECTOR] Kit's rules set by finger: building "creative"
 	# in the tall inspector, its foot reached by finger; in play a tap digs, a
 	# finger held places
-	grep -aq "kit: points at dig 1,0,3, place 1,1,3" "$t/out/page.log" ||
+	grep -aq "kit: points at dig 3,0,3, place 3,1,3" "$t/out/page.log" ||
 		fail "the finger's point in play ($t/out/page.log)"
 	for w in "An edit by webboss: set 11's kit/game_rules building to \"creative\"" \
-			"workbench: webboss dug (1,0,3): written" \
+			"workbench: webboss dug (3,0,3): written" \
 			"workbench: webboss placed "; do
 		grep -aqF "$w" "$t/out/server.log" || fail "no \"$w\" in $t/out/server.log"
 	done
