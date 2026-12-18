@@ -4390,7 +4390,7 @@ local function build_props()
 				set(sel.id, {ints = {yaw = math.floor(v * 1000 + 0.5) % 360000}})
 			end
 		end)
-		int_field(sel.id, "Offset mm", "offset", i.offset)
+		int_field(sel.id, "Y mm", "offset", i.offset)
 		panel.check(props, "From the ceiling down", i.align == 1, function()
 			set(sel.id, {ints = {align = 1 - i.align}})
 		end)
@@ -4565,7 +4565,7 @@ local function build_props()
 				set(sel.id, {ints = {yaw = math.floor(v * 1000 + 0.5) % 360000}})
 			end
 		end)
-		int_field(sel.id, "Offset mm", "offset", i.offset)
+		int_field(sel.id, "Y mm", "offset", i.offset)
 		panel.check(props, "From the ceiling down", i.align == 1, function()
 			set(sel.id, {ints = {align = 1 - i.align}})
 		end)
@@ -4874,9 +4874,9 @@ local function build_props()
 					math.floor(h / n * 10 + 0.5) / 10 .. " mm, " ..
 					n * st.tread .. " mm deep")
 		end
-		for _, f in ipairs((lamp or furn) and {} or stairs and {{"Offset mm", "offset"}} or
+		for _, f in ipairs((lamp or furn) and {} or stairs and {{"Y mm", "offset"}} or
 				{{"Width mm", "w"}, {"Height mm", "h"}, {"Depth mm", "d"},
-				{"Offset mm", "offset"}}) do
+				{"Y mm", "offset"}}) do
 			panel.field(props, f[1], B[f[2]], function(t)
 				local v = num(t)
 				if v and (v > 0 or f[2] == "offset") then B[f[2]] = v end
