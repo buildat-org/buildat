@@ -8819,8 +8819,9 @@ do
 			E.tools[tool].guide(g, hl)
 		elseif tool == "box" and sel_count() > 0 then
 			-- (mouse_up's: the selected object kept, a drag moving it; a click
-			-- elsewhere lets go of it)
-			local t = press_target()
+			-- elsewhere lets go of it; [FP_RUNS3D_PERF] no pick a frame on a
+			-- touchscreen: its line and highlight show nowhere)
+			local t = not S.touch and press_target()
 			if t then
 				hl({kind = "instance", id = t.id})
 				g.left = "keep " .. name_of(t.id) .. " selected" ..
