@@ -632,6 +632,10 @@ static const sv_<TypeSchema> SCHEMA = {
 		// table, 2 chair, 3 bed, 4 wardrobe, 5 shelf, 6 desk, 7 kitchen
 		// counter, 8 WC, 9 bath (geom.lua furniture)
 		{"piece", 0, 9, 0},
+		// [FP_ROUND_SHAPES] A box's form: 0 a box, 1 a cylinder (upright,
+		// its footprint an ellipse w by d, h high), 2 a sphere (an
+		// ellipsoid w by h by d)
+		{"round", 0, 2, 0},
 		// [FP_FURNITURE_GLB] An imported model's licence: 0 the uploader has
 		// the right, 1 CC0, 2 CC-BY (by `author`)
 		{"licence", 0, 2, 0},

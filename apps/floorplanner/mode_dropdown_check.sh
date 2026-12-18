@@ -71,7 +71,7 @@ row() {
 	targets f.log "$1" | grep -o '\(Button\|DropDownList\) "[^"]*" [0-9]* [0-9]* ' |
 		awk '$(NF) < 60' | sed 's/" .*/"/; s/dropdown_[0-9]*/views/' | tr '\n' ' '
 }
-common='Button "Menu (Esc)" DropDownList "views" DropDownList "fp_mode" Button "Select (V)" Button "Measure (Q)" DropDownList "fp_design_mode" '
+common='Button "Menu (Esc)" Button "..." DropDownList "views" DropDownList "fp_mode" Button "Select (V)" Button "Measure (Q)" DropDownList "fp_design_mode" '
 for e in 'floor:Button "Ground floor" Button "Nodes (N)" Button "Wall (B)" Button "Room (R)" Button "Object (O)" Button "Voxels (K)" Button "Material (M)" Button "Wall items (I)" ' \
 	'electrical:Button "Ground floor" Button "Wall (B)" Button "Room (R)" Button "Board" Button "Box" Button "Run" Button "Controls" ' \
 	'exterior:Button "Object (O)" Button "Voxels (K)" Button "Material (M)" Button "Facade" Button "Roof" Button "Ground" '; do

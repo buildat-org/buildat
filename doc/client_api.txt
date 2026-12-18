@@ -342,6 +342,33 @@ buildat.set_triangle_geometry(node, verts)
 - A triangle list as the node's CustomGeometry, 12 numbers a vertex:
   position, normal, colour (rgba), texture coordinate. verts may instead be
   a list of such lists: a geometry each (a material each), up to 64.
+buildat.set_shapes(node, shapes) -> vertices
+- Shapes as the node's CustomGeometry, their triangles made in the engine:
+  Lua builds a small table a shape, not 12 numbers a vertex (the web's
+  cost). shapes is a list, each entry a table whose [1] is the kind:
+    {"tube", points = {{x, y, z}, ...}, radius =, sides = 8,
+     colors = {[i] = {r, g, b[, a]}}}: a ring of sides about each point,
+     turned along the line, smooth, no end caps; colors[i] span i's
+     (points i to i + 1; nil or false: the shape's colour)
+    {"box", corners = {8 {x, y, z}}}: the bottom four round it, then the
+     top four above them (any skew); or {"box", center =, size =}; flat
+    {"cylinder", base = {x, y, z}, axis = {x, y, z}, rx =, rz = rx,
+     sides = 16}: from base (its bottom's middle) along axis (to its top's
+     middle), an elliptic section (rx along x, rz along z when upright);
+     a smooth side, flat caps
+    {"sphere", center = {x, y, z}, rx =, ry = rx, rz = rx, segments = 16}:
+     an ellipsoid, smooth
+    {"triangles", verts = {...}}: set_triangle_geometry's 12 numbers a
+     vertex
+  Any entry: r, g, b, a (default 1) and u, v (default 0), its colour and
+  texture coordinate all over; geometry = 0 to 63 (default 0), a geometry
+  (a material) each slot used. A wrong kind or type is an error; sides and
+  segments 3 to 256; at most 2000000 vertices a call (a shape left out
+  counted too), 111112 points a tube and 666666 shapes a call; a shape
+  with a number that is not finite or over 1e9 in size (1000 km in metres:
+  its normals kept finite) is left out, one making no vertices (a tube of
+  fewer than 2 points) too. The answer: the vertices made. Front
+  faces as set_triangle_geometry's users wind them (clockwise as seen).
 buildat.set_line_geometry(node, verts)
 - A line list, 7 numbers a vertex: position and colour (rgba).
 buildat.set_cell_geometry(node, cells, size, r, g, b, a [, v])

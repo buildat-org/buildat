@@ -362,6 +362,25 @@ function M.ray_instance_box(it, o, d, id)
 			end
 		end
 	end
+	-- [FP_ROUND_SHAPES] A cylinder (its box's y the caps) or a sphere:
+	-- where the ray enters it, in its own frame scaled to a unit one
+	if it.round then
+		local hx, hy, hz = W(it.hx), W(it.hy), W(it.hz)
+		local px, py, pz, qx, qy, qz = ox / hx, oy / hy, oz / hz, dx / hx, dy / hy, dz / hz
+		local k = it.round == 2 and 1 or 0
+		local a = qx * qx + qz * qz + k * qy * qy
+		local b = 2 * (px * qx + pz * qz + k * py * qy)
+		local c = px * px + pz * pz + k * py * py - 1
+		local disc = b * b - 4 * a * c
+		if a > 1e-12 and disc >= 0 then
+			disc = math.sqrt(disc)
+			tmin = math.max(tmin, (-b - disc) / (2 * a))
+			tmax = math.min(tmax, (-b + disc) / (2 * a))
+		end
+		if (a > 1e-12 and disc < 0) or (a <= 1e-12 and c > 0) or tmin > tmax then
+			return nil
+		end
+	end
 	local def = it.hosted and id and E.doc.ents[it.def].ints
 	if def and (def.kind == KIND.opening or (def.kind == KIND.door and
 			open_amount(id) > 0)) then
@@ -641,10 +660,22 @@ function M.sel_accept(kind, id)
 	local c = M.sel_category(kind, id)
 	return S.tool == "select" and (not c or M.sel_filter()[c])
 end
+-- (an object group selected whole stays whole while a member passes, else
+-- goes whole: objgroup.lua's M.group_click)
 function M.sel_drop_filtered()
+	local whole = M.group_clip(S.sel)
 	for id, k in pairs(S.sel) do
 		if not M.sel_accept(k, id) then
 			S.sel[id], S.sel_face[id] = nil, nil
+		end
+	end
+	for _, l in ipairs(whole) do
+		local any = false
+		for _, m in ipairs(l) do
+			any = any or S.sel[m] ~= nil
+		end
+		for _, m in ipairs(any and l or {}) do
+			S.sel[m] = "instance"
 		end
 	end
 	if S.primary and not S.sel[S.primary] then

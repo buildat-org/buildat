@@ -258,6 +258,7 @@ local function drop_more()
 		SH.more_w = nil
 	end
 end
+SH.drop_more = drop_more
 
 -- Pane p shown: the Layouts window is up only as its pane
 local function set_pane(p)
@@ -444,26 +445,39 @@ function SH.picks()
 end
 
 -- "...": the panes and the pause menu, under the header at the UI half's
--- right, above it at the screen's foot (tick)
-function SH.more()
+-- right, above it at the screen's foot (tick). [FP_MORE_MENU] With the
+-- actions only a key does on the desktop (editor.lua's M.more_actions):
+-- editing, less the foot's (Undo, Redo, Use, Sit); viewing, less the
+-- edits; in a column of their own left of the rest (one column ran past
+-- a landscape phone's height). On the desktop (the toolbar's "...", at)
+-- those alone, under at.
+function SH.more(at)
 	if SH.more_w then
 		drop_more()
 		return
 	end
+	local sh = SH.shell()
 	local e = {}
 	-- ([FP_VIEW_BAR] editing's Angle, the foot's before)
 	if SH.on() then
 		e[1] = {angle_label(), function() S.touch_angle = not S.touch_angle end,
 			S.touch_angle}
 	end
-	for _, p in ipairs(SH.viewing() and SHEETS or PANES) do
+	for _, p in ipairs(not sh and {} or SH.viewing() and SHEETS or PANES) do
 		if available(p) then
 			e[#e + 1] = {SH.title_of(p),
 				function() SH.show(p) end}
 		end
 	end
-	e[#e + 1] = {"Menu", function() A.open_pause() end}
-	local w = panel.window(magic.HA_LEFT, magic.VA_TOP, 0, 0)
+	e[#e + 1] = sh and {"Menu", function() A.open_pause() end} or nil
+	local own = #e
+	for _, a in ipairs(M.more_actions()) do
+		if not (a.bar and SH.on() or a.edit and SH.viewing()) then
+			e[#e + 1] = a
+		end
+	end
+	local w = panel.window(magic.HA_LEFT, magic.VA_TOP, 0, 0, sh)
+	local cols = sh and {panel.column(w), panel.column(w)} or {w, w}
 	w.priority = 10
 	w.opacity = 1
 	require("buildat/extension/ui_utils").dim_behind(w, "... menu")
@@ -472,15 +486,36 @@ function SH.more()
 	w.visible = false
 	local names = {}
 	for i, en in ipairs(e) do
-		-- (named "menu <label>" as Kit's, for a drive)
-		panel.button(w, en[1], function()
+		-- (named "menu <label>" as Kit's, for a drive; greyed, it does
+		-- nothing, by the keyboard either)
+		local b = panel.button(cols[i > own and 1 or 2], en[1], function()
 			drop_more()
-			en[2]()
-		end, en[3]):SetName("menu " .. en[1])
-		names[i] = en[1] .. (en[3] and " (on)" or "")
+			if not en.off then
+				en[2]()
+			end
+		end, en[3])
+		b:SetName("menu " .. en[1])
+		-- (not stretched to the other column's height: touch_size raises
+		-- it to the touch size)
+		b.maxHeight = sh and b.minHeight or b.maxHeight
+		if en.off then
+			b.enabled = false
+			b:GetChild(0):SetColor(magic.Color(0.5, 0.5, 0.5))
+		end
+		names[i] = en[1] .. (en[3] and " (on)" or "") .. (en.off and " (greyed)" or "")
 	end
-	SH.more_w = w
+	SH.more_w, SH.more_at = w, at or SH.more_b
 	log:info("fp shell: the ... menu: " .. table.concat(names, ", "))
+	if not sh then
+		-- Under the toolbar's button, at the text size now, by the keyboard
+		-- too
+		if magic.ui_text_scale then
+			magic.ui_text_scale(w, panel.share())
+		end
+		w:SetPosition(at.screenPosition.x, at.screenPosition.y + at.height)
+		w.visible = true
+		panel.keyboard_menu(w)
+	end
 end
 
 -- The shell's window: the UI half's background, header, foot and status
@@ -1930,7 +1965,7 @@ function SH.more_press()
 		return false
 	end
 	local p, sc = magic.input:GetMousePosition(), magic.ui.scale
-	if not panel.over({c, SH.more_b}, p.x / sc, p.y / sc) then
+	if not panel.over({c, SH.more_at}, p.x / sc, p.y / sc) then
 		drop_more()
 	end
 	return true
