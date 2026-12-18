@@ -393,7 +393,7 @@ function E.camera_ui(labels, n)
 end
 
 buildat.sub_packet("fp:agent", function(data)
-	buildat.redraw() -- ([CLIENT_IDLE_FRAMES])
+	-- (a few frames after, [CLIENT_IDLE_FRAMES])
 	if E.doc then E.doc.woke = true end
 	local q = network.parse_json(data)
 	if type(q) ~= "table" or not tonumber(q.key) then
@@ -418,7 +418,7 @@ end)
 
 -- A user's own agent pointing their plan view at something
 buildat.sub_packet("fp:show", function(data)
-	buildat.redraw() -- ([CLIENT_IDLE_FRAMES])
+	-- (a few frames after, [CLIENT_IDLE_FRAMES])
 	if E.doc then E.doc.woke = true end
 	local q = network.parse_json(data)
 	local d = doc()

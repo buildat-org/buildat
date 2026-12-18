@@ -334,6 +334,10 @@ end
 -- The frame an eye's: HDR, metered, bloomed a little, tone mapped and
 -- gamma encoded, as vanilla's pbr path (AUTO_EXPOSURE and its passes)
 --
+-- The auto exposure's rate, per second (exp(-rate * t) of a step left
+-- after t); slower than FpFrame.glsl's WHITE_RATE (1), so the eye's
+-- settling goes by it (editor.lua's M.want_frames)
+M.ADAPT_RATE = 0.6
 function M.pbr_render_path(rp)
 	local function add(file)
 		rp:Append(magic.cache:GetResource("XMLFile", file))
@@ -346,7 +350,7 @@ function M.pbr_render_path(rp)
 	add("PostProcess/GammaCorrection.xml")
 	rp:SetShaderParameter("BloomHDRThreshold", 1.2)
 	rp:SetShaderParameter("BloomHDRMix", magic.Vector2(1.0, 0.03))
-	rp:SetShaderParameter("AutoExposureAdaptRate", 0.6)
+	rp:SetShaderParameter("AutoExposureAdaptRate", M.ADAPT_RATE)
 	-- **The meter's top** (user: snow in sunlight with some specular in
 	-- saturation): a frame metered over 7 is exposed as if it were 7, so
 	-- that a sunlit snow field is near white and its sheen past the tone

@@ -37,6 +37,9 @@
 # both times off. The probe views drew the scene's debug lines into their
 # faces, which lit the room (the user: "walls and windows start producing
 # light when you hover on them"). Shots {cube,shadows}_{off0,hover,off}.png.
+# [CLIENT_IDLE_FRAMES] After the wall lamp is put in, the drive waiting
+# (no frames of its own): a whole round of the probes' faces, under 80 ms
+# a face (the eye's adapting frames are 100 ms apart).
 #   apps/floorplanner/lamp_rooms_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -122,6 +125,7 @@ $(fp_mode)
 sync 5000
 event fp_elec walllamp 2000 1000
 wait_log 5000 walllamp
+wait_log 10000 fp probes: a round after a change
 sync 5000
 frames 5
 event fp_elec lamps wall
@@ -145,6 +149,11 @@ wall = sorted(int(v[0]) for v in lamps(log2, "wall"))
 assert len(wall) == 2 and wall[0] == m and wall[1] & m and \
     bin(wall[1]).count("1") == 2 and wall[1] & 128 == 0, ("the wall lamp", m, wall)
 assert "Lua error" not in log1 + log2, "a Lua error"
+# [CLIENT_IDLE_FRAMES] The rooms' probes after the edit, the drive waiting:
+# every face of a round at the frame rate, not the eye's ten a second
+r = re.findall(r"fp probes: a round after a change, (\d+) faces in (\d+) ms", log2)
+assert r and int(r[-1][1]) < 80 * int(r[-1][0]), ("the probes' round after the edit", r)
+print("ok: the probes' round after the edit: %s faces in %s ms" % r[-1])
 px = re.findall(r"fp_image px: ([^\n]*)", log1)
 assert len(px) == 5, px
 def lum(shot, pts):

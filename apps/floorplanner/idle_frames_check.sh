@@ -11,17 +11,42 @@
 #      frame's time of its event.
 #   3. Another client's edit (an agent's, by MCP) while still: a frame for
 #      its packet, and the wall it made drawn.
-# Read from the client's "idle frames:" lines (-l 4).
+#   4. A second client of alice's in the plan, its plan view panning (D
+#      held): its presence (ten a second)
+#      brings a frame each in the first, no settling frames after them
+#      (12 a second at most). That client on the user's display (software
+#      GL draws too few frames to send ten a second); skipped without one.
+# Read from the client's "idle frames:" lines (-l 4). On a headless
+# weston's Xwayland of its own: a pointer moved over the window on the
+# user's screen is input, and a frame.
 #   apps/floorplanner/idle_frames_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
 here=$(cd "$(dirname "$0")/../.." && pwd)
-[ -n "${DISPLAY:-}" ] || skip "no display"
-command -v xdotool > /dev/null || skip "no xdotool"
+for c in weston xdotool; do
+	command -v $c > /dev/null || skip "no $c"
+done
 check_tmp fp_idle; t=$CHECK_TMP
 trap check_cleanup EXIT
 cd "$here/Build"
 check_build
+# pixman: the compositor on no GPU (gl picks the discrete one)
+weston --backend=headless --renderer=pixman --xwayland \
+	--socket=buildat-idle-$$ --width=1100 --height=800 > "$t/weston.log" 2>&1 &
+CHECK_PIDS+=($!)
+d=
+for i in $(seq 50); do
+	d=$(grep -ao "xserver listening on display :[0-9]*" "$t/weston.log" | grep -o ":[0-9]*$")
+	[ -n "$d" ] && break
+	sleep 0.2
+done
+[ -n "$d" ] || fail "weston's Xwayland ($t/weston.log)"
+# (the second client of 4. on the user's display: software GL draws it
+# a few frames a second, too few to send ten presences a second)
+user_display=${DISPLAY:-}
+export DISPLAY=$d
+cam_egl=$(ls /usr/share/glvnd/egl_vendor.d/*_mesa.json 2>/dev/null | head -1)
+[ -n "$cam_egl" ] && export __EGL_VENDOR_LIBRARY_FILENAMES=$cam_egl
 SL=$t/srv.log
 mkdir -p "$t/user"
 echo "name alice alicepass12" > "$t/user/first_admin"
@@ -57,6 +82,7 @@ def shot(name):
     until(lambda: os.path.exists("%s/%s" % (t, name)), name)
     time.sleep(0.2)
     return Image.open("%s/%s" % (t, name)).convert("RGB")
+STILL = r"idle frames: still after frame \d+, the next due in (\d+) ms"
 IDLE = r"idle frames: frame (\d+) after (\d+) ms still: ([^,\n]*)(?:, its event \(SDL (\d+)\) (\d+) ms before)?"
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -120,8 +146,12 @@ until(lambda: "Entered the plan p1" in log(), "the plan", 120)
 tok = sign_in("alice", "alicepass12")
 step("server window: closed", "wait_log_any 30000 server window: the page ntfy",
     "frames 3", "click Button \"Don't add\"", secs=40)
-# 1. Still: no frame for 3 s, the picture the same
-cmd("frames 3", "delay 1500")
+# 1. Still: no frame for 3 s, the picture the same. From when it went
+# still with nothing due for longer than that (a toast's going is due)
+m = len(log())
+cmd("frames 3")
+until(lambda: [x for x in re.findall(STILL, log()[m:]) if int(x) >= 3500],
+    "still with nothing due", 15)
 a = shot("a.png")
 m = len(log())
 cmd("wait_log_absent 3000 nothing at all")
@@ -167,7 +197,36 @@ until(lambda: "not seen in 3000 ms" in log()[m:], "the wait", 5)
 c = shot("c.png")
 assert ImageChops.difference(b, c).getbbox() is not None, "the wall not drawn"
 ok("its wall drawn")
-assert "Failed to run function" not in log(), "a Lua error in the client"
+# 4. Another's presence, ten a second (its view moving): a frame each
+if not os.environ.get("USER_DISPLAY"):
+    print("skipped: 4. (no display for the second client)")
+    assert "Failed to run function" not in log(), "a Lua error in the client"
+    cmd("quit")
+    sys.exit(0)
+c2 = open(t + "/c2.cmd", "w", buffering=1)
+def log2():
+    try:
+        return open(t + "/c2.log", errors="replace").read()
+    except FileNotFoundError:
+        return ""
+# (the account's server window was the first client's)
+c2.write("wait_log_any 60000 Entered the plan\nframes 3\n")
+until(lambda: "Entered the plan p1" in log2(), "the second client in", 60)
+# (D held pans its plan view: a frame each while held, and a presence
+# every 0.1 s)
+c2.write("keydown D\n")
+time.sleep(1)
+m = len(log())
+cmd("wait_log_absent 3000 nothing at all")
+until(lambda: "not seen in 3000 ms" in log()[m:], "the wait", 6)
+c2.write("keyup D\n")
+c2.write("quit\n")
+ns = [int(x) for x in re.findall(r"idle frames: (?:frame |still after frame )(\d+)", log()[m:])]
+assert ns, "no frames in the first client"
+n = max(ns) - min(ns)
+assert 15 <= n <= 3 * 12 + 3, ("frames in 3 s of another's presence", n, ns)
+ok("another's presence, ten a second: %d frames in 3 s" % n)
+assert "Failed to run function" not in log() + log2(), "a Lua error in a client"
 cmd("quit")
 PY
 
@@ -179,8 +238,17 @@ BUILDAT_FP_NAME=alice BUILDAT_FP_PASSWORD=alicepass12 BUILDAT_FP_PLAN=p1 \
 CLIENT=$!
 CHECK_PIDS+=($CLIENT)
 exec 3> "$t/c.cmd"
-python3 -I "$t/p.py" "http://127.0.0.1:$SERVER_PORT" "$t" "$t/c.log" $CLIENT 3>&3 ||
+# The second (4.): it starts when the steps open its fifo
+mkfifo "$t/c2.cmd"
+if [ -n "$user_display" ]; then
+	DISPLAY=$user_display BUILDAT_FP_NAME=alice BUILDAT_FP_PASSWORD=alicepass12 BUILDAT_FP_PLAN=p1 \
+		timeout 200 bin/buildat -o launch_ui=launch_menu -C "$t/client_cache2" \
+		-D "$t/cu2" -s 127.0.0.1:$SERVER_PORT -w 480x360 -l 3 -o sound_mute=1 -c - \
+		< "$t/c2.cmd" > "$t/c2.log" 2>&1 &
+	CHECK_PIDS+=($!)
+fi
+USER_DISPLAY=$user_display python3 -I "$t/p.py" "http://127.0.0.1:$SERVER_PORT" "$t" "$t/c.log" $CLIENT 3>&3 ||
 	fail "the steps ($t/c.log, $SL)"
 exec 3>&-
-echo "PASS: idle frames: none while still, the picture kept; a resize and another's edit wake it at once"
+echo "PASS: idle frames: none while still, the picture kept; a resize and another's edit wake it at once; another's presence a frame each"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/a.png $t/b.png $t/c.png"; fi

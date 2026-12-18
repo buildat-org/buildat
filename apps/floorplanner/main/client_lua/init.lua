@@ -224,13 +224,12 @@ function doc.placeholder()
 	return next_placeholder
 end
 
--- [CLIENT_IDLE_FRAMES] **Each of the plan's packets is a frame**: a
--- change, a chat line, another's cursor may change what is shown (the
--- client draws only when asked, buildat.idle below); doc.woke has the
--- editor give it a few more (editor.lua's M.want_frames)
+-- [CLIENT_IDLE_FRAMES] Each packet is a frame (client/packet.lua); the
+-- plan's have the editor give a few more (doc.woke, editor.lua's
+-- M.want_frames) for what is placed on the frame after. Not others'
+-- presence and previews: ten frames a second at most, one each.
 local function sub_packet(name, f)
 	buildat.sub_packet(name, function(data)
-		buildat.redraw()
 		doc.woke = true
 		f(data)
 	end)
@@ -895,7 +894,7 @@ local function other(peer)
 	return doc.others[peer]
 end
 
-sub_packet("fp:preview", function(data)
+buildat.sub_packet("fp:preview", function(data)
 	local p = cereal.binary_input(data, PREVIEW)
 	local o = other(p.peer)
 	o.preview = {}
@@ -903,9 +902,9 @@ sub_packet("fp:preview", function(data)
 		o.preview[e.id] = e.ints
 	end
 	if doc.others_changed then
-		doc.others_changed()
+		doc.others_changed(true)
 	end
-end)
+end, 0.1)
 
 -- The fields entity id would have if the others' drags landed now, or nil
 function doc.previewed(id)
@@ -917,24 +916,25 @@ function doc.previewed(id)
 	return nil
 end
 
--- Unchanged, again only every 5 s: each is a frame for every other
--- editor ([CLIENT_IDLE_FRAMES])
-local presence_sent, presence_us = nil, 0
+-- Only when it changed: each is a frame for every other editor; the
+-- server keeps the last for those who enter after, and forgets it when
+-- this user enters a plan (fp:entered sends it again)
+-- ([CLIENT_IDLE_FRAMES])
+local presence_sent = nil
 function doc.send_presence(p)
 	local data = cereal.binary_output(p, PRESENCE)
-	local now = buildat.get_time_us()
-	if data == presence_sent and now - presence_us < 5000000 then
+	if data == presence_sent then
 		return
 	end
-	presence_sent, presence_us = data, now
+	presence_sent = data
 	buildat.send_packet("fp:presence", data)
 end
 
-sub_packet("fp:presence", function(data)
+buildat.sub_packet("fp:presence", function(data)
 	local r = cereal.binary_input(data, PRESENCE_OUT)
 	local o = other(r.peer)
 	o.name, o.p = r.name, r.p
-end)
+end, 0.1)
 
 sub_packet("fp:gone", function(data)
 	local peer = cereal.binary_input(data, {"object", {"peer", "int32_t"}}).peer
@@ -1984,6 +1984,7 @@ end)
 
 sub_packet("fp:entered", function(data)
 	importing = nil
+	presence_sent = nil
 	doc.image_bytes = {}
 	local entered = cereal.binary_input(data, {"object", {"text", "string"},
 			{"now", "double"}})
