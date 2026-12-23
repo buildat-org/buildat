@@ -2,20 +2,26 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~1 min (2026-12-01)
-# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/tool_profile.lua apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/editor.lua
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/tool_profile.lua apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/tool_trim.lua
 # [FP_PROFILE] Extruded profiles. alice (first_admin) on her server's p1:
 #   1. by the UI: the Object tool's Shape "profile", a footprint dragged:
-#      a profile, a rectangle; its Edit outline (the alone view); a \__/
+#      a profile, a rectangle; its Edit outline (the alone view);
+#      [FP_OUTLINE_SNAP] the outline editor's panel its only one (not the
+#      instance's), its snapping: the grid only by default, a triangle's
+#      points on the grid's points off the 15 deg steps; the grid 50 by
+#      its field; the angle only, 15 then 45 by its field: the direction
+#      stepped, the length free; both off: free; both on then, a \__/
 #      bracket of a 20 mm bar drawn by typed lengths, the middle at 45
 #      degrees (300, 283, 300, 20, 292, 266, 292, Enter closes); a point
 #      put on an edge, dragged along it, dragged again with 123 typed
 #      (Enter: 123 mm from the point before it) and taken off by a right
-#      click; Esc back to the plan;
+#      click; Esc back to the plan; a trim's outline edited: the same
+#      panel (it had the Wall tool's "New walls"), its own 1 mm grid;
 #   2. by MCP: get_plan has the bracket's 8 points (relative to its first
 #      as drawn) and w, h 500; a second profile lying flat (pitch 1) made
 #      by edit; a crossing outline refused with the server's text;
-#   3. the alone view's and the plan's shots (the flat one's outline drawn
-#      in the plan; look at them for the slant);
+#   3. the alone view's, the trim's and the plan's shots (the flat one's
+#      outline drawn in the plan; look at them for the slant);
 #   3b. [FP_PROFILE_WALK] an upright L by MCP hung from the ceiling, a 2 m
 #      bar 200 high on top and a leg 1.5 m down at its far end: walked as 2
 #      strips (fp_profile's solids); its plan cap not drawn in 3D (its box
@@ -90,13 +96,34 @@ def prof():
     r = step(r"fp_profile: (.*)\n", "event fp_profile").group(1)
     if r == "none":
         return None
-    p = {"pts": [int(v) for v in re.search(r"pts ([-\d ]*);", r).group(1).split()],
+    p = {"id": r.split()[0],
+        "pts": [int(v) for v in re.search(r"pts ([-\d ]*);", r).group(1).split()],
         "tool": re.search(r"tool (\w+)", r).group(1), "alone": "; alone;" in r,
         "screen": [tuple(int(v) for v in s.split(","))
             for s in re.search(r"screen ([\d, ]*)$", r).group(1).split()]}
     m = re.search(r"last (\d+),(\d+)", r)
     p["last"] = m and (int(m.group(1)), int(m.group(2)))
+    p["panel"] = re.search(r"; panel (.*); screen", r).group(1).split("|")
+    p["dpts"] = [int(v) for v in re.search(r"dpts ([-\d ]*);", r).group(1).split()]
     return p
+# A point of the outline's face on the screen, from the points' own: the
+# face faces the camera, so x and y scale alone
+def to_screen(p, x, y):
+    pts = list(zip(p["pts"][0::2], p["pts"][1::2]))
+    def scale(a):
+        i, j = max(((i, j) for i in range(len(pts)) for j in range(len(pts))),
+            key=lambda q: pts[q[0]][a] - pts[q[1]][a])
+        return (p["screen"][i][a] - p["screen"][j][a]) / (pts[i][a] - pts[j][a])
+    kx, ky = scale(0), scale(1)
+    return (round(p["screen"][0][0] + (x - pts[0][0]) * kx),
+        round(p["screen"][0][1] + (y - pts[0][1]) * ky))
+def panel_is_outline(p, has):
+    for s in ("Snap to grid", "Grid mm", "Snap to angle", "Angle step deg",
+            "Done (Esc)") + has:
+        assert s in p["panel"], (s, p["panel"])
+    for s in ("New walls", "Thickness mm", "Depth mm", "Copy (Ctrl+D)",
+            "Trims: what a click puts"):
+        assert s not in p["panel"], (s, p["panel"])
 def click(x, y, button="left"):
     return ["mouse_pos %d %d" % (x, y), "delay 200", "mouse_down " + button,
         "delay 100", "mouse_up " + button, "delay 300"]
@@ -214,6 +241,65 @@ step("voxel alone:", 'click Button "Edit outline"', "wait_log 5000 voxel alone:"
 cmd("delay 800")
 p = prof()
 assert p["alone"] and p["tool"] == "profile", p
+# [FP_OUTLINE_SNAP] The outline editor's panel only (it had the
+# instance's), the palette hidden (alone.png)
+panel_is_outline(p, ("Outline of profile %s" % p["id"], "100", "15"))
+ok("the outline editor's panel: %s" % "|".join(p["panel"]))
+# The grid only by default (the plan's 100 mm): a pointer near a grid
+# point at no 15 deg step from the last lands on it (the angle step took
+# it to 15 deg, 390 378)
+def put(x, y, start=False):
+    p = prof()
+    sx, sy = to_screen(p, x, y)
+    step(r"profile: drawing from" if start else r"fp_profile:", *click(sx, sy),
+        *([] if start else ["event fp_profile"]))
+    return prof()["dpts"]
+put(100 + 13, 300 - 17, True)
+put(400 + 14, 400 - 16)
+put(100 + 12, 600 + 18)
+m = step(r"profile: drawn, (\d+) points: ([-\d ]*)\n", "keypress Return")
+assert m.group(2) == "100 300 400 400 100 600", m.group(0)
+until(lambda: prof()["pts"] == [100, 300, 400, 400, 100, 600], "the drawn triangle")
+ok("grid only: the points on the grid's points: " + m.group(2))
+def field(old, new):
+    step(r"; panel [^\n]*\|%s\|" % new, 'click LineEdit "%s"' % old, "frames 3",
+        "keypress End", "keydown shift", "keypress Home", "keyup shift", "text %s" % new,
+        "keypress Return", "frames 3", "event fp_profile")
+def toggle(name):
+    cmd('click Text "%s"' % name, "frames 3")
+# The grid's size changed: 50 mm
+field("100", "50")
+put(250 + 10, 450 - 8, True)
+d = put(400 + 9, 550 - 11)
+assert d == [250, 450, 400, 550], d
+cmd("keypress Escape")
+ok("grid 50 mm: %s" % d)
+import math
+def angled():
+    x, y = put(250 + 7, 450 + 6, True)
+    d = put(x + 230 * math.cos(math.radians(19)), y + 230 * math.sin(math.radians(19)))
+    cmd("keypress Escape")
+    dx, dy = d[2] - d[0], d[3] - d[1]
+    return d, math.degrees(math.atan2(dy, dx)), math.hypot(dx, dy)
+# The angle only, 15 then 45: the direction stepped, the length free
+toggle("Snap to grid")
+toggle("Snap to angle")
+d, a, l = angled()
+assert abs(a - 15) < 0.5 and 220 < l < 240 and round(l) % 50, (d, a, l)
+ok("angle only, 15 deg: %s, %.1f deg, %.0f mm" % (d, a, l))
+field("15", "45")
+d, a, l = angled()
+assert abs(a) < 0.5 and 205 < l < 230 and round(l) % 50, (d, a, l)
+ok("angle only, 45 deg: %s, %.1f deg, %.0f mm" % (d, a, l))
+# Both off: free
+toggle("Snap to angle")
+d, a, l = angled()
+assert abs(a - 19) < 1.5 and 220 < l < 240, (d, a, l)
+ok("no snap: %s, %.1f deg, %.0f mm" % (d, a, l))
+# Both on for the bracket (the 45 deg step and the 50 mm grid)
+toggle("Snap to grid")
+toggle("Snap to angle")
+p = prof()
 x, y = p["screen"][0]
 step(r"profile: drawing from", *click(x + 22, y - 39))
 for dx, dy, length in [(150, 0, 300), (100, -100, 283), (0, -100, 300),
@@ -255,6 +341,18 @@ cmd("keypress Escape", "delay 800")
 p = until(lambda: (lambda q: not q["alone"] and q)(prof()), "back in the plan")
 assert p["tool"] == "select" and p["pts"] == drawn, p
 ok("Esc: back in the plan, the Select tool")
+# A trim's outline: the same panel (it had the Wall tool's "New walls"),
+# its grid its own 1 mm
+step("voxel alone:", "event fp_trim edit Casing_12_x_42", "wait_log 5000 voxel alone:")
+cmd("delay 500")
+p = prof()
+assert p["alone"] and p["tool"] == "profile", p
+panel_is_outline(p, ("Outline of Casing 12 x 42", "1", "45"))
+ok("a trim's outline editor's panel: %s" % "|".join(p["panel"]))
+cmd("mouse_pos 300 650", "delay 300", "screenshot %s/trim.png" % t, "delay 300")
+until(lambda: os.path.exists(t + "/trim.png"), "the trim shot")
+step("voxel alone: left", "keypress Escape")
+cmd("keypress V", "delay 300")
 
 # 2. by MCP
 defs, insts = profiles()
@@ -281,7 +379,7 @@ ok("edit: a flat profile made; a crossing outline refused: " + t1)
 cmd("keypress F1", "delay 500", "mouse_pos 560 450", "mouse_wheel 3", "delay 300",
     "mouse_wheel 3", "delay 800", "screenshot %s/plan.png" % t)
 until(lambda: os.path.exists(t + "/plan.png"), "the plan shot")
-ok("shots: %s/alone.png %s/plan.png" % (t, t))
+ok("shots: %s/alone.png %s/trim.png %s/plan.png" % (t, t, t))
 
 # 3b. the L hung from the ceiling, walked under
 x0, z0 = ints["x"], ints["z"] + 3000
