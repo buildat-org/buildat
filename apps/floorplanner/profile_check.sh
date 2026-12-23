@@ -7,16 +7,20 @@
 #   1. by the UI: the Object tool's Shape "profile", a footprint dragged:
 #      a profile, a rectangle; its Edit outline (the alone view);
 #      [FP_OUTLINE_SNAP] the outline editor's panel its only one (not the
-#      instance's), its snapping: the grid only by default, a triangle's
-#      points on the grid's points off the 15 deg steps; the grid 50 by
-#      its field; the angle only, 15 then 45 by its field: the direction
+#      instance's), the palette hidden, its snapping: the grid only by
+#      default, a triangle's points on the grid's points off the 15 deg
+#      steps, closed by a point snapped onto its first (further than
+#      10 px), a point dragged onto the grid, one dragged onto its
+#      neighbour staying; the grid 50 by its field, a typed length along
+#      the nearest axis; the angle only, 15 then 45 by its field: the direction
 #      stepped, the length free; both off: free; both on then, a \__/
 #      bracket of a 20 mm bar drawn by typed lengths, the middle at 45
 #      degrees (300, 283, 300, 20, 292, 266, 292, Enter closes); a point
 #      put on an edge, dragged along it, dragged again with 123 typed
 #      (Enter: 123 mm from the point before it) and taken off by a right
 #      click; Esc back to the plan; a trim's outline edited: the same
-#      panel (it had the Wall tool's "New walls"), its own 1 mm grid;
+#      panel (it had the Wall tool's "New walls"), its own 1 mm grid,
+#      5000 typed in it shown as the 1000 used;
 #   2. by MCP: get_plan has the bracket's 8 points (relative to its first
 #      as drawn) and w, h 500; a second profile lying flat (pitch 1) made
 #      by edit; a crossing outline refused with the server's text;
@@ -30,7 +34,9 @@
 #      past the bar's start) and the leg stops it;
 #   4. the server restarted: get_plan has the outlines as they were;
 #   5. a phone (BUILDAT_TOUCH=1): the bracket's outline edited, a finger
-#      held on a point takes it away (touch.png).
+#      held on a point takes it away (touch.png); a trim's outline edited
+#      and left (Esc): the Trim tool's palette pane (touch_trim.png; it was the
+#      props pane, "Nothing to show").
 #   apps/floorplanner/profile_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -61,7 +67,7 @@ CHECK_PIDS+=($CLIENT)
 exec 3> "$t/alice.cmd"
 
 cat > "$t/p.py" <<'PY'
-import base64, hashlib, json, os, re, secrets, sys, time
+import base64, hashlib, json, math, os, re, secrets, sys, time
 import urllib.error, urllib.parse, urllib.request
 phase, B, t, CL = sys.argv[1:5]
 MCP = B + "/api/v1/mcp"
@@ -105,6 +111,7 @@ def prof():
     p["last"] = m and (int(m.group(1)), int(m.group(2)))
     p["panel"] = re.search(r"; panel (.*); screen", r).group(1).split("|")
     p["dpts"] = [int(v) for v in re.search(r"dpts ([-\d ]*);", r).group(1).split()]
+    p["palette"] = re.search(r"; palette (\w+);", r).group(1)
     return p
 # A point of the outline's face on the screen, from the points' own: the
 # face faces the camera, so x and y scale alone
@@ -121,9 +128,9 @@ def panel_is_outline(p, has):
     for s in ("Snap to grid", "Grid mm", "Snap to angle", "Angle step deg",
             "Done (Esc)") + has:
         assert s in p["panel"], (s, p["panel"])
-    for s in ("New walls", "Thickness mm", "Depth mm", "Copy (Ctrl+D)",
-            "Trims: what a click puts"):
+    for s in ("New walls", "Thickness mm", "Depth mm", "Copy (Ctrl+D)"):
         assert s not in p["panel"], (s, p["panel"])
+    assert p["palette"] == "hidden", p["palette"]
 def click(x, y, button="left"):
     return ["mouse_pos %d %d" % (x, y), "delay 200", "mouse_down " + button,
         "delay 100", "mouse_up " + button, "delay 300"]
@@ -213,6 +220,15 @@ if phase == "touch":
     ok("touch: a finger held on a point took it away")
     cmd("screenshot %s/touch.png" % t)
     until(lambda: os.path.exists(t + "/touch.png"), "the touch shot")
+    # [FP_OUTLINE_SNAP] A trim's outline edited and left: the Trim tool's
+    # palette pane (it was the props pane, empty)
+    step(r"voxel alone: \d+, \d+ nodes hidden", "event fp_trim edit Casing_12_x_42",
+        secs=20)
+    # (Esc: its Done is below the pane's fold at 412 x 900)
+    step("fp shell: the palette pane", "frames 3", "keypress Escape")
+    cmd("delay 500", "screenshot %s/touch_trim.png" % t)
+    until(lambda: os.path.exists(t + "/touch_trim.png"), "the touch trim shot")
+    ok("touch: a trim's outline left, the Trim tool's palette pane")
     sys.exit(0)
 
 if phase == "after":
@@ -235,7 +251,7 @@ cmd("frames 3", 'click Text "profile"', "frames 3", "mouse_pos 500 450",
     "delay 200", "mouse_down left", "delay 100", "mouse_pos 520 452", "delay 100",
     "mouse_pos 540 457", "delay 200", "mouse_up left", "delay 800")
 p = until(prof, "a profile made")
-assert len(p["pts"]) == 8 and not p["alone"], p
+assert len(p["pts"]) == 8 and not p["alone"] and p["palette"] == "shown", p
 ok("the Object tool's profile: a rectangle, %s" % p["pts"])
 step("voxel alone:", 'click Button "Edit outline"', "wait_log 5000 voxel alone:")
 cmd("delay 800")
@@ -257,12 +273,32 @@ def put(x, y, start=False):
 put(100 + 13, 300 - 17, True)
 put(400 + 14, 400 - 16)
 put(100 + 12, 600 + 18)
-m = step(r"profile: drawn, (\d+) points: ([-\d ]*)\n", "keypress Return")
+# Closed by a point snapped onto the first from further than closes'
+# 10 px (it went in as a 4th point, the outline then refused and lost)
+p = prof()
+sx, sy = to_screen(p, 100 + 38, 300 - 36)
+fx, fy = to_screen(p, 100, 300)
+assert math.hypot(sx - fx, sy - fy) > 14, (sx, sy, fx, fy)
+m = step(r"profile: drawn, (\d+) points: ([-\d ]*)\n", *click(sx, sy))
 assert m.group(2) == "100 300 400 400 100 600", m.group(0)
-until(lambda: prof()["pts"] == [100, 300, 400, 400, 100, 600], "the drawn triangle")
-ok("grid only: the points on the grid's points: " + m.group(2))
-def field(old, new):
-    step(r"; panel [^\n]*\|%s\|" % new, 'click LineEdit "%s"' % old, "frames 3",
+p = until(lambda: (lambda q: q["pts"] == [100, 300, 400, 400, 100, 600] and q)(prof()),
+    "the drawn triangle")
+ok("grid only: the points on the grid's points, closed by one snapped onto "
+    "the first %.0f px off: %s" % (math.hypot(sx - fx, sy - fy), m.group(2)))
+# A point dragged: onto the grid's point; onto its neighbour: it stays
+def drag(k, x, y, want):
+    p = prof()
+    sx, sy = p["screen"][k]
+    tx, ty = to_screen(p, x, y)
+    step(r"profile: a point moved, 3 points: %s\n" % want, "mouse_pos %d %d" % (sx, sy),
+        "delay 200", "mouse_down left", "delay 100", "mouse_pos %d %d" % (sx + 6, sy),
+        "delay 100", "mouse_pos %d %d" % (tx, ty), "delay 200", "mouse_up left")
+    until(lambda: prof()["pts"] == [int(v) for v in want.split()], "moved: " + want)
+drag(1, 500 + 12, 400 - 14, "100 300 500 400 100 600")
+drag(1, 100 + 20, 600 - 25, "100 300 500 400 100 600")
+ok("grid only: a point dragged onto the grid's point, onto its neighbour stayed")
+def field(old, new, shown=None):
+    step(r"; panel [^\n]*\|%s\|" % (shown or new), 'click LineEdit "%s"' % old, "frames 3",
         "keypress End", "keydown shift", "keypress Home", "keyup shift", "text %s" % new,
         "keypress Return", "frames 3", "event fp_profile")
 def toggle(name):
@@ -272,9 +308,15 @@ field("100", "50")
 put(250 + 10, 450 - 8, True)
 d = put(400 + 9, 550 - 11)
 assert d == [250, 450, 400, 550], d
+# A typed length: along the nearest axis (it went along the pointer,
+# neither straight nor on the grid)
+sx, sy = to_screen(prof(), 400 + 150, 550 + 23)
+cmd("mouse_pos %d %d" % (sx, sy), "delay 200", "keypress 1", "keypress 3",
+    "keypress 7", "keypress Return", "delay 200")
+d = until(lambda: (lambda q: len(q) == 6 and q)(prof()["dpts"]), "the typed point")
+assert d == [250, 450, 400, 550, 537, 550], d
 cmd("keypress Escape")
-ok("grid 50 mm: %s" % d)
-import math
+ok("grid 50 mm: %s, 137 typed along the nearest axis" % d)
 def angled():
     x, y = put(250 + 7, 450 + 6, True)
     d = put(x + 230 * math.cos(math.radians(19)), y + 230 * math.sin(math.radians(19)))
@@ -351,6 +393,10 @@ panel_is_outline(p, ("Outline of Casing 12 x 42", "1", "45"))
 ok("a trim's outline editor's panel: %s" % "|".join(p["panel"]))
 cmd("mouse_pos 300 650", "delay 300", "screenshot %s/trim.png" % t, "delay 300")
 until(lambda: os.path.exists(t + "/trim.png"), "the trim shot")
+# Its grid to 1000 (its points are within 1000 of 0, 0), the field
+# showing what is used
+field("1", "5000", "1000")
+ok("a trim's grid: 5000 typed, 1000 used and shown")
 step("voxel alone: left", "keypress Escape")
 cmd("keypress V", "delay 300")
 
