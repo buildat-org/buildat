@@ -1214,6 +1214,11 @@ struct Plan
 		if(x0 < -100000 || x1 > 100000 || y0 < -20000 || y1 > 20000 ||
 				x1 - x0 > 100000 || y1 - y0 > 20000)
 			return "A profile is at most 100 m wide and 20 m high";
+		// [FP_TRIMS] A trim a few cm (tool_profile.lua keeps the pointer in)
+		if(e.ints.at("kind") == DK_TRIM && (x0 < -1000 || x1 > 1000 ||
+				y0 < -1000 || y1 > 1000 || x1 - x0 > 1000 || y1 - y0 > 1000))
+			return "A trim's outline is at most 1000 mm in x and in y, "
+					"within 1000 mm of 0, 0";
 		if(area == 0)
 			return "A profile's outline has no area";
 		// The edges' pairs below

@@ -24,14 +24,25 @@ E.TRIM_REFS = {skirt_trim = true, mould_trim = true, skirt_trim_left = true,
 	skirt_trim_right = true, mould_trim_left = true, mould_trim_right = true,
 	trim_prof = true, trim_out_prof = true}
 
--- A trim's outline and its entity, or nil when id is none
+-- A trim's outline and its entity, or nil when id is none. Made again
+-- only when its points change (a pick asks for each opening's, pick.lua):
+-- cache[id] {key = its points as text, pts}, the sweep's triangles kept
+-- in pts (pts.tris)
+local cache = {}
 function E.trim_pts(id)
 	local e = E.doc.ents[id or 0]
 	if not (e and e.type == "definition" and e.ints.kind == KIND.trim) then
+		cache[id or 0] = nil
 		return nil
 	end
-	local pts = E.profile_points(id)
-	return #pts >= 3 and pts or nil, e
+	local key = table.concat(e.lists.pts or {}, ",")
+	local c = cache[id]
+	if not (c and c.key == key) then
+		local pts = E.profile_points(id)
+		c = {key = key, pts = #pts >= 3 and pts or nil}
+		cache[id] = c
+	end
+	return c.pts, e
 end
 
 -- Its depth (x) and width (y) out from 0, at least 1
@@ -58,17 +69,30 @@ function E.casing_size(p, out)
 	return p.trim, p.trim_depth
 end
 
--- Outlines' triangles by their points
-local tris = {}
+-- A casing's palette entry (definition ints; back: its other face's, a
+-- window's outside): its own, else its trim's (a window's outer one's
+-- outside), 0 none (then the frame's). On M: editor.lua's part_mat, above
+-- E, reports it
+function M.casing_mat(p, back)
+	local own = back and p.mat_trim_back or p.mat_trim
+	if own ~= 0 then
+		return own
+	end
+	local pts, te = E.trim_pts(back and p.kind == KIND.window and p.trim_out_prof or
+			p.trim_prof)
+	return pts and te.ints.mat or 0
+end
 
 -- **The sweep**: pts (mm) at o (mm, in g's frame) along u, its x along n
 -- and its y along v (unit vectors, {x, y, z}); a point x, y from st(x, y)
 -- to en(x, y) mm along u, so a mitre is a start or end that goes with x
--- or y. Its edges along the face (x 0) and along the edge (y 0) are
--- against them and not drawn; both ends capped.
+-- or y. With on_edge its edge along the edge (y 0) lies on the floor or
+-- the ceiling and is not drawn; a casing's faces the opening, drawn. The
+-- one along the face (x 0) is drawn, for the see-through walls
+-- (elec_runs3d.lua). Both ends capped.
 -- simplified: flat shaded, a rounded outline in facets (the triangles take
 -- one normal; the upgrade a vertex normal each)
-function E.trim_sweep(g, pts, o, u, n, v, st, en, col)
+function E.trim_sweep(g, pts, o, u, n, v, st, en, col, on_edge)
 	local function P(x, y, t)
 		return E.V3(W(o.x + n.x * x + v.x * y + u.x * t),
 				W(o.y + n.y * x + v.y * y + u.y * t),
@@ -84,7 +108,7 @@ function E.trim_sweep(g, pts, o, u, n, v, st, en, col)
 		local p, q = pts[i], pts[j]
 		local dx, dy = q[1] - p[1], q[2] - p[2]
 		local l = geom.len(dx, dy)
-		if l > 0.01 and not (p[1] == 0 and q[1] == 0) and not (p[2] == 0 and q[2] == 0) then
+		if l > 0.01 and not (on_edge and p[2] == 0 and q[2] == 0) then
 			-- (outward of a counter-clockwise outline is to the right)
 			local ox, oy = out * dy / l, -out * dx / l
 			local nn = E.V3(n.x * ox + v.x * oy, n.y * ox + v.y * oy, n.z * ox + v.z * oy)
@@ -92,14 +116,9 @@ function E.trim_sweep(g, pts, o, u, n, v, st, en, col)
 			E.tri(g, a[i], b[j], b[i], nn, col)
 		end
 	end
-	local key = {}
-	for k, p in ipairs(pts) do
-		key[k] = p[1] .. "," .. p[2]
-	end
-	key = table.concat(key, " ")
-	tris[key] = tris[key] or geom.triangulate(pts)
+	pts.tris = pts.tris or geom.triangulate(pts)
 	local back, front = E.V3(-u.x, -u.y, -u.z), E.V3(u.x, u.y, u.z)
-	for _, t in ipairs(tris[key]) do
+	for _, t in ipairs(pts.tris) do
 		E.tri(g, a[t[1]], a[t[2]], a[t[3]], back, col)
 		E.tri(g, b[t[1]], b[t[2]], b[t[3]], front, col)
 	end
@@ -224,7 +243,8 @@ E.tools.trim = {
 	guide = function(g)
 		g.left = "a wall face: its room's skirting (lower half) or moulding " ..
 				"(upper); a door's or window's trim: its definition's"
-		g.note = (S.touch and "" or "Alt+click: that face only; ") ..
+		g.note = (S.touch and "" or "Alt+click: that face only" ..
+				((S.trim or 0) == 0 and " (Plain box: as the room)" or "") .. "; ") ..
 				"the palette: the trim put"
 	end,
 }
@@ -285,7 +305,9 @@ function E.trim_palette(win)
 	end
 	panel.label(w, "Trims: what a click puts")
 	local cur = S.trim or 0
-	panel.keep(function() return panel.button(w, "Plain box (the room's H x D)",
+	-- (a face's own 0 is as its room's: one face only puts that)
+	panel.keep(function() return panel.button(w, S.trim_face and "As the room" or
+			"Plain box (the room's H x D)",
 			function()
 		S.trim = 0
 		refresh_panels()
@@ -342,7 +364,11 @@ end
 -- 1200 x 1200 window at sill 900 in its east wall's middle; "room <kind>
 -- <name|0>", every room's skirting or moulding; "def <door|window>
 -- <in|out> <name|0>", every door's or window's definition's trim (in its
--- colour "Skirt blue" when there is one); "dump": each face's skirting or
+-- colour "Skirt blue" when there is one); "split <wall> <name>", the
+-- wall's b node 1 mm north and a copy of that trim (as a paste makes it,
+-- the same name) its left face's skirting; "tmat <name> <entry>", that
+-- trim's material, every door's and window's mat_trim and mat_trim_back
+-- 0; "dump": each face's skirting or
 -- moulding "fp_trim: face <room> <kind> <wall> <side> trim <id> pieces <n>
 -- len <mm>", each trim "fp_trim: trim <id> <name>", each casing "fp_trim:
 -- casing <inst> <trim> len <mm>", then "fp_trim: end"
@@ -423,6 +449,27 @@ magic.SubscribeToEvent("command_seq:fp_trim", function(_, ev)
 			end
 		end
 		send(ops, function(err) log:info("fp_trim: def " .. (err == "" and "set" or err)) end)
+	elseif a[1] == "split" then
+		local w, t = E.doc.ents[tonumber(a[2])], E.doc.ents[by_name(a[3])]
+		local n = E.doc.ents[w.ints.b]
+		local ph = E.doc.placeholder()
+		send({{op = "create", ent = {id = ph, type = "definition", ints = {kind = KIND.trim,
+				mat = t.ints.mat}, strs = {name = t.strs.name}, lists = {pts = t.lists.pts}}}},
+				function()
+			send({{op = "set", ent = {id = n.id, ints = {z = n.ints.z + 1}}},
+				{op = "set", ent = {id = w.id, ints = {skirt_trim_left = S.real[ph]}}}},
+					function(err)
+				log:info("fp_trim: split " .. (err == "" and S.real[ph] or err))
+			end)
+		end)
+	elseif a[1] == "tmat" then
+		local ops = {{op = "set", ent = {id = by_name(a[2]), ints = {mat = entry(a[3]:gsub("_", " "))}}}}
+		for _, e in ipairs(E.doc.of_type("definition")) do
+			if e.ints.kind == KIND.door or e.ints.kind == KIND.window then
+				ops[#ops + 1] = {op = "set", ent = {id = e.id, ints = {mat_trim = 0, mat_trim_back = 0}}}
+			end
+		end
+		send(ops, function(err) log:info("fp_trim: tmat " .. (err == "" and "set" or err)) end)
 	elseif a[1] == "dump" then
 		for rid, faces in pairs(E.skirting or {}) do
 			for _, f in ipairs(faces) do

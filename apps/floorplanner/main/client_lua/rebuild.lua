@@ -487,8 +487,10 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	end
 	it.zs = window and zs or nil
 	it.swing = window and sign or nil
-	local trim_cols = {[front] = row(def.mat_trim ~= 0 and def.mat_trim or def.mat),
-			[-front] = row(def.mat_trim_back ~= 0 and def.mat_trim_back or def.mat)}
+	-- ([FP_TRIMS] its own, its trim's, the frame's: M.casing_mat)
+	local cm, cb = M.casing_mat(def), M.casing_mat(def, true)
+	local trim_cols = {[front] = row(cm ~= 0 and cm or def.mat),
+			[-front] = row(cb ~= 0 and cb or def.mat)}
 
 	-- The trim on both faces
 	local g = part()
@@ -2709,6 +2711,17 @@ local function build_layout(seen_voxels, wells)
 					it.along + p.w / 2 + t, e.sill - under, e.sill + p.h + t})
 		end
 	end
+	-- (a kind looked for along a room's edges, wall_between each, only with
+	-- a height, a trim or a face of a trim of its own somewhere: an old
+	-- plan pays nothing)
+	local face_trims = {}
+	for _, w in ipairs(E.doc.of_type("wall")) do
+		for _, kind in ipairs({"skirt", "mould"}) do
+			if w.ints[kind .. "_trim_left"] ~= 0 or w.ints[kind .. "_trim_right"] ~= 0 then
+				face_trims[kind] = true
+			end
+		end
+	end
 	for id, r in pairs(E.room_data) do
 		local e = E.doc.ents[id].ints
 		local c0 = room_ceiling(E.doc.ents[id])
@@ -2717,7 +2730,8 @@ local function build_layout(seen_voxels, wells)
 		for _, kind in ipairs({"skirt", "mould"}) do
 			local h = e[kind .. "_h"]
 			local offs, on = {}, {}
-			for i = 1, n do
+			local any = h > 0 or e[kind .. "_trim"] ~= 0 or face_trims[kind]
+			for i = 1, any and n or 0 do
 				local wid, forward = wall_between(r.ids[i], r.ids[i % n + 1])
 				local w = wid and E.doc.ents[wid].ints
 				local side = forward and "left" or "right"
@@ -2755,11 +2769,18 @@ local function build_layout(seen_voxels, wells)
 				local D = offs[i]
 				-- Mitred where the next face has one too, else square: a mitre
 				-- with a face of none is a wedge, or a spike off a split wall
-				-- whose halves are a rounded mm off straight. s0, s1: the
-				-- mitres' run along per mm out
-				local s0 = on[(i - 2) % n + 1] and ((back[i][1] - p[1]) * ux +
+				-- whose halves are a rounded mm off straight; so is one whose
+				-- backs meet over 4 depths from the corner (two depths on a
+				-- split wall a mm off straight meet metres away; an equal
+				-- pair's mitre stays). s0, s1: the mitres' run along per mm out
+				local function mitred(k)
+					local a = (k - 2) % n + 1
+					return on[a] and on[k] and geom.len(back[k][1] - r.inner[k][1],
+							back[k][2] - r.inner[k][2]) <= 4 * math.max(offs[a], offs[k])
+				end
+				local s0 = mitred(i) and ((back[i][1] - p[1]) * ux +
 						(back[i][2] - p[2]) * uz) / D or 0
-				local s1 = on[j] and ((back[j][1] - q[1]) * ux +
+				local s1 = mitred(j) and ((back[j][1] - q[1]) * ux +
 						(back[j][2] - q[2]) * uz) / D or 0
 				local y0, y1 = 0, face.h
 				if kind == "mould" then
@@ -2801,7 +2822,7 @@ local function build_layout(seen_voxels, wells)
 						-- (not in the plan view: pieces is 3D's only; the moulding
 						-- without its top, seen from over the walls in 3D)
 						g = g or geometry(kind == "skirt" and P.pieces or P.overhead)
-						E.trim_sweep(g, face.pts, o, u, nv, v, st, en, row(face.mat))
+						E.trim_sweep(g, face.pts, o, u, nv, v, st, en, row(face.mat), true)
 						face.pieces, face.len = face.pieces + 1, face.len + a1 - a0
 						face.area = face.area + (en(0) - st(0) + en(D) - st(D)) / 2 * D
 					end

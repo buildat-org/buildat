@@ -243,7 +243,13 @@ local function cursor_local(it, def)
 	if t <= 0 then
 		return nil
 	end
-	return (o.x + r.x * t) * 1000 - it.ox, (o.y + r.y * t) * 1000 - it.oy
+	local x, y = (o.x + r.x * t) * 1000 - it.ox, (o.y + r.y * t) * 1000 - it.oy
+	-- ([FP_TRIMS] a trim's points within 1000 mm of 0, 0, as plan.h has
+	-- them; its refusal says the rest: 1000 across)
+	if it.trim then
+		return math.max(-1000, math.min(1000, x)), math.max(-1000, math.min(1000, y))
+	end
+	return x, y
 end
 
 local function screen(it, def, x, y)

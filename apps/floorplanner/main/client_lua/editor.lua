@@ -60,6 +60,12 @@ local DOOR_PARTS = {mat = "mat", mat_leaf = "mat", mat_glass = "mat",
 	mat_flashing = "mat"}
 -- The palette entry a door's or a window's part shows (definition ints)
 local function part_mat(def, part)
+	-- ([FP_TRIMS] a casing with none of its own its trim's, M.casing_mat)
+	local m = (part == "mat_trim" or part == "mat_trim_back") and
+			M.casing_mat(def, part == "mat_trim_back") or 0
+	if m ~= 0 then
+		return m
+	end
 	while (def[part] or 0) == 0 and part ~= "mat" do
 		part = DOOR_PARTS[part] or "mat"
 	end
@@ -4823,18 +4829,25 @@ local function build_props()
 		-- below; their palettes have none)
 		local finish = not (S.electrical or S.mode == "structure")
 		if finish then
-			panel.label(props, "Skirting and moulding (H 0: none)")
+			panel.label(props, "Skirting and moulding (box H 0: none)")
 		end
 		for _, k in ipairs(finish and {{"Skirting", "skirt"}, {"Moulding", "mould"}} or {}) do
-			int_field(sel.id, k[1] .. " H mm", k[2] .. "_h", sel.ints[k[2] .. "_h"])
-			int_field(sel.id, k[1] .. " D mm", k[2] .. "_d", sel.ints[k[2] .. "_d"])
-			-- [FP_TRIMS] its cross-section (tool_trim.lua), then its size
-			E.trim_choice(props, k[1] .. " trim", sel.ints[k[2] .. "_trim"],
-					{"box H x D", 0}, function(v)
+			-- [FP_TRIMS] its cross-section (tool_trim.lua), its size then
+			-- the trim's: the box's H and D only without one; the trim's
+			-- entry drawn over the room's
+			local tk = sel.ints[k[2] .. "_trim"]
+			if tk == 0 then
+				int_field(sel.id, k[1] .. " H mm", k[2] .. "_h", sel.ints[k[2] .. "_h"])
+				int_field(sel.id, k[1] .. " D mm", k[2] .. "_d", sel.ints[k[2] .. "_d"])
+			end
+			E.trim_choice(props, k[1] .. " trim", tk, {"box H x D", 0}, function(v)
 				set(sel.id, {ints = {[k[2] .. "_trim"] = v}})
 			end)
+			local tp, te = E.trim_pts(tk)
+			local tm = tp and te.ints.mat or 0
 			panel.button(props, k[1] .. ": the palette entry (#" ..
-					sel.ints["mat_" .. k[2]] .. ")", function()
+					sel.ints["mat_" .. k[2]] .. (tm ~= 0 and "; its trim's #" .. tm ..
+					" drawn" or "") .. ")", function()
 				set(sel.id, {ints = {["mat_" .. k[2]] = default_material()}})
 			end)
 		end
