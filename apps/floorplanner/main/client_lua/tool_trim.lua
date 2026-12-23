@@ -183,17 +183,10 @@ local function name_of(e)
 end
 
 -- The room whose face of wall id is side ("left", "right"), as its
--- skirting goes by (rebuild.lua: an edge between two of its corners)
+-- skirting goes by (rebuild.lua's M.face_rooms)
 local function room_of_face(id, side)
-	for rid, r in pairs(E.room_data) do
-		local n = #r.ids
-		for i = 1, n do
-			local wid, forward = E.wall_between(r.ids[i], r.ids[i % n + 1])
-			if wid == id and (forward and "left" or "right") == side then
-				return rid
-			end
-		end
-	end
+	local fr = M.face_rooms()[id .. side]
+	return fr and fr.room
 end
 
 local function set(id, ints, what)
