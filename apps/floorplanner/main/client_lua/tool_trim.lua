@@ -366,7 +366,15 @@ end
 -- its node), one standing free at x 10000 from z 800 to 2200, one hung
 -- 600 from the plan's ceiling at z 1500 from x 11000 to 12500, one from
 -- the north node to 11500, 3000 (a T), logged "fp_trim: inner <err> room
--- <id> walls <ids>" in that order; "room <kind>
+-- <id> walls <ids>" in that order; "nest", east of it a hall x
+-- 14000-20000, z 0-4000 as the inner room (its ceiling, trims, 100 mm
+-- walls a->b round it, the south one split at x 15500, not its node), an
+-- entry x 14000-15500, z 0-1500 in it with the moulding only, walls
+-- standing in the hall: 100 from 16000, 2000 to 17000, 2001 and 150 on
+-- to 18000, 2000; 100 from 16000, 3000 to 17000, 3000 and 1000 high on
+-- at 45 degrees to 17707, 3707; 100 from 19000, 3000 to the north wall's
+-- face (19000, 3950, no node), logged "fp_trim: nest <err> rooms <hall>
+-- <entry> walls <ids>" in that order; "room <kind>
 -- <name|0>", every room's skirting or moulding; "def <door|window>
 -- <in|out> <name|0>", every door's or window's definition's trim (in its
 -- colour "Skirt blue" when there is one); "split <wall> <name>", the
@@ -375,7 +383,8 @@ end
 -- trim's material, every door's and window's mat_trim and mat_trim_back
 -- 0; "dump": each face's skirting or
 -- moulding "fp_trim: face <room> <kind> <wall> <side> trim <id> pieces <n>
--- len <mm>", each trim "fp_trim: trim <id> <name>", each casing "fp_trim:
+-- len <mm> from <x> <z> to <x> <z>" (its run's ends at the face), each
+-- trim "fp_trim: trim <id> <name>", each casing "fp_trim:
 -- casing <inst> <trim> len <mm>", then "fp_trim: end"
 magic.SubscribeToEvent("command_seq:fp_trim", function(_, ev)
 	local a = {}
@@ -467,6 +476,38 @@ magic.SubscribeToEvent("command_seq:fp_trim", function(_, ev)
 			log:info("fp_trim: inner " .. err .. " room " .. tostring(S.real[rm]) .. " walls " ..
 					table.concat(w, " "))
 		end)
+	elseif a[1] == "nest" then
+		local white, n, ops = E.doc.of_type("palette")[1].id, {}, {}
+		for k, p in ipairs({{14000, 0}, {15500, 0}, {20000, 0}, {20000, 4000}, {14000, 4000},
+				{15500, 1500}, {14000, 1500}, {16000, 2000}, {17000, 2001}, {18000, 2000},
+				{16000, 3000}, {17000, 3000}, {17707, 3707}, {19000, 3000}, {19000, 3950}}) do
+			n[k] = E.doc.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = n[k], type = "node",
+					ints = {x = p[1], z = p[2]}}}
+		end
+		local w, rm = {}, {E.doc.placeholder(), E.doc.placeholder()}
+		for k, ab in ipairs({{1, 2}, {2, 3}, {3, 4}, {4, 5}, {5, 1}, {8, 9}, {9, 10},
+				{11, 12}, {12, 13}, {14, 15}}) do
+			w[k] = E.doc.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = w[k], type = "wall",
+					ints = {a = n[ab[1]], b = n[ab[2]], thickness = k == 7 and 150 or 100,
+					mat_left = white, mat_right = white, height = k == 9 and 1000 or 0}}}
+		end
+		for k, nodes in ipairs({{n[1], n[3], n[4], n[5]}, {n[1], n[2], n[6], n[7]}}) do
+			ops[#ops + 1] = {op = "create", ent = {id = rm[k], type = "room",
+					ints = {mat_floor = white, mat_ceiling = white, ceiling = 2400,
+					skirt_trim = k == 1 and by_name("Skirting_12_x_58,_rounded") or 0,
+					mould_trim = by_name("Cove_moulding_40"), mat_skirt = entry("Skirt red"),
+					mat_mould = entry("Skirt blue")}, strs = {name = k == 1 and "Hall" or "Entry"},
+					lists = {nodes = nodes}}}
+		end
+		send(ops, function(err)
+			for k = 1, #w do
+				w[k] = S.real[w[k]] or 0
+			end
+			log:info("fp_trim: nest " .. err .. " rooms " .. tostring(S.real[rm[1]]) .. " " ..
+					tostring(S.real[rm[2]]) .. " walls " .. table.concat(w, " "))
+		end)
 	elseif a[1] == "room" then
 		local ops = {}
 		for _, r in ipairs(E.doc.of_type("room")) do
@@ -508,8 +549,9 @@ magic.SubscribeToEvent("command_seq:fp_trim", function(_, ev)
 	elseif a[1] == "dump" then
 		for rid, faces in pairs(E.skirting or {}) do
 			for _, f in ipairs(faces) do
-				log:info(string.format("fp_trim: face %d %s %d %s trim %d pieces %d len %d",
-						rid, f.kind, f.wall, f.side, f.trim, f.pieces, math.floor(f.len + 0.5)))
+				log:info(string.format("fp_trim: face %d %s %d %s trim %d pieces %d len %d " ..
+						"from %d %d to %d %d", rid, f.kind, f.wall, f.side, f.trim, f.pieces,
+						math.floor(f.len + 0.5), f.from[1], f.from[2], f.to[1], f.to[2]))
 			end
 		end
 		for _, e in ipairs(trims()) do
