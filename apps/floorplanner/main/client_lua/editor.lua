@@ -52,7 +52,7 @@ local JUSTIFY_CHOICES = {{"centered", 0}, {"left", 1}, {"right", 2},
 -- What a definition is, as main.cpp's DefKind
 -- (5 was the Switch, retired: switch boxes, [FP_LIGHTS_ELEC])
 local KIND = {box = 0, voxel = 1, opening = 2, door = 3, window = 4,
-	stairs = 6, profile = 7, curtain = 8, furniture = 9}
+	stairs = 6, profile = 7, curtain = 8, furniture = 9, trim = 12}
 -- A door's or a window's parts, by the field each keeps its material in,
 -- and the part whose entry one with none of its own shows ([FP_DOOR_SIDES])
 local DOOR_PARTS = {mat = "mat", mat_leaf = "mat", mat_glass = "mat",
@@ -60,6 +60,12 @@ local DOOR_PARTS = {mat = "mat", mat_leaf = "mat", mat_glass = "mat",
 	mat_flashing = "mat"}
 -- The palette entry a door's or a window's part shows (definition ints)
 local function part_mat(def, part)
+	-- ([FP_TRIMS] a casing with none of its own its trim's, M.casing_mat)
+	local m = (part == "mat_trim" or part == "mat_trim_back") and
+			M.casing_mat(def, part == "mat_trim_back") or 0
+	if m ~= 0 then
+		return m
+	end
 	while (def[part] or 0) == 0 and part ~= "mat" do
 		part = DOOR_PARTS[part] or "mat"
 	end
@@ -1880,6 +1886,8 @@ do
 				mould_none_left = w.mould_none_left, mould_none_right = w.mould_none_right,
 				mat_skirt_left = w.mat_skirt_left, mat_skirt_right = w.mat_skirt_right,
 				mat_mould_left = w.mat_mould_left, mat_mould_right = w.mat_mould_right,
+				skirt_trim_left = w.skirt_trim_left, skirt_trim_right = w.skirt_trim_right,
+				mould_trim_left = w.mould_trim_left, mould_trim_right = w.mould_trim_right,
 				structure = w.structure, structure_flip = w.structure_flip,
 				-- ([FP_FRAMING_VIEW] framing.lua)
 				frame_end = w.frame_end, frame_off = w.frame_off, frame_off2 = w.frame_off2,
@@ -2832,10 +2840,17 @@ do
 	end
 	function M.clip_copy()
 		local c = {plan = doc.plan_name, mats = {}, images = {}, nodes = {}, walls = {},
-				defs = {}, pts = {}, voxels = {}, insts = {}, rooms = {}}
+				defs = {}, pts = {}, voxels = {}, insts = {}, rooms = {}, trims = {}}
 		local function mats_of(ints)
 			for k, v in pairs(ints) do
 				local p = k:match("^mat") and doc.ents[v]
+				-- [FP_TRIMS] the trims it names, and their materials
+				local t = E.TRIM_REFS[k] and doc.ents[v]
+				if t and t.type == "definition" and not c.trims[v] then
+					c.trims[v] = {ints = copy_fields(t.ints), strs = copy_fields(t.strs),
+							pts = copy_fields(t.lists.pts)}
+					mats_of(t.ints)
+				end
 				if p and p.type == "palette" then
 					c.mats[v] = {ints = copy_fields(p.ints), strs = copy_fields(p.strs)}
 					-- [FP_IMAGE_MATERIAL] and an image's picture
@@ -2939,7 +2954,7 @@ do
 		local function mapped(ints)
 			local i = copy_fields(ints)
 			for k, v in pairs(i) do
-				if k:match("^mat") and v ~= 0 then
+				if (k:match("^mat") or E.TRIM_REFS[k]) and v ~= 0 then
 					i[k] = map[v] or 0
 				end
 			end
@@ -2964,6 +2979,20 @@ do
 			end
 			if not map[old] then
 				create(old, "palette", copy_fields(m.ints), copy_fields(m.strs))
+			end
+		end
+		-- [FP_TRIMS] Its trims: one of this plan's the same (name, outline
+		-- and material), else a new one
+		for old, t in pairs(c.trims or {}) do
+			local i, key = mapped(t.ints), table.concat(t.pts, ",")
+			for _, d in ipairs(of_type("definition")) do
+				if not map[old] and d.ints.kind == KIND.trim and d.ints.mat == i.mat and
+						d.strs.name == t.strs.name and table.concat(d.lists.pts, ",") == key then
+					map[old] = d.id
+				end
+			end
+			if not map[old] then
+				create(old, "definition", i, copy_fields(t.strs), {pts = copy_fields(t.pts)})
 			end
 		end
 		for old, p in pairs(c.nodes) do
@@ -3453,12 +3482,18 @@ end
 -- x 6). Out of it by the toggle, Escape, another tool or another selection,
 -- the view, the camera and the light back as they were.
 M.ALONE_TURN = 360
+-- ([FP_TRIMS] a trim's outline edited: its made up place, E.trim_it)
+function M.alone_it()
+	local a = S.alone
+	return a and (a.trim and E.doc.ents[a.id] and E.trim_it(a.id) or
+			not a.trim and E.inst_data[a.id]) or nil
+end
 function M.alone_extent()
-	local it = S.alone and E.inst_data[S.alone.id]
-	return it and math.max(it.ex, it.ey, it.ez, 300) or 1000
+	local it = M.alone_it()
+	return it and math.max(it.ex, it.ey, it.ez, it.trim and 60 or 300) or 1000
 end
 function M.alone_center()
-	local it = E.inst_data[S.alone.id]
+	local it = M.alone_it()
 	return it and {x = W(it.x), y = W(it.y), z = W(it.z)} or S.pos
 end
 function M.alone_clamp(dist)
@@ -3472,13 +3507,14 @@ function M.alone_camera()
 	local d = S.alone.dist
 	S.pos = {x = c.x - fx * d, y = c.y - fy * d, z = c.z - fz * d}
 end
-function M.enter_alone(id)
-	if S.alone or not E.inst_data[id] then
+function M.enter_alone(id, trim)
+	if S.alone or not (trim or E.inst_data[id]) then
 		return
 	end
-	-- (tool: the voxel tool's, or a profile's outline's, [FP_PROFILE])
-	S.alone = {id = id, tool = S.tool, prev = {view = S.view, yaw = S.yaw, pitch = S.pitch,
-			pos = {x = S.pos.x, y = S.pos.y, z = S.pos.z}}}
+	-- (tool: the voxel tool's, or a profile's outline's, [FP_PROFILE]; trim:
+	-- id a trim's, [FP_TRIMS])
+	S.alone = {id = id, tool = S.tool, trim = trim, prev = {view = S.view, yaw = S.yaw,
+			pitch = S.pitch, pos = {x = S.pos.x, y = S.pos.y, z = S.pos.z}}}
 	if S.view ~= "3d" then
 		set_view("3d")
 	end
@@ -3503,9 +3539,10 @@ function M.leave_alone()
 	S.pos, S.yaw, S.pitch = a.prev.pos, a.prev.yaw, a.prev.pitch
 	S.daylight_key = nil
 	S.dirty = true
-	-- [FP_PROFILE] The outline's tool is only on its own
+	-- [FP_PROFILE] The outline's tool is only on its own ([FP_TRIMS] a
+	-- trim's back to the Trim tool)
 	if S.tool == "profile" then
-		E.set_tool("select")
+		E.set_tool(a.trim and "trim" or "select")
 	end
 	refresh_panels()
 	log:info("voxel alone: left")
@@ -3708,13 +3745,14 @@ end
 -- floor menu; Electrical's own from E.elec_toolbar); the built-in tools'
 -- labels
 local MODE_TOOLS = {
-	floor = {"layouts", "node", "wall", "room", "box", "voxel", "paint", "hosted"},
+	floor = {"layouts", "node", "wall", "room", "box", "voxel", "paint", "trim", "hosted"},
 	electrical = {"layouts", "wall", "room"},
 	exterior = {"box", "voxel", "paint", "facade", "roof", "ground"},
 	structure = {"layouts"},
 	label = {select = "Select", node = "Nodes", wall = "Wall", room = "Room",
 		box = "Object", hosted = "Wall items", voxel = "Voxels",
-		paint = "Material", facade = "Facade", roof = "Roof", ground = "Ground"},
+		paint = "Material", trim = "Trim", facade = "Facade", roof = "Roof",
+		ground = "Ground"},
 }
 
 local function build_toolbar()
@@ -4275,6 +4313,10 @@ local function build_props()
 		if p.kind ~= KIND.opening then
 			int_field(i.def, "Trim mm", "trim", p.trim)
 			int_field(i.def, "Trim depth mm", "trim_depth", p.trim_depth)
+			-- [FP_TRIMS] its cross-section, then its size (tool_trim.lua)
+			E.trim_choice(props, "Trim shape", p.trim_prof, {"box", 0}, function(v)
+				set(i.def, {ints = {trim_prof = v}})
+			end)
 			if p.kind == KIND.door then
 				panel.check(props, "Double leaf", p.leaf == 1, function()
 					set(i.def, {ints = {leaf = 1 - p.leaf}})
@@ -4370,6 +4412,10 @@ local function build_props()
 			if p.kind == KIND.window and S.window_more then
 				int_field(i.def, "Outer trim mm", "trim_out", p.trim_out)
 				int_field(i.def, "Outer trim depth", "trim_out_depth", p.trim_out_depth)
+				E.trim_choice(props, "Outer trim shape", p.trim_out_prof, {"box", 0},
+						function(v)
+					set(i.def, {ints = {trim_out_prof = v}})
+				end)
 				int_field(i.def, "Frame depth mm", "frame_depth", p.frame_depth)
 				int_field(i.def, "Frame inset mm", "inset", p.inset)
 				int_field(i.def, "Window board mm", "sill_board", p.sill_board)
@@ -4701,6 +4747,12 @@ local function build_props()
 							now, function(v)
 						set(sel.id, {ints = M.face_trim(w, face, k[2], v)})
 					end)
+					-- [FP_TRIMS] and its own trim (tool_trim.lua)
+					local tf = k[2] .. "_trim_" .. face
+					E.trim_choice(props, k[1] .. " trim", w[tf], {"as the room", 0},
+							function(v)
+						set(sel.id, {ints = {[tf] = v}})
+					end)
 					if now == 2 then
 						panel.button(props, k[1] .. ": the palette entry", function()
 							set(sel.id, {ints = {[mat] = default_material()}})
@@ -4777,13 +4829,25 @@ local function build_props()
 		-- below; their palettes have none)
 		local finish = not (S.electrical or S.mode == "structure")
 		if finish then
-			panel.label(props, "Skirting and moulding (H 0: none)")
+			panel.label(props, "Skirting and moulding (box H 0: none)")
 		end
 		for _, k in ipairs(finish and {{"Skirting", "skirt"}, {"Moulding", "mould"}} or {}) do
-			int_field(sel.id, k[1] .. " H mm", k[2] .. "_h", sel.ints[k[2] .. "_h"])
-			int_field(sel.id, k[1] .. " D mm", k[2] .. "_d", sel.ints[k[2] .. "_d"])
+			-- [FP_TRIMS] its cross-section (tool_trim.lua), its size then
+			-- the trim's: the box's H and D only without one; the trim's
+			-- entry drawn over the room's
+			local tk = sel.ints[k[2] .. "_trim"]
+			if tk == 0 then
+				int_field(sel.id, k[1] .. " H mm", k[2] .. "_h", sel.ints[k[2] .. "_h"])
+				int_field(sel.id, k[1] .. " D mm", k[2] .. "_d", sel.ints[k[2] .. "_d"])
+			end
+			E.trim_choice(props, k[1] .. " trim", tk, {"box H x D", 0}, function(v)
+				set(sel.id, {ints = {[k[2] .. "_trim"] = v}})
+			end)
+			local tp, te = E.trim_pts(tk)
+			local tm = tp and te.ints.mat or 0
 			panel.button(props, k[1] .. ": the palette entry (#" ..
-					sel.ints["mat_" .. k[2]] .. ")", function()
+					sel.ints["mat_" .. k[2]] .. (tm ~= 0 and "; its trim's #" .. tm ..
+					" drawn" or "") .. ")", function()
 				set(sel.id, {ints = {["mat_" .. k[2]] = default_material()}})
 			end)
 		end
@@ -5311,6 +5375,10 @@ build_palette = function()
 	-- [FP_STRUCT_WALLS] Structure's: its wall types
 	if S.mode == "structure" then
 		return E.struct_palette(palette_win)
+	end
+	-- [FP_TRIMS] The Trim tool's: the plan's trims (tool_trim.lua)
+	if S.tool == "trim" or (S.alone and S.alone.trim) then
+		return E.trim_palette(palette_win)
 	end
 	-- [FP_SETTINGS_TO_MODES] Exterior's Site (north, the daylight, the
 	-- sky), opened over the palette
@@ -9263,6 +9331,7 @@ E.user_color, E.over_ui = user_color, over_ui
 local draw_overlay = load("overlay.lua")(E)
 load("tool_measure.lua")(E)
 load("tool_profile.lua")(E)
+load("tool_trim.lua")(E)
 E.default_material = default_material
 load("tool_roof.lua")(E)
 load("ground.lua")(E)
@@ -9965,8 +10034,8 @@ function M.update(dt)
 		S.walk.yaw, S.walk.pitch = S.yaw, S.pitch
 	end
 	-- [FP_VOXEL_ALONE] Out of it when the tool or the selection changes
-	if S.alone and (S.tool ~= S.alone.tool or S.primary ~= S.alone.id or
-			not E.inst_data[S.alone.id]) then
+	if S.alone and (S.tool ~= S.alone.tool or not M.alone_it() or
+			not S.alone.trim and S.primary ~= S.alone.id) then
 		M.leave_alone()
 	end
 	if S.alone and S.alone.dist then

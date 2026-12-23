@@ -400,6 +400,32 @@ function E.qty_derive()
 			out.rooms_untyped[#out.rooms_untyped + 1] = r.id
 		end
 	end
+	-- [FP_TRIMS] Each trim's metres: the skirting's and mouldings' pieces
+	-- as drawn (rebuild.lua's E.skirting, every floor's) and the casings'
+	-- outer edges (E.casings); not the boxes (no trim). A line a trim, its
+	-- id on its name when another trim has that name (a paste makes one)
+	local names = {}
+	for _, t in ipairs(d.of_type("definition")) do
+		if t.ints.kind == E.KIND.trim then
+			names[t.strs.name] = (names[t.strs.name] or 0) + 1
+		end
+	end
+	local function trim(id, src, mm)
+		local t = d.ents[id]
+		if t and mm > 0 then
+			local name = "Trim: " .. (t.strs.name ~= "" and t.strs.name or "trim " .. id) ..
+					((names[t.strs.name] or 0) > 1 and " (#" .. id .. ")" or "")
+			put(lines, out, "8" .. name .. "#" .. id, name, "plates", src, {metres = mm / 1000})
+		end
+	end
+	for rid, faces in pairs(E.skirting or {}) do
+		for _, f in ipairs(faces) do
+			trim(f.trim, {room = rid}, f.len)
+		end
+	end
+	for _, c in ipairs(E.casings or {}) do
+		trim(c.trim, {wall = c.host}, c.len)
+	end
 	local function by_key(a, b) return a.key < b.key end
 	table.sort(out.lines, by_key)
 	for _, w in pairs(out.by_wall) do

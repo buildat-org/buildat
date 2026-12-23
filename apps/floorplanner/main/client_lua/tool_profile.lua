@@ -204,8 +204,13 @@ end
 local P = {typed = ""}
 
 -- The profile edited: its instance's id, inst_data and definition
+-- ([FP_TRIMS] or a trim's id, its made up place and itself)
 local function target()
 	local id = S.alone and S.alone.tool == "profile" and S.alone.id
+	if id and S.alone.trim then
+		local t = E.doc.ents[id]
+		return t and id, t and E.trim_it(id), t
+	end
 	local it = id and E.inst_data[id]
 	local e = id and E.doc.ents[id]
 	if not (it and it.profile and e and E.doc.ents[e.ints.def]) then
@@ -216,7 +221,12 @@ end
 
 -- Its face toward the camera, local z in mm
 local function face(it, def)
-	return (S.pos.z * 1000 < it.oz and -1 or 1) * def.ints.d / 2
+	return it.trim and 0 or (S.pos.z * 1000 < it.oz and -1 or 1) * def.ints.d / 2
+end
+
+-- The grid: a trim's by the mm (its sizes are a few cm)
+local function step(it)
+	return it.trim and 1 or grid_step()
 end
 
 local function world(it, def, x, y)
@@ -233,7 +243,13 @@ local function cursor_local(it, def)
 	if t <= 0 then
 		return nil
 	end
-	return (o.x + r.x * t) * 1000 - it.ox, (o.y + r.y * t) * 1000 - it.oy
+	local x, y = (o.x + r.x * t) * 1000 - it.ox, (o.y + r.y * t) * 1000 - it.oy
+	-- ([FP_TRIMS] a trim's points within 1000 mm of 0, 0, as plan.h has
+	-- them; its refusal says the rest: 1000 across)
+	if it.trim then
+		return math.max(-1000, math.min(1000, x)), math.max(-1000, math.min(1000, y))
+	end
+	return x, y
 end
 
 local function screen(it, def, x, y)
@@ -283,7 +299,7 @@ local function on_grid(it, def)
 	if S.ctrl then
 		return round(x), round(y)
 	end
-	return geom.snap(x, grid_step()), geom.snap(y, grid_step())
+	return geom.snap(x, step(it)), geom.snap(y, step(it))
 end
 
 -- The next point drawn from the last (or from `last`): the angle step and
@@ -298,7 +314,7 @@ local function next_point(it, def, last)
 		return round(x), round(y)
 	end
 	local ex, ey = geom.snap_direction(last[1], last[2], x, y,
-			E.ANGLE_STEPS[S.angle] or nil, grid_step())
+			E.ANGLE_STEPS[S.angle] or nil, step(it))
 	return round(ex), round(ey)
 end
 
@@ -540,7 +556,16 @@ E.tools.profile = {
 			pts[d.k] = {d.x, d.y}
 		end
 		local x0, y0, x1, y1 = E.profile_extent(def.id)
-		local g = grid_step()
+		local g = step(it)
+		-- ([FP_TRIMS] a trim's references: the face it is on, x 0, and the
+		-- edge it starts at, y 0; its grid every 5 mm)
+		if it.trim then
+			local ref = magic.Color(0.75, 0.75, 0.75)
+			local m = math.max(x1 - x0, y1 - y0)
+			debug:AddLine(world(it, def, 0, -m), world(it, def, 0, 2 * m), ref, false)
+			debug:AddLine(world(it, def, -m, 0), world(it, def, 2 * m, 0), ref, false)
+			g = 5
+		end
 		local fine = magic.Color(0.55, 0.6, 0.7, 0.5)
 		if (x1 - x0) / g + (y1 - y0) / g < 200 then
 			local gx0, gx1 = geom.snap(x0, g) - 2 * g, geom.snap(x1, g) + 2 * g

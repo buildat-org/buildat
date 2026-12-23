@@ -357,6 +357,30 @@ struct Plan
 			e.strs["name"] = "white drywall";
 			m_ents[e.id] = e;
 			m_dirty.insert(e.id);
+			// [FP_TRIMS] Trims to start from, Finnish sizes (mm; x out
+			// from the face, y away from the floor, ceiling or opening)
+			static const std::pair<const char*, sv_<int32_t>> TRIMS[] = {
+				{"Skirting 12 x 58, rounded", {0,0, 12,0, 12,48, 11,52, 9,55,
+					6,57, 2,58, 0,58}},
+				{"Quarter round 21", {0,0, 21,0, 20,5, 18,11, 15,15, 11,18,
+					5,20, 0,21}},
+				{"Cove moulding 40", {0,0, 40,0, 40,6, 31,7, 23,11, 16,16,
+					11,23, 7,31, 6,40, 0,40}},
+				{"Stepped moulding 45", {0,0, 45,0, 45,10, 32,10, 32,22, 20,22,
+					20,34, 10,34, 10,45, 0,45}},
+				{"Casing 12 x 42", {0,0, 10,0, 12,2, 12,34, 10,40, 6,42,
+					0,42}},
+			};
+			for(auto &t : TRIMS){
+				Entity d = make_default(*find_schema("definition"));
+				d.id = m_next_id++;
+				d.ints["kind"] = DK_TRIM;
+				d.strs["name"] = t.first;
+				d.lists["pts"] = t.second;
+				check_profile(d);
+				m_ents[d.id] = d;
+				m_dirty.insert(d.id);
+			}
 		}
 		m_voxels.clear();
 		for(const ss_ &key : m_store->list("v/")){
@@ -705,34 +729,49 @@ struct Plan
 		// [FP_STRUCT_WALLS] A wall's structure set (not one it had already)
 		// is a wall type, a room's floor and ceiling type a slab type
 		// ([FP_STRUCT_SLABS]); a wall or slab type made another kind is not
-		// any wall's or room's
+		// any wall's or room's. [FP_TRIMS] A trim reference is a trim, and a
+		// trim made another kind none's
+		struct KindRef { const char *type, *field; int32_t kind; };
+		static const KindRef KIND_REFS[] = {{"wall", "structure", DK_WALLTYPE},
+			{"room", "floor_type", DK_SLABTYPE}, {"room", "ceiling_type", DK_SLABTYPE},
+			{"room", "skirt_trim", DK_TRIM}, {"room", "mould_trim", DK_TRIM},
+			{"wall", "skirt_trim_left", DK_TRIM}, {"wall", "skirt_trim_right", DK_TRIM},
+			{"wall", "mould_trim_left", DK_TRIM}, {"wall", "mould_trim_right", DK_TRIM},
+			{"definition", "trim_prof", DK_TRIM},
+			{"definition", "trim_out_prof", DK_TRIM}};
 		for(int32_t id : to_check){
 			const Entity &e = m_ents[id];
 			auto old = journal.find(id);
 			const bool was = old != journal.end() && old->second.first;
-			for(const char *f : {"structure", "floor_type", "ceiling_type"}){
-				auto it = e.ints.find(f);
-				if(e.type != (f[0] == 's' ? "wall" : "room") || it == e.ints.end() ||
+			for(const KindRef &k : KIND_REFS){
+				auto it = e.ints.find(k.field);
+				if(e.type != k.type || it == e.ints.end() ||
 						it->second == 0 || (was &&
-						old->second.second.ints.at(f) == it->second))
+						old->second.second.ints.at(k.field) == it->second))
 					continue;
-				if(m_ents[it->second].ints.at("kind") != (f[0] == 's' ?
-						DK_WALLTYPE : DK_SLABTYPE))
-					return rollback(f[0] == 's' ? "A wall's structure is a wall "
-							"type (a definition of kind 10)" : "A room's floor and "
-							"ceiling types are slab types (a definition of kind 11)");
+				if(m_ents[it->second].ints.at("kind") != k.kind)
+					return rollback(k.kind == DK_WALLTYPE ? "A wall's structure is a "
+							"wall type (a definition of kind 10)" : k.kind == DK_SLABTYPE ?
+							"A room's floor and ceiling types are slab types (a "
+							"definition of kind 11)" : ss_(k.type)+"."+k.field+" is a "
+							"trim (a definition of kind 12)");
 			}
 			if(e.type != "definition" || !was)
 				continue;
 			const int32_t was_kind = old->second.second.ints.at("kind");
 			if(e.ints.at("kind") == was_kind || (was_kind != DK_WALLTYPE &&
-					was_kind != DK_SLABTYPE))
+					was_kind != DK_SLABTYPE && was_kind != DK_TRIM))
 				continue;
 			m_check_work += m_ents.size();
 			if(m_check_work > MAX_CHECK_WORK)
 				return rollback(too_much);
 			for(auto &pair : m_ents){
 				const Entity &r = pair.second;
+				for(const KindRef &k : KIND_REFS)
+					if(k.kind == DK_TRIM && was_kind == DK_TRIM &&
+							r.type == k.type && r.ints.at(k.field) == id)
+						return rollback(r.type+" "+itos(pair.first)+" has it as its "+
+								k.field+": it stays a trim");
 				if(r.type == "wall" && r.ints.at("structure") == id)
 					return rollback("Wall "+itos(pair.first)+" has it as its "
 							"structure: it stays a wall type");
@@ -921,6 +960,9 @@ struct Plan
 			if(kind == DK_SLABTYPE)
 				return "A slab type is not placed: set it as a room's floor or "
 						"ceiling";
+			if(kind == DK_TRIM)
+				return "A trim is not placed: set it as a room's skirting or "
+						"moulding or an opening's trim";
 			bool hosted = kind == DK_OPENING || kind == DK_DOOR ||
 					kind == DK_WINDOW;
 			int32_t host = e.ints.at("host");
@@ -947,8 +989,11 @@ struct Plan
 					return "It does not fit its wall";
 			}
 		}
-		if(e.type == "definition" && e.ints.at("kind") == DK_PROFILE)
-			return check_profile(m_ents[e.id]);
+		if(e.type == "definition" && (e.ints.at("kind") == DK_PROFILE ||
+				e.ints.at("kind") == DK_TRIM)){
+			ss_ err = check_profile(m_ents[e.id]);
+			return err.empty() && e.ints.at("kind") == DK_TRIM ? check_unplaced(e) : err;
+		}
 		// [FP_LIGHTS_ELEC] Retired: a switch is a switch box now
 		if(e.type == "definition" && e.ints.at("kind") == DK_SWITCH)
 			return "There are no Switch objects any more: a light switch is "
@@ -1101,7 +1146,8 @@ struct Plan
 		m_check_work += m_ents.size();
 		for(auto &pair : m_ents)
 			if(pair.second.type == "instance" && pair.second.ints.at("def") == e.id)
-				return "It is placed: a placed definition is not a wall type";
+				return "It is placed: a placed definition is not a wall type, a "
+						"slab type or a trim";
 		return "";
 	}
 
@@ -1168,6 +1214,11 @@ struct Plan
 		if(x0 < -100000 || x1 > 100000 || y0 < -20000 || y1 > 20000 ||
 				x1 - x0 > 100000 || y1 - y0 > 20000)
 			return "A profile is at most 100 m wide and 20 m high";
+		// [FP_TRIMS] A trim a few cm (tool_profile.lua keeps the pointer in)
+		if(e.ints.at("kind") == DK_TRIM && (x0 < -1000 || x1 > 1000 ||
+				y0 < -1000 || y1 > 1000 || x1 - x0 > 1000 || y1 - y0 > 1000))
+			return "A trim's outline is at most 1000 mm in x and in y, "
+					"within 1000 mm of 0, 0";
 		if(area == 0)
 			return "A profile's outline has no area";
 		// The edges' pairs below
