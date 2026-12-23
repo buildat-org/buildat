@@ -1734,9 +1734,10 @@ function SH.tick()
 	SH.was_primary = S.primary
 	local tool = S.tool or false
 	if on and SH.was_tool ~= nil and tool ~= SH.was_tool then
-		if tool == "paint" or tool == "facade" then
+		-- ([FP_OUTLINE_SNAP] Trim's is its palette, Measure has neither)
+		if tool == "paint" or tool == "facade" or tool == "trim" then
 			SH.show("palette")
-		elseif tool and tool ~= "select" then
+		elseif tool and tool ~= "select" and tool ~= "measure" then
 			SH.show("props")
 		end
 	end
