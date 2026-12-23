@@ -4104,7 +4104,12 @@ local function build_props()
 	-- [FP_OUTLINE_SNAP] An outline edited (a profile's or a trim's): the
 	-- outline editor's panel only (tool_profile.lua)
 	if S.tool == "profile" and S.alone then
-		return M.outline_props(props)
+		M.outline_props(props)
+		-- (its target gone, deleted by another: no panel)
+		if props:GetNumChildren() == 0 then
+			M.props_win.visible = false
+		end
+		return
 	end
 	-- [FP_STRUCT_WALLS] Structure's: the selected walls' structure
 	if S.mode == "structure" and S.tool == "select" and E.struct_props(props, sel) then
@@ -5374,6 +5379,7 @@ build_palette = function()
 	M.palette_view = nil
 	palette_win = panel.window(magic.HA_LEFT, magic.VA_TOP, 8, S.panel_y or 50,
 			false, "palette")
+	M.palette_win = palette_win
 	-- (the Electrical view has no use for it: its View panel in its place,
 	-- which folds by itself)
 	if S.electrical then

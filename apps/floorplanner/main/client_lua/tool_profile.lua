@@ -336,25 +336,33 @@ local function next_point(it, def, last)
 end
 
 -- The point a typed length goes toward from `from`: the angle step's
--- direction when it is on, else the pointer's own
+-- direction when it is on, else with the grid on the nearest axis, else
+-- (or Ctrl) the pointer's own
 local function toward(it, def, from)
-	if snap.angle and not S.ctrl then
-		return next_point(it, def, from)
+	local x, y = cursor_local(it, def)
+	if not x or S.ctrl or not (snap.angle or snap.grid) then
+		return x, y
 	end
-	return cursor_local(it, def)
+	return geom.snap_direction(from[1], from[2], x, y, snap.angle and snap.deg or 90, 1)
 end
 
--- Whether the pointer closes the outline being drawn: on its first point
+-- Whether the pointer closes the outline being drawn: on its first point,
+-- or the point it would draw snapped onto it ([FP_OUTLINE_SNAP]: the grid
+-- puts it there from further than 10 px)
 local function closes(it, def)
 	if #P.draw < 3 then
 		return false
+	end
+	local x, y = next_point(it, def)
+	if x == P.draw[1][1] and y == P.draw[1][2] then
+		return true
 	end
 	local sx, sy = screen(it, def, P.draw[1][1], P.draw[1][2])
 	local mx, my = E.world_xy(S.mx, S.my)
 	return geom.len(sx - mx, sy - my) <= M.px(10)
 end
 
-local function send_points(def, pts, what)
+local function send_points(def, pts, what, done)
 	local flat = {}
 	for _, p in ipairs(pts) do
 		flat[#flat + 1] = round(p[1])
@@ -362,20 +370,35 @@ local function send_points(def, pts, what)
 	end
 	log:info("profile: " .. what .. ", " .. #pts .. " points: " ..
 			table.concat(flat, " "))
-	send({{op = "set", ent = {id = def.id, lists = {pts = flat}}}})
-end
-
-local function add_drawn(x, y)
-	local last = P.draw[#P.draw]
-	if x and not (last and last[1] == x and last[2] == y) then
-		P.draw[#P.draw + 1] = {x, y}
-	end
+	send({{op = "set", ent = {id = def.id, lists = {pts = flat}}}}, done)
 end
 
 local function finish_drawing(def)
-	local pts = P.draw
+	local pts, p0 = P.draw, P
 	P.draw, P.typed = nil, ""
-	send_points(def, pts, "drawn")
+	-- (refused, the drawing is back to go on with, unless the editor was
+	-- left or another begun since)
+	send_points(def, pts, "drawn", function(err)
+		if err ~= "" and P == p0 and not P.draw then
+			P.draw = pts
+		end
+	end)
+end
+
+-- A point drawn: on the last, nothing; on the first (a typed length's;
+-- a click's is closes') the outline closed, with 3 points (else nothing)
+local function add_drawn(def, x, y)
+	local last, first = P.draw[#P.draw], P.draw[1]
+	if not x or last and last[1] == x and last[2] == y then
+		return
+	end
+	if first and first[1] == x and first[2] == y then
+		if #P.draw >= 3 then
+			finish_drawing(def)
+		end
+		return
+	end
+	P.draw[#P.draw + 1] = {x, y}
 end
 
 E.tools.profile = {
@@ -392,7 +415,7 @@ E.tools.profile = {
 			if closes(it, def) then
 				finish_drawing(def)
 			else
-				add_drawn(next_point(it, def))
+				add_drawn(def, next_point(it, def))
 			end
 			return
 		end
@@ -405,7 +428,7 @@ E.tools.profile = {
 			local x, y = on_grid(it, def)
 			if x then
 				P.draw, P.typed = {}, ""
-				add_drawn(x, y)
+				add_drawn(def, x, y)
 				log:info("profile: drawing from " .. x .. " " .. y)
 			end
 		end
@@ -426,13 +449,17 @@ E.tools.profile = {
 		P.typed = ""
 		return {kind = "profile", k = h.point, x = pts[h.point][1],
 				y = pts[h.point][2], prev = pts[(h.point - 2) % #pts + 1],
-				update = function(d)
+				next = pts[h.point % #pts + 1], update = function(d)
 			local _, it2, def2 = target()
 			local x, y
 			if it2 then
 				x, y = next_point(it2, def2, d.prev)
 			end
-			if x then
+			-- (snapped onto a neighbour: it stays where it was)
+			local function on(p)
+				return p[1] == x and p[2] == y
+			end
+			if x and not on(d.prev) and not on(d.next) then
 				d.x, d.y = x, y
 			end
 		end, finish = function(d)
@@ -512,7 +539,7 @@ E.tools.profile = {
 				local x, y = toward(it, def, last)
 				local l = x and geom.len(x - last[1], y - last[2]) or 0
 				if l > 0 then
-					add_drawn(round(last[1] + (x - last[1]) / l * v),
+					add_drawn(def, round(last[1] + (x - last[1]) / l * v),
 							round(last[2] + (y - last[2]) / l * v))
 				end
 			end
@@ -534,6 +561,11 @@ E.tools.profile = {
 			return
 		end
 		local on = snaps(it)
+		-- (where a typed length goes, as toward)
+		local typed = P.typed ~= "" and "Length: " .. P.typed .. " mm (Enter)" or
+				"Type a length and press Enter"
+		typed = typed .. ", along " .. ((S.ctrl or not (snap.grid or snap.angle)) and
+				"the pointer" or snap.angle and "the angle step" or "the nearest axis")
 		if P.draw then
 			local last = P.draw[#P.draw]
 			local x, y = next_point(it, def)
@@ -544,8 +576,7 @@ E.tools.profile = {
 						y - last[2])) .. " on"
 			end
 			g.right = "click: take the last point back"
-			g.note = P.typed ~= "" and "Length: " .. P.typed .. " mm (Enter)" or
-					"Type a length and press Enter; Enter alone closes it; " ..
+			g.note = P.typed ~= "" and typed or typed .. "; Enter alone closes it; " ..
 					"Ctrl: free, else " .. on .. "; Esc: give it up"
 			return
 		end
@@ -553,8 +584,7 @@ E.tools.profile = {
 		if d then
 			g.left = "let go: the point here, " .. mm_text(geom.len(d.x - d.prev[1],
 					d.y - d.prev[2])) .. " from the one before"
-			g.note = P.typed ~= "" and "Length: " .. P.typed .. " mm (Enter)" or
-					"Type a length and press Enter; Ctrl: free, else " .. on ..
+			g.note = P.typed ~= "" and typed or typed .. "; Ctrl: free, else " .. on ..
 					"; Esc: give it up"
 			return
 		end
@@ -584,16 +614,17 @@ E.tools.profile = {
 		local x0, y0, x1, y1 = E.profile_extent(def.id)
 		local g = step(it)
 		-- ([FP_TRIMS] a trim's references: the face it is on, x 0, and the
-		-- edge it starts at, y 0; its grid every 5 mm)
+		-- edge it starts at, y 0; its grid every 5 mm or more, on the snap's
+		-- points)
 		if it.trim then
 			local ref = magic.Color(0.75, 0.75, 0.75)
 			local m = math.max(x1 - x0, y1 - y0)
 			debug:AddLine(world(it, def, 0, -m), world(it, def, 0, 2 * m), ref, false)
 			debug:AddLine(world(it, def, -m, 0), world(it, def, 2 * m, 0), ref, false)
-			g = math.max(5, g)
+			g = g * math.ceil(5 / g)
 		end
 		local fine = magic.Color(0.55, 0.6, 0.7, 0.5)
-		if (x1 - x0) / g + (y1 - y0) / g < 200 then
+		if snap.grid and (x1 - x0) / g + (y1 - y0) / g < 200 then
 			local gx0, gx1 = geom.snap(x0, g) - 2 * g, geom.snap(x1, g) + 2 * g
 			local gy0, gy1 = geom.snap(y0, g) - 2 * g, geom.snap(y1, g) + 2 * g
 			for x = gx0, gx1, g do
@@ -682,11 +713,15 @@ function M.outline_props(props)
 		snap.grid = not snap.grid
 		refresh_panels()
 	end)
+	-- (a trim's to 1000: its points are within 1000 of 0, 0; the field
+	-- then shows what is used, rounded or bounded)
 	panel.field(props, "Grid mm", step(it), function(t)
 		local v = tonumber(t)
-		if v and v >= 1 and v <= 10000 then
-			snap.mm[kind] = math.floor(v + 0.5)
+		if v then
+			snap.mm[kind] = math.max(1, math.min(it.trim and 1000 or 10000,
+					math.floor(v + 0.5)))
 		end
+		refresh_panels()
 	end)
 	panel.check(props, "Snap to angle", snap.angle, function()
 		snap.angle = not snap.angle
@@ -713,7 +748,8 @@ end
 
 -- For a check: "event fp_profile", the selected profile's outline (or the
 -- trim's whose outline is edited), the tool's state, the properties
--- panel's texts ("a|b|...", "-" hidden), the points drawn so far ("x y
+-- panel's texts ("a|b|...", "-" hidden), whether the palette is shown,
+-- the points drawn so far ("x y
 -- ..."), and each point's place
 -- on the screen (x,y window pixels) and the last drawn one's; "event
 -- fp_profile edit", the first profile selected and its outline edited
@@ -776,12 +812,14 @@ magic.SubscribeToEvent("command_seq:fp_profile", function(_, ev)
 		caps = caps + (n.enabled and 1 or 0)
 	end
 	log:info(string.format("fp_profile: %d def %d pts %s; w %d h %d d %d; tool %s; "
-			.. "%s; drawn %d; dpts %s; last %s; solids %d; caps drawn %d; panel %s; screen %s",
+			.. "%s; drawn %d; dpts %s; last %s; solids %d; caps drawn %d; palette %s; "
+			.. "panel %s; screen %s",
 			e.id, def.id, table.concat(def.lists.pts, " "), def.ints.w or 0,
 			def.ints.h or 0, def.ints.d or 0,
 			tostring(S.tool), S.alone and "alone" or "plan",
 			P.draw and #P.draw or 0, table.concat(dpts, " "), last, ii and #E.profile_solids(ii,
 			E.profile_points(def.id), def.ints.d, def.id) or 0, caps,
+			M.palette_win and M.palette_win.visible and "shown" or "hidden",
 			#texts > 0 and table.concat(texts, "|") or "-", table.concat(scr, " ")))
 end)
 end
