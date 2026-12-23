@@ -290,19 +290,10 @@ function E.trim_edit(id)
 end
 
 -- **Its palette**: the trims, the one put lit (a box first); New, and the
--- lit one's name, material and outline
+-- lit one's name, material and outline (its outline edited: the outline
+-- editor's panel, tool_profile.lua's M.outline_props)
 function E.trim_palette(win)
 	local w = win
-	local editing = S.alone and S.alone.trim
-	if editing then
-		panel.label(w, "Drag a point; click an edge: a point there;")
-		panel.label(w, (S.touch and "hold" or "right click") .. " a point: take it " ..
-				"away; click off it: a new outline, lengths typed + Enter")
-		panel.label(w, "Grey: the face it is on (x 0) and the edge it starts at")
-		panel.label(w, "(y 0: the floor, the ceiling or the opening)")
-		panel.button(w, "Done (Esc)", function() M.leave_alone() end)
-		return
-	end
 	panel.label(w, "Trims: what a click puts")
 	local cur = S.trim or 0
 	-- (a face's own 0 is as its room's: one face only puts that)

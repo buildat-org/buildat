@@ -4077,6 +4077,7 @@ local function build_props()
 	M.props_view = nil
 	props = panel.window(magic.HA_RIGHT, magic.VA_TOP, -8, S.panel_y or 50,
 			false, "props")
+	M.props_win = props
 	if panel.folded("props") then
 		props.visible = false
 		return
@@ -4099,6 +4100,11 @@ local function build_props()
 		props = M.props_view:CreateChild("UIElement")
 		props:SetLayout(magic.LM_VERTICAL, 4, magic.IntRect(0, 0, 0, 0))
 		M.props_list = props
+	end
+	-- [FP_OUTLINE_SNAP] An outline edited (a profile's or a trim's): the
+	-- outline editor's panel only (tool_profile.lua)
+	if S.tool == "profile" and S.alone then
+		return M.outline_props(props)
 	end
 	-- [FP_STRUCT_WALLS] Structure's: the selected walls' structure
 	if S.mode == "structure" and S.tool == "select" and E.struct_props(props, sel) then
@@ -4977,7 +4983,10 @@ local function build_props()
 				refresh_panels()
 			end)
 		end
-	else
+	elseif S.tool == "wall" or S.tool == "room" then
+		-- [FP_OUTLINE_SNAP] (the Wall and Room tools' only: as the chain's
+		-- last else it was every other tool's too, the outline editor's
+		-- and the Trim tool's)
 		panel.label(props, "New walls")
 		panel.field(props, "Thickness mm", S.thickness, function(t)
 			local v = num(t)
@@ -5017,6 +5026,10 @@ local function build_props()
 				"Viewing: Start editing is at the top right" or
 				"Viewing: Editing is in the toolbar's dropdown") or
 				"Viewing only: no edit privilege", magic.Color(1, 0.6, 0.4))
+	end
+	-- (a tool with nothing of its own to show: no panel)
+	if props:GetNumChildren() == 0 then
+		M.props_win.visible = false
 	end
 end
 
@@ -5367,8 +5380,9 @@ build_palette = function()
 		return E.elec_view_panel(palette_win)
 	end
 	-- [FP_MODE_DROPDOWN] Exterior keeps the palette (its materials are
-	-- the facade's)
-	if panel.folded("palette") then
+	-- the facade's). [FP_OUTLINE_SNAP] An outline edited: its own panel
+	-- only (the props')
+	if panel.folded("palette") or S.tool == "profile" and S.alone then
 		palette_win.visible = false
 		return
 	end
@@ -5377,7 +5391,7 @@ build_palette = function()
 		return E.struct_palette(palette_win)
 	end
 	-- [FP_TRIMS] The Trim tool's: the plan's trims (tool_trim.lua)
-	if S.tool == "trim" or (S.alone and S.alone.trim) then
+	if S.tool == "trim" then
 		return E.trim_palette(palette_win)
 	end
 	-- [FP_SETTINGS_TO_MODES] Exterior's Site (north, the daylight, the
