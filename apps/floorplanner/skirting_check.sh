@@ -50,6 +50,26 @@
 # beside the other half's 12): both halves end square there, none past
 # its edge + depth (a mitre of the two meets metres away), and the
 # Quantities listing has the two same-named trims on two lines by id.
+# [FP_TRIMS_ROOM_WALLS] Then a room east of the L (event fp_trim inner)
+# with its ceiling at 2400 under the plan's 2600, the rounded skirting
+# and "Cove moulding 40": its west edge two walls, a wall standing into it
+# from its north edge's node (a T), one standing free in it, one hung 600
+# from the plan's ceiling: each face's pieces and length (the edges' faces
+# mitred with the T's and with the two west walls; a free end's face
+# round its end, 100 + 2 depths more; the hung wall's moulding only), the
+# Quantities' metres of every trim its faces' and casings', and the Trim
+# tool's click low on the free wall sets the room's skirting. Shot for
+# looking at: the free wall's wrapped end (free_end.png), the hung wall's
+# moulding under the room's ceiling (hung.png). Then a hall east of it
+# (event fp_trim nest) with an entry in it along its south wall with the
+# moulding only: the hall's skirting stays on that wall (1450 long), the
+# entry takes its moulding; a 100 and a 150 wall joined a mm off
+# straight: no piece past its wall + 2 depths (their faces cross metres
+# away); a full-height wall into a 1000 high one at 45 degrees: its
+# moulding's ends at its outline's mitre points, wrapped along them
+# (mitre_end.png for looking at); a wall ending on the north wall's face
+# with no node: square there; the Trim tool's click high on the short
+# wall sets the hall's moulding and says that wall has none.
 #   apps/floorplanner/skirting_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -174,6 +194,21 @@ C
 	printf 'event fp_trim split WALL3 Stepped_moulding_45\nwait_log 5000 fp_trim: split\nsync 5000\nframes 3\n'
 	printf 'event fp_trim dump\nevent fp_qty dump\n'
 	printf 'event fp_trim edit Stepped_moulding_45\nframes 10\nscreenshot %s\nkeypress escape\nframes 3\n' "$t/edit.png"
+	# [FP_TRIMS_ROOM_WALLS] the room with walls inside it
+	printf 'event fp_trim inner\nwait_log 5000 fp_trim: inner\nsync 5000\nframes 3\n'
+	printf 'event fp_trim dump\nevent fp_qty dump\n'
+	shot "10600 450 200 315 26" free_end.png
+	shot "12950 1800 1150 308 -35" hung.png
+	echo "event fp_trim pick Quarter_round_21"
+	click "9100 900 1500 90 35.2" "9950 300 1500"
+	echo "event fp_trim dump"
+	# (a hall east of it with an entry in it and walls standing in it; the
+	# click high on the short wall)
+	printf 'event fp_trim nest\nwait_log 5000 fp_trim: nest\nsync 5000\nframes 3\n'
+	echo "event fp_trim dump"
+	shot "17500 2000 2500 315 -28" mitre_end.png
+	click "17035 800 3672 135 0" "17318 800 3389"
+	echo "wait_log 5000 no moulding on it"
 	echo quit
 } > "$t/cmds.in"
 # The walls' ids are the fixture's: the drive is fed as the log names them
@@ -302,7 +337,7 @@ rounded, stepped = trims["Skirting 12 x 58, rounded"], trims["Stepped moulding 4
 casing, qr = trims["Casing 12 x 42"], trims["Quarter round 21"]
 assert len(trims) == 5, trims
 tdumps = log.split("command: event fp_trim dump")[1:]
-assert len(tdumps) == 3, len(tdumps)
+assert len(tdumps) == 6, len(tdumps)
 def tfaces(d):
     d = d.split("fp_trim: end")[0]
     faces = {(r[1], int(r[2]), r[3]): (int(r[0]), int(r[4]), int(r[5]), int(r[6]))
@@ -327,7 +362,7 @@ door = set(c[0] for c in cas if c[2] == "5268")
 print("ok: the casings mitred: the door's on both faces 5268 mm a face; the "
       "window's on four sides inside, three outside")
 qdumps = log.split("command: event fp_qty dump")[1:]
-assert len(qdumps) == 2, len(qdumps)
+assert len(qdumps) == 3, len(qdumps)
 qline = r"fp_qty: line (Trim: [^|]*?) \| plates \| ([\d.]+) m \|"
 q = dict(re.findall(qline, qdumps[0]))
 want_r = sum(v[3] for k, v in faces.items() if k[0] == "skirt") / 1000
@@ -343,14 +378,14 @@ for k, v in faces2.items():
 assert all(int(c[1]) == (qr if c[0] in door else casing) for c in cas2), cas2
 fl = re.findall(r"fp trim: (room \d+ skirt_trim \d+|wall \d+ skirt_trim_left \d+|"
         r"definition \d+ trim_prof \d+)", log)
-assert [f.split()[0] for f in fl] == ["room", "wall", "definition"] and \
+assert [f.split()[0] for f in fl] == ["room", "wall", "definition", "room"] and \
         all(f.endswith(" %d" % qr) for f in fl), fl
 assert int(fl[1].split()[1]) in lwalls, (fl, lwalls)
 print("ok: the Trim tool: a click the L's skirting, an Alt+click a face's own, a "
       "click on the casing the door's")
 assert re.search(r"fp_trim: pts A trim's outline is at most 1000 mm", log), "1001 mm"
 print("ok: a 1001 mm outline refused")
-h = rgb("head.png", re.findall(r"fp_image px: ([^\n]*)", log)[-1])
+h = rgb("head.png", re.findall(r"fp_image px: ([^\n]*)", log)[6])
 # (facing down, shaded darker: red by its hue)
 assert all(c[0] > 60 and c[0] > 2 * max(c[1], c[2]) for c in h), \
         ("the door head's underside in its trim's red", h)
@@ -366,5 +401,81 @@ q2 = re.findall(qline, qdumps[1])
 sm = sorted(n for n, _ in q2 if n.startswith("Trim: Stepped moulding 45"))
 assert sm == sorted("Trim: Stepped moulding 45 (#%d)" % i for i in (stepped, dup)), q2
 print("ok: two trims of one name, two lines by id")
+# [FP_TRIMS_ROOM_WALLS]
+m = re.search(r"fp_trim: inner  room (\d+) walls ([\d ]+)\n", log)
+assert m, "the inner room"
+room, iw = m.group(1), m.group(2).split()
+cove = trims["Cove moulding 40"]
+faces4, cas4 = tfaces(tdumps[3])
+mine = {(k[0], iw.index(str(k[1])), k[2]): v[1:] for k, v in faces4.items() if v[0] == int(room)}
+S, E, NE, NW, W1, W2, A, B, C = range(9)
+want = {}
+for kind, t, d in (("skirt", rounded, 12), ("mould", cove, 40)):
+    for w, l in ((S, 3900), (E, 3900), (NE, 1400), (NW, 2400), (W1, 1950), (W2, 1950)):
+        want[(kind, w, "left")] = (t, 1, l)
+    # (a free end round its end face, the face ending there's: 100 wide
+    # and a depth out each side; the T's other face from its free end)
+    for w, s in ((A, "left"), (A, "right"), (B, "left"), (B, "right"), (C, "left")):
+        want[(kind, w, s)] = (t, 2, {A: 1400 + 2 * d, B: 1500 + 2 * d, C: 950 + d}[w] +
+                100 + 2 * d)
+    want[(kind, C, "right")] = (t, 1, 950 + d)
+for s in ("left", "right"):
+    del want[("skirt", B, s)]
+assert mine == want, ("the inner room's faces", sorted(mine.items()), sorted(want.items()))
+print("ok: the inner room: skirting and moulding on the walls inside it, the hung wall's "
+      "moulding only, free ends wrapped round, the T's and the two-wall edge's faces "
+      "mitred at their nodes")
+# Quantities: every trim's metres the faces' and casings' with it
+q = dict(re.findall(qline, qdumps[2]))
+for name, mt in q.items():
+    tid = int(re.search(r"\(#(\d+)\)$", name).group(1)) if "(#" in name else trims[name[6:]]
+    mm = sum(v[3] for v in faces4.values() if v[1] == tid) + \
+            sum(int(c[2]) for c in cas4 if int(c[1]) == tid)
+    assert abs(float(mt) - mm / 1000) <= 0.051, ("quantities", name, mt, mm)
+assert abs(float(q["Trim: Cove moulding 40"]) - sum(v[2] for k, v in want.items()
+        if k[0] == "mould") / 1000) <= 0.051, q
+print("ok: Quantities with the inner room's metres")
+assert fl[3].split()[1] == room, (fl, room)
+assert "No room on that face" not in log, "No room on that face"
+faces5, _ = tfaces(tdumps[4])
+assert faces5[("skirt", int(iw[A]), "left")][1] == qr, faces5
+print("ok: the Trim tool's click on a wall standing in the room sets the room's skirting")
+# The hall: (kind, wall, side) -> (room, pieces, len, [from x z, to x z])
+m = re.search(r"fp_trim: nest  rooms (\d+) (\d+) walls ([\d ]+)\n", log)
+assert m, "the hall"
+hall, entry = int(m.group(1)), int(m.group(2))
+s1, s2, ew, nw, ww, p1, p2, q1, q2, t1 = (int(v) for v in m.group(3).split())
+nf = {(r[1], int(r[2]), r[3]): (int(r[0]), int(r[4]), int(r[5]), [int(v) for v in r[6:]])
+        for r in re.findall(r"fp_trim: face (\d+) (\w+) (\d+) (\w+) trim \d+ pieces (\d+) "
+        r"len (\d+) from (-?\d+) (-?\d+) to (-?\d+) (-?\d+)", tdumps[5].split("fp_trim: end")[0])}
+v = nf[("skirt", s1, "left")]
+assert v[0] == hall and abs(v[2] - 1450) <= 1, ("the hall's skirting by the entry", v)
+assert nf[("mould", s1, "left")][0] == entry, nf[("mould", s1, "left")]
+assert not [k for k, v in nf.items() if v[0] == entry and k[0] == "skirt"], nf
+print("ok: an entry with no skirting in a hall leaves the hall's on its wall, takes "
+      "that wall's moulding")
+for w, th in ((p1, 100), (p2, 150)):
+    for kind, d in (("skirt", 12), ("mould", 40)):
+        for side in ("left", "right"):
+            v = nf[(kind, w, side)]
+            # (a wrapped end's piece the wall's thickness and two depths)
+            assert v[0] == hall and v[2] <= 1000 + 2 * d + (v[1] - 1) * (th + 2 * d) + 2, \
+                    ("a near-collinear join", kind, w, side, v)
+print("ok: a 100 and a 150 wall joined a mm off straight: no piece past its wall + 2 depths")
+lt, rf = nf[("mould", q1, "left")][3][2:], nf[("mould", q1, "right")][3][:2]
+assert abs(lt[0] - 16979.3) <= 1.5 and abs(lt[1] - 3050) <= 1.5, ("the inner mitre", lt)
+assert abs(rf[0] - 17020.7) <= 1.5 and abs(rf[1] - 2950) <= 1.5, ("the outer mitre", rf)
+assert not [k for k in nf if k[1] == q2 and k[0] == "mould"] and \
+        ("skirt", q2, "left") in nf and ("skirt", q2, "right") in nf, nf
+print("ok: a full-height wall into a short one at 45 degrees: its moulding ends at its "
+      "outline's mitre, wrapped along it")
+for kind in ("skirt", "mould"):
+    assert nf[(kind, t1, "left")][1] == 1 and nf[(kind, t1, "right")][1] == 2, \
+            ("an end on a wall's face", kind, nf[(kind, t1, "left")], nf[(kind, t1, "right")])
+print("ok: a wall ending on another's face with no node: square there, not wrapped")
+assert "This wall does not reach the room's ceiling: no moulding on it" in log
+assert re.search(r"fp trim: room %d mould_trim %d" % (hall, qr), log), "the short wall's click"
+print("ok: the Trim tool's click high on a short wall sets the room's moulding and says it "
+      "has none")
 PY
 echo "PASS: skirting and mouldings by room, per face overrides, none in old plans or the plan view; trims swept and mitred, casings, the Trim tool"
