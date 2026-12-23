@@ -3476,12 +3476,18 @@ end
 -- x 6). Out of it by the toggle, Escape, another tool or another selection,
 -- the view, the camera and the light back as they were.
 M.ALONE_TURN = 360
+-- ([FP_TRIMS] a trim's outline edited: its made up place, E.trim_it)
+function M.alone_it()
+	local a = S.alone
+	return a and (a.trim and E.doc.ents[a.id] and E.trim_it(a.id) or
+			not a.trim and E.inst_data[a.id]) or nil
+end
 function M.alone_extent()
-	local it = S.alone and E.inst_data[S.alone.id]
-	return it and math.max(it.ex, it.ey, it.ez, 300) or 1000
+	local it = M.alone_it()
+	return it and math.max(it.ex, it.ey, it.ez, it.trim and 60 or 300) or 1000
 end
 function M.alone_center()
-	local it = E.inst_data[S.alone.id]
+	local it = M.alone_it()
 	return it and {x = W(it.x), y = W(it.y), z = W(it.z)} or S.pos
 end
 function M.alone_clamp(dist)
@@ -3495,13 +3501,14 @@ function M.alone_camera()
 	local d = S.alone.dist
 	S.pos = {x = c.x - fx * d, y = c.y - fy * d, z = c.z - fz * d}
 end
-function M.enter_alone(id)
-	if S.alone or not E.inst_data[id] then
+function M.enter_alone(id, trim)
+	if S.alone or not (trim or E.inst_data[id]) then
 		return
 	end
-	-- (tool: the voxel tool's, or a profile's outline's, [FP_PROFILE])
-	S.alone = {id = id, tool = S.tool, prev = {view = S.view, yaw = S.yaw, pitch = S.pitch,
-			pos = {x = S.pos.x, y = S.pos.y, z = S.pos.z}}}
+	-- (tool: the voxel tool's, or a profile's outline's, [FP_PROFILE]; trim:
+	-- id a trim's, [FP_TRIMS])
+	S.alone = {id = id, tool = S.tool, trim = trim, prev = {view = S.view, yaw = S.yaw,
+			pitch = S.pitch, pos = {x = S.pos.x, y = S.pos.y, z = S.pos.z}}}
 	if S.view ~= "3d" then
 		set_view("3d")
 	end
@@ -3526,9 +3533,10 @@ function M.leave_alone()
 	S.pos, S.yaw, S.pitch = a.prev.pos, a.prev.yaw, a.prev.pitch
 	S.daylight_key = nil
 	S.dirty = true
-	-- [FP_PROFILE] The outline's tool is only on its own
+	-- [FP_PROFILE] The outline's tool is only on its own ([FP_TRIMS] a
+	-- trim's back to the Trim tool)
 	if S.tool == "profile" then
-		E.set_tool("select")
+		E.set_tool(a.trim and "trim" or "select")
 	end
 	refresh_panels()
 	log:info("voxel alone: left")
@@ -3731,13 +3739,14 @@ end
 -- floor menu; Electrical's own from E.elec_toolbar); the built-in tools'
 -- labels
 local MODE_TOOLS = {
-	floor = {"layouts", "node", "wall", "room", "box", "voxel", "paint", "hosted"},
+	floor = {"layouts", "node", "wall", "room", "box", "voxel", "paint", "trim", "hosted"},
 	electrical = {"layouts", "wall", "room"},
 	exterior = {"box", "voxel", "paint", "facade", "roof", "ground"},
 	structure = {"layouts"},
 	label = {select = "Select", node = "Nodes", wall = "Wall", room = "Room",
 		box = "Object", hosted = "Wall items", voxel = "Voxels",
-		paint = "Material", facade = "Facade", roof = "Roof", ground = "Ground"},
+		paint = "Material", trim = "Trim", facade = "Facade", roof = "Roof",
+		ground = "Ground"},
 }
 
 local function build_toolbar()
@@ -5353,6 +5362,10 @@ build_palette = function()
 	-- [FP_STRUCT_WALLS] Structure's: its wall types
 	if S.mode == "structure" then
 		return E.struct_palette(palette_win)
+	end
+	-- [FP_TRIMS] The Trim tool's: the plan's trims (tool_trim.lua)
+	if S.tool == "trim" or (S.alone and S.alone.trim) then
+		return E.trim_palette(palette_win)
 	end
 	-- [FP_SETTINGS_TO_MODES] Exterior's Site (north, the daylight, the
 	-- sky), opened over the palette
@@ -10008,8 +10021,8 @@ function M.update(dt)
 		S.walk.yaw, S.walk.pitch = S.yaw, S.pitch
 	end
 	-- [FP_VOXEL_ALONE] Out of it when the tool or the selection changes
-	if S.alone and (S.tool ~= S.alone.tool or S.primary ~= S.alone.id or
-			not E.inst_data[S.alone.id]) then
+	if S.alone and (S.tool ~= S.alone.tool or not M.alone_it() or
+			not S.alone.trim and S.primary ~= S.alone.id) then
 		M.leave_alone()
 	end
 	if S.alone and S.alone.dist then

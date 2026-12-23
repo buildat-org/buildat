@@ -8,10 +8,14 @@
 -- ceiling for a moulding, the opening for a casing) swept along a room's
 -- skirting and moulding (rebuild.lua) and round an opening (its casings,
 -- build_hosted), mitred where today's boxes mitre and a casing's corners
--- at 45. Here: the outline and its sweep and the panels' trim choices.
+-- at 45. Here: the outline and its sweep, the panels' trim choices, the
+-- Trim tool (its palette the plan's trims; a click on a wall face the
+-- room's skirting or moulding, the face's lower or upper half, Alt+click
+-- that face's own; on a casing its definition's) and the outline edited
+-- in tool_profile.lua's alone view.
 return function(E)
-local geom, magic, W = E.geom, E.magic, E.W
-local panel, send, log = E.panel, E.send, E.log
+local S, M, geom, magic, W = E.S, E.M, E.geom, E.magic, E.W
+local panel, send, refresh_panels, log = E.panel, E.send, E.refresh_panels, E.log
 local KIND = E.KIND
 
 -- The ints that name a trim, for copying ([FP_TRIMS]): a room's, a wall
@@ -140,34 +144,212 @@ function E.trim_choice(props, label, cur, first, on_set)
 	panel.dropdown(props, label, choices, cur, on_set)
 end
 
--- For a check: "event fp_trim pts <name> x y ...", that trim's outline
--- set; "lroom", an L-shaped room east of the others, x 5000-8000, z 0-3000
--- less its x < 6500, z > 1500 quarter (its outer corner at 6500, 1500),
--- 100 mm walls round it a->b counter-clockwise from 5000, 0, its skirting
--- and moulding in "Skirt red" when there is one, a 1200 x 1200 window at
--- sill 900 in its east wall's middle; "room <kind> <name|0>", every room's
--- skirting or moulding; "def <door|window> <in|out> <name|0>", every
--- door's or window's definition's trim (in its colour "Skirt blue" when
--- there is one); "dump": each face's skirting or moulding "fp_trim: face
--- <room> <kind> <wall> <side> trim <id> pieces <n> len <mm>", each trim
--- "fp_trim: trim <id> <name>", each casing "fp_trim: casing <inst> <trim>
--- len <mm>", then "fp_trim: end"
+--
+-- The Trim tool
+--
+-- S.trim: the trim it puts (0 a box); S.trim_face: a click is a face's
+-- own, as Alt+click (on a touchscreen, which has no Alt)
+local function trims()
+	local list = {}
+	for _, e in ipairs(E.doc.of_type("definition")) do
+		if e.ints.kind == KIND.trim then
+			list[#list + 1] = e
+		end
+	end
+	return list
+end
+
+local function name_of(e)
+	return e.strs.name ~= "" and e.strs.name or "Trim " .. e.id
+end
+
+-- The room whose face of wall id is side ("left", "right"), as its
+-- skirting goes by (rebuild.lua: an edge between two of its corners)
+local function room_of_face(id, side)
+	for rid, r in pairs(E.room_data) do
+		local n = #r.ids
+		for i = 1, n do
+			local wid, forward = E.wall_between(r.ids[i], r.ids[i % n + 1])
+			if wid == id and (forward and "left" or "right") == side then
+				return rid
+			end
+		end
+	end
+end
+
+local function set(id, ints, what)
+	log:info("fp trim: " .. what)
+	send({{op = "set", ent = {id = id, ints = ints}}})
+end
+
+E.tools.trim = {
+	label = "Trim",
+	press = function()
+		local s = E.pick_surface()
+		if not (s and E.doc.can("edit")) then
+			return
+		end
+		local tid = S.trim or 0
+		if s.kind == "instance" and (s.side == "mat_trim" or s.side == "mat_trim_back") then
+			-- A casing: its definition's, a window's outer one by its face
+			local def = E.doc.ents[s.id].ints.def
+			local f = s.side == "mat_trim_back" and E.doc.ents[def].ints.kind ==
+					KIND.window and "trim_out_prof" or "trim_prof"
+			set(def, {[f] = tid}, "definition " .. def .. " " .. f .. " " .. tid)
+		elseif s.kind == "wall" and (s.side == "left" or s.side == "right") then
+			-- The face's lower half its skirting, the upper its moulding
+			-- (the plan view's always the skirting)
+			local w = E.doc.ents[s.id].ints
+			local kind = "skirt"
+			if S.view ~= "2d" and s.t then
+				local o, d = E.cursor_ray()
+				local y0, y1 = E.wall_span(w)
+				kind = (o.y + d.y * s.t) * 1000 > (y0 + y1) / 2 and
+						"mould" or "skirt"
+			end
+			local alt = S.trim_face or magic.input:GetKeyDown(magic.KEY_LALT) or
+					magic.input:GetKeyDown(magic.KEY_RALT)
+			local rid = room_of_face(s.id, s.side)
+			if alt then
+				set(s.id, {[kind .. "_trim_" .. s.side] = tid, [kind .. "_none_" .. s.side] = 0},
+						"wall " .. s.id .. " " .. kind .. "_trim_" .. s.side .. " " .. tid)
+			elseif rid then
+				set(rid, {[kind .. "_trim"] = tid}, "room " .. rid .. " " .. kind ..
+						"_trim " .. tid)
+			else
+				E.doc.notice("No room on that face: Alt+click gives the face its own")
+			end
+		end
+	end,
+	guide = function(g)
+		g.left = "a wall face: its room's skirting (lower half) or moulding " ..
+				"(upper); a door's or window's trim: its definition's"
+		g.note = (S.touch and "" or "Alt+click: that face only; ") ..
+				"the palette: the trim put"
+	end,
+}
+
+-- A new trim: a rectangle 15 x 60, its name the next free number's
+local function new_trim()
+	local ph = E.doc.placeholder()
+	send({{op = "create", ent = {id = ph, type = "definition",
+			ints = {kind = KIND.trim}, strs = {name = "Trim " .. (#trims() + 1)},
+			lists = {pts = {0, 0, 15, 0, 15, 60, 0, 60}}}}}, function(err)
+		if err == "" then
+			S.trim = S.real[ph]
+			log:info("fp trim: new " .. S.trim)
+			refresh_panels()
+		end
+	end)
+end
+
+-- **Its outline edited** in the alone view ([FP_VOXEL_ALONE]) with
+-- tool_profile.lua's Outline tool: no instance, so its place is made up
+-- here (S.alone.trim; E.trim_it), the face (x 0) and the edge (y 0)
+-- drawn as references
+function E.trim_it(id)
+	local x0, y0, x1, y1 = E.profile_extent(id)
+	local lift = 1000
+	return {ox = 0, oy = lift, oz = 0, x = (x0 + x1) / 2, y = lift + (y0 + y1) / 2,
+		z = 0, ex = math.max(x1 - x0, 60), ey = math.max(y1 - y0, 60), ez = 0,
+		trim = true}
+end
+
+function E.trim_edit(id)
+	if M.leave_alone and S.alone then
+		M.leave_alone()
+	end
+	S.trim = id
+	S.sel, S.sel_face, S.primary = {}, {}, nil
+	E.set_tool("profile")
+	M.enter_alone(id, true)
+	if S.alone then
+		S.yaw, S.pitch = 0, 0
+	end
+	refresh_panels()
+end
+
+-- **Its palette**: the trims, the one put lit (a box first); New, and the
+-- lit one's name, material and outline
+function E.trim_palette(win)
+	local w = win
+	local editing = S.alone and S.alone.trim
+	if editing then
+		panel.label(w, "Drag a point; click an edge: a point there;")
+		panel.label(w, (S.touch and "hold" or "right click") .. " a point: take it " ..
+				"away; click off it: a new outline, lengths typed + Enter")
+		panel.label(w, "Grey: the face it is on (x 0) and the edge it starts at")
+		panel.label(w, "(y 0: the floor, the ceiling or the opening)")
+		panel.button(w, "Done (Esc)", function() M.leave_alone() end)
+		return
+	end
+	panel.label(w, "Trims: what a click puts")
+	local cur = S.trim or 0
+	panel.keep(function() return panel.button(w, "Plain box (the room's H x D)",
+			function()
+		S.trim = 0
+		refresh_panels()
+	end, cur == 0) end)
+	for _, e in ipairs(trims()) do
+		local tw, th = E.trim_extent(E.profile_points(e.id))
+		panel.keep(function() return panel.button(w, name_of(e) .. "  " .. th .. " x " ..
+				tw .. " mm", function()
+			S.trim = e.id
+			refresh_panels()
+		end, cur == e.id) end)
+	end
+	if S.touch then
+		panel.check(w, "One face only (as Alt+click)", S.trim_face == true, function()
+			S.trim_face = not S.trim_face
+			refresh_panels()
+		end)
+	end
+	local r = panel.row(w)
+	panel.button(r, "New", new_trim)
+	local e = E.doc.ents[cur]
+	if not (e and e.type == "definition" and e.ints.kind == KIND.trim) then
+		return
+	end
+	panel.button(r, "Edit outline", function() E.trim_edit(e.id) end)
+	panel.button(r, "Delete", function()
+		send({{op = "delete", ent = {id = e.id}}}, function(err)
+			if err == "" then
+				S.trim = 0
+				refresh_panels()
+			end
+		end)
+	end)
+	panel.field(w, "Name", e.strs.name, function(t)
+		send({{op = "set", ent = {id = e.id, strs = {name = t}}}})
+	end, 120, true)
+	local mats = {{"its room's or opening's", 0}}
+	for _, p in ipairs(E.doc.of_type("palette")) do
+		mats[#mats + 1] = {p.strs.name, p.id}
+	end
+	panel.dropdown(w, "Material", mats, e.ints.mat, function(v)
+		send({{op = "set", ent = {id = e.id, ints = {mat = v}}}})
+	end)
+	panel.label(w, string.format("Outline %d x %d mm (wide x deep), %d points",
+			e.ints.h, e.ints.w, math.floor(#e.lists.pts / 2)))
+end
+
+-- For a check: "event fp_trim pick <name|0>", the Trim tool and that trim
+-- put; "edit <name>", its outline edited; "pts <name> x y ...", that
+-- trim's outline set; "lroom", an L-shaped room east of the others, x
+-- 5000-8000, z 0-3000 less its x < 6500, z > 1500 quarter (its outer
+-- corner at 6500, 1500), 100 mm walls round it a->b counter-clockwise from
+-- 5000, 0, its skirting and moulding in "Skirt red" when there is one, a
+-- 1200 x 1200 window at sill 900 in its east wall's middle; "room <kind>
+-- <name|0>", every room's skirting or moulding; "def <door|window>
+-- <in|out> <name|0>", every door's or window's definition's trim (in its
+-- colour "Skirt blue" when there is one); "dump": each face's skirting or
+-- moulding "fp_trim: face <room> <kind> <wall> <side> trim <id> pieces <n>
+-- len <mm>", each trim "fp_trim: trim <id> <name>", each casing "fp_trim:
+-- casing <inst> <trim> len <mm>", then "fp_trim: end"
 magic.SubscribeToEvent("command_seq:fp_trim", function(_, ev)
 	local a = {}
 	for s in ev:GetString("Param"):gmatch("%S+") do
 		a[#a + 1] = s
-	end
-	local function trims()
-		local list = {}
-		for _, e in ipairs(E.doc.of_type("definition")) do
-			if e.ints.kind == KIND.trim then
-				list[#list + 1] = e
-			end
-		end
-		return list
-	end
-	local function name_of(e)
-		return e.strs.name ~= "" and e.strs.name or "Trim " .. e.id
 	end
 	local function by_name(s)
 		for _, e in ipairs(trims()) do
@@ -185,7 +367,14 @@ magic.SubscribeToEvent("command_seq:fp_trim", function(_, ev)
 		end
 		return 0
 	end
-	if a[1] == "pts" then
+	if a[1] == "pick" then
+		E.set_tool("trim")
+		S.trim = by_name(a[2])
+		refresh_panels()
+		log:info("fp_trim: picked " .. S.trim)
+	elseif a[1] == "edit" then
+		E.trim_edit(by_name(a[2]))
+	elseif a[1] == "pts" then
 		local l = {}
 		for k = 3, #a do
 			l[#l + 1] = tonumber(a[k])
