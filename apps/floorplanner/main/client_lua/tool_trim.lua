@@ -182,8 +182,9 @@ local function name_of(e)
 	return e.strs.name ~= "" and e.strs.name or "Trim " .. e.id
 end
 
--- The room whose face of wall id is side ("left", "right"), as its
--- skirting goes by (rebuild.lua's M.face_rooms)
+-- The room whose face of wall id is side ("left", "right"): the smallest
+-- it faces into, the one under the pointer (rebuild.lua's M.face_rooms;
+-- a bigger one's trim runs on where the smallest has none of the kind)
 local function room_of_face(id, side)
 	local fr = M.face_rooms()[id .. side]
 	return fr and fr.room
@@ -226,6 +227,17 @@ E.tools.trim = {
 				set(s.id, {[kind .. "_trim_" .. s.side] = tid, [kind .. "_none_" .. s.side] = 0},
 						"wall " .. s.id .. " " .. kind .. "_trim_" .. s.side .. " " .. tid)
 			elseif rid then
+				-- (the room's other faces take it; this one has none where its
+				-- wall does not reach the floor or the room's ceiling)
+				local y0, y1 = E.wall_span(w)
+				local c0 = E.room_ceiling(E.doc.ents[rid])
+				if kind == "skirt" and y0 > 0 or
+						kind == "mould" and not (y0 < c0 and c0 <= y1) then
+					E.doc.notice(kind == "skirt" and
+							"This wall does not reach the floor: no skirting on it" or
+							"This wall does not reach the room's ceiling: no moulding on it",
+							nil, true)
+				end
 				set(rid, {[kind .. "_trim"] = tid}, "room " .. rid .. " " .. kind ..
 						"_trim " .. tid)
 			else

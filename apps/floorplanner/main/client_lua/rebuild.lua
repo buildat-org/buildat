@@ -2197,25 +2197,33 @@ function M.curtain_mesh(g, c, col, tint)
 	end
 end
 
--- [FP_TRIMS_ROOM_WALLS] **Each wall face's room**, the layout's last
--- built (the current one's): wall id .. side -> {wall, side, room, edge}.
--- The smallest room with it on its outline (edge: the room's corner whose
--- edge to the next is the wall, as its net floor has it), else the
--- smallest room the face's middle, 10 mm out from it, is in (room_at)
-function M.face_rooms()
-	local between, out = {}, {}
+-- [FP_TRIMS_ROOM_WALLS] **Each wall face's room** for kind ("skirt",
+-- "mould"; nil: the smallest, the one under the pointer), the layout's
+-- last built (the current one's): wall id .. side -> {wall, side, room,
+-- edge}. Its rooms: those with it on their outline (edge: the room's
+-- corner whose edge to the next is the wall, as its net floor has it) and
+-- those its middle, 10 mm out from it, is in (as room_at); the smallest
+-- that has kind (a height, a trim, or the face's own trim), else the
+-- smallest: a small room in a big one with no skirting of its own leaves
+-- the big one's on its walls
+function M.face_rooms(kind)
+	local between, cand, out = {}, {}, {}
 	for id, w in pairs(E.wall_data) do
 		between[w.a_node .. ":" .. w.b_node] = between[w.a_node .. ":" .. w.b_node] or
 				{id, "left"}
 		between[w.b_node .. ":" .. w.a_node] = between[w.b_node .. ":" .. w.a_node] or
 				{id, "right"}
 	end
+	local function add(wid, side, rid, edge)
+		local c = cand[wid .. side] or {wall = wid, side = side, rooms = {}}
+		cand[wid .. side] = c
+		c.rooms[rid] = c.rooms[rid] or edge or false
+	end
 	for rid, r in pairs(E.room_data) do
 		for i = 1, #r.ids do
 			local b = between[r.ids[i] .. ":" .. r.ids[i % #r.ids + 1]]
-			local had = b and out[b[1] .. b[2]]
-			if b and not (had and E.room_data[had.room].gross <= r.gross) then
-				out[b[1] .. b[2]] = {wall = b[1], side = b[2], room = rid, edge = i}
+			if b then
+				add(b[1], b[2], rid, i)
 			end
 		end
 	end
@@ -2223,11 +2231,24 @@ function M.face_rooms()
 		local f = wall_frame(id)
 		for side, o in pairs(f and {left = f.lo + 10, right = -f.ro - 10} or {}) do
 			local x, z = f.ax + f.ux * f.len / 2 + f.nx * o, f.az + f.uz * f.len / 2 + f.nz * o
-			local rid = not out[id .. side] and room_at(x, z)
-			if rid then
-				out[id .. side] = {wall = id, side = side, room = rid}
+			for rid, r in pairs(E.room_data) do
+				if geom.point_in_polygon(x, z, r.pts) then
+					add(id, side, rid)
+				end
 			end
 		end
+	end
+	for k, c in pairs(cand) do
+		local best, bh, ba
+		for rid in pairs(c.rooms) do
+			local e, a = E.doc.ents[rid].ints, E.room_data[rid].gross
+			local h = kind and (e[kind .. "_h"] > 0 or e[kind .. "_trim"] ~= 0 or
+					E.doc.ents[c.wall].ints[kind .. "_trim_" .. c.side] ~= 0) or false
+			if not best or h and not bh or h == bh and (a < ba or a == ba and rid < best) then
+				best, bh, ba = rid, h, a
+			end
+		end
+		out[k] = {wall = c.wall, side = c.side, room = best, edge = c.rooms[best] or nil}
 	end
 	return out
 end
@@ -2720,7 +2741,8 @@ local function build_layout(seen_voxels, wells)
 	-- cross-section a trim's outline swept along it, the face's own or the
 	-- room's, else a box H x D (a 4-point outline).
 	-- E.skirting: room -> {kind, wall, side, pieces, len, area, h, mat,
-	-- trim} a face (every floor's: rebuild() empties it). A room with its
+	-- trim, from, to} a face (every floor's: rebuild() empties it; from, to:
+	-- its run's ends at the face, {x, z}). A room with its
 	-- ceiling above its walls' tops (a ceiling over the plan's) has no
 	-- moulding: none of its walls reach it.
 	-- [FP_TRIMS_ROOM_WALLS] A room's faces are every wall face facing into
@@ -2731,12 +2753,16 @@ local function build_layout(seen_voxels, wells)
 	-- next one round the room at its node (the next wall clockwise there
 	-- that reaches the height): an edge's next edge as before, a wall
 	-- standing into the room at a T; at a wall's free end (its own the next)
-	-- the trim goes round its end face when both its faces have one. An
-	-- outline edge's face ends at the inset outline's corner with no face
-	-- next to it, another at its wall outline's.
+	-- the trim goes round its end face, along its wall outline's end (a
+	-- mitre with a lower wall there), when both its faces have one and the
+	-- end is not in another wall. An outline edge's face ends at the inset
+	-- outline's corner with no face next to it, another at its wall
+	-- outline's.
 	-- simplified: a face's room by its middle (a wall along two rooms gets
-	-- one's); a free end's face its first face's trim. A cut at an opening
-	-- within a mitre goes by the outline's points (a corner of it off by a mm)
+	-- one's); a free end's face its first face's trim; an end of two lines
+	-- (lower walls on both sides at a node of three) wrapped straight
+	-- between its corners. A cut at an opening within a mitre goes by the
+	-- outline's points (a corner of it off by a mm)
 	local gaps = {}
 	for id, it in pairs(E.inst_data) do
 		if it.hosted then
@@ -2771,21 +2797,23 @@ local function build_layout(seen_voxels, wells)
 		local e = E.doc.ents[id].ints
 		any = any or e.skirt_h > 0 or e.mould_h > 0 or e.skirt_trim ~= 0 or e.mould_trim ~= 0
 	end
-	-- Each room's faces, its outline's in its edges' order first; each
-	-- node's walls' ends by the angle they leave at, each with its face
-	-- that starts there (the room on its left)
-	local room_faces, ends = {}, {}
-	for _, fr in pairs(any and M.face_rooms() or {}) do
-		room_faces[fr.room] = room_faces[fr.room] or {}
-		table.insert(room_faces[fr.room], fr)
-	end
-	for _, l in pairs(room_faces) do
-		table.sort(l, function(p, q)
-			if (p.edge or math.huge) ~= (q.edge or math.huge) then
-				return (p.edge or math.huge) < (q.edge or math.huge)
-			end
-			return p.wall < q.wall or p.wall == q.wall and p.side < q.side
-		end)
+	-- Each kind's room's faces, its outline's in its edges' order first;
+	-- each node's walls' ends by the angle they leave at, each with its
+	-- face that starts there (the room on its left)
+	local room_faces, ends = {skirt = {}, mould = {}}, {}
+	for kind, rf in pairs(any and room_faces or {}) do
+		for _, fr in pairs(M.face_rooms(kind)) do
+			rf[fr.room] = rf[fr.room] or {}
+			table.insert(rf[fr.room], fr)
+		end
+		for _, l in pairs(rf) do
+			table.sort(l, function(p, q)
+				if (p.edge or math.huge) ~= (q.edge or math.huge) then
+					return (p.edge or math.huge) < (q.edge or math.huge)
+				end
+				return p.wall < q.wall or p.wall == q.wall and p.side < q.side
+			end)
+		end
 	end
 	for id, wd in pairs(any and E.wall_data or {}) do
 		local f = wall_frame(id)
@@ -2812,6 +2840,16 @@ local function build_layout(seen_voxels, wells)
 		local s = ((bx - ax) * b.uz - (bz - az) * b.ux) / d
 		return {ax + a.ux * s, az + a.uz * s}
 	end
+	-- Face F's wall outline's point at its start or end ({x, z}, by its side)
+	local function wend(F, at_end)
+		local o = E.outlines[F.wall]
+		for i, sd in ipairs(o and o.sides or {}) do
+			if sd == F.side then
+				return o.pts[at_end and i or i % #o.pts + 1]
+			end
+		end
+		return at_end and {F.x + F.ux * F.f.len, F.z + F.uz * F.f.len} or {F.x, F.z}
+	end
 	for id, r in pairs(E.room_data) do
 		local e = E.doc.ents[id].ints
 		local c0 = room_ceiling(E.doc.ents[id])
@@ -2828,13 +2866,14 @@ local function build_layout(seen_voxels, wells)
 			-- point x, z (at n0), the room on its left, on: its record
 			local fs, by, offs = {}, {}, {}
 			local some = h > 0 or e[kind .. "_trim"] ~= 0 or face_trims[kind]
-			for _, fr in ipairs(some and room_faces[id] or {}) do
+			for _, fr in ipairs(some and room_faces[kind][id] or {}) do
 				local wid, side = fr.wall, fr.side
 				local w, f, wd = E.doc.ents[wid].ints, wall_frame(wid), E.wall_data[wid]
 				if f and reach(wid) then
 					local s, o = side == "left" and 1 or -1, side == "left" and f.lo or -f.ro
 					local F = {wall = wid, side = side, edge = fr.edge, f = f, D = 0,
-						ux = f.ux * s, uz = f.uz * s, n0 = s > 0 and wd.a_node or wd.b_node,
+						o = math.abs(o), ux = f.ux * s, uz = f.uz * s,
+						n0 = s > 0 and wd.a_node or wd.b_node,
 						n1 = s > 0 and wd.b_node or wd.a_node,
 						x = (s > 0 and wd.ax or wd.bx) + f.nx * o,
 						z = (s > 0 and wd.az or wd.bz) + f.nz * o}
@@ -2880,10 +2919,21 @@ local function build_layout(seen_voxels, wells)
 				end
 				local nx = by[G.wall .. G.side]
 				if nx and G.wall == F.wall then
-					if F.on and nx.on then
-						local x, z = node_pos(F.n1)
-						local R = {x = x, z = z, ux = F.uz, uz = -F.ux, D = F.D, on = F.on,
-								prv = F, nxt = nx}
+					-- (along its wall outline's end, as mitred with a lower wall
+					-- there; none where the end is in another wall's outline, one
+					-- ending on its face with no node, which it would poke into)
+					local p, q = wend(F, true), wend(nx, false)
+					local l = geom.len(q[1] - p[1], q[2] - p[2])
+					local x, z = node_pos(F.n1)
+					local into = not (F.on and nx.on and l > 0)
+					for wid, o in pairs(into and {} or E.outlines) do
+						local wd = E.wall_data[wid]
+						into = into or wd.a_node ~= F.n1 and wd.b_node ~= F.n1 and
+								geom.point_in_polygon(x + F.ux, z + F.uz, o.pts)
+					end
+					if not into then
+						local R = {x = p[1], z = p[2], ux = (q[1] - p[1]) / l,
+								uz = (q[2] - p[2]) / l, D = F.D, on = F.on, prv = F, nxt = nx}
 						F.nxt, nx.prv = R, R
 						fs[#fs + 1] = R
 					end
@@ -2893,12 +2943,21 @@ local function build_layout(seen_voxels, wells)
 			end
 			local back = #fs > 0 and geom.inset(r.inner, offs)
 			-- Where a ends and b starts: their faces' corner and their backs'
-			-- (an edge and the next one's as the outline's inset by them)
+			-- (an edge and the next one's as the outline's inset by them);
+			-- none (both square at their wall outlines) where two walls' faces
+			-- cross over 4 offsets or depths from their node: nearly in line
+			-- with unequal offsets (metres away), a sharp V's outside
 			local function corner(a, b)
 				if a.edge and b.edge and b.edge == a.edge % n + 1 then
 					return r.inner[b.edge], back[b.edge]
 				end
-				return meet(a, b, 0, 0), meet(a, b, a.D, b.D)
+				local c = meet(a, b, 0, 0)
+				local x, z = node_pos(a.n1 or b.n0)
+				if a.wall and b.wall and geom.len(c[1] - x, c[2] - z) >
+						4 * math.max(a.o, b.o, a.D, b.D) then
+					return
+				end
+				return c, meet(a, b, a.D, b.D)
 			end
 			-- Mitred where the next face has one too, else square: a mitre
 			-- with a face of none is a wedge, or a spike off a split wall
@@ -2913,16 +2972,7 @@ local function build_layout(seen_voxels, wells)
 			-- A face with none next to it: an edge's at the inset outline's
 			-- corner, another's at its wall outline's ({x, z}, by its side)
 			local function lone(F, at_end)
-				if F.edge then
-					return r.inner[at_end and F.edge % n + 1 or F.edge]
-				end
-				local o = E.outlines[F.wall]
-				for i, sd in ipairs(o and o.sides or {}) do
-					if sd == F.side then
-						return o.pts[at_end and i or i % #o.pts + 1]
-					end
-				end
-				return at_end and {F.x + F.ux * F.f.len, F.z + F.uz * F.f.len} or {F.x, F.z}
+				return F.edge and r.inner[at_end and F.edge % n + 1 or F.edge] or wend(F, at_end)
 			end
 			local g
 			for _, F in ipairs(fs) do
@@ -2931,13 +2981,13 @@ local function build_layout(seen_voxels, wells)
 					local p, pb, q, qb
 					if F.prv then
 						p, pb = corner(F.prv, F)
-					else
-						p = lone(F, false)
 					end
 					if F.nxt then
 						q, qb = corner(F, F.nxt)
-					else
-						q = lone(F, true)
+					end
+					p, q = p or lone(F, false), q or lone(F, true)
+					if F.wall then
+						face.from, face.to = p, q
 					end
 					local l = geom.len(q[1] - p[1], q[2] - p[2])
 					local ux, uz = (q[1] - p[1]) / l, (q[2] - p[2]) / l
