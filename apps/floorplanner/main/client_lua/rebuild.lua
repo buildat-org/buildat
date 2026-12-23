@@ -95,12 +95,15 @@ local function build_inst_data()
 					along = M.kept_along(along, i.host, p.w)
 				end
 				local mid = (f.lo - f.ro) / 2
-				local trim = p.kind == KIND.opening and 0 or p.trim
-				local td = p.kind == KIND.opening and 0 or p.trim_depth
+				local trim, td = E.casing_size(p)
+				if p.kind == KIND.opening then
+					trim, td = 0, 0
+				end
 				-- simplified: a window's the larger face's; its board's
 				-- ends and a frame out of the wall are outside it
 				if p.kind == KIND.window then
-					trim, td = math.max(trim, p.trim_out), math.max(td, p.trim_out_depth)
+					local ot, otd = E.casing_size(p, true)
+					trim, td = math.max(trim, ot), math.max(td, otd)
 				end
 				local thick = f.lo + f.ro + 2 * td
 				it = {x = f.ax + f.ux * along + f.nx * mid,
@@ -441,7 +444,9 @@ local function build_hosted(id, it, def, e, geometry, commit)
 	-- simplified: only a window's glass is drawn see-through; a glass
 	-- entry on a wall or a box is drawn opaque in its tint
 	local glass_col = def.mat_glass ~= 0 and row(def.mat_glass) or 1
-	local hw, t, td = def.w / 2, def.trim, def.trim_depth
+	-- ([FP_TRIMS] a casing's sizes its trim's when it has one, tpts)
+	local hw = def.w / 2
+	local t, td, tpts = E.casing_size(def)
 	local y0, y1 = e.sill, e.sill + def.h
 	local window = def.kind == KIND.window
 	-- [FP_WINDOWS_FI] A window's room side zs (the side a room is on;
@@ -473,7 +478,7 @@ local function build_hosted(id, it, def, e, geometry, commit)
 		-- back sd into the frame (kept within the frame's depth). With an
 		-- inset its lap takes the lining's 12 too, so it clears the lining.
 		-- [FP_WINDOWS_OUTER] the outer sash: see the leaves
-		sp = math.min(inset + math.max(0, def.trim_depth) + 2, E.SASH_D)
+		sp = math.min(inset + math.max(0, td) + 2, E.SASH_D)
 		sd = math.min(fd, E.SASH_D - sp)
 		lap = E.SASH_LAP + (inset > 0 and 12 or 0)
 		-- A window's trim is the room side's (mat_trim) and the outside's
@@ -497,7 +502,10 @@ local function build_hosted(id, it, def, e, geometry, commit)
 			B(g, -hw - t - 20, y0, math.min(zf_in, zb), hw + t + 20, y0 + sb,
 					math.max(zf_in, zb), col)
 		end
-		if t > 0 and td > 0 then
+		if tpts then
+			E.casings[#E.casings + 1] = {inst = id, host = e.host, trim = def.trim_prof,
+					len = E.trim_casing(g, tpts, hw, y0, y1, z_in, zs, true, col)}
+		elseif t > 0 and td > 0 then
 			local za, zb = math.min(z_in, z_in + zs * td), math.max(z_in, z_in + zs * td)
 			B(g, -hw - t, y0 - t, za, -hw, y1 + t, zb, col)
 			B(g, hw, y0 - t, za, hw + t, y1 + t, zb, col)
@@ -517,9 +525,12 @@ local function build_hosted(id, it, def, e, geometry, commit)
 		-- rises from the hole's bottom at the wall's face to the frame (up
 		-- to 25 there), at 20 degrees past the face
 		local zo = zs > 0 and -f.ro or f.lo
-		local to, tod = def.trim_out, def.trim_out_depth
+		local to, tod, opts = E.casing_size(def, true)
 		col = trim_cols[-zs]
-		if to > 0 and tod > 0 then
+		if opts then
+			E.casings[#E.casings + 1] = {inst = id, host = e.host, trim = def.trim_out_prof,
+					len = E.trim_casing(g, opts, hw, y0, y1, zo, -zs, false, col)}
+		elseif to > 0 and tod > 0 then
 			local za, zb = math.min(zo, zo - zs * tod), math.max(zo, zo - zs * tod)
 			B(g, -hw - to, y0, za, -hw, y1 + to, zb, col)
 			B(g, hw, y0, za, hw + to, y1 + to, zb, col)
@@ -555,6 +566,12 @@ local function build_hosted(id, it, def, e, geometry, commit)
 		local zd = z_in - zs * d1
 		B(g, xa, y_at(d1) - 12, math.min(zd, zd - zs * 2), xb, y_at(d1),
 				math.max(zd, zd - zs * 2), fc)
+	elseif tpts then
+		for _, face in ipairs({{f.lo, 1}, {-f.ro, -1}}) do
+			E.casings[#E.casings + 1] = {inst = id, host = e.host, trim = def.trim_prof,
+					len = E.trim_casing(g, tpts, hw, y0, y1, face[1], face[2], false,
+					trim_cols[face[2]])}
+		end
 	elseif t > 0 and td > 0 then
 		for _, face in ipairs({{f.lo, f.lo + td, 1}, {-f.ro - td, -f.ro, -1}}) do
 			local z0, z1, col = face[1], face[2], trim_cols[face[3]]
@@ -2677,16 +2694,17 @@ local function build_layout(seen_voxels, wells)
 	for id, it in pairs(E.inst_data) do
 		if it.hosted then
 			local e, p = E.doc.ents[id].ints, E.doc.ents[it.def].ints
-			local t = p.kind ~= KIND.opening and p.trim_depth > 0 and p.trim or 0
+			local ct, ctd = E.casing_size(p)
+			local t = p.kind ~= KIND.opening and ctd > 0 and ct or 0
 			-- (a window's board reaches 20 past its trim, build_hosted above)
 			if p.kind == KIND.window then
-				t = math.max(t, p.sill_board > 0 and p.trim + 20 or 0,
-						p.trim_out_depth > 0 and p.trim_out or 0)
+				local ot, otd = E.casing_size(p, true)
+				t = math.max(t, p.sill_board > 0 and ct + 20 or 0, otd > 0 and ot or 0)
 			end
 			gaps[e.host] = gaps[e.host] or {}
 			-- (a window's casing under it when it has no board)
 			local under = p.kind == KIND.window and p.sill_board == 0 and
-					p.trim_depth > 0 and p.trim or 0
+					ctd > 0 and ct or 0
 			table.insert(gaps[e.host], {it.along - p.w / 2 - t,
 					it.along + p.w / 2 + t, e.sill - under, e.sill + p.h + t})
 		end
@@ -3177,8 +3195,8 @@ rebuild = function()
 	-- [FP_ELEC_RUNS_3D] The doors' leaves' nodes (build_hosted), the image
 	-- entries' geometries (put)
 	M.door_leaves, M.image_geos = {}, {}
-	-- [FP_SKIRTING] [FP_TRIMS] every floor's skirting
-	E.skirting = {}
+	-- [FP_SKIRTING] [FP_TRIMS] every floor's skirting and casings
+	E.skirting, E.casings = {}, {}
 	if M.pbr_now() then
 		for _, p in ipairs(of_type("palette")) do
 			if p.ints.kind == 4 then

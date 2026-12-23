@@ -24,14 +24,19 @@
 # (walk.png, walk_up.png) are for looking at; the plan view (plan.png)
 # has no skirting colour where the south and north ones are.
 # [FP_TRIMS] Then an L-shaped room east of it (event fp_trim lroom, its
-# outer corner at 6500, 1500), every room's skirting the preset "Skirting
-# 12 x 58, rounded" and its moulding "Stepped moulding 45": each face's
-# piece swept (the L's two faces at its outer corner 1512 long, 1500 + the
-# 12 deep mitre; the south wall's 3900 less the door and its 70 trims),
+# outer corner at 6500, 1500, a 1200 x 1200 window in its east wall),
+# every room's skirting the preset "Skirting 12 x 58, rounded", its
+# moulding "Stepped moulding 45" and the door's and the window's casings
+# (both faces) "Casing 12 x 42": each face's piece swept (the L's two
+# faces at its outer corner 1512 long, 1500 + the 12 deep mitre; the
+# south wall's 3900 less the door and its 42 casings), the door's casings
+# 5268 mm a face (2 x (2100 + 42) + 900 + 2 x 42), the window's 4 x 1284
+# inside and 2 x 1242 + 1284 outside (no bottom one over the flashing),
 # the Quantities listing's metres for each trim. Shot unlit for looking
 # at: the rounded skirting at the L's outer corner (outer.png) and an
 # inner one (inner.png), the stepped moulding at an inner corner
-# (mould.png).
+# (mould.png), the door casing's mitred head (casing.png), the window's
+# casings in and out (window.png, window_out.png).
 #   apps/floorplanner/skirting_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -125,13 +130,18 @@ C
 	printf 'event fp_trim lroom\nwait_log 5000 fp_trim: lroom\n'
 	printf 'event fp_trim room skirt Skirting_12_x_58,_rounded\nsync 5000\n'
 	printf 'event fp_trim room mould Stepped_moulding_45\nsync 5000\n'
-	printf 'frames 3\n'
+	printf 'event fp_trim def door in Casing_12_x_42\nsync 5000\n'
+	printf 'event fp_trim def window in Casing_12_x_42\nsync 5000\n'
+	printf 'event fp_trim def window out Casing_12_x_42\nsync 5000\nframes 3\n'
 	printf 'event fp_trim dump\nevent fp_qty dump\n'
 	# (the palette folded, the pointer on the picks panel, no notices)
 	shot() { printf 'event fp_image unlit\nmouse_pos 1020 300\nevent fp_notices seconds 0\nevent fp_elec cam3d %s\nframes 10\nscreenshot %s\nevent fp_notices seconds 0.2\n' "$1" "$t/$2"; }
 	shot "6850 300 1150 315 32" outer.png
 	shot "5350 300 1150 315 32" inner.png
 	shot "7650 2250 2650 45 -38" mould.png
+	shot "2100 1950 500 228 -11" casing.png
+	shot "6650 1500 1500 90 0" window.png
+	shot "9500 1600 1500 270 -6" window_out.png
 	echo quit
 } > "$t/cmds.in"
 # The walls' ids are the fixture's: the drive is fed as the log names them
@@ -275,14 +285,19 @@ for k, v in faces.items():
     assert v[1] == (rounded if k[0] == "skirt" else stepped), ("trim", k, v, trims)
 assert sorted(v[3] for k, v in faces.items() if k[0] == "skirt" and k[1] in lwalls) == \
         [1400, 1400, 1512, 1512, 2900, 2900], ("the L's skirting", faces)
-assert faces[("skirt", int(walls[0]), "left")][2:] == (2, 3900 - 900 - 140), faces
+assert faces[("skirt", int(walls[0]), "left")][2:] == (2, 3900 - 900 - 84), faces
 print("ok: the rounded skirting and the stepped moulding swept on every face; the "
-      "L's outer corner's faces 12 past it; the south one round the door's trims")
+      "L's outer corner's faces 12 past it; the south one round the door's 42 casing")
+assert sorted(int(c[2]) for c in cas) == [3768, 5136, 5268, 5268] and \
+        all(int(c[1]) == casing for c in cas), cas
+print("ok: the casings mitred: the door's on both faces 5268 mm a face; the "
+      "window's on four sides inside, three outside")
 q = dict(re.findall(r"fp_qty: line (Trim: [^|]*?) \| plates \| ([\d.]+) m \|", log))
 want_r = sum(v[3] for k, v in faces.items() if k[0] == "skirt") / 1000
 want_s = sum(v[3] for k, v in faces.items() if k[0] == "mould") / 1000
 assert abs(float(q["Trim: Skirting 12 x 58, rounded"]) - want_r) <= 0.051, (q, want_r)
 assert abs(float(q["Trim: Stepped moulding 45"]) - want_s) <= 0.051, (q, want_s)
+assert abs(float(q["Trim: Casing 12 x 42"]) - (2 * 5.268 + 5.136 + 3.768)) <= 0.051, q
 print("ok: Quantities: each trim's metres")
 PY
-echo "PASS: skirting and mouldings by room, per face overrides, none in old plans or the plan view; trims swept and mitred"
+echo "PASS: skirting and mouldings by room, per face overrides, none in old plans or the plan view; trims swept and mitred, casings"

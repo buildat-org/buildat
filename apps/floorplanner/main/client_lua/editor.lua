@@ -4298,6 +4298,10 @@ local function build_props()
 		if p.kind ~= KIND.opening then
 			int_field(i.def, "Trim mm", "trim", p.trim)
 			int_field(i.def, "Trim depth mm", "trim_depth", p.trim_depth)
+			-- [FP_TRIMS] its cross-section, then its size (tool_trim.lua)
+			E.trim_choice(props, "Trim shape", p.trim_prof, {"box", 0}, function(v)
+				set(i.def, {ints = {trim_prof = v}})
+			end)
 			if p.kind == KIND.door then
 				panel.check(props, "Double leaf", p.leaf == 1, function()
 					set(i.def, {ints = {leaf = 1 - p.leaf}})
@@ -4393,6 +4397,10 @@ local function build_props()
 			if p.kind == KIND.window and S.window_more then
 				int_field(i.def, "Outer trim mm", "trim_out", p.trim_out)
 				int_field(i.def, "Outer trim depth", "trim_out_depth", p.trim_out_depth)
+				E.trim_choice(props, "Outer trim shape", p.trim_out_prof, {"box", 0},
+						function(v)
+					set(i.def, {ints = {trim_out_prof = v}})
+				end)
 				int_field(i.def, "Frame depth mm", "frame_depth", p.frame_depth)
 				int_field(i.def, "Frame inset mm", "inset", p.inset)
 				int_field(i.def, "Window board mm", "sill_board", p.sill_board)

@@ -6,8 +6,9 @@
 -- lists.pts as a profile's, x out from the face it is on, y along the
 -- face away from the edge it starts at: the floor for a skirting, the
 -- ceiling for a moulding, the opening for a casing) swept along a room's
--- skirting and moulding (rebuild.lua), mitred where today's boxes mitre.
--- Here: the outline and its sweep and the panels' trim choices.
+-- skirting and moulding (rebuild.lua) and round an opening (its casings,
+-- build_hosted), mitred where today's boxes mitre and a casing's corners
+-- at 45. Here: the outline and its sweep and the panels' trim choices.
 return function(E)
 local geom, magic, W = E.geom, E.magic, E.W
 local panel, send, log = E.panel, E.send, E.log
@@ -36,6 +37,21 @@ function E.trim_extent(pts)
 		x, y = math.max(x, p[1]), math.max(y, p[2])
 	end
 	return x, y
+end
+
+-- An opening definition's (ints) casing on its room face, or with out its
+-- outer face ([FP_WINDOWS_FI]): its width out from the opening, its depth
+-- out from the wall, and its trim's outline (nil: a box)
+function E.casing_size(p, out)
+	local pts = E.trim_pts(out and p.trim_out_prof or p.trim_prof)
+	if pts then
+		local x, y = E.trim_extent(pts)
+		return y, x, pts
+	end
+	if out then
+		return p.trim_out, p.trim_out_depth
+	end
+	return p.trim, p.trim_depth
 end
 
 -- Outlines' triangles by their points
@@ -85,6 +101,32 @@ function E.trim_sweep(g, pts, o, u, n, v, st, en, col)
 	end
 end
 
+-- **A casing** round an opening w = 2 hw wide from y0 to y1 (its part's
+-- frame: x along the wall, y up), on the face at z, out to nz (1 or -1):
+-- its sides and head, and with bottom its sill's, mitred at 45; the sides
+-- without one stand on y0. Its length the pieces' outer edges', mm.
+function E.trim_casing(g, pts, hw, y0, y1, z, nz, bottom, col)
+	local X, Y = E.V3(1, 0, 0), E.V3(0, 1, 0)
+	local n = E.V3(0, 0, nz)
+	local _, wy = E.trim_extent(pts)
+	local function mitre(_, y) return -y end
+	local function stand() return 0 end
+	local function side_end(_, y) return y1 - y0 + y end
+	local function across(_, y) return 2 * hw + y end
+	local len = 2 * (y1 - y0 + wy + (bottom and wy or 0)) + 2 * (hw + wy) *
+			(bottom and 2 or 1)
+	for _, s in ipairs({-1, 1}) do
+		E.trim_sweep(g, pts, E.V3(s * hw, y0, z), Y, n, E.V3(s, 0, 0),
+				bottom and mitre or stand, side_end, col)
+	end
+	E.trim_sweep(g, pts, E.V3(-hw, y1, z), X, n, Y, mitre, across, col)
+	if bottom then
+		E.trim_sweep(g, pts, E.V3(-hw, y0, z), X, n, E.V3(0, -1, 0), mitre, across,
+				col)
+	end
+	return len
+end
+
 -- **A trim's choice** in a panel: a dropdown of the plan's trims after
 -- first ({text, 0}: a box, the room's, ...); on_set(id)
 function E.trim_choice(props, label, cur, first, on_set)
@@ -102,10 +144,14 @@ end
 -- set; "lroom", an L-shaped room east of the others, x 5000-8000, z 0-3000
 -- less its x < 6500, z > 1500 quarter (its outer corner at 6500, 1500),
 -- 100 mm walls round it a->b counter-clockwise from 5000, 0, its skirting
--- and moulding in "Skirt red" when there is one; "room <kind> <name|0>",
--- every room's skirting or moulding; "dump": each face's skirting or
--- moulding "fp_trim: face <room> <kind> <wall> <side> trim <id> pieces <n>
--- len <mm>", each trim "fp_trim: trim <id> <name>", then "fp_trim: end"
+-- and moulding in "Skirt red" when there is one, a 1200 x 1200 window at
+-- sill 900 in its east wall's middle; "room <kind> <name|0>", every room's
+-- skirting or moulding; "def <door|window> <in|out> <name|0>", every
+-- door's or window's definition's trim (in its colour "Skirt blue" when
+-- there is one); "dump": each face's skirting or moulding "fp_trim: face
+-- <room> <kind> <wall> <side> trim <id> pieces <n> len <mm>", each trim
+-- "fp_trim: trim <id> <name>", each casing "fp_trim: casing <inst> <trim>
+-- len <mm>", then "fp_trim: end"
 magic.SubscribeToEvent("command_seq:fp_trim", function(_, ev)
 	local a = {}
 	for s in ev:GetString("Param"):gmatch("%S+") do
@@ -155,11 +201,17 @@ magic.SubscribeToEvent("command_seq:fp_trim", function(_, ev)
 			ops[#ops + 1] = {op = "create", ent = {id = n[k], type = "node",
 					ints = {x = p[1], z = p[2]}}}
 		end
+		local w, def = {}, E.doc.placeholder()
 		for k = 1, 6 do
-			ops[#ops + 1] = {op = "create", ent = {id = E.doc.placeholder(), type = "wall",
+			w[k] = E.doc.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = w[k], type = "wall",
 					ints = {a = n[k], b = n[k % 6 + 1], thickness = 100, mat_left = white,
 					mat_right = white}}}
 		end
+		ops[#ops + 1] = {op = "create", ent = {id = def, type = "definition",
+				ints = {kind = KIND.window, w = 1200, h = 1200, mat = white, leaf = 1}}}
+		ops[#ops + 1] = {op = "create", ent = {id = E.doc.placeholder(),
+				type = "instance", ints = {def = def, host = w[2], along = 1500, sill = 900}}}
 		ops[#ops + 1] = {op = "create", ent = {id = E.doc.placeholder(), type = "room",
 				ints = {mat_floor = white, mat_ceiling = white, mat_skirt = entry("Skirt red"),
 				mat_mould = entry("Skirt red")}, strs = {name = "L"},
@@ -172,6 +224,16 @@ magic.SubscribeToEvent("command_seq:fp_trim", function(_, ev)
 					by_name(a[3])}}}
 		end
 		send(ops, function(err) log:info("fp_trim: room " .. (err == "" and "set" or err)) end)
+	elseif a[1] == "def" then
+		local ops = {}
+		for _, e in ipairs(E.doc.of_type("definition")) do
+			if e.ints.kind == KIND[a[2]] then
+				ops[#ops + 1] = {op = "set", ent = {id = e.id, ints = {
+						[a[3] == "out" and "trim_out_prof" or "trim_prof"] = by_name(a[4]),
+						[a[3] == "out" and "mat_trim_back" or "mat_trim"] = entry("Skirt blue")}}}
+			end
+		end
+		send(ops, function(err) log:info("fp_trim: def " .. (err == "" and "set" or err)) end)
 	elseif a[1] == "dump" then
 		for rid, faces in pairs(E.skirting or {}) do
 			for _, f in ipairs(faces) do
@@ -181,6 +243,10 @@ magic.SubscribeToEvent("command_seq:fp_trim", function(_, ev)
 		end
 		for _, e in ipairs(trims()) do
 			log:info("fp_trim: trim " .. e.id .. " " .. name_of(e))
+		end
+		for _, c in ipairs(E.casings or {}) do
+			log:info(string.format("fp_trim: casing %d %d len %d", c.inst, c.trim,
+					math.floor(c.len + 0.5)))
 		end
 		log:info("fp_trim: end")
 	end
