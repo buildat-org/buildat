@@ -345,7 +345,16 @@ end
 -- 5000-8000, z 0-3000 less its x < 6500, z > 1500 quarter (its outer
 -- corner at 6500, 1500), 100 mm walls round it a->b counter-clockwise from
 -- 5000, 0, its skirting and moulding in "Skirt red" when there is one, a
--- 1200 x 1200 window at sill 900 in its east wall's middle; "room <kind>
+-- 1200 x 1200 window at sill 900 in its east wall's middle; "inner"
+-- ([FP_TRIMS_ROOM_WALLS]), a room x 9000-13000, z 0-4000 with its ceiling
+-- at 2400, its skirting "Skirting 12 x 58, rounded" in "Skirt red", its
+-- moulding "Cove moulding 40" in "Skirt blue", 100 mm walls a->b: its
+-- south, east, north-east to a node at 11500, 4000 and north-west from it
+-- (its outline's), its west edge two from 9000, 4000 by 9000, 2000 (not
+-- its node), one standing free at x 10000 from z 800 to 2200, one hung
+-- 600 from the plan's ceiling at z 1500 from x 11000 to 12500, one from
+-- the north node to 11500, 3000 (a T), logged "fp_trim: inner <err> room
+-- <id> walls <ids>" in that order; "room <kind>
 -- <name|0>", every room's skirting or moulding; "def <door|window>
 -- <in|out> <name|0>", every door's or window's definition's trim (in its
 -- colour "Skirt blue" when there is one); "split <wall> <name>", the
@@ -416,6 +425,36 @@ magic.SubscribeToEvent("command_seq:fp_trim", function(_, ev)
 				mat_mould = entry("Skirt red")}, strs = {name = "L"},
 				lists = {nodes = n}}}
 		send(ops, function(err) log:info("fp_trim: lroom " .. err) end)
+	elseif a[1] == "inner" then
+		local white, n, ops = E.doc.of_type("palette")[1].id, {}, {}
+		for k, p in ipairs({{9000, 0}, {13000, 0}, {13000, 4000}, {11500, 4000},
+				{9000, 4000}, {9000, 2000}, {10000, 800}, {10000, 2200}, {11000, 1500},
+				{12500, 1500}, {11500, 3000}}) do
+			n[k] = E.doc.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = n[k], type = "node",
+					ints = {x = p[1], z = p[2]}}}
+		end
+		local w, rm = {}, E.doc.placeholder()
+		for k, ab in ipairs({{1, 2}, {2, 3}, {3, 4}, {4, 5}, {5, 6}, {6, 1}, {7, 8},
+				{9, 10}, {4, 11}}) do
+			w[k] = E.doc.placeholder()
+			ops[#ops + 1] = {op = "create", ent = {id = w[k], type = "wall",
+					ints = {a = n[ab[1]], b = n[ab[2]], thickness = 100, mat_left = white,
+					mat_right = white, hang = k == 8 and 1 or 0, height = k == 8 and 600 or 0}}}
+		end
+		ops[#ops + 1] = {op = "create", ent = {id = rm, type = "room",
+				ints = {mat_floor = white, mat_ceiling = white, ceiling = 2400,
+				skirt_trim = by_name("Skirting_12_x_58,_rounded"),
+				mould_trim = by_name("Cove_moulding_40"), mat_skirt = entry("Skirt red"),
+				mat_mould = entry("Skirt blue")}, strs = {name = "Inner"},
+				lists = {nodes = {n[1], n[2], n[3], n[4], n[5]}}}}
+		send(ops, function(err)
+			for k = 1, #w do
+				w[k] = S.real[w[k]] or 0
+			end
+			log:info("fp_trim: inner " .. err .. " room " .. tostring(S.real[rm]) .. " walls " ..
+					table.concat(w, " "))
+		end)
 	elseif a[1] == "room" then
 		local ops = {}
 		for _, r in ipairs(E.doc.of_type("room")) do
