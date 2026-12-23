@@ -2658,16 +2658,21 @@ local function build_layout(seen_voxels, wells)
 	M.lap("rooms")
 	-- [FP_SKIRTING] Each room's skirting on the floor and moulding under
 	-- its ceiling along its walls' faces: its net outline's edge with a
-	-- wall less the outline inset by the depth, so two meet mitred and
-	-- one ends square at a face with none. Each stops at an opening it
+	-- wall, mitred along the line from its corner to where the edges'
+	-- backs (the outline inset by their depths) meet, so two meet mitred
+	-- and one ends square at a face with none. Each stops at an opening it
 	-- meets, at its trim: the skirting at one that comes down into it, the
-	-- moulding at a head (its trim) that goes up into it.
-	-- E.skirting: room -> {kind, wall, side, pieces, len, area, h, mat} a
-	-- face. A room with its ceiling above its walls' tops (a ceiling over
-	-- the plan's) has no moulding: none of its walls reach it.
+	-- moulding at a head (its trim) that goes up into it. [FP_TRIMS] Its
+	-- cross-section a trim's outline swept along it, the face's own or the
+	-- room's, else a box H x D (a 4-point outline).
+	-- E.skirting: room -> {kind, wall, side, pieces, len, area, h, mat,
+	-- trim} a face (every floor's: rebuild() empties it). A room with its
+	-- ceiling above its walls' tops (a ceiling over the plan's) has no
+	-- moulding: none of its walls reach it.
 	-- simplified: a wall counts only between two of the room's corners in
 	-- turn (wall_between, as the net floor has it); one standing in the
-	-- room or along part of an edge has none
+	-- room or along part of an edge has none. A cut at an opening within a
+	-- mitre goes by the outline's points (a corner of it off by a mm)
 	local gaps = {}
 	for id, it in pairs(E.inst_data) do
 		if it.hosted then
@@ -2686,10 +2691,6 @@ local function build_layout(seen_voxels, wells)
 					it.along + p.w / 2 + t, e.sill - under, e.sill + p.h + t})
 		end
 	end
-	for _, list in pairs(gaps) do
-		table.sort(list, function(a, b) return a[1] < b[1] end)
-	end
-	E.skirting = {}
 	for id, r in pairs(E.room_data) do
 		local e = E.doc.ents[id].ints
 		local c0 = room_ceiling(E.doc.ents[id])
@@ -2697,24 +2698,30 @@ local function build_layout(seen_voxels, wells)
 		E.skirting[id] = faces
 		for _, kind in ipairs({"skirt", "mould"}) do
 			local h = e[kind .. "_h"]
-			local y0, y1 = 0, h
-			if kind == "mould" then
-				y0, y1 = c0 - h, c0
-			end
 			local offs, on = {}, {}
-			for i = 1, h > 0 and n or 0 do
+			for i = 1, n do
 				local wid, forward = wall_between(r.ids[i], r.ids[i % n + 1])
 				local w = wid and E.doc.ents[wid].ints
 				local side = forward and "left" or "right"
 				offs[i] = 0
 				if w and wall_frame(wid) then
 					local wy0, wy1 = wall_span(w)
-					local m = w["mat_" .. kind .. "_" .. side]
-					if w[kind .. "_none_" .. side] == 0 and (kind == "skirt" and wy0 <= 0 or
-							kind == "mould" and wy1 >= c0) then
-						offs[i] = e[kind .. "_d"]
+					local tid = w[kind .. "_trim_" .. side]
+					tid = tid ~= 0 and tid or e[kind .. "_trim"]
+					local pts, te = E.trim_pts(tid)
+					if not pts and h > 0 then
+						local d = e[kind .. "_d"]
+						pts = {{0, 0}, {d, 0}, {d, h}, {0, h}}
+					end
+					if pts and w[kind .. "_none_" .. side] == 0 and (kind == "skirt" and
+							wy0 <= 0 or kind == "mould" and wy1 >= c0) then
+						local dx, dy = E.trim_extent(pts)
+						local m = w["mat_" .. kind .. "_" .. side]
+						m = m ~= 0 and m or te and te.ints.mat ~= 0 and te.ints.mat or
+								e["mat_" .. kind]
+						offs[i] = dx
 						on[i] = {kind = kind, wall = wid, side = side, pieces = 0, len = 0,
-								area = 0, h = h, mat = m ~= 0 and m or e["mat_" .. kind]}
+								area = 0, h = dy, mat = m, trim = te and tid or 0, pts = pts}
 					end
 				end
 			end
@@ -2727,45 +2734,61 @@ local function build_layout(seen_voxels, wells)
 				local p, q = r.inner[i], r.inner[j]
 				local l = geom.len(q[1] - p[1], q[2] - p[2])
 				local ux, uz = (q[1] - p[1]) / l, (q[2] - p[2]) / l
-				local nx, nz = -uz * offs[i], ux * offs[i]
+				local D = offs[i]
 				-- Mitred where the next face has one too, else square: a mitre
 				-- with a face of none is a wedge, or a spike off a split wall
-				-- whose halves are a rounded mm off straight
-				local b0 = on[(i - 2) % n + 1] and back[i] or {p[1] + nx, p[2] + nz}
-				local b1 = on[j] and back[j] or {q[1] + nx, q[2] + nz}
-				local rest = {p, q, b1, b0}
-				local labels = {"core", "core", "core", "core"}
-				local pieces = {}
+				-- whose halves are a rounded mm off straight. s0, s1: the
+				-- mitres' run along per mm out
+				local s0 = on[(i - 2) % n + 1] and ((back[i][1] - p[1]) * ux +
+						(back[i][2] - p[2]) * uz) / D or 0
+				local s1 = on[j] and ((back[j][1] - q[1]) * ux +
+						(back[j][2] - q[2]) * uz) / D or 0
+				local y0, y1 = 0, face.h
+				if kind == "mould" then
+					y0, y1 = c0 - face.h, c0
+				end
+				-- The openings' gaps along this edge from p
+				local sg = ux * f.ux + uz * f.uz
+				local pa = p[1] * f.ux + p[2] * f.uz - d0
+				local cuts = {}
 				for _, gp in ipairs(gaps[face.wall] or {}) do
 					if gp[3] < y1 and gp[4] > y0 then
-						pieces[#pieces + 1] = {geom.clip(rest, labels, f.ux, f.uz,
-								d0 + gp[1], "core")}
-						rest, labels = geom.clip(rest, labels, -f.ux, -f.uz,
-								-(d0 + gp[2]), "core")
+						local ta, tb = (gp[1] - pa) * sg, (gp[2] - pa) * sg
+						cuts[#cuts + 1] = {math.min(ta, tb), math.max(ta, tb)}
 					end
 				end
-				pieces[#pieces + 1] = {rest, labels}
+				table.sort(cuts, function(x, y) return x[1] < y[1] end)
+				local pieces, c = {}, -math.huge
+				for _, ct in ipairs(cuts) do
+					pieces[#pieces + 1] = {c, ct[1]}
+					c = math.max(c, ct[2])
+				end
+				pieces[#pieces + 1] = {c, math.huge}
 				-- simplified: an edge shorter than its mitres (its back edge
 				-- turned round, a bowtie) gets none; so does one of no length
-				if not ((b1[1] - b0[1]) * ux + (b1[2] - b0[2]) * uz > 0) then
+				if not (l + (s1 - s0) * D > 0) then
 					pieces = {}
 				end
+				local o = V3(p[1], kind == "mould" and c0 or 0, p[2])
+				local u, nv = V3(ux, 0, uz), V3(-uz, 0, ux)
+				local v = kind == "mould" and M.DOWN3 or M.UP3
 				for _, pc in ipairs(pieces) do
+					local function st(x) return math.max(s0 * x, pc[1]) end
+					local function en(x) return math.max(st(x), math.min(l + s1 * x, pc[2])) end
 					local a0, a1 = math.huge, -math.huge
-					for _, pt in ipairs(pc[1]) do
-						local a = pt[1] * f.ux + pt[2] * f.uz
-						a0, a1 = math.min(a0, a), math.max(a1, a)
+					for _, pt in ipairs(face.pts) do
+						a0, a1 = math.min(a0, st(pt[1])), math.max(a1, en(pt[1]))
 					end
-					if #pc[1] >= 3 and a1 - a0 > 0.5 then
+					if a1 - a0 > 0.5 then
 						-- (not in the plan view: pieces is 3D's only; the moulding
 						-- without its top, seen from over the walls in 3D)
 						g = g or geometry(kind == "skirt" and P.pieces or P.overhead)
-						extrude(g, pc[1], pc[2], y0, y1, {core = row(face.mat)},
-								kind == "mould", kind == "mould")
+						E.trim_sweep(g, face.pts, o, u, nv, v, st, en, row(face.mat))
 						face.pieces, face.len = face.pieces + 1, face.len + a1 - a0
-						face.area = face.area + geom.area(pc[1])
+						face.area = face.area + (en(0) - st(0) + en(D) - st(D)) / 2 * D
 					end
 				end
+				face.pts = nil
 				faces[#faces + 1] = face
 			end
 			if g then
@@ -3154,6 +3177,8 @@ rebuild = function()
 	-- [FP_ELEC_RUNS_3D] The doors' leaves' nodes (build_hosted), the image
 	-- entries' geometries (put)
 	M.door_leaves, M.image_geos = {}, {}
+	-- [FP_SKIRTING] [FP_TRIMS] every floor's skirting
+	E.skirting = {}
 	if M.pbr_now() then
 		for _, p in ipairs(of_type("palette")) do
 			if p.ints.kind == 4 then

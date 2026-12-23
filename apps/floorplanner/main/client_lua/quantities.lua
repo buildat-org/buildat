@@ -400,6 +400,21 @@ function E.qty_derive()
 			out.rooms_untyped[#out.rooms_untyped + 1] = r.id
 		end
 	end
+	-- [FP_TRIMS] Each trim's metres: the skirting's and mouldings' pieces
+	-- as drawn (rebuild.lua's E.skirting, every floor's); not the boxes
+	-- (no trim)
+	local function trim(id, src, mm)
+		local t = d.ents[id]
+		if t and mm > 0 then
+			local name = "Trim: " .. (t.strs.name ~= "" and t.strs.name or "trim " .. id)
+			put(lines, out, "8" .. name, name, "plates", src, {metres = mm / 1000})
+		end
+	end
+	for rid, faces in pairs(E.skirting or {}) do
+		for _, f in ipairs(faces) do
+			trim(f.trim, {room = rid}, f.len)
+		end
+	end
 	local function by_key(a, b) return a.key < b.key end
 	table.sort(out.lines, by_key)
 	for _, w in pairs(out.by_wall) do

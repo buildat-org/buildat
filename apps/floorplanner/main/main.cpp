@@ -278,10 +278,14 @@ struct TypeSchema {
 // makes of its w, h and d, by its piece ([FP_FURNITURE_PARAM]). A wall
 // type a wall's structure, its core and layers ([FP_STRUCT_WALLS]), never
 // placed; a slab type a room's floor or ceiling, its layers only
-// ([FP_STRUCT_SLABS]), never placed.
+// ([FP_STRUCT_SLABS]), never placed. A trim a skirting's, a moulding's or
+// a casing's cross-section ([FP_TRIMS]), its outline in pts as a
+// profile's: x out from the face it is on, y along the face away from
+// the edge it starts at (the floor, the ceiling, the opening), never
+// placed.
 enum DefKind { DK_BOX, DK_VOXEL, DK_OPENING, DK_DOOR, DK_WINDOW, DK_SWITCH,
 	DK_STAIRS, DK_PROFILE, DK_CURTAIN, DK_FURNITURE, DK_WALLTYPE, DK_SLABTYPE,
-	DK_COUNT };
+	DK_TRIM, DK_COUNT };
 // [FP_STRUCT_WALLS] A wall type's layers: lists.layers, these many ints a
 // layer (side 0 inner or A, 1 outer or B; its kind, 0 extra framing, 1
 // wood fibre board, 2 PE sheet, 3 plasterboard, 4 wood paneling, and
@@ -530,6 +534,11 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"mat_skirt_right", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_mould_left", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
 		{"mat_mould_right", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
+		// [FP_TRIMS] and a face's own trim (0: the room's)
+		{"skirt_trim_left", 0, INT32_MAX, 0, "definition", OnDelete::Restrict, true},
+		{"skirt_trim_right", 0, INT32_MAX, 0, "definition", OnDelete::Restrict, true},
+		{"mould_trim_left", 0, INT32_MAX, 0, "definition", OnDelete::Restrict, true},
+		{"mould_trim_right", 0, INT32_MAX, 0, "definition", OnDelete::Restrict, true},
 		// [FP_STRUCT_WALLS] Its structure: a wall type (0 undefined, its
 		// thickness above then), whose thickness is then the wall's; flip
 		// 1: the type's inner (A) side on its right of a->b
@@ -567,6 +576,9 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"mould_h", 0, 1000, 0},
 		{"mould_d", 1, 300, 30},
 		{"mat_mould", 0, INT32_MAX, 0, "palette", OnDelete::Restrict, true},
+		// [FP_TRIMS] Their cross-sections, trims (0: a box h x d)
+		{"skirt_trim", 0, INT32_MAX, 0, "definition", OnDelete::Restrict, true},
+		{"mould_trim", 0, INT32_MAX, 0, "definition", OnDelete::Restrict, true},
 		// [FP_STRUCT_SLABS] Its floor's and its ceiling's slab types, 0
 		// undefined
 		{"floor_type", 0, INT32_MAX, 0, "definition", OnDelete::Restrict, true},
@@ -610,6 +622,10 @@ static const sv_<TypeSchema> SCHEMA = {
 		{"sill_board", 0, 100, 0},
 		{"trim_out", 0, 500, 95},
 		{"trim_out_depth", 0, 200, 22},
+		// [FP_TRIMS] The trim's and the outer trim's cross-sections, trims
+		// (0: boxes trim x trim_depth, trim_out x trim_out_depth)
+		{"trim_prof", 0, INT32_MAX, 0, "definition", OnDelete::Restrict, true},
+		{"trim_out_prof", 0, INT32_MAX, 0, "definition", OnDelete::Restrict, true},
 		{"leaf", 0, 2, 0},       // door: single, double; window: fixed, casement, double casement
 		{"glazed", 0, 1, 0},     // door: a glass pane in each leaf (user)
 		{"measure", 0, 1, 0},    // window: w, h and sill read as the frame's, or the glass's (user)

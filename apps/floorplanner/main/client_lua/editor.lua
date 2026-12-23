@@ -52,7 +52,7 @@ local JUSTIFY_CHOICES = {{"centered", 0}, {"left", 1}, {"right", 2},
 -- What a definition is, as main.cpp's DefKind
 -- (5 was the Switch, retired: switch boxes, [FP_LIGHTS_ELEC])
 local KIND = {box = 0, voxel = 1, opening = 2, door = 3, window = 4,
-	stairs = 6, profile = 7, curtain = 8, furniture = 9}
+	stairs = 6, profile = 7, curtain = 8, furniture = 9, trim = 12}
 -- A door's or a window's parts, by the field each keeps its material in,
 -- and the part whose entry one with none of its own shows ([FP_DOOR_SIDES])
 local DOOR_PARTS = {mat = "mat", mat_leaf = "mat", mat_glass = "mat",
@@ -1880,6 +1880,8 @@ do
 				mould_none_left = w.mould_none_left, mould_none_right = w.mould_none_right,
 				mat_skirt_left = w.mat_skirt_left, mat_skirt_right = w.mat_skirt_right,
 				mat_mould_left = w.mat_mould_left, mat_mould_right = w.mat_mould_right,
+				skirt_trim_left = w.skirt_trim_left, skirt_trim_right = w.skirt_trim_right,
+				mould_trim_left = w.mould_trim_left, mould_trim_right = w.mould_trim_right,
 				structure = w.structure, structure_flip = w.structure_flip,
 				-- ([FP_FRAMING_VIEW] framing.lua)
 				frame_end = w.frame_end, frame_off = w.frame_off, frame_off2 = w.frame_off2,
@@ -2832,10 +2834,17 @@ do
 	end
 	function M.clip_copy()
 		local c = {plan = doc.plan_name, mats = {}, images = {}, nodes = {}, walls = {},
-				defs = {}, pts = {}, voxels = {}, insts = {}, rooms = {}}
+				defs = {}, pts = {}, voxels = {}, insts = {}, rooms = {}, trims = {}}
 		local function mats_of(ints)
 			for k, v in pairs(ints) do
 				local p = k:match("^mat") and doc.ents[v]
+				-- [FP_TRIMS] the trims it names, and their materials
+				local t = E.TRIM_REFS[k] and doc.ents[v]
+				if t and t.type == "definition" and not c.trims[v] then
+					c.trims[v] = {ints = copy_fields(t.ints), strs = copy_fields(t.strs),
+							pts = copy_fields(t.lists.pts)}
+					mats_of(t.ints)
+				end
 				if p and p.type == "palette" then
 					c.mats[v] = {ints = copy_fields(p.ints), strs = copy_fields(p.strs)}
 					-- [FP_IMAGE_MATERIAL] and an image's picture
@@ -2939,7 +2948,7 @@ do
 		local function mapped(ints)
 			local i = copy_fields(ints)
 			for k, v in pairs(i) do
-				if k:match("^mat") and v ~= 0 then
+				if (k:match("^mat") or E.TRIM_REFS[k]) and v ~= 0 then
 					i[k] = map[v] or 0
 				end
 			end
@@ -2964,6 +2973,20 @@ do
 			end
 			if not map[old] then
 				create(old, "palette", copy_fields(m.ints), copy_fields(m.strs))
+			end
+		end
+		-- [FP_TRIMS] Its trims: one of this plan's the same (name, outline
+		-- and material), else a new one
+		for old, t in pairs(c.trims or {}) do
+			local i, key = mapped(t.ints), table.concat(t.pts, ",")
+			for _, d in ipairs(of_type("definition")) do
+				if not map[old] and d.ints.kind == KIND.trim and d.ints.mat == i.mat and
+						d.strs.name == t.strs.name and table.concat(d.lists.pts, ",") == key then
+					map[old] = d.id
+				end
+			end
+			if not map[old] then
+				create(old, "definition", i, copy_fields(t.strs), {pts = copy_fields(t.pts)})
 			end
 		end
 		for old, p in pairs(c.nodes) do
@@ -4701,6 +4724,12 @@ local function build_props()
 							now, function(v)
 						set(sel.id, {ints = M.face_trim(w, face, k[2], v)})
 					end)
+					-- [FP_TRIMS] and its own trim (tool_trim.lua)
+					local tf = k[2] .. "_trim_" .. face
+					E.trim_choice(props, k[1] .. " trim", w[tf], {"as the room", 0},
+							function(v)
+						set(sel.id, {ints = {[tf] = v}})
+					end)
 					if now == 2 then
 						panel.button(props, k[1] .. ": the palette entry", function()
 							set(sel.id, {ints = {[mat] = default_material()}})
@@ -4782,6 +4811,11 @@ local function build_props()
 		for _, k in ipairs(finish and {{"Skirting", "skirt"}, {"Moulding", "mould"}} or {}) do
 			int_field(sel.id, k[1] .. " H mm", k[2] .. "_h", sel.ints[k[2] .. "_h"])
 			int_field(sel.id, k[1] .. " D mm", k[2] .. "_d", sel.ints[k[2] .. "_d"])
+			-- [FP_TRIMS] its cross-section (tool_trim.lua), then its size
+			E.trim_choice(props, k[1] .. " trim", sel.ints[k[2] .. "_trim"],
+					{"box H x D", 0}, function(v)
+				set(sel.id, {ints = {[k[2] .. "_trim"] = v}})
+			end)
 			panel.button(props, k[1] .. ": the palette entry (#" ..
 					sel.ints["mat_" .. k[2]] .. ")", function()
 				set(sel.id, {ints = {["mat_" .. k[2]] = default_material()}})
@@ -9263,6 +9297,7 @@ E.user_color, E.over_ui = user_color, over_ui
 local draw_overlay = load("overlay.lua")(E)
 load("tool_measure.lua")(E)
 load("tool_profile.lua")(E)
+load("tool_trim.lua")(E)
 E.default_material = default_material
 load("tool_roof.lua")(E)
 load("ground.lua")(E)
