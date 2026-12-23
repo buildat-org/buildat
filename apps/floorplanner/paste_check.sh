@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~1 min (2026-11-30)
-# covers: apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/shell.lua
+# covers: apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/shell.lua apps/floorplanner/main/client_lua/tool_trim.lua
 # [FP_PLAN_PASTE]: Ctrl+C in one plan, Ctrl+V in another. A local plan pa,
 # editing: a 4 x 3 m room with walls, a window in a wall, a voxel volume
 # and a palette entry "Paste red" on them (a drive event), the walls and
@@ -18,6 +18,9 @@
 # nothing, Esc closing it, its Look taking the plan's look from flat to
 # technical, then its Copy copying the selection as it was; in pb, after
 # its Paste, its Undo twice takes the paste back (more.png the menu).
+# [FP_TRIMS] pa's "Quarter round 21" made 25 x 25 and its room's skirting:
+# pb gets it as a sixth trim (its own preset of the name another outline),
+# its pasted room's skirting that one; the second paste matches it.
 #   apps/floorplanner/paste_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -37,6 +40,10 @@ frames 3
 event fp_paste_fixture
 wait_log 5000 fp_paste_fixture: done
 sync 5000
+event fp_trim pts Quarter_round_21 0 0 25 0 0 25
+wait_log 5000 fp_trim: pts
+event fp_trim room skirt Quarter_round_21
+wait_log 5000 fp_trim: room
 frames 3
 event fp_sel_dump
 $(more)
@@ -66,6 +73,7 @@ keypress return
 wait_log 20000 Entered the plan pb
 frames 3
 event fp_sel_dump
+event fp_trim dump
 C
 	ctrl V
 	cat <<C
@@ -75,9 +83,9 @@ wait_log 5000 Privileges:
 frames 3
 C
 	ctrl V
-	printf 'wait_log 5000 Pasted:\nsync 5000\nframes 5\nevent fp_sel_dump\nscreenshot %s\n' "$t/paste.png"
+	printf 'wait_log 5000 Pasted:\nsync 5000\nframes 5\nevent fp_sel_dump\nevent fp_trim dump\nscreenshot %s\n' "$t/paste.png"
 	ctrl V
-	printf 'wait_log 5000 Pasted:\nsync 5000\nframes 5\nevent fp_sel_dump\n'
+	printf 'wait_log 5000 Pasted:\nsync 5000\nframes 5\nevent fp_sel_dump\nevent fp_trim dump\n'
 	printf '%s\nclick Button "menu Copy*"\nframes 3\n' "$(more)"
 	printf '%s\nclick Button "menu Paste*"\n' "$(more)"
 	printf 'wait_log 5000 Pasted:\nsync 5000\nframes 5\nevent fp_sel_dump\n'
@@ -133,6 +141,19 @@ grep -aq "floorpla: The plan's look: 2" "$t/f.log" && [[ "${menu[2]}" == *"Look:
 [ "${pal[5]}" = "$((n0 + 1)) entries, 1 Paste red, 8 walls" ] ||
 	fail "pb after the menu's Undo twice: ${pal[5]}"
 echo "ok: the toolbar's ... menu: Paste greyed with nothing copied, Look flat to technical, Copy of the selection, Paste, Undo"
+python3 -I - "$t/f.log" <<'PY' || fail "the trims pasted ($t/f.log)"
+import re, sys
+log = open(sys.argv[1], errors="replace").read()
+d = [x.split("fp_trim: end")[0] for x in log.split("command: event fp_trim dump")[1:]]
+assert len(d) == 3, len(d)
+trims = [re.findall(r"fp_trim: trim (\d+) ([^\n]*)", x) for x in d]
+assert len(trims[0]) == 5 and len(trims[1]) == 6 and trims[2] == trims[1], trims
+new = (set(trims[1]) - set(trims[0])).pop()
+assert new[1] == "Quarter round 21", new
+faces = [set(re.findall(r"fp_trim: face \d+ skirt \d+ \w+ trim (\d+)", x)) for x in d]
+assert faces[1] == {new[0]} and faces[2] == {new[0]}, (faces, new)
+print("ok: pa's changed trim pasted into pb as a new one, matched the second time")
+PY
 if grep -aq "stack traceback\|Crash: SIG" "$t/f.log"; then
 	fail "$(grep -a -m1 -A5 "stack traceback\|Crash: SIG" "$t/f.log")"
 fi

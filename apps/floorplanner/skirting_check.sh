@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~1 min (2026-12-06)
-# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/rebuild.lua
+# covers: apps/floorplanner/main/main.cpp apps/floorplanner/main/client_lua/editor.lua apps/floorplanner/main/client_lua/rebuild.lua apps/floorplanner/main/client_lua/tool_trim.lua
 # [FP_SKIRTING] Skirting boards and ceiling mouldings. A local plan,
 # editing: the large plan (apps/floorplanner/test/large_plan.fpplan, saved
 # before them) imported has none drawn. A plan sk: a 4 x 3 m room with
