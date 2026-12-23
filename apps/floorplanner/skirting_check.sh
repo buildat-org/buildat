@@ -41,6 +41,15 @@
 # (edit.png). The Trim tool with "Quarter
 # round 21": a click low on an L face sets the L room's skirting, an
 # Alt+click another face's own, a click on the door's casing its trim.
+# Then: a 1001 mm outline refused; the quarter round's material "Skirt
+# red", the casings' own 0: the door's head seen from under it red on its
+# underside (head.png: the strip from the wall to the casing's depth,
+# drawn, in the trim's entry); the north-west half's skirting back (as its
+# room's), the split node 1 mm off line
+# and its east half's skirting a copy of the stepped moulding (45 deep
+# beside the other half's 12): both halves end square there, none past
+# its edge + depth (a mitre of the two meets metres away), and the
+# Quantities listing has the two same-named trims on two lines by id.
 #   apps/floorplanner/skirting_check.sh
 set -u
 . "$(dirname "$0")/../../util/check_lib.sh"
@@ -154,6 +163,16 @@ C
 	click "7400 900 2200 270 35.2" "6550 300 2200" 'keydown alt\nframes 2\n' 'keyup alt\n'
 	click "1525 1000 900 180 0" "1525 1000 60"
 	echo "event fp_trim dump"
+	# (a 1001 mm outline; the door's quarter round red by its trim, looked
+	# up at under its head; the split north wall a mm off straight, its
+	# east half's skirting a copy of the stepped one)
+	printf 'event fp_trim pts Quarter_round_21 0 0 1001 0 1001 20 0 20\nwait_log 5000 fp_trim: pts\n'
+	printf 'event fp_trim tmat Quarter_round_21 Skirt_red\nwait_log 5000 fp_trim: tmat\nsync 5000\n'
+	shot "2000 1800 300 180 -55" head.png
+	echo "event fp_image px 2000 2100 60 1800 2100 60"
+	echo "event fp_skirt face WALL5 left skirt 0"
+	printf 'event fp_trim split WALL3 Stepped_moulding_45\nwait_log 5000 fp_trim: split\nsync 5000\nframes 3\n'
+	printf 'event fp_trim dump\nevent fp_qty dump\n'
 	printf 'event fp_trim edit Stepped_moulding_45\nframes 10\nscreenshot %s\nkeypress escape\nframes 3\n' "$t/edit.png"
 	echo quit
 } > "$t/cmds.in"
@@ -277,12 +296,13 @@ for p in px[2].split("; "):
         assert not isred(c) and not isblue(c), ("skirting in plan.png", p, c)
 print("ok: plan.png no skirting colour where the skirting is")
 # [FP_TRIMS]
-trims = dict((n, int(i)) for i, n in re.findall(r"fp_trim: trim (\d+) ([^\n]*)", log))
+trims = dict((n, int(i)) for i, n in re.findall(r"fp_trim: trim (\d+) ([^\n]*)",
+        log.split("command: event fp_trim dump")[1]))
 rounded, stepped = trims["Skirting 12 x 58, rounded"], trims["Stepped moulding 45"]
 casing, qr = trims["Casing 12 x 42"], trims["Quarter round 21"]
 assert len(trims) == 5, trims
 tdumps = log.split("command: event fp_trim dump")[1:]
-assert len(tdumps) == 2, len(tdumps)
+assert len(tdumps) == 3, len(tdumps)
 def tfaces(d):
     d = d.split("fp_trim: end")[0]
     faces = {(r[1], int(r[2]), r[3]): (int(r[0]), int(r[4]), int(r[5]), int(r[6]))
@@ -306,7 +326,10 @@ assert sorted(int(c[2]) for c in cas) == [3768, 5136, 5268, 5268] and \
 door = set(c[0] for c in cas if c[2] == "5268")
 print("ok: the casings mitred: the door's on both faces 5268 mm a face; the "
       "window's on four sides inside, three outside")
-q = dict(re.findall(r"fp_qty: line (Trim: [^|]*?) \| plates \| ([\d.]+) m \|", log))
+qdumps = log.split("command: event fp_qty dump")[1:]
+assert len(qdumps) == 2, len(qdumps)
+qline = r"fp_qty: line (Trim: [^|]*?) \| plates \| ([\d.]+) m \|"
+q = dict(re.findall(qline, qdumps[0]))
 want_r = sum(v[3] for k, v in faces.items() if k[0] == "skirt") / 1000
 want_s = sum(v[3] for k, v in faces.items() if k[0] == "mould") / 1000
 assert abs(float(q["Trim: Skirting 12 x 58, rounded"]) - want_r) <= 0.051, (q, want_r)
@@ -325,5 +348,23 @@ assert [f.split()[0] for f in fl] == ["room", "wall", "definition"] and \
 assert int(fl[1].split()[1]) in lwalls, (fl, lwalls)
 print("ok: the Trim tool: a click the L's skirting, an Alt+click a face's own, a "
       "click on the casing the door's")
+assert re.search(r"fp_trim: pts A trim's outline is at most 1000 mm", log), "1001 mm"
+print("ok: a 1001 mm outline refused")
+h = rgb("head.png", re.findall(r"fp_image px: ([^\n]*)", log)[-1])
+# (facing down, shaded darker: red by its hue)
+assert all(c[0] > 60 and c[0] > 2 * max(c[1], c[2]) for c in h), \
+        ("the door head's underside in its trim's red", h)
+print("ok: head.png the casing's underside drawn, in its trim's entry (mat_trim 0)")
+dup = int(re.search(r"fp_trim: split (\d+)", log).group(1))
+faces3, _ = tfaces(tdumps[2])
+for w, d, t in ((walls[2], 45, dup), (walls[4], 12, rounded)):
+    v = faces3[("skirt", int(w), "left")]
+    assert v[1] == t and v[3] <= 1950 + d + 1, ("a mm off straight", w, v, dup)
+print("ok: a split wall a mm off straight, one half's trim deeper: square ends, "
+      "no piece past its edge + depth")
+q2 = re.findall(qline, qdumps[1])
+sm = sorted(n for n, _ in q2 if n.startswith("Trim: Stepped moulding 45"))
+assert sm == sorted("Trim: Stepped moulding 45 (#%d)" % i for i in (stepped, dup)), q2
+print("ok: two trims of one name, two lines by id")
 PY
 echo "PASS: skirting and mouldings by room, per face overrides, none in old plans or the plan view; trims swept and mitred, casings, the Trim tool"
