@@ -162,9 +162,14 @@ local hud = magic.ui.root:CreateChild("UIElement")
 hud.priority = -1100
 local hud_sig = nil
 
+-- ([KIT_NO_BODY] no body, no hands: no hotbar, no inventory)
+local function hands()
+	return P.hands and not (M.no_body and M.no_body())
+end
+
 local function shown()
 	-- ([KIT_LOBBY] none under a full screen)
-	return M.slots_own() and not E.editing and P.hands and not M.hud_off()
+	return M.slots_own() and not E.editing and hands() and not M.hud_off()
 end
 
 -- The hotbar's box (x, y of its first slot, slots, a slot's square), nil
@@ -177,6 +182,15 @@ local function hotbar_box()
 	local u = M.hud_unit()
 	local x, y = M.own_place("hotbar", n * u, u)
 	return x, y, n, u
+end
+
+-- [KIT_FRAME_HUD] The hotbar's frame (UI units: x0, y0, x1, y1), nil: none
+-- (controls.lua's hud_room)
+function M.hotbar_rect()
+	local x0, y0, n, u = hotbar_box()
+	if x0 then
+		return x0 - 4, y0 - 4, x0 + n * u, y0 + u
+	end
 end
 
 local function hotbar_at(x, y)
@@ -524,7 +538,7 @@ end)
 -- ---- Input
 local function playing()
 	-- ([KIT_UI_INPUT_GATE] a button clicked keeps the focus: a field's only)
-	return M.slots_own() and P.hands and not E.editing and not M.keys_ui()
+	return M.slots_own() and hands() and not E.editing and not M.keys_ui()
 end
 
 magic.SubscribeToEvent("KeyDown", function(_, data)

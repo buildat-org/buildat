@@ -41,6 +41,9 @@
 #      frames over a quarter of the way), then fitted to the new size.
 #  10. A second player (kitpal, landscape) beside 6's: with body false
 #      neither draws the other's body.
+#  11. The touch bar's Menu (6's touchscreen) counted as HUD: the board
+#      framed in the room it leaves; Kit's hotbar shown to the walker (1),
+#      none with body false (6, 10).
 set -u
 . "$(dirname "$0")/check_lib.sh"
 export BUILDAT_WORKBENCH_PROJECT=world
@@ -444,6 +447,23 @@ hint=$(grep -aoP 'workbench: the hint \K.*' "$p" | tail -1)
 # (none said: the line's empty from the start)
 [ -z "$hint" ] || [ "$hint" = '""' ] || fail "a walking hint with body false: $hint ($p)"
 echo "ok: body false on a touchscreen: no Jump, no hint (touch bar: $bar)"
+# 11: the Menu's room (6's last room, yaw 90): Kit's own counted, the
+# board within it
+room=$(grep -aoP "kit: frame room \K.*\([1-9][0-9]* Kit's own\), yaw 90" "$p" | tail -1)
+[ -n "$room" ] || fail "the touch bar's Menu not counted in the frame's room ($p)"
+case "$bar" in *Menu*) ;; *) fail "no Menu on the touch bar: $bar ($p)";; esac
+read -r x0 x1 y0 y1 yaw key <<< "$(fr "$p" 1)"
+read -r ra rb rc rd <<< "$(echo "$room" | sed -E 's/^x ([-0-9.]+)\.\.\.([-0-9.]+), y ([-0-9.]+)\.\.\.([-0-9.]+) .*/\1 \2 \3 \4/')"
+awk -v a="$ra" -v b="$rb" -v c="$rc" -v d="$rd" -v x0="$x0" -v x1="$x1" -v y0="$y0" -v y1="$y1" \
+	'BEGIN { e = 0.01; exit !((b < 0.99 || d < 0.99) && x0 >= a - e && x1 <= b + e &&
+		y0 >= c - e && y1 <= d + e) }' ||
+	fail "portrait: the board not in the room the Menu leaves: room $room, board x $x0...$x1, y $y0...$y1"
+echo "ok: the touch bar's Menu counted: room $room; the board x $x0...$x1, y $y0...$y1"
+grep -aq "kit: hud: hotbar [0-9]* slots" "$c" || fail "no hotbar shown to the walker ($c)"
+for l in "$p" "$t/pal.log"; do
+	! grep -a "kit: hud: hotbar [0-9]* slots" "$l" || fail "a hotbar with body false ($l)"
+done
+echo "ok: the walker's hotbar shown, none with body false"
 # 10
 in_room "$t/pal.log" 1 "entity $BOARD" "the second player, landscape" top
 for l in "$p" "$t/pal.log"; do
