@@ -40,6 +40,10 @@ export BUILDAT_TEST_EDITOR_FONT="${BUILDAT_TEST_EDITOR_FONT:-100}"
 # clicks were measured. A native client only; util/web_drive.js asks the
 # page for the same.
 export BUILDAT_TEST_KIT_UI_MODE="${BUILDAT_TEST_KIT_UI_MODE:-1}"
+# [NEW_HOST_SMALL_FAULTS] The ntfy question at an admin's first login, where
+# the checks answer it, not only once someone else has been on the server
+# (admin_notify_check.sh runs without)
+export BUILDAT_TEST_NTFY_ASK=1
 # [TOUCH_MOUSE_FINGERS] A shell that exported it for trying the touch UI by
 # hand would make every BUILDAT_TOUCH=1 check's mouse_* and clicks fingers;
 # touch_mouse_check.sh sets it on its own command line

@@ -691,6 +691,17 @@ function show_create(error_text)
 		-- an unknown name
 		send_login(n, pw, code and code:GetText() or "", nil, nil, "", "", true)
 	end
+	-- Enter: the next field, and in the last one the account
+	local fields = {name, password, password2, code}
+	for i, e in ipairs(fields) do
+		magic.SubscribeToEvent(e, "TextFinished", function()
+			if fields[i + 1] then
+				fields[i + 1]:SetFocus(true)
+			else
+				create()
+			end
+		end)
+	end
 	local button = w:CreateChild("Button")
 	button:SetStyle("PrimaryButton")
 	button.minHeight = 30

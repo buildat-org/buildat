@@ -22,7 +22,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 out=$(mkdir -p "$1" && cd "$1" && pwd); shift
 sizes=${*:-p412x915 p360x780 l915x412 t800x1280 t1280x800 d1600x900 fp412x915}
 export BUILDAT_STARPORT_DEFAULT=https://127.0.0.1:9 BUILDAT_AITTA_DEFAULT=https://127.0.0.1:9 \
-	BUILDAT_HEARTH_DEFAULT=https://127.0.0.1:9
+	BUILDAT_HEARTH_DEFAULT=https://127.0.0.1:9 BUILDAT_TEST_NTFY_ASK=1
 status=0
 for s in $sizes; do
 	# Touch; the editor's narrow() (Tools and Inspector are the bar's);

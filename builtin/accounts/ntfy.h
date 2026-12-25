@@ -224,12 +224,19 @@
 	// unless they said never. Not on a server the launcher started that
 	// is not open to the LAN: only this machine reaches it, so nobody is
 	// there to report anything (it came up over the pause menu of the
-	// owner's own floor plan).
+	// owner's own floor plan). Nor before anyone else has been here (no
+	// account but this one and no guest ever: [NEW_HOST_SMALL_FAULTS] a new
+	// server's first admin met it before anything was made); the page is in
+	// My account. BUILDAT_TEST_NTFY_ASK, the checks', asks at once.
 	void ntfy_ask(PeerId peer, const ss_ &name)
 	{
 		if(level(name) < LV_MODERATOR || !ntfy_get("ntfy/", name).empty() ||
 				ntfy_get("ntfy_ask/", name) == "never" ||
 				(m_launched && !m_lan_open))
+			return;
+		ss_ x;
+		if(m_store->list("auth/").size() < 2 && !m_store->get("last_guest", x) &&
+				!getenv("BUILDAT_TEST_NTFY_ASK"))
 			return;
 		send(peer, "accounts:ntfy_ask", pack(ntfy_suggest(name)));
 	}

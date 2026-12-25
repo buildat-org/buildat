@@ -13,6 +13,9 @@
 # everyone to log in; loopback is non-local on it. Its registration is closed,
 # so the first (admin) account needs the setup code from the server's log.
 #
+#   4. in the Create window Enter goes field by field and in the last one
+#      makes the account ([NEW_HOST_SMALL_FAULTS]).
+#
 # The two-password-match of the Create window is client-only Lua (pw ~= pw2)
 # and is not driven here; the scripted login carries one password.
 #
@@ -79,4 +82,25 @@ $(echo "$c3" | grep -iE 'login|join|refused' | tail -5)"
 [ "$(nolog "$t/srv.log" | grep -c "New account alice")" = 1 ] ||
 	fail "the account was made more than once"
 
-echo "PASS: a plain login refuses an unknown name; a create login makes the account and it logs in"
+# 4. the Create window by the keyboard alone, its focus on the name
+"$here"/Build/bin/buildat -o launch_ui=launch_menu -s "127.0.0.1:$port" -D "$t/u4" \
+	-w 640x700 -u 1 -l 3 -o sound_mute=1 -c - > "$t/u4.log" 2>&1 <<'C' ||
+wait_log_any 20000 accounts: the login page shown
+frames 3
+click Button "Create a new account"
+frames 3
+text zoe
+keypress Return
+frames 2
+text secret123
+keypress Return
+frames 2
+text secret123
+keypress Return
+wait_log_any 10000 Login refused: 
+quit
+C
+	fail "Enter in the Create window's last field ($(tail -3 "$t/u4.log"))"
+nolog "$t/srv.log" | grep -q "New account zoe" && fail "zoe made without a code"
+
+echo "PASS: a plain login refuses an unknown name; a create login makes the account and it logs in; Enter goes through the Create window"
