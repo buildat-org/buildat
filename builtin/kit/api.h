@@ -168,7 +168,15 @@ namespace interface
 //                               takes the player's controls for its movement
 //                               ([KIT_VEHICLE_MOVEMENTS] the nearest movement on it or
 //                               above it: a seat is a child entity on a deck, one
-//                               holder a vehicle)
+//                               holder a vehicle). [KIT_TABLE_IN_WORLD] With no
+//                               movement on it or above it it is a chair
+//                               (kit/seat): its sitter's body is put at it and
+//                               stands still, F or Exit gets up where they
+//                               stood, and its frame parameter is their view
+//                               (top_down's, its pitch; a cursor; whatever
+//                               kit/controls' camera): the entity it names, or 0
+//                               the kit/table it is under; neither, a bench: the
+//                               game's camera. One sitter a chair; no bots
 //                            -- [KIT_VEHICLE_MOVEMENTS] A movement on a free object's
 //                               root, or on an entity under something that moves, is
 //                               steered in play: the server steps it (step(s, i, dt, w,
@@ -478,6 +486,11 @@ namespace interface
 //   on_input(c, input, value, by), on_use(c, by), on_voxel(c, voxel, by),
 //   on_timer(c, name, player), on_enter(c, by), on_leave(c, by),
 //   on_join(c, by), on_away(c, by) ([KIT_SMALL_PIECES]; below),
+//   [KIT_TABLE_IN_WORLD] on_sit(c, by, chair), on_rise(c, by, chair) (a player
+//   takes a chair, an entity's id, or leaves it, by a leave of the game, Stop
+//   or, before its on_remove, the chair's removal too: each type of the chair's
+//   entity and of those above it; from chair to chair on_rise first, c.players'
+//   seat the new one by then),
 //   [KIT_API_1] (finding 16) on_give(c, by) (kit/starting_kit's: a starting
 //   kit for the player by, at a round's start, and where its `when`
 //   parameter is "spawn" at each respawn too; each instance in the
@@ -686,7 +699,12 @@ namespace interface
 //   of that type, a deck or dice beside them), away and back by by,
 //   watchers, rounds (mode all) or turns (order; next: a seat's by, the
 //   next turn theirs), time limits (timeout: the game makes the late
-//   seat's move) and the cameras (frame to kit/controls' frame); the
+//   seat's move); mode free: each seat's rounds at its own pace (turn by
+//   each as its next begins, its number the roster's round, its end by its
+//   limit the roster's due, by the clock of c.now), or the rules pick who
+//   may act (act: a by, a list, "all", nothing, or {who, except, limit}: an
+//   auction, a trade, an answer to a move), all_done once those are done;
+//   and the cameras (frame to kit/controls' frame); the
 //   game's own type, a component on the table's entity, keeps the rules:
 //   it gets the table's outputs as its inputs of the same names (began,
 //   round, turn, all_done, timeout, ended, left, back) with no links (c:send
@@ -697,7 +715,18 @@ namespace interface
 //   acting, waiting, done, away, gone (a guest who left, a removed bot) or
 //   watching; phase idle, play or over; round; turn). timeout and turn are
 //   by "app" when their seat's player is not here: act on their value, the
-//   seat's by. The outputs are by "app" (no player) or a player: link them
+//   seat's by. [KIT_TABLE_IN_WORLD] Its param who "chairs": it seats those
+//   sitting on the chairs (kit/seat) among its children, not everyone here:
+//   several tables in one world, each with its players, a chair's view framed
+//   on its table; getting up is left, any chair of it again back; who sits
+//   down mid-game watches until the next start; order "chair": as the chairs
+//   stand among its children. The roster's entity is then the chair, a
+//   sitter's clicks, uses and reports reach the table's entities at any
+//   distance and nothing else, and those of everybody else are refused (a
+//   bell's or a card's on_use too). A game whose players have no body
+//   (kit/controls' body false) seats everyone, so one prefab is a whole
+//   game or a table in a room.
+//   The outputs are by "app" (no player) or a player: link them
 //   by id, as a name link is dropped by "app". Hidden moves by per_player
 //   state. types/table.lua's head. [KIT_VIEW_FRAME] The others' boards as
 //   a mini-map: kit/ui_view's target (the table's entity) frames it in the
@@ -1498,7 +1527,8 @@ namespace interface
 //   heading (degrees, their body's own: its movement state's yaw, a car's
 //   nose; else the entity's) and alive (placed,
 //   not waiting to respawn, their health's hp above 0 where they have
-//   one); away true when they are in another scene than the entity (a
+//   one), [KIT_TABLE_IN_WORLD] seat (the chair they sit on, its entity's id;
+//   nil none) and camera (true: they have no body); away true when they are in another scene than the entity (a
 //   placed one's; never on the root's), scene the one they are in.
 //   reads_regions = true -- c:region_at({x, y, z}): the region deciding the
 //   cell the point is in (the smallest enabled one of its scene, as

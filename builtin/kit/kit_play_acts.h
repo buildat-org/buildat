@@ -89,12 +89,20 @@
 			d2 += (w[k] - pi->second.pos[k]) * (w[k] - pi->second.pos[k]);
 		if(controls_params(scene, pi->second.player).get("body").is_false())
 			d2 = 0;
+		// [KIT_TABLE_IN_WORLD] from a chair: what is at its table, that alone
+		ss_ why;
+		const int reach = chair_reach(peer, e, &why);
+		if(reach < 0){
+			tell(peer, why);
+			return refuse(why);
+		}
+		if(reach > 0)
+			d2 = 0;
 		if(d2 > m_host.use_range * m_host.use_range)
 			return refuse("out of range");
 		// [KIT_USE_ACCESS] The region's use rule for the player first (its
 		// allow hook may run and change the tree: the entity again), then
 		// each part's own use; a refusal told
-		ss_ why;
 		const pv::Vector3DInt32 c = voxel_p(e);
 		if(!allows(peer, "use", c.getX(), c.getY(), c.getZ(), &why)){
 			tell(peer, why);
@@ -121,9 +129,10 @@
 				why = "Too far away";
 				continue;
 			}
-			// [KIT] stage 4h: a seat taken ([KIT_NO_BODY] not by a camera alone)
+			// [KIT] stage 4h: a seat taken ([KIT_NO_BODY] not by a camera alone);
+			// [KIT_TABLE_IN_WORLD] or a chair
 			if(!seated && m_host.controls && m_types[in.type].decl.get("seat").
-					is_true() && vehicle_of(e2) && m_bodies[peer].put &&
+					is_true() && m_bodies[peer].put &&
 					!m_bodies[peer].camera && m_bodies[peer].seat != id){
 				seat(peer, id);
 				seated = any = true;
@@ -2426,7 +2435,10 @@
 			world_of(it->second, w);
 			for(int k = 0; k < 3; k++)
 				d2 += (w[k] - p.pos[k]) * (w[k] - p.pos[k]);
-			if(d2 > m_host.use_range * m_host.use_range)
+			// [KIT_TABLE_IN_WORLD] as a use: from a chair what is at its table
+			ss_ no;
+			const int reach = chair_reach(peer, it->second, &no);
+			if(reach < 0 || (!reach && d2 > m_host.use_range * m_host.use_range))
 				id = 0;
 		}
 		ss_ why;

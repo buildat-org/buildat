@@ -1948,6 +1948,17 @@ namespace kit {
 				else if(!show.get("usable").is_true())
 					show.set("usable", ss_("locked"));
 			}
+			// [KIT_TABLE_IN_WORLD] a chair ("used": by another type on it as
+			// well, clicked with no body too); a table that is its chairs' only
+			if(ty.decl.get("seat").is_true() && !vehicle_of(e)){
+				bool used = false;
+				for(const Instance &o : e.comps)
+					used = used || (use_kind(e, o) &&
+							!m_types[o.type].decl.get("seat").is_true());
+				show.set("chair", used ? json::Value("used") : json::Value(true));
+			}
+			if(by_chairs(in))
+				show.set("chairs", true);
 			// [KIT] stage 4j: a region's extent by its parameter (its state's
 			// size while resized), and its border drawn in play
 			if(!ty.region.empty() && show.get("region").is_undefined()){

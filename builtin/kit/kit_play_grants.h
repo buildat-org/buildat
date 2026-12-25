@@ -1938,6 +1938,12 @@
 	void Module::body_movement_of(Body &b, ss_ &type, json::Value &params,
 			const ss_ &scene, uint64_t player)
 	{
+		// [KIT_TABLE_IN_WORLD] a chair's: none
+		if(b.chair){
+			type = "";
+			params = json::object();
+			return;
+		}
 		// [KIT_VEHICLE_MOVEMENTS] the vehicle's, a seat's or what it is on; play's
 		// parameters over its own
 		if(b.seat)
@@ -2005,7 +2011,36 @@
 		const Peer &pe = m_peers[peer];
 		// [KIT_SCENE_TREE] their scene's nearest kit/controls
 		// ([KIT_PLAYER_PARAMS] their own parameters over: their camera alone)
-		const json::Value p = controls_params(pe.scene, pe.player);
+		json::Value p = controls_params(pe.scene, pe.player);
+		// [KIT_TABLE_IN_WORLD] in a chair: its table framed whatever the game's
+		// camera is, from the chair's side, the pointer a cursor, by kit/controls'
+		// own frame (its blend, its margin; the player's own target of its input
+		// frame over the table)
+		auto bi = m_bodies.find(peer);
+		uint64_t chair_view = 0;
+		if(bi != m_bodies.end() && bi->second.chair){
+			const uint64_t seat = bi->second.seat;
+			double pitch = 45, w[3];
+			chair_view = chair_frame(seat, &pitch);
+			json::Value ch = json::object();
+			c.set("seat", (int64_t)seat);
+			if(chair_view){
+				Turn wq;
+				world_of(m_entities[seat], w, &wq);
+				p = p.deepcopy();
+				p.set("camera", ss_("top_down"));
+				p.set("pointer", ss_("cursor"));
+				p.set("frame", (int64_t)chair_view);
+				p.set("frame_turn", false);
+				p.set("ortho", false);
+				p.set("angle", pitch);
+				p.set("yaw", wq.yaw());
+				ch.set("frame", (int64_t)chair_view);
+			}
+			if(const uint64_t t = table_of(seat))
+				ch.set("at", (int64_t)t);
+			c.set("chair", ch);
+		}
 		c.set("params", p);
 		// The signals' state, those for everyone and this player's
 		const Instance *ci = scene_instance("kit/controls", pe.scene);
@@ -2015,6 +2050,18 @@
 				const ss_ by = jstr(*it, "by");
 				if(jstr(p, "to") == "player" && !by.empty() && by != pe.name)
 					continue;
+				if(chair_view && it.key() == "camera")
+					continue;
+				if(chair_view && it.key() == "frame"){
+					const ss_ me = itos(pe.player);
+					const json::Value &own = (*it).get("targets").get(me);
+					json::Value f = (*it).deepcopy(), t = json::object();
+					if(!own.is_undefined())
+						t.set(me, own);
+					f.set("targets", t);
+					sig.set(it.key(), f);
+					continue;
+				}
 				sig.set(it.key(), *it);
 			}
 		c.set("signals", sig);
@@ -2027,7 +2074,6 @@
 		if(fpi != m_fog_peers.end() && fpi->second.fogged &&
 				!fpi->second.team.empty())
 			c.set("fog", true);
-		auto bi = m_bodies.find(peer);
 		if(bi != m_bodies.end() && !bi->second.type.empty()){
 			Body &b = bi->second;
 			json::Value m = json::object();
@@ -2739,7 +2785,8 @@
 		// ([KIT_CLIENT_REACT] (9) 8: out of play, the body kept drawn on its own
 		// client, a kit/lobby's keep_own_body; hidden from the rest as 4 is)
 		// ([KIT_RTS] 16: a camera alone, drawn by no client)
-		const int flags = (b.dig != 0 ? 1 : 0) | (b.seat ? 2 : 0) |
+		// ([KIT_TABLE_IN_WORLD] 32: in a chair, drawn sitting)
+		const int flags = (b.dig != 0 ? 1 : 0) | (b.chair ? 32 : b.seat ? 2 : 0) |
 				(out_of_play(pi->second.player) ? 4 : 0) |
 				(pi->second.lobby_out && pi->second.lobby_keep ? 8 : 0) |
 				(b.camera ? 16 : 0);

@@ -431,8 +431,8 @@ namespace kit {
 				"on_died", "on_enter", "on_event", "on_fall", "on_give", "on_hit",
 				"on_input", "on_inventory", "on_item", "on_join", "on_leave",
 				"on_order", "on_params", "on_reload", "on_remove", "on_report",
-				"on_session_end",
-				"on_session_start", "on_start", "on_timer", "on_tool", "on_ui",
+				"on_rise", "on_session_end",
+				"on_session_start", "on_sit", "on_start", "on_timer", "on_tool", "on_ui",
 				"on_use", "on_voxel", "plan", "step"};
 		return H;
 	}

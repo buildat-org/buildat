@@ -216,7 +216,15 @@ end
 
 -- A body drawn: where (its feet), its yaw and pitch, how fast it goes
 -- (m/s), whether it digs or swung, the dt
-local function draw_body(b, at, yaw, pitch, speed, mining, h, dt)
+-- ([KIT_TABLE_IN_WORLD] sit: on a chair, its legs level, the hips SIT_H over
+-- the floor)
+local SIT_H = 0.5
+local function draw_body(b, at, yaw, pitch, speed, mining, h, dt, sit)
+	if sit then
+		at = at - magic.Vector3(0, model.parts.Leg_Left.pivot[2] * model.unit * h /
+				MODEL_H - SIT_H, 0)
+		speed = 0
+	end
 	b.root.position = at
 	b.root.rotation = magic.Quaternion(0, yaw, 0)
 	local s = model.unit * h / MODEL_H
@@ -248,6 +256,16 @@ local function draw_body(b, at, yaw, pitch, speed, mining, h, dt)
 	end
 	b.frame = (b.frame + dt * rate) % #model.anims[anim]
 	pose(b, anim, b.frame, pitch)
+	for _, pn in ipairs(sit and {"Leg_Left", "Leg_Right"} or {}) do
+		local pv, up = model.parts[pn].pivot, magic.Quaternion(-80, 0, 0)
+		local p = magic.Vector3(pv[1], pv[2], pv[3])
+		b.parts[pn].position = p - up * p
+		b.parts[pn].rotation = up
+	end
+	if sit ~= b.sit then
+		b.sit = sit
+		log:info("kit: player " .. b.id .. (sit and " sits" or " stands"))
+	end
 end
 
 -- The teams' colours by member (kit/team's: show.team_color, state
@@ -437,7 +455,7 @@ function M.draw_players(own, yaw, pitch, h, show_own)
 			local flags = tonumber(pflags) or 0
 			-- In a seat or out of play (waiting to respawn): not drawn
 			-- ([KIT_RTS] 16: a camera alone, never)
-			local hidden = (flags % 8 >= 2 or flags >= 16) and id ~= P.you
+			local hidden = (flags % 8 >= 2 or flags % 32 >= 16) and id ~= P.you
 			local b = bodies[id]
 			if not hidden then
 				seen[id] = true
@@ -552,9 +570,10 @@ function M.draw_players(own, yaw, pitch, h, show_own)
 				b.pitch = pt
 				set_item(b, item)
 				draw_body(b, at, b.yaw, math.max(-60, math.min(60, pt or 0)), speed,
-						mining_now(b, sw, dig, t), id == P.you and h or 1.7, dt)
+						mining_now(b, sw, dig, t), id == P.you and h or 1.7, dt,
+						flags % 64 >= 32)
 				hooked(b, id, n, at, draw, shown)
-			elseif not b and flags >= 16 and not unmade[id] then
+			elseif not b and flags % 32 >= 16 and not unmade[id] then
 				-- ([KIT_FRAME_HUD] said once, for a drive)
 				unmade[id] = true
 				log:info("kit: player " .. id .. "'s body not drawn (a camera alone)")
@@ -562,7 +581,7 @@ function M.draw_players(own, yaw, pitch, h, show_own)
 				show_body(b, false)
 				if not b.hidden then
 					log:info("kit: player " .. id .. "'s body hidden (" ..
-							(flags >= 16 and "a camera alone" or
+							(flags % 32 >= 16 and "a camera alone" or
 							flags % 4 >= 2 and "in a seat" or "out of play") .. ")")
 				end
 				b.hidden = true
@@ -632,7 +651,7 @@ function M.others_bodies(r, h)
 	local out = {}
 	for id, b in pairs(bodies) do
 		local s = b.samples
-		if id ~= P.you and not b.hidden and s and #s > 0 then
+		if id ~= P.you and not b.hidden and not b.sit and s and #s > 0 then
 			local a, z = s[#s], s[#s - 1]
 			local vx, vz = 0, 0
 			if z and a.t - z.t > 1e-3 then

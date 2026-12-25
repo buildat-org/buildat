@@ -769,11 +769,15 @@
 		if(!p.player || p.guest || p.editing || p.name.empty() || !remembers())
 			return;
 		json::Value s = json::object(), pos = json::array();
+		auto bi = m_bodies.find(peer);
+		// ([KIT_TABLE_IN_WORLD] in a chair: where they stood)
+		const json::Value &sp = bi != m_bodies.end() && bi->second.chair ?
+				bi->second.stood.get("pos") : json::Value();
 		for(int k = 0; k < 3; k++)
-			pos.append(p.pos[k]);
+			pos.append(pos_ok(sp) ? sp.at(k).as_number() + (k == 1 ? 0.5 : 0) :
+					p.pos[k]);
 		s.set("scene", p.scene);
 		s.set("pos", pos);
-		auto bi = m_bodies.find(peer);
 		s.set("yaw", bi != m_bodies.end() ? bi->second.look_yaw : 0.0);
 		m_spots.set(p.name, s);
 		m_runtime_dirty = true;
@@ -1148,6 +1152,7 @@
 	{
 		if(!m_session.running)
 			return;
+		rise_from(nullptr); // [KIT_TABLE_IN_WORLD]
 		watch(false);
 		flush_copies();
 		// The round's marked cells as they are now: the kept ones go back
@@ -1598,6 +1603,16 @@
 		for(const auto &c : change)
 			if(!c.second.is_null())
 				m_pending_ids.insert(c.first);
+		// [KIT_TABLE_IN_WORLD] a chair deleted or taken from its table
+		std::set<uint64_t> gone;
+		for(const auto &c : change){
+			auto ei = m_entities.find(c.first);
+			if(ei != m_entities.end() && (c.second.is_null() ||
+					(uint64_t)json::jint(c.second, "parent", 1) != ei->second.parent))
+				gone.insert(c.first);
+		}
+		if(m_session.running && !gone.empty())
+			rise_from(&gone);
 		for(const auto &c : change)
 			if(c.second.is_null() && m_session.running &&
 					m_entities.count(c.first))
@@ -3213,6 +3228,8 @@
 	// A bot gone with what is under it, what it carried and drove let go
 	void Module::remove_bot(uint64_t bid)
 	{
+		const std::set<uint64_t> gone = {bid};
+		rise_from(&gone); // [KIT_TABLE_IN_WORLD]
 		for(uint64_t x : group_of(bid, MAX_ENTITIES)){
 			auto it = m_entities.find(x);
 			if(it == m_entities.end())
