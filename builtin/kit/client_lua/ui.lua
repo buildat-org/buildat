@@ -135,6 +135,15 @@ local PIE_STEPS = 32
 local U = {}
 -- [id][key] = this player's own of a per_player state
 local mine = {}
+-- [KIT_BOARD_GAMES] [id][key] = true: one changed, for its client parts'
+-- on_state (module.lua takes them: M.mine_changed; all: every key it has,
+-- as after a part's on_add)
+local mine_new = {}
+function M.mine_changed(id, all)
+	local t = mine_new[id]
+	mine_new[id] = nil
+	return all and mine[id] or t
+end
 -- Up while a panel with a button is (the pointer freed): an element of
 -- its own, so edit mode's overlay never counts
 local want = magic.ui.root:CreateChild("UIElement")
@@ -178,9 +187,16 @@ buildat.sub_packet("kit:mine", function(data)
 			P.nodes[id].calm = 0
 		end
 	end
+	local function changed(id, key)
+		stir(id)
+		mine_new[id] = mine_new[id] or {}
+		mine_new[id][key] = true
+	end
 	if m.all then
-		for id in pairs(mine) do
-			stir(id)
+		for id, t in pairs(mine) do
+			for key in pairs(t) do
+				changed(id, key)
+			end
 		end
 		mine = {}
 	end
@@ -189,7 +205,7 @@ buildat.sub_packet("kit:mine", function(data)
 		if id and type(o.key) == "string" then
 			mine[id] = mine[id] or {}
 			mine[id][o.key] = o.value
-			stir(id)
+			changed(id, o.key)
 		end
 	end
 end)

@@ -203,7 +203,9 @@ namespace interface
 //              beside it or not) is a table
 //              {"player:<id>": v} (a `by`'s key), each client sent only
 //              its own player's v ("kit:mine" {"all": bool, "list":
-//              [{"id", "key", "value"}]}; null: none) while in its scene.
+//              [{"id", "key", "value"}]}; null: none) while in its scene;
+//              a client part's on_state(e, key) hears of its change, the
+//              value e:shown(key) ([KIT_BOARD_GAMES]).
 //              In a run it is a plain table: `for by, v in
 //              pairs(c.state.<key>)` lists every player's entry, and
 //              c.state.<key>[by] = nil clears one (a table changed in

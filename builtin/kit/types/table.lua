@@ -321,7 +321,8 @@ return {
 		at = {default = 0},
 		taken = {default = 0},
 		next = {default = 0},
-		came = {default = {}},
+		-- (kept: a Stop and Play keeps the join order, not the re-arrival's)
+		came = {default = {}, kept = true},
 		first = {default = false},
 		settling = {default = false},
 	},

@@ -23,7 +23,9 @@
 #   3. kitbob quits on his turn: left, timed out at once (away), kitboss's
 #      turn; back on a new client: back, seat 2 his, the mover not sent
 #      back; kitboss's move: all_done 3, round 4 his turn.
-#   4. stop "over": ended over; all mode, follow own, order name,
+#   4. stop "over": ended over. [KIT_BOARD_GAMES] Stop and Play (the
+#      clients come again kitboss, kitcat, kitbob): start seats kitboss and
+#      kitbob, the join order kept; stop "over". All mode, follow own, order name,
 #      time_limit 3, rounds 2: start seats kitbob and kitboss (kitcat
 #      watches), each one's camera on their own seat, kitcat's on none;
 #      kitboss moves, kitbob not: timeout for him 3 s after, all_done 1,
@@ -276,6 +278,19 @@ m=$(mark "$SL")
 try stop kitboss '"over"'
 await "$SL" "$m" 5 "tgame ended over by app"
 await "$SL" "$m" 5 "kit/controls $C: frame 0 *$"
+m=$(mark "$CL") mc=$(mark "$t/cat.log")
+cmd 'event kit_edit {"op": "stop"}'
+await "$CL" "$m" 10 "kit editor: the server is Ended"
+cmd 'event kit_edit {"op": "play"}'
+await "$CL" "$m" 10 "kit editor: the server is Running"
+await "$t/cat.log" "$mc" 20 "tgame seats idle( [a-z]+:0:watching){3}$"
+came=$(tail -c +$((mc + 1)) "$t/cat.log" | grep -aoP "tgame seats idle( [a-z]+:0:watching){3}$" | tail -1)
+m=$(mark "$SL")
+try start kitboss
+await "$SL" "$m" 10 "${L}began kitboss, kitbob$"
+try stop kitboss '"over"'
+await "$SL" "$m" 5 "tgame ended over by app"
+echo "ok: Stop and Play ($came): start seated kitboss and kitbob, the order they came kept"
 set_p mode '"all"'
 set_p follow '"own"'
 set_p order '"name"'
@@ -351,4 +366,4 @@ await "$SL" "$m" 5 "tgame all_done 1 by app"
 none "$SL" "$m" "tgame timeout" "a timeout in the new game"
 echo "ok: every seat away: the limit again and again, no timeout; start replaced the game (ended stopped), kitboss and kitcat at random"
 for n in boss cat; do echo quit > "$t/$n.cmd"; done
-echo "PASS: kit/table: seats by seat_type in join, name and random order, turns in order with next, a timeout, a latecomer watching, away and back, a bot gone, everyone away, a replaced game, stop over and rounds over, the frames on kit/controls, its outputs to the game's types only ($t)"
+echo "PASS: kit/table: seats by seat_type in join (kept across Stop and Play), name and random order, turns in order with next, a timeout, a latecomer watching, away and back, a bot gone, everyone away, a replaced game, stop over and rounds over, the frames on kit/controls, its outputs to the game's types only ($t)"
