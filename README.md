@@ -12,6 +12,9 @@ run.
 
 What runs on it:
 
+* **Workbench** (`apps/workbench`) -- games made in an editor, together and
+  while they run: voxels, components placed and linked (Kit), and components
+  of the game's own in Lua. An AI agent can edit a game too, over MCP.
 * **Luanti games** -- `apps/vanilla` runs a Luanti game and world
   (VoxeLibre and others, installed from ContentDB) inside buildat_server,
   and `extensions/luanti_client` plays on a real Luanti server.
@@ -28,7 +31,7 @@ What runs on it:
   players and saved.
 
 Download a build for Linux or Windows from
-[Releases](https://github.com/celeron55/buildat/releases), or build it
+[Releases](https://github.com/buildat-org/buildat/releases), or build it
 as below. More at https://www.buildat.org.
 
 The apps
@@ -46,7 +49,7 @@ Starport listing uses it as its kind unless `starport.json` names one.
   `skeldat` (a bounded voxel world that bones and skeletons take over),
   `hillclimb` (laps of a circuit on a hill, or a timed climb, on generated
   ground).
-* Apps: `starport`, `aitta`, `hearth`, `floorplanner`.
+* Apps: `workbench`, `starport`, `aitta`, `hearth`, `floorplanner`.
 * Other: `play`, which serves the web client and has no game of its own.
   Its page starts on the launch menu. A Starport lists its origin in
   `web_clients` (doc/starport.txt).
