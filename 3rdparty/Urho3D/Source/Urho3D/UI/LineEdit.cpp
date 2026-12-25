@@ -442,6 +442,14 @@ void LineEdit::OnDoubleClick(const IntVector2& position, const IntVector2& scree
         return;
     if (pos >= cs.Size())
         pos = cs.Size() - 1;
+    // (a finger's between two words, or on a mark beside one: that word)
+    if (touch_ == TOUCH_SELECT && !IsWordChar(cs[pos]))
+    {
+        if (pos > 0 && IsWordChar(cs[pos - 1]))
+            --pos;
+        else if (pos + 1 < cs.Size() && IsWordChar(cs[pos + 1]))
+            ++pos;
+    }
     unsigned start = pos, end = pos + 1;
     if (IsWordChar(cs[pos]))
     {
