@@ -515,7 +515,14 @@ local function lay_out(s, kb)
 	end
 	if not w.visible and s.edit then
 		w.visible = true
-		if not long then
+		if long then
+			-- (the place scrolled to while it was narrow is no more: its
+			-- top, or as far down as the caret needs)
+			local c = s.edit.cursorPosition
+			s.edit.childOffset = magic.IntVector2(0, 0)
+			s.edit.cursorPosition = 0
+			s.edit.cursorPosition = c
+		else
 			s.edit:SetFocus(true)
 		end
 	end
