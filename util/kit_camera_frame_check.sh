@@ -44,6 +44,9 @@
 #  11. The touch bar's Menu (6's touchscreen) counted as HUD: the board
 #      framed in the room it leaves; Kit's hotbar shown to the walker (1),
 #      none with body false (6, 10).
+#  12. [KIT_BOARD_GAMES] An entity with nothing of its own drawn
+#      (local/fgroup) and two local/fdrawn under it, 24 m apart: framing it
+#      fits both drawings (the camera over 1.5 times the board's distance).
 set -u
 . "$(dirname "$0")/check_lib.sh"
 export BUILDAT_WORKBENCH_PROJECT=world
@@ -110,8 +113,11 @@ return {
 }'''
 print("event kit_type " + json.dumps({"op": "put", "name": "fdrawn", "source": src,
 	"client": client}))
+# A group: no look, nothing drawn (a table its seats' boards are under)
+src = 'return {version = 1, about = {group = "Game", what = "kit_camera_frame_check\'s group"}}'
+print("event kit_type " + json.dumps({"op": "put", "name": "fgroup", "source": src}))
 PY
-BOARD=4 CELL=5 DRAWN=6 POINT="box 24,2.5,8,24,2.5,8" HALF="box 0,2,6,6,2.3,10"
+BOARD=4 CELL=5 DRAWN=6 GROUP=8 POINT="box 24,2.5,8,24,2.5,8" HALF="box 0,2,6,6,2.3,10"
 play() # out of the editor
 {
 	printf 'keypress F6\nwait_log 10000 kit editor: edit mode off\n'
@@ -151,8 +157,8 @@ EOF
 	edit '{"op": "place", "type": "kit/part", "pos": [0, 2, 8], "params": {"size": [12, 0.3, 4], "color": "#40a060"}}'
 	edit '{"op": "place", "type": "kit/part", "pos": [24, 2, 8], "params": {"size": [2, 1, 2], "color": "#e0c040"}}'
 	cat "$t/type.cmd"
-	printf 'wait_log 10000 fcell: Saved\nwait_log 10000 fdrawn: Saved\n'
-	n=$((n + 2))
+	printf 'wait_log 10000 fcell: Saved\nwait_log 10000 fdrawn: Saved\nwait_log 10000 fgroup: Saved\n'
+	n=$((n + 3))
 	edit "{\"op\": \"add_component\", \"id\": $CELL, \"type\": \"local/fcell\"}"
 	edit '{"op": "place", "type": "local/fdrawn", "pos": [-20, 2, 8]}'
 	edit "{\"op\": \"link\", \"id\": $CELL, \"comp\": 1, \"output\": \"used\", \"to\": 3, \"input\": \"frame\"}"
@@ -262,6 +268,16 @@ EOF
 	try_frame $BOARD
 	play
 	echo "wait_log 5000 kit: frame blend done"
+	# 12. the group: its children's drawings
+	back
+	edit '{"op": "place", "type": "local/fgroup", "pos": [-48, 2, -20]}'
+	edit "{\"op\": \"place\", \"type\": \"local/fdrawn\", \"pos\": [-60, 2, -20], \"parent\": $GROUP}"
+	edit "{\"op\": \"place\", \"type\": \"local/fdrawn\", \"pos\": [-36, 2, -20], \"parent\": $GROUP}"
+	try_frame $GROUP
+	play
+	printf 'wait_log_any 5000 kit: frame blend to entity %s from entity %s\n' $GROUP $BOARD
+	echo "wait_log 5000 kit: frame blend done"
+	shot group
 	echo "quit"
 } > "$t/boss.cmds"
 # 6. Another player on a portrait window: the board, fitted at the join at
@@ -435,6 +451,14 @@ awk -v m="$most" -v t="$total" 'BEGIN { exit !(t > 0.5 && m < 0.25 * t) }' ||
 	fail "the label's growth not eased: the camera went $total m in 30 frames, $most at most in one ($t/eased.txt)"
 echo "ok: the drawn board's label grown: the camera eased $total m over 30 frames, at most $most m a frame"
 in_room "$c" 43 "entity $DRAWN" "the drawn board with its label, eased to" top
+# 12: both children's drawings (30 x 3 m, 34 x 7 with the margin; the
+# board 16 x 8: one child alone nearer than the board)
+in_room "$c" 44 "entity $GROUP" "a group, its children's drawings" top
+dg=$(grep -aoP "kit: framed entity $GROUP on 1024x600: top_down yaw 0, distance \K[0-9.]+" "$c" | tail -1)
+db=$(grep -aoP "kit: framed entity $BOARD on 1024x600: top_down yaw 0, distance \K[0-9.]+" "$c" | tail -1)
+awk -v g="${dg:-0}" -v b="${db:-0}" 'BEGIN { exit !(b > 0 && g > 1.5 * b) }' ||
+	fail "the group not framed round both its children: distance '$dg', the board's '$db' ($c)"
+echo "ok: the group framed round both children's drawings: distance $dg, the board's $db"
 # 6
 grep -aq "kit: frame blend" "$p" && fail "the portrait join's framing eased, not at once ($p)"
 in_room "$p" 1 "entity $BOARD" "portrait 450x800, a text at the top left" top
@@ -478,5 +502,5 @@ if [ -n "$turned" ]; then
 else
 	echo "skipped: a window turned (no weston)"
 fi
-echo "PASS: kit/controls' frame fits a board, an entity, one its client part draws, a box and a point to a landscape and a portrait screen (turned a quarter, a resize's too), top_down and side, ortho or not, eased; a walker's far click refused, body false has no body and uses from afar; screenshots $t/{landscape,blend,cell,box,drawn,ortho,side_ortho,side,nobody,point,reset,hud,hud_square,wide,portrait,pal,turned}.png"
+echo "PASS: kit/controls' frame fits a board, an entity, one its client part draws, a box and a point to a landscape and a portrait screen (turned a quarter, a resize's too), top_down and side, ortho or not, eased; a walker's far click refused, body false has no body and uses from afar; screenshots $t/{landscape,blend,cell,box,drawn,ortho,side_ortho,side,nobody,point,reset,hud,hud_square,wide,group,portrait,pal,turned}.png"
 # vim: set noet ts=4 sw=4:

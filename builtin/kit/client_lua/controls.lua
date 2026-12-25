@@ -2871,10 +2871,43 @@ local function follow_heading(dt, lag, own)
 	return C.yaw
 end
 
+-- [KIT_BOARD_GAMES] Entity v's node and those of the entities under it
+-- (kit_parent: a client's entity nodes are all the scene's children), found
+-- again once a node comes or goes or one's parent changes
+local function framed_nodes(v)
+	for nid in pairs(P.changed or {}) do
+		local n = P.nodes[P.by_nid[nid] or 0]
+		if n then
+			frame_parent(n)
+		end
+	end
+	local k = C.fnodes
+	if P.changed and k and k.v == v and k.gen == P.nodes_gen and k.fp == C.fp_gen then
+		return k.list
+	end
+	local list = {}
+	for id, n in pairs(P.nodes) do
+		local up = id
+		for _ = 1, 16 do
+			local pn = up ~= v and P.nodes[up]
+			if not pn then
+				break
+			end
+			up = select(2, frame_parent(pn))
+		end
+		if up == v then
+			list[#list + 1] = n.node
+		end
+	end
+	C.fnodes = {v = v, gen = P.nodes_gen, fp = C.fp_gen, list = list}
+	return list
+end
+
 -- [KIT_CAMERA_FRAME] The area framed for this player: kit/controls' input
 -- frame (their own, else everyone's; 0 or none: the param frame), an entity's
 -- look (M.look_frame: its middle, half sides and turn; one with none what is
--- drawn under its node, a client part's drawing, else its place) or a box
+-- drawn under its node and those of the entities under it, a client part's
+-- drawing, else its place) or a box
 -- [x0, y0, z0, x1, y1, z1]; frame_margin m added round it.
 -- Returns {c, half, rot} or nil (none, the entity not here yet) and a key
 -- naming it ("": none): a new key is a new framing, eased to
@@ -2932,7 +2965,9 @@ local function frame_box()
 				walk(node:GetChild(i))
 			end
 		end
-		walk(n.node)
+		for _, node in ipairs(framed_nodes(v)) do
+			walk(node)
+		end
 		c = magic.Vector3((a[1] + b[1]) / 2, (a[2] + b[2]) / 2, (a[3] + b[3]) / 2)
 		half = magic.Vector3((b[1] - a[1]) / 2, (b[2] - a[2]) / 2, (b[3] - a[3]) / 2)
 		rot = magic.Quaternion(1, 0, 0, 0)
