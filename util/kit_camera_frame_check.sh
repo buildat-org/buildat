@@ -163,7 +163,7 @@ return {
 		if ratio ~= e.ratio or mode ~= e.mode then
 			e.ratio, e.mode = ratio, mode
 			local h = mode == 1 and 2 or 4
-			e:frame_box(mode < 2 and {-h * ratio, 0, -h, h * ratio, 0, h} or nil)
+			e:frame_box((mode or 0) < 2 and {-h * ratio, 0, -h, h * ratio, 0, h} or nil)
 		end
 		e.frames = (e.frames or 0) + 1
 		if mode == 3 and e.frames == 40 then
@@ -439,7 +439,8 @@ EOF
 	echo "wait_log_any 10000 kit: ui view $VIEW framed entity $GROUP on"
 	echo "wait_log_any 10000 kit: framed entity $BOARD on 1024x600"
 	printf 'frames 150\n'
-	echo "wait_log 5000 kit: ui view $VIEW drawn"
+	# (said as it changes, by a frame: a still view may have said it already)
+	echo "wait_log_any 5000 kit: ui view $VIEW drawn"
 	shot view
 	back
 	printf 'event kit_edit {"op": "try", "id": %s, "input": "target", "value": %s}\n' $VIEW $BOARD

@@ -150,7 +150,7 @@ frames 3
 screenshot @T@/param_tip.png
 mouse_pos 400 400
 frames 3
-click DropDownList "▼" 965 178
+click DropDownList "▼" 965 258
 delay 500
 keypress Down
 keypress Return
@@ -158,7 +158,7 @@ wait_log 5000 kit editor: 3/1 camera = chase
 event kit_edit {"op": "place", "type": "kit/door", "pos": [3, 1, 3]}
 wait_log 10000 entities, 2 to undo
 frames 5
-click DropDownList "▼" 965 178
+click DropDownList "▼" 965 258
 delay 500
 keypress Down
 keypress Return
@@ -166,6 +166,34 @@ wait_log 5000 kit editor: 3/1 camera =
 frames 3
 screenshot @T@/picked.png
 mouse_pos 780 400
+frames 2
+mouse_wheel -1
+frames 2
+mouse_wheel -1
+frames 2
+mouse_wheel -1
+frames 2
+mouse_wheel -1
+frames 2
+mouse_wheel -1
+frames 2
+mouse_wheel -1
+frames 2
+mouse_wheel -1
+frames 2
+mouse_wheel -1
+frames 2
+mouse_wheel -1
+frames 2
+mouse_wheel -1
+frames 2
+mouse_wheel -1
+frames 2
+mouse_wheel -1
+frames 2
+mouse_wheel -1
+frames 2
+mouse_wheel -1
 frames 2
 mouse_wheel -1
 frames 2
@@ -294,12 +322,11 @@ kill -INT "$SERVER_PID" 2>/dev/null
 wait "$SERVER_PID" 2>/dev/null
 [ "$(grep -acE "ui_utils: dropdown_[0-9]+ open" "$t/boss.log")" -ge 3 ] ||
 	fail "the door's dropdown did not open ($t/boss.log)"
-# simplified: a fixed bound over 1505 (kit/controls' 2026-11-20, with chase_follow and
-# chase_pitch):
+# simplified: a fixed bound over 1887 (kit/controls' 44 parameters, 2026-12-26):
 # room for a few more parameters, not for an empty line under each. Many
 # more parameters raise it
 tall=$(grep -aoP 'kit editor: the inspector \d+ of \K\d+(?= tall)' "$t/boss.log" | sort -n | tail -1)
-[ "${tall:-9999}" -le 1600 ] ||
+[ "${tall:-9999}" -le 2000 ] ||
 	fail "the inspector's body is ${tall:-not logged} tall: more than its rows take ($t/boss.log)"
 # The state after an edit: kept or drawn again before the next state
 kept_after() # <undo count>: 0 when the inspector was kept over that state
