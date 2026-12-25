@@ -762,6 +762,7 @@ type kit/controls | version 1
 type kit/controls handlers | on_input
 type kit/controls param angle | {"default": 60, "kind": "number", "max": 90, "min": 10}
 type kit/controls param blur | {"default": 0, "kind": "number", "max": 1, "min": 0}
+type kit/controls param body | {"default": true, "kind": "bool"}
 type kit/controls param camera | {"choices": ["first_person", "chase", "top_down", "side", "rts"], "default": "first_person", "kind": "string"}
 type kit/controls param camera_frame | {"choices": ["world", "object", "body"], "default": "world", "kind": "string"}
 type kit/controls param chase_follow | {"default": 0, "kind": "number", "max": 5, "min": 0}
@@ -772,6 +773,11 @@ type kit/controls param distance | {"default": 6, "kind": "number", "max": 60, "
 type kit/controls param edit_view | {"choices": ["auto", "2d", "3d"], "default": "auto", "kind": "string"}
 type kit/controls param fov | {"default": 75, "kind": "number", "max": 150, "min": 20}
 type kit/controls param fov_time | {"default": 0.3, "kind": "number", "max": 10, "min": 0}
+type kit/controls param frame | {"default": 0, "kind": "entity"}
+type kit/controls param frame_arc | {"default": 0.3, "kind": "number", "max": 2, "min": 0}
+type kit/controls param frame_margin | {"default": 0.5, "kind": "number", "max": 20, "min": 0}
+type kit/controls param frame_time | {"default": 1, "kind": "number", "max": 10, "min": 0}
+type kit/controls param frame_turn | {"default": false, "kind": "bool"}
 type kit/controls param glitch | {"default": 0, "kind": "number", "max": 1, "min": 0}
 type kit/controls param height | {"default": 14, "kind": "number", "max": 200, "min": 2}
 type kit/controls param help | {"default": "", "kind": "string"}
@@ -799,6 +805,7 @@ type kit/controls param yaw | {"default": 0, "kind": "number", "max": 360, "min"
 type kit/controls input camera | any
 type kit/controls input camera_target | any
 type kit/controls input fov | any
+type kit/controls input frame | any
 type kit/controls input glitch | any
 type kit/controls input shake | any
 type kit/controls input tint | any
