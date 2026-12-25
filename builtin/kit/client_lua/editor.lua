@@ -4293,11 +4293,36 @@ end
 local MAX_COMMENTS = 4096
 
 -- [KIT_AGENT_FEEDBACK_1117] A scroll bar right of the multi-line field f,
--- in its row r (ui_utils.text_bar; nil on a client without it, before
--- 0.8.47)
+-- in its row r (ui_utils.text_bar; a client before 0.8.47 has none, and
+-- this plain one)
 function NT.text_bar(r, f, name)
-	return ui_utils.text_bar and ui_utils.text_bar(r, f, name,
-			NT.sh.on() and NT.sh.TOUCH or 16)
+	local width = NT.sh.on() and NT.sh.TOUCH or 16
+	if ui_utils.text_bar then
+		return ui_utils.text_bar(r, f, name, width)
+	end
+	if not pcall(function() return f.childOffset.y end) then
+		return nil
+	end
+	local b = r:CreateChild("ScrollBar")
+	b:SetStyleAuto()
+	b.orientation = magic.O_VERTICAL
+	b:SetFixedWidth(width)
+	b:SetName(name .. " bar")
+	-- (in views: the text's height over the field's, as a ScrollView's)
+	magic.SubscribeToEvent(b, "ScrollBarChanged", function(_, _, data)
+		f.childOffset = magic.IntVector2(f.childOffset.x,
+				-math.floor(data:GetFloat("Value") * f.height + 0.5))
+	end)
+	local sub
+	sub = magic.SubscribeToEvent("Update", function()
+		if not pcall(function()
+			b.range = math.max(0, f.textElement.height / f.height - 1)
+			b.value = -f.childOffset.y / f.height
+		end) then
+			magic.UnsubscribeFromEvent("Update", sub)
+		end
+	end)
+	return b
 end
 -- [KIT_TYPE_EDITOR] The touch mode's: the multi-line field f only shows the
 -- text, a tap on it opens the field entry mode on it (field_entry.lua),

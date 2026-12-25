@@ -1288,7 +1288,9 @@ namespace interface
 //   puts, reads and deletes them, in the default round, each an undo:
 //   "kit:type" {"op": "get"|"put"|"check"|"delete", "name" ("bike" is
 //   local/bike), "source", "client"} (outside "kit:edit"'s 4096 bytes;
-//   check: a put's answer, the version before put back and nothing saved),
+//   check: a put's answer, the version before put back and nothing saved;
+//   both are loaded, so while the type is in play the locals at its
+//   file's top level start over, as at a put),
 //   answered with "kit:type" {"op", "name", "ok", "what"|"why"}; a get's
 //   with "source", "client" and "custom" (Kit's own types, installed
 //   packages' and custom ones read; never the app's own, which may be
