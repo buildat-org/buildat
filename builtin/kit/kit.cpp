@@ -130,6 +130,9 @@ namespace kit {
 				&Module::on_publishing);
 		// [KIT_CUSTOM_TYPES] a custom type's get, put or delete
 		sub(m_server, "network:packet_received/kit:type", &Module::on_type);
+		// [KIT_CHECKPOINT_WHOLE] the editor's Checkpoints window
+		sub(m_server, "network:packet_received/kit:checkpoints",
+				&Module::on_checkpoints);
 		sub(m_server, "kit:use_through", &Module::on_use);
 		sub(m_server, "kit:edit_through", &Module::on_edit);
 		sub(m_server, "network:client_disconnected", &Module::on_left);
@@ -2300,6 +2303,7 @@ namespace kit {
 
 	void Module::load_builder_voxels()
 	{
+		m_voxel_types.clear();
 		for(const ss_ &k : m_store->list("texture:")){
 			ss_ png;
 			if(m_store->get(k, png))
@@ -2668,8 +2672,8 @@ namespace kit {
 		return "";
 	}
 
-	// Who may: a builder with the tools on, in the default round
-	ss_ Module::local_rights(size_t peer)
+	// Who may: a builder with the tools on ("": may)
+	ss_ Module::tools_rights(size_t peer)
 	{
 		auto pi = m_peers.find(peer);
 		if(!m_hosted)
@@ -2678,7 +2682,14 @@ namespace kit {
 			return "no edit rights here";
 		if(!pi->second.editing)
 			return "not in edit mode";
-		return types_session();
+		return "";
+	}
+
+	// and in the default round
+	ss_ Module::local_rights(size_t peer)
+	{
+		const ss_ why = tools_rights(peer);
+		return why.empty() ? types_session() : why;
 	}
 
 	// Why the session at hand changes no custom type ("" it may): the
@@ -2745,17 +2756,13 @@ namespace kit {
 	}
 
 	// row: {"source", "client", "by"}, or not an object to take it away.
-	// Installed at once, Running or not; refused, the version before
-	// stays (its error in the Log of each entity it is on). what: the
-	// edit's text
-	ss_ Module::install_local(const ss_ &name, const json::Value &row, ss_ &what,
-			bool strict)
+	// The type itself in the row's place, tried ("": it loads; else why,
+	// the one before back); nothing else told of it: local_swapped() after
+	ss_ Module::swap_local(const ss_ &name, const json::Value &row, bool strict)
 	{
 		auto old = m_local_types.find(name);
 		const json::Value was = old == m_local_types.end() ? json::Value() :
 				old->second;
-		const int64_t old_version = m_types.count(name) ?
-				m_types[name].version : 0;
 		ss_ why;
 		// The client part's syntax, compiled in the box (never run there)
 		const ss_ client = row.is_object() ? jstr(row, "client") : "";
@@ -2788,6 +2795,19 @@ namespace kit {
 				}
 			}
 		}
+		return why;
+	}
+
+	// row: swap_local()'s. Installed at once, Running or not; refused, the
+	// version before stays (its error in the Log of each entity it is on).
+	// what: the edit's text
+	ss_ Module::install_local(const ss_ &name, const json::Value &row, ss_ &what,
+			bool strict)
+	{
+		const bool had = m_local_types.count(name);
+		const int64_t old_version = m_types.count(name) ?
+				m_types[name].version : 0;
+		const ss_ why = swap_local(name, row, strict);
 		if(!why.empty()){
 			each_session([&]{
 				for(auto &e : m_entities)
@@ -2800,6 +2820,26 @@ namespace kit {
 			});
 			return why;
 		}
+		const size_t reloaded = local_swapped(name, row);
+		const int64_t version = m_types.count(name) ? m_types[name].version : 0;
+		const ss_ client = row.is_object() ? jstr(row, "client") : "";
+		what = !row.is_object() ? "the type "+name+" deleted" :
+				(had ? "the type "+name+" changed" : "the type "+name+
+				" put")+(version != old_version && old_version ? " (version "+
+				itos(old_version)+" to "+itos(version)+")" : ss_())+": "+
+				itos(jstr(row, "source").size())+" bytes"+(client.empty() ? ss_() :
+				", its client part "+itos(client.size()))+(reloaded ? ", "+
+				itos(reloaded)+" entities reloaded" : ss_());
+		send_state_all();
+		return "";
+	}
+
+	// The rest of a swap_local() that took: the row kept, the palette, the
+	// entities on it, the clients' part (the caller sends the state). How
+	// many entities were reloaded
+	size_t Module::local_swapped(const ss_ &name, const json::Value &row)
+	{
+		const ss_ client = row.is_object() ? jstr(row, "client") : "";
 		m_palette.erase(name);
 		m_types_gen++;
 		if(row.is_object()){
@@ -2820,28 +2860,7 @@ namespace kit {
 					inetwork->send(p.first, "kit:client_parts", parts.stringify());
 			});
 		});
-		// A new version: its authored instances made the new one's
-		// (entity_from_json() migrates them), as a package's upgrade
-		sv_<std::pair<uint64_t, json::Value>> change;
-		const int64_t version = m_types.count(name) ? m_types[name].version : 0;
-		for(auto &e : m_entities){
-			bool older = false;
-			for(const Instance &in : e.second.comps)
-				older = older || (in.type == name && in.version < version);
-			if(older && authored(e.second))
-				change.push_back(std::make_pair(e.first, entity_json(e.second)));
-		}
-		if(!change.empty())
-			commit(change, nullptr);
-		what = !row.is_object() ? "the type "+name+" deleted" :
-				(was.is_object() ? "the type "+name+" changed" : "the type "+name+
-				" put")+(version != old_version && old_version ? " (version "+
-				itos(old_version)+" to "+itos(version)+")" : ss_())+": "+
-				itos(jstr(row, "source").size())+" bytes"+(client.empty() ? ss_() :
-				", its client part "+itos(client.size()))+(reloaded ? ", "+
-				itos(reloaded)+" entities reloaded" : ss_());
-		send_state_all();
-		return "";
+		return reloaded;
 	}
 
 	// The entities of a custom type just put, in every round: its new
@@ -2852,11 +2871,22 @@ namespace kit {
 	size_t Module::local_reloaded(const ss_ &name, const ss_ &by)
 	{
 		size_t n = 0;
-		// Its params as the file has them: a new one at its default, one it
-		// no longer has or takes dropped; links from outputs it has no more
-		// gone
-		auto as_file = [&](Instance &in){
+		// Its params as the file has them: an older version's migrated, as a
+		// package's upgrade; a new one at its default, one it no longer has or
+		// takes dropped; links from outputs it has no more gone
+		auto as_file = [&](Instance &in, uint64_t id){
 			const json::Value &decl = m_types[name].decl.get("params");
+			if(in.version < m_types[name].version){
+				json::Value dropped = json::object();
+				migrate_params(name, in.version, in.params, "Entity "+itos(id),
+						&dropped);
+				for(json::Iterator it(dropped); it; ++it){
+					if(in.old_params.is_undefined())
+						in.old_params = json::object();
+					in.old_params.set(it.key(), (*it).at(0));
+				}
+				in.version = m_types[name].version;
+			}
 			sv_<ss_> gone;
 			for(json::Iterator it(in.params); it; ++it)
 				if(!decl.get(it.key()).is_object() ||
@@ -2879,7 +2909,7 @@ namespace kit {
 			for(auto &r : m_removed)
 				for(Instance &in : r.second.e.comps)
 					if(in.type == name)
-						as_file(in);
+						as_file(in, r.first);
 			for(auto &ep : m_entities){
 				Entity &e = ep.second;
 				bool on = false;
@@ -2894,7 +2924,7 @@ namespace kit {
 					for(json::Iterator it(d.state); it; ++it)
 						if(in.state.get(it.key()).is_undefined())
 							in.state.set(it.key(), *it);
-					as_file(in);
+					as_file(in, e.id);
 					in.disabled.clear();
 					for(const ss_ &k : m_types[name].shared)
 						replicate_state(e, i, k);
@@ -2920,7 +2950,7 @@ namespace kit {
 			for(auto &bp : m_bodies)
 				if(bp.second.type == name)
 					bp.second.failed = false, bp.second.th = Throttle();
-			m_runtime_dirty = true;
+			m_runtime_dirty = m_authored_dirty = true;
 		});
 		return n;
 	}
