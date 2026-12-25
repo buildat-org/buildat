@@ -1325,8 +1325,8 @@
 		}
 		log_i(MODULE, "%s goes to the scene %s at (%g, %g, %g)",
 				cs(pi->second.name), cs(scene), x, y, z);
-		m_server->emit_event("kit:change_scene",
-				new ChangeScene(peer, app_scene(scene, m_active), x, y, z, look));
+		change_scene(new ChangeScene(peer, app_scene(scene, m_active), x, y, z,
+				look));
 	}
 
 	void Module::switch_scene(Peer &p, size_t peer, const json::Value &j,

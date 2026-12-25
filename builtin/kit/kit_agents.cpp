@@ -259,8 +259,13 @@ namespace kit {
 				"\"Still starting\" (an error): call again. One agent plays at "
 				"a time. Its answer names the body's by (\"player:<id>\"): the "
 				"key of per_player state, not the body's name; and its screen's "
-				"buttons and texts, as play_input's.",
-				R"J({"type": "object", "properties": {}})J", ""},
+				"buttons and texts, as play_input's. body: 2 to 4 joins another "
+				"body beside the first (\"<account>'s agent 2\", with its own by, "
+				"per_player state, items and seat: a game for two tried alone), "
+				"or goes back to one you have: the server's camera plays one at "
+				"a time, the others stand where they are, still in the game.",
+				R"J({"type": "object", "properties": {"body": {"type": "integer",
+				"minimum": 1, "maximum": 4, "description": "Which body of yours, 1 unless given"}}})J", ""},
 			{"play_input", "play_input", "Plays your body as a player's client "
 				"does (keys predicted and all): steps, up to 16, in order: "
 				"{keys, seconds, yaw, pitch, jump, use, actions}: keys held "
@@ -295,8 +300,12 @@ namespace kit {
 				"refused: why; ui: other UI; nothing; error). An output emitted again is one entry: count, the "
 				"first value and t, last_value and last_t; mute: outputs left "
 				"out (\"<output>\" or \"<id>:<output>\", up to 16; muted: how "
-				"many were).",
+				"many were). body: which of your bodies plays it (play_join's), "
+				"its screen the pictures' and taps'; get_view then shows that "
+				"one's too.",
 				R"J({"type": "object", "properties": {
+				"body": {"type": "integer", "minimum": 1, "maximum": 4,
+					"description": "Which body of yours plays, 1 unless given"},
 				"steps": {"type": "array", "maxItems": 16, "items": {"type": "object",
 					"description": "One of: keys...; press, row; try_input; wait; picture, width, height; tap, width, height",
 					"properties": {
@@ -327,8 +336,10 @@ namespace kit {
 					"description": "Outputs left out: \"<output>\" or \"<id>:<output>\""}}})J",
 				""},
 			{"play_leave", "play_leave", "Takes your body away: the server's "
-				"camera stops playing (as it does after 120 s unused).",
-				R"J({"type": "object", "properties": {}})J", ""},
+				"camera stops playing (as it does after 120 s unused). body: that "
+				"one of several alone; else all of them.",
+				R"J({"type": "object", "properties": {"body": {"type": "integer",
+				"minimum": 1, "maximum": 4}}})J", ""},
 			{"get_events", "=events", "What came for you since you last asked "
 				"(the last 50): try_input's answers (what its runs emitted), "
 				"what the entity you watch emitted (at most every 0.2 s: each "
@@ -1089,12 +1100,14 @@ namespace kit {
 				"name goes to): \"nobody\" unless given (as a link from no "
 				"player: a timer's), \"me\" (your body: play_join's, a player as "
 				"any other), or a player's name in the round (\"this rider "
-				"crashed\").",
+				"crashed\"). body: 2 to 4: as that body of yours (play_join's).",
 				R"J({"type": "object", "properties": {"id": {"type": "integer"},
 				"input": {"type": "string"}, "value": {"description":
 					"As the input's type is; none for a \"none\" input"},
 				"as": {"type": "string", "description":
-					"\"nobody\" (unless given), \"me\" or a player's name"}},
+					"\"nobody\" (unless given), \"me\" or a player's name"},
+				"body": {"type": "integer", "minimum": 1, "maximum": 4,
+					"description": "As that body of yours (as me)"}},
 				"required": ["id", "input"]})J", R"J({"as": "nobody"})J"},
 			{"watch", "watch", "Watches entity id's outputs (one entity at a "
 				"time; 0 stops): what they emit comes in get_events.",

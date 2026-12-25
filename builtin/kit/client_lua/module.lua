@@ -2078,7 +2078,7 @@ local function update_play(_, data)
 					{}) do
 				local v = n.node:GetVar("kit:" .. tostring(k))
 				v = v:IsEmpty() and "" or v:GetString()
-				if v ~= n.vals[k] then
+				if v ~= n.vals[k] or n.for_you ~= P.you then
 					n.vals[k] = v
 					e.state[k] = network.parse_json(v)
 					for _, part in ipairs(parts) do
@@ -2086,6 +2086,7 @@ local function update_play(_, data)
 					end
 				end
 			end
+			n.for_you = P.you
 			-- ([KIT_BOARD_GAMES] this player's own of a per_player one changed;
 			-- after on_add each one there, as the shared ones)
 			for k in pairs(M.mine_changed and M.mine_changed(id, fresh) or {}) do
@@ -2383,6 +2384,11 @@ buildat.sub_packet("kit:you", function(data)
 	-- [KIT_TOOLS_1] Kit's hotbar (hands.lua)
 	P.hands = type(y) == "table" and y.hands == true
 	log:info("kit: this player is entity " .. tostring(P.you))
+	-- ([KIT_AGENT_SECOND_PLAYER] another than before: every client part's
+	-- on_state again, as what it draws may be by e.you)
+	for _, n in pairs(P.nodes) do
+		n.calm = 0
+	end
 	-- [KIT_MUSIC_LOAD_HOLD] a scene entered: its music waits for its load
 	if M.music_entered then
 		M.music_entered()

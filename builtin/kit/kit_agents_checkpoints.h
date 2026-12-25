@@ -1691,7 +1691,14 @@
 				"parts and the movement's draw run there as for a player. "
 				"play_join names it (\"Your body is player:<id>\"): per_player "
 				"state is keyed by that by, not by the body's name "
-				"(\"<account>'s agent\") nor a draft's session.by.\n"
+				"(\"<account>'s agent\") nor a draft's session.by. "
+				// [KIT_AGENT_SECOND_PLAYER]
+				"A game for several (a board game's seats, a kit/table) alone: "
+				"play_join, then play_join with body: 2 (to 4); "
+				"body in play_input and try_input says who moves (1 "
+				"unless given); each has its own by, per_player state and "
+				"screen. The one that does not move stands still (no keys, no "
+				"physics), and all must be in one scene to change between them.\n"
 				// [KIT_AGENT_FEEDBACK_1117] 11
 				"- get_history: who changed what and when, since a time.\n"
 				// [KIT_AGENT_NEXT_2]

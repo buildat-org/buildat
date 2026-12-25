@@ -986,8 +986,18 @@ namespace kit {
 		// [KIT_AGENT_FEEDBACK_1117] 5: an agent's sender (as): "nobody" (a
 		// link's from no player), "me" (its play_join body) or a player of
 		// the round; none (the editor's Try): the builder
+		// ([KIT_AGENT_SECOND_PLAYER] body: the agent's body n, as "me")
 		ss_ by, as = "";
-		const json::Value &av = j.get("as");
+		json::Value av = j.get("as");
+		const int body = body_arg(j, why);
+		if(!why.empty())
+			return refuse(why);
+		if(!j.get("body").is_undefined()){
+			if(av.is_string() && av.as_string() != "me" &&
+					av.as_string() != "nobody")
+				return refuse("as: \"me\" with a body, or a player's name without");
+			av = "me";
+		}
 		if(av.is_undefined()){
 			by = by_of(p.name);
 		} else if(!av.is_string() || av.as_string().empty()){
@@ -995,11 +1005,12 @@ namespace kit {
 		} else if((as = av.as_string()) == "nobody"){
 			by = "app";
 		} else if(as == "me"){
-			auto ci = m_peers.find(m_cam.peer);
+			auto ci = m_peers.find(body_peer(body));
 			if(m_cam.play != author_of(p) || ci == m_peers.end() ||
 					!ci->second.player)
-				return refuse("as: \"me\" is your body: play_join first (in "
-						"this session)");
+				return refuse("as: \"me\" is your body"+(body > 1 ? " (body "+
+						itos(body)+")" : ss_())+": play_join first (in this "
+						"session)");
 			by = "player:"+itos(ci->second.player);
 		} else {
 			auto pl = m_players.find(as);
