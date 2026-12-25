@@ -33,6 +33,10 @@ static const int64_t TICK_SLICES = 4;
 // and their burst, and how often "held" comes
 static const size_t MAX_TYPE_ACTIONS = 8, MAX_ACTIONS = 16;
 static const double ACTION_RATE = 20, ACTION_BURST = 40;
+// [KIT_REPORT] kit.report's a second a player to an entity, its burst, and a
+// value's bytes at most (as JSON)
+static const double REPORT_RATE = 20, REPORT_BURST = 40;
+static const size_t REPORT_MAX = 1024;
 // A builder's generator builds: their allowance in a build's call budgets
 // (a build costs what its run spent, BUILD_MIN at least; [KIT_BUILD_SLICED]
 // owed BUILD_BURST at most), BUILD_RATE a second coming back up to
@@ -593,6 +597,8 @@ struct Peer
 	std::map<ss_, std::pair<int64_t, int64_t>> held;
 	double action_tokens = ACTION_BURST;
 	int64_t action_at = 0;
+	// [KIT_REPORT] Their kit.report allowance to each entity: tokens, time_us
+	std::map<uint64_t, std::pair<double, int64_t>> report_tokens;
 	// Their generator builds' allowance (BUILD_RATE; time_us)
 	double build_tokens = BUILD_BURST;
 	int64_t build_at = 0;

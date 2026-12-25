@@ -298,6 +298,7 @@ server handler on_order
 server handler on_params
 server handler on_reload
 server handler on_remove
+server handler on_report
 server handler on_session_end
 server handler on_session_start
 server handler on_start
@@ -417,6 +418,7 @@ client e:predict | (key, v, seconds)
 client e:shown | (key)
 client handler draw
 client handler on_add
+client handler on_click
 client handler on_enter
 client handler on_leave
 client handler on_remove
@@ -435,9 +437,12 @@ client kit.mark | (t)
 client kit.material | (hex, opts)
 client kit.pointed | (origin, dir, reach)
 client kit.press_action | (name, down)
+client kit.report | (v)
 client kit.seated | ()
 client kit.shake | (amount)
+client kit.shapes | (node, list, opts)
 client kit.shared
+client kit.text | (node, str, opts)
 client kit.ui_keys | ()
 client kit.use | (id)
 client part.skip_offscreen

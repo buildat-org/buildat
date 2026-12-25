@@ -183,6 +183,7 @@ end
 -- sandbox); it returns a table of handlers, each given `e`, the entity as
 -- this client has it:
 --   on_add(e), on_state(e, key) (a shared state changed: e.state[key]),
+--   [KIT_REPORT] on_click(e, hit) (part_click below),
 --   on_update(e, dt) (each frame; [KIT_ENT_PERF_2] with the table's
 --   skip_offscreen = true, not while the entity is out of the play camera's
 --   view: offscreen() below), on_use(e) (this player used it, before
@@ -207,8 +208,9 @@ end
 --   kit.shake(a) (controls.lua's head), kit.effect{...}, kit.mark{...},
 --   kit.clear_marks() (effects.lua), kit.ui_keys() (ui.lua),
 --   kit.press_action, kit.key_down, kit.key_name, kit.key_text (input.lua),
---   [KIT_MOVE_DRAW] kit.material (below),
---   also from a movement's draw; kit.internal (this module) is outside Kit
+--   [KIT_MOVE_DRAW] kit.material (below), [KIT_REPORT] kit.report,
+--   [KIT_PART_FLAT] kit.shapes, kit.text (below), also from a movement's
+--   draw (kit.report not: a handler's alone); kit.internal (this module) is outside Kit
 --   API 1; a handler that errs is off for that
 --   entity here, its first failure sent (call() below). api.h's client
 --   parts paragraph says what else a part reaches and what is refused
@@ -354,7 +356,9 @@ end
 -- that entity, logged, and ([KIT_CLIENT_REACT] (4)) told to the server
 -- ("kit:part_failed" {id, type, handler, error}: the entity's log, a
 -- builder's editor Log; the server bounds how many). simplified: an old
--- part's on_remove as a new one replaces it is not told (its type unknown)
+-- part's on_remove as a new one replaces it is not told (its type unknown).
+-- The handler's first result back; P.calling its entity meanwhile
+-- ([KIT_REPORT] kit.report's)
 local function call(n, part, fn, ...)
 	local f = part[fn]
 	if type(f) ~= "function" or (n.failed and n.failed[part]) then
@@ -364,8 +368,13 @@ local function call(n, part, fn, ...)
 	local e = n.e
 	e.look, e.hinge, e.body, e.swing = n.look, n.hinge, n.body, n.swing
 	e.mine, e.you = n.id == P.you, P.you
+	local was = P.calling
+	P.calling = n.id
 	local ok, err = pcall(f, e, ...)
-	if not ok then
+	P.calling = was
+	if ok then
+		return err
+	else
 		n.failed = n.failed or {}
 		n.failed[part] = true
 		-- Its place as the part's (eval names the chunk as this file).
@@ -4047,7 +4056,160 @@ function M.material(hex, opts)
 	return m
 end
 
--- [KIT_API_1] (item 3) What require("buildat/module/kit") gives: the 16
+-- [KIT_REPORT] kit.report(value): to the server's on_report(c, by, value)
+-- of the entity whose part's handler runs, as JSON of 1 KB at most (more:
+-- false, "over 1 KB", nothing sent); true sent. The server checks the rest
+-- (api.h's client parts)
+function M.report(v)
+	if not P.calling then
+		error("kit.report: only from a client part's handler", 2)
+	end
+	local s = network.write_json(v)
+	if #s > 1024 then
+		log:warning("kit: entity " .. P.calling .. "'s kit.report: over 1 KB")
+		return false, "over 1 KB"
+	end
+	buildat.send_packet("kit:report", P.calling .. " " .. s)
+	return true
+end
+
+-- [KIT_REPORT] A left click or a tap in play (controls.lua's click) that no
+-- usable entity takes first: each entity whose client part has on_click,
+-- its node's middle nearest the hit first, gets on_click(e, hit) where the
+-- ray meets the level plane through e.node: hit.pos the world's {x, y, z},
+-- hit.at e.node's own (as the part draws), hit.origin and hit.dir the ray;
+-- one returning true takes it (the app's click not made)
+function M.part_click(o, d)
+	local l = {}
+	for _, n in pairs(P.nodes) do
+		local p = n.added and math.abs(d.y) > 1e-6 and n.node.worldPosition
+		local t = p and (p.y - o.y) / d.y
+		for _, part in ipairs(t and t > 0 and parts_of(n) or {}) do
+			if part.on_click then
+				local w = o + d * t
+				l[#l + 1] = {n = n, part = part, t = t, w = w,
+						k = (w.x - p.x) ^ 2 + (w.z - p.z) ^ 2}
+			end
+		end
+	end
+	table.sort(l, function(a, b) return a.k < b.k end)
+	for _, c in ipairs(l) do
+		local id, ut = M.pick_entity(o, d, c.t)
+		if not (id and ut < c.t) then
+			local n, part, w = c.n, c.part, c.w
+			local a = n.node.worldTransform:Inverse() * w
+			if call(n, part, "on_click", {pos = {w.x, w.y, w.z},
+					at = {a.x, a.y, a.z}, origin = {o.x, o.y, o.z},
+					dir = {d.x, d.y, d.z}}) == true then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- [KIT_PART_FLAT] kit.shapes(node, list[, {lit = true}]): flat shapes as
+-- node's CustomGeometry (each call replaces it; {} clears it), in node's own
+-- frame, coloured by vertex, unlit (lit: lit by the scene), facing up
+-- whichever way round their points go. Each entry, at its y (0):
+--   {pts = {{x, z}...}}: a convex polygon (simplified: a concave one is a
+--     fan from its first point, wrong where it folds; split it, or tris)
+--   {at = {x, z}, r =, sides = 6, angle = 0}: a regular polygon, its first
+--     corner angle degrees from +x towards +z
+--   {tris = {{x, z}...}}: triangles, three points each
+-- and color "#rrggbb" (white). Answers the triangles made
+local VCOL = {}
+function M.shapes(node, list, opts)
+	local V, white = {}, magic.Color(1, 1, 1)
+	for _, s in ipairs(list) do
+		local y, c = tonumber(s.y) or 0, color(s.color, white)
+		local pts, tris = s.pts, s.tris or {}
+		if s.r then
+			pts = {}
+			local n = math.max(3, math.floor(tonumber(s.sides) or 6))
+			for k = 0, n - 1 do
+				local a = math.rad((tonumber(s.angle) or 0) + k * 360 / n)
+				pts[k + 1] = {s.at[1] + s.r * math.cos(a), s.at[2] + s.r * math.sin(a)}
+			end
+		end
+		if pts then
+			tris = {}
+			for k = 2, #pts - 1 do
+				tris[#tris + 1], tris[#tris + 2], tris[#tris + 3] = pts[1], pts[k], pts[k + 1]
+			end
+		end
+		for i = 1, #tris - 2, 3 do
+			local a, b, q = tris[i], tris[i + 1], tris[i + 2]
+			-- (clockwise as seen from above: Urho3D's front)
+			if (b[1] - a[1]) * (q[2] - a[2]) - (b[2] - a[2]) * (q[1] - a[1]) > 0 then
+				b, q = q, b
+			end
+			for _, p in ipairs({a, b, q}) do
+				local k = #V
+				V[k + 1], V[k + 2], V[k + 3], V[k + 4], V[k + 5], V[k + 6] =
+						p[1], y, p[2], 0, 1, 0
+				V[k + 7], V[k + 8], V[k + 9], V[k + 10], V[k + 11], V[k + 12] =
+						c.r, c.g, c.b, 1, 0, 0
+			end
+		end
+	end
+	buildat.set_shapes(node, {{"triangles", verts = V}})
+	local lit = type(opts) == "table" and opts.lit == true
+	if not VCOL[lit] then
+		VCOL[lit] = magic.Material:new()
+		VCOL[lit]:SetTechnique(0, magic.cache:GetResource("Technique", lit and
+				"Techniques/NoTextureVCol.xml" or "Techniques/NoTextureUnlitVCol.xml"))
+	end
+	local cg = node:GetComponent("CustomGeometry")
+	cg:SetMaterial(0, VCOL[lit])
+	cg.castShadows = false
+	return #V / 36
+end
+
+-- [KIT_PART_FLAT] kit.text(node, str[, opts]) -> the text's own node, a new
+-- child of node (yours to move or remove): opts.at {x, y, z} in node's
+-- frame, size (m, a line's height: 0.5), color ("#rrggbb": white), align
+-- ("center", "left", "right" of at), valign ("center", "top", "bottom"),
+-- face ("up": flat, its top towards +z; "camera": turned to it, outlined)
+local ALIGN = {left = magic.HA_LEFT, right = magic.HA_RIGHT, top = magic.VA_TOP,
+	bottom = magic.VA_BOTTOM}
+function M.text(node, str, opts)
+	opts = type(opts) == "table" and opts or {}
+	local at = type(opts.at) == "table" and opts.at or {}
+	local l = node:CreateChild("kit_text")
+	l.position = magic.Vector3(tonumber(at[1]) or 0, tonumber(at[2]) or 0,
+			tonumber(at[3]) or 0)
+	-- (the font's 48 pixels at 1/128 m each: 0.375 m)
+	local k = (tonumber(opts.size) or 0.5) / 0.375
+	l.scale = magic.Vector3(k, k, k)
+	local up = opts.face ~= "camera"
+	if up then
+		l.rotation = magic.Quaternion(90, 0, 0)
+	end
+	local t = l:CreateComponent("Text3D")
+	t:SetFont(magic.cache:GetResource("Font", buildat.font_sans), 48)
+	local ha = ALIGN[opts.align] or magic.HA_CENTER
+	t:SetAlignment(ha, ALIGN[opts.valign] or magic.VA_CENTER)
+	t:SetTextAlignment(ha)
+	t.faceCameraMode = up and magic.FC_NONE or magic.FC_ROTATE_XYZ
+	if not up then
+		t.textEffect = magic.TE_STROKE
+		t.effectColor = magic.Color(0, 0, 0, 0.8)
+	end
+	t:SetColor(color(opts.color, magic.Color(1, 1, 1)))
+	-- ([KIT_LIGHTING_SCENE] under physical as the looks' texts: after the
+	-- exposure, the same in sun and shade)
+	if M.physical and M.physical() then
+		local m = magic.Material:new()
+		m:SetTechnique(0, magic.cache:GetResource("Technique", "kit/KitText.xml"))
+		m.cullMode = magic.CULL_NONE
+		t.material = m
+	end
+	t.text = tostring(str)
+	return l
+end
+
+-- [KIT_API_1] (item 3) What require("buildat/module/kit") gives: the 19
 -- names of Kit API 1 for client parts and a movement's draw, and
 -- `internal`, this whole module, outside the promise. The apps that host
 -- Kit (Workbench, sample_kit, skeldat) take .internal; a game's part that
@@ -4060,7 +4222,8 @@ end
 local API = {internal = M}
 for _, k in ipairs({"shared", "pointed", "use", "body_state", "body_pos",
 		"seated", "shake", "effect", "mark", "clear_marks", "ui_keys",
-		"press_action", "key_down", "key_name", "key_text", "material"}) do
+		"press_action", "key_down", "key_name", "key_text", "material",
+		"report", "shapes", "text"}) do
 	API[k] = assert(M[k], "kit: no " .. k)
 end
 return API

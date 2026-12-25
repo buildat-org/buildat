@@ -1857,6 +1857,10 @@ end
 -- The app's click, or the movement's ([KIT_RTS] a tap with the rts camera
 -- rts.lua's)
 local function click(x, y, left)
+	-- [KIT_REPORT] a client part's own board first (module.lua's part_click)
+	if left and M.part_click(M.pointer_ray(x, y)) then
+		return
+	end
 	if camera_mode() == "rts" then
 		return M.rts_tap(x, y, left, TOUCH)
 	end

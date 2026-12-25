@@ -96,7 +96,7 @@ namespace interface
 // server script interface this file documents (c: methods and fields, the
 // handlers, the type-table fields, signal value types); movement
 // declarations, a step's s, i and p, and the 10 official w methods
-// (client_lua/move.lua's head); the client parts' handlers, e, and the 15
+// (client_lua/move.lua's head); the client parts' handlers, e, and the 19
 // names of their `kit` table (Client parts, below); and the jam1, blip1 and
 // weave1 formats. Within API 1 Kit only adds things; a renamed thing keeps
 // its old name as an alias until API 2. A Kit that meets a game made with a
@@ -609,8 +609,7 @@ namespace interface
 // refused now, "ext.player is reserved"); kit/goal's pick = "nearest_type"
 // with the parameter pick_type (a type name), when_state (a key of the
 // bot's own entity state: the goal counts while it is true, "!key" while
-// false) and kind = "dig" (the cells of its size box); a client
-// part's kit.report(value) and the server handler on_report(c, by, value).
+// false) and kind = "dig" (the cells of its size box).
 //
 // [KIT_PARTICLES], [KIT_FEEDBACK_EFFECTS] What the clients show at a moment,
 // no play reads it. c:effect{...} (32 a run; 240 a second in all, burst 480,
@@ -826,7 +825,7 @@ namespace interface
 //   parameters its type names in `client_params`, below, {} with none;
 //   [KIT_UI_CLIENT_PART] e.ui, below);
 //   `local kit = require("buildat/module/kit")`,
-//   [KIT_API_1] these 16 names of the client's Kit and no others (another
+//   [KIT_API_1] these 19 names of the client's Kit and no others (another
 //   is nil; module.lua's, controls.lua's and input.lua's heads say more):
 //   kit.pointed(origin, dir, reach) and kit.use(id), kit.body_state() this
 //   client's predicted body, kit.body_pos(), kit.seated(), kit.ui_keys()
@@ -838,7 +837,8 @@ namespace interface
 //   kit.material(hex, {unlit = bool, texture = name}) (a cached material of
 //   the colour "#rrggbb", lit or unlit, or of a texture drawn as it is, the
 //   colour where it does not load: module.lua's), kit.shared, kit.shake,
-//   kit.effect, kit.mark and kit.clear_marks below. kit.internal is the
+//   kit.effect, kit.mark, kit.clear_marks, kit.report, kit.shapes and
+//   kit.text below. kit.internal is the
 //   whole client module, the editor's too: outside Kit API 1 (it may
 //   change in any release; the apps that host Kit use it, and publishing a
 //   game whose part does warns). [RACER_FEEL] (2), (3) from a handler or a
@@ -882,6 +882,36 @@ namespace interface
 //   before the server's on_enter(c, by) hears of it: a gem gone at once
 //   (e:predict), the server still the one that decides. The zone's cells go
 //   in kit_show (zones) for an entity with client parts only.
+//   [KIT_REPORT] **A board a part draws** (Take It Easy's): on_click(e,
+//   hit): a left click or a tap in play, not the UI's, that no usable
+//   entity takes before it: each entity whose part has on_click, its middle
+//   nearest the hit first, gets where the ray meets the level plane
+//   through e.node (hit.at {x, y, z} in e.node's frame, as the part draws;
+//   hit.pos the world's; hit.origin, hit.dir the ray) till one returns
+//   true (the app's click then not made: no walk, dig or use). From a
+//   handler, kit.report(value) (a number, string, bool or table of those,
+//   1 KB at most as JSON: more is false, "over 1 KB", nothing sent) sends
+//   it to the server's on_report(c, by, value) of that entity's first
+//   type with a client part and on_report: by the sender (never from the
+//   value; the value is a player's, check it as input), only from a
+//   player in play in the entity's scene, 20 a second a player to an
+//   entity (a burst of 40); anything else dropped, logged at verbose
+//   ("kit:report" "<id> <json>"). No cell entities needed.
+//   [KIT_PART_FLAT] kit.shapes(node, list[, {lit = true}]) -> the
+//   triangles made: flat shapes as node's CustomGeometry (each call
+//   replaces it, {} clears it; a node of the part's own under e.node), in
+//   node's frame, one drawable coloured by vertex, unlit (lit: by the
+//   scene's light), facing up however their points turn; each entry at its
+//   y (0) in its color ("#rrggbb", white): {pts = {{x, z}...}} a convex
+//   polygon (simplified: a concave one is a fan from its first point; split
+//   it), {at = {x, z}, r, sides = 6, angle = 0} a regular one (its first
+//   corner angle degrees from +x towards +z), {tris = {{x, z}...}} three
+//   points a triangle. kit.text(node, str[, {at = {x, y, z}, size = 0.5,
+//   color, align = "center"|"left"|"right", valign = "center"|"top"|
+//   "bottom", face = "up"|"camera"}]) -> a new child of node with the text
+//   (size m a line; up: flat, its top towards +z; camera: turned to it,
+//   outlined); remove or move it as the part's own. The rest of a board's
+//   3D (pieces, effects, lights, sounds) is the world's as anywhere.
 //   [KIT_CLIENT_REACT] (10) Out of play (dead and waiting to respawn, a
 //   kit/lobby's lobby or result) a movement's step gets i.out_of_play = true,
 //   its keys none, on the server's steps and the client's prediction alike

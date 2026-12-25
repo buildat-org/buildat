@@ -573,6 +573,10 @@ magic.SubscribeToEvent("MouseButtonUp", function(_, data)
 		local x0, y0, x1, y1 = box_rect(d)
 		local add = magic.input:GetQualifierDown(magic.QUAL_SHIFT)
 		if x1 - x0 + y1 - y0 < 6 * magic.ui.scale then
+			-- ([KIT_REPORT] a client part's board first, as controls.lua's click)
+			if M.part_click(M.pointer_ray(x, y)) then
+				return
+			end
 			return click_select(x, y, add)
 		end
 		-- ([KIT_RTS_PLAYTEST_1] units only: not what does not move, a

@@ -3362,6 +3362,14 @@ struct Module: public interface::Module, public Interface
 		on_ui_text_u(packet);
 	}
 	void on_ui_text_u(const network::Packet &packet);
+	// [KIT_REPORT] "kit:report" "<id> <json>": a client part's
+	// kit.report(value) to its type's on_report(c, by, value)
+	void on_report(const network::Packet &packet)
+	{
+		SessionScope sc(*this, session_of_peer(packet.sender));
+		on_report_u(packet);
+	}
+	void on_report_u(const network::Packet &packet);
 	void actions_held();
 	void on_joined(const network::NewClient &nc);
 	void on_left(const network::OldClient &old);
