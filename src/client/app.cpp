@@ -183,6 +183,7 @@ EM_JS(void, web_dgram_close, (int id), {
 #include <DebugRenderer.h>
 #include <Profiler.h>
 #include <UI.h>
+#include <UIEvents.h>
 #include <LineEdit.h>
 #include <Text.h>
 #include <Font.h>
@@ -1352,6 +1353,7 @@ struct CApp: public App, public magic::Application
 			SubscribeToEvent(e, URHO3D_HANDLER(CApp, on_press));
 		SubscribeToEvent(magic::E_SCREENMODE, URHO3D_HANDLER(CApp, on_screenmode));
 		SubscribeToEvent(magic::E_INPUTFOCUS, URHO3D_HANDLER(CApp, on_inputfocus));
+		SubscribeToEvent(magic::E_VIEWCHANGED, URHO3D_HANDLER(CApp, on_viewchanged));
 		SubscribeToEvent(magic::E_LOGMESSAGE, URHO3D_HANDLER(CApp, on_logmessage));
 
 		// Default to not grabbing the mouse
@@ -3565,6 +3567,13 @@ struct CApp: public App, public magic::Application
 	// (doc/plan/luanti_module_history.md, [MOUSE_FOCUS_LOST]).
 	// The reason and the state before it are Urho3D's line (Input.cpp,
 	// [FOCUS_LOG]); this adds what only the client knows
+	// A ScrollView scrolled: the next frame wanted too, or a flick's glide of
+	// more than INPUT_GRACE_US stopped short in an idle client
+	void on_viewchanged(magic::StringHash event_type, magic::VariantMap &event_data)
+	{
+		redraw(0);
+	}
+
 	void on_inputfocus(magic::StringHash event_type, magic::VariantMap &event_data)
 	{
 		log_i(MODULE, "input focus %s; a command sequence %s",
