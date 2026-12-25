@@ -1316,7 +1316,15 @@ magic.SubscribeToEvent("TouchBegin", function(_, d)
 	local f = field_at(rec.view.contentElement, x, y, 0)
 	if f and not f:HasFocus() then
 		held = {id = d:GetInt("TouchID"), f = f, view = rec.view, x = x, y = y,
-			vy = rec.view.viewPosition.y, sel = f.textSelectable}
+			vy = rec.view.viewPosition.y, sel = f.textSelectable,
+			-- A multi-line one, the Notes, scrolls its own text by a finger,
+			-- or leaves the drag to the pane's view where its text fits (a
+			-- client before 0.8.47, with no text_bar, does neither)
+			own = f.multiLine and require("buildat/extension/ui_utils").text_bar,
+			-- (the finger on the one that glides: a tap that stops it)
+			stop = select(2, pcall(function()
+				return SH.glide.moving and panel.over({SH.glide.f}, x, y)
+			end)) == true}
 		f.textSelectable = false
 	end
 end)
@@ -1328,7 +1336,7 @@ magic.SubscribeToEvent("TouchMove", function(_, d)
 	local x, y = touch_xy(d)
 	local k = slop()
 	h.moved = h.moved or (x - h.x) ^ 2 + (y - h.y) ^ 2 > k * k
-	if h.moved then
+	if h.moved and not h.own then
 		local v = h.view
 		local top = math.max(0, v.contentElement.height + 4 - v.height)
 		v.viewPosition = magic.IntVector2(0, math.max(0, math.min(top,
@@ -1355,7 +1363,10 @@ magic.SubscribeToEvent("TouchEnd", function(_, d)
 	release()
 	-- (viewing's read-only fields are not focused: a phone's keyboard
 	-- would come up for nothing)
-	if not h.moved and h.f.editable then
+	-- (nor one a tap stopped the glide of)
+	if h.moved and h.own then
+		SH.glide = {f = h.f}
+	elseif not h.moved and not h.stop and h.f.editable then
 		-- (the field tapped before not focusable again first: a second
 		-- field's tap in the same frame left it focusable)
 		local o = SH.tapped
@@ -1374,6 +1385,12 @@ local function field_tick()
 	if f and not (ok and has) then
 		SH.tapped = nil
 		pcall(function() f:SetFocusMode(magic.FM_NOTFOCUSABLE) end)
+	end
+	-- The multi-line field dragged last, whether its text glides on
+	local g = SH.glide
+	if g then
+		local there, y = pcall(function() return g.f.childOffset.y end)
+		g.moving, g.y = there and g.y and y ~= g.y, y
 	end
 end
 
