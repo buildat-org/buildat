@@ -350,8 +350,9 @@
 	{
 		char kind = 'k'; // keys, press, try_input (t), wait, picture (i), tap (a)
 		sv_<ss_> cmds, actions; // keys': its drive commands, actions held
-		double secs = 0; // keys' or wait's
+		double secs = 0; // keys', wait's or drag's
 		double xy[2] = {0, 0}; // tap's, in its screen's wh (the last laid out's unless given)
+		double to[2] = {0, 0}; // [KIT_PART_DRAG] a drag's end: a tap (a) with secs
 		json::Value arg; // press's id or label; try_input's arguments
 		int64_t row = 0;
 		int wh[2] = {512, 384};
@@ -379,7 +380,7 @@
 		int64_t until = 0; // a wait's end
 		ss_ view, note; // a picture's request; why a step could not run
 		std::vector<PlayPicture> pics;
-		json::Value taps = json::array(); // each {step, t, x, y, width, height} and what it hit
+		json::Value taps = json::array(); // each {step, t, x, y (x1, y1), width, height} and what it hit
 		// [KIT_AGENT_PICTURE_SIZE] the first picture's or tap's screen size,
 		// new: the camera's UI laid out at it before step 0 (0: none, done)
 		int lay[2] = {0, 0};

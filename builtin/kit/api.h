@@ -852,7 +852,10 @@ namespace interface
 //   flag's wave), not for what a game needs each frame.
 //   [KIT_CLIENT_REACT] (3) **What a client part reaches**: its handlers'
 //   `e` (e.id, e.node, e.state, e.look, e.hinge, e.body, e.swing, e.mine,
-//   e.you, e:shown(key), e:predict(key, v, s), e:near(d), e:log(text): this
+//   e.you, e:shown(key), e:predict(key, v, s) ([KIT_PART_PREDICT] shown so
+//   until the server's value -- a per_player state's: this player's own --
+//   changes or s, 1, pass; no on_state for it nor for its end),
+//   e:near(d), e:log(text): this
 //   client's log only; [KIT_SMALL_PIECES] e.params: the values of the
 //   parameters its type names in `client_params`, below, {} with none;
 //   [KIT_UI_CLIENT_PART] e.ui, below);
@@ -922,7 +925,26 @@ namespace interface
 //   own up (a board turned any way; none when the ray nearly runs along
 //   it; hit.at {x, y, z} in e.node's frame, as the part draws; hit.pos the
 //   world's; hit.origin, hit.dir the ray) till one returns true (the app's
-//   click then not made: no walk, dig or use). From a handler,
+//   click then not made: no walk, dig or use). [KIT_PART_DRAG] A press, a
+//   move and a release: on_press(e, hit) is asked first, as the left button
+//   or a finger goes down (not a second finger's), by the same rules and
+//   with the same hit; returning true, the part has the pointer till it
+//   lifts: the view does not turn, pan or zoom by it, nothing else has the
+//   click (its on_click neither), and it gets on_drag(e, hit) as hit.at
+//   changes, once a frame at most and only once the pointer has gone past
+//   a tap's 8 UI pixels, then on_release(e, hit) once, at the pointer's
+//   last place. Their hit is on the same plane, on past the board's edge
+//   (the last one where the ray meets it no more), with hit.from (hit.at
+//   as it was pressed), hit.secs (since then), hit.moved (went past a
+//   tap's: false is a tap, moved in a short time a swipe) and
+//   hit.cancelled (it ended otherwise: a second finger, the window losing
+//   the focus, a menu or a UI that wants clicks, edit mode, the round
+//   starting or stopping, the entity or the part going, then before its
+//   on_remove). A press not taken is as without on_press (a mouse's
+//   on_click as it goes down, a finger's as it lifts). At a crosshair the
+//   pointer goes from the screen's middle by the mouse's moves.
+//   simplified: a farther part's on_press is asked before a nearer one's
+//   on_click. From a handler,
 //   kit.report(value) (a number, string, bool or table of those, 1 KB at
 //   most as JSON: more is false, "over 1 KB", nothing sent) sends it to
 //   the server's on_report(c, by, value) of that entity's first type with
@@ -1953,7 +1975,9 @@ namespace interface
 // [KIT_FLAG_CLICK_RANGE] A type's `use_range` ("param:<name>") is how far
 // it is used from, the server's check and a client's pointer alike, below
 // the host's own; its `use_when` names a shared state of its own: while
-// that is false a client's pointer goes through it. kit/flag's click_range,
+// that is false a client's pointer goes through it ([KIT_USE_WHEN_PLAYER]
+// a per_player state: while that player's own is; a bot's goals its own).
+// kit/flag's click_range,
 // 2 m by default.
 // [KIT_ARENA_SCORE_TO_WIN] `score_to_win` (0 none): a team with that many
 // points wins the round, whichever of it and the time up comes first.

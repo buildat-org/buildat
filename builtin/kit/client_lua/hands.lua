@@ -780,7 +780,7 @@ end
 -- The left button while playing (the pointer captured)
 local function playing()
 	return P.hands and not E.editing and not M.keys_ui() and
-			not M.pointer_free() and
+			not M.pointer_free() and not P.press and
 			not require("buildat/extension/ui_utils").clicks_wanted()
 end
 

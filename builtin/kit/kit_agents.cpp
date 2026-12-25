@@ -279,9 +279,15 @@ namespace kit {
 				"[x, y], width, height}: a touch's tap at that pixel of a screen "
 				"of that size (the last picture's unless given): a kit/ui_button "
 				"there pressed and let go at once (an action's held one tick), "
-				"else the usable entity there used. At most 6 s of keys and "
-				"waits, each new screen size 0.3 s of them (for client parts to "
-				"redraw; the first before the steps), 4 pictures. "
+				"else as a player's click: a client part's (its on_press and "
+				"on_release, or on_click), else the usable entity there used; "
+				"{drag: [x0, y0, x1, y1], seconds, width, height}: a finger "
+				"down, moved and lifted in seconds (0.05 to 4, 0.3 unless "
+				"given: a swipe), for the client part whose on_press takes it "
+				"(none: nothing; it turns no camera, scrolls no list). At most "
+				"6 s of keys, waits and drags, each new screen size 0.3 s of "
+				"them (for client parts to redraw; the first before the steps), "
+				"4 pictures. "
 				"Without steps, one step's fields as parameters (press first, "
 				"picture: true one at the end). Answers your body's place before "
 				"and after, how far it moved, its components' states (health, "
@@ -290,15 +296,18 @@ namespace kit {
 				"did it), the screen's buttons (id, label; a list's rows) and "
 				"texts (each UI text up for your body, as its client shows it, "
 				"{value} filled), pictures: each one's step and t (s from "
-				"the start, when it was drawn), and taps: each one's step, t "
-				"and what it hit (pressed: a button's id; used: an entity's; "
-				"refused: why; ui: other UI; nothing; error). An output emitted again is one entry: count, the "
+				"the start, when it was drawn), and taps: each tap's and drag's "
+				"step, t and what it hit (pressed: a button's id; part: the id "
+				"of the entity whose client part took it, by handler, and "
+				"cancelled: why, for a press ended otherwise; used: an "
+				"entity's id; refused: why; ui: other UI; nothing; error). An "
+				"output emitted again is one entry: count, the "
 				"first value and t, last_value and last_t; mute: outputs left "
 				"out (\"<output>\" or \"<id>:<output>\", up to 16; muted: how "
 				"many were).",
 				R"J({"type": "object", "properties": {
 				"steps": {"type": "array", "maxItems": 16, "items": {"type": "object",
-					"description": "One of: keys...; press, row; try_input; wait; picture, width, height; tap, width, height",
+					"description": "One of: keys...; press, row; try_input; wait; picture, width, height; tap, width, height; drag, seconds, width, height",
 					"properties": {
 					"keys": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
 					"actions": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
@@ -314,6 +323,8 @@ namespace kit {
 					"picture": {"type": "boolean"},
 					"tap": {"type": "array", "items": {"type": "number"}, "minItems": 2,
 						"maxItems": 2, "description": "[x, y]: pixels from the top left"},
+					"drag": {"type": "array", "items": {"type": "number"}, "minItems": 4,
+						"maxItems": 4, "description": "[x0, y0, x1, y1]: pixels, from and to"},
 					"width": {"type": "integer"}, "height": {"type": "integer"}}}},
 				"keys": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
 				"actions": {"type": "array", "items": {"type": "string"}, "maxItems": 4},

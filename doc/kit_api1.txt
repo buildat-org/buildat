@@ -421,8 +421,11 @@ client e:shown | (key)
 client handler draw
 client handler on_add
 client handler on_click
+client handler on_drag
 client handler on_enter
 client handler on_leave
+client handler on_press
+client handler on_release
 client handler on_remove
 client handler on_state
 client handler on_update
