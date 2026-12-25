@@ -2877,15 +2877,18 @@ end
 
 -- [KIT_RTS_PLAYTEST_1] A press (down) or release of the button at x, y
 -- (pixels) as a click there: the rts camera's held pointer, which the UI does
--- not see ([KIT_AGENT_TAP] an agent's tap). Its id: a button was there
+-- not see. true: a button was there. ([KIT_AGENT_TAP] ui_button_at: its
+-- record, {id, ui (its params), press(down)})
+function M.ui_button_at(x, y)
+	local r = U[hit(x, y) or ""]
+	return r and r.kind == "button" and r.press and r or nil
+end
 function M.ui_press_at(x, y, down)
-	local id = hit(x, y)
-	local r = U[id or ""]
-	if r and r.kind == "button" and r.press then
+	local r = M.ui_button_at(x, y)
+	if r then
 		r.press(down)
-		return id
 	end
-	return false
+	return r ~= nil
 end
 
 -- Edit mode: a press on a handle resizes the selected one, on one selects

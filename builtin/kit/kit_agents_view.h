@@ -462,15 +462,17 @@
 		return png.empty() ? who+"'s PNG did not decode" : ss_();
 	}
 
-	// "kit:view" from a client: "<id> <k> <settled>\n" and a PNG, or why not
+	// "kit:view" from a client: "<id> <k> <settled> [<drawn ms ago>]\n" and
+	// a PNG, or why not
 	void Module::on_view(const network::Packet &packet)
 	{
 		const ss_ &d = packet.data;
 		const size_t nl = d.find('\n');
 		char id[72] = {0};
-		int k = -1, settled = 1;
+		int k = -1, settled = 1, ago = 0;
 		const bool head = nl != ss_::npos && nl < 80 && sscanf(
-				d.substr(0, nl).c_str(), "%64s %d %d", id, &k, &settled) >= 2;
+				d.substr(0, nl).c_str(), "%64s %d %d %d", id, &k, &settled,
+				&ago) >= 2;
 		auto it = head ? m_view_waits.find(id) : m_view_waits.end();
 		if(it == m_view_waits.end() || it->second.client != packet.sender ||
 				k < 0 || k >= (int)it->second.png.size() ||
@@ -481,6 +483,8 @@
 			return;
 		}
 		ViewWait &w = it->second;
+		w.drawn = interface::os::time_us() - std::max(0, std::min(ago, 5000)) *
+				1000LL;
 		ss_ png;
 		const ss_ why = view_png(w, k, d.substr(nl + 1), png);
 		if(!why.empty()){
@@ -710,6 +714,14 @@
 		w.client = m_cam.peer;
 		w.who = "The server's camera";
 		w.q.set("camera", true);
+		// [KIT_AGENT_PICTURE_SIZE] its own view lays its UI out at its size
+		const json::Value &vl = w.q.get("views");
+		for(unsigned k = 0; k < vl.size(); k++){
+			if(vl.at(k).get("pos").is_undefined()){
+				m_cam.ui_wh[0] = (int)json::jint(vl.at(k), "w");
+				m_cam.ui_wh[1] = (int)json::jint(vl.at(k), "h");
+			}
+		}
 		// What it may wait for its loading to settle, all views together
 		w.q.set("budget", (int64_t)std::max<int64_t>(300,
 				(w.deadline - now - 1200000) / 1000));
@@ -1277,20 +1289,46 @@
 			if(a.get("picture").is_true())
 				w.steps.push_back(st);
 		}
-		// Today's caps over the whole run
-		size_t pics = 0;
+		// Today's caps over the whole run. [KIT_AGENT_PICTURE_SIZE] a tap's
+		// size the last picture's or tap's (this call's or the last), each
+		// new size PLAY_RELAY_S, the first's before step 0 (w.lay)
+		size_t pics = 0, relays = 0, sized = 0;
 		int64_t pixels = 0;
-		for(const PlayStep &st : w.steps){
+		int ui[2] = {m_cam.ui_wh[0], m_cam.ui_wh[1]};
+		for(size_t i = 0; i < w.steps.size(); i++){
+			PlayStep &st = w.steps[i];
 			if(st.kind == 'k' || st.kind == 'w')
 				w.secs += st.secs;
 			if(st.kind == 'i'){
 				pics++;
 				pixels += (int64_t)st.wh[0] * st.wh[1];
 			}
+			if(st.kind != 'i' && st.kind != 'a')
+				continue;
+			for(int k = 0; k < 2 && st.kind == 'a'; k++)
+				if(!st.wh[k])
+					st.wh[k] = ui[k] ? ui[k] : PlayStep().wh[k];
+			if(st.kind == 'a' && !(st.xy[0] >= 0 && st.xy[0] < st.wh[0] &&
+					st.xy[1] >= 0 && st.xy[1] < st.wh[1]))
+				return "steps["+itos(i)+"]: tap: [x, y] within its screen's "+
+						itos(st.wh[0])+"x"+itos(st.wh[1])+" (width and height, else "
+						"the last picture's)";
+			if(st.wh[0] != ui[0] || st.wh[1] != ui[1]){
+				relays++;
+				if(!sized){
+					w.lay[0] = st.wh[0];
+					w.lay[1] = st.wh[1];
+				}
+			}
+			sized++;
+			ui[0] = st.wh[0];
+			ui[1] = st.wh[1];
 		}
-		if(w.secs > PLAY_SECONDS + 1e-9)
-			return "steps: "+json::Value(w.secs).stringify()+" s of keys and waits: "+
-					json::Value(PLAY_SECONDS).stringify()+" at most";
+		if(w.secs + relays * PLAY_RELAY_S > PLAY_SECONDS + 1e-9)
+			return "steps: "+json::Value(w.secs).stringify()+" s of keys and waits"+
+					(relays ? " and "+itos(relays)+" new screen size"+(relays > 1 ?
+					"s" : "")+" ("+json::Value(PLAY_RELAY_S).stringify()+" s each)" :
+					ss_())+": "+json::Value(PLAY_SECONDS).stringify()+" at most";
 		if(pics > PLAY_PICTURES)
 			return "steps: "+itos(pics)+" pictures: "+itos(PLAY_PICTURES)+
 					" at most";
@@ -1321,8 +1359,19 @@
 		m_cam.used = now;
 		log_i(MODULE, "%s plays %zu step%s, %g s", cs(p.name), w.steps.size(),
 				w.steps.size() == 1 ? "" : "s", w.secs);
-		// The first steps now: one that cannot run first refused, as nothing
-		// ran; a later one ends the run (play_go())
+		// [KIT_AGENT_PICTURE_SIZE] a new size laid out first (its answer
+		// on_play_done()'s, the steps then); else the first steps now: one
+		// that cannot run first refused, as nothing ran; a later one ends
+		// the run (play_go())
+		if(w.lay[0]){
+			m_cam.ui_wh[0] = w.lay[0];
+			m_cam.ui_wh[1] = w.lay[1];
+			camera_say("cmd event kit_tap "+w.id+"_lay - - "+itos(w.lay[0])+" "+
+					itos(w.lay[1]));
+			m_mcp_defer = peer;
+			failed = false;
+			return "";
+		}
 		const ss_ first = play_next();
 		if(!first.empty() && m_play.k == 0){
 			m_play = PlayWait();
@@ -1505,38 +1554,27 @@
 				return "";
 			}
 			if(st.kind == 'i'){
-				m_cam.ui_wh[0] = st.wh[0];
-				m_cam.ui_wh[1] = st.wh[1];
 				play_picture_ask(st);
 				return "";
 			}
 			if(st.kind == 'a'){
-				// [KIT_AGENT_TAP] the camera's UI laid out at its size, the
-				// tap there (client_lua/module.lua's kit_tap), its answer
+				// [KIT_AGENT_TAP] the camera's UI laid out at its size (its
+				// size resolved and checked in agent_play()), the tap there
+				// (client_lua/module.lua's kit_tap), its answer and t
 				// on_play_done()'s
-				int wh[2];
-				for(int k = 0; k < 2; k++)
-					wh[k] = st.wh[k] ? st.wh[k] : m_cam.ui_wh[k] ?
-							m_cam.ui_wh[k] : PlayStep().wh[k];
-				if(!(st.xy[0] >= 0 && st.xy[0] < wh[0] && st.xy[1] >= 0 &&
-						st.xy[1] < wh[1]))
-					return "tap: [x, y] within its screen's "+itos(wh[0])+"x"+
-							itos(wh[1])+" (width and height, else the last "
-							"picture's)";
-				m_cam.ui_wh[0] = wh[0];
-				m_cam.ui_wh[1] = wh[1];
+				m_cam.ui_wh[0] = st.wh[0];
+				m_cam.ui_wh[1] = st.wh[1];
 				json::Value o = json::object();
 				o.set("step", (int64_t)w.k);
-				o.set("t", std::round((interface::os::time_us() - w.since) /
-						10000.0) / 100);
 				o.set("x", st.xy[0]);
 				o.set("y", st.xy[1]);
-				o.set("width", (int64_t)wh[0]);
-				o.set("height", (int64_t)wh[1]);
+				o.set("width", (int64_t)st.wh[0]);
+				o.set("height", (int64_t)st.wh[1]);
+				o.set("error", ss_("no answer")); // (till its answer comes)
 				w.taps.append(o);
 				char l[160];
 				snprintf(l, sizeof l, "cmd event kit_tap %s_%zu %.2f %.2f %i %i",
-						w.id.c_str(), w.k, st.xy[0], st.xy[1], wh[0], wh[1]);
+						w.id.c_str(), w.k, st.xy[0], st.xy[1], st.wh[0], st.wh[1]);
 				camera_say(l);
 				return "";
 			}
@@ -1621,7 +1659,6 @@
 		v.q.set("views", json::array().append(view));
 		PlayPicture pp;
 		pp.step = w.k;
-		pp.t = std::round((now - w.since) / 10000.0) / 100;
 		pp.wh[0] = st.wh[0];
 		pp.wh[1] = st.wh[1];
 		w.pics.push_back(pp);
@@ -1635,6 +1672,9 @@
 		if(m_play.id != v.run || m_play.pics.empty())
 			return;
 		PlayPicture &pp = m_play.pics.back();
+		// ([KIT_AGENT_PICTURE_SIZE] when it was drawn, else now)
+		pp.t = std::round(((v.drawn ? v.drawn : interface::os::time_us()) -
+				m_play.since) / 10000.0) / 100;
 		pp.png = v.png[0];
 		pp.why = !pp.png.empty() ? ss_() : !v.why[0].empty() ? v.why[0] : late;
 		pp.early = v.early[0];
@@ -1688,21 +1728,59 @@
 	// of them): its actions let go, the next steps
 	void Module::on_play_done(const network::Packet &packet)
 	{
-		const ss_ key = m_play.id+"_"+itos(m_play.k);
+		// ([KIT_AGENT_PICTURE_SIZE] "<id>_lay": the size laid out first)
+		const bool lay = m_play.lay[0] != 0;
+		const ss_ key = m_play.id+"_"+(lay ? ss_("lay") : itos(m_play.k));
+		const ss_ &d = packet.data;
 		if(packet.sender != m_cam.peer || m_play.id.empty() ||
-				m_play.k >= m_play.steps.size() ||
-				packet.data.compare(0, key.size(), key) != 0 ||
-				(packet.data.size() > key.size() && packet.data[key.size()] != ' '))
+				m_play.k >= m_play.steps.size() || d.compare(0, key.size(), key) ||
+				(d.size() > key.size() && d[key.size()] != ' '))
 			return;
-		// [KIT_AGENT_TAP] a tap's "<key> <what it hit>" (the camera's Lua:
-		// a builder's client part could forge one, so an object, capped)
-		if(m_play.steps[m_play.k].kind == 'a' && m_play.taps.size() &&
-				packet.data.size() < key.size() + 400){
-			const json::Value hit = json::load_string(packet.data.c_str() +
-					std::min(packet.data.size(), key.size() + 1));
-			json::Value &o = m_play.taps[(unsigned)m_play.taps.size() - 1];
-			for(json::Iterator it(hit); hit.is_object() && it; ++it)
-				o.set(it.key(), it.value());
+		// [KIT_AGENT_TAP] a tap's or the lay-out's "<key> <what it hit>" (the
+		// camera's Lua: a builder's client part could forge one, so its known
+		// fields alone, checked)
+		const json::Value hit = d.size() > key.size() && d.size() < key.size() + 800 ?
+				json::load_string(d.c_str() + key.size() + 1) : json::Value();
+		auto str = [&](const char *n){
+			const json::Value &v = hit.get(n);
+			return v.is_string() ? cut_utf8(v.as_string(), 200) : ss_();
+		};
+		const int64_t now = interface::os::time_us();
+		if(lay){
+			m_play.lay[0] = 0;
+			const ss_ why = str("error");
+			if(!why.empty())
+				return play_stop("the screen not laid out at its size: "+why);
+			return play_go();
+		}
+		if(m_play.steps[m_play.k].kind == 'a' && m_play.taps.size()){
+			json::Value &last = m_play.taps[(unsigned)m_play.taps.size() - 1];
+			json::Value o = json::object();
+			for(const char *n : {"step", "x", "y", "width", "height"})
+				o.set(n, last.get(n));
+			o.set("t", std::round((now - m_play.since) / 10000.0) / 100);
+			bool any = false;
+			for(const char *n : {"pressed", "used"}){
+				const json::Value &v = hit.get(n);
+				if(v.is_integer()){
+					o.set(n, v.as_integer());
+					any = true;
+				}
+			}
+			for(const char *n : {"refused", "ui", "error"}){
+				const ss_ v = str(n);
+				if(!v.empty()){
+					o.set(n, v);
+					any = true;
+				}
+			}
+			if(hit.get("nothing").is_true()){
+				o.set("nothing", true);
+				any = true;
+			}
+			if(!any)
+				o.set("error", ss_("no answer"));
+			last = o;
 		}
 		for(const ss_ &n : m_play.steps[m_play.k].actions)
 			on_action(network::Packet(m_cam.peer, "kit:action", n+" 0"));

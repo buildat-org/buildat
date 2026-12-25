@@ -2304,6 +2304,7 @@
 			log_i(MODULE, "The server's camera (peer %zu) left", m_cam.peer);
 			m_cam.peer = 0;
 			m_cam.ready = false;
+			m_cam.ui_wh[0] = m_cam.ui_wh[1] = 0; // (a new one's own screen)
 			play_wait_end("the server's camera left");
 			m_cam.play.clear();
 			m_cam.play_agent = 0;

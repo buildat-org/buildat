@@ -407,6 +407,12 @@ elif phase == "play":
         assert rows and rows[-1] - rows[0] > 3.5 * v, (name, "the text", rows)
         print("   %s %dx%d: the bar, the text %d px high" % (name, w, h,
             rows[-1] - rows[0] + 1))
+    # [KIT_AGENT_TAP] a tap before any picture: a screen of 512x384, its t when it was
+    text = call("play_input", {"steps": [{"wait": 0.1}, {"tap": [500, 380]}]})[0]
+    tap = json.loads(re.search(r"Played [^:]*: (\{.*\})", text).group(1))["taps"][0]
+    print("   a first tap:", tap)
+    assert (tap["width"], tap["height"]) == (512, 384) and tap["t"] >= 0.1, tap
+    assert set(tap) & {"pressed", "used", "refused", "ui", "nothing"}, tap
     text, imgs = call("play_input", {"yaw": 0, "pitch": 0, "keys": ["W"],
         "seconds": 2, "picture": True})
     assert len(imgs) == 1 and decode(imgs[0])[:2] == (512, 384), text
@@ -451,16 +457,20 @@ elif phase == "play":
                 full += g > 230 and r < 60 and b < 60
                 part += g > 110 and g > 1.6 * max(r, b)
         return full, part
-    # (its show reaches the camera a tick or two later; the size the last call's, as a new
-    # one waits 0.3 s for the client parts, [KIT_AGENT_PICTURE_SIZE])
+    # (its show reaches the camera a tick or two later; [KIT_AGENT_PICTURE_SIZE] a size not
+    # the last call's, laid out before the steps: no 0.3 s for the client parts between)
     steps = [{"try_input": {"id": gate, "input": "a"}}, {"wait": 0.05},
-        {"picture": True, "width": 800, "height": 600}, {"wait": 0.6},
-        {"picture": True, "width": 800, "height": 600}]
+        {"picture": True, "width": 320, "height": 240}, {"wait": 0.6},
+        {"picture": True, "width": 320, "height": 240}]
     text, imgs = call("play_input", {"steps": json.dumps(steps)})
     got = played(text)
     assert len(imgs) == 2 and [p["step"] for p in got["pictures"]] == [2, 4], text
-    assert any(e["id"] == gate and e["output"] == "on" and e.get("by") == "you"
-        for e in got["events"]), got
+    on = [e for e in got["events"] if e["id"] == gate and e["output"] == "on" and
+        e.get("by") == "you"]
+    assert on, got
+    gap = got["pictures"][0]["t"] - on[0]["t"]
+    print("   the first picture %.2f s after the try_input" % gap)
+    assert 0.04 <= gap < 0.25, (gap, got)
     assert any(x.get("text") == "FADEIN" for x in got.get("texts", [])), got
     (f0, p0), (f1, p1) = [lit(decode(png)) for png in imgs]
     for k, png in enumerate(imgs):
@@ -481,6 +491,9 @@ elif phase == "play":
     assert "1572864 pixels at most" in refused("play_input", {"steps": [{"picture": True,
         "width": 1024, "height": 768}] * 3})
     assert "6 at most" in refused("play_input", {"steps": [{"seconds": 4}, {"wait": 2.5}]})
+    assert "and 2 new screen sizes (0.3 s each): 6 at most" in refused("play_input", {"steps": [
+        {"wait": 5.5}, {"picture": True, "width": 300, "height": 200}, {"picture": True,
+        "width": 200, "height": 300}]})
     assert "no parameter \"picture_at\"" in refused("play_input", {"picture_at": [0.1]})
     # [KIT_AGENT_PICTURE_SIZE] a client part laying itself out by the screen's shape, looked at
     # 4 times a second (as Take It Easy's): a square at the top right, magenta on a portrait
@@ -557,6 +570,11 @@ return {
     assert taps[0].get("pressed") == btn and "ui" in taps[1], taps
     assert any(e["id"] == btn and e["output"] == "pressed" and e.get("by") == "you"
         for e in got["events"]), got
+    # a button of the client's own (mute, pause_menu) not pressed
+    call("set_param", {"id": btn, "param": "action", "value": "mute"})
+    text = call("play_input", {"steps": [{"wait": 0.2}, {"tap": [72, 201]}]})[0]
+    taps = played(text)["taps"]
+    assert "not pressed" in taps[0].get("ui", "") and "pressed" not in taps[0], taps
     assert "within its screen's 300x600" in refused("play_input", {"steps": [{"tap": [300, 10]}]})
     assert "tap: [x, y]" in refused("play_input", {"steps": [{"tap": [1]}]})
     assert "or {tap: [x, y], width, height}" in refused("play_input", {"steps": [{"wait": 0.1,

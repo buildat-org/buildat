@@ -208,8 +208,11 @@
 		bool camera = false, compare = false;
 		// Where the camera loads round
 		double at[3] = {0, 0, 0};
-		// [KIT_REPORT_1123] the play_input run whose picture step it is
+		// [KIT_REPORT_1123] the play_input run whose picture step it is;
+		// when the camera drew it ([KIT_AGENT_PICTURE_SIZE] its answer's
+		// ms ago)
 		ss_ run;
+		int64_t drawn = 0;
 	};
 	std::map<ss_, ViewWait> m_view_waits; // by the request's id
 	static const int VIEW_MAX_W = 1024, VIEW_MAX_H = 768;
@@ -348,7 +351,7 @@
 		char kind = 'k'; // keys, press, try_input (t), wait, picture (i), tap (a)
 		sv_<ss_> cmds, actions; // keys': its drive commands, actions held
 		double secs = 0; // keys' or wait's
-		double xy[2] = {0, 0}; // tap's, in its screen's wh (0: the last laid out's)
+		double xy[2] = {0, 0}; // tap's, in its screen's wh (the last laid out's unless given)
 		json::Value arg; // press's id or label; try_input's arguments
 		int64_t row = 0;
 		int wh[2] = {512, 384};
@@ -377,10 +380,15 @@
 		ss_ view, note; // a picture's request; why a step could not run
 		std::vector<PlayPicture> pics;
 		json::Value taps = json::array(); // each {step, t, x, y, width, height} and what it hit
+		// [KIT_AGENT_PICTURE_SIZE] the first picture's or tap's screen size,
+		// new: the camera's UI laid out at it before step 0 (0: none, done)
+		int lay[2] = {0, 0};
 	};
 	PlayWait m_play; // id "": none
 	static const size_t PLAY_STEPS = 16, PLAY_PICTURES = 4;
-	static constexpr double PLAY_SECONDS = 6;
+	// The keys' and waits' seconds, each new screen size PLAY_RELAY_S of
+	// them (client_lua/module.lua's VIEW.RELAY_US: its client parts redraw)
+	static constexpr double PLAY_SECONDS = 6, PLAY_RELAY_S = 0.3;
 	json::Value play_body();
 	json::Value screen_buttons(const Peer &pe);
 	ss_ shown_text(ss_ s, const json::Value &value, const ss_ &scene);
