@@ -253,6 +253,7 @@ struct CState: public State
 	// Set by connect(), which connect_start() runs on a thread
 	std::mutex m_address_mutex;
 	ss_ m_address;
+	ss_ m_invite; // [KIT_INVITE_LINK] the address's "#invite=", or ""
 	ss_ m_connect_error;
 	sm_<ss_, std::function<void(const ss_ &, const ss_ &)>> m_packet_handlers;
 
@@ -335,6 +336,7 @@ struct CState: public State
 		{
 			std::lock_guard<std::mutex> lock(m_address_mutex);
 			m_address.clear();
+			m_invite.clear();
 		}
 		if(m_connect_thread.joinable())
 			m_connect_thread.join();
@@ -520,11 +522,31 @@ struct CState: public State
 	// accounts:owner_token sent on this connection
 	bool m_owner_sent = false;
 
-	bool connect(const ss_ &address, ss_ *error)
+	ss_ get_invite()
 	{
+		std::lock_guard<std::mutex> lock(m_address_mutex);
+		return m_invite;
+	}
+
+	// [KIT_INVITE_LINK] "http://host[:port]/#invite=<SECRET>", what a server
+	// hands out, is an address too: its secret is kept apart from the
+	// address, which is logged, shown and sent to a Starport
+	bool connect(const ss_ &given, ss_ *error)
+	{
+		ss_ address = given, invite;
+		const size_t hash = address.find('#');
+		if(hash != ss_::npos){
+			if(address.compare(hash, 8, "#invite=") == 0)
+				invite = address.substr(hash + 8);
+			address.resize(hash);
+		}
+		interface::Url url;
+		if(interface::parse_url(address, &url) && url.scheme == "http")
+			address = interface::join_host_port(url.host, url.port);
 		{
 			std::lock_guard<std::mutex> lock(m_address_mutex);
 			m_address = address;
+			m_invite = invite;
 		}
 		m_owner_sent = false;
 		// **One store for every server** ([CACHE_GC], user 2026-11-03:

@@ -254,7 +254,9 @@ Terminal 2:
 
 A game started from the launcher listens on 127.0.0.1 only, and the
 launcher's client owns it through a token the two share. apps/vanilla's
-pause menu has "Open to LAN", which opens it to the network. A dedicated
+pause menu has "Open to LAN", which opens it to the network;
+apps/workbench's has "Invite friends...", which makes a link and a QR code
+that friends join by with a name alone, in a browser too. A dedicated
 server announces itself to the LAN with `--lan-announce NAME` (or
 `BUILDAT_LAN_ANNOUNCE`), and the launcher's connect screen lists the
 servers it hears under "On this network". `--compile-only` compiles and

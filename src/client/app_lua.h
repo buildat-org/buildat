@@ -1869,6 +1869,18 @@
 		return 1;
 	}
 
+	// server_invite() -> the secret of the invite link the server was joined
+	// by, or "" ([KIT_INVITE_LINK])
+	static int l_server_invite(lua_State *L)
+	{
+		lua_getfield(L, LUA_REGISTRYINDEX, "__buildat_app");
+		CApp *self = (CApp*)lua_touserdata(L, -1);
+		lua_pop(L, 1);
+		const ss_ s = self->m_state ? self->m_state->get_invite() : "";
+		lua_pushlstring(L, s.c_str(), s.size());
+		return 1;
+	}
+
 	// server_version() -> the server's Buildat version as its hello said
 	// it, or nil before one ([SERVER_VERSION_SHOWN])
 	static int l_server_version(lua_State *L)

@@ -92,8 +92,9 @@ do
 	end
 end
 buildat.sub_packet("main:account", function(data)
-	if data == "1" and accounts then
+	if data ~= "" and accounts then
 		accounts.logged_in = true
+		accounts.guest = data == "guest"
 	end
 end)
 -- [KIT_SERVER_PUBLISH] The Server window's Admin / Publishing: Kit's page
@@ -316,7 +317,11 @@ kit.add_menu_items(menu)
 -- there for the launcher's own user; its Close, a click off it or Escape
 -- back to the menu
 if accounts then
+	accounts.add_invite_item(menu)
 	menu.add(function()
+		if accounts.guest then -- (no account to show)
+			return nil
+		end
 		local me = accounts.who()
 		return "My account" .. (me and " (" .. me .. ")" or "") .. "..."
 	end, function()

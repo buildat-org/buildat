@@ -1598,7 +1598,8 @@ namespace interface
 // rights by default are builtin/accounts': the server's admin (and the
 // launcher's own user), and each account the admin made a builder (the
 // account's privilege "builder", kept in the accounts, so for every app
-// on the server); set_editor() overrides them for a name. The packet
+// on the server); set_editor() overrides them for a name. A guest of
+// builtin/accounts' has none, whatever the name ([KIT_INVITE_LINK]). The packet
 // "kit:edit", a JSON object of an op:
 //   {"op": "mode", "on": true|false}
 //   {"op": "place", "type": t, "pos": [x, y, z]}  -- a new entity in the
@@ -2153,7 +2154,9 @@ namespace interface
 // delete, an undo.
 //
 // Players ([KIT] 4d's answers): a guest's entity (no account, where
-// builtin/accounts is) is dropped when they leave or log in; leaving the
+// builtin/accounts is) is dropped when they leave or log in; one by an
+// invite link keeps it by their name, as an account does, until that name is
+// given up (accounts:guest_gone, [KIT_INVITE_LINK]); leaving the
 // server leaves a zone (on_leave), and joining inside one enters it.
 //
 // **Death, respawn, hurts and blasts** ([KIT_CTF]). A player's death is

@@ -41,7 +41,8 @@ namespace accounts
 	// admin changed; their game says so to their client. A peer leaves as
 	// network:client_disconnected says. accounts:deleted: the account
 	// `name` is gone (peer 0), and an app drops what was the account's
-	// ([FP_ABUSE] 4). [KIT_AGENTS] accounts:agent_revoked: the agent token
+	// ([FP_ABUSE] 4). accounts:guest_gone: the same of a guest by an invite
+	// link, whose name is free again ([KIT_INVITE_LINK]). [KIT_AGENTS] accounts:agent_revoked: the agent token
 	// whose id (AgentToken::id) is `name` stands no more; "": none does
 	// (agent access turned off).
 	struct Login: public interface::Event::Private
@@ -88,6 +89,18 @@ namespace accounts
 		// the same accounts:login; the login window offers it. Off by
 		// default
 		virtual void set_guests(bool on) = 0;
+		// [KIT_INVITE_LINK] Whether this app has **an invite link**: made
+		// and ended in the client's accounts.invite_page() by the
+		// launcher's own user, a Steward or the Host; until they make one
+		// nothing changes. Whoever opens it joins with a name alone, as a
+		// guest of that name (is_guest(), LV_NEW, no account, so no right
+		// that is looked up by one), whatever the registration setting is;
+		// the client that did comes back as the same name, nobody else and
+		// no new account can take it. Off by default
+		virtual void set_invite_links(bool on) = 0;
+		// Whether the peer joined as a guest, of either kind (the server's
+		// camera too)
+		virtual bool is_guest(PeerId peer) = 0;
 		// Its address, as the network module has it (a trusted proxy's
 		// X-Forwarded-For included)
 		virtual ss_ address_of(PeerId peer) = 0;

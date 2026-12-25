@@ -388,7 +388,9 @@ int main(int argc, char *argv[])
 			printf(usagefmt, argv[0]);
 			return 1;
 		case 's':
-			log_i(MODULE, "config.server_address: %s", c55_optarg);
+			// (without an invite link's secret, [KIT_INVITE_LINK])
+			log_i(MODULE, "config.server_address: %s", cs(ss_(c55_optarg)
+					.substr(0, strcspn(c55_optarg, "#"))));
 			config.set("server_address", c55_optarg);
 			break;
 		case 'P':
