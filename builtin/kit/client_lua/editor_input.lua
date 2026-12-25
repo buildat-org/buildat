@@ -2937,9 +2937,10 @@ local function draw_guide()
 		guide_hud.priority = 90
 	end
 	local s = ""
-	-- ([JAM_EDITOR] none under the music editor's window)
+	-- ([JAM_EDITOR] none under the music editor's window; [KIT_HINT_OVER_DIALOG]
+	-- nor over a dialog's)
 	if E.editing and not NT.world_off() and not (E.menu and E.menu.held()) and
-			not NT.mu.on() then
+			not NT.mu.on() and (NT.sh.on() or not W.dialog) then
 		s = guide_text(compute_guide())
 	else
 		ghost(nil)
