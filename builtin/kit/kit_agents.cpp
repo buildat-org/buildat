@@ -904,6 +904,8 @@ namespace kit {
 				"table of on_add(e), on_state(e, key), on_update(e, dt), "
 				"on_remove(e), on_click(e, hit) (a click or tap on the board it "
 				"draws: hit.at {x, y, z} in e.node's frame; true: taken), "
+				"on_press(e, hit), on_drag(e, hit), on_release(e, hit) (a piece "
+				"dragged, a swipe: get_guide), "
 				"on_enter(e) and on_leave(e) (this client's own "
 				"predicted body in its zone, tested on the client in the "
 				"server's shapes, before the server's on_enter: "
