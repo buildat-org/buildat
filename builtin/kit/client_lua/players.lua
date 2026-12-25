@@ -579,6 +579,13 @@ end
 -- it is held, the clicks cycling it to the others' bodies and back (no
 -- free camera).
 
+-- ([KIT_NO_BODY] for controls.lua's kit_body line) whether this player's
+-- own body is drawn
+function M.own_body_shown()
+	local b = bodies[P.you]
+	return b ~= nil and b.root.enabled
+end
+
 -- [KIT_LOBBY] Where player `id`'s body is drawn (its feet; this player's
 -- own the controls'); nil: not drawn
 function M.body_at(id)

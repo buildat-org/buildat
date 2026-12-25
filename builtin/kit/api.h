@@ -2140,7 +2140,9 @@ namespace interface
 // makes its entity one, and its param `team` whose (a kit/team's name: its
 // members'; "": any player's). Its show has unit = {team}, and kit/controls'
 // camera "rts" (a player who is a camera alone: no body, no movement stepped
-// on either side, not drawn, not hit, in no zone; client_lua/rts.lua) selects
+// on either side, not drawn, not hit, in no zone; [KIT_NO_BODY] kit/controls'
+// body false one too, with any camera, using a usable entity from anywhere,
+// taking no seat; client_lua/rts.lua) selects
 // such units by a click or a box and orders them. An order, "kit:order"
 // {"ids": [id...], "at": [x, y, z]} or {"ids", "target": id}, is a placed
 // player's in play (Running, not in the tools, within the acts' allowance),

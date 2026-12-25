@@ -189,7 +189,8 @@ end
 
 local function my_health()
 	local me = P.nodes[P.you]
-	if not me then
+	-- ([KIT_NO_BODY] a camera alone has none to show)
+	if not me or M.no_body and M.no_body() then
 		return nil
 	end
 	local hv, mv = me.node:GetVar("kit:hp"), me.node:GetVar("kit:max")
