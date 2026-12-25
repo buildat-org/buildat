@@ -201,7 +201,7 @@ server c:random | (seed)
 server c:region_at | (pos)
 server c:remove | (id)
 server c:respawn_waiting | (player)
-server c:send | (id, input, value, by)
+server c:send | (id, input, value, by, opts)
 server c:session_end | (id, result)
 server c:session_move | (player, id)
 server c:session_start | (players, map, others)
@@ -1644,16 +1644,19 @@ type kit/table | version 1
 type kit/table handlers | on_away on_input on_join on_start on_timer
 type kit/table param bots | {"default": false, "kind": "bool"}
 type kit/table param follow | {"choices": ["own", "turn", "none"], "default": "own", "kind": "string"}
-type kit/table param max_seats | {"default": 8, "kind": "number", "max": 64, "min": 1}
-type kit/table param min_seats | {"default": 1, "kind": "number", "max": 64, "min": 1}
+type kit/table param max_seats | {"default": 8, "kind": "number", "max": 32, "min": 1}
+type kit/table param min_seats | {"default": 1, "kind": "number", "max": 32, "min": 1}
 type kit/table param mode | {"choices": ["all", "order"], "default": "all", "kind": "string"}
+type kit/table param order | {"choices": ["join", "random", "name"], "default": "join", "kind": "string"}
 type kit/table param rounds | {"default": 0, "kind": "number", "max": 10000, "min": 0}
+type kit/table param seat_type | {"default": "", "kind": "string"}
 type kit/table param settle | {"default": 1, "kind": "number", "max": 60, "min": 0}
 type kit/table param time_from | {"choices": ["first", "start"], "default": "first", "kind": "string"}
 type kit/table param time_limit | {"default": 0, "kind": "number", "max": 86400, "min": 0}
 type kit/table input done | none
+type kit/table input next | string
 type kit/table input start | none
-type kit/table input stop | none
+type kit/table input stop | any
 type kit/table output all_done | number
 type kit/table output back | string
 type kit/table output began | any
@@ -1664,12 +1667,14 @@ type kit/table output round | number
 type kit/table output timeout | string
 type kit/table output turn | string
 type kit/table state at
-type kit/table state count
+type kit/table state came
 type kit/table state first
+type kit/table state next
 type kit/table state phase | shared
 type kit/table state round | shared
 type kit/table state seats | shared
 type kit/table state settling
+type kit/table state taken
 type kit/table state turn | shared
 type kit/team | version 1
 type kit/team handlers | on_input on_params on_start

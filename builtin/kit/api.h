@@ -229,9 +229,10 @@ namespace interface
 //   linked_in = true         -- [CRAG_BEST_RESET] c.linked_in = {input =
 //              {id...}}: the entities with a link to it, by its input,
 //              which it reaches (c:send to each: crag_run's gems)
-//   reads_children = true    -- [KIT_TABLE] c.children = {id...}: its
-//              entity's children, in id order, which it reaches (kit/table's
-//              seats)
+//   reads_children = true    -- [KIT_TABLE] c.children = {{id, types =
+//              {[type] = true}}...}: its entity's children, in id order,
+//              each with its components' types, which it reaches (c:send,
+//              c:remove; not c:spawn{entity}: kit/table's seats)
 //   listed = true            -- [KIT_SCENE_PACKAGES] c.listed = {{scene,
 //              title, author}...}: the scenes a kit/scene_info on them
 //              lists (title the scene's name where it gives none), by the
@@ -679,17 +680,25 @@ namespace interface
 //   (another by), and a reconnect lands in the default round, not back in
 //   the session; the upgrade: the session kept for the account's return.
 //   [KIT_TABLE] Board and card games: kit/table keeps the seats (fixed at
-//   start from the players here, its children the seat entities), away and
-//   back by by, watchers, rounds (mode all) or turns (order), time limits
-//   (timeout: the game makes the late seat's move) and the cameras (frame
-//   to kit/controls' frame); the game's own type, a component on the
-//   table's entity, keeps the rules: it gets the table's outputs as its
-//   inputs of the same names (began, round, turn, all_done, timeout,
-//   ended, left, back) with no links, sends c:send(c.id, "done", nil, by)
-//   for a player's finished move, and its client part reads the roster in
-//   e.state (seats {{by, name, seat, entity, state}...}: state acting,
-//   waiting, done, away or watching; phase idle, play or over; round;
-//   turn). Hidden moves by per_player state. types/table.lua's head.
+//   start from the players here in its order, join, random or name; its
+//   children the seat entities, with seat_type only those with a component
+//   of that type, a deck or dice beside them), away and back by by,
+//   watchers, rounds (mode all) or turns (order; next: a seat's by, the
+//   next turn theirs), time limits (timeout: the game makes the late
+//   seat's move) and the cameras (frame to kit/controls' frame); the
+//   game's own type, a component on the table's entity, keeps the rules:
+//   it gets the table's outputs as its inputs of the same names (began,
+//   round, turn, all_done, timeout, ended, left, back) with no links (c:send
+//   {kit = false}: Kit's types there, a kit/mover's, get none), sends
+//   c:send(c.id, "done", nil, by) for a player's finished move and stop
+//   "over" for a won game (ended "over"), and its client part reads the
+//   roster in e.state (seats {{by, name, seat, entity, state}...}: state
+//   acting, waiting, done, away, gone (a guest who left, a removed bot) or
+//   watching; phase idle, play or over; round; turn). timeout and turn are
+//   by "app" when their seat's player is not here: act on their value, the
+//   seat's by. The outputs are by "app" (no player) or a player: link them
+//   by id, as a name link is dropped by "app". Hidden moves by per_player
+//   state. types/table.lua's head.
 //   Players are entities: each player has one in their scene (kind
 //   "player", made the first time they come, its id theirs from then on,
 //   1000000 and up, never handed out again),
@@ -707,8 +716,10 @@ namespace interface
 //   entity it reaches with what is under it, in its scene at pos or its
 //   own position; returns the copy's first id; on_start runs on each),
 //   c:remove(id) (an entity it reaches and what is under it; nil itself:
-//   on_remove first), c:send(id, input, value[, by]) (an input to an entity
-//   it reaches; [KIT_LOBBY] by a player or bot it reaches, as c:emit's),
+//   on_remove first), c:send(id, input, value[, by[, opts]]) (an input to
+//   an entity it reaches; [KIT_LOBBY] by a player or bot it reaches, as
+//   c:emit's; [KIT_TABLE] opts {kit = false}: only to its components of
+//   types not Kit's, kit/table's outputs to a game's rules beside it),
 //   c.made (its copies there now, each by its first id, which
 //   c:remove takes the whole copy by). They are play state: what
 //   play made is gone at Stop and what it removed back; a type with

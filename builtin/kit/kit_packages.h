@@ -1511,12 +1511,21 @@
 			}
 			o += "}";
 		}
-		// [KIT_TABLE] its entity's children, in id order
+		// [KIT_TABLE] its entity's children, in id order, each {id, types =
+		// {[type] = true}}
 		if(m_types[in.type].reads_children){
 			o += ",children={";
-			for(auto &p : m_entities)
-				if(p.second.parent == e.id && p.first != e.id)
-					o += itos(p.first)+",";
+			for(auto &p : m_entities){
+				if(p.second.parent != e.id || p.first == e.id)
+					continue;
+				o += "{id="+itos(p.first)+",types={";
+				for(const Instance &ci : p.second.comps){
+					o += '[';
+					lua_lit(json::Value(ci.type), o);
+					o += "]=true,";
+				}
+				o += "}},";
+			}
 			o += "}";
 		}
 		// [CRAG_BEST_RESET] {input = {id...}}
@@ -2209,7 +2218,9 @@
 					sby = sb.as_string();
 				else if(sb.is_string() && sb.as_string() == "app")
 					sby = "app"; // [KIT_TABLE]
-				deliver(to, input, s.at(2u), sby, r.hops + 1, self, "send");
+				// [KIT_TABLE] {kit = false}: the game's own types, not Kit's
+				deliver(to, input, s.at(2u), sby, r.hops + 1, self, "send",
+						s.at(4u).is_true());
 			}
 		}
 		const json::Value &removes = fx.get("remove");

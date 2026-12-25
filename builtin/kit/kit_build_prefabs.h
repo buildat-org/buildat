@@ -169,7 +169,11 @@
 			}
 		for(uint64_t id : reach(e, comp, "")){
 			auto it = m_entities.find(id);
-			if(it == m_entities.end() || !it->second.kind.empty())
+			// [KIT_TABLE] nor a child reads_children reaches (counted each
+			// run, a table's seats and pieces)
+			if(it == m_entities.end() || !it->second.kind.empty() ||
+					(m_types[in.type].reads_children &&
+					it->second.parent == e.id))
 				continue;
 			const size_t n = group_of(id).size();
 			if(n)

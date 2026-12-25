@@ -2404,7 +2404,8 @@ namespace kit {
 	// as the input declares it ([KIT] stage 4d). from and output: the
 	// link's other end, the builders shown it passing
 	void Module::deliver(uint64_t to, const ss_ &input, const json::Value &value,
-			const ss_ &by, int hops, uint64_t from, const ss_ &output)
+			const ss_ &by, int hops, uint64_t from, const ss_ &output,
+			bool not_kit)
 	{
 		auto it = m_entities.find(to);
 		if(it == m_entities.end())
@@ -2413,7 +2414,8 @@ namespace kit {
 		for(size_t i = 0; i < it->second.comps.size(); i++){
 			const Instance &in = it->second.comps[i];
 			const Type &t = m_types[in.type];
-			if(!t.inputs.count(input))
+			if(!t.inputs.count(input) || (not_kit &&
+					in.type.compare(0, 4, "kit/") == 0))
 				continue;
 			const ss_ &type = t.in_types.at(input);
 			if(!signal_ok(type, value)){

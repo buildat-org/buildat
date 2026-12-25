@@ -1,23 +1,31 @@
 -- [KIT_TABLE] Seats and turns for a board or card game, its rules left to
--- the game's own type. start seats the players here (bots with `bots`), up
--- to max_seats and one a child entity where it has children (its seats in
--- id order, placed round it); the rest and latecomers watch until the next
--- start. Rounds: in mode all everyone acts in each, in order one seat after
--- another (turn). The game's type sends done with the player's by (c:send
--- to the table's entity, or a link); time_limit s after the round's or
--- turn's start (all mode with time_from first: after the first done)
--- timeout comes for each seat not done, and counts as done: the game makes
--- their move. A seat whose player is away (on_away; back by by on_join, an
--- account keeps theirs) is timed out once nobody here is left to act, so a
--- round never waits for it; with every seat away the game waits. settle s
--- after the last done the next turn or round begins, and after `rounds`
--- rounds (0: until stop) it ends. Each output also goes to the other
--- components of its own entity as the input of that name: a game's type
--- beside it needs no links, and its client part reads the roster (seats,
--- phase, round, turn) in e.state. follow: frame outputs for kit/controls'
--- frame input, each seated player's camera on their seat (own) or
--- everyone's on the acting seat at each turn (turn; all mode as own);
--- watchers keep the controls' own frame, everyone back to it at the end
+-- the game's own type. start seats the players here (bots with `bots`) in
+-- `order` (join: as they came, random, name), up to max_seats and one a
+-- child entity where it has children (with seat_type only those with a
+-- component of that type: a deck or the dice under it are no seats; in id
+-- order); the rest and latecomers watch until the next start. Rounds: in
+-- mode all everyone acts in each, in order one seat after another (turn;
+-- next: the given seat's turn after this one, a trick's winner leading, a
+-- skip, play reversed; a round is a turn a seat). The game's type sends
+-- done with the player's by (c:send to the table's entity, or a link);
+-- time_limit s after the round's or turn's start (all mode with time_from
+-- first: after the first done) timeout comes for each seat not done, and
+-- counts as done: the game makes their move. A seat whose player is away
+-- (on_away; back by by on_join, an account keeps theirs) or gone (a guest
+-- who left, a removed bot: no longer in c.players) is timed out once
+-- nobody here is left to act, so a round never waits for it; with every
+-- seat away the game waits. timeout and turn are by the seat's player
+-- while they are here, else by "app": act on the value. settle s after the
+-- last done the next turn or round begins, and after `rounds` rounds (0:
+-- until stop; stop "over" ends it as over) it ends. Each output also goes
+-- to the game's own types on its entity (not Kit's) as the input of that
+-- name: a game's type beside it needs no links, and its client part reads
+-- the roster (seats, phase, round, turn) in e.state. Outputs are by "app"
+-- or a player: link them by id (a name link is dropped by "app"). follow:
+-- frame outputs for kit/controls' frame input, each seated player's camera
+-- on their seat (own) or everyone's on the acting seat at each turn (turn;
+-- all mode as own); watchers keep the controls' own frame, everyone back to
+-- it at the end
 local function seat_of(c, by)
 	for _, s in ipairs(c.state.seats) do
 		if s.seat > 0 and s.by == by then
@@ -37,25 +45,38 @@ local function acting(c, s)
 			s.seat == st.at)
 end
 
-local function eligible(c, p, except)
-	return p.here and not p.away and p.by ~= except and
-			(not p.bot or c.params.bots)
+local function eligible(c, p)
+	return p.here and not p.away and (not p.bot or c.params.bots)
+end
+
+-- by while c.players has them (Kit reaches them), else "app"
+local function by_of(c, by)
+	for _, p in ipairs(c.players or {}) do
+		if p.by == by then
+			return by
+		end
+	end
+	return "app"
 end
 
 -- The shared roster: the seats in order, each state acting, waiting (order
--- mode, not their turn), done, away; then the players watching
-local function roster(c, except)
+-- mode, not their turn), done, away or gone (away for good); then the
+-- players watching
+local function roster(c)
 	local l, seated = {}, {}
 	for _, s in ipairs(c.state.seats) do
 		if s.seat > 0 then
-			s.state = s.away and "away" or (s.done or not playing(c)) and
-					"done" or acting(c, s) and "acting" or "waiting"
+			local gone = by_of(c, s.by) == "app"
+			s.away = s.away or gone
+			s.state = gone and "gone" or s.away and "away" or
+					(s.done or not playing(c)) and "done" or acting(c, s) and
+					"acting" or "waiting"
 			l[#l + 1] = s
 			seated[s.by] = true
 		end
 	end
 	for _, p in ipairs(c.players or {}) do
-		if eligible(c, p, except) and not seated[p.by] then
+		if eligible(c, p) and not seated[p.by] then
 			l[#l + 1] = {by = p.by, name = p.name, seat = 0, entity = 0,
 				state = "watching"}
 		end
@@ -63,15 +84,27 @@ local function roster(c, except)
 	c.state.seats = l
 end
 
--- An output, also to its own entity's other components
+-- The seats (here: only those not away)
+local function seated(c, here)
+	local n = 0
+	for _, s in ipairs(c.state.seats) do
+		if s.seat > 0 and not (here and s.away) then
+			n = n + 1
+		end
+	end
+	return n
+end
+
+-- An output, also to the game's own types on its entity
 local function out(c, name, value, by)
 	c:emit(name, value, by or "app")
-	c:send(c.id, name, value, by or "app")
+	c:send(c.id, name, value, by or "app", {kit = false})
 end
 
 -- A camera on a seat (0: the controls' own frame); by nil: everyone's
 local function frame(c, id, by)
-	if c.params.follow ~= "none" and #(c.children or {}) > 0 and
+	local s1 = c.state.seats[1]
+	if c.params.follow ~= "none" and s1 and s1.entity > 0 and
 			(not by or by:match("^player:")) then
 		c:emit("frame", id, by or "app")
 	end
@@ -80,7 +113,7 @@ end
 local function timeout(c, s)
 	s.done = true
 	c:log("timeout", s.name)
-	out(c, "timeout", s.by, s.by)
+	out(c, "timeout", s.by, by_of(c, s.by))
 end
 
 local function limit(c)
@@ -89,22 +122,14 @@ local function limit(c)
 	end
 end
 
-local function anyone(c)
-	for _, s in ipairs(c.state.seats) do
-		if s.seat > 0 and not s.away then
-			return true
-		end
-	end
-	return false
-end
-
 -- After each change: the away ones timed out once nobody here is left to
 -- act (with every seat away it waits); all done, the next turn or round
 -- after settle
 local function check(c)
 	local st = c.state
-	if not playing(c) or st.settling or not anyone(c) then
-		return roster(c)
+	roster(c)
+	if not playing(c) or st.settling or seated(c, true) == 0 then
+		return
 	end
 	local open, here = {}, false
 	for _, s in ipairs(st.seats) do
@@ -119,7 +144,7 @@ local function check(c)
 		end
 		st.settling = true
 		c:after(nil, "limit")
-		local last = c.params.mode == "all" or st.at >= st.count
+		local last = c.params.mode == "all" or st.taken >= seated(c)
 		if last then
 			out(c, "all_done", st.round)
 		end
@@ -143,11 +168,12 @@ end
 
 local function turn(c)
 	local st = c.state
-	st.settling, st.at = false, st.at + 1
+	st.settling, st.taken = false, st.taken + 1
+	st.at, st.next = st.next > 0 and st.next or st.at % seated(c) + 1, 0
 	local s = st.seats[st.at]
-	st.turn = s.by
+	st.turn, s.done = s.by, false -- (a second turn this round by next)
 	c:log("turn", st.round, s.name)
-	out(c, "turn", s.by, s.by)
+	out(c, "turn", s.by, by_of(c, s.by))
 	if c.params.follow == "turn" then
 		frame(c, s.entity)
 	end
@@ -160,7 +186,8 @@ local function round(c)
 	if c.params.rounds > 0 and st.round >= c.params.rounds then
 		return finish(c, "over")
 	end
-	st.round, st.first, st.settling, st.at = st.round + 1, false, false, 0
+	st.round, st.first, st.settling, st.at, st.taken = st.round + 1, false,
+			false, 0, 0
 	for _, s in ipairs(st.seats) do
 		s.done = false
 	end
@@ -177,31 +204,47 @@ end
 
 local function start(c)
 	local st = c.state
-	if playing(c) and anyone(c) then
-		return c:log("start: a game is on")
+	if playing(c) then
+		if seated(c, true) > 0 then
+			return c:log("start: a game is on")
+		end
+		finish(c, "stopped")
 	end
-	local kids = c.children or {}
+	local kids, ty = {}, c.params.seat_type
+	for _, k in ipairs(c.children or {}) do
+		if ty == "" or k.types[ty] then
+			kids[#kids + 1] = k.id
+		end
+	end
 	local max = #kids > 0 and math.min(#kids, c.params.max_seats) or
 			c.params.max_seats
-	local l, began = {}, {}
-	for _, p in ipairs(c.players or {}) do
-		if #l < max and eligible(c, p) then
-			l[#l + 1] = {by = p.by, name = p.name, seat = #l + 1,
-				entity = kids[#l + 1] or 0, done = false, away = false}
-			began[#l] = {by = p.by, name = p.name, seat = #l,
-				entity = l[#l].entity}
+	local pl, key, rank = {}, {}, {}
+	for i, by in ipairs(st.came) do
+		rank[by] = i
+	end
+	for i, p in ipairs(c.players or {}) do
+		if eligible(c, p) then
+			pl[#pl + 1] = p
+			key[p.by] = c.params.order == "random" and math.random() or
+					c.params.order == "name" and p.name or rank[p.by] or
+					1e6 + i
 		end
+	end
+	table.sort(pl, function(a, b) return key[a.by] < key[b.by] end)
+	local l, began, names = {}, {}, {}
+	for i = 1, math.min(#pl, max) do
+		local p = pl[i]
+		l[i] = {by = p.by, name = p.name, seat = i, entity = kids[i] or 0,
+			done = false, away = false}
+		began[i] = {by = p.by, name = p.name, seat = i, entity = l[i].entity}
+		names[i] = p.name
 	end
 	if #l < c.params.min_seats then
 		return c:log("start: " .. #l .. " here, " .. c.params.min_seats ..
 				" needed")
 	end
-	st.seats, st.phase, st.round, st.turn, st.count = l, "play", 0, "", #l
+	st.seats, st.phase, st.round, st.turn, st.next = l, "play", 0, "", 0
 	roster(c)
-	local names = {}
-	for _, s in ipairs(l) do
-		names[#names + 1] = s.name
-	end
 	c:log("began", table.concat(names, ", "))
 	out(c, "began", began)
 	frame(c, 0)
@@ -222,25 +265,28 @@ return {
 		keywords = "board card turns seats players rounds",
 		what = "Seats and turns for a board or card game: who plays, whose turn, time limits, away and back. The game's own type beside it keeps the rules.",
 		inputs = {
-			start = "Seats the players here and begins round 1, unless a game is on (one whose seats are all away is replaced).",
-			stop = "Ends the game: ended \"stopped\".",
+			start = "Seats the players here and begins round 1, unless a game is on (one whose seats are all away is stopped and replaced).",
+			stop = "Ends the game: ended \"stopped\"; with the value \"over\" ended \"over\" (the game is won).",
 			done = "The sender finished their move this round or turn (sent by the game's type with the player's by).",
+			next = "Order mode: the next turn is this seat's instead of the one after (a trick's winner leads, a skip, play reversed). Value: a seated player's by.",
 		},
 		outputs = {
 			began = "A game began. Value: its seats in order, {{by, name, seat, entity}...}.",
 			round = "A round began. Value: its number, from 1.",
-			turn = "Order mode: a seat's turn began, by its player. Value: their by.",
+			turn = "Order mode: a seat's turn began. By its player while here, else \"app\". Value: their by (act on it).",
 			all_done = "Every seat is done this round. Value: the round.",
-			timeout = "A seat was not done in time or is away: make their move. By them. Value: their by.",
-			ended = "The game ended. Value: \"over\" (its rounds ran out) or \"stopped\".",
+			timeout = "A seat was not done in time or is away: make their move. By its player while here, else \"app\". Value: their by (act on it).",
+			ended = "The game ended. Value: \"over\" (its rounds ran out, or stop \"over\") or \"stopped\".",
 			left = "A seated player went away. Value: their by.",
 			back = "A seated player came back to their seat. Value: their by.",
 			frame = "For kit/controls' frame: a seat's entity id for a player's camera (by them) or everyone's; 0 the controls' own frame.",
 		},
 		params = {
 			mode = "all: everyone acts in each round; order: one seat after another, a turn each.",
+			order = "The seats' order: join (as the players came), random, or name.",
 			min_seats = "Players a game needs to start.",
 			max_seats = "Seats at most (and one a child entity where it has any); the rest watch.",
+			seat_type = "Only the children with a component of this type are seats (a deck or the dice under the table are not); empty: every child.",
 			bots = "Bots take seats too.",
 			rounds = "Rounds in a game (0: until stop).",
 			settle = "Seconds after the last done before the next turn or round.",
@@ -251,8 +297,13 @@ return {
 	},
 	params = {
 		mode = {type = "string", default = "all", choices = {"all", "order"}},
-		min_seats = {type = "number", default = 1, min = 1, max = 64},
-		max_seats = {type = "number", default = 8, min = 1, max = 64},
+		order = {type = "string", default = "join",
+			choices = {"join", "random", "name"}},
+		-- (32: a time limit's run sends a timeout for each and all_done,
+		-- 64 sends a run at most)
+		min_seats = {type = "number", default = 1, min = 1, max = 32},
+		max_seats = {type = "number", default = 8, min = 1, max = 32},
+		seat_type = {type = "string", default = ""},
 		bots = {type = "bool", default = false},
 		rounds = {type = "number", default = 0, min = 0, max = 10000},
 		settle = {type = "number", default = 1, min = 0, max = 60},
@@ -268,11 +319,13 @@ return {
 		turn = {default = "", shared = true},
 		seats = {default = {}, shared = true},
 		at = {default = 0},
-		count = {default = 0},
+		taken = {default = 0},
+		next = {default = 0},
+		came = {default = {}},
 		first = {default = false},
 		settling = {default = false},
 	},
-	inputs = {start = "none", stop = "none", done = "none"},
+	inputs = {start = "none", stop = "any", done = "none", next = "string"},
 	outputs = {began = "any", round = "number", turn = "string",
 		all_done = "number", timeout = "string", ended = "string",
 		left = "string", back = "string", frame = "entity"},
@@ -280,6 +333,18 @@ return {
 		roster(c)
 	end,
 	on_join = function(c, by)
+		-- the order they came (order join): those still listed, a newcomer
+		-- last
+		local l, seen = {}, false
+		for _, b in ipairs(c.state.came) do
+			if by_of(c, b) == b then
+				l[#l + 1], seen = b, seen or b == by
+			end
+		end
+		if not seen then
+			l[#l + 1] = by
+		end
+		c.state.came = l
 		local s = seat_of(c, by)
 		if s and s.away then
 			s.away = false
@@ -291,7 +356,6 @@ return {
 				end
 			end
 		end
-		roster(c)
 		check(c)
 	end,
 	on_away = function(c, by)
@@ -303,7 +367,6 @@ return {
 				out(c, "left", by, by)
 			end
 		end
-		roster(c, by)
 		check(c)
 	end,
 	on_input = function(c, input, value, by)
@@ -311,7 +374,13 @@ return {
 		if input == "start" then
 			start(c)
 		elseif input == "stop" and playing(c) then
-			finish(c, "stopped")
+			finish(c, value == "over" and "over" or "stopped")
+		elseif input == "next" then
+			local s = playing(c) and seat_of(c, value)
+			if not s then
+				return c:log("next:", tostring(value), "is not seated")
+			end
+			st.next = s.seat
 		elseif input == "done" then
 			local s = seat_of(c, by)
 			if not s or not acting(c, s) or s.done or st.settling then
@@ -331,7 +400,12 @@ return {
 		if not playing(c) then
 			return
 		end
-		if name == "limit" and not st.settling and anyone(c) then
+		if name == "limit" and not st.settling then
+			-- every seat away: the limit again, the game waiting
+			if seated(c, true) == 0 then
+				c:log("limit: every seat away")
+				return limit(c)
+			end
 			for _, s in ipairs(st.seats) do
 				if acting(c, s) and not s.done then
 					timeout(c, s)

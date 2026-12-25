@@ -1635,7 +1635,8 @@ struct Module: public interface::Module, public Interface
 	ss_ actor_scene(const ss_ &by);
 	uint64_t named_in_scene(const ss_ &name, const ss_ &by, ss_ &why);
 	void deliver(uint64_t to, const ss_ &input, const json::Value &value,
-			const ss_ &by, int hops, uint64_t from = 0, const ss_ &output = "");
+			const ss_ &by, int hops, uint64_t from = 0, const ss_ &output = "",
+			bool not_kit = false);
 	ss_ request_of(const Entity &e, const Instance &in, const Run &r);
 	int64_t run(const Run &r);
 	std::set<uint64_t> reach(const Entity &e, size_t comp, const ss_ &by);
