@@ -875,14 +875,16 @@ local function lamps_update(dt)
 		-- it was 9 ms of the web's frame and 2.6 of the native's
 		local l = s.last
 		s.still = (s.still or 0) + 0.5
+		-- ([KIT_STILL_FRAMES] nor where nothing has come since the last)
 		if l and l[1] == at[1] and l[2] == at[2] and l[3] == at[3] and
-				s.still < 3 then
+				(s.still < 3 or buildat.woken and buildat.woken() < s.from) then
 			s.wait = 0.5
 			return
 		end
-		s.at, s.last, s.still = at, at, 0
+		s.at, s.last, s.still, s.from = at, at, 0, buildat.get_time_us()
 		s.x, s.found, s.names = -LAMP_R, {}, s.names or {}
 	end
+	M.wake()
 	-- A slice of x a frame ([KIT_FAST_PHYSICAL]: four, 612 cells looked up
 	-- in Lua, were the frame's spikes under physical: p90 30 to 47 ms)
 	local c = s.at
@@ -1114,6 +1116,7 @@ local function gate_update(dt)
 		end
 	end
 	if GATE.seen ~= GATE.want then
+		M.wake()
 		local k = math.min(1, dt * 2)
 		GATE.seen = math.abs(GATE.want - GATE.seen) < 0.01 and GATE.want or
 				GATE.seen + (GATE.want - GATE.seen) * math.max(k, 0.05)
@@ -1126,6 +1129,7 @@ local function fade_update(dt)
 	if FADE.dur <= 0 then
 		return
 	end
+	M.wake()
 	FADE.t = FADE.t + dt
 	local k = math.min(1, FADE.t / FADE.dur)
 	for _, key in ipairs(FADE_KEYS) do
@@ -1149,12 +1153,12 @@ local function env_update(dt)
 		return
 	end
 	-- [KIT_SIDE_SCENERY] (4) the view's camera ortho or not: the dome off or on
-	local _, cam
+	local vn, cam
 	if O.camera then
 		if M.view_camera then
-			_, cam = M.view_camera()
+			vn, cam = M.view_camera()
 		else
-			cam = O.camera:GetComponent("Camera")
+			vn, cam = O.camera, O.camera:GetComponent("Camera")
 		end
 	end
 	local ortho = cam ~= nil and cam.orthographic == true
@@ -1176,13 +1180,29 @@ local function env_update(dt)
 	end
 	fade_update(dt)
 	gate_update(dt)
+	-- [KIT_STILL_FRAMES] The day by the clock: a still stretch is not in dt
+	local now = buildat.get_time_us() / 1e6
+	local real = math.min(10, now - (env.now or now))
+	env.now = now
 	if (tonumber(d.day_minutes) or 0) > 0 then
-		env.h = (env.h + dt / 60 / d.day_minutes * 24) % 24
-		env.t = env.t + dt
+		env.h = (env.h + real / 60 / d.day_minutes * 24) % 24
+		env.t = env.t + real
 		if env.t >= 1 then
 			env.t = 0
 			env_light()
 		end
+		M.wake(1 - env.t)
+	end
+	-- What moves slowly is drawn ten times a second: the clouds' drift
+	-- (under a pixel of a phone's a frame) where the view reaches over the
+	-- horizon, and physical lighting's glints on water and leaves and its
+	-- metering of the view.
+	-- simplified: under physical whether or not there is water or a leaf
+	local v = FADE.cur
+	if M.physical() or v and v.wind > 0 and v.cover > 0 and cam and not ortho and
+			math.deg(math.asin(math.max(-1, math.min(1, vn.worldDirection.y)))) +
+			cam.fov / 2 > 0 then
+		M.wake(0.1)
 	end
 	local p = camera_pos()
 	if not p then
@@ -1213,6 +1233,7 @@ local function env_update(dt)
 	if not w or not weather.set then
 		return
 	end
+	M.wake()
 	for i = 0, weather.n - 1 do
 		local q = weather.drops[i]
 		q[4] = q[4] + dt

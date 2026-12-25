@@ -95,6 +95,7 @@ buildat.idle_rate() -> boolean
 
 buildat.idle(on)
 buildat.redraw([t])
+buildat.woken() -> number
 - [CLIENT_IDLE_FRAMES] Frames only when one is wanted. idle(true): the app
   allows the client to skip frames -- every Update handler and the
   drawing -- while nothing asks for one; an app that never calls it draws
@@ -106,7 +107,8 @@ buildat.redraw([t])
   a timer (a toast going in 5 s): redraw(buildat.get_time_us() + 5e6).
 - Between frames the client still reads the network and runs the packet
   handlers, and an app packet with a handler brings a frame (sub_packet's
-  frame_s caps those of a name). The client's own traffic (keepalives,
+  frame_s caps those of a name), as does a replicated change of the scene
+  and a file that came. The client's own traffic (keepalives,
   acks) asks for nothing. What changes without input or a packet -- an
   app's timer, an animation, work spread over frames -- calls redraw().
 - The client asks by itself, no app code: on any input (a key, the
@@ -126,8 +128,12 @@ buildat.redraw([t])
 - Held keys are the app's: one that moves something while a key is down
   asks redraw() while it does (the floor planner's camera keys). A
   gamepad's the same: a stick wakes the client when pushed past a
-  quarter (its jitter does not), and on the web a gamepad, read by
-  polling in a frame, wakes nothing.
+  quarter (its jitter does not).
+- [KIT_STILL_FRAMES] woken(): when (get_time_us()'s clock) the last thing
+  from outside came: input, an app packet with a handler (one with frame_s:
+  only one that brought its frame at once) or a replicated change. For an
+  app that draws on for a moment after each, as what it moves settles over
+  a few frames (Kit: 0.3 s). nil in a client before 0.8.47.
 
 buildat.sha1(data) -> 20 bytes
 buildat.sha256(data) -> 32 bytes

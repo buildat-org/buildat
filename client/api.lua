@@ -2575,8 +2575,12 @@ buildat.safe.idle_rate = __buildat_idle_rate
 -- doc/client_api.txt)
 buildat.safe.idle = __buildat_idle
 buildat.safe.redraw = __buildat_redraw
+-- woken() -> when the last input, packet with a handler or replicated change
+-- came ([KIT_STILL_FRAMES]; doc/client_api.txt)
+buildat.safe.woken = __buildat_woken
 buildat.idle = __buildat_idle
 buildat.redraw = __buildat_redraw
+buildat.woken = __buildat_woken
 -- The join's loading screen ([JOIN_STRIPES]): state.cpp says what the wait
 -- for the game's files is at, and ui_utils draws it. An error in it is
 -- the log's, not the client's end.

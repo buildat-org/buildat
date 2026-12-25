@@ -850,6 +850,22 @@ namespace interface
 //   round it) is out of the play camera's view or past the looks' reach;
 //   in edit mode always called. For what only shows (a wheel's spin, a
 //   flag's wave), not for what a game needs each frame.
+//   [KIT_STILL_FRAMES] **What on_update returns** says when the next frame is
+//   wanted for it: false, nothing moves; a number, in so many seconds (a
+//   blink, a count's next tenth); nil or true, the next one at once, as a
+//   part that says nothing does. A movement's draw answers alike. Where no
+//   body is stepped (kit/controls' body = false, an rts camera at rest, a
+//   chair, a full screen, Ended, the editor) the client draws only when
+//   something changes; input, a state change, another handler of the part, a
+//   slide, an effect or anything moving brings frames, and on_update runs in
+//   each. So a board's part returns false when its tween is done:
+//     on_update = function(e, dt)
+//       if not e.tween then return false end
+//       step(e, dt)
+//     end,
+//   Answered per call: a handler that starts a tween needs nothing more. A
+//   part moving things by other means (an Update handler, a
+//   ParticleEmitter, an animation) keeps the frames coming.
 //   [KIT_CLIENT_REACT] (3) **What a client part reaches**: its handlers'
 //   `e` (e.id, e.node, e.state, e.look, e.hinge, e.body, e.swing, e.mine,
 //   e.you, e:shown(key), e:predict(key, v, s) ([KIT_PART_PREDICT] shown so

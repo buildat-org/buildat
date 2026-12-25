@@ -62,6 +62,8 @@ local function tick()
 				table.remove(state.mixers, i)
 			else
 				m.mixer:update()
+				-- (it renders 0.1 s ahead: a game that idles still feeds it)
+				api.redraw(api.get_time_us() + 30000)
 			end
 		end
 		if state.on_update then
@@ -540,6 +542,8 @@ local function open_designer(sound, on_save, opts)
 	state.on_update = function()
 		if dirty and api.get_time_us() - last > wait_us then
 			play_now()
+		elseif dirty then
+			api.redraw(last + wait_us + 1000)
 		end
 	end
 
@@ -901,6 +905,7 @@ local function open_designer(sound, on_save, opts)
 	state.on_update = function()
 		on_update()
 		if picking then
+			api.redraw(api.get_time_us() + 200000)
 			local name, data = api.picked_file()
 			if name then
 				picking = false

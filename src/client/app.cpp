@@ -1027,6 +1027,7 @@ struct CApp: public App, public magic::Application
 	int64_t m_command_wait_until_us = 0;
 	// wait_log: the log's line count when the wait began, -1 for none
 	long long m_wait_log_since = -1;
+	int64_t m_wait_log_frame = 0;
 	int64_t m_wait_log_until_us = 0;
 	// The error watch ([CHECKS_EVENT_WAITS]): the problems logged so far
 	// that it has looked at, and the error texts the drive said to expect
@@ -1483,6 +1484,9 @@ struct CApp: public App, public magic::Application
 	int64_t m_last_frame_us = 0;
 	// Turns without a frame since the last one
 	bool m_skipped = false;
+	// The last thing from outside but input ([KIT_STILL_FRAMES]): a packet
+	// with a handler, a replicated change (buildat.woken())
+	int64_t m_woken_us = 0;
 	int64_t m_idle_floor_us = 5000000;
 
 	void redraw(int64_t t)
@@ -1491,6 +1495,12 @@ struct CApp: public App, public magic::Application
 			m_due_us = t;
 			m_due_timed = t > get_timeofday_us();
 		}
+	}
+
+	void wake()
+	{
+		m_woken_us = get_timeofday_us();
+		redraw(0);
 	}
 
 	void set_idle(bool on)
@@ -1544,8 +1554,7 @@ struct CApp: public App, public magic::Application
 		// gamepad's stick jitters, a sensor streams, the clipboard and the
 		// audio devices change); a stick pushed past a quarter is input.
 		// simplified: a stick held still sends nothing, like a held key it
-		// is the app's to redraw() for; on the web a gamepad is read by
-		// polling in a frame's input update, so it wakes nothing
+		// is the app's to redraw() for
 		switch(e->type){
 		case SDL_JOYAXISMOTION:
 			if(std::abs(e->jaxis.value) < 8192)
@@ -1573,6 +1582,12 @@ struct CApp: public App, public magic::Application
 	uint32_t m_input_type = 0;
 	bool frame_wanted(int64_t now)
 	{
+#ifdef __EMSCRIPTEN__
+		// (a gamepad there is read by asking: a still client asks here, a
+		// frame's own input update then has nothing new)
+		if(m_idle_on && SDL_NumJoysticks() > 0)
+			SDL_JoystickUpdate();
+#endif
 		m_input_type = m_sdl_type.exchange(0);
 		bool input = m_input_type != 0;
 		m_input_age_ms = input ? (int)(SDL_GetTicks() - m_sdl_ticks) : -1;
@@ -2669,6 +2684,8 @@ struct CApp: public App, public magic::Application
 		DEF_BUILDAT_FUNC(idle_rate)
 		DEF_BUILDAT_FUNC(idle)
 		DEF_BUILDAT_FUNC(redraw)
+		DEF_BUILDAT_FUNC(wake)
+		DEF_BUILDAT_FUNC(woken)
 		DEF_BUILDAT_FUNC(logical_size)
 		DEF_BUILDAT_FUNC(picture_ui)
 		DEF_BUILDAT_FUNC(get_preferred_render_scale)

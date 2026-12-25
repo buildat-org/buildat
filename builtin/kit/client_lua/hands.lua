@@ -345,6 +345,9 @@ magic.SubscribeToEvent("Update", function()
 			for _, cb in ipairs(dig_cbs) do cb(c) end
 		end
 	end
+	if digging or hold.on then
+		M.wake()
+	end
 	local f = M.dig_progress()
 	set_crack(f and digging.cell, f and math.min(CRACK_FRAMES - 1,
 			math.floor(f * CRACK_FRAMES)))
@@ -623,6 +626,9 @@ local function view_update()
 	V.node.position = pos
 	V.node.rotation = rot
 	V.flash.enabled = t - V.flash_at < 0.06
+	if sw or kk < 1 or R.drawing then
+		M.wake()
+	end
 end
 
 -- The aim: along the view, or at an entity or along a direction (a
@@ -775,6 +781,11 @@ local function fly()
 	while splats[1] and splats[1].till < t do
 		table.remove(splats, 1).node:Remove()
 	end
+	if next(flying) then
+		M.wake()
+	elseif splats[1] then
+		M.wake(splats[1].till - t)
+	end
 end
 
 -- The left button while playing (the pointer captured)
@@ -824,6 +835,9 @@ magic.SubscribeToEvent("Update", function()
 	fly()
 	-- The hotbar again as the held instance's rounds and wear change
 	local ht = M.held_text()
+	if (R.reloading or 0) > now_s() then
+		M.wake(R.reloading - now_s())
+	end
 	if ht ~= R.ht then
 		R.ht = ht
 		show()
@@ -838,6 +852,7 @@ magic.SubscribeToEvent("Update", function()
 	end
 	-- Auto while held, the rest of a burst
 	if (sheet.mode == "auto" and R.down and playing()) or R.burst > 0 then
+		M.wake()
 		if shoot() and R.burst > 0 then
 			R.burst = R.burst - 1
 		end
@@ -932,6 +947,9 @@ end)
 
 magic.SubscribeToEvent("Update", function()
 	local t = now_s()
+	if t - F.mark_at < 0.25 or t - F.flash_at < 0.4 then
+		M.wake()
+	end
 	if F.marks then
 		local on = t - F.mark_at < 0.25
 		for _, b in ipairs(F.marks) do b.visible = on end
@@ -970,6 +988,9 @@ magic.SubscribeToEvent("Update", function()
 		local s = {}
 		for _, k in ipairs(F.kills) do s[#s + 1] = k.text end
 		F.feed:SetText(table.concat(s, "\n"))
+	end
+	if F.kills[1] then
+		M.wake(F.kills[1].till - t)
 	end
 	if F.feed then
 		F.feed.visible = #F.kills > 0 and not M.hud_off()

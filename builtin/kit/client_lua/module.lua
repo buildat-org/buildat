@@ -54,6 +54,35 @@ local M = {}
 local E = {editing = false, running = false, by = "", can_edit = false}
 local O = {ground_y = 0} -- the app's options, kit.editor's
 
+-- [KIT_STILL_FRAMES] What moves by itself asks for its frame, each frame it
+-- does: M.wake() the next (and drawn on for SETTLE after the last such one),
+-- M.wake(s) one in s seconds. M.wake_by(r): by what a client part's
+-- on_update or a movement's draw gave back: nil or true the next, a number
+-- the seconds until one, false none. Kit lets the client be still between
+-- them where no body is stepped (the end of this file). A client without
+-- buildat.woken draws each frame, as before
+local WK = {at = 0, own = {}}
+function M.wake(s)
+	if not buildat.woken then
+		return
+	end
+	if s then
+		buildat.redraw(buildat.get_time_us() + s * 1e6)
+	else
+		WK.at = buildat.get_time_us()
+		if WK.on then
+			buildat.redraw()
+		end
+	end
+end
+function M.wake_by(r)
+	if type(r) == "number" and r == r then
+		M.wake(math.max(0, math.min(3600, r)))
+	elseif r ~= false then
+		M.wake()
+	end
+end
+
 M.HOVER = magic.Color(0.2, 0.9, 1.0)
 M.DIG = magic.Color(1, 0.3, 0.2)
 M.PLACE = magic.Color(0.2, 1, 0.3)
@@ -188,7 +217,8 @@ end
 --   [KIT_PART_DRAG] on_press(e, hit), on_drag, on_release (part_press below),
 --   on_update(e, dt) (each frame; [KIT_ENT_PERF_2] with the table's
 --   skip_offscreen = true, not while the entity is out of the play camera's
---   view: offscreen() below), on_use(e) (this player used it, before
+--   view: offscreen() below; [KIT_STILL_FRAMES] returns when its next frame is
+--   wanted: M.wake_by above), on_use(e) (this player used it, before
 --   the server hears of it), on_remove(e); [KIT_PLANE] stage 4: a movement's
 --   draw(s, node, yaw, p) draws the players' bodies (move.lua's top)
 --   [KIT_CLIENT_REACT] (1) on_enter(e), on_leave(e): this player's own
@@ -1906,6 +1936,7 @@ local function update_play(_, data)
 			-- shrinking, turning half round and rising, then the look as on
 			local v = n.vanish
 			if v then
+				M.wake()
 				v.t = v.t + dt
 				local k = math.min(1, v.t / VANISH_TIME)
 				local f, o = v.from.size, v.from.off
@@ -1924,6 +1955,7 @@ local function update_play(_, data)
 			-- A slide under way ([KIT] stage 4l)
 			if n.slide_to and n.slide_at and n.slide_speed and
 					(n.slide_to - n.slide_at):Length() > 1e-5 then
+				M.wake()
 				local d = n.slide_to - n.slide_at
 				local step = n.slide_speed * dt
 				if d:Length() <= step then
@@ -2002,6 +2034,15 @@ local function update_play(_, data)
 			calm = false
 		end
 		n.calm = calm and (n.calm or 0) + 1 or 0
+		if not calm then
+			M.wake()
+		end
+		for _, p in pairs(n.predicted or {}) do
+			M.wake((p.till - buildat.get_time_us()) / 1e6)
+		end
+		if P.preview[id] and P.preview[id].till then
+			M.wake((P.preview[id].till - buildat.get_time_us()) / 1e6)
+		end
 		M.merge_busy(n, calm)
 		if n.text then
 			-- [KIT_INPUT_ACTIONS] {key:use}: this player's key for it
@@ -2110,7 +2151,9 @@ local function update_play(_, data)
 					off = offscreen(n)
 				end
 				if not (off and part.skip_offscreen == true) then
-					call(n, part, "on_update", dt)
+					if part.on_update and not (n.failed and n.failed[part]) then
+						M.wake_by(call(n, part, "on_update", dt))
+					end
 				else
 					LK.skipped = (LK.skipped or 0) + 1
 				end
@@ -2144,6 +2187,8 @@ local function update_play(_, data)
 	if P.notice and buildat.get_time_us() > P.notice_until then
 		P.notice:Remove()
 		P.notice = nil
+	elseif P.notice then
+		M.wake((P.notice_until - buildat.get_time_us()) / 1e6)
 	end
 end
 magic.SubscribeToEvent("Update", function(_, data)
@@ -2368,9 +2413,17 @@ buildat.sub_packet("kit:client_parts", function(data)
 				swap_part(t, P.parts[t], nil)
 				log:info("kit: the client part of " .. tostring(t) .. " gone")
 			end
-			P.parts[t], P.part_src[t] = nil, nil
+			P.parts[t], P.part_src[t], WK.own[t] = nil, nil, nil
 		elseif type(src) == "string" and P.part_src[t] ~= src then
 			P.part_src[t] = src
+			-- [KIT_STILL_FRAMES] One moving things past on_update (an Update
+			-- handler, particles, an animation of its own) and asking for no
+			-- frames: every frame while it is loaded, as before.
+			-- simplified: told by its text; a comment's word costs frames only
+			WK.own[t] = not src:find("redraw", 1, true) and
+					(src:find("Update\"", 1, true) or src:find("Update'", 1, true) or
+					src:find("ParticleEmitter", 1, true) or
+					src:find("Animation", 1, true)) and true or nil
 			local ok, part = buildat.eval(src, tostring(t) .. ".client")
 			if ok and type(part) == "table" then
 				local old = P.parts[t]
@@ -3732,6 +3785,7 @@ magic.SubscribeToEvent("Update", function()
 	if not j then
 		return
 	end
+	M.wake()
 	j.frames = j.frames + 1
 	if not j.drawn then
 		local done, settled = VIEW.settled(j)
@@ -3869,6 +3923,9 @@ magic.SubscribeToEvent("command_seq:kit_tap", function(_, data)
 end)
 magic.SubscribeToEvent("Update", function()
 	local t = TAP.now
+	if t then
+		M.wake()
+	end
 	if not t or buildat.get_time_us() < t.at then
 		return
 	end
@@ -3988,7 +4045,7 @@ do
 	local ok, err, install = buildat.run_script_file("kit/players.lua")
 	assert(ok and type(install) == "function", "kit: players.lua: " ..
 			tostring(err))
-	install({M = M, O = O, P = P, log = log, color = color})
+	install({M = M, E = E, O = O, P = P, log = log, color = color})
 end
 
 -- ---- [KIT_PARTICLES] Effects: effects.lua (after players.lua: a hit's tint)
@@ -4484,6 +4541,7 @@ do
 		if not s then
 			return
 		end
+		M.wake() -- (held still, or an agent's drag)
 		local has = false
 		for _, p in ipairs(parts_of(s.n)) do
 			has = has or p == s.part
@@ -4655,6 +4713,63 @@ function M.text(node, str, opts)
 		M.frame_stir(P.calling)
 	end
 	return l
+end
+
+-- ---- [KIT_STILL_FRAMES] Kit draws when something changes, in every game and
+-- in the editor by itself: buildat.idle() on where no body is stepped
+-- (controls.lua's M.body_stepped) and the mode is known. What moves by itself
+-- asks (M.wake, above); a packet, a replicated change and input bring a frame
+-- by the client itself. Drawn on for SETTLE after each of those: what
+-- converges over a few frames (a node's smoothing, a layout, a merge). The
+-- camera, whoever moves it, is looked at here. sandbox.lua turns idle off at
+-- leaving the game
+do
+	local SETTLE = 300000
+	local was = {}
+	magic.SubscribeToEvent("PostRenderUpdate", function()
+		if not buildat.woken then
+			return
+		end
+		local on = O.camera ~= nil and M.mode_settled() and not M.body_stepped() and
+				next(WK.own) == nil
+		local now = buildat.get_time_us()
+		if on ~= (WK.on == true) then
+			WK.on, WK.at = on, now
+			buildat.idle(on)
+			log:info("kit: a frame " .. (on and "only when something changes" or
+					"each turn"))
+		end
+		WK.still = false
+		if not on then
+			return
+		end
+		local cn, cam
+		if M.view_camera then
+			cn, cam = M.view_camera()
+		else
+			cn, cam = O.camera, O.camera:GetComponent("Camera")
+		end
+		local p, d, q = cn.worldPosition, cn.worldDirection, cn.rotation
+		local at = {p.x, p.y, p.z, d.x, d.y, d.z, q.w, q.x, q.y, q.z, cam.fov,
+			cam.orthoSize, cam.zoom}
+		for i = 1, 13 do
+			if at[i] ~= was[i] then
+				WK.at = now
+			end
+		end
+		was = at
+		if now - math.max(WK.at, buildat.woken()) < SETTLE or
+				buildat.idle_pending() ~= "" then
+			buildat.redraw()
+		else
+			WK.still = true
+		end
+	end)
+	-- The last frame asked for no next one: the time to this one is the
+	-- recorder's idle time (rec.lua)
+	function M.was_still()
+		return WK.still
+	end
 end
 
 -- [KIT_API_1] (item 3) What require("buildat/module/kit") gives: the 19

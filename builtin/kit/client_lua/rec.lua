@@ -55,9 +55,10 @@ end
 
 -- The frames: each one's wall time, the worst one's place.
 -- [KIT_PLAYTEST_REC_2] A frame at the idle rate (buildat.idle_rate(): the
--- page left alone, the window unfocused), or the first after one, counts as
--- idle time and not in the figures; the others' draw calls, triangles and
--- Kit's play pass (module.lua's, M.play_us) summed for their means
+-- page left alone, the window unfocused), or the first after one, or after a
+-- still stretch ([KIT_STILL_FRAMES]), counts as idle time and not in the
+-- figures; the others' draw calls, triangles and Kit's play pass
+-- (module.lua's, M.play_us) summed for their means
 R.idle, R.draws, R.tris, R.kit = 0, 0, 0, 0
 magic.SubscribeToEvent("Update", function()
 	if not R.on then
@@ -68,7 +69,7 @@ magic.SubscribeToEvent("Update", function()
 	local kit_us = M.play_us and M.play_us() or 0
 	if R.last then
 		local dt = (now - R.last) / 1e6
-		if idle or R.was_idle then
+		if idle or R.was_idle or M.was_still() then
 			R.idle = R.idle + dt
 		else
 			R.frames[#R.frames + 1] = dt
@@ -172,6 +173,7 @@ magic.SubscribeToEvent("Update", function()
 	if not j then
 		return
 	end
+	M.wake()
 	j.frames = j.frames + 1
 	if j.frames < 2 then
 		return

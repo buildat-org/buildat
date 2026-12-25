@@ -119,7 +119,8 @@ wait_log_any <ms> <text>
 
 wait_log_absent <ms> <text>
     The time passes with no line containing the text since the command, or
-    the sequence fails: a thing that must not happen.
+    the sequence fails: a thing that must not happen. Its log line says
+    how many frames were drawn in the time.
 
 game_clock <dir>
     The server is a buildat_server run with --sim-rate whose user path

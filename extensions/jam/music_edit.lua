@@ -2717,6 +2717,10 @@ magic.SubscribeToEvent("Update", function()
 		return
 	end
 	local t = now_us()
+	-- (a playhead moves, a wait ends: frames where the game idles)
+	if MU.player or MU.aud or MU.restart_us or MU.aud_due then
+		buildat.redraw()
+	end
 	if MU.aud and t >= MU.aud_stop then
 		stop_audition()
 	end

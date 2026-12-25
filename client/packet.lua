@@ -41,7 +41,7 @@ function __buildat_handle_packet(name, data)
 		log:info("Notice from the server: " .. data)
 		require("buildat/extension/ui_utils").safe.show_notice(data, nil,
 				"warn")
-		__buildat_redraw()
+		__buildat_wake()
 		return
 	end
 	local cb = packet_subs[name]
@@ -66,7 +66,7 @@ function __buildat_handle_packet(name, data)
 		local last = packet_frame[name]
 		if not gap or not last or t0 >= last + gap then
 			packet_frame[name] = t0
-			__buildat_redraw()
+			__buildat_wake()
 		elseif last < t0 then
 			packet_frame[name] = last + gap
 			__buildat_redraw(last + gap)
@@ -105,7 +105,7 @@ function __buildat_deliver_held_packets()
 		if cb then
 			table.remove(held, i)
 			held_bytes = held_bytes - #data
-			__buildat_redraw()
+			__buildat_wake()
 			local ok, err = pcall(cb, data)
 			if not ok then
 				log:error("held packet "..name..": "..tostring(err))

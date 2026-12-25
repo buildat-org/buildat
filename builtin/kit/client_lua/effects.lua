@@ -512,6 +512,9 @@ end
 
 magic.SubscribeToEvent("Update", function()
 	local t = now_s()
+	if #bursts > 0 or #lights > 0 or #arcs > 0 then
+		M.wake()
+	end
 	for i = #bursts, 1, -1 do
 		local b = bursts[i]
 		b.frames = b.frames + 1
@@ -539,7 +542,9 @@ magic.SubscribeToEvent("Update", function()
 	if #arcs > 0 then
 		draw_arcs(t)
 	end
-	if next(marks.dirty) and t - marks.at >= MARK_EVERY then
+	if next(marks.dirty) and t - marks.at < MARK_EVERY then
+		M.wake(MARK_EVERY - (t - marks.at))
+	elseif next(marks.dirty) then
 		marks.at = t
 		local t0 = buildat.get_time_us()
 		for c in pairs(marks.dirty) do

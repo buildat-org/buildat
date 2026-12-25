@@ -237,6 +237,15 @@ local function draw_body(b, at, yaw, pitch, speed, mining, h, dt)
 	if moving then
 		rate = rate * math.max(0.5, math.min(2, b.speed / 4))
 	end
+	-- [KIT_STILL_FRAMES] (a standing one's breath, 1.5 cm: ten frames a
+	-- second do; none in the editor, which is still when nothing else moves)
+	if anim ~= "stand" then
+		M.wake()
+	elseif K.E.editing then
+		dt = 0
+	elseif b.root.enabled then
+		M.wake(0.1)
+	end
 	b.frame = (b.frame + dt * rate) % #model.anims[anim]
 	pose(b, anim, b.frame, pitch)
 end
@@ -400,7 +409,9 @@ local function hooked(b, id, n, at, draw, shown)
 	end
 	local ok, err = pcall(draw, s, b.mnode, id == P.you and M.drawn_yaw() or nil,
 			M.movement_params())
-	if not ok and not b.mfailed then
+	if ok then
+		M.wake_by(err)
+	elseif not b.mfailed then
 		b.mfailed = true
 		log:warning("kit: the movement's draw: " .. tostring(err))
 	end
@@ -521,12 +532,20 @@ function M.draw_players(own, yaw, pitch, h, show_own)
 				local d = (rest_at or at) - was
 				speed = math.sqrt(d.x * d.x + d.z * d.z) / math.max(dt, 1e-3)
 				b.rest_at = rest_at
+				local ms = id ~= P.you and b.samples
+				if not b.at or b.at ~= at or b.flash_till or
+						ms and ms[#ms].t > t - DELAY then
+					M.wake()
+				end
 				b.at = at
 				local want = id == P.you and yaw or tonumber(pyaw) or 0
 				-- The others' turn eased (the pose comes a tick at a time)
 				if id ~= P.you and b.yaw then
 					local dd = ((want - b.yaw) % 360 + 540) % 360 - 180
 					want = b.yaw + dd * math.min(1, dt * 15)
+					if math.abs(dd) > 0.05 then
+						M.wake()
+					end
 				end
 				b.yaw = want
 				local pt = id == P.you and pitch or tonumber(ppitch) or 0

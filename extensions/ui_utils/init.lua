@@ -2099,6 +2099,7 @@ function M.safe.show_notice(text, copy, color)
 					n.element:Remove()
 				else
 					kept[#kept + 1] = n
+					buildat.redraw(n.until_us) -- (where the game idles)
 				end
 			end
 			notices = kept
@@ -2670,6 +2671,7 @@ function M.safe.show_notification(text, duration_s)
 				notification = nil
 			end
 			if notification then
+				buildat.redraw(notification.end_time_us)
 				notification_under_top()
 			end
 		end)

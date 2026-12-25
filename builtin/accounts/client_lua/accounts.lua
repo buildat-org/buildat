@@ -1147,6 +1147,8 @@ function M.logout()
 		if buildat.get_time_us() - t0 > 1000000 then
 			log:info("accounts: logout not answered in 1 s")
 			buildat.leave()
+		elseif buildat.redraw then
+			buildat.redraw(t0 + 1001000) -- (where the game idles)
 		end
 	end)
 end

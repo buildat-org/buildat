@@ -1186,6 +1186,25 @@
 		return 0;
 	}
 
+	// [KIT_STILL_FRAMES] wake(): redraw() for something from outside (a
+	// packet, packet.lua); woken() -> when the last such thing or input was
+	static int l_wake(lua_State *L)
+	{
+		lua_getfield(L, LUA_REGISTRYINDEX, "__buildat_app");
+		CApp *self = (CApp*)lua_touserdata(L, -1);
+		lua_pop(L, 1);
+		self->wake();
+		return 0;
+	}
+	static int l_woken(lua_State *L)
+	{
+		lua_getfield(L, LUA_REGISTRYINDEX, "__buildat_app");
+		CApp *self = (CApp*)lua_touserdata(L, -1);
+		lua_pop(L, 1);
+		lua_pushnumber(L, std::max(self->m_woken_us, self->m_input_us));
+		return 1;
+	}
+
 	static int l_display_density(lua_State *L)
 	{
 		double d = 1;

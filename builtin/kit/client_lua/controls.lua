@@ -14,6 +14,9 @@
 --       capture = function(on) <the mouse look, as kit.pointer_free()>,
 --       on_ui = function(x, y) <a finger on the app's UI> end,
 --       buttons = {{"Menu", fn}...} <the touch bar's, after Kit's>}
+--   ([KIT_STILL_FRAMES] such an app's frames are drawn only when something
+--   changes where no body is stepped: what it moves by itself asks for its
+--   frames, kit.wake() or kit.wake(seconds))
 --   kit.pointer_ray(x, y) -> origin, direction: the pointer's ray (x, y
 --     pixels; nil: the crosshair's middle, or the cursor where it is)
 --   kit.pointer_free(): the pointer is a cursor (no mouse look)
@@ -165,6 +168,20 @@ function M.pointer_free()
 				camera_mode() == "rts" or chase_follow() ~= nil
 	end
 	return p == "cursor"
+end
+
+-- [KIT_STILL_FRAMES] Whether a body is stepped here that wants every frame: not
+-- with a camera alone or in a chair (no movement), paused, under a full screen,
+-- while Ended or in the editor -- a body still moving there asks as anything
+-- moving does (players.lua)
+function M.body_stepped()
+	if not C.on or not C.hosted then
+		return true -- (an app that gave no kit.controls draws its own way)
+	elseif not (C.s and (C.def or M.riding())) or C.ctl.paused == true then
+		return false
+	end
+	return not C.ready or E.running and not E.editing and
+			not (M.full_screen and M.full_screen())
 end
 
 -- [KIT_NO_BODY] A camera alone: rts, or kit/controls' body false (the
@@ -1121,6 +1138,7 @@ local function place_moving(rec, node, links, nid)
 	if same then
 		return
 	end
+	C.link_moved = true
 	rec.lk = links
 	local r = rec.rest
 	local x, y, z = moved_xyz(links, r[1], r[2], r[3])
@@ -1154,6 +1172,14 @@ end
 -- Each frame, first: the time everything is drawn at; each moved node there
 function M.moving_tick()
 	P.moved_frame = (P.moved_frame or 0) + 1
+	-- ([KIT_STILL_FRAMES] what the frame before moved; all at rest: looked at
+	-- ten times a second, a track may wait and go on)
+	if C.link_moved then
+		M.wake()
+	elseif next(C.links) then
+		M.wake(0.1)
+	end
+	C.link_moved = false
 	if not next(C.links) and not next(C.gone_nodes or {}) and not C.were_moving then
 		C.draw_t = nil
 		return
@@ -1368,6 +1394,9 @@ local function effects(dt)
 	local blur = tonumber(par.blur) or 0
 	local glitch = math.max(tonumber(par.glitch) or 0, C.glitch_s > 0 and
 			C.glitch / C.glitch_s or 0)
+	if C.flash > 0 or C.glitch > 0 or glitch > 0.001 then
+		M.wake()
+	end
 	local on = ta > 0.001 or vig > 0.001 or blur > 0.001 or glitch > 0.001
 	if on ~= C.rp_on then
 		C.rp_on = on
@@ -1992,6 +2021,8 @@ local function zoom_tick()
 		local ok, err = buildat.storage_write("kit_zoom", table.concat(l, "\n"))
 		log:info(string.format("kit: the zoom %.3f kept for %s", C.zoom, k) ..
 				(ok and "" or ", not: " .. tostring(err)))
+	elseif C.zoom_save then
+		M.wake((C.zoom_save - buildat.get_time_us()) / 1e6)
 	end
 end
 
@@ -2722,6 +2753,8 @@ function M.touch_finger()
 			if not g.held and buildat.get_time_us() - g.t0 > 500000 then
 				g.held = true
 				click(g.x, g.y, false)
+			elseif not g.held then
+				M.wake() -- ([KIT_STILL_FRAMES] a finger still sends nothing)
 			end
 			return g
 		end
@@ -3868,6 +3901,8 @@ magic.SubscribeToEvent("Update", function(_, data)
 		if buildat.get_time_us() >= body_logs[i] then
 			table.remove(body_logs, i)
 			log_body()
+		else
+			M.wake((body_logs[i] - buildat.get_time_us()) / 1e6)
 		end
 	end
 	if not C.on or not O.camera then
@@ -4180,6 +4215,7 @@ function M.controls(o)
 	for k, v in pairs(o) do
 		O[k] = v
 	end
+	C.hosted = true
 	if TOUCH then
 		make_bar()
 	end

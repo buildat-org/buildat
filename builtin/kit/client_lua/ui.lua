@@ -794,6 +794,9 @@ local function own_lift(name, V, x0, x1)
 	local over = name == "item_line" and 1 or name == "health" and 2 or
 			name == "hint" and 3 or nil
 	if over and now - hotbar_lift[2] < 500000 then
+		if hotbar_lift[1] > lift then
+			M.wake(0.502 - (now - hotbar_lift[2]) / 1e6)
+		end
 		lift = math.max(lift, hotbar_lift[1])
 	end
 	return over and lift + M.hud_unit() + 4 + (over - 1) * (line + 4) or lift
@@ -1341,6 +1344,8 @@ local function frame_view(r, u, id, tg)
 	if r.vis and (key ~= d.key or fps == 0 or now - d.at >= 1 / fps) then
 		r.v3d:QueueUpdate()
 		d.at, d.n = now, d.n + 1
+	elseif r.vis then
+		M.wake(d.at + 1 / fps - now) -- (what this frame changed)
 	end
 	if key ~= d.key then
 		d.key = key
@@ -1695,6 +1700,9 @@ local function emphasis(r, u, now, frame)
 		local p = 0.5 - 0.5 * math.cos(now * 2 * math.pi * 1.25)
 		s, op = s * (1 + 0.06 * p), op * (1 - 0.4 * p)
 	end
+	if m.what or pulse then
+		M.wake()
+	end
 	-- (a panel's contents can't grow with it)
 	if r.kind == "panel" then
 		s = 1
@@ -1907,6 +1915,8 @@ local function update()
 					end
 					if r.set_at and now - r.set_at >= clear then
 						value = nil
+					elseif r.set_at then
+						M.wake(clear - (now - r.set_at))
 					end
 				end
 				-- [KIT_GOALS] a goal with no line
@@ -1937,6 +1947,11 @@ local function update()
 			r.pw, r.ph, r.top = pw, ph, top
 			local text = shown_text(u.text, value)
 			r.counting = type(value) == "table" and tonumber(value.since) ~= nil
+			-- ([KIT_STILL_FRAMES] its next tenth)
+			if r.counting and r.vis then
+				M.wake(0.102 - ((M.shared_time and M.shared_time() or 0) -
+						tonumber(value.since)) % 0.1)
+			end
 			if u.kind == "button" and text == "" and u.action == "pause_menu" then
 				text = "Menu"
 			elseif u.kind == "button" and u.action == "mute" then
@@ -2381,6 +2396,9 @@ local function update()
 			if frame then
 				op = (r.on or r.own) and 0.95 or 0.45
 			elseif r.blinking then
+				if r.vis then
+					M.wake((1 - now * 4 % 1) / 4 + 0.002)
+				end
 				op = ((now * 2) % 1 < 0.5 and 1 or 0.25) *
 						(cp and cp.opacity or 1) * eop
 			else
@@ -2535,7 +2553,9 @@ local function update()
 			on, wait = takes_keys(r)
 		end
 		r.keys_at = on and (r.keys_at or now) or nil
-		if on and now - r.keys_at >= wait and (not page or id == up) then
+		if on and now - r.keys_at < wait then
+			M.wake(wait - (now - r.keys_at))
+		elseif on and (not page or id == up) then
 			page = id
 		end
 	end
@@ -2866,6 +2886,9 @@ end)
 -- has run 0.3 s (a short one says nothing)
 local function stopped_notice()
 	local s = nil
+	if generating then
+		M.wake(math.max(0, 0.301 - (buildat.get_time_us() - generating) / 1e6))
+	end
 	if generating and buildat.get_time_us() - generating > 300000 then
 		s = "Generating..."
 	elseif E.state_seen and not E.running and not E.editing and not M.hud_off() then
