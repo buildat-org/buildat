@@ -1637,6 +1637,38 @@
 			}
 			apply(c.first, c.second);
 		}
+		// What the game removed (back at Stop) under what goes now goes with it, in
+		// the same undo, and the links between: a save with a parent or a link's
+		// end missing does not load
+		// simplified: the undo brings it back into the round, without those links
+		auto there = [&](uint64_t id){
+			return m_entities.count(id) || m_removed.count(id);
+		};
+		auto unlink = [&](Entity &e){
+			for(Instance &in : e.comps)
+				in.links.erase(std::remove_if(in.links.begin(), in.links.end(),
+						[&](const Link &l){
+					return l.name.empty() && !there(l.to);
+				}), in.links.end());
+		};
+		if(!m_removed.empty()){
+			for(auto it = m_removed.begin(); it != m_removed.end();){
+				if(there(it->second.e.parent)){
+					++it;
+					continue;
+				}
+				if(undo)
+					back.before.push_back(std::make_pair(it->first,
+							entity_json(it->second.e)));
+				m_removed.erase(it);
+				it = m_removed.begin();
+			}
+			for(auto &r : m_removed)
+				unlink(r.second.e);
+			for(auto &e : m_entities)
+				if(authored(e.second))
+					unlink(e.second);
+		}
 		m_place_batch = nullptr;
 		show_nodes(m_show_batch);
 		m_show_batch.clear();
