@@ -358,6 +358,13 @@ end
 -- a part may remove its node any time)
 -- simplified: the main scene's alone (a part's are there)
 local TEXTS = {}
+-- kit.shapes' two materials, by lit (shared), and their technique: the
+-- unlit one's the lighting's (KitVCol.xml under physical; relit)
+local VCOL = {}
+local function vcol_technique(lit)
+	return lit and "Techniques/NoTextureVCol.xml" or M.physical and
+			M.physical() and "kit/KitVCol.xml" or "Techniques/NoTextureUnlitVCol.xml"
+end
 -- A Text3D on a new child of parent (the looks' and kit.text's): fc its
 -- faceCameraMode, px its font's size, outlined unless flat (FC_NONE), hex
 -- its colour ("#rrggbb"; else white), its material text_material's
@@ -405,6 +412,11 @@ function M.relit()
 	if k > 0 then
 		log:info("kit: kit.text: " .. k .. " texts' material " ..
 				(M.physical() and "physical" or "cartoon"))
+	end
+	if VCOL[false] then
+		VCOL[false]:SetTechnique(0, magic.cache:GetResource("Technique",
+				vcol_technique(false)))
+		log:info("kit: kit.shapes: technique " .. vcol_technique(false))
 	end
 end
 
@@ -4252,8 +4264,13 @@ end
 
 -- [KIT_PART_FLAT] kit.shapes(node, list[, {lit = true}]): flat shapes as
 -- node's CustomGeometry (each call replaces it; {} clears it), in node's own
--- frame, coloured by vertex, unlit (lit: lit by the scene), facing up
--- whichever way round their points go. Each entry, at its y (0):
+-- frame, coloured by vertex, unlit (lit: lit by the scene), two-sided (lit
+-- as seen from above). Unlit, they show as given under physical lighting
+-- too (KitVCol.xml: drawn over the tonemapped frame; simplified: so after
+-- its transparent things, an effect over the board hidden where it
+-- overlaps it, and fogged by the zone's fog in the frame's units; lit
+-- shapes have neither; the upgrade: the exposure undone in the scene's own
+-- pass). Each entry, at its y (0):
 --   {pts = {{x, z}...}}: a convex polygon (simplified: a concave one is a
 --     fan from its first point, wrong where it folds; split it, or tris)
 --   {at = {x, z}, r =, sides = 6 (3 to 256), angle = 0}: a regular
@@ -4262,7 +4279,6 @@ end
 -- and color "#rrggbb" (white). One set_shapes entry a shape: one with a
 -- number not finite is left out alone. Answers the triangles made. The
 -- material (one lit, one unlit) is shared: not the part's to change
-local VCOL = {}
 function M.shapes(node, list, opts)
 	if type(node) ~= "userdata" and type(node) ~= "table" then
 		error("kit.shapes: a node first, not " .. type(node), 2)
@@ -4308,10 +4324,6 @@ function M.shapes(node, list, opts)
 		for k = 1, #tris - 2, 3 do
 			local a, b, q = xz(tris[k], i, "a point"), xz(tris[k + 1], i, "a point"),
 					xz(tris[k + 2], i, "a point")
-			-- (clockwise as seen from above: Urho3D's front)
-			if (b[1] - a[1]) * (q[2] - a[2]) - (b[2] - a[2]) * (q[1] - a[1]) > 0 then
-				b, q = q, b
-			end
 			for _, p in ipairs({a, b, q}) do
 				local m = #V
 				V[m + 1], V[m + 2], V[m + 3], V[m + 4], V[m + 5], V[m + 6] =
@@ -4326,8 +4338,9 @@ function M.shapes(node, list, opts)
 	local lit = type(opts) == "table" and opts.lit == true
 	if not VCOL[lit] then
 		VCOL[lit] = magic.Material:new()
-		VCOL[lit]:SetTechnique(0, magic.cache:GetResource("Technique", lit and
-				"Techniques/NoTextureVCol.xml" or "Techniques/NoTextureUnlitVCol.xml"))
+		VCOL[lit].cullMode = magic.CULL_NONE
+		VCOL[lit]:SetTechnique(0, magic.cache:GetResource("Technique",
+				vcol_technique(lit)))
 	end
 	local cg = node:GetComponent("CustomGeometry")
 	cg:SetMaterial(0, VCOL[lit])

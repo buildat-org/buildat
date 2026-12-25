@@ -25,7 +25,8 @@
 #   5. a click on kit/button 5 standing over cell 5: the button used, the
 #      part not given it;
 #   6. kit/environment 7 (lighting fast_physical), then cartoon: kit.text's
-#      texts given the lighting's material each time (physical.png,
+#      texts and kit.shapes' unlit material given the lighting's each time,
+#      the middle cell's #3366cc as given under both (physical.png,
 #      cartoon.png);
 #   7. "add" dropped as placed in the tools ("in the tools"), and as the
 #      type is put again with the round stopped ("the round is stopped").
@@ -200,6 +201,8 @@ echo "ok: board 6 stood up, its cell 3 at $p6: $(since "$CL" "$mc" | grep -a "cl
 m=$(wc -c < "$SL"); mc=$(wc -c < "$CL")
 cmd "event kit_click_at 4 1.05 0" "sync 5000"
 await "$CL" "$mc" 10 "kit: entity 4's client part: big false over 1 KB"
+xym=$(since "$CL" "$mc" | grep -aoP 'kit: a click at \K[0-9]+,[0-9]+' | tail -1)
+[ -n "$xym" ] || fail "no screen point of the middle cell's click ($CL)"
 await "$SL" "$m" 10 "A report of 4 \"yyy.* from kitboss dropped: over 1 KB"
 await "$SL" "$m" 10 "A report of 4 \\{nope from kitboss dropped: not JSON"
 await "$SL" "$m" 10 "dropped: too many a second"
@@ -230,12 +233,42 @@ mc=$(wc -c < "$CL")
 ed '{"op": "place", "type": "kit/environment", "pos": [0, 1, 6]}'
 await "$SL" 0 10 "An edit by kitboss: placed kit/environment 7\b"
 await "$CL" "$mc" 20 "kit: kit.text: [0-9]+ texts' material physical"
+await "$CL" "$mc" 5 "kit: kit.shapes: technique kit/KitVCol.xml"
+# (in play: the camera of the middle cell's click)
+mc2=$(wc -c < "$CL")
+ed '{"op": "mode", "on": false}'
+await "$CL" "$mc2" 20 "kit editor: edit mode off"
 cmd "frames 10" "screenshot $t/physical.png"
+cmd 'event kit_edit {"op": "mode", "on": true}' "wait_log 5000 kit editor: edit mode on"
 ed '{"op": "set", "id": 7, "comp": 0, "param": "lighting", "value": "cartoon"}'
 await "$CL" "$mc" 20 "kit: kit.text: [0-9]+ texts' material cartoon"
+await "$CL" "$mc" 5 "kit: kit.shapes: technique Techniques/NoTextureUnlitVCol.xml"
+mc2=$(wc -c < "$CL")
+ed '{"op": "mode", "on": false}'
+await "$CL" "$mc2" 20 "kit editor: edit mode off"
 cmd "frames 10" "screenshot $t/cartoon.png"
+cmd 'event kit_edit {"op": "mode", "on": true}' "wait_log 5000 kit editor: edit mode on"
 since "$CL" "$mc" | grep -a "Runtime error" && fail "an error on the lighting's change ($CL)"
-echo "ok: $(since "$CL" "$mc" | grep -ao "kit.text: [0-9]* texts' material physical"), then cartoon; physical.png, cartoon.png: look at them"
+for i in $(seq 25); do [ -s "$t/cartoon.png" ] && break; sleep 0.2; done
+# The middle cell's #3366cc as given under both (the exposure's metering
+# made it near black under physical), and cell 3's black "3" over it
+python3 -I - "$t" "$xym" "$xy" <<'PY' || fail "the board's colours ($t/physical.png, $t/cartoon.png)"
+import sys
+from PIL import Image
+t = sys.argv[1]
+(x, y), (x3, y3) = [map(int, a.split(",")) for a in sys.argv[2:4]]
+for name in ("physical", "cartoon"):
+	im = Image.open("%s/%s.png" % (t, name)).convert("RGB")
+	ps = [im.getpixel((x + dx, y + dy)) for dx in range(-3, 4) for dy in range(-3, 4)]
+	m = [sum(p[k] for p in ps) / len(ps) for k in range(3)]
+	dark = sum(1 for dx in range(-6, 7) for dy in range(-6, 7)
+		if sum(im.getpixel((x3 + dx, y3 + dy))) < 150)
+	print("  under %s the middle cell #%02x%02x%02x, %d dark pixels of the 3" %
+		((name,) + tuple(int(c) for c in m) + (dark,)))
+	assert all(abs(a - b) <= 24 for a, b in zip(m, (0x33, 0x66, 0xcc))), name
+	assert dark >= 8, name + ": no 3"
+PY
+echo "ok: $(since "$CL" "$mc" | grep -ao "kit.text: [0-9]* texts' material physical"), kit.shapes' KitVCol, then cartoon; the shapes' colours as given under both; physical.png, cartoon.png: look at them"
 
 # 7. Its "add" as it was placed in the tools (the round runs from the
 # start): dropped; the type put again with the round stopped: dropped

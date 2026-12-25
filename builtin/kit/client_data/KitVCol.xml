@@ -1,0 +1,8 @@
+<!-- [KIT_PART_FLAT] kit.shapes' unlit vertex colours under physical lighting
+     (module.lua's shapes, relit): Urho's NoTextureUnlitVCol in the pass
+     "kitflat", which KitTextPass.xml draws after the exposure and the
+     tonemap (before the texts), so the colours show as given, as under
+     cartoon -->
+<technique vs="Unlit" ps="Unlit" vsdefines="VERTEXCOLOR NOUV" psdefines="VERTEXCOLOR">
+    <pass name="kitflat" />
+</technique>
