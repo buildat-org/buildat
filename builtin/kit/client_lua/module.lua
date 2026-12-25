@@ -339,9 +339,50 @@ function M.set_look_reach(d)
 			"at any distance") .. " (" .. k .. " looks)")
 end
 
+-- [KIT_LIGHTING_SCENE] A Text3D's material as the lighting has it: under
+-- physical after the exposure and the tonemap (environment.lua's lit_path),
+-- as UI text, the same in sun, shade and dusk (in the frame's radiance it
+-- was metered down to near black against a sunlit board); else Urho's own
+-- (KitTextAlpha.xml its equal), set only when `back` (relit's way back)
+local function text_material(t, back)
+	local phys = M.physical and M.physical()
+	if phys or back then
+		local m = magic.Material:new()
+		m:SetTechnique(0, magic.cache:GetResource("Technique", phys and
+				"kit/KitText.xml" or "kit/KitTextAlpha.xml"))
+		m.cullMode = magic.CULL_NONE
+		t.material = m
+	end
+end
+-- [KIT_PART_FLAT] kit.text's nodes by id, for relit (an id, not the node:
+-- a part may remove its node any time)
+-- simplified: the main scene's alone (a part's are there)
+local TEXTS = {}
+-- A Text3D on a new child of parent (the looks' and kit.text's): fc its
+-- faceCameraMode, px its font's size, outlined unless flat (FC_NONE), hex
+-- its colour ("#rrggbb"; else white), its material text_material's
+local function text3d(parent, name, fc, px, hex)
+	local l = parent:CreateChild(name)
+	local t = l:CreateComponent("Text3D")
+	t:SetFont(magic.cache:GetResource("Font", buildat.font_sans), px)
+	t:SetAlignment(magic.HA_CENTER, magic.VA_CENTER)
+	t:SetTextAlignment(magic.HA_CENTER)
+	t.faceCameraMode = fc
+	if fc ~= magic.FC_NONE then
+		t.textEffect = magic.TE_STROKE
+		t.effectColor = magic.Color(0, 0, 0, 0.8)
+	end
+	if type(hex) == "string" then
+		t:SetColor(color(hex, magic.Color(1, 1, 1)))
+	end
+	text_material(t)
+	return l, t
+end
+
 -- [KIT_LIGHTING_SCENE] The lighting turned physical or back (environment.lua's
 -- set_lighting): every look drawn again (its colour, a voxel material's
--- technique, a text's, look_technique and text3d)
+-- technique, a text's, look_technique and text3d); kit.text's texts given
+-- the new material
 function M.relit()
 	for _, n in pairs(P.nodes) do
 		if n.look then
@@ -349,6 +390,21 @@ function M.relit()
 			n.last_text = nil
 			n.gen, n.calm = (n.gen or 0) + 1, 0
 		end
+	end
+	local k = 0
+	for id in pairs(TEXTS) do
+		local l = replicate.main_scene:GetNode(id)
+		local t = l and l:GetName() == "kit_text" and l:GetComponent("Text3D")
+		if t then
+			text_material(t, true)
+			k = k + 1
+		else
+			TEXTS[id] = nil
+		end
+	end
+	if k > 0 then
+		log:info("kit: kit.text: " .. k .. " texts' material " ..
+				(M.physical() and "physical" or "cartoon"))
 	end
 end
 
@@ -1224,42 +1280,18 @@ local function draw_look(id, n, look)
 				facing = nil
 			end
 			-- In the hinge, so it goes with a slide ([KIT] stage 4l)
-			local function text3d(name)
-				local l = n.hinge:CreateChild(name)
-				local t = l:CreateComponent("Text3D")
-				t:SetFont(magic.cache:GetResource("Font", buildat.font_sans),
-						facing and 48 or 16)
-				t:SetAlignment(magic.HA_CENTER, magic.VA_CENTER)
-				t:SetTextAlignment(magic.HA_CENTER)
-				t.faceCameraMode = facing == "flat" and magic.FC_NONE or
-						facing == "camera" and magic.FC_ROTATE_Y or
-						magic.FC_ROTATE_XYZ
+			local function look_text(name)
+				local l, t = text3d(n.hinge, name, facing == "flat" and
+						magic.FC_NONE or facing == "camera" and magic.FC_ROTATE_Y or
+						magic.FC_ROTATE_XYZ, facing and 48 or 16, look.text_color)
 				t.fixedScreenSize = not facing
-				if facing ~= "flat" then
-					t.textEffect = magic.TE_STROKE
-					t.effectColor = magic.Color(0, 0, 0, 0.8)
-				end
-				if type(look.text_color) == "string" then
-					t:SetColor(color(look.text_color, magic.Color(1, 1, 1)))
-				end
-				-- [KIT_LIGHTING_SCENE] Under physical after the exposure and
-				-- the tonemap (environment.lua's lit_path): as UI text, the
-				-- same in sun, shade and dusk. In the frame's radiance it was
-				-- metered down to near black against a sunlit board
-				if M.physical and M.physical() then
-					local m = magic.Material:new()
-					m:SetTechnique(0, magic.cache:GetResource("Technique",
-							"kit/KitText.xml"))
-					m.cullMode = magic.CULL_NONE
-					t.material = m
-				end
 				return l, t
 			end
-			local l, t = text3d("Text")
+			local l, t = look_text("Text")
 			-- [KIT_AGENT_FEEDBACK_1117] text_back: flat text on the back too
 			-- (+z), turned round so it reads from there (kit/sign's both_sides)
 			if facing == "flat" and look.text_back == true then
-				n.text_back_node, n.text_back = text3d("TextBack")
+				n.text_back_node, n.text_back = look_text("TextBack")
 				n.text_back_node.rotation = magic.Quaternion(0, 180, 0)
 			end
 			n.text = t
@@ -4169,30 +4201,45 @@ function M.report(v)
 end
 
 -- [KIT_REPORT] A left click or a tap in play (controls.lua's click) that no
--- usable entity takes first: each entity whose client part has on_click,
--- its node's middle nearest the hit first, gets on_click(e, hit) where the
--- ray meets the level plane through e.node: hit.pos the world's {x, y, z},
--- hit.at e.node's own (as the part draws), hit.origin and hit.dir the ray;
--- one returning true takes it (the app's click not made)
+-- usable entity nor a solid voxel nearer takes first: each entity whose
+-- client part has on_click, its node's middle nearest the hit first, gets
+-- on_click(e, hit) where the ray meets the plane through e.node square to
+-- its own up (a board turned any way; none when the ray nearly runs along
+-- it): hit.pos the world's {x, y, z}, hit.at e.node's own (as the part
+-- draws), hit.origin and hit.dir the ray; one returning true takes it (the
+-- app's click not made)
 function M.part_click(o, d)
-	local l = {}
+	local l, far = {}, 0
 	for _, n in pairs(P.nodes) do
-		local p = n.added and math.abs(d.y) > 1e-6 and n.node.worldPosition
-		local t = p and (p.y - o.y) / d.y
-		for _, part in ipairs(t and t > 0 and parts_of(n) or {}) do
-			if part.on_click then
-				local w = o + d * t
-				l[#l + 1] = {n = n, part = part, t = t, w = w,
-						k = (w.x - p.x) ^ 2 + (w.z - p.z) ^ 2}
+		local hit
+		for _, part in ipairs(n.added and parts_of(n) or {}) do
+			if part.on_click and hit == nil then
+				-- (in the node's frame its plane is y = 0; the ray's t the same)
+				local inv = n.node.worldTransform:Inverse()
+				local lo = inv * o
+				local ld = inv * (o + d) - lo
+				local t = math.abs(ld.y) > 1e-3 * ld:Length() and -lo.y / ld.y
+				hit = t and t > 0 and {t = t, w = o + d * t, a = lo + ld * t} or false
+			end
+			if part.on_click and hit then
+				l[#l + 1] = {n = n, part = part, hit = hit,
+						k = (hit.w - n.node.worldPosition):Length()}
+				far = math.max(far, hit.t)
 			end
 		end
 	end
+	if #l == 0 then
+		return false
+	end
 	table.sort(l, function(a, b) return a.k < b.k end)
+	-- (a board on the ground takes a tie, as move_click's entity)
+	local solid = with_terrain(O.solid)
+	local vt = solid and select(3, voxel_ray({o.x, o.y, o.z}, {d.x, d.y, d.z},
+			solid, far))
 	for _, c in ipairs(l) do
-		local id, ut = M.pick_entity(o, d, c.t)
-		if not (id and ut < c.t) then
-			local n, part, w = c.n, c.part, c.w
-			local a = n.node.worldTransform:Inverse() * w
+		local id, ut = M.pick_entity(o, d, c.hit.t)
+		if not (id and ut < c.hit.t) and not (vt and vt < c.hit.t - 0.05) then
+			local n, part, w, a = c.n, c.part, c.hit.w, c.hit.a
 			if call(n, part, "on_click", {pos = {w.x, w.y, w.z},
 					at = {a.x, a.y, a.z}, origin = {o.x, o.y, o.z},
 					dir = {d.x, d.y, d.z}}) == true then
@@ -4209,46 +4256,73 @@ end
 -- whichever way round their points go. Each entry, at its y (0):
 --   {pts = {{x, z}...}}: a convex polygon (simplified: a concave one is a
 --     fan from its first point, wrong where it folds; split it, or tris)
---   {at = {x, z}, r =, sides = 6, angle = 0}: a regular polygon, its first
---     corner angle degrees from +x towards +z
+--   {at = {x, z}, r =, sides = 6 (3 to 256), angle = 0}: a regular
+--     polygon, its first corner angle degrees from +x towards +z
 --   {tris = {{x, z}...}}: triangles, three points each
--- and color "#rrggbb" (white). Answers the triangles made
+-- and color "#rrggbb" (white). One set_shapes entry a shape: one with a
+-- number not finite is left out alone. Answers the triangles made. The
+-- material (one lit, one unlit) is shared: not the part's to change
 local VCOL = {}
 function M.shapes(node, list, opts)
-	local V, white = {}, magic.Color(1, 1, 1)
-	for _, s in ipairs(list) do
+	if type(node) ~= "userdata" and type(node) ~= "table" then
+		error("kit.shapes: a node first, not " .. type(node), 2)
+	end
+	if type(list) ~= "table" then
+		error("kit.shapes: a list of shapes, not " .. type(list), 2)
+	end
+	local out, white = {}, magic.Color(1, 1, 1)
+	local function xz(p, i, what)
+		if type(p) ~= "table" or type(p[1]) ~= "number" or type(p[2]) ~= "number" then
+			error("kit.shapes: shape " .. i .. ": " .. what .. " is not {x, z}", 3)
+		end
+		return p
+	end
+	for i, s in ipairs(list) do
+		if type(s) ~= "table" then
+			error("kit.shapes: shape " .. i .. " is not a table", 2)
+		end
 		local y, c = tonumber(s.y) or 0, color(s.color, white)
 		local pts, tris = s.pts, s.tris or {}
 		if s.r then
+			local at = xz(s.at, i, "at")
 			pts = {}
-			local n = math.max(3, math.floor(tonumber(s.sides) or 6))
+			local n = math.max(3, math.min(256, math.floor(tonumber(s.sides) or 6)))
 			for k = 0, n - 1 do
 				local a = math.rad((tonumber(s.angle) or 0) + k * 360 / n)
-				pts[k + 1] = {s.at[1] + s.r * math.cos(a), s.at[2] + s.r * math.sin(a)}
+				pts[k + 1] = {at[1] + (tonumber(s.r) or 0) * math.cos(a),
+						at[2] + (tonumber(s.r) or 0) * math.sin(a)}
 			end
 		end
 		if pts then
+			if type(pts) ~= "table" then
+				error("kit.shapes: shape " .. i .. ": pts is not a list", 2)
+			end
 			tris = {}
 			for k = 2, #pts - 1 do
 				tris[#tris + 1], tris[#tris + 2], tris[#tris + 3] = pts[1], pts[k], pts[k + 1]
 			end
+		elseif type(tris) ~= "table" then
+			error("kit.shapes: shape " .. i .. ": tris is not a list", 2)
 		end
-		for i = 1, #tris - 2, 3 do
-			local a, b, q = tris[i], tris[i + 1], tris[i + 2]
+		local V = {}
+		for k = 1, #tris - 2, 3 do
+			local a, b, q = xz(tris[k], i, "a point"), xz(tris[k + 1], i, "a point"),
+					xz(tris[k + 2], i, "a point")
 			-- (clockwise as seen from above: Urho3D's front)
 			if (b[1] - a[1]) * (q[2] - a[2]) - (b[2] - a[2]) * (q[1] - a[1]) > 0 then
 				b, q = q, b
 			end
 			for _, p in ipairs({a, b, q}) do
-				local k = #V
-				V[k + 1], V[k + 2], V[k + 3], V[k + 4], V[k + 5], V[k + 6] =
+				local m = #V
+				V[m + 1], V[m + 2], V[m + 3], V[m + 4], V[m + 5], V[m + 6] =
 						p[1], y, p[2], 0, 1, 0
-				V[k + 7], V[k + 8], V[k + 9], V[k + 10], V[k + 11], V[k + 12] =
+				V[m + 7], V[m + 8], V[m + 9], V[m + 10], V[m + 11], V[m + 12] =
 						c.r, c.g, c.b, 1, 0, 0
 			end
 		end
+		out[#out + 1] = {"triangles", verts = V}
 	end
-	buildat.set_shapes(node, {{"triangles", verts = V}})
+	local made = buildat.set_shapes(node, out)
 	local lit = type(opts) == "table" and opts.lit == true
 	if not VCOL[lit] then
 		VCOL[lit] = magic.Material:new()
@@ -4258,49 +4332,49 @@ function M.shapes(node, list, opts)
 	local cg = node:GetComponent("CustomGeometry")
 	cg:SetMaterial(0, VCOL[lit])
 	cg.castShadows = false
-	return #V / 36
+	return made / 3
 end
 
 -- [KIT_PART_FLAT] kit.text(node, str[, opts]) -> the text's own node, a new
 -- child of node (yours to move or remove): opts.at {x, y, z} in node's
 -- frame, size (m, a line's height: 0.5), color ("#rrggbb": white), align
 -- ("center", "left", "right" of at), valign ("center", "top", "bottom"),
--- face ("up": flat, its top towards +z; "camera": turned to it, outlined)
-local ALIGN = {left = magic.HA_LEFT, right = magic.HA_RIGHT, top = magic.VA_TOP,
-	bottom = magic.VA_BOTTOM}
+-- face ("up": flat, its top towards +z; "camera": turned to it, outlined);
+-- its material the lighting's (text_material, relit)
+local HALIGN = {left = magic.HA_LEFT, center = magic.HA_CENTER, right = magic.HA_RIGHT}
+local VALIGN = {top = magic.VA_TOP, center = magic.VA_CENTER, bottom = magic.VA_BOTTOM}
 function M.text(node, str, opts)
-	opts = type(opts) == "table" and opts or {}
+	if type(node) ~= "userdata" and type(node) ~= "table" then
+		error("kit.text: a node first, not " .. type(node), 2)
+	end
+	if opts ~= nil and type(opts) ~= "table" then
+		error("kit.text: options are a table, not " .. type(opts), 2)
+	end
+	opts = opts or {}
+	local ha, va = HALIGN[opts.align or "center"], VALIGN[opts.valign or "center"]
+	if not ha or not va then
+		error("kit.text: align is left, center or right and valign top, " ..
+				"center or bottom", 2)
+	end
+	if opts.face ~= nil and opts.face ~= "up" and opts.face ~= "camera" then
+		error("kit.text: face is \"up\" or \"camera\", not " .. tostring(opts.face), 2)
+	end
+	local up = opts.face ~= "camera"
+	local l, t = text3d(node, "kit_text", up and magic.FC_NONE or
+			magic.FC_ROTATE_XYZ, 48, opts.color)
 	local at = type(opts.at) == "table" and opts.at or {}
-	local l = node:CreateChild("kit_text")
 	l.position = magic.Vector3(tonumber(at[1]) or 0, tonumber(at[2]) or 0,
 			tonumber(at[3]) or 0)
 	-- (the font's 48 pixels at 1/128 m each: 0.375 m)
 	local k = (tonumber(opts.size) or 0.5) / 0.375
 	l.scale = magic.Vector3(k, k, k)
-	local up = opts.face ~= "camera"
 	if up then
 		l.rotation = magic.Quaternion(90, 0, 0)
 	end
-	local t = l:CreateComponent("Text3D")
-	t:SetFont(magic.cache:GetResource("Font", buildat.font_sans), 48)
-	local ha = ALIGN[opts.align] or magic.HA_CENTER
-	t:SetAlignment(ha, ALIGN[opts.valign] or magic.VA_CENTER)
+	t:SetAlignment(ha, va)
 	t:SetTextAlignment(ha)
-	t.faceCameraMode = up and magic.FC_NONE or magic.FC_ROTATE_XYZ
-	if not up then
-		t.textEffect = magic.TE_STROKE
-		t.effectColor = magic.Color(0, 0, 0, 0.8)
-	end
-	t:SetColor(color(opts.color, magic.Color(1, 1, 1)))
-	-- ([KIT_LIGHTING_SCENE] under physical as the looks' texts: after the
-	-- exposure, the same in sun and shade)
-	if M.physical and M.physical() then
-		local m = magic.Material:new()
-		m:SetTechnique(0, magic.cache:GetResource("Technique", "kit/KitText.xml"))
-		m.cullMode = magic.CULL_NONE
-		t.material = m
-	end
 	t.text = tostring(str)
+	TEXTS[l:GetID()] = true
 	return l
 end
 

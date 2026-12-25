@@ -2268,10 +2268,12 @@
 		queue_run(r);
 	}
 
-	// [KIT_REPORT] From a player in play whose scene has the entity (its
-	// client part's), to its first type with a client part and on_report;
-	// the value JSON of REPORT_MAX bytes at most, REPORT_RATE a second to an
-	// entity (REPORT_BURST); anything else dropped, logged at verbose
+	// [KIT_REPORT] From a player of the running round whose scene has the
+	// entity (its client part's; a root UI element's in every scene), to its
+	// first type with a client part and on_report; the value JSON of
+	// REPORT_MAX bytes at most, within the player's actions' rate
+	// (act_allowed: ACTION_RATE, shared with uses); anything else dropped,
+	// logged at verbose
 	void Module::on_report_u(const network::Packet &packet)
 	{
 		const ss_ &d = packet.data;
@@ -2290,15 +2292,17 @@
 				strtoull(d.substr(0, sp).c_str(), &end, 10);
 		if(!id || !end || *end)
 			return drop("not \"<id> <value>\"");
-		if(!m_session.running || pe.editing)
-			return drop("not in play");
+		if(!m_session.running)
+			return drop("the round is stopped");
+		if(pe.editing)
+			return drop("in the tools");
 		if(d.size() - sp - 1 > REPORT_MAX)
 			return drop("over 1 KB");
 		auto it = m_entities.find(id);
 		ss_ scene;
 		if(it != m_entities.end())
 			scene_of(it->second, &scene);
-		if(it == m_entities.end() || scene != pe.scene)
+		if(it == m_entities.end() || (scene != pe.scene && !root_ui(it->second)))
 			return drop("no such entity in their scene");
 		size_t comp = it->second.comps.size();
 		for(size_t i = 0; i < it->second.comps.size() && comp == it->second.comps.size(); i++){
@@ -2308,14 +2312,8 @@
 		}
 		if(comp == it->second.comps.size())
 			return drop("no client part with on_report");
-		auto &tk = pe.report_tokens[id];
-		const int64_t now = interface::os::time_us();
-		tk.first = tk.second == 0 ? REPORT_BURST : std::min(REPORT_BURST,
-				tk.first + (now - tk.second) * 1e-6 * REPORT_RATE);
-		tk.second = now;
-		if(tk.first < 1)
+		if(!act_allowed(pe))
 			return drop("too many a second");
-		tk.first -= 1;
 		const json::Value v = json::load_string(d.c_str() + sp + 1);
 		if(v.is_undefined())
 			return drop("not JSON");

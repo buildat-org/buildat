@@ -884,34 +884,42 @@ namespace interface
 //   in kit_show (zones) for an entity with client parts only.
 //   [KIT_REPORT] **A board a part draws** (Take It Easy's): on_click(e,
 //   hit): a left click or a tap in play, not the UI's, that no usable
-//   entity takes before it: each entity whose part has on_click, its middle
-//   nearest the hit first, gets where the ray meets the level plane
-//   through e.node (hit.at {x, y, z} in e.node's frame, as the part draws;
-//   hit.pos the world's; hit.origin, hit.dir the ray) till one returns
-//   true (the app's click then not made: no walk, dig or use). From a
-//   handler, kit.report(value) (a number, string, bool or table of those,
-//   1 KB at most as JSON: more is false, "over 1 KB", nothing sent) sends
-//   it to the server's on_report(c, by, value) of that entity's first
-//   type with a client part and on_report: by the sender (never from the
-//   value; the value is a player's, check it as input), only from a
-//   player in play in the entity's scene, 20 a second a player to an
-//   entity (a burst of 40); anything else dropped, logged at verbose
-//   ("kit:report" "<id> <json>"). No cell entities needed.
+//   entity nor a solid voxel nearer takes before it (nor a spectator's
+//   pick): each entity whose part has on_click, its middle nearest the hit
+//   first, gets where the ray meets the plane through e.node square to its
+//   own up (a board turned any way; none when the ray nearly runs along
+//   it; hit.at {x, y, z} in e.node's frame, as the part draws; hit.pos the
+//   world's; hit.origin, hit.dir the ray) till one returns true (the app's
+//   click then not made: no walk, dig or use). From a handler,
+//   kit.report(value) (a number, string, bool or table of those, 1 KB at
+//   most as JSON: more is false, "over 1 KB", nothing sent) sends it to
+//   the server's on_report(c, by, value) of that entity's first type with
+//   a client part and on_report: by the sender (never from the value),
+//   only from a player of the running round (a lobby's too; not while
+//   editing) in the entity's scene (a root UI element's: any), within the
+//   player's actions' rate (20 a second, a burst of 40, shared with their
+//   uses); anything else dropped, logged at verbose ("kit:report" "<id>
+//   <json>"). The value is a player's: check it as input before using it,
+//   a loop's length included: a handler that runs past its budget on it
+//   is disabled for everyone. No cell entities needed.
 //   [KIT_PART_FLAT] kit.shapes(node, list[, {lit = true}]) -> the
 //   triangles made: flat shapes as node's CustomGeometry (each call
 //   replaces it, {} clears it; a node of the part's own under e.node), in
 //   node's frame, one drawable coloured by vertex, unlit (lit: by the
-//   scene's light), facing up however their points turn; each entry at its
-//   y (0) in its color ("#rrggbb", white): {pts = {{x, z}...}} a convex
-//   polygon (simplified: a concave one is a fan from its first point; split
-//   it), {at = {x, z}, r, sides = 6, angle = 0} a regular one (its first
-//   corner angle degrees from +x towards +z), {tris = {{x, z}...}} three
-//   points a triangle. kit.text(node, str[, {at = {x, y, z}, size = 0.5,
-//   color, align = "center"|"left"|"right", valign = "center"|"top"|
-//   "bottom", face = "up"|"camera"}]) -> a new child of node with the text
-//   (size m a line; up: flat, its top towards +z; camera: turned to it,
-//   outlined); remove or move it as the part's own. The rest of a board's
-//   3D (pieces, effects, lights, sounds) is the world's as anywhere.
+//   scene's light; either material shared by every part: not to change),
+//   facing up however their points turn; each entry at its y (0) in its
+//   color ("#rrggbb", white): {pts = {{x, z}...}} a convex polygon
+//   (simplified: a concave one is a fan from its first point; split it),
+//   {at = {x, z}, r, sides = 6 (3 to 256), angle = 0} a regular one (its
+//   first corner angle degrees from +x towards +z), {tris = {{x, z}...}}
+//   three points a triangle; a shape with a number not finite left out
+//   alone, a wrong type an error. kit.text(node, str[, {at = {x, y, z},
+//   size = 0.5, color, align = "center"|"left"|"right", valign =
+//   "center"|"top"|"bottom", face = "up"|"camera"}]) -> a new child of
+//   node with the text (size m a line; up: flat, its top towards +z;
+//   camera: turned to it, outlined; the lighting's material, as a look's
+//   text); remove or move it as the part's own. The rest of a board's 3D
+//   (pieces, effects, lights, sounds) is the world's as anywhere.
 //   [KIT_CLIENT_REACT] (10) Out of play (dead and waiting to respawn, a
 //   kit/lobby's lobby or result) a movement's step gets i.out_of_play = true,
 //   its keys none, on the server's steps and the client's prediction alike

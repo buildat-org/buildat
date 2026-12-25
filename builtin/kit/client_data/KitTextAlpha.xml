@@ -1,0 +1,6 @@
+<!-- [KIT_PART_FLAT] Urho's own Text3D material as a technique (Text3D.cpp's
+     default: the pass "alpha", the font's alpha texture ALPHAMAP), for a
+     kit.text put back from physical lighting (module.lua's text_material) -->
+<technique vs="Text" ps="Text">
+    <pass name="alpha" psdefines="ALPHAMAP" depthwrite="false" blend="alpha" />
+</technique>
