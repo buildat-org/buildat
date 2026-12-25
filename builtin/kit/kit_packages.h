@@ -1511,6 +1511,14 @@
 			}
 			o += "}";
 		}
+		// [KIT_TABLE] its entity's children, in id order
+		if(m_types[in.type].reads_children){
+			o += ",children={";
+			for(auto &p : m_entities)
+				if(p.second.parent == e.id && p.first != e.id)
+					o += itos(p.first)+",";
+			o += "}";
+		}
 		// [CRAG_BEST_RESET] {input = {id...}}
 		if(m_types[in.type].linked_in){
 			o += ",linked_in={";
@@ -1847,6 +1855,9 @@
 			if(ev3.is_string() && actor_id(ev3.as_string()) &&
 					reach(e, r.comp, r.by).count(actor_id(ev3.as_string())))
 				eby = ev3.as_string();
+			// [KIT_TABLE] "app": by no player (everyone's camera)
+			else if(ev3.is_string() && ev3.as_string() == "app")
+				eby = "app";
 			if(!m_watches.empty())
 				watch_fired(e.id, r.comp, output, value);
 			if(m_cam.rec && m_active == m_cam.rec_session)
@@ -2196,6 +2207,8 @@
 				if(sb.is_string() && actor_id(sb.as_string()) &&
 						rch.count(actor_id(sb.as_string())))
 					sby = sb.as_string();
+				else if(sb.is_string() && sb.as_string() == "app")
+					sby = "app"; // [KIT_TABLE]
 				deliver(to, input, s.at(2u), sby, r.hops + 1, self, "send");
 			}
 		}

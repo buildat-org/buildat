@@ -409,7 +409,7 @@ namespace kit {
 				"gizmo", "grants", "health", "hud", "inputs", "inventory",
 				"linked_in", "listed", "look", "marker", "movement", "nearby",
 				"no_position", "outputs", "owns_voxel", "parallax", "params",
-				"placeable", "player", "reads_players", "reads_regions",
+				"placeable", "player", "reads_children", "reads_players", "reads_regions",
 				"reads_teams", "reads_units", "reads_voxels", "region", "right_use", "root",
 				"seat", "senses", "sight", "single", "space", "spawn",
 				"spawn_spots", "state", "takes_text", "team", "ui", "unit", "usable",
@@ -585,6 +585,7 @@ namespace kit {
 		t.linked_in = t.decl.get("linked_in").is_true();
 		t.params_of = src.find("params_of") != ss_::npos;
 		t.listed = t.decl.get("listed").is_true();
+		t.reads_children = t.decl.get("reads_children").is_true();
 		t.usable = t.decl.get("usable").is_true();
 		// [KIT_PARAM_ABOUT] Kit's own parameters' line in about.params (the
 		// inspector's tooltip)

@@ -229,6 +229,9 @@ namespace interface
 //   linked_in = true         -- [CRAG_BEST_RESET] c.linked_in = {input =
 //              {id...}}: the entities with a link to it, by its input,
 //              which it reaches (c:send to each: crag_run's gems)
+//   reads_children = true    -- [KIT_TABLE] c.children = {id...}: its
+//              entity's children, in id order, which it reaches (kit/table's
+//              seats)
 //   listed = true            -- [KIT_SCENE_PACKAGES] c.listed = {{scene,
 //              title, author}...}: the scenes a kit/scene_info on them
 //              lists (title the scene's name where it gives none), by the
@@ -675,6 +678,18 @@ namespace interface
 //   leave. simplified: a game session has its own entity for each player
 //   (another by), and a reconnect lands in the default round, not back in
 //   the session; the upgrade: the session kept for the account's return.
+//   [KIT_TABLE] Board and card games: kit/table keeps the seats (fixed at
+//   start from the players here, its children the seat entities), away and
+//   back by by, watchers, rounds (mode all) or turns (order), time limits
+//   (timeout: the game makes the late seat's move) and the cameras (frame
+//   to kit/controls' frame); the game's own type, a component on the
+//   table's entity, keeps the rules: it gets the table's outputs as its
+//   inputs of the same names (began, round, turn, all_done, timeout,
+//   ended, left, back) with no links, sends c:send(c.id, "done", nil, by)
+//   for a player's finished move, and its client part reads the roster in
+//   e.state (seats {{by, name, seat, entity, state}...}: state acting,
+//   waiting, done, away or watching; phase idle, play or over; round;
+//   turn). Hidden moves by per_player state. types/table.lua's head.
 //   Players are entities: each player has one in their scene (kind
 //   "player", made the first time they come, its id theirs from then on,
 //   1000000 and up, never handed out again),
@@ -2222,7 +2237,9 @@ namespace interface
 // UI sent. c.goal = {id, kind, text, target, via, carry, at, dist}: the
 // first by id it can act on now. c:emit(output, value, by): by (a player's
 // or a bot's, one the instance reaches) is the `by` of the runs its links
-// make (kit/flag's taken, credited to the taker).
+// make (kit/flag's taken, credited to the taker); [KIT_TABLE] "app" (c:send's
+// too): by no player, whoever set the run off (kit/table's frame for
+// everyone's camera).
 // [KIT_GOAL_PRIORITIES] Goals are a priority list (kit/goal's priority,
 // when_holding, item_tag; picks nearest_item and nearest_opponent; kinds
 // attack and place_item with an item): c.goal is the highest priority one

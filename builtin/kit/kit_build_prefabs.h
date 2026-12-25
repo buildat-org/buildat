@@ -54,6 +54,11 @@
 		if(m_types[in.type].linked_in)
 			for(auto &p : linked_in(e.id))
 				r.insert(p.second.begin(), p.second.end());
+		// [KIT_TABLE]
+		if(m_types[in.type].reads_children)
+			for(auto &p : m_entities)
+				if(p.second.parent == e.id && p.first != e.id)
+					r.insert(p.first);
 		return r;
 	}
 
