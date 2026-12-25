@@ -81,11 +81,14 @@
 		scene_of(e, &scene);
 		if(scene != pi->second.scene)
 			return refuse("in another scene");
-		// [KIT_NESTING] where it is in the world
+		// [KIT_NESTING] where it is in the world ([KIT_NO_BODY] a camera alone
+		// has no reach: from anywhere)
 		double w[3], d2 = 0;
 		world_of(e, w);
 		for(int k = 0; k < 3; k++)
 			d2 += (w[k] - pi->second.pos[k]) * (w[k] - pi->second.pos[k]);
+		if(camera_only(pi->second.player))
+			d2 = 0;
 		if(d2 > m_host.use_range * m_host.use_range)
 			return refuse("out of range");
 		// [KIT_USE_ACCESS] The region's use rule for the player first (its

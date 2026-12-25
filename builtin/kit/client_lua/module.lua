@@ -2649,6 +2649,9 @@ local function look_frame(n)
 			n.box.size[3] / 2), rot
 end
 
+-- ([KIT_CAMERA_FRAME] controls.lua's framed entity's)
+M.look_frame = look_frame
+
 -- The ray in a turned box's own frame: its middle the origin
 local function ray_in(origin, dir, c, rot)
 	local inv = magic.Quaternion(rot.w, -rot.x, -rot.y, -rot.z)
@@ -3018,10 +3021,15 @@ function M.play_target(origin, dir, reach, solid)
 	-- server has it: the body's feet and a half, or their entity's), not
 	-- the ray's reach past a camera far behind; one a click walks to
 	-- (kit/click_to_move) wherever it is
+	-- ([KIT_NO_BODY] a camera alone: from anywhere in the view)
+	local alone = M.no_body and M.no_body()
+	if alone then
+		reach = math.max(reach, 200)
+	end
 	local me = M.body_pos and M.body_pos()
 	me = me and me + magic.Vector3(0, 0.5, 0) or
 			P.nodes[P.you] and P.nodes[P.you].node.position
-	if me and P.use_range and not (M.clicks_move and M.clicks_move()) then
+	if me and P.use_range and not alone and not (M.clicks_move and M.clicks_move()) then
 		for nid, n in pairs(P.nodes) do
 			-- [KIT_FLAG_CLICK_RANGE] its type's own, if it has one (only what
 			-- pick_entity would take: a node's place is a dear read)
