@@ -162,9 +162,11 @@ local hud = magic.ui.root:CreateChild("UIElement")
 hud.priority = -1100
 local hud_sig = nil
 
--- ([KIT_NO_BODY] no body, no hands: no hotbar, no inventory)
+-- ([KIT_NO_BODY] no body, no hands: no hotbar, no inventory;
+-- [KIT_HOTBAR_FLASH] not known before kit:controls)
 local function hands()
-	return P.hands and not (M.no_body and M.no_body())
+	return P.hands and (P.controlled or not P.controls) and
+			not (M.no_body and M.no_body())
 end
 
 local function shown()

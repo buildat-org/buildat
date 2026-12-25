@@ -2396,6 +2396,7 @@ buildat.sub_packet("kit:you", function(data)
 	P.use_range = type(y) == "table" and tonumber(y.use_range) or nil
 	-- [KIT_TOOLS_1] Kit's hotbar (hands.lua)
 	P.hands = type(y) == "table" and y.hands == true
+	P.controls = type(y) == "table" and y.controls == true
 	log:info("kit: this player is entity " .. tostring(P.you))
 	-- ([KIT_AGENT_SECOND_PLAYER] the server's camera in another body: every
 	-- client part's on_state again, as what it draws may be by e.you, and

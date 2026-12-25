@@ -1198,6 +1198,8 @@
 		you.set("use_range", m_host.use_range);
 		// [KIT_TOOLS_1] Kit's hotbar (not where the app has its own items)
 		you.set("hands", !m_host.app_items && equipment_of(p.player));
+		// [KIT_HOTBAR_FLASH] "kit:controls" is coming (send_controls())
+		you.set("controls", m_host.controls);
 		// [KIT_AGENT_NEXT_1] the server's camera: it says when it is in
 		if(peer == m_cam.peer){
 			you.set("camera", true);

@@ -1264,6 +1264,7 @@ buildat.sub_packet("kit:controls", function(data)
 	end
 	C.ctl = c
 	C.on = true
+	P.controlled = true
 	C.classes = {}
 	update_turned()
 	local m = move()
