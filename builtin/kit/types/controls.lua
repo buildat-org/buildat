@@ -76,7 +76,7 @@
 -- better; frame_hud: fitted into the room the HUD's elements at the screen's
 -- edges and corners leave (client_lua/controls.lua's hud_room). [KIT_NO_BODY] body false: no body, as rts's (any camera; its
 -- point the frame's, else camera_target's, else the spawn; no walking hints,
--- stick, jump nor health bar; no seat taken), the clicks on usable entities
+-- stick, jump, health bar, hotbar nor inventory; no seat taken), the clicks on usable entities
 -- reaching them from anywhere.
 local function signal(c, input, value, by)
 	local s = c.state[input]
@@ -277,7 +277,7 @@ return {
 			frame_time = "Seconds the camera takes from one framing to the next.",
 			frame_arc = "How far the camera pulls back halfway from one framing to the next, a fraction of the way it goes (0: straight).",
 			frame_turn = "Turns the top_down camera a quarter round when the framed area fills the screen more that way (a wide board on a tall screen).",
-			frame_hud = "Fits the framed area into the part of the screen the HUD leaves (texts, buttons and bars at the screen's edges and corners), not under them.",
+			frame_hud = "Fits the framed area into the part of the screen the HUD leaves (texts, buttons and bars at the screen's edges and corners, the hotbar, the touch buttons), not under them.",
 			to = "Who its inputs' effects play for: all, or the player who set them off.",
 			edit_view = "The editor's view at a builder's first edit mode: auto, 2d or 3d.",
 		},

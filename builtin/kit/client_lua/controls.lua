@@ -3010,8 +3010,9 @@ local function frame_fit(b, pitch, yaw, asp, ortho, fov, dist, room)
 end
 
 -- [KIT_FRAME_HUD] The room the shown HUD leaves for framed box b at yaw (frame_fit's
--- room): each element at an edge (ui.lua's M.hud_rects) moves that edge of
--- the room to its far side, one in a corner the edge of its two that leaves b
+-- room): each element at an edge (ui.lua's M.hud_rects; Kit's touch bars,
+-- Menu and hotbar) moves that edge of the room to its far side, one in a
+-- corner the edge of its two that leaves b
 -- the larger fit (fit(room): frame_fit's measure). Worked out again only as the
 -- rects, the screen, the framing or the yaw change; nil with frame_hud false.
 -- simplified: the corners one after another, not every combination; an edge
@@ -3023,7 +3024,34 @@ local function hud_room(b, fkey, yaw, fit)
 	end
 	local list, ver = M.hud_rects()
 	local ro = magic.ui.root
-	local k = ver .. " " .. ro.width .. "x" .. ro.height .. " " .. fkey
+	local W, H = math.max(1, ro.width), math.max(1, ro.height)
+	-- (and Kit's own: the touch bars, the Menu, the hotbar, UI units; their
+	-- anchor by the side they stand on)
+	local own = {}
+	for _, b in ipairs(bars()) do
+		if b and b.visible then
+			local p = b.screenPosition
+			own[#own + 1] = {p.x, p.y, p.x + b.width, p.y + b.height}
+		end
+	end
+	if M.hotbar_rect and M.hotbar_rect() then
+		own[#own + 1] = {M.hotbar_rect()}
+	end
+	local k = ver .. " " .. W .. "x" .. H .. " " .. fkey
+	if #own > 0 then
+		local all = {}
+		for i, e in ipairs(list) do
+			all[i] = e
+		end
+		list = all
+		for _, r in ipairs(own) do
+			local x0, y0, x1, y1 = r[1] / W, r[2] / H, r[3] / W, r[4] / H
+			list[#list + 1] = {((y0 + y1) / 2 < 0.5 and "top" or "bottom") ..
+					(x1 <= 0.5 and "_left" or x0 >= 0.5 and "_right" or ""),
+					x0, y0, x1, y1}
+			k = k .. string.format(" %.0f,%.0f,%.0f,%.0f", r[1], r[2], r[3], r[4])
+		end
+	end
 	if C.rooms_key ~= k then
 		C.rooms_key, C.rooms = k, {}
 	end
@@ -3052,7 +3080,8 @@ local function hud_room(b, fkey, yaw, fit)
 	end
 	C.rooms[yaw % 360] = room
 	log:info(string.format("kit: frame room x %.3f...%.3f, y %.3f...%.3f by %d " ..
-			"HUD elements, yaw %g", room[1], room[3], room[2], room[4], #list, yaw % 360))
+			"HUD elements (%d Kit's own), yaw %g", room[1], room[3], room[2], room[4],
+			#list, #own, yaw % 360))
 	return room
 end
 

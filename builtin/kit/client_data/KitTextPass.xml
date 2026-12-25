@@ -1,5 +1,8 @@
 <!-- [KIT_LIGHTING_SCENE] Appended to physical's render path (environment.lua's
-     lit_path): KitText.xml's pass, over the tonemapped frame. -->
+     lit_path): KitText.xml's pass, over the tonemapped frame; before it
+     [KIT_PART_FLAT] KitVCol.xml's (kit.shapes' unlit colours), under the texts
+     on them. -->
 <renderpath>
+    <command type="scenepass" pass="kitflat" />
     <command type="scenepass" pass="kittext" sort="backtofront" />
 </renderpath>

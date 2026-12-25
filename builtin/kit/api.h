@@ -931,9 +931,11 @@ namespace interface
 //   [KIT_PART_FLAT] kit.shapes(node, list[, {lit = true}]) -> the
 //   triangles made: flat shapes as node's CustomGeometry (each call
 //   replaces it, {} clears it; a node of the part's own under e.node), in
-//   node's frame, one drawable coloured by vertex, unlit (lit: by the
-//   scene's light; either material shared by every part: not to change),
-//   facing up however their points turn; each entry at its y (0) in its
+//   node's frame, one drawable coloured by vertex, unlit (as given under
+//   any lighting; under physical over the frame, so a transparent effect
+//   over them hidden where it overlaps; lit: by the scene's light; either
+//   material shared by every part: not to change), two-sided (lit as seen
+//   from above) however their points turn; each entry at its y (0) in its
 //   color ("#rrggbb", white): {pts = {{x, z}...}} a convex polygon
 //   (simplified: a concave one is a fan from its first point; split it),
 //   {at = {x, z}, r, sides = 6 (3 to 256), angle = 0} a regular one (its
