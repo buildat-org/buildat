@@ -2881,8 +2881,10 @@ local function framed_nodes(v)
 			frame_parent(n)
 		end
 	end
-	local k = C.fnodes
-	if P.changed and k and k.v == v and k.gen == P.nodes_gen and k.fp == C.fp_gen then
+	-- ([KIT_VIEW_FRAME] one a framed entity: kit/ui_view's beside the camera's)
+	C.fnodes = C.fnodes or {}
+	local k = C.fnodes[v]
+	if P.changed and k and k.gen == P.nodes_gen and k.fp == C.fp_gen then
 		return k.list
 	end
 	local list = {}
@@ -2899,47 +2901,18 @@ local function framed_nodes(v)
 			list[#list + 1] = n.node
 		end
 	end
-	C.fnodes = {v = v, gen = P.nodes_gen, fp = C.fp_gen, list = list}
+	C.fnodes[v] = {gen = P.nodes_gen, fp = C.fp_gen, list = list}
 	return list
 end
 
--- [KIT_CAMERA_FRAME] The area framed for this player: kit/controls' input
--- frame (their own, else everyone's; 0 or none: the param frame), an entity's
--- look (M.look_frame: its middle, half sides and turn; one with none what is
--- drawn under its node and those of the entities under it, a client part's
--- drawing, else its place) or a box
--- [x0, y0, z0, x1, y1, z1]; frame_margin m added round it.
--- Returns {c, half, rot} or nil (none, the entity not here yet) and a key
--- naming it ("": none): a new key is a new framing, eased to
-local function frame_box()
-	local s = C.signals.frame
-	local t = type(s) == "table" and type(s.targets) == "table" and s.targets or {}
-	local v = t[tostring(P.you)]
-	if v == nil then
-		v = t[""]
-	end
-	if type(v) == "table" and #v ~= 6 or type(v) ~= "table" and
-			(tonumber(v) or 0) <= 0 then
-		v = math.floor(tonumber(params().frame) or 0)
-	end
-	local m = math.max(0, tonumber(params().frame_margin) or 0.5)
-	local mv = magic.Vector3(m, m, m)
-	if type(v) == "table" then
-		local a, b = {}, {}
-		for i = 1, 3 do
-			local x0, x1 = tonumber(v[i]) or 0, tonumber(v[i + 3]) or 0
-			a[i], b[i] = math.min(x0, x1), math.max(x0, x1)
-		end
-		return {c = magic.Vector3((a[1] + b[1]) / 2, (a[2] + b[2]) / 2, (a[3] + b[3]) / 2),
-			half = magic.Vector3((b[1] - a[1]) / 2, (b[2] - a[2]) / 2, (b[3] - a[3]) / 2) + mv,
-			rot = magic.Quaternion(1, 0, 0, 0)}, "box " .. table.concat(v, ",")
-	end
-	if v <= 0 then
-		return nil, ""
-	end
-	local n, key = P.nodes[v], "entity " .. v
+-- [KIT_CAMERA_FRAME] Entity v's box: its look's (M.look_frame: its middle,
+-- half sides and turn), one with none what is drawn under its node and those
+-- of the entities under it (a client part's drawing), else its place; mv
+-- added round it. nil: v not here
+local function entity_box(v, mv)
+	local n = P.nodes[v]
 	if not n then
-		return nil, key
+		return nil
 	end
 	local c, half, rot = M.look_frame(n)
 	if not c then
@@ -2972,7 +2945,42 @@ local function frame_box()
 		half = magic.Vector3((b[1] - a[1]) / 2, (b[2] - a[2]) / 2, (b[3] - a[3]) / 2)
 		rot = magic.Quaternion(1, 0, 0, 0)
 	end
-	return {c = c, half = half + mv, rot = rot}, key
+	return {c = c, half = half + mv, rot = rot}
+end
+
+-- [KIT_CAMERA_FRAME] The area framed for this player: kit/controls' input
+-- frame (their own, else everyone's; 0 or none: the param frame), an
+-- entity's box (entity_box) or a box [x0, y0, z0, x1, y1, z1]; frame_margin
+-- m added round it.
+-- Returns {c, half, rot} or nil (none, the entity not here yet) and a key
+-- naming it ("": none): a new key is a new framing, eased to
+local function frame_box()
+	local s = C.signals.frame
+	local t = type(s) == "table" and type(s.targets) == "table" and s.targets or {}
+	local v = t[tostring(P.you)]
+	if v == nil then
+		v = t[""]
+	end
+	if type(v) == "table" and #v ~= 6 or type(v) ~= "table" and
+			(tonumber(v) or 0) <= 0 then
+		v = math.floor(tonumber(params().frame) or 0)
+	end
+	local m = math.max(0, tonumber(params().frame_margin) or 0.5)
+	local mv = magic.Vector3(m, m, m)
+	if type(v) == "table" then
+		local a, b = {}, {}
+		for i = 1, 3 do
+			local x0, x1 = tonumber(v[i]) or 0, tonumber(v[i + 3]) or 0
+			a[i], b[i] = math.min(x0, x1), math.max(x0, x1)
+		end
+		return {c = magic.Vector3((a[1] + b[1]) / 2, (a[2] + b[2]) / 2, (a[3] + b[3]) / 2),
+			half = magic.Vector3((b[1] - a[1]) / 2, (b[2] - a[2]) / 2, (b[3] - a[3]) / 2) + mv,
+			rot = magic.Quaternion(1, 0, 0, 0)}, "box " .. table.concat(v, ",")
+	end
+	if v <= 0 then
+		return nil, ""
+	end
+	return entity_box(v, mv), "entity " .. v
 end
 
 -- [KIT_CAMERA_FRAME] The camera fitting box b to a screen of aspect asp at
@@ -3042,6 +3050,28 @@ local function frame_fit(b, pitch, yaw, asp, ortho, fov, dist, room)
 	end
 	return b.c + r * (middle(1, hx) + mx * Z) + u * (middle(2, hy) + my * Z) + f * Z,
 			q, nil, -Z
+end
+
+-- [KIT_VIEW_FRAME] Entity v framed as the frame param frames it (its box,
+-- frame_margin round it; side's angle or top_down's angle and yaw, whatever
+-- the camera is) on a picture of aspect asp at fov, the whole of it (no HUD
+-- room): kit/ui_view's target. ortho nil: the controls' own. Returns the
+-- place, the turn, the ortho size (nil: perspective) and the fit's measure;
+-- nil: v not here
+function M.frame_view(v, asp, ortho, fov)
+	local par = params()
+	local m = math.max(0, tonumber(par.frame_margin) or 0.5)
+	local b = entity_box(v, magic.Vector3(m, m, m))
+	if not b then
+		return nil
+	end
+	local side = camera_mode() == "side"
+	if ortho == nil then
+		ortho = par.ortho == true
+	end
+	return frame_fit(b, side and 0 or tonumber(par.angle) or 60,
+			side and 0 or tonumber(par.yaw) or 0, asp, ortho, fov,
+			tonumber(par.height) or 14, nil)
 end
 
 -- [KIT_FRAME_HUD] The room the shown HUD leaves for framed box b at yaw (frame_fit's

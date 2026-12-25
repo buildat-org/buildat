@@ -1048,6 +1048,10 @@ function M.define(dst, util)
 			-- wanted 2026-09-22 while reading a third-person shot)
 			aspectRatio = util.simple_property("number"),
 			zoom = util.simple_property("number"),
+			-- VO_DISABLE_SHADOWS and the other VO_ flags, or'ed: what a
+			-- second camera's picture leaves out to cost less (a
+			-- View3D's mini-map, [KIT_VIEW_FRAME])
+			viewOverrideFlags = util.simple_property("number"),
 		},
 	})
 

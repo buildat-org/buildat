@@ -47,6 +47,15 @@
 #  12. [KIT_BOARD_GAMES] An entity with nothing of its own drawn
 #      (local/fgroup) and two local/fdrawn under it, 24 m apart: framing it
 #      fits both drawings (the camera over 1.5 times the board's distance).
+#  13. [KIT_VIEW_FRAME] After 6, 7 and 10, the admin again (landscape) and
+#      the guest (portrait, no touch): frame_turn off, a kit/ui_view
+#      bottom_right (40 x 40, fps 4) with target the group: its fit logged
+#      on both, no shadows (screenshots view, view_portrait: both drawings
+#      in its box);
+#      the board framed out of its way, landscape in the room left of it,
+#      portrait above it (the larger fit each); idle it is drawn at most 5
+#      times a second, fewer than the frames; its input target 4 (by
+#      nobody) frames the board, 8 back.
 set -u
 . "$(dirname "$0")/check_lib.sh"
 export BUILDAT_WORKBENCH_PROJECT=world
@@ -355,6 +364,53 @@ if command -v weston > /dev/null; then
 		-c @"$t/turn.cmds" || fail "the turned client failed ($t/turn.log, $t/srv.log)"
 	turned=1
 fi
+# 13. The view, the admin back (no question: Don't add was its answer)
+VIEW=11
+{
+	cat <<EOF
+wait_log_any 60000 Joined as kitboss
+wait_log_any 60000 player physics enabled
+wait_log_any 10000 kit editor: edit rights: yes
+keypress F6
+wait_log 10000 kit editor: state:
+EOF
+	vedit() { printf 'event kit_edit %s\nwait_log 10000 kit editor: state:\n' "$1"; }
+	vedit '{"op": "set", "id": 3, "comp": 0, "param": "frame_turn", "value": false}'
+	try_frame $BOARD
+	vedit "{\"op\": \"place\", \"type\": \"kit/ui_view\", \"pos\": [0, 0, 0], \"params\": {\"target\": $GROUP, \"width\": 40, \"height\": 40, \"fps\": 4}}"
+	play
+	echo "wait_log_any 10000 kit: ui view $VIEW framed entity $GROUP on"
+	echo "wait_log_any 10000 kit: framed entity $BOARD on 1024x600"
+	printf 'frames 150\n'
+	echo "wait_log 5000 kit: ui view $VIEW drawn"
+	shot view
+	back
+	printf 'event kit_edit {"op": "try", "id": %s, "input": "target", "value": %s}\n' $VIEW $BOARD
+	echo "wait_log 5000 kit editor: tried $VIEW's target"
+	play
+	echo "wait_log_any 10000 kit: ui view $VIEW framed entity $BOARD on"
+	back
+	printf 'event kit_edit {"op": "try", "id": %s, "input": "target", "value": %s}\n' $VIEW $GROUP
+	echo "wait_log 5000 kit editor: tried $VIEW's target"
+	play
+	printf 'frames 10\nquit\n'
+} > "$t/vboss.cmds"
+cat > "$t/vport.cmds" <<EOF
+wait_log_any 60000 Joined as kitguest
+wait_log_any 30000 kit: ui view $VIEW framed entity $GROUP on
+wait_log_any 30000 kit: framed entity $BOARD on 450x800
+frames 30
+event kit_body
+screenshot $t/view_portrait.png
+quit
+EOF
+run_client 60 "$t/vboss.log" timeout 120 bin/buildat -C "$t/client_cache" \
+	-D "$t/cu" -s localhost:$SERVER_PORT -w 1024x600 -l 3 \
+	-c @"$t/vboss.cmds" || fail "the admin's view client failed ($t/vboss.log, $t/srv.log)"
+BUILDAT_JOIN_NAME=kitguest \
+	run_client 60 "$t/vport.log" timeout 120 bin/buildat -C "$t/client_cache" \
+	-D "$t/cu_g" -s localhost:$SERVER_PORT -w 450x800 -l 3 \
+	-c @"$t/vport.cmds" || fail "the guest's view client failed ($t/vport.log, $t/srv.log)"
 kill -INT "$SERVER_PID" 2>/dev/null
 wait "$SERVER_PID" 2>/dev/null
 c=$t/boss.log p=$t/port.log s=$t/srv.log
@@ -502,5 +558,41 @@ if [ -n "$turned" ]; then
 else
 	echo "skipped: a window turned (no weston)"
 fi
-echo "PASS: kit/controls' frame fits a board, an entity, one its client part draws, a box and a point to a landscape and a portrait screen (turned a quarter, a resize's too), top_down and side, ortho or not, eased; a walker's far click refused, body false has no body and uses from afar; screenshots $t/{landscape,blend,cell,box,drawn,ortho,side_ortho,side,nobody,point,reset,hud,hud_square,wide,group,portrait,pal,turned}.png"
+# 13
+beside() # <log> <what> <right|bottom>: the view's fit said, the last room
+# the band left of (right) or above (bottom) the view, the board out of it
+{
+	local l=$1 v r b
+	grep -aq "kit: ui view $VIEW framed entity $GROUP on .*, no shadows" "$l" ||
+		fail "$2: no view fit of the group, shadows off ($l)"
+	grep -aoP "kit: ui view $VIEW framed entity $GROUP on .*" "$l" | tail -1
+	v=$(grep -a "kit: ui $VIEW view at" "$l" | grep -av "edit mode" | tail -1 |
+		sed -E 's/.* at ([0-9]+),([0-9]+) ([0-9]+)x([0-9]+) in ([0-9]+)x([0-9]+) .*/\1 \2 \5 \6/' |
+		awk '{ printf "%.4f %.4f", $1 / $3, $2 / $4 }')
+	[ -n "$v" ] || fail "$2: no view rect ($l)"
+	r=$(grep -aoP 'kit: frame room x \K[-0-9.]+\.\.\.[-0-9.]+, y [-0-9.]+\.\.\.[-0-9.]+' "$l" | tail -1 |
+		sed -E 's/^([-0-9.]+)\.\.\.([-0-9.]+), y ([-0-9.]+)\.\.\.([-0-9.]+)/\1 \2 \3 \4/')
+	b=$(grep -aoP "kit: frame entity $BOARD on the screen \K.*" "$l" | tail -1 |
+		sed -E 's/^x ([-0-9.]+)\.\.\.([-0-9.]+), y ([-0-9.]+)\.\.\.([-0-9.]+).*/\1 \2 \3 \4/')
+	[ -n "$r" ] && [ -n "$b" ] || fail "$2: no room or board line ($l)"
+	awk -v v="$v" -v r="$r" -v b="$b" -v side="$3" 'BEGIN { split(v, V, " ")
+		split(r, R, " "); split(b, B, " "); e = 0.01
+		if (side == "right")
+			exit !(R[2] < 0.99 && R[4] > 0.99 && R[2] <= V[1] + e && B[2] <= V[1] + e)
+		exit !(R[4] < 0.99 && R[2] > 0.99 && R[4] <= V[2] + e && B[4] <= V[2] + e) }' ||
+		fail "$2: the board not framed $3 of the view: view at $v, room $r, board $b ($l)"
+	echo "ok: $2: the view at $v (x0 y0), room $r, the board $b"
+}
+beside "$t/vboss.log" "the view, landscape" right
+beside "$t/vport.log" "the view, portrait" bottom
+read -r dn df <<< "$(grep -aoP "kit: ui view $VIEW drawn \K[0-9]+ of [0-9]+" "$t/vboss.log" | tail -1 | sed 's/ of / /')"
+awk -v n="${dn:-99}" -v f="${df:-0}" 'BEGIN { exit !(n >= 1 && n <= 5 && f > n) }' ||
+	fail "the idle view (fps 4) drawn '$dn' times in '$df' frames a second ($t/vboss.log)"
+echo "ok: the idle view drawn $dn times in $df frames a second"
+grep -aq "kit: ui view $VIEW framed entity $BOARD on" "$t/vboss.log" ||
+	fail "the input target did not point the view at the board ($t/vboss.log)"
+grep -aoP "kit: ui view $VIEW framed entity \K[0-9]+" "$t/vboss.log" | tail -1 | grep -qx "$GROUP" ||
+	fail "the input target did not point the view back at the group ($t/vboss.log)"
+echo "ok: the input target framed the board, then the group again"
+echo "PASS: kit/controls' frame fits a board, an entity, one its client part draws, a box and a point to a landscape and a portrait screen (turned a quarter, a resize's too), top_down and side, ortho or not, eased; a walker's far click refused, body false has no body and uses from afar; screenshots $t/{landscape,blend,cell,box,drawn,ortho,side_ortho,side,nobody,point,reset,hud,hud_square,wide,group,portrait,pal,turned,view,view_portrait}.png; a kit/ui_view frames a group beside it, idle at its fps"
 # vim: set noet ts=4 sw=4:
