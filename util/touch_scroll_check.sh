@@ -2,7 +2,7 @@
 # tier: quick
 # ci
 # cost: ~30 s (2026-12-02)
-# covers: 3rdparty/Urho3D/Source/Urho3D/UI/ScrollView.cpp 3rdparty/Urho3D/Source/Urho3D/UI/LineEdit.cpp 3rdparty/Urho3D/Source/Urho3D/UI/Slider.cpp extensions/launch_menu/preferences.lua
+# covers: 3rdparty/Urho3D/Source/Urho3D/UI/ScrollView.cpp 3rdparty/Urho3D/Source/Urho3D/UI/LineEdit.cpp 3rdparty/Urho3D/Source/Urho3D/UI/Slider.cpp extensions/launch_menu/preferences.lua extensions/ui_utils/text_field.lua
 # drives: extensions/launch_menu/preferences.lua
 # [TOUCH_SCROLL_ON_BUTTONS]: a finger's drag in a ScrollView scrolls it
 # from wherever it began. A client-only dev app made here opens the
@@ -17,7 +17,9 @@
 # [KIT_TYPE_EDITOR] A multi-line field (F opens the page, L logs it): a
 # drag scrolls its text, gliding on, and gives it no focus; a tap puts the
 # caret and the focus there; a long press selects the word and a drag of it
-# selects on; a field whose text fits lets the view around it scroll.
+# selects on; a field whose text fits lets the view around it scroll; its
+# scroll bar (ui_utils.text_bar) is taken by a finger off its knob, which
+# is no shorter than 32.
 #   util/touch_scroll_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -66,6 +68,9 @@ magic.SubscribeToEvent("KeyDown", function(_, d)
 		rows.f = field(root, 100)
 		rows.f:SetPosition(10, 10)
 		rows.f:SetFixedSize(300, 180)
+		rows.b = require("buildat/extension/ui_utils").text_bar(root, rows.f, "text")
+		rows.b:SetPosition(312, 10)
+		rows.b:SetFixedHeight(180)
 		local v = root:CreateChild("ScrollView")
 		v:SetStyleAuto()
 		v:SetPosition(10, 200)
@@ -81,7 +86,8 @@ magic.SubscribeToEvent("KeyDown", function(_, d)
 		log:info("tsdrag: field " .. 0 - f.childOffset.y .. " caret " ..
 				f.cursorPosition .. " sel " .. t.selectionStart .. " " ..
 				t.selectionLength .. " focus " .. tostring(f:HasFocus()) ..
-				" view " .. rows.v.viewPosition.y)
+				" view " .. rows.v.viewPosition.y ..
+				" knob " .. rows.b.slider.knob.height)
 	elseif k == magic.KEY_P then
 		log:info("tsdrag: at " .. rows[5].screenPosition.y .. " slider " ..
 				math.floor(rows.slider.value))
@@ -208,16 +214,20 @@ delay 100
 $look
 $(fdrag 200 460 200 410)
 delay 900
-$look"
-read -r a0 _ _ _ _ _ _ _ _ v0 < <(sed_field 1)
+$look
+$(fdrag 640 250 640 330)
+$look
+screenshot $t/bar.png"
+read -r a0 _ _ _ _ _ _ _ _ v0 _ < <(sed_field 1)
 read -r a1 _ _ _ _ _ _ ff1 _ < <(sed_field 2)
 read -r a2 _ c2 _ _ n2 _ ff2 _ < <(sed_field 3)
 read -r a3 _ c3 _ _ n3 _ ff3 _ < <(sed_field 4)
 read -r a4 _ c4 _ _ n4 _ ff4 _ < <(sed_field 5)
 read -r a5 _ c5 _ _ n5 _ ff5 _ < <(sed_field 6)
 read -r a6 _ c6 _ _ n6 _ ff6 _ v6 _ < <(sed_field 7)
-said=$(for i in 1 2 3 4 5 6 7; do sed_field $i; done | tr '\n' ';')
-[ -n "${v6:-}" ] || fail "field: not all read ($t/field.log): $said"
+read -r a7 _ _ _ _ _ _ _ _ _ _ knob < <(sed_field 8)
+said=$(for i in 1 2 3 4 5 6 7 8; do sed_field $i; done | tr '\n' ';')
+[ -n "${knob:-}" ] || fail "field: not all read ($t/field.log): $said"
 [ "$a0" = 0 ] && [ "$a1" -ge 40 ] && [ "$a2" -gt "$a1" ] || fail "a drag in a field did not scroll and glide: $said"
 [ "$ff2" = false ] && [ "$c2" = 0 ] || fail "a drag in a field took the focus or moved the caret: $said"
 [ "$ff3" = true ] && [ "$c3" -gt 20 ] && [ "$n3" = 0 ] && [ "$a3" = "$a2" ] || fail "a tap in a field: $said"
@@ -225,4 +235,8 @@ said=$(for i in 1 2 3 4 5 6 7; do sed_field $i; done | tr '\n' ';')
 [ "$n5" -gt 40 ] && [ "$a5" = "$a2" ] || fail "its drag did not select on: $said"
 [ "$v0" = 0 ] && [ "$v6" -gt 20 ] && [ "$a6" = "$a5" ] || fail "a field that fits held the view around it: $said"
 echo "ok: a multi-line field scrolls by a drag ($a1, gliding to $a2) with no focus, a tap puts the caret ($c3), a long press selects a word, its drag $n5 characters ($t/field.png); one that fits lets the view scroll ($v6)"
+# (100 lines are some 3000 px: 80 of the bar's 360 are 700 of them, and
+# the knob under the finger from the press on is past the middle)
+[ "$a7" -gt 1500 ] && [ "$knob" -ge 32 ] || fail "the bar by a finger off its knob: $said"
+echo "ok: its bar by a finger off the knob ($a6 to $a7), the knob $knob long"
 echo "PASS: a drag in a ScrollView scrolls it from wherever it began, a tap still presses, one stopping a flick does not, one during a glide scrolls; a multi-line field scrolls, takes the caret and selects by finger"

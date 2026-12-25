@@ -844,13 +844,16 @@ local function open_designer(sound, on_save, opts)
 		ui_utils.dim_behind(dw, "blip import")
 		dw:SetLayout(LM_VERTICAL, 6, magic.IntRect(10, 10, 10, 10))
 		text(dw, "Import a sound")
-		local field = dw:CreateChild("LineEdit")
+		local frow = dw:CreateChild("UIElement")
+		frow:SetLayout(LM_HORIZONTAL, 2, magic.IntRect(0, 0, 0, 0))
+		local field = frow:CreateChild("LineEdit")
 		field:SetStyleAuto()
 		field.multiLine = true
 		field.clipBorder = magic.IntRect(3, 3, 3, 3)
 		field.textSelectable = true
 		field.textCopyable = true
-		field:SetFixedSize(math.min(480, ui_w - 40), 140)
+		field:SetFixedSize(math.min(480, ui_w - 58), 140)
+		ui_utils.text_bar(frow, field, "blip import")
 		text(dw, "A blip1 string, a sound table or the code Copy makes,\n" ..
 				"or a jsfxr string or JSON")
 		local why = text(dw, "", field.width)

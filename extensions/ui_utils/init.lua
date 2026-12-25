@@ -3244,5 +3244,8 @@ function M.safe.settings_form(parent, fields, values, on_change, w, files)
 	end
 end
 
+-- text_bar() and code_field(): long texts in a field
+(buildat.safe or buildat).run_extension_file("text_field.lua")(M, magic, log)
+
 return M
 -- vim: set noet ts=4 sw=4:

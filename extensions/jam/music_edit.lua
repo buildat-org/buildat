@@ -2397,7 +2397,9 @@ end
 -- ---- Text: the text itself
 
 local function draw_text(body)
-	local f = edit(body, MU.text, function(s)
+	local r = body:CreateChild("UIElement")
+	r:SetLayout(magic.LM_HORIZONTAL, 2, magic.IntRect(0, 0, 0, 0))
+	local f = edit(r, MU.text, function(s)
 		set_text(s, "typed", true)
 		if MU.status_text then
 			MU.status_text:SetText(MU.err and "Error: " .. MU.err or "No errors")
@@ -2409,8 +2411,9 @@ local function draw_text(body)
 	f.textSelectable = true
 	f.textCopyable = true
 	f.maxLength = 65536
-	f:SetFixedSize(MU.W - 24, MU.bh - 4)
+	f:SetFixedSize(MU.W - 42, MU.bh - 4)
 	f.cursorPosition = 0
+	ui_utils.text_bar(r, f, "music text")
 end
 
 -- ---- The window
