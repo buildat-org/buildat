@@ -2604,7 +2604,7 @@ struct Module: public interface::Module, public Interface
 	uint64_t region_team(const Entity &at);
 	const Entity *goal_target(const Entity &g, const Instance &in,
 			uint64_t actor, const double w[3]);
-	bool usable_now(const Entity &t);
+	bool usable_now(const Entity &t, const Entity &who);
 	bool item_tagged(const ss_ &item, const ss_ &tag);
 	bool holds(uint64_t actor, const ss_ &when, ss_ *item = nullptr);
 	void place_of(const Entity &t, double w[3]);

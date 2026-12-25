@@ -290,7 +290,7 @@ function M.rts_camera(dt, at, node, par)
 	cam.fov = magic.fov_for(tonumber(par.fov) or 75)
 	cam.orthographic = false
 	local busy = E.editing or M.controls_paused() or
-			(M.ui_keys and M.ui_keys())
+			(M.ui_keys and M.ui_keys()) or P.press ~= nil
 	if not busy then
 		local yr = math.rad(R.yaw)
 		local fx, fz, rx, rz = math.sin(yr), math.cos(yr), math.cos(yr), -math.sin(yr)
@@ -498,7 +498,8 @@ end
 
 magic.SubscribeToEvent("MouseButtonDown", function(_, data)
 	R.pressed = true
-	if TOUCH or not playing() or ui_utils.clicks_wanted() then
+	-- ([KIT_PART_DRAG] P.press: a client part has the pointer)
+	if TOUCH or not playing() or ui_utils.clicks_wanted() or M.part_has() then
 		return
 	end
 	local x, y = mouse_pos()
@@ -518,6 +519,9 @@ magic.SubscribeToEvent("MouseButtonDown", function(_, data)
 		return
 	end
 	if b == magic.MOUSEB_LEFT then
+		if M.play_press(x, y, mouse_pos) then
+			return
+		end
 		R.drag = {x0 = x, y0 = y, x = x, y = y}
 	elseif b == magic.MOUSEB_RIGHT then
 		R.right, R.moved = {x, y}, 0
