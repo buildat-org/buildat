@@ -61,6 +61,19 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 (function(){
 	var status = document.getElementById('status');
 	var canvas = document.getElementById('canvas');
+	// [WEB_NO_WEBGL] The client draws with WebGL 2 (CMakeLists.txt's
+	// -sMIN_WEBGL_VERSION=2); without it the engine's start failed in an
+	// alert and the page stayed at "Starting the engine". Said plainly,
+	// and nothing loaded
+	if(!document.createElement('canvas').getContext('webgl2')){
+		document.getElementById('load').style.display = 'none';
+		status.textContent = 'This browser has no WebGL 2, which Buildat ' +
+			'needs to draw.\n\nTurn on hardware acceleration (graphics ' +
+			'acceleration) in the browser\'s settings, or update the browser ' +
+			'or the graphics driver, then reload this page.';
+		console.log('webgl: no WebGL 2 context');
+		return;
+	}
 	// **The start says what it is doing** ([LOAD_SHOWN]) **in the client's
 	// stripes** ([JOIN_STRIPES], user 2026-10-12): the line and its seconds
 	// on stripe one, what is coming on stripe two, at the places and sizes
