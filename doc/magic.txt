@@ -576,6 +576,33 @@ are drawn in full white and twice, 1 UI unit apart (the effect passes,
 shadow or stroke, are doubled in their own colour). SetText clears them.
 GlyphLocation carries the flag. Hearth draws a message's <strong> with it.
 
+Colour ranges in a Text, long texts ([KIT_TYPE_EDITOR])
+-------------------------------------------------------
+UI/Text.{cpp,h}, UI/LineEdit.{cpp,h}, UI/ScrollView.{cpp,h},
+UI/Slider.{cpp,h}, UI/UI.{cpp,h}, LuaScript/pkgs/UI/{Text,LineEdit}.pkg
+
+Text::AddColorRange(start, length, color), in characters, the ranges in
+the text's order; ClearColorRanges() and a SetText of another text drop
+them. They are looked up as the batch is made, so a change lays nothing
+out again. ConstructBatch makes only the rows within the scissor (a long
+field drew every glyph each frame); Text3D, with no scissor, all.
+
+A multi-line LineEdit by finger (UpdateTouch()): a drag scrolls its text
+and glides on, a tap puts the caret and takes the focus at its end (so a
+scroll opens no keyboard), a long press (UI's drag-begin interval) or two
+taps select the word and the drag after it selects on. A read-only or
+unfocusable one the same. The mouse as it was. One whose text fits leaves
+the drag to the ScrollView it is in. Tab in one with SetTabSpaces(n)
+indents by n spaces, Shift+Tab back; Ctrl+Tab moves the focus as Tab does
+without it. GetCharsShown() is the characters in sight, for a script that
+colours only those.
+
+A ScrollBar by finger: its knob never under 32 UI px (or half the bar), a
+drag from anywhere on it takes the knob under the finger, and in a
+ScrollView a touch within 40 UI px beside the knob is the knob's
+(UI::GetTouchGrip()). HandleTouchMove's deltas are of the scaled positions:
+at UI scale 2 a slow drag's fractions were lost.
+
 The mouse as fingers ([TOUCH_MOUSE_FINGERS])
 --------------------------------------------
 Input/Input.{cpp,h}

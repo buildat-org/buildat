@@ -28,6 +28,7 @@ namespace Urho3D
 {
 
 class BorderImage;
+class LineEdit;
 class ScrollBar;
 
 /// Scrollable %UI element for showing a (possibly large) child element.
@@ -198,6 +199,9 @@ private:
     /// buildat [TOUCH_STOP_FLICK]: the children enabled again after a drag
     /// or a flick's glide
     void ReleaseChildren();
+    /// buildat [KIT_TYPE_EDITOR]: The multi-line edit the touch began on, one
+    /// whose text fits: it scrolls the view until the edit selects by it
+    WeakPtr<LineEdit> touchEdit_;
 };
 
 }

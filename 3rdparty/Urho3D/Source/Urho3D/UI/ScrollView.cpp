@@ -563,6 +563,16 @@ void ScrollView::HandleTouchMove(StringHash eventType, VariantMap& eventData)
 {
     using namespace TouchMove;
 
+    // buildat [KIT_TYPE_EDITOR]: the finger selects in the edit it is on
+    // (a long press): no longer this view's
+    if (eventType == E_TOUCHMOVE && touchEdit_ && touchEdit_->IsTouchSelecting())
+    {
+        touchOwned_ = false;
+        barScrolling_ = true;
+        touchEdit_.Reset();
+        touchScrollSpeed_ = Vector2::ZERO;
+        touchScrollSpeedMax_ = Vector2::ZERO;
+    }
     if (eventType == E_TOUCHMOVE && !barScrolling_)
     {
         scrollTouchDown_ = true;
@@ -606,12 +616,19 @@ void ScrollView::HandleTouchMove(StringHash eventType, VariantMap& eventData)
         UI* ui = GetSubsystem<UI>();
         float scale = ui->GetScale();
         IntVector2 pos((int)(eventData[P_X].GetInt() / scale), (int)(eventData[P_Y].GetInt() / scale));
+        pos = ui->GetTouchGrip(pos);
+        touchEdit_.Reset();
         touchStart_ = pos;
         touchDistanceSum_ = 0.0f;
         touchOwned_ = IsVisibleEffective() && IsInsideCombined(pos, true);
         for (UIElement* e = touchOwned_ ? ui->GetElementAt(pos) : nullptr; e && e != this; e = e->GetParent())
         {
-            if (e->IsInstanceOf<Slider>() || e->IsInstanceOf<ScrollBar>() || e->IsInstanceOf<LineEdit>())
+            // buildat [KIT_TYPE_EDITOR]: a multi-line edit whose text fits
+            // takes no drag
+            if (e->IsInstanceOf<LineEdit>() && static_cast<LineEdit*>(e)->IsMultiLine() &&
+                !static_cast<LineEdit*>(e)->WheelScrolls(1) && !static_cast<LineEdit*>(e)->WheelScrolls(-1))
+                touchEdit_ = static_cast<LineEdit*>(e);
+            else if (e->IsInstanceOf<Slider>() || e->IsInstanceOf<ScrollBar>() || e->IsInstanceOf<LineEdit>())
                 touchOwned_ = false;
         }
         barScrolling_ = !touchOwned_;

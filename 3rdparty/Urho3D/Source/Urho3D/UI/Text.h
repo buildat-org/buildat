@@ -54,11 +54,12 @@ struct CharLocation
 struct GlyphLocation
 {
     /// Construct.
-    GlyphLocation(float x, float y, const FontGlyph* glyph, bool bold = false) :
+    GlyphLocation(float x, float y, const FontGlyph* glyph, bool bold = false, unsigned char_i = 0) :
         x_(x),
         y_(y),
         glyph_(glyph),
-        bold_(bold)
+        bold_(bold),
+        char_(char_i)
     {
     }
 
@@ -70,6 +71,8 @@ struct GlyphLocation
     const FontGlyph* glyph_;
     /// Drawn bold (Text::AddBoldRange).
     bool bold_;
+    /// buildat: which character of the text it is (Text::AddColorRange).
+    unsigned char_;
 };
 
 /// %Text %UI element.
@@ -118,6 +121,12 @@ public:
     void ClearSelection();
     /// Draw characters start .. start + length - 1 bold: brighter (full white) and each glyph twice, 1 unit apart. Cleared by SetText.
     void AddBoldRange(unsigned start, unsigned length);
+    /// buildat [KIT_TYPE_EDITOR]: Draw characters start .. start + length - 1 in a color of their own. The ranges are given
+    /// in the text's order, none over another; setting another text or ClearColorRanges() removes them. The text is not laid out
+    /// again, so the ones of what is in view can be changed each time it scrolls.
+    void AddColorRange(unsigned start, unsigned length, const Color& color);
+    /// buildat: Remove the color ranges.
+    void ClearColorRanges();
     /// Set selection background color. Color with 0 alpha (default) disables.
     void SetSelectionColor(const Color& color);
     /// Set hover background color. Color with 0 alpha (default) disables.
@@ -250,6 +259,14 @@ protected:
     unsigned selectionLength_;
     /// Bold ranges, start and length in characters, a pair each.
     PODVector<unsigned> boldRanges_;
+    /// buildat: The color ranges, each its first character, the one after its last, and its color.
+    struct ColorRange
+    {
+        unsigned start_;
+        unsigned end_;
+        Color color_;
+    };
+    PODVector<ColorRange> colorRanges_;
     /// Selection background color.
     Color selectionColor_;
     /// Hover background color.

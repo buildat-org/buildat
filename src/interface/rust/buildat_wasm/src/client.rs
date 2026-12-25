@@ -3917,6 +3917,16 @@ impl Text {
 		let mut r = call(imports::buildat_c_Text_AddBoldRange, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put, &a2 as &dyn Put]);
 		drop(r)
 	}
+	/// Text:AddColorRange(number,number,Color)
+	pub fn AddColorRange(&self, a1: impl Put, a2: impl Put, a3: impl Put) {
+		let mut r = call(imports::buildat_c_Text_AddColorRange, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put, &a2 as &dyn Put, &a3 as &dyn Put]);
+		drop(r)
+	}
+	/// Text:ClearColorRanges()
+	pub fn ClearColorRanges(&self) {
+		let mut r = call(imports::buildat_c_Text_ClearColorRanges, &[&H(self.handle()) as &dyn Put]);
+		drop(r)
+	}
 	/// Text:ClearSelection()
 	pub fn ClearSelection(&self) {
 		let mut r = call(imports::buildat_c_Text_ClearSelection, &[&H(self.handle()) as &dyn Put]);
@@ -4187,6 +4197,11 @@ impl Deref for LineEdit { type Target = BorderImage; fn deref(&self) -> &BorderI
 impl LineEdit {
 	/// The same object as another class of the list's
 	pub fn as_<T: FromValue>(self) -> T { T::from_value(Value::Object(self.0)) }
+	/// LineEdit:GetCharsShown():IntVector2
+	pub fn GetCharsShown(&self) -> IntVector2 {
+		let mut r = call(imports::buildat_c_LineEdit_GetCharsShown, &[&H(self.handle()) as &dyn Put]);
+		r.value().as_::<IntVector2>()
+	}
 	/// LineEdit.childOffset:IntVector2
 	pub fn childOffset(&self) -> IntVector2 {
 		let mut r = call(imports::buildat_c_LineEdit_get_childOffset, &[&H(self.handle()) as &dyn Put]);
@@ -4260,6 +4275,16 @@ impl LineEdit {
 	/// LineEdit.multiLine=boolean
 	pub fn set_multiLine(&self, a1: impl Put) {
 		let mut r = call(imports::buildat_c_LineEdit_set_multiLine, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
+		drop(r)
+	}
+	/// LineEdit.tabSpaces:number
+	pub fn tabSpaces(&self) -> f64 {
+		let mut r = call(imports::buildat_c_LineEdit_get_tabSpaces, &[&H(self.handle()) as &dyn Put]);
+		r.value().number()
+	}
+	/// LineEdit.tabSpaces=number
+	pub fn set_tabSpaces(&self, a1: impl Put) {
+		let mut r = call(imports::buildat_c_LineEdit_set_tabSpaces, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
 		drop(r)
 	}
 	/// LineEdit.text:any
@@ -8277,6 +8302,10 @@ mod imports {
 		pub fn buildat_c_UIElement_set_width(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Text:AddBoldRange(number,number)"]
 		pub fn buildat_c_Text_AddBoldRange(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Text:AddColorRange(number,number,Color)"]
+		pub fn buildat_c_Text_AddColorRange(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Text:ClearColorRanges()"]
+		pub fn buildat_c_Text_ClearColorRanges(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Text:ClearSelection()"]
 		pub fn buildat_c_Text_ClearSelection(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Text:SetColor(Color)"]
@@ -8361,6 +8390,8 @@ mod imports {
 		pub fn buildat_c_CheckBox_get_checked(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "CheckBox.checked=boolean"]
 		pub fn buildat_c_CheckBox_set_checked(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "LineEdit:GetCharsShown():IntVector2"]
+		pub fn buildat_c_LineEdit_GetCharsShown(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "LineEdit.childOffset:IntVector2"]
 		pub fn buildat_c_LineEdit_get_childOffset(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "LineEdit.childOffset=IntVector2"]
@@ -8391,6 +8422,10 @@ mod imports {
 		pub fn buildat_c_LineEdit_get_multiLine(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "LineEdit.multiLine=boolean"]
 		pub fn buildat_c_LineEdit_set_multiLine(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "LineEdit.tabSpaces:number"]
+		pub fn buildat_c_LineEdit_get_tabSpaces(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "LineEdit.tabSpaces=number"]
+		pub fn buildat_c_LineEdit_set_tabSpaces(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "LineEdit.text:any"]
 		pub fn buildat_c_LineEdit_get_text(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "LineEdit.text=any"]

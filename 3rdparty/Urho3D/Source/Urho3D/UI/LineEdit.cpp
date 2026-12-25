@@ -58,7 +58,17 @@ LineEdit::LineEdit(Context* context) :
     textCopyable_(true),
     multiLine_(false),
     goalX_(0),
-    goalAt_(M_MAX_UNSIGNED)
+    goalAt_(M_MAX_UNSIGNED),
+    touch_(TOUCH_NONE),
+    touchButton_(0),
+    touchScroll_(0),
+    touchSpeed_(0.0f),
+    touchPlace_(0.0f),
+    touchWordStart_(0),
+    touchWordEnd_(0),
+    touchTapped_(false),
+    tabSpaces_(0),
+    lastHeight_(0)
 {
     clipChildren_ = true;
     SetEnabled(true);
@@ -121,6 +131,78 @@ void LineEdit::Update(float timeStep)
 
     bool cursorVisible = HasFocus() ? cursorBlinkTimer_ < 0.5f : false;
     cursor_->SetVisible(cursorVisible);
+
+    if (touch_ != TOUCH_NONE || touchSpeed_ != 0.0f)
+        UpdateTouch(timeStep);
+}
+
+// buildat [KIT_TYPE_EDITOR]
+void LineEdit::UpdateTouch(float timeStep)
+{
+    UI* ui = GetSubsystem<UI>();
+    Input* input = GetSubsystem<Input>();
+    TouchState* finger = 0;
+    for (unsigned i = 0; touch_ != TOUCH_NONE && i < input->GetNumTouches(); ++i)
+    {
+        TouchState* t = input->GetTouch(i);
+        if (t && (1 << t->touchID_) == touchButton_)
+            finger = t;
+    }
+    if (!finger)
+    {
+        // Lifted: a scroll glides on, slowing as a ScrollView's does (30
+        // pixels a frame in a second, at 60 frames)
+        if (touch_ == TOUCH_NONE)
+        {
+            const float slow = 1800.0f * timeStep;
+            touchPlace_ += touchSpeed_ * timeStep;
+            touchSpeed_ = Abs(touchSpeed_) <= slow ? 0.0f : touchSpeed_ - Sign(touchSpeed_) * slow;
+            const int y = (int)touchPlace_;
+            // (at an end, or moved by something else)
+            if (-GetChildOffset().y_ != touchScroll_ || (y != touchScroll_ && !ScrollTextTo(y)))
+                touchSpeed_ = 0.0f;
+        }
+        else if (touch_ != TOUCH_SCROLL || Abs(touchSpeed_) < 100.0f)
+            touchSpeed_ = 0.0f;
+        touch_ = TOUCH_NONE;
+        touchScroll_ = -GetChildOffset().y_;
+        if (Abs(touchPlace_ - touchScroll_) >= 1.0f)
+            touchPlace_ = (float)touchScroll_;
+        return;
+    }
+
+    const IntVector2 at((int)(finger->position_.x_ / ui->GetScale()), (int)(finger->position_.y_ / ui->GetScale()));
+    if (touch_ == TOUCH_DRAG)
+    {
+        // The drag began by its time, the finger where it went down
+        if (cursorMovable_ && textSelectable_)
+        {
+            touch_ = TOUCH_SELECT;
+            SelectTouchedWord(ScreenToElement(at));
+            // Last: a script hears of the focus
+            ui->SetFocusElement(this);
+            return;
+        }
+        touch_ = TOUCH_SCROLL;
+    }
+    if (touch_ == TOUCH_SCROLL)
+    {
+        ScrollTextTo(touchScroll_ - (at.y_ - touchBegin_.y_));
+        if (timeStep > 0.0f)
+            touchSpeed_ += ((touchLast_.y_ - at.y_) / timeStep - touchSpeed_) * Min(timeStep * 15.0f, 1.0f);
+        touchPlace_ = (float)-GetChildOffset().y_;
+    }
+    else if (touch_ == TOUCH_SELECT && at != touchLast_)
+    {
+        const unsigned current = GetCharIndex(ScreenToElement(at));
+        if (current != M_MAX_UNSIGNED)
+        {
+            const unsigned start = Min(touchWordStart_, current), end = Max(touchWordEnd_, current);
+            text_->SetSelection(start, end - start);
+            SetCursorPosition(current < touchWordStart_ ? start : end);
+        }
+    }
+    touchLast_ = at;
 }
 
 // buildat [TEXT_KEYS]: a word is readline's -- letters, digits and _, any
@@ -256,6 +338,22 @@ void LineEdit::SelectRange(unsigned start, unsigned end)
 void LineEdit::OnClickBegin(const IntVector2& position, const IntVector2& screenPosition, int button, int buttons, int qualifiers,
     Cursor* cursor)
 {
+    // buildat [KIT_TYPE_EDITOR]: a finger is followed (UpdateTouch()), and a
+    // tap does what a press does at its end
+    if (multiLine_ && GetSubsystem<UI>()->IsUsingTouchInput())
+    {
+        // The first finger's, should another come
+        if (touch_ != TOUCH_NONE && button != touchButton_)
+            return;
+        const IntVector2 moved = screenPosition - touchBegin_;
+        touchTapped_ = touchTapped_ && Abs(moved.x_) < 20 && Abs(moved.y_) < 20;
+        touch_ = touchSpeed_ != 0.0f ? TOUCH_STOP : TOUCH_DOWN;
+        touchSpeed_ = 0.0f;
+        touchButton_ = button;
+        touchBegin_ = touchLast_ = screenPosition;
+        touchScroll_ = -GetChildOffset().y_;
+        return;
+    }
     goalAt_ = M_MAX_UNSIGNED;
     // buildat [TEXT_KEYS]: a third click within the double-click time selects
     // the whole text, or the line in a multi-line edit
@@ -288,9 +386,50 @@ void LineEdit::OnClickBegin(const IntVector2& position, const IntVector2& screen
     }
 }
 
+void LineEdit::OnClickEnd(const IntVector2& position, const IntVector2& screenPosition, int button, int buttons, int qualifiers,
+    Cursor* cursor, UIElement* beginElement)
+{
+    // buildat [KIT_TYPE_EDITOR]: a tap; another end of a touch is
+    // UpdateTouch()'s
+    if (touch_ == TOUCH_NONE || button != touchButton_)
+        return;
+    touchTapped_ = touch_ == TOUCH_DOWN && beginElement == this;
+    if (!touchTapped_)
+        return;
+    touch_ = TOUCH_NONE;
+    const unsigned pos = GetCharIndex(position);
+    if (cursorMovable_ && pos != M_MAX_UNSIGNED)
+    {
+        SetCursorPosition(pos);
+        text_->ClearSelection();
+    }
+    // Last: a script hears of it
+    GetSubsystem<UI>()->SetFocusElement(this);
+}
+
+void LineEdit::SelectTouchedWord(const IntVector2& position)
+{
+    OnDoubleClick(position, IntVector2::ZERO, MOUSEB_LEFT, 0, 0, 0);
+    // (not a double click: a tap after it is no third)
+    lastDoubleClick_ = 0;
+    touchWordStart_ = text_->GetSelectionStart();
+    touchWordEnd_ = touchWordStart_ + text_->GetSelectionLength();
+}
+
 void LineEdit::OnDoubleClick(const IntVector2& position, const IntVector2& screenPosition, int button, int buttons, int qualifiers,
     Cursor* cursor)
 {
+    // buildat [KIT_TYPE_EDITOR]: a finger's, only of two taps in one place
+    // (two quick drags are a scroll); a drag of it selects on
+    if (touch_ == TOUCH_DOWN || touch_ == TOUCH_STOP)
+    {
+        if (touch_ == TOUCH_DOWN && touchTapped_ && cursorMovable_ && textSelectable_)
+        {
+            touch_ = TOUCH_SELECT;
+            SelectTouchedWord(position);
+        }
+        return;
+    }
     // buildat [TEXT_KEYS]: the word under it, not the whole text
     if (button != MOUSEB_LEFT || !textSelectable_)
         return;
@@ -319,12 +458,23 @@ void LineEdit::OnDragBegin(const IntVector2& position, const IntVector2& screenP
 {
     UIElement::OnDragBegin(position, screenPosition, buttons, qualifiers, cursor);
 
+    // buildat [KIT_TYPE_EDITOR]: which drag, OnDragMove() or UpdateTouch()
+    // says, whichever comes first
+    if (touch_ == TOUCH_DOWN || touch_ == TOUCH_STOP)
+        touch_ = TOUCH_DRAG;
+    if (touch_ != TOUCH_NONE)
+        return;
+
     dragBeginCursor_ = GetCharIndex(position);
 }
 
 void LineEdit::OnDragMove(const IntVector2& position, const IntVector2& screenPosition, const IntVector2& deltaPos, int buttons,
     int qualifiers, Cursor* cursor)
 {
+    if (touch_ == TOUCH_DRAG)
+        touch_ = TOUCH_SCROLL;
+    if (touch_ != TOUCH_NONE)
+        return;
     if (cursorMovable_ && textSelectable_)
     {
         unsigned start = dragBeginCursor_;
@@ -486,6 +636,14 @@ void LineEdit::OnKey(int key, int buttons, int qualifiers)
             UpdateCursor();
             return;
         }
+    }
+
+    // buildat [KIT_TYPE_EDITOR]: here only where UI passes it on
+    if (key == KEY_TAB)
+    {
+        if (tabSpaces_ && multiLine_ && !(qualifiers & QUAL_CTRL))
+            Indent((qualifiers & QUAL_SHIFT) != 0);
+        return;
     }
 
     switch (key)
@@ -744,6 +902,76 @@ void LineEdit::OnKey(int key, int buttons, int qualifiers)
         UpdateCursor();
     }
     else if (cursorMoved)
+        UpdateCursor();
+}
+
+void LineEdit::Indent(bool back)
+{
+    if (!editable_)
+        return;
+    const PODVector<unsigned> cs = Chars(line_);
+    unsigned start = Min(cursorPosition_, cs.Size()), end = start;
+    const bool selected = text_->GetSelectionLength() > 0;
+    if (selected)
+    {
+        start = text_->GetSelectionStart();
+        end = start + text_->GetSelectionLength();
+    }
+    bool rows = back;
+    for (unsigned i = start; i < end; ++i)
+        rows = rows || cs[i] == '\n';
+    unsigned lineStart = start;
+    while (lineStart > 0 && cs[lineStart - 1] != '\n')
+        --lineStart;
+    if (!rows)
+    {
+        OnTextInput(String(' ', tabSpaces_ - (start - lineStart) % tabSpaces_));
+        return;
+    }
+    // Each line from the first to the one the selection ends in, but one it
+    // ends at the start of
+    if (end > start && cs[end - 1] == '\n')
+        --end;
+    String out;
+    for (unsigned i = 0; i < lineStart; ++i)
+        out.AppendUTF8(cs[i]);
+    unsigned n = lineStart, gone = 0;
+    for (unsigned i = lineStart;;)
+    {
+        if (back)
+        {
+            unsigned d = 0;
+            for (; d < tabSpaces_ && i < cs.Size() && cs[i] == ' '; ++d)
+                ++i;
+            gone += d;
+        }
+        else if (i < cs.Size() && cs[i] != '\n')
+        {
+            out += String(' ', tabSpaces_);
+            n += tabSpaces_;
+        }
+        for (; i < cs.Size() && cs[i] != '\n'; ++i, ++n)
+            out.AppendUTF8(cs[i]);
+        if (i >= end || i >= cs.Size())
+        {
+            end = n;
+            for (; i < cs.Size(); ++i)
+                out.AppendUTF8(cs[i]);
+            break;
+        }
+        out += '\n';
+        ++i;
+        ++n;
+    }
+    if (out == line_)
+        return;
+    Snapshot(EDIT_STEP);
+    line_ = out;
+    cursorPosition_ = selected ? end : Max((int)start - (int)gone, (int)lineStart);
+    UpdateText();
+    if (selected)
+        SelectRange(lineStart, end);
+    else
         UpdateCursor();
 }
 
@@ -1020,9 +1248,38 @@ void LineEdit::OnWheel(int delta, int buttons, int qualifiers)
         return;
     // Three rows a click, the cursor left where it is; UpdateCursor()
     // brings it back into view at the next key
-    int sy = -GetChildOffset().y_ - delta * 3 * text_->GetRowHeight();
-    sy = Clamp(sy, 0, MaxScrollY(this, text_, clipBorder_));
-    SetChildOffset(IntVector2(GetChildOffset().x_, -sy));
+    ScrollTextTo(-GetChildOffset().y_ - delta * 3 * text_->GetRowHeight());
+}
+
+bool LineEdit::ScrollTextTo(int y)
+{
+    y = Clamp(y, 0, MaxScrollY(this, text_, clipBorder_));
+    if (y == -GetChildOffset().y_)
+        return false;
+    SetChildOffset(IntVector2(GetChildOffset().x_, -y));
+    return true;
+}
+
+IntVector2 LineEdit::GetCharsShown() const
+{
+    const int top = -GetChildOffset().y_ - text_->GetRowHeight(), bottom = -GetChildOffset().y_ + GetHeight();
+    IntVector2 shown;
+    // The rows go down the text: the first character past each edge by halves
+    for (int k = 0; k < 2; ++k)
+    {
+        int first = 0, last = (int)text_->GetNumChars();
+        while (first < last)
+        {
+            const int mid = (first + last) / 2;
+            const float y = text_->GetCharPosition((unsigned)mid).y_;
+            if (k == 0 ? y <= top : y < bottom)
+                first = mid + 1;
+            else
+                last = mid;
+        }
+        (k == 0 ? shown.x_ : shown.y_) = first;
+    }
+    return shown;
 }
 
 unsigned LineEdit::GetCharIndex(const IntVector2& position)
@@ -1069,9 +1326,12 @@ void LineEdit::HandleFocused(StringHash /*eventType*/, VariantMap& eventData)
         cursorPosition_ = line_.LengthUTF8();
         text_->SetSelection(0);
     }
-    UpdateCursor();
+    // buildat [KIT_TYPE_EDITOR]: a click in a scrolled text is where it was
+    // clicked, the cursor's old place not scrolled to first
+    UpdateCursor(eventData[Focused::P_BYKEY].GetBool());
 
-    if (GetSubsystem<UI>()->GetUseScreenKeyboard())
+    // buildat [KIT_TYPE_EDITOR]: none for a field only read
+    if (editable_ && GetSubsystem<UI>()->GetUseScreenKeyboard())
         GetSubsystem<Input>()->SetScreenKeyboardVisible(true);
 }
 
@@ -1085,7 +1345,12 @@ void LineEdit::HandleDefocused(StringHash /*eventType*/, VariantMap& /*eventData
 
 void LineEdit::HandleLayoutUpdated(StringHash /*eventType*/, VariantMap& /*eventData*/)
 {
-    UpdateCursor(false);
+    // buildat [KIT_TYPE_EDITOR]: a field made lower (a phone's keyboard came
+    // up) keeps the cursor in sight where it was
+    const int y = cursor_->GetPosition().y_ + GetChildOffset().y_;
+    const bool follow = HasFocus() && GetHeight() < lastHeight_ && y >= 0 && y < lastHeight_;
+    lastHeight_ = GetHeight();
+    UpdateCursor(follow);
 }
 
 }

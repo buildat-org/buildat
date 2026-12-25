@@ -116,6 +116,8 @@ protected:
     float repeatRate_;
     /// Paging minimum repeat timer.
     Timer repeatTimer_;
+    /// buildat: A finger's press on a ScrollBar's slider: a drag takes the knob from anywhere on it.
+    bool touchGrab_;
 };
 
 }

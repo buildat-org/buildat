@@ -1354,7 +1354,8 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 	// down, at any time, focuses a stand-in only when it is let go on the
 	// field the engine has focused already, its stand-in's box (sync()'s:
 	// the whole field, where the list's is clipped by a scrolled view);
-	// Urho3D focuses a LineEdit at the touch's begin, as Kit's and the
+	// Urho3D focuses a LineEdit at the touch's begin (a multi-line one at a
+	// tap's end), as Kit's and the
 	// games' fields are, the floor planner's pane fields only on a tap:
 	// its keyboard opens, as it did before. simplified: the engine's focus
 	// reaches the page a frame later, so a drag shorter than a frame from
@@ -1387,8 +1388,10 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 			var r = canvas.getBoundingClientRect(),
 					x = t.clientX - r.left, y = t.clientY - r.top,
 					b = (el.dataset.box || '').split(',').map(Number);
-			if(!(active && x >= b[0] && x < b[0] + b[2] && y >= b[1] &&
-					y < b[1] + b[3]))
+			// [KIT_TYPE_EDITOR] Nor for a multi-line field's: its drag scrolls
+			// or selects, and a keyboard put away stays so
+			if(el.dataset.multi || !(active && x >= b[0] && x < b[0] + b[2] &&
+					y >= b[1] && y < b[1] + b[3]))
 				f = null;
 		}
 		if(!f)

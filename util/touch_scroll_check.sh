@@ -2,7 +2,7 @@
 # tier: quick
 # ci
 # cost: ~30 s (2026-12-02)
-# covers: 3rdparty/Urho3D/Source/Urho3D/UI/ScrollView.cpp extensions/launch_menu/preferences.lua
+# covers: 3rdparty/Urho3D/Source/Urho3D/UI/ScrollView.cpp 3rdparty/Urho3D/Source/Urho3D/UI/LineEdit.cpp 3rdparty/Urho3D/Source/Urho3D/UI/Slider.cpp extensions/launch_menu/preferences.lua
 # drives: extensions/launch_menu/preferences.lua
 # [TOUCH_SCROLL_ON_BUTTONS]: a finger's drag in a ScrollView scrolls it
 # from wherever it began. A client-only dev app made here opens the
@@ -14,6 +14,10 @@
 # A tap on the view while it still glides after a flick stops it and
 # presses nothing, a drag during the glide scrolls ([TOUCH_STOP_FLICK]).
 # P logs where the fifth button is and the slider's value.
+# [KIT_TYPE_EDITOR] A multi-line field (F opens the page, L logs it): a
+# drag scrolls its text, gliding on, and gives it no focus; a tap puts the
+# caret and the focus there; a long press selects the word and a drag of it
+# selects on; a field whose text fits lets the view around it scroll.
 #   util/touch_scroll_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -44,6 +48,40 @@ magic.SubscribeToEvent("KeyDown", function(_, d)
 				rows[i] = ui.button("Row " .. i, function() log:info("tsdrag: pressed " .. i) end)
 			end
 		end}}}
+	elseif k == magic.KEY_F then
+		local root = magic.ui.root
+		root.defaultStyle = magic.cache:GetResource("XMLFile", "ui_utils/res/style.xml")
+		local function field(parent, n)
+			local f = parent:CreateChild("LineEdit")
+			f:SetStyleAuto()
+			f.multiLine, f.textSelectable = true, true
+			local t = {}
+			for i = 1, n do
+				t[i] = string.format("line %03d of the text", i)
+			end
+			f:SetText(table.concat(t, "\n"))
+			f.cursorPosition = 0
+			return f
+		end
+		rows.f = field(root, 100)
+		rows.f:SetPosition(10, 10)
+		rows.f:SetFixedSize(300, 180)
+		local v = root:CreateChild("ScrollView")
+		v:SetStyleAuto()
+		v:SetPosition(10, 200)
+		v:SetFixedSize(300, 90)
+		local body = v:CreateChild("UIElement")
+		body:SetFixedSize(270, 400)
+		field(body, 2):SetFixedSize(270, 80)
+		v.contentElement = body
+		rows.v = v
+		log:info("tsdrag: page")
+	elseif k == magic.KEY_L then
+		local f, t = rows.f, rows.f.textElement
+		log:info("tsdrag: field " .. 0 - f.childOffset.y .. " caret " ..
+				f.cursorPosition .. " sel " .. t.selectionStart .. " " ..
+				t.selectionLength .. " focus " .. tostring(f:HasFocus()) ..
+				" view " .. rows.v.viewPosition.y)
 	elseif k == magic.KEY_P then
 		log:info("tsdrag: at " .. rows[5].screenPosition.y .. " slider " ..
 				math.floor(rows.slider.value))
@@ -138,4 +176,53 @@ read -r _ r1 _ < <(sed -n 2p "$t/reflick.out")
 [ -n "$r1" ] && [ "$r1" -lt $((r0 - 300)) ] || fail "a drag during a glide: the view at $r0, then $r1"
 grep -q pressed "$t/reflick.out" && fail "a drag during a glide pressed: $(grep pressed "$t/reflick.out")"
 echo "ok: a drag during a glide scrolls and glides on ($r0 to $r1)"
-echo "PASS: a drag in a ScrollView scrolls it from wherever it began, a tap still presses, one stopping a flick does not, one during a glide scrolls"
+# The multi-line field at window pixels (20, 20) to (620, 380), the view
+# with the one that fits at (20, 400) to (620, 580)
+look="keypress L
+wait_log 5000 tsdrag: field "
+fdrag(){ drag "$@" | sed '/^delay 1000$/d;/^keypress P$/,$d'; }
+open="wait_log_any 30000 tsdrag: ready
+delay 500
+keypress F
+wait_log 5000 tsdrag: page
+delay 300
+$look"
+sed_field(){ grep -a "tsdrag: field [0-9]" "$t/field.log" | sed 's/.*tsdrag: field //' | sed -n "$1p"; }
+run field "$(fdrag 300 360 300 60)
+$look
+delay 900
+$look
+tap 200 200
+delay 100
+$look
+finger_down 1 60 100
+delay 700
+finger_move 1 60 102
+delay 100
+$look
+finger_move 1 60 300
+delay 100
+screenshot $t/field.png
+finger_up 1
+delay 100
+$look
+$(fdrag 200 460 200 410)
+delay 900
+$look"
+read -r a0 _ _ _ _ _ _ _ _ v0 < <(sed_field 1)
+read -r a1 _ _ _ _ _ _ ff1 _ < <(sed_field 2)
+read -r a2 _ c2 _ _ n2 _ ff2 _ < <(sed_field 3)
+read -r a3 _ c3 _ _ n3 _ ff3 _ < <(sed_field 4)
+read -r a4 _ c4 _ _ n4 _ ff4 _ < <(sed_field 5)
+read -r a5 _ c5 _ _ n5 _ ff5 _ < <(sed_field 6)
+read -r a6 _ c6 _ _ n6 _ ff6 _ v6 _ < <(sed_field 7)
+said=$(for i in 1 2 3 4 5 6 7; do sed_field $i; done | tr '\n' ';')
+[ -n "${v6:-}" ] || fail "field: not all read ($t/field.log): $said"
+[ "$a0" = 0 ] && [ "$a1" -ge 40 ] && [ "$a2" -gt "$a1" ] || fail "a drag in a field did not scroll and glide: $said"
+[ "$ff2" = false ] && [ "$c2" = 0 ] || fail "a drag in a field took the focus or moved the caret: $said"
+[ "$ff3" = true ] && [ "$c3" -gt 20 ] && [ "$n3" = 0 ] && [ "$a3" = "$a2" ] || fail "a tap in a field: $said"
+[ "$n4" = 4 ] && [ "$a4" = "$a2" ] || fail "a long press selected no word: $said"
+[ "$n5" -gt 40 ] && [ "$a5" = "$a2" ] || fail "its drag did not select on: $said"
+[ "$v0" = 0 ] && [ "$v6" -gt 20 ] && [ "$a6" = "$a5" ] || fail "a field that fits held the view around it: $said"
+echo "ok: a multi-line field scrolls by a drag ($a1, gliding to $a2) with no focus, a tap puts the caret ($c3), a long press selects a word, its drag $n5 characters ($t/field.png); one that fits lets the view scroll ($v6)"
+echo "PASS: a drag in a ScrollView scrolls it from wherever it began, a tap still presses, one stopping a flick does not, one during a glide scrolls; a multi-line field scrolls, takes the caret and selects by finger"
