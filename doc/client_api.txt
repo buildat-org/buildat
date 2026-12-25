@@ -86,6 +86,10 @@ buildat.resources() -> {memory_mb, mesh_threads, isolated, touch, platform,
   Urho3D's GetOSVersion, on the web from the user agent); browser, the
   web's name and major version ("Firefox 145"), absent natively; msaa,
   vsync and max_fps, the engine settings.
+buildat.battery() -> percent, charging (or nothing)
+- [KIT_REC_BATTERY] The device's battery, for a recorder, on the web where
+  the browser tells it (Chrome's getBattery); nothing elsewhere and at the
+  first call, which asks. Absent in a client before 0.8.47.
 buildat.idle_rate() -> boolean
 - [KIT_PLAYTEST_REC_2] Whether the frames are held at the rate for a user
   away: on the web the page hidden, unfocused or a minute without input

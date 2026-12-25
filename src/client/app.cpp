@@ -2737,6 +2737,7 @@ struct CApp: public App, public magic::Application
 		DEF_BUILDAT_FUNC(wake)
 		DEF_BUILDAT_FUNC(woken)
 		DEF_BUILDAT_FUNC(max_fps)
+		DEF_BUILDAT_FUNC(battery)
 		DEF_BUILDAT_FUNC(logical_size)
 		DEF_BUILDAT_FUNC(picture_ui)
 		DEF_BUILDAT_FUNC(get_preferred_render_scale)

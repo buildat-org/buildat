@@ -1142,6 +1142,32 @@
 		return 1;
 	}
 
+	// [KIT_REC_BATTERY] battery() -> percent, charging; nothing where it is not
+	// told: natively, in a browser without getBattery (all but Chrome's kin),
+	// and at the first call, which asks
+	static int l_battery(lua_State *L)
+	{
+#ifdef __EMSCRIPTEN__
+		const int v = EM_ASM_INT({
+			var m = Module;
+			if(!m['buildatBattery'] && navigator.getBattery){
+				m['buildatBattery'] = ({});
+				navigator.getBattery().then(function(b){ m['buildatBattery'] = b; },
+						function(){});
+			}
+			var b = m['buildatBattery'];
+			return b && b.level >= 0 ? Math.round(b.level * 100) * 2 +
+					(b.charging ? 1 : 0) : -1;
+		});
+		if(v >= 0){
+			lua_pushinteger(L, v / 2);
+			lua_pushboolean(L, v % 2);
+			return 2;
+		}
+#endif
+		return 0;
+	}
+
 	// [KIT_PLAYTEST_REC_2] idle_rate() -> bool: the frames held at the rate
 	// for a user away (doc/client_api.txt). simplified: on the web only with
 	// web_idle_fps under 60 (the drives' pages, unfocused, ask for 60: their

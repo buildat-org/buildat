@@ -382,7 +382,8 @@
 	// ...} every 5 s. [KIT_PLAYTEST_REC_2] The client's: renderer, api, os,
 	// browser (texts), msaa, vsync, max_fps, mesh_threads, memory_mb,
 	// render_scale, ui_scale; a perf row's idle_s (its frames left out of
-	// the figures), draws, tris, kit_ms (means a frame), render (w, h); a
+	// the figures), draws, tris, kit_ms (means a frame), render (w, h),
+	// battery (percent) and charging; a
 	// perf row of idle time alone has no fps. Each checked alone: a number
 	// clamped, a text cut and its control characters made spaces, one
 	// missing or of another type left out
@@ -492,6 +493,12 @@
 			if(idle > 0){
 				row.set("idle_s", round1(idle));
 				r->idle_s += idle;
+			}
+			// [KIT_REC_BATTERY] (Chrome's, on the web)
+			const double bat = num("battery", 0, 100);
+			if(!std::isnan(bat)){
+				row.set("battery", (int64_t)bat);
+				row.set("charging", j.get("charging").is_true());
 			}
 			if(!figures){
 				row.set("tick_ms", round1(m_rec_gap_mean_was));

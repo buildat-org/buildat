@@ -2581,6 +2581,7 @@ buildat.safe.woken = __buildat_woken
 -- max_fps(n): the app's own frame limit under the player's ([WEB_FRAME_CAP];
 -- doc/client_api.txt)
 buildat.safe.max_fps = __buildat_max_fps
+buildat.safe.battery = __buildat_battery
 buildat.idle = __buildat_idle
 buildat.redraw = __buildat_redraw
 buildat.woken = __buildat_woken

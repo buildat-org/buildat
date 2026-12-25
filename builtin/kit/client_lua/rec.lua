@@ -10,7 +10,8 @@
 -- every 5 s, its frames timed by the wall clock. [KIT_PLAYTEST_REC_2] The
 -- client's with its GPU, OS, browser and settings (buildat.resources()),
 -- the perf's with idle_s (the idle rate's frames, left out), draws, tris,
--- kit_ms (means a frame) and render (the 3D's size).
+-- kit_ms (means a frame) and render (the 3D's size), battery (percent) and
+-- charging.
 -- A mark: the key "mark" (F8) or the pause menu's "Mark this moment" draws
 -- the window's view at once into a picture 480 wide (the frame as it was
 -- seen, without the UI: Kit never reads the window, texture_png's rule),
@@ -94,6 +95,10 @@ magic.SubscribeToEvent("Update", function()
 	local row = {kind = "perf", idle_s = R.idle > 0 and R.idle or nil,
 		render = {math.floor(magic.graphics.width * s + 0.5),
 			math.floor(magic.graphics.height * s + 0.5)}}
+	-- [KIT_REC_BATTERY] (where the browser tells it)
+	if buildat.battery then
+		row.battery, row.charging = buildat.battery()
+	end
 	local n = #f
 	if n >= 2 then
 		table.sort(f)
