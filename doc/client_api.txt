@@ -93,6 +93,11 @@ buildat.idle_rate() -> boolean
   the input focus or minimized, while Urho3D's unfocused rate (60) is under
   max_fps. A frame-rate figure leaves such frames out.
 
+buildat.max_fps(n)
+- [WEB_FRAME_CAP] The app's own limit of frames a second, 10 at least, 0
+  for none; the player's max_fps stands where it is lower. Gone as the
+  player leaves the app. Absent in a client before 0.8.47.
+
 buildat.idle(on)
 buildat.redraw([t])
 buildat.woken() -> number
@@ -134,6 +139,8 @@ buildat.woken() -> number
   only one that brought its frame at once) or a replicated change. For an
   app that draws on for a moment after each, as what it moves settles over
   a few frames (Kit: 0.3 s). nil in a client before 0.8.47.
+- On the web while the user is away (idle_rate() above) an app asking for
+  each next frame gets web_idle_fps of them; input at once.
 
 buildat.sha1(data) -> 20 bytes
 buildat.sha256(data) -> 32 bytes
@@ -1501,7 +1508,11 @@ overridden for one run by -o (see README.md).
                     "auto", the default, is the client's choice (see
                     get_render_scale)
     vsync           present synchronised to the display
-    max_fps         frame limiter; 0 is unlimited
+    max_fps         frame limiter; 0 is unlimited. On the web the frames
+                    over it are the browser's turns left undrawn, the turns
+                    nearest the limit's times drawn, and input draws at once
+                    whatever the limit; 60 by default on a touchscreen there,
+                    200 elsewhere
     multisampling   MSAA samples: 1, 2, 4, 8 or 16
     sound_volume_db decibels below full, 0 to -30 and off under it; -3 by
                     default

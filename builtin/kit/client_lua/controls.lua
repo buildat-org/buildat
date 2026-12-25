@@ -1290,6 +1290,10 @@ buildat.sub_packet("kit:controls", function(data)
 	end
 	C.ctl = c
 	C.on = true
+	-- [WEB_FRAME_CAP] (sandbox.lua takes it off at leaving the game)
+	if buildat.max_fps then
+		buildat.max_fps(tonumber(params().max_fps) or 0)
+	end
 	P.controlled = true
 	C.classes = {}
 	update_turned()

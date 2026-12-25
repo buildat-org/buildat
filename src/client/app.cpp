@@ -1580,6 +1580,51 @@ struct CApp: public App, public magic::Application
 	const char *m_why = "";
 	int m_input_age_ms = -1;
 	uint32_t m_input_type = 0;
+	// A frame wanted now that waits for its turn, on the web: the loop is not
+	// still, and the time step is the time since the last frame
+	bool m_held = false;
+	int64_t m_turn_len_us = 0;
+	// [WEB_FRAME_CAP] When the next frame is due by the frame limit
+	int64_t m_cap_us = 0;
+	// The app's frame limit (buildat.max_fps()), 0 none; the player's lower
+	// one stands
+	int m_app_max_fps = 0;
+	void apply_max_fps()
+	{
+		const int own = m_options.graphics.max_fps;
+		if(magic::Engine *e = GetSubsystem<magic::Engine>())
+			e->SetMaxFps(m_app_max_fps > 0 && (own <= 0 || own > m_app_max_fps) ?
+					m_app_max_fps : own);
+	}
+
+#ifdef __EMSCRIPTEN__
+	// [WEB_FRAME_CAP] Urho3D's limit sleeps, which a page can't: here a frame
+	// over the limit is left for a later turn, the turn nearest its time as at
+	// web_idle_fps (the times go on by the period, so 60 of a 90 Hz screen's
+	// turns are 60). A turn with input draws, limit or not. Away, an app
+	// asking for each next frame while idling gets web_idle_fps of them
+	bool over_cap(int64_t now)
+	{
+		int cap = GetSubsystem<magic::Engine>()->GetMaxFps();
+		if(m_web_idle && m_idle_on){
+			const int r = m_options.graphics.web_idle_fps;
+			cap = std::min(cap > 0 ? cap : 1000, r > 0 ? r : 5);
+		}
+		if(cap <= 0)
+			return false;
+		if(m_input_us != now && now + m_turn_len_us / 2 < m_cap_us){
+			// (wanted still at the next turn)
+			redraw(0);
+			m_held = true;
+			return true;
+		}
+		const int64_t period = 1000000 / cap;
+		m_cap_us = std::min(std::max(m_cap_us, now - period),
+				now + m_turn_len_us / 2) + period;
+		return false;
+	}
+#endif
+
 	bool frame_wanted(int64_t now)
 	{
 #ifdef __EMSCRIPTEN__
@@ -1592,7 +1637,7 @@ struct CApp: public App, public magic::Application
 		bool input = m_input_type != 0;
 		m_input_age_ms = input ? (int)(SDL_GetTicks() - m_sdl_ticks) : -1;
 #ifdef __EMSCRIPTEN__
-		const int64_t turn_us = now - m_turn_us;
+		m_turn_len_us = now - m_turn_us;
 		m_turn_us = now;
 		// The page's own: its text field's typing, the Back button, a
 		// drive's frames and finds (util/web_drive.js); and whether the
@@ -1629,7 +1674,7 @@ struct CApp: public App, public magic::Application
 			// a little early, about 40 a second (drive_waits_check.sh)
 			const int rate = m_options.graphics.web_idle_fps;
 			return !m_web_idle || now >= m_due_us || now - m_last_frame_us +
-					turn_us / 2 >= 1000000 / (rate > 0 ? rate : 5);
+					m_turn_len_us / 2 >= 1000000 / (rate > 0 ? rate : 5);
 #else
 			return true;
 #endif
@@ -1665,12 +1710,17 @@ struct CApp: public App, public magic::Application
 	void loop_step()
 	{
 		const int64_t now = get_timeofday_us();
-		if(!frame_wanted(now)){
+		m_held = false;
+		bool wanted = frame_wanted(now);
+#ifdef __EMSCRIPTEN__
+		wanted = wanted && !over_cap(now);
+#endif
+		if(!wanted){
 			// (a check waits for it: idle_frames_check.sh)
-			if(!m_skipped && m_idle_on)
+			if(!m_skipped && m_idle_on && !m_held)
 				log_v(MODULE, "idle frames: still after frame %lld, the next due in %lld ms",
 						(long long)m_frame_count, (long long)(m_due_us - now) / 1000);
-			m_skipped = true;
+			m_skipped = m_skipped || !m_held;
 			tick();
 #ifndef __EMSCRIPTEN__
 			// simplified: the network is looked at every 16 ms, as a frame
@@ -2484,7 +2534,7 @@ struct CApp: public App, public magic::Application
 		}
 #endif
 
-		GetSubsystem<magic::Engine>()->SetMaxFps(m_options.graphics.max_fps);
+		apply_max_fps();
 		apply_sound_preferences();
 #ifndef __EMSCRIPTEN__
 		start_cache_sweep(g_client_config.get<ss_>("cache_path"),
@@ -2686,6 +2736,7 @@ struct CApp: public App, public magic::Application
 		DEF_BUILDAT_FUNC(redraw)
 		DEF_BUILDAT_FUNC(wake)
 		DEF_BUILDAT_FUNC(woken)
+		DEF_BUILDAT_FUNC(max_fps)
 		DEF_BUILDAT_FUNC(logical_size)
 		DEF_BUILDAT_FUNC(picture_ui)
 		DEF_BUILDAT_FUNC(get_preferred_render_scale)
@@ -3452,10 +3503,8 @@ struct CApp: public App, public magic::Application
 			log_i(MODULE, "log level %d, from the preferences", m_options.log_level);
 		}
 		g_server_log_level_pref = m_options.server_log_level;
-		if(g.max_fps != b.max_fps){
-			if(magic::Engine *e = GetSubsystem<magic::Engine>())
-				e->SetMaxFps(g.max_fps);
-		}
+		if(g.max_fps != b.max_fps)
+			apply_max_fps();
 		if(g.vsync != b.vsync || g.multisampling != b.multisampling){
 			if(magic::Graphics *gr = GetSubsystem<magic::Graphics>())
 				m_options.graphics.apply(gr);

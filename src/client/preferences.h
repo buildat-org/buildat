@@ -392,6 +392,18 @@ static bool window_is_maximized(magic::Graphics *g)
 	return (SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED) != 0;
 }
 
+// [WEB_FRAME_CAP] The web client on a touchscreen: 60 frames a second at most
+// by default
+static bool touch_page()
+{
+#ifdef __EMSCRIPTEN__
+	const char *t = getenv("BUILDAT_TOUCH");
+	return t && t[0] == '1';
+#else
+	return false;
+#endif
+}
+
 // Reads the saved preferences into *opt. A missing field keeps its default,
 // so a file written by an older build is read by a newer one; a field that is
 // present but out of range drops the whole set back to the defaults, because
@@ -478,7 +490,11 @@ static bool load_preferences(int desk_w, int desk_h, app::Options *opt)
 		items += ss_()+(items.empty()?"":",")+"render_scale=auto";
 	if(jvs.is_boolean())
 		items += ss_()+(items.empty()?"":",")+"vsync="+(jvs.as_boolean()?"1":"0");
-	if(jmf.is_integer())
+	// (every save writes it, so a page's 200 is the old default, not a choice.
+	// simplified: one chosen there is 60 at the next start; 0, no limit, or
+	// 144 stands)
+	if(jmf.is_integer() && !(touch_page() &&
+			jmf.as_integer() == app::Options().graphics.max_fps))
 		items += ss_()+(items.empty()?"":",")+"max_fps="+itos(jmf.as_integer());
 	if(jwf.is_integer())
 		items += ss_()+(items.empty()?"":",")+"web_idle_fps="+itos(jwf.as_integer());
@@ -814,6 +830,8 @@ static void resolve_preferences(app::Options *opt)
 	// -w says what the size is, so nothing else has to; -c reads no file at
 	// all, and then the size can only come from the default
 	bool size_ok = opt->graphics.size_forced;
+	if(touch_page())
+		opt->graphics.max_fps = 60;
 	if(!opt->preferences_disabled && load_preferences(desk_w, desk_h, opt)){
 		size_ok = true;
 		if(!g_client_config.get<bool>("log_level_given"))

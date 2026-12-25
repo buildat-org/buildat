@@ -1205,6 +1205,19 @@
 		return 1;
 	}
 
+	// [WEB_FRAME_CAP] max_fps(n): the app's frame limit, 0 none
+	static int l_max_fps(lua_State *L)
+	{
+		lua_getfield(L, LUA_REGISTRYINDEX, "__buildat_app");
+		CApp *self = (CApp*)lua_touserdata(L, -1);
+		lua_pop(L, 1);
+		const double n = luaL_checknumber(L, 1);
+		// (below 10 the time step would fall behind: Urho3D's MinFps)
+		self->m_app_max_fps = n >= 1 ? (int)std::max(10.0, std::min(1000.0, n)) : 0;
+		self->apply_max_fps();
+		return 0;
+	}
+
 	static int l_display_density(lua_State *L)
 	{
 		double d = 1;

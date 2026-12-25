@@ -12,7 +12,8 @@
 # steps; skipped without web/ or Chrome): the answer in after sync, 30
 # frames about as many of the page's animation frames, idle failing and
 # passing the same; and the UI fit held at its floor by a box (`event
-# fit_box`) one pixel taller than the floor's root.
+# fit_box`) one pixel taller than the floor's root. [WEB_FRAME_CAP] With
+# max_fps 20: 20 frames a second in the page, but every turn with input.
 #   util/drive_waits_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -126,4 +127,31 @@ J
 WEB_DRIVE_URL="http://127.0.0.1:$SERVER_PORT/" "$here/util/web_drive.sh" chrome \
 	drive_waits_check "$t/steps4.json" "$t/web4" > "$t/web4.log" 2>&1 ||
 	fail "web: the fit by a box following the root did not go back to x1 ($t/web4.log)"
+# [WEB_FRAME_CAP] The frame limit, and input over it: the marks' frame
+# numbers 3 s apart, then over 60 of the page's turns with a mouse move each
+cat > "$t/steps5.json" <<'J'
+[
+	["nav", "${URL}?pref=max_fps=20"],
+	["waitlog", "dwc: started", 120],
+	["idle", 30000],
+	["event", "mark"],
+	["waitlog", "dwc: mark", 10],
+	["wait", 3000],
+	["event", "mark"],
+	["waitlog", "dwc: mark", 10],
+	["eval", "window.dwcN = 60, (function f(){ Module.canvas.dispatchEvent(new MouseEvent('mousemove', {bubbles: true, clientX: 300 + dwcN, clientY: 300})); if(--dwcN > 0) requestAnimationFrame(f); })(), 1"],
+	["until", "window.dwcN <= 0", 10],
+	["event", "mark"],
+	["waitlog", "dwc: mark", 10]
+]
+J
+WEB_DRIVE_URL="http://127.0.0.1:$SERVER_PORT/" "$here/util/web_drive.sh" chrome \
+	drive_waits_check "$t/steps5.json" "$t/web5" > "$t/web5.log" 2>&1 ||
+	fail "web: the max_fps drive ($t/web5.log)"
+marks=($(grep -ao "dwc: mark: frame [0-9]*" "$t/web5/page.log" | grep -o "[0-9]*$"))
+cap=$((${marks[1]:-0} - ${marks[0]:-0})) moves=$((${marks[2]:-0} - ${marks[1]:-0}))
+[ ${#marks[@]} = 3 ] && [ $cap -ge 45 ] && [ $cap -le 70 ] ||
+	fail "web: $cap frames in 3 s at max_fps 20 ($t/web5/page.log)"
+[ $moves -ge 50 ] || fail "web: $moves frames over 60 mouse moves at max_fps 20 ($t/web5/page.log)"
+echo "web: max_fps 20: $cap frames in 3 s, $moves over 60 of the page's turns with a mouse move each"
 echo "PASS: sync, frames and idle, native and web; the UI fit kept at its floor ($(grep -ao "eval: [0-9]*" "$t/web.log" | tail -1 | sed 's/eval:/page frames for 30:/'))"
