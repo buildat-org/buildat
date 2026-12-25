@@ -77,4 +77,12 @@ RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path \
 	--profile minimal --default-toolchain "$RUST_TOOLCHAIN" \
 	--target wasm32-unknown-unknown
 ENV PATH=/root/.cargo/bin:$PATH
+# [WEB_IN_WINDOWS] The web client's toolchain, as util/docker/linux has it.
+# No ENV EMSDK (util/package.sh names it for the web client's build alone):
+# the smoke's servers would look there for a clang of Windows'
+ARG EMSDK_VERSION=3.1.60
+RUN git clone --depth 1 --branch "$EMSDK_VERSION" https://github.com/emscripten-core/emsdk.git /opt/emsdk \
+	&& /opt/emsdk/emsdk install "$EMSDK_VERSION" \
+	&& /opt/emsdk/emsdk activate "$EMSDK_VERSION" \
+	&& rm -rf /opt/emsdk/downloads
 WORKDIR /work

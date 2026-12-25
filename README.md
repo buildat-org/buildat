@@ -347,9 +347,9 @@ The Windows build is a cross build from Linux, made in a container
     $ util/package_in_docker.sh windows
 
 It writes `Build/package/out/buildat-<version>-<hash>-win64.zip`, which
-carries the compiler the server needs at run time. Unpack it and run
-`bin\buildat.exe`. A native build on Windows (MSYS2, Mingw-w64) is not
-tested.
+carries the compiler the server needs at run time and the web client the
+server gives a browser. Unpack it and run `bin\buildat.exe`. A native
+build on Windows (MSYS2, Mingw-w64) is not tested.
 
 It also writes `buildat-<version>-<hash>-win64-setup.exe` (NSIS,
 `util/installer.nsi`): the same build, installed for the current user
