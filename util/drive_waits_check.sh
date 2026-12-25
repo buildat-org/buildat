@@ -12,7 +12,9 @@
 # steps; skipped without web/ or Chrome): the answer in after sync, 30
 # frames about as many of the page's animation frames, idle failing and
 # passing the same; and the UI fit held at its floor by a box (`event
-# fit_box`) one pixel taller than the floor's root.
+# fit_box`) one pixel taller than the floor's root. [WEB_FRAME_CAP] With
+# max_fps 20: 20 frames a second in the page, a pointer's moves too, but
+# every turn with a press; frames asked for ahead step the time that went.
 #   util/drive_waits_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -126,4 +128,41 @@ J
 WEB_DRIVE_URL="http://127.0.0.1:$SERVER_PORT/" "$here/util/web_drive.sh" chrome \
 	drive_waits_check "$t/steps4.json" "$t/web4" > "$t/web4.log" 2>&1 ||
 	fail "web: the fit by a box following the root did not go back to x1 ($t/web4.log)"
+# [WEB_FRAME_CAP] The frame limit: the frames and the page's clock at marks
+# over 3 s at rest, over 3 s of a mouse move each turn, over 60 turns with a
+# button's press or lift each; then frames asked for ahead
+cat > "$t/steps5.json" <<'J'
+[
+	["nav", "${URL}?pref=max_fps=20"],
+	["waitlog", "dwc: started", 120],
+	["idle", 30000],
+	["eval", "window.dwcSend = (kind, ms, n) => { const t0 = performance.now(); let i = 0; window.dwcOn = 1; (function f(){ const k = kind || (i % 2 ? 'mouseup' : 'mousedown'); Module.canvas.dispatchEvent(new MouseEvent(k, {bubbles: true, clientX: 200 + i % 60, clientY: 200})); i++; if(performance.now() - t0 < ms || i < n) requestAnimationFrame(f); else window.dwcOn = 0; })(); }, 1"],
+	["event", "mark"], ["waitlog", "dwc: mark", 10], ["eval", "'at ' + performance.now()"],
+	["wait", 3000],
+	["event", "mark"], ["waitlog", "dwc: mark", 10], ["eval", "'at ' + performance.now()"],
+	["eval", "dwcSend('mousemove', 3000, 0), 1"], ["until", "!window.dwcOn", 20],
+	["event", "mark"], ["waitlog", "dwc: mark", 10], ["eval", "'at ' + performance.now()"],
+	["eval", "dwcSend(null, 0, 60), 1"], ["until", "!window.dwcOn", 20],
+	["event", "mark"], ["waitlog", "dwc: mark", 10],
+	["event", "timed"], ["waitlog", "dwc: timed", 20]
+]
+J
+WEB_DRIVE_URL="http://127.0.0.1:$SERVER_PORT/" "$here/util/web_drive.sh" chrome \
+	drive_waits_check "$t/steps5.json" "$t/web5" > "$t/web5.log" 2>&1 ||
+	fail "web: the max_fps drive ($t/web5.log)"
+python3 -I - "$t/web5/page.log" "$t/web5.log" <<'PY' || fail "web: max_fps 20 ($t/web5.log, $t/web5/page.log)"
+import re, sys
+page, log = (open(p, errors="replace").read() for p in sys.argv[1:])
+n = [int(x) for x in re.findall(r"dwc: mark: frame (\d+)", page)]
+at = [float(x) / 1000 for x in re.findall(r'eval: "at ([\d.]+)"', log)]
+assert len(n) == 4 and len(at) == 3, (n, at)
+rest, moves = ((n[i + 1] - n[i]) / (at[i + 1] - at[i]) for i in (0, 1))
+print("web: max_fps 20: %.1f a second at rest, %.1f with a move each turn, %d over 60 turns with "
+      "a press or a lift" % (rest, moves, n[3] - n[2]))
+# (each mark's event is a frame of its own)
+assert 14 <= rest <= 23 and 14 <= moves <= 23 and n[3] - n[2] >= 55
+f, went = re.search(r"dwc: timed: (\d+) frames, ([\d.]+) of the time", page).groups()
+print("web: %s frames asked for 30 ms ahead in 3 s: %s of the time stepped" % (f, went))
+assert 0.85 <= float(went) <= 1.15
+PY
 echo "PASS: sync, frames and idle, native and web; the UI fit kept at its floor ($(grep -ao "eval: [0-9]*" "$t/web.log" | tail -1 | sed 's/eval:/page frames for 30:/'))"

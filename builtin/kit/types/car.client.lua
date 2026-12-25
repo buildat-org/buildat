@@ -4,7 +4,7 @@ local magic = require("buildat/extension/urho3d")
 return {
 	on_update = function(e)
 		if not e.look or e.wheels_on == e.look then
-			return
+			return false -- (nothing moves here: no frame for it)
 		end
 		e.wheels_on = e.look
 		local mat = magic.Material:new()

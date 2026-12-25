@@ -30,6 +30,7 @@ return {
 				text.visible = false
 			end
 		end
+		return false -- (nothing moves by itself: no frame for it)
 	end,
 	on_remove = function(e)
 		shown[e.id] = nil

@@ -2327,6 +2327,9 @@ local function long_press_tick()
 			only.id = fid
 		end
 	end
+	if n > 0 then
+		M.wake() -- ([KIT_STILL_FRAMES] a finger still sends nothing)
+	end
 	if n == 1 and not only.ui and not only.item and not only.moved and
 			not only.held and not only.stroke and
 			buildat.get_time_us() - only.t0 > LONG_PRESS_US then
@@ -3152,6 +3155,8 @@ local function draw()
 	if E.tried and now >= E.tried.till then
 		E.tried = nil
 		inspector_window()
+	elseif E.tried then
+		M.wake((E.tried.till - now) / 1e6)
 	end
 	local YELLOW = magic.Color(1, 0.9, 0.2)
 	-- [KIT_PREFAB_VOXELS] the Box tool's box (its first corner alone
@@ -4061,6 +4066,22 @@ function M.editor(options)
 		local dt = data:GetFloat("TimeStep")
 		MEM.tick(dt)
 		wheel_frame()
+		-- ([KIT_STILL_FRAMES] what waits here with no event of its own: a
+		-- signal's lit line, a picked file, a brush held still)
+		local now = buildat.get_time_us()
+		for key, till in pairs(E.flows) do
+			if till <= now then
+				E.flows[key] = nil
+			else
+				M.wake((till - now) / 1e6)
+			end
+		end
+		if S.uploading or S.scene_pick then
+			M.wake(0.2)
+		end
+		if T.down then
+			M.wake(0.05)
+		end
 		-- [KIT_EDIT_VIEW] kit/controls' edit_view at this client's first edit
 		-- mode, once the controls are here: over a remembered view
 		-- (MEM.restore leaves it), the builder's own picks after it

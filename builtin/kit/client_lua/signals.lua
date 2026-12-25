@@ -1234,6 +1234,8 @@ local function live_tick()
 		if l.till and now >= l.till then
 			l.till = nil
 			flash(key, false)
+		elseif l.till then
+			M.wake((l.till - now) / 1e6)
 		end
 	end
 end
@@ -1383,6 +1385,8 @@ function SG.hover_tick()
 			return SG.name_menu(c.id, x, y)
 		end
 		tip_show(c)
+	elseif SG.tip_on ~= c.name then
+		M.wake((need - (now - SG.tip_since)) / 1e6)
 	end
 end
 

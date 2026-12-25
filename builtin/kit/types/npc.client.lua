@@ -42,5 +42,7 @@ return {
 			box:Remove()
 			box = nil
 		end
+		-- (the next frame it wants: when its dialog goes)
+		return box and (till - buildat.get_time_us()) / 1e6 or false
 	end,
 }

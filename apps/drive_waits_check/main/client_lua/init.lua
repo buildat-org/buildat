@@ -31,6 +31,29 @@ end)
 magic.SubscribeToEvent("command_seq:mark", function(event_type, event_data)
 	log:info("dwc: mark: frame " .. frames)
 end)
+-- `event timed`: 3 s of frames asked for 30 ms ahead each while idling, the
+-- time they stepped against the time that went ([WEB_FRAME_CAP])
+magic.SubscribeToEvent("command_seq:timed", function(event_type, event_data)
+	local t0, n, dt = buildat.get_time_us(), 0, 0
+	buildat.idle(true)
+	magic.SubscribeToEvent("Update", function(_, data)
+		if not t0 then
+			return
+		end
+		local went = buildat.get_time_us() - t0
+		n = n + 1
+		dt = dt + (n > 1 and data:GetFloat("TimeStep") or 0)
+		if went > 3e6 then
+			buildat.idle(false)
+			log:info(string.format("dwc: timed: %d frames, %.2f of the time stepped", n,
+					dt / went * 1e6))
+			t0 = nil
+		else
+			buildat.redraw(buildat.get_time_us() + 30000)
+		end
+	end)
+	buildat.redraw()
+end)
 -- `event fit_box`: a box one pixel taller than the root is at the UI fit's
 -- floor (half the scale), which the fit has to keep at the floor and not
 -- read as the root's own (src/client/app.cpp's update_ui_fit())

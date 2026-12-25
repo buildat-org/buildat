@@ -8331,11 +8331,16 @@ function MEM.tick(dt, now)
 	MEM.at = (MEM.at or 0) + dt
 	local old = MEM.last or {}
 	local mode = (E.editing or MEM.edit) and "edit" or "play"
+	-- ([KIT_STILL_FRAMES] the last change's too, with no frame after it)
+	local woken = MEM.key and buildat.woken and buildat.woken()
+	if MEM.woken ~= woken and MEM.at < MEM.every then
+		M.wake(MEM.every - MEM.at)
+	end
 	if not MEM.key or not now and MEM.at < MEM.every and
 			mode == (old.mode or mode) then
 		return
 	end
-	MEM.at = 0
+	MEM.at, MEM.woken = 0, woken
 	local t = {mode = mode}
 	-- Until edit mode put them back, the remembered; out of it, the last
 	local live = E.editing and not MEM.view
@@ -8375,7 +8380,7 @@ do
 	local ok, err, install = buildat.run_script_file("kit/caps.lua")
 	assert(ok and type(install) == "function", "kit: caps.lua: " ..
 			tostring(err))
-	caps = install({O = O, S = S, P = P, color = color, log = log})
+	caps = install({M = M, O = O, S = S, P = P, color = color, log = log})
 end
 
 -- [KIT_SIGNALS_VIEW] The Signals view's table and viewport (signals.lua)

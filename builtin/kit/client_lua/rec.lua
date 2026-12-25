@@ -10,7 +10,8 @@
 -- every 5 s, its frames timed by the wall clock. [KIT_PLAYTEST_REC_2] The
 -- client's with its GPU, OS, browser and settings (buildat.resources()),
 -- the perf's with idle_s (the idle rate's frames, left out), draws, tris,
--- kit_ms (means a frame) and render (the 3D's size).
+-- kit_ms (means a frame) and render (the 3D's size), battery (percent) and
+-- charging.
 -- A mark: the key "mark" (F8) or the pause menu's "Mark this moment" draws
 -- the window's view at once into a picture 480 wide (the frame as it was
 -- seen, without the UI: Kit never reads the window, texture_png's rule),
@@ -55,9 +56,10 @@ end
 
 -- The frames: each one's wall time, the worst one's place.
 -- [KIT_PLAYTEST_REC_2] A frame at the idle rate (buildat.idle_rate(): the
--- page left alone, the window unfocused), or the first after one, counts as
--- idle time and not in the figures; the others' draw calls, triangles and
--- Kit's play pass (module.lua's, M.play_us) summed for their means
+-- page left alone, the window unfocused), or the first after one, or after a
+-- still stretch ([KIT_STILL_FRAMES]), counts as idle time and not in the
+-- figures; the others' draw calls, triangles and Kit's play pass
+-- (module.lua's, M.play_us) summed for their means
 R.idle, R.draws, R.tris, R.kit = 0, 0, 0, 0
 magic.SubscribeToEvent("Update", function()
 	if not R.on then
@@ -68,7 +70,7 @@ magic.SubscribeToEvent("Update", function()
 	local kit_us = M.play_us and M.play_us() or 0
 	if R.last then
 		local dt = (now - R.last) / 1e6
-		if idle or R.was_idle then
+		if idle or R.was_idle or M.was_still() then
 			R.idle = R.idle + dt
 		else
 			R.frames[#R.frames + 1] = dt
@@ -93,6 +95,10 @@ magic.SubscribeToEvent("Update", function()
 	local row = {kind = "perf", idle_s = R.idle > 0 and R.idle or nil,
 		render = {math.floor(magic.graphics.width * s + 0.5),
 			math.floor(magic.graphics.height * s + 0.5)}}
+	-- [KIT_REC_BATTERY] (where the browser tells it)
+	if buildat.battery then
+		row.battery, row.charging = buildat.battery()
+	end
 	local n = #f
 	if n >= 2 then
 		table.sort(f)
@@ -172,6 +178,7 @@ magic.SubscribeToEvent("Update", function()
 	if not j then
 		return
 	end
+	M.wake()
 	j.frames = j.frames + 1
 	if j.frames < 2 then
 		return

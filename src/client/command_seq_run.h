@@ -753,7 +753,9 @@
 				continue;
 			}
 			if(c.type == Type::MaxFps){
-				GetSubsystem<magic::Engine>()->SetMaxFps((int)c.n);
+				// (under an app's own limit, which comes and goes)
+				m_options.graphics.max_fps = (int)c.n;
+				apply_max_fps();
 				log_i(MODULE, "command: max_fps %i", (int)c.n);
 				m_command_index++;
 				continue;
@@ -774,6 +776,7 @@
 					m_wait_log_since = c.type == Type::WaitLogAny ? 0 :
 							log_line_count();
 					m_wait_log_until_us = now + c.n * 1000;
+					m_wait_log_frame = m_frame_count;
 					log_watch(c.s.c_str());
 					m_wait_game_from = m_wait_game_seen = -1;
 					m_wait_game_moved_us = now;
@@ -823,8 +826,9 @@
 					}
 					return;
 				} else if(c.type == Type::WaitLogAbsent){
-					log_i(MODULE, "wait_log_absent: \"%s\" not seen in %s ms",
-							cs(c.s), cs(itos(c.n)));
+					log_i(MODULE, "wait_log_absent: \"%s\" not seen in %s ms, "
+							"%s frames drawn", cs(c.s), cs(itos(c.n)),
+							cs(itos(m_frame_count - m_wait_log_frame)));
 				} else if(!m_command_seq_stdin){
 					// **A missed wait fails the run** ([CHECKS_EVENT_WAITS]):
 					// going on had every later wait sit out its timeout

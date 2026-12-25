@@ -1108,6 +1108,11 @@ struct CState: public State
 			// Use handler
 			auto &handler = it->second;
 			handler(packet_name, data);
+			// ([KIT_STILL_FRAMES] what changes the scene or a resource with
+			// no script's handler)
+			if(packet_name.compare(0, 10, "replicate:") == 0 ||
+					packet_name == "core:file_contents")
+				m_app->wake();
 		}
 	}
 };

@@ -32,6 +32,11 @@ Anything it reaches past that (Node's `scene` property, GetParent and
 the like: other entities' nodes, Kit's own nodes, their names and
 layout) is not part of Kit API 1 and may change in any release.
 
+[KIT_STILL_FRAMES] A client part's on_update, and a movement's draw, may
+return when its next frame is wanted: false (nothing moves), a number
+(seconds) or nil or true (at once). A part that returns nothing has every
+frame, as in the first Kit API 1.
+
 Known limits
 ------------
 What Kit API 1 does not do now (checked against the code, 2026-11-28).
@@ -796,6 +801,7 @@ type kit/controls param height | {"default": 14, "kind": "number", "max": 200, "
 type kit/controls param help | {"default": "", "kind": "string"}
 type kit/controls param look_ahead | {"default": 0, "kind": "number", "max": 20, "min": 0}
 type kit/controls param look_velocity | {"default": 0, "kind": "number", "max": 5, "min": 0}
+type kit/controls param max_fps | {"default": 0, "kind": "number", "max": 240, "min": 0}
 type kit/controls param movement | {"default": "kit/walker", "kind": "string"}
 type kit/controls param offset_x | {"default": 0, "kind": "number", "max": 10, "min": -10}
 type kit/controls param offset_y | {"default": 0, "kind": "number", "max": 10, "min": -10}

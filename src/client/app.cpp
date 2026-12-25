@@ -1027,6 +1027,7 @@ struct CApp: public App, public magic::Application
 	int64_t m_command_wait_until_us = 0;
 	// wait_log: the log's line count when the wait began, -1 for none
 	long long m_wait_log_since = -1;
+	int64_t m_wait_log_frame = 0;
 	int64_t m_wait_log_until_us = 0;
 	// The error watch ([CHECKS_EVENT_WAITS]): the problems logged so far
 	// that it has looked at, and the error texts the drive said to expect
@@ -1483,6 +1484,9 @@ struct CApp: public App, public magic::Application
 	int64_t m_last_frame_us = 0;
 	// Turns without a frame since the last one
 	bool m_skipped = false;
+	// The last thing from outside but input ([KIT_STILL_FRAMES]): a packet
+	// with a handler, a replicated change (buildat.woken())
+	int64_t m_woken_us = 0;
 	int64_t m_idle_floor_us = 5000000;
 
 	void redraw(int64_t t)
@@ -1491,6 +1495,12 @@ struct CApp: public App, public magic::Application
 			m_due_us = t;
 			m_due_timed = t > get_timeofday_us();
 		}
+	}
+
+	void wake()
+	{
+		m_woken_us = get_timeofday_us();
+		redraw(0);
 	}
 
 	void set_idle(bool on)
@@ -1544,8 +1554,7 @@ struct CApp: public App, public magic::Application
 		// gamepad's stick jitters, a sensor streams, the clipboard and the
 		// audio devices change); a stick pushed past a quarter is input.
 		// simplified: a stick held still sends nothing, like a held key it
-		// is the app's to redraw() for; on the web a gamepad is read by
-		// polling in a frame's input update, so it wakes nothing
+		// is the app's to redraw() for
 		switch(e->type){
 		case SDL_JOYAXISMOTION:
 			if(std::abs(e->jaxis.value) < 8192)
@@ -1563,21 +1572,90 @@ struct CApp: public App, public magic::Application
 			return 0;
 		}
 		static_cast<CApp*>(a)->m_sdl_ticks = e->common.timestamp;
-		static_cast<CApp*>(a)->m_sdl_type = e->type;
+		// (a press before a move in one turn stays the turn's: over_cap())
+		if(!is_motion(e->type) || !static_cast<CApp*>(a)->m_sdl_type)
+			static_cast<CApp*>(a)->m_sdl_type = e->type;
 		return 0;
+	}
+	static bool is_motion(uint32_t type)
+	{
+		return type == SDL_MOUSEMOTION || type == SDL_FINGERMOTION ||
+				type == SDL_JOYAXISMOTION || type == SDL_CONTROLLERAXISMOTION;
 	}
 	// Why the last frame came, for the log line after a still stretch, and
 	// how long ago the input that woke it was made (SDL's event's own time)
 	const char *m_why = "";
 	int m_input_age_ms = -1;
 	uint32_t m_input_type = 0;
+	// A frame wanted now that waits for its turn, on the web: the loop is not
+	// still, and the time step is the time since the last frame
+	bool m_held = false;
+	int64_t m_turn_len_us = 0;
+	// [WEB_FRAME_CAP] When the next frame is due by the frame limit
+	int64_t m_cap_us = 0;
+	// The app's frame limit (buildat.max_fps()), 0 none; the player's lower
+	// one stands
+	int m_app_max_fps = 0;
+	void apply_max_fps()
+	{
+		const int own = m_options.graphics.max_fps;
+		if(magic::Engine *e = GetSubsystem<magic::Engine>())
+			e->SetMaxFps(m_app_max_fps > 0 && (own <= 0 || own > m_app_max_fps) ?
+					m_app_max_fps : own);
+	}
+
+#ifdef __EMSCRIPTEN__
+	// [WEB_FRAME_CAP] Urho3D's limit sleeps, which a page can't: here a frame
+	// over the limit is left for a later turn, the turn nearest its time as at
+	// web_idle_fps (the times go on by the period, so 60 of a 90 Hz screen's
+	// turns are 60). A turn with input draws, limit or not, but for a pointer's
+	// or a stick's moves, which come nearly each turn of a drag. Away, an app
+	// asking for each next frame while idling gets web_idle_fps of them
+	bool over_cap(int64_t now)
+	{
+		int cap = GetSubsystem<magic::Engine>()->GetMaxFps();
+		if(m_web_idle && m_idle_on){
+			const int r = m_options.graphics.web_idle_fps;
+			cap = std::min(cap > 0 ? cap : 1000, r > 0 ? r : 5);
+		}
+		// (the default, 200, was no limit before there was one here: every turn
+		// of a faster screen)
+		if(cap <= 0 || cap == app::Options().graphics.max_fps)
+			return false;
+		const int64_t period = 1000000 / cap;
+		// (the clock set back)
+		if(m_cap_us > now + m_turn_len_us / 2 + 2 * period)
+			m_cap_us = now;
+		// (a screen a little over the limit, 60.3 Hz at 60, draws each turn)
+		if((m_input_us != now || is_motion(m_input_type)) &&
+				now + m_turn_len_us / 2 < m_cap_us &&
+				m_turn_len_us * 10 < period * 9){
+			// Wanted still at the next turn; one whose time has come is, and
+			// keeps its time step
+			if(m_due_us > now)
+				redraw(0);
+			m_held = true;
+			return true;
+		}
+		m_cap_us = std::min(std::max(m_cap_us, now - period),
+				now + m_turn_len_us / 2) + period;
+		return false;
+	}
+#endif
+
 	bool frame_wanted(int64_t now)
 	{
+#ifdef __EMSCRIPTEN__
+		// A gamepad there is read by asking, which Urho3D's input update
+		// leaves out on the web
+		if(SDL_NumJoysticks() > 0)
+			SDL_JoystickUpdate();
+#endif
 		m_input_type = m_sdl_type.exchange(0);
 		bool input = m_input_type != 0;
 		m_input_age_ms = input ? (int)(SDL_GetTicks() - m_sdl_ticks) : -1;
 #ifdef __EMSCRIPTEN__
-		const int64_t turn_us = now - m_turn_us;
+		m_turn_len_us = now - m_turn_us;
 		m_turn_us = now;
 		// The page's own: its text field's typing, the Back button, a
 		// drive's frames and finds (util/web_drive.js); and whether the
@@ -1586,7 +1664,8 @@ struct CApp: public App, public magic::Application
 			var m = Module;
 			var at = m['buildatInputAt'] || 0;
 			var r = (at !== m['buildatInputSeen'] || m['buildatBack'] ||
-					m['buildatRedraw'] || m['buildatFind'] || m['buildatDriveAsk']) ? 1 : 0;
+					m['buildatRedraw'] || m['buildatFind'] || m['buildatDriveAsk'] ||
+					(m['buildatEvents'] && m['buildatEvents'].length)) ? 1 : 0;
 			m['buildatInputSeen'] = at;
 			m['buildatRedraw'] = 0;
 			if(!(document.visibilityState === 'visible' && document.hasFocus()) ||
@@ -1614,7 +1693,7 @@ struct CApp: public App, public magic::Application
 			// a little early, about 40 a second (drive_waits_check.sh)
 			const int rate = m_options.graphics.web_idle_fps;
 			return !m_web_idle || now >= m_due_us || now - m_last_frame_us +
-					turn_us / 2 >= 1000000 / (rate > 0 ? rate : 5);
+					m_turn_len_us / 2 >= 1000000 / (rate > 0 ? rate : 5);
 #else
 			return true;
 #endif
@@ -1650,12 +1729,17 @@ struct CApp: public App, public magic::Application
 	void loop_step()
 	{
 		const int64_t now = get_timeofday_us();
-		if(!frame_wanted(now)){
+		m_held = false;
+		bool wanted = frame_wanted(now);
+#ifdef __EMSCRIPTEN__
+		wanted = wanted && !over_cap(now);
+#endif
+		if(!wanted){
 			// (a check waits for it: idle_frames_check.sh)
-			if(!m_skipped && m_idle_on)
+			if(!m_skipped && m_idle_on && !m_held)
 				log_v(MODULE, "idle frames: still after frame %lld, the next due in %lld ms",
 						(long long)m_frame_count, (long long)(m_due_us - now) / 1000);
-			m_skipped = true;
+			m_skipped = m_skipped || !m_held;
 			tick();
 #ifndef __EMSCRIPTEN__
 			// simplified: the network is looked at every 16 ms, as a frame
@@ -2469,7 +2553,7 @@ struct CApp: public App, public magic::Application
 		}
 #endif
 
-		GetSubsystem<magic::Engine>()->SetMaxFps(m_options.graphics.max_fps);
+		apply_max_fps();
 		apply_sound_preferences();
 #ifndef __EMSCRIPTEN__
 		start_cache_sweep(g_client_config.get<ss_>("cache_path"),
@@ -2669,6 +2753,10 @@ struct CApp: public App, public magic::Application
 		DEF_BUILDAT_FUNC(idle_rate)
 		DEF_BUILDAT_FUNC(idle)
 		DEF_BUILDAT_FUNC(redraw)
+		DEF_BUILDAT_FUNC(wake)
+		DEF_BUILDAT_FUNC(woken)
+		DEF_BUILDAT_FUNC(max_fps)
+		DEF_BUILDAT_FUNC(battery)
 		DEF_BUILDAT_FUNC(logical_size)
 		DEF_BUILDAT_FUNC(picture_ui)
 		DEF_BUILDAT_FUNC(get_preferred_render_scale)
@@ -3435,10 +3523,8 @@ struct CApp: public App, public magic::Application
 			log_i(MODULE, "log level %d, from the preferences", m_options.log_level);
 		}
 		g_server_log_level_pref = m_options.server_log_level;
-		if(g.max_fps != b.max_fps){
-			if(magic::Engine *e = GetSubsystem<magic::Engine>())
-				e->SetMaxFps(g.max_fps);
-		}
+		if(g.max_fps != b.max_fps)
+			apply_max_fps();
 		if(g.vsync != b.vsync || g.multisampling != b.multisampling){
 			if(magic::Graphics *gr = GetSubsystem<magic::Graphics>())
 				m_options.graphics.apply(gr);

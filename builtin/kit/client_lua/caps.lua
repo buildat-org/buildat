@@ -477,7 +477,9 @@ function M.update(on, aspect)
 	local us = buildat.get_time_us() - t0
 	C.us, C.most = (C.us or 0) + us, math.max(C.most or 0, us)
 	C.frames = (C.frames or 0) + 1
-	if #C.queue == 0 then
+	if #C.queue > 0 then
+		K.M.wake()
+	else
 		log:info(string.format("kit editor: caps at layer %d (cut %g): %d"..
 				" tiles, %d rectangles, %.1f ms over %d frames (%.1f ms the"..
 				" most a frame), the plan %.0f across", C.layer, S.cut,

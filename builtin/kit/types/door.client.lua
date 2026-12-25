@@ -12,14 +12,14 @@ return {
 	end,
 	on_update = function(e, dt)
 		if not e.hinge then
-			return
+			return false
 		end
 		local want = e:shown("open") == true and (e.swing or -90) or 0
 		if not e.angle then
 			e.angle = want
 		end
 		if e.angle == want then
-			return
+			return false -- (still: no frame for it)
 		end
 		local step = SPEED * dt
 		if math.abs(want - e.angle) <= step then

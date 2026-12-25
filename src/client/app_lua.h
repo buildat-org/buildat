@@ -1127,7 +1127,7 @@
 		lua_setfield(L, -2, "msaa");
 		lua_pushboolean(L, o.graphics.vsync);
 		lua_setfield(L, -2, "vsync");
-		lua_pushinteger(L, o.graphics.max_fps);
+		lua_pushinteger(L, self->GetSubsystem<magic::Engine>()->GetMaxFps());
 		lua_setfield(L, -2, "max_fps");
 		lua_pushnumber(L, memory_mb);
 		lua_setfield(L, -2, "memory_mb");
@@ -1140,6 +1140,32 @@
 		lua_pushstring(L, platform.c_str());
 		lua_setfield(L, -2, "platform");
 		return 1;
+	}
+
+	// [KIT_REC_BATTERY] battery() -> percent, charging; nothing where it is not
+	// told: natively, in a browser without getBattery (all but Chrome's kin),
+	// and at the first call, which asks
+	static int l_battery(lua_State *L)
+	{
+#ifdef __EMSCRIPTEN__
+		const int v = EM_ASM_INT({
+			var m = Module;
+			if(!m['buildatBattery'] && navigator.getBattery){
+				m['buildatBattery'] = ({});
+				navigator.getBattery().then(function(b){ m['buildatBattery'] = b; },
+						function(){});
+			}
+			var b = m['buildatBattery'];
+			return b && b.level >= 0 ? Math.round(b.level * 100) * 2 +
+					(b.charging ? 1 : 0) : -1;
+		});
+		if(v >= 0){
+			lua_pushinteger(L, v / 2);
+			lua_pushboolean(L, v % 2);
+			return 2;
+		}
+#endif
+		return 0;
 	}
 
 	// [KIT_PLAYTEST_REC_2] idle_rate() -> bool: the frames held at the rate
@@ -1183,6 +1209,39 @@
 		// (a NaN is never earlier: no frame for it)
 		self->redraw(lua_isnoneornil(L, 1) ? 0 :
 				(int64_t)std::max(-1.0, std::min(9e18, luaL_checknumber(L, 1))));
+		return 0;
+	}
+
+	// [KIT_STILL_FRAMES] wake(): redraw() for something from outside (a
+	// packet, packet.lua); woken() -> when the last such thing or input was
+	static int l_wake(lua_State *L)
+	{
+		lua_getfield(L, LUA_REGISTRYINDEX, "__buildat_app");
+		CApp *self = (CApp*)lua_touserdata(L, -1);
+		lua_pop(L, 1);
+		self->wake();
+		return 0;
+	}
+	static int l_woken(lua_State *L)
+	{
+		lua_getfield(L, LUA_REGISTRYINDEX, "__buildat_app");
+		CApp *self = (CApp*)lua_touserdata(L, -1);
+		lua_pop(L, 1);
+		lua_pushnumber(L, std::max(self->m_woken_us, self->m_input_us));
+		return 1;
+	}
+
+	// [WEB_FRAME_CAP] max_fps(n): the app's frame limit, 0 none
+	static int l_max_fps(lua_State *L)
+	{
+		lua_getfield(L, LUA_REGISTRYINDEX, "__buildat_app");
+		CApp *self = (CApp*)lua_touserdata(L, -1);
+		lua_pop(L, 1);
+		const double n = luaL_checknumber(L, 1);
+		// (at 10, Urho3D's MinFps, the time step falls behind, and blip mixes
+		// 0.1 s ahead)
+		self->m_app_max_fps = n >= 1 ? (int)std::max(15.0, std::min(1000.0, n)) : 0;
+		self->apply_max_fps();
 		return 0;
 	}
 

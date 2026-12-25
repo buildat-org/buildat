@@ -144,6 +144,10 @@ magic.SubscribeToEvent("Update", function()
 	if not M.state.on or M.state.muted then
 		return
 	end
+	-- (the microphone's 20 ms frames go on where the game idles)
+	if buildat.redraw then
+		buildat.redraw(now + 20000)
+	end
 	local frames, talking = voice.poll()
 	for _, f in ipairs(frames or {}) do
 		buildat.send_packet("voice:up", f)

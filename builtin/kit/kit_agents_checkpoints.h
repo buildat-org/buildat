@@ -1984,6 +1984,16 @@
 				"budget on it is disabled for everyone). The shapes' material "
 				"is shared. A board game needs no cell entities and no raw "
 				"packets. "
+				// [KIT_STILL_FRAMES]
+				"on_update(e, dt) returns when it wants its next frame: false, "
+				"nothing it draws moves; a number, in so many seconds (a blink, "
+				"a count's tenth); nothing, each frame. Where no body walks "
+				"(kit/controls' body = false, a full screen, Ended) a client "
+				"draws only when something changes (input, a state, a handler of "
+				"the part, anything moving), so a board's part returns false "
+				"once its tween is done, or a phone draws the same picture 60 "
+				"times a second. After a still stretch dt is a frame's: count "
+				"time by buildat.get_time_us(). A movement's draw answers alike. "
 				// [KIT_PART_FRAME]
 				"A board laid out by the screen's shape sets the box "
 				"kit/controls' frame fits for it: e:frame_box({x0, y0, z0, x1, "
