@@ -64,8 +64,18 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 	// [WEB_NO_WEBGL] The client draws with WebGL 2 (CMakeLists.txt's
 	// -sMIN_WEBGL_VERSION=2); without it the engine's start failed in an
 	// alert and the page stayed at "Starting the engine". Said plainly,
-	// and nothing loaded
-	if(!document.createElement('canvas').getContext('webgl2')){
+	// and nothing loaded (a probe that throws: none; the probe's context
+	// let go)
+	var gl2 = null;
+	try {
+		gl2 = document.createElement('canvas').getContext('webgl2');
+		var lose = gl2 && gl2.getExtension('WEBGL_lose_context');
+		if(lose)
+			lose.loseContext();
+	} catch(e){
+		gl2 = null;
+	}
+	if(!gl2){
 		document.getElementById('load').style.display = 'none';
 		status.textContent = 'This browser has no WebGL 2, which Buildat ' +
 			'needs to draw.\n\nTurn on hardware acceleration (graphics ' +
@@ -559,6 +569,15 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 		return null;
 	})();
 	var client = mt ? 'buildat_mt' : 'buildat';
+	// [WEB_NO_WEBGL] An engine that could not start (a WebGL 2 context the
+	// probe had but the engine's not) says why in SDL's message box, an
+	// alert, and stops: said in the status too
+	var alert0 = window.alert;
+	window.alert = function(t){
+		if(!Module.buildatUp)
+			Module.onAbort(String(t).slice(0, 400));
+		return alert0.call(window, t);
+	};
 	window.Module = {
 		canvas: canvas,
 		arguments: args,
