@@ -328,6 +328,23 @@
 		}
 	}
 
+	// The game's own rows as the store has them (OWN_KINDS, a package's left
+	// out), by key: "type:local/<n>", "item:<author>/<n>"...
+	std::map<ss_, ss_> Module::own_rows()
+	{
+		std::map<ss_, ss_> r;
+		for(const auto &kind : OWN_KINDS)
+			for(const ss_ &k : m_store->list(ss_(kind.first)+":")){
+				ss_ src;
+				if(!m_store->get(k, src))
+					continue;
+				const json::Value row = json::load_string(src.c_str());
+				if(row.is_object() && jstr(row, "package").empty())
+					r[k] = src;
+			}
+		return r;
+	}
+
 	// The builders' rows (items.json, sounds.json, voxels.json,
 	// prefabs.json, weaves.json: {"<author>/<n>": its row}, a package's left
 	// out) and the uploads they wear, textures/<hash>.png; used: only those
@@ -336,23 +353,22 @@
 			const std::set<ss_> *used)
 	{
 		ss_ worn;
-		for(const char *kind : {"item", "sound", "voxel", "prefab", "weave"}){
-			const ss_ pre = ss_(kind)+":";
+		const std::map<ss_, ss_> own = own_rows();
+		for(const auto &kind : OWN_KINDS){
+			const ss_ pre = ss_(kind.first)+":";
 			ss_ out;
-			for(const ss_ &k : m_store->list(pre)){
-				ss_ src;
-				m_store->get(k, src);
-				const json::Value row = json::load_string(src.c_str());
-				if(!row.is_object() || !jstr(row, "package").empty() ||
-						(used && !used->count(k)))
+			for(auto it = own.lower_bound(pre); pre != "type:" &&
+					it != own.end() && it->first.compare(0, pre.size(), pre) == 0;
+					++it){
+				if(used && !used->count(it->first))
 					continue;
 				out += ss_(out.empty() ? "{\n" : ",\n")+"\t"+
-						json::Value(k.substr(pre.size())).stringify()+": "+
-						json_line(row);
-				worn += src;
+						json::Value(it->first.substr(pre.size())).stringify()+": "+
+						json_line(json::load_string(it->second.c_str()));
+				worn += it->second;
 			}
 			if(!out.empty())
-				files.push_back({ss_(kind)+"s.json", out+"\n}\n"});
+				files.push_back({ss_(kind.first)+"s.json", out+"\n}\n"});
 		}
 		std::set<ss_> hashes;
 		for(size_t at = worn.find("kit/up/"); at != ss_::npos;

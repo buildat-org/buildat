@@ -1,0 +1,426 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# tier: full
+# cost: ~1.5 min, more with a cold module cache (2026-12-25)
+# covers: builtin/kit/kit_agents_view.h builtin/kit/kit_agents.cpp builtin/kit/module_agents.h builtin/kit/client_lua/module.lua builtin/kit/client_lua/controls.lua builtin/kit/types/table.lua
+# An agent at a board game, alone: one Workbench server, kitboss's builder
+# token (made on a headless weston's Xwayland of the check's own; then gone),
+# the server's camera playing.
+#   1. [KIT_FIRST_PICTURE] A board (local/fitboard) laid out by the
+#      screen's shape, looked at 4 times a second, a red square in each
+#      corner, framed by a kit/controls straight above it with no margin:
+#      play_input's first picture after each change of the screen's size,
+#      and get_view's, has the four squares in its corners and the board to
+#      its edges, with frame_time 0 and 1, the box measured from the drawing
+#      and set by the part (e:frame_box; what it draws reaches past it);
+#      the part put again in play has its box again, another type's part on
+#      the entity put again leaves it.
+#   2. [KIT_AGENT_SECOND_PLAYER] A game for two (local/duel on a kit/table,
+#      a turn each): with one body start is refused; play_join with body: 2,
+#      its own by and name; the two move in turn (a tap on the board, the
+#      part's on_click and kit.report; play_input's try_input with body,
+#      try_input with body), a move out of turn does not count and what its
+#      part predicted for it (e:predict) is not on the other body's screen, a
+#      call without body is body 1's; each one's screen: its own per_player
+#      count and whether it is its turn (the board's colour), in the first
+#      picture after the change; body 2 to another scene while body 1 plays:
+#      body 1 leaves, the camera goes to body 2; then both there; play_leave
+#      of one, of all; walking, the other body keeps its place.
+#   Pictures: $t/fit_*.png, $t/duel_*.png, kept with KEEP_TMP=1
+#   util/kit_agent_board_check.sh
+set -u
+. "$(dirname "$0")/check_lib.sh"
+here=$(cd "$(dirname "$0")/.." && pwd)
+for c in weston xclip; do
+	command -v $c > /dev/null || skip "no $c"
+done
+python3 -I -c "import PIL" 2>/dev/null || skip "no python3 PIL"
+if check_pgrep buildat_server >/dev/null || check_pgrep buildat >/dev/null; then
+	skip "a buildat server or client is already running"
+fi
+check_tmp kit_agent_board; t=$CHECK_TMP
+cd "$here/Build"
+export BUILDAT_WORKBENCH_PROJECT=world BUILDAT_JOIN_PASSWORD=checkpass12
+export BUILDAT_STARPORT_DEFAULT=https://127.0.0.1:9 BUILDAT_AITTA_DEFAULT=https://127.0.0.1:9 \
+	BUILDAT_HEARTH_DEFAULT=https://127.0.0.1:9 SDL_VIDEO_X11_XRANDR=0
+check_build
+sock=buildat-board-$$
+weston --backend=headless --xwayland --socket=$sock --width=1100 \
+	--height=800 > "$t/weston.log" 2>&1 &
+CHECK_PIDS+=($!)
+for i in $(seq 50); do
+	d=$(grep -ao "xserver listening on display :[0-9]*" "$t/weston.log" | grep -o ":[0-9]*$")
+	[ -n "$d" ] && break
+	sleep 0.2
+done
+[ -n "$d" ] || fail "weston's Xwayland ($t/weston.log)"
+cam_egl=$(ls /usr/share/glvnd/egl_vendor.d/*_mesa.json 2>/dev/null | head -1)
+[ -n "$cam_egl" ] && export __EGL_VENDOR_LIBRARY_FILENAMES=$cam_egl
+SL=$t/srv.log CL=$t/boss.log
+start_server "$SL" "Listening at" 300 auto \
+	bin/buildat_server -m ../apps/workbench -D "$t/user" -l 3 \
+	--sim-rate "$CHECK_RATE" || fail "the server did not come up ($SL)"
+CHECK_PIDS+=($SERVER_PID)
+url=http://localhost:$SERVER_PORT/api/v1/mcp
+wait_for_log "$SL" "setup code [A-Z0-9]+" 30
+code=$(grep -aoP 'setup code \K[A-Z0-9]+' "$SL" | head -1)
+[ -n "$code" ] || fail "no setup code ($SL)"
+# kitboss: a builder token copied, then gone
+cat > "$t/boss.cmds" <<'EOF'
+wait_log_any 120000 Joined as kitboss
+wait_log_any 30000 server window: the page ntfy
+frames 3
+click Button "Don't add"
+wait_log_any 60000 player physics enabled
+frames 3
+keypress Escape
+wait_log 10000 pause: the menu shown
+frames 3
+click Button "My account*"
+frames 5
+click Button "Connect an agent..."
+wait_log 10000 accounts: agents: 0 tokens, on
+frames 3
+click Button "Make a token..."
+frames 3
+click Button "Make a token"
+wait_log 10000 accounts: agents: a token made, builder
+frames 3
+click Button "copy token"
+wait_log 10000 accounts: agents: the token copied
+EOF
+mkfifo "$t/boss.cmd"
+sleep 900 > "$t/boss.cmd" &
+CHECK_PIDS+=($!)
+DISPLAY=$d WAYLAND_DISPLAY= SDL_VIDEODRIVER=x11 BUILDAT_JOIN_NAME=kitboss \
+	BUILDAT_JOIN_CODE=$code BUILDAT_JOIN_CREATE=1 \
+	timeout 300 bin/buildat -C "$t/client_cache" -D "$t/cu" \
+	-s localhost:$SERVER_PORT -w 1024x700 -l 3 -o sound_mute=1 -c - \
+	< "$t/boss.cmd" > "$CL" 2>&1 &
+CLIENT=$!
+CHECK_PIDS+=($CLIENT)
+exec 3> "$t/boss.cmd"
+cat "$t/boss.cmds" >&3
+wait_for_log "$CL" "accounts: agents: the token copied" 120
+tok=
+for i in $(seq 25); do
+	tok=$(DISPLAY=$d xclip -selection clipboard -o 2>/dev/null)
+	[ -n "$tok" ] && break
+	sleep 0.2
+done
+[[ $tok =~ ^bat_[0-9a-f]{64}$ ]] || fail "kitboss's builder token: $tok"
+printf 'frames 3\nquit\n' >&3
+exec 3>&-
+wait $CLIENT 2>/dev/null
+echo "ok: kitboss's builder token, kitboss gone"
+
+cat > "$t/mcp.py" <<'PY'
+import base64, io, json, re, sys, time, urllib.request
+from PIL import Image
+url, tok, out = sys.argv[1:4]
+n = 0
+def rpc(method, params=None):
+    global n
+    n += 1
+    m = {"jsonrpc": "2.0", "id": n, "method": method, "params": params or {}}
+    req = urllib.request.Request(url, data=json.dumps(m).encode(), headers={
+        "Content-Type": "application/json", "Accept":
+        "application/json, text/event-stream", "Authorization": "Bearer " + tok},
+        method="POST")
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read().decode())["result"]
+def call(name, args={}, error=False):
+    """A tool's text and its pictures"""
+    t0 = time.time()
+    r = rpc("tools/call", {"name": name, "arguments": args})
+    c = r["content"]
+    assert r["isError"] == error, (name, args, c[0]["text"][:800])
+    print(" ", name, json.dumps(args)[:200], "->", c[0]["text"][:400],
+        "(%.1f s)" % (time.time() - t0))
+    return c[0]["text"], [Image.open(io.BytesIO(base64.b64decode(
+        x["data"]))).convert("RGB") for x in c[1:]]
+def refused(name, args={}):
+    return call(name, args, True)[0]
+def placed(args):
+    return int(re.search(r"placed \S+ (\d+)", call("place", args)[0]).group(1))
+def set_p(i, k, v):
+    call("set_param", {"id": i, "param": k, "value": v})
+def entity(i):
+    return json.loads(call("get_state", {"ids": [i]})[0])["entities"][0]
+def until(f, what, secs=10):
+    for i in range(secs * 5):
+        v = f()
+        if v:
+            return v
+        time.sleep(0.2)
+    raise AssertionError("not in %d s: %s" % (secs, what))
+def join(args={}):
+    """play_join until in: its body"""
+    t0 = time.time()
+    while True:
+        r = rpc("tools/call", {"name": "play_join", "arguments": args})
+        text = r["content"][0]["text"]
+        print("  play_join", json.dumps(args), "->", text[:500])
+        if not r["isError"]:
+            return json.loads(re.search(r"\): (\{.*\})\. play_input", text).group(1))
+        assert "Still starting" in text, text
+        assert time.time() - t0 < 150, "the camera not in in 150 s"
+rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+    "clientInfo": {"name": "kit_agent_board_check", "version": "1"}})
+
+# 1. The first picture's fit
+FIT = {"name": "fitboard", "source": '''return {
+	version = 1,
+	params = {own = {type = "bool", default = false}},
+	client_params = {"own"},
+}
+''', "client": '''local magic = require("buildat/extension/urho3d")
+local kit = require("buildat/module/kit")
+return {
+	on_add = function(e)
+		e.t, e.ratio = 1, nil
+	end,
+	on_update = function(e, dt)
+		e.t = e.t + dt
+		if e.t < 0.25 then return end
+		e.t = 0
+		local ratio = magic.ui.root.width / magic.ui.root.height
+		if ratio == e.ratio and e.own == e.params.own then return end
+		e.ratio, e.own = ratio, e.params.own
+		local z = math.max(4, 4 / ratio)
+		local x, s = z * ratio, {}
+		local b = e.own and 1.5 or 1 -- (its own box: less than the drawing)
+		s[1] = {pts = {{-x * b, -z * b}, {x * b, -z * b}, {x * b, z * b}, {-x * b, z * b}},
+			color = "#0000ff"}
+		for _, c in ipairs({{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}) do
+			local a, b = c[1] * x, c[2] * z
+			local d, f = a - c[1], b - c[2]
+			s[#s + 1] = {pts = {{a, b}, {d, b}, {d, f}, {a, f}}, y = 0.01, color = "#ff0000"}
+		end
+		e.n = e.n or e.node:CreateChild("board")
+		kit.shapes(e.n, s)
+		e:frame_box(e.own and {-x, 0, -z, x, 0, z} or nil)
+	end,
+}
+'''}
+call("put_type", FIT)
+PLAIN = {"name": "plain", "source": "return {version = 1, component = true}",
+    "client": "return {on_add = function(e) e:log('plain') end}"}
+call("put_type", PLAIN)
+call("stop")
+ctl = placed({"type": "kit/controls", "pos": [0, 40, 0], "params": {"camera": "top_down",
+    "angle": 90, "frame_margin": 0, "frame_hud": False, "body": False}})
+board = placed({"type": "local/fitboard", "pos": [0, 40, 0]})
+call("add_component", {"id": board, "type": "local/plain"})
+set_p(ctl, "frame", board)
+call("start")
+join()
+def fitted(im, what):
+    """The red squares in the corners, the blue board to the edges"""
+    im.save("%s/fit_%s.png" % (out, what))
+    w, h = im.size
+    def is_(c, x, y):
+        p = im.getpixel((min(w - 1, max(0, x)), min(h - 1, max(0, y))))
+        return p[c] > 150 and p[2 - c] < 90 and p[1] < 90
+    m = 4 # px in from the edge
+    r = [is_(0, x, y) for x in (m, w - 1 - m) for y in (m, h - 1 - m)]
+    b = [is_(2, w // 2, m), is_(2, w // 2, h - 1 - m), is_(2, m, h // 2), is_(2, w - 1 - m, h // 2)]
+    ok = all(r) and all(b)
+    print("   %s: %dx%d: corners %s, edges %s" % (what, w, h, r, b))
+    return ok
+bad = []
+for own in (False, True):
+    set_p(board, "own", own)
+    for ft in (0, 1):
+        set_p(ctl, "frame_time", ft)
+        k = "%s_%d" % ("own" if own else "drawn", ft)
+        for j, (w, h) in enumerate([(300, 600), (640, 360)]):
+            ims = call("play_input", {"steps": [{"picture": True, "width": w, "height": h}]})[1]
+            if not fitted(ims[0], "%s_play_%d" % (k, j)):
+                bad.append("%s_play_%d" % (k, j))
+        for j, (w, h) in enumerate([(360, 640), (640, 480)]):
+            ims = call("get_view", {"width": w, "height": h})[1]
+            if not fitted(ims[0], "%s_view_%d" % (k, j)):
+                bad.append("%s_view_%d" % (k, j))
+assert not bad, "the first picture of a new size not fitted: %s" % bad
+for t in (PLAIN, FIT):
+    call("put_type", dict(t, client=t["client"] + "-- again\n"))
+    im = call("play_input", {"steps": [{"wait": 0.5}, {"picture": True, "width": 640,
+        "height": 360}]})[1][0]
+    assert fitted(im, "again_" + t["name"]), "%s put again: the box gone" % t["name"]
+print("ok: the first picture after each new screen size fitted to it, frame_time 0 and 1, "
+    "the box drawn and the part's own; its box kept as parts are put again")
+# 2. Two bodies at a kit/table
+call("play_leave")
+call("stop")
+call("put_type", {"name": "duel", "source": '''return {
+	version = 1,
+	component = true,
+	inputs = {move = "none", go = "none", turn = "string"},
+	state = {
+		moves = {default = {}, per_player = true},
+		now = {default = ""},
+	},
+	on_report = function(c, by, v)
+		c:send(c.id, "move", nil, by)
+	end,
+	on_input = function(c, input, value, by)
+		if input == "go" then
+			return c:teleport({0.5, 1, 0.5}, {scene = "Other"})
+		elseif input == "turn" then
+			c.state.now = value
+		elseif input == "move" then
+			if c.state.now ~= by then
+				return c:log("out of turn " .. by)
+			end
+			local m = c.state.moves
+			m[by] = (m[by] or 0) + 1
+			c.state.moves = m
+			c:log("moved " .. by)
+			c:send(c.id, "done", nil, by)
+		end
+	end,
+}
+''', "client": '''local kit = require("buildat/module/kit")
+local function draw(e)
+	local mine = e.state.turn == "player:" .. e.you
+	local s = {{pts = {{-4, -4}, {4, -4}, {4, 4}, {-4, 4}},
+		color = mine and "#00ff00" or "#ff0000"}}
+	for i = 1, tonumber(e:shown("moves")) or 0 do
+		local x = -5 + 2 * i
+		s[#s + 1] = {pts = {{x - 0.6, -1}, {x + 0.6, -1}, {x + 0.6, 1}, {x - 0.6, 1}},
+			y = 0.01, color = "#0000ff"}
+	end
+	e.n = e.n or e.node:CreateChild("board")
+	kit.shapes(e.n, s)
+end
+return {on_add = draw, on_state = draw,
+	-- (a move shown at once, taken or not)
+	on_click = function(e)
+		e:predict("moves", (tonumber(e:shown("moves")) or 0) + 1, 20)
+		draw(e)
+		kit.report("move")
+		return true
+	end}
+'''})
+table = placed({"type": "kit/table", "pos": [0, 40, 0], "params": {"mode": "order",
+    "min_seats": 2, "follow": "none", "settle": 0}})
+call("add_component", {"id": table, "type": "local/duel"})
+call("delete", {"id": board})
+set_p(ctl, "frame", table)
+set_p(ctl, "frame_time", 1)
+call("start")
+one = join()
+assert "body" not in one, one
+def comp(kind):
+    return [c for c in entity(table)["components"] if c["type"] == kind][0]["state"]
+def move(body, by, tap=False):
+    """A move of body's by play_input, a tap on the board or its input:
+    counted for its by alone"""
+    a = {"steps": [{"tap": [200, 60], "width": 400, "height": 400} if tap else
+        {"try_input": {"id": table, "input": "move"}}, {"wait": 0.2}]}
+    if body:
+        a["body"] = body
+    text = call("play_input", a)[0]
+    assert not tap or '"on_click"' in text, text
+    r = json.loads(text.split(": ", 1)[1].split("\n")[0])
+    assert r["by"] == by, r
+    return r
+def screen(body, what, moves, mine):
+    """body's own screen: the board's colour (its turn or not), its moves"""
+    a = {"steps": [{"picture": True, "width": 400, "height": 400}]}
+    if body:
+        a["body"] = body
+    im = call("play_input", a)[1][0]
+    im.save("%s/duel_%s.png" % (out, what))
+    p = im.getpixel((200, 60))
+    px = [im.getpixel((int(200 + (-5 + 2 * i) * 50), 200)) for i in (1, 2, 3, 4)]
+    n = sum(1 for q in px if q[2] > 120 and q[0] < 100 and q[1] < 100)
+    ok = n == moves and (p[1] > 120 > p[0] if mine else p[0] > 120 > p[1])
+    print("   duel_%s: board %s, moves %d (%d, %s)" % (what, p, n, moves,
+        "its turn" if mine else "not its turn"))
+    assert ok, (what, p, px)
+call("try_input", {"id": table, "input": "start"})
+assert comp("kit/table")["phase"] == "idle"
+assert "no body 2" in refused("play_input", {"body": 2, "keys": []})
+assert "1 to 4" in refused("play_input", {"body": 5, "keys": []})
+two = join({"body": 2})
+by1, by2 = one["by"], two["by"]
+print("   bodies:", by1, by2, two["name"], two["bodies"])
+assert by1 != by2 and two["name"] == one["name"] + " 2"
+assert two["body"] == 2 and two["bodies"] == {"1": by1, "2": by2}, two
+call("try_input", {"id": table, "input": "start"})
+until(lambda: comp("kit/table").get("turn") == by1, "body 1's turn")
+assert [s["by"] for s in comp("kit/table")["seats"] if s["seat"] > 0] == [by1, by2]
+assert "You play body 1 now" in call("play_join")[0]
+assert "already" in refused("play_join")
+screen(1, "1_start", 0, True)
+screen(2, "2_start", 0, False)
+move(2, by2, tap=True) # (out of turn)
+assert not comp("local/duel")["moves"], comp("local/duel")
+screen(1, "1_predicted", 0, True) # (body 2's prediction not body 1's)
+move(None, by1)
+until(lambda: comp("kit/table")["turn"] == by2, "body 2's turn")
+assert comp("local/duel")["moves"] == {by1: 1}
+screen(2, "2_turn", 0, True)
+screen(None, "1_after", 1, False)
+# (the parked one's move: no body changes place for it)
+call("try_input", {"id": table, "input": "move", "body": 2})
+until(lambda: comp("kit/table")["turn"] == by1, "round 2")
+move(1, by1, tap=True)
+until(lambda: comp("local/duel")["moves"] == {by1: 2, by2: 1}, "three moves")
+screen(1, "1_round2", 2, False)
+screen(2, "2_round2", 1, True)
+assert comp("kit/table")["round"] == 2
+print("ok: two bodies at a kit/table, each its turn, its count and its own screen")
+# Body 2 to another scene as body 1 plays, then body 1 too
+call("new_scene", {"name": "Other"})
+call("switch_scene", {"name": one["scene"]})
+move(1, by1)
+call("try_input", {"id": table, "input": "go", "body": 2})
+time.sleep(0.5)
+assert "another scene" in refused("play_input", {"body": 2, "seconds": 0.1})
+def where(body):
+    r = rpc("tools/call", {"name": "play_input", "arguments": {"body": body, "seconds": 0.1}})
+    text = r["content"][0]["text"]
+    print("  play_input", body, "->", text[:300])
+    return not r["isError"] and json.loads(text.split(": ", 1)[1].split("\n")[0])["scene"]
+assert '"1"' not in call("play_leave", {"body": 1})[0]
+until(lambda: where(2) == "Other", "body 2 in Other, body 1 gone")
+assert "no body 1" in refused("play_input", {"seconds": 0.1})
+print("ok: body 1 leaves, the camera goes to body 2's scene")
+join()
+join({"body": 2})
+for b in (2, 1):
+    call("try_input", {"id": table, "input": "go", "body": b})
+until(lambda: where(2) == "Other", "body 2 in Other")
+until(lambda: where(1) == "Other", "body 1 in Other")
+assert '"2"' not in call("play_leave", {"body": 2})[0]
+assert "no body 2" in refused("play_leave", {"body": 2})
+assert where(1) == "Other"
+call("play_leave")
+assert "no body" in refused("play_leave")
+print("ok: both to another scene; one body gone, then all")
+# The players' own walker: body 2 walks, body 1 stands where it was
+call("delete", {"id": ctl})
+join()
+join({"body": 2})
+def play(a):
+    return json.loads(call("play_input", a)[0].split(": ", 1)[1].split("\n")[0])
+def off(a, b):
+    return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
+at1 = play({"seconds": 0.5})["pos"]
+play({"body": 2, "seconds": 0.5})
+at2 = play({"body": 2, "keys": ["W"], "seconds": 1})
+assert at2["moved"] > 1.5, at2["moved"]
+r1, r2 = play({"seconds": 0.2}), play({"body": 2, "seconds": 0.2})
+print("   body 1 at %s, then %s; body 2 at %s, then %s" % (at1, r1["pos"], at2["pos"], r2["pos"]))
+assert off(at1, r1["pos"]) < 0.3 and off(at2["pos"], r2["pos"]) < 0.5
+print("ok: a body walks, the other keeps its place")
+print("(%d calls)" % n)
+PY
+python3 -I "$t/mcp.py" "$url" "$tok" "$t" > "$t/mcp.log" 2>&1 ||
+	{ grep -a "^   \|^ok" "$t/mcp.log"; fail "the agent's part: $(tail -5 "$t/mcp.log") ($t/mcp.log, $SL)"; }
+grep -a "^   \|^ok" "$t/mcp.log"
+echo "PASS: an agent at a board game: the first picture of a new size fitted, two bodies of its own at a kit/table"
+# vim: set noet ts=4 sw=4:

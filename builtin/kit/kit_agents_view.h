@@ -630,6 +630,25 @@
 	{
 		camera_read();
 		const int64_t now = interface::os::time_us();
+		// (a start's: a client gone before it answered owes this one none)
+		if(!m_cam.peer)
+			m_cam.you_sent = 0;
+		// [KIT_AGENT_SECOND_PLAYER] change_scene()'s, as the app would
+		sv_<sp_<ChangeScene>> moves;
+		moves.swap(m_cam.moves);
+		for(auto &c : moves){
+			for(auto &b : std::map<int, size_t>(m_cam.parked)){
+				if(b.second != c->peer)
+					continue;
+				ss_ scene;
+				const uint64_t sid = split_scene(c->scene, scene);
+				SessionScope sc(*this, sid);
+				const bool joins = !m_peers.count(c->peer);
+				set_peer(c->peer, body_name(b.first), c->scene, c->x, c->y, c->z);
+				if(!joins && m_host.controls)
+					put_player_u(c->peer, c->x, c->y, c->z, c->yaw);
+			}
+		}
 		if(!m_play.id.empty() && now > m_play.deadline)
 			play_finish("its input had not ended in time");
 		// [KIT_REPORT_1123] a wait step's end; the run's, its steps all done
@@ -664,7 +683,14 @@
 
 	void Module::on_camera_ready(const network::Packet &packet)
 	{
-		if(packet.sender != m_cam.peer || !m_cam.running || m_cam.ready)
+		if(packet.sender != m_cam.peer || !m_cam.running)
+			return;
+		m_cam.you_sent = std::max(0, m_cam.you_sent - 1);
+		if(m_play.held && !m_cam.you_sent){
+			m_play.held = false;
+			play_start();
+		}
+		if(m_cam.ready)
 			return;
 		m_cam.ready = true;
 		log_i(MODULE, "The server's camera is in (peer %zu, %s, %.1f s after its "
@@ -729,6 +755,129 @@
 		network::send(m_server, w.client, "kit:view", w.q.stringify());
 	}
 
+	// ---- [KIT_AGENT_SECOND_PLAYER] The agent's bodies: the camera's client
+	// plays one, the others are parked, each a player as any other (its
+	// entity, guest's name, per_player state, seat at a table) under a local
+	// peer with nobody behind it. To play another, the two change places:
+	// the peer's and the body's records move to the camera's peer, and its
+	// client is told all of theirs, as one joining is.
+	// simplified: a parked body steps no movement (one parked in the air
+	// hangs there), and a chest it had open is closed
+
+	// The body a call names: 1 unless given
+	int Module::body_arg(const json::Value &a, ss_ &why)
+	{
+		const json::Value &v = a.get("body");
+		const double n = v.is_undefined() ? 1 : v.is_number() ? v.as_number() : 0;
+		if(!(n >= 1 && n <= PLAY_BODIES && n == std::floor(n)))
+			why = "body: 1 to "+itos(PLAY_BODIES);
+		return why.empty() ? (int)n : 1;
+	}
+
+	// The agent's bodies: {"<n>": its by}
+	json::Value Module::body_list()
+	{
+		json::Value r = json::object();
+		SessionScope sc(*this, session_of_peer(m_cam.peer));
+		for(int n = 1; n <= PLAY_BODIES; n++){
+			auto pi = m_peers.find(body_peer(n));
+			if(pi != m_peers.end() && pi->second.player)
+				r.set(itos(n), "player:"+itos(pi->second.player));
+		}
+		return r;
+	}
+
+	// The body the camera plays parked (its session's scope entered)
+	void Module::body_park()
+	{
+		const size_t cam = m_cam.peer;
+		size_t id = 0;
+		network::access(m_server, [&](network::Interface *i){
+			id = i->add_local_peer([](const ss_ &name, const ss_ &data){});
+		});
+		m_cam.parked[m_cam.body] = id;
+		if(session_of_peer(cam))
+			m_peer_session[id] = session_of_peer(cam);
+		Peer p = m_peers[cam];
+		p.held.clear();
+		p.ui_held.clear();
+		m_cam.puts = std::max(m_cam.puts, m_bodies[cam].puts);
+		m_bodies[id] = m_bodies[cam];
+		// (nothing of the body's undone, as a leave would: its seat kept)
+		m_bodies.erase(cam);
+		m_peers.erase(cam);
+		leave_round(cam, false);
+		m_peers[id] = p;
+		world_peer(id, p.scene, p.pos[0], p.pos[1], p.pos[2]);
+		log_i(MODULE, "%s parked (peer %zu)", cs(p.name), id);
+	}
+
+	// Parked body n the camera's again (its session's scope entered; the
+	// camera plays none now)
+	void Module::body_back(int n)
+	{
+		const size_t cam = m_cam.peer, id = m_cam.parked[n];
+		Peer p = m_peers[id];
+		p.state_sent.clear();
+		p.pparams_sent = "-";
+		p.music_key.clear();
+		Body b = m_bodies[id];
+		m_bodies.erase(id);
+		m_peers.erase(id);
+		leave_round(id, false);
+		m_cam.parked.erase(n);
+		m_cam.body = n;
+		m_peer_session.erase(id);
+		network::access(m_server, [&](network::Interface *i){
+			i->remove_local_peer(id);
+		});
+		m_peers[cam] = p;
+		world_peer(cam, p.scene, p.pos[0], p.pos[1], p.pos[2]);
+		log_i(MODULE, "The server's camera plays %s", cs(p.name));
+		joined(cam, true);
+		send_all_mine(cam);
+		if(!m_host.controls)
+			return;
+		// (a put past any of the others': the inputs on their way were theirs)
+		b.puts = std::max(b.puts, m_cam.puts);
+		m_bodies[cam] = b;
+		const json::Value state = b.state;
+		if(b.put)
+			put_body(cam, m_bodies[cam], p.pos[0], p.pos[1], p.pos[2], b.look_yaw,
+					&state, b.look_yaw);
+		m_cam.puts = m_bodies[cam].puts;
+	}
+
+	// Parked body n gone
+	void Module::body_drop(int n)
+	{
+		const size_t peer = m_cam.parked[n];
+		m_cam.parked.erase(n);
+		{
+			SessionScope sc(*this, session_of_peer(peer));
+			const ss_ name = m_peers.count(peer) ? m_peers[peer].name : "";
+			leave_round(peer, false);
+			drop_guest(name);
+			// (and the default's, one that came to the session from there)
+			SessionScope outer(*this, 0);
+			drop_guest(name);
+		}
+		m_peer_session.erase(peer);
+		network::access(m_server, [&](network::Interface *i){
+			i->remove_local_peer(peer);
+		});
+	}
+
+	// A peer to another scene, by the app; a parked body, of whom the app
+	// knows nothing, by Kit on its next tick (camera_tick())
+	void Module::change_scene(ChangeScene *c)
+	{
+		if(c->peer != m_cam.peer && camera_peer(c->peer))
+			m_cam.moves.push_back(sp_<ChangeScene>(c));
+		else
+			m_server->emit_event("kit:change_scene", c);
+	}
+
 	// The camera's body now: its place, scene, components' states
 	json::Value Module::play_body()
 	{
@@ -741,6 +890,10 @@
 		auto e = m_entities.find(p.player);
 		double w[3] = {p.pos[0], p.pos[1], p.pos[2]};
 		r.set("name", p.name);
+		if(!m_cam.parked.empty()){
+			r.set("body", (int64_t)m_cam.body);
+			r.set("bodies", body_list());
+		}
 		// [KIT_BODY_VARS] (2) the body's by (per_player state's key; not its
 		// name) and its c:body_var values
 		if(p.player)
@@ -1074,11 +1227,13 @@
 		return "";
 	}
 
-	ss_ Module::play_hold(size_t peer, const ss_ &moved, const ss_ &why, bool &failed)
+	ss_ Module::play_hold(size_t peer, int body, const ss_ &moved, const ss_ &why,
+			bool &failed)
 	{
 		if(m_hold.agent != peer || !m_mcp_waits.count(peer))
 			m_hold = PlayHold();
 		m_hold.agent = peer;
+		m_hold.body = body;
 		if(!moved.empty())
 			m_hold.moved = moved;
 		m_hold.why = (m_hold.moved.empty() ? ss_() : "Your body left the scene "+
@@ -1115,8 +1270,9 @@
 		}
 		bool failed = true;
 		m_mcp_defer = 0;
-		const ss_ text = agent_play("play_join", pi->second, peer, json::object(),
-				failed);
+		json::Value ja = json::object();
+		ja.set("body", (int64_t)m_hold.body);
+		const ss_ text = agent_play("play_join", pi->second, peer, ja, failed);
 		const bool held = m_mcp_defer == peer;
 		m_mcp_defer = 0;
 		m_mcp_late.clear();
@@ -1126,14 +1282,74 @@
 		mcp_answer(peer, text, failed);
 	}
 
+	// Body n the one the camera plays; "" or why not. go: also one in
+	// another scene, the camera's client taken there after (the leave of the
+	// one it plays)
+	ss_ Module::body_play(int n, bool go)
+	{
+		if(n == m_cam.body)
+			return "";
+		const uint64_t sid = session_of_peer(m_cam.peer);
+		const size_t to = m_cam.parked[n];
+		SessionScope sc(*this, sid);
+		auto pi = m_peers.find(to);
+		// simplified: else not taken to another scene for it (play_input's
+		// steps would run before the client has the scene)
+		const bool here = pi != m_peers.end() &&
+				pi->second.scene == m_peers[m_cam.peer].scene;
+		if(session_of_peer(to) != sid || pi == m_peers.end() || (!here && !go))
+			return "Body "+itos(n)+" is in another scene than body "+
+					itos(m_cam.body)+", and the server's camera plays in one: "
+					"play_leave with body: "+itos(m_cam.body)+", or play it into "
+					"the same scene";
+		body_park();
+		body_back(n);
+		if(!here){
+			const Peer &p = m_peers[m_cam.peer];
+			send_env(m_cam.peer);
+			change_scene(new ChangeScene(m_cam.peer, app_scene(p.scene, sid),
+					p.pos[0], p.pos[1], p.pos[2]));
+		}
+		return "";
+	}
+
 	ss_ Module::agent_play(const ss_ &op, Peer &p, size_t peer, const json::Value &a,
 			bool &failed)
 	{
 		failed = true;
 		const ss_ account = author_of(p);
+		// [KIT_AGENT_SECOND_PLAYER]
+		ss_ bad;
+		const int body_n = body_arg(a, bad);
+		if(!bad.empty())
+			return bad;
 		if(op == "play_leave"){
 			if(m_cam.play != account)
 				return "You play no body";
+			if(!a.get("body").is_undefined()){
+				if(!body_peer(body_n))
+					return "You play no body "+itos(body_n)+": "+
+							body_list().stringify();
+				if(!m_cam.parked.empty()){
+					// (the camera to the lowest other first, one in its scene
+					// before the rest)
+					const std::map<int, size_t> others = m_cam.parked;
+					ss_ why;
+					for(int go = 0; go < 2; go++)
+						for(auto &o : others)
+							if(body_n == m_cam.body){
+								play_wait_end("play_leave");
+								why = body_play(o.first, go);
+							}
+					if(body_n == m_cam.body)
+						return why;
+					body_drop(body_n);
+					m_cam.used = interface::os::time_us();
+					failed = false;
+					return "Body "+itos(body_n)+" is gone; yours still: "+
+							body_list().stringify();
+				}
+			}
 			play_end("play_leave");
 			failed = false;
 			return "Your body is gone; the server's camera plays no more";
@@ -1165,7 +1381,7 @@
 			return "The server's camera cannot play: "+why;
 		const int64_t now = interface::os::time_us();
 		if(!m_cam.ready)
-			return m_cam.running ? play_hold(peer, "", "the server's camera is "
+			return m_cam.running ? play_hold(peer, body_n, "", "the server's camera is "
 					"starting (its first start loads the game's files): call "
 					"play_join again in a few seconds", failed) :
 					"The server's camera could not start: "+m_cam.failed;
@@ -1175,19 +1391,39 @@
 			// than the one you edit: it leaves, and joins yours as below
 			ss_ moved = m_hold.agent == peer && m_mcp_waits.count(peer) ?
 					m_hold.moved : "";
+			if(m_cam.play == account && !m_play.id.empty())
+				return "Your last call is still going: one at a time";
+			bool more = false;
+			if(m_cam.play == account && m_cam.play_agent != peer)
+				return "The server's camera plays for another of your account's "
+						"agents (bodies "+body_list().stringify()+"): one at a time; "
+						"play_leave ends theirs";
 			if(m_cam.play == account){
 				const json::Value b = play_body();
-				if(jstr(b, "scene") == p.scene && session_of_peer(cam) == sid)
-					return "You play a body already: "+b.stringify();
-				moved = jstr(b, "scene");
-				play_end("play_join into the scene "+p.scene);
+				if(jstr(b, "scene") != p.scene || session_of_peer(cam) != sid){
+					moved = jstr(b, "scene");
+					play_end("play_join into the scene "+p.scene);
+				} else if(body_peer(body_n)){
+					const bool other = body_n != m_cam.body;
+					const ss_ why = body_play(body_n);
+					if(!why.empty())
+						return why;
+					m_cam.used = now;
+					// (going to another of yours is no mistake)
+					failed = !other;
+					return (other ? "You play body "+itos(body_n)+" now: " :
+							ss_("You play a body already: "))+
+							play_body().stringify();
+				} else {
+					more = true;
+				}
 			}
 			ViewWait w;
 			w.session = sid;
 			w.scene = p.scene;
 			scene_spawn(p.scene, w.at[0], w.at[1], w.at[2]);
 			if(!camera_place(w))
-				return play_hold(peer, moved, "the server's camera is on its way to "
+				return play_hold(peer, body_n, moved, "the server's camera is on its way to "
 						"your scene: call play_join again in a second", failed);
 			double x = w.at[0], y = w.at[1], z = w.at[2], look = 0;
 			{
@@ -1195,11 +1431,18 @@
 				scene_spawner(p.scene, x, y, z, look);
 				m_cam.play = account;
 				m_cam.play_agent = peer;
-				leave_round(cam, false);
+				if(more)
+					body_park();
+				else
+					leave_round(cam, false);
+				m_cam.body = body_n;
 			}
 			set_peer(cam, accounts::CAMERA_NAME, app_scene(p.scene, sid), x, y, z);
 			m_cam.used = now;
 			log_i(MODULE, "The server's camera plays for %s's agent", cs(account));
+			if(more)
+				log_i(MODULE, "%s: body %i of %zu", cs(body_name(body_n)), body_n,
+						m_cam.parked.size() + 1);
 			failed = false;
 			// [KIT_BODY_VARS] (2) its by named: not its name, not session.by
 			const json::Value pb = play_body();
@@ -1209,13 +1452,19 @@
 					"do "+itos(PLAY_IDLE_US / 1000000)+" s unused. Your body is "+
 					jstr(pb, "by", "?")+" (its by: per_player state is keyed by it, "
 					"c:speed and c:body_var take it; not its name \""+
-					jstr(pb, "name")+"\" nor a draft's session.by)";
+					jstr(pb, "name")+"\" nor a draft's session.by)"+(more ?
+					". It is body "+itos(body_n)+": play_input, try_input and "
+					"play_leave take body, 1 unless given; the others stand where "
+					"they are" : ss_());
 		}
 		// play_input
 		if(m_cam.play != account)
 			return "You play no body: play_join first";
 		if(!m_play.id.empty() || m_mcp_waits.count(peer))
 			return "Your last call is still going: one at a time";
+		if(!body_peer(body_n))
+			return "You play no body "+itos(body_n)+": play_join with body: "+
+					itos(body_n)+" first (yours: "+body_list().stringify()+")";
 		static const std::set<ss_> FLAT = {"keys", "actions", "seconds", "yaw",
 				"pitch", "jump", "use", "press", "row", "picture", "width",
 				"height"};
@@ -1223,9 +1472,11 @@
 		for(json::Iterator it(a); a.is_object() && it; ++it){
 			if(FLAT.count(it.key()))
 				flat = true;
-			else if(it.key() != "steps" && it.key() != "mute")
+			else if(it.key() != "steps" && it.key() != "mute" &&
+					it.key() != "body")
 				return "play_input has no parameter \""+cut_utf8(it.key(), 32)+
-						"\" (steps: keys, press, try_input, wait, picture and tap)";
+						"\" (steps: keys, press, try_input, wait, picture, tap and "
+						"drag)";
 		}
 		sv_<ss_> mute;
 		const json::Value &mv = a.get("mute");
@@ -1256,7 +1507,7 @@
 						"list as a JSON string)";
 			for(unsigned i = 0; i < sl.size(); i++){
 				PlayStep st;
-				const ss_ why = play_step(sl.at(i), st, p, peer, sid);
+				const ss_ why = play_step(sl.at(i), st, p, peer, sid, body_n);
 				if(!why.empty())
 					return "steps["+itos(i)+"]: "+why;
 				w.steps.push_back(st);
@@ -1270,7 +1521,7 @@
 				pr.set("press", a.get("press"));
 				if(!a.get("row").is_undefined())
 					pr.set("row", a.get("row"));
-				const ss_ why = play_step(pr, st, p, peer, sid);
+				const ss_ why = play_step(pr, st, p, peer, sid, body_n);
 				if(!why.empty())
 					return why;
 				w.steps.push_back(st);
@@ -1297,7 +1548,7 @@
 		int ui[2] = {m_cam.ui_wh[0], m_cam.ui_wh[1]};
 		for(size_t i = 0; i < w.steps.size(); i++){
 			PlayStep &st = w.steps[i];
-			if(st.kind == 'k' || st.kind == 'w')
+			if(st.kind != 'i')
 				w.secs += st.secs;
 			if(st.kind == 'i'){
 				pics++;
@@ -1311,6 +1562,11 @@
 			if(st.kind == 'a' && !(st.xy[0] >= 0 && st.xy[0] < st.wh[0] &&
 					st.xy[1] >= 0 && st.xy[1] < st.wh[1]))
 				return "steps["+itos(i)+"]: tap: [x, y] within its screen's "+
+						itos(st.wh[0])+"x"+itos(st.wh[1])+" (width and height, else "
+						"the last picture's)";
+			if(st.kind == 'a' && st.secs > 0 && !(st.to[0] >= 0 &&
+					st.to[0] < st.wh[0] && st.to[1] >= 0 && st.to[1] < st.wh[1]))
+				return "steps["+itos(i)+"]: drag: its end within its screen's "+
 						itos(st.wh[0])+"x"+itos(st.wh[1])+" (width and height, else "
 						"the last picture's)";
 			if(st.wh[0] != ui[0] || st.wh[1] != ui[1]){
@@ -1336,6 +1592,9 @@
 			return itos(pics)+" pictures of "+itos(pixels)+" pixels: "+
 					itos(VIEW_CALL_PIXELS)+" pixels at most per call (smaller width "
 					"and height, or fewer)";
+		const ss_ no_body = body_play(body_n);
+		if(!no_body.empty())
+			return no_body;
 		std::random_device rd;
 		char id[24];
 		snprintf(id, sizeof id, "%08x%08x", rd(), rd());
@@ -1363,11 +1622,11 @@
 		// on_play_done()'s, the steps then); else the first steps now: one
 		// that cannot run first refused, as nothing ran; a later one ends
 		// the run (play_go())
-		if(w.lay[0]){
-			m_cam.ui_wh[0] = w.lay[0];
-			m_cam.ui_wh[1] = w.lay[1];
-			camera_say("cmd event kit_tap "+w.id+"_lay - - "+itos(w.lay[0])+" "+
-					itos(w.lay[1]));
+		// ([KIT_AGENT_SECOND_PLAYER] nor before its client has its body)
+		m_play.held = m_cam.you_sent > 0;
+		if(w.lay[0] || m_play.held){
+			if(!m_play.held)
+				play_start();
 			m_mcp_defer = peer;
 			failed = false;
 			return "";
@@ -1455,13 +1714,13 @@
 
 	// One of play_input's steps checked and made; "" or why not
 	ss_ Module::play_step(const json::Value &s, PlayStep &st, Peer &p, size_t peer,
-			uint64_t sid)
+			uint64_t sid, int body)
 	{
 		static const std::map<ss_, char> FIELDS = {{"keys", 'k'},
 				{"actions", 'k'}, {"seconds", 'k'}, {"yaw", 'k'}, {"pitch", 'k'},
 				{"jump", 'k'}, {"use", 'k'}, {"press", 'p'}, {"row", 'p'},
 				{"try_input", 't'}, {"wait", 'w'}, {"picture", 'i'},
-				{"tap", 'a'}, {"width", 0}, {"height", 0}};
+				{"tap", 'a'}, {"drag", 'a'}, {"width", 0}, {"height", 0}};
 		char kind = 0;
 		bool wh = false;
 		for(json::Iterator it(s); s.is_object() && it; ++it){
@@ -1472,15 +1731,19 @@
 				wh = true;
 				continue;
 			}
+			// (a drag's own seconds)
+			if(it.key() == "seconds" && !s.get("drag").is_undefined())
+				continue;
 			if(kind && kind != f->second)
-				return "one of keys, press, try_input, wait, picture or tap a "
-						"step ("+it.key()+" with another's fields)";
+				return "one of keys, press, try_input, wait, picture, tap or drag "
+						"a step ("+it.key()+" with another's fields)";
 			kind = f->second;
 		}
 		if(!kind || (wh && kind != 'i' && kind != 'a'))
 			return "a step: {keys, seconds, ...}, {press, row}, {try_input: {id, "
-					"input, value}}, {wait: s}, {picture: true, width, height} "
-					"or {tap: [x, y], width, height}";
+					"input, value}}, {wait: s}, {picture: true, width, height}, "
+					"{tap: [x, y], width, height} or {drag: [x0, y0, x1, y1], "
+					"seconds, width, height}";
 		st.kind = kind;
 		if(kind == 'k')
 			return play_keys(s, st, sid);
@@ -1505,6 +1768,7 @@
 							cut_utf8(it.key(), 32)+"\"";
 			st.arg = tv.deepcopy();
 			st.arg.set("as", ss_("me"));
+			st.arg.set("body", (int64_t)body);
 			ss_ why;
 			try_input(p, peer, st.arg, [&](const ss_ &w){ why = w; }, true);
 			return why.empty() ? why : "try_input: "+why;
@@ -1518,11 +1782,28 @@
 			return "";
 		}
 		if(kind == 'a'){
-			// [KIT_AGENT_TAP] its screen's size the last one's unless given
-			const json::Value &tv = s.get("tap");
-			if(!tv.is_array() || tv.size() != 2 || !tv.at(0).is_number() ||
-					!tv.at(1).is_number())
-				return "tap: [x, y], pixels from the screen's top left";
+			// [KIT_AGENT_TAP] its screen's size the last one's unless given;
+			// [KIT_PART_DRAG] a drag: a tap with an end and a time
+			const json::Value &dv = s.get("drag");
+			const bool drag = !dv.is_undefined();
+			const json::Value &tv = drag ? dv : s.get("tap");
+			bool ok = tv.is_array() && tv.size() == (drag ? 4 : 2) &&
+					!(drag && !s.get("tap").is_undefined());
+			for(unsigned i = 0; ok && i < tv.size(); i++)
+				ok = tv.at(i).is_number();
+			if(!ok)
+				return drag ? "drag: [x0, y0, x1, y1], pixels from the screen's "
+						"top left (and no tap in its step)" :
+						"tap: [x, y], pixels from the screen's top left";
+			if(drag){
+				const json::Value &sv = s.get("seconds");
+				st.secs = sv.is_undefined() ? 0.3 : sv.is_number() ?
+						sv.as_number() : -1;
+				if(!(st.secs >= 0.05 && st.secs <= 4))
+					return "drag's seconds: 0.05 to 4";
+				st.to[0] = tv.at(2).as_number();
+				st.to[1] = tv.at(3).as_number();
+			}
 			st.xy[0] = tv.at(0).as_number();
 			st.xy[1] = tv.at(1).as_number();
 			st.wh[0] = st.wh[1] = 0;
@@ -1570,11 +1851,18 @@
 				o.set("y", st.xy[1]);
 				o.set("width", (int64_t)st.wh[0]);
 				o.set("height", (int64_t)st.wh[1]);
+				if(st.secs > 0){
+					o.set("x1", st.to[0]);
+					o.set("y1", st.to[1]);
+				}
 				o.set("error", ss_("no answer")); // (till its answer comes)
 				w.taps.append(o);
-				char l[160];
-				snprintf(l, sizeof l, "cmd event kit_tap %s_%zu %.2f %.2f %i %i",
-						w.id.c_str(), w.k, st.xy[0], st.xy[1], st.wh[0], st.wh[1]);
+				char l[160], to[80] = "";
+				if(st.secs > 0)
+					snprintf(to, sizeof to, " %.2f %.2f %i", st.to[0], st.to[1],
+							(int)(st.secs * 1000));
+				snprintf(l, sizeof l, "cmd event kit_tap %s_%zu %.2f %.2f %i %i%s",
+						w.id.c_str(), w.k, st.xy[0], st.xy[1], st.wh[0], st.wh[1], to);
 				camera_say(l);
 				return "";
 			}
@@ -1756,18 +2044,19 @@
 		if(m_play.steps[m_play.k].kind == 'a' && m_play.taps.size()){
 			json::Value &last = m_play.taps[(unsigned)m_play.taps.size() - 1];
 			json::Value o = json::object();
-			for(const char *n : {"step", "x", "y", "width", "height"})
-				o.set(n, last.get(n));
+			for(const char *n : {"step", "x", "y", "x1", "y1", "width", "height"})
+				if(!last.get(n).is_undefined())
+					o.set(n, last.get(n));
 			o.set("t", std::round((now - m_play.since) / 10000.0) / 100);
 			bool any = false;
-			for(const char *n : {"pressed", "used"}){
+			for(const char *n : {"pressed", "part", "used"}){
 				const json::Value &v = hit.get(n);
 				if(v.is_integer()){
 					o.set(n, v.as_integer());
 					any = true;
 				}
 			}
-			for(const char *n : {"refused", "ui", "error"}){
+			for(const char *n : {"handler", "cancelled", "refused", "ui", "error"}){
 				const ss_ v = str(n);
 				if(!v.empty()){
 					o.set(n, v);
@@ -1874,8 +2163,11 @@
 		log_i(MODULE, "The server's camera plays for %s's agent no more: %s",
 				cs(m_cam.play), cs(why));
 		play_wait_end(why);
+		while(!m_cam.parked.empty())
+			body_drop(m_cam.parked.begin()->first);
 		m_cam.play.clear();
 		m_cam.play_agent = 0;
+		m_cam.body = 1;
 		const size_t cam = m_cam.peer;
 		if(!cam)
 			return;
@@ -1892,6 +2184,8 @@
 			for(int k = 0; k < 3; k++)
 				pos[k] = pi->second.pos[k];
 			leave_round(cam, false);
+			drop_guest(name);
+			SessionScope outer(*this, 0);
 			drop_guest(name);
 		}
 		set_peer(cam, accounts::CAMERA_NAME, app_scene(scene, sid), pos[0],

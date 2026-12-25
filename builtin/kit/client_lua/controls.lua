@@ -1264,6 +1264,7 @@ buildat.sub_packet("kit:controls", function(data)
 	end
 	C.ctl = c
 	C.on = true
+	P.controlled = true
 	C.classes = {}
 	update_turned()
 	local m = move()
@@ -1903,10 +1904,25 @@ local function click(x, y, left)
 	end
 end
 
+-- [KIT_PART_DRAG] The left button or a finger going down in play: whether a
+-- client part has it till it lifts (module.lua's part_press), after a
+-- spectator's pick as the click; at(): its pixels each frame
+function M.play_press(x, y, at)
+	return not (camera_mode() ~= "rts" and M.spectating() or paused() or
+			ui_utils.clicks_wanted()) and M.part_press(x, y, at)
+end
+
+magic.SubscribeToEvent("MouseButtonUp", function(_, data)
+	if not TOUCH and data:GetInt("Button") == magic.MOUSEB_LEFT then
+		M.part_up()
+	end
+end)
+
 magic.SubscribeToEvent("MouseButtonDown", function(_, data)
-	-- ([KIT_RTS] the rts camera's clicks are rts.lua's)
+	-- ([KIT_RTS] the rts camera's clicks are rts.lua's; P.press: a client
+	-- part has the pointer)
 	if not C.on or TOUCH or E.editing or paused() or ui_utils.clicks_wanted() or
-			not O.act or camera_mode() == "rts" then
+			not O.act or camera_mode() == "rts" or M.part_has() then
 		return
 	end
 	local b = data:GetInt("Button")
@@ -1921,6 +1937,19 @@ magic.SubscribeToEvent("MouseButtonDown", function(_, data)
 		if M.over_ui(x, y) then
 			return
 		end
+	end
+	-- (the crosshair's: from the screen's middle by the mouse's moves, C.hold
+	-- (Update), the view still)
+	C.hold = not x and {0, 0} or nil
+	if b == magic.MOUSEB_LEFT and M.play_press(x, y, function()
+		if C.hold then
+			local w, h = magic.ui.root.width, magic.ui.root.height
+			return w * magic.ui.scale / 2 + C.hold[1], h * magic.ui.scale / 2 + C.hold[2]
+		end
+		local mp = magic.input:GetMousePosition()
+		return mp.x, mp.y
+	end) then
+		return
 	end
 	click(x, y, b == magic.MOUSEB_LEFT)
 end)
@@ -1971,7 +2000,7 @@ magic.SubscribeToEvent("MouseWheel", function(_, data)
 	-- ([KIT_UI_INPUT_GATE] over the UI a list's: kit.pointer_ui)
 	if not C.on or E.editing or paused() or camera_mode() == "first_person" or
 			camera_mode() == "rts" and magic.input:GetQualifierDown(magic.QUAL_SHIFT) or
-			M.pointer_ui() then
+			M.pointer_ui() or P.press then
 		return
 	end
 	-- ([KIT_WHEEL_TRACKPAD] by the notch, the web's in tenths: a trackpad's
@@ -2563,6 +2592,22 @@ if TOUCH then
 			C.stick = {f = 0, r = 0}
 			return
 		end
+		-- [KIT_PART_DRAG] A client part's press: a second finger ends it (the
+		-- two pinch or look), the only one may be one
+		local only = true
+		for oid, g in pairs(C.fingers) do
+			if g.press and g.press == P.press then
+				M.part_up("a second finger")
+				g.ui, g.moved = false, true
+			end
+			only = only and (oid == id or g.ui or g.stick or false)
+		end
+		if only and not E.editing and M.play_press(x, y, function()
+			return f.x, f.y
+		end) then
+			f.ui, f.press = true, P.press
+			return
+		end
 		-- [KIT_TOUCH_THUMBS] (4) A second free finger: the two pinch the zoom
 		-- (a chase, top-down or side camera's, as the wheel)
 		if camera_mode() ~= "first_person" and not E.editing then
@@ -2637,6 +2682,9 @@ if TOUCH then
 		C.fingers[id] = nil
 		if not f then
 			return
+		end
+		if f.press and f.press == P.press then
+			M.part_up()
 		end
 		if f.btn then
 			log:info(string.format("kit: touch button %s up by finger %d at %d,%d",
@@ -2871,9 +2919,10 @@ local function follow_heading(dt, lag, own)
 	return C.yaw
 end
 
--- [KIT_BOARD_GAMES] Entity v's node and those of the entities under it
+-- [KIT_BOARD_GAMES] Entity v's P.nodes entry and those of the entities under it
 -- (kit_parent: a client's entity nodes are all the scene's children), found
--- again once a node comes or goes or one's parent changes
+-- again once a node comes or goes or one's parent changes: C.fnodes[v], {list,
+-- ids (by entity id)}, entity_box's measure kept on it
 local function framed_nodes(v)
 	for nid in pairs(P.changed or {}) do
 		local n = P.nodes[P.by_nid[nid] or 0]
@@ -2885,9 +2934,9 @@ local function framed_nodes(v)
 	C.fnodes = C.fnodes or {}
 	local k = C.fnodes[v]
 	if P.changed and k and k.gen == P.nodes_gen and k.fp == C.fp_gen then
-		return k.list
+		return k
 	end
-	local list = {}
+	local list, ids = {}, {}
 	for id, n in pairs(P.nodes) do
 		local up = id
 		for _ = 1, 16 do
@@ -2898,24 +2947,67 @@ local function framed_nodes(v)
 			up = select(2, frame_parent(pn))
 		end
 		if up == v then
-			list[#list + 1] = n.node
+			list[#list + 1] = n
+			ids[id] = true
 		end
 	end
-	C.fnodes[v] = {gen = P.nodes_gen, fp = C.fp_gen, list = list}
-	return list
+	k = {gen = P.nodes_gen, fp = C.fp_gen, list = list, ids = ids, still = 0,
+		said = k and k.said, n = 0, frames = 0, since = 0}
+	C.fnodes[v] = k
+	return k
 end
 
--- [KIT_CAMERA_FRAME] Entity v's box: its look's (M.look_frame: its middle,
--- half sides and turn), one with none what is drawn under its node and those
--- of the entities under it (a client part's drawing), else its place; mv
--- added round it. nil: v not here
+-- [KIT_PART_FRAME] Entity id's drawing may have changed (its client part's
+-- kit.shapes, kit.text or a handler other than on_update ran, or its
+-- e:frame_box): what frames it is measured again at once
+function M.frame_stir(id)
+	for _, k in pairs(C.fnodes or {}) do
+		if k.ids[id] then
+			k.still = 0
+		end
+	end
+end
+
+-- [KIT_CAMERA_FRAME] Entity v's box: [KIT_PART_FRAME] the one its client part
+-- set (e:frame_box, n.fbox, in its node's frame), else its look's
+-- (M.look_frame: its middle, half sides and turn), one with none what is drawn
+-- under its node and those of the entities under it (a client part's drawing;
+-- one with a box of its own: that), else its place; mv added round it. nil: v
+-- not here.
+-- What is drawn is measured (each node under them walked) at once as Kit knows
+-- of a change: the server changed one of them, one came or went, M.frame_stir,
+-- the screen's shape; then each frame till 10 measures in a row are alike, and
+-- from there 5 times a second.
+-- simplified: a part's change by plain Urho3D calls in on_update after a still
+-- while is seen up to 0.2 s late (nothing tells of it)
 local function entity_box(v, mv)
 	local n = P.nodes[v]
 	if not n then
 		return nil
 	end
+	if n.fbox then
+		local q, f = n.node.rotation, n.fbox
+		return {c = n.node.worldPosition + q * magic.Vector3(f[1], f[2], f[3]),
+			half = magic.Vector3(f[4], f[5], f[6]) + mv,
+			rot = magic.Quaternion(q.w, q.x, q.y, q.z)}
+	end
 	local c, half, rot = M.look_frame(n)
-	if not c then
+	if c then
+		return {c = c, half = half + mv, rot = rot}
+	end
+	local k = framed_nodes(v)
+	local now, frame = buildat.get_time_us(), magic.time.frameNumber
+	local shape = magic.ui.root.width / math.max(1, magic.ui.root.height)
+	for nid in pairs(P.changed or {}) do
+		if k.ids[P.by_nid[nid] or 0] then
+			k.still = 0
+		end
+	end
+	if k.shape ~= shape or not P.changed then
+		k.shape, k.still = shape, 0
+	end
+	if not k.a or k.frame ~= frame and (k.still < 10 or now >= k.next or
+			now < (C.reshaped or 0)) then
 		-- (the drawables' boxes' union, as module.lua's cull walks them)
 		local p = n.node.worldPosition
 		local a, b = {p.x, p.y, p.z}, {p.x, p.y, p.z}
@@ -2938,14 +3030,49 @@ local function entity_box(v, mv)
 				walk(node:GetChild(i))
 			end
 		end
-		for _, node in ipairs(framed_nodes(v)) do
-			walk(node)
+		for _, en in ipairs(k.list) do
+			local f = en.fbox
+			if f then
+				local q, w = en.node.rotation, en.node.worldPosition
+				for i = 0, 7 do
+					local o = w + q * magic.Vector3(f[1] + (i % 2 * 2 - 1) * f[4],
+							f[2] + (math.floor(i / 2) % 2 * 2 - 1) * f[5],
+							f[3] + (i < 4 and -1 or 1) * f[6])
+					for j, x in ipairs({o.x, o.y, o.z}) do
+						a[j] = any and math.min(a[j], x) or x
+						b[j] = any and math.max(b[j], x) or x
+					end
+					any = true
+				end
+			else
+				walk(en.node)
+			end
 		end
-		c = magic.Vector3((a[1] + b[1]) / 2, (a[2] + b[2]) / 2, (a[3] + b[3]) / 2)
-		half = magic.Vector3((b[1] - a[1]) / 2, (b[2] - a[2]) / 2, (b[3] - a[3]) / 2)
-		rot = magic.Quaternion(1, 0, 0, 0)
+		local same = k.a ~= nil
+		for i = 1, 3 do
+			same = same and math.abs(a[i] - k.a[i]) < 1e-5 and
+					math.abs(b[i] - k.b[i]) < 1e-5
+		end
+		k.a, k.b, k.still = a, b, same and k.still + 1 or 0
+		k.next, k.n = now + 200000, k.n + 1
 	end
-	return {c = c, half = half + mv, rot = rot}
+	-- (a second's count said as it goes from most frames to few or back)
+	if k.frame ~= frame then
+		k.frame, k.frames = frame, k.frames + 1
+		if now - k.since >= 1000000 then
+			local still = k.n * 2 < k.frames
+			if k.since > 0 and still ~= k.said then
+				k.said = still
+				log:info(string.format("kit: framed entity %d measured %d times in " ..
+						"%d frames", v, k.n, k.frames))
+			end
+			k.since, k.n, k.frames = now, 0, 0
+		end
+	end
+	local a, b = k.a, k.b
+	return {c = magic.Vector3((a[1] + b[1]) / 2, (a[2] + b[2]) / 2, (a[3] + b[3]) / 2),
+		half = magic.Vector3((b[1] - a[1]) / 2, (b[2] - a[2]) / 2, (b[3] - a[3]) / 2) + mv,
+		rot = magic.Quaternion(1, 0, 0, 0)}
 end
 
 -- [KIT_CAMERA_FRAME] The area framed for this player: kit/controls' input
@@ -3074,6 +3201,44 @@ function M.frame_view(v, asp, ortho, fov)
 			tonumber(par.height) or 14, nil)
 end
 
+-- [KIT_PART_FRAME] What the play camera shows, where it is now, of the plane y
+-- = 0 of node's frame (a client part's e:view_area): its corners there, [1] the
+-- screen's top left and on clockwise, each {x, z}, and x0, z0, x1, z1, the box
+-- within them for a camera whole quarter turns from the node (a tilted
+-- camera's area is a trapezium). free: the room the HUD leaves a framed box
+-- alone (hud_room's as last worked out; nothing framed: the whole screen). nil:
+-- the plane not across the whole view (a level camera's)
+function M.view_area(node, free)
+	local eye = O.camera
+	if not eye then
+		return nil
+	end
+	local cam = eye:GetComponent("Camera")
+	local ortho = cam.orthographic
+	local th = ortho and cam.orthoSize / 2 or math.tan(math.rad(cam.fov) / 2)
+	local asp = magic.ui.root.width / math.max(1, magic.ui.root.height)
+	local r = free and C.fit and C.rooms and C.rooms[C.fit.yaw % 360] or {0, 0, 1, 1}
+	local q = node.rotation
+	local inv = magic.Quaternion(q.w, -q.x, -q.y, -q.z)
+	local o, rot = inv * (eye.worldPosition - node.worldPosition), inv * eye.rotation
+	local t, xs, zs = {}, {}, {}
+	for i, s in ipairs({{r[1], r[2]}, {r[3], r[2]}, {r[3], r[4]}, {r[1], r[4]}}) do
+		local x, y = (s[1] * 2 - 1) * th * asp, (1 - s[2] * 2) * th
+		local p = ortho and o + rot * magic.Vector3(x, y, 0) or o
+		local d = rot * magic.Vector3(ortho and 0 or x, ortho and 0 or y, 1)
+		local k = math.abs(d.y) > 1e-6 and -p.y / d.y or 0
+		if k <= 0 then
+			return nil
+		end
+		xs[i], zs[i] = p.x + d.x * k, p.z + d.z * k
+		t[i] = {xs[i], zs[i]}
+	end
+	table.sort(xs)
+	table.sort(zs)
+	t.x0, t.z0, t.x1, t.z1 = xs[2], zs[2], xs[3], zs[3]
+	return t
+end
+
 -- [KIT_FRAME_HUD] The room the shown HUD leaves for framed box b at yaw (frame_fit's
 -- room): each element at an edge (ui.lua's M.hud_rects; Kit's touch bars,
 -- Menu and hotbar) moves that edge of the room to its far side, one in a
@@ -3152,10 +3317,14 @@ end
 
 -- [KIT_FRAME_HUD] Box b of framing fkey as drawn this frame: a change of it
 -- within the same framing (a drawing grown, a label's width) eased over
--- frame_time (98% of the way), a new framing's at once (its blend eases)
+-- frame_time (98% of the way), a new framing's at once (its blend eases);
+-- [KIT_FIRST_PICTURE] at once too for half a second after the screen's size
+-- changed (C.reshaped): a board laying itself out for the new screen, which a
+-- part may look at 4 times a second, is not eased to
 local function eased_box(b, fkey, dt, len)
 	local e = C.fease
-	if not e or e.key ~= fkey or len <= 0 then
+	if not e or e.key ~= fkey or len <= 0 or
+			buildat.get_time_us() < (C.reshaped or 0) then
 		C.fease = {key = fkey, c = magic.Vector3(b.c.x, b.c.y, b.c.z),
 			half = magic.Vector3(b.half.x, b.half.y, b.half.z)}
 		return b
@@ -3244,6 +3413,15 @@ local function place_camera(dt, at)
 	cam.orthographic = false
 	-- [KIT_CAMERA_FRAME] (top_down and side: what they follow left alone)
 	local fb, fkey = nil, ""
+	local size = magic.ui.root.width .. "x" .. magic.ui.root.height
+	if C.screen ~= size then
+		-- ([KIT_FIRST_PICTURE] a blend under way ends there too: the new
+		-- screen's first picture is the framing it goes to)
+		if C.screen then
+			C.fblend = nil
+		end
+		C.screen, C.reshaped = size, buildat.get_time_us() + 500000
+	end
 	if mode == "top_down" or mode == "side" then
 		fb, fkey = frame_box()
 	end
@@ -3713,6 +3891,17 @@ magic.SubscribeToEvent("Update", function(_, data)
 		mx = mx + M.pad_axis(2) * 1200 * dt
 		my = my + M.pad_axis(3) * 1200 * dt
 	end
+	-- [KIT_PART_DRAG] a client part has the pointer: the view still, the
+	-- crosshair's press moved on the screen
+	if P.press then
+		if C.hold then
+			local w, h = screen()
+			local dx, dy = ui_utils.mouse_look_move()
+			C.hold[1] = math.max(-w / 2, math.min(w / 2, C.hold[1] + dx))
+			C.hold[2] = math.max(-h / 2, math.min(h / 2, C.hold[2] + dy))
+		end
+		mx, my = 0, 0
+	end
 	C.yaw = (C.yaw + mx * 0.1) % 360
 	C.pitch = math.max(-89, math.min(89, C.pitch + my * 0.1))
 	if TOUCH then
@@ -3940,6 +4129,11 @@ magic.SubscribeToEvent("command_seq:kit_click_at", function(_, data)
 			tonumber(y) or 0, tonumber(z) or 0))
 	local w, h = screen()
 	log:info(string.format("kit: a click at %d,%d", sp.x * w, sp.y * h))
+	if b ~= "right" and M.play_press(sp.x * w, sp.y * h, function()
+		return sp.x * w, sp.y * h
+	end) then
+		return M.part_up()
+	end
 	click(sp.x * w, sp.y * h, b ~= "right")
 end)
 

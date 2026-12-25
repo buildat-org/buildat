@@ -2421,8 +2421,8 @@
 		}
 		log_i(MODULE, "Peer %zu from session %s to session %s (scene %s)",
 				peer, cs(itos(from)), cs(itos(to)), cs(app_scene(scene, to)));
-		m_server->emit_event("kit:change_scene", new ChangeScene(peer,
-				app_scene(scene, to), pos[0], pos[1], pos[2]));
+		change_scene(new ChangeScene(peer, app_scene(scene, to), pos[0], pos[1],
+				pos[2]));
 	}
 
 	// [KIT_INVENTORY_PLAY] A player into a game session from the default

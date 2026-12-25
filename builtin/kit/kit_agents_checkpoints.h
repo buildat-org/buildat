@@ -11,8 +11,12 @@
 	// own store (from a draft too): {"by", "time" (Unix seconds), "authored"
 	// (the save's row of that name, load_composition()'s form), "start" (the
 	// row "start": each instance's start state), "edits" (an export's
-	// edits.bin, kit_world_edits zlib'd, in base64; "": none)}, at most
-	// checkpoint_caps() of them. A restore (checkpoint_restore()) writes the
+	// edits.bin, kit_world_edits zlib'd, in base64; "": none), "own"
+	// ([KIT_CHECKPOINT_WHOLE] own_rows(): the game's types, items, sounds,
+	// voxel types, prefabs and recipe textures, {key: the row's text}; none
+	// in one made before)}, at most checkpoint_caps() of them. The uploaded
+	// textures are not in it: the save has each by its bytes' hash, once,
+	// and never deletes one. A restore (checkpoint_restore()) writes the
 	// start, in the main round and Stopped only; from a draft it is refused:
 	// the draft is a copy and stays as it is (one rule: a checkpoint holds
 	// the start, a restore writes it).
@@ -61,7 +65,63 @@
 		sv_<std::pair<ss_, ss_>> files;
 		edits_file(files, scenes);
 		r.set("edits", files.empty() ? ss_() : base64(files[0].second));
+		json::Value own = json::object();
+		for(const auto &o : own_rows())
+			own.set(o.first, o.second);
+		r.set("own", own);
 		return r.stringify();
+	}
+
+	Module::OwnDiff Module::own_diff(const json::Value &c)
+	{
+		OwnDiff d;
+		const json::Value &was = c.get("own");
+		const std::map<ss_, ss_> now = own_rows();
+		// (who put a type is no difference)
+		auto same = [](const ss_ &key, const ss_ &a, const ss_ &b){
+			if(a == b || key.compare(0, 5, "type:") != 0)
+				return a == b;
+			const json::Value x = json::load_string(a.c_str()),
+					y = json::load_string(b.c_str());
+			return jstr(x, "source") == jstr(y, "source") &&
+					jstr(x, "client") == jstr(y, "client");
+		};
+		for(auto &n : now)
+			if(!was.get(n.first).is_string())
+				d.added.push_back(n.first);
+		for(const auto &kind : OWN_KINDS){
+			const ss_ pre = ss_(kind.first)+":";
+			for(json::Iterator it(was); was.is_object() && it; ++it){
+				const ss_ k = it.key();
+				if(k.compare(0, pre.size(), pre) != 0 || !(*it).is_string())
+					continue;
+				auto n = now.find(k);
+				if(n == now.end())
+					d.gone.push_back(k);
+				else if(!same(k, (*it).as_string(), n->second))
+					d.changed.push_back(k);
+			}
+		}
+		return d;
+	}
+
+	// "types local/a, local/b; prefabs x/y", 12 names a kind at most
+	ss_ Module::own_text(const sv_<ss_> &keys)
+	{
+		ss_ s;
+		for(const auto &kind : OWN_KINDS){
+			const ss_ pre = ss_(kind.first)+":";
+			size_t n = 0;
+			for(const ss_ &k : keys){
+				if(k.compare(0, pre.size(), pre) != 0 || ++n > 12)
+					continue;
+				s += (n > 1 ? ", " : (s.empty() ? "" : "; ")+ss_(kind.second)+" ")+
+						k.substr(pre.size());
+			}
+			if(n > 12)
+				s += " and "+itos(n - 12)+" more";
+		}
+		return s;
 	}
 
 	// The start kept as checkpoint name (one so named replaced), within the
@@ -78,8 +138,7 @@
 			if(c.first != name)
 				total += c.second;
 		if(!have.count(name) && have.size() >= max_n){
-			why = itos(max_n)+" checkpoints a game at most: delete one first "
-					"(checkpoint with delete: true)";
+			why = itos(max_n)+" checkpoints a game at most: delete one first";
 			return false;
 		}
 		if(total + row.size() > max_b){
@@ -124,7 +183,7 @@
 		return why.empty();
 	}
 
-	ss_ Module::checkpoint_list()
+	json::Value Module::checkpoint_list()
 	{
 		size_t max_n = 0, max_b = 0, total = 0;
 		checkpoint_caps(max_n, max_b);
@@ -150,6 +209,16 @@
 						edits.get("scenes").is_object() && it; ++it)
 					cells += (*it).get("cells").size() / 5;
 			e.set("cells", cells);
+			const json::Value &own = r.get("own");
+			std::map<ss_, int64_t> counts;
+			for(json::Iterator it(own); own.is_object() && it; ++it)
+				counts[it.key().substr(0, it.key().find(':'))]++;
+			json::Value oj = json::object();
+			for(const auto &kind : OWN_KINDS)
+				if(counts[kind.first])
+					oj.set(kind.second, counts[kind.first]);
+			if(own.is_object())
+				e.set("own", oj);
 			l.append(e);
 			total += c.second;
 		}
@@ -157,7 +226,45 @@
 		o.set("bytes", (int64_t)total);
 		o.set("max_checkpoints", (int64_t)max_n);
 		o.set("max_bytes", (int64_t)max_b);
-		return o.stringify();
+		return o;
+	}
+
+	// [KIT_CHECKPOINT_WHOLE] "kit:checkpoints" {"op": "list" | "make" |
+	// "restore" | "delete", "name"} from a builder's editor with the tools
+	// on, what an agent's tools do; answered with "kit:checkpoints" {"op",
+	// "ok", "text", and checkpoint_list()'s after it}
+	void Module::on_checkpoints(const network::Packet &packet)
+	{
+		SessionScope sc(*this, session_of_peer(packet.sender));
+		const size_t peer = packet.sender;
+		const json::Value j = packet.data.size() <= 4096 ?
+				json::load_string(packet.data.c_str()) : json::null();
+		const ss_ op = j.is_object() ? jstr(j, "op").substr(0, 16) : "";
+		ss_ text = j.is_object() ? tools_rights(peer) : "not a JSON object of at "
+				"most 4096 bytes";
+		if(text.empty() && !edit_allowed(peer))
+			text = "too many at once: wait a moment";
+		const bool may = text.empty();
+		bool failed = !may;
+		if(!may){
+			text = "Refused: "+text;
+		} else if(op == "make" || op == "restore" || op == "delete"){
+			json::Value a = json::object();
+			a.set("name", jstr(j, "name"));
+			a.set("delete", op == "delete");
+			text = agent_checkpoint(op == "restore", m_peers[peer], a, failed);
+		} else if(op != "list"){
+			failed = true;
+			text = "Refused: op: list, make, restore or delete";
+		}
+		if(failed && peer_logs(peer))
+			log_i(MODULE, "Checkpoints (%s) by peer %zu: %s", cs(op), peer,
+					cs(text));
+		json::Value a = may ? checkpoint_list() : json::object();
+		a.set("op", op);
+		a.set("ok", !failed);
+		a.set("text", text);
+		network::send(m_server, peer, "kit:checkpoints", a.stringify());
 	}
 
 	// checkpoint (make, delete) and restore_checkpoint, in the agent's
@@ -175,7 +282,7 @@
 		if(restore && m_active)
 			return "Refused: in your draft: a restore writes the main round's "
 					"start, and the draft is a copy that stays as it is "
-					"(leave_draft, or publish, first)";
+					"(leave the draft, or publish it, first)";
 		const ss_ who = p.name;
 		SessionScope sc(*this, 0);
 		if(restore)
@@ -183,7 +290,7 @@
 		if(a.get("delete").is_true()){
 			ss_ v;
 			if(!m_kit_store->get("checkpoint:"+name, v))
-				return "Refused: no checkpoint \""+name+"\" (list_checkpoints)";
+				return "Refused: no checkpoint \""+name+"\"";
 			m_kit_store->remove("checkpoint:"+name);
 			log_i(MODULE, "%s deletes checkpoint \"%s\"", cs(who), cs(name));
 			failed = false;
@@ -206,12 +313,12 @@
 		failed = true;
 		ss_ row, why;
 		if(!m_kit_store->get("checkpoint:"+name, row))
-			return "Refused: no checkpoint \""+name+"\" (list_checkpoints)";
+			return "Refused: no checkpoint \""+name+"\"";
 		if(m_host.persistent)
 			return "Refused: the world is persistent: it has no start";
 		if(m_session.running)
 			return "Refused: the main round is Running: a restore writes its "
-					"start, which Stop shows (stop first, asking the builder)";
+					"start, which Stop shows (stop first)";
 		if(!m_session.restore.empty())
 			return "Refused: "+itos(m_session.restore.size())+" sections the "
 					"last Stop puts back wait for their load";
@@ -222,16 +329,175 @@
 			return "Refused: checkpoint \""+name+"\" has no composition";
 		if(!checkpoint_edits(c, edits, why))
 			return "Refused: checkpoint \""+name+"\": "+why;
+		// [KIT_CHECKPOINT_WHOLE] The game's own rows it has that are gone or
+		// differ now, to put back (one from before has none: whole false);
+		// those added since stay
+		const bool whole = c.get("own").is_object();
+		const OwnDiff od = whole ? own_diff(c) : OwnDiff();
+		sv_<std::pair<ss_, json::Value>> types; // name -> its row
+		sv_<ss_> puts = od.gone;
+		puts.insert(puts.end(), od.changed.begin(), od.changed.end());
+		for(const ss_ &k : puts){
+			const json::Value row = json::load_string(jstr(c.get("own"), k.c_str()).c_str());
+			if(!row.is_object())
+				return "Refused: checkpoint \""+name+"\": its "+k+" does not read";
+			if(k.compare(0, 5, "type:") == 0)
+				types.push_back({k.substr(5), row});
+		}
+		for(const auto &cap : {std::make_pair("item:", MAX_ITEM_TYPES),
+				std::make_pair("sound:", MAX_SOUNDS),
+				std::make_pair("voxel:", MAX_VOXEL_TYPES),
+				std::make_pair("weave:", MAX_WEAVES)}){
+			size_t n = m_store->list(cap.first).size();
+			for(const ss_ &k : od.gone)
+				n += k.compare(0, strlen(cap.first), cap.first) == 0;
+			if(n > cap.second)
+				return "Refused: checkpoint \""+name+"\": with what was added "
+						"since it would be "+itos(n)+" "+cap.first+" rows, "+
+						itos(cap.second)+" at most";
+		}
+		// An entity of a draft on a type that changes would lose what the
+		// older file does not take, and no checkpoint has the draft (a game
+		// session's are its round's only)
+		std::set<ss_> named;
+		for(auto &t : types)
+			named.insert(t.first);
+		ss_ open;
+		each_session([&]{
+			const GameSession *g = active_session();
+			if(!g || !(g->draft || g->bench))
+				return;
+			ss_ on;
+			auto look = [&](const Entity &e){
+				for(const Instance &in : e.comps)
+					if(on.empty() && named.count(in.type))
+						on = in.type;
+			};
+			for(auto &e : m_entities)
+				look(e.second);
+			for(auto &r : m_removed)
+				look(r.second.e);
+			if(!on.empty())
+				open += (open.empty() ? "" : ", ")+on+" "+session_where(m_active);
+		});
+		if(!open.empty())
+			return "Refused: checkpoint \""+name+"\" changes types in use: "+
+					open+": publish or leave it first (nothing changed)";
+		// Players' kept state (best times) is in no checkpoint: what these
+		// versions of the types do not declare goes
+		std::map<ss_, std::set<ss_>> kept_was;
+		for(auto &t : types)
+			if(m_types.count(t.first))
+				kept_was[t.first] = m_types[t.first].kept;
 		const ss_ before = cut_utf8("before restore "+name, 128);
 		size_t bytes = 0, ents = 0, cells = 0;
+		// What a refusal from here on puts back: store rows ("": none) and
+		// types as they were
+		sv_<std::pair<ss_, ss_>> rows_was;
+		sv_<std::pair<ss_, json::Value>> types_was;
+		auto set_row = [&](const ss_ &k, const ss_ &v){
+			ss_ was;
+			m_store->get(k, was);
+			rows_was.push_back({k, was});
+			if(!v.empty())
+				m_store->set(k, v);
+		};
+		set_row("checkpoint:"+before, "");
 		if(!checkpoint_put(before, who, why, bytes, ents, cells))
 			return "Refused: the start as it is is kept first as \""+before+
 					"\", and "+why;
-		// The composition: one edit, one undo
+		auto reload_rows = [&]{
+			m_prefabs.clear();
+			m_bad_prefabs.clear();
+			m_prefab_palette.clear();
+			load_builder_voxels();
+			load_items();
+			load_sounds();
+			load_prefab_palette();
+		};
+		auto back_out = [&](const ss_ &w){
+			for(size_t i = types_was.size(); i-- > 0;){
+				const ss_ e = swap_local(types_was[i].first, types_was[i].second,
+						false);
+				if(!e.empty())
+					log_w(MODULE, "%s as it was: %s", cs(types_was[i].first),
+							cs(e));
+			}
+			m_store->batch([&]{
+				for(auto &r : rows_was)
+					if(r.second.empty())
+						m_store->remove(r.first);
+					else
+						m_store->set(r.first, r.second);
+			});
+			if(!puts.empty())
+				reload_rows();
+			log_i(MODULE, "%s's restore of checkpoint \"%s\" refused, all as it "
+					"was: %s", cs(who), cs(name), cs(w));
+			return "Refused: checkpoint \""+name+"\": "+w+" (nothing changed)";
+		};
+		// The types tried in the present ones' places, no entity told yet
+		for(auto &t : types){
+			auto lt = m_local_types.find(t.first);
+			const json::Value was = lt == m_local_types.end() ? json::Value() :
+					lt->second;
+			why = local_refusal(t.first, jstr(t.second, "source"),
+					jstr(t.second, "client"));
+			if(why.empty())
+				why = swap_local(t.first, t.second, false);
+			if(!why.empty())
+				return back_out("its type "+t.first+" does not load: "+why);
+			types_was.push_back({t.first, was});
+		}
+		// One transaction, the composition and its start with them: a server
+		// killed from here on opens with all of it, not the old composition
+		// on these types. simplified: not the voxels, written as they are put
+		m_store->batch([&]{
+			for(const ss_ &k : puts)
+				set_row(k, jstr(c.get("own"), k.c_str()));
+			if(c.get("start").is_object())
+				set_row("start", c.get("start").stringify());
+			set_row("authored", au.stringify());
+		});
+		if(!puts.empty())
+			reload_rows();
 		std::map<uint64_t, json::Value> want;
 		const json::Value &es = au.get("entities");
 		for(unsigned i = 0; i < es.size(); i++)
 			want[(uint64_t)json::jint(es.at(i), "id", 0)] = es.at(i);
+		// and its entities on them
+		if(whole){
+			for(auto &w : want)
+				m_pending_ids.insert(w.first);
+			why.clear();
+			for(auto &w : want){
+				Entity n;
+				if(w.first >= 2 && !entity_from_json(w.second, n, why))
+					break;
+				why.clear();
+			}
+			m_pending_ids.clear();
+			if(!why.empty())
+				return back_out(why);
+		}
+		// All of it takes: the types told to the entities and the clients
+		for(auto &t : types)
+			local_swapped(t.first, t.second);
+		sv_<ss_> bad;
+		if(!puts.empty()){
+			send_item_types(-1);
+			send_sounds(-1);
+			each_session([&]{
+				for(const ss_ &k : puts)
+					if(k.compare(0, 7, "prefab:") == 0)
+						drop_free_models(k.substr(7));
+				sync_free_objects();
+			});
+			for(const ss_ &k : m_store->list("prefab:"))
+				if(!m_prefabs.count(k.substr(7)))
+					bad.push_back(k);
+		}
+		// The composition: one edit, one undo
 		std::map<uint64_t, ss_> have;
 		const json::Value now = authored_json();
 		const json::Value &ns = now.get("entities");
@@ -332,20 +598,49 @@
 				"samples, %zu decorations); the start before kept as \"%s\"%s",
 				cs(who), cs(name), change.size(), put, secs, left, maps, samples,
 				decors, cs(before), cs(map_why));
+		save_authored(true);
 		history(who, "restored checkpoint \""+name+"\"");
-		for(auto &pp : m_peers)
-			if(pp.second.editing)
-				send_state(pp.first);
+		send_state_all();
+		ss_ own;
+		if(!whole)
+			own = "; it was made by an older Buildat, without the game's types, "
+					"prefabs, items, sounds and voxel types: those stay as they "
+					"are now";
+		if(!puts.empty())
+			own += "; put back as they were: "+own_text(puts);
+		for(const ss_ &k : od.changed)
+			if(k.compare(0, 6, "voxel:") == 0){
+				own += " (a voxel type that changed is drawn so at the server's "
+						"next start)";
+				break;
+			}
+		if(!od.added.empty())
+			own += "; added since, kept: "+own_text(od.added);
+		if(!bad.empty())
+			own += "; not loading with these types: "+own_text(bad);
+		ss_ lost;
+		for(auto &t : kept_was)
+			for(const ss_ &k : t.second)
+				if(!m_types[t.first].kept.count(k))
+					lost += (lost.empty() ? "" : ", ")+t.first+"'s "+k;
+		if(!lost.empty())
+			own += "; kept state (best times and the like) these versions do not "
+					"declare is gone for good, \""+before+"\" does not have it: "+
+					lost;
+		log_i(MODULE, "The checkpoint's own rows: %zu put back, %zu added since "
+				"kept, %zu prefabs not loading%s", puts.size(), od.added.size(),
+				bad.size(), whole ? "" : " (none in it)");
 		failed = false;
 		return "Checkpoint \""+name+"\" is the game's start again: "+
 				itos(change.size())+" entities changed (one edit: undo takes it "
-				"back, not the voxels), "+itos(put)+" edited voxel cells in "+
+				"back, not the voxels"+(puts.empty() ? "" : " nor the types and "
+				"the rest put back")+"), "+itos(put)+" edited voxel cells in "+
 				itos(secs)+" sections generated again"+(left ? " ("+itos(left)+
 				" cells of voxels this server lacks left out)" : ss_())+(maps ?
 				", "+itos(maps)+" heightmaps generated again under its "+
 				itos(samples)+" edited samples and "+itos(decors)+" placed "
-				"decorations" : ss_())+map_why+"; the start before is the "
-				"checkpoint \""+before+"\"";
+				"decorations" : ss_())+map_why+own+"; the start before is the "
+				"checkpoint \""+before+"\": restoring that takes all of this back";
 	}
 
 	void Module::diff_entities(const json::Value &was, const json::Value &now,
@@ -582,6 +877,25 @@
 				return "Refused: checkpoint \""+cp+"\": "+why;
 			SessionScope sc(*this, 0);
 			diff_entities(c.get("authored"), authored_json(), d);
+			if(c.get("own").is_object()){
+				const OwnDiff od = own_diff(c);
+				for(const auto &x : {std::make_pair("added", &od.added),
+						std::make_pair("removed", &od.gone),
+						std::make_pair("changed", &od.changed)})
+					for(const ss_ &k : *x.second)
+						for(const auto &kind : OWN_KINDS){
+							const size_t n = strlen(kind.first);
+							if(k.compare(0, n, kind.first) != 0 || k[n] != ':')
+								continue;
+							json::Value h = json::object();
+							h.set("name", k.substr(n + 1));
+							h.set("change", x.first);
+							d.add(kind.second, h);
+						}
+			} else {
+				d.o.set("note", "made by an older Buildat: the types, prefabs, "
+						"items, sounds and voxel types are not in it");
+			}
 			// Each World's edited cells then and now
 			std::set<ss_> scenes;
 			for(json::Iterator it(edits.get("scenes"));
@@ -645,7 +959,9 @@
 		diff_cells(cells, d);
 		ss_ sum;
 		for(const char *k : {"added", "removed", "moved", "renamed", "params",
-				"components", "links", "comments", "voxel cells", "voxel areas"})
+				"components", "links", "comments", "voxel cells", "voxel areas",
+				"types", "items", "sounds", "voxel types", "prefabs",
+				"recipe textures"})
 			if(d.n[k])
 				sum += (sum.empty() ? "" : ", ")+itos(d.n[k])+" "+k;
 		d.o.set("against", against);
@@ -1255,7 +1571,8 @@
 			"and yaw, ortho or not) or side fit that entity's look and "
 			"frame_margin m round it to each player's screen, portrait or "
 			"landscape, the body not followed (an entity with no look: what its "
-			"client part draws); frame_turn turns top_down a quarter where the "
+			"client part draws, or any entity's box its client part sets: "
+			"e:frame_box); frame_turn turns top_down a quarter where the "
 			"area shows larger so. The input frame (an entity id, a box [x0, y0, "
 			"z0, x1, y1, z1] or a point [x, y, z]; 0 back to the param's) is the "
 			"sender's, else everyone's, as camera_target; c:set_param{player = "
@@ -1601,9 +1918,13 @@
 				"in its sandbox. Its handlers get e: e.id, e.node (its "
 				"replicated node: children and components of your own under "
 				"it), e.state (the shared state), e:shown(key) (as drawn: a "
-				"per_player state this player's own), e:predict(key, v, secs), "
+				"per_player state this player's own), e:predict(key, v, secs) "
+				"(shown so at once, a per_player state too, till the server's "
+				"value changes or secs, 1, pass; no on_state for it nor for its "
+				"end: draw again yourself), "
 				"e.mine, e.you, e:near(d), e:log(text) (that client's own log, "
-				"not get_log). local kit = require(\"buildat/module/kit\") has "
+				"not get_log), e:frame_box and e:view_area (a board's framing, "
+				"below). local kit = require(\"buildat/module/kit\") has "
 				"19 names: shared, pointed, use, body_state, body_pos, seated, "
 				"shake, effect, mark, clear_marks, ui_keys, press_action, "
 				"key_down, key_name, key_text, material, report, shapes and "
@@ -1640,7 +1961,21 @@
 				"on_click(e, hit): a click or tap in play that no usable entity "
 				"or nearer voxel takes, hit.at where it meets the plane through "
 				"e.node square to its up, in e.node's frame (a turned board too); "
-				"return true to take it. kit.report(value) from a handler (a "
+				"return true to take it. Dragging (a piece, a swipe): "
+				"on_press(e, hit), the button or finger going down, asked before "
+				"on_click by the same rules; return true and the part has the "
+				"pointer till it lifts, the camera still: on_drag(e, hit) as it "
+				"moves, once past a tap's 8 pixels, on_release(e, hit) at the "
+				"end, with hit.from (where it began, as hit.at), hit.secs (since "
+				"then), hit.moved (false: a tap) and hit.cancelled (a second "
+				"finger, a menu, the round stopping: put the piece back). A press "
+				"it takes is no on_click; one it does not is, as without "
+				"on_press. hit.at goes on past the board's edge. A swipe: "
+				"hit.moved and hit.secs under 0.3 or so. Report at on_release, "
+				"not each on_drag. A type's use_when = \"<state>\": while that "
+				"state is false (a per_player one: that player's own) a click "
+				"goes through its entity. "
+				"kit.report(value) from a handler (a "
 				"number, string, bool or table, 1 KB of JSON at most) runs the "
 				"server type's on_report(c, by, value): by the sender, a player "
 				"of the running round (a lobby's too); within their actions' 20 "
@@ -1649,6 +1984,19 @@
 				"budget on it is disabled for everyone). The shapes' material "
 				"is shared. A board game needs no cell entities and no raw "
 				"packets. "
+				// [KIT_PART_FRAME]
+				"A board laid out by the screen's shape sets the box "
+				"kit/controls' frame fits for it: e:frame_box({x0, y0, z0, x1, "
+				"y1, z1}) in e.node's frame (nil: its look or drawing again; "
+				"frame_margin still added), from magic.ui.root's width / height "
+				"as that changes: local hx = hz * width / height, box {-hx, 0, "
+				"-hz, hx, 0, hz}; on_add forgets the last ratio (e.ratio = nil): "
+				"put_type again takes the box away, e's own fields stay. "
+				"e:view_area() is what the camera shows now of "
+				"e.node's plane y = 0 (x0, z0, x1, z1 and the four corners "
+				"[1]...[4] as {x, z}; nil: the plane not across the view), "
+				"e:view_area(true) the part the HUD leaves: read it, do not size "
+				"the box by it. "
 				"Urho3D: require(\"buildat/extension/urho3d\"), the sandbox's "
 				"classes; change only what you made under e.node, never Kit's "
 				"own nodes. Refused: node:GetScene(), a global set in a handler "
@@ -1665,7 +2013,8 @@
 				"play_input runs up to 16 steps in order: keys or the game's "
 				"actions held for up to 4 s (looking, jumping, using an entity "
 				"first), a button on its screen pressed (Play in a lobby), "
-				"try_input as your body, a wait, a picture of its screen (two "
+				"a tap or a drag at a pixel of its screen (buttons, client parts, "
+				"usable entities), try_input as your body, a wait, a picture of its screen (two "
 				"with a wait between catch a fade or a pop); it answers where "
 				"the body went, its state (health, score, inventory) and what "
 				"entities emitted meanwhile (an output emitted again is one "
@@ -1678,7 +2027,14 @@
 				"parts and the movement's draw run there as for a player. "
 				"play_join names it (\"Your body is player:<id>\"): per_player "
 				"state is keyed by that by, not by the body's name "
-				"(\"<account>'s agent\") nor a draft's session.by.\n"
+				"(\"<account>'s agent\") nor a draft's session.by. "
+				// [KIT_AGENT_SECOND_PLAYER]
+				"A game for several (a board game's seats, a kit/table) alone: "
+				"play_join, then play_join with body: 2 (to 4); "
+				"body in play_input and try_input says who moves (1 "
+				"unless given); each has its own by, per_player state and "
+				"screen. The one that does not move stands still (no keys, no "
+				"physics), and all must be in one scene to change between them.\n"
 				// [KIT_AGENT_FEEDBACK_1117] 11
 				"- get_history: who changed what and when, since a time.\n"
 				// [KIT_AGENT_NEXT_2]
@@ -1706,7 +2062,9 @@
 				"the start; publish writes it into the start (refused with goal "
 				"warnings unless anyway); leave_draft drops it. It ends after 5 "
 				"minutes without a call of yours. checkpoint keeps the start "
-				"under a name (at most 16 and 32 MiB a game), list_checkpoints lists "
+				"under a name (at most 16 and 32 MiB a game) with the game's own "
+				"types, prefabs, items, sounds and voxel types, so rules and "
+				"layout go back together; list_checkpoints lists "
 				"them, diff with checkpoint compares one with the start now, "
 				"restore_checkpoint puts one back (in the main round, Stopped; "
 				"the start before kept as \"before restore <name>\"). playtest "

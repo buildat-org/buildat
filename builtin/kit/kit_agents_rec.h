@@ -208,7 +208,7 @@
 			const Peer &p = pp.second;
 			auto ri = m_recs.find(peer);
 			if(ri == m_recs.end()){
-				if(p.name.empty() || !p.player || p.still || peer == m_cam.peer ||
+				if(p.name.empty() || !p.player || p.still || camera_peer(peer) ||
 						agent_of(peer) || now < m_rec_later[peer] || !rec_store())
 					continue;
 				if(!can_edit_u(peer)){

@@ -141,6 +141,46 @@ namespace kit {
 				", voxels the scene has not left out" : "");
 	}
 
+	// A prefab's models' names up to the voxels_version
+	static ss_ free_models_of(const ss_ &of)
+	{
+		uint32_t h = 2166136261u;
+		for(char c : of)
+			h = (h ^ (unsigned char)c) * 16777619u;
+		char hex[16];
+		snprintf(hex, sizeof hex, "%08x", h);
+		return "kitfree_"+ss_(hex)+"_";
+	}
+
+	// [KIT_CHECKPOINT_WHOLE] A prefab's row put back, its versions going back
+	// too: its models and their objects go, for sync_free_objects() to make
+	// (a model is made once by its name)
+	void Module::drop_free_models(const ss_ &of)
+	{
+		const ss_ pre = free_models_of(of);
+		auto is = [&](const ss_ &m){
+			return m.compare(0, pre.size(), pre) == 0;
+		};
+		for(auto it = m_free_objects.begin(); it != m_free_objects.end();)
+			if(is(it->second.model))
+				it = m_free_objects.erase(it);
+			else
+				++it;
+		voxel_objects::access(m_server, [&](voxel_objects::Interface *iv){
+			for(auto &sm : m_free_models)
+				for(auto it = sm.second.begin(); it != sm.second.end();){
+					if(!is(*it)){
+						++it;
+						continue;
+					}
+					// (its objects with it)
+					if(iv->get_instance(sm.first))
+						iv->get_instance(sm.first)->remove_model(*it);
+					it = sm.second.erase(it);
+				}
+		});
+	}
+
 	void Module::sync_free_objects()
 	{
 		voxel_objects::Interface *iv = nullptr;
@@ -171,12 +211,7 @@ namespace kit {
 			voxel_objects::Instance *vo = iv->get_instance(ref);
 			if(!vo)
 				vo = iv->create_instance(ref);
-			uint32_t h = 2166136261u;
-			for(char c : of)
-				h = (h ^ (unsigned char)c) * 16777619u;
-			char hex[16];
-			snprintf(hex, sizeof hex, "%08x", h);
-			const ss_ shared = "kitfree_"+ss_(hex)+"_"+itos(voxels_version(*pf));
+			const ss_ shared = free_models_of(of)+itos(voxels_version(*pf));
 			const json::Value &vx = pf->get("voxels");
 			double w[3], wy, wp, wr;
 			Turn wq;

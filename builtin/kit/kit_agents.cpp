@@ -259,8 +259,13 @@ namespace kit {
 				"\"Still starting\" (an error): call again. One agent plays at "
 				"a time. Its answer names the body's by (\"player:<id>\"): the "
 				"key of per_player state, not the body's name; and its screen's "
-				"buttons and texts, as play_input's.",
-				R"J({"type": "object", "properties": {}})J", ""},
+				"buttons and texts, as play_input's. body: 2 to 4 joins another "
+				"body beside the first (\"<account>'s agent 2\", with its own by, "
+				"per_player state, items and seat: a game for two tried alone), "
+				"or goes back to one you have: the server's camera plays one at "
+				"a time, the others stand where they are, still in the game.",
+				R"J({"type": "object", "properties": {"body": {"type": "integer",
+				"minimum": 1, "maximum": 4, "description": "Which body of yours, 1 unless given"}}})J", ""},
 			{"play_input", "play_input", "Plays your body as a player's client "
 				"does (keys predicted and all): steps, up to 16, in order: "
 				"{keys, seconds, yaw, pitch, jump, use, actions}: keys held "
@@ -279,9 +284,15 @@ namespace kit {
 				"[x, y], width, height}: a touch's tap at that pixel of a screen "
 				"of that size (the last picture's unless given): a kit/ui_button "
 				"there pressed and let go at once (an action's held one tick), "
-				"else the usable entity there used. At most 6 s of keys and "
-				"waits, each new screen size 0.3 s of them (for client parts to "
-				"redraw; the first before the steps), 4 pictures. "
+				"else as a player's click: a client part's (its on_press and "
+				"on_release, or on_click), else the usable entity there used; "
+				"{drag: [x0, y0, x1, y1], seconds, width, height}: a finger "
+				"down, moved and lifted in seconds (0.05 to 4, 0.3 unless "
+				"given: a swipe), for the client part whose on_press takes it "
+				"(none: nothing; it turns no camera, scrolls no list). At most "
+				"6 s of keys, waits and drags, each new screen size 0.3 s of "
+				"them (for client parts to redraw; the first before the steps), "
+				"4 pictures. "
 				"Without steps, one step's fields as parameters (press first, "
 				"picture: true one at the end). Answers your body's place before "
 				"and after, how far it moved, its components' states (health, "
@@ -290,15 +301,22 @@ namespace kit {
 				"did it), the screen's buttons (id, label; a list's rows) and "
 				"texts (each UI text up for your body, as its client shows it, "
 				"{value} filled), pictures: each one's step and t (s from "
-				"the start, when it was drawn), and taps: each one's step, t "
-				"and what it hit (pressed: a button's id; used: an entity's; "
-				"refused: why; ui: other UI; nothing; error). An output emitted again is one entry: count, the "
+				"the start, when it was drawn), and taps: each tap's and drag's "
+				"step, t and what it hit (pressed: a button's id; part: the id "
+				"of the entity whose client part took it, by handler, and "
+				"cancelled: why, for a press ended otherwise; used: an "
+				"entity's id; refused: why; ui: other UI; nothing; error). An "
+				"output emitted again is one entry: count, the "
 				"first value and t, last_value and last_t; mute: outputs left "
 				"out (\"<output>\" or \"<id>:<output>\", up to 16; muted: how "
-				"many were).",
+				"many were). body: which of your bodies plays it (play_join's), "
+				"its screen the pictures' and taps'; get_view then shows that "
+				"one's too.",
 				R"J({"type": "object", "properties": {
+				"body": {"type": "integer", "minimum": 1, "maximum": 4,
+					"description": "Which body of yours plays, 1 unless given"},
 				"steps": {"type": "array", "maxItems": 16, "items": {"type": "object",
-					"description": "One of: keys...; press, row; try_input; wait; picture, width, height; tap, width, height",
+					"description": "One of: keys...; press, row; try_input; wait; picture, width, height; tap, width, height; drag, seconds, width, height",
 					"properties": {
 					"keys": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
 					"actions": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
@@ -314,6 +332,8 @@ namespace kit {
 					"picture": {"type": "boolean"},
 					"tap": {"type": "array", "items": {"type": "number"}, "minItems": 2,
 						"maxItems": 2, "description": "[x, y]: pixels from the top left"},
+					"drag": {"type": "array", "items": {"type": "number"}, "minItems": 4,
+						"maxItems": 4, "description": "[x0, y0, x1, y1]: pixels, from and to"},
 					"width": {"type": "integer"}, "height": {"type": "integer"}}}},
 				"keys": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
 				"actions": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
@@ -327,8 +347,10 @@ namespace kit {
 					"description": "Outputs left out: \"<output>\" or \"<id>:<output>\""}}})J",
 				""},
 			{"play_leave", "play_leave", "Takes your body away: the server's "
-				"camera stops playing (as it does after 120 s unused).",
-				R"J({"type": "object", "properties": {}})J", ""},
+				"camera stops playing (as it does after 120 s unused). body: that "
+				"one of several alone; else all of them.",
+				R"J({"type": "object", "properties": {"body": {"type": "integer",
+				"minimum": 1, "maximum": 4}}})J", ""},
 			{"get_events", "=events", "What came for you since you last asked "
 				"(the last 50): try_input's answers (what its runs emitted), "
 				"what the entity you watch emitted (at most every 0.2 s: each "
@@ -779,7 +801,8 @@ namespace kit {
 				"line\"} (the inspector's tooltip)}; params = {name = {type = "
 				"\"number\"|\"string\"|\"bool\"|\"voxel\"|\"entity\"|\"position\", "
 				"default, min, max, choices = {...}}}; state = {name = {default, "
-				"shared = true (sent to the clients), kept = true (play never "
+				"shared = true (sent to the clients), per_player = true ({[by] = "
+				"value}, each client sent its own), kept = true (play never "
 				"resets it: Play, Stop, rounds and restarts keep it, only "
 				"clear_kept clears it, or one key of it; a game's best times by "
 				"c:name(by))}}; "
@@ -804,6 +827,8 @@ namespace kit {
 				"Running), on_input(c, input, value, by), on_use(c, by), "
 				"on_timer(c, name, player) (player: \"player:<id>\" when "
 				"c:after(s, name, {player = by}) set it, else nil), "
+				"on_report(c, by, value) (its client part's kit.report: a "
+				"player's word, check it), "
 				"on_params(c, changed), on_remove(c). c: "
 				"c.id, c.pos, c.params, c.state (read and write), "
 				"c:params_of(type) (the params of the same entity's component of "
@@ -877,11 +902,19 @@ namespace kit {
 				"f, r, jump or down), each item gone once its input is used. "
 				"client: an optional client part the clients run (sandboxed): a "
 				"table of on_add(e), on_state(e, key), on_update(e, dt), "
-				"on_remove(e), on_enter(e) and on_leave(e) (this client's own "
+				"on_remove(e), on_click(e, hit) (a click or tap on the board it "
+				"draws: hit.at {x, y, z} in e.node's frame; true: taken), "
+				"on_enter(e) and on_leave(e) (this client's own "
 				"predicted body in its zone, tested on the client in the "
 				"server's shapes, before the server's on_enter: "
 				"e:predict(\"taken\", true, 1) a gem gone at once); e.state, "
-				"e.node, e:log(text); require(\"buildat/module/kit\").shared one "
+				"e.node, e:shown(key) (a state as this client has it, its own of a "
+				"per_player one), e:frame_box({x0, y0, z0, x1, y1, z1}) (what a "
+				"kit/controls frame of it fits), e:view_area() (what the camera "
+				"shows of e.node's plane), e:log(text); kit = "
+				"require(\"buildat/module/kit\"): kit.report(value) to on_report, "
+				"kit.shapes(node, list) flat shapes and kit.text(node, str, "
+				"opts) drawn on a node made under e.node, kit.shared one "
 				"table every client part on that client shares (keys: your "
 				"type's name); no node:GetScene(), no globals set in a handler; "
 				"a handler that errs is off for that entity on that client, its "
@@ -1014,17 +1047,20 @@ namespace kit {
 				"goes back to: the main round's, from a draft too) as checkpoint "
 				"name, in the game's save: the composition (entities, "
 				"components, params, links, comments), each component's start "
-				"state and each World's edited voxels, heightmap samples and "
-				"placed decorations, as a save and an export hold them. The same "
-				"name again replaces it; delete: true deletes it. At most 16 "
+				"state, each World's edited voxels, heightmap samples and "
+				"placed decorations, and the game's own types (local/...), "
+				"prefabs, items, sounds, voxel types and recipe textures. The "
+				"same name again replaces it; delete: true deletes it (or the "
+				"builder: Checkpoints... in the editor's New tab). At most 16 "
 				"checkpoints and 32 MiB a game (list_checkpoints): past either, "
 				"it is refused: delete one first.",
 				R"J({"type": "object", "properties": {
 				"name": {"type": "string", "description": "1 to 64 bytes"},
 				"delete": {"type": "boolean"}}, "required": ["name"]})J", ""},
 			{"list_checkpoints", "=checkpoints", "The checkpoints: each one's "
-				"name, by, time (UTC), bytes, entities and edited voxel cells; "
-				"their total and the caps.",
+				"name, by, time (UTC), bytes, entities, edited voxel cells and "
+				"own (how many types, prefabs and so on; none: made by an older "
+				"Buildat, without them); their total and the caps.",
 				R"J({"type": "object", "properties": {}})J", ""},
 			{"restore_checkpoint", "restore", "Puts checkpoint name back as "
 				"the game's start: the composition (one edit, which undo takes "
@@ -1032,9 +1068,19 @@ namespace kit {
 				"voxels (each section edited now or then generated again, its "
 				"cells over it), a heightmap's edited samples and placed "
 				"decorations (the map generated again under them where they "
-				"differ). Only in the main round and Stopped: it is refused from "
-				"a draft (the draft is a copy and stays as it is: leave_draft "
-				"first) and while Running (stop first). The start as it was is "
+				"differ), and first the game's own types, prefabs, items, sounds "
+				"and voxel types that changed or were deleted since. Those added "
+				"since stay, listed in the answer, as is what was put back. A "
+				"type of its that no longer loads refuses it, nothing changed. "
+				"Undo does not take the types and the rest back: restoring "
+				"\"before restore <name>\" does. Players' kept state (kept = "
+				"true: best times) is in no checkpoint: what an older type does "
+				"not declare, and an entity's that goes, is lost for good. "
+				"Drafts and sessions share the types: refused while an open "
+				"draft has an entity on a type it changes. Only in the main "
+				"round and Stopped: it is refused from a draft (the draft is a "
+				"copy and stays as it is: leave_draft first) and while Running "
+				"(stop first, asking the builder). The start as it was is "
 				"kept first as the checkpoint \"before restore <name>\" "
 				"(replacing one so named); refused if that passes the caps.",
 				R"J({"type": "object", "properties": {"name": {"type": "string"}},
@@ -1045,7 +1091,10 @@ namespace kit {
 				"added, removed, moved (pos in its parent's frame, yaw, pitch, "
 				"roll), renamed, params (was and now), components added or "
 				"removed, links, comments; voxels: the cells changed, counted "
-				"per 16-cell box (its min and max cell). Each list 40 at most, "
+				"per 16-cell box (its min and max cell); with checkpoint, types, "
+				"prefabs, items, sounds, voxel types and recipe textures too: "
+				"{name, change: added, removed or changed since}. Each list 40 "
+				"at most, "
 				"the rest counted (<list>_more); summary sums it up.",
 				R"J({"type": "object", "properties": {"checkpoint": {"type": "string",
 				"description": "None: the draft against the start"}}})J", ""},
@@ -1089,12 +1138,14 @@ namespace kit {
 				"name goes to): \"nobody\" unless given (as a link from no "
 				"player: a timer's), \"me\" (your body: play_join's, a player as "
 				"any other), or a player's name in the round (\"this rider "
-				"crashed\").",
+				"crashed\"). body: 2 to 4: as that body of yours (play_join's).",
 				R"J({"type": "object", "properties": {"id": {"type": "integer"},
 				"input": {"type": "string"}, "value": {"description":
 					"As the input's type is; none for a \"none\" input"},
 				"as": {"type": "string", "description":
-					"\"nobody\" (unless given), \"me\" or a player's name"}},
+					"\"nobody\" (unless given), \"me\" or a player's name"},
+				"body": {"type": "integer", "minimum": 1, "maximum": 4,
+					"description": "As that body of yours (as me)"}},
 				"required": ["id", "input"]})J", R"J({"as": "nobody"})J"},
 			{"watch", "watch", "Watches entity id's outputs (one entity at a "
 				"time; 0 stops): what they emit comes in get_events.",
@@ -2751,7 +2802,7 @@ namespace kit {
 			return agent_state(p, a, failed);
 		// [KIT_AGENT_NEXT_1] 2, 3b
 		if(op == "=checkpoints")
-			return checkpoint_list();
+			return checkpoint_list().stringify();
 		if(op == "=diff")
 			return agent_diff(a, failed);
 		if(op == "=playtest")

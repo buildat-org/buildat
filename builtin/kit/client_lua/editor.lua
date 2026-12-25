@@ -2291,6 +2291,10 @@ local function new_tab(w)
 		button(r, "Export this game", function() M.export_game() end)
 		button(r, "Publish this game...", M.publish_game):SetName("publish project")
 	end
+	-- [KIT_CHECKPOINT_WHOLE]
+	button(row(w), "Checkpoints...", function()
+		NT.checkpoints("list")
+	end):SetName("checkpoints")
 	-- [KIT_SCENE_PACKAGES] The Aittas' scene packages, this project's
 	-- game's first, each added as a new scene; this scene exported as a
 	-- file (the scene list's Add from a file... takes it) or published
@@ -7604,6 +7608,141 @@ function NT.type_go_to_error(why)
 	end
 	log:info("kit editor: type: the error's line " .. line .. " of the " .. key)
 end
+
+-- [KIT_CHECKPOINT_WHOLE] The game's checkpoints (the agents' too): op done
+-- by the server on name, its answer ("kit:checkpoints", E.ck) the list
+-- again with the op's text under it
+function NT.checkpoints(op, name)
+	log:info("kit editor: checkpoints: " .. op .. " " .. tostring(name or ""))
+	E.ck = {text = op == "list" and "Reading..." or "Working..."}
+	buildat.send_packet("kit:checkpoints", network.write_json({op = op,
+			name = name}))
+	NT.checkpoints_window()
+end
+
+function NT.checkpoints_window()
+	-- (a checkpoint's row in two where its name, by and time, and buttons do
+	-- not fit beside each other)
+	local a, two = E.ck, NT.sh.on() or magic.ui.root.width / S.font < 880
+	local w, br = dialog("Checkpoints", two and 480 or 860)
+	a.win = W.dialog
+	local function para(p, s, c)
+		local t = text(p, s, c)
+		t:SetWordwrap(true)
+		t:SetFixedWidth(NT.sh.on() and (NT.sh.pane_w() - 36) / S.font or
+				math.min(two and 460 or 840, magic.ui.root.width / S.font - 36))
+	end
+	local function cut(s, n)
+		return #s > n and s:sub(1, n):gsub("[\192-\255][\128-\191]*$", "") ..
+				"..." or s
+	end
+	para(w, NT.sh.on() and "The game's start, kept under a name" or
+			"The game's start kept under a name: its entities, voxels, " ..
+			"types, prefabs, items and sounds.", DIM)
+	-- (over the list: the touch mode's pane shows a few rows)
+	local has, form = {}, row(w)
+	label(form, "Name:")
+	edit(form, E.ck_name or "", function(s)
+		E.ck_name = s
+	end):SetName("checkpoint name")
+	button(form, "Make", function()
+		local n = E.ck_name or ""
+		if has[n] then
+			NT.checkpoint_ask("make", n)
+		else
+			NT.checkpoints("make", n)
+		end
+	end):SetName("make checkpoint")
+	if (a.text or "") ~= "" then
+		para(w, a.text, a.ok == false and WARN or DIM)
+	end
+	local list = a.checkpoints or {}
+	table.sort(list, function(x, y)
+		return tostring(x.time) > tostring(y.time)
+	end)
+	for _, c in ipairs(list) do
+		local n = tostring(c.name)
+		has[n] = true
+		local r = row(w)
+		local t = text(r, cut(n, 36))
+		if two then
+			r = row(w)
+		else
+			t:SetFixedWidth(330)
+		end
+		t = text(r, cut(tostring(c.by), two and not NT.sh.on() and 14 or 20) .. ", " ..
+				tostring(c.time):sub(1, 16):gsub("T", " "), DIM)
+		if NT.sh.on() then
+			r = row(w)
+		else
+			t:SetFixedWidth(two and 270 or 320)
+		end
+		button(r, "Restore", function()
+			NT.checkpoint_ask("restore", n, c)
+		end):SetName("restore " .. n)
+		button(r, "Delete", function()
+			NT.checkpoint_ask("delete", n, c)
+		end):SetName("delete " .. n)
+	end
+	if a.checkpoints and #a.checkpoints == 0 then
+		text(w, "None yet", DIM)
+	end
+	br = br or row(w)
+	button(br, "Close", function()
+		drop("dialog")
+	end):SetName("checkpoints close")
+end
+
+function NT.checkpoint_ask(op, n, c)
+	-- (the server cuts the name at 128 bytes)
+	local again = false
+	for _, x in ipairs(E.ck.checkpoints or {}) do
+		again = again or x.name == ("before restore " .. n):sub(1, 128)
+	end
+	log:info("kit editor: checkpoints: ask " .. op .. " " .. n ..
+			(op == "restore" and again and ", replacing its before" or ""))
+	local w, br = dialog(op == "make" and "Replace a checkpoint" or
+			op == "restore" and "Restore a checkpoint" or
+			"Delete a checkpoint", 480)
+	for _, s in ipairs(op == "make" and {"Replace the checkpoint \"" .. n ..
+			"\" with the game's start as it is now?"} or op == "delete" and
+			{"Delete the checkpoint \"" .. n .. "\"? This can't be undone."} or
+			{"Put the game's start back to \"" .. n .. "\"?",
+			c.own and "Its types, prefabs, items and sounds go back too; what " ..
+			"was added since stays." or "It is from an older Buildat: the " ..
+			"game's types, prefabs, items and sounds stay as they are now.",
+			"The start as it is now is kept as \"before restore " .. n ..
+			"\"" .. (again and ", in place of the one there." or ".")}) do
+		local t = text(w, s)
+		t:SetWordwrap(true)
+		t:SetFixedWidth(NT.sh.on() and (NT.sh.pane_w() - 36) / S.font or
+				math.min(460, magic.ui.root.width / S.font - 36))
+	end
+	br = br or row(w)
+	button(br, op == "make" and "Replace" or op == "restore" and "Restore" or
+			"Delete", function()
+		NT.checkpoints(op, n)
+	end):SetName("checkpoint yes")
+	button(br, "Cancel", function()
+		NT.checkpoints_window()
+	end):SetName("checkpoint no")
+end
+
+buildat.sub_packet("kit:checkpoints", function(data)
+	local a = network.parse_json(data)
+	if type(a) ~= "table" then
+		return
+	end
+	log:info("kit editor: checkpoints: " .. tostring(a.op) .. ": " ..
+			(a.ok and "ok " or "no ") .. tostring(a.text or ""))
+	local open = E.ck and E.ck.win and W.dialog == E.ck.win
+	E.ck = a
+	if open then
+		NT.checkpoints_window()
+	elseif a.op ~= "list" then
+		E.status = tostring(a.text)
+	end
+end)
 
 -- The server's answer ("kit:type"): a get's files into the form, a put's
 -- or delete's text under it

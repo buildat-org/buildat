@@ -56,6 +56,14 @@
 #      portrait above it (the larger fit each); idle it is drawn at most 5
 #      times a second, fewer than the frames; its input target 4 (by
 #      nobody) frames the board, 8 back.
+#  14. [KIT_PART_FRAME] An entity whose client part sets its own framed box
+#      by the screen's shape (e:frame_box, 8 m high; local/fshape), the
+#      camera straight above: the area the camera shows of its plane
+#      (e:view_area) is that box, and a 4 x 2 m rectangle there as large in
+#      the picture as the area says; a box half the size eased to; cleared:
+#      its drawing framed, measured a few times a second once still, and a
+#      node the part adds then (plain Urho3D calls in on_update) framed;
+#      with frame_hud the area free of the HUD holds the framed box.
 set -u
 . "$(dirname "$0")/check_lib.sh"
 export BUILDAT_WORKBENCH_PROJECT=world
@@ -125,8 +133,57 @@ print("event kit_type " + json.dumps({"op": "put", "name": "fdrawn", "source": s
 # A group: no look, nothing drawn (a table its seats' boards are under)
 src = 'return {version = 1, about = {group = "Game", what = "kit_camera_frame_check\'s group"}}'
 print("event kit_type " + json.dumps({"op": "put", "name": "fgroup", "source": src}))
+# [KIT_PART_FRAME] (14) A flat 4 x 2 m rectangle; its box by its mode: 0 the
+# screen's shape, 8 m high, 1 half that, 2 none, 3 none and 40 frames later a
+# node 12 m wide
+src = '''return {
+	version = 1,
+	about = {group = "Game", what = "kit_camera_frame_check's board of the screen's shape"},
+	state = {mode = {default = 0, shared = true}},
+	inputs = {mode = "any"},
+	on_input = function(c, input, value)
+		c.state.mode = value
+	end,
+}'''
+client = '''local magic = require("buildat/extension/urho3d")
+local kit = require("buildat/module/kit")
+local function area(a)
+	return a and string.format("%.2f %.2f %.2f %.2f", a.x0, a.z0, a.x1, a.z1) or "none"
+end
+return {
+	on_add = function(e)
+		kit.shapes(e.node, {{pts = {{-2, -1}, {2, -1}, {2, 1}, {-2, 1}}, color = "#ff0000"}})
+	end,
+	on_state = function(e, key)
+		e.frames = 0
+	end,
+	on_update = function(e)
+		local r = magic.ui.root
+		local ratio, mode = r.width / r.height, e.state.mode
+		if ratio ~= e.ratio or mode ~= e.mode then
+			e.ratio, e.mode = ratio, mode
+			local h = mode == 1 and 2 or 4
+			e:frame_box(mode < 2 and {-h * ratio, 0, -h, h * ratio, 0, h} or nil)
+		end
+		e.frames = (e.frames or 0) + 1
+		if mode == 3 and e.frames == 40 then
+			local n = e.node:CreateChild("wide")
+			n.scale = magic.Vector3(12, 0.01, 0.5)
+			n.position = magic.Vector3(0, 0, 3)
+			local m = n:CreateComponent("StaticModel")
+			m.model = magic.cache:GetResource("Model", "Models/Box.mdl")
+		end
+		local s = "area " .. area(e:view_area()) .. " free " .. area(e:view_area(true))
+		if s ~= e.said then
+			e.said = s
+			e:log(s)
+		end
+	end,
+}'''
+print("event kit_type " + json.dumps({"op": "put", "name": "fshape", "source": src,
+	"client": client}))
 PY
-BOARD=4 CELL=5 DRAWN=6 GROUP=8 POINT="box 24,2.5,8,24,2.5,8" HALF="box 0,2,6,6,2.3,10"
+BOARD=4 CELL=5 DRAWN=6 GROUP=8 SHAPE=12 POINT="box 24,2.5,8,24,2.5,8" HALF="box 0,2,6,6,2.3,10"
 play() # out of the editor
 {
 	printf 'keypress F6\nwait_log 10000 kit editor: edit mode off\n'
@@ -166,8 +223,8 @@ EOF
 	edit '{"op": "place", "type": "kit/part", "pos": [0, 2, 8], "params": {"size": [12, 0.3, 4], "color": "#40a060"}}'
 	edit '{"op": "place", "type": "kit/part", "pos": [24, 2, 8], "params": {"size": [2, 1, 2], "color": "#e0c040"}}'
 	cat "$t/type.cmd"
-	printf 'wait_log 10000 fcell: Saved\nwait_log 10000 fdrawn: Saved\nwait_log 10000 fgroup: Saved\n'
-	n=$((n + 3))
+	printf 'wait_log 10000 fcell: Saved\nwait_log 10000 fdrawn: Saved\nwait_log 10000 fgroup: Saved\nwait_log 10000 fshape: Saved\n'
+	n=$((n + 4))
 	edit "{\"op\": \"add_component\", \"id\": $CELL, \"type\": \"local/fcell\"}"
 	edit '{"op": "place", "type": "local/fdrawn", "pos": [-20, 2, 8]}'
 	edit "{\"op\": \"link\", \"id\": $CELL, \"comp\": 1, \"output\": \"used\", \"to\": 3, \"input\": \"frame\"}"
@@ -393,6 +450,37 @@ EOF
 	printf 'event kit_edit {"op": "try", "id": %s, "input": "target", "value": %s}\n' $VIEW $GROUP
 	echo "wait_log 5000 kit editor: tried $VIEW's target"
 	play
+	# 14
+	back
+	vedit '{"op": "place", "type": "local/fshape", "pos": [0, 2, 40]}'
+	for p in 'angle 90' 'frame_margin 0' 'frame_hud false' 'frame_time 0.3'; do
+		vedit "{\"op\": \"set\", \"id\": 3, \"comp\": 0, \"param\": \"${p% *}\", \"value\": ${p#* }}"
+	done
+	try_frame $SHAPE
+	play
+	echo "wait_log_any 10000 kit: framed entity $SHAPE on 1024x600"
+	echo "wait_log_any 10000 client part: area -6.83 -4.00 6.83 4.00 free -6.83 -4.00 6.83 4.00"
+	shot shape
+	mode() # <value>
+	{
+		back
+		printf 'event kit_edit {"op": "try", "id": %s, "input": "mode", "value": %s}\n' $SHAPE $1
+		echo "wait_log 5000 kit editor: tried $SHAPE's mode"
+		play
+	}
+	mode 1
+	echo "wait_log_any 5000 client part: area -3.41 -2.00 3.41 2.00"
+	echo "wait_log_any 5000 kit: frame box eased to entity $SHAPE's new size"
+	mode 2
+	echo "wait_log_any 5000 client part: area -2.00 -1.17 2.00 1.17"
+	echo "wait_log_any 5000 kit: framed entity $SHAPE measured"
+	mode 3
+	echo "wait_log_any 5000 client part: area -6.00"
+	back
+	vedit '{"op": "set", "id": 3, "comp": 0, "param": "frame_hud", "value": true}'
+	play
+	echo "wait_log 5000 kit: frame room x"
+	shot shape_free
 	printf 'frames 10\nquit\n'
 } > "$t/vboss.cmds"
 cat > "$t/vport.cmds" <<EOF
@@ -594,5 +682,31 @@ grep -aq "kit: ui view $VIEW framed entity $BOARD on" "$t/vboss.log" ||
 grep -aoP "kit: ui view $VIEW framed entity \K[0-9]+" "$t/vboss.log" | tail -1 | grep -qx "$GROUP" ||
 	fail "the input target did not point the view back at the group ($t/vboss.log)"
 echo "ok: the input target framed the board, then the group again"
-echo "PASS: kit/controls' frame fits a board, an entity, one its client part draws, a box and a point to a landscape and a portrait screen (turned a quarter, a resize's too), top_down and side, ortho or not, eased; a walker's far click refused, body false has no body and uses from afar; screenshots $t/{landscape,blend,cell,box,drawn,ortho,side_ortho,side,nobody,point,reset,hud,hud_square,wide,group,portrait,pal,turned,view,view_portrait}.png; a kit/ui_view frames a group beside it, idle at its fps"
+# 14
+b=$t/vboss.log
+python3 -I - "$t/shape.png" <<'PY' || fail "the rectangle not as large in the picture as the shown area says ($t/shape.png)"
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+red = [(x, y) for y in range(im.height) for x in range(im.width)
+	if (lambda p: p[0] > 150 and p[1] < 90 and p[2] < 90)(im.getpixel((x, y)))]
+w = max(p[0] for p in red) - min(p[0] for p in red) + 1
+h = max(p[1] for p in red) - min(p[1] for p in red) + 1
+# (4 x 2 m of an area of 13.65 x 8 m)
+print("ok: the rectangle %d x %d px of %d x %d" % (w, h, im.width, im.height))
+sys.exit(not (abs(w - im.width * 4 / 13.653) < 4 and abs(h - im.height * 2 / 8) < 4))
+PY
+read -r mn mf <<< "$(grep -aoP "kit: framed entity $SHAPE measured \K[0-9]+ times in [0-9]+" "$b" | head -1 | sed 's/ times in / /')"
+awk -v n="${mn:-99}" -v f="${mf:-0}" 'BEGIN { exit !(n >= 1 && n <= 25 && n * 2 < f) }' ||
+	fail "the still drawing measured '$mn' times in '$mf' frames ($b)"
+read -r a0 a1 a2 a3 <<< "$(grep -aoP "client part: area .* free \K.*" "$b" | tail -1)"
+read -r x0 x1 y0 y1 yaw key <<< "$(fr "$b" "$(grep -ac 'kit: frame .* on the screen' "$b")")"
+[ "$key" = "entity $SHAPE" ] || fail "the last frame line is $key's ($b)"
+# (the drawing, 12 m wide with the added node, fills the free area's width or
+# height)
+awk -v a="$a0" -v b="$a1" -v c="$a2" -v d="$a3" 'BEGIN { exit !(c - a > 11.9 &&
+	d - b > 4 && (c - a < 12.2 || d - b < 4.5)) }' ||
+	fail "the free area $a0 $a1 $a2 $a3 does not hold the drawing's 12 m ($b)"
+echo "ok: a part's own box framed, changed and cleared; its still drawing measured $mn times in $mf frames, the node added later framed; the area free of the HUD $a0 $a1 $a2 $a3"
+echo "PASS: kit/controls' frame fits a board, an entity, one its client part draws, a box and a point to a landscape and a portrait screen (turned a quarter, a resize's too), top_down and side, ortho or not, eased; a walker's far click refused, body false has no body and uses from afar; screenshots $t/{landscape,blend,cell,box,drawn,ortho,side_ortho,side,nobody,point,reset,hud,hud_square,wide,group,portrait,pal,turned,view,view_portrait}.png; a kit/ui_view frames a group beside it, idle at its fps; a client part's own box and the area it is shown (shape, shape_free.png)"
 # vim: set noet ts=4 sw=4:

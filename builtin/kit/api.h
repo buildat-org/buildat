@@ -852,8 +852,12 @@ namespace interface
 //   flag's wave), not for what a game needs each frame.
 //   [KIT_CLIENT_REACT] (3) **What a client part reaches**: its handlers'
 //   `e` (e.id, e.node, e.state, e.look, e.hinge, e.body, e.swing, e.mine,
-//   e.you, e:shown(key), e:predict(key, v, s), e:near(d), e:log(text): this
-//   client's log only; [KIT_SMALL_PIECES] e.params: the values of the
+//   e.you, e:shown(key), e:predict(key, v, s) ([KIT_PART_PREDICT] shown so
+//   until the server's value -- a per_player state's: this player's own --
+//   changes or s, 1, pass; no on_state for it nor for its end),
+//   e:near(d), e:log(text): this client's log only; [KIT_PART_FRAME]
+//   e:frame_box(box), e:view_area(free), below; [KIT_SMALL_PIECES] e.params:
+//   the values of the
 //   parameters its type names in `client_params`, below, {} with none;
 //   [KIT_UI_CLIENT_PART] e.ui, below);
 //   `local kit = require("buildat/module/kit")`,
@@ -922,7 +926,26 @@ namespace interface
 //   own up (a board turned any way; none when the ray nearly runs along
 //   it; hit.at {x, y, z} in e.node's frame, as the part draws; hit.pos the
 //   world's; hit.origin, hit.dir the ray) till one returns true (the app's
-//   click then not made: no walk, dig or use). From a handler,
+//   click then not made: no walk, dig or use). [KIT_PART_DRAG] A press, a
+//   move and a release: on_press(e, hit) is asked first, as the left button
+//   or a finger goes down (not a second finger's), by the same rules and
+//   with the same hit; returning true, the part has the pointer till it
+//   lifts: the view does not turn, pan or zoom by it, nothing else has the
+//   click (its on_click neither), and it gets on_drag(e, hit) as hit.at
+//   changes, once a frame at most and only once the pointer has gone past
+//   a tap's 8 UI pixels, then on_release(e, hit) once, at the pointer's
+//   last place. Their hit is on the same plane, on past the board's edge
+//   (the last one where the ray meets it no more), with hit.from (hit.at
+//   as it was pressed), hit.secs (since then), hit.moved (went past a
+//   tap's: false is a tap, moved in a short time a swipe) and
+//   hit.cancelled (it ended otherwise: a second finger, the window losing
+//   the focus, a menu or a UI that wants clicks, edit mode, the round
+//   starting or stopping, the entity or the part going, then before its
+//   on_remove). A press not taken is as without on_press (a mouse's
+//   on_click as it goes down, a finger's as it lifts). At a crosshair the
+//   pointer goes from the screen's middle by the mouse's moves.
+//   simplified: a farther part's on_press is asked before a nearer one's
+//   on_click. From a handler,
 //   kit.report(value) (a number, string, bool or table of those, 1 KB at
 //   most as JSON: more is false, "over 1 KB", nothing sent) sends it to
 //   the server's on_report(c, by, value) of that entity's first type with
@@ -954,6 +977,34 @@ namespace interface
 //   camera: turned to it, outlined; the lighting's material, as a look's
 //   text); remove or move it as the part's own. The rest of a board's 3D
 //   (pieces, effects, lights, sounds) is the world's as anywhere.
+//   [KIT_PART_FRAME] **A board laid out by the screen's shape**:
+//   e:frame_box({x0, y0, z0, x1, y1, z1}) (in e.node's frame, turned with
+//   it) is what kit/controls' frame and kit/ui_view's target fit on this
+//   client for this entity (or for one it is under), in place of its look
+//   or drawing, frame_margin still round it (0 for the box itself); set
+//   again at any time, a change eased over frame_time (the screen's shape
+//   changed: at once); nil: the look or drawing again; gone with the part
+//   that set it. With no box of its own, what a part draws is measured as it
+//   changes: at once after a handler, kit.shapes or kit.text, a change by
+//   plain Urho3D calls in on_update up to 0.2 s late. e:view_area() -> what
+//   the play camera shows now (the last frame's place, on its way too) of
+//   e.node's plane y = 0: {{x, z} x 4 (the screen's corners there, from the
+//   top left clockwise), x0, z0, x1, z1 (the box within them, the camera
+//   whole quarter turns from the node; a tilted camera's area is a
+//   trapezium)}; nil: the plane not across the whole view;
+//   e:view_area(true) the part the HUD leaves a framed box. Set the box by
+//   the screen's shape (magic.ui.root's width / height, e.ui.screen()),
+//   never by the size of the area shown: the box sets that. `e`'s own fields
+//   outlive the part put again while the box does not: on_add forgets the
+//   shape it was set for (e.ratio = nil). In on_update:
+//     local ratio = magic.ui.root.width / magic.ui.root.height
+//     if ratio ~= e.ratio then
+//       e.ratio = ratio
+//       local hz = math.max(4, 4 / ratio) -- 4 m free at least each way
+//       local hx = hz * ratio
+//       e:frame_box({-hx, 0, -hz, hx, 0, hz})
+//       lay_out(e, hx, hz)
+//     end
 //   [KIT_CLIENT_REACT] (10) Out of play (dead and waiting to respawn, a
 //   kit/lobby's lobby or result) a movement's step gets i.out_of_play = true,
 //   its keys none, on the server's steps and the client's prediction alike
@@ -1251,10 +1302,20 @@ namespace interface
 //   dropped, here and when a composition loads, not the game),
 //   its next runs the new handlers; the bodies on a movement step with
 //   the new one, and the clients load the new client part. A newer
-//   `version` migrates the authored instances as a package's upgrade. A
+//   `version` migrates the instances as a package's upgrade, every
+//   session's, those play made or removed too. A
 //   delete is refused while anything uses it. A put that takes long
 //   holds its builder's next for a while. Agents: put_type, get_type,
-//   delete_type. A template's types/<name>.lua are its game's from
+//   delete_type. [KIT_CHECKPOINT_WHOLE] A checkpoint of the game's start
+//   (agents: checkpoint, restore_checkpoint, diff; the editor:
+//   "kit:checkpoints" {"op": "list"|"make"|"restore"|"delete", "name"})
+//   holds them with the composition, the edited voxels and the game's own
+//   prefabs, items, sounds, voxel types and recipe textures. A restore
+//   puts back what changed or went, keeps what was added since, and
+//   refuses, nothing changed, when a type of its no longer loads or an open
+//   draft has an entity on one it changes; its entities are of the
+//   versions they had. Players' kept state is in none. A
+//   template's types/<name>.lua are its game's from
 //   its first start (Host::local_types_path), and again at a start with
 //   Host::reset_types ([KIT_TEMPLATE_RESET]); an export (below) takes
 //   those its prefabs use as the builder's own <author>/<name>.
@@ -1954,7 +2015,9 @@ namespace interface
 // [KIT_FLAG_CLICK_RANGE] A type's `use_range` ("param:<name>") is how far
 // it is used from, the server's check and a client's pointer alike, below
 // the host's own; its `use_when` names a shared state of its own: while
-// that is false a client's pointer goes through it. kit/flag's click_range,
+// that is false a client's pointer goes through it ([KIT_USE_WHEN_PLAYER]
+// a per_player state: while that player's own is; a bot's goals its own).
+// kit/flag's click_range,
 // 2 m by default.
 // [KIT_ARENA_SCORE_TO_WIN] `score_to_win` (0 none): a team with that many
 // points wins the round, whichever of it and the time up comes first.
