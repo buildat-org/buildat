@@ -2658,6 +2658,9 @@ local function look_frame(n)
 			n.box.size[3] / 2), rot
 end
 
+-- ([KIT_CAMERA_FRAME] controls.lua's framed entity's)
+M.look_frame = look_frame
+
 -- The ray in a turned box's own frame: its middle the origin
 local function ray_in(origin, dir, c, rot)
 	local inv = magic.Quaternion(rot.w, -rot.x, -rot.y, -rot.z)
@@ -3027,10 +3030,15 @@ function M.play_target(origin, dir, reach, solid)
 	-- server has it: the body's feet and a half, or their entity's), not
 	-- the ray's reach past a camera far behind; one a click walks to
 	-- (kit/click_to_move) wherever it is
+	-- ([KIT_NO_BODY] kit/controls' body false: from anywhere in the view)
+	local alone = M.controls_params and M.controls_params().body == false
+	if alone then
+		reach = math.max(reach, 200)
+	end
 	local me = M.body_pos and M.body_pos()
 	me = me and me + magic.Vector3(0, 0.5, 0) or
 			P.nodes[P.you] and P.nodes[P.you].node.position
-	if me and P.use_range and not (M.clicks_move and M.clicks_move()) then
+	if me and P.use_range and not alone and not (M.clicks_move and M.clicks_move()) then
 		for nid, n in pairs(P.nodes) do
 			-- [KIT_FLAG_CLICK_RANGE] its type's own, if it has one (only what
 			-- pick_entity would take: a node's place is a dear read)
@@ -3393,9 +3401,27 @@ end)
 -- server's camera (camera true) meshes round each view first and waits
 -- for its chunks to come and be meshed, budget ms at most for them all.
 local VIEW = {}
-function VIEW.answer(id, k, settled, body)
+-- [KIT_AGENT_PICTURE_SIZE] The server's camera's UI laid out as a screen of
+-- tex's size (magic.picture_ui), the size client parts read (magic.ui.root,
+-- e.ui.screen()) from now on; true if that is new: the picture or tap then
+-- waits RELAY_US for them to redraw for it (a part looking 4 times a
+-- second; the server counts it in the run's time); nil and why if not laid
+-- out
+VIEW.RELAY_US = 300000
+function VIEW.lay_out(tex)
+	local r, sc = magic.ui.root, magic.ui.scale
+	local w, h = r.width, r.height
+	local ok, why = magic.picture_ui(tex)
+	if not ok then
+		return nil, tostring(why)
+	end
+	return r.width ~= w or r.height ~= h or magic.ui.scale ~= sc
+end
+-- (drawn: when the picture was, its ms ago said: play_input's t)
+function VIEW.answer(id, k, settled, body, drawn)
 	buildat.send_packet("kit:view", id .. " " .. (k - 1) .. " " ..
-			(settled and 1 or 0) .. "\n" .. body)
+			(settled and 1 or 0) .. (drawn and " " .. math.floor(
+			(buildat.get_time_us() - drawn) / 1000) or "") .. "\n" .. body)
 end
 -- The next view of the request set up, or the request done
 function VIEW.next()
@@ -3488,18 +3514,17 @@ function VIEW.next()
 	-- The server's camera: the chunks round the view meshed first.
 	-- ([KIT_PLAY_PICTURE_UI]) Its own view is the player's screen: the UI
 	-- laid out at the picture's size from now (a frame at least before it
-	-- is drawn) and drawn over it
+	-- is drawn; a new size RELAY_US) and drawn over it
 	if q.camera and pos then
 		require("buildat/module/voxelworld").set_camera(node)
-	elseif q.camera then
-		magic.picture_ui(tex)
 	end
+	local relaid = q.camera and not pos and VIEW.lay_out(tex)
 	-- ([KIT_SIDE_SCENERY] (8) a pose's camera is the parallax layers' while
 	-- it draws: pose, cam, aspect)
 	VIEW.job = {node = node, tex = tex, vp = vp, surface = surface,
 			frames = 0, t = buildat.get_time_us(), pose = pos ~= nil, cam = cam,
 			aspect = w / h, hidden = q.camera and true or false,
-			at = q.camera and tonumber(v.at) or nil}
+			at = q.camera and tonumber(v.at) or nil, relaid = relaid}
 	-- (the layers placed for it now: a picture queued here is drawn this
 	-- frame, maybe after their Update)
 	M.parallax_tick()
@@ -3552,6 +3577,9 @@ end)
 -- body's surroundings are loaded) is drawn then
 function VIEW.settled(j)
 	local now = buildat.get_time_us()
+	if j.relaid and now - j.t < VIEW.RELAY_US then
+		return false
+	end
 	if j.at then
 		return now - VIEW.t0 >= j.at * 1000, true
 	end
@@ -3579,7 +3607,7 @@ magic.SubscribeToEvent("Update", function()
 		if j.frames < 2 or not done then
 			return
 		end
-		j.drawn, j.settled = j.frames, settled
+		j.drawn, j.settled, j.drawn_t = j.frames, settled, buildat.get_time_us()
 		j.surface:QueueUpdate()
 		return
 	end
@@ -3600,7 +3628,7 @@ magic.SubscribeToEvent("Update", function()
 	else
 		log:info("kit: the picture sent, " .. #png .. " bytes" ..
 				(j.settled == false and " (before its loading settled)" or ""))
-		VIEW.answer(id, k, j.settled ~= false, png)
+		VIEW.answer(id, k, j.settled ~= false, png, j.drawn_t)
 	end
 	VIEW.next()
 end)
@@ -3608,6 +3636,73 @@ end)
 -- commands ("event kit_play_done <id>", the last of them)
 magic.SubscribeToEvent("command_seq:kit_play_done", function(_, data)
 	buildat.send_packet("kit:play_done", data:GetString("Param"))
+end)
+-- [KIT_AGENT_TAP] play_input's tap: "event kit_tap <key> <x> <y> <w> <h>",
+-- the screen laid out as w x h (VIEW.lay_out: a texture never drawn), then
+-- a tap at x, y (its pixels): a Kit button there pressed and let go, else
+-- (no UI there) what a click there uses used; "kit:play_done" "<key> <what
+-- it hit, JSON>". x and y "-": the layout alone ([KIT_AGENT_PICTURE_SIZE]
+-- a run's first size, before its steps). simplified: a touch's tap, at the
+-- pixel even where a desktop player in mouse look aims at the crosshair; a
+-- scene list's rows and the app's menus are not pressed, and a tap digs and
+-- places nothing
+local TAP = {}
+function TAP.hit(x, y)
+	local r = M.ui_button_at(x, y)
+	local a = r and tostring(r.ui.action or "")
+	if a == "pause_menu" or a == "mute" then
+		return {ui = "a kit/ui_button of action " .. a .. ": the client's own, " ..
+				"not pressed"}
+	elseif r then
+		r.press(true)
+		r.press(false)
+		return {pressed = r.id}
+	elseif M.over_ui(x, y) then
+		return {ui = "no Kit button there, and the UI's (a panel with a button " ..
+				"up, a menu): not the world's"}
+	end
+	local o, d = M.pointer_ray(x, y)
+	local l = (M.play_target(o, d, 128) or {}).left or {}
+	if l.kind == "use" then
+		M.use(l.id)
+		return {used = l.id}
+	elseif l.kind == "refused" then
+		return {refused = tostring(l.why):sub(1, 200)}
+	end
+	return {nothing = true}
+end
+magic.SubscribeToEvent("command_seq:kit_tap", function(_, data)
+	local key, x, y, w, h = data:GetString("Param"):match(
+			"^(%S+) (%S+) (%S+) (%d+) (%d+)$")
+	if not key then
+		return
+	end
+	local tex = magic.Texture2D:new()
+	tex:SetNumLevels(1)
+	local relaid, why = nil, "no render target of " .. w .. "x" .. h
+	if tex:SetSize(tonumber(w), tonumber(h), magic.Graphics.GetRGBAFormat(),
+			magic.TEXTURE_RENDERTARGET) then
+		relaid, why = VIEW.lay_out(tex)
+	end
+	TAP.now = {key = key, x = tonumber(x), y = tonumber(y),
+		why = relaid == nil and tostring(why):sub(1, 200) or nil,
+		at = buildat.get_time_us() + (relaid and VIEW.RELAY_US or 0)}
+end)
+magic.SubscribeToEvent("Update", function()
+	local t = TAP.now
+	if not t or buildat.get_time_us() < t.at then
+		return
+	end
+	TAP.now = nil
+	local hit = {error = t.why}
+	if not t.why and t.x then
+		local ok, h = pcall(TAP.hit, t.x, t.y)
+		hit = ok and h or {error = tostring(h):sub(1, 200)}
+	end
+	local s = network.write_json(hit)
+	log:info("kit: " .. (t.x and "tapped at " .. t.x .. "," .. t.y or
+			"a run's screen laid out") .. ": " .. s)
+	buildat.send_packet("kit:play_done", t.key .. ((t.x or t.why) and " " .. s or ""))
 end)
 
 -- ---- [KIT_ENVIRONMENT] The environment, the lighting, the sky and the

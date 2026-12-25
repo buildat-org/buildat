@@ -63,6 +63,18 @@
 -- above it. The pointer: kit/unit's selection and orders (client_lua/rts.lua).
 -- [KIT_RTS_PLAYTEST_1] help: the game's own sections of the rts camera's
 -- Getting started window, after its Keys.
+-- [KIT_CAMERA_FRAME] frame (an entity: its look's box; with no look what its
+-- client part draws), or the input frame (an entity id, a box [x0, y0, z0,
+-- x1, y1, z1] or a point [x, y, z]; the sender's, else
+-- everyone's, as camera_target; 0 back to the param's): the top_down camera
+-- (at its angle and yaw, ortho or not) and side fit that box and
+-- frame_margin m round it to each client's screen every frame, the body not
+-- followed; frame_turn: top_down turned a quarter where that shows it larger;
+-- a change eased over frame_time s, pulled back by frame_arc of the way at its
+-- middle. [KIT_NO_BODY] body false: no body, as rts's (any camera; its
+-- point the frame's, else camera_target's, else the spawn; no walking hints,
+-- stick, jump nor health bar; no seat taken), the clicks on usable entities
+-- reaching them from anywhere.
 local function signal(c, input, value, by)
 	local s = c.state[input]
 	local n = type(s) == "table" and (tonumber(s.n) or 0) + 1 or 1
@@ -84,15 +96,23 @@ local function signal(c, input, value, by)
 		v.color = type(value) == "string" and value or "#ffffff"
 	elseif input == "camera" then
 		v.mode = type(value) == "string" and value or ""
-	elseif input == "camera_target" then
+	elseif input == "camera_target" or input == "frame" then
 		-- [KIT_SPECTATE_CAMERA] Each player's (by player id; "": all of them),
 		-- whatever `to` says: one by a player sets theirs, one by nobody
 		-- everyone's. 0: none. by stays empty, so the server sends it to all.
+		-- ([KIT_CAMERA_FRAME] frame's the same: an id, a box of 6 numbers or
+		-- a point of 3, {x, y, z, x, y, z})
 		-- simplified: a gone player's entry stays till the next one by nobody
 		local t = 0
 		if type(value) == "table" then
-			t = {tonumber(value[1]) or 0, tonumber(value[2]) or 0,
-				tonumber(value[3]) or 0}
+			if input == "frame" and #value ~= 3 and #value ~= 6 then
+				c:log("frame: not a point [x, y, z] nor a box [x0, y0, z0, x1, y1, z1]")
+				return
+			end
+			t = {}
+			for i = 1, input == "frame" and 6 or 3 do
+				t[i] = tonumber(value[i] or value[i - 3]) or 0
+			end
 		elseif tonumber(value) then
 			t = math.max(0, math.floor(tonumber(value)))
 		end
@@ -122,6 +142,8 @@ return {
 			choices = {"world", "object", "body"}},
 		movement = {type = "string", default = "kit/walker",
 			choices_from = "movements"},
+		-- ([KIT_NO_BODY] false: a camera alone, as rts's)
+		body = {type = "bool", default = true},
 		plane = {type = "string", default = "none",
 			choices = {"none", "vertical", "horizontal"}},
 		fov = {cat = "look", type = "number", default = 75, min = 20,
@@ -182,6 +204,15 @@ return {
 			max = 500},
 		fov_time = {cat = "look", type = "number", default = 0.3, min = 0,
 			max = 10},
+		-- ([KIT_CAMERA_FRAME] the area framed: an entity's look, 0 none)
+		frame = {cat = "look", type = "entity", default = 0},
+		frame_margin = {cat = "look", type = "number", default = 0.5, min = 0,
+			max = 20},
+		frame_time = {cat = "look", type = "number", default = 1, min = 0,
+			max = 10},
+		frame_arc = {cat = "look", type = "number", default = 0.3, min = 0,
+			max = 2},
+		frame_turn = {cat = "look", type = "bool", default = false},
 		to = {type = "string", default = "all", choices = {"all", "player"}},
 		edit_view = {type = "string", default = "auto",
 			choices = {"auto", "2d", "3d"}},
@@ -198,12 +229,14 @@ return {
 			tint = "Flashes a colour on the screen. Value: #rrggbb (none: white).",
 			camera = "Changes the camera's mode. Value: first_person, chase, top_down, side or rts; \"\" for its own.",
 			camera_target = "Aims the sender's camera (no sender: all), whatever `to` says. Value: an entity id or [x, y, z]; 0 resets.",
+			frame = "Frames an area with the sender's top_down or side camera (no sender: all), whatever `to` says. Value: an entity id, a box [x0, y0, z0, x1, y1, z1] or a point [x, y, z]; 0 goes back to the frame param.",
 		},
 		params = {
 			camera = "first_person (the eye), chase (behind the player), top_down (from above), side (across a plane) or rts (a camera alone, no body: an orbit round a point, units selected and ordered).",
 			pointer = "crosshair (mouse look), cursor (a free pointer, the right button turns) or auto (by the camera).",
 			camera_frame = "On a moving voxel object: world keeps the horizon level, object tilts the view with the deck; body tilts it with the body's own up (its state's up, as a stunt car sets it in a loop).",
 			movement = "The type that moves the players' bodies (kit/walker, kit/click_to_move, a custom one) or none.",
+			body = "Whether the players have a body. Off: a camera alone (a board game's): not drawn, not hit, in no zone, no walking controls, the camera on the frame, else camera_target, else the spawn; clicks use what they point at from anywhere.",
 			plane = "vertical holds the bodies at one z (a side game), horizontal at one height (top-down), or none.",
 			fov = "The view's angle in degrees.",
 			distance = "How far behind (chase) or across (side) the camera is, in metres.",
@@ -234,11 +267,16 @@ return {
 			shake_near = "A shake from a position is full within this many metres of a camera.",
 			shake_far = "A shake from a position does nothing past this many metres (0: full everywhere).",
 			fov_time = "Seconds an fov input takes to reach its angle.",
+			frame = "An entity the top_down or side camera fits to the screen: its look's box, else what its client part draws (0: none, the camera follows the body).",
+			frame_margin = "Metres kept round the framed area.",
+			frame_time = "Seconds the camera takes from one framing to the next.",
+			frame_arc = "How far the camera pulls back halfway from one framing to the next, a fraction of the way it goes (0: straight).",
+			frame_turn = "Turns the top_down camera a quarter round when the framed area fills the screen more that way (a wide board on a tall screen).",
 			to = "Who its inputs' effects play for: all, or the player who set them off.",
 			edit_view = "The editor's view at a builder's first edit mode: auto, 2d or 3d.",
 		},
 	},
 	inputs = {shake = "any", fov = "any", glitch = "any", tint = "any",
-		camera = "any", camera_target = "any"},
+		camera = "any", camera_target = "any", frame = "any"},
 	on_input = signal,
 }
