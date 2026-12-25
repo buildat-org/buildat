@@ -19,14 +19,71 @@
 # caret and the focus there; a long press selects the word and a drag of it
 # selects on; a field whose text fits lets the view around it scroll; its
 # scroll bar (ui_utils.text_bar) is taken by a finger off its knob, which
-# is no shorter than 32.
+# is no shorter than 32; a glide ends with the text it scrolled. What a
+# script sets out of step with the field (F3 to F7: tabSpaces of 2^32 - 1,
+# another text and a selection in its Text element, a text shortened as it
+# changes) reads and writes nothing out of bounds: Tab, Shift+Tab and
+# Ctrl+Left clamp to the field's own text. ui_utils.code_field in luajit
+# alone, first: the colours of a line with letters past ASCII, a 32 KB line
+# in time at a key, one field's error leaving the others' colours.
 #   util/touch_scroll_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
 here=$(cd "$(dirname "$0")/.." && pwd)
-[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
 check_tmp touch_scroll; t=$CHECK_TMP
 trap check_cleanup EXIT
+cat > "$t/code_field.lua" <<'L'
+local update
+local magic = {
+	Color = function(...) return {...} end,
+	SubscribeToEvent = function(_, f) update = f return 1 end,
+	UnsubscribeFromEvent = function() update = nil end,
+}
+local said = {}
+local log = {info = function() end, warning = function(_, s) said[#said + 1] = s end}
+local M = {safe = {}}
+dofile(arg[1])(M, magic, log)
+local function field(text)
+	local f = {text = text, visible = true, height = 100, cursorPosition = 0, r = {}}
+	f.textElement = {ClearColorRanges = function() f.r = {} end,
+		AddColorRange = function(_, a, n) f.r[#f.r + 1] = a .. "+" .. n end}
+	function f:GetText() return self.text end
+	function f:GetCharsShown() return {x = 0, y = 10} end
+	return f
+end
+local a = field("x\nlocal ä = 'ö' -- å\nreturn 1")
+M.safe.code_field(a)
+update()
+assert(table.concat(a.r, " ") == "2+5 12+3 16+4 21+6 28+1", table.concat(a.r, " "))
+for _, part in ipairs({"x=1 ", "ä=1 "}) do
+	local f = field(part:rep(math.floor(32768 / #part)))
+	M.safe.code_field(f)
+	update()
+	assert(#f.r > 1000, #f.r)
+	f.text = f.text .. "y"
+	local t = os.clock()
+	update()
+	t = os.clock() - t
+	assert(t < 0.5, "a key in a 32 KB line of " .. part .. "took " .. t .. " s")
+	print(("ok: a key in a 32 KB line of %s: %.1f ms, %d ranges"):format(part, t * 1000, #f.r))
+end
+local b = field("local")
+b.GetCharsShown = function() error("broken") end
+M.safe.code_field(b)
+a.text = "nil"
+update()
+assert(#said == 1 and said[1]:find("broken"), #said)
+assert(a.r[1] == "0+3", "one field's error stopped another's colours")
+update = nil -- (a left game's end)
+M.safe.fields_tick()
+a.text = " nil"
+update()
+assert(#said == 1 and a.r[1] == "1+3")
+print("ok: one field's error stops its own colours only, and fields_tick() goes on after a left game")
+L
+luajit "$t/code_field.lua" "$here/extensions/ui_utils/text_field.lua" ||
+	fail "ui_utils.code_field in luajit"
+[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
 a=$t/u/dev_apps/tsdrag
 mkdir -p "$a/launcher" "$a/main/client_lua"
 echo '{"kind": "app", "name": "tsdrag", "version": "0.1.0", "engine_api": 2}' > "$a/meta.json"
@@ -81,6 +138,32 @@ magic.SubscribeToEvent("KeyDown", function(_, d)
 		v.contentElement = body
 		rows.v = v
 		log:info("tsdrag: page")
+		magic.SubscribeToEvent(rows.f, "TextChanged", function()
+			if rows.shorten then
+				rows.shorten = nil
+				rows.f.text = "a"
+			end
+		end)
+	elseif k == magic.KEY_F2 then
+		rows.f.text = "short"
+	elseif k == magic.KEY_F3 then
+		local f = rows.f
+		f.text, f.tabSpaces = "abc", 4294967295
+		f:SetFocus(true)
+		log:info("tsdrag: tabSpaces " .. f.tabSpaces)
+	elseif k == magic.KEY_F4 then
+		rows.f.textElement.text = ("x"):rep(100000)
+		rows.f.textElement:SetSelection(50000, 10)
+	elseif k == magic.KEY_F5 then
+		rows.f.textElement.text = ("\n"):rep(100000)
+		rows.f.textElement:SetSelection(1, 99999)
+	elseif k == magic.KEY_F6 then
+		rows.f.text = "abc\ndef"
+		rows.f.textElement:SetSelection(0, 7)
+		rows.shorten = true
+	elseif k == magic.KEY_F7 then
+		log:info("tsdrag: text " .. string.format("%q", rows.f.text):gsub("\\?\n", "|") ..
+				" " .. rows.f.cursorPosition)
 	elseif k == magic.KEY_L then
 		local f, t = rows.f, rows.f.textElement
 		log:info("tsdrag: field " .. 0 - f.childOffset.y .. " caret " ..
@@ -239,4 +322,48 @@ echo "ok: a multi-line field scrolls by a drag ($a1, gliding to $a2) with no foc
 # the knob under the finger from the press on is past the middle)
 [ "$a7" -gt 1500 ] && [ "$knob" -ge 32 ] || fail "the bar by a finger off its knob: $said"
 echo "ok: its bar by a finger off the knob ($a6 to $a7), the knob $knob long"
+# Texts and numbers a script sets out of step with the field. (The delay is
+# the glide's time to go on after its text went.)
+text="keypress F7
+wait_log 5000 tsdrag: text "
+run odd "$(fdrag 300 360 300 60)
+keypress F2
+delay 200
+$look
+keypress F3
+wait_log 5000 tsdrag: tabSpaces
+keypress Tab
+$text
+keypress F4
+keypress Tab
+$text
+keypress F5
+keydown Shift
+keypress Tab
+keyup Shift
+$text
+keypress F5
+keypress Tab
+$text
+keypress F4
+keypress Down
+keydown Ctrl
+keypress Left
+keyup Ctrl
+$text
+keypress F6
+keypress Tab
+keydown Ctrl
+keypress Left
+keyup Ctrl
+$text"
+odd=$(grep -a "tsdrag: \(tabSpaces\|text\|field [0-9]\)" "$t/odd.log" | grep -v wait_log |
+	sed 's/.*tsdrag: //; s/ sel .*//' | sed 1d | tr '\n' ';')
+sp=$(printf '%16s' "")
+# (F4's Tab at the text's end, column 16; F5's Shift+Tab nothing to take;
+# F5's Tab in place of all but the first character; F6's of the "a")
+want="field 0 caret 5;tabSpaces 16;text \"abc${sp:3}\" 16;text \"abc${sp:3}$sp\" 32;"
+want="${want}text \"abc${sp:3}$sp\" 32;text \"a${sp:1}\" 16;text \"a${sp:1}\" 0;text \"a\" 0;"
+[ "$odd" = "$want" ] || fail "a field set out of step: $odd, not $want ($t/odd.log)"
+echo "ok: a text shorter than its glide, a tabSpaces of 2^32 - 1 and another text in the Text element clamp to the field's own"
 echo "PASS: a drag in a ScrollView scrolls it from wherever it began, a tap still presses, one stopping a flick does not, one during a glide scrolls; a multi-line field scrolls, takes the caret and selects by finger"

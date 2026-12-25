@@ -132,13 +132,16 @@ public:
 
     /// buildat [KIT_TYPE_EDITOR]: set how many columns apart the tab stops are at which Tab puts spaces in a multi-line edit
     /// (Shift+Tab takes them away; both the selected lines' where there are several). 0, the default: Tab moves the focus.
-    /// Ctrl+Tab does either way.
-    void SetTabSpaces(unsigned spaces) { tabSpaces_ = spaces; }
+    /// Ctrl+Tab does either way. At most 16.
+    void SetTabSpaces(unsigned spaces) { tabSpaces_ = Min(spaces, 16u); }
     unsigned GetTabSpaces() const { return tabSpaces_; }
     /// buildat [KIT_TYPE_EDITOR]: return the characters in sight in a multi-line edit: the first (x) and the one after the last (y).
     IntVector2 GetCharsShown() const;
     /// buildat [KIT_TYPE_EDITOR]: return whether a finger selects in it now (after a long press).
     bool IsTouchSelecting() const { return touch_ == TOUCH_SELECT; }
+    /// buildat [KIT_TYPE_EDITOR]: return whether its text glides from a finger's drag, or a finger is down that stopped it or
+    /// scrolls it: a tap then only stops it.
+    bool IsTouchScrolling() const { return touchSpeed_ != 0.0f || touch_ == TOUCH_STOP || touch_ == TOUCH_SCROLL; }
 
     /// Return text element.
     Text* GetTextElement() const { return text_; }

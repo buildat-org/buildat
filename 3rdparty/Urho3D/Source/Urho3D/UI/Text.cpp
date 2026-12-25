@@ -341,7 +341,8 @@ void Text::AddBoldRange(unsigned start, unsigned length)
 
 void Text::AddColorRange(unsigned start, unsigned length, const Color& color)
 {
-    if (!length || (colorRanges_.Size() && start < colorRanges_.Back().end_))
+    // (one past the text draws nothing: so there are never more than characters)
+    if (!length || start >= unicodeText_.Size() || (colorRanges_.Size() && start < colorRanges_.Back().end_))
         return;
     ColorRange r;
     r.start_ = start;

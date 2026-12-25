@@ -13,23 +13,36 @@ return function(M, magic, log)
 
 local tickers, sub = {}, nil
 
--- f() each frame while the element e is there
-local function each_frame(e, f)
-	tickers[#tickers + 1] = {e, f}
-	-- (anew each time: a left app's end may have dropped the last one)
+-- The fields' handler subscribed anew: a left game's end drops this
+-- extension's, the launcher's fields' too (client/sandbox.lua calls this
+-- after it)
+function M.safe.fields_tick()
 	if sub then
 		magic.UnsubscribeFromEvent("Update", sub)
 	end
 	sub = magic.SubscribeToEvent("Update", function()
 		for i = #tickers, 1, -1 do
 			local t = tickers[i]
-			if pcall(function() return t[1].visible end) then
-				t[2]()
-			else
+			local ok, err = pcall(function() return t[1].visible end)
+			if ok then
+				-- (one that fails goes, and says so; the others run on)
+				ok, err = pcall(t[2])
+				if not ok then
+					log:warning("a field's bar or colours stopped: " ..
+							tostring(err))
+				end
+			end
+			if not ok then
 				table.remove(tickers, i)
 			end
 		end
 	end)
+end
+
+-- f() each frame while the element e is there
+local function each_frame(e, f)
+	tickers[#tickers + 1] = {e, f}
+	M.safe.fields_tick()
 end
 
 -- The height the field shows its text in
@@ -191,12 +204,12 @@ local function state_after(s, st)
 	end
 	return scan(s, st, function() end)
 end
--- The characters in s's first n bytes (all)
-local function chars(s, n)
+-- The characters in s
+local function chars(s)
 	if not s:find("[\128-\255]") then
-		return n or #s
+		return #s
 	end
-	return select(2, s:sub(1, n or #s):gsub("[^\128-\191]", ""))
+	return select(2, s:gsub("[^\128-\191]", ""))
 end
 
 -- code_field(field[, on_caret]) -> h. The Lua typed or shown in the field
@@ -263,14 +276,32 @@ function M.safe.code_field(f, on_caret)
 		end
 		return a
 	end
+	-- simplified: a line's first 8 KB only: each of its parts is a range,
+	-- set again at each key; the ones in sight is the upgrade
+	local COLORED = 8192
 	local function color(a, b)
 		local t = f.textElement
 		t:ClearColorRanges()
 		for i = a, b do
 			local s = lines[i]
+			local ascii = not s:find("[\128-\255]")
+			-- (the parts come in order: the characters in the bytes before
+			-- the last one asked for)
+			local bytes, count = 0, 0
+			local function at(n)
+				if ascii then
+					return n
+				end
+				count = count + chars(s:sub(bytes + 1, n))
+				bytes = n
+				return count
+			end
 			scan(s, states[i], function(x, y, kind)
-				local at = chars(s, x - 1)
-				t:AddColorRange(starts[i] + at, chars(s, y) - at, col[kind])
+				if x <= COLORED then
+					local from_char = at(x - 1)
+					t:AddColorRange(starts[i] + from_char, at(y) - from_char,
+							col[kind])
+				end
 			end)
 		end
 		from, to = a, b

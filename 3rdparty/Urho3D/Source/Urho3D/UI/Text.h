@@ -122,7 +122,7 @@ public:
     /// Draw characters start .. start + length - 1 bold: brighter (full white) and each glyph twice, 1 unit apart. Cleared by SetText.
     void AddBoldRange(unsigned start, unsigned length);
     /// buildat [KIT_TYPE_EDITOR]: Draw characters start .. start + length - 1 in a color of their own. The ranges are given
-    /// in the text's order, none over another; setting another text or ClearColorRanges() removes them. The text is not laid out
+    /// in the text's order, none over another, one past the text's end is left out; setting another text or ClearColorRanges() removes them. The text is not laid out
     /// again, so the ones of what is in view can be changed each time it scrolls.
     void AddColorRange(unsigned start, unsigned length, const Color& color);
     /// buildat: Remove the color ranges.

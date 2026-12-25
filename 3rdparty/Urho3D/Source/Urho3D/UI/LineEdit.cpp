@@ -229,6 +229,9 @@ static bool IsBlank(unsigned c)
 
 static unsigned WordLeft(const PODVector<unsigned>& cs, unsigned pos)
 {
+    // (a script can put another text in the text element, and the cursor of
+    // that one past this one's end)
+    pos = Min(pos, cs.Size());
     if (pos > 0 && cs[pos - 1] == '\n')
     {
         for (--pos; pos > 0 && IsBlank(cs[pos - 1]); --pos);
@@ -328,6 +331,9 @@ void LineEdit::Redo()
 
 void LineEdit::SelectRange(unsigned start, unsigned end)
 {
+    // (a script may have shortened the text as it heard of a change)
+    end = Min(end, line_.LengthUTF8());
+    start = Min(start, end);
     text_->SetSelection(start, end - start);
     dragBeginCursor_ = start;
     cursorPosition_ = end;
@@ -922,8 +928,9 @@ void LineEdit::Indent(bool back)
     const bool selected = text_->GetSelectionLength() > 0;
     if (selected)
     {
-        start = text_->GetSelectionStart();
-        end = start + text_->GetSelectionLength();
+        // The text element's own: a script can put another text there
+        start = Min(text_->GetSelectionStart(), cs.Size());
+        end = Min(start + text_->GetSelectionLength(), cs.Size());
     }
     bool rows = back;
     for (unsigned i = start; i < end; ++i)
@@ -971,7 +978,7 @@ void LineEdit::Indent(bool back)
         ++i;
         ++n;
     }
-    if (out == line_)
+    if (out == line_ || (!back && maxLength_ && out.LengthUTF8() > maxLength_))
         return;
     Snapshot(EDIT_STEP);
     line_ = out;

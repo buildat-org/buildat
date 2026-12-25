@@ -593,7 +593,7 @@ scroll opens no keyboard), a long press (UI's drag-begin interval) or two
 taps select the word and the drag after it selects on. A read-only or
 unfocusable one the same. The mouse as it was. One whose text fits leaves
 the drag to the ScrollView it is in. Tab in one with SetTabSpaces(n)
-indents by n spaces, Shift+Tab back; Ctrl+Tab moves the focus as Tab does
+indents by n spaces (16 at most), Shift+Tab back; Ctrl+Tab moves the focus as Tab does
 without it. GetCharsShown() is the characters in sight, for a script that
 colours only those.
 
