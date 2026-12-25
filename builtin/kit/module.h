@@ -2792,15 +2792,18 @@ struct Module: public interface::Module, public Interface
 				jstr(in.params, "who") == "chairs";
 	}
 	uint64_t table_over(uint64_t id, bool by_chairs_only);
+	uint64_t table_of(uint64_t seat);
 	uint64_t chair_frame(uint64_t seat, double *pitch = nullptr);
 	bool under(uint64_t id, uint64_t top);
 	int chair_reach(size_t peer, const Entity &e, ss_ *why);
 	bool table_hears(size_t peer, const Entity &e);
 	void sit(size_t peer, uint64_t id);
-	void sit_runs(const char *handler, size_t peer, uint64_t id);
+	void sit_runs(const char *handler, size_t peer, uint64_t id, bool now = false);
+	void rise_from(const std::set<uint64_t> *gone);
+	void drop_frame(size_t peer, uint64_t chair);
 	bool may_use(size_t peer, const Entity &e, const Instance &in, ss_ *why);
 	void seat(size_t peer, uint64_t id);
-	void unseat(size_t peer, Body &b, bool put = true);
+	void unseat(size_t peer, Body &b, bool put = true, bool now = false);
 
 	// [KIT_SESSIONS_1] in the sender's session
 	void on_exit(const network::Packet &packet)

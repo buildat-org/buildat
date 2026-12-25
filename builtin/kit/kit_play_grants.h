@@ -2037,7 +2037,7 @@
 				p.set("yaw", wq.yaw());
 				ch.set("frame", (int64_t)chair_view);
 			}
-			if(const uint64_t t = table_over(m_entities[seat].parent, false))
+			if(const uint64_t t = table_of(seat))
 				ch.set("at", (int64_t)t);
 			c.set("chair", ch);
 		}

@@ -3929,6 +3929,7 @@ namespace kit {
 	// one World); leave_draft and draft again is the clean start
 	void Module::draft_again()
 	{
+		rise_from(nullptr); // [KIT_TABLE_IN_WORLD]
 		m_queue.clear();
 		end_round_entities();
 		m_discarded.clear();

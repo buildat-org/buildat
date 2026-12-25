@@ -487,8 +487,10 @@ namespace interface
 //   on_timer(c, name, player), on_enter(c, by), on_leave(c, by),
 //   on_join(c, by), on_away(c, by) ([KIT_SMALL_PIECES]; below),
 //   [KIT_TABLE_IN_WORLD] on_sit(c, by, chair), on_rise(c, by, chair) (a player
-//   takes a chair, an entity's id, or leaves it, by a leave of the game or the
-//   chair's removal too: each type of the chair's entity and of those above it),
+//   takes a chair, an entity's id, or leaves it, by a leave of the game, Stop
+//   or, before its on_remove, the chair's removal too: each type of the chair's
+//   entity and of those above it; from chair to chair on_rise first, c.players'
+//   seat the new one by then),
 //   [KIT_API_1] (finding 16) on_give(c, by) (kit/starting_kit's: a starting
 //   kit for the player by, at a round's start, and where its `when`
 //   parameter is "spawn" at each respawn too; each instance in the

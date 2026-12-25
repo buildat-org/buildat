@@ -467,6 +467,7 @@
 		if(made_count() - made_old + n_new > MAX_MADE)
 			return refuse("the round would have made more than "+itos(MAX_MADE)+
 					" entities");
+		rise_from(&seen); // [KIT_TABLE_IN_WORLD]
 		for(uint64_t x : old)
 			run_now(x, "on_remove", by);
 		for(auto x = old.rbegin(); x != old.rend(); ++x){
@@ -618,6 +619,9 @@
 					if(std::find(g.begin(), g.end(), x) == g.end())
 						g.push_back(x);
 		}
+		// [KIT_TABLE_IN_WORLD] (target may be gone from here on)
+		const std::set<uint64_t> gone(g.begin(), g.end());
+		rise_from(&gone);
 		if(m_remove_depth < MAX_REMOVE_DEPTH){
 			m_remove_depth++;
 			for(uint64_t x : g)

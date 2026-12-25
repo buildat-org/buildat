@@ -455,11 +455,13 @@ await "$SL" "$m" 5 "${L}act 2 of 2"
 try move kitcat
 await "$SL" "$m" 5 "${L}done kitcat"
 none "$SL" "$m" "tgame all_done" "all_done with kitboss not done"
-try act kitboss '"all"'
-await "$SL" "$m" 5 "${L}done kitcat"
 m=$(mark "$SL")
+try act kitboss '"all"'
+await "$SL" "$m" 5 "${L}act 2 of 2"
 try move kitcat
 try move kitboss
+await "$SL" "$m" 5 "${L}done kitcat"
+await "$SL" "$m" 5 "${L}done kitboss"
 await "$SL" "$m" 5 "tgame all_done 3 by app"
 echo "ok: free mode by act: kitcat alone, then anyone but her for 2 s (kitboss timed out), nobody, a list, all"
 for n in boss cat; do echo quit > "$t/$n.cmd"; done

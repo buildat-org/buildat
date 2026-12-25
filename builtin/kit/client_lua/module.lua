@@ -2857,13 +2857,13 @@ end
 -- in skip: the ray goes through ([KIT_USE_WHEN_PLAYER] a per_player state:
 -- this player's own)
 -- ([KIT_TABLE_IN_WORLD] from a chair: all but what is at its table; with no body
--- the chairs)
+-- what is a chair alone)
 function M.use_skip(skip)
 	local view = M.chair_view and M.chair_view()
 	local none = M.no_body and M.no_body()
 	for id, n in pairs(P.nodes) do
 		if view and show_of(n).usable and not M.chair_reach(id) or
-				none and show_of(n).chair then
+				none and show_of(n).chair == true then
 			skip[id] = true
 		end
 		local k = show_of(n).use_when

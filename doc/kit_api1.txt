@@ -1685,7 +1685,9 @@ type kit/table output timeout | string
 type kit/table output turn | string
 type kit/table state at
 type kit/table state came | kept
+type kit/table state clock
 type kit/table state first
+type kit/table state mode
 type kit/table state next
 type kit/table state phase | shared
 type kit/table state picked

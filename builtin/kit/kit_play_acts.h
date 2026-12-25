@@ -2435,7 +2435,10 @@
 			world_of(it->second, w);
 			for(int k = 0; k < 3; k++)
 				d2 += (w[k] - p.pos[k]) * (w[k] - p.pos[k]);
-			if(d2 > m_host.use_range * m_host.use_range)
+			// [KIT_TABLE_IN_WORLD] as a use: from a chair what is at its table
+			ss_ no;
+			const int reach = chair_reach(peer, it->second, &no);
+			if(reach < 0 || (!reach && d2 > m_host.use_range * m_host.use_range))
 				id = 0;
 		}
 		ss_ why;

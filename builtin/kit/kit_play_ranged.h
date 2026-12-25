@@ -2170,6 +2170,11 @@
 		if(down){
 			if(!ui_visible(id, pe.player))
 				return refuse("not on their screen");
+			// [KIT_TABLE_IN_WORLD] a table's by its chairs
+			if(!table_hears(peer, it->second)){
+				tell(peer, "Take a chair first");
+				return refuse("not sitting at its table");
+			}
 			if(pe.ui_held.size() >= 16)
 				return refuse("too many held");
 			pe.ui_held.insert(id);
@@ -2248,6 +2253,10 @@
 			return refuse("no such input");
 		if(!own && !ui_visible(id, pe.player))
 			return refuse("not on their screen");
+		if(!table_hears(peer, it->second)){ // [KIT_TABLE_IN_WORLD]
+			tell(peer, "Take a chair first");
+			return refuse("not sitting at its table");
+		}
 		// simplified: bytes, not characters: a cut can split a UTF-8
 		// character at the end (the type's own max_length counts
 		// characters)

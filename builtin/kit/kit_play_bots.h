@@ -3151,6 +3151,13 @@
 		return false;
 	}
 
+	// The table a chair is under (0: none, or the chair gone)
+	uint64_t Module::table_of(uint64_t seat)
+	{
+		auto it = m_entities.find(seat);
+		return it == m_entities.end() ? 0 : table_over(it->second.parent, false);
+	}
+
 	// What a chair's view frames: its parameter frame, else its table (0: none,
 	// a bench: the game's own camera), and how far down it looks
 	uint64_t Module::chair_frame(uint64_t seat, double *pitch)
@@ -3183,7 +3190,7 @@
 			return 0;
 		const uint64_t seat = bi->second.chair ? bi->second.seat : 0;
 		if(const uint64_t fr = seat ? chair_frame(seat) : 0){
-			if(under(e.id, fr) || under(e.id, table_over(m_entities[seat].parent, false)))
+			if(under(e.id, fr) || under(e.id, table_of(seat)))
 				return 1;
 			*why = "Not at this table";
 			return -1;
@@ -3195,19 +3202,21 @@
 		return -1;
 	}
 
-	// Whether a client part's report to what is at a table by its chairs is
-	// from one sitting there (or a camera alone)
+	// Whether a client part's report, or a UI element's press or text, to what
+	// is at a table by its chairs is from one sitting there (or a camera alone)
 	bool Module::table_hears(size_t peer, const Entity &e)
 	{
-		const uint64_t t = e.has_pos ? table_over(e.id, true) : 0;
+		const uint64_t t = table_over(e.id, true);
 		auto bi = m_bodies.find(peer);
 		return !t || bi == m_bodies.end() || bi->second.camera ||
 				(bi->second.chair && under(bi->second.seat, t));
 	}
 
 	// on_sit or on_rise (c, by, id: the chair) on the chair and what it is under
-	void Module::sit_runs(const char *handler, size_t peer, uint64_t id)
+	// (now: at once, not queued)
+	void Module::sit_runs(const char *handler, size_t peer, uint64_t id, bool now)
 	{
+		sv_<Run> runs;
 		const ss_ by = by_of(m_peers[peer].name);
 		auto it = m_entities.find(id);
 		for(int depth = 0; m_session.running && it != m_entities.end() &&
@@ -3222,9 +3231,39 @@
 				r.by = by;
 				r.args.append(by);
 				r.args.append((int64_t)id);
-				queue_run(r);
+				if(now)
+					runs.push_back(r);
+				else
+					queue_run(r);
 			}
 			it = m_entities.find(it->second.parent);
+		}
+		for(const Run &r : runs)
+			run(r);
+	}
+
+	// Those on a chair that goes, or is moved from under what it is under (gone:
+	// it or anything over it; null: every chair) stood up while it is still
+	// there, on_rise run at once. The caller's entities may be gone after it
+	void Module::rise_from(const std::set<uint64_t> *gone)
+	{
+		sv_<size_t> peers;
+		for(auto &b : m_bodies){
+			bool goes = b.second.chair && !gone;
+			auto it = b.second.chair && gone ? m_entities.find(b.second.seat) :
+					m_entities.end();
+			for(int depth = 0; !goes && it != m_entities.end() &&
+					depth <= MAX_NEST + 2; depth++){
+				goes = gone->count(it->first) > 0;
+				it = m_entities.find(it->second.parent);
+			}
+			if(goes)
+				peers.push_back(b.first);
+		}
+		for(size_t peer : peers){
+			auto bi = m_bodies.find(peer);
+			if(bi != m_bodies.end() && bi->second.chair)
+				unseat(peer, bi->second, true, true);
 		}
 	}
 
@@ -3345,9 +3384,31 @@
 		put_body(peer, b, 0, 0, 0, 0, &st);
 	}
 
+	// A player's own target of kit/controls' frame let go as they leave the chair
+	// it is on (or 0: a game's end there): else it hides what everyone's frames
+	void Module::drop_frame(size_t peer, uint64_t chair)
+	{
+		uint64_t holder = 0;
+		size_t comp = 0;
+		if(!scene_instance("kit/controls", m_peers[peer].scene, &holder, &comp))
+			return;
+		json::Value &state = m_entities[holder].comps[comp].state;
+		const ss_ me = itos(m_peers[peer].player);
+		const json::Value &own = state.get("frame").get("targets").get(me);
+		if(!own.is_number() || (own.as_number() != 0 && own.as_number() != chair))
+			return;
+		json::Value f = state.get("frame").deepcopy(), t = json::object();
+		for(json::Iterator it(state.get("frame").get("targets")); it; ++it)
+			if(it.key() != me)
+				t.set(it.key(), *it);
+		f.set("targets", t);
+		state.set("frame", f);
+		m_runtime_dirty = true;
+	}
+
 	// Out of the seat: beside it (its right, its left, behind, on it),
-	// standing; put: the client told
-	void Module::unseat(size_t peer, Body &b, bool put)
+	// standing; put: the client told; now: a chair's on_rise at once
+	void Module::unseat(size_t peer, Body &b, bool put, bool now)
 	{
 		const uint64_t id = b.seat, ride = b.ride;
 		b.seat = 0;
@@ -3359,10 +3420,11 @@
 			b.stood = json::Value();
 			log_i(MODULE, "%s rises from entity %s", cs(m_peers[peer].name),
 					cs(itos(id)));
-			sit_runs("on_rise", peer, id);
 			if(put)
 				put_body(peer, b, 0, 0, 0, 0, &stood);
 			set_pose(peer, b);
+			drop_frame(peer, id);
+			sit_runs("on_rise", peer, id, now);
 			return;
 		}
 		log_i(MODULE, "%s leaves the seat of entity %s", cs(m_peers[peer].name),

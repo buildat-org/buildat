@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~1.5 min (2026-12-25)
+# cost: ~2 min (2026-12-25)
 # covers: builtin/kit/types/table.lua builtin/kit/types/seat.lua builtin/kit/kit_play_bots.h builtin/kit/kit_play_grants.h builtin/kit/client_lua/controls.lua builtin/kit/client_lua/players.lua
 # [KIT_TABLE_IN_WORLD] Tables in a room one walks into (as kit_table_check's
 # setup; the clients at 1024x700, kitbob's a touchscreen). A first-person game:
@@ -26,7 +26,19 @@
 #      a kit/seat under no table is a bench, the camera the game's. kitcat quits
 #      in her chair: away.
 #   6. The same prefab as the whole game: kit/controls' body false: nobody
-#      sits, both seated by start at B, kitboss's click his move.
+#      sits, both seated by start at B, kitboss's click his move, a click on a
+#      chair with another usable type on it that type's use.
+#   7. As things change under the sitters, at A again (body true, top_down, its
+#      frame linked to the controls', B framed for everyone): a mode set in a
+#      game is the next one's; another chair on one's own turn keeps it, up
+#      gives the everyone's frame back; two up at once: left for each; dead in a
+#      chair: up at the spawn, left; a button of the table's on the screen
+#      refused standing, heard sitting; a chair removed by the game (its on_rise
+#      with it) and one deleted by the builder on their sitter's turn: up, left,
+#      the turn goes on; the delete undone; the whole table deleted.
+#   8. kitboss alone at B, mode free with a limit, Save, the server restarted: the
+#      game loads with what was deleted gone, he sits again, his limit still
+#      comes; Stop: up from the chair, on_rise run.
 # Screenshots for a look (KEEP_TMP=1): seated.png, ease.png, walker.png,
 # touch.png, whole.png.
 #   util/kit_table_room_check.sh
@@ -49,16 +61,32 @@ return {
 	version = 1,
 	component = true,
 	reads_players = true,
+	reads_children = true, -- (drop reaches its chairs)
 	inputs = {began = "any", turn = "string", ended = "string", left = "string",
-		back = "string", probe = "none"},
+		back = "string", move = "none", up = "none",
+		scatter = "none", die = "none", drop = "any", view = "any"},
+	outputs = {look = "entity"},
 	state = {
 		cells = {default = {}, shared = true},
 		probe = {default = 0, shared = true},
 		names = {default = {}},
 	},
 	on_input = function(c, input, value, by)
-		if input == "probe" then
-			return c:after(1, "probe") -- (kitboss out of the tools by then)
+		if input == "move" then
+			return c:send(c.id, "done", nil, by)
+		elseif input == "up" then
+			return c:teleport({0, 1, 0})
+		elseif input == "scatter" then
+			for _, p in ipairs(c.players) do
+				if p.seat then c:send(c.id, "up", nil, p.by) end
+			end
+			return
+		elseif input == "die" then
+			return c:hurt(tonumber(by:match("%d+$")), 1000)
+		elseif input == "drop" then
+			return c:remove(value)
+		elseif input == "view" then
+			return c:emit("look", value, "app")
 		elseif input == "began" then
 			c.state.cells, c.state.names = {}, {}
 			local l = {}
@@ -72,18 +100,30 @@ return {
 		end
 		c:log("rgame " .. input .. " " .. tostring(value))
 	end,
-	on_timer = function(c)
-		c.state.probe = c.state.probe + 1
+	on_rise = function(c, by, chair)
+		c:log("rgame on_rise " .. c:name(by) .. " " .. tostring(chair))
 	end,
 	on_report = function(c, by, v)
 		c:log("rgame report " .. tostring(v) .. " by " .. c:name(by))
+		if v == 3 then -- (every client's part then reports, unasked)
+			c.state.probe = c.state.probe + 1
+			return
+		end
 		local seat = c.state.names[by]
-		if type(v) == "number" and v >= 1 and v <= 9 and seat and
+		if type(v) == "number" and v >= 1 and seat and
 				not c.state.cells[tostring(v)] then
 			c.state.cells[tostring(v)] = seat
 			c:send(c.id, "done", nil, by)
 		end
 	end,
+}
+LUA
+cat > "$BUILDAT_WORKBENCH_TYPES/ring.lua" <<'LUA'
+return {
+	version = 1,
+	component = true,
+	usable = true,
+	on_use = function(c, by) c:log("ring by " .. c:name(by)) end,
 }
 LUA
 cat > "$BUILDAT_WORKBENCH_TYPES/rgame.client.lua" <<'LUA'
@@ -358,7 +398,7 @@ echo "ok: began in the chairs' order; a click from each chair their move; the ta
 m=$(mark "$SL") mo=$(mark "$CL")
 boss "event kit_click_at 0.74 1.25 4.74" "event kit_use $((A + 6))"
 await "$SL" "$m" 10 "A use of entity $((A + 6)) by peer .* refused: Take a chair first"
-try $A probe
+bob "event kit_click_at 0.74 1.25 3.26"
 await "$SL" "$m" 10 "rgame report probe by kitbob"
 await "$SL" "$m" 10 "rgame report probe by kitcat"
 await "$SL" "$m" 10 "from kitboss dropped: not sitting at its table"
@@ -423,6 +463,7 @@ op '{"op": "stop"}' "kit editor: the server is Ended"
 edit "{\"op\": \"set\", \"id\": $C, \"comp\": 0, \"param\": \"camera\", \"value\": \"top_down\"}"
 edit "{\"op\": \"set\", \"id\": $C, \"comp\": 0, \"param\": \"frame\", \"value\": $B}"
 edit "{\"op\": \"set\", \"id\": $C, \"comp\": 0, \"param\": \"body\", \"value\": false}"
+edit "{\"op\": \"add_component\", \"id\": $((B + 2)), \"type\": \"workbench/ring\"}"
 op '{"op": "play"}' "kit editor: the server is Running"
 op '{"op": "mode", "on": false}' "kit editor: edit mode off"
 m=$(mark "$SL")
@@ -431,9 +472,148 @@ await "$SL" "$m" 10 "rgame began 1:kit[a-z]+@$((B + 1)),2:kit[a-z]+@$((B + 2))$"
 boss "event kit_use $((B + 1))"
 await "$SL" "$m" 10 "A use of entity $((B + 1)) by peer .* refused: "
 none "$SL" "$m" "sits down" "someone sat with no body"
+boss "event kit_click_at 14 0.95 5.8"
+await "$SL" "$m" 10 "workbench/ring $((B + 2)): ring by kitboss"
 boss "event kit_click_at 14 1.25 4"
 await "$SL" "$m" 10 "rgame report 5 by kitboss"
 shot boss whole.png
-echo "ok: body false: both seated with no chair taken, kitboss's click heard"
+echo "ok: body false: both seated with no chair taken, kitboss's click heard, a chair usable by another type too used"
+
+# 7. As things change under the sitters
+as() # <who> <id> <input> [value]: try() by them, with a value
+{
+	local m
+	m=$(mark "$SL")
+	op '{"op": "mode", "on": true}' "kit editor: edit mode on"
+	boss "event kit_edit {\"op\": \"try\", \"id\": $2, \"input\": \"$3\", \"as\": \"$1\"${4:+, \"value\": $4}}"
+	await "$SL" "$m" 10 "A try of entity $2's \"$3\""
+	op '{"op": "mode", "on": false}' "kit editor: edit mode off"
+}
+live() # <op json>: edit() from play
+{
+	op '{"op": "mode", "on": true}' "kit editor: edit mode on"
+	edit "$1"
+	op '{"op": "mode", "on": false}' "kit editor: edit mode off"
+}
+sit() # <boss|bob> <chair>
+{
+	local s
+	s=$(mark "$SL")
+	$1 "event kit_use $2"
+	await "$SL" "$s" 10 "kit$1 sits down on entity $2"
+}
+par() { edit "{\"op\": \"set\", \"id\": $1, \"comp\": 0, \"param\": \"$2\", \"value\": $3}"; }
+op '{"op": "mode", "on": true}' "kit editor: edit mode on"
+op '{"op": "stop"}' "kit editor: the server is Ended"
+par $C frame 0
+par $C body true
+par $A follow '"own"'
+edit "{\"op\": \"link\", \"id\": $A, \"comp\": 0, \"output\": \"frame\", \"to\": $C, \"input\": \"frame\"}"
+edit "{\"op\": \"link\", \"id\": $A, \"comp\": 1, \"output\": \"look\", \"to\": $C, \"input\": \"frame\"}"
+edit "{\"op\": \"place\", \"type\": \"kit/ui_button\", \"pos\": [0, 0, 0], \"parent\": $A}"
+UI=$(grep -oP 'placed kit/ui_button \K[0-9]+' <<< "$EDIT")
+[ -n "$UI" ] || fail "no button in \"$EDIT\""
+par $UI label '"Ring"'
+par $UI anchor '"left"'
+op '{"op": "play"}' "kit editor: the server is Running"
+op '{"op": "mode", "on": false}' "kit editor: edit mode off"
+m=$(mark "$SL")
+bob 'tap Button "Ring"'
+await "$SL" "$m" 10 "A UI press of $UI 1 from peer .* refused: not sitting at its table"
+sit boss $((A + 1))
+sit bob $((A + 2))
+m=$(mark "$SL")
+bob 'tap Button "Ring"'
+await "$SL" "$m" 10 "UI button $UI pressed by kitbob"
+as kitboss $A view $B
+s=$(mark "$SL") mo=$(mark "$CL")
+as kitboss $A start
+await "$SL" "$s" 10 "rgame turn kitboss"
+await "$CL" "$mo" 10 "kit: frame blend to entity $((A + 1)) "
+live "{\"op\": \"set\", \"id\": $A, \"comp\": 0, \"param\": \"mode\", \"value\": \"free\"}"
+s=$(mark "$SL")
+sit boss $((A + 3))
+await "$SL" "$s" 10 "kit/controls $C: frame $((A + 3)) for kitboss"
+as kitboss $A move
+await "$SL" "$s" 10 "rgame turn kitbob"
+none "$SL" "$s" "rgame left|kit/table $A: timeout" "another chair of the table lost the turn"
+mo=$(mark "$CL")
+as kitbob $A scatter
+await "$SL" "$s" 10 "rgame left kitboss"
+await "$SL" "$s" 10 "rgame left kitbob"
+await "$CL" "$mo" 10 "kit: frame blend to entity $B "
+echo "ok: a table's button refused standing; another chair on his own turn, mode free set meanwhile: his move, kitbob's turn; both up at once: left for each, everyone's frame back"
+sit bob $((A + 2))
+sit boss $((A + 1))
+await "$SL" "$s" 10 "rgame back kitboss"
+s=$(mark "$SL")
+as kitbob $A die
+await "$SL" "$s" 10 "kitbob rises from entity $((A + 2))"
+await "$SL" "$s" 10 "rgame left kitbob"
+await "$SL" "$s" 10 "rgame turn kitboss"
+bob "event kit_body"
+sit bob $((A + 2))
+await "$SL" "$s" 10 "rgame back kitbob"
+s=$(mark "$SL")
+as kitboss $A drop $((A + 1))
+await "$SL" "$s" 10 "rgame on_rise kitboss $((A + 1))"
+await "$SL" "$s" 10 "rgame left kitboss"
+await "$SL" "$s" 10 "rgame turn kitbob"
+sit boss $((A + 3))
+s=$(mark "$SL")
+live "{\"op\": \"delete\", \"id\": $((A + 2))}"
+await "$SL" "$s" 10 "rgame on_rise kitbob $((A + 2))"
+await "$SL" "$s" 10 "rgame left kitbob"
+await "$SL" "$s" 10 "rgame turn kitboss"
+s=$(mark "$SL")
+op '{"op": "mode", "on": true}' "kit editor: edit mode on"
+op '{"op": "undo"}' "kit editor: state: "
+await "$SL" "$s" 10 "An undo by kitboss: "
+op '{"op": "mode", "on": false}' "kit editor: edit mode off"
+sit bob $((A + 2))
+await "$SL" "$s" 10 "rgame back kitbob"
+s=$(mark "$SL")
+live "{\"op\": \"delete\", \"id\": $A}"
+await "$SL" "$s" 10 "kitboss rises from entity $((A + 3))"
+await "$SL" "$s" 10 "kitbob rises from entity $((A + 2))"
+await "$SL" "$s" 10 "rgame on_rise kitbob $((A + 2))"
+echo "ok: dead in a chair: up, left; a chair removed by the game, one deleted, undone and the whole table deleted under them: up with on_rise, the turn goes on"
+
+# 8. A restart in a round with a limit
+walk 14,1,0
+op '{"op": "mode", "on": true}' "kit editor: edit mode on"
+par $B mode '"free"'
+par $B time_limit 5
+op '{"op": "mode", "on": false}' "kit editor: edit mode off"
+sit boss $((B + 1))
+s=$(mark "$SL")
+as kitboss $B start
+await "$SL" "$s" 10 "kit/table $B: turn 1 kitboss"
+kill -INT "$SERVER_PID"
+wait "$SERVER_PID" 2> /dev/null
 for n in 3 4; do echo quit >&$n; done
-echo "PASS: kit/table by its chairs: two at one table in a room, their clicks from the chair, a walker's refused, up and back, a second table, the touch Exit, the whole game by the same prefab ($t)"
+SL=$t/srv2.log CL=$t/boss2.log
+start_server "$SL" "Listening at" 300 auto \
+	bin/buildat_server -m ../apps/workbench -D "$t/user" -l 4 ||
+	fail "the server did not come up again ($SL)"
+CHECK_PIDS+=($SERVER_PID)
+rm "$t/boss.cmd"
+join boss "$CL" BUILDAT_JOIN_NAME=kitboss BUILDAT_JOIN_CREATE=
+exec 3> "$t/boss.cmd"
+await "$CL" 0 120 "rgame seats play kitboss:1:"
+none "$CL" 0 "entity $A's client part" "the deleted table is back"
+none "$SL" 0 "An entity's id is|entity 0" "a ghost entity in the save"
+boss "max_fps 20"
+await "$CL" 0 30 "kit editor: edit rights: yes"
+await "$SL" 0 10 "kit/table $B: timeout kitboss"
+m=0
+walk 14,1,0
+sit boss $((B + 1))
+s=$(mark "$SL")
+op '{"op": "mode", "on": true}' "kit editor: edit mode on"
+op '{"op": "stop"}' "kit editor: the server is Ended"
+await "$SL" "$s" 10 "kitboss rises from entity $((B + 1))"
+await "$SL" "$s" 10 "rgame on_rise kitboss $((B + 1))"
+echo "ok: the server started again in the round: what was deleted gone, his limit came; Stop: up from the chair, on_rise run"
+echo quit >&3
+echo "PASS: kit/table by its chairs: two at one table in a room, their clicks from the chair, a walker's refused, up and back, a second table, the touch Exit, the whole game by the same prefab, what goes under its sitters, a restart in a round ($t)"
