@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-17)
-# covers: src/server/confine.cpp src/client/command_seq.cpp src/client/app.cpp src/client/preferences.h client/core/urho3d/init.lua 3rdparty/Urho3D/Source/Urho3D/UI/UI.cpp src/server/main.cpp builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/client_lua/module.lua builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/network/network.cpp apps/workbench/main/main.cpp builtin/voxelworld/client_lua/module.lua client/api.lua extensions/weave/init.lua
+# covers: src/server/confine.cpp src/client/command_seq.cpp src/client/app.cpp src/client/preferences.h client/core/urho3d/init.lua 3rdparty/Urho3D/Source/Urho3D/UI/UI.cpp src/server/main.cpp builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/client_lua/module.lua builtin/kit/client_lua/ui.lua builtin/kit/kit_agents_view.h builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/network/network.cpp apps/workbench/main/main.cpp builtin/voxelworld/client_lua/module.lua client/api.lua extensions/weave/init.lua
 # [KIT_AGENT_NEXT_1] The server's camera: a headless client of the
 # server's own draws an agent's get_view when no client of its account is
 # there, and plays a body for it (play_join, play_input, play_leave). One
@@ -33,7 +33,11 @@
 #      [KIT_REPORT_1123] steps as a JSON string: a try_input as the body
 #      shows it a text fading in, a picture mid-fade and one after; a bad
 #      step refused by its index, steps with flat parameters, the pixel
-#      and time caps, picture_at gone; play_leave;
+#      and time caps, picture_at gone; [KIT_AGENT_PICTURE_SIZE] a custom
+#      type's client part drawing by the screen's shape seen so in a
+#      landscape and a portrait picture; [KIT_AGENT_TAP] taps: a
+#      kit/ui_button pressed, the type's usable plate used (not while a
+#      panel with a button is up); play_leave;
 #   6. the server stopped: its camera gone with it;
 #   7. (CAMERA_X11=1) a server given no display, offscreen failing:
 #      get_view says what its host needs;
@@ -447,10 +451,11 @@ elif phase == "play":
                 full += g > 230 and r < 60 and b < 60
                 part += g > 110 and g > 1.6 * max(r, b)
         return full, part
-    # (its show reaches the camera a tick or two later)
+    # (its show reaches the camera a tick or two later; the size the last call's, as a new
+    # one waits 0.3 s for the client parts, [KIT_AGENT_PICTURE_SIZE])
     steps = [{"try_input": {"id": gate, "input": "a"}}, {"wait": 0.05},
-        {"picture": True, "width": 320, "height": 240}, {"wait": 0.6},
-        {"picture": True, "width": 320, "height": 240}]
+        {"picture": True, "width": 800, "height": 600}, {"wait": 0.6},
+        {"picture": True, "width": 800, "height": 600}]
     text, imgs = call("play_input", {"steps": json.dumps(steps)})
     got = played(text)
     assert len(imgs) == 2 and [p["step"] for p in got["pictures"]] == [2, 4], text
@@ -477,6 +482,85 @@ elif phase == "play":
         "width": 1024, "height": 768}] * 3})
     assert "6 at most" in refused("play_input", {"steps": [{"seconds": 4}, {"wait": 2.5}]})
     assert "no parameter \"picture_at\"" in refused("play_input", {"picture_at": [0.1]})
+    # [KIT_AGENT_PICTURE_SIZE] a client part laying itself out by the screen's shape, looked at
+    # 4 times a second (as Take It Easy's): a square at the top right, magenta on a portrait
+    # screen, cyan on a landscape one, seen so in a landscape and a portrait picture;
+    # [KIT_AGENT_TAP] its entity a usable plate ahead of the body, tapped (used); a
+    # kit/ui_button tapped (pressed); a tap off the screen refused
+    call("put_type", {"name": "shape", "source": '''return {
+	version = 1,
+	usable = true,
+	look = {shape = "box", size = {3, 3, 0.2}, color = "#4060ff"},
+	outputs = {used = "none"},
+	on_use = function(c, by) c:emit("used") end,
+}
+''', "client": '''local magic = require("buildat/extension/urho3d")
+local el, t = nil, 1
+return {
+	on_add = function(e)
+		el = magic.ui.root:CreateChild("BorderImage")
+		el.priority = 200
+	end,
+	on_update = function(e, dt)
+		t = t + dt
+		if t < 0.25 then return end
+		t = 0
+		local r = magic.ui.root
+		local m = math.floor(math.min(r.width, r.height) * 0.2)
+		el:SetFixedSize(m, m)
+		el:SetPosition(r.width - m, 0)
+		el.color = r.height > r.width and magic.Color(1, 0, 1) or magic.Color(0, 1, 1)
+	end,
+	on_remove = function(e) el:Remove() end,
+}
+'''})
+    x, y, z = got["pos"]
+    text = call("place", {"type": "local/shape", "pos": [round(x), round(y) + 1, round(z) + 3]})[0]
+    plate = int(re.search(r"placed local/shape (\d+)", text).group(1))
+    text, imgs = call("play_input", {"steps": [{"wait": 0.2},
+        {"picture": True, "width": 400, "height": 300},
+        {"picture": True, "width": 300, "height": 600},
+        {"tap": [150, 250]}, {"wait": 0.2}, {"picture": True, "width": 300, "height": 600}]})
+    got = played(text)
+    for k, png in enumerate(imgs):
+        with open("%s/play_shape_%d.png" % (out, k), "wb") as f:
+            f.write(png)
+    def square(img):
+        w, h, px = img
+        m = int(min(w, h) * 0.1)
+        return px(w - m, m)
+    land, port = square(decode(imgs[0])), square(decode(imgs[1]))
+    print("   the part's square: %s landscape, %s portrait; taps %s" % (land, port,
+        got.get("taps")))
+    assert land[1] > 200 and land[2] > 200 and land[0] < 80, ("not cyan", land)
+    assert port[0] > 200 and port[2] > 200 and port[1] < 80, ("not magenta", port)
+    taps = got["taps"]
+    assert len(taps) == 1 and taps[0]["step"] == 3 and taps[0]["width"] == 300, taps
+    assert taps[0].get("used") == plate, taps
+    assert any(e["id"] == plate and e["output"] == "used" and e.get("by") == "you"
+        for e in got["events"]), got
+    # A button (in a panel: a button alone is not drawn in mouse look), tapped at the last
+    # picture's size; while the panel is up the world takes no click (a player's neither)
+    text = call("place", {"type": "kit/ui_panel", "pos": [0, 0, 0], "params": {
+        "anchor": "top_left", "x": 4, "y": 60, "width": 40, "height": 14, "shown": True}})[0]
+    panel = int(re.search(r"placed kit/ui_panel (\d+)", text).group(1))
+    text = call("place", {"type": "kit/ui_button", "pos": [0, 0, 0], "parent": panel,
+        "params": {"label": "TAPME", "width": 36, "height": 10}})[0]
+    btn = int(re.search(r"placed kit/ui_button (\d+)", text).group(1))
+    text, imgs = call("play_input", {"steps": [{"wait": 0.2}, {"tap": [72, 201]},
+        {"tap": [150, 250]}, {"picture": True, "width": 300, "height": 600}]})
+    got = played(text)
+    with open("%s/play_shape_%d.png" % (out, 3), "wb") as f:
+        f.write(imgs[0])
+    taps = got["taps"]
+    print("   taps", taps)
+    assert taps[0].get("pressed") == btn and "ui" in taps[1], taps
+    assert any(e["id"] == btn and e["output"] == "pressed" and e.get("by") == "you"
+        for e in got["events"]), got
+    assert "within its screen's 300x600" in refused("play_input", {"steps": [{"tap": [300, 10]}]})
+    assert "tap: [x, y]" in refused("play_input", {"steps": [{"tap": [1]}]})
+    assert "or {tap: [x, y], width, height}" in refused("play_input", {"steps": [{"wait": 0.1,
+        "width": 300}]})
     # get_view with no pose: the body's screen; a pose's: the world alone
     text, imgs = view({"width": 320, "height": 240}, "play_own")
     assert "its own view" in text, text

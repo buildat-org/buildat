@@ -270,6 +270,9 @@
 		std::map<ss_, unsigned> event_at;
 		sv_<ss_> mute;
 		int64_t muted = 0;
+		// [KIT_AGENT_TAP] the screen size its UI was last laid out at (a
+		// picture's or a tap's; 0: none), a tap's default
+		int ui_wh[2] = {0, 0};
 	} m_cam;
 	// A call's answer within the network's 10 s (take_pub_jobs' 8)
 	static const int64_t CAMERA_CALL_US = accounts::mcp::Camera::CALL_US;
@@ -342,9 +345,10 @@
 	// picture of its screen ([KIT_PLAY_PICTURE_UI] its UI drawn over it)
 	struct PlayStep
 	{
-		char kind = 'k'; // keys, press, try_input (t), wait, picture (i)
+		char kind = 'k'; // keys, press, try_input (t), wait, picture (i), tap (a)
 		sv_<ss_> cmds, actions; // keys': its drive commands, actions held
 		double secs = 0; // keys' or wait's
+		double xy[2] = {0, 0}; // tap's, in its screen's wh (0: the last laid out's)
 		json::Value arg; // press's id or label; try_input's arguments
 		int64_t row = 0;
 		int wh[2] = {512, 384};
@@ -372,6 +376,7 @@
 		int64_t until = 0; // a wait's end
 		ss_ view, note; // a picture's request; why a step could not run
 		std::vector<PlayPicture> pics;
+		json::Value taps = json::array(); // each {step, t, x, y, width, height} and what it hit
 	};
 	PlayWait m_play; // id "": none
 	static const size_t PLAY_STEPS = 16, PLAY_PICTURES = 4;

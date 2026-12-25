@@ -274,8 +274,13 @@ namespace kit {
 				"title, or row from 1; an action's button: held till the end); "
 				"{try_input: {id, input, value}}: try_input as your body; {wait: "
 				"s}; {picture: true, width, height}: its screen then, its UI laid "
-				"out as a screen of that size shows it (a fade, a pop: a wait "
-				"between two). At most 6 s of keys and waits, 4 pictures. "
+				"out as a screen of that size shows it, client parts reading "
+				"magic.ui.root too (a new size: 0.3 s for them to redraw; a "
+				"fade, a pop: a wait between two); {tap: [x, y], width, height}: "
+				"a tap at that pixel of a screen of that size (the last "
+				"picture's unless given): a kit/ui_button there pressed, else "
+				"the usable entity there used. At most 6 s of keys and waits, 4 "
+				"pictures. "
 				"Without steps, one step's fields as parameters (press first, "
 				"picture: true one at the end). Answers your body's place before "
 				"and after, how far it moved, its components' states (health, "
@@ -283,14 +288,16 @@ namespace kit {
 				"outputs entities emitted meanwhile (by \"you\" when your body "
 				"did it), the screen's buttons (id, label; a list's rows) and "
 				"texts (each UI text up for your body, as its client shows it, "
-				"{value} filled), and pictures: each one's step and t (s from "
-				"the start). An output emitted again is one entry: count, the "
+				"{value} filled), pictures: each one's step and t (s from "
+				"the start), and taps: each one's step, t and what it hit "
+				"(pressed: a button's id; used: an entity's; refused: why; ui: "
+				"other UI; nothing). An output emitted again is one entry: count, the "
 				"first value and t, last_value and last_t; mute: outputs left "
 				"out (\"<output>\" or \"<id>:<output>\", up to 16; muted: how "
 				"many were).",
 				R"J({"type": "object", "properties": {
 				"steps": {"type": "array", "maxItems": 16, "items": {"type": "object",
-					"description": "One of: keys...; press, row; try_input; wait; picture, width, height",
+					"description": "One of: keys...; press, row; try_input; wait; picture, width, height; tap, width, height",
 					"properties": {
 					"keys": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
 					"actions": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
@@ -304,6 +311,8 @@ namespace kit {
 					"required": ["id", "input"]},
 					"wait": {"type": "number", "description": "Seconds"},
 					"picture": {"type": "boolean"},
+					"tap": {"type": "array", "items": {"type": "number"}, "minItems": 2,
+						"maxItems": 2, "description": "[x, y]: pixels from the top left"},
 					"width": {"type": "integer"}, "height": {"type": "integer"}}}},
 				"keys": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
 				"actions": {"type": "array", "items": {"type": "string"}, "maxItems": 4},

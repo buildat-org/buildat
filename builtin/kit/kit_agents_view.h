@@ -1213,7 +1213,7 @@
 				flat = true;
 			else if(it.key() != "steps" && it.key() != "mute")
 				return "play_input has no parameter \""+cut_utf8(it.key(), 32)+
-						"\" (steps: keys, press, try_input, wait and picture)";
+						"\" (steps: keys, press, try_input, wait, picture and tap)";
 		}
 		sv_<ss_> mute;
 		const json::Value &mv = a.get("mute");
@@ -1412,20 +1412,26 @@
 				{"actions", 'k'}, {"seconds", 'k'}, {"yaw", 'k'}, {"pitch", 'k'},
 				{"jump", 'k'}, {"use", 'k'}, {"press", 'p'}, {"row", 'p'},
 				{"try_input", 't'}, {"wait", 'w'}, {"picture", 'i'},
-				{"width", 'i'}, {"height", 'i'}};
+				{"tap", 'a'}, {"width", 0}, {"height", 0}};
 		char kind = 0;
+		bool wh = false;
 		for(json::Iterator it(s); s.is_object() && it; ++it){
 			auto f = FIELDS.find(it.key());
 			if(f == FIELDS.end())
 				return "a step has no field \""+cut_utf8(it.key(), 32)+"\"";
+			if(!f->second){
+				wh = true;
+				continue;
+			}
 			if(kind && kind != f->second)
-				return "one of keys, press, try_input, wait or picture a step ("+
-						it.key()+" with another's fields)";
+				return "one of keys, press, try_input, wait, picture or tap a "
+						"step ("+it.key()+" with another's fields)";
 			kind = f->second;
 		}
-		if(!kind)
+		if(!kind || (wh && kind != 'i' && kind != 'a'))
 			return "a step: {keys, seconds, ...}, {press, row}, {try_input: {id, "
-					"input, value}}, {wait: s} or {picture: true, width, height}";
+					"input, value}}, {wait: s}, {picture: true, width, height} "
+					"or {tap: [x, y], width, height}";
 		st.kind = kind;
 		if(kind == 'k')
 			return play_keys(s, st, sid);
@@ -1462,6 +1468,17 @@
 						stringify();
 			return "";
 		}
+		if(kind == 'a'){
+			// [KIT_AGENT_TAP] its screen's size the last one's unless given
+			const json::Value &tv = s.get("tap");
+			if(!tv.is_array() || tv.size() != 2 || !tv.at(0).is_number() ||
+					!tv.at(1).is_number())
+				return "tap: [x, y], pixels from the screen's top left";
+			st.xy[0] = tv.at(0).as_number();
+			st.xy[1] = tv.at(1).as_number();
+			st.wh[0] = st.wh[1] = 0;
+			return view_size(s, st.wh);
+		}
 		if(!s.get("picture").is_true())
 			return "picture: true (width, height)";
 		return view_size(s, st.wh);
@@ -1488,7 +1505,39 @@
 				return "";
 			}
 			if(st.kind == 'i'){
+				m_cam.ui_wh[0] = st.wh[0];
+				m_cam.ui_wh[1] = st.wh[1];
 				play_picture_ask(st);
+				return "";
+			}
+			if(st.kind == 'a'){
+				// [KIT_AGENT_TAP] the camera's UI laid out at its size, the
+				// tap there (client_lua/module.lua's kit_tap), its answer
+				// on_play_done()'s
+				int wh[2];
+				for(int k = 0; k < 2; k++)
+					wh[k] = st.wh[k] ? st.wh[k] : m_cam.ui_wh[k] ?
+							m_cam.ui_wh[k] : PlayStep().wh[k];
+				if(!(st.xy[0] >= 0 && st.xy[0] < wh[0] && st.xy[1] >= 0 &&
+						st.xy[1] < wh[1]))
+					return "tap: [x, y] within its screen's "+itos(wh[0])+"x"+
+							itos(wh[1])+" (width and height, else the last "
+							"picture's)";
+				m_cam.ui_wh[0] = wh[0];
+				m_cam.ui_wh[1] = wh[1];
+				json::Value o = json::object();
+				o.set("step", (int64_t)w.k);
+				o.set("t", std::round((interface::os::time_us() - w.since) /
+						10000.0) / 100);
+				o.set("x", st.xy[0]);
+				o.set("y", st.xy[1]);
+				o.set("width", (int64_t)wh[0]);
+				o.set("height", (int64_t)wh[1]);
+				w.taps.append(o);
+				char l[160];
+				snprintf(l, sizeof l, "cmd event kit_tap %s_%zu %.2f %.2f %i %i",
+						w.id.c_str(), w.k, st.xy[0], st.xy[1], wh[0], wh[1]);
+				camera_say(l);
 				return "";
 			}
 			if(st.kind == 'p'){
@@ -1639,10 +1688,22 @@
 	// of them): its actions let go, the next steps
 	void Module::on_play_done(const network::Packet &packet)
 	{
+		const ss_ key = m_play.id+"_"+itos(m_play.k);
 		if(packet.sender != m_cam.peer || m_play.id.empty() ||
 				m_play.k >= m_play.steps.size() ||
-				packet.data != m_play.id+"_"+itos(m_play.k))
+				packet.data.compare(0, key.size(), key) != 0 ||
+				(packet.data.size() > key.size() && packet.data[key.size()] != ' '))
 			return;
+		// [KIT_AGENT_TAP] a tap's "<key> <what it hit>" (the camera's Lua:
+		// a builder's client part could forge one, so an object, capped)
+		if(m_play.steps[m_play.k].kind == 'a' && m_play.taps.size() &&
+				packet.data.size() < key.size() + 400){
+			const json::Value hit = json::load_string(packet.data.c_str() +
+					std::min(packet.data.size(), key.size() + 1));
+			json::Value &o = m_play.taps[(unsigned)m_play.taps.size() - 1];
+			for(json::Iterator it(hit); hit.is_object() && it; ++it)
+				o.set(it.key(), it.value());
+		}
 		for(const ss_ &n : m_play.steps[m_play.k].actions)
 			on_action(network::Packet(m_cam.peer, "kit:action", n+" 0"));
 		m_play.k++;
@@ -1700,6 +1761,8 @@
 		}
 		if(pl.size())
 			r.set("pictures", pl);
+		if(w.taps.size())
+			r.set("taps", w.taps);
 		const ss_ secs = json::Value(w.secs).stringify();
 		ss_ text = (w.flat ? "Played "+secs+" s" : "Played "+itos(w.steps.size())+
 				" steps in "+secs+" s of keys and waits")+(note.empty() ? ss_() :

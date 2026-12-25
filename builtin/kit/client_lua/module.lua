@@ -3384,6 +3384,17 @@ end)
 -- server's camera (camera true) meshes round each view first and waits
 -- for its chunks to come and be meshed, budget ms at most for them all.
 local VIEW = {}
+-- [KIT_AGENT_PICTURE_SIZE] The server's camera's UI laid out as a screen of
+-- tex's size (magic.picture_ui), the size client parts read (magic.ui.root,
+-- e.ui.screen()) from now on; true if that is new: the picture or tap then
+-- waits RELAY_US for them to redraw for it (a part looking 4 times a second)
+VIEW.RELAY_US = 300000
+function VIEW.lay_out(tex)
+	local r, sc = magic.ui.root, magic.ui.scale
+	local w, h = r.width, r.height
+	magic.picture_ui(tex)
+	return r.width ~= w or r.height ~= h or magic.ui.scale ~= sc
+end
 function VIEW.answer(id, k, settled, body)
 	buildat.send_packet("kit:view", id .. " " .. (k - 1) .. " " ..
 			(settled and 1 or 0) .. "\n" .. body)
@@ -3479,18 +3490,17 @@ function VIEW.next()
 	-- The server's camera: the chunks round the view meshed first.
 	-- ([KIT_PLAY_PICTURE_UI]) Its own view is the player's screen: the UI
 	-- laid out at the picture's size from now (a frame at least before it
-	-- is drawn) and drawn over it
+	-- is drawn; a new size RELAY_US) and drawn over it
 	if q.camera and pos then
 		require("buildat/module/voxelworld").set_camera(node)
-	elseif q.camera then
-		magic.picture_ui(tex)
 	end
+	local relaid = q.camera and not pos and VIEW.lay_out(tex)
 	-- ([KIT_SIDE_SCENERY] (8) a pose's camera is the parallax layers' while
 	-- it draws: pose, cam, aspect)
 	VIEW.job = {node = node, tex = tex, vp = vp, surface = surface,
 			frames = 0, t = buildat.get_time_us(), pose = pos ~= nil, cam = cam,
 			aspect = w / h, hidden = q.camera and true or false,
-			at = q.camera and tonumber(v.at) or nil}
+			at = q.camera and tonumber(v.at) or nil, relaid = relaid}
 	-- (the layers placed for it now: a picture queued here is drawn this
 	-- frame, maybe after their Update)
 	M.parallax_tick()
@@ -3543,6 +3553,9 @@ end)
 -- body's surroundings are loaded) is drawn then
 function VIEW.settled(j)
 	local now = buildat.get_time_us()
+	if j.relaid and now - j.t < VIEW.RELAY_US then
+		return false
+	end
 	if j.at then
 		return now - VIEW.t0 >= j.at * 1000, true
 	end
@@ -3599,6 +3612,56 @@ end)
 -- commands ("event kit_play_done <id>", the last of them)
 magic.SubscribeToEvent("command_seq:kit_play_done", function(_, data)
 	buildat.send_packet("kit:play_done", data:GetString("Param"))
+end)
+-- [KIT_AGENT_TAP] play_input's tap: "event kit_tap <key> <x> <y> <w> <h>",
+-- the screen laid out as w x h (VIEW.lay_out: a texture never drawn), then
+-- a tap at x, y (its pixels): a Kit button there pressed, else (no UI
+-- there) what a click there uses used; "kit:play_done" "<key> <what it
+-- hit, JSON>". simplified: a scene list's rows and the app's menus are not
+-- pressed, and a tap digs and places nothing
+local TAP = nil
+magic.SubscribeToEvent("command_seq:kit_tap", function(_, data)
+	local key, x, y, w, h = data:GetString("Param"):match(
+			"^(%S+) (%S+) (%S+) (%d+) (%d+)$")
+	if not key then
+		return
+	end
+	local tex = magic.Texture2D:new()
+	tex:SetNumLevels(1)
+	local relaid = tex:SetSize(tonumber(w), tonumber(h),
+			magic.Graphics.GetRGBAFormat(), magic.TEXTURE_RENDERTARGET) and
+			VIEW.lay_out(tex)
+	TAP = {key = key, x = tonumber(x) or 0, y = tonumber(y) or 0,
+		at = buildat.get_time_us() + (relaid and VIEW.RELAY_US or 0)}
+end)
+magic.SubscribeToEvent("Update", function()
+	local t = TAP
+	if not t or buildat.get_time_us() < t.at then
+		return
+	end
+	TAP = nil
+	local hit, l = {}, nil
+	hit.pressed = M.ui_press_at(t.x, t.y, true) or nil
+	if hit.pressed then
+		M.ui_press_at(t.x, t.y, false)
+	elseif M.over_ui(t.x, t.y) then
+		hit.ui = "no Kit button there, and the UI's (a panel with a button up, a menu): " ..
+				"not the world's"
+	else
+		local o, d = M.pointer_ray(t.x, t.y)
+		l = (M.play_target(o, d, 128) or {}).left or {}
+		if l.kind == "use" then
+			M.use(l.id)
+			hit.used = l.id
+		elseif l.kind == "refused" then
+			hit.refused = l.why
+		else
+			hit.nothing = true
+		end
+	end
+	log:info("kit: tapped at " .. t.x .. "," .. t.y .. ": " ..
+			network.write_json(hit))
+	buildat.send_packet("kit:play_done", t.key .. " " .. network.write_json(hit))
 end)
 
 -- ---- [KIT_ENVIRONMENT] The environment, the lighting, the sky and the

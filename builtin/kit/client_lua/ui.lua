@@ -2877,12 +2877,13 @@ end
 
 -- [KIT_RTS_PLAYTEST_1] A press (down) or release of the button at x, y
 -- (pixels) as a click there: the rts camera's held pointer, which the UI does
--- not see. true: a button was there
+-- not see ([KIT_AGENT_TAP] an agent's tap). Its id: a button was there
 function M.ui_press_at(x, y, down)
-	local r = U[hit(x, y) or ""]
+	local id = hit(x, y)
+	local r = U[id or ""]
 	if r and r.kind == "button" and r.press then
 		r.press(down)
-		return true
+		return id
 	end
 	return false
 end
