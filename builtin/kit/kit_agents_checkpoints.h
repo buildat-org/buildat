@@ -1850,7 +1850,12 @@
 				"client, its text Sound on or Sound off.\n"
 				// [KIT_TABLE]
 				"- Board and card games: kit/table keeps seats and turns (mode "
-				"all: everyone acts each round; order: a turn each; param "
+				"all: everyone acts each round; order: a turn each; free: "
+				"every seat plays its rounds at its own pace, or your rules "
+				"pick who acts by c:send(c.id, \"act\", ...): a by, a list, "
+				"\"all\", nil for nobody, or {who =, except = a by, limit = "
+				"seconds}, for an auction or an answer to a move, all_done as "
+				"they are done; to pick from the start, do it on began; param "
 				"order: seated by join, random or name), its children the seat entities "
 				"(seat_type: only those with a component of that type, so a "
 				"deck or dice under it are no seats); your rules type goes on "

@@ -1657,13 +1657,14 @@ type kit/table param bots | {"default": false, "kind": "bool"}
 type kit/table param follow | {"choices": ["own", "turn", "none"], "default": "own", "kind": "string"}
 type kit/table param max_seats | {"default": 8, "kind": "number", "max": 32, "min": 1}
 type kit/table param min_seats | {"default": 1, "kind": "number", "max": 32, "min": 1}
-type kit/table param mode | {"choices": ["all", "order"], "default": "all", "kind": "string"}
+type kit/table param mode | {"choices": ["all", "order", "free"], "default": "all", "kind": "string"}
 type kit/table param order | {"choices": ["join", "random", "name"], "default": "join", "kind": "string"}
 type kit/table param rounds | {"default": 0, "kind": "number", "max": 10000, "min": 0}
 type kit/table param seat_type | {"default": "", "kind": "string"}
 type kit/table param settle | {"default": 1, "kind": "number", "max": 60, "min": 0}
 type kit/table param time_from | {"choices": ["first", "start"], "default": "first", "kind": "string"}
 type kit/table param time_limit | {"default": 0, "kind": "number", "max": 86400, "min": 0}
+type kit/table input act | any
 type kit/table input done | none
 type kit/table input next | string
 type kit/table input start | none
@@ -1682,6 +1683,7 @@ type kit/table state came | kept
 type kit/table state first
 type kit/table state next
 type kit/table state phase | shared
+type kit/table state picked
 type kit/table state round | shared
 type kit/table state seats | shared
 type kit/table state settling

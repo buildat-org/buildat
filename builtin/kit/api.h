@@ -686,7 +686,12 @@ namespace interface
 //   of that type, a deck or dice beside them), away and back by by,
 //   watchers, rounds (mode all) or turns (order; next: a seat's by, the
 //   next turn theirs), time limits (timeout: the game makes the late
-//   seat's move) and the cameras (frame to kit/controls' frame); the
+//   seat's move); mode free: each seat's rounds at its own pace (turn by
+//   each as its next begins, its number the roster's round, its end by its
+//   limit the roster's due, by the clock of c.now), or the rules pick who
+//   may act (act: a by, a list, "all", nothing, or {who, except, limit}: an
+//   auction, a trade, an answer to a move), all_done once those are done;
+//   and the cameras (frame to kit/controls' frame); the
 //   game's own type, a component on the table's entity, keeps the rules:
 //   it gets the table's outputs as its inputs of the same names (began,
 //   round, turn, all_done, timeout, ended, left, back) with no links (c:send

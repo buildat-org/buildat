@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~1.5 min (2026-12-25)
+# cost: ~2.5 min (2026-12-25)
 # covers: builtin/kit/types/table.lua builtin/kit/kit_packages.h builtin/kit/kit_build_prefabs.h builtin/kit/kit_play.cpp builtin/kit/box/box.c builtin/kit/types/controls.lua
 # [KIT_TABLE] kit/table on Workbench, players on a headless weston's
 # Xwayland of the check's own: kitboss (the admin, editing) and kitbob, then
@@ -36,6 +36,15 @@
 #      quits, every seat away: the limit fires twice with no timeout; start
 #      replaces the game: ended stopped, began kitboss and kitcat in random
 #      order; both move: all_done 1.
+#   6. [KIT_TABLE_FREE] Mode free, rounds 2: kitboss and kitcat, each its own
+#      round 1; kitboss plays both his rounds while kitcat is in her first
+#      (no all_done); kitcat quits: the rest of hers timed out, all_done 1 and
+#      2, over. Rounds 0, limit 3, kitcat away in it: kitboss's next rounds
+#      begin after his own moves, she is timed out by her own limit alone.
+#   7. tgame's rules param: it answers began with act: kitcat's turn alone (no
+#      own round began); her move: anyone but her may answer within 2 s
+#      (except), kitboss does not: his timeout, all_done, act none: nobody
+#      acts, a move refused; act a list and "all"; stop.
 #   util/kit_table_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -58,9 +67,19 @@ return {
 	inputs = {began = "any", round = "number", turn = "string",
 		all_done = "number", timeout = "string", ended = "string",
 		left = "string", back = "string", move = "none"},
+	params = {rules = {type = "bool", default = false}},
+	state = {seats = {default = {}}},
 	on_input = function(c, input, value, by)
 		if input == "move" then
 			return c:send(c.id, "done", nil, by)
+		end
+		-- (a reaction game: the last seat moves, then the others may answer)
+		if c.params.rules and input == "began" then
+			c.state.seats = value
+			c:send(c.id, "act", value[#value].by)
+		elseif c.params.rules and input == "all_done" then
+			local l = c.state.seats
+			c:send(c.id, "act", value == 1 and {except = l[#l].by, limit = 2} or nil)
 		end
 		if input == "began" then
 			local l = {}
@@ -105,7 +124,8 @@ return {
 	on_update = function(e)
 		local l = {}
 		for _, s in ipairs(type(e.state.seats) == "table" and e.state.seats or {}) do
-			l[#l + 1] = tostring(s.name) .. ":" .. tostring(s.seat) .. ":" .. tostring(s.state)
+			l[#l + 1] = tostring(s.name) .. ":" .. tostring(s.seat) .. ":" .. tostring(s.state) ..
+					(s.round and s.round > 0 and "/" .. s.round or "")
 		end
 		l = "tgame seats " .. tostring(e.state.phase) .. " " .. table.concat(l, " ")
 		if said[e.id] ~= l then
@@ -365,5 +385,82 @@ try move kitcat
 await "$SL" "$m" 5 "tgame all_done 1 by app"
 none "$SL" "$m" "tgame timeout" "a timeout in the new game"
 echo "ok: every seat away: the limit again and again, no timeout; start replaced the game (ended stopped), kitboss and kitcat at random"
+# 6. Mode free: own pace
+try stop kitboss
+set_p mode '"free"'
+set_p order '"name"'
+set_p rounds 2
+set_p time_limit 0
+set_p bots false
+m=$(mark "$SL") mc=$(mark "$t/cat.log")
+try start kitboss
+await "$SL" "$m" 5 "tgame turn kitboss by kitboss"
+await "$SL" "$m" 5 "tgame turn kitcat by kitcat"
+await "$t/cat.log" "$mc" 10 "tgame seats play kitboss:1:acting/1 kitcat:2:acting/1"
+try move kitboss
+await "$SL" "$m" 5 "${L}turn 2 kitboss"
+await "$t/cat.log" "$mc" 10 "tgame seats play kitboss:1:acting/2 kitcat:2:acting/1"
+try move kitboss
+await "$t/cat.log" "$mc" 10 "tgame seats play kitboss:1:done/2 kitcat:2:acting/1"
+none "$SL" "$m" "tgame (all_done|timeout|ended)" "a slow seat ended a round"
+m=$(mark "$SL")
+CAT=$(grep -aoP "tgame by kitcat \K[^ ]+" "$SL" | tail -1)
+echo quit > "$t/cat.cmd"
+await "$SL" "$m" 20 "tgame all_done 1 by app"
+await "$SL" "$m" 5 "tgame all_done 2 by app"
+await "$SL" "$m" 5 "tgame ended over by app"
+[ "$(tail -c +$((m + 1)) "$SL" | grep -ac "tgame timeout $CAT by kitcat")" = 2 ] ||
+	fail "kitcat's two rounds not timed out ($SL)"
+echo "ok: free mode: kitboss played his 2 rounds while kitcat was in her first; her away: hers timed out, all_done 1 and 2, over"
+set_p rounds 0
+set_p time_limit 3
+join cat "$t/cat2.log" BUILDAT_JOIN_NAME=kitcat BUILDAT_JOIN_CREATE=
+await "$t/cat2.log" 0 120 "tgame seats over .*kitcat:"
+m=$(mark "$SL")
+try start kitboss
+await "$SL" "$m" 5 "tgame turn kitcat by kitcat"
+echo quit > "$t/cat.cmd"
+await "$SL" "$m" 20 "${L}away kitcat seat 2"
+m=$(mark "$SL")
+try move kitboss
+await "$SL" "$m" 3 "tgame turn kitboss by kitboss"
+none "$SL" "$m" "tgame turn kitcat" "kitcat away: her round went on with kitboss's"
+await "$SL" "$m" 6 "tgame timeout $CAT by kitcat"
+await "$SL" "$m" 5 "tgame turn kitcat by kitcat"
+echo "ok: free mode: kitcat away: kitboss's next round at his own move, hers by her own limit"
+# 7. Mode free: the rules pick
+try stop kitboss
+join cat "$t/cat3.log" BUILDAT_JOIN_NAME=kitcat BUILDAT_JOIN_CREATE=
+await "$t/cat3.log" 0 120 "tgame seats idle .*kitcat:"
+set_p time_limit 0
+edit "{\"op\": \"set\", \"id\": $T, \"comp\": 1, \"param\": \"rules\", \"value\": true}"
+m=$(mark "$SL") mc=$(mark "$t/cat3.log")
+try start kitboss
+await "$SL" "$m" 5 "${L}act 1 of 2"
+await "$t/cat3.log" "$mc" 10 "tgame seats play kitboss:1:waiting kitcat:2:acting/1"
+try move kitboss
+await "$SL" "$m" 5 "${L}done by kitboss out of turn"
+try move kitcat
+await "$SL" "$m" 5 "tgame all_done 1 by app"
+await "$t/cat3.log" "$mc" 10 "tgame seats play kitboss:1:acting/1 kitcat:2:waiting/1"
+await "$SL" "$m" 6 "tgame timeout $BOSS by kitboss"
+await "$SL" "$m" 5 "tgame all_done 2 by app"
+await "$SL" "$m" 5 "${L}act 0 of 2"
+none "$SL" "$m" "tgame turn" "an own round began though the rules pick"
+m=$(mark "$SL")
+try move kitcat
+await "$SL" "$m" 5 "${L}done by kitcat out of turn"
+try act kitboss "[\"$BOSS\", \"$CAT\"]"
+await "$SL" "$m" 5 "${L}act 2 of 2"
+try move kitcat
+await "$SL" "$m" 5 "${L}done kitcat"
+none "$SL" "$m" "tgame all_done" "all_done with kitboss not done"
+try act kitboss '"all"'
+await "$SL" "$m" 5 "${L}done kitcat"
+m=$(mark "$SL")
+try move kitcat
+try move kitboss
+await "$SL" "$m" 5 "tgame all_done 3 by app"
+echo "ok: free mode by act: kitcat alone, then anyone but her for 2 s (kitboss timed out), nobody, a list, all"
 for n in boss cat; do echo quit > "$t/$n.cmd"; done
-echo "PASS: kit/table: seats by seat_type in join (kept across Stop and Play), name and random order, turns in order with next, a timeout, a latecomer watching, away and back, a bot gone, everyone away, a replaced game, stop over and rounds over, the frames on kit/controls, its outputs to the game's types only ($t)"
+echo "PASS: kit/table: seats by seat_type in join (kept across Stop and Play), name and random order, turns in order with next, a timeout, a latecomer watching, away and back, a bot gone, everyone away, a replaced game, stop over and rounds over, own pace and act (free), the frames on kit/controls, its outputs to the game's types only ($t)"
