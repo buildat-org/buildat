@@ -1021,6 +1021,8 @@ namespace kit {
 		}
 		if(dry)
 			return;
+		if(as == "me")
+			m_cam.used = interface::os::time_us(); // (its bodies: not idle)
 		const uint64_t id = e->id;
 		const size_t before = m_queue.size();
 		deliver(id, input, value, by, 0);

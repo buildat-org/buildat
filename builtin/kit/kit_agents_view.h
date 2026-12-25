@@ -630,6 +630,9 @@
 	{
 		camera_read();
 		const int64_t now = interface::os::time_us();
+		// (a start's: a client gone before it answered owes this one none)
+		if(!m_cam.peer)
+			m_cam.you_sent = 0;
 		// [KIT_AGENT_SECOND_PLAYER] change_scene()'s, as the app would
 		sv_<sp_<ChangeScene>> moves;
 		moves.swap(m_cam.moves);
@@ -854,6 +857,9 @@
 			SessionScope sc(*this, session_of_peer(peer));
 			const ss_ name = m_peers.count(peer) ? m_peers[peer].name : "";
 			leave_round(peer, false);
+			drop_guest(name);
+			// (and the default's, one that came to the session from there)
+			SessionScope outer(*this, 0);
 			drop_guest(name);
 		}
 		m_peer_session.erase(peer);
@@ -1276,8 +1282,10 @@
 		mcp_answer(peer, text, failed);
 	}
 
-	// Body n the one the camera plays; "" or why not
-	ss_ Module::body_play(int n)
+	// Body n the one the camera plays; "" or why not. go: also one in
+	// another scene, the camera's client taken there after (the leave of the
+	// one it plays)
+	ss_ Module::body_play(int n, bool go)
 	{
 		if(n == m_cam.body)
 			return "";
@@ -1285,15 +1293,23 @@
 		const size_t to = m_cam.parked[n];
 		SessionScope sc(*this, sid);
 		auto pi = m_peers.find(to);
-		// simplified: the camera's client is not taken to another scene for it
-		if(session_of_peer(to) != sid || pi == m_peers.end() ||
-				pi->second.scene != m_peers[m_cam.peer].scene)
+		// simplified: else not taken to another scene for it (play_input's
+		// steps would run before the client has the scene)
+		const bool here = pi != m_peers.end() &&
+				pi->second.scene == m_peers[m_cam.peer].scene;
+		if(session_of_peer(to) != sid || pi == m_peers.end() || (!here && !go))
 			return "Body "+itos(n)+" is in another scene than body "+
 					itos(m_cam.body)+", and the server's camera plays in one: "
 					"play_leave with body: "+itos(m_cam.body)+", or play it into "
 					"the same scene";
 		body_park();
 		body_back(n);
+		if(!here){
+			const Peer &p = m_peers[m_cam.peer];
+			send_env(m_cam.peer);
+			change_scene(new ChangeScene(m_cam.peer, app_scene(p.scene, sid),
+					p.pos[0], p.pos[1], p.pos[2]));
+		}
 		return "";
 	}
 
@@ -1315,15 +1331,16 @@
 					return "You play no body "+itos(body_n)+": "+
 							body_list().stringify();
 				if(!m_cam.parked.empty()){
-					// (the camera to the lowest other first)
+					// (the camera to the lowest other first, one in its scene
+					// before the rest)
 					const std::map<int, size_t> others = m_cam.parked;
 					ss_ why;
-					for(auto &o : others){
-						if(body_n != m_cam.body)
-							break;
-						play_wait_end("play_leave");
-						why = body_play(o.first);
-					}
+					for(int go = 0; go < 2; go++)
+						for(auto &o : others)
+							if(body_n == m_cam.body){
+								play_wait_end("play_leave");
+								why = body_play(o.first, go);
+							}
 					if(body_n == m_cam.body)
 						return why;
 					body_drop(body_n);
@@ -1377,6 +1394,10 @@
 			if(m_cam.play == account && !m_play.id.empty())
 				return "Your last call is still going: one at a time";
 			bool more = false;
+			if(m_cam.play == account && m_cam.play_agent != peer)
+				return "The server's camera plays for another of your account's "
+						"agents (bodies "+body_list().stringify()+"): one at a time; "
+						"play_leave ends theirs";
 			if(m_cam.play == account){
 				const json::Value b = play_body();
 				if(jstr(b, "scene") != p.scene || session_of_peer(cam) != sid){
@@ -1387,6 +1408,7 @@
 					const ss_ why = body_play(body_n);
 					if(!why.empty())
 						return why;
+					m_cam.used = now;
 					// (going to another of yours is no mistake)
 					failed = !other;
 					return (other ? "You play body "+itos(body_n)+" now: " :
@@ -2162,6 +2184,8 @@
 			for(int k = 0; k < 3; k++)
 				pos[k] = pi->second.pos[k];
 			leave_round(cam, false);
+			drop_guest(name);
+			SessionScope outer(*this, 0);
 			drop_guest(name);
 		}
 		set_peer(cam, accounts::CAMERA_NAME, app_scene(scene, sid), pos[0],

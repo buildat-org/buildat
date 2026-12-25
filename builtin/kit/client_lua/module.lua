@@ -446,14 +446,14 @@ local function call(n, part, fn, ...)
 	local e = n.e
 	e.look, e.hinge, e.body, e.swing = n.look, n.hinge, n.body, n.swing
 	e.mine, e.you = n.id == P.you, P.you
-	local was = P.calling
-	P.calling = n.id
+	local was, was_part = P.calling, P.calling_part
+	P.calling, P.calling_part = n.id, part
 	-- ([KIT_PART_FRAME] it may draw: what frames it is measured again)
 	if fn ~= "on_update" and M.frame_stir then
 		M.frame_stir(n.id)
 	end
 	local ok, err = pcall(f, e, ...)
-	P.calling = was
+	P.calling, P.calling_part = was, was_part
 	if ok then
 		return err
 	else
@@ -1573,7 +1573,8 @@ local function entity_view(id, n)
 				f[i], f[i + 3] = (a + b) / 2, math.abs(b - a) / 2
 			end
 		end
-		n.fbox = f
+		-- (whose: the part's swap_part() clears it for)
+		n.fbox, n.fbox_by = f, P.calling_part
 		if M.frame_stir then
 			M.frame_stir(id)
 		end
@@ -2085,7 +2086,7 @@ local function update_play(_, data)
 					{}) do
 				local v = n.node:GetVar("kit:" .. tostring(k))
 				v = v:IsEmpty() and "" or v:GetString()
-				if v ~= n.vals[k] or n.for_you ~= P.you then
+				if v ~= n.vals[k] or n.swaps ~= P.swaps then
 					n.vals[k] = v
 					e.state[k] = network.parse_json(v)
 					for _, part in ipairs(parts) do
@@ -2093,7 +2094,7 @@ local function update_play(_, data)
 					end
 				end
 			end
-			n.for_you = P.you
+			n.swaps = P.swaps
 			-- ([KIT_BOARD_GAMES] this player's own of a per_player one changed;
 			-- after on_add each one there, as the shared ones)
 			for k in pairs(M.mine_changed and M.mine_changed(id, fresh) or {}) do
@@ -2348,7 +2349,9 @@ local function swap_part(t, old, new)
 				call(n, old, "on_remove")
 				-- ([KIT_UI_CLIENT_PART] what it set on its element goes with it)
 				n.ui_set, n.ui_v = nil, (n.ui_v or 0) + 1
-				n.fbox = nil
+				if n.fbox_by == old or n.fbox_by == nil then
+					n.fbox = nil
+				end
 			end
 			if new then
 				call(n, new, "on_add")
@@ -2386,16 +2389,21 @@ end)
 -- This player's own entity
 buildat.sub_packet("kit:you", function(data)
 	local y = network.parse_json(data)
+	local was = P.you
 	P.you = type(y) == "table" and tonumber(y.id) or 0
 	P.my_name = type(y) == "table" and y.name or nil
 	P.use_range = type(y) == "table" and tonumber(y.use_range) or nil
 	-- [KIT_TOOLS_1] Kit's hotbar (hands.lua)
 	P.hands = type(y) == "table" and y.hands == true
 	log:info("kit: this player is entity " .. tostring(P.you))
-	-- ([KIT_AGENT_SECOND_PLAYER] another than before: every client part's
-	-- on_state again, as what it draws may be by e.you)
-	for _, n in pairs(P.nodes) do
-		n.calm = 0
+	-- ([KIT_AGENT_SECOND_PLAYER] the server's camera in another body: every
+	-- client part's on_state again, as what it draws may be by e.you, and
+	-- the predictions the other body's; a guest logged in gets neither)
+	if type(y) == "table" and y.camera == true and P.you ~= was then
+		P.swaps = (P.swaps or 0) + 1
+		for _, n in pairs(P.nodes) do
+			n.calm, n.predicted = 0, nil
+		end
 	end
 	-- [KIT_MUSIC_LOAD_HOLD] a scene entered: its music waits for its load
 	if M.music_entered then

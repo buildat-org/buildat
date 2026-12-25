@@ -12,16 +12,20 @@
 #      play_input's first picture after each change of the screen's size,
 #      and get_view's, has the four squares in its corners and the board to
 #      its edges, with frame_time 0 and 1, the box measured from the drawing
-#      and set by the part (e:frame_box).
+#      and set by the part (e:frame_box; what it draws reaches past it);
+#      the part put again in play has its box again, another type's part on
+#      the entity put again leaves it.
 #   2. [KIT_AGENT_SECOND_PLAYER] A game for two (local/duel on a kit/table,
 #      a turn each): with one body start is refused; play_join with body: 2,
-#      its own by and name; the two move in turn (play_input's try_input with
-#      body, try_input with body), a move out of turn does not count, a call
-#      without body is body 1's; each one's screen: its own per_player count
-#      and whether it is its turn (the board's colour), in the first picture
-#      after the change; body 2 to another scene while body 1 plays, then
-#      both; play_leave of one, of all; walking, the other body keeps its
-#      place.
+#      its own by and name; the two move in turn (a tap on the board, the
+#      part's on_click and kit.report; play_input's try_input with body,
+#      try_input with body), a move out of turn does not count and what its
+#      part predicted for it (e:predict) is not on the other body's screen, a
+#      call without body is body 1's; each one's screen: its own per_player
+#      count and whether it is its turn (the board's colour), in the first
+#      picture after the change; body 2 to another scene while body 1 plays:
+#      body 1 leaves, the camera goes to body 2; then both there; play_leave
+#      of one, of all; walking, the other body keeps its place.
 #   Pictures: $t/fit_*.png, $t/duel_*.png, kept with KEEP_TMP=1
 #   util/kit_agent_board_check.sh
 set -u
@@ -165,7 +169,7 @@ rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
     "clientInfo": {"name": "kit_agent_board_check", "version": "1"}})
 
 # 1. The first picture's fit
-call("put_type", {"name": "fitboard", "source": '''return {
+FIT = {"name": "fitboard", "source": '''return {
 	version = 1,
 	params = {own = {type = "bool", default = false}},
 	client_params = {"own"},
@@ -174,7 +178,7 @@ call("put_type", {"name": "fitboard", "source": '''return {
 local kit = require("buildat/module/kit")
 return {
 	on_add = function(e)
-		e.t = 1
+		e.t, e.ratio = 1, nil
 	end,
 	on_update = function(e, dt)
 		e.t = e.t + dt
@@ -185,7 +189,9 @@ return {
 		e.ratio, e.own = ratio, e.params.own
 		local z = math.max(4, 4 / ratio)
 		local x, s = z * ratio, {}
-		s[1] = {pts = {{-x, -z}, {x, -z}, {x, z}, {-x, z}}, color = "#0000ff"}
+		local b = e.own and 1.5 or 1 -- (its own box: less than the drawing)
+		s[1] = {pts = {{-x * b, -z * b}, {x * b, -z * b}, {x * b, z * b}, {-x * b, z * b}},
+			color = "#0000ff"}
 		for _, c in ipairs({{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}) do
 			local a, b = c[1] * x, c[2] * z
 			local d, f = a - c[1], b - c[2]
@@ -196,11 +202,16 @@ return {
 		e:frame_box(e.own and {-x, 0, -z, x, 0, z} or nil)
 	end,
 }
-'''})
+'''}
+call("put_type", FIT)
+PLAIN = {"name": "plain", "source": "return {version = 1, component = true}",
+    "client": "return {on_add = function(e) e:log('plain') end}"}
+call("put_type", PLAIN)
 call("stop")
 ctl = placed({"type": "kit/controls", "pos": [0, 40, 0], "params": {"camera": "top_down",
     "angle": 90, "frame_margin": 0, "frame_hud": False, "body": False}})
 board = placed({"type": "local/fitboard", "pos": [0, 40, 0]})
+call("add_component", {"id": board, "type": "local/plain"})
 set_p(ctl, "frame", board)
 call("start")
 join()
@@ -232,8 +243,13 @@ for own in (False, True):
             if not fitted(ims[0], "%s_view_%d" % (k, j)):
                 bad.append("%s_view_%d" % (k, j))
 assert not bad, "the first picture of a new size not fitted: %s" % bad
+for t in (PLAIN, FIT):
+    call("put_type", dict(t, client=t["client"] + "-- again\n"))
+    im = call("play_input", {"steps": [{"wait": 0.5}, {"picture": True, "width": 640,
+        "height": 360}]})[1][0]
+    assert fitted(im, "again_" + t["name"]), "%s put again: the box gone" % t["name"]
 print("ok: the first picture after each new screen size fitted to it, frame_time 0 and 1, "
-    "the box drawn and the part's own")
+    "the box drawn and the part's own; its box kept as parts are put again")
 # 2. Two bodies at a kit/table
 call("play_leave")
 call("stop")
@@ -245,6 +261,9 @@ call("put_type", {"name": "duel", "source": '''return {
 		moves = {default = {}, per_player = true},
 		now = {default = ""},
 	},
+	on_report = function(c, by, v)
+		c:send(c.id, "move", nil, by)
+	end,
 	on_input = function(c, input, value, by)
 		if input == "go" then
 			return c:teleport({0.5, 1, 0.5}, {scene = "Other"})
@@ -275,7 +294,14 @@ local function draw(e)
 	e.n = e.n or e.node:CreateChild("board")
 	kit.shapes(e.n, s)
 end
-return {on_add = draw, on_state = draw}
+return {on_add = draw, on_state = draw,
+	-- (a move shown at once, taken or not)
+	on_click = function(e)
+		e:predict("moves", (tonumber(e:shown("moves")) or 0) + 1, 20)
+		draw(e)
+		kit.report("move")
+		return true
+	end}
 '''})
 table = placed({"type": "kit/table", "pos": [0, 40, 0], "params": {"mode": "order",
     "min_seats": 2, "follow": "none", "settle": 0}})
@@ -288,12 +314,16 @@ one = join()
 assert "body" not in one, one
 def comp(kind):
     return [c for c in entity(table)["components"] if c["type"] == kind][0]["state"]
-def move(body, by, args=None):
-    """A move of body's by play_input: counted for its by alone"""
-    a = {"steps": [{"try_input": {"id": table, "input": "move"}}, {"wait": 0.2}]}
+def move(body, by, tap=False):
+    """A move of body's by play_input, a tap on the board or its input:
+    counted for its by alone"""
+    a = {"steps": [{"tap": [200, 60], "width": 400, "height": 400} if tap else
+        {"try_input": {"id": table, "input": "move"}}, {"wait": 0.2}]}
     if body:
         a["body"] = body
-    r = json.loads(call("play_input", a)[0].split(": ", 1)[1].split("\n")[0])
+    text = call("play_input", a)[0]
+    assert not tap or '"on_click"' in text, text
+    r = json.loads(text.split(": ", 1)[1].split("\n")[0])
     assert r["by"] == by, r
     return r
 def screen(body, what, moves, mine):
@@ -326,8 +356,9 @@ assert "You play body 1 now" in call("play_join")[0]
 assert "already" in refused("play_join")
 screen(1, "1_start", 0, True)
 screen(2, "2_start", 0, False)
-move(2, by2) # (out of turn)
+move(2, by2, tap=True) # (out of turn)
 assert not comp("local/duel")["moves"], comp("local/duel")
+screen(1, "1_predicted", 0, True) # (body 2's prediction not body 1's)
 move(None, by1)
 until(lambda: comp("kit/table")["turn"] == by2, "body 2's turn")
 assert comp("local/duel")["moves"] == {by1: 1}
@@ -336,7 +367,7 @@ screen(None, "1_after", 1, False)
 # (the parked one's move: no body changes place for it)
 call("try_input", {"id": table, "input": "move", "body": 2})
 until(lambda: comp("kit/table")["turn"] == by1, "round 2")
-move(1, by1)
+move(1, by1, tap=True)
 until(lambda: comp("local/duel")["moves"] == {by1: 2, by2: 1}, "three moves")
 screen(1, "1_round2", 2, False)
 screen(2, "2_round2", 1, True)
@@ -349,12 +380,19 @@ move(1, by1)
 call("try_input", {"id": table, "input": "go", "body": 2})
 time.sleep(0.5)
 assert "another scene" in refused("play_input", {"body": 2, "seconds": 0.1})
-call("try_input", {"id": table, "input": "go", "as": "me"})
 def where(body):
     r = rpc("tools/call", {"name": "play_input", "arguments": {"body": body, "seconds": 0.1}})
     text = r["content"][0]["text"]
     print("  play_input", body, "->", text[:300])
     return not r["isError"] and json.loads(text.split(": ", 1)[1].split("\n")[0])["scene"]
+assert '"1"' not in call("play_leave", {"body": 1})[0]
+until(lambda: where(2) == "Other", "body 2 in Other, body 1 gone")
+assert "no body 1" in refused("play_input", {"seconds": 0.1})
+print("ok: body 1 leaves, the camera goes to body 2's scene")
+join()
+join({"body": 2})
+for b in (2, 1):
+    call("try_input", {"id": table, "input": "go", "body": b})
 until(lambda: where(2) == "Other", "body 2 in Other")
 until(lambda: where(1) == "Other", "body 1 in Other")
 assert '"2"' not in call("play_leave", {"body": 2})[0]

@@ -128,10 +128,11 @@ check_tmp kit_editor; t=$CHECK_TMP
 save="$t/user/apps/sample_kit/saves/world"
 cd "$here/Build"
 
-server() # <n>; USER_DIR another user path
+server() # <n>; USER_DIR another user path, APP_DIR another app
 {
 	start_server "$t/srv$1.log" "Listening at" 300 auto \
-		bin/buildat_server -m ../apps/sample_kit -D "${USER_DIR:-$t/user}" -l 3 ||
+		bin/buildat_server -m "${APP_DIR:-../apps/sample_kit}" \
+		-D "${USER_DIR:-$t/user}" -l 3 ||
 		fail "the server did not come up ($t/srv$1.log)"
 	CHECK_PIDS+=($SERVER_PID)
 }
@@ -572,8 +573,16 @@ want "$t/srv6.log" "Stop by kitbob: 2 kept cells (edits, builds always kept) put
 echo "ok: a dig's mark saved by a stop before the next tick"
 
 # 7. [KIT_GUEST_NO_LEAVE] A guest in a zone logs in: the zones' on_leave
-# for the guest's dropped entity knows who, with c.player (the arena's)
-export USER_DIR="$t/user7"
+# for the guest's dropped entity knows who, with c.player (the arena's).
+# [KIT_AGENT_SECOND_PLAYER] The app a copy whose door has a client part: an
+# unchanged shared state is told to it once, not again as who plays changes
+export USER_DIR="$t/user7" APP_DIR="$t/sample_kit"
+cp -r ../apps/sample_kit "$APP_DIR"
+cat > "$APP_DIR/main/kit/door.client.lua" <<'EOF'
+return {on_state = function(e, key)
+	e:log("on_state " .. key .. " as " .. e.you)
+end}
+EOF
 server 7
 wait_for_log "$t/srv7.log" "setup code [A-Z0-9]+" 30
 code=$(grep -aoP 'setup code \K[A-Z0-9]+' "$t/srv7.log" | head -1)
@@ -619,10 +628,12 @@ wait_for_log "$t/srv7.log" "kit/arena 17: kitboss left; 0 of 2 inside" 30 ||
 	fail "the admin's leave not seen ($t/srv7.log)"
 client guest7
 stop
-unset USER_DIR
+unset USER_DIR APP_DIR
+n=$(grep -ac "entity 4's client part: on_state open as" "$t/guest7.log")
+[ "$n" = 1 ] || fail "the door's part told of its unchanged open $n times, not once ($t/guest7.log)"
 want "$t/srv7.log" "Guest p2's entity 1000002 dropped" \
 	"kit/arena 17: p2 entered; 1 of 2 inside" "kit/arena 17: p2 left; 1 of 2 inside" \
 	"kit/trigger_zone 18: p2 left; 1 inside" "kit/arena 17: kitbob entered; 1 of 2 inside"
-echo "ok: a guest in a zone logging in: on_leave knows who left"
+echo "ok: a guest in a zone logging in: on_leave knows who left; a client part's on_state not repeated"
 echo "PASS: Kit's editor: the admin's edit rights and builders kept in the accounts, edit mode, place, move, delete, the inspector, links, undo, each edit and grant refused without rights, live edits while Running, two builders' selections, Stop and Play, the authored row and the server's state over a restart, edits in play kept under a game write and a discarded build, a mark saved at a stop before a tick, a guest's on_leave as they log in in a zone"
 # vim: set noet ts=4 sw=4:

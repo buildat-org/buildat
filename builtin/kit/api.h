@@ -983,18 +983,20 @@ namespace interface
 //   client for this entity (or for one it is under), in place of its look
 //   or drawing, frame_margin still round it (0 for the box itself); set
 //   again at any time, a change eased over frame_time (the screen's shape
-//   changed: at once); nil: the look or drawing again; gone with the part.
-//   With no box of its own, what a part draws is measured as it changes:
-//   at once after a handler, kit.shapes or kit.text, a change by plain
-//   Urho3D calls in on_update up to 0.2 s late. e:view_area() -> what the
-//   play camera shows now (the last frame's place, on its way too) of
+//   changed: at once); nil: the look or drawing again; gone with the part
+//   that set it. With no box of its own, what a part draws is measured as it
+//   changes: at once after a handler, kit.shapes or kit.text, a change by
+//   plain Urho3D calls in on_update up to 0.2 s late. e:view_area() -> what
+//   the play camera shows now (the last frame's place, on its way too) of
 //   e.node's plane y = 0: {{x, z} x 4 (the screen's corners there, from the
 //   top left clockwise), x0, z0, x1, z1 (the box within them, the camera
 //   whole quarter turns from the node; a tilted camera's area is a
 //   trapezium)}; nil: the plane not across the whole view;
 //   e:view_area(true) the part the HUD leaves a framed box. Set the box by
 //   the screen's shape (magic.ui.root's width / height, e.ui.screen()),
-//   never by the size of the area shown: the box sets that. In on_update:
+//   never by the size of the area shown: the box sets that. `e`'s own fields
+//   outlive the part put again while the box does not: on_add forgets the
+//   shape it was set for (e.ratio = nil). In on_update:
 //     local ratio = magic.ui.root.width / magic.ui.root.height
 //     if ratio ~= e.ratio then
 //       e.ratio = ratio

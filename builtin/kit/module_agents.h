@@ -462,7 +462,7 @@
 	ss_ play_step(const json::Value &s, PlayStep &st, Peer &p, size_t peer,
 			uint64_t sid, int body);
 	ss_ play_next();
-	ss_ body_play(int n);
+	ss_ body_play(int n, bool go = false);
 
 	// A step that could not run: the run ends there (on the next tick)
 	void play_stop(const ss_ &why)
