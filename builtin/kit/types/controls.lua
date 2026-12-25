@@ -64,7 +64,8 @@
 -- [KIT_RTS_PLAYTEST_1] help: the game's own sections of the rts camera's
 -- Getting started window, after its Keys.
 -- [KIT_CAMERA_FRAME] frame (an entity: its look's box; with no look what its
--- client part draws), or the input frame (an entity id, a box [x0, y0, z0,
+-- client part draws; [KIT_PART_FRAME] the box its client part set,
+-- e:frame_box, over either), or the input frame (an entity id, a box [x0, y0, z0,
 -- x1, y1, z1] or a point [x, y, z]; the sender's, else
 -- everyone's, as camera_target; 0 back to the param's): the top_down camera
 -- (at its angle and yaw, ortho or not) and side fit that box and

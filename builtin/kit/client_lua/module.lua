@@ -201,6 +201,8 @@ end
 --   e:near(d) (this player's entity within d of it),
 --   e:predict(key, value, seconds) (drawn so at once, until the server's
 --   value changes or the seconds, 1, pass), e:log(text) (this client's log),
+--   [KIT_PART_FRAME] e:frame_box(box) (the box a frame of this entity fits),
+--   e:view_area(free) (what the camera shows of e.node's plane),
 --   [KIT_UI_CLIENT_PART] e.ui (its element's rect, the screen, set{...}:
 --   ui.lua's M.ui_api);
 --   [KIT_CLIENT_REACT] require("buildat/module/kit") is [KIT_API_1] the
@@ -439,6 +441,10 @@ local function call(n, part, fn, ...)
 	e.mine, e.you = n.id == P.you, P.you
 	local was = P.calling
 	P.calling = n.id
+	-- ([KIT_PART_FRAME] it may draw: what frames it is measured again)
+	if fn ~= "on_update" and M.frame_stir then
+		M.frame_stir(n.id)
+	end
 	local ok, err = pcall(f, e, ...)
 	P.calling = was
 	if ok then
@@ -1543,6 +1549,32 @@ local function entity_view(id, n)
 		return me ~= nil and (me.node.position - n.node.position):Length() <=
 				(tonumber(d) or 0)
 	end
+	-- [KIT_PART_FRAME] The box kit/controls' frame and kit/ui_view's target fit
+	-- for this entity on this client, {x0, y0, z0, x1, y1, z1} in e.node's
+	-- frame, in place of its look's or its drawing's (controls.lua's
+	-- entity_box); nil: those again
+	function e:frame_box(box)
+		local f = nil
+		if box ~= nil then
+			f = {}
+			for i = 1, 3 do
+				local a = type(box) == "table" and tonumber(box[i])
+				local b = a and tonumber(box[i + 3])
+				if not b or math.abs(a) > 1e6 or math.abs(b) > 1e6 or a ~= a or b ~= b then
+					error("e:frame_box takes {x0, y0, z0, x1, y1, z1} or nil", 2)
+				end
+				f[i], f[i + 3] = (a + b) / 2, math.abs(b - a) / 2
+			end
+		end
+		n.fbox = f
+		if M.frame_stir then
+			M.frame_stir(id)
+		end
+	end
+	-- What the camera shows of e.node's plane y = 0 (controls.lua's M.view_area)
+	function e:view_area(free)
+		return M.view_area and M.view_area(n.node, free == true)
+	end
 	return e
 end
 
@@ -2307,6 +2339,7 @@ local function swap_part(t, old, new)
 				call(n, old, "on_remove")
 				-- ([KIT_UI_CLIENT_PART] what it set on its element goes with it)
 				n.ui_set, n.ui_v = nil, (n.ui_v or 0) + 1
+				n.fbox = nil
 			end
 			if new then
 				call(n, new, "on_add")
