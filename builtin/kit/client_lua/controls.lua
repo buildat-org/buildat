@@ -2958,7 +2958,8 @@ local function entity_box(v, mv)
 	if k.shape ~= shape or not P.changed then
 		k.shape, k.still = shape, 0
 	end
-	if not k.a or k.frame ~= frame and (k.still < 10 or now >= k.next) then
+	if not k.a or k.frame ~= frame and (k.still < 10 or now >= k.next or
+			now < (C.reshaped or 0)) then
 		-- (the drawables' boxes' union, as module.lua's cull walks them)
 		local p = n.node.worldPosition
 		local a, b = {p.x, p.y, p.z}, {p.x, p.y, p.z}
@@ -3268,10 +3269,14 @@ end
 
 -- [KIT_FRAME_HUD] Box b of framing fkey as drawn this frame: a change of it
 -- within the same framing (a drawing grown, a label's width) eased over
--- frame_time (98% of the way), a new framing's at once (its blend eases)
+-- frame_time (98% of the way), a new framing's at once (its blend eases);
+-- [KIT_FIRST_PICTURE] at once too for half a second after the screen's size
+-- changed (C.reshaped): a board laying itself out for the new screen, which a
+-- part may look at 4 times a second, is not eased to
 local function eased_box(b, fkey, dt, len)
 	local e = C.fease
-	if not e or e.key ~= fkey or len <= 0 then
+	if not e or e.key ~= fkey or len <= 0 or
+			buildat.get_time_us() < (C.reshaped or 0) then
 		C.fease = {key = fkey, c = magic.Vector3(b.c.x, b.c.y, b.c.z),
 			half = magic.Vector3(b.half.x, b.half.y, b.half.z)}
 		return b
@@ -3360,6 +3365,15 @@ local function place_camera(dt, at)
 	cam.orthographic = false
 	-- [KIT_CAMERA_FRAME] (top_down and side: what they follow left alone)
 	local fb, fkey = nil, ""
+	local size = magic.ui.root.width .. "x" .. magic.ui.root.height
+	if C.screen ~= size then
+		-- ([KIT_FIRST_PICTURE] a blend under way ends there too: the new
+		-- screen's first picture is the framing it goes to)
+		if C.screen then
+			C.fblend = nil
+		end
+		C.screen, C.reshaped = size, buildat.get_time_us() + 500000
+	end
 	if mode == "top_down" or mode == "side" then
 		fb, fkey = frame_box()
 	end

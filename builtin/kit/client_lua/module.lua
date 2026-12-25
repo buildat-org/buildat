@@ -3507,6 +3507,18 @@ function VIEW.lay_out(tex)
 	end
 	return r.width ~= w or r.height ~= h or magic.ui.scale ~= sc
 end
+-- An own view's camera (j.from, the play camera's node, and j.cam0) as it is
+-- now: [KIT_FIRST_PICTURE] taken again as the picture is queued, not as it was
+-- asked (a new size's fit comes after its layout)
+function VIEW.follow(j)
+	local cam, cam0 = j.cam, j.cam0
+	cam.fov, cam.nearClip, cam.farClip = cam0.fov, cam0.nearClip, cam0.farClip
+	cam.orthographic, cam.orthoSize = cam0.orthographic, cam0.orthoSize
+	cam.zoom = cam0.zoom
+	-- simplified: its direction, not its roll (no camera here rolls)
+	j.node.position = j.from.worldPosition
+	j.node.direction = j.from.worldDirection
+end
 -- (drawn: when the picture was, its ms ago said: play_input's t)
 function VIEW.answer(id, k, settled, body, drawn)
 	buildat.send_packet("kit:view", id .. " " .. (k - 1) .. " " ..
@@ -3582,12 +3594,7 @@ function VIEW.next()
 					tonumber(v.yaw) or 0, 0)
 		end
 	else
-		cam.fov, cam.nearClip, cam.farClip = cam0.fov, cam0.nearClip, cam0.farClip
-		cam.orthographic, cam.orthoSize = cam0.orthographic, cam0.orthoSize
-		cam.zoom = cam0.zoom
-		-- simplified: its direction, not its roll (no camera here rolls)
-		node.position = from.worldPosition
-		node.direction = from.worldDirection
+		VIEW.follow({node = node, cam = cam, from = from, cam0 = cam0})
 	end
 	local tex = magic.Texture2D:new()
 	tex:SetNumLevels(1)
@@ -3613,6 +3620,7 @@ function VIEW.next()
 	-- it draws: pose, cam, aspect)
 	VIEW.job = {node = node, tex = tex, vp = vp, surface = surface,
 			frames = 0, t = buildat.get_time_us(), pose = pos ~= nil, cam = cam,
+			own = not pos, from = from, cam0 = cam0,
 			aspect = w / h, hidden = q.camera and true or false,
 			at = q.camera and tonumber(v.at) or nil, relaid = relaid}
 	-- (the layers placed for it now: a picture queued here is drawn this
@@ -3698,6 +3706,9 @@ magic.SubscribeToEvent("Update", function()
 			return
 		end
 		j.drawn, j.settled, j.drawn_t = j.frames, settled, buildat.get_time_us()
+		if j.own then
+			VIEW.follow(j)
+		end
 		j.surface:QueueUpdate()
 		return
 	end
@@ -4391,6 +4402,9 @@ function M.shapes(node, list, opts)
 	local cg = node:GetComponent("CustomGeometry")
 	cg:SetMaterial(0, VCOL[lit])
 	cg.castShadows = false
+	if P.calling and M.frame_stir then
+		M.frame_stir(P.calling)
+	end
 	return made / 3
 end
 
@@ -4434,6 +4448,9 @@ function M.text(node, str, opts)
 	t:SetTextAlignment(ha)
 	t.text = tostring(str)
 	TEXTS[l:GetID()] = true
+	if P.calling and M.frame_stir then
+		M.frame_stir(P.calling)
+	end
 	return l
 end
 
