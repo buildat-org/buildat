@@ -37,7 +37,9 @@
 #      type's client part drawing by the screen's shape seen so in a
 #      landscape and a portrait picture; [KIT_AGENT_TAP] taps: a
 #      kit/ui_button pressed, the type's usable plate used (not while a
-#      panel with a button is up); play_leave;
+#      panel with a button is up); [KIT_TAP_ON_CLICK] [KIT_PART_DRAG] a
+#      client part tapped by its on_press and its on_click, dragged;
+#      play_leave;
 #   6. the server stopped: its camera gone with it;
 #   7. (CAMERA_X11=1) a server given no display, offscreen failing:
 #      get_view says what its host needs;
@@ -552,6 +554,44 @@ return {
     assert taps[0].get("used") == plate, taps
     assert any(e["id"] == plate and e["output"] == "used" and e.get("by") == "you"
         for e in got["events"]), got
+    # [KIT_TAP_ON_CLICK] [KIT_PART_DRAG] a client part on a level plane below the eyes, nearer
+    # than the plate: a tap on its left half by on_press and on_release, on its right by
+    # on_click; a drag from the left past its edge, one from the right no part's
+    call("put_type", {"name": "pad", "source": '''return {
+	version = 1,
+	outputs = {tap = "string", click = "string", drag = "string"},
+	on_report = function(c, by, v) c:emit(v[1], v[2]) end,
+}
+''', "client": '''local kit = require("buildat/module/kit")
+return {
+	on_press = function(e, hit) return hit.at[1] < 0 end,
+	on_drag = function(e, hit) e.drags = (e.drags or 0) + 1 end,
+	on_release = function(e, hit)
+		kit.report({hit.moved and "drag" or "tap", string.format("%s %s %s",
+			tostring(hit.cancelled), hit.from[1] < 0 and hit.at[1] > 0 and "across" or "there",
+			(e.drags or 0) > 2 and hit.secs > 0.35 and "slow" or "quick")})
+	end,
+	on_click = function(e, hit) kit.report({"click", "there"}) return true end,
+}
+'''})
+    text = call("place", {"type": "local/pad", "pos": [x, y + 1, z + 1]})[0]
+    pad = int(re.search(r"placed local/pad (\d+)", text).group(1))
+    got = played(call("play_input", {"steps": [{"wait": 0.3}, {"tap": [75, 500]}, {"wait": 0.3},
+        {"tap": [225, 500]}, {"wait": 0.3}, {"drag": [75, 500, 225, 450], "seconds": 0.5},
+        {"wait": 0.3}, {"drag": [225, 500, 75, 500]}]})[0])
+    taps, did = got["taps"], {e["output"]: (e["count"], e.get("value")) for e in
+        got["events"] if e["id"] == pad}
+    print("   the pad's taps", taps, "reports", did)
+    assert [(t.get("part"), t.get("handler")) for t in taps] == [(pad, "on_press"),
+        (pad, "on_click"), (pad, "on_press"), (None, None)], taps
+    assert taps[2]["x1"] == 225 and "cancelled" not in taps[2] and taps[3].get("nothing"), taps
+    assert did == {"tap": (1, "false there quick"), "click": (1, "there"),
+        "drag": (1, "false across slow")}, (did, got)
+    call("delete", {"id": pad})
+    assert "drag: its end" in refused("play_input", {"steps": [{"drag": [1, 1, 300, 10]}]})
+    assert "drag: [x0, y0, x1, y1]" in refused("play_input", {"steps": [{"drag": [1, 2]}]})
+    assert "drag's seconds" in refused("play_input", {"steps": [{"drag": [1, 2, 3, 4],
+        "seconds": 9}]})
     # A button (in a panel: a button alone is not drawn in mouse look), tapped at the last
     # picture's size; while the panel is up the world takes no click (a player's neither)
     text = call("place", {"type": "kit/ui_panel", "pos": [0, 0, 0], "params": {
@@ -577,7 +617,7 @@ return {
     assert "not pressed" in taps[0].get("ui", "") and "pressed" not in taps[0], taps
     assert "within its screen's 300x600" in refused("play_input", {"steps": [{"tap": [300, 10]}]})
     assert "tap: [x, y]" in refused("play_input", {"steps": [{"tap": [1]}]})
-    assert "or {tap: [x, y], width, height}" in refused("play_input", {"steps": [{"wait": 0.1,
+    assert "or {drag: [x0, y0, x1, y1], seconds, width, height}" in refused("play_input", {"steps": [{"wait": 0.1,
         "width": 300}]})
     # get_view with no pose: the body's screen; a pose's: the world alone
     text, imgs = view({"width": 320, "height": 240}, "play_own")

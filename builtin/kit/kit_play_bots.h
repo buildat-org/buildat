@@ -1210,14 +1210,21 @@
 		return ti != m_entities.end() && ti->second.has_pos ? &ti->second : nullptr;
 	}
 
-	// Whether an entity takes a use now: its type's use_when state (a flag
-	// while it can be taken); none declared: always
-	bool Module::usable_now(const Entity &t)
+	// Whether an entity takes a use by a player or bot now: its type's
+	// use_when state (a flag while it can be taken); none declared: always.
+	// [KIT_USE_WHEN_PLAYER] a per_player one: their own, not false (none
+	// yet: usable, as the client's pointer has it)
+	bool Module::usable_now(const Entity &t, const Entity &who)
 	{
 		for(const Instance &in : t.comps){
 			const json::Value &uw = m_types[in.type].decl.get("use_when");
-			if(uw.is_string() && in.disabled.empty())
-				return in.state.get(uw.as_string()).is_true();
+			if(!uw.is_string() || !in.disabled.empty())
+				continue;
+			const json::Value &v = in.state.get(uw.as_string());
+			if(m_types[in.type].per_player.count(uw.as_string()))
+				return !v.is_object() || !v.get((is_bot(who) ? "bot:" :
+						"player:")+itos(who.id)).is_false();
+			return v.is_true();
 		}
 		return true;
 	}
@@ -1452,7 +1459,7 @@
 					continue;
 				}
 				const Entity *t = goal_target(g, in, e.id, w);
-				if(kind == "use" && (!t || !usable_now(*t) ||
+				if(kind == "use" && (!t || !usable_now(*t, e) ||
 						(in.params.get("except_own_zone").is_true() && own_team &&
 						region_team(*t) == own_team)))
 					continue;

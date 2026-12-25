@@ -517,10 +517,13 @@ def kit_surface():
     ml = kit_read(KIT + "/client_lua/module.lua")
     ctl = kit_read(KIT + "/client_lua/controls.lua")
     cl = {}
-    for mm in re.finditer(r'call\(n, \w+, (?:inside and )?"(on_\w+)"(?: or "(on_\w+)")?', ml):
+    for mm in re.finditer(r'call\((?:\w\.)?n, (?:\w\.)?\w+, (?:inside and )?"(on_\w+)"(?: or "(on_\w+)")?', ml):
         for h in mm.groups():
             if h:
                 cl["client handler " + h] = ""
+    # (part_click()'s fn: on_click, or its caller's)
+    for h in re.findall(r'(?:\bfn or |part_click\([^()]*, )"(on_\w+)"', ml):
+        cl["client handler " + h] = ""
     for h in re.findall(r'type\(part\.(\w+)\) == "function"', ctl):
         cl["client handler " + h] = ""
     # (a part's table's flags: module.lua's `part.<name> == true`)

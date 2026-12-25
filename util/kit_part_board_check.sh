@@ -1,9 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~50 s, ~2 min with a cold module cache (2026-12-25)
-# covers: builtin/kit/client_lua/module.lua builtin/kit/client_lua/controls.lua builtin/kit/kit_play_ranged.h
-# [KIT_REPORT] [KIT_PART_FLAT] A board a client part draws, on a fresh
+# cost: ~80 s, ~2.5 min with a cold module cache (2026-12-25)
+# covers: builtin/kit/client_lua/module.lua builtin/kit/client_lua/controls.lua builtin/kit/client_lua/rts.lua builtin/kit/kit_play_ranged.h
+# [KIT_REPORT] [KIT_PART_FLAT] [KIT_PART_DRAG] A board a client part draws, on a fresh
 # Workbench project: kitboss (the admin, 1024x700) puts kit/controls 3 (the
 # top_down camera), local/board 4 at 4, 1, 0, whose part draws 7 hexagons
 # and a square under them with kit.shapes, a flat label and one facing the
@@ -25,12 +25,24 @@
 #      many a second"); board.png: look at it;
 #   5. a click on kit/button 5 standing over cell 5: the button used, the
 #      part not given it;
-#   6. kit/environment 7 (lighting fast_physical), then cartoon: kit.text's
+#   6. kit/environment 9 (lighting fast_physical), then cartoon: kit.text's
 #      texts and kit.shapes' unlit material given the lighting's each time,
 #      the middle cell's #3366cc as given under both (physical.png,
 #      cartoon.png);
 #   7. "add" dropped as placed in the tools ("in the tools"), and as the
 #      type is put again with the round stopped ("the round is stopped").
+#   8. (between 5 and 6) [KIT_PART_DRAG] local/slide, a 4 x 4 square whose
+#      part has on_press (its corner x > 1, z < 0 declined), on_drag,
+#      on_release and on_click: a tap (moved false, no on_drag, no
+#      on_click), the declined corner's on_click, the mouse's drag past
+#      its edge, one cancelled by the round's stop, the same with the rts
+#      camera; in first person the crosshair's drag, the view still under
+#      it, turned by the same move after it; [KIT_PART_PREDICT] e:predict
+#      of a per_player state shown at once, till the server's change, and
+#      till its time; [KIT_USE_WHEN_PLAYER] local/tile (use_when its
+#      per_player state open) over it used once, then clicked through by
+#      kitboss and still used by kitguest; kitguest's touchscreen: a
+#      finger's drag, a second finger cancelling one and pinching, a tap.
 # KEEP_TMP=1 keeps the screenshots.
 #   util/kit_part_board_check.sh
 set -u
@@ -237,12 +249,244 @@ await "$CL" "$mc" 10 "kit: use 5$"
 since "$CL" "$mc" | grep -a "click cell" && fail "the part had the click on the button ($CL)"
 echo "ok: a click on the button over cell 5 used it, not the part's"
 
-# 6. kit/environment 7 (fast_physical, its default), then cartoon:
+# 8. [KIT_PART_DRAG] Pressed, dragged, let go
+cat > "$t/slide.lua" <<'EOF'
+return {
+	version = 1,
+	state = {n = {default = {}, per_player = true}},
+	on_report = function(c, by, v) c.state.n[by] = v.n end,
+}
+EOF
+cat > "$t/slide_client.lua" <<'EOF'
+local kit = require("buildat/module/kit")
+local function p2(p) return string.format("%.2f %.2f", p[1], p[3]) end
+local drags, was = 0, "?"
+return {
+	on_add = function(e)
+		kit.shapes(e.node:CreateChild("board"), {{pts = {{-2, -2}, {2, -2}, {2, 2}, {-2, 2}},
+			y = 0.02, color = "#804020"}})
+	end,
+	on_press = function(e, hit)
+		local x, z = hit.at[1], hit.at[3]
+		if math.abs(x) > 2 or math.abs(z) > 2 or (x > 1 and z < 0) then
+			return false
+		end
+		drags = 0
+		e:log("press at " .. p2(hit.at))
+		return true
+	end,
+	on_drag = function(e, hit)
+		drags = drags + 1
+	end,
+	on_release = function(e, hit)
+		e:log(string.format("release at %s from %s, moved %s, cancelled %s, %d drags, %s",
+				p2(hit.at), p2(hit.from), tostring(hit.moved), tostring(hit.cancelled), drags,
+				hit.secs < 60 and "timed" or "late"))
+		if hit.moved or hit.cancelled or hit.at[3] < 1 then
+			return
+		end
+		if hit.at[1] > 0 then
+			e:predict("n", 7, 30)
+			kit.report({n = 5})
+		else
+			e:predict("n", 9, 0.5)
+		end
+	end,
+	on_click = function(e, hit)
+		if math.abs(hit.at[1]) < 2 and math.abs(hit.at[3]) < 2 then
+			e:log("click at " .. p2(hit.at))
+			return true
+		end
+	end,
+	on_state = function(e, key) e:log("on_state " .. key .. " " .. tostring(e:shown(key))) end,
+	on_update = function(e)
+		local n = e:shown("n")
+		if n ~= was then
+			was = n
+			e:log("n now " .. tostring(n))
+		end
+	end,
+}
+EOF
+cat > "$t/tile.lua" <<'EOF'
+return {
+	version = 1,
+	usable = true,
+	use_when = "open",
+	look = {shape = "box", size = {0.8, 0.2, 0.8}, color = "#ffffff"},
+	state = {open = {default = {}, per_player = true}},
+	on_use = function(c, by)
+		c:log("tile used by " .. c:name(by))
+		c.state.open[by] = false
+	end,
+}
+EOF
+ed '{"op": "mode", "on": true}'
+python3 -I - "$t" >&3 <<'PY'
+import json, sys
+t = sys.argv[1]
+rd = lambda n: open("%s/%s.lua" % (t, n)).read()
+print("event kit_type " + json.dumps({"op": "put", "name": "slide", "source": rd("slide"),
+	"client": rd("slide_client")}))
+print("event kit_type " + json.dumps({"op": "put", "name": "tile", "source": rd("tile")}))
+PY
+await "$CL" 0 20 "slide: Saved"
+await "$CL" 0 20 "tile: Saved"
+ed '{"op": "place", "type": "local/slide", "pos": [-1, 1, -5]}'
+await "$SL" 0 10 "An edit by kitboss: placed local/slide 7\b"
+ed '{"op": "place", "type": "local/tile", "pos": [-0.5, 1, -4.2]}'
+await "$SL" 0 10 "An edit by kitboss: placed local/tile 8\b"
+ed '{"op": "mode", "on": false}'
+S7="kit: entity 7's client part:"
+# (the screen's point of a point in the world, clicked there: "x y" in XY)
+click_at() # <x> <y> <z>
+{
+	mc=$(wc -c < "$CL")
+	cmd "event kit_click_at $1 $2 $3" "sync 5000"
+	await "$CL" "$mc" 10 "kit: a click at [0-9]+,[0-9]+"
+	XY=$(since "$CL" "$mc" | grep -aoP 'kit: a click at \K[0-9]+,[0-9]+' | tail -1 | tr , ' ')
+}
+await "$CL" 0 20 "$S7 n now nil"
+# A tap: predicted 7 till the server's 5; 9 till its half second is up
+click_at 0 1 -3.6
+await "$CL" "$mc" 10 "$S7 release at 1.00 1.40 from 1.00 1.40, moved false, cancelled false, 0 drags, timed"
+await "$CL" "$mc" 10 "$S7 on_state n 5"
+A=$XY
+click_at -2 1 -3.6
+await "$CL" "$mc" 10 "$S7 n now 9"
+await "$CL" "$mc" 10 "$S7 n now 5"
+ns=$(grep -aoP "$S7 n now \K.*" "$CL" | tr '\n' ' ')
+[ "$ns" = "nil 7 5 9 5 " ] || fail "the per_player state drawn \"$ns\", not nil 7 5 9 5 ($CL)"
+grep -aq "$S7 click at" "$CL" && fail "a taken press was an on_click too ($CL)"
+echo "ok: two taps taken by on_press, moved false, no on_click; the per_player n drawn $ns"
+click_at 0.5 1 -6
+await "$CL" "$mc" 10 "$S7 click at 1.50 -1.00"
+since "$CL" "$mc" | grep -aq "$S7 press" && fail "the declined corner's press taken ($CL)"
+echo "ok: a press on_press declined: on_click"
+# The tile over it: used, then this player's own open false: the board's
+click_at -0.5 1.1 -4.2
+await "$CL" "$mc" 10 "kit: use 8$"
+await "$SL" 0 10 "tile used by kitboss"
+cmd "frames 10"
+click_at -0.5 1.1 -4.2
+await "$CL" "$mc" 10 "$S7 release at 0\.[45].*moved false"
+since "$CL" "$mc" | grep -a "kit: use 8$" && fail "the tile used with its use_when false for kitboss ($CL)"
+echo "ok: use_when by a per_player state: the tile used once, then clicked through"
+# The mouse, from A to past the board's right edge (world 3.5, -5: local 4.5)
+drag() # <x y> <x y>
+{
+	mc=$(wc -c < "$CL")
+	cmd "mouse_pos $1" "frames 3" "mouse_down left" "frames 3" \
+		"mouse_pos $(((${1% *} + ${2% *}) / 2)) $(((${1#* } + ${2#* }) / 2))" "frames 3" \
+		"mouse_pos $2" "frames 3"
+}
+click_at 3.5 1 -5
+B=$XY
+drag "$A" "$B"
+cmd "mouse_up left" "sync 5000"
+await "$CL" "$mc" 10 "$S7 release at 4\.[45][0-9] -?0\.0[0-9] from (0\.9|1\.0)[0-9] 1\.[34][0-9], moved true, cancelled false, [2-9] drags, timed"
+echo "ok: the mouse's drag past the edge: $(since "$CL" "$mc" | grep -ao "release at.*")"
+drag "$A" "$B"
+cmd 'event kit_edit {"op": "stop"}'
+await "$CL" "$mc" 10 "$S7 release at 4.*moved true, cancelled true"
+await "$CL" "$mc" 1 "let go: cancelled \(the round\)"
+cmd "mouse_up left" 'event kit_edit {"op": "play"}' "wait_log 10000 kit editor: the server is Running (by kitboss)"
+echo "ok: a drag cancelled by the round's stop"
+# The rts camera's
+ed '{"op": "mode", "on": true}'
+ed '{"op": "set", "id": 3, "comp": 0, "param": "camera", "value": "rts"}'
+ed '{"op": "mode", "on": false}'
+await "$CL" "$mc" 10 "kit: controls: camera rts"
+cmd "frames 10"
+click_at 0 1 -3.6; A2=$XY
+click_at 2 1 -5; B2=$XY
+drag "$A2" "$B2"
+cmd "mouse_up left" "sync 5000"
+await "$CL" "$mc" 10 "$S7 release at (2\.9|3\.0)[0-9] .*moved true, cancelled false"
+since "$CL" "$mc" | grep -a "kit: rts: selected" && fail "the drag was a selection box too ($CL)"
+echo "ok: the same under the rts camera, no selection box"
+# First person: the crosshair's; the view still while it is held
+ed '{"op": "mode", "on": true}'
+ed '{"op": "set", "id": 3, "comp": 0, "param": "camera", "value": "first_person"}'
+ed '{"op": "mode", "on": false}'
+await "$CL" "$mc" 10 "kit: controls: camera first_person"
+mc=$(wc -c < "$CL")
+cmd "frames 10" "look 191 -14" "frames 3" "mouse_down left" "frames 3" "mouse_move 40 0" "frames 3" \
+	"mouse_move 40 0" "frames 3" "mouse_up left" "frames 3" "mouse_click left" "frames 3" \
+	"mouse_move 40 0" "frames 3" "mouse_click left" "frames 3" "sync 5000"
+for i in $(seq 50); do
+	[ "$(since "$CL" "$mc" | grep -ac "$S7 release")" -ge 3 ] && break
+	sleep 0.2
+done
+since "$CL" "$mc" | grep -aoP "$S7 release at \K.*" > "$t/fp.txt"
+python3 -I - "$t/fp.txt" <<'PY' || fail "the crosshair's drag ($t/fp.txt, $CL)"
+import re, sys
+r = [re.match(r"(\S+) (\S+) from (\S+) (\S+), moved (\w+), cancelled false", l) for l in open(sys.argv[1])]
+v = [(tuple(float(x) for x in m.groups()[:4]), m.group(5)) for m in r]
+print("  ", v)
+(a, m0), (b, m1), (c, m2) = v
+assert m0 == "true" and abs(a[0] - a[2]) > 0.2, "not dragged"
+assert m1 == m2 == "false"
+assert abs(b[2] - a[2]) < 0.02 and abs(b[3] - a[3]) < 0.02, "the view turned under the drag"
+assert abs(c[2] - b[2]) > 0.05, "the view not turned after it"
+PY
+echo "ok: the crosshair's drag in first person: the view still, turned by the mouse after it"
+ed '{"op": "mode", "on": true}'
+ed '{"op": "set", "id": 3, "comp": 0, "param": "camera", "value": "top_down"}'
+ed '{"op": "mode", "on": false}'
+await "$CL" "$mc" 10 "kit: controls: camera top_down"
+cmd "frames 10" "screenshot $t/slide.png"
+# A touchscreen's, another player
+GL=$t/guest.log
+mkfifo "$t/guest.cmd"
+sleep 900 > "$t/guest.cmd" &
+CHECK_PIDS+=($!)
+BUILDAT_JOIN_NAME=kitguest BUILDAT_JOIN_CREATE=1 BUILDAT_TOUCH=1 timeout 200 \
+	bin/buildat -C "$t/client_cache" -D "$t/cu_g" -s localhost:$SERVER_PORT -w 1024x700 \
+	-l 3 -c - < "$t/guest.cmd" > "$GL" 2>&1 &
+GUEST=$!
+CHECK_PIDS+=($GUEST)
+exec 4> "$t/guest.cmd"
+gcmd() { printf '%s\n' "$@" >&4; }
+await "$GL" 0 60 "Joined as kitguest"
+await "$GL" 0 60 "$S7 n now nil"
+await "$GL" 0 20 "kit: controls: camera top_down"
+gcmd "max_fps 30" "frames 30" "event kit_click_at -0.5 1.1 -4.2" "sync 5000"
+await "$GL" 0 20 "kit: use 8$"
+echo "ok: the tile still kitguest's to use"
+gcmd "event kit_click_at 0 1 -3.6" "event kit_click_at 3.5 1 -5" "sync 5000"
+for i in $(seq 50); do
+	[ "$(grep -ac "kit: a click at" "$GL")" -ge 3 ] && break
+	sleep 0.2
+done
+GA=$(grep -aoP 'kit: a click at \K[0-9]+,[0-9]+' "$GL" | sed -n 2p | tr , ' ')
+GB=$(grep -aoP 'kit: a click at \K[0-9]+,[0-9]+' "$GL" | sed -n 3p | tr , ' ')
+mg=$(wc -c < "$GL")
+gcmd "finger_down 1 $GA" "frames 3" "finger_move 1 $(((${GA% *} + ${GB% *}) / 2)) ${GA#* }" \
+	"frames 3" "finger_move 1 $GB" "frames 3" "finger_up 1" "sync 5000"
+await "$GL" "$mg" 10 "$S7 release at 4\.[45][0-9] -?0\.0[0-9] from (0\.9|1\.0)[0-9] 1\.[34][0-9], moved true, cancelled false, [2-9] drags"
+echo "ok: a finger's drag: $(since "$GL" "$mg" | grep -ao "release at.*")"
+mg=$(wc -c < "$GL")
+gcmd "tap $GA" "frames 3" "finger_down 1 $GA" "frames 3" "finger_move 1 $GB" \
+	"frames 3" "finger_down 2 700 600" "frames 3" "finger_move 2 750 650" "frames 3" \
+	"finger_up 2" "finger_up 1" "frames 3" "sync 5000"
+await "$GL" "$mg" 10 "let go: cancelled \(a second finger\)"
+await "$GL" "$mg" 10 "$S7 release at 4.*moved true, cancelled true"
+await "$GL" "$mg" 10 "kit: pinched the zoom to"
+await "$GL" "$mg" 10 "$S7 release at .*moved false, cancelled false"
+since "$GL" "$mg" | grep -a "$S7 click" && fail "a finger's taken tap was an on_click too ($GL)"
+grep -a "client part on_\|Runtime error" "$CL" "$GL" && fail "a part failed ($CL, $GL)"
+echo "ok: a second finger cancelled one and the two pinched the zoom; a finger's tap by on_press"
+gcmd quit
+exec 4>&-
+wait $GUEST 2>/dev/null
+
+# 6. kit/environment 9 (fast_physical, its default), then cartoon:
 # kit.text's texts' material follows
 cmd 'event kit_edit {"op": "mode", "on": true}' "wait_log 5000 kit editor: edit mode on"
 mc=$(wc -c < "$CL")
 ed '{"op": "place", "type": "kit/environment", "pos": [0, 1, 6]}'
-await "$SL" 0 10 "An edit by kitboss: placed kit/environment 7\b"
+await "$SL" 0 10 "An edit by kitboss: placed kit/environment 9\b"
 await "$CL" "$mc" 20 "kit: kit.text: [0-9]+ texts' material physical"
 await "$CL" "$mc" 5 "kit: kit.shapes: technique kit/KitVCol.xml"
 # (in play: the camera of the middle cell's click)
@@ -251,7 +495,7 @@ ed '{"op": "mode", "on": false}'
 await "$CL" "$mc2" 20 "kit editor: edit mode off"
 cmd "frames 10" "screenshot $t/physical.png"
 cmd 'event kit_edit {"op": "mode", "on": true}' "wait_log 5000 kit editor: edit mode on"
-ed '{"op": "set", "id": 7, "comp": 0, "param": "lighting", "value": "cartoon"}'
+ed '{"op": "set", "id": 9, "comp": 0, "param": "lighting", "value": "cartoon"}'
 await "$CL" "$mc" 20 "kit: kit.text: [0-9]+ texts' material cartoon"
 await "$CL" "$mc" 5 "kit: kit.shapes: technique Techniques/NoTextureUnlitVCol.xml"
 mc2=$(wc -c < "$CL")
@@ -297,5 +541,5 @@ exec 3>&-
 wait $BOSS 2>/dev/null
 kill -INT "$SERVER_PID" 2>/dev/null
 wait "$SERVER_PID" 2>/dev/null
-echo "PASS: a client part's board by kit.shapes and kit.text (a NaN shape left out alone), a click on its cell by on_click (kit_click_at, the mouse, a board stood up), kit.report to on_report with the sender's by, the oversized, not-JSON, too fast, in the tools and stopped dropped, the texts relit; screenshots $t/board.png, $t/physical.png"
+echo "PASS: a client part's board by kit.shapes and kit.text (a NaN shape left out alone), a click on its cell by on_click (kit_click_at, the mouse, a board stood up), its press, drag and release (a mouse, the rts camera, a crosshair, a finger), a per_player state predicted and use_when's, kit.report to on_report with the sender's by, the oversized, not-JSON, too fast, in the tools and stopped dropped, the texts relit; screenshots $t/board.png, $t/physical.png"
 # vim: set noet ts=4 sw=4:

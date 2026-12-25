@@ -1903,10 +1903,25 @@ local function click(x, y, left)
 	end
 end
 
+-- [KIT_PART_DRAG] The left button or a finger going down in play: whether a
+-- client part has it till it lifts (module.lua's part_press), after a
+-- spectator's pick as the click; at(): its pixels each frame
+function M.play_press(x, y, at)
+	return not (camera_mode() ~= "rts" and M.spectating() or paused() or
+			ui_utils.clicks_wanted()) and M.part_press(x, y, at)
+end
+
+magic.SubscribeToEvent("MouseButtonUp", function(_, data)
+	if not TOUCH and data:GetInt("Button") == magic.MOUSEB_LEFT then
+		M.part_up()
+	end
+end)
+
 magic.SubscribeToEvent("MouseButtonDown", function(_, data)
-	-- ([KIT_RTS] the rts camera's clicks are rts.lua's)
+	-- ([KIT_RTS] the rts camera's clicks are rts.lua's; P.press: a client
+	-- part has the pointer)
 	if not C.on or TOUCH or E.editing or paused() or ui_utils.clicks_wanted() or
-			not O.act or camera_mode() == "rts" then
+			not O.act or camera_mode() == "rts" or P.press then
 		return
 	end
 	local b = data:GetInt("Button")
@@ -1921,6 +1936,19 @@ magic.SubscribeToEvent("MouseButtonDown", function(_, data)
 		if M.over_ui(x, y) then
 			return
 		end
+	end
+	-- (the crosshair's: from the screen's middle by the mouse's moves, C.hold
+	-- (Update), the view still)
+	C.hold = not x and {0, 0} or nil
+	if b == magic.MOUSEB_LEFT and M.play_press(x, y, function()
+		if C.hold then
+			local w, h = magic.ui.root.width, magic.ui.root.height
+			return w * magic.ui.scale / 2 + C.hold[1], h * magic.ui.scale / 2 + C.hold[2]
+		end
+		local mp = magic.input:GetMousePosition()
+		return mp.x, mp.y
+	end) then
+		return
 	end
 	click(x, y, b == magic.MOUSEB_LEFT)
 end)
@@ -1971,7 +1999,7 @@ magic.SubscribeToEvent("MouseWheel", function(_, data)
 	-- ([KIT_UI_INPUT_GATE] over the UI a list's: kit.pointer_ui)
 	if not C.on or E.editing or paused() or camera_mode() == "first_person" or
 			camera_mode() == "rts" and magic.input:GetQualifierDown(magic.QUAL_SHIFT) or
-			M.pointer_ui() then
+			M.pointer_ui() or P.press then
 		return
 	end
 	-- ([KIT_WHEEL_TRACKPAD] by the notch, the web's in tenths: a trackpad's
@@ -2563,6 +2591,22 @@ if TOUCH then
 			C.stick = {f = 0, r = 0}
 			return
 		end
+		-- [KIT_PART_DRAG] A client part's press: a second finger ends it (the
+		-- two pinch or look), the only one may be one
+		local only = true
+		for oid, g in pairs(C.fingers) do
+			if g.press and g.press == P.press then
+				M.part_up("a second finger")
+				g.ui, g.moved = false, true
+			end
+			only = only and (oid == id or g.ui or g.stick or false)
+		end
+		if only and not E.editing and M.play_press(x, y, function()
+			return f.x, f.y
+		end) then
+			f.ui, f.press = true, P.press
+			return
+		end
 		-- [KIT_TOUCH_THUMBS] (4) A second free finger: the two pinch the zoom
 		-- (a chase, top-down or side camera's, as the wheel)
 		if camera_mode() ~= "first_person" and not E.editing then
@@ -2637,6 +2681,9 @@ if TOUCH then
 		C.fingers[id] = nil
 		if not f then
 			return
+		end
+		if f.press and f.press == P.press then
+			M.part_up()
 		end
 		if f.btn then
 			log:info(string.format("kit: touch button %s up by finger %d at %d,%d",
@@ -3713,6 +3760,17 @@ magic.SubscribeToEvent("Update", function(_, data)
 		mx = mx + M.pad_axis(2) * 1200 * dt
 		my = my + M.pad_axis(3) * 1200 * dt
 	end
+	-- [KIT_PART_DRAG] a client part has the pointer: the view still, the
+	-- crosshair's press moved on the screen
+	if P.press then
+		if C.hold then
+			local w, h = screen()
+			local dx, dy = ui_utils.mouse_look_move()
+			C.hold[1] = math.max(-w / 2, math.min(w / 2, C.hold[1] + dx))
+			C.hold[2] = math.max(-h / 2, math.min(h / 2, C.hold[2] + dy))
+		end
+		mx, my = 0, 0
+	end
 	C.yaw = (C.yaw + mx * 0.1) % 360
 	C.pitch = math.max(-89, math.min(89, C.pitch + my * 0.1))
 	if TOUCH then
@@ -3940,6 +3998,11 @@ magic.SubscribeToEvent("command_seq:kit_click_at", function(_, data)
 			tonumber(y) or 0, tonumber(z) or 0))
 	local w, h = screen()
 	log:info(string.format("kit: a click at %d,%d", sp.x * w, sp.y * h))
+	if b ~= "right" and M.play_press(sp.x * w, sp.y * h, function()
+		return sp.x * w, sp.y * h
+	end) then
+		return M.part_up()
+	end
 	click(sp.x * w, sp.y * h, b ~= "right")
 end)
 

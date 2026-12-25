@@ -185,6 +185,7 @@ end
 --   on_add(e), on_state(e, key) (a shared state changed: e.state[key];
 --   [KIT_BOARD_GAMES] this player's own of a per_player one: e:shown(key)),
 --   [KIT_REPORT] on_click(e, hit) (part_click below),
+--   [KIT_PART_DRAG] on_press(e, hit), on_drag, on_release (part_press below),
 --   on_update(e, dt) (each frame; [KIT_ENT_PERF_2] with the table's
 --   skip_offscreen = true, not while the entity is out of the play camera's
 --   view: offscreen() below), on_use(e) (this player used it, before
@@ -246,17 +247,23 @@ local function shown(v)
 	return tostring(v)
 end
 
--- A state as it is drawn: the server's, or this client's prediction until
--- the server's value changes from what it was then, or its time is up
-local function value(n, key)
-	key = tostring(key)
-	-- ([KIT_LOBBY] a per_player state: this player's own, kit:mine's; a
-	-- gem each rider takes for themselves)
+-- A state as the server has it for this player: [KIT_LOBBY] a per_player
+-- one's own (kit:mine's; a gem each rider takes for themselves), else the
+-- node's
+function M.server_state(n, key)
 	local own = n.id and M.mine_state and M.mine_state(n.id, key)
 	if own ~= nil then
 		return own
 	end
-	local server = parse(n.node:GetVar("kit:" .. key))
+	return parse(n.node:GetVar("kit:" .. key))
+end
+
+-- A state as it is drawn: the server's, or this client's prediction until
+-- the server's value ([KIT_PART_PREDICT] a per_player one's: this player's
+-- own) changes from what it was then, or its time is up
+local function value(n, key)
+	key = tostring(key)
+	local server = M.server_state(n, key)
 	local p = n.predicted and n.predicted[key]
 	if p then
 		if buildat.get_time_us() < p.till and shown(server) == p.was then
@@ -491,6 +498,7 @@ replicate.sub_sync_node_removed(function(node, node_id)
 	P.by_nid[node_id] = nil
 	if n and n.nid == node_id then
 		if n.added then
+			M.part_drop(n)
 			for _, part in ipairs(parts_of(n)) do
 				call(n, part, "on_remove")
 			end
@@ -1527,9 +1535,8 @@ local function entity_view(id, n)
 	function e:predict(key, v, seconds)
 		key = tostring(key)
 		n.predicted = n.predicted or {}
-		n.predicted[key] = {value = v, was = shown(parse(n.node:GetVar("kit:" ..
-				key))), till = buildat.get_time_us() + (tonumber(seconds) or 1) *
-				1000000}
+		n.predicted[key] = {value = v, was = shown(M.server_state(n, key)),
+				till = buildat.get_time_us() + (tonumber(seconds) or 1) * 1000000}
 		n.on = nil
 		log:info("kit: entity " .. id .. " predicted " .. key .. " = " ..
 				shown(v))
@@ -2304,6 +2311,7 @@ local function swap_part(t, old, new)
 		end
 		if n.added and has then
 			if old then
+				M.part_drop(n, old)
 				call(n, old, "on_remove")
 				-- ([KIT_UI_CLIENT_PART] what it set on its element goes with it)
 				n.ui_set, n.ui_v = nil, (n.ui_v or 0) + 1
@@ -2792,6 +2800,19 @@ function M.pick_entity(origin, dir, reach, skip)
 	return best, bd, usable
 end
 
+-- [KIT_FLAG_CLICK_RANGE] Those that a click does nothing to just now, put
+-- in skip: the ray goes through ([KIT_USE_WHEN_PLAYER] a per_player state:
+-- this player's own)
+function M.use_skip(skip)
+	for id, n in pairs(P.nodes) do
+		local k = show_of(n).use_when
+		if type(k) == "string" and M.server_state(n, k) == false then
+			skip[id] = true
+		end
+	end
+	return skip
+end
+
 -- The old name: the id alone
 function M.pointed(origin, dir, reach)
 	return (M.pick_entity(origin, dir, reach))
@@ -3108,15 +3129,7 @@ function M.play_target(origin, dir, reach, solid)
 			end
 		end
 	end
-	-- [KIT_FLAG_CLICK_RANGE] One that a click does nothing to just now: the
-	-- ray goes through
-	for nid, n in pairs(P.nodes) do
-		local k = show_of(n).use_when
-		if type(k) == "string" and parse(n.node:GetVar("kit:" .. k)) == false then
-			skip[nid] = true
-		end
-	end
-	local id, et, usable = M.pick_entity(origin, dir, reach, skip)
+	local id, et, usable = M.pick_entity(origin, dir, reach, M.use_skip(skip))
 	local hit, front, vt
 	solid = with_terrain(solid)
 	if solid then
@@ -3697,12 +3710,16 @@ end)
 -- [KIT_AGENT_TAP] play_input's tap: "event kit_tap <key> <x> <y> <w> <h>",
 -- the screen laid out as w x h (VIEW.lay_out: a texture never drawn), then
 -- a tap at x, y (its pixels): a Kit button there pressed and let go, else
--- (no UI there) what a click there uses used; "kit:play_done" "<key> <what
--- it hit, JSON>". x and y "-": the layout alone ([KIT_AGENT_PICTURE_SIZE]
--- a run's first size, before its steps). simplified: a touch's tap, at the
--- pixel even where a desktop player in mouse look aims at the crosshair; a
--- scene list's rows and the app's menus are not pressed, and a tap digs and
--- places nothing
+-- (no UI there) as controls.lua's click: [KIT_TAP_ON_CLICK] a client part's
+-- press or click, else what a click there uses used; "kit:play_done" "<key>
+-- <what it hit, JSON>". With " <x1> <y1> <ms>" after: [KIT_PART_DRAG] a drag
+-- to x1, y1 in that time, a part's whose on_press takes it, answered at its
+-- release. x and y "-": the layout alone ([KIT_AGENT_PICTURE_SIZE] a run's
+-- first size, before its steps). simplified: a touch's tap, at the pixel
+-- even where a desktop player in mouse look aims at the crosshair; a scene
+-- list's rows and the app's menus are not pressed, a tap digs, places, walks
+-- and orders nothing, and a drag no part takes does nothing (no look, no
+-- list scrolled)
 local TAP = {}
 function TAP.hit(x, y)
 	local r = M.ui_button_at(x, y)
@@ -3717,8 +3734,19 @@ function TAP.hit(x, y)
 	elseif M.over_ui(x, y) then
 		return {ui = "no Kit button there, and the UI's (a panel with a button " ..
 				"up, a menu): not the world's"}
+	elseif M.camera_mode() ~= "rts" and M.spectate_click(true) then
+		return {ui = "out of play: a click picks whom to watch"}
+	elseif M.play_press(x, y, function() return x, y end) then
+		local id = P.press.n.id
+		M.part_up()
+		M.part_tick()
+		return {part = id, handler = "on_press"}
 	end
 	local o, d = M.pointer_ray(x, y)
+	local took, c = M.part_click(o, d)
+	if took then
+		return {part = c.n.id, handler = "on_click"}
+	end
 	local l = (M.play_target(o, d, 128) or {}).left or {}
 	if l.kind == "use" then
 		M.use(l.id)
@@ -3728,9 +3756,37 @@ function TAP.hit(x, y)
 	end
 	return {nothing = true}
 end
+-- The answer to the server
+function TAP.say(t, hit)
+	local s = network.write_json(hit)
+	log:info("kit: " .. (t.to and "dragged from " or t.x and "tapped at " or
+			"a run's screen laid out") .. (t.x and t.x .. "," .. t.y or "") ..
+			(t.to and " to " .. t.to[1] .. "," .. t.to[2] or "") .. ": " .. s)
+	buildat.send_packet("kit:play_done", t.key .. ((t.x or t.why) and " " .. s or ""))
+end
+-- A drag begun: nil (answered as it ends), or what it met instead
+function TAP.drag(t)
+	if M.over_ui(t.x, t.y) or M.ui_button_at(t.x, t.y) then
+		return {ui = "the UI's there: a drag is the world's"}
+	end
+	local t0, us = buildat.get_time_us(), math.max(1, t.to[3] * 1000)
+	if not M.play_press(t.x, t.y, function()
+		local k = math.min(1, (buildat.get_time_us() - t0) / us)
+		if k >= 1 then
+			M.part_up()
+		end
+		return t.x + (t.to[1] - t.x) * k, t.y + (t.to[2] - t.y) * k
+	end) then
+		return {nothing = true}
+	end
+	local id = P.press.n.id
+	P.press.done = function(why)
+		TAP.say(t, {part = id, handler = "on_press", cancelled = why})
+	end
+end
 magic.SubscribeToEvent("command_seq:kit_tap", function(_, data)
-	local key, x, y, w, h = data:GetString("Param"):match(
-			"^(%S+) (%S+) (%S+) (%d+) (%d+)$")
+	local key, x, y, w, h, to = data:GetString("Param"):match(
+			"^(%S+) (%S+) (%S+) (%d+) (%d+)(.*)$")
 	if not key then
 		return
 	end
@@ -3741,7 +3797,9 @@ magic.SubscribeToEvent("command_seq:kit_tap", function(_, data)
 			magic.TEXTURE_RENDERTARGET) then
 		relaid, why = VIEW.lay_out(tex)
 	end
+	local x1, y1, ms = to:match("^ (%S+) (%S+) (%d+)$")
 	TAP.now = {key = key, x = tonumber(x), y = tonumber(y),
+		to = x1 and {tonumber(x1), tonumber(y1), tonumber(ms)} or nil,
 		why = relaid == nil and tostring(why):sub(1, 200) or nil,
 		at = buildat.get_time_us() + (relaid and VIEW.RELAY_US or 0)}
 end)
@@ -3753,13 +3811,18 @@ magic.SubscribeToEvent("Update", function()
 	TAP.now = nil
 	local hit = {error = t.why}
 	if not t.why and t.x then
-		local ok, h = pcall(TAP.hit, t.x, t.y)
+		local ok, h
+		if t.to then
+			ok, h = pcall(TAP.drag, t)
+		else
+			ok, h = pcall(TAP.hit, t.x, t.y)
+		end
+		if ok and not h then
+			return
+		end
 		hit = ok and h or {error = tostring(h):sub(1, 200)}
 	end
-	local s = network.write_json(hit)
-	log:info("kit: " .. (t.x and "tapped at " .. t.x .. "," .. t.y or
-			"a run's screen laid out") .. ": " .. s)
-	buildat.send_packet("kit:play_done", t.key .. ((t.x or t.why) and " " .. s or ""))
+	TAP.say(t, hit)
 end)
 
 -- ---- [KIT_ENVIRONMENT] The environment, the lighting, the sky and the
@@ -4232,47 +4295,158 @@ end
 -- its own up (a board turned any way; none when the ray nearly runs along
 -- it): hit.pos the world's {x, y, z}, hit.at e.node's own (as the part
 -- draws), hit.origin and hit.dir the ray; one returning true takes it (the
--- app's click not made)
-function M.part_click(o, d)
-	local l, far = {}, 0
-	for _, n in pairs(P.nodes) do
-		local hit
-		for _, part in ipairs(n.added and parts_of(n) or {}) do
-			if part.on_click and hit == nil then
-				-- (in the node's frame its plane is y = 0; the ray's t the same)
-				local inv = n.node.worldTransform:Inverse()
-				local lo = inv * o
-				local ld = inv * (o + d) - lo
-				local t = math.abs(ld.y) > 1e-3 * ld:Length() and -lo.y / ld.y
-				hit = t and t > 0 and {t = t, w = o + d * t, a = lo + ld * t} or false
-			end
-			if part.on_click and hit then
-				l[#l + 1] = {n = n, part = part, hit = hit,
-						k = (hit.w - n.node.worldPosition):Length()}
-				far = math.max(far, hit.t)
+-- app's click not made): true and {n, part, hit}. fn "on_press":
+-- [KIT_PART_DRAG] that handler asked so instead
+do
+	-- Where the ray meets the plane of a node, {t, w (the world's), a (its own)};
+	-- false: nearly along it, or behind
+	local function plane(node, o, d)
+		-- (in the node's frame its plane is y = 0; the ray's t the same)
+		local inv = node.worldTransform:Inverse()
+		local lo = inv * o
+		local ld = inv * (o + d) - lo
+		local t = math.abs(ld.y) > 1e-3 * ld:Length() and -lo.y / ld.y
+		return t and t > 0 and {t = t, w = o + d * t, a = lo + ld * t} or false
+	end
+	local function hit_of(h, o, d)
+		local w, a = h.w, h.a
+		return {pos = {w.x, w.y, w.z}, at = {a.x, a.y, a.z},
+				origin = {o.x, o.y, o.z}, dir = {d.x, d.y, d.z}}
+	end
+	function M.part_click(o, d, fn)
+		fn = fn or "on_click"
+		local l, far = {}, 0
+		for _, n in pairs(P.nodes) do
+			local hit
+			for _, part in ipairs(n.added and parts_of(n) or {}) do
+				if part[fn] and hit == nil then
+					hit = plane(n.node, o, d)
+				end
+				if part[fn] and hit then
+					l[#l + 1] = {n = n, part = part, hit = hit,
+							k = (hit.w - n.node.worldPosition):Length()}
+					far = math.max(far, hit.t)
+				end
 			end
 		end
-	end
-	if #l == 0 then
+		if #l == 0 then
+			return false
+		end
+		table.sort(l, function(a, b) return a.k < b.k end)
+		-- (a board on the ground takes a tie, as move_click's entity)
+		local solid = with_terrain(O.solid)
+		local vt = solid and select(3, voxel_ray({o.x, o.y, o.z}, {d.x, d.y, d.z},
+				solid, far))
+		local skip = M.use_skip({})
+		for _, c in ipairs(l) do
+			local id, ut = M.pick_entity(o, d, c.hit.t, skip)
+			if not (id and ut < c.hit.t) and not (vt and vt < c.hit.t - 0.05) then
+				c.hit = hit_of(c.hit, o, d)
+				if call(c.n, c.part, fn, c.hit) == true then
+					return true, c
+				end
+			end
+		end
 		return false
 	end
-	table.sort(l, function(a, b) return a.k < b.k end)
-	-- (a board on the ground takes a tie, as move_click's entity)
-	local solid = with_terrain(O.solid)
-	local vt = solid and select(3, voxel_ray({o.x, o.y, o.z}, {d.x, d.y, d.z},
-			solid, far))
-	for _, c in ipairs(l) do
-		local id, ut = M.pick_entity(o, d, c.hit.t)
-		if not (id and ut < c.hit.t) and not (vt and vt < c.hit.t - 0.05) then
-			local n, part, w, a = c.n, c.part, c.hit.w, c.hit.a
-			if call(n, part, "on_click", {pos = {w.x, w.y, w.z},
-					at = {a.x, a.y, a.z}, origin = {o.x, o.y, o.z},
-					dir = {d.x, d.y, d.z}}) == true then
-				return true
-			end
+
+	-- [KIT_PART_DRAG] A press (the left button's, a finger's) going down in play,
+	-- offered before the click to the parts with on_press(e, hit), as part_click
+	-- has it; one returning true has the pointer till it lifts (P.press: no
+	-- other click, no turn, pan nor zoom of the view), and that press is no
+	-- on_click: on_drag(e, hit) as its hit changes, a frame at most, once it has
+	-- gone past a tap's 8 UI pixels; on_release(e, hit) at the end. Their hit
+	-- too on the plane through e.node (past the board's edge as well; where the
+	-- ray meets it no more, the last one), with from (at as it was pressed),
+	-- secs (since then), moved (past a tap's) and cancelled (it ended
+	-- otherwise: M.part_up's why, or below).
+	-- x, y: pixels (nil: the crosshair); at(): where the pointer is each frame
+	function M.part_press(x, y, at)
+		if P.press then
+			return false
+		end
+		local o, d = M.pointer_ray(x, y)
+		local took, c = M.part_click(o, d, "on_press")
+		if not took then
+			return false
+		end
+		local x0, y0 = at()
+		P.press = {n = c.n, part = c.part, hit = c.hit, from = c.hit.at, at = at,
+				x0 = x0, y0 = y0, t0 = buildat.get_time_us(), running = E.running}
+		log:info("kit: entity " .. c.n.id .. "'s client part has the press")
+		return true
+	end
+
+	-- The pointer lifted, or (why) the press ended otherwise: told in this
+	-- frame's part_tick (the window losing the focus lets the button go first)
+	function M.part_up(why)
+		if P.press then
+			P.press.up, P.press.why = true, P.press.why or why
 		end
 	end
-	return false
+
+	local function finish(s, why)
+		P.press = nil
+		local h = s.hit
+		h.from, h.secs = s.from, (buildat.get_time_us() - s.t0) / 1000000
+		h.moved, h.cancelled = s.moved == true, why ~= nil
+		log:info(string.format("kit: entity %d's client part let go: %s, %.2f s", s.n.id,
+				why and "cancelled (" .. why .. ")" or s.moved and "a drag" or "a tap", h.secs))
+		call(s.n, s.part, "on_release", h)
+		if s.done then
+			s.done(why)
+		end
+	end
+
+	-- An entity or a part (nil: any of its) going, before its on_remove
+	function M.part_drop(n, part)
+		local s = P.press
+		if s and s.n == n and (not part or s.part == part) then
+			finish(s, "it is gone")
+		end
+	end
+
+	function M.part_tick()
+		local s = P.press
+		if not s then
+			return
+		end
+		local has = false
+		for _, p in ipairs(parts_of(s.n)) do
+			has = has or p == s.part
+		end
+		local x, y = s.at()
+		local why = s.why or not has and "it is gone" or E.editing and "edit mode" or
+				E.running ~= s.running and "the round" or (M.controls_paused() or
+				ui_utils.clicks_wanted()) and "a UI is up" or nil
+		if why then
+			return finish(s, why)
+		end
+		s.moved = s.moved or math.abs(x - s.x0) + math.abs(y - s.y0) > 8 * magic.ui.scale
+		local o, d = M.pointer_ray(x, y)
+		local h, a = plane(s.n.node, o, d), s.hit.at
+		local new = h and math.abs(h.a.x - a[1]) + math.abs(h.a.y - a[2]) +
+				math.abs(h.a.z - a[3]) > 1e-5
+		if new then
+			s.hit = hit_of(h, o, d)
+		end
+		if s.up then
+			return finish(s)
+		end
+		if new and s.moved then
+			h = s.hit
+			h.from, h.secs = s.from, (buildat.get_time_us() - s.t0) / 1000000
+			h.moved, h.cancelled = true, false
+			call(s.n, s.part, "on_drag", h)
+		end
+	end
+	-- (after controls.lua's: the camera where this frame has it)
+	magic.SubscribeToEvent("Update", M.part_tick)
+	magic.SubscribeToEvent("InputFocus", function(_, data)
+		if not data:GetBool("Focus") then
+			M.part_up("the window lost the focus")
+		end
+	end)
 end
 
 -- [KIT_PART_FLAT] kit.shapes(node, list[, {lit = true}]): flat shapes as

@@ -1225,7 +1225,8 @@
 				flat = true;
 			else if(it.key() != "steps" && it.key() != "mute")
 				return "play_input has no parameter \""+cut_utf8(it.key(), 32)+
-						"\" (steps: keys, press, try_input, wait, picture and tap)";
+						"\" (steps: keys, press, try_input, wait, picture, tap and "
+						"drag)";
 		}
 		sv_<ss_> mute;
 		const json::Value &mv = a.get("mute");
@@ -1297,7 +1298,7 @@
 		int ui[2] = {m_cam.ui_wh[0], m_cam.ui_wh[1]};
 		for(size_t i = 0; i < w.steps.size(); i++){
 			PlayStep &st = w.steps[i];
-			if(st.kind == 'k' || st.kind == 'w')
+			if(st.kind != 'i')
 				w.secs += st.secs;
 			if(st.kind == 'i'){
 				pics++;
@@ -1311,6 +1312,11 @@
 			if(st.kind == 'a' && !(st.xy[0] >= 0 && st.xy[0] < st.wh[0] &&
 					st.xy[1] >= 0 && st.xy[1] < st.wh[1]))
 				return "steps["+itos(i)+"]: tap: [x, y] within its screen's "+
+						itos(st.wh[0])+"x"+itos(st.wh[1])+" (width and height, else "
+						"the last picture's)";
+			if(st.kind == 'a' && st.secs > 0 && !(st.to[0] >= 0 &&
+					st.to[0] < st.wh[0] && st.to[1] >= 0 && st.to[1] < st.wh[1]))
+				return "steps["+itos(i)+"]: drag: its end within its screen's "+
 						itos(st.wh[0])+"x"+itos(st.wh[1])+" (width and height, else "
 						"the last picture's)";
 			if(st.wh[0] != ui[0] || st.wh[1] != ui[1]){
@@ -1461,7 +1467,7 @@
 				{"actions", 'k'}, {"seconds", 'k'}, {"yaw", 'k'}, {"pitch", 'k'},
 				{"jump", 'k'}, {"use", 'k'}, {"press", 'p'}, {"row", 'p'},
 				{"try_input", 't'}, {"wait", 'w'}, {"picture", 'i'},
-				{"tap", 'a'}, {"width", 0}, {"height", 0}};
+				{"tap", 'a'}, {"drag", 'a'}, {"width", 0}, {"height", 0}};
 		char kind = 0;
 		bool wh = false;
 		for(json::Iterator it(s); s.is_object() && it; ++it){
@@ -1472,15 +1478,19 @@
 				wh = true;
 				continue;
 			}
+			// (a drag's own seconds)
+			if(it.key() == "seconds" && !s.get("drag").is_undefined())
+				continue;
 			if(kind && kind != f->second)
-				return "one of keys, press, try_input, wait, picture or tap a "
-						"step ("+it.key()+" with another's fields)";
+				return "one of keys, press, try_input, wait, picture, tap or drag "
+						"a step ("+it.key()+" with another's fields)";
 			kind = f->second;
 		}
 		if(!kind || (wh && kind != 'i' && kind != 'a'))
 			return "a step: {keys, seconds, ...}, {press, row}, {try_input: {id, "
-					"input, value}}, {wait: s}, {picture: true, width, height} "
-					"or {tap: [x, y], width, height}";
+					"input, value}}, {wait: s}, {picture: true, width, height}, "
+					"{tap: [x, y], width, height} or {drag: [x0, y0, x1, y1], "
+					"seconds, width, height}";
 		st.kind = kind;
 		if(kind == 'k')
 			return play_keys(s, st, sid);
@@ -1518,11 +1528,28 @@
 			return "";
 		}
 		if(kind == 'a'){
-			// [KIT_AGENT_TAP] its screen's size the last one's unless given
-			const json::Value &tv = s.get("tap");
-			if(!tv.is_array() || tv.size() != 2 || !tv.at(0).is_number() ||
-					!tv.at(1).is_number())
-				return "tap: [x, y], pixels from the screen's top left";
+			// [KIT_AGENT_TAP] its screen's size the last one's unless given;
+			// [KIT_PART_DRAG] a drag: a tap with an end and a time
+			const json::Value &dv = s.get("drag");
+			const bool drag = !dv.is_undefined();
+			const json::Value &tv = drag ? dv : s.get("tap");
+			bool ok = tv.is_array() && tv.size() == (drag ? 4 : 2) &&
+					!(drag && !s.get("tap").is_undefined());
+			for(unsigned i = 0; ok && i < tv.size(); i++)
+				ok = tv.at(i).is_number();
+			if(!ok)
+				return drag ? "drag: [x0, y0, x1, y1], pixels from the screen's "
+						"top left (and no tap in its step)" :
+						"tap: [x, y], pixels from the screen's top left";
+			if(drag){
+				const json::Value &sv = s.get("seconds");
+				st.secs = sv.is_undefined() ? 0.3 : sv.is_number() ?
+						sv.as_number() : -1;
+				if(!(st.secs >= 0.05 && st.secs <= 4))
+					return "drag's seconds: 0.05 to 4";
+				st.to[0] = tv.at(2).as_number();
+				st.to[1] = tv.at(3).as_number();
+			}
 			st.xy[0] = tv.at(0).as_number();
 			st.xy[1] = tv.at(1).as_number();
 			st.wh[0] = st.wh[1] = 0;
@@ -1570,11 +1597,18 @@
 				o.set("y", st.xy[1]);
 				o.set("width", (int64_t)st.wh[0]);
 				o.set("height", (int64_t)st.wh[1]);
+				if(st.secs > 0){
+					o.set("x1", st.to[0]);
+					o.set("y1", st.to[1]);
+				}
 				o.set("error", ss_("no answer")); // (till its answer comes)
 				w.taps.append(o);
-				char l[160];
-				snprintf(l, sizeof l, "cmd event kit_tap %s_%zu %.2f %.2f %i %i",
-						w.id.c_str(), w.k, st.xy[0], st.xy[1], st.wh[0], st.wh[1]);
+				char l[160], to[80] = "";
+				if(st.secs > 0)
+					snprintf(to, sizeof to, " %.2f %.2f %i", st.to[0], st.to[1],
+							(int)(st.secs * 1000));
+				snprintf(l, sizeof l, "cmd event kit_tap %s_%zu %.2f %.2f %i %i%s",
+						w.id.c_str(), w.k, st.xy[0], st.xy[1], st.wh[0], st.wh[1], to);
 				camera_say(l);
 				return "";
 			}
@@ -1756,18 +1790,19 @@
 		if(m_play.steps[m_play.k].kind == 'a' && m_play.taps.size()){
 			json::Value &last = m_play.taps[(unsigned)m_play.taps.size() - 1];
 			json::Value o = json::object();
-			for(const char *n : {"step", "x", "y", "width", "height"})
-				o.set(n, last.get(n));
+			for(const char *n : {"step", "x", "y", "x1", "y1", "width", "height"})
+				if(!last.get(n).is_undefined())
+					o.set(n, last.get(n));
 			o.set("t", std::round((now - m_play.since) / 10000.0) / 100);
 			bool any = false;
-			for(const char *n : {"pressed", "used"}){
+			for(const char *n : {"pressed", "part", "used"}){
 				const json::Value &v = hit.get(n);
 				if(v.is_integer()){
 					o.set(n, v.as_integer());
 					any = true;
 				}
 			}
-			for(const char *n : {"refused", "ui", "error"}){
+			for(const char *n : {"handler", "cancelled", "refused", "ui", "error"}){
 				const ss_ v = str(n);
 				if(!v.empty()){
 					o.set(n, v);
