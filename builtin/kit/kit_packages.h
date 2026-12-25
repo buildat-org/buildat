@@ -1511,6 +1511,23 @@
 			}
 			o += "}";
 		}
+		// [KIT_TABLE] its entity's children, in id order, each {id, types =
+		// {[type] = true}}
+		if(m_types[in.type].reads_children){
+			o += ",children={";
+			for(auto &p : m_entities){
+				if(p.second.parent != e.id || p.first == e.id)
+					continue;
+				o += "{id="+itos(p.first)+",types={";
+				for(const Instance &ci : p.second.comps){
+					o += '[';
+					lua_lit(json::Value(ci.type), o);
+					o += "]=true,";
+				}
+				o += "}},";
+			}
+			o += "}";
+		}
 		// [CRAG_BEST_RESET] {input = {id...}}
 		if(m_types[in.type].linked_in){
 			o += ",linked_in={";
@@ -1847,6 +1864,9 @@
 			if(ev3.is_string() && actor_id(ev3.as_string()) &&
 					reach(e, r.comp, r.by).count(actor_id(ev3.as_string())))
 				eby = ev3.as_string();
+			// [KIT_TABLE] "app": by no player (everyone's camera)
+			else if(ev3.is_string() && ev3.as_string() == "app")
+				eby = "app";
 			if(!m_watches.empty())
 				watch_fired(e.id, r.comp, output, value);
 			if(m_cam.rec && m_active == m_cam.rec_session)
@@ -2196,7 +2216,11 @@
 				if(sb.is_string() && actor_id(sb.as_string()) &&
 						rch.count(actor_id(sb.as_string())))
 					sby = sb.as_string();
-				deliver(to, input, s.at(2u), sby, r.hops + 1, self, "send");
+				else if(sb.is_string() && sb.as_string() == "app")
+					sby = "app"; // [KIT_TABLE]
+				// [KIT_TABLE] {kit = false}: the game's own types, not Kit's
+				deliver(to, input, s.at(2u), sby, r.hops + 1, self, "send",
+						s.at(4u).is_true());
 			}
 		}
 		const json::Value &removes = fx.get("remove");

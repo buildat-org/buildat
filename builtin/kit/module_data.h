@@ -339,6 +339,9 @@ struct Type
 	// [KIT_SCENE_PACKAGES] It reads the listed scenes (listed = true:
 	// c.listed, each scene with a kit/scene_info listing it)
 	bool listed = false;
+	// [KIT_TABLE] It reads its entity's children (reads_children = true:
+	// c.children = {id...}, in id order), and reaches them
+	bool reads_children = false;
 	// [KIT] stage 4d: each signal's value's type ("any" where the file
 	// gives none; "none": no value)
 	sm_<ss_, ss_> in_types, out_types;

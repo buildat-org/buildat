@@ -1,0 +1,354 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# tier: full
+# cost: ~1.5 min (2026-12-25)
+# covers: builtin/kit/types/table.lua builtin/kit/kit_packages.h builtin/kit/kit_build_prefabs.h builtin/kit/kit_play.cpp builtin/kit/box/box.c builtin/kit/types/controls.lua
+# [KIT_TABLE] kit/table on Workbench, players on a headless weston's
+# Xwayland of the check's own: kitboss (the admin, editing) and kitbob, then
+# kitcat, later a bot. kitboss places a kit/controls (top_down) and a prefab:
+# a kit/table with a deck (a kit/part) and two kit/part seats with a tseat
+# component under it (seat_type tseat: the deck no seat), a game probe
+# (tgame) and a kit/mover (start_out) on the table's entity: tgame logs the
+# table's outputs reaching it as its inputs (no links), its input move sends
+# done by c:send as the mover, and its client part logs the roster
+# (e.state.seats) on each client; the mover gets none (its back would log
+# going back). The table's frame is linked to the controls' frame.
+#   1. Order mode, order join, follow turn: start seats kitboss and kitbob
+#      as they came, round 1 kitboss's turn, everyone's camera on seat 1
+#      (kitbob's client fits it); kitboss's move: kitbob's turn, seat 2; his:
+#      all_done 1, round 2. next a by not seated refused; next kitboss on his
+#      turn: his again, not kitbob's; next kitbob: round 3 led by him.
+#   2. kitcat joins: watching (her roster), her camera on seat 2, start
+#      refused.
+#   3. kitbob quits on his turn: left, timed out at once (away), kitboss's
+#      turn; back on a new client: back, seat 2 his, the mover not sent
+#      back; kitboss's move: all_done 3, round 4 his turn.
+#   4. stop "over": ended over; all mode, follow own, order name,
+#      time_limit 3, rounds 2: start seats kitbob and kitboss (kitcat
+#      watches), each one's camera on their own seat, kitcat's on none;
+#      kitboss moves, kitbob not: timeout for him 3 s after, all_done 1,
+#      round 2; both move: all_done 2, ended over (its rounds ran out).
+#   5. A bot (a kit/spawner's) and kitbob seated (bots, order name,
+#      time_from start): the bot removed (remove_bots): gone; kitbob's move
+#      times the bot out at once by app, the value its by; round 2: kitbob
+#      quits, every seat away: the limit fires twice with no timeout; start
+#      replaces the game: ended stopped, began kitboss and kitcat in random
+#      order; both move: all_done 1.
+#   util/kit_table_check.sh
+set -u
+. "$(dirname "$0")/check_lib.sh"
+here=$(cd "$(dirname "$0")/.." && pwd)
+command -v weston > /dev/null || skip "no weston"
+if check_pgrep buildat_server >/dev/null || check_pgrep buildat >/dev/null; then
+	skip "a buildat server or client is already running"
+fi
+check_tmp kit_table; t=$CHECK_TMP
+cd "$here/Build"
+check_build
+export BUILDAT_WORKBENCH_PROJECT=world BUILDAT_JOIN_PASSWORD=checkpass12 BUILDAT_JOIN_CREATE=1
+export BUILDAT_WORKBENCH_TYPES="$t/user/apps/workbench/check_types"
+mkdir -p "$BUILDAT_WORKBENCH_TYPES"
+cat > "$BUILDAT_WORKBENCH_TYPES/tgame.lua" <<'LUA'
+return {
+	version = 1,
+	component = true,
+	reads_players = true,
+	inputs = {began = "any", round = "number", turn = "string",
+		all_done = "number", timeout = "string", ended = "string",
+		left = "string", back = "string", move = "none"},
+	on_input = function(c, input, value, by)
+		if input == "move" then
+			return c:send(c.id, "done", nil, by)
+		end
+		if input == "began" then
+			local l = {}
+			for _, s in ipairs(value) do
+				l[#l + 1] = s.seat .. ":" .. s.name .. "@" .. s.entity
+				c:log("tgame by " .. s.name .. " " .. s.by)
+			end
+			value = table.concat(l, ",")
+		elseif input == "turn" or input == "left" or input == "back" then
+			value = c:name(value)
+		end
+		c:log("tgame " .. input .. " " .. tostring(value) .. " by " .. c:name(by))
+	end,
+}
+LUA
+cat > "$BUILDAT_WORKBENCH_TYPES/tseat.lua" <<'LUA'
+return {version = 1, component = true,
+	about = {group = "Game", what = "kit_table_check's seat"}}
+LUA
+# The table, a deck and two seats under it, tgame and a kit/mover beside the
+# table (a prefab's: add_component takes neither kit type)
+cat > "$BUILDAT_WORKBENCH_TYPES/ttable.prefab.json" <<'JSON'
+{"format": "kit_prefab", "author": "workbench", "name": "ttable", "version": 1,
+ "entities": [
+  {"id": 1, "parent": 0, "name": "table", "pos": [0, 0, 0], "components": [
+   {"type": "kit/table", "version": 1, "params": {"mode": "order",
+    "follow": "turn", "settle": 0.2, "seat_type": "workbench/tseat"}},
+   {"type": "workbench/tgame", "version": 1, "params": {}},
+   {"type": "kit/mover", "version": 1, "params": {"start_out": true}}]},
+  {"id": 2, "parent": 1, "name": "deck", "pos": [0, 0, 3], "components": [
+   {"type": "kit/part", "version": 1, "params": {}}]},
+  {"id": 3, "parent": 1, "name": "seat 1", "pos": [-3, 0, 0], "components": [
+   {"type": "kit/part", "version": 1, "params": {}},
+   {"type": "workbench/tseat", "version": 1, "params": {}}]},
+  {"id": 4, "parent": 1, "name": "seat 2", "pos": [3, 0, 0], "components": [
+   {"type": "kit/part", "version": 1, "params": {}},
+   {"type": "workbench/tseat", "version": 1, "params": {}}]}]}
+JSON
+cat > "$BUILDAT_WORKBENCH_TYPES/tgame.client.lua" <<'LUA'
+local said = {}
+return {
+	on_update = function(e)
+		local l = {}
+		for _, s in ipairs(type(e.state.seats) == "table" and e.state.seats or {}) do
+			l[#l + 1] = tostring(s.name) .. ":" .. tostring(s.seat) .. ":" .. tostring(s.state)
+		end
+		l = "tgame seats " .. tostring(e.state.phase) .. " " .. table.concat(l, " ")
+		if said[e.id] ~= l then
+			said[e.id] = l
+			e:log(l)
+		end
+	end,
+}
+LUA
+sock=buildat-ktab-$$
+weston --backend=headless --xwayland --socket=$sock --width=1400 \
+	--height=800 > "$t/weston.log" 2>&1 &
+CHECK_PIDS+=($!)
+for i in $(seq 50); do
+	d=$(grep -ao "xserver listening on display :[0-9]*" "$t/weston.log" | grep -o ":[0-9]*$")
+	[ -n "$d" ] && break
+	sleep 0.2
+done
+[ -n "$d" ] || fail "weston's Xwayland ($t/weston.log)"
+SL=$t/srv.log CL=$t/boss.log
+mark() { wc -c < "$1"; }
+await() # <log> <offset> <seconds> <regex>
+{
+	local i
+	for i in $(seq $(($3 * 5))); do
+		tail -c +$(($2 + 1)) "$1" | grep -qaE "$4" && return 0
+		sleep 0.2
+	done
+	fail "no \"$4\" in $1 in $3 s ($SL, $CL)"
+}
+none() # <log> <offset> <regex> <why>
+{
+	tail -c +$(($2 + 1)) "$1" | grep -qaE "$3" && fail "$4 ($1)"
+	return 0
+}
+cmd() { printf '%s\n' "$@" >&3; }
+edit() # <op json>: an edit by kitboss, its server log line
+{
+	local m
+	m=$(mark "$SL")
+	cmd "event kit_edit $1"
+	await "$SL" "$m" 10 "An edit by kitboss: "
+	EDIT=$(tail -c +$((m + 1)) "$SL" | grep -aoE "An edit by kitboss: .*" | head -1)
+}
+try() # <input> <as> [value json]: to the table's entity
+{
+	cmd "event kit_edit {\"op\": \"try\", \"id\": $T, \"input\": \"$1\", \"as\": \"$2\"${3:+, \"value\": $3}}"
+}
+set_p() { edit "{\"op\": \"set\", \"id\": $T, \"comp\": 0, \"param\": \"$1\", \"value\": $2}"; }
+# A client's camera on an entity: its first fit or a blend there
+framed() # <log> <offset> <entity>
+{
+	await "$1" "$2" 10 "kit: frame(d| blend to) entity $3 (on|from)"
+}
+start_server "$SL" "Listening at" 300 auto \
+	bin/buildat_server -m ../apps/workbench -D "$t/user" -l 3 ||
+	fail "the server did not come up ($SL)"
+CHECK_PIDS+=($SERVER_PID)
+wait_for_log "$SL" "setup code [A-Z0-9]+" 30
+code=$(grep -aoP 'setup code \K[A-Z0-9]+' "$SL" | head -1)
+[ -n "$code" ] || fail "no setup code ($SL)"
+join() # <name> <log> <env>...: a client on weston, commands by "$t/<name>.cmd"
+{
+	local n=$1 l=$2
+	shift 2
+	[ -p "$t/$n.cmd" ] || mkfifo "$t/$n.cmd"
+	sleep 900 > "$t/$n.cmd" &
+	CHECK_PIDS+=($!)
+	( export "$@"; DISPLAY=$d WAYLAND_DISPLAY= SDL_VIDEODRIVER=x11 timeout 300 \
+		bin/buildat -C "$t/client_cache" -D "$t/cu_$n" -s localhost:$SERVER_PORT \
+		-w 640x480 -l 3 -o sound_mute=1 -c - < "$t/$n.cmd" > "$l" 2>&1 ) &
+	CHECK_PIDS+=($!)
+}
+join boss "$CL" BUILDAT_JOIN_NAME=kitboss BUILDAT_JOIN_CODE=$code \
+	BUILDAT_JOIN_ADMIN="setting open_registration on"
+exec 3> "$t/boss.cmd"
+await "$CL" 0 120 "Joined as kitboss"
+cmd "wait_log_any 30000 server window: the page ntfy" "frames 3" 'click Button "Don'"'"'t add"'
+await "$CL" 0 30 "kit editor: edit rights: yes"
+m=$(mark "$CL")
+cmd 'event kit_edit {"op": "mode", "on": true}'
+await "$CL" "$m" 20 "kit editor: edit mode on"
+m=$(mark "$CL")
+cmd 'event kit_edit {"op": "stop"}'
+await "$CL" "$m" 10 "kit editor: the server is Ended"
+edit '{"op": "place", "type": "kit/controls", "pos": [0, 1, 0], "params": {"camera": "top_down", "frame_time": 0.1}}'
+C=$(grep -oP 'placed kit/controls \K[0-9]+' <<< "$EDIT")
+[ -n "$C" ] || fail "no controls id in \"$EDIT\""
+edit '{"op": "place", "prefab": "workbench/ttable", "pos": [0, 1, 6], "detached": true}'
+T=$(grep -oP 'placed prefab workbench/ttable detached as \K[0-9]+(?=\.\.\.)' <<< "$EDIT")
+[ -n "$T" ] || fail "no table id in \"$EDIT\""
+DECK=$((T + 1)) S=($((T + 2)) $((T + 3)))
+edit "{\"op\": \"link\", \"id\": $T, \"comp\": 0, \"output\": \"frame\", \"to\": $C, \"input\": \"frame\"}"
+m=$(mark "$CL")
+cmd 'event kit_edit {"op": "play"}'
+await "$CL" "$m" 10 "kit editor: the server is Running"
+join bob "$t/bob.log" BUILDAT_JOIN_NAME=kitbob
+await "$t/bob.log" 0 120 "tgame seats idle .*kitbob:0:watching"
+echo "ok: the table (entity $T, deck $DECK, seats ${S[*]}, controls $C); kitbob here, watching"
+# 1. Order mode
+L="kit/table $T: "
+m=$(mark "$SL") mb=$(mark "$t/bob.log")
+try start kitboss
+await "$SL" "$m" 10 "${L}began kitboss, kitbob$"
+await "$SL" "$m" 5 "tgame began 1:kitboss@${S[0]},2:kitbob@${S[1]} by app"
+await "$SL" "$m" 5 "tgame round 1 by app"
+await "$SL" "$m" 5 "tgame turn kitboss by kitboss"
+await "$SL" "$m" 5 "kit/controls $C: frame ${S[0]} *$"
+framed "$t/bob.log" "$mb" ${S[0]}
+await "$t/bob.log" "$mb" 10 "tgame seats play kitboss:1:acting kitbob:2:waiting"
+BOSS=$(grep -aoP "tgame by kitboss \K[^ ]+" "$SL" | tail -1)
+BOB=$(grep -aoP "tgame by kitbob \K[^ ]+" "$SL" | tail -1)
+[ -n "$BOSS" ] && [ -n "$BOB" ] || fail "no bys in began ($SL)"
+echo "ok: began with kitboss and kitbob as they came (the deck no seat), kitboss's turn, everyone framing seat ${S[0]}"
+m=$(mark "$SL") mb=$(mark "$t/bob.log")
+try move kitboss
+await "$SL" "$m" 5 "${L}done kitboss"
+await "$SL" "$m" 5 "tgame turn kitbob by kitbob"
+framed "$t/bob.log" "$mb" ${S[1]}
+none "$SL" "$m" "tgame all_done" "all_done after one turn"
+try move kitbob
+await "$SL" "$m" 5 "tgame all_done 1 by app"
+await "$SL" "$m" 5 "tgame round 2 by app"
+await "$SL" "$m" 5 "tgame turn kitboss by kitboss"
+echo "ok: kitboss's move: kitbob's turn, seat ${S[1]} framed; his: all_done 1, round 2"
+m=$(mark "$SL")
+try next kitboss '"player:1"'
+await "$SL" "$m" 5 "${L}next: player:1 is not seated"
+try next kitboss "\"$BOSS\""
+try move kitboss
+await "$SL" "$m" 5 "${L}turn 2 kitboss"
+none "$SL" "$m" "tgame (turn kitbob|all_done)" "next kitboss: kitbob's turn or all_done"
+m=$(mark "$SL")
+try next kitboss "\"$BOB\""
+try move kitboss
+await "$SL" "$m" 5 "tgame all_done 2 by app"
+await "$SL" "$m" 5 "tgame round 3 by app"
+await "$SL" "$m" 5 "tgame turn kitbob by kitbob"
+echo "ok: next: a by not seated refused; kitboss's turn again; kitbob leads round 3"
+# 2. A latecomer watches
+join cat "$t/cat.log" BUILDAT_JOIN_NAME=kitcat
+await "$t/cat.log" 0 120 "tgame seats play kitboss:1:waiting kitbob:2:acting kitcat:0:watching"
+framed "$t/cat.log" 0 ${S[1]}
+m=$(mark "$SL")
+try start kitcat
+await "$SL" "$m" 5 "${L}start: a game is on"
+echo "ok: kitcat joined mid-game: watching, framing seat ${S[1]}, start refused"
+# 3. kitbob away on his turn and back
+m=$(mark "$SL")
+echo quit > "$t/bob.cmd"
+await "$SL" "$m" 20 "${L}away kitbob seat 2"
+await "$SL" "$m" 5 "tgame left kitbob by kitbob"
+await "$SL" "$m" 5 "tgame timeout $BOB by kitbob"
+await "$SL" "$m" 5 "tgame turn kitboss by kitboss"
+await "$t/cat.log" 0 10 "tgame seats play kitboss:1:acting kitbob:2:away kitcat:0:watching"
+echo "ok: kitbob away on his turn: timed out at once, kitboss's turn"
+m=$(mark "$SL")
+join bob "$t/bob2.log" BUILDAT_JOIN_NAME=kitbob BUILDAT_JOIN_CREATE=
+await "$SL" "$m" 120 "${L}back kitbob seat 2"
+await "$SL" "$m" 5 "tgame back kitbob by kitbob"
+framed "$t/bob2.log" 0 ${S[0]}
+try move kitboss
+await "$SL" "$m" 5 "tgame round 4 by app"
+await "$SL" "$m" 5 "tgame turn kitboss by kitboss"
+await "$t/bob2.log" 0 10 "tgame seats play kitboss:1:acting kitbob:2:waiting kitcat:0:watching"
+none "$SL" 0 "kit/mover $T: going back" "the table's outputs reached its kit/mover"
+echo "ok: kitbob back in seat 2 (the mover not sent back): round 4"
+# 4. stop over; all mode, follow own, order name
+m=$(mark "$SL")
+try stop kitboss '"over"'
+await "$SL" "$m" 5 "tgame ended over by app"
+await "$SL" "$m" 5 "kit/controls $C: frame 0 *$"
+set_p mode '"all"'
+set_p follow '"own"'
+set_p order '"name"'
+set_p time_limit 3
+set_p rounds 2
+m=$(mark "$SL") mb=$(mark "$t/bob2.log") mc=$(mark "$t/cat.log")
+try start kitboss
+await "$SL" "$m" 10 "${L}began kitbob, kitboss$"
+await "$SL" "$m" 5 "kit/controls $C: frame ${S[0]} for kitbob"
+await "$SL" "$m" 5 "kit/controls $C: frame ${S[1]} for kitboss"
+await "$SL" "$m" 5 "tgame round 1 by app"
+framed "$t/bob2.log" "$mb" ${S[0]}
+await "$t/cat.log" "$mc" 10 "tgame seats play kitbob:1:acting kitboss:2:acting kitcat:0:watching"
+none "$t/cat.log" "$mc" "kit: frame(d| blend to) entity" "kitcat's camera framed a seat"
+try move kitboss
+await "$SL" "$m" 5 "${L}done kitboss"
+none "$SL" "$m" "tgame all_done" "all_done with kitbob not done"
+await "$SL" "$m" 6 "tgame timeout $BOB by kitbob"
+await "$SL" "$m" 5 "tgame all_done 1 by app"
+await "$SL" "$m" 5 "tgame round 2 by app"
+echo "ok: stop over; all mode: kitbob and kitboss by name (kitcat watching), each camera on its own seat; kitbob timed out, all_done 1, round 2"
+m=$(mark "$SL")
+try move kitbob
+await "$SL" "$m" 5 "${L}done kitbob"
+none "$SL" "$m" "tgame all_done" "all_done 2 with kitboss not done"
+try move kitboss
+await "$SL" "$m" 5 "tgame all_done 2 by app"
+await "$SL" "$m" 5 "tgame ended over by app"
+none "$SL" "$m" "tgame (timeout|round 3)" "a timeout or round 3 after rounds 2"
+echo "ok: round 2: all_done 2 after both moved, ended over"
+# 5. A bot gone, everyone away, a replaced game
+set_p bots true
+set_p time_limit 0
+set_p time_from '"start"'
+set_p rounds 0
+edit '{"op": "place", "type": "kit/spawner", "pos": [8, 1, 0], "params": {"prefab": "kit/bot"}}'
+SP=$(grep -oP 'placed kit/spawner \K[0-9]+' <<< "$EDIT")
+[ -n "$SP" ] || fail "no spawner id in \"$EDIT\""
+m=$(mark "$SL")
+cmd "event kit_edit {\"op\": \"try\", \"id\": $SP, \"input\": \"spawn\", \"as\": \"kitboss\"}"
+await "$SL" "$m" 10 "kit/bot [0-9]+: knobs: "
+m=$(mark "$SL")
+try start kitboss
+await "$SL" "$m" 10 "${L}began Bot [0-9]+, kitbob$"
+BOT=$(tail -c +$((m + 1)) "$SL" | grep -aoP "tgame by Bot [0-9]+ \Kbot:[0-9]+" | head -1)
+[ -n "$BOT" ] || fail "no bot's by ($SL)"
+m=$(mark "$SL") mc=$(mark "$t/cat.log")
+cmd 'event kit_edit {"op": "remove_bots"}'
+await "$SL" "$m" 10 "kitboss removed all bots \\(1\\)"
+set_p time_limit 3
+try move kitbob
+await "$SL" "$m" 5 "tgame timeout $BOT by app"
+await "$SL" "$m" 5 "tgame all_done 1 by app"
+await "$t/cat.log" "$mc" 10 "tgame seats play Bot [0-9]+:1:gone "
+await "$SL" "$m" 5 "tgame round 2 by app"
+echo "ok: the bot ($BOT) removed: gone, timed out at once by app, the value its by"
+m=$(mark "$SL")
+echo quit > "$t/bob.cmd"
+await "$SL" "$m" 20 "${L}away kitbob seat 2"
+m=$(mark "$SL")
+await "$SL" "$m" 10 "${L}limit: every seat away"
+m2=$(mark "$SL")
+await "$SL" "$m2" 10 "${L}limit: every seat away"
+none "$SL" "$m" "tgame timeout" "a timeout with every seat away"
+m=$(mark "$SL")
+set_p order '"random"'
+try start kitboss
+await "$SL" "$m" 5 "tgame ended stopped by app"
+await "$SL" "$m" 10 "${L}began (kitboss, kitcat|kitcat, kitboss)$"
+try move kitboss
+try move kitcat
+await "$SL" "$m" 5 "tgame all_done 1 by app"
+none "$SL" "$m" "tgame timeout" "a timeout in the new game"
+echo "ok: every seat away: the limit again and again, no timeout; start replaced the game (ended stopped), kitboss and kitcat at random"
+for n in boss cat; do echo quit > "$t/$n.cmd"; done
+echo "PASS: kit/table: seats by seat_type in join, name and random order, turns in order with next, a timeout, a latecomer watching, away and back, a bot gone, everyone away, a replaced game, stop over and rounds over, the frames on kit/controls, its outputs to the game's types only ($t)"
