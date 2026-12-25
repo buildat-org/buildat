@@ -3337,7 +3337,6 @@ end
 -- through jam as the players hear it (the music volume), and the song's
 -- moods to hear it in. Apply sends it with the rest; mark() marks Apply.
 -- [JAM_EDITOR] Edit... opens the music editor on it (jam's music_edit.lua, NT.mu)
--- simplified: no touch mode field entry (its keyboard covers it on a phone)
 function NT.song_section(w, e, key, k, values, mark)
 	local jam = require("buildat/extension/jam")
 	local status
@@ -3375,7 +3374,12 @@ function NT.song_section(w, e, key, k, values, mark)
 	f.maxLength = 65536
 	f:SetFixedHeight(220)
 	f.cursorPosition = 0
-	NT.song_bar = NT.text_bar(fr, f, "song")
+	NT.text_bar(fr, f, "song")
+	NT.long_entry(f, NT.entity_label(e) .. " · " .. k, 65536, function(s)
+		E.pending[key] = E.pending[key] or {}
+		E.pending[key][k] = s
+		inspector_window()
+	end)
 	status = text(w, "", DIM)
 	local song = check(now)
 	local pr = row(w)
@@ -3759,11 +3763,13 @@ function NT.params_form(w, e, ci, c, t, keep)
 			-- the inspector asks of (M.ask_unapplied)
 			local was = table.concat(lines, "\n")
 			local now = type(values[k]) == "string" and values[k] or was
-			local f = edit(row(w), now, function(s)
+			local fr = row(w)
+			local function typed(s)
 				now = s
 				E.pending[key] = E.pending[key] or {}
 				E.pending[key][k] = s ~= was and s or nil
-			end)
+			end
+			local f = edit(fr, now, typed)
 			f:SetName("points " .. k)
 			f.multiLine = true
 			f.textSelectable = true
@@ -3771,6 +3777,11 @@ function NT.params_form(w, e, ci, c, t, keep)
 			f.maxLength = 8192
 			f:SetFixedHeight(160)
 			f.cursorPosition = 0
+			NT.text_bar(fr, f, "points " .. k)
+			NT.long_entry(f, NT.entity_label(e) .. " · " .. k, 8192, function(s)
+				typed(s)
+				inspector_window()
+			end)
 			button(w, "Set " .. k, function()
 				local pts = NT.points_of(now)
 				if E.pending[key] then
@@ -4273,55 +4284,34 @@ end
 -- the state has it; Save (amber while it differs) or Ctrl+Enter sends it,
 -- one undo. Enter breaks the line. The touch mode types it in the field
 -- entry mode, its Apply the Save. The field a fixed height whose text
--- scrolls by the wheel, the caret and ([KIT_AGENT_FEEDBACK_1117]) a scroll
--- bar beside it (NT.text_bar).
+-- scrolls by the wheel, a finger, the caret and ([KIT_AGENT_FEEDBACK_1117])
+-- a scroll bar beside it (NT.text_bar).
 local MAX_COMMENTS = 4096
 
 -- [KIT_AGENT_FEEDBACK_1117] A scroll bar right of the multi-line field f,
--- in its row r: its knob the part of the text shown; dragged (a finger
--- too, which on the field selects) it scrolls the text. Returns what keeps
--- it in step with the text's own scroll, called each frame (the caret and
--- the wheel scroll it too); it logs the range as it changes (for a check).
--- nil on a client older than LineEdit's childOffset in the sandbox
+-- in its row r (ui_utils.text_bar; nil on a client without it, before
+-- 0.8.47)
 function NT.text_bar(r, f, name)
-	if not pcall(function() return f.childOffset.y end) then
-		return nil
+	return ui_utils.text_bar and ui_utils.text_bar(r, f, name,
+			NT.sh.on() and NT.sh.TOUCH or 16)
+end
+-- [KIT_TYPE_EDITOR] The touch mode's: the multi-line field f only shows the
+-- text, a tap on it opens the field entry mode on it (field_entry.lua),
+-- whose Apply calls apply(text). rec: more of its fields
+function NT.long_entry(f, title, max, apply, rec)
+	local name = f:GetName()
+	if not NT.sh.on() then
+		NT.fe.extra[name] = nil
+		return
 	end
-	local b = r:CreateChild("ScrollBar")
-	b:SetStyleAuto()
-	b.orientation = magic.O_VERTICAL
-	b:SetFixedWidth(NT.sh.on() and NT.sh.TOUCH or 16)
-	b:SetName(name .. " bar")
-	local function vh()
-		local c = f.clipBorder
-		return math.max(1, f.height - c.top - c.bottom)
+	f.editable = false
+	rec = rec or {}
+	for k, v in pairs({name = name, key = name, k = name, e = {}, d = {},
+			title = title, kind = "text", long = true, field = f,
+			f = {max_length = max}, old = f:GetText(), apply = apply}) do
+		rec[k] = v
 	end
-	magic.SubscribeToEvent(b, "ScrollBarChanged", function(_, _, data)
-		local y = math.floor(data:GetFloat("Value") * vh() + 0.5)
-		if y ~= -f.childOffset.y then
-			f.childOffset = magic.IntVector2(f.childOffset.x, -y)
-			log:info("kit editor: " .. name .. " scrolled to " ..
-					-f.childOffset.y .. " by its bar")
-		end
-	end)
-	local said
-	return function()
-		-- (in views: the text's height over the field's, as a ScrollView's)
-		local range = math.max(0, f.textElement.height / vh() - 1)
-		if math.abs(b.range - range) > 1e-3 then
-			b.range = range
-		end
-		local v = -f.childOffset.y / vh()
-		if math.abs(b.value - v) > 1e-3 then
-			b.value = v
-		end
-		local s = string.format("%.2f", range)
-		if s ~= said then
-			said = s
-			log:info("kit editor: " .. name .. "'s scroll bar: " .. s ..
-					" views more than its field")
-		end
-	end
+	NT.fe.extra[name] = rec
 end
 local function comments_item(w, e, title_row)
 	E.comment_drafts = E.comment_drafts or {}
@@ -4383,7 +4373,7 @@ local function comments_item(w, e, title_row)
 	f.maxLength = MAX_COMMENTS
 	f:SetFixedHeight(NT.sh.on() and 160 or 120)
 	f.cursorPosition = 0
-	NT.comments_bar = NT.text_bar(fr, f, "comments")
+	NT.text_bar(fr, f, "comments")
 	magic.SubscribeToEvent(f, "TextFinished", function()
 		save()
 	end)
@@ -4395,14 +4385,11 @@ local function comments_item(w, e, title_row)
 	sb:SetName("comments save")
 	mark()
 	-- The touch mode's: the field entry mode on it, its Apply the Save
-	NT.fe.extra["comments"] = NT.sh.on() and {name = "comments",
-		key = "comments", k = "comments", e = e, title = NT.entity_label(e) ..
-		" · comments", kind = "text", long = true, d = {},
-		f = {max_length = MAX_COMMENTS}, old = E.comment_drafts[e.id] or now,
-		apply = function(s)
-			E.comment_drafts[e.id] = s
-			save(s)
-		end} or nil
+	NT.long_entry(f, NT.entity_label(e) .. " · comments", MAX_COMMENTS,
+			function(s)
+		E.comment_drafts[e.id] = s
+		save(s)
+	end)
 end
 
 local function inspector(w, e, is_made)
@@ -4652,7 +4639,8 @@ local function inspector(w, e, is_made)
 		end
 		NT.component_hint(w, e, t)
 		-- [KIT_CUSTOM_TYPES] the project's own: its files
-		if tostring(c.type):sub(1, 6) == "local/" then
+		local author = tostring(c.type):match("^[^/]*")
+		if author == "local" then
 			button(w, "Edit type", function()
 				NT.type_dialog(c.type)
 			end):SetName("edit type " .. c.type)
@@ -4787,6 +4775,13 @@ local function inspector(w, e, is_made)
 				begin_link(e.id, ci - 1, o)
 				refresh()
 			end)
+		end
+		-- [KIT_TYPE_EDITOR] Kit's or a package's: its files to read (the
+		-- app's own may be private)
+		if author == "kit" or t.packaged then
+			button(w, "View source of " .. c.type, function()
+				NT.type_dialog(c.type)
+			end):SetName("view source " .. c.type)
 		end
 		-- [KIT_TRY_INPUTS] Try: each input sent to it as a link would (by
 		-- this builder), a value typed beside one that takes one, three a
@@ -5259,12 +5254,6 @@ local function fit_inspector()
 	if not w or not view or NT.sig() then
 		return
 	end
-	if NT.comments_bar then
-		NT.comments_bar()
-	end
-	if NT.song_bar then
-		NT.song_bar()
-	end
 	local body = view.contentElement
 	local foot = W.touch and W.touch.visible and W.touch.height + 16 or 16
 	-- The screen's height at the unfitted scale (narrow()'s): bounded by
@@ -5484,7 +5473,7 @@ build_inspector = function()
 	if IV.of ~= S.primary then
 		IV.of, IV.y = S.primary, 0
 	end
-	IV.view, NT.comments_bar, NT.song_bar = nil, nil, nil
+	IV.view = nil
 	drop("inspector")
 	NT.fe.list = {}
 	S.cost_text, S.cost_id = nil, nil
@@ -7328,15 +7317,20 @@ end
 -- server part and its client part in multi-line fields (the touch mode's
 -- through the field entry mode), Save putting it ("kit:type") and the
 -- answer under them: what it did or the error, the version before running
--- on. type_dialog(nil): a new one, from a type that runs; (name): its files
--- asked first. simplified: plain text fields, no highlighting, line numbers
--- or search; Tab moves the focus, not a tab character; a file's tabs come
--- as four spaces (the field draws none), and a Save keeps them so
+-- on. type_dialog(nil): a new one, from a starter; (name): its files asked
+-- first. [KIT_TYPE_EDITOR] Kit's and the packages' types the same, to read:
+-- Make a copy makes it a new one. Lua in colours, each field with a scroll
+-- bar; the caret's line and column under them; Tab indents (Escape leaves
+-- the field); Check tries it without a Save; an error's line gets the caret.
+-- simplified: no line numbers or search; a file's tabs come as four spaces
+-- (the field draws none), and a Save keeps them so
 E.type_form = E.type_form or {name = "my_type", source = "", client = "",
 	status = ""}
-NT.TYPE_STARTER = [[
--- A type of this project's: what the file returns (get_type kit/counter
--- and the others for more)
+-- What a new type starts from: {name, server part, client part}
+NT.TYPE_STARTERS = {
+	{"Component", [[
+-- A type of this project's: what the file returns (View source on a
+-- placed kit/counter and the others for more)
 return {
 	version = 1,
 	about = {group = "Logic", what = "Counts the times it is used.",
@@ -7351,20 +7345,100 @@ return {
 		c:emit("used", c.state.n)
 	end,
 }
-]]
+]], ""},
+	{"Table rules", [[
+-- The rules of a board or card game: a component beside kit/table on its
+-- entity (mode "order"), which seats the players and sends its outputs
+-- here. A player's move on their turn is a point; the target wins.
+return {
+	version = 1,
+	component = true,
+	about = {group = "Game", what = "A turn game's rules.",
+		inputs = {move = "The player's move: link a kit/button's pressed."}},
+	params = {target = {type = "number", default = 5, min = 1, max = 100}},
+	state = {
+		points = {default = {}, shared = true}, -- by player
+		turn = {default = "", shared = true}, -- whose
+	},
+	inputs = {began = "any", turn = "string", move = "none"},
+	on_input = function(c, input, value, by)
+		if input == "began" then
+			c.state.points = {}
+		elseif input == "turn" then
+			c.state.turn = value
+			c:log("the turn of", c:name(value))
+		elseif by == c.state.turn then
+			c.state.points[by] = (c.state.points[by] or 0) + 1
+			if c.state.points[by] >= c.params.target then
+				c:log(c:name(by), "won")
+				c:send(c.id, "stop", "over", by)
+			else
+				c:send(c.id, "done", nil, by)
+			end
+		end
+	end,
+}
+]], ""},
+	{"With a client part", [[
+-- A type each player's client draws and hears the clicks of (the client
+-- part); here is what everyone shares
+return {
+	version = 1,
+	about = {group = "Game", what = "A tile: a click changes its colour."},
+	state = {n = {default = 0, shared = true}},
+	on_report = function(c, by, value)
+		-- (a player's client sent it: check it before using it)
+		if value == "click" then
+			c.state.n = c.state.n + 1
+		end
+	end,
+}
+]], [[
+local kit = require("buildat/module/kit")
+local COLORS = {"#40c0e0", "#e0c040", "#e06060"}
+local function draw(e)
+	kit.shapes(e.node, {{pts = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}},
+		y = 0.05, color = COLORS[e.state.n % #COLORS + 1]}})
+end
+return {
+	on_add = draw,
+	on_state = draw,
+	on_click = function(e, hit)
+		if math.abs(hit.at[1]) < 1 and math.abs(hit.at[3]) < 1 then
+			kit.report("click")
+			return true
+		end
+	end,
+}
+]]},
+}
+function NT.type_start(i)
+	local f, t = E.type_form, NT.TYPE_STARTERS[i]
+	f.starter = i
+	f.source, f.client = t[2]:gsub("\t", "    "), (t[3]:gsub("\t", "    "))
+	f.started = f.source .. f.client
+end
 function NT.type_dialog(name)
 	local f = E.type_form
-	f.existing, f.status, f.ok = name ~= nil, "", true
+	f.existing, f.status, f.ok, f.readonly = name ~= nil, "", true, false
 	if name then
 		f.name, f.source, f.client, f.status = name, "", "", "Reading..."
 		buildat.send_packet("kit:type", network.write_json({op = "get",
 			name = name}))
 	else
-		f.name, f.source, f.client = "my_type",
-				NT.TYPE_STARTER:gsub("\t", "    "), ""
+		f.name = "my_type"
+		NT.type_start(1)
 	end
 	log:info("kit editor: the type dialog, " .. tostring(name or "new"))
 	NT.type_window()
+end
+
+-- Lua in colours in the field e; on_at("Line 3 of 20, column 5") as its
+-- caret moves (ui_utils.code_field; neither on a client before 0.8.47)
+function NT.code_field(e, on_at)
+	return ui_utils.code_field and ui_utils.code_field(e, function(line, col, n)
+		on_at("Line " .. line .. " of " .. n .. ", column " .. col)
+	end)
 end
 
 -- [KIT_CRAG_PLAYTEST_1] The whole window (its room divided by the text
@@ -7376,22 +7450,48 @@ function NT.type_window()
 	local f = E.type_form
 	local touch = NT.sh.on()
 	local rw = math.floor(magic.ui.root.width / S.font) - 16
-	local w, br = dialog(f.existing and "Edit type" or "New type", rw)
+	local w, br = dialog(f.readonly and "Source" or f.existing and "Edit type"
+			or "New type", rw)
 	f.win = W.dialog
-	text(w, f.existing and "The game's type " .. f.name or
+	text(w, f.readonly and f.name .. ", to read" or f.existing and
+			"The game's type " .. f.name or
 			"A type of this game's own, local/<name>: Lua that runs in Kit's box")
-	local r = row(w)
-	label(r, "Name:")
-	edit(r, f.name, function(s)
-		f.name = s
-	end):SetName("type name")
+	if not f.readonly then
+		local r = row(w)
+		label(r, "Name:")
+		edit(r, f.name, function(s)
+			f.name = s
+		end):SetName("type name")
+	end
+	if not f.existing and f.started then
+		local r = touch and w or row(w)
+		if not touch then
+			label(r, "Start from:")
+		end
+		for i, t in ipairs(NT.TYPE_STARTERS) do
+			button(r, (touch and "Start from: " or "") .. t[1], function()
+				-- What was typed is not thrown away
+				if f.source .. f.client ~= f.started then
+					f.status, f.ok = "Not replaced: the text has your changes",
+							false
+				else
+					f.status, f.ok = "", true
+					NT.type_start(i)
+				end
+				NT.type_window()
+			end, f.starter == i):SetName("type starter " .. i)
+		end
+	end
 	local m = text(w, string.rep("abcdefghij", 8))
 	local side = not touch and rw >= 2 * m.minWidth + 40
 	m:Remove()
-	f.tab = f.tab or "source"
-	local tr = not side and row(w)
+	-- (most of Kit's have no client part: nothing to read there)
+	local only = f.readonly and f.client == ""
+	f.tab = not only and f.tab or "source"
+	local tr = not side and not only and row(w)
 	local cols = side and row(w) or w
 	local edits = {}
+	f.edits, f.code = {}, {}
 	local function field(key, title, tab)
 		if tr then
 			button(tr, tab, function()
@@ -7406,44 +7506,70 @@ function NT.type_window()
 		local c = cols:CreateChild("UIElement")
 		c:SetLayout(magic.LM_VERTICAL, 4, magic.IntRect(0, 0, 0, 0))
 		text(c, title, DIM)
-		local rec
-		local e = edit(c, f[key], function(s)
+		local fr = row(c)
+		local e = edit(fr, f[key], function(s)
 			f[key] = s
-			rec.old = s
 		end)
 		e:SetName("type " .. key)
 		e.multiLine = true
 		e.textSelectable = true
 		e.textCopyable = true
+		e.editable = not f.readonly
+		-- (not on a client before 0.8.47)
+		pcall(function() e.tabSpaces = 4 end)
 		-- (its height the window's room left, below)
 		e:SetFixedHeight(touch and 280 or 100)
 		-- The text's top shown, not its end
 		e.cursorPosition = 0
 		edits[#edits + 1] = e
+		NT.text_bar(fr, e, "type " .. key)
+		f.edits[key] = e
+		f.code[key] = NT.code_field(e, function(at)
+			if f.at_text and (e:HasFocus() or not side) then
+				f.at_text:SetText(tab .. ": " .. at)
+			end
+		end)
 		-- The touch mode's: the field entry mode on it, its Apply the text
-		rec = {name = "type " .. key, key = "type", k = key, e = {},
-			title = tostring(f.name) .. " · " .. title, kind = "text",
-			long = true, d = {}, f = {max_length = 65536}, old = f[key],
-			apply = function(t)
-				f[key] = t
-				NT.type_window()
-			end}
-		NT.fe.extra["type " .. key] = rec
+		NT.long_entry(e, tostring(f.name) .. " · " .. tab .. " part", 65536,
+				function(t)
+			f[key] = t
+			NT.type_window()
+		end, {code = true, readonly = f.readonly})
 	end
-	field("client", "Client part (none if empty): the clients' handlers",
-			"Client")
+	f.at_text = nil
+	if not only then
+		field("client", "Client part (none if empty): the clients' handlers",
+				"Client")
+	end
 	field("source", "Server part: returns the type's table", "Server")
+	f.at_text = text(w, " ", DIM)
 	f.status_text = text(w, f.status ~= "" and f.status or " ",
 			f.ok and DIM or WARN)
 	br = br or row(w)
-	button(br, "Save", function()
-		f.status, f.ok = "Saving...", true
+	local function ask(op, doing)
+		f.status, f.ok = doing, true
 		f.status_text:SetText(f.status)
-		buildat.send_packet("kit:type", network.write_json({op = "put",
+		f.status_text:SetColor(DIM)
+		buildat.send_packet("kit:type", network.write_json({op = op,
 			name = f.name, source = f.source, client = f.client}))
-		log:info("kit editor: type: put " .. tostring(f.name) .. ", " ..
+		log:info("kit editor: type: " .. op .. " " .. tostring(f.name) .. ", " ..
 				#f.source .. " bytes")
-	end):SetName("type save")
+	end
+	if f.readonly then
+		button(br, "Make a copy", function()
+			f.name = f.name:match("[^/]*$")
+			f.readonly, f.existing, f.started = false, false, nil
+			f.status, f.ok = "A new type, not saved yet", true
+			NT.type_window()
+		end):SetName("type copy")
+	else
+		button(br, "Save", function()
+			ask("put", "Saving...")
+		end):SetName("type save")
+		button(br, "Check", function()
+			ask("check", "Checking...")
+		end):SetName("type check")
+	end
 	button(br, "Close", function()
 		drop("dialog")
 	end):SetName("type close")
@@ -7454,6 +7580,29 @@ function NT.type_window()
 	end
 	log:info("kit editor: type: " .. (side and "side by side" or "tabs, " ..
 			f.tab))
+end
+
+-- The caret at the line an error names ("local/x:12: ...", its client
+-- part's "local/x.client:12: ..."), its part's tab shown
+function NT.type_go_to_error(why)
+	local f = E.type_form
+	local line = tonumber(why:match(":(%d+):"))
+	if not line then
+		return
+	end
+	local key = why:find(".client:" .. line .. ":", 1, true) and "client" or
+			"source"
+	if not f.edits[key] then
+		f.tab = key
+		NT.type_window()
+	end
+	if f.code[key] then
+		f.code[key].go_to(line)
+	end
+	if not NT.sh.on() then
+		f.edits[key]:SetFocus(true)
+	end
+	log:info("kit editor: type: the error's line " .. line .. " of the " .. key)
 end
 
 -- The server's answer ("kit:type"): a get's files into the form, a put's
@@ -7469,13 +7618,12 @@ buildat.sub_packet("kit:type", function(data)
 		f.name, f.source, f.client, f.status, f.ok = tostring(a.type),
 				tostring(a.source or ""):gsub("\t", "    "),
 				(tostring(a.client or ""):gsub("\t", "    ")),
-				a.custom and "" or "Not this game's own: Save makes a copy under "
-				.. "the name you give it", true
-		f.existing = a.custom == true
+				"", true
+		f.existing, f.readonly, f.started = true, not a.custom, nil
 	else
 		f.ok = a.ok == true
-		f.status = a.ok and "Saved: " .. tostring(a.what) or
-				"Refused: " .. tostring(a.why)
+		f.status = a.ok and (a.op == "check" and "Checked: " or "Saved: ") ..
+				tostring(a.what) or "Refused: " .. tostring(a.why)
 		if a.ok and a.op == "put" then
 			f.existing, f.name = true, tostring(a.name)
 		end
@@ -7488,6 +7636,9 @@ buildat.sub_packet("kit:type", function(data)
 		else
 			f.status_text:SetText(f.status)
 			f.status_text:SetColor(f.ok and DIM or WARN)
+			if not a.ok then
+				NT.type_go_to_error(tostring(a.why))
+			end
 		end
 	end
 end)

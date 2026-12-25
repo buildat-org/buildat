@@ -2747,9 +2747,10 @@ namespace kit {
 	// row: {"source", "client", "by"}, or not an object to take it away.
 	// Installed at once, Running or not; refused, the version before
 	// stays (its error in the Log of each entity it is on). what: the
-	// edit's text
+	// edit's text. check ([KIT_TYPE_EDITOR]): tried as a put is and the
+	// version before put back whatever it says, nothing logged or saved
 	ss_ Module::install_local(const ss_ &name, const json::Value &row, ss_ &what,
-			bool strict)
+			bool strict, bool check)
 	{
 		auto old = m_local_types.find(name);
 		const json::Value was = old == m_local_types.end() ? json::Value() :
@@ -2775,7 +2776,7 @@ namespace kit {
 			else
 				m_local_types.erase(name);
 			if(row.is_object() && (!load_type(name, why, strict) ||
-					(is_movement(name) && !steps_tried(name, why)))){
+					(is_movement(name) && !steps_tried(name, why)) || check)){
 				m_types.erase(name);
 				m_types_gen++;
 				m_sources.erase(name);
@@ -2788,6 +2789,8 @@ namespace kit {
 				}
 			}
 		}
+		if(check)
+			return why;
 		if(!why.empty()){
 			each_session([&]{
 				for(auto &e : m_entities)
@@ -2952,9 +2955,9 @@ namespace kit {
 	}
 
 	// A put (client "" for none) or a delete (delete true) by builder p,
-	// one undo: what it did or why not
+	// one undo: what it did or why not. check: a put only tried
 	bool Module::put_local(Peer &p, const ss_ &name, bool del, const ss_ &source,
-			const ss_ &client, ss_ &what, ss_ &why)
+			const ss_ &client, ss_ &what, ss_ &why, bool check)
 	{
 		// A put that took long (a file that runs to the box's budget): the
 		// builder's next ones wait a while, so a loop of them does not
@@ -2992,7 +2995,7 @@ namespace kit {
 			row.set("by", p.name);
 		}
 		const json::Value before = had ? m_local_types[name] : json::Value();
-		why = install_local(name, row, what, !del);
+		why = install_local(name, row, what, !del, check);
 		// (a plain type loads in a few ms; a loop to the budget's end
 		// takes about 100, the box's restart after it as much again)
 		const int64_t took = interface::os::time_us() - now;
@@ -3000,6 +3003,10 @@ namespace kit {
 			m_type_slow[p.name] = interface::os::time_us() + 5 * took;
 		if(!why.empty())
 			return false;
+		if(check){
+			what = "no errors in "+name+", nothing saved";
+			return true;
+		}
 		std::deque<Change> &u = m_undo[p.name];
 		Change c;
 		c.local_type = name;
@@ -3033,7 +3040,8 @@ namespace kit {
 		return true;
 	}
 
-	// "kit:type": {"op": "get"|"put"|"delete", "name", "source", "client"}
+	// "kit:type": {"op": "get"|"put"|"check"|"delete", "name", "source",
+	// "client"}
 	// from a builder's editor (local_rights()); answered with "kit:type"
 	// {"op", "name", "ok", "what" | "why"}, a get's with its files
 	void Module::on_type(const network::Packet &packet)
@@ -3055,11 +3063,11 @@ namespace kit {
 			Peer &p = m_peers[peer];
 			if(op == "get")
 				ok = get_local(name, a, why);
-			else if(op == "put" || op == "delete")
+			else if(op == "put" || op == "check" || op == "delete")
 				ok = put_local(p, name, op == "delete", jstr(j, "source"),
-						jstr(j, "client"), what, why);
+						jstr(j, "client"), what, why, op == "check");
 			else
-				why = "op: get, put or delete";
+				why = "op: get, put, check or delete";
 		}
 		a.set("ok", ok);
 		if(!ok || op != "get")

@@ -1005,11 +1005,11 @@ struct Module: public interface::Module, public Interface
 	bool get_local(const ss_ &name, json::Value &out, ss_ &why);
 	ss_ local_used(const ss_ &name);
 	ss_ install_local(const ss_ &name, const json::Value &row, ss_ &what,
-			bool strict = false);
+			bool strict = false, bool check = false);
 	size_t local_reloaded(const ss_ &name, const ss_ &by);
 	static ss_ type_edits(const json::Value &edits, ss_ &source, ss_ &client);
 	bool put_local(Peer &p, const ss_ &name, bool del, const ss_ &source,
-			const ss_ &client, ss_ &what, ss_ &why);
+			const ss_ &client, ss_ &what, ss_ &why, bool check = false);
 	sm_<ss_, int64_t> m_type_slow;
 	bool undo_local(const Change &c, Peer &p, ss_ &why);
 	void on_type(const network::Packet &packet);

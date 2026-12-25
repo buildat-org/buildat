@@ -1429,6 +1429,9 @@
 			// [CRAG_BEST_RESET] the inspector's Clear kept state
 			if(!m_types[t].kept.empty())
 				o.set("kept", true);
+			// [KIT_TYPE_EDITOR] the inspector's View source (get_local())
+			if(m_package_types.count(t))
+				o.set("packaged", true);
 			pal.set(t, o);
 		}
 		// The composition's types that are not in the palette, too:
@@ -1444,6 +1447,8 @@
 					o.set("addable", true);
 				if(!t.second.kept.empty())
 					o.set("kept", true);
+				if(m_package_types.count(t.first))
+					o.set("packaged", true);
 				types.set(t.first, o);
 			}
 		// [KIT] stage 4h: the controls, the movements and the seats

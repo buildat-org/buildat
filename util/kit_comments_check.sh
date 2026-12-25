@@ -215,9 +215,9 @@ await "$SL" "$m" 10 "An undo by kitboss: 1 entities put back"
 # field's height of text), a click on it scrolls the text down
 long=$(python3 -c 'print("\\n".join("Line %d" % i for i in range(40)))')
 edit "An edit by kitboss: set $T's comments" "{\"op\": \"comments\", \"id\": $T, \"text\": \"$long\"}"
-step 10 "kit editor: comments's scroll bar: [1-9][0-9.]* views more" "frames 3" \
+step 10 "comments's scroll bar: [1-9][0-9.]* views more" "frames 3" \
 	'click Button "Comments"'
-step 10 "kit editor: comments scrolled to [1-9][0-9]* by its bar" "frames 5" \
+step 10 "comments scrolled to [1-9][0-9]* by its bar" "frames 5" \
 	'click ScrollBar "comments bar"'
 cmd "frames 3" "screenshot $t/scrolled.png"
 step 10 "kit editor: comments of $T: [0-9]+ bytes, the button cyan, the field hidden" \
@@ -373,7 +373,8 @@ if command -v "${CHROME:-google-chrome}" > /dev/null && [ -f "$here/web/buildat.
 	["tap", "LineEdit", "comments"],
 	["waitlog", "kit editor: field entry: comments comments \\(long text\\)", 10],
 	["waitlog", "kit editor: field entry: laid out", 10], ["frames", 3],
-	["waitlog_any", "kit editor: entry field's scroll bar: ", 10],
+	["waitlog_any", "entry field's scroll bar: ", 10],
+	["tap", "LineEdit", "entry field"], ["frames", 3],
 	["type", "Phone zqxweb5512 note"], ["key", "Enter"], ["type", "line two"], ["frames", 5],
 	["shot", "${OUT}/entry.png"],
 	["tap", "Button", "entry apply"],
