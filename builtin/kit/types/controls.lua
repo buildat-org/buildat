@@ -281,7 +281,7 @@ return {
 			frame_arc = "How far the camera pulls back halfway from one framing to the next, a fraction of the way it goes (0: straight).",
 			frame_turn = "Turns the top_down camera a quarter round when the framed area fills the screen more that way (a wide board on a tall screen).",
 			frame_hud = "Fits the framed area into the part of the screen the HUD leaves (texts, buttons and bars at the screen's edges and corners, the hotbar, the touch buttons), not under them.",
-			max_fps = "The most frames a second a player's client draws (0: the player's own setting alone; a lower one of the player's stands; under 10 is 10). A game with nothing moving draws none on its own.",
+			max_fps = "The most frames a second a player's client draws (0: the player's own setting alone; a lower one of the player's stands; under 15 is 15). A game with nothing moving draws none on its own.",
 			to = "Who its inputs' effects play for: all, or the player who set them off.",
 			edit_view = "The editor's view at a builder's first edit mode: auto, 2d or 3d.",
 		},

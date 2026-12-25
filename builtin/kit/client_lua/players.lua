@@ -238,10 +238,10 @@ local function draw_body(b, at, yaw, pitch, speed, mining, h, dt)
 		rate = rate * math.max(0.5, math.min(2, b.speed / 4))
 	end
 	-- [KIT_STILL_FRAMES] (a standing one's breath, 1.5 cm: ten frames a
-	-- second do; none in the editor, which is still when nothing else moves)
+	-- second do; none in the editor or Ended, still when nothing else moves)
 	if anim ~= "stand" then
 		M.wake()
-	elseif K.E.editing then
+	elseif K.E.editing or not K.E.running then
 		dt = 0
 	elseif b.root.enabled then
 		M.wake(0.1)

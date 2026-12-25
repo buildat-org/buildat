@@ -1169,9 +1169,9 @@ local function env_update(dt)
 		env_light()
 	end
 	-- [KIT_FORCE_CARTOON] the preference changed in the settings
-	-- simplified: looked at once a second, not told
+	-- simplified: looked at once a second and in a still game's frames, not told
 	LIT.pref_t = (LIT.pref_t or 0) - dt
-	if LIT.pref_t <= 0 then
+	if LIT.pref_t <= 0 or M.was_still() then
 		LIT.pref_t = 1
 		if set_lighting(d.lighting) then
 			fade_to(d, true)

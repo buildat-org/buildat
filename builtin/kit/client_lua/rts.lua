@@ -977,8 +977,11 @@ local function doing(id, n, pos)
 	end
 	local p, q = unit_point(n), SW.pos[id]
 	pos[id] = p and {p.x, p.z}
-	return p and q and (p.x - q[1]) ^ 2 + (p.z - q[2]) ^ 2 > 0.01 and
-			"moving" or "idle"
+	if p and q and (p.x - q[1]) ^ 2 + (p.z - q[2]) ^ 2 > 0.01 then
+		M.wake(0.26) -- (looked at again when it may stand: [KIT_STILL_FRAMES])
+		return "moving"
+	end
+	return "idle"
 end
 
 local function sel_lines()

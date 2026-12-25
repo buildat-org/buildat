@@ -1127,7 +1127,7 @@
 		lua_setfield(L, -2, "msaa");
 		lua_pushboolean(L, o.graphics.vsync);
 		lua_setfield(L, -2, "vsync");
-		lua_pushinteger(L, o.graphics.max_fps);
+		lua_pushinteger(L, self->GetSubsystem<magic::Engine>()->GetMaxFps());
 		lua_setfield(L, -2, "max_fps");
 		lua_pushnumber(L, memory_mb);
 		lua_setfield(L, -2, "memory_mb");
@@ -1238,8 +1238,9 @@
 		CApp *self = (CApp*)lua_touserdata(L, -1);
 		lua_pop(L, 1);
 		const double n = luaL_checknumber(L, 1);
-		// (below 10 the time step would fall behind: Urho3D's MinFps)
-		self->m_app_max_fps = n >= 1 ? (int)std::max(10.0, std::min(1000.0, n)) : 0;
+		// (at 10, Urho3D's MinFps, the time step falls behind, and blip mixes
+		// 0.1 s ahead)
+		self->m_app_max_fps = n >= 1 ? (int)std::max(15.0, std::min(1000.0, n)) : 0;
 		self->apply_max_fps();
 		return 0;
 	}

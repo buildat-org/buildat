@@ -753,7 +753,9 @@
 				continue;
 			}
 			if(c.type == Type::MaxFps){
-				GetSubsystem<magic::Engine>()->SetMaxFps((int)c.n);
+				// (under an app's own limit, which comes and goes)
+				m_options.graphics.max_fps = (int)c.n;
+				apply_max_fps();
 				log_i(MODULE, "command: max_fps %i", (int)c.n);
 				m_command_index++;
 				continue;

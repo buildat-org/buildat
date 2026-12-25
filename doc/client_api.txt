@@ -98,7 +98,7 @@ buildat.idle_rate() -> boolean
   max_fps. A frame-rate figure leaves such frames out.
 
 buildat.max_fps(n)
-- [WEB_FRAME_CAP] The app's own limit of frames a second, 10 at least, 0
+- [WEB_FRAME_CAP] The app's own limit of frames a second, 15 at least, 0
   for none; the player's max_fps stands where it is lower. Gone as the
   player leaves the app. Absent in a client before 0.8.47.
 
@@ -1514,9 +1514,10 @@ overridden for one run by -o (see README.md).
     vsync           present synchronised to the display
     max_fps         frame limiter; 0 is unlimited. On the web the frames
                     over it are the browser's turns left undrawn, the turns
-                    nearest the limit's times drawn, and input draws at once
-                    whatever the limit; 60 by default on a touchscreen there,
-                    200 elsewhere
+                    nearest the limit's times drawn, and input but a
+                    pointer's moves draws at once whatever the limit; 60 by
+                    default on a touchscreen there, 200 elsewhere, which on
+                    the web is no limit
     multisampling   MSAA samples: 1, 2, 4, 8 or 16
     sound_volume_db decibels below full, 0 to -30 and off under it; -3 by
                     default

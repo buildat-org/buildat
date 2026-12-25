@@ -1572,8 +1572,15 @@ struct CApp: public App, public magic::Application
 			return 0;
 		}
 		static_cast<CApp*>(a)->m_sdl_ticks = e->common.timestamp;
-		static_cast<CApp*>(a)->m_sdl_type = e->type;
+		// (a press before a move in one turn stays the turn's: over_cap())
+		if(!is_motion(e->type) || !static_cast<CApp*>(a)->m_sdl_type)
+			static_cast<CApp*>(a)->m_sdl_type = e->type;
 		return 0;
+	}
+	static bool is_motion(uint32_t type)
+	{
+		return type == SDL_MOUSEMOTION || type == SDL_FINGERMOTION ||
+				type == SDL_JOYAXISMOTION || type == SDL_CONTROLLERAXISMOTION;
 	}
 	// Why the last frame came, for the log line after a still stretch, and
 	// how long ago the input that woke it was made (SDL's event's own time)
@@ -1601,7 +1608,8 @@ struct CApp: public App, public magic::Application
 	// [WEB_FRAME_CAP] Urho3D's limit sleeps, which a page can't: here a frame
 	// over the limit is left for a later turn, the turn nearest its time as at
 	// web_idle_fps (the times go on by the period, so 60 of a 90 Hz screen's
-	// turns are 60). A turn with input draws, limit or not. Away, an app
+	// turns are 60). A turn with input draws, limit or not, but for a pointer's
+	// or a stick's moves, which come nearly each turn of a drag. Away, an app
 	// asking for each next frame while idling gets web_idle_fps of them
 	bool over_cap(int64_t now)
 	{
@@ -1610,15 +1618,25 @@ struct CApp: public App, public magic::Application
 			const int r = m_options.graphics.web_idle_fps;
 			cap = std::min(cap > 0 ? cap : 1000, r > 0 ? r : 5);
 		}
-		if(cap <= 0)
+		// (the default, 200, was no limit before there was one here: every turn
+		// of a faster screen)
+		if(cap <= 0 || cap == app::Options().graphics.max_fps)
 			return false;
-		if(m_input_us != now && now + m_turn_len_us / 2 < m_cap_us){
-			// (wanted still at the next turn)
-			redraw(0);
+		const int64_t period = 1000000 / cap;
+		// (the clock set back)
+		if(m_cap_us > now + m_turn_len_us / 2 + 2 * period)
+			m_cap_us = now;
+		// (a screen a little over the limit, 60.3 Hz at 60, draws each turn)
+		if((m_input_us != now || is_motion(m_input_type)) &&
+				now + m_turn_len_us / 2 < m_cap_us &&
+				m_turn_len_us * 10 < period * 9){
+			// Wanted still at the next turn; one whose time has come is, and
+			// keeps its time step
+			if(m_due_us > now)
+				redraw(0);
 			m_held = true;
 			return true;
 		}
-		const int64_t period = 1000000 / cap;
 		m_cap_us = std::min(std::max(m_cap_us, now - period),
 				now + m_turn_len_us / 2) + period;
 		return false;
@@ -1628,9 +1646,9 @@ struct CApp: public App, public magic::Application
 	bool frame_wanted(int64_t now)
 	{
 #ifdef __EMSCRIPTEN__
-		// (a gamepad there is read by asking: a still client asks here, a
-		// frame's own input update then has nothing new)
-		if(m_idle_on && SDL_NumJoysticks() > 0)
+		// A gamepad there is read by asking, which Urho3D's input update
+		// leaves out on the web
+		if(SDL_NumJoysticks() > 0)
 			SDL_JoystickUpdate();
 #endif
 		m_input_type = m_sdl_type.exchange(0);
@@ -1646,7 +1664,8 @@ struct CApp: public App, public magic::Application
 			var m = Module;
 			var at = m['buildatInputAt'] || 0;
 			var r = (at !== m['buildatInputSeen'] || m['buildatBack'] ||
-					m['buildatRedraw'] || m['buildatFind'] || m['buildatDriveAsk']) ? 1 : 0;
+					m['buildatRedraw'] || m['buildatFind'] || m['buildatDriveAsk'] ||
+					(m['buildatEvents'] && m['buildatEvents'].length)) ? 1 : 0;
 			m['buildatInputSeen'] = at;
 			m['buildatRedraw'] = 0;
 			if(!(document.visibilityState === 'visible' && document.hasFocus()) ||

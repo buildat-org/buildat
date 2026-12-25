@@ -24,7 +24,8 @@
 #      frame; put back: still;
 #   8. edit mode at rest: as 1; the pause menu open: as 1;
 #   9. body true: every frame, and with [WEB_FRAME_CAP] kit/controls' max_fps
-#      10, ten a second; body false: still again.
+#      15, fifteen a second; in the editor and Ended a standing one still;
+#      body false: still again.
 # Read from the client's "idle frames" lines (-l 4) and wait_log_absent's
 # count of the frames drawn. KEEP_TMP=1 keeps the screenshots.
 #   util/kit_still_frames_check.sh
@@ -306,15 +307,23 @@ until(lambda: "kit: a frame each turn" in log()[m:], "each frame with a body")
 time.sleep(1)
 n = frames(3000)
 assert n >= 45, "%d frames in 3 s with a body" % n
-param_again(3, "max_fps", 10)
+param_again(3, "max_fps", 15)
 time.sleep(1)
 k = frames(3000)
-assert 20 <= k <= 40, "%d frames in 3 s at max_fps 10" % k
+assert 30 <= k <= 55, "%d frames in 3 s at max_fps 15" % k
 param_again(3, "max_fps", 0)
+# (its steps' answers bring no frames where it stands: the editor, Ended)
+step("kit editor: edit mode on", 'event kit_edit {"op": "mode", "on": true}')
+e = rest("the editor with a body", 30, 40)
+cmd('event kit_edit {"op": "stop"}', "sync 5000")
+step("kit editor: edit mode off", 'event kit_edit {"op": "mode", "on": false}')
+s = rest("Ended with a body")
+ok("a body standing in the editor: %d frames in 5 s; while Ended: %d" % (e, s))
+cmd('event kit_edit {"op": "play"}', "sync 5000")
 m = len(log())
 param_again(3, "body", False)
 until(lambda: "kit: a frame only when something changes" in log()[m:], "still without a body")
-ok("a body: %d frames in 3 s, at kit/controls' max_fps 10 %d; without: %d in 5 s" %
+ok("a body: %d frames in 3 s, at kit/controls' max_fps 15 %d; without: %d in 5 s" %
     (n, k, rest("no body")))
 for f in (CL, GL):
     bad = re.findall(r".*(?:Runtime error|client part on_|Failed to run function).*", log(f))

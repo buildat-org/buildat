@@ -863,7 +863,9 @@ namespace interface
 //       if not e.tween then return false end
 //       step(e, dt)
 //     end,
-//   Answered per call: a handler that starts a tween needs nothing more. A
+//   Answered per call: a handler that starts a tween needs nothing more.
+//   After a still stretch dt is a frame's, not the stretch's: what counts
+//   time goes by buildat.get_time_us(). A
 //   part moving things by other means (an Update handler, a
 //   ParticleEmitter, an animation) keeps the frames coming.
 //   [KIT_CLIENT_REACT] (3) **What a client part reaches**: its handlers'

@@ -534,12 +534,15 @@ local function floor_ready()
 	return voxelworld.get_voxel_registry():id_of(v) ~= 0
 end
 
+-- [KIT_STILL_FRAMES] An answer to each step sent: a frame by it only where it
+-- moves the body, or a body standing in the editor kept the frames coming
 buildat.sub_packet("kit:body", function(data)
 	local b = network.parse_json(data)
 	if type(b) ~= "table" or type(b.s) ~= "table" then
 		return
 	end
 	if b.put then
+		M.wake()
 		C.put = tonumber(b.put) or 0
 		C.s = b.s
 		if M.rts_put then
@@ -601,6 +604,7 @@ buildat.sub_packet("kit:body", function(data)
 		C.acks = C.acks + 1
 		return
 	end
+	M.wake()
 	C.s = b.s
 	C.replays = (C.replays or 0) + (#keep > 0 and 1 or 0)
 	local w = #keep > 0 and world() or nil
@@ -634,7 +638,7 @@ buildat.sub_packet("kit:body", function(data)
 			C.prev_at, C.prev_frame = nil, nil
 		end
 	end
-end)
+end, 3600)
 
 -- [KIT_FREE_ROTATION] For a page's drive, which has no look_dir: "event kit_face
 -- <yaw> <pitch>"
@@ -902,7 +906,7 @@ buildat.sub_packet("kit:clock", function(data)
 	else
 		C.clock_off = off + (s - off) * 0.05
 	end
-end)
+end, 3600) -- (once a second while anything can move: no frame by it)
 
 -- [KIT_VEHICLE_MOVEMENTS] A steered one's keys (move.lua's M.tracks), as kit.cpp's
 -- send_tracks: "<id> <gen> <t> <x> <y> <z> <yaw> <pitch> <roll>...;..." (a new gen
@@ -1138,7 +1142,10 @@ local function place_moving(rec, node, links, nid)
 	if same then
 		return
 	end
-	C.link_moved = true
+	if not C.link_moved then
+		C.link_moved = true
+		M.wake() -- (seen first by a look ten times a second: moving_tick())
+	end
 	rec.lk = links
 	local r = rec.rest
 	local x, y, z = moved_xyz(links, r[1], r[2], r[3])

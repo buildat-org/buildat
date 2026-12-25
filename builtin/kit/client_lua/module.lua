@@ -2037,11 +2037,24 @@ local function update_play(_, data)
 		if not calm then
 			M.wake()
 		end
-		for _, p in pairs(n.predicted or {}) do
-			M.wake((p.till - buildat.get_time_us()) / 1e6)
+		-- (one past its time goes here where it has no look: still() above)
+		local pt = buildat.get_time_us()
+		for k, p in pairs(n.predicted or {}) do
+			if pt < p.till then
+				M.wake((p.till - pt) / 1e6)
+			else
+				n.predicted[k], n.calm = nil, 0
+				M.wake()
+			end
 		end
-		if P.preview[id] and P.preview[id].till then
-			M.wake((P.preview[id].till - buildat.get_time_us()) / 1e6)
+		local pv = P.preview[id]
+		if pv and pv.till then
+			if pt < pv.till then
+				M.wake((pv.till - pt) / 1e6)
+			else
+				P.preview[id] = nil
+				M.wake()
+			end
 		end
 		M.merge_busy(n, calm)
 		if n.text then
@@ -2420,7 +2433,7 @@ buildat.sub_packet("kit:client_parts", function(data)
 			-- handler, particles, an animation of its own) and asking for no
 			-- frames: every frame while it is loaded, as before.
 			-- simplified: told by its text; a comment's word costs frames only
-			WK.own[t] = not src:find("redraw", 1, true) and
+			WK.own[t] = not src:find("buildat.redraw", 1, true) and
 					(src:find("Update\"", 1, true) or src:find("Update'", 1, true) or
 					src:find("ParticleEmitter", 1, true) or
 					src:find("Animation", 1, true)) and true or nil

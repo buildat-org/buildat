@@ -2886,8 +2886,9 @@ end)
 -- has run 0.3 s (a short one says nothing)
 local function stopped_notice()
 	local s = nil
-	if generating then
-		M.wake(math.max(0, 0.301 - (buildat.get_time_us() - generating) / 1e6))
+	local due = generating and 0.301 - (buildat.get_time_us() - generating) / 1e6
+	if due and due > 0 then
+		M.wake(due)
 	end
 	if generating and buildat.get_time_us() - generating > 300000 then
 		s = "Generating..."
