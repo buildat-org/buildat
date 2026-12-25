@@ -359,6 +359,12 @@ ns=$(grep -aoP "$S7 n now \K.*" "$CL" | tr '\n' ' ')
 [ "$ns" = "nil 7 5 9 5 " ] || fail "the per_player state drawn \"$ns\", not nil 7 5 9 5 ($CL)"
 grep -aq "$S7 click at" "$CL" && fail "a taken press was an on_click too ($CL)"
 echo "ok: two taps taken by on_press, moved false, no on_click; the per_player n drawn $ns"
+# Two taps in one frame: both the part's, neither an on_click
+mc=$(wc -c < "$CL")
+cmd "event kit_click_at -2 1 -5.5" "event kit_click_at -2.5 1 -5.5" "sync 5000"
+await "$CL" "$mc" 10 "$S7 release at -1.00 -0.50 from -1.00 -0.50, moved false"
+await "$CL" "$mc" 10 "$S7 release at -1.50 -0.50 from -1.50 -0.50, moved false"
+grep -aq "$S7 click at" "$CL" && fail "a press right after another's lift was an on_click ($CL)"
 click_at 0.5 1 -6
 await "$CL" "$mc" 10 "$S7 click at 1.50 -1.00"
 since "$CL" "$mc" | grep -aq "$S7 press" && fail "the declined corner's press taken ($CL)"

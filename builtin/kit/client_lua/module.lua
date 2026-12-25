@@ -4362,7 +4362,7 @@ do
 	-- otherwise: M.part_up's why, or below).
 	-- x, y: pixels (nil: the crosshair); at(): where the pointer is each frame
 	function M.part_press(x, y, at)
-		if P.press then
+		if M.part_has() then
 			return false
 		end
 		local o, d = M.pointer_ray(x, y)
@@ -4375,6 +4375,15 @@ do
 				x0 = x0, y0 = y0, t0 = buildat.get_time_us(), running = E.running}
 		log:info("kit: entity " .. c.n.id .. "'s client part has the press")
 		return true
+	end
+
+	-- Whether a part has the pointer as a new press comes: one lifted earlier
+	-- in this frame ends first (a fast second tap in a slow frame)
+	function M.part_has()
+		if P.press and P.press.up then
+			M.part_tick()
+		end
+		return P.press ~= nil
 	end
 
 	-- The pointer lifted, or (why) the press ended otherwise: told in this

@@ -499,7 +499,7 @@ end
 magic.SubscribeToEvent("MouseButtonDown", function(_, data)
 	R.pressed = true
 	-- ([KIT_PART_DRAG] P.press: a client part has the pointer)
-	if TOUCH or not playing() or ui_utils.clicks_wanted() or P.press then
+	if TOUCH or not playing() or ui_utils.clicks_wanted() or M.part_has() then
 		return
 	end
 	local x, y = mouse_pos()

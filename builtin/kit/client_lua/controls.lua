@@ -1921,7 +1921,7 @@ magic.SubscribeToEvent("MouseButtonDown", function(_, data)
 	-- ([KIT_RTS] the rts camera's clicks are rts.lua's; P.press: a client
 	-- part has the pointer)
 	if not C.on or TOUCH or E.editing or paused() or ui_utils.clicks_wanted() or
-			not O.act or camera_mode() == "rts" or P.press then
+			not O.act or camera_mode() == "rts" or M.part_has() then
 		return
 	end
 	local b = data:GetInt("Button")
