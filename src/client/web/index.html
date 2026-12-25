@@ -1394,7 +1394,8 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 					y >= b[1] && y < b[1] + b[3]))
 				f = null;
 		}
-		if(!f)
+		// (nor a tap that stops a multi-line field's glide)
+		if(!f || f[4] === 2)
 			return;
 		place(f[4] === 1, f[0], f[1], f[2], f[3], true);
 		held = 10;
