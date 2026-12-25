@@ -5,8 +5,9 @@
 # [ADMIN_NOTIFY]: reports pushed to a moderator's ntfy topic. A local
 # HTTPS stand-in for ntfy (the check's own CA) records each POST.
 # Hearth, its pushes' window 20 s:
-#   - the admin is asked after logging in: Later, asked again; Don't add,
-#     not asked again;
+#   - the first admin, alone on the server, is not asked; once there are
+#     others, asked after logging in: Later, asked again; Don't add, not
+#     asked again;
 #   - a moderator is asked, Add now: the page with a fresh ntfy.sh topic
 #     of 128 bits; an http:// address refused, an https one saved, Test
 #     one POST;
@@ -20,6 +21,7 @@
 #   util/admin_notify_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
+unset BUILDAT_TEST_NTFY_ASK
 here=$(cd "$(dirname "$0")/.." && pwd)
 [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
 check_tmp admin_notify; t=$CHECK_TMP
@@ -88,11 +90,13 @@ hearth(){ # name password log commands [env...]
 # The app's line, not the drive's commands that quote it
 asked() { grep -a "accounts: ntfy asked" "$1" | grep -aqv " __app   : "; }
 ASK='wait_log 30000 accounts: ntfy asked\nwait_log_any 5000 server window: the page ntfy\ndelay 300\nclick Button "%s"\ndelay 1000\nquit\n'
-hearth admin checkpass12 "$t/admin1.log" "$(printf "$ASK" Later)" \
+hearth admin checkpass12 "$t/admin0.log" 'wait_log_any 30000 admin script: done\nwait_log_absent 1000 accounts: ntfy asked\nquit\n' \
 	BUILDAT_HEARTH_ADMIN="$(printf 'add mod modpass1234\nlevel mod 30\nadd bob bobpass1234')" \
 	BUILDAT_HEARTH_REQS='{"cmd":"new_topic","name":"Help"}
 {"cmd":"new_thread","topic":1,"title":"Lamps","body":"one"}
 {"cmd":"reply","thread":1,"body":"two"}'
+asked "$t/admin0.log" && fail "a new server's first admin asked ($t/admin0.log)"
+hearth admin checkpass12 "$t/admin1.log" "$(printf "$ASK" Later)"
 grep -aq "accounts: ntfy asked: https://ntfy.sh/buildat-" "$t/admin1.log" ||
 	fail "the admin not asked ($t/admin1.log)"
 grep -aq "answered the ntfy question: later" "$t/h.log" || fail "Later not taken ($t/h.log)"
@@ -139,7 +143,7 @@ echo "ok: two reports, one push at once and one at the window's end, no content"
 mkdir -p "$t/a/shared"
 cp "$t/cert.pem" "$t/a/shared/check_ca.pem"
 BUILDAT_CA_FILE=$t/a/shared/check_ca.pem BUILDAT_CONNECT_PORTS=$(cat "$t/ntfy.port") \
-BUILDAT_NTFY_BATCH_S=0 start_server "$t/a.log" "setup code" 120 auto \
+BUILDAT_NTFY_BATCH_S=0 BUILDAT_TEST_NTFY_ASK=1 start_server "$t/a.log" "setup code" 120 auto \
 	bin/buildat_server -m ../apps/aitta -D "$t/a" -l 3 ||
 	fail "Aitta did not start ($t/a.log)"
 CHECK_PIDS+=($SERVER_PID)

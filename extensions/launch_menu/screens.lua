@@ -129,6 +129,8 @@ M.show_dead_server = ui_utils.show_dead_server
 -- `fallbacks`: the addresses to try next when this one fails, a pool's
 -- other servers ([STARPORT] 2b)
 local function connect_or_show_error(address, fallbacks)
+	-- Shown and logged without an invite link's secret ([KIT_INVITE_LINK])
+	local shown = address:gsub("#.*$", "")
 	local ok, why = api.connect_start(address)
 	if not ok then
 		-- The start's stripes, handed to a join that is not coming
@@ -138,9 +140,9 @@ local function connect_or_show_error(address, fallbacks)
 		return
 	end
 	local root, _, status = push_status_screen("connecting",
-			"Connecting to "..address.."...")
+			"Connecting to "..shown.."...")
 	-- What a check waits for
-	log:info("connect_server(): to " .. address)
+	log:info("connect_server(): to " .. shown)
 	local t0 = api.get_time_us()
 	local done = false
 	root:SubscribeToStackEvent("Update", function()
@@ -150,7 +152,7 @@ local function connect_or_show_error(address, fallbacks)
 		local state, err = api.connect_poll()
 		if state == "pending" then
 			-- The seconds, so that the screen says it is still going
-			status.text = "Connecting to "..address.."...  "..
+			status.text = "Connecting to "..shown.."...  "..
 					math.floor((api.get_time_us() - t0) / 1000000).." s"
 			return
 		end
@@ -807,7 +809,7 @@ function M.show_join_by_address()
 			show_error("Enter a server address")
 			return
 		end
-		log:info("Join by address: " .. kind .. " " .. address)
+		log:info("Join by address: " .. kind .. " " .. (address:gsub("#.*$", "")))
 		if kind == "Luanti" then
 			local ok, why = api.launch(LUANTI_CONNECT, address)
 			if not ok then show_error(why) end

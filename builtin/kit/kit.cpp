@@ -164,6 +164,15 @@ namespace kit {
 		sub(m_server, "network:http_request", &Module::on_http);
 		sub(m_server, "accounts:agent_revoked", &Module::on_agent_revoked);
 		sub(m_server, "accounts:deleted", &Module::on_account_deleted);
+		// [KIT_INVITE_LINK] a guest's name is free again: their entity and
+		// its state go, or the next of the name had their seat.
+		// simplified: in the project that is open; another of the server's
+		// keeps what it has by the name. The names gone kept in the server's
+		// store and dropped as a project loads, if that matters
+		sub<accounts::Login>(m_server, "accounts:guest_gone",
+				[this](const accounts::Login &l){
+			each_session([&]{ drop_guest(l.name); });
+		});
 		sub(m_server, "voxelworld:section_loaded", &Module::on_section_loaded);
 		sub(m_server, "worldgen:section_generated", &Module::on_generated);
 		sub(m_server, "worldgen:queue_modified", &Module::on_gen_queue);
@@ -3172,6 +3181,15 @@ namespace kit {
 		// [KIT_AGENTS] an agent's: its account's (an admin token or not)
 		if(const Agent *ag = agent_of(peer))
 			return can_edit_account(ag->account);
+		// [KIT_INVITE_LINK] a guest's never, whatever an app or a list says
+		// of the name
+		bool guest = false;
+		if(m_server->has_module("accounts"))
+			accounts::access(m_server, [&](accounts::Interface *i){
+				guest = i->is_guest(peer);
+			});
+		if(guest)
+			return false;
 		auto o = m_rights.find(pi->second.name);
 		if(o != m_rights.end())
 			return o->second;

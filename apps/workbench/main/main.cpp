@@ -285,6 +285,10 @@ struct Module: public interface::Module
 			start_project("world", true);
 			return;
 		}
+		// [KIT_INVITE_LINK] the menu's "Invite friends..."
+		accounts::access(m_server, [&](accounts::Interface *a){
+			a->set_invite_links(true);
+		});
 		configure_menu();
 		const char *env = getenv("BUILDAT_WORKBENCH_PROJECT");
 		if(env && env[0]){
@@ -1362,9 +1366,15 @@ struct Module: public interface::Module
 			network::send(m_server, peer, "core:run_script",
 					"buildat.run_script_file(\"main/init.lua\")");
 			// Logged in (join.lua's): the menu's accounts instance takes
-			// the account's packets from here on; "" without accounts
+			// the account's packets from here on; "" without accounts,
+			// "guest" one by the invite link ([KIT_INVITE_LINK]), who has none
+			bool guest = false;
+			if(m_server->has_module("accounts"))
+				accounts::access(m_server, [&](accounts::Interface *a){
+					guest = a->is_guest(peer);
+				});
 			network::send(m_server, peer, "main:account", name.empty() ?
-					"" : "1");
+					"" : guest ? "guest" : "1");
 			// [WB_EDITOR_VIEW_MEMORY] the editor's memory on the client
 			// is keyed by the project
 			network::send(m_server, peer, "main:project", m_project);

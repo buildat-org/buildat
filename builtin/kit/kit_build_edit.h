@@ -308,7 +308,8 @@
 			j.set("symmetry", sym_state(pi->second.scene));
 			// [KIT_GENERATORS] (4z37f) the editor's list
 			j.set("generators", generators_json());
-			// The admin's: who is here with an account, to make builders
+			// The admin's: who is here, to make builders of those with an
+			// account; "guest" for one without
 			bool admin = false;
 			account_of(peer, &admin);
 			j.set("admin", admin);
@@ -323,6 +324,9 @@
 					r.set("name", n);
 					r.set("admin", o_admin);
 					r.set("builder", is_builder(n));
+					accounts::access(m_server, [&](accounts::Interface *i){
+						r.set("guest", i->is_guest(o.first));
+					});
 					people.append(r);
 				}
 				j.set("people", people);

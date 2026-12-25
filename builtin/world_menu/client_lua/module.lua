@@ -147,7 +147,12 @@ local function on_escape(menu, root, fn)
 			return true
 		end
 	end)
-	ui_utils.close_glyph(root, menu.window, fn)
+	-- In an empty element of its own: root lays its children out side by
+	-- side, and the glyph's width beside the window's put the window off
+	-- a phone's left edge
+	local at = root:CreateChild("UIElement")
+	at:SetFixedSize(0, 0)
+	ui_utils.close_glyph(at, menu.window, fn)
 end
 
 -- Does this line answer what was typed? Case-insensitive, every word in
@@ -174,7 +179,7 @@ end
 -- A world's new name
 local function draw_rename(spec, name)
 	local menu, root = screen(spec, "rename", true)
-	text_on(menu.window, "Rename " .. name .. " to:")
+	text_on(menu.window, "Rename " .. name .. " to:", fit(420))
 	-- Empty: what is typed is the whole name
 	local edit = edit_on(menu.window, "")
 	local function ok()
@@ -206,7 +211,7 @@ local function draw_copy(spec, name)
 		n = n + 1
 	end
 	local menu, root = screen(spec, "copy", true)
-	text_on(menu.window, "Copy " .. name .. " as:")
+	text_on(menu.window, "Copy " .. name .. " as:", fit(420))
 	local edit = edit_on(menu.window, name .. "_" .. n)
 	local function ok()
 		local to = edit:GetText():match("^%s*(.-)%s*$")
@@ -467,7 +472,8 @@ local function draw_new(state, preset, typed, start)
 	-- A preset picked (draw_new again), a file being picked
 	-- ([KIT_PROJECT_EXPORT]: {name, options})
 	local picked, picking = nil, nil
-	text_on(menu.window, state.title .. ": a new " .. state.noun .. ", named:")
+	text_on(menu.window, state.title .. ": a new " .. state.noun .. ", named:",
+			fit(420))
 	local name = edit_on(menu.window, typed or
 			(#state.worlds == 0 and state.noun or ""))
 	local presets = state.presets or {}
@@ -518,7 +524,7 @@ local function draw_new(state, preset, typed, start)
 			fields[f.key] = {GetText = function() return value end}
 		elseif f.ask ~= false then
 			text_on(menu.window, f.label .. ((f.hint or "") ~= "" and
-					" (" .. f.hint .. ")" or "") .. ":")
+					" (" .. f.hint .. ")" or "") .. ":", fit(420))
 			fields[f.key] = edit_on(menu.window, from[f.key] or f.default or "")
 		end
 	end

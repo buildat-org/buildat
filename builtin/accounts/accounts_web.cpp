@@ -208,6 +208,8 @@ struct Module: public interface::Module, public Interface
 	// to ask about ([ACC_ALREADY_HERE])
 	void set_multiple_logins(bool on){}
 	void set_guests(bool on){}
+	void set_invite_links(bool on){}
+	bool is_guest(PeerId peer){ return false; }
 	ss_ address_of(PeerId peer){ return ""; }
 	bool is_admin(const ss_ &name){ return is_player(name); }
 	bool exists(const ss_ &name){ return is_player(name); }

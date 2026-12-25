@@ -177,6 +177,27 @@ local function join_as_guest()
 	buildat.send_packet("accounts:guest", "")
 end
 
+-- **The invite link** ([KIT_INVITE_LINK]; invite_link.h): the secret the
+-- server's address was given with, or ""; whoever has it is asked for a
+-- name and nothing else. The name and the token of a join by one are kept
+-- in the client's storage for this server, which brings them back as the
+-- same guest. inv.asked: the name of a join by it under way; inv.name:
+-- the one typed last
+local inv = {secret = buildat.server_invite and buildat.server_invite() or ""}
+function inv.kept()
+	local token = buildat.storage_read("guest_token") or ""
+	return token ~= "" and (buildat.storage_read("guest_name") or "") or nil
+end
+function inv.join(name)
+	inv.asked, inv.name = name, name
+	last_login = nil
+	log:info("accounts: joining as the guest " .. name)
+	buildat.send_packet("accounts:invited", require(
+			"buildat/extension/network").write_json({secret = inv.secret,
+			name = name, token = inv.kept() == name and
+			buildat.storage_read("guest_token") or ""}))
+end
+
 -- The ID token of a login that links it to the account ([ID_CLAIM_ACCOUNT]:
 -- a name and a token both), or nil
 local function claim_token()
@@ -440,7 +461,56 @@ local function show_claim(name, token, error_text)
 	e:SetFocus(true)
 end
 
+-- The page of a client that has the invite link's secret: a name and Join.
+-- No word of encryption: it asks for no secret of the player's
+function inv.show(error_text)
+	M.close()
+	local w = page_window(380)
+	window = w
+	page_text(w, "You are invited to " .. (opts.title or "a game") ..
+			". Your name in it:")
+	local e = w:CreateChild("LineEdit")
+	e:SetStyleAuto()
+	e.minHeight = 32
+	e.maxLength = 20
+	e:SetName("guest name")
+	purpose(e, "nickname")
+	e:SetText(inv.name or "")
+	if error_text and error_text ~= "" then
+		page_text(w, error_text, magic.Color(rgb("error")))
+	end
+	local function go()
+		-- (a name has no spaces here; accents are the server's to refuse)
+		local name = e:GetText():gsub("^%s+", ""):gsub("%s+$", "")
+				:gsub("%s+", "_")
+		if name ~= "" then
+			inv.join(name)
+		end
+	end
+	magic.SubscribeToEvent(e, "TextFinished", go)
+	for _, b in ipairs({{"Join", go}, {"Log in with an account instead",
+			function()
+		inv.secret = ""
+		show_login(nil)
+	end}}) do
+		local bb = w:CreateChild("Button")
+		bb:SetStyleAuto()
+		bb.minHeight = b[1] == "Join" and 40 or 30
+		bb:SetFocusMode(magic.FM_FOCUSABLE)
+		local t = bb:CreateChild("Text")
+		t:SetStyleAuto()
+		t:SetText(b[1])
+		t:SetAlignment(magic.HA_CENTER, magic.VA_CENTER)
+		magic.SubscribeToEvent(bb, "Released", b[2])
+	end
+	e:SetFocus(true)
+	log:info("accounts: the invited guest's name asked")
+end
+
 show_login = function(error_text)
+	if inv.secret ~= "" then
+		return inv.show(error_text)
+	end
 	M.close()
 	local is_local = M.hello["local"] == 1
 	local w = page_window(380)
@@ -691,6 +761,17 @@ function show_create(error_text)
 		-- an unknown name
 		send_login(n, pw, code and code:GetText() or "", nil, nil, "", "", true)
 	end
+	-- Enter: the next field, and in the last one the account
+	local fields = {name, password, password2, code}
+	for i, e in ipairs(fields) do
+		magic.SubscribeToEvent(e, "TextFinished", function()
+			if fields[i + 1] then
+				fields[i + 1]:SetFocus(true)
+			else
+				create()
+			end
+		end)
+	end
 	local button = w:CreateChild("Button")
 	button:SetStyle("PrimaryButton")
 	button.minHeight = 30
@@ -804,6 +885,10 @@ local function on_hello(data)
 		M.name = buildat.storage_read("name") or ""
 		log:info("Logging in as " .. M.name .. " with the kept login")
 		send_login(M.name, "", "", token)
+	elseif inv.kept() and not inv.tried then
+		-- (first even with a link's secret: the same guest, the same seat)
+		inv.tried = true
+		inv.join(inv.kept())
 	elseif M.hello.starport == 1 and M.hello["local"] ~= 1 and
 			not M.id_join_tried then
 		-- Joined by the client's own "Discuss", or the ID signed in here
@@ -850,6 +935,16 @@ local function on_login_result(data)
 	local err = r.error
 	if err ~= "" then
 		log:info("Login refused: " .. err)
+		-- A guest's by the link: the name again, or with the link (or the
+		-- kept token) dead the account's login, which says so
+		if inv.asked then
+			if err:find("invite link", 1, true) then
+				buildat.storage_write("guest_token", "")
+				inv.secret = ""
+			end
+			inv.asked = nil
+			return show_login(err)
+		end
 		-- [ACC_ALREADY_HERE] Proved, the account here already: the kept
 		-- login stands, and the code's wait is used up
 		if err:sub(1, 5) == "HERE:" then
@@ -918,7 +1013,14 @@ local function on_login_result(data)
 		return
 	end
 	buildat.storage_write("totp_wait", "")
-	if r.token ~= "" then
+	if inv.asked then
+		-- As a guest's below: no account; what is kept is the way back in
+		guest_join = true
+		buildat.storage_write("guest_name", M.name)
+		if r.token ~= "" then
+			buildat.storage_write("guest_token", r.token)
+		end
+	elseif r.token ~= "" then
 		buildat.storage_write("token", r.token)
 		-- A Starport ID's name comes from the server
 		buildat.storage_write("name", M.name or "")
@@ -1324,6 +1426,9 @@ end})
 buildat.sub_packet("accounts:lan", function(data)
 	M.lan = data
 	log:info("Open to LAN: " .. lan_text())
+	if page_kind == "invite" then
+		inv.ask("get") -- (the link has the LAN's address now)
+	end
 	if lan_shown then
 		-- simplified: a row since removed is filled to no effect
 		pcall(lan_fill, lan_shown)
@@ -1493,12 +1598,16 @@ M.password_page = function(back) passwd_page(back) end
 -- A QR code of `text` for an authenticator app's camera ([STARPORT] 10a),
 -- drawn at 6 pixels a module with the quiet zone round it: scaled down by
 -- the UI it stays readable
-local function qr_image(parent, text)
+-- `room`: the most units its side may take, in whole ones a module
+local function qr_image(parent, text, room)
 	local bits, n = buildat.qr_code(text)
 	if not bits then
 		return nil
 	end
 	local px, quiet = 6, 4
+	if room then
+		px = math.max(3, math.min(10, math.floor(room / (n + 2 * quiet))))
+	end
 	local side = (n + 2 * quiet) * px
 	local rows = {}
 	for y = 0, side - 1 do
@@ -3205,6 +3314,137 @@ function M.chat_people_redraw()
 	if page_kind == "chat_people" then
 		M.chat_people_page(page_back)
 	end
+end
+
+-- **Invite friends** ([KIT_INVITE_LINK]; the server's side invite_link.h):
+-- the link whoever opens is in the game by with a name alone, as text and
+-- as a QR code for a phone's camera; the owner's, a Steward's and the
+-- Host's. inv.info: the server's last answer, nil for anybody else.
+
+-- The link's start: the address this client joined by, or, by this
+-- machine's own, the server's on the LAN; nil without one
+function M.invite_base(address, tls, lan)
+	local host = address:gsub("^%a+://", "")
+	if address:match("^pipe:") or host:match("^localhost%f[:/%z]") or
+			host:match("^127%.") or host:match("^%[::1%]") then
+		address, tls = lan, false
+	end
+	return address ~= "" and M.mcp_url(address, tls):gsub(
+			"/api/v1/mcp$", "") or nil
+end
+for _, c in ipairs({{"127.0.0.1:29301", false, "http://192.168.1.5:29301"},
+		{"localhost:29301", false, "http://192.168.1.5:29301"},
+		{"pipe:x", false, "http://192.168.1.5:29301"},
+		{"wb.example.org:443", true, "https://wb.example.org"},
+		{"localhost.example.org:80", false, "http://localhost.example.org:80"},
+		{"192.168.1.9:29301", false, "http://192.168.1.9:29301"}}) do
+	local got = M.invite_base(c[1], c[2], "192.168.1.5:29301")
+	assert(got == c[3], got)
+end
+
+function inv.ask(op, name)
+	buildat.send_packet("accounts:invite_link", require(
+			"buildat/extension/network").write_json({op = op, name = name}))
+end
+
+function M.invite_page(back)
+	local w = open_page("invite", "Invite friends", back, 460)
+	local i = inv.info
+	local base = M.invite_base(buildat.server_address() or "",
+			buildat.connection_encrypted(), i.lan)
+	if i.here_only then
+		page_text(w, "Only this computer reaches this game now. Open it to " ..
+				"your network (the LAN), and those in it can join:")
+		if i.owner then
+			M.lan_row(w)
+		else
+			page_text(w, "\"Open to LAN\" is in the game's own window on " ..
+					"this computer.", WARN)
+		end
+	elseif not base then
+		page_text(w, "This computer is on no network: nobody else reaches " ..
+				"this game.", WARN)
+	elseif i.secret == "" then
+		page_text(w, "Whoever opens the link plays along from a phone, a " ..
+				"tablet or a computer: they give a name, and need no account " ..
+				"or password. They play; they cannot edit.")
+		button(w, "Make an invite link", function() inv.ask("new") end, true)
+	else
+		local link = base .. "/#invite=" .. i.secret
+		page_text(w, "Whoever has this link can join and play, with a " ..
+				"name alone:")
+		local e = w:CreateChild("LineEdit")
+		e:SetStyleAuto()
+		e.minHeight = 28
+		e.textSelectable, e.textCopyable = true, true
+		e:SetText(link)
+		e.cursorPosition = 0
+		button(w, "Copy", function()
+			magic.ui:SetClipboardText(link)
+			notice("Copied the invite link")
+			log:info("accounts: the invite link copied")
+		end)
+		local q = qr_image(w, link, math.min(w.width - 32,
+				magic.ui.root.height - 360 - 30 * math.min(#i.guests, 4)))
+		if q then
+			q:SetAlignment(magic.HA_CENTER, magic.VA_TOP)
+		end
+		local r = row(w)
+		button(r, "New link", function() inv.ask("new") end)
+		button(r, "End the link", function() inv.ask("end") end)
+		page_text(w, "Either one stops this link and forgets everybody who " ..
+				"is not in the game now: their names and places. Those in it " ..
+				"stay; after End, until they leave or reload the page.", DIM)
+	end
+	-- Those who joined by a link, each with a way out; four at a time
+	if #i.guests > 0 then
+		if i.secret ~= "" then
+			page_text(w, "Remove takes somebody out. They can come back by " ..
+					"the link until you end it or make a new one.", DIM)
+		end
+		local list = w:CreateChild("ListView")
+		list:SetStyleAuto()
+		list:SetFixedHeight(30 * math.min(#i.guests, 4) + 4)
+		for _, g in ipairs(i.guests) do
+			local r = row(list)
+			list:AddItem(r)
+			r:SetFixedWidth(w.width - 32 - 28)
+			page_text(r, g.name .. (g.here and "" or " (not here)"))
+					:SetWordwrap(false)
+			local b = button(r, "Remove", function()
+				inv.ask("remove", g.name)
+			end)
+			b:SetFixedWidth(b.minWidth)
+			b:SetName("remove " .. g.name)
+		end
+	end
+	back_button(w)
+	log:info("accounts: the invite page: " .. (i.here_only and
+			"this computer only" or i.secret == "" and "no link" or
+			"a link at " .. tostring(base)) .. ", " .. #i.guests .. " guests")
+end
+
+-- "Invite friends..." in an app's pause menu, for those the server answers
+-- simplified: asked once, as the menu is made; one who becomes a Steward
+-- has it from the next join on
+function M.add_invite_item(menu)
+	buildat.sub_packet("accounts:invite_link", function(data)
+		local had = inv.info
+		inv.info = buildat.parse_json(data)
+		if not had then
+			menu.refresh()
+		elseif page_kind == "invite" then
+			M.invite_page(page_back)
+		end
+	end)
+	menu.add(function()
+		return inv.info and "Invite friends..." or nil
+	end, function()
+		menu.hold(go_back)
+		M.invite_page(function() menu.back() end)
+		inv.ask("get") -- (who is in now)
+	end, {order = 10, page = true})
+	inv.ask("get")
 end
 
 -- [ACCOUNT_BUTTON]: a way into the account page the app does not have to

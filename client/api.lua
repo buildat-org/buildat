@@ -2829,6 +2829,14 @@ end
 buildat.safe.server_address = function()
 	return __buildat_server_address()
 end
+-- server_invite() -> the secret of the invite link the server was joined by
+-- ("http://host:port/#invite=<it>"), which server_address() leaves out; ""
+-- without one. builtin/accounts sends it to the server ([KIT_INVITE_LINK]).
+-- Answered once a join, so that a game's client parts, which run after the
+-- login, do not get it
+buildat.safe.server_invite = function()
+	return __buildat_server_invite()
+end
 -- server_version() -> the joined server's Buildat version ("0.8.0-alpha.34"),
 -- as its hello said it; nil before one ([SERVER_VERSION_SHOWN])
 buildat.safe.server_version = function()

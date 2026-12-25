@@ -19,6 +19,7 @@
 #include "interface/record.h"
 #include "interface/http.h"
 #include "interface/fs.h"
+#include "interface/address.h"
 #include "interface/tcpsocket.h"
 #include <cereal/archives/portable_binary.hpp>
 #include <cereal/types/string.hpp>
@@ -553,6 +554,7 @@ struct Peer
 {
 	ss_ name; // empty until joined
 	bool guest = false; // [HC_GUEST_PLAY] joined as a guest, no account
+	bool invited = false; // [KIT_INVITE_LINK] and that by the invite link
 	ss_ address;
 	bool web = false;
 	int failures = 0;
@@ -570,6 +572,8 @@ struct Peer
 	ss_ here_name, here_how, here_hash;
 	bool here_keep = false;
 	std::set<PeerId> here_leaving;
+	// [KIT_INVITE_LINK] A guest back, held the same way: their name
+	ss_ here_invited;
 	// A guest chosen there: the account it was proved as, which a kick or
 	// a ban of reaches it too
 	ss_ guest_of;
@@ -718,7 +722,8 @@ struct Module: public interface::Module, public Interface
 				"accounts:totp", "accounts:link_starport",
 				"accounts:unlink_starport", "accounts:open_lan",
 				"accounts:ntfy", "accounts:guest", "accounts:agent:req",
-				"accounts:agent_token", "accounts:here"})
+				"accounts:agent_token", "accounts:here", "accounts:invited",
+				"accounts:invite_link"})
 			m_server->sub_event(this,
 					Event::t(ss_("network:packet_received/")+name));
 		m_server->sub_event(this, Event::t("accounts:agent_revoked"));
@@ -758,6 +763,10 @@ struct Module: public interface::Module, public Interface
 				network::Packet)
 		EVENT_TYPEN("network:packet_received/accounts:here", on_here,
 				network::Packet)
+		EVENT_TYPEN("network:packet_received/accounts:invited", on_invited,
+				network::Packet)
+		EVENT_TYPEN("network:packet_received/accounts:invite_link",
+				on_invite_link, network::Packet)
 		EVENT_TYPEN("network:packet_received/accounts:agent:req",
 				on_agent_req, network::Packet)
 		EVENT_TYPEN("network:packet_received/accounts:agent_token",
@@ -853,7 +862,10 @@ struct Module: public interface::Module, public Interface
 		const bool joined = !it->second.name.empty() && !it->second.camera;
 		if(joined)
 			add_time_joined(it->second);
+		const ss_ invited = it->second.invited ? it->second.name : ss_();
 		m_peers.erase(it);
+		if(!invited.empty())
+			invited_left(invited);
 		if(joined)
 			send_users_to_staff();
 		// [ACC_ALREADY_HERE] A login that kicked out its account's other
@@ -1281,7 +1293,7 @@ struct Module: public interface::Module, public Interface
 	{
 		auto it = m_peers.find(peer);
 		if(!m_launched || it == m_peers.end() || it->second.web ||
-				it->second.camera)
+				it->second.camera || it->second.invited)
 			return false;
 		if(!m_owner_token.empty())
 			return m_owners.count(peer) != 0;
@@ -1899,6 +1911,8 @@ struct Module: public interface::Module, public Interface
 		bool local = is_local(packet.sender);
 		if(!peer.name.empty())
 			return reply("Already joined");
+		if(!peer.here_invited.empty())
+			return; // [KIT_INVITE_LINK] a guest's return under way
 		if(peer.failures >= MAX_LOGIN_FAILURES)
 			return reply("Too many failed attempts; reconnect");
 		if(!unpack(packet.data, cred))
@@ -2029,7 +2043,7 @@ struct Module: public interface::Module, public Interface
 					return refused("This Starport ID's account here was "
 							"deleted; ask an admin");
 			} else {
-				if(reserved_name(name))
+				if(kept_name(name))
 					return refused("\""+name+"\" is kept for a client that "
 							"has not logged in: pick another name for this "
 							"community on the Starport");
@@ -2159,7 +2173,7 @@ struct Module: public interface::Module, public Interface
 			if(!local && !cred.create)
 				return reply("There is no account named \""+name+"\". Use "
 						"\"Create a new account\" to make one.");
-			if(reserved_name(name))
+			if(kept_name(name))
 				return reply("\""+name+"\" is kept for a client or a "
 						"guest; choose another name");
 			// simplified: the launcher's own user (the admin) takes it
@@ -2367,6 +2381,8 @@ struct Module: public interface::Module, public Interface
 	void here_kicked(PeerId id)
 	{
 		auto pit = m_peers.find(id);
+		if(pit != m_peers.end() && !pit->second.here_invited.empty())
+			return invited_kicked(id, pit->second);
 		if(pit == m_peers.end() || pit->second.here_name.empty())
 			return;
 		Peer &peer = pit->second;
@@ -2844,7 +2860,7 @@ struct Module: public interface::Module, public Interface
 			account_deleted(r.name);
 			result("The account "+r.name+" was deleted");
 		} else if(r.cmd == "add"){
-			if(!valid_name(r.name) || reserved_name(r.name))
+			if(!valid_name(r.name) || kept_name(r.name))
 				return result("A name must be 1 to 20 letters, digits, _ or -, "
 						"and not client<digits>");
 			if(exists || unreadable(r.name))
@@ -3242,6 +3258,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	#include "ntfy.h"
+	#include "invite_link.h"
 
 	// -- What a Starport (apps/starport) asks of its own server's accounts
 	// ([STARPORT] 10): a Starport ID is an account here
@@ -3798,7 +3815,7 @@ struct Module: public interface::Module, public Interface
 	{
 		if(!m_store)
 			return "Not ready";
-		if(!valid_name(name) || reserved_name(name))
+		if(!valid_name(name) || kept_name(name))
 			return "A name must be 1 to 20 letters, digits, _ or -, and not "
 					"client<digits>";
 		if(exists(name) || deleted(name))

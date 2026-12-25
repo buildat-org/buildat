@@ -79,6 +79,15 @@ prefabs "As this server" from the editor (the only way in the web
 client), and the release names their account (doc/aitta.txt, Publishing
 as the server; util/kit_server_publish_check.sh).
 
+Friends join by a link [KIT_INVITE_LINK]: the pause menu's Invite
+friends... (the launcher's own user, a Steward or the Host) opens the game
+to the LAN with one button, makes a link and shows it with a QR code for a
+phone's camera. Whoever opens it gives a name and plays: no account, no
+password, no edit rights. New link stops the old one and End the link stops
+all; both forget the guests not in the game then (those in stay, after End
+until they leave). doc/server_api.txt has the
+rest; util/invite_link_check.sh drives it.
+
 A builder's own agentic tool (Claude Code, Codex, Cursor, Gemini CLI...)
 edits a game through MCP ([KIT_AGENTS]). The pause menu's My account,
 Connect an agent..., makes a token (Builder, or Admin for an admin). It

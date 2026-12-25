@@ -2622,6 +2622,7 @@
 		}
 		m_players.erase(it);
 		m_aside.del_key(name);
+		m_spots.del_key(name);
 		m_gone_guests["player:"+itos(id)] = name;
 		drop_body_state("player:"+itos(id));
 		// Written now: a shutdown can come before the next tick's save

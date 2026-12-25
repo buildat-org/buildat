@@ -73,6 +73,7 @@ struct Module: public interface::Module, public Interface,
 		m_server->sub_event(this, Event::t("core:start"));
 		m_server->sub_event(this, Event::t("network:client_connected"));
 		m_server->sub_event(this, Event::t("network:client_disconnected"));
+		m_server->sub_event(this, Event::t("accounts:guest_gone"));
 		for(const char *n : {"say", "get", "set_min", "mute", "unmute",
 				"report", "queue", "decide"})
 			m_server->sub_event(this, Event::t(
@@ -86,6 +87,7 @@ struct Module: public interface::Module, public Interface,
 				network::NewClient)
 		EVENT_TYPEN("network:client_disconnected", on_disconnected,
 				network::OldClient)
+		EVENT_TYPEN("accounts:guest_gone", on_guest_gone, accounts::Login)
 		static const ss_ PREFIX = "network:packet_received/chat:";
 		for(const char *n : {"say", "get", "set_min", "mute", "unmute",
 				"report", "queue", "decide"}){
@@ -265,6 +267,13 @@ struct Module: public interface::Module, public Interface,
 			m_muted.erase(name);
 			m_store->remove("mute/"+name);
 		}
+	}
+
+	// The name is free for another now ([KIT_INVITE_LINK])
+	void on_guest_gone(const accounts::Login &guest)
+	{
+		if(m_store && m_muted.count(guest.name))
+			set_muted(guest.name, false);
 	}
 
 	void on_packet(const ss_ &what, const network::Packet &packet)

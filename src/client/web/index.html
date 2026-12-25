@@ -234,8 +234,18 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 	var args = ['-P', '/buildat', '-U', '/urho', '-C', '/buildat/cache',
 		'-D', '/buildat/user',
 		'-w', window.innerWidth + 'x' + window.innerHeight];
+	// [KIT_INVITE_LINK] #invite=<secret>: a friend's way in, handed to the
+	// client with the address, which keeps it out of the log as this page
+	// does. On a reload too: it is what brings them back in. Pasted over
+	// the page of a game already open it changes only the fragment
+	var INVITE = /^#invite=([A-Z0-9]{1,64})$/;
+	var invite = INVITE.exec(location.hash);
 	if(server)
-		args.push('-s', server);
+		args.push('-s', server + (invite ? '#invite=' + invite[1] : ''));
+	window.addEventListener('hashchange', function(){
+		if(INVITE.test(location.hash))
+			location.reload();
+	});
 	// [PLAY_LINKS] the play page's ?server=host:port, a Starport's link:
 	// the launch menu joins it if a Starport in its settings lists it.
 	// Only that shape is taken; the client checks it again.
@@ -256,7 +266,8 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 	var run = null;
 	var nav = performance.getEntriesByType &&
 			performance.getEntriesByType('navigation')[0];
-	if(location.hash && !(nav && nav.type === 'reload')){
+	if(location.hash && location.hash.indexOf('#invite=') !== 0 &&
+			!(nav && nav.type === 'reload')){
 		var om = /^#open=(\/(topic|t|m|p|u)\/[A-Za-z0-9_.\-\/]{1,200})$/
 				.exec(location.hash);
 		var rm = /^#run=([A-Za-z0-9_]{1,64}\/[A-Za-z0-9_]{1,64})$/

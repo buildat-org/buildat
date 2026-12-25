@@ -210,6 +210,13 @@ smoke_test_wine() {
 		echo "smoke test under Wine: the shipped compiler built nothing (client_file was taken out of the cache)" >&2
 		"$wine"server -k 2>/dev/null || true; exit 1
 	fi
+	# [WEB_IN_WINDOWS] What a browser gets from it is the archive's client
+	if ! curl -s -m 60 "http://127.0.0.1:$port/buildat.wasm" | cmp - "$here/web/buildat.wasm" >&2 ||
+			! curl -s -m 60 "http://127.0.0.1:$port/" | grep -q "buildat.js"; then
+		echo "smoke test under Wine: the server does not serve the web client" >&2
+		"$wine"server -k 2>/dev/null || true; exit 1
+	fi
+	echo "smoke test under Wine: the server serves the web client"
 	# [PACKAGE_PREBUILT_WASM] No clang for Windows here: the archive's own
 	if ! grep -q "voxelworld: wasm/ is \(built (cache hit)\|in the shared build\)" "$dir/srv.log"; then
 		echo "smoke test under Wine: voxelworld's .wasm not served from the archive's cache:" >&2
@@ -696,7 +703,7 @@ wait_for_vanilla() {
 # screenshot, which must not be black. The one check that says the archive
 # starts on the machine it is on.
 # The web client ([WEB_CLIENT]), built into the tree's web/ before the
-# archives, whose install rule carries it; emsdk is util/docker/linux's
+# archives, whose install rule carries it; emsdk is util/docker's images'
 build_web() {
 	if [ -z "${EMSDK:-}" ] && [ ! -d "$HOME/emsdk" ]; then
 		echo "package.sh: no emsdk (EMSDK) for the web client" >&2
@@ -994,6 +1001,11 @@ windows)
 		-DMINGW_PREFIX="${MINGW_PREFIX:-/usr/bin/x86_64-w64-mingw32}" \
 		-DBUILDAT_SHIP_COMPILER="${BUILDAT_SHIP_COMPILER:-/opt/winlibs/mingw64}" \
 		-DCURL_INCLUDE_DIR="$cw/include" -DCURL_LIBRARY="$cw/lib/libcurl.a")
+	# [WEB_IN_WINDOWS] The web client, without which a Windows host's server
+	# has nothing for a phone. Not web/local/, the servers that run in a
+	# page: 31 MB of the zip against the client's 26, and joining a game
+	# needs none (2026-12-25)
+	EMSDK="${EMSDK:-/opt/emsdk}" WEB_LOCAL_APPS="" build_web
 	a=$(make_one "buildat-$version-win64" "${win_args[@]}")
 	echo "archive: $a"
 	check_imports "$a"

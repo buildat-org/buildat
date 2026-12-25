@@ -254,7 +254,9 @@ Terminal 2:
 
 A game started from the launcher listens on 127.0.0.1 only, and the
 launcher's client owns it through a token the two share. apps/vanilla's
-pause menu has "Open to LAN", which opens it to the network. A dedicated
+pause menu has "Open to LAN", which opens it to the network;
+apps/workbench's has "Invite friends...", which makes a link and a QR code
+that friends join by with a name alone, in a browser too. A dedicated
 server announces itself to the LAN with `--lan-announce NAME` (or
 `BUILDAT_LAN_ANNOUNCE`), and the launcher's connect screen lists the
 servers it hears under "On this network". `--compile-only` compiles and
@@ -347,9 +349,9 @@ The Windows build is a cross build from Linux, made in a container
     $ util/package_in_docker.sh windows
 
 It writes `Build/package/out/buildat-<version>-<hash>-win64.zip`, which
-carries the compiler the server needs at run time. Unpack it and run
-`bin\buildat.exe`. A native build on Windows (MSYS2, Mingw-w64) is not
-tested.
+carries the compiler the server needs at run time and the web client the
+server gives a browser. Unpack it and run `bin\buildat.exe`. A native
+build on Windows (MSYS2, Mingw-w64) is not tested.
 
 It also writes `buildat-<version>-<hash>-win64-setup.exe` (NSIS,
 `util/installer.nsi`): the same build, installed for the current user

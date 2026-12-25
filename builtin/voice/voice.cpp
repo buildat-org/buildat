@@ -70,6 +70,7 @@ struct Module: public interface::Module, public Interface
 		m_server->sub_event(this, Event::t("core:tick"));
 		m_server->sub_event(this, Event::t("network:client_disconnected"));
 		m_server->sub_event(this, Event::t("accounts:privs"));
+		m_server->sub_event(this, Event::t("accounts:guest_gone"));
 		for(const char *n : {"hello", "up", "mute", "admin_mute"})
 			m_server->sub_event(this, Event::t(
 					ss_("network:packet_received/voice:")+n));
@@ -83,6 +84,7 @@ struct Module: public interface::Module, public Interface
 				network::OldClient)
 		// A level changed (a moderator made or unmade): asked again
 		EVENT_TYPEN("accounts:privs", on_privs, accounts::Login)
+		EVENT_TYPEN("accounts:guest_gone", on_guest_gone, accounts::Login)
 		static const ss_ PREFIX = "network:packet_received/voice:";
 		for(const char *n : {"hello", "up", "mute", "admin_mute"}){
 			if(type == Event::t(PREFIX+n)){
@@ -229,6 +231,12 @@ struct Module: public interface::Module, public Interface
 			m.second.erase(peer);
 		m_bucket.erase(peer);
 		m_told.erase(peer);
+	}
+
+	// The name is free for another now ([KIT_INVITE_LINK])
+	void on_guest_gone(const accounts::Login &guest)
+	{
+		set_muted(guest.name, false);
 	}
 
 	void on_privs(const accounts::Login &login)

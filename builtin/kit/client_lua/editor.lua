@@ -6091,7 +6091,7 @@ people_key = function()
 	end
 	for _, p in ipairs(E.state and E.state.admin and E.state.people or {}) do
 		t[#t + 1] = table.concat({tostring(p.name), tostring(p.admin),
-			tostring(p.builder)}, " ")
+			tostring(p.builder), tostring(p.guest)}, " ")
 	end
 	return table.concat(t, "\1")
 end
@@ -6161,8 +6161,9 @@ people_rows = function(b)
 	-- The admin's: who here may edit
 	for _, p in ipairs(E.state and E.state.admin and E.state.people or {}) do
 		local pr = row(b)
-		label(pr, p.name .. (p.admin and ": admin" or ""), 100)
-		if not p.admin then
+		label(pr, p.name .. (p.admin and ": admin" or p.guest and ": guest" or
+				""), 100)
+		if not p.admin and not p.guest then
 			button(pr, p.builder and "Builder: yes" or "Builder: no", function()
 				send({op = "builder", name = p.name, on = not p.builder})
 			end)
