@@ -264,6 +264,17 @@
 		// play_input's emits while it runs
 		ss_ play;
 		size_t play_agent = 0;
+		// [KIT_AGENT_SECOND_PLAYER] Its bodies, 1 to PLAY_BODIES: the one it
+		// plays now (its peer's) and the others by number, each parked under
+		// a local peer of its own, standing (body_park(), body_back()); the
+		// most puts of a body's; the "kit:you"s it has not answered
+		// ("kit:camera_ready": what play_input's steps wait for), and the
+		// parked ones' places to come (change_scene())
+		int body = 1;
+		std::map<int, size_t> parked;
+		int64_t puts = 0;
+		int you_sent = 0;
+		sv_<sp_<ChangeScene>> moves;
 		bool rec = false;
 		uint64_t rec_session = 0, rec_player = 0;
 		json::Value events = json::array();
@@ -328,8 +339,37 @@
 	{
 		if(!m_cam.joined(m_server, peer, app_name))
 			return app_name;
-		return m_cam.play.empty() ? app_name : m_cam.play+"'s agent";
+		return m_cam.play.empty() ? app_name : body_name(m_cam.body);
 	}
+	// [KIT_AGENT_SECOND_PLAYER]
+	static const int PLAY_BODIES = 4;
+	ss_ body_name(int n)
+	{
+		return m_cam.play+"'s agent"+(n > 1 ? " "+itos(n) : ss_());
+	}
+	// Whether a peer is the server's camera's: its own, or a parked body's
+	bool camera_peer(size_t peer) const
+	{
+		if(peer == m_cam.peer)
+			return true;
+		for(auto &b : m_cam.parked)
+			if(b.second == peer)
+				return true;
+		return false;
+	}
+	// The peer of the agent's body n (0: none)
+	size_t body_peer(int n) const
+	{
+		auto it = m_cam.parked.find(n);
+		return m_cam.play.empty() ? 0 : n == m_cam.body ? m_cam.peer :
+				it == m_cam.parked.end() ? 0 : it->second;
+	}
+	static int body_arg(const json::Value &a, ss_ &why);
+	json::Value body_list();
+	void body_park();
+	void body_back(int n);
+	void body_drop(int n);
+	void change_scene(ChangeScene *c);
 	void on_camera_ready(const network::Packet &packet);
 	bool camera_place(ViewWait &w);
 	void camera_send(ViewWait &w);
@@ -384,6 +424,9 @@
 		// [KIT_AGENT_PICTURE_SIZE] the first picture's or tap's screen size,
 		// new: the camera's UI laid out at it before step 0 (0: none, done)
 		int lay[2] = {0, 0};
+		// [KIT_AGENT_SECOND_PLAYER] its body's just now: its steps start as
+		// the camera's client has it (on_camera_ready())
+		bool held = false;
 	};
 	PlayWait m_play; // id "": none
 	static const size_t PLAY_STEPS = 16, PLAY_PICTURES = 4;
@@ -407,22 +450,37 @@
 	{
 		size_t agent = 0;
 		ss_ moved, why;
+		int body = 1;
 	};
 	PlayHold m_hold;
-	ss_ play_hold(size_t peer, const ss_ &moved, const ss_ &why, bool &failed);
+	ss_ play_hold(size_t peer, int body, const ss_ &moved, const ss_ &why,
+			bool &failed);
 	void play_retry();
 	ss_ agent_play(const ss_ &op, Peer &p, size_t peer, const json::Value &a,
 			bool &failed);
 	ss_ play_keys(const json::Value &a, PlayStep &st, uint64_t sid);
 	ss_ play_step(const json::Value &s, PlayStep &st, Peer &p, size_t peer,
-			uint64_t sid);
+			uint64_t sid, int body);
 	ss_ play_next();
+	ss_ body_play(int n, bool go = false);
 
 	// A step that could not run: the run ends there (on the next tick)
 	void play_stop(const ss_ &why)
 	{
 		m_play.note = "steps["+itos(m_play.k)+"] did not run: "+why;
 		m_play.k = m_play.steps.size();
+	}
+
+	// [KIT_AGENT_PICTURE_SIZE] a new size laid out first (its answer
+	// on_play_done()'s, the steps then), else its steps
+	void play_start()
+	{
+		if(!m_play.lay[0])
+			return play_go();
+		m_cam.ui_wh[0] = m_play.lay[0];
+		m_cam.ui_wh[1] = m_play.lay[1];
+		camera_say("cmd event kit_tap "+m_play.id+"_lay - - "+
+				itos(m_play.lay[0])+" "+itos(m_play.lay[1]));
 	}
 
 	void play_go()

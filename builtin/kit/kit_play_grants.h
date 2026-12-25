@@ -1182,11 +1182,14 @@
 
 	// A player placed for the first time (or as another name): Running,
 	// through the round's start (round_join); and their items
-	void Module::joined(size_t peer)
+	// ([KIT_AGENT_SECOND_PLAYER] again: the server's camera back in a body
+	// that has joined: who it is and theirs alone)
+	void Module::joined(size_t peer, bool again)
 	{
 		const Peer &p = m_peers[peer];
-		log_i(MODULE, "%s joined %s as entity %s", cs(p.name), cs(p.scene),
-				cs(itos(p.player)));
+		if(!again)
+			log_i(MODULE, "%s joined %s as entity %s", cs(p.name), cs(p.scene),
+					cs(itos(p.player)));
 		// Their entity, and the client parts of the types ([KIT] stage 4d)
 		json::Value you = json::object(), parts = json::object();
 		you.set("id", (int64_t)p.player);
@@ -1196,15 +1199,22 @@
 		// [KIT_TOOLS_1] Kit's hotbar (not where the app has its own items)
 		you.set("hands", !m_host.app_items && equipment_of(p.player));
 		// [KIT_AGENT_NEXT_1] the server's camera: it says when it is in
-		if(peer == m_cam.peer)
+		if(peer == m_cam.peer){
 			you.set("camera", true);
+			m_cam.you_sent++;
+		}
 		for(auto &t : m_types)
-			if(!t.second.client.empty())
+			if(!t.second.client.empty() && !again)
 				parts.set(t.first, t.second.client);
 		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->send(peer, "kit:client_parts", parts.stringify());
+			if(!again)
+				inetwork->send(peer, "kit:client_parts", parts.stringify());
 			inetwork->send(peer, "kit:you", you.stringify());
 		});
+		if(again){
+			send_items(p.name);
+			return send_state(peer);
+		}
 		send_sky((int64_t)peer);
 		send_env(peer);
 		send_actions((int64_t)peer);
@@ -1273,7 +1283,7 @@
 		const int64_t now = interface::os::time_us();
 		std::set<uint64_t> used;
 		for(auto &ps : m_peer_session)
-			if(ps.first != m_cam.peer)
+			if(!camera_peer(ps.first))
 				used.insert(ps.second);
 		for(uint64_t id : ids){
 			auto si = m_sessions.find(id);

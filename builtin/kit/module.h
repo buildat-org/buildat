@@ -2079,7 +2079,7 @@ struct Module: public interface::Module, public Interface
 	void via_holder(const Instance &in, std::set<ss_> &now);
 	void ships_in_box(uint64_t zone, const ss_ &scene, const double o[3], const Turn &q,
 			const int n[3], sv_<std::pair<uint64_t, uint64_t>> &out);
-	void joined(size_t peer);
+	void joined(size_t peer, bool again = false);
 	void on_tick(const interface::TickEvent &event);
 
 	// [KIT_CROWD_CHECK] BUILDAT_KIT_METER=1: a line every 5 s of the ticks'

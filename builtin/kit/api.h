@@ -855,8 +855,9 @@ namespace interface
 //   e.you, e:shown(key), e:predict(key, v, s) ([KIT_PART_PREDICT] shown so
 //   until the server's value -- a per_player state's: this player's own --
 //   changes or s, 1, pass; no on_state for it nor for its end),
-//   e:near(d), e:log(text): this
-//   client's log only; [KIT_SMALL_PIECES] e.params: the values of the
+//   e:near(d), e:log(text): this client's log only; [KIT_PART_FRAME]
+//   e:frame_box(box), e:view_area(free), below; [KIT_SMALL_PIECES] e.params:
+//   the values of the
 //   parameters its type names in `client_params`, below, {} with none;
 //   [KIT_UI_CLIENT_PART] e.ui, below);
 //   `local kit = require("buildat/module/kit")`,
@@ -976,6 +977,34 @@ namespace interface
 //   camera: turned to it, outlined; the lighting's material, as a look's
 //   text); remove or move it as the part's own. The rest of a board's 3D
 //   (pieces, effects, lights, sounds) is the world's as anywhere.
+//   [KIT_PART_FRAME] **A board laid out by the screen's shape**:
+//   e:frame_box({x0, y0, z0, x1, y1, z1}) (in e.node's frame, turned with
+//   it) is what kit/controls' frame and kit/ui_view's target fit on this
+//   client for this entity (or for one it is under), in place of its look
+//   or drawing, frame_margin still round it (0 for the box itself); set
+//   again at any time, a change eased over frame_time (the screen's shape
+//   changed: at once); nil: the look or drawing again; gone with the part
+//   that set it. With no box of its own, what a part draws is measured as it
+//   changes: at once after a handler, kit.shapes or kit.text, a change by
+//   plain Urho3D calls in on_update up to 0.2 s late. e:view_area() -> what
+//   the play camera shows now (the last frame's place, on its way too) of
+//   e.node's plane y = 0: {{x, z} x 4 (the screen's corners there, from the
+//   top left clockwise), x0, z0, x1, z1 (the box within them, the camera
+//   whole quarter turns from the node; a tilted camera's area is a
+//   trapezium)}; nil: the plane not across the whole view;
+//   e:view_area(true) the part the HUD leaves a framed box. Set the box by
+//   the screen's shape (magic.ui.root's width / height, e.ui.screen()),
+//   never by the size of the area shown: the box sets that. `e`'s own fields
+//   outlive the part put again while the box does not: on_add forgets the
+//   shape it was set for (e.ratio = nil). In on_update:
+//     local ratio = magic.ui.root.width / magic.ui.root.height
+//     if ratio ~= e.ratio then
+//       e.ratio = ratio
+//       local hz = math.max(4, 4 / ratio) -- 4 m free at least each way
+//       local hx = hz * ratio
+//       e:frame_box({-hx, 0, -hz, hx, 0, hz})
+//       lay_out(e, hx, hz)
+//     end
 //   [KIT_CLIENT_REACT] (10) Out of play (dead and waiting to respawn, a
 //   kit/lobby's lobby or result) a movement's step gets i.out_of_play = true,
 //   its keys none, on the server's steps and the client's prediction alike

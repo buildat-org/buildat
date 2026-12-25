@@ -202,6 +202,8 @@ end
 --   e:near(d) (this player's entity within d of it),
 --   e:predict(key, value, seconds) (drawn so at once, until the server's
 --   value changes or the seconds, 1, pass), e:log(text) (this client's log),
+--   [KIT_PART_FRAME] e:frame_box(box) (the box a frame of this entity fits),
+--   e:view_area(free) (what the camera shows of e.node's plane),
 --   [KIT_UI_CLIENT_PART] e.ui (its element's rect, the screen, set{...}:
 --   ui.lua's M.ui_api);
 --   [KIT_CLIENT_REACT] require("buildat/module/kit") is [KIT_API_1] the
@@ -445,10 +447,14 @@ local function call(n, part, fn, ...)
 	local e = n.e
 	e.look, e.hinge, e.body, e.swing = n.look, n.hinge, n.body, n.swing
 	e.mine, e.you = n.id == P.you, P.you
-	local was = P.calling
-	P.calling = n.id
+	local was, was_part = P.calling, P.calling_part
+	P.calling, P.calling_part = n.id, part
+	-- ([KIT_PART_FRAME] it may draw: what frames it is measured again)
+	if fn ~= "on_update" and M.frame_stir then
+		M.frame_stir(n.id)
+	end
 	local ok, err = pcall(f, e, ...)
-	P.calling = was
+	P.calling, P.calling_part = was, was_part
 	if ok then
 		return err
 	else
@@ -1551,6 +1557,33 @@ local function entity_view(id, n)
 		return me ~= nil and (me.node.position - n.node.position):Length() <=
 				(tonumber(d) or 0)
 	end
+	-- [KIT_PART_FRAME] The box kit/controls' frame and kit/ui_view's target fit
+	-- for this entity on this client, {x0, y0, z0, x1, y1, z1} in e.node's
+	-- frame, in place of its look's or its drawing's (controls.lua's
+	-- entity_box); nil: those again
+	function e:frame_box(box)
+		local f = nil
+		if box ~= nil then
+			f = {}
+			for i = 1, 3 do
+				local a = type(box) == "table" and tonumber(box[i])
+				local b = a and tonumber(box[i + 3])
+				if not b or math.abs(a) > 1e6 or math.abs(b) > 1e6 or a ~= a or b ~= b then
+					error("e:frame_box takes {x0, y0, z0, x1, y1, z1} or nil", 2)
+				end
+				f[i], f[i + 3] = (a + b) / 2, math.abs(b - a) / 2
+			end
+		end
+		-- (whose: the part's swap_part() clears it for)
+		n.fbox, n.fbox_by = f, P.calling_part
+		if M.frame_stir then
+			M.frame_stir(id)
+		end
+	end
+	-- What the camera shows of e.node's plane y = 0 (controls.lua's M.view_area)
+	function e:view_area(free)
+		return M.view_area and M.view_area(n.node, free == true)
+	end
 	return e
 end
 
@@ -2054,7 +2087,7 @@ local function update_play(_, data)
 					{}) do
 				local v = n.node:GetVar("kit:" .. tostring(k))
 				v = v:IsEmpty() and "" or v:GetString()
-				if v ~= n.vals[k] then
+				if v ~= n.vals[k] or n.swaps ~= P.swaps then
 					n.vals[k] = v
 					e.state[k] = network.parse_json(v)
 					for _, part in ipairs(parts) do
@@ -2062,6 +2095,7 @@ local function update_play(_, data)
 					end
 				end
 			end
+			n.swaps = P.swaps
 			-- ([KIT_BOARD_GAMES] this player's own of a per_player one changed;
 			-- after on_add each one there, as the shared ones)
 			for k in pairs(M.mine_changed and M.mine_changed(id, fresh) or {}) do
@@ -2316,6 +2350,9 @@ local function swap_part(t, old, new)
 				call(n, old, "on_remove")
 				-- ([KIT_UI_CLIENT_PART] what it set on its element goes with it)
 				n.ui_set, n.ui_v = nil, (n.ui_v or 0) + 1
+				if n.fbox_by == old or n.fbox_by == nil then
+					n.fbox = nil
+				end
 			end
 			if new then
 				call(n, new, "on_add")
@@ -2353,12 +2390,22 @@ end)
 -- This player's own entity
 buildat.sub_packet("kit:you", function(data)
 	local y = network.parse_json(data)
+	local was = P.you
 	P.you = type(y) == "table" and tonumber(y.id) or 0
 	P.my_name = type(y) == "table" and y.name or nil
 	P.use_range = type(y) == "table" and tonumber(y.use_range) or nil
 	-- [KIT_TOOLS_1] Kit's hotbar (hands.lua)
 	P.hands = type(y) == "table" and y.hands == true
 	log:info("kit: this player is entity " .. tostring(P.you))
+	-- ([KIT_AGENT_SECOND_PLAYER] the server's camera in another body: every
+	-- client part's on_state again, as what it draws may be by e.you, and
+	-- the predictions the other body's; a guest logged in gets neither)
+	if type(y) == "table" and y.camera == true and P.you ~= was then
+		P.swaps = (P.swaps or 0) + 1
+		for _, n in pairs(P.nodes) do
+			n.calm, n.predicted = 0, nil
+		end
+	end
 	-- [KIT_MUSIC_LOAD_HOLD] a scene entered: its music waits for its load
 	if M.music_entered then
 		M.music_entered()
@@ -3492,6 +3539,18 @@ function VIEW.lay_out(tex)
 	end
 	return r.width ~= w or r.height ~= h or magic.ui.scale ~= sc
 end
+-- An own view's camera (j.from, the play camera's node, and j.cam0) as it is
+-- now: [KIT_FIRST_PICTURE] taken again as the picture is queued, not as it was
+-- asked (a new size's fit comes after its layout)
+function VIEW.follow(j)
+	local cam, cam0 = j.cam, j.cam0
+	cam.fov, cam.nearClip, cam.farClip = cam0.fov, cam0.nearClip, cam0.farClip
+	cam.orthographic, cam.orthoSize = cam0.orthographic, cam0.orthoSize
+	cam.zoom = cam0.zoom
+	-- simplified: its direction, not its roll (no camera here rolls)
+	j.node.position = j.from.worldPosition
+	j.node.direction = j.from.worldDirection
+end
 -- (drawn: when the picture was, its ms ago said: play_input's t)
 function VIEW.answer(id, k, settled, body, drawn)
 	buildat.send_packet("kit:view", id .. " " .. (k - 1) .. " " ..
@@ -3567,12 +3626,7 @@ function VIEW.next()
 					tonumber(v.yaw) or 0, 0)
 		end
 	else
-		cam.fov, cam.nearClip, cam.farClip = cam0.fov, cam0.nearClip, cam0.farClip
-		cam.orthographic, cam.orthoSize = cam0.orthographic, cam0.orthoSize
-		cam.zoom = cam0.zoom
-		-- simplified: its direction, not its roll (no camera here rolls)
-		node.position = from.worldPosition
-		node.direction = from.worldDirection
+		VIEW.follow({node = node, cam = cam, from = from, cam0 = cam0})
 	end
 	local tex = magic.Texture2D:new()
 	tex:SetNumLevels(1)
@@ -3598,6 +3652,7 @@ function VIEW.next()
 	-- it draws: pose, cam, aspect)
 	VIEW.job = {node = node, tex = tex, vp = vp, surface = surface,
 			frames = 0, t = buildat.get_time_us(), pose = pos ~= nil, cam = cam,
+			own = not pos, from = from, cam0 = cam0,
 			aspect = w / h, hidden = q.camera and true or false,
 			at = q.camera and tonumber(v.at) or nil, relaid = relaid}
 	-- (the layers placed for it now: a picture queued here is drawn this
@@ -3683,6 +3738,9 @@ magic.SubscribeToEvent("Update", function()
 			return
 		end
 		j.drawn, j.settled, j.drawn_t = j.frames, settled, buildat.get_time_us()
+		if j.own then
+			VIEW.follow(j)
+		end
 		j.surface:QueueUpdate()
 		return
 	end
@@ -4546,6 +4604,9 @@ function M.shapes(node, list, opts)
 	local cg = node:GetComponent("CustomGeometry")
 	cg:SetMaterial(0, VCOL[lit])
 	cg.castShadows = false
+	if P.calling and M.frame_stir then
+		M.frame_stir(P.calling)
+	end
 	return made / 3
 end
 
@@ -4589,6 +4650,9 @@ function M.text(node, str, opts)
 	t:SetTextAlignment(ha)
 	t.text = tostring(str)
 	TEXTS[l:GetID()] = true
+	if P.calling and M.frame_stir then
+		M.frame_stir(P.calling)
+	end
 	return l
 end
 

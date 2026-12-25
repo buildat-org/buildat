@@ -2365,6 +2365,10 @@
 			m_cam.ready = false;
 			m_cam.ui_wh[0] = m_cam.ui_wh[1] = 0; // (a new one's own screen)
 			play_wait_end("the server's camera left");
+			while(!m_cam.parked.empty())
+				body_drop(m_cam.parked.begin()->first);
+			m_cam.body = 1;
+			m_cam.you_sent = 0;
 			m_cam.play.clear();
 			m_cam.play_agent = 0;
 		}
