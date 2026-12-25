@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~40 s (2026-11-17)
+# cost: ~40 s (2026-12-25)
 # covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_play.cpp builtin/kit/kit_play_grants.h builtin/kit/kit_play_bots.h builtin/kit/kit_play_acts.h builtin/kit/kit_play_ranged.h builtin/kit/box/box.c builtin/kit/api.h builtin/kit/client_lua/module.lua
 # [KIT_AGENT_FEEDBACK_1117] (4), (6): a type's Lua reading its players and
 # its per-player state. On Workbench, kitboss (the admin, on a headless
@@ -16,6 +16,9 @@
 # second (his c.players entry here, in second); a probe placed in second
 # (joining him) gets it once as he quits (not here). The probe's client part
 # reads its client_params' shown (and its change), not its other param.
+# [KIT_STABLE_BY] kitboss back on a new client: his by, own's entry and a
+# kept one (by by) his still; a second kitboss client logged in as a guest
+# and a second account (kitbob) get bys of their own, no kept entry.
 #   util/kit_player_scene_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -34,7 +37,8 @@ cat > "$BUILDAT_WORKBENCH_TYPES/probe.lua" <<'LUA'
 return {
 	version = 1,
 	reads_players = true,
-	state = {own = {default = {}, per_player = true}, ticks = {default = 0}},
+	state = {own = {default = {}, per_player = true}, ticks = {default = 0},
+		kept = {default = {}, kept = true}},
 	-- ([KIT_SMALL_PIECES] shown for its client part, hidden not)
 	params = {shown = {type = "string", default = "seen"},
 		hidden = {type = "string", default = "secret"}},
@@ -66,8 +70,13 @@ return {
 			end
 		end
 	end,
+	-- [KIT_STABLE_BY] the by and its entries, then one up in kept's
 	on_join = function(c, by)
-		c:log("probe join: " .. c:name(by) .. " at " .. c.id)
+		local k = c.state.kept
+		c:log("probe join: " .. c:name(by) .. " at " .. c.id .. " by " .. by ..
+				", own " .. tostring(c.state.own[by]) .. ", kept " .. tostring(k[by]))
+		k[by] = (k[by] or 0) + 1
+		c.state.kept = k
 	end,
 }
 LUA
@@ -126,8 +135,8 @@ mkfifo "$t/boss.cmd"
 sleep 900 > "$t/boss.cmd" &
 CHECK_PIDS+=($!)
 DISPLAY=$d WAYLAND_DISPLAY= SDL_VIDEODRIVER=x11 BUILDAT_JOIN_NAME=kitboss \
-	BUILDAT_JOIN_CODE=$code timeout 300 bin/buildat -C "$t/client_cache" \
-	-D "$t/cu_boss" -s localhost:$SERVER_PORT -w 1024x700 -l 3 -o sound_mute=1 \
+	BUILDAT_JOIN_CODE=$code BUILDAT_JOIN_ADMIN="setting open_registration on" \
+	timeout 300 bin/buildat -C "$t/client_cache" -D "$t/cu_boss" -s localhost:$SERVER_PORT -w 1024x700 -l 3 -o sound_mute=1 \
 	-c - < "$t/boss.cmd" > "$CL" 2>&1 &
 CLIENT=$!
 CHECK_PIDS+=($CLIENT)
@@ -176,9 +185,52 @@ for p in $p1 $p2; do
 	[ "$n" = 1 ] || fail "probe $p's on_away $n times, not once ($SL)"
 done
 echo "ok: on_away once each: probe $p1 as kitboss went to second, probe $p2 as he left the game"
+# [KIT_STABLE_BY] kitboss back on a new client (a phone that slept): his by
+# again, own's and kept's entries still his; then kitboss on a second client
+# at once, logged in as a guest (guest<n>), and a second account, kitbob:
+# a by of their own each, no entries
+by=$(grep -aoP "probe join: kitboss at $p1 by \Kplayer:[0-9]+" "$SL" | head -1)
+[ -n "$by" ] || fail "no by in kitboss's first join ($SL)"
+join() # <name> <env>...: a client on weston, commands by "$t/<name>.cmd"
+{
+	local n=$1
+	shift
+	mkfifo "$t/$n.cmd"
+	sleep 900 > "$t/$n.cmd" &
+	CHECK_PIDS+=($!)
+	( export BUILDAT_JOIN_CREATE= "$@"; DISPLAY=$d WAYLAND_DISPLAY= \
+		SDL_VIDEODRIVER=x11 timeout 300 bin/buildat \
+		-C "$t/client_cache" -D "$t/cu_$n" -s localhost:$SERVER_PORT -w 640x480 \
+		-l 3 -o sound_mute=1 -c - < "$t/$n.cmd" > "$t/$n.log" 2>&1 ) &
+	CHECK_PIDS+=($!)
+}
+m=$(mark "$SL")
+join back BUILDAT_JOIN_NAME=kitboss
+await "$SL" "$m" 120 "probe join: kitboss at [0-9]+ by "
+l=$(tail -c +$((m + 1)) "$SL" | grep -aoE "probe join: kitboss at [0-9]+ by .*" | head -1)
+[[ "$l" =~ " by $by, own "[1-9][0-9]*", kept 1"$ ]] ||
+	fail "kitboss back: \"$l\", not by $by with own's and kept's entries ($SL)"
+echo "ok: kitboss back: $l"
+m=$(mark "$SL")
+join twin BUILDAT_JOIN_NAME=kitboss
+printf '%s\n' "wait_log_any 60000 is here already: choose" "frames 3" \
+	'click Button "Log in as a guest"' > "$t/twin.cmd"
+await "$SL" "$m" 120 "probe join: guest[0-9]+ at "
+join bob BUILDAT_JOIN_NAME=kitbob BUILDAT_JOIN_CREATE=1
+await "$SL" "$m" 120 "probe join: kitbob at "
+for w in guest kitbob; do
+	l=$(tail -c +$((m + 1)) "$SL" | grep -aoE "probe join: $w[0-9]* at [0-9]+ by .*" | head -1)
+	[[ "$l" =~ " by player:"[0-9]+", own "(nil|[0-9]+)", kept nil"$ ]] &&
+		[[ "$l" != *" by $by,"* ]] ||
+		fail "$w: \"$l\", not a by of its own with no kept entry ($SL)"
+	echo "ok: $l"
+done
+gb=$(tail -c +$((m + 1)) "$SL" | grep -aoP "probe join: guest[0-9]+ at [0-9]+ by \Kplayer:[0-9]+" | head -1)
+grep -aqE "probe join: kitbob at [0-9]+ by $gb," "$SL" && fail "kitbob has the guest's by $gb ($SL)"
+for n in back twin bob; do echo quit > "$t/$n.cmd"; done
 grep -aoE "probe: .*" "$SL" | uniq | head -4
-grep -aq "probe: kitboss in world; own 1, keys 2, next true" "$SL" ||
-	fail "no probe line with kitboss in world, own's entry and the state's two keys ($SL)"
-grep -aq "probe: kitboss in second (away); own 1, keys 2, next true" "$SL" ||
+grep -aq "probe: kitboss in world; own 1, keys 3, next true" "$SL" ||
+	fail "no probe line with kitboss in world, own's entry and the state's three keys ($SL)"
+grep -aq "probe: kitboss in second (away); own 1, keys 3, next true" "$SL" ||
 	fail "the probe in world did not see kitboss in second, away ($SL)"
-echo "PASS: a type's Lua: c.players' scene and away, a per_player state's entries and c.state's keys listed by pairs and next, on_away on a scene change and a leave, client_params ($t)"
+echo "PASS: a type's Lua: c.players' scene and away, a per_player state's entries and c.state's keys listed by pairs and next, on_away on a scene change and a leave, client_params, an account's by kept across a reconnect, a guest's and another account's their own ($t)"

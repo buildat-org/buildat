@@ -214,7 +214,8 @@ namespace interface
 //              game's load those of bodies not there, a guest's at a stop
 //              included: it is not saved). A player with an account
 //              keeps their body, so their entry stays until the round's
-//              start resets the state, in a persistent world for good.
+//              start resets the state, in a persistent world for good
+//              (across reconnects: [KIT_STABLE_BY]).
 //              Keys other than
 //              "player:<id>"/"bot:<id>" are left alone.
 //              [CRAG_BEST_RESET] A kept = true one (not
@@ -222,7 +223,8 @@ namespace interface
 //              Restart and a server restart keep it; it is in the runtime
 //              row, never the start's (Save as start leaves it out); a
 //              builder's op clear_kept puts its default back (best times,
-//              keyed by c:name(by), a high score); in a game session the
+//              keyed by c:name(by) or by: both an account's for good,
+//              [KIT_STABLE_BY]; a high score); in a game session the
 //              session's own (Sessions)
 //   linked_in = true         -- [CRAG_BEST_RESET] c.linked_in = {input =
 //              {id...}}: the entities with a link to it, by its input,
@@ -663,6 +665,16 @@ namespace interface
 //   `by` is "player:<id>", the player's entity (a login keeps it), or
 //   "app"; c:name(by) the player's name, c.player their entity's id (on
 //   on_leave, a guest's entity may be gone by then: its id still).
+//   [KIT_STABLE_BY] An account's by is theirs for good, by its name: a
+//   reconnect (a phone that slept, a reload), another client that kicked
+//   out the first and a server restart give the same by, their per_player
+//   entries and what is kept by it still there; a type sees on_away as
+//   they leave, then on_join with that by. A guest's (guest<n>, a name no
+//   account can have, never given twice; a second client of an account
+//   logged in as a guest is one) is new at each join and dropped as they
+//   leave. simplified: a game session has its own entity for each player
+//   (another by), and a reconnect lands in the default round, not back in
+//   the session; the upgrade: the session kept for the account's return.
 //   Players are entities: each player has one in their scene (kind
 //   "player", made the first time they come, its id theirs from then on,
 //   1000000 and up, never handed out again),
@@ -1438,7 +1450,8 @@ namespace interface
 // gone, else the scene they went to); one with no position on the root has
 // it for each scene they leave, as on_join for each they come into, so a
 // scene change there is on_away then on_join (p.here tells a leave of the
-// game). A round that polled c.players for p.away or not p.here in a tick
+// game; [KIT_STABLE_BY] an account back is on_join with the by it left
+// with). A round that polled c.players for p.away or not p.here in a tick
 // reacts here instead. on_enter/on_leave as a
 // player's position (the cell it rounds to) comes into or leaves its zone
 // ([KIT_ZONE_SHAPES] or its body's spheres or box: as zone's, above).
