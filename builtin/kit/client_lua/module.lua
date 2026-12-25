@@ -182,7 +182,8 @@ end
 -- type, sent at join, run as the client's own Lua is (this module's
 -- sandbox); it returns a table of handlers, each given `e`, the entity as
 -- this client has it:
---   on_add(e), on_state(e, key) (a shared state changed: e.state[key]),
+--   on_add(e), on_state(e, key) (a shared state changed: e.state[key];
+--   [KIT_BOARD_GAMES] this player's own of a per_player one: e:shown(key)),
 --   [KIT_REPORT] on_click(e, hit) (part_click below),
 --   on_update(e, dt) (each frame; [KIT_ENT_PERF_2] with the table's
 --   skip_offscreen = true, not while the entity is out of the play camera's
@@ -497,6 +498,10 @@ replicate.sub_sync_node_removed(function(node, node_id)
 		drop_look(n)
 		P.nodes[id] = nil
 		P.nodes_gen = P.nodes_gen + 1
+		-- (its per_player changes not taken: dropped)
+		if M.mine_changed then
+			M.mine_changed(id)
+		end
 	end
 end)
 
@@ -2030,7 +2035,8 @@ local function update_play(_, data)
 				n.params_show = n.show
 				e.params = type(show.params) == "table" and show.params or {}
 			end
-			if not n.added then
+			local fresh = not n.added
+			if fresh then
 				n.added, n.vals = true, {}
 				for _, part in ipairs(parts) do
 					call(n, part, "on_add")
@@ -2046,6 +2052,13 @@ local function update_play(_, data)
 					for _, part in ipairs(parts) do
 						call(n, part, "on_state", k)
 					end
+				end
+			end
+			-- ([KIT_BOARD_GAMES] this player's own of a per_player one changed;
+			-- after on_add each one there, as the shared ones)
+			for k in pairs(M.mine_changed and M.mine_changed(id, fresh) or {}) do
+				for _, part in ipairs(parts) do
+					call(n, part, "on_state", k)
 				end
 			end
 			local off = nil

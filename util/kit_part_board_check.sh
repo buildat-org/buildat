@@ -13,7 +13,8 @@
 #      and with one hexagon's radius NaN the rest still drawn (26);
 #   2. a click at board 4's cell 3 (event kit_click_at): on_click's hit.at
 #      in cell 3, kit.report{cell = 3, by = "player:999"} taken by the
-#      server's on_report with kitboss's by, not the forged one;
+#      server's on_report with kitboss's by, not the forged one; its
+#      per_player state picked set to 3: the part's on_state hears of it;
 #   3. the same through the mouse (mouse_pos at the screen point the click
 #      logged, mouse_click left): cell 3 again; board 6's cell 3, where its
 #      part says it is in the world, by kit_click_at: hit.at in cell 3;
@@ -86,9 +87,13 @@ ed '{"op": "mode", "on": true}'
 cat > "$t/server.lua" <<'EOF'
 return {
 	version = 1,
+	state = {picked = {default = {}, per_player = true}},
 	on_report = function(c, by, v)
 		c:log("report by " .. by .. " " .. c:name(by) .. ": " .. (type(v) == "table" and
 				"cell " .. tostring(v.cell) .. " by " .. tostring(v.by) or tostring(v)))
+		if type(v) == "table" then
+			c.state.picked[by] = v.cell
+		end
 	end,
 }
 EOF
@@ -118,6 +123,9 @@ return {
 		kit.text(n, "up", {at = {-2.5, 1, -2.5}, size = 0.4, face = "camera"})
 		local p = e.node.worldTransform * magic.Vector3(CELLS[3][1], 0.05, CELLS[3][2])
 		e:log(string.format("cell 3 at %.3f %.3f %.3f", p.x, p.y, p.z))
+	end,
+	on_state = function(e, key)
+		e:log("on_state " .. key .. " " .. tostring(e:shown(key)))
 	end,
 	on_click = function(e, hit)
 		local x, z = hit.at[1], hit.at[3]
@@ -179,6 +187,9 @@ await "$SL" "$m" 10 "report by player:[0-9]+ kitboss: cell 3 by player:999"
 by=$(since "$SL" "$m" | grep -aoP 'report by \Kplayer:[0-9]+(?= kitboss: cell 3)' | head -1)
 [ -n "$by" ] && [ "$by" != "player:999" ] || fail "on_report's by is \"$by\", not kitboss's ($SL)"
 echo "ok: $(since "$CL" "$mc" | grep -a "click cell 3" | tail -1 | sed 's/.*part: //'); on_report's by $by (kitboss's), the value's player:999 not taken"
+# ([KIT_BOARD_GAMES] the per_player state picked set: the part's on_state)
+await "$CL" "$mc" 10 "kit: entity 4's client part: on_state picked 3$"
+echo "ok: the per_player state picked set by on_report: the part's on_state(e, \"picked\"), shown 3"
 
 # 3. Through the mouse at the same screen point; the stood-up board
 xy=$(since "$CL" "$mc" | grep -aoP 'kit: a click at \K[0-9]+,[0-9]+' | tail -1)
