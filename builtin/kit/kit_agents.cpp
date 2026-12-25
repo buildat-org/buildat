@@ -1014,17 +1014,20 @@ namespace kit {
 				"goes back to: the main round's, from a draft too) as checkpoint "
 				"name, in the game's save: the composition (entities, "
 				"components, params, links, comments), each component's start "
-				"state and each World's edited voxels, heightmap samples and "
-				"placed decorations, as a save and an export hold them. The same "
-				"name again replaces it; delete: true deletes it. At most 16 "
+				"state, each World's edited voxels, heightmap samples and "
+				"placed decorations, and the game's own types (local/...), "
+				"prefabs, items, sounds, voxel types and recipe textures. The "
+				"same name again replaces it; delete: true deletes it (or the "
+				"builder: Checkpoints... in the editor's New tab). At most 16 "
 				"checkpoints and 32 MiB a game (list_checkpoints): past either, "
 				"it is refused: delete one first.",
 				R"J({"type": "object", "properties": {
 				"name": {"type": "string", "description": "1 to 64 bytes"},
 				"delete": {"type": "boolean"}}, "required": ["name"]})J", ""},
 			{"list_checkpoints", "=checkpoints", "The checkpoints: each one's "
-				"name, by, time (UTC), bytes, entities and edited voxel cells; "
-				"their total and the caps.",
+				"name, by, time (UTC), bytes, entities, edited voxel cells and "
+				"own (how many types, prefabs and so on; none: made by an older "
+				"Buildat, without them); their total and the caps.",
 				R"J({"type": "object", "properties": {}})J", ""},
 			{"restore_checkpoint", "restore", "Puts checkpoint name back as "
 				"the game's start: the composition (one edit, which undo takes "
@@ -1032,9 +1035,16 @@ namespace kit {
 				"voxels (each section edited now or then generated again, its "
 				"cells over it), a heightmap's edited samples and placed "
 				"decorations (the map generated again under them where they "
-				"differ). Only in the main round and Stopped: it is refused from "
+				"differ), and first the game's own types, prefabs, items, sounds "
+				"and voxel types that changed or were deleted since. Those added "
+				"since stay, listed in the answer, as is what was put back. A "
+				"type of its that no longer loads refuses it, nothing changed. "
+				"Undo does not take the types and the rest back: restoring "
+				"\"before restore <name>\" does. Drafts and sessions share the "
+				"types. Only in the main round and Stopped: it is refused from "
 				"a draft (the draft is a copy and stays as it is: leave_draft "
-				"first) and while Running (stop first). The start as it was is "
+				"first) and while Running (stop first, asking the builder). The "
+				"start as it was is "
 				"kept first as the checkpoint \"before restore <name>\" "
 				"(replacing one so named); refused if that passes the caps.",
 				R"J({"type": "object", "properties": {"name": {"type": "string"}},
@@ -1045,7 +1055,10 @@ namespace kit {
 				"added, removed, moved (pos in its parent's frame, yaw, pitch, "
 				"roll), renamed, params (was and now), components added or "
 				"removed, links, comments; voxels: the cells changed, counted "
-				"per 16-cell box (its min and max cell). Each list 40 at most, "
+				"per 16-cell box (its min and max cell); with checkpoint, types, "
+				"prefabs, items, sounds, voxel types and recipe textures too: "
+				"{name, change: added, removed or changed since}. Each list 40 "
+				"at most, "
 				"the rest counted (<list>_more); summary sums it up.",
 				R"J({"type": "object", "properties": {"checkpoint": {"type": "string",
 				"description": "None: the draft against the start"}}})J", ""},
@@ -2751,7 +2764,7 @@ namespace kit {
 			return agent_state(p, a, failed);
 		// [KIT_AGENT_NEXT_1] 2, 3b
 		if(op == "=checkpoints")
-			return checkpoint_list();
+			return checkpoint_list().stringify();
 		if(op == "=diff")
 			return agent_diff(a, failed);
 		if(op == "=playtest")

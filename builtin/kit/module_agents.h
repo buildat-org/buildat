@@ -461,7 +461,16 @@
 			size_t &ents, size_t &cells);
 	static bool checkpoint_edits(const json::Value &c, json::Value &edits,
 			ss_ &why);
-	ss_ checkpoint_list();
+	json::Value checkpoint_list();
+	// [KIT_CHECKPOINT_WHOLE] a checkpoint's own rows against the game's now:
+	// the keys added since, gone since, and that differ
+	struct OwnDiff
+	{
+		sv_<ss_> added, gone, changed;
+	};
+	OwnDiff own_diff(const json::Value &c);
+	static ss_ own_text(const sv_<ss_> &keys);
+	void on_checkpoints(const network::Packet &packet);
 	ss_ agent_checkpoint(bool restore, Peer &p, const json::Value &a,
 			bool &failed);
 	ss_ checkpoint_restore(const ss_ &who, const ss_ &name, bool &failed);

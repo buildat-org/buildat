@@ -20,6 +20,11 @@
 #      voxels gone, "before restore cp1" kept, its diff the other way; the
 #      count cap (BUILDAT_CHECKPOINT_CAPS 4 here) and the bytes cap (20000)
 #      refused, a name replaced and deleted;
+#      [KIT_CHECKPOINT_WHOLE] then the game's own types and prefabs: one
+#      raised to version 2 after the checkpoint, one deleted, one added, a
+#      prefab changed and one added: diff names them; the restore's old type
+#      counts by its version 1 with its param, the later ones are kept and
+#      named; "before restore" puts version 2 back; undo leaves the types;
 #   4. playtest: refused outside a draft and for a Running main round; a
 #      course in a draft: two lanes from a spawner of players (spread 4)
 #      to one reach goal, lane B cut by a pit; 2 bots for 20 s: the report
@@ -29,7 +34,13 @@
 #   5. a draft left unused ends at the agent's idle time
 #      (BUILDAT_AGENT_IDLE_S 15 here), not before; the agent back in the
 #      main round;
-#   6. the server stopped: its camera gone with it.
+#   6. the server stopped: its camera gone with it;
+#   7. on that save again, one checkpoint's type edited not to load and
+#      another's own rows taken out (one from before): the first refused with
+#      nothing changed, the second restores and says so; then the editor's
+#      Checkpoints window (New tab): Make, Restore and Delete, each asked, on
+#      the desktop and in the touch mode (cp_desktop.png, cp_ask.png,
+#      cp_touch.png, cp_touch_ask.png).
 # Pictures and the playtest's report, kept with KEEP_TMP=1: $t/*.png,
 # $t/report.json
 #   util/kit_agent_drafts_check.sh
@@ -133,8 +144,12 @@ def rpc(method, params=None):
     assert s == 200, (method, s, b)
     return json.loads(b)
 def tool(name, args):
-    r = rpc("tools/call", {"name": name, "arguments": args})["result"]
-    return r
+    # (a builder's 120 calls a minute: waited out)
+    while True:
+        r = rpc("tools/call", {"name": name, "arguments": args})["result"]
+        if not str(r["content"][0].get("text")).startswith("Over 120 calls"):
+            return r
+        time.sleep(1)
 def call(name, args={}, error=False):
     r = tool(name, args)
     c = r["content"]
@@ -366,6 +381,131 @@ elif phase == "checkpoint":
         text("delete", {"id": b})
     l = js("list_checkpoints")
     assert len(l["checkpoints"]) == 2 and l["bytes"] < 20000, l
+elif phase in ("own", "own_old"):
+    def tick(version, by, param, more=""):
+        return """return {
+	version = %d,
+	about = {group = "Logic", what = "Counts by %d."},
+	params = {%s = {type = "number", default = 1}},
+	state = {n = {default = 0, shared = true}},
+	inputs = {go = "none"},
+	on_input = function(c) c.state.n = c.state.n + %d end,%s
+}
+""" % (version, by, param, by, more)
+    V1 = tick(1, 1, "size")
+    V2 = tick(2, 100, "length", """
+	migrate = function(p, from)
+		p.length, p.size = p.size, nil
+		return p
+	end,""")
+    def comp(i):
+        return [e for e in js("get_state")["entities"] if e["id"] == i][0]["components"][0]
+    def runs(i, by, param):
+        """i's type counts by by, its param at 3"""
+        c = comp(i)
+        assert c["params"].get(param) == 3, c
+        text("start")
+        text("try_input", {"id": i, "input": "go"})
+        t0 = time.time()
+        while comp(i)["state"].get("n") != by:
+            assert time.time() - t0 < 10, comp(i)
+            time.sleep(0.2)
+        text("stop")
+    def source(name):
+        return js("get_type", {"type": "local/" + name})["source"]
+    def restore(name, ok=True):
+        t0 = time.time()
+        while True:
+            r = tool("restore_checkpoint", {"name": name})
+            tx = r["content"][0]["text"]
+            if "wait for their load" not in tx:
+                break
+            assert time.time() - t0 < 30, tx
+            time.sleep(0.5)
+        print("  restore_checkpoint", name, "->", tx)
+        assert r["isError"] != ok, tx
+        return tx
+if phase == "own":
+    for c in js("list_checkpoints")["checkpoints"]:
+        text("checkpoint", {"name": c["name"], "delete": True})
+    text("put_type", {"name": "ck_tick", "source": V1})
+    text("put_type", {"name": "ck_gone", "source": V1})
+    a = placed(text("place", {"type": "local/ck_tick", "pos": [0, 30, -6],
+        "params": {"size": 3}}))
+    text("save_prefab", {"ids": [a], "name": "ck_pair"})
+    text("put_sound", {"name": "ck_zap", "sound": {"wave": "square"}})
+    sounds = js("list_sounds")
+    text("checkpoint", {"name": "own"})
+    c = js("list_checkpoints")["checkpoints"][0]
+    assert c["own"]["types"] == 2 and c["own"]["prefabs"] >= 1, c
+    # Since: a type raised to version 2, one gone, one new and used by an
+    # entity and a prefab, a prefab saved over
+    text("put_type", {"name": "ck_tick", "source": V2})
+    text("delete_type", {"name": "ck_gone"})
+    text("put_sound", {"name": "ck_zap", "sound": {"wave": "saw"}})
+    assert js("list_sounds") != sounds
+    text("put_type", {"name": "ck_new", "source": V1})
+    b = placed(text("place", {"type": "local/ck_new", "pos": [4, 30, -6]}))
+    text("save_prefab", {"ids": [b], "name": "ck_late"})
+    text("save_prefab", {"ids": [a, b], "name": "ck_pair"})
+    runs(a, 100, "length")
+    late = js("list_prefabs")
+    d = js("diff", {"checkpoint": "own"})
+    got = {k: sorted((h["name"].split("/")[-1], h["change"]) for h in d[k])
+        for k in ("types", "prefabs", "sounds")}
+    assert got == {"sounds": [("ck_zap", "changed")], "types": [("ck_gone", "removed"), ("ck_new", "added"),
+        ("ck_tick", "changed")], "prefabs": [("ck_late", "added"),
+        ("ck_pair", "changed")]}, d
+    assert "3 types" in d["summary"], d["summary"]
+    tx = restore("own")
+    put, kept = re.search(r"put back as they were: (.*?)(?: \(a voxel.*?)?; "
+        r"added since, kept: (.*); the start before", tx).groups()
+    assert "ck_tick" in put and "ck_gone" in put and "ck_pair" in put, tx
+    assert "ck_new" in kept and "ck_late" in kept and "ck_tick" not in kept, tx
+    assert source("ck_tick") == V1 and source("ck_gone") == V1
+    assert js("list_sounds") == sounds
+    assert source("ck_new") == V1 and b not in ids(js("get_state"))
+    runs(a, 1, "size")
+    d = js("diff", {"checkpoint": "own"})
+    assert {h["change"] for k in ("types", "prefabs") for h in d[k]} == {"added"}, d
+    assert "entities" not in d["summary"], d["summary"]
+    # and back whole
+    tx = restore("before restore own")
+    assert "ck_gone" in tx.split("added since, kept: ")[1], tx
+    assert source("ck_tick") == V2 and b in ids(js("get_state"))
+    runs(a, 100, "length")
+    assert js("list_prefabs") == late
+    # Undo: the composition alone, and the types stay
+    text("undo")
+    assert b not in ids(js("get_state")) and source("ck_tick") == V2
+    runs(a, 100, "length")
+    # For own_old: "own" is given a type that does not load, "old" (made
+    # with version 1 on) no rows
+    restore("own")
+    for nm in ("before restore own", "before restore before restore own"):
+        text("checkpoint", {"name": nm, "delete": True})
+    text("checkpoint", {"name": "old"})
+    text("put_type", {"name": "ck_tick", "source": V2})
+    save(tick=a, late=b)
+elif phase == "own_old":
+    a = state()["tick"]
+    before = js("get_state")
+    names = [c["name"] for c in js("list_checkpoints")["checkpoints"]]
+    tx = restore("own", False)
+    assert "local/ck_tick does not load" in tx and "no such luck" in tx and \
+        "nothing changed" in tx, tx
+    st = js("get_state")
+    assert st["entities"] == before["entities"], st
+    assert [c["name"] for c in js("list_checkpoints")["checkpoints"]] == names
+    assert source("ck_tick") == V2
+    runs(a, 100, "length")
+    assert "note" in js("diff", {"checkpoint": "old"})
+    assert "own" not in [c for c in js("list_checkpoints")["checkpoints"]
+        if c["name"] == "old"][0]
+    tx = restore("old")
+    assert "made by an older Buildat" in tx and "put back as they were" not in tx, tx
+    assert source("ck_tick") == V2
+    runs(a, 100, "length") # (its version 1's size, migrated)
 elif phase == "playtest":
     assert "not in a draft" in refused("playtest")
     text("start")
@@ -486,6 +626,10 @@ mcp checkpoint
 grep -aq "kitboss's agent restores checkpoint \"cp1\"" "$SL" || fail "no restore logged ($SL)"
 echo "ok: checkpoint, diff, restore (refused from a draft and Running), before restore kept, the caps"
 
+# 3b. The game's own types and prefabs in them
+mcp own
+echo "ok: a checkpoint's types and prefabs: diffed, put back, the later ones kept, and back whole"
+
 # 4. A playtest
 mcp playtest
 echo "ok: a playtest: a finish, a stuck spot at the pit, the draft at its start after"
@@ -511,5 +655,113 @@ for i in $(seq 25); do
 	sleep 0.2
 done
 kill -0 "$CP" 2>/dev/null && fail "the camera (pid $CP) still running after its server"
+
+# 7. Checkpoints from before and with a type that does not load; the window
+python3 -I - "$t/user" <<'PY' || fail "the save's checkpoints edited"
+import glob, json, sqlite3, sys
+done = set()
+for f in glob.glob(sys.argv[1] + "/**/save.sqlite", recursive=True):
+    db = sqlite3.connect(f)
+    for (tb,) in db.execute("select name from sqlite_master where type='table'").fetchall():
+        cols = [c[1] for c in db.execute("pragma table_info(%s)" % tb)]
+        if not {"key", "value"} <= set(cols):
+            continue
+        for k, v in db.execute("select key, value from %s where key like "
+                "'checkpoint:%%'" % tb).fetchall():
+            j, name = json.loads(v), (k.decode() if isinstance(k, bytes) else k)[11:]
+            if name == "old":
+                del j["own"]
+            elif name == "own":
+                row = json.loads(j["own"]["type:local/ck_tick"])
+                row["source"] = 'error("no such luck")'
+                j["own"]["type:local/ck_tick"] = json.dumps(row)
+            else:
+                continue
+            s = json.dumps(j)
+            db.execute("update %s set value = ? where key = ?" % tb,
+                (s.encode() if isinstance(v, bytes) else s, k))
+            done.add(name)
+    db.commit()
+    db.close()
+assert done == {"old", "own"}, done
+PY
+SL=$t/srv2.log
+BUILDAT_CHECKPOINT_CAPS="6 40000" start_server "$SL" "Listening at" 300 auto \
+	bin/buildat_server -m ../apps/workbench -D "$t/user" -l 3 \
+	--sim-rate "$CHECK_RATE" || fail "the server did not come up again ($SL)"
+CHECK_PIDS+=($SERVER_PID)
+CLIENT=$SERVER_PID
+url=http://localhost:$SERVER_PORT/api/v1/mcp
+mcp own_old
+echo "ok: a type that does not load refuses the restore, nothing changed; one from before restores and says so"
+window() # <desktop|touch>
+{
+	CL=$t/win_$1.log
+	rm -f "$t/win.cmd"
+	mkfifo "$t/win.cmd"
+	sleep 900 > "$t/win.cmd" &
+	CHECK_PIDS+=($!)
+	env $([ $1 = touch ] && echo BUILDAT_TOUCH=1 BUILDAT_TEST_KIT_UI_MODE=0) DISPLAY=$d WAYLAND_DISPLAY= \
+		SDL_VIDEODRIVER=x11 BUILDAT_JOIN_NAME=kitboss \
+		timeout 300 bin/buildat -C "$t/client_cache_boss" -D "$t/cu_boss" \
+		-s localhost:$SERVER_PORT -w $([ $1 = touch ] && echo 412x800 || echo 1024x700) \
+		-l 3 -o sound_mute=1 -c - < "$t/win.cmd" > "$CL" 2>&1 &
+	CLIENT=$!
+	CHECK_PIDS+=($CLIENT)
+	exec 3> "$t/win.cmd"
+	await "$CL" 0 60 "Joined as kitboss"
+	await "$CL" 0 60 "kit editor: edit rights: yes"
+	step 10 "kit editor: edit mode on" 'event kit_edit {"op": "mode", "on": true}'
+	"win_$1"
+	cmd quit
+	exec 3>&-
+	wait $CLIENT 2>/dev/null
+}
+listed="kit editor: checkpoints: list: ok"
+win_desktop()
+{
+	# (the tab asks the Aitta, a closed port: the question declined)
+	step 10 "Asking the user about " "frames 10" 'click Button "New"'
+	step 10 "The user declined " "frames 3" 'click Button "Decline"'
+	step 10 "$listed" "frames 10" 'click Button "checkpoints"'
+	step 10 "checkpoints: make: ok Checkpoint .from the window" "frames 5" \
+		'click LineEdit "checkpoint name"' "frames 3" "text from the window" \
+		"frames 3" 'click Button "make checkpoint"'
+	step 10 "screenshot.*cp_desktop" "frames 10" "screenshot $t/cp_desktop.png"
+	# The same name again asks; so does each of the others
+	step 10 "ask make from the window" 'click Button "make checkpoint"'
+	step 5 "checkpoints: make: ok" "frames 5" 'click Button "checkpoint yes"'
+	step 10 "ask delete from the window" "frames 5" 'click Button "delete from the window"'
+	cmd "frames 5" 'click Button "checkpoint no"'
+	step 10 "ask restore from the window" "frames 5" 'click Button "restore from the window"'
+	step 10 "screenshot.*cp_ask" "frames 10" "screenshot $t/cp_ask.png"
+	step 20 "checkpoints: restore: (ok|no .*wait for their load)" 'click Button "checkpoint yes"'
+	step 10 "screenshot.*cp_done" "frames 10" "screenshot $t/cp_done.png"
+	cmd 'click Button "checkpoints close"'
+	# The packet is the server's to refuse
+	for bad in '{"op": "drop"}' '[1]' '{"op": "make", "name": 5}' \
+			'{"op": "restore", "name": "nope"}'; do
+		step 10 "kit editor: checkpoints: .*: no Refused" "event kit_checkpoints $bad"
+	done
+	step 10 "kit editor: edit mode off" 'event kit_edit {"op": "mode", "on": false}'
+	step 10 "checkpoints: make: no Refused: not in edit mode" \
+		'event kit_checkpoints {"op": "make", "name": "sneaked"}'
+}
+win_touch()
+{
+	step 10 "touch shell: pixels" "frames 5"
+	step 10 "palette tabs open" "frames 10" 'tap DropDownList "palette tabs"'
+	step 10 "Asking the user about " "frames 5" 'tap Text "palette tabs: Place: New"'
+	step 10 "The user declined " "frames 3" 'tap Button "Decline"'
+	step 10 "$listed" "frames 10" 'tap Button "checkpoints"'
+	step 10 "screenshot.*cp_touch" "frames 10" "screenshot $t/cp_touch.png"
+	step 10 "ask delete before restore from" 'tap Button "delete before restore from the window"'
+	step 10 "screenshot.*cp_touch_ask" "frames 10" "screenshot $t/cp_touch_ask.png"
+	step 10 "checkpoints: delete: ok" 'tap Button "checkpoint yes"'
+}
+window desktop
+window touch
+grep -aq "from the window" "$SL" || fail "no checkpoint from the window in $SL"
+echo "ok: the Checkpoints window: made, replaced, restored, deleted, each asked; desktop and touch"
 grep -rqaF "${tok#bat_}" "$t"/*.log && fail "the token in a log"
-echo "PASS: an agent's draft (its edits and picture, the main round unchanged, diff, publish), checkpoints (restore, before restore, caps), a playtest (finish, stuck at the pit), the draft's idle end; report $t/report.json"
+echo "PASS: an agent's draft (its edits and picture, the main round unchanged, diff, publish), checkpoints (restore, before restore, caps, the types and prefabs, the window), a playtest (finish, stuck at the pit), the draft's idle end; report $t/report.json"

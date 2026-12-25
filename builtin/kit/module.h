@@ -1000,12 +1000,15 @@ struct Module: public interface::Module, public Interface
 				s.substr(0, 80);
 	}
 	ss_ local_refusal(const ss_ &name, const ss_ &source, const ss_ &client);
+	ss_ tools_rights(size_t peer);
 	ss_ local_rights(size_t peer);
 	ss_ types_session();
 	bool get_local(const ss_ &name, json::Value &out, ss_ &why);
 	ss_ local_used(const ss_ &name);
 	ss_ install_local(const ss_ &name, const json::Value &row, ss_ &what,
 			bool strict = false);
+	ss_ swap_local(const ss_ &name, const json::Value &row, bool strict);
+	size_t local_swapped(const ss_ &name, const json::Value &row);
 	size_t local_reloaded(const ss_ &name, const ss_ &by);
 	static ss_ type_edits(const json::Value &edits, ss_ &source, ss_ &client);
 	bool put_local(Peer &p, const ss_ &name, bool del, const ss_ &source,
@@ -1072,6 +1075,7 @@ struct Module: public interface::Module, public Interface
 	bool export_entities(const json::Value &es, ss_ &comp, ss_ &why);
 	void world_stand_in(const std::set<uint64_t> &scenes, int64_t &next,
 			ss_ &comp);
+	std::map<ss_, ss_> own_rows();
 	void export_rows(sv_<std::pair<ss_, ss_>> &files,
 			const std::set<ss_> *used);
 	size_t hm_decor_edits(json::Value &hm, json::Value &decor);

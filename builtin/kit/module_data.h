@@ -54,6 +54,12 @@ static const int64_t HELD_EVERY_US = 100000;
 static const size_t MAX_TYPE_SOURCE = 256 << 10;
 // [KIT_CUSTOM_TYPES] A project's own types (local/<name>): how many, each
 // part's bytes (its declaration's too), and a "kit:type" packet's
+// The game's own kinds, each a store row "<kind>:<author>/<n>", and the word for
+// them: an export's and a checkpoint's (the uploads they wear, "texture:<hash>",
+// are apart: named by their bytes and never deleted)
+static const std::pair<const char*, const char*> OWN_KINDS[] = {{"type", "types"},
+		{"item", "items"}, {"sound", "sounds"}, {"voxel", "voxel types"},
+		{"prefab", "prefabs"}, {"weave", "recipe textures"}};
 static const size_t MAX_LOCAL_TYPES = 64, MAX_LOCAL_SOURCE = 64 << 10,
 		MAX_LOCAL_CLIENT = 32 << 10,
 		MAX_TYPE_PACKET = MAX_LOCAL_SOURCE * 2 + MAX_LOCAL_CLIENT * 2 + 1024;

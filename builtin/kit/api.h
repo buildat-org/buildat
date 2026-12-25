@@ -1253,7 +1253,15 @@ namespace interface
 //   `version` migrates the authored instances as a package's upgrade. A
 //   delete is refused while anything uses it. A put that takes long
 //   holds its builder's next for a while. Agents: put_type, get_type,
-//   delete_type. A template's types/<name>.lua are its game's from
+//   delete_type. [KIT_CHECKPOINT_WHOLE] A checkpoint of the game's start
+//   (agents: checkpoint, restore_checkpoint, diff; the editor:
+//   "kit:checkpoints" {"op": "list"|"make"|"restore"|"delete", "name"})
+//   holds them with the composition, the edited voxels and the game's own
+//   prefabs, items, sounds, voxel types and recipe textures. A restore
+//   puts back what changed or went, keeps what was added since, and
+//   refuses, nothing changed, when a type of its no longer loads; a type
+//   put back to a lower `version` runs its entities as that version. A
+//   template's types/<name>.lua are its game's from
 //   its first start (Host::local_types_path), and again at a start with
 //   Host::reset_types ([KIT_TEMPLATE_RESET]); an export (below) takes
 //   those its prefabs use as the builder's own <author>/<name>.
