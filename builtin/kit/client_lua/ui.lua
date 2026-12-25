@@ -226,6 +226,16 @@ local SETS = {dx = {-400, 400}, dy = {-400, 400}, width = {0, 400},
 	text = "text"}
 -- The last layout's box: x, y, w, h (UI pixels) and V
 local BOX = {0, 0, 1, 1, 0.01}
+
+-- [KIT_FRAME_HUD] The HUD's elements shown in play at an edge or a corner of
+-- the screen (not in a panel, not a screen's layer): {anchor, x0, y0, x1, y1}
+-- each (0...1 of the screen, y down) as last laid out, and a count changing
+-- as they do. controls.lua fits a framed area into the room they leave.
+local HUD = {{}, 0}
+function M.hud_rects()
+	return HUD[1], HUD[2]
+end
+
 function M.ui_api(id, n)
 	local ui = {}
 	-- x, y (from the box's top left), w, h, shown: as last drawn; nil: none
@@ -2071,6 +2081,7 @@ local function update()
 	end
 	-- Then each one's place and looks
 	local now = buildat.get_time_us() / 1e6
+	local hud_now = {}
 	for _, id in ipairs(list) do
 		local r = U[id]
 		if r.el then
@@ -2122,6 +2133,15 @@ local function update()
 						x + (cp and cp.dx or 0) * V))
 				y = math.max(y0, math.min(y0 + r.ph - h,
 						y + ((cp and cp.dy or 0) + edy) * V))
+			end
+			-- [KIT_FRAME_HUD] (in play on the HUD at an edge or a corner: the
+			-- room it takes from a framed area, M.hud_rects)
+			if play and r.vis and not pr and r.layer == "hud" then
+				local a = tostring(u.anchor or "top_left")
+				if a ~= "center" then
+					hud_now[#hud_now + 1] = {a, (x - bx) / bw, (y - by) / bh,
+						(x - bx + w) / bw, (y - by + h) / bh}
+				end
 			end
 			-- ([KIT_UI_EMPHASIS] grown or shrunk about its centre, its text as
 			-- big; fitted again at its own size the next frame. On the screen
@@ -2400,6 +2420,16 @@ local function update()
 				log:info(line .. ((off and r.el.visible) and " OFF SCREEN" or ""))
 			end
 		end
+	end
+	-- ([KIT_FRAME_HUD] a new count as they change)
+	local same = #hud_now == #HUD[1]
+	for i = 1, same and #hud_now or 0 do
+		for k = 1, 5 do
+			same = same and hud_now[i][k] == HUD[1][i][k]
+		end
+	end
+	if not same then
+		HUD[1], HUD[2] = hud_now, HUD[2] + 1
 	end
 	-- [KIT_UI_KEYS] The page: the full screen's, else the first (the
 	-- outermost) shown panel taking the keys

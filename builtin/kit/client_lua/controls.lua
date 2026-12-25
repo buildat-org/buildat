@@ -2942,31 +2942,44 @@ end
 -- least (Y - tv Z >= max(y - tv z), -Y - tv Z >= max(-y - tv z), x so), then
 -- X and Y with as much room on the screen's one side as the other; ortho: its
 -- sides across and up the view, the camera dist m behind its nearest corner.
+-- [KIT_FRAME_HUD] room {x0, y0, x1, y1} (0...1 of the screen, y down; nil:
+-- all of it): the box fitted in that part and centred there. Perspective: the
+-- corners sheared by the room's middle's tangents (x - mx z), the fit as for a
+-- whole screen with the room's half tangents, the place sheared back.
 -- Returns the place, the turn, the ortho size (nil: perspective) and the fit's
 -- measure (smaller: the box larger on the screen)
-local function frame_fit(b, pitch, yaw, asp, ortho, fov, dist)
+local function frame_fit(b, pitch, yaw, asp, ortho, fov, dist, room)
 	local q = magic.Quaternion(pitch, yaw, 0)
 	local r, u, f = q * magic.Vector3(1, 0, 0), q * magic.Vector3(0, 1, 0),
 			q * magic.Vector3(0, 0, 1)
+	local x0, y0, x1, y1 = 0, 0, 1, 1
+	if room then
+		x0, y0, x1, y1 = room[1], room[2], room[3], room[4]
+	end
 	local tv = math.tan(math.rad(fov) / 2)
 	local th = tv * asp
-	local hx, hy, zmin = 0, 0, 0
+	local mx, my = (x0 + x1 - 1) * th, (1 - y0 - y1) * tv
+	th, tv = th * (x1 - x0), tv * (y1 - y0)
+	local hx, hy, zmin, ox, oy = 0, 0, 0, 0, 0
 	local ay, by, ax, bx = -1e9, -1e9, -1e9, -1e9
 	local cs = {}
 	for i = 0, 7 do
 		local p = b.rot * magic.Vector3(i % 2 == 0 and -b.half.x or b.half.x,
 				i % 4 < 2 and -b.half.y or b.half.y, i < 4 and -b.half.z or b.half.z)
+		local z = p.x * f.x + p.y * f.y + p.z * f.z
 		local x = p.x * r.x + p.y * r.y + p.z * r.z
 		local y = p.x * u.x + p.y * u.y + p.z * u.z
-		local z = p.x * f.x + p.y * f.y + p.z * f.z
+		ox, oy = math.max(ox, math.abs(x)), math.max(oy, math.abs(y))
+		x, y = x - mx * z, y - my * z
 		cs[#cs + 1] = {x, y, z}
 		hx, hy, zmin = math.max(hx, math.abs(x)), math.max(hy, math.abs(y)), math.min(zmin, z)
 		ay, by = math.max(ay, y - tv * z), math.max(by, -y - tv * z)
 		ax, bx = math.max(ax, x - th * z), math.max(bx, -x - th * z)
 	end
 	if ortho then
-		local size = math.max(0.01, 2 * math.max(hy, hx / asp))
-		return b.c - f * (dist - zmin), q, size, size
+		local size = math.max(0.01, 2 * math.max(oy / (y1 - y0), ox / (asp * (x1 - x0))))
+		return b.c - f * (dist - zmin) - r * (((x0 + x1) / 2 - 0.5) * size * asp) +
+				u * (((y0 + y1) / 2 - 0.5) * size), q, size, size
 	end
 	local Z = math.min(-(ay + by) / (2 * tv), -(ax + bx) / (2 * th), zmin - 0.5)
 	-- (the middle where the farthest corner past it on the screen is as far
@@ -2987,7 +3000,83 @@ local function frame_fit(b, pitch, yaw, asp, ortho, fov, dist)
 		end
 		return (lo + hi) / 2
 	end
-	return b.c + r * middle(1, hx) + u * middle(2, hy) + f * Z, q, nil, -Z
+	return b.c + r * (middle(1, hx) + mx * Z) + u * (middle(2, hy) + my * Z) + f * Z,
+			q, nil, -Z
+end
+
+-- [KIT_FRAME_HUD] The room the shown HUD leaves for framed box b at yaw (frame_fit's
+-- room): each element at an edge (ui.lua's M.hud_rects) moves that edge of
+-- the room to its far side, one in a corner the edge of its two that leaves b
+-- the larger fit (fit(room): frame_fit's measure). Worked out again only as the
+-- rects, the screen, the framing or the yaw change; nil with frame_hud false.
+-- simplified: the corners one after another, not every combination; an edge
+-- moved no further than the screen's middle (a tall side panel: the box
+-- over it there)
+local function hud_room(b, fkey, yaw, fit)
+	if not M.hud_rects or params().frame_hud == false then
+		return nil
+	end
+	local list, ver = M.hud_rects()
+	local ro = magic.ui.root
+	local k = ver .. " " .. ro.width .. "x" .. ro.height .. " " .. fkey
+	if C.rooms_key ~= k then
+		C.rooms_key, C.rooms = k, {}
+	end
+	local room = C.rooms[yaw % 360]
+	if room then
+		return room
+	end
+	room = {0, 0, 1, 1}
+	for _, e in ipairs(list) do
+		local a, x0, y0, x1, y1 = e[1], e[2], e[3], e[4], e[5]
+		if x1 > room[1] and x0 < room[3] and y1 > room[2] and y0 < room[4] then
+			local best, bm = nil, nil
+			for _, o in ipairs({{"left", 1, x1, x1 <= 0.5}, {"right", 3, x0, x0 >= 0.5},
+					{"top", 2, y1, y1 <= 0.5}, {"bottom", 4, y0, y0 >= 0.5}}) do
+				if o[4] and a:find(o[1]) then
+					local t = {room[1], room[2], room[3], room[4]}
+					t[o[2]] = o[3]
+					local m = select(4, fit(t))
+					if not bm or m < bm then
+						best, bm = t, m
+					end
+				end
+			end
+			room = best or room
+		end
+	end
+	C.rooms[yaw % 360] = room
+	log:info(string.format("kit: frame room x %.3f...%.3f, y %.3f...%.3f by %d " ..
+			"HUD elements, yaw %g", room[1], room[3], room[2], room[4], #list, yaw % 360))
+	return room
+end
+
+-- [KIT_FRAME_HUD] Box b of framing fkey as drawn this frame: a change of it
+-- within the same framing (a drawing grown, a label's width) eased over
+-- frame_time (98% of the way), a new framing's at once (its blend eases)
+local function eased_box(b, fkey, dt, len)
+	local e = C.fease
+	if not e or e.key ~= fkey or len <= 0 then
+		C.fease = {key = fkey, c = magic.Vector3(b.c.x, b.c.y, b.c.z),
+			half = magic.Vector3(b.half.x, b.half.y, b.half.z)}
+		return b
+	end
+	local off = (b.c - e.c):Length() + (b.half - e.half):Length()
+	if off < 0.005 then
+		-- (there: said once, for a drive)
+		if e.moving then
+			e.moving = false
+			log:info("kit: frame box eased to " .. fkey .. "'s new size")
+		end
+		e.c, e.half = magic.Vector3(b.c.x, b.c.y, b.c.z),
+				magic.Vector3(b.half.x, b.half.y, b.half.z)
+		return b
+	end
+	e.moving = true
+	local k = 1 - math.exp(-4 * dt / len)
+	e.c = e.c + (b.c - e.c) * k
+	e.half = e.half + (b.half - e.half) * k
+	return {c = e.c, half = e.half, rot = b.rot}
 end
 
 local function place_camera(dt, at)
@@ -3089,11 +3178,31 @@ local function place_camera(dt, at)
 		local pitch = mode == "side" and 0 or tonumber(par.angle) or 60
 		local yaw = mode == "side" and 0 or tonumber(par.yaw) or 0
 		local ortho, h = par.ortho == true, tonumber(par.height) or 14
+		fb = eased_box(fb, fkey, dt, tonumber(par.frame_time) or 1)
+		local function fit(y, room)
+			return frame_fit(fb, pitch, y, asp, ortho, cam.fov, h, room)
+		end
+		local function fit_hud(y)
+			return fit(y, hud_room(fb, fkey, y, function(room)
+				return fit(y, room)
+			end))
+		end
 		local q, m
-		want_pos, q, fsize, m = frame_fit(fb, pitch, yaw, asp, ortho, cam.fov, h)
+		want_pos, q, fsize, m = fit_hud(yaw)
 		if mode == "top_down" and par.frame_turn == true then
-			local p2, q2, s2, m2 = frame_fit(fb, pitch, yaw + 90, asp, ortho, cam.fov, h)
-			if m2 < m * 0.99 then
+			-- ([KIT_FRAME_HUD] the other way once it fits 15% better, kept
+			-- till this way does: a drawing's shape changing flipped it)
+			local p2, q2, s2, m2 = fit_hud(yaw + 90)
+			local turned = C.fturn
+			if C.fturn_key ~= fkey then
+				C.fturn_key, turned = fkey, m2 < m * 0.99
+			elseif turned and m < m2 * 0.85 then
+				turned = false
+			elseif not turned and m2 < m * 0.85 then
+				turned = true
+			end
+			C.fturn = turned
+			if turned then
 				want_pos, q, fsize, m, yaw = p2, q2, s2, m2, yaw + 90
 			end
 		end

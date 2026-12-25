@@ -2888,6 +2888,10 @@
 			json::Value params;
 			const uint64_t ride = b.ride;
 			body_movement(b, type, params, pi->second.scene, pi->second.player);
+			// ([KIT_FRAME_HUD] a camera alone sends no steps, so its pose's
+			// flag 16 (drawn by no client) is set here)
+			if(b.camera)
+				set_pose(bp.first, b);
 			const bool changed = params.stringify() != b.params.stringify();
 			// [KIT_PLANE] The plane turned on or off, or its spawn moved: put again
 			// onto it (a rider holds nothing: its vehicle steps here)

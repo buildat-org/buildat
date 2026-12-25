@@ -263,6 +263,8 @@ local function team_colors()
 end
 
 local bodies = {} -- player id -> body
+-- ([KIT_FRAME_HUD] a camera alone's never made, said)
+local unmade = {}
 -- [KIT_SPECTATE] (below)
 local SP = {on = false, target = nil, pos = nil, hint = nil, text = nil}
 
@@ -533,6 +535,10 @@ function M.draw_players(own, yaw, pitch, h, show_own)
 				draw_body(b, at, b.yaw, math.max(-60, math.min(60, pt or 0)), speed,
 						mining_now(b, sw, dig, t), id == P.you and h or 1.7, dt)
 				hooked(b, id, n, at, draw, shown)
+			elseif not b and flags >= 16 and not unmade[id] then
+				-- ([KIT_FRAME_HUD] said once, for a drive)
+				unmade[id] = true
+				log:info("kit: player " .. id .. "'s body not drawn (a camera alone)")
 			elseif b then
 				show_body(b, false)
 				if not b.hidden then
