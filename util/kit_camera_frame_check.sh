@@ -32,6 +32,15 @@
 #      window command resizes the view; without it the world stays the -w
 #      size letterboxed) turned from 1024x600 to 450x800: the board fitted
 #      to the new shape two frames after, yaw 90.
+#   [KIT_FRAME_HUD] After 5 (body false):
+#   8. A kit/ui_text of three lines at the top left: the board fitted into
+#      the room below it (the wide board's larger fit; 6 and 7 too, in
+#      portrait), a square box into the room right of it (landscape).
+#   9. The drawn board's label (its client part's, on its state wide) grows
+#      within the same framing: the camera eased (no step between two
+#      frames over a quarter of the way), then fitted to the new size.
+#  10. A second player (kitpal, landscape) beside 6's: with body false
+#      neither draws the other's body.
 set -u
 . "$(dirname "$0")/check_lib.sh"
 export BUILDAT_WORKBENCH_PROJECT=world
@@ -68,18 +77,32 @@ src = '''return {
 }'''
 print("event kit_type " + json.dumps({"op": "put", "name": "fcell", "source": src}))
 # A board with no look, drawn by its client part: a box 6 x 0.2 x 3 m
+# (and on its state wide a label under it, 12 m wide)
 src = '''return {
 	version = 1,
 	about = {group = "Game", what = "kit_camera_frame_check's drawn board"},
+	state = {wide = {default = 0, shared = true}},
+	inputs = {wide = "any"},
+	on_input = function(c, input, value)
+		c.state.wide = value
+	end,
 }'''
 client = '''local magic = require("buildat/extension/urho3d")
+local function box(e, name, x, z, w, d)
+	local n = e.node:CreateChild(name)
+	n.position = magic.Vector3(x, 0.1, z)
+	n.scale = magic.Vector3(w, 0.2, d)
+	local m = n:CreateComponent("StaticModel")
+	m.model = magic.cache:GetResource("Model", "Models/Box.mdl")
+end
 return {
 	on_add = function(e)
-		local n = e.node:CreateChild("drawn")
-		n.position = magic.Vector3(1, 0.1, 0)
-		n.scale = magic.Vector3(6, 0.2, 3)
-		local m = n:CreateComponent("StaticModel")
-		m.model = magic.cache:GetResource("Model", "Models/Box.mdl")
+		box(e, "drawn", 1, 0, 6, 3)
+	end,
+	on_state = function(e, key)
+		if key == "wide" and e.state.wide == 1 then
+			box(e, "label", 1, -2.5, 12, 0.6)
+		end
 	end,
 }'''
 print("event kit_type " + json.dumps({"op": "put", "name": "fdrawn", "source": src,
@@ -207,16 +230,56 @@ EOF
 	printf 'wait_log_any 5000 kit: frame blend to entity %s from %s\n' $BOARD "$POINT"
 	echo "wait_log 5000 kit: frame blend done"
 	shot reset
+	# 8. a text at the top left: the board right of it
+	back
+	edit '{"op": "place", "type": "kit/ui_text", "pos": [0, 0, 0], "params": {"text": "Score 12|Turn 3 of 19|Tile 5 9 2", "anchor": "top_left", "x": 1, "y": 1, "size": 2.5}}'
+	printf 'keypress F6\nwait_log 10000 kit: frame room x 0.\n'
+	shot hud
+	back
+	try_frame '[-4, 2, 4, 4, 2.3, 12]'
+	play
+	echo "wait_log 5000 kit: frame blend done"
+	shot hud_square
+	# 9. the drawn board, its label grown: eased
+	back
+	set_p 3 frame_time 1.5
+	try_frame $DRAWN
+	play
+	echo "wait_log 5000 kit: frame blend done"
+	back
+	echo "event kit_edit {\"op\": \"try\", \"id\": $DRAWN, \"input\": \"wide\", \"value\": 1}"
+	echo "wait_log 5000 kit editor: tried $DRAWN's wide"
+	play
+	for i in $(seq 30); do
+		printf 'frames 1\nevent kit_body\n'
+	done
+	echo "wait_log_any 10000 kit: frame box eased to entity $DRAWN's new size"
+	shot wide
+	back
+	try_frame $BOARD
+	play
+	echo "wait_log 5000 kit: frame blend done"
 	echo "quit"
 } > "$t/boss.cmds"
 # 6. Another player on a portrait window: the board, fitted at the join at
 # once
+# (10: each waits for the other there, its body not drawn)
 cat > "$t/port.cmds" <<EOF
 wait_log_any 60000 Joined as kitguest
 wait_log_any 30000 kit: framed entity $BOARD on 450x800
 frames 30
 event kit_body
 screenshot $t/portrait.png
+wait_log_any 60000 's body not drawn (a camera alone)
+quit
+EOF
+cat > "$t/pal.cmds" <<EOF
+wait_log_any 60000 Joined as kitpal
+wait_log_any 30000 kit: framed entity $BOARD on 1024x600
+frames 30
+event kit_body
+screenshot $t/pal.png
+wait_log_any 60000 's body not drawn (a camera alone)
 quit
 EOF
 # 7. A real window turned from landscape to portrait
@@ -246,7 +309,13 @@ BUILDAT_JOIN_CODE=$code BUILDAT_JOIN_CREATE=1 \
 BUILDAT_JOIN_NAME=kitguest BUILDAT_JOIN_CREATE=1 BUILDAT_TOUCH=1 \
 	run_client 60 "$t/port.log" timeout 120 bin/buildat -C "$t/client_cache" \
 	-D "$t/cu_g" -s localhost:$SERVER_PORT -w 450x800 -l 3 \
-	-c @"$t/port.cmds" || fail "the portrait client failed ($t/port.log, $t/srv.log)"
+	-c @"$t/port.cmds" &
+port_pid=$!
+BUILDAT_JOIN_NAME=kitpal BUILDAT_JOIN_CREATE=1 \
+	run_client 60 "$t/pal.log" timeout 120 bin/buildat -C "$t/client_cache_p" \
+	-D "$t/cu_p" -s localhost:$SERVER_PORT -w 1024x600 -l 3 \
+	-c @"$t/pal.cmds" || fail "the second player's client failed ($t/pal.log, $t/srv.log)"
+wait $port_pid || fail "the portrait client failed ($t/port.log, $t/srv.log)"
 turned=
 if command -v weston > /dev/null; then
 	# (pixman: the compositor on no GPU; kit_resize_check's)
@@ -291,6 +360,31 @@ fills() # <log> <k> <key> <what>: the kth framing is key's, every corner on
 		fail "$4: the framed box not filling the screen: $(fr "$1" "$2")"
 	echo "ok: $4: $key on the screen x $x0...$x1, y $y0...$y1, yaw $yaw"
 }
+# [KIT_FRAME_HUD] The text's rect on the screen (0...1): x0 y0 x1 y1, its
+# last line in play
+text_rect() # <log>
+{
+	grep -a "kit: ui 7 text at" "$1" | grep -av "edit mode" | tail -1 |
+		sed -E 's/.* at ([0-9]+),([0-9]+) ([0-9]+)x([0-9]+) in ([0-9]+)x([0-9]+) .*/\1 \2 \3 \4 \5 \6/' |
+		awk '{ printf "%.4f %.4f %.4f %.4f", $1 / $5, $2 / $6, ($1 + $3) / $5, ($2 + $4) / $6 }'
+}
+in_room() # <log> <k> <key> <what> <left|top>: the kth framing is key's,
+# right of (left) or below (top) the text, filling one side of what is left
+{
+	local tx0 ty0 tx1 ty1 rx0=0 ry0=0
+	read -r tx0 ty0 tx1 ty1 <<< "$(text_rect "$1")"
+	[ -n "${ty1:-}" ] || fail "$4: no ui 7 text line ($1)"
+	if [ "$5" = left ]; then rx0=$tx1; else ry0=$ty1; fi
+	read -r x0 x1 y0 y1 yaw key <<< "$(fr "$1" "$2")"
+	[ -n "${yaw:-}" ] || fail "$4: no frame line $2 ($1)"
+	[ "$key" = "$3" ] || fail "$4: frame line $2 is $key's, not $3's ($1)"
+	awk -v a="$x0" -v b="$x1" -v c="$y0" -v d="$y1" -v p="$rx0" -v q="$ry0" \
+		'BEGIN { e = 0.01
+		exit !(a >= p - e && b <= 1 + e && c >= q - e && d <= 1 + e &&
+			(b - a >= 0.98 * (1 - p) || d - c >= 0.98 * (1 - q))) }' ||
+		fail "$4: the framed box not filling the room $5 of the text ($tx0 $ty0 $tx1 $ty1): $(fr "$1" "$2")"
+	echo "ok: $4: $key on the screen x $x0...$x1, y $y0...$y1, yaw $yaw; the text x $tx0...$tx1, y $ty0...$ty1"
+}
 own() # <log> <k>: the kth "own body" line's end
 {
 	grep -aoP 'kit: own body \K.*' "$1" | sed -n "$2p"
@@ -323,9 +417,24 @@ fills "$c" 8 "entity $BOARD" "body false"
 echo "ok: a walker's click at the cell 24 m off refused; body false: no own body, the click used it"
 fills "$c" 9 "$POINT" "the user's own point over everyone's cell"
 fills "$c" 10 "entity $BOARD" "the board, everyone's again by nobody"
+# 8
+in_room "$c" 11 "entity $BOARD" "landscape, a text at the top left, a wide board" top
+in_room "$c" 12 "box -4,2,4,4,2.3,12" "landscape, a text at the top left, a square box" left
+# 9: the camera's place, the 30 frames after the label grew (lines 13...42)
+grep -aoP 'kit: camera at \K[-0-9.]+,[-0-9.]+,[-0-9.]+' "$c" | sed -n '13,42p' |
+	tr ',' ' ' > "$t/eased.txt"
+read -r most total <<< "$(awk 'NR > 1 { d = sqrt(($1 - x) ^ 2 + ($2 - y) ^ 2 + ($3 - z) ^ 2)
+	if (d > m) m = d }
+	NR == 1 { a = $1; b = $2; c = $3 }
+	{ x = $1; y = $2; z = $3 }
+	END { printf "%.3f %.3f", m, sqrt((x - a) ^ 2 + (y - b) ^ 2 + (z - c) ^ 2) }' "$t/eased.txt")"
+awk -v m="$most" -v t="$total" 'BEGIN { exit !(t > 0.5 && m < 0.25 * t) }' ||
+	fail "the label's growth not eased: the camera went $total m in 30 frames, $most at most in one ($t/eased.txt)"
+echo "ok: the drawn board's label grown: the camera eased $total m over 30 frames, at most $most m a frame"
+in_room "$c" 43 "entity $DRAWN" "the drawn board with its label, eased to" top
 # 6
 grep -aq "kit: frame blend" "$p" && fail "the portrait join's framing eased, not at once ($p)"
-fills "$p" 1 "entity $BOARD" "portrait 450x800"
+in_room "$p" 1 "entity $BOARD" "portrait 450x800, a text at the top left" top
 [ "$yaw" = 90 ] || fail "portrait: yaw $yaw, not turned a quarter"
 [ "$(own "$p" 1)" = "not shown" ] || fail "the own body shown at a join with body false ($p)"
 bar=$(grep -aoP 'kit: the touch bar: \K.*' "$p" | tail -1)
@@ -335,12 +444,19 @@ hint=$(grep -aoP 'workbench: the hint \K.*' "$p" | tail -1)
 # (none said: the line's empty from the start)
 [ -z "$hint" ] || [ "$hint" = '""' ] || fail "a walking hint with body false: $hint ($p)"
 echo "ok: body false on a touchscreen: no Jump, no hint (touch bar: $bar)"
+# 10
+in_room "$t/pal.log" 1 "entity $BOARD" "the second player, landscape" top
+for l in "$p" "$t/pal.log"; do
+	grep -aq "s body not drawn (a camera alone)" "$l" || fail "no other player seen ($l)"
+	! grep -a "'s body drawn" "$l" || fail "another player's body drawn with body false ($l)"
+done
+echo "ok: body false: two players, neither's body drawn by the other"
 # 7
 if [ -n "$turned" ]; then
-	fills "$t/turn.log" 1 "entity $BOARD" "a window turned to 450x800"
+	in_room "$t/turn.log" 1 "entity $BOARD" "a window turned to 450x800" top
 	[ "$yaw" = 90 ] || fail "the turned window: yaw $yaw, not turned a quarter"
 else
 	echo "skipped: a window turned (no weston)"
 fi
-echo "PASS: kit/controls' frame fits a board, an entity, one its client part draws, a box and a point to a landscape and a portrait screen (turned a quarter, a resize's too), top_down and side, ortho or not, eased; a walker's far click refused, body false has no body and uses from afar; screenshots $t/{landscape,blend,cell,box,drawn,ortho,side_ortho,side,nobody,point,reset,portrait,turned}.png"
+echo "PASS: kit/controls' frame fits a board, an entity, one its client part draws, a box and a point to a landscape and a portrait screen (turned a quarter, a resize's too), top_down and side, ortho or not, eased; a walker's far click refused, body false has no body and uses from afar; screenshots $t/{landscape,blend,cell,box,drawn,ortho,side_ortho,side,nobody,point,reset,hud,hud_square,wide,portrait,pal,turned}.png"
 # vim: set noet ts=4 sw=4:

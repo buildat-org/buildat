@@ -71,7 +71,10 @@
 -- frame_margin m round it to each client's screen every frame, the body not
 -- followed; frame_turn: top_down turned a quarter where that shows it larger;
 -- a change eased over frame_time s, pulled back by frame_arc of the way at its
--- middle. [KIT_NO_BODY] body false: no body, as rts's (any camera; its
+-- middle; [KIT_FRAME_HUD] a change of the box within a framing (a drawing
+-- grown) eased over it too; frame_turn turns once the other way fits 15%
+-- better; frame_hud: fitted into the room the HUD's elements at the screen's
+-- edges and corners leave (client_lua/controls.lua's hud_room). [KIT_NO_BODY] body false: no body, as rts's (any camera; its
 -- point the frame's, else camera_target's, else the spawn; no walking hints,
 -- stick, jump nor health bar; no seat taken), the clicks on usable entities
 -- reaching them from anywhere.
@@ -213,6 +216,8 @@ return {
 		frame_arc = {cat = "look", type = "number", default = 0.3, min = 0,
 			max = 2},
 		frame_turn = {cat = "look", type = "bool", default = false},
+		-- ([KIT_FRAME_HUD] the room the HUD leaves)
+		frame_hud = {cat = "look", type = "bool", default = true},
 		to = {type = "string", default = "all", choices = {"all", "player"}},
 		edit_view = {type = "string", default = "auto",
 			choices = {"auto", "2d", "3d"}},
@@ -272,6 +277,7 @@ return {
 			frame_time = "Seconds the camera takes from one framing to the next.",
 			frame_arc = "How far the camera pulls back halfway from one framing to the next, a fraction of the way it goes (0: straight).",
 			frame_turn = "Turns the top_down camera a quarter round when the framed area fills the screen more that way (a wide board on a tall screen).",
+			frame_hud = "Fits the framed area into the part of the screen the HUD leaves (texts, buttons and bars at the screen's edges and corners), not under them.",
 			to = "Who its inputs' effects play for: all, or the player who set them off.",
 			edit_view = "The editor's view at a builder's first edit mode: auto, 2d or 3d.",
 		},

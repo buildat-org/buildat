@@ -780,6 +780,7 @@ type kit/controls param fov | {"default": 75, "kind": "number", "max": 150, "min
 type kit/controls param fov_time | {"default": 0.3, "kind": "number", "max": 10, "min": 0}
 type kit/controls param frame | {"default": 0, "kind": "entity"}
 type kit/controls param frame_arc | {"default": 0.3, "kind": "number", "max": 2, "min": 0}
+type kit/controls param frame_hud | {"default": true, "kind": "bool"}
 type kit/controls param frame_margin | {"default": 0.5, "kind": "number", "max": 20, "min": 0}
 type kit/controls param frame_time | {"default": 1, "kind": "number", "max": 10, "min": 0}
 type kit/controls param frame_turn | {"default": false, "kind": "bool"}
