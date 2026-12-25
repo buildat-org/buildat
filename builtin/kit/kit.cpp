@@ -2850,19 +2850,6 @@ namespace kit {
 			m_player_types.erase(std::remove(m_player_types.begin(),
 					m_player_types.end(), name), m_player_types.end());
 		}
-		// A new version: its authored instances made the new one's
-		// (entity_from_json() migrates them), as a package's upgrade; read
-		// before local_reloaded() drops the params the new one has not, which
-		// its migrate() may rename
-		sv_<std::pair<uint64_t, json::Value>> change;
-		const int64_t version = m_types.count(name) ? m_types[name].version : 0;
-		for(auto &e : m_entities){
-			bool older = false;
-			for(const Instance &in : e.second.comps)
-				older = older || (in.type == name && in.version < version);
-			if(older && authored(e.second))
-				change.push_back(std::make_pair(e.first, entity_json(e.second)));
-		}
 		const size_t reloaded = row.is_object() ?
 				local_reloaded(name, jstr(row, "by")) : 0;
 		json::Value parts = json::object();
@@ -2873,8 +2860,6 @@ namespace kit {
 					inetwork->send(p.first, "kit:client_parts", parts.stringify());
 			});
 		});
-		if(!change.empty())
-			commit(change, nullptr);
 		return reloaded;
 	}
 
@@ -2886,11 +2871,22 @@ namespace kit {
 	size_t Module::local_reloaded(const ss_ &name, const ss_ &by)
 	{
 		size_t n = 0;
-		// Its params as the file has them: a new one at its default, one it
-		// no longer has or takes dropped; links from outputs it has no more
-		// gone
-		auto as_file = [&](Instance &in){
+		// Its params as the file has them: an older version's migrated, as a
+		// package's upgrade; a new one at its default, one it no longer has or
+		// takes dropped; links from outputs it has no more gone
+		auto as_file = [&](Instance &in, uint64_t id){
 			const json::Value &decl = m_types[name].decl.get("params");
+			if(in.version < m_types[name].version){
+				json::Value dropped = json::object();
+				migrate_params(name, in.version, in.params, "Entity "+itos(id),
+						&dropped);
+				for(json::Iterator it(dropped); it; ++it){
+					if(in.old_params.is_undefined())
+						in.old_params = json::object();
+					in.old_params.set(it.key(), (*it).at(0));
+				}
+				in.version = m_types[name].version;
+			}
 			sv_<ss_> gone;
 			for(json::Iterator it(in.params); it; ++it)
 				if(!decl.get(it.key()).is_object() ||
@@ -2906,9 +2902,6 @@ namespace kit {
 					in.links.end(), [&](const Link &l){
 				return !m_types[name].outputs.count(l.output);
 			}), in.links.end());
-			// [KIT_CHECKPOINT_WHOLE] a file put back to an older version: its
-			// params are that one's now, for a later raise to migrate
-			in.version = std::min(in.version, m_types[name].version);
 		};
 		each_session([&]{
 			// [KIT_AGENT_FEEDBACK_1117] 3: those play removed (a gem taken)
@@ -2916,7 +2909,7 @@ namespace kit {
 			for(auto &r : m_removed)
 				for(Instance &in : r.second.e.comps)
 					if(in.type == name)
-						as_file(in);
+						as_file(in, r.first);
 			for(auto &ep : m_entities){
 				Entity &e = ep.second;
 				bool on = false;
@@ -2931,7 +2924,7 @@ namespace kit {
 					for(json::Iterator it(d.state); it; ++it)
 						if(in.state.get(it.key()).is_undefined())
 							in.state.set(it.key(), *it);
-					as_file(in);
+					as_file(in, e.id);
 					in.disabled.clear();
 					for(const ss_ &k : m_types[name].shared)
 						replicate_state(e, i, k);
@@ -2957,7 +2950,7 @@ namespace kit {
 			for(auto &bp : m_bodies)
 				if(bp.second.type == name)
 					bp.second.failed = false, bp.second.th = Throttle();
-			m_runtime_dirty = true;
+			m_runtime_dirty = m_authored_dirty = true;
 		});
 		return n;
 	}

@@ -1415,6 +1415,7 @@ struct Module: public interface::Module, public Interface
 		}
 	};
 	static void free_boxes(FreeCells &g, sv_<float> &out);
+	void drop_free_models(const ss_ &of);
 	void free_model(voxel_objects::Instance *vo, main_context::SceneReference ref,
 			const ss_ &model, const json::Value &vx);
 	void sync_free_objects();

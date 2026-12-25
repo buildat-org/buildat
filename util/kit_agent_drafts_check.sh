@@ -24,7 +24,10 @@
 #      raised to version 2 after the checkpoint, one deleted, one added, a
 #      prefab changed and one added: diff names them; the restore's old type
 #      counts by its version 1 with its param, the later ones are kept and
-#      named; "before restore" puts version 2 back; undo leaves the types;
+#      named; "before restore" puts version 2 back; undo leaves the types; a
+#      version put, undone and put again migrates once, an entity play
+#      removed migrates too; a free prefab copy's model is the version's put
+#      back;
 #   4. playtest: refused outside a draft and for a Running main round; a
 #      course in a draft: two lanes from a spawner of players (spread 4)
 #      to one reach goal, lane B cut by a pit; 2 bots for 20 s: the report
@@ -37,9 +40,12 @@
 #   6. the server stopped: its camera gone with it;
 #   7. on that save again, one checkpoint's type edited not to load and
 #      another's own rows taken out (one from before): the first refused with
-#      nothing changed, the second restores and says so; then the editor's
+#      nothing changed, the second restores and says so; with a type put
+#      since on an entity of an agent's draft, the restore refused, naming
+#      the draft, its entity as it was; then the editor's
 #      Checkpoints window (New tab): Make, Restore and Delete, each asked, on
 #      the desktop and in the touch mode (cp_desktop.png, cp_ask.png,
+#      cp_again.png: it replaces the "before restore" there is,
 #      cp_touch.png, cp_touch_ask.png).
 # Pictures and the playtest's report, kept with KEEP_TMP=1: $t/*.png,
 # $t/report.json
@@ -381,7 +387,7 @@ elif phase == "checkpoint":
         text("delete", {"id": b})
     l = js("list_checkpoints")
     assert len(l["checkpoints"]) == 2 and l["bytes"] < 20000, l
-elif phase in ("own", "own_old"):
+elif phase in ("own", "own_old", "hold", "unhold"):
     def tick(version, by, param, more=""):
         return """return {
 	version = %d,
@@ -425,9 +431,68 @@ elif phase in ("own", "own_old"):
         print("  restore_checkpoint", name, "->", tx)
         assert r["isError"] != ok, tx
         return tx
+    def forget():
+        for c in js("list_checkpoints")["checkpoints"]:
+            text("checkpoint", {"name": c["name"], "delete": True})
 if phase == "own":
-    for c in js("list_checkpoints")["checkpoints"]:
-        text("checkpoint", {"name": c["name"], "delete": True})
+    forget()
+    # A free copy of a prefab of 1 voxel, then 2 (its version 2), put back to
+    # 1, saved with 3 (version 2 again), and put back to the 2: its model is
+    # that one's (the log's sizes, below)
+    ROW = {"at": [2, 31, -6], "size": [3, 1, 1]}
+    cells(**ROW)
+    text("set_voxels", dict(ROW, voxel=V))
+    def free(k):
+        text("save_prefab", {"ids": [], "name": "ck_free",
+            "box": [2, 31, -6, 1 + k, 31, -6]})
+        time.sleep(0.5)
+    free(1)
+    text("place_prefab", {"prefab": "kitboss/ck_free", "pos": [8, 32, -6],
+        "free": True})
+    f = max(ids(js("get_state")))
+    text("checkpoint", {"name": "free"})
+    free(2)
+    restore("free")
+    free(3)
+    restore("before restore free")
+    text("delete", {"id": f})
+    text("set_voxels", dict(ROW, voxel="air"))
+    forget()
+    # A version put, undone and put again: its migrate once. An entity play
+    # took away while it is put: migrated as well
+    gem = """return {
+	version = %d,
+	about = {group = "Logic", what = "Goes."},
+	params = {size = {type = "number", default = 1}},
+	inputs = {go = "none"},
+	on_input = function(c) c:remove() end,%s
+}
+"""
+    G1, G2 = gem % (1, ""), gem % (2, """
+	migrate = function(p, from)
+		p.size = p.size * 2
+		return p
+	end,""")
+    text("put_type", {"name": "ck_gem", "source": G1})
+    g = placed(text("place", {"type": "local/ck_gem", "pos": [8, 30, -6],
+        "params": {"size": 3}}))
+    text("put_type", {"name": "ck_gem", "source": G2})
+    assert comp(g)["params"]["size"] == 6, comp(g)
+    text("undo")
+    assert source("ck_gem") == G1
+    text("put_type", {"name": "ck_gem", "source": G2})
+    assert comp(g)["params"]["size"] == 6, comp(g)
+    text("delete", {"id": g})
+    text("put_type", {"name": "ck_gem", "source": G1})
+    g = placed(text("place", {"type": "local/ck_gem", "pos": [8, 30, -6],
+        "params": {"size": 3}}))
+    text("start")
+    text("try_input", {"id": g, "input": "go"}) # (the log has it, below)
+    text("put_type", {"name": "ck_gem", "source": G2})
+    text("stop")
+    assert comp(g)["params"]["size"] == 6, comp(g)
+    text("delete", {"id": g})
+    text("delete_type", {"name": "ck_gem"})
     text("put_type", {"name": "ck_tick", "source": V1})
     text("put_type", {"name": "ck_gone", "source": V1})
     a = placed(text("place", {"type": "local/ck_tick", "pos": [0, 30, -6],
@@ -506,6 +571,25 @@ elif phase == "own_old":
     assert "made by an older Buildat" in tx and "put back as they were" not in tx, tx
     assert source("ck_tick") == V2
     runs(a, 100, "length") # (its version 1's size, migrated)
+elif phase == "hold":
+    # A draft left open, its entity on a type put since the checkpoint
+    a = state()["tick"]
+    V3 = tick(3, 7, "width", """
+	migrate = function(p, from)
+		p.width, p.length = p.length, nil
+		return p
+	end,""")
+    text("put_type", {"name": "ck_tick", "source": V3})
+    text("draft")
+    text("set_param", {"id": a, "param": "width", "value": 9})
+    save(v3=V3)
+elif phase == "unhold":
+    a = state()["tick"]
+    assert js("get_state")["session"]["kind"] == "draft"
+    assert comp(a)["params"] == {"width": 9}, comp(a)
+    assert source("ck_tick") == state()["v3"]
+    text("leave_draft")
+    assert comp(a)["params"] == {"width": 3}, comp(a)
 elif phase == "playtest":
     assert "not in a draft" in refused("playtest")
     text("start")
@@ -628,7 +712,10 @@ echo "ok: checkpoint, diff, restore (refused from a draft and Running), before r
 
 # 3b. The game's own types and prefabs in them
 mcp own
-echo "ok: a checkpoint's types and prefabs: diffed, put back, the later ones kept, and back whole"
+sizes=$(grep -aoP "A free object's model kitfree_\w+_2: \K\d+x\d+x\d+" "$SL" | paste -sd' ')
+[ "$sizes" = "2x1x1 3x1x1 2x1x1" ] || fail "the free copy's version 2 models: $sizes ($SL)"
+grep -aqE "Entity ([0-9]+) removed \1 \(1 entities, a game change\)" "$SL" || fail "play removed no ck_gem ($SL)"
+echo "ok: a checkpoint's types and prefabs: diffed, put back, the later ones kept, and back whole; a version migrates once"
 
 # 4. A playtest
 mcp playtest
@@ -733,10 +820,20 @@ win_desktop()
 	step 5 "checkpoints: make: ok" "frames 5" 'click Button "checkpoint yes"'
 	step 10 "ask delete from the window" "frames 5" 'click Button "delete from the window"'
 	cmd "frames 5" 'click Button "checkpoint no"'
-	step 10 "ask restore from the window" "frames 5" 'click Button "restore from the window"'
+	# An agent's draft on a type changed since: refused, nothing changed
+	mcp hold
+	step 10 "ask restore from the window$" "frames 5" 'click Button "restore from the window"'
+	step 20 "restore: no Refused: .*changes types in use: local/ck_tick in a draft by kitboss's agent.*nothing changed" \
+		'click Button "checkpoint yes"'
+	mcp unhold
+	step 10 "ask restore from the window$" "frames 5" 'click Button "restore from the window"'
 	step 10 "screenshot.*cp_ask" "frames 10" "screenshot $t/cp_ask.png"
 	step 20 "checkpoints: restore: (ok|no .*wait for their load)" 'click Button "checkpoint yes"'
 	step 10 "screenshot.*cp_done" "frames 10" "screenshot $t/cp_done.png"
+	step 10 "ask restore from the window, replacing its before" \
+		'click Button "restore from the window"'
+	step 10 "screenshot.*cp_again" "frames 10" "screenshot $t/cp_again.png"
+	cmd "frames 5" 'click Button "checkpoint no"' "frames 5"
 	cmd 'click Button "checkpoints close"'
 	# The packet is the server's to refuse
 	for bad in '{"op": "drop"}' '[1]' '{"op": "make", "name": 5}' \

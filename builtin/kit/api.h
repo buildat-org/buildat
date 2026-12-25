@@ -1250,7 +1250,8 @@ namespace interface
 //   dropped, here and when a composition loads, not the game),
 //   its next runs the new handlers; the bodies on a movement step with
 //   the new one, and the clients load the new client part. A newer
-//   `version` migrates the authored instances as a package's upgrade. A
+//   `version` migrates the instances as a package's upgrade, every
+//   session's, those play made or removed too. A
 //   delete is refused while anything uses it. A put that takes long
 //   holds its builder's next for a while. Agents: put_type, get_type,
 //   delete_type. [KIT_CHECKPOINT_WHOLE] A checkpoint of the game's start
@@ -1259,8 +1260,9 @@ namespace interface
 //   holds them with the composition, the edited voxels and the game's own
 //   prefabs, items, sounds, voxel types and recipe textures. A restore
 //   puts back what changed or went, keeps what was added since, and
-//   refuses, nothing changed, when a type of its no longer loads; a type
-//   put back to a lower `version` runs its entities as that version. A
+//   refuses, nothing changed, when a type of its no longer loads or an open
+//   draft has an entity on one it changes; its entities are of the
+//   versions they had. Players' kept state is in none. A
 //   template's types/<name>.lua are its game's from
 //   its first start (Host::local_types_path), and again at a start with
 //   Host::reset_types ([KIT_TEMPLATE_RESET]); an export (below) takes

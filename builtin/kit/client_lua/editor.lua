@@ -7545,7 +7545,13 @@ function NT.checkpoints_window()
 end
 
 function NT.checkpoint_ask(op, n, c)
-	log:info("kit editor: checkpoints: ask " .. op .. " " .. n)
+	-- (the server cuts the name at 128 bytes)
+	local again = false
+	for _, x in ipairs(E.ck.checkpoints or {}) do
+		again = again or x.name == ("before restore " .. n):sub(1, 128)
+	end
+	log:info("kit editor: checkpoints: ask " .. op .. " " .. n ..
+			(op == "restore" and again and ", replacing its before" or ""))
 	local w, br = dialog(op == "make" and "Replace a checkpoint" or
 			op == "restore" and "Restore a checkpoint" or
 			"Delete a checkpoint", 480)
@@ -7556,7 +7562,8 @@ function NT.checkpoint_ask(op, n, c)
 			c.own and "Its types, prefabs, items and sounds go back too; what " ..
 			"was added since stays." or "It is from an older Buildat: the " ..
 			"game's types, prefabs, items and sounds stay as they are now.",
-			"The start as it is now is kept as \"before restore " .. n .. "\"."}) do
+			"The start as it is now is kept as \"before restore " .. n ..
+			"\"" .. (again and ", in place of the one there." or ".")}) do
 		local t = text(w, s)
 		t:SetWordwrap(true)
 		t:SetFixedWidth(NT.sh.on() and (NT.sh.pane_w() - 36) / S.font or

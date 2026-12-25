@@ -242,6 +242,8 @@
 		const ss_ op = j.is_object() ? jstr(j, "op").substr(0, 16) : "";
 		ss_ text = j.is_object() ? tools_rights(peer) : "not a JSON object of at "
 				"most 4096 bytes";
+		if(text.empty() && !edit_allowed(peer))
+			text = "too many at once: wait a moment";
 		const bool may = text.empty();
 		bool failed = !may;
 		if(!may){
@@ -354,6 +356,39 @@
 						"since it would be "+itos(n)+" "+cap.first+" rows, "+
 						itos(cap.second)+" at most";
 		}
+		// An entity of a draft on a type that changes would lose what the
+		// older file does not take, and no checkpoint has the draft (a game
+		// session's are its round's only)
+		std::set<ss_> named;
+		for(auto &t : types)
+			named.insert(t.first);
+		ss_ open;
+		each_session([&]{
+			const GameSession *g = active_session();
+			if(!g || !(g->draft || g->bench))
+				return;
+			ss_ on;
+			auto look = [&](const Entity &e){
+				for(const Instance &in : e.comps)
+					if(on.empty() && named.count(in.type))
+						on = in.type;
+			};
+			for(auto &e : m_entities)
+				look(e.second);
+			for(auto &r : m_removed)
+				look(r.second.e);
+			if(!on.empty())
+				open += (open.empty() ? "" : ", ")+on+" "+session_where(m_active);
+		});
+		if(!open.empty())
+			return "Refused: checkpoint \""+name+"\" changes types in use: "+
+					open+": publish or leave it first (nothing changed)";
+		// Players' kept state (best times) is in no checkpoint: what these
+		// versions of the types do not declare goes
+		std::map<ss_, std::set<ss_>> kept_was;
+		for(auto &t : types)
+			if(m_types.count(t.first))
+				kept_was[t.first] = m_types[t.first].kept;
 		const ss_ before = cut_utf8("before restore "+name, 128);
 		size_t bytes = 0, ents = 0, cells = 0;
 		// What a refusal from here on puts back: store rows ("": none) and
@@ -388,11 +423,13 @@
 					log_w(MODULE, "%s as it was: %s", cs(types_was[i].first),
 							cs(e));
 			}
-			for(auto &r : rows_was)
-				if(r.second.empty())
-					m_store->remove(r.first);
-				else
-					m_store->set(r.first, r.second);
+			m_store->batch([&]{
+				for(auto &r : rows_was)
+					if(r.second.empty())
+						m_store->remove(r.first);
+					else
+						m_store->set(r.first, r.second);
+			});
 			if(!puts.empty())
 				reload_rows();
 			log_i(MODULE, "%s's restore of checkpoint \"%s\" refused, all as it "
@@ -412,9 +449,16 @@
 				return back_out("its type "+t.first+" does not load: "+why);
 			types_was.push_back({t.first, was});
 		}
-		for(const ss_ &k : puts)
-			if(k.compare(0, 5, "type:") != 0)
+		// One transaction, the composition and its start with them: a server
+		// killed from here on opens with all of it, not the old composition
+		// on these types. simplified: not the voxels, written as they are put
+		m_store->batch([&]{
+			for(const ss_ &k : puts)
 				set_row(k, jstr(c.get("own"), k.c_str()));
+			if(c.get("start").is_object())
+				set_row("start", c.get("start").stringify());
+			set_row("authored", au.stringify());
+		});
 		if(!puts.empty())
 			reload_rows();
 		std::map<uint64_t, json::Value> want;
@@ -443,7 +487,12 @@
 		if(!puts.empty()){
 			send_item_types(-1);
 			send_sounds(-1);
-			each_session([&]{ sync_free_objects(); });
+			each_session([&]{
+				for(const ss_ &k : puts)
+					if(k.compare(0, 7, "prefab:") == 0)
+						drop_free_models(k.substr(7));
+				sync_free_objects();
+			});
 			for(const ss_ &k : m_store->list("prefab:"))
 				if(!m_prefabs.count(k.substr(7)))
 					bad.push_back(k);
@@ -549,6 +598,7 @@
 				"samples, %zu decorations); the start before kept as \"%s\"%s",
 				cs(who), cs(name), change.size(), put, secs, left, maps, samples,
 				decors, cs(before), cs(map_why));
+		save_authored(true);
 		history(who, "restored checkpoint \""+name+"\"");
 		send_state_all();
 		ss_ own;
@@ -568,6 +618,15 @@
 			own += "; added since, kept: "+own_text(od.added);
 		if(!bad.empty())
 			own += "; not loading with these types: "+own_text(bad);
+		ss_ lost;
+		for(auto &t : kept_was)
+			for(const ss_ &k : t.second)
+				if(!m_types[t.first].kept.count(k))
+					lost += (lost.empty() ? "" : ", ")+t.first+"'s "+k;
+		if(!lost.empty())
+			own += "; kept state (best times and the like) these versions do not "
+					"declare is gone for good, \""+before+"\" does not have it: "+
+					lost;
 		log_i(MODULE, "The checkpoint's own rows: %zu put back, %zu added since "
 				"kept, %zu prefabs not loading%s", puts.size(), od.added.size(),
 				bad.size(), whole ? "" : " (none in it)");
