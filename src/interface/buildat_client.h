@@ -285,6 +285,8 @@ BUILDAT_CLIENT_IMPORT("Camera.orthoSize:number", buildat_c_Camera_get_orthoSize)
 BUILDAT_CLIENT_IMPORT("Camera.orthoSize=number", buildat_c_Camera_set_orthoSize)
 BUILDAT_CLIENT_IMPORT("Camera.orthographic:boolean", buildat_c_Camera_get_orthographic)
 BUILDAT_CLIENT_IMPORT("Camera.orthographic=boolean", buildat_c_Camera_set_orthographic)
+BUILDAT_CLIENT_IMPORT("Camera.viewOverrideFlags:number", buildat_c_Camera_get_viewOverrideFlags)
+BUILDAT_CLIENT_IMPORT("Camera.viewOverrideFlags=number", buildat_c_Camera_set_viewOverrideFlags)
 BUILDAT_CLIENT_IMPORT("Camera.zoom:number", buildat_c_Camera_get_zoom)
 BUILDAT_CLIENT_IMPORT("Camera.zoom=number", buildat_c_Camera_set_zoom)
 BUILDAT_CLIENT_IMPORT("RigidBody:ApplyForce(Vector3)", buildat_c_RigidBody_ApplyForce)
@@ -2350,6 +2352,10 @@ public:
 	bool orthographic() const;
 	// Camera.orthographic=boolean
 	void orthographic(bool a1) const;
+	// Camera.viewOverrideFlags:number
+	double viewOverrideFlags() const;
+	// Camera.viewOverrideFlags=number
+	void viewOverrideFlags(double a1) const;
 	// Camera.zoom:number
 	double zoom() const;
 	// Camera.zoom=number
@@ -5064,6 +5070,8 @@ inline double Camera::orthoSize() const{ ::buildat::detail::Reply r = ::buildat:
 inline void Camera::orthoSize(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Camera_set_orthoSize, *this, a1); (void)r; }
 inline bool Camera::orthographic() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Camera_get_orthographic, *this); return r.boolean(); }
 inline void Camera::orthographic(bool a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Camera_set_orthographic, *this, a1); (void)r; }
+inline double Camera::viewOverrideFlags() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Camera_get_viewOverrideFlags, *this); return r.number(); }
+inline void Camera::viewOverrideFlags(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Camera_set_viewOverrideFlags, *this, a1); (void)r; }
 inline double Camera::zoom() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Camera_get_zoom, *this); return r.number(); }
 inline void Camera::zoom(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Camera_set_zoom, *this, a1); (void)r; }
 inline void RigidBody::ApplyForce(const ::buildat::Vector3 & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_RigidBody_ApplyForce, *this, a1); (void)r; }

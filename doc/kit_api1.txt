@@ -1673,7 +1673,7 @@ type kit/table output round | number
 type kit/table output timeout | string
 type kit/table output turn | string
 type kit/table state at
-type kit/table state came
+type kit/table state came | kept
 type kit/table state first
 type kit/table state next
 type kit/table state phase | shared
@@ -1988,11 +1988,14 @@ type kit/ui_view param anchor | {"choices": ["top_left", "top", "top_right", "le
 type kit/ui_view param background | {"default": "#000000a0", "kind": "string"}
 type kit/ui_view param border | {"default": "#808080a0", "kind": "string"}
 type kit/ui_view param color | {"default": "#ffffff", "kind": "string"}
+type kit/ui_view param fps | {"default": 10, "kind": "number", "max": 60, "min": 0}
 type kit/ui_view param height | {"default": 27, "kind": "number", "max": 400, "min": 0}
 type kit/ui_view param order | {"default": 0, "kind": "number", "max": 40, "min": -40}
+type kit/ui_view param projection | {"choices": ["controls", "perspective", "ortho"], "default": "controls", "kind": "string"}
 type kit/ui_view param shown | {"default": true, "kind": "bool"}
 type kit/ui_view param size | {"default": 1.6, "kind": "number", "max": 30, "min": 0.5}
 type kit/ui_view param style | {"choices": ["shapes", "plain"], "default": "shapes", "kind": "string"}
+type kit/ui_view param target | {"default": 0, "kind": "entity"}
 type kit/ui_view param title | {"default": "", "kind": "string"}
 type kit/ui_view param width | {"default": 48, "kind": "number", "max": 400, "min": 0}
 type kit/ui_view param x | {"default": 2, "kind": "number", "max": 400, "min": -400}
@@ -2000,6 +2003,7 @@ type kit/ui_view param y | {"default": 2, "kind": "number", "max": 400, "min": -
 type kit/ui_view input follow | none
 type kit/ui_view input hide | none
 type kit/ui_view input show | none
+type kit/ui_view input target | any
 type kit/ui_view input toggle | none
 type kit/ui_view input unfollow | none
 type kit/ui_view state queue

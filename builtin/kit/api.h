@@ -699,7 +699,11 @@ namespace interface
 //   by "app" when their seat's player is not here: act on their value, the
 //   seat's by. The outputs are by "app" (no player) or a player: link them
 //   by id, as a name link is dropped by "app". Hidden moves by per_player
-//   state. types/table.lua's head.
+//   state. types/table.lua's head. [KIT_VIEW_FRAME] The others' boards as
+//   a mini-map: kit/ui_view's target (the table's entity) frames it in the
+//   view's box as kit/controls' frame would, at most fps times a second,
+//   no shadows; per player by c:set_param{player} or its input target
+//   (types/ui_view.lua's head).
 //   Players are entities: each player has one in their scene (kind
 //   "player", made the first time they come, its id theirs from then on,
 //   1000000 and up, never handed out again),

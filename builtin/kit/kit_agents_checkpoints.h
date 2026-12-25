@@ -1551,7 +1551,12 @@
 				"table's outputs by id (a name link is dropped: they are by "
 				"\"app\"): its frame to kit/controls' frame for each player's "
 				"camera on their seat (follow own) or everyone's on the acting "
-				"one (turn); a button's pressed to its start.\n"
+				"one (turn); a button's pressed to its start. The others' "
+				"boards small: a kit/ui_view (bottom_right) with target the "
+				"table's entity frames all its seats in its box as the "
+				"camera would (drawn at most fps times a second, no shadows; "
+				"its input target, an entity id or 0, the sender's own); the "
+				"framed board leaves its corner free.\n"
 				// [KIT_AGENT_FEEDBACK_1117]
 				"- In a type's Lua: c:params_of(type) reads the params of the "
 				"same entity's component of that type (a polygon's points), "

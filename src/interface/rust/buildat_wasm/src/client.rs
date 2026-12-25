@@ -1552,6 +1552,16 @@ impl Camera {
 		let mut r = call(imports::buildat_c_Camera_set_orthographic, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
 		drop(r)
 	}
+	/// Camera.viewOverrideFlags:number
+	pub fn viewOverrideFlags(&self) -> f64 {
+		let mut r = call(imports::buildat_c_Camera_get_viewOverrideFlags, &[&H(self.handle()) as &dyn Put]);
+		r.value().number()
+	}
+	/// Camera.viewOverrideFlags=number
+	pub fn set_viewOverrideFlags(&self, a1: impl Put) {
+		let mut r = call(imports::buildat_c_Camera_set_viewOverrideFlags, &[&H(self.handle()) as &dyn Put, &a1 as &dyn Put]);
+		drop(r)
+	}
 	/// Camera.zoom:number
 	pub fn zoom(&self) -> f64 {
 		let mut r = call(imports::buildat_c_Camera_get_zoom, &[&H(self.handle()) as &dyn Put]);
@@ -7465,6 +7475,10 @@ mod imports {
 		pub fn buildat_c_Camera_get_orthographic(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Camera.orthographic=boolean"]
 		pub fn buildat_c_Camera_set_orthographic(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Camera.viewOverrideFlags:number"]
+		pub fn buildat_c_Camera_get_viewOverrideFlags(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
+		#[link_name = "Camera.viewOverrideFlags=number"]
+		pub fn buildat_c_Camera_set_viewOverrideFlags(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Camera.zoom:number"]
 		pub fn buildat_c_Camera_get_zoom(args: *const u8, len: u32, ret: *mut u8, cap: u32) -> i32;
 		#[link_name = "Camera.zoom=number"]

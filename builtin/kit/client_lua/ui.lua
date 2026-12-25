@@ -1298,10 +1298,78 @@ function M.layer_of(id)
 	return r and r.layer or nil
 end
 
+-- [KIT_VIEW_FRAME] kit/ui_view's camera framing entity tg as kit/controls'
+-- frame would (M.frame_view) to the picture's shape (last laid out), u's
+-- projection; no shadows; drawn again as the fit changes, else at most `fps`
+-- times a second (0: every frame), only while shown. Each second's count of
+-- drawings said as it changes. False: tg not here
+local function frame_view(r, u, id, tg)
+	local eye = K.O.camera
+	if not eye or not r.cam or not M.frame_view then
+		return false
+	end
+	local cam = eye:GetComponent("Camera")
+	local w, h = r.v3d.width, r.v3d.height
+	local proj = tostring(u.projection or "controls")
+	local pos, rot, size, m = M.frame_view(tg, w / math.max(1, h),
+			proj ~= "controls" and proj == "ortho" or nil, cam.fov)
+	if not pos then
+		return false
+	end
+	r.cam_node.position, r.cam_node.rotation = pos, rot
+	r.cam.fov, r.cam.nearClip, r.cam.farClip = cam.fov, cam.nearClip, cam.farClip
+	r.cam.orthographic = size ~= nil
+	if size then
+		r.cam.orthoSize = size
+	end
+	if not r.no_shadows then
+		r.no_shadows = true
+		r.cam.viewOverrideFlags = magic.VO_DISABLE_SHADOWS
+	end
+	local rp = K.O.viewport and K.O.viewport().renderPath or
+			(M.play_path and M.play_path())
+	if rp and r.rp ~= rp then
+		r.rp = rp
+		r.v3d:GetViewport().renderPath = rp
+	end
+	local key = string.format("%dx%d %.3f,%.3f,%.3f %.4f,%.4f,%.4f,%.4f %s", w, h,
+			pos.x, pos.y, pos.z, rot.w, rot.x, rot.y, rot.z, size or "")
+	local now = buildat.get_time_us() / 1e6
+	local fps = num(u.fps, 10, 0, 60)
+	local d = r.vdraw or {at = 0, since = now, n = 0, frames = 0}
+	r.vdraw = d
+	if r.vis and (key ~= d.key or fps == 0 or now - d.at >= 1 / fps) then
+		r.v3d:QueueUpdate()
+		d.at, d.n = now, d.n + 1
+	end
+	if key ~= d.key then
+		d.key = key
+		log:info(string.format("kit: ui view %s framed entity %d on %dx%d: %s %.2f%s",
+				tostring(id), tg, w, h, size and "ortho size" or "distance", m,
+				r.cam.viewOverrideFlags == magic.VO_DISABLE_SHADOWS and
+				", no shadows" or ""))
+	end
+	d.frames = d.frames + 1
+	if now - d.since >= 1 then
+		local said = d.n .. " of " .. d.frames
+		if said ~= d.said then
+			d.said = said
+			log:info("kit: ui view " .. tostring(id) .. " drawn " .. said ..
+					" frames in a second")
+		end
+		d.since, d.n, d.frames = now, 0, 0
+	end
+	return true
+end
+
 -- [KIT_LOBBY] kit/ui_view's camera at the body of player `id`, as this
 -- client's own is from its body (its turn, its offset; a side camera's
--- lead too). False: nobody to follow
-local function follow(r, id)
+-- lead too). False: nobody to follow. ([KIT_VIEW_FRAME] u's target tg
+-- instead: frame_view)
+local function follow(r, id, u, eid, tg)
+	if tg > 0 then
+		return frame_view(r, u, eid, tg)
+	end
 	local eye = K.O.camera
 	local at = id > 0 and M.body_at and M.body_at(id)
 	if not at or not eye or not r.cam then
@@ -1886,10 +1954,16 @@ local function update()
 				end
 			end
 			-- [KIT_LOBBY] a view's camera at the one it follows; nobody: said
+			-- ([KIT_VIEW_FRAME] or, with a target, at that entity: drawn
+			-- when it changes or at its fps, nothing said while it is not here)
 			if r.v3d then
-				r.following = follow(r, tonumber(value) or 0)
+				local tg = math.floor(num(u.target, 0, 0, 2 ^ 52))
+				r.following = follow(r, tonumber(value) or 0, u, id, tg)
+				if r.v3d.autoUpdate ~= (tg == 0) then
+					r.v3d.autoUpdate = tg == 0
+				end
 				r.v3d.visible = r.following
-				if not r.following then
+				if not r.following and tg == 0 then
 					text = (text ~= "" and text .. "\n" or "") .. "Nobody is playing"
 				end
 			end
@@ -2412,8 +2486,10 @@ local function update()
 					(r.blinking and ", blinks" or "") ..
 							(r.mark and r.mark.visible and ", marked" or "") ..
 							(r.layer ~= "hud" and ", layer " .. tostring(r.layer) or "") ..
-							(r.v3d and (r.following and ", follows " ..
-							tostring(r.value) or ", nobody") or ""),
+							(r.v3d and (num(u.target, 0, 0, 2 ^ 52) >= 1 and
+							", frames " .. math.floor(num(u.target, 0, 0, 2 ^ 52)) ..
+							(r.following and "" or " (not here)") or r.following and
+							", follows " .. tostring(r.value) or ", nobody") or ""),
 					cp and string.format(", part %.1f,%.1f opacity %.2f", cp.dx or 0,
 							cp.dy or 0, cp.opacity or 1) or "",
 					em and string.format(", emphasis scale %.2f opacity %.2f dy %.1f",
