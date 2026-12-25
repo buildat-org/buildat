@@ -83,8 +83,9 @@ Friends join by a link [KIT_INVITE_LINK]: the pause menu's Invite
 friends... (the launcher's own user, a Steward or the Host) opens the game
 to the LAN with one button, makes a link and shows it with a QR code for a
 phone's camera. Whoever opens it gives a name and plays: no account, no
-password, no edit rights. New link stops the old one, and End the link
-stops all (those in stay until they leave). doc/server_api.txt has the
+password, no edit rights. New link stops the old one and End the link stops
+all; both forget the guests not in the game then (those in stay, after End
+until they leave). doc/server_api.txt has the
 rest; util/invite_link_check.sh drives it.
 
 A builder's own agentic tool (Claude Code, Codex, Cursor, Gemini CLI...)

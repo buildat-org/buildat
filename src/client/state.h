@@ -40,8 +40,9 @@ namespace client
 		// given: what names the server a game's own storage belongs to
 		virtual ss_ get_address() = 0;
 		// [KIT_INVITE_LINK] The secret after "#invite=" in the address given
-		// to connect(), or ""; get_address() is without it
-		virtual ss_ get_invite() = 0;
+		// to connect(), once; "" after that or without one. get_address()
+		// is without it
+		virtual ss_ take_invite() = 0;
 		// [SERVER_VERSION_SHOWN] The server's Buildat version, as its hello
 		// said it; "" before one
 		virtual ss_ get_server_version() = 0;

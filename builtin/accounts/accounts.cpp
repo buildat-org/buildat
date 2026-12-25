@@ -1911,6 +1911,8 @@ struct Module: public interface::Module, public Interface
 		bool local = is_local(packet.sender);
 		if(!peer.name.empty())
 			return reply("Already joined");
+		if(!peer.here_invited.empty())
+			return; // [KIT_INVITE_LINK] a guest's return under way
 		if(peer.failures >= MAX_LOGIN_FAILURES)
 			return reply("Too many failed attempts; reconnect");
 		if(!unpack(packet.data, cred))

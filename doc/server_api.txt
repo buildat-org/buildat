@@ -813,15 +813,17 @@ asked for a name only and is in as a guest of that name, whatever the
 registration setting is. is_guest(peer) tells one: no account, so level 0
 and no privilege, and no password, agent token or admin page. The secret
 is in the URL's fragment, so in no HTTP request, and the client sends it
-in a packet; a wrong one counts as a failed login does (a wait per
-address that doubles). It and the guests' names are kept in the accounts
+in a packet; a wrong one counts against that connection only, which is
+refused more after five. It and the guests' names are kept in the accounts
 store over a restart. The guest's client keeps a token by which it comes
 back as the same name; no other guest and no new account takes the name
-while it is kept. 32 are in at once, 100 names kept. The window ends the
-link (those in stay until they leave, and nobody comes back by it), makes
-a new one (the old stops working, the guests keep their places) and
-removes a guest. accounts:guest_gone (Login: peer 0, name): the name is
-free again, for the app to drop what it keeps by it.
+while it is kept. 32 are in at once, 100 names kept, 10 new names an hour
+from an address (IPv6: a /64). The window ends the link (those in stay until
+they leave, and nobody comes back by it) or makes a new one (the old stops
+working); both forget the guests not in the game then. It removes a guest,
+who may join by the link again as a new one. accounts:guest_gone (Login:
+peer 0, name): the name is free again, for the app to drop what it keeps by
+it, as Kit does their entity and builtin/chat and builtin/voice a mute.
 
 Events: accounts:login (Login: peer, name), accounts:privs,
 accounts:deleted, accounts:guest_gone. can_mail / mail(to, subject, text, done) send through

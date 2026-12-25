@@ -14,15 +14,20 @@
 //   guest/<name>  the sha256 of the token that client keeps, which brings
 //                 its guest back as the same name, and so to the same seat:
 //                 an app keeps a player by the name
-// A guest's name is free again once its record goes: its place given up,
-// or the link ended and the guest gone ("accounts:guest_gone" then).
+// A guest's name is free again once its record goes ("accounts:guest_gone"
+// then): Remove, the link ended or replaced while they are not in the game,
+// or ended with them in and they leave. Whoever has the link may make a new
+// name by it, one removed too.
 // simplified: the address bans of an account hold as at a login, only
 // while registration is open; whom a link should no longer let in is kept
 // out by a new link
 
 static const int MAX_INVITED_IN = 32;      // guests by the link in at once
 static const size_t MAX_INVITED = 100;     // names kept
+static const int NEW_GUESTS_AN_HOUR = 10;  // new names, from one address
 bool m_invite_links = false;
+// The last hour's new names: when, and the network::address_key() of whose
+sv_<std::pair<int64_t, ss_>> m_new_guests;
 
 void set_invite_links(bool on)
 {
@@ -93,6 +98,7 @@ bool server_full()
 void forget_guest(const ss_ &name)
 {
 	m_store->remove("guest/"+name);
+	m_store->remove("seen/"+name);
 	log_i(MODULE, "The guest %s's place is given up", cs(name));
 	m_server->emit_event("accounts:guest_gone", new Login(0, name));
 }
@@ -104,7 +110,8 @@ void login_error(PeerId peer, const ss_ &why)
 }
 
 // accounts:invited {"secret", "name", "token"}: a join by the link, or by
-// the token of one before
+// the token of one before. A dead link or token is no failed login: nothing
+// is counted against the address, which many share, only this connection
 void on_invited(const network::Packet &packet)
 {
 	auto pit = m_peers.find(packet.sender);
@@ -113,23 +120,21 @@ void on_invited(const network::Packet &packet)
 	Peer &peer = pit->second;
 	const json::Value v = json::load_string(packet.data.c_str());
 	const ss_ name = jstr(v, "name"), token = jstr(v, "token");
+	// (these two not logged: a peer can send any number)
+	if(!peer.name.empty())
+		return login_error(packet.sender, "Already joined");
+	if(peer.failures >= MAX_LOGIN_FAILURES)
+		return login_error(packet.sender,
+				"Too many failed attempts; reconnect");
+	// The older connection is leaving, or an account's login waits for its
+	// choice (on_here())
+	if(!peer.here_invited.empty() || !peer.here_name.empty())
+		return;
 	auto refuse = [&](const ss_ &why){
 		log_i(MODULE, "A guest by the invite link from %s refused: %s",
 				cs(peer.address), cs(why));
 		login_error(packet.sender, why);
 	};
-	if(!peer.name.empty())
-		return refuse("Already joined");
-	if(!peer.here_invited.empty())
-		return; // the older connection is leaving
-	if(peer.failures >= MAX_LOGIN_FAILURES)
-		return refuse("Too many failed attempts; reconnect");
-	const int64_t now = interface::os::wall_us();
-	const ss_ bin = network::address_bin(peer.address);
-	const int64_t wait = failure_wait(m_address_failures, bin, now);
-	if(wait > 0)
-		return refuse("Too many failed attempts; try again in "+
-				itos((int)((wait + 999999) / 1000000))+" s");
 	const ss_ link = m_invite_links ? invite_secret() : ss_();
 	ss_ hash;
 	const bool back = !link.empty() && valid_name(name) &&
@@ -138,7 +143,6 @@ void on_invited(const network::Packet &packet)
 			interface::sha256::calculate(token)));
 	if(!back && !same_secret(link, jstr(v, "secret"))){
 		peer.failures++;
-		note_failure(m_address_failures, bin, now);
 		return refuse("This invite link is not valid any more: ask for a "
 				"new one");
 	}
@@ -152,6 +156,9 @@ void on_invited(const network::Packet &packet)
 	if(!back && m_store->list("guest/").size() >= MAX_INVITED)
 		return refuse("This game has its "+itos((int)MAX_INVITED)+" guests "
 				"already");
+	if(!back && new_guests_of(peer.address) >= NEW_GUESTS_AN_HOUR)
+		return refuse("Too many new names from your network in an hour: try "
+				"again later");
 	// Back while the connection of before is still open (a phone that lost
 	// its network): that one goes first, as in on_here()
 	const sv_<PeerId> others = find_peers(name);
@@ -163,6 +170,21 @@ void on_invited(const network::Packet &packet)
 		return;
 	}
 	join_invited(packet.sender, peer, name, back);
+}
+
+// How many names were made from the address in the last hour
+int new_guests_of(const ss_ &address)
+{
+	const int64_t since = interface::os::time_us() - 3600LL * 1000000;
+	const ss_ key = network::address_key(address);
+	int n = 0;
+	for(size_t i = m_new_guests.size(); i-- > 0;){
+		if(m_new_guests[i].first < since)
+			m_new_guests.erase(m_new_guests.begin() + i);
+		else
+			n += m_new_guests[i].second == key;
+	}
+	return n;
 }
 
 void join_invited(PeerId id, Peer &peer, const ss_ &name, bool back)
@@ -179,6 +201,8 @@ void join_invited(PeerId id, Peer &peer, const ss_ &name, bool back)
 		token = random_code(32);
 		m_store->set("guest/"+name, interface::sha256::hex(
 				interface::sha256::calculate(token)));
+		m_new_guests.emplace_back(interface::os::time_us(),
+				network::address_key(peer.address));
 		m_store->set("last_guest", itos(m_last_guest)); // (ntfy_ask()'s)
 	}
 	log_i(MODULE, "%s joined from %s as a guest by the invite link%s",
@@ -201,9 +225,10 @@ void invited_kicked(PeerId id, Peer &peer)
 	peer.here_invited.clear();
 	if(!peer.name.empty())
 		return;
-	if(invite_secret().empty() || !m_store->get("guest/"+name, v) ||
-			find_peer(name))
+	if(invite_secret().empty() || !m_store->get("guest/"+name, v))
 		return login_error(id, "The invite link was ended");
+	if(find_peer(name)) // (two came back at once)
+		return login_error(id, name+" has joined from another window");
 	join_invited(id, peer, name, true);
 }
 
@@ -218,7 +243,8 @@ void invited_left(const ss_ &name)
 }
 
 // accounts:invite_link {"op", "name"}: the window's: "get", "new" (a link
-// made, the one before dead), "end", "remove" (a guest's place, and them).
+// made, the one before dead, and those not in the game forgotten), "end",
+// "remove" (a guest's place, and them).
 // The launcher's own user's and a Steward's or the Host's; anybody else
 // gets no answer, and no "Invite friends" then
 void on_invite_link(const network::Packet &packet)
@@ -240,18 +266,16 @@ void on_invite_link(const network::Packet &packet)
 				return true;
 		return false;
 	};
-	// The names of those not here, whom the link ended for
+	// The names of those not here
 	auto forget_gone = [&]{
 		for(const ss_ &key : m_store->list("guest/"))
 			if(!in(key.substr(6)))
 				forget_guest(key.substr(6));
 	};
 	if(op == "new"){
-		// (left of an ended link by a server stopped with them in)
-		if(invite_secret().empty())
-			forget_gone();
 		m_store->set("invite_link", random_code(26));
 		log_i(MODULE, "%s made an invite link", cs(peer.name));
+		forget_gone();
 	} else if(op == "end"){
 		m_store->remove("invite_link");
 		log_i(MODULE, "%s ended the invite link", cs(peer.name));

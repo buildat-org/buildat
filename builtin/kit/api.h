@@ -1804,7 +1804,7 @@ namespace interface
 // yaws the world's, [KIT_NESTING]), "undo": n, "admin",
 // "voxels": [{"name", "texture", and the properties above}...] (each
 // placeable voxel), "textures": [name...] (what a type may wear),
-// and the admin's "people": [{name, admin, builder}] here}, and always
+// and the admin's "people": [{name, admin, builder, guest}] here}, and always
 // "can_edit", "running" and "by" (who started the round). Everyone is
 // sent it as the server's state changes, and a player as the admin grants
 // or takes their rights. [KIT_EDIT_MODE_FPS] A key the same as last sent

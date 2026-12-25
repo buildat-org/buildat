@@ -196,6 +196,8 @@ buildat.server_invite() -> string
 - The secret of the invite link the server was joined by
   ("http://host:port/#invite=<SECRET>", [KIT_INVITE_LINK]), "" without one;
   server_address() leaves it out. builtin/accounts sends it to the server.
+  Only the first call of a join answers it: what a game runs after the login
+  gets "".
   Served code that may run on an older client tests for the function first.
 
 buildat.server_version() -> string, or nil before the server's hello

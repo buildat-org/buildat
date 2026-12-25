@@ -522,10 +522,12 @@ struct CState: public State
 	// accounts:owner_token sent on this connection
 	bool m_owner_sent = false;
 
-	ss_ get_invite()
+	ss_ take_invite()
 	{
 		std::lock_guard<std::mutex> lock(m_address_mutex);
-		return m_invite;
+		ss_ s;
+		s.swap(m_invite);
+		return s;
 	}
 
 	// [KIT_INVITE_LINK] "http://host[:port]/#invite=<SECRET>", what a server

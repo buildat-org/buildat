@@ -3390,12 +3390,16 @@ function M.invite_page(back)
 		local r = row(w)
 		button(r, "New link", function() inv.ask("new") end)
 		button(r, "End the link", function() inv.ask("end") end)
-		page_text(w, "New link: this one stops working; those who joined " ..
-				"keep their places. End: nobody joins or comes back by it; " ..
-				"those in may stay until they leave or reload the page.", DIM)
+		page_text(w, "Either one stops this link and forgets everybody who " ..
+				"is not in the game now: their names and places. Those in it " ..
+				"stay; after End, until they leave or reload the page.", DIM)
 	end
 	-- Those who joined by a link, each with a way out; four at a time
 	if #i.guests > 0 then
+		if i.secret ~= "" then
+			page_text(w, "Remove takes somebody out. They can come back by " ..
+					"the link until you end it or make a new one.", DIM)
+		end
 		local list = w:CreateChild("ListView")
 		list:SetStyleAuto()
 		list:SetFixedHeight(30 * math.min(#i.guests, 4) + 4)

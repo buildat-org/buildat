@@ -165,7 +165,10 @@ namespace kit {
 		sub(m_server, "accounts:agent_revoked", &Module::on_agent_revoked);
 		sub(m_server, "accounts:deleted", &Module::on_account_deleted);
 		// [KIT_INVITE_LINK] a guest's name is free again: their entity and
-		// its state go, or the next of the name had their seat
+		// its state go, or the next of the name had their seat.
+		// simplified: in the project that is open; another of the server's
+		// keeps what it has by the name. The names gone kept in the server's
+		// store and dropped as a project loads, if that matters
 		sub<accounts::Login>(m_server, "accounts:guest_gone",
 				[this](const accounts::Login &l){
 			each_session([&]{ drop_guest(l.name); });

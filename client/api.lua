@@ -2822,7 +2822,9 @@ buildat.safe.server_address = function()
 end
 -- server_invite() -> the secret of the invite link the server was joined by
 -- ("http://host:port/#invite=<it>"), which server_address() leaves out; ""
--- without one. builtin/accounts sends it to the server ([KIT_INVITE_LINK])
+-- without one. builtin/accounts sends it to the server ([KIT_INVITE_LINK]).
+-- Answered once a join, so that a game's client parts, which run after the
+-- login, do not get it
 buildat.safe.server_invite = function()
 	return __buildat_server_invite()
 end
