@@ -33,6 +33,8 @@ static const int64_t TICK_SLICES = 4;
 // and their burst, and how often "held" comes
 static const size_t MAX_TYPE_ACTIONS = 8, MAX_ACTIONS = 16;
 static const double ACTION_RATE = 20, ACTION_BURST = 40;
+// [KIT_REPORT] kit.report's value's bytes at most (as JSON)
+static const size_t REPORT_MAX = 1024;
 // A builder's generator builds: their allowance in a build's call budgets
 // (a build costs what its run spent, BUILD_MIN at least; [KIT_BUILD_SLICED]
 // owed BUILD_BURST at most), BUILD_RATE a second coming back up to

@@ -141,6 +141,7 @@ namespace kit {
 		sub(m_server, "network:packet_received/kit:order", &Module::on_order);
 		sub(m_server, "network:packet_received/kit:ui", &Module::on_ui_press);
 		sub(m_server, "network:packet_received/kit:ui_text", &Module::on_ui_text);
+		sub(m_server, "network:packet_received/kit:report", &Module::on_report);
 		sub(m_server, "network:packet_received/kit:exit", &Module::on_exit);
 		sub(m_server, "network:packet_received/kit:menu", &Module::on_menu);
 		// [KIT_AIRSHIPS] a place or dig on a free object
@@ -426,7 +427,8 @@ namespace kit {
 				"on_daytime",
 				"on_died", "on_enter", "on_event", "on_fall", "on_give", "on_hit",
 				"on_input", "on_inventory", "on_item", "on_join", "on_leave",
-				"on_order", "on_params", "on_reload", "on_remove", "on_session_end",
+				"on_order", "on_params", "on_reload", "on_remove", "on_report",
+				"on_session_end",
 				"on_session_start", "on_start", "on_timer", "on_tool", "on_ui",
 				"on_use", "on_voxel", "plan", "step"};
 		return H;

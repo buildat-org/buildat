@@ -2268,6 +2268,65 @@
 		queue_run(r);
 	}
 
+	// [KIT_REPORT] From a player of the running round whose scene has the
+	// entity (its client part's; a root UI element's in every scene), to its
+	// first type with a client part and on_report; the value JSON of
+	// REPORT_MAX bytes at most, within the player's actions' rate
+	// (act_allowed: ACTION_RATE, shared with uses); anything else dropped,
+	// logged at verbose
+	void Module::on_report_u(const network::Packet &packet)
+	{
+		const ss_ &d = packet.data;
+		auto pi = m_peers.find(packet.sender);
+		if(!m_hosted || pi == m_peers.end() || pi->second.name.empty() ||
+				!pi->second.player)
+			return;
+		Peer &pe = pi->second;
+		auto drop = [&](const char *why){
+			log_v(MODULE, "A report of %s from %s dropped: %s",
+					cs(d.substr(0, 20)), cs(pe.name), why);
+		};
+		const size_t sp = d.find(' ');
+		char *end = nullptr;
+		const uint64_t id = sp == ss_::npos || sp == 0 || sp > 20 ? 0 :
+				strtoull(d.substr(0, sp).c_str(), &end, 10);
+		if(!id || !end || *end)
+			return drop("not \"<id> <value>\"");
+		if(!m_session.running)
+			return drop("the round is stopped");
+		if(pe.editing)
+			return drop("in the tools");
+		if(d.size() - sp - 1 > REPORT_MAX)
+			return drop("over 1 KB");
+		auto it = m_entities.find(id);
+		ss_ scene;
+		if(it != m_entities.end())
+			scene_of(it->second, &scene);
+		if(it == m_entities.end() || (scene != pe.scene && !root_ui(it->second)))
+			return drop("no such entity in their scene");
+		size_t comp = it->second.comps.size();
+		for(size_t i = 0; i < it->second.comps.size() && comp == it->second.comps.size(); i++){
+			const Type &t = m_types[it->second.comps[i].type];
+			if(!t.client.empty() && t.handlers.count("on_report"))
+				comp = i;
+		}
+		if(comp == it->second.comps.size())
+			return drop("no client part with on_report");
+		if(!act_allowed(pe))
+			return drop("too many a second");
+		const json::Value v = json::load_string(d.c_str() + sp + 1);
+		if(v.is_undefined())
+			return drop("not JSON");
+		Run r;
+		r.entity = id;
+		r.comp = comp;
+		r.handler = "on_report";
+		r.by = by_of(pe.name);
+		r.args.append(r.by);
+		r.args.append(v);
+		queue_run(r);
+	}
+
 	// "held" every HELD_EVERY_US of game time while held (in play)
 	void Module::actions_held()
 	{
