@@ -686,6 +686,8 @@ BUILDAT_CLIENT_IMPORT("UIElement.visible=boolean", buildat_c_UIElement_set_visib
 BUILDAT_CLIENT_IMPORT("UIElement.width:number", buildat_c_UIElement_get_width)
 BUILDAT_CLIENT_IMPORT("UIElement.width=number", buildat_c_UIElement_set_width)
 BUILDAT_CLIENT_IMPORT("Text:AddBoldRange(number,number)", buildat_c_Text_AddBoldRange)
+BUILDAT_CLIENT_IMPORT("Text:AddColorRange(number,number,Color)", buildat_c_Text_AddColorRange)
+BUILDAT_CLIENT_IMPORT("Text:ClearColorRanges()", buildat_c_Text_ClearColorRanges)
 BUILDAT_CLIENT_IMPORT("Text:ClearSelection()", buildat_c_Text_ClearSelection)
 BUILDAT_CLIENT_IMPORT("Text:SetColor(Color)", buildat_c_Text_SetColor)
 BUILDAT_CLIENT_IMPORT("Text:SetFontSize(number)", buildat_c_Text_SetFontSize)
@@ -728,6 +730,7 @@ BUILDAT_CLIENT_IMPORT("Button.pressedOffset:IntVector2", buildat_c_Button_get_pr
 BUILDAT_CLIENT_IMPORT("Button.pressedOffset=IntVector2", buildat_c_Button_set_pressedOffset)
 BUILDAT_CLIENT_IMPORT("CheckBox.checked:boolean", buildat_c_CheckBox_get_checked)
 BUILDAT_CLIENT_IMPORT("CheckBox.checked=boolean", buildat_c_CheckBox_set_checked)
+BUILDAT_CLIENT_IMPORT("LineEdit:GetCharsShown():IntVector2", buildat_c_LineEdit_GetCharsShown)
 BUILDAT_CLIENT_IMPORT("LineEdit.childOffset:IntVector2", buildat_c_LineEdit_get_childOffset)
 BUILDAT_CLIENT_IMPORT("LineEdit.childOffset=IntVector2", buildat_c_LineEdit_set_childOffset)
 BUILDAT_CLIENT_IMPORT("LineEdit.clipBorder:IntRect", buildat_c_LineEdit_get_clipBorder)
@@ -743,6 +746,8 @@ BUILDAT_CLIENT_IMPORT("LineEdit.maxLength:number", buildat_c_LineEdit_get_maxLen
 BUILDAT_CLIENT_IMPORT("LineEdit.maxLength=number", buildat_c_LineEdit_set_maxLength)
 BUILDAT_CLIENT_IMPORT("LineEdit.multiLine:boolean", buildat_c_LineEdit_get_multiLine)
 BUILDAT_CLIENT_IMPORT("LineEdit.multiLine=boolean", buildat_c_LineEdit_set_multiLine)
+BUILDAT_CLIENT_IMPORT("LineEdit.tabSpaces:number", buildat_c_LineEdit_get_tabSpaces)
+BUILDAT_CLIENT_IMPORT("LineEdit.tabSpaces=number", buildat_c_LineEdit_set_tabSpaces)
 BUILDAT_CLIENT_IMPORT("LineEdit.text:any", buildat_c_LineEdit_get_text)
 BUILDAT_CLIENT_IMPORT("LineEdit.text=any", buildat_c_LineEdit_set_text)
 BUILDAT_CLIENT_IMPORT("LineEdit.textCopyable:boolean", buildat_c_LineEdit_get_textCopyable)
@@ -3421,6 +3426,10 @@ public:
 	constexpr explicit Text(unsigned int handle): UIElement(handle) {}
 	// Text:AddBoldRange(number,number)
 	void AddBoldRange(double a1, double a2) const;
+	// Text:AddColorRange(number,number,Color)
+	void AddColorRange(double a1, double a2, const ::buildat::Color & a3) const;
+	// Text:ClearColorRanges()
+	void ClearColorRanges() const;
 	// Text:ClearSelection()
 	void ClearSelection() const;
 	// Text:SetColor(Color)
@@ -3543,6 +3552,8 @@ class LineEdit: public BorderImage
 public:
 	constexpr LineEdit() {}
 	constexpr explicit LineEdit(unsigned int handle): BorderImage(handle) {}
+	// LineEdit:GetCharsShown():IntVector2
+	::buildat::IntVector2 GetCharsShown() const;
 	// LineEdit.childOffset:IntVector2
 	::buildat::IntVector2 childOffset() const;
 	// LineEdit.childOffset=IntVector2
@@ -3573,6 +3584,10 @@ public:
 	bool multiLine() const;
 	// LineEdit.multiLine=boolean
 	void multiLine(bool a1) const;
+	// LineEdit.tabSpaces:number
+	double tabSpaces() const;
+	// LineEdit.tabSpaces=number
+	void tabSpaces(double a1) const;
 	// LineEdit.text:any
 	::buildat::Value text() const;
 	// LineEdit.text=any
@@ -5522,6 +5537,8 @@ inline void UIElement::visible(bool a1) const{ ::buildat::detail::Reply r = ::bu
 inline double UIElement::width() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_UIElement_get_width, *this); return r.number(); }
 inline void UIElement::width(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_UIElement_set_width, *this, a1); (void)r; }
 inline void Text::AddBoldRange(double a1, double a2) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text_AddBoldRange, *this, a1, a2); (void)r; }
+inline void Text::AddColorRange(double a1, double a2, const ::buildat::Color & a3) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text_AddColorRange, *this, a1, a2, a3); (void)r; }
+inline void Text::ClearColorRanges() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text_ClearColorRanges, *this); (void)r; }
 inline void Text::ClearSelection() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text_ClearSelection, *this); (void)r; }
 inline void Text::SetColor(const ::buildat::Color & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text_SetColor, *this, a1); (void)r; }
 inline void Text::SetFontSize(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Text_SetFontSize, *this, a1); (void)r; }
@@ -5566,6 +5583,7 @@ inline ::buildat::IntVector2 Button::pressedOffset() const{ ::buildat::detail::R
 inline void Button::pressedOffset(const ::buildat::IntVector2 & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_Button_set_pressedOffset, *this, a1); (void)r; }
 inline bool CheckBox::checked() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_CheckBox_get_checked, *this); return r.boolean(); }
 inline void CheckBox::checked(bool a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_CheckBox_set_checked, *this, a1); (void)r; }
+inline ::buildat::IntVector2 LineEdit::GetCharsShown() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_LineEdit_GetCharsShown, *this); ::buildat::IntVector2 v{}; r.get(v); return v; }
 inline ::buildat::IntVector2 LineEdit::childOffset() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_LineEdit_get_childOffset, *this); ::buildat::IntVector2 v{}; r.get(v); return v; }
 inline void LineEdit::childOffset(const ::buildat::IntVector2 & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_LineEdit_set_childOffset, *this, a1); (void)r; }
 inline ::buildat::IntRect LineEdit::clipBorder() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_LineEdit_get_clipBorder, *this); ::buildat::IntRect v{}; r.get(v); return v; }
@@ -5581,6 +5599,8 @@ inline double LineEdit::maxLength() const{ ::buildat::detail::Reply r = ::builda
 inline void LineEdit::maxLength(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_LineEdit_set_maxLength, *this, a1); (void)r; }
 inline bool LineEdit::multiLine() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_LineEdit_get_multiLine, *this); return r.boolean(); }
 inline void LineEdit::multiLine(bool a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_LineEdit_set_multiLine, *this, a1); (void)r; }
+inline double LineEdit::tabSpaces() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_LineEdit_get_tabSpaces, *this); return r.number(); }
+inline void LineEdit::tabSpaces(double a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_LineEdit_set_tabSpaces, *this, a1); (void)r; }
 inline ::buildat::Value LineEdit::text() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_LineEdit_get_text, *this); return r.value(); }
 inline void LineEdit::text(const ::buildat::Any & a1) const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_LineEdit_set_text, *this, a1); (void)r; }
 inline bool LineEdit::textCopyable() const{ ::buildat::detail::Reply r = ::buildat::detail::call(buildat_c_LineEdit_get_textCopyable, *this); return r.boolean(); }

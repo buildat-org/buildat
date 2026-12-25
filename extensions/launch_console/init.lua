@@ -314,6 +314,10 @@ local function open(opts)
 	local TOP = 40
 	local out = area(field(right, MARGIN, TOP, w - half - 2 * MARGIN - 40,
 			h - 30 - TOP - MARGIN, magic.Color(0.03, 0.04, 0.05, 1)))
+	local out_bar = (ui_utils.safe or ui_utils).text_bar(right, out, "console output")
+	out_bar:SetFocusMode(magic.FM_NOTFOCUSABLE)
+	out_bar:SetPosition(MARGIN + out.width + 2, TOP)
+	out_bar:SetFixedHeight(out.height)
 	out_text = out.textElement
 	out.text = table.concat(out_lines, "\n")
 	local input = field(right, MARGIN, h - 30, w - half - 2 * MARGIN)

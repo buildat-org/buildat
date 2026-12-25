@@ -14,7 +14,7 @@
 --     list of buttons, no keyboard;
 --   - on a long text tapped, either way up: a box of several rows.
 -- The inspector's own in the touch mode (params_form): a choice is a button
--- that opens it, and a number has - and + beside it (its type's `step`, else
+-- that opens it (a long text too), and a number has - and + beside it (its type's `step`, else
 -- 0.1 on a range of 10 or less, else 1; kept in its range), so a tap on the
 -- number alone brings a keyboard.
 -- Prev and Next keep what is typed as the inspector's pending edit (refused
@@ -25,7 +25,12 @@
 -- Stage 4: a field of another form by the same rules, FE.extra[its name]:
 -- a rec with apply(text), which Apply calls and leaves (no Prev or Next;
 -- the Signals view's Name, signals.lua; [KIT_CUSTOM_TYPES] a custom type's
--- files, long, rec.title over them).
+-- files, long, rec.title over them; NT.long_entry).
+-- [KIT_TYPE_EDITOR] **A long text has the screen**: its title, the field, one
+-- line (the caret's place, or a refusal) and the buttons; no title above the
+-- keyboard. It opens to read, where the pane's own was tapped, and the
+-- keyboard comes at a tap on it. rec.code: Lua, in colours; rec.readonly:
+-- to read and copy from.
 -- simplified: a long text is a string parameter whose value or default is
 -- over 40 characters (no Kit type declares a multi-line one; a newline typed
 -- is refused, Kit's strings are one line); the old value is shown to 30
@@ -123,8 +128,10 @@ function FE.widgets(e, ci, c, decl, fields, base)
 	end
 	w.dropdown = function(parent, choices, cur, on_choose)
 		local rec = rec_of()
-		local v = current(rec)
-		local b = button(parent, shown(rec, v) .. "  ▼", function()
+		local v = shown(rec, current(rec))
+		-- (a long text by its start: a row on a phone)
+		v = rec.long and v:match("^" .. ("[^\128-\191][\128-\191]*"):rep(24)) or v
+		local b = button(parent, v .. (rec.long and "..." or "  ▼"), function()
 			FE.open(rec)
 		end)
 		b:SetName(rec.name)
@@ -132,6 +139,10 @@ function FE.widgets(e, ci, c, decl, fields, base)
 	end
 	w.edit = function(parent, value, on_text)
 		local rec = rec_of()
+		if rec.long then
+			-- Typed in the mode only: no keyboard for the tap that opens it
+			return w.dropdown(parent)
+		end
 		local el
 		local function step(dir)
 			local x = tonumber(el:GetText()) or tonumber(rec.old) or 0
@@ -267,6 +278,28 @@ function FE.cancel()
 	close("cancelled")
 end
 
+-- The selection, else the whole text, on the clipboard
+function FE.copy()
+	local f = FE.s.edit
+	local t = f.textElement
+	local n = t.selectionLength
+	local s = f:GetText()
+	if n > 0 then
+		-- (in characters)
+		local at, out = 0, {}
+		for c in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+			at = at + 1
+			if at > t.selectionStart and at <= t.selectionStart + n then
+				out[#out + 1] = c
+			end
+		end
+		s = table.concat(out)
+	end
+	ui_utils.copy(s)
+	log:info("kit editor: field entry: copied " .. #s .. " bytes" .. (n > 0 and
+			", the selection" or ""))
+end
+
 -- The server's refusal of an edit (editor_input.lua's kit:edit_refused)
 function FE.refused(why)
 	if FE.s and FE.s.waiting then
@@ -317,6 +350,8 @@ function FE.open(rec)
 		s.snap[rec.key] = p
 	end
 	s.rec, s.bad, s.waiting, s.laid, s.age = rec, nil, nil, nil, 0
+	-- (a field drawn again since is gone)
+	local _, caret = pcall(function() return rec.field.cursorPosition end)
 	s.pick = current(rec)
 	drop("entry")
 	local w = window(magic.HA_LEFT, magic.VA_TOP, 0, 0)
@@ -334,8 +369,8 @@ function FE.open(rec)
 			GOLD)
 	-- (one line, above a landscape keyboard)
 	local was = shown(rec, rec.old)
-	s.info = text(w, "Was: " .. (#was > 30 and was:sub(1, 27) .. "..." or was) ..
-			"   ·   " .. takes(rec), A.DIM)
+	s.info = not rec.long and text(w, "Was: " .. (#was > 30 and
+			was:sub(1, 27) .. "..." or was) .. "   ·   " .. takes(rec), A.DIM) or nil
 	local about = rec.d.about or rec.d.description
 	s.about = type(about) == "string" and text(w, about, A.DIM) or nil
 	s.edit, s.view, s.picks, s.steps, s.bar = nil, nil, {}, nil, nil
@@ -373,9 +408,20 @@ function FE.open(rec)
 		s.edit = edit(r, str(current(rec)), function() end)
 		s.edit:SetName("entry field")
 		s.edit.multiLine = rec.long
+		if rec.long then
+			s.edit.textSelectable = true
+			s.edit.textCopyable = true
+			s.edit.editable = not rec.readonly
+			s.edit.cursorPosition = tonumber(caret) or 0
+		end
 		-- [KIT_AGENT_FEEDBACK_1117] a long text's scroll bar (a phone has no
 		-- wheel)
 		s.bar = rec.long and NT.text_bar(r, s.edit, "entry field") or nil
+		if rec.code then
+			NT.code_field(s.edit, function(at)
+				s.refusal.text = at
+			end)
+		end
 		magic.SubscribeToEvent(s.edit, "TextFinished", function()
 			FE.apply()
 		end)
@@ -385,20 +431,30 @@ function FE.open(rec)
 			s.steps[2]:SetName("entry +")
 		end
 	end
-	s.refusal = text(w, " ", A.WARN)
+	s.refusal = text(w, " ", rec.code and A.DIM or A.WARN)
 	local br = row(w)
 	s.buttons_row = br
 	s.buttons = {}
-	for _, b in ipairs({{"< Prev", "prev", function() go(-1) end},
+	local list = {{"< Prev", "prev", function() go(-1) end},
 			{"Next >", "next", function() go(1) end},
-			{"Cancel", "cancel", FE.cancel}, {"Apply", "apply", FE.apply}}) do
+			{"Cancel", "cancel", FE.cancel}, {"Apply", "apply", FE.apply}}
+	if rec.long and rec.apply then
+		-- (no other field to go to; a finger has no Ctrl+C)
+		list[1], list[2] = {"Copy", "copy", FE.copy}, nil
+		if rec.readonly then
+			list = {list[1], {"Close", "cancel", FE.cancel}}
+		else
+			list = {list[1], list[3], list[4]}
+		end
+	end
+	for _, b in ipairs(list) do
 		local el = button(br, b[1], b[3])
 		el:SetName("entry " .. b[2])
 		s.buttons[#s.buttons + 1] = el
 	end
 	-- A list needs no keyboard; a field takes the focus once shown (lay_out:
 	-- the keyboard kept up meanwhile by the field it has)
-	if not s.edit then
+	if not s.edit or rec.long then
 		magic.ui:SetFocusElement(nil)
 	end
 	log:info("kit editor: field entry: " .. rec.key .. " " .. rec.k .. " (" ..
@@ -414,16 +470,26 @@ local function lay_out(s, kb)
 	local w = s.win
 	w:SetPosition(0, 0)
 	w:SetFixedSize(r.width, r.height)
-	for _, t in pairs({s.title, s.info, s.about or s.title, s.refusal}) do
+	for _, t in pairs({s.title, s.info or s.title, s.about or s.title,
+			s.refusal}) do
 		t:SetFixedWidth(fw)
 	end
 	s.buttons_row:SetFixedSize(fw, T)
-	local bw = math.floor((fw - 12) / 4)
+	local n = #s.buttons
+	local bw = math.floor((fw - 4 * (n - 1)) / n)
 	for _, b in ipairs(s.buttons) do
 		b:SetFixedSize(bw, T)
 	end
-	local others = s.title.height + s.info.height + (s.about and
-			s.about.height + 4 or 0) + s.refusal.height + T + 4 * 4 + 12
+	-- (a long text's title and description give way to the keyboard)
+	local long = s.rec.long
+	local others = T + 12
+	for _, t in pairs({s.title, s.info or false, s.about or false,
+			s.refusal}) do
+		if t then
+			t.visible = not (long and kb > 0 and t ~= s.refusal)
+			others = others + (t.visible and t.height + 4 or 0)
+		end
+	end
 	local room = r.height - others
 	if s.view then
 		s.view:SetFixedSize(fw, math.max(T, room))
@@ -439,7 +505,7 @@ local function lay_out(s, kb)
 			end
 		end
 	else
-		local h = s.edit.multiLine and math.max(T, math.min(240, room - kb)) or T
+		local h = long and math.max(T, room - kb) or T
 		s.field_row:SetFixedSize(fw, h)
 		for _, b in ipairs(s.steps or {}) do
 			b:SetFixedSize(T, T)
@@ -449,7 +515,16 @@ local function lay_out(s, kb)
 	end
 	if not w.visible and s.edit then
 		w.visible = true
-		s.edit:SetFocus(true)
+		if long then
+			-- (the place scrolled to while it was narrow is no more: its
+			-- top, or as far down as the caret needs)
+			local c = s.edit.cursorPosition
+			s.edit.childOffset = magic.IntVector2(0, 0)
+			s.edit.cursorPosition = 0
+			s.edit.cursorPosition = c
+		else
+			s.edit:SetFocus(true)
+		end
 	end
 	w.visible = true
 	-- For a check, where they are now (pixels)
@@ -482,9 +557,6 @@ function FE.tick()
 			end
 		end
 		s.age = s.age + 1
-		if s.bar then
-			s.bar()
-		end
 		local kb = buildat.keyboard_height()
 		local r = magic.ui.root
 		local key = r.width .. " " .. r.height .. " " .. kb

@@ -270,6 +270,11 @@ function __buildat_reset_sandbox()
 		-- too now ([LAUNCH_SANDBOX]), and dropping them left the room
 		-- drawing and answering nothing after a game (2026-09-23)
 		urho3d.drop_sandbox_handlers(__buildat_menu_extension_name)
+		-- ui_utils's went too, the one that keeps the bars and colours of
+		-- the launcher's own fields ([KIT_TYPE_EDITOR])
+		if ui_utils then
+			pcall(ui_utils.safe.fields_tick)
+		end
 	end
 	local replicate = __buildat_loaded_extension("replicate")
 	if replicate and replicate.reset then

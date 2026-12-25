@@ -364,14 +364,17 @@ local function open_designer(recipe, on_save, opts)
 		if not rect then
 			-- The recipe's code, as Copy makes it: selected and copied in
 			-- part, not typed into
-			code = prev_col:CreateChild("LineEdit")
+			local code_row = prev_col:CreateChild("UIElement")
+			code_row:SetLayout(LM_HORIZONTAL, 2, magic.IntRect(0, 0, 0, 0))
+			code = code_row:CreateChild("LineEdit")
 			code:SetStyleAuto()
 			code.multiLine = true
 			code.editable = false
 			code.clipBorder = magic.IntRect(3, 3, 3, 3)
 			code.textSelectable = true
 			code.textCopyable = true
-			code:SetFixedSize(tile_px * 3, 90)
+			code:SetFixedSize(tile_px * 3 - 18, 90)
+			ui_utils.text_bar(code_row, code, "weave code")
 		end
 	end
 

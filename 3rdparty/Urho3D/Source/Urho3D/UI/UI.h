@@ -204,6 +204,10 @@ public:
     /// buildat: whether the last pointer input was a touch.
     bool IsUsingTouchInput() const { return usingTouchInput_; }
 
+    /// buildat [KIT_TYPE_EDITOR]: Return where a touch begun at a position (UI pixels) counts: beside the knob of a ScrollView's
+    /// vertical bar, on nothing that takes it, on the knob; else the position itself.
+    IntVector2 GetTouchGrip(const IntVector2& position);
+
     /// Return current UI scale.
     float GetScale() const { return uiScale_; }
 

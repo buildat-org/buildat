@@ -13,7 +13,10 @@
 #     the stick at the world's lower left walks, a drag elsewhere turns; the
 #     room selected, its Name tapped and a stand-in keyboard
 #     (buildatKeyboard.test) shorter than the world, then one taller: the
-#     field above it each time;
+#     field above it each time; first of all, in Electrical, a Board placed, 20
+#     lines in its Notes: a finger's drag on them leaves the pane where it
+#     is (the text scrolls: touch_scroll_check.sh), a tap has the focus
+#     ([KIT_TYPE_EDITOR]);
 #   - l915x412, by finger: two fingers zoom; the room's Name tapped with the
 #     keyboard up opens the field entry mode: "Hall" typed and Next (the
 #     Ceiling, a number), its + stepper, Cancel; the Ceiling's "abc" refused
@@ -91,6 +94,30 @@ a(tap, "Button", "menu Tools"); a("waitlog", "fp shell: the tools pane", 10); fr
 a(tap, "Button", "Select" if touch else "Select*"); fr(5)
 a(tap, *at(0.1, 0.1)); fr(10)
 a("shot", "${OUT}/01_room.png")
+if touch and H > W:
+    # (before the gestures: the walls where they were drawn)
+    a(tap, "DropDownList", "fp_design_mode"); a("waitlog", "fp_design_mode open", 10); fr(5)
+    a(tap, "Text", "fp_design_mode: Electrical"); a("waitlog", "Electrical view on", 10); fr(8)
+    a(tap, "Button", "Board"); fr(10)
+    a(tap, *at(0.3, 0.5)); a("sync", 5000); fr(10)
+    def where(n):
+        a("event", "fp_touch_targets " + n); a("waitlog", r"focus \(" + n + r"\)", 10); fr(2)
+    NOTES = r'LineEdit "[^"]*" (170) (\d+) 205 82'
+    # (the pane down to them, and at rest)
+    a("drag", 60, H - 175, 60, H - 295); a("wait", 900); where("board")
+    a("at_log", NOTES, "tap", 0, 0, 40, 40); fr(5)
+    for i in range(20): a("type", "n%d" % i); a("key", "Enter")
+    fr(3); a("key", "Escape"); fr(3); a("sync", 5000); fr(10); where("notes0")
+    a("at_log", NOTES, "drag", 0, 60, 40, 15); a("wait", 500); where("notes1")
+    a("shot", "${OUT}/01_notes.png")
+    a("at_log", NOTES, "tap", 0, 0, 40, 40); fr(5); where("notes2")
+    a("key", "Escape"); fr(3)
+    a(tap, "Button", "shell more"); a("waitlog", r"fp shell: the \.\.\. menu", 10); fr(5)
+    a(tap, "Button", "menu Tools"); a("waitlog", "fp shell: the tools pane", 10); fr(10)
+    a(tap, "DropDownList", "fp_design_mode"); a("waitlog", "fp_design_mode open", 10); fr(5)
+    a(tap, "Text", "fp_design_mode: Floor"); a("waitlog", "fp_design_mode closed", 10); fr(8)
+    # (Select again by itself)
+    a(tap, *at(0.1, 0.1)); fr(10)
 if touch:
     # 2D: two fingers spread, one on nothing dragged
     view("2d0")
@@ -202,6 +229,12 @@ if touch:
     assert abs(w2[3] - w1[3]) > 2, f"a drag in Walk did not turn: {w1} {w2}"
     ok.append("pinch, pan, orbit, the UI half's finger nothing, the stick and a look")
 if touch and H > W:
+    n0, n1 = (re.search(r'LineEdit "n0[^"]*" ([\d ]+)', first(r"touch targets \(" + n + r"\): (.*)")[1])
+              for n in ["notes0", "notes1"])
+    assert n0 and n1 and n0[1] == n1[1], f"a drag on the Notes moved the pane: {n0} {n1}"
+    f1, f2 = (first(r"the focus \(" + n + r"\): (.*)")[1] for n in ["notes1", "notes2"])
+    assert f1 == "none" and f2.startswith('LineEdit "n0'), f"the Notes' focus: {f1} dragged, {f2} tapped"
+    ok.append("a drag on the Notes theirs, a tap the focus")
     for k in ["kb3", "kb6"]:
         i = next(i for i, l in enumerate(page) if "fp_view (" + k + ")" in l)
         ty = [l for l in page[:i] if "fp shell: typing: the field" in l][-1]

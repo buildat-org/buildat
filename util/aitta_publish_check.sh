@@ -140,6 +140,10 @@ mapfile -t cmds < <(
 	tabs 2; echo "keypress Return"; page "published tester/hello_ext/0.1.0" 20000
 	echo "event scan"
 	echo "shot extension.png"
+	# [KIT_TYPE_EDITOR] Its page's description, a scroll bar beside it
+	echo 'click Button "The page on *"'
+	echo "wait_log 5000 aitta page's scroll bar: "; echo "delay 300"
+	echo "shot page.png"
 )
 client u publish "${cmds[@]}"
 said publish "A name must be 1 to 40 characters: a-z, 0-9 and _" ||

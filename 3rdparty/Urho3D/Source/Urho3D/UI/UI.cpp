@@ -47,6 +47,7 @@
 #include "../UI/MessageBox.h"
 #include "../UI/ProgressBar.h"
 #include "../UI/ScrollBar.h"
+#include "../UI/ScrollView.h"
 #include "../UI/Slider.h"
 #include "../UI/Sprite.h"
 #include "../UI/Text.h"
@@ -1248,7 +1249,10 @@ void UI::ProcessClickBegin(const IntVector2& cursorPos, int button, int buttons,
             newButton = true;
         buttons |= button;
 
-        if (element)
+        // buildat [KIT_TYPE_EDITOR]: a finger on a multi-line edit may be
+        // scrolling it: the edit takes the focus itself at a tap's end
+        if (element && !(usingTouchInput_ && element->IsInstanceOf<LineEdit>() &&
+            static_cast<LineEdit*>(element.Get())->IsMultiLine()))
             SetFocusElement(element);
 
         // Focus change events may destroy the element, check again.
@@ -1672,6 +1676,22 @@ void UI::HandleMouseWheel(StringHash eventType, VariantMap& eventData)
     }
 }
 
+IntVector2 UI::GetTouchGrip(const IntVector2& position)
+{
+    // As wide as a finger's target, from the bar's outer edge
+    static const int GRIP = 40;
+    UIElement* panel = GetElementAt(position);
+    ScrollView* view = panel && panel->GetName() == "SV_ScrollPanel" ? dynamic_cast<ScrollView*>(panel->GetParent()) : 0;
+    if (!view || !view->GetVerticalScrollBar()->IsVisible())
+        return position;
+    BorderImage* knob = view->GetVerticalScrollBar()->GetSlider()->GetKnob();
+    const IntVector2 at = knob->GetScreenPosition();
+    if (position.y_ < at.y_ || position.y_ >= at.y_ + knob->GetHeight() || position.x_ >= at.x_ ||
+        position.x_ < at.x_ + knob->GetWidth() - GRIP)
+        return position;
+    return IntVector2(at.x_, position.y_);
+}
+
 void UI::HandleTouchBegin(StringHash eventType, VariantMap& eventData)
 {
     Input* input = GetSubsystem<Input>();
@@ -1683,6 +1703,7 @@ void UI::HandleTouchBegin(StringHash eventType, VariantMap& eventData)
     IntVector2 pos(eventData[P_X].GetInt(), eventData[P_Y].GetInt());
     pos.x_ = int(pos.x_ / uiScale_);
     pos.y_ = int(pos.y_ / uiScale_);
+    pos = GetTouchGrip(pos);
     usingTouchInput_ = true;
 
     int touchId = TOUCHID_MASK(eventData[P_TOUCHID].GetInt());
@@ -1732,11 +1753,13 @@ void UI::HandleTouchMove(StringHash eventType, VariantMap& eventData)
     using namespace TouchMove;
 
     IntVector2 pos(eventData[P_X].GetInt(), eventData[P_Y].GetInt());
-    IntVector2 deltaPos(eventData[P_DX].GetInt(), eventData[P_DY].GetInt());
+    // buildat [KIT_TYPE_EDITOR]: the difference of the scaled positions: the
+    // moves scaled one by one lost their fractions, and a slow drag at a
+    // phone's scale did not move a scroll bar's knob at all
+    IntVector2 lastPos(pos.x_ - eventData[P_DX].GetInt(), pos.y_ - eventData[P_DY].GetInt());
     pos.x_ = int(pos.x_ / uiScale_);
     pos.y_ = int(pos.y_ / uiScale_);
-    deltaPos.x_ = int(deltaPos.x_ / uiScale_);
-    deltaPos.y_ = int(deltaPos.y_ / uiScale_);
+    IntVector2 deltaPos(pos.x_ - int(lastPos.x_ / uiScale_), pos.y_ - int(lastPos.y_ / uiScale_));
     usingTouchInput_ = true;
 
     int touchId = TOUCHID_MASK(eventData[P_TOUCHID].GetInt());
@@ -1781,8 +1804,12 @@ void UI::HandleKeyDown(StringHash eventType, VariantMap& eventData)
     UIElement* element = focusElement_;
     if (element)
     {
+        // buildat [KIT_TYPE_EDITOR]: Tab in an edit it indents in; Ctrl+Tab
+        // leaves that one
+        LineEdit* edit = key == KEY_TAB && !(qualifiers_ & QUAL_CTRL) && element->IsInstanceOf<LineEdit>() ?
+            static_cast<LineEdit*>(element) : 0;
         // Switch focus between focusable elements in the same top level window
-        if (key == KEY_TAB)
+        if (key == KEY_TAB && !(edit && edit->IsMultiLine() && edit->IsEditable() && edit->GetTabSpaces()))
         {
             UIElement* topLevel = element->GetParent();
             while (topLevel && topLevel->GetParent() != rootElement_ && topLevel->GetParent() != rootModalElement_)

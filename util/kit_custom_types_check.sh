@@ -13,7 +13,9 @@
 #      one with a link in types/, refused at pack;
 #   1. New from it: its types imported, the lamp's client part run;
 #   2. the editor's "New type...": the name typed, Save, the type in the
-#      palette and armed (new_type.png, palette.png);
+#      palette and armed (new_type.png, palette.png); [KIT_TYPE_EDITOR]
+#      before it, each starter by Check (nothing saved), a file typed whose
+#      error's line gets the caret, Tab's four spaces in it (error.png);
 #   3. an agent's token by My account, then the MCP tools: list_types and the
 #      guide say custom; get_type round-trips the template's files and reads
 #      Kit's, not the app's own (workbench/secret, BUILDAT_WORKBENCH_TYPES);
@@ -27,7 +29,9 @@
 #   4. "Edit type" on that 6 KB one in the inspector: read and saved over
 #      kit:type (edit_type.png); [KIT_CRAG_PLAYTEST_1] the dialog the whole
 #      window, the wheel over the server part scrolling its text at kitboss's
-#      editor text of 80 % (edit_type_wheel.png);
+#      editor text of 80 % (edit_type_wheel.png); [KIT_TYPE_EDITOR] its
+#      keywords, strings and comments in colours; "View source" of the
+#      kit/timer: its file, no Save (view_source.png), a copy made of it;
 #   5. the chair used: the client's body steps with version 1, the agent
 #      puts version 2, the body steps with it (the client takes the new
 #      movement) and the server says the entity reloaded; the chair in
@@ -225,6 +229,34 @@ for re in "The template's type local/lamp \([0-9]+ bytes\)" "The template's type
 done
 echo "ok: a project from the template, its types imported and run"
 # 2. New type...: a name, Save; in the palette
+step 10 "kit editor: the type dialog, new" "frames 3" 'click Button "type new"'
+# [KIT_TYPE_EDITOR] The starters, each tried, none saved
+for i in 3 2 1; do
+	cmd "frames 3" "click Button \"type starter $i\""
+	step 10 "kit editor: type: check local/my_type: Checked: no errors in local/my_type, nothing saved" \
+		"frames 3" 'click Button "type check"'
+done
+grep -aq "the type local/my_type" "$SL" && fail "a Check was an edit ($SL)"
+# (at a narrower dialog the parts are under tabs: the server part's shown)
+type_all() # <line>...: the server part's text typed over
+{
+	local l first=1
+	cmd "frames 3" 'click LineEdit "type source"' "frames 2" "keydown ctrl" \
+		"keypress a" "keyup ctrl"
+	for l; do
+		[ $first = 1 ] || cmd "keypress Return"
+		first=0
+		cmd "text $l"
+	done
+}
+type_all "return {" "version = = 1" "}"
+step 10 "kit editor: type: the error's line 2 of the source" "frames 3" 'click Button "type check"'
+grep -aqE "type: check local/my_type: Refused: .*:2:" "$CL" || fail "no error of line 2 ($CL)"
+# (the caret is at the line's start: Tab puts 4 spaces before it)
+cmd "frames 5" "keypress Tab" "frames 3" "screenshot $t/error.png"
+step 10 "kit editor: type: check my_type, 28 bytes" 'click Button "type check"'
+cmd "frames 3" 'click Button "type close"'
+echo "ok: the starters and an error by Check, its line with the caret, Tab's spaces"
 step 10 "kit editor: the type dialog, new" "frames 3" 'click Button "type new"'
 cmd "frames 3" 'click LineEdit "type name"' "frames 2" "keydown ctrl" "keypress a" \
 	"keyup ctrl" "text ui_counter" "frames 3" "screenshot $t/new_type.png"
@@ -533,12 +565,34 @@ n = sum(1 for v in ImageChops.difference(a, b).getdata() if v > 60)
 print(f"the wheel: {n} pixels of the server part's text changed")
 sys.exit(0 if n > 2000 else 1)
 PY2
+python3 -I - "$t/new_type.png" <<'PY2' || fail "no colours in the code ($t/new_type.png)"
+import sys
+from PIL import Image
+im = list(Image.open(sys.argv[1]).convert("RGB").getdata())
+n = {k: sum(1 for p in im if all(abs(a - b) < 40 for a, b in zip(p, c)))
+    for k, c in {"keyword": (115, 199, 255), "string": (242, 194, 122),
+        "comment": (133, 173, 133)}.items()}
+print("the code's colours:", n)
+sys.exit(0 if min(n.values()) > 15 else 1)
+PY2
 step 10 "kit editor: type: put local/big_counter: Saved: the type local/big_counter changed: [0-9]{4} bytes" \
 	'click Button "type save"'
 grep -aqE "An edit by kitboss: the type local/big_counter changed: [0-9]{4} bytes, 1 entities reloaded" "$SL" ||
 	fail "no edit of big_counter by kitboss ($SL)"
 cmd "frames 3" 'click Button "type close"' "frames 3"
 echo "ok: Edit type: read and saved; $(grep -aoP 'kit editor: type: \K(side by side|tabs, \w+)' "$CL" | tail -1) in the whole window, the wheel scrolled its text at an 80 % text size"
+# [KIT_TYPE_EDITOR] Kit's own to read, and a copy of it
+T=$(grep -aoP '"T": \K[0-9]+' "$t/tmpl/ids.json")
+step 10 "kit editor: the inspector" "event kit_select $T"
+cmd "event kit_inspector_show view source kit/timer" "frames 3"
+step 10 "kit editor: type: get kit/timer: read" 'click Button "view source kit/timer"'
+step 10 "Wrote screenshot $t/view_source.png" "frames 5" "screenshot $t/view_source.png"
+cmd 'click LineEdit "type source"' "text zzz" "frames 3"
+step 10 "kit editor: type: check timer, [0-9]{4,} bytes" "frames 3" \
+	'click Button "type copy"' "frames 5" 'click Button "type check"'
+await "$CL" 0 10 "kit editor: type: check local/timer: Checked: no errors"
+cmd "frames 3" 'click Button "type close"' "frames 3"
+echo "ok: View source of kit/timer, read only, and a copy of it checked"
 # 5. The chair: its step, then the agent's next one
 step 10 "kit editor: edit mode off" "frames 3" "keypress F6"
 step 10 "kit: controls: camera chase, pointer crosshair, movement local/chair, seat 6" "frames 10" "event kit_use 6"
@@ -591,7 +645,7 @@ for f in 3 4; do
 done
 exec 3>&- 4>&-
 wait $BOSS $BOB 2>/dev/null
-for p in new_type palette edit_type; do
+for p in new_type palette edit_type error view_source; do
 	[ -s "$t/$p.png" ] || fail "no screenshot $t/$p.png"
 done
 for k in "$tok" "$boss_tok"; do

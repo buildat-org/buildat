@@ -25,6 +25,10 @@
 # drag to the floor planner's panes; the page focuses a stand-in after one
 # only for the field the engine has focused, which the engine does for
 # this one at the touch's begin, the name's focus no help).
+# [KIT_TYPE_EDITOR] Then an app made here, one multi-line field of a long
+# text: a tap that stops its glide focuses no stand-in, the next tap does.
+# And with a mouse and a keyboard, Tab and Shift+Tab indent in it (its
+# tabSpaces), the browser's focus staying on the stand-in.
 #   util/web_tap_keyboard_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -122,4 +126,76 @@ drift=$(grep -a "^focus() in the tap: " "$t/drive/page.log" | sed -n 14p)
 [ "$after" = "text password " ] || fail "the stand-ins not focused in the taps: $after ($t/drive/page.log)"
 [ $(grep -ac "a field focused in the tap: \(text\|password\)" "$t/drive/page.log") -ge 2 ] ||
 	fail "no \"a field focused in the tap\" ($t/drive/page.log)"
-echo "PASS: a tap on a field focuses its stand-in in the tap's own event and keeps it 10 frames on, unblurred; the login typed through them"
+kill $SERVER_PID; wait $SERVER_PID 2>/dev/null
+a=$t/longfield
+mkdir -p "$a/main/client_lua"
+echo '{"kind": "app", "name": "longfield", "version": "0.1.0", "engine_api": 2}' > "$a/meta.json"
+echo '{"engine_api": 2, "disable_cpp": true, "client_main": "init.lua", "dependencies": [{"module": "network"}, {"module": "client_lua"}, {"module": "client_data"}]}' > "$a/main/meta.json"
+cat > "$a/main/client_lua/init.lua" <<'L'
+local log = buildat.Logger("longfield")
+local magic = require("buildat/core/urho3d")
+local root = magic.ui.root
+root.defaultStyle = magic.cache:GetResource("XMLFile", "ui_utils/res/style.xml")
+local f = root:CreateChild("LineEdit")
+f:SetStyleAuto()
+f.multiLine, f.textSelectable, f.tabSpaces = true, true, 4
+f:SetPosition(0, 0)
+f:SetFixedSize(math.floor(root.width / 2), root.height - 10)
+f:SetText(("line\n"):rep(500))
+f.cursorPosition = 0
+local y, moved = 0, false
+magic.SubscribeToEvent("Update", function()
+	moved, y = f.childOffset.y ~= y, f.childOffset.y
+end)
+magic.SubscribeToEvent("TouchBegin", function()
+	log:info("longfield: a touch, gliding " .. tostring(moved))
+end)
+magic.SubscribeToEvent("KeyDown", function(_, d)
+	if d:GetInt("Key") == magic.KEY_F7 then
+		log:info(("longfield: %q caret %d focus %s"):format(f.text:sub(1, 8):gsub("\n", "|"),
+				f.cursorPosition, tostring(f:HasFocus())))
+	end
+end)
+log:info("longfield: ready")
+L
+start_server "$t/s3.log" "STATUS Listening" 90 auto "$here/Build/bin/buildat_server" \
+	-m "$a" -D "$t/s3" -C "$t/s.cache" -l 3 -W "$here/web" || fail "the field's server ($t/s3.log)"
+CHECK_PIDS+=($SERVER_PID)
+cat > "$t/glide.json" <<J
+[
+ ["nav", "\${URL}"], ["waitlog", "longfield: ready", 60], ["wait", 1000],
+ ["touch", "touchStart", [[200, 780, 1]]], ["frames", 2], ["touch", "touchMove", [[200, 500, 1]]], ["frames", 2],
+ ["touch", "touchMove", [[200, 200, 1]]], ["frames", 2], ["touch", "touchMove", [[200, 10, 1]]],
+ ["touch", "touchEnd", []], ["frames", 2], ["tap", 200, 400],
+ ["waitlog", "longfield: a touch, gliding true", 5], ["frames", 15],
+ ["eval", "console.log('the glide stopped, the focus on ' + (document.activeElement.id || 'nothing')); 1"],
+ ["tap", 200, 400], ["waitlog", "a field focused in the tap: text", 5], ["frames", 15],
+ ["eval", "console.log('tapped, the focus on ' + (document.activeElement.id || 'nothing')); 1"]
+]
+J
+cat > "$t/tab.json" <<J
+[
+ ["nav", "\${URL}"], ["waitlog", "longfield: ready", 60], ["wait", 1000],
+ ["click", 20, 20], ["frames", 5], ["key", "Home"], ["frames", 5],
+ ["key", "Tab"], ["frames", 5], ["key", "F7"], ["waitlog", "longfield: .* focus", 5],
+ ["eval", "console.log('Tab: the focus on ' + (document.activeElement.id || 'nothing')); 1"],
+ ["chord", "Shift+Tab"], ["frames", 5], ["key", "F7"], ["waitlog", "longfield: .* focus", 5],
+ ["eval", "console.log('Shift+Tab: the focus on ' + (document.activeElement.id || 'nothing')); 1"],
+ ["shot", "$t/tab.png"]
+]
+J
+for k in glide tab; do
+	TOUCH=$([ $k = glide ] && echo 1) WEB_DRIVE_URL="http://127.0.0.1:$SERVER_PORT/" \
+		"$here/util/web_drive.sh" chrome longfield "$t/$k.json" "$t/$k" > "$t/$k.txt" 2>&1 ||
+		fail "the $k drive: $(tail -2 "$t/$k.txt") ($t/$k/page.log)"
+done
+log=$t/glide/page.log
+grep -aq "the glide stopped, the focus on text" "$log" || [ "$(grep -ac "focused in the tap" "$log")" != 1 ] &&
+	fail "a tap that stops a glide focused the stand-in ($log)"
+grep -aq "tapped, the focus on text" "$log" || fail "the tap after the glide: no stand-in focused ($log)"
+echo "ok: a tap that stops a field's glide opens no keyboard, the next does"
+tabs=$(grep -ao 'longfield: ".*\|[a-zA-Z+]*Tab: the focus on .*' "$t/tab/page.log" | sed 's/longfield: //' | tr '\n' ';')
+[ "$tabs" = '"    line" caret 4 focus true;Tab: the focus on text;"line|lin" caret 0 focus true;Shift+Tab: the focus on text;' ] ||
+	fail "Tab in a field in a desktop browser: $tabs ($t/tab.png)"
+echo "ok: Tab and Shift+Tab indent in it, the browser's focus kept"
+echo "PASS: a tap on a field focuses its stand-in in the tap's own event and keeps it 10 frames on, unblurred; the login typed through them; a tap that stops a long field's glide focuses none; Tab indents in it"

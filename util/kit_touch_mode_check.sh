@@ -319,7 +319,8 @@ kb = "buildatKeyboard.test = %d, 'keyboard'" % int(H * 0.42)
 if H > W:
     # Long text opens the mode upright too
     place("kit/npc")
-    tapf("LineEdit", "field lines"); entry("lines", "long text")
+    tapf("Button", "field lines"); entry("lines", "long text")
+    a("tap", "LineEdit", "entry field"); fr(3)
     a("eval", kb); a("waitlog", "field entry: laid out", 10); fr(5)
     a("shot", "${OUT}/06_long_text.png")
     a("selall"); fr(2); a("type", "Hello there|A second line, long enough to wrap in the box"); fr(3)

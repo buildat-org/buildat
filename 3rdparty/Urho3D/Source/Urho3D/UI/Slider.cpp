@@ -26,6 +26,8 @@
 #include "../Input/InputEvents.h"
 #include "../IO/Log.h"
 #include "../UI/Slider.h"
+#include "../UI/ScrollBar.h"
+#include "../UI/UI.h"
 #include "../UI/UIEvents.h"
 
 #include "../DebugNew.h"
@@ -48,7 +50,8 @@ Slider::Slider(Context* context) :
     range_(1.0f),
     value_(0.0f),
     dragSlider_(false),
-    repeatRate_(0.0f)
+    repeatRate_(0.0f),
+    touchGrab_(false)
 {
     SetEnabled(true);
     knob_ = CreateChild<BorderImage>("S_Knob");
@@ -99,6 +102,7 @@ void Slider::OnClickBegin(const IntVector2& position, const IntVector2& screenPo
     Cursor* cursor)
 {
     selected_ = true;
+    touchGrab_ = GetSubsystem<UI>()->IsUsingTouchInput() && GetParent() && GetParent()->IsInstanceOf<ScrollBar>();
     hovering_ = knob_->IsInside(screenPosition, true);
     if (!hovering_ && button == MOUSEB_LEFT)
         Page(position, true);
@@ -121,6 +125,13 @@ void Slider::OnDragBegin(const IntVector2& position, const IntVector2& screenPos
         dragBeginCursor_ = position;
         dragBeginPosition_ = knob_->GetPosition();
         dragSlider_ = knob_->IsInside(screenPosition, true);
+        // buildat [KIT_TYPE_EDITOR]: a finger beside a scroll bar's knob: the
+        // knob comes under it
+        if (!dragSlider_ && touchGrab_)
+        {
+            dragSlider_ = true;
+            dragBeginPosition_ = position - knob_->GetSize() / 2;
+        }
     }
 }
 
@@ -229,12 +240,20 @@ bool Slider::FilterImplicitAttributes(XMLElement& dest) const
 void Slider::UpdateSlider()
 {
     const IntRect& border = knob_->GetBorder();
+    // buildat [KIT_TYPE_EDITOR]: a scroll bar's knob long enough to hit on a
+    // long text or list too, but never over half its track
+    int least = 0;
+    if (GetParent() && GetParent()->IsInstanceOf<ScrollBar>())
+    {
+        const bool across = orientation_ == O_HORIZONTAL;
+        least = Min(Max(32, across ? GetHeight() : GetWidth()), (across ? GetWidth() : GetHeight()) / 2);
+    }
 
     if (range_ > 0.0f)
     {
         if (orientation_ == O_HORIZONTAL)
         {
-            int sliderLength = (int)Max((float)GetWidth() / (range_ + 1.0f), (float)(border.left_ + border.right_));
+            int sliderLength = (int)Max((float)GetWidth() / (range_ + 1.0f), (float)Max(border.left_ + border.right_, least));
 
             if (knob_->IsFixedWidth())
                 sliderLength = knob_->GetWidth();
@@ -251,7 +270,7 @@ void Slider::UpdateSlider()
         }
         else
         {
-            int sliderLength = (int)Max((float)GetHeight() / (range_ + 1.0f), (float)(border.top_ + border.bottom_));
+            int sliderLength = (int)Max((float)GetHeight() / (range_ + 1.0f), (float)Max(border.top_ + border.bottom_, least));
 
             if (knob_->IsFixedHeight())
                 sliderLength = knob_->GetHeight();

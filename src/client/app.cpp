@@ -338,9 +338,10 @@ static void web_text_sync(magic::UI *ui)
 // phone's browser opens its on-screen keyboard only for a focus made in the
 // user's own touch event, and web_text_sync() focuses the stand-in a frame
 // after it. So on a page with a touchscreen the editable LineEdits shown
-// are given to the page whenever they change, "x,y,w,h,secret;" each in
-// the canvas's pixels, the topmost last; index.html's touchend focuses the
-// stand-in for the one tapped, inside the event. Each by what of it is in
+// are given to the page whenever they change, "x,y,w,h,kind;" each in
+// the canvas's pixels, the topmost last (kind: 1 a secret one, 2 a
+// multi-line one whose text glides, which a tap only stops); index.html's
+// touchend focuses the stand-in for the one tapped, inside the event. Each by what of it is in
 // sight: clipped by what it scrolls in (a ScrollView, its window), and none
 // under another element at that part's middle -- the phone test of
 // 2026-11-12 had a field scrolled out of a pane take the taps over it.
@@ -396,7 +397,8 @@ static void web_fields_publish(magic::UI *ui)
 			snprintf(buf, sizeof buf, "%d,%d,%d,%d,%d;", (int)(r.left_ * k),
 					(int)(r.top_ * k), (int)((r.right_ - r.left_) * k),
 					(int)((r.bottom_ - r.top_) * k),
-					!e->IsTextCopyable() || e->GetEchoCharacter() ? 1 : 0);
+					!e->IsTextCopyable() || e->GetEchoCharacter() ? 1 :
+					e->IsTouchScrolling() ? 2 : 0);
 			out += buf;
 		}
 	}

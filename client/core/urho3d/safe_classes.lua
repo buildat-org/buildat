@@ -2482,6 +2482,13 @@ function M.define(dst, util)
 			-- its own); a range past the text draws nothing
 			AddBoldRange = util.self_function("AddBoldRange", {},
 					{"Text", "number", "number"}),
+			-- The same in a colour of its own ([KIT_TYPE_EDITOR]: a code
+			-- field's, ui_utils.code_field): the ranges in the text's
+			-- order, cheap to change (the text is not laid out again)
+			AddColorRange = util.self_function("AddColorRange", {},
+					{"Text", "number", "number", "Color"}),
+			ClearColorRanges = util.self_function("ClearColorRanges", {},
+					{"Text"}),
 			-- The background under the mouse: a dropdown's entries
 			SetHoverColor = util.self_function("SetHoverColor", {},
 					{"Text", "Color"}),
@@ -2591,6 +2598,13 @@ function M.define(dst, util)
 
 	util.wc("LineEdit", {
 		inherited_from_by_wrapper = dst.BorderImage,
+		instance = {
+			-- The characters in sight in a multi-line field, the first (x)
+			-- and the one after the last (y) ([KIT_TYPE_EDITOR]: what
+			-- ui_utils.code_field colours)
+			GetCharsShown = util.self_function("GetCharsShown",
+					{dst.IntVector2}, {"LineEdit"}),
+		},
 		properties = {
 			-- **What is in the field**, which nothing could read: a
 			-- sandboxed screen could make a text field and never learn
@@ -2634,6 +2648,10 @@ function M.define(dst, util)
 			-- Enter breaks the line, Ctrl+Enter finishes, the text wraps
 			-- ([HEARTH_MVP]: a message has paragraphs)
 			multiLine = util.simple_property("boolean"),
+			-- Over 0: Tab indents by this many spaces in a multi-line
+			-- field, Shift+Tab takes them away, Ctrl+Tab moves the focus
+			-- ([KIT_TYPE_EDITOR])
+			tabSpaces = util.simple_property("number"),
 			-- How far its text is scrolled (y: minus the pixels scrolled
 			-- down), for a scroll bar beside a multi-line field
 			-- ([KIT_AGENT_FEEDBACK_1117]); the caret and the wheel move it too

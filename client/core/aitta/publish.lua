@@ -626,9 +626,11 @@ page_page = function(message)
 			"release. The description: at most 20000 characters, a blank " ..
 			"line between paragraphs; an http(s):// address becomes a link.",
 			DIM)
-	local e = add_edit(w, desc or "")
+	local er = add_row(w)
+	local e = add_edit(er, desc or "")
 	e.multiLine = true
 	e:SetFixedHeight(220)
+	require("buildat/extension/ui_utils").safe.text_bar(er, e, "aitta page")
 	shots = shots or {}
 	add_text(w, #shots .. " screenshots (PNG or JPEG, at most 8, each at most " ..
 			"1920 px and 2 MB, in name order) in " ..

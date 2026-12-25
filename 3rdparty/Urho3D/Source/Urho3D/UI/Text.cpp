@@ -309,6 +309,8 @@ void Text::DecodeToUnicode()
 
 void Text::SetText(const String& text)
 {
+    // buildat: the same text keeps its color ranges (an edit sets it at each cursor move)
+    const bool same = text == text_;
     if (autoLocalizable_)
     {
         stringId_ = text;
@@ -323,6 +325,8 @@ void Text::SetText(const String& text)
     DecodeToUnicode();
     ValidateSelection();
     boldRanges_.Clear();
+    if (!same)
+        colorRanges_.Clear();
     UpdateText();
 }
 
@@ -333,6 +337,23 @@ void Text::AddBoldRange(unsigned start, unsigned length)
     boldRanges_.Push(start);
     boldRanges_.Push(length);
     charLocationsDirty_ = true;
+}
+
+void Text::AddColorRange(unsigned start, unsigned length, const Color& color)
+{
+    // (one past the text draws nothing: so there are never more than characters)
+    if (!length || start >= unicodeText_.Size() || (colorRanges_.Size() && start < colorRanges_.Back().end_))
+        return;
+    ColorRange r;
+    r.start_ = start;
+    r.end_ = length > M_MAX_UNSIGNED - start ? M_MAX_UNSIGNED : start + length;
+    r.color_ = color;
+    colorRanges_.Push(r);
+}
+
+void Text::ClearColorRanges()
+{
+    colorRanges_.Clear();
 }
 
 void Text::SetTextAlignment(HorizontalAlignment align)
@@ -760,7 +781,7 @@ void Text::UpdateCharLocations()
                     for (unsigned r = 0; r + 1 < boldRanges_.Size() && !bold; r += 2)
                         bold = printToText_[i] >= boldRanges_[r] &&
                             printToText_[i] - boldRanges_[r] < boldRanges_[r + 1];
-                    pageGlyphLocations_[glyph->page_].Push(GlyphLocation(x, y, glyph, bold));
+                    pageGlyphLocations_[glyph->page_].Push(GlyphLocation(x, y, glyph, bold, printToText_[i]));
                 }
                 x += glyph->advanceX_;
                 if (i < printText_.Size() - 1)
@@ -841,18 +862,51 @@ void Text::ConstructBatch(UIBatch& pageBatch, const PODVector<GlyphLocation>& pa
     else
         pageBatch.SetColor(*color);
 
-    for (unsigned i = 0; i < pageGlyphLocation.Size(); ++i)
+    // buildat [KIT_TYPE_EDITOR]: only the rows within the scissor (a long
+    // text in a scrolled field was drawn whole each frame). The glyphs are in
+    // the rows' order; a row to spare for what a glyph reaches over its own.
+    // No scissor is Text3D's
+    unsigned first = 0, last = pageGlyphLocation.Size();
+    const IntRect& scissor = pageBatch.scissor_;
+    if (scissor != IntRect::ZERO && last)
+    {
+        const float top = scissor.top_ - GetScreenPosition().y_ - dy - 2 * rowHeight_;
+        const float bottom = scissor.bottom_ - GetScreenPosition().y_ - dy + rowHeight_;
+        for (unsigned end = last; first < end;)
+        {
+            unsigned mid = (first + end) / 2;
+            if (pageGlyphLocation[mid].y_ < top)
+                first = mid + 1;
+            else
+                end = mid;
+        }
+        while (last > first && pageGlyphLocation[last - 1].y_ > bottom)
+        {
+            // By halves while the middle is under it too
+            unsigned mid = (first + last) / 2;
+            last = pageGlyphLocation[mid].y_ > bottom ? mid : last - 1;
+        }
+    }
+
+    // buildat: the color ranges, walked along with the glyphs
+    unsigned range = 0;
+    for (unsigned i = first; i < last; ++i)
     {
         const GlyphLocation& glyphLocation = pageGlyphLocation[i];
         const FontGlyph& glyph = *glyphLocation.glyph_;
+        while (range < colorRanges_.Size() && colorRanges_[range].end_ <= glyphLocation.char_)
+            ++range;
+        const bool colored = !color && range < colorRanges_.Size() && colorRanges_[range].start_ <= glyphLocation.char_;
         // A bold glyph: full white, unless it is an effect's pass, and drawn again 1 unit to the right
         // simplified: 1 UI unit, wider than a pixel at a UI scale over 1; a bold face of the font is the upgrade
-        if (glyphLocation.bold_ && !color)
+        if (colored)
+            pageBatch.SetColor(colorRanges_[range].color_);
+        else if (glyphLocation.bold_ && !color)
             pageBatch.SetColor(Color::WHITE);
         for (int pass = 0; pass < (glyphLocation.bold_ ? 2 : 1); ++pass)
             pageBatch.AddQuad(dx + pass + glyphLocation.x_ + glyph.offsetX_, dy + glyphLocation.y_ + glyph.offsetY_, glyph.width_,
                 glyph.height_, glyph.x_, glyph.y_, glyph.texWidth_, glyph.texHeight_);
-        if (glyphLocation.bold_ && !color)
+        if (colored || (glyphLocation.bold_ && !color))
             pageBatch.SetDefaultColor();
     }
 

@@ -15,6 +15,7 @@ class LineEdit : public BorderImage
     void SetTextSelectable(bool enable);
     void SetTextCopyable(bool enable);
     void SetMultiLine(bool enable);
+    void SetTabSpaces(unsigned spaces);
 
     const String GetText() const;
     unsigned GetCursorPosition() const;
@@ -26,6 +27,8 @@ class LineEdit : public BorderImage
     bool IsTextCopyable() const;
     bool IsMultiLine() const;
     bool WheelScrolls(int delta) const;
+    unsigned GetTabSpaces() const;
+    IntVector2 GetCharsShown() const;
     Text* GetTextElement() const;
     BorderImage* GetCursor() const;
 
@@ -38,6 +41,7 @@ class LineEdit : public BorderImage
     tolua_property__is_set bool textSelectable;
     tolua_property__is_set bool textCopyable;
     tolua_property__is_set bool multiLine;
+    tolua_property__get_set unsigned tabSpaces;
     tolua_readonly tolua_property__get_set Text* textElement;
     tolua_readonly tolua_property__get_set BorderImage* cursor;
 };

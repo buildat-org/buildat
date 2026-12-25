@@ -50,6 +50,10 @@ public:
     /// React to mouse click begin.
     virtual void OnClickBegin
         (const IntVector2& position, const IntVector2& screenPosition, int button, int buttons, int qualifiers, Cursor* cursor);
+    /// buildat: react to a click's or a tap's end.
+    virtual void OnClickEnd
+        (const IntVector2& position, const IntVector2& screenPosition, int button, int buttons, int qualifiers, Cursor* cursor,
+            UIElement* beginElement);
     /// React to mouse doubleclick.
     virtual void OnDoubleClick
         (const IntVector2& position, const IntVector2& screenPosition, int button, int buttons, int qualifiers, Cursor* cursor);
@@ -125,6 +129,19 @@ public:
     /// buildat: return whether a wheel of delta would scroll the text: a
     /// multi-line edit with more to show that way.
     bool WheelScrolls(int delta) const;
+
+    /// buildat [KIT_TYPE_EDITOR]: set how many columns apart the tab stops are at which Tab puts spaces in a multi-line edit
+    /// (Shift+Tab takes them away; both the selected lines' where there are several). 0, the default: Tab moves the focus.
+    /// Ctrl+Tab does either way. At most 16.
+    void SetTabSpaces(unsigned spaces) { tabSpaces_ = Min(spaces, 16u); }
+    unsigned GetTabSpaces() const { return tabSpaces_; }
+    /// buildat [KIT_TYPE_EDITOR]: return the characters in sight in a multi-line edit: the first (x) and the one after the last (y).
+    IntVector2 GetCharsShown() const;
+    /// buildat [KIT_TYPE_EDITOR]: return whether a finger selects in it now (after a long press).
+    bool IsTouchSelecting() const { return touch_ == TOUCH_SELECT; }
+    /// buildat [KIT_TYPE_EDITOR]: return whether its text glides from a finger's drag, or a finger is down that stopped it or
+    /// scrolls it: a tap then only stops it.
+    bool IsTouchScrolling() const { return touchSpeed_ != 0.0f || touch_ == TOUCH_STOP || touch_ == TOUCH_SCROLL; }
 
     /// Return text element.
     Text* GetTextElement() const { return text_; }
@@ -205,6 +222,45 @@ protected:
     /// buildat [HEARTH_PAGE_KEYS]: the x on its wrapped row that a run of Up, Down, Page Up and Page Down keeps to, and the cursor position the last of them left (M_MAX_UNSIGNED none: the next starts a run).
     int goalX_;
     unsigned goalAt_;
+
+    /// buildat [KIT_TYPE_EDITOR]: Tab's and Shift+Tab's spaces.
+    void Indent(bool back);
+    /// buildat [KIT_TYPE_EDITOR]: scroll a multi-line edit's text to y, within its range. Return whether it moved.
+    bool ScrollTextTo(int y);
+    /// buildat [KIT_TYPE_EDITOR]: a finger on a multi-line edit: a drag scrolls the text, with a glide, a long press and a
+    /// drag after it select, a tap puts the cursor. Followed each frame.
+    void UpdateTouch(float timeStep);
+    void SelectTouchedWord(const IntVector2& position);
+    enum TouchMode
+    {
+        TOUCH_NONE = 0,
+        TOUCH_DOWN,
+        /// Down where it stopped a glide: no tap.
+        TOUCH_STOP,
+        /// A drag begun by the finger's move (a scroll) or its rest (a long press).
+        TOUCH_DRAG,
+        TOUCH_SCROLL,
+        TOUCH_SELECT
+    };
+    TouchMode touch_;
+    /// The finger, a touch ID's mask.
+    int touchButton_;
+    /// Where it went down and where it was last, and the text's scroll at first.
+    IntVector2 touchBegin_;
+    IntVector2 touchLast_;
+    int touchScroll_;
+    /// The text's speed, pixels a second, and its place while it glides.
+    float touchSpeed_;
+    float touchPlace_;
+    /// The word a long press selected.
+    unsigned touchWordStart_;
+    unsigned touchWordEnd_;
+    /// The touch before was a tap (at touchBegin_): two make a double tap.
+    bool touchTapped_;
+    /// SetTabSpaces().
+    unsigned tabSpaces_;
+    /// The edit's height at the last layout.
+    int lastHeight_;
 
 private:
     /// Handle being focused.
