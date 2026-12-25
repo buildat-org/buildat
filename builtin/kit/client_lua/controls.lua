@@ -167,10 +167,10 @@ function M.pointer_free()
 	return p == "cursor"
 end
 
--- [KIT_NO_BODY] A camera alone: rts, or kit/controls' movement none (the
+-- [KIT_NO_BODY] A camera alone: rts, or kit/controls' body false (the
 -- server's Body::camera: not stepped, drawn, hit, nor in a zone)
 function M.no_body()
-	return camera_mode() == "rts" or params().movement == "none"
+	return camera_mode() == "rts" or params().body == false
 end
 
 function M.seated()
@@ -676,6 +676,7 @@ local function log_body()
 				"fov %.1f, shaken %.3f", p.x, p.y, p.z, q.w, q.x, q.y, q.z,
 				O.camera:GetComponent("Camera").fov, (p - C.cam):Length()))
 	end
+	log:info("kit: own body " .. (M.own_body_shown() and "shown" or "not shown"))
 	-- [KIT_CAMERA_FRAME] Where the framed box's corners are on the screen (0...1)
 	local fit = C.fit
 	if fit and O.camera then
@@ -1501,7 +1502,8 @@ end
 -- the way the body faces, gather()'s)
 local function input_yaw()
 	if camera_mode() == "top_down" then
-		return tonumber(params().yaw) or 0
+		-- ([KIT_CAMERA_FRAME] a framed one's as turned, frame_turn)
+		return C.fit and C.fit.yaw or tonumber(params().yaw) or 0
 	end
 	if camera_mode() == "side" then
 		return C.face or 90
@@ -1660,8 +1662,9 @@ local function hint_used(ty, k)
 end
 function M.movement_help()
 	-- [KIT_RTS] (4z37zzo) a camera alone: [KIT_RTS_PLAYTEST_1] its keys in
-	-- rts.lua's Getting started window, no line
-	if camera_mode() == "rts" then
+	-- rts.lua's Getting started window, no line ([KIT_NO_BODY] body false:
+	-- nothing to walk)
+	if M.no_body() then
 		return ""
 	end
 	local m, list = move(), decl()[TOUCH and "touch_help" or "help"]
@@ -2134,7 +2137,9 @@ local function touch_kind()
 	if M.seated() then
 		return decl().touch or "drive"
 	end
-	return decl().touch or "stick"
+	-- ([KIT_NO_BODY] body false: taps, no stick nor Jump; rts.lua pans by
+	-- the stick)
+	return params().body == false and "tap" or decl().touch or "stick"
 end
 
 -- ([KIT_UI_INPUT_GATE] the touch bars are windows: kit.over_ui's)
@@ -2863,8 +2868,9 @@ end
 
 -- [KIT_CAMERA_FRAME] The area framed for this player: kit/controls' input
 -- frame (their own, else everyone's; 0 or none: the param frame), an entity's
--- look (M.look_frame: its middle, half sides and turn; one with none 1 m about
--- its place) or a box [x0, y0, z0, x1, y1, z1]; frame_margin m added round it.
+-- look (M.look_frame: its middle, half sides and turn; one with none what is
+-- drawn under its node, a client part's drawing, else its place) or a box
+-- [x0, y0, z0, x1, y1, z1]; frame_margin m added round it.
 -- Returns {c, half, rot} or nil (none, the entity not here yet) and a key
 -- naming it ("": none): a new key is a new framing, eased to
 local function frame_box()
@@ -2874,7 +2880,8 @@ local function frame_box()
 	if v == nil then
 		v = t[""]
 	end
-	if type(v) ~= "table" and (tonumber(v) or 0) <= 0 then
+	if type(v) == "table" and #v ~= 6 or type(v) ~= "table" and
+			(tonumber(v) or 0) <= 0 then
 		v = math.floor(tonumber(params().frame) or 0)
 	end
 	local m = math.max(0, tonumber(params().frame_margin) or 0.5)
@@ -2898,9 +2905,32 @@ local function frame_box()
 	end
 	local c, half, rot = M.look_frame(n)
 	if not c then
+		-- (the drawables' boxes' union, as module.lua's cull walks them)
 		local p = n.node.worldPosition
-		c, half, rot = magic.Vector3(p.x, p.y, p.z), magic.Vector3(0.5, 0.5, 0.5),
-				magic.Quaternion(1, 0, 0, 0)
+		local a, b = {p.x, p.y, p.z}, {p.x, p.y, p.z}
+		local any = false
+		local function walk(node)
+			for _, kind in ipairs({"StaticModel", "CustomGeometry", "Text3D"}) do
+				local d = node:GetComponent(kind)
+				local bb = d and d.enabled and d.worldBoundingBox
+				local lo, hi = bb and bb.min, bb and bb.max
+				if lo and hi.x >= lo.x then
+					local l, h = {lo.x, lo.y, lo.z}, {hi.x, hi.y, hi.z}
+					for i = 1, 3 do
+						a[i] = any and math.min(a[i], l[i]) or l[i]
+						b[i] = any and math.max(b[i], h[i]) or h[i]
+					end
+					any = true
+				end
+			end
+			for i = 0, node:GetNumChildren() - 1 do
+				walk(node:GetChild(i))
+			end
+		end
+		walk(n.node)
+		c = magic.Vector3((a[1] + b[1]) / 2, (a[2] + b[2]) / 2, (a[3] + b[3]) / 2)
+		half = magic.Vector3((b[1] - a[1]) / 2, (b[2] - a[2]) / 2, (b[3] - a[3]) / 2)
+		rot = magic.Quaternion(1, 0, 0, 0)
 	end
 	return {c = c, half = half + mv, rot = rot}, key
 end
@@ -2935,7 +2965,7 @@ local function frame_fit(b, pitch, yaw, asp, ortho, fov, dist)
 		ax, bx = math.max(ax, x - th * z), math.max(bx, -x - th * z)
 	end
 	if ortho then
-		local size = 2 * math.max(hy, hx / asp)
+		local size = math.max(0.01, 2 * math.max(hy, hx / asp))
 		return b.c - f * (dist - zmin), q, size, size
 	end
 	local Z = math.min(-(ay + by) / (2 * tv), -(ax + bx) / (2 * th), zmin - 0.5)
@@ -3020,6 +3050,9 @@ local function place_camera(dt, at)
 	end
 	C.follow = at
 	C.chase_dist, C.fp_follow = nil, nil
+	-- ([KIT_CAMERA_FRAME] the last frame's, a blend's start; the size set
+	-- once at the end, fsize)
+	local was_ortho, size0 = cam.orthographic, cam.orthoSize
 	cam.orthographic = false
 	-- [KIT_CAMERA_FRAME] (top_down and side: what they follow left alone)
 	local fb, fkey = nil, ""
@@ -3048,11 +3081,11 @@ local function place_camera(dt, at)
 	local aspect = magic.ui.root.width / math.max(1, magic.ui.root.height)
 	local fsize = nil
 	if fb then
-		-- [KIT_CAMERA_FRAME] Fitted to this screen (the window's, the
-		-- viewport's), at top_down's angle and yaw (frame_turn: a quarter
-		-- round where that shows it larger), side's level along +z
-		local g = magic.graphics
-		local asp = g.width / math.max(1, g.height)
+		-- [KIT_CAMERA_FRAME] Fitted to this screen (the UI root's shape, as
+		-- the view's: a resize's at once; a scripted client's world stays its
+		-- -w size in a letterbox), at top_down's angle and yaw (frame_turn: a
+		-- quarter round where that shows it larger), side's level along +z
+		local g, asp = magic.graphics, aspect
 		local pitch = mode == "side" and 0 or tonumber(par.angle) or 60
 		local yaw = mode == "side" and 0 or tonumber(par.yaw) or 0
 		local ortho, h = par.ortho == true, tonumber(par.height) or 14
@@ -3100,11 +3133,7 @@ local function place_camera(dt, at)
 				-f[1] * s + f[2] * c + oz)
 		want_pos = target - d * h
 		if par.ortho == true then
-			cam.orthographic = true
-			-- (set only as it changes: the side camera's below says why)
-			if math.abs(cam.orthoSize - h) > 1e-4 then
-				cam.orthoSize = h
-			end
+			cam.orthographic, fsize = true, h
 		end
 	elseif mode == "side" then
 		-- [KIT_PLANE] Across the plane from the body, looking along +z (x right, y
@@ -3138,10 +3167,7 @@ local function place_camera(dt, at)
 			-- Its size set only as it changes: a set makes its aspect 1 until the
 			-- next frame's view, and kit_point_at's WorldToScreenPoint was off)
 			cam.orthographic = true
-			local size = 2 * dist * math.tan(math.rad(cam.fov) / 2)
-			if math.abs(cam.orthoSize - size) > 1e-4 then
-				cam.orthoSize = size
-			end
+			fsize = 2 * dist * math.tan(math.rad(cam.fov) / 2)
 			want_pos = magic.Vector3(want_pos.x, want_pos.y, pz - clip)
 		else
 			C.near0 = cam.nearClip
@@ -3250,7 +3276,7 @@ local function place_camera(dt, at)
 			local q = node.rotation
 			C.fblend = {t = 0, len = len, p = magic.Vector3(C.cam.x, C.cam.y, C.cam.z),
 				q = magic.Quaternion(q.w, q.x, q.y, q.z),
-				s = C.ortho_was and cam.orthoSize or nil}
+				s = was_ortho and size0 or nil}
 			log:info("kit: frame blend to " .. (fkey ~= "" and fkey or "none") ..
 					" from " .. (C.fkey ~= "" and C.fkey or "none") ..
 					string.format(" over %.2f s", len))
@@ -3266,9 +3292,8 @@ local function place_camera(dt, at)
 				4 * k * (1 - k)
 		rot = fbl.q:Slerp(rot, k)
 		want_pos = fbl.p + (want_pos - fbl.p) * k - rot * magic.Vector3(0, 0, lift)
-		if cam.orthographic then
-			local s1 = fsize or cam.orthoSize
-			fsize = (fbl.s and fbl.s + (s1 - fbl.s) * k or s1) + lift
+		if fsize then
+			fsize = (fbl.s and fbl.s + (fsize - fbl.s) * k or fsize) + lift
 		end
 		if k >= 1 then
 			C.fblend = nil
@@ -3279,11 +3304,11 @@ local function place_camera(dt, at)
 					want_pos.x, want_pos.y, want_pos.z, lift))
 		end
 	end
-	-- (set only as it changes: the side camera's above says why)
+	-- (set only as it changes: a set makes its aspect 1 until the next
+	-- frame's view, and kit_point_at's WorldToScreenPoint was off)
 	if fsize and math.abs(cam.orthoSize - fsize) > 1e-4 then
 		cam.orthoSize = fsize
 	end
-	C.ortho_was = cam.orthographic
 	C.cam = want_pos
 	if sh > 0 then
 		want_pos = want_pos + magic.Vector3(jitter(sh * 0.3), jitter(sh * 0.3),

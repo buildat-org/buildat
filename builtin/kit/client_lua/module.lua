@@ -3021,8 +3021,8 @@ function M.play_target(origin, dir, reach, solid)
 	-- server has it: the body's feet and a half, or their entity's), not
 	-- the ray's reach past a camera far behind; one a click walks to
 	-- (kit/click_to_move) wherever it is
-	-- ([KIT_NO_BODY] a camera alone: from anywhere in the view)
-	local alone = M.no_body and M.no_body()
+	-- ([KIT_NO_BODY] kit/controls' body false: from anywhere in the view)
+	local alone = M.controls_params and M.controls_params().body == false
 	if alone then
 		reach = math.max(reach, 200)
 	end

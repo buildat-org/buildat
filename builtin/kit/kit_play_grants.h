@@ -1941,10 +1941,9 @@
 		b.ride = 0;
 		// [KIT_SCENE_TREE] the nearest kit/controls' movement, its parameters
 		// the nearest copy's of it ([KIT_RTS] none for a camera "rts";
-		// [KIT_NO_BODY] a movement "none" the same: a camera alone)
+		// [KIT_NO_BODY] body false the same: a camera alone)
 		const json::Value cp = controls_params(scene, player);
-		b.camera = jstr(cp, "camera") == "rts" ||
-				jstr(cp, "movement", "kit/walker") == "none";
+		b.camera = jstr(cp, "camera") == "rts" || cp.get("body").is_false();
 		type = scene_holds(scene) || b.camera ? ss_() :
 				jstr(cp, "movement", "kit/walker");
 		if(!is_movement(type)){
