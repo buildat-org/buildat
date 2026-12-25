@@ -300,8 +300,10 @@ server handler on_params
 server handler on_reload
 server handler on_remove
 server handler on_report
+server handler on_rise
 server handler on_session_end
 server handler on_session_start
+server handler on_sit
 server handler on_start
 server handler on_timer
 server handler on_tool
@@ -1527,6 +1529,8 @@ type kit/sea_vessel input steer | number
 type kit/sea_vessel input throttle | number
 type kit/seat | version 1
 type kit/seat handlers
+type kit/seat param frame | {"default": 0, "kind": "entity"}
+type kit/seat param pitch | {"default": 45, "kind": "number", "max": 90, "min": 10}
 type kit/seat param use | {"default": "all", "kind": "string"}
 type kit/senses | version 1
 type kit/senses handlers | on_input on_start on_timer
@@ -1652,18 +1656,19 @@ type kit/symmetry param mode | {"choices": ["mirrored", "rotational"], "default"
 type kit/symmetry param slice | {"choices": ["+x", "-x", "+z", "-z", "+x+z", "-x+z", "-x-z", "+x-z"], "default": "+x", "kind": "string"}
 type kit/symmetry param slices | {"choices": ["halves", "quadrants"], "default": "halves", "kind": "string"}
 type kit/table | version 1
-type kit/table handlers | on_away on_input on_join on_start on_timer
+type kit/table handlers | on_away on_input on_join on_rise on_sit on_start on_timer
 type kit/table param bots | {"default": false, "kind": "bool"}
 type kit/table param follow | {"choices": ["own", "turn", "none"], "default": "own", "kind": "string"}
 type kit/table param max_seats | {"default": 8, "kind": "number", "max": 32, "min": 1}
 type kit/table param min_seats | {"default": 1, "kind": "number", "max": 32, "min": 1}
 type kit/table param mode | {"choices": ["all", "order", "free"], "default": "all", "kind": "string"}
-type kit/table param order | {"choices": ["join", "random", "name"], "default": "join", "kind": "string"}
+type kit/table param order | {"choices": ["join", "random", "name", "chair"], "default": "join", "kind": "string"}
 type kit/table param rounds | {"default": 0, "kind": "number", "max": 10000, "min": 0}
 type kit/table param seat_type | {"default": "", "kind": "string"}
 type kit/table param settle | {"default": 1, "kind": "number", "max": 60, "min": 0}
 type kit/table param time_from | {"choices": ["first", "start"], "default": "first", "kind": "string"}
 type kit/table param time_limit | {"default": 0, "kind": "number", "max": 86400, "min": 0}
+type kit/table param who | {"choices": ["everyone", "chairs"], "default": "everyone", "kind": "string"}
 type kit/table input act | any
 type kit/table input done | none
 type kit/table input next | string

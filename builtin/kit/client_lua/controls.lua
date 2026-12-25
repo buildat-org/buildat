@@ -178,6 +178,17 @@ function M.seated()
 	return s > 0 and s or nil
 end
 
+-- [KIT_TABLE_IN_WORLD] In a chair: {at = its table, frame = what its view
+-- frames} (either nil: none), nil in none; chair_view: one with a view (the
+-- server sends it as kit/controls' frame, top_down, the pointer a cursor)
+function M.chair()
+	return C.ctl and type(C.ctl.chair) == "table" and C.ctl.chair or nil
+end
+function M.chair_view()
+	local ch = M.chair()
+	return ch and tonumber(ch.frame) ~= nil and ch or nil
+end
+
 -- [KIT_VEHICLE_MOVEMENTS] What a seat held drives: it or what it is on
 function M.vehicle_of(seat)
 	return C.ctl and tonumber(C.ctl.vehicle) or seat
@@ -545,8 +556,11 @@ buildat.sub_packet("kit:body", function(data)
 		-- A vehicle's facing; a walker's view kept, or turned the way the
 		-- server says, level ([KIT_SPAWNER_PLAYERS]: a spawner's facing)
 		local look, facing = tonumber(b.look), ""
+		-- ([KIT_TABLE_IN_WORLD] a framed table's chair: kept for when they rise)
 		if M.seated() and tonumber(C.s.yaw) then
-			C.yaw = tonumber(C.s.yaw)
+			if not M.chair_view() then
+				C.yaw = tonumber(C.s.yaw)
+			end
 		elseif look and look == look then
 			C.yaw = look % 360
 			C.pitch = 0
@@ -977,6 +991,30 @@ function frame_parent(n)
 		n.fp, n.fp_was = fp, fp
 	end
 	return n.fp[1], n.fp[2]
+end
+
+-- [KIT_TABLE_IN_WORLD] Whether a click may reach entity id by the chairs, as
+-- the server's chair_reach has it: from a chair with a view, what is at its table
+-- alone; standing, nothing at a table that is its chairs' only
+function M.chair_reach(id)
+	local ch, view = M.chair(), M.chair_view()
+	local n = P.nodes[id]
+	if not n or not view and (M.no_body() or type(n.show) == "table" and n.show.chair) then
+		return true
+	end
+	for _ = 1, 17 do
+		if not n then
+			break
+		end
+		if view and (id == view.at or id == view.frame) then
+			return true
+		elseif not view and type(n.show) == "table" and n.show.chairs then
+			return ch ~= nil and ch.at == id
+		end
+		id = select(2, frame_parent(n))
+		n = P.nodes[id]
+	end
+	return not view
 end
 
 -- What moves an entity's node: its own object's links, those of what it is under, or
@@ -1668,6 +1706,9 @@ function M.movement_help()
 	if M.no_body() then
 		return ""
 	end
+	if M.chair() then
+		return TOUCH and "Exit: get up" or M.key_text("{key:exit}: get up  Esc: menu")
+	end
 	local m, list = move(), decl()[TOUCH and "touch_help" or "help"]
 	if not m or type(list) ~= "table" then
 		return nil
@@ -2169,7 +2210,7 @@ end
 -- ---- The touchscreen ([FP_TOUCH] 3, floorplanner's walking)
 local function touch_kind()
 	if M.seated() then
-		return decl().touch or "drive"
+		return M.chair() and "tap" or decl().touch or "drive"
 	end
 	-- ([KIT_NO_BODY] body false: taps, no stick nor Jump; rts.lua pans by
 	-- the stick)
@@ -4090,7 +4131,7 @@ magic.SubscribeToEvent("Update", function(_, data)
 	M.draw_players(not M.no_body() and at or nil,
 			mode == "side" and input_yaw() or view_yaw(), C.pitch, bd_h(),
 			mode ~= "first_person" and
-			not seat and not M.spectating())
+			(not seat or M.chair() and not M.chair_view()) and not M.spectating())
 	impact_marker(dt)
 	effects(dt)
 end)

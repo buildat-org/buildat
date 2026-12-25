@@ -2296,6 +2296,10 @@ struct Module: public interface::Module, public Interface
 		// [KIT_RTS] kit/controls' camera "rts": a camera alone, no body (no
 		// movement stepped, not drawn, not hit, in no zone)
 		bool camera = false;
+		// [KIT_TABLE_IN_WORLD] in a chair (chair()): seat is it, no movement
+		// stepped; stood: the state they sat down from, put back as they rise
+		bool chair = false;
+		json::Value stood;
 	};
 	static constexpr int64_t SETTLE_US = 500000;
 	// [KIT_RTS] Whether a player is a camera alone (Body::camera)
@@ -2774,9 +2778,26 @@ struct Module: public interface::Module, public Interface
 	{
 		const Type &ty = m_types[in.type];
 		return ty.usable && (ty.handlers.count("on_use") || (m_host.controls &&
-				ty.decl.get("seat").is_true() && vehicle_of(e)));
+				ty.decl.get("seat").is_true()));
 	}
 	bool has_seat(const Entity &e);
+	// [KIT_TABLE_IN_WORLD] A chair: a seat with no movement on it or on what it
+	// is under. A table: the nearest entity a chair is under with a type hearing
+	// on_sit (kit/table), 0 none; by_chairs: one whose parameter who is
+	// "chairs", it and what is under it only for those sitting at it
+	bool chair(const Entity &e);
+	bool by_chairs(const Instance &in)
+	{
+		return m_types[in.type].handlers.count("on_sit") &&
+				jstr(in.params, "who") == "chairs";
+	}
+	uint64_t table_over(uint64_t id, bool by_chairs_only);
+	uint64_t chair_frame(uint64_t seat, double *pitch = nullptr);
+	bool under(uint64_t id, uint64_t top);
+	int chair_reach(size_t peer, const Entity &e, ss_ *why);
+	bool table_hears(size_t peer, const Entity &e);
+	void sit(size_t peer, uint64_t id);
+	void sit_runs(const char *handler, size_t peer, uint64_t id);
 	bool may_use(size_t peer, const Entity &e, const Instance &in, ss_ *why);
 	void seat(size_t peer, uint64_t id);
 	void unseat(size_t peer, Body &b, bool put = true);

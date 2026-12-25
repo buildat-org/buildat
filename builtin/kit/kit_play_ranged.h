@@ -2304,6 +2304,8 @@
 			scene_of(it->second, &scene);
 		if(it == m_entities.end() || (scene != pe.scene && !root_ui(it->second)))
 			return drop("no such entity in their scene");
+		if(!table_hears(packet.sender, it->second)) // [KIT_TABLE_IN_WORLD]
+			return drop("not sitting at its table");
 		size_t comp = it->second.comps.size();
 		for(size_t i = 0; i < it->second.comps.size() && comp == it->second.comps.size(); i++){
 			const Type &t = m_types[it->second.comps[i].type];

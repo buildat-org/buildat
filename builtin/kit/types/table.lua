@@ -56,7 +56,25 @@ local function acting(c, s)
 			mode == "free" and s.act or mode == "order" and s.seat == st.at)
 end
 
+-- The children that are seats, in id order, and each by its id. [KIT_TABLE_IN_WORLD]
+-- who chairs: its kit/seats, a seat the one its player sat on
+local function kids(c)
+	local l, at, ty = {}, {}, c.params.seat_type
+	if ty == "" and c.params.who == "chairs" then
+		ty = "kit/seat"
+	end
+	for _, k in ipairs(c.children or {}) do
+		if ty == "" or k.types[ty] then
+			l[#l + 1], at[k.id] = k.id, true
+		end
+	end
+	return l, at
+end
+
 local function eligible(c, p)
+	if c.params.who == "chairs" and not p.camera then
+		return p.here and not p.away and select(2, kids(c))[p.seat or 0] ~= nil
+	end
 	return p.here and not p.away and (not p.bot or c.params.bots)
 end
 
@@ -70,6 +88,16 @@ local function by_of(c, by)
 	return "app"
 end
 
+-- Whether a seated player sits at the table (who chairs)
+local function sits(c, by)
+	for _, p in ipairs(c.params.who == "chairs" and c.players or {}) do
+		if p.by == by then
+			return eligible(c, p)
+		end
+	end
+	return true
+end
+
 -- The shared roster: the seats in order, each state acting, waiting (order
 -- mode, not their turn; free: not picked), done, away or gone (away for good); then the
 -- players watching
@@ -78,7 +106,7 @@ local function roster(c)
 	for _, s in ipairs(c.state.seats) do
 		if s.seat > 0 then
 			local gone = by_of(c, s.by) == "app"
-			s.away = s.away or gone
+			s.away = s.away or gone or not sits(c, s.by)
 			s.state = gone and "gone" or s.away and "away" or
 					(s.done or not playing(c)) and "done" or acting(c, s) and
 					"acting" or "waiting"
@@ -112,12 +140,20 @@ local function out(c, name, value, by)
 	c:send(c.id, name, value, by or "app", {kit = false})
 end
 
--- A camera on a seat (0: the controls' own frame); by nil: everyone's
+-- A camera on a seat (0: the controls' own frame); by nil: everyone's (who
+-- chairs: everyone's at the table)
 local function frame(c, id, by)
 	local s1 = c.state.seats[1]
-	if c.params.follow ~= "none" and s1 and s1.entity > 0 and
-			(not by or by:match("^player:")) then
-		c:emit("frame", id, by or "app")
+	if c.params.follow == "none" or not s1 or s1.entity <= 0 or
+			by and not by:match("^player:") then
+		return
+	elseif by or c.params.who ~= "chairs" then
+		return c:emit("frame", id, by or "app")
+	end
+	for _, p in ipairs(c.players or {}) do
+		if eligible(c, p) then
+			c:emit("frame", id, p.by)
+		end
 	end
 end
 
@@ -361,13 +397,8 @@ local function start(c)
 		end
 		finish(c, "stopped")
 	end
-	local kids, ty = {}, c.params.seat_type
-	for _, k in ipairs(c.children or {}) do
-		if ty == "" or k.types[ty] then
-			kids[#kids + 1] = k.id
-		end
-	end
-	local max = #kids > 0 and math.min(#kids, c.params.max_seats) or
+	local ids = kids(c)
+	local max = #ids > 0 and math.min(#ids, c.params.max_seats) or
 			c.params.max_seats
 	local pl, key, rank = {}, {}, {}
 	for i, by in ipairs(st.came) do
@@ -377,15 +408,16 @@ local function start(c)
 		if eligible(c, p) then
 			pl[#pl + 1] = p
 			key[p.by] = c.params.order == "random" and math.random() or
-					c.params.order == "name" and p.name or rank[p.by] or
-					1e6 + i
+					c.params.order == "name" and p.name or
+					(c.params.order == "chair" and p.seat or 1e6 + (rank[p.by] or 1e6 + i))
 		end
 	end
 	table.sort(pl, function(a, b) return key[a.by] < key[b.by] end)
 	local l, began, names = {}, {}, {}
 	for i = 1, math.min(#pl, max) do
 		local p = pl[i]
-		l[i] = {by = p.by, name = p.name, seat = i, entity = kids[i] or 0,
+		l[i] = {by = p.by, name = p.name, seat = i,
+			entity = c.params.who == "chairs" and p.seat or ids[i] or 0,
 			done = false, away = false}
 		began[i] = {by = p.by, name = p.name, seat = i, entity = l[i].entity}
 		names[i] = p.name
@@ -413,6 +445,46 @@ local function start(c)
 		return arm(c)
 	end
 	round(c)
+end
+
+-- A player here (who chairs: sat down, the last to come), back if seated
+local function arrive(c, by, last)
+	-- the order they came (order join): those still listed, a newcomer
+	-- last
+	local l, seen = {}, false
+	for _, b in ipairs(c.state.came) do
+		if by_of(c, b) == b and not (last and b == by) then
+			l[#l + 1], seen = b, seen or b == by
+		end
+	end
+	if not seen then
+		l[#l + 1] = by
+	end
+	c.state.came = l
+	local s = seat_of(c, by)
+	if s and s.away then
+		s.away = false
+		c:log("back", s.name, "seat", s.seat)
+		if playing(c) then
+			out(c, "back", by, by)
+			if c.params.follow ~= "turn" or c.params.mode ~= "order" then
+				frame(c, s.entity, by)
+			end
+		end
+	end
+	check(c)
+end
+
+local function leave(c, by)
+	local s = seat_of(c, by)
+	if s and not s.away then
+		s.away = true
+		c:log("away", s.name, "seat", s.seat)
+		if playing(c) then
+			out(c, "left", by, by)
+		end
+	end
+	check(c)
 end
 
 return {
@@ -443,10 +515,11 @@ return {
 		},
 		params = {
 			mode = "all: everyone acts in each round; order: one seat after another, a turn each; free: every seat plays its own rounds at its own pace, or the rules pick who acts (act).",
-			order = "The seats' order: join (as the players came), random, or name.",
+			who = "Who plays: everyone (every player in the scene), or chairs: those sitting on its chairs (kit/seats among its children, no movement over them), any number of such tables in a world; rising is away, sitting down again back, and what is at the table is used by them alone. Players with no body (kit/controls' body false) need no chair: one prefab is the whole game and a room's table. Bots with everyone only.",
+			order = "The seats' order: join (as the players came, or sat down), random, name, or chair (who chairs: as the chairs are, by their ids; else join).",
 			min_seats = "Players a game needs to start.",
 			max_seats = "Seats at most (and one a child entity where it has any); the rest watch.",
-			seat_type = "Only the children with a component of this type are seats (a deck or the dice under the table are not); empty: every child.",
+			seat_type = "Only the children with a component of this type are seats (a deck or the dice under the table are not); empty: every child (who chairs: kit/seat).",
 			bots = "Bots take seats too.",
 			rounds = "Rounds in a game (0: until stop); free mode: each seat's.",
 			settle = "Seconds after the last done before the next turn or round (free mode: after the seat's own).",
@@ -457,8 +530,9 @@ return {
 	},
 	params = {
 		mode = {type = "string", default = "all", choices = {"all", "order", "free"}},
+		who = {type = "string", default = "everyone", choices = {"everyone", "chairs"}},
 		order = {type = "string", default = "join",
-			choices = {"join", "random", "name"}},
+			choices = {"join", "random", "name", "chair"}},
 		-- (32: a time limit's run sends a timeout for each and all_done,
 		-- 64 sends a run at most)
 		min_seats = {type = "number", default = 1, min = 1, max = 32},
@@ -496,41 +570,21 @@ return {
 		roster(c)
 	end,
 	on_join = function(c, by)
-		-- the order they came (order join): those still listed, a newcomer
-		-- last
-		local l, seen = {}, false
-		for _, b in ipairs(c.state.came) do
-			if by_of(c, b) == b then
-				l[#l + 1], seen = b, seen or b == by
-			end
+		if sits(c, by) then
+			arrive(c, by)
 		end
-		if not seen then
-			l[#l + 1] = by
-		end
-		c.state.came = l
-		local s = seat_of(c, by)
-		if s and s.away then
-			s.away = false
-			c:log("back", s.name, "seat", s.seat)
-			if playing(c) then
-				out(c, "back", by, by)
-				if c.params.follow ~= "turn" or c.params.mode ~= "order" then
-					frame(c, s.entity, by)
-				end
-			end
-		end
-		check(c)
 	end,
-	on_away = function(c, by)
-		local s = seat_of(c, by)
-		if s and not s.away then
-			s.away = true
-			c:log("away", s.name, "seat", s.seat)
-			if playing(c) then
-				out(c, "left", by, by)
-			end
+	on_away = leave,
+	on_sit = function(c, by)
+		if c.params.who == "chairs" and sits(c, by) then
+			arrive(c, by, true)
 		end
-		check(c)
+	end,
+	on_rise = function(c, by)
+		if c.params.who == "chairs" then
+			frame(c, 0, by)
+			leave(c, by)
+		end
 	end,
 	on_input = function(c, input, value, by)
 		local st = c.state

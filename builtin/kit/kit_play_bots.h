@@ -2886,7 +2886,8 @@
 			// entity away) under its holder
 			if(b.seat){
 				auto si = m_entities.find(b.seat);
-				if(si == m_entities.end() || !has_seat(si->second))
+				if(si == m_entities.end() || !(b.chair ? chair(si->second) :
+						has_seat(si->second)))
 					unseat(bp.first, b);
 			}
 			// An edit changed the movement or its parameters: put again where
@@ -2896,8 +2897,8 @@
 			const uint64_t ride = b.ride;
 			body_movement(b, type, params, pi->second.scene, pi->second.player);
 			// ([KIT_FRAME_HUD] a camera alone sends no steps, so its pose's
-			// flag 16 (drawn by no client) is set here)
-			if(b.camera)
+			// flag 16 (drawn by no client) is set here; one in a chair as well)
+			if(b.camera || b.chair)
 				set_pose(bp.first, b);
 			const bool changed = params.stringify() != b.params.stringify();
 			// [KIT_PLANE] The plane turned on or off, or its spawn moved: put again
@@ -3116,6 +3117,165 @@
 		return false;
 	}
 
+	bool Module::chair(const Entity &e)
+	{
+		for(const Instance &in : e.comps)
+			if(m_types[in.type].decl.get("seat").is_true())
+				return vehicle_of(e) == nullptr;
+		return false;
+	}
+
+	uint64_t Module::table_over(uint64_t id, bool by_chairs_only)
+	{
+		auto it = m_entities.find(id);
+		for(int depth = 0; it != m_entities.end() && it->first > 1 &&
+				depth <= MAX_NEST + 2; depth++){
+			for(const Instance &in : it->second.comps)
+				if(by_chairs_only ? by_chairs(in) :
+						m_types[in.type].handlers.count("on_sit") > 0)
+					return it->first;
+			it = m_entities.find(it->second.parent);
+		}
+		return 0;
+	}
+
+	bool Module::under(uint64_t id, uint64_t top)
+	{
+		auto it = m_entities.find(id);
+		for(int depth = 0; top && it != m_entities.end() && depth <= MAX_NEST + 2;
+				depth++){
+			if(it->first == top)
+				return true;
+			it = m_entities.find(it->second.parent);
+		}
+		return false;
+	}
+
+	// What a chair's view frames: its parameter frame, else its table (0: none,
+	// a bench: the game's own camera), and how far down it looks
+	uint64_t Module::chair_frame(uint64_t seat, double *pitch)
+	{
+		auto it = m_entities.find(seat);
+		if(it == m_entities.end())
+			return 0;
+		uint64_t frame = 0;
+		for(const Instance &in : it->second.comps){
+			if(!m_types[in.type].decl.get("seat").is_true())
+				continue;
+			const json::Value &f = in.params.get("frame");
+			if(f.is_number() && f.as_number() >= 2 &&
+					m_entities.count((uint64_t)f.as_number()))
+				frame = (uint64_t)f.as_number();
+			if(pitch)
+				*pitch = num(in.params, "pitch", 45, 0, 90);
+			break;
+		}
+		return frame ? frame : table_over(it->second.parent, false);
+	}
+
+	// A click's reach by the chairs: 1 at the table the peer sits at (from any
+	// distance: the view is the table's), -1 refused (why): not at theirs, or
+	// at one that is its chairs' only and they stand; 0 the reach as ever
+	int Module::chair_reach(size_t peer, const Entity &e, ss_ *why)
+	{
+		auto bi = m_bodies.find(peer);
+		if(bi == m_bodies.end() || bi->second.camera)
+			return 0;
+		const uint64_t seat = bi->second.chair ? bi->second.seat : 0;
+		if(const uint64_t fr = seat ? chair_frame(seat) : 0){
+			if(under(e.id, fr) || under(e.id, table_over(m_entities[seat].parent, false)))
+				return 1;
+			*why = "Not at this table";
+			return -1;
+		}
+		const uint64_t t = chair(e) ? 0 : table_over(e.id, true);
+		if(!t || under(seat, t))
+			return 0;
+		*why = "Take a chair first";
+		return -1;
+	}
+
+	// Whether a client part's report to what is at a table by its chairs is
+	// from one sitting there (or a camera alone)
+	bool Module::table_hears(size_t peer, const Entity &e)
+	{
+		const uint64_t t = e.has_pos ? table_over(e.id, true) : 0;
+		auto bi = m_bodies.find(peer);
+		return !t || bi == m_bodies.end() || bi->second.camera ||
+				(bi->second.chair && under(bi->second.seat, t));
+	}
+
+	// on_sit or on_rise (c, by, id: the chair) on the chair and what it is under
+	void Module::sit_runs(const char *handler, size_t peer, uint64_t id)
+	{
+		const ss_ by = by_of(m_peers[peer].name);
+		auto it = m_entities.find(id);
+		for(int depth = 0; m_session.running && it != m_entities.end() &&
+				it->first > 1 && depth <= MAX_NEST + 2; depth++){
+			for(size_t i = 0; i < it->second.comps.size(); i++){
+				if(!m_types[it->second.comps[i].type].handlers.count(handler))
+					continue;
+				Run r;
+				r.entity = it->first;
+				r.comp = i;
+				r.handler = handler;
+				r.by = by;
+				r.args.append(by);
+				r.args.append((int64_t)id);
+				queue_run(r);
+			}
+			it = m_entities.find(it->second.parent);
+		}
+	}
+
+	// Into a chair: the body at it (its place the floor's cell, as a walker's),
+	// drawn sitting; from another chair at once, the place they stood kept.
+	// simplified: a chair moved under its sitter (a deck's) leaves them where it
+	// was; ride_moved's frame would carry them
+	void Module::sit(size_t peer, uint64_t id)
+	{
+		for(auto &o : m_bodies)
+			if(o.second.seat == id && o.first != peer){
+				log_i(MODULE, "Entity %s: %s sits there already", cs(itos(id)),
+						cs(m_peers[o.first].name));
+				tell(peer, m_peers[o.first].name+" sits there");
+				return;
+			}
+		Body &b = m_bodies[peer];
+		json::Value stood = b.stood;
+		if(b.seat && !b.chair)
+			unseat(peer, b);
+		if(b.chair){
+			unseat(peer, b, false);
+		} else {
+			stood = b.state.deepcopy();
+			json::Value vel = json::array();
+			for(int k = 0; k < 3; k++)
+				vel.append(0.0);
+			if(stood.get("vel").is_array())
+				stood.set("vel", vel);
+		}
+		b.seat = id;
+		b.chair = true;
+		b.stood = stood;
+		double w[3];
+		Turn wq;
+		world_of(m_entities[id], w, &wq);
+		json::Value st = json::object(), pos = json::array();
+		pos.append(w[0]);
+		pos.append(w[1] - 0.5);
+		pos.append(w[2]);
+		st.set("pos", pos);
+		st.set("yaw", wq.yaw());
+		b.look_yaw = wq.yaw();
+		b.look_pitch = b.dig = 0;
+		log_i(MODULE, "%s sits down on entity %s", cs(m_peers[peer].name),
+				cs(itos(id)));
+		put_body(peer, b, 0, 0, 0, 0, &st);
+		set_pose(peer, b);
+		sit_runs("on_sit", peer, id);
+	}
+
 	// [KIT_USE_ACCESS] Whether a placed peer may use an instance by its
 	// use parameter, and why not: all (or none set), owners or nobody.
 	// simplified: owners are the owners of the region deciding its cell
@@ -3149,7 +3309,7 @@
 		// [KIT_VEHICLE_MOVEMENTS] one holder a vehicle, whichever of its seats
 		Entity *ve = vehicle_of(id);
 		if(!ve)
-			return;
+			return sit(peer, id);
 		Entity &e = *ve;
 		for(auto &o : m_bodies)
 			if(o.second.seat && vehicle_of(o.second.seat) == ve && o.first != peer){
@@ -3192,6 +3352,19 @@
 		const uint64_t id = b.seat, ride = b.ride;
 		b.seat = 0;
 		b.ride = 0;
+		// [KIT_TABLE_IN_WORLD] up from a chair: where they stood
+		if(b.chair){
+			const json::Value stood = b.stood;
+			b.chair = false;
+			b.stood = json::Value();
+			log_i(MODULE, "%s rises from entity %s", cs(m_peers[peer].name),
+					cs(itos(id)));
+			sit_runs("on_rise", peer, id);
+			if(put)
+				put_body(peer, b, 0, 0, 0, 0, &stood);
+			set_pose(peer, b);
+			return;
+		}
 		log_i(MODULE, "%s leaves the seat of entity %s", cs(m_peers[peer].name),
 				cs(itos(id)));
 		// The drive's input let go

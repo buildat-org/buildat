@@ -769,11 +769,15 @@
 		if(!p.player || p.guest || p.editing || p.name.empty() || !remembers())
 			return;
 		json::Value s = json::object(), pos = json::array();
+		auto bi = m_bodies.find(peer);
+		// ([KIT_TABLE_IN_WORLD] in a chair: where they stood)
+		const json::Value &sp = bi != m_bodies.end() && bi->second.chair ?
+				bi->second.stood.get("pos") : json::Value();
 		for(int k = 0; k < 3; k++)
-			pos.append(p.pos[k]);
+			pos.append(pos_ok(sp) ? sp.at(k).as_number() + (k == 1 ? 0.5 : 0) :
+					p.pos[k]);
 		s.set("scene", p.scene);
 		s.set("pos", pos);
-		auto bi = m_bodies.find(peer);
 		s.set("yaw", bi != m_bodies.end() ? bi->second.look_yaw : 0.0);
 		m_spots.set(p.name, s);
 		m_runtime_dirty = true;

@@ -566,8 +566,8 @@ function NT.style_sources(id, ci)
 	return list
 end
 
--- [KIT_COMPONENTS] A seat with no movement or a movement with no seat does nothing:
--- said where it is added
+-- [KIT_COMPONENTS] A movement with no seat does nothing: said where it is added;
+-- [KIT_TABLE_IN_WORLD] a seat with none is a chair
 function NT.component_hint(w, e, t)
 	if not t.seat and not (t.movement and not t.root) then
 		return
@@ -578,7 +578,7 @@ function NT.component_hint(w, e, t)
 		seat, movement = seat or o.seat, movement or o.movement
 	end
 	if t.seat and not movement then
-		text(w, "No one can sit: it needs a movement (kit/car)", WARN)
+		text(w, "A chair to sit on; with a movement (kit/car) a driver's seat")
 	elseif t.movement and not seat then
 		text(w, "No one drives it: it needs a kit/seat", WARN)
 	end

@@ -2856,8 +2856,16 @@ end
 -- [KIT_FLAG_CLICK_RANGE] Those that a click does nothing to just now, put
 -- in skip: the ray goes through ([KIT_USE_WHEN_PLAYER] a per_player state:
 -- this player's own)
+-- ([KIT_TABLE_IN_WORLD] from a chair: all but what is at its table; with no body
+-- the chairs)
 function M.use_skip(skip)
+	local view = M.chair_view and M.chair_view()
+	local none = M.no_body and M.no_body()
 	for id, n in pairs(P.nodes) do
+		if view and show_of(n).usable and not M.chair_reach(id) or
+				none and show_of(n).chair then
+			skip[id] = true
+		end
 		local k = show_of(n).use_when
 		if type(k) == "string" and M.server_state(n, k) == false then
 			skip[id] = true
@@ -3162,7 +3170,9 @@ function M.play_target(origin, dir, reach, solid)
 	-- the ray's reach past a camera far behind; one a click walks to
 	-- (kit/click_to_move) wherever it is
 	-- ([KIT_NO_BODY] kit/controls' body false: from anywhere in the view)
-	local alone = M.controls_params and M.controls_params().body == false
+	-- ([KIT_TABLE_IN_WORLD] from a chair: at its table, wherever it is)
+	local view = M.chair_view and M.chair_view()
+	local alone = view or M.controls_params and M.controls_params().body == false
 	if alone then
 		reach = math.max(reach, 200)
 	end
@@ -3183,6 +3193,10 @@ function M.play_target(origin, dir, reach, solid)
 		end
 	end
 	local id, et, usable = M.pick_entity(origin, dir, reach, M.use_skip(skip))
+	if view then
+		return {left = id and (usable and {kind = "use", id = id} or {kind = "refused",
+				why = "Locked: used through its links only"}) or nil}
+	end
 	local hit, front, vt
 	solid = with_terrain(solid)
 	if solid then
@@ -3238,6 +3252,8 @@ function M.play_target(origin, dir, reach, solid)
 				math.floor(p.y + 1e-4), math.floor(p.z + 1e-4))
 		if not usable then
 			ok, why = false, "Locked: used through its links only"
+		elseif not M.chair_reach(id) then
+			ok, why = false, "Take a chair first"
 		end
 		t.left = ok and {kind = "use", id = id} or {kind = "refused", why = why}
 		return t
@@ -4384,7 +4400,8 @@ do
 			local hit
 			for _, part in ipairs(n.added and parts_of(n) or {}) do
 				if part[fn] and hit == nil then
-					hit = plane(n.node, o, d)
+					-- ([KIT_TABLE_IN_WORLD] a table's by its chairs)
+					hit = M.chair_reach(n.id) and plane(n.node, o, d)
 				end
 				if part[fn] and hit then
 					l[#l + 1] = {n = n, part = part, hit = hit,

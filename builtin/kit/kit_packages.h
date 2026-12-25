@@ -1396,7 +1396,8 @@
 				lua_lit(pv_->state, o);
 				o += "}";
 			}
-		} else if((r.handler == "on_leave" || r.handler == "on_away") &&
+		} else if((r.handler == "on_leave" || r.handler == "on_away" ||
+				r.handler == "on_rise") &&
 				r.by.compare(0, 7, "player:") == 0){
 			// [KIT_GUEST_NO_LEAVE] A guest's entity dropped: who left it, by
 			// the id they had (no inventory: it went with the entity)
@@ -1454,6 +1455,13 @@
 				}
 				j.set("alive", player_alive(it->second));
 				j.set("by", "player:"+itos(pl.second));
+				// [KIT_TABLE_IN_WORLD] the seat or chair they are in; a camera
+				// alone (kit/controls' body false)
+				auto si = m_bodies.find(peer_of_player(pl.second));
+				if(si != m_bodies.end() && si->second.seat)
+					j.set("seat", (int64_t)si->second.seat);
+				if(si != m_bodies.end() && si->second.camera)
+					j.set("camera", true);
 				// [KIT_AGENT_FEEDBACK_1117] the scene they are in (every
 				// scene's players are listed: a scene's component filters)
 				j.set("scene", actor_scene("player:"+itos(pl.second)));
