@@ -39,6 +39,10 @@ namespace kit {
 				for(auto &a : m_agent_peers)
 					i->remove_local_peer(a.first);
 			});
+			// (left, the next instance would be told of them, as new ones)
+			while(!m_mcp_waits.empty())
+				mcp_answer(m_mcp_waits.begin()->first, "Cut off: the server went "
+						"on to another game, or stops", true);
 		} catch(std::exception &e){
 			log_w(MODULE, "The agents' peers not taken back: %s", e.what());
 		}
@@ -84,6 +88,9 @@ namespace kit {
 		});
 #endif
 		m_not_hosted = m_server->tmp_restore_data("kit:not_hosted");
+		const ss_ sw = m_server->tmp_restore_data("kit:switching");
+		m_switching = !sw.empty();
+		m_switched_from = sw.substr(m_switching ? 1 : 0);
 		sub(m_server, "core:tick", &Module::on_tick);
 		// [KIT_SHUTDOWN_SAVE] Synchronous, every save still open: what
 		// changed since the last tick (a mark, the runtime) was lost at a
@@ -1782,7 +1789,28 @@ namespace kit {
 		m_server->tmp_store_data("kit:not_hosted", m_not_hosted);
 		if(!ok)
 			log_e(MODULE, "Not hosted: %s", cs(why));
+		else
+			switch_done();
 		return ok;
+	}
+
+	void Module::no_game(const decltype(Host::projects) &projects,
+			const ss_ &why)
+	{
+		m_host.projects = projects;
+		if(!why.empty())
+			m_not_hosted = why;
+		switch_done();
+	}
+
+	void Module::switch_done()
+	{
+		if(!m_switching)
+			return;
+		m_switching = false;
+		network::access(m_server, [&](network::Interface *i){
+			i->http_again("/api/v1/mcp");
+		});
 	}
 
 	// A type in the palette if it loads. The types on each player entity

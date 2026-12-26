@@ -2710,6 +2710,13 @@ function M.safe.show_notification(text, duration_s)
 	end
 end
 
+-- A game left (__buildat_reset_sandbox()): its elements and handlers are gone,
+-- this one's window and Update with them. Kept, a rejoin within its seconds
+-- raised on the removed window, and no later one went by itself
+function M.forget_notification()
+	notification = nil
+	notification_update_subscribed = false
+end
 
 -- What it says no longer holds (a hint to do what was just done)
 function M.safe.close_notification()

@@ -83,6 +83,24 @@ struct Module: public interface::Module, public Interface
 	// [KIT_GAME_NOT_HOSTED] Why the app's last game did not load, kept
 	// over the app's reload into no game (host()): what the agents are told
 	ss_ m_not_hosted;
+	// [KIT_AGENT_OPEN_GAME] The app goes on to another game (Interface::
+	// switching(), Host::projects' "open"): an agent's request is left
+	// waiting at the network, over the reload too, until host() or no_game()
+	// has it told again; one past the network's 10 s gets its 503
+	bool m_switching = false;
+	// The game it goes on from ("": none); the request on_http() handles
+	// waited meanwhile: written for that game, so only ANY_GAME's tools run
+	ss_ m_switched_from;
+	bool m_mcp_held = false;
+	void switch_done();
+	void no_game(const decltype(Host::projects) &projects, const ss_ &why);
+	void switching()
+	{
+		if(m_switching)
+			return;
+		m_switching = true;
+		m_switched_from = m_host.project;
+	}
 	// The Buildat that made the composition being loaded, if known (a
 	// template's meta.json, a save's version before this one's): whether a
 	// parameter this Kit does not know is one gone since or a newer one

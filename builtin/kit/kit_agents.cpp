@@ -1105,6 +1105,25 @@ namespace kit {
 				R"J({"type": "object", "properties": {"name": {"type": "string"},
 				"to": {"type": "string"}}, "required": ["name", "to"]})J", "",
 				"admin"},
+			// [KIT_AGENT_OPEN_GAME]
+			{"open_game", "=open_project", "Opens game name on the server in "
+				"place of the running one, which is saved as it is and left (its "
+				"drafts end). Everyone in it is sent to the new one, so with "
+				"other people in it this is refused, saying how many: ask your "
+				"user before anyway: true. The answer comes before the switch; "
+				"then get_state: it waits for the new game, and its save is the "
+				"game's name, or it says why the game did not load. Needs an "
+				"admin token.",
+				R"J({"type": "object", "properties": {"name": {"type": "string"},
+				"anyway": {"type": "boolean", "description": "With other people in the running game too"}},
+				"required": ["name"]})J", "", "admin"},
+			{"new_game", "=new_project", "Makes a new game called name and "
+				"opens it, as open_game does: ground to build on and nothing "
+				"else, or a copy of a template. Needs an admin token.",
+				R"J({"type": "object", "properties": {"name": {"type": "string"},
+				"template": {"type": "string", "description": "crag_trial, chess, ...: one not there is refused with the names of all. None: empty"},
+				"anyway": {"type": "boolean", "description": "With other people in the running game too"}},
+				"required": ["name"]})J", "", "admin"},
 			// [KIT_SERVER_PUBLISH]
 			{"publish_game", "server_publish", "Publishes the game's start as "
 				"a template on an Aitta the server lists, as the server: its "
@@ -1178,6 +1197,20 @@ namespace kit {
 		return t;
 	}
 
+	// [KIT_AGENT_OPEN_GAME] What a request that waited over a switch may
+	// still do, not having seen the game it comes to: the reads, and the
+	// tools that name their game (open_game and new_game only where no game
+	// was before). An edit's ids are the game before's
+	static const std::set<ss_> ANY_GAME = {
+		"get_state", "list_types", "get_type", "get_guide", "analyze_music",
+		"get_links", "get_log", "get_view", "get_events", "get_goal_warnings",
+		"get_history", "get_session", "list_prefabs", "list_items",
+		"list_voxel_types", "list_sounds", "get_voxels", "get_ground",
+		"list_textures", "list_checkpoints", "diff", "playtest_report",
+		"export_template", "export_scene", "publish_log",
+		"list_games", "copy_game", "rename_game", "open_game", "new_game",
+	};
+
 	const Module::Agent *Module::agent_of(size_t peer)
 	{
 		auto it = m_agent_peers.find(peer);
@@ -1188,7 +1221,14 @@ namespace kit {
 
 	void Module::on_http(const network::HttpRequest &r)
 	{
-		if(r.path != "/api/v1/mcp")
+		if(r.path != "/api/v1/mcp" || m_switching)
+			return;
+		// (told twice around a switch: once handled)
+		bool mine = false;
+		network::access(m_server, [&](network::Interface *i){
+			mine = i->http_take(r.peer, &m_mcp_held);
+		});
+		if(!mine)
 			return;
 		if(!m_mcp.call){
 			m_mcp.module = MODULE;
@@ -1245,6 +1285,25 @@ namespace kit {
 				m_mcp_defer = 0;
 				m_mcp_late.clear();
 				m_mcp_pngs.clear();
+				if(m_mcp_held && m_hosted && can_edit_account(at.name)){
+					auto game = [](const ss_ &n){
+						return n.empty() ? ss_("no game") : "the game "+n;
+					};
+					const ss_ went = "the server went from "+game(m_switched_from)+
+							" to "+game(m_host.project);
+					// (open_game's and new_game's `anyway`, or its not being
+					// needed, was about the people of the game before)
+					if(!ANY_GAME.count(name) || (!m_switched_from.empty() &&
+							(name == "open_game" || name == "new_game"))){
+						c.failed = true;
+						c.text = "Refused: "+went+" while this waited, so nothing "
+								"was done. Look with get_state, then send it again "
+								"if it is meant for this one";
+						return;
+					}
+					c.note = "("+went+" while this waited: the answer is of "+
+							game(m_host.project)+")";
+				}
 				c.text = agent_tool(at, *t, args, c.failed);
 				// [KIT_SERVER_PUBLISH] its answer from a thread (mcp_answer());
 				// [KIT_PLAYTEST_REC] get_session's marks' pictures
@@ -1414,13 +1473,14 @@ namespace kit {
 	// no game, why the last did not load
 	ss_ Module::not_hosted_text()
 	{
-		if(m_not_hosted.empty())
+		if(m_not_hosted.empty() && !m_host.projects)
 			return "Kit is not hosted by this server's app";
-		ss_ s = m_not_hosted;
+		ss_ s = m_not_hosted.empty() ? "" : ": "+m_not_hosted;
 		while(!s.empty() && s.back() == '.')
 			s.pop_back();
-		return "No game is loaded on this server: "+s+". An admin joining the "
-				"server opens another game or makes one";
+		return "No game is loaded on this server"+s+". An admin joining the "
+				"server opens another game or makes one, or an admin's agent "
+				"does (an admin token: list_games, open_game, new_game)";
 	}
 
 	// An argument the tool does not have, with those it has; "": none. (Left
@@ -1446,11 +1506,23 @@ namespace kit {
 	{
 		SessionScope top(*this, 0);
 		failed = true;
-		if(!m_hosted)
+		const bool games = t.op == ss_("=projects") || strstr(t.op, "_project");
+		if(!m_hosted && !(games && m_host.projects))
 			return not_hosted_text();
 		// Before agent_peer(): a refused token makes no peer
 		if(!can_edit_account(at.name))
 			return "No edit rights here: "+at.name+" is not a builder";
+		// [KIT_AGENT_OPEN_GAME] With no game open: no agent's peer
+		if(!m_hosted){
+			bool admin = false;
+			accounts::access(m_server, [&](accounts::Interface *i){
+				admin = at.scope == "admin" && i->is_admin(at.name);
+			});
+			const json::Value a = args.is_object() ? args : json::object();
+			const ss_ unknown = unknown_arg(t, a);
+			return unknown.empty() ? agent_projects(at.name, admin, t.op, a,
+					failed) : "Refused: "+unknown+"; nothing changed";
+		}
 		const size_t peer = agent_peer(at);
 		if(!peer)
 			return "This server runs no agents";
@@ -2669,6 +2741,100 @@ namespace kit {
 		return list.stringify();
 	}
 
+	// [KIT_PROJECT_EXPORT] The app's games (Host::projects), an admin's; op
+	// "=projects" or "=<what>_project". [KIT_AGENT_OPEN_GAME] With no game
+	// open too
+	ss_ Module::agent_projects(const ss_ &account, bool admin, const ss_ &op,
+			const json::Value &a, bool &failed)
+	{
+		const ss_ what = op == "=projects" ? ss_("list") : op.substr(1,
+				op.find('_') - 1);
+		const bool opens = what == "open" || what == "new";
+		json::Value out = json::object(), args = a.deepcopy();
+		args.set("by", account+"'s agent");
+		ss_ why = !admin ? "the games are an admin's: an admin token's "
+				"(an admin's account, its scope Admin)" : !m_host.projects ?
+				"this app has no games" : "";
+		// Whom an opened game would take from this one: the caller's own
+		// clients, the agents and the server's camera are nobody; two
+		// clients of one account are one. One still loading in counts too,
+		// without a name until logged in; and what another account's agent
+		// has not published of its draft would be lost
+		if(why.empty() && opens && m_hosted && !a.get("anyway").is_true()){
+			std::set<ss_> others, drafts;
+			std::set<size_t> seen;
+			size_t loading = 0;
+			each_session([&](){
+				const GameSession *gs = active_session();
+				const bool draft = gs && gs->draft && !gs->bench &&
+						!(gs->touched.empty() && m_marks.empty());
+				for(auto &p : m_peers){
+					if(p.second.name.empty())
+						continue;
+					seen.insert(p.first);
+					if(camera_peer(p.first) || account_of(p.first) == account)
+						continue;
+					if(!agent_of(p.first))
+						others.insert(p.second.name);
+					else if(draft)
+						drafts.insert(p.second.name);
+				}
+			});
+			sv_<network::PeerInfo::Id> in;
+			network::access(m_server, [&](network::Interface *i){
+				in = i->list_peers();
+			});
+			accounts::access(m_server, [&](accounts::Interface *i){
+				for(size_t p : in){
+					const ss_ n = i->name_of(p);
+					if(seen.count(p) || n == account ||
+							n == accounts::CAMERA_NAME)
+						continue;
+					if(n.empty())
+						loading++;
+					else
+						others.insert(n);
+				}
+			});
+			auto list = [](const std::set<ss_> &l){
+				ss_ s;
+				for(const ss_ &n : l)
+					s += (s.empty() ? "" : ", ")+n;
+				return s.substr(0, 200);
+			};
+			const size_t n = others.size() + loading;
+			if(n)
+				why = (n == 1 ? ss_("1 other person is") : itos(n)+" other "
+						"people are")+" in the running game ("+list(others)+
+						(loading ? ss_(others.empty() ? "" : ", ")+itos(loading)+
+						" loading in" : ss_())+") and would be taken along";
+			if(!drafts.empty())
+				why += (n ? ss_("; ") : ss_())+"what is not published of a draft "
+						"would be lost ("+list(drafts)+")";
+			if(!why.empty())
+				why += ": anyway: true does it all the same";
+		}
+		if(m_hosted){
+			// [KIT_EDIT_TICK] a copy of this game has its last edits
+			SessionScope sc(*this, 0);
+			save_authored(true);
+		}
+		// (a save that is not one, or a full disk, throws)
+		try {
+			failed = !why.empty() || !m_host.projects(what, args, out, why);
+		} catch(std::exception &e){
+			failed = true;
+			why = e.what();
+		}
+		log_i(MODULE, "%s's agent: %s %s: %s", cs(account), cs(what),
+				cs(a.stringify().substr(0, 200)), failed ? cs("refused, "+why) :
+				"done");
+		if(!failed && opens)
+			switching();
+		return failed ? "Refused: "+why : opens ? out.as_string() :
+				out.stringify();
+	}
+
 	// The reads ("=..." tools): what the account's editor shows, of its
 	// session and the agent's scene
 	ss_ Module::agent_read(Peer &p, size_t peer, const ss_ &op, const json::Value &a,
@@ -2723,26 +2889,10 @@ namespace kit {
 				o.set("warning", w);
 			return o.stringify();
 		}
-		if(op == "=projects" || op == "=copy_project" ||
-				op == "=rename_project"){
+		if(op == "=projects" || op.find("_project") != ss_::npos){
 			bool admin = false;
-			account_of(peer, &admin);
-			const ss_ what = op == "=projects" ? "list" :
-					op == "=copy_project" ? "copy" : "rename";
-			json::Value out = json::object();
-			ss_ why = !admin ? "the games are an admin's: an admin token's "
-					"(an admin's account, its scope Admin)" : !m_host.projects ?
-					"this app has no games" : "";
-			{
-				// [KIT_EDIT_TICK] a copy of this game has its last edits
-				SessionScope sc(*this, 0);
-				save_authored(true);
-			}
-			failed = !why.empty() || !m_host.projects(what, a, out, why);
-			log_i(MODULE, "%s: %s %s: %s", cs(p.name), cs(what),
-					cs(a.stringify().substr(0, 200)), failed ? cs("refused, "+why) :
-					"done");
-			return failed ? "Refused: "+why : out.stringify();
+			const ss_ account = account_of(peer, &admin);
+			return agent_projects(account, admin, op, a, failed);
 		}
 		if(op == "=type"){
 			json::Value o = json::object();

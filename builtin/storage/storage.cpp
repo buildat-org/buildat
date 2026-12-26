@@ -120,16 +120,21 @@ struct CSave: public Save
 	// the same, and nothing is left on anyone's disk.
 	CSave(const ss_ &path, bool in_memory = false): m_path(path)
 	{
-		ss_ db_path = in_memory ? ":memory:" : path+"/save.sqlite";
+		// (no destructor runs after a throw here)
+		try {
+			open(in_memory ? ":memory:" : path+"/save.sqlite");
+		} catch(...){
+			sqlite3_close(m_db);
+			throw;
+		}
+	}
+	void open(const ss_ &db_path)
+	{
 		int rc = sqlite3_open_v2(db_path.c_str(), &m_db,
 				SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr);
-		if(rc != SQLITE_OK){
-			ss_ msg = m_db ? sqlite3_errmsg(m_db) : "out of memory";
-			if(m_db)
-				sqlite3_close(m_db);
-			m_db = nullptr;
-			throw SqliteError("Could not open "+db_path+": "+msg);
-		}
+		if(rc != SQLITE_OK)
+			throw SqliteError("Could not open "+db_path+": "+
+					(m_db ? sqlite3_errmsg(m_db) : "out of memory"));
 		// **A second connection to the same save waits rather than failing.**
 		// One is opened whenever anything asks for a save by name -- the
 		// launcher reads a gameid out of every save to build its menu, and
@@ -162,13 +167,10 @@ struct CSave: public Save
 				format = sqlite3_column_int(st, 0);
 			sqlite3_finalize(st);
 		}
-		if(format > SAVE_FORMAT){
-			sqlite3_close(m_db);
-			m_db = nullptr;
-			throw SqliteError("The save "+path+" was written by a newer "
+		if(format > SAVE_FORMAT)
+			throw SqliteError("The save "+m_path+" was written by a newer "
 					"Buildat (save format "+itos(format)+"; this one, "+
 					BUILDAT_VERSION+", reads "+itos(SAVE_FORMAT)+")");
-		}
 		// A save is its store table and nothing else: a trigger or a view
 		// in one that came from elsewhere (a world's zip) runs its own SQL
 		// at every write -- a blob a row fills the disk ([SECURITY_RUN_5])
@@ -179,12 +181,9 @@ struct CSave: public Save
 					&st, nullptr), "schema");
 			const bool extra = sqlite3_step(st) == SQLITE_ROW;
 			sqlite3_finalize(st);
-			if(extra){
-				sqlite3_close(m_db);
-				m_db = nullptr;
-				throw SqliteError("The save "+path+" has a trigger or a "
+			if(extra)
+				throw SqliteError("The save "+m_path+" has a trigger or a "
 						"view, which Buildat never writes into a save");
-			}
 		}
 		// A save that a crash interrupted is worth more than the milliseconds
 		// a rollback journal would save, and WAL is what lets a reader and a
