@@ -722,7 +722,8 @@ namespace interface
 //   sitting on the chairs (kit/seat) among its children, not everyone here:
 //   several tables in one world, each with its players, a chair's view framed
 //   on its table; getting up is left, any chair of it again back; who sits
-//   down mid-game watches until the next start; order "chair": as the chairs
+//   down mid-game watches until the next start (its `late`: takes a bot's
+//   seat, or one more seat; back tells the rules who); order "chair": as the chairs
 //   stand among its children. The roster's entity is then the chair, a
 //   sitter's clicks, uses and reports reach the table's entities at any
 //   distance and nothing else, and those of everybody else are refused (a
@@ -736,6 +737,13 @@ namespace interface
 //   view's box as kit/controls' frame would, at most fps times a second,
 //   no shadows; per player by c:set_param{player} or its input target
 //   (types/ui_view.lua's head).
+//   [KIT_BOARD_START] Its output says: whose turn it is in words, for a
+//   kit/ui_text. A side of a board with no seat yet is anybody's to move, so
+//   one alone plays both. kit/piece's `upright`: a piece with a top and a
+//   bottom to its look stands so for whoever looks, from either side. Whole
+//   games: apps/workbench/templates' checkers, eights (rules), chess and
+//   empty_table (none); the prefab kit/board_table is a table with a board and
+//   two chairs for a room.
 //   [KIT_PIECES] A board and its pieces: kit/board on an entity (the table's
 //   top, a slab of its own look; a kit/table beside it has the seats and
 //   turns) has cells (grid square or hex, columns and rows, or as `setup`
@@ -959,7 +967,8 @@ namespace interface
 //   true its edges may cross and its area be 0, no point twice in a row
 //   still (a loop round a figure eight: kit/path's points).
 //   [KIT_PARAM_CATEGORIES] A parameter's `cat` is the inspector's category
-//   it is under: "behaviour" (without one), "hud", "look" (appearance in
+//   it is under: "behaviour" (without one), "main" ([KIT_BOARD_START]: the
+//   few that a new user changes, shown first), "hud", "look" (appearance in
 //   the world and sounds), "physics" or "advanced" (technical: poll, rate,
 //   substeps). Another value is warned of at the type's load and treated
 //   as behaviour. A type with 8 parameters or more in two categories or
@@ -2736,6 +2745,9 @@ namespace kit
 		// Stopped and the first builder to come is put in the tools (the
 		// plan's "opens in: edit"); from then on the save says, as any
 		bool opens_in_edit = false;
+		// [KIT_BOARD_START] The same, but the builder is not put in the
+		// tools: the app plays it at once (set_running())
+		bool opens_in_play = false;
 		// The save Kit keeps its rows in (its store "kit")
 		storage::Save *save = nullptr;
 		// The app's scenes by the names the composition gives them; a

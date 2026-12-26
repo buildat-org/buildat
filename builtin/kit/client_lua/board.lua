@@ -158,7 +158,7 @@ function L.open(d)
 				end
 				b.kinds[key] = {id = k.id, key = key, name = k.name, side = p.side or 0,
 					faces = faces, rank = rank, suit = suit, back = p.back, does = p.does,
-					to = p.flips_to, die = p.does == "roll" and #faces > 0}
+					to = p.flips_to, upright = p.upright, die = p.does == "roll" and #faces > 0}
 			end
 		elseif k.spot and (k.name == "" or k.name:find("[;|]") or k.name:find("^%d+,%d+") or
 				b.places[k.name] or b.places[k.name .. " 1"]) then

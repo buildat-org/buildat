@@ -3,7 +3,9 @@
 -- `order` (join: as they came, random, name), up to max_seats and one a
 -- child entity where it has children (with seat_type only those with a
 -- component of that type: a deck or the dice under it are no seats; in id
--- order); the rest and latecomers watch until the next start. Rounds: in
+-- order); the rest and latecomers watch until the next start, but by `late`
+-- ([KIT_BOARD_START]: a friend invited into a game with a bot takes its seat).
+-- says: whose turn it is, in words. Rounds: in
 -- mode all everyone acts in each, in order one seat after another (turn;
 -- next: the given seat's turn after this one, a trick's winner leading, a
 -- skip, play reversed; a round is a turn a seat). The game's type sends
@@ -347,8 +349,20 @@ local function finish(c, why)
 			false
 	roster(c)
 	c:log("ended", why)
+	-- (over: the game's own words, who won)
+	c.state.said = ""
+	if why ~= "over" then
+		c:emit("says", "", "app")
+	end
 	out(c, "ended", why)
 	frame(c, 0)
+end
+
+local function says(c, text)
+	if text ~= c.state.said then
+		c.state.said = text
+		c:emit("says", text, "app")
+	end
 end
 
 local function turn(c)
@@ -358,6 +372,7 @@ local function turn(c)
 	local s = st.seats[st.at]
 	st.turn, s.done = s.by, false -- (a second turn this round by next)
 	c:log("turn", st.round, s.name)
+	says(c, s.name .. "'s turn")
 	out(c, "turn", s.by, by_of(c, s.by))
 	if c.params.follow == "turn" then
 		frame(c, s.entity)
@@ -450,6 +465,7 @@ local function start(c)
 		names[i] = p.name
 	end
 	if #l < c.params.min_seats then
+		says(c, "Waiting for players: " .. #l .. " of " .. c.params.min_seats)
 		return c:log("start: " .. #l .. " here, " .. c.params.min_seats ..
 				" needed")
 	end
@@ -475,6 +491,44 @@ local function start(c)
 	round(c)
 end
 
+-- [KIT_BOARD_START] A seat of a game under way for one who comes into it, by
+-- `late`: a bot's, one whose player is gone for good, or (seat) one more
+local function late(c, by)
+	local st, me = c.state, nil
+	for _, p in ipairs(c.players or {}) do
+		me = p.by == by and eligible(c, p) and p or me
+	end
+	if not me or me.bot or not playing(c) or c.params.late == "watch" then
+		return
+	end
+	local s, n = nil, seated(c)
+	for _, o in ipairs(st.seats) do
+		local bot, gone = false, o.seat > 0
+		for _, p in ipairs(c.players) do
+			bot, gone = bot or p.by == o.by and p.bot, gone and p.by ~= o.by
+		end
+		s = s or (gone or bot) and o or nil
+	end
+	local ids = kids(c)
+	if not s and c.params.late == "seat" and n < c.params.max_seats and
+			(#ids == 0 or n < #ids) then
+		s = {seat = n + 1, entity = ids[n + 1] or 0, done = false}
+		table.insert(st.seats, n + 1, s)
+	elseif not s then
+		return
+	end
+	local was = s.by
+	s.by, s.name, s.away, s.left = by, me.name, false, nil
+	s.entity = c.params.who == "chairs" and me.seat or s.entity
+	c:log("late", s.name, "seat", s.seat)
+	if was and st.turn == was then
+		st.turn = by
+		says(c, s.name .. "'s turn")
+	end
+	roster(c)
+	out(c, "back", by, by)
+end
+
 -- A player here (who chairs: sat down, the last to come), back if seated
 local function arrive(c, by, last)
 	-- the order they came (order join): those still listed, a newcomer
@@ -489,6 +543,9 @@ local function arrive(c, by, last)
 		l[#l + 1] = by
 	end
 	c.state.came = l
+	if not seat_of(c, by) then
+		late(c, by)
+	end
 	local s = seat_of(c, by)
 	local new = s and s.away
 	-- (another chair: their seat's entity from now on)
@@ -547,7 +604,8 @@ return {
 			timeout = "A seat was not done in time or is away: make their move. By its player while here, else \"app\". Value: their by (act on it).",
 			ended = "The game ended. Value: \"over\" (its rounds ran out, or stop \"over\") or \"stopped\".",
 			left = "A seated player went away. Value: their by.",
-			back = "A seated player came back to their seat. Value: their by.",
+			back = "A seated player came back to their seat, or one who came late took one (late). Value: their by.",
+			says = "What to show everyone, for a kit/ui_text: whose turn it is (order mode), or how many a start still waits for; empty as a game is stopped. Who won is the game's own type's to say.",
 			frame = "For kit/controls' frame: a seat's entity id for a player's camera (by them) or everyone's; 0 the controls' own frame.",
 		},
 		params = {
@@ -558,6 +616,7 @@ return {
 			max_seats = "Seats at most (and one a child entity where it has any); the rest watch.",
 			seat_type = "Only the children with a component of this type are seats (a deck or the dice under the table are not); empty: every child (who chairs, or a kit/board on its entity: kit/seat).",
 			bots = "Bots take seats too.",
+			late = "Who comes during a game: watch (until the next start); bot (takes the seat of a bot, or of one gone for good); seat (the same, else one more seat, up to max_seats).",
 			rounds = "Rounds in a game (0: until stop); free mode: each seat's.",
 			settle = "Seconds after the last done before the next turn or round (free mode: after the seat's own).",
 			time_limit = "Seconds a seat has to be done, then timeout (0: no limit); free mode: each seat's own clock.",
@@ -576,6 +635,8 @@ return {
 		max_seats = {type = "number", default = 8, min = 1, max = 32},
 		seat_type = {type = "string", default = ""},
 		bots = {type = "bool", default = false},
+		late = {type = "string", default = "watch",
+			choices = {"watch", "bot", "seat"}},
 		rounds = {type = "number", default = 0, min = 0, max = 10000},
 		settle = {type = "number", default = 1, min = 0, max = 60},
 		time_limit = {type = "number", default = 0, min = 0, max = 86400},
@@ -599,12 +660,13 @@ return {
 		picked = {default = false},
 		mode = {default = ""},
 		clock = {default = 0},
+		said = {default = ""},
 	},
 	inputs = {start = "none", stop = "any", done = "none", next = "string",
 		act = "any"},
 	outputs = {began = "any", round = "number", turn = "string",
 		all_done = "number", timeout = "string", ended = "string",
-		left = "string", back = "string", frame = "entity"},
+		left = "string", back = "string", says = "string", frame = "entity"},
 	on_start = function(c)
 		roster(c)
 	end,

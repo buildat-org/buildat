@@ -118,7 +118,8 @@
 		"where a turn may have more moves (a second jump): the rules end "
 		"each by c:send(c.id, \"done\", nil, by). One may run out in mid-jump: "
 		"clear your own state on turn. The game's end: c:send(c.id, "
-		"\"stop\", \"over\").";
+		"\"stop\", \"over\"). A table with a board and two chairs to "
+		"start from in a world: place_prefab kit/board_table.";
 
 	// A movement
 	static const ss_ TYPE_STEP_TEXT =

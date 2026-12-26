@@ -58,7 +58,9 @@ local function theirs(c, by, p)
 		return false, "Another piece lies on it"
 	elseif p.seat > 0 and #(b.d.seats or {}) > 0 and p.seat ~= seat then
 		return false, "That piece is " .. b:name(p.seat) .. "'s"
-	elseif c.params.who ~= "everyone" and p.side > 0 and seat > 0 and p.side ~= seat then
+	elseif c.params.who ~= "everyone" and p.side > 0 and seat > 0 and p.side ~= seat and
+			-- ([KIT_BOARD_START] a side with no seat yet: whoever plays alone)
+			p.side <= #(b.d.seats or {}) then
 		return false, "That piece is " .. b:name(p.side) .. "'s"
 	end
 	return true
@@ -357,6 +359,7 @@ return {
 			reset = "Every piece back as at the start.",
 			began = "From the kit/table beside it: a game began.",
 			round = "From the kit/table beside it.",
+			back = "From the kit/table beside it: a seat's player came back, or a new one took it; they are told its hand.",
 			turn = "From the kit/table beside it.",
 			ended = "From the kit/table beside it: pieces not confirmed go back.",
 			timeout = "From the kit/table beside it: a random move for that seat, of those the rules offer.",
@@ -379,7 +382,7 @@ return {
 			cell = "A cell's width, in the world's cells.",
 			squares = "One or two colours the cells are drawn in (\"#e8d0a8 #7a4a2a\"); empty: not drawn.",
 			setup = "The pieces at the start, as chess's: the far row first, rows split by /, a kind's letter, a number for that many empty cells, _ for no cell there. Rows may be of any length, each in the middle: 3/4/5/4/3 is a hexagon of hexes.",
-			who = "Who moves pieces: everyone; owner (each seat its own side's); turn (the same, when it is their turn).",
+			who = "Who moves pieces: everyone; owner (each seat its own side's, and those of a side nobody has a seat for); turn (the same, when it is their turn).",
 			landing = "A piece moved onto another's cell: take (not one's own), stack or refuse.",
 			taken_to = "The kit/spot where taken pieces go; empty: out of the game.",
 			turn_ends = "With a kit/table: move (a move by hand ends the turn) or done (the game's type says so by the table's done).",
@@ -389,18 +392,18 @@ return {
 		},
 	},
 	params = {
-		grid = {type = "string", default = "square", choices = {"square", "hex", "none"}},
-		columns = {type = "number", default = 8, min = 1, max = 32},
-		rows = {type = "number", default = 8, min = 1, max = 32},
+		grid = {cat = "main", type = "string", default = "square", choices = {"square", "hex", "none"}},
+		columns = {cat = "main", type = "number", default = 8, min = 1, max = 32},
+		rows = {cat = "main", type = "number", default = 8, min = 1, max = 32},
 		cell = {type = "number", default = 1, min = 0.05, max = 16},
-		setup = {type = "string", default = ""},
+		setup = {cat = "main", type = "string", default = ""},
 		who = {type = "string", default = "everyone", choices = {"everyone", "owner", "turn"}},
 		landing = {type = "string", default = "take", choices = {"take", "stack", "refuse"}},
 		taken_to = {type = "string", default = ""},
 		turn_ends = {type = "string", default = "move", choices = {"move", "done"}},
 		confirm = {type = "bool", default = false},
 		each_seat = {type = "bool", default = false},
-		squares = {cat = "look", type = "string", default = "#e8d0a8 #7a4a2a"},
+		squares = {cat = "main", type = "string", default = "#e8d0a8 #7a4a2a"},
 		turn_to_me = {cat = "look", type = "bool", default = true},
 	},
 	client_params = {"grid", "columns", "rows", "cell", "setup", "landing", "each_seat", "squares",
@@ -420,16 +423,25 @@ return {
 	},
 	inputs = {move = "any", take = "any", flip = "any", rotate = "any", roll = "any",
 		shuffle = "string", deal = "any", confirm = "none", reset = "none", began = "any",
-		round = "number", turn = "string", timeout = "string", ended = "string"},
+		round = "number", turn = "string", timeout = "string", ended = "string",
+		back = "string"},
 	outputs = {moved = "position", taken = "position", flipped = "position",
 		rotated = "position", rolled = "string", dealt = "position", shuffled = "string",
 		refused = "string", stuck = "string"},
 	on_start = start,
+	-- ([KIT_BOARD_START] another board, or other pieces: set up anew)
+	on_params = function(c, was)
+		if was.setup ~= nil or was.columns ~= nil or was.rows ~= nil or was.grid ~= nil then
+			start(c)
+		end
+	end,
 	on_input = function(c, input, v, by)
 		local b, hand = c.board, by ~= "app" and by ~= nil
 		b.d.by = by
 		if input == "reset" or input == "began" then
 			start(c)
+		elseif input == "back" then
+			b.dirty = true
 		elseif input == "turn" or input == "round" or input == "ended" then
 			-- (what one laid whose turn it is no more: back)
 			for who in pairs(c.state.laid) do

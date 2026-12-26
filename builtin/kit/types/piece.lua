@@ -16,6 +16,7 @@ return {
 			suits = "Each of the faces in each of these (\"♠ ♥ ♦ ♣\": 13 faces, a pack of 52), drawn as playing cards.",
 			back = "The colour of its back (\"#2050a0\"), seen while it is face down or its face is not told; empty: as its look is.",
 			does = "What a second tap on the picked piece does: flip, rotate or nothing. roll: it is a die, and a tap rolls every die on its spot.",
+			upright = "Each player sees it the right way up from their own side of the board (a figure drawn on it); off: it is turned with the board.",
 			flips_to = "The letter of the kind it becomes when flipped (a man a king); empty: it is turned face down or up.",
 		},
 	},
@@ -27,6 +28,7 @@ return {
 		back = {type = "string", default = ""},
 		does = {type = "string", default = "nothing", choices = {"nothing", "flip", "rotate", "roll"}},
 		flips_to = {type = "string", default = ""},
+		upright = {type = "bool", default = false},
 	},
-	client_params = {"key", "side", "faces", "suits", "back", "does", "flips_to"},
+	client_params = {"key", "side", "faces", "suits", "back", "does", "flips_to", "upright"},
 }
