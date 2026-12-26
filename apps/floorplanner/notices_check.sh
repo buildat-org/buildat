@@ -33,7 +33,7 @@
 #      again: its toast one line, the warning first, cut; Stop editing takes an
 #      edit's toast away; the count tapped: the Circuits pane on Warnings;
 #      back in viewing with the View sheet up ([FP_TOUCH_VIEWING]): Ctrl+G's
-#      refusal under the bar, over the sheet, a line.
+#      refusal at the world's top, over the sheet, a line.
 # Shots (KEEP_TMP=1 keeps them): flash.png (the warning's toast as it
 # came), desktop.png (refusal, dim toasts), list.png, touch.png,
 # touch_two.png, touch_warn.png, touch_viewing.png.
@@ -232,8 +232,9 @@ if phase == "touch":
     m = step(r"fp elec warnings w: (\d+), markers \d+, page (\w+)", "event fp_elec warnings w")
     assert m.group(2) == "warnings", m.group(0)
     ok("touch: the count (%d) opens the Electrical pane on Warnings" % c)
-    # ([FP_TOUCH_VIEWING]) Viewing with a sheet up: the toasts under the bar,
-    # over the sheet's head
+    # ([FP_TOUCH_VIEWING]) Viewing with a sheet up: the toasts at the
+    # world's top, over the sheet's head; the bar is at the foot
+    # ([FP_VIEW_BAR])
     step("fp shell viewing", 'tap Button "shell corner"', secs=20)
     until(lambda: re.search(r"fp notice gone \(context\): Switch box SW Y: height 1180 -> 1190",
         log()), "the edit's toast gone with editing", 5)
@@ -246,10 +247,10 @@ if phase == "touch":
     step(r"fp notice: error: ", "keydown ctrl", "keypress G", "keyup ctrl")
     c, ts = toasts()
     print("touch, viewing: world %s, the Electrical sheet %s, toasts %s" % (world, sheet, ts))
-    assert ts and world[1] > 0, (world, ts)
+    assert ts and world[1] == 0 and sheet[1] + sheet[3] <= world[3] < 900, (world, sheet, ts)
     for k, st, u, a, (x, y, w, h), text in ts:
         assert y >= world[1] and y + h <= sheet[1] - 48 and h <= 40, (world, sheet, ts)
-    ok("touch, viewing: the toasts under the bar, over the sheet, the refusal a line")
+    ok("touch, viewing: the toasts at the top, over the sheet, the refusal a line")
     shot("touch_viewing.png")
     assert "Failed to run function" not in log(), "a Lua error in the client"
     sys.exit(0)
