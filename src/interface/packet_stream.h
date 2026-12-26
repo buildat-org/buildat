@@ -29,6 +29,12 @@ namespace interface
 
 	typedef size_t PacketType;
 
+	// What one end of a stream may define, and the longest name; a reader ends
+	// a stream over them as an unreadable one, a writer throws. The most seen
+	// in use: 46 types (Kit's server to an editor), 37 bytes (2026-12-26).
+	static const size_t MAX_PACKET_TYPES = 1024;
+	static const size_t MAX_PACKET_NAME = 128;
+
 	struct UnknownPacketReceived: public Exception {
 		ss_ msg;
 		UnknownPacketReceived(const ss_ &msg): Exception(msg){}
@@ -48,10 +54,12 @@ namespace interface
 			auto it = m_types.find(name);
 			if(it != m_types.end())
 				return it->second;
-			// The wire has 16 bits for it ([COMPAT_BREAK_07] 8f): past them
-			// the number wrapped onto a type already in use
-			if(m_next_type > 0xffff)
-				throw Exception("Out of packet types at "+name);
+			if(name.size() > MAX_PACKET_NAME)
+				throw Exception("A packet's name of "+itos(name.size())+
+						" bytes, over "+itos(MAX_PACKET_NAME)+": "+name);
+			if(m_next_type >= 100 + MAX_PACKET_TYPES)
+				throw Exception("Out of packet types ("+
+						itos(MAX_PACKET_TYPES)+") at "+name);
 			PacketType type = m_next_type++;
 			m_types[name] = type;
 			m_names[type] = name;

@@ -966,8 +966,9 @@ local function on_login_result(data)
 			buildat.storage_write("totp_wait", "")
 			return show_here(err:sub(6))
 		end
-		-- A kept login that did not work is forgotten
-		if token_tried then
+		-- A kept login that did not work is forgotten; not by a login asked
+		-- again while in, which says nothing of it
+		if token_tried and err ~= "Already joined" then
 			buildat.storage_write("token", "")
 		end
 		-- The wait kept for a code until it is used or ended

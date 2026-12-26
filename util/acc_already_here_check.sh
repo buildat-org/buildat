@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-18)
-# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua
+# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua util/raw_client.py
 # [ACC_ALREADY_HERE] A login of an account that is here on another client
 # already, on a fresh Workbench save (guests off). The admin (kitboss),
 # kept logged in, places a spawner of players, a giver of kit/pickaxe,
@@ -17,7 +17,12 @@
 #      no question; the kept login (a copy of kitboss's storage) is asked,
 #      chooses Leave, gets the login form with no sign-in of its own and
 #      logs in there as kitbob; a fourth client kicks out K0 and has the
-#      admin's rights (Kit's edit rights).
+#      admin's rights (Kit's edit rights);
+#   4. an app that lets guests in (hillclimb): a bare connection chooses
+#      "kick" and joins as a guest at once: a guest, and nothing more once
+#      the other client is gone.
+# And kitboss's kept login is the login page's alone: a type's client part on
+# kitboss's client cannot read, write or lose it (3 logs in by it after).
 #   util/acc_already_here_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -79,6 +84,33 @@ choose()
 	printf '%s\n' "wait_log_any 60000 is here already: choose" "frames 3" \
 		"click Button \"$1\""
 }
+# A type whose client part tries the login page's names in the storage, then
+# runs the login page itself, which is answered "Already joined"
+python3 -I - > "$t/other.cmds" <<'P'
+import json
+print("event kit_type " + json.dumps({"op": "put", "name": "other",
+	"source": "return {version = 1}", "client": '''return {on_add = function(e)
+	local got = {}
+	for _, k in ipairs({"token", "Token", "token.", "token.tmp", "guest_token",
+			"totp_wait"}) do
+		got[#got + 1] = k .. " " .. type(buildat.storage_read(k)) .. " " ..
+				tostring((buildat.storage_write(k, "x")))
+	end
+	got[#got + 1] = "name " .. tostring(buildat.storage_read("name")) .. " " ..
+			tostring((buildat.storage_write("name", "x")))
+	got[#got + 1] = "own " .. tostring((buildat.storage_write("own", "x"))) ..
+			" " .. tostring(buildat.storage_read("own"))
+	e:log("the other got: " .. table.concat(got, ", "))
+	local _, _, acc = buildat.run_script_file("accounts/accounts.lua")
+	acc.start({title = "other", env = "OTHER"})
+end}'''}))
+print('''wait_log 20000 other: Saved
+event kit_edit {"op": "place", "type": "local/other", "pos": [0, 3, 0]}
+wait_log 20000 Logging in as kitboss with the kept login
+wait_log 10000 Login refused: Already joined
+event kit_edit {"op": "undo"}
+sync 2000''')
+P
 n=0
 edit() { n=$((n + 1)); printf 'event kit_edit %s\nwait_log 10000 entities, %d to undo\n' "$1" "$n"; }
 set_() { edit "{\"op\": \"set\", \"id\": $1, \"comp\": 0, \"param\": \"$2\", \"value\": $3}"; }
@@ -103,6 +135,7 @@ EOF
 	set_ 5 remember true
 	edit '{"op": "place", "type": "kit/game_rules", "pos": [0, 1, 0]}'
 	set_ 6 building '"creative"'
+	cat "$t/other.cmds"
 	cat <<'EOF'
 event kit_edit {"op": "play"}
 wait_log 10000 kit editor: the server is Running (by kitboss)
@@ -115,6 +148,8 @@ client boss cu_boss "$t/boss.cmds" BUILDAT_JOIN_NAME=kitboss BUILDAT_JOIN_CREATE
 	BUILDAT_JOIN_ADMIN="setting open_registration on"
 done_ok boss $cpid
 want "$t/srv.log" "kitboss is kept logged in"
+want "$t/boss.log" "the other got: token nil false, Token nil false, token. nil false, token.tmp nil false, guest_token nil false, totp_wait nil false, name kitboss false, own true x"
+echo "ok: a type's client part reads and writes nothing of kitboss's kept login"
 # Its admin script answered, though Workbench's own copy of accounts.lua
 # took the answer
 want "$t/boss.log" "admin script: done"
@@ -268,5 +303,46 @@ want "$t/k0.log" "leave: Left the server: Logged in from another client"
 echo "ok: a new client kicked out kitboss's and has the admin's rights"
 kill -INT "$SERVER_PID" 2>/dev/null
 wait "$SERVER_PID" 2>/dev/null
-echo "PASS: an account here already: asked once proved; kick (the state saved and loaded across), guest (tied to the account) and Leave (no automatic sign-in); a wrong password not asked; a kicked client stays out"
+
+# 4. "kick" and the guest's join in one write, so both are read before the
+# older client's leave
+mkdir -p "$t/hc"
+echo "name adm checkpass12" > "$t/hc/first_admin"
+start_server "$t/hc.log" "STATUS Listening" 300 auto env BUILDAT_HILLCLIMB_FEATURES=0 \
+	bin/buildat_server -m ../apps/hillclimb -D "$t/hc" -l 3 ||
+	fail "hillclimb did not start ($t/hc.log)"
+CHECK_PIDS+=($SERVER_PID)
+python3 -I - "$here/util" "$SERVER_PORT" 2> "$t/raw.err" <<'P' ||
+import sys
+sys.path.insert(0, sys.argv[1])
+from raw_client import Raw, until
+port = int(sys.argv[2])
+a, b = Raw(port), Raw(port)
+a.login("adm", "checkpass12")
+assert a.result()[0] == "", "adm not in"
+b.login("adm", "checkpass12")
+assert b.result()[0] == "HERE:adm", "not asked"
+sock, out = b.s, []
+b.s = type("", (), {"sendall": staticmethod(out.append)})
+b.send("accounts:here", "kick")
+b.send("accounts:guest")
+b.s = sock
+b.s.sendall(b"".join(out))
+r = b.result()
+assert r[0] == "" and r[2].startswith("guest"), r
+def gone():
+	try:
+		a.read()
+	except (AssertionError, OSError):
+		return True
+until(gone, "the older client's leave")
+Raw(port) # (that leave handled by the time this one is served)
+assert "accounts:login_result" not in b.quiet(), "the login completed over the guest"
+P
+	fail "a guest over a waiting login: $(tail -1 "$t/raw.err") ($t/raw.err, $t/hc.log)"
+[ "$(grep -ac "adm joined from" "$t/hc.log")" = 1 ] || fail "adm joined twice ($t/hc.log)"
+echo "ok: a guest's join ends the login that waited"
+kill -INT "$SERVER_PID" 2>/dev/null
+wait "$SERVER_PID" 2>/dev/null
+echo "PASS: an account here already: asked once proved; kick (the state saved and loaded across), guest (tied to the account) and Leave (no automatic sign-in); a wrong password not asked; a kicked client stays out; a guest's join ends a waiting login; a kept login is the login page's alone"
 # vim: set noet ts=4 sw=4:
