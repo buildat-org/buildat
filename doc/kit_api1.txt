@@ -1729,13 +1729,14 @@ type kit/symmetry param mode | {"choices": ["mirrored", "rotational"], "default"
 type kit/symmetry param slice | {"choices": ["+x", "-x", "+z", "-z", "+x+z", "-x+z", "-x-z", "+x-z"], "default": "+x", "kind": "string"}
 type kit/symmetry param slices | {"choices": ["halves", "quadrants"], "default": "halves", "kind": "string"}
 type kit/table | version 1
-type kit/table handlers | on_away on_input on_join on_rise on_sit on_start on_timer
+type kit/table handlers | on_away on_input on_join on_params on_rise on_sit on_start on_timer on_ui
 type kit/table param bots | {"default": false, "kind": "bool"}
 type kit/table param follow | {"choices": ["own", "turn", "none"], "default": "own", "kind": "string"}
 type kit/table param late | {"choices": ["watch", "bot", "seat"], "default": "watch", "kind": "string"}
 type kit/table param max_seats | {"default": 8, "kind": "number", "max": 32, "min": 1}
 type kit/table param min_seats | {"default": 1, "kind": "number", "max": 32, "min": 1}
 type kit/table param mode | {"choices": ["all", "order", "free"], "default": "all", "kind": "string"}
+type kit/table param new_game | {"default": false, "kind": "bool"}
 type kit/table param order | {"choices": ["join", "random", "name", "chair"], "default": "join", "kind": "string"}
 type kit/table param rounds | {"default": 0, "kind": "number", "max": 10000, "min": 0}
 type kit/table param seat_type | {"default": "", "kind": "string"}
@@ -1745,6 +1746,7 @@ type kit/table param time_limit | {"default": 0, "kind": "number", "max": 86400,
 type kit/table param who | {"choices": ["everyone", "chairs"], "default": "everyone", "kind": "string"}
 type kit/table input act | any
 type kit/table input done | none
+type kit/table input new_game | none
 type kit/table input next | string
 type kit/table input start | none
 type kit/table input stop | any
@@ -1762,14 +1764,18 @@ type kit/table state at
 type kit/table state came | kept
 type kit/table state clock
 type kit/table state first
+type kit/table state held
 type kit/table state mode
 type kit/table state next
+type kit/table state own | per_player
 type kit/table state phase | shared
 type kit/table state picked
 type kit/table state round | shared
 type kit/table state said
 type kit/table state seats | shared
 type kit/table state settling
+type kit/table state shown | shared
+type kit/table state sure
 type kit/table state taken
 type kit/table state turn | shared
 type kit/team | version 1

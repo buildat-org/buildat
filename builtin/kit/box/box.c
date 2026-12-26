@@ -382,6 +382,7 @@ static const luaL_Reg MATH[] = {
 ** the JSON of the answers */
 static const char PRELUDE[] =
 "local types = {}\n"
+"local told = {}\n"
 "local NULL = {}\n"
 "local log = box_log\n"
 "local mark = box_mark\n"
@@ -487,7 +488,7 @@ static const char PRELUDE[] =
 "		def = g()(copy(move.math))\n"
 "		if type(def) ~= 'table' then error(name .. ': the file returns no table', 0) end\n"
 "	end\n"
-"	types[name] = def\n"
+"	types[name], told[name] = def, nil\n"
 "	local decl, handlers = {}, {}\n"
 "	for k, v in pairs(def) do\n"
 "		if type(v) == 'function' then handlers[#handlers + 1] = k else decl[k] = v end\n"
@@ -608,6 +609,11 @@ static const char PRELUDE[] =
 "	local c = {id = req.id, pos = req.pos, yaw = req.yaw or 0, params = req.params or {},\n"
 "		player = req.player_id, made = req.made or {}, players = req.players, teams = req.teams, scenes = req.scenes,\n"
 "		linked_in = req.linked_in, children = req.children}\n"
+"	-- [KIT_BOARD_START] why c.players is nil, once a type\n"
+"	if not req.players then setmetatable(c, {__index = function(_, k)\n"
+"		if k == 'players' and not told[req.type] then told[req.type] = true\n"
+"			c:log('c.players is nil: ' .. req.type .. ' has no reads_players = true') end\n"
+"	end}) end\n"
 "	-- [KIT_CREATURES_8A] what is near (a type's nearby), a creature's own (creature)\n"
 "	c.nearby, c.target, c.health, c.moving = req.nearby or {}, req.target, req.health, req.moving or false\n"
 "	-- [KIT_SPAWN_RULE] a spawn_spots type's spots and far copies (on_timer)\n"

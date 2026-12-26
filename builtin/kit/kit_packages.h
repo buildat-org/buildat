@@ -1426,6 +1426,7 @@
 				json::Value j = json::object(), st = json::object();
 				j.set("id", (int64_t)pl.second);
 				j.set("name", pl.first);
+				j.set("label", pl.first);
 				j.set("here", it->second.has_pos);
 				for(const Instance &pi : it->second.comps)
 					st.set(pi.type, pi.state);
@@ -1469,7 +1470,18 @@
 				names.set("player:"+itos(pl.second), pl.first);
 			}
 			// [KIT_GUIDE_BOTS_2] the bots of the round, placed (one in a
-			// round elsewhere is not here): `bot` true, `by` "bot:<id>"
+			// round elsewhere is not here): `bot` true, `by` "bot:<id>".
+			// [KIT_BOARD_START] label: its name without its id, counted from
+			// 1 where its scene has more of that name
+			sm_<ss_, int> many, nth;
+			auto label_key = [&](const Entity &b){
+				ss_ s;
+				scene_of(b, &s);
+				return s+"/"+bot_own_name(b);
+			};
+			for(auto &bp : m_entities)
+				if(bp.second.has_pos && is_bot(bp.second))
+					many[label_key(bp.second)]++;
 			for(auto &bp : m_entities){
 				const Entity &b = bp.second;
 				if(!b.has_pos || !is_bot(b))
@@ -1477,6 +1489,9 @@
 				json::Value j = json::object(), st = json::object();
 				j.set("id", (int64_t)b.id);
 				j.set("name", bot_name(b));
+				const ss_ lk = label_key(b);
+				j.set("label", bot_own_name(b)+(many[lk] > 1 ?
+						" "+itos(++nth[lk]) : ss_()));
 				j.set("bot", true);
 				j.set("by", "bot:"+itos(b.id));
 				j.set("here", true);

@@ -58,10 +58,14 @@ local function theirs(c, by, p)
 		return false, "Another piece lies on it"
 	elseif p.seat > 0 and #(b.d.seats or {}) > 0 and p.seat ~= seat then
 		return false, "That piece is " .. b:name(p.seat) .. "'s"
-	elseif c.params.who ~= "everyone" and p.side > 0 and seat > 0 and p.side ~= seat and
-			-- ([KIT_BOARD_START] a side with no seat yet: whoever plays alone)
-			p.side <= #(b.d.seats or {}) then
-		return false, "That piece is " .. b:name(p.side) .. "'s"
+	elseif c.params.who ~= "everyone" and p.side > 0 and seat > 0 and p.side ~= seat then
+		-- ([KIT_BOARD_START] a side whose seat is not there yet, or is gone for
+		-- good: whoever is left plays it too. who turn: the table plays that seat on)
+		for _, s in ipairs(b.d.seats or {}) do
+			if s.seat == p.side and (s.state ~= "gone" or c.params.who == "turn") then
+				return false, "That piece is " .. s.name .. "'s"
+			end
+		end
 	end
 	return true
 end
@@ -462,8 +466,11 @@ return {
 	on_start = start,
 	-- ([KIT_BOARD_START] another board, or other pieces: set up anew)
 	on_params = function(c, was)
-		if was.setup ~= nil or was.columns ~= nil or was.rows ~= nil or was.grid ~= nil then
+		local cells = c.params.grid ~= "none"
+		if was.setup ~= nil or was.grid ~= nil or
+				cells and (was.columns ~= nil or was.rows ~= nil) then
 			start(c)
+			ask_stuck(c)
 		end
 	end,
 	on_input = function(c, input, v, by)

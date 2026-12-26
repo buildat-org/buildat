@@ -415,7 +415,9 @@ namespace interface
 //                               fraction); x, y and the sizes in
 //                               percent of the screen's shorter side;
 //                               prefix: its parameters' names' start, for
-//                               edit mode's drags (kit/arena's "hud_").
+//                               edit mode's drags (kit/arena's "hud_");
+//                               when ([KIT_BOARD_START], kit/table's button):
+//                               a bool parameter's name, no UI while false.
 //                               It is up for a player while its
 //                               state `shown` (shared) is true, or their
 //                               own in `own` (per_player, {shown}) says
@@ -729,7 +731,15 @@ namespace interface
 //   distance and nothing else, and those of everybody else are refused (a
 //   bell's or a card's on_use too). A game whose players have no body
 //   (kit/controls' body false) seats everyone, so one prefab is a whole
-//   game or a table in a room.
+//   game or a table in a room. [KIT_BOARD_START] A seat's name is its
+//   player's label (c.players): a rules type says it (c.board:name(seat)), not
+//   c:name(by), which has a bot's id. Its param new_game: a New game button on
+//   each seated player's screen, the input new_game's (asked for a second
+//   press while others play too). While every person with a seat is away the
+//   table waits, bots or not (a phone asleep loses no game to them): no time
+//   limit runs, no turn or round begins, no timeout comes; it goes on as one of
+//   them is back, or a newcomer takes a seat (late). A seat alone away with
+//   others here is timed out as told above.
 //   The outputs are by "app" (no player) or a player: link them
 //   by id, as a name link is dropped by "app". Hidden moves by per_player
 //   state. types/table.lua's head. [KIT_VIEW_FRAME] The others' boards as
@@ -851,8 +861,11 @@ namespace interface
 //   their state is play state (the round's start resets it), kept in the
 //   runtime row (its "players": {name: {id, aside}}; a guest's not, an
 //   agent's play body's neither). A type with
-//   `reads_players = true` reads every player: c.players = {{id, name, here,
+//   `reads_players = true` reads every player (without it c.players is nil,
+//   its first read logged): c.players = {{id, name, label, here,
 //   state = {type = state}, scene}}: every scene's players, each with
+//   ([KIT_BOARD_START]) label what to show for them: the name, a bot's without
+//   its id ("Bot", two of them "Bot 1" and "Bot 2"; its own `name` given one);
 //   the scene they are in ([KIT_AGENT_FEEDBACK_1117] "" none); a
 //   scene's component keeps to its own by `not p.away` (below).
 //   Entities made in play: c:spawn{prefab = name | entity = id, pos =
@@ -2518,7 +2531,7 @@ namespace interface
 // active goal (the first by id, not audience "players"). Drawn as a player
 // (show.player, show.bot).
 // [KIT_GUIDE_BOTS_2] A bot is a player but for what an account holds: in
-// c.players ({id, name, bot = true, by, here, state, pos, yaw, away,
+// c.players ({id, name, label, bot = true, by, here, state, pos, yaw, away,
 // scene, alive}), c.player its own id in its runs (its own kit/inventory and the
 // other player types, added as it is made), teams, an arena's queue and
 // count (ready as it enters), zones, sessions (a round's: a copy of it made

@@ -3358,6 +3358,9 @@ local function hud_room(b, fkey, yaw, fit)
 	if M.hotbar_rect and M.hotbar_rect() then
 		own[#own + 1] = {M.hotbar_rect()}
 	end
+	for _, r in ipairs(E.editing and M.edit_rects() or {}) do
+		own[#own + 1] = r
+	end
 	local k = ver .. " " .. W .. "x" .. H .. " " .. fkey
 	if #own > 0 then
 		local all = {}

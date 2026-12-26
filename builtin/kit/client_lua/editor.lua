@@ -589,7 +589,7 @@ function NT.component_hint(w, e, t, c)
 			end
 		end
 		if #kinds > 0 then
-			text(w, "Its pieces' kinds:", DIM)
+			text(w, "Pieces:", DIM)
 		end
 		local r
 		for i, p in ipairs(kinds) do
@@ -599,8 +599,9 @@ function NT.component_hint(w, e, t, c)
 			end):SetName("kind " .. p[1].name)
 		end
 		if ((c.params or {}).setup or "") ~= "" then
-			text(w, "setup: rows from the far side; a kind's", DIM)
-			text(w, "letter, or a number of empty cells", DIM)
+			text(w, "setup: one row after another from the far", DIM)
+			text(w, "side; a letter is a piece, a number that", DIM)
+			text(w, "many empty cells", DIM)
 		end
 		return
 	end
@@ -3219,8 +3220,9 @@ end
 
 -- [KIT_PARAM_CATEGORIES] The inspector's categories of a component's parameters,
 -- a parameter's `cat` in its type (undeclared: Behaviour). The chip chosen
--- (S.param_cat; "all", or nil: the type's "main", without any All) is kept between entities: a type without it shows All
--- and it is chosen again on the next that has it. Kit's own HUD element
+-- (S.param_cat; "all", or nil: the type's "main", without any All) is kept
+-- between entities: a type without it shows All and it is chosen again on the
+-- next that has it. Kit's own HUD element
 -- selected narrows kit/game_rules to its <name>_*, until a chip is pressed
 -- (S.cat_released). A chip holding an edit not applied says so with a " *".
 -- simplified: the marks are read as the inspector is drawn: a value being typed
@@ -5712,6 +5714,22 @@ function NT.hud_frame()
 	local k = math.min(aw / tonumber(sw), ah / tonumber(sh))
 	local w, h = math.max(1, math.floor(sw * k)), math.max(1, math.floor(sh * k))
 	return {math.floor((aw - w) / 2), math.floor((ah - h) / 2), w, h}
+end
+
+-- [KIT_BOARD_START] What the desktop's bar, palette and inspector cover (UI
+-- units, x0, y0, x1, y1 each): a framed area is fitted beside them (controls.lua's
+-- hud_room). The inspector's place is kept with nothing selected: the view would
+-- jump at each selection
+function M.edit_rects()
+	local l = {}
+	for _, k in ipairs(S.view == "walk" and {"bar", "palette", "inspector"} or {}) do
+		local w = W[k]
+		local p = w and w.visible and w.screenPosition
+		S["rect_" .. k] = p and {p.x, p.y, p.x + w.width, p.y + w.height} or
+				k == "inspector" and not folded(k) and S["rect_" .. k] or nil
+		l[#l + 1] = S["rect_" .. k]
+	end
+	return l
 end
 
 -- The layer edit mode draws (ui.lua): the HUD view's screen, else the

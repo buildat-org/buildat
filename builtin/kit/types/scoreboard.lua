@@ -11,7 +11,7 @@ local function show(c)
 	for _, p in ipairs(c.players or {}) do
 		local s = p.state["kit/score"] and p.state["kit/score"].score or 0
 		if s ~= 0 then
-			list[#list + 1] = {p.name, s}
+			list[#list + 1] = {p.label, s}
 		end
 	end
 	table.sort(list, function(a, b)

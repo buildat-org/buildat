@@ -2608,12 +2608,13 @@ struct Module: public interface::Module, public Interface
 		return it != m_entities.end() && it->second.has_pos && is_bot(it->second);
 	}
 
-	ss_ bot_name(const Entity &e)
+	ss_ bot_own_name(const Entity &e)
 	{
 		const Instance *in = bot_comp(e);
 		const ss_ n = in ? jstr(in->params, "name") : ss_();
-		return (n.empty() ? ss_("Bot") : n)+" "+itos(e.id);
+		return n.empty() ? ss_("Bot") : n;
 	}
+	ss_ bot_name(const Entity &e){ return bot_own_name(e)+" "+itos(e.id); }
 	const Entity *bot_of(const ss_ &by);
 	uint64_t actor_id(const ss_ &by);
 	void bot_player_types(Entity &e);

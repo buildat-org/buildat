@@ -565,7 +565,7 @@ if phase == "main":
         assert why in call("put_type", args, error=True), (args["name"], why)
     call("place", {"type": "local/big_counter", "pos": [3, 1, 2]}, error=True)
     # Put, placed, linked from a timer, Run
-    v1, v2 = counter(1, 1), counter(2, 1000)
+    v1, v2 = counter(1, 1), counter(2, 1000).replace("c:emit(", "local p = c.players or c.players\n\t\tc:emit(", 1)
     assert len(v1) > 4096, len(v1)
     r = call("put_type", {"name": "big_counter", "source": v1})
     assert r == "the type local/big_counter put: %d bytes" % len(v1), r
@@ -586,6 +586,8 @@ if phase == "main":
     kept = c % 1000
     assert c0 <= kept < 1000, (c0, c)
     assert any("local/big_counter reloaded, kitboss's agent's edit" in l for l in logs(B)), logs(B)
+    # (it reads c.players, undeclared: told why it is nil, once)
+    assert sum("c.players is nil: local/big_counter has no reads_players" in l for l in logs(B)) == 1, logs(B)
     # Broken: refused with the error, the version before counting on
     for args, why in (
             ({"source": counter(3, 5, "\n\ton_use = function(c")},
