@@ -26,6 +26,9 @@
 #      picture after the change; body 2 to another scene while body 1 plays:
 #      body 1 leaves, the camera goes to body 2; then both there; play_leave
 #      of one, of all; walking, the other body keeps its place.
+#   3. [KIT_AGENT_DRAWN] play_input's drawn: a part whose on_update answers
+#      nothing draws each frame, by its entity; the duel's board at rest
+#      none; a state changed, some, by change; a picture's by picture.
 #   Pictures: $t/fit_*.png, $t/duel_*.png, kept with KEEP_TMP=1
 #   util/kit_agent_board_check.sh
 set -u
@@ -165,6 +168,12 @@ def join(args={}):
             return json.loads(re.search(r"\): (\{.*\})\. play_input", text).group(1))
         assert "Still starting" in text, text
         assert time.time() - t0 < 150, "the camera not in in 150 s"
+def drawn(steps, **a):
+    """What a play_input's steps drew: {step: its row}"""
+    text = call("play_input", dict(a, steps=steps))[0]
+    r = json.loads(text.split(": ", 1)[1].split("\n")[0])
+    print("   drawn:", json.dumps(r.get("drawn")))
+    return {d["step"]: d for d in r["drawn"]}
 rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
     "clientInfo": {"name": "kit_agent_board_check", "version": "1"}})
 
@@ -248,6 +257,9 @@ for t in (PLAIN, FIT):
     im = call("play_input", {"steps": [{"wait": 0.5}, {"picture": True, "width": 640,
         "height": 360}]})[1][0]
     assert fitted(im, "again_" + t["name"]), "%s put again: the box gone" % t["name"]
+# [KIT_AGENT_DRAWN] a part whose on_update answers nothing: every frame its
+d = drawn([{"wait": 0.5}, {"wait": 1}])[1]
+assert d["frames"] >= 10 and d["by"].get("entity %d" % board, 0) >= 10, d
 print("ok: the first picture after each new screen size fitted to it, frame_time 0 and 1, "
     "the box drawn and the part's own; its box kept as parts are put again")
 # 2. Two bodies at a kit/table
@@ -372,6 +384,15 @@ until(lambda: comp("local/duel")["moves"] == {by1: 2, by2: 1}, "three moves")
 screen(1, "1_round2", 2, False)
 screen(2, "2_round2", 1, True)
 assert comp("kit/table")["round"] == 2
+# [KIT_AGENT_DRAWN] the board at rest; a move, then rest
+# (a body's swap: loading, up to 3 s)
+d = drawn([{"wait": 3.5}, {"wait": 1.5}, {"try_input": {"id": table, "input": "move"}},
+    {"wait": 0.8}, {"picture": True, "width": 400, "height": 400}], body=2)
+assert sorted(d) == [0, 1, 3, 4], d
+assert d[1]["frames"] <= 2, "a board at rest drew: %s" % d[1]
+assert 1 <= d[3]["frames"] <= 12 and "change" in d[3]["by"], d[3]
+assert "picture" in d[4]["by"], d[4]
+print("ok: play_input's drawn: nothing by a board at rest, a change's frames, a part's own")
 print("ok: two bodies at a kit/table, each its turn, its count and its own screen")
 # Body 2 to another scene as body 1 plays, then body 1 too
 call("new_scene", {"name": "Other"})

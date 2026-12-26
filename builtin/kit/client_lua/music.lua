@@ -140,7 +140,7 @@ end
 local checked_us, last_pos = 0, nil
 magic.SubscribeToEvent("Update", function(_, ev)
 	if held then
-		K.M.wake()
+		K.M.wake(nil, "loading")
 	end
 	if held and settled(now(), ev:GetFloat("TimeStep")) then
 		local was = held

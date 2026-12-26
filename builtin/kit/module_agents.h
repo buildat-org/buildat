@@ -427,6 +427,12 @@
 		// [KIT_AGENT_PICTURE_SIZE] the first picture's or tap's screen size,
 		// new: the camera's UI laid out at it before step 0 (0: none, done)
 		int lay[2] = {0, 0};
+		// [KIT_AGENT_DRAWN] each step's start and the last one's end; when
+		// the camera's client was asked what it drew, and its answer
+		sv_<int64_t> began;
+		int64_t ended = 0, asked = 0;
+		bool told = false;
+		json::Value drawn;
 		// [KIT_AGENT_SECOND_PLAYER] its body's just now: its steps start as
 		// the camera's client has it (on_camera_ready())
 		bool held = false;
@@ -497,6 +503,8 @@
 	void play_fired(const Entity &e, const ss_ &output, const json::Value &value,
 			const ss_ &by);
 	void on_play_done(const network::Packet &packet);
+	bool play_drawn(int64_t now);
+	void on_play_drawn(const json::Value &a);
 	void play_finish(const ss_ &note, bool failed = false);
 	void play_wait_end(const ss_ &why);
 	void play_end(const ss_ &why);

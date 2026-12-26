@@ -657,7 +657,8 @@
 			m_play.k++;
 			play_go();
 		}
-		if(!m_play.id.empty() && m_play.k >= m_play.steps.size())
+		if(!m_play.id.empty() && m_play.k >= m_play.steps.size() &&
+				play_drawn(now))
 			play_finish(m_play.note, !m_play.note.empty());
 		if(m_hold.agent)
 			play_retry();
@@ -1827,6 +1828,7 @@
 			PlayWait &w = m_play;
 			const PlayStep &st = w.steps[w.k];
 			const size_t cam = m_cam.peer;
+			w.began.push_back(interface::os::time_us());
 			if(st.kind == 'k'){
 				for(const ss_ &n : st.actions)
 					on_action(network::Packet(cam, "kit:action", n+" 1"));
@@ -1915,7 +1917,55 @@
 			}
 			w.k++;
 		}
+		m_play.ended = interface::os::time_us();
 		return "";
+	}
+
+	// [KIT_AGENT_DRAWN] A run's steps over: its camera's client asked what it
+	// drew in each that took time (client_lua/module.lua's kit_drawn, by the
+	// clock, the machine's own for both); true once it is told, or 0.5 s
+	// went without (the answer then has no drawn)
+	bool Module::play_drawn(int64_t now)
+	{
+		PlayWait &w = m_play;
+		if(w.asked)
+			return w.told || now - w.asked > 500000;
+		ss_ at;
+		w.drawn = json::array();
+		for(size_t k = 0; k < w.began.size() && k < w.steps.size(); k++){
+			if(!strchr("kwia", w.steps[k].kind))
+				continue;
+			at += " "+itos(w.began[k]);
+			json::Value o = json::object();
+			o.set("step", (int64_t)k);
+			w.drawn.append(o);
+		}
+		if(at.empty())
+			return true;
+		w.asked = now;
+		camera_say("cmd event kit_drawn "+w.id+at+" "+itos(w.ended ? w.ended : now));
+		return false;
+	}
+
+	// Its answer, [{frames, by: {who: frames}}, ...] (a builder's client part
+	// could forge one: counts and short words alone)
+	void Module::on_play_drawn(const json::Value &a)
+	{
+		PlayWait &w = m_play;
+		if(!w.asked || w.told || !a.is_array() || a.size() != w.drawn.size())
+			return;
+		for(unsigned i = 0; i < a.size(); i++){
+			const json::Value &f = a.at(i).get("frames"), &by = a.at(i).get("by");
+			json::Value &o = w.drawn[i];
+			o.set("frames", f.is_integer() ? f.as_integer() : 0);
+			json::Value b = json::object();
+			for(json::Iterator it(by); by.is_object() && it && b.size() < 8; ++it)
+				if(it.value().is_integer())
+					b.set(cut_utf8(it.key(), 64), it.value().as_integer());
+			if(b.size())
+				o.set("by", b);
+		}
+		w.told = true;
 	}
 
 	// A picture step: the server's camera's own view, the player's screen,
@@ -2025,6 +2075,10 @@
 		const bool lay = m_play.lay[0] != 0;
 		const ss_ key = m_play.id+"_"+(lay ? ss_("lay") : itos(m_play.k));
 		const ss_ &d = packet.data;
+		const ss_ drawn = m_play.id+"_drawn ";
+		if(packet.sender == m_cam.peer && m_play.asked && d.size() < 8192 &&
+				d.compare(0, drawn.size(), drawn) == 0)
+			return on_play_drawn(json::load_string(d.c_str() + drawn.size()));
 		if(packet.sender != m_cam.peer || m_play.id.empty() ||
 				m_play.k >= m_play.steps.size() || d.compare(0, key.size(), key) ||
 				(d.size() > key.size() && d[key.size()] != ' '))
@@ -2135,6 +2189,8 @@
 			r.set("pictures", pl);
 		if(w.taps.size())
 			r.set("taps", w.taps);
+		if(w.told)
+			r.set("drawn", w.drawn);
 		const ss_ secs = json::Value(w.secs).stringify();
 		ss_ text = (w.flat ? "Played "+secs+" s" : "Played "+itos(w.steps.size())+
 				" steps in "+secs+" s of keys and waits")+(note.empty() ? ss_() :
