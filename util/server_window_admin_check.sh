@@ -6,7 +6,9 @@
 # (starport_announce loaded), the admin made by the setup code opens the
 # pause menu's Settings..., then Server...: the Server window's sidebar has
 # Starports, Listing and ID logins. The window is the game's own
-# accounts.lua instance, which the join's hello did not reach.
+# accounts.lua instance, which the join's hello did not reach. Nor did what
+# the server says of an update at the join ([SERVE_UPDATE_ADMIN], here one
+# that was ready before it): Updates is there too, the page and its button.
 # Screenshots in $t (KEEP_TMP=1 keeps it).
 #   util/server_window_admin_check.sh
 set -u
@@ -21,7 +23,10 @@ export BUILDAT_STARPORT_DEFAULT=https://127.0.0.1:9
 admin_sees()
 {
 	local app=$1 placed=$2; shift 2
+	mkdir -p "$t/$app/srv/apps/$app"
+	echo "Buildat 9.9.9" > "$t/$app/srv/apps/$app/update_ready"
 	start_server "$t/$app.srv.log" "STATUS Listening" 300 auto env "$@" \
+		BUILDAT_SERVE_UPDATES=1800 \
 		"$here/Build/bin/buildat_server" -m "$here/apps/$app" \
 		-D "$t/$app/srv" -C "$t/$app/srv.cache" -l 3 ||
 		fail "$app: the server ($t/$app.srv.log)"
@@ -51,9 +56,15 @@ mouse_pos 550 500
 $(for _ in $(seq 20); do echo "mouse_wheel -1"; done)
 delay 500
 click Button "Server..."
-wait_log 5000 Statistics, Health
-delay 1000
+wait_log 5000 Statistics, Health, Updates
+delay 500
 screenshot $t/$app.server.png
+click Button "Updates*"
+wait_log 5000 server window: the page updates
+delay 500
+screenshot $t/$app.updates.png
+click Button "Update now"
+wait_log 5000 updates: ready Buildat 9.9.9, policy , asked true
 quit
 C
 	BUILDAT_JOIN_NAME=boss BUILDAT_JOIN_PASSWORD=secret123 BUILDAT_JOIN_CREATE=1 \
@@ -73,4 +84,4 @@ admin_sees skeldat "skeldat: placed at" BUILDAT_SKELDAT_WORLD=w \
 	BUILDAT_SKELDAT_SEED=2 BUILDAT_SKELDAT_SIZE="1 -1 0" \
 	BUILDAT_SKELDAT_INTRO=0 BUILDAT_SKELDAT_STARTER=0
 admin_sees hillclimb "hillclimb: this client's car is" BUILDAT_HILLCLIMB_FEATURES=0
-echo "PASS: skeldat's and hillclimb's admin sees Starports, Listing and ID logins in Settings... > Server..."
+echo "PASS: skeldat's and hillclimb's admin sees Starports, Listing, ID logins and Updates in Settings... > Server..."
