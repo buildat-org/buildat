@@ -2521,6 +2521,10 @@ buildat.safe.logical_size  = __buildat_logical_size
 -- keyboard_height() -> the on-screen keyboard's height in UI pixels, 0 with
 -- none (a native client)
 buildat.safe.keyboard_height = __buildat_keyboard_height
+-- page_clipboard() -> nil on a native client; on a web page how the last text
+-- put on the clipboard fared: "" (not known yet), "written" or "refused" (the
+-- page then shows a button of its own for it). ui_utils.copy(text, told) asks
+buildat.safe.page_clipboard = __buildat_page_clipboard
 -- display_density() -> device pixels per CSS pixel on the web, 1 natively
 buildat.safe.display_density = __buildat_display_density
 -- received() -> the bytes read from the server since the connect, and the

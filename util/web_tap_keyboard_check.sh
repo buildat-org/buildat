@@ -29,6 +29,13 @@
 # text: a tap that stops its glide focuses no stand-in, the next tap does.
 # And with a mouse and a keyboard, Tab and Shift+Tab indent in it (its
 # tabSpaces), the browser's focus staying on the stand-in.
+# [KIT_AI_COPY_GUIDE] And as a phone, in Chrome and (where Playwright has it)
+# WebKit: a copy told as written; one the browser refuses told so, the
+# page's box with a Copy button of its own, told as written once that is
+# tapped; a Button named "page paste" with the page's Paste over it, the
+# clipboard read in the tap and typed into the field; that refused, the box
+# to paste into by hand (box_*.png, by_hand_*.png). The browser's refusals
+# and its clipboard are the drive's.
 #   util/web_tap_keyboard_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -136,7 +143,9 @@ local log = buildat.Logger("longfield")
 local magic = require("buildat/core/urho3d")
 local root = magic.ui.root
 root.defaultStyle = magic.cache:GetResource("XMLFile", "ui_utils/res/style.xml")
-local f = root:CreateChild("LineEdit")
+local win = root:CreateChild("UIElement")
+win:SetFixedSize(root.width, root.height)
+local f = win:CreateChild("LineEdit")
 f:SetStyleAuto()
 f.multiLine, f.textSelectable, f.tabSpaces = true, true, 4
 f:SetPosition(0, 0)
@@ -155,6 +164,24 @@ magic.SubscribeToEvent("KeyDown", function(_, d)
 		log:info(("longfield: %q caret %d focus %s"):format(f.text:sub(1, 8):gsub("\n", "|"),
 				f.cursorPosition, tostring(f:HasFocus())))
 	end
+end)
+local ui_utils = require("buildat/extension/ui_utils")
+for i, name in ipairs({"copy it", "page paste"}) do
+	local b = win:CreateChild("Button")
+	b:SetStyleAuto()
+	b:SetName(name)
+	b:SetPosition(math.floor(root.width / 2) + 10, root.height - 60 * i)
+	b:SetFixedSize(100, 44)
+	magic.SubscribeToEvent(b, "Released", function()
+		if name == "copy it" then
+			ui_utils.copy("a text", function(ok)
+				log:info("longfield: copied " .. tostring(ok))
+			end)
+		end
+	end)
+end
+magic.SubscribeToEvent(f, "TextChanged", function()
+	log:info(("longfield: now %q"):format(f.text:sub(1, 20):gsub("\n", "|")))
 end)
 log:info("longfield: ready")
 L
@@ -198,4 +225,39 @@ tabs=$(grep -ao 'longfield: ".*\|[a-zA-Z+]*Tab: the focus on .*' "$t/tab/page.lo
 [ "$tabs" = '"    line" caret 4 focus true;Tab: the focus on text;"line|lin" caret 0 focus true;Shift+Tab: the focus on text;' ] ||
 	fail "Tab in a field in a desktop browser: $tabs ($t/tab.png)"
 echo "ok: Tab and Shift+Tab indent in it, the browser's focus kept"
+# (the page's box is at its top left: its Copy at 60,150)
+box="var c = document.getElementById('clip'); console.log('the box: ' + c.style.display + ': ' + c.textContent); 1"
+cat > "$t/clip.json" <<J
+[
+ ["nav", "\${URL}"], ["waitlog", "longfield: ready", 60], ["wait", 1000],
+ ["tap", "Button", "copy it"], ["waitlog", "longfield: copied true", 5],
+ ["eval", "document.execCommand = function(){ return false; }; navigator.clipboard.writeText = function(){ return Promise.reject(new Error('not in a tap')); }; 1"],
+ ["tap", "Button", "copy it"], ["waitlog", "longfield: copied false", 5],
+ ["eval", "$box"], ["shot", "\${OUT}/box.png"],
+ ["eval", "navigator.clipboard.writeText = function(t){ console.log('written: ' + t); return Promise.resolve(); }; 1"],
+ ["tap", 60, 150], ["waitlog", "longfield: copied true", 5], ["eval", "$box"],
+ ["eval", "navigator.clipboard.readText = function(){ return Promise.resolve('one\\\\r\\\\ntwo '); }; 1"],
+ ["shot", "\${OUT}/paste.png"],
+ ["tap", "Button", "page paste"], ["waitlog", "longfield: now \"one.two ", 5],
+ ["eval", "navigator.clipboard.readText = function(){ return Promise.reject(new Error('no')); }; 1"],
+ ["tap", "Button", "page paste"], ["wait", 300], ["eval", "$box"], ["shot", "\${OUT}/by_hand.png"],
+ ["eval", "var x = document.querySelector('#clip textarea'); x.value = 'by hand '; x.dispatchEvent(new Event('input')); 1"],
+ ["waitlog", "longfield: now \"one.two by hand ", 5], ["eval", "$box"]
+]
+J
+browsers=chrome
+[ -d "${PLAYWRIGHT_NODE:-$HOME/.local/share/playwright-node}/node_modules" ] && browsers="chrome webkit"
+for k in $browsers; do
+	TOUCH=1 WEB_DRIVE_VIEWPORT=412x700 WEB_DRIVE_URL="http://127.0.0.1:$SERVER_PORT/" \
+		PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1 "$here/util/web_drive.sh" $k longfield \
+		"$t/clip.json" "$t/clip_$k" > "$t/clip_$k.txt" 2>&1 ||
+		fail "the clipboard's drive in $k: $(tail -2 "$t/clip_$k.txt") ($t/clip_$k/page.log)"
+	log=$t/clip_$k/page.log
+	boxes=$(grep -ao "the box: .*" "$log" | sed 's/the box: //; s/CopyClose$//' | tr '\n' ';')
+	[ "$boxes" = "block: Not copied yet: the browser wants one more tap.;none: Not copied yet: the browser wants one more tap.;block: The browser did not let the page paste. Hold a finger on this box, then choose Paste.;none: The browser did not let the page paste. Hold a finger on this box, then choose Paste.;" ] ||
+		fail "the page's box in $k: $boxes ($log)"
+	grep -aq "written: a text" "$log" || fail "the box's Copy in $k wrote nothing ($log)"
+	mv "$t/clip_$k/box.png" "$t/box_$k.png"; mv "$t/clip_$k/by_hand.png" "$t/by_hand_$k.png"
+	echo "ok: a copy and a paste, each refused and then by the page's box, in $k"
+done
 echo "PASS: a tap on a field focuses its stand-in in the tap's own event and keeps it 10 frames on, unblurred; the login typed through them; a tap that stops a long field's glide focuses none; Tab indents in it"

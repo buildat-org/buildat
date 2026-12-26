@@ -929,6 +929,24 @@
 		return 1;
 	}
 
+	// page_clipboard() -> nil on a native client; on a web page how the last
+	// text put on the clipboard fared: "" (not known yet), "written" or
+	// "refused" ([KIT_AI_COPY_GUIDE]; buildatClipboard in index.html). Never
+	// what is on it
+	static int l_page_clipboard(lua_State *L)
+	{
+#ifdef __EMSCRIPTEN__
+		static const char *names[] = {"", "written", "refused"};
+		lua_pushstring(L, names[EM_ASM_INT({
+			return window.buildatClipboard ? buildatClipboard.state : 0;
+		})]);
+		return 1;
+#else
+		(void)L;
+		return 0;
+#endif
+	}
+
 	// display_density() -> device pixels per CSS pixel on the web
 	// (devicePixelRatio), 1 natively ([HUD_DENSITY]).
 	// simplified: natively 1; a desktop's reported DPI is often wrong. A

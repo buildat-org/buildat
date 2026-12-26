@@ -180,6 +180,9 @@ buildat.logical_size() -> w, h
   scripted client ([SEQ_FIXED_SIZE]), the window otherwise
 buildat.keyboard_height() -> the on-screen keyboard's height in UI pixels,
   0 with none (a native client)
+buildat.page_clipboard() -> nil on a native client; on a web page how the last
+  text put on the clipboard fared: "" (not known yet), "written" or
+  "refused" (ui_utils.copy's told). Never what is on it
 buildat.display_density() -> device pixels per CSS pixel on the web, 1
   natively
 
@@ -1977,9 +1980,16 @@ close_button(parent, window [, on_close])
 - The same × as close_glyph, a child of parent where parent's layout puts
   it, nothing keeping it at a corner: for a window's own header row, its
   title and the × in one fixed row ([UI_SERVER_NARROW]; the Server window).
-copy(text)
+copy(text [, told])
 - Puts text on the OS clipboard, on the user's own key or click (the system's
-  clipboard turned on, as SetClipboardText alone does not).
+  clipboard turned on, as SetClipboardText alone does not). told(ok), from
+  0.8.48 on: whether it is there; a web page's browser answers a moment
+  later and may refuse (false; the page then shows a Copy button of its own,
+  and true follows once it is pressed). Say "Copied" there.
+- A Button named "page paste" beside a multi-line LineEdit: a web page on a
+  touchscreen lays its own Paste button over it, whose text is typed into
+  the field with the focus, else the window's first editable one. Shown
+  where buildat.page_clipboard() is not nil.
 
 Mouse look ([WEB_MOUSE_CAPTURE]). Natively a hidden cursor is enough. On
 the web the browser owns the pointer lock: it is asked for with

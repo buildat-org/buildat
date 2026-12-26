@@ -1940,10 +1940,32 @@ function M.safe.set_in_game(on)
 end
 
 -- Text on the OS clipboard, on the user's own key or click: Urho3D's
--- SetClipboardText keeps it to itself unless told to use the system's
-function M.safe.copy(text)
+-- SetClipboardText keeps it to itself unless told to use the system's.
+-- told(ok), if given: whether it is there. At once natively; on a web page
+-- once the browser has answered, false when it refused, and true after that
+-- if the user copied it by the page's own button ([KIT_AI_COPY_GUIDE])
+function M.safe.copy(text, told)
 	magic.ui:SetUseSystemClipboard(true)
 	magic.ui:SetClipboardText(tostring(text))
+	local state = (buildat.safe or buildat).page_clipboard
+	if not told then
+		return
+	end
+	if state() == nil then
+		return told(true)
+	end
+	local sub, was, till = nil, "", buildat.get_time_us() + 60000000
+	sub = magic.SubscribeToEvent("Update", function()
+		local now = state()
+		buildat.redraw(till) -- (where the game idles)
+		if now ~= was and now ~= "" then
+			was = now
+			told(now == "written")
+		end
+		if now == "written" or buildat.get_time_us() > till then
+			magic.UnsubscribeFromEvent("Update", sub)
+		end
+	end)
 end
 
 -- copy, if given ([LOG_REACH]: the error's full text), gets a "Copy"
@@ -2080,8 +2102,11 @@ function M.safe.show_notice(text, copy, color)
 	notices[#notices + 1] = n
 	if b then
 		magic.SubscribeToEvent(b, "Released", function()
-			M.safe.copy(copy)
-			bt.text = "Copied"
+			M.safe.copy(copy, function(ok)
+				if not n.gone then
+					bt.text = ok and "Copied" or "Copy"
+				end
+			end)
 		end)
 		magic.SubscribeToEvent(b, "HoverBegin", function() n.held = true end)
 		magic.SubscribeToEvent(b, "HoverEnd", function() n.held = false end)
@@ -2097,6 +2122,7 @@ function M.safe.show_notice(text, copy, color)
 				end
 				if now >= n.until_us then
 					n.element:Remove()
+					n.gone = true
 				else
 					kept[#kept + 1] = n
 					buildat.redraw(n.until_us) -- (where the game idles)
@@ -2487,8 +2513,12 @@ function M.safe.show_message_dialog(message, on_close, copy)
 	end}}
 	if copy_button then
 		table.insert(items, 1, {copy_button, function()
-			M.safe.copy(message_handle.copy)
-			copy_text.text = "Copied"
+			local mine = message_handle
+			M.safe.copy(mine.copy, function(ok)
+				if message_handle == mine then
+					copy_text.text = ok and "Copied" or "Copy"
+				end
+			end)
 		end})
 	end
 	M.safe.bind_button_menu(root, items)

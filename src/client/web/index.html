@@ -20,6 +20,18 @@ canvas { display: block; width: 100vw; height: 100vh; height: 100dvh;
 #text, #password { position: fixed; display: none; margin: 0; padding: 0; border: 0;
 	resize: none; overflow: hidden; white-space: pre; opacity: 0;
 	font-size: 16px; pointer-events: none; }
+/* [KIT_AI_COPY_GUIDE] The page's own Paste button, over the game's, and its
+   box for a copy or a paste the browser refused */
+#paste, #clip button { font: 16px sans-serif; color: #ddd; background: #333340;
+	border: 1px solid #667; border-radius: 3px; }
+#paste { position: fixed; display: none; margin: 0; padding: 0; }
+#clip { position: fixed; display: none; left: 8px; right: 8px; top: 8px;
+	max-width: 480px; margin: 0 auto; padding: 12px; background: #1b1b22;
+	border: 1px solid #667; color: #ddd; font: 16px sans-serif; z-index: 5; }
+#clip textarea { display: block; box-sizing: border-box; width: 100%;
+	height: 72px; margin: 10px 0; font-size: 16px; color: #ddd;
+	background: #111; border: 1px solid #667; }
+#clip button { min-width: 96px; height: 44px; margin-right: 8px; }
 /* A login form's name for a password manager ([LOGIN_UNLOADED]) */
 #username { position: fixed; left: 0; top: 0; width: 1px; height: 1px;
 	margin: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
@@ -46,6 +58,8 @@ canvas { display: block; width: 100vw; height: 100vh; height: 100dvh;
 <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
 <textarea id="text" autocomplete="off" autocorrect="off" autocapitalize="off"
 	spellcheck="false" tabindex="-1"></textarea>
+<button id="paste" tabindex="-1">Paste</button>
+<div id="clip"><span></span><textarea></textarea><button>Copy</button><button>Close</button></div>
 <form id="login" onsubmit="return false">
 <input id="username" autocomplete="username" tabindex="-1">
 <input id="password" type="password" autocomplete="off" tabindex="-1">
@@ -1420,9 +1434,14 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 			fields = s.split(';').filter(Boolean).map(function(f){
 				return f.split(',').map(Number);
 			});
+			paste_at(fields.filter(function(f){ return f[4] === 3; })[0]);
+			fields = fields.filter(function(f){ return f[4] !== 3; });
 		},
 		sync: function(x, y, w, h, text, start, len, editable, secret, multi,
 				purpose, user){
+			// (the page's own box has the focus)
+			if(clip.style.display === 'block')
+				return;
 			if(held > 0){
 				if(x !== null && [x, y, w, h].map(Math.floor).join(',') === tapped)
 					held = 0;
@@ -1566,27 +1585,126 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 	});
 	// Text a game puts on the clipboard ([WEB_KEYS] step 3; Urho3D's
 	// UI::SetClipboardText): the Clipboard API where the page is secure,
-	// else execCommand('copy') on a selection of its own, which works only
-	// soon after a click or key -- as the game's copy button is
-	window.buildatClipboard = function(t){
+	// else execCommand('copy') on a selection of its own. **The game's call
+	// comes a frame after the click**: a browser that wants the write inside
+	// the click's own event refuses both, and the page's box then has a Copy
+	// button for it. state (page_clipboard()): 0 not known, 1 written, 2
+	// refused.
+	var clip = document.getElementById('clip'),
+			clip_says = clip.children[0], clip_text = clip.children[1],
+			clip_copy = clip.children[2];
+	// (no text: a box to paste into)
+	function clip_show(says, text){
+		clip_says.textContent = says;
+		clip_text.value = text || '';
+		clip_text.readOnly = text !== undefined;
+		clip_copy.style.display = text === undefined ? 'none' : '';
+		clip.style.display = 'block';
+	}
+	function clip_hide(){
+		clip.style.display = 'none';
+		clip_text.value = '';
+		(active ? el : canvas).focus({preventScroll: true});
+	}
+	function clip_write(t, refused){
+		function done(ok){
+			buildatClipboard.state = ok ? 1 : 2;
+			console.log('buildatClipboard: ' + (ok ? 'written' : 'refused'));
+			if(!ok)
+				refused();
+			else if(clip.style.display === 'block')
+				clip_hide();
+		}
 		function old(){
-			var had = document.activeElement;
+			var had = document.activeElement, ok = false;
 			var x = document.createElement('textarea');
 			x.value = t;
 			x.style.position = 'fixed';
 			x.style.opacity = '0';
 			document.body.appendChild(x);
 			x.select();
-			try { document.execCommand('copy'); } catch(e){}
+			try { ok = document.execCommand('copy'); } catch(e){}
 			x.remove();
 			if(had)
 				had.focus({preventScroll: true});
+			done(ok);
 		}
 		if(navigator.clipboard && window.isSecureContext)
-			navigator.clipboard.writeText(t).catch(old);
+			navigator.clipboard.writeText(t).then(function(){ done(true); }, old);
 		else
 			old();
+	}
+	window.buildatClipboard = function(t){
+		buildatClipboard.state = 0;
+		clip_write(t, function(){
+			clip_show('Not copied yet: the browser wants one more tap.', t);
+		});
 	};
+	buildatClipboard.state = 0;
+	clip_copy.addEventListener('click', function(){
+		clip_write(clip_text.value, function(){
+			clip_says.textContent = 'The browser does not let the page copy. ' +
+					'Hold a finger on the text, then Select All and Copy.';
+		});
+	});
+	clip_text.addEventListener('copy', function(){
+		if(clip_text.readOnly){
+			buildatClipboard.state = 1;
+			setTimeout(clip_hide, 0);
+		}
+	});
+	clip.children[3].addEventListener('click', clip_hide);
+	// **The page's Paste** (app.cpp web_fields_publish()): iOS gives the
+	// hidden stand-in no Paste of its own (it takes no touches), so a Button
+	// the game names for it has this one over it. The clipboard is read in
+	// the tap's own event, which the browser may ask the user about, and
+	// goes into the game's field as typed text. Refused, or no Clipboard
+	// API (a page over http): the box, to paste into by hand. A button that
+	// has just come or moved under the finger does nothing.
+	var paste = document.getElementById('paste'), paste_since = 0;
+	function paste_at(f){
+		var k = canvas.clientWidth / canvas.width, st = paste.style;
+		if(!f || f[2] * k < 40 || f[3] * k < 24){
+			st.display = 'none';
+			return;
+		}
+		var b = f.slice(0, 4).map(function(v){ return v * k + 'px'; });
+		if(st.display === 'block' && paste.dataset.box === b.join())
+			return;
+		paste.dataset.box = b.join();
+		st.left = b[0]; st.top = b[1]; st.width = b[2]; st.height = b[3];
+		st.display = 'block';
+		paste_since = performance.now();
+	}
+	function pasted(t){
+		actions.push('p' + t.replace(/\r\n?/g, '\n'));
+		console.log('buildatText: pasted ' + t.length);
+	}
+	function paste_tap(e){
+		e.preventDefault();
+		if(performance.now() - paste_since < 300)
+			return;
+		var hand = 'Hold a finger on this box, then choose Paste.';
+		if(!navigator.clipboard || !navigator.clipboard.readText)
+			return clip_show(hand);
+		navigator.clipboard.readText().then(function(t){
+			if(t)
+				pasted(t);
+			else
+				clip_show('There is no text to paste yet. ' + hand);
+		}, function(){
+			clip_show('The browser did not let the page paste. ' + hand);
+		});
+	}
+	paste.addEventListener('touchend', paste_tap);
+	paste.addEventListener('click', paste_tap);
+	paste.addEventListener('mousedown', function(e){ e.preventDefault(); });
+	clip_text.addEventListener('input', function(){
+		if(clip_text.readOnly || !clip_text.value)
+			return;
+		pasted(clip_text.value);
+		clip_hide();
+	});
 	// Files a game hands the user and takes from them ([FP_EXPORT] 4): the
 	// browser's download, and its file picker, whose file the client takes
 	// with picked_file() once it has been read. src/client/app.cpp
