@@ -9,8 +9,9 @@
 #      client is sent 40 voxels; generation stops, said once.
 #   3. An Aitta with --max-players 1: a second account is refused, the
 #      server is full.
-#   4. A bare connection that defines more than 1024 packet types, or one
-#      with a name over 128 bytes, is dropped; one at both limits is not.
+#   4. A bare connection that defines more than 1024 packet types, one
+#      with a name over 128 bytes, or a fragment of more than an 80 MiB
+#      packet's, is dropped; one at the limits is not.
 #
 #   util/server_caps_check.sh
 set -u
@@ -137,8 +138,15 @@ assert dropped(c), "kept past 1024 types"
 c = Raw(port, join=None)
 define(c, 100 + len(c.ids), b"x" * 129)
 assert dropped(c), "kept with a name of 129 bytes"
+# [u32 id][u16 index][u16 count][u16 type][u8 flags], nothing in it: 80 MiB is
+# 1280 of them
+c = Raw(port, join=None)
+c.packet(1, struct.pack("<IHHHB", 1, 0, 1280, 1, 0))
+assert not dropped(c), "dropped with a fragment of 1280"
+c.packet(1, struct.pack("<IHHHB", 2, 0, 1281, 1, 0))
+assert dropped(c), "kept with a fragment of 1281"
 P
 	fail "the packet types: $(tail -1 "$t/raw.err") ($t/raw.err, $t/a.log)"
-[ "$(grep -ac "dropping it" "$t/a.log")" = 2 ] || fail "the drops not logged ($t/a.log)"
-echo "ok: a peer over 1024 packet types or a 128-byte name dropped, one at them kept"
+[ "$(grep -ac "dropping it" "$t/a.log")" = 3 ] || fail "the drops not logged ($t/a.log)"
+echo "ok: a peer over 1024 packet types, a 128-byte name or 1280 fragments dropped, one at them kept"
 echo "PASS: every step above held"

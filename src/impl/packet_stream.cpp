@@ -172,6 +172,13 @@ void PacketStream::input(InputBuffer &socket_buffer,
 			}
 			if(count == 0 || index >= count)
 				continue;
+			// Its slots are made at the first one, whatever it carries
+			if(count > (m_max_packet_bytes + FRAGMENT_BYTES - 1) /
+					FRAGMENT_BYTES)
+				throw UnknownPacketReceived("A fragment of "+itos(count)+
+						", more than a packet of the "+
+						itos((int64_t)m_max_packet_bytes)+
+						" bytes this stream takes has");
 			// The name first: an unknown one throws, and must not leave an
 			// empty sequence behind
 			const ss_ fname = m_incoming_types.get_name(ptype);
@@ -404,6 +411,25 @@ static void self_check()
 		if(!refused)
 			throw Exception("packet_stream self_check: fragments over the "
 					"limit were taken");
+		// As many as the largest packet has, and one more, by a first one
+		// with nothing in it
+		for(size_t count = 3; count <= 4; count++){
+			PacketStream w8, r8;
+			r8.m_max_packet_bytes = PacketStream::FRAGMENT_BYTES * 2 + 100;
+			InputBuffer b8;
+			const char first[] = {1, 0, 0, 0, 0, 0, (char)count, 0, 1, 0, 0};
+			w8.output("core:fragment", ss_(first, sizeof first),
+					[&](const ss_ &d, bool){ b8.append(d); });
+			refused = false;
+			try {
+				r8.input(b8, [&](const ss_&, const ss_&){});
+			} catch(UnknownPacketReceived &e){
+				refused = true;
+			}
+			if(refused != (count == 4))
+				throw Exception("packet_stream self_check: a fragment's "
+						"count at the limit was refused, or one over it taken");
+		}
 		// Two unfinished, each under the limit and over it together
 		PacketStream w5, r5;
 		r5.m_max_packet_bytes = PacketStream::FRAGMENT_BYTES * 3 + 100;
