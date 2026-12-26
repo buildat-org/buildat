@@ -1805,7 +1805,7 @@ echo "ok: a builder's voxel type made in Kit's editor from an uploaded PNG, draw
 # "first", "alpha" moved to the trash, "first" opened. save=first: open
 # with no Manage.
 luajit -e "local e = dofile('$here/apps/workbench/launcher/init.lua')({launch = function(a) got = a end})
-	local want = {play = 'projects', new = 'new', manage = 'projects', manage_project = 'projects'}
+	local want = {play = 'projects', new = 'new', board = 'board', manage = 'projects', manage_project = 'projects'}
 	for _, x in ipairs(e) do
 		got = nil; x.run('w1')
 		assert(got.app == 'workbench' and got.params.menu == want[x.id], x.id)
