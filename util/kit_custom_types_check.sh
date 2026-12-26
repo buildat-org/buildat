@@ -453,7 +453,7 @@ token() # the driven client's agent token, by My account, into $tok
 }
 token
 cat > "$t/mcp.py" <<'PY'
-import json, re, sys, time, urllib.error, urllib.request
+import json, os, re, sys, time, urllib.error, urllib.request
 phase, url, tok, tmpl = sys.argv[1:5]
 def post(msg):
     h = {"Content-Type": "application/json",
@@ -604,6 +604,9 @@ if phase == "main":
     # A client part changed: the clients run the new one on the lamp
     call("put_type", {"name": "lamp", "source": lamp["source"],
         "client": lamp["client"].replace("lamp v1", "lamp v2")})
+    # (undone in the same frame, the client would run neither)
+    until(lambda: "client part: lamp v2 added" in open(
+        os.path.dirname(os.path.abspath(__file__)) + "/boss.log", errors="replace").read(), "lamp v2 on the client")
     # Undo: the version before
     assert "Undone: the type local/lamp changed" in call("undo")
     assert json.loads(call("get_type", {"type": "lamp"}))["client"] == lamp["client"]
