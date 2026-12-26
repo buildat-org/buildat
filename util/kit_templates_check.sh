@@ -255,7 +255,7 @@ keypress F3
 wait_log 5000 kit editor: the view is
 frames 5
 event kit_select $2
-wait_log 5000 kit editor: the inspector
+wait_log_any 5000 kit editor: the inspector
 wait_log_any 5000 kit editor: goal warnings: 0
 frames 5
 screenshot $t/$1_edit_inspector.png

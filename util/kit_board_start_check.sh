@@ -262,6 +262,8 @@ elif part == "empty":
     call("get_view", {"pos": [17.5, 3, -3], "look_at": [20, 0.6, 0], "width": 960, "height": 600})[1][0].save(
         out + "/board_table.png")
     ok("the editor opened on the board; a kit/board_table placed")
+    call("delete", {"id": 5}) # (what kit/controls frames)
+    srv.wait("agent: deleted 5")
 PY
 for part in ${PARTS:-checkers chess eights empty}; do
 	if [ "$part" != checkers ]; then
@@ -277,4 +279,13 @@ for part in ${PARTS:-checkers chess eights empty}; do
 	WESTON_X=$d timeout 400 python3 -Iu "$t/drive.py" "http://localhost:$SERVER_PORT/api/v1/mcp" \
 		"$tok" "$t" "$part" || fail "see above ($SL, the clients' logs in $t)"
 done
+# The board deleted, the game opens again
+if [ "$part" = empty ]; then
+	kill -INT "$SERVER_PID"
+	wait "$SERVER_PID" 2> /dev/null
+	cp "$SL" "$t/srv_before_again.log"
+	serve
+	wait_for_log "$SL" "Hosted: [0-9]+ entities" 30 || fail "with its board deleted the game does not open again ($SL)"
+	echo "ok: its board deleted, the game opens again"
+fi
 echo "PASS: the four board games made by the button and played ($t)"

@@ -142,7 +142,7 @@ mouse_pos 780 400
 frames 2
 EOF
 		# (the inspector scrolled to kit/flee's header)
-		for _ in $(seq 40); do printf 'mouse_wheel -1\nframes 1\n'; done
+		for _ in $(seq 42); do printf 'mouse_wheel -1\nframes 1\n'; done
 		echo "frames 3"
 		echo "screenshot $t/inspector.png"
 		cat <<'EOF'
