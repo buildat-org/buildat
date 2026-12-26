@@ -42,8 +42,9 @@ Module.preRun.push(function(){
 // leaves alone). Its messages from the page, the only ones a dedicated
 // worker gets: {op: 0, d: bytes}, {op: 1} (the client opened the stream),
 // {op: 2} (closed it), {op: 'sync'} and {op: 'stop'}. To the page: {d:
-// bytes}, {closed: 1} (the server dropped the client), {log: line} and,
-// last, {exit: status}. The app's storage, /user, is kept in IndexedDB:
+// bytes}, {opened: 1} (what came before it was the stream's of before),
+// {closed: 1} (the server dropped the client), {log: line} and, last,
+// {exit: status}. Those of the guests are below. The app's storage, /user, is kept in IndexedDB:
 // read before main(), written every 5 s, when the page asks and at the
 // end, as one instant's files (see below): what a crash leaves, which
 // sqlite's WAL recovers. No event marks a finished save to wait for
@@ -205,12 +206,9 @@ if(ENVIRONMENT_IS_WORKER && !ENVIRONMENT_IS_PTHREAD &&
 			return Module._buildat_server_stop();
 		if(m.op === 'sync')
 			return save();
-		var d = m.d || new Uint8Array(0);
-		var p = Module._malloc(d.length + 1);
-		HEAPU8.set(d, p);
-		Module._buildat_stream_in(m.op, p, d.length);
-		Module._free(p);
+		Module.buildatTake(m);
 	};
+	Module.buildatPost = function(m, transfer){ postMessage(m, transfer); };
 	self.addEventListener('message', function(e){
 		if(package_ && !sent && e.data && e.data.op === 'files'){
 			sent = e.data;
@@ -232,26 +230,99 @@ if(ENVIRONMENT_IS_WORKER && !ENVIRONMENT_IS_PTHREAD &&
 		held.forEach(take);
 		held = [];
 	};
-	// Called by network_web.cpp when it has something for the page
-	Module.buildatStreamOut = function(){
-		for(;;){
-			var n = Module._buildat_stream_take();
-			if(n > 0){
-				var p = Module._buildat_stream_taken();
-				var d = HEAPU8.slice(p, p + n);
-				postMessage({d: d}, [d.buffer]);
-			} else if(n < 0){
-				postMessage({closed: 1});
-			} else {
-				break;
-			}
-		}
-	};
 	Module.onExit = function(status){
 		save(function(){ postMessage({exit: status}); });
 	};
 	Module.onAbort = function(what){
 		postMessage({exit: 'aborted: ' + what});
+	};
+}
+
+// **The streams** (builtin/network/network_web.cpp), in a page, or under
+// node where who runs this gives a Module.buildatPost(message, transfer)
+// (util/tab_guests.js), whose messages to the server go to
+// Module.buildatTake().
+// [TAB_HOST] The guests, other browsers' clients that the page brings in.
+// From the page:
+//   {op: 'host', on}           whether it hosts; false drops the guests
+//   {op: 'gone', gone}         bytes its own client has taken, in all
+//   {op: 'guest', n, from}     a guest's stream opened: n is 1 and up, never
+//                              the same twice; from is the tag of where it
+//                              comes from
+//   {op: 'guest', n, d}        its bytes
+//   {op: 'guest', n, gone}     bytes that have left its channel's buffer, in
+//                              all
+//   {op: 'guest', n, closed: 1}
+// To the page:
+//   {guest: n, d}              a message for it, of 16 KiB at most
+//   {guest: n, closed: 1}      dropped, after what came before
+//   {host: json}               while it hosts: what lets guests in,
+//                              {"token", "game", "secret"}, or null
+// None in the engine's server for packages: their games take no guests.
+if(!ENVIRONMENT_IS_PTHREAD && Module.buildatPost){
+	var hosted = false;
+	var with_bytes = function(d, f){
+		var p = Module._malloc(d.length + 1);
+		HEAPU8.set(d, p);
+		f(p, d.length);
+		Module._free(p);
+	};
+	Module.buildatTake = function(m){
+		var d = m.d || new Uint8Array(0);
+		if(m.op === 0 || m.op === 1 || m.op === 2){
+			with_bytes(d, function(p, n){
+				Module._buildat_stream_in(m.op, p, n);
+			});
+			if(m.op === 1)
+				Module.buildatPost({opened: 1});
+		} else if(package_){
+			return;
+		} else if(m.op === 'host'){
+			hosted = true;
+			Module._buildat_page_hosts(m.on ? 1 : 0);
+		} else if(m.op === 'gone'){
+			Module._buildat_stream_gone(0, m.gone);
+		} else if(m.op === 'guest'){
+			hosted = true;
+			if(m.gone !== undefined)
+				return Module._buildat_stream_gone(m.n, m.gone);
+			if(m.from !== undefined)
+				d = new TextEncoder().encode(m.from);
+			with_bytes(d, function(p, n){
+				Module._buildat_guest_in(m.n, m.closed ? 2 :
+						m.from !== undefined ? 1 : 0, p, n);
+			});
+		}
+	};
+	// Called by network_web.cpp when it has something for the page
+	Module.buildatStreamOut = function(){
+		var bytes = function(n){
+			var p = Module._buildat_stream_taken();
+			return HEAPU8.slice(p, p + n);
+		};
+		var n;
+		while((n = Module._buildat_stream_take()) !== 0){
+			if(n < 0){
+				Module.buildatPost({closed: 1});
+				continue;
+			}
+			var d = bytes(n);
+			Module.buildatPost({d: d}, [d.buffer]);
+		}
+		// (last: the 0 above is what has this called again for more)
+		while(hosted && (n = Module._buildat_guest_take()) !== 0){
+			var guest = Module._buildat_guest_slot();
+			if(n < 0){
+				Module.buildatPost({guest: guest, closed: 1});
+				continue;
+			}
+			d = bytes(n);
+			if(guest === 0)
+				Module.buildatPost({host: JSON.parse(
+						new TextDecoder().decode(d))});
+			else
+				Module.buildatPost({guest: guest, d: d}, [d.buffer]);
+		}
 	};
 }
 

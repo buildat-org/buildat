@@ -963,6 +963,73 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 			if(w)
 				w.postMessage({op: 2});
 		};
+		// [TAB_HOST] **Guests**: other browsers' clients in this page's
+		// game, each by a data channel. Nothing calls these yet. host()
+		// turns hosting on or off (off drops them all), and on_host, set
+		// before, is given what lets guests in, {token, game, secret}, or
+		// null: at first, and as it changes. guest(from, channel) brings
+		// one in, from being the tag of where it comes from, and channel
+		//   data(bytes)   sends it a message, of 16 KiB at most
+		//   buffered()    the bytes it has not sent on yet
+		//   close()       the server dropped it: closes when that is sent
+		// and gives what the channel is to call:
+		//   data(bytes)   a message from the guest
+		//   room()        bytes have left its buffer (asked for besides
+		//                 every 250 ms)
+		//   close()       it is gone
+		var guests = {}, last_guest = 0, hosting = null, took = 0;
+		p.got = 0;
+		p.host = function(on){
+			if(!w || package_ || !on === !hosting)
+				return;
+			rooms(); // (first, what the client has taken until now)
+			w.postMessage({op: 'host', on: !!on});
+			clearInterval(hosting);
+			hosting = on ? setInterval(rooms, 250) : null;
+		};
+		p.guest = function(from, channel){
+			if(!hosting)
+				return null;
+			var n = ++last_guest, g = guests[n] = {channel: channel, got: 0, gone: 0};
+			w.postMessage({op: 'guest', n: n, from: String(from)});
+			g.room = function(){
+				var gone = g.got - channel.buffered();
+				if(guests[n] && gone > g.gone)
+					w.postMessage({op: 'guest', n: n, gone: g.gone = gone});
+			};
+			return {
+				data: function(d){
+					if(guests[n])
+						w.postMessage({op: 'guest', n: n, d: d});
+				},
+				room: g.room,
+				close: function(){
+					if(guests[n])
+						w.postMessage({op: 'guest', n: n, closed: 1});
+					delete guests[n];
+				},
+			};
+		};
+		function rooms(){
+			for(var n in guests)
+				guests[n].room();
+			var left = p.got;
+			p.q.forEach(function(d){ left -= d.length; });
+			if(left > took)
+				w.postMessage({op: 'gone', gone: took = left});
+		}
+		function to_guest(m){
+			var g = guests[m.guest];
+			if(!g)
+				return;
+			if(m.closed){
+				delete guests[m.guest];
+				return g.channel.close();
+			}
+			g.got += m.d.length;
+			g.channel.data(m.d);
+			g.room();
+		}
 		// The server stopped (its storage saved first: pre.js's onExit),
 		// then the page loaded again; at most 15 s
 		p.restart = function(){
@@ -1004,9 +1071,18 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 					server: package_.server});
 		w.onmessage = function(e){
 			var m = e.data;
-			if(m.d)
+			if(m.guest)
+				to_guest(m);
+			else if(m.d){
+				p.got += m.d.length;
 				p.q.push(m.d);
-			else if(m.log !== undefined)
+			} else if(m.opened){
+				p.q = [];
+				p.closed = p.gone;
+			} else if(m.host !== undefined){
+				if(p.on_host)
+					p.on_host(m.host);
+			} else if(m.log !== undefined)
 				console.log('server: ' + m.log);
 			else if(m.closed)
 				p.closed = 'the local server closed the connection';

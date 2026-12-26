@@ -452,6 +452,18 @@ namespace network
 		typedef std::function<void(const ss_ &name, const ss_ &data)> Sink;
 		virtual PeerInfo::Id add_local_peer(Sink sink) = 0;
 		virtual void remove_local_peer(PeerInfo::Id peer) = 0;
+
+		// [TAB_HOST] **A server in a browser's page** (network_web.cpp),
+		// whose page may bring in guests: other browsers' clients. Nothing
+		// on a native server, where accounts.cpp asks for none of it.
+		// Whether the page does
+		virtual bool page_hosts(){ return false; }
+		// Guests are let in, by an invite link: what the page needs of it
+		// (JSON), or "" for none
+		virtual void let_guests(const ss_ &link){}
+		// The guest has joined, by a name: until then it is heard only as
+		// far as a join takes, and dropped after a minute
+		virtual void guest_named(PeerInfo::Id peer){}
 	};
 
 	inline bool access(interface::Server *server,
