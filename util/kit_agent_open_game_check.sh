@@ -324,7 +324,8 @@ elif phase == "others":
             fds.add(os.readlink(f))
         except OSError:
             pass
-    has = lambda n: [f for f in fds if f.startswith(saves + n + "/")]
+    fds = {f[len(saves):] for f in fds if f.startswith(saves)}
+    has = lambda n: any(f.startswith(n + "/") for f in fds)
     assert has("beta") and not has("garbage") and not has("newer"), fds
     assert not {"gamma", "newer2", "Alpha"} & set(games())
     assert state()["save"] == "beta" and switches() == n
