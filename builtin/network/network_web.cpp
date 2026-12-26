@@ -382,7 +382,7 @@ struct Module: public interface::Module, public network::Interface
 	PeerInfo::Id add_local_peer(Sink sink){ return 0; }
 	void remove_local_peer(PeerInfo::Id peer){}
 	void http_again(const ss_ &path){}
-	bool http_take(PeerInfo::Id peer){ return true; }
+	bool http_take(PeerInfo::Id peer, bool *again){ return true; }
 };
 
 void PumpThread::run(interface::Thread *thread)

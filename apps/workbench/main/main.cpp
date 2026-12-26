@@ -299,9 +299,7 @@ struct Module: public interface::Module
 			a->set_invite_links(true);
 		});
 		configure_menu();
-		kit::access(m_server, [&](kit::Interface *k){
-			k->no_game(agent_projects());
-		});
+		no_game();
 		const char *env = getenv("BUILDAT_WORKBENCH_PROJECT");
 		if(env && env[0]){
 			// [KIT_API1_CORPUS] BUILDAT_WORKBENCH_FROM=<a template's or an
@@ -411,10 +409,10 @@ struct Module: public interface::Module
 	// [KIT_BOARD_START] Of them, those played at once, their meta.json's
 	// "board_game": the line under the title on the quick page
 	std::set<ss_> m_board_games;
-	// [KIT_AGENT_OPEN_GAME] The same choices for list_games and new_game (no
-	// file), read on Kit's thread: [{template, title, about}]
+	// [KIT_AGENT_OPEN_GAME] The same choices for new_game (no file), read on
+	// Kit's thread
 	std::mutex m_offered_mutex;
-	json::Value m_offered = json::array();
+	sv_<ss_> m_offered;
 	void configure_menu()
 	{
 		std::vector<world_menu::Quick> quick;
@@ -472,16 +470,10 @@ struct Module: public interface::Module
 			}
 		}
 		{
-			json::Value offered = json::array();
-			for(const auto &c : f.choices){
-				json::Value o = json::object();
-				o.set("template", c.first);
-				o.set("title", c.second);
-				o.set("about", f.notes[c.first]);
-				offered.append(o);
-			}
 			std::lock_guard<std::mutex> lock(m_offered_mutex);
-			m_offered = offered;
+			m_offered.clear();
+			for(const auto &c : f.choices)
+				m_offered.push_back(c.first);
 		}
 		// [KIT_PROJECT_EXPORT] a template's or an export's zip, picked
 		f.choices.push_back({"file", "From a file..."});
@@ -542,6 +534,7 @@ struct Module: public interface::Module
 		if(!go_to(m_names[event.peer], event, from) && !m_switching)
 			world_menu::access(m_server, [&](world_menu::Interface *i){
 				i->show(event.peer);
+				i->tell(event.peer, m_failed);
 			});
 	}
 
@@ -558,14 +551,14 @@ struct Module: public interface::Module
 	}
 
 	// [KIT_AGENT_OPEN_GAME] projects_op()'s "open" and "new", the options
-	// "by" and "template"
+	// "by", "template" and "over", the game that ran then (a person's Play
+	// or Close since goes before it)
 	void on_agent_play(const world_menu::Play &event)
 	{
 		auto o = event.options;
-		if(m_switching){
-			// (another's switch came in between: it is that one's game)
-			log_w(MODULE, "workbench: a switch to \"%s\" by %s dropped: one is "
-					"under way", cs(event.name), cs(o["by"]));
+		if(m_switching || o["over"] != (m_save ? m_project : ss_())){
+			log_w(MODULE, "workbench: a switch to \"%s\" by %s dropped: "
+					"another went before it", cs(event.name), cs(o["by"]));
 			if(event.created)
 				storage::access(m_server, [&](storage::Interface *i){
 					i->remove(event.name);
@@ -574,10 +567,36 @@ struct Module: public interface::Module
 		}
 		log_i(MODULE, "workbench: %s opens \"%s\"", cs(o["by"]),
 				cs(event.name));
-		if(!go_to(o["by"], event, o["template"]) && !m_switching)
-			kit::access(m_server, [&](kit::Interface *k){
-				k->no_game(agent_projects());
-			});
+		go_to(o["by"], event, o["template"]);
+	}
+
+	// The game there called `name`, else one whose name differs only in
+	// case (a file system may hold the two for one, Windows' and macOS'),
+	// or ""
+	// simplified: ASCII's case; the rest (Ä, ä) such a file system finds by
+	// itself, a directory or a save there already
+	ss_ same_name(storage::Interface *i, const ss_ &name)
+	{
+		auto low = [](ss_ s){
+			for(char &c : s)
+				if(c >= 'A' && c <= 'Z')
+					c += 'a' - 'A';
+			return s;
+		};
+		ss_ like;
+		for(const storage::SaveInfo &info : i->list_unsized()){
+			if(info.name == name)
+				return name;
+			if(low(info.name) == low(name))
+				like = info.name;
+		}
+		return like;
+	}
+
+	static ss_ taken(const ss_ &name, const ss_ &by)
+	{
+		return "the name "+name+" is taken"+(by == name ? ss_() : " (by "+by+
+				": names that differ only in case are one here)");
 	}
 
 	// [KIT_PROJECT_EXPORT] New's From a file...: the file unpacked into the
@@ -667,11 +686,11 @@ struct Module: public interface::Module
 						"starting with _";
 				return;
 			}
-			for(const storage::SaveInfo &info : i->list_unsized())
-				if(info.name == to){
-					why = "the name "+to+" is taken";
-					return;
-				}
+			const ss_ by = same_name(i, to);
+			if(!by.empty()){
+				why = taken(to, by);
+				return;
+			}
 			storage::Save *s = m_save && name == m_project ? m_save :
 					i->open(name);
 			if(!s){
@@ -680,10 +699,15 @@ struct Module: public interface::Module
 			}
 			const ss_ from = s->path(), dir = from.substr(0,
 					from.rfind('/'))+"/"+to;
-			why = !interface::fs::create_directories(dir) ? "cannot create "+dir :
-					s->copy_to(dir+"/save.sqlite");
-			if(!why.empty())
-				interface::fs::remove_all(dir);
+			// (only a directory made here is removed again)
+			if(interface::fs::path_exists(dir))
+				why = "the name "+to+" is taken";
+			else {
+				why = !interface::fs::create_directories(dir) ? "cannot create "+
+						dir : s->copy_to(dir+"/save.sqlite");
+				if(!why.empty())
+					interface::fs::remove_all(dir);
+			}
 			if(s != m_save)
 				i->close(s);
 		});
@@ -697,7 +721,8 @@ struct Module: public interface::Module
 	}
 
 	// [KIT_PROJECT_EXPORT] Kit's Host::projects, the agents' (an admin's),
-	// on Kit's thread
+	// on Kit's thread: never while start_project() sets m_save, m_project
+	// and m_scenes (Interface::switching())
 	bool projects_op(const ss_ &op, const json::Value &a, json::Value &out,
 			ss_ &why)
 	{
@@ -706,7 +731,7 @@ struct Module: public interface::Module
 			return agent_open(op == "new", name, json::jstr(a, "template"),
 					json::jstr(a, "by"), out, why);
 		if(op == "list"){
-			json::Value games = json::array();
+			out = json::array();
 			storage::access(m_server, [&](storage::Interface *i){
 				for(const storage::SaveInfo &info : i->list()){
 					if(!i->valid_name(info.name) || info.name[0] == '_')
@@ -715,12 +740,9 @@ struct Module: public interface::Module
 					o.set("name", info.name);
 					o.set("bytes", (int64_t)info.bytes);
 					o.set("running", m_save && info.name == m_project);
-					games.append(o);
+					out.append(o);
 				}
 			});
-			out.set("games", games);
-			std::lock_guard<std::mutex> lock(m_offered_mutex);
-			out.set("templates", m_offered.deepcopy());
 			return true;
 		}
 		if(op == "copy"){
@@ -778,8 +800,7 @@ struct Module: public interface::Module
 			std::lock_guard<std::mutex> lock(m_offered_mutex);
 			ss_ all;
 			bool found = false;
-			for(unsigned i = 0; i < m_offered.size(); i++){
-				const ss_ t = json::jstr(m_offered.at(i), "template");
+			for(const ss_ &t : m_offered){
 				found = found || t == from;
 				all += (all.empty() ? "" : ", ")+t;
 			}
@@ -795,37 +816,44 @@ struct Module: public interface::Module
 						"starting with _";
 				return;
 			}
-			bool there = false;
-			for(const storage::SaveInfo &info : i->list_unsized())
-				there = there || info.name == name;
-			if(there == make)
-				why = make ? "the name "+name+" is taken" :
-						"there is no game "+name+" (list_games has them)";
+			const ss_ by = same_name(i, name);
+			if(make && !by.empty())
+				why = taken(name, by);
+			else if(!make && by != name)
+				why = "there is no game "+name+(by.empty() ? ss_() : ", but "+by)+
+						" (list_games has them)";
 			else if(make && i->room_bytes() <= 0)
 				why = "the server's disk limit ("+itos(i->limit_bytes() /
 						1000000)+" MB) is full: delete a game first";
-			if(!make || !why.empty())
+			if(!why.empty())
 				return;
-			// (a full disk throws)
+			// One opened is tried here, before anybody is sent off for it.
+			// (A full disk throws, and what is no save, or a newer Buildat's)
 			storage::Save *s = nullptr;
+			bool made = make;
 			try {
-				s = i->create(name);
-				if(s)
+				s = make ? i->create(name) : i->open(name);
+				if(!s)
+					why = make ? "the name "+name+" is taken" : name+" does not "
+							"open: it was made with another release of this app";
+				else if(make)
 					s->store("world_menu")->set("template", from);
-				else
-					why = "the game could not be made";
+				made = made && s;
 			} catch(std::exception &e){
-				why = ss_("the game could not be made: ")+e.what();
+				why = name+(make ? " could not be made: " : " does not open: ")+
+						e.what();
 			}
 			if(s)
 				i->close(s);
-			if(!why.empty())
+			// Only what this call made: create() gives none where one is
+			if(made && !why.empty())
 				i->remove(name);
 		});
 		if(!why.empty())
 			return false;
 		m_server->emit_event("main:agent_play", new world_menu::Play(0, name,
-				make, {{"by", by}, {"template", make ? from : ss_()}}));
+				make, {{"by", by}, {"template", make ? from : ss_()},
+				{"over", m_save ? m_project : ss_()}}));
 		out = json::Value((make ? "Made " : "Opening ")+name+(make ? ", and the "
 				"server opens it" : ss_())+" now, which takes some seconds. Next, "
 				"get_state: it waits for the game, and its save is then "+name);
@@ -1101,9 +1129,9 @@ struct Module: public interface::Module
 	// told what to start (on_continue)
 	void reload_for(const ss_ &line, const ss_ &data, const ss_ &goodbye)
 	{
-		m_switching = true;
 		log_i(MODULE, "workbench: %s", cs(line));
 		kit::access(m_server, [&](kit::Interface *k){
+			m_switching = true;
 			k->switching();
 		});
 		m_server->tmp_store_data("workbench:switch", data);
@@ -1159,10 +1187,7 @@ struct Module: public interface::Module
 		// The switch's game did not load: this instance is reloaded again
 		if(m_switching)
 			return;
-		kit::access(m_server, [&](kit::Interface *k){
-			k->no_game(agent_projects());
-		});
-		// [KIT_GAME_NOT_HOSTED] (start_project()'s) the game that did not
+		// [KIT_GAME_NOT_HOSTED] (not_loaded()'s) the game that did not
 		// load, said to an admin over Manage. One New, a template or a file
 		// made just now goes; one from before stays the one that ran last
 		if(how == "failed"){
@@ -1172,6 +1197,9 @@ struct Module: public interface::Module
 					std::istreambuf_iterator<char>());
 			m_failed = "The game "+name+" did not load: "+from+
 					(rest.empty() ? "" : "\n"+rest);
+		}
+		no_game();
+		if(how == "failed"){
 			log_i(MODULE, "workbench: no game is loaded: %s", cs(m_failed));
 			if(created != "1")
 				return;
@@ -1341,6 +1369,58 @@ struct Module: public interface::Module
 	{
 		if(m_save)
 			return false;
+		// [KIT_AGENT_OPEN_GAME] The agents wait for host() or no_game(): Kit's
+		// thread reads what is set here (projects_op())
+		kit::access(m_server, [&](kit::Interface *k){
+			k->switching();
+		});
+		try {
+			if(open_project(name, create, fresh, from, reset_types))
+				return true;
+		} catch(std::exception &e){
+			// A save that is not one or a newer Buildat's, a full disk: no
+			// reason to stop the server
+			log_w(MODULE, "workbench: \"%s\" did not load: %s", cs(name),
+					e.what());
+			return not_loaded(name, fresh, e.what());
+		}
+		if(m_switching)
+			return false;
+		m_failed = "The game "+name+" did not open: it is gone, or was made "
+				"with another release of this app";
+		no_game();
+		return false;
+	}
+
+	void no_game()
+	{
+		kit::access(m_server, [&](kit::Interface *k){
+			k->no_game(agent_projects(), m_failed);
+		});
+	}
+
+	// [KIT_GAME_NOT_HOSTED] No game: Kit and this module reloaded as at a
+	// close (Kit's half-made state gone, the scenes and the save closed),
+	// the next instance saying why (on_continue()). "running" stays: a
+	// restart tries it again (a Buildat updated since opens it) and comes
+	// to the same
+	bool not_loaded(const ss_ &name, bool fresh, const ss_ &why)
+	{
+		// A check's project: nobody sits at its server
+		const char *env = getenv("BUILDAT_WORKBENCH_PROJECT");
+		if(env && name == env){
+			m_server->shutdown(1, "workbench: Kit is not hosted");
+			return true;
+		}
+		reload_for("the game "+name+" did not load", "failed\n"+name+"\n"+
+				(fresh ? "1" : "0")+"\n"+why, "The game "+name+" did not load");
+		return false;
+	}
+
+	// start_project()'s; throws. False: no such project, or not_loaded()
+	bool open_project(const ss_ &name, bool create, bool fresh,
+			const ss_ &from, bool reset_types)
+	{
 		storage::access(m_server, [&](storage::Interface *i){
 			if(!i->valid_name(name) || name[0] == '_')
 				return;
@@ -1445,22 +1525,8 @@ struct Module: public interface::Module
 		kit::access(m_server, [&](kit::Interface *k){
 			hosted = k->host(h, why);
 		});
-		if(!hosted){
-			// A check's project: nobody sits at its server
-			const char *env = getenv("BUILDAT_WORKBENCH_PROJECT");
-			if(env && name == env){
-				m_server->shutdown(1, "workbench: Kit is not hosted");
-				return true;
-			}
-			// [KIT_GAME_NOT_HOSTED] No game: Kit and this module reloaded
-			// as at a close (Kit's half-made state gone, the scenes and the
-			// save closed), the next instance saying why (on_continue()).
-			// "running" stays: a restart tries it again (a Buildat updated
-			// since opens it) and comes to the same
-			reload_for("the game "+name+" did not load", "failed\n"+name+"\n"+
-					(fresh ? "1" : "0")+"\n"+why, "The game "+name+" did not load");
-			return false;
-		}
+		if(!hosted)
+			return not_loaded(name, fresh, why);
 		if(!imported.empty())
 			interface::fs::remove_all(imported);
 		if(board)

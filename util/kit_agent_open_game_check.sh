@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~1.5 min (2026-12-26)
-# covers: builtin/kit/kit_agents.cpp builtin/kit/kit.cpp builtin/kit/api.h builtin/network/network.cpp apps/workbench/main/main.cpp
+# cost: ~2 min (2026-12-26)
+# covers: builtin/kit/kit_agents.cpp builtin/kit/kit.cpp builtin/kit/api.h builtin/network/network.cpp builtin/accounts/mcp.h apps/workbench/main/main.cpp
 # [KIT_AGENT_OPEN_GAME] An admin's agent opens and makes Workbench's games
 # by MCP (open_game, new_game), on a server no launcher started. kitboss
 # (the admin) and kitbob join through the launcher (launch_menu's "Join by
@@ -11,21 +11,37 @@
 # kitboss's Admin and Builder tokens by OAuth.
 #   1. No game open: the Builder token has neither tool and is refused;
 #      get_state says no game is loaded and names the tools; list_games: no
-#      game, the templates (no file); names not valid, not there, with _ and
-#      a template not there refused; new_game alpha, and get_state sent at
-#      once answers for alpha; kitboss, who waited, is in it.
+#      game; names not valid, not there, with _ and a template not there
+#      refused (naming the templates, no file); new_game alpha, and
+#      get_state sent at once answers for alpha; kitboss, who waited, is in
+#      it.
 #   2. With kitboss's own client in alpha, a lever placed and in a draft of
-#      the agent's: new_game beta from Crag Trial needs no anyway. Every
-#      request sent during the switch is answered, for beta; a play_join
-#      under way by the Builder token gets an answer too; the draft is gone.
-#   3. kitbob in beta: open_game alpha refused, naming one other person; the
-#      running game, a taken name refused; nothing switched. With anyway,
-#      two switches at once (alpha; a new gamma): one after the other, the
-#      last one's game runs, both clients in it. alpha has its lever.
+#      the agent's: new_game beta from Crag Trial needs no anyway. The
+#      Builder's deletes of entities by their ids and the draft's place,
+#      sent during the switch, are refused, saying from which game to
+#      which, and beta is as the template made it. Every read sent then is
+#      answered for beta, and says so; a play_join under way by the Builder
+#      token gets an answer too; the draft is gone.
+#   3. kitbob in beta, a client at its login and kitbob's agent with an
+#      unpublished draft: open_game alpha refused, naming each; the
+#      running game, a taken name refused; nothing switched. A name taken
+#      but for its case, and one whose directory is there though no listing
+#      shows it (a symlink; as a file system that ignores case has it),
+#      refused for new_game and copy_game, alpha's save still there. A save
+#      that is not one and a newer Buildat's refused before the switch, beta
+#      as it was. With anyway, two switches at once (alpha; a new gamma):
+#      one after the other, the last one's game runs, both clients in it.
+#      alpha has its lever.
 #   4. A game that does not load (broken, a parameter no Kit has): get_state
 #      says why, list_games answers, open_game goes to beta from there.
-#   5. A path no module answers: a 503 after the network's 10 s.
-#   6. The server started again with --max-disk-mb 1: new_game refused.
+#   5. A path no module answers: the network's 503 after 10 s, to look
+#      before sending again.
+#   6. The server started again with --max-disk-mb 1 and a newer Buildat's
+#      save the game that ran last: it stays up, get_state says why;
+#      new_game refused.
+#   7. The 503 of a small app's server: a request its module took says to
+#      look first; one it did not take, on a path it takes, to try again
+#      (Retry-After); one taken after 7 s has 10 s more.
 #   util/kit_agent_open_game_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -125,8 +141,8 @@ def req(url, body, headers={}):
             return x.status, x.read().decode(), x.headers
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode(), e.headers
-def sign_in(host):
-    """An access token of kitboss's: Admin with the Host's box ticked"""
+def sign_in(host, who="kitboss"):
+    """An access token of who's: Admin with the Host's box ticked"""
     redir = "http://127.0.0.1:9/cb"
     s, b, h = req(B + "/api/v1/oauth/register", json.dumps({"redirect_uris": [redir],
         "client_name": "open game check", "token_endpoint_auth_method": "none",
@@ -143,10 +159,11 @@ def sign_in(host):
     assert s == 200, (s, b)
     rid = re.search(r'name="rid" value="([0-9a-f]{32})"', b).group(1)
     form = lambda f: req(B + "/api/v1/oauth/authorize", f, {"Origin": B})
-    s, b, h = form({"rid": rid, "name": "kitboss", "password": "checkpass12",
+    s, b, h = form({"rid": rid, "name": who, "password": "checkpass12",
         "action": "allow"})
-    assert s == 200, (s, b)
-    s, b, h = form(dict({"rid": rid, "action": "allow"}, **({"host": "1"} if host else {})))
+    if who == "kitboss": # an admin's step more, the box
+        assert s == 200, (s, b)
+        s, b, h = form(dict({"rid": rid, "action": "allow"}, **({"host": "1"} if host else {})))
     assert s == 303, (s, b)
     code = urllib.parse.parse_qs(urllib.parse.urlparse(h["Location"]).query)["code"][0]
     s, b, h = req(B + "/api/v1/oauth/token", {"grant_type": "authorization_code",
@@ -156,8 +173,9 @@ def sign_in(host):
 if phase == "no_game":
     toks = {"adm": sign_in(True), "bld": sign_in(False)}
     json.dump(toks, open(T + "/toks.json", "w"))
-toks = json.load(open(T + "/toks.json"))
-adm, bld = toks["adm"], toks["bld"]
+if phase != "slow":
+    toks = json.load(open(T + "/toks.json"))
+    adm, bld = toks["adm"], toks["bld"]
 def rpc(token, method, params):
     s, b, h = req(MCP, json.dumps({"jsonrpc": "2.0", "id": 1, "method": method,
         "params": params}).encode(), {"Content-Type": "application/json",
@@ -165,9 +183,11 @@ def rpc(token, method, params):
         "Authorization": "Bearer " + token})
     assert s == 200, (method, params, s, b)
     return json.loads(b)["result"]
+notes = []
 def ask(name, a={}, token=None):
     t0 = time.time()
     r = rpc(token or adm, "tools/call", {"name": name, "arguments": a})
+    notes.extend(c["text"] for c in r["content"][1:] if c["type"] == "text")
     text = r["content"][0]["text"]
     print("  %s %s -> %s%s (%.1f s)" % (name, json.dumps(a)[:80], "ERROR " if
         r["isError"] else "", text[:150].replace("\n", " "), time.time() - t0), flush=True)
@@ -201,7 +221,7 @@ def thread(f):
         return out["r"]
     return done
 def games():
-    return {g["name"]: g for g in json.loads(call("list_games"))["games"]}
+    return {g["name"]: g for g in json.loads(call("list_games"))}
 if phase == "no_game":
     names = lambda tok: {x["name"] for x in rpc(tok, "tools/list", {})["tools"]}
     assert not names(bld) & {"open_game", "new_game", "list_games"}
@@ -210,16 +230,14 @@ if phase == "no_game":
     refused("an admin's", "open_game", {"name": "x"}, bld)
     text = refused("No game is loaded on this server", "get_state")
     assert "open_game" in text, text
-    l = json.loads(call("list_games"))
-    ts = [x["template"] for x in l["templates"]]
-    assert l["games"] == [] and ts[0] == "empty" and {"chess", "crag_trial"} <= set(ts) \
-        and "file" not in ts and all(x["title"] and x["about"] for x in l["templates"]), l
+    assert json.loads(call("list_games")) == []
     for n in ("_x", "a/b", ".x", "..", ""):
         refused("valid directory name", "new_game", {"name": n})
         refused("valid directory name", "open_game", {"name": n})
     refused("there is no game nope", "open_game", {"name": "nope"})
-    assert "crag_trial" in refused("there is no template nope", "new_game",
+    text = refused("there is no template nope (there are: empty, ", "new_game",
         {"name": "x", "template": "nope"})
+    assert "crag_trial" in text and "chess" in text and "file" not in text, text
     refused("there is no template file", "new_game", {"name": "x", "template": "file"})
     refused("no argument", "new_game", {"nam": "x"})
     refused("no game x", "copy_game", {"name": "x", "to": "y"})
@@ -234,6 +252,10 @@ elif phase == "own":
     assert state()["session"]["kind"] == "draft"
     held = thread(lambda: ask("play_join", {}, bld))
     call("new_game", {"name": "beta", "template": "crag_trial"})
+    # Meant for alpha's: beta has entities of these ids too
+    edits = [thread(lambda i=i: ask("delete", {"ids": [i]}, bld)) for i in (3, 4, 5)] + \
+        [thread(lambda: ask("place", {"type": "kit/lever", "pos": [2, 6, 2],
+        "name": "stray"}))]
     # Each sent while the switch goes on: none about alpha
     asks = []
     for i in range(12):
@@ -241,21 +263,59 @@ elif phase == "own":
         time.sleep(0.2)
     got = [a() for a in asks]
     assert got == ["beta"] * 12, got
+    assert "(the server went from the game alpha to the game beta while this waited: " \
+        "the answer is of the game beta)" in notes, notes
+    for e in edits:
+        e = e()
+        assert e[0] and "Refused: the server went from the game alpha to the game beta " \
+            "while this waited, so nothing was done" in e[1], e
     held()
     s = state()
-    assert s["session"]["kind"] == "main" and not any(e["name"] == "marker"
+    assert s["session"]["kind"] == "main" and not any(e["name"] in ("marker", "stray")
         for e in s["entities"]), s["session"]
+    assert {3, 4, 5} <= {e["id"] for e in s["entities"]}, [e["id"] for e in s["entities"]]
     assert json.loads(call("list_types", {"type": "local/crag_bike"})).get("custom")
     print("ok: beta made from Crag Trial over alpha with only kitboss's client in it; "
-        "12 requests during the switch answered for beta; the draft gone")
+        "12 reads during the switch answered for beta and say so, 4 edits refused; the draft "
+        "gone")
 elif phase == "others":
     n = switches()
-    text = refused("1 other person is in the running game (kitbob)", "open_game",
+    refused("2 other people are in the running game (kitbob, 1 loading in)", "open_game",
         {"name": "alpha"})
-    refused("1 other person", "new_game", {"name": "gamma"})
+    call("set_builder", {"name": "kitbob", "on": True})
+    bob = sign_in(False, "kitbob")
+    call("draft", {}, bob)
+    assert "draft" not in refused("other people", "open_game", {"name": "alpha"})
+    call("place", {"type": "kit/lever", "pos": [2, 6, 2], "name": "bobs"}, bob)
+    refused("; what is not published of a draft would be lost (kitbob's agent)", "open_game",
+        {"name": "alpha"})
+    refused("other people", "new_game", {"name": "gamma"})
     refused("beta is the running game already", "open_game", {"name": "beta", "anyway": True})
     refused("alpha is taken", "new_game", {"name": "alpha", "anyway": True})
-    assert "gamma" not in games() and state()["save"] == "beta" and switches() == n
+    # A name taken but for its case, or there though not listed
+    saves = T + "/user/apps/workbench/saves/"
+    here = lambda: os.path.isfile(saves + "alpha/save.sqlite")
+    os.symlink("alpha", saves + "linked")
+    for to in ("Alpha", "linked"):
+        refused("the name %s is taken" % to, "new_game", {"name": to, "anyway": True})
+        assert here(), to
+        refused("the name %s is taken" % to, "copy_game", {"name": "beta", "to": to})
+        assert here(), to
+    refused("there is no game Alpha, but alpha", "open_game", {"name": "Alpha", "anyway": True})
+    os.unlink(saves + "linked")
+    # What does not open is refused before anybody goes
+    os.mkdir(saves + "garbage")
+    open(saves + "garbage/save.sqlite", "wb").write(b"no save at all\n" * 300)
+    call("copy_game", {"name": "alpha", "to": "newer"})
+    db = sqlite3.connect(saves + "newer/save.sqlite")
+    db.execute("PRAGMA user_version=99")
+    db.commit()
+    db.close()
+    refused("garbage does not open: ", "open_game", {"name": "garbage", "anyway": True})
+    refused("newer does not open: ", "open_game", {"name": "newer", "anyway": True})
+    refused("written by a newer Buildat", "copy_game", {"name": "newer", "to": "newer2"})
+    assert not {"gamma", "newer2", "Alpha"} & set(games())
+    assert state()["save"] == "beta" and switches() == n
     a = thread(lambda: ask("open_game", {"name": "alpha", "anyway": True}))
     b = thread(lambda: ask("new_game", {"name": "gamma", "anyway": True}))
     ra, rb = a(), b()
@@ -265,7 +325,9 @@ elif phase == "others":
     done = [x for x in switches()[len(n):]]
     assert set(done) == {"alpha", "gamma"}, done
     open(T + "/last", "w").write(save)
-    print("ok: kitbob in beta: refused, nothing switched; two switches at once, one after "
+    print("ok: kitbob in beta, another loading in, a draft: refused; Alpha for alpha refused; "
+        "what does not open refused, nothing switched")
+    print("ok: two switches at once, one after "
         "the other: %s" % " ".join(done))
 elif phase == "broken":
     if state()["save"] != "alpha":
@@ -290,15 +352,33 @@ elif phase == "broken":
     # (nobody is in a running game: no anyway)
     call("open_game", {"name": "beta"})
     assert state()["save"] == "beta"
-    assert set(games()) == {"alpha", "beta", "gamma", "kept_broken"}
+    assert set(games()) == {"alpha", "beta", "gamma", "kept_broken", "garbage", "newer"}
     print("ok: alpha has its lever; broken did not load, get_state says why, beta opened "
         "from there")
 elif phase == "stall":
-    t0 = time.time()
     s, b, h = req(B + "/api/v1/nobody", b"{}", {"Content-Type": "application/json"})
-    assert s == 503 and h["Retry-After"] and json.loads(b)["code"] == "busy", (s, b)
-    print("ok: a request no module answers: 503 after %.0f s" % (time.time() - t0))
+    assert s == 503 and not h["Retry-After"] and "look before" in b and \
+        "ry again" not in b, (s, b)
+    print("ok: a path no module answers: 503, to look first")
+elif phase == "slow":
+    def one(path):
+        t0 = time.time()
+        s, b, h = req(B + "/api/v1/" + path, b"{}", {"Content-Type": "application/json"})
+        print("  %s: %s %s Retry-After %s (%.1f s)" % (path, s, b, h["Retry-After"],
+            time.time() - t0), flush=True)
+        return s, b, h["Retry-After"], time.time() - t0
+    got = [thread(lambda p=p: one(p)) for p in ("taken", "held", "held?ignore")]
+    taken, held, ignored = [g() for g in got]
+    assert taken[0] == 503 and not taken[2] and "look before" in taken[1] and \
+        "ry again" not in taken[1] and json.loads(taken[1])["code"] == "busy", taken
+    assert held[0] == 200 and held[1] == "told again" and held[3] > 11, held
+    assert ignored[0] == 503 and ignored[2] and "nothing was done" in ignored[1] and \
+        "Try again" in ignored[1], ignored
+    print("ok: a request taken and slow: 503 to look first; one not taken: to try again; one "
+        "taken after 7 s answered after %.0f s" % held[3])
 elif phase == "full":
+    # (the server started into the save that ran last, a newer Buildat's)
+    refused("newer did not load: ", "get_state")
     refused("disk limit", "new_game", {"name": "delta"})
     assert "delta" not in games()
     print("ok: with the disk limit full, new_game is refused")
@@ -336,7 +416,16 @@ grep -aq "Disconnected from server: The server is switching to the game beta" \
 	"$t/kitboss.log" || fail "kitboss was not told ($t/kitboss.log)"
 client kitbob
 in_game kitbob beta
+# At its login: in no game yet
+mkdir -p "$t/cu_new"
+DISPLAY=$d WAYLAND_DISPLAY= SDL_VIDEODRIVER=x11 timeout 600 bin/buildat \
+	-s "localhost:$SERVER_PORT" -C "$t/client_cache" -D "$t/cu_new" -w 800x600 \
+	-l 3 -o sound_mute=1 > "$t/new.log" 2>&1 &
+new=$!
+CHECK_PIDS=($new "${CHECK_PIDS[@]}")
+wait_for_log "$t/new.log" "accounts: the login page shown" 60 || fail "no login ($t/new.log)"
 mcp others
+kill $new
 last=$(cat "$t/last")
 in_game kitboss "$last"
 in_game kitbob "$last"
@@ -345,7 +434,7 @@ grep -aq "Disconnected from server: The server is switching to the game" \
 echo "ok: kitboss and kitbob back by themselves, in $last"
 mcp broken
 grep -aq "kitboss's agent switches the project to alpha" "$SL" &&
-	grep -aq "kitboss's agent: open .*refused, 1 other person" "$SL" ||
+	grep -aq "kitboss's agent: open .*refused, 2 other people" "$SL" ||
 	fail "the log does not name kitboss's agent ($SL)"
 in_game kitboss beta
 in_game kitbob beta
@@ -355,6 +444,79 @@ for p in ${CHECK_PIDS[@]: -2}; do
 done
 kill "$SERVER_PID"
 wait "$SERVER_PID" 2>/dev/null
+python3 -I - "$t/user/apps/workbench/saves/_workbench/save.sqlite" <<'PY' || fail "running"
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+assert db.execute("UPDATE store SET value='newer' WHERE store='server' AND "
+    "key='running'").rowcount == 1
+db.commit()
+PY
 server "$t/srv2.log" --max-disk-mb 1
 mcp full
-echo "PASS: kit_agent_open_game: open_game and new_game over HTTP, with no game, the caller's own client, another player, two at once, a game that does not load"
+kill "$SERVER_PID"
+wait "$SERVER_PID" 2>/dev/null
+mkdir -p "$t/app/main"
+echo '{"engine_api": 2, "dependencies": [{"module": "network"}]}' > "$t/app/main/meta.json"
+cat > "$t/app/main/main.cpp" <<'EOF'
+#include "interface/module.h"
+#include "interface/server.h"
+#include "interface/event.h"
+#include "interface/os.h"
+#include "network/api.h"
+#define MODULE "main"
+using interface::Event;
+// taken: taken, never answered. held: left, told again after 7 s, answered
+// 6 s later; held?ignore: left
+struct Module: public interface::Module {
+	interface::Server *m_server;
+	int64_t m_told_us = 0, m_answer_us = 0;
+	size_t m_peer = 0;
+	Module(interface::Server *server): interface::Module(MODULE), m_server(server){}
+	void init(){
+		m_server->sub_event(this, Event::t("network:http_request"));
+		m_server->sub_event(this, Event::t("core:tick"));
+	}
+	void event(const Event::Type &type, const Event::Private *p){
+		EVENT_TYPEN("network:http_request", on_http, network::HttpRequest)
+		EVENT_TYPEN("core:tick", on_tick, interface::TickEvent)
+	}
+	void on_http(const network::HttpRequest &r){
+		if(r.query.find("ignore") != ss_::npos)
+			return;
+		if(r.path == "/api/v1/held" && !m_told_us){
+			m_told_us = interface::os::time_us() + 7000000;
+			return;
+		}
+		network::access(m_server, [&](network::Interface *i){
+			bool again = false;
+			if(i->http_take(r.peer, &again) && again){
+				m_peer = r.peer;
+				m_answer_us = interface::os::time_us() + 6000000;
+			}
+		});
+	}
+	void on_tick(const interface::TickEvent &){
+		const int64_t now = interface::os::time_us();
+		network::access(m_server, [&](network::Interface *i){
+			if(m_told_us > 1 && now > m_told_us){
+				m_told_us = 1;
+				i->http_again("/api/v1/held");
+			}
+			if(m_answer_us && now > m_answer_us){
+				m_answer_us = 0;
+				i->http_respond(m_peer, 200, "text/plain", "told again", "");
+			}
+		});
+	}
+};
+extern "C" {
+	BUILDAT_EXPORT void* createModule_main(interface::Server *server){
+		return (void*)(new Module(server));
+	}
+}
+EOF
+start_server "$t/srv3.log" "Listening at" 300 auto bin/buildat_server \
+	-m "$t/app" -D "$t/user3" -l 3 || fail "the slow app's server ($t/srv3.log)"
+CHECK_PIDS+=($SERVER_PID)
+mcp slow
+echo "PASS: kit_agent_open_game: open_game and new_game over HTTP, with no game, the caller's own client, another player, two at once, a game that does not load, edits held over a switch, names but for their case, the 503s"

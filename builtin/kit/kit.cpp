@@ -88,7 +88,9 @@ namespace kit {
 		});
 #endif
 		m_not_hosted = m_server->tmp_restore_data("kit:not_hosted");
-		m_switching = !m_server->tmp_restore_data("kit:switching").empty();
+		const ss_ sw = m_server->tmp_restore_data("kit:switching");
+		m_switching = !sw.empty();
+		m_switched_from = sw.substr(m_switching ? 1 : 0);
 		sub(m_server, "core:tick", &Module::on_tick);
 		// [KIT_SHUTDOWN_SAVE] Synchronous, every save still open: what
 		// changed since the last tick (a mark, the runtime) was lost at a
@@ -1792,9 +1794,12 @@ namespace kit {
 		return ok;
 	}
 
-	void Module::no_game(const decltype(Host::projects) &projects)
+	void Module::no_game(const decltype(Host::projects) &projects,
+			const ss_ &why)
 	{
 		m_host.projects = projects;
+		if(m_not_hosted.empty())
+			m_not_hosted = why;
 		switch_done();
 	}
 

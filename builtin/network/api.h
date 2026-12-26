@@ -459,8 +459,11 @@ namespace network
 		virtual void http_again(const ss_ &path) = 0;
 
 		// Before a module with requests told again handles one: true once
-		// for each, which http_again() then leaves out
-		virtual bool http_take(PeerInfo::Id peer) = 0;
+		// for each, which http_again() then leaves out; its 10 s to answer
+		// start again. *again: it was told again, so it waited. The 503 past
+		// the 10 s says "try again" only of a path taken so before, and not
+		// taken this time: any other may be under way
+		virtual bool http_take(PeerInfo::Id peer, bool *again = nullptr) = 0;
 	};
 
 	inline bool access(interface::Server *server,

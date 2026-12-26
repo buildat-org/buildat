@@ -245,6 +245,8 @@ struct Peer
 	bool api_waiting = false;
 	// That request, for http_again() until http_take()
 	sp_<HttpRequest> api_request;
+	// Told again by it
+	bool api_again = false;
 	ss_ api_path;
 	// disconnect()'s: dropped by then even if the peer does not read
 	int64_t close_by_us = 0;
@@ -694,6 +696,8 @@ struct Module: public interface::Module, public network::Interface
 	sm_<ss_, WebFile> m_web_files;
 	sv_<std::thread> m_deflaters;
 	std::set<ss_> m_claimed_paths;
+	// Whose requests a module takes by http_take()
+	std::set<ss_> m_taken_paths;
 	bool m_page_has_no_game = false;
 	// -1 until accounts says (a server without it says nothing)
 	int m_has_admin = -1;
@@ -2214,11 +2218,20 @@ struct Module: public interface::Module, public network::Interface
 					log_i(MODULE, "Peer %zu from %s: %s not answered in 10 s",
 							peer.id, cs(peer.socket->get_remote_address()),
 							cs(peer.api_path));
-					http_respond(peer.id, 503, "application/json",
-							"{\"ok\":false,\"code\":\"busy\",\"error\":\"The server "
-							"did not answer in 10 s: it is busy, or changing its "
-							"game. Try again in some seconds\"}",
-							"Retry-After: 5\r\n");
+					// Sent again, one a module works on would be done twice:
+					// told so only where its module says what it takes, and
+					// has not taken this one
+					const bool untaken = peer.api_request &&
+							m_taken_paths.count(peer.api_path);
+					http_respond(peer.id, 503, "application/json", ss_(
+							"{\"ok\":false,\"code\":\"busy\",\"error\":\"The server ")+
+							(untaken ? "did not take this in 10 s, so nothing was "
+							"done: it is busy, or changing its game. Try again in "
+							"some seconds" : "did not answer in 10 s. It may have "
+							"done this, or be at it still: look before you send "
+							"it again")+"\"}",
+							ss_("Access-Control-Allow-Origin: *\r\n")+
+							(untaken ? "Retry-After: 5\r\n" : ""));
 					// (10 s more to read it)
 					peer.last_progress_us = now;
 					continue;
@@ -2763,17 +2776,24 @@ struct Module: public interface::Module, public network::Interface
 	void http_again(const ss_ &path)
 	{
 		for(auto &pair : m_peers)
-			if(pair.second.api_request && pair.second.api_request->path == path)
+			if(pair.second.api_request && pair.second.api_request->path == path){
+				pair.second.api_again = true;
 				m_server->emit_event("network:http_request",
 						new HttpRequest(*pair.second.api_request));
+			}
 	}
 
-	bool http_take(PeerInfo::Id peer)
+	bool http_take(PeerInfo::Id peer, bool *again)
 	{
 		auto it = m_peers.find(peer);
 		if(it == m_peers.end() || !it->second.api_request)
 			return false;
 		it->second.api_request.reset();
+		m_taken_paths.insert(it->second.api_path);
+		// Its 10 s from here
+		it->second.last_progress_us = interface::os::time_us();
+		if(again)
+			*again = it->second.api_again;
 		return true;
 	}
 

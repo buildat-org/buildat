@@ -2870,15 +2870,15 @@ namespace kit
 		ss_ project;
 		// [KIT_PROJECT_EXPORT] The app's games for the agents' tools
 		// (list_games, copy_game, rename_game), an admin's: op
-		// "list" (out: {games: [{name, bytes, running}], templates:
-		// [{template, title, about}]}), "copy" or "rename" {name, to};
-		// false and why not. Called on Kit's thread. Unset: no tools.
+		// "list" (out: [{name, bytes, running}]), "copy" or "rename" {name,
+		// to}; false and why not. Called on Kit's thread. Unset: no tools.
 		// [KIT_AGENT_OPEN_GAME] (open_game, new_game) "open" {name, by} or
 		// "new" {name, template, by}, by the agent's name: true where the app
 		// goes on to that game once this has returned (Kit's thread has to be
 		// free: the tool's answer goes out first), by reloading Kit or, with no
 		// game open, by host(). The agents' requests wait from then on for
-		// the next host() or no_game()
+		// the next host() or no_game(); one that waited is refused then,
+		// but for a read (it was written for the game before)
 		std::function<bool(const ss_ &op, const json::Value &args,
 				json::Value &out, ss_ &why)> projects;
 	};
@@ -3087,10 +3087,12 @@ namespace kit
 		virtual void set_items(const ss_ &player, const json::Value &items) = 0;
 		// [KIT_AGENT_OPEN_GAME] The app has no game open: Host::projects
 		// before a host(), for the agents' game tools (the others say that
-		// no game is open)
-		virtual void no_game(const decltype(Host::projects) &projects) = 0;
-		// The app is about to reload Kit into another game or none: the
-		// agents' requests wait for the next instance's host() or no_game()
+		// no game is open, and why where host() has not said it)
+		virtual void no_game(const decltype(Host::projects) &projects,
+				const ss_ &why = "") = 0;
+		// The app is about to reload Kit into another game or none, or to
+		// host() one: the agents' requests, and with them Host::projects'
+		// calls, wait for the next host() or no_game()
 		virtual void switching() = 0;
 	};
 
