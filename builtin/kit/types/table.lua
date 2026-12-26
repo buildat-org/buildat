@@ -31,7 +31,9 @@
 -- and goes on as one of them is back. timeout and turn are by the seat's player
 -- while they are here, else by "app": act on the value. settle s after the
 -- last done the next turn or round begins, and after `rounds` rounds (0:
--- until stop; stop "over" ends it as over) it ends. Each output also goes
+-- until stop; stop "over" ends it as over) it ends. [KIT_TABLE_UNDONE] undone:
+-- a done taken back while others are still to be done (mode all, act's picks;
+-- the roster's `again` says who may), the limit running on. Each output also goes
 -- to the game's own types on its entity (not Kit's) as the input of that
 -- name: a game's type beside it needs no links, and its client part reads
 -- the roster (seats, phase, round, turn) in e.state. Outputs are by "app"
@@ -109,8 +111,8 @@ local function sits(c, by)
 end
 
 -- The shared roster: the seats in order, each state acting, waiting (order
--- mode, not their turn; free: not picked), done, away or gone (away for good); then the
--- players watching
+-- mode, not their turn; free: not picked), done (again: it may be undone), away or
+-- gone (away for good); then the players watching
 local function roster(c)
 	local l, seated = {}, {}
 	for _, s in ipairs(c.state.seats) do
@@ -120,6 +122,9 @@ local function roster(c)
 			s.state = gone and "gone" or s.away and "away" or
 					(s.done or not playing(c)) and "done" or acting(c, s) and
 					"acting" or "waiting"
+			-- (done while others are not: it may be taken back)
+			s.again = s.done and not s.away and acting(c, s) and not c.state.settling and
+					(mode_of(c) == "all" or c.state.picked) and not (s.had and s.had <= c.now) or nil
 			l[#l + 1] = s
 			seated[s.by] = true
 		end
@@ -212,13 +217,13 @@ end
 
 -- ---- Free mode. A seat's own: round (its rounds or picks so far), act (its
 -- round or pick is on), over (its rounds all played) and due (c.now at which
--- its limit is up, or done, its next round begins); one timer for them all,
--- the earliest's
+-- its limit is up, or done, its next round begins; had: a pick's, before it was
+-- done); one timer for them all, the earliest's
 local LATE = 0.05
 
 local function shift(c, d)
 	for _, s in ipairs(c.state.seats) do
-		s.due = s.due and s.due + d
+		s.due, s.had = s.due and s.due + d, s.had and s.had + d
 	end
 end
 
@@ -258,7 +263,7 @@ end
 
 -- (own pace: its next round after settle)
 local function seat_done(c, s)
-	s.done = true
+	s.done, s.had = true, s.due
 	s.due = not c.state.picked and c.now + c.params.settle or nil
 end
 
@@ -685,6 +690,7 @@ return {
 			start = "Seats the players here and begins round 1, unless a game is on (one whose people are all away is stopped and replaced).",
 			stop = "Ends the game: ended \"stopped\"; with the value \"over\" ended \"over\" (the game is won).",
 			done = "The sender finished their move this round or turn (sent by the game's type with the player's by).",
+			undone = "The sender takes their done back, to move again: only while others are still acting in the same round (mode all, or free and picked by act; the roster has again = true for them); acts_again tells it was done. The time limit runs on. With a kit/board beside it send its take_back instead.",
 			act = "Free mode: the rules pick who may act now, each once, until done or timeout; own rounds end. Value: a seated player's by, a list of them, \"all\", nothing (nobody), or {who = one of these (none: \"all\"), except = a by, limit = seconds (none: time_limit)}.",
 			new_game = "Ends the game under way and starts another. By a seated player, who is asked for a second one within 5 seconds while others play too, or by the game itself.",
 			next = "Order mode: the next turn is this seat's instead of the one after (a trick's winner leads, a skip, play reversed). Value: a seated player's by.",
@@ -694,6 +700,7 @@ return {
 			round = "A round began (modes all and order). Value: its number, from 1.",
 			turn = "Order mode: a seat's turn began; free mode: a seat's next own round. By its player while here, else \"app\". Value: their by (act on it).",
 			all_done = "Every seat is done this round (free mode: is done with it, or all that act picked are). Value: the round (picked: which act's, from 1).",
+			acts_again = "A seat took its done back (undone) and is acting again: undo here what the rules did for its move. Value: their by.",
 			timeout = "A seat was not done in time or is away: make their move. By its player while here, else \"app\". Value: their by (act on it).",
 			ended = "The game ended. Value: \"over\" (its rounds ran out, or stop \"over\") or \"stopped\".",
 			left = "A seated player went away. Value: their by.",
@@ -762,11 +769,12 @@ return {
 		own = {default = {}, per_player = true},
 		sure = {default = ""},
 	},
-	inputs = {start = "none", stop = "any", done = "none", next = "string",
+	inputs = {start = "none", stop = "any", done = "none", undone = "none", next = "string",
 		act = "any", new_game = "none"},
 	outputs = {began = "any", round = "number", turn = "string",
 		all_done = "number", timeout = "string", ended = "string",
-		left = "string", back = "string", says = "string", frame = "entity"},
+		left = "string", back = "string", acts_again = "string", says = "string",
+		frame = "entity"},
 	on_start = function(c)
 		roster(c)
 		frame(c, 0)
@@ -821,6 +829,15 @@ return {
 				seat_done(c, s)
 			end
 			check(c)
+		elseif input == "undone" then
+			local s = seat_of(c, by)
+			if not s or not s.again then
+				return c:log("undone by", c:name(by), "too late")
+			end
+			s.done, s.due = false, s.had
+			c:log("undone", s.name)
+			check(c)
+			out(c, "acts_again", by, by)
 		end
 	end,
 	on_ui = function(c, phase, by)

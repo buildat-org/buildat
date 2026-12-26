@@ -20,6 +20,8 @@
 #      the third an agent playing by its picture: a drag, two taps;
 #   7b. all at once by one tap each, with a bot of no look: hidden from the
 #      others till all are done, then marks, labels and names by the boards;
+#   7c. [KIT_TABLE_UNDONE] a move taken back by a tap while another is not done,
+#      with confirm too; refused once all are, or for a face drawn;
 #   8. in a room: two play from their chairs; each_seat's boards at their
 #      chairs, by clicks where in the world their cells are to be (on a phone
 #      their own alone);
@@ -444,10 +446,11 @@ return {
 WORDS = """-- All at once: each one's piece to the middle of their own board; then marked
 return {
 	version = 1, component = true,
-	inputs = {began = "any", round = "number", moved = "any", all_done = "any"},
+	inputs = {began = "any", round = "number", moved = "any", moved_back = "any", bag = "none", all_done = "any"},
 	outputs = {first = "string"},
 	state = {gaps = {default = {}}},
 	spots_for = function(c, p, by)
+		if p.kind == "f" then return p.spot == "bag" and {"1,1 " .. c.board:seat(by)} or {} end
 		return p.seat == c.board:seat(by) and not p.x and {"2,2 " .. p.seat} or {}
 	end,
 	on_input = function(c, input, v, by)
@@ -460,6 +463,10 @@ return {
 		elseif input == "moved" then
 			c:log("moved " .. v.seat)
 			c:send(c.id, "done", nil, by)
+		elseif input == "moved_back" then
+			c:log("back " .. v.from .. " to " .. v.to)
+		elseif input == "bag" then
+			b:add("f", "bag", "A")
 		else
 			for i = 1, b.seats do
 				b:mark(b:piece("2,2 " .. i), "#e040e0")
@@ -1214,10 +1221,15 @@ else:
             im = Image.open(l.shot("words_lit" + "_phone" * l.touch)).convert("RGB")
             return [(x, y) for y in range(0, im.height, 2) for x in range(0, im.width, 2)
                 if max(abs(a - b) for a, b in zip(im.getpixel((x, y)), (0x48, 0xb0, 0x70))) < 16]
-        p = until(lit, "a lit spot")
-        p = p[len(p) // 2]
+        # (the view at rest: twice at one place)
+        p, was = until(lit, "a lit spot"), None
+        while p != was:
+            p, was = until(lit, "a lit spot"), p
+        return at(l, p[len(p) // 2])
+    def at(l, p):
         l.cmd(("tap %d %d" if l.touch else "mouse_pos %d %d") % p, "frames 4",
             *([] if l.touch else ["mouse_down left", "frames 2", "mouse_up left"]), "sync 10000")
+        return p
     boss.wait("spy lit .*")
     call("try_input", {"id": table, "input": "rotate", "value": "next %d" % B, "as": "kitboss"})
     boss.wait(r"spy view .*mnext %d\|t90" % B)
@@ -1244,6 +1256,75 @@ else:
     call("try_input", {"id": table, "input": "start"})
     until(lambda: not any(state(table, "kit/board")[k] for k in ("marks", "labels")), "no marks in a new game")
     ok("all at once, each move by one tap and hidden till all are done; marks, labels, a name, the frame")
+    # ---- 7c. One who is done changes their mind while others are not
+    call("stop")
+    face = placed("kit/part", {"size": [0.5, 0.1, 0.7], "color": "#f4f0e8"}, pos=[0, 45, 0], parent=table)
+    add(face, "kit/piece", {"key": "f", "faces": "A K"})
+    placed("kit/spot", {"seen": "nobody"}, pos=[0, TOP, 2.2], parent=table, name="bag")
+    def anew(**p):
+        global B, C
+        set_p(table, p, 1)
+        for l in srv, boss, bob:
+            l.mark()
+        call("start")
+        boss.wait("kit: framed entity %d" % table)
+        call("try_input", {"id": table, "input": "start"})
+        names = [x.strip() for x in srv.wait(r"kit/table %d: began (.*)" % table)[1].split(",")]
+        B, C = names.index("kitboss") + 1, names.index("kitcat") + 1
+        has("a piece for each", "mnext %d" % B, "mnext %d" % C)
+        for l in srv, boss, bob:
+            l.mark()
+    def says(l, rx):
+        l.wait(rx)
+        l.mark()
+    def refused(why):
+        until(lambda: why in call("get_events")[0], "refused: " + why)
+    said, back = "local/words %d: moved " % table, "local/words %d: back 2,2 %%d to next %%d" % table
+    anew(take_back=True)
+    for l, i in (boss, B), (bob, C):
+        p = one_tap(l)
+        says(srv, said + str(i))
+        l.wait(r"spy view .*m2,2 %d" % i)
+        l.shot("undo" + "_phone" * l.touch)
+        l.mark()
+        at(l, p)
+        says(srv, back % (i, i))
+        l.wait(r"spy view .*mnext %d" % i)
+        (bob if l is boss else boss).none(r"spy .*m2,2 %d" % i)
+    one_tap(boss)
+    says(srv, said + str(B))
+    one_tap(bob)
+    srv.wait("began|round 2")
+    has("all are done", "m2,2 %d" % B, "m2,2 %d" % C)
+    call("try_input", {"id": table, "input": "take_back", "as": "kitboss"})
+    refused("It is too late to take it back")
+    call("try_input", {"id": table, "input": "bag"})
+    srv.mark()
+    call("try_input", {"id": table, "input": "move", "value": {"piece": "bag", "to": "1,1 %d" % B}, "as": "kitboss"})
+    says(srv, said + str(B))
+    call("try_input", {"id": table, "input": "take_back", "as": "kitboss"})
+    refused("What has been seen cannot be taken back")
+    # (with confirm: it lies where it was put, to be confirmed anew)
+    call("stop")
+    anew(confirm=True)
+    p = one_tap(boss)
+    boss.wait(r"spy view .*m2,2 %d\|\?" % B)
+    boss.shot("undo_laid")
+    srv.none(said)
+    at(boss, p)
+    says(srv, said + str(B))
+    boss.shot("undo_confirmed")
+    at(boss, p)
+    says(srv, back % (B, B))
+    boss.shot("undo_back")
+    boss.still("one taken back")
+    srv.none(said)
+    at(boss, p)
+    says(srv, said + str(B))
+    p = one_tap(bob)
+    at(bob, p)
+    has("all are done", "m2,2 %d" % B, "m2,2 %d" % C)
+    ok("a tap on it takes a move back while others are not done, with confirm too; not later, nor a face seen")
     # ---- 8. In a room: two at the checkers from their chairs, a third walks by
     call("stop")
     set_p(ctl, {"frame": 0, "camera": "first_person", "body": True})
@@ -1343,8 +1424,7 @@ else:
     own(bob, 90, "y", 4, 1, 1.0575, 0.7)
     has("a tile on each one's smaller board", "y4,1 1", "y4,1 2")
     call("try_input", {"id": ring, "input": "move", "value": {"piece": "4,1 1", "to": "1,4 1"}})
-    x, y, z = [float(v) for v in re.findall(r'"moved",\[([^\]]+)\]\]\],"id":%d,' % ring,
-        call("get_events")[0])[-1].split(",")]
+    x, y, z = [float(v) for v in srv.wait(r"""entity %d's "move" emitted \[\["moved",\[([^\]]+)""" % ring)[1].split(",")]
     assert abs(x - RING[0] + 0.315) < 0.01 and abs(z - RING[2] + 0.7425) < 0.01, ("moved to", x, z)
     for name, pos, at in (("room", [-2.5, 3.2, -2], [2, 1, 2.5]), ("ring", [5, 4.2, -1.5], [5.6, 1.2, 1.8])):
         call("get_view", {"pos": pos, "look_at": at, "width": 960, "height": 600})[1][0].save(

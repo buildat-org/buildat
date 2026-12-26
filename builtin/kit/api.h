@@ -711,10 +711,13 @@ namespace interface
 //   limit the roster's due, by the clock of c.now), or the rules pick who
 //   may act (act: a by, a list, "all", nothing, or {who, except, limit}: an
 //   auction, a trade, an answer to a move), all_done once those are done;
+//   [KIT_TABLE_UNDONE] a player who is done may act again (undone, by them;
+//   acts_again tells it) while others of the same round are not done, mode all
+//   or picked by act: the roster's row has again = true, the limit runs on;
 //   and the cameras (frame to kit/controls' frame); the
 //   game's own type, a component on the table's entity, keeps the rules:
 //   it gets the table's outputs as its inputs of the same names (began,
-//   round, turn, all_done, timeout, ended, left, back) with no links (c:send
+//   round, turn, all_done, timeout, ended, left, back, acts_again) with no links (c:send
 //   {kit = false}: Kit's types there, a kit/mover's, get none), sends
 //   c:send(c.id, "done", nil, by) for a player's finished move and stop
 //   "over" for a won game (ended "over"), and its client part reads the
@@ -789,6 +792,13 @@ namespace interface
 //   are sent its board and spots, and every supply's count, as they were, till
 //   all_done; a piece on a spot of nobody's, b:label, a mark on a spot, a sound and
 //   the output moved are not held back: score and mark on all_done.
+//   [KIT_TABLE_UNDONE] take_back: a player who is done, while others are not
+//   (kit/table), taps the piece they moved last (a small arrow is on it): it is
+//   back where it was, or with confirm laid where it lies, to be moved on or
+//   confirmed anew; or the input take_back (a button). The output moved_back
+//   ({piece, kind, from, to}, heard by the rules as `moved` is): undo there what
+//   they did for the move. Not one that took a piece or showed a new face (a
+//   card drawn), nor once a piece lies on it; may_move is asked, does "undo".
 //   A tap on the picked piece does its kind's `does` (a roll at the first tap),
 //   a player no other to it. What is wrong in a setup is in the board's log.
 //   turn_to_me on, for a player with no body: a layout of their own, the board
@@ -808,7 +818,7 @@ namespace interface
 //       Asked of every piece in play, a deck's top and a won card too (check
 //       piece.spot), but of none on taken_to: that stays
 //     may_move(c, m, by) -> false[, "why, for the player"]: m {piece, does =
-//       "move", "flip", "rotate" or "roll", from, to}. With spots_for alone a
+//       "move", "flip", "rotate", "roll" or (take_back) "undo", from, to}. With spots_for alone a
 //       flip or a rotation is as the kind's `does` has it
 //   which only answer (no state set, no c:emit; c has id, params, state, now,
 //   players, name, log and board there). One that errs refuses that move; past

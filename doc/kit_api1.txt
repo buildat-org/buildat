@@ -674,10 +674,12 @@ type kit/board param landing | {"choices": ["take", "stack", "refuse"], "default
 type kit/board param rows | {"default": 8, "kind": "number", "max": 32, "min": 1}
 type kit/board param setup | {"default": "", "kind": "string"}
 type kit/board param squares | {"default": "#e8d0a8 #7a4a2a", "kind": "string"}
+type kit/board param take_back | {"default": false, "kind": "bool"}
 type kit/board param taken_to | {"default": "", "kind": "string"}
 type kit/board param turn_ends | {"choices": ["move", "done"], "default": "move", "kind": "string"}
 type kit/board param turn_to_me | {"default": true, "kind": "bool"}
 type kit/board param who | {"choices": ["everyone", "owner", "turn"], "default": "everyone", "kind": "string"}
+type kit/board input acts_again | string
 type kit/board input all_done | number
 type kit/board input back | string
 type kit/board input began | any
@@ -692,11 +694,13 @@ type kit/board input rotate | any
 type kit/board input round | number
 type kit/board input shuffle | string
 type kit/board input take | any
+type kit/board input take_back | none
 type kit/board input timeout | string
 type kit/board input turn | string
 type kit/board output dealt | position
 type kit/board output flipped | position
 type kit/board output moved | position
+type kit/board output moved_back | position
 type kit/board output refused | string
 type kit/board output rolled | string
 type kit/board output rotated | position
@@ -707,6 +711,7 @@ type kit/board state faces
 type kit/board state hidden
 type kit/board state labels | shared
 type kit/board state laid
+type kit/board state last | per_player
 type kit/board state lit | per_player
 type kit/board state marks | shared
 type kit/board state mine | per_player
@@ -1756,6 +1761,8 @@ type kit/table input new_game | none
 type kit/table input next | string
 type kit/table input start | none
 type kit/table input stop | any
+type kit/table input undone | none
+type kit/table output acts_again | string
 type kit/table output all_done | number
 type kit/table output back | string
 type kit/table output began | any

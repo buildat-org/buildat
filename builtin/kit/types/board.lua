@@ -9,6 +9,8 @@
 -- entity with spots_for(c, piece, by) -> the spots it may go to (nil: no
 -- opinion) or may_move(c, move, by) -> false, why; its acts come to it as inputs
 -- of its outputs' names. A kit/table on the same entity has the seats and turns
+-- [KIT_TABLE_UNDONE] take_back: a player's last move by hand is kept in `last`;
+-- their wish to have it back goes to the table (undone), whose acts_again does it
 local BOT = 0.7 -- s before a bot's move
 local OFF = "The game's rules are off" -- (disabled: its log says why)
 
@@ -138,12 +140,33 @@ local function done(c, by)
 	end
 end
 
+-- What a player did last by hand (take_back): {id, kind, from, to}, or why it
+-- cannot be taken back
+local LOST = "That move cannot be taken back"
+local function last(c, by, l)
+	if c.params.take_back and row_by(c.board, by) then
+		c.state.last[by] = l
+	end
+end
+
+-- Whether a move by hand, r's from one spot to another, showed somebody its face
+-- (not: a card of one's own hand onto one's own hidden board)
+local function showed(c, by, r, from, to)
+	local function seen(o)
+		return o.seen == "owner" and o.seat or o.seen == "all" and "all" or 0
+	end
+	local a, z = seen(from), seen(to)
+	return r.face and not r.down and (from.supply ~= nil or a ~= "all" and z ~= 0 and a ~= z and
+			not (a ~= 0 and c.params.hide_moves and to.seat == c.board:seat(by)))
+end
+
 -- A move that may be: what it lands on, itself, the turn's end
 local function move(c, by, p, to, over)
 	local b = c.board
 	b.d.by = by
 	b:hide(b:seat(by))
-	local o = b:info(to)
+	local o, from = b:info(to), p.spot
+	last(c, by, {id = p.id, why = LOST})
 	if base_taken(c, o) and type(p.id) == "number" then
 		return b:take(p.id, by)
 	end
@@ -153,10 +176,15 @@ local function move(c, by, p, to, over)
 		b:unlay(r)
 		here = b:at(to)
 	end
-	if here and here.id ~= p.id and c.params.landing == "take" then
+	local took = here and here.id ~= p.id and c.params.landing == "take"
+	if took then
 		b:take(here.id, by)
 	end
-	b:move(p.id, to)
+	local q = b:move(p.id, to)
+	if q and not took and not over then
+		last(c, by, {id = q.id, kind = q.kind, from = from, to = to, why = showed(c, by, b:row(q.id),
+				b:info(from), o) and "What has been seen cannot be taken back" or nil})
+	end
 	if not over then
 		done(c, by)
 	end
@@ -214,6 +242,81 @@ local function mine(c, by, what)
 		ok, why = theirs(c, by, p)
 	end
 	return ok, why, p
+end
+
+-- A piece picked: where it may go
+local function pick(c, by, what)
+	local b = c.board
+	local ok, why, p = mine(c, by, what)
+	if not ok then
+		return refuse(c, by, why)
+	end
+	local r, again = b:row(what), nil
+	if r and r.was then
+		p, again = b:before(r)
+	end
+	answer(c, by, {piece = p.id, spots = spots_for(c, by, p)})
+	if again then
+		again()
+	end
+end
+
+-- [KIT_TABLE_UNDONE] Whether a player's last move is as they left it, and may be
+-- taken back: true, or false and why (none: they were done with no move)
+local function may_undo(c, by)
+	local b, l = c.board, c.state.last[by]
+	if not l or l.why then
+		return not l, l and l.why
+	end
+	local r, o = b:row(l.id), b:info(l.from)
+	if b.rules.off then
+		return false, OFF
+	elseif not r or r.spot ~= l.to or r.k ~= l.kind or not b:loose(l.id) or not o or
+			o.lay == "one" and not o.supply and b:at(l.from) then
+		return false, LOST
+	elseif b.rules.may_move then
+		local ok, why = b:ask("may_move", by, l.id, {does = "undo", from = l.to, to = l.from})
+		return ok ~= false, type(why) == "string" and why ~= "" and why or LOST
+	end
+	return true
+end
+
+-- A player's wish to move again though they are done: asked of the kit/table
+local function take_back(c, by)
+	local s, ok, why = row_by(c.board, by), false, "It is too late to take it back"
+	if not c.params.take_back then
+		why = LOST
+	elseif s and s.again then
+		ok, why = may_undo(c, by)
+	end
+	if not ok then
+		return refuse(c, by, why)
+	end
+	c:send(c.id, "undone", nil, by)
+end
+
+-- The table let them (acts_again): their piece back where it was; with confirm it
+-- lies where they put it, to be confirmed anew
+local function put_back(c, by)
+	local b, l = c.board, c.state.last[by]
+	if not l or not may_undo(c, by) then
+		return
+	end
+	local r, o = b:row(l.id), b:info(l.from)
+	c.state.last[by] = nil
+	b.d.by = by
+	r.was, b.dirty = l.from, true
+	if c.params.confirm then
+		c.state.laid[by] = l.id
+	else
+		b:unlay(r)
+	end
+	b.d.on_act("moved_back", b:world(l.from), {piece = l.id, kind = l.kind, from = l.to,
+		to = l.from, x = o.x, y = o.y, seat = o.seat or 0})
+	if b:row(l.id) then
+		pick(c, by, l.id)
+	end
+	c:after(0, "sole")
 end
 
 -- A player's wish: a piece to a spot
@@ -293,6 +396,9 @@ local function wish_does(c, by, does, what)
 	end
 	b.d.by = by
 	b:hide(b:seat(by))
+	if does ~= "rotate" then
+		last(c, by, {id = p.id, why = LOST})
+	end
 	b[does](b, p.id)
 	if does == "roll" then
 		ask_stuck(c)
@@ -367,7 +473,7 @@ end
 -- The pieces as at the start, what is wrong in how it is set up said
 local function start(c)
 	c.board:start()
-	c.state.lit, c.state.laid = {}, {}
+	c.state.lit, c.state.laid, c.state.last = {}, {}, {}
 	for _, why in ipairs(c.board.wrong) do
 		c:log("wrong: " .. why)
 	end
@@ -433,6 +539,8 @@ return {
 			shuffle = "Shuffles a spot's pieces: which has which face, nobody knows. Value: the spot's name.",
 			deal = "Deals from a spot's top: {from = a spot, to = a spot, or the name of one that each seat has (from too, each their own), n = how many}. No value: as the kit/spots' deal says.",
 			confirm = "Confirms the piece its sender laid (confirm).",
+			take_back = "Takes its sender's last move back and lets them act again (take_back); by a player who is done only.",
+			acts_again = "From the kit/table beside it: a seat took its done back.",
 			reset = "Every piece back as at the start.",
 			began = "From the kit/table beside it: a game began.",
 			round = "From the kit/table beside it.",
@@ -450,6 +558,7 @@ return {
 			rolled = "Dice were rolled. Value: their faces (\"3 5\"; none of those not all may see).",
 			shuffled = "A spot was shuffled. Value: its name.",
 			dealt = "Pieces were dealt. Value: where from.",
+			moved_back = "A player took their last move back (take_back): undo here what the rules did for it. Value: where the piece came from.",
 			refused = "A player's move was refused, by them. Value: why, as they are told.",
 			stuck = "The seat whose turn began has no move, nor a die it may roll; asked again after a roll by hand (only with a game's type that takes it). Value: their by.",
 		},
@@ -468,6 +577,7 @@ return {
 			each_seat = "Every seat has a board of its own like this one: a cell is \"3,2 1\" (x, y, seat).",
 			hide_moves = "With each_seat and everyone acting at once: a seat's moves are hidden from the others till all are done (all_done), and what they took from a supply. What goes onto a spot of nobody's is seen.",
 			confirm = "A piece moved by hand lies there until its player taps it to confirm: only then the move is made.",
+			take_back = "With a kit/table where all act at once (mode all, or free by act): a player who is done may change their mind while others are not yet done. A tap on the piece they moved last (it has a small arrow on it) puts it back where it was; with confirm it can then be moved on or confirmed anew. Not a move that took a piece or showed a new face; the rules may refuse it (may_move, does \"undo\").",
 		},
 	},
 	params = {
@@ -481,6 +591,7 @@ return {
 		taken_to = {type = "string", default = ""},
 		turn_ends = {type = "string", default = "move", choices = {"move", "done"}},
 		confirm = {type = "bool", default = false},
+		take_back = {type = "bool", default = false},
 		each_seat = {type = "bool", default = false},
 		hide_moves = {type = "bool", default = false},
 		squares = {cat = "main", type = "string", default = "#e8d0a8 #7a4a2a"},
@@ -506,13 +617,15 @@ return {
 		-- (secret: where a card may go tells which it is)
 		lit = {default = {}, per_player = true, secret = true},
 		laid = {default = {}}, -- {[by] = the id of the piece they laid} (confirm)
+		-- (take_back: each player's own last move, last() above)
+		last = {default = {}, per_player = true, secret = true},
 		n = {default = 0},
 	},
 	inputs = {move = "any", take = "any", flip = "any", rotate = "any", roll = "any",
 		shuffle = "string", deal = "any", confirm = "none", reset = "none", began = "any",
 		round = "number", turn = "string", timeout = "string", ended = "string",
-		back = "string", all_done = "number"},
-	outputs = {moved = "position", taken = "position", flipped = "position",
+		back = "string", all_done = "number", take_back = "none", acts_again = "string"},
+	outputs = {moved = "position", moved_back = "position", taken = "position", flipped = "position",
 		rotated = "position", rolled = "string", dealt = "position", shuffled = "string",
 		refused = "string", stuck = "string"},
 	on_start = start,
@@ -535,7 +648,13 @@ return {
 			ask_stuck(c)
 		elseif input == "all_done" then
 			b:index()
-			b.hid, b.dirty = nil, true
+			b.hid, b.dirty, c.state.last = nil, true, {}
+		elseif input == "take_back" then
+			if hand then
+				take_back(c, by)
+			end
+		elseif input == "acts_again" then
+			put_back(c, v)
 		elseif input == "turn" or input == "round" or input == "ended" then
 			b:index()
 			if input == "ended" and b.hid then
@@ -573,7 +692,11 @@ return {
 			end
 			if not ok then
 				return refuse(c, by, why)
-			elseif input == "shuffle" then
+			end
+			if hand then
+				last(c, by, {why = LOST})
+			end
+			if input == "shuffle" then
 				b:shuffle(v)
 			elseif type(v) == "table" then
 				b:deal(v.from, v.to, v.n)
@@ -598,6 +721,9 @@ return {
 			if not ok then
 				return refuse(c, by, why)
 			end
+			if hand then
+				last(c, by, {why = LOST})
+			end
 			b:take(v, by)
 		elseif hand then
 			wish_does(c, by, input, v)
@@ -605,7 +731,7 @@ return {
 			b[input](b, v)
 		end
 	end,
-	-- {pick = a piece} its spots lit; {piece, to}; {does, piece}; {confirm = true};
+	-- {pick = a piece} its spots lit (the one moved last: take_back); {piece, to}; {does, piece}; {confirm = true};
 	-- {failed = true}: Kit's, the rules erred in the report before
 	on_report = function(c, by, v)
 		if type(v) ~= "table" then
@@ -613,18 +739,12 @@ return {
 		end
 		local b = c.board
 		if v.pick ~= nil then
-			local ok, why, p = mine(c, by, v.pick)
-			if not ok then
-				return refuse(c, by, why)
+			-- (the one they moved last, and are done: to have it back)
+			local l, s = c.state.last[by], row_by(b, by)
+			if l and l.id == v.pick and s and s.again then
+				return take_back(c, by)
 			end
-			local r, again = b:row(v.pick), nil
-			if r and r.was then
-				p, again = b:before(r)
-			end
-			answer(c, by, {piece = p.id, spots = spots_for(c, by, p)})
-			if again then
-				again()
-			end
+			pick(c, by, v.pick)
 		elseif v.failed then
 			refuse(c, by, b.rules.off and OFF or "The game's rules failed")
 		elseif v.confirm then

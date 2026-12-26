@@ -66,7 +66,7 @@ return {
 	reads_players = true,
 	inputs = {began = "any", round = "number", turn = "string",
 		all_done = "number", timeout = "string", ended = "string",
-		left = "string", back = "string", move = "none"},
+		left = "string", back = "string", acts_again = "string", move = "none"},
 	params = {rules = {type = "bool", default = false}},
 	state = {seats = {default = {}}},
 	on_input = function(c, input, value, by)
@@ -88,7 +88,7 @@ return {
 				c:log("tgame by " .. s.name .. " " .. s.by)
 			end
 			value = table.concat(l, ",")
-		elseif input == "turn" or input == "left" or input == "back" then
+		elseif input == "turn" or input == "left" or input == "back" or input == "acts_again" then
 			value = c:name(value)
 		end
 		c:log("tgame " .. input .. " " .. tostring(value) .. " by " .. c:name(by))
@@ -462,6 +462,15 @@ await "$SL" "$m" 5 "${L}act 2 of 2"
 try move kitcat
 await "$SL" "$m" 5 "${L}done kitcat"
 none "$SL" "$m" "tgame all_done" "all_done with kitboss not done"
+# ([KIT_TABLE_UNDONE] hers taken back, once)
+await "$t/cat3.log" "$mc" 10 "tgame seats play kitboss:1:acting/2 kitcat:2:done/2"
+try undone kitboss
+await "$SL" "$m" 5 "${L}undone by kitboss too late"
+try undone kitcat
+await "$SL" "$m" 5 "tgame acts_again kitcat by kitcat"
+await "$t/cat3.log" "$mc" 10 "tgame seats play kitboss:1:acting/2 kitcat:2:acting/2"
+try undone kitcat
+await "$SL" "$m" 5 "${L}undone by kitcat too late"
 m=$(mark "$SL")
 try act kitboss '"all"'
 await "$SL" "$m" 5 "${L}act 2 of 2"
@@ -470,6 +479,9 @@ try move kitboss
 await "$SL" "$m" 5 "${L}done kitcat"
 await "$SL" "$m" 5 "${L}done kitboss"
 await "$SL" "$m" 5 "tgame all_done 3 by app"
-echo "ok: free mode by act: kitcat alone, then anyone but her for 2 s (kitboss timed out), nobody, a list, all"
+m=$(mark "$SL")
+try undone kitcat
+await "$SL" "$m" 5 "${L}undone by kitcat too late"
+echo "ok: free mode by act: kitcat alone, then anyone but her for 2 s (kitboss timed out), nobody, a list, all; a done taken back"
 for n in boss cat; do echo quit > "$t/$n.cmd"; done
 echo "PASS: kit/table: seats by seat_type in join (kept across Stop and Play), name and random order, turns in order with next, a timeout, a latecomer watching, away and back, a bot gone, everyone away, a replaced game, stop over and rounds over, own pace and act (free), the frames on kit/controls, its outputs to the game's types only ($t)"

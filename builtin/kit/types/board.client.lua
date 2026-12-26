@@ -744,10 +744,22 @@ end
 
 -- ---- What is lit
 
-local function ring(l, x, z, r0, r1, y, c)
-	local n = 24
+local function seats_of(e)
+	local l = {}
+	for _, s in ipairs(type(e.state.seats) == "table" and e.state.seats or {}) do
+		if (tonumber(s.seat) or 0) > 0 then
+			l[#l + 1] = s
+		end
+	end
+	return l
+end
+
+-- (from, to: degrees from +x towards +z; none: all round)
+local function ring(l, x, z, r0, r1, y, c, from, to)
+	local n, a0 = 24, math.rad(from or 0)
+	local w = math.rad((to or 360) - (from or 0)) / n
 	for i = 0, n - 1 do
-		local a, d = i * 2 * math.pi / n, (i + 1) * 2 * math.pi / n
+		local a, d = a0 + i * w, a0 + (i + 1) * w
 		l[#l + 1] = {pts = {{x + r0 * math.cos(a), z + r0 * math.sin(a)},
 			{x + r1 * math.cos(a), z + r1 * math.sin(a)}, {x + r1 * math.cos(d), z + r1 * math.sin(d)},
 			{x + r0 * math.cos(d), z + r0 * math.sin(d)}}, y = y, color = c}
@@ -772,6 +784,17 @@ local function turn_pts(m, x, z, a, s)
 	for _, p in ipairs(m.pts) do
 		local px, pz = L.turned(p[1] * s, p[2] * s, a)
 		p[1], p[2] = x + px, z + pz
+	end
+end
+
+-- The piece this player moved last and may take back, done as they are while
+-- others are not (take_back): its id
+local function undoable(e)
+	local l = e:shown("last")
+	for _, s in ipairs(type(l) == "table" and not l.why and live(e) and seats_of(e) or {}) do
+		if s.again and s.seat == my_seat(e) then
+			return l.id
+		end
 	end
 end
 
@@ -843,18 +866,30 @@ local function draw_marks(e)
 	if e.hover then
 		round_mark(e.hover, 0.44, 0.5, 0.016, PICK)
 	end
-	-- (laid tentatively: a tick at it, over all)
+	-- (laid tentatively: a tick at it, over all; the player's last move that a tap
+	-- takes back: an arrow round to the left)
 	local t = {}
-	local seat = my_seat(e)
-	for _, p in pairs(e.P) do
-		local o = p.was and b:info(p.spot)
+	local seat, mine = my_seat(e), undoable(e)
+	for id, p in pairs(e.P) do
+		local o = (p.was or id == mine) and b:info(p.spot)
 		if o and (o.seat == 0 or o.seat == seat) then
 			local x, z, _, s = spot_at(e, p.spot)
 			local k = 0.21 * c * s
 			x, z = x + 0.3 * c * s, z + 0.3 * c * s
 			t[#t + 1] = {at = {x, z}, r = 1.18 * k, sides = 24, y = 0, color = "#ffffff"}
-			t[#t + 1] = {at = {x, z}, r = k, sides = 24, y = 0.004, color = "#2f9e5c"}
-			for _, w in ipairs({{-0.55, 0.02, -0.15, -0.42}, {-0.15, -0.42, 0.58, 0.42}}) do
+			t[#t + 1] = {at = {x, z}, r = k, sides = 24, y = 0.004, color = p.was and "#2f9e5c" or "#4a5568"}
+			if not p.was then
+				-- (upright to who looks: e.view)
+				local l = {}
+				ring(l, 0, 0, 0.42 * k, 0.62 * k, 0.008, "#ffffff", -120, 150)
+				l[#l + 1] = {pts = {{-0.86 * k, 0.18 * k}, {-0.02 * k, 0.12 * k}, {-0.58 * k, 0.74 * k}},
+					y = 0.008, color = "#ffffff"}
+				for _, m in ipairs(l) do
+					turn_pts(m, x, z, e.view, 1)
+					t[#t + 1] = m
+				end
+			end
+			for _, w in ipairs(p.was and {{-0.55, 0.02, -0.15, -0.42}, {-0.15, -0.42, 0.58, 0.42}} or {}) do
 				local dx, dz = w[3] - w[1], w[4] - w[2]
 				local n = 0.12 / math.sqrt(dx * dx + dz * dz)
 				local nx, nz = -dz * n, dx * n
@@ -870,16 +905,6 @@ local function draw_marks(e)
 end
 
 -- ---- As the state has it
-
-local function seats_of(e)
-	local l = {}
-	for _, s in ipairs(type(e.state.seats) == "table" and e.state.seats or {}) do
-		if (tonumber(s.seat) or 0) > 0 then
-			l[#l + 1] = s
-		end
-	end
-	return l
-end
 
 -- One piece alone that this player can move, by the server (lit.only), while
 -- they are to act: picked for them
@@ -1145,7 +1170,7 @@ local part = {
 			end
 			draw_marks(e)
 		elseif key == "pieces" or key == "stock" or key == "seats" or key == "mine" or
-				key == "marks" or key == "labels" or key == "view" then
+				key == "marks" or key == "labels" or key == "view" or key == "last" then
 			-- (all done: the pieces come apart from it, the last view till then)
 			if key == "view" then
 				local v = e:shown("view")
@@ -1211,7 +1236,9 @@ local part = {
 			id = l[#l] and e.P[l[#l].id] and l[#l].id or nil
 		end
 		-- (the first tap on one picked for them picks it, no more)
-		local s = {id = id, spot = spot, was = (e.pick ~= e.auto or e.known == e.pick) and e.pick or nil}
+		-- (laid: one that this tap confirms, not one it has just taken back)
+		local s = {id = id, spot = spot, laid = id and (e.wait and e.wait.id == id or
+				e.P[id] and e.P[id].was ~= nil), was = (e.pick ~= e.auto or e.known == e.pick) and e.pick or nil}
 		e.known = id
 		if e.pick and id ~= e.pick then
 			-- A tap where the picked one may go, on another's piece too
@@ -1276,8 +1303,9 @@ local part = {
 		end
 		if e.held then
 			local x, z = at_height(e, hit, 0)
-			local to = spot_under(e, x, z)
-			if to and to ~= s.spot then
+			local to, q = spot_under(e, x, z), e.P[s.id]
+			-- (one taken back as it was pressed: from where it is now)
+			if to and to ~= (q and q.spot or s.spot) and (q or type(s.id) == "string") then
 				return wish(e, s.id, to)
 			end
 			e.pick = nil
@@ -1288,7 +1316,7 @@ local part = {
 			return kit.report({does = "roll", piece = s.id})
 		end
 		local q = e.P[s.id]
-		if q and q.was then
+		if q and q.was and s.laid then
 			e.pick = nil
 			kit.report({confirm = true})
 			truth(e)
