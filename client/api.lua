@@ -608,6 +608,19 @@ local function under_user(path)
 	end
 	return user, path:sub(#user + 2)
 end
+-- **The login page's own** in a server's storage (builtin/accounts'
+-- accounts.lua): the kept logins, true, which no other code of the server's
+-- reads or writes, and the names they are good for, false, which it only
+-- reads. As a file system that folds case and drops a last dot names them,
+-- and a write's .tmp
+local LOGIN_KEYS = {token = true, guest_token = true, totp_wait = true,
+	name = false, guest_name = false}
+local function login_key(name)
+	if type(name) ~= "string" then
+		return nil
+	end
+	return LOGIN_KEYS[(name:lower():gsub("%.+$", ""):gsub("%.tmp$", ""))]
+end
 local function storage_read_in(name, domain)
 	local path = storage_path(name, domain)
 	local user, rel = under_user(path or "")
@@ -632,7 +645,8 @@ local function storage_write_in(name, data, domain)
 	if not user then
 		return false, "storage_write: not under the user directory"
 	end
-	if not __buildat_read_under(user, rel) and
+	-- (a login is kept whatever number of names a game has)
+	if login_key(name) == nil and not __buildat_read_under(user, rel) and
 			__buildat_count_files(dir) >= STORAGE_FILES_MAX then
 		return false, "storage_write: " .. STORAGE_FILES_MAX ..
 				" names are kept already"
@@ -725,6 +739,20 @@ __buildat_served_overrides = {
 	get_web_address_bar = function() return nil end,
 	set_web_address_bar = refused("set_web_address_bar"),
 	cache_write = refused("cache_write"),
+	storage_read = function(name)
+		return not login_key(name) and storage_read_in(name, "server") or nil
+	end,
+	storage_write = function(name, data)
+		if login_key(name) ~= nil then
+			return false, "storage_write: " .. name .. " is the login page's"
+		end
+		return storage_write_in(name, data, "server")
+	end,
+}
+-- And the login page's, sandbox.lua's run_script_file: the served ones, with
+-- the whole storage. Its environment is no "=served" one, so buildat.eval
+-- runs nothing in it for a game that hands it over as a hook
+__buildat_login_overrides = {
 	storage_read = function(name)
 		return storage_read_in(name, "server")
 	end,

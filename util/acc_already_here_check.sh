@@ -21,6 +21,8 @@
 #   4. an app that lets guests in (hillclimb): a bare connection chooses
 #      "kick" and joins as a guest at once: a guest, and nothing more once
 #      the other client is gone.
+# And kitboss's kept login is the login page's alone: a type's client part on
+# kitboss's client cannot read, write or lose it (3 logs in by it after).
 #   util/acc_already_here_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -82,6 +84,33 @@ choose()
 	printf '%s\n' "wait_log_any 60000 is here already: choose" "frames 3" \
 		"click Button \"$1\""
 }
+# A type whose client part tries the login page's names in the storage, then
+# runs the login page itself, which is answered "Already joined"
+python3 -I - > "$t/other.cmds" <<'P'
+import json
+print("event kit_type " + json.dumps({"op": "put", "name": "other",
+	"source": "return {version = 1}", "client": '''return {on_add = function(e)
+	local got = {}
+	for _, k in ipairs({"token", "Token", "token.", "token.tmp", "guest_token",
+			"totp_wait"}) do
+		got[#got + 1] = k .. " " .. type(buildat.storage_read(k)) .. " " ..
+				tostring((buildat.storage_write(k, "x")))
+	end
+	got[#got + 1] = "name " .. tostring(buildat.storage_read("name")) .. " " ..
+			tostring((buildat.storage_write("name", "x")))
+	got[#got + 1] = "own " .. tostring((buildat.storage_write("own", "x"))) ..
+			" " .. tostring(buildat.storage_read("own"))
+	e:log("the other got: " .. table.concat(got, ", "))
+	local _, _, acc = buildat.run_script_file("accounts/accounts.lua")
+	acc.start({title = "other", env = "OTHER"})
+end}'''}))
+print('''wait_log 20000 other: Saved
+event kit_edit {"op": "place", "type": "local/other", "pos": [0, 3, 0]}
+wait_log 20000 Logging in as kitboss with the kept login
+wait_log 10000 Login refused: Already joined
+event kit_edit {"op": "undo"}
+sync 2000''')
+P
 n=0
 edit() { n=$((n + 1)); printf 'event kit_edit %s\nwait_log 10000 entities, %d to undo\n' "$1" "$n"; }
 set_() { edit "{\"op\": \"set\", \"id\": $1, \"comp\": 0, \"param\": \"$2\", \"value\": $3}"; }
@@ -106,6 +135,7 @@ EOF
 	set_ 5 remember true
 	edit '{"op": "place", "type": "kit/game_rules", "pos": [0, 1, 0]}'
 	set_ 6 building '"creative"'
+	cat "$t/other.cmds"
 	cat <<'EOF'
 event kit_edit {"op": "play"}
 wait_log 10000 kit editor: the server is Running (by kitboss)
@@ -118,6 +148,8 @@ client boss cu_boss "$t/boss.cmds" BUILDAT_JOIN_NAME=kitboss BUILDAT_JOIN_CREATE
 	BUILDAT_JOIN_ADMIN="setting open_registration on"
 done_ok boss $cpid
 want "$t/srv.log" "kitboss is kept logged in"
+want "$t/boss.log" "the other got: token nil false, Token nil false, token. nil false, token.tmp nil false, guest_token nil false, totp_wait nil false, name kitboss false, own true x"
+echo "ok: a type's client part reads and writes nothing of kitboss's kept login"
 # Its admin script answered, though Workbench's own copy of accounts.lua
 # took the answer
 want "$t/boss.log" "admin script: done"
@@ -312,5 +344,5 @@ P
 echo "ok: a guest's join ends the login that waited"
 kill -INT "$SERVER_PID" 2>/dev/null
 wait "$SERVER_PID" 2>/dev/null
-echo "PASS: an account here already: asked once proved; kick (the state saved and loaded across), guest (tied to the account) and Leave (no automatic sign-in); a wrong password not asked; a kicked client stays out; a guest's join ends a waiting login"
+echo "PASS: an account here already: asked once proved; kick (the state saved and loaded across), guest (tied to the account) and Leave (no automatic sign-in); a wrong password not asked; a kicked client stays out; a guest's join ends a waiting login; a kept login is the login page's alone"
 # vim: set noet ts=4 sw=4:
