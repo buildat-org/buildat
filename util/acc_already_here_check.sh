@@ -40,7 +40,11 @@ start_server "$t/srv.log" "Listening at" 300 auto \
 	bin/buildat_server -m ../apps/workbench -D "$t/user" -l 3 ||
 	fail "the server did not come up ($t/srv.log)"
 CHECK_PIDS+=($SERVER_PID)
-code=$(grep -aoP 'setup code \K[A-Z0-9]+' "$t/srv.log" | head -1)
+for i in $(seq 50); do # (said after it listens)
+	code=$(grep -aoP 'setup code \K[A-Z0-9]+' "$t/srv.log" | head -1)
+	[ -z "$code" ] || break
+	sleep 0.1
+done
 [ -n "$code" ] || fail "no setup code ($t/srv.log)"
 # client <log name> <user dir> <cmds file> [env...]: in the background,
 # its pid in $cpid
