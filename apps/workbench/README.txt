@@ -125,9 +125,10 @@ account's agent, they refuse, saying who, unless called with anyway. A
 game that does not open (no save, a newer Buildat's, another release's)
 is refused with the running one left as it was. The answer comes before
 the switch. An agent's call sent meanwhile waits for the new game: a read
-is answered of it and says so, an edit is refused, as it was meant for the
-game before. If the game did not load, get_state says why. These five work
-with no game open too (util/kit_agent_open_game_check.sh).
+is answered of it and says so; an edit, an open_game or a new_game is
+refused, as it was meant for the game before. If the game did not load,
+get_state says why. These five work with no game open too
+(util/kit_agent_open_game_check.sh).
 
 A tool that signs in by OAuth (claude.ai's or ChatGPT's connectors) needs
 only the URL, https://wb.example.org/api/v1/mcp. It finds the server's

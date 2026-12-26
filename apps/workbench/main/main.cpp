@@ -1382,6 +1382,8 @@ struct Module: public interface::Module
 			// reason to stop the server
 			log_w(MODULE, "workbench: \"%s\" did not load: %s", cs(name),
 					e.what());
+			// (~Module takes it down, also where the save threw first)
+			m_scenes["world"] = m_scene;
 			return not_loaded(name, fresh, e.what());
 		}
 		if(m_switching)
@@ -1394,8 +1396,12 @@ struct Module: public interface::Module
 
 	void no_game()
 	{
+		// (within a sentence there, as host()'s)
+		ss_ why = m_failed;
+		if(!why.empty())
+			why[0] = tolower((unsigned char)why[0]);
 		kit::access(m_server, [&](kit::Interface *k){
-			k->no_game(agent_projects(), m_failed);
+			k->no_game(agent_projects(), why);
 		});
 	}
 

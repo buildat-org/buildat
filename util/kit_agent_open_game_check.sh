@@ -29,8 +29,9 @@
 #      shows it (a symlink; as a file system that ignores case has it),
 #      refused for new_game and copy_game, alpha's save still there. A save
 #      that is not one and a newer Buildat's refused before the switch, beta
-#      as it was. With anyway, two switches at once (alpha; a new gamma):
-#      one after the other, the last one's game runs, both clients in it.
+#      as it was, their files closed again. With anyway, two switches at
+#      once (alpha; a new gamma): the second is refused, as the game went on
+#      while it waited; sent again, its game runs, both clients in it.
 #      alpha has its lever.
 #   4. A game that does not load (broken, a parameter no Kit has): get_state
 #      says why, list_games answers, open_game goes to beta from there.
@@ -122,7 +123,7 @@ wait_for_log "$t/kitboss.log" "world_menu: the list shown, 0 worlds" 30 ||
 	fail "kitboss has no Manage ($t/kitboss.log)"
 
 cat > "$t/open.py" <<'PY'
-import base64, hashlib, json, os, re, secrets, sqlite3, sys, threading, time
+import base64, glob, hashlib, json, os, re, secrets, sqlite3, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 phase, B, T = sys.argv[1:4]
 MCP = B + "/api/v1/mcp"
@@ -242,6 +243,8 @@ if phase == "no_game":
     refused("no argument", "new_game", {"nam": "x"})
     refused("no game x", "copy_game", {"name": "x", "to": "y"})
     assert "get_state" in call("new_game", {"name": "alpha"})
+    # (held over the switch, but no game was before: not refused for that)
+    refused("alpha is the running game already", "open_game", {"name": "alpha", "anyway": True})
     s = state()
     assert s["save"] == "alpha", s["save"]
     assert set(games()) == {"alpha"} and games()["alpha"]["running"]
@@ -314,21 +317,37 @@ elif phase == "others":
     refused("garbage does not open: ", "open_game", {"name": "garbage", "anyway": True})
     refused("newer does not open: ", "open_game", {"name": "newer", "anyway": True})
     refused("written by a newer Buildat", "copy_game", {"name": "newer", "to": "newer2"})
+    # ... and its file is let go of
+    fds = set()
+    for f in glob.glob("/proc/[0-9]*/fd/*"):
+        try:
+            fds.add(os.readlink(f))
+        except OSError:
+            pass
+    has = lambda n: [f for f in fds if f.startswith(saves + n + "/")]
+    assert has("beta") and not has("garbage") and not has("newer"), fds
     assert not {"gamma", "newer2", "Alpha"} & set(games())
     assert state()["save"] == "beta" and switches() == n
-    a = thread(lambda: ask("open_game", {"name": "alpha", "anyway": True}))
-    b = thread(lambda: ask("new_game", {"name": "gamma", "anyway": True}))
-    ra, rb = a(), b()
+    two = [("alpha", "open_game"), ("gamma", "new_game")]
+    asks = [thread(lambda g=g, tool=tool: ask(tool, {"name": g, "anyway": True}))
+        for g, tool in two]
+    # The one that waited was said of beta's people, not of the other's
+    got = [a() for a in asks]
+    assert got[0][0] != got[1][0], got
+    late = 0 if got[0][0] else 1
+    first, last = two[1 - late][0], two[late][0]
+    assert "Refused: the server went from the game beta to the game %s while this waited, " \
+        "so nothing was done" % first in got[late][1], got
+    assert state()["save"] == first and last not in switches()[len(n):], switches()
+    assert ("gamma" in games()) == (first == "gamma")
+    call(two[late][1], {"name": last, "anyway": True})
     save = state()["save"]
-    # (the second's save, once its own switch was through)
-    assert not ra[0] and not rb[0] and save == switches()[-1], (ra, rb, save, switches())
-    done = [x for x in switches()[len(n):]]
-    assert set(done) == {"alpha", "gamma"}, done
+    assert save == last == switches()[-1], (save, switches())
+    done = switches()[len(n):]
     open(T + "/last", "w").write(save)
     print("ok: kitbob in beta, another loading in, a draft: refused; Alpha for alpha refused; "
         "what does not open refused, nothing switched")
-    print("ok: two switches at once, one after "
-        "the other: %s" % " ".join(done))
+    print("ok: two switches at once: the second refused, then asked again: %s" % " ".join(done))
 elif phase == "broken":
     if state()["save"] != "alpha":
         call("open_game", {"name": "alpha", "anyway": True})

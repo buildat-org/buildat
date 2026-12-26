@@ -1199,7 +1199,8 @@ namespace kit {
 
 	// [KIT_AGENT_OPEN_GAME] What a request that waited over a switch may
 	// still do, not having seen the game it comes to: the reads, and the
-	// tools that name their game. An edit's ids are the game before's
+	// tools that name their game (open_game and new_game only where no game
+	// was before). An edit's ids are the game before's
 	static const std::set<ss_> ANY_GAME = {
 		"get_state", "list_types", "get_type", "get_guide", "analyze_music",
 		"get_links", "get_log", "get_view", "get_events", "get_goal_warnings",
@@ -1290,7 +1291,10 @@ namespace kit {
 					};
 					const ss_ went = "the server went from "+game(m_switched_from)+
 							" to "+game(m_host.project);
-					if(!ANY_GAME.count(name)){
+					// (open_game's and new_game's `anyway`, or its not being
+					// needed, was about the people of the game before)
+					if(!ANY_GAME.count(name) || (!m_switched_from.empty() &&
+							(name == "open_game" || name == "new_game"))){
 						c.failed = true;
 						c.text = "Refused: "+went+" while this waited, so nothing "
 								"was done. Look with get_state, then send it again "

@@ -2878,7 +2878,8 @@ namespace kit
 		// free: the tool's answer goes out first), by reloading Kit or, with no
 		// game open, by host(). The agents' requests wait from then on for
 		// the next host() or no_game(); one that waited is refused then,
-		// but for a read (it was written for the game before)
+		// but for a read (it was written for the game before), an "open" or
+		// a "new" where a game was open
 		std::function<bool(const ss_ &op, const json::Value &args,
 				json::Value &out, ss_ &why)> projects;
 	};
@@ -3087,7 +3088,7 @@ namespace kit
 		virtual void set_items(const ss_ &player, const json::Value &items) = 0;
 		// [KIT_AGENT_OPEN_GAME] The app has no game open: Host::projects
 		// before a host(), for the agents' game tools (the others say that
-		// no game is open, and why where host() has not said it)
+		// no game is open, and why, in place of what host() said)
 		virtual void no_game(const decltype(Host::projects) &projects,
 				const ss_ &why = "") = 0;
 		// The app is about to reload Kit into another game or none, or to

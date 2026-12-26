@@ -1798,7 +1798,7 @@ namespace kit {
 			const ss_ &why)
 	{
 		m_host.projects = projects;
-		if(m_not_hosted.empty())
+		if(!why.empty())
 			m_not_hosted = why;
 		switch_done();
 	}
