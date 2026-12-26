@@ -407,6 +407,15 @@ local function wish_does(c, by, does, what)
 	end
 end
 
+-- [KIT_BOARD_OWN_CLOCK] A player's own time to confirm, from now: each tap or move
+-- of theirs starts it anew
+local function own_clock(c, by)
+	local s = c.params.confirm and c.params.confirm_after or 0
+	if s > 0 and (row_by(c.board, by) or not table_of(c.board)) then
+		c:after(s, "own", {player = by})
+	end
+end
+
 -- What may be moved: every piece's id, and the supplies' names
 local function movable(b)
 	local l = {}
@@ -548,7 +557,7 @@ return {
 			back = "From the kit/table beside it: a seat's player came back, or a new one took it; they are told its hand.",
 			turn = "From the kit/table beside it.",
 			ended = "From the kit/table beside it: pieces not confirmed go back.",
-			timeout = "From the kit/table beside it: a random move for that seat, of those the rules offer (none: a roll, if they may).",
+			timeout = "From the kit/table beside it: what that seat laid is confirmed; with nothing laid a random move, of those the rules offer (none: a roll, if they may), or nothing (on_timeout).",
 		},
 		outputs = {
 			moved = "A piece was moved. Value: where it is now (a place in the world; a game's type beside it gets more, by each output).",
@@ -577,6 +586,8 @@ return {
 			each_seat = "Every seat has a board of its own like this one: a cell is \"3,2 1\" (x, y, seat).",
 			hide_moves = "With each_seat and everyone acting at once: a seat's moves are hidden from the others till all are done (all_done), and what they took from a supply. What goes onto a spot of nobody's is seen.",
 			confirm = "A piece moved by hand lies there until its player taps it to confirm: only then the move is made.",
+			confirm_after = "With confirm: seconds from a player's own last tap or move till what they laid is confirmed for them; each one starts it anew. 0: they confirm it, or the kit/table's time_limit does.",
+			on_timeout = "At the kit/table's time limit, for a player with nothing laid: random (a random move) or laid (none is made for them).",
 			take_back = "With a kit/table where all act at once (mode all, or free by act): a player who is done may change their mind while others are not yet done. A tap on the piece they moved last (it has a small arrow on it) puts it back where it was; with confirm it can then be moved on or confirmed anew. Not a move that took a piece or showed a new face; the rules may refuse it (may_move, does \"undo\").",
 		},
 	},
@@ -591,6 +602,8 @@ return {
 		taken_to = {type = "string", default = ""},
 		turn_ends = {type = "string", default = "move", choices = {"move", "done"}},
 		confirm = {type = "bool", default = false},
+		confirm_after = {type = "number", default = 0, min = 0, max = 3600},
+		on_timeout = {type = "string", default = "random", choices = {"random", "laid"}},
 		take_back = {type = "bool", default = false},
 		each_seat = {type = "bool", default = false},
 		hide_moves = {type = "bool", default = false},
@@ -641,6 +654,9 @@ return {
 	on_input = function(c, input, v, by)
 		local b, hand = c.board, by ~= "app" and by ~= nil
 		b.d.by = by
+		if hand or input == "back" or input == "acts_again" then
+			own_clock(c, hand and by or v)
+		end
 		if input == "reset" or input == "began" then
 			start(c)
 		elseif input == "back" then
@@ -677,7 +693,7 @@ return {
 			c:after(bot, "bot")
 			ask_stuck(c)
 		elseif input == "timeout" then
-			if row_by(b, v) and not confirm(c, v, true) then
+			if row_by(b, v) and not confirm(c, v, true) and c.params.on_timeout == "random" then
 				random_move(c, v, true)
 			end
 		elseif input == "confirm" then
@@ -738,6 +754,7 @@ return {
 			return
 		end
 		local b = c.board
+		own_clock(c, by)
 		if v.pick ~= nil then
 			-- (the one they moved last, and are done: to have it back)
 			local l, s = c.state.last[by], row_by(b, by)
@@ -755,10 +772,17 @@ return {
 			wish_does(c, by, v.does, v.piece)
 		end
 	end,
-	on_timer = function(c, name)
+	on_timer = function(c, name, player)
 		local any = false
 		if name == "sole" then
 			return sole(c)
+		elseif name == "own" then
+			-- (one away: as they are back)
+			local s = row_by(c.board, player)
+			if laid(c, player) and not (s and s.state == "away") then
+				confirm(c, player)
+			end
+			return
 		end
 		for _, s in ipairs(acting(c)) do
 			if name == "stuck" then

@@ -786,6 +786,10 @@ namespace interface
 //   goes back, its player told why. Only a pile's top piece
 //   goes (a heap's any). `confirm`: it lies there until its player taps it
 //   again; till then its face is seen by those who saw it where it came from.
+//   [KIT_BOARD_OWN_CLOCK] confirm_after: it is confirmed for them so many
+//   seconds after their own last tap or move, each one starting the time anew.
+//   At kit/table's timeout what one laid is confirmed; with nothing laid a random
+//   move is made for them, or with on_timeout "laid" none.
 //   Where the rules (spots_for) leave a player one piece alone to move, it is
 //   picked for them: a tap where it goes is enough. hide_moves (kit/table's
 //   mode all, each_seat): from a seat's first move, flip, turn or roll the others

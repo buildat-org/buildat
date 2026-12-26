@@ -667,10 +667,12 @@ type kit/board handlers | on_input on_params on_report on_start on_timer
 type kit/board param cell | {"default": 1, "kind": "number", "max": 16, "min": 0.05}
 type kit/board param columns | {"default": 8, "kind": "number", "max": 32, "min": 1}
 type kit/board param confirm | {"default": false, "kind": "bool"}
+type kit/board param confirm_after | {"default": 0, "kind": "number", "max": 3600, "min": 0}
 type kit/board param each_seat | {"default": false, "kind": "bool"}
 type kit/board param grid | {"choices": ["square", "hex", "none"], "default": "square", "kind": "string"}
 type kit/board param hide_moves | {"default": false, "kind": "bool"}
 type kit/board param landing | {"choices": ["take", "stack", "refuse"], "default": "take", "kind": "string"}
+type kit/board param on_timeout | {"choices": ["random", "laid"], "default": "random", "kind": "string"}
 type kit/board param rows | {"default": 8, "kind": "number", "max": 32, "min": 1}
 type kit/board param setup | {"default": "", "kind": "string"}
 type kit/board param squares | {"default": "#e8d0a8 #7a4a2a", "kind": "string"}
