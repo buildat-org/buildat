@@ -168,6 +168,17 @@ void LineEdit::UpdateTouch(float timeStep)
         touchScroll_ = -GetChildOffset().y_;
         if (Abs(touchPlace_ - touchScroll_) >= 1.0f)
             touchPlace_ = (float)touchScroll_;
+        // [SCROLL_GLIDE_IDLE]: an idle client draws on until it is over, its
+        // last frames under a pixel each too. Last: a script may hear of it
+        if (touchSpeed_ != 0.0f)
+        {
+            using namespace ViewChanged;
+            VariantMap& eventData = GetEventDataMap();
+            eventData[P_ELEMENT] = this;
+            eventData[P_X] = -GetChildOffset().x_;
+            eventData[P_Y] = touchScroll_;
+            SendEvent(E_VIEWCHANGED, eventData);
+        }
         return;
     }
 

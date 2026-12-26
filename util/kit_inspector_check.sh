@@ -280,6 +280,8 @@ EOF
 sed -i "s|@T@|$t|g" "$t/boss.cmds"
 # [KIT_PARAM_ABOUT] On a touchscreen: a tap on the parameter's name shows its
 # text, a tap elsewhere hides it
+# [SCROLL_GLIDE_IDLE] Then, with nothing else to draw, a hard flick glides to the
+# list's end, Apply in view, over more than the 0.5 s drawn after an input
 cat > "$t/touch.cmds" <<'EOF'
 wait_log_any 60000 Joined as kitboss
 wait_log_any 60000 player physics enabled
@@ -301,6 +303,24 @@ tap 150 600
 wait_log 5000 kit editor: the tapped tip hidden: param 3/1 angle
 frames 3
 screenshot @T@/param_tip_gone.png
+event kit_edit {"op": "stop"}
+sync 5000
+event kit_select 3
+frames 8
+wait_log_absent 2500 nothing at all
+finger_down 1 300 580
+frames 1
+finger_move 1 300 530
+frames 1
+finger_move 1 300 462
+frames 1
+finger_move 1 300 394
+frames 1
+finger_move 1 300 326
+finger_up 1
+wait_log_absent 2500 nothing at all
+screenshot @T@/flicked.png
+click Button "Apply"
 EOF
 sed -i "s|@T@|$t|g" "$t/touch.cmds"
 start_server "$t/srv.log" "Listening at" 300 auto \
@@ -316,7 +336,7 @@ BUILDAT_JOIN_CODE=$code BUILDAT_JOIN_CREATE=1 \
 	-c @"$t/boss.cmds" || fail "the client failed ($t/boss.log, $t/srv.log)"
 BUILDAT_TOUCH=1 run_client 60 "$t/touch.log" timeout 120 bin/buildat \
 	-C "$t/client_cache" -D "$t/cu_touch" -s localhost:$SERVER_PORT -w 1024x700 \
-	-l 3 -c @"$t/touch.cmds" ||
+	-l 3 -o max_fps=60 -c @"$t/touch.cmds" ||
 	fail "the touch client failed ($t/touch.log, $t/srv.log)"
 kill -INT "$SERVER_PID" 2>/dev/null
 wait "$SERVER_PID" 2>/dev/null

@@ -4293,7 +4293,7 @@ end
 local MAX_COMMENTS = 4096
 
 -- [KIT_AGENT_FEEDBACK_1117] A scroll bar right of the multi-line field f,
--- in its row r (ui_utils.text_bar; a client before 0.8.47 has none, and
+-- in its row r (ui_utils.text_bar; a client before 0.8.48 has none, and
 -- this plain one)
 function NT.text_bar(r, f, name)
 	local width = NT.sh.on() and NT.sh.TOUCH or 16
@@ -7464,7 +7464,7 @@ function NT.type_dialog(name)
 end
 
 -- Lua in colours in the field e; on_at("Line 3 of 20, column 5") as its
--- caret moves (ui_utils.code_field; neither on a client before 0.8.47)
+-- caret moves (ui_utils.code_field; neither on a client before 0.8.48)
 function NT.code_field(e, on_at)
 	return ui_utils.code_field and ui_utils.code_field(e, function(line, col, n)
 		on_at("Line " .. line .. " of " .. n .. ", column " .. col)
@@ -7545,7 +7545,7 @@ function NT.type_window()
 		e.textSelectable = true
 		e.textCopyable = true
 		e.editable = not f.readonly
-		-- (not on a client before 0.8.47)
+		-- (not on a client before 0.8.48)
 		pcall(function() e.tabSpaces = 4 end)
 		-- (its height the window's room left, below)
 		e:SetFixedHeight(touch and 280 or 100)

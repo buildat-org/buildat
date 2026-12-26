@@ -3563,6 +3563,14 @@ struct CApp: public App, public magic::Application
 				0.0f : (float)pow(10.0, mdb / 20.0));
 	}
 
+	// A ScrollView scrolled, or a multi-line LineEdit glides: the next frame
+	// wanted too, or a flick's glide of more than INPUT_GRACE_US stopped short
+	// in an idle client
+	void on_viewchanged(magic::StringHash event_type, magic::VariantMap &event_data)
+	{
+		redraw(0);
+	}
+
 	// With the cursor hidden, Urho3D on Linux hands the focus back only on
 	// a click inside the window, and drops it again the same frame if the
 	// WM has not given the window SDL's input focus. A client that stops
@@ -3570,13 +3578,6 @@ struct CApp: public App, public magic::Application
 	// (doc/plan/luanti_module_history.md, [MOUSE_FOCUS_LOST]).
 	// The reason and the state before it are Urho3D's line (Input.cpp,
 	// [FOCUS_LOG]); this adds what only the client knows
-	// A ScrollView scrolled: the next frame wanted too, or a flick's glide of
-	// more than INPUT_GRACE_US stopped short in an idle client
-	void on_viewchanged(magic::StringHash event_type, magic::VariantMap &event_data)
-	{
-		redraw(0);
-	}
-
 	void on_inputfocus(magic::StringHash event_type, magic::VariantMap &event_data)
 	{
 		log_i(MODULE, "input focus %s; a command sequence %s",

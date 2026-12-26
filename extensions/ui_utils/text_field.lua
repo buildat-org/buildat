@@ -8,7 +8,7 @@
 --   text_bar(parent, field, name[, width])  a scroll bar for it
 --   code_field(field[, on_caret])           Lua in colours, the caret's line
 -- Both keep themselves up with the field each frame until it is removed.
--- A served script tests for them: a client older than 0.8.47 has neither.
+-- A served script tests for them: a client older than 0.8.48 has neither.
 return function(M, magic, log)
 
 local tickers, sub = {}, nil

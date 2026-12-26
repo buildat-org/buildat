@@ -1319,7 +1319,7 @@ magic.SubscribeToEvent("TouchBegin", function(_, d)
 			vy = rec.view.viewPosition.y, sel = f.textSelectable,
 			-- A multi-line one, the Notes, scrolls its own text by a finger,
 			-- or leaves the drag to the pane's view where its text fits (a
-			-- client before 0.8.47, with no text_bar, does neither)
+			-- client before 0.8.48, with no text_bar, does neither)
 			own = f.multiLine and require("buildat/extension/ui_utils").text_bar,
 			-- (the finger on the one that glides: a tap that stops it)
 			stop = select(2, pcall(function()
