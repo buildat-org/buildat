@@ -11,7 +11,8 @@
 #   1. checkers: running at once, with a bot; the next steps seen by kitboss
 #      alone; a move each; to its end with the bot, a new game;
 #   2. chess: a move no rule of chess allows done, a queen takes over the board,
-#      a pawn turned into a queen;
+#      a pawn turned into a queen; the bar's Invite friends to a link, and
+#      its ×;
 #   3. crazy eights: kitbob takes a bot's seat; to its end;
 #   4. the empty table: pieces dragged from the supplies, stacked, dice rolled;
 #      "Change this game": the editor with the board selected; a
@@ -228,6 +229,20 @@ elif part == "chess":
     bob.still("chess, a phone")
     srv.none("Lua error|disabled")
     ok("chess: moves, a capture and a promotion by hand, no rules")
+    boss.cmd('click Button "Invite friends"')
+    boss.wait("accounts: the invite page: no link", 20)
+    boss.cmd("frames 3", 'click Button "Make an invite link"')
+    boss.wait("accounts: the invite page: a link at http", 20)
+    boss.cmd("frames 3")
+    boss.shot("invite")
+    boss.mark()
+    boss.cmd("keypress Escape")
+    boss.wait("workbench: next steps shown, invite", 20)
+    boss.cmd("frames 3", 'click Button "×"', "frames 3")
+    boss.shot("next_closed")
+    boss.cmd("keypress Escape", "frames 5", 'click Button "Invite friends..."')
+    boss.wait("accounts: the invite page: a link", 20)
+    ok("Invite friends: a link made; the bar back after it, put away by its ×, the pause menu has it still")
 elif part == "eights":
     bob = guest(2)
     boss.still("a hand awaited")

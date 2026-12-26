@@ -431,7 +431,7 @@ kit.controls{camera = camera_node, capture = capture,
 -- board_game) and may edit it: a bar at the bottom in play, over the touch
 -- bars, what is framed clear of it (kit.set_app_bar). Its × puts it away for this game on
 -- this machine; the pause menu has both all the same
-local next_bar, next_key, next_off = nil, nil, nil
+local next_bar, next_key, next_off, inviting = nil, nil, nil, false
 local function next_name()
 	return "next_off_" .. project:gsub("[^%w_%-]", function(c)
 		return string.format(".%02x", c:byte())
@@ -439,7 +439,8 @@ local function next_name()
 end
 local function next_steps()
 	local want = template and template.board_game and kit.can_edit() and
-			not editing and settled and not menu.held() and project ~= ""
+			not editing and settled and not menu.held() and not inviting and
+			project ~= ""
 	if want and next_off == nil then
 		next_off = buildat.storage_read(next_name()) ~= nil
 	end
@@ -488,10 +489,12 @@ local function next_steps()
 	if invite then
 		add("Invite friends", function()
 			local function back()
+				inviting = false
 				accounts.close_page()
 				magic.ui:SetFocusElement(nil)
 				menu.hold(nil)
 			end
+			inviting = true
 			menu.hold(back)
 			accounts.invite_page(back)
 		end)
