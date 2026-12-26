@@ -53,9 +53,9 @@ bool PacketStream::in_flight(const InputBuffer &socket_buffer, ss_ *name,
 	return true;
 }
 
-void PacketStream::input(InputBuffer &socket_buffer,
+size_t PacketStream::input(InputBuffer &socket_buffer,
 		std::function<void(const ss_&name, const ss_&data)> cb,
-		int64_t budget_us)
+		int64_t budget_us, size_t max_packets)
 {
 	const int64_t started_us = budget_us > 0 ? get_timeofday_us() : 0;
 	// Once, on the first stream that reads anything. A plain bool rather
@@ -65,9 +65,18 @@ void PacketStream::input(InputBuffer &socket_buffer,
 		checked = true;
 		self_check();
 	}
-	for(;;){
+	for(size_t packets = 0;; packets++){
+		// The budget, checked after a packet rather than before: nothing is
+		// left half-read, and a single slow handler still gets its turn --
+		// what this stops is ten of them in one update. After any packet:
+		// one that cb is not told of takes its time too.
+		if(packets > 0 && budget_us > 0 &&
+				get_timeofday_us() - started_us >= budget_us)
+			return packets;
+		if(max_packets > 0 && packets >= max_packets)
+			return packets;
 		if(socket_buffer.size() < HEADER_BYTES)
-			return;
+			return packets;
 		const char *b = socket_buffer.begin();
 		size_t type =
 				(b[0] & 0xff)<<0 |
@@ -93,7 +102,7 @@ void PacketStream::input(InputBuffer &socket_buffer,
 					itos((int64_t)m_input_offset)+")");
 		}
 		if(socket_buffer.size() < HEADER_BYTES + size)
-			return;
+			return packets;
 		char header[HEADER_BYTES];
 		for(size_t i = 0; i < HEADER_BYTES; i++)
 			header[i] = b[i];
@@ -220,18 +229,11 @@ void PacketStream::input(InputBuffer &socket_buffer,
 			m_incoming_fragments.erase(id);
 			log_d(MODULE, "<< %s (%zu fragments)", cs(whole_name), count);
 			cb(whole_name, whole);
-			if(budget_us > 0 && get_timeofday_us() - started_us >= budget_us)
-				return;
 			continue;
 		}
 
 		log_d(MODULE, "<< %s", cs(name));
 		cb(name, data);
-		// And the budget, checked after a packet rather than before:
-		// nothing is left half-read, and a single slow handler still gets
-		// its turn -- what this stops is ten of them in one update.
-		if(budget_us > 0 && get_timeofday_us() - started_us >= budget_us)
-			return;
 	}
 }
 
@@ -365,9 +367,14 @@ static void self_check()
 	sv_<std::pair<ss_, ss_>> got;
 	InputBuffer buf;
 	buf.append(stream);
-	r.input(buf, [&](const ss_ &name, const ss_ &data){
+	auto take = [&](const ss_ &name, const ss_ &data){
 		got.push_back(std::make_pair(name, data));
-	});
+	};
+	// (the definition counts as a packet)
+	if(r.input(buf, take, 0, 1) != 1 || !got.empty() ||
+			r.input(buf, take) != 2)
+		throw Exception("packet_stream self_check: not as many packets read "
+				"as asked for");
 	if(got.size() != 2 || got[0].first != "test:hello" ||
 			got[0].second != "abc" || got[1].second != "d")
 		throw Exception("packet_stream self_check: what went in is not what "

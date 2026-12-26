@@ -6,9 +6,12 @@
 //   node tab_guests.js <web/local/<app>/buildat_server.js> [args of main()]
 // Prints "tab: ports <the page's client's> <the guests'> <guests' whose
 // channel sends nothing on>", and what the server tells the page of its
-// guests. Lines on stdin: "host on", "host off", "stop", and "big": the
-// newest guest sends 5 MiB as one message. A guest's tag is its source
-// address. TAB_USER=<dir>: /user is read from there, and written at the end.
+// guests. Lines on stdin: "host on", "host off", "stop", "package" (from
+// there on as the engine's server for packages), and what no page does, for
+// the newest guest: "big", 5 MiB as one message; "empty", 100000 empty ones;
+// "late", its close and then more from it; and "churn", 100 guests one after
+// another that open, fill what may wait of them and close, in one go. A
+// guest's tag is its source address. TAB_USER=<dir>: /user is read from there, and written at the end.
 'use strict';
 const fs = require('fs'), net = require('net'), path = require('path'), vm = require('vm');
 const js = path.resolve(process.argv[2]);
@@ -138,6 +141,22 @@ started.then(async () => {
 			Module._buildat_server_stop();
 		else if(l === 'big')
 			Module.buildatTake({op: 'guest', n: last, d: new Uint8Array(5 << 20)});
+		else if(l === 'empty'){
+			for(let i = 0; i < 100000; i++)
+				Module.buildatTake({op: 'guest', n: last, d: new Uint8Array(0)});
+		} else if(l === 'late'){
+			for(const m of [{closed: 1}, {d: new Uint8Array(1000)}, {gone: 1000}, {closed: 1}, {d: new Uint8Array(1000)}])
+				Module.buildatTake(Object.assign({op: 'guest', n: last}, m));
+			say('late ones sent');
+		} else if(l === 'churn'){
+			const d = new Uint8Array(3 << 20);
+			for(let i = 0; i < 100; i++)
+				for(const m of [{from: 'churn'}, {d}, {closed: 1}])
+					Module.buildatTake(Object.assign({op: 'guest', n: last + 1 + i}, m));
+			last += 100;
+			say('churned');
+		} else if(l === 'package')
+			globalThis.package_ = true;
 		else
 			Module.buildatTake({op: 'host', on: l === 'host on'});
 	});

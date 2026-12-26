@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~4 min (2026-12-26)
+# cost: ~5 min (2026-12-26)
 # covers: builtin/network/network_web.cpp builtin/accounts/accounts_web.cpp builtin/accounts/invite_link.h builtin/accounts/names.h src/server/web/pre.js src/impl/packet_stream.cpp util/tab_guests.js util/raw_client.py
 # [TAB_HOST] Workbench's server built for the web, run by node with guests
 # beside the page's own client (util/tab_guests.js gives each a port), by
@@ -18,15 +18,23 @@
 #      now.
 #   4. Broken, huge, silent, slow, nameless and too many guests: each is
 #      dropped alone, with its reason logged, and what a nameless one sends
-#      beyond a join is not heard.
+#      beyond a join is not heard. Four guests of one address, no fifth.
+#      Seven that send all they can, of packets no module gets among others:
+#      dropped, a guest in the game answered and the ticks on time meanwhile.
+#      Guests that fill what may wait of them and go, a hundred at once: not
+#      kept. A server frozen for longer than a guest's clocks drops none.
 #   5. A native client as the page's, and one as a guest by the link: both in
 #      the game (needs a display).
 #   6. The page itself (index.html), in Chrome: no guest before it hosts;
 #      hosting, a link made in the pause menu's window is told to it, and a
 #      guest by the interface a data channel gets is in by it and dropped as
-#      the hosting ends (needs Chrome and web/).
-# simplified: not tried: 16 MiB waiting for one guest, and 64 MiB not taken
-# by the page's own client
+#      the hosting ends; the server stopped, the guests' channels closed and
+#      no more let in (needs Chrome and web/).
+# The last line says which of 5 and 6 were not run.
+# simplified: not tried: 16 MiB waiting for one guest, 64 MiB not taken by the
+# page's own client, 4 MiB of one guest's at the modules at once, no memory
+# left; and that a package's page (index.html) does not host, only that its
+# server does not (pre.js)
 # Needs web/local/workbench/ from util/build_web_server.sh workbench, and node.
 #   util/tab_guests_check.sh
 set -u
@@ -35,6 +43,8 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 js="$here/web/local/workbench/buildat_server.js"
 [ -f "$js" ] || skip "no $js: run util/build_web_server.sh workbench"
 command -v node > /dev/null || skip "no node"
+check_build web_server workbench
+not_run=
 check_tmp tab_guests; t=$CHECK_TMP
 cat > "$t/run.py" <<'P'
 import base64, hashlib, json, os, re, signal, socket, struct, subprocess, sys, threading, time, traceback
@@ -46,7 +56,7 @@ from raw_client import Raw, strs, until
 class Tab: # the page: its server, and what it says
 	def __init__(self, log, **env):
 		self.log = f"{t}/{log}.log"
-		self.p = subprocess.Popen(["timeout", "400", "node", here + "/util/tab_guests.js", js,
+		self.p = subprocess.Popen(["timeout", "600", "node", here + "/util/tab_guests.js", js,
 			"--unconfined", "-l", "3", "-m", "/buildat/apps/workbench", "-S", "/buildat",
 			"-U", "/urho", "-D", "/user", "-C", "/cache", "-u", "launcher=1"],
 			stdin=subprocess.PIPE, stdout=open(self.log, "w"), stderr=subprocess.STDOUT,
@@ -73,14 +83,18 @@ class Tab: # the page: its server, and what it says
 		self.say("stop")
 		assert self.p.wait(30) == 0, "the server's exit"
 
-def guest(port, src="127.0.0.1", **kw): # a connection from another address
+def fresh(): # an address no other guest has
+	fresh.n += 1
+	return f"127.0.1.{fresh.n}"
+fresh.n = 0
+def guest(port, src=None, **kw): # a connection from another address
 	real = socket.create_connection
-	raw_client.socket.create_connection = lambda a, s: real(a, s, (src, 0))
+	raw_client.socket.create_connection = lambda a, s: real(a, s, (src or fresh(), 0))
 	try:
 		return Raw(port, **kw)
 	finally:
 		raw_client.socket.create_connection = real
-def invited(name, secret, token="", src="127.0.0.1"):
+def invited(name, secret, token="", src=None):
 	g = guest(tab.guest, src)
 	g.invited(name, secret, token)
 	return [g] + g.result()
@@ -248,8 +262,8 @@ def hello():
 	v = b"0.8.0"
 	b = struct.pack("<IIQ", 1, 1, len(v)) + v + struct.pack("<IQ", 2, 0)
 	return struct.pack("<HBI", 2, 0, 4 + len(b)) + b"\1\1\0" + bytes([len(b)]) + b
-def plain(data=b"", port=None): # no client at all
-	s = socket.create_connection(("127.0.0.1", port or tab.guest), 10)
+def plain(data=b"", port=None, src=None): # no client at all
+	s = socket.create_connection(("127.0.0.1", port or tab.guest), 10, (src or fresh(), 0))
 	if data:
 		s.sendall(data)
 	c = Raw.__new__(Raw)
@@ -271,6 +285,8 @@ def broken():
 		("4 GiB said", "", lambda c: c.s.sendall(hello() + packet(0, b"", 0xffffffff))),
 		("fragments over 1 MiB", "fragment of", lambda c: c.s.sendall(hello() + packet(1, struct.pack("<IHHHB", 1, 0, 65535, 1, 0)))),
 		("unknown type", "", lambda c: c.s.sendall(hello() + packet(999, b""))),
+		# (not what a stream that cannot be read throws)
+		("a hello of 2^64 bytes", "its input failed: (?!A |Packet )", lambda c: c.s.sendall(packet(2, b"\1\1\0\x10" + struct.pack("<IIQ", 1, 1, (1 << 64) - 16)))),
 	):
 		n = tab.count("; dropping it")
 		c = plain()
@@ -283,6 +299,19 @@ def broken():
 	tab.say("big")
 	gone(c, "over 4 MiB dropped")
 	tab.wait("over 4194304 bytes from it not read yet; dropping it")
+	n = tab.count("(not read yet|more than a guest may); dropping it")
+	c = guest(tab.guest, join=None)
+	tab.say("empty")
+	gone(c, "empty messages dropped")
+	until(lambda: tab.count("(not read yet|more than a guest may); dropping it") == n + 1, "logged")
+	# What comes after a guest's close is nobody's
+	n = tab.count("a guest's stream opened"), tab.count("Client \\d+ from tab-\\S+ disconnected"), tab.count("dropping it")
+	c = guest(tab.guest, join=None)
+	tab.say("late")
+	tab.wait("tab: late ones sent")
+	until(lambda: tab.count("Client \\d+ from tab-\\S+ disconnected") == n[1] + 1, "it left")
+	bob.quiet()
+	assert (tab.count("a guest's stream opened"), tab.count("dropping it")) == (n[0] + 1, n[2]), "heard after its close"
 	# Well-formed packets with nonsense in them are answered or ignored
 	c = guest(tab.guest)
 	for name in "accounts:login", "accounts:invited", "accounts:invite_link", "accounts:open_lan", \
@@ -305,6 +334,97 @@ def nameless():
 	tab.wait("Client \\d+: a packet before it has joined, dropped")
 	assert edits(host) # (behind it in Kit's queue)
 	assert tab.count("from peer \\d+ ignored|refused: no edit rights") == n, "heard"
+
+@step
+def flood():
+	"guests that send all they can, whatever it is, are dropped, a guest in the game answered and the ticks on time meanwhile; a hundred that fill their room and go are not kept"
+	bob, err, _, _ = invited("Bo", link["secret"])
+	assert not err, err
+	define = lambda n, name: packet(0, struct.pack("<HI", n, len(name)) + name)
+	kinds = {
+		"empty definitions": packet(0, b""), "definitions": define(100, b"x"),
+		"definitions again": define(101, b"kit:edit"),
+		"fragments of nothing": packet(1, struct.pack("<IHHHB", 1, 1, 1, 1, 0)),
+		"packets of nobody's": packet(100, b""), "packets before a name": packet(101, b""),
+		"backlogs": packet(102, b"1"),
+	}
+	ends, on = {k: 0 for k in kinds}, True
+	def send(kind, src): # (under what may wait of it, else that ends it first)
+		data = kinds[kind] * ((3 << 20) // len(kinds[kind])) + packet(103, b"1")
+		while on:
+			try:
+				c = plain(hello() + define(100, b"x") + define(101, b"kit:edit") + define(102, b"network:backlog") + define(103, b"network:sync"), src=src)
+				while on:
+					c.s.sendall(data)
+					c.wait("network:sync")
+			except (AssertionError, OSError):
+				ends[kind] += 1
+	lines = lambda: re.findall(r"network: (\S+) ticks/s, (\S+) ms the longest;.* memory (\d+) MiB", tab.text())
+	was = len(lines())
+	until(lambda: len(lines()) > was, "the ticks said", 15)
+	base = lines()[-1]
+	threads = [threading.Thread(target=send, args=(k, f"127.0.2.{1 + i // 4}"), daemon=True) for i, k in enumerate(kinds)]
+	for th in threads:
+		th.start()
+	worst = 0
+	try: # (over one whole count of the ticks)
+		while len(lines()) < was + 3:
+			t0 = time.time()
+			bob.quiet()
+			worst = max(worst, time.time() - t0)
+	finally:
+		on = False
+	for th in threads:
+		th.join()
+	now = lines()[-1]
+	print(f"  flooded: {now[0]} ticks/s, {now[1]} ms the longest (before: {base[0]}, {base[1]}); a guest answered in {worst * 1000:.0f} ms at most; dropped: {ends}", flush=True)
+	assert all(ends.values()), ends
+	assert tab.count("it sends more than a guest may; dropping it") >= len(kinds), "not dropped"
+	assert float(now[0]) > 0.8 * float(base[0]) and float(now[1]) < 500 and worst < 1, "the game waited"
+	# At once: 100 times 3 MiB, of guests gone before they were heard
+	was = len(lines())
+	tab.say("churn")
+	tab.wait("tab: churned", 30)
+	until(lambda: len(lines()) > was, "the memory said", 15)
+	grew = int(lines()[-1][2]) - int(now[2])
+	assert grew <= 64, f"the memory grew {grew} MiB"
+	# Of what each may have at the modules: 3000 syncs, answered a tick later
+	c = guest(tab.guest, join=None)
+	c.send("network:sync", b"0")
+	c.s.sendall(packet(c.ids["network:sync"], b"1") * 3000)
+	m = tab.wait(r"network: guest \d+: \d+ bytes in, (?!\d\b|\d\d\b)(\d+) packets at the modules at most", 15)
+	assert int(m.group(1)) < 150, m.group(0)
+	bob.quiet()
+
+@step
+def frozen():
+	"a server that did not run for 11 s drops no guest for it"
+	sam, err, _, _ = invited("Sy", link["secret"])
+	assert not err, err
+	n = tab.count("dropping it")
+	new = plain()
+	until(lambda: tab.count("a guest's stream opened, tab-127-0-1-%d\\b" % fresh.n), "in")
+	pid = int(subprocess.check_output(["pgrep", "-P", str(tab.p.pid)]))
+	os.kill(pid, signal.SIGSTOP)
+	try:
+		time.sleep(11) # (over the 10 s a hello may take)
+	finally:
+		os.kill(pid, signal.SIGCONT)
+	sam.quiet() # (an event's round trip: the ticks go on)
+	time.sleep(.2)
+	new.s.sendall(hello())
+	new.send("accounts:get_hello")
+	new.wait("accounts:hello")
+	assert tab.count("dropping it") == n, "a guest dropped"
+
+@step
+def slots():
+	"four guests of one address, no fifth; another's in"
+	four = [plain(hello(), src="127.0.3.1") for i in range(4)]
+	for c in four:
+		c.wait(2)
+	gone(plain(hello(), src="127.0.3.1"), "the fifth dropped", 5)
+	plain(hello()).wait(2)
 
 @step
 def slow():
@@ -381,17 +501,24 @@ def off():
 	assert not err, err
 	tab.say("host off")
 	assert gone(g) == "The host does not share the game any more"
-	n = tab.count("a guest's stream opened")
+	opened = tab.count("a guest's stream opened")
 	gone(guest(tab.guest, join=None))
-	assert tab.count("a guest's stream opened") == n, "a guest after hosting ended"
+	assert tab.count("a guest's stream opened") == opened, "a guest after hosting ended"
 	host.quiet()
 	assert edits(host)
+	# The engine's server for packages takes no guests, whatever its page says
+	n = tab.count("tab: link")
+	tab.say("package")
+	tab.say("host on")
+	plain(hello())
+	host.quiet()
+	assert (tab.count("a guest's stream opened"), tab.count("tab: link")) == (opened, n), "a package's server hosts"
 	tab.stop()
 
 # The player is named by the page now, by a guest's name
 @step
 def restart():
-	"after a restart the same link, guests back; not the one whose name the player took"
+	"after a restart the same link, guests back; not the one whose name the player took, nor one by the name they had"
 	global tab
 	tab = Tab("b", BUILDAT_LOCAL_NAME="cat")
 	tab.wait("The guest Cat's place is given up")
@@ -402,18 +529,17 @@ def restart():
 	for t_ in token["Cat"], "":
 		_, err, _, _ = invited("Cat", link["secret"], t_)
 		assert err == "The name Cat is taken: pick another one", err
+	for name in "Host", "hOST":
+		_, err, _, _ = invited(name, link["secret"])
+		assert err == f"The name {name} is taken: pick another one", err
 	g, err, _, name = invited("Kim", "", token["Kim"])
 	assert not err and name == "Kim", err
 	assert edits(h) and not edits(g)
 	tab.stop()
 
-@step
 def native():
 	"native clients as the page's, and as a guest by the link with a name typed: both in the game"
 	global tab
-	if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-		print("no display: no native clients")
-		return
 	tab = Tab("c", BUILDAT_LOCAL_NAME="Host")
 	tab.say("host on")
 	tab.wait('tab: link {"')
@@ -428,28 +554,31 @@ def native():
 		"wait_log_any 60000 player physics enabled\nwait_log 80000 never\n")
 	try:
 		tab.wait("Host joined world as entity", 60)
-		c = client("cat", f"http://127.0.0.1:{tab.guest}/#invite={link['secret']}",
-			"wait_log 60000 accounts: the invited guest's name asked\nframes 3\ntext Cat\n"
-			"frames 2\nclick Button \"Join\"\nwait_log 10000 Joined as Cat\n"
+		c = client("nat", f"http://127.0.0.1:{tab.guest}/#invite={link['secret']}",
+			"wait_log 60000 accounts: the invited guest's name asked\nframes 3\ntext Nat\n"
+			"frames 2\nclick Button \"Join\"\nwait_log 10000 Joined as Nat\n"
 			"wait_log_any 60000 player physics enabled\nsync 5000\nquit\n")
-		assert c.wait(90) == 0, f"the guest's client ({t}/cat.log)"
+		assert c.wait(90) == 0, f"the guest's client ({t}/nat.log)"
 		assert h.poll() is None, f"the host's client ({t}/host.log)"
 	finally:
 		h.kill()
-	tab.wait("Cat joined world as entity")
+	tab.wait("Nat joined world as entity")
 	assert not tab.count("tab: BAD"), "more in the page than it has room for"
 	tab.stop()
+if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+	step(native)
 if tab.p.poll() is None:
 	tab.p.kill()
 sys.exit(1 if failed else 0)
 P
 python3 -I "$t/run.py" "$here" "$js" "$t" 2> "$t/run.err"  ||
 	fail "$(grep -v '^ ' "$t/run.err" | tail -1) ($t/run.err, $t/a.log, $t/b.log)"
+[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || not_run="the native clients (no display)"
+verdict="PASS: guests in a page's own server: in by the link alone and with no rights, the page's player the admin through a reconnect and a restart, bad guests dropped alone"
 
 # 6
 if ! command -v "${CHROME:-google-chrome}" > /dev/null || [ ! -f "$here/web/buildat.wasm" ]; then
-	echo "no Chrome or web/: the page not run"
-	echo "PASS: guests in a page's own server (the page not run)"
+	echo "$verdict. NOT RUN: ${not_run:+$not_run, }the page (no Chrome or web/)"
 	exit 0
 fi
 cd "$here/Build"
@@ -493,6 +622,23 @@ guest = """(function(){
 	return 'a guest while hosting: ' + (g !== null);
 })()"""
 off = "(function(){ const p = Module.buildatPipe; p.host(false); return 'a guest after: ' + p.guest('late', {}); })()"
+# Hosting again: one whose channel gives what is no bytes is ended, and the
+# server stopped, the other is
+again = """(function(){
+	const p = Module.buildatPipe;
+	p.host(true);
+	const one = name => p.guest(name, {data: () => {}, buffered: () => 0,
+		close: () => console.log('tab: the ' + name + ' one closed')});
+	one('odd').data('text');
+	one('last');
+	return 'hosting again';
+})()"""
+stop = """(function(){
+	const p = Module.buildatPipe;
+	p.restart();
+	p.on_exit = () => console.log('tab: the server gone, a guest then: ' + p.guest('late', {}));
+	return 'stopping';
+})()"""
 print(json.dumps([["nav", "${URL}"],
 	["waitlog", "local: asking the player's name", 60], ["type", "tester"], ["key", "Enter"],
 	["eval", host], ["waitlog", "tab: link null", 60],
@@ -506,7 +652,10 @@ print(json.dumps([["nav", "${URL}"],
 	["click", "Button", "Make an invite link"], ["waitlog", "tab: link made", 10],
 	["eval", guest], ["waitlog", "server: .*Ann joined from tab-friend as a guest by the invite link", 10],
 	["waitlog", "tab: the guest is answered, messages of 16 KiB at most", 10],
-	["eval", off], ["waitlog", "tab: the guest dropped: true", 10]]))
+	["eval", off], ["waitlog", "tab: the guest dropped: true", 10],
+	["eval", again], ["waitlog", "tab: the odd one closed", 10], ["waitlog", "Client .* a guest's stream opened, tab-last", 10],
+	["eval", stop], ["waitlog", "tab: the last one closed", 14], ["waitlog", "tab: link null", 5],
+	["waitlog", "tab: the server gone, a guest then: null", 5]]))
 P
 WEB_DRIVE_URL="http://127.0.0.1:$SERVER_PORT/?local=workbench" \
 	"$here/util/web_drive.sh" chrome workbench "$t/steps.json" "$t/web" > "$t/drive.log" 2>&1 ||
@@ -514,5 +663,5 @@ WEB_DRIVE_URL="http://127.0.0.1:$SERVER_PORT/?local=workbench" \
 for what in "a guest before hosting: null" "a guest while hosting: true" "a guest after: null"; do
 	grep -aq "eval: .*$what" "$t/drive.log" || fail "not \"$what\" ($t/drive.log)"
 done
-echo "ok: the page: no guest before it hosts or after; one in by the link while it does"
-echo "PASS: guests in a page's own server: in by the link alone and with no rights, the page's player the admin through a reconnect and a restart, bad guests dropped alone"
+echo "ok: the page: no guest before it hosts or after; one in by the link while it does; the server gone, the guests' channels closed"
+echo "$verdict${not_run:+. NOT RUN: $not_run}"

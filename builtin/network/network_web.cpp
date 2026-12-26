@@ -31,6 +31,11 @@
 // simplified: a guest's LatestOnly names go in order (no app that lets
 // guests in declares one); the page's own client is sent to as it comes,
 // with no lane and no in-flight cap
+//
+// **A guest's input is read in turns** (guest_turn()), each a time of this
+// module's of its own, GUEST_TURN_US long at most: a guest sending all it
+// can has the game wait for a turn and not for all it sent. Every packet
+// counts, whatever becomes of it, against the rate a guest is let send at.
 #include "network/api.h"
 #include "core/log.h"
 #include "interface/module.h"
@@ -57,6 +62,9 @@
 namespace network {
 
 static const size_t MAX_GUESTS = 8;
+// Of them from one address (tag). Not fewer: a family's devices are behind
+// one, as those in the host's own home are
+static const size_t MAX_GUESTS_FROM = 4;
 static const size_t GUEST_MAX_PACKET = 1024 * 1024;
 // Its packets handed to the modules and not handled yet: over either,
 // nothing more of it is read until they are
@@ -66,12 +74,26 @@ static const size_t GUEST_IN_FLIGHT_BYTES = 4 * 1024 * 1024;
 static const size_t GUEST_MAX_UNREAD = 4 * 1024 * 1024;
 // What a message costs above its bytes: a guest may send them empty
 static const size_t GUEST_MESSAGE_COST = 64;
+// A guest's turn at most, and the pause after one that left something
+static const int64_t GUEST_TURN_US = 1000;
+static const size_t GUEST_TURN_PACKETS = 200;
+static const size_t GUEST_TURN_BYTES = 256 * 1024;
+static const int64_t GUEST_TURN_PAUSE_US = 10 * 1000;
+// What it may send a second on and on, and at once over that: messages and
+// packets together, and bytes. A client's play is some hundred a second and
+// a few KB (Kit's, 2026-12-26)
+static const double GUEST_PACKETS_S = 2000, GUEST_PACKETS_BURST = 20000;
+static const double GUEST_BYTES_S = 1024 * 1024,
+		GUEST_BYTES_BURST = 16 * 1024 * 1024;
 static const int64_t GUEST_HELLO_US = 10 * 1000000LL;
 // To join, from when what it was sent has come (its client's files, over a
 // slow link), and in all
 static const int64_t GUEST_LOGIN_US = 60 * 1000000LL;
-static const int64_t GUEST_LOGIN_ALL_US = 600 * 1000000LL;
+static const int64_t GUEST_LOGIN_ALL_US = 300 * 1000000LL;
 static const int64_t GUEST_SILENCE_US = 60 * 1000000LL;
+// The ticks this far apart: the server did not run (a page in the
+// background, a laptop shut), and the guests' clocks did not either
+static const int64_t FROZEN_US = 2 * 1000000LL;
 // To a guest: a message's size, how much the page and the channel hold of
 // it at once, and how much with bulk in it (what a packet of the game's
 // waits behind); the game's packets waiting here, over which it is
@@ -84,16 +106,31 @@ static const int64_t GUEST_STALL_US = 30 * 1000000LL;
 // The page's own client, while the page hosts: what it has not taken
 static const size_t PAGE_MAX_UNTAKEN = 64 * 1024 * 1024;
 
-// What came from the page, in order. slot 0: its own client; else a guest
-enum { IN_DATA = 0, IN_OPEN = 1, IN_CLOSE = 2, IN_GONE = 3, IN_OVER = 4,
-		IN_HOSTING = 5 };
-struct In { int slot; int op; ss_ data; uint64_t gone; };
+// What came from the page and its own client, in order
+enum { IN_DATA = 0, IN_OPEN = 1, IN_CLOSE = 2, IN_GONE = 3, IN_HOSTING = 4 };
+struct In { int op; ss_ data; uint64_t gone; };
 static std::mutex g_mutex;
 static std::condition_variable g_cv;
 static std::deque<In> g_in;
 static bool g_hosting = false;
-// The guests there are, and what of each has come and is not read
-static sm_<int, size_t> g_unread;
+// The guests there are, by the page's number, from their open until the
+// module has dropped them, and what has come from each and is not taken.
+// All that is held of a guest is counted here: closed or over, its data is
+// let go at once, and its place is not free before the module knows
+struct GuestIn {
+	ss_ from; // its tag
+	bool opened = false; // the module has it
+	bool closed = false, over = false;
+	ss_ data;
+	size_t messages = 0; // in data
+	size_t unread = 0; // of data, and of what the module took of it
+	uint64_t gone = 0; // see buildat_stream_gone()
+	bool gone_new = false;
+	// Something is left of its input, for its next turn, not before this
+	bool left = false;
+	int64_t pause_until_us = 0;
+};
+static sm_<int, GuestIn> g_guests;
 // What goes to the page, taken by the worker's thread
 static ss_ g_out;
 static bool g_out_close = false;
@@ -120,7 +157,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void buildat_stream_in(int op,
 		g_out.clear();
 		g_out_close = false;
 	}
-	g_in.push_back(In{0, op, ss_(data, size), 0});
+	g_in.push_back(In{op, ss_(data, size), 0});
 	g_cv.notify_one();
 }
 
@@ -152,9 +189,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void buildat_page_hosts(int on)
 {
 	std::lock_guard<std::mutex> lock(g_mutex);
 	g_hosting = on != 0;
-	if(!on)
-		g_unread.clear();
-	g_in.push_back(In{0, IN_HOSTING, ss_(), (uint64_t)(on != 0)});
+	g_in.push_back(In{IN_HOSTING, ss_(), (uint64_t)(on != 0)});
 	g_cv.notify_one();
 }
 
@@ -168,28 +203,39 @@ extern "C" EMSCRIPTEN_KEEPALIVE void buildat_guest_in(int slot, int op,
 	if(slot < 1 || op < IN_DATA || op > IN_CLOSE || size < 0)
 		return;
 	std::lock_guard<std::mutex> lock(g_mutex);
-	auto it = g_unread.find(slot);
+	auto it = g_guests.find(slot);
 	if(op == IN_OPEN){
-		if(!g_hosting || it != g_unread.end() ||
-				g_unread.size() >= MAX_GUESTS){
+		const ss_ from(data, std::min(size, 100));
+		size_t same = 0;
+		for(auto &pair : g_guests)
+			same += pair.second.from == from;
+		if(!g_hosting || it != g_guests.end() ||
+				g_guests.size() >= MAX_GUESTS || same >= MAX_GUESTS_FROM){
 			g_guest_out.push_back(GuestOut{slot, ss_(), true});
 			stream_out_tell();
 			return;
 		}
-		g_unread[slot] = 0;
-	} else if(it == g_unread.end()){
-		return; // dropped already
-	} else if(op == IN_CLOSE){
-		g_unread.erase(it);
-	} else if(it->second + size + GUEST_MESSAGE_COST > GUEST_MAX_UNREAD){
-		g_unread.erase(it);
-		g_in.push_back(In{slot, IN_OVER, ss_(), 0});
+		g_guests[slot].from = from;
 		g_cv.notify_one();
 		return;
-	} else {
-		it->second += size + GUEST_MESSAGE_COST;
 	}
-	g_in.push_back(In{slot, op, ss_(data, size), 0});
+	if(it == g_guests.end() || it->second.closed || it->second.over)
+		return; // dropped already
+	GuestIn &g = it->second;
+	const size_t cost = size + GUEST_MESSAGE_COST;
+	if(op == IN_CLOSE)
+		g.closed = true;
+	else if(g.unread + cost > GUEST_MAX_UNREAD)
+		g.over = true;
+	else try {
+		g.data.append(data, size);
+		g.messages++;
+		g.unread += cost;
+	} catch(std::exception &e){ // (no memory for it)
+		g.over = true;
+	}
+	if(g.closed || g.over)
+		ss_().swap(g.data);
 	g_cv.notify_one();
 }
 
@@ -200,9 +246,15 @@ extern "C" EMSCRIPTEN_KEEPALIVE void buildat_stream_gone(int slot, double gone)
 	if(slot < 0 || !(gone >= 0 && gone < 9e15))
 		return;
 	std::lock_guard<std::mutex> lock(g_mutex);
-	if(slot != 0 && !g_unread.count(slot))
-		return;
-	g_in.push_back(In{slot, IN_GONE, ss_(), (uint64_t)gone});
+	if(slot == 0){
+		g_in.push_back(In{IN_GONE, ss_(), (uint64_t)gone});
+	} else {
+		auto it = g_guests.find(slot);
+		if(it == g_guests.end())
+			return;
+		it->second.gone = (uint64_t)gone;
+		it->second.gone_new = true;
+	}
 	g_cv.notify_one();
 }
 
@@ -334,6 +386,12 @@ struct Peer
 	// What the client says it has read and not handled (network:backlog)
 	size_t client_backlog = 0;
 	size_t bytes_in = 0; // since the last log line
+	// What it has sent over the rate it may, until now
+	double packets_over = 0, bytes_over = 0;
+	int64_t rate_us = 0;
+	int most_in_flight = 0; // since the last log line
+	// Why it is to go at the next tick: it could not be sent to
+	ss_ failed;
 
 	PeerInfo info() const {
 		PeerInfo info;
@@ -366,6 +424,7 @@ struct Module: public interface::Module, public network::Interface
 	// Said every 10 s: the ticks and the page's stream's bytes since
 	int64_t m_said_us = 0;
 	int m_ticks = 0;
+	int64_t m_tick_us = 0, m_tick_max_us = 0;
 	size_t m_bytes_in = 0, m_bytes_out = 0;
 
 	Module(interface::Server *server):
@@ -422,7 +481,10 @@ struct Module: public interface::Module, public network::Interface
 		m_ticks++;
 		const int64_t now = interface::os::time_us();
 		if(m_said_us == 0)
-			m_said_us = now;
+			m_said_us = m_tick_us = now;
+		const int64_t since = now - m_tick_us;
+		m_tick_us = now;
+		m_tick_max_us = std::max(m_tick_max_us, since);
 		if(now - m_said_us >= 10000000){
 			// [WEB_LOCAL_MEMORY] The worker's memory: the wasm's (it only
 			// grows; the cap is MAXIMUM_MEMORY in util/web_server.cmake)
@@ -431,25 +493,33 @@ struct Module: public interface::Module, public network::Interface
 #ifdef __EMSCRIPTEN__
 			heap = emscripten_get_heap_size();
 #endif
-			log_i(MODULE, "network: %.1f ticks/s; the page's stream %zu "
-					"bytes in, %zu out; memory %zu MiB, %zu MiB in use",
-					m_ticks * 1e6 / (now - m_said_us), m_bytes_in, m_bytes_out,
+			log_i(MODULE, "network: %.1f ticks/s, %.0f ms the longest; the "
+					"page's stream %zu bytes in, %zu out; memory %zu MiB, "
+					"%zu MiB in use", m_ticks * 1e6 / (now - m_said_us),
+					m_tick_max_us / 1e3, m_bytes_in, m_bytes_out,
 					heap >> 20, (size_t)mallinfo().uordblks >> 20);
 			for(auto &pair : m_peers){
 				Peer &p = *pair.second;
 				if(p.slot != 0)
-					log_i(MODULE, "network: guest %zu: %zu bytes in; %zu in "
-							"the page, %zu waiting", p.id, p.bytes_in,
+					log_i(MODULE, "network: guest %zu: %zu bytes in, %i "
+							"packets at the modules at most; %zu in the page, "
+							"%zu waiting", p.id, p.bytes_in, p.most_in_flight,
 							p.in_page(), p.out.size() + p.bulk_bytes);
 				p.bytes_in = 0;
+				p.most_in_flight = 0;
 			}
 			m_said_us = now;
 			m_ticks = 0;
+			m_tick_max_us = 0;
 			m_bytes_in = m_bytes_out = 0;
 		}
 		sm_<PeerInfo::Id, ss_> drops;
 		for(auto &pair : m_peers){
 			Peer &p = *pair.second;
+			if(since >= FROZEN_US)
+				for(int64_t *t : {&p.opened_us, &p.hello_us, &p.last_recv_us,
+						&p.fed_us, &p.progress_us})
+					*t = std::min(*t + since, now);
 			// The client takes a server silent for some seconds as gone
 			if(p.hello_seen && now - p.last_send_us >= 5000000)
 				send_u(p, "network:keepalive", "");
@@ -463,14 +533,15 @@ struct Module: public interface::Module, public network::Interface
 	}
 
 	// What fn gives, or the message of what it threw
-	ss_ guarded(const std::function<ss_()> &fn)
+	ss_ guarded(const std::function<ss_()> &fn,
+			const char *failed = "its input failed")
 	{
 		try {
 			return fn();
 		} catch(std::exception &e){
-			return ss_("its input failed: ")+e.what();
+			return ss_(failed)+": "+e.what();
 		} catch(...){
-			return "its input failed";
+			return failed;
 		}
 	}
 
@@ -490,9 +561,11 @@ struct Module: public interface::Module, public network::Interface
 				itos(n)+" bytes not taken by the page" : "";
 	}
 
-	// A guest's clocks, and its input held back until now; why it is to go
+	// A guest's clocks; why it is to go
 	ss_ guest_tick(Peer &p, int64_t now)
 	{
+		if(!p.failed.empty())
+			return p.failed;
 		if(!p.hello_seen && now - p.opened_us >= GUEST_HELLO_US)
 			return "no hello";
 		if(now - p.last_recv_us >= GUEST_SILENCE_US)
@@ -510,7 +583,7 @@ struct Module: public interface::Module, public network::Interface
 					itos(GUEST_STALL_US / 1000000)+" s";
 		if(p.out.size() > GUEST_MAX_QUEUE)
 			return itos(p.out.size())+" bytes wait for it";
-		return p.buffer.empty() ? ss_() : input(p);
+		return "";
 	}
 
 	void on_shutdown()
@@ -535,7 +608,8 @@ struct Module: public interface::Module, public network::Interface
 		return nullptr;
 	}
 
-	// On the pump thread, in this module's turn
+	// These two on the pump thread, in this module's turn: what came from the
+	// page and its own client
 	void take(const In &in)
 	{
 		if(in.op == IN_HOSTING){
@@ -553,44 +627,101 @@ struct Module: public interface::Module, public network::Interface
 			}
 			return;
 		}
-		Peer *p = find_slot(in.slot);
-		if(in.slot == 0 && in.op == IN_GONE){
+		if(in.op == IN_GONE){
 			m_page_gone = in.gone;
 			return;
 		}
+		Peer *p = find_slot(0);
 		if(p && (in.op == IN_OPEN || in.op == IN_CLOSE)){
 			drop(p->id);
 			p = nullptr;
 		}
 		if(in.op == IN_OPEN)
-			return open(in.slot, in.data);
+			return open(0, "");
 		if(!p)
 			return;
-		if(in.op == IN_OVER)
-			return drop_for(p->id, "over "+itos(GUEST_MAX_UNREAD)+
-					" bytes from it not read yet");
-		if(in.op == IN_GONE){
-			// (never back, and no more than it was given)
-			const uint64_t gone = std::min(in.gone, p->handed);
-			if(gone > p->gone){
-				p->gone = gone;
-				p->progress_us = interface::os::time_us();
-				flush(*p);
-			}
-			return;
-		}
-		p->bytes_in += in.data.size();
-		if(p->slot == 0)
-			m_bytes_in += in.data.size();
+		m_bytes_in += in.data.size();
 		p->last_recv_us = interface::os::time_us();
 		const ss_ why = guarded([&]{
 			p->buffer.append(in.data);
-			read(*p, GUEST_MESSAGE_COST);
 			return input(*p);
 		});
 		// Not inside input(), whose stream it resets
 		if(!why.empty())
 			drop_for(p->id, why);
+	}
+
+	// A guest's turn: what has come from it, and what was left of that
+	void guest_turn(int slot)
+	{
+		GuestIn in;
+		{
+			std::lock_guard<std::mutex> lock(g_mutex);
+			auto it = g_guests.find(slot);
+			if(it == g_guests.end())
+				return;
+			GuestIn &g = it->second;
+			in.from = g.from;
+			in.opened = g.opened;
+			in.closed = g.closed;
+			in.over = g.over;
+			in.gone = g.gone;
+			in.messages = g.messages;
+			in.data.swap(g.data);
+			g.opened = true;
+			g.gone_new = g.left = false;
+			g.messages = 0;
+			// Closed before the module had it, or as the hosting ended
+			if(!in.opened && (in.closed || !m_hosting)){
+				g_guests.erase(it);
+				g_guest_out.push_back(GuestOut{slot, ss_(), true});
+				stream_out_tell();
+				return;
+			}
+		}
+		if(!in.opened)
+			open(slot, in.from);
+		Peer *p = find_slot(slot);
+		if(!p)
+			return;
+		if(in.closed)
+			return drop(p->id);
+		if(in.over)
+			return drop_for(p->id, "over "+itos(GUEST_MAX_UNREAD)+
+					" bytes from it not read yet");
+		// (never back, and no more than it was given)
+		const uint64_t gone = std::min(in.gone, p->handed);
+		if(gone > p->gone){
+			p->gone = gone;
+			p->progress_us = interface::os::time_us();
+			to_guest(*p, [&]{ flush(*p); });
+		}
+		p->bytes_in += in.data.size();
+		if(in.messages > 0)
+			p->last_recv_us = interface::os::time_us();
+		const ss_ why = guarded([&]{
+			p->buffer.append(in.data);
+			read(*p, in.messages * GUEST_MESSAGE_COST);
+			ss_ why = rated(*p, in.messages, in.data.size());
+			return why.empty() && !p->buffer.empty() ? input(*p) : why;
+		});
+		if(!why.empty())
+			drop_for(p->id, why);
+	}
+
+	// Whether the guest is over the rate it may send at, n packets and
+	// messages and so many bytes more: why it is to go, or ""
+	ss_ rated(Peer &p, size_t n, size_t bytes)
+	{
+		const int64_t now = interface::os::time_us();
+		const double s = p.rate_us == 0 ? 0 : (now - p.rate_us) / 1e6;
+		p.rate_us = now;
+		p.packets_over = std::max(0.0, p.packets_over -
+				s * GUEST_PACKETS_S) + n;
+		p.bytes_over = std::max(0.0, p.bytes_over - s * GUEST_BYTES_S) + bytes;
+		return p.packets_over > GUEST_PACKETS_BURST ||
+				p.bytes_over > GUEST_BYTES_BURST ?
+				"it sends more than a guest may" : "";
 	}
 
 	void open(int slot, const ss_ &tag)
@@ -622,13 +753,13 @@ struct Module: public interface::Module, public network::Interface
 		if(p.slot == 0)
 			return;
 		std::lock_guard<std::mutex> lock(g_mutex);
-		auto it = g_unread.find(p.slot);
-		if(it != g_unread.end())
-			it->second -= std::min(it->second, n);
+		auto it = g_guests.find(p.slot);
+		if(it != g_guests.end())
+			it->second.unread -= std::min(it->second.unread, n);
 	}
 
-	// The peer's packets to the modules, a guest's as far as it may have
-	// them there; why the peer is to go, or ""
+	// The peer's packets to the modules, a guest's a turn of them and as far
+	// as it may have them there; why the peer is to go, or ""
 	ss_ input(Peer &p)
 	{
 		if(!p.hello_sent){
@@ -679,16 +810,35 @@ struct Module: public interface::Module, public network::Interface
 			p.stream.input(p.buffer, packet);
 			return refused ? "refused" : "";
 		}
-		// simplified: one packet or a few at a time, by a budget of a
-		// microsecond, as input() has no other way to stop
-		while(!refused && !p.held()){
-			const size_t before = p.buffer.size();
-			p.stream.input(p.buffer, packet, 1);
-			if(p.buffer.size() == before)
+		const int64_t started = interface::os::time_us();
+		size_t packets = 0, bytes = 0;
+		for(;;){
+			if(p.held() || packets >= GUEST_TURN_PACKETS ||
+					bytes >= GUEST_TURN_BYTES ||
+					interface::os::time_us() - started >= GUEST_TURN_US)
 				break;
+			const size_t before = p.buffer.size();
+			const size_t n = p.stream.input(p.buffer, packet, 0, 1);
+			if(refused)
+				return "refused";
+			if(n == 0)
+				return rated(p, packets, 0);
+			packets += n;
+			bytes += before - p.buffer.size();
+			p.most_in_flight = std::max(p.most_in_flight,
+					p.in_flight->packets.load());
 			read(p, before - p.buffer.size());
 		}
-		return refused ? "refused" : "";
+		if(!p.buffer.empty()){
+			std::lock_guard<std::mutex> lock(g_mutex);
+			auto it = g_guests.find(p.slot);
+			if(it != g_guests.end()){
+				it->second.left = true;
+				it->second.pause_until_us = interface::os::time_us() +
+						GUEST_TURN_PAUSE_US;
+			}
+		}
+		return rated(p, packets, 0);
 	}
 
 	// Whether the client plays with this end; told why not if it does not
@@ -731,25 +881,37 @@ struct Module: public interface::Module, public network::Interface
 				p->slot == 0 ? "the page" : cs(p->address));
 		if(p->slot != 0){
 			std::lock_guard<std::mutex> lock(g_mutex);
-			g_unread.erase(p->slot);
+			g_guests.erase(p->slot);
 		}
 		if(p->hello_seen)
 			m_server->emit_event("network:client_disconnected",
 					new OldClient(p->info()));
 	}
 
+	// Something for a guest: what throws in it ends that guest, at the next
+	// tick, and nothing else
+	void to_guest(Peer &p, const std::function<void()> &fn)
+	{
+		if(!p.failed.empty())
+			return;
+		p.failed = guarded([&]{ fn(); return ss_(); }, "sending to it failed");
+	}
+
 	void send_u(Peer &p, const ss_ &name, const ss_ &data)
 	{
+		if(p.slot != 0)
+			return to_guest(p, [&]{
+				p.stream.output(name, data, [&](ss_ &&packet, bool droppable){
+					p.out.append(packet);
+				});
+				p.last_send_us = interface::os::time_us();
+				flush(p);
+			});
 		ss_ out;
 		p.stream.output(name, data, [&](ss_ &&packet, bool droppable){
-			if(p.slot == 0)
-				out += packet;
-			else
-				p.out.append(packet);
+			out += packet;
 		});
 		p.last_send_us = interface::os::time_us();
-		if(p.slot != 0)
-			return flush(p);
 		m_bytes_out += out.size();
 		stream_out(out, false);
 	}
@@ -833,17 +995,19 @@ struct Module: public interface::Module, public network::Interface
 			return;
 		if(!p || p->slot == 0)
 			return send(recipient, name, *data);
-		Peer::Bulk b;
-		b.data = data;
-		// A new name's definition goes ahead, with the game's packets
-		b.seq = p->stream.begin_fragments(name, data->size(),
-				[&](ss_ &&packet, bool droppable){ p->out.append(packet); });
-		p->bulk.push_back(std::move(b));
-		p->bulk_bytes += data->size();
-		if(p->bulk_bytes >= BULK_LOW)
-			p->bulk_room_owed = true;
-		p->last_send_us = interface::os::time_us();
-		flush(*p);
+		to_guest(*p, [&]{
+			Peer::Bulk b;
+			b.data = data;
+			// A new name's definition goes ahead, with the game's packets
+			b.seq = p->stream.begin_fragments(name, data->size(),
+					[&](ss_ &&packet, bool){ p->out.append(packet); });
+			p->bulk.push_back(std::move(b));
+			p->bulk_bytes += data->size();
+			if(p->bulk_bytes >= BULK_LOW)
+				p->bulk_room_owed = true;
+			p->last_send_us = interface::os::time_us();
+			flush(*p);
+		});
 	}
 	size_t bulk_bytes(PeerInfo::Id peer)
 	{
@@ -864,8 +1028,10 @@ struct Module: public interface::Module, public network::Interface
 		drop(peer);
 		if(p->slot == 0)
 			return stream_out("", true);
-		while(!p->out.empty() && p->in_page() < GUEST_WINDOW)
-			hand(*p);
+		to_guest(*p, [&]{
+			while(!p->out.empty() && p->in_page() < GUEST_WINDOW)
+				hand(*p);
+		});
 		guest_out(p->slot, ss_(), true);
 	}
 	bool page_hosts(){ return m_hosting; }
@@ -910,22 +1076,48 @@ struct Module: public interface::Module, public network::Interface
 	void remove_local_peer(PeerInfo::Id peer){}
 };
 
+// Whether a guest's turn has something to do
+static bool guest_waits(const GuestIn &g, int64_t now)
+{
+	return !g.opened || g.closed || g.over || g.gone_new ||
+			((g.left || g.messages > 0) && now >= g.pause_until_us);
+}
+
 void PumpThread::run(interface::Thread *thread)
 {
 	while(!thread->stop_requested()){
 		std::deque<In> ops;
+		sv_<int> turns;
 		{
 			std::unique_lock<std::mutex> lock(g_mutex);
-			g_cv.wait_for(lock, std::chrono::milliseconds(500),
-					[&]{ return !g_in.empty() || thread->stop_requested(); });
+			auto due = [&]{
+				const int64_t now = interface::os::time_us();
+				turns.clear();
+				for(auto &pair : g_guests)
+					if(guest_waits(pair.second, now))
+						turns.push_back(pair.first);
+				return !g_in.empty() || !turns.empty() ||
+						thread->stop_requested();
+			};
+			if(!due()){
+				bool left = false;
+				for(auto &pair : g_guests)
+					left |= pair.second.left || pair.second.messages > 0;
+				g_cv.wait_for(lock, left ? std::chrono::microseconds(
+						GUEST_TURN_PAUSE_US) : std::chrono::milliseconds(500));
+				due();
+			}
 			ops.swap(g_in);
 		}
-		if(ops.empty())
-			continue;
-		network::access(m_module->m_server, [&](network::Interface *){
-			for(auto &op : ops)
-				m_module->take(op);
-		});
+		if(!ops.empty())
+			network::access(m_module->m_server, [&](network::Interface *){
+				for(auto &op : ops)
+					m_module->take(op);
+			});
+		for(int slot : turns)
+			network::access(m_module->m_server, [&](network::Interface *){
+				m_module->guest_turn(slot);
+			});
 	}
 }
 

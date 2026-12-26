@@ -160,6 +160,9 @@ struct Module: public interface::Module, public Interface
 		if(page && valid_name(page)){
 			m_page_named = true;
 			if(m_name != page){
+				// (what they made is by it, and Kit's rights are by name)
+				if(!m_name.empty())
+					m_store->set("was_local/"+m_name, "1");
 				m_name = page;
 				m_store->set("local_name", m_name);
 			}
@@ -304,7 +307,14 @@ struct Module: public interface::Module, public Interface
 	// What invite_link.h asks of the rest
 	#include "invite_link.h"
 	ss_ banned(const ss_ &name, const ss_ &address){ return ""; }
-	bool deleted(const ss_ &name){ return false; }
+	// A name the page's player had before
+	bool deleted(const ss_ &name)
+	{
+		for(const ss_ &key : m_store->list("was_local/"))
+			if(upper(key.substr(10)) == upper(name))
+				return true;
+		return false;
+	}
 	void stats_joined(Peer &peer){}
 	void send_users_to_staff(){}
 	void here_kicked(PeerId id)
