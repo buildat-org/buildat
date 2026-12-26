@@ -77,6 +77,8 @@ struct Module: public interface::Module, public Interface
 
 	void show(PeerId peer)
 	{
+		if(!network::has_peer(m_server, peer))
+			return; // (on_disconnected() may have been)
 		if(m_scripted.insert(peer).second)
 			network::send(m_server, peer, "core:run_script",
 					"require(\"buildat/module/world_menu\")");
@@ -134,6 +136,8 @@ struct Module: public interface::Module, public Interface
 
 	void tell(PeerId peer, const ss_ &note)
 	{
+		if(!network::has_peer(m_server, peer))
+			return;
 		if(m_scripted.insert(peer).second)
 			network::send(m_server, peer, "core:run_script",
 					"require(\"buildat/module/world_menu\")");
