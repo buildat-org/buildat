@@ -894,7 +894,8 @@ struct Module: public interface::Module, public network::Interface
 		return false;
 	}
 	void claim_http_path(const ss_ &prefix){}
-	void claim_ws_path(const ss_ &prefix){}
+	void claim_ws_path(const ss_ &prefix, size_t max_message,
+			size_t max_per_address){}
 	void set_page_has_no_game(){}
 	void ws_send(PeerInfo::Id peer, const ss_ &data){}
 	void ws_close(PeerInfo::Id peer, const ss_ &reason){}

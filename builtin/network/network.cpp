@@ -235,8 +235,10 @@ struct Peer
 	ss_ http_request;
 	// WebSocket: what has come and is not a whole frame yet
 	ss_ ws_in;
-	// RawWebSocket: a message's frames so far, until its last
+	// RawWebSocket: a message's frames so far, until its last, and how
+	// long it may be (claim_ws_path())
 	ss_ ws_message;
+	size_t ws_max = 0;
 	// Dropped once what is queued has gone: an HTTP response, the answer to
 	// a WebSocket close, or a game's disconnect()
 	bool closing = false;
@@ -1564,6 +1566,22 @@ struct Module: public interface::Module, public network::Interface
 					"Connection: Upgrade\r\n"
 					"Sec-WebSocket-Accept: "+web::base64(interface::sha1::calculate(
 					key+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))+"\r\n";
+			const WsPath *ws_path = ws_claimed(target);
+			peer.forwarded_for = forwarded_for(peer, headers["x-forwarded-for"]);
+			if(ws_path && ws_path->max_per_address > 0){
+				const ss_ from = network::address_key(peer.address());
+				size_t same = 0;
+				for(auto &pair : m_peers)
+					same += pair.second.kind == Peer::Kind::RawWebSocket &&
+							network::address_key(pair.second.address()) == from;
+				if(same >= ws_path->max_per_address){
+					peer.closing = true;
+					ss_ body = "Too many connections from this address\n";
+					peer.queue_raw(web::response("503 Service Unavailable",
+							"text/plain; charset=utf-8", body.size()) + body);
+					return true;
+				}
+			}
 			// Emscripten's socket emulation asks for it.
 			// simplified: a substring match on the offered list
 			if(web::lower(headers["sec-websocket-protocol"]).find("binary") !=
@@ -1574,9 +1592,9 @@ struct Module: public interface::Module, public network::Interface
 			// event below
 			peer.queue_raw(std::move(r));
 			peer.ws_in = rest;
-			peer.forwarded_for = forwarded_for(peer, headers["x-forwarded-for"]);
-			if(ws_claimed(target)){
+			if(ws_path){
 				peer.kind = Peer::Kind::RawWebSocket;
+				peer.ws_max = ws_path->max_message;
 				m_server->emit_event("network:ws_open", new HttpRequest(
 						peer.id, method, target, query, "", peer.address(),
 						headers["origin"], headers["host"]));
@@ -1841,6 +1859,8 @@ struct Module: public interface::Module, public network::Interface
 	// same as a native peer's. Whether the peer is to be kept.
 	bool deframe(Peer &peer)
 	{
+		const size_t max_bytes = peer.ws_max ? peer.ws_max :
+				web::MAX_FRAME_BYTES;
 		const ss_ &b = peer.ws_in;
 		size_t at = 0;
 		for(;;){
@@ -1869,7 +1889,7 @@ struct Module: public interface::Module, public network::Interface
 					len = len << 8 | (uint8_t)b[at + 2 + i];
 				h = 10;
 			}
-			if(len > web::MAX_FRAME_BYTES){
+			if(len > max_bytes){
 				log_w(MODULE, "Peer %zu: WebSocket frame of %zu bytes is over "
 						"the limit", peer.id, (size_t)len);
 				return false;
@@ -1889,7 +1909,7 @@ struct Module: public interface::Module, public network::Interface
 			case 2: // binary
 				if(peer.kind == Peer::Kind::RawWebSocket){
 					peer.ws_message += payload;
-					if(peer.ws_message.size() > web::MAX_FRAME_BYTES)
+					if(peer.ws_message.size() > max_bytes)
 						return false;
 					if(fin){
 						m_server->emit_event("network:ws_message",
@@ -1909,8 +1929,9 @@ struct Module: public interface::Module, public network::Interface
 				peer.queue_raw(web::frame(8, payload.substr(0, 2)));
 				peer.closing = true;
 				break;
-			case 9: // ping
-				peer.queue_raw(web::frame(10, payload));
+			case 9: // ping; a peer that does not read is owed no more pongs
+				if(peer.out_queue.size() < 1000)
+					peer.queue_raw(web::frame(10, payload));
 				break;
 			case 10: // pong
 				break;
@@ -1921,6 +1942,9 @@ struct Module: public interface::Module, public network::Interface
 		peer.ws_in.erase(0, at);
 		if(peer.closing)
 			peer.ws_in.clear();
+		// What a burst took is given back: there may be hundreds of them
+		if(peer.kind == Peer::Kind::RawWebSocket)
+			peer.ws_in.shrink_to_fit();
 		input_packets(peer);
 		return true;
 	}
@@ -2610,11 +2634,13 @@ struct Module: public interface::Module, public network::Interface
 		m_claimed_paths.insert(prefix);
 	}
 
-	std::set<ss_> m_ws_paths;
+	struct WsPath { size_t max_message, max_per_address; };
+	sm_<ss_, WsPath> m_ws_paths;
 
-	void claim_ws_path(const ss_ &prefix)
+	void claim_ws_path(const ss_ &prefix, size_t max_message,
+			size_t max_per_address)
 	{
-		m_ws_paths.insert(prefix);
+		m_ws_paths[prefix] = WsPath{max_message, max_per_address};
 	}
 
 	void set_page_has_no_game()
@@ -2642,12 +2668,12 @@ struct Module: public interface::Module, public network::Interface
 		return n;
 	}
 
-	bool ws_claimed(const ss_ &target)
+	const WsPath* ws_claimed(const ss_ &target)
 	{
-		for(const ss_ &p : m_ws_paths)
-			if(target.compare(0, p.size(), p) == 0)
-				return true;
-		return false;
+		for(auto &p : m_ws_paths)
+			if(target.compare(0, p.first.size(), p.first) == 0)
+				return &p.second;
+		return nullptr;
 	}
 
 	void ws_send(PeerInfo::Id id, const ss_ &data)
