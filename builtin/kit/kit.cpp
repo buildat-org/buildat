@@ -3081,10 +3081,11 @@ namespace kit {
 		return true;
 	}
 
-	// "kit:type": {"op": "get"|"put"|"check"|"delete", "name", "source",
-	// "client"}
+	// "kit:type": {"op": "get"|"put"|"check"|"delete"|"guide", "name",
+	// "source", "client"}
 	// from a builder's editor (local_rights()); answered with "kit:type"
-	// {"op", "name", "ok", "what" | "why"}, a get's with its files
+	// {"op", "name", "ok", "what" | "why"}, a get's with its files, a
+	// guide's with its texts (type_guide())
 	void Module::on_type(const network::Packet &packet)
 	{
 		SessionScope sc(*this, session_of_peer(packet.sender));
@@ -3107,11 +3108,13 @@ namespace kit {
 			else if(op == "put" || op == "check" || op == "delete")
 				ok = put_local(p, name, op == "delete", jstr(j, "source"),
 						jstr(j, "client"), what, why, op == "check");
+			else if((ok = op == "guide"))
+				type_guide(a);
 			else
-				why = "op: get, put, check or delete";
+				why = "op: get, put, check, delete or guide";
 		}
 		a.set("ok", ok);
-		if(!ok || op != "get")
+		if(!ok || (op != "get" && op != "guide"))
 			a.set(ok ? "what" : "why", ok ? what : why);
 		if(ok || peer_logs(peer))
 			log_i(MODULE, "A type %s (%s) by peer %zu %s%s", cs(op.empty() ? "?" :

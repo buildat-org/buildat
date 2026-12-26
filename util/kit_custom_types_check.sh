@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min (2026-11-15)
-# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/box/box.c builtin/kit/client_lua/editor.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/field_entry.lua src/impl/aitta.cpp apps/workbench/main/main.cpp 3rdparty/Urho3D/Source/Urho3D/UI/LineEdit.h
+# covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/box/box.c builtin/kit/kit_agents_types.h builtin/kit/client_lua/editor.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/field_entry.lua src/impl/aitta.cpp apps/workbench/main/main.cpp 3rdparty/Urho3D/Source/Urho3D/UI/LineEdit.h
 # [KIT_CUSTOM_TYPES] A project's own types, local/<name>, on Workbench; one
 # server, kitboss (the admin) and kitbob on a headless weston's Xwayland of the check's
 # own (its clipboard carries the agent token):
@@ -16,6 +16,12 @@
 #      palette and armed (new_type.png, palette.png); [KIT_TYPE_EDITOR]
 #      before it, each starter by Check (nothing saved), a file typed whose
 #      error's line gets the caret, Tab's four spaces in it (error.png);
+#   2b. [KIT_AI_COPY_GUIDE] the AI chat's page: the guide copied has the
+#      format, the game's own types and the wish, no player's name; an answer
+#      with prose and fences pasted: a broken one refused by Check, its error
+#      copied, a right one with a client part checked and saved (ai.png,
+#      ai_error.png); placed at the end, its client part reads the state in
+#      its on_add;
 #   3. an agent's token by My account, then the MCP tools: list_types and the
 #      guide say custom; get_type round-trips the template's files and reads
 #      Kit's, not the app's own (workbench/secret, BUILDAT_WORKBENCH_TYPES);
@@ -271,6 +277,73 @@ step 10 "kit editor: placing local/ui_counter" 'click Button "local/ui_counter"'
 cmd "frames 5" "screenshot $t/palette.png"
 step 10 "kit editor: placing nothing" 'click Button "local/ui_counter"'
 echo "ok: New type..., saved, in the palette"
+# 2b. [KIT_AI_COPY_GUIDE] The guide for an AI chat, its answer and an error
+clip_has() # <file> <text>: the clipboard into the file until it has the text
+{
+	local i
+	for i in $(seq 50); do
+		DISPLAY=$d timeout 5 xclip -selection clipboard -o > "$1" 2>/dev/null
+		grep -qF "$2" "$1" && return 0
+		sleep 0.2
+	done
+	fail "no \"$2\" on the clipboard ($1)"
+}
+answer() # <file>: pasted as the chat's answer, and checked
+{
+	DISPLAY=$d xclip -selection clipboard -i "$1" > /dev/null 2>&1
+	cmd "frames 3" 'click LineEdit "ai answer"' "frames 2" "keydown ctrl" \
+		"keypress a" "keypress v" "keyup ctrl" "frames 3" 'click Button "ai check"'
+}
+step 10 "kit editor: state: " 'event kit_edit {"op": "rename", "id": 5, "name": "KitBoss lamp"}'
+step 10 "kit editor: the type dialog, new" 'click Button "palette filter clear"' \
+	"frames 3" 'click Button "type new"'
+step 10 "kit editor: type: the guide read" "frames 3" 'click Button "type ai"'
+cmd "frames 3" 'click LineEdit "ai wish"' "frames 2" \
+	"text a button that gives a point, first to 10 wins"
+step 10 "kit editor: type: the guide copied" "frames 3" 'click Button "ai copy guide"' \
+	"frames 5" "screenshot $t/ai.png"
+clip_has "$t/guide.txt" "I want: a button that gives a point, first to 10 wins"
+for w in "-- CLIENT PART" "Answer with the whole file in one code block" \
+		"on_input(c, input, value, by)" "on_click(e, hit)" "- local/lamp" \
+		"A lamp of the template's." "- local/ui_counter" "kit/terrain" '"the ground"' \
+		'kit.report("click")'; do
+	grep -qF -- "$w" "$t/guide.txt" || fail "no \"$w\" in the guide ($t/guide.txt)"
+done
+grep -qiE "kitboss|bat_|127\.0\.0\.1|localhost|player:[0-9]" "$t/guide.txt" &&
+	fail "a player's name, an address or a token in the guide ($t/guide.txt)"
+[ "$(wc -c < "$t/guide.txt")" -lt 28000 ] || fail "the guide is $(wc -c < "$t/guide.txt") bytes"
+# An answer with an error (line 4), prose and a fence round it: checked, not
+# saved, the error copied; then a right one, with a client part
+printf '%s\n' 'Sure! Here is your file:' '' '```lua' '-- name: ten_points' \
+	'-- Place it, and use it' 'return {' '	version = = 1,' '}' '```' '' \
+	'Let me know if it should return more points.' > "$t/answer1.txt"
+answer "$t/answer1.txt"
+await "$CL" 0 10 "kit editor: type: an answer taken: ten_points, "
+await "$CL" 0 10 "kit editor: type: check local/ten_points: Refused: .*:4:"
+cmd "frames 5" "screenshot $t/ai_error.png"
+step 10 "kit editor: type: the error copied" "frames 3" 'click Button "type copy error"'
+clip_has "$t/error.txt" "Line 4 of the server part is:     version = = 1,"
+grep -q "whole file again" "$t/error.txt" || fail "no ask in the error's copy ($t/error.txt)"
+printf '%s\n' 'Sorry about that.' '```lua' '-- name: ten_points' 'return {' \
+	'	version = 1,' '	usable = true,' '	state = {n = {default = 0, shared = true}},' \
+	'	on_use = function(c, by) c.state.n = c.state.n + 1 end,' '}' '-- CLIENT PART' \
+	'return {on_add = function(e) e:log("n is " .. e.state.n) end}' '```' > "$t/answer2.txt"
+answer "$t/answer2.txt"
+await "$CL" 0 10 "an answer taken: ten_points, [0-9]+ bytes, its client part [1-9][0-9]+$"
+await "$CL" 0 10 "kit editor: type: check local/ten_points: Checked: no errors"
+grep -aq "the type local/ten_points" "$SL" && fail "an answer's Check was an edit ($SL)"
+step 10 "kit editor: type: put local/ten_points: Saved: the type local/ten_points put: [0-9]+ bytes, its client part" \
+	"frames 3" 'click Button "type save"'
+# (a whole answer pasted over the code itself, no fence in the end's prose)
+cmd "frames 3" 'click Button "ai back"'
+DISPLAY=$d xclip -selection clipboard -i "$t/answer1.txt" > /dev/null 2>&1
+m=$(mark "$CL")
+cmd "frames 3" 'click LineEdit "type source"' "frames 2" "keydown ctrl" "keypress a" \
+	"keypress v" "keyup ctrl" "frames 3" 'click Button "type check"'
+await "$CL" "$m" 10 "its client part [1-9][0-9]+, kept"
+await "$CL" "$m" 10 "kit editor: type: the error's line 4 of the source"
+cmd "frames 3" 'click Button "type close"' "frames 3"
+echo "ok: an AI chat's guide of $(wc -c < "$t/guide.txt") bytes copied, no name in it; its answers taken, checked, one refused and its error copied, one saved"
 # 3. The token, then the MCP tools
 menu() # Escape until the pause menu is up (the editor's own Escapes first)
 {
@@ -640,6 +713,10 @@ token
 mcp bob
 grep -aq "An edit by kitbob" "$SL" && fail "an edit by kitbob ($SL)"
 echo "ok: kitbob, no builder, refused by kit:type and as an agent"
+# 2b's type placed: its client part has the state in on_add
+FD=3 cmd 'event kit_edit {"op": "place", "type": "local/ten_points", "pos": [3, 1, 0]}'
+await "$t/boss.log" 0 10 "client part: n is 0"
+echo "ok: the AI chat's type placed, the state in its client part's on_add"
 for f in 3 4; do
 	FD=$f cmd "sync 2000" quit
 done
