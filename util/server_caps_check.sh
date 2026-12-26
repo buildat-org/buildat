@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~2 min (2026-10-10)
-# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/voxelworld/voxelworld.cpp src/server/main.cpp src/impl/packet_stream.cpp util/raw_client.py
+# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/voxelworld/voxelworld.cpp src/server/main.cpp src/impl/packet_stream.cpp src/client/state.cpp util/raw_client.py
 # [SERVER_CAPS]:
 #   1. vanilla on the minimal game, 4 sections generated out, a client:
 #      the save over 1 MB at shutdown, the range asked for over 40.
@@ -12,6 +12,8 @@
 #   4. A bare connection that defines more than 1024 packet types, one
 #      with a name over 128 bytes, or a fragment of more than an 80 MiB
 #      packet's, is dropped; one at the limits is not.
+#   5. A client whose game used up the packet names goes on: its keepalives
+#      and a sync still go to the server.
 #
 #   util/server_caps_check.sh
 set -u
@@ -149,4 +151,36 @@ P
 	fail "the packet types: $(tail -1 "$t/raw.err") ($t/raw.err, $t/a.log)"
 [ "$(grep -ac "dropping it" "$t/a.log")" = 3 ] || fail "the drops not logged ($t/a.log)"
 echo "ok: a peer over 1024 packet types, a 128-byte name or 1280 fragments dropped, one at them kept"
+stop
+
+# 5. The client says it is there every 5 s it sends nothing (KEEPALIVE_US)
+app="$here/local/check/server_caps_names" # (a boxed server reads nothing in /tmp)
+mkdir -p "$app/main/client_lua"
+cat > "$app/main/meta.json" <<'J'
+{"engine_api": 2, "client_main": "init.lua", "disable_cpp": true, "dependencies": [
+	{"module": "network"}, {"module": "client_lua"}, {"module": "client_data"}]}
+J
+cat > "$app/main/client_lua/init.lua" <<'L'
+local magic = require("buildat/core/urho3d")
+local log = buildat.Logger("names")
+for i = 1, 1100 do
+	buildat.send_packet("names:" .. i, "")
+end
+local t0 = buildat.get_time_us()
+magic.SubscribeToEvent("Update", function()
+	if t0 and buildat.get_time_us() - t0 > 6e6 then
+		t0 = nil
+		log:info("6 s on")
+	end
+	buildat.redraw(buildat.get_time_us() + 1e5)
+end)
+L
+start_server "$t/n.log" "Listening at" 120 auto \
+	bin/buildat_server -m "$app" -D "$t/names" -l 3 || fail "the names' server did not start"
+CHECK_PIDS+=($SERVER_PID)
+P=$SERVER_PORT
+client names 'wait_log 30000 6 s on\nsync 5000\nquit\n'
+grep -aq "Exception in send_packet: Out of packet types" "$t/names.log" ||
+	fail "the names were not used up ($t/names.log)"
+echo "ok: a client whose game used up the packet names goes on"
 echo "PASS: every step above held"
