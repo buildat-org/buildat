@@ -521,6 +521,7 @@ return {
 		local p, n = b:laid(by), 0
 		if input == "laid" then
 			assert(p.id == b:laid(b:seat(by)).id and p.tentative and p.from == v.from and b:at(v.to).id == p.id)
+			c:sound("kit/pickup", {to = ""})
 			c:sound("kit/click", {to = by})
 			for _, line in ipairs(b:lines(1, v.seat)) do
 				local on = false
@@ -1565,6 +1566,7 @@ else:
     says(srv, said + r"laid next %d to 3,3 %d, laid 3,3 %d cells 5" % (B, B, B))
     boss.wait("mine t next %d to 3,3 %d, 5" % (B, B))
     boss.wait("kit: sound kit/click")
+    boss.none("kit: sound kit/pickup") # (to "": nobody's)
     until(lambda: min(seen(boss, "laid")) > 30, "the preview drawn")
     srv.none("moved|unlaid")
     boss.mark()
@@ -1586,7 +1588,7 @@ else:
     until(lambda: min(seen(boss, "laid")) > 30, "the preview once more")
     # (nothing of it all reached the other)
     assert max(seen(bob, "laid_other")) == 0, "the other sees a preview"
-    bob.none(r"kit: sound kit/click|mine t|spy \w+ .*t(3,3|2,1) %d" % B)
+    bob.none(r"kit: sound kit/|mine t|spy \w+ .*t(3,3|2,1) %d" % B)
     # (by hand, seen flat from above: from the spot of one's own, then on from where it lies)
     set_p(ctl, {"ortho": True, "angle": 90})
     lay("kitboss", "3,3 %d" % B, "next %d" % B)

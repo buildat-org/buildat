@@ -537,7 +537,7 @@ namespace interface
 // [KIT_SOUNDS] c:sound(name, {everywhere = true}) (a game's sound at
 // it, heard in its scene; everywhere, or an entity with no place: not
 // positional; to = a player's by: that player's client alone plays it, a bot's
-// none ([KIT_SOUND_TO]); 8 a run; "" or nil nothing),
+// none, nor "" ([KIT_SOUND_TO]); 8 a run; "" or nil nothing),
 // [KIT_SOUND_TO] c:vibrate(by, ms) (that player's phone vibrates ms
 // milliseconds, or {on, off, on...}: 5 at most, each 400 at most; a
 // player's 0.25 s apart, a sooner one dropped; where the browser can, see

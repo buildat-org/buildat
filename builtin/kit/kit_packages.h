@@ -2123,11 +2123,10 @@
 			if(at)
 				world_of(e, w);
 			// ([KIT_RTS] a positional one not to whom the fog keeps it from)
-			// ([KIT_SOUND_TO] to: that player's client alone; a bot: none)
-			const ss_ to = jstr_at(sounds.at(i), 2);
-			const uint64_t tp = player_id(to);
+			// ([KIT_SOUND_TO] to: that player's client alone; a bot, "": none)
+			const uint64_t tp = player_id(jstr_at(sounds.at(i), 2));
 			const size_t only = tp ? peer_of_player(tp) : 0;
-			if(!to.empty() && !only)
+			if(sounds.at(i).at(2u).is_string() && !only)
 				continue;
 			play_sound(jstr_at(sounds.at(i), 0), in_scene ? &scene : nullptr,
 					at ? w : nullptr, "entity "+itos(e.id)+"'s "+type, 0, e.id,
