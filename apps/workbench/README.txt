@@ -25,6 +25,17 @@ components it uses. util/kit_templates_check.sh plays each one to its
 end, and util/pack_templates.sh packs them for an Aitta with the
 caller's key.
 
+A template with a "board_game" line in its meta.json is one of "Make a
+board game" [KIT_BOARD_START]: a page of its own on the list of games
+and from the launcher (-u menu=board), each with its picture
+(main/client_data/board_<name>.png) and that line. A pick makes the game
+under the first free name of the template's title and runs it at once,
+its maker at the table, not in the editor. Who may edit then sees two
+buttons at the bottom edge, "Invite friends" and "Change this game" (the
+editor with the board selected), till they press the x. checkers and
+eights have their rules as a type of their own, chess and empty_table no
+code. util/kit_board_start_check.sh plays the four.
+
 A game made from a template keeps none of the template's later changes
 by itself [KIT_TEMPLATE_RESET]. It records the template's hash when it
 is made and at each reset. A builder who opens it where the installed

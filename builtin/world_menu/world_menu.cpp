@@ -29,6 +29,7 @@ struct Module: public interface::Module, public Interface
 	// select()'s world, until a picker's list has had it; open_new()'s
 	ss_ m_select;
 	bool m_new = false;
+	bool m_quick = false; // open_quick()'s
 	// Who has the client half, and who has the menu up
 	std::set<PeerId> m_scripted, m_shown;
 	// What each menu up was sent: list_kind()
@@ -124,6 +125,11 @@ struct Module: public interface::Module, public Interface
 	void open_new()
 	{
 		m_new = true;
+	}
+
+	void open_quick()
+	{
+		m_quick = true;
 	}
 
 	void tell(PeerId peer, const ss_ &note)
@@ -334,6 +340,24 @@ struct Module: public interface::Module, public Interface
 		if(pick && m_new){
 			out.set("new", true);
 			m_new = false;
+		}
+		if(pick && !m_config.quick.empty()){
+			json::Value q = json::object(), items = json::array();
+			for(const Quick &w : m_config.quick){
+				json::Value v = json::object(), options = json::object();
+				for(const auto &o : w.options)
+					options.set(o.first, o.second);
+				v.set("title", w.title);
+				v.set("line", w.line);
+				v.set("picture", w.picture);
+				v.set("options", options);
+				items.append(v);
+			}
+			q.set("label", m_config.quick_label);
+			q.set("open", m_quick);
+			q.set("items", items);
+			out.set("quick", q);
+			m_quick = false;
 		}
 		network::send(m_server, peer, "world_menu:list", out.stringify());
 	}

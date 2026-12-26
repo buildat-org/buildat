@@ -1767,14 +1767,14 @@
 #endif
 	}
 
-	// [WEB_LOCAL_SERVER] web_go_local(app): on the web, the page goes to
-	// ?local=<app>, the app with its own server in the page (the page
+	// [WEB_LOCAL_SERVER] web_go_local(app[, menu]): on the web, the page goes
+	// to ?local=<app>[&menu=<menu>, the launch's], the app with its own server in the page (the page
 	// checks the name); nothing natively. The trusted side's only.
 	static int l_web_go_local(lua_State *L)
 	{
 #ifdef __EMSCRIPTEN__
-		EM_ASM({ Module.buildatGoLocal(UTF8ToString($0)); },
-				luaL_checkstring(L, 1));
+		EM_ASM({ Module.buildatGoLocal(UTF8ToString($0), UTF8ToString($1)); },
+				luaL_checkstring(L, 1), luaL_optstring(L, 2, ""));
 #else
 		(void)L;
 #endif

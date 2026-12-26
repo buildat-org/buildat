@@ -16,6 +16,11 @@ return function(ctx)
 	{id = "new", label = "New Workbench game", icon = "icon.png",
 		order = 151, description = "A new Workbench game, empty or from a template",
 		run = manage({menu = "new"})},
+	-- [KIT_BOARD_START] picked and played, no name asked
+	{id = "board", label = "Make a board game", icon = "board.png",
+		order = 149, description = "Pick one, play it at once, invite friends, "..
+				"change it: checkers, chess, cards or a blank table",
+		run = manage({menu = "board"})},
 	{id = "manage", label = "Manage Workbench games", icon = "icon.png",
 		order = 152, description = "Open, rename or delete Workbench games",
 		run = manage({menu = "projects"})},

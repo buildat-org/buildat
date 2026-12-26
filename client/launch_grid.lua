@@ -665,6 +665,18 @@ function M.actions(log)
 			description = "Runs in this page with a server of its own: " ..
 					"a game for one, its saves kept in the browser",
 			run = function() __buildat_web_go_local(app) end}
+		-- [KIT_BOARD_START] Workbench's launcher tile of the name, here
+		-- simplified: by the app's name; an app's own launcher/init.lua
+		-- served to the page is the upgrade, when a second app has one
+		if app == "workbench" then
+			out[#out + 1] = {id = "board", label = "Make a board game",
+				kind = "web_local", from = "web_local/workbench",
+				category = "app", order = 149,
+				icon = "own:launch_menu/res/icon_board.png",
+				description = "Pick one and play it at once in this page: " ..
+						"checkers, chess, cards or a blank table",
+				run = function() __buildat_web_go_local(app, "board") end}
+		end
 	end
 	table.sort(out, function(a, b)
 		if (a.order ~= nil) ~= (b.order ~= nil) then

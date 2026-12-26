@@ -309,7 +309,9 @@ menu = pause_menu.new{capture = capture, accounts = accounts,
 	on_settings_closed = function() kit.declare_keys() end}
 -- [WB_EDITOR_VIEW_MEMORY] How this user left the editor in this project,
 -- kept on this machine (Kit's editor's memory), never in the project
+local project = ""
 buildat.sub_packet("main:project", function(name)
+	project = name
 	kit.remember("workbench_" .. name)
 end)
 kit.add_menu_items(menu)
@@ -425,6 +427,89 @@ kit.controls{camera = camera_node, capture = capture,
 	paused = function() return menu.held() end,
 	act = function(x, y, left) act(target(x, y), left) end,
 	buttons = {{"Menu", function() menu.open() end}}}
+-- [KIT_BOARD_START] What to do next, for who made a board game (template.
+-- board_game) and may edit it: a bar at the bottom in play, over the touch
+-- bars, what is framed clear of it (kit.set_app_bar). Its × puts it away for this game on
+-- this machine; the pause menu has both all the same
+local next_bar, next_key, next_off = nil, nil, nil
+local function next_name()
+	return "next_off_" .. project:gsub("[^%w_%-]", function(c)
+		return string.format(".%02x", c:byte())
+	end)
+end
+local function next_steps()
+	local want = template and template.board_game and kit.can_edit() and
+			not editing and settled and not menu.held() and project ~= ""
+	if want and next_off == nil then
+		next_off = buildat.storage_read(next_name()) ~= nil
+	end
+	local invite = accounts and accounts.can_invite() or false
+	local r = magic.ui.root
+	local key = want and not next_off and (invite and "invite " or "") ..
+			r.width .. "x" .. r.height or nil
+	if key == next_key then
+		return
+	end
+	next_key = key
+	if next_bar then
+		next_bar:Remove()
+		next_bar = nil
+		kit.set_app_bar(nil)
+	end
+	if not key then
+		return
+	end
+	-- (Kit's "You may edit here" is the bar's own to say)
+	if (template.said or "") == "" then
+		ui_utils.close_notification()
+	end
+	local w = magic.ui.root:CreateChild("Window")
+	w.defaultStyle = magic.cache:GetResource("XMLFile",
+			"ui_utils/res/style.xml")
+	w:SetStyleAuto()
+	w:SetName("next steps")
+	w:SetLayout(magic.LM_HORIZONTAL, 6, magic.IntRect(6, 6, 6, 6))
+	local function add(label, fn)
+		local b = w:CreateChild("Button")
+		b:SetStyleAuto()
+		b:SetName("Button")
+		b:SetLayout(magic.LM_VERTICAL, 0, magic.IntRect(10, 0, 10, 0))
+		b:SetFixedHeight(TOUCH and 40 or 32)
+		local t = b:CreateChild("Text")
+		t:SetName("ButtonText")
+		t:SetStyleAuto()
+		t:SetText(label)
+		t:SetTextAlignment(magic.HA_CENTER)
+		magic.SubscribeToEvent(b, "Released", function()
+			log:info("workbench: next step: " .. label)
+			fn()
+		end)
+	end
+	if invite then
+		add("Invite friends", function()
+			local function back()
+				accounts.close_page()
+				magic.ui:SetFocusElement(nil)
+				menu.hold(nil)
+			end
+			menu.hold(back)
+			accounts.invite_page(back)
+		end)
+	end
+	add("Change this game", function() kit.edit_first("kit/board") end)
+	add("×", function()
+		next_off = true
+		buildat.storage_write(next_name(), "1")
+	end)
+	w:SetAlignment(magic.HA_CENTER, magic.VA_BOTTOM)
+	local x = (r.width - w.width) / 2
+	w:SetPosition(0, (kit.touch_bar_top(x, x + w.width) or r.height) -
+			r.height - 8)
+	next_bar = w
+	kit.set_app_bar(w)
+	log:info("workbench: next steps shown" .. (invite and ", invite" or ""))
+end
+
 -- (the pointer taken once Kit knows play or edit mode: below)
 magic.ui:SetFocusElement(nil)
 
@@ -533,6 +618,7 @@ magic.SubscribeToEvent("Update", function(_, d)
 		end
 	end
 	show_pointed()
+	next_steps()
 	-- [KIT_PLAY_HINTS] None of the lines under the pause menu or its pages
 	-- (they were drawn over it); in play the voxel in hand only where Kit's
 	-- hotbar does not show it, no coordinates; [KIT_LOBBY] none under a full

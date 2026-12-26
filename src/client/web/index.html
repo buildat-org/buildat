@@ -234,6 +234,14 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 	var local_pkg = PACKAGE_ID.exec(query.get('local') || '');
 	if(local_app || local_pkg)
 		server = 'pipe:page';
+	// [KIT_BOARD_START] &menu=<a word>: the launch's menu (Workbench's
+	// board), handed to the app's server once: a reload goes on where the
+	// player was
+	var local_menu = local_app && /^[a-z]{1,16}$/.exec(query.get('menu') || '');
+	if(local_menu){
+		query.delete('menu');
+		history.replaceState(null, '', '?' + query + location.hash);
+	}
 	// The apps beside this page that have a server for it (local/<app>/),
 	// which the buildat server writes in here on a page with no game: the
 	// launch menu offers each, going to ?local=<app>
@@ -767,11 +775,12 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 		buildatLeavePage: leave_page,
 		// An app beside the page, or an installed package's id: the page
 		// goes once the client's files are saved, a package's among them
-		buildatGoLocal: function(app){
+		buildatGoLocal: function(app, menu){
 			if(!/^[A-Za-z0-9_]{1,64}$/.test(app) && !PACKAGE_ID.test(app))
 				return;
 			var go = function(){
-				location.href = '?local=' + encodeURIComponent(app);
+				location.href = '?local=' + encodeURIComponent(app) +
+						(menu ? '&menu=' + encodeURIComponent(menu) : '');
 			};
 			if(Module.buildatSave)
 				Module.buildatSave(go);
@@ -955,7 +964,8 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 			return;
 		}
 		var url = 'local/' + app + '/buildat_server.js?name=' +
-				encodeURIComponent(name) + (package_ ? '&package=1' : '') +
+				encodeURIComponent(name) +
+				(local_menu ? '&menu=' + local_menu[0] : '') + (package_ ? '&package=1' : '') +
 				(package_ && package_.server ? '&server=' + package_.shift : '');
 		w = new Worker(url);
 		// [WEB_NESTED_WORKER_HANG] The server's threads, made here, each
@@ -1065,7 +1075,10 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 			}
 		};
 		console.log('local: asking the player\'s name');
+		// (one press for who does not care)
+		input.value = 'player';
 		input.focus();
+		input.select();
 	}
 	// A package's files are read from the client's storage first
 	function start_named(){

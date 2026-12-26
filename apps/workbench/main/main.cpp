@@ -31,7 +31,8 @@
 // (Manage, the projects: New, Rename, Delete, Open) and the launcher's own
 // client or an admin picks one; the rest wait for it, a join logging in
 // first (an admin's way to the list). The launch picks it: save= opens it,
-// menu=projects shows Manage (project= selected), menu=new its New. With
+// menu=projects shows Manage (project= selected), menu=new its New,
+// menu=board the board games to pick from ([KIT_BOARD_START]). With
 // none of them (a server no launcher started) the project that ran last
 // opens again. BUILDAT_WORKBENCH_PROJECT=<name> opens it, made if it is not
 // there (the checks; a server nobody sits at); with
@@ -369,6 +370,8 @@ struct Module: public interface::Module
 		world_menu::access(m_server, [&](world_menu::Interface *i){
 			if(menu == "new")
 				i->open_new();
+			else if(menu == "board")
+				i->open_quick();
 			else if(!want.empty())
 				i->select(want);
 		});
@@ -376,7 +379,7 @@ struct Module: public interface::Module
 		// In the page too (its launch is launcher=1): a reload goes on
 		// where it was, and a switch is a reload there (index.html)
 #ifdef BUILDAT_WEB_MODULE
-		const bool again = true;
+		const bool again = menu.empty();
 #else
 		const bool again = u.empty();
 #endif
@@ -394,8 +397,13 @@ struct Module: public interface::Module
 	// and files checked as the install did, for a directory is a directory).
 	// By the choice's value, its directory
 	sm_<ss_, ss_> m_templates;
+	// [KIT_BOARD_START] Of them, those played at once, their meta.json's
+	// "board_game": the line under the title on the quick page
+	std::set<ss_> m_board_games;
 	void configure_menu()
 	{
+		std::vector<world_menu::Quick> quick;
+		m_board_games.clear();
 		world_menu::Field f{"template", "Start from", "", "", false};
 		f.choices.push_back({"empty", "Empty"});
 		f.notes["empty"] = "Ground to build on and nothing else.";
@@ -418,6 +426,13 @@ struct Module: public interface::Module
 					title+" ("+m.get("author").as_string()+who+")"});
 			f.notes[value] = json::jstr(m, "description");
 			m_templates[value] = dir;
+			const ss_ line = json::jstr(m, "board_game");
+			if(line.empty())
+				return;
+			m_board_games.insert(value);
+			if(who.empty())
+				quick.push_back({title, line, "main/board_"+value+".png",
+						{{"template", value}}});
 		};
 		namespace fs = interface::fs;
 		const ss_ ours = m_server->get_module_path(MODULE)+"/../templates";
@@ -446,8 +461,11 @@ struct Module: public interface::Module
 		f.notes["file"] = "A template or an exported game (a .zip file), "
 				"chosen when you press Create.";
 		f.files["file"] = ".zip";
+		std::sort(quick.begin(), quick.end(), [](const world_menu::Quick &a,
+				const world_menu::Quick &b){ return a.title < b.title; });
 		world_menu::access(m_server, [&](world_menu::Interface *i){
-			i->configure({"Workbench", {f}, "game", true});
+			i->configure({"Workbench", {f}, "game", true, "Make a board game",
+					quick});
 		});
 	}
 
@@ -829,6 +847,10 @@ struct Module: public interface::Module
 			o = json::object();
 		ss_ seen;
 		m_save->store("workbench")->get("template_seen/"+m_names[peer], seen);
+		// [KIT_BOARD_START] the client's next steps
+		ss_ from;
+		m_save->store("world_menu")->get("template", from);
+		o.set("board_game", m_board_games.count(from) != 0);
 		o.set("notice", notice && o.get("changed").is_true() &&
 				seen != json::jstr(o, "hash"));
 		if(said)
@@ -1204,6 +1226,7 @@ struct Module: public interface::Module
 				"/composition.json";
 		const auto tmpl = fresh ? m_templates.find(from) : m_templates.end();
 		// [KIT_PROJECT_EXPORT] From a file: unpack_import()'s, in the save
+		const bool board = fresh && m_board_games.count(from);
 		const ss_ imported = fresh && from == "file" ? m_save->path()+"/import" :
 				"";
 		if(tmpl != m_templates.end() || !imported.empty()){
@@ -1212,6 +1235,7 @@ struct Module: public interface::Module
 			// [KIT_CUSTOM_TYPES] its own types the project's
 			h.local_types_path = dir+"/types";
 			h.opens_in_edit = true;
+			h.opens_in_play = board;
 			log_i(MODULE, "workbench: the project from the template %s", cs(from));
 		}
 		const auto rt = reset_types ? m_templates.find(from) : m_templates.end();
@@ -1292,6 +1316,10 @@ struct Module: public interface::Module
 		}
 		if(!imported.empty())
 			interface::fs::remove_all(imported);
+		if(board)
+			kit::access(m_server, [&](kit::Interface *k){
+				k->set_running(true, "app");
+			});
 		// [KIT_TEMPLATE_RESET] the template's hash, at its making and a reset
 		if(tmpl != m_templates.end() || rt != m_templates.end())
 			m_save->store("workbench")->set("template_hash", tree_hash(

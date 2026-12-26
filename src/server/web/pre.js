@@ -55,7 +55,10 @@ if(ENVIRONMENT_IS_WORKER && !ENVIRONMENT_IS_PTHREAD &&
 	Module.arguments = ['--unconfined', '-l', '3', '-m', Module.buildatApp,
 		'-S', '/buildat', '-U', '/urho', '-D', '/user', '-C', '/cache',
 		// A local game: the page's player is in at once (hillclimb)
-		'-u', 'launcher=1'];
+		// [KIT_BOARD_START] ?menu=: the page's (index.html)
+		'-u', 'launcher=1' + (/[?&]menu=[a-z]{1,16}(&|$)/.test(
+				self.location.search) ? '\nmenu=' +
+				/[?&]menu=([a-z]+)/.exec(self.location.search)[1] : '')];
 	Module.print = function(t){ postMessage({log: t}); };
 	// [WEB_LOCAL_AITTA] ?package=1 (local/_aitta/, the engine's server for
 	// Aitta's packages): the app is the one the page sends, {op: 'files',
