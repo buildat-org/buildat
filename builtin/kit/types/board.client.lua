@@ -1111,8 +1111,39 @@ local function truth(e)
 	draw_marks(e)
 end
 
+-- The piece this player laid (confirm), waiting: its id (of one from a supply what
+-- they know is where from); nil: none, or it is not sure which
+local function laid(e)
+	local mine = nil
+	for id, q in pairs(e.laid and e.P or {}) do
+		local o = q.was and (id == e.laid or q.was == e.laid) and e.b:info(q.spot)
+		if o and (o.seat == 0 or o.seat == my_seat(e)) then
+			if mine then
+				return nil
+			end
+			mine = id
+		end
+	end
+	return mine
+end
+
+-- [KIT_BOARD_DRAG_ONLY] Where one held was, while it is: its look again, dim, on its
+-- spot (none left under others there, nor of a supply)
+local function ghost(e, q)
+	local col, n = colors(e), #(e.b.on[q.spot] or {})
+	if q.id and q.x and n == 1 and e.b:info(q.spot).lay ~= "fan" then
+		local g = e.top:CreateChild("ghost")
+		g.position, g.scale = V3(q.x, 0.01 - q.lo * q.s, q.z), V3(q.s, q.s, q.s)
+		g.rotation = magic.Quaternion(0, q.a, 0)
+		K.board_copy(e.b.kinds[q.kind].id, g, kit.material(mix(is_color(q.col) and q.col or "#808080",
+				col[1] or "#604830", 0.65)))
+		e.ghost = g
+	end
+end
+
 -- A wish to the server, shown as done
 local function wish(e, id, to)
+	e.laid = id
 	local b = e.b
 	local may = lit(e)
 	e.asked = e.asked + 1
@@ -1241,6 +1272,8 @@ local part = {
 		local s = {id = id, spot = spot, laid = id and (e.wait and e.wait.id == id or
 				e.P[id] and e.P[id].was ~= nil), was = (e.pick ~= e.auto or e.known == e.pick) and e.pick or nil}
 		e.known = id
+		-- (an empty cell while one they laid waits: there with it)
+		e.pick = e.pick or not id and laid(e) or nil
 		if e.pick and id ~= e.pick then
 			-- A tap where the picked one may go, on another's piece too
 			local may, p, o = lit(e), b:piece(e.pick), id and b:piece(id)
@@ -1262,6 +1295,11 @@ local part = {
 	end,
 	on_drag = function(e, hit)
 		local s = e.press
+		if s and e.b and not s.id and e.pick and (e.pick == e.auto or e.pick == laid(e)) then
+			-- (from an empty cell, one alone to move: that one)
+			s.id, s.to = e.pick, nil
+			s.spot = e.P[s.id] and e.P[s.id].spot or s.id
+		end
 		if not s or not s.id or not e.b then
 			return
 		end
@@ -1276,6 +1314,9 @@ local part = {
 		end
 		if not q or not q.at then
 			return
+		end
+		if not q.held then
+			ghost(e, q)
 		end
 		e.held, q.held = s.id, true
 		local up = 0.35 * e.b.cell
@@ -1296,6 +1337,10 @@ local part = {
 	on_release = function(e, hit)
 		local s = e.press
 		e.press, e.hover = nil, nil
+		if e.ghost then
+			e.ghost:Remove()
+			e.ghost = nil
+		end
 		if not s or not e.b then
 			return
 		elseif hit.cancelled then

@@ -254,7 +254,7 @@ class Log:
                 "mouse_up left", "frames 3")
         self.cmd("sync 10000")
     def drag(self, a, b, flip=False, hold=None):
-        (x0, y0), (x1, y1) = self.px(a, flip), self.px(b, flip)
+        (x0, y0), (x1, y1) = [q if type(q) == list else self.px(q, flip) for q in (a, b)]
         down, move, up = ("finger_down 1 %d %d", "finger_move 1 %d %d", "finger_up 1") if self.touch else \
             ("mouse_pos %d %d", "mouse_pos %d %d", "mouse_up left")
         self.cmd(down % (x0, y0), "frames 2", *([] if self.touch else ["mouse_down left", "frames 2"]))
@@ -1254,7 +1254,7 @@ else:
     call("try_input", {"id": text, "input": "value", "value": "player:99999"})
     boss.wait('shown: "First: somebody"')
     has("a piece for each", "mnext %d" % B, "mnext %d" % C)
-    def one_tap(l):
+    def one_tap(l, tap=True):
         """Where the spot lit for the piece picked by itself is, tapped"""
         def lit():
             im = Image.open(l.shot("words_lit" + "_phone" * l.touch)).convert("RGB")
@@ -1264,7 +1264,8 @@ else:
         p, was = until(lit, "a lit spot"), None
         while p != was:
             p, was = until(lit, "a lit spot"), p
-        return at(l, p[len(p) // 2])
+        p = p[len(p) // 2]
+        return at(l, p) if tap else p
     def at(l, p):
         l.cmd(("tap %d %d" if l.touch else "mouse_pos %d %d") % p, "frames 4",
             *([] if l.touch else ["mouse_down left", "frames 2", "mouse_up left"]), "sync 10000")
@@ -1382,6 +1383,17 @@ else:
     srv.wait(said + str(B))
     srv.wait(r"kit/table %d: round 2" % table)
     has("none made for one with nothing laid", "m2,2 %d" % B, "-2,2 %d" % C, "mnext %d" % C)
+    # ([KIT_BOARD_DRAG_ONLY] a drag from an empty cell moves the one piece; its ghost)
+    call("stop")
+    set_p(table, {"time_limit": 0}, 4)
+    anew(confirm=False, on_timeout="random")
+    for l, i in (boss, B), (bob, C):
+        x, y = one_tap(l, False)
+        w = 60 if l.touch else 110
+        l.drag([x - w, y], [x, y], hold="ghost" + "_phone" * l.touch)
+        says(srv, said + str(i))
+    boss.still("a drag's ghost gone")
+    ok("a drag that begins on an empty cell moves the only piece")
     ok("confirmed by itself after one's own last change; at the limit what is laid, no random move")
     # ---- 8. In a room: two at the checkers from their chairs, a third walks by
     call("stop")

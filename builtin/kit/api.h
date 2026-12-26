@@ -793,7 +793,10 @@ namespace interface
 //   At kit/table's timeout what one laid is confirmed; with nothing laid a random
 //   move is made for them, or with on_timeout "laid" none.
 //   Where the rules (spots_for) leave a player one piece alone to move, it is
-//   picked for them: a tap where it goes is enough. hide_moves (kit/table's
+//   picked for them: a tap where it goes is enough, or a drag that begins on any
+//   empty cell ([KIT_BOARD_DRAG_ONLY]: a press off the board's spots is still the
+//   camera's); so for one laid that waits for its confirm. A dim copy of a piece
+//   stays where it was while it is dragged. hide_moves (kit/table's
 //   mode all, each_seat): from a seat's first move, flip, turn or roll the others
 //   are sent its board and spots, and every supply's count, as they were, till
 //   all_done; a piece on a spot of nobody's, b:label, a mark on a spot, a sound and
