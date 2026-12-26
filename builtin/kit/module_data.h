@@ -148,7 +148,7 @@ static const char *const TRIGGER_TYPE = "kit/trigger_zone";
 // [KIT_PIECES] kit/board, and what it hears of the kit/table beside it
 static const char *const BOARD_TYPE = "kit/board";
 static const std::set<ss_> BOARD_HEARS = {"began", "round", "turn", "timeout",
-		"ended", "back"};
+		"ended", "back", "all_done"};
 // [KIT_RACE_PIECES] its state `last` its scene's (share_checkpoints())
 static const char *const CHECKPOINT_TYPE = "kit/checkpoint";
 static const char *const LOBBY_TYPE = "kit/lobby"; // [KIT_LOBBY_OUT_OF_PLAY]
@@ -1254,7 +1254,7 @@ static const char *SIGNAL_TYPES[] = {"any", "none", "number", "bool",
 
 // [KIT_TEXT_PLACEHOLDER] {<word>:...} in a text a client draws is Kit's
 // (Kit API 1 reserves it): these words have a meaning (input.lua's
-// {key:<action>}, ui.lua's {value:time}, {value:time1} and {value:int});
+// {key:<action>}, ui.lua's {value:time}, {value:time1}, {value:int} and {value:name});
 // any other is
 // drawn as written, warned (placeholder_warnings()), and a later Kit may
 // give it one

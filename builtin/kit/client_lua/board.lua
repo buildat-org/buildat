@@ -9,12 +9,13 @@
 --   params  kit/board's; kids {{id, name, pos, piece = kit/piece's params} or
 --   {..., spot = kit/spot's} or {id, pos} a chair...}, the board's children;
 --   seats {{by, name, seat, entity, state}...} (kit/table's seated ones);
---   phase kit/table's (nil: none beside it); state {pieces, faces, stock}
+--   phase kit/table's (nil: none beside it); state {pieces, faces, stock, marks,
+--   labels, hidden}
 --   random(n)  a whole number 1...n; at, yaw  the board's place in the world
 --   on_act(name, place, value)  an act done (an output, a rules' input)
 --   log(s)  a line to the log
 -- A piece is a row of the state `pieces`, one string: rows joined by ';', each
---   <id><kind's letter><spot>[|f<n>][|t<degrees>][|r<n>][|d][|?<spot>]
+--   <id><kind's letter><spot>[|f<n>][|t<degrees>][|r<n>][|d][|m<mark>][|?<spot>]
 -- f: its face, the nth of its kind's, only where everyone may see it; t: how
 -- it is turned; r: how often it was rolled (a die); d: face down; ?: laid
 -- tentatively, from that spot. Within a spot the rows go from the bottom up.
@@ -286,10 +287,15 @@ function B:ring()
 			r = math.max(r, math.sqrt(o.pos[1] * o.pos[1] + o.pos[3] * o.pos[3]) + self.cell * 0.7)
 		end
 	end
-	if self.seats > 2 then
-		r = math.max(r, math.max(-q[1], q[3]) *
-				math.cos(math.pi / self.seats) / math.sin(math.pi / self.seats))
+	-- (half the least turn between two: chairs may be a corner apart)
+	local h = 90
+	for s = 1, self.seats do
+		for t = 1, s - 1 do
+			local d = (self:angle(s) - self:angle(t)) % 360
+			h = math.max(5, math.min(h, d / 2, 180 - d / 2))
+		end
 	end
+	r = math.max(r, math.max(-q[1], q[3]) * math.cos(h * RAD) / math.sin(h * RAD))
 	return r + q[4] + self.cell / 4
 end
 
@@ -432,7 +438,9 @@ function B:index()
 	end
 	local st = self.d.state or {}
 	local rows, on, faces = {}, {}, type(st.faces) == "table" and st.faces or {}
-	for id, k, spot, rest in (st.pieces or ""):gmatch("(%d+)(%a)([^;|]*)([^;]*)") do
+	local h = type(st.hidden) == "table" and st.hidden or {}
+	self.hid = h.seats
+	for id, k, spot, rest in (h.pieces or st.pieces or ""):gmatch("(%d+)(%a)([^;|]*)([^;]*)") do
 		local r = {id = tonumber(id), k = k, spot = spot, face = faces[id]}
 		if rest ~= "" then
 			r.face = tonumber(rest:match("|f(%d+)")) or r.face
@@ -440,14 +448,18 @@ function B:index()
 			r.n = tonumber(rest:match("|r(%d+)"))
 			r.down = rest:find("|d", 1, true) ~= nil
 			r.was = rest:match("|%?([^|]*)")
+			r.mark = rest:match("|m([^|]*)")
 		end
 		rows[#rows + 1] = r
 		on[spot] = on[spot] or {}
 		on[spot][#on[spot] + 1] = r
 	end
-	self.rows, self.on, self.stock = rows, on, {}
-	for k, n in pairs(type(st.stock) == "table" and st.stock or {}) do
-		self.stock[k] = n
+	self.rows, self.on = rows, on
+	for _, key in ipairs({"stock", "marks", "labels"}) do
+		self[key] = {}
+		for k, v in pairs(type(st[key]) == "table" and st[key] or {}) do
+			self[key][k] = v
+		end
 	end
 	return rows
 end
@@ -470,7 +482,7 @@ function B:obj(r)
 	local s = self:info(r.spot) or {}
 	o.id, o.kind, o.name, o.side = r.id, r.k, k.name, k.side or 0
 	o.spot, o.x, o.y, o.seat = r.spot, s.x, s.y, s.seat or 0
-	o.rot, o.tentative = r.rot or 0, r.was ~= nil
+	o.rot, o.tentative, o.mark = r.rot or 0, r.was ~= nil, r.mark
 	local seen = seen_by(self, r)
 	o.up = seen == "all"
 	local f = (not self.view or seen == "all" or seen ~= 0 and
@@ -743,6 +755,65 @@ function B:rotate(p, degrees)
 	tell(self, "rotated", r, r.spot, r.spot)
 end
 
+-- A mark all see, on a piece (or its id) or on a spot itself (its name): a colour
+-- "#rrggbb" to light it in, or a word for the game's draw_face; nil: none
+function B:mark(p, mark)
+	check(self, "mark")
+	if mark ~= nil and (type(mark) ~= "string" or #mark > 32 or mark:find("[;|%c]")) then
+		error("mark: a colour \"#rrggbb\" or a word of at most 32 letters, no ; nor |", 2)
+	elseif type(p) ~= "string" then
+		piece_arg(self, p, "mark").mark = mark
+	elseif self:info(p) then
+		self.marks[p] = mark
+	else
+		error("mark: no spot " .. p, 2)
+	end
+	self.dirty = true
+end
+-- A few words all see by a seat's own board or hand; nil: none
+function B:label(seat, text)
+	check(self, "label")
+	self.labels[tostring(tonumber(seat))] = text ~= nil and tostring(text):gsub("%c", " "):sub(1, 60) or nil
+	self.dirty = true
+end
+
+-- hide_moves: from a seat's first move by hand till everyone is done, the others
+-- see its own board and spots as they were. b.hid: those seats, " 1 3 "
+local function hides(b, seat)
+	return b.hid ~= nil and b.hid:find(" " .. seat .. " ", 1, true) ~= nil
+end
+function B:hide(seat)
+	self:index()
+	if self.p.hide_moves and self.d.phase == "play" and seat > 0 and not hides(self, seat) then
+		self.hid = (self.hid or " ") .. seat .. " "
+	end
+end
+-- The rows (l: as they are) as everyone may see them, and as each hidden seat's
+-- player does, {[by] = rows}
+local function views(b, l)
+	local function seen(seat)
+		local out, have = {}, {}
+		local function add(s, id, spot, was)
+			local at = (b:info(spot) or {}).seat or 0
+			if (at ~= seat and hides(b, at)) == was and not have[id] then
+				out[#out + 1], have[id] = s, true
+			end
+		end
+		for i, r in ipairs(b.rows) do
+			add(l[i], r.id, r.spot, false)
+		end
+		for s, id, spot in (b.d.state.pieces or ""):gmatch("((%d+)%a([^;|]*)[^;]*)") do
+			add(s, tonumber(id), spot, true)
+		end
+		return table.concat(out, ";")
+	end
+	local view = {}
+	for _, q in ipairs(b.d.seats or {}) do
+		view[q.by] = hides(b, q.seat) and seen(q.seat) or nil
+	end
+	return seen(0), view
+end
+
 -- The faces dealt out anew among a spot's pieces: which of them has which is
 -- known to nobody, though its id was seen
 local function shuffle(b, spot)
@@ -845,6 +916,7 @@ end
 -- on. (random: none, as a client shows a stopped game: nothing shuffled)
 function B:start()
 	self.rows, self.on, self.stock, self.dirty = {}, {}, {}, true
+	self.marks, self.labels, self.hid = {}, {}, nil
 	local id = 0
 	local function put(k, spot, face)
 		if not self.kinds[k] then
@@ -897,8 +969,7 @@ function B:start()
 	end
 end
 
--- What changed, as the states to set: {pieces, faces, mine, stock} (nil:
--- nothing did)
+-- What changed, as the states to set (nil: nothing did)
 function B:save()
 	if not self.dirty then
 		return nil
@@ -930,12 +1001,21 @@ function B:save()
 		if r.down then
 			s = s .. "|d"
 		end
+		if r.mark then
+			s = s .. "|m" .. r.mark
+		end
 		if r.was then
 			s = s .. "|?" .. r.was
 		end
 		l[i] = s
 	end
-	return {pieces = table.concat(l, ";"), faces = faces, mine = mine, stock = self.stock}
+	local all = table.concat(l, ";")
+	local pieces, view = all, {}
+	if self.hid then
+		pieces, view = views(self, l)
+	end
+	return {pieces = pieces, faces = faces, mine = mine, stock = self.stock, marks = self.marks,
+		labels = self.labels, view = view, hidden = self.hid and {pieces = all, seats = self.hid} or {}}
 end
 
 return L

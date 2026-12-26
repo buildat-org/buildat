@@ -33,6 +33,7 @@
 --   than its shape shrinks down to 8 pixels, then is clipped; no wrapping
 --   inside a bar. `blink_below` (a fraction of a bar's range, 0 off) blinks
 --   it. In a text: {value}, {value:time} (m:ss), {value:int} (none yet: 0),
+--   {value:name} (a player's or bot's, by their id or by),
 --   [KIT_RECORDS] {value:time1} (12.3, 1:02.3; none yet: 0.0); a
 --   kit/stopwatch's running value counts on here (shown_text()), and a
 --   text's clear_after clears each value set after that many seconds.
@@ -414,6 +415,12 @@ local function shown_text(s, value)
 	end):gsub("{value:int}", function()
 		-- ([KIT_SHIP] none yet, a count before its first: 0)
 		return n and string.format("%.0f", n) or (v == "" and "0" or v)
+	end):gsub("{value:name}", function()
+		-- [KIT_PIECES] whose "player:<id>" or "bot:<id>" it is
+		local id = v:match("^%a+:(%d+)$") or v
+		local node = P.nodes[tonumber(id) or 0]
+		local show = node and type(node.show) == "table" and node.show or {}
+		return show.player_name and (tostring(show.player_name):gsub(" " .. id .. "$", "")) or v
 	end):gsub("{value}", function() return v end)
 	return M.key_text((s:gsub("|", "\n")))
 end

@@ -32,6 +32,10 @@ local function mix(a, b, k)
 	return r
 end
 
+local function is_color(s)
+	return type(s) == "string" and s:match("^#%x%x%x%x%x%x$") ~= nil
+end
+
 local function colors(e)
 	local l = {}
 	for c in tostring(e.params.squares or ""):gmatch("#%x%x%x%x%x%x") do
@@ -43,6 +47,15 @@ end
 -- The seat this player has at the board's kit/table; 0: none
 local function my_seat(e)
 	return e.b:seat("player:" .. tostring(e.you))
+end
+
+-- The words by a seat's own board: whose it is (not by one's own, nor where
+-- all stand round the table) and the rules' b:label; how many lines
+local function words(e, seat)
+	local name = e.own and seat ~= my_seat(e) and e.b:name(seat) or nil
+	name = name ~= "seat " .. seat and name or nil
+	local label = e.b.labels[tostring(seat)]
+	return name, label, (name and 1 or 0) + (label and 1 or 0)
 end
 
 -- ---- Where things are drawn
@@ -134,7 +147,7 @@ local function lay_out(e)
 	local b, p = e.b, e.b.p
 	local own = p.turn_to_me ~= false and K.no_body()
 	local seat = my_seat(e)
-	e.own, e.areas, e.turn, e.fans = own, {}, 0, {}
+	e.own, e.areas, e.turn, e.fans, e.notes = own, {}, 0, {}, {}
 	-- (piles and hands alone have no sides)
 	local sided = b.shape.w > 0
 	for _, o in ipairs(b.order) do
@@ -162,6 +175,9 @@ local function lay_out(e)
 		end
 	end
 	local g = b.cell * 0.4
+	-- (on a tall screen one's own board of the ring alone is framed, with
+	-- nobody's spots)
+	local alone = p.each_seat and not own and e.ratio < 1 and seat > 0
 	if not p.each_seat then
 		if b.shape.w > 0 then
 			local w, d = b.shape.w * b.cell / 2, b.shape.h * b.dy / 2 + (b.cell - b.dy) / 2
@@ -173,16 +189,22 @@ local function lay_out(e)
 		spots()
 	elseif not own then
 		for s = 1, b.seats do
-			local x, z = L.turned(0, -b:ring(), b:angle(s))
-			e.areas[s] = {x, z, b:angle(s), 1}
-			local u = b:extent()
+			local a, u = b:angle(s), b:extent()
+			local x, z = L.turned(0, -b:ring(), a)
+			e.areas[s] = {x, z, a, 1}
 			local r = math.max(-u[1], -u[2], u[3], u[4])
-			box(x - r, z - r, x + r, z + r)
+			if not alone or s == seat then
+				box(x - r, z - r, x + r, z + r)
+			end
+			local nx, nz = L.turned((u[1] + u[3]) / 2, u[2], a)
+			e.notes[s] = {x = x + nx, z = z + nz, a = a, w = u[3] - u[1], line = 0.068 * (u[3] - u[1])}
 		end
 		spots()
 	else
 		local mine = seat > 0 and seat or 1
 		local u = b:extent()
+		local uw, ud = u[3] - u[1], u[4] - u[2]
+		local line = 0.068 * uw
 		-- (nobody's spots where they are, one's own board there or before them)
 		spots()
 		local z = 0
@@ -190,15 +212,30 @@ local function lay_out(e)
 			z = q[2] - g - u[4]
 		end
 		e.areas[mine] = {0, z, 0, 1}
-		box(u[1], z + u[2], u[3], z + u[4])
-		-- (the others' in rows as long as what is there: beyond it, or beside it)
-		local tall, n, k = e.ratio < 1, b.seats - 1, 0
+		e.notes[mine] = {x = (u[1] + u[3]) / 2, z = z + u[2], a = 0, w = uw, line = line}
+		box(u[1], z + u[2] - select(3, words(e, mine)) * line, u[3], z + u[4])
+		-- (the others' in rows as long as what is there beyond it, or beside it in
+		-- columns; h: what the words under one take)
+		local tall, n, k, h = e.ratio < 1, b.seats - 1, 0, 0
+		for s = 1, b.seats do
+			h = s ~= mine and math.max(h, select(3, words(e, s)) * line) or h
+		end
 		local len = tall and q[3] - q[1] or q[4] - q[2]
 		-- (two side by side on a tall screen, if there are)
-		local small = tall and n > 1 and math.min(SMALL, (len - g) / 2 / (u[3] - u[1])) or SMALL
-		local w, d = (u[3] - u[1]) * small, (u[4] - u[2]) * small
-		local mx, mz = (u[1] + u[3]) / 2 * small, (u[2] + u[4]) / 2 * small
-		local per = math.max(1, math.floor((len + g) / ((tall and w or d) + g) + 1e-6))
+		local small = tall and n > 1 and math.min(SMALL, (len - g) / 2 / uw) or SMALL
+		local per = math.max(1, math.floor((len + g) / (uw * small + g) + 1e-6))
+		-- (a wide one: as many in a column as leave the whole the largest)
+		local best = 1e9
+		for m = 1, tall and 0 or n do
+			local s = math.max(0.36, math.min(SMALL, ((len + g) / m - g - h) / ud))
+			local size = math.max((q[3] - q[1] + math.ceil(n / m) * (uw * s + g)) / e.ratio, len,
+					m * (ud * s + h + g) - g)
+			if size < best * 0.999 then
+				best, per, small = size, m, s
+			end
+		end
+		local w, d = uw * small, ud * small + h
+		local mx, mz = (u[1] + u[3]) / 2 * small, (u[2] + u[4]) / 2 * small - h / 2
 		local x1, z1, xm = q[3], q[4], (q[1] + q[3]) / 2
 		for i = 1, n do
 			local s = (mine + i - 1) % b.seats + 1
@@ -214,12 +251,13 @@ local function lay_out(e)
 			end
 			k = k + 1
 			e.areas[s] = {x - mx, z - mz, 0, small}
+			e.notes[s] = {x = x, z = z - d / 2 + h, a = 0, w = w, line = line}
 			box(x - w / 2, z - d / 2, x + w / 2, z + d / 2)
 		end
 	end
 	q = q or {-1, -1, 1, 1}
 	local look = K.board_look(e.id)
-	if look and not (own and p.each_seat) then
+	if look and not (own and p.each_seat) and not alone then
 		box(look.off[1] - look.size[1] / 2, look.off[3] - look.size[3] / 2,
 				look.off[1] + look.size[1] / 2, look.off[3] + look.size[3] / 2)
 	end
@@ -348,7 +386,7 @@ local function draw_face(e, q, k, i, rot)
 	side.rotation = magic.Quaternion(-rot[1], 0, -rot[3])
 	local n, r = side:CreateChild("top"), math.min(q.hw, q.hd)
 	n.position = V3(0, (q.hi - q.lo) / 2 + 0.005, 0)
-	if K.board_face(e.id, word, n, k.name) then
+	if K.board_face(e.id, word, n, k.name, q.mark) then
 		return side
 	end
 	local lum = (tonumber(c:sub(2, 3), 16) or 128) * 0.3 + (tonumber(c:sub(4, 5), 16) or 128) * 0.6 +
@@ -385,6 +423,18 @@ local function show(e, q, r, k, slow)
 	-- (under others on a pile: not drawn)
 	local want = not over and not r.under and (six and "die" or i) or nil
 	local yaw = (e.view - q.a) % 360
+	if r.mark ~= q.mark then -- (a colour: its look again under it, a little wider)
+		q.mark, q.want = r.mark, nil
+		undraw(q)
+		if q.rim then
+			q.rim:Remove()
+			q.rim = nil
+		end
+		if is_color(q.mark) then
+			q.rim = select(6, K.board_copy(k.id, q.node, kit.material(q.mark)))
+			q.rim.position, q.rim.scale = V3(0, 0.8 * q.lo, 0), V3(1.16, 0.2, 1.16)
+		end
+	end
 	if want ~= q.want and (want or not slow) then
 		undraw(q)
 		for j = 1, not want and 0 or six and 6 or 1 do
@@ -519,8 +569,8 @@ local function drop_supply(h)
 end
 
 -- Words beside a spot (h keeps them), made anew when they or their place change
-local function note(e, h, str, x, z, size)
-	local key = tostring(str) .. ":" .. x .. ":" .. z .. ":" .. size
+local function note(e, h, str, x, z, size, color)
+	local key = tostring(str) .. ":" .. x .. ":" .. z .. ":" .. size .. tostring(color)
 	if key == h.note then
 		return
 	end
@@ -530,7 +580,7 @@ local function note(e, h, str, x, z, size)
 		h.text = nil
 	end
 	if str then
-		h.text = kit.text(e.top, str, {at = {x, 0.02, z}, size = size, color = "#f4f4f4"})
+		h.text = kit.text(e.top, str, {at = {x, 0.02, z}, size = size, color = color or "#f4f4f4"})
 		h.text.rotation = magic.Quaternion(90, e.view, 0)
 	end
 end
@@ -591,7 +641,7 @@ local function place(e, now)
 			q.spot, q.was, q.i, q.lay = r.spot, r.was, i, lay
 			q.top = i == #on or lay == "heap" or lay == "fan"
 			local from = r.was and b:info(r.was) or o -- (one only laid: as there)
-			show(e, q, {down = r.down, face = e.faces[r.id] or from.seen == "all" and r.face, n = r.n,
+			show(e, q, {down = r.down, mark = r.mark, face = e.faces[r.id] or from.seen == "all" and r.face, n = r.n,
 				under = lay == "pile" and i < #on - 1}, k, not now)
 			if not q.want and not e.moving[q] then
 				undraw(q)
@@ -650,8 +700,22 @@ local function place(e, now)
 	end
 	for name, f in pairs(e.fans) do
 		if f.name and f.name ~= "seat " .. b:info(name).seat then -- (somebody's)
-			local str = f.name .. ": " .. #(b.on[name] or {})
+			local label = b.labels[tostring(b:info(name).seat)]
+			local str = f.name .. ": " .. #(b.on[name] or {}) .. (label and "  " .. label or "")
 			note(e, f, str, f.x, f.z + f.d / 2 + f.size, math.min(f.size, 1.8 * f.w / #str))
+		end
+	end
+	local acts = {}
+	for _, s in ipairs(b.d.seats) do
+		acts[s.seat] = s.state == "acting" and PICK or nil
+	end
+	for s, h in pairs(e.notes) do
+		local name, label = words(e, s)
+		for i, str in ipairs({name or label or false, name and label or false}) do
+			local dx, dz = L.turned(0, (0.4 - i) * h.line, h.a)
+			h[i] = h[i] or {}
+			note(e, h[i], str, h.x + dx, h.z + dz, str and math.min(0.8 * h.line, 1.8 * h.w / #str) or 0,
+					str == name and acts[s])
 		end
 	end
 end
@@ -671,6 +735,7 @@ end
 -- The spots the server says the picked piece may go to: {[name] = true}; nil: any
 local function lit(e)
 	local v = e:shown("lit")
+	v = type(v) == "table" and v.piece == e.pick and v or e.sure
 	if e.pick and type(v) == "table" and v.piece == e.pick and type(v.spots) == "table" then
 		local l = {}
 		for _, s in ipairs(v.spots) do
@@ -720,16 +785,28 @@ local function draw_marks(e)
 		end
 	end
 	local col = colors(e)
+	local size = b.p.grid == "hex" and 0.94 or col[2] and 1 or 0.95
+	for name, m in pairs(b.marks) do -- (the rules' b:mark)
+		if is_color(m) and b:info(name) then
+			cell_mark(name, m, 0.011, size)
+			if not b:info(name).x then
+				round_mark(name, 0.40, 0.47, 0.012, m)
+			end
+		end
+	end
 	for _, name in ipairs(live(e) and e.last or {}) do
 		local o = b:info(name)
 		if o and o.x and col[1] then
 			local own = col[2] and b.p.grid ~= "hex" and (o.x + o.y) % 2 == 0 and col[2] or col[1]
-			cell_mark(name, mix(own, LAST, 0.4), 0.010, b.p.grid == "hex" and 0.94 or col[2] and 1 or 0.95)
+			cell_mark(name, mix(own, LAST, 0.4), 0.010, size)
 		end
 	end
 	local q = e.pick and (e.P[e.pick] or true)
 	if q and (q == true or q.lay ~= "fan") then
-		round_mark(q == true and e.pick or q.spot, 0.40, 0.47, 0.014, PICK)
+		-- (beside the cells: round a tile that covers its place)
+		local name = q == true and e.pick or q.spot
+		local r = (b:info(name) or {}).x and 0.40 or 0.54
+		round_mark(name, r, r + 0.07, 0.014, PICK)
 	end
 	for name in pairs(lit(e) or {}) do
 		local x, z, _, s = spot_at(e, name)
@@ -782,6 +859,24 @@ local function seats_of(e)
 	return l
 end
 
+-- One piece alone that this player can move, by the server (lit.only), while
+-- they are to act: picked for them
+local function pick_sure(e)
+	local v, on = e:shown("lit"), false
+	v = type(v) == "table" and v or {}
+	e.sure = v.only and v or (v.why or not v.of) and e.sure or nil
+	for _, s in ipairs(e.sure and seats_of(e) or {}) do
+		on = on or s.seat == my_seat(e) and s.state == "acting" and e.b:piece(e.sure.piece) ~= nil
+	end
+	e.sure = on and e.sure or nil
+	if not on and e.auto and e.pick == e.auto then
+		e.pick = nil
+	elseif on and not e.pick and not e.wait and not e.held then
+		e.pick, e.known = e.sure.piece, nil
+	end
+	e.auto = on and e.pick == e.sure.piece and e.pick or nil
+end
+
 -- The board as it is now from its state, its children and its parameters
 -- (all: laid out and drawn anew)
 local function refresh(e, all)
@@ -791,7 +886,10 @@ local function refresh(e, all)
 		return
 	end
 	local d = {params = e.params, kids = {}, seats = seats_of(e),
-		state = {pieces = e.state.pieces, stock = e.state.stock}}
+		state = {stock = e.state.stock, marks = e.state.marks, labels = e.state.labels}}
+	-- (hide_moves: as this player sees it)
+	local view = e:shown("view")
+	d.state.pieces = type(view) == "string" and view or e.state.pieces
 	for i, k in ipairs(kids) do
 		d.kids[i] = {id = k.id, name = k.name, pos = k.pos, look = k.look,
 			piece = k.params.key ~= nil and k.params or nil,
@@ -817,7 +915,8 @@ local function refresh(e, all)
 		key[#key + 1] = tostring(e.params[k])
 	end
 	for s = 1, b.seats do
-		key[#key + 1] = tostring(b.chairs[s] ~= nil and b:angle(s))
+		key[#key + 1] = tostring(b.chairs[s] ~= nil and b:angle(s)) .. tostring(b:name(s) == "seat " .. s) ..
+				tostring(b.labels[tostring(s)] ~= nil)
 	end
 	for _, o in ipairs(b.order) do -- (rows of a hand, whose the others' are)
 		key[#key + 1] = o.lay == "fan" and hand_rows(e, #(b.on[o.name] or {})) .. b:name(o.seat)
@@ -848,6 +947,10 @@ local function refresh(e, all)
 		for _, f in pairs(e.fans) do
 			drop_supply(f)
 		end
+		for _, h in pairs(e.notes) do
+			drop_supply(h[1])
+			drop_supply(h[2])
+		end
 		lay_out(e)
 		draw_board(e)
 		-- (which way a text's top points: this player's own side)
@@ -873,6 +976,7 @@ local function refresh(e, all)
 	if e.wait and (all or e.wait.done or not w or w.spot == e.wait.to) then
 		e.wait = nil
 	end
+	pick_sure(e)
 	place(e, now)
 	e.tall = 0
 	for _, q in pairs(e.P) do
@@ -946,6 +1050,7 @@ end
 
 local function truth(e)
 	e.wait, e.held = nil, nil
+	pick_sure(e)
 	place(e)
 	draw_marks(e)
 end
@@ -975,6 +1080,7 @@ local part = {
 		e.top = e.node:CreateChild("board")
 		e.marks, e.ticks = e.top:CreateChild("marks"), e.top:CreateChild("ticks")
 		e.P, e.S, e.moving, e.faces, e.fans, e.h, e.tall = {}, {}, {}, {}, {}, 0, 0
+		e.notes = {}
 		e.ratio = magic.ui.root.width / math.max(1, magic.ui.root.height)
 		e.live = K.board_live()
 		e.asked = 0
@@ -1002,8 +1108,14 @@ local part = {
 			elseif v.of == e.asked and e.wait then
 				e.wait.done, e.wait.t = true, math.min(e.wait.t, 0.3) -- (its pieces come apart from it)
 			end
+			local was = e.pick
+			pick_sure(e)
+			if e.pick ~= was then
+				place(e)
+			end
 			draw_marks(e)
-		elseif key == "pieces" or key == "stock" or key == "seats" or key == "mine" then
+		elseif key == "pieces" or key == "stock" or key == "seats" or key == "mine" or
+				key == "marks" or key == "labels" or key == "view" then
 			e.stale = true
 		end
 	end,
@@ -1052,7 +1164,9 @@ local part = {
 			local l = b.on[spot] or {}
 			id = l[#l] and e.P[l[#l].id] and l[#l].id or nil
 		end
-		local s = {id = id, spot = spot, was = e.pick}
+		-- (the first tap on one picked for them picks it, no more)
+		local s = {id = id, spot = spot, was = (e.pick ~= e.auto or e.known == e.pick) and e.pick or nil}
+		e.known = id
 		if e.pick and id ~= e.pick then
 			-- A tap where the picked one may go, on another's piece too
 			local may, p, o = lit(e), b:piece(e.pick), id and b:piece(id)

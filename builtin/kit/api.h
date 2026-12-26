@@ -109,7 +109,8 @@ namespace interface
 // control's label; drawn anew as the player rebinds; an action nobody
 // declares as written), and {value:time} (m:ss), [KIT_RECORDS]
 // {value:time1} (to a tenth: 12.3, 1:02.3; 0.0 before any) and
-// {value:int} (with {value}, a kit/ui_text's or kit/ui_bar's value; a
+// {value:int}, {value:name} (a player's or bot's name, by their by or id)
+// (with {value}, a kit/ui_text's or kit/ui_bar's value; a
 // kit/stopwatch's running time counts on in each). Any other word is drawn as
 // written, and an edit setting it, Play and get_goal_warnings warn of it
 // (kit_agents.cpp's placeholder_warnings()): a later Kit may give
@@ -217,8 +218,9 @@ namespace interface
 //              In a run it is a plain table: `for by, v in
 //              pairs(c.state.<key>)` lists every player's entry, and
 //              c.state.<key>[by] = nil clears one (a table changed in
-//              place is a set); pairs and next on c.state itself list
-//              the state's keys ([KIT_AGENT_FEEDBACK_1117]).
+//              place is a set; number keys with gaps, {[2] = 5}, come back as
+//              text, "2": use tostring(n)); pairs and next on c.state list
+//              its keys ([KIT_AGENT_FEEDBACK_1117]).
 //              An entry is dropped when the body goes ([KIT_REPORT_1123]:
 //              a guest's as they leave, a bot's as it is removed; at a
 //              game's load those of bodies not there, a guest's at a stop
@@ -723,7 +725,8 @@ namespace interface
 //   seat's by. [KIT_TABLE_IN_WORLD] Its param who "chairs": it seats those
 //   sitting on the chairs (kit/seat) among its children, not everyone here:
 //   several tables in one world, each with its players, a chair's view framed
-//   on its table; getting up is left, any chair of it again back; who sits
+//   on its table (each_seat on a tall screen: the sitter's own board), inside
+//   the room; getting up is left, any chair of it again back; who sits
 //   down mid-game watches until the next start (its `late`: takes a bot's
 //   seat, or one more seat; back tells the rules who); order "chair": as the chairs
 //   stand among its children. The roster's entity is then the chair, a
@@ -737,16 +740,12 @@ namespace interface
 //   each seated player's screen, the input new_game's (asked for a second
 //   press while others play too). While every person with a seat is away the
 //   table waits, bots or not (a phone asleep loses no game to them): no time
-//   limit runs, no turn or round begins, no timeout comes; it goes on as one of
-//   them is back, or a newcomer takes a seat (late). A seat alone away with
-//   others here is timed out as told above.
+//   limit runs, no turn or round begins, no timeout comes, until one of them is
+//   back, or a newcomer takes a seat (late).
 //   The outputs are by "app" (no player) or a player: link them
 //   by id, as a name link is dropped by "app". Hidden moves by per_player
 //   state. types/table.lua's head. [KIT_VIEW_FRAME] The others' boards as
-//   a mini-map: kit/ui_view's target (the table's entity) frames it in the
-//   view's box as kit/controls' frame would, at most fps times a second,
-//   no shadows; per player by c:set_param{player} or its input target
-//   (types/ui_view.lua's head).
+//   a mini-map: kit/ui_view's target, the table's entity.
 //   [KIT_BOARD_START] Its output says: whose turn it is in words, for a
 //   kit/ui_text. A side of a board with no seat yet is anybody's to move, so
 //   one alone plays both. kit/piece's `upright`: a piece with a top and a
@@ -758,85 +757,82 @@ namespace interface
 //   top, a slab of its own look; a kit/table beside it has the seats and
 //   turns) has cells (grid square or hex, columns and rows, or as `setup`
 //   has them) and draws and moves pieces with no Lua. Its children: a kind of
-//   piece, any entity with kit/piece (its key the letter setup has; its look,
-//   with all under it, is every piece's; not itself drawn, nor solid, in
-//   play), and places beside the cells, kit/spot (its name the spot's; one
-//   piece, a pile or a heap; holds: a supply "w*20", or pieces at the start).
+//   piece, any entity with kit/piece (its key the letter setup has; its look
+//   every piece's; not itself drawn in play), and places beside the cells,
+//   kit/spot (holds: a supply "w*20", or pieces at the start).
 //   A spot is named "x,y" (from the near left cell, 1,1), a kit/spot by its
 //   name; with each_seat "x,y seat", each seat a board of its own; a kit/spot
 //   of seat "each" "name seat". A piece is no entity: a row of the state
 //   `pieces` (client_lua/board.lua's head), 400 at most.
 //   Cards: a kind's `faces` in each of its `suits`, its `back` a colour; a
 //   kit/spot that `holds` the kind has one of each face, shuffled where not
-//   all see it (seen: all, owner, nobody). A face goes to those clients alone
-//   that may see it; get_state and the save's start have none. A hand: a
-//   kit/spot of seat each, lay fan, seen owner; `deal` from `deal_from` as a
-//   game begins. In a client's own layout one's hand is large along the bottom
-//   and the others' small at the top, with how many they have. Dice: a kind
-//   that `does` roll, its faces the die's; a tap rolls all on their spot.
+//   all see it (seen). A face goes to those clients alone that may see it. A
+//   hand: a kit/spot of seat each, lay fan, seen owner, `deal`, `deal_from`; in
+//   a client's own layout large along the bottom, the others' small at the top.
+//   Dice: a kind that `does` roll, its faces the die's.
 //   A face is drawn as its word, a playing card with suits; or by the client
-//   part of the game's type on the board: draw_face(e, face, node, kind), face
-//   the word, node on the piece's middle, its top up, to put kit.shapes and
-//   kit.text under, kind the kind's name; called only where it is seen; false:
-//   draw the word.
+//   part of the game's type on the board: draw_face(e, face, node, kind, mark),
+//   face the word, node on the piece's middle, its top up, for kit.shapes and
+//   kit.text, kind the kind's name, mark b:mark's; only where the face is seen;
+//   false: draw the word. A param's text (faces, setup) is 256 bytes at most.
 //   A player taps a piece, then where it goes, or drags it (an agent:
 //   play_input's tap and drag, or try_input's move {piece = "3,2", to =
 //   "4,3"}); the client shows it at once, the server does it or not: `who`
 //   (everyone, owner: a kind's `side` is its seat, turn), the spot's seat,
 //   `landing` (take, stack, refuse), then the game's rules; refused, it
-//   goes back and its player is told why (refused). Only a pile's top piece
+//   goes back, its player told why. Only a pile's top piece
 //   goes (a heap's any). `confirm`: it lies there until its player taps it
 //   again; till then its face is seen by those who saw it where it came from.
-//   A tap on the picked piece does its kind's `does` (flip, rotate, roll: at
-//   the first tap, as often as they like unless may_move refuses it); a player
-//   can do no other to it. What is wrong in a setup (letters of no kind, two
-//   kinds of one letter...) is said in the board's log. A random move for a
-//   bot and at timeout: of those spots_for gives; none: a roll, if may_move
-//   does not refuse it.
+//   Where the rules (spots_for) leave a player one piece alone to move, it is
+//   picked for them: a tap where it goes is enough. hide_moves (kit/table's
+//   mode all, each_seat): from a seat's first move the others are sent its board
+//   and spots as they were, till all_done; b:label, a mark on a spot, a sound
+//   and the output moved are not held back: score and mark on all_done.
+//   A tap on the picked piece does its kind's `does` (a roll at the first tap),
+//   a player no other to it. What is wrong in a setup is in the board's log.
 //   turn_to_me on, for a player with no body: a layout of their own, the board
-//   turned to their seat (each_seat: theirs large, the others' small by it).
+//   turned to their seat (each_seat: theirs large, the others' small by it, in
+//   as many columns as leave all largest, each one's name under it).
 //   Off, or with bodies in a room: all at one place in the world, each_seat's
 //   boards in a ring at full size, each turned to its seat (at its chair where
-//   there is one), so a camera, an effect or a passer-by finds them there.
+//   there is one). kit/table's frame, linked to kit/controls', frames it all;
+//   on a tall screen one's own board alone.
 //   [KIT_PIECE_RULES] The rules: the game's own type on the board's entity,
 //   with either of
 //     spots_for(c, piece, by) -> the spots it may go to, a list of names ({}:
-//       none; nil: no opinion; asked of a deck's or a stack's top too): lit as it is picked, and nothing else goes, a
-//       spot not in it refused, the one it lies on too
-//       (not asked of a taken one, on taken_to: that stays)
+//       none; nil: no opinion): lit as it is picked, and nothing else goes.
+//       Asked of every piece in play, a deck's top and a won card too (check
+//       piece.spot), but of none on taken_to: that stays
 //     may_move(c, m, by) -> false[, "why, for the player"]: m {piece, does =
-//       "move", "flip", "rotate" or "roll", from, to}. With spots_for alone a flip or
-//       a rotation is as the kind's `does` has it, not asked
+//       "move", "flip", "rotate" or "roll", from, to}. With spots_for alone a
+//       flip or a rotation is as the kind's `does` has it
 //   which only answer (no state set, no c:emit; c has id, params, state, now,
 //   players, name, log and board there). One that errs refuses that move; past
-//   their budget the rules are disabled, not the board, and no player's move
-//   goes till the type is put again, Stop or Play ("The game's rules are off";
-//   its log says why). The board's outputs are its inputs of the same names,
-//   with no links:
+//   their budget the rules are off, not the board, and no player's move goes
+//   till the type is put again, Stop or Play (its log says why). The board's
+//   outputs are its inputs of the same names, with no links:
 //     inputs = {moved = "any", taken = "any", flipped = "any", rotated = "any",
 //       rolled = "any", dealt = "any", shuffled = "string", stuck = "string"}
 //       (those it needs; "any": a table, not the output's position), each
 //       {piece = its id, kind, from, to, x, y, from_x, from_y, seat} by who did
-//       it; rolled {spot, faces = {"3", "5"}}, dealt {from, to, n: how many
-//       the one who got most got}, shuffled
-//       the spot
+//       it; rolled {spot, faces = {"3", "5"}}, dealt {from, to, n: the most
+//       one got}, shuffled the spot
 //   Onto another's piece: taken (that one), then moved. `stuck`: the turn's
 //   seat (its by) has no move, where spots_for gave a list for each piece of
-//   theirs, and no dice it may roll (so refuse a roll more by may_move, if
-//   the game rolls once a turn); asked as a turn begins and after a roll by
-//   hand. `reset` is not told. A file that names c.board has it in every
-//   handler:
+//   theirs, and no dice it may roll (so refuse a second roll by may_move);
+//   asked as a turn begins and after a roll by hand. `reset` is not told. A
+//   file that names c.board has it in every handler:
 //     b.pieces (all in play: none on taken_to), b:piece(id or spot),
 //     b:at(x, y[, seat]) (the top one or nil), b:all(spot) (from the bottom
 //     up): {id, kind, name, side, spot, x, y (nil: not on a cell), seat, rot,
-//       face, up, tentative}; kind its key, name its entity's, side its seat,
+//       face, up, tentative, mark}; kind its key, name its entity's, side its seat,
 //       up: its face is seen by all; face (with suits rank and suit too): nil
 //       in a question from a player who may not see it
 //     b:spot(x, y[, seat]) (nil: off the board), b:spots(), b:near(spot),
 //     b:lines(dir[, seat]) (1 across, 2 up right, 3 up, 4 up left; hex 1 to
 //       3): lists of spots, b:world(spot) (its place, for an effect),
-//     b:hand(by or seat) (their first spot that they alone see), b:seat(by),
-//     b:name(seat), b.seats (how many), b.stock[spot] (what is
+//     b:hand(by or seat) (their first spot that they alone see), b:seat(by)
+//       (0: watching; true in Lua), b:name(seat), b.seats (how many), b.stock[spot] (what is
 //       left of a supply; nil: no end to it)
 //     b:move(piece, spot), b:take(piece), b:add(kind, spot[, face]),
 //     b:flip(piece), b:rotate(piece[, degrees]), b:shuffle(spot), b:deal(from, to,
@@ -844,15 +840,19 @@ namespace interface
 //       -> the faces of all the dice there: as eased and
 //       with the outputs of a hand's, asking no rules and not heard again by
 //       the type that did it
-//   A link to kit/board's `roll` or `deal` (a button's) may do it several times
-//   before `rolled` or `dealt` comes to the rules, may_move not asked: link the
-//   button to an input of the rules that does it once a turn.
+//     b:mark(piece or a spot's name, "#rrggbb" to light it, a word for
+//       draw_face or nil), b:label(seat, text or nil) (by their own board or
+//       hand): seen by all, kept with the pieces, gone at a new game
+//   A button's link to kit/board's `roll` or `deal` does not ask may_move: link
+//   it to an input of the rules that does it once a turn.
 //   A turn ends with a move by hand (turn_ends move), or by the rules' own
 //   c:send(c.id, "done", nil, by) (turn_ends done: another jump first, say). A
 //   turn may run out in the middle of one: clear the rules' own state on `turn`.
+//   The limit runs on in a pause of the rules' own: a trick is cleared on the
+//   next `turn`, the table's settle the pause before it.
 //   Put kit/board on the entity before the game's type: a client part's reports
-//   go to the first type there that has one, and on `began` the board sets its
-//   pieces, then the rules hear it (else what they b:add then is gone).
+//   go to the first type there that has one, and on `began` it sets its pieces
+//   before the rules b:add theirs.
 //   Players are entities: each player has one in their scene (kind
 //   "player", made the first time they come, its id theirs from then on,
 //   1000000 and up, never handed out again),

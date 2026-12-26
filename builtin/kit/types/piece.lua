@@ -12,7 +12,7 @@ return {
 		params = {
 			key = "Its letter in the board's setup and in a kit/spot's holds: one of a-z and A-Z, another for each kind.",
 			side = "The seat (from 1) whose pieces these are; 0: anyone's.",
-			faces = "Words, one of which each piece has (\"A 2 3 4\"; a die's \"1 2 3 4 5 6\"): drawn on it as text (or by the client part of the game's type on the board: draw_face), and told only to who may see it. A spot that holds the kind has one of each. Empty: none.",
+			faces = "Words, one of which each piece has (\"A 2 3 4\"; a die's \"1 2 3 4 5 6\"): drawn on it as text (or by the client part of the game's type on the board: draw_face), and told only to who may see it. A spot that holds the kind has one of each. 256 bytes at most.",
 			suits = "Each of the faces in each of these (\"♠ ♥ ♦ ♣\": 13 faces, a pack of 52), drawn as playing cards.",
 			back = "The colour of its back (\"#2050a0\"), seen while it is face down or its face is not told; empty: as its look is.",
 			does = "What a second tap on the picked piece does: flip, rotate or nothing. roll: it is a die, and a tap rolls every die on its spot.",
