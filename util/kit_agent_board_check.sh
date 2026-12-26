@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~1.5 min, more with a cold module cache (2026-12-25)
-# covers: builtin/kit/kit_agents_view.h builtin/kit/kit_agents.cpp builtin/kit/module_agents.h builtin/kit/client_lua/module.lua builtin/kit/client_lua/controls.lua builtin/kit/types/table.lua
+# cost: ~2 min, more with a cold module cache (2026-12-27)
+# covers: builtin/chat/chat.cpp builtin/kit/kit_agents_view.h builtin/kit/kit_agents.cpp builtin/kit/module_agents.h builtin/kit/client_lua/module.lua builtin/kit/client_lua/controls.lua builtin/kit/types/table.lua
 # An agent at a board game, alone: one Workbench server, kitboss's builder
 # token (made on a headless weston's Xwayland of the check's own; then gone),
 # the server's camera playing.
@@ -29,6 +29,9 @@
 #   3. [KIT_AGENT_DRAWN] play_input's drawn: a part whose on_update answers
 #      nothing draws each frame, by its entity; the duel's board at rest
 #      none; a state changed, some, by change; a picture's by picture.
+#   4. [KIT_AGENT_CHAT] play_input's chat: each body's line in the server's
+#      chat under its name; too long, empty and past the rate refused; the
+#      account muted, the server started again: refused.
 #   Pictures: $t/fit_*.png, $t/duel_*.png, kept with KEEP_TMP=1
 #   util/kit_agent_board_check.sh
 set -u
@@ -394,6 +397,16 @@ assert 1 <= d[3]["frames"] <= 12 and "change" in d[3]["by"], d[3]
 assert "picture" in d[4]["by"], d[4]
 print("ok: play_input's drawn: nothing by a board at rest, a change's frames, a part's own")
 print("ok: two bodies at a kit/table, each its turn, its count and its own screen")
+# 4. Lines in the server's chat
+call("play_input", {"steps": [{"chat": "hello\nfrom one"}]})
+call("play_input", {"body": 2, "steps": [{"chat": "hello from two"}]})
+assert "400 at most" in refused("play_input", {"steps": [{"chat": "x" * 401}]})
+assert "an empty line" in refused("play_input", {"steps": [{"chat": ""}]})
+assert "a line of text" in refused("play_input", {"steps": [{"chat": 5}]})
+assert "chat a step" in refused("play_input", {"steps": [{"chat": "a", "wait": 1}]})
+r = refused("play_input", {"steps": [{"chat": "line %d" % i} for i in range(8)]})
+assert re.search(r"steps\[[3-5]\] did not run: chat: too many lines", r), r
+print("ok: lines in the chat, each body's under its name; too long, empty, too many refused")
 # Body 2 to another scene as body 1 plays, then body 1 too
 call("new_scene", {"name": "Other"})
 call("switch_scene", {"name": one["scene"]})
@@ -440,8 +453,41 @@ assert off(at1, r1["pos"]) < 0.3 and off(at2["pos"], r2["pos"]) < 0.5
 print("ok: a body walks, the other keeps its place")
 print("(%d calls)" % n)
 PY
+# (section 4's, on the second server: the helpers and its own)
+sed '/^# 1. The first picture/,$d' "$t/mcp.py" > "$t/muted.py"
+cat >> "$t/muted.py" <<'PY'
+join()
+r = refused("play_input", {"steps": [{"chat": "muted?"}]})
+assert "chat: a moderator has muted kitboss" in r, r
+r = refused("play_input", {"steps": [{"wait": 0.1}, {"chat": "muted?"}]})
+assert "steps[1] did not run: chat: a moderator has muted kitboss" in r, r
+print("ok: a muted account's agent says nothing")
+PY
 python3 -I "$t/mcp.py" "$url" "$tok" "$t" > "$t/mcp.log" 2>&1 ||
 	{ grep -a "^   \|^ok" "$t/mcp.log"; fail "the agent's part: $(tail -5 "$t/mcp.log") ($t/mcp.log, $SL)"; }
 grep -a "^   \|^ok" "$t/mcp.log"
-echo "PASS: an agent at a board game: the first picture of a new size fitted, two bodies of its own at a kit/table"
+for l in "<kitboss's agent> hellofrom one" "<kitboss's agent 2> hello from two" \
+		"<kitboss's agent> line 0"; do
+	grep -aqF "$l" "$SL" || fail "not said: $l ($SL)"
+done
+grep -aqF "<kitboss's agent> line 7" "$SL" && fail "lines past the rate ($SL)"
+# kitboss muted (in the save: the admin is above every moderator), the
+# server again
+kill $SERVER_PID
+wait $SERVER_PID 2>/dev/null
+python3 -I -c '
+import sqlite3, sys
+d = sqlite3.connect(sys.argv[1])
+d.execute("insert into store values (?, ?, ?)", ("chat", "mute/kitboss", b"1"))
+d.commit()' "$t/user/apps/workbench/saves/_chat/save.sqlite" || fail "the chat's save"
+SL=$t/srv2.log
+start_server "$SL" "Listening at" 300 auto \
+	bin/buildat_server -m ../apps/workbench -D "$t/user" -l 3 \
+	--sim-rate "$CHECK_RATE" || fail "the server did not come up again ($SL)"
+CHECK_PIDS+=($SERVER_PID)
+python3 -I "$t/muted.py" "http://localhost:$SERVER_PORT/api/v1/mcp" "$tok" "$t" \
+	> "$t/muted.log" 2>&1 || fail "the muted agent: $(tail -5 "$t/muted.log") ($t/muted.log, $SL)"
+grep -a "^ok" "$t/muted.log"
+grep -aqF "> muted?" "$SL" && fail "a muted agent's line was said ($SL)"
+echo "PASS: an agent at a board game: the first picture of a new size fitted, two bodies of its own at a kit/table, what its screen drew, its lines in the chat"
 # vim: set noet ts=4 sw=4:

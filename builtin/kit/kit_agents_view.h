@@ -1726,7 +1726,8 @@
 				{"actions", 'k'}, {"seconds", 'k'}, {"yaw", 'k'}, {"pitch", 'k'},
 				{"jump", 'k'}, {"use", 'k'}, {"press", 'p'}, {"row", 'p'},
 				{"try_input", 't'}, {"wait", 'w'}, {"picture", 'i'},
-				{"tap", 'a'}, {"drag", 'a'}, {"width", 0}, {"height", 0}};
+				{"tap", 'a'}, {"drag", 'a'}, {"chat", 'c'}, {"width", 0},
+				{"height", 0}};
 		char kind = 0;
 		bool wh = false;
 		for(json::Iterator it(s); s.is_object() && it; ++it){
@@ -1741,15 +1742,15 @@
 			if(it.key() == "seconds" && !s.get("drag").is_undefined())
 				continue;
 			if(kind && kind != f->second)
-				return "one of keys, press, try_input, wait, picture, tap or drag "
-						"a step ("+it.key()+" with another's fields)";
+				return "one of keys, press, try_input, wait, picture, tap, drag or "
+						"chat a step ("+it.key()+" with another's fields)";
 			kind = f->second;
 		}
 		if(!kind || (wh && kind != 'i' && kind != 'a'))
 			return "a step: {keys, seconds, ...}, {press, row}, {try_input: {id, "
 					"input, value}}, {wait: s}, {picture: true, width, height}, "
-					"{tap: [x, y], width, height} or {drag: [x0, y0, x1, y1], "
-					"seconds, width, height}";
+					"{tap: [x, y], width, height}, {drag: [x0, y0, x1, y1], "
+					"seconds, width, height} or {chat: a line}";
 		st.kind = kind;
 		if(kind == 'k')
 			return play_keys(s, st, sid);
@@ -1778,6 +1779,14 @@
 			ss_ why;
 			try_input(p, peer, st.arg, [&](const ss_ &w){ why = w; }, true);
 			return why.empty() ? why : "try_input: "+why;
+		}
+		if(kind == 'c'){
+			// [KIT_AGENT_CHAT] (its length, a mute, the rate: builtin/chat's)
+			st.arg = s.get("chat");
+			if(!st.arg.is_string())
+				return "chat: a line of text";
+			return m_server->has_module("chat") ? "" :
+					"chat: this server has no chat";
 		}
 		if(kind == 'w'){
 			const json::Value &wv = s.get("wait");
@@ -1903,6 +1912,15 @@
 				}
 				log_i(MODULE, "play_input pressed %s%s", cs(itos(id)), row ?
 						cs(" row "+itos(row)) : "");
+			}
+			if(st.kind == 'c'){
+				ss_ why = "this server has no chat";
+				chat::access(m_server, [&](chat::Interface *c){
+					why = c->say_as(m_cam.play, body_name(m_cam.body),
+							st.arg.as_string());
+				});
+				if(!why.empty())
+					return "chat: "+why;
 			}
 			if(st.kind == 't'){
 				SessionScope sc(*this, session_of_peer(w.agent));
@@ -2137,7 +2155,8 @@
 	}
 
 	// play_input's end: its actions let go, its answer and its pictures
-	void Module::play_finish(const ss_ &note, bool failed)
+	// (note by value: m_play's own, cleared here)
+	void Module::play_finish(ss_ note, bool failed)
 	{
 		const PlayWait w = m_play;
 		m_play = PlayWait();

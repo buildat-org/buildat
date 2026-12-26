@@ -293,7 +293,11 @@ namespace kit {
 				"{drag: [x0, y0, x1, y1], seconds, width, height}: a finger "
 				"down, moved and lifted in seconds (0.05 to 4, 0.3 unless "
 				"given: a swipe), for the client part whose on_press takes it "
-				"(none: nothing; it turns no camera, scrolls no list). At most "
+				"(none: nothing; it turns no camera, scrolls no list); {chat: "
+				"text}: a line in the server's chat as your body (\"<you>'s "
+				"agent\"), read by everyone in it, whatever their game, scene or "
+				"draft; under your own mute and level, 400 bytes, 5 at once and "
+				"then one a second. At most "
 				"6 s of keys, waits and drags, each new screen size 0.3 s of "
 				"them (for client parts to redraw; the first before the steps), "
 				"4 pictures. "
@@ -332,7 +336,7 @@ namespace kit {
 				"body": {"type": "integer", "minimum": 1, "maximum": 4,
 					"description": "Which body of yours plays, 1 unless given"},
 				"steps": {"type": "array", "maxItems": 16, "items": {"type": "object",
-					"description": "One of: keys...; press, row; try_input; wait; picture, width, height; tap, width, height; drag, seconds, width, height",
+					"description": "One of: keys...; press, row; try_input; wait; picture, width, height; tap, width, height; drag, seconds, width, height; chat",
 					"properties": {
 					"keys": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
 					"actions": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
@@ -350,6 +354,7 @@ namespace kit {
 						"maxItems": 2, "description": "[x, y]: pixels from the top left"},
 					"drag": {"type": "array", "items": {"type": "number"}, "minItems": 4,
 						"maxItems": 4, "description": "[x0, y0, x1, y1]: pixels, from and to"},
+					"chat": {"type": "string", "description": "A line in the server's chat"},
 					"width": {"type": "integer"}, "height": {"type": "integer"}}}},
 				"keys": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
 				"actions": {"type": "array", "items": {"type": "string"}, "maxItems": 4},

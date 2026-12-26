@@ -50,7 +50,9 @@ struct Module: public interface::Module, public Interface,
 	int m_min = 0; // index into MIN_NAMES
 	bool m_min_saved = false; // a moderator's, not the app's default
 	std::deque<ss_> m_lines;
-	std::map<size_t, std::pair<double, int64_t>> m_bucket;
+	typedef std::pair<double, int64_t> Bucket; // its fill, at (time_us())
+	std::map<size_t, Bucket> m_bucket;
+	std::map<ss_, Bucket> m_as_bucket; // say_as()'s, by owner
 	// The last report by address: a reconnect is a new peer
 	std::map<ss_, int64_t> m_last_report;
 	// Each peer's address, for a report's bucket
@@ -166,7 +168,10 @@ struct Module: public interface::Module, public Interface,
 
 	bool may_talk(size_t peer, const ss_ &name, ss_ *why = nullptr)
 	{
-		const int lv = level_of(peer);
+		return may_talk_at(level_of(peer), name, why);
+	}
+	bool may_talk_at(int lv, const ss_ &name, ss_ *why)
+	{
 		if(m_muted.count(name)){
 			if(why)
 				*why = "A moderator has muted you.";
@@ -232,6 +237,58 @@ struct Module: public interface::Module, public Interface,
 		to_all("*** "+line);
 	}
 
+	// One line, printable
+	static ss_ printable(const ss_ &s)
+	{
+		ss_ text;
+		for(char c : s)
+			if((unsigned char)c >= 32 && c != 127)
+				text += c;
+		return text;
+	}
+
+	// Whether the bucket takes a line now
+	static bool pour(Bucket &b)
+	{
+		const int64_t now = interface::os::time_us();
+		b.first = std::max(0.0, b.first - (now - b.second) / 1e6);
+		b.second = now;
+		if(b.first + 1 > BURST)
+			return false;
+		b.first += 1;
+		return true;
+	}
+
+	ss_ say_as(const ss_ &owner, const ss_ &shown, const ss_ &line)
+	{
+		const ss_ text = printable(line);
+		if(text.empty())
+			return "an empty line";
+		if(text.size() > MAX_LINE)
+			return "a line of "+std::to_string(text.size())+" bytes: "+
+					std::to_string(MAX_LINE)+" at most";
+		if(m_muted.count(owner) || m_muted.count(shown)){
+			log_i(MODULE, "%s's line refused: muted", cs(shown));
+			return "a moderator has muted "+(m_muted.count(owner) ? owner : shown);
+		}
+		ss_ why;
+		if(!may_talk_at(level_of(owner), owner, &why)){
+			log_i(MODULE, "%s's line refused: below the minimum level", cs(shown));
+			return why;
+		}
+		// (the emptied ones go)
+		const int64_t now = interface::os::time_us();
+		for(auto it = m_as_bucket.begin(); it != m_as_bucket.end();)
+			it = now - it->second.second > BURST * 1e6 ?
+					m_as_bucket.erase(it) : std::next(it);
+		if(!pour(m_as_bucket[owner]))
+			return "too many lines: "+std::to_string((int)BURST)+
+					" at once, then one a second";
+		log_i(MODULE, "<%s> %s", cs(shown), cs(text));
+		to_all("<"+shown+"> "+text);
+		return "";
+	}
+
 	void set_default_min(const ss_ &min)
 	{
 		for(int i = 0; i < 3; i++)
@@ -286,10 +343,7 @@ struct Module: public interface::Module, public Interface,
 		const bool moderator = level_of(peer) >= accounts::LV_MODERATOR;
 		if(what == "say"){
 			// One line, printable, not too long
-			ss_ text;
-			for(char c : packet.data.substr(0, MAX_LINE))
-				if((unsigned char)c >= 32 && c != 127)
-					text += c;
+			const ss_ text = printable(packet.data.substr(0, MAX_LINE));
 			if(text.empty())
 				return;
 			ss_ why;
@@ -299,13 +353,8 @@ struct Module: public interface::Module, public Interface,
 				send(peer, "chat:line", "("+why+")");
 				return;
 			}
-			const int64_t now = interface::os::time_us();
-			auto &b = m_bucket[peer];
-			b.first = std::max(0.0, b.first - (now - b.second) / 1e6);
-			b.second = now;
-			if(b.first + 1 > BURST)
+			if(!pour(m_bucket[peer]))
 				return;
-			b.first += 1;
 			log_i(MODULE, "<%s> %s", cs(name), cs(text));
 			to_all("<"+name+"> "+text);
 		} else if(what == "get"){

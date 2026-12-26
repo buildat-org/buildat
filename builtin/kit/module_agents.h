@@ -391,12 +391,12 @@
 	// picture of its screen ([KIT_PLAY_PICTURE_UI] its UI drawn over it)
 	struct PlayStep
 	{
-		char kind = 'k'; // keys, press, try_input (t), wait, picture (i), tap (a)
+		char kind = 'k'; // keys, press, try_input (t), wait, picture (i), tap (a), chat
 		sv_<ss_> cmds, actions; // keys': its drive commands, actions held
 		double secs = 0; // keys', wait's or drag's
 		double xy[2] = {0, 0}; // tap's, in its screen's wh (the last laid out's unless given)
 		double to[2] = {0, 0}; // [KIT_PART_DRAG] a drag's end: a tap (a) with secs
-		json::Value arg; // press's id or label; try_input's arguments
+		json::Value arg; // press's id or label; try_input's arguments; chat's line
 		int64_t row = 0;
 		int wh[2] = {512, 384};
 		bool settle = false; // (the flat picture: once its loading settled)
@@ -505,7 +505,7 @@
 	void on_play_done(const network::Packet &packet);
 	bool play_drawn(int64_t now);
 	void on_play_drawn(const json::Value &a);
-	void play_finish(const ss_ &note, bool failed = false);
+	void play_finish(ss_ note, bool failed = false);
 	void play_wait_end(const ss_ &why);
 	void play_end(const ss_ &why);
 	ss_ agent_state(const Peer &p, const json::Value &a, bool &failed);
