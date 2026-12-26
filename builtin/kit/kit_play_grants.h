@@ -2925,7 +2925,7 @@
 		m_solids.clear();
 		for(auto &p : m_entities){
 			const Entity &e = p.second;
-			if(!e.has_pos || e.kind == "player")
+			if(!e.has_pos || e.kind == "player" || under_piece(e))
 				continue;
 			bool may = false;
 			for(const Instance &in : e.comps){

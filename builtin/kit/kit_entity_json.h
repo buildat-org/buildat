@@ -1113,10 +1113,12 @@
 				j.set("type", in.type);
 				j.set("state", in.state);
 				// [CRAG_BEST_RESET] never the start's
-				if(for_start && !m_types[in.type].kept.empty()){
+				// ([KIT_PIECES] nor what is secret: the start is the builders')
+				const Type &ty = m_types[in.type];
+				if(for_start && (!ty.kept.empty() || !ty.secret.empty())){
 					json::Value st = json::object();
 					for(json::Iterator it(in.state); it; ++it)
-						if(!m_types[in.type].kept.count(it.key()))
+						if(!ty.kept.count(it.key()) && !ty.secret.count(it.key()))
 							st.set(it.key(), *it);
 					j.set("state", st);
 				}

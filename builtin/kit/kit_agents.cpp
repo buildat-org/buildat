@@ -804,7 +804,8 @@ namespace kit {
 				"\"number\"|\"string\"|\"bool\"|\"voxel\"|\"entity\"|\"position\", "
 				"default, min, max, choices = {...}}}; state = {name = {default, "
 				"shared = true (sent to the clients), per_player = true ({[by] = "
-				"value}, each client sent its own), kept = true (play never "
+				"value}, each client sent its own), secret = true (no agent "
+				"is told it), kept = true (play never "
 				"resets it: Play, Stop, rounds and restarts keep it, only "
 				"clear_kept clears it, or one key of it; a game's best times by "
 				"c:name(by))}}; "
@@ -831,7 +832,9 @@ namespace kit {
 				"c:after(s, name, {player = by}) set it, else nil), "
 				"on_report(c, by, value) (its client part's kit.report: a "
 				"player's word, check it), "
-				"on_params(c, changed), on_remove(c). c: "
+				"on_params(c, changed), on_remove(c); beside a kit/board, its "
+				"rules: spots_for(c, piece, by), may_move(c, m, by), c.board "
+				"(get_guide). c: "
 				"c.id, c.pos, c.params, c.state (read and write), "
 				"c:params_of(type) (the params of the same entity's component of "
 				"that type, a copy read at use, so always current; nil: none; "
@@ -2733,7 +2736,7 @@ namespace kit {
 			for(unsigned c = 0; with_state && m_session.running &&
 					it != m_entities.end() && c < cs_.size() &&
 					c < it->second.comps.size(); c++)
-				cs_[c].set("state", it->second.comps[c].state);
+				cs_[c].set("state", told_state(it->second.comps[c]));
 			// [KIT_ZONE_SHAPES] a zone's kind and shape
 			for(unsigned c = 0; it != m_entities.end() && it->second.has_pos &&
 					c < cs_.size() && c < it->second.comps.size(); c++)

@@ -1614,6 +1614,11 @@ struct Module: public interface::Module, public Interface
 	double use_range_of(const Instance &in);
 	json::Value show_of(const Entity &e);
 	bool under_parallax(const Entity &e);
+	bool under_piece(const Entity &e);
+	Instance* board_of(Entity &e);
+	Instance* rules_of(Entity &e);
+	void board_lit(const Entity &e, const Instance &in, ss_ &o);
+	json::Value told_state(const Instance &in);
 
 	// [KIT_NESTING] The entity a positioned one is under (0: a scene)
 	uint64_t parent_node_id(const Entity &e)

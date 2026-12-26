@@ -138,6 +138,7 @@ reserved text {value:...}
 reserved type kit/world
 reserved type kit/world_region
 server c.aim
+server c.board
 server c.body | [experimental]
 server c.box
 server c.children
@@ -162,6 +163,7 @@ server c.player_away
 server c.player_scene
 server c.players
 server c.pos
+server c.rules
 server c.scenes
 server c.seat
 server c.session
@@ -177,6 +179,7 @@ server c.yaw
 server c:add | (item, n, ext)
 server c:after | (seconds, name, opts)
 server c:app | (what, value)
+server c:ask | (h, by, p, m)
 server c:attach | (player, opts)
 server c:body_var | (player, key, value, opts)
 server c:child | (t) [experimental]
@@ -282,6 +285,7 @@ server handler inventory_add
 server handler inventory_count
 server handler inventory_list
 server handler inventory_take
+server handler may_move
 server handler migrate
 server handler modify_hit
 server handler on_action
@@ -316,6 +320,7 @@ server handler on_ui
 server handler on_use
 server handler on_voxel
 server handler plan
+server handler spots_for
 server handler step
 server inventory p.id
 server inventory p.items
@@ -659,6 +664,47 @@ type kit/ball param rolling_friction | {"default": 0.05, "kind": "number", "max"
 type kit/ball param substeps | {"default": 1, "kind": "number", "max": 8, "min": 1}
 type kit/ball param top_speed | {"default": 12, "kind": "number", "max": 100, "min": 0}
 type kit/ball param use | {"default": "all", "kind": "string"}
+type kit/board | version 1
+type kit/board handlers | on_input on_report on_start on_timer
+type kit/board param cell | {"default": 1, "kind": "number", "max": 16, "min": 0.05}
+type kit/board param columns | {"default": 8, "kind": "number", "max": 32, "min": 1}
+type kit/board param confirm | {"default": false, "kind": "bool"}
+type kit/board param each_seat | {"default": false, "kind": "bool"}
+type kit/board param grid | {"choices": ["square", "hex", "none"], "default": "square", "kind": "string"}
+type kit/board param landing | {"choices": ["take", "stack", "swap", "refuse"], "default": "take", "kind": "string"}
+type kit/board param lines | {"default": "", "kind": "string"}
+type kit/board param ring | {"default": 0, "kind": "number", "max": 200, "min": 0}
+type kit/board param rows | {"default": 8, "kind": "number", "max": 32, "min": 1}
+type kit/board param setup | {"default": "", "kind": "string"}
+type kit/board param squares | {"default": "#e8d0a8 #7a4a2a", "kind": "string"}
+type kit/board param taken_to | {"default": "", "kind": "string"}
+type kit/board param turn_ends | {"choices": ["move", "done"], "default": "move", "kind": "string"}
+type kit/board param turn_to_me | {"default": true, "kind": "bool"}
+type kit/board param who | {"choices": ["everyone", "owner", "turn"], "default": "everyone", "kind": "string"}
+type kit/board input began | any
+type kit/board input confirm | none
+type kit/board input flip | any
+type kit/board input move | any
+type kit/board input reset | none
+type kit/board input rotate | any
+type kit/board input round | number
+type kit/board input shuffle | string
+type kit/board input take | any
+type kit/board input timeout | string
+type kit/board input turn | string
+type kit/board output flipped | position
+type kit/board output moved | position
+type kit/board output refused | string
+type kit/board output rotated | position
+type kit/board output shuffled | string
+type kit/board output stuck | string
+type kit/board output taken | position
+type kit/board state faces
+type kit/board state lit | per_player
+type kit/board state mine | per_player
+type kit/board state n
+type kit/board state pieces | shared
+type kit/board state stock | shared
 type kit/bot | version 1
 type kit/bot handlers | on_input on_start on_timer on_ui
 type kit/bot param aim | {"default": 75, "kind": "number", "max": 100, "min": 0}
@@ -1419,6 +1465,13 @@ type kit/pickup output taken | number
 type kit/pickup state inst
 type kit/pickup state label | shared
 type kit/pickup state left
+type kit/piece | version 1
+type kit/piece handlers
+type kit/piece param does | {"choices": ["nothing", "flip", "rotate"], "default": "nothing", "kind": "string"}
+type kit/piece param faces | {"default": "", "kind": "string"}
+type kit/piece param flips_to | {"default": "", "kind": "string"}
+type kit/piece param key | {"default": "a", "kind": "string"}
+type kit/piece param side | {"default": 0, "kind": "number", "max": 32, "min": 0}
 type kit/placer | version 1
 type kit/placer handlers | on_item
 type kit/placer param consume | {"default": true, "kind": "bool"}
@@ -1625,6 +1678,12 @@ type kit/spawner input clear | none
 type kit/spawner input spawn | none
 type kit/spawner output spawned | any
 type kit/spawner state joins
+type kit/spot | version 1
+type kit/spot handlers
+type kit/spot param holds | {"default": "", "kind": "string"}
+type kit/spot param lay | {"choices": ["one", "pile", "heap"], "default": "pile", "kind": "string"}
+type kit/spot param seat | {"default": "", "kind": "string"}
+type kit/spot param seen | {"choices": ["all", "owner", "nobody"], "default": "all", "kind": "string"}
 type kit/starting_kit | version 1
 type kit/starting_kit handlers | on_give
 type kit/starting_kit param clear | {"default": false, "kind": "bool"}

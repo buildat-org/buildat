@@ -908,7 +908,7 @@
 				world_of(e->second, w);
 			json::Value st = json::object();
 			for(const Instance &in : e->second.comps)
-				st.set(in.type, in.state);
+				st.set(in.type, told_state(in));
 			r.set("state", st);
 			r.set("alive", player_alive(e->second));
 		}

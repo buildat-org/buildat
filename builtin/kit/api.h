@@ -228,6 +228,9 @@ namespace interface
 //              (across reconnects: [KIT_STABLE_BY]).
 //              Keys other than
 //              "player:<id>"/"bot:<id>" are left alone.
+//              [KIT_PIECES] secret = true: no agent is told it while
+//              Running (get_state: "(secret)") and Save as start leaves it
+//              out: hidden faces (kit/board's `faces`, `mine`).
 //              [CRAG_BEST_RESET] A kept = true one (not
 //              per_player) play never resets: Play, Stop, a round's start,
 //              Restart and a server restart keep it; it is in the runtime
@@ -733,6 +736,60 @@ namespace interface
 //   view's box as kit/controls' frame would, at most fps times a second,
 //   no shadows; per player by c:set_param{player} or its input target
 //   (types/ui_view.lua's head).
+//   [KIT_PIECES] A board and its pieces: kit/board on an entity (the table's
+//   top, a slab of its own look; a kit/table beside it has the seats and
+//   turns) has cells (grid square or hex, columns and rows, or as `setup`
+//   has them) and draws and moves pieces with no Lua. Its children: a kind of
+//   piece, any entity with kit/piece (its key the letter setup has; its look,
+//   with all under it, is every piece's; not itself drawn, nor solid, in
+//   play), and places beside the cells, kit/spot (its name the spot's; one
+//   piece, a pile or a heap; holds: a supply "w*20", or pieces at the start).
+//   A spot is named "x,y" (from the near left cell, 1,1), a kit/spot by its
+//   name; with each_seat "x,y seat", each seat a board of its own; a kit/spot
+//   of seat "each" "name seat". A piece is no entity: a row of the state
+//   `pieces` (client_lua/board.lua's head), 400 at most.
+//   A player taps a piece, then where it goes, or drags it (an agent:
+//   play_input's tap and drag, or try_input's move {piece = "3,2", to =
+//   "4,3"}); the client shows it at once, the server does it or not: `who`
+//   (everyone, owner: a kind's `side` is its seat, turn), the spot's seat,
+//   `landing` (take, stack, swap, refuse), then the game's rules; refused, it
+//   goes back and its player is told why (refused). `confirm`: it lies there
+//   until tapped again. A tap on the picked piece does its kind's `does` (flip,
+//   rotate). A random move for a bot and at timeout: of those spots_for gives.
+//   turn_to_me on, for a player with no body: a layout of their own, the board
+//   turned to their seat (each_seat: theirs large, the others' small by it).
+//   Off, or with bodies in a room: all at one place in the world, each_seat's
+//   boards in a ring at full size, each turned to its seat (at its chair where
+//   there is one), so a camera, an effect or a passer-by finds them there.
+//   [KIT_PIECE_RULES] The rules: the game's own type on the board's entity,
+//   with either of
+//     spots_for(c, piece, by) -> the spots it may go to, a list of names ({}:
+//       none; nil: no opinion): lit as it is picked, and nothing else goes
+//       (not asked of a taken one, on taken_to: that stays)
+//     may_move(c, m, by) -> false[, "why, for the player"]: m {piece, does =
+//       "move", "flip" or "rotate", from, to}
+//   which only answer (no state set, no c:emit; past their budget the rules
+//   are disabled, not the board), and the board's outputs as its inputs of the
+//   same names (moved, taken, flipped, rotated, shuffled; with no links), each
+//   {piece = its id, kind, from, to, x, y, from_x, from_y, seat} by who did it;
+//   `stuck` by the seat with no move, if it is one of its inputs. A file that
+//   names c.board has it in every handler:
+//     b.pieces (all in play: none on taken_to), b:piece(id or spot),
+//     b:at(x, y[, seat]) (the top one or nil), b:all(spot) (from the bottom
+//     up): {id, kind, name, side, spot, x, y (nil: not on a cell), seat, rot,
+//       face, up, tentative}
+//     b:spot(x, y[, seat]) (nil: off the board), b:spots(), b:near(spot),
+//     b:lines(dir[, seat]) (1 across, 2 up right, 3 up, 4 up left; hex 1 to
+//       3): lists of spots, b:world(spot) (its place, for an effect),
+//     b:seat(by), b:name(seat)
+//     b:move(piece, spot), b:take(piece), b:add(kind, spot[, face]),
+//     b:flip(piece), b:rotate(piece[, degrees]), b:shuffle(spot): as eased and
+//       with the outputs of a hand's, asking no rules and not heard again by
+//       the type that did it
+//   A turn ends with a move by hand (turn_ends move), or by the rules' own
+//   c:send(c.id, "done", nil, by) (done: another jump first, say). Put
+//   kit/board on the entity before the game's type: a client part's reports go
+//   to the first type there that has one.
 //   Players are entities: each player has one in their scene (kind
 //   "player", made the first time they come, its id theirs from then on,
 //   1000000 and up, never handed out again),

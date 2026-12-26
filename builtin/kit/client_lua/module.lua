@@ -4610,6 +4610,158 @@ do
 	end)
 end
 
+-- [KIT_PIECES] What kit/board's client part draws by (Kit's own: outside Kit API 1)
+do
+	local ok, err, lib = buildat.run_script_file("kit/board.lua")
+	assert(ok and type(lib) == "table", "kit: board.lua: " .. tostring(err))
+	M.board_lib = lib
+	-- By an entity's id: at {x, y, z} in the world, where this client's board draws
+	-- it (effects.lua's bursts); one that draws all where the server has it: none
+	M.board_warps = {}
+	function M.board_warp(at)
+		for id, f in pairs(M.board_warps) do
+			local to = P.nodes[id] and f(at)
+			if to then
+				return to
+			end
+		end
+		return at
+	end
+
+	-- An entity's children, {{id, name, params, pos = in its frame, look = has
+	-- one}...} by id; gen: another number once one of them, or what is under one,
+	-- has changed; ready: all their looks are drawn
+	local memo = {}
+	local function conj(q)
+		return magic.Quaternion(q.w, -q.x, -q.y, -q.z)
+	end
+	function M.board_kids(id)
+		local k, top = memo[id], P.nodes[id]
+		local same = k ~= nil and k.top == top and k.nodes_gen == P.nodes_gen and
+				P.changed ~= nil and k.ready
+		for nid in pairs(same and P.changed or {}) do
+			same = same and not k.ids[P.by_nid[nid] or 0]
+		end
+		if same then
+			return k
+		end
+		local l = {top = top, nodes_gen = P.nodes_gen, ready = true, ids = {}, under = {}}
+		local sig = {}
+		local inv = conj(top.node.rotation)
+		for cid, n in pairs(P.nodes) do
+			local kid, p = nil, cid
+			for _ = 1, 16 do
+				local up = p ~= 0 and P.nodes[p] and parent_id(P.nodes[p]) or 0
+				if up == id then
+					kid = p
+				end
+				p = up
+			end
+			if kid then
+				local show = type(n.show) == "table" and n.show or nil
+				l.ids[cid] = true
+				l.ready = l.ready and show ~= nil and (not show.look or n.look ~= nil)
+				sig[#sig + 1] = table.concat({cid, tostring(n.gen), tostring(n.look), tostring(n.last_text)}, ":")
+				l.under[kid] = l.under[kid] or {}
+				table.insert(l.under[kid], cid)
+				if kid == cid and show then
+					local d = inv * (n.node.position - top.node.position)
+					l[#l + 1] = {id = cid, name = show.name or "", look = show.look ~= nil,
+						params = type(show.params) == "table" and show.params or {},
+						pos = {d.x, d.y, d.z}}
+					sig[#sig + 1] = ("%d %s %.3f %.3f %.3f"):format(cid, show.name or "", d.x, d.y, d.z)
+					for key, v in pairs(l[#l].params) do
+						sig[#sig + 1] = cid .. " " .. tostring(key) .. "=" .. tostring(v)
+					end
+				end
+			end
+		end
+		table.sort(l, function(a, b) return a.id < b.id end)
+		table.sort(sig)
+		l.sig = table.concat(sig, " ")
+		l.gen = k and (k.sig == l.sig and k.gen or k.gen + 1) or 1
+		memo[id] = l
+		return l
+	end
+
+	-- A kind's look (its entity's and those under it) as a new child of a node ->
+	-- it, lo, hi, r (its bottom and top from the middle, half its width), colour.
+	-- Its boxes and spheres share the kind's materials, so many draw as one batch
+	function M.board_copy(kid, node)
+		local kn = P.nodes[kid]
+		local root = node:CreateChild("piece")
+		local lo, hi, rad, col = math.huge, -math.huge, 0, nil
+		-- (as it is turned on the board)
+		local kq, kp = conj(P.nodes[parent_id(kn)].node.rotation), kn.node.position
+		local kids = memo[parent_id(kn)]
+		for _, id in ipairs(kids and kids.under[kid] or {kid}) do
+			local n = P.nodes[id]
+			if n and n.look and n.box then
+				local sub = root:CreateChild("look")
+				local at, q = kq * (n.node.position - kp), kq * n.node.rotation * n.look_rot
+				sub.position, sub.rotation = at, q
+				-- (its box as it stands, turned)
+				local s, o = n.box.size, n.box.off
+				local up = {q * magic.Vector3(1, 0, 0), q * magic.Vector3(0, 1, 0),
+					q * magic.Vector3(0, 0, 1)}
+				local mid = at + q * v3(o)
+				local h, w, d = 0, 0, 0
+				for i = 1, 3 do
+					h = h + math.abs(up[i].y) * s[i] / 2
+					w = w + math.abs(up[i].x) * s[i] / 2
+					d = d + math.abs(up[i].z) * s[i] / 2
+				end
+				if n.box.color ~= "none" then
+					local b = sub:CreateChild("body")
+					b.position, b.scale, b.rotation = n.body.position, n.body.scale,
+							n.body.rotation
+					if n.mesh and (n.worn or n.poly or n.edge_mat or
+							n.show.look.shape == "wedge") then
+						local lists = {}
+						for i, p in ipairs(n.mesh) do
+							lists[i] = p.list
+						end
+						buildat.set_triangle_geometry(b, lists)
+						local cg = b:GetComponent("CustomGeometry")
+						for i, p in ipairs(n.mesh) do
+							cg:SetMaterial(i - 1, p.mat)
+						end
+						cg.castShadows = true
+					else
+						local m = b:CreateComponent("StaticModel")
+						m.model = magic.cache:GetResource("Model", "Models/" ..
+								(n.show.look.shape == "sphere" and "Sphere" or "Box") .. ".mdl")
+						m.material = n.mat
+						m.castShadows = true
+					end
+					lo, hi = math.min(lo, mid.y - h), math.max(hi, mid.y + h)
+					rad = math.max(rad, math.abs(mid.x) + w, math.abs(mid.z) + d)
+					col = (id == kid or not col) and n.box.color or col
+				end
+				if n.text and n.text.text ~= "" then
+					local l, t = text3d(sub, "text", n.text.faceCameraMode, 48,
+							n.show.look.text_color)
+					l.position, l.scale = n.text_node.position, n.text_node.scale
+					t.text = n.text.text
+				end
+			end
+		end
+		if hi < lo then
+			lo, hi, rad = 0, 0.05, 0.3
+		end
+		return root, lo, hi, rad, col
+	end
+
+	-- An entity's own look as it is drawn, {size, off}; nil: none
+	function M.board_look(id)
+		local n = P.nodes[id]
+		return n and n.look and n.box
+	end
+	function M.board_live()
+		return E.running and not E.editing
+	end
+end
+
 -- [KIT_PART_FLAT] kit.shapes(node, list[, {lit = true}]): flat shapes as
 -- node's CustomGeometry (each call replaces it; {} clears it), in node's own
 -- frame, coloured by vertex, unlit (lit: lit by the scene), two-sided (lit

@@ -5,7 +5,7 @@
 # covers: builtin/kit/kit.cpp builtin/kit/kit_symmetry_copies.h builtin/kit/kit_entity_json.h builtin/kit/kit_packages.h builtin/kit/kit_origins.h builtin/kit/kit_build.cpp builtin/kit/kit_build_packages.h builtin/kit/kit_build_prefabs.h builtin/kit/kit_build_edit.h builtin/kit/client_lua/editor.lua builtin/kit/client_lua/controls.lua builtin/kit/types/car.lua builtin/kit/types/car.prefab.json builtin/kit/types/seat.lua builtin/kit/types/wave.lua builtin/kit/types/prefab_copy.lua apps/workbench/**
 # [KIT_COMPONENTS] Components on one entity, on a fresh Workbench save:
 #   - A kit/part hull at the place today's car was measured at, the inspector's Add
-#     component and Remove clicked: kit/timer on and off, kit/seat (its hint), kit/car.
+#     component and Remove clicked: kit/logic on and off, kit/seat (its hint), kit/car.
 #     An undo of each kind; the refusals, each with its reason.
 #   - Driven as today's car: W from rest, S, then D and W from rest. The numbers below
 #     were measured on a kit/car of commit 316b1e65c (one type: seat, movement, look)
@@ -200,8 +200,8 @@ EOF
 	echo 'event kit_select 5'
 	printf 'frames 5\nscreenshot %s\n' "$t/add_none.png"
 	# On and off by the buttons
-	pick kit/timer
-	printf 'screenshot %s\nclick Button "Remove"\nwait_log 5000 kit editor: remove kit/timer from 5\nsync 3000\nframes 5\nscreenshot %s\n' "$t/add_timer.png" "$t/removed_timer.png"
+	pick kit/logic
+	printf 'screenshot %s\nclick Button "Remove"\nwait_log 5000 kit editor: remove kit/logic from 5\nsync 3000\nframes 5\nscreenshot %s\n' "$t/add_logic.png" "$t/removed_logic.png"
 	pick kit/seat
 	printf 'screenshot %s\n' "$t/add_seat.png"
 	pick kit/car
@@ -443,7 +443,7 @@ assert abs(pre[0]["p"][1] - RIDE) < 0.002, pre[0]
 for w_ in ("entity 5 has a kit/car", "entity 5 has a movement: kit/car", "kit/part has a place", "kit/car has no place",
 		"kit/wave goes on a placed prefab's root", 'no component "kit/door"', 'no component "kit/starting_kit"',
 		"entity 2 is a scene", "the entity's last component", "kit/seat needs a place: entity 6",
-		"entity 10 is built by 9", "added kit/wave to 14", "added kit/car to 14", "added kit/seat to 5", "added kit/car to 5", "removed kit/timer from 5"):
+		"entity 10 is built by 9", "added kit/wave to 14", "added kit/car to 14", "added kit/seat to 5", "added kit/car to 5", "removed kit/logic from 5"):
 	assert w_ in srv, w_
 # The live remove: "ear" before "spy" on 8. Removed once, spy's ticks one stream through it
 # and through the undo; spy started once in each round, ear once more for the undo

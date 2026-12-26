@@ -145,6 +145,9 @@ static const char *const CORE_VOXEL = "kit/core";
 static const char *const ENGINE_TYPE = "kit/engine";
 static const char *const RADAR_TYPE = "kit/radar";
 static const char *const TRIGGER_TYPE = "kit/trigger_zone";
+// [KIT_PIECES] kit/board, and what it hears of the kit/table beside it
+static const char *const BOARD_TYPE = "kit/board";
+static const std::set<ss_> BOARD_HEARS = {"began", "round", "turn", "timeout"};
 // [KIT_RACE_PIECES] its state `last` its scene's (share_checkpoints())
 static const char *const CHECKPOINT_TYPE = "kit/checkpoint";
 static const char *const LOBBY_TYPE = "kit/lobby"; // [KIT_LOBBY_OUT_OF_PLAY]
@@ -342,6 +345,12 @@ struct Type
 	// [KIT_ZONE_SHAPES] Its file names params_of: its runs carry the same
 	// entity's other components' parameters (c:params_of)
 	bool params_of = false;
+	// [KIT_PIECES] It is kit/board or its file names c.board: its runs carry
+	// its entity's board (board_lit)
+	bool board = false;
+	// [KIT_PIECES] The state no client nor agent is told while Running (secret =
+	// true): left out of get_state and of a start made of a round
+	std::set<ss_> secret;
 	// [KIT_SCENE_PACKAGES] It reads the listed scenes (listed = true:
 	// c.listed, each scene with a kit/scene_info listing it)
 	bool listed = false;

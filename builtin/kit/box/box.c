@@ -359,6 +359,19 @@ static int l_slice(lua_State *l)
 	return 0;
 }
 
+/* [KIT_PIECES] box_dice(n): 1...n by the host's random source ("dice <n>") */
+static int l_dice(lua_State *l)
+{
+	char q[32], b[16];
+	const int n = snprintf(q, sizeof q, "dice %d", luaL_checkint(l, 1));
+	const int got = buildat_call("kit", 3, "dice", 4, q, (unsigned)n, b, sizeof b - 1);
+	if(got < 1 || got > (int)sizeof b - 1)
+		luaL_error(l, "no random numbers");
+	b[got] = 0;
+	lua_pushnumber(l, strtod(b, 0) + 1);
+	return 1;
+}
+
 static const luaL_Reg MATH[] = {
 	{"floor", l_floor}, {"ceil", l_ceil}, {"sqrt", l_sqrt}, {"fmod", l_fmod},
 	{"sin", l_sin}, {"cos", l_cos}, {"atan", l_atan}, {"atan2", l_atan2},
@@ -373,6 +386,7 @@ static const char PRELUDE[] =
 "local log = box_log\n"
 "local mark = box_mark\n"
 "local voxels_read = box_voxels\n"
+"local dice = box_dice\n"
 "local smeta = getmetatable('')\n"
 "smeta.__metatable = false\n"
 "local math_lib = box_math\n"
@@ -457,6 +471,8 @@ static const char PRELUDE[] =
 "local function json(v) local out = {} enc(v, out, 0) return table.concat(out) end\n"
 "-- The movement library (request \"L\"): the steps'; [KIT_GUIDE_STATIONS] c.aim\n"
 "local move\n"
+"-- [KIT_PIECES] c.board's (request \"P\")\n"
+"local board_lib\n"
 "local function define(name, src)\n"
 "	if src:byte(1) == 27 then error(name .. ': a precompiled chunk is refused', 0) end\n"
 "	local f = assert(loadstring(src, '=' .. name))\n"
@@ -644,6 +660,45 @@ static const char PRELUDE[] =
 "		if #sends >= 64 then error('send: 64 a run at most', 2) end\n"
 "		sends[#sends + 1] = {tonumber(id) or 0, tostring(input), value == nil and NULL or value, type(by) == 'string' and by or NULL,\n"
 "			type(opts) == 'table' and opts.kit == false}\n"
+"	end\n"
+"	-- [KIT_PIECES] Its entity's board (client_lua/board.lua's L.open). An act\n"
+"	-- of kit/board's own goes to its links and the game's types, one of a\n"
+"	-- game's type (after the run) to the links alone\n"
+"	local board, acts, own = nil, {}, req.type == 'kit/board'\n"
+"	if req.board then\n"
+"		local d = req.board\n"
+"		d.random, d.at, d.yaw, d.by = dice, req.pos, req.yaw, req.player\n"
+"		d.on_act = own and function(name, place, v)\n"
+"			c:emit(name, place, d.by)\n"
+"			c:send(c.id, name, v, d.by, {kit = false})\n"
+"		end or function(name, place) acts[#acts + 1] = {name, place} end\n"
+"		board = board_lib.open(d)\n"
+"		c.board = board\n"
+"	end\n"
+"	-- kit/board's question to the game's rules (a type on its entity): what\n"
+"	-- the function returned, asked for a player (by) and a piece\n"
+"	local asker\n"
+"	if own then\n"
+"		local r = req.rules\n"
+"		c.rules = r and {stuck = r.stuck, spots_for = types[r.type].spots_for ~= nil, may_move = types[r.type].may_move ~= nil} or {}\n"
+"		function c:ask(h, by, p, m)\n"
+"			local f = r and types[r.type][h]\n"
+"			if type(f) ~= 'function' then return nil end\n"
+"			if not asker then\n"
+"				asker = {id = req.id, params = r.params or {}, state = r.state or {}, now = req.now or 0,\n"
+"					players = req.players, name = c.name, board = board}\n"
+"				function asker:log(...) log(r.type .. ' ' .. tostring(req.id) .. ': ' .. line(...)) end\n"
+"			end\n"
+"			board.view = by\n"
+"			p = board:piece(p)\n"
+"			if m then m.piece = p end\n"
+"			mark('P')\n"
+"			local a, b\n"
+"			if m then a, b = f(asker, m, by) else a, b = f(asker, p, by) end\n"
+"			mark('p')\n"
+"			board.view = nil\n"
+"			return a, b\n"
+"		end\n"
 "	end\n"
 "	function c:count(item, ext) return inv.count(item, ext) end\n"
 "	function c:has(item, n, ext) return inv.count(item, ext) >= (tonumber(n) or 1) end\n"
@@ -1084,6 +1139,9 @@ static const char PRELUDE[] =
 "	-- [KIT_TOOLS_1] a hit's modifier: the hit as it goes on\n"
 "	if req.handler == 'modify_hit' and type(r1) == 'table' then fx.hit = r1 end\n"
 "	state_done()\n"
+"	local bs = board and board:save()\n"
+"	if own then for k, v in pairs(bs or {}) do sets[#sets + 1] = {k, v} end\n"
+"	elseif bs or #acts > 0 then fx.board = {set = bs or {}, acts = acts} end\n"
 "	fx.set = sets\n"
 "	fx.emit = emits\n"
 "	if #spawns > 0 then fx.spawn = spawns end\n"
@@ -1143,6 +1201,12 @@ static const char PRELUDE[] =
 "		setfenv(f, {math = math_lib, ipairs = ipairs, pairs = pairs, type = type,\n"
 "			tostring = tostring, tonumber = tonumber, setmetatable = setmetatable})\n"
 "		move = f()\n"
+"		return 'true'\n"
+"	elseif op == 'P' then\n"
+"		local f = assert(loadstring(s:sub(2), '=board'))\n"
+"		setfenv(f, {math = math_lib, ipairs = ipairs, pairs = pairs, type = type, error = error,\n"
+"			tostring = tostring, tonumber = tonumber, setmetatable = setmetatable, table = table, string = string})\n"
+"		board_lib = f()\n"
 "		return 'true'\n"
 "	elseif op == 'N' then\n"
 "		box_seed(tonumber(s:sub(2)) or 0)\n"
@@ -1225,6 +1289,8 @@ static int f_open(lua_State *l)
 	lua_setglobal(l, "box_slice");
 	lua_pushcfunction(l, l_voxels);
 	lua_setglobal(l, "box_voxels");
+	lua_pushcfunction(l, l_dice);
+	lua_setglobal(l, "box_dice");
 	lua_newtable(l);
 	luaL_register(l, NULL, MATH);
 	lua_setglobal(l, "box_math");

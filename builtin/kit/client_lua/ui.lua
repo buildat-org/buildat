@@ -794,7 +794,9 @@ local function own_lift(name, V, x0, x1)
 	local over = name == "item_line" and 1 or name == "health" and 2 or
 			name == "hint" and 3 or nil
 	if over and now - hotbar_lift[2] < 500000 then
-		if hotbar_lift[1] > lift then
+		-- (one placed in this very frame is still there: asked for then, each
+		-- such frame asked for another, two or four a second at rest)
+		if hotbar_lift[1] > lift and now - hotbar_lift[2] > 100000 then
 			M.wake(0.502 - (now - hotbar_lift[2]) / 1e6)
 		end
 		lift = math.max(lift, hotbar_lift[1])

@@ -1,0 +1,900 @@
+-- [KIT_PIECES] kit/board drawn and played: its cells, its pieces (copies of
+-- their kinds' looks), the spots a picked piece may go to. A tap picks a piece
+-- and one on a spot moves it there, or it is dragged; the wish goes to the
+-- server (types/board.lua), shown done at once and taken back if refused.
+-- Frames are asked for only while something moves.
+-- **Two layouts**: everything where the server has it (B:place: a board for each
+-- seat in a ring, each before its seat), or, for a player with no body
+-- (kit/controls' body false) and turn_to_me on, this player's own: the board
+-- turned to their seat, or their own board large and near, the others' small
+-- beyond it (a tall screen) or beside it (a wide one)
+local kit = require("buildat/module/kit")
+local magic = require("buildat/extension/urho3d")
+local K = kit.internal
+local L = K.board_lib
+local V3 = magic.Vector3
+local MOVE, WAIT, SMALL = 0.35, 1.5, 0.5 -- s a move takes, s a wish is shown, the others' size
+local GOOD, PICK, LAST = "#48b070", "#f4d060", "#d8c468"
+
+local function live(e)
+	return K.board_live() and e.state.pieces ~= nil
+end
+
+-- "#rrggbb" mixed with another, k of it
+local function mix(a, b, k)
+	local r = "#"
+	for i = 2, 6, 2 do
+		local x, y = tonumber(a:sub(i, i + 1), 16) or 128, tonumber(b:sub(i, i + 1), 16) or 128
+		r = r .. string.format("%02x", math.floor(x + (y - x) * k + 0.5))
+	end
+	return r
+end
+
+local function colors(e)
+	local l = {}
+	for c in tostring(e.params.squares or ""):gmatch("#%x%x%x%x%x%x") do
+		l[#l + 1] = c
+	end
+	return l
+end
+
+-- The seat this player has at the board's kit/table; 0: none
+local function my_seat(e)
+	return e.b:seat("player:" .. tostring(e.you))
+end
+
+-- ---- Where things are drawn
+
+-- A board area's place: x, z, its turn and its size (seat 0: the only one)
+local function area(e, seat)
+	local a = e.areas[seat]
+	if a then
+		return a[1], a[2], a[3], a[4]
+	end
+	return 0, 0, e.turn, 1
+end
+
+-- A spot's: x, z, its turn, its size
+local function spot_at(e, name)
+	local b, o = e.b, e.b:info(name)
+	if not o then
+		return nil
+	end
+	if b.p.each_seat and o.seat > 0 and (o.x or o.each) then
+		local x, z = b:place(name, true)
+		local ax, az, a, s = area(e, o.seat)
+		x, z = L.turned(x * s, z * s, a)
+		return ax + x, az + z, a, s
+	end
+	local x, z, a = b:place(name)
+	if o.look and not o.each then
+		return x, z, a, 1 -- (a tray's own look stands where it was placed: with it)
+	end
+	x, z = L.turned(x, z, e.turn)
+	return x, z, a + e.turn, 1
+end
+
+-- The size of a kit/spot's mat, across and deep
+local function mat(b, o)
+	if o.lay == "heap" then
+		return 2.2 * b.cell, 2.2 * b.cell
+	end
+	return b.cell * 0.94, b.cell * (o.supply and 1.3 or 0.94)
+end
+
+local function lay_out(e)
+	local b, p = e.b, e.b.p
+	local own = p.turn_to_me ~= false and K.no_body()
+	local seat = my_seat(e)
+	e.own, e.areas, e.turn = own, {}, 0
+	if own and not p.each_seat and seat > 0 then
+		e.turn = -b:angle(seat, true)
+	end
+	local q = nil -- (what the view frames)
+	local function box(x0, z0, x1, z1)
+		q = q or {x0, z0, x1, z1}
+		q[1], q[2] = math.min(q[1], x0), math.min(q[2], z0)
+		q[3], q[4] = math.max(q[3], x1), math.max(q[4], z1)
+	end
+	local function spots()
+		for _, o in ipairs(b.order) do
+			if not (p.each_seat and o.each) then
+				local x, z, a = spot_at(e, o.name)
+				local w, d = mat(b, o)
+				if a % 180 > 45 and a % 180 < 135 then
+					w, d = d, w
+				end
+				box(x - w / 2, z - d / 2, x + w / 2, z + d / 2)
+			end
+		end
+	end
+	local g = b.cell * 0.4
+	if not p.each_seat then
+		if b.shape.w > 0 then
+			local w, d = b.shape.w * b.cell / 2, b.shape.h * b.dy / 2 + (b.cell - b.dy) / 2
+			if e.turn % 180 ~= 0 then
+				w, d = d, w
+			end
+			box(-w, -d, w, d)
+		end
+		spots()
+	elseif not own then
+		for s = 1, b.seats do
+			local x, z = L.turned(0, -b:ring(), b:angle(s))
+			e.areas[s] = {x, z, b:angle(s), 1}
+			local u = b:extent()
+			local r = math.max(-u[1], -u[2], u[3], u[4])
+			box(x - r, z - r, x + r, z + r)
+		end
+		spots()
+	else
+		local mine = seat > 0 and seat or 1
+		local u = b:extent()
+		-- (nobody's spots where they are, one's own board there or before them)
+		spots()
+		local z = 0
+		if q and q[1] < u[3] and q[3] > u[1] and q[2] < u[4] and q[4] > u[2] then
+			z = q[2] - g - u[4]
+		end
+		e.areas[mine] = {0, z, 0, 1}
+		box(u[1], z + u[2], u[3], z + u[4])
+		-- (the others' in rows as long as what is there: beyond it, or beside it)
+		local w, d = (u[3] - u[1]) * SMALL, (u[4] - u[2]) * SMALL
+		local mx, mz = (u[1] + u[3]) / 2 * SMALL, (u[2] + u[4]) / 2 * SMALL
+		local tall, n, k = e.ratio < 1, b.seats - 1, 0
+		local len = tall and q[3] - q[1] or q[4] - q[2]
+		local per = math.max(1, math.floor((len + g) / ((tall and w or d) + g) + 1e-6))
+		local x1, z1, xm = q[3], q[4], (q[1] + q[3]) / 2
+		for i = 1, n do
+			local s = (mine + i - 1) % b.seats + 1
+			local row, at = math.floor(k / per), k % per
+			local x, z
+			if tall then
+				local m = math.min(per, n - row * per)
+				x = xm + (at - (m - 1) / 2) * (w + g)
+				z = z1 + g + d / 2 + row * (d + g)
+			else
+				x = x1 + g + w / 2 + row * (w + g)
+				z = z1 - d / 2 - at * (d + g)
+			end
+			k = k + 1
+			e.areas[s] = {x - mx, z - mz, 0, SMALL}
+			box(x - w / 2, z - d / 2, x + w / 2, z + d / 2)
+		end
+	end
+	q = q or {-1, -1, 1, 1}
+	local look = K.board_look(e.id)
+	if look and not (own and p.each_seat) then
+		box(look.off[1] - look.size[1] / 2, look.off[3] - look.size[3] / 2,
+				look.off[1] + look.size[1] / 2, look.off[3] + look.size[3] / 2)
+	end
+	e:frame_box({q[1], e.h - 0.05, q[2], q[3], e.h + 0.3 * b.cell, q[4]})
+	-- (bursts where the server has a spot go to where it is here)
+	K.board_warps[e.id] = own and (e.turn ~= 0 or p.each_seat) and function(at)
+		local l = e.node.worldTransform:Inverse() * V3(at[1], at[2], at[3])
+		for _, name in ipairs(b:spots()) do
+			local x, z = b:place(name)
+			if math.abs(x - l.x) < 0.05 * b.cell and math.abs(z - l.z) < 0.05 * b.cell and
+					math.abs(l.y) < 4 then
+				x, z = spot_at(e, name)
+				l = e.node.worldTransform * V3(x, l.y, z)
+				return {l.x, l.y, l.z}
+			end
+		end
+	end or nil
+end
+
+-- ---- The board
+
+local function rect(x, z, w, d, y, c)
+	return {pts = {{x - w / 2, z - d / 2}, {x + w / 2, z - d / 2}, {x + w / 2, z + d / 2},
+		{x - w / 2, z + d / 2}}, y = y, color = c}
+end
+local function frame(l, x, z, w, d, t, y, c)
+	l[#l + 1] = rect(x, z - d / 2 + t / 2, w, t, y, c)
+	l[#l + 1] = rect(x, z + d / 2 - t / 2, w, t, y, c)
+	l[#l + 1] = rect(x - w / 2 + t / 2, z, t, d - 2 * t, y, c)
+	l[#l + 1] = rect(x + w / 2 - t / 2, z, t, d - 2 * t, y, c)
+end
+local function cell_shape(b, x, z, size, y, c)
+	if b.p.grid == "hex" then
+		return {at = {x, z}, r = size * b.cell / math.sqrt(3), sides = 6, angle = 30, y = y, color = c}
+	end
+	return rect(x, z, size * b.cell, size * b.cell, y, c)
+end
+
+local function draw_board(e)
+	local b, p, col = e.b, e.b.p, colors(e)
+	local cells = {}
+	local dark = col[2] or col[1] and mix(col[1], "#000000", 0.35) or "#604830"
+	if col[1] then
+		local hex = p.grid == "hex"
+		if not hex and b.shape.w > 0 and b.p.setup:find("_", 1, true) == nil then
+			cells[1] = rect(0, 0, (b.shape.w + 0.12) * b.cell, (b.shape.h + 0.12) * b.cell, 0.002,
+					mix(dark, "#000000", 0.3))
+		end
+		for y, r in ipairs(b.shape.rows) do
+			for x = 1, r.n do
+				if not r.holes[x] then
+					local cx, cz = b:cell_at(x, y)
+					if hex then
+						cells[#cells + 1] = cell_shape(b, cx, cz, 1.06, 0.004, dark)
+						cells[#cells + 1] = cell_shape(b, cx, cz, 0.94, 0.006, col[1])
+					else
+						cells[#cells + 1] = cell_shape(b, cx, cz, col[2] and 1 or 0.95, 0.004,
+								col[2] and (x + y) % 2 == 0 and col[2] or col[1])
+					end
+				end
+			end
+		end
+	end
+	local line = tostring(p.lines or ""):match("^#%x%x%x%x%x%x$")
+	for d = 1, line and (p.grid == "hex" and 3 or p.grid == "square" and 4) or 0 do
+		for _, l in ipairs(p.grid == "square" and d % 2 == 0 and {} or b:lines(d, 1)) do
+			local x0, z0 = b:place(l[1], true)
+			local x1, z1 = b:place(l[#l], true)
+			local len = math.sqrt((x1 - x0) ^ 2 + (z1 - z0) ^ 2)
+			if len > 0 then
+				local t = 0.018 * b.cell / len
+				local nx, nz = (z1 - z0) * t, (x0 - x1) * t
+				cells[#cells + 1] = {pts = {{x0 + nx, z0 + nz}, {x1 + nx, z1 + nz},
+					{x1 - nx, z1 - nz}, {x0 - nx, z0 - nz}}, y = 0.008, color = line}
+			end
+		end
+	end
+	for _, n in ipairs(e.grounds or {}) do
+		n:Remove()
+	end
+	e.grounds = {}
+	local function ground(x, z, a, s, list)
+		local n = e.top:CreateChild("cells")
+		n.position, n.rotation, n.scale = V3(x, 0, z), magic.Quaternion(0, a, 0), V3(s, 1, s)
+		kit.shapes(n, list, {lit = true})
+		e.grounds[#e.grounds + 1] = n
+	end
+	for s = p.each_seat and 1 or 0, p.each_seat and b.seats or 0 do
+		local x, z, a, k = area(e, s)
+		if #cells > 0 then
+			ground(x, z, a, k, cells)
+		end
+	end
+	-- (a kit/spot with no look of its own: a frame where it is)
+	local looks = {}
+	for _, k in ipairs(e.kids) do
+		looks[k.id] = k.look
+	end
+	for _, o in ipairs(b.order) do
+		if not looks[o.id] then
+			local l, x, z, a, s = {}, spot_at(e, o.name)
+			local w, d = mat(b, o)
+			frame(l, 0, o.supply and -0.18 * b.cell or 0, w, d, 0.05 * b.cell, 0.004, dark)
+			ground(x, z, a, s, l)
+		end
+	end
+end
+
+-- ---- The pieces
+
+-- Where the i-th of n pieces on a spot is, over it: dx, y, dz, its size
+local function in_spot(b, o, i, n, h, r)
+	if o.lay == "heap" then
+		local step = 0.52 * b.cell
+		local k = (i - 1) % 16
+		return (k % 4 - 1.5) * step, math.floor((i - 1) / 16) * h * 0.6,
+				(1.5 - math.floor(k / 4)) * step, math.min(0.6, 0.24 * b.cell / math.max(r, 0.01))
+	end
+	return 0, (i - 1) * math.min(h, 1.5 * b.cell / n), 0, 1
+end
+
+local function face_text(e, q, r, k)
+	local word = not r.down and k.faces[r.face] or nil
+	if word == q.word then
+		return
+	end
+	q.word = word
+	if q.text then
+		q.text:Remove()
+		q.text = nil
+	end
+	if word then
+		local c = tostring(q.col or "#808080")
+		local lum = (tonumber(c:sub(2, 3), 16) or 128) * 0.3 + (tonumber(c:sub(4, 5), 16) or 128) * 0.6 +
+				(tonumber(c:sub(6, 7), 16) or 128) * 0.1
+		q.text = kit.text(q.node, word, {at = {0, q.hi + 0.01, 0},
+			size = math.min(1.1 * q.r, 2.8 * q.r / #word), color = lum > 110 and "#202020" or "#f4f4f4"})
+	end
+end
+
+-- A piece to a place; at once, or eased from where it is
+local function send(e, q, x, y, z, a, s, slow)
+	if q.x == x and q.y == y and q.z == z and q.a == a and q.s == s then
+		return
+	end
+	q.x, q.y, q.z, q.a, q.s = x, y, z, a, s
+	if slow and q.at then
+		local f = q.at
+		q.from, q.k = {f[1], f[2], f[3], f[4], f[5]}, 0
+		local d = math.sqrt((x - f[1]) ^ 2 + (z - f[3]) ^ 2)
+		-- (one in the hand comes down with no arc)
+		q.arc = q.held and 0 or d > 0.3 * e.b.cell and math.min(1.2 * e.b.cell, 0.35 * e.b.cell + 0.1 * d) or 0
+		e.moving[q] = true
+	else
+		q.from = nil
+		q.at = {x, y, z, a, s}
+		q.node.position, q.node.rotation, q.node.scale = V3(x, y, z), magic.Quaternion(0, a, 0),
+				V3(s, s, s)
+		e.moving[q] = nil
+	end
+end
+
+local function step(e, dt)
+	for q in pairs(e.moving) do
+		q.k = math.min(1, q.k + math.min(dt, 0.1) / MOVE)
+		local k, f, a = q.k * q.k * (3 - 2 * q.k), q.from, q.at
+		-- (the short way round)
+		local da = (q.a - f[4] + 180) % 360 - 180
+		a[1], a[3] = f[1] + (q.x - f[1]) * k, f[3] + (q.z - f[3]) * k
+		a[2] = f[2] + (q.y - f[2]) * k + q.arc * 4 * k * (1 - k)
+		a[4], a[5] = f[4] + da * k, f[5] + (q.s - f[5]) * k
+		q.node.position = V3(a[1], a[2], a[3])
+		q.node.rotation = magic.Quaternion(0, a[4], 0)
+		q.node.scale = V3(a[5], a[5], a[5])
+		if q.k >= 1 then
+			e.moving[q] = nil
+			a[4] = q.a
+			if q.gone then
+				q.node:Remove()
+			end
+		end
+	end
+	return next(e.moving) ~= nil
+end
+
+local function make(e, k)
+	local n, lo, hi, r, col = K.board_copy(k.id, e.top)
+	return {node = n, k = k.key, lo = lo, hi = hi, r = r, col = col}
+end
+
+-- Where piece q is drawn, the i-th of n on a spot
+local function target(e, q, name, i, n, rot)
+	local x, z, a, s = spot_at(e, name)
+	local o = e.b:info(name)
+	local dx, y, dz, k = in_spot(e.b, o, i, n, q.hi - q.lo, q.r)
+	dx, dz = L.turned(dx * s, dz * s, a)
+	s = s * k
+	local up = q.id ~= nil and e.pick == q.id and 0.18 * e.b.cell or 0
+	return x + dx, (y - q.lo) * s + 0.01 + up, z + dz, a + (rot or 0), s
+end
+
+-- Every piece to where the state has it (now: at once)
+local function place(e, now)
+	local b = e.b
+	local seen = {}
+	for _, r in ipairs(b:index()) do
+		local k = b.kinds[r.k]
+		if k and b:info(r.spot) then
+			local q, new = e.P[r.id], nil
+			if q and q.k ~= r.k then -- (a man now a king)
+				new = make(e, k)
+				new.at = q.at
+				q.node:Remove()
+				e.moving[q] = nil
+				q = new
+			elseif not q then
+				q = make(e, k)
+				new = q
+				for _, o in ipairs(not now and b.order or {}) do
+					if o.supply == r.k and not q.at then
+						local x, z, a, s = spot_at(e, o.name)
+						q.at = {x, 0.3 * b.cell, z, a, s}
+					end
+				end
+			end
+			q.id, e.P[r.id], seen[r.id] = r.id, q, true
+			local on = b.on[r.spot]
+			local i = 1
+			while on[i] ~= r do
+				i = i + 1
+			end
+			if e.held ~= r.id then
+				local x, y, z, a, s = target(e, q, r.spot, i, #on, r.rot)
+				send(e, q, x, y, z, a, s, not now)
+				q.held = nil
+			end
+			q.spot, q.was, q.top = r.spot, r.was, i == #on
+			face_text(e, q, {down = r.down, face = r.face or e.faces[r.id]}, k)
+			if q.text then
+				q.text.rotation = magic.Quaternion(90, (e.view - q.a) % 360, 0)
+			end
+		end
+	end
+	for id, q in pairs(e.P) do
+		if not seen[id] then
+			e.P[id] = nil
+			if now or not q.at then
+				q.node:Remove()
+				e.moving[q] = nil
+			else
+				q.gone = true
+				send(e, q, q.x, q.y, q.z, q.a, 0.01, true)
+			end
+		end
+	end
+	-- The supplies: some of theirs, and how many are left
+	for _, o in ipairs(b.order) do
+		if o.supply and b.kinds[o.supply] then
+			local h, left = e.S[o.name], b.stock[o.name]
+			local n = math.min(3, left or 3)
+			if not h then
+				h = {}
+				e.S[o.name] = h
+			end
+			for i = n + 1, 3 do
+				if h[i] then
+					h[i].node:Remove()
+					h[i] = nil
+				end
+			end
+			local x, z, a, s = spot_at(e, o.name)
+			for i = 1, n do
+				local q = h[i] or make(e, b.kinds[o.supply])
+				h[i] = q
+				local d = ({{-0.16, 0.1}, {0.18, 0.06}, {0.01, 0}})[i]
+				local dx, dz = L.turned(d[1] * b.cell * s, d[2] * b.cell * s, a)
+				local up = e.pick == o.name and i == n and 0.18 * b.cell or 0
+				if not (e.held == o.name and i == n) then
+					send(e, q, x + dx, ((i == 3 and q.hi - q.lo or 0) - q.lo) * 0.8 * s + 0.01 + up,
+							z + dz, a, 0.8 * s, not now)
+				end
+			end
+			if h.left ~= left or h.x ~= x or h.z ~= z then
+				h.left, h.x, h.z = left, x, z
+				if h.text then
+					h.text:Remove()
+					h.text = nil
+				end
+				if left then
+					local tx, tz = L.turned(0, -0.68 * b.cell * s, a)
+					h.text = kit.text(e.top, tostring(left), {at = {x + tx, 0.02, z + tz},
+						size = 0.32 * b.cell * s, color = "#f4f4f4"})
+					h.text.rotation = magic.Quaternion(90, e.view, 0)
+				end
+			end
+		end
+	end
+end
+
+-- ---- What is lit
+
+local function ring(l, x, z, r0, r1, y, c)
+	local n = 24
+	for i = 0, n - 1 do
+		local a, d = i * 2 * math.pi / n, (i + 1) * 2 * math.pi / n
+		l[#l + 1] = {pts = {{x + r0 * math.cos(a), z + r0 * math.sin(a)},
+			{x + r1 * math.cos(a), z + r1 * math.sin(a)}, {x + r1 * math.cos(d), z + r1 * math.sin(d)},
+			{x + r0 * math.cos(d), z + r0 * math.sin(d)}}, y = y, color = c}
+	end
+end
+
+-- The spots the server says the picked piece may go to: {[name] = true}; nil: any
+local function lit(e)
+	local v = e:shown("lit")
+	if e.pick and type(v) == "table" and v.piece == e.pick and type(v.spots) == "table" then
+		local l = {}
+		for _, s in ipairs(v.spots) do
+			l[s] = true
+		end
+		return l
+	end
+end
+
+local function draw_marks(e)
+	local b, l = e.b, {}
+	local c = b.cell
+	local function cell_mark(name, color, y, size)
+		local x, z, a, s = spot_at(e, name)
+		if not x or not b:info(name).x then
+			return
+		end
+		local m = cell_shape(b, 0, 0, size, y, color)
+		if m.pts then
+			for _, p in ipairs(m.pts) do
+				local px, pz = L.turned(p[1] * s, p[2] * s, a)
+				p[1], p[2] = x + px, z + pz
+			end
+		else
+			m.at, m.r, m.angle = {x, z}, m.r * s, m.angle - a
+		end
+		l[#l + 1] = m
+	end
+	local col = colors(e)
+	for _, name in ipairs(live(e) and e.last or {}) do
+		local o = b:info(name)
+		if o and o.x and col[1] then
+			local own = col[2] and b.p.grid ~= "hex" and (o.x + o.y) % 2 == 0 and col[2] or col[1]
+			cell_mark(name, mix(own, LAST, 0.4), 0.010, b.p.grid == "hex" and 0.94 or col[2] and 1 or 0.95)
+		end
+	end
+	local q = e.pick and (e.P[e.pick] or true)
+	if q then
+		local x, z, _, s = spot_at(e, q == true and e.pick or q.spot)
+		if x then
+			ring(l, x, z, 0.40 * c * s, 0.47 * c * s, 0.014, PICK)
+		end
+	end
+	for name in pairs(lit(e) or {}) do
+		local x, z, _, s = spot_at(e, name)
+		if x then
+			if b.on[name] and #b.on[name] > 0 then
+				ring(l, x, z, 0.40 * c * s, 0.47 * c * s, 0.014, GOOD)
+			else
+				l[#l + 1] = {at = {x, z}, r = 0.17 * c * s, sides = 20, y = 0.014, color = GOOD}
+			end
+		end
+	end
+	if e.hover then
+		local x, z, _, s = spot_at(e, e.hover)
+		if x then
+			ring(l, x, z, 0.44 * c * s, 0.5 * c * s, 0.016, PICK)
+		end
+	end
+	-- (laid tentatively: a tick at it, over all)
+	local t = {}
+	local seat = my_seat(e)
+	for _, p in pairs(e.P) do
+		local o = p.was and b:info(p.spot)
+		if o and (o.seat == 0 or o.seat == seat) then
+			local x, z, _, s = spot_at(e, p.spot)
+			local k = 0.21 * c * s
+			x, z = x + 0.3 * c * s, z + 0.3 * c * s
+			t[#t + 1] = {at = {x, z}, r = 1.18 * k, sides = 24, y = 0, color = "#ffffff"}
+			t[#t + 1] = {at = {x, z}, r = k, sides = 24, y = 0.004, color = "#2f9e5c"}
+			for _, w in ipairs({{-0.55, 0.02, -0.15, -0.42}, {-0.15, -0.42, 0.58, 0.42}}) do
+				local dx, dz = w[3] - w[1], w[4] - w[2]
+				local n = 0.12 / math.sqrt(dx * dx + dz * dz)
+				local nx, nz = -dz * n, dx * n
+				t[#t + 1] = {pts = {{x + (w[1] + nx) * k, z + (w[2] + nz) * k},
+					{x + (w[3] + nx) * k, z + (w[4] + nz) * k}, {x + (w[3] - nx) * k, z + (w[4] - nz) * k},
+					{x + (w[1] - nx) * k, z + (w[2] - nz) * k}}, y = 0.008, color = "#ffffff"}
+			end
+		end
+	end
+	kit.shapes(e.marks, l, {lit = true})
+	e.ticks.position = V3(0, e.tall + 0.05, 0)
+	kit.shapes(e.ticks, t)
+end
+
+-- ---- As the state has it
+
+local function seats_of(e)
+	local l = {}
+	for _, s in ipairs(type(e.state.seats) == "table" and e.state.seats or {}) do
+		if (tonumber(s.seat) or 0) > 0 then
+			l[#l + 1] = s
+		end
+	end
+	return l
+end
+
+-- The board as it is now from its state, its children and its parameters
+-- (all: laid out and drawn anew)
+local function refresh(e, all)
+	local kids, gen = K.board_kids(e.id)
+	gen = kids.gen
+	if not kids.ready then
+		return
+	end
+	local d = {params = e.params, kids = {}, seats = seats_of(e),
+		state = {pieces = e.state.pieces, stock = e.state.stock}}
+	for i, k in ipairs(kids) do
+		d.kids[i] = {id = k.id, name = k.name, pos = k.pos, look = k.look,
+			piece = k.params.key ~= nil and k.params or nil,
+			spot = k.params.lay ~= nil and k.params or nil}
+	end
+	local was = e.b
+	local b = L.open(d)
+	e.b, e.kids = b, kids
+	-- (stopped: as it begins; its first state not here yet: nothing)
+	if not K.board_live() then
+		b:start()
+		e.pick, e.held, e.last = nil, nil, nil
+	end
+	b:index()
+	e.faces = {}
+	local own = e:shown("mine")
+	for id, f in pairs(type(own) == "table" and own or {}) do
+		e.faces[tonumber(id)] = f
+	end
+	local key = {tostring(e.ratio), my_seat(e), b.seats, tostring(K.no_body()), tostring(gen)}
+	for _, k in ipairs({"grid", "columns", "rows", "cell", "setup", "each_seat", "ring", "squares",
+			"lines", "turn_to_me"}) do
+		key[#key + 1] = tostring(e.params[k])
+	end
+	for s = 1, b.seats do
+		key[#key + 1] = tostring(b.chairs[s] ~= nil and b:angle(s))
+	end
+	key = table.concat(key, ";")
+	all = all or key ~= e.key
+	if all then
+		e.key = key
+		local look = K.board_look(e.id)
+		e.h = look and look.off[2] + look.size[2] / 2 or 0
+		e.top.position = V3(0, e.h, 0)
+		if e.gen ~= gen then
+			for _, q in pairs(e.P) do
+				q.node:Remove()
+			end
+			for _, h in pairs(e.S) do
+				for i = 1, 3 do
+					if h[i] then
+						h[i].node:Remove()
+					end
+				end
+				h[1], h[2], h[3] = nil, nil, nil
+			end
+			e.P, e.moving, e.gen = {}, {}, gen
+		end
+		lay_out(e)
+		draw_board(e)
+		-- (which way a text's top points: this player's own side)
+		local seat = my_seat(e)
+		e.view = not e.own and seat > 0 and b:angle(seat) or 0
+	end
+	-- What was moved last: a piece now on another cell
+	if was and not all and K.board_live() and was.kinds then
+		for _, r in ipairs(b.rows) do
+			local q = e.P[r.id]
+			if q and q.spot ~= r.spot and not r.was and (b:info(r.spot) or {}).x then
+				e.last = {q.was or q.spot, r.spot}
+			elseif not q and (b:info(r.spot) or {}).x and next(e.P) then
+				e.last = {r.spot}
+			end
+		end
+	end
+	if e.pick and type(e.pick) == "number" and not b:row(e.pick) then
+		e.pick = nil
+	end
+	place(e, all)
+	e.tall = 0
+	for _, q in pairs(e.P) do
+		e.tall = math.max(e.tall, q.was and (q.hi - q.lo) * 1.05 or 0)
+	end
+	draw_marks(e)
+end
+
+-- ---- The pointer
+
+-- Where the pointer's ray meets the height y over the board
+local function at_height(e, hit, y)
+	local inv = e.node.worldTransform:Inverse()
+	local o = inv * V3(hit.origin[1], hit.origin[2], hit.origin[3])
+	local d = inv * V3(hit.origin[1] + hit.dir[1], hit.origin[2] + hit.dir[2],
+			hit.origin[3] + hit.dir[3]) - o
+	local t = math.abs(d.y) > 1e-4 and (e.h + y - o.y) / d.y or 0
+	return o.x + d.x * t, o.z + d.z * t
+end
+
+-- The spot under a place, within reach of it; nil: none
+local function spot_under(e, x, z)
+	local best, bd = nil, 1e9
+	for _, name in ipairs(e.b:spots()) do
+		local sx, sz, _, s = spot_at(e, name)
+		local o = e.b:info(name)
+		local reach = (o.x and 0.62 or o.lay == "heap" and 1.3 or 0.75) * e.b.cell * s
+		local d = math.sqrt((x - sx) ^ 2 + (z - sz) ^ 2)
+		if d < reach and d / reach < bd then
+			best, bd = name, d / reach
+		end
+	end
+	return best
+end
+
+-- The piece under the pointer: its id, or a supply's spot's name
+local function piece_under(e, hit)
+	local best, bd = nil, 1
+	for id, q in pairs(e.P) do
+		if q.at and not e.moving[q] then -- (one on its way: by its spot)
+			local x, z = at_height(e, hit, q.at[2] + (q.top and 0.3 or 0) * (q.hi - q.lo) * q.at[5])
+			local d = math.sqrt((x - q.at[1]) ^ 2 + (z - q.at[3]) ^ 2) /
+					math.max(q.r * q.at[5], 0.3 * e.b.cell * (q.s or 1))
+			-- (a pile's: its top one)
+			if d < bd and (q.top or e.b:info(q.spot).lay == "heap") then
+				best, bd = id, d
+			end
+		end
+	end
+	if best then
+		return best
+	end
+	local x, z = at_height(e, hit, 0)
+	local name = spot_under(e, x, z)
+	return name and e.S[name] and e.b:piece(name) and name or nil
+end
+
+local function truth(e)
+	e.wait, e.held = nil, nil
+	place(e)
+	draw_marks(e)
+end
+
+-- A wish to the server, shown as done
+local function wish(e, id, to)
+	local b = e.b
+	local may = lit(e)
+	kit.report({piece = id, to = to})
+	e.pick, e.held, e.hover = nil, nil, nil
+	if may and not may[to] then
+		return truth(e)
+	end
+	local q = e.P[id]
+	if q then
+		local x, y, z, a, s = target(e, q, to, 1 + #(b.on[to] or {}), 1 + #(b.on[to] or {}), b:row(id).rot)
+		q.top = true
+		send(e, q, x, y, z, a, s, true)
+	end
+	e.wait = WAIT
+	draw_marks(e)
+end
+
+return {
+	on_add = function(e)
+		e.top = e.node:CreateChild("board")
+		e.marks, e.ticks = e.top:CreateChild("marks"), e.top:CreateChild("ticks")
+		e.P, e.S, e.moving, e.faces, e.h, e.tall = {}, {}, {}, {}, 0, 0
+		e.ratio = magic.ui.root.width / math.max(1, magic.ui.root.height)
+		e.live = K.board_live()
+		e.key, e.gen, e.b, e.grounds, e.wait, e.pick, e.held = nil, nil, nil, nil, nil, nil, nil
+	end,
+	on_remove = function(e)
+		K.board_warps[e.id] = nil
+		if e.top then
+			e.top:Remove()
+			e.top = nil
+		end
+	end,
+	on_state = function(e, key)
+		if key == "lit" then
+			local v = e:shown("lit")
+			if type(v) == "table" and v.why and v.n ~= e.told then
+				K.refused(v.why)
+				e.pick = nil
+				if e.b then
+					truth(e)
+				end
+			end
+			e.told = type(v) == "table" and v.n or e.told
+			if e.b then
+				draw_marks(e)
+			end
+		elseif key == "pieces" or key == "stock" or key == "seats" or key == "mine" then
+			e.stale = true
+		end
+	end,
+	on_update = function(e, dt)
+		local ratio, on = magic.ui.root.width / math.max(1, magic.ui.root.height), K.board_live()
+		if ratio ~= e.ratio or on ~= e.live or not e.b or K.board_kids(e.id) ~= e.kids or
+				e.params ~= e.params_was then
+			e.stale = true
+		end
+		if e.stale then
+			local now = on ~= e.live or not e.b
+			e.ratio, e.live, e.stale, e.wait, e.params_was = ratio, on, nil, nil, e.params
+			refresh(e, now)
+			if not e.b then
+				return true -- (its kinds' looks not here yet)
+			end
+		end
+		if e.wait then
+			e.wait = e.wait - dt
+			if e.wait <= 0 then
+				truth(e)
+			end
+		end
+		if step(e, dt) then
+			return true
+		end
+		return e.wait or false
+	end,
+	on_press = function(e, hit)
+		if not e.b or not live(e) then
+			return false
+		end
+		local x, z = at_height(e, hit, 0)
+		local id, spot = piece_under(e, hit), nil
+		spot = type(id) == "string" and id or id and e.P[id].spot or spot_under(e, x, z)
+		if not spot then
+			if e.pick then
+				e.pick = nil
+				truth(e)
+			end
+			return false
+		end
+		local b = e.b
+		if not id then -- (its piece still on its way there)
+			local l = b.on[spot] or {}
+			id = l[#l] and e.P[l[#l].id] and l[#l].id or nil
+		end
+		local s = {id = id, spot = spot, was = e.pick}
+		if e.pick and id ~= e.pick then
+			-- A tap where the picked one may go, on another's piece too
+			local may, p, o = lit(e), b:piece(e.pick), id and b:piece(id)
+			s.to = not id or may and may[spot] or p and o and not may and
+					(e.params.landing == "stack" or e.params.landing ~= "refuse" and o.side ~= p.side) or false
+		end
+		e.press = s
+		if id and not s.to and id ~= e.pick then
+			e.pick = id
+			kit.report({pick = id})
+			place(e)
+			draw_marks(e)
+		end
+		return true
+	end,
+	on_drag = function(e, hit)
+		local s = e.press
+		if not s or not s.id or not e.b then
+			return
+		end
+		if s.to then -- (dragged after all: that one)
+			s.to, e.pick = nil, s.id
+			kit.report({pick = s.id})
+		end
+		local q = e.P[s.id]
+		if not q then
+			local h = e.S[s.id]
+			q = h and (h[3] or h[2] or h[1])
+		end
+		if not q or not q.at then
+			return
+		end
+		e.held, q.held = s.id, true
+		local up = 0.35 * e.b.cell
+		local x, z = at_height(e, hit, up)
+		q.from, e.moving[q] = nil, nil
+		q.x = nil
+		q.at = {x, up - q.lo, z, q.at[4], q.at[5]}
+		q.node.position = V3(x, up - q.lo, z)
+		local bx, bz = at_height(e, hit, 0)
+		local to = spot_under(e, bx, bz)
+		local may = lit(e)
+		to = to ~= s.spot and (not may or to and may[to]) and to or nil
+		if to ~= e.hover then
+			e.hover = to
+			draw_marks(e)
+		end
+	end,
+	on_release = function(e, hit)
+		local s = e.press
+		e.press, e.hover = nil, nil
+		if not s or not e.b then
+			return
+		elseif hit.cancelled then
+			e.pick = nil
+			return truth(e)
+		end
+		if e.held then
+			local x, z = at_height(e, hit, 0)
+			local to = spot_under(e, x, z)
+			if to and to ~= s.spot then
+				return wish(e, s.id, to)
+			end
+			e.pick = nil
+			return truth(e)
+		elseif s.to then
+			return wish(e, e.pick, s.spot)
+		end
+		local q = e.P[s.id]
+		if q and q.was then
+			e.pick = nil
+			kit.report({confirm = true})
+			truth(e)
+		elseif s.id and s.was == s.id then
+			local k = e.b.kinds[(e.b:piece(s.id) or {}).kind]
+			e.pick = nil
+			if k and q and (k.does == "flip" or k.does == "rotate") then
+				kit.report({does = k.does, piece = s.id})
+			end
+			truth(e)
+		end
+	end,
+}

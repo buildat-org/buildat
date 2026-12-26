@@ -203,6 +203,15 @@ namespace kit {
 			return false;
 		// [KIT_RTS] c:voxel_at, c:voxels_at (box.c's box_voxels)
 		m_box->query = [this](const ss_ &in, ss_ &out){
+			// [KIT_PIECES] a board's shuffle: a number of the system's random
+			// source, 0 to n - 1 (math.random's can be worked out from the
+			// ones seen)
+			if(in.compare(0, 5, "dice ") == 0){
+				static std::random_device rd;
+				const int n = std::max(1, atoi(in.c_str() + 5));
+				out = itos(std::uniform_int_distribution<int>(0, n - 1)(rd));
+				return true;
+			}
 			return world_voxels_query(in, out);
 		};
 		// The types again: a new box knows none. One that fails here
@@ -215,6 +224,15 @@ namespace kit {
 					"/client_lua/move.lua");
 			if(lib.empty() || !box_call("L"+lib, answer, why)){
 				why = "client_lua/move.lua: "+(lib.empty() ? ss_("none") : why);
+				m_starting = false;
+				m_box.reset();
+				return false;
+			}
+			// [KIT_PIECES] c.board's library
+			const ss_ board = read_file(m_server->get_module_path(MODULE)+
+					"/client_lua/board.lua");
+			if(board.empty() || !box_call("P"+board, answer, why)){
+				why = "client_lua/board.lua: "+(board.empty() ? ss_("none") : why);
 				m_starting = false;
 				m_box.reset();
 				return false;
@@ -296,7 +314,7 @@ namespace kit {
 		// ones. [KIT_BUILD_SLICED] Builds run across ticks now (a slice a
 		// tick, BUILD_CAP of these budgets in all: m_build_left what is left
 		// of it, 0 for one call's), the allowance in this budget's units
-		const int64_t slice = request[0] == 'D' || request[0] == 'L' ?
+		const int64_t slice = request[0] == 'D' || request[0] == 'L' || request[0] == 'P' ?
 				m_box->budget() :
 				m_building ? std::min(m_box->budget() * (interp ? INTERP_BUILD : 1),
 						m_build_left > 0 ? m_build_left : INT64_MAX) :
@@ -435,14 +453,14 @@ namespace kit {
 	{
 		static const std::set<ss_> H = {"allow", "inventory_add",
 				"inventory_count", "inventory_list", "inventory_take", "migrate",
-				"modify_hit", "on_action", "on_away", "on_blast", "on_build",
+				"may_move", "modify_hit", "on_action", "on_away", "on_blast", "on_build",
 				"on_daytime",
 				"on_died", "on_enter", "on_event", "on_fall", "on_give", "on_hit",
 				"on_input", "on_inventory", "on_item", "on_join", "on_leave",
 				"on_order", "on_params", "on_reload", "on_remove", "on_report",
 				"on_rise", "on_session_end",
 				"on_session_start", "on_sit", "on_start", "on_timer", "on_tool", "on_ui",
-				"on_use", "on_voxel", "plan", "step"};
+				"on_use", "on_voxel", "plan", "spots_for", "step"};
 		return H;
 	}
 	// Why its table is not one Kit knows, each ("": it is): a field or a
@@ -588,6 +606,8 @@ namespace kit {
 					}
 					t.kept.insert(it.key());
 				}
+				if((*it).get("secret").is_true())
+					t.secret.insert(it.key());
 				// [KIT_CLIENT_REACT] (7) per_player over shared: with both, the
 				// whole table went to every client
 				if((*it).get("per_player").is_true()){
@@ -598,6 +618,7 @@ namespace kit {
 			}
 		t.linked_in = t.decl.get("linked_in").is_true();
 		t.params_of = src.find("params_of") != ss_::npos;
+		t.board = name == BOARD_TYPE || src.find("c.board") != ss_::npos;
 		t.listed = t.decl.get("listed").is_true();
 		t.reads_children = t.decl.get("reads_children").is_true();
 		t.usable = t.decl.get("usable").is_true();
