@@ -7352,6 +7352,7 @@ end
 -- Make a copy makes it a new one. Lua in colours, each field with a scroll
 -- bar; the caret's line and column under them; Tab indents (Escape leaves
 -- the field); Check tries it without a Save; an error's line gets the caret.
+-- [KIT_AI_COPY_GUIDE] "Ask an AI chat..." its page (NT.ai_window()).
 -- simplified: no line numbers or search; a file's tabs come as four spaces
 -- (the field draws none), and a Save keeps them so
 E.type_form = E.type_form or {name = "my_type", source = "", client = "",
@@ -7446,12 +7447,16 @@ function NT.type_start(i)
 	local f, t = E.type_form, NT.TYPE_STARTERS[i]
 	f.starter = i
 	f.source, f.client = t[2]:gsub("\t", "    "), (t[3]:gsub("\t", "    "))
-	f.started = f.source .. f.client
+	f.started, f.started_client = f.source .. f.client, f.client
+	f.was = f.source
 end
 function NT.type_dialog(name)
 	local f = E.type_form
 	f.existing, f.status, f.ok, f.readonly = name ~= nil, "", true, false
+	f.ai, f.err, f.before, f.note, f.replaces = false, nil, nil, nil, nil
+	f.answer = ""
 	if name then
+		f.wish = ""
 		f.name, f.source, f.client, f.status = name, "", "", "Reading..."
 		buildat.send_packet("kit:type", network.write_json({op = "get",
 			name = name}))
@@ -7478,6 +7483,9 @@ end
 -- field left loses its cursor; the touch mode's pane always has the tabs
 function NT.type_window()
 	local f = E.type_form
+	if f.ai then
+		return NT.ai_window()
+	end
 	local touch = NT.sh.on()
 	local rw = math.floor(magic.ui.root.width / S.font) - 16
 	local w, br = dialog(f.readonly and "Source" or f.existing and "Edit type"
@@ -7573,18 +7581,9 @@ function NT.type_window()
 	end
 	field("source", "Server part: returns the type's table", "Server")
 	f.at_text = text(w, " ", DIM)
-	f.status_text = text(w, f.status ~= "" and f.status or " ",
+	f.status_text = NT.type_para(w, f.status ~= "" and f.status or " ",
 			f.ok and DIM or WARN)
 	br = br or row(w)
-	local function ask(op, doing)
-		f.status, f.ok = doing, true
-		f.status_text:SetText(f.status)
-		f.status_text:SetColor(DIM)
-		buildat.send_packet("kit:type", network.write_json({op = op,
-			name = f.name, source = f.source, client = f.client}))
-		log:info("kit editor: type: " .. op .. " " .. tostring(f.name) .. ", " ..
-				#f.source .. " bytes")
-	end
 	if f.readonly then
 		button(br, "Make a copy", function()
 			f.name = f.name:match("[^/]*$")
@@ -7594,11 +7593,17 @@ function NT.type_window()
 		end):SetName("type copy")
 	else
 		button(br, "Save", function()
-			ask("put", "Saving...")
+			NT.type_ask("put", "Saving...")
 		end):SetName("type save")
 		button(br, "Check", function()
-			ask("check", "Checking...")
+			NT.type_ask("check", "Checking...")
 		end):SetName("type check")
+		NT.type_fixes(touch and row(w) or br, touch and w)
+		button(br, touch and "AI chat" or "Ask an AI chat...", function()
+			f.ai = true
+			buildat.send_packet("kit:type", network.write_json({op = "guide"}))
+			NT.type_window()
+		end):SetName("type ai")
 	end
 	button(br, "Close", function()
 		drop("dialog")
@@ -7610,6 +7615,389 @@ function NT.type_window()
 	end
 	log:info("kit editor: type: " .. (side and "side by side" or "tabs, " ..
 			f.tab))
+end
+
+-- A line of the type dialog's as wide as it, wrapped
+function NT.type_para(w, s, c)
+	local t = text(w, s, c)
+	t:SetWordwrap(true)
+	t:SetFixedWidth(NT.sh.on() and (NT.sh.pane_w() - 36) / S.font or
+			math.min(620, magic.ui.root.width / S.font - 36))
+	return t
+end
+
+-- The two buttons in r that come and go with an error and an answer taken:
+-- there always, shown or not, as the window made again would lose the
+-- field's undo, scroll and caret (own: the column, r theirs alone in it)
+function NT.type_fixes(r, own)
+	local f = E.type_form
+	f.fix_row, f.fix_col = own and r or nil, own
+	f.fix_err = button(r, "Copy error", NT.ai_copy_error)
+	f.fix_err:SetName("type copy error")
+	f.fix_undo = button(r, "Put the old text back", function()
+		f.source, f.client, f.name = f.before[1], f.before[2], f.before[3]
+		f.before, f.err, f.note = nil, nil, nil
+		f.status, f.ok = "The code is as it was before the answer", true
+		NT.type_window()
+	end)
+	f.fix_undo:SetName("ai undo")
+	NT.type_fixes_shown()
+end
+function NT.type_fixes_shown()
+	local f = E.type_form
+	f.fix_err.visible = f.err ~= nil
+	f.fix_undo.visible = f.before ~= nil
+	if f.fix_row then
+		f.fix_row.visible = f.err ~= nil or f.before ~= nil
+		-- (the column shrinks to what is left: its other rows would stretch)
+		f.fix_col.height = 0
+	end
+end
+
+-- The dialog's status line, if it is open still
+function NT.type_say(s, ok)
+	local f = E.type_form
+	f.status, f.ok = s, ok
+	if not (W.dialog and W.dialog == f.win) then
+		return
+	end
+	-- (the AI page lays itself out anew by it)
+	if f.ai then
+		return NT.type_window()
+	end
+	f.status_text:SetText(s)
+	f.status_text:SetColor(ok and DIM or WARN)
+	NT.type_fixes_shown()
+end
+
+-- The game's type that a Save of a new one would replace (nil: none)
+function NT.type_replaces()
+	local f = E.type_form
+	local name = tostring(f.name):match("[^/]*$")
+	for _, t in ipairs(not f.existing and E.state.palette or {}) do
+		if t == "local/" .. name then
+			return name
+		end
+	end
+end
+
+-- The form's files sent to be put or checked
+function NT.type_ask(op, doing)
+	local f = E.type_form
+	-- (an answer not checked yet is what is saved; or an AI chat's whole
+	-- answer pasted over the code)
+	if f.ai and (f.answer or ""):find("%S") then
+		if not NT.ai_take(f.answer) then
+			return NT.ai_none()
+		end
+		f.answer = ""
+		NT.type_window()
+	elseif NT.ai_fenced(f.source) and NT.ai_take(f.source, true) then
+		NT.type_window()
+	end
+	local other = op == "put" and NT.type_replaces()
+	if other and f.replaces ~= other then
+		f.replaces = other
+		log:info("kit editor: type: a Save would replace " .. other)
+		return NT.type_say("Not saved yet: this game has a type " .. other ..
+				" already. Save again replaces it; another name keeps both",
+				false)
+	end
+	f.status, f.ok = doing, true
+	f.status_text:SetText(f.status)
+	f.status_text:SetColor(DIM)
+	buildat.send_packet("kit:type", network.write_json({op = op,
+		name = f.name, source = f.source, client = f.client}))
+	log:info("kit editor: type: " .. op .. " " .. tostring(f.name) .. ", " ..
+			#f.source .. " bytes")
+end
+
+-- ---- [KIT_AI_COPY_GUIDE] Help from any AI chat, for who has no agent
+-- connected: the dialog's other face (f.ai). The wish typed, a guide copied
+-- for the chat (the server's texts, "kit:type"'s op guide, E.ai; the
+-- example, the file open, its last error and the wish added here), the
+-- chat's answer pasted back, its code taken out of it and checked, nothing
+-- saved; an error copied for the chat. The clipboard is written on the
+-- user's own click and never read: pasting is the field's.
+
+-- A type's two parts as the one code block the guide asks for
+function NT.ai_file(source, client)
+	local function part(s)
+		return (s:gsub("\t", "    "):match("^.*%S") or "") .. "\n"
+	end
+	return "```lua\n" .. part(source) .. (client:find("%S") and
+			"\n-- CLIENT PART\n" .. part(client) or "") .. "```\n"
+end
+
+function NT.ai_guide()
+	local f = E.type_form
+	local own = f.source:find("%S") and f.source .. f.client ~= f.started
+	local eg = NT.TYPE_STARTERS[3]
+	local t = {E.ai.text, "## Examples\n" .. NT.ai_file(eg[2], eg[3])}
+	if not own and f.starter ~= 3 then
+		eg = NT.TYPE_STARTERS[f.starter or 1]
+		t[#t + 1] = NT.ai_file(eg[2], eg[3])
+	end
+	t[#t + 1] = "## My game so far\n" .. E.ai.game
+	if own then
+		t[#t + 1] = "## The file so far, local/" .. f.name:match("[^/]*$") ..
+				"\n" .. NT.ai_file(f.source, f.client)
+		if f.err then
+			t[#t + 1] = "Kit refuses it as it is: " .. f.err .. "\n"
+		end
+	end
+	t[#t + 1] = "## What I want\n" .. (own and "Change the file so far; what " ..
+			"I do not mention stays as it is. " or "") .. "Answer with the " ..
+			"whole file in one code block and nothing else.\n\nI want: " ..
+			(f.wish or "")
+	return table.concat(t, "\n")
+end
+
+-- Whether t is a chat's answer with its code in fenced blocks: its first
+-- fence comes before any Lua (a type may have ``` in a comment or a string).
+-- A line of dashes alone is the chat's ruler
+function NT.ai_fenced(t)
+	for l in (t .. "\n"):gmatch("(.-)\n") do
+		if l:match("^%s*```") then
+			return true
+		elseif l:match("^%s*%-%-") and not l:match("^%s*%-%-%-+%s*$") or
+				l:match("^%s*local ") or l:match("^%s*return") then
+			return false
+		end
+	end
+	return false
+end
+
+-- An answer's code -> server part ("": it has only a client part), client
+-- part (nil: it has none); nil: no code found. The code is in its fenced
+-- blocks, or with none from its first line of Lua to its last; a line
+-- "-- CLIENT PART" (the last one: a comment above may name it) parts the two.
+-- simplified: told by a few words of the code; of several files the first
+-- is taken, no matching of names
+function NT.ai_parts(t)
+	t = t:gsub("\r\n?", "\n"):gsub("\194\160", " "):gsub("\t", "    ")
+	local KIT = "buildat/module/kit"
+	local blocks, fenced = {}, NT.ai_fenced(t)
+	local cur, at, open, last = {}, nil, not fenced, 0
+	local function done(n)
+		local s = table.concat(cur, "\n", 1, (at or n + 1) - 1) .. "\n"
+		local c = at and table.concat(cur, "\n", at + 1, n) .. "\n"
+		if (s .. (c or "")):find("return", 1, true) then
+			blocks[#blocks + 1] = {s = s, c = c, kit = s:find(KIT, 1, true),
+					ret = ("\n" .. s):find("\nreturn", 1, true)}
+		end
+	end
+	for l in (t .. "\n"):gmatch("(.-)\n") do
+		if fenced and l:match("^%s*```") then
+			if open then
+				done(#cur)
+			end
+			open, cur, at = not open, {}, nil
+		elseif open and (fenced or #cur > 0 or l:match("^%s*%-%-") or
+				l:match("^%s*local [%w_, ]+=") or l:match("^%s*return%s*{") or
+				l:match("^%s*local function ")) then
+			cur[#cur + 1] = l
+			local said = l:match("^%s*%-%-[%s%-=*#]*(.*)$") or ""
+			local rest = said:lower():match("^client part(.*)$")
+			if rest and (rest:match("^[%s%-=*#:.]*$") or
+					rest:match("^%s*%b()[%s%-=*#:.]*$") or
+					said:match("^CLIENT PART%s*[^%s%w]")) then
+				at = #cur
+			end
+			if l:match("^%s*}%s*$") or l:match("^return ") then
+				last = #cur
+			end
+		end
+	end
+	if open then
+		done(fenced and #cur or last)
+	end
+	-- The server part: a whole file before a snippet of one
+	local main
+	for i, b in ipairs(blocks) do
+		if not main and b.ret and (b.c or not b.kit) then
+			main = i
+		end
+	end
+	for i, b in ipairs(blocks) do
+		if not main and not b.c and not b.kit then
+			main = i
+		end
+	end
+	local c = main and blocks[main].c
+	for i, b in ipairs(blocks) do
+		if not c and i ~= main then
+			c = b.c or b.kit and b.s
+			for _, k in ipairs(i > (main or 0) and {"on_add", "on_state",
+					"on_update", "on_click", "on_press"} or {}) do
+				c = c or b.s:find(k, 1, true) and b.s or nil
+			end
+		end
+	end
+	if main or c then
+		return main and blocks[main].s or "", c or nil
+	end
+end
+
+-- The answer's code into the form (its old text kept for "Put the old text
+-- back"; pasted: the answer is where the server part was), a new type's name
+-- from its first line, what it left as it was in f.note; false: no code in it
+function NT.ai_take(t, pasted)
+	local f = E.type_form
+	local source, client = NT.ai_parts(t)
+	if not source then
+		return false
+	end
+	local old = pasted and (f.was or "") or f.source
+	f.before = f.before or {old, f.client, f.name}
+	-- (a client part the answer does not have stays, but for a starter's)
+	local kept = not client and f.client:find("%S") and not
+			(f.started and f.client == f.started_client)
+	f.note = kept and "The answer had no client part: the one from before stays"
+			or nil
+	if not source:find("%S") then
+		source = old
+		f.note = "The answer had only a client part: the server part is the " ..
+				"one from before"
+	end
+	f.source, f.client = source, client or kept and f.client or ""
+	local name = source:match("^%s*%-%-%s*name:%s*([%w_/]+)")
+	if name and not f.existing then
+		f.name = name:match("[^/]*$")
+	end
+	log:info("kit editor: type: an answer taken: " .. f.name .. ", " ..
+			#f.source .. " bytes, its client part " .. #f.client ..
+			(kept and ", kept" or ""))
+	return true
+end
+
+-- The answer field's text checked; what is said where it has no code
+function NT.ai_answer(t)
+	E.type_form.answer = t
+	if not t:find("%S") then
+		return NT.ai_none()
+	end
+	NT.type_ask("check", "Checking...")
+end
+function NT.ai_none()
+	NT.type_say((E.type_form.answer or ""):find("%S") and "No code found in " ..
+			"it: paste the chat's whole answer" or
+			"Paste the chat's answer first", false)
+	log:info("kit editor: type: no answer: " .. E.type_form.status)
+end
+
+-- text on the clipboard; said, once it is there (a web page's browser may
+-- refuse: the page's own box then asks for one more tap)
+function NT.ai_copy(text, said)
+	local function told(ok)
+		log:info("kit editor: type: copied: " .. tostring(ok))
+		NT.type_say(ok and said or "Not copied yet: tap Copy in the box at " ..
+				"the top", ok)
+	end
+	-- (told by a client from 0.8.48 on)
+	if not buildat.page_clipboard then
+		ui_utils.copy(text)
+		return told(true)
+	end
+	NT.type_say("Copying...", true)
+	ui_utils.copy(text, told)
+end
+
+-- The last error with its line's text, for the chat
+function NT.ai_copy_error()
+	local f = E.type_form
+	local t = {"Kit refused the file: " .. f.err}
+	local n = tonumber(f.err:match(":(%d+):"))
+	if n then
+		local part = f.err:find(".client:" .. n .. ":", 1, true) and "client" or
+				"server"
+		local i = 0
+		for l in ((part == "client" and f.client or f.source) .. "\n"):gmatch(
+				"(.-)\n") do
+			i = i + 1
+			if i == n then
+				t[2] = "Line " .. n .. " of the " .. part .. " part is: " .. l
+			end
+		end
+	end
+	t[#t + 1] = "Correct it and answer with the whole file again, in one " ..
+			"code block and nothing else."
+	NT.ai_copy(table.concat(t, "\n"), "Copied: paste it into the same AI chat")
+	log:info("kit editor: type: the error copied")
+end
+
+function NT.ai_window()
+	local f, touch = E.type_form, NT.sh.on()
+	local w, br = dialog("Ask an AI chat", 640)
+	f.win = W.dialog
+	local function para(s, c)
+		return NT.type_para(w, s, c)
+	end
+	local function field(name, title, height, value, on_text, apply)
+		local r = row(w)
+		local e = edit(r, value, on_text)
+		e:SetName(name)
+		e.multiLine = true
+		e.textSelectable = true
+		e.textCopyable = true
+		e:SetFixedHeight(height)
+		NT.text_bar(r, e, name)
+		NT.long_entry(e, title, 131072, apply)
+	end
+	-- (first: a phone's page shows no more than its top half unscrolled)
+	f.status_text = para(f.status ~= "" and f.status or "Any AI chat can " ..
+			"write this for you, free ones too.", f.ok and DIM or WARN)
+	NT.type_fixes(row(w), w)
+	if f.existing then
+		para("This changes the game's type " .. f.name .. ".", DIM)
+	else
+		local r = row(w)
+		label(r, "Its name:")
+		edit(r, f.name, function(s)
+			f.name = s
+		end):SetName("type name")
+	end
+	para("1. What should it do?")
+	field("ai wish", "What should it do?", 56, f.wish or "", function(s)
+		f.wish = s
+	end, function(s)
+		f.wish = s
+		NT.type_window()
+	end)
+	para("2. Copy the guide and paste it into the chat.")
+	button(row(w), "Copy the guide", function()
+		if not E.ai then
+			return NT.type_say("Still reading the guide: try again", false)
+		end
+		local g = NT.ai_guide()
+		NT.ai_copy(g, "Copied, " .. math.ceil(#g / 1024) .. " KB: paste it " ..
+				"into the chat")
+		log:info("kit editor: type: the guide copied, " .. #g .. " bytes")
+	end):SetName("ai copy guide")
+	para("It has this game's types and things by name, your file and your " ..
+			"wish; no players' names, chat or addresses. Buildat sends it " ..
+			"nowhere.", DIM)
+	para("3. Paste the chat's whole answer here.")
+	field("ai answer", "The chat's answer", 84, f.answer or "", function(s)
+		f.answer = s
+	end, NT.ai_answer)
+	if not touch then
+		button(row(w), "Check the answer", function()
+			NT.ai_answer(f.answer or "")
+		end):SetName("ai check")
+	end
+	br = br or row(w)
+	button(br, "Save", function()
+		NT.type_ask("put", "Saving...")
+	end):SetName("type save")
+	button(br, "See the code", function()
+		f.ai = false
+		NT.type_window()
+	end):SetName("ai back")
+	button(br, "Close", function()
+		drop("dialog")
+	end):SetName("type close")
+	log:info("kit editor: type: the AI chat's page")
 end
 
 -- The caret at the line an error names ("local/x:12: ...", its client
@@ -7778,6 +8166,14 @@ buildat.sub_packet("kit:type", function(data)
 		return
 	end
 	local f = E.type_form
+	if a.op == "guide" and a.ok then
+		E.ai = {text = tostring(a.text), game = tostring(a.game)}
+		return log:info("kit editor: type: the guide read, " .. #E.ai.text ..
+				" and " .. #E.ai.game .. " bytes")
+	end
+	if a.op ~= "guide" then
+		f.err = nil
+	end
 	if a.op == "get" and a.ok then
 		-- (a field draws no tab: shown, and saved, as four spaces)
 		f.name, f.source, f.client, f.status, f.ok = tostring(a.type),
@@ -7785,25 +8181,43 @@ buildat.sub_packet("kit:type", function(data)
 				(tostring(a.client or ""):gsub("\t", "    ")),
 				"", true
 		f.existing, f.readonly, f.started = true, not a.custom, nil
+		f.was = f.source
 	else
 		f.ok = a.ok == true
 		f.status = a.ok and (a.op == "check" and "Checked: " or "Saved: ") ..
 				tostring(a.what) or "Refused: " .. tostring(a.why)
+		if f.note and a.op ~= "guide" then
+			f.status = f.status .. ". " .. f.note
+		end
 		if a.ok and a.op == "put" then
-			f.existing, f.name = true, tostring(a.name)
+			f.existing, f.name, f.before = true, tostring(a.name), nil
+			f.was, f.note = f.source, nil
+			f.status = f.status .. (f.ai and ". Close this and " ..
+					"place it from the palette" or "")
+			if f.ai then
+				buildat.send_packet("kit:type", network.write_json({op = "guide"}))
+			end
+		end
+		if a.ok and a.op == "check" then
+			f.replaces = NT.type_replaces()
+			f.status = f.status .. (f.replaces and ". Save replaces this " ..
+					"game's type " .. f.replaces or f.ai and
+					". Save puts it in the game" or "")
+		end
+		-- (a refusal the code cannot help, a draft's, has no error to copy)
+		if a.code then
+			f.err = tostring(a.why)
 		end
 	end
 	log:info("kit editor: type: " .. tostring(a.op) .. " " .. tostring(a.name) ..
 			": " .. (f.status ~= "" and f.status or "read"))
 	if W.dialog and W.dialog == f.win then
 		if a.op == "get" then
-			NT.type_window()
-		else
-			f.status_text:SetText(f.status)
-			f.status_text:SetColor(f.ok and DIM or WARN)
-			if not a.ok then
-				NT.type_go_to_error(tostring(a.why))
-			end
+			return NT.type_window()
+		end
+		NT.type_say(f.status, f.ok)
+		if f.err and not f.ai then
+			NT.type_go_to_error(f.err)
 		end
 	end
 end)

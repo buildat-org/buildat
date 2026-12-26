@@ -646,6 +646,8 @@
 	static ss_ agent_music();
 	ss_ agent_visuals();
 	ss_ agent_guide(const ss_ &who, bool full);
+	ss_ type_line(const ss_ &t);
+	void type_guide(json::Value &out);
 	void set_editor(const ss_ &player, bool can);
 	ss_ account_of(size_t peer, bool *admin = nullptr);
 	bool is_builder(const ss_ &account);

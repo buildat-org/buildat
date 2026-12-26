@@ -1864,46 +1864,7 @@
 				"[KIT_PIECE_RULES]). Play it: play_input's tap or drag, or "
 				"try_input move {piece = \"3,2\", to = \"4,3\"}.\n"
 				// [KIT_TABLE]
-				"- Board and card games: kit/table keeps seats and turns (mode "
-				"all: everyone acts each round; order: a turn each; free: "
-				"every seat plays its rounds at its own pace, or your rules "
-				"pick who acts by c:send(c.id, \"act\", ...): a by, a list, "
-				"\"all\", nil for nobody, or {who =, except = a by, limit = "
-				"seconds}, for an auction or an answer to a move, all_done as "
-				"they are done; to pick from the start, do it on began; param "
-				"order: seated by join, random or name), its children the seat entities "
-				"(seat_type: only those with a component of that type, so a "
-				"deck or dice under it are no seats); your rules type goes on "
-				"the table's entity (add_component): it gets the table's "
-				"outputs as its own inputs, no links (began {{by, name, seat, "
-				"entity}...}, round n, turn by, all_done, timeout by: make "
-				"that seat's move, ended \"over\" or \"stopped\"; act on "
-				"turn's and timeout's value, as they are by \"app\" for a "
-				"seat whose player is not here), sends c:send(c.id, \"done\", "
-				"nil, by) when a player's move is made, next (a seated by: "
-				"the next turn theirs, a trick's winner leading) and stop "
-				"\"over\" when the game is won, and its client part reads "
-				"e.state.seats ({by, name, seat, state: acting, waiting, done, "
-				"away, gone, watching}), phase, round and turn. Link the "
-				"table's outputs by id (a name link is dropped: they are by "
-				"\"app\"): its frame to kit/controls' frame for each player's "
-				"camera on their seat (follow own) or everyone's on the acting "
-				"one (turn); a button's pressed to its start. The others' "
-				"boards small: a kit/ui_view (bottom_right) with target the "
-				"table's entity frames all its seats in its box as the "
-				"camera would (drawn at most fps times a second, no shadows; "
-				"its input target, an entity id or 0, the sender's own); the "
-				"framed board leaves its corner free. Tables in a world one "
-				"walks in (first_person, chase), several at once: the table's "
-				"param who \"chairs\", order \"chair\" and a kit/seat on each "
-				"child to sit on (at the floor, facing +z of its yaw to the "
-				"table; its own frame param for a view of that seat's board; "
-				"pitch 30 under a low ceiling, else the view is over it): "
-				"using a chair joins that table alone, its view and cursor on "
-				"it, F or Exit gets up (left; sitting down again is back). The "
-				"same prefab is a whole game with kit/controls' body false "
-				"and frame linked. A kit/seat under no table, on nothing "
-				"that moves, is a bench.\n"
+				"- "+TYPE_TABLE_TEXT+"\n"
 				// [KIT_AGENT_FEEDBACK_1117]
 				"- In a type's Lua: c:params_of(type) reads the params of the "
 				"same entity's component of that type (a polygon's points), "
@@ -1936,117 +1897,9 @@
 				"player's own client as their predicted body meets the zone "
 				"(the server's shapes), a round trip before the server's "
 				"on_enter: animate there (e:predict), decide on the server. "
-				"c.players (reads_players = true) lists every "
-				"scene's players, each p.scene theirs and p.away true outside the "
-				"component's own scene: a scene's run or HUD keeps to those not p.away. "
-				"State per_player = true is a table by `by` (\"player:<id>\"): "
-				"for by, v in pairs(c.state.<key>) lists it, c.state.<key>[by] = "
-				"nil clears one; a body's entry is dropped when the body goes "
-				"(play_leave, a guest leaving, a bot removed).\n"
+				+TYPE_PLAYERS_TEXT+"\n"
 				// [KIT_CLIENT_REACT] (2), (3), (4)
-				"- A type's client part (put_type's client) runs on each client, "
-				"in its sandbox. Its handlers get e: e.id, e.node (its "
-				"replicated node: children and components of your own under "
-				"it), e.state (the shared state), e:shown(key) (as drawn: a "
-				"per_player state this player's own), e:predict(key, v, secs) "
-				"(shown so at once, a per_player state too, till the server's "
-				"value changes or secs, 1, pass; no on_state for it nor for its "
-				"end: draw again yourself), "
-				"e.mine, e.you, e:near(d), e:log(text) (that client's own log, "
-				"not get_log), e:frame_box and e:view_area (a board's framing, "
-				"below). local kit = require(\"buildat/module/kit\") has "
-				"19 names: shared, pointed, use, body_state, body_pos, seated, "
-				"shake, effect, mark, clear_marks, ui_keys, press_action, "
-				"key_down, key_name, key_text, material, report, shapes and "
-				"text (any other is nil; "
-				"kit.internal, the whole client module, is outside Kit API 1 "
-				"and may change in any release). "
-				"kit.shared is one table all client parts on that client share "
-				"(by convention keyed by your type's name; a part's reload, a "
-				"scene switch, Play and Stop keep it; clear your keys in "
-				"on_remove), kit.body_state() is this client's predicted body. "
-				// [RACER_FEEL] (2), (3)
-				"From a handler or a movement's draw(s, node, yaw, p), on that client "
-				"alone, at once: kit.shake(amount) shakes the camera (0 to 5, "
-				"decaying at kit/controls' shake_decay; a crash felt the frame "
-				"it is predicted); kit.effect{at = {x, y, z}, count, ...} a "
-				"burst of c:effect's particles (its particle fields, clamped "
-				"the same; keep a description fixed, vary at, dir and count; "
-				"64 bursts live and 240 a second from all parts, the rest "
-				"dropped: a stream is a small count every 0.1 s, ttl under 1 s); "
-				"kit.mark{at = {x, y, z}, yaw, size, color, alpha} a flat quad on the "
-				"ground (a tyre's mark: size {across, along} m, yaw as s.yaw, "
-				"0.02 m above y; the newest 1024 kept, shown within 0.1 s; ~60 "
-				"us each: one a wheel every metre or so, not every frame), "
-				"kit.clear_marks() takes them away. "
-				// [KIT_REPORT] [KIT_PART_FLAT]
-				"A board the part draws: kit.shapes(node, list[, {lit = true}]) "
-				"makes a node of yours one flat drawable (each call replaces it), "
-				"in its frame: {pts = {{x, z}...}} a convex polygon, {at = {x, z}, "
-				"r, sides = 6, angle = 0} a regular one, {tris = {{x, z}...}} "
-				"triangles, each with y and color \"#rrggbb\", unlit (as given "
-				"under any lighting), two-sided; "
-				"kit.text(node, str, {at = {x, y, z}, size (m), color, align, "
-				"valign, face = \"up\"|\"camera\"}) a text node under it. "
-				"on_click(e, hit): a click or tap in play that no usable entity "
-				"or nearer voxel takes, hit.at where it meets the plane through "
-				"e.node square to its up, in e.node's frame (a turned board too); "
-				"return true to take it. Dragging (a piece, a swipe): "
-				"on_press(e, hit), the button or finger going down, asked before "
-				"on_click by the same rules; return true and the part has the "
-				"pointer till it lifts, the camera still: on_drag(e, hit) as it "
-				"moves, once past a tap's 8 pixels, on_release(e, hit) at the "
-				"end, with hit.from (where it began, as hit.at), hit.secs (since "
-				"then), hit.moved (false: a tap) and hit.cancelled (a second "
-				"finger, a menu, the round stopping: put the piece back). A press "
-				"it takes is no on_click; one it does not is, as without "
-				"on_press. hit.at goes on past the board's edge. A swipe: "
-				"hit.moved and hit.secs under 0.3 or so. Report at on_release, "
-				"not each on_drag. A type's use_when = \"<state>\": while that "
-				"state is false (a per_player one: that player's own) a click "
-				"goes through its entity. "
-				"kit.report(value) from a handler (a "
-				"number, string, bool or table, 1 KB of JSON at most) runs the "
-				"server type's on_report(c, by, value): by the sender, a player "
-				"of the running round (a lobby's too); within their actions' 20 "
-				"a second (a burst of 40, shared with uses), the rest dropped. "
-				"The value is a player's: check it as input (a handler past its "
-				"budget on it is disabled for everyone). The shapes' material "
-				"is shared. A board game needs no cell entities and no raw "
-				"packets. "
-				// [KIT_STILL_FRAMES]
-				"on_update(e, dt) returns when it wants its next frame: false, "
-				"nothing it draws moves; a number, in so many seconds (a blink, "
-				"a count's tenth); nothing, each frame. Where no body walks "
-				"(kit/controls' body = false, a full screen, Ended) a client "
-				"draws only when something changes (input, a state, a handler of "
-				"the part, anything moving), so a board's part returns false "
-				"once its tween is done, or a phone draws the same picture 60 "
-				"times a second. After a still stretch dt is a frame's: count "
-				"time by buildat.get_time_us(). A movement's draw answers alike. "
-				// [KIT_PART_FRAME]
-				"A board laid out by the screen's shape sets the box "
-				"kit/controls' frame fits for it: e:frame_box({x0, y0, z0, x1, "
-				"y1, z1}) in e.node's frame (nil: its look or drawing again; "
-				"frame_margin still added), from magic.ui.root's width / height "
-				"as that changes: local hx = hz * width / height, box {-hx, 0, "
-				"-hz, hx, 0, hz}; on_add forgets the last ratio (e.ratio = nil): "
-				"put_type again takes the box away, e's own fields stay. "
-				"e:view_area() is what the camera shows now of "
-				"e.node's plane y = 0 (x0, z0, x1, z1 and the four corners "
-				"[1]...[4] as {x, z}; nil: the plane not across the view), "
-				"e:view_area(true) the part the HUD leaves: read it, do not size "
-				"the box by it. "
-				"Urho3D: require(\"buildat/extension/urho3d\"), the sandbox's "
-				"classes; change only what you made under e.node, never Kit's "
-				"own nodes. Refused: node:GetScene(), a global set in a handler "
-				"(locals of the part's file, fields on e or kit.shared instead). "
-				"A handler that errs is switched off "
-				"for that part on that entity on that client; its first failure "
-				"there is in the entity's get_log and the builders' Log (\"the "
-				"client part of <type>: <handler> failed on <player>'s client: "
-				"<error>\"; before your body plays, the server's camera's: "
-				"\"failed on the server's camera\").\n"
+				"- "+TYPE_CLIENT_PART_TEXT+"\n"
 				// [KIT_AGENT_NEXT_1]
 				"- Play it yourself: play_join gives you a body in your scene "
 				"(the round Running), a guest's, by the server's camera; "
@@ -2122,13 +1975,6 @@
 		s += full ? "\nThe types by group:\n" : "\nThe types by group, "
 				"kit/ left out (get_guide: each one's inputs, outputs and "
 				"params):\n";
-		auto ports = [](const sm_<ss_, ss_> &typed){
-			ss_ r;
-			for(auto &x : typed)
-				r += (r.empty() ? "" : ", ")+x.first+(x.second != "none" ?
-						" ("+x.second+")" : ss_());
-			return r;
-		};
 		for(auto &g : groups){
 			if(!full){
 				ss_ line = g.first+":";
@@ -2141,25 +1987,8 @@
 				continue;
 			}
 			s += "## "+g.first+"\n";
-			for(const ss_ &t : g.second){
-				const Type &ty = m_types[t];
-				ss_ params;
-				const json::Value &ps = ty.decl.get("params");
-				for(json::Iterator it(ps); ps.is_object() && it; ++it)
-					params += (params.empty() ? "" : ", ")+it.key();
-				s += "- "+t+(addable(t) ? " (addable)" : "")+
-						(m_local_types.count(t) ? " (custom)" : "")+
-						// [KIT_API_1] (item 10)
-						(ty.decl.get("experimental").is_true() ?
-						" (experimental)" : "")+": "+
-						jstr(ty.decl.get("about"), "what");
-				for(auto &k : {std::make_pair(" In: ", ports(ty.in_types)),
-						std::make_pair(" Out: ", ports(ty.out_types)),
-						std::make_pair(" Params: ", params)})
-					if(!k.second.empty())
-						s += k.first+k.second+".";
-				s += "\n";
-			}
+			for(const ss_ &t : g.second)
+				s += type_line(t);
 		}
 		return s;
 	}

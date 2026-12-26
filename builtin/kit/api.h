@@ -1390,15 +1390,19 @@ namespace interface
 //   "by"}; at most 64 of them, 64 KiB a server part (its declaration
 //   too, as JSON), 32 KiB a client part. Any builder with the tools on
 //   puts, reads and deletes them, in the default round, each an undo:
-//   "kit:type" {"op": "get"|"put"|"check"|"delete", "name" ("bike" is
+//   "kit:type" {"op": "get"|"put"|"check"|"delete"|"guide", "name" ("bike" is
 //   local/bike), "source", "client"} (outside "kit:edit"'s 4096 bytes;
 //   check: a put's answer, the version before put back and nothing saved;
 //   both are loaded, so while the type is in play the locals at its
 //   file's top level start over, as at a put),
-//   answered with "kit:type" {"op", "name", "ok", "what"|"why"}; a get's
+//   answered with "kit:type" {"op", "name", "ok", "what"|"why"} (code true:
+//   the why is about the files, not a draft or a wait); a get's
 //   with "source", "client" and "custom" (Kit's own types, installed
 //   packages' and custom ones read; never the app's own, which may be
-//   private).
+//   private); [KIT_AI_COPY_GUIDE] a guide's with "text" and "game", what
+//   the editor copies for an AI chat with no tools: how a type is written
+//   (put_type's and get_guide's texts), and this game's types and things
+//   by name, with no player's name and no state.
 //   A put loads at once, Running or not: refused (a syntax or load error;
 //   the client part's syntax compiled in the box, not run), the version
 //   before runs on and the error is said in the Log of each entity on it.

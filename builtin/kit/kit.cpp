@@ -2887,8 +2887,15 @@ namespace kit {
 		}
 		const size_t reloaded = row.is_object() ?
 				local_reloaded(name, jstr(row, "by")) : 0;
+		// (with its shared states: the clients' new part waits for them)
+		json::Value part = json::object(), keys = json::array();
+		if(m_types.count(name))
+			for(const ss_ &k : m_types[name].shared)
+				keys.append(k);
+		part.set("src", client);
+		part.set("shared", keys);
 		json::Value parts = json::object();
-		parts.set(name, client);
+		parts.set(name, part);
 		each_session([&]{
 			network::access(m_server, [&](network::Interface *inetwork){
 				for(auto &p : m_peers)
@@ -3019,7 +3026,7 @@ namespace kit {
 	// A put (client "" for none) or a delete (delete true) by builder p,
 	// one undo: what it did or why not. check: a put only tried
 	bool Module::put_local(Peer &p, const ss_ &name, bool del, const ss_ &source,
-			const ss_ &client, ss_ &what, ss_ &why, bool check)
+			const ss_ &client, ss_ &what, ss_ &why, bool check, bool *code)
 	{
 		// A put that took long (a file that runs to the box's budget): the
 		// builder's next ones wait a while, so a loop of them does not
@@ -3048,6 +3055,8 @@ namespace kit {
 				return false;
 			}
 		} else {
+			if(code)
+				*code = true;
 			why = local_refusal(name, source, client);
 			if(!why.empty())
 				return false;
@@ -3102,10 +3111,11 @@ namespace kit {
 		return true;
 	}
 
-	// "kit:type": {"op": "get"|"put"|"check"|"delete", "name", "source",
-	// "client"}
+	// "kit:type": {"op": "get"|"put"|"check"|"delete"|"guide", "name",
+	// "source", "client"}
 	// from a builder's editor (local_rights()); answered with "kit:type"
-	// {"op", "name", "ok", "what" | "why"}, a get's with its files
+	// {"op", "name", "ok", "what" | "why"}, a get's with its files, a
+	// guide's with its texts (type_guide()); code true: why is about the files
 	void Module::on_type(const network::Packet &packet)
 	{
 		SessionScope sc(*this, session_of_peer(packet.sender));
@@ -3120,20 +3130,24 @@ namespace kit {
 		ss_ why = j.is_object() ? local_rights(peer) : "not a JSON object of "
 				"at most "+itos(MAX_TYPE_PACKET)+" bytes";
 		ss_ what;
-		bool ok = false;
+		bool ok = false, code = false;
 		if(why.empty()){
 			Peer &p = m_peers[peer];
 			if(op == "get")
 				ok = get_local(name, a, why);
 			else if(op == "put" || op == "check" || op == "delete")
 				ok = put_local(p, name, op == "delete", jstr(j, "source"),
-						jstr(j, "client"), what, why, op == "check");
+						jstr(j, "client"), what, why, op == "check", &code);
+			else if((ok = op == "guide"))
+				type_guide(a);
 			else
-				why = "op: get, put, check or delete";
+				why = "op: get, put, check, delete or guide";
 		}
 		a.set("ok", ok);
-		if(!ok || op != "get")
+		if(!ok || (op != "get" && op != "guide"))
 			a.set(ok ? "what" : "why", ok ? what : why);
+		if(!ok && code)
+			a.set("code", true);
 		if(ok || peer_logs(peer))
 			log_i(MODULE, "A type %s (%s) by peer %zu %s%s", cs(op.empty() ? "?" :
 					op), cs(name), peer, ok ? "done" : "refused: ", cs(ok ? "" : why));

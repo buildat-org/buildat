@@ -406,6 +406,8 @@ await "$CL" "$mc" 10 "kit: controls: camera rts"
 cmd "frames 10"
 click_at 0 1 -3.6; A2=$XY
 click_at 2 1 -5; B2=$XY
+# (that click's own, off the board: not the drag's, below)
+await "$CL" "$mc" 10 "kit: rts: selected 0 \(click on none"
 drag "$A2" "$B2"
 cmd "mouse_up left" "sync 5000"
 await "$CL" "$mc" 10 "$S7 release at (2\.9|3\.0)[0-9] .*moved true, cancelled false"

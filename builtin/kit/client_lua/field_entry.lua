@@ -447,9 +447,16 @@ function FE.open(rec)
 			list = {list[1], list[3], list[4]}
 		end
 	end
+	-- [KIT_AI_COPY_GUIDE] A web page lays its own Paste button over the one
+	-- of this name (app.cpp's web_fields_publish()): a phone's browser gives
+	-- the game's fields no Paste, and no script may read the clipboard
+	if rec.long and not rec.readonly and buildat.page_clipboard and
+			buildat.page_clipboard() then
+		table.insert(list, #list - 1, {"Paste", nil, function() end})
+	end
 	for _, b in ipairs(list) do
 		local el = button(br, b[1], b[3])
-		el:SetName("entry " .. b[2])
+		el:SetName(b[2] and "entry " .. b[2] or "page paste")
 		s.buttons[#s.buttons + 1] = el
 	end
 	-- A list needs no keyboard; a field takes the focus once shown (lay_out:
