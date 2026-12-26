@@ -17,7 +17,9 @@ local function texts(touch)
 			voxel = "K", forward = "W", back = "S", left = "A", right = "D",
 			use = "E", electrical = "J"}
 	local doc = {editor = {keys = {name = function(a) return NAMES[a] end},
-			S = {}, folded = function() return false end},
+			S = {}, folded = function() return false end,
+			-- (the touch shell opens a plan viewing)
+			sh = {viewing = function() return touch end}},
 			ents = {}, voxels = {}, can = function() return false end,
 			of_type = function() return {} end}
 	local T = dofile("apps/floorplanner/main/client_lua/tutorial.lua")(doc)

@@ -1036,17 +1036,21 @@ local function http_start(url, cb, body)
 					table.insert(finished, {callback, ok, body, redirect})
 				end
 			end
+			-- Read back on frames: they go on while one is out, and the
+			-- answer's callback has its frame ([CLIENT_IDLE_FRAMES]), an
+			-- answer being from outside as a packet is (buildat.woken()).
+			-- Asked first: a callback may raise
+			if #finished > 0 then
+				__buildat_wake()
+			elseif next(http_pending) then
+				__buildat_redraw()
+			end
 			for _, f in ipairs(finished) do
 				if f[2] then
 					f[1](f[3])
 				else
 					f[1](nil, f[3], f[4])
 				end
-			end
-			-- Read back on frames: they go on while one is out, and the
-			-- answer's callback has its frame ([CLIENT_IDLE_FRAMES])
-			if next(http_pending) or #finished > 0 then
-				__buildat_redraw()
 			end
 		end)
 	end

@@ -950,7 +950,7 @@ end
 -- For a check: "event fp_struct fixture", a 4 x 3 m room of 120 mm walls
 -- (white drywall), a door in the first, and the entries "Oak paneling" (paneling) and "Plain"
 -- (drywall), logged "fp_struct: fixture <err> walls <ids>"; "select
--- <ids>"; "paint <wall> <left|right> <entry, _ for spaces>"; "set
+-- <ids>" (w1 to w4: the fixture's); "paint <wall> <left|right> <entry, _ for spaces>"; "set
 -- <field> <value>", the picked type's int; "place", an instance of it
 -- (refused, logged); "view 2d|3d [cx cz span]", nothing selected; "dump": each wall "fp_struct: wall <id>
 -- structure <type> flip <0|1> thickness <drawn> floor <own>", the picked
@@ -1053,13 +1053,15 @@ magic.SubscribeToEvent("command_seq:fp_struct", function(_, ev)
 			for k = 1, 4 do
 				walls[k] = S.real[walls[k]]
 			end
+			S.fixture_walls = walls
 			S.cx, S.cz, S.span, S.dirty = 2000, 1500, 6000, true
 			log:info("fp_struct: fixture " .. err .. " walls " .. table.concat(walls, " "))
 		end)
 	elseif a[1] == "select" then
 		S.sel, S.sel_face, S.primary = {}, {}, nil
 		for k = 2, #a do
-			S.sel[tonumber(a[k])], S.primary = "wall", tonumber(a[k])
+			local id = tonumber(a[k]) or S.fixture_walls[tonumber(a[k]:sub(2))]
+			S.sel[id], S.primary = "wall", id
 		end
 		refresh_panels()
 	elseif a[1] == "paint" then

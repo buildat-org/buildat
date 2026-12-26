@@ -44,8 +44,9 @@ J="wait_log_any 30000 rows in\nevent join 127.0.0.1:$P\nwait_log 30000 hearth: f
 # wrong turn (a leave) to show before the scan
 
 # 1. The dialog's keys
-drive "$t/keys.log" "${J}keypress Escape\nwait_log 5000 hearth: exit dialog\ndelay 800\nscreenshot $t/dialog.png\nkeypress Escape\ndelay 800\nevent scan closed1\nkeypress Escape\nwait_log 5000 hearth: exit dialog\ndelay 500\nkeypress Up\nkeypress Return\ndelay 800\nevent scan closed2\nkeypress Escape\ndelay 500\nkeypress Down\nkeypress Return\nwait_log 5000 server window: the page\ndelay 300\nscreenshot $t/account.png\nquit\n"
-n=$(grep -av "command: \|wait_log" "$t/keys.log" | grep -ac "hearth: exit dialog")
+# (the admin's question on notices first, once: it takes an Escape)
+drive "$t/keys.log" "${J}click Button \"Later\"\ndelay 500\nkeypress Escape\nwait_log 5000 hearth: exit dialog\ndelay 800\nscreenshot $t/dialog.png\nkeypress Escape\ndelay 800\nevent scan closed1\nkeypress Escape\nwait_log 5000 hearth: exit dialog\ndelay 500\nkeypress Up\nkeypress Return\ndelay 800\nevent scan closed2\nkeypress Escape\ndelay 500\nkeypress Down\nkeypress Return\nwait_log 5000 server window: the page\ndelay 300\nscreenshot $t/account.png\nquit\n"
+n=$(grep -av "command: \|wait_log" "$t/keys.log" | grep -ac "hearth: exit dialog$")
 [ "$n" = 3 ] || fail "the dialog opened $n times, not 3"
 after "$t/keys.log" "closed1" | grep -aq "launch_menu: back to Home" &&
 	fail "a key left Hearth"

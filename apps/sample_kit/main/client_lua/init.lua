@@ -60,7 +60,7 @@ kit.editor{scene = scene, camera = camera_node, ground_y = 1,
 		-- the id's bits only ([KIT_VOXEL_FORMAT]: param, tint and light
 		-- above)
 		return voxelworld.get_voxel_registry():id_of(
-				voxelworld.get_static_voxel(magic.Vector3(x, y, z))) > 1
+				voxelworld.get_static_voxel(buildat.Vector3(x, y, z))) > 1
 	end}
 
 local KEYS = {

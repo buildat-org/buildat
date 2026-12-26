@@ -1,8 +1,6 @@
 #!/bin/bash
-# tier: broken
-# broken: back to full; the tap on the marker finds nothing in about half
-#   the runs ([CHECKS_EVENT_WAITS_REST]) (local/runs/event_waits)
-# cost: ~5 min (2026-10-11)
+# tier: full
+# cost: ~2 min (2026-12-26)
 # covers: src/client/app.cpp src/client/preferences.h extensions/luanti_client/res/touch.lua extensions/luanti_client/res/form_session.lua builtin/luanti/lua/dig.lua extensions/luanti_client/res/player.lua
 # [TOUCH_PARITY]: vanilla on a touchscreen as Luanti's Android client, on
 # the minimal game, by finger. A fixture puts the player on a platform in
@@ -63,7 +61,11 @@ core.register_globalstep(function(dtime)
 				player:get_wield_index()
 		if now ~= last then
 			last = now
-			say("touch_parity state: " .. now)
+			-- A step later: the client is sent the inventory at the end
+			-- of this one, after the globalsteps, and the drive's next
+			-- tap at a line come before it found the slot as it was
+			-- ([TOUCH_PARITY_STACK])
+			core.after(0, say, "touch_parity state: " .. now)
 		end
 		local p = player:get_pos()
 		core.log("action", string.format("touch_parity pos %.2f %.2f %.2f",
@@ -78,7 +80,9 @@ core.register_item(":", {type = "none", wield_image = "floor_stone.png",
 -- one to the right at the eye's height, made as the player joins (at the
 -- mods' load the mapgen wrote over it). The player spawns there, with no
 -- gravity for a client that has not got the platform yet, and is put
--- back until it stays: a slow (web) client sends where it was.
+-- back until it stays: a slow (web) client sends where it was, and one
+-- that fell a little before the gravity went stays there (0.4 lower, and
+-- the finger's marker was the node under it).
 local P = {x = 40, y = 30, z = 40}
 local marker = vector.add(P, {x = 1, y = 1, z = 3})
 local placed
@@ -114,14 +118,14 @@ core.register_on_joinplayer(function(player)
 		if not pl then return end
 		local at = pl:get_pos()
 		if math.abs(at.x - P.x) > 0.5 or math.abs(at.z - P.z) > 0.5 or
-				math.abs(at.y - (P.y - 0.5)) > 1 then
+				math.abs(at.y - (P.y - 0.5)) > 0.1 then
 			pl:set_pos({x = P.x, y = P.y - 0.5, z = P.z})
 			pl:set_look_horizontal(0)
 			pl:set_look_vertical(0)
 			core.after(2, put)
 			return
 		end
-		core.chat_send_player(name, "touch_parity: ready")
+		say(("touch_parity: ready at y %.3f"):format(at.y))
 	end
 	core.after(3, put)
 end)

@@ -32,7 +32,7 @@ check_tmp tap_back; t=$CHECK_TMP
 cat > "$t/cmds" <<C
 wait_log_any 20000 rows in
 delay 500
-mouse_pos 260 350
+mouse_pos Button "Settings"
 mouse_click left
 wait_log 5000 launch_menu: settings, 
 delay 300
@@ -49,7 +49,7 @@ mouse_pos 5 300
 mouse_click left
 delay 500
 event scan
-mouse_pos 260 353
+mouse_pos Button "Settings"
 delay 300
 event scan
 mouse_pos 700 345
@@ -156,7 +156,7 @@ timeout 60 Build/bin/buildat -o launch_ui=launch_menu -D "$t/u2" -w 800x600 -l 4
 locked=$(grep -ao "launch_menu: locked .*" "$t/apps.log" | head -1 | sed 's/launch_menu: locked //')
 [ -n "$locked" ] || fail "the click locked nothing"
 # The panel's heading, and the focus, in each scan
-p(){ awk -v n="$1" '/command: event scan/{i++} i == n && /size 166x20 text/{
+p(){ awk -v n="$1" '/command: event scan/{i++} i == n && /size [0-9]+x20 text/{
 	sub(/.*text /, ""); print; exit}' "$t/apps.log"; }
 [ "$(p 1)" = "\"$locked\"" ] || fail "the panel left the locked row for the hovered one: $(p 1)"
 grep -aq "launch_menu: unlocked" "$t/apps.log" || fail "Down did not let go"

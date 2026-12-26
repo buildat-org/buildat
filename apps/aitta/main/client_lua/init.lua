@@ -548,5 +548,18 @@ accounts.server_menu = function(add)
 end
 -- Its accounts are in the window; no corner button ([ACCOUNT_BUTTON])
 accounts.no_account_button()
+-- [CLIENT_IDLE_FRAMES] Frames only when something changes: input and the
+-- server's answers bring theirs, and 0.3 s after each for what settles over
+-- a few (a layout, the page's keys). A client from before
+-- 0.8.47 draws each turn
+if buildat.woken then
+	buildat.idle(true)
+	magic.SubscribeToEvent("Update", function()
+		if buildat.get_time_us() - buildat.woken() < 300000 then
+			buildat.redraw()
+		end
+	end)
+end
+
 accounts.start({title = "Aitta", env = "BUILDAT_AITTA"})
 -- vim: set noet ts=4 sw=4:

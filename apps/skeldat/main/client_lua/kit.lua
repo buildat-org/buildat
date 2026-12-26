@@ -25,7 +25,7 @@ return function(game, scene, camera_node)
 			voxel_shading.set_camera(node)
 		end,
 		solid = function(x, y, z)
-			local v = voxelworld.get_static_voxel(magic.Vector3(x, y, z))
+			local v = voxelworld.get_static_voxel(buildat.Vector3(x, y, z))
 			if not v then
 				return false
 			end

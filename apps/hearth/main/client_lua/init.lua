@@ -320,6 +320,10 @@ magic.SubscribeToEvent("Update", function()
 	end
 	local name, data = buildat.picked_file()
 	if not name and not data then
+		-- (a browser's comes with no input, [CLIENT_IDLE_FRAMES])
+		if buildat.redraw then
+			buildat.redraw(buildat.get_time_us() + 100000)
+		end
 		return
 	end
 	local e = picking_into
@@ -1744,6 +1748,9 @@ local state_at = 0
 magic.SubscribeToEvent("Update", function()
 	local t = buildat.get_time_us()
 	if not state_dirty or t - state_at < 1000000 or not state_loaded then
+		if state_dirty and state_loaded and buildat.redraw then
+			buildat.redraw(state_at + 1000000)
+		end
 		return
 	end
 	state_dirty, state_at = false, t
@@ -1762,14 +1769,17 @@ magic.SubscribeToEvent("Update", function()
 			place = p}))
 end)
 -- A thread's scroll changes with no event here: the place is written
--- again every few seconds while a thread is open
+-- again every few seconds while a thread is open and has scrolled
 -- simplified: by a timer rather than on each scroll
-local scroll_at = 0
+local scroll_at, scroll_was = 0, nil
 magic.SubscribeToEvent("Update", function()
 	local t = buildat.get_time_us()
 	if open_thread and t - scroll_at > 5000000 then
-		scroll_at = t
-		state_changed()
+		local is = open_thread.id .. " " .. page_view.list.position.y
+		if is ~= scroll_was then
+			scroll_at, scroll_was = t, is
+			state_changed()
+		end
 	end
 end)
 
@@ -1987,6 +1997,8 @@ show_compose = function(o)
 				local s = html_text(tostring(h))
 				show(s ~= "" and s or "(nothing)")
 			end, function(why) show("No preview: " .. why) end)
+		elseif pv and changed and buildat.redraw then
+			buildat.redraw(changed + 1000001)
 		end
 	end)
 	if title_e then
@@ -2773,6 +2785,19 @@ accounts.on_joined = function()
 				end
 			end
 		end)
+	end)
+end
+
+-- [CLIENT_IDLE_FRAMES] Frames only when something changes: input and the
+-- server's answers bring theirs, and 0.3 s after each for what settles over
+-- a few (a layout, the page's keys); the timers above ask for theirs. A client from before
+-- 0.8.47 draws each turn
+if buildat.woken then
+	buildat.idle(true)
+	magic.SubscribeToEvent("Update", function()
+		if buildat.get_time_us() - buildat.woken() < 300000 then
+			buildat.redraw()
+		end
 	end)
 end
 

@@ -2594,8 +2594,9 @@ echo "the making's map: $m1 footprints mapped on each, $(grep -a "the world is i
 # the spawn, quits on the death screen and joins again on the same
 # server: the death screen again, and Respawn places bob with full hp.
 # Before it, the pause menu over the death screen ([SKELDAT_DEATH_PAUSE])
-# has "My account (bob)...", accounts' page, whose Back comes back to
-# the menu ([SKELDAT_PAUSE_ACCOUNT]). [SKELDAT_START_ITEMS] At the default:
+# has "My account (bob)...", accounts' page, whose × comes back to the
+# menu ([SKELDAT_PAUSE_ACCOUNT]; a page with the sidebar has no Back,
+# [UI_SERVER_NARROW]). [SKELDAT_START_ITEMS] At the default:
 # bob's first join gives a bow and an arrow, the death and the rejoin
 # nothing more.
 log46="$t/srv46.log"
@@ -2619,7 +2620,7 @@ printf '%s\n' "wait_log_any 120000 pause: the death screen shown" \
 	"delay 1000" "screenshot $t/dead_back.png" "keypress Escape" \
 	"wait_log 5000 pause: the menu shown" "delay 500" \
 	'click Button "My account (bob)..."' "wait_log 5000 server window: the page" \
-	"delay 500" "screenshot $t/my_account.png" 'click Button "Back"' \
+	"delay 500" "screenshot $t/my_account.png" 'click Button "×"' \
 	"wait_log 5000 pause: the menu shown" "delay 500" \
 	'click Button "Continue"' "wait_log 5000 pause: back to the death screen" \
 	"delay 500" 'click Button "Respawn"' \

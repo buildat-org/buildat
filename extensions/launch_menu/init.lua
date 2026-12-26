@@ -1288,7 +1288,40 @@ magic.SubscribeToEvent("command_seq:join", function(event_type, event_data)
 	api.join_server(event_data:GetString("Param"))
 end)
 
+-- **Frames only when something changes** ([CLIENT_IDLE_FRAMES]) while one
+-- of the launcher's own screens is on top: input, a fetch's answer and a
+-- screen that comes or goes bring theirs, and SETTLE_US after each for what
+-- settles over a few (a layout, a page's keys). Anything else on top (a
+-- connect's or a start's wait, an extension's screen, a game) draws each
+-- turn, unless a game asks itself; so does the menu over the room
+-- (launch_menu_attract).
+local SETTLE_US = 300000
+local STILL = {launch_menu = true, ["launch_menu app"] = true,
+		["launch_menu save"] = true, ["launch_menu catalog"] = true,
+		["launch_menu settings"] = true, ["launch_menu logs"] = true,
+		["launch_menu keys"] = true, ["launch UIs"] = true,
+		preferences = true, servers = true, join_by_address = true,
+		show_message_dialog = true, show_confirm_dialog = true,
+		["network permission dialog"] = true}
+local idling = false
+local function idle_frames()
+	local top = uistack.main:top()
+	local desc = top and top:GetName():match(": (.*)$")
+	local on = desc ~= nil and (STILL[desc] or
+			desc:find("^the actions of ") ~= nil) and not M.in_app() and
+			not ui_utils.in_app and api.launch_ui_name() == "launch_menu"
+	-- (a game's own from game_running() on, screens.lua)
+	if on or (idling and not M.in_app()) then
+		api.idle(on)
+	end
+	idling = on
+	if on and api.get_time_us() - api.woken() < SETTLE_US then
+		api.redraw()
+	end
+end
+
 magic.SubscribeToEvent("Update", function()
+	idle_frames()
 	if deferred then
 		local f = deferred
 		deferred = nil

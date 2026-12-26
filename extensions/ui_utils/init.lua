@@ -2111,6 +2111,7 @@ function M.safe.show_notice(text, copy, color)
 		magic.SubscribeToEvent(b, "HoverBegin", function() n.held = true end)
 		magic.SubscribeToEvent(b, "HoverEnd", function() n.held = false end)
 	end
+	buildat.redraw() -- (its Update asks for the frame it goes at)
 	if #notices == 1 then
 		local sub
 		sub = magic.SubscribeToEvent("Update", function()
@@ -2689,6 +2690,7 @@ function M.safe.show_notification(text, duration_s)
 		end_time_us = buildat.get_time_us() + duration_s * 1000000,
 	}
 	notification_under_top()
+	buildat.redraw() -- (its Update asks for the frame it goes at)
 
 	-- One subscription for the lifetime of the process. Unsubscribing from
 	-- inside a handler breaks extension/urho3d's global event multiplexer.
@@ -3166,9 +3168,11 @@ function M.safe.join_screen(what, got, total)
 			end
 			local t = buildat.get_time_us()
 			if t < (s.join_next or 0) then
+				buildat.redraw(s.join_next) -- (over a page that idles already)
 				return
 			end
 			s.join_next = t + 500000
+			buildat.redraw(s.join_next)
 			-- No MB beside the files: the line fits a phone's 400 pixels
 			local line = s.api.wait_line(s.join_what or "Joining",
 					s.join_phase, s.join_phase == "files")

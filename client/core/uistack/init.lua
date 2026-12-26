@@ -59,8 +59,10 @@ local function refocus(entry)
 	end
 	e:SetFocus(true)
 end
--- The main stack's depth to the web page's Back (index.html)
+-- The main stack's depth to the web page's Back (index.html); and frames
+-- for the screen that came or went, whoever's call it was ([CLIENT_IDLE_FRAMES])
 local function depth_changed(stack)
+	__buildat_wake()
 	if stack == M.main then
 		buildat.set_back_depth(#stack.stack)
 	end

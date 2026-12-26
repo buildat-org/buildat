@@ -22,8 +22,7 @@ mkdir -p "$t/cl"
 cat > "$t/cmds" <<CMDS
 wait_log_any 30000 rows in
 delay 500
-keypress Down
-keypress Return
+click Button "Servers"
 wait_log 10000 Servers: shown
 delay 500
 click Button "Join by address..."

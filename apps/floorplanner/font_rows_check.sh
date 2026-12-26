@@ -51,14 +51,13 @@ frames 3
 event fp_struct view 2d
 C
 		shot floor $font
-		# (the fixture's walls are 10 to 13 in a new plan)
-		printf 'event fp_struct select 12\nframes 5\n'
+		printf 'event fp_struct select w3\nframes 5\n'
 		shot floorprops $font
 		printf 'event fp_struct select\nframes 3\n'
 		pick fp_design_mode Structure
 		printf 'wait_log 5000 fp design mode: structure\nframes 3\n'
 		shot walls $font
-		printf 'event fp_energy tab\nevent fp_struct select 12\nframes 5\n'
+		printf 'event fp_energy tab\nevent fp_struct select w3\nframes 5\n'
 		shot energy $font
 		printf 'event fp_struct select\nframes 3\n'
 		printf 'event fp_elec view 2000 1500 6000 select\nframes 10\n'
