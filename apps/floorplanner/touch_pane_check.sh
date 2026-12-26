@@ -446,8 +446,8 @@ done
 # presets, laid out down), a box (Yaw/Pitch/Roll +90), a wall and a room
 # (paste_check's fixture, picked by a tap in the world's middle): every
 # target in the pane's view left of its scroll bar. (Curtains' long
-# Material line: curtain_check.) The window's pane dragged to its foot and
-# its Part picked: the scroll kept over the rebuild, its rows laid down
+# Material line: curtain_check.) The window's pane dragged to its foot,
+# back a row, and its Part picked: the scroll kept over the rebuild, its rows laid down
 # counted (it was cut short to them side by side). Shots: w_*.png.
 tapw() {
 	echo "event fp_elec view $1 $2 3000 select"; echo "event fp_elec electrical 0"
@@ -478,6 +478,8 @@ C
 	tapw 2000 0
 	echo "event fp_touch_targets window"
 	for i in 1 2 3 4 5 6; do swipe 20 740 470; done
+	# (at the foot the rows under Part fill the view: back down to it)
+	swipe 20 480 560
 	cat <<C
 tap DropDownList "fp_part"
 wait_log 3000 fp_part open
@@ -523,7 +525,7 @@ for tag, own in (("box", "Yaw +90"), ("window", "fp_en_u"), ("wall", "3000"),
 	print(tag + ": %d in the view, its scroll bar at %d, past it: %s" % (len(ts), sx, off))
 	if not ts or off:
 		bad.append(tag)
-# The window's pane at its foot, its Part picked: its scroll kept
+# The window's pane by its foot, its Part picked: its scroll kept
 kept = re.findall(r"fp shell: the props pane kept scrolled at (\d+) \(was (\d+)\)", log)
 print("the window's Part picked at its pane's foot: kept", kept)
 if not kept or kept[-1][0] != kept[-1][1] or int(kept[-1][0]) == 0:
