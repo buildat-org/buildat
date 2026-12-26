@@ -2214,7 +2214,7 @@ namespace kit {
 		lua_lit(b->params, o);
 		o += ",state={";
 		for(const char *k : {"pieces", "faces", "stock", "marks", "labels", "hidden",
-				"own_laid"}){
+				"own_laid", "laid"}){
 			o += ss_(k)+"=";
 			lua_lit(b->state.get(k), o);
 			o += ",";

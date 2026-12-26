@@ -804,7 +804,8 @@ namespace interface
 //   [KIT_BOARD_LAID] The rules hear of it before the confirm: `laid` as a piece is
 //   laid, and laid again elsewhere; `unlaid` as it is back unconfirmed (put back by
 //   its player, another laid instead, a turn over, skipped, the move refused at the
-//   confirm); confirmed: `moved` alone. A take-back lays it again: moved_back, then
+//   confirm, its seat another's, or taken); a new game (reset, began) ends all that is
+//   laid with none; confirmed: `moved` alone. A take-back lays it again: moved_back, then
 //   laid. In all of b: a laid piece is on its NEW spot, tentative = true, `from` its
 //   old one: on `laid` the board is as if confirmed (but that one it would take
 //   still lies under it, in b:all), so work out points or lines there and change

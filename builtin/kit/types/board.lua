@@ -560,7 +560,7 @@ return {
 		outputs = {
 			moved = "A piece was moved. Value: where it is now (a place in the world; a game's type beside it gets more, by each output).",
 			laid = "With confirm: a player laid a piece, or laid it again elsewhere, and has not confirmed it (moved comes then). Value: where it lies.",
-			unlaid = "With confirm: a piece a player had laid is back, not confirmed: by them, as they laid another, or as their turn or time ran out. Value: where it is back.",
+			unlaid = "With confirm: a piece a player had laid is back, not confirmed: by them, as they laid another, or as their turn or time ran out; or it was taken. (reset and began end all that is laid without it.) Value: where it is back.",
 			taken = "A piece was taken off the board. Value: where it was.",
 			flipped = "A piece was flipped. Value: where it is.",
 			rotated = "A piece was rotated. Value: where it is.",
@@ -664,6 +664,15 @@ return {
 			start(c)
 		elseif input == "back" then
 			b.dirty = true
+			-- (a newcomer in the seat of one gone: what that one laid is back)
+			b:index()
+			for who, l in pairs(b.lays) do
+				local r = not row_by(b, who) and b:row(l.piece)
+				-- (who everyone: a watcher's too, but on a seat's own spots)
+				if r and r.was and (c.params.who ~= "everyone" or (b:info(r.was) or {seat = 0}).seat > 0) then
+					b:unlay(r)
+				end
+			end
 			ask_stuck(c)
 		elseif input == "all_done" then
 			b:index()

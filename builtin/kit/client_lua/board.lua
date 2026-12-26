@@ -10,7 +10,7 @@
 --   {..., spot = kit/spot's} or {id, pos} a chair...}, the board's children;
 --   seats {{by, name, seat, entity, state}...} (kit/table's seated ones);
 --   phase kit/table's (nil: none beside it); state {pieces, faces, stock, marks,
---   labels, hidden, own_laid}
+--   labels, hidden, own_laid, laid}
 --   tops {{x0, z0, x1, z1, y, own}...} what the board may lie on (under)
 --   random(n)  a whole number 1...n; at, yaw  the board's place in the world
 --   on_act(name, place, value, by)  an act done (an output, a rules' input), by
@@ -591,6 +591,13 @@ function B:index()
 	for by, l in pairs(type(st.own_laid) == "table" and st.own_laid or {}) do
 		self.lays[by] = type(l) == "table" and l.piece and l or nil
 	end
+	-- (kept by 0.8.48: who laid which piece, no more)
+	for by, id in pairs(type(st.laid) == "table" and st.laid or {}) do
+		local r = self.ids[id]
+		if r and r.was and not self.lays[by] then
+			self.lays[by] = {piece = id, kind = r.k, from = r.was, to = r.spot}
+		end
+	end
 	return rows
 end
 
@@ -737,13 +744,13 @@ local function tell(b, name, r, from, to, by)
 	b.d.on_act(name, b:world(to), {piece = r.id, kind = r.k, from = from, to = to,
 		x = z.x, y = z.y, from_x = a.x, from_y = a.y, seat = z.seat or 0}, by)
 end
--- A piece laid no more, the marks for its player gone with it -> their by; nil: it
--- was not
+-- A piece laid no more, the marks for its player gone with it -> their by, its own_laid;
+-- nil: it was not
 local function drop(b, r)
 	for by, l in pairs(b.lays) do
 		if l.piece == r.id then
 			b.lays[by] = nil
-			return by
+			return by, l
 		end
 	end
 end
@@ -831,9 +838,9 @@ function B:lay(p, to, by)
 	r.was = r.was or from
 	local l = self.lays[by]
 	if not l or l.piece ~= r.id or l.to ~= to then
-		local who = drop(self, r)
+		local who, was = drop(self, r)
 		if who and who ~= by then -- (laid by another till now)
-			tell(self, "unlaid", r, to, r.was, who)
+			tell(self, "unlaid", r, was.to, r.was, who)
 		end
 		self.lays[by] = {piece = r.id, kind = r.k, from = r.was, to = to}
 		tell(self, "laid", r, r.was, to, by)
@@ -879,7 +886,10 @@ function B:take(p, by)
 	end
 	local o = self:info(to)
 	r.was = nil
-	drop(self, r)
+	local who, was = drop(self, r)
+	if who then
+		tell(self, "unlaid", r, was.to, was.from, who)
+	end
 	if o and to ~= from then
 		self:put(r, to)
 	else

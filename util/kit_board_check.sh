@@ -14,6 +14,7 @@
 #      refused is not dragged on, a refusal in a drag leaves no ghost;
 #   3. an agent watching: its move refused;
 #   4. the server started again in mid-game: the pieces, the turn as they were;
+#      a piece laid under 0.8.48 (its state `laid` alone) confirmed;
 #   5. a bot against the random moves of kitboss's timeouts, to the end;
 #   6. a pile of faces nobody sees: in no client's bytes and no agent's answer
 #      until one is drawn face up;
@@ -42,7 +43,7 @@
 set -u
 . "$(dirname "$0")/check_lib.sh"
 here=$(cd "$(dirname "$0")/.." && pwd)
-for c in weston xclip; do
+for c in weston xclip luajit; do
 	command -v $c > /dev/null || skip "no $c"
 done
 python3 -I -c "import PIL" 2>/dev/null || skip "no python3 PIL"
@@ -74,6 +75,22 @@ serve() # <port|auto>
 		fail "the server did not come up ($SL)"
 	CHECK_PIDS+=($SERVER_PID)
 }
+# What the board's Lua tells of a piece laid (no server): `from` as another player lays
+# it, taken while it lies there
+luajit - "$here/builtin/kit/client_lua/board.lua" <<'LUA' || fail "client_lua/board.lua's laid and unlaid"
+local L, told = dofile(arg[1]), {}
+local b = L.open({params = {setup = "3/3/a2", landing = "take"}, seats = {}, state = {},
+	kids = {{id = 2, name = "man", pos = {0, 0, 0}, piece = {key = "a"}}}, at = {0, 0, 0}, yaw = 0,
+	on_act = function(name, _, v, by) told[#told + 1] = name .. " " .. v.from .. " " .. v.to .. " " .. tostring(by) end})
+b:start()
+b:lay(1, "2,2", "p")
+b:before(b:row(1)) -- (as board.lua's wish asks, then lays)
+b:lay(1, "3,3", "q")
+b:take(1, "q")
+local l = table.concat(told, "; ")
+assert(l == "laid 1,1 2,2 p; unlaid 2,2 1,1 p; laid 1,1 3,3 q; unlaid 3,3 1,1 q; taken 3,3 3,3 nil", l)
+LUA
+echo "ok: a piece laid by another, or taken: unlaid says from where"
 serve auto
 wait_for_log "$SL" "setup code [A-Z0-9]+" 30
 code=$(grep -aoP 'setup code \K[A-Z0-9]+' "$SL" | head -1)
@@ -672,19 +689,24 @@ if part == "a":
     im = call("play_input", {"steps": [{"picture": True, "width": 640, "height": 480}]})[1][0]
     im.save(out + "/agent.png")
     ok("an agent watching: its move refused")
+    # (for part b: a piece laid, not confirmed)
+    set_p(table, {"confirm": True}, 1)
+    boss.drag("2,2", "3,3")
+    until(lambda: "w3,3|?2,2" in state(table, "kit/board")["pieces"], "a piece laid")
     save_ids()
 elif part == "b":
     # ---- 4. The server again in mid-game
     globals().update(json.load(open(out + "/ids.json")))
     boss = join("kitboss", "1280x800")
     bob = join("kitbob", "412x915", BUILDAT_TOUCH="1")
-    has("as before the restart", "b5,5", "-6,6", "-7,7", "w2,2")
+    has("as before the restart", "b5,5", "-6,6", "-7,7", "w3,3")
     has("kitbob's too", "b5,5", l=bob)
     assert "b5,5|mmoved" in state(table, "kit/board")["pieces"], "a piece's mark kept"
     boss.fit()
-    boss.drag("2,2", "3,3")
-    has("the game goes on", "w3,3", "-2,2")
+    boss.tap("3,3")
+    has("the game goes on, with what was laid under 0.8.48", "w3,3", "-2,2")
     turn("kitbob")
+    set_p(table, {"confirm": False}, 1)
     bob.fit()
     bob.tap("8,6", "7,5", flip=True)
     has("and kitbob's turn", "b7,5", "-8,6")
@@ -1591,6 +1613,29 @@ else:
         srv.wait(said + r"laid next %d to (?!%s )\S+ %d," % (i, a, i))
         l.still("a piece laid")
     ok("a piece laid, laid elsewhere, back, confirmed: the rules hear, its player alone sees and hears it")
+    # (the seat of one gone for good taken: what they laid is back)
+    call("stop")
+    set_p(table, {"max_seats": 3, "late": "bot"}, 4)
+    call("start")
+    agent_join()
+    srv.mark()
+    call("try_input", {"id": table, "input": "start"})
+    names = [x.strip() for x in srv.wait(r"kit/table %d: began (.*)" % table)[1].split(",")]
+    A = [i + 1 for i, x in enumerate(names) if x not in ("kitboss", "kitcat")][0]
+    def agent(input, v=None):
+        return play([{"try_input": {"id": table, "input": input, **({"value": v} if v else {})}}, {"wait": 0.3}])
+    agent("move", {"piece": "next %d" % A, "to": "3,3 %d" % A})
+    srv.wait(said + r"laid next %d to 3,3 %d," % (A, A))
+    call("play_leave")
+    agent_join()
+    srv.wait(r"kit/table %d: late .* seat %d" % (table, A))
+    srv.wait(said + r"unlaid 3,3 %d to next %d," % (A, A))
+    srv.mark()
+    agent("move", {"piece": "next %d" % A, "to": "2,1 %d" % A})
+    agent("confirm")
+    srv.wait(said + r"moved next %d to 2,1 %d," % (A, A))
+    call("play_leave")
+    ok("a newcomer in the seat of one gone: the piece laid there is back, the next one theirs")
     # ---- 8. In a room: two at the checkers from their chairs, a third walks by
     call("stop")
     set_p(ctl, {"frame": 0, "camera": "first_person", "body": True})
@@ -1697,6 +1742,32 @@ else:
             "%s/%s.png" % (out, name))
     ok("in a room: two play from their chairs; each seat's board at its own chair, turned to it")
 PY
+# The board's state as 0.8.48 kept it: who laid what in `laid` alone
+cat > "$t/old.py" <<'PY'
+import glob, json, sqlite3, sys
+n = 0
+def old(v):
+    global n
+    if isinstance(v, dict) and "own_laid" in v and v.get("laid"):
+        assert "|?" in v["pieces"], v
+        del v["own_laid"]
+        n += 1
+    for x in v.values() if isinstance(v, dict) else v if isinstance(v, list) else ():
+        old(x)
+for f in glob.glob(sys.argv[1] + "/apps/workbench/saves/world/save.sqlite"):
+    db = sqlite3.connect(f)
+    keys = [q[1] for q in db.execute("pragma table_info(store)")]
+    for r in db.execute("select rowid, * from store").fetchall():
+        if isinstance(r[-1], bytes) and b'"own_laid"' in r[-1] and r[-1][:1] == b"{":
+            v, was = json.loads(r[-1]), n
+            old(v)
+            if n > was:
+                db.execute("update store set %s = ? where rowid = ?" % keys[-1], (json.dumps(v,
+                    separators=(",", ":")).encode(), r[0]))
+    db.commit()
+print("    boards as 0.8.48 kept them: %d" % n)
+sys.exit(n != 1)
+PY
 export WESTON_X=$d
 FIRST=1
 for part in ${PARTS:-a b d e c}; do
@@ -1705,6 +1776,7 @@ for part in ${PARTS:-a b d e c}; do
 		[ -n "$FIRST" ] && printf 'quit\n' >&3
 		kill -INT "$SERVER_PID"
 		wait "$SERVER_PID" 2> /dev/null
+		[ "$part" = b ] && { python3 -I "$t/old.py" "$t/user" || fail "no 0.8.48 state made"; }
 		cp "$SL" "$t/srv_before_$part.log"
 		start_server "$SL" "Listening at" 300 auto bin/buildat_server -m ../apps/workbench \
 			-D "$t/user" -l 4 --sim-rate 8 || fail "the server did not come up again ($SL)"
