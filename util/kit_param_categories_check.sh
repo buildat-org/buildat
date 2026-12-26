@@ -6,7 +6,7 @@
 # [KIT_PARAM_CATEGORIES] The inspector's categories on Workbench. kitboss (the
 # admin, 1024x700), a kit/flag, a kit/timer, a kit/ui_bar, a kit/game_rules and
 # a type of the check's own with a wrong cat:
-#   1. every cat in builtin/kit/types is one of the five; the wrong ones warned
+#   1. every cat in builtin/kit/types is one of the six; the wrong ones warned
 #      of on the server, the type loaded, its parameters under Behaviour;
 #   2. chips on kit/flag, none on kit/timer; a chip filters and is kept moving to
 #      another entity, All on a type without it, back on the next that has it;
@@ -40,10 +40,10 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 if check_pgrep buildat_server >/dev/null || check_pgrep buildat >/dev/null; then
 	skip "a buildat server or client is already running"
 fi
-# 1. One line: the five, nothing else
-bad=$(grep -ohE '\bcat = "[^"]*"' "$here"/builtin/kit/types/*.lua | grep -vE '"(behaviour|hud|look|physics|advanced)"$' | sort -u)
-[ -z "$bad" ] || fail "a cat that is none of the five: $bad"
-echo "ok: every cat in builtin/kit/types is one of the five"
+# 1. One line: the six, nothing else
+bad=$(grep -ohE '\bcat = "[^"]*"' "$here"/builtin/kit/types/*.lua | grep -vE '"(main|behaviour|hud|look|physics|advanced)"$' | sort -u)
+[ -z "$bad" ] || fail "a cat that is none of the six: $bad"
+echo "ok: every cat in builtin/kit/types is one of the six"
 check_tmp kit_param_categories; t=$CHECK_TMP
 cd "$here/Build"
 export BUILDAT_JOIN_PASSWORD=checkpass12 BUILDAT_JOIN_CREATE=1
