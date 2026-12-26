@@ -1062,8 +1062,10 @@ elif part == "e":
             "1,1 2,2 3,3/2,1 3,2/3,1/1,2 2,3/1,3; 1,1 1,2 1,3/2,1 2,2 2,3/3,1 3,2 3,3; "
             "1,1/2,1 1,2/3,1 2,2 1,3/3,2 2,3/3,3; world 19.00 40.00 19.00"), \
             ("hex", "near 3,2 1,2 3,3 2,1 2,3 3,1; lines 1,1 2,1 3,1/1,2 2,2 3,2/1,3 2,3 3,3; "
-            "1,1 1,2 2,3/2,1 2,2 3,3/3,1 3,2/1,3; 1,1/2,1 1,2 1,3/3,1 2,2 2,3/3,2 3,3; world 19.13 40.00 19.00"):
-        put("geo", GEO.replace("DIRS", grid == "hex" and "3" or "4"))
+            "1,1 1,2 2,3/2,1 2,2 3,3/3,1 3,2/1,3; 1,1/2,1 1,2 1,3/3,1 2,2 2,3/3,2 3,3; world 19.13 40.00 19.00"), \
+            ("hex_flat", "near 2,3 2,1 3,3 1,2 3,2 1,3; lines 1,1 1,2 1,3/2,1 2,2 2,3/3,1 3,2 3,3; "
+            "1,1 2,1 3,2/1,2 2,2 3,3/1,3 2,3/3,1; 1,1/1,2 2,1 3,1/1,3 2,2 3,2/2,3 3,3; world 19.00 40.00 19.13"):
+        put("geo", GEO.replace("DIRS", grid == "square" and "4" or "3"))
         b = placed("kit/part", {"size": [4, 0.3, 4]}, pos=[20, 40, 20], yaw=90)
         add(b, "kit/board", {"grid": grid, "columns": 3, "rows": 3})
         add(b, "local/geo")
@@ -1182,6 +1184,43 @@ else:
     bob.shot("each_phone")
     boss.still("each seat's board")
     ok("a board for each seat, laid out by the screen's shape")
+    # ([KIT_BOARD_HEX_FLAT] the same with flat tops; then one hexagon for all, set up
+    # by columns, moved on by mouse and touch)
+    set_p(table, {"grid": "hex_flat"}, 1)
+    boss.cmd("frames 40")
+    bob.cmd("frames 40")
+    boss.shot("flat_each")
+    bob.shot("flat_each_phone")
+    call("stop")
+    call("delete", {"id": table})
+    table = placed("kit/part", {"size": [7, 0.3, 7], "color": "#3a5a4a"}, pos=AT)
+    add(table, "kit/board", {"grid": "hex_flat", "setup": "rr./..../.r.../..../..r", "squares": "#efe6cc #cdb98a"})
+    man = placed("kit/part", {"size": [0.3, 0.16, 0.6], "color": "#b8402c"}, pos=[0, 45, 0], parent=table)
+    add(man, "kit/piece", {"key": "r", "does": "rotate"})
+    add(table, "local/spy")
+    set_p(ctl, {"frame": table})
+    for l in boss, bob:
+        l.mark()
+    call("start")
+    has("set up by columns, each from its far end", "r1,3", "r1,2", "r3,4", "r5,1")
+    def hexes(*names):
+        for x, y in names:
+            yield (x - 3) * 0.8660254, y - (3 - abs(x - 3) / 2)
+    for l, a, b in (boss, (1, 3), (2, 1)), (bob, (5, 1), (4, 4)):
+        l.wait("kit: framed entity %d" % table)
+        l.fit()
+        a, b = hexes(a, b)
+        l.tap(a)
+        l.shot("flat_lit" + "_phone" * l.touch)
+        l.tap(b)
+    has("moved by taps", "r2,1", "r4,4", "-1,3", "-5,1")
+    boss.drag(*hexes((2, 1), (3, 1)))
+    boss.tap(*hexes((3, 1), (3, 1)))
+    boss.wait(r"spy pieces .*3,1\|t60")
+    boss.shot("flat")
+    bob.shot("flat_phone")
+    boss.still("flat hexes")
+    ok("hexes with a flat top: set up by columns, taps, a drag, a turn of a sixth")
     # ---- 7b. Everyone at once, hidden: one tap a move, marks, labels, names
     call("stop")
     call("put_type", {"name": "bad", "source": "return {version = 1, component = true, params = {n = {default = 1}}}"},

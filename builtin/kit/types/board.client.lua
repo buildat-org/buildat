@@ -192,7 +192,7 @@ local function lay_out(e)
 	local alone = p.each_seat and not own and e.ratio < 1 and seat > 0
 	if not p.each_seat then
 		if b.shape.w > 0 then
-			local w, d = b.shape.w * b.cell / 2, b.shape.h * b.dy / 2 + (b.cell - b.dy) / 2
+			local w, d = b:half()
 			if e.turn % 180 ~= 0 then
 				w, d = d, w
 			end
@@ -315,8 +315,9 @@ local function frame(l, x, z, w, d, t, y, c)
 	l[#l + 1] = rect(x + w / 2 - t / 2, z, t, d - 2 * t, y, c)
 end
 local function cell_shape(b, x, z, size, y, c)
-	if b.p.grid == "hex" then
-		return {at = {x, z}, r = size * b.cell / math.sqrt(3), sides = 6, angle = 30, y = y, color = c}
+	if b.hex then
+		return {at = {x, z}, r = size * b.cell / math.sqrt(3), sides = 6, angle = b.flat and 0 or 30,
+			y = y, color = c}
 	end
 	return rect(x, z, size * b.cell, size * b.cell, y, c)
 end
@@ -326,7 +327,7 @@ local function draw_board(e)
 	local cells = {}
 	local dark = col[2] or col[1] and mix(col[1], "#000000", 0.35) or "#604830"
 	if col[1] then
-		local hex = p.grid == "hex"
+		local hex = b.hex
 		if not hex and b.shape.w > 0 and b.p.setup:find("_", 1, true) == nil then
 			cells[1] = rect(0, 0, (b.shape.w + 0.12) * b.cell, (b.shape.h + 0.12) * b.cell, 0.002,
 					mix(dark, "#000000", 0.3))
@@ -334,7 +335,7 @@ local function draw_board(e)
 		for y, r in ipairs(b.shape.rows) do
 			for x = 1, r.n do
 				if not r.holes[x] then
-					local cx, cz = b:cell_at(x, y)
+					local cx, cz = b:cell_at(b.flat and y or x, b.flat and x or y)
 					if hex then
 						cells[#cells + 1] = cell_shape(b, cx, cz, 1.06, 0.004, dark)
 						cells[#cells + 1] = cell_shape(b, cx, cz, 0.94, 0.006, col[1])
@@ -830,7 +831,7 @@ local function draw_marks(e)
 		end
 	end
 	local col = colors(e)
-	local size = b.p.grid == "hex" and 0.94 or col[2] and 1 or 0.95
+	local size = b.hex and 0.94 or col[2] and 1 or 0.95
 	for name, m in pairs(b.marks) do -- (the rules' b:mark)
 		if is_color(m) and b:info(name) then
 			cell_mark(name, m, 0.011, size)
@@ -842,7 +843,7 @@ local function draw_marks(e)
 	for _, name in ipairs(live(e) and e.last or {}) do
 		local o = b:info(name)
 		if o and o.x and col[1] then
-			local own = col[2] and b.p.grid ~= "hex" and (o.x + o.y) % 2 == 0 and col[2] or col[1]
+			local own = col[2] and not b.hex and (o.x + o.y) % 2 == 0 and col[2] or col[1]
 			cell_mark(name, mix(own, LAST, 0.4), 0.010, size)
 		end
 	end

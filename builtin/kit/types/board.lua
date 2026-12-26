@@ -1,4 +1,4 @@
--- [KIT_PIECES] A board of spots and the pieces on it: cells (square or hex) and
+-- [KIT_PIECES] A board of spots and the pieces on it: cells (squares or hexes) and
 -- the kit/spots under it. A piece is a row of the state `pieces`, no entity; its
 -- kind is a child entity with kit/piece, whose look it has. Rows, spots' names
 -- and c.board: client_lua/board.lua. Its client part draws it and takes the taps
@@ -543,7 +543,7 @@ return {
 			move = "Moves a piece: {piece = its id or a spot's name (its top one), to = a spot}. By a player it is done only if they may; by app always.",
 			take = "Takes a piece off the board (to taken_to); by a player their own, and where there are no rules. Value: its id or a spot's name.",
 			flip = "Flips a piece: to the kind it flips to, or face down or up; by a player only one whose kind's `does` is flip. Value: its id or a spot's name.",
-			rotate = "Rotates a piece a quarter (hex: a sixth); by a player only one whose kind's `does` is rotate. Value: its id or a spot's name.",
+			rotate = "Rotates a piece a quarter (hexes: a sixth); by a player only one whose kind's `does` is rotate. Value: its id or a spot's name.",
 			roll = "Rolls every die on a die's spot. Value: its id or the spot's name.",
 			shuffle = "Shuffles a spot's pieces: which has which face, nobody knows. Value: the spot's name.",
 			deal = "Deals from a spot's top: {from = a spot, to = a spot, or the name of one that each seat has (from too, each their own), n = how many}. No value: as the kit/spots' deal says.",
@@ -572,12 +572,12 @@ return {
 			stuck = "The seat whose turn began has no move, nor a die it may roll; asked again after a roll by hand (only with a game's type that takes it). Value: their by.",
 		},
 		params = {
-			grid = "Its cells: square, hex or none (kit/spots alone).",
-			columns = "Cells across, where setup is empty.",
-			rows = "Cells from the near side to the far one, where setup is empty.",
-			cell = "A cell's width, in the world's cells.",
+			grid = "Its cells: square, hex (rows across, a corner of each at the top), hex_flat (columns, a flat side of each at the top: a cell is \"x,y\", x its column from the left, y from the column's near end) or none (kit/spots alone).",
+			columns = "Cells across, where setup is empty (hex_flat: columns).",
+			rows = "Cells from the near side to the far one, where setup is empty (hex_flat: cells in a column).",
+			cell = "A cell's width, in the world's cells (hex, hex_flat: between two flat sides, so from one's middle to the next one's).",
 			squares = "One or two colours the cells are drawn in (\"#e8d0a8 #7a4a2a\"); empty: not drawn.",
-			setup = "The pieces at the start, as chess's: the far row first, rows split by /, a kind's letter, a number for that many empty cells, _ for no cell there. Rows may be of any length, each in the middle: 3/4/5/4/3 is a hexagon of hexes.",
+			setup = "The pieces at the start, as chess's: the far row first, rows split by /, a kind's letter, a number for that many empty cells, _ for no cell there. Rows may be of any length, each in the middle: 3/4/5/4/3 is a hexagon of hexes. grid hex_flat: columns split by /, the left one first, each from its far end to its near one; 3/4/5/4/3 is a hexagon with 5 columns.",
 			who = "Who moves pieces: everyone; owner (each seat its own side's, and those of a side nobody has a seat for); turn (the same, when it is their turn).",
 			landing = "A piece moved onto another's cell: take (not one's own), stack or refuse.",
 			taken_to = "The kit/spot where taken pieces go; empty: out of the game.",
@@ -592,7 +592,7 @@ return {
 		},
 	},
 	params = {
-		grid = {cat = "main", type = "string", default = "square", choices = {"square", "hex", "none"}},
+		grid = {cat = "main", type = "string", default = "square", choices = {"square", "hex", "hex_flat", "none"}},
 		columns = {cat = "main", type = "number", default = 8, min = 1, max = 32},
 		rows = {cat = "main", type = "number", default = 8, min = 1, max = 32},
 		cell = {type = "number", default = 1, min = 0.05, max = 16},

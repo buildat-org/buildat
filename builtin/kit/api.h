@@ -758,8 +758,10 @@ namespace interface
 //   two chairs for a room.
 //   [KIT_PIECES] A board and its pieces: kit/board on an entity (the table's
 //   top, a slab of its own look; a kit/table beside it has the seats and
-//   turns) has cells (grid square or hex, columns and rows, or as `setup`
-//   has them) and draws and moves pieces with no Lua. Its children: a kind of
+//   turns) has cells (grid square, hex or hex_flat, columns and rows, or as `setup`
+//   has them; [KIT_BOARD_HEX_FLAT] hex has rows across, hex_flat columns of hexes
+//   with a flat top: there `setup` has the columns from the left, each from its far
+//   end to its near one, and a cell "x,y" is y from its column's near end) and draws and moves pieces with no Lua. Its children: a kind of
 //   piece, any entity with kit/piece (its key the letter setup has; its look
 //   every piece's; not itself drawn in play), and places beside the cells,
 //   kit/spot (holds: a supply "w*20", or pieces at the start).
@@ -847,8 +849,8 @@ namespace interface
 //       up: its face is seen by all; face (with suits rank and suit too): nil
 //       in a question from a player who may not see it
 //     b:spot(x, y[, seat]) (nil: off the board), b:spots(), b:near(spot),
-//     b:lines(dir[, seat]) (1 across, 2 up right, 3 up, 4 up left; hex 1 to
-//       3): lists of spots, b:world(spot) (its place, for an effect),
+//     b:lines(dir[, seat]) (1 across, 2 up right, 3 up, 4 up left; hex 1
+//       across, 2 up right, 3 up left; hex_flat 1 up, 2 up right, 3 down right): lists of spots, b:world(spot) (its place, for an effect),
 //     b:hand(by or seat) (their first spot that they alone see), b:seat(by)
 //       (0: watching; true in Lua), b:name(seat), b.seats (how many), b.stock[spot] (what is
 //       left of a supply; nil: no end to it)

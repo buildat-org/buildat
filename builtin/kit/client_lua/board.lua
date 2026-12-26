@@ -22,7 +22,8 @@
 -- tentatively, from that spot. Within a spot the rows go from the bottom up.
 -- The faces not everyone may see are in `faces` ({["<id>"] = n}: secret, sent to
 -- nobody) and `mine` ({[by] = the same}: what that player alone may see).
--- A spot is a cell "x,y" (x from the left, y from the near side, from 1), a
+-- A spot is a cell "x,y" (x from the left, y from the near side, from 1; on
+-- hex_flat x is the column, y the cell from its near end), a
 -- cell of a seat's own board "x,y seat" (each_seat), a kit/spot's name, or
 -- "name seat" of one for each seat.
 -- The boards of each_seat stand in a ring round the board's place, each turned
@@ -61,8 +62,8 @@ local function shape(b)
 	end
 	local setup = (p.setup or ""):gsub("%s", "")
 	if setup == "" then
-		for y = 1, math.floor(p.rows) do
-			rows[y] = {n = math.floor(p.columns), holes = {}, put = {}}
+		for y = 1, math.floor(b.flat and p.columns or p.rows) do
+			rows[y] = {n = math.floor(b.flat and p.rows or p.columns), holes = {}, put = {}}
 		end
 	else
 		local l = split(setup, "/")
@@ -82,7 +83,17 @@ local function shape(b)
 				end
 			end
 			r.n = math.min(x, WIDE)
-			rows[#l + 1 - i] = r
+			if b.flat then -- (read from the far end: numbered from the near one)
+				local holes = {}
+				for k in pairs(r.holes) do
+					holes[r.n + 1 - k] = true
+				end
+				r.holes = holes
+				for _, q in ipairs(r.put) do
+					q[1] = r.n + 1 - q[1]
+				end
+			end
+			rows[b.flat and i or #l + 1 - i] = r
 		end
 	end
 	-- (hex: each row centred, half a cell from the ones next to it)
@@ -90,7 +101,7 @@ local function shape(b)
 	for y, r in ipairs(rows) do
 		w = math.max(w, r.n)
 		odd = odd or (r.n + y) % 2
-		r.s = p.grid == "hex" and (r.n + y) % 2 ~= odd and 1 or 0
+		r.s = b.hex and (r.n + y) % 2 ~= odd and 1 or 0
 	end
 	return {rows = rows, w = w, h = #rows}
 end
@@ -129,9 +140,13 @@ function L.open(d)
 	if setmetatable then -- (none in a client: no b.pieces there)
 		setmetatable(b, META)
 	end
+	-- (flat: columns of hexes with a flat top. What a row is elsewhere is then a
+	-- column from the left, and x along it is y: shape.rows, row_xy)
+	b.flat = b.p.grid == "hex_flat"
+	b.hex = b.flat or b.p.grid == "hex"
 	b.shape = shape(b)
 	b.cell = b.p.cell or 1
-	b.dy = b.p.grid == "hex" and b.cell * 0.8660254 or b.cell
+	b.dy = b.hex and b.cell * 0.8660254 or b.cell
 	local at = {}
 	for _, k in ipairs(d.kids or {}) do
 		at[k.id] = not k.piece and not k.spot and k.pos or nil
@@ -194,12 +209,21 @@ end
 
 -- ---- Spots
 
+-- A cell's x, y as its place in its row and the row, and back (flat: swapped)
+local function row_xy(b, x, y)
+	if b.flat then
+		return y, x
+	end
+	return x, y
+end
+
 -- A cell's x, y and seat (0: a board of everyone's); nil: no cell
 local function cell(b, name)
 	local x, y, s = name:match("^(%d+),(%d+) ?(%d*)$")
 	x, y, s = tonumber(x), tonumber(y), tonumber(s)
-	local r = x and b.shape.rows[y]
-	if not r or x < 1 or x > r.n or r.holes[x] or
+	local i, j = row_xy(b, x, y)
+	local r = x and b.shape.rows[j]
+	if not r or i < 1 or i > r.n or r.holes[i] or
 			(b.p.each_seat and not (s and s >= 1 and s <= b.seats)) or
 			(not b.p.each_seat and s) or
 			name ~= (s and "%d,%d %d" or "%d,%d"):format(x, y, s) then -- ("01,1")
@@ -236,8 +260,20 @@ end
 
 -- A cell's place on its own board, its middle at 0, 0
 function B:cell_at(x, y)
+	x, y = row_xy(self, x, y)
 	local r = self.shape.rows[y]
-	return (x - (r.n + 1) / 2 + r.s / 2) * self.cell, (y - (self.shape.h + 1) / 2) * self.dy
+	return row_xy(self, (x - (r.n + 1) / 2 + r.s / 2) * self.cell, (y - (self.shape.h + 1) / 2) * self.dy)
+end
+
+-- Half of what its cells take, across and deep (flat: with every other column's
+-- half cell up; hex, as it always was, without its rows')
+function B:half()
+	local up = 0
+	for _, r in ipairs(self.flat and self.shape.rows or {}) do
+		up = math.max(up, r.s)
+	end
+	return row_xy(self, (math.max(self.shape.w, 1) + up) * self.cell / 2,
+			math.max(self.shape.h, 1) * self.dy / 2 + (self.cell - self.dy) / 2)
 end
 
 -- How a seat's side is turned from the near one's: to its chair, else round the
@@ -246,7 +282,7 @@ end
 function B:angle(seat, whole)
 	local c = self.chairs[seat]
 	local a = c and math.atan2(-c[1], -c[3]) / RAD or (seat - 1) * 360 / self.seats
-	local step = self.p.grid == "hex" and 60 or 90
+	local step = self.hex and 60 or 90
 	if whole or not c and self.p.grid ~= "none" and not self.p.each_seat and
 			self.seats <= 360 / step then
 		a = math.floor(a / step + 0.5) * step
@@ -257,9 +293,8 @@ end
 -- What one seat's own board takes with its spots, {x0, z0, x1, z1}
 function B:extent()
 	if not self.box then
-		local x, z = math.max(self.shape.w, 1) * self.cell / 2,
-				math.max(self.shape.h, 1) * self.dy / 2 + (self.cell - self.dy) / 2
-		if self.p.grid == "hex" then
+		local x, z = self:half()
+		if self.hex then
 			x, z = x + 0.1 * self.cell, z + 0.1 * self.cell
 		end
 		self.box = {-x, -z, x, z}
@@ -295,10 +330,11 @@ end
 -- The rectangles a seat's own board takes: each row's, its spots', the words' under it
 local function outline(b)
 	local l, q = {}, b:extent()
-	local p = (b.p.grid == "hex" and 0.6 or 0.5) * b.cell
+	local p = (b.hex and 0.6 or 0.5) * b.cell
 	for y, r in ipairs(b.shape.rows) do
-		local x0, z = b:cell_at(1, y)
-		l[y] = {x0 - p, z - p, b:cell_at(r.n, y) + p, z + p}
+		local x0, z0 = b:cell_at(row_xy(b, 1, y))
+		local x1, z1 = b:cell_at(row_xy(b, r.n, y))
+		l[y] = {x0 - p, z0 - p, x1 + p, z1 + p}
 	end
 	for _, o in ipairs(b.order) do
 		if o.each and o.lay ~= "fan" then
@@ -411,30 +447,33 @@ function B:world(name)
 	return {at[1] + x, at[2], at[3] + z}
 end
 
+-- (u: half cells along the row y)
 local function by_place(b, name)
 	local x, y, s = cell(b, name)
 	if not x then
 		return nil
 	end
+	x, y = row_xy(b, x, y)
 	local r = b.shape.rows[y]
 	return 2 * x - r.n - 1 + r.s, y, s
 end
 local function at_place(b, u, y, s)
 	local r = b.shape.rows[y]
-	return r and b:spot((u + r.n + 1 - r.s) / 2, y, s)
+	local i, j = row_xy(b, r and (u + r.n + 1 - r.s) / 2, y)
+	return r and b:spot(i, j, s)
 end
 
 -- The steps along the lines: square 1 across, 2 up right, 3 up, 4 up left;
--- hex 1 across, 2 up right, 3 up left. (u: half cells)
+-- hex 1 across, 2 up right, 3 up left; hex_flat 1 up, 2 up right, 3 down right
 local function steps(b)
-	return b.p.grid == "hex" and {{2, 0}, {1, 1}, {-1, 1}} or
+	return b.hex and {{2, 0}, {1, 1}, {-1, 1}} or
 			{{2, 0}, {2, 1}, {0, 1}, {-2, 1}}
 end
 function B:near(name)
 	local l = {}
 	local u, y, s = by_place(self, name)
 	for i, d in ipairs(u and steps(self) or {}) do
-		if self.p.grid == "hex" or i % 2 == 1 then
+		if self.hex or i % 2 == 1 then
 			l[#l + 1] = at_place(self, u + d[1], y + d[2], s)
 			l[#l + 1] = at_place(self, u - d[1], y - d[2], s)
 		end
@@ -452,9 +491,9 @@ function B:lines(dir, seat)
 	for y, r in ipairs(self.shape.rows) do
 		for x = 1, r.n do
 			local u = 2 * x - r.n - 1 + r.s
-			if self:spot(x, y, seat) and not at_place(self, u - d[1], y - d[2], seat) then
+			local name = at_place(self, u, y, seat)
+			if name and not at_place(self, u - d[1], y - d[2], seat) then
 				local line, v, w = {}, u, y
-				local name = self:spot(x, y, seat)
 				while name do
 					line[#line + 1] = name
 					v, w = v + d[1], w + d[2]
@@ -473,7 +512,8 @@ function B:spots()
 	for s = 1, self.p.each_seat and self.seats or 1 do
 		for y, r in ipairs(self.shape.rows) do
 			for x = 1, r.n do
-				l[#l + 1] = self:spot(x, y, s)
+				local i, j = row_xy(self, x, y)
+				l[#l + 1] = self:spot(i, j, s)
 			end
 		end
 	end
@@ -827,7 +867,7 @@ function B:rotate(p, degrees)
 	check(self, "rotate")
 	local r = piece_arg(self, p, "rotate")
 	r.rot = math.floor((r.rot or 0) + (tonumber(degrees) or
-			self.p.grid == "hex" and 60 or 90) + 0.5) % 360
+			self.hex and 60 or 90) + 0.5) % 360
 	self.dirty = true
 	self:obj(r)
 	tell(self, "rotated", r, r.spot, r.spot)
@@ -1023,7 +1063,8 @@ function B:start()
 	for s = 1, self.p.each_seat and self.seats or 1 do
 		for y, r in ipairs(self.shape.rows) do
 			for _, c in ipairs(r.put) do
-				put(c[2], self:spot(c[1], y, s))
+				local i, j = row_xy(self, c[1], y)
+				put(c[2], self:spot(i, j, s))
 			end
 		end
 	end
