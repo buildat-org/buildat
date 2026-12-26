@@ -1942,8 +1942,10 @@ struct Module: public interface::Module, public network::Interface
 		peer.ws_in.erase(0, at);
 		if(peer.closing)
 			peer.ws_in.clear();
-		// What a burst took is given back: there may be hundreds of them
-		if(peer.kind == Peer::Kind::RawWebSocket)
+		// What a burst took is given back: there may be hundreds of them.
+		// Not while a long message fills it, which would copy it each time
+		if(peer.kind == Peer::Kind::RawWebSocket &&
+				peer.ws_in.capacity() > 2 * peer.ws_in.size() + 4096)
 			peer.ws_in.shrink_to_fit();
 		input_packets(peer);
 		return true;
