@@ -253,7 +253,7 @@ elif phase == "own":
     held = thread(lambda: ask("play_join", {}, bld))
     call("new_game", {"name": "beta", "template": "crag_trial"})
     # Meant for alpha's: beta has entities of these ids too
-    edits = [thread(lambda i=i: ask("delete", {"ids": [i]}, bld)) for i in (3, 4, 5)] + \
+    edits = [thread(lambda i=i: ask("delete", {"id": i}, bld)) for i in (3, 4, 5)] + \
         [thread(lambda: ask("place", {"type": "kit/lever", "pos": [2, 6, 2],
         "name": "stray"}))]
     # Each sent while the switch goes on: none about alpha
