@@ -1185,7 +1185,7 @@ else:
     add(table, "kit/board", {"columns": 3, "rows": 3, "each_seat": True, "hide_moves": True, "turn_ends": "done",
         "squares": "#506878"})
     man = placed("kit/part", {"size": [0.6, 0.2, 0.6], "color": "#e8e4d8"}, pos=[0, 45, 0], parent=table)
-    add(man, "kit/piece", {"key": "m"})
+    add(man, "kit/piece", {"key": "m", "does": "rotate"})
     placed("kit/spot", {"lay": "one", "seat": "each"}, pos=[-2.2, TOP, 0], parent=table, name="next")
     add(table, "local/spy")
     add(table, "local/words")
@@ -1205,6 +1205,8 @@ else:
     B, C = names.index("kitboss") + 1, names.index("kitcat") + 1
     srv.wait("local/words %d: state gaps: its number keys have gaps" % table)
     boss.wait('shown: "First: %s"' % re.sub(r" \d+$", "", names[0]))
+    call("try_input", {"id": text, "input": "value", "value": "player:99999"})
+    boss.wait('shown: "First: somebody"')
     has("a piece for each", "mnext %d" % B, "mnext %d" % C)
     def one_tap(l):
         """Where the spot lit for the piece picked by itself is, tapped"""
@@ -1217,6 +1219,9 @@ else:
         l.cmd(("tap %d %d" if l.touch else "mouse_pos %d %d") % p, "frames 4",
             *([] if l.touch else ["mouse_down left", "frames 2", "mouse_up left"]), "sync 10000")
     boss.wait("spy lit .*")
+    call("try_input", {"id": table, "input": "rotate", "value": "next %d" % B, "as": "kitboss"})
+    boss.wait(r"spy view .*mnext %d\|t90" % B)
+    bob.none(r"spy .*\|t90")
     boss.still("a bot with no look of its own")
     one_tap(boss)
     boss.wait(r"spy view .*m2,2 %d" % B)
@@ -1228,7 +1233,7 @@ else:
     one_tap(bob)
     has("shown as all are done", "m2,2 %d" % B, "m2,2 %d" % C, l=bob)
     st = state(table, "kit/board")
-    assert "2,2 %d|m#e040e0" % B in st["pieces"] and st["marks"] == {"1,1 1": "#40e0e0"} and \
+    assert "2,2 %d|t90|m#e040e0" % B in st["pieces"] and st["marks"] == {"1,1 1": "#40e0e0"} and \
         st["labels"] == {str(i + 1): "7 points" for i in range(len(names))}, st
     for l in boss, bob:
         im = Image.open(until(lambda: l.shot("words_%s" % ("phone" if l.touch else "end")), "")).convert("RGB")
@@ -1283,8 +1288,10 @@ else:
             x, y = [int(v) for v in s.split(",")]
             l.cmd("event kit_click_at %g %g %g" % (TAB[0] + (x - 4.5) * 0.3, TAB[1] + 0.05,
                 TAB[2] + (y - 4.5) * 0.3), "frames 4")
-    boss.wait("kit: frame blend done")
-    bob.wait("kit: frame blend done", 20)
+    for l in boss, bob: # (not the end of one before it)
+        l.wait("kit: frame blend to entity %d " % table, 20)
+        l.mark()
+        l.wait("kit: frame blend done", 20)
     cell(boss, "3,3", "4,4")
     has("a move from the chair", "w4,4", "-3,3")
     cell(bob, "6,6", "5,5")
@@ -1307,8 +1314,8 @@ else:
     call("try_input", {"id": ring, "input": "start"})
     srv.wait(r"kit/table %d: began kitboss, kitcat" % ring)
     boss.mark()
-    def own(l, yaw, pool, x, y):
-        right, near = (x - 2.5) * 0.3, (y - 2.5) * 0.3 - 1.275
+    def own(l, yaw, pool, x, y, ring=1.275, size=1):
+        right, near = (x - 2.5) * 0.3 * size, (y - 2.5) * 0.3 * size - ring
         a = math.radians(yaw)
         for dx, dz in ((("rgy".index(pool) - 1) * 0.39, 0),
                 (right * math.cos(a) + near * math.sin(a), near * math.cos(a) - right * math.sin(a))):
@@ -1328,6 +1335,17 @@ else:
         at.append([int(m) for m in re.findall(r"kit: a click at (-?\d+),", until(lambda: len(re.findall(
             r"kit: a click at", bob.text())) == 2 and bob.text(), "two clicks"))][1])
     assert at[1] - at[0] > 412 * 0.35, ("their own board on the phone", at)
+    # (on a smaller table: smaller, whole on it, for the server too)
+    set_p(ring, {"size": [3, 0.1, 3]})
+    for l in boss, bob:
+        l.cmd("frames 10", "sync 10000")
+    own(boss, 0, "y", 4, 1, 1.0575, 0.7)
+    own(bob, 90, "y", 4, 1, 1.0575, 0.7)
+    has("a tile on each one's smaller board", "y4,1 1", "y4,1 2")
+    call("try_input", {"id": ring, "input": "move", "value": {"piece": "4,1 1", "to": "1,4 1"}})
+    x, y, z = [float(v) for v in re.findall(r'"moved",\[([^\]]+)\]\]\],"id":%d,' % ring,
+        call("get_events")[0])[-1].split(",")]
+    assert abs(x - RING[0] + 0.315) < 0.01 and abs(z - RING[2] + 0.7425) < 0.01, ("moved to", x, z)
     for name, pos, at in (("room", [-2.5, 3.2, -2], [2, 1, 2.5]), ("ring", [5, 4.2, -1.5], [5.6, 1.2, 1.8])):
         call("get_view", {"pos": pos, "look_at": at, "width": 960, "height": 600})[1][0].save(
             "%s/%s.png" % (out, name))

@@ -1068,8 +1068,11 @@
 			const size_t at = v.find(':');
 			const ss_ id = at == ss_::npos ? v : v.substr(at + 1);
 			auto it = m_entities.find(strtoull(id.c_str(), nullptr, 10));
-			if(it == m_entities.end())
-				return v;
+			if(it == m_entities.end()){ // (one who left)
+				auto g = m_gone_guests.find(v);
+				return g != m_gone_guests.end() ? g->second : id.empty() ||
+						id.find_first_not_of("0123456789") != ss_::npos ? v : ss_("somebody");
+			}
 			return is_bot(it->second) ? bot_own_name(it->second) :
 					it->second.kind == "player" ? it->second.name : v;
 		});

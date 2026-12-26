@@ -1621,6 +1621,7 @@ struct Module: public interface::Module, public Interface
 	bool under_piece(const Entity &e);
 	Instance* board_of(Entity &e);
 	Instance* rules_of(Entity &e);
+	void board_tops(const Entity &e, ss_ &o);
 	void board_lit(const Entity &e, const Instance &in, ss_ &o);
 	json::Value told_state(const Instance &in);
 

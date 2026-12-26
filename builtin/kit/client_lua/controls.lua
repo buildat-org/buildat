@@ -3605,13 +3605,16 @@ local function place_camera(dt, at)
 			end
 		end
 		-- [KIT_TABLE_IN_WORLD] From a chair: not out through a wall or the
-		-- ceiling, there with a wider view instead (to 110 degrees)
+		-- ceiling, there with a wider view instead (to 110 degrees). A board's box
+		-- alone (e:frame_box): another's middle may be inside the table top
 		local dv = want_pos - fb.c
 		local l, key = dv:Length(), string.format("%s %.2f %.2f", tostring(want_pos), cam.fov, m)
-		local k = M.chair_view() and not ortho and C.in_room
+		local n = P.nodes[tonumber(fkey:match("^entity (%d+)$")) or 0]
+		local inside = M.chair_view() and not ortho and n and n.fbox
+		local k = inside and C.in_room
 		if k and k.key == key and buildat.get_time_us() < k.till then
-			cam.fov, want_pos = k.fov, k.pos
-		elseif M.chair_view() and not ortho then
+			cam.fov, want_pos, m = k.fov, k.pos, k.m
+		elseif inside then
 			local t = world():ray(fb.c.x, fb.c.y + 0.1, fb.c.z, dv.x / l, dv.y / l, dv.z / l, l + 0.2)
 			for _ = 1, t and 5 or 0 do
 				if l > t - 0.2 and cam.fov < 110 then
@@ -3628,7 +3631,7 @@ local function place_camera(dt, at)
 			if said and said ~= (C.in_room or {}).said then
 				log:info("kit: the chair's view kept inside at " .. said)
 			end
-			C.in_room = {key = key, fov = cam.fov, pos = want_pos, said = said,
+			C.in_room = {key = key, fov = cam.fov, pos = want_pos, m = m, said = said,
 				till = buildat.get_time_us() + 1e6}
 		end
 		rot = q * magic.Quaternion(0, 0, roll)

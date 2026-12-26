@@ -292,6 +292,7 @@ local function wish_does(c, by, does, what)
 		return refuse(c, by, why)
 	end
 	b.d.by = by
+	b:hide(b:seat(by))
 	b[does](b, p.id)
 	if does == "roll" then
 		ask_stuck(c)
@@ -353,6 +354,7 @@ local function random_move(c, by, over, try)
 		if theirs(c, by, p) and may_do(c, by, p, "roll") then
 			if not try then
 				b.d.by = by
+				b:hide(b:seat(by))
 				b:roll(id)
 				ask_stuck(c)
 			end
@@ -389,12 +391,13 @@ local function acting(c)
 end
 
 -- A player who is to act and has, by the rules, one piece alone to move: it is
--- picked for them (`lit` with only), so that a tap where it goes is enough
+-- picked for them (`lit` with only), so that a tap where it goes is enough (none
+-- while one they laid waits for their confirm)
 local function sole(c)
 	local b = c.board
 	for _, s in ipairs(b.rules.spots_for and not b.rules.off and acting(c) or {}) do
 		local one = nil
-		for _, id in ipairs(is_bot(c, s.by) and {} or movable(b)) do
+		for _, id in ipairs((is_bot(c, s.by) or laid(c, s.by)) and {} or movable(b)) do
 			local p = b:piece(id)
 			local l = {}
 			if p and theirs(c, s.by, p) then
@@ -463,7 +466,7 @@ return {
 			turn_ends = "With a kit/table: move (a move by hand ends the turn) or done (the game's type says so by the table's done).",
 			turn_to_me = "Each player sees the board from their own seat's side (each_seat: their own large and near, the others' small). Off: it is where it is for everyone. Players on chairs always see it as it is.",
 			each_seat = "Every seat has a board of its own like this one: a cell is \"3,2 1\" (x, y, seat).",
-			hide_moves = "With each_seat and everyone acting at once: a seat's moves are hidden from the others till all are done (all_done).",
+			hide_moves = "With each_seat and everyone acting at once: a seat's moves are hidden from the others till all are done (all_done), and what they took from a supply. What goes onto a spot of nobody's is seen.",
 			confirm = "A piece moved by hand lies there until its player taps it to confirm: only then the move is made.",
 		},
 	},
@@ -492,7 +495,7 @@ return {
 		marks = {default = {}, shared = true},
 		labels = {default = {}, shared = true},
 		-- (hide_moves: every row as it is, and what those whose moves it hides see
-		-- in place of `pieces`)
+		-- in place of `pieces` and `stock`)
 		hidden = {default = {}, secret = true},
 		view = {default = {}, per_player = true, secret = true},
 		-- (the faces not everyone may see: all of them, and each player's)

@@ -240,7 +240,8 @@ if part == "checkers":
     srv.mark()
     boss = join("kitboss", "1280x800") # (longer than the limit's 2 s)
     srv.wait("kit/table 5: goes on", 20)
-    assert not re.search(r"kit/table 5: (timeout|turn|done)", srv.text().split("goes on")[0]), "it did not wait"
+    # (a move the bot had begun may end meanwhile)
+    assert not re.search(r"kit/table 5: (timeout|turn|done kitboss)", srv.text().split("goes on")[0]), "it did not wait"
     ok("checkers: a third one watches; kitboss away, the table waited, its clock and its bot too")
     to_the_end("checkers")
     ok("checkers: to its end with the bot, and a new game")

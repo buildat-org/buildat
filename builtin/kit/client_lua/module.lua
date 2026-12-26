@@ -4803,6 +4803,36 @@ do
 		return false
 	end
 
+	-- What a board may lie on: the upright boxes (turned by whole quarters) that are
+	-- its entity's look, its parent's and its children's, {{x0, z0, x1, z1, y = the
+	-- top's height, own}...} in its frame (kit_play.cpp's board_tops)
+	function M.board_tops(id)
+		local top, l = P.nodes[id], {}
+		local list, inv = {id, parent_id(top)}, conj(top.node.rotation)
+		for _, k in ipairs(M.board_kids(id)) do
+			list[#list + 1] = k.params.key == nil and k.params.lay == nil and k.id or nil
+		end
+		for i, k in ipairs(list) do
+			local n = P.nodes[k]
+			local shape = n and n.look and n.box and n.show.look.shape or "box"
+			if n and n.look and n.box and shape == "box" then
+				local q, s, half = inv * n.node.rotation * n.look_rot, n.box.size, {0, 0, 0}
+				local mid = inv * (n.node.position - top.node.position) + q * v3(n.box.off)
+				local whole = true
+				for j = 1, 3 do
+					local u = q * magic.Vector3(j == 1 and 1 or 0, j == 2 and 1 or 0, j == 3 and 1 or 0)
+					for m, x in ipairs({math.abs(u.x), math.abs(u.y), math.abs(u.z)}) do
+						whole = whole and (x < 0.01 or x > 0.99)
+						half[m] = half[m] + x * s[j] / 2
+					end
+				end
+				l[#l + 1] = whole and {mid.x - half[1], mid.z - half[3], mid.x + half[1], mid.z + half[3],
+					mid.y + half[2], own = i == 1} or nil
+			end
+		end
+		return l
+	end
+
 	-- An entity's own look as it is drawn, {size, off}; nil: none
 	function M.board_look(id)
 		local n = P.nodes[id]

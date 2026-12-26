@@ -109,7 +109,7 @@ namespace interface
 // control's label; drawn anew as the player rebinds; an action nobody
 // declares as written), and {value:time} (m:ss), [KIT_RECORDS]
 // {value:time1} (to a tenth: 12.3, 1:02.3; 0.0 before any) and
-// {value:int}, {value:name} (a player's or bot's name, by their by or id)
+// {value:int}, {value:name} (a player's or bot's name, by their by or id; not known: somebody)
 // (with {value}, a kit/ui_text's or kit/ui_bar's value; a
 // kit/stopwatch's running time counts on in each). Any other word is drawn as
 // written, and an edit setting it, Play and get_goal_warnings warn of it
@@ -785,17 +785,21 @@ namespace interface
 //   again; till then its face is seen by those who saw it where it came from.
 //   Where the rules (spots_for) leave a player one piece alone to move, it is
 //   picked for them: a tap where it goes is enough. hide_moves (kit/table's
-//   mode all, each_seat): from a seat's first move the others are sent its board
-//   and spots as they were, till all_done; b:label, a mark on a spot, a sound
-//   and the output moved are not held back: score and mark on all_done.
+//   mode all, each_seat): from a seat's first move, flip, turn or roll the others
+//   are sent its board and spots, and every supply's count, as they were, till
+//   all_done; a piece on a spot of nobody's, b:label, a mark on a spot, a sound and
+//   the output moved are not held back: score and mark on all_done.
 //   A tap on the picked piece does its kind's `does` (a roll at the first tap),
 //   a player no other to it. What is wrong in a setup is in the board's log.
 //   turn_to_me on, for a player with no body: a layout of their own, the board
 //   turned to their seat (each_seat: theirs large, the others' small by it, in
 //   as many columns as leave all largest, each one's name under it).
 //   Off, or with bodies in a room: all at one place in the world, each_seat's
-//   boards in a ring at full size, each turned to its seat (at its chair where
-//   there is one). kit/table's frame, linked to kit/controls', frames it all;
+//   boards in a ring, each turned to its seat (at its chair where there is one),
+//   clear of each other and whole on what the board lies on, down to half size for
+//   it: the top of its own look, else of a box (kit/part) that is its child or
+//   parent, at its height under its middle; none: at full size. kit/table's
+//   frame, linked to kit/controls', frames it all;
 //   on a tall screen one's own board alone.
 //   [KIT_PIECE_RULES] The rules: the game's own type on the board's entity,
 //   with either of
