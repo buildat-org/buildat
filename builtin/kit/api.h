@@ -1338,7 +1338,8 @@ namespace interface
 //   check: a put's answer, the version before put back and nothing saved;
 //   both are loaded, so while the type is in play the locals at its
 //   file's top level start over, as at a put),
-//   answered with "kit:type" {"op", "name", "ok", "what"|"why"}; a get's
+//   answered with "kit:type" {"op", "name", "ok", "what"|"why"} (code true:
+//   the why is about the files, not a draft or a wait); a get's
 //   with "source", "client" and "custom" (Kit's own types, installed
 //   packages' and custom ones read; never the app's own, which may be
 //   private); [KIT_AI_COPY_GUIDE] a guide's with "text" and "game", what

@@ -1760,6 +1760,9 @@ local function still(id, n)
 	local show = n.show
 	local look = show.look
 	-- (a part not here yet, or its on_add not run: read till it has)
+	if n.adds then
+		return false
+	end
 	for _, t in ipairs(type(show.client) == "table" and show.client or {}) do
 		local part = P.parts[t]
 		if not (part and n.added) or part.on_update then
@@ -2122,6 +2125,15 @@ local function update_play(_, data)
 		end
 		-- Its client parts
 		local parts = parts_of(n)
+		-- ([KIT_AI_COPY_GUIDE] one put again: none runs till its state is here)
+		local swapped = n.adds
+		for _, a in pairs(swapped or {}) do
+			for _, k in ipairs(buildat.get_time_us() < a.till and a.keys or {}) do
+				if n.node:GetVar("kit:" .. tostring(k)):IsEmpty() then
+					parts = {}
+				end
+			end
+		end
 		if #parts > 0 then
 			n.e = n.e or entity_view(id, n)
 			local e = n.e
@@ -2132,8 +2144,8 @@ local function update_play(_, data)
 				e.params = type(show.params) == "table" and show.params or {}
 			end
 			local fresh = not n.added
-			if fresh then
-				n.added, n.vals = true, {}
+			if fresh or swapped then
+				n.added, n.vals, n.adds = true, {}, nil
 				-- (the state there already: a part that draws in on_add read
 				-- nil, failed and was off, the editor's starter too)
 				for _, k in ipairs(type(show.shared) == "table" and
@@ -2142,8 +2154,13 @@ local function update_play(_, data)
 					e.state[k] = network.parse_json(v:IsEmpty() and "" or
 							v:GetString())
 				end
-				for _, part in ipairs(parts) do
+				for _, part in ipairs(fresh and parts or {}) do
 					call(n, part, "on_add")
+				end
+				for t in pairs(not fresh and swapped or {}) do
+					if P.parts[t] then
+						call(n, P.parts[t], "on_add")
+					end
 				end
 			end
 			for _, k in ipairs(type(show.shared) == "table" and show.shared or
@@ -2161,7 +2178,7 @@ local function update_play(_, data)
 			n.swaps = P.swaps
 			-- ([KIT_BOARD_GAMES] this player's own of a per_player one changed;
 			-- after on_add each one there, as the shared ones)
-			for k in pairs(M.mine_changed and M.mine_changed(id, fresh) or {}) do
+			for k in pairs(M.mine_changed and M.mine_changed(id, fresh or swapped) or {}) do
 				for _, part in ipairs(parts) do
 					call(n, part, "on_state", k)
 				end
@@ -2404,7 +2421,9 @@ P.part_src = P.part_src or {}
 -- connection (a part's reload, a scene switch, Play and Stop keep it).
 -- simplified: no cleanup of its own; a part clears its keys in on_remove
 M.shared = {}
-local function swap_part(t, old, new)
+-- The new one's on_add waits for the frame its type's new state has come
+-- with (keys: its shared ones), so e.state is filled in it: n.adds
+local function swap_part(t, old, new, keys)
 	for _, n in pairs(P.nodes) do
 		local show = type(n.show) == "table" and n.show or {}
 		local has = false
@@ -2422,7 +2441,8 @@ local function swap_part(t, old, new)
 				end
 			end
 			if new then
-				call(n, new, "on_add")
+				n.adds = n.adds or {}
+				n.adds[t] = {keys = keys, till = buildat.get_time_us() + 2000000}
 			end
 		end
 	end
@@ -2430,6 +2450,9 @@ end
 buildat.sub_packet("kit:client_parts", function(data)
 	local parts = network.parse_json(data)
 	for t, src in pairs(type(parts) == "table" and parts or {}) do
+		-- (a put's: {src, its type's shared states})
+		local keys = type(src) == "table" and src.shared or {}
+		src = type(src) == "table" and src.src or src
 		if src == "" then
 			if P.parts[t] then
 				swap_part(t, P.parts[t], nil)
@@ -2451,7 +2474,7 @@ buildat.sub_packet("kit:client_parts", function(data)
 				local old = P.parts[t]
 				P.parts[t] = part
 				if old then
-					swap_part(t, old, part)
+					swap_part(t, old, part, keys)
 				end
 				log:info("kit: the client part of " .. tostring(t))
 			else

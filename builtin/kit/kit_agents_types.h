@@ -26,9 +26,13 @@
 		"default, min, max, choices = {...}}}; state = {name = {default "
 		"= v, shared = true (sent to the clients), per_player = true (with "
 		"default = {}, not shared: {[by] = value}, each client sent its "
-		"own), kept = true (play never resets it: Play, Stop, rounds and restarts keep it, only "
+		"own, nil in a client part until that player has a value; write "
+		"c.state.<key>[by] = value), neither of the two (the server's alone: "
+		"a secret), kept = "
+		"true (not with per_player; play never resets it: Play, Stop, rounds and restarts keep it, only "
 		"clear_kept clears it, or one key of it; a game's best times by "
-		"c:name(by))}}; "
+		"c:name(by))}}, a value a number, string, bool or table "
+		"(one changed in place is written too); "
 		"linked_in = true: c.linked_in = {input = {id...}}, the entities "
 		"linking to it, which it reaches (c:send); inputs = {name = "
 		"\"none\"|\"number\"|\"string\"|\"bool\"|\"entity\"|\"position\"|\"any\"}, "
@@ -139,7 +143,9 @@
 	// A client part in short
 	static const ss_ TYPE_CLIENT_TEXT =
 		"client: an optional client part the clients run (sandboxed): a "
-		"table of on_add(e) (e.state is filled), on_state(e, key), "
+		"table of on_add(e) (e.state is filled, but for a per_player state "
+		"until this player has a value: read e:shown(\"x\") or <its "
+		"default>), on_state(e, key), "
 		"on_update(e, dt) "
 		"(return false while nothing it draws moves, or the seconds to "
 		"the next frame it wants: a still board then costs a phone no "
@@ -276,13 +282,18 @@
 		"triangles, each with y and color \"#rrggbb\", unlit (as given "
 		"under any lighting), two-sided; "
 		"kit.text(node, str, {at = {x, y, z}, size (m), color, align, "
-		"valign, face = \"up\"|\"camera\"}) a new text node under it, "
+		"valign (center), face = \"up\" (flat, its top towards +z)|"
+		"\"camera\"}) a new text node under it, "
 		"returned (its :Remove() before the text is drawn again). Draw on "
 		"e.node, or on a node of yours, e.node:CreateChild(\"board\"). "
 		"on_click(e, hit): a click or tap in play that no usable entity "
 		"or nearer voxel takes, hit.at where it meets the plane through "
 		"e.node square to its up, in e.node's frame (a turned board too); "
-		"return true to take it. Dragging (a piece, a swipe): "
+		"return true to take it. Walking, a click is at the crosshair; a board "
+		"all look down on, no body walking: a kit/controls beside it with "
+		"camera top_down, angle 90, body false and its param frame the "
+		"board's entity. A player's own number (a per_player state) is "
+		"drawn by the part, not by hud. Dragging (a piece, a swipe): "
 		"on_press(e, hit), the button or finger going down, asked before "
 		"on_click by the same rules; return true and the part has the "
 		"pointer till it lifts, the camera still: on_drag(e, hit) as it "
@@ -430,14 +441,24 @@
 			people.insert(low(p.second.name));
 			people.insert(low(p.second.account));
 		}
+		for(auto &p : m_gone_guests)
+			people.insert(low(p.second));
 		people.erase("");
-		// (a name of one or two letters as a word of its own: it is in most)
-		auto named = [&](const ss_ &s){
-			const ss_ l = " "+low(s)+" ";
+		// words: a name as whole words only, a type's own prefix (kit/,
+		// local/) none (a player called kit or the is in most texts); else
+		// within a word too, from three letters on (KitBossLamp)
+		auto named = [&](const ss_ &s, bool words){
+			ss_ l = " "+low(s)+" ";
+			for(const char *pre : {"kit/", "local/"})
+				for(size_t i; words && (i = l.find(pre)) != ss_::npos;)
+					l.replace(i, strlen(pre), " ");
+			auto letter = [&](char c){
+				return isalnum((unsigned char)c) || (unsigned char)c >= 128;
+			};
 			for(const ss_ &p : people)
 				for(size_t i = l.find(p); i != ss_::npos; i = l.find(p, i + 1))
-					if(p.size() > 2 || (!isalnum((unsigned char)l[i - 1]) &&
-							!isalnum((unsigned char)l[i + p.size()])))
+					if((!words && p.size() > 2) || (!letter(l[i - 1]) &&
+							!letter(l[i + p.size()])))
 						return true;
 			return false;
 		};
@@ -449,7 +470,7 @@
 			for(const Instance &in : e.second.comps){
 				auto &u = used[in.type];
 				u.first++;
-				if(u.second.size() < 6 && !named(e.second.name))
+				if(u.second.size() < 6 && !named(e.second.name, false))
 					u.second.push_back("\""+cut_utf8(e.second.name, 40)+"\"");
 			}
 		}
@@ -467,17 +488,20 @@
 		add("The types made for this game:\n");
 		for(auto &t : m_local_types){
 			const ss_ line = type_line(t.first);
-			add(!named(line) ? line : named(t.first) ? ss_() :
+			add(!named(line, true) ? line : named(t.first, true) ? ss_() :
 					"- "+t.first+"\n");
 		}
 		if(m_local_types.empty())
 			add("- none yet\n");
 		add("What is placed in it, by type:\n");
 		for(auto &u : used){
-			if(named(u.first))
+			// (Kit's own texts have no player in them; a package's may)
+			const bool own = u.first.compare(0, 4, "kit/") == 0;
+			if(!own && named(u.first, true))
 				continue;
-			ss_ line = m_local_types.count(u.first) ? "- "+u.first+"\n" :
-					type_line(u.first);
+			ss_ line = type_line(u.first);
+			if(!own && (m_local_types.count(u.first) || named(line, true)))
+				line = "- "+u.first+"\n";
 			line.pop_back();
 			line += " Placed: "+itos(u.second.first);
 			for(size_t i = 0; i < u.second.second.size(); i++)

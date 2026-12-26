@@ -6,6 +6,8 @@
 # [KIT_CUSTOM_TYPES] A project's own types, local/<name>, on Workbench; one
 # server, kitboss (the admin) and kitbob on a headless weston's Xwayland of the check's
 # own (its clipboard carries the agent token):
+#   -1. [KIT_AI_COPY_GUIDE] what editor.lua's NT.ai_parts() takes out of a
+#      chat's answer: a table of answers, by luajit;
 #   0. a template carrying its own types (types/lamp.lua with a client part,
 #      types/chair.lua, a seat whose movement says its version in s.jumps)
 #      packed and installed (`buildat aitta pack`, `install`); one with a
@@ -20,8 +22,9 @@
 #      format, the game's own types and the wish, no player's name; an answer
 #      with prose and fences pasted: a broken one refused by Check, its error
 #      copied, a right one with a client part checked and saved (ai.png,
-#      ai_error.png); placed at the end, its client part reads the state in
-#      its on_add;
+#      ai_error.png); one pasted over the code, and the old code put back
+#      (code_error.png); placed at the end and put again (ai_replace.png), its
+#      client part reads the state in its on_add;
 #   3. an agent's token by My account, then the MCP tools: list_types and the
 #      guide say custom; get_type round-trips the template's files and reads
 #      Kit's, not the app's own (workbench/secret, BUILDAT_WORKBENCH_TYPES);
@@ -55,7 +58,7 @@
 set -u
 . "$(dirname "$0")/check_lib.sh"
 here=$(cd "$(dirname "$0")/.." && pwd)
-for c in weston xclip; do
+for c in weston xclip luajit; do
 	command -v $c > /dev/null || skip "no $c"
 done
 if check_pgrep buildat_server >/dev/null || check_pgrep buildat >/dev/null; then
@@ -67,6 +70,62 @@ export BUILDAT_JOIN_PASSWORD=checkpass12
 check_build
 b="$here/Build/bin/buildat"
 
+# -1. A chat's answer to its parts: S and C stand for the two files
+cat > "$t/parts.lua" <<'EOF'
+local src = io.open(arg[1]):read("*a")
+NT = {}
+for _, name in ipairs({"ai_fenced", "ai_parts"}) do
+	local at = assert(src:find("function NT." .. name .. "(", 1, true), name)
+	assert(loadstring(src:sub(at, (src:find("\nend\n", at, true)) + 4)))()
+end
+local S = "-- name: x\nreturn {\n    version = 1,\n}\n"
+local C = "local kit = require(\"buildat/module/kit\")\nreturn {\n" ..
+		"    on_add = function(e) end,\n}\n"
+local D = "return {\n    on_state = function(e, key) end,\n}\n"
+local M = "-- CLIENT PART\n"
+local F, E = "```lua\n", "```\n"
+local LONG = "--[[ As in:\n```\nreturn 1\n```\n]]\n" .. S
+local HEAD = "-- CLIENT PART (below): draws it\n" .. S
+for i, c in ipairs({
+	-- what, the answer, the server part (nil: no code), the client part
+	{"fenced, prose round it", "Sure!\n\n" .. F .. S .. E .. "\nIt should return.\n", S},
+	{"no fence", "Here it is:\n" .. S .. "Good luck, and return any time.\n", S},
+	{"both in one block", F .. S .. M .. C .. E, S, C},
+	{"both, no fence", S .. M .. C, S, C},
+	{"two blocks", F .. S .. E .. "and\n" .. F .. C .. E, S, C},
+	{"two, by the line", F .. S .. E .. F .. M .. D .. E, S, D},
+	{"two, by a handler", F .. S .. E .. F .. D .. E, S, D},
+	{"a second that is neither", F .. S .. E .. F .. "return 2\n" .. E, S},
+	{"only a client part", F .. C .. E, "", C},
+	{"only one, by the line", F .. M .. D .. E, "", D},
+	{"CRLF", (("Hi\n" .. F .. S .. M .. C .. E):gsub("\n", "\r\n")), S, C},
+	{"a snippet first", F .. "    return c.state.n\n" .. E .. "so\n" .. F .. S .. E, S},
+	{"a fence in a comment", LONG, LONG},
+	{"a ruler before the fence", "---\n" .. F .. S .. E, S},
+	{"(each screen)", F .. S .. "-- CLIENT PART (each screen)\n" .. C .. E, S, C},
+	{"=== CLIENT PART ===", F .. S .. "-- === Client part ===\n" .. C .. E, S, C},
+	{"the line named in the head", F .. HEAD .. M .. C .. E, HEAD, C},
+	{"a comment that is not it", F .. "-- client part needs none\n" .. S .. E,
+			"-- client part needs none\n" .. S},
+	{"no closing fence", F .. S, S .. "\n"},
+	{"no code", "I cannot do that.\n"},
+	{"blank lines in bulk", F .. S .. ("\n"):rep(200000) .. M .. C .. E,
+			S .. ("\n"):rep(200000), C},
+	{"dashes and spaces in bulk", F .. S .. ("-"):rep(200000) .. "\n" ..
+			(" "):rep(200000) .. "\n" .. M .. C .. E, S .. ("-"):rep(200000) ..
+			"\n" .. (" "):rep(200000) .. "\n", C},
+}) do
+	local t0 = os.clock()
+	local s, cl = NT.ai_parts(c[2])
+	local took = os.clock() - t0
+	assert(s == c[3], c[1] .. ": the server part: " .. tostring(s):sub(1, 300))
+	assert(cl == c[4], c[1] .. ": the client part: " .. tostring(cl):sub(1, 300))
+	assert(took < 1, c[1] .. ": " .. took .. " s")
+end
+assert(not NT.ai_fenced(LONG) and NT.ai_fenced("Hi\n" .. F .. S .. E))
+print("ok: a chat's answer to its parts, 22 of them")
+EOF
+luajit "$t/parts.lua" "$here/builtin/kit/client_lua/editor.lua" || fail "NT.ai_parts"
 # 0. The template, its types; packed and installed
 d0=$t/tmpl/custom_types
 mkdir -p "$d0/types"
@@ -288,11 +347,11 @@ clip_has() # <file> <text>: the clipboard into the file until it has the text
 	done
 	fail "no \"$2\" on the clipboard ($1)"
 }
-answer() # <file>: pasted as the chat's answer, and checked
+answer() # <file> [button]: pasted as the chat's answer, and checked (or saved)
 {
 	DISPLAY=$d xclip -selection clipboard -i "$1" > /dev/null 2>&1
 	cmd "frames 3" 'click LineEdit "ai answer"' "frames 2" "keydown ctrl" \
-		"keypress a" "keypress v" "keyup ctrl" "frames 3" 'click Button "ai check"'
+		"keypress a" "keypress v" "keyup ctrl" "frames 3" "click Button \"${2:-ai check}\""
 }
 step 10 "kit editor: state: " 'event kit_edit {"op": "rename", "id": 5, "name": "KitBoss lamp"}'
 step 10 "kit editor: the type dialog, new" 'click Button "palette filter clear"' \
@@ -312,6 +371,10 @@ done
 grep -qiE "kitboss|bat_|127\.0\.0\.1|localhost|player:[0-9]" "$t/guide.txt" &&
 	fail "a player's name, an address or a token in the guide ($t/guide.txt)"
 [ "$(wc -c < "$t/guide.txt")" -lt 28000 ] || fail "the guide is $(wc -c < "$t/guide.txt") bytes"
+# (no code in it: said, and Save saves nothing)
+echo "I cannot do that." > "$t/answer0.txt"
+answer "$t/answer0.txt" "type save"
+await "$CL" 0 10 "kit editor: type: no answer: No code found"
 # An answer with an error (line 4), prose and a fence round it: checked, not
 # saved, the error copied; then a right one, with a client part
 printf '%s\n' 'Sure! Here is your file:' '' '```lua' '-- name: ten_points' \
@@ -342,6 +405,10 @@ cmd "frames 3" 'click LineEdit "type source"' "frames 2" "keydown ctrl" "keypres
 	"keypress v" "keyup ctrl" "frames 3" 'click Button "type check"'
 await "$CL" "$m" 10 "its client part [1-9][0-9]+, kept"
 await "$CL" "$m" 10 "kit editor: type: the error's line 4 of the source"
+cmd "frames 5" "screenshot $t/code_error.png"
+# (and the code saved before it put back)
+step 10 "kit editor: type: check local/ten_points: Checked: no errors" \
+	"frames 3" 'click Button "ai undo"' "frames 3" 'click Button "type check"'
 cmd "frames 3" 'click Button "type close"' "frames 3"
 echo "ok: an AI chat's guide of $(wc -c < "$t/guide.txt") bytes copied, no name in it; its answers taken, checked, one refused and its error copied, one saved"
 # 3. The token, then the MCP tools
@@ -716,7 +783,24 @@ echo "ok: kitbob, no builder, refused by kit:type and as an agent"
 # 2b's type placed: its client part has the state in on_add
 FD=3 cmd 'event kit_edit {"op": "place", "type": "local/ten_points", "pos": [3, 1, 0]}'
 await "$t/boss.log" 0 10 "client part: n is 0"
-echo "ok: the AI chat's type placed, the state in its client part's on_add"
+# and put again while placed, by the AI page's Save of an answer not checked
+# yet for a new type of the same name (asked first): the new state is there in
+# the new client part's on_add too
+as boss
+printf '%s\n' '```lua' '-- name: ten_points' 'return {' '	version = 1,' \
+	'	state = {n = {default = 0, shared = true}, m = {default = 5, shared = true}},' \
+	'}' '```' 'The client part:' '```lua' '-- CLIENT PART (each screen)' \
+	'return {on_add = function(e) e:log("m is " .. e.state.m) end}' '```' > "$t/answer3.txt"
+FD=3 step 10 "kit editor: the type dialog, new" "frames 3" 'click Button "type new"'
+FD=3 step 10 "kit editor: type: the guide read" "frames 3" 'click Button "type ai"'
+m=$(mark "$CL")
+FD=3 answer "$t/answer3.txt" "type save"
+await "$CL" "$m" 10 "kit editor: type: a Save would replace ten_points"
+FD=3 cmd "frames 5" "screenshot $t/ai_replace.png"
+FD=3 step 10 "kit editor: type: put local/ten_points: Saved: the type local/ten_points changed" \
+	"frames 3" 'click Button "type save"'
+await "$CL" "$m" 10 "client part: m is 5"
+echo "ok: the AI chat's type placed and put again, the state in its client part's on_add"
 for f in 3 4; do
 	FD=$f cmd "sync 2000" quit
 done
