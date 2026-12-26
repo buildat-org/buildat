@@ -2114,7 +2114,8 @@ namespace kit {
 	}
 
 	// [KIT_PIECES] Its kit/board, and the first of the game's own types on it
-	// that says what may be done (spots_for, may_move); null: none
+	// that says what may be done (spots_for, may_move), disabled too (then no
+	// move may be made); null: none
 	Instance* Module::board_of(Entity &e)
 	{
 		for(Instance &in : e.comps)
@@ -2126,7 +2127,7 @@ namespace kit {
 	{
 		for(Instance &in : e.comps){
 			const std::set<ss_> &h = m_types[in.type].handlers;
-			if(in.disabled.empty() && (h.count("spots_for") || h.count("may_move")))
+			if(h.count("spots_for") || h.count("may_move"))
 				return &in;
 		}
 		return nullptr;
@@ -2150,25 +2151,32 @@ namespace kit {
 			o += ",";
 		}
 		o += "},kids={";
+		std::set<uint64_t> chairs;
+		for(const Instance &ti : e.comps){
+			const json::Value &l = ti.state.get("seats");
+			for(unsigned i = 0; ti.type == "kit/table" && i < l.size(); i++)
+				if(l.at(i).get("entity").is_number())
+					chairs.insert(l.at(i).get("entity").as_number());
+		}
 		for(auto &p : m_entities){
 			const Entity &k = p.second;
 			if(k.parent != e.id || !k.has_pos)
 				continue;
-			for(const Instance &ki : k.comps){
-				const bool piece = ki.type == "kit/piece", spot = ki.type == "kit/spot";
-				if(!piece && !spot && ki.type != "kit/seat")
-					continue;
-				o += "{id="+itos(k.id)+",name=";
-				lua_lit(json::Value(k.name), o);
-				o += ",pos=";
-				lua_lit(point(k.pos), o);
-				if(piece || spot){
-					o += piece ? ",piece=" : ",spot=";
-					lua_lit(ki.params, o);
-				}
-				o += "},";
-				break;
+			const Instance *own = nullptr;
+			for(const Instance &ki : k.comps)
+				if(!own && (ki.type == "kit/piece" || ki.type == "kit/spot"))
+					own = &ki;
+			if(!own && !chairs.count(k.id))
+				continue;
+			o += "{id="+itos(k.id)+",name=";
+			lua_lit(json::Value(k.name), o);
+			o += ",pos=";
+			lua_lit(point(k.pos), o);
+			if(own){
+				o += own->type == "kit/piece" ? ",piece=" : ",spot=";
+				lua_lit(own->params, o);
 			}
+			o += "},";
 		}
 		o += "}";
 		for(const Instance &ti : e.comps){
@@ -2192,6 +2200,7 @@ namespace kit {
 			return;
 		o += ",rules={type=";
 		lua_lit(json::Value(r->type), o);
+		o += r->disabled.empty() ? "" : ",off=true";
 		o += ",stuck="+ss_(m_types[r->type].inputs.count("stuck") ? "true" : "false");
 		o += ",params=";
 		lua_lit(r->params, o);
@@ -2479,6 +2488,25 @@ namespace kit {
 			return;
 		}
 		m_queue.push_back(r);
+		m_queue.back().of_report = m_of_report;
+	}
+
+	// [KIT_PIECES] The queue's next: its first; but a player's report waits until
+	// all that the report before it set off is delivered (a turn's end: else two
+	// sent in one tick are two moves in a turn), the rest going past it
+	Run Module::next_run()
+	{
+		auto report = [](const Run &r){
+			return r.handler == "on_report" && !r.of_report;
+		};
+		auto it = m_queue.begin();
+		if(report(*it) && std::any_of(m_queue.rbegin(), m_queue.rend(),
+				[](const Run &r){ return r.of_report; }))
+			it = std::find_if_not(it, m_queue.end(), report);
+		const Run r = *it;
+		m_queue.erase(it);
+		m_of_report = r.of_report || r.handler == "on_report";
+		return r;
 	}
 
 	// [KIT_SCENE_PACKAGES] The scenes a kit/scene_info (on the scene, as a
@@ -2600,7 +2628,8 @@ namespace kit {
 						cs(itos(to)), cs(in.type), cs(input), cs(type),
 						cs(value.stringify().substr(0, 64)));
 				add_log(to, "input "+input+" takes a "+type+", not "+
-						value.stringify().substr(0, 64));
+						value.stringify().substr(0, 64)+
+						(value.is_object() ? " (a table: declare it \"any\")" : ""));
 				continue;
 			}
 			// [KIT_AIRSHIPS] a wallet's repair is Kit's: its player's ships

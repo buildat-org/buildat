@@ -163,7 +163,6 @@ server c.player_away
 server c.player_scene
 server c.players
 server c.pos
-server c.rules
 server c.scenes
 server c.seat
 server c.session
@@ -179,7 +178,6 @@ server c.yaw
 server c:add | (item, n, ext)
 server c:after | (seconds, name, opts)
 server c:app | (what, value)
-server c:ask | (h, by, p, m)
 server c:attach | (player, opts)
 server c:body_var | (player, key, value, opts)
 server c:child | (t) [experimental]
@@ -671,9 +669,7 @@ type kit/board param columns | {"default": 8, "kind": "number", "max": 32, "min"
 type kit/board param confirm | {"default": false, "kind": "bool"}
 type kit/board param each_seat | {"default": false, "kind": "bool"}
 type kit/board param grid | {"choices": ["square", "hex", "none"], "default": "square", "kind": "string"}
-type kit/board param landing | {"choices": ["take", "stack", "swap", "refuse"], "default": "take", "kind": "string"}
-type kit/board param lines | {"default": "", "kind": "string"}
-type kit/board param ring | {"default": 0, "kind": "number", "max": 200, "min": 0}
+type kit/board param landing | {"choices": ["take", "stack", "refuse"], "default": "take", "kind": "string"}
 type kit/board param rows | {"default": 8, "kind": "number", "max": 32, "min": 1}
 type kit/board param setup | {"default": "", "kind": "string"}
 type kit/board param squares | {"default": "#e8d0a8 #7a4a2a", "kind": "string"}
@@ -700,6 +696,7 @@ type kit/board output shuffled | string
 type kit/board output stuck | string
 type kit/board output taken | position
 type kit/board state faces
+type kit/board state laid
 type kit/board state lit | per_player
 type kit/board state mine | per_player
 type kit/board state n

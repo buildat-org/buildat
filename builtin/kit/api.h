@@ -752,10 +752,12 @@ namespace interface
 //   play_input's tap and drag, or try_input's move {piece = "3,2", to =
 //   "4,3"}); the client shows it at once, the server does it or not: `who`
 //   (everyone, owner: a kind's `side` is its seat, turn), the spot's seat,
-//   `landing` (take, stack, swap, refuse), then the game's rules; refused, it
-//   goes back and its player is told why (refused). `confirm`: it lies there
-//   until tapped again. A tap on the picked piece does its kind's `does` (flip,
-//   rotate). A random move for a bot and at timeout: of those spots_for gives.
+//   `landing` (take, stack, refuse), then the game's rules; refused, it
+//   goes back and its player is told why (refused). Only a pile's top piece
+//   goes (a heap's any). `confirm`: it lies there until its player taps it
+//   again. A tap on the picked piece does its kind's `does` (flip, rotate); a
+//   player can do no other to it. What is wrong in a setup (letters of no kind,
+//   two kinds of one letter...) is said in the board's log. A random move for a bot and at timeout: of those spots_for gives.
 //   turn_to_me on, for a player with no body: a layout of their own, the board
 //   turned to their seat (each_seat: theirs large, the others' small by it).
 //   Off, or with bodies in a room: all at one place in the world, each_seat's
@@ -764,32 +766,46 @@ namespace interface
 //   [KIT_PIECE_RULES] The rules: the game's own type on the board's entity,
 //   with either of
 //     spots_for(c, piece, by) -> the spots it may go to, a list of names ({}:
-//       none; nil: no opinion): lit as it is picked, and nothing else goes
+//       none; nil: no opinion): lit as it is picked, and nothing else goes, a
+//       spot not in it refused, the one it lies on too
 //       (not asked of a taken one, on taken_to: that stays)
 //     may_move(c, m, by) -> false[, "why, for the player"]: m {piece, does =
-//       "move", "flip" or "rotate", from, to}
-//   which only answer (no state set, no c:emit; past their budget the rules
-//   are disabled, not the board), and the board's outputs as its inputs of the
-//   same names (moved, taken, flipped, rotated, shuffled; with no links), each
-//   {piece = its id, kind, from, to, x, y, from_x, from_y, seat} by who did it;
-//   `stuck` by the seat with no move, if it is one of its inputs. A file that
-//   names c.board has it in every handler:
+//       "move", "flip" or "rotate", from, to}. With spots_for alone a flip or
+//       a rotation is as the kind's `does` has it, not asked
+//   which only answer (no state set, no c:emit; c has id, params, state, now,
+//   players, name, log and board there). One that errs refuses that move; past
+//   their budget the rules are disabled, not the board, and no player's move
+//   goes till the type is put again ("The game's rules are off"; its log says
+//   why). The board's outputs are its inputs of the same names, with no links:
+//     inputs = {moved = "any", taken = "any", flipped = "any", rotated = "any",
+//       shuffled = "string", stuck = "string"} (those it needs; "any": a table,
+//       not the output's position), each {piece = its id, kind, from, to, x, y,
+//       from_x, from_y, seat} by who did it (shuffled: the spot)
+//   Onto another's piece: taken (that one), then moved. `stuck`: the turn's
+//   seat (its by) has no move, where spots_for gave a list for each piece of
+//   theirs. `reset` is not told. A file that names c.board has it in every
+//   handler:
 //     b.pieces (all in play: none on taken_to), b:piece(id or spot),
 //     b:at(x, y[, seat]) (the top one or nil), b:all(spot) (from the bottom
 //     up): {id, kind, name, side, spot, x, y (nil: not on a cell), seat, rot,
-//       face, up, tentative}
+//       face, up, tentative}; kind its key, name its entity's, side its seat,
+//       up: its face is seen by all; face: nil in a question from a player who
+//       may not see it
 //     b:spot(x, y[, seat]) (nil: off the board), b:spots(), b:near(spot),
 //     b:lines(dir[, seat]) (1 across, 2 up right, 3 up, 4 up left; hex 1 to
 //       3): lists of spots, b:world(spot) (its place, for an effect),
-//     b:seat(by), b:name(seat)
+//     b:seat(by), b:name(seat), b.seats (how many), b.stock[spot] (what is
+//       left of a supply; nil: no end to it)
 //     b:move(piece, spot), b:take(piece), b:add(kind, spot[, face]),
 //     b:flip(piece), b:rotate(piece[, degrees]), b:shuffle(spot): as eased and
 //       with the outputs of a hand's, asking no rules and not heard again by
 //       the type that did it
 //   A turn ends with a move by hand (turn_ends move), or by the rules' own
-//   c:send(c.id, "done", nil, by) (done: another jump first, say). Put
-//   kit/board on the entity before the game's type: a client part's reports go
-//   to the first type there that has one.
+//   c:send(c.id, "done", nil, by) (turn_ends done: another jump first, say). A
+//   turn may run out in the middle of one: clear the rules' own state on `turn`.
+//   Put kit/board on the entity before the game's type: a client part's reports
+//   go to the first type there that has one, and on `began` the board sets its
+//   pieces, then the rules hear it (else what they b:add then is gone).
 //   Players are entities: each player has one in their scene (kind
 //   "player", made the first time they come, its id theirs from then on,
 //   1000000 and up, never handed out again),

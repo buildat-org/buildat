@@ -62,8 +62,7 @@
 		"on_report(c, by, value) (its client part's kit.report: a "
 		"player's word, check it), "
 		"on_params(c, changed), on_remove(c); beside a kit/board, its "
-		"rules: spots_for(c, piece, by), may_move(c, m, by), c.board "
-		"(get_guide). c: "
+		"rules (below). c: "
 		"c.id (its entity's), c.pos, c.params, c.state (read and write; a "
 		"round's start puts back every default but kept's), "
 		"c:send(id, input, value, by) (an input of an entity it reaches: its "
@@ -75,6 +74,36 @@
 		"and player), c:log(...) (get_log), "
 		"c:name(by), c:teleport({x, y, z}) (who set the run off). by: who "
 		"set it off, \"player:<id>\", \"bot:<id>\" or \"app\" (nobody). ";
+
+	// [KIT_PIECE_RULES] put_type's, get_guide's and the AI chat's
+	static const ss_ TYPE_BOARD_TEXT =
+		"A board game's rules: component = true, on the kit/board's entity, "
+		"added after the board. spots_for(c, piece, by) -> the spots it may "
+		"go to, {\"3,4\"...} ({}: none; nil: no opinion; one not in the list "
+		"is refused; bots, timeouts and stuck go by it) and/or may_move(c, "
+		"m, by) -> false, \"why\" (m = {piece, does = \"move\"|\"flip\"|"
+		"\"rotate\", from, to}); they only answer (no state set, no act; "
+		"their c: id, params, state, now, players, name, log, board). What "
+		"was done comes as inputs, with no links: inputs = {moved = \"any\", "
+		"taken = \"any\", flipped = \"any\", rotated = \"any\", shuffled = "
+		"\"string\", stuck = \"string\", turn = \"string\"} (those needed), "
+		"by who did it, the value {piece = its id, kind, from, to (spots), "
+		"x, y, from_x, from_y, seat}; onto another's cell: taken (that one), "
+		"then moved; stuck: the player of the turn (its value) has no move. "
+		"c.board, b, in every handler: b.pieces (all in play), b:piece(id or "
+		"spot), b:at(x, y) (nil: empty), b:all(spot) (from the bottom up): "
+		"{id, kind (its key), name (its entity's), side (its seat), spot, x, "
+		"y (1, 1 the near left cell), seat, rot, face (nil in a question "
+		"from one who may not see it), up}; b:spot(x, y) -> its name, nil "
+		"off the board; b:near(spot), b:lines(dir), b:spots(); b:seat(by), "
+		"b:name(seat), b.seats (how many), b.stock[spot] (left in a supply); "
+		"b:move(piece, spot), b:take(piece), b:add(kind, spot), b:flip(piece), "
+		"b:rotate(piece), b:shuffle(spot), not told back to this type. Turns "
+		"(a kit/table there): kit/board's turn_ends \"move\", or \"done\" "
+		"where a turn may have more moves (a second jump): the rules end "
+		"each by c:send(c.id, \"done\", nil, by). One may run out in mid-jump: "
+		"clear your own state on turn. The game's end: c:send(c.id, "
+		"\"stop\", \"over\").";
 
 	// A movement
 	static const ss_ TYPE_STEP_TEXT =
@@ -430,7 +459,8 @@
 				TYPE_PLAYERS_TEXT+"\n\n"
 				"## The client part\n"+TYPE_CLIENT_TEXT+"\n"+
 				TYPE_CLIENT_PART_TEXT+"\n\n"
-				"## Board and card games\n"+TYPE_TABLE_TEXT+"\n";
+				"## Board and card games\n"+TYPE_TABLE_TEXT+"\n"+
+				TYPE_BOARD_TEXT+"\n";
 		std::set<ss_> people;
 		auto low = [](ss_ s){
 			for(char &c : s)

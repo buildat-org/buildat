@@ -1620,11 +1620,11 @@
 		const std::set<ss_> maps_out = m_queue.empty() ? std::set<ss_>() :
 				left_out_maps();
 		while(!m_queue.empty() && spent < budget && m_box){
-			const Run r = m_queue.front();
-			m_queue.pop_front();
+			const Run r = next_run();
 			if(!left_out(r.entity, maps_out))
 				spent += run(r);
 		}
+		m_of_report = false;
 		m_meter.spent += spent - steps;
 		if(!m_queue.empty())
 			log_v(MODULE, "%zu runs wait for the next tick", m_queue.size());

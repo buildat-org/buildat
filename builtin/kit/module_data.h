@@ -556,6 +556,8 @@ struct Run
 	// [KIT_TRY_INPUTS] The peer + 1 of the builder whose Try it is (0:
 	// none), told what it emits
 	size_t tried = 0;
+	// [KIT_PIECES] Set off by a player's report, itself or by what that set off
+	bool of_report = false;
 	// [KIT_AFTER_DRIFT] on_timer's: the timer's due time; set again in
 	// its own handler, it counts from that, not from the tick it ran in
 	int64_t timer_due = 0;

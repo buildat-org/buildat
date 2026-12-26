@@ -66,7 +66,7 @@ end
 local function kids(c)
 	local l, at, ty = {}, {}, c.params.seat_type
 	-- ([KIT_PIECES] with a kit/board beside it: kinds of pieces and spots are none)
-	if ty == "" and (c.params.who == "chairs" or c.board) then
+	if ty == "" and (c.params.who == "chairs" or c:params_of("kit/board")) then
 		ty = "kit/seat"
 	end
 	for _, k in ipairs(c.children or {}) do

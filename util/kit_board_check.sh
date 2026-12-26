@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~3 min (2026-12-26)
+# cost: ~4 min (2026-12-26)
 # covers: builtin/kit/types/board.lua builtin/kit/types/board.client.lua builtin/kit/types/piece.lua builtin/kit/types/spot.lua builtin/kit/types/table.lua builtin/kit/client_lua/board.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/effects.lua builtin/kit/box/box.c builtin/kit/kit_play.cpp builtin/kit/kit_packages.h builtin/kit/kit_agents.cpp
 # [KIT_PIECES] [KIT_PIECE_RULES] kit/board, kit/piece, kit/spot. A fresh
 # Workbench project built by kitboss's agent over MCP, clients on a headless
@@ -19,8 +19,12 @@
 #   7. a board for each of three seats, each client's own layout, supplies;
 #      the third an agent playing by its picture: a drag, two taps;
 #   8. in a room: two play from their chairs; each_seat's boards at their
-#      chairs, by clicks where in the world their cells are to be.
-# The server is started again between parts a (1-3), b (4-5) and c (6-8);
+#      chairs, by clicks where in the world their cells are to be;
+#   9. a hostile client's part, what it reports two at a time: nothing done
+#      that the board's own part could not have asked for;
+#  10. rules that fail, are off or have may_move alone; a setup's faults said.
+# The server is started again between parts a (1-3), b (4-5), d (9-10) and
+# c (6-8);
 # PARTS=c runs c alone. KEEP_TMP=1 keeps the pictures.
 #   util/kit_board_check.sh
 set -u
@@ -399,8 +403,16 @@ SPY = """return {
 		if key == "pieces" or key == "faces" or key == "mine" then e:log("spy " .. key .. " " .. tostring(v)) end
 	end}"""
 
+def save_ids():
+    json.dump({k: v for k, v in globals().items() if isinstance(v, int) and k != "part"}, open(out + "/ids.json", "w"))
+
 def begin():
     global ctl, desk
+    # (the part before it: its things gone)
+    if os.path.exists(out + "/ids.json"):
+        for k, v in json.load(open(out + "/ids.json")).items():
+            if k in ("ctl", "table", "desk"):
+                call("delete", {"id": v})
     put("spy", "return {version = 1, component = true, client_params = {}}", SPY)
     ctl = placed("kit/controls", CTL, pos=AT)
     # (a tabletop round it all, not framed; it takes no part)
@@ -499,7 +511,7 @@ if part == "a":
     im = call("play_input", {"steps": [{"picture": True, "width": 640, "height": 480}]})[1][0]
     im.save(out + "/agent.png")
     ok("an agent watching: its move refused")
-    json.dump({k: v for k, v in globals().items() if isinstance(v, int) and k != "part"}, open(out + "/ids.json", "w"))
+    save_ids()
 elif part == "b":
     # ---- 4. The server again in mid-game
     globals().update(json.load(open(out + "/ids.json")))
@@ -541,14 +553,136 @@ elif part == "b":
     assert n > 8 and len(left) < 20, left
     srv.none(r"timeout %s|local/checkers:\d+: |disabled" % bot)
     ok("a bot against random moves at timeouts, to the end")
+elif part == "d":
+    # ---- 9. A hostile client: its part sends what it likes to kit/board's
+    # on_report (local/hostile, on the board's entity), all in one go
+    boss = join("kitboss", "1280x800")
+    bob = join("kitdog", "412x915", BUILDAT_TOUCH="1")
+    rpc("tools/call", {"name": "stop", "arguments": {}})
+    begin()
+    put("hostile", """return {version = 1, component = true, client_params = {},
+        state = {say = {default = {}, shared = true}}, inputs = {say = "any"},
+        on_input = function(c, i, v) c.state.say = v end}""", """
+        local kit = require("buildat/module/kit")
+        return {on_state = function(e, key)
+            local v = e.state.say
+            if key == "say" and v.to == "player:" .. tostring(e.you) then
+                for _, r in ipairs(v.l) do kit.report(r) end
+                e:log("hostile said " .. #v.l)
+            end
+            local a = key == "lit" and e:shown("lit")
+            if a and a.why then e:log("hostile told " .. a.why) end
+        end}""")
+    put("onlymay", """return {version = 1, component = true, inputs = {stuck = "string", moved = "any"},
+        may_move = function(c, m, by) return true end,
+        on_input = function(c, i, v) c:log("rules heard " .. i) end}""")
+    def small(**p):
+        """4 x 4, two men a side, a pile of three faces nobody sees"""
+        b = placed("kit/part", {"size": [6, 0.3, 4.4], "color": "#4a2c18"}, pos=AT)
+        add(b, "kit/board", dict({"setup": "bb2/4/4/aa2", "who": "turn", "landing": "refuse"}, **p))
+        for key, side, c in ("a", 1, "#f0e2c4"), ("b", 2, "#8a2c22"), ("A", 1, "#ffd040"):
+            add(disc(c, 0.4, 0.2, 45, b), "kit/piece", {"key": key, "side": side, "flips_to": "A"})
+        add(placed("kit/part", {"size": [0.7, 0.05, 0.9]}, pos=[0, 45, 0], parent=b), "kit/piece",
+            {"key": "c", "faces": "one two three"})
+        placed("kit/spot", {"seen": "nobody", "holds": "c"}, pos=[2.6, TOP, 0], parent=b, name="pile")
+        add(b, "local/spy")
+        add(b, "local/hostile")
+        add(b, "kit/table", {"mode": "order", "max_seats": 1, "settle": 0.1, "follow": "none"})
+        return b
+    table = small()
+    set_p(ctl, {"frame": table})
+    def begin_small():
+        srv.mark()
+        call("start")
+        has("the small setup", "a1,1", "a2,1", "b1,4")
+        call("try_input", {"id": table, "input": "start"})
+        srv.wait(r"kit/table %d: turn 1 " % table)
+    begin_small()
+    ids = {s["name"]: s["by"] for s in state(table, "kit/table")["seats"]}
+    assert sorted(ids) == ["kitboss", "kitdog"], ids
+    seat = [s["name"] for s in state(table, "kit/table")["seats"] if s["seat"] == 1][0]
+    other = [x for x in ids if x != seat][0]
+    bad = []
+    def says(name, *reports, fresh=True):
+        """name's client sends these; the board once they have run (fresh: from
+        the setup, in their turn)"""
+        if fresh:
+            until(lambda: any(q["state"] == "acting" for q in state(table, "kit/table")["seats"]), "a turn")
+            call("try_input", {"id": table, "input": "reset"})
+        who[name].mark()
+        call("try_input", {"id": table, "input": "say", "value": {"to": ids[name], "l": list(reports),
+            "at": round(time.time() % 1000, 1)}}) # (never the same twice: else no change to send)
+        who[name].wait("hostile said")
+        time.sleep(0.4) # (nothing more is to come: no line to wait for)
+        call("try_input", {"id": table, "input": "say", "value": {"to": "", "l": []}})
+        return state(table, "kit/board")["pieces"]
+    def expect(what, good, p):
+        print("    hostile: %s: %s: %s" % (what, "held" if good else "CHEATED", p))
+        if not good:
+            bad.append(what)
+    p = says(seat, {"piece": "1,1", "to": "1,2"}, {"piece": "2,1", "to": "2,2"})
+    expect("two moves in one tick", "a1,2" in p and "a2,1" in p, p)
+    p = says(seat, {"does": "flip", "piece": "2,1"})
+    expect("a flip the kind has not", "A" not in p, p)
+    p = says(seat, {"piece": "2,1", "to": "02,4"}, {"piece": "2,1", "to": "3,1 "})
+    expect("a spot by another name", "a2,1" in p, p)
+    low = re.search(r"(\d+)cpile", p)[1]
+    p = says(seat, {"piece": int(low), "to": "4,3"})
+    expect("a piece from under others", "c4,3" not in p, p)
+    set_p(table, {"confirm": True}, 1)
+    p = says(seat, {"piece": "2,1", "to": "2,2"})
+    assert "a2,2|?2,1" in p, p
+    p = says(other, {"confirm": True}, {"piece": "2,2", "to": "3,3"}, fresh=False)
+    expect("another's piece confirmed", "a2,2|?2,1" in p, p)
+    assert not bad, bad
+    ok("a hostile client: two moves in a tick, a flip, a spot's false name, a buried piece, another's confirm: all refused")
+    # ---- 10. Rules with may_move alone: never stuck; an input's wrong type
+    # named; what a board is set up wrong in, said in its log
+    call("stop")
+    set_p(table, {"confirm": False}, 1)
+    add(table, "local/onlymay")
+    begin_small()
+    assert "a1,2" in says(seat, {"piece": "1,1", "to": "1,2"})
+    srv.wait("rules heard moved")
+    srv.none("rules heard stuck")
+    call("stop")
+    put("onlymay", """return {version = 1, component = true, inputs = {moved = "position"},
+        may_move = function(c, m, by) return true end, on_input = function(c, i, v) end}""")
+    begin_small()
+    says(seat, {"piece": "1,1", "to": "1,2"})
+    log = call("get_log", {"id": table})[0]
+    assert re.search(r'moved takes a position, not .*declare it \\?"any', log), log[-600:]
+    call("stop")
+    # (rules that err, or never end: no move, the player told; then they are off)
+    for body, told in ("error('oh')", "The game's rules failed"), ("while true do end", "The game's rules are off"):
+        put("onlymay", """return {version = 1, component = true,
+            spots_for = function(c, p, by) %s end}""" % body)
+        begin_small()
+        p = says(seat, {"piece": "1,1", "to": "1,2"})
+        assert "a1,1" in p, p
+        who[seat].wait("hostile told " + told)
+        p = says(seat, {"piece": "1,1", "to": "1,2"}, fresh=False)
+        assert "a1,1" in p, p
+        call("stop")
+    assert "disabled: local/onlymay: ran past" in call("get_log", {"id": table})[0]
+    ok("rules that fail or are off allow nothing, and it is said")
+    set_p(table, {"setup": "65a/x1?a/4/aa2", "taken_to": "nowhere"}, 1)
+    add(placed("kit/part", {}, pos=[0, 45, 0], parent=table), "kit/piece", {"key": "zz"})
+    add(placed("kit/part", {}, pos=[0, 45, 0], parent=table), "kit/piece", {"key": "a"})
+    placed("kit/spot", {"holds": "q"}, pos=[3, TOP, 2], parent=table, name="bad;name")
+    srv.mark()
+    call("start")
+    has("the good part of a wrong setup", "a1,1", "a2,1")
+    log = call("get_log", {"id": table})[0]
+    for w in "over 64 cells", "the key x", '"?" is no kind', "nowhere", "zz", "two kinds", "bad;name":
+        assert w in log.replace("\\", ""), (w, log[-1500:])
+    ok("may_move alone is never stuck; an input of the wrong type and each fault of a setup is said")
+    call("stop")
+    save_ids()
 else:
     # ---- 6. Hidden faces: never told
     boss = join("kitboss", "1280x800")
     rpc("tools/call", {"name": "stop", "arguments": {}}) # (ended already, with PARTS=c)
-    if os.path.exists(out + "/ids.json"):
-        for k, v in json.load(open(out + "/ids.json")).items():
-            if k in ("ctl", "table", "desk"):
-                call("delete", {"id": v})
     begin()
     table = placed("kit/part", {"size": [9.4, 0.3, 4.4], "color": "#2f5a44"}, pos=AT)
     add(table, "kit/board", {"columns": 7, "rows": 3, "squares": "#3a6e54", "who": "everyone"})
@@ -677,7 +811,7 @@ else:
         "follow": "none"})
     A1, A2 = furniture(table, TAB, ((0, -2, 0), (0, 2, 180)))
     RING = [6, 1.3, 2]
-    ring = boards(RING, 0.3, [4.4, 0.1, 4.4], "#4a2c18", who="owner", ring=1.45)
+    ring = boards(RING, 0.3, [4.4, 0.1, 4.4], "#4a2c18", who="owner")
     C = list(furniture(ring, RING, ((0, -2.6, 0), (-2.6, 0, 90), (0, 2.6, 180), (2.6, 0, 270))))
     add(ring, "kit/table", {"mode": "all", "who": "chairs", "order": "chair", "follow": "none"})
     boss.mark()
@@ -720,7 +854,7 @@ else:
     srv.wait(r"kit/table %d: began kitboss, kitcat" % ring)
     boss.mark()
     def own(l, yaw, pool, x, y):
-        right, near = (x - 2.5) * 0.3, (y - 2.5) * 0.3 - 1.45
+        right, near = (x - 2.5) * 0.3, (y - 2.5) * 0.3 - 1.275
         a = math.radians(yaw)
         for dx, dz in ((("rgy".index(pool) - 1) * 0.39, 0),
                 (right * math.cos(a) + near * math.sin(a), near * math.cos(a) - right * math.sin(a))):
@@ -737,7 +871,7 @@ else:
 PY
 export WESTON_X=$d
 FIRST=1
-for part in ${PARTS:-a b c}; do
+for part in ${PARTS:-a b d c}; do
 	if [ -z "$FIRST" ] || [ "$part" != a ]; then
 		# (part a's client is the one that asked for the token)
 		[ -n "$FIRST" ] && printf 'quit\n' >&3
@@ -753,4 +887,4 @@ for part in ${PARTS:-a b c}; do
 		fail "see above ($SL, the clients' logs in $t)"
 	[ "$part" = a ] && printf 'quit\n' >&3
 done
-echo "PASS: kit/board: moves by drag, tap and agent, rules, a restart, a bot's game, hidden faces, a board a seat, in a room ($t)"
+echo "PASS: kit/board: moves by drag, tap and agent, rules, a restart, a bot's game, a hostile client, a wrong setup, hidden faces, a board a seat, in a room ($t)"

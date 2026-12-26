@@ -1856,12 +1856,9 @@
 				"seat's number, any look, not drawn itself in play) and "
 				"kit/spots for places beside the cells; kit/table there for "
 				"seats and turns; frame it with kit/controls (body false for "
-				"a game of the board alone). Rules: your own type there with "
-				"spots_for(c, piece, by) -> {\"x,y\"...} (lit, bots move by "
-				"it) or may_move(c, m, by) -> false, why, the board as "
-				"c.board (b:at(x, y), b:spot, b:near, b:lines, b:move, b:take, "
-				"b:flip...), its moved, taken... as your inputs (api.h's "
-				"[KIT_PIECE_RULES]). Play it: play_input's tap or drag, or "
+				"a game of the board alone). "+TYPE_BOARD_TEXT+
+				" What is wrong in a setup is in the board's log (get_log). "
+				"Play it: play_input's tap or drag, or "
 				"try_input move {piece = \"3,2\", to = \"4,3\"}.\n"
 				// [KIT_TABLE]
 				"- "+TYPE_TABLE_TEXT+"\n"

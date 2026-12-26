@@ -40,9 +40,19 @@ local function split(s, sep)
 	return l
 end
 
+-- What is wrong in how it is set up, each said once: b.wrong (its log's)
+local function wrong(b, why)
+	if not b.wrong[why] then
+		b.wrong[why] = true
+		b.wrong[#b.wrong + 1] = why
+	end
+end
+
 -- The board's shape: rows from the near one, each {n = its cells, s = half a
 -- cell's shift (hex), holes = {[x] = true}, put = {{x, letter}...}}; w, h
-local function shape(p)
+local WIDE = 64
+local function shape(b)
+	local p = b.p
 	local rows, w = {}, 0
 	if p.grid == "none" then
 		return {rows = rows, w = 0, h = 0}
@@ -57,17 +67,19 @@ local function shape(p)
 		for i, s in ipairs(l) do
 			local r, x = {holes = {}, put = {}}, 0
 			for d, c in s:gmatch("(%d*)(%D?)") do
-				x = x + (tonumber(d) or 0)
-				if c ~= "" then
-					x = x + 1
-					if c == "_" then
-						r.holes[x] = true
-					elseif c:match("%a") then
-						r.put[#r.put + 1] = {x, c}
-					end
+				x = math.min(x + math.min(tonumber(d) or 0, WIDE) + (c ~= "" and 1 or 0), WIDE + 1)
+				if x > WIDE then
+					wrong(b, "setup: a row over " .. WIDE .. " cells: " .. s:sub(1, 40))
+					break
+				elseif c == "_" then
+					r.holes[x] = true
+				elseif c:match("%a") then
+					r.put[#r.put + 1] = {x, c}
+				elseif c ~= "" then
+					wrong(b, "setup: \"" .. c .. "\" is no kind's letter, number of empty cells nor _")
 				end
 			end
-			r.n = math.min(x, 64)
+			r.n = math.min(x, WIDE)
 			rows[#l + 1 - i] = r
 		end
 	end
@@ -83,8 +95,12 @@ end
 
 -- b.pieces: every piece still in play (none that lies where the taken ones go),
 -- as b:piece has it
-local META = {__index = function(b, k)
-	if k == "pieces" then
+-- (b.stock too: read when first asked for)
+local META = {__metatable = false, __index = function(b, k)
+	if k == "stock" then
+		b:index()
+		return rawget(b, "stock")
+	elseif k == "pieces" then
 		local l, out = {}, b.p.taken_to or ""
 		for _, r in ipairs(b:index()) do
 			local o = b.places[r.spot]
@@ -103,14 +119,15 @@ end
 L.turned = turned
 
 function L.open(d)
-	local b = {d = d, p = d.params, kinds = {}, places = {}, order = {}, chairs = {}, seats = 1}
+	local b = {d = d, p = d.params, kinds = {}, places = {}, order = {}, chairs = {}, seats = 1,
+		wrong = {}}
 	for k, f in pairs(B) do
 		b[k] = f
 	end
 	if setmetatable then -- (none in a client: no b.pieces there)
 		setmetatable(b, META)
 	end
-	b.shape = shape(b.p)
+	b.shape = shape(b)
 	b.cell = b.p.cell or 1
 	b.dy = b.p.grid == "hex" and b.cell * 0.8660254 or b.cell
 	local at = {}
@@ -124,7 +141,11 @@ function L.open(d)
 	for _, k in ipairs(d.kids or {}) do
 		if k.piece then
 			local p, key = k.piece, tostring(k.piece.key)
-			if not b.kinds[key] then
+			if not key:match("^%a$") then
+				wrong(b, k.name .. ": its key \"" .. key .. "\" is not one letter (a-z, A-Z)")
+			elseif b.kinds[key] then
+				wrong(b, "two kinds have the key " .. key .. ": " .. b.kinds[key].name .. ", " .. k.name)
+			else
 				local faces = {}
 				for f in (p.faces or ""):gmatch("%S+") do
 					faces[#faces + 1] = f
@@ -132,7 +153,11 @@ function L.open(d)
 				b.kinds[key] = {id = k.id, key = key, name = k.name, side = p.side or 0,
 					faces = faces, does = p.does, to = p.flips_to}
 			end
-		elseif k.spot and k.name ~= "" and not k.name:find("[;|]") then
+		elseif k.spot and (k.name == "" or k.name:find("[;|]") or k.name:find("^%d+,%d+") or
+				b.places[k.name] or b.places[k.name .. " 1"]) then
+			wrong(b, "a kit/spot cannot be named \"" .. k.name .. "\"" .. (b.places[k.name] and
+					" as well" or " (no ; nor |, nor a cell's name)"))
+		elseif k.spot then
 			local p, s = k.spot, {id = k.id, base = k.name, pos = k.pos, look = k.look}
 			s.lay, s.seen = p.lay, p.seen
 			s.supply, s.n = (p.holds or ""):match("^%s*(%a)%*(%d*)%s*$")
@@ -145,10 +170,8 @@ function L.open(d)
 				end
 				o.name = each and k.name .. " " .. seat or k.name
 				o.each, o.seat = each, each and seat or tonumber(p.seat) or 0
-				if not b.places[o.name] then
-					b.places[o.name] = o
-					b.order[#b.order + 1] = o
-				end
+				b.places[o.name] = o
+				b.order[#b.order + 1] = o
 			end
 		end
 	end
@@ -164,7 +187,8 @@ local function cell(b, name)
 	local r = x and b.shape.rows[y]
 	if not r or x < 1 or x > r.n or r.holes[x] or
 			(b.p.each_seat and not (s and s >= 1 and s <= b.seats)) or
-			(not b.p.each_seat and s) then
+			(not b.p.each_seat and s) or
+			name ~= (s and "%d,%d %d" or "%d,%d"):format(x, y, s) then -- ("01,1")
 		return nil
 	end
 	return x, y, s or 0
@@ -238,13 +262,11 @@ function B:extent()
 	return self.box
 end
 
--- How far a seat's own board is from the middle (its `ring`; 0: as near as they
--- stand clear of each other and of the spots of nobody's)
+-- How far a seat's own board is from the middle: as near as they stand clear of
+-- each other and of the spots of nobody's
 function B:ring()
 	if self.seats < 2 then
 		return 0
-	elseif (self.p.ring or 0) > 0 then
-		return self.p.ring
 	end
 	local q, r = self:extent(), 0
 	for _, o in ipairs(self.order) do
@@ -449,6 +471,16 @@ local function row_of(b, p)
 end
 B.row = row_of
 
+function B:full()
+	return #self:index() >= MAX
+end
+-- Whether nothing lies on it: any piece of a heap, else its spot's top one
+function B:loose(p)
+	local r = row_of(self, p)
+	local o, l = self:info(r.spot), self.on[r.spot]
+	return o ~= nil and o.lay == "heap" or l[#l] == r
+end
+
 -- A supply's next piece, before it is one: {id = its spot's name, kind, spot}
 local function supply(b, name)
 	local o = type(name) == "string" and b.places[name]
@@ -598,8 +630,7 @@ function B:move(p, to)
 	return self:obj(r)
 end
 
--- Laid tentatively (confirm), told to nobody; unlay: back where it was before,
--- as b:piece has it there
+-- Laid tentatively (confirm), told to nobody -> its row; unlay: back where it was
 function B:lay(p, to)
 	local r = row_of(self, p)
 	if not r then
@@ -609,10 +640,23 @@ function B:lay(p, to)
 		if self.stock[s.name] then
 			self.stock[s.name] = self.stock[s.name] - 1
 		end
-		return
+		return r
 	end
 	r.was = r.was or r.spot
 	self:put(r, to)
+	return r
+end
+-- One laid, as it was before (for a question, or its move) -> it, and what lays
+-- it again
+function B:before(r)
+	local at, was = r.spot, r.was
+	r.was = nil
+	self:put(r, was)
+	return self:obj(r), function()
+		r.was = was
+		self:put(r, at)
+		self:obj(r)
+	end
 end
 function B:unlay(r)
 	local was = r.was
@@ -622,10 +666,9 @@ function B:unlay(r)
 		if self.stock[was] then
 			self.stock[was] = self.stock[was] + 1
 		end
-		return self:piece(was)
+	else
+		self:put(r, was)
 	end
-	self:put(r, was)
-	return self:obj(r)
 end
 
 -- Off the board, to taken_to if there is such a spot (one for each seat: that
@@ -669,7 +712,8 @@ end
 function B:rotate(p, degrees)
 	check(self, "rotate")
 	local r = piece_arg(self, p, "rotate")
-	r.rot = math.floor((r.rot or 0) + (tonumber(degrees) or 90) + 0.5) % 360
+	r.rot = math.floor((r.rot or 0) + (tonumber(degrees) or
+			self.p.grid == "hex" and 60 or 90) + 0.5) % 360
 	self.dirty = true
 	self:obj(r)
 	tell(self, "rotated", r, r.spot, r.spot)
@@ -708,7 +752,11 @@ function B:start()
 	self.rows, self.on, self.stock, self.dirty = {}, {}, {}, true
 	local id = 0
 	local function put(k, spot, face)
-		if self.kinds[k] and id < MAX then
+		if not self.kinds[k] then
+			wrong(self, "no kind has the key " .. k .. " (setup, a kit/spot's holds)")
+		elseif id >= MAX then
+			wrong(self, "over " .. MAX .. " pieces: the rest are left out")
+		else
 			id = id + 1
 			self:put({id = id, k = k, face = face}, spot)
 		end
@@ -720,9 +768,16 @@ function B:start()
 			end
 		end
 	end
+	local to = self.p.taken_to or ""
+	if to ~= "" and not self.places[to] and not self.places[to .. " 1"] then
+		wrong(self, "taken_to: no kit/spot here is named \"" .. to .. "\"")
+	end
 	for _, o in ipairs(self.order) do
 		if o.supply then
 			self.stock[o.name] = tonumber(o.n)
+			if not self.kinds[o.supply] then
+				wrong(self, "no kind has the key " .. o.supply .. " (setup, a kit/spot's holds)")
+			end
 		end
 		for k in o.holds:gmatch("%a") do
 			local faces = self.kinds[k] and self.kinds[k].faces or {}

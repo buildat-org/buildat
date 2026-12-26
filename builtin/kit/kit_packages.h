@@ -1815,6 +1815,20 @@
 						cs(type), cs(r.handler), cs(error));
 				add_log(r.entity, r.handler+": "+error);
 			}
+			// [KIT_PIECES] the rules failed as the board asked them: its player
+			// told that the move is off
+			if(type == BOARD_TYPE && r.handler == "on_report" && !r.of_report){
+				Run f;
+				f.entity = r.entity;
+				f.comp = r.comp;
+				f.handler = "on_report";
+				f.by = r.by;
+				f.args.append(r.by);
+				json::Value v = json::object();
+				v.set("failed", true);
+				f.args.append(v);
+				queue_run(f);
+			}
 			// [KIT_PLAYTEST_REC] to the round's recordings
 			if(!m_recs.empty())
 				rec_error(0, runaway ? "budget" : "type", r.entity, type,

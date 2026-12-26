@@ -82,6 +82,7 @@ namespace kit {
 	const sv_<Module::AgentTool> &Module::agent_tools()
 	{
 		static const ss_ put_about = PUT_TYPE_HEAD+TYPE_FILE_TEXT+
+				TYPE_BOARD_TEXT+" "+
 				TYPE_STEP_TEXT+TYPE_CLIENT_TEXT+PUT_TYPE_TAIL;
 		static const sv_<AgentTool> t = {
 			{"get_state", "=state", "The composition as built: each authored "

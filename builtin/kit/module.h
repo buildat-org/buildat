@@ -106,6 +106,7 @@ struct Module: public interface::Module, public Interface
 	static const uint64_t FIRST_PLAYER = 1000000;
 	uint64_t m_next_player = FIRST_PLAYER;
 	std::deque<Run> m_queue;
+	bool m_of_report = false; // the run going on is a report's or set off by one
 	sm_<size_t, Peer> m_peers;
 	bool m_runtime_dirty = false;
 	// [KIT_EDIT_TICK] The composition's row to write (save_authored()), and
@@ -1619,6 +1620,7 @@ struct Module: public interface::Module, public Interface
 	bool under_piece(const Entity &e);
 	Instance* board_of(Entity &e);
 	Instance* rules_of(Entity &e);
+	Run next_run();
 	void board_lit(const Entity &e, const Instance &in, ss_ &o);
 	json::Value told_state(const Instance &in);
 

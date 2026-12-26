@@ -14,7 +14,7 @@ local K = kit.internal
 local L = K.board_lib
 local V3 = magic.Vector3
 local MOVE, WAIT, SMALL = 0.35, 1.5, 0.5 -- s a move takes, s a wish is shown, the others' size
-local GOOD, PICK, LAST = "#48b070", "#f4d060", "#d8c468"
+local GOOD, PICK, LAST, GREY = "#48b070", "#f4d060", "#d8c468", "#8a8a8a"
 
 local function live(e)
 	return K.board_live() and e.state.pieces ~= nil
@@ -228,20 +228,6 @@ local function draw_board(e)
 			end
 		end
 	end
-	local line = tostring(p.lines or ""):match("^#%x%x%x%x%x%x$")
-	for d = 1, line and (p.grid == "hex" and 3 or p.grid == "square" and 4) or 0 do
-		for _, l in ipairs(p.grid == "square" and d % 2 == 0 and {} or b:lines(d, 1)) do
-			local x0, z0 = b:place(l[1], true)
-			local x1, z1 = b:place(l[#l], true)
-			local len = math.sqrt((x1 - x0) ^ 2 + (z1 - z0) ^ 2)
-			if len > 0 then
-				local t = 0.018 * b.cell / len
-				local nx, nz = (z1 - z0) * t, (x0 - x1) * t
-				cells[#cells + 1] = {pts = {{x0 + nx, z0 + nz}, {x1 + nx, z1 + nz},
-					{x1 - nx, z1 - nz}, {x0 - nx, z0 - nz}}, y = 0.008, color = line}
-			end
-		end
-	end
 	for _, n in ipairs(e.grounds or {}) do
 		n:Remove()
 	end
@@ -351,6 +337,13 @@ local function step(e, dt)
 end
 
 local function make(e, k)
+	if not k.id then -- (its kind is gone: plain, with its letter)
+		local n, r = e.top:CreateChild("piece"), 0.36 * e.b.cell
+		kit.shapes(n, {{at = {0, 0}, r = r, sides = 20, y = 0.04, color = GREY}}, {lit = true})
+		kit.text(n, k.key, {at = {0, 0.05, 0}, size = r, color = "#202020"}).rotation =
+				magic.Quaternion(90, e.view, 0)
+		return {node = n, k = k.key, lost = true, lo = 0, hi = 0.05, r = r, col = GREY}
+	end
 	local n, lo, hi, r, col = K.board_copy(k.id, e.top)
 	return {node = n, k = k.key, lo = lo, hi = hi, r = r, col = col}
 end
@@ -366,15 +359,26 @@ local function target(e, q, name, i, n, rot)
 	return x + dx, (y - q.lo) * s + 0.01 + up, z + dz, a + (rot or 0), s
 end
 
+local function drop_supply(h)
+	for i = 1, 3 do
+		if h[i] then
+			h[i].node:Remove()
+		end
+	end
+	if h.text then
+		h.text:Remove()
+	end
+end
+
 -- Every piece to where the state has it (now: at once)
 local function place(e, now)
 	local b = e.b
 	local seen = {}
 	for _, r in ipairs(b:index()) do
-		local k = b.kinds[r.k]
-		if k and b:info(r.spot) then
+		local k = b.kinds[r.k] or {key = r.k, faces = {}}
+		if b:info(r.spot) then
 			local q, new = e.P[r.id], nil
-			if q and q.k ~= r.k then -- (a man now a king)
+			if q and (q.k ~= r.k or q.lost ~= (not k.id or nil)) then -- (a man now a king)
 				new = make(e, k)
 				new.at = q.at
 				q.node:Remove()
@@ -396,7 +400,7 @@ local function place(e, now)
 			while on[i] ~= r do
 				i = i + 1
 			end
-			if e.held ~= r.id then
+			if e.held ~= r.id and not (e.wait and e.wait.id == r.id) then
 				local x, y, z, a, s = target(e, q, r.spot, i, #on, r.rot)
 				send(e, q, x, y, z, a, s, not now)
 				q.held = nil
@@ -421,6 +425,13 @@ local function place(e, now)
 		end
 	end
 	-- The supplies: some of theirs, and how many are left
+	for name, h in pairs(e.S) do
+		local o = b.places[name]
+		if not o or not o.supply or not b.kinds[o.supply] then
+			drop_supply(h)
+			e.S[name] = nil
+		end
+	end
 	for _, o in ipairs(b.order) do
 		if o.supply and b.kinds[o.supply] then
 			local h, left = e.S[o.name], b.stock[o.name]
@@ -606,8 +617,8 @@ local function refresh(e, all)
 		e.faces[tonumber(id)] = f
 	end
 	local key = {tostring(e.ratio), my_seat(e), b.seats, tostring(K.no_body()), tostring(gen)}
-	for _, k in ipairs({"grid", "columns", "rows", "cell", "setup", "each_seat", "ring", "squares",
-			"lines", "turn_to_me"}) do
+	for _, k in ipairs({"grid", "columns", "rows", "cell", "setup", "each_seat", "squares",
+			"turn_to_me"}) do
 		key[#key + 1] = tostring(e.params[k])
 	end
 	for s = 1, b.seats do
@@ -621,18 +632,18 @@ local function refresh(e, all)
 		e.h = look and look.off[2] + look.size[2] / 2 or 0
 		e.top.position = V3(0, e.h, 0)
 		if e.gen ~= gen then
+			for q in pairs(e.moving) do -- (the taken ones on their way out)
+				if q.gone then
+					q.node:Remove()
+				end
+			end
 			for _, q in pairs(e.P) do
 				q.node:Remove()
 			end
 			for _, h in pairs(e.S) do
-				for i = 1, 3 do
-					if h[i] then
-						h[i].node:Remove()
-					end
-				end
-				h[1], h[2], h[3] = nil, nil, nil
+				drop_supply(h)
 			end
-			e.P, e.moving, e.gen = {}, {}, gen
+			e.P, e.S, e.moving, e.gen = {}, {}, {}, gen
 		end
 		lay_out(e)
 		draw_board(e)
@@ -653,6 +664,11 @@ local function refresh(e, all)
 	end
 	if e.pick and type(e.pick) == "number" and not b:row(e.pick) then
 		e.pick = nil
+	end
+	-- (a wish is shown until it is so, or answered)
+	local w = e.wait and b:row(e.wait.id)
+	if e.wait and (all or e.wait.done or not w or w.spot == e.wait.to) then
+		e.wait = nil
 	end
 	place(e, all)
 	e.tall = 0
@@ -721,7 +737,8 @@ end
 local function wish(e, id, to)
 	local b = e.b
 	local may = lit(e)
-	kit.report({piece = id, to = to})
+	e.asked = e.asked + 1
+	kit.report({piece = id, to = to, n = e.asked})
 	e.pick, e.held, e.hover = nil, nil, nil
 	if may and not may[to] then
 		return truth(e)
@@ -732,18 +749,18 @@ local function wish(e, id, to)
 		q.top = true
 		send(e, q, x, y, z, a, s, true)
 	end
-	e.wait = WAIT
+	e.wait = {id = id, to = to, t = WAIT}
 	draw_marks(e)
 end
 
-return {
+local part = {
 	on_add = function(e)
 		e.top = e.node:CreateChild("board")
 		e.marks, e.ticks = e.top:CreateChild("marks"), e.top:CreateChild("ticks")
 		e.P, e.S, e.moving, e.faces, e.h, e.tall = {}, {}, {}, {}, 0, 0
 		e.ratio = magic.ui.root.width / math.max(1, magic.ui.root.height)
 		e.live = K.board_live()
-		e.key, e.gen, e.b, e.grounds, e.wait, e.pick, e.held = nil, nil, nil, nil, nil, nil, nil
+		e.asked = 0
 	end,
 	on_remove = function(e)
 		K.board_warps[e.id] = nil
@@ -755,17 +772,19 @@ return {
 	on_state = function(e, key)
 		if key == "lit" then
 			local v = e:shown("lit")
-			if type(v) == "table" and v.why and v.n ~= e.told then
+			local told = type(v) == "table" and v.n or e.told
+			local new = e.b and told ~= e.told -- (not one from before this client was here)
+			e.told = told
+			if not new then
+				return
+			elseif v.why then
 				K.refused(v.why)
 				e.pick = nil
-				if e.b then
-					truth(e)
-				end
+				truth(e)
+			elseif v.of == e.asked and e.wait then
+				e.wait.done, e.wait.t = true, math.min(e.wait.t, 0.3) -- (its pieces come apart from it)
 			end
-			e.told = type(v) == "table" and v.n or e.told
-			if e.b then
-				draw_marks(e)
-			end
+			draw_marks(e)
 		elseif key == "pieces" or key == "stock" or key == "seats" or key == "mine" then
 			e.stale = true
 		end
@@ -778,22 +797,22 @@ return {
 		end
 		if e.stale then
 			local now = on ~= e.live or not e.b
-			e.ratio, e.live, e.stale, e.wait, e.params_was = ratio, on, nil, nil, e.params
+			e.ratio, e.live, e.stale, e.params_was = ratio, on, nil, e.params
 			refresh(e, now)
 			if not e.b then
 				return true -- (its kinds' looks not here yet)
 			end
 		end
 		if e.wait then
-			e.wait = e.wait - dt
-			if e.wait <= 0 then
+			e.wait.t = e.wait.t - dt
+			if e.wait.t <= 0 then
 				truth(e)
 			end
 		end
 		if step(e, dt) then
 			return true
 		end
-		return e.wait or false
+		return e.wait and e.wait.t or false
 	end,
 	on_press = function(e, hit)
 		if not e.b or not live(e) then
@@ -819,7 +838,8 @@ return {
 			-- A tap where the picked one may go, on another's piece too
 			local may, p, o = lit(e), b:piece(e.pick), id and b:piece(id)
 			s.to = not id or may and may[spot] or p and o and not may and
-					(e.params.landing == "stack" or e.params.landing ~= "refuse" and o.side ~= p.side) or false
+					(e.params.landing == "stack" or e.params.landing == "take" and
+					(o.side ~= p.side or o.side == 0)) or false
 		end
 		e.press = s
 		if id and not s.to and id ~= e.pick then
@@ -898,3 +918,20 @@ return {
 		end
 	end,
 }
+
+-- (Kit's e is one table for all the client parts of an entity, a game's own too:
+-- what this one keeps is in a table of its own)
+local out = {}
+for name, f in pairs(part) do
+	out[name] = function(e, ...)
+		if name == "on_add" or not e.kit_board then
+			e.kit_board = {id = e.id, node = e.node,
+				shown = function(_, key) return e:shown(key) end,
+				frame_box = function(_, box) return e:frame_box(box) end}
+		end
+		local o = e.kit_board
+		o.state, o.params, o.you = e.state, e.params, e.you
+		return f(o, ...)
+	end
+end
+return out
