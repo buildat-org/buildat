@@ -127,6 +127,8 @@ public:
     void AddColorRange(unsigned start, unsigned length, const Color& color);
     /// buildat: Remove the color ranges.
     void ClearColorRanges();
+    /// buildat: draw only the rows within the scissor; for a text drawn where it is, not by GetBatchesWithOffset().
+    void SetCullRows(bool enable) { cullRows_ = enable; }
     /// Set selection background color. Color with 0 alpha (default) disables.
     void SetSelectionColor(const Color& color);
     /// Set hover background color. Color with 0 alpha (default) disables.
@@ -253,6 +255,8 @@ protected:
     bool wordWrap_;
     /// Char positions dirty flag.
     bool charLocationsDirty_;
+    /// Rows outside the scissor not drawn.
+    bool cullRows_;
     /// Selection start.
     unsigned selectionStart_;
     /// Selection length.

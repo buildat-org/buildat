@@ -76,6 +76,7 @@ LineEdit::LineEdit(Context* context) :
 
     text_ = CreateChild<Text>("LE_Text");
     text_->SetInternal(true);
+    text_->SetCullRows(true);
     cursor_ = CreateChild<BorderImage>("LE_Cursor");
     cursor_->SetInternal(true);
     cursor_->SetPriority(1); // Show over text

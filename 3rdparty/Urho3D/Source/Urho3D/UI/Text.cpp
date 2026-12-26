@@ -59,6 +59,7 @@ Text::Text(Context* context) :
     wordWrap_(false),
     autoLocalizable_(false),
     charLocationsDirty_(true),
+    cullRows_(false),
     selectionStart_(0),
     selectionLength_(0),
     selectionColor_(Color::TRANSPARENT),
@@ -862,13 +863,14 @@ void Text::ConstructBatch(UIBatch& pageBatch, const PODVector<GlyphLocation>& pa
     else
         pageBatch.SetColor(*color);
 
-    // buildat [KIT_TYPE_EDITOR]: only the rows within the scissor (a long
-    // text in a scrolled field was drawn whole each frame). The glyphs are in
-    // the rows' order; a row to spare for what a glyph reaches over its own.
-    // No scissor is Text3D's
+    // buildat [KIT_TYPE_EDITOR]: a field's text, only the rows within the
+    // scissor (a long one scrolled was drawn whole each frame). The glyphs are
+    // in the rows' order; a row to spare for what a glyph reaches over its own.
+    // Not any other text: one drawn elsewhere than it is
+    // (GetBatchesWithOffset, a DropDownList's chosen item) came out blank
     unsigned first = 0, last = pageGlyphLocation.Size();
     const IntRect& scissor = pageBatch.scissor_;
-    if (scissor != IntRect::ZERO && last)
+    if (cullRows_ && last)
     {
         const float top = scissor.top_ - GetScreenPosition().y_ - dy - 2 * rowHeight_;
         const float bottom = scissor.bottom_ - GetScreenPosition().y_ - dy + rowHeight_;
