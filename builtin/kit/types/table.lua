@@ -235,7 +235,7 @@ local function frame(c, id, by)
 end
 
 local function timeout(c, s)
-	s.done = true
+	s.done, s.had = true, 0 -- (not to be taken back)
 	local by, how = by_of(c, s.by), "timeout"
 	if s.away and (c.params.away == "skip" or c.params.away == "wait" and by == "app") then
 		how = "skipped"
@@ -270,9 +270,11 @@ local function pass(c, open)
 		end
 	end
 	if #l > 0 then
+		st.waits = true
 		says(c, "Waiting for " .. table.concat(l, ", ", 1, math.min(#l, 3)) ..
 				(#l > 3 and " and " .. #l - 3 .. " more" or ""))
-	elseif st.said:find("^Waiting for ") then
+	elseif st.waits then -- (its own words alone: the game's may be there by now)
+		st.waits = false
 		says(c, mode_of(c) == "order" and st.at > 0 and st.seats[st.at].name .. "'s turn" or "")
 	end
 	return #l > 0
@@ -327,7 +329,7 @@ end
 
 -- (own pace: its next round after settle)
 local function seat_done(c, s)
-	s.done, s.had = true, s.due
+	s.done, s.had = true, s.had or s.due
 	s.due = not c.state.picked and c.now + c.params.settle or nil
 end
 
@@ -492,7 +494,7 @@ local function finish(c, why)
 	roster(c)
 	c:log("ended", why)
 	-- (over: the game's own words, who won)
-	c.state.said = ""
+	st.said, st.waits = "", false
 	if why ~= "over" then
 		c:emit("says", "", "app")
 	end
@@ -769,7 +771,7 @@ return {
 			round = "A round began (modes all and order). Value: its number, from 1.",
 			turn = "Order mode: a seat's turn began; free mode: a seat's next own round. By its player while here, else \"app\". Value: their by (act on it).",
 			all_done = "Every seat is done this round (free mode: is done with it, or all that act picked are). Value: the round (picked: which act's, from 1).",
-			acts_again = "A seat took its done back (undone) and is acting again: undo here what the rules did for its move. Value: their by.",
+			acts_again = "A seat took its done back (undone) and is acting again: undo here what the rules did for its move (with a kit/board do it on its moved_back instead, not on both). Value: their by.",
 			timeout = "A seat was not done in time, or is away with away timeout: make their move. By its player while here, else \"app\". Value: their by (act on it).",
 			skipped = "An away seat is done with no move (away skip; with wait one gone for good). By its player while Kit knows them, else \"app\". Value: their by.",
 			ended = "The game ended. Value: \"over\" (its rounds ran out, or stop \"over\") or \"stopped\".",
@@ -837,6 +839,7 @@ return {
 		held = {default = false}, -- (c.now as everyone had gone)
 		limit_at = {default = false}, -- (all, order: c.now at which the limit is up)
 		said = {default = ""},
+		waits = {default = false}, -- (said: whom the game waits for)
 		-- (never up but by `own`)
 		shown = {default = false, shared = true},
 		own = {default = {}, per_player = true},
@@ -907,7 +910,7 @@ return {
 			if not s or not s.again then
 				return c:log("undone by", c:name(by), "too late")
 			end
-			s.done, s.due = false, s.had
+			s.done, s.due, s.had = false, s.had, nil
 			c:log("undone", s.name)
 			check(c)
 			out(c, "acts_again", by, by)

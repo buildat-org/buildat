@@ -46,11 +46,13 @@
 #      (except), kitboss does not: his timeout, all_done, act none: nobody
 #      acts, a move refused; act a list and "all"; stop.
 #   8. [KIT_TABLE_AWAY] away wait, mode all: kitcat's second client as a guest:
-#      kitboss moves, the guest quits: skipped by app, all_done. time_limit 3:
+#      kitboss moves, the guest falls silent: waited for; its connection cut:
+#      skipped by app, all_done. time_limit 3:
 #      kitcat quits, kitboss timed out, not her (says Waiting for kitcat, her row
 #      awaited), his undone too late; she is back: timed out by her own time,
 #      all_done. Order: she quits on her turn: a wait; away skip in it: skipped,
-#      kitboss's turn. Free, wait: her own round waited for as his are played,
+#      kitboss's turn. Free, wait: after a start with too few here says is not
+#      cleared (the game's own words may be there); her own round waited for as his are played,
 #      then a pick of all: his move taken back and made in the wait; New game
 #      by him ends it, of him alone.
 #   util/kit_table_check.sh
@@ -512,7 +514,12 @@ await "$SL" "$m" 5 "${L}began guest[0-9]+, kitboss$"
 try move kitboss
 await "$SL" "$m" 5 "${L}done kitboss"
 none "$SL" "$m" "tgame (skipped|all_done)" "the guest here not waited for"
-echo quit > "$t/twin.cmd"
+# (silent, its connection there: waited for as anybody; cut off: gone)
+twin=$(pgrep -f -- "-D $t/cu_twin ")
+kill -STOP $twin
+sleep 1
+none "$SL" "$m" "tgame (skipped|all_done|left)" "a silent guest not waited for"
+kill -KILL $twin
 await "$SL" "$m" 20 "tgame skipped player:[0-9]+ by app"
 await "$SL" "$m" 5 "tgame all_done 1 by app"
 none "$SL" "$m" "tgame timeout" "a timeout with away wait"
@@ -561,8 +568,15 @@ set_p away '"wait"'
 join cat "$t/cat5.log" BUILDAT_JOIN_NAME=kitcat BUILDAT_JOIN_CREATE=
 await "$t/cat5.log" 0 120 "tgame seats idle .*kitcat:"
 m=$(mark "$SL")
+set_p min_seats 3
+try start kitboss
+said "Waiting for players: 2 of 3"
+set_p min_seats 1
+m=$(mark "$SL")
 try start kitboss
 await "$SL" "$m" 5 "tgame turn kitcat by kitcat"
+await "$SL" "$m" 5 "tgame turn kitboss by kitboss"
+none "$SL" "$m" "tgame said" "the game's own words cleared as a free game began"
 echo quit > "$t/cat.cmd"
 await "$SL" "$m" 20 "tgame left kitcat"
 try move kitboss

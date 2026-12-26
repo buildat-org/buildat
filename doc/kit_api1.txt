@@ -1803,6 +1803,7 @@ type kit/table state shown | shared
 type kit/table state sure
 type kit/table state taken
 type kit/table state turn | shared
+type kit/table state waits
 type kit/team | version 1
 type kit/team handlers | on_input on_params on_start
 type kit/team param color | {"default": "#d03030", "kind": "string"}
