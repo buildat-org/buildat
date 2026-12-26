@@ -119,6 +119,8 @@
 	void drop_agents(const char *why,
 			const std::function<bool(const ss_&, const Agent&)> &which);
 	void drop_agent(const ss_ &id, const char *why);
+	ss_ agent_projects(const ss_ &account, bool admin, const ss_ &op,
+			const json::Value &a, bool &failed);
 	ss_ agent_import_scene(size_t peer, const json::Value &a, bool &failed);
 	ss_ not_hosted_text();
 	ss_ agent_tool(const accounts::Interface::AgentToken &at,

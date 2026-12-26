@@ -536,7 +536,8 @@ return {
 }
 '''
 if phase == "tools":
-    hidden = {"set_builder", "list_games", "copy_game", "rename_game", "publish_log"}
+    hidden = {"set_builder", "list_games", "copy_game", "rename_game",
+        "open_game", "new_game", "publish_log"}
     for tk, admin in ((tok, False), (adm, True)):
         r = rpc("initialize", init, tk)["result"]
         assert len(r["instructions"]) < 4096, len(r["instructions"])

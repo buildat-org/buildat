@@ -1091,8 +1091,9 @@ namespace kit {
 				"parent": {"type": "string", "description": "The scene it goes under; none: the root"}},
 				"required": ["files"]})J", ""},
 			{"list_games", "=projects", "The app's games (its saves): each "
-				"one's name, bytes on disk and whether it runs. Needs an admin "
-				"token, as the Games page is an admin's.",
+				"one's name, bytes on disk and whether it runs; and the "
+				"templates new_game starts from. Needs an admin token, as the "
+				"Games page is an admin's.",
 				R"J({"type": "object", "properties": {}})J", "", "admin"},
 			{"copy_game", "=copy_project", "Copies game name as a new game, "
 				"to: all of it, as saved now (a running one's round and kept "
@@ -1105,6 +1106,25 @@ namespace kit {
 				R"J({"type": "object", "properties": {"name": {"type": "string"},
 				"to": {"type": "string"}}, "required": ["name", "to"]})J", "",
 				"admin"},
+			// [KIT_AGENT_OPEN_GAME]
+			{"open_game", "=open_project", "Opens game name on the server in "
+				"place of the running one, which is saved as it is and left (its "
+				"drafts end). Everyone in it is sent to the new one, so with "
+				"other people in it this is refused, saying how many: ask your "
+				"user before anyway: true. The answer comes before the switch; "
+				"then get_state: it waits for the new game, and its save is the "
+				"game's name, or it says why the game did not load. Needs an "
+				"admin token.",
+				R"J({"type": "object", "properties": {"name": {"type": "string"},
+				"anyway": {"type": "boolean", "description": "With other people in the running game too"}},
+				"required": ["name"]})J", "", "admin"},
+			{"new_game", "=new_project", "Makes a new game called name and "
+				"opens it, as open_game does: ground to build on and nothing "
+				"else, or a copy of a template. Needs an admin token.",
+				R"J({"type": "object", "properties": {"name": {"type": "string"},
+				"template": {"type": "string", "description": "One of list_games' templates; none: empty"},
+				"anyway": {"type": "boolean", "description": "With other people in the running game too"}},
+				"required": ["name"]})J", "", "admin"},
 			// [KIT_SERVER_PUBLISH]
 			{"publish_game", "server_publish", "Publishes the game's start as "
 				"a template on an Aitta the server lists, as the server: its "
@@ -1188,7 +1208,14 @@ namespace kit {
 
 	void Module::on_http(const network::HttpRequest &r)
 	{
-		if(r.path != "/api/v1/mcp")
+		if(r.path != "/api/v1/mcp" || m_switching)
+			return;
+		// (told twice around a switch: once handled)
+		bool mine = false;
+		network::access(m_server, [&](network::Interface *i){
+			mine = i->http_take(r.peer);
+		});
+		if(!mine)
 			return;
 		if(!m_mcp.call){
 			m_mcp.module = MODULE;
@@ -1414,13 +1441,14 @@ namespace kit {
 	// no game, why the last did not load
 	ss_ Module::not_hosted_text()
 	{
-		if(m_not_hosted.empty())
+		if(m_not_hosted.empty() && !m_host.projects)
 			return "Kit is not hosted by this server's app";
-		ss_ s = m_not_hosted;
+		ss_ s = m_not_hosted.empty() ? "" : ": "+m_not_hosted;
 		while(!s.empty() && s.back() == '.')
 			s.pop_back();
-		return "No game is loaded on this server: "+s+". An admin joining the "
-				"server opens another game or makes one";
+		return "No game is loaded on this server"+s+". An admin joining the "
+				"server opens another game or makes one, or an admin's agent "
+				"does (an admin token: list_games, open_game, new_game)";
 	}
 
 	// An argument the tool does not have, with those it has; "": none. (Left
@@ -1446,11 +1474,23 @@ namespace kit {
 	{
 		SessionScope top(*this, 0);
 		failed = true;
-		if(!m_hosted)
+		const bool games = t.op == ss_("=projects") || strstr(t.op, "_project");
+		if(!m_hosted && !(games && m_host.projects))
 			return not_hosted_text();
 		// Before agent_peer(): a refused token makes no peer
 		if(!can_edit_account(at.name))
 			return "No edit rights here: "+at.name+" is not a builder";
+		// [KIT_AGENT_OPEN_GAME] With no game open: no agent's peer
+		if(!m_hosted){
+			bool admin = false;
+			accounts::access(m_server, [&](accounts::Interface *i){
+				admin = at.scope == "admin" && i->is_admin(at.name);
+			});
+			const json::Value a = args.is_object() ? args : json::object();
+			const ss_ unknown = unknown_arg(t, a);
+			return unknown.empty() ? agent_projects(at.name, admin, t.op, a,
+					failed) : "Refused: "+unknown+"; nothing changed";
+		}
 		const size_t peer = agent_peer(at);
 		if(!peer)
 			return "This server runs no agents";
@@ -2669,6 +2709,52 @@ namespace kit {
 		return list.stringify();
 	}
 
+	// [KIT_PROJECT_EXPORT] The app's games (Host::projects), an admin's; op
+	// "=projects" or "=<what>_project". [KIT_AGENT_OPEN_GAME] With no game
+	// open too
+	ss_ Module::agent_projects(const ss_ &account, bool admin, const ss_ &op,
+			const json::Value &a, bool &failed)
+	{
+		const ss_ what = op == "=projects" ? ss_("list") : op.substr(1,
+				op.find('_') - 1);
+		const bool opens = what == "open" || what == "new";
+		json::Value out = json::object(), args = a.deepcopy();
+		args.set("by", account+"'s agent");
+		ss_ why = !admin ? "the games are an admin's: an admin token's "
+				"(an admin's account, its scope Admin)" : !m_host.projects ?
+				"this app has no games" : "";
+		// Whom an opened game would take from this one: the caller's own
+		// clients, the agents and the server's camera are nobody; two
+		// clients of one account are one
+		if(why.empty() && opens && !a.get("anyway").is_true()){
+			std::set<ss_> others;
+			for(auto &p : m_peers)
+				if(!p.second.name.empty() && !agent_of(p.first) &&
+						!camera_peer(p.first) && account_of(p.first) != account)
+					others.insert(p.second.name);
+			ss_ names;
+			for(const ss_ &n : others)
+				names += (names.empty() ? "" : ", ")+n;
+			if(!others.empty())
+				why = (others.size() == 1 ? ss_("1 other person is") :
+						itos(others.size())+" other people are")+" in the running "
+						"game ("+names.substr(0, 200)+") and would be taken along: "
+						"anyway: true does it all the same";
+		}
+		if(m_hosted){
+			// [KIT_EDIT_TICK] a copy of this game has its last edits
+			SessionScope sc(*this, 0);
+			save_authored(true);
+		}
+		failed = !why.empty() || !m_host.projects(what, args, out, why);
+		log_i(MODULE, "%s's agent: %s %s: %s", cs(account), cs(what),
+				cs(a.stringify().substr(0, 200)), failed ? cs("refused, "+why) :
+				"done");
+		m_switching = !failed && opens;
+		return failed ? "Refused: "+why : out.is_string() ? out.as_string() :
+				out.stringify();
+	}
+
 	// The reads ("=..." tools): what the account's editor shows, of its
 	// session and the agent's scene
 	ss_ Module::agent_read(Peer &p, size_t peer, const ss_ &op, const json::Value &a,
@@ -2723,26 +2809,10 @@ namespace kit {
 				o.set("warning", w);
 			return o.stringify();
 		}
-		if(op == "=projects" || op == "=copy_project" ||
-				op == "=rename_project"){
+		if(op == "=projects" || op.find("_project") != ss_::npos){
 			bool admin = false;
-			account_of(peer, &admin);
-			const ss_ what = op == "=projects" ? "list" :
-					op == "=copy_project" ? "copy" : "rename";
-			json::Value out = json::object();
-			ss_ why = !admin ? "the games are an admin's: an admin token's "
-					"(an admin's account, its scope Admin)" : !m_host.projects ?
-					"this app has no games" : "";
-			{
-				// [KIT_EDIT_TICK] a copy of this game has its last edits
-				SessionScope sc(*this, 0);
-				save_authored(true);
-			}
-			failed = !why.empty() || !m_host.projects(what, a, out, why);
-			log_i(MODULE, "%s: %s %s: %s", cs(p.name), cs(what),
-					cs(a.stringify().substr(0, 200)), failed ? cs("refused, "+why) :
-					"done");
-			return failed ? "Refused: "+why : out.stringify();
+			const ss_ account = account_of(peer, &admin);
+			return agent_projects(account, admin, op, a, failed);
 		}
 		if(op == "=type"){
 			json::Value o = json::object();

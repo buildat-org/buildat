@@ -408,7 +408,7 @@ elif phase == "projects":
     assert "an admin's" in call("list_games", error=True)
     assert "an admin's" in call("rename_game", {"name": "project_1", "to": "x"}, error=True)
     def listed():
-        return {p["name"]: p for p in json.loads(call("list_games", token=admin))}
+        return {p["name"]: p for p in json.loads(call("list_games", token=admin))["games"]}
     l = listed()
     assert set(l) == {"crag", "project", "project_1", "imported"} and l["imported"]["running"] \
         and not l["project"]["running"] and l["project"]["bytes"] > 0, l
