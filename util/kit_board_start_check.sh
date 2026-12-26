@@ -9,14 +9,16 @@
 # server's -u menu=board is what the launcher's tile starts; chess is picked
 # from the list's button instead.
 #   1. checkers: running at once, with a bot; the next steps seen by kitboss
-#      alone; a move each; to its end with the bot, a new game;
+#      alone; a move each, a man tapped twice still a man; the board set up
+#      anew in the middle of a double jump; a third one watches; with kitboss
+#      away the game waits, its bot too; to its end, a new game;
 #   2. chess: a move no rule of chess allows done, a queen takes over the board,
-#      a pawn turned into a queen; the bar's Invite friends to a link, and
-#      its ×;
+#      a pawn turned into a queen; kitbob away keeps those pieces, a guest who
+#      left does not; the bar's Invite friends to a link, and its ×;
 #   3. crazy eights: kitbob takes a bot's seat; to its end;
 #   4. the empty table: pieces dragged from the supplies, stacked, dice rolled;
 #      "Change this game": the editor with the board selected; a
-#      kit/board_table placed beside it.
+#      kit/board_table placed beside it; its board deleted, the game opens again.
 # No frames at rest in each. KEEP_TMP=1 keeps the pictures ($t/*.png);
 # PARTS="empty" runs some alone (a token needs checkers' server first: always
 # started).
@@ -155,6 +157,10 @@ def to_the_end(name):
     boss.cmd("frames 30")
     boss.shot(name + "_over")
     srv.none(r"local/\w+:\d+: |disabled")
+    log = srv.text()
+    wins = re.findall(r"kit/scoreboard \d+: Wins: (.*)", log)[-1]
+    assert re.fullmatch(r"(kitboss|kitbob|Bot( [12])?) 1", wins), "wins: " + wins
+    assert not re.search(r"(kit/scoreboard|kit/ui_text) .*Bot \d\d", log), "a bot named by its id"
     boss.still(name + " over")
     srv.mark()
     boss.cmd('click Button "New game"')
@@ -190,10 +196,25 @@ def guest(seat=2):
 
 if part == "checkers":
     boss.still("the first move awaited")
-    a, b = moves(1)[0]
-    boss.tap(a, b)
-    until(lambda: a not in pieces(), "kitboss's move")
+    def moved(a, b):
+        boss.tap(a, b)
+        until(lambda: pieces().get(b) == "w", "kitboss's man moved %s %s, still one" % (a, b))
+    l = moves(1)
+    a, b = [m for m in l if sum(m[0] == o[0] for o in l) == 2][0]
+    boss.tap(a) # (twice: let go again, two places to go to)
+    boss.tap(a)
+    moved(a, b)
     until(lambda: re.search(r"turn \d+ kitboss", srv.text().split("began")[-1].split("turn 1 ")[-1]), "the bot's move")
+    setup = json.loads(call("get_state", {"ids": [table]})[0])["entities"][0]["components"][0]["params"]["setup"]
+    set_p(table, {"setup": "1b6/8/8/8/5b2/8/3b4/w1w5"})
+    at("set up anew", x3y1="w", x4y2="b")
+    moved("3,1", "5,3") # (and it has another jump)
+    set_p(table, {"setup": setup})
+    until(lambda: len(pieces()) == 24, "and again")
+    srv.mark()
+    moved(*moves(1)[0])
+    srv.wait(r"kit/table 5: turn \d+ kitboss")
+    ok("checkers: a man tapped twice still one; set up anew in the middle of a double jump, the game goes on")
     bob = guest()
     a, b = moves(1)[0]
     boss.tap(a, b)
@@ -205,10 +226,22 @@ if part == "checkers":
     until(lambda: a not in pieces(), "kitbob's move by touch")
     bob.shot("checkers_phone_moved")
     ok("checkers: a move against the bot, one by a friend who came late, on a phone")
+    cat = join("kitcat", "640x480")
+    until(lambda: "watching" in str([s for s in comp("kit/table")["seats"] if s["name"] == "kitcat"]), "kitcat watching")
+    srv.none("late kitcat")
+    cat.cmd("quit")
+    srv.wait("kitcat left", 20)
     srv.mark()
     bob.cmd("quit")
     srv.wait("kitbob left", 20)
-    assert "Bot" in limited("checkers")
+    assert limited("checkers") == "kitboss, Bot"
+    boss.cmd("quit")
+    srv.wait("kit/table 5: waits: nobody with a seat is here", 20)
+    srv.mark()
+    boss = join("kitboss", "1280x800") # (longer than the limit's 2 s)
+    srv.wait("kit/table 5: goes on", 20)
+    assert not re.search(r"kit/table 5: (timeout|turn|done)", srv.text().split("goes on")[0]), "it did not wait"
+    ok("checkers: a third one watches; kitboss away, the table waited, its clock and its bot too")
     to_the_end("checkers")
     ok("checkers: to its end with the bot, and a new game")
 elif part == "chess":
@@ -227,8 +260,34 @@ elif part == "chess":
     bob.shot("chess_played_phone")
     boss.still("chess")
     bob.still("chess, a phone")
+    srv.mark()
+    boss.cmd("frames 3", 'click Button "New game"')
+    srv.wait("UI button 5 pressed by kitboss")
+    until(lambda: comp("kit/table")["sure"] != "", "asked first, with two at it")
+    boss.cmd("frames 5")
+    boss.shot("chess_sure")
+    srv.none("kit/table 5: began")
+    boss.cmd('click Button "End this game*"')
+    srv.wait(r"kit/table 5: began kitboss, kitbob$")
+    at("every piece back", x1y2="P", x5y2="P", x4y8="q")
     srv.none("Lua error|disabled")
-    ok("chess: moves, a capture and a promotion by hand, no rules")
+    ok("chess: moves, a capture and a promotion by hand, no rules; a new game, asked once")
+    bob.cmd("quit")
+    srv.wait("away kitbob seat 2", 20)
+    boss.tap("4,8", "4,5")
+    boss.tap("4,8") # (let go, should it be held)
+    boss.tap("2,2", "2,4")
+    at("kitbob's, only away, not kitboss's to move", x2y4="P", x4y8="q")
+    srv.mark()
+    boss.cmd("frames 3", 'click Button "New game"')
+    srv.wait(r"kit/table 5: began kitboss$") # (alone: not asked)
+    agent_join()
+    srv.wait(r"kit/table 5: late .+ seat 2", 20)
+    call("play_leave")
+    until(lambda: "gone" in str(comp("kit/table")["seats"]), "the guest gone", 20)
+    boss.tap("4,8", "4,5")
+    at("the guest gone for good, kitboss plays both sides", x4y5="q", x4y8=None)
+    ok("chess: a friend away keeps their pieces; one gone for good does not, nor asks a new game twice")
     boss.cmd('click Button "Invite friends"')
     boss.wait("accounts: the invite page: no link", 20)
     boss.cmd("frames 3", 'click Button "Make an invite link"')
@@ -247,7 +306,8 @@ elif part == "eights":
     bob = guest(2)
     boss.still("a hand awaited")
     boss.shot("eights_three")
-    print("    seats:", limited("eights"))
+    seats = limited("eights")
+    assert "Bot 1, Bot 2" in seats, seats
     to_the_end("eights")
     ok("crazy eights: a friend in a bot's seat, to its end")
 elif part == "empty":
@@ -268,6 +328,7 @@ elif part == "empty":
     boss.cmd('click Button "Change this game"')
     boss.wait("kit editor: edit mode on", 20)
     boss.wait(r"kit editor: parameters 5/1 kit/board: chips .*, showing main", 20)
+    boss.wait(r"kit: frame room x 0\.2\d+\.\.\.0\.7\d+, ", 20) # (the board beside the panels)
     boss.cmd("frames 40")
     boss.shot("empty_change")
     call("place_prefab", {"prefab": "kit/board_table", "pos": [20, 0.35, 0]}) # (the desk's top at -0.15)
@@ -293,14 +354,13 @@ for part in ${PARTS:-checkers chess eights empty}; do
 	fi
 	WESTON_X=$d timeout 400 python3 -Iu "$t/drive.py" "http://localhost:$SERVER_PORT/api/v1/mcp" \
 		"$tok" "$t" "$part" || fail "see above ($SL, the clients' logs in $t)"
-done
-# The board deleted, the game opens again
-if [ "$part" = empty ]; then
+	[ "$part" = empty ] || continue
+	# (the drive deleted its board)
 	kill -INT "$SERVER_PID"
 	wait "$SERVER_PID" 2> /dev/null
 	cp "$SL" "$t/srv_before_again.log"
 	serve
 	wait_for_log "$SL" "Hosted: [0-9]+ entities" 30 || fail "with its board deleted the game does not open again ($SL)"
 	echo "ok: its board deleted, the game opens again"
-fi
+done
 echo "PASS: the four board games made by the button and played ($t)"
