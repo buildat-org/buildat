@@ -933,9 +933,10 @@
 	// A sound played (its name; "" or one not here: nothing) for the peers
 	// of this session in `scene` (null: in any): at a place (positional),
 	// or at == null for each where they are; except a peer (0 none: its
-	// client played it already). why: the trigger, for the log
+	// client played it already), or for one alone (only). why: the
+	// trigger, for the log
 	void Module::play_sound(const ss_ &name, const ss_ *scene, const double *at,
-			const ss_ &why, size_t except, uint64_t from)
+			const ss_ &why, size_t except, uint64_t from, size_t only)
 	{
 		if(name.empty())
 			return;
@@ -951,7 +952,7 @@
 		network::access(m_server, [&](network::Interface *inetwork){
 			for(auto &o : m_peers)
 				if((!scene || o.second.scene == *scene) && o.first != except &&
-						!(at && fog_hides(o.first, from))){
+						(!only || o.first == only) && !(at && fog_hides(o.first, from))){
 					inetwork->send(o.first, "kit:sound", data);
 					n++;
 				}
@@ -962,6 +963,37 @@
 					at[2]);
 		log_i(MODULE, "Sound %s (%s) %s to %zu peers", cs(name), cs(why),
 				where, n);
+	}
+
+	// [KIT_SOUND_TO] c:vibrate: a player's client told to vibrate, on and
+	// off for these milliseconds in turn; 5 of 400 at most, a player's
+	// 0.25 s apart (the client caps it too, buildat.vibrate)
+	void Module::vibrate_player(const ss_ &by, const json::Value &ms, const ss_ &why)
+	{
+		const uint64_t player = player_id(by);
+		auto pi = player ? m_peers.find(peer_of_player(player)) : m_peers.end();
+		if(pi == m_peers.end())
+			return;
+		const int64_t now = interface::os::time_us();
+		if(now - pi->second.vibrated < 250000){
+			log_v(MODULE, "Vibration (%s) for %s: too soon after the last",
+					cs(why), cs(pi->second.name));
+			return;
+		}
+		json::Value l = json::array();
+		for(unsigned i = 0; i < ms.size() && i < 5; i++){
+			const double v = ms.at(i).is_number() ? ms.at(i).as_number() : 0;
+			l.append((int64_t)(v > 0 ? std::min(v, 400.0) : 0));
+		}
+		if(!l.size())
+			return;
+		pi->second.vibrated = now;
+		const ss_ data = l.stringify();
+		network::access(m_server, [&](network::Interface *inetwork){
+			inetwork->send(pi->first, "kit:vibrate", data);
+		});
+		log_i(MODULE, "Vibration (%s) for %s: %s", cs(why),
+				cs(pi->second.name), cs(data));
 	}
 
 	// A peer's own place (its body's middle) and the item's sound there

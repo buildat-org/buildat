@@ -222,6 +222,7 @@ server c:take | (item, n, ext)
 server c:teleport | (pos, opts)
 server c:use | (id)
 server c:use_item | (name)
+server c:vibrate | (by, ms)
 server c:voxel_at | (x, y, z)
 server c:voxel_box | (t) [experimental]
 server c:voxels | ()
@@ -1662,8 +1663,10 @@ type kit/sound | version 1
 type kit/sound handlers | on_input
 type kit/sound param everywhere | {"default": false, "kind": "bool"}
 type kit/sound param merge_parts | {"default": false, "kind": "bool"}
+type kit/sound param only_them | {"default": false, "kind": "bool"}
 type kit/sound param own_look | {"default": true, "kind": "bool"}
 type kit/sound param sound | {"default": "kit/click", "kind": "sound"}
+type kit/sound param vibrate | {"default": 0, "kind": "number", "max": 400, "min": 0}
 type kit/sound input play | none
 type kit/spawn_rule | version 2
 type kit/spawn_rule handlers | migrate on_input on_params on_remove on_start on_timer

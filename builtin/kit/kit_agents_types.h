@@ -73,7 +73,10 @@
 		"that type, a copy read at use, so always current; nil: none; "
 		"c:params_of(\"kit/polygon\").points), c:emit(output, value), "
 		"c:after(seconds, name, {player = by}) (then on_timer; one a name "
-		"and player), c:log(...) (get_log), "
+		"and player), c:sound(name, {everywhere = true, to = by}) (to: that "
+		"player alone hears it), c:vibrate(by, ms) (their phone, 400 at most "
+		"or {on, off, on}; Android's Chrome only, so never the only sign), "
+		"c:log(...) (get_log), "
 		"c:name(by), c:teleport({x, y, z}) (who set the run off). by: who "
 		"set it off, \"player:<id>\", \"bot:<id>\" or \"app\" (nobody). ";
 

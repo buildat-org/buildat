@@ -2994,7 +2994,9 @@ struct Module: public interface::Module, public Interface
 	void delete_weave(const Peer &p, const json::Value &j,
 			std::function<void(const ss_&)> refuse);
 	void play_sound(const ss_ &name, const ss_ *scene, const double *at,
-			const ss_ &why, size_t except = 0, uint64_t from = 0);
+			const ss_ &why, size_t except = 0, uint64_t from = 0,
+			size_t only = 0);
+	void vibrate_player(const ss_ &by, const json::Value &ms, const ss_ &why);
 
 	// An item type's sound for an action ("swing", "shot", "hit",
 	// "reload", "break"; its sheet's sound_<action>)

@@ -134,7 +134,7 @@ namespace interface
 //   together, and nothing persisted is lost);
 // - per-run caps and rates: c:hurt 16 a run, c:explode 4, c:speed and
 //   c:body_var 64, c:set_voxels 4096, c:set_voxels_at 4096, c:voxel_at
-//   4096, c:voxels_at 16 (4096 cells each), sessions 8, c:after 64, c:sound 8,
+//   4096, c:voxels_at 16 (4096 cells each), sessions 8, c:after 64, c:sound 8, c:vibrate 16,
 //   a generator's 63 children, EXPLODE_RATE, EFFECT_RATE, client parts' 64
 //   bursts and 240 a second, the 0.1 s held period, box.c's STEP_CAP and
 //   string params' lengths. Kit aims to raise them, not lower them; a game
@@ -536,7 +536,12 @@ namespace interface
 // type whose file names params_of has them in its runs), c:emit(output, value),
 // [KIT_SOUNDS] c:sound(name, {everywhere = true}) (a game's sound at
 // it, heard in its scene; everywhere, or an entity with no place: not
-// positional; 8 a run; "" or nil nothing),
+// positional; to = a player's by: that player's client alone plays it, a bot's
+// none ([KIT_SOUND_TO]); 8 a run; "" or nil nothing),
+// [KIT_SOUND_TO] c:vibrate(by, ms) (that player's phone vibrates ms
+// milliseconds, or {on, off, on...}: 5 at most, each 400 at most; a
+// player's 0.25 s apart, a sooner one dropped; where the browser can, see
+// Sounds below: never a game's only sign of something),
 // c:set_voxel(name) (each cell it owns; a `grants` type that owns none:
 // each cell of its grants box, 4096 at most),
 // c:set_voxels({{x, y, z, name}, ...}) ([KIT_VOXEL_STATES]; a voxel_box
@@ -2244,6 +2249,13 @@ namespace interface
 // a component's c:sound (kit/door's sound_open and sound_close,
 // kit/button's sound_press, kit/pickup's sound, kit/sound's "play"
 // input).
+// [KIT_SOUND_TO] **Vibration**: c:vibrate, kit/sound's `vibrate`: "kit:vibrate"
+// [ms, ...] to that player's client, whose buildat.vibrate caps it again and
+// asks the browser (navigator.vibrate). It works in Chrome and its kin on
+// Android (Edge, Samsung Internet); not in Safari nor any browser on an
+// iPhone, nor in Firefox since 129, nor in the native client. The page must
+// have been tapped once; a phone in silent mode may not vibrate; the player
+// turns it off in the settings (Sound, Vibration).
 // [MUSIC_SYNTH] **Music**: kit/music (types/music.lua) holds a song's text
 // (jam1, extensions/jam), synthesised on each client. music_tick() picks
 // each player's (on: its per-player `on`, else `playing`; in their scene

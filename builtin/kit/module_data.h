@@ -577,6 +577,7 @@ struct Write
 struct Peer
 {
 	ss_ name, scene;
+	int64_t vibrated = 0; // [KIT_SOUND_TO] when last, os::time_us()'s
 	double pos[3] = {0, 0, 0};
 	// [KIT_MOVING_OBJECTS] The moving object their body stands on (0: none) and
 	// where they would be with it at rest: what their node says

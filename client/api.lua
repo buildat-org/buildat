@@ -2586,6 +2586,7 @@ buildat.safe.woken = __buildat_woken
 -- doc/client_api.txt)
 buildat.safe.max_fps = __buildat_max_fps
 buildat.safe.battery = __buildat_battery
+buildat.safe.vibrate = __buildat_vibrate
 buildat.idle = __buildat_idle
 buildat.redraw = __buildat_redraw
 buildat.woken = __buildat_woken

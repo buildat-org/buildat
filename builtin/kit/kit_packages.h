@@ -2110,7 +2110,7 @@
 				}
 			}
 		}
-		// [KIT_SOUNDS] c:sound(name, {everywhere}): at the entity (none
+		// [KIT_SOUNDS] c:sound(name, {everywhere, to}): at the entity (none
 		// placed, or everywhere: not positional), heard in its scene (one
 		// with no scene: in every one)
 		const json::Value &sounds = fx.get("sounds");
@@ -2123,9 +2123,20 @@
 			if(at)
 				world_of(e, w);
 			// ([KIT_RTS] a positional one not to whom the fog keeps it from)
+			// ([KIT_SOUND_TO] to: that player's client alone; a bot: none)
+			const ss_ to = jstr_at(sounds.at(i), 2);
+			const uint64_t tp = player_id(to);
+			const size_t only = tp ? peer_of_player(tp) : 0;
+			if(!to.empty() && !only)
+				continue;
 			play_sound(jstr_at(sounds.at(i), 0), in_scene ? &scene : nullptr,
-					at ? w : nullptr, "entity "+itos(e.id)+"'s "+type, 0, e.id);
+					at ? w : nullptr, "entity "+itos(e.id)+"'s "+type, 0, e.id,
+					only);
 		}
+		const json::Value &vibrate = fx.get("vibrate");
+		for(unsigned i = 0; i < vibrate.size(); i++)
+			vibrate_player(jstr_at(vibrate.at(i), 0), vibrate.at(i).at(1u),
+					"entity "+itos(e.id)+"'s "+type);
 		// [KIT_PARTICLES] c:effect, c:event
 		const json::Value &effects = fx.get("effects");
 		for(unsigned i = 0; i < effects.size(); i++)

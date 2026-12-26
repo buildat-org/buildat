@@ -65,7 +65,8 @@
 **                        power, kill, hurt, share, friendly_fire,
 **                        type}...}, hit = {...} (modify_hit's
 **                        returned hit, [KIT_TOOLS_1]), sounds = {{name,
-**                        everywhere}...} (c:sound, [KIT_SOUNDS]), effects =
+**                        everywhere, to}...} (c:sound, [KIT_SOUNDS]), vibrate
+**                        = {{by, {ms...}}...} (c:vibrate), effects =
 **                        {{...}...} (c:effect), events = {{kind}...} (c:event,
 **                        [KIT_PARTICLES])}; a call into
 **                        the provider (inv) is marked by "P" before it and
@@ -733,9 +734,23 @@ static const char PRELUDE[] =
 "	local sounds = {}\n"
 "	function c:sound(name, opts)\n"
 "		if name == nil or name == '' then return end\n"
-"		if opts ~= nil and type(opts) ~= 'table' then error('sound: options are {everywhere = true}', 2) end\n"
+"		if opts ~= nil and type(opts) ~= 'table' then error('sound: options are {everywhere = true, to = by}', 2) end\n"
 "		if #sounds >= 8 then error('sound: 8 a run at most', 2) end\n"
-"		sounds[#sounds + 1] = {tostring(name), opts and opts.everywhere == true or false}\n"
+"		sounds[#sounds + 1] = {tostring(name), opts and opts.everywhere == true or false,\n"
+"				opts and opts.to ~= nil and tostring(opts.to) or nil}\n"
+"	end\n"
+"	-- [KIT_SOUND_TO] One player's phone vibrated (the host and the client cap it)\n"
+"	function c:vibrate(by, ms)\n"
+"		if type(by) ~= 'string' then return end\n"
+"		local l = {}\n"
+"		for i, n in ipairs(type(ms) == 'table' and ms or {ms or 40}) do\n"
+"			if i > 5 or type(n) ~= 'number' then error('vibrate: milliseconds, or 5 at most: on, off, on...', 2) end\n"
+"			l[i] = n\n"
+"		end\n"
+"		local x = fx.vibrate or {}\n"
+"		if #x >= 16 then error('vibrate: 16 a run at most', 2) end\n"
+"		x[#x + 1] = {by, l}\n"
+"		fx.vibrate = x\n"
 "	end\n"
 "	-- [KIT_PARTICLES] An effect (api.h; the host clamps it), an event of its own\n"
 "	function c:effect(t)\n"

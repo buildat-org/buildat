@@ -8,6 +8,7 @@
 -- from its camera (a SoundListener put there with the first sound).
 -- M.play_sound(name[, at]) plays one by name (the held item's swing and
 -- shot at once, the editor's Play); "kit: sound <name> ..." is logged.
+-- [KIT_SOUND_TO] "kit:vibrate" [ms, ...], c:vibrate's, to buildat.vibrate
 -- simplified: heard from the app's own camera (walking's), also while the
 -- editor's 2D or 3D view draws
 -- For a drive: "event kit_play_sound <name>"
@@ -60,6 +61,13 @@ buildat.sub_packet("kit:sound", function(data)
 		-- ([KIT_PIECES] at a board's spot: where this client's board has it)
 		M.play_sound(d.name, type(d.at) == "table" and M.board_warp(d.at) or nil)
 	end
+end)
+
+buildat.sub_packet("kit:vibrate", function(data)
+	local l = network.parse_json(data)
+	-- (none in a client before 0.8.49)
+	local ok = type(l) == "table" and buildat.vibrate and buildat.vibrate(l)
+	log:info("kit: vibration " .. data .. (ok and "" or ": off, or none here"))
 end)
 
 magic.SubscribeToEvent("command_seq:kit_play_sound", function(_, data)

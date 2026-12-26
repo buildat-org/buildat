@@ -90,6 +90,14 @@ buildat.battery() -> percent, charging (or nothing)
 - [KIT_REC_BATTERY] The device's battery, for a recorder, on the web where
   the browser tells it (Chrome's getBattery); nothing elsewhere and at the
   first call, which asks. Absent in a client before 0.8.47.
+buildat.vibrate(ms or {on, off, on, ...}) -> boolean
+- [KIT_SOUND_TO] The device vibrated for so many milliseconds; true if the
+  browser took it. 5 lengths at most, each 400 at most, and none sooner than
+  0.25 s after the last one's end. The preference "vibration" turns it off.
+  It is the browser's navigator.vibrate: Chrome and Chromium's kin on
+  Android have it, after the user's first tap on the page; Safari and
+  every browser on an iPhone do not, nor Firefox since 129. false natively.
+  Absent in a client before 0.8.49.
 buildat.idle_rate() -> boolean
 - [KIT_PLAYTEST_REC_2] Whether the frames are held at the rate for a user
   away: on the web the page hidden, unfocused or a minute without input
@@ -1536,6 +1544,8 @@ overridden for one run by -o (see README.md).
     sound_mute      that gain forced to zero
         music_volume_db the music's volume (sound type "Music": jam's songs)
                     below that, on the same scale
+    vibration       whether buildat.vibrate does something, true by
+                    default; the web client's
     voice_chat      [VOICE_CHAT] off, listen (the default: heard, the
                     microphone never opened), push_to_talk (opened at the
                     first press of the client key "voice"), open_mic
