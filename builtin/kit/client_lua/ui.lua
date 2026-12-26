@@ -1479,6 +1479,12 @@ local function lift_for_keyboard(play)
 	local r = fid and U[fid]
 	local kb = r and r.edit and r.el and buildat.keyboard_height() or 0
 	local g, dy = r, 0
+	-- (from where the layout has it, which writes a place only as it changes)
+	local at = lifted and lifted.el and lifted.put_el == lifted.el and lifted.put.pos
+	if at then
+		local x, y = at:match("(%S+) (%S+)")
+		lifted.el:SetPosition(tonumber(x), tonumber(y))
+	end
 	if kb > 0 then
 		while g.pr and not g.pr.full do
 			g = g.pr
