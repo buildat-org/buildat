@@ -26,7 +26,8 @@
 #      chairs, by clicks where in the world their cells are to be (on a phone
 #      their own alone);
 #   9. a hostile client's part, what it reports two at a time: nothing done
-#      that the board's own part could not have asked for;
+#      that the board's own part could not have asked for; a player's own clock
+#      (confirm_after) and the turn's limit up in one tick: one move;
 #  10. rules that fail, are off or have may_move alone; a setup's faults said.
 #  11. cards: dealt, a hand told to its player alone, by a tap each on a phone,
 #      13 of them, played by two quick ones; the rules of eights to the end
@@ -801,7 +802,7 @@ elif part == "d":
     set_p(table, {"confirm": False}, 1)
     seating = [c["type"] for c in json.loads(call("get_state", {"ids": [table]})[0])["entities"][0]["components"]]
     set_p(table, {"time_limit": 0.1}, seating.index("kit/table"))
-    put("onlymay", """return {version = 1, component = true, inputs = {turn = "string", timeout = "string", moved = "any"},
+    CLOCKS = """return {version = 1, component = true, inputs = {turn = "string", timeout = "string", moved = "any"},
         state = {out = {default = false}, n = {default = 0}, turns = {default = 0}, most = {default = 0}, theirs = {default = 0}},
         spots_for = function(c, p, by) return p.kind == "a" and p.x == 1 and {"1,2", "1,3"} or {} end,
         on_input = function(c, i, v)
@@ -811,7 +812,8 @@ elif part == "d":
             c.state.theirs = c.state.theirs + (c.state.out and 0 or 1)
             c.state.n = c.state.n + 1
             c.state.most = math.max(c.state.most, c.state.n)
-        end}""")
+        end}"""
+    put("onlymay", CLOCKS)
     add(table, "local/onlymay")
     begin_small()
     moves = [{"piece": "1,2", "to": "1,3"}, {"piece": "1,3", "to": "1,2"}] # (one of them is a move)
@@ -825,8 +827,25 @@ elif part == "d":
     assert st["most"] == 1, "two moves in a turn, at its limit"
     call("try_input", {"id": table, "input": "say", "value": {"to": "", "l": []}})
     call("stop")
+    # (the player's own clock up in that tick too: set by the rules' move for them as
+    # their turn begins, so long as the limit)
+    set_p(table, {"confirm": True, "confirm_after": 0.1}, 1)
+    put("onlymay", CLOCKS.replace("function(c, i, v)", "function(c, i, v)\n" + """            if i == "turn" then
+                for _, p in ipairs(c.board.pieces) do
+                    if p.kind == "a" and p.x == 1 then
+                        c:send(c.id, "move", {piece = p.id, to = p.y == 2 and "1,3" or "1,2"}, v)
+                    end
+                end
+            end"""))
+    begin_small()
+    st = until(lambda: (lambda s: (s["most"] > 1 or s["turns"] > 20) and s)(state(table, "local/onlymay")),
+        "20 turns by the own clock", 40)
+    print("    both clocks up at once:", st)
+    assert st["most"] == 1 and st["theirs"] >= 19, "two moves in a turn, both clocks up in one tick"
+    call("stop")
+    set_p(table, {"confirm": False, "confirm_after": 0}, 1)
     set_p(table, {"time_limit": 0}, seating.index("kit/table"))
-    ok("a move at the turn's limit: one move")
+    ok("a move at the turn's limit, by hand or by the player's own clock: one move")
     # ---- 10. Rules with may_move alone: never stuck; an input's wrong type
     # named; what a board is set up wrong in, said in its log
     put("onlymay", MAY)

@@ -799,7 +799,8 @@ namespace interface
 //   goes (a heap's any). `confirm`: it lies there until its player taps it
 //   again; till then its face is seen by those who saw it where it came from.
 //   [KIT_BOARD_OWN_CLOCK] confirm_after: it is confirmed for them so many
-//   seconds after their own last tap or move, each one starting the time anew.
+//   seconds after their own last tap or move, each one starting the time anew (up
+//   with the turn's limit: their confirm first, the one move).
 //   [KIT_BOARD_LAID] The rules hear of it before the confirm: `laid` as a piece is
 //   laid, and laid again elsewhere; `unlaid` as it is back unconfirmed (put back by
 //   its player, another laid instead, a turn over, skipped, the move refused at the
