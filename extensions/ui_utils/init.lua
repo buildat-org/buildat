@@ -3166,12 +3166,13 @@ function M.safe.join_screen(what, got, total)
 			if not s or s.taken then
 				return
 			end
-			buildat.redraw() -- (over a page that idles already)
 			local t = buildat.get_time_us()
 			if t < (s.join_next or 0) then
+				buildat.redraw(s.join_next) -- (over a page that idles already)
 				return
 			end
 			s.join_next = t + 500000
+			buildat.redraw(s.join_next)
 			-- No MB beside the files: the line fits a phone's 400 pixels
 			local line = s.api.wait_line(s.join_what or "Joining",
 					s.join_phase, s.join_phase == "files")

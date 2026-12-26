@@ -1309,7 +1309,7 @@ local function idle_frames()
 	local desc = top and top:GetName():match(": (.*)$")
 	local on = desc ~= nil and (STILL[desc] or
 			desc:find("^the actions of ") ~= nil) and not M.in_app() and
-			api.launch_ui_name() == "launch_menu"
+			not ui_utils.in_app and api.launch_ui_name() == "launch_menu"
 	-- (a game's own from game_running() on, screens.lua)
 	if on or (idling and not M.in_app()) then
 		api.idle(on)
