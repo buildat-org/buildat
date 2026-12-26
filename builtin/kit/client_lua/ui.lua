@@ -775,7 +775,7 @@ end
 -- standing in the corners; what stands on the hotbar at least as high as the
 -- hotbar was lifted. simplified: the hotbar's lift as last placed, within
 -- half a second)
-local hotbar_lift = {0, -1e9}
+local hotbar_lift = {0, -1e9, 0}
 local function own_lift(name, V, x0, x1)
 	local r = magic.ui.root
 	local top = TOUCH and M.touch_bar_top and M.touch_bar_top()
@@ -788,13 +788,15 @@ local function own_lift(name, V, x0, x1)
 	local lift = top and math.max(0, r.height - top) or 0
 	local now = buildat.get_time_us()
 	if name == "hotbar" then
-		hotbar_lift = {lift, now}
+		hotbar_lift = {lift, now, magic.time.frameNumber}
 	end
 	local line = math.max(16, 2.4 * V)
 	local over = name == "item_line" and 1 or name == "health" and 2 or
 			name == "hint" and 3 or nil
 	if over and now - hotbar_lift[2] < 500000 then
-		if hotbar_lift[1] > lift then
+		-- (one placed in this frame or the last is still there: asked for then,
+		-- each such frame asked for another, two or four a second at rest)
+		if hotbar_lift[1] > lift and magic.time.frameNumber - hotbar_lift[3] > 1 then
 			M.wake(0.502 - (now - hotbar_lift[2]) / 1e6)
 		end
 		lift = math.max(lift, hotbar_lift[1])

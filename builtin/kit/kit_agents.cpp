@@ -82,6 +82,7 @@ namespace kit {
 	const sv_<Module::AgentTool> &Module::agent_tools()
 	{
 		static const ss_ put_about = PUT_TYPE_HEAD+TYPE_FILE_TEXT+
+				TYPE_BOARD_TEXT+" "+
 				TYPE_STEP_TEXT+TYPE_CLIENT_TEXT+PUT_TYPE_TAIL;
 		static const sv_<AgentTool> t = {
 			{"get_state", "=state", "The composition as built: each authored "
@@ -504,6 +505,8 @@ namespace kit {
 					"An entity's id to put it under (0 or the scene's own id: the scene), or \"root\": the app root"},
 				"on": {"type": "string", "enum": ["scene", "root"], "description":
 					"A root type's place: your scene's own copy, or the app root"},
+				"name": {"type": "string", "description": "Its name (64 bytes at most; none: its type's and id)"},
+				"yaw": {"type": "number", "description": "Degrees about y in the world"},
 				"pitch": {"type": "number", "description":
 					"Degrees about x in the world (90: a kit/polygon lying flat, its points the world's x and z)"}},
 				"required": ["type", "pos"]})J", ""},
@@ -1420,6 +1423,24 @@ namespace kit {
 				"server opens another game or makes one";
 	}
 
+	// An argument the tool does not have, with those it has; "": none. (Left
+	// alone it was dropped unsaid: a yaw that never turned anything)
+	ss_ Module::unknown_arg(const AgentTool &t, const json::Value &args)
+	{
+		const json::Value schema = json::load_string(t.schema);
+		const json::Value &has = schema.get("properties");
+		for(json::Iterator it(args); it; ++it){
+			if(!has.get(it.key()).is_undefined())
+				continue;
+			ss_ l;
+			for(json::Iterator p(has); p; ++p)
+				l += (l.empty() ? "" : ", ")+ss_(p.key());
+			return ss_(t.name)+" has no argument \""+it.key().substr(0, 64)+
+					"\" (its: "+(l.empty() ? "none" : l)+")";
+		}
+		return "";
+	}
+
 	ss_ Module::agent_tool(const accounts::Interface::AgentToken &at,
 			const AgentTool &t, const json::Value &args, bool &failed)
 	{
@@ -1435,6 +1456,9 @@ namespace kit {
 			return "This server runs no agents";
 		const ss_ op = t.op;
 		const json::Value a = args.is_object() ? args : json::object();
+		const ss_ unknown = unknown_arg(t, a);
+		if(!unknown.empty())
+			return "Refused: "+unknown+"; nothing changed";
 		// [KIT_AGENT_NEXT_1] 2: a draft made or left at the top; the rest in
 		// its session (its draft's)
 		if(op == "draft" || op == "leave_draft")
@@ -1780,7 +1804,9 @@ namespace kit {
 				if(args.get(req.at(r).as_string()).is_undefined())
 					return "Refused: "+k+name+" needs "+req.at(r).as_string()+
 							"; nothing changed";
-			with_ids(args, i, nullptr, why);
+			why = unknown_arg(*t, args);
+			if(why.empty())
+				with_ids(args, i, nullptr, why);
 			if(!why.empty())
 				return "Refused: "+k+why+"; nothing changed";
 			ops.push_back(std::make_pair(t, args));
@@ -2588,7 +2614,7 @@ namespace kit {
 			for(unsigned c = 0; with_state && m_session.running &&
 					it != m_entities.end() && c < cs_.size() &&
 					c < it->second.comps.size(); c++)
-				cs_[c].set("state", it->second.comps[c].state);
+				cs_[c].set("state", told_state(it->second.comps[c]));
 			// [KIT_ZONE_SHAPES] a zone's kind and shape
 			for(unsigned c = 0; it != m_entities.end() && it->second.has_pos &&
 					c < cs_.size() && c < it->second.comps.size(); c++)

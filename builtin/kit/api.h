@@ -228,6 +228,9 @@ namespace interface
 //              (across reconnects: [KIT_STABLE_BY]).
 //              Keys other than
 //              "player:<id>"/"bot:<id>" are left alone.
+//              [KIT_PIECES] secret = true: no agent is told it while
+//              Running (get_state: "(secret)") and Save as start leaves it
+//              out: hidden faces (kit/board's `faces`, `mine`).
 //              [CRAG_BEST_RESET] A kept = true one (not
 //              per_player) play never resets: Play, Stop, a round's start,
 //              Restart and a server restart keep it; it is in the runtime
@@ -733,6 +736,105 @@ namespace interface
 //   view's box as kit/controls' frame would, at most fps times a second,
 //   no shadows; per player by c:set_param{player} or its input target
 //   (types/ui_view.lua's head).
+//   [KIT_PIECES] A board and its pieces: kit/board on an entity (the table's
+//   top, a slab of its own look; a kit/table beside it has the seats and
+//   turns) has cells (grid square or hex, columns and rows, or as `setup`
+//   has them) and draws and moves pieces with no Lua. Its children: a kind of
+//   piece, any entity with kit/piece (its key the letter setup has; its look,
+//   with all under it, is every piece's; not itself drawn, nor solid, in
+//   play), and places beside the cells, kit/spot (its name the spot's; one
+//   piece, a pile or a heap; holds: a supply "w*20", or pieces at the start).
+//   A spot is named "x,y" (from the near left cell, 1,1), a kit/spot by its
+//   name; with each_seat "x,y seat", each seat a board of its own; a kit/spot
+//   of seat "each" "name seat". A piece is no entity: a row of the state
+//   `pieces` (client_lua/board.lua's head), 400 at most.
+//   Cards: a kind's `faces` in each of its `suits`, its `back` a colour; a
+//   kit/spot that `holds` the kind has one of each face, shuffled where not
+//   all see it (seen: all, owner, nobody). A face goes to those clients alone
+//   that may see it; get_state and the save's start have none. A hand: a
+//   kit/spot of seat each, lay fan, seen owner; `deal` from `deal_from` as a
+//   game begins. In a client's own layout one's hand is large along the bottom
+//   and the others' small at the top, with how many they have. Dice: a kind
+//   that `does` roll, its faces the die's; a tap rolls all on their spot.
+//   A face is drawn as its word, a playing card with suits; or by the client
+//   part of the game's type on the board: draw_face(e, face, node, kind), face
+//   the word, node on the piece's middle, its top up, to put kit.shapes and
+//   kit.text under, kind the kind's name; called only where it is seen; false:
+//   draw the word.
+//   A player taps a piece, then where it goes, or drags it (an agent:
+//   play_input's tap and drag, or try_input's move {piece = "3,2", to =
+//   "4,3"}); the client shows it at once, the server does it or not: `who`
+//   (everyone, owner: a kind's `side` is its seat, turn), the spot's seat,
+//   `landing` (take, stack, refuse), then the game's rules; refused, it
+//   goes back and its player is told why (refused). Only a pile's top piece
+//   goes (a heap's any). `confirm`: it lies there until its player taps it
+//   again; till then its face is seen by those who saw it where it came from.
+//   A tap on the picked piece does its kind's `does` (flip, rotate, roll: at
+//   the first tap, as often as they like unless may_move refuses it); a player
+//   can do no other to it. What is wrong in a setup (letters of no kind, two
+//   kinds of one letter...) is said in the board's log. A random move for a
+//   bot and at timeout: of those spots_for gives; none: a roll, if may_move
+//   does not refuse it.
+//   turn_to_me on, for a player with no body: a layout of their own, the board
+//   turned to their seat (each_seat: theirs large, the others' small by it).
+//   Off, or with bodies in a room: all at one place in the world, each_seat's
+//   boards in a ring at full size, each turned to its seat (at its chair where
+//   there is one), so a camera, an effect or a passer-by finds them there.
+//   [KIT_PIECE_RULES] The rules: the game's own type on the board's entity,
+//   with either of
+//     spots_for(c, piece, by) -> the spots it may go to, a list of names ({}:
+//       none; nil: no opinion; asked of a deck's or a stack's top too): lit as it is picked, and nothing else goes, a
+//       spot not in it refused, the one it lies on too
+//       (not asked of a taken one, on taken_to: that stays)
+//     may_move(c, m, by) -> false[, "why, for the player"]: m {piece, does =
+//       "move", "flip", "rotate" or "roll", from, to}. With spots_for alone a flip or
+//       a rotation is as the kind's `does` has it, not asked
+//   which only answer (no state set, no c:emit; c has id, params, state, now,
+//   players, name, log and board there). One that errs refuses that move; past
+//   their budget the rules are disabled, not the board, and no player's move
+//   goes till the type is put again, Stop or Play ("The game's rules are off";
+//   its log says why). The board's outputs are its inputs of the same names,
+//   with no links:
+//     inputs = {moved = "any", taken = "any", flipped = "any", rotated = "any",
+//       rolled = "any", dealt = "any", shuffled = "string", stuck = "string"}
+//       (those it needs; "any": a table, not the output's position), each
+//       {piece = its id, kind, from, to, x, y, from_x, from_y, seat} by who did
+//       it; rolled {spot, faces = {"3", "5"}}, dealt {from, to, n: how many
+//       the one who got most got}, shuffled
+//       the spot
+//   Onto another's piece: taken (that one), then moved. `stuck`: the turn's
+//   seat (its by) has no move, where spots_for gave a list for each piece of
+//   theirs, and no dice it may roll (so refuse a roll more by may_move, if
+//   the game rolls once a turn); asked as a turn begins and after a roll by
+//   hand. `reset` is not told. A file that names c.board has it in every
+//   handler:
+//     b.pieces (all in play: none on taken_to), b:piece(id or spot),
+//     b:at(x, y[, seat]) (the top one or nil), b:all(spot) (from the bottom
+//     up): {id, kind, name, side, spot, x, y (nil: not on a cell), seat, rot,
+//       face, up, tentative}; kind its key, name its entity's, side its seat,
+//       up: its face is seen by all; face (with suits rank and suit too): nil
+//       in a question from a player who may not see it
+//     b:spot(x, y[, seat]) (nil: off the board), b:spots(), b:near(spot),
+//     b:lines(dir[, seat]) (1 across, 2 up right, 3 up, 4 up left; hex 1 to
+//       3): lists of spots, b:world(spot) (its place, for an effect),
+//     b:hand(by or seat) (their first spot that they alone see), b:seat(by),
+//     b:name(seat), b.seats (how many), b.stock[spot] (what is
+//       left of a supply; nil: no end to it)
+//     b:move(piece, spot), b:take(piece), b:add(kind, spot[, face]),
+//     b:flip(piece), b:rotate(piece[, degrees]), b:shuffle(spot), b:deal(from, to,
+//       n) (each a spot, or the name of one that each seat has), b:roll(spot)
+//       -> the faces of all the dice there: as eased and
+//       with the outputs of a hand's, asking no rules and not heard again by
+//       the type that did it
+//   A link to kit/board's `roll` or `deal` (a button's) may do it several times
+//   before `rolled` or `dealt` comes to the rules, may_move not asked: link the
+//   button to an input of the rules that does it once a turn.
+//   A turn ends with a move by hand (turn_ends move), or by the rules' own
+//   c:send(c.id, "done", nil, by) (turn_ends done: another jump first, say). A
+//   turn may run out in the middle of one: clear the rules' own state on `turn`.
+//   Put kit/board on the entity before the game's type: a client part's reports
+//   go to the first type there that has one, and on `began` the board sets its
+//   pieces, then the rules hear it (else what they b:add then is gone).
 //   Players are entities: each player has one in their scene (kind
 //   "player", made the first time they come, its id theirs from then on,
 //   1000000 and up, never handed out again),

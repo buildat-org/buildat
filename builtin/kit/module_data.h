@@ -145,6 +145,10 @@ static const char *const CORE_VOXEL = "kit/core";
 static const char *const ENGINE_TYPE = "kit/engine";
 static const char *const RADAR_TYPE = "kit/radar";
 static const char *const TRIGGER_TYPE = "kit/trigger_zone";
+// [KIT_PIECES] kit/board, and what it hears of the kit/table beside it
+static const char *const BOARD_TYPE = "kit/board";
+static const std::set<ss_> BOARD_HEARS = {"began", "round", "turn", "timeout",
+		"ended"};
 // [KIT_RACE_PIECES] its state `last` its scene's (share_checkpoints())
 static const char *const CHECKPOINT_TYPE = "kit/checkpoint";
 static const char *const LOBBY_TYPE = "kit/lobby"; // [KIT_LOBBY_OUT_OF_PLAY]
@@ -342,6 +346,12 @@ struct Type
 	// [KIT_ZONE_SHAPES] Its file names params_of: its runs carry the same
 	// entity's other components' parameters (c:params_of)
 	bool params_of = false;
+	// [KIT_PIECES] It is kit/board or its file names c.board: its runs carry
+	// its entity's board (board_lit)
+	bool board = false;
+	// [KIT_PIECES] The state no client nor agent is told while Running (secret =
+	// true): left out of get_state and of a start made of a round
+	std::set<ss_> secret;
 	// [KIT_SCENE_PACKAGES] It reads the listed scenes (listed = true:
 	// c.listed, each scene with a kit/scene_info listing it)
 	bool listed = false;
@@ -547,6 +557,8 @@ struct Run
 	// [KIT_TRY_INPUTS] The peer + 1 of the builder whose Try it is (0:
 	// none), told what it emits
 	size_t tried = 0;
+	// [KIT_PIECES] Set off by a player's report, itself or by what that set off
+	bool of_report = false;
 	// [KIT_AFTER_DRIFT] on_timer's: the timer's due time; set again in
 	// its own handler, it counts from that, not from the tick it ran in
 	int64_t timer_due = 0;

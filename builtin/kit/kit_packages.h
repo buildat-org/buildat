@@ -1519,6 +1519,9 @@
 			}
 			o += "}";
 		}
+		// [KIT_PIECES] c.board
+		if(m_types[in.type].board)
+			board_lit(e, in, o);
 		// [KIT_TABLE] its entity's children, in id order, each {id, types =
 		// {[type] = true}}
 		if(m_types[in.type].reads_children){
@@ -1779,7 +1782,16 @@
 		}
 		if(!called){
 			Instance *pv_ = provider_for(aid, inv_id, inv_comp);
-			if(runaway && in_provider && pv_){
+			Instance *rules = type == BOARD_TYPE ? rules_of(e) : nullptr;
+			if(runaway && in_provider && rules){
+				// [KIT_PIECES] the game's rules ran past it as the board asked
+				rules->disabled = "ran past its budget as the board asked it "
+						"(spots_for, may_move)";
+				m_runtime_dirty = true;
+				log_w(MODULE, "Entity %s's %s disabled: %s", cs(itos(r.entity)),
+						cs(rules->type), cs(rules->disabled));
+				add_log(r.entity, "disabled: "+rules->type+": "+rules->disabled);
+			} else if(runaway && in_provider && pv_){
 				// The inventory's provider ran past it: it is disabled, not
 				// the caller; a replacing one's players have their own
 				// inventories from then on
@@ -1802,6 +1814,20 @@
 				log_w(MODULE, "Entity %s's %s, %s: %s", cs(itos(r.entity)),
 						cs(type), cs(r.handler), cs(error));
 				add_log(r.entity, r.handler+": "+error);
+			}
+			// [KIT_PIECES] the rules failed as the board asked them: its player
+			// told that the move is off
+			if(type == BOARD_TYPE && r.handler == "on_report" && !r.of_report){
+				Run f;
+				f.entity = r.entity;
+				f.comp = r.comp;
+				f.handler = "on_report";
+				f.by = r.by;
+				f.args.append(r.by);
+				json::Value v = json::object();
+				v.set("failed", true);
+				f.args.append(v);
+				queue_run(f);
 			}
 			// [KIT_PLAYTEST_REC] to the round's recordings
 			if(!m_recs.empty())
@@ -1835,6 +1861,33 @@
 				share_checkpoints(e, in.state.get("last"));
 			if(t.team && k == "members")
 				m_fog_due.insert(m_active); // [KIT_RTS] after the queue
+		}
+		// [KIT_PIECES] a game's type's acts on the board: its state, and its
+		// outputs to its links (an "@events" run of the board's; the game's
+		// types do not hear their own)
+		const json::Value &bfx = fx.get("board");
+		Instance *board = bfx.is_object() ? board_of(e) : nullptr;
+		if(board){
+			const size_t bc = board - &e.comps[0];
+			const json::Value &bs = bfx.get("set");
+			for(const char *k : {"pieces", "faces", "mine", "stock"}){
+				if(bs.get(k).is_undefined())
+					continue;
+				board->state.set(k, bs.get(k));
+				m_runtime_dirty = true;
+				if(m_types[BOARD_TYPE].shared.count(k))
+					replicate_state(e, bc, k);
+			}
+			if(bfx.get("acts").size()){
+				Run a;
+				a.entity = e.id;
+				a.comp = bc;
+				a.handler = "@events";
+				a.args.append(bfx.get("acts"));
+				a.by = r.by;
+				a.hops = r.hops;
+				queue_run(a);
+			}
 		}
 		// [KIT_TEAM_JOIN_LEAVES_OTHERS] A team joined: the player out of the
 		// scene's other teams (respawn_at takes the last one they are in)

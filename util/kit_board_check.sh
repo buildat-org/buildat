@@ -1,0 +1,1239 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# tier: full
+# cost: ~3 min (2026-12-26)
+# covers: builtin/kit/types/board.lua builtin/kit/types/board.client.lua builtin/kit/types/piece.lua builtin/kit/types/spot.lua builtin/kit/types/table.lua builtin/kit/client_lua/board.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/effects.lua builtin/kit/box/box.c builtin/kit/kit_play.cpp builtin/kit/kit_packages.h builtin/kit/kit_agents.cpp
+# [KIT_PIECES] [KIT_PIECE_RULES] kit/board, kit/piece, kit/spot. A fresh
+# Workbench project built by kitboss's agent over MCP, clients on a headless
+# weston's Xwayland; checkers on an 8 x 8 board, a tray for the taken ones:
+#   1. no Lua: a drag, two taps, a piece on another refused, one taken, one
+#      flipped; no frames after;
+#   2. rules (local/checkers: spots_for and what a jump takes): the spots lit,
+#      moves against them and out of turn refused and the piece back, jumps;
+#      kitboss with a mouse at 1280x800, kitbob by touch at 412x915;
+#   3. an agent watching: its move refused;
+#   4. the server started again in mid-game: the pieces, the turn as they were;
+#   5. a bot against the random moves of kitboss's timeouts, to the end;
+#   6. a pile of faces nobody sees: in no client's bytes and no agent's answer
+#      until one is drawn face up;
+#   7. a board for each of three seats, each client's own layout, supplies;
+#      the third an agent playing by its picture: a drag, two taps;
+#   8. in a room: two play from their chairs; each_seat's boards at their
+#      chairs, by clicks where in the world their cells are to be;
+#   9. a hostile client's part, what it reports two at a time: nothing done
+#      that the board's own part could not have asked for;
+#  10. rules that fail, are off or have may_move alone; a setup's faults said.
+#  11. cards: dealt, a hand told to its player alone, by a tap each on a phone,
+#      13 of them, played by two quick ones; the rules of eights to the end
+#      with a bot; dice rolled;
+#  12. a game whose turns begin with a roll, two bots to its end; b:near,
+#      b:lines and b:world on squares and hexes.
+# The server is started again between parts a (1-3), b (4-5), d (9-10), e (11)
+# and c (6-8);
+# PARTS=c runs c alone. KEEP_TMP=1 keeps the pictures.
+#   util/kit_board_check.sh
+set -u
+. "$(dirname "$0")/check_lib.sh"
+here=$(cd "$(dirname "$0")/.." && pwd)
+for c in weston xclip; do
+	command -v $c > /dev/null || skip "no $c"
+done
+python3 -I -c "import PIL" 2>/dev/null || skip "no python3 PIL"
+if check_pgrep buildat_server >/dev/null || check_pgrep buildat >/dev/null; then
+	skip "a buildat server or client is already running"
+fi
+check_tmp kit_board; t=$CHECK_TMP
+cd "$here/Build"
+export BUILDAT_WORKBENCH_PROJECT=world BUILDAT_JOIN_PASSWORD=checkpass12
+export BUILDAT_JOIN_CREATE=1
+check_build
+sock=buildat-kboard-$$
+weston --backend=headless --xwayland --socket=$sock --width=1400 \
+	--height=1000 > "$t/weston.log" 2>&1 &
+CHECK_PIDS+=($!)
+for i in $(seq 50); do
+	d=$(grep -ao "xserver listening on display :[0-9]*" "$t/weston.log" | grep -o ":[0-9]*$")
+	[ -n "$d" ] && break
+	sleep 0.2
+done
+[ -n "$d" ] || fail "weston's Xwayland ($t/weston.log)"
+cam_egl=$(ls /usr/share/glvnd/egl_vendor.d/*_mesa.json 2>/dev/null | head -1)
+[ -n "$cam_egl" ] && export __EGL_VENDOR_LIBRARY_FILENAMES=$cam_egl
+SL=$t/srv.log CL=$t/boss.log
+serve() # <port|auto>
+{
+	start_server "$SL" "Listening at" 300 $1 \
+		bin/buildat_server -m ../apps/workbench -D "$t/user" -l 4 ||
+		fail "the server did not come up ($SL)"
+	CHECK_PIDS+=($SERVER_PID)
+}
+serve auto
+wait_for_log "$SL" "setup code [A-Z0-9]+" 30
+code=$(grep -aoP 'setup code \K[A-Z0-9]+' "$SL" | head -1)
+[ -n "$code" ] || fail "no setup code ($SL)"
+join() # <name> <log> <size> <env>...: a client on weston, its commands by $t/<name>.cmd
+{
+	local n=$1 l=$2 w=$3
+	shift 3
+	mkfifo "$t/$n.cmd"
+	sleep 900 > "$t/$n.cmd" &
+	CHECK_PIDS+=($!)
+	( export "$@"; DISPLAY=$d WAYLAND_DISPLAY= SDL_VIDEODRIVER=x11 timeout 600 \
+		bin/buildat -C "$t/client_cache" -D "$t/cu_$n" -s localhost:$SERVER_PORT \
+		-w $w -l 3 -o sound_mute=1 -c - < "$t/$n.cmd" > "$l" 2>&1 ) &
+	CHECK_PIDS+=($!)
+}
+join boss "$CL" 1280x800 BUILDAT_JOIN_NAME=kitboss BUILDAT_JOIN_CODE=$code \
+	BUILDAT_JOIN_ADMIN="setting open_registration on"
+exec 3> "$t/boss.cmd"
+cat >&3 <<'CMD'
+wait_log_any 120000 Joined as kitboss
+wait_log_any 30000 server window: the page ntfy
+frames 3
+click Button "Don't add"
+wait_log_any 60000 player physics enabled
+frames 3
+keypress Escape
+wait_log 10000 pause: the menu shown
+frames 3
+click Button "My account*"
+frames 5
+click Button "Connect an agent..."
+wait_log 10000 accounts: agents: 0 tokens, on
+frames 3
+click Button "Make a token..."
+frames 3
+click Button "Make a token"
+wait_log 10000 accounts: agents: a token made, builder
+frames 3
+click Button "copy token"
+wait_log 10000 accounts: agents: the token copied
+CMD
+wait_for_log "$CL" "accounts: agents: the token copied" 120
+tok=
+for i in $(seq 25); do
+	tok=$(DISPLAY=$d xclip -selection clipboard -o 2>/dev/null)
+	[ -n "$tok" ] && break
+	sleep 0.2
+done
+[[ $tok =~ ^bat_[0-9a-f]{64}$ ]] || fail "kitboss's builder token: $tok"
+printf 'frames 3\nkeypress Escape\nframes 3\nkeypress Escape\nframes 3\nmax_fps 30\n' >&3
+echo "ok: kitboss here, with a builder's token"
+cat > "$t/drive.py" <<'PY'
+import base64, io, json, math, os, re, subprocess, sys, time, urllib.request
+from PIL import Image
+url, tok, out = sys.argv[1:4]
+TOP = 40.15
+n = 0
+def rpc(method, params=None):
+    global n
+    n += 1
+    m = {"jsonrpc": "2.0", "id": n, "method": method, "params": params or {}}
+    req = urllib.request.Request(url, data=json.dumps(m).encode(), headers={
+        "Content-Type": "application/json", "Accept":
+        "application/json, text/event-stream", "Authorization": "Bearer " + tok},
+        method="POST")
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read().decode())["result"]
+def call(name, args={}, error=False):
+    r = rpc("tools/call", {"name": name, "arguments": args})
+    c = r["content"]
+    if "calls a minute: wait" in c[0]["text"]:
+        time.sleep(1)
+        return call(name, args, error)
+    assert r["isError"] == error, (name, args, c[0]["text"][:800])
+    print("   ", name, json.dumps(args)[:100], "->", c[0]["text"][:200].replace("\n", " "))
+    return c[0]["text"], [Image.open(io.BytesIO(base64.b64decode(
+        x["data"]))).convert("RGB") for x in c[1:]]
+def batch(ops): # (a token's 120 calls a minute: never met)
+    return call("batch", {"ops": [{"tool": t, "args": a} for t, a in ops]})[0]
+def placed(type_, params={}, name=None, **a):
+    yaw = a.pop("yaw", None)
+    a.update(type=type_, params=params)
+    ops = [("place", a)]
+    if name:
+        ops.append(("rename", {"id": {"id_of": 0}, "name": name}))
+    if yaw:
+        ops.append(("move", {"id": {"id_of": 0}, "pos": a["pos"], "yaw": yaw}))
+    return int(re.search(r"placed \S+ (\d+)", batch(ops)).group(1))
+ncomp = {}
+def add(i, type_, params={}):
+    ncomp[i] = ncomp.get(i, 0) + 1
+    batch([("add_component", {"id": i, "type": type_})] + ([("set_param",
+        {"id": i, "comp": ncomp[i], "params": params})] if params else []))
+    return ncomp[i]
+def set_p(i, params, comp=0):
+    call("set_param", {"id": i, "comp": comp, "params": params})
+def state(i, kind):
+    e = json.loads(call("get_state", {"ids": [i]})[0])["entities"][0]
+    return [c for c in e["components"] if c["type"] == kind][0]["state"]
+def until(f, what, secs=10):
+    end = time.time() + secs
+    while time.time() < end:
+        v = f()
+        if v:
+            return v
+        time.sleep(0.1)
+    raise AssertionError("not in %d s: %s" % (secs, what))
+def ok(text):
+    print("ok: " + text)
+
+class Log:
+    """A log from its mark on; a client's, with its commands' fd"""
+    def __init__(self, path, fd=None):
+        self.path, self.fd, self.m, self.h = path, fd, 0, {}
+        self.touch = False
+    def text(self):
+        with open(self.path, errors="replace") as f:
+            f.seek(self.m)
+            return f.read()
+    def mark(self):
+        self.m = os.path.getsize(self.path)
+    def wait(self, rx, secs=10):
+        return until(lambda: re.search(rx, self.text(), re.M), "%s in %s" % (rx, self.path), secs)
+    def none(self, rx):
+        m = re.search(rx, self.text())
+        assert not m, m[0]
+    def cmd(self, *l):
+        os.write(self.fd, ("\n".join(l) + "\n").encode())
+    def shot(self, name):
+        p = "%s/%s.png" % (out, name)
+        self.cmd("frames 4", "screenshot " + p, "sync 10000")
+        until(lambda: os.path.exists(p) and os.path.getsize(p) > 0, p)
+        return p
+    def fit(self, y=TOP):
+        """Where the board's cells are on this client's screen, once the view is
+        there: by clicks at its corners (none a cell)"""
+        c = [(-4.9, -4.9), (4.9, -4.9), (4.9, 4.9), (-4.9, 4.9)]
+        def corners():
+            for x, z in c:
+                self.mark()
+                self.cmd("event kit_click_at %g %g %g" % (x, y, z))
+                m = self.wait(r"kit: a click at (-?\d+),(-?\d+)")
+                yield int(m[1]), int(m[2])
+        self.m = 0
+        self.wait("kit: framed entity")
+        until(lambda: re.findall("frame blend (to|done)", self.text())[-1:] != ["to"], "the view there", 20)
+        was, px = None, list(corners())
+        for i in range(40):
+            if px == was:
+                break
+            was, px = px, list(corners())
+        assert px == was, "the view does not come to rest: " + self.path
+        a = []
+        for (x, z), (u, v) in zip(c, px):
+            a.append([x, z, 1, 0, 0, 0, -u * x, -u * z, u])
+            a.append([0, 0, 0, x, z, 1, -v * x, -v * z, v])
+        for i in range(8):
+            k = max(range(i, 8), key=lambda r: abs(a[r][i]))
+            a[i], a[k] = a[k], a[i]
+            a[i] = [v / a[i][i] for v in a[i]]
+            for r in range(8):
+                if r != i:
+                    a[r] = [v - a[r][i] * w for v, w in zip(a[r], a[i])]
+        self.h = [r[8] for r in a] + [1]
+    def px(self, spot, flip=False):
+        """A cell's pixel ("x,y"; or a place (x, z)); flip: drawn from the far side"""
+        x, z = [int(v) - 4.5 for v in spot.split(",")] if isinstance(spot, str) else spot
+        if flip:
+            x, z = -x, -z
+        h = self.h
+        w = h[6] * x + h[7] * z + h[8]
+        return round((h[0] * x + h[1] * z + h[2]) / w), round((h[3] * x + h[4] * z + h[5]) / w)
+    def tap(self, *spots, flip=False):
+        for s in spots:
+            if self.touch:
+                self.cmd("tap %d %d" % self.px(s, flip), "frames 4")
+                continue
+            self.cmd("mouse_pos %d %d" % self.px(s, flip), "frames 2", "mouse_down left", "frames 2",
+                "mouse_up left", "frames 3")
+        self.cmd("sync 10000")
+    def drag(self, a, b, flip=False, hold=None):
+        (x0, y0), (x1, y1) = self.px(a, flip), self.px(b, flip)
+        down, move, up = ("finger_down 1 %d %d", "finger_move 1 %d %d", "finger_up 1") if self.touch else \
+            ("mouse_pos %d %d", "mouse_pos %d %d", "mouse_up left")
+        self.cmd(down % (x0, y0), "frames 2", *([] if self.touch else ["mouse_down left", "frames 2"]))
+        for i in (1, 2, 3, 4):
+            self.cmd(move % (x0 + (x1 - x0) * i / 4, y0 + (y1 - y0) * i / 4), "frames 2")
+        if hold:
+            self.shot(hold)
+        self.cmd(up, "frames 3", "sync 10000")
+    def still(self, what):
+        """No frames once all is at rest"""
+        def n():
+            self.mark()
+            self.cmd("wait_log_absent 1000 never said")
+            return int(self.wait(r"not seen in 1000 ms, (\d+) frames drawn")[1])
+        until(lambda: n() <= 2, "at rest: " + what, 20)
+
+def excepthook(*a):
+    sys.__excepthook__(*a)
+    if "table" in globals():
+        for name, a in ("get_log", {"id": table}), ("get_events", {}):
+            print(name, call(name, a)[0][-1500:])
+sys.excepthook = excepthook
+part = sys.argv[4]
+srv = Log(out + "/srv.log")
+who = {}
+def join(name, size, **env):
+    """A client on weston, its commands by a pipe"""
+    log = "%s/%s_%s.log" % (out, name, part)
+    e = dict(os.environ, DISPLAY=os.environ["WESTON_X"], WAYLAND_DISPLAY="", SDL_VIDEODRIVER="x11",
+        BUILDAT_JOIN_NAME=name, **env)
+    p = subprocess.Popen(["timeout", "500", "bin/buildat", "-C", out + "/client_cache", "-D",
+        "%s/cu_%s" % (out, name), "-s", "localhost:" + url.split(":")[2].split("/")[0], "-w", size,
+        "-l", "3", "-o", "sound_mute=1", "-c", "-"], env=e, stdin=subprocess.PIPE,
+        stdout=open(log, "w"), stderr=subprocess.STDOUT)
+    who[name] = Log(log, p.stdin.fileno())
+    who[name].proc = p
+    who[name].touch = "BUILDAT_TOUCH" in env
+    who[name].wait("Joined as " + name, 120)
+    who[name].cmd("max_fps 30")
+    return who[name]
+def entity_pieces(l):
+    """The pieces as this client was last told them (local/spy; of the board that
+    has some, where there are two)"""
+    with open(l.path, errors="replace") as f:
+        m = re.findall(r"spy pieces (.+)", f.read())
+    return {q[2]: q[1] for q in re.finditer(r"\d+(\w)([^;|]*)(\|[^;]*)?", m[-1])} if m else {}
+def has(what, *want, l=None):
+    """want: "w4,4" there, "-3,3" nothing there"""
+    def f():
+        p = entity_pieces(l or who["kitboss"])
+        return all(w[1:] not in p if w[0] == "-" else p.get(w[1:]) == w[0] for w in want)
+    try:
+        until(f, "")
+    except AssertionError:
+        raise AssertionError("%s: %s of %s" % (what, want, entity_pieces(l or who["kitboss"]))) from None
+def put(name, source, client=None):
+    call("put_type", dict({"name": name, "source": source}, **({"client": client} if client else {})))
+def play(steps):
+    return call("play_input", {"steps": steps})[0]
+def turn(name):
+    srv.wait(r"kit/table \d+: turn \d+ %s" % name)
+    srv.mark()
+def agent_join():
+    end = time.time() + 150
+    while True:
+        r = rpc("tools/call", {"name": "play_join", "arguments": {}})
+        text = r["content"][0]["text"]
+        if not r["isError"]:
+            print("    play_join ->", text[:300])
+            return
+        assert "Still starting" in text and time.time() < end, text
+        time.sleep(0.5)
+
+rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+    "clientInfo": {"name": "kit_board_check", "version": "1"}})
+AT = [0, 40, 0]
+CTL = {"camera": "top_down", "angle": 72, "body": False, "frame_margin": 0.3}
+def circle(r):
+    return [[round(r * math.cos(i * math.pi / 14), 3), round(r * math.sin(i * math.pi / 14), 3)]
+        for i in range(28)]
+def disc(color, r, h, y, parent):
+    return placed("kit/polygon", {"points": circle(r), "depth": max(0.05, h), "color": color}, pos=[0, y, 0],
+        pitch=90, parent=parent)
+def kind(board, name, key, side, c, edge, s=1, **p):
+    """A checkers man: a disc with an inlay; a king: two, a crown on it"""
+    i = disc(c, 0.4 * s, 0.2 * s, 45, board)
+    call("rename", {"id": i, "name": name})
+    if name == "king":
+        disc(c, 0.4 * s, 0.18 * s, 45 + 0.2 * s, i)
+    top = (0.29 if name == "king" else 0.1) * s
+    disc(edge, 0.3 * s, 0.05 * s, 45 + top, i)
+    disc(c if name == "man" else "#d8b040", 0.23 * s, 0.07 * s, 45 + top, i)
+    add(i, "kit/piece", dict(p, key=key, side=side))
+    return i
+def checkers(at, s, params):
+    b = placed("kit/part", {"size": [8.9 * s, 0.3 * s, 8.9 * s], "color": "#4a2c18"}, pos=at)
+    add(b, "kit/board", dict({"cell": s, "taken_to": "tray",
+        "setup": "1b1b1b1b/b1b1b1b1/1b1b1b1b/8/8/w1w1w1w1/1w1w1w1w/w1w1w1w1"}, **params))
+    for side, c, edge, k in ((1, "#f0e2c4", "#c8b088", "w"), (2, "#8a2c22", "#5c1812", "b")):
+        kind(b, "man", k, side, c, edge, s, does="flip", flips_to=k.upper())
+        kind(b, "king", k.upper(), side, c, edge, s)
+    return b
+RULES = """-- Checkers' rules, beside kit/board and kit/table
+local function goes(b, p, far) -- far 1: steps, 2: jumps
+	local l = {}
+	for _, dy in ipairs(p.name == "king" and {1, -1} or {p.side == 1 and 1 or -1}) do
+		for _, dx in ipairs({1, -1}) do
+			local to = b:spot(p.x + dx * far, p.y + dy * far)
+			local over = far == 2 and b:at(p.x + dx, p.y + dy)
+			if to and not b:at(to) and (far == 1 or over and over.side ~= p.side) then
+				l[#l + 1] = to
+			end
+		end
+	end
+	return l
+end
+local function any(b, side, far)
+	for _, p in ipairs(b.pieces) do
+		if p.side == side and #goes(b, p, far) > 0 then return true end
+	end
+end
+return {
+	version = 1, component = true,
+	state = {on = {default = 0}}, -- the piece in the middle of its jumps
+	inputs = {moved = "any", turn = "string", stuck = "string"},
+	outputs = {won = "string"},
+	spots_for = function(c, p)
+		if c.state.on ~= 0 and c.state.on ~= p.id then return {} end
+		return goes(c.board, p, any(c.board, p.side, 2) and 2 or 1)
+	end,
+	on_input = function(c, input, v, by)
+		local b = c.board
+		if input == "turn" then -- (one timed out in mid-jump: over)
+			c.state.on = 0
+			return
+		elseif input == "stuck" then -- the turn's seat has no move: lost
+			c:emit("won", b:name(3 - b:seat(v)))
+			return c:send(c.id, "stop", "over")
+		end
+		local p, jumped = b:piece(v.piece), math.abs(v.y - v.from_y) == 2
+		c.state.on = 0
+		if jumped then b:take(b:at((v.x + v.from_x) / 2, (v.y + v.from_y) / 2)) end
+		if p.name == "man" and p.y == (p.side == 1 and 8 or 1) then
+			b:flip(p)
+		elseif jumped and #goes(b, p, 2) > 0 then
+			c.state.on = p.id
+			return
+		end
+		c:send(c.id, "done", nil, by)
+	end,
+}"""
+EIGHTS = """-- Match the pile's rank or suit, an eight on anything; one who has none
+-- of these draws one, which ends the turn
+local function fits(b, p)
+	local top = b:at("pile")
+	return p.rank == "8" or p.rank == top.rank or p.suit == top.suit
+end
+return {
+	version = 1, component = true,
+	inputs = {moved = "any", stuck = "string"},
+	outputs = {won = "string"},
+	spots_for = function(c, p, by)
+		local b = c.board
+		if p.spot ~= "deck" then return fits(b, p) and {"pile"} or {} end
+		for _, q in ipairs(b:all(b:hand(by))) do
+			if fits(b, q) then return {} end
+		end
+		return {b:hand(by)}
+	end,
+	on_input = function(c, input, v, by)
+		local b = c.board
+		if input == "stuck" then -- every card in the hands: a pass
+			return c:send(c.id, "done", nil, by)
+		end
+		if #b:all(b:hand(by)) == 0 then
+			c:emit("won", c:name(by))
+			return c:send(c.id, "stop", "over")
+		end
+		if #b:all("deck") == 0 then -- the pile but its top turned over
+			for _, p in ipairs(b:all("pile")) do
+				if p.id ~= b:at("pile").id then b:move(p, "deck") end
+			end
+			b:shuffle("deck")
+		end
+		c:send(c.id, "done", nil, by)
+	end,
+}"""
+SPY = """return {
+	on_state = function(e, key)
+		local v = e:shown(key)
+		if type(v) == "table" then
+			local l = {}
+			for k, x in pairs(v) do l[#l + 1] = tostring(k) .. "=" .. tostring(x) end
+			v = table.concat(l, ",")
+		end
+		if key == "pieces" or key == "faces" or key == "mine" or key == "lit" then e:log("spy " .. key .. " " .. tostring(v)) end
+	end}"""
+
+def save_ids():
+    json.dump({k: v for k, v in globals().items() if isinstance(v, int) and k != "part"}, open(out + "/ids.json", "w"))
+
+def begin():
+    global ctl, desk
+    # (the part before it: its things gone)
+    if os.path.exists(out + "/ids.json"):
+        for k, v in json.load(open(out + "/ids.json")).items():
+            if k in ("ctl", "table", "desk"):
+                call("delete", {"id": v})
+    put("spy", "return {version = 1, component = true, client_params = {}}", SPY)
+    ctl = placed("kit/controls", CTL, pos=AT)
+    # (a tabletop round it all, not framed; it takes no part)
+    desk = placed("kit/part", {"size": [60, 0.4, 60], "color": "#8a6444"}, pos=[0, 39.3, 8])
+
+if part == "a":
+    who["kitboss"] = boss = Log(out + "/boss.log", 3)
+    # ---- 1. No Lua (local/spy only tells what the client was told)
+    call("stop")
+    begin()
+    table = checkers(AT, 1, {"landing": "refuse"})
+    add(table, "local/spy")
+    tray = placed("kit/part", {"size": [2.6, 0.16, 2.2], "color": "#6a4428"}, pos=[0, TOP - 0.08, 5.9],
+        parent=table, name="tray")
+    add(tray, "kit/spot", {"lay": "heap"})
+    set_p(ctl, {"frame": table})
+    call("start")
+    has("the setup", "w1,1", "b8,8")
+    boss.fit()
+    boss.shot("one")
+    boss.drag("3,3", "4,4", hold="drag")
+    has("a drag", "w4,4", "-3,3")
+    boss.tap("5,3", "6,4")
+    has("two taps", "w6,4", "-5,3")
+    boss.tap("7,3")
+    boss.shot("picked")
+    boss.mark()
+    boss.drag("7,3", "6,4")
+    boss.wait("kit: refused: There is a piece there already")
+    has("onto another refused", "w6,4", "w7,3")
+    boss.drag("2,6", (0, 5.9))
+    has("taken to the tray", "-2,6", "btray")
+    boss.tap("1,1", "1,1")
+    has("a second tap flips", "W1,1")
+    boss.shot("taken")
+    boss.still("no Lua")
+    ok("no Lua: a drag, two taps, a piece on another refused, one taken, one flipped; no frames after")
+    # ---- 2. The rules, a kit/table's seats and turns, a second player with a phone
+    call("stop")
+    put("checkers", RULES)
+    set_p(table, {"who": "turn", "turn_ends": "done", "landing": "take"}, 1)
+    add(table, "kit/table", {"mode": "order", "order": "join", "settle": 0.1, "max_seats": 2,
+        "follow": "none"})
+    add(table, "local/checkers")
+    call("start")
+    has("the setup again", "w1,1", "w5,3")
+    bob = join("kitbob", "412x915", BUILDAT_TOUCH="1")
+    has("kitbob told the pieces", "w1,1", l=bob)
+    call("try_input", {"id": table, "input": "start"})
+    srv.wait(r"kit/table \d+: turn 1 kitboss", 10)
+    boss.fit()
+    bob.fit()
+    for l in boss, bob:
+        l.cmd("frames 40") # (the hints of a new round gone)
+    boss.tap("3,3")
+    boss.shot("lit")
+    bob.shot("phone_start")
+    boss.mark()
+    boss.drag("3,3", "3,4")
+    boss.wait("kit: refused: It cannot go there")
+    has("a move against the rules back", "w3,3", "-3,4")
+    bob.mark()
+    bob.tap("6,6", flip=True)
+    bob.wait("kit: refused: It is kitboss's turn")
+    srv.mark()
+    boss.drag("3,3", "4,4")
+    has("kitboss's move", "w4,4", "-3,3", l=bob)
+    turn("kitbob")
+    boss.mark()
+    boss.tap("5,3")
+    boss.wait("kit: refused: It is kitbob's turn")
+    bob.drag("6,6", "5,5", flip=True, hold="phone_drag")
+    has("kitbob's by touch", "b5,5", "-6,6")
+    turn("kitboss")
+    # (the jump is a must: no other piece's spots are lit)
+    boss.mark()
+    boss.drag("5,3", "6,4")
+    boss.wait("kit: refused: It cannot go there")
+    boss.tap("4,4", "6,6")
+    has("a jump takes", "w6,6", "-5,5", "-4,4")
+    turn("kitbob")
+    bob.tap("7,7", "5,5", flip=True)
+    has("jumped back", "b5,5", "-6,6", "-7,7")
+    turn("kitboss")
+    boss.shot("game")
+    bob.shot("phone")
+    boss.still("the game")
+    bob.still("the game, a phone")
+    ok("rules: spots lit, moves against them and out of turn refused and back, jumps, two players, one with touch")
+    # ---- 3. A third player: an agent, watching
+    agent_join()
+    a = play([{"wait": 0.5}, {"try_input": {"id": table, "input": "move",
+        "value": {"piece": "7,3", "to": "8,4"}}}, {"wait": 0.5}])
+    assert "You are watching this game" in a, a
+    has("the watcher's move not done", "w7,3")
+    im = call("play_input", {"steps": [{"picture": True, "width": 640, "height": 480}]})[1][0]
+    im.save(out + "/agent.png")
+    ok("an agent watching: its move refused")
+    save_ids()
+elif part == "b":
+    # ---- 4. The server again in mid-game
+    globals().update(json.load(open(out + "/ids.json")))
+    boss = join("kitboss", "1280x800")
+    bob = join("kitbob", "412x915", BUILDAT_TOUCH="1")
+    has("as before the restart", "b5,5", "-6,6", "-7,7", "w2,2")
+    has("kitbob's too", "b5,5", l=bob)
+    boss.fit()
+    boss.drag("2,2", "3,3")
+    has("the game goes on", "w3,3", "-2,2")
+    turn("kitbob")
+    bob.fit()
+    bob.tap("8,6", "7,5", flip=True)
+    has("and kitbob's turn", "b7,5", "-8,6")
+    ok("the server started again in mid-game: the pieces and the turn as they were")
+    # ---- 5. A bot against timeouts (kitboss does nothing), to the end
+    srv.mark()
+    bob.cmd("quit")
+    srv.wait("kitbob left", 20)
+    call("stop")
+    set_p(table, {"bots": True, "time_limit": 3, "time_from": "start"}, 3)
+    nest = placed("kit/spawner", {"prefab": "kit/bot"}, pos=[0, 1, 4])
+    call("start")
+    has("the setup for the bot", "w1,1", "w5,3")
+    srv.mark()
+    call("try_input", {"id": nest, "input": "spawn"})
+    srv.wait("kit/bot [0-9]+: knobs: ")
+    call("try_input", {"id": table, "input": "start"})
+    bot = srv.wait(r"kit/table \d+: began .*(Bot \d+)")[1]
+    srv.wait(r"kit/table \d+: turn 9 ", 60)
+    boss.shot("bot")
+    srv.wait(r"kit/table \d+: ended over", 200)
+    log = srv.text()
+    n = len(re.findall(r"kit/table \d+: done " + bot, log))
+    p = entity_pieces(boss)
+    boss.shot("won")
+    left = "".join(sorted(k for s, k in p.items() if "," in s))
+    print("    %s's moves: %d; left: %s" % (bot, n, left))
+    assert n > 8 and len(left) < 20, left
+    srv.none(r"timeout %s|local/checkers:\d+: |disabled" % bot)
+    ok("a bot against random moves at timeouts, to the end")
+elif part == "d":
+    # ---- 9. A hostile client: its part sends what it likes to kit/board's
+    # on_report (local/hostile, on the board's entity), all in one go
+    boss = join("kitboss", "1280x800")
+    bob = join("kitdog", "412x915", BUILDAT_TOUCH="1")
+    rpc("tools/call", {"name": "stop", "arguments": {}})
+    begin()
+    put("hostile", """return {version = 1, component = true, client_params = {},
+        state = {say = {default = {}, shared = true}}, inputs = {say = "any"},
+        on_input = function(c, i, v) c.state.say = v end}""", """
+        local kit = require("buildat/module/kit")
+        return {on_state = function(e, key)
+            local v = e.state.say
+            if key == "say" and v.to == "player:" .. tostring(e.you) then
+                for _, r in ipairs(v.l) do kit.report(r) end
+                e:log("hostile said " .. #v.l)
+            end
+            if key == "say" then e.flood = v.to == "player:" .. tostring(e.you) and v.flood end
+            local a = key == "lit" and e:shown("lit")
+            if a and a.why then e:log("hostile told " .. a.why) end
+        end,
+        on_update = function(e, dt) -- (within what a client may send a second)
+            e.wait = (e.wait or 0) - dt
+            if e.flood and e.wait <= 0 then
+                e.wait = 0.23
+                for _, r in ipairs(e.flood) do kit.report(r) end
+            end
+            return e.flood and true or false
+        end}""")
+    MAY = """return {version = 1, component = true, inputs = {stuck = "string", moved = "any"},
+        may_move = function(c, m, by) return true end,
+        on_input = function(c, i, v) c:log("rules heard " .. i) end}"""
+    def small(**p):
+        """4 x 4, two men a side, a pile of three faces nobody sees"""
+        b = placed("kit/part", {"size": [6, 0.3, 4.4], "color": "#4a2c18"}, pos=AT)
+        add(b, "kit/board", dict({"setup": "bb2/4/4/aa2", "who": "turn", "landing": "refuse"}, **p))
+        for key, side, c in ("a", 1, "#f0e2c4"), ("b", 2, "#8a2c22"), ("A", 1, "#ffd040"):
+            add(disc(c, 0.4, 0.2, 45, b), "kit/piece", {"key": key, "side": side, "flips_to": "A"})
+        add(placed("kit/part", {"size": [0.7, 0.05, 0.9]}, pos=[0, 45, 0], parent=b), "kit/piece",
+            {"key": "c", "faces": "one two three"})
+        placed("kit/spot", {"seen": "nobody", "holds": "c"}, pos=[2.6, TOP, 0], parent=b, name="pile")
+        add(b, "local/spy")
+        add(b, "local/hostile")
+        add(b, "kit/table", {"mode": "order", "max_seats": 1, "settle": 0.1, "follow": "none"})
+        return b
+    table = small()
+    set_p(ctl, {"frame": table})
+    def begin_small():
+        srv.mark()
+        call("start")
+        has("the small setup", "a1,1", "a2,1", "b1,4")
+        call("try_input", {"id": table, "input": "start"})
+        srv.wait(r"kit/table %d: turn 1 " % table)
+    begin_small()
+    ids = {s["name"]: s["by"] for s in state(table, "kit/table")["seats"]}
+    assert sorted(ids) == ["kitboss", "kitdog"], ids
+    seat = [s["name"] for s in state(table, "kit/table")["seats"] if s["seat"] == 1][0]
+    other = [x for x in ids if x != seat][0]
+    bad = []
+    def says(name, *reports, fresh=True):
+        """name's client sends these; the board once they have run (fresh: from
+        the setup, in their turn)"""
+        if fresh:
+            until(lambda: any(q["state"] == "acting" for q in state(table, "kit/table")["seats"]), "a turn")
+            call("try_input", {"id": table, "input": "reset"})
+        who[name].mark()
+        call("try_input", {"id": table, "input": "say", "value": {"to": ids[name], "l": list(reports),
+            "at": round(time.time() % 1000, 1)}}) # (never the same twice: else no change to send)
+        who[name].wait("hostile said")
+        time.sleep(0.4) # (nothing more is to come: no line to wait for)
+        call("try_input", {"id": table, "input": "say", "value": {"to": "", "l": []}})
+        return state(table, "kit/board")["pieces"]
+    def expect(what, good, p):
+        print("    hostile: %s: %s: %s" % (what, "held" if good else "CHEATED", p))
+        if not good:
+            bad.append(what)
+    p = says(seat, {"piece": "1,1", "to": "1,2"}, {"piece": "2,1", "to": "2,2"})
+    expect("two moves in one tick", "a1,2" in p and "a2,1" in p, p)
+    p = says(seat, {"does": "flip", "piece": "2,1"})
+    expect("a flip the kind has not", "A" not in p, p)
+    p = says(seat, {"piece": "2,1", "to": "02,4"}, {"piece": "2,1", "to": "3,1 "})
+    expect("a spot by another name", "a2,1" in p, p)
+    low = re.search(r"(\d+)cpile", p)[1]
+    p = says(seat, {"piece": int(low), "to": "4,3"})
+    expect("a piece from under others", "c4,3" not in p, p)
+    set_p(table, {"confirm": True}, 1)
+    p = says(seat, {"piece": "2,1", "to": "2,2"})
+    assert "a2,2|?2,1" in p, p
+    p = says(other, {"confirm": True}, {"piece": "2,2", "to": "3,3"}, fresh=False)
+    expect("another's piece confirmed", "a2,2|?2,1" in p, p)
+    # (what is only laid can be taken back: its face is no more seen than before)
+    hand = placed("kit/spot", {"seat": "each", "seen": "owner"}, pos=[-2.6, TOP, 0], parent=table, name="hand")
+    p = says(seat, {"piece": "pile", "to": "4,3"})
+    expect("a hidden card laid in the open, not confirmed", re.search(r"c4,3\|\?pile", p) and "|f" not in p, p)
+    p = says(seat, {"piece": "4,3", "to": "pile"}, {"piece": "pile", "to": "hand 1"}, fresh=False)
+    assert re.search(r"chand 1\|\?pile", p), p
+    for l in boss, bob:
+        assert not re.search(r"spy (mine|faces) .*=", l.text()), "a card only laid in a hand was told"
+    says(seat, {"confirm": True}, fresh=False)
+    who[seat].wait("spy mine .*=")
+    p = says(seat, {"piece": "hand 1", "to": "4,3"}, fresh=False)
+    expect("one's own laid in the open, not confirmed", re.search(r"c4,3\|\?hand 1", p) and "|f" not in p, p)
+    p = says(seat, {"confirm": True}, fresh=False)
+    assert re.search(r"c4,3\|f\d", p), p
+    call("delete", {"id": hand})
+    assert not bad, bad
+    ok("a hostile client: two moves in a tick, a flip, a spot's false name, a buried piece, another's confirm: "
+        "all refused; what is only laid shows no face")
+    # A move in the very tick where the turn's limit runs out is one move, not the
+    # limit's random one too: turns of a few ticks, moves sent all the time
+    call("stop")
+    set_p(table, {"confirm": False}, 1)
+    seating = [c["type"] for c in json.loads(call("get_state", {"ids": [table]})[0])["entities"][0]["components"]]
+    set_p(table, {"time_limit": 0.1}, seating.index("kit/table"))
+    put("onlymay", """return {version = 1, component = true, inputs = {turn = "string", timeout = "string", moved = "any"},
+        state = {out = {default = false}, n = {default = 0}, turns = {default = 0}, most = {default = 0}, theirs = {default = 0}},
+        spots_for = function(c, p, by) return p.kind == "a" and p.x == 1 and {"1,2", "1,3"} or {} end,
+        on_input = function(c, i, v)
+            c.state.out = i == "timeout" or i == "moved" and c.state.out
+            if i == "turn" then c.state.n, c.state.turns = 0, c.state.turns + 1 end
+            if i ~= "moved" then return end
+            c.state.theirs = c.state.theirs + (c.state.out and 0 or 1)
+            c.state.n = c.state.n + 1
+            c.state.most = math.max(c.state.most, c.state.n)
+        end}""")
+    add(table, "local/onlymay")
+    begin_small()
+    moves = [{"piece": "1,2", "to": "1,3"}, {"piece": "1,3", "to": "1,2"}] # (one of them is a move)
+    call("try_input", {"id": table, "input": "say", "value": {"to": ids[seat], "l": [], "flood": moves}})
+    def turns():
+        time.sleep(0.5)
+        s = state(table, "local/onlymay")
+        return (s["most"] > 1 or s["theirs"] > 30) and s
+    st = until(turns, "30 moves by the player", 40)
+    print("    turns of a few ticks:", st)
+    assert st["most"] == 1, "two moves in a turn, at its limit"
+    call("try_input", {"id": table, "input": "say", "value": {"to": "", "l": []}})
+    call("stop")
+    set_p(table, {"time_limit": 0}, seating.index("kit/table"))
+    ok("a move at the turn's limit: one move")
+    # ---- 10. Rules with may_move alone: never stuck; an input's wrong type
+    # named; what a board is set up wrong in, said in its log
+    put("onlymay", MAY)
+    begin_small()
+    assert "a1,2" in says(seat, {"piece": "1,1", "to": "1,2"})
+    srv.wait("rules heard moved")
+    srv.none("rules heard stuck")
+    call("stop")
+    put("onlymay", """return {version = 1, component = true, inputs = {moved = "position"},
+        may_move = function(c, m, by) return true end, on_input = function(c, i, v) end}""")
+    begin_small()
+    says(seat, {"piece": "1,1", "to": "1,2"})
+    log = call("get_log", {"id": table})[0]
+    assert re.search(r'moved takes a position, not .*declare it \\?"any', log), log[-600:]
+    call("stop")
+    # (rules that err, or never end: no move, the player told; then they are off)
+    for body, told in ("error('oh')", "The game's rules failed"), ("while true do end", "The game's rules are off"):
+        put("onlymay", """return {version = 1, component = true,
+            spots_for = function(c, p, by) %s end}""" % body)
+        begin_small()
+        p = says(seat, {"piece": "1,1", "to": "1,2"})
+        assert "a1,1" in p, p
+        who[seat].wait("hostile told " + told)
+        p = says(seat, {"piece": "1,1", "to": "1,2"}, fresh=False)
+        assert "a1,1" in p, p
+        call("stop")
+    assert "disabled: local/onlymay: ran past" in call("get_log", {"id": table})[0]
+    ok("rules that fail or are off allow nothing, and it is said")
+    set_p(table, {"setup": "65a/x1?a/4/aa2", "taken_to": "nowhere"}, 1)
+    add(placed("kit/part", {}, pos=[0, 45, 0], parent=table), "kit/piece", {"key": "zz"})
+    add(placed("kit/part", {}, pos=[0, 45, 0], parent=table), "kit/piece", {"key": "a"})
+    placed("kit/spot", {"holds": "q"}, pos=[3, TOP, 2], parent=table, name="bad;name")
+    srv.mark()
+    call("start")
+    srv.wait("wrong: taken_to: ")
+    has("the good part of a wrong setup", "a1,1", "a2,1")
+    log = call("get_log", {"id": table})[0]
+    for w in "over 64 cells", "the key x", '"?" is no kind', "nowhere", "zz", "two kinds", "bad;name":
+        assert w in log.replace("\\", ""), (w, log[-1500:])
+    ok("may_move alone is never stuck; an input of the wrong type and each fault of a setup is said")
+    call("stop")
+    save_ids()
+elif part == "e":
+    # ---- 11. Cards: dealt, each hand its player's alone, a phone's tapped;
+    # an agent, a bot, the rules of eights to the game's end
+    boss = join("kitboss", "1280x800")
+    bob = join("kitcat", "412x915", BUILDAT_TOUCH="1")
+    rpc("tools/call", {"name": "stop", "arguments": {}})
+    begin()
+    table = placed("kit/part", {"size": [4, 0.3, 2.6], "color": "#2f5a44"}, pos=AT)
+    add(table, "kit/board", {"grid": "none", "who": "turn", "turn_ends": "done"})
+    card = placed("kit/part", {"size": [0.7, 0.02, 1], "color": "#f8f4e8"}, pos=[0, 45, 0], parent=table)
+    add(card, "kit/piece", {"key": "c", "faces": "A 2 3 4 5 6 7 8 9 10 J Q K", "suits": "♠ ♥ ♦ ♣",
+        "back": "#2050a0"})
+    placed("kit/spot", {"holds": "c", "seen": "nobody"}, pos=[-0.7, TOP, 0], parent=table, name="deck")
+    placed("kit/spot", {"deal": 1, "deal_from": "deck"}, pos=[0.7, TOP, 0], parent=table, name="pile")
+    hand = placed("kit/spot", {"seat": "each", "lay": "fan", "seen": "owner", "deal": 7,
+        "deal_from": "deck"}, pos=[0, TOP, -2], parent=table, name="hand")
+    put("eights", EIGHTS)
+    put("ears", """return {version = 1, component = true, inputs = {rolled = "any", dealt = "any", shuffled = "string"},
+        on_input = function(c, i, v)
+            c:log("heard " .. i .. " " .. (v.spot or v.from or v) .. " " .. table.concat(v.faces or {v.to, v.n}, " "))
+        end}""")
+    add(table, "local/ears")
+    add(table, "local/eights")
+    add(table, "local/spy")
+    seating = add(table, "kit/table", {"mode": "order", "order": "join", "min_seats": 2, "bots": True, "settle": 0.1,
+        "follow": "none"})
+    nest = placed("kit/spawner", {"prefab": "kit/bot"}, pos=[0, 1, 4])
+    set_p(ctl, {"frame": table, "frame_margin": 0})
+    boss.mark()
+    bob.mark()
+    srv.mark()
+    call("start")
+    call("try_input", {"id": table, "input": "start"})
+    seats = [x.strip() for x in srv.wait(r"kit/table %d: began (.*)" % table)[1].split(",")]
+    print("    seats:", seats)
+    PACK = [r + s for s in "♠♥♦♣" for r in "A 2 3 4 5 6 7 8 9 10 J Q K".split()]
+    def mine(l):
+        until(lambda: "spy mine" in open(l.path, errors="replace").read(), "a hand told")
+        m = re.findall(r"spy mine (.*)", open(l.path, errors="replace").read())[-1]
+        return {int(a): int(b) for a, b in re.findall(r"(\d+)=(\d+)", m)}
+    def rows(l):
+        """[(id, spot, face)] as this client was told them"""
+        m = re.findall(r"spy pieces (.*)", open(l.path, errors="replace").read())[-1]
+        return [(int(q[1]), q[2], q[3] and int(q[3])) for q in
+            re.finditer(r"(\d+)c([^;|]*)(?:\|f(\d+))?[^;]*", m)]
+    def held(l, name):
+        return [i for i, s, f in rows(l) if s == "hand %d" % (seats.index(name) + 1)]
+    hands = {}
+    for l, name in (boss, "kitboss"), (bob, "kitcat"):
+        hands[name] = mine(l)
+        assert len(hands[name]) == 7 and sorted(hands[name]) == sorted(held(l, name)), (hands, rows(l))
+        assert all(f is None or s == "pile" for i, s, f in rows(l)), rows(l)
+    srv.wait("heard dealt deck hand 7")
+    assert not set(hands["kitboss"].values()) & set(hands["kitcat"].values()), hands
+    # (faces only for one's own: no other's id was ever told)
+    for l, name in (boss, "kitboss"), (bob, "kitcat"):
+        assert set(mine(l)) == set(held(l, name))
+    for l in boss, bob:
+        l.cmd("frames 40")
+        l.fit()
+    boss.shot("hand")
+    bob.shot("hand_phone")
+    ok("seven cards each: every hand told to its player alone")
+    # A turn of each by hand, where the rules and their hands allow it
+    def place_of(l, name, i):
+        """Where one's own card i is drawn (board.client.lua's hands())"""
+        h = sorted(held(l, name), key=lambda j: (mine(l)[j], j))
+        n, at, tall = len(h), h.index(i), l is bob
+        r = min(3, -(-n // (5 if tall else 14)))
+        per = -(-n // r)
+        w = 4.6 if tall else 1.6 * (1.2 * 2.6 + 1.8)
+        d = 1.5 * (1 + 0.55 * (r - 1))
+        m = min(per, n - at // per * per)
+        x = (at % per - (m - 1) / 2) * min(1.05, (w - 1) / max(1, m - 1))
+        # (the corner of it that the next ones leave)
+        return x - 0.3, -1.3 - 0.25 - d / 2 + ((r - 1) / 2 - at // per) * 0.55 / 0.7 + 0.45
+    def turn_by_hand(l, name):
+        top = [(s, f) for i, s, f in rows(l) if s == "pile"][-1][1]
+        t = PACK[top - 1]
+        good = [i for i, f in sorted(mine(l).items()) if PACK[f - 1][:-1] == "8" or
+            PACK[f - 1][:-1] == t[:-1] or PACK[f - 1][-1] == t[-1]]
+        l.mark()
+        if good and l is boss: # (two quick taps on it: the pile is its one place)
+            l.tap(place_of(l, name, good[0]), place_of(l, name, good[0]))
+            l.wait(r"spy pieces .*\b%dcpile\|f\d+" % good[0])
+        elif good:
+            l.tap(place_of(l, name, good[0]))
+            l.cmd("sync 10000")
+            l.shot("lit_" + name)
+            l.tap((0.7, 0))
+            l.wait(r"spy pieces .*\b%dcpile\|f\d+" % good[0])
+        else:
+            l.tap((-0.7, 0), (-0.7, 0)) # (the deck's top has one place to go)
+            l.wait("spy mine .*=")
+        print("    %s: %s on %s" % (name, good and PACK[hands[name][good[0]] - 1] or "drew", t))
+        srv.wait(r"kit/table \d+: done %s" % name)
+    for name in seats:
+        srv.wait(r"kit/table \d+: turn \d+ %s" % re.escape(name), 20)
+        if name in who:
+            turn_by_hand(who[name], name)
+    srv.wait(r"kit/table \d+: turn 2 ", 20)
+    boss.shot("played")
+    boss.still("the cards")
+    bob.still("the cards, a phone")
+    ok("a card by a tap on it and one on the pile, or drawn by two on the deck, with touch too")
+    # A phone's hand of 11, then 13 in as many rows: each card picked by a tap on
+    # what is seen of it
+    call("stop")
+    set_p(hand, {"deal": 11})
+    boss.cmd("frames 30")
+    boss.shot("cards_stopped")
+    srv.mark()
+    call("start")
+    call("try_input", {"id": table, "input": "start"})
+    seats = [x.strip() for x in srv.wait(r"kit/table %d: began (.*)" % table)[1].split(",")]
+    until(lambda: len(mine(bob)) == 11, "11 cards")
+    call("try_input", {"id": table, "input": "deal", "value": {"from": "deck", "to": "hand", "n": 2}})
+    until(lambda: len(mine(bob)) == 13, "13 cards")
+    bob.cmd("frames 40")
+    bob.fit()
+    bob.shot("hand13_phone")
+    for i in sorted(mine(bob)):
+        bob.mark()
+        bob.tap(place_of(bob, "kitcat", i))
+        bob.wait("spy lit .*piece=%d\\b" % i)
+    ok("each of 13 cards picked by touch on a phone")
+    # The rules' game, a bot and two who do nothing, to its end
+    call("stop")
+    set_p(hand, {"deal": 3})
+    set_p(table, {"time_limit": 2, "time_from": "start"}, seating)
+    srv.mark()
+    call("start")
+    call("try_input", {"id": nest, "input": "spawn"})
+    srv.wait("kit/bot [0-9]+: knobs: ")
+    call("try_input", {"id": table, "input": "start"})
+    srv.wait(r"kit/table \d+: ended over", 120)
+    boss.cmd("frames 30")
+    boss.shot("eights_over")
+    srv.none(r"local/eights:\d+: |disabled")
+    ok("eights to its end")
+    # Three dice, rolled by a tap on one: the same faces told as drawn
+    call("stop")
+    set_p(ctl, {"frame": 0})
+    call("delete", {"id": table})
+    table = placed("kit/part", {"size": [3, 0.3, 3], "color": "#2f5a44"}, pos=AT)
+    add(table, "kit/board", {"grid": "none"})
+    add(placed("kit/part", {"size": [0.8, 0.8, 0.8], "color": "#f8f4e8"}, pos=[0, 45, 0], parent=table), "kit/piece",
+        {"key": "d", "faces": "1 2 3 4 5 6", "does": "roll"})
+    placed("kit/spot", {"lay": "heap", "holds": "ddd"}, pos=[0, TOP, 0], parent=table, name="dice")
+    add(table, "local/spy")
+    add(table, "local/ears")
+    set_p(ctl, {"frame": table})
+    srv.mark()
+    call("start")
+    has("the dice", "ddice")
+    boss.cmd("frames 40")
+    boss.fit()
+    boss.shot("dice")
+    boss.mark()
+    boss.tap((0, 0))
+    p = boss.wait(r"spy pieces (.*\|r1.*)")[1]
+    boss.shot("dice_roll")
+    faces = re.findall(r"\|f(\d)", p)
+    assert len(faces) == 3 and p.count("|r1") == 3, p
+    srv.wait("heard rolled dice " + " ".join(faces))
+    boss.still("the dice")
+    boss.shot("dice_after")
+    ok("three dice rolled by a tap on one")
+    call("stop")
+    set_p(ctl, {"frame": 0})
+    call("delete", {"id": table})
+    # ---- 12. Turns that begin with a roll: two bots to the end (their first
+    # turns have no move after it). A deal from each one's own, more than there is
+    table = placed("kit/part", {"size": [9, 0.3, 4], "color": "#2f5a44"}, pos=AT)
+    add(table, "kit/board", {"columns": 6, "rows": 2, "setup": "b5/a5", "turn_ends": "done"})
+    for key, side in ("a", 1), ("b", 2), ("x", 0):
+        add(disc("#f0e2c4", 0.4, 0.2, 45, table), "kit/piece", {"key": key, "side": side})
+    add(placed("kit/part", {"size": [0.6, 0.6, 0.6]}, pos=[0, 45, 0], parent=table), "kit/piece",
+        {"key": "d", "faces": "1 2 3 4 5 6", "does": "roll"})
+    placed("kit/spot", {"holds": "d"}, pos=[4, TOP, 0], parent=table, name="dice")
+    placed("kit/spot", {"seat": "each", "holds": "xx"}, pos=[-4, TOP, 0], parent=table, name="bag")
+    placed("kit/spot", {"seat": "each"}, pos=[-4, TOP, 1], parent=table, name="tray")
+    put("race", """return {version = 1, component = true, state = {n = {default = 0}, t = {default = 0}},
+        inputs = {turn = "string", rolled = "any", moved = "any", stuck = "string", dealt = "any"},
+        spots_for = function(c, p)
+            return {p.x and c.state.n > 0 and c.state.t > 2 and c.board:spot(p.x + c.state.n, p.y) or nil}
+        end,
+        may_move = function(c, m) return m.does ~= "roll" or c.state.n == 0, "Once a turn" end,
+        on_input = function(c, i, v, by)
+            if i == "turn" then
+                c.state.n, c.state.t = 0, c.state.t + 1
+            elseif i == "rolled" then
+                c.state.n = tonumber(v.faces[1])
+            elseif i == "dealt" then
+                c:log(("dealt %d: %d %d"):format(v.n, #c.board:all("tray 1"), #c.board:all("tray 2")))
+            elseif i == "moved" and v.x == 6 then
+                c:send(c.id, "stop", "over")
+            else
+                if i == "stuck" then c:log("stuck: " .. c.state.n) end
+                c:send(c.id, "done", nil, by)
+            end
+        end}""")
+    add(table, "local/race")
+    add(table, "kit/table", {"mode": "order", "order": "name", "min_seats": 2, "max_seats": 2, "bots": True,
+        "settle": 0.1, "follow": "none"})
+    srv.mark()
+    call("start")
+    for i in 1, 2:
+        call("try_input", {"id": nest, "input": "spawn"})
+    srv.wait("(?s)kit/bot [0-9]+: knobs: .*kit/bot [0-9]+: knobs: ")
+    call("try_input", {"id": table, "input": "start"})
+    print("    seats:", srv.wait(r"kit/table %d: began (Bot \d+, Bot \d+)" % table)[1])
+    call("try_input", {"id": table, "input": "deal", "value": {"from": "bag", "to": "tray", "n": 3}})
+    srv.wait("dealt 2: 2 2")
+    srv.wait(r"kit/table \d+: ended over", 120)
+    log = call("get_log", {"id": table})[0]
+    assert "stuck: " in log and "stuck: 0" not in log and "bag ran out: 2 fewer to tray" in log, log
+    ok("turns that begin with a roll: two bots to the end, stuck only after it")
+    call("stop")
+    GEO = """return {version = 1, component = true, on_start = function(c)
+        local b, l = c.board, {}
+        for dir = 1, DIRS do
+            local t = {}
+            for _, line in ipairs(b:lines(dir)) do t[#t + 1] = table.concat(line, " ") end
+            l[dir] = table.concat(t, "/")
+        end
+        local w = b:world("3,1")
+        c:log(("near %s; lines %s; world %.2f %.2f %.2f"):format(table.concat(b:near("2,2"), " "),
+            table.concat(l, "; "), w[1], w[2], w[3]))
+    end}"""
+    for grid, want in ("square", "near 3,2 1,2 2,3 2,1; lines 1,1 2,1 3,1/1,2 2,2 3,2/1,3 2,3 3,3; "
+            "1,1 2,2 3,3/2,1 3,2/3,1/1,2 2,3/1,3; 1,1 1,2 1,3/2,1 2,2 2,3/3,1 3,2 3,3; "
+            "1,1/2,1 1,2/3,1 2,2 1,3/3,2 2,3/3,3; world 19.00 40.00 19.00"), \
+            ("hex", "near 3,2 1,2 3,3 2,1 2,3 3,1; lines 1,1 2,1 3,1/1,2 2,2 3,2/1,3 2,3 3,3; "
+            "1,1 1,2 2,3/2,1 2,2 3,3/3,1 3,2/1,3; 1,1/2,1 1,2 1,3/3,1 2,2 2,3/3,2 3,3; world 19.13 40.00 19.00"):
+        put("geo", GEO.replace("DIRS", grid == "hex" and "3" or "4"))
+        b = placed("kit/part", {"size": [4, 0.3, 4]}, pos=[20, 40, 20], yaw=90)
+        add(b, "kit/board", {"grid": grid, "columns": 3, "rows": 3})
+        add(b, "local/geo")
+        placed("kit/spot", {"seat": "each", "seen": "owner"}, pos=[22, TOP, 20], parent=b, name="hand")
+        call("start")
+        log = until(lambda: (lambda s: "near" in s and s)(call("get_log", {"id": b})[0]), "the cells")
+        print("   ", grid, log)
+        assert want in log and "hand: only its owner sees it, and nobody has a seat" in log, log
+        call("stop")
+        call("delete", {"id": b})
+    ok("b:near, b:lines and b:world on squares and hexes, a board turned")
+    save_ids()
+else:
+    # ---- 6. Hidden faces: never told
+    boss = join("kitboss", "1280x800")
+    rpc("tools/call", {"name": "stop", "arguments": {}}) # (ended already, with PARTS=c)
+    begin()
+    table = placed("kit/part", {"size": [9.4, 0.3, 4.4], "color": "#2f5a44"}, pos=AT)
+    add(table, "kit/board", {"columns": 7, "rows": 3, "squares": "#3a6e54", "who": "everyone"})
+    add(table, "local/spy")
+    card = placed("kit/part", {"size": [0.7, 0.06, 0.9], "color": "#f4f0e4"}, pos=[0, 45, 0], parent=table)
+    add(card, "kit/piece", {"key": "c", "faces": "ace two three four five six"})
+    pile = placed("kit/spot", {"lay": "pile", "seen": "nobody", "holds": "c"}, pos=[4.1, TOP, 0],
+        parent=table, name="pile")
+    add(table, "kit/table", {"max_seats": 2, "follow": "none"})
+    set_p(ctl, {"frame": table})
+    boss.mark()
+    srv.mark()
+    call("start")
+    boss.wait("spy pieces 1cpile;2cpile;3cpile;4cpile;5cpile;6cpile$")
+    st = state(table, "kit/board")
+    assert st["faces"] == "(secret)" and st["mine"] == "(secret)" and "|f" not in st["pieces"], st
+    call("try_input", {"id": table, "input": "move", "value": {"piece": "pile", "to": "4,2"}})
+    boss.wait(r"spy pieces .*6c4,2\|f[1-6]$")
+    assert not re.search(r"spy (faces|mine) .*=", boss.text()), "a hidden face told"
+    f = {re.search(r"6c4,2\|f(\d)", boss.text())[1]}
+    boss.still("the cards")
+    boss.shot("cards")
+    call("try_input", {"id": table, "input": "flip", "value": "4,2"})
+    boss.wait(r"spy pieces .*6c4,2\|d$")
+    ok("a pile's faces told to no client nor agent; the one drawn onto the board (%s) told, face down not" % f.pop())
+    # ---- 7. A board for each seat, as the whole game: one's own large
+    def boards(at, s, size, color, **p):
+        """Three seats' boards of 4 x 4, a supply of tiles in the middle"""
+        b = placed("kit/part", {"size": size, "color": color}, pos=[at[0], at[1] - size[1] / 2, at[2]])
+        add(b, "kit/board", dict({"columns": 4, "rows": 4, "cell": s, "each_seat": True,
+            "squares": "#efe6cc #cdb98a", "landing": "refuse"}, **p))
+        ops = []
+        def part(parent, pos, **p):
+            ops.append(("place", {"type": "kit/part", "params": p, "pos": pos, "parent": parent}))
+            return {"id_of": len(ops) - 1}
+        for key, c in ("r", "#b8402c"), ("g", "#3c8c50"), ("y", "#e0b030"):
+            i = part(b, [0, 45, 0], size=[0.86 * s, 0.16 * s, 0.86 * s], color=c)
+            part(i, [0, 45 + 0.08 * s, 0], shape="sphere", size=[0.4 * s, 0.16 * s, 0.4 * s], color="#f4f0e4")
+            ops += [("add_component", {"id": i, "type": "kit/piece"}),
+                ("set_param", {"id": i, "comp": 1, "params": {"key": key, "does": "rotate"}}),
+                ("place", {"type": "kit/spot", "params": {"lay": "pile", "holds": key + "*9"}, "parent": b,
+                    "pos": [at[0] + "rgy".index(key) * 1.3 * s - 1.3 * s, at[1], at[2]]})]
+            ops.append(("rename", {"id": {"id_of": len(ops) - 1}, "name": "pool " + key}))
+        batch(ops)
+        add(b, "local/spy")
+        return b
+    call("stop")
+    set_p(ctl, {"frame": 0})
+    call("delete", {"id": table})
+    table = boards([0, TOP, 0], 1, [16, 0.3, 16], "#3a5a4a", who="everyone")
+    add(table, "kit/table", {"max_seats": 3, "follow": "none"})
+    set_p(ctl, {"frame": table})
+    bob = join("kitcat", "412x915", BUILDAT_TOUCH="1")
+    call("start")
+    agent_join()
+    call("try_input", {"id": table, "input": "start"})
+    names = [x.strip() for x in srv.wait(r"kit/table %d: began (.*)" % table)[1].split(",")]
+    assert len(names) == 3, names
+    mine = [i + 1 for i, x in enumerate(names) if x not in ("kitboss", "kitcat")][0]
+    boss.mark()
+    # The agent's own moves by its picture: a yellow tile (only the pool has any
+    # yet) dragged to the middle of the board drawn largest, its own; a red one
+    # tapped, then a place there
+    def look(name, w=640, h=480):
+        im = call("play_input", {"steps": [{"picture": True, "width": w, "height": h}]})[1][0]
+        im.save("%s/%s.png" % (out, name))
+        return im
+    def middle(im, f):
+        l = [(x, y) for y in range(im.height) for x in range(im.width) if f(*im.getpixel((x, y)))]
+        assert len(l) > 20, len(l)
+        return [sorted(q[i] for q in l)[len(l) // 2] for i in (0, 1)]
+    im = look("agent_each")
+    board = middle(im, lambda r, g, b: r > 180 and g > 160 and b > 120 and r - b < 90)
+    yellow = middle(im, lambda r, g, b: r > 180 and g > 130 and b < 90)
+    red = middle(im, lambda r, g, b: r > 140 and g < 90 and b < 80)
+    call("play_input", {"steps": [{"drag": yellow + [board[0] - 20, board[1] - 20], "seconds": 0.5}, {"wait": 0.5}]})
+    def on_own(key):
+        return [k for k, v in entity_pieces(boss).items() if v == key and re.match(r"\d,\d %d$" % mine, k)]
+    y = until(lambda: on_own("y"), "the agent's drag onto its board")
+    call("play_input", {"steps": [{"tap": red}, {"wait": 0.3}, {"tap": [board[0] + 30, board[1] + 30]},
+        {"wait": 0.5}]})
+    r = until(lambda: on_own("r"), "the agent's taps onto its board")
+    look("agent_each")
+    call("try_input", {"id": table, "input": "move", "value": {"piece": "pool g", "to": "4,4 1"}})
+    has("a tile on the first board", "g4,4 1")
+    a = play([{"try_input": {"id": table, "input": "take", "value": "4,4 1"}}, {"wait": 0.5}])
+    assert "'s" in a and "That piece is" in a, a
+    has("still there", "g4,4 1")
+    call("try_input", {"id": table, "input": "take", "value": "4,4 1"})
+    has("taken by the app", "-4,4 1")
+    ok("an agent playing, seat %d: a drag to %s, two taps to %s" % (mine, y[0], r[0]))
+    call("play_leave")
+    for piece, to in (("pool r", "2,2 1"), ("pool g", "3,2 1"), ("pool y", "2,3 2"), ("pool r", "4,4 2"),
+            ("pool g", "1,1 2")):
+        call("try_input", {"id": table, "input": "move", "value": {"piece": piece, "to": to}})
+    has("tiles from the supplies", "r2,2 1", "g3,2 1", "y2,3 2", "g1,1 2")
+    boss.cmd("frames 40")
+    bob.cmd("frames 40")
+    boss.shot("each")
+    bob.shot("each_phone")
+    boss.still("each seat's board")
+    ok("a board for each seat, laid out by the screen's shape")
+    # ---- 8. In a room: two at the checkers from their chairs, a third walks by
+    call("stop")
+    set_p(ctl, {"frame": 0, "camera": "first_person", "body": True})
+    call("delete", {"id": table})
+    call("delete", {"id": desk})
+    placed("kit/spawner", pos=[2.5, 1, -2]) # (in reach of every chair)
+    placed("kit/part", {"size": [14, 3, 0.3], "color": "#c8b890"}, pos=[2, 2, 7])
+    placed("kit/part", {"size": [14, 0.1, 12], "color": "#8d8578"}, pos=[2, 0.5, 1])
+    def furniture(b, at, chairs):
+        placed("kit/part", {"size": [0.5, at[1] - 0.6, 0.5], "color": "#5a3820"},
+            pos=[at[0], (at[1] + 0.4) / 2, at[2]], parent=b)
+        for x, z, yaw in chairs:
+            pos = [at[0] + x, 0.75, at[2] + z]
+            yield int(re.search(r"placed \S+ (\d+)", batch([("place", {"type": "kit/part", "pos": pos,
+                "params": {"size": [0.5, 0.45, 0.5], "color": "#8a5a34"}, "parent": b}),
+                ("move", {"id": {"id_of": 0}, "pos": pos, "yaw": yaw}),
+                ("add_component", {"id": {"id_of": 0}, "type": "kit/seat"})])).group(1))
+    TAB = [0, 1.3, 3]
+    put("checkers", RULES)
+    table = checkers(TAB, 0.3, {"who": "turn", "turn_ends": "done"})
+    add(table, "local/spy")
+    add(table, "local/checkers")
+    add(table, "kit/table", {"mode": "order", "who": "chairs", "order": "chair", "settle": 0.1,
+        "follow": "none"})
+    A1, A2 = furniture(table, TAB, ((0, -2, 0), (0, 2, 180)))
+    RING = [6, 1.3, 2]
+    ring = boards(RING, 0.3, [4.4, 0.1, 4.4], "#4a2c18", who="owner")
+    C = list(furniture(ring, RING, ((0, -2.6, 0), (-2.6, 0, 90), (0, 2.6, 180), (2.6, 0, 270))))
+    add(ring, "kit/table", {"mode": "all", "who": "chairs", "order": "chair", "follow": "none"})
+    boss.mark()
+    srv.mark()
+    call("start")
+    has("the setup in the room", "w1,1")
+    boss.cmd("event kit_use %d" % A1)
+    srv.wait("kitboss sits down on entity %d" % A1)
+    bob.cmd("event kit_use %d" % A2)
+    srv.wait("kitcat sits down on entity %d" % A2)
+    call("try_input", {"id": table, "input": "start"})
+    srv.wait(r"kit/table %d: turn 1 kitboss" % table)
+    def cell(l, *spots):
+        for s in spots:
+            x, y = [int(v) for v in s.split(",")]
+            l.cmd("event kit_click_at %g %g %g" % (TAB[0] + (x - 4.5) * 0.3, TAB[1] + 0.05,
+                TAB[2] + (y - 4.5) * 0.3), "frames 4")
+    boss.wait("kit: frame blend done")
+    bob.wait("kit: frame blend done", 20)
+    cell(boss, "3,3", "4,4")
+    has("a move from the chair", "w4,4", "-3,3")
+    cell(bob, "6,6", "5,5")
+    has("and across the table", "b5,5", "-6,6")
+    boss.shot("chair")
+    bob.shot("chair_phone")
+    # The ring: each clicks where in the world their own board's cell is to be
+    # (at their chair, turned to it), the server names the spot
+    srv.mark()
+    boss.mark()
+    bob.mark()
+    for l, who_, i in (boss, "kitboss", 0), (bob, "kitcat", 1):
+        l.cmd(*(['tap Button "Exit"'] if l.touch else ["keypress f"]))
+        srv.wait("%s rises from entity" % who_)
+        l.wait("kit: frame blend done", 20)
+        l.mark()
+        l.cmd("event kit_use %d" % C[i])
+        srv.wait("%s sits down on entity %d" % (who_, C[i]))
+        l.wait("kit: frame blend done", 20)
+    call("try_input", {"id": ring, "input": "start"})
+    srv.wait(r"kit/table %d: began kitboss, kitcat" % ring)
+    boss.mark()
+    def own(l, yaw, pool, x, y):
+        right, near = (x - 2.5) * 0.3, (y - 2.5) * 0.3 - 1.275
+        a = math.radians(yaw)
+        for dx, dz in ((("rgy".index(pool) - 1) * 0.39, 0),
+                (right * math.cos(a) + near * math.sin(a), near * math.cos(a) - right * math.sin(a))):
+            l.cmd("event kit_click_at %g %g %g" % (RING[0] + dx, RING[1] + 0.05, RING[2] + dz), "frames 4")
+    for x, y, pool in (1, 1, "r"), (3, 2, "g"):
+        own(boss, 0, pool, x, y)
+        own(bob, 90, pool, x, y)
+        has("a tile where each one's board is", *("%s%d,%d %d" % (pool, x, y, q) for q in (1, 2)))
+    boss.shot("ring_chair")
+    for name, pos, at in (("room", [-2.5, 3.2, -2], [2, 1, 2.5]), ("ring", [5, 4.2, -1.5], [5.6, 1.2, 1.8])):
+        call("get_view", {"pos": pos, "look_at": at, "width": 960, "height": 600})[1][0].save(
+            "%s/%s.png" % (out, name))
+    ok("in a room: two play from their chairs; each seat's board at its own chair, turned to it")
+PY
+export WESTON_X=$d
+FIRST=1
+for part in ${PARTS:-a b d e c}; do
+	if [ -z "$FIRST" ] || [ "$part" != a ]; then
+		# (part a's client is the one that asked for the token)
+		[ -n "$FIRST" ] && printf 'quit\n' >&3
+		kill -INT "$SERVER_PID"
+		wait "$SERVER_PID" 2> /dev/null
+		cp "$SL" "$t/srv_before_$part.log"
+		start_server "$SL" "Listening at" 300 auto bin/buildat_server -m ../apps/workbench \
+			-D "$t/user" -l 4 --sim-rate 8 || fail "the server did not come up again ($SL)"
+		CHECK_PIDS+=($SERVER_PID)
+	fi
+	FIRST=
+	timeout 450 python3 -I "$t/drive.py" "http://localhost:$SERVER_PORT/api/v1/mcp" "$tok" "$t" "$part" ||
+		fail "see above ($SL, the clients' logs in $t)"
+	[ "$part" = a ] && printf 'quit\n' >&3
+done
+echo "PASS: kit/board: moves by drag, tap and agent, rules, a restart, a bot's game, a hostile client, a wrong setup, hidden faces, hands of cards, dice, a board a seat, in a room ($t)"

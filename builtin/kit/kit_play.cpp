@@ -1877,13 +1877,23 @@ namespace kit {
 				zones = json::array();
 		bool look_zone_sent = false;
 		std::set<ss_> shared;
+		const bool piece = under_piece(e);
 		for(const Instance &in : e.comps){
 			const json::Value &d = m_types[in.type].decl;
+			// [KIT_PIECES] its name is its spot's (a kind's: its pieces')
+			if(in.type == "kit/spot" || in.type == "kit/piece")
+				show.set("name", e.name);
 			if(show.get("look").is_undefined() && !d.get("look").is_undefined()){
 				json::Value l = look_of(in, d.get("look"));
 				// [KIT_OWN_LOOK] hidden in play
 				if(in.params.get("own_look").is_false())
 					l.set("hidden", true);
+				// [KIT_PIECES] a kind of piece: only its copies in play
+				if(piece){
+					l.set("hidden", true);
+					l.set("kind", true);
+					l.set("solid", false);
+				}
 				show.set("look", l);
 				// [KIT_ENT_PERF_2] its parts drawn as one (client_lua/merge.lua)
 				if(in.params.get("merge_parts").is_true())
@@ -2084,6 +2094,132 @@ namespace kit {
 			id = it->second.parent;
 		}
 		return false;
+	}
+
+	// [KIT_PIECES] Whether it is a kind of piece or under one: what is drawn is
+	// the board's copies of it, in play never itself, and nothing meets it
+	bool Module::under_piece(const Entity &e)
+	{
+		const Entity *at = &e;
+		for(int i = 0; i < 16; i++){
+			for(const Instance &in : at->comps)
+				if(in.type == "kit/piece")
+					return true;
+			auto it = m_entities.find(at->parent);
+			if(!at->parent || it == m_entities.end())
+				return false;
+			at = &it->second;
+		}
+		return false;
+	}
+
+	// [KIT_PIECES] Its kit/board, and the first of the game's own types on it
+	// that says what may be done (spots_for, may_move), disabled too (then no
+	// move may be made); null: none
+	Instance* Module::board_of(Entity &e)
+	{
+		for(Instance &in : e.comps)
+			if(in.type == BOARD_TYPE && in.disabled.empty())
+				return &in;
+		return nullptr;
+	}
+	Instance* Module::rules_of(Entity &e)
+	{
+		for(Instance &in : e.comps){
+			const std::set<ss_> &h = m_types[in.type].handlers;
+			if(h.count("spots_for") || h.count("may_move"))
+				return &in;
+		}
+		return nullptr;
+	}
+
+	// [KIT_PIECES] A run's c.board (client_lua/board.lua's L.open): the board's
+	// parameters and state, its children that are kinds, spots and chairs, its
+	// kit/table's seated ones; and for kit/board's own run the game's rules
+	void Module::board_lit(const Entity &e, const Instance &in, ss_ &o)
+	{
+		Entity &be = m_entities[e.id];
+		const Instance *b = board_of(be);
+		if(!b)
+			return;
+		o += ",board={params=";
+		lua_lit(b->params, o);
+		o += ",state={";
+		for(const char *k : {"pieces", "faces", "stock"}){
+			o += ss_(k)+"=";
+			lua_lit(b->state.get(k), o);
+			o += ",";
+		}
+		o += "},kids={";
+		std::set<uint64_t> chairs;
+		for(const Instance &ti : e.comps){
+			const json::Value &l = ti.state.get("seats");
+			for(unsigned i = 0; ti.type == "kit/table" && i < l.size(); i++)
+				if(l.at(i).get("entity").is_number())
+					chairs.insert(l.at(i).get("entity").as_number());
+		}
+		for(auto &p : m_entities){
+			const Entity &k = p.second;
+			if(k.parent != e.id || !k.has_pos)
+				continue;
+			const Instance *own = nullptr;
+			for(const Instance &ki : k.comps)
+				if(!own && (ki.type == "kit/piece" || ki.type == "kit/spot"))
+					own = &ki;
+			if(!own && !chairs.count(k.id))
+				continue;
+			o += "{id="+itos(k.id)+",name=";
+			lua_lit(json::Value(k.name), o);
+			o += ",pos=";
+			lua_lit(point(k.pos), o);
+			if(own){
+				o += own->type == "kit/piece" ? ",piece=" : ",spot=";
+				lua_lit(own->params, o);
+			}
+			o += "},";
+		}
+		o += "}";
+		for(const Instance &ti : e.comps){
+			if(ti.type != "kit/table")
+				continue;
+			o += ",phase=";
+			lua_lit(ti.state.get("phase"), o);
+			o += ",seats={";
+			const json::Value &l = ti.state.get("seats");
+			for(unsigned i = 0; i < l.size(); i++)
+				if(l.at(i).get("seat").is_number() && l.at(i).get("seat").as_number() > 0){
+					lua_lit(l.at(i), o);
+					o += ",";
+				}
+			o += "}";
+			break;
+		}
+		o += "}";
+		const Instance *r = in.type == BOARD_TYPE ? rules_of(be) : nullptr;
+		if(!r)
+			return;
+		o += ",rules={type=";
+		lua_lit(json::Value(r->type), o);
+		o += r->disabled.empty() ? "" : ",off=true";
+		o += ",stuck="+ss_(m_types[r->type].inputs.count("stuck") ? "true" : "false");
+		o += ",params=";
+		lua_lit(r->params, o);
+		o += ",state=";
+		lua_lit(r->state, o);
+		o += "}";
+	}
+
+	// [KIT_PIECES] An instance's state as an agent is told it: what is secret
+	// said to be so
+	json::Value Module::told_state(const Instance &in)
+	{
+		const std::set<ss_> &secret = m_types[in.type].secret;
+		if(secret.empty())
+			return in.state;
+		json::Value st = json::object();
+		for(json::Iterator it(in.state); it; ++it)
+			st.set(it.key(), secret.count(it.key()) ? json::Value("(secret)") : *it);
+		return st;
 	}
 
 	// [KIT_SCENE_PACKAGES] A root UI element's node in one scene
@@ -2351,7 +2487,15 @@ namespace kit {
 					cs(r.handler), cs(itos(r.entity)));
 			return;
 		}
-		m_queue.push_back(r);
+		// [KIT_PIECES] What a player's report set off goes before all else, in
+		// its own order: the report and it are one step (a move and the turn's
+		// end: a second report or the turn's limit in the same tick would else
+		// come between). So these are always the queue's first ones
+		auto at = m_queue.end();
+		if(m_of_report)
+			at = std::find_if_not(m_queue.begin(), m_queue.end(),
+					[](const Run &q){ return q.of_report; });
+		m_queue.insert(at, r)->of_report = m_of_report;
 	}
 
 	// [KIT_SCENE_PACKAGES] The scenes a kit/scene_info (on the scene, as a
@@ -2460,8 +2604,12 @@ namespace kit {
 		for(size_t i = 0; i < it->second.comps.size(); i++){
 			const Instance &in = it->second.comps[i];
 			const Type &t = m_types[in.type];
+			// ([KIT_PIECES] kit/table's reach kit/board as a game's own type;
+			// a board's own acts do not come back to it)
 			if(!t.inputs.count(input) || (not_kit &&
-					in.type.compare(0, 4, "kit/") == 0))
+					in.type.compare(0, 4, "kit/") == 0 &&
+					!(in.type == BOARD_TYPE && output == "send" &&
+					BOARD_HEARS.count(input))))
 				continue;
 			const ss_ &type = t.in_types.at(input);
 			if(!signal_ok(type, value)){
@@ -2469,7 +2617,8 @@ namespace kit {
 						cs(itos(to)), cs(in.type), cs(input), cs(type),
 						cs(value.stringify().substr(0, 64)));
 				add_log(to, "input "+input+" takes a "+type+", not "+
-						value.stringify().substr(0, 64));
+						value.stringify().substr(0, 64)+
+						(value.is_object() ? " (a table: declare it \"any\")" : ""));
 				continue;
 			}
 			// [KIT_AIRSHIPS] a wallet's repair is Kit's: its player's ships

@@ -908,7 +908,7 @@
 				world_of(e->second, w);
 			json::Value st = json::object();
 			for(const Instance &in : e->second.comps)
-				st.set(in.type, in.state);
+				st.set(in.type, told_state(in));
 			r.set("state", st);
 			r.set("alive", player_alive(e->second));
 		}
@@ -1469,15 +1469,8 @@
 				"pitch", "jump", "use", "press", "row", "picture", "width",
 				"height"};
 		bool flat = false;
-		for(json::Iterator it(a); a.is_object() && it; ++it){
-			if(FLAT.count(it.key()))
-				flat = true;
-			else if(it.key() != "steps" && it.key() != "mute" &&
-					it.key() != "body")
-				return "play_input has no parameter \""+cut_utf8(it.key(), 32)+
-						"\" (steps: keys, press, try_input, wait, picture, tap and "
-						"drag)";
-		}
+		for(json::Iterator it(a); a.is_object() && it; ++it)
+			flat = flat || FLAT.count(it.key());
 		sv_<ss_> mute;
 		const json::Value &mv = a.get("mute");
 		for(unsigned i = 0; mv.is_array() && i < mv.size(); i++){

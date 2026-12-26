@@ -1931,6 +1931,7 @@
 						under.push_back(c);
 					}
 		}
+		const bool was_piece = had && under_piece(it->second);
 		m_entities[id] = std::move(n);
 		scene_moved();
 		Entity &e = m_entities[id];
@@ -1984,6 +1985,18 @@
 				m_show_batch.push_back(Show{id, show, pn});
 			else
 				show_nodes({Show{id, show, pn}});
+		}
+		// [KIT_PIECES] a kind of piece now, or no more: what is under it too
+		if(had && under_piece(e) != was_piece){
+			sv_<Show> shows;
+			for(uint64_t c : group_of(id, m_entities.size()))
+				if(c != id && has_node(m_entities[c]))
+					shows.push_back(Show{c, show_of(m_entities[c]).stringify(),
+							(int)parent_node_id(m_entities[c])});
+			if(m_place_batch)
+				m_show_batch.insert(m_show_batch.end(), shows.begin(), shows.end());
+			else
+				show_nodes(shows);
 		}
 		for(uint64_t c : under)
 			if(wants_node(m_entities[c]))

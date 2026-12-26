@@ -57,7 +57,8 @@ end
 buildat.sub_packet("kit:sound", function(data)
 	local d = network.parse_json(data)
 	if type(d) == "table" and type(d.name) == "string" then
-		M.play_sound(d.name, type(d.at) == "table" and d.at or nil)
+		-- ([KIT_PIECES] at a board's spot: where this client's board has it)
+		M.play_sound(d.name, type(d.at) == "table" and M.board_warp(d.at) or nil)
 	end
 end)
 

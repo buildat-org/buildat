@@ -101,6 +101,7 @@
 		const char *who;
 	};
 	static const sv_<AgentTool> &agent_tools();
+	static ss_ unknown_arg(const AgentTool &t, const json::Value &args);
 	const Agent *agent_of(size_t peer);
 
 	// The endpoint (accounts/mcp.h): Kit's tools and its agents

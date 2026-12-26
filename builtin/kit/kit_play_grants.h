@@ -1622,9 +1622,11 @@
 		while(!m_queue.empty() && spent < budget && m_box){
 			const Run r = m_queue.front();
 			m_queue.pop_front();
+			m_of_report = r.of_report || r.handler == "on_report";
 			if(!left_out(r.entity, maps_out))
 				spent += run(r);
 		}
+		m_of_report = false;
 		m_meter.spent += spent - steps;
 		if(!m_queue.empty())
 			log_v(MODULE, "%zu runs wait for the next tick", m_queue.size());
@@ -2925,7 +2927,7 @@
 		m_solids.clear();
 		for(auto &p : m_entities){
 			const Entity &e = p.second;
-			if(!e.has_pos || e.kind == "player")
+			if(!e.has_pos || e.kind == "player" || under_piece(e))
 				continue;
 			bool may = false;
 			for(const Instance &in : e.comps){

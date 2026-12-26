@@ -1622,6 +1622,12 @@
 				why = "pos: three numbers within "+itos((int)MAX_COORD);
 				return false;
 			}
+			const ss_ name = jstr(j, "name");
+			if(name.size() > 64 || std::any_of(name.begin(), name.end(),
+					[](unsigned char c){ return c < 32 || c == 127; })){
+				why = "name: one line of 64 bytes at most";
+				return false;
+			}
 			if(m_entities.size() >= MAX_ENTITIES){
 				why = "the composition has "+itos(MAX_ENTITIES)+" entities";
 				return false;
@@ -1678,7 +1684,7 @@
 			e.set("id", (int64_t)id);
 			e.set("parent", (int64_t)(on_scene ? scene : app ? 1 :
 					under ? under : scene));
-			e.set("name", type+" "+itos(id));
+			e.set("name", name.empty() ? type+" "+itos(id) : name);
 			json::Value pos = json::array();
 			for(unsigned k = 0; k < 3; k++)
 				pos.append(grid(j.get("pos").at(k).as_number()));
@@ -1686,9 +1692,10 @@
 				e.set("pos", pos);
 				// [KIT_TOP_DOWN] (4) "pitch": turned so in the world (a
 				// kit/polygon drawn in the plan view lies flat, pitch 90)
-				const json::Value &pt = j.get("pitch");
-				if(pt.is_number() && std::isfinite(pt.as_number()))
-					row_turn(e, 0, pt.as_number(), 0);
+				const json::Value &pt = j.get("pitch"), &yw = j.get("yaw");
+				if((pt.is_number() || yw.is_number()) && std::isfinite(
+						pt.as_number()) && std::isfinite(yw.as_number()))
+					row_turn(e, yw.as_number(), pt.as_number(), 0);
 				localize(e);
 			}
 			json::Value comp = json::object();

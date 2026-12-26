@@ -65,7 +65,8 @@ end
 -- who chairs: its kit/seats, a seat the one its player sat on
 local function kids(c)
 	local l, at, ty = {}, {}, c.params.seat_type
-	if ty == "" and c.params.who == "chairs" then
+	-- ([KIT_PIECES] with a kit/board beside it: kinds of pieces and spots are none)
+	if ty == "" and (c.params.who == "chairs" or c:params_of("kit/board")) then
 		ty = "kit/seat"
 	end
 	for _, k in ipairs(c.children or {}) do
@@ -524,6 +525,7 @@ end
 
 return {
 	version = 1,
+	placeable = true, -- ([KIT_PIECES] added too: beside a kit/board, on what they lie)
 	reads_players = true,
 	reads_children = true,
 	about = {
@@ -554,7 +556,7 @@ return {
 			order = "The seats' order: join (as the players came, or sat down), random, name, or chair (who chairs: as the chairs are, by their ids; else join).",
 			min_seats = "Players a game needs to start.",
 			max_seats = "Seats at most (and one a child entity where it has any); the rest watch.",
-			seat_type = "Only the children with a component of this type are seats (a deck or the dice under the table are not); empty: every child (who chairs: kit/seat).",
+			seat_type = "Only the children with a component of this type are seats (a deck or the dice under the table are not); empty: every child (who chairs, or a kit/board on its entity: kit/seat).",
 			bots = "Bots take seats too.",
 			rounds = "Rounds in a game (0: until stop); free mode: each seat's.",
 			settle = "Seconds after the last done before the next turn or round (free mode: after the seat's own).",

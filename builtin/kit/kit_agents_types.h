@@ -28,7 +28,7 @@
 		"default = {}, not shared: {[by] = value}, each client sent its "
 		"own, nil in a client part until that player has a value; write "
 		"c.state.<key>[by] = value), neither of the two (the server's alone: "
-		"a secret), kept = "
+		"a secret), secret = true (no agent is told it either), kept = "
 		"true (not with per_player; play never resets it: Play, Stop, rounds and restarts keep it, only "
 		"clear_kept clears it, or one key of it; a game's best times by "
 		"c:name(by))}}, a value a number, string, bool or table "
@@ -61,7 +61,8 @@
 		"c:after(s, name, {player = by}) set it, else nil), "
 		"on_report(c, by, value) (its client part's kit.report: a "
 		"player's word, check it), "
-		"on_params(c, changed), on_remove(c). c: "
+		"on_params(c, changed), on_remove(c); beside a kit/board, its "
+		"rules (below). c: "
 		"c.id (its entity's), c.pos, c.params, c.state (read and write; a "
 		"round's start puts back every default but kept's), "
 		"c:send(id, input, value, by) (an input of an entity it reaches: its "
@@ -73,6 +74,57 @@
 		"and player), c:log(...) (get_log), "
 		"c:name(by), c:teleport({x, y, z}) (who set the run off). by: who "
 		"set it off, \"player:<id>\", \"bot:<id>\" or \"app\" (nobody). ";
+
+	// [KIT_PIECE_RULES] put_type's, get_guide's and the AI chat's
+	static const ss_ TYPE_BOARD_TEXT =
+		"A board game's rules: component = true, on the kit/board's entity, "
+		"added after the board. spots_for(c, piece, by) -> the spots it may "
+		"go to, {\"3,4\"...} ({}: none, as for the top of a stack nobody may "
+		"take from; nil: no opinion; one not in the list "
+		"is refused; a bot's move and the one at a timeout are the board's "
+		"own, a random one of these: do not make them) and/or may_move(c, "
+		"m, by) -> false, \"why\" (m = {piece, does = \"move\"|\"flip\"|"
+		"\"rotate\"|\"roll\", from, to}); they only answer (no state set, no act; "
+		"their c: id, params, state, now, players, name, log, board). What "
+		"was done comes as inputs, with no links: inputs = {moved = \"any\", "
+		"taken = \"any\", flipped = \"any\", rotated = \"any\", rolled = "
+		"\"any\", dealt = \"any\", shuffled = "
+		"\"string\", stuck = \"string\", turn = \"string\"} (those needed), "
+		"by who did it, the value {piece = its id, kind, from, to (spots), "
+		"x, y, from_x, from_y, seat} (rolled: {spot, faces = {\"3\", "
+		"\"5\"}}; dealt: {from, to, n = the most one got}; shuffled: the "
+		"spot); onto another's "
+		"cell: taken (that one), "
+		"then moved; stuck: the player of the turn (its value) has no move, "
+		"nor any piece left, nor dice it may roll (asked as a turn begins and "
+		"after a roll by hand). Dice are rolled as often as their player "
+		"likes unless may_move refuses it: once a turn, keep it in your "
+		"state. A button linked to kit/board's roll or deal may do it "
+		"several times before rolled comes, may_move not asked: link it to "
+		"an input of this type that calls b:roll once a turn. "
+		"c.board, b, in every handler: b.pieces (all in play), b:piece(id or "
+		"spot), b:at(x, y) (nil: empty), b:all(spot) (from the bottom up): "
+		"{id, kind (its key), name (its entity's), side (its seat), spot, x, "
+		"y (1, 1 the near left cell, seat 1's side; nil not on a cell, as a "
+		"supply's next piece, whose id is its spot's name; from_x and from_y "
+		"so too), seat, rot, face (a card's rank and suit too; nil in a question "
+		"from one who may not see it), up}; b:spot(x, y) -> its name, nil "
+		"off the board; b:near(spot), b:lines(dir), b:spots(); b:hand(by), a "
+		"spot, b:seat(by), "
+		"b:name(seat), b.seats (how many), b.stock[spot] (left in a supply); "
+		"b:move(piece, spot), b:take(piece), b:add(kind, spot), b:flip(piece) (into "
+		"its kind's flips_to, a man a king), "
+		"b:rotate(piece), b:shuffle(spot), b:deal(from, to, n), b:roll(spot) "
+		"-> {\"3\", \"5\"}, not told back to this type. A face is drawn "
+		"as its word, a card's as a playing card's, or by this type's client "
+		"part: draw_face(e, face, node, kind's name), with kit.shapes and "
+		"kit.text on node. Turns "
+		"(a kit/table there): kit/board's who \"turn\" (\"everyone\" lets all "
+		"move at any time); its turn_ends \"move\", or \"done\" "
+		"where a turn may have more moves (a second jump): the rules end "
+		"each by c:send(c.id, \"done\", nil, by). One may run out in mid-jump: "
+		"clear your own state on turn. The game's end: c:send(c.id, "
+		"\"stop\", \"over\").";
 
 	// A movement
 	static const ss_ TYPE_STEP_TEXT =
@@ -198,7 +250,7 @@
 		"the table's entity (add_component): it gets the table's "
 		"outputs as its own inputs, no links (began {{by, name, seat, "
 		"entity}...}, round n, turn by, all_done, timeout by: make "
-		"that seat's move, ended \"over\" or \"stopped\"; act on "
+		"that seat's move (a kit/board makes its own), ended \"over\" or \"stopped\"; act on "
 		"turn's and timeout's value, as they are by \"app\" for a "
 		"seat whose player is not here), sends c:send(c.id, \"done\", "
 		"nil, by) when a player's move is made, next (a seated by: "
@@ -428,7 +480,8 @@
 				TYPE_PLAYERS_TEXT+"\n\n"
 				"## The client part\n"+TYPE_CLIENT_TEXT+"\n"+
 				TYPE_CLIENT_PART_TEXT+"\n\n"
-				"## Board and card games\n"+TYPE_TABLE_TEXT+"\n";
+				"## Board and card games\n"+TYPE_TABLE_TEXT+"\n"+
+				TYPE_BOARD_TEXT+"\n";
 		std::set<ss_> people;
 		auto low = [](ss_ s){
 			for(char &c : s)

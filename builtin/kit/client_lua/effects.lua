@@ -254,6 +254,9 @@ buildat.sub_packet("kit:effect", function(data)
 	if src then
 		local p, o = src.position, d.offset or {0, 0, 0}
 		at = {p.x + o[1], p.y + o[2], p.z + o[3]}
+	else
+		-- [KIT_PIECES] at a board's spot: where this client's board has it
+		at = M.board_warp(at)
 	end
 	local made = burst(d, at)
 	light(d, at)
