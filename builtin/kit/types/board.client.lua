@@ -579,7 +579,8 @@ local function place(e, now)
 			while on[i] ~= r do
 				i = i + 1
 			end
-			if e.held ~= r.id and not (e.wait and e.wait.id == r.id) then
+			-- (one made anew in the hand or on its way, its kind another: to its spot)
+			if not q.a or e.held ~= r.id and not (e.wait and e.wait.id == r.id) then
 				local x, y, z, a, s = target(e, q, r.spot, i, #on, r.rot)
 				send(e, q, x, y, z, a, s, not now)
 				q.held = nil
@@ -588,7 +589,8 @@ local function place(e, now)
 			local lay = o.lay
 			q.spot, q.was, q.i, q.lay = r.spot, r.was, i, lay
 			q.top = i == #on or lay == "heap" or lay == "fan"
-			show(e, q, {down = r.down, face = e.faces[r.id] or o.seen == "all" and r.face, n = r.n,
+			local from = r.was and b:info(r.was) or o -- (one only laid: as there)
+			show(e, q, {down = r.down, face = e.faces[r.id] or from.seen == "all" and r.face, n = r.n,
 				under = lay == "pile" and i < #on - 1}, k, not now)
 			if not q.want and not e.moving[q] then
 				undraw(q)
@@ -914,14 +916,19 @@ end
 local function piece_under(e, hit)
 	local best, bd = nil, 1
 	for id, q in pairs(e.P) do
-		if q.at and not e.moving[q] then -- (one on its way: by its spot)
+		if q.lay == "fan" and q.a and not (e.wait and e.wait.id == id) then
+			-- (where it lies or is on its way to; the one over the others there; one
+			-- picked, moved up, where it was too)
+			local x, z = at_height(e, hit, q.y + 0.3 * (q.hi - q.lo) * q.s)
+			local dx, dz = L.turned(x - (q.x or q.at[1]), z - q.z, -q.a)
+			local up = e.pick == id and 0.3 * q.hd * q.s or 0
+			if math.abs(dx) < q.hw * q.s and dz < q.hd * q.s and dz > -q.hd * q.s - up and -q.i < bd then
+				best, bd = id, -q.i
+			end
+		elseif q.at and not e.moving[q] then -- (one on its way: by its spot)
 			local x, z = at_height(e, hit, q.at[2] + (q.top and 0.3 or 0) * (q.hi - q.lo) * q.at[5])
 			local d = math.sqrt((x - q.at[1]) ^ 2 + (z - q.at[3]) ^ 2) /
 					math.max(math.max(q.hw, q.hd) * q.at[5], 0.3 * e.b.cell * (q.s or 1))
-			if q.lay == "fan" then -- (the one over the others there)
-				local dx, dz = L.turned(x - q.at[1], z - q.at[3], -q.at[4])
-				d = math.abs(dx) < q.hw * q.at[5] and math.abs(dz) < q.hd * q.at[5] and -q.i or 1
-			end
 			-- (a pile's: its top one)
 			if d < bd and q.top then
 				best, bd = id, d
@@ -1040,7 +1047,7 @@ local part = {
 			return false
 		end
 		local b = e.b
-		if not id then -- (its piece still on its way there)
+		if not id and b:info(spot).lay ~= "fan" then -- (its piece still on its way there)
 			local l = b.on[spot] or {}
 			id = l[#l] and e.P[l[#l].id] and l[#l].id or nil
 		end
@@ -1049,7 +1056,7 @@ local part = {
 			-- A tap where the picked one may go, on another's piece too
 			local may, p, o = lit(e), b:piece(e.pick), id and b:piece(id)
 			local at = b:info(spot)
-			s.to = not id or may and may[spot] or p and o and not may and (at.lay == "one" and
+			s.to = not id and (not p or p.spot ~= spot) or may and may[spot] or p and o and not may and (at.lay == "one" and
 					(e.params.landing == "stack" or e.params.landing == "take" and
 					(o.side ~= p.side or o.side == 0)) or at.lay ~= "one" and p.spot ~= spot and
 					at.seen ~= "nobody") or false

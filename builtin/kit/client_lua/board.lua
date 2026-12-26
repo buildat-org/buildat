@@ -12,6 +12,7 @@
 --   phase kit/table's (nil: none beside it); state {pieces, faces, stock}
 --   random(n)  a whole number 1...n; at, yaw  the board's place in the world
 --   on_act(name, place, value)  an act done (an output, a rules' input)
+--   log(s)  a line to the log
 -- A piece is a row of the state `pieces`, one string: rows joined by ';', each
 --   <id><kind's letter><spot>[|f<n>][|t<degrees>][|r<n>][|d][|?<spot>]
 -- f: its face, the nth of its kind's, only where everyone may see it; t: how
@@ -451,9 +452,10 @@ function B:index()
 	return rows
 end
 
--- Who may see a piece's face: "all", a seat, or 0 (nobody)
+-- Who may see a piece's face: "all", a seat, or 0 (nobody). One only laid
+-- (confirm) can be taken back: as where it came from
 local function seen_by(b, r)
-	local o = b:info(r.spot)
+	local o = b:info(r.was or r.spot)
 	if r.down or not o or o.seen == "nobody" then
 		return 0
 	end
@@ -768,6 +770,11 @@ function B:shuffle(spot)
 	end
 end
 
+-- Where spot o is dealt from: that spot, or its seat's own of that name
+local function source(b, from, o)
+	return b:info(from) and from or b:info(from .. " " .. o.seat) and from .. " " .. o.seat
+end
+
 -- n from a spot's top to a spot, or to that of every seat ("hand"), one each in
 -- turn; as many as there are. With no arguments what the kit/spots' deal says
 function B:deal(from, to, n)
@@ -782,38 +789,54 @@ function B:deal(from, to, n)
 		end
 		return
 	end
+	from = tostring(from)
 	local l = {}
 	for _, o in ipairs(self.order) do
-		l[#l + 1] = (o.name == to or o.base == to) and o.name or nil
+		l[#l + 1] = (o.name == to or o.base == to) and o or nil
 	end
-	l[1] = l[1] or self:info(to) and to or nil
-	if not self:info(from) or not l[1] then
-		error("deal: no spot " .. tostring(l[1] and from or to), 2)
-	end
-	n = math.min(MAX, tonumber(n) or 1)
-	for _ = 1, n do
-		for _, name in ipairs(l) do
-			bring(self, from, name)
+	l[1] = l[1] or self:info(to)
+	for _, o in ipairs(l) do
+		if not source(self, from, o) then
+			error("deal: no spot " .. from, 2)
 		end
 	end
+	if not l[1] then
+		error("deal: no spot " .. tostring(to), 2)
+	end
+	n = math.min(MAX, tonumber(n) or 1)
+	local most, short = 0, 0 -- (what the one who got most got)
+	for i = 1, n do
+		for _, o in ipairs(l) do
+			if bring(self, source(self, from, o), o.name) then
+				most = i
+			else
+				short = short + 1
+			end
+		end
+	end
+	if short > 0 and self.d.log then
+		self.d.log(("deal: %s ran out: %d fewer to %s than asked for"):format(from, short, to))
+	end
 	if self.d.on_act then
-		self.d.on_act("dealt", self:world(from), {from = from, to = to, n = n})
+		self.d.on_act("dealt", self:world(from), {from = from, to = to, n = most})
 	end
 end
 
--- Every die on a die's spot, at once: their faces, {"3", "5"}
+-- Every die on a die's spot, at once: their faces, {"3", "5"} (the output's:
+-- of those that all may see)
 function B:roll(p)
 	check(self, "roll")
-	local r, faces = piece_arg(self, p, "roll"), {}
+	local r, faces, open = piece_arg(self, p, "roll"), {}, {}
 	for _, q in ipairs(self.on[r.spot]) do
 		if (self.kinds[q.k] or {}).die then
 			q.face, q.n = self:die(q.k), (q.n or 0) % 99 + 1
 			faces[#faces + 1] = self:obj(q).face
+			open[#open + 1] = q.o.up and q.o.face or nil
 		end
 	end
 	self.dirty = true
 	if self.d.on_act and faces[1] then
-		self.d.on_act("rolled", table.concat(faces, " "), {spot = r.spot, faces = faces})
+		self.d.on_act("rolled", table.concat(open, " "), {spot = r.spot, faces = faces})
 	end
 	return faces
 end
@@ -845,7 +868,11 @@ function B:start()
 		wrong(self, "taken_to: no kit/spot here is named \"" .. to .. "\"")
 	end
 	for _, o in ipairs(self.order) do
-		if o.deal > 0 and not self:info(o.from) then
+		if o.seen == "owner" and self.d.phase == nil then
+			wrong(self, o.base .. ": only its owner sees it, and nobody has a seat: no kit/table " ..
+					"on the board's entity")
+		end
+		if o.deal > 0 and not source(self, o.from, o) then
 			wrong(self, o.base .. ": deal_from: no kit/spot here is named \"" .. o.from .. "\"")
 			o.deal = 0
 		end

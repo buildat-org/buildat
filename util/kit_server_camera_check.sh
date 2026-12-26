@@ -496,7 +496,7 @@ elif phase == "play":
     assert "and 2 new screen sizes (0.3 s each): 6 at most" in refused("play_input", {"steps": [
         {"wait": 5.5}, {"picture": True, "width": 300, "height": 200}, {"picture": True,
         "width": 200, "height": 300}]})
-    assert "no parameter \"picture_at\"" in refused("play_input", {"picture_at": [0.1]})
+    assert "play_input has no argument \"picture_at\"" in refused("play_input", {"picture_at": [0.1]})
     # [KIT_AGENT_PICTURE_SIZE] a client part laying itself out by the screen's shape, looked at
     # 4 times a second (as Take It Easy's): a square at the top right, magenta on a portrait
     # screen, cyan on a landscape one, seen so in a landscape and a portrait picture;
