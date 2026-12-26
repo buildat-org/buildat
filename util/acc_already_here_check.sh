@@ -20,7 +20,8 @@
 #      admin's rights (Kit's edit rights);
 #   4. an app that lets guests in (hillclimb): a bare connection chooses
 #      "kick" and joins as a guest at once: a guest, and nothing more once
-#      the other client is gone.
+#      the other client is gone; one that joins by another account's agent
+#      token there, the same.
 # And kitboss's kept login is the login page's alone: a type's client part on
 # kitboss's client cannot read, write or lose it (3 logs in by it after).
 #   util/acc_already_here_check.sh
@@ -313,35 +314,52 @@ start_server "$t/hc.log" "STATUS Listening" 300 auto env BUILDAT_HILLCLIMB_FEATU
 	fail "hillclimb did not start ($t/hc.log)"
 CHECK_PIDS+=($SERVER_PID)
 python3 -I - "$here/util" "$SERVER_PORT" 2> "$t/raw.err" <<'P' ||
-import sys
+import json, sys
 sys.path.insert(0, sys.argv[1])
-from raw_client import Raw, until
+from raw_client import Raw, strs, until
 port = int(sys.argv[2])
 a, b = Raw(port), Raw(port)
 a.login("adm", "checkpass12")
 assert a.result()[0] == "", "adm not in"
 b.login("adm", "checkpass12")
 assert b.result()[0] == "HERE:adm", "not asked"
-sock, out = b.s, []
-b.s = type("", (), {"sendall": staticmethod(out.append)})
-b.send("accounts:here", "kick")
-b.send("accounts:guest")
-b.s = sock
-b.s.sendall(b"".join(out))
-r = b.result()
+def join_over(b, a, *sends): # its result, a's leave being waited for
+	sock, out = b.s, []
+	b.s = type("", (), {"sendall": staticmethod(out.append)})
+	for s in (("accounts:here", "kick"),) + sends:
+		b.send(*s)
+	b.s = sock
+	b.s.sendall(b"".join(out))
+	r = b.result()
+	if sends[-1][0] == "accounts:get_hello":
+		b.wait("accounts:hello")
+	def gone():
+		try:
+			a.read()
+		except (AssertionError, OSError):
+			return True
+	until(gone, "the older client's leave")
+	Raw(port) # (that leave handled by the time this one is served)
+	assert "accounts:login_result" not in b.quiet(), "the login completed over " + r[2]
+	return r
+r = join_over(b, a, ("accounts:guest",))
 assert r[0] == "" and r[2].startswith("guest"), r
-def gone():
-	try:
-		a.read()
-	except (AssertionError, OSError):
-		return True
-until(gone, "the older client's leave")
-Raw(port) # (that leave handled by the time this one is served)
-assert "accounts:login_result" not in b.quiet(), "the login completed over the guest"
+# (adm's own login after it: none is left waiting)
+a = Raw(port)
+a.login("adm", "checkpass12")
+assert a.result()[0] == "", "adm not in again"
+a.send("accounts:admin", b"\1" + strs("add", "bob", "checkpass12") + b"\0")
+a.send("accounts:agent:req", {"id": 1, "cmd": "make", "scope": "builder", "label": "x", "account": "bob"})
+token = json.loads(a.wait("accounts:agent:res"))["result"]["token"]
+b = Raw(port)
+b.login("adm", "checkpass12")
+assert b.result()[0] == "HERE:adm", "not asked again"
+r = join_over(b, a, ("accounts:agent_token", token), ("accounts:get_hello",))
+assert r[0] == "" and r[2] == "bob", r
 P
 	fail "a guest over a waiting login: $(tail -1 "$t/raw.err") ($t/raw.err, $t/hc.log)"
-[ "$(grep -ac "adm joined from" "$t/hc.log")" = 1 ] || fail "adm joined twice ($t/hc.log)"
-echo "ok: a guest's join ends the login that waited"
+[ "$(grep -ac "adm joined from" "$t/hc.log")" = 2 ] || fail "adm joined over another name ($t/hc.log)"
+echo "ok: a guest's join, and an agent token's, ends the login that waited"
 kill -INT "$SERVER_PID" 2>/dev/null
 wait "$SERVER_PID" 2>/dev/null
 echo "PASS: an account here already: asked once proved; kick (the state saved and loaded across), guest (tied to the account) and Leave (no automatic sign-in); a wrong password not asked; a kicked client stays out; a guest's join ends a waiting login; a kept login is the login page's alone"

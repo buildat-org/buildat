@@ -2385,6 +2385,9 @@ struct Module: public interface::Module, public Interface
 		if(pit == m_peers.end() || pit->second.here_name.empty())
 			return;
 		Peer &peer = pit->second;
+		// Joined another way while it waited (an agent token): that stands
+		if(!peer.name.empty())
+			return peer.here_name.clear();
 		const ss_ name = peer.here_name;
 		if(find_peer(name)){
 			log_i(MODULE, "%s from %s: here again meanwhile, asked again",
