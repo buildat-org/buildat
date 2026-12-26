@@ -851,6 +851,9 @@ struct Module: public interface::Module
 		ss_ from;
 		m_save->store("world_menu")->get("template", from);
 		o.set("board_game", m_board_games.count(from) != 0);
+		ss_ made;
+		m_save->store("workbench")->get("made", made);
+		o.set("made", made);
 		o.set("notice", notice && o.get("changed").is_true() &&
 				seen != json::jstr(o, "hash"));
 		if(said)
@@ -1236,6 +1239,8 @@ struct Module: public interface::Module
 			h.local_types_path = dir+"/types";
 			h.opens_in_edit = true;
 			h.opens_in_play = board;
+			if(board) // (this one, not another of its name)
+				m_save->store("workbench")->set("made", itos(time(nullptr)));
 			log_i(MODULE, "workbench: the project from the template %s", cs(from));
 		}
 		const auto rt = reset_types ? m_templates.find(from) : m_templates.end();

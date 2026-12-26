@@ -429,9 +429,11 @@ kit.controls{camera = camera_node, capture = capture,
 	buttons = {{"Menu", function() menu.open() end}}}
 -- [KIT_BOARD_START] What to do next, for who made a board game (template.
 -- board_game) and may edit it: a bar at the bottom in play, over the touch
--- bars, what is framed clear of it (kit.set_app_bar). Its × puts it away for this game on
--- this machine; the pause menu has both all the same
+-- bars, what is framed clear of it (kit.set_app_bar). Its × puts it away for
+-- this game on this machine (template.made: a new one of the same name has it
+-- again); the pause menu has both all the same
 local next_bar, next_key, next_off, inviting = nil, nil, nil, false
+local next_seen = false
 local function next_name()
 	return "next_off_" .. project:gsub("[^%w_%-]", function(c)
 		return string.format(".%02x", c:byte())
@@ -442,7 +444,7 @@ local function next_steps()
 			not editing and settled and not menu.held() and not inviting and
 			project ~= ""
 	if want and next_off == nil then
-		next_off = buildat.storage_read(next_name()) ~= nil
+		next_off = buildat.storage_read(next_name()) == template.made
 	end
 	local invite = accounts and accounts.can_invite() or false
 	local r = magic.ui.root
@@ -461,9 +463,10 @@ local function next_steps()
 		return
 	end
 	-- (Kit's "You may edit here" is the bar's own to say)
-	if (template.said or "") == "" then
+	if (template.said or "") == "" and not next_seen then
 		ui_utils.close_notification()
 	end
+	next_seen = true
 	local w = magic.ui.root:CreateChild("Window")
 	w.defaultStyle = magic.cache:GetResource("XMLFile",
 			"ui_utils/res/style.xml")
@@ -496,13 +499,13 @@ local function next_steps()
 			end
 			inviting = true
 			menu.hold(back)
-			accounts.invite_page(back)
+			accounts.open_invite(back)
 		end)
 	end
 	add("Change this game", function() kit.edit_first("kit/board") end)
 	add("×", function()
 		next_off = true
-		buildat.storage_write(next_name(), "1")
+		buildat.storage_write(next_name(), template.made)
 	end)
 	w:SetAlignment(magic.HA_CENTER, magic.VA_BOTTOM)
 	local x = (r.width - w.width) / 2

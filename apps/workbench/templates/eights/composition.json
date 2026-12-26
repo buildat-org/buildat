@@ -5,7 +5,7 @@
 		{"id": 2, "name": "world", "kind": "scene"},
 		{"id": 3, "parent": 1, "name": "game rules", "components": [{"type": "kit/game_rules", "version": 2, "params": {"peaceful": true, "slots": 0, "hotbar": 0, "show_health": false}}]},
 		{"id": 4, "parent": 1, "name": "the view", "components": [{"type": "kit/controls", "version": 1, "params": {"camera": "top_down", "angle": 72, "body": false, "frame": 5, "frame_margin": 0}}]},
-		{"id": 5, "parent": 2, "name": "card table", "pos": [0, 0, 0], "components": [{"type": "kit/board", "version": 1, "params": {"grid": "none", "who": "turn", "turn_ends": "done"}}, {"type": "kit/table", "version": 1, "params": {"mode": "order", "settle": 0.2, "follow": "none", "min_seats": 2, "max_seats": 6, "bots": true, "late": "bot"}, "links": [{"output": "says", "to": 15, "input": "value"}, {"output": "ended", "to": 16, "input": "show"}, {"output": "began", "to": 16, "input": "hide"}]}, {"type": "local/eights", "version": 1, "params": {}, "links": [{"output": "won", "to": 15, "input": "value"}, {"output": "won", "to": 17, "input": "add"}]}, {"type": "kit/part", "version": 1, "params": {"size": [4.4, 0.3, 2.8], "color": "#2f5a44", "collision": false}}]},
+		{"id": 5, "parent": 2, "name": "card table", "pos": [0, 0, 0], "components": [{"type": "kit/board", "version": 1, "params": {"grid": "none", "who": "turn", "turn_ends": "done"}}, {"type": "kit/table", "version": 1, "params": {"mode": "order", "settle": 0.2, "follow": "none", "new_game": true, "min_seats": 2, "max_seats": 6, "bots": true, "late": "bot"}, "links": [{"output": "says", "to": 15, "input": "value"}]}, {"type": "local/eights", "version": 1, "params": {}, "links": [{"output": "won", "to": 15, "input": "value"}, {"output": "won", "to": 16, "input": "add"}]}, {"type": "kit/part", "version": 1, "params": {"size": [4.4, 0.3, 2.8], "color": "#2f5a44", "collision": false}}]},
 		{"id": 6, "parent": 2, "name": "the table under it", "pos": [0, -0.35, 8], "components": [{"type": "kit/part", "version": 1, "params": {"size": [60, 0.4, 60], "color": "#8a6444", "collision": false}}]},
 		{"id": 7, "parent": 2, "name": "start", "pos": [0, -3, 0], "components": [{"type": "kit/spawner", "version": 2, "params": {"players": true}, "links": [{"output": "spawned", "to": 5, "input": "start"}]}]},
 		{"id": 8, "parent": 5, "name": "its rim", "pos": [0, -0.04, 0], "components": [{"type": "kit/part", "version": 1, "params": {"size": [4.8, 0.24, 3.2], "color": "#5a3a22", "collision": false}}]},
@@ -13,11 +13,10 @@
 		{"id": 10, "parent": 5, "name": "deck", "pos": [-0.7, 0.15, 0], "components": [{"type": "kit/spot", "version": 1, "params": {"holds": "c", "seen": "nobody"}}]},
 		{"id": 11, "parent": 5, "name": "pile", "pos": [0.7, 0.15, 0], "components": [{"type": "kit/spot", "version": 1, "params": {"deal": 1, "deal_from": "deck"}}]},
 		{"id": 12, "parent": 5, "name": "hand", "pos": [0, 0.15, -2], "components": [{"type": "kit/spot", "version": 1, "params": {"seat": "each", "lay": "fan", "seen": "owner", "deal": 7, "deal_from": "deck"}}]},
-		{"id": 13, "parent": 2, "name": "the first bot", "pos": [-1, -3, 0], "components": [{"type": "kit/bot", "version": 1, "params": {}}]},
-		{"id": 14, "parent": 2, "name": "the second bot", "pos": [1, -3, 0], "components": [{"type": "kit/bot", "version": 1, "params": {}}]},
+		{"id": 13, "parent": 2, "name": "the first bot", "pos": [-1, -3, 0], "components": [{"type": "kit/bot", "version": 1, "params": {}}, {"type": "kit/score", "version": 1, "params": {}}]},
+		{"id": 14, "parent": 2, "name": "the second bot", "pos": [1, -3, 0], "components": [{"type": "kit/bot", "version": 1, "params": {}}, {"type": "kit/score", "version": 1, "params": {}}]},
 		{"id": 15, "parent": 2, "name": "whose turn", "components": [{"type": "kit/ui_text", "version": 2, "params": {"text": "{value}", "y": 2, "size": 3.2}}]},
-		{"id": 16, "parent": 2, "name": "new game", "components": [{"type": "kit/ui_button", "version": 2, "params": {"label": "New game", "anchor": "top", "y": 11, "size": 2.8, "background": "#2f7a4ce0", "shown": false}, "links": [{"output": "pressed", "to": 5, "input": "start"}]}]},
-		{"id": 17, "parent": 2, "name": "wins", "components": [{"type": "kit/scoreboard", "version": 2, "params": {"title": "Wins"}}]}
+		{"id": 16, "parent": 2, "name": "wins", "components": [{"type": "kit/scoreboard", "version": 2, "params": {"title": "Wins"}}]}
 	],
-	"next_id": 18
+	"next_id": 17
 }

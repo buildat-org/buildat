@@ -674,7 +674,7 @@ function M.actions(log)
 				category = "app", order = 149,
 				icon = "own:launch_menu/res/icon_board.png",
 				description = "Pick one and play it at once in this page: " ..
-						"checkers, chess, cards or a blank table",
+						"checkers, chess, cards or an empty table",
 				run = function() __buildat_web_go_local(app, "board") end}
 		end
 	end

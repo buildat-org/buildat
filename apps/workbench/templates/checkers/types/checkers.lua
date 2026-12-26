@@ -42,7 +42,9 @@ return {
 	inputs = {began = "any", moved = "any", turn = "string", stuck = "string"},
 	outputs = {won = "string"},
 	spots_for = function(c, p)
-		if c.state.on ~= 0 and c.state.on ~= p.id then
+		-- (none of that piece with the board set up anew in between)
+		local on = c.board:piece(c.state.on)
+		if on and on.id ~= p.id and on.side == p.side and #goes(c.board, on, 2) > 0 then
 			return {}
 		end
 		return goes(c.board, p, any(c.board, p.side, 2) and 2 or 1)

@@ -32,7 +32,7 @@ return {
 		local b = c.board
 		if input ~= "stuck" then -- (stuck, with every card in the hands: a pass)
 			if #b:all(b:hand(by)) == 0 then
-				c:emit("won", c:name(by) .. " won")
+				c:emit("won", b:name(b:seat(by)) .. " won")
 				return c:send(c.id, "stop", "over")
 			end
 			if #b:all("deck") == 0 then -- the pile but its top turned over
