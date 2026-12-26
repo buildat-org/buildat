@@ -1683,9 +1683,7 @@ else:
             l.cmd("event kit_click_at %g %g %g" % (TAB[0] + (x - 4.5) * 0.3, TAB[1] + 0.05,
                 TAB[2] + (y - 4.5) * 0.3), "frames 4")
     for l in boss, bob: # (not the end of one before it)
-        l.wait("kit: frame blend to entity %d " % table, 20)
-        l.mark()
-        l.wait("kit: frame blend done", 20)
+        l.wait(r"kit: frame blend to entity %d [\s\S]*kit: frame blend done" % table, 20)
     cell(boss, "3,3", "4,4")
     has("a move from the chair", "w4,4", "-3,3")
     cell(bob, "6,6", "5,5")

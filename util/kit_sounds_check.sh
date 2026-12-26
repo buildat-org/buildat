@@ -177,7 +177,7 @@ wait_log 10000 kit: sound kit/click at
 wait_log_any 10000 kit: sound kit/pickup at
 wait_log_any 10000 kit: vibration [60]: off, or none here
 event kit_use 8
-sync 3000
+wait_log 10000 kit: slots: 1:kit/sword
 event kit_hold kit/sword
 sync 2000
 event kit_hit 7
