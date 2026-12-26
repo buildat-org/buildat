@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~3 min (2026-11-18)
-# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua
+# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/accounts/client_lua/accounts.lua builtin/accounts/client_lua/admin_pages.lua util/raw_client.py
 # [ACC_ALREADY_HERE] A login of an account that is here on another client
 # already, on a fresh Workbench save (guests off). The admin (kitboss),
 # kept logged in, places a spawner of players, a giver of kit/pickaxe,
@@ -17,7 +17,10 @@
 #      no question; the kept login (a copy of kitboss's storage) is asked,
 #      chooses Leave, gets the login form with no sign-in of its own and
 #      logs in there as kitbob; a fourth client kicks out K0 and has the
-#      admin's rights (Kit's edit rights).
+#      admin's rights (Kit's edit rights);
+#   4. an app that lets guests in (hillclimb): a bare connection chooses
+#      "kick" and joins as a guest at once: a guest, and nothing more once
+#      the other client is gone.
 #   util/acc_already_here_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -268,5 +271,46 @@ want "$t/k0.log" "leave: Left the server: Logged in from another client"
 echo "ok: a new client kicked out kitboss's and has the admin's rights"
 kill -INT "$SERVER_PID" 2>/dev/null
 wait "$SERVER_PID" 2>/dev/null
-echo "PASS: an account here already: asked once proved; kick (the state saved and loaded across), guest (tied to the account) and Leave (no automatic sign-in); a wrong password not asked; a kicked client stays out"
+
+# 4. "kick" and the guest's join in one write, so both are read before the
+# older client's leave
+mkdir -p "$t/hc"
+echo "name adm checkpass12" > "$t/hc/first_admin"
+start_server "$t/hc.log" "STATUS Listening" 300 auto env BUILDAT_HILLCLIMB_FEATURES=0 \
+	bin/buildat_server -m ../apps/hillclimb -D "$t/hc" -l 3 ||
+	fail "hillclimb did not start ($t/hc.log)"
+CHECK_PIDS+=($SERVER_PID)
+python3 -I - "$here/util" "$SERVER_PORT" 2> "$t/raw.err" <<'P' ||
+import sys
+sys.path.insert(0, sys.argv[1])
+from raw_client import Raw, until
+port = int(sys.argv[2])
+a, b = Raw(port), Raw(port)
+a.login("adm", "checkpass12")
+assert a.result()[0] == "", "adm not in"
+b.login("adm", "checkpass12")
+assert b.result()[0] == "HERE:adm", "not asked"
+sock, out = b.s, []
+b.s = type("", (), {"sendall": staticmethod(out.append)})
+b.send("accounts:here", "kick")
+b.send("accounts:guest")
+b.s = sock
+b.s.sendall(b"".join(out))
+r = b.result()
+assert r[0] == "" and r[2].startswith("guest"), r
+def gone():
+	try:
+		a.read()
+	except (AssertionError, OSError):
+		return True
+until(gone, "the older client's leave")
+Raw(port) # (that leave handled by the time this one is served)
+assert "accounts:login_result" not in b.quiet(), "the login completed over the guest"
+P
+	fail "a guest over a waiting login: $(tail -1 "$t/raw.err") ($t/raw.err, $t/hc.log)"
+[ "$(grep -ac "adm joined from" "$t/hc.log")" = 1 ] || fail "adm joined twice ($t/hc.log)"
+echo "ok: a guest's join ends the login that waited"
+kill -INT "$SERVER_PID" 2>/dev/null
+wait "$SERVER_PID" 2>/dev/null
+echo "PASS: an account here already: asked once proved; kick (the state saved and loaded across), guest (tied to the account) and Leave (no automatic sign-in); a wrong password not asked; a kicked client stays out; a guest's join ends a waiting login"
 # vim: set noet ts=4 sw=4:

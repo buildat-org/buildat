@@ -2371,7 +2371,6 @@ struct Module: public interface::Module, public Interface
 		}
 		if(choice != "guest")
 			return;
-		peer.here_name.clear();
 		join_guest(packet.sender, peer, name);
 	}
 
@@ -2448,6 +2447,11 @@ struct Module: public interface::Module, public Interface
 		log_i(MODULE, "%zu joined as a guest, %s, from %s%s", (size_t)id,
 				cs(name), cs(peer.address), of.empty() ? "" :
 				cs(", proved as "+of+", which is here already"));
+		// The later choice stands, as on_login()'s: a login waiting for the
+		// account's other clients to leave does not complete over this
+		peer.here_name.clear();
+		peer.here_invited.clear();
+		peer.here_leaving.clear();
 		peer.name = name;
 		peer.guest = true;
 		peer.guest_of = of;
