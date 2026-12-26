@@ -18,8 +18,11 @@
 #      until one is drawn face up;
 #   7. a board for each of three seats, each client's own layout, supplies;
 #      the third an agent playing by its picture: a drag, two taps;
+#   7b. all at once by one tap each, with a bot of no look: hidden from the
+#      others till all are done, then marks, labels and names by the boards;
 #   8. in a room: two play from their chairs; each_seat's boards at their
-#      chairs, by clicks where in the world their cells are to be;
+#      chairs, by clicks where in the world their cells are to be (on a phone
+#      their own alone);
 #   9. a hostile client's part, what it reports two at a time: nothing done
 #      that the board's own part could not have asked for;
 #  10. rules that fail, are off or have may_move alone; a setup's faults said.
@@ -391,6 +394,7 @@ return {
 		end
 		local p, jumped = b:piece(v.piece), math.abs(v.y - v.from_y) == 2
 		c.state.on = 0
+		b:mark(p, "moved") -- (a word: for a draw_face alone)
 		if jumped then b:take(b:at((v.x + v.from_x) / 2, (v.y + v.from_y) / 2)) end
 		if p.name == "man" and p.y == (p.side == 1 and 8 or 1) then
 			b:flip(p)
@@ -437,6 +441,34 @@ return {
 		c:send(c.id, "done", nil, by)
 	end,
 }"""
+WORDS = """-- All at once: each one's piece to the middle of their own board; then marked
+return {
+	version = 1, component = true,
+	inputs = {began = "any", round = "number", moved = "any", all_done = "any"},
+	outputs = {first = "string"},
+	state = {gaps = {default = {}}},
+	spots_for = function(c, p, by)
+		return p.seat == c.board:seat(by) and not p.x and {"2,2 " .. p.seat} or {}
+	end,
+	on_input = function(c, input, v, by)
+		local b = c.board
+		if input == "began" then
+			c.state.gaps = {[2] = 1, [5] = 1}
+			c:emit("first", v[1].by)
+		elseif input == "round" then
+			for i = 1, v == 1 and b.seats or 0 do b:add("m", "next " .. i) end
+		elseif input == "moved" then
+			c:log("moved " .. v.seat)
+			c:send(c.id, "done", nil, by)
+		else
+			for i = 1, b.seats do
+				b:mark(b:piece("2,2 " .. i), "#e040e0")
+				b:label(i, "7 points")
+			end
+			b:mark("1,1 1", "#40e0e0")
+		end
+	end,
+}"""
 SPY = """return {
 	on_state = function(e, key)
 		local v = e:shown(key)
@@ -445,7 +477,7 @@ SPY = """return {
 			for k, x in pairs(v) do l[#l + 1] = tostring(k) .. "=" .. tostring(x) end
 			v = table.concat(l, ",")
 		end
-		if key == "pieces" or key == "faces" or key == "mine" or key == "lit" then e:log("spy " .. key .. " " .. tostring(v)) end
+		if key == "pieces" or key == "faces" or key == "mine" or key == "lit" or key == "view" then e:log("spy " .. key .. " " .. tostring(v)) end
 	end}"""
 
 def save_ids():
@@ -564,6 +596,7 @@ elif part == "b":
     bob = join("kitbob", "412x915", BUILDAT_TOUCH="1")
     has("as before the restart", "b5,5", "-6,6", "-7,7", "w2,2")
     has("kitbob's too", "b5,5", l=bob)
+    assert "b5,5|mmoved" in state(table, "kit/board")["pieces"], "a piece's mark kept"
     boss.fit()
     boss.drag("2,2", "3,3")
     has("the game goes on", "w3,3", "-2,2")
@@ -1142,6 +1175,75 @@ else:
     bob.shot("each_phone")
     boss.still("each seat's board")
     ok("a board for each seat, laid out by the screen's shape")
+    # ---- 7b. Everyone at once, hidden: one tap a move, marks, labels, names
+    call("stop")
+    call("put_type", {"name": "bad", "source": "return {version = 1, component = true, params = {n = {default = 1}}}"},
+        error=True)
+    call("delete", {"id": table})
+    put("words", WORDS)
+    table = placed("kit/part", {"size": [9, 0.3, 5], "color": "#3a5a4a"}, pos=AT)
+    add(table, "kit/board", {"columns": 3, "rows": 3, "each_seat": True, "hide_moves": True, "turn_ends": "done",
+        "squares": "#506878"})
+    man = placed("kit/part", {"size": [0.6, 0.2, 0.6], "color": "#e8e4d8"}, pos=[0, 45, 0], parent=table)
+    add(man, "kit/piece", {"key": "m", "does": "rotate"})
+    placed("kit/spot", {"lay": "one", "seat": "each"}, pos=[-2.2, TOP, 0], parent=table, name="next")
+    add(table, "local/spy")
+    add(table, "local/words")
+    add(table, "kit/table", {"max_seats": 3, "bots": True, "settle": 0.1})
+    text = placed("kit/ui_text", {"text": "First: {value:name}"}, pos=AT)
+    call("link", {"id": table, "comp": 3, "output": "first", "to": text, "input": "value"})
+    set_p(ctl, {"frame": 0}) # (framed by the link alone)
+    call("link", {"id": table, "comp": 4, "output": "frame", "to": ctl, "input": "frame"})
+    bot = int(re.search(r"kit/bot as (\d+)", call("place_prefab", {"prefab": "kit/bot", "pos": [0, 36, 0]})[0])[1])
+    set_p(bot + 1, {"name": "Robo", "own_look": False}, 1)
+    boss.mark()
+    srv.mark()
+    call("start")
+    boss.wait("kit: framed entity %d" % table)
+    call("try_input", {"id": table, "input": "start"})
+    names = [x.strip() for x in srv.wait(r"kit/table %d: began (.*)" % table)[1].split(",")]
+    B, C = names.index("kitboss") + 1, names.index("kitcat") + 1
+    srv.wait("local/words %d: state gaps: its number keys have gaps" % table)
+    boss.wait('shown: "First: %s"' % re.sub(r" \d+$", "", names[0]))
+    call("try_input", {"id": text, "input": "value", "value": "player:99999"})
+    boss.wait('shown: "First: somebody"')
+    has("a piece for each", "mnext %d" % B, "mnext %d" % C)
+    def one_tap(l):
+        """Where the spot lit for the piece picked by itself is, tapped"""
+        def lit():
+            im = Image.open(l.shot("words_lit" + "_phone" * l.touch)).convert("RGB")
+            return [(x, y) for y in range(0, im.height, 2) for x in range(0, im.width, 2)
+                if max(abs(a - b) for a, b in zip(im.getpixel((x, y)), (0x48, 0xb0, 0x70))) < 16]
+        p = until(lit, "a lit spot")
+        p = p[len(p) // 2]
+        l.cmd(("tap %d %d" if l.touch else "mouse_pos %d %d") % p, "frames 4",
+            *([] if l.touch else ["mouse_down left", "frames 2", "mouse_up left"]), "sync 10000")
+    boss.wait("spy lit .*")
+    call("try_input", {"id": table, "input": "rotate", "value": "next %d" % B, "as": "kitboss"})
+    boss.wait(r"spy view .*mnext %d\|t90" % B)
+    bob.none(r"spy .*\|t90")
+    boss.still("a bot with no look of its own")
+    one_tap(boss)
+    boss.wait(r"spy view .*m2,2 %d" % B)
+    srv.wait("local/words %d: moved %d" % (table, B))
+    has("not shown to all", "mnext %d" % B, "-2,2 %d" % B)
+    bob.none(r"spy .*m2,2 %d" % B)
+    boss.shot("words_hidden")
+    bob.shot("words_hidden_phone")
+    one_tap(bob)
+    has("shown as all are done", "m2,2 %d" % B, "m2,2 %d" % C, l=bob)
+    st = state(table, "kit/board")
+    assert "2,2 %d|t90|m#e040e0" % B in st["pieces"] and st["marks"] == {"1,1 1": "#40e0e0"} and \
+        st["labels"] == {str(i + 1): "7 points" for i in range(len(names))}, st
+    for l in boss, bob:
+        im = Image.open(until(lambda: l.shot("words_%s" % ("phone" if l.touch else "end")), "")).convert("RGB")
+        lit = [sum(1 for q in im.getdata() if max(abs(a - b) for a, b in zip(q, c)) < 40)
+            for c in ((0xe0, 0x40, 0xe0), (0x40, 0xe0, 0xe0))]
+        assert min(lit) > 30, ("the marks' pixels", lit)
+    call("try_input", {"id": table, "input": "stop"})
+    call("try_input", {"id": table, "input": "start"})
+    until(lambda: not any(state(table, "kit/board")[k] for k in ("marks", "labels")), "no marks in a new game")
+    ok("all at once, each move by one tap and hidden till all are done; marks, labels, a name, the frame")
     # ---- 8. In a room: two at the checkers from their chairs, a third walks by
     call("stop")
     set_p(ctl, {"frame": 0, "camera": "first_person", "body": True})
@@ -1186,8 +1288,10 @@ else:
             x, y = [int(v) for v in s.split(",")]
             l.cmd("event kit_click_at %g %g %g" % (TAB[0] + (x - 4.5) * 0.3, TAB[1] + 0.05,
                 TAB[2] + (y - 4.5) * 0.3), "frames 4")
-    boss.wait("kit: frame blend done")
-    bob.wait("kit: frame blend done", 20)
+    for l in boss, bob: # (not the end of one before it)
+        l.wait("kit: frame blend to entity %d " % table, 20)
+        l.mark()
+        l.wait("kit: frame blend done", 20)
     cell(boss, "3,3", "4,4")
     has("a move from the chair", "w4,4", "-3,3")
     cell(bob, "6,6", "5,5")
@@ -1210,8 +1314,8 @@ else:
     call("try_input", {"id": ring, "input": "start"})
     srv.wait(r"kit/table %d: began kitboss, kitcat" % ring)
     boss.mark()
-    def own(l, yaw, pool, x, y):
-        right, near = (x - 2.5) * 0.3, (y - 2.5) * 0.3 - 1.275
+    def own(l, yaw, pool, x, y, ring=1.275, size=1):
+        right, near = (x - 2.5) * 0.3 * size, (y - 2.5) * 0.3 * size - ring
         a = math.radians(yaw)
         for dx, dz in ((("rgy".index(pool) - 1) * 0.39, 0),
                 (right * math.cos(a) + near * math.sin(a), near * math.cos(a) - right * math.sin(a))):
@@ -1221,6 +1325,27 @@ else:
         own(bob, 90, pool, x, y)
         has("a tile where each one's board is", *("%s%d,%d %d" % (pool, x, y, q) for q in (1, 2)))
     boss.shot("ring_chair")
+    # (on the tall phone their own board alone framed)
+    bob.wait("kit: frame box eased to entity %d" % ring)
+    bob.shot("ring_chair_phone")
+    at = []
+    for x in (1, 4):
+        bob.mark()
+        own(bob, 90, "g", x, 2)
+        at.append([int(m) for m in re.findall(r"kit: a click at (-?\d+),", until(lambda: len(re.findall(
+            r"kit: a click at", bob.text())) == 2 and bob.text(), "two clicks"))][1])
+    assert at[1] - at[0] > 412 * 0.35, ("their own board on the phone", at)
+    # (on a smaller table: smaller, whole on it, for the server too)
+    set_p(ring, {"size": [3, 0.1, 3]})
+    for l in boss, bob:
+        l.cmd("frames 10", "sync 10000")
+    own(boss, 0, "y", 4, 1, 1.0575, 0.7)
+    own(bob, 90, "y", 4, 1, 1.0575, 0.7)
+    has("a tile on each one's smaller board", "y4,1 1", "y4,1 2")
+    call("try_input", {"id": ring, "input": "move", "value": {"piece": "4,1 1", "to": "1,4 1"}})
+    x, y, z = [float(v) for v in re.findall(r'"moved",\[([^\]]+)\]\]\],"id":%d,' % ring,
+        call("get_events")[0])[-1].split(",")]
+    assert abs(x - RING[0] + 0.315) < 0.01 and abs(z - RING[2] + 0.7425) < 0.01, ("moved to", x, z)
     for name, pos, at in (("room", [-2.5, 3.2, -2], [2, 1, 2.5]), ("ring", [5, 4.2, -1.5], [5.6, 1.2, 1.8])):
         call("get_view", {"pos": pos, "look_at": at, "width": 960, "height": 600})[1][0].save(
             "%s/%s.png" % (out, name))

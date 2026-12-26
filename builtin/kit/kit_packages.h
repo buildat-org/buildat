@@ -1885,7 +1885,8 @@
 		if(board){
 			const size_t bc = board - &e.comps[0];
 			const json::Value &bs = bfx.get("set");
-			for(const char *k : {"pieces", "faces", "mine", "stock"}){
+			for(const char *k : {"pieces", "faces", "mine", "stock", "marks", "labels",
+					"hidden", "view"}){
 				if(bs.get(k).is_undefined())
 					continue;
 				board->state.set(k, bs.get(k));

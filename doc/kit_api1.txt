@@ -669,6 +669,7 @@ type kit/board param columns | {"default": 8, "kind": "number", "max": 32, "min"
 type kit/board param confirm | {"default": false, "kind": "bool"}
 type kit/board param each_seat | {"default": false, "kind": "bool"}
 type kit/board param grid | {"choices": ["square", "hex", "none"], "default": "square", "kind": "string"}
+type kit/board param hide_moves | {"default": false, "kind": "bool"}
 type kit/board param landing | {"choices": ["take", "stack", "refuse"], "default": "take", "kind": "string"}
 type kit/board param rows | {"default": 8, "kind": "number", "max": 32, "min": 1}
 type kit/board param setup | {"default": "", "kind": "string"}
@@ -677,6 +678,7 @@ type kit/board param taken_to | {"default": "", "kind": "string"}
 type kit/board param turn_ends | {"choices": ["move", "done"], "default": "move", "kind": "string"}
 type kit/board param turn_to_me | {"default": true, "kind": "bool"}
 type kit/board param who | {"choices": ["everyone", "owner", "turn"], "default": "everyone", "kind": "string"}
+type kit/board input all_done | number
 type kit/board input back | string
 type kit/board input began | any
 type kit/board input confirm | none
@@ -702,12 +704,16 @@ type kit/board output shuffled | string
 type kit/board output stuck | string
 type kit/board output taken | position
 type kit/board state faces
+type kit/board state hidden
+type kit/board state labels | shared
 type kit/board state laid
 type kit/board state lit | per_player
+type kit/board state marks | shared
 type kit/board state mine | per_player
 type kit/board state n
 type kit/board state pieces | shared
 type kit/board state stock | shared
+type kit/board state view | per_player
 type kit/bot | version 1
 type kit/bot handlers | on_input on_start on_timer on_ui
 type kit/bot param aim | {"default": 75, "kind": "number", "max": 100, "min": 0}

@@ -871,10 +871,14 @@ local function update_turned()
 	end
 	-- [KIT_VEHICLE_MOVEMENTS] the steered ones that are no free object: their nodes
 	-- moved as an object's members are
+	-- ([KIT_STILL_FRAMES] C.may_go: some may start by the clock alone, not one
+	-- that its own track alone moves: its keys bring a frame)
+	C.may_go = next(links) ~= nil
 	local st = C.ctl and C.ctl.steered
 	for _, o in ipairs(type(st) == "table" and st or {}) do
 		if type(o[2]) == "table" and #o[2] > 0 then
 			links[o[1]] = o[2]
+			C.may_go = C.may_go or #o[2] > 1
 		end
 	end
 	-- (what was moved and is no more goes back in M.moving_tick)
@@ -924,7 +928,8 @@ end, 3600) -- (once a second while anything can move: no frame by it)
 
 -- [KIT_VEHICLE_MOVEMENTS] A steered one's keys (move.lua's M.tracks), as kit.cpp's
 -- send_tracks: "<id> <gen> <t> <x> <y> <z> <yaw> <pitch> <roll>...;..." (a new gen
--- starts it over); kept for 5 s
+-- starts it over); kept for 5 s. ([KIT_STILL_FRAMES] ten a second also of one that
+-- stands: a frame only where the last key is elsewhere)
 C.track_gen = {}
 buildat.sub_packet("kit:track", function(data)
 	for part in data:gmatch("[^;]+") do
@@ -941,9 +946,16 @@ buildat.sub_packet("kit:track", function(data)
 				C.track_gen[id] = gen
 				log:info("kit: a track for entity " .. id)
 			end
+			local was = k[#k]
 			for i = 3, #nums - 6, 7 do
 				k[#k + 1] = {nums[i], nums[i + 1], nums[i + 2], nums[i + 3], nums[i + 4],
 					nums[i + 5], nums[i + 6]}
+			end
+			for i = 2, 7 do
+				if not was or was[i] ~= k[#k][i] then
+					M.wake()
+					break
+				end
 			end
 			local last = k[#k] and k[#k][1] or 0
 			local drop = 0
@@ -959,7 +971,7 @@ buildat.sub_packet("kit:track", function(data)
 			end
 		end
 	end
-end)
+end, 3600)
 
 local function shared_time()
 	return (C.clock_off or 0) + buildat.get_time_us() / 1e6 * (C.clock_rate or 1)
@@ -1221,7 +1233,7 @@ function M.moving_tick()
 	-- ten times a second, a track may wait and go on)
 	if C.link_moved then
 		M.wake()
-	elseif next(C.links) then
+	elseif C.may_go then
 		M.wake(0.1)
 	end
 	C.link_moved = false
@@ -3198,7 +3210,13 @@ local function frame_box()
 	if v <= 0 then
 		return nil, ""
 	end
-	return entity_box(v, mv), "entity " .. v
+	local b = entity_box(v, M.chair_view() and mv * 0 or mv)
+	if b and M.chair_view() then
+		-- ([KIT_TABLE_IN_WORLD] a board in a room is small: a tenth of it at most)
+		m = math.min(m, 0.2 * math.min(b.half.x, b.half.z))
+		b.half = b.half + magic.Vector3(m, m, m)
+	end
+	return b, "entity " .. v
 end
 
 -- [KIT_CAMERA_FRAME] The camera fitting box b to a screen of aspect asp at
@@ -3472,7 +3490,8 @@ local function place_camera(dt, at)
 			C.fov_tween, C.fov = nil, nil
 		end
 	end
-	cam.fov = magic.fov_for(C.fov or fov)
+	-- ([KIT_TABLE_IN_WORLD] a chair's view is fitted: no wider for a tall screen)
+	cam.fov = M.chair_view() and (C.fov or fov) or magic.fov_for(C.fov or fov)
 	-- The shake: decays
 	C.shake = C.shake * math.exp(-(tonumber(par.shake_decay) or 3) * dt)
 	if C.shake < 0.001 then
@@ -3584,6 +3603,36 @@ local function place_camera(dt, at)
 			if turned then
 				want_pos, q, fsize, m, yaw = p2, q2, s2, m2, yaw + 90
 			end
+		end
+		-- [KIT_TABLE_IN_WORLD] From a chair: not out through a wall or the
+		-- ceiling, there with a wider view instead (to 110 degrees). A board's box
+		-- alone (e:frame_box): another's middle may be inside the table top
+		local dv = want_pos - fb.c
+		local l, key = dv:Length(), string.format("%s %.2f %.2f", tostring(want_pos), cam.fov, m)
+		local n = P.nodes[tonumber(fkey:match("^entity (%d+)$")) or 0]
+		local inside = M.chair_view() and not ortho and n and n.fbox
+		local k = inside and C.in_room
+		if k and k.key == key and buildat.get_time_us() < k.till then
+			cam.fov, want_pos, m = k.fov, k.pos, k.m
+		elseif inside then
+			local t = world():ray(fb.c.x, fb.c.y + 0.1, fb.c.z, dv.x / l, dv.y / l, dv.z / l, l + 0.2)
+			for _ = 1, t and 5 or 0 do
+				if l > t - 0.2 and cam.fov < 110 then
+					cam.fov = math.min(110, 2 * math.deg(math.atan(
+							math.tan(math.rad(cam.fov) / 2) * l / math.max(0.3, t - 0.2))))
+					want_pos, q, fsize, m = fit_hud(yaw)
+					l = (want_pos - fb.c):Length()
+				end
+			end
+			if t and l > t - 0.2 then
+				want_pos = fb.c + (want_pos - fb.c) * (math.max(0.3, t - 0.2) / l)
+			end
+			local said = t and string.format("%.1f, fov %.0f", l, cam.fov)
+			if said and said ~= (C.in_room or {}).said then
+				log:info("kit: the chair's view kept inside at " .. said)
+			end
+			C.in_room = {key = key, fov = cam.fov, pos = want_pos, m = m, said = said,
+				till = buildat.get_time_us() + 1e6}
 		end
 		rot = q * magic.Quaternion(0, 0, roll)
 		cam.orthographic = ortho

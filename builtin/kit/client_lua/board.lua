@@ -9,12 +9,14 @@
 --   params  kit/board's; kids {{id, name, pos, piece = kit/piece's params} or
 --   {..., spot = kit/spot's} or {id, pos} a chair...}, the board's children;
 --   seats {{by, name, seat, entity, state}...} (kit/table's seated ones);
---   phase kit/table's (nil: none beside it); state {pieces, faces, stock}
+--   phase kit/table's (nil: none beside it); state {pieces, faces, stock, marks,
+--   labels, hidden}
+--   tops {{x0, z0, x1, z1, y, own}...} what the board may lie on (under)
 --   random(n)  a whole number 1...n; at, yaw  the board's place in the world
 --   on_act(name, place, value)  an act done (an output, a rules' input)
 --   log(s)  a line to the log
 -- A piece is a row of the state `pieces`, one string: rows joined by ';', each
---   <id><kind's letter><spot>[|f<n>][|t<degrees>][|r<n>][|d][|?<spot>]
+--   <id><kind's letter><spot>[|f<n>][|t<degrees>][|r<n>][|d][|m<mark>][|?<spot>]
 -- f: its face, the nth of its kind's, only where everyone may see it; t: how
 -- it is turned; r: how often it was rolled (a die); d: face down; ?: laid
 -- tentatively, from that spot. Within a spot the rows go from the bottom up.
@@ -274,23 +276,108 @@ function B:extent()
 	return self.box
 end
 
--- How far a seat's own board is from the middle: as near as they stand clear of
--- each other and of the spots of nobody's
-function B:ring()
-	if self.seats < 2 then
-		return 0
-	end
-	local q, r = self:extent(), 0
-	for _, o in ipairs(self.order) do
-		if not o.each then
-			r = math.max(r, math.sqrt(o.pos[1] * o.pos[1] + o.pos[3] * o.pos[3]) + self.cell * 0.7)
+-- What a board stands on, {x0, z0, x1, z1} in its frame: its own look's top, else
+-- the largest top at its height under its middle (d.tops: {x0, z0, x1, z1, y,
+-- own}, its entity's, its parent's and its children's); nil: not known
+local function under(b)
+	local best, size = nil, 0
+	for _, t in ipairs(b.d.tops or {}) do
+		local a = (t[3] - t[1]) * (t[4] - t[2])
+		if t.own then
+			return t
+		elseif t[1] < 0 and t[2] < 0 and t[3] > 0 and t[4] > 0 and math.abs(t[5]) < 0.3 and a > size then
+			best, size = t, a
 		end
 	end
-	if self.seats > 2 then
-		r = math.max(r, math.max(-q[1], q[3]) *
-				math.cos(math.pi / self.seats) / math.sin(math.pi / self.seats))
+	return best
+end
+
+-- The rectangles a seat's own board takes: each row's, its spots', the words' under it
+local function outline(b)
+	local l, q = {}, b:extent()
+	local p = (b.p.grid == "hex" and 0.6 or 0.5) * b.cell
+	for y, r in ipairs(b.shape.rows) do
+		local x0, z = b:cell_at(1, y)
+		l[y] = {x0 - p, z - p, b:cell_at(r.n, y) + p, z + p}
 	end
-	return r + q[4] + self.cell / 4
+	for _, o in ipairs(b.order) do
+		if o.each and o.lay ~= "fan" then
+			local x, z, h = o.pos[1], o.pos[3], b.cell / 2
+			l[#l + 1] = {x - h, z - h, x + h, z + h}
+		end
+	end
+	b:index()
+	for _ in pairs(b.labels) do
+		local x, w = (q[1] + q[3]) / 2, q[3] - q[1]
+		l[#l + 1] = {x - w / 4, q[2] - 0.08 * w, x + w / 4, q[2]}
+		break
+	end
+	return l
+end
+
+-- How far a seat's own board is from the middle, clear of the others' and of the
+-- spots of nobody's; and its size: 1, or as much smaller, to LEAST, as they need to
+-- lie whole on what the board stands on
+local LEAST = 0.5
+function B:ring()
+	if self.seats < 2 then
+		return 0, 1
+	elseif self.rung then
+		return self.rung[1], self.rung[2]
+	end
+	local q, mid, l, on = self:extent(), 0, outline(self), under(self)
+	for _, o in ipairs(self.order) do
+		if not o.each then
+			mid = math.max(mid, math.sqrt(o.pos[1] * o.pos[1] + o.pos[3] * o.pos[3]) + self.cell * 0.7)
+		end
+	end
+	local function cot(a)
+		return a >= 90 and 0 or math.cos(a * RAD) / math.sin(a * RAD)
+	end
+	-- (as near as each keeps to its side of a line from the middle between it and
+	-- the next: chairs may be a corner apart)
+	local at, near = {}, 0
+	for s = 1, self.seats do
+		at[s] = self:angle(s)
+	end
+	table.sort(at)
+	for i, a in ipairs(at) do
+		local d = math.max(10, ((at[i + 1] or at[1] + 360) - a) % 360)
+		local best = 1e9
+		for k = 1, 11 do
+			local left = d < 180 and d * k / 12 or 90
+			local right, r = math.max(90, d) - 90 <= left and d - left or 0, 0
+			for _, o in ipairs(left <= 90 and right > 0 and l or {}) do
+				r = math.max(r, o[4] - o[1] * cot(left), o[4] + o[3] * cot(right))
+			end
+			best = r > 0 and math.min(best, r) or best
+		end
+		near = math.max(near, best < 1e9 and best or 0)
+	end
+	-- (as near as that and, where there is room, as wide a ring as evenly round)
+	local even = math.max(-q[1], q[3]) * (self.seats > 2 and cot(180 / self.seats) or 0)
+	local r, k = 0, 1
+	for step = 0, 20 do
+		k = 1 - step * (1 - LEAST) / 20
+		local gap, room = k * self.cell / 4, 1e9
+		r = math.max(k * near, mid + k * q[4]) + gap
+		for _, a in ipairs(on and at or {}) do
+			local dx, dz = turned(0, -1, a)
+			for _, o in ipairs(l) do
+				for c = 0, 3 do
+					local x, z = turned(k * o[c % 2 * 2 + 1], k * o[c < 2 and 2 or 4], a)
+					room = math.min(room, dx > 0.01 and (on[3] - x) / dx or dx < -0.01 and (on[1] - x) / dx or 1e9,
+							dz > 0.01 and (on[4] - z) / dz or dz < -0.01 and (on[2] - z) / dz or 1e9)
+				end
+			end
+		end
+		if r <= room then
+			r = math.max(r, math.min(math.max(mid, k * even) + k * q[4] + gap, room))
+			break
+		end
+	end
+	self.rung = {r, k}
+	return r, k
 end
 
 -- A spot's place in the board's frame, x and z, and how it is turned there
@@ -311,7 +398,8 @@ function B:place(name, flat)
 	end
 	local a = self:angle(o.seat)
 	if self.p.each_seat then
-		z = z - self:ring()
+		local r, k = self:ring()
+		x, z = x * k, z * k - r
 	end
 	x, z = turned(x, z, a)
 	return x, z, a
@@ -432,7 +520,9 @@ function B:index()
 	end
 	local st = self.d.state or {}
 	local rows, on, faces = {}, {}, type(st.faces) == "table" and st.faces or {}
-	for id, k, spot, rest in (st.pieces or ""):gmatch("(%d+)(%a)([^;|]*)([^;]*)") do
+	local h = type(st.hidden) == "table" and st.hidden or {}
+	self.hid, self.ids = h.seats, {}
+	for id, k, spot, rest in (h.pieces or st.pieces or ""):gmatch("(%d+)(%a)([^;|]*)([^;]*)") do
 		local r = {id = tonumber(id), k = k, spot = spot, face = faces[id]}
 		if rest ~= "" then
 			r.face = tonumber(rest:match("|f(%d+)")) or r.face
@@ -440,14 +530,18 @@ function B:index()
 			r.n = tonumber(rest:match("|r(%d+)"))
 			r.down = rest:find("|d", 1, true) ~= nil
 			r.was = rest:match("|%?([^|]*)")
+			r.mark = rest:match("|m([^|]*)")
 		end
-		rows[#rows + 1] = r
+		rows[#rows + 1], self.ids[r.id] = r, r
 		on[spot] = on[spot] or {}
 		on[spot][#on[spot] + 1] = r
 	end
-	self.rows, self.on, self.stock = rows, on, {}
-	for k, n in pairs(type(st.stock) == "table" and st.stock or {}) do
-		self.stock[k] = n
+	self.rows, self.on = rows, on
+	for _, key in ipairs({"stock", "marks", "labels"}) do
+		self[key] = {}
+		for k, v in pairs(h[key] or type(st[key]) == "table" and st[key] or {}) do
+			self[key][k] = v
+		end
 	end
 	return rows
 end
@@ -470,7 +564,7 @@ function B:obj(r)
 	local s = self:info(r.spot) or {}
 	o.id, o.kind, o.name, o.side = r.id, r.k, k.name, k.side or 0
 	o.spot, o.x, o.y, o.seat = r.spot, s.x, s.y, s.seat or 0
-	o.rot, o.tentative = r.rot or 0, r.was ~= nil
+	o.rot, o.tentative, o.mark = r.rot or 0, r.was ~= nil, r.mark
 	local seen = seen_by(self, r)
 	o.up = seen == "all"
 	local f = (not self.view or seen == "all" or seen ~= 0 and
@@ -485,11 +579,7 @@ local function row_of(b, p)
 		p = p.id
 	end
 	if type(p) == "number" then
-		for _, r in ipairs(b.rows) do
-			if r.id == p then
-				return r
-			end
-		end
+		return b.ids[p]
 	end
 	local l = type(p) == "string" and b.on[p]
 	return l and l[#l] or nil
@@ -551,7 +641,7 @@ local function out_of(b, r)
 			end
 		end
 	end
-	b.dirty = true
+	b.ids[r.id], b.dirty = nil, true
 end
 -- (r on a spot's top, nobody told)
 function B:put(r, to)
@@ -559,7 +649,7 @@ function B:put(r, to)
 		out_of(self, r)
 	end
 	r.spot = to
-	self.rows[#self.rows + 1] = r
+	self.rows[#self.rows + 1], self.ids[r.id] = r, r
 	self.on[to] = self.on[to] or {}
 	table.insert(self.on[to], r)
 	self.dirty = true
@@ -743,6 +833,79 @@ function B:rotate(p, degrees)
 	tell(self, "rotated", r, r.spot, r.spot)
 end
 
+-- A mark all see, on a piece (or its id) or on a spot itself (its name): a colour
+-- "#rrggbb" to light it in, or a word for the game's draw_face; nil: none
+function B:mark(p, mark)
+	check(self, "mark")
+	if mark ~= nil and (type(mark) ~= "string" or #mark > 32 or mark:find("[;|%c]")) then
+		error("mark: a colour \"#rrggbb\" or a word of at most 32 letters, no ; nor |", 2)
+	elseif type(p) ~= "string" then
+		piece_arg(self, p, "mark").mark = mark
+	elseif self:info(p) then
+		self.marks[p] = mark
+	else
+		error("mark: no spot " .. p, 2)
+	end
+	self.dirty = true
+end
+-- A few words all see by a seat's own board or hand; nil: none
+function B:label(seat, text)
+	check(self, "label")
+	if type(seat) ~= "number" or seat % 1 ~= 0 or seat < 1 or seat > self.seats then
+		error("label: a seat's number, 1 to " .. self.seats .. " (b:seat(by)), not " .. tostring(seat), 2)
+	end
+	local s, n = text ~= nil and tostring(text):gsub("%c", " ") or nil, 60
+	while s and (s:byte(n + 1) or 0) >= 128 and s:byte(n + 1) < 192 do -- (no letter cut)
+		n = n - 1
+	end
+	self.labels[tostring(seat)] = s and s:sub(1, n)
+	self.dirty = true
+end
+
+-- hide_moves: from a seat's first move by hand till everyone is done, the others
+-- see its own board and spots, and every supply's count, as they were (what lies on
+-- a spot of nobody's is seen). b.hid: those seats, " 1 3 "
+local function hides(b, seat)
+	return b.hid ~= nil and b.hid:find(" " .. seat .. " ", 1, true) ~= nil
+end
+function B:hide(seat)
+	self:index()
+	if self.p.hide_moves and self.d.phase == "play" and seat > 0 and not hides(self, seat) then
+		self.hid = (self.hid or " ") .. seat .. " "
+	end
+end
+-- The rows (l: as they are) as everyone may see them, and what each hidden seat's
+-- player does, {[by] = {pieces = rows, stock = their own supplies' true}}
+local function views(b, l)
+	local function seen(seat)
+		local out, have = {}, {}
+		local function add(s, id, spot, was)
+			local at = (b:info(spot) or {}).seat or 0
+			if (at ~= seat and hides(b, at)) == was and not have[id] then
+				out[#out + 1], have[id] = s, true
+			end
+		end
+		for i, r in ipairs(b.rows) do
+			add(l[i], r.id, r.spot, false)
+		end
+		for s, id, spot in (b.d.state.pieces or ""):gmatch("((%d+)%a([^;|]*)[^;]*)") do
+			add(s, tonumber(id), spot, true)
+		end
+		return table.concat(out, ";")
+	end
+	local view = {}
+	for _, q in ipairs(b.d.seats or {}) do
+		if hides(b, q.seat) then
+			local stock = {}
+			for name, n in pairs(b.stock) do
+				stock[name] = (b.places[name] or {}).seat == q.seat and n or (b.d.state.stock or {})[name]
+			end
+			view[q.by] = {pieces = seen(q.seat), stock = stock}
+		end
+	end
+	return seen(0), view
+end
+
 -- The faces dealt out anew among a spot's pieces: which of them has which is
 -- known to nobody, though its id was seen
 local function shuffle(b, spot)
@@ -844,7 +1007,8 @@ end
 -- The pieces as setup and the spots' holds have them, and dealt once a game is
 -- on. (random: none, as a client shows a stopped game: nothing shuffled)
 function B:start()
-	self.rows, self.on, self.stock, self.dirty = {}, {}, {}, true
+	self.rows, self.on, self.ids, self.stock, self.dirty = {}, {}, {}, {}, true
+	self.marks, self.labels, self.hid = {}, {}, nil
 	local id = 0
 	local function put(k, spot, face)
 		if not self.kinds[k] then
@@ -897,8 +1061,7 @@ function B:start()
 	end
 end
 
--- What changed, as the states to set: {pieces, faces, mine, stock} (nil:
--- nothing did)
+-- What changed, as the states to set (nil: nothing did)
 function B:save()
 	if not self.dirty then
 		return nil
@@ -930,12 +1093,22 @@ function B:save()
 		if r.down then
 			s = s .. "|d"
 		end
+		if r.mark then
+			s = s .. "|m" .. r.mark
+		end
 		if r.was then
 			s = s .. "|?" .. r.was
 		end
 		l[i] = s
 	end
-	return {pieces = table.concat(l, ";"), faces = faces, mine = mine, stock = self.stock}
+	local all = table.concat(l, ";")
+	local pieces, view = all, {}
+	if self.hid then
+		pieces, view = views(self, l)
+	end
+	return {pieces = pieces, faces = faces, mine = mine, marks = self.marks, labels = self.labels,
+		stock = self.hid and self.d.state.stock or self.stock, view = view,
+		hidden = self.hid and {pieces = all, seats = self.hid, stock = self.stock} or {}}
 end
 
 return L

@@ -181,7 +181,11 @@ end
 -- chairs: everyone's at the table)
 local function frame(c, id, by)
 	local s1 = c.state.seats[1]
-	if c.params.follow == "none" or not s1 or s1.entity <= 0 or
+	-- ([KIT_PIECES] a kit/board with no entity a seat, or chairs: itself, whole)
+	local chairs = c.params.who == "chairs"
+	local board = c:params_of("kit/board") and (chairs or not s1 or s1.entity <= 0)
+	id = board and not (chairs and id == 0) and c.id or id
+	if c.params.follow == "none" or not board and (not s1 or s1.entity <= 0) or
 			by and not by:match("^player:") then
 		return
 	elseif by or c.params.who ~= "chairs" then
@@ -695,7 +699,7 @@ return {
 			left = "A seated player went away. Value: their by.",
 			back = "A seated player came back to their seat, or one who came late took one (late). Value: their by.",
 			says = "What to show everyone, for a kit/ui_text: whose turn it is (order mode), or how many a start still waits for; empty as a game is stopped. Who won is the game's own type's to say.",
-			frame = "For kit/controls' frame: a seat's entity id for a player's camera (by them) or everyone's; 0 the controls' own frame.",
+			frame = "For kit/controls' frame: a seat's entity id for a player's camera (by them) or everyone's; 0 the controls' own frame. A kit/board beside it with no kit/seats under it, or with who chairs: the board.",
 		},
 		params = {
 			mode = "all: everyone acts in each round; order: one seat after another, a turn each; free: every seat plays its own rounds at its own pace, or the rules pick who acts (act). Changed during a game: from the next start.",
@@ -765,6 +769,7 @@ return {
 		left = "string", back = "string", says = "string", frame = "entity"},
 	on_start = function(c)
 		roster(c)
+		frame(c, 0)
 	end,
 	on_join = function(c, by)
 		if sits(c, by) then

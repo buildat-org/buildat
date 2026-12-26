@@ -373,7 +373,7 @@ namespace kit {
 				"(lower z, the foreground), which is never drawn; a text's "
 				"{<word>:...} of a word Kit has no meaning for (drawn as "
 				"written: {<word>:...} is reserved, Kit has {key:<action>} and "
-				"{value:time}, {value:time1}, {value:int}); a link into a "
+				"{value:time}, {value:time1}, {value:int}, {value:name}); a link into a "
 				"kit/ui_text's or kit/sign's value whose text has no {value}, "
 				"which drops every value.",
 				R"J({"type": "object", "properties": {}})J", ""},
@@ -476,8 +476,8 @@ namespace kit {
 					"minItems": 2, "maxItems": 2, "description": "Width (x) and depth (z)"},
 				"step": {"type": "integer", "description": "Cells between samples, 1...64"}},
 				"required": ["at", "size"]})J", ""},
-			{"place", "place", "Places an entity of a type at pos, its params "
-				"set at once if given (each checked as set_param checks it), "
+			{"place", "place", "Places an entity of a type at pos (the "
+				"world's, under a parent too), its params set at once if given, "
 				"under parent if given. The answer names its new id. A type with "
 				"no_position takes a pos too, but has no position. A root type "
 				"(list_types: root) goes on the app root; on \"scene\" puts it "

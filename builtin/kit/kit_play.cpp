@@ -2135,6 +2135,72 @@ namespace kit {
 		return nullptr;
 	}
 
+	// [KIT_PIECES] What a board may lie on, c.board's tops: the upright boxes (turned
+	// by whole quarters) that are its entity's look, its parent's and its children's,
+	// {x0, z0, x1, z1, the top's height, own} in its frame. As the client's,
+	// module.lua's M.board_tops
+	void Module::board_tops(const Entity &e, ss_ &o)
+	{
+		using magic::Quaternion;
+		using magic::Vector3;
+		o += ",tops={";
+		auto add = [&](const Entity &k, const Vector3 &at, Quaternion q, bool own){
+			for(const Instance &in : k.comps){
+				const json::Value &d = m_types[in.type].decl.get("look");
+				if(d.is_undefined())
+					continue;
+				const json::Value l = look_of(in, d);
+				auto v3 = [&](const char *key, float def){
+					const json::Value &v = l.get(key);
+					float r[3];
+					for(unsigned i = 0; i < 3; i++)
+						r[i] = v.is_array() && v.at(i).is_number() ? v.at(i).as_number() : def;
+					return Vector3(r[0], r[1], r[2]);
+				};
+				const ss_ shape = jstr(l, "shape");
+				if(!l.get("size").is_array() || (shape != "" && shape != "box"))
+					return;
+				const Vector3 r = v3("rotation", 0), size = v3("size", 1);
+				q = q * Quaternion(r.x_, r.y_, r.z_);
+				const Vector3 mid = at + q * v3("offset", 0);
+				Vector3 half;
+				for(int j = 0; j < 3; j++){
+					const Vector3 u = (q * Vector3(j == 0, j == 1, j == 2)).Abs();
+					for(float x : {u.x_, u.y_, u.z_})
+						if(x >= 0.01f && x <= 0.99f)
+							return;
+					half += u * size.Data()[j] / 2;
+				}
+				o += "{";
+				for(float x : {mid.x_ - half.x_, mid.z_ - half.z_, mid.x_ + half.x_,
+						mid.z_ + half.z_, mid.y_ + half.y_}){
+					lua_lit(json::Value((double)x), o);
+					o += ",";
+				}
+				o += own ? "own=true}," : "},";
+				return;
+			}
+		};
+		auto turn = [](const Entity &k){ return Quaternion(k.pitch, k.yaw, k.roll); };
+		auto place = [](const Entity &k){ return Vector3(k.pos[0], k.pos[1], k.pos[2]); };
+		add(e, Vector3::ZERO, Quaternion::IDENTITY, true);
+		auto up = m_entities.find(e.parent);
+		if(up != m_entities.end() && up->second.has_pos){
+			const Quaternion q = turn(e).Inverse();
+			add(up->second, q * -place(e), q, false);
+		}
+		for(auto &p : m_entities){
+			if(p.second.parent != e.id || !p.second.has_pos)
+				continue;
+			bool kind = false;
+			for(const Instance &in : p.second.comps)
+				kind = kind || in.type == "kit/piece" || in.type == "kit/spot";
+			if(!kind)
+				add(p.second, place(p.second), turn(p.second), false);
+		}
+		o += "}";
+	}
+
 	// [KIT_PIECES] A run's c.board (client_lua/board.lua's L.open): the board's
 	// parameters and state, its children that are kinds, spots and chairs, its
 	// kit/table's seated ones; and for kit/board's own run the game's rules
@@ -2147,12 +2213,15 @@ namespace kit {
 		o += ",board={params=";
 		lua_lit(b->params, o);
 		o += ",state={";
-		for(const char *k : {"pieces", "faces", "stock"}){
+		for(const char *k : {"pieces", "faces", "stock", "marks", "labels", "hidden"}){
 			o += ss_(k)+"=";
 			lua_lit(b->state.get(k), o);
 			o += ",";
 		}
-		o += "},kids={";
+		o += "}";
+		if(b->params.get("each_seat").is_true())
+			board_tops(e, o);
+		o += ",kids={";
 		std::set<uint64_t> chairs;
 		for(const Instance &ti : e.comps){
 			const json::Value &l = ti.state.get("seats");

@@ -1004,7 +1004,7 @@
 	}
 
 	// [KIT_AGENT_PLAY_TEXTS] A text as a player's client draws it (ui.lua's
-	// shown_text): {value}, {value:time}, {value:time1}, {value:int} (a
+	// shown_text): {value}, {value:time}, {value:time1}, {value:int}, {value:name} (a
 	// kit/stopwatch's running value counted on), | a new line, {key:<action>}
 	// a game action's key. simplified: {key:} of Kit's own actions (forward,
 	// jump, use...) and a player's own bindings are left as written: the
@@ -1063,6 +1063,18 @@
 		});
 		replace("{value:int}", [&]{
 			return has_n ? fmt("%.0f", n) : v.empty() ? ss_("0") : v;
+		});
+		replace("{value:name}", [&]{
+			const size_t at = v.find(':');
+			const ss_ id = at == ss_::npos ? v : v.substr(at + 1);
+			auto it = m_entities.find(strtoull(id.c_str(), nullptr, 10));
+			if(it == m_entities.end()){ // (one who left)
+				auto g = m_gone_guests.find(v);
+				return g != m_gone_guests.end() ? g->second : id.empty() ||
+						id.find_first_not_of("0123456789") != ss_::npos ? v : ss_("somebody");
+			}
+			return is_bot(it->second) ? bot_own_name(it->second) :
+					it->second.kind == "player" ? it->second.name : v;
 		});
 		replace("{value}", [&]{ return v; });
 		std::replace(s.begin(), s.end(), '|', '\n');

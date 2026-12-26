@@ -494,6 +494,10 @@ namespace kit {
 				if(it.key().compare(0, 4, "kit_") == 0)
 					out.push_back(ss_(k)+" "+it.key().substr(0, 64)+": names "
 							"starting kit_ are Kit's");
+		for(json::Iterator it(decl.get("params")); it; ++it)
+			if(jstr(*it, "type").empty())
+				out.push_back("params "+it.key().substr(0, 64)+": it has no type "
+						"({type = \"number\", default = 1})");
 		return out;
 	}
 

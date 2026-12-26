@@ -104,7 +104,7 @@ return {
 			toggle = "Shows it if hidden, otherwise hides it.",
 		},
 		params = {
-			text = "What it says: {value} the last value ({value:time} m:ss, {value:time1} to a tenth, {value:int} whole), {key:<action>} a player's key, | a new line.",
+			text = "What it says: {value} the last value ({value:time} m:ss, {value:time1} to a tenth, {value:int} whole, {value:name} the player whose by it is), {key:<action>} a player's key, | a new line.",
 			anchor = "The corner, edge's middle or centre of the screen (or its panel) it is placed from.",
 			x = "How far in from its anchor sideways, in percent of the screen's shorter side.",
 			y = "How far in from its anchor up or down, in percent of the screen's shorter side.",
