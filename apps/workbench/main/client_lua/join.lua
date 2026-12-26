@@ -11,6 +11,9 @@ local _, err, accounts = buildat.run_script_file("accounts/accounts.lua")
 if type(accounts) ~= "table" then
 	error("workbench: could not load accounts.lua: " .. tostring(err))
 end
+-- On the web, back in by itself when a phone's browser dropped the
+-- connection in the background (user, 2026-12-26)
+buildat.set_reload_on_return(true)
 accounts.no_account_button()
 accounts.start({title = "Workbench", local_login = true})
 -- vim: set noet ts=4 sw=4:
