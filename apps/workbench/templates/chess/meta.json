@@ -1,0 +1,13 @@
+{
+	"kind": "template",
+	"author": "buildat",
+	"name": "chess",
+	"title": "Chess",
+	"version": "1.0.0",
+	"engine_api": 2,
+	"kit_api": 1,
+	"license_code": "CC0-1.0",
+	"license_media": "CC0-1.0",
+	"board_game": "The board, the pieces and turns; no code in it.",
+	"description": "Chess with no code in it: a board, its pieces and two seats, all Kit's parts. Turns are told, a piece takes what it lands on, and the rules are yours to keep: castling is two moves by hand, a pawn becomes a queen by a second tap. Alone you play both sides; a friend gets the other."
+}

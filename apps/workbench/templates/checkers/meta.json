@@ -1,0 +1,13 @@
+{
+	"kind": "template",
+	"author": "buildat",
+	"name": "checkers",
+	"title": "Checkers",
+	"version": "1.0.0",
+	"engine_api": 2,
+	"kit_api": 1,
+	"license_code": "CC0-1.0",
+	"license_media": "CC0-1.0",
+	"board_game": "Jump over the other's men. For two, or against a bot.",
+	"description": "Checkers on 8 by 8 squares for two; a bot takes the empty seat until a friend comes. The one to move is told, a jump must be made, a man at the far side becomes a king, and who has no move left has lost. Tap a piece and then where it goes, or drag it. The rules are one short type of the game's own."
+}

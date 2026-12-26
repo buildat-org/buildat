@@ -1,0 +1,13 @@
+{
+	"kind": "template",
+	"author": "buildat",
+	"name": "eights",
+	"title": "Crazy Eights",
+	"version": "1.0.0",
+	"engine_api": 2,
+	"kit_api": 1,
+	"license_code": "CC0-1.0",
+	"license_media": "CC0-1.0",
+	"board_game": "Be first out of cards. For two to six, bots too.",
+	"description": "A card game for two to six; two bots play until friends take their seats. Match the pile's rank or suit, or lay an eight on anything; with nothing to lay you draw a card and the turn passes. First out of cards wins. The rules are one short type of the game's own."
+}
