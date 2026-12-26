@@ -1091,9 +1091,11 @@ elif part == "e":
     print("    seats:", srv.wait(r"kit/table %d: began (Bot 1, Bot 2)$" % table)[1])
     call("try_input", {"id": table, "input": "deal", "value": {"from": "bag", "to": "tray", "n": 3}})
     srv.wait("dealt 2: 2 2")
+    log = call("get_log", {"id": table})[0] # (now: a long game's lines push it out)
+    assert "bag ran out: 2 fewer to tray" in log, log
     srv.wait(r"kit/table \d+: ended over", 120)
     log = call("get_log", {"id": table})[0]
-    assert "stuck: " in log and "stuck: 0" not in log and "bag ran out: 2 fewer to tray" in log, log
+    assert "stuck: " in log and "stuck: 0" not in log, log
     ok("turns that begin with a roll: two bots to the end, stuck only after it")
     call("stop")
     GEO = """return {version = 1, component = true, on_start = function(c)
