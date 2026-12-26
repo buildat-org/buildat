@@ -188,7 +188,7 @@ local function voxel_at(x, y, z)
 	-- 0: not there, 1: air
 	-- the id's bits only ([KIT_VOXEL_FORMAT]: param, tint and light above)
 	return voxelworld.get_voxel_registry():id_of(
-			voxelworld.get_static_voxel(magic.Vector3(x, y, z))) > 1
+			voxelworld.get_static_voxel(buildat.Vector3(x, y, z))) > 1
 end
 
 -- For a drive ([KIT_HM_NO_SEA]): "event wb_column" logs the voxels of

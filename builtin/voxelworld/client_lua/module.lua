@@ -1595,33 +1595,31 @@ function M.get_volume(node)
 end
 
 -- Return value: VoxelInstance (found), VoxelInstance(0) (not found)
--- TODO: Maybe comment out the trace logging from eating resources
+-- ([KIT_EDITOR_PICK_COST] a ray, or a brush's circle, asks hundreds of cells
+-- a frame: plain numbers, no Vector3 between, and no trace log. A caller's
+-- own magic.Vector3(x, y, z) costs more than all of this: give it a
+-- buildat.Vector3)
 function M.get_static_voxel(p)
-	p = buildat.Vector3(p):Round()
-	log:trace("get_static_voxel(): p="..p:dump())
-	-- Calculate which chunk this voxel is in
-	local chunk_p, in_chunk_p = M.get_chunk_position(p)
-	if chunk_p == nil then
-		log:trace("get_static_voxel(): Not initialized")
+	local s = M.chunk_size_voxels
+	if s == nil then
 		return buildat.VoxelInstance(0)
 	end
-	log:trace("get_static_voxel(): chunk_p="..chunk_p:dump()..
-			", in_chunk_p="..in_chunk_p:dump())
+	local floor = math.floor
+	local x, y, z = floor(p.x + 0.5), floor(p.y + 0.5), floor(p.z + 0.5)
+	-- The chunk this voxel is in
+	local cx, cy, cz = floor(x / s.x), floor(y / s.y), floor(z / s.z)
 	-- Find the static node
-	local node = M.get_static_node(chunk_p)
+	local node = M.get_static_node(buildat.Vector3(cx, cy, cz))
 	if node == nil then
 		return buildat.VoxelInstance(0)
 	end
 	-- Get voxel from volume
 	local volume = M.get_volume(node)
-	log:trace("get_static_voxel(): volume="..dump(volume))
 	if volume == nil then
 		log:warning("get_static_voxel(): volume is nil")
 		return buildat.VoxelInstance(0)
 	end
-	local v = volume:get_voxel_at(in_chunk_p.x, in_chunk_p.y, in_chunk_p.z)
-	log:trace("get_static_voxel(): v="..dump(v))
-	return v
+	return volume:get_voxel_at(x - cx * s.x, y - cy * s.y, z - cz * s.z)
 end
 
 -- One plane of a voxel, for a world whose voxels are more than one plane.
