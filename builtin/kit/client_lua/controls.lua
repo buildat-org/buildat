@@ -3341,6 +3341,7 @@ end
 -- over it there)
 local function hud_room(b, fkey, yaw, fit)
 	if not M.hud_rects or params().frame_hud == false then
+		C.rooms_key, C.rooms = nil, nil -- (view_area's: none from before)
 		return nil
 	end
 	local list, ver = M.hud_rects()
@@ -3568,12 +3569,15 @@ local function place_camera(dt, at)
 			-- ([KIT_FRAME_HUD] the other way once it fits 15% better, kept
 			-- till this way does: a drawing's shape changing flipped it)
 			local p2, q2, s2, m2 = fit_hud(yaw + 90)
-			local turned = C.fturn
+			local turned, a, a2 = C.fturn, m, m2
+			if E.editing then -- (the editor's panels turn nothing)
+				a, a2 = select(4, fit(yaw)), (select(4, fit(yaw + 90)))
+			end
 			if C.fturn_key ~= fkey then
-				C.fturn_key, turned = fkey, m2 < m * 0.99
-			elseif turned and m < m2 * 0.85 then
+				C.fturn_key, turned = fkey, a2 < a * 0.99
+			elseif turned and a < a2 * 0.85 then
 				turned = false
-			elseif not turned and m2 < m * 0.85 then
+			elseif not turned and a2 < a * 0.85 then
 				turned = true
 			end
 			C.fturn = turned

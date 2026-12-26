@@ -599,8 +599,15 @@ in_room "$c" 43 "entity $DRAWN" "the drawn board with its label, eased to" top
 # 12: both children's drawings (30 x 3 m, 34 x 7 with the margin; the
 # board 16 x 8: one child alone nearer than the board)
 in_room "$c" 44 "entity $GROUP" "a group, its children's drawings" top
-dg=$(grep -aoP "kit: framed entity $GROUP on 1024x600: top_down yaw 0, distance \K[0-9.]+" "$c" | tail -1)
-db=$(grep -aoP "kit: framed entity $BOARD on 1024x600: top_down yaw 0, distance \K[0-9.]+" "$c" | tail -1)
+dist() # <entity>: its distance as last on the screen in play (edit mode's
+# panels take room of their own)
+{
+	awk -v e="kit: framed entity $1 on 1024x600: top_down yaw 0, distance " \
+		-v o="kit: frame entity $1 on the screen" \
+		'(i = index($0, e)) { d = substr($0, i + length(e)) } index($0, o) { p = d }
+		END { print p }' "$c"
+}
+dg=$(dist "$GROUP") db=$(dist "$BOARD")
 awk -v g="${dg:-0}" -v b="${db:-0}" 'BEGIN { exit !(b > 0 && g > 1.5 * b) }' ||
 	fail "the group not framed round both its children: distance '$dg', the board's '$db' ($c)"
 echo "ok: the group framed round both children's drawings: distance $dg, the board's $db"
