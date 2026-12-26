@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~4 min (2026-12-26)
+# cost: ~3 min (2026-12-26)
 # covers: builtin/kit/types/board.lua builtin/kit/types/board.client.lua builtin/kit/types/piece.lua builtin/kit/types/spot.lua builtin/kit/types/table.lua builtin/kit/client_lua/board.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/effects.lua builtin/kit/box/box.c builtin/kit/kit_play.cpp builtin/kit/kit_packages.h builtin/kit/kit_agents.cpp
 # [KIT_PIECES] [KIT_PIECE_RULES] kit/board, kit/piece, kit/spot. A fresh
 # Workbench project built by kitboss's agent over MCP, clients on a headless
@@ -23,8 +23,10 @@
 #   9. a hostile client's part, what it reports two at a time: nothing done
 #      that the board's own part could not have asked for;
 #  10. rules that fail, are off or have may_move alone; a setup's faults said.
-# The server is started again between parts a (1-3), b (4-5), d (9-10) and
-# c (6-8);
+#  11. cards: dealt, a hand told to its player alone, by a tap each on a phone,
+#      13 of them; the rules of eights to the end with a bot; dice rolled.
+# The server is started again between parts a (1-3), b (4-5), d (9-10), e (11)
+# and c (6-8);
 # PARTS=c runs c alone. KEEP_TMP=1 keeps the pictures.
 #   util/kit_board_check.sh
 set -u
@@ -264,8 +266,8 @@ class Log:
 def excepthook(*a):
     sys.__excepthook__(*a)
     if "table" in globals():
-        for name in "get_log", "get_events":
-            print(name, str(call(name, {"id": table})[1])[-1500:])
+        for name, a in ("get_log", {"id": table}), ("get_events", {}):
+            print(name, call(name, a)[0][-1500:])
 sys.excepthook = excepthook
 part = sys.argv[4]
 srv = Log(out + "/srv.log")
@@ -396,6 +398,42 @@ return {
 		c:send(c.id, "done", nil, by)
 	end,
 }"""
+EIGHTS = """-- Match the pile's rank or suit, an eight on anything; one who has none
+-- of these draws one, which ends the turn
+local function fits(b, p)
+	local top = b:at("pile")
+	return p.rank == "8" or p.rank == top.rank or p.suit == top.suit
+end
+return {
+	version = 1, component = true,
+	inputs = {moved = "any", stuck = "string"},
+	outputs = {won = "string"},
+	spots_for = function(c, p, by)
+		local b = c.board
+		if p.spot ~= "deck" then return fits(b, p) and {"pile"} or {} end
+		for _, q in ipairs(b:all(b:hand(by))) do
+			if fits(b, q) then return {} end
+		end
+		return {b:hand(by)}
+	end,
+	on_input = function(c, input, v, by)
+		local b = c.board
+		if input == "stuck" then -- every card in the hands: a pass
+			return c:send(c.id, "done", nil, by)
+		end
+		if #b:all(b:hand(by)) == 0 then
+			c:emit("won", c:name(by))
+			return c:send(c.id, "stop", "over")
+		end
+		if #b:all("deck") == 0 then -- the pile but its top turned over
+			for _, p in ipairs(b:all("pile")) do
+				if p.id ~= b:at("pile").id then b:move(p, "deck") end
+			end
+			b:shuffle("deck")
+		end
+		c:send(c.id, "done", nil, by)
+	end,
+}"""
 SPY = """return {
 	on_state = function(e, key)
 		local v = e:shown(key)
@@ -404,7 +442,7 @@ SPY = """return {
 			for k, x in pairs(v) do l[#l + 1] = tostring(k) .. "=" .. tostring(x) end
 			v = table.concat(l, ",")
 		end
-		if key == "pieces" or key == "faces" or key == "mine" then e:log("spy " .. key .. " " .. tostring(v)) end
+		if key == "pieces" or key == "faces" or key == "mine" or key == "lit" then e:log("spy " .. key .. " " .. tostring(v)) end
 	end}"""
 
 def save_ids():
@@ -715,11 +753,179 @@ elif part == "d":
     placed("kit/spot", {"holds": "q"}, pos=[3, TOP, 2], parent=table, name="bad;name")
     srv.mark()
     call("start")
+    srv.wait("wrong: taken_to: ")
     has("the good part of a wrong setup", "a1,1", "a2,1")
     log = call("get_log", {"id": table})[0]
     for w in "over 64 cells", "the key x", '"?" is no kind', "nowhere", "zz", "two kinds", "bad;name":
         assert w in log.replace("\\", ""), (w, log[-1500:])
     ok("may_move alone is never stuck; an input of the wrong type and each fault of a setup is said")
+    call("stop")
+    save_ids()
+elif part == "e":
+    # ---- 11. Cards: dealt, each hand its player's alone, a phone's tapped;
+    # an agent, a bot, the rules of eights to the game's end
+    boss = join("kitboss", "1280x800")
+    bob = join("kitcat", "412x915", BUILDAT_TOUCH="1")
+    rpc("tools/call", {"name": "stop", "arguments": {}})
+    begin()
+    table = placed("kit/part", {"size": [4, 0.3, 2.6], "color": "#2f5a44"}, pos=AT)
+    add(table, "kit/board", {"grid": "none", "who": "turn", "turn_ends": "done"})
+    card = placed("kit/part", {"size": [0.7, 0.02, 1], "color": "#f8f4e8"}, pos=[0, 45, 0], parent=table)
+    add(card, "kit/piece", {"key": "c", "faces": "A 2 3 4 5 6 7 8 9 10 J Q K", "suits": "♠ ♥ ♦ ♣",
+        "back": "#2050a0"})
+    placed("kit/spot", {"holds": "c", "seen": "nobody"}, pos=[-0.7, TOP, 0], parent=table, name="deck")
+    placed("kit/spot", {"deal": 1, "deal_from": "deck"}, pos=[0.7, TOP, 0], parent=table, name="pile")
+    hand = placed("kit/spot", {"seat": "each", "lay": "fan", "seen": "owner", "deal": 7,
+        "deal_from": "deck"}, pos=[0, TOP, -2], parent=table, name="hand")
+    put("eights", EIGHTS)
+    put("ears", """return {version = 1, component = true, inputs = {rolled = "any", dealt = "any", shuffled = "string"},
+        on_input = function(c, i, v)
+            c:log("heard " .. i .. " " .. (v.spot or v.from or v) .. " " .. table.concat(v.faces or {v.to, v.n}, " "))
+        end}""")
+    add(table, "local/ears")
+    add(table, "local/eights")
+    add(table, "local/spy")
+    seating = add(table, "kit/table", {"mode": "order", "order": "join", "min_seats": 2, "bots": True, "settle": 0.1,
+        "follow": "none"})
+    nest = placed("kit/spawner", {"prefab": "kit/bot"}, pos=[0, 1, 4])
+    set_p(ctl, {"frame": table, "frame_margin": 0})
+    boss.mark()
+    bob.mark()
+    srv.mark()
+    call("start")
+    call("try_input", {"id": table, "input": "start"})
+    seats = [x.strip() for x in srv.wait(r"kit/table %d: began (.*)" % table)[1].split(",")]
+    print("    seats:", seats)
+    PACK = [r + s for s in "♠♥♦♣" for r in "A 2 3 4 5 6 7 8 9 10 J Q K".split()]
+    def mine(l):
+        until(lambda: "spy mine" in open(l.path, errors="replace").read(), "a hand told")
+        m = re.findall(r"spy mine (.*)", open(l.path, errors="replace").read())[-1]
+        return {int(a): int(b) for a, b in re.findall(r"(\d+)=(\d+)", m)}
+    def rows(l):
+        """[(id, spot, face)] as this client was told them"""
+        m = re.findall(r"spy pieces (.*)", open(l.path, errors="replace").read())[-1]
+        return [(int(q[1]), q[2], q[3] and int(q[3])) for q in
+            re.finditer(r"(\d+)c([^;|]*)(?:\|f(\d+))?[^;]*", m)]
+    def held(l, name):
+        return [i for i, s, f in rows(l) if s == "hand %d" % (seats.index(name) + 1)]
+    hands = {}
+    for l, name in (boss, "kitboss"), (bob, "kitcat"):
+        hands[name] = mine(l)
+        assert len(hands[name]) == 7 and sorted(hands[name]) == sorted(held(l, name)), (hands, rows(l))
+        assert all(f is None or s == "pile" for i, s, f in rows(l)), rows(l)
+    srv.wait("heard dealt deck hand 7")
+    assert not set(hands["kitboss"].values()) & set(hands["kitcat"].values()), hands
+    # (faces only for one's own: no other's id was ever told)
+    for l, name in (boss, "kitboss"), (bob, "kitcat"):
+        assert set(mine(l)) == set(held(l, name))
+    for l in boss, bob:
+        l.cmd("frames 40")
+        l.fit()
+    boss.shot("hand")
+    bob.shot("hand_phone")
+    ok("seven cards each: every hand told to its player alone")
+    # A turn of each by hand, where the rules and their hands allow it
+    def place_of(l, name, i):
+        """Where one's own card i is drawn (board.client.lua's hands())"""
+        h = sorted(held(l, name), key=lambda j: (mine(l)[j], j))
+        n, at, tall = len(h), h.index(i), l is bob
+        r = min(3, -(-n // (5 if tall else 14)))
+        per = -(-n // r)
+        w = 4.6 if tall else 1.6 * (1.2 * 2.6 + 1.8)
+        d = 1.5 * (1 + 0.55 * (r - 1))
+        m = min(per, n - at // per * per)
+        x = (at % per - (m - 1) / 2) * min(1.05, (w - 1) / max(1, m - 1))
+        # (the corner of it that the next ones leave)
+        return x - 0.3, -1.3 - 0.25 - d / 2 + ((r - 1) / 2 - at // per) * 0.55 / 0.7 + 0.45
+    def turn_by_hand(l, name):
+        top = [(s, f) for i, s, f in rows(l) if s == "pile"][-1][1]
+        t = PACK[top - 1]
+        good = [i for i, f in sorted(mine(l).items()) if PACK[f - 1][:-1] == "8" or
+            PACK[f - 1][:-1] == t[:-1] or PACK[f - 1][-1] == t[-1]]
+        l.mark()
+        if good:
+            l.tap(place_of(l, name, good[0]))
+            l.cmd("sync 10000")
+            l.shot("lit_" + name)
+            l.tap((0.7, 0))
+            l.wait(r"spy pieces .*\b%dcpile\|f\d+" % good[0])
+        else:
+            l.tap((-0.7, 0), (-0.7, 0)) # (the deck's top has one place to go)
+            l.wait("spy mine .*=")
+        print("    %s: %s on %s" % (name, good and PACK[hands[name][good[0]] - 1] or "drew", t))
+        srv.wait(r"kit/table \d+: done %s" % name)
+    for name in seats:
+        srv.wait(r"kit/table \d+: turn \d+ %s" % re.escape(name), 20)
+        if name in who:
+            turn_by_hand(who[name], name)
+    srv.wait(r"kit/table \d+: turn 2 ", 20)
+    boss.shot("played")
+    boss.still("the cards")
+    bob.still("the cards, a phone")
+    ok("a card by a tap on it and one on the pile, or drawn by two on the deck, with touch too")
+    # A phone's hand of 11, then 13 in as many rows: each card picked by a tap on
+    # what is seen of it
+    call("stop")
+    set_p(hand, {"deal": 11})
+    boss.cmd("frames 30")
+    boss.shot("cards_stopped")
+    srv.mark()
+    call("start")
+    call("try_input", {"id": table, "input": "start"})
+    seats = [x.strip() for x in srv.wait(r"kit/table %d: began (.*)" % table)[1].split(",")]
+    until(lambda: len(mine(bob)) == 11, "11 cards")
+    call("try_input", {"id": table, "input": "deal", "value": {"from": "deck", "to": "hand", "n": 2}})
+    until(lambda: len(mine(bob)) == 13, "13 cards")
+    bob.cmd("frames 40")
+    bob.fit()
+    bob.shot("hand13_phone")
+    for i in sorted(mine(bob)):
+        bob.mark()
+        bob.tap(place_of(bob, "kitcat", i))
+        bob.wait("spy lit .*piece=%d\\b" % i)
+    ok("each of 13 cards picked by touch on a phone")
+    # The rules' game, a bot and two who do nothing, to its end
+    call("stop")
+    set_p(hand, {"deal": 3})
+    set_p(table, {"time_limit": 2, "time_from": "start"}, seating)
+    srv.mark()
+    call("start")
+    call("try_input", {"id": nest, "input": "spawn"})
+    srv.wait("kit/bot [0-9]+: knobs: ")
+    call("try_input", {"id": table, "input": "start"})
+    srv.wait(r"kit/table \d+: ended over", 120)
+    boss.cmd("frames 30")
+    boss.shot("eights_over")
+    srv.none(r"local/eights:\d+: |disabled")
+    ok("eights to its end")
+    # Three dice, rolled by a tap on one: the same faces told as drawn
+    call("stop")
+    set_p(ctl, {"frame": 0})
+    call("delete", {"id": table})
+    table = placed("kit/part", {"size": [3, 0.3, 3], "color": "#2f5a44"}, pos=AT)
+    add(table, "kit/board", {"grid": "none"})
+    add(placed("kit/part", {"size": [0.8, 0.8, 0.8], "color": "#f8f4e8"}, pos=[0, 45, 0], parent=table), "kit/piece",
+        {"key": "d", "faces": "1 2 3 4 5 6", "does": "roll"})
+    placed("kit/spot", {"lay": "heap", "holds": "ddd"}, pos=[0, TOP, 0], parent=table, name="dice")
+    add(table, "local/spy")
+    add(table, "local/ears")
+    set_p(ctl, {"frame": table})
+    srv.mark()
+    call("start")
+    has("the dice", "ddice")
+    boss.cmd("frames 40")
+    boss.fit()
+    boss.shot("dice")
+    boss.mark()
+    boss.tap((0, 0))
+    p = boss.wait(r"spy pieces (.*\|r1.*)")[1]
+    boss.shot("dice_roll")
+    faces = re.findall(r"\|f(\d)", p)
+    assert len(faces) == 3 and p.count("|r1") == 3, p
+    srv.wait("heard rolled dice " + " ".join(faces))
+    boss.still("the dice")
+    boss.shot("dice_after")
+    ok("three dice rolled by a tap on one")
     call("stop")
     save_ids()
 else:
@@ -914,7 +1120,7 @@ else:
 PY
 export WESTON_X=$d
 FIRST=1
-for part in ${PARTS:-a b d c}; do
+for part in ${PARTS:-a b d e c}; do
 	if [ -z "$FIRST" ] || [ "$part" != a ]; then
 		# (part a's client is the one that asked for the token)
 		[ -n "$FIRST" ] && printf 'quit\n' >&3
@@ -930,4 +1136,4 @@ for part in ${PARTS:-a b d c}; do
 		fail "see above ($SL, the clients' logs in $t)"
 	[ "$part" = a ] && printf 'quit\n' >&3
 done
-echo "PASS: kit/board: moves by drag, tap and agent, rules, a restart, a bot's game, a hostile client, a wrong setup, hidden faces, a board a seat, in a room ($t)"
+echo "PASS: kit/board: moves by drag, tap and agent, rules, a restart, a bot's game, a hostile client, a wrong setup, hidden faces, hands of cards, dice, a board a seat, in a room ($t)"

@@ -13,12 +13,12 @@
 --   random(n)  a whole number 1...n; at, yaw  the board's place in the world
 --   on_act(name, place, value)  an act done (an output, a rules' input)
 -- A piece is a row of the state `pieces`, one string: rows joined by ';', each
---   <id><kind's letter><spot>[|f<n>][|t<degrees>][|d][|?<spot>]
+--   <id><kind's letter><spot>[|f<n>][|t<degrees>][|r<n>][|d][|?<spot>]
 -- f: its face, the nth of its kind's, only where everyone may see it; t: how
--- it is turned; d: face down; ?: laid tentatively, from that spot. Within a
--- spot the rows go from the bottom up. The faces not everyone may see are in
--- `faces` ({["<id>"] = n}: secret, sent to nobody) and `mine` ({[by] = the
--- same}: what that player alone may see).
+-- it is turned; r: how often it was rolled (a die); d: face down; ?: laid
+-- tentatively, from that spot. Within a spot the rows go from the bottom up.
+-- The faces not everyone may see are in `faces` ({["<id>"] = n}: secret, sent to
+-- nobody) and `mine` ({[by] = the same}: what that player alone may see).
 -- A spot is a cell "x,y" (x from the left, y from the near side, from 1), a
 -- cell of a seat's own board "x,y seat" (each_seat), a kit/spot's name, or
 -- "name seat" of one for each seat.
@@ -27,7 +27,6 @@
 -- world for everyone.
 local L = {}
 local MAX = 400 -- pieces a board has at most
-L.MAX = MAX
 local B = {}
 -- (the box's math has no rad, deg nor tan)
 local RAD = math.pi / 180
@@ -146,12 +145,20 @@ function L.open(d)
 			elseif b.kinds[key] then
 				wrong(b, "two kinds have the key " .. key .. ": " .. b.kinds[key].name .. ", " .. k.name)
 			else
-				local faces = {}
-				for f in (p.faces or ""):gmatch("%S+") do
-					faces[#faces + 1] = f
+				-- (suits: each face in each of them, one suit after another)
+				local faces, rank, suit, suits = {}, {}, {}, {}
+				for s in (p.suits or ""):gmatch("%S+") do
+					suits[#suits + 1] = s
+				end
+				for i = 1, math.max(1, #suits) do
+					for f in (p.faces or ""):gmatch("%S+") do
+						local s, n = suits[i], #faces + 1
+						faces[n], rank[n], suit[n] = f .. (s or ""), s and f, s
+					end
 				end
 				b.kinds[key] = {id = k.id, key = key, name = k.name, side = p.side or 0,
-					faces = faces, does = p.does, to = p.flips_to}
+					faces = faces, rank = rank, suit = suit, back = p.back, does = p.does,
+					to = p.flips_to, die = p.does == "roll" and #faces > 0}
 			end
 		elseif k.spot and (k.name == "" or k.name:find("[;|]") or k.name:find("^%d+,%d+") or
 				b.places[k.name] or b.places[k.name .. " 1"]) then
@@ -159,7 +166,7 @@ function L.open(d)
 					" as well" or " (no ; nor |, nor a cell's name)"))
 		elseif k.spot then
 			local p, s = k.spot, {id = k.id, base = k.name, pos = k.pos, look = k.look}
-			s.lay, s.seen = p.lay, p.seen
+			s.lay, s.seen, s.deal, s.from = p.lay, p.seen, p.deal or 0, p.deal_from or ""
 			s.supply, s.n = (p.holds or ""):match("^%s*(%a)%*(%d*)%s*$")
 			s.holds = not s.supply and p.holds or ""
 			local each = p.seat == "each"
@@ -254,7 +261,7 @@ function B:extent()
 		end
 		self.box = {-x, -z, x, z}
 		for _, o in ipairs(self.order) do
-			if o.each and self.p.each_seat then
+			if o.each and self.p.each_seat and o.lay ~= "fan" then
 				local q = self.box
 				q[1], q[2] = math.min(q[1], o.pos[1] - self.cell / 2),
 						math.min(q[2], o.pos[3] - self.cell / 2)
@@ -405,6 +412,16 @@ function B:name(seat)
 	end
 	return "seat " .. tostring(seat)
 end
+-- A player's (a by, or a seat's number) hand: the first spot of their own that
+-- they alone see
+function B:hand(who)
+	local seat = type(who) == "number" and who or self:seat(who)
+	for _, o in ipairs(self.order) do
+		if seat > 0 and o.seat == seat and o.seen == "owner" then
+			return o.name
+		end
+	end
+end
 
 -- ---- Pieces
 
@@ -419,6 +436,7 @@ function B:index()
 		if rest ~= "" then
 			r.face = tonumber(rest:match("|f(%d+)")) or r.face
 			r.rot = tonumber(rest:match("|t(%d+)"))
+			r.n = tonumber(rest:match("|r(%d+)"))
 			r.down = rest:find("|d", 1, true) ~= nil
 			r.was = rest:match("|%?([^|]*)")
 		end
@@ -453,8 +471,9 @@ function B:obj(r)
 	o.rot, o.tentative = r.rot or 0, r.was ~= nil
 	local seen = seen_by(self, r)
 	o.up = seen == "all"
-	o.face = (not self.view or seen == "all" or seen ~= 0 and
-			seen == self:seat(self.view)) and k.faces[r.face] or nil
+	local f = (not self.view or seen == "all" or seen ~= 0 and
+			seen == self:seat(self.view)) and r.face or 0
+	o.face, o.rank, o.suit = k.faces[f], k.rank and k.rank[f], k.suit and k.suit[f]
 	return o
 end
 
@@ -478,11 +497,11 @@ B.row = row_of
 function B:full()
 	return #self:index() >= MAX
 end
--- Whether nothing lies on it: any piece of a heap, else its spot's top one
+-- Whether nothing lies on it: any piece of a fan or a heap, else its spot's top
 function B:loose(p)
 	local r = row_of(self, p)
 	local o, l = self:info(r.spot), self.on[r.spot]
-	return o ~= nil and o.lay == "heap" or l[#l] == r
+	return o ~= nil and (o.lay == "heap" or o.lay == "fan") or l[#l] == r
 end
 
 -- A supply's next piece, before it is one: {id = its spot's name, kind, spot}
@@ -576,9 +595,29 @@ local function make(b, k, spot, face)
 	for _, r in ipairs(b.rows) do
 		id = math.max(id, r.id)
 	end
-	local r = {id = id + 1, k = k, face = face}
+	local r = {id = id + 1, k = k, face = face or b:die(k)}
 	b:put(r, spot)
 	return r
+end
+-- A die's first face; nil: no die
+function B:die(k)
+	k = self.kinds[k]
+	return k and k.die and (self.d.random and self.d.random(#k.faces) or 1) or nil
+end
+-- A piece or a supply's next onto a spot: its row, where it was; nil: none such
+local function bring(b, p, to)
+	local r = row_of(b, p)
+	local from = r and r.spot
+	if r then
+		b:put(r, to)
+		return r, from
+	end
+	local s = supply(b, type(p) == "table" and p.id or p)
+	if s then
+		r = make(b, s.supply, to)
+		b.stock[s.name] = b.stock[s.name] and b.stock[s.name] - 1
+		return r, s.name
+	end
 end
 
 -- A new piece of a kind on a spot; face: one of the kind's words
@@ -607,20 +646,9 @@ function B:move(p, to)
 	if not o then
 		error("move: no spot " .. tostring(to), 2)
 	end
-	local r = row_of(self, p)
-	local from = r and r.spot
+	local r, from = bring(self, p, to)
 	if not r then
-		local s = supply(self, type(p) == "table" and p.id or p)
-		if not s then
-			piece_arg(self, p, "move")
-		end
-		from = s.name
-		r = make(self, s.supply, to)
-		if self.stock[from] then
-			self.stock[from] = self.stock[from] - 1
-		end
-	else
-		self:put(r, to)
+		piece_arg(self, p, "move")
 	end
 	r.was = nil
 	tell(self, "moved", r, from, to)
@@ -636,18 +664,8 @@ end
 
 -- Laid tentatively (confirm), told to nobody -> its row; unlay: back where it was
 function B:lay(p, to)
-	local r = row_of(self, p)
-	if not r then
-		local s = supply(self, p)
-		r = make(self, s.supply, to)
-		r.was = s.name
-		if self.stock[s.name] then
-			self.stock[s.name] = self.stock[s.name] - 1
-		end
-		return r
-	end
-	r.was = r.was or r.spot
-	self:put(r, to)
+	local r, from = bring(self, p, to)
+	r.was = r.was or from
 	return r
 end
 -- One laid, as it was before (for a question, or its move) -> it, and what lays
@@ -750,8 +768,58 @@ function B:shuffle(spot)
 	end
 end
 
--- The pieces as setup and the spots' holds have them. (random: none, as a
--- client shows a stopped game: nothing shuffled)
+-- n from a spot's top to a spot, or to that of every seat ("hand"), one each in
+-- turn; as many as there are. With no arguments what the kit/spots' deal says
+function B:deal(from, to, n)
+	check(self, "deal")
+	if from == nil then
+		local did = {}
+		for _, o in ipairs(self.order) do
+			if o.deal > 0 and not did[o.base] then
+				did[o.base] = true
+				self:deal(o.from, o.base, o.deal)
+			end
+		end
+		return
+	end
+	local l = {}
+	for _, o in ipairs(self.order) do
+		l[#l + 1] = (o.name == to or o.base == to) and o.name or nil
+	end
+	l[1] = l[1] or self:info(to) and to or nil
+	if not self:info(from) or not l[1] then
+		error("deal: no spot " .. tostring(l[1] and from or to), 2)
+	end
+	n = math.min(MAX, tonumber(n) or 1)
+	for _ = 1, n do
+		for _, name in ipairs(l) do
+			bring(self, from, name)
+		end
+	end
+	if self.d.on_act then
+		self.d.on_act("dealt", self:world(from), {from = from, to = to, n = n})
+	end
+end
+
+-- Every die on a die's spot, at once: their faces, {"3", "5"}
+function B:roll(p)
+	check(self, "roll")
+	local r, faces = piece_arg(self, p, "roll"), {}
+	for _, q in ipairs(self.on[r.spot]) do
+		if (self.kinds[q.k] or {}).die then
+			q.face, q.n = self:die(q.k), (q.n or 0) % 99 + 1
+			faces[#faces + 1] = self:obj(q).face
+		end
+	end
+	self.dirty = true
+	if self.d.on_act and faces[1] then
+		self.d.on_act("rolled", table.concat(faces, " "), {spot = r.spot, faces = faces})
+	end
+	return faces
+end
+
+-- The pieces as setup and the spots' holds have them, and dealt once a game is
+-- on. (random: none, as a client shows a stopped game: nothing shuffled)
 function B:start()
 	self.rows, self.on, self.stock, self.dirty = {}, {}, {}, true
 	local id = 0
@@ -762,7 +830,7 @@ function B:start()
 			wrong(self, "over " .. MAX .. " pieces: the rest are left out")
 		else
 			id = id + 1
-			self:put({id = id, k = k, face = face}, spot)
+			self:put({id = id, k = k, face = face or self:die(k)}, spot)
 		end
 	end
 	for s = 1, self.p.each_seat and self.seats or 1 do
@@ -777,6 +845,10 @@ function B:start()
 		wrong(self, "taken_to: no kit/spot here is named \"" .. to .. "\"")
 	end
 	for _, o in ipairs(self.order) do
+		if o.deal > 0 and not self:info(o.from) then
+			wrong(self, o.base .. ": deal_from: no kit/spot here is named \"" .. o.from .. "\"")
+			o.deal = 0
+		end
 		if o.supply then
 			self.stock[o.name] = tonumber(o.n)
 			if not self.kinds[o.supply] then
@@ -784,7 +856,7 @@ function B:start()
 			end
 		end
 		for k in o.holds:gmatch("%a") do
-			local faces = self.kinds[k] and self.kinds[k].faces or {}
+			local faces = self.kinds[k] and not self.kinds[k].die and self.kinds[k].faces or {}
 			for i = 1, math.max(1, #faces) do
 				put(k, o.name, faces[i] and i)
 			end
@@ -792,6 +864,9 @@ function B:start()
 		if o.seen ~= "all" and self.d.random then
 			shuffle(self, o.name)
 		end
+	end
+	if self.d.random and (self.d.phase == nil or self.d.phase == "play") then
+		self:deal()
 	end
 end
 
@@ -821,6 +896,9 @@ function B:save()
 		end
 		if r.rot and r.rot ~= 0 then
 			s = s .. "|t" .. r.rot
+		end
+		if r.n then
+			s = s .. "|r" .. r.n
 		end
 		if r.down then
 			s = s .. "|d"

@@ -14,7 +14,9 @@ local K = kit.internal
 local L = K.board_lib
 local V3 = magic.Vector3
 local MOVE, WAIT, SMALL = 0.35, 1.5, 0.5 -- s a move takes, s a wish is shown, the others' size
-local GOOD, PICK, LAST, GREY = "#48b070", "#f4d060", "#d8c468", "#8a8a8a"
+local GOOD, PICK, LAST = "#48b070", "#f4d060", "#d8c468"
+-- How a die is turned with each of its six faces up
+local SIDES = {{0, 0, 0}, {90, 0, 0}, {0, 0, 90}, {0, 0, -90}, {-90, 0, 0}, {180, 0, 0}}
 
 local function live(e)
 	return K.board_live() and e.state.pieces ~= nil
@@ -56,7 +58,10 @@ end
 
 -- A spot's: x, z, its turn, its size
 local function spot_at(e, name)
-	local b, o = e.b, e.b:info(name)
+	local b, o, f = e.b, e.b:info(name), e.fans[name]
+	if f then
+		return f.x, f.z, 0, 1
+	end
 	if not o then
 		return nil
 	end
@@ -75,19 +80,67 @@ local function spot_at(e, name)
 end
 
 -- The size of a kit/spot's mat, across and deep
-local function mat(b, o)
-	if o.lay == "heap" then
-		return 2.2 * b.cell, 2.2 * b.cell
+local function mat(e, o)
+	local c, f = e.b.cell, e.fans[o.name]
+	if f then
+		return f.w, f.d
+	elseif o.lay == "heap" or o.lay == "fan" then
+		return (o.lay == "fan" and 3.2 or 2.2) * c, (o.lay == "fan" and 1.2 or 2.2) * c
 	end
-	return b.cell * 0.94, b.cell * (o.supply and 1.3 or 0.94)
+	return c * 0.94, c * ((o.supply or o.lay == "pile") and 1.3 or 0.94)
+end
+
+local function hand_rows(e, n)
+	return math.max(1, math.min(3, math.ceil(n / (e.ratio < 1 and 5 or 14))))
+end
+
+-- The hands in a client's own layout: one's own along the bottom of what is
+-- framed (q), its cards as large as a finger, in up to three rows; the others'
+-- small along the top, whose and how many in words
+local function hands(e, q, box)
+	local b, g, own, others = e.b, 0.25 * e.b.cell, {}, {}
+	for _, o in ipairs(b.order) do
+		if o.lay == "fan" and o.seat > 0 then
+			local l = o.seat == my_seat(e) and own or others
+			l[#l + 1] = o
+		end
+	end
+	local tall, xm, z0, z1 = e.ratio < 1, (q[1] + q[3]) / 2, q[2], q[4]
+	local W = math.max(q[3] - q[1], tall and 4.6 * b.cell or
+			math.min(e.ratio, 2) * (1.2 * (z1 - z0) + 1.8 * b.cell))
+	local cw = tall and W / 4.6 or math.max(b.cell, 0.2 * (z1 - z0))
+	for _, o in ipairs(own) do
+		local n = #(b.on[o.name] or {})
+		local rows = hand_rows(e, n)
+		local d = 1.5 * cw * (1 + 0.55 * (rows - 1))
+		z0 = z0 - g - d
+		e.fans[o.name] = {x = xm, z = z0 + d / 2, w = W, d = d, cw = cw, rows = rows}
+		box(xm - W / 2, z0, xm + W / 2, z0 + d)
+	end
+	local per = tall and 4 or 8
+	for i, o in ipairs(others) do
+		local row, m = math.floor((i - 1) / per), math.min(per, #others)
+		local w = W / math.max(3, m)
+		local cs = math.min(0.55 * cw, w / 2.4)
+		local d = 1.5 * cs
+		local x, z = xm + ((i - 1) % per - (m - 1) / 2) * w, z1 + g + (row + 0.5) * d + row * 0.11 * W
+		e.fans[o.name] = {x = x, z = z, w = w * 0.92, d = d, cw = cs, rows = 1, name = b:name(o.seat),
+			size = 0.05 * W}
+		box(x - w / 2, z - d / 2, x + w / 2, z + d / 2 + 0.085 * W)
+	end
 end
 
 local function lay_out(e)
 	local b, p = e.b, e.b.p
 	local own = p.turn_to_me ~= false and K.no_body()
 	local seat = my_seat(e)
-	e.own, e.areas, e.turn = own, {}, 0
-	if own and not p.each_seat and seat > 0 then
+	e.own, e.areas, e.turn, e.fans = own, {}, 0, {}
+	-- (piles and hands alone have no sides)
+	local sided = b.shape.w > 0
+	for _, o in ipairs(b.order) do
+		sided = sided or o.each and o.lay ~= "fan"
+	end
+	if own and sided and not p.each_seat and seat > 0 then
 		e.turn = -b:angle(seat, true)
 	end
 	local q = nil -- (what the view frames)
@@ -98,9 +151,9 @@ local function lay_out(e)
 	end
 	local function spots()
 		for _, o in ipairs(b.order) do
-			if not (p.each_seat and o.each) then
+			if not (p.each_seat and o.each) and not (own and o.lay == "fan" and o.seat > 0) then
 				local x, z, a = spot_at(e, o.name)
-				local w, d = mat(b, o)
+				local w, d = mat(e, o)
 				if a % 180 > 45 and a % 180 < 135 then
 					w, d = d, w
 				end
@@ -139,10 +192,12 @@ local function lay_out(e)
 		e.areas[mine] = {0, z, 0, 1}
 		box(u[1], z + u[2], u[3], z + u[4])
 		-- (the others' in rows as long as what is there: beyond it, or beside it)
-		local w, d = (u[3] - u[1]) * SMALL, (u[4] - u[2]) * SMALL
-		local mx, mz = (u[1] + u[3]) / 2 * SMALL, (u[2] + u[4]) / 2 * SMALL
 		local tall, n, k = e.ratio < 1, b.seats - 1, 0
 		local len = tall and q[3] - q[1] or q[4] - q[2]
+		-- (two side by side on a tall screen, if there are)
+		local small = tall and n > 1 and math.min(SMALL, (len - g) / 2 / (u[3] - u[1])) or SMALL
+		local w, d = (u[3] - u[1]) * small, (u[4] - u[2]) * small
+		local mx, mz = (u[1] + u[3]) / 2 * small, (u[2] + u[4]) / 2 * small
 		local per = math.max(1, math.floor((len + g) / ((tall and w or d) + g) + 1e-6))
 		local x1, z1, xm = q[3], q[4], (q[1] + q[3]) / 2
 		for i = 1, n do
@@ -158,7 +213,7 @@ local function lay_out(e)
 				z = z1 - d / 2 - at * (d + g)
 			end
 			k = k + 1
-			e.areas[s] = {x - mx, z - mz, 0, SMALL}
+			e.areas[s] = {x - mx, z - mz, 0, small}
 			box(x - w / 2, z - d / 2, x + w / 2, z + d / 2)
 		end
 	end
@@ -168,7 +223,10 @@ local function lay_out(e)
 		box(look.off[1] - look.size[1] / 2, look.off[3] - look.size[3] / 2,
 				look.off[1] + look.size[1] / 2, look.off[3] + look.size[3] / 2)
 	end
-	e:frame_box({q[1], e.h - 0.05, q[2], q[3], e.h + 0.3 * b.cell, q[4]})
+	if own then
+		hands(e, q, box)
+	end
+	e:frame_box({q[1], e.h - 0.05, q[2], q[3], e.h + (b.order[1] and 0.7 or 0.3) * b.cell, q[4]})
 	-- (bursts where the server has a spot go to where it is here)
 	K.board_warps[e.id] = own and (e.turn ~= 0 or p.each_seat) and function(at)
 		local l = e.node.worldTransform:Inverse() * V3(at[1], at[2], at[3])
@@ -250,9 +308,9 @@ local function draw_board(e)
 		looks[k.id] = k.look
 	end
 	for _, o in ipairs(b.order) do
-		if not looks[o.id] then
+		if not looks[o.id] and not e.fans[o.name] then
 			local l, x, z, a, s = {}, spot_at(e, o.name)
-			local w, d = mat(b, o)
+			local w, d = mat(e, o)
 			frame(l, 0, o.supply and -0.18 * b.cell or 0, w, d, 0.05 * b.cell, 0.004, dark)
 			ground(x, z, a, s, l)
 		end
@@ -262,33 +320,95 @@ end
 -- ---- The pieces
 
 -- Where the i-th of n pieces on a spot is, over it: dx, y, dz, its size
-local function in_spot(b, o, i, n, h, r)
-	if o.lay == "heap" then
+local function in_spot(e, q, o, i, n)
+	local b, h, r = e.b, q.hi - q.lo, math.max(q.hw, q.hd)
+	if o.lay == "fan" then
+		local f = e.fans[o.name] or {w = 3.2 * b.cell, rows = 1}
+		local s = f.cw and math.min(f.cw / (2 * q.hw), 1.5 * f.cw / (2 * q.hd)) or 1
+		local w, d, per = 2 * q.hw * s, 2 * q.hd * s, math.ceil(n / f.rows)
+		local row, at = math.floor((i - 1) / per), (i - 1) % per
+		local m = math.min(per, n - row * per)
+		return (at - (m - 1) / 2) * math.min(1.05 * w, (f.w - w) / math.max(1, m - 1)),
+				0.012 * i * s, ((f.rows - 1) / 2 - row) * 0.55 * d, s
+	elseif o.lay == "heap" then
 		local step = 0.52 * b.cell
 		local k = (i - 1) % 16
-		return (k % 4 - 1.5) * step, math.floor((i - 1) / 16) * h * 0.6,
-				(1.5 - math.floor(k / 4)) * step, math.min(0.6, 0.24 * b.cell / math.max(r, 0.01))
+		-- (dice, always as many: in the middle)
+		local w, d = q.die and math.min(n, 4) or 4, q.die and math.min(4, math.ceil(n / 4)) or 4
+		return (k % 4 - (w - 1) / 2) * step, math.floor((i - 1) / 16) * h * 0.6,
+				((d - 1) / 2 - math.floor(k / 4)) * step, math.min(0.6, 0.24 * b.cell / math.max(r, 0.01))
 	end
-	return 0, (i - 1) * math.min(h, 1.5 * b.cell / n), 0, 1
+	return 0, (i - 1) * math.min(h, 0.7 * b.cell / n), 0, 1
 end
 
-local function face_text(e, q, r, k)
-	local word = not r.down and k.faces[r.face] or nil
-	if word == q.word then
+-- Face i of kind k on the side of piece q that is up when it is turned by rot: a
+-- game's own drawing of it, a playing card's, or its word
+local function draw_face(e, q, k, i, rot)
+	local side, word, c = q.spin:CreateChild("face"), k.faces[i], tostring(q.col or "#808080")
+	side.rotation = magic.Quaternion(-rot[1], 0, -rot[3])
+	local n, r = side:CreateChild("top"), math.min(q.hw, q.hd)
+	n.position = V3(0, (q.hi - q.lo) / 2 + 0.005, 0)
+	if K.board_face(e.id, word, n, k.name) then
+		return side
+	end
+	local lum = (tonumber(c:sub(2, 3), 16) or 128) * 0.3 + (tonumber(c:sub(4, 5), 16) or 128) * 0.6 +
+			(tonumber(c:sub(6, 7), 16) or 128) * 0.1
+	local ink, suit = lum > 110 and "#202020" or "#f4f4f4", k.suit[i]
+	if suit then
+		ink = (suit == "♥" or suit == "♦") and "#c02828" or ink
+		for j, w in ipairs({k.rank[i], suit}) do
+			kit.text(n, w, {at = {-0.9 * q.hw, 0, q.hd - (0.06 + 0.52 * (j - 1)) * q.hw}, size = 0.64 * q.hw,
+				align = "left", valign = "top", color = ink})
+		end
+		kit.text(n, suit, {at = {0.3 * q.hw, 0, -0.4 * q.hd}, size = 1.4 * q.hw, color = ink})
+	else
+		kit.text(n, word, {size = math.min(1.1 * r, 2.8 * r / #word), color = ink})
+		q.turns = true -- (a word is upright to who looks)
+	end
+	q.card = suit ~= nil
+	return side
+end
+
+local function undraw(q)
+	for i, n in pairs(q.drawn) do
+		n:Remove()
+		q.drawn[i] = nil
+	end
+end
+
+-- What a piece shows: r's face if this client knows it, else its back; a die
+-- tumbles to it
+local function show(e, q, r, k, slow)
+	local i = k.faces[r.face] and r.face or nil
+	local over = r.down or k.faces[1] ~= nil and not i
+	local six = k.die and #k.faces == 6
+	-- (under others on a pile: not drawn)
+	local want = not over and not r.under and (six and "die" or i) or nil
+	local yaw = (e.view - q.a) % 360
+	if want ~= q.want and (want or not slow) then
+		undraw(q)
+		for j = 1, not want and 0 or six and 6 or 1 do
+			q.drawn[j] = draw_face(e, q, k, six and j or i, six and SIDES[j] or SIDES[1])
+		end
+	end
+	q.want = want
+	for _, n in ipairs(not six and (q.turns or q.card) and q.drawn or {}) do
+		n.rotation = magic.Quaternion(0, q.turns and yaw or yaw > 90 and yaw < 270 and 180 or 0, 0)
+	end
+	local key = tostring(over) .. ":" .. (six and i .. ":" .. yaw or "")
+	if key == q.key and r.n == q.n then
 		return
 	end
-	q.word = word
-	if q.text then
-		q.text:Remove()
-		q.text = nil
+	local to = over and magic.Quaternion(0, 0, 180) or six and magic.Quaternion(0, yaw, 0) *
+			magic.Quaternion(unpack(SIDES[i])) or magic.Quaternion(0, 0, 0)
+	q.rolled = slow and q.key and r.n ~= q.n
+	if slow and q.key then
+		q.t0, q.t1, q.tk = q.turned, to, q.late
+		e.moving[q] = true
+	else
+		q.t0, q.turned, q.spin.rotation = nil, to, to
 	end
-	if word then
-		local c = tostring(q.col or "#808080")
-		local lum = (tonumber(c:sub(2, 3), 16) or 128) * 0.3 + (tonumber(c:sub(4, 5), 16) or 128) * 0.6 +
-				(tonumber(c:sub(6, 7), 16) or 128) * 0.1
-		q.text = kit.text(q.node, word, {at = {0, q.hi + 0.01, 0},
-			size = math.min(1.1 * q.r, 2.8 * q.r / #word), color = lum > 110 and "#202020" or "#f4f4f4"})
-	end
+	q.key, q.n = key, r.n
 end
 
 -- A piece to a place; at once, or eased from where it is
@@ -299,7 +419,7 @@ local function send(e, q, x, y, z, a, s, slow)
 	q.x, q.y, q.z, q.a, q.s = x, y, z, a, s
 	if slow and q.at then
 		local f = q.at
-		q.from, q.k = {f[1], f[2], f[3], f[4], f[5]}, 0
+		q.from, q.k = {f[1], f[2], f[3], f[4], f[5]}, q.late
 		local d = math.sqrt((x - f[1]) ^ 2 + (z - f[3]) ^ 2)
 		-- (one in the hand comes down with no arc)
 		q.arc = q.held and 0 or d > 0.3 * e.b.cell and math.min(1.2 * e.b.cell, 0.35 * e.b.cell + 0.1 * d) or 0
@@ -313,23 +433,44 @@ local function send(e, q, x, y, z, a, s, slow)
 	end
 end
 
+-- (each eased from 0 to 1, below 0 not begun)
+local function ease(k)
+	k = math.max(0, k)
+	return k * k * (3 - 2 * k)
+end
 local function step(e, dt)
+	dt = math.min(dt, 0.1)
 	for q in pairs(e.moving) do
-		q.k = math.min(1, q.k + math.min(dt, 0.1) / MOVE)
-		local k, f, a = q.k * q.k * (3 - 2 * q.k), q.from, q.at
-		-- (the short way round)
-		local da = (q.a - f[4] + 180) % 360 - 180
-		a[1], a[3] = f[1] + (q.x - f[1]) * k, f[3] + (q.z - f[3]) * k
-		a[2] = f[2] + (q.y - f[2]) * k + q.arc * 4 * k * (1 - k)
-		a[4], a[5] = f[4] + da * k, f[5] + (q.s - f[5]) * k
-		q.node.position = V3(a[1], a[2], a[3])
-		q.node.rotation = magic.Quaternion(0, a[4], 0)
-		q.node.scale = V3(a[5], a[5], a[5])
-		if q.k >= 1 then
+		if q.from then
+			q.k = math.min(1, q.k + dt / MOVE)
+			local k, f, a = ease(q.k), q.from, q.at
+			-- (the short way round)
+			local da = (q.a - f[4] + 180) % 360 - 180
+			a[1], a[3] = f[1] + (q.x - f[1]) * k, f[3] + (q.z - f[3]) * k
+			a[2] = f[2] + (q.y - f[2]) * k + q.arc * 4 * k * (1 - k)
+			a[4], a[5] = f[4] + da * k, f[5] + (q.s - f[5]) * k
+			q.node.position = V3(a[1], a[2], a[3])
+			q.node.rotation = magic.Quaternion(0, a[4], 0)
+			q.node.scale = V3(a[5], a[5], a[5])
+			if q.k >= 1 then
+				q.from, a[4] = nil, q.a
+			end
+		end
+		if q.t0 then -- (turned over in the air, a die tumbling to its face)
+			q.tk = math.min(1, q.tk + dt / (q.rolled and 0.9 or MOVE))
+			local k = ease(q.tk)
+			q.turned = q.t0:Slerp(q.t1, k)
+			q.spin.rotation = q.rolled and magic.Quaternion(720 * (1 - k), V3(1, 0.3, 0.6)) * q.turned or
+					q.turned
+			q.spin.position = V3(0, q.mid + 4 * k * (1 - k) * q.hw * (q.rolled and 3 or 1), 0)
+			q.t0 = q.tk < 1 and q.t0 or nil
+		end
+		if not q.from and not q.t0 then
 			e.moving[q] = nil
-			a[4] = q.a
 			if q.gone then
 				q.node:Remove()
+			elseif not q.want then -- (its face, now under it)
+				undraw(q)
 			end
 		end
 	end
@@ -337,25 +478,31 @@ local function step(e, dt)
 end
 
 local function make(e, k)
-	if not k.id then -- (its kind is gone: plain, with its letter)
-		local n, r = e.top:CreateChild("piece"), 0.36 * e.b.cell
-		kit.shapes(n, {{at = {0, 0}, r = r, sides = 20, y = 0.04, color = GREY}}, {lit = true})
-		kit.text(n, k.key, {at = {0, 0.05, 0}, size = r, color = "#202020"}).rotation =
-				magic.Quaternion(90, e.view, 0)
-		return {node = n, kind = k.key, lost = true, lo = 0, hi = 0.05, r = r, col = GREY}
+	local n = e.top:CreateChild("piece")
+	local q = {node = n, spin = n:CreateChild("spin"), kind = k.key, die = k.die, late = 0, mid = 0, drawn = {}}
+	local look
+	q.lo, q.hi, q.hw, q.hd, q.col, look = K.board_copy(k.id, q.spin)
+	q.mid = (q.lo + q.hi) / 2
+	q.spin.position, look.position = V3(0, q.mid, 0), V3(0, -q.mid, 0)
+	if tostring(k.back):match("^#%x%x%x%x%x%x$") then
+		-- (its look again, a little smaller, flat under it)
+		local _, _, _, _, _, n = K.board_copy(k.id, q.spin, kit.material(k.back))
+		n.position, n.scale = V3(0, (q.lo - q.hi) / 2 - 0.001 - 0.2 * q.lo, 0), V3(0.94, 0.2, 0.96)
 	end
-	local n, lo, hi, r, col = K.board_copy(k.id, e.top)
-	return {node = n, kind = k.key, lo = lo, hi = hi, r = r, col = col}
+	return q
 end
 
 -- Where piece q is drawn, the i-th of n on a spot
 local function target(e, q, name, i, n, rot)
 	local x, z, a, s = spot_at(e, name)
 	local o = e.b:info(name)
-	local dx, y, dz, k = in_spot(e.b, o, i, n, q.hi - q.lo, q.r)
+	local dx, y, dz, k = in_spot(e, q, o, i, n)
+	local up = q.id ~= nil and e.pick == q.id and 0.18 * e.b.cell or 0
+	if up > 0 and o.lay == "fan" then
+		up, dz = 0, dz + 0.3 * q.hd * k
+	end
 	dx, dz = L.turned(dx * s, dz * s, a)
 	s = s * k
-	local up = q.id ~= nil and e.pick == q.id and 0.18 * e.b.cell or 0
 	return x + dx, (y - q.lo) * s + 0.01 + up, z + dz, a + (rot or 0), s
 end
 
@@ -370,15 +517,44 @@ local function drop_supply(h)
 	end
 end
 
+-- Words beside a spot (h keeps them), made anew when they or their place change
+local function note(e, h, str, x, z, size)
+	local key = tostring(str) .. ":" .. x .. ":" .. z .. ":" .. size
+	if key == h.note then
+		return
+	end
+	h.note = key
+	if h.text then
+		h.text:Remove()
+		h.text = nil
+	end
+	if str then
+		h.text = kit.text(e.top, str, {at = {x, 0.02, z}, size = size, color = "#f4f4f4"})
+		h.text.rotation = magic.Quaternion(90, e.view, 0)
+	end
+end
+
 -- Every piece to where the state has it (now: at once)
 local function place(e, now)
 	local b = e.b
-	local seen = {}
+	local seen, rows, late = {}, {}, 0
+	-- (one's own hand in the order of its faces)
+	for name in pairs(e.fans) do
+		local l = {}
+		for i, r in ipairs(b.on[name] or {}) do
+			l[i] = r
+		end
+		table.sort(l, function(p, q)
+			local f, g = e.faces[p.id] or 0, e.faces[q.id] or 0
+			return f < g or f == g and p.id < q.id
+		end)
+		rows[name] = l
+	end
 	for _, r in ipairs(b:index()) do
-		local k = b.kinds[r.k] or {key = r.k, faces = {}}
-		if b:info(r.spot) then
+		local k = b.kinds[r.k]
+		if k and b:info(r.spot) then -- (its kind gone: not drawn)
 			local q, new = e.P[r.id], nil
-			if q and (q.kind ~= r.k or q.lost ~= (not k.id or nil)) then -- (a man now a king)
+			if q and q.kind ~= r.k then -- (a man now a king)
 				new = make(e, k)
 				new.at = q.at
 				q.node:Remove()
@@ -394,8 +570,11 @@ local function place(e, now)
 					end
 				end
 			end
-			q.id, e.P[r.id], seen[r.id] = r.id, q, true
-			local on = b.on[r.spot]
+			q.id, e.P[r.id], seen[r.id], q.late = r.id, q, true, 0
+			if q.spot ~= r.spot then -- (several at once: one after another)
+				q.late, late = -0.1 * late, late + 1
+			end
+			local on = rows[r.spot] or b.on[r.spot]
 			local i = 1
 			while on[i] ~= r do
 				i = i + 1
@@ -405,10 +584,14 @@ local function place(e, now)
 				send(e, q, x, y, z, a, s, not now)
 				q.held = nil
 			end
-			q.spot, q.was, q.top = r.spot, r.was, i == #on
-			face_text(e, q, {down = r.down, face = r.face or e.faces[r.id]}, k)
-			if q.text then
-				q.text.rotation = magic.Quaternion(90, (e.view - q.a) % 360, 0)
+			local o = b:info(r.spot)
+			local lay = o.lay
+			q.spot, q.was, q.i, q.lay = r.spot, r.was, i, lay
+			q.top = i == #on or lay == "heap" or lay == "fan"
+			show(e, q, {down = r.down, face = e.faces[r.id] or o.seen == "all" and r.face, n = r.n,
+				under = lay == "pile" and i < #on - 1}, k, not now)
+			if not q.want and not e.moving[q] then
+				undraw(q)
 			end
 		end
 	end
@@ -458,19 +641,14 @@ local function place(e, now)
 							z + dz, a, 0.8 * s, not now)
 				end
 			end
-			if h.left ~= left or h.x ~= x or h.z ~= z then
-				h.left, h.x, h.z = left, x, z
-				if h.text then
-					h.text:Remove()
-					h.text = nil
-				end
-				if left then
-					local tx, tz = L.turned(0, -0.68 * b.cell * s, a)
-					h.text = kit.text(e.top, tostring(left), {at = {x + tx, 0.02, z + tz},
-						size = 0.32 * b.cell * s, color = "#f4f4f4"})
-					h.text.rotation = magic.Quaternion(90, e.view, 0)
-				end
-			end
+			local tx, tz = L.turned(0, -0.68 * b.cell * s, a)
+			note(e, h, left and tostring(left), x + tx, z + tz, 0.32 * b.cell * s)
+		end
+	end
+	for name, f in pairs(e.fans) do
+		if f.name and f.name ~= "seat " .. b:info(name).seat then -- (somebody's)
+			local str = f.name .. ": " .. #(b.on[name] or {})
+			note(e, f, str, f.x, f.z + f.d / 2 + f.size, math.min(f.size, 1.8 * f.w / #str))
 		end
 	end
 end
@@ -499,6 +677,14 @@ local function lit(e)
 	end
 end
 
+-- A polygon's points turned, sized and put to x, z
+local function turn_pts(m, x, z, a, s)
+	for _, p in ipairs(m.pts) do
+		local px, pz = L.turned(p[1] * s, p[2] * s, a)
+		p[1], p[2] = x + px, z + pz
+	end
+end
+
 local function draw_marks(e)
 	local b, l = e.b, {}
 	local c = b.cell
@@ -509,14 +695,26 @@ local function draw_marks(e)
 		end
 		local m = cell_shape(b, 0, 0, size, y, color)
 		if m.pts then
-			for _, p in ipairs(m.pts) do
-				local px, pz = L.turned(p[1] * s, p[2] * s, a)
-				p[1], p[2] = x + px, z + pz
-			end
+			turn_pts(m, x, z, a, s)
 		else
 			m.at, m.r, m.angle = {x, z}, m.r * s, m.angle - a
 		end
 		l[#l + 1] = m
+	end
+	-- (round a cell, along the edge of a pile's or a hand's place)
+	local function round_mark(name, r0, r1, y, color)
+		local x, z, a, s = spot_at(e, name)
+		local o = b:info(name)
+		if x and (o.lay == "fan" or o.lay == "pile" and not o.x) then
+			local m, w, d = {}, mat(e, o)
+			frame(m, 0, 0, w + 0.16 * c, d + 0.16 * c, 0.07 * c, y, color)
+			for _, p in ipairs(m) do
+				turn_pts(p, x, z, a, s)
+				l[#l + 1] = p
+			end
+		elseif x then
+			ring(l, x, z, r0 * c * s, r1 * c * s, y, color)
+		end
 	end
 	local col = colors(e)
 	for _, name in ipairs(live(e) and e.last or {}) do
@@ -527,27 +725,21 @@ local function draw_marks(e)
 		end
 	end
 	local q = e.pick and (e.P[e.pick] or true)
-	if q then
-		local x, z, _, s = spot_at(e, q == true and e.pick or q.spot)
-		if x then
-			ring(l, x, z, 0.40 * c * s, 0.47 * c * s, 0.014, PICK)
-		end
+	if q and (q == true or q.lay ~= "fan") then
+		round_mark(q == true and e.pick or q.spot, 0.40, 0.47, 0.014, PICK)
 	end
 	for name in pairs(lit(e) or {}) do
 		local x, z, _, s = spot_at(e, name)
 		if x then
-			if b.on[name] and #b.on[name] > 0 then
-				ring(l, x, z, 0.40 * c * s, 0.47 * c * s, 0.014, GOOD)
+			if not b:info(name).x or b.on[name] and #b.on[name] > 0 then
+				round_mark(name, 0.40, 0.47, 0.014, GOOD)
 			else
 				l[#l + 1] = {at = {x, z}, r = 0.17 * c * s, sides = 20, y = 0.014, color = GOOD}
 			end
 		end
 	end
 	if e.hover then
-		local x, z, _, s = spot_at(e, e.hover)
-		if x then
-			ring(l, x, z, 0.44 * c * s, 0.5 * c * s, 0.016, PICK)
-		end
+		round_mark(e.hover, 0.44, 0.5, 0.016, PICK)
 	end
 	-- (laid tentatively: a tick at it, over all)
 	local t = {}
@@ -624,7 +816,12 @@ local function refresh(e, all)
 	for s = 1, b.seats do
 		key[#key + 1] = tostring(b.chairs[s] ~= nil and b:angle(s))
 	end
+	for _, o in ipairs(b.order) do -- (rows of a hand, whose the others' are)
+		key[#key + 1] = o.lay == "fan" and hand_rows(e, #(b.on[o.name] or {})) .. b:name(o.seat)
+				or nil
+	end
 	key = table.concat(key, ";")
+	local now = all or e.gen ~= gen
 	all = all or key ~= e.key
 	if all then
 		e.key = key
@@ -644,6 +841,9 @@ local function refresh(e, all)
 				drop_supply(h)
 			end
 			e.P, e.S, e.moving, e.gen = {}, {}, {}, gen
+		end
+		for _, f in pairs(e.fans) do
+			drop_supply(f)
 		end
 		lay_out(e)
 		draw_board(e)
@@ -670,7 +870,7 @@ local function refresh(e, all)
 	if e.wait and (all or e.wait.done or not w or w.spot == e.wait.to) then
 		e.wait = nil
 	end
-	place(e, all)
+	place(e, now)
 	e.tall = 0
 	for _, q in pairs(e.P) do
 		e.tall = math.max(e.tall, q.was and (q.hi - q.lo) * 1.05 or 0)
@@ -694,12 +894,17 @@ end
 local function spot_under(e, x, z)
 	local best, bd = nil, 1e9
 	for _, name in ipairs(e.b:spots()) do
-		local sx, sz, _, s = spot_at(e, name)
+		local sx, sz, a, s = spot_at(e, name)
 		local o = e.b:info(name)
 		local reach = (o.x and 0.62 or o.lay == "heap" and 1.3 or 0.75) * e.b.cell * s
-		local d = math.sqrt((x - sx) ^ 2 + (z - sz) ^ 2)
-		if d < reach and d / reach < bd then
-			best, bd = name, d / reach
+		local d = math.sqrt((x - sx) ^ 2 + (z - sz) ^ 2) / reach
+		if o.lay == "fan" then
+			local dx, dz = L.turned(x - sx, z - sz, -a)
+			local w, h = mat(e, o)
+			d = math.max(math.abs(dx) / (w * s), math.abs(dz) / (h * s)) * 2
+		end
+		if d < 1 and d < bd then
+			best, bd = name, d
 		end
 	end
 	return best
@@ -712,9 +917,13 @@ local function piece_under(e, hit)
 		if q.at and not e.moving[q] then -- (one on its way: by its spot)
 			local x, z = at_height(e, hit, q.at[2] + (q.top and 0.3 or 0) * (q.hi - q.lo) * q.at[5])
 			local d = math.sqrt((x - q.at[1]) ^ 2 + (z - q.at[3]) ^ 2) /
-					math.max(q.r * q.at[5], 0.3 * e.b.cell * (q.s or 1))
+					math.max(math.max(q.hw, q.hd) * q.at[5], 0.3 * e.b.cell * (q.s or 1))
+			if q.lay == "fan" then -- (the one over the others there)
+				local dx, dz = L.turned(x - q.at[1], z - q.at[3], -q.at[4])
+				d = math.abs(dx) < q.hw * q.at[5] and math.abs(dz) < q.hd * q.at[5] and -q.i or 1
+			end
 			-- (a pile's: its top one)
-			if d < bd and (q.top or e.b:info(q.spot).lay == "heap") then
+			if d < bd and q.top then
 				best, bd = id, d
 			end
 		end
@@ -746,7 +955,7 @@ local function wish(e, id, to)
 	local q = e.P[id]
 	if q then
 		local x, y, z, a, s = target(e, q, to, 1 + #(b.on[to] or {}), 1 + #(b.on[to] or {}), b:row(id).rot)
-		q.top = true
+		q.top, q.late = true, 0
 		send(e, q, x, y, z, a, s, true)
 	end
 	e.wait = {id = id, to = to, t = WAIT}
@@ -757,7 +966,7 @@ local part = {
 	on_add = function(e)
 		e.top = e.node:CreateChild("board")
 		e.marks, e.ticks = e.top:CreateChild("marks"), e.top:CreateChild("ticks")
-		e.P, e.S, e.moving, e.faces, e.h, e.tall = {}, {}, {}, {}, 0, 0
+		e.P, e.S, e.moving, e.faces, e.fans, e.h, e.tall = {}, {}, {}, {}, {}, 0, 0
 		e.ratio = magic.ui.root.width / math.max(1, magic.ui.root.height)
 		e.live = K.board_live()
 		e.asked = 0
@@ -793,12 +1002,13 @@ local part = {
 	on_update = function(e, dt)
 		local ratio, on = magic.ui.root.width / math.max(1, magic.ui.root.height), K.board_live()
 		if ratio ~= e.ratio or on ~= e.live or not e.b or K.board_kids(e.id) ~= e.kids or
-				e.params ~= e.params_was then
+				e.params ~= e.params_was or K.no_body() ~= e.bodyless then
 			e.stale = true
 		end
 		if e.stale then
 			local now = on ~= e.live or not e.b
 			e.ratio, e.live, e.stale, e.params_was = ratio, on, nil, e.params
+			e.bodyless = K.no_body()
 			refresh(e, now)
 			if not e.b then
 				return true -- (its kinds' looks not here yet)
@@ -810,7 +1020,7 @@ local part = {
 				truth(e)
 			end
 		end
-		if step(e, dt) then
+		if step(e, dt) or not e.kids.settled then
 			return true
 		end
 		return e.wait and e.wait.t or false
@@ -838,12 +1048,15 @@ local part = {
 		if e.pick and id ~= e.pick then
 			-- A tap where the picked one may go, on another's piece too
 			local may, p, o = lit(e), b:piece(e.pick), id and b:piece(id)
-			s.to = not id or may and may[spot] or p and o and not may and
+			local at = b:info(spot)
+			s.to = not id or may and may[spot] or p and o and not may and (at.lay == "one" and
 					(e.params.landing == "stack" or e.params.landing == "take" and
-					(o.side ~= p.side or o.side == 0)) or false
+					(o.side ~= p.side or o.side == 0)) or at.lay ~= "one" and p.spot ~= spot and
+					at.seen ~= "nobody") or false
 		end
+		s.die = not s.to and id and (b.kinds[(b:piece(id) or {}).kind] or {}).die
 		e.press = s
-		if id and not s.to and id ~= e.pick then
+		if id and not s.to and not s.die and id ~= e.pick then
 			e.pick = id
 			kit.report({pick = id})
 			place(e)
@@ -856,8 +1069,8 @@ local part = {
 		if not s or not s.id or not e.b then
 			return
 		end
-		if s.to then -- (dragged after all: that one)
-			s.to, e.pick = nil, s.id
+		if s.to or s.die then -- (dragged after all: that one)
+			s.to, s.die, e.pick = nil, nil, s.id
 			kit.report({pick = s.id})
 		end
 		local q = e.P[s.id]
@@ -903,6 +1116,8 @@ local part = {
 			return truth(e)
 		elseif s.to then
 			return wish(e, e.pick, s.spot)
+		elseif s.die then
+			return kit.report({does = "roll", piece = s.id})
 		end
 		local q = e.P[s.id]
 		if q and q.was then
@@ -911,9 +1126,15 @@ local part = {
 			truth(e)
 		elseif s.id and s.was == s.id then
 			local k = e.b.kinds[(e.b:piece(s.id) or {}).kind]
+			-- (one place alone to go to: there)
+			local may = lit(e) or {}
+			local only = next(may)
+			only = only and next(may, only) == nil and only
 			e.pick = nil
 			if k and q and (k.does == "flip" or k.does == "rotate") then
 				kit.report({does = k.does, piece = s.id})
+			elseif only then
+				return wish(e, s.id, only)
 			end
 			truth(e)
 		end

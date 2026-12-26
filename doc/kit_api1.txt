@@ -679,19 +679,23 @@ type kit/board param turn_to_me | {"default": true, "kind": "bool"}
 type kit/board param who | {"choices": ["everyone", "owner", "turn"], "default": "everyone", "kind": "string"}
 type kit/board input began | any
 type kit/board input confirm | none
+type kit/board input deal | any
 type kit/board input ended | string
 type kit/board input flip | any
 type kit/board input move | any
 type kit/board input reset | none
+type kit/board input roll | any
 type kit/board input rotate | any
 type kit/board input round | number
 type kit/board input shuffle | string
 type kit/board input take | any
 type kit/board input timeout | string
 type kit/board input turn | string
+type kit/board output dealt | position
 type kit/board output flipped | position
 type kit/board output moved | position
 type kit/board output refused | string
+type kit/board output rolled | string
 type kit/board output rotated | position
 type kit/board output shuffled | string
 type kit/board output stuck | string
@@ -1465,11 +1469,13 @@ type kit/pickup state label | shared
 type kit/pickup state left
 type kit/piece | version 1
 type kit/piece handlers
-type kit/piece param does | {"choices": ["nothing", "flip", "rotate"], "default": "nothing", "kind": "string"}
+type kit/piece param back | {"default": "", "kind": "string"}
+type kit/piece param does | {"choices": ["nothing", "flip", "rotate", "roll"], "default": "nothing", "kind": "string"}
 type kit/piece param faces | {"default": "", "kind": "string"}
 type kit/piece param flips_to | {"default": "", "kind": "string"}
 type kit/piece param key | {"default": "a", "kind": "string"}
 type kit/piece param side | {"default": 0, "kind": "number", "max": 32, "min": 0}
+type kit/piece param suits | {"default": "", "kind": "string"}
 type kit/placer | version 1
 type kit/placer handlers | on_item
 type kit/placer param consume | {"default": true, "kind": "bool"}
@@ -1678,8 +1684,10 @@ type kit/spawner output spawned | any
 type kit/spawner state joins
 type kit/spot | version 1
 type kit/spot handlers
+type kit/spot param deal | {"default": 0, "kind": "number", "max": 60, "min": 0}
+type kit/spot param deal_from | {"default": "", "kind": "string"}
 type kit/spot param holds | {"default": "", "kind": "string"}
-type kit/spot param lay | {"choices": ["one", "pile", "heap"], "default": "pile", "kind": "string"}
+type kit/spot param lay | {"choices": ["one", "pile", "heap", "fan"], "default": "pile", "kind": "string"}
 type kit/spot param seat | {"default": "", "kind": "string"}
 type kit/spot param seen | {"choices": ["all", "owner", "nobody"], "default": "all", "kind": "string"}
 type kit/starting_kit | version 1

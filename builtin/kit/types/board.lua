@@ -249,7 +249,7 @@ local function wish(c, by, what, to, of)
 	move(c, by, p, to)
 end
 
--- flip or rotate, by a player: what its kind's `does` says
+-- flip, rotate or roll, by a player: what its kind's `does` says
 local function wish_does(c, by, does, what)
 	local b = c.board
 	local ok, why, p = mine(c, by, what)
@@ -350,7 +350,9 @@ return {
 			take = "Takes a piece off the board (to taken_to); by a player their own, and where there are no rules. Value: its id or a spot's name.",
 			flip = "Flips a piece: to the kind it flips to, or face down or up; by a player only one whose kind's `does` is flip. Value: its id or a spot's name.",
 			rotate = "Rotates a piece a quarter (hex: a sixth); by a player only one whose kind's `does` is rotate. Value: its id or a spot's name.",
+			roll = "Rolls every die on a die's spot. Value: its id or the spot's name.",
 			shuffle = "Shuffles a spot's pieces: which has which face, nobody knows. Value: the spot's name.",
+			deal = "Deals from a spot's top: {from = a spot, to = a spot, or the name of one that each seat has, n = how many}. No value: as the kit/spots' deal says.",
 			confirm = "Confirms the piece its sender laid (confirm).",
 			reset = "Every piece back as at the start.",
 			began = "From the kit/table beside it: a game began.",
@@ -364,7 +366,9 @@ return {
 			taken = "A piece was taken off the board. Value: where it was.",
 			flipped = "A piece was flipped. Value: where it is.",
 			rotated = "A piece was rotated. Value: where it is.",
+			rolled = "Dice were rolled. Value: their faces (\"3 5\"); a game's type beside it gets {spot, faces = {\"3\", \"5\"}}.",
 			shuffled = "A spot was shuffled. Value: its name.",
+			dealt = "Pieces were dealt. Value: where from; a game's type beside it gets {from, to, n}.",
 			refused = "A player's move was refused, by them. Value: why, as they are told.",
 			stuck = "The seat whose turn began has no move (only with a game's type that takes it). Value: their by.",
 		},
@@ -414,11 +418,12 @@ return {
 		laid = {default = {}}, -- {[by] = the id of the piece they laid} (confirm)
 		n = {default = 0},
 	},
-	inputs = {move = "any", take = "any", flip = "any", rotate = "any", shuffle = "string",
-		confirm = "none", reset = "none", began = "any", round = "number", turn = "string",
-		timeout = "string", ended = "string"},
+	inputs = {move = "any", take = "any", flip = "any", rotate = "any", roll = "any",
+		shuffle = "string", deal = "any", confirm = "none", reset = "none", began = "any",
+		round = "number", turn = "string", timeout = "string", ended = "string"},
 	outputs = {moved = "position", taken = "position", flipped = "position",
-		rotated = "position", shuffled = "string", refused = "string", stuck = "string"},
+		rotated = "position", rolled = "string", dealt = "position", shuffled = "string",
+		refused = "string", stuck = "string"},
 	on_start = start,
 	on_input = function(c, input, v, by)
 		local b, hand = c.board, by ~= "app" and by ~= nil
@@ -450,15 +455,23 @@ return {
 			end
 		elseif input == "confirm" then
 			confirm(c, by)
-		elseif input == "shuffle" then
+		elseif input == "shuffle" or input == "deal" then
 			local ok, why = true, nil
 			if hand then
 				ok, why = may_act(c, by)
+				if ok and (b.rules.spots_for or b.rules.may_move) then
+					ok, why = false, "The game does that itself"
+				end
 			end
 			if not ok then
 				return refuse(c, by, why)
+			elseif input == "shuffle" then
+				b:shuffle(v)
+			elseif type(v) == "table" then
+				b:deal(v.from, v.to, v.n)
+			else
+				b:deal()
 			end
-			b:shuffle(v)
 		elseif input == "move" then
 			v = type(v) == "table" and v or {}
 			if hand then
@@ -510,7 +523,7 @@ return {
 			confirm(c, by)
 		elseif v.to ~= nil then
 			wish(c, by, v.piece, v.to, v.n)
-		elseif v.does == "flip" or v.does == "rotate" then
+		elseif v.does == "flip" or v.does == "rotate" or v.does == "roll" then
 			wish_does(c, by, v.does, v.piece)
 		end
 	end,

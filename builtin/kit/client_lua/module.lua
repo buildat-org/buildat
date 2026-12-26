@@ -4670,7 +4670,7 @@ do
 	function M.board_kids(id)
 		local k, top = memo[id], P.nodes[id]
 		local same = k ~= nil and k.top == top and k.nodes_gen == P.nodes_gen and
-				P.changed ~= nil and k.ready
+				P.changed ~= nil and k.ready and k.settled
 		for nid in pairs(same and P.changed or {}) do
 			same = same and not k.ids[P.by_nid[nid] or 0]
 		end
@@ -4711,18 +4711,23 @@ do
 		table.sort(l, function(a, b) return a.id < b.id end)
 		table.sort(sig)
 		l.sig = table.concat(sig, " ")
-		l.gen = k and (k.sig == l.sig and k.gen or k.gen + 1) or 1
+		-- (read again till alike: a changed entity's kit_show may be parsed later in
+		-- this frame than the board's part asks)
+		l.settled = k ~= nil and k.sig == l.sig
+		l.gen = k and (l.settled and k.gen or k.gen + 1) or 1
 		memo[id] = l
 		return l
 	end
 
 	-- A kind's look (its entity's and those under it) as a new child of a node ->
-	-- it, lo, hi, r (its bottom and top from the middle, half its width), colour.
-	-- Its boxes and spheres share the kind's materials, so many draw as one batch
-	function M.board_copy(kid, node)
+	-- lo, hi, hw, hd (its bottom and top from the middle, half its width and
+	-- depth), colour, the node.
+	-- Its boxes and spheres share the kind's materials, so many draw as one batch.
+	-- mat: all of it in that one, no words
+	function M.board_copy(kid, node, mat)
 		local kn = P.nodes[kid]
 		local root = node:CreateChild("piece")
-		local lo, hi, rad, col = math.huge, -math.huge, 0, nil
+		local lo, hi, hw, hd, col = math.huge, -math.huge, 0, 0, nil
 		-- (as it is turned on the board)
 		local kq, kp = conj(P.nodes[parent_id(kn)].node.rotation), kn.node.position
 		local kids = memo[parent_id(kn)]
@@ -4756,21 +4761,21 @@ do
 						buildat.set_triangle_geometry(b, lists)
 						local cg = b:GetComponent("CustomGeometry")
 						for i, p in ipairs(n.mesh) do
-							cg:SetMaterial(i - 1, p.mat)
+							cg:SetMaterial(i - 1, mat or p.mat)
 						end
 						cg.castShadows = true
 					else
 						local m = b:CreateComponent("StaticModel")
 						m.model = magic.cache:GetResource("Model", "Models/" ..
 								(n.show.look.shape == "sphere" and "Sphere" or "Box") .. ".mdl")
-						m.material = n.mat
+						m.material = mat or n.mat
 						m.castShadows = true
 					end
 					lo, hi = math.min(lo, mid.y - h), math.max(hi, mid.y + h)
-					rad = math.max(rad, math.abs(mid.x) + w, math.abs(mid.z) + d)
+					hw, hd = math.max(hw, math.abs(mid.x) + w), math.max(hd, math.abs(mid.z) + d)
 					col = (id == kid or not col) and n.box.color or col
 				end
-				if n.text and n.text.text ~= "" then
+				if n.text and n.text.text ~= "" and not mat then
 					local l, t = text3d(sub, "text", n.text.faceCameraMode, 48,
 							n.show.look.text_color)
 					l.position, l.scale = n.text_node.position, n.text_node.scale
@@ -4779,9 +4784,21 @@ do
 			end
 		end
 		if hi < lo then
-			lo, hi, rad = 0, 0.05, 0.3
+			lo, hi, hw, hd = 0, 0.05, 0.3, 0.3
 		end
-		return root, lo, hi, rad, col
+		return lo, hi, hw, hd, col, root
+	end
+
+	-- A face drawn by another client part of the entity (a game's own type's
+	-- draw_face(e, face, node, kind)); false: none did, or it said so
+	function M.board_face(id, ...)
+		local n = P.nodes[id]
+		for _, part in ipairs(n and parts_of(n) or {}) do
+			if part.draw_face and not (n.failed and n.failed[part]) then
+				return call(n, part, "draw_face", ...) ~= false
+			end
+		end
+		return false
 	end
 
 	-- An entity's own look as it is drawn, {size, off}; nil: none
