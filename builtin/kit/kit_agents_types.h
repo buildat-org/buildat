@@ -41,7 +41,8 @@
 		"entity, as a game's rules beside kit/table); hud = \"<shared state "
 		"key>\" (not a per_player one; that text at the top "
 		"right of every player's screen); "
-		"reads_players = true (c.players), reads_teams = true (c.teams), "
+		"reads_players = true (c.players, nil without it), reads_teams = "
+		"true (c.teams), "
 		"reads_children = true (c.children: its entity's children, {{id, "
 		"types = {[type] = true}}...}); "
 		"single = true (one on the app root and one a scene at most: "
@@ -124,7 +125,8 @@
 		"where a turn may have more moves (a second jump): the rules end "
 		"each by c:send(c.id, \"done\", nil, by). One may run out in mid-jump: "
 		"clear your own state on turn. The game's end: c:send(c.id, "
-		"\"stop\", \"over\").";
+		"\"stop\", \"over\"). A table with a board and two chairs to "
+		"start from in a world: place_prefab kit/board_table.";
 
 	// A movement
 	static const ss_ TYPE_STEP_TEXT =
@@ -261,7 +263,9 @@
 		"table's outputs by id (a name link is dropped: they are by "
 		"\"app\"): its frame to kit/controls' frame for each player's "
 		"camera on their seat (follow own) or everyone's on the acting "
-		"one (turn); a button's pressed to its start. The others' "
+		"one (turn); a button's pressed to its start; its param "
+		"new_game: a small New game button of its own for each seated "
+		"player. The others' "
 		"boards small: a kit/ui_view (bottom_right) with target the "
 		"table's entity frames all its seats in its box as the "
 		"camera would (drawn at most fps times a second, no shadows; "
@@ -280,7 +284,8 @@
 
 	// get_guide's: c.players and a per_player state
 	static const ss_ TYPE_PLAYERS_TEXT =
-		"c.players (reads_players = true), {{id, by, name, here (false: "
+		"c.players (nil without reads_players = true), {{id, by, name, "
+		"label (what to show: a bot's name without its id), here (false: "
 		"left), alive, pos, scene, away}...}, lists every scene's "
 		"players, each p.scene theirs and p.away true outside the "
 		"component's own scene: a scene's run or HUD keeps to those not p.away. "

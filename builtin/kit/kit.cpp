@@ -714,13 +714,13 @@ namespace kit {
 					continue;
 				const json::Value &c = (*it).get("cat");
 				if(!c.is_string() || (c.as_string() != "behaviour" &&
-						c.as_string() != "hud" && c.as_string() != "look" &&
+						c.as_string() != "main" && c.as_string() != "hud" && c.as_string() != "look" &&
 						c.as_string() != "physics" && c.as_string() != "advanced"))
 					bad_cats.push_back(it.key());
 			}
 			for(const ss_ &k : bad_cats){
 				log_w(MODULE, "%s: parameter %s: cat %s is none of behaviour, "
-						"hud, look, physics, advanced: treated as behaviour",
+						"main, hud, look, physics, advanced: treated as behaviour",
 						cs(name), cs(k), cs(cat_ps.get(k).get("cat").stringify()));
 				json::Value p = cat_ps.get(k);
 				p.set("cat", "behaviour");
@@ -1993,9 +1993,10 @@ namespace kit {
 			// [KIT_TEMPLATES] A template's first start: Stopped, the first
 			// builder to come in the tools
 			m_session.running = !(first && host.opens_in_edit);
-			m_open_tools = !m_session.running;
+			m_open_tools = !m_session.running && !host.opens_in_play;
 			m_store->set("open_tools", m_open_tools ? "1" : "");
 			log_i(MODULE, "%s", m_open_tools ? "A template: Stopped, in edit mode" :
+					!m_session.running ? "A template: to be played at once" :
 					had_runtime ? "A save from before Play and "
 					"Stop: Running, its start its types' defaults" :
 					"A fresh save: Running");

@@ -1922,7 +1922,9 @@ namespace kit {
 					d.get("use_when").is_string())
 				show.set("use_when", d.get("use_when"));
 			// [KIT_UI_COMPONENTS] Its UI, "param:<name>" as a look's
-			if(show.get("ui").is_undefined() && d.get("ui").is_object()){
+			// ([KIT_BOARD_START] none while its `when`'s parameter is false)
+			if(show.get("ui").is_undefined() && d.get("ui").is_object() &&
+					!in.params.get(jstr(d.get("ui"), "when").c_str()).is_false()){
 				json::Value u = look_of(in, d.get("ui"));
 				u.set("comp", (int64_t)(&in - &e.comps[0]));
 				// [KIT_PANEL_PARENT] (no parents in a player's state)

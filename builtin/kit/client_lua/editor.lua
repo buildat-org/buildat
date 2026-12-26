@@ -508,6 +508,14 @@ function NT.cap_w(margin)
 	return S.touch and NT.fit1_w() - margin or nil
 end
 
+-- [KIT_BOARD_START] Edit mode with the scene's first entity that has a
+-- component of type t selected, seen as in play (the Walk view: a tabletop's
+-- camera over its board): an app's way in for who never edited
+function M.edit_first(t)
+	NT.edit_first = t
+	M.set_tools(true)
+end
+
 -- [KIT_SIGNALS_VIEW] Whether the Signals table has the window now
 function NT.sig()
 	return E.editing and S.view == "signals"
@@ -568,7 +576,35 @@ end
 
 -- [KIT_COMPONENTS] A movement with no seat does nothing: said where it is added;
 -- [KIT_TABLE_IN_WORLD] a seat with none is a chair
-function NT.component_hint(w, e, t)
+function NT.component_hint(w, e, t, c)
+	-- [KIT_BOARD_START] A board: its pieces' kinds, each a click away, and
+	-- what its size is
+	if c.type == "kit/board" then
+		local kinds = {}
+		for _, p in ipairs(NT.tree().kids[e.id] or {}) do
+			for _, pc in ipairs(p.components or {}) do
+				if pc.type == "kit/piece" then
+					kinds[#kinds + 1] = {p, (pc.params or {}).key or ""}
+				end
+			end
+		end
+		if #kinds > 0 then
+			text(w, "Pieces:", DIM)
+		end
+		local r
+		for i, p in ipairs(kinds) do
+			r = i % 2 == 1 and row(w) or r
+			button(r, p[1].name .. " (" .. p[2] .. ")", function()
+				M.select(p[1].id)
+			end):SetName("kind " .. p[1].name)
+		end
+		if ((c.params or {}).setup or "") ~= "" then
+			text(w, "setup: one row after another from the far", DIM)
+			text(w, "side; a letter is a piece, a number that", DIM)
+			text(w, "many empty cells", DIM)
+		end
+		return
+	end
 	if not t.seat and not (t.movement and not t.root) then
 		return
 	end
@@ -3184,13 +3220,14 @@ end
 
 -- [KIT_PARAM_CATEGORIES] The inspector's categories of a component's parameters,
 -- a parameter's `cat` in its type (undeclared: Behaviour). The chip chosen
--- (S.param_cat, nil All) is kept between entities: a type without it shows All
--- and it is chosen again on the next that has it. Kit's own HUD element
+-- (S.param_cat; "all", or nil: the type's "main", without any All) is kept
+-- between entities: a type without it shows All and it is chosen again on the
+-- next that has it. Kit's own HUD element
 -- selected narrows kit/game_rules to its <name>_*, until a chip is pressed
 -- (S.cat_released). A chip holding an edit not applied says so with a " *".
 -- simplified: the marks are read as the inspector is drawn: a value being typed
 -- marks its own chip, the one in view, only on the next draw
-NT.CATS = {{"behaviour", "Behaviour"}, {"hud", "HUD"}, {"look", "Look"},
+NT.CATS = {{"main", "Main"}, {"behaviour", "Behaviour"}, {"hud", "HUD"}, {"look", "Look"},
 	{"physics", "Physics"}, {"advanced", "Advanced"}}
 NT.CAT_ROW_MIN = 8
 NT.OWN_NAMES = {health = "Health bar", hotbar = "Hotbar", feed = "Kill feed",
@@ -3233,7 +3270,8 @@ function NT.cat_row(w, e, ci, c, t)
 	local sel_own = c.type == "kit/game_rules" and M.own_selected and
 			M.own_selected(e.id) or nil
 	local own = sel_own ~= S.cat_released and sel_own or nil
-	local keep, cur = nil, not own and has[S.param_cat] and S.param_cat or nil
+	local keep, cur = nil, not own and (has[S.param_cat] and S.param_cat or
+			S.param_cat ~= "all" and has.main and "main") or nil
 	local chips, held = {}, {}
 	for k in pairs(E.pending[e.id .. "/" .. ci] or {}) do
 		if decl[k] then
@@ -3247,7 +3285,7 @@ function NT.cat_row(w, e, ci, c, t)
 			chips[1] = "[" .. own .. "]"
 			keep = NT.own_keep(own)
 		end
-		button(r, "All", function() NT.cat_pick(nil, sel_own) end,
+		button(r, "All", function() NT.cat_pick("all", sel_own) end,
 				not own and not cur)
 		chips[#chips + 1] = "All"
 		for _, k in ipairs(NT.CATS) do
@@ -4666,7 +4704,7 @@ local function inspector(w, e, is_made)
 		else
 			text(w, c.type, magic.Color(1.0, 0.85, 0.3))
 		end
-		NT.component_hint(w, e, t)
+		NT.component_hint(w, e, t, c)
 		-- [KIT_CUSTOM_TYPES] the project's own: its files
 		local author = tostring(c.type):match("^[^/]*")
 		if author == "local" then
@@ -5676,6 +5714,22 @@ function NT.hud_frame()
 	local k = math.min(aw / tonumber(sw), ah / tonumber(sh))
 	local w, h = math.max(1, math.floor(sw * k)), math.max(1, math.floor(sh * k))
 	return {math.floor((aw - w) / 2), math.floor((ah - h) / 2), w, h}
+end
+
+-- [KIT_BOARD_START] What the desktop's bar, palette and inspector cover (UI
+-- units, x0, y0, x1, y1 each): a framed area is fitted beside them (controls.lua's
+-- hud_room). The inspector's place is kept with nothing selected: the view would
+-- jump at each selection
+function M.edit_rects()
+	local l = {}
+	for _, k in ipairs(S.view == "walk" and {"bar", "palette", "inspector"} or {}) do
+		local w = W[k]
+		local p = w and w.visible and w.screenPosition
+		S["rect_" .. k] = p and {p.x, p.y, p.x + w.width, p.y + w.height} or
+				k == "inspector" and not folded(k) and S["rect_" .. k] or nil
+		l[#l + 1] = S["rect_" .. k]
+	end
+	return l
 end
 
 -- The layer edit mode draws (ui.lua): the HUD view's screen, else the

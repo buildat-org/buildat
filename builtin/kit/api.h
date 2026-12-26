@@ -415,7 +415,9 @@ namespace interface
 //                               fraction); x, y and the sizes in
 //                               percent of the screen's shorter side;
 //                               prefix: its parameters' names' start, for
-//                               edit mode's drags (kit/arena's "hud_").
+//                               edit mode's drags (kit/arena's "hud_");
+//                               when ([KIT_BOARD_START], kit/table's button):
+//                               a bool parameter's name, no UI while false.
 //                               It is up for a player while its
 //                               state `shown` (shared) is true, or their
 //                               own in `own` (per_player, {shown}) says
@@ -722,13 +724,22 @@ namespace interface
 //   sitting on the chairs (kit/seat) among its children, not everyone here:
 //   several tables in one world, each with its players, a chair's view framed
 //   on its table; getting up is left, any chair of it again back; who sits
-//   down mid-game watches until the next start; order "chair": as the chairs
+//   down mid-game watches until the next start (its `late`: takes a bot's
+//   seat, or one more seat; back tells the rules who); order "chair": as the chairs
 //   stand among its children. The roster's entity is then the chair, a
 //   sitter's clicks, uses and reports reach the table's entities at any
 //   distance and nothing else, and those of everybody else are refused (a
 //   bell's or a card's on_use too). A game whose players have no body
 //   (kit/controls' body false) seats everyone, so one prefab is a whole
-//   game or a table in a room.
+//   game or a table in a room. [KIT_BOARD_START] A seat's name is its
+//   player's label (c.players): a rules type says it (c.board:name(seat)), not
+//   c:name(by), which has a bot's id. Its param new_game: a New game button on
+//   each seated player's screen, the input new_game's (asked for a second
+//   press while others play too). While every person with a seat is away the
+//   table waits, bots or not (a phone asleep loses no game to them): no time
+//   limit runs, no turn or round begins, no timeout comes; it goes on as one of
+//   them is back, or a newcomer takes a seat (late). A seat alone away with
+//   others here is timed out as told above.
 //   The outputs are by "app" (no player) or a player: link them
 //   by id, as a name link is dropped by "app". Hidden moves by per_player
 //   state. types/table.lua's head. [KIT_VIEW_FRAME] The others' boards as
@@ -736,6 +747,13 @@ namespace interface
 //   view's box as kit/controls' frame would, at most fps times a second,
 //   no shadows; per player by c:set_param{player} or its input target
 //   (types/ui_view.lua's head).
+//   [KIT_BOARD_START] Its output says: whose turn it is in words, for a
+//   kit/ui_text. A side of a board with no seat yet is anybody's to move, so
+//   one alone plays both. kit/piece's `upright`: a piece with a top and a
+//   bottom to its look stands so for whoever looks, from either side. Whole
+//   games: apps/workbench/templates' checkers, eights (rules), chess and
+//   empty_table (none); the prefab kit/board_table is a table with a board and
+//   two chairs for a room.
 //   [KIT_PIECES] A board and its pieces: kit/board on an entity (the table's
 //   top, a slab of its own look; a kit/table beside it has the seats and
 //   turns) has cells (grid square or hex, columns and rows, or as `setup`
@@ -843,8 +861,11 @@ namespace interface
 //   their state is play state (the round's start resets it), kept in the
 //   runtime row (its "players": {name: {id, aside}}; a guest's not, an
 //   agent's play body's neither). A type with
-//   `reads_players = true` reads every player: c.players = {{id, name, here,
+//   `reads_players = true` reads every player (without it c.players is nil,
+//   its first read logged): c.players = {{id, name, label, here,
 //   state = {type = state}, scene}}: every scene's players, each with
+//   ([KIT_BOARD_START]) label what to show for them: the name, a bot's without
+//   its id ("Bot", two of them "Bot 1" and "Bot 2"; its own `name` given one);
 //   the scene they are in ([KIT_AGENT_FEEDBACK_1117] "" none); a
 //   scene's component keeps to its own by `not p.away` (below).
 //   Entities made in play: c:spawn{prefab = name | entity = id, pos =
@@ -968,7 +989,8 @@ namespace interface
 //   true its edges may cross and its area be 0, no point twice in a row
 //   still (a loop round a figure eight: kit/path's points).
 //   [KIT_PARAM_CATEGORIES] A parameter's `cat` is the inspector's category
-//   it is under: "behaviour" (without one), "hud", "look" (appearance in
+//   it is under: "behaviour" (without one), "main" ([KIT_BOARD_START]: the
+//   few that a new user changes, shown first), "hud", "look" (appearance in
 //   the world and sounds), "physics" or "advanced" (technical: poll, rate,
 //   substeps). Another value is warned of at the type's load and treated
 //   as behaviour. A type with 8 parameters or more in two categories or
@@ -2509,7 +2531,7 @@ namespace interface
 // active goal (the first by id, not audience "players"). Drawn as a player
 // (show.player, show.bot).
 // [KIT_GUIDE_BOTS_2] A bot is a player but for what an account holds: in
-// c.players ({id, name, bot = true, by, here, state, pos, yaw, away,
+// c.players ({id, name, label, bot = true, by, here, state, pos, yaw, away,
 // scene, alive}), c.player its own id in its runs (its own kit/inventory and the
 // other player types, added as it is made), teams, an arena's queue and
 // count (ready as it enters), zones, sessions (a round's: a copy of it made
@@ -2745,6 +2767,9 @@ namespace kit
 		// Stopped and the first builder to come is put in the tools (the
 		// plan's "opens in: edit"); from then on the save says, as any
 		bool opens_in_edit = false;
+		// [KIT_BOARD_START] The same, but the builder is not put in the
+		// tools: the app plays it at once (set_running())
+		bool opens_in_play = false;
 		// The save Kit keeps its rows in (its store "kit")
 		storage::Save *save = nullptr;
 		// The app's scenes by the names the composition gives them; a

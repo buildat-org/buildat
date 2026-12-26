@@ -3436,6 +3436,17 @@ function M.invite_page(back)
 			"a link at " .. tostring(base)) .. ", " .. #i.guests .. " guests")
 end
 
+-- Whether this player may invite (known once the server has answered)
+function M.can_invite()
+	return inv.info ~= nil
+end
+
+-- The invite page, who is in now asked for it
+function M.open_invite(back)
+	M.invite_page(back)
+	inv.ask("get")
+end
+
 -- "Invite friends..." in an app's pause menu, for those the server answers
 -- simplified: asked once, as the menu is made; one who becomes a Steward
 -- has it from the next join on
@@ -3453,8 +3464,7 @@ function M.add_invite_item(menu)
 		return inv.info and "Invite friends..." or nil
 	end, function()
 		menu.hold(go_back)
-		M.invite_page(function() menu.back() end)
-		inv.ask("get") -- (who is in now)
+		M.open_invite(function() menu.back() end)
 	end, {order = 10, page = true})
 	inv.ask("get")
 end

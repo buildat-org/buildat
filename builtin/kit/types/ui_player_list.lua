@@ -18,7 +18,7 @@ local function rows(c)
 		if p.here then
 			local s = p.state["kit/score"] and p.state["kit/score"].score or 0
 			-- ([KIT_AIRSHIPS_BOTS_2] a bot marked: a pick)
-			l[#l + 1] = {p.name .. (p.bot and " (bot)" or ""), col[p.id] or "", s}
+			l[#l + 1] = {p.label .. (p.bot and " (bot)" or ""), col[p.id] or "", s}
 		end
 	end
 	table.sort(l, function(a, b)

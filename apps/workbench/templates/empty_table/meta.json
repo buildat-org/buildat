@@ -1,0 +1,13 @@
+{
+	"kind": "template",
+	"author": "buildat",
+	"name": "empty_table",
+	"title": "Empty table",
+	"version": "1.0.0",
+	"engine_api": 2,
+	"kit_api": 1,
+	"license_code": "CC0-1.0",
+	"license_media": "CC0-1.0",
+	"board_game": "A board, counters, cards and dice: for a game of your own.",
+	"description": "The start for a board game of your own: an empty board, pieces to drag from supplies that never run out, a deck of cards and two dice. No rules: whoever is here moves anything. Change the board's size, setup and colours, the pieces' look, or have an AI write the rules."
+}

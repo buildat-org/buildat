@@ -585,7 +585,7 @@ elif part == "b":
     call("try_input", {"id": nest, "input": "spawn"})
     srv.wait("kit/bot [0-9]+: knobs: ")
     call("try_input", {"id": table, "input": "start"})
-    bot = srv.wait(r"kit/table \d+: began .*(Bot \d+)")[1]
+    bot = srv.wait(r"kit/table \d+: began .*(Bot)$")[1]
     srv.wait(r"kit/table \d+: turn 9 ", 60)
     boss.shot("bot")
     srv.wait(r"kit/table \d+: ended over", 200)
@@ -999,7 +999,7 @@ elif part == "e":
         call("try_input", {"id": nest, "input": "spawn"})
     srv.wait("(?s)kit/bot [0-9]+: knobs: .*kit/bot [0-9]+: knobs: ")
     call("try_input", {"id": table, "input": "start"})
-    print("    seats:", srv.wait(r"kit/table %d: began (Bot \d+, Bot \d+)" % table)[1])
+    print("    seats:", srv.wait(r"kit/table %d: began (Bot 1, Bot 2)$" % table)[1])
     call("try_input", {"id": table, "input": "deal", "value": {"from": "bag", "to": "tray", "n": 3}})
     srv.wait("dealt 2: 2 2")
     srv.wait(r"kit/table \d+: ended over", 120)

@@ -26,7 +26,7 @@
 -- and trash_delete(entry) ([WORLD_MENU_TRASH]); play_label(name); back() (Escape and the
 -- ×); push(kind, keep_taps) -> root, the app's own screen pushed for
 -- "worlds" and "rename" (keep_taps: a tap beside it is not Back); and
--- what the app adds: footer(left) under the list, under(add, left) after
+-- what the app adds: footer(left) under the list, over(add) before New, under(add, left) after
 -- New, panel(add, right, name, head) before Play, where add(label, action) is a button in the screen's keyboard walk.
 -- The server's way in: M.running_panel(add, close), the app's buttons on
 -- the running world's right column; a field's file choice is the list's
@@ -342,6 +342,9 @@ function M.open(spec)
 	local function add_left(label, action)
 		return button_on(menu, left, label, action, fit(520))
 	end
+	if spec.over then
+		spec.over(add_left)
+	end
 	add_left(spec.new_label or ("New " .. spec.noun .. "..."), spec.new)
 	if spec.under then
 		spec.under(add_left, left)
@@ -588,6 +591,59 @@ local function draw_new(state, preset, typed, start)
 	log:info("world_menu: the name screen shown")
 end
 
+-- [KIT_BOARD_START] Worlds made with one press: a picture, a name and a line
+-- each, no name asked
+local function draw_quick(state)
+	local menu, root = screen(served, "quick")
+	local wide = narrow() and fit(520) or 440
+	text_on(menu.window, state.quick.label .. ": which one?", fit(420))
+	local columns = menu.window:CreateChild("UIElement")
+	columns:SetLayout(narrow() and magic.LM_VERTICAL or magic.LM_HORIZONTAL,
+			10, magic.IntRect(0, 0, 0, 0))
+	local side = {}
+	for i = 1, narrow() and 1 or 2 do
+		side[i] = columns:CreateChild("UIElement")
+		side[i]:SetLayout(magic.LM_VERTICAL, 10, magic.IntRect(0, 0, 0, 0))
+	end
+	local taken, first = {}, nil
+	for _, w in ipairs(state.worlds) do
+		taken[w.name] = true
+	end
+	for i, q in ipairs(state.quick.items) do
+		local b = side[(i - 1) % #side + 1]:CreateChild("Button")
+		b:SetStyleAuto()
+		b:SetName(q.title)
+		b:SetLayout(magic.LM_HORIZONTAL, 12, magic.IntRect(8, 8, 8, 8))
+		b:SetFixedWidth(wide)
+		local at = b:CreateChild("BorderImage")
+		at.texture = magic.cache:GetResource("Texture2D", q.picture)
+		at:SetFixedSize(96, 96)
+		local col = b:CreateChild("UIElement")
+		col:SetLayout(magic.LM_VERTICAL, 6, magic.IntRect(0, 0, 0, 0))
+		local head = text_on(col, q.title)
+		head:SetFontSize(18)
+		local line = text_on(col, q.line, wide - 140)
+		b:SetFixedHeight(math.max(112, head.height + 6 + line.height + 20))
+		menu:add(b, function()
+			local name, n = q.title, 1
+			while taken[name] do
+				n = n + 1
+				name = q.title .. " " .. n
+			end
+			log:info("world_menu: create " .. name)
+			served.selected = name
+			send("create", {name = name, options = q.options})
+			waiting("Setting up " .. name .. "...")
+		end)
+		first = first or b
+	end
+	menu:add("Back", function() M.open(served) end)
+	on_escape(menu, root, function() M.open(served) end)
+	first:SetFocus(true)
+	magic.input:SetMouseVisible(true, "a menu screen")
+	log:info("world_menu: the quick page shown, " .. #state.quick.items)
+end
+
 buildat.sub_packet("world_menu:list", function(data)
 	local state = buildat.parse_json(data)
 	if not state.may_pick then
@@ -715,6 +771,14 @@ buildat.sub_packet("world_menu:list", function(data)
 		end
 	end
 	served.noun = state.noun
+	-- [KIT_BOARD_START] over New, and the launch's, once
+	served.over = state.quick and function(add)
+		add(state.quick.label .. "...", function() draw_quick(state) end)
+	end
+	if state.quick and state.quick.open then
+		draw_quick(state)
+		return
+	end
 	-- [WORKBENCH_PROJECTS] The launch's New: the name screen, once
 	if state.new then
 		draw_new(state)

@@ -37,6 +37,10 @@
 // natively <user>/exports), sent as world_menu:file before the create and
 // handed on in Play's file.
 //
+// [KIT_BOARD_START] Config's quick: worlds made with one press, no name
+// asked (its title, numbered if a world has it), on a page of their own with
+// a picture and a line each: "Make a board game..." over New.
+//
 // Packets, client to server: world_menu:get, world_menu:play ({name}),
 // world_menu:create ({name, options: {key: value}}), world_menu:rename
 // ({name, to}), world_menu:copy ({name, to}), world_menu:file (a file's
@@ -46,7 +50,8 @@
 // [[value, label]], notes: {value: text}, files: {value: accept}}],
 // worlds: [{name, bytes, options}], presets: [{label, options}],
 // selected: the world to select, once (select()), new: the new world
-// screen, once (open_new())}; wait:
+// screen, once (open_new()), quick: {label, open (open_quick()), items:
+// [{title, line, picture, options}]}}; wait:
 // the progress text, if any; running: the running world's name, if the
 // menu is shown in it; note: a refusal to say), world_menu:up.
 // **Presets** ([SKELDAT_HIGH_SCORES]): option sets the app offers on the
@@ -78,6 +83,14 @@ namespace world_menu
 	};
 	static const size_t MAX_FILE = 64 << 20;
 
+	// [KIT_BOARD_START] One world of the quick page; picture: a resource of
+	// the app's client_data
+	struct Quick
+	{
+		ss_ title, line, picture;
+		std::map<ss_, ss_> options;
+	};
+
 	struct Config
 	{
 		ss_ title;
@@ -86,6 +99,10 @@ namespace world_menu
 		ss_ noun;
 		// [KIT_PROJECT_EXPORT] Copy... (left out of a brace list: false)
 		bool copy;
+		// [KIT_BOARD_START] The quick page's title ("Make a board game") and
+		// its worlds; none, no page
+		ss_ quick_label;
+		std::vector<Quick> quick;
 	};
 	struct Preset
 	{
@@ -152,6 +169,8 @@ namespace world_menu
 		// [WORKBENCH_PROJECTS] The next list a picker gets opens the new
 		// world screen, once
 		virtual void open_new() = 0;
+		// [KIT_BOARD_START] The same of the quick page
+		virtual void open_quick() = 0;
 		// [KIT_PROJECT_EXPORT] The menu to a picker again, a refusal or a
 		// result said over it (a file that is no world's, a copy made)
 		virtual void tell(PeerId peer, const ss_ &note) = 0;

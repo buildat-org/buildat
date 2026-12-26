@@ -479,7 +479,8 @@ end
 
 local function make(e, k)
 	local n = e.top:CreateChild("piece")
-	local q = {node = n, spin = n:CreateChild("spin"), kind = k.key, die = k.die, late = 0, mid = 0, drawn = {}}
+	local q = {node = n, spin = n:CreateChild("spin"), kind = k.key, die = k.die,
+		upright = k.upright, late = 0, mid = 0, drawn = {}}
 	local look
 	q.lo, q.hi, q.hw, q.hd, q.col, look = K.board_copy(k.id, q.spin)
 	q.mid = (q.lo + q.hi) / 2
@@ -503,7 +504,7 @@ local function target(e, q, name, i, n, rot)
 	end
 	dx, dz = L.turned(dx * s, dz * s, a)
 	s = s * k
-	return x + dx, (y - q.lo) * s + 0.01 + up, z + dz, a + (rot or 0), s
+	return x + dx, (y - q.lo) * s + 0.01 + up, z + dz, (q.upright and e.view or a) + (rot or 0), s
 end
 
 local function drop_supply(h)

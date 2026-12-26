@@ -699,6 +699,15 @@ local function home(query)
 		if #cont > 0 then
 			view:header("Continue")
 			for _, e in ipairs(cont) do row(e, nil, e.run) end
+		else
+			-- [KIT_BOARD_START] Nothing used yet: one thing to start with,
+			-- in plain words, which else is behind Apps
+			for _, e in ipairs(entries) do
+				if (e.id or ""):find("/workbench/board$") then
+					view:header("Start here")
+					row(e, "", e.run)
+				end
+			end
 		end
 		-- The ways in: one list per kind
 		view:header("Browse")

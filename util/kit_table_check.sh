@@ -354,8 +354,10 @@ cmd "event kit_edit {\"op\": \"try\", \"id\": $SP, \"input\": \"spawn\", \"as\":
 await "$SL" "$m" 10 "kit/bot [0-9]+: knobs: "
 m=$(mark "$SL")
 try start kitboss
-await "$SL" "$m" 10 "${L}began Bot [0-9]+, kitbob$"
-BOT=$(tail -c +$((m + 1)) "$SL" | grep -aoP "tgame by Bot [0-9]+ \Kbot:[0-9]+" | head -1)
+await "$SL" "$m" 10 "${L}began Bot, kitbob$"
+try new_game kitboss
+await "$SL" "$m" 5 "${L}new game: not by kitboss who is not seated"
+BOT=$(tail -c +$((m + 1)) "$SL" | grep -aoP "tgame by Bot \Kbot:[0-9]+" | head -1)
 [ -n "$BOT" ] || fail "no bot's by ($SL)"
 m=$(mark "$SL") mc=$(mark "$t/cat.log")
 cmd 'event kit_edit {"op": "remove_bots"}'
@@ -364,17 +366,22 @@ set_p time_limit 3
 try move kitbob
 await "$SL" "$m" 5 "tgame timeout $BOT by app"
 await "$SL" "$m" 5 "tgame all_done 1 by app"
-await "$t/cat.log" "$mc" 10 "tgame seats play Bot [0-9]+:1:gone "
+await "$t/cat.log" "$mc" 10 "tgame seats play Bot:1:gone "
 await "$SL" "$m" 5 "tgame round 2 by app"
 echo "ok: the bot ($BOT) removed: gone, timed out at once by app, the value its by"
 m=$(mark "$SL")
 echo quit > "$t/bob.cmd"
 await "$SL" "$m" 20 "${L}away kitbob seat 2"
+await "$SL" "$m" 5 "${L}waits: nobody with a seat is here"
 m=$(mark "$SL")
-await "$SL" "$m" 10 "${L}limit: every seat away"
-m2=$(mark "$SL")
-await "$SL" "$m2" 10 "${L}limit: every seat away"
-none "$SL" "$m" "tgame timeout" "a timeout with every seat away"
+join bob "$t/bob5.log" BUILDAT_JOIN_NAME=kitbob BUILDAT_JOIN_CREATE=
+await "$SL" "$m" 120 "${L}goes on"
+tail -c +$((m + 1)) "$SL" | sed '/goes on/q' | grep -qa "tgame timeout" &&
+	fail "a timeout with every seat away ($SL)"
+await "$SL" "$m" 6 "tgame timeout .* by kitbob"
+m=$(mark "$SL")
+echo quit > "$t/bob.cmd"
+await "$SL" "$m" 20 "${L}waits: nobody with a seat is here"
 m=$(mark "$SL")
 set_p order '"random"'
 try start kitboss
@@ -384,7 +391,7 @@ try move kitboss
 try move kitcat
 await "$SL" "$m" 5 "tgame all_done 1 by app"
 none "$SL" "$m" "tgame timeout" "a timeout in the new game"
-echo "ok: every seat away: the limit again and again, no timeout; start replaced the game (ended stopped), kitboss and kitcat at random"
+echo "ok: every seat away: the game waits, no timeout, its limit from kitbob's return on; start replaced the game (ended stopped), kitboss and kitcat at random"
 # 6. Mode free: own pace
 try stop kitboss
 set_p mode '"free"'
