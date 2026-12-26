@@ -329,12 +329,14 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 	// **Back in by itself** (user, 2026-09-30): a phone's browser drops
 	// the connection of a page that has been in the background for some
 	// seconds (Vivaldi on Android, another app in front). A disconnect after
-	// the page was away reloads it once it is in front again; one while it
+	// the page was away reloads it once it is in front again, and its server
+	// answers (rejoin, onDisconnected's: a phone's network is seconds in
+	// waking; not in 10 s, the dialog stays); one while it
 	// was in front waits for the user to go away and come back, so that a
 	// server that is down is not reloaded over and over. Only for a game
 	// that asked, with buildat.set_reload_on_return(true): a heavy one
 	// (vanilla) is not loaded again without the user saying so.
-	var away_now = false, back_at = 0, disconnected = false;
+	var away_now = false, back_at = 0, rejoin = null;
 	function present(){
 		return document.visibilityState === 'visible' && document.hasFocus();
 	}
@@ -346,8 +348,8 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 			return;
 		away_now = false;
 		back_at = Date.now();
-		if(disconnected && Module.buildatReloadOnReturn)
-			location.reload();
+		if(rejoin && Module.buildatReloadOnReturn)
+			rejoin(10);
 	}
 	document.addEventListener('visibilitychange', function(){
 		if(document.visibilityState === 'hidden')
@@ -831,18 +833,11 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 		// reason is what it saw, restarting whether the server's goodbye
 		// said it restarts ([SERVE_UPDATE_SMOOTH] 6)
 		onDisconnected: function(reason, restarting){
-			disconnected = true;
 			load.style.display = 'none';
-			// Gone while the page was away, or noticed just after it came
-			// back (a page in the background does not run): the browser's
-			// doing. Away, back() reloads it on the return.
-			if(Module.buildatReloadOnReturn && !away_now &&
-					Date.now() - back_at < 10000)
-				location.reload();
+			reason = reason || 'the connection was lost';
 			status.innerHTML = '';
 			status.appendChild(document.createTextNode(
-				'Disconnected: ' + (reason || 'the connection was lost') +
-				'.\n\n'));
+				'Disconnected: ' + reason + '.\n\n'));
 			var b = document.createElement('button');
 			b.textContent = 'Reconnect';
 			b.style.font = 'inherit';
@@ -859,40 +854,58 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 				b.style.display = 'none';
 				Module.buildatPipe.restart();
 			}
-			// Restarting: the page is reloaded once its server answers
-			// /health with anything but the stand-in's 503 (a 403 to a
-			// stranger is the server up), asked every 3 s for 5 minutes;
-			// the button is Cancel meanwhile
-			else if(restarting){
-				var t0 = Date.now(), timer = null;
-				status.firstChild.textContent = reason + '.\n\n';
-				var wait = document.createTextNode('Reconnecting...\n\n');
+			// The page is reloaded once its server answers /health with
+			// anything but the stand-in's 503 (a 403 to a stranger is the
+			// server up), asked again and again for limit seconds; the
+			// button is Cancel meanwhile
+			var why = status.firstChild, wait = null;
+			rejoin = function(limit){
+				if(wait)
+					return;
+				var t0 = Date.now(), timer = null, label = b.textContent;
+				why.textContent = reason + '.\n\n';
+				wait = document.createTextNode('Reconnecting...\n\n');
 				status.insertBefore(wait, b);
 				b.textContent = 'Cancel';
-				b.onclick = function(){
+				var stop = function(said){
 					clearTimeout(timer);
-					wait.textContent = '';
-					b.textContent = 'Reconnect';
+					status.removeChild(wait);
+					wait = null;
+					why.textContent = 'Disconnected: ' + reason + '.\n\n' + said;
+					b.textContent = label;
 					b.onclick = function(){ location.reload(); };
 				};
+				b.onclick = function(){ stop(''); };
 				var poll = function(){
-					var s = Math.floor((Date.now() - t0) / 1000);
-					if(s >= 300){
-						b.onclick();
-						wait.textContent = 'Not back in 5 minutes.\n\n';
-						return;
-					}
-					wait.textContent = 'Reconnecting... (' + s + ' s)\n\n';
-					fetch('/health', {cache: 'no-store'}).then(function(r){
-						if(r.status !== 503 && b.textContent === 'Cancel')
+					var s = Math.floor((Date.now() - t0) / 1000), w = wait;
+					if(s >= limit)
+						return stop('The server does not answer.\n\n');
+					w.textContent = 'Reconnecting... (' + s + ' s)\n\n';
+					var c = new AbortController();
+					var late = setTimeout(function(){ c.abort(); }, 4000);
+					fetch('/health', {cache: 'no-store', signal: c.signal})
+							.then(function(r){
+						if(r.status !== 503 && w === wait)
 							location.reload();
 					}, function(){}).then(function(){
-						if(b.textContent === 'Cancel')
-							timer = setTimeout(poll, 3000);
+						clearTimeout(late);
+						if(w === wait)
+							timer = setTimeout(poll, limit > 60 ? 3000 : 1000);
 					});
 				};
-				timer = setTimeout(poll, 3000);
-			}
+				timer = setTimeout(poll, limit > 60 ? 3000 : 0);
+			};
+			// (the page's own server restarting saves first, then reloads)
+			if(restarting && Module.buildatPipe && Module.buildatPipe.restart)
+				rejoin = null;
+			else if(restarting)
+				rejoin(300);
+			// Gone while the page was away, or noticed just after it came
+			// back (a page in the background does not run): the browser's
+			// doing. Away, back() does this on the return.
+			else if(!restarting && Module.buildatReloadOnReturn && !away_now &&
+					Date.now() - back_at < 10000)
+				rejoin(10);
 			status.style.background = 'rgba(0,0,0,0.75)';
 			status.style.padding = '16px';
 			if(document.exitPointerLock)
