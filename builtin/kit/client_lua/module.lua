@@ -4668,13 +4668,13 @@ do
 		return magic.Quaternion(q.w, -q.x, -q.y, -q.z)
 	end
 	function M.board_kids(id)
-		local k, top = memo[id], P.nodes[id]
-		local same = k ~= nil and k.top == top and k.nodes_gen == P.nodes_gen and
-				P.changed ~= nil and k.ready and k.settled
-		for nid in pairs(same and P.changed or {}) do
-			same = same and not k.ids[P.by_nid[nid] or 0]
+		local k, top, frame = memo[id], P.nodes[id], magic.time.frameNumber
+		local hit = false -- (one of them changed this frame)
+		for nid in pairs(k and P.changed or {}) do
+			hit = hit or k.ids[P.by_nid[nid] or 0] or false
 		end
-		if same then
+		if k and k.top == top and k.nodes_gen == P.nodes_gen and P.changed and k.ready and
+				k.settled and not hit then
 			return k
 		end
 		local l = {top = top, nodes_gen = P.nodes_gen, ready = true, ids = {}, under = {}}
@@ -4711,10 +4711,11 @@ do
 		table.sort(l, function(a, b) return a.id < b.id end)
 		table.sort(sig)
 		l.sig = table.concat(sig, " ")
-		-- (read again till alike: a changed entity's kit_show may be parsed later in
-		-- this frame than the board's part asks)
-		l.settled = k ~= nil and k.sig == l.sig
-		l.gen = k and (l.settled and k.gen or k.gen + 1) or 1
+		-- (read again till alike in two frames, none changed in the later: a changed
+		-- entity's kit_show may be parsed after the board's part asks)
+		l.at = frame
+		l.settled = k ~= nil and k.sig == l.sig and k.at ~= frame and not hit
+		l.gen = k and (k.sig == l.sig and k.gen or k.gen + 1) or 1
 		memo[id] = l
 		return l
 	end
@@ -4790,12 +4791,13 @@ do
 	end
 
 	-- A face drawn by another client part of the entity (a game's own type's
-	-- draw_face(e, face, node, kind)); false: none did, or it said so
+	-- draw_face(e, face, node, kind)); false: none did, it said so or failed
 	function M.board_face(id, ...)
 		local n = P.nodes[id]
 		for _, part in ipairs(n and parts_of(n) or {}) do
 			if part.draw_face and not (n.failed and n.failed[part]) then
-				return call(n, part, "draw_face", ...) ~= false
+				local drawn = call(n, part, "draw_face", ...) ~= false
+				return drawn and not (n.failed and n.failed[part])
 			end
 		end
 		return false

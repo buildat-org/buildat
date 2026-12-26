@@ -14,7 +14,7 @@ return {
 			seat = "Whose it is: empty for nobody's, a seat's number, or each for one before every seat. Only its own seat takes pieces from it.",
 			holds = "The letters of the kinds it has at the start (\"www\": three; a kind with faces: one of each; dice one each letter). w*: a supply that never runs out, w*60 one of 60.",
 			deal = "How many it is dealt from deal_from as a game begins (with a kit/table; else as Play begins): each seat's as many.",
-			deal_from = "The kit/spot it is dealt from.",
+			deal_from = "The kit/spot it is dealt from (each seat's own, where each has one of that name).",
 		},
 	},
 	params = {

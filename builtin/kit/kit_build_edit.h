@@ -1537,7 +1537,9 @@
 	}
 
 	// An entity's delete as a change: it gone ([KIT_NESTING] and what is
-	// under it), and the links to them from the other authored entities
+	// under it), and the links to them from the other authored entities, and
+	// the parameters naming them 0 (a kit/controls' frame: the game's next
+	// load was refused)
 	void Module::delete_change(uint64_t id,
 			sv_<std::pair<uint64_t, json::Value>> &change)
 	{
@@ -1545,21 +1547,33 @@
 		const std::set<uint64_t> gone(g.begin(), g.end());
 		for(uint64_t x : g)
 			change.push_back(std::make_pair(x, json::null()));
+		sm_<ss_, sv_<ss_>> params; // (each type's that name an entity)
 		for(auto &o : m_entities){
 			if(gone.count(o.first) || !authored(o.second))
 				continue;
-			bool links = false;
-			for(const Instance &in : o.second.comps)
+			bool named = false;
+			for(const Instance &in : o.second.comps){
 				for(const Link &l : in.links)
-					links = links || gone.count(l.to);
-			if(!links)
+					named = named || gone.count(l.to);
+				if(!params.count(in.type))
+					params[in.type] = entity_params(in.type);
+				for(const ss_ &k : params[in.type])
+					named = named || gone.count(
+							(uint64_t)json::jint(in.params, k.c_str(), 0));
+			}
+			if(!named)
 				continue;
 			Entity copy = o.second;
-			for(Instance &in : copy.comps)
+			for(Instance &in : copy.comps){
 				in.links.erase(std::remove_if(in.links.begin(),
 						in.links.end(), [&](const Link &l){
 					return gone.count(l.to) > 0;
 				}), in.links.end());
+				in.params = in.params.deepcopy(); // (the entity's own else)
+				for(const ss_ &k : params[in.type])
+					if(gone.count((uint64_t)json::jint(in.params, k.c_str(), 0)))
+						in.params.set(k, 0);
+			}
 			change.push_back(std::make_pair(o.first, entity_json(copy)));
 		}
 	}

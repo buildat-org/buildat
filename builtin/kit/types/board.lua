@@ -251,27 +251,46 @@ local function wish(c, by, what, to, of)
 	move(c, by, p, to)
 end
 
+-- Whether a piece of theirs may be flipped, rotated or rolled (does)
+local function may_do(c, by, p, does)
+	local b = c.board
+	if p.supply then
+		return false, "Take it first"
+	elseif (b.kinds[p.kind] or {}).does ~= does then
+		return false, "It cannot be done"
+	elseif b.rules.may_move then
+		local ok, why = b:ask("may_move", by, p.id, {does = does, from = p.spot, to = p.spot})
+		return ok ~= false, type(why) == "string" and why or "It cannot be done now"
+	end
+	return true
+end
+
+-- The rules told soon if the turn's seat has no move
+local function ask_stuck(c)
+	if c.board.rules.stuck and c.board.rules.spots_for then
+		c:after(0, "stuck")
+	end
+end
+
 -- flip, rotate or roll, by a player: what its kind's `does` says
 local function wish_does(c, by, does, what)
 	local b = c.board
 	local ok, why, p = mine(c, by, what)
-	if ok and p.supply then
-		ok, why = false, "Take it first"
-	elseif ok and (b.kinds[p.kind] or {}).does ~= does then
-		ok, why = false, "It cannot be done"
-	end
-	if ok and b.rules.may_move then
-		ok, why = b:ask("may_move", by, p.id, {does = does, from = p.spot, to = p.spot})
-		ok, why = ok ~= false, type(why) == "string" and why or "It cannot be done now"
+	if ok then
+		ok, why = may_do(c, by, p, does)
 	end
 	if not ok then
 		return refuse(c, by, why)
 	end
 	b.d.by = by
 	b[does](b, p.id)
+	if does == "roll" then
+		ask_stuck(c)
+	end
 end
 
--- A random move for a seat, of those the rules offer: whether there was one.
+-- A random move for a seat, of those the rules offer, or with none a roll of
+-- dice they may roll: whether there was one.
 -- try: only whether, and else if the rules said so of every piece of theirs
 local function random_move(c, by, over, try)
 	local b, sure = c.board, true
@@ -282,9 +301,10 @@ local function random_move(c, by, over, try)
 		end
 		return false, false
 	end
-	local l = {}
+	local l, dice = {}, {}
 	for _, r in ipairs(b:index()) do
 		l[#l + 1] = r.id
+		dice[#dice + 1] = (b.kinds[r.k] or {}).does == "roll" and r.id or nil
 	end
 	for _, o in ipairs(b.order) do
 		l[#l + 1] = o.supply and o.name or nil
@@ -307,6 +327,17 @@ local function random_move(c, by, over, try)
 				end
 				return true
 			end
+		end
+	end
+	for _, id in ipairs(dice) do
+		local p = b:piece(id)
+		if theirs(c, by, p) and may_do(c, by, p, "roll") then
+			if not try then
+				b.d.by = by
+				b:roll(id)
+				ask_stuck(c)
+			end
+			return true
 		end
 	end
 	return false, sure
@@ -354,7 +385,7 @@ return {
 			rotate = "Rotates a piece a quarter (hex: a sixth); by a player only one whose kind's `does` is rotate. Value: its id or a spot's name.",
 			roll = "Rolls every die on a die's spot. Value: its id or the spot's name.",
 			shuffle = "Shuffles a spot's pieces: which has which face, nobody knows. Value: the spot's name.",
-			deal = "Deals from a spot's top: {from = a spot, to = a spot, or the name of one that each seat has, n = how many}. No value: as the kit/spots' deal says.",
+			deal = "Deals from a spot's top: {from = a spot, to = a spot, or the name of one that each seat has (from too, each their own), n = how many}. No value: as the kit/spots' deal says.",
 			confirm = "Confirms the piece its sender laid (confirm).",
 			reset = "Every piece back as at the start.",
 			began = "From the kit/table beside it: a game began.",
@@ -362,18 +393,18 @@ return {
 			back = "From the kit/table beside it: a seat's player came back, or a new one took it; they are told its hand.",
 			turn = "From the kit/table beside it.",
 			ended = "From the kit/table beside it: pieces not confirmed go back.",
-			timeout = "From the kit/table beside it: a random move for that seat, of those the rules offer.",
+			timeout = "From the kit/table beside it: a random move for that seat, of those the rules offer (none: a roll, if they may).",
 		},
 		outputs = {
 			moved = "A piece was moved. Value: where it is now (a place in the world); a game's type beside it gets {piece, kind, from, to, x, y, from_x, from_y, seat}.",
 			taken = "A piece was taken off the board. Value: where it was.",
 			flipped = "A piece was flipped. Value: where it is.",
 			rotated = "A piece was rotated. Value: where it is.",
-			rolled = "Dice were rolled. Value: their faces (\"3 5\"); a game's type beside it gets {spot, faces = {\"3\", \"5\"}}.",
+			rolled = "Dice were rolled. Value: their faces (\"3 5\"; none of those not all may see); a game's type beside it gets {spot, faces = {\"3\", \"5\"}}.",
 			shuffled = "A spot was shuffled. Value: its name.",
-			dealt = "Pieces were dealt. Value: where from; a game's type beside it gets {from, to, n}.",
+			dealt = "Pieces were dealt. Value: where from; a game's type beside it gets {from, to, n = how many the one who got most got}.",
 			refused = "A player's move was refused, by them. Value: why, as they are told.",
-			stuck = "The seat whose turn began has no move (only with a game's type that takes it). Value: their by.",
+			stuck = "The seat whose turn began has no move, nor a die it may roll; asked again after a roll by hand (only with a game's type that takes it). Value: their by.",
 		},
 		params = {
 			grid = "Its cells: square, hex or none (kit/spots alone).",
@@ -458,9 +489,7 @@ return {
 				bot = bot or is_bot(c, s.by) and BOT or nil
 			end
 			c:after(bot, "bot")
-			if b.rules.stuck and b.rules.spots_for then
-				c:after(0, "stuck")
-			end
+			ask_stuck(c)
 		elseif input == "timeout" then
 			if row_by(b, v) and not confirm(c, v, true) then
 				random_move(c, v, true)

@@ -776,10 +776,13 @@ namespace interface
 //   `landing` (take, stack, refuse), then the game's rules; refused, it
 //   goes back and its player is told why (refused). Only a pile's top piece
 //   goes (a heap's any). `confirm`: it lies there until its player taps it
-//   again. A tap on the picked piece does its kind's `does` (flip, rotate,
-//   roll: at the first tap); a player can do no other to it. What is wrong in a setup (letters of no kind,
-//   two kinds of one letter...) is said in the board's log. A random
-//   move for a bot and at timeout: of those spots_for gives.
+//   again; till then its face is seen by those who saw it where it came from.
+//   A tap on the picked piece does its kind's `does` (flip, rotate, roll: at
+//   the first tap, as often as they like unless may_move refuses it); a player
+//   can do no other to it. What is wrong in a setup (letters of no kind, two
+//   kinds of one letter...) is said in the board's log. A random move for a
+//   bot and at timeout: of those spots_for gives; none: a roll, if may_move
+//   does not refuse it.
 //   turn_to_me on, for a player with no body: a layout of their own, the board
 //   turned to their seat (each_seat: theirs large, the others' small by it).
 //   Off, or with bodies in a room: all at one place in the world, each_seat's
@@ -804,11 +807,14 @@ namespace interface
 //       rolled = "any", dealt = "any", shuffled = "string", stuck = "string"}
 //       (those it needs; "any": a table, not the output's position), each
 //       {piece = its id, kind, from, to, x, y, from_x, from_y, seat} by who did
-//       it; rolled {spot, faces = {"3", "5"}}, dealt {from, to, n}, shuffled
+//       it; rolled {spot, faces = {"3", "5"}}, dealt {from, to, n: how many
+//       the one who got most got}, shuffled
 //       the spot
 //   Onto another's piece: taken (that one), then moved. `stuck`: the turn's
 //   seat (its by) has no move, where spots_for gave a list for each piece of
-//   theirs. `reset` is not told. A file that names c.board has it in every
+//   theirs, and no dice it may roll (so refuse a roll more by may_move, if
+//   the game rolls once a turn); asked as a turn begins and after a roll by
+//   hand. `reset` is not told. A file that names c.board has it in every
 //   handler:
 //     b.pieces (all in play: none on taken_to), b:piece(id or spot),
 //     b:at(x, y[, seat]) (the top one or nil), b:all(spot) (from the bottom
@@ -824,10 +830,13 @@ namespace interface
 //       left of a supply; nil: no end to it)
 //     b:move(piece, spot), b:take(piece), b:add(kind, spot[, face]),
 //     b:flip(piece), b:rotate(piece[, degrees]), b:shuffle(spot), b:deal(from, to,
-//       n) (to: a spot, or the name of one that each seat has), b:roll(spot)
+//       n) (each a spot, or the name of one that each seat has), b:roll(spot)
 //       -> the faces of all the dice there: as eased and
 //       with the outputs of a hand's, asking no rules and not heard again by
 //       the type that did it
+//   A link to kit/board's `roll` or `deal` (a button's) may do it several times
+//   before `rolled` or `dealt` comes to the rules, may_move not asked: link the
+//   button to an input of the rules that does it once a turn.
 //   A turn ends with a move by hand (turn_ends move), or by the rules' own
 //   c:send(c.id, "done", nil, by) (turn_ends done: another jump first, say). A
 //   turn may run out in the middle of one: clear the rules' own state on `turn`.

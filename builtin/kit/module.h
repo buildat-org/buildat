@@ -350,6 +350,7 @@ struct Module: public interface::Module, public Interface
 	// Ids of entities being made together (a composition, a prefab's
 	// copy), which an entity parameter may name before they are there
 	std::set<uint64_t> m_pending_ids;
+	bool m_loading = false; // in load_composition()'s reading of its entities
 	// [KIT_SCENES] Each scene's World, by the scene's name, and the one the
 	// code at hand is about (m_w; use_world()). A scene not the app's World
 	// scene's kind (Host::world_scene "": none) has m_none's

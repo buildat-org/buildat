@@ -668,6 +668,7 @@ static const char PRELUDE[] =
 "	if req.board then\n"
 "		local d = req.board\n"
 "		d.random, d.at, d.yaw, d.by = dice, req.pos, req.yaw, req.player\n"
+"		d.log = function(s) c:log(s) end\n"
 "		d.on_act = own and function(name, place, v)\n"
 "			c:emit(name, place, d.by)\n"
 "			c:send(c.id, name, v, d.by, {kit = false})\n"

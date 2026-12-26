@@ -24,7 +24,10 @@
 #      that the board's own part could not have asked for;
 #  10. rules that fail, are off or have may_move alone; a setup's faults said.
 #  11. cards: dealt, a hand told to its player alone, by a tap each on a phone,
-#      13 of them; the rules of eights to the end with a bot; dice rolled.
+#      13 of them, played by two quick ones; the rules of eights to the end
+#      with a bot; dice rolled;
+#  12. a game whose turns begin with a roll, two bots to its end; b:near,
+#      b:lines and b:world on squares and hexes.
 # The server is started again between parts a (1-3), b (4-5), d (9-10), e (11)
 # and c (6-8);
 # PARTS=c runs c alone. KEEP_TMP=1 keeps the pictures.
@@ -685,8 +688,24 @@ elif part == "d":
     assert "a2,2|?2,1" in p, p
     p = says(other, {"confirm": True}, {"piece": "2,2", "to": "3,3"}, fresh=False)
     expect("another's piece confirmed", "a2,2|?2,1" in p, p)
+    # (what is only laid can be taken back: its face is no more seen than before)
+    hand = placed("kit/spot", {"seat": "each", "seen": "owner"}, pos=[-2.6, TOP, 0], parent=table, name="hand")
+    p = says(seat, {"piece": "pile", "to": "4,3"})
+    expect("a hidden card laid in the open, not confirmed", re.search(r"c4,3\|\?pile", p) and "|f" not in p, p)
+    p = says(seat, {"piece": "4,3", "to": "pile"}, {"piece": "pile", "to": "hand 1"}, fresh=False)
+    assert re.search(r"chand 1\|\?pile", p), p
+    for l in boss, bob:
+        assert not re.search(r"spy (mine|faces) .*=", l.text()), "a card only laid in a hand was told"
+    says(seat, {"confirm": True}, fresh=False)
+    who[seat].wait("spy mine .*=")
+    p = says(seat, {"piece": "hand 1", "to": "4,3"}, fresh=False)
+    expect("one's own laid in the open, not confirmed", re.search(r"c4,3\|\?hand 1", p) and "|f" not in p, p)
+    p = says(seat, {"confirm": True}, fresh=False)
+    assert re.search(r"c4,3\|f\d", p), p
+    call("delete", {"id": hand})
     assert not bad, bad
-    ok("a hostile client: two moves in a tick, a flip, a spot's false name, a buried piece, another's confirm: all refused")
+    ok("a hostile client: two moves in a tick, a flip, a spot's false name, a buried piece, another's confirm: "
+        "all refused; what is only laid shows no face")
     # A move in the very tick where the turn's limit runs out is one move, not the
     # limit's random one too: turns of a few ticks, moves sent all the time
     call("stop")
@@ -843,7 +862,10 @@ elif part == "e":
         good = [i for i, f in sorted(mine(l).items()) if PACK[f - 1][:-1] == "8" or
             PACK[f - 1][:-1] == t[:-1] or PACK[f - 1][-1] == t[-1]]
         l.mark()
-        if good:
+        if good and l is boss: # (two quick taps on it: the pile is its one place)
+            l.tap(place_of(l, name, good[0]), place_of(l, name, good[0]))
+            l.wait(r"spy pieces .*\b%dcpile\|f\d+" % good[0])
+        elif good:
             l.tap(place_of(l, name, good[0]))
             l.cmd("sync 10000")
             l.shot("lit_" + name)
@@ -898,9 +920,17 @@ elif part == "e":
     boss.shot("eights_over")
     srv.none(r"local/eights:\d+: |disabled")
     ok("eights to its end")
-    # Three dice, rolled by a tap on one: the same faces told as drawn
+    # Three dice, rolled by a tap on one: the same faces told as drawn. The
+    # table the camera frames deleted: it frames none, and an undo has it again
     call("stop")
-    set_p(ctl, {"frame": 0})
+    def framed():
+        e = json.loads(call("get_state", {"ids": [ctl]})[0])["entities"][0]
+        return e["components"][0]["params"].get("frame", 0)
+    assert framed() == table
+    call("delete", {"id": table})
+    assert framed() == 0
+    call("undo")
+    assert framed() == table
     call("delete", {"id": table})
     table = placed("kit/part", {"size": [3, 0.3, 3], "color": "#2f5a44"}, pos=AT)
     add(table, "kit/board", {"grid": "none"})
@@ -927,6 +957,84 @@ elif part == "e":
     boss.shot("dice_after")
     ok("three dice rolled by a tap on one")
     call("stop")
+    set_p(ctl, {"frame": 0})
+    call("delete", {"id": table})
+    # ---- 12. Turns that begin with a roll: two bots to the end (their first
+    # turns have no move after it). A deal from each one's own, more than there is
+    table = placed("kit/part", {"size": [9, 0.3, 4], "color": "#2f5a44"}, pos=AT)
+    add(table, "kit/board", {"columns": 6, "rows": 2, "setup": "b5/a5", "turn_ends": "done"})
+    for key, side in ("a", 1), ("b", 2), ("x", 0):
+        add(disc("#f0e2c4", 0.4, 0.2, 45, table), "kit/piece", {"key": key, "side": side})
+    add(placed("kit/part", {"size": [0.6, 0.6, 0.6]}, pos=[0, 45, 0], parent=table), "kit/piece",
+        {"key": "d", "faces": "1 2 3 4 5 6", "does": "roll"})
+    placed("kit/spot", {"holds": "d"}, pos=[4, TOP, 0], parent=table, name="dice")
+    placed("kit/spot", {"seat": "each", "holds": "xx"}, pos=[-4, TOP, 0], parent=table, name="bag")
+    placed("kit/spot", {"seat": "each"}, pos=[-4, TOP, 1], parent=table, name="tray")
+    put("race", """return {version = 1, component = true, state = {n = {default = 0}, t = {default = 0}},
+        inputs = {turn = "string", rolled = "any", moved = "any", stuck = "string", dealt = "any"},
+        spots_for = function(c, p)
+            return {p.x and c.state.n > 0 and c.state.t > 2 and c.board:spot(p.x + c.state.n, p.y) or nil}
+        end,
+        may_move = function(c, m) return m.does ~= "roll" or c.state.n == 0, "Once a turn" end,
+        on_input = function(c, i, v, by)
+            if i == "turn" then
+                c.state.n, c.state.t = 0, c.state.t + 1
+            elseif i == "rolled" then
+                c.state.n = tonumber(v.faces[1])
+            elseif i == "dealt" then
+                c:log(("dealt %d: %d %d"):format(v.n, #c.board:all("tray 1"), #c.board:all("tray 2")))
+            elseif i == "moved" and v.x == 6 then
+                c:send(c.id, "stop", "over")
+            else
+                if i == "stuck" then c:log("stuck: " .. c.state.n) end
+                c:send(c.id, "done", nil, by)
+            end
+        end}""")
+    add(table, "local/race")
+    add(table, "kit/table", {"mode": "order", "order": "name", "min_seats": 2, "max_seats": 2, "bots": True,
+        "settle": 0.1, "follow": "none"})
+    srv.mark()
+    call("start")
+    for i in 1, 2:
+        call("try_input", {"id": nest, "input": "spawn"})
+    srv.wait("(?s)kit/bot [0-9]+: knobs: .*kit/bot [0-9]+: knobs: ")
+    call("try_input", {"id": table, "input": "start"})
+    print("    seats:", srv.wait(r"kit/table %d: began (Bot \d+, Bot \d+)" % table)[1])
+    call("try_input", {"id": table, "input": "deal", "value": {"from": "bag", "to": "tray", "n": 3}})
+    srv.wait("dealt 2: 2 2")
+    srv.wait(r"kit/table \d+: ended over", 120)
+    log = call("get_log", {"id": table})[0]
+    assert "stuck: " in log and "stuck: 0" not in log and "bag ran out: 2 fewer to tray" in log, log
+    ok("turns that begin with a roll: two bots to the end, stuck only after it")
+    call("stop")
+    GEO = """return {version = 1, component = true, on_start = function(c)
+        local b, l = c.board, {}
+        for dir = 1, DIRS do
+            local t = {}
+            for _, line in ipairs(b:lines(dir)) do t[#t + 1] = table.concat(line, " ") end
+            l[dir] = table.concat(t, "/")
+        end
+        local w = b:world("3,1")
+        c:log(("near %s; lines %s; world %.2f %.2f %.2f"):format(table.concat(b:near("2,2"), " "),
+            table.concat(l, "; "), w[1], w[2], w[3]))
+    end}"""
+    for grid, want in ("square", "near 3,2 1,2 2,3 2,1; lines 1,1 2,1 3,1/1,2 2,2 3,2/1,3 2,3 3,3; "
+            "1,1 2,2 3,3/2,1 3,2/3,1/1,2 2,3/1,3; 1,1 1,2 1,3/2,1 2,2 2,3/3,1 3,2 3,3; "
+            "1,1/2,1 1,2/3,1 2,2 1,3/3,2 2,3/3,3; world 19.00 40.00 19.00"), \
+            ("hex", "near 3,2 1,2 3,3 2,1 2,3 3,1; lines 1,1 2,1 3,1/1,2 2,2 3,2/1,3 2,3 3,3; "
+            "1,1 1,2 2,3/2,1 2,2 3,3/3,1 3,2/1,3; 1,1/2,1 1,2 1,3/3,1 2,2 2,3/3,2 3,3; world 19.13 40.00 19.00"):
+        put("geo", GEO.replace("DIRS", grid == "hex" and "3" or "4"))
+        b = placed("kit/part", {"size": [4, 0.3, 4]}, pos=[20, 40, 20], yaw=90)
+        add(b, "kit/board", {"grid": grid, "columns": 3, "rows": 3})
+        add(b, "local/geo")
+        placed("kit/spot", {"seat": "each", "seen": "owner"}, pos=[22, TOP, 20], parent=b, name="hand")
+        call("start")
+        log = until(lambda: (lambda s: "near" in s and s)(call("get_log", {"id": b})[0]), "the cells")
+        print("   ", grid, log)
+        assert want in log and "hand: only its owner sees it, and nobody has a seat" in log, log
+        call("stop")
+        call("delete", {"id": b})
+    ok("b:near, b:lines and b:world on squares and hexes, a board turned")
     save_ids()
 else:
     # ---- 6. Hidden faces: never told
