@@ -3364,7 +3364,11 @@ end
 function M.invite_page(back)
 	local w = open_page("invite", "Invite friends", back, 460)
 	local i = inv.info
-	local base = M.invite_base(buildat.server_address() or "",
+	-- [TAB_HOST] i.tab: the server is in this page, and the link leads to it
+	-- by that id
+	-- simplified: such a link is without the page's own address in front,
+	-- which nothing gives here; nothing turns the hosting on yet
+	local base = i.tab and "" or M.invite_base(buildat.server_address() or "",
 			buildat.connection_encrypted(), i.lan)
 	if i.here_only then
 		page_text(w, "Only this computer reaches this game now. Open it to " ..
@@ -3384,7 +3388,8 @@ function M.invite_page(back)
 				"or password. They play; they cannot edit.")
 		button(w, "Make an invite link", function() inv.ask("new") end, true)
 	else
-		local link = base .. "/#invite=" .. i.secret
+		local link = i.tab and "#tab=" .. i.tab .. "." .. i.secret or
+				base .. "/#invite=" .. i.secret
 		page_text(w, "Whoever has this link can join and play, with a " ..
 				"name alone:")
 		local e = w:CreateChild("LineEdit")

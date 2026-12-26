@@ -12,8 +12,9 @@
 #   calls in src/server/web/pre.js) ends a running server with status 0;
 # - a fixture app in local/check/web_server_fixture: the build refuses it
 #   while its module does not say "web": true, naming the module; marked,
-#   it builds, and its module, playing two peers, finds the first to
-#   connect the local player and the admin, and the second neither.
+#   it builds, and its module, playing two peers, finds the page's own
+#   ("page" for its address) the local player and the admin, and the other,
+#   who connected and tried to join first, neither.
 # Needs web/local/hillclimb/ from util/build_web_server.sh hillclimb (not
 # Build-webserver/, which holds whichever app was built last), and node; the
 # fixture needs emsdk as util/build_web_server.sh does.
@@ -77,8 +78,8 @@ source "$EMSDK/emsdk_env.sh" > /dev/null 2>&1
 fx="$here/local/check/web_server_fixture"
 mkdir -p "$fx/app/probe" "$fx/build"
 cat > "$fx/app/probe/probe.cpp" << 'EOF'
-// Two peers that are not there: the first to connect is the page's
-// player, who joins as "tester"; the second tries to join first
+// Two peers that are not there: the second to connect is the page's
+// player, who joins as "tester"; the first tries to join before them
 #include "accounts/api.h"
 #include "accounts/wire.h"
 #include "network/api.h"
@@ -99,10 +100,11 @@ struct Module: public interface::Module
 		sub(m_server, "core:start", &Module::on_start);
 		sub(m_server, "core:tick", &Module::on_tick);
 	}
-	void connect(size_t id)
+	void connect(size_t id, const ss_ &address)
 	{
 		network::PeerInfo info;
 		info.id = id;
+		info.address = address;
 		m_server->emit_event("network:client_connected",
 				new network::NewClient(info));
 	}
@@ -115,8 +117,8 @@ struct Module: public interface::Module
 	}
 	void on_start()
 	{
-		connect(7);
-		connect(8);
+		connect(8, "tab-x");
+		connect(7, "page");
 		login(8, "intruder");
 		login(7, "tester");
 	}

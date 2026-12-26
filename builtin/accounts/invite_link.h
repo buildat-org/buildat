@@ -4,7 +4,10 @@
 // builtin/accounts: **the invite link** ([KIT_INVITE_LINK]): whoever opens
 // it joins with a name alone, as a guest of that name: no account, LV_NEW,
 // refused what a guest is, whatever the registration setting is. Members of
-// the Module, included in it by accounts.cpp.
+// the Module, included in it by accounts.cpp and by accounts_web.cpp
+// ([TAB_HOST]), each of which has what these use: m_peers, m_store,
+// account_names(), banned(), deleted(), level(), is_local(), here_kicked(),
+// kick(), send() and, for what differs, invited_named() and link_leads_to().
 //
 // The link is <the server's address>/#invite=<SECRET>. A URL's fragment is
 // in no request, so neither the server's log nor a proxy's has it: the
@@ -28,11 +31,6 @@ static const int NEW_GUESTS_AN_HOUR = 10;  // new names, from one address
 bool m_invite_links = false;
 // The last hour's new names: when, and the network::address_key() of whose
 sv_<std::pair<int64_t, ss_>> m_new_guests;
-
-void set_invite_links(bool on)
-{
-	m_invite_links = on;
-}
 
 bool is_guest(PeerId peer)
 {
@@ -75,8 +73,8 @@ bool guest_name_taken(const ss_ &name)
 {
 	if(kept_name(name) || deleted(name))
 		return true;
-	for(const ss_ &key : m_store->list("auth/"))
-		if(upper(key.substr(5)) == upper(name))
+	for(const ss_ &account : account_names())
+		if(upper(account) == upper(name))
 			return true;
 	for(auto &pair : m_peers)
 		if(upper(pair.second.name) == upper(name))
@@ -211,10 +209,24 @@ void join_invited(PeerId id, Peer &peer, const ss_ &name, bool back)
 	peer.guest = true;
 	peer.invited = true;
 	stats_joined(peer);
+	invited_named(id);
 	send(id, "accounts:login_result", pack(std::make_pair(
 			std::make_pair(ss_(), token), name)));
 	m_server->emit_event("accounts:login", new Login(id, name));
 	send_users_to_staff();
+}
+
+// A peer is gone (and out of m_peers): those that waited for it, and for no
+// other any more, go on
+void here_left(PeerId gone)
+{
+	sv_<PeerId> done;
+	for(auto &pair : m_peers)
+		if(pair.second.here_leaving.erase(gone) &&
+				pair.second.here_leaving.empty())
+			done.push_back(pair.first);
+	for(PeerId id : done)
+		here_kicked(id);
 }
 
 // The older connection of a guest who came back is gone (here_kicked())
@@ -297,12 +309,8 @@ void on_invite_link(const network::Packet &packet)
 		guests.append(g);
 	}
 	out.set("secret", invite_secret());
-	// Reached from this computer only, until Open to LAN
-	out.set("here_only", json::Value(m_launched && !m_lan_open));
 	out.set("owner", json::Value(is_local(packet.sender)));
-	const ss_ lan = interface::local_lan_address();
-	out.set("lan", lan.empty() ? ss_() : interface::join_host_port(lan,
-			m_server->get_config().get<ss_>("network_port")));
+	link_leads_to(out);
 	out.set("guests", guests);
 	send(packet.sender, "accounts:invite_link", out.stringify());
 }
