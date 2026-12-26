@@ -311,7 +311,7 @@ set(WS_LINK_FLAGS
 	-sEXIT_RUNTIME=1
 	# The page's way to stop it (main.cpp), and its stream
 	# (builtin/network/network_web.cpp)
-	-sEXPORTED_FUNCTIONS=_main,_buildat_server_stop,_buildat_stream_in,_buildat_stream_take,_buildat_stream_taken,_malloc,_free
+	-sEXPORTED_FUNCTIONS=_main,_buildat_server_stop,_buildat_stream_in,_buildat_stream_take,_buildat_stream_taken,_buildat_stream_gone,_buildat_page_hosts,_buildat_guest_in,_buildat_guest_take,_buildat_guest_slot,_malloc,_free
 	# The player's storage kept in the browser (pre.js)
 	-lidbfs.js
 	-sASSERTIONS=1 -sEXCEPTION_STACK_TRACES=1

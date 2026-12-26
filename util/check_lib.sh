@@ -174,6 +174,7 @@ export -f check_pgrep check_pkill
 # simplified: uncommitted changes are not seen, the hash being a commit's;
 # the binary's "-dirty" marker is the upgrade if that ever matters.
 #   check_build [web] [file]   file: read in place of the build's (a check)
+#   check_build web_server <app>   web/local/<app>/, builtin and the app in it
 check_build()
 {
 	local root=$_check_root f h changed paths="src 3rdparty CMakeLists.txt"
@@ -182,6 +183,9 @@ check_build()
 		f=$root/web/buildat.wasm paths="$paths client extensions
 			builtin/luanti/client_data builtin/voxel_shading/client_data
 			builtin/client_lua/client_lua/wasm_main.lua"
+	elif [ "${1:-}" = web_server ]; then
+		set -- web_server "$root/web/local/$2/buildat_server.wasm" "$2"
+		paths="$paths builtin apps/$3 util/web_server.cmake"
 	elif [ -z "${2:-}" ]; then
 		[ -z "${CHECK_BUILD_DONE:-}" ] || return 0
 		CHECK_BUILD_DONE=1

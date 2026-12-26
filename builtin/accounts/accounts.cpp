@@ -2,6 +2,7 @@
 // Copyright 2026 Perttu Ahola <celeron55@gmail.com>
 #include "accounts/api.h"
 #include "accounts/wire.h"
+#include "accounts/names.h"
 #include "network/api.h"
 #include "storage/api.h"
 #include "starport_announce/api.h"
@@ -50,8 +51,6 @@ using storage::unpack;
 namespace accounts {
 
 static const int PBKDF2_ITERATIONS = 10000;
-// Failed logins on one connection before it has to reconnect
-static const int MAX_LOGIN_FAILURES = 5;
 static const size_t MIN_PASSWORD = 6;
 
 // PBKDF2-HMAC-SHA256 with one 32-byte block
@@ -370,44 +369,6 @@ static const int FAIL_LOCK = 10;
 // attacker's spray can push out a real lockout's entry (the soonest-ending
 // one); 100000 of them is ~10 MB.
 static const size_t FAIL_KEYS_MAX = 100000;
-
-// A code to type: no 0/O or 1/I to mistake for each other
-static ss_ random_code(size_t n)
-{
-	static const char *alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-	std::random_device rd;
-	ss_ s;
-	for(size_t i = 0; i < n; i++)
-		s += alphabet[rd() % 32];
-	return s;
-}
-
-static ss_ upper(ss_ s)
-{
-	for(char &c : s)
-		c = (char)toupper((unsigned char)c);
-	return s;
-}
-
-// A name no new account takes: "client<digits>" is what an app calls a
-// peer that has not logged in (apps/vanilla's player_name_of), and an
-// account of that name was the same player to it ([SECURITY_RUN_1]);
-// "guest<digits>" a guest's ([HC_GUEST_PLAY]). One already made keeps
-// logging in.
-static bool reserved_name(const ss_ &name)
-{
-	for(const char *prefix : {"CLIENT", "GUEST"}){
-		const size_t n = strlen(prefix);
-		if(name.size() <= n || upper(name.substr(0, n)) != prefix)
-			continue;
-		bool digits = true;
-		for(size_t i = n; i < name.size(); i++)
-			digits = digits && isdigit((unsigned char)name[i]);
-		if(digits)
-			return true;
-	}
-	return false;
-}
 
 // accounts:totp: begin (a new secret, pending), confirm (its first code
 // turns it on), off (a code turns it off)
@@ -872,13 +833,7 @@ struct Module: public interface::Module, public Interface
 		// clients completes once they are gone: every module has this
 		// leave in its queue ahead of the accounts:login that follows, so
 		// an app saves the player at the leave and loads them at the join
-		sv_<PeerId> done;
-		for(auto &pair : m_peers)
-			if(pair.second.here_leaving.erase(client.info.id) &&
-					pair.second.here_leaving.empty())
-				done.push_back(pair.first);
-		for(PeerId id : done)
-			here_kicked(id);
+		here_left(client.info.id);
 	}
 
 	// The interface
@@ -2318,7 +2273,8 @@ struct Module: public interface::Module, public Interface
 		send(id, "accounts:login_result", pack(std::make_pair(
 				std::make_pair(ss_(), token), name)));
 		send_links(id, name);
-		m_server->emit_event("accounts:login", new Login(id, name));
+		network::emit_of_peer(m_server, id, "accounts:login",
+				new Login(id, name));
 		send_users_to_staff();
 		ntfy_ask(id, name);
 		if(!m_serve_updates.empty() && level(name) >= LV_ADMIN)
@@ -2466,7 +2422,8 @@ struct Module: public interface::Module, public Interface
 		stats_joined(peer);
 		send(id, "accounts:login_result", pack(std::make_pair(
 				std::make_pair(ss_(), ss_()), name)));
-		m_server->emit_event("accounts:login", new Login(id, name));
+		network::emit_of_peer(m_server, id, "accounts:login",
+				new Login(id, name));
 		send_users_to_staff();
 	}
 
@@ -2563,7 +2520,8 @@ struct Module: public interface::Module, public Interface
 		stats_joined(peer);
 		send(id, "accounts:login_result", pack(std::make_pair(
 				std::make_pair(ss_(), ss_()), name)));
-		m_server->emit_event("accounts:login", new Login(id, name));
+		network::emit_of_peer(m_server, id, "accounts:login",
+				new Login(id, name));
 		send_users_to_staff();
 		return "";
 	}
@@ -2612,7 +2570,8 @@ struct Module: public interface::Module, public Interface
 				(size_t)id, cs(peer.address));
 		send(id, "accounts:login_result", pack(std::make_pair(
 				std::make_pair(ss_(), ss_()), peer.name)));
-		m_server->emit_event("accounts:login", new Login(id, peer.name));
+		network::emit_of_peer(m_server, id, "accounts:login",
+				new Login(id, peer.name));
 		return "";
 	}
 
@@ -3271,6 +3230,17 @@ struct Module: public interface::Module, public Interface
 
 	#include "ntfy.h"
 	#include "invite_link.h"
+	void set_invite_links(bool on){ m_invite_links = on; }
+	void invited_named(PeerId peer){}
+	// The link is this server's address: reached from this computer only,
+	// until Open to LAN
+	void link_leads_to(json::Value &out)
+	{
+		out.set("here_only", json::Value(m_launched && !m_lan_open));
+		const ss_ lan = interface::local_lan_address();
+		out.set("lan", lan.empty() ? ss_() : interface::join_host_port(lan,
+				m_server->get_config().get<ss_>("network_port")));
+	}
 
 	// -- What a Starport (apps/starport) asks of its own server's accounts
 	// ([STARPORT] 10): a Starport ID is an account here
